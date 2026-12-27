@@ -57,11 +57,6 @@ is_arm_cast_shell_build = (is_castos || is_cast_android) &&
 enable_python_utils =
     !is_arm_cast_shell_build && !is_android && !is_fuchsia && !is_ios
 
-# Platforms that cannot use python_utils (like Android but see full
-# list above) will instead use a remote server.
-use_remote_test_server =
-    !enable_python_utils && (enable_websockets || (is_cronet_build && !is_ios))
-
 # Whether //net should use an external GSSAPI library for implementing HTTP
 # Negotiate authentication. All platforms for which use_kerberos is true should
 # have some external implementation since //net doesn't have intrinsic support
@@ -73,12 +68,6 @@ use_remote_test_server =
 #    Android : Uses an external authenticator. See
 #              https://www.chromium.org/developers/design-documents/http-authentication/writing-a-spnego-authenticator-for-chrome-on-android
 use_external_gssapi = use_kerberos && !is_android && !is_win
-
-config("net_test_config") {
-  if (use_remote_test_server) {
-    defines = [ "USE_REMOTE_TEST_SERVER" ]
-  }
-}
 
 buildflag_header("buildflags") {
   header = "net_buildflags.h"
@@ -147,6 +136,42 @@ source_set("net_features") {
   ]
 }
 
+# Separated from the net target to isolate the dependency on the generated
+# Pure header target containing data structures for Chrome Root Store and EV
+# Root CA metadata. Separated so that both component("net") and the generated
+# data source_set can depend on it without circular includes.
+source_set("chrome_root_store_types") {
+  visibility = [ ":*" ]
+  sources = [ "cert/internal/chrome_root_store_data.h" ]
+  public_deps = [ "//base" ]
+}
+
+# Encapsulates the generated chrome-root-store-inc.cc, signer-set-inc.cc, and
+# chrome-ev-roots-inc.cc files. Isolating these in a separate source_set
+# prevents component("net")'s 1,000+ source files from waiting on
+# root_store_tool and signer_set_tool generation actions (inputdeps), while
+# avoiding any circular includes (no allow_circular_includes_from required).
+source_set("chrome_root_store_data") {
+  visibility = [ ":*" ]
+  public = []
+  configs += [ ":net_internal_config" ]
+  sources = []
+  deps = [
+    ":chrome_root_store_types",
+    "//base",
+  ]
+  if (chrome_root_store_supported || is_fuchsia) {
+    deps += [ "//net/data/ssl/chrome_root_store:gen_root_store_inc" ]
+    if (!is_android) {
+      sources += [ "cert/ev_root_ca_metadata_data.cc" ]
+    }
+  }
+  if (chrome_root_store_supported) {
+    sources += [ "cert/internal/trust_store_chrome_data.cc" ]
+    deps += [ "//net/data/ssl/chrome_root_store:gen_signer_set_inc" ]
+  }
+}
+
 component("net") {
   sources = [
     "base/address_family.cc",
@@ -206,6 +231,8 @@ component("net") {
     "base/ip_address_util.h",
     "base/ip_endpoint.cc",
     "base/ip_endpoint.h",
+    "base/is_potentially_trustworthy.cc",
+    "base/is_potentially_trustworthy.h",
     "base/isolation_info.cc",
     "base/isolation_info.h",
     "base/load_flags.h",
@@ -243,6 +270,7 @@ component("net") {
     "base/network_delegate.h",
     "base/network_delegate_impl.cc",
     "base/network_delegate_impl.h",
+    "base/network_handle.cc",
     "base/network_handle.h",
     "base/network_interfaces.cc",
     "base/network_interfaces.h",
@@ -573,24 +601,18 @@ component("net") {
     "filter/source_stream.cc",
     "filter/source_stream.h",
     "filter/source_stream_type.h",
-    "first_party_sets/addition_overlaps_union_find.cc",
-    "first_party_sets/addition_overlaps_union_find.h",
     "first_party_sets/first_party_set_entry.cc",
     "first_party_sets/first_party_set_entry.h",
     "first_party_sets/first_party_set_entry_override.cc",
     "first_party_sets/first_party_set_entry_override.h",
     "first_party_sets/first_party_set_metadata.cc",
     "first_party_sets/first_party_set_metadata.h",
-    "first_party_sets/first_party_sets_cache_filter.cc",
-    "first_party_sets/first_party_sets_cache_filter.h",
     "first_party_sets/first_party_sets_context_config.cc",
     "first_party_sets/first_party_sets_context_config.h",
     "first_party_sets/first_party_sets_validator.cc",
     "first_party_sets/first_party_sets_validator.h",
     "first_party_sets/global_first_party_sets.cc",
     "first_party_sets/global_first_party_sets.h",
-    "first_party_sets/local_set_declaration.cc",
-    "first_party_sets/local_set_declaration.h",
     "first_party_sets/sets_mutation.cc",
     "first_party_sets/sets_mutation.h",
     "http/alternative_service.cc",
@@ -754,6 +776,7 @@ component("net") {
     "http/transport_security_persister.cc",
     "http/transport_security_persister.h",
     "http/transport_security_state.h",
+    "http/transport_security_state_pins_source.h",
     "http/transport_security_state_source.h",
     "http/url_security_manager.cc",
     "http/url_security_manager.h",
@@ -920,6 +943,10 @@ component("net") {
     "quic/quic_http_stream.h",
     "quic/quic_http_utils.cc",
     "quic/quic_http_utils.h",
+    "quic/quic_migration_attempt_context.cc",
+    "quic/quic_migration_attempt_context.h",
+    "quic/quic_network_connectivity_tracker.cc",
+    "quic/quic_network_connectivity_tracker.h",
     "quic/quic_proxy_client_socket.cc",
     "quic/quic_proxy_client_socket.h",
     "quic/quic_proxy_datagram_client_socket.cc",
@@ -938,8 +965,12 @@ component("net") {
     "quic/quic_session_key.h",
     "quic/quic_session_pool.cc",
     "quic/quic_session_pool.h",
+    "quic/quic_session_pool_async_dns_job.cc",
+    "quic/quic_session_pool_async_dns_job.h",
     "quic/quic_session_pool_direct_job.cc",
     "quic/quic_session_pool_direct_job.h",
+    "quic/quic_session_pool_endpoint_connector.cc",
+    "quic/quic_session_pool_endpoint_connector.h",
     "quic/quic_session_pool_job.cc",
     "quic/quic_session_pool_job.h",
     "quic/quic_session_pool_proxy_job.cc",
@@ -950,6 +981,8 @@ component("net") {
     "quic/web_transport_client.h",
     "quic/web_transport_error.cc",
     "quic/web_transport_error.h",
+    "quic/web_transport_send_stats_tracker.cc",
+    "quic/web_transport_send_stats_tracker.h",
     "shared_dictionary/shared_dictionary.h",
     "shared_dictionary/shared_dictionary_constants.h",
     "shared_dictionary/shared_dictionary_getter.h",
@@ -988,6 +1021,8 @@ component("net") {
     "socket/datagram_client_socket.h",
     "socket/datagram_server_socket.h",
     "socket/datagram_socket.h",
+    "socket/delayed_datagram_socket.cc",
+    "socket/delayed_datagram_socket.h",
     "socket/delayed_socket_config.h",
     "socket/delayed_stream_socket.cc",
     "socket/delayed_stream_socket.h",
@@ -1229,6 +1264,7 @@ component("net") {
   ]
 
   public_deps = [
+    ":chrome_root_store_types",
     ":disk_cache_buildflags",
     ":net_features",
     ":net_public_deps",
@@ -1441,7 +1477,6 @@ component("net") {
       "cert/internal/trust_store_mac.h",
       "cert/test_keychain_search_list_mac.cc",
       "cert/test_keychain_search_list_mac.h",
-      "cert/test_root_certs_builtin.cc",
       "proxy_resolution/mac/mac_proxy_resolution_status.h",
       "proxy_resolution/mac/mac_system_proxy_resolution_request.cc",
       "proxy_resolution/mac/mac_system_proxy_resolution_request.h",
@@ -1498,7 +1533,6 @@ component("net") {
       "base/winsock_init.h",
       "base/winsock_util.cc",
       "base/winsock_util.h",
-      "cert/test_root_certs_builtin.cc",
       "cert/x509_util_win.cc",
       "cert/x509_util_win.h",
       "disk_cache/blockfile/file_win.cc",
@@ -1519,6 +1553,7 @@ component("net") {
       "proxy_resolution/win/proxy_config_service_win.h",
       "proxy_resolution/win/proxy_resolver_winhttp.cc",
       "proxy_resolution/win/proxy_resolver_winhttp.h",
+      "proxy_resolution/win/proxy_resolver_winhttp_test_hooks.h",
       "proxy_resolution/win/windows_system_proxy_resolution_request.cc",
       "proxy_resolution/win/windows_system_proxy_resolution_request.h",
       "proxy_resolution/win/windows_system_proxy_resolution_service.cc",
@@ -1620,6 +1655,10 @@ component("net") {
     }
   }
 
+  if (chrome_root_store_only) {
+    sources += [ "cert/test_root_certs_builtin.cc" ]
+  }
+
   if (chrome_root_store_supported) {
     sources += [
       "cert/internal/trust_store_chrome.cc",
@@ -1628,8 +1667,6 @@ component("net") {
     deps += [
       "//base/version_info",
       "//net/cert:root_store_proto_lite",
-      "//net/data/ssl/chrome_root_store:gen_root_store_inc",
-      "//net/data/ssl/chrome_root_store:gen_signer_set_inc",
     ]
     if (is_win) {
       sources += [
@@ -1649,11 +1686,8 @@ component("net") {
 
   if (use_nss_certs) {
     sources += [
-      "cert/internal/trust_store_nss.cc",
-      "cert/internal/trust_store_nss.h",
       "cert/nss_cert_database.cc",
       "cert/nss_cert_database.h",
-      "cert/test_root_certs_builtin.cc",
       "cert/x509_util_nss.cc",
       "cert/x509_util_nss.h",
       "third_party/mozilla_security_manager/nsNSSCertificateDB.cpp",
@@ -1661,8 +1695,21 @@ component("net") {
       "third_party/mozilla_security_manager/nsPKCS12Blob.cpp",
       "third_party/mozilla_security_manager/nsPKCS12Blob.h",
     ]
-    deps += [ "//build:chromeos_buildflags" ]
-    if (!is_castos) {
+
+    # TODO(crbug.com/41467965): This is a public config because
+    # multi_threaded_cert_verifier.h depends on NSS. When the linked bug is
+    # fixed, switch this to a non-public config, so NSS usage must be explicit
+    # in the build.
+    public_configs = [ "//build/config/linux/nss" ]
+
+    if (use_nss_server_certs) {
+      sources += [
+        "cert/internal/trust_store_nss.cc",
+        "cert/internal/trust_store_nss.h",
+      ]
+    }
+
+    if (use_nss_client_certs) {
       sources += [
         "ssl/client_cert_store_nss.cc",
         "ssl/client_cert_store_nss.h",
@@ -1670,19 +1717,10 @@ component("net") {
         "ssl/ssl_platform_key_nss.h",
       ]
     }
-
-    # TODO(crbug.com/41467965): This is a public config because
-    # multi_threaded_cert_verifier.h depends on NSS. When the linked bug is
-    # fixed, switch this to a non-public config, so NSS usage must be explicit
-    # in the build.
-    public_configs = [ "//build/config/linux/nss" ]
   }
 
   if (is_fuchsia) {
-    deps += [
-      "//net/data/ssl/chrome_root_store:gen_root_store_inc",
-      "//third_party/fuchsia-sdk/sdk/pkg/async-loop-cpp",
-    ]
+    deps += [ "//third_party/fuchsia-sdk/sdk/pkg/async-loop-cpp" ]
     public_deps += [ "//third_party/fuchsia-sdk/sdk/fidl/fuchsia.net.interfaces:fuchsia.net.interfaces_hlcpp" ]
     sources += [
       "base/fuchsia/network_interface_cache.cc",
@@ -1892,6 +1930,7 @@ component("net") {
       "disk_cache/sql/exclusive_operation_coordinator.cc",
       "disk_cache/sql/exclusive_operation_coordinator.h",
       "disk_cache/sql/indexed_pair_set.h",
+      "disk_cache/sql/shared_cache_client_remote.h",
       "disk_cache/sql/sql_async_task_manager.cc",
       "disk_cache/sql/sql_async_task_manager.h",
       "disk_cache/sql/sql_async_task_token.cc",
@@ -1915,6 +1954,7 @@ component("net") {
       "disk_cache/sql/sql_read_cache_memory_monitor.h",
       "disk_cache/sql/sql_shared_cache.cc",
       "disk_cache/sql/sql_shared_cache.h",
+      "disk_cache/sql/sql_shared_cache_blob_handle.h",
       "disk_cache/sql/sql_shared_cache_handle.cc",
       "disk_cache/sql/sql_shared_cache_handle.h",
       "disk_cache/sql/sql_shared_cache_index_database.cc",
@@ -1937,6 +1977,8 @@ component("net") {
       "//sql",
     ]
   }
+
+  deps += [ ":chrome_root_store_data" ]
 }
 
 # Private dependencies for the //net component and for any build targets (e.g.
@@ -2058,6 +2100,7 @@ source_set("net_public_deps") {
 
 grit("net_resources") {
   source = "base/net_resources.grd"
+  inputs = [ "base/dir_header.html" ]
   outputs = [
     "grit/net_resources.h",
     "net_resources.pak",
@@ -2346,6 +2389,8 @@ static_library("test_support") {
     "test/scoped_mutually_exclusive_feature_list.h",
     "test/ssl_test_util.cc",
     "test/ssl_test_util.h",
+    "test/target_network_test_util.cc",
+    "test/target_network_test_util.h",
     "test/test_certificate_data.h",
     "test/test_connection_cost_observer.cc",
     "test/test_connection_cost_observer.h",
@@ -2409,6 +2454,7 @@ static_library("test_support") {
   deps = [
     ":quic_test_flags_utils",
     ":simple_quic_tools",
+    "//net/http:transport_security_state_pins_unittest_data_default",
     "//net/http:transport_security_state_unittest_data_default",
     "//third_party/zlib",
   ]
@@ -2444,8 +2490,6 @@ static_library("test_support") {
   if (use_nss_certs) {
     configs += [ "//build/config/linux/nss" ]
   }
-
-  public_configs = [ ":net_test_config" ]
 
   if (enable_python_utils) {
     sources += [
@@ -2635,6 +2679,8 @@ if (is_linux || is_chromeos || is_mac) {
 
 if (is_android) {
   generate_jni("net_jni_headers") {
+    # quic_server links this code.
+    use_weak_called_by_natives = true
     sources = [
       "android/java/src/org/chromium/net/AndroidCertVerifyResult.java",
       "android/java/src/org/chromium/net/AndroidKeyStore.java",
@@ -2765,6 +2811,7 @@ if (!is_ios) {
       "//url",
     ]
   }
+
   executable("quic_server") {
     testonly = true
     sources = [
@@ -2864,6 +2911,7 @@ target(_test_target_type, "net_unittests") {
     "base/ip_address_unittest.cc",
     "base/ip_address_util_unittest.cc",
     "base/ip_endpoint_unittest.cc",
+    "base/is_potentially_trustworthy_unittest.cc",
     "base/isolation_info_unittest.cc",
     "base/load_flags_to_string_unittest.cc",
     "base/lookup_string_in_fixed_set_unittest.cc",
@@ -2968,15 +3016,13 @@ target(_test_target_type, "net_unittests") {
     "disk_cache/simple/simple_version_upgrade_unittest.cc",
     "filter/filter_source_stream_unittest.cc",
     "filter/gzip_source_stream_unittest.cc",
-    "first_party_sets/addition_overlaps_union_find_unittest.cc",
     "first_party_sets/first_party_set_entry_override_unittest.cc",
-    "first_party_sets/first_party_sets_cache_filter_unittest.cc",
     "first_party_sets/first_party_sets_context_config_unittest.cc",
     "first_party_sets/first_party_sets_validator_unittest.cc",
     "first_party_sets/global_first_party_sets_unittest.cc",
-    "first_party_sets/local_set_declaration_unittest.cc",
     "first_party_sets/sets_mutation_unittest.cc",
     "http/alternative_service_unittest.cc",
+    "http/bidirectional_stream_multinetwork_unittest.cc",
     "http/bidirectional_stream_unittest.cc",
     "http/broken_alternative_services_unittest.cc",
     "http/http_auth_cache_unittest.cc",
@@ -3086,6 +3132,8 @@ target(_test_target_type, "net_unittests") {
     "quic/quic_end_to_end_unittest.cc",
     "quic/quic_http_stream_test.cc",
     "quic/quic_http_utils_test.cc",
+    "quic/quic_migration_attempt_context_unittest.cc",
+    "quic/quic_network_connectivity_tracker_unittest.cc",
     "quic/quic_network_transaction_unittest.cc",
     "quic/quic_proxy_client_socket_test_base.cc",
     "quic/quic_proxy_client_socket_test_base.h",
@@ -3093,6 +3141,7 @@ target(_test_target_type, "net_unittests") {
     "quic/quic_proxy_datagram_client_socket_unittest.cc",
     "quic/quic_session_attempt_manager_unittest.cc",
     "quic/quic_session_key_unittest.cc",
+    "quic/quic_session_pool_async_dns_job_unittest.cc",
     "quic/quic_session_pool_peer.cc",
     "quic/quic_session_pool_peer.h",
     "quic/quic_session_pool_proxy_job_unittest.cc",
@@ -3109,6 +3158,7 @@ target(_test_target_type, "net_unittests") {
     "quic/set_quic_flag_test.cc",
     "quic/test_quic_crypto_client_config_handle.cc",
     "quic/test_quic_crypto_client_config_handle.h",
+    "quic/web_transport_send_stats_tracker_unittest.cc",
     "shared_dictionary/shared_dictionary_header_checker_source_stream_unittest.cc",
     "shared_dictionary/shared_dictionary_isolation_key_unittest.cc",
     "shared_dictionary/shared_dictionary_network_transaction_factory_unittest.cc",
@@ -3122,6 +3172,7 @@ target(_test_target_type, "net_unittests") {
     "socket/connect_job_test_util.cc",
     "socket/connect_job_test_util.h",
     "socket/connect_job_unittest.cc",
+    "socket/delayed_datagram_socket_unittest.cc",
     "socket/delayed_stream_socket_unittest.cc",
     "socket/mock_client_socket_pool_manager.cc",
     "socket/mock_client_socket_pool_manager.h",
@@ -3183,7 +3234,6 @@ target(_test_target_type, "net_unittests") {
     "ssl/ssl_config_service_unittest.cc",
     "ssl/ssl_config_unittest.cc",
     "ssl/ssl_connection_status_flags_unittest.cc",
-    "ssl/ssl_platform_key_util_unittest.cc",
     "test/cert_builder_unittest.cc",
     "test/embedded_test_server/embedded_test_server_unittest.cc",
     "test/embedded_test_server/http_request_unittest.cc",
@@ -3275,6 +3325,7 @@ target(_test_target_type, "net_unittests") {
       "proxy_resolution/win/dhcp_pac_file_adapter_fetcher_win_unittest.cc",
       "proxy_resolution/win/dhcp_pac_file_fetcher_win_unittest.cc",
       "proxy_resolution/win/proxy_config_service_win_unittest.cc",
+      "proxy_resolution/win/proxy_resolver_winhttp_unittest.cc",
       "proxy_resolution/win/windows_system_proxy_resolution_service_unittest.cc",
       "ssl/client_cert_store_win_unittest.cc",
       "ssl/ssl_platform_key_win_unittest.cc",
@@ -3304,6 +3355,7 @@ target(_test_target_type, "net_unittests") {
     "ParseProxyListFuzzer.TestOneInput",
     "QuicheHostnameUtilsFuzzTest.FuzzPropertyNormalizationIsIdempotentForValidSni",
     "QuicVersionsFuzzTest.ParseSerializeParseIdentityProperty",
+    "SchemefulSiteTest.FuzzSchemefulSite",
     "SocketPoolAdditionalCapacityTest.ValidateRandomizedInputs",
     "StructuredHeadersTest.ParseDictionaryParity",
     "StructuredHeadersTest.ParseItemParity",
@@ -3334,6 +3386,8 @@ target(_test_target_type, "net_unittests") {
     "//net/cert:root_store_proto_lite",
     "//net/dns:tests",
     "//net/dns/public:tests",
+    "//net/http:transport_security_state_pins_unittest_data",
+    "//net/http:transport_security_state_pins_unittest_data_default",
     "//net/http:transport_security_state_unittest_data",
     "//net/http:transport_security_state_unittest_data_default",
     "//net/third_party/quiche:quiche_tests",
@@ -3341,6 +3395,8 @@ target(_test_target_type, "net_unittests") {
     "//net/tools/huffman_trie:huffman_trie_generator_sources",
     "//testing/gmock",
     "//testing/gtest",
+    "//testing/libfuzzer/proto:url_proto",
+    "//testing/libfuzzer/proto:url_proto_converter",
     "//third_party/abseil-cpp:absl",
     "//third_party/abseil-cpp:test_support",
     "//third_party/anonymous_tokens:anonymous_tokens_tests",
@@ -3475,11 +3531,13 @@ target(_test_target_type, "net_unittests") {
 
   if (use_nss_certs) {
     sources += [
-      "cert/internal/trust_store_nss_unittest.cc",
       "cert/nss_cert_database_unittest.cc",
       "cert/x509_util_nss_unittest.cc",
     ]
-    if (!is_castos) {
+    if (use_nss_server_certs) {
+      sources += [ "cert/internal/trust_store_nss_unittest.cc" ]
+    }
+    if (use_nss_client_certs) {
       sources += [
         "ssl/client_cert_store_nss_unittest.cc",
         "ssl/ssl_platform_key_nss_unittest.cc",
@@ -3523,6 +3581,7 @@ target(_test_target_type, "net_unittests") {
       "websockets/websocket_handshake_challenge_test.cc",
       "websockets/websocket_handshake_stream_create_helper_test.cc",
       "websockets/websocket_inflater_test.cc",
+      "websockets/websocket_multinetwork_test.cc",
       "websockets/websocket_stream_cookie_test.cc",
       "websockets/websocket_stream_create_test_base.cc",
       "websockets/websocket_stream_create_test_base.h",
@@ -3709,6 +3768,8 @@ target(_test_target_type, "net_unittests") {
       "disk_cache/sql/eviction_candidate_aggregator_unittest.cc",
       "disk_cache/sql/exclusive_operation_coordinator_unittest.cc",
       "disk_cache/sql/indexed_pair_set_unittest.cc",
+      "disk_cache/sql/mock_shared_cache_client_remote.cc",
+      "disk_cache/sql/mock_shared_cache_client_remote.h",
       "disk_cache/sql/sql_async_task_manager_unittest.cc",
       "disk_cache/sql/sql_backend_impl_unittest.cc",
       "disk_cache/sql/sql_persistent_store_in_memory_index_unittest.cc",
@@ -3999,21 +4060,6 @@ fuzzer_test("net_lookup_string_in_fixed_set_fuzzer") {
     "//net/base/registry_controlled_domains:lookup_strings_test_sets",
   ]
   dict = "data/fuzzer_dictionaries/net_get_domain_and_registry_fuzzer.dict"
-}
-
-fuzzer_test("net_base_schemeful_site_fuzzer") {
-  sources = [ "base/schemeful_site_fuzzer.cc" ]
-  deps = [
-    ":net_fuzzer_test_support",
-    "//base",
-    "//net",
-    "//testing/libfuzzer/proto:url_proto",
-    "//testing/libfuzzer/proto:url_proto_converter",
-    "//third_party/libprotobuf-mutator",
-  ]
-
-  # TODO(crbug.com/505034799): Migrate to FUZZ_TEST.
-  is_fuzztest_compatible = false
 }
 
 fuzzer_test("net_cert_ct_decode_signed_certificate_timestamp_fuzzer") {

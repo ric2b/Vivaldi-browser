@@ -17,12 +17,14 @@
 #include "base/check_is_test.h"
 #include "base/command_line.h"
 #include "base/debug/crash_logging.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
 #include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
 #include "components/crx_file/id_util.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -41,12 +43,15 @@
 #include "extensions/browser/extension_user_activation_service.h"
 #include "extensions/browser/extension_util.h"
 #include "extensions/browser/extensions_browser_client.h"
+#include "extensions/browser/lazy_context_id.h"
 #include "extensions/browser/process_manager.h"
 #include "extensions/browser/process_map.h"
 #include "extensions/browser/script_injection_tracker.h"
+#include "extensions/common/api/web_request/web_request_constants.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_api.h"
+#include "extensions/common/extension_features.h"
 #include "extensions/common/extension_id.h"
 #include "extensions/common/extension_urls.h"
 #include "extensions/common/features/feature.h"
@@ -129,6 +134,46 @@ base::debug::CrashKeyString* GetEventNameCrashKey() {
   return crash_key;
 }
 
+// Returns whether a persisted filtered registration for `event_name` matches
+// the active webRequest dispatch mode.
+//
+// When per-context dispatch is enabled, listeners use parent event names
+// (e.g. "webRequest.onBeforeRequest"). When disabled, they use sub-event
+// names (e.g. "webRequest.onBeforeRequest/s1").
+//
+// Mismatched entries remain in prefs so a flag flip or rollback is lossless;
+// they are cleaned up on the extension's next update.
+bool EventMatchesDispatchMode(std::string_view event_name) {
+  if (!event_name.starts_with(kWebRequestEventPrefix)) {
+    // Only webRequest registrations depend on the dispatch mode.
+    return true;
+  }
+  const bool parent_named = !event_name.contains('/');
+  return parent_named ==
+         base::FeatureList::IsEnabled(
+             extensions_features::kWebRequestPerContextEventDispatch);
+}
+
+// Returns a copy of `filtered_events` containing only entries that match the
+// active dispatch mode.
+base::DictValue GetFilteredEventsMatchingDispatchMode(
+    const base::DictValue& filtered_events) {
+  base::DictValue matching_events;
+  for (const auto [event_name, filters] : filtered_events) {
+    if (EventMatchesDispatchMode(event_name)) {
+      matching_events.Set(event_name, filters.Clone());
+    }
+  }
+  return matching_events;
+}
+
+// Returns whether `filtered_events` contains any webRequest registration.
+bool HasFilteredWebRequestEvents(const base::DictValue& filtered_events) {
+  return std::ranges::any_of(filtered_events, [](const auto& entry) {
+    return entry.first.starts_with(kWebRequestEventPrefix);
+  });
+}
+
 }  // namespace
 
 namespace debug {
@@ -159,14 +204,16 @@ void EventRouter::DispatchExtensionMessage(
     const mojom::HostID& host_id,
     int event_id,
     const std::string& event_name,
-    base::ListValue event_args,
+    scoped_refptr<const EventArgs> event_args,
     UserGestureState user_gesture,
     mojom::EventFilteringInfoPtr info,
     mojom::EventDispatcher::DispatchEventCallback callback) {
+  CHECK(event_args);
+  CHECK(info);
   if (host_id.type == mojom::HostID::HostType::kExtensions) {
     NotifyEventDispatched(browser_context,
                           GenerateExtensionIdFromHostId(host_id), event_name,
-                          event_args);
+                          event_args->data);
   }
   auto params = mojom::DispatchEventParams::New();
   params->worker_thread_id = worker_thread_id;
@@ -182,7 +229,7 @@ void EventRouter::DispatchExtensionMessage(
 void EventRouter::RouteDispatchEvent(
     content::RenderProcessHost* rph,
     mojom::DispatchEventParamsPtr params,
-    base::ListValue event_args,
+    scoped_refptr<const EventArgs> event_args,
     mojom::EventDispatcher::DispatchEventCallback callback) {
   CHECK(observed_process_set_.contains(rph));
 
@@ -231,8 +278,8 @@ std::string EventRouter::GetBaseEventName(const std::string& full_event_name) {
 
 // static
 bool EventRouter::IsSubEventName(std::string_view event) {
-  return (event.starts_with("webRequest.") ||
-          event.starts_with("webViewInternal.")) &&
+  return (event.starts_with(kWebRequestEventPrefix) ||
+          event.starts_with(kWebViewEventPrefix)) &&
          event.contains("/");
 }
 
@@ -244,9 +291,11 @@ void EventRouter::DispatchEventToSender(
     const std::string& event_name,
     int worker_thread_id,
     int64_t service_worker_version_id,
-    base::ListValue event_args,
+    scoped_refptr<const EventArgs> event_args,
     mojom::EventFilteringInfoPtr info) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK(event_args);
+  CHECK(info);
   int event_id = g_extension_event_id.GetNext();
 
   auto* registry = ExtensionRegistry::Get(browser_context);
@@ -424,6 +473,38 @@ bool EventRouter::CanProcessAccessOrigin(RenderProcessHost& process,
                                url::Origin::Create(url));
 }
 
+void EventRouter::ReportUnauthorizedExtensionProcess(
+    const ExtensionId& extension_id,
+    RenderProcessHost& process) {
+  SCOPED_CRASH_KEY_STRING64("EventRouter", "extension_id", extension_id);
+
+  SCOPED_CRASH_KEY_BOOL(
+      "EventRouter", "cpsp_allows_origin",
+      CanProcessAccessOrigin(
+          process, Extension::GetBaseURLFromExtensionId(extension_id)));
+
+  // The extension that `ProcessMap` currently associates with `process`.
+  ProcessMap* process_map = ProcessMap::Get(browser_context_);
+  SCOPED_CRASH_KEY_STRING64(
+      "EventRouter", "process_map_entry",
+      process_map ? process_map->GetExtensionIdForProcess(process.GetID())
+                        .value_or("none")
+                  : "none");
+
+  // Whether ProcessManager tracks a worker for this extension in `process`.
+  ProcessManager* process_manager = ProcessManager::Get(browser_context_);
+  const bool worker_known =
+      process_manager &&
+      std::ranges::any_of(
+          process_manager->GetServiceWorkersForExtension(extension_id),
+          [&process](const WorkerId& worker_id) {
+            return worker_id.render_process_id == process.GetID();
+          });
+  SCOPED_CRASH_KEY_BOOL("EventRouter", "worker_known", worker_known);
+
+  receivers_.ReportBadMessage(kEventListenerWithUnauthorizedExtensionID);
+}
+
 bool EventRouter::ValidateMainThreadListenerOwner(
     const mojom::EventListenerOwner& listener_owner,
     RenderProcessHost& process,
@@ -446,7 +527,7 @@ bool EventRouter::ValidateMainThreadListenerOwner(
             : IsProcessAuthorizedForMainThreadExtensionListener(extension_id,
                                                                 process);
     if (!is_authorized) {
-      receivers_.ReportBadMessage(kEventListenerWithUnauthorizedExtensionID);
+      ReportUnauthorizedExtensionProcess(extension_id, process);
       return false;
     }
     return true;
@@ -489,7 +570,7 @@ bool EventRouter::ValidateServiceWorkerListenerForExtension(
   // state. A process that merely ran an extension content or user script is not
   // authorized to mutate that state.
   if (!IsProcessAuthorizedForExtensionProcessListener(extension_id, process)) {
-    receivers_.ReportBadMessage(kEventListenerWithUnauthorizedExtensionID);
+    ReportUnauthorizedExtensionProcess(extension_id, process);
     return false;
   }
 
@@ -562,7 +643,7 @@ void EventRouter::AddLazyListenerForMainThread(const ExtensionId& extension_id,
   }
 
   if (!IsProcessAuthorizedForExtensionProcessListener(extension_id, *process)) {
-    receivers_.ReportBadMessage(kEventListenerWithUnauthorizedExtensionID);
+    ReportUnauthorizedExtensionProcess(extension_id, *process);
     return;
   }
 
@@ -719,7 +800,7 @@ void EventRouter::RemoveLazyListenerForMainThread(
   }
 
   if (!IsProcessAuthorizedForExtensionProcessListener(extension_id, *process)) {
-    receivers_.ReportBadMessage(kEventListenerWithUnauthorizedExtensionID);
+    ReportUnauthorizedExtensionProcess(extension_id, *process);
     return;
   }
 
@@ -1213,7 +1294,8 @@ void EventRouter::RemoveFilterFromEvent(const std::string& event_name,
   ExtensionPrefs::ScopedDictionaryUpdate update(
       extension_prefs_, extension_id,
       is_for_service_worker ? kFilteredServiceWorkerEvents : kFilteredEvents);
-  auto filtered_events = update.Create();
+  // Use Get() instead of Create() so removals do not create the preference.
+  auto filtered_events = update.Get();
   base::ListValue* filter_list = nullptr;
   if (!filtered_events ||
       !filtered_events->GetListWithoutPathExpansion(event_name, &filter_list)) {
@@ -1224,6 +1306,12 @@ void EventRouter::RemoveFilterFromEvent(const std::string& event_name,
   auto it = std::ranges::find(*filter_list, filter, get_dict);
   if (it != filter_list->end()) {
     filter_list->erase(it);
+  }
+  // Erase the entry when its filter list is empty. Avoid path expansion because
+  // event names can contain '.'.
+  if (filter_list->empty()) {
+    filtered_events->RemoveWithoutPathExpansion(event_name,
+                                                /*out_value=*/nullptr);
   }
 }
 
@@ -1314,7 +1402,7 @@ void EventRouter::DispatchEventImpl(const std::string& restrict_to_extension_id,
   }
 
   EventDispatchHelper::DispatchEvent(
-      *browser_context_, listeners_,
+      *browser_context_, listeners_, listener_registration_phases_,
       base::BindRepeating(&EventRouter::DispatchPendingEvent,
                           weak_factory_.GetWeakPtr()),
       base::BindRepeating(&EventRouter::DispatchEventToProcess,
@@ -1413,11 +1501,23 @@ void EventRouter::DispatchEventToProcess(const ExtensionId& extension_id,
   CHECK(event->will_dispatch_callback.is_null());
 
   int event_id = g_extension_event_id.GetNext();
+
+  const bool is_service_worker = worker_thread_id != kMainThreadId;
+
+  // Events dispatched during the listener registration phase are queued in the
+  // renderer and must not keep the worker alive: skip the keepalive and ignore
+  // their ack. NOTE: Unlike normal service worker events, which extend
+  // lifetime until acked, in-phase events do not prevent the worker from
+  // stopping at the idle timeout.
+  const bool in_listener_registration_phase =
+      is_service_worker &&
+      listener_registration_phases_.IsStarted(extension_id, *listener_context);
+
   mojom::EventDispatcher::DispatchEventCallback callback;
   // This mirrors the IncrementInFlightEvents below.
-  if (!extension) {
+  if (!extension || in_listener_registration_phase) {
     callback = base::DoNothing();
-  } else if (worker_thread_id != kMainThreadId) {
+  } else if (is_service_worker) {
     callback =
         base::BindOnce(&EventRouter::DecrementInFlightEventsForServiceWorker,
                        weak_factory_.GetWeakPtr(),
@@ -1435,11 +1535,15 @@ void EventRouter::DispatchEventToProcess(const ExtensionId& extension_id,
     callback = base::DoNothing();
   }
 
-  DispatchExtensionMessage(process, worker_thread_id, listener_context,
-                           GenerateHostIdFromExtensionId(extension_id),
-                           event_id, event->event_name,
-                           std::move(event->event_args), event->user_gesture,
-                           std::move(event->filter_info), std::move(callback));
+  CHECK(event->args_ptr());
+  CHECK(event->filter_info);
+  DispatchExtensionMessage(
+      process, worker_thread_id, listener_context,
+      GenerateHostIdFromExtensionId(extension_id), event_id, event->event_name,
+      event->args_ptr(), event->user_gesture,
+      test_observers_.empty() ? std::move(event->filter_info)
+                              : event->filter_info.Clone(),
+      std::move(callback));
 
   if (!event->did_dispatch_callback.is_null()) {
     event->did_dispatch_callback.Run(
@@ -1448,24 +1552,19 @@ void EventRouter::DispatchEventToProcess(const ExtensionId& extension_id,
   }
 
   for (TestObserver& observer : test_observers_) {
-    // TODO(andreaorru): the event passed here is missing `event_args` and
-    // `filter_info` since they were moved during the call to
-    // `DispatchExtensionMessage`. We could instead make a copy if
-    // `test_observers_` is not empty, if required.
     observer.OnDidDispatchEventToProcess(*event, process->GetDeprecatedID());
   }
 
-  // TODO(lazyboy): This is wrong for extensions SW events. We need to:
-  // 1. Increment worker ref count
-  // 2. Add EventAck IPC to decrement that ref count.
   if (extension) {
     ReportEvent(event->histogram_value, extension, did_enqueue);
 
-    IncrementInFlightEvents(
-        listener_context, process, extension, event_id, event->event_name,
-        event->dispatch_start_time, service_worker_version_id, worker_thread_id,
-        EventDispatchSource::kDispatchEventToProcess,
-        event->lazy_background_active_on_dispatch, event->histogram_value);
+    if (!in_listener_registration_phase) {
+      IncrementInFlightEvents(
+          listener_context, process, extension, event_id, event->event_name,
+          event->dispatch_start_time, service_worker_version_id,
+          worker_thread_id, EventDispatchSource::kDispatchEventToProcess,
+          event->lazy_background_active_on_dispatch, event->histogram_value);
+    }
   }
 }
 
@@ -1664,17 +1763,26 @@ void EventRouter::DispatchPendingEvent(
   // the webRequest API (since a bug there can result in a request hanging
   // indefinitely). We don't do this in all cases yet because extensions may be
   // unknowingly relying on this behavior for listeners registered
-  // asynchronously (which is not supported, but may be happening).
-  bool check_for_specific_event =
-      base::StartsWith(event->event_name, "webRequest");
-  bool dispatch_to_process =
-      check_for_specific_event
+  // asynchronously (which is only supported with the
+  // `background.async_listener_registration` opt-in, but may be happening
+  // without it).
+  const bool has_process_listener =
+      base::StartsWith(event->event_name, "webRequest")
           ? listeners_.HasProcessListenerForEvent(
                 params->render_process_host, params->worker_thread_id,
                 params->extension_id, event->event_name)
           : listeners_.HasProcessListener(params->render_process_host,
                                           params->worker_thread_id,
                                           params->extension_id);
+
+  // During the listener registration phase, dispatch without checking for
+  // active process listeners. The renderer queues events until registration
+  // completes and drops any that lack a registered listener.
+  const bool dispatch_to_process =
+      has_process_listener ||
+      listener_registration_phases_.IsStarted(
+          params->extension_id,
+          *params->render_process_host->GetBrowserContext());
 
   if (dispatch_to_process) {
     DispatchEventToProcess(
@@ -1684,7 +1792,9 @@ void EventRouter::DispatchPendingEvent(
   } else if (event->cannot_dispatch_callback) {
     // Even after spinning up the lazy background context, there's no registered
     // event. This can happen if the extension asynchronously registers event
-    // listeners. In this case, notify the caller (if they subscribed via a
+    // listeners (which is only supported with the
+    // `background.async_listener_registration` opt-in, but may be happening
+    // without it). In this case, notify the caller (if they subscribed via a
     // callback) and drop the event.
     // TODO(crbug.com/40954888): We should provide feedback to
     // developers (e.g. emit a warning) when an event has no listeners.
@@ -1777,20 +1887,49 @@ void EventRouter::OnExtensionLoaded(content::BrowserContext* browser_context,
                                          /*is_for_service_worker=*/true,
                                          registered_worker_events);
 
+  // Restore only the filtered registrations that match the active dispatch
+  // mode; see `EventMatchesDispatchMode()`.
+  // TODO(crbug.com/494684626): remove once the legacy path is gone.
+  bool has_persisted_web_request_events = false;
+  bool has_matching_web_request_events = false;
   const base::DictValue* filtered_events =
       GetFilteredEvents(extension->id(), RegisteredEventType::kLazy);
   if (filtered_events) {
+    const base::DictValue matching_events =
+        GetFilteredEventsMatchingDispatchMode(*filtered_events);
+    has_persisted_web_request_events |=
+        HasFilteredWebRequestEvents(*filtered_events);
+    has_matching_web_request_events |=
+        HasFilteredWebRequestEvents(matching_events);
     listeners_.LoadFilteredLazyListeners(browser_context, extension->id(),
                                          /*is_for_service_worker=*/false,
-                                         *filtered_events);
+                                         matching_events);
   }
 
   const base::DictValue* filtered_worker_events =
       GetFilteredEvents(extension->id(), RegisteredEventType::kServiceWorker);
   if (filtered_worker_events) {
+    const base::DictValue matching_events =
+        GetFilteredEventsMatchingDispatchMode(*filtered_worker_events);
+    has_persisted_web_request_events |=
+        HasFilteredWebRequestEvents(*filtered_worker_events);
+    has_matching_web_request_events |=
+        HasFilteredWebRequestEvents(matching_events);
     listeners_.LoadFilteredLazyListeners(browser_context, extension->id(),
                                          /*is_for_service_worker=*/true,
-                                         *filtered_worker_events);
+                                         matching_events);
+  }
+
+  // If all persisted webRequest registrations were skipped due to a dispatch
+  // mode mismatch, the extension would never wake for incoming requests. Wake
+  // its lazy context once so it can re-register listeners under the active
+  // dispatch mode; subsequent loads will find valid registrations and will not
+  // wake the context again.
+  if (has_persisted_web_request_events && !has_matching_web_request_events &&
+      BackgroundInfo::HasLazyContext(extension)) {
+    const auto context_id =
+        LazyContextId::ForExtension(browser_context, extension);
+    context_id.GetTaskQueue()->AddPendingTask(context_id, base::DoNothing());
   }
 }
 
@@ -1799,9 +1938,13 @@ void EventRouter::OnExtensionUnloaded(content::BrowserContext* browser_context,
                                       UnloadedExtensionReason reason) {
   // Remove all registered listeners from our cache.
   listeners_.RemoveListenersForExtension(extension->id());
+
+  // Drop registration phases across all contexts on unload.
+  listener_registration_phases_.RemoveAllForExtension(extension->id());
 }
 
 void EventRouter::OnStoppedTrackingServiceWorkerInstance(
+    content::BrowserContext& browser_context,
     const WorkerId& worker_id) {
   // Remove any active listeners since they are no longer guaranteed to be ready
   // to receive events.
@@ -1912,16 +2055,57 @@ Event::Event(events::HistogramValue histogram_value,
              mojom::EventFilteringInfoPtr info,
              bool lazy_background_active_on_dispatch,
              base::TimeTicks dispatch_start_time)
+    : Event(histogram_value,
+            event_name,
+            base::MakeRefCounted<EventArgs>(std::move(event_args)),
+            restrict_to_browser_context,
+            restrict_to_context_type,
+            event_url,
+            user_gesture,
+            std::move(info),
+            lazy_background_active_on_dispatch,
+            dispatch_start_time) {}
+
+Event::Event(events::HistogramValue histogram_value,
+             std::string_view event_name,
+             scoped_refptr<const EventArgs> event_args)
+    : Event(histogram_value, event_name, std::move(event_args), nullptr) {}
+
+Event::Event(events::HistogramValue histogram_value,
+             std::string_view event_name,
+             scoped_refptr<const EventArgs> event_args,
+             content::BrowserContext* restrict_to_browser_context,
+             std::optional<mojom::ContextType> restrict_to_context_type)
+    : Event(histogram_value,
+            event_name,
+            std::move(event_args),
+            restrict_to_browser_context,
+            restrict_to_context_type,
+            GURL(),
+            EventRouter::UserGestureState::kUnknown,
+            mojom::EventFilteringInfo::New()) {}
+
+Event::Event(events::HistogramValue histogram_value,
+             std::string_view event_name,
+             scoped_refptr<const EventArgs> event_args,
+             content::BrowserContext* restrict_to_browser_context,
+             std::optional<mojom::ContextType> restrict_to_context_type,
+             const GURL& event_url,
+             EventRouter::UserGestureState user_gesture,
+             mojom::EventFilteringInfoPtr info,
+             bool lazy_background_active_on_dispatch,
+             base::TimeTicks dispatch_start_time)
     : histogram_value(histogram_value),
       event_name(event_name),
-      event_args(std::move(event_args)),
       restrict_to_browser_context(restrict_to_browser_context),
       restrict_to_context_type(restrict_to_context_type),
       event_url(event_url),
       dispatch_start_time(dispatch_start_time),
       lazy_background_active_on_dispatch(lazy_background_active_on_dispatch),
       user_gesture(user_gesture),
-      filter_info(std::move(info)) {
+      filter_info(info ? std::move(info) : mojom::EventFilteringInfo::New()),
+      event_args_(event_args ? std::move(event_args)
+                             : base::MakeRefCounted<EventArgs>()) {
   DCHECK_NE(events::UNKNOWN, histogram_value)
       << "events::UNKNOWN cannot be used as a histogram value.\n"
       << "If this is a test, use events::FOR_TEST.\n"
@@ -1932,12 +2116,29 @@ Event::Event(events::HistogramValue histogram_value,
 
 Event::~Event() = default;
 
-std::unique_ptr<Event> Event::CopySelectively(bool copy_event_args,
-                                              bool copy_filter_info) const {
-  auto copied_event_args =
-      copy_event_args ? event_args.Clone() : base::ListValue();
-  auto copied_filter_info =
-      copy_filter_info ? filter_info.Clone() : mojom::EventFilteringInfo::New();
+std::unique_ptr<Event> Event::CopySelectively(
+    std::optional<base::ListValue> modified_event_args,
+    mojom::EventFilteringInfoPtr modified_filter_info) const {
+  scoped_refptr<const EventArgs> copied_event_args;
+  if (modified_event_args.has_value()) {
+    copied_event_args =
+        base::MakeRefCounted<EventArgs>(std::move(*modified_event_args));
+  } else if (base::FeatureList::IsEnabled(
+                 extensions_features::kShareEventArgsOnDispatch)) {
+    copied_event_args = event_args_;
+  } else {
+    copied_event_args =
+        base::MakeRefCounted<EventArgs>(event_args_->data.Clone());
+  }
+
+  mojom::EventFilteringInfoPtr copied_filter_info;
+  if (modified_filter_info) {
+    copied_filter_info = std::move(modified_filter_info);
+  } else if (filter_info) {
+    copied_filter_info = filter_info.Clone();
+  } else {
+    copied_filter_info = mojom::EventFilteringInfo::New();
+  }
 
   auto copy = std::make_unique<Event>(
       histogram_value, event_name, std::move(copied_event_args),
@@ -1954,8 +2155,8 @@ std::unique_ptr<Event> Event::CopySelectively(bool copy_event_args,
   return copy;
 }
 
-std::unique_ptr<Event> Event::DeepCopy() const {
-  return CopySelectively(true, true);
+std::unique_ptr<Event> Event::Clone() const {
+  return CopySelectively();
 }
 
 // This constructor is only used by tests, for non-ServiceWorker context

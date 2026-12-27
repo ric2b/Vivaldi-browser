@@ -15,7 +15,10 @@ import * as Trace from '../../models/trace/trace.js';
 import * as Workspace from '../../models/workspace/workspace.js';
 import * as TraceBounds from '../../services/trace_bounds/trace_bounds.js';
 import * as Tracing from '../../services/tracing/tracing.js';
-import {dispatchClickEvent, renderElementIntoDOM} from '../../testing/DOMHelpers.js';
+import {
+  dispatchClickEvent,
+  renderElementIntoDOM,
+} from '../../testing/DOMHelpers.js';
 import {
   deinitializeGlobalVars,
   initializeGlobalVars,
@@ -40,6 +43,10 @@ async function contentDataToFile(contentData: TextUtils.ContentData.ContentData)
 }
 
 describe('TimelinePanel', function() {
+  if (this.timeout() > 0) {
+    this.timeout(30_000);
+  }
+
   before(async () => {
     await initializeGlobalVars();
   });
@@ -244,7 +251,7 @@ describe('TimelinePanel', function() {
     // contains values that are `undefined` which do not exist in the JSON
     // version.
     const file = await contentDataToFile(contentData);
-    for (const k in file) {
+    for (const k in file.metadata) {
       const key = k as keyof Trace.Types.File.MetaData;
       assert.deepEqual(file.metadata[key], metadata[key]);
     }
@@ -515,15 +522,15 @@ describe('TimelinePanel', function() {
         await timeline.loadingComplete(traceEvents as Trace.Types.Events.Event[], null, metadata);
 
         // 7192505913775043000.8 matches a chrome-extension script in the trace
-        let extensionTracesWithContent = traceEvents.filter(value => {
+        let extensionEventsWithContent = traceEvents.filter(value => {
           return value.cat === 'disabled-by-default-devtools.v8-source-rundown-sources' &&
               `${(value as Trace.Types.Events.RundownScriptSource).args.data.isolate}.${
                   (value as Trace.Types.Events.RundownScriptSource).args.data.scriptId}` === '7192505913775043000.8';
         });
 
         // loading the trace and verifying the chrome extension script has associated source text
-        let castedEvent = (extensionTracesWithContent[0] as Trace.Types.Events.RundownScriptSource);
-        assert.lengthOf(extensionTracesWithContent, 1);
+        let castedEvent = (extensionEventsWithContent[0] as Trace.Types.Events.RundownScriptSource);
+        assert.lengthOf(extensionEventsWithContent, 1);
         assert.isDefined(castedEvent.args.data.sourceText);
 
         await timeline.saveToFile({
@@ -543,25 +550,25 @@ describe('TimelinePanel', function() {
         assert.isDefined(file.metadata.enhancedTraceVersion);
 
         // getting the same trace as before, but this time after saving has happened.
-        extensionTracesWithContent = file.traceEvents?.filter(value => {
+        extensionEventsWithContent = file.traceEvents?.filter(value => {
           return value.cat === 'disabled-by-default-devtools.v8-source-rundown-sources' &&
               `${(value as Trace.Types.Events.RundownScriptSource).args.data.isolate}.${
                   (value as Trace.Types.Events.RundownScriptSource).args.data.scriptId}` === '7192505913775043000.8';
         });
 
         // the associated source text is now undefined from the chrome-extension script
-        castedEvent = (extensionTracesWithContent[0] as Trace.Types.Events.RundownScriptSource);
-        assert.lengthOf(extensionTracesWithContent, 1);
+        castedEvent = (extensionEventsWithContent[0] as Trace.Types.Events.RundownScriptSource);
+        assert.lengthOf(extensionEventsWithContent, 1);
         assert.isUndefined(castedEvent.args.data.sourceText);
 
         // non-extension script content is still present (7192505913775043000.10)
-        extensionTracesWithContent = file.traceEvents?.filter(value => {
+        extensionEventsWithContent = file.traceEvents?.filter(value => {
           return value.cat === 'disabled-by-default-devtools.v8-source-rundown-sources' &&
               `${(value as Trace.Types.Events.RundownScriptSource).args.data.isolate}.${
                   (value as Trace.Types.Events.RundownScriptSource).args.data.scriptId}` === '7192505913775043000.10';
         });
-        castedEvent = (extensionTracesWithContent[0] as Trace.Types.Events.RundownScriptSource);
-        assert.lengthOf(extensionTracesWithContent, 1);
+        castedEvent = (extensionEventsWithContent[0] as Trace.Types.Events.RundownScriptSource);
+        assert.lengthOf(extensionEventsWithContent, 1);
         assert.isDefined(castedEvent.args.data.sourceText);
       });
 
@@ -585,11 +592,11 @@ describe('TimelinePanel', function() {
         const file = await contentDataToFile(contentData);
         assert.isDefined(file.metadata.enhancedTraceVersion);
 
-        const totalSourceMapsWithChromExtensionProtocol = file.metadata.sourceMaps?.filter(value => {
-          value.url.startsWith('chrome-extension:');
+        const chromeExtensionSourceMaps = file.metadata.sourceMaps?.filter(value => {
+          return value.url.startsWith('chrome-extension:');
         });
-        assert.isNotNull(totalSourceMapsWithChromExtensionProtocol);
-        assert.strictEqual(totalSourceMapsWithChromExtensionProtocol?.length, 0);
+        assert.isNotNull(chromeExtensionSourceMaps);
+        assert.strictEqual(chromeExtensionSourceMaps?.length, 0);
       });
     });
   });
@@ -603,5 +610,128 @@ describe('TimelinePanel', function() {
     const parsedTrace = traceModel.parsedTrace();
     assert.isOk(parsedTrace);
     assert.isTrue(Tracing.FreshRecording.Tracker.instance().recordingIsFresh(parsedTrace));
+  });
+
+  describe('console.profile confirmation dialog', () => {
+    it('loads CPU profile when user accepts confirmation dialog', async function() {
+      const showDialogStub = sinon.stub(UI.UIUtils.ConfirmDialog, 'show').resolves(true);
+      const loadFromCpuProfileStub =
+          sinon.stub(timeline, 'loadFromCpuProfile' as keyof Timeline.TimelinePanel.TimelinePanel);
+      const showViewStub = sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView').resolves();
+      const fakeCpuProfile = {} as Protocol.Profiler.Profile;
+
+      const revealer = new Timeline.TimelinePanel.ProfileFinishedRevealer();
+      await revealer.reveal({
+        title: 'Test Profile',
+        cpuProfile: fakeCpuProfile,
+      } as SDK.CPUProfilerModel.ProfileFinishedData);
+
+      sinon.assert.calledOnce(showDialogStub);
+      assert.strictEqual(showDialogStub.getCall(0).args[0],
+                         'Do you want to load the recorded CPU profile "Test Profile" into the Performance panel?');
+      assert.strictEqual(showDialogStub.getCall(0).args[1], 'Load CPU profile?');
+      assert.isUndefined(showDialogStub.getCall(0).args[2]);
+      assert.deepEqual(showDialogStub.getCall(0).args[3], {jslogContext: 'load-cpu-profile-confirmation'});
+      sinon.assert.calledOnceWithExactly(loadFromCpuProfileStub, fakeCpuProfile, 'Test Profile');
+      sinon.assert.calledOnceWithExactly(showViewStub, 'timeline');
+    });
+
+    it('does not load CPU profile when user rejects confirmation dialog', async function() {
+      const showDialogStub = sinon.stub(UI.UIUtils.ConfirmDialog, 'show').resolves(false);
+      const loadFromCpuProfileStub =
+          sinon.stub(timeline, 'loadFromCpuProfile' as keyof Timeline.TimelinePanel.TimelinePanel);
+      const fakeCpuProfile = {} as Protocol.Profiler.Profile;
+
+      const revealer = new Timeline.TimelinePanel.ProfileFinishedRevealer();
+      await revealer.reveal({
+        title: 'Test Profile',
+        cpuProfile: fakeCpuProfile,
+      } as SDK.CPUProfilerModel.ProfileFinishedData);
+
+      sinon.assert.calledOnce(showDialogStub);
+      sinon.assert.notCalled(loadFromCpuProfileStub);
+    });
+
+    it('falls back to "Untitled" when profile title is empty', async function() {
+      const showDialogStub = sinon.stub(UI.UIUtils.ConfirmDialog, 'show').resolves(true);
+      sinon.stub(timeline, 'loadFromCpuProfile' as keyof Timeline.TimelinePanel.TimelinePanel);
+      sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView').resolves();
+      const fakeCpuProfile = {} as Protocol.Profiler.Profile;
+
+      const revealer = new Timeline.TimelinePanel.ProfileFinishedRevealer();
+      await revealer.reveal({
+        title: '',
+        cpuProfile: fakeCpuProfile,
+      } as SDK.CPUProfilerModel.ProfileFinishedData);
+
+      sinon.assert.calledOnce(showDialogStub);
+      assert.strictEqual(showDialogStub.getCall(0).args[0],
+                         'Do you want to load the recorded CPU profile "Untitled" into the Performance panel?');
+    });
+
+    it('queues confirmation dialogs sequentially', async function() {
+      let resolveFirstDialog!: (value: boolean) => void;
+      const firstDialogPromise = new Promise<boolean>(resolve => {
+        resolveFirstDialog = resolve;
+      });
+
+      const showDialogStub = sinon.stub(UI.UIUtils.ConfirmDialog, 'show');
+      showDialogStub.onFirstCall().returns(firstDialogPromise);
+      showDialogStub.onSecondCall().resolves(true);
+
+      sinon.stub(timeline, 'loadFromCpuProfile' as keyof Timeline.TimelinePanel.TimelinePanel);
+      sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView').resolves();
+      const fakeCpuProfile = {} as Protocol.Profiler.Profile;
+
+      const revealer1 = new Timeline.TimelinePanel.ProfileFinishedRevealer();
+      const revealer2 = new Timeline.TimelinePanel.ProfileFinishedRevealer();
+
+      const p1 = revealer1.reveal({title: 'Profile 1', cpuProfile: fakeCpuProfile} as
+                                  SDK.CPUProfilerModel.ProfileFinishedData);
+      const p2 = revealer2.reveal({title: 'Profile 2', cpuProfile: fakeCpuProfile} as
+                                  SDK.CPUProfilerModel.ProfileFinishedData);
+
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      sinon.assert.calledOnce(showDialogStub);
+
+      resolveFirstDialog(true);
+      await p1;
+      await p2;
+
+      sinon.assert.calledTwice(showDialogStub);
+      assert.strictEqual(showDialogStub.getCall(1).args[0],
+                         'Do you want to load the recorded CPU profile "Profile 2" into the Performance panel?');
+    });
+
+    it('continues processing subsequent profiles even if a previous profile load fails', async function() {
+      const showDialogStub = sinon.stub(UI.UIUtils.ConfirmDialog, 'show').resolves(true);
+      const showViewStub = sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView');
+      showViewStub.onFirstCall().rejects(new Error('Failed to show view'));
+      showViewStub.onSecondCall().resolves();
+
+      sinon.stub(timeline, 'loadFromCpuProfile' as keyof Timeline.TimelinePanel.TimelinePanel);
+      const fakeCpuProfile = {} as Protocol.Profiler.Profile;
+
+      const revealer1 = new Timeline.TimelinePanel.ProfileFinishedRevealer();
+      const revealer2 = new Timeline.TimelinePanel.ProfileFinishedRevealer();
+
+      const p1 = revealer1.reveal({title: 'Profile 1', cpuProfile: fakeCpuProfile} as
+                                  SDK.CPUProfilerModel.ProfileFinishedData);
+      const p2 = revealer2.reveal({title: 'Profile 2', cpuProfile: fakeCpuProfile} as
+                                  SDK.CPUProfilerModel.ProfileFinishedData);
+
+      let p1Error: Error|null = null;
+      try {
+        await p1;
+      } catch (err) {
+        p1Error = err as Error;
+      }
+      assert.isNotNull(p1Error);
+      assert.strictEqual(p1Error?.message, 'Failed to show view');
+      await p2;
+
+      sinon.assert.calledTwice(showDialogStub);
+    });
   });
 });

@@ -33,26 +33,28 @@ namespace Eigen {
 template <typename Derived>
 class DiagonalBase : public EigenBase<Derived> {
  public:
-  typedef typename internal::traits<Derived>::DiagonalVectorType DiagonalVectorType;
-  typedef typename DiagonalVectorType::Scalar Scalar;
-  typedef typename DiagonalVectorType::RealScalar RealScalar;
-  typedef typename internal::traits<Derived>::StorageKind StorageKind;
-  typedef typename internal::traits<Derived>::StorageIndex StorageIndex;
+  using DiagonalVectorType = typename internal::traits<Derived>::DiagonalVectorType;
+  using Scalar = typename DiagonalVectorType::Scalar;
+  using RealScalar = typename DiagonalVectorType::RealScalar;
+  using StorageKind = typename internal::traits<Derived>::StorageKind;
+  using StorageIndex = typename internal::traits<Derived>::StorageIndex;
 
   enum {
     RowsAtCompileTime = DiagonalVectorType::SizeAtCompileTime,
     ColsAtCompileTime = DiagonalVectorType::SizeAtCompileTime,
     MaxRowsAtCompileTime = DiagonalVectorType::MaxSizeAtCompileTime,
     MaxColsAtCompileTime = DiagonalVectorType::MaxSizeAtCompileTime,
+    SizeAtCompileTime = internal::size_at_compile_time(RowsAtCompileTime, ColsAtCompileTime),
+    MaxSizeAtCompileTime = internal::size_at_compile_time(MaxRowsAtCompileTime, MaxColsAtCompileTime),
     IsVectorAtCompileTime = 0,
     Flags = NoPreferredStorageOrderBit
   };
 
-  typedef Matrix<Scalar, RowsAtCompileTime, ColsAtCompileTime, 0, MaxRowsAtCompileTime, MaxColsAtCompileTime>
-      DenseMatrixType;
-  typedef DenseMatrixType DenseType;
-  typedef DiagonalMatrix<Scalar, DiagonalVectorType::SizeAtCompileTime, DiagonalVectorType::MaxSizeAtCompileTime>
-      PlainObject;
+  using DenseMatrixType =
+      Matrix<Scalar, RowsAtCompileTime, ColsAtCompileTime, 0, MaxRowsAtCompileTime, MaxColsAtCompileTime>;
+  using DenseType = DenseMatrixType;
+  using PlainObject =
+      DiagonalMatrix<Scalar, DiagonalVectorType::SizeAtCompileTime, DiagonalVectorType::MaxSizeAtCompileTime>;
 
   /** \returns a const reference to the derived object. */
   EIGEN_DEVICE_FUNC inline const Derived& derived() const { return *static_cast<const Derived*>(this); }
@@ -90,7 +92,7 @@ class DiagonalBase : public EigenBase<Derived> {
 
   template <typename OtherDerived>
   using DiagonalProductReturnType = DiagonalWrapper<const EIGEN_CWISE_BINARY_RETURN_TYPE(
-      DiagonalVectorType, typename OtherDerived::DiagonalVectorType, product)>;
+      DiagonalVectorType, typename OtherDerived::DiagonalVectorType, internal::scalar_product_op)>;
 
   /** \returns the diagonal matrix product of \c *this by the diagonal matrix \a other */
   template <typename OtherDerived>
@@ -107,16 +109,16 @@ class DiagonalBase : public EigenBase<Derived> {
     return diagonal().cwiseInverse().asDiagonal();
   }
 
-  using DiagonalScaleReturnType =
-      DiagonalWrapper<const EIGEN_EXPR_BINARYOP_SCALAR_RETURN_TYPE(DiagonalVectorType, Scalar, product)>;
+  using DiagonalScaleReturnType = DiagonalWrapper<const EIGEN_EXPR_BINARYOP_SCALAR_RETURN_TYPE(
+      DiagonalVectorType, Scalar, internal::scalar_product_op)>;
 
   /** \returns the product of \c *this by the scalar \a scalar */
   EIGEN_DEVICE_FUNC inline const DiagonalScaleReturnType operator*(const Scalar& scalar) const {
     return (diagonal() * scalar).asDiagonal();
   }
 
-  using ScaleDiagonalReturnType =
-      DiagonalWrapper<const EIGEN_SCALAR_BINARYOP_EXPR_RETURN_TYPE(Scalar, DiagonalVectorType, product)>;
+  using ScaleDiagonalReturnType = DiagonalWrapper<const EIGEN_SCALAR_BINARYOP_EXPR_RETURN_TYPE(
+      Scalar, DiagonalVectorType, internal::scalar_product_op)>;
 
   /** \returns the product of a scalar and the diagonal matrix \a other */
   EIGEN_DEVICE_FUNC friend inline const ScaleDiagonalReturnType operator*(const Scalar& scalar,
@@ -126,7 +128,7 @@ class DiagonalBase : public EigenBase<Derived> {
 
   template <typename OtherDerived>
   using DiagonalSumReturnType = DiagonalWrapper<const EIGEN_CWISE_BINARY_RETURN_TYPE(
-      DiagonalVectorType, typename OtherDerived::DiagonalVectorType, sum)>;
+      DiagonalVectorType, typename OtherDerived::DiagonalVectorType, internal::scalar_sum_op)>;
 
   /** \returns the sum of \c *this and the diagonal matrix \a other */
   template <typename OtherDerived>
@@ -137,13 +139,46 @@ class DiagonalBase : public EigenBase<Derived> {
 
   template <typename OtherDerived>
   using DiagonalDifferenceReturnType = DiagonalWrapper<const EIGEN_CWISE_BINARY_RETURN_TYPE(
-      DiagonalVectorType, typename OtherDerived::DiagonalVectorType, difference)>;
+      DiagonalVectorType, typename OtherDerived::DiagonalVectorType, internal::scalar_difference_op)>;
 
   /** \returns the difference of \c *this and the diagonal matrix \a other */
   template <typename OtherDerived>
   EIGEN_DEVICE_FUNC inline const DiagonalDifferenceReturnType<OtherDerived> operator-(
       const DiagonalBase<OtherDerived>& other) const {
     return (diagonal() - other.diagonal()).asDiagonal();
+  }
+
+  // Sums with a dense matrix are lazy: the diagonal is read through its index-based evaluator and no dense
+  // copy of it is formed, so `A + D` composes with the enclosing expression like `A + B` does.
+
+  /** \returns the lazy sum of the dense matrix \a lhs and the diagonal matrix \a rhs */
+  template <typename OtherDerived>
+  EIGEN_DEVICE_FUNC friend const EIGEN_CWISE_BINARY_RETURN_TYPE(OtherDerived, Derived, internal::scalar_sum_op)
+  operator+(const MatrixBase<OtherDerived>& lhs, const DiagonalBase & rhs) {
+    return EIGEN_CWISE_BINARY_RETURN_TYPE(OtherDerived, Derived, internal::scalar_sum_op)(lhs.derived(), rhs.derived());
+  }
+
+  /** \returns the lazy sum of the diagonal matrix \a lhs and the dense matrix \a rhs */
+  template <typename OtherDerived>
+  EIGEN_DEVICE_FUNC friend const EIGEN_CWISE_BINARY_RETURN_TYPE(Derived, OtherDerived, internal::scalar_sum_op)
+  operator+(const DiagonalBase & lhs, const MatrixBase<OtherDerived>& rhs) {
+    return EIGEN_CWISE_BINARY_RETURN_TYPE(Derived, OtherDerived, internal::scalar_sum_op)(lhs.derived(), rhs.derived());
+  }
+
+  /** \returns the lazy difference of the dense matrix \a lhs and the diagonal matrix \a rhs */
+  template <typename OtherDerived>
+  EIGEN_DEVICE_FUNC friend const EIGEN_CWISE_BINARY_RETURN_TYPE(OtherDerived, Derived, internal::scalar_difference_op)
+  operator-(const MatrixBase<OtherDerived>& lhs, const DiagonalBase & rhs) {
+    return EIGEN_CWISE_BINARY_RETURN_TYPE(OtherDerived, Derived, internal::scalar_difference_op)(lhs.derived(),
+                                                                                                 rhs.derived());
+  }
+
+  /** \returns the lazy difference of the diagonal matrix \a lhs and the dense matrix \a rhs */
+  template <typename OtherDerived>
+  EIGEN_DEVICE_FUNC friend const EIGEN_CWISE_BINARY_RETURN_TYPE(Derived, OtherDerived, internal::scalar_difference_op)
+  operator-(const DiagonalBase & lhs, const MatrixBase<OtherDerived>& rhs) {
+    return EIGEN_CWISE_BINARY_RETURN_TYPE(Derived, OtherDerived, internal::scalar_difference_op)(lhs.derived(),
+                                                                                                 rhs.derived());
   }
 };
 
@@ -164,8 +199,8 @@ namespace internal {
 template <typename Scalar_, int SizeAtCompileTime, int MaxSizeAtCompileTime>
 struct traits<DiagonalMatrix<Scalar_, SizeAtCompileTime, MaxSizeAtCompileTime>>
     : traits<Matrix<Scalar_, SizeAtCompileTime, SizeAtCompileTime, 0, MaxSizeAtCompileTime, MaxSizeAtCompileTime>> {
-  typedef Matrix<Scalar_, SizeAtCompileTime, 1, 0, MaxSizeAtCompileTime, 1> DiagonalVectorType;
-  typedef DiagonalShape StorageKind;
+  using DiagonalVectorType = Matrix<Scalar_, SizeAtCompileTime, 1, 0, MaxSizeAtCompileTime, 1>;
+  using StorageKind = DiagonalShape;
   enum { Flags = LvalueBit | NoPreferredStorageOrderBit | NestByRefBit };
 };
 }  // namespace internal
@@ -173,11 +208,11 @@ template <typename Scalar_, int SizeAtCompileTime, int MaxSizeAtCompileTime>
 class DiagonalMatrix : public DiagonalBase<DiagonalMatrix<Scalar_, SizeAtCompileTime, MaxSizeAtCompileTime>> {
  public:
 #ifndef EIGEN_PARSED_BY_DOXYGEN
-  typedef typename internal::traits<DiagonalMatrix>::DiagonalVectorType DiagonalVectorType;
-  typedef const DiagonalMatrix& Nested;
-  typedef Scalar_ Scalar;
-  typedef typename internal::traits<DiagonalMatrix>::StorageKind StorageKind;
-  typedef typename internal::traits<DiagonalMatrix>::StorageIndex StorageIndex;
+  using DiagonalVectorType = typename internal::traits<DiagonalMatrix>::DiagonalVectorType;
+  using Nested = const DiagonalMatrix&;
+  using Scalar = Scalar_;
+  using StorageKind = typename internal::traits<DiagonalMatrix>::StorageKind;
+  using StorageIndex = typename internal::traits<DiagonalMatrix>::StorageIndex;
 #endif
 
  protected:
@@ -235,6 +270,9 @@ class DiagonalMatrix : public DiagonalBase<DiagonalMatrix<Scalar_, SizeAtCompile
   inline DiagonalMatrix(const DiagonalMatrix& other) : m_diagonal(other.diagonal()) {}
 #endif
 
+  /** Move constructor. Moves the stored diagonal vector. */
+  EIGEN_DEVICE_FUNC constexpr DiagonalMatrix(DiagonalMatrix&&) = default;
+
   /** generic constructor from expression of the diagonal coefficients */
   template <typename OtherDerived>
   EIGEN_DEVICE_FUNC constexpr explicit inline DiagonalMatrix(const MatrixBase<OtherDerived>& other)
@@ -257,11 +295,24 @@ class DiagonalMatrix : public DiagonalBase<DiagonalMatrix<Scalar_, SizeAtCompile
   }
 #endif
 
-  typedef DiagonalWrapper<const CwiseNullaryOp<internal::scalar_constant_op<Scalar>, DiagonalVectorType>>
-      InitializeReturnType;
+  /** Move assignment operator. Transfers dynamic storage and copies inline storage. */
+  EIGEN_DEVICE_FUNC constexpr DiagonalMatrix& operator=(DiagonalMatrix&& other) noexcept(
+      DiagonalVectorType::MaxSizeAtCompileTime == Dynamic &&
+      std::is_nothrow_move_assignable<DiagonalVectorType>::value) {
+    EIGEN_IF_CONSTEXPR (DiagonalVectorType::MaxSizeAtCompileTime == Dynamic) {
+      m_diagonal = std::move(other.m_diagonal);
+    } else {
+      // Preserve the vectorized assignment path for inline storage.
+      m_diagonal = other.m_diagonal;
+    }
+    return *this;
+  }
 
-  typedef DiagonalWrapper<const CwiseNullaryOp<internal::scalar_zero_op<Scalar>, DiagonalVectorType>>
-      ZeroInitializeReturnType;
+  using InitializeReturnType =
+      DiagonalWrapper<const CwiseNullaryOp<internal::scalar_constant_op<Scalar>, DiagonalVectorType>>;
+
+  using ZeroInitializeReturnType =
+      DiagonalWrapper<const CwiseNullaryOp<internal::scalar_zero_op<Scalar>, DiagonalVectorType>>;
 
   /** Initializes a diagonal matrix of size SizeAtCompileTime with coefficients set to zero */
   EIGEN_DEVICE_FUNC static const ZeroInitializeReturnType Zero() { return DiagonalVectorType::Zero().asDiagonal(); }
@@ -305,11 +356,11 @@ class DiagonalMatrix : public DiagonalBase<DiagonalMatrix<Scalar_, SizeAtCompile
 namespace internal {
 template <typename DiagonalVectorType_>
 struct traits<DiagonalWrapper<DiagonalVectorType_>> {
-  typedef DiagonalVectorType_ DiagonalVectorType;
-  typedef typename DiagonalVectorType::Scalar Scalar;
-  typedef typename DiagonalVectorType::StorageIndex StorageIndex;
-  typedef DiagonalShape StorageKind;
-  typedef typename traits<DiagonalVectorType>::XprKind XprKind;
+  using DiagonalVectorType = DiagonalVectorType_;
+  using Scalar = typename DiagonalVectorType::Scalar;
+  using StorageIndex = typename DiagonalVectorType::StorageIndex;
+  using StorageKind = DiagonalShape;
+  using XprKind = typename traits<DiagonalVectorType>::XprKind;
   enum {
     RowsAtCompileTime = DiagonalVectorType::SizeAtCompileTime,
     ColsAtCompileTime = DiagonalVectorType::SizeAtCompileTime,
@@ -324,8 +375,8 @@ template <typename DiagonalVectorType_>
 class DiagonalWrapper : public DiagonalBase<DiagonalWrapper<DiagonalVectorType_>>, internal::no_assignment_operator {
  public:
 #ifndef EIGEN_PARSED_BY_DOXYGEN
-  typedef DiagonalVectorType_ DiagonalVectorType;
-  typedef DiagonalWrapper Nested;
+  using DiagonalVectorType = DiagonalVectorType_;
+  using Nested = DiagonalWrapper;
 #endif
 
   /** Constructor from expression of diagonal coefficients to wrap. */
@@ -389,8 +440,8 @@ bool MatrixBase<Derived>::isDiagonal(const RealScalar& prec) const {
 template <typename Derived>
 template <int DiagIndex_>
 EIGEN_DEVICE_FUNC constexpr DiagonalWrapper<Diagonal<Derived, DiagIndex_>> MatrixBase<Derived>::diagonalView() {
-  typedef Diagonal<Derived, DiagIndex_> DiagType;
-  typedef DiagonalWrapper<DiagType> ReturnType;
+  using DiagType = Diagonal<Derived, DiagIndex_>;
+  using ReturnType = DiagonalWrapper<DiagType>;
   DiagType diag(this->derived());
   return ReturnType(diag);
 }
@@ -400,8 +451,8 @@ template <typename Derived>
 template <int DiagIndex_>
 EIGEN_DEVICE_FUNC constexpr DiagonalWrapper<Diagonal<const Derived, DiagIndex_>> MatrixBase<Derived>::diagonalView()
     const {
-  typedef Diagonal<const Derived, DiagIndex_> DiagType;
-  typedef DiagonalWrapper<DiagType> ReturnType;
+  using DiagType = Diagonal<const Derived, DiagIndex_>;
+  using ReturnType = DiagonalWrapper<DiagType>;
   DiagType diag(this->derived());
   return ReturnType(diag);
 }
@@ -410,8 +461,8 @@ EIGEN_DEVICE_FUNC constexpr DiagonalWrapper<Diagonal<const Derived, DiagIndex_>>
 template <typename Derived>
 EIGEN_DEVICE_FUNC constexpr DiagonalWrapper<Diagonal<Derived, DynamicIndex>> MatrixBase<Derived>::diagonalView(
     Index index) {
-  typedef Diagonal<Derived, DynamicIndex> DiagType;
-  typedef DiagonalWrapper<DiagType> ReturnType;
+  using DiagType = Diagonal<Derived, DynamicIndex>;
+  using ReturnType = DiagonalWrapper<DiagType>;
   DiagType diag(this->derived(), index);
   return ReturnType(diag);
 }
@@ -420,8 +471,8 @@ EIGEN_DEVICE_FUNC constexpr DiagonalWrapper<Diagonal<Derived, DynamicIndex>> Mat
 template <typename Derived>
 EIGEN_DEVICE_FUNC constexpr DiagonalWrapper<Diagonal<const Derived, DynamicIndex>> MatrixBase<Derived>::diagonalView(
     Index index) const {
-  typedef Diagonal<const Derived, DynamicIndex> DiagType;
-  typedef DiagonalWrapper<DiagType> ReturnType;
+  using DiagType = Diagonal<const Derived, DynamicIndex>;
+  using ReturnType = DiagonalWrapper<DiagType>;
   DiagType diag(this->derived(), index);
   return ReturnType(diag);
 }
@@ -430,14 +481,60 @@ namespace internal {
 
 template <>
 struct storage_kind_to_shape<DiagonalShape> {
-  typedef DiagonalShape Shape;
+  using Shape = DiagonalShape;
+};
+
+/** \internal
+ * Index-based evaluator of a diagonal matrix, for coefficient-wise expressions that mix it with a dense
+ * operand. Off-diagonal coefficients are synthesized, so there is no linear, packet or direct access.
+ * Products with a diagonal matrix have dedicated evaluators and do not use this one.
+ */
+template <typename XprType>
+struct diagonal_matrix_evaluator : evaluator_base<XprType> {
+  using DiagonalVectorType = typename XprType::DiagonalVectorType;
+  using Scalar = typename XprType::Scalar;
+  using CoeffReturnType = Scalar;
+
+  static constexpr int CoeffReadCost =
+      int(evaluator<DiagonalVectorType>::CoeffReadCost) + int(NumTraits<Scalar>::AddCost);
+  static constexpr unsigned int Flags = 0;
+  static constexpr int Alignment = 0;
+
+  EIGEN_DEVICE_FUNC explicit diagonal_matrix_evaluator(const XprType& xpr) : m_diagonal(xpr.diagonal()) {
+    EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
+  }
+
+  EIGEN_DEVICE_FUNC Scalar coeff(Index row, Index col) const { return row == col ? m_diagonal.coeff(row) : Scalar(0); }
+
+  // Linear access is requested only for vector-shaped operands (inner products), i.e. a 1x1 diagonal.
+  EIGEN_DEVICE_FUNC Scalar coeff(Index index) const {
+    eigen_assert(index == 0);
+    return m_diagonal.coeff(index);
+  }
+
+ protected:
+  evaluator<DiagonalVectorType> m_diagonal;
+};
+
+template <typename Scalar_, int SizeAtCompileTime, int MaxSizeAtCompileTime>
+struct evaluator<DiagonalMatrix<Scalar_, SizeAtCompileTime, MaxSizeAtCompileTime>>
+    : diagonal_matrix_evaluator<DiagonalMatrix<Scalar_, SizeAtCompileTime, MaxSizeAtCompileTime>> {
+  using XprType = DiagonalMatrix<Scalar_, SizeAtCompileTime, MaxSizeAtCompileTime>;
+  EIGEN_DEVICE_FUNC explicit evaluator(const XprType& xpr) : diagonal_matrix_evaluator<XprType>(xpr) {}
+};
+
+template <typename DiagonalVectorType_>
+struct evaluator<DiagonalWrapper<DiagonalVectorType_>>
+    : diagonal_matrix_evaluator<DiagonalWrapper<DiagonalVectorType_>> {
+  using XprType = DiagonalWrapper<DiagonalVectorType_>;
+  EIGEN_DEVICE_FUNC explicit evaluator(const XprType& xpr) : diagonal_matrix_evaluator<XprType>(xpr) {}
 };
 
 struct Diagonal2Dense {};
 
 template <>
 struct AssignmentKind<DenseShape, DiagonalShape> {
-  typedef Diagonal2Dense Kind;
+  using Kind = Diagonal2Dense;
 };
 
 // Diagonal matrix to Dense assignment
@@ -464,6 +561,199 @@ struct Assignment<DstXprType, SrcXprType, Functor, Diagonal2Dense> {
       DstXprType& dst, const SrcXprType& src,
       const internal::sub_assign_op<typename DstXprType::Scalar, typename SrcXprType::Scalar>& /*func*/) {
     dst.diagonal() -= src.diagonal();
+  }
+};
+
+/***************************************************************************
+ * Dense ?= lhs +/- rhs, where one operand is dense and the other has one structural nonzero in each column of the
+ * destination: the lazy CwiseBinaryOp keeps its type, but a direct assignment writes each column as two vectorized
+ * segments of the dense operand around that nonzero, instead of evaluating the sum coefficient by coefficient
+ * without packets.
+ ***************************************************************************/
+
+// The three functors such an assignment can carry, and the sign with which they add the source.
+template <typename Functor>
+struct additive_assign_sign : std::integral_constant<int, 0> {};
+template <typename Scalar>
+struct additive_assign_sign<assign_op<Scalar, Scalar>> : std::integral_constant<int, 1> {};
+template <typename Scalar>
+struct additive_assign_sign<add_assign_op<Scalar, Scalar>> : std::integral_constant<int, 1> {};
+template <typename Scalar>
+struct additive_assign_sign<sub_assign_op<Scalar, Scalar>> : std::integral_constant<int, -1> {};
+
+template <typename Functor>
+struct is_plain_assign : std::false_type {};
+template <typename Scalar>
+struct is_plain_assign<assign_op<Scalar, Scalar>> : std::true_type {};
+
+template <typename BinaryOp>
+struct is_additive_binary_op : std::false_type {};
+template <typename Scalar>
+struct is_additive_binary_op<scalar_sum_op<Scalar, Scalar>> : std::true_type {};
+template <typename Scalar>
+struct is_additive_binary_op<scalar_difference_op<Scalar, Scalar>> : std::true_type {};
+
+template <typename T>
+struct is_dense_shape : std::is_same<typename evaluator_traits<T>::Shape, DenseShape> {};
+template <typename T>
+struct is_diagonal_shape : std::is_same<typename evaluator_traits<T>::Shape, DiagonalShape> {};
+template <typename T>
+struct is_default_product : std::false_type {};
+template <typename Lhs, typename Rhs>
+struct is_default_product<Product<Lhs, Rhs, DefaultProduct>> : std::true_type {};
+// Specialized in PermutationMatrix.h: a permutation's dense expression counts as the structured operand of a sum
+// with a diagonal matrix, not as its dense one.
+template <typename T>
+struct is_permutation_dense_xpr : std::false_type {};
+
+template <typename BinaryOp>
+struct is_difference_op : std::false_type {};
+template <typename Scalar>
+struct is_difference_op<scalar_difference_op<Scalar, Scalar>> : std::true_type {};
+
+// The block pass below also forms dst ?= +/-dense at the structured coefficients, then overwrites them. For signed
+// integers that intermediate can overflow where the coefficient-wise dst ?= op(lhs, rhs) does not (-INT_MIN, or
+// INT_MIN - 1 in INT_MIN - (1 - 1)), so they take the fast path only when the block pass is a copy.
+template <typename Scalar, typename Functor, bool NegateDense>
+struct dense_block_pass_cannot_overflow
+    : bool_constant<!(NumTraits<Scalar>::IsInteger && std::numeric_limits<Scalar>::is_signed) ||
+                    (is_plain_assign<Functor>::value && !NegateDense)> {};
+
+// Mixed scalar types and functors other than =, += and -= stay on the generic coefficient-wise path.
+template <typename Dst, typename DenseXpr, typename DiagonalXpr, typename Functor, bool NegateDense>
+struct dense_diagonal_sum_fast_path
+    : bool_constant<is_dense_shape<DenseXpr>::value && !is_permutation_dense_xpr<DenseXpr>::value &&
+                    is_diagonal_shape<DiagonalXpr>::value && additive_assign_sign<Functor>::value != 0 &&
+                    std::is_same<typename Dst::Scalar, typename DenseXpr::Scalar>::value &&
+                    std::is_same<typename DenseXpr::Scalar, typename DiagonalXpr::Scalar>::value &&
+                    dense_block_pass_cannot_overflow<typename Dst::Scalar, Functor, NegateDense>::value> {};
+
+// block ?= +/-dense block as one of =, = -, += and -=, chosen at compile time: bool has no negation or subtraction,
+// so no other operator may be instantiated.
+template <bool Assign, int Sign>
+struct dense_block_update;
+template <>
+struct dense_block_update<true, 1> {
+  template <typename Block, typename DenseBlock>
+  EIGEN_DEVICE_FUNC static void run(Block&& block, const DenseBlock& dense) {
+    block = dense;
+  }
+};
+template <>
+struct dense_block_update<true, -1> {
+  template <typename Block, typename DenseBlock>
+  EIGEN_DEVICE_FUNC static void run(Block&& block, const DenseBlock& dense) {
+    block = -dense;
+  }
+};
+template <>
+struct dense_block_update<false, 1> {
+  template <typename Block, typename DenseBlock>
+  EIGEN_DEVICE_FUNC static void run(Block&& block, const DenseBlock& dense) {
+    block += dense;
+  }
+};
+template <>
+struct dense_block_update<false, -1> {
+  template <typename Block, typename DenseBlock>
+  EIGEN_DEVICE_FUNC static void run(Block&& block, const DenseBlock& dense) {
+    block -= dense;
+  }
+};
+
+// A diagonal as the structured operand: its nonzero in column k is at row k.
+template <typename DiagonalXpr>
+struct diagonal_column_nonzeros {
+  using Scalar = typename DiagonalXpr::Scalar;
+  EIGEN_DEVICE_FUNC explicit diagonal_column_nonzeros(const DiagonalXpr& diagonal) : m_diagonal(diagonal) {}
+  EIGEN_DEVICE_FUNC Index row(Index k) const { return k; }
+  EIGEN_DEVICE_FUNC Scalar value(Index k) const { return m_diagonal.coeff(k, k); }
+  evaluator<DiagonalXpr> m_diagonal;
+};
+
+// Column-major views of a row-major destination and its dense operand; a structured operand is only paired with a
+// destination along whose columns it has one nonzero each, so after transposition it needs no view of its own.
+template <bool Transpose>
+struct column_major_view {
+  template <typename Xpr>
+  EIGEN_DEVICE_FUNC static Xpr& run(Xpr& xpr) {
+    return xpr;
+  }
+};
+template <>
+struct column_major_view<true> {
+  template <typename Xpr>
+  EIGEN_DEVICE_FUNC static auto run(Xpr& xpr) {
+    return xpr.transpose();
+  }
+};
+
+// dst ?= op(lhs, rhs) in blocks of columns. For each column k of a block, with the structured operand's nonzero at
+// row r, v(k) = func(dst(r, k), op(lhs(r, k), rhs(r, k))) is formed from coefficients read before the block is
+// written; then block ?= +/-dense block, and dst(r, k) = v(k). So each structured coefficient gets the
+// coefficient-wise value and grouping, also when the diagonal or the dense operand is read from dst; structural
+// zeros are not added.
+template <bool DenseOnLeft>
+struct dense_structured_sum_assignment {
+  template <typename Dst, typename DenseXpr, typename Structured, typename BinaryOp, typename Functor>
+  EIGEN_DEVICE_FUNC static void run(Dst& dst, const DenseXpr& dense, const Structured& structured, const BinaryOp& op,
+                                    const Functor& func) {
+    using Scalar = typename Dst::Scalar;
+    constexpr bool kNegateDense = !DenseOnLeft && std::is_same<BinaryOp, scalar_difference_op<Scalar, Scalar>>::value;
+    constexpr int kSign = additive_assign_sign<Functor>::value * (kNegateDense ? -1 : 1);
+    constexpr Index kBlockColumns = 32;
+    using Update = dense_block_update<is_plain_assign<Functor>::value, kSign>;
+    const evaluator<DenseXpr> denseEval(dense);
+    Scalar values[kBlockColumns];
+    for (Index j = 0; j < dst.cols(); j += kBlockColumns) {
+      const Index columns = numext::mini(Index(kBlockColumns), dst.cols() - j);
+      for (Index k = 0; k < columns; ++k) {
+        const Index r = structured.row(j + k);
+        const Scalar s = structured.value(j + k);
+        const Scalar d = denseEval.coeff(r, j + k);
+        EIGEN_IF_CONSTEXPR (!is_plain_assign<Functor>::value) {
+          values[k] = dst.coeff(r, j + k);
+        }
+        func.assignCoeff(values[k], DenseOnLeft ? op(d, s) : op(s, d));
+      }
+      Update::run(dst.middleCols(j, columns), dense.middleCols(j, columns));
+      for (Index k = 0; k < columns; ++k) {
+        dst.coeffRef(structured.row(j + k), j + k) = values[k];
+      }
+    }
+  }
+
+  template <typename Dst, typename SrcXprType, typename DenseXpr, typename Structured, typename Functor>
+  EIGEN_DEVICE_FUNC static void assign(Dst& dst, const SrcXprType& src, const DenseXpr& denseXpr,
+                                       const Structured& structured, const Functor& func) {
+    // Evaluates a product operand once, before dst is resized or written.
+    const typename nested_eval<DenseXpr, 1>::type dense(denseXpr);
+    resize_if_allowed(dst, src, func);
+    auto&& dstView = column_major_view<bool(Dst::IsRowMajor)>::run(dst);
+    run(dstView, column_major_view<bool(Dst::IsRowMajor)>::run(dense), structured, src.functor(), func);
+  }
+};
+
+template <typename DstXprType, typename BinaryOp, typename Lhs, typename Rhs, typename Functor>
+struct Assignment<DstXprType, CwiseBinaryOp<BinaryOp, const Lhs, const Rhs>, Functor, Dense2Dense,
+                  std::enable_if_t<is_additive_binary_op<BinaryOp>::value &&
+                                   dense_diagonal_sum_fast_path<DstXprType, Lhs, Rhs, Functor, false>::value>> {
+  using SrcXprType = CwiseBinaryOp<BinaryOp, const Lhs, const Rhs>;
+  EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src, const Functor& func) {
+    dense_structured_sum_assignment<true>::assign(dst, src, src.lhs(), diagonal_column_nonzeros<Rhs>(src.rhs()), func);
+  }
+};
+
+// A dense product on the right is left to the "xpr + product" rule above.
+template <typename DstXprType, typename BinaryOp, typename Lhs, typename Rhs, typename Functor>
+struct Assignment<DstXprType, CwiseBinaryOp<BinaryOp, const Lhs, const Rhs>, Functor, Dense2Dense,
+                  std::enable_if_t<is_additive_binary_op<BinaryOp>::value &&
+                                   dense_diagonal_sum_fast_path<DstXprType, Rhs, Lhs, Functor,
+                                                                is_difference_op<BinaryOp>::value>::value &&
+                                   !is_default_product<Rhs>::value>> {
+  using SrcXprType = CwiseBinaryOp<BinaryOp, const Lhs, const Rhs>;
+  EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src, const Functor& func) {
+    dense_structured_sum_assignment<false>::assign(dst, src, src.rhs(), diagonal_column_nonzeros<Lhs>(src.lhs()), func);
   }
 };
 

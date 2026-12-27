@@ -6,13 +6,18 @@
 
 #import <algorithm>
 
+#import "base/check.h"
 #import "base/i18n/rtl.h"
+#import "components/ntp_tiles/features.h"
 #import "components/strings/grit/components_strings.h"
+#import "ios/chrome/browser/content_suggestions/most_visited_tiles/public/most_visited_tiles_constants.h"
 #import "ios/chrome/browser/content_suggestions/public/ntp_home_constants.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_constants.h"
 #import "ios/chrome/browser/ntp/search_engine_logo/ui/search_engine_logo_state.h"
+#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_constants.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_header_constants.h"
+#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_utils.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/elements/new_feature_badge_view.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
@@ -28,9 +33,10 @@
 #import "ios/components/ui_util/dynamic_type_util.h"
 #import "ui/base/device_form_factor.h"
 #import "ui/base/l10n/l10n_util.h"
-#import "ui/gfx/ios/uikit_util.h"
 
 namespace {
+
+using ntp_tiles::AimButtonRefactorArm;
 
 // Width of search field.
 const CGFloat kSearchFieldLarge = 432;
@@ -56,9 +62,6 @@ const CGFloat kSearchFieldTopMargin = 22;
 // Top margin for the search field for single button MIA variations.
 const CGFloat kMIASearchFieldTopMargin = 29;
 
-// Bottom margin for the search field.
-const CGFloat kNTPShrunkLogoSearchFieldBottomPadding = 20;
-
 // Height for the logo and doodle frame.
 const CGFloat kGoogleSearchDoodleHeight = 120;
 
@@ -79,6 +82,13 @@ constexpr CGFloat kDoodleBottomMarginAdjustment = 10;
 constexpr CGFloat kLogoTopMarginAdjustment = kDoodleLogoDelta -
                                              kDoodleTopMarginAdjustment -
                                              kDoodleBottomMarginAdjustment;
+constexpr CGFloat kCleanupDoodleTopMarginAdjustment = 15;
+constexpr CGFloat kCleanupDoodleBottomMarginAdjustment = 4;
+
+// Constants for redistributing NTP header vertical space when the Quick Actions
+// row is removed in `kAimButtonRefactor`.
+constexpr CGFloat kLogoTopRemainingSpaceRatio = 2.0 / 3.0;
+constexpr CGFloat kFakeboxBottomRemainingSpaceRatio = 1.0 / 3.0;
 
 // The size of the symbol image.
 const CGFloat kSymbolContentSuggestionsPointSize = 18;
@@ -93,6 +103,7 @@ const CGFloat kNewBadgeOffsetFromButtonCenter = 14.0;
 // The height of the Fakebox.
 const CGFloat kFakeboxHeight = 64;
 const CGFloat kFakeboxHeightNonDynamic = 45;
+const CGFloat kFakeboxHeightUICleanup = 72;
 
 // The height of the Fakebox when it is pinned to the top.
 const CGFloat kPinnedFakeboxHeight = 48;
@@ -157,12 +168,51 @@ void SetUpButtonWithNewFeatureBadge(UIButton* button,
                        constant:-kNewBadgeOffsetFromButtonCenter],
   ]];
 }
+
 }  // namespace
 
 namespace content_suggestions {
 
 const CGFloat kHintTextScale = 0.15;
+const CGFloat kHintTextScaleUICleanup = 0.0;
 const CGFloat kReturnToRecentTabSectionBottomMargin = 25;
+
+// Tight Padding Arm.
+const CGFloat kLogoTopPaddingTight = 9.0;
+const CGFloat kLogoToFakeboxPaddingTight = 36.0;
+const CGFloat kDoodleTopPaddingTight = 16.0;
+const CGFloat kDoodleToFakeboxPaddingTight = 16.0;
+const CGFloat kMostVisitedTopPaddingTight = 32.0;
+
+// Medium Padding Arm.
+const CGFloat kLogoTopPaddingMedium = 21.0;
+const CGFloat kLogoToFakeboxPaddingMedium = 40.0;
+const CGFloat kDoodleTopPaddingMedium = 24.0;
+const CGFloat kDoodleToFakeboxPaddingMedium = 24.0;
+const CGFloat kMostVisitedTopPaddingMedium = 36.0;
+
+// Preferred Padding Arm.
+const CGFloat kLogoTopPaddingPreferred = 33.0;
+const CGFloat kLogoToFakeboxPaddingPreferred = 40.0;
+const CGFloat kDoodleTopPaddingPreferred = 36.0;
+const CGFloat kDoodleToFakeboxPaddingPreferred = 24.0;
+const CGFloat kMostVisitedTopPaddingPreferred = 36.0;
+
+// Control Padding.
+const CGFloat kQuickActionsTopPaddingControl = 3.0;
+const CGFloat kMostVisitedTopPaddingControl = 19.0;
+const CGFloat kReducedModuleSpacingControl = 14.0;
+
+// Regular x Regular (iPad) Padding.
+const CGFloat kLogoTopPaddingRegularXRegular = 88.0;
+const CGFloat kDoodleTopPaddingRegularXRegular = 107.0;
+const CGFloat kLogoToFakeboxPaddingRegularXRegular = 43.0;
+const CGFloat kQuickActionsTopPaddingRegularXRegular = 11.0;
+
+// Shared spacing constants.
+const CGFloat kQuickActionsTopPadding = 12.0;
+const CGFloat kReducedModuleSpacing = 12.0;
+const CGFloat kNTPShrunkLogoSearchFieldBottomPadding = 20.0;
 
 CGFloat DoodleHeight(SearchEngineLogoState logo_state,
                      UITraitCollection* trait_collection) {
@@ -204,14 +254,17 @@ CGFloat DoodleTopMargin(SearchEngineLogoState logo_state,
   }
   CGFloat top_margin =
       top_inset +
-      AlignValueToPixel(kDoodleScaledTopMarginOther *
-                        ui_util::SystemSuggestedFontSizeMultiplier());
+      AlignValueToLowerPixel(kDoodleScaledTopMarginOther *
+                             ui_util::SystemSuggestedFontSizeMultiplier());
   top_margin += kDoodleTopMarginOther;
   return top_margin;
 }
 
 CGFloat HeaderSeparatorHeight() {
-  return ui::AlignValueToUpperPixel(kToolbarSeparatorHeight);
+  if (!IsChromeNextIaEnabled() && IsNewTabPageUICleanupEnabled()) {
+    return 0;
+  }
+  return AlignValueToUpperPixel(kToolbarSeparatorHeight);
 }
 
 CGFloat SearchFieldTopMargin(SearchEngineLogoState logo_state) {
@@ -231,6 +284,11 @@ CGFloat SearchFieldWidth(CGFloat width, UITraitCollection* trait_collection) {
     return kSearchFieldLarge;
   }
 
+  if (IsNewTabPageUICleanupEnabled()) {
+    return std::clamp(width - (2 * kNewTabPageHorizontalMargin),
+                      kSearchFieldSmallMin, kSearchFieldLarge);
+  }
+
   if (IsAimEnabledInNtp() && !IsCompactHeight(trait_collection)) {
     return std::clamp(width - kMIASearchFieldMinMargin * 2,
                       kSearchFieldSmallMin, kSearchFieldLarge);
@@ -242,11 +300,17 @@ CGFloat SearchFieldWidth(CGFloat width, UITraitCollection* trait_collection) {
 }
 
 CGFloat FakeOmniboxHeight() {
+  if (IsNewTabPageUICleanupEnabled()) {
+    CGFloat multiplier = ui_util::SystemSuggestedFontSizeMultiplier();
+    return AlignValueToLowerPixel(
+        (kFakeboxHeightUICleanup - kFakeboxHeightNonDynamic) * multiplier +
+        kFakeboxHeightNonDynamic);
+  }
   if (IsAimEnabledInNtp()) {
     CGFloat multiplier = ui_util::SystemSuggestedFontSizeMultiplier();
-    return AlignValueToPixel((kFakeboxHeight - kFakeboxHeightNonDynamic) *
-                                 multiplier +
-                             kFakeboxHeightNonDynamic);
+    return AlignValueToLowerPixel((kFakeboxHeight - kFakeboxHeightNonDynamic) *
+                                      multiplier +
+                                  kFakeboxHeightNonDynamic);
   }
   return ToolbarExpandedHeight(
       [UIApplication sharedApplication].preferredContentSizeCategory);
@@ -255,7 +319,7 @@ CGFloat FakeOmniboxHeight() {
 CGFloat PinnedFakeOmniboxHeight() {
   if (IsAimEnabledInNtp()) {
     CGFloat multiplier = ui_util::SystemSuggestedFontSizeMultiplier();
-    return AlignValueToPixel(
+    return AlignValueToLowerPixel(
         (kPinnedFakeboxHeight - kPinnedFakeboxHeightNonDynamic) * multiplier +
         kPinnedFakeboxHeightNonDynamic);
   }
@@ -272,20 +336,21 @@ CGFloat FakeToolbarHeight() {
 }
 
 CGFloat HeightForLogoHeader(SearchEngineLogoState logo_state,
-                            UITraitCollection* trait_collection) {
-  CGFloat header_height = DoodleTopMargin(logo_state, trait_collection) +
-                          DoodleHeight(logo_state, trait_collection) +
-                          SearchFieldTopMargin(logo_state) +
-                          FakeOmniboxHeight() +
-                          ntp_header::kScrolledToTopOmniboxBottomMargin +
-                          ceil(HeaderSeparatorHeight());
+                            UITraitCollection* trait_collection,
+                            bool aim_allowed) {
+  CGFloat header_height =
+      LogoTopPadding(logo_state, trait_collection, aim_allowed) +
+      DoodleHeight(logo_state, trait_collection) +
+      LogoToFakeboxPadding(logo_state, trait_collection) + FakeOmniboxHeight() +
+      ntp_header::kScrolledToTopOmniboxBottomMargin +
+      ceil(HeaderSeparatorHeight());
   if (!IsRegularXRegularSizeClass(trait_collection)) {
     return header_height;
   }
   if (logo_state == SearchEngineLogoState::kNone) {
     // Returns sufficient vertical space for the Identity Disc to be
     // displayed.
-    return ntp_home::kIdentityAvatarDimension +
+    return ntp_home::kIdentityAvatarDiameter +
            2 * (ntp_home::kHeaderIconMargin + ntp_home::kIdentityAvatarPadding);
   }
 
@@ -298,9 +363,204 @@ CGFloat HeightForLogoHeader(SearchEngineLogoState logo_state,
 }
 
 CGFloat HeaderBottomPadding(UITraitCollection* trait_collection) {
-  return IsSplitToolbarMode(trait_collection)
+  return IsSplitToolbarMode(trait_collection) || IsNewTabPageUICleanupEnabled()
              ? 0
              : kNTPShrunkLogoSearchFieldBottomPadding;
+}
+
+namespace {
+
+// Returns the base top padding above the logo/doodle (excluding
+// `FakeToolbarHeight()`).
+CGFloat BaseLogoTopPadding(SearchEngineLogoState logo_state,
+                           UITraitCollection* trait_collection) {
+  if (!IsNewTabPageUICleanupEnabled()) {
+    return DoodleTopMargin(logo_state, trait_collection) - FakeToolbarHeight();
+  }
+
+  const bool is_doodle = (logo_state == SearchEngineLogoState::kDoodle);
+  if (IsRegularXRegularSizeClass(trait_collection)) {
+    return is_doodle ? kDoodleTopPaddingRegularXRegular
+                     : kLogoTopPaddingRegularXRegular;
+  }
+
+  CGFloat padding = 0;
+  switch (GetNewTabPageUICleanupVariation()) {
+    case NTPUICleanupVariation::kTightPadding:
+      padding = is_doodle ? kDoodleTopPaddingTight : kLogoTopPaddingTight;
+      break;
+    case NTPUICleanupVariation::kMediumPadding:
+      padding = is_doodle ? kDoodleTopPaddingMedium : kLogoTopPaddingMedium;
+      break;
+    case NTPUICleanupVariation::kPreferredPadding:
+      padding =
+          is_doodle ? kDoodleTopPaddingPreferred : kLogoTopPaddingPreferred;
+      break;
+    case NTPUICleanupVariation::kFakeboxBackgroundAndShadow:
+    case NTPUICleanupVariation::kDisabled:
+      NOTREACHED();
+  }
+  if (IsConsistentLogoDoodleHeightEnabled() &&
+      ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_TABLET && is_doodle) {
+    padding -= kCleanupDoodleTopMarginAdjustment;
+  }
+  return padding;
+}
+
+// Returns the base top padding for Most Visited Tiles.
+CGFloat BaseMostVisitedTopPadding(UITraitCollection* trait_collection) {
+  if (!IsNewTabPageUICleanupEnabled()) {
+    return kMostVisitedTopPaddingControl;
+  }
+
+  if (IsRegularXRegularSizeClass(trait_collection)) {
+    return kMostVisitedTopPaddingPreferred;
+  }
+
+  switch (GetNewTabPageUICleanupVariation()) {
+    case NTPUICleanupVariation::kTightPadding:
+      return kMostVisitedTopPaddingTight;
+    case NTPUICleanupVariation::kMediumPadding:
+      return kMostVisitedTopPaddingMedium;
+    case NTPUICleanupVariation::kPreferredPadding:
+      return kMostVisitedTopPaddingPreferred;
+    case NTPUICleanupVariation::kFakeboxBackgroundAndShadow:
+    case NTPUICleanupVariation::kDisabled:
+      NOTREACHED();
+  }
+}
+
+// Returns the base top padding for Quick Actions.
+CGFloat BaseQuickActionsTopPadding(UITraitCollection* trait_collection) {
+  if (!IsNewTabPageUICleanupEnabled()) {
+    return kQuickActionsTopPaddingControl;
+  }
+  return IsRegularXRegularSizeClass(trait_collection)
+             ? kQuickActionsTopPaddingRegularXRegular
+             : kQuickActionsTopPadding;
+}
+
+// Returns the total redistributable vertical space (above the logo and below
+// the fakebox) when the Quick Actions row is removed by `kAimButtonRefactor`.
+// Including the removed Quick Actions height and padding preserves Discover
+// feed vertical peeking. `SearchEngineLogoState::kLogo` is used as a consistent
+// baseline so the spacing below the fakebox is identical on doodle days.
+CGFloat RedistributableHeaderSpace(UITraitCollection* trait_collection) {
+  CHECK(content_suggestions::ShouldRedistributeHeaderSpace(
+      /*aim_allowed=*/true));
+
+  CGFloat redistributable_space =
+      BaseLogoTopPadding(SearchEngineLogoState::kLogo, trait_collection) +
+      BaseQuickActionsTopPadding(trait_collection) + QuickActionsHeight() +
+      BaseMostVisitedTopPadding(trait_collection);
+
+  redistributable_space += MostVisitedHeightReductionForAimModule();
+
+  return redistributable_space;
+}
+
+}  // namespace
+
+// Returns true when AIM is allowed and the active AIM arm eliminates the Quick
+// Actions row or rearranges tiles such that header vertical space needs to be
+// redistributed.
+bool ShouldRedistributeHeaderSpace(bool aim_allowed) {
+  if (!aim_allowed || !IsAimEnabledInNtp()) {
+    return false;
+  }
+  const AimButtonRefactorArm arm = ntp_tiles::GetAimButtonRefactorArm();
+  return arm == AimButtonRefactorArm::kAimAsModule ||
+         arm == AimButtonRefactorArm::kAimAsMvt ||
+         arm == AimButtonRefactorArm::kNoChips;
+}
+
+CGFloat LogoTopPadding(SearchEngineLogoState logo_state,
+                       UITraitCollection* trait_collection,
+                       bool aim_allowed) {
+  if (logo_state != SearchEngineLogoState::kNone &&
+      ShouldRedistributeHeaderSpace(aim_allowed)) {
+    // Absorb the Doodle-vs-Logo delta in the top padding so the fakebox Y
+    // position remains constant across doodle and logo states.
+    const CGFloat doodle_offset =
+        BaseLogoTopPadding(logo_state, trait_collection) -
+        BaseLogoTopPadding(SearchEngineLogoState::kLogo, trait_collection);
+    return FakeToolbarHeight() + doodle_offset +
+           (RedistributableHeaderSpace(trait_collection) *
+            kLogoTopRemainingSpaceRatio);
+  }
+
+  if (!IsNewTabPageUICleanupEnabled()) {
+    return DoodleTopMargin(logo_state, trait_collection);
+  }
+
+  return FakeToolbarHeight() + BaseLogoTopPadding(logo_state, trait_collection);
+}
+
+CGFloat LogoToFakeboxPadding(SearchEngineLogoState logo_state,
+                             UITraitCollection* trait_collection) {
+  if (!IsNewTabPageUICleanupEnabled()) {
+    return SearchFieldTopMargin(logo_state);
+  }
+
+  const bool is_doodle = (logo_state == SearchEngineLogoState::kDoodle);
+  if (IsRegularXRegularSizeClass(trait_collection)) {
+    return is_doodle ? kDoodleToFakeboxPaddingPreferred
+                     : kLogoToFakeboxPaddingRegularXRegular;
+  }
+
+  CGFloat padding = 0;
+  switch (GetNewTabPageUICleanupVariation()) {
+    case NTPUICleanupVariation::kTightPadding:
+      padding =
+          is_doodle ? kDoodleToFakeboxPaddingTight : kLogoToFakeboxPaddingTight;
+      break;
+    case NTPUICleanupVariation::kMediumPadding:
+      padding = is_doodle ? kDoodleToFakeboxPaddingMedium
+                          : kLogoToFakeboxPaddingMedium;
+      break;
+    case NTPUICleanupVariation::kPreferredPadding:
+      padding = is_doodle ? kDoodleToFakeboxPaddingPreferred
+                          : kLogoToFakeboxPaddingPreferred;
+      break;
+    case NTPUICleanupVariation::kFakeboxBackgroundAndShadow:
+    case NTPUICleanupVariation::kDisabled:
+      NOTREACHED();
+  }
+  if (IsConsistentLogoDoodleHeightEnabled() &&
+      ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_TABLET && is_doodle) {
+    padding -= kCleanupDoodleBottomMarginAdjustment;
+  }
+  return padding;
+}
+
+CGFloat QuickActionsTopPadding(UITraitCollection* trait_collection) {
+  const CGFloat padding = BaseQuickActionsTopPadding(trait_collection);
+  if (!IsNewTabPageUICleanupEnabled() || IsNTPRedesignEnabled()) {
+    return padding;
+  }
+  return padding - ntp_header::kScrolledToTopOmniboxBottomMargin;
+}
+
+CGFloat RedistributedHeaderBottomSpacing(UITraitCollection* trait_collection) {
+  CHECK(ShouldRedistributeHeaderSpace(/*aim_allowed=*/true));
+
+  const CGFloat padding = RedistributableHeaderSpace(trait_collection) *
+                          kFakeboxBottomRemainingSpaceRatio;
+  // Match `QuickActionsTopPadding` so `kScrolledToTopOmniboxBottomMargin` is
+  // not subtracted when `kNewTabPageUICleanup` is disabled.
+  if (!IsNewTabPageUICleanupEnabled() || IsNTPRedesignEnabled()) {
+    return padding;
+  }
+  return padding - ntp_header::kScrolledToTopOmniboxBottomMargin;
+}
+
+CGFloat MostVisitedTopPadding(UITraitCollection* trait_collection) {
+  return BaseMostVisitedTopPadding(trait_collection);
+}
+
+CGFloat ReducedModuleSpacing() {
+  return IsNewTabPageUICleanupEnabled() ? kReducedModuleSpacing
+                                        : kReducedModuleSpacingControl;
 }
 
 void ConfigureSearchHintLabel(UILabel* search_hint_label,
@@ -402,17 +662,16 @@ void ConfigureLensButtonWithNewBadgeAlpha(UIButton* lens_button,
   }
 }
 
-UIView* NearestAncestor(UIView* view, Class of_class) {
-  if (!view) {
-    return nil;
-  }
-  if ([view isKindOfClass:of_class]) {
-    return view;
-  }
-  return NearestAncestor([view superview], of_class);
-}
-
 UIColor* SearchHintLabelColor() {
+  if (IsNewTabPageUICleanupEnabled()) {
+    return [UIColor colorWithDynamicProvider:^UIColor*(
+                        UITraitCollection* trait_collection) {
+      if (trait_collection.userInterfaceStyle == UIUserInterfaceStyleDark) {
+        return [UIColor colorNamed:kTextSecondaryColor];
+      }
+      return [UIColor colorNamed:kTextTertiaryColor];
+    }];
+  }
   return [UIColor colorNamed:kGrey800Color];
 }
 

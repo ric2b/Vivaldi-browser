@@ -64,7 +64,6 @@
 #include "third_party/blink/public/common/frame/frame_owner_element_type.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
-#include "third_party/blink/public/mojom/fenced_frame/fenced_frame.mojom.h"
 #include "third_party/blink/public/mojom/page/prerender_page_param.mojom.h"
 #include "third_party/blink/public/mojom/page/widget.mojom.h"
 #include "third_party/blink/public/mojom/widget/platform_widget.mojom.h"
@@ -693,7 +692,8 @@ class HeaderAndFooterContext {
   blink::WebLocalFrame* CreateFrame() {
     return blink::WebLocalFrame::CreateMainFrame(
         web_view_, &frame_client_, nullptr, mojo::NullRemote(),
-        blink::LocalFrameToken(), blink::DocumentToken(), nullptr);
+        blink::LocalFrameToken(), blink::DocumentToken(),
+        blink::InitiatorStateToken(), nullptr);
   }
 
   void InitWebView() {
@@ -982,7 +982,7 @@ void PrepareFrameAndViewForPrint::CopySelection(
   blink::WebView::ApplyWebPreferences(prefs, web_view);
   blink::WebLocalFrame* main_frame = blink::WebLocalFrame::CreateMainFrame(
       web_view, this, nullptr, mojo::NullRemote(), blink::LocalFrameToken(),
-      blink::DocumentToken(), nullptr);
+      blink::DocumentToken(), blink::InitiatorStateToken(), nullptr);
   frame_.Reset(main_frame);
   mojo::AssociatedRemote<blink::mojom::FrameWidget> frame_widget;
   mojo::PendingAssociatedReceiver<blink::mojom::FrameWidget>
@@ -1281,17 +1281,64 @@ void PrintRenderFrameHelper::ScriptedPrint(bool user_initiated) {
   loop.Run();
 #else
   Print(web_frame, blink::WebNode(), PrintRequestType::kScripted);
-#endif
   if (!weak_this) {
     return;
   }
 
   web_frame->DispatchAfterPrintEvent();
-  if (!weak_this)
+  // DispatchAfterPrintEvent() runs script, which may delete `this`.
+  if (!weak_this) {
     return;
+  }
+  print_in_progress_ = false;
+#endif
+}
+
+#if BUILDFLAG(IS_ANDROID)
+void PrintRenderFrameHelper::InitiatePrintAndroid() {
+  ScopedIPC scoped_ipc(weak_ptr_factory_.GetWeakPtr());
+  if (ipc_nesting_level_ > kAllowedIpcDepthForPrint) {
+    return;
+  }
+
+  if (print_in_progress_ || render_frame_gone_) {
+    return;
+  }
+
+  // On Android, `print_in_progress_` remains true throughout the entire system
+  // print session until `FinishPrintAndroid()` is invoked, preventing duplicate
+  // `beforeprint` dispatches while allowing asynchronous rendering.
+  print_in_progress_ = true;
+  render_frame()->GetWebFrame()->DispatchBeforePrintEvent(
+      /*print_client=*/nullptr);
+}
+
+void PrintRenderFrameHelper::FinishPrintAndroid() {
+  ScopedIPC scoped_ipc(weak_ptr_factory_.GetWeakPtr());
+  if (ipc_nesting_level_ > kAllowedIpcDepthForPrint) {
+    return;
+  }
+
+  if (!print_in_progress_) {
+    return;
+  }
+
+  on_stop_loading_closure_.Reset();
+  is_loading_ = false;
+  Reset();
+
+  if (!render_frame_gone_) {
+    auto weak_this = weak_ptr_factory_.GetWeakPtr();
+    render_frame()->GetWebFrame()->DispatchAfterPrintEvent();
+    // DispatchAfterPrintEvent() runs script, which may delete `this`.
+    if (!weak_this) {
+      return;
+    }
+  }
 
   print_in_progress_ = false;
 }
+#endif  // BUILDFLAG(IS_ANDROID)
 
 void PrintRenderFrameHelper::WillBeDestroyed() {
   // TODO(crbug.com/40094746): Handle unpausing here when PrintRenderFrameHelper
@@ -1326,18 +1373,24 @@ void PrintRenderFrameHelper::PrintRequestedPagesInternal(
   blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
 
 #if BUILDFLAG(IS_ANDROID)
-  bool is_scripted = print_in_progress_;
+  bool has_external_lifecycle = print_in_progress_;
 #else
-  constexpr bool is_scripted = false;
+  constexpr bool has_external_lifecycle = false;
 #endif
 
-  if (!already_notified_frame && !is_scripted) {
-    frame->DispatchBeforePrintEvent(/*print_client=*/nullptr);
-    // Don't print if the RenderFrame is gone.
-    if (render_frame_gone_) {
-      return;
+  if (!already_notified_frame) {
+    // `beforeprint` may already have been dispatched outside of this method:
+    // by `ScriptedPrint()` (nested run loop) or by `InitiatePrintAndroid()`.
+    if (!has_external_lifecycle) {
+      auto weak_this = weak_ptr_factory_.GetWeakPtr();
+      frame->DispatchBeforePrintEvent(/*print_client=*/nullptr);
+      // Don't print if the RenderFrame is gone.
+      if (!weak_this || render_frame_gone_) {
+        return;
+      }
     }
 
+    // Always give the document a chance to load print-only/lazy resources.
     is_loading_ = frame->WillPrintSoon();
     if (is_loading_) {
       on_stop_loading_closure_ = base::BindOnce(
@@ -1358,7 +1411,7 @@ void PrintRenderFrameHelper::PrintRequestedPagesInternal(
     return;
   }
 
-  if (!is_scripted) {
+  if (!has_external_lifecycle) {
     frame->DispatchAfterPrintEvent();
   }
   // WARNING: `this` may be gone at this point. Do not do any more work here and

@@ -7,7 +7,6 @@
 
 #include "base/functional/callback.h"
 #include "components/ad_blocker/public/core/adblock_stats_data.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
 
 namespace adblock_filter {
 
@@ -18,14 +17,12 @@ class StatsStore {
  public:
   virtual ~StatsStore();
 
-  virtual void AddEntry(const GURL& url,
-                        const std::string& origin_host,
-                        base::Time now,
-                        RuleGroup group) = 0;
   // Deletes all ad blocking stats in the store between |begin_time| and
   // |end_time|.
   virtual void ClearStatsData(base::Time begin_time, base::Time end_time) = 0;
 
+  // Retrieves statistics data about blocked URLS, from `begin_time` to
+  // `end_time`. See `StatsData`
   virtual void GetStatsData(base::Time begin_time,
                             base::Time end_time,
                             GetStatsDataCallback callback) const = 0;

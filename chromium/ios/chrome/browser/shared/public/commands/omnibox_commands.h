@@ -32,9 +32,6 @@ enum class CustomLeadingViewType;
 // Sets the type of custom leading view to display in the location bar.
 - (void)setCustomLeadingViewType:(CustomLeadingViewType)type;
 
-// Sets the custom leading view visibility, optionally animated.
-- (void)setCustomLeadingViewVisible:(BOOL)visible animated:(BOOL)animated;
-
 // Vivaldi
 // Give focus to the omnibox, but doesn't show the autocomplete suggestions
 // popup view.

@@ -6,10 +6,13 @@
 #include <string>
 
 #include "base/files/file_util.h"
+#include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -65,6 +68,15 @@ std::string ReadFileFromDisk(const base::FilePath& path) {
   return contents;
 }
 
+std::string ReadCachedFileFromDisk(const base::FilePath& path) {
+  if (!base::PathExists(path)) {
+    VLOG(1) << "CachedRuleService: No cached file found at " << path.value();
+    return {};
+  }
+
+  return ReadFileFromDisk(path);
+}
+
 // Atomically move |temp_download| to |destination|, creating the parent
 // directory if needed.
 bool ReplaceDownload(const base::FilePath& temp_download,
@@ -91,16 +103,23 @@ void CachedRuleService::RemoveObserver(Observer* observer) {
 #if BUILDFLAG(IS_IOS)
 void CachedRuleService::Load(
     const scoped_refptr<network::SharedURLLoaderFactory>& url_loader_factory,
-    PrefService* prefs) {
-  // iOS-specific initialization if needed in the future.
-  LOG(ERROR) << "CachedRuleService: Load not implemented for iOS";
+    const base::FilePath& profile_state_path) {
+  LoadImpl(url_loader_factory, profile_state_path);
 }
 #else
 void CachedRuleService::Load(Profile* profile) {
-  url_loader_factory_ = profile->GetDefaultStoragePartition()
-                            ->GetURLLoaderFactoryForBrowserProcess();
+  LoadImpl(profile->GetDefaultStoragePartition()
+               ->GetURLLoaderFactoryForBrowserProcess(),
+           profile->GetPath());
+}
+#endif  // IS_IOS
 
-  cache_dir_ = profile->GetPath().AppendASCII("query_filter");
+void CachedRuleService::LoadImpl(
+    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+    const base::FilePath& profile_path) {
+  url_loader_factory_ = std::move(url_loader_factory);
+
+  cache_dir_ = profile_path.AppendASCII("query_filter");
   cache_file_path_ = cache_dir_.AppendASCII(CacheFileName());
 
   base::ThreadPool::PostTask(
@@ -117,7 +136,6 @@ void CachedRuleService::Load(Profile* profile) {
                      weak_ptr_factory_.GetWeakPtr()),
       base::Milliseconds(kWaitMs));
 }
-#endif  // IS_IOS
 
 void CachedRuleService::StartDownload() {
   if (!url_loader_factory_) {
@@ -229,16 +247,10 @@ void CachedRuleService::OnDownloadLoaded(std::string downloaded_data) {
 }
 
 void CachedRuleService::LoadFromCache() {
-  if (!base::PathExists(cache_file_path_)) {
-    VLOG(1) << "CachedRuleService: No cached file found at "
-            << cache_file_path_.value();
-    return;
-  }
-
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce(&ReadFileFromDisk, cache_file_path_),
+      base::BindOnce(&ReadCachedFileFromDisk, cache_file_path_),
       base::BindOnce(&CachedRuleService::OnCacheLoaded,
                      weak_ptr_factory_.GetWeakPtr()));
 }

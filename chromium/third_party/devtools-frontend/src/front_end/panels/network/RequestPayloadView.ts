@@ -40,9 +40,7 @@ import * as SDK from '../../core/sdk/sdk.js';
 import * as TextUtils from '../../core/text_utils/text_utils.js';
 import * as Buttons from '../../ui/components/buttons/buttons.js';
 import * as ObjectUI from '../../ui/legacy/components/object_ui/object_ui.js';
-// eslint-disable-next-line @devtools/es-modules-import
 import objectPropertiesSectionStyles from '../../ui/legacy/components/object_ui/objectPropertiesSection.css.js';
-// eslint-disable-next-line @devtools/es-modules-import
 import objectValueStyles from '../../ui/legacy/components/object_ui/objectValue.css.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import {Directives, html, type LitTemplate, nothing, render, type TemplateResult} from '../../ui/lit/lit.js';
@@ -69,7 +67,7 @@ const UIStrings = {
    * @description Text in Request Payload View of the Network panel. This is a noun-phrase meaning the
    * payload of a network request.
    */
-  requestPayload: 'Request Payload',
+  requestPayload: 'Request payload',
   /**
    * @description Text in Request Payload View of the Network panel
    */
@@ -77,11 +75,11 @@ const UIStrings = {
   /**
    * @description Text in Request Payload View of the Network panel
    */
-  queryStringParameters: 'Query String Parameters',
+  queryStringParameters: 'Query string parameters',
   /**
    * @description Text in Request Payload View of the Network panel
    */
-  formData: 'Form Data',
+  formData: 'Form data',
   /**
    * @description Text for toggling the view of payload data (e.g. query string parameters) from source to parsed in the payload tab
    */
@@ -108,7 +106,7 @@ const UIStrings = {
 const str_ = i18n.i18n.registerUIStrings('panels/network/RequestPayloadView.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 
-interface ViewInput {
+export interface ViewInput {
   decodeQueryParameters: boolean;
   setDecodeQueryParameters(value: boolean): void;
   decodeFormParameters: boolean;
@@ -125,13 +123,16 @@ interface ViewInput {
   formParameters: SDK.NetworkRequest.NameValue[]|undefined;
   queryString: string|null;
   queryParameters: SDK.NetworkRequest.NameValue[]|null;
+  objectTree: ObjectUI.ObjectPropertiesSection.ObjectTree|null;
+  onPayloadContextMenu(contextMenu: UI.ContextMenu.ContextMenu): void;
+  onPayloadToggle(expanded: boolean): void;
 
   /** Raw binary content data for the request body (when base64-encoded by backend). */
   binaryPayloadContentData: TextUtils.ContentData.ContentData|null;
   requestUrl: Platform.DevToolsPath.UrlString;
 }
 
-type View = (input: ViewInput, output: object, target: HTMLElement) => void;
+export type View = (input: ViewInput, output: object, target: HTMLElement) => void;
 export const DEFAULT_VIEW: View = (input, output, target) => {
   const createViewSourceToggle = (viewSource: boolean, callback: (value: boolean) => void): LitTemplate =>
       html`<devtools-button
@@ -153,11 +154,16 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
     void contextMenu.show();
   };
 
-  const createSourceText = (text: string): TemplateResult => html`<li role=treeitem
+  const createSourceText = (text: string): TemplateResult => {
+    const copy = (): void => input.copyValue(text);
+    // clang-format off
+    return html`<li role=treeitem
       @contextmenu=${copyValueContextmenu(i18nString(UIStrings.copyPayload), () => text, 'copy-payload')}>
-        <devtools-widget class='payload-value source-code' ${widget(ShowMoreDetailsWidget, {text})}>
+        <devtools-widget class='payload-value source-code' ${widget(ShowMoreDetailsWidget, {text, copy})}>
         </devtools-widget>
       </li>`;
+    // clang-format on
+  };
 
   const createParsedParams = (params: SDK.NetworkRequest.NameValue[],
                               decodeParameters: boolean): TemplateResult[] => params.map(param => {
@@ -182,29 +188,22 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
     // clang-format on
   });
 
-  const parsedFormData = (() => {
-    if (input.formData && !input.formParameters) {
-      try {
-        return JSON.parse(input.formData);
-      } catch {
-      }
-    }
-    return undefined;
-  })();
+  const createPayload = (objectTree: ObjectUI.ObjectPropertiesSection.ObjectTree): LitTemplate => {
+    const onPayloadContextMenu = (event: Event): void => {
+      event.consume(true);
+      const contextMenu = new UI.ContextMenu.ContextMenu(event);
+      input.onPayloadContextMenu(contextMenu);
+      void contextMenu.show();
+    };
 
-  const createPayload = (parsedFormData: unknown): LitTemplate => {
-    if (!parsedFormData) {
-      return nothing;
-    }
-    const object = new SDK.RemoteObject.LocalJSONObject(parsedFormData);
-    const objectTree = new ObjectUI.ObjectPropertiesSection.ObjectTree(object, {
-      readOnly: true,
-      propertiesMode: ObjectUI.ObjectPropertiesSection.ObjectPropertiesMode.OWN_AND_INTERNAL_AND_INHERITED,
-    });
     return html`
-      <li role=treeitem class="source-code object-properties-section-root-element object-properties-section" open>
-        ${object.description}
-        ${object.hasChildren ? ObjectUI.ObjectPropertiesSection.renderObjectTree(objectTree) : nothing}
+      <li role=treeitem class="source-code object-properties-section-root-element object-properties-section"
+          toggle-on-click
+          ?open=${objectTree.expanded}
+          @expand=${(e: UI.TreeOutline.TreeViewElement.ExpandEvent) => input.onPayloadToggle(e.detail.expanded)}
+          @contextmenu=${onPayloadContextMenu}>
+        ${objectTree.object.description}
+        ${objectTree.object.hasChildren ? ObjectUI.ObjectPropertiesSection.renderObjectTree(objectTree) : nothing}
       </li>
     `;
   };
@@ -240,13 +239,14 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
 
   // clang-format off
   render(html`<style>${requestPayloadViewStyles}</style>
-   <devtools-tree dense class=request-payload-tree .template=${html`
+   <devtools-tree dense show-selection-on-keyboard-focus class=request-payload-tree .template=${html`
      <style>${objectValueStyles}</style>
      <style>${objectPropertiesSectionStyles}</style>
      <style>${requestPayloadTreeStyles}</style>
      <ul role=tree>
       <li
           role=treeitem
+          toggle-on-click
           ?hidden=${!input.queryParameters}
           jslog=${VisualLogging.section().context('query-string')}
           @contextmenu=${onContextMenu(
@@ -279,6 +279,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
       </li>
       <li
           role=treeitem
+          toggle-on-click
           ?hidden=${!input.formData || !input.formParameters}
           jslog=${VisualLogging.section().context('form-data')}
           @contextmenu=${onContextMenu(
@@ -310,6 +311,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
       </li>
       <li
           role=treeitem
+          toggle-on-click
           ?hidden=${!input.formData || Boolean(input.formParameters) || Boolean(input.binaryPayloadContentData)}
           jslog=${VisualLogging.section().context('request-payload')}
           @contextmenu=${onContextMenu(
@@ -323,8 +325,8 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
         <div class="selection fill"></div>${i18nString(UIStrings.requestPayload)}${
             createViewSourceToggle(input.viewJSONPayloadSource, input.setViewJSONPayloadSource)}
         <ul role=group>
-          ${ifExpanded(!parsedFormData || input.viewJSONPayloadSource ? createSourceText(input.formData ?? '')
-                                                                      : createPayload(parsedFormData))}
+          ${ifExpanded(!input.objectTree || input.viewJSONPayloadSource ? createSourceText(input.formData ?? '')
+                                                                        : createPayload(input.objectTree))}
         </ul>
       </li>
      </ul>
@@ -358,6 +360,7 @@ export class RequestPayloadView extends UI.Widget.VBox {
   #decodeFormParameters = true;
   #formData?: string;
   #formParameters?: SDK.NetworkRequest.NameValue[];
+  #objectTree: ObjectUI.ObjectPropertiesSection.ObjectTree|null = null;
   #binaryPayloadContentData: TextUtils.ContentData.ContentData|null = null;
   #view: View;
   #viewJSONPayloadSource = false;
@@ -365,7 +368,7 @@ export class RequestPayloadView extends UI.Widget.VBox {
   #viewQueryParamSource = false;
   #refreshFormDataPromiseForTest = Promise.resolve();
 
-  constructor(target?: HTMLElement, view = DEFAULT_VIEW) {
+  constructor(target?: HTMLElement, view: View = DEFAULT_VIEW) {
     super();
     this.#view = view;
   }
@@ -464,6 +467,40 @@ export class RequestPayloadView extends UI.Widget.VBox {
         Host.userMetrics.actionTaken(Host.UserMetrics.Action.NetworkPanelCopyValue);
         Host.InspectorFrontendHost.InspectorFrontendHostInstance.copyText(value);
       },
+      objectTree: this.#objectTree,
+      onPayloadContextMenu: (contextMenu: UI.ContextMenu.ContextMenu): void => {
+        if (!this.#objectTree) {
+          return;
+        }
+        const objectTree = this.#objectTree;
+        ObjectUI.ObjectPropertiesSection.populateObjectTreeContextMenu(
+            contextMenu,
+            objectTree,
+            {
+              expandRecursively: async () => {
+                await objectTree.expandRecursively(ObjectUI.ObjectPropertiesSection.EXPANDABLE_MAX_DEPTH);
+                this.requestUpdate();
+              },
+              collapseChildren: () => {
+                objectTree.collapseRecursively();
+                this.requestUpdate();
+              },
+              sortPropertiesAlphabetically: () => {
+                objectTree.sortPropertiesAlphabetically = !objectTree.sortPropertiesAlphabetically;
+                this.requestUpdate();
+              },
+              onShowAllToggled: () => {
+                objectTree.includeNullOrUndefinedValues = !objectTree.includeNullOrUndefinedValues;
+                this.requestUpdate();
+              },
+            },
+        );
+      },
+      onPayloadToggle: (expanded: boolean): void => {
+        if (this.#objectTree) {
+          this.#objectTree.expanded = expanded;
+        }
+      },
       binaryPayloadContentData: this.#binaryPayloadContentData,
       requestUrl: this.request?.url() ?? Platform.DevToolsPath.EmptyUrlString,
     };
@@ -478,6 +515,30 @@ export class RequestPayloadView extends UI.Widget.VBox {
     this.#formData = await this.request?.requestFormData() ?? undefined;
     if (this.#formData) {
       this.#formParameters = await this.request?.formParameters() ?? undefined;
+    }
+
+    if (this.#objectTree) {
+      this.#objectTree.removeEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.CHILDREN_CHANGED,
+                                           this.requestUpdate, this);
+      this.#objectTree.removeEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.EXPANDED_CHANGED,
+                                           this.requestUpdate, this);
+      this.#objectTree = null;
+    }
+    if (this.#formData && !this.#formParameters) {
+      try {
+        const parsedFormData = JSON.parse(this.#formData);
+        const object = new SDK.RemoteObject.LocalJSONObject(parsedFormData);
+        this.#objectTree = new ObjectUI.ObjectPropertiesSection.ObjectTree(object, {
+          readOnly: true,
+          propertiesMode: ObjectUI.ObjectPropertiesSection.ObjectPropertiesMode.OWN_AND_INTERNAL_AND_INHERITED,
+        });
+        this.#objectTree.expanded = true;
+        this.#objectTree.addEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.CHILDREN_CHANGED,
+                                          this.requestUpdate, this);
+        this.#objectTree.addEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.EXPANDED_CHANGED,
+                                          this.requestUpdate, this);
+      } catch {
+      }
     }
 
     // Fetch raw binary content data for the request body when the backend

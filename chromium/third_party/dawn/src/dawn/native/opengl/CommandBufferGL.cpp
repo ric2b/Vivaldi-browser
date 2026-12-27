@@ -42,6 +42,7 @@
 #include "src/dawn/native/ExternalTexture.h"
 #include "src/dawn/native/ImmediatesTracker.h"
 #include "src/dawn/native/RenderBundle.h"
+#include "src/dawn/native/opengl/BindGroupGL.h"
 #include "src/dawn/native/opengl/BufferGL.h"
 #include "src/dawn/native/opengl/ComputePipelineGL.h"
 #include "src/dawn/native/opengl/DeviceGL.h"
@@ -56,6 +57,7 @@
 #include "src/dawn/native/opengl/TextureGL.h"
 #include "src/dawn/native/opengl/UtilsGL.h"
 #include "src/utils/compiler.h"
+#include "src/utils/numeric.h"
 
 namespace dawn::native::opengl {
 
@@ -266,14 +268,14 @@ class VertexStateBufferBindingTracker {
 
                 GLuint attribIndex = static_cast<GLuint>(static_cast<uint8_t>(location));
                 GLuint buffer = mVertexBuffers[slot]->GetHandle();
-                intptr_t offset = mVertexBufferOffsets[slot];
+                intptr_t offset = checked_cast<intptr_t>(mVertexBufferOffsets[slot]);
 
                 const VertexBufferInfo& vertexBuffer = mLastPipeline->GetVertexBuffer(slot);
 
                 if (vertexBuffer.stepMode == wgpu::VertexStepMode::Vertex) {
-                    offset += mBaseVertex * vertexBuffer.arrayStride;
+                    offset += checked_cast<intptr_t>(mBaseVertex * vertexBuffer.arrayStride);
                 } else if (vertexBuffer.stepMode == wgpu::VertexStepMode::Instance) {
-                    offset += mFirstInstance * vertexBuffer.arrayStride;
+                    offset += checked_cast<intptr_t>(mFirstInstance * vertexBuffer.arrayStride);
                 }
                 uint32_t components = GetVertexFormatInfo(attribute.format).componentCount;
                 GLenum formatType = VertexFormatType(attribute.format);
@@ -281,15 +283,15 @@ class VertexStateBufferBindingTracker {
                 GLboolean normalized = VertexFormatIsNormalized(attribute.format);
                 DAWN_GL_TRY(gl, BindBuffer(GL_ARRAY_BUFFER, buffer));
                 if (VertexFormatIsInt(attribute.format)) {
-                    DAWN_GL_TRY(
-                        gl, VertexAttribIPointer(
-                                attribIndex, components, formatType, vertexBuffer.arrayStride,
-                                reinterpret_cast<void*>(offset +
-                                                        static_cast<intptr_t>(attribute.offset))));
+                    DAWN_GL_TRY(gl, VertexAttribIPointer(
+                                        attribIndex, components, formatType,
+                                        checked_cast<GLsizei>(vertexBuffer.arrayStride),
+                                        reinterpret_cast<void*>(
+                                            offset + static_cast<intptr_t>(attribute.offset))));
                 } else {
                     DAWN_GL_TRY(gl, VertexAttribPointer(
                                         attribIndex, components, formatType, normalized,
-                                        vertexBuffer.arrayStride,
+                                        checked_cast<GLsizei>(vertexBuffer.arrayStride),
                                         reinterpret_cast<void*>(
                                             offset + static_cast<intptr_t>(attribute.offset))));
                 }
@@ -305,8 +307,8 @@ class VertexStateBufferBindingTracker {
     raw_ptr<Buffer> mIndexBuffer = nullptr;
 
     VertexBufferMask mDirtyVertexBuffers;
-    PerVertexBuffer<Buffer*> mVertexBuffers;
-    PerVertexBuffer<uint64_t> mVertexBufferOffsets;
+    PerVertexBuffer<Buffer*> mVertexBuffers{};
+    PerVertexBuffer<uint64_t> mVertexBufferOffsets{};
 
     int32_t mBaseVertex = 0;
     uint32_t mFirstInstance = 0;
@@ -316,8 +318,8 @@ class VertexStateBufferBindingTracker {
 // Tracking dirty byte range of a vector that needs to call bufferSubData
 // to update to the internal uniform buffer of mPipelineGL. Range it represents: [begin, end)
 struct VectorDirtyRangeInfo {
-    size_t begin;
-    size_t end;
+    size_t begin = 0;
+    size_t end = 0;
 };
 
 class BindGroupTracker : public BindGroupTrackerBase<false> {
@@ -334,13 +336,20 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
         ResetInternalUniformDataBindgroupAndDirtyRange();
     }
 
-    MaybeError Apply(const OpenGLFunctions& gl) {
+    template <typename Immediates>
+    MaybeError Apply(const OpenGLFunctions& gl, Immediates& immediates) {
         BeforeApply();
         for (BindGroupIndex index : mDirtyBindGroupsObjectChangedOrIsDynamic) {
             DAWN_TRY(ApplyBindGroup(gl, index, mBindGroups[index], GetDynamicOffsets(index)));
         }
+        BindGroupMask storageBufferSizeMask = mDirtyBindGroups;
+        if (mLastAppliedPipeline != mPipeline) {
+            storageBufferSizeMask = mBindGroupLayoutsMask;
+        }
+        for (BindGroupIndex index : storageBufferSizeMask) {
+            ApplyStorageBufferSizes(index, mBindGroups[index], immediates);
+        }
         DAWN_TRY(ApplyInternalUniforms(gl));
-        DAWN_TRY(ApplyInternalArrayLengthUniforms(gl));
         AfterApply();
         return {};
     }
@@ -352,7 +361,7 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
         Sampler* sampler = ToBackend(s);
 
         for (TextureUnit unit : mPipelineGL->GetTextureUnitsForSampler(samplerIndex)) {
-            DAWN_GL_TRY(gl, BindSampler(uint32_t(unit), sampler->GetHandle()));
+            DAWN_GL_TRY(gl, BindSampler(uint32_t{unit}, sampler->GetHandle()));
         }
 
         return {};
@@ -375,11 +384,11 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
                     BufferBinding binding = group->GetBindingAsBufferBinding(bindingIndex);
                     GLuint buffer = ToBackend(binding.buffer)->GetHandle();
                     FlatBindingIndex index = indices[bindingIndex];
-                    GLuint offset = binding.offset;
+                    uint64_t offset = binding.offset;
 
                     if (layout.hasDynamicOffset) {
                         // Dynamic buffers are packed at the front of BindingIndices.
-                        offset += uint64_t(dynamicOffsets[bindingIndex]);
+                        offset += uint64_t{dynamicOffsets[bindingIndex]};
                     }
 
                     GLenum target;
@@ -396,15 +405,15 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
                         case wgpu::BufferBindingType::ReadOnlyStorage:
                         case kInternalReadOnlyStorageBufferBinding:
                             target = GL_SHADER_STORAGE_BUFFER;
-                            UpdateSSBOLengthUniformData(gl, binding.size, groupIndex, bindingIndex);
                             break;
                         case wgpu::BufferBindingType::BindingNotUsed:
                         case wgpu::BufferBindingType::Undefined:
                             DAWN_UNREACHABLE();
                     }
 
-                    DAWN_GL_TRY(
-                        gl, BindBufferRange(target, GLuint(index), buffer, offset, binding.size));
+                    DAWN_GL_TRY(gl, BindBufferRange(target, GLuint(index), buffer,
+                                                    checked_cast<GLintptr>(offset),
+                                                    checked_cast<GLsizeiptr>(binding.size)));
                     return {};
                 },
                 [&](const StaticSamplerBindingInfo& layout) -> MaybeError {
@@ -529,6 +538,19 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
         return {};
     }
 
+    template <typename Immediates>
+    void ApplyStorageBufferSizes(BindGroupIndex groupIndex,
+                                 BindGroupBase* group,
+                                 Immediates& immediates) {
+        for (const auto& bindingInfo :
+             mPipelineGL->GetStorageBufferSizeImmediateInfo().bindings[groupIndex]) {
+            immediates.SetStorageBufferSize(
+                bindingInfo.sizeIndex,
+                checked_cast<uint32_t>(
+                    group->GetBindingAsBufferBinding(bindingInfo.bindingIndex).size));
+        }
+    }
+
     void UpdateTextureBuiltinsUniformData(const OpenGLFunctions& gl,
                                           const TextureView* view,
                                           FlatBindingIndex textureIndex) {
@@ -597,66 +619,6 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
         return {};
     }
 
-    MaybeError ApplyInternalArrayLengthUniforms(const OpenGLFunctions& gl) {
-        if (!mPipelineGL->NeedsSSBOLengthUniformBuffer()) {
-            return {};
-        }
-
-        if (mDirtyRangeArrayLength.begin >= mDirtyRangeArrayLength.end) {
-            // Early return if no dirty uniform range needs updating.
-            return {};
-        }
-
-        const Buffer* internalUniformBuffer =
-            ToBackend(mPipeline->GetLayout()->GetDevice())->GetInternalArrayLengthUniformBuffer();
-        DAWN_ASSERT(internalUniformBuffer);
-
-        GLuint internalUniformBufferHandle = internalUniformBuffer->GetHandle();
-        DAWN_GL_TRY(
-            gl,
-            BindBufferBase(
-                GL_UNIFORM_BUFFER,
-                GLuint(ToBackend(mPipeline->GetLayout())->GetInternalArrayLengthUniformBinding()),
-                internalUniformBufferHandle));
-
-        DAWN_GL_TRY(gl, BindBuffer(GL_UNIFORM_BUFFER, internalUniformBufferHandle));
-        DAWN_UNSAFE_TODO(DAWN_GL_TRY(
-            gl, BufferSubData(
-                    GL_UNIFORM_BUFFER, sizeof(uint32_t) * mDirtyRangeArrayLength.begin,
-                    sizeof(uint32_t) * (mDirtyRangeArrayLength.end - mDirtyRangeArrayLength.begin),
-                    mInternalArrayLengthBufferData.data() + mDirtyRangeArrayLength.begin)));
-        DAWN_GL_TRY(gl, BindBuffer(GL_UNIFORM_BUFFER, 0));
-
-        ResetInternalUniformDataDirtyRangeArrayLength();
-
-        return {};
-    }
-
-    void UpdateSSBOLengthUniformData(const OpenGLFunctions& gl,
-                                     uint64_t size,
-                                     BindGroupIndex groupIndex,
-                                     BindingIndex bindingIndex) {
-        if (!mPipelineGL->NeedsSSBOLengthUniformBuffer()) {
-            return;
-        }
-
-        const auto& bindingIndexInfo = ToBackend(mPipeline->GetLayout())->GetBindingIndexInfo();
-        FlatBindingIndex ssboIndex = bindingIndexInfo[groupIndex][bindingIndex];
-
-        if (ssboIndex >= mInternalArrayLengthBufferData.size()) {
-            mInternalArrayLengthBufferData.resize(ssboIndex + FlatBindingIndex(4u));
-        }
-        mInternalArrayLengthBufferData[ssboIndex] = static_cast<uint32_t>(size);
-
-        // Updating dirty range of the data vector
-        mDirtyRangeArrayLength.begin = std::min(mDirtyRangeArrayLength.begin, size_t(ssboIndex));
-        mDirtyRangeArrayLength.end = std::max(mDirtyRangeArrayLength.end, size_t(ssboIndex) + 1);
-    }
-
-    void ResetInternalUniformDataDirtyRangeArrayLength() {
-        mDirtyRangeArrayLength = {size_t(mInternalArrayLengthBufferData.size()), 0};
-    }
-
     void ResetInternalUniformDataBindgroupAndDirtyRange() {
         // Mark bind groups that need emulated builtin uniforms dirty so that they can be updated
         // properly, even if the bind group is not updated.
@@ -668,7 +630,6 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
             mDirtyBindGroupsObjectChangedOrIsDynamic.set(BindGroupIndex(entry.second.group));
         }
         ResetInternalUniformDataDirtyRange();
-        ResetInternalUniformDataDirtyRangeArrayLength();
     }
 
     raw_ptr<PipelineGL> mPipelineGL = nullptr;
@@ -680,12 +641,6 @@ class BindGroupTracker : public BindGroupTrackerBase<false> {
     // Tracking dirty byte range of the mInternalUniformBufferData that needs to call bufferSubData
     // to update to the internal uniform buffer of mPipelineGL.
     VectorDirtyRangeInfo mDirtyRange;
-
-    // The data used for mPipelineGL's internal uniform buffer to store ssbo buffer sizes.
-    ityp::vector<FlatBindingIndex, uint32_t> mInternalArrayLengthBufferData;
-    // Tracking dirty byte range of the mInternalArrayLengthBufferData that needs to call
-    // bufferSubData to update to the internal uniform buffer of mPipelineGL.
-    VectorDirtyRangeInfo mDirtyRangeArrayLength;
 };
 
 MaybeError ResolveMultisampledRenderTargets(const OpenGLFunctions& gl,
@@ -772,9 +727,23 @@ class RenderImmediatesTracker
     void SetFirstInstance(uint32_t firstInstance) {
         UpdateImmediates(offsetof(RenderImmediates, firstInstance), firstInstance);
     }
+
+    void SetStorageBufferSize(uint32_t index, uint32_t size) {
+        UpdateImmediates(offsetof(RenderImmediates, storageBufferSizes) +
+                             size_t{index} * kImmediateElementByteSize,
+                         size);
+    }
 };
 
-using ComputeImmediatesTracker = UserImmediatesTrackerBase<ComputeImmediates, ComputePipelineBase>;
+class ComputeImmediatesTracker
+    : public UserImmediatesTrackerBase<ComputeImmediates, ComputePipelineBase> {
+  public:
+    void SetStorageBufferSize(uint32_t index, uint32_t size) {
+        UpdateImmediates(offsetof(ComputeImmediates, storageBufferSizes) +
+                             size_t{index} * kImmediateElementByteSize,
+                         size);
+    }
+};
 
 template <typename T>
 class ImmediateTracker : public T {
@@ -788,13 +757,13 @@ class ImmediateTracker : public T {
         ImmediateMask pipelineMask = lastPipeline->GetImmediateMask();
         ImmediateMask uploadBits = this->mDirty & pipelineMask;
         for (auto&& [offset, size] : IterateRanges(uploadBits)) {
-            uint32_t immediateContentStartOffset =
-                static_cast<uint32_t>(offset) * kImmediateElementByteSize;
+            size_t immediateContentStartOffset = size_t{offset} * kImmediateElementByteSize;
             auto location =
                 GetImmediateIndexInPipeline(static_cast<uint32_t>(offset), pipelineMask);
-            auto count = static_cast<uint32_t>(size);
-            auto value = this->mContent.template Get<uint32_t>(immediateContentStartOffset);
-            DAWN_GL_TRY(gl, Uniform1uiv(location, count, value));
+            auto data = ReinterpretSpan<const uint32_t>(this->mContent.GetDataBytes(
+                immediateContentStartOffset, size * kImmediateElementByteSize));
+            DAWN_GL_TRY(gl,
+                        Uniform1uiv(location, checked_cast<uint32_t>(data.size()), data.data()));
         }
 
         // Reset all dirty bits after uploading.
@@ -887,9 +856,10 @@ MaybeError CommandBuffer::Execute(const OpenGLFunctions& gl) {
                             BindBuffer(GL_PIXEL_PACK_BUFFER, ToBackend(copy->source)->GetHandle()));
                 DAWN_GL_TRY(gl, BindBuffer(GL_PIXEL_UNPACK_BUFFER,
                                            ToBackend(copy->destination)->GetHandle()));
-                DAWN_GL_TRY(
-                    gl, CopyBufferSubData(GL_PIXEL_PACK_BUFFER, GL_PIXEL_UNPACK_BUFFER,
-                                          copy->sourceOffset, copy->destinationOffset, copy->size));
+                DAWN_GL_TRY(gl, CopyBufferSubData(GL_PIXEL_PACK_BUFFER, GL_PIXEL_UNPACK_BUFFER,
+                                                  checked_cast<GLintptr>(copy->sourceOffset),
+                                                  checked_cast<GLintptr>(copy->destinationOffset),
+                                                  checked_cast<GLsizeiptr>(copy->size)));
 
                 DAWN_GL_TRY(gl, BindBuffer(GL_PIXEL_PACK_BUFFER, 0));
                 DAWN_GL_TRY(gl, BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0));
@@ -928,7 +898,8 @@ MaybeError CommandBuffer::Execute(const OpenGLFunctions& gl) {
                 const TypedTexelBlockInfo& blockInfo = GetBlockInfo(dst);
                 TexelCopyBufferLayout dataLayout;
                 dataLayout.offset = 0;
-                dataLayout.bytesPerRow = blockInfo.ToBytes(src.blocksPerRow);
+                dataLayout.bytesPerRow =
+                    checked_cast<uint32_t>(blockInfo.ToBytes(src.blocksPerRow));
                 dataLayout.rowsPerImage = dchecked_cast<uint32_t>(src.rowsPerImage);
 
                 DAWN_TRY(DoTexSubImage(gl, dst, reinterpret_cast<void*>(src.offset), dataLayout,
@@ -1029,6 +1000,53 @@ MaybeError CommandBuffer::Execute(const OpenGLFunctions& gl) {
                             DAWN_ASSERT(texture->GetArrayLayers() == 6);
                             const uint64_t bytesPerImage =
                                 blockInfo.ToBytes(dst.blocksPerRow * dst.rowsPerImage);
+
+                            // Integer (Uint/Sint) cube textures cannot take the compute blit path
+                            // in compat mode (see ShouldUseTextureToBufferBlit() in
+                            // CommandEncoder.cpp. Since glReadPixels might not support such
+                            // format/type, query GL_IMPLEMENTATION_COLOR_READ_FORMAT/TYPE first.
+                            // These are queried from the currently bound read framebuffer, so
+                            // attach the first face and check upfront, before doing any readback,
+                            // to fail the copy loudly instead of returning garbage.
+                            // TODO(crbug.com/562077184): revisit when query for all formats are
+                            // implemented.
+                            const bool isIntegerColor =
+                                src.aspect == Aspect::Color &&
+                                (formatInfo.GetAspectInfo(Aspect::Color).baseType ==
+                                     TextureComponentType::Uint ||
+                                 formatInfo.GetAspectInfo(Aspect::Color).baseType ==
+                                     TextureComponentType::Sint);
+                            // RGBA32Uint/RGBA32Sint are skipped: RGBA_INTEGER + UNSIGNED_INT/INT is
+                            // the only integer format/type combination the GLES spec guarantees
+                            // glReadPixels to support, so no query is needed for them.
+                            const bool isGuaranteedReadFormat =
+                                formatInfo.format == wgpu::TextureFormat::RGBA32Uint ||
+                                formatInfo.format == wgpu::TextureFormat::RGBA32Sint;
+                            if (isIntegerColor && !isGuaranteedReadFormat) {
+                                GLenum firstCubeMapTarget = GL_TEXTURE_CUBE_MAP_POSITIVE_X +
+                                                            dchecked_cast<uint32_t>(src.origin.z);
+                                DAWN_GL_TRY(
+                                    gl, FramebufferTexture2D(
+                                            GL_READ_FRAMEBUFFER, glAttachment, firstCubeMapTarget,
+                                            texture->GetTextureHandle(), src.mipLevel));
+                                DAWN_TRY(CheckFramebufferComplete(gl, GL_READ_FRAMEBUFFER));
+
+                                GLint implFormat = 0;
+                                GLint implType = 0;
+                                DAWN_GL_TRY(gl, GetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT,
+                                                            &implFormat));
+                                DAWN_GL_TRY(
+                                    gl, GetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &implType));
+                                DAWN_INTERNAL_ERROR_IF(
+                                    static_cast<GLenum>(implFormat) != glFormat ||
+                                        static_cast<GLenum>(implType) != glType,
+                                    "glReadPixels of an integer cube texture requires "
+                                    "format/type (%#x, %#x) but the implementation only supports "
+                                    "(%#x, %#x).",
+                                    glFormat, glType, static_cast<GLenum>(implFormat),
+                                    static_cast<GLenum>(implType));
+                            }
+
                             for (TexelCount z{0u}; z < copySize.depthOrArrayLayers; ++z) {
                                 GLenum cubeMapTarget = GL_TEXTURE_CUBE_MAP_POSITIVE_X +
                                                        dchecked_cast<uint32_t>(z + src.origin.z);
@@ -1133,10 +1151,11 @@ MaybeError CommandBuffer::Execute(const OpenGLFunctions& gl) {
                                                                        &clearedToZero));
 
                 if (!clearedToZero) {
-                    const std::vector<uint8_t> clearValues(cmd->size, 0u);
+                    const std::vector<uint8_t> clearValues(checked_cast<size_t>(cmd->size), 0u);
                     DAWN_GL_TRY(gl, BindBuffer(GL_ARRAY_BUFFER, dstBuffer->GetHandle()));
-                    DAWN_GL_TRY(gl, BufferSubData(GL_ARRAY_BUFFER, cmd->offset, cmd->size,
-                                                  clearValues.data()));
+                    DAWN_GL_TRY(
+                        gl, BufferSubData(GL_ARRAY_BUFFER, checked_cast<GLintptr>(cmd->offset),
+                                          checked_cast<GLsizeiptr>(cmd->size), clearValues.data()));
                 }
 
                 dstBuffer->TrackUsage();
@@ -1167,8 +1186,9 @@ MaybeError CommandBuffer::Execute(const OpenGLFunctions& gl) {
                 }
 
                 DAWN_GL_TRY(gl, BindBuffer(GL_ARRAY_BUFFER, destination->GetHandle()));
-                DAWN_GL_TRY(gl, BufferSubData(GL_ARRAY_BUFFER, cmd->destinationOffset, size,
-                                              values.data()));
+                DAWN_GL_TRY(gl, BufferSubData(GL_ARRAY_BUFFER,
+                                              checked_cast<GLintptr>(cmd->destinationOffset),
+                                              checked_cast<GLsizeiptr>(size), values.data()));
 
                 break;
             }
@@ -1199,7 +1219,8 @@ MaybeError CommandBuffer::Execute(const OpenGLFunctions& gl) {
                 DAWN_TRY(dstBuffer->EnsureDataInitializedAsDestination(offset, data.size()));
 
                 DAWN_GL_TRY(gl, BindBuffer(GL_ARRAY_BUFFER, dstBuffer->GetHandle()));
-                DAWN_GL_TRY(gl, BufferSubData(GL_ARRAY_BUFFER, offset, data.size(), data.data()));
+                DAWN_GL_TRY(gl, BufferSubData(GL_ARRAY_BUFFER, checked_cast<GLintptr>(offset),
+                                              checked_cast<GLsizeiptr>(data.size()), data.data()));
 
                 dstBuffer->TrackUsage();
                 break;
@@ -1228,7 +1249,7 @@ MaybeError CommandBuffer::ExecuteComputePass(const OpenGLFunctions& gl) {
 
             case Command::Dispatch: {
                 DispatchCmd* dispatch = mCommands.NextCommand<DispatchCmd>();
-                DAWN_TRY(bindGroupTracker.Apply(gl));
+                DAWN_TRY(bindGroupTracker.Apply(gl, immediates));
                 DAWN_TRY(immediates.Apply(gl));
 
                 DAWN_GL_TRY(gl, DispatchCompute(dispatch->x, dispatch->y, dispatch->z));
@@ -1238,7 +1259,7 @@ MaybeError CommandBuffer::ExecuteComputePass(const OpenGLFunctions& gl) {
 
             case Command::DispatchIndirect: {
                 DispatchIndirectCmd* dispatch = mCommands.NextCommand<DispatchIndirectCmd>();
-                DAWN_TRY(bindGroupTracker.Apply(gl));
+                DAWN_TRY(bindGroupTracker.Apply(gl, immediates));
                 DAWN_TRY(immediates.Apply(gl));
 
                 uint64_t indirectBufferOffset = dispatch->indirectOffset;
@@ -1290,9 +1311,8 @@ MaybeError CommandBuffer::ExecuteComputePass(const OpenGLFunctions& gl) {
 
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = mCommands.NextCommand<SetImmediatesCmd>();
-                Span<const uint8_t> data = mCommands.NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = mCommands.NextData<std::byte>(cmd->size);
+                immediates.SetImmediates(cmd->offset, data);
                 break;
             }
 
@@ -1339,7 +1359,8 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
 
             // Attach color buffers.
             DAWN_TRY(textureView->BindToFramebuffer(gl, GL_DRAW_FRAMEBUFFER, glAttachment,
-                                                    renderPass->colorAttachments[i].depthSlice));
+                                                    renderPass->colorAttachments[i].depthSlice,
+                                                    renderPass->attachmentState->GetSampleCount()));
             drawBuffers[i] = glAttachment;
             attachmentCount = i.PlusOne();
         }
@@ -1351,7 +1372,9 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
 
             // Attach depth/stencil buffer.
             GLenum glAttachment = DepthStencilAttachmentPoint(format);
-            DAWN_TRY(textureView->BindToFramebuffer(gl, GL_DRAW_FRAMEBUFFER, glAttachment));
+
+            DAWN_TRY(textureView->BindToFramebuffer(gl, GL_DRAW_FRAMEBUFFER, glAttachment, 0,
+                                                    renderPass->attachmentState->GetSampleCount()));
         }
     }
 
@@ -1436,7 +1459,7 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
     RenderPipeline* lastPipeline = nullptr;
     uint64_t indexBufferBaseOffset = 0;
     GLenum indexBufferFormat;
-    uint32_t indexFormatSize;
+    size_t indexFormatSize = 0;
 
     VertexStateBufferBindingTracker vertexStateBufferBindingTracker;
     BindGroupTracker bindGroupTracker = {};
@@ -1447,7 +1470,7 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
             case Command::Draw: {
                 DrawCmd* draw = iter->NextCommand<DrawCmd>();
                 DAWN_TRY(vertexStateBufferBindingTracker.Apply(gl, 0, draw->firstInstance));
-                DAWN_TRY(bindGroupTracker.Apply(gl));
+                DAWN_TRY(bindGroupTracker.Apply(gl, immediates));
 
                 immediates.SetFirstVertex(0);
                 immediates.SetFirstInstance(draw->firstInstance);
@@ -1462,7 +1485,7 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
                 DrawIndexedCmd* draw = iter->NextCommand<DrawIndexedCmd>();
                 DAWN_TRY(vertexStateBufferBindingTracker.Apply(gl, draw->baseVertex,
                                                                draw->firstInstance));
-                DAWN_TRY(bindGroupTracker.Apply(gl));
+                DAWN_TRY(bindGroupTracker.Apply(gl, immediates));
 
                 const auto topology = lastPipeline->GetGLPrimitiveTopology();
                 if (topology == GL_LINE_STRIP || topology == GL_TRIANGLE_STRIP) {
@@ -1485,11 +1508,12 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
 
             case Command::DrawIndirect: {
                 DrawIndirectCmd* draw = iter->NextCommand<DrawIndirectCmd>();
+                DAWN_TRY(bindGroupTracker.Apply(gl, immediates));
+
                 immediates.SetFirstInstance(0);
                 DAWN_TRY(immediates.Apply(gl));
 
                 DAWN_TRY(vertexStateBufferBindingTracker.Apply(gl, 0, 0));
-                DAWN_TRY(bindGroupTracker.Apply(gl));
 
                 IndirectDrawMetadata::ValidatedIndirectDraw validatedDraw =
                     metadata.GetValidatedIndirectDraw(draw, indirectDrawIndex++);
@@ -1508,11 +1532,12 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
             case Command::DrawIndexedIndirect: {
                 DrawIndexedIndirectCmd* draw = iter->NextCommand<DrawIndexedIndirectCmd>();
 
+                DAWN_TRY(bindGroupTracker.Apply(gl, immediates));
+
                 immediates.SetFirstInstance(0);
                 DAWN_TRY(immediates.Apply(gl));
 
                 DAWN_TRY(vertexStateBufferBindingTracker.Apply(gl, 0, 0));
-                DAWN_TRY(bindGroupTracker.Apply(gl));
 
                 IndirectDrawMetadata::ValidatedIndirectDraw validatedDraw =
                     metadata.GetValidatedIndirectDraw(draw, indirectDrawIndex++);
@@ -1588,9 +1613,8 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
 
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = iter->NextCommand<SetImmediatesCmd>();
-                Span<const uint8_t> data = iter->NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = iter->NextData<std::byte>(cmd->size);
+                immediates.SetImmediates(cmd->offset, data);
                 break;
             }
             default:
@@ -1638,9 +1662,10 @@ MaybeError CommandBuffer::ExecuteRenderPass(BeginRenderPassCmd* renderPass,
 
                 if (!attachmentsToDiscard.empty()) {
                     DAWN_GL_TRY(gl, BindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo));
-                    DAWN_GL_TRY(
-                        gl, InvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, attachmentsToDiscard.size(),
-                                                  attachmentsToDiscard.data()));
+                    DAWN_GL_TRY(gl, InvalidateFramebuffer(
+                                        GL_DRAW_FRAMEBUFFER,
+                                        checked_cast<GLsizei>(attachmentsToDiscard.size()),
+                                        attachmentsToDiscard.data()));
                 }
                 DAWN_GL_TRY(gl, DeleteFramebuffers(1, &fbo));
                 return {};
@@ -1754,7 +1779,7 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
     TexelCount z = destination.origin.z;
 
     if (texture->GetFormat().isCompressed) {
-        size_t rowSize = blockInfo.ToBytes(blockCopySize.width);
+        size_t rowSize = checked_cast<size_t>(blockInfo.ToBytes(blockCopySize.width));
         TexelExtent3D virtSize = texture->GetMipLevelSingleSubresourceVirtualSize(
             destination.mipLevel, destination.aspect);
         const TexelCount width = std::min(copySize.width, virtSize.width - x);
@@ -1768,8 +1793,9 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
         if (bytesPerRow % blockInfo.byteSize == 0 && gl.GetVersion().IsDesktop()) {
             const BlockCount blocksPerRow = blockInfo.BytesToBlocks(bytesPerRow);
 
-            size_t imageSize = rowSize * blockInfo.ToBytes(blockCopySize.height *
-                                                           blockCopySize.depthOrArrayLayers);
+            size_t imageSize =
+                rowSize * checked_cast<size_t>(blockInfo.ToBytes(blockCopySize.height *
+                                                                 blockCopySize.depthOrArrayLayers));
 
             const TexelCount height = std::min(copySize.height, virtSize.height - y);
 
@@ -1788,7 +1814,7 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
                                     target, destination.mipLevel, dchecked_cast<uint32_t>(x),
                                     dchecked_cast<uint32_t>(y), dchecked_cast<uint32_t>(width),
                                     dchecked_cast<uint32_t>(height), format.internalFormat,
-                                    imageSize, data));
+                                    checked_cast<GLsizei>(imageSize), data));
             } else if (target == GL_TEXTURE_CUBE_MAP) {
                 DAWN_ASSERT(texture->GetArrayLayers() == 6);
                 const uint8_t* pointer = static_cast<const uint8_t*>(data);
@@ -1796,12 +1822,12 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
                 for (TexelCount l{0u}; l < copySize.depthOrArrayLayers; ++l) {
                     GLenum cubeMapTarget =
                         GL_TEXTURE_CUBE_MAP_POSITIVE_X + dchecked_cast<uint32_t>(baseLayer + l);
-                    DAWN_GL_TRY(
-                        gl, CompressedTexSubImage2D(
-                                cubeMapTarget, destination.mipLevel, dchecked_cast<uint32_t>(x),
-                                dchecked_cast<uint32_t>(y), dchecked_cast<uint32_t>(width),
-                                dchecked_cast<uint32_t>(height), format.internalFormat, imageSize,
-                                pointer));
+                    DAWN_GL_TRY(gl,
+                                CompressedTexSubImage2D(
+                                    cubeMapTarget, destination.mipLevel, dchecked_cast<uint32_t>(x),
+                                    dchecked_cast<uint32_t>(y), dchecked_cast<uint32_t>(width),
+                                    dchecked_cast<uint32_t>(height), format.internalFormat,
+                                    checked_cast<GLsizei>(imageSize), pointer));
                     DAWN_UNSAFE_TODO(pointer += bytesPerImage);
                 }
             } else {
@@ -1814,7 +1840,7 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
                                     dchecked_cast<uint32_t>(y), dchecked_cast<uint32_t>(z),
                                     dchecked_cast<uint32_t>(width), dchecked_cast<uint32_t>(height),
                                     dchecked_cast<uint32_t>(copySize.depthOrArrayLayers),
-                                    format.internalFormat, imageSize, data));
+                                    format.internalFormat, checked_cast<GLsizei>(imageSize), data));
                 DAWN_GL_TRY(gl, PixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0));
             }
 
@@ -1833,7 +1859,7 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
                                         target, destination.mipLevel, dchecked_cast<uint32_t>(x),
                                         dchecked_cast<uint32_t>(y), dchecked_cast<uint32_t>(width),
                                         dchecked_cast<uint32_t>(height), format.internalFormat,
-                                        rowSize, d));
+                                        checked_cast<GLsizei>(rowSize), d));
                     DAWN_UNSAFE_TODO(d += bytesPerRow);
                 }
             } else if (target == GL_TEXTURE_CUBE_MAP) {
@@ -1848,12 +1874,12 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
                     for (y = destination.origin.y; y < destination.origin.y + copySize.height;
                          y += blockInfo.height) {
                         TexelCount height = std::min(blockInfo.height, virtSize.height - y);
-                        DAWN_GL_TRY(gl, CompressedTexSubImage2D(cubeMapTarget, destination.mipLevel,
-                                                                dchecked_cast<uint32_t>(x),
-                                                                dchecked_cast<uint32_t>(y),
-                                                                dchecked_cast<uint32_t>(width),
-                                                                dchecked_cast<uint32_t>(height),
-                                                                format.internalFormat, rowSize, d));
+                        DAWN_GL_TRY(
+                            gl, CompressedTexSubImage2D(
+                                    cubeMapTarget, destination.mipLevel, dchecked_cast<uint32_t>(x),
+                                    dchecked_cast<uint32_t>(y), dchecked_cast<uint32_t>(width),
+                                    dchecked_cast<uint32_t>(height), format.internalFormat,
+                                    checked_cast<GLsizei>(rowSize), d));
                         DAWN_UNSAFE_TODO(d += bytesPerRow);
                     }
                 }
@@ -1873,7 +1899,7 @@ MaybeError DoTexSubImage(const OpenGLFunctions& gl,
                                     target, destination.mipLevel, dchecked_cast<uint32_t>(x),
                                     dchecked_cast<uint32_t>(y), dchecked_cast<uint32_t>(z),
                                     dchecked_cast<uint32_t>(width), dchecked_cast<uint32_t>(height),
-                                    1, format.internalFormat, rowSize, d));
+                                    1, format.internalFormat, checked_cast<GLsizei>(rowSize), d));
                         DAWN_UNSAFE_TODO(d += bytesPerRow);
                     }
 

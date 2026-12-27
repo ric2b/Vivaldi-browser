@@ -246,6 +246,7 @@ void triangular_solve_over_reach_iter(const Eval& mat, const StorageIndex* xi, I
             hasDiag = true;
           }
         eigen_assert(hasDiag && "sparse triangular solve: missing diagonal");
+        EIGEN_UNUSED_VARIABLE(hasDiag);
         x[j] /= d;  // d == 0 when the diagonal is missing -> inf/NaN, consistent with the pointer path
       }
       Scalar xj = x[j];
@@ -311,9 +312,8 @@ Index reach_solve_dense_dispatch(std::false_type /*iterator*/, const LhsType& lh
 template <bool Upper, bool UnitDiag, typename LhsDerived, typename StorageIndex, typename Scalar>
 Index reach_solve_dense(const SparseMatrixBase<LhsDerived>& lhs, const StorageIndex* bIdx, Index bCount,
                         StorageIndex* iwork, uint8_t* mark, Scalar* xwork) {
-  return reach_solve_dense_dispatch<Upper, UnitDiag>(
-      std::integral_constant<bool, has_compressed_access<LhsDerived>::value>{}, lhs.derived(), lhs.rows(), bIdx, bCount,
-      iwork, mark, xwork);
+  return reach_solve_dense_dispatch<Upper, UnitDiag>(bool_constant<has_compressed_access<LhsDerived>::value>{},
+                                                     lhs.derived(), lhs.rows(), bIdx, bCount, iwork, mark, xwork);
 }
 
 }  // namespace internal

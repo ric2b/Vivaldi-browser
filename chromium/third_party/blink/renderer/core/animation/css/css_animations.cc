@@ -98,6 +98,8 @@
 #include "third_party/blink/renderer/core/layout/physical_box_fragment.h"
 #include "third_party/blink/renderer/core/paint/paint_layer.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
+#include "third_party/blink/renderer/core/style/scoped_css_name.h"
+#include "third_party/blink/renderer/core/style/style_base_data.h"
 #include "third_party/blink/renderer/core/style/style_timeline_scope.h"
 #include "third_party/blink/renderer/core/style_property_shorthand.h"
 #include "third_party/blink/renderer/platform/animation/timing_function.h"
@@ -780,7 +782,7 @@ class SpecifiedTimelines {
   STACK_ALLOCATED();
 
  public:
-  explicit SpecifiedTimelines(const Vector<AtomicString>& names,
+  explicit SpecifiedTimelines(const ScopedCSSNameList* names,
                               const Vector<TimelineAxis>& axes,
                               const Vector<TimelineInset>* insets)
       : names_(names), axes_(axes), insets_(insets) {}
@@ -792,12 +794,13 @@ class SpecifiedTimelines {
     Iterator(wtf_size_t index, const SpecifiedTimelines& timelines)
         : index_(index), timelines_(timelines) {}
 
-    std::tuple<AtomicString, TimelineAxis, TimelineInset> operator*() const {
-      const Vector<AtomicString>& names = timelines_.names_;
+    std::tuple<const ScopedCSSName*, TimelineAxis, TimelineInset> operator*()
+        const {
+      const ScopedCSSNameList* names = timelines_.names_;
       const Vector<TimelineAxis>& axes = timelines_.axes_;
       const Vector<TimelineInset>* insets = timelines_.insets_;
 
-      const AtomicString& name = names[index_];
+      const ScopedCSSName* name = names->GetNames()[index_].Get();
       TimelineAxis axis = axes.empty()
                               ? TimelineAxis::kBlock
                               : axes[std::min(index_, axes.size() - 1)];
@@ -823,20 +826,20 @@ class SpecifiedTimelines {
   Iterator end() const { return Iterator(Size(), *this); }
 
  private:
-  wtf_size_t Size() const { return names_.size(); }
+  wtf_size_t Size() const { return names_ ? names_->GetNames().size() : 0; }
 
   wtf_size_t SkipPastNone(wtf_size_t start) const {
     wtf_size_t size = Size();
     wtf_size_t index = start;
     DCHECK_LE(index, size);
-    // Empty strings represent "none".
-    while (index < size && names_[index].empty()) {
+    // nullptr represents "none".
+    while (index < size && !names_->GetNames()[index]) {
       ++index;
     }
     return index;
   }
 
-  const Vector<AtomicString>& names_;
+  const ScopedCSSNameList* names_;
   const Vector<TimelineAxis>& axes_;
   const Vector<TimelineInset>* insets_;
 };
@@ -979,15 +982,18 @@ struct CSSScrollTimelineOptions {
   CSSScrollTimelineOptions(Document& document,
                            TimelineScroller scroller,
                            Element* reference_element,
-                           TimelineAxis axis)
+                           TimelineAxis axis,
+                           const TreeScope* tree_scope)
       : reference_type(ComputeReferenceType(scroller)),
         reference_element(
             ResolveReferenceElement(document, scroller, reference_element)),
-        axis(ComputeAxis(axis)) {}
+        axis(ComputeAxis(axis)),
+        tree_scope(tree_scope) {}
 
   ScrollTimeline::ReferenceType reference_type;
   Element* reference_element;
   ScrollTimeline::ScrollAxis axis;
+  const TreeScope* tree_scope;
 };
 
 struct CSSViewTimelineOptions {
@@ -996,23 +1002,29 @@ struct CSSViewTimelineOptions {
  public:
   CSSViewTimelineOptions(Element* subject,
                          TimelineAxis axis,
-                         TimelineInset inset)
-      : subject(subject), axis(ComputeAxis(axis)), inset(inset) {}
+                         TimelineInset inset,
+                         const TreeScope* tree_scope)
+      : subject(subject),
+        axis(ComputeAxis(axis)),
+        inset(inset),
+        tree_scope(tree_scope) {}
 
   Element* subject;
   ScrollTimeline::ScrollAxis axis;
   TimelineInset inset;
+  const TreeScope* tree_scope;
 };
 
 bool TimelineMatches(const ScrollTimeline& timeline,
                      const CSSScrollTimelineOptions& options) {
   return timeline.Matches(options.reference_type, options.reference_element,
-                          options.axis);
+                          options.axis, options.tree_scope);
 }
 
 bool TimelineMatches(const ViewTimeline& timeline,
                      const CSSViewTimelineOptions& options) {
-  return timeline.Matches(options.subject, options.axis, options.inset);
+  return timeline.Matches(options.subject, options.axis, options.inset,
+                          options.tree_scope);
 }
 
 Vector<const CSSProperty*> PropertiesForTransitionAll(
@@ -1101,7 +1113,8 @@ void CSSAnimations::CalculateScrollTimelineUpdate(
       (timeline_data && !timeline_data->GetScrollTimelines().empty())
           ? &timeline_data->GetScrollTimelines()
           : nullptr;
-  if (!style_builder.ScrollTimelineName().empty() ||
+  if ((style_builder.ScrollTimelineName() &&
+       !style_builder.ScrollTimelineName()->GetNames().empty()) ||
       existing_scroll_timelines) {
     update.SetChangedScrollTimelines(CalculateChangedScrollTimelines(
         animating_element, existing_scroll_timelines, style_builder));
@@ -1118,7 +1131,9 @@ void CSSAnimations::CalculateViewTimelineUpdate(
       (timeline_data && !timeline_data->GetViewTimelines().empty())
           ? &timeline_data->GetViewTimelines()
           : nullptr;
-  if (!style_builder.ViewTimelineName().empty() || existing_view_timelines) {
+  if ((style_builder.ViewTimelineName() &&
+       !style_builder.ViewTimelineName()->GetNames().empty()) ||
+      existing_view_timelines) {
     update.SetChangedViewTimelines(CalculateChangedViewTimelines(
         animating_element, existing_view_timelines, style_builder));
   }
@@ -1159,18 +1174,19 @@ CSSScrollTimelineMap CSSAnimations::CalculateChangedScrollTimelines(
   for (auto [name, axis, inset] : SpecifiedScrollTimelines(style_builder)) {
     // Note: ScrollTimeline does not use insets.
     ScrollTimeline* existing_timeline =
-        GetTimeline(existing_scroll_timelines, name);
+        GetTimeline(existing_scroll_timelines, name->GetName());
     CSSScrollTimelineOptions options(document, TimelineScroller::kSelf,
-                                     &animating_element, axis);
+                                     &animating_element, axis,
+                                     name->GetTreeScope());
     if (existing_timeline && TimelineMatches(*existing_timeline, options)) {
-      changed_timelines.erase(name);
+      changed_timelines.erase(name->GetName());
       continue;
     }
     ScrollTimeline* new_timeline = MakeGarbageCollected<ScrollTimeline>(
         &document, options.reference_type, options.reference_element,
-        options.axis);
+        options.axis, options.tree_scope);
     new_timeline->ServiceAnimations(kTimingUpdateOnDemand);
-    changed_timelines.Set(name, new_timeline);
+    changed_timelines.Set(name->GetName(), new_timeline);
   }
 
   return changed_timelines;
@@ -1185,17 +1201,18 @@ CSSViewTimelineMap CSSAnimations::CalculateChangedViewTimelines(
 
   for (auto [name, axis, inset] : SpecifiedViewTimelines(style_builder)) {
     ViewTimeline* existing_timeline =
-        GetTimeline(existing_view_timelines, name);
-    CSSViewTimelineOptions options(&animating_element, axis, inset);
+        GetTimeline(existing_view_timelines, name->GetName());
+    CSSViewTimelineOptions options(&animating_element, axis, inset,
+                                   name->GetTreeScope());
     if (existing_timeline && TimelineMatches(*existing_timeline, options)) {
-      changed_timelines.erase(name);
+      changed_timelines.erase(name->GetName());
       continue;
     }
     ViewTimeline* new_timeline = MakeGarbageCollected<ViewTimeline>(
         &animating_element.GetDocument(), options.subject, options.axis,
-        options.inset);
+        options.inset, options.tree_scope);
     new_timeline->ServiceAnimations(kTimingUpdateOnDemand);
-    changed_timelines.Set(name, new_timeline);
+    changed_timelines.Set(name->GetName(), new_timeline);
   }
 
   return changed_timelines;
@@ -1300,8 +1317,12 @@ void CSSAnimations::CalculateChangedTimelineAttachments(
       timeline_data, &update,
       [&animating_element, &update, &existing_attachments, &result](
           const AtomicString& name, TimelineType* attaching_timeline) {
-        DeferredTimeline* new_deferred_timeline =
-            FindAncestorDeferredTimeline(name, &animating_element, &update);
+        const TreeScope* tree_scope = attaching_timeline->GetTreeScope();
+        if (!tree_scope) {
+          tree_scope = &animating_element.GetTreeScope();
+        }
+        DeferredTimeline* new_deferred_timeline = FindAncestorDeferredTimeline(
+            name, &animating_element, &update, tree_scope);
         DeferredTimeline* existing_deferred_timeline =
             GetTimelineAttachment(existing_attachments, attaching_timeline);
         if (existing_deferred_timeline == new_deferred_timeline) {
@@ -1356,45 +1377,80 @@ const CSSAnimations::TimelineData* CSSAnimations::GetTimelineData(
              : nullptr;
 }
 
+namespace {
+
+bool TimelineMatchesScope(const ScrollTimeline& timeline,
+                          const ScopedCSSName& target_name,
+                          Document& document) {
+  // Only imperative timelines can be missing a tree scope. Timelines passed to
+  // this function come from CSSTimelineMap, which only stores timelines
+  // declared via CSS rules with a defining tree scope. Imperative timelines do
+  // not participate in name-based matching and must never reach here.
+  const TreeScope* def_scope = timeline.GetTreeScope();
+  CHECK(def_scope);
+
+  const TreeScope* ref_scope = target_name.GetTreeScope();
+  CHECK(ref_scope);
+
+  if (!def_scope->IsInclusiveAncestorTreeScopeOf(*ref_scope)) {
+    UseCounter::Count(document, WebFeature::kCSSTimelineTreeScopeMismatch);
+    if (RuntimeEnabledFeatures::CSSTreeScopedScrollTimelineEnabled()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 ScrollSnapshotTimeline* CSSAnimations::FindTimelineForNode(
-    const AtomicString& name,
+    const ScopedCSSName* target_name,
     Node* node,
     const CSSAnimationUpdate* update) {
   Element* element = DynamicTo<Element>(node);
   if (!element)
     return nullptr;
   const TimelineData* timeline_data = GetTimelineData(*element);
-  if (ScrollTimeline* timeline =
-          FindTimelineForElement<ScrollTimeline>(name, timeline_data, update)) {
+  if (ScrollTimeline* timeline = FindTimelineForElement<ScrollTimeline>(
+          element->GetDocument(), target_name, timeline_data, update)) {
     return timeline;
   }
-  if (ViewTimeline* timeline =
-          FindTimelineForElement<ViewTimeline>(name, timeline_data, update)) {
+  if (ViewTimeline* timeline = FindTimelineForElement<ViewTimeline>(
+          element->GetDocument(), target_name, timeline_data, update)) {
     return timeline;
   }
-  return FindDeferredTimelineForElement(element->GetDocument(), name,
-                                        timeline_data, update);
+  return FindDeferredTimelineForElement(
+      element->GetDocument(), target_name->GetName(), timeline_data, update);
 }
 
 template <typename TimelineType>
 TimelineType* CSSAnimations::FindTimelineForElement(
-    const AtomicString& target_name,
+    Document& document,
+    const ScopedCSSName* target_name,
     const TimelineData* timeline_data,
     const CSSAnimationUpdate* update) {
+  CHECK(target_name);
+  const AtomicString& name = target_name->GetName();
   // Give changed timelines precedence, such that any updated timelines
   // (e.g. switching the timeline axis) are taken into account immediately.
   if (const CSSTimelineMap<TimelineType>* changed_timelines =
           GetChangedTimelines<CSSTimelineMap<TimelineType>>(update)) {
-    auto it = changed_timelines->find(target_name);
+    auto it = changed_timelines->find(name);
     if (it != changed_timelines->end()) {
-      return it->value;
+      return (it->value &&
+              TimelineMatchesScope(*it->value, *target_name, document))
+                 ? it->value
+                 : nullptr;
     }
   }
   if (const CSSTimelineMap<TimelineType>* existing_timelines =
           GetExistingTimelines<CSSTimelineMap<TimelineType>>(timeline_data)) {
-    auto it = existing_timelines->find(target_name);
+    auto it = existing_timelines->find(name);
     if (it != existing_timelines->end()) {
-      return it->value;
+      return (it->value &&
+              TimelineMatchesScope(*it->value, *target_name, document))
+                 ? it->value
+                 : nullptr;
     }
   }
   return nullptr;
@@ -1415,17 +1471,44 @@ DeferredTimeline* CSSAnimations::FindDeferredTimelineForElement(
 
 // Find a ScrollSnapshotTimeline in inclusive ancestors.
 //
+namespace {
+
+ScrollSnapshotTimeline* FindGlobalTimeline(const ScopedCSSName* target_name,
+                                           Document& document) {
+  const TreeScope* ref_scope =
+      target_name ? target_name->GetTreeScope() : nullptr;
+  if (!ref_scope) {
+    ref_scope = &document;
+  }
+  DocumentAnimations& doc_animations = document.GetDocumentAnimations();
+  for (const TreeScope* scope = ref_scope; scope;
+       scope = scope->ParentTreeScope()) {
+    if (DeferredTimeline* deferred =
+            doc_animations.FindExistingGlobalDeferredTimeline(
+                *scope, target_name->GetName())) {
+      if (deferred->ExposedTimeline()) {
+        return deferred;
+      }
+    }
+  }
+  return &doc_animations.GetGlobalDeferredTimeline(*ref_scope,
+                                                   target_name->GetName());
+}
+
+}  // namespace
+
 // The reason `update` is provided from the outside rather than just fetching
 // it from ElementAnimations, is that for the current node we're resolving style
 // for, the update hasn't actually been stored on ElementAnimations yet.
 ScrollSnapshotTimeline* CSSAnimations::FindAncestorTimeline(
-    const AtomicString& name,
+    const ScopedCSSName* target_name,
     Node* node,
     const CSSAnimationUpdate* update) {
   DCHECK(node);
+  DCHECK(target_name);
 
   if (ScrollSnapshotTimeline* timeline =
-          FindTimelineForNode(name, node, update)) {
+          FindTimelineForNode(target_name, node, update)) {
     return timeline;
   }
 
@@ -1434,13 +1517,11 @@ ScrollSnapshotTimeline* CSSAnimations::FindAncestorTimeline(
     UseCounter::Count(node->GetDocument(),
                       WebFeature::kCSSTimelineLookupFoundNothing);
     if (RuntimeEnabledFeatures::CSSTimelineScopeGlobalEnabled()) {
-      return &node->GetDocument()
-                  .GetDocumentAnimations()
-                  .GetGlobalDeferredTimeline(name);
+      return FindGlobalTimeline(target_name, node->GetDocument());
     }
     return nullptr;
   }
-  return FindAncestorTimeline(name, parent_element,
+  return FindAncestorTimeline(target_name, parent_element,
                               GetPendingAnimationUpdate(*parent_element));
 }
 
@@ -1450,24 +1531,29 @@ ScrollSnapshotTimeline* CSSAnimations::FindAncestorTimeline(
 DeferredTimeline* CSSAnimations::FindAncestorDeferredTimeline(
     const AtomicString& name,
     Element* element,
-    const CSSAnimationUpdate* update) {
+    const CSSAnimationUpdate* update,
+    const TreeScope* tree_scope) {
   DCHECK(element);
   const TimelineData* timeline_data = GetTimelineData(*element);
-  if (DeferredTimeline* timeline = FindDeferredTimelineForElement(
-          element->GetDocument(), name, timeline_data, update)) {
-    return timeline;
+  if (!tree_scope || &element->GetTreeScope() == tree_scope) {
+    if (DeferredTimeline* timeline = FindDeferredTimelineForElement(
+            element->GetDocument(), name, timeline_data, update)) {
+      return timeline;
+    }
   }
   Element* parent_element = ParentElementForTimelineTraversal(*element);
   if (!parent_element) {
     if (RuntimeEnabledFeatures::CSSTimelineScopeGlobalEnabled()) {
       return &element->GetDocument()
                   .GetDocumentAnimations()
-                  .GetGlobalDeferredTimeline(name);
+                  .GetGlobalDeferredTimeline(
+                      tree_scope ? *tree_scope : element->GetTreeScope(), name);
     }
     return nullptr;
   }
   return FindAncestorDeferredTimeline(
-      name, parent_element, GetPendingAnimationUpdate(*parent_element));
+      name, parent_element, GetPendingAnimationUpdate(*parent_element),
+      tree_scope);
 }
 
 namespace {
@@ -1481,7 +1567,8 @@ ScrollTimeline* ComputeScrollFunctionTimeline(
                     WebFeature::kScrollFunctionTimeline);
   CSSScrollTimelineOptions options(document, scroll_data.GetScroller(),
                                    /* reference_element */ element,
-                                   scroll_data.GetAxis());
+                                   scroll_data.GetAxis(),
+                                   &element->GetTreeScope());
   if (auto* scroll_timeline = DynamicTo<ScrollTimeline>(existing_timeline);
       scroll_timeline && TimelineMatches(*scroll_timeline, options)) {
     return scroll_timeline;
@@ -1489,7 +1576,7 @@ ScrollTimeline* ComputeScrollFunctionTimeline(
   // TODO(crbug.com/1356482): Cache/re-use timelines created from scroll().
   return MakeGarbageCollected<ScrollTimeline>(&document, options.reference_type,
                                               options.reference_element,
-                                              options.axis);
+                                              options.axis, options.tree_scope);
 }
 
 AnimationTimeline* ComputeViewFunctionTimeline(
@@ -1499,7 +1586,8 @@ AnimationTimeline* ComputeViewFunctionTimeline(
   UseCounter::Count(element->GetDocument(), WebFeature::kViewFunctionTimeline);
   TimelineAxis axis = view_data.GetAxis();
   const TimelineInset& inset = view_data.GetInset();
-  CSSViewTimelineOptions options(element, axis, inset);
+  CSSViewTimelineOptions options(element, axis, inset,
+                                 &element->GetTreeScope());
 
   if (auto* view_timeline = DynamicTo<ViewTimeline>(existing_timeline);
       view_timeline && TimelineMatches(*view_timeline, options)) {
@@ -1507,7 +1595,8 @@ AnimationTimeline* ComputeViewFunctionTimeline(
   }
 
   ViewTimeline* new_timeline = MakeGarbageCollected<ViewTimeline>(
-      &element->GetDocument(), options.subject, options.axis, options.inset);
+      &element->GetDocument(), options.subject, options.axis, options.inset,
+      options.tree_scope);
   return new_timeline;
 }
 
@@ -1526,7 +1615,8 @@ AnimationTimeline* CSSAnimations::ComputeTimeline(
     return nullptr;
   }
   if (style_timeline.IsName()) {
-    return FindAncestorTimeline(style_timeline.GetName(), element, &update);
+    return FindAncestorTimeline(style_timeline.GetScopedName(), element,
+                                &update);
   }
   if (style_timeline.IsView()) {
     return ComputeViewFunctionTimeline(element, style_timeline.GetView(),
@@ -1600,9 +1690,6 @@ TimelineTrigger* CSSAnimations::ComputeTimelineTrigger(
   AnimationTimeline* new_timeline =
       ComputeTimeline(element, data->GetTimelineTriggerSource(animation_index),
                       update, existing_timeline);
-  if (!new_timeline) {
-    new_timeline = &element->GetDocument().Timeline();
-  }
 
   const std::optional<TimelineOffset>& new_activation_start_offset =
       CSSAnimationData::GetRepeated(
@@ -1770,23 +1857,19 @@ void CSSAnimations::CalculateCompositorAnimationUpdate(
     return false;
   };
 
-  Animation::NativePaintWorkletReasons properties_for_force_update = 0;
-
+  Animation::NativePaintWorkletReasons npw_reasons = 0;
   for (auto& entry : element_animations->Animations()) {
     Animation& animation = *entry.key;
     if (snapshot(animation.effect())) {
       update.UpdateCompositorKeyframes(&animation);
     }
-    if (force_update) {
-      properties_for_force_update |= animation.GetNativePaintWorkletReasons();
-    }
+    npw_reasons |= animation.GetNativePaintWorkletReasons();
   }
 
-  if (properties_for_force_update !=
-      Animation::NativePaintWorkletProperties::kNoPaintWorklet) {
+  if (npw_reasons != Animation::NativePaintWorkletProperties::kNoPaintWorklet) {
     CHECK(NativePaintImageGenerator::NativePaintWorkletAnimationsEnabled());
     element_animations->RecalcCompositedStatusForKeyframeChange(
-        animating_element, properties_for_force_update);
+        animating_element, style, npw_reasons, force_update);
   }
 
   for (auto& entry : element_animations->GetWorkletAnimations()) {
@@ -2197,6 +2280,30 @@ void UpdateAnimationFlagsForAnimation(const Animation& animation,
   UpdateAnimationFlagsForEffect(effect, builder);
 }
 
+// Records this element as the source of tracked properties animated on it.
+// Mirrors the cascade: transitions beat everything, animations lose to
+// !important.
+void UpdateAnimatedSources(const CSSAnimationUpdate& update,
+                           Element& animating_element,
+                           ComputedStyleBuilder& builder) {
+  // Set by ApplyAnimatedStyle() before interpolations are applied.
+  const StyleBaseData* base_data = builder.BaseData();
+  const CSSBitset* important_set =
+      base_data ? base_data->GetBaseImportantSet() : nullptr;
+  for (const auto& entry : update.ActiveInterpolationsForAnimations()) {
+    const CSSPropertyID id = entry.key.GetCSSProperty().PropertyID();
+    if (important_set && important_set->Has(id)) {
+      continue;
+    }
+    builder.SetAnimatedSource(id, animating_element);
+  }
+  // Transitions replace the value outright, so they override the above.
+  for (const auto& entry : update.ActiveInterpolationsForTransitions()) {
+    builder.SetAnimatedSource(entry.key.GetCSSProperty().PropertyID(),
+                              animating_element);
+  }
+}
+
 }  // namespace
 
 void CSSAnimations::UpdateAnimationFlags(Element& animating_element,
@@ -2274,6 +2381,10 @@ void CSSAnimations::UpdateAnimationFlags(Element& animating_element,
           effect_stack.HasActiveAnimationsOnCompositor(
               PropertyHandle(GetCSSPropertyBackdropFilter())));
     }
+  }
+
+  if (RuntimeEnabledFeatures::TrackAnimatedSourcesEnabled()) {
+    UpdateAnimatedSources(update, animating_element, builder);
   }
 }
 
@@ -2353,8 +2464,9 @@ void CSSAnimations::MaybeApplyPendingUpdate(Element* element) {
 
     css_animation.SetTriggerAttachments(entry.trigger_attachments);
     if (entry.trigger_attachments) {
-      element->GetDocument().GetDocumentAnimations().AddTriggeredAnimation(
-          &css_animation);
+      element->GetDocument()
+          .GetDocumentAnimations()
+          .AddCSSAnimationNeedingTriggerAttachment(&css_animation);
     }
     css_animation.SetTriggerActionPlayState(
         entry.play_state_list[entry.index % entry.play_state_list.size()]);
@@ -2395,8 +2507,9 @@ void CSSAnimations::MaybeApplyPendingUpdate(Element* element) {
       // trigger. This allows the animation to show up in getAnimations.
       animation->pause();
       animation->SetPausedForTrigger(true);
-      element->GetDocument().GetDocumentAnimations().AddTriggeredAnimation(
-          animation);
+      element->GetDocument()
+          .GetDocumentAnimations()
+          .AddCSSAnimationNeedingTriggerAttachment(animation);
     } else {
       animation->play();
     }
@@ -2619,9 +2732,9 @@ void CSSAnimations::CalculateTransitionUpdateForPropertyHandle(
   }
 
   InterpolationTypesMap map(registry, state.animating_element.GetDocument());
-  CSSInterpolationEnvironment old_environment(map, *state.before_change_style,
-                                              after_change_style);
-  CSSInterpolationEnvironment new_environment(map, after_change_style,
+  CSSInterpolationEnvironment old_environment(
+      property, map, *state.before_change_style, after_change_style);
+  CSSInterpolationEnvironment new_environment(property, map, after_change_style,
                                               after_change_style);
   const InterpolationType* transition_type = nullptr;
   InterpolationValue start = nullptr;
@@ -2669,7 +2782,7 @@ void CSSAnimations::CalculateTransitionUpdateForPropertyHandle(
     const Document& document = state.animating_element.GetDocument();
     CSSPropertyName property_name = property.GetCSSPropertyName();
     CSSPropertyRef custom_ref(&property_name, document);
-    CSSVariableData* old_data = state.old_style.GetVariableData(
+    CSSVariableData* old_data = before_change_style.GetVariableData(
         property.CustomPropertyName(), custom_ref.GetProperty().IsInherited());
     CSSVariableData* new_data = after_change_style.GetVariableData(
         property.CustomPropertyName(), custom_ref.GetProperty().IsInherited());
@@ -2710,14 +2823,12 @@ void CSSAnimations::CalculateTransitionUpdateForPropertyHandle(
     }
     start = InterpolationValue(
         MakeGarbageCollected<InterpolableList>(0),
-        MakeGarbageCollected<CSSDefaultNonInterpolableValue>(
-            start_css_value,
-            CSSDefaultNonInterpolableValue::AttrTainted(is_attr_tainted)));
+        MakeGarbageCollected<CSSDefaultNonInterpolableValue>(start_css_value),
+        is_attr_tainted);
     end = InterpolationValue(
         MakeGarbageCollected<InterpolableList>(0),
-        MakeGarbageCollected<CSSDefaultNonInterpolableValue>(
-            end_css_value,
-            CSSDefaultNonInterpolableValue::AttrTainted(is_attr_tainted)));
+        MakeGarbageCollected<CSSDefaultNonInterpolableValue>(end_css_value),
+        is_attr_tainted);
   }
 
   // If the interpolated transform lists contain any singular matrices, a
@@ -2779,18 +2890,18 @@ void CSSAnimations::CalculateTransitionUpdateForPropertyHandle(
       MakeGarbageCollected<TransitionKeyframe>(property);
   start_keyframe->SetValue(MakeGarbageCollected<TypedInterpolationValue>(
       transition_type, start.interpolable_value->Clone(),
-      start.non_interpolable_value));
+      start.non_interpolable_value, start.is_attr_tainted || is_attr_tainted));
   start_keyframe->SetOffset(0);
-  start_keyframe->SetIsAttrTainted(is_attr_tainted);
+  start_keyframe->SetIsAttrTainted(start.is_attr_tainted || is_attr_tainted);
   keyframes.push_back(start_keyframe);
 
   TransitionKeyframe* end_keyframe =
       MakeGarbageCollected<TransitionKeyframe>(property);
   end_keyframe->SetValue(MakeGarbageCollected<TypedInterpolationValue>(
       transition_type, end.interpolable_value->Clone(),
-      end.non_interpolable_value));
+      end.non_interpolable_value, end.is_attr_tainted || is_attr_tainted));
   end_keyframe->SetOffset(1);
-  end_keyframe->SetIsAttrTainted(is_attr_tainted);
+  end_keyframe->SetIsAttrTainted(end.is_attr_tainted || is_attr_tainted);
   keyframes.push_back(end_keyframe);
 
   if (property.GetCSSProperty().IsCompositableProperty() &&
@@ -3392,8 +3503,9 @@ bool IsCustomPropertyHandle(const PropertyHandle& property) {
 }
 
 bool IsFontAffectingPropertyHandle(const PropertyHandle& property) {
-  if (property.IsCSSCustomProperty() || !property.IsCSSProperty())
+  if (property.IsCSSCustomProperty()) {
     return false;
+  }
   return property.GetCSSProperty().AffectsFont();
 }
 

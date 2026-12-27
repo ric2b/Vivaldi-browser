@@ -2,29 +2,34 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/ui/views/autofill/payments/save_payment_method_and_virtual_card_enroll_confirmation_bubble_views.h"
+
 #include <optional>
 
 #include "base/strings/strcat.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.h"
 #include "chrome/browser/ui/autofill/payments/virtual_card_enroll_bubble_controller_impl_test_api.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/autofill/payments/dialog_view_ids.h"
 #include "chrome/browser/ui/views/autofill/payments/save_card_bubble_views.h"
-#include "chrome/browser/ui/views/autofill/payments/save_payment_method_and_virtual_card_enroll_confirmation_bubble_views.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
-#include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
-#include "chrome/browser/ui/views/page_action/test_support/page_action_test_support.h"
+#include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
+#include "chrome/browser/ui/views/page_action/test_support/page_action_test_accessor.h"
 #include "chrome/test/base/in_process_browser_test.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/strings/grit/components_strings.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/test/browser_test.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/button/md_text_button.h"
+#include "ui/views/controls/styled_label.h"
 #include "ui/views/test/ax_event_counter.h"
 #include "ui/views/test/widget_test.h"
 
@@ -63,18 +68,18 @@ class SaveCardConfirmationBubbleViewsInteractiveUiTest
     SaveCardBubbleControllerImpl* save_card_controller =
         static_cast<SaveCardBubbleControllerImpl*>(
             SaveCardBubbleControllerImpl::GetOrCreate(
-                browser()->tab_strip_model()->GetActiveWebContents()));
+                browser()->GetTabStripModel()->GetActiveWebContents()));
     CHECK(save_card_controller);
   }
 
   SaveCardBubbleControllerImpl* GetController() {
-    if (!browser() || !browser()->tab_strip_model() ||
-        !browser()->tab_strip_model()->GetActiveWebContents()) {
+    if (!browser() || !browser()->GetTabStripModel() ||
+        !browser()->GetTabStripModel()->GetActiveWebContents()) {
       return nullptr;
     }
 
     return SaveCardBubbleControllerImpl::FromWebContents(
-        browser()->tab_strip_model()->GetActiveWebContents());
+        browser()->GetTabStripModel()->GetActiveWebContents());
   }
 
   SavePaymentMethodAndVirtualCardEnrollConfirmationBubbleViews* BubbleView() {
@@ -83,13 +88,17 @@ class SaveCardConfirmationBubbleViewsInteractiveUiTest
         GetController()->GetPaymentBubbleView());
   }
 
-  IconLabelBubbleView* IconView() {
+  page_actions::PageActionTestAccessor GetIconAccessor() {
+    return page_actions::PageActionTestAccessor(
+        browser(), kActionShowPaymentsBubbleOrPage);
+  }
+
+  page_actions::PageActionViewInterface* IconView() {
     BrowserView* browser_view =
         BrowserView::GetBrowserViewForBrowser(browser());
     auto* provider = browser_view->toolbar_button_provider();
-    IconLabelBubbleView* icon = page_actions::GetIconLabelBubbleViewForTesting(
-        provider->GetPageActionViewInterface(kActionShowPaymentsBubbleOrPage),
-        kActionShowPaymentsBubbleOrPage);
+    auto* icon =
+        provider->GetPageActionViewInterface(kActionShowPaymentsBubbleOrPage);
     CHECK(icon);
     return icon;
   }
@@ -139,7 +148,7 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
       BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL)->GetVisible());
   if (IsWalletBrandingEnabled()) {
     EXPECT_EQ(
-        static_cast<views::Label*>(
+        static_cast<views::StyledLabel*>(
             BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
             ->GetText(),
         l10n_util::GetStringUTF16(
@@ -147,7 +156,7 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
                 ? IDS_AUTOFILL_SAVE_CARD_TO_WALLET_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT_V2
                 : IDS_AUTOFILL_SAVE_CARD_TO_WALLET_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT));
     EXPECT_EQ(
-        static_cast<views::Label*>(
+        static_cast<views::StyledLabel*>(
             BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
             ->GetViewAccessibility()
             .GetCachedName(),
@@ -157,13 +166,13 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
                 : IDS_AUTOFILL_SAVE_CARD_TO_WALLET_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT));
   } else {
     EXPECT_EQ(
-        static_cast<views::Label*>(
+        static_cast<views::StyledLabel*>(
             BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
             ->GetText(),
         l10n_util::GetStringUTF16(
             IDS_AUTOFILL_SAVE_CARD_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT));
     EXPECT_EQ(
-        static_cast<views::Label*>(
+        static_cast<views::StyledLabel*>(
             BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
             ->GetViewAccessibility()
             .GetCachedName(),
@@ -172,11 +181,11 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
   }
   EXPECT_EQ(BubbleView()->buttons(),
             static_cast<int>(ui::mojom::DialogButton::kNone));
-  EXPECT_TRUE(IconView()->GetVisible());
+  EXPECT_TRUE(GetIconAccessor().GetVisible());
 
   HideBubble(views::Widget::ClosedReason::kLostFocus);
   EXPECT_EQ(BubbleView(), nullptr);
-  EXPECT_FALSE(IconView()->GetVisible());
+  EXPECT_FALSE(GetIconAccessor().GetVisible());
 }
 
 IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
@@ -226,7 +235,7 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
   EXPECT_TRUE(
       BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL)->GetVisible());
   EXPECT_EQ(
-      static_cast<views::Label*>(
+      static_cast<views::StyledLabel*>(
           BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
           ->GetText(),
       l10n_util::GetStringUTF16(
@@ -234,7 +243,7 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
               ? IDS_AUTOFILL_SAVE_CARD_TO_WALLET_CONFIRMATION_FAILURE_DESCRIPTION_TEXT
               : IDS_AUTOFILL_SAVE_CARD_CONFIRMATION_FAILURE_DESCRIPTION_TEXT));
   EXPECT_EQ(
-      static_cast<views::Label*>(
+      static_cast<views::StyledLabel*>(
           BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
           ->GetViewAccessibility()
           .GetCachedName(),
@@ -252,11 +261,11 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
       BubbleView()->GetOkButton()->GetViewAccessibility().GetCachedName(),
       l10n_util::GetStringUTF16(
           IDS_AUTOFILL_SAVE_CARD_AND_VIRTUAL_CARD_ENROLL_CONFIRMATION_BUTTON_TEXT));
-  EXPECT_TRUE(IconView()->GetVisible());
+  EXPECT_TRUE(GetIconAccessor().GetVisible());
 
   HideBubble(views::Widget::ClosedReason::kLostFocus);
   EXPECT_EQ(BubbleView(), nullptr);
-  EXPECT_FALSE(IconView()->GetVisible());
+  EXPECT_FALSE(GetIconAccessor().GetVisible());
 }
 
 IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
@@ -317,8 +326,6 @@ class VirtualCardEnrollConfirmationBubbleViewsInteractiveUiTest
     const bool is_wallet_branding_enabled = IsWalletBrandingEnabled();
     std::vector<base::test::FeatureRefAndParams> enabled_features = {};
     std::vector<base::test::FeatureRef> disabled_features = {};
-
-    enabled_features.push_back({::features::kPageActionsMigration, {}});
     if (is_wallet_branding_enabled) {
       enabled_features.push_back({features::kAutofillEnableWalletBranding, {}});
     } else {
@@ -343,18 +350,18 @@ class VirtualCardEnrollConfirmationBubbleViewsInteractiveUiTest
     VirtualCardEnrollBubbleControllerImpl* virtual_card_enroll_controller =
         static_cast<VirtualCardEnrollBubbleControllerImpl*>(
             VirtualCardEnrollBubbleControllerImpl::GetOrCreate(
-                browser()->tab_strip_model()->GetActiveWebContents()));
+                browser()->GetTabStripModel()->GetActiveWebContents()));
     CHECK(virtual_card_enroll_controller);
   }
 
   VirtualCardEnrollBubbleControllerImpl* GetController() {
-    if (!browser() || !browser()->tab_strip_model() ||
-        !browser()->tab_strip_model()->GetActiveWebContents()) {
+    if (!browser() || !browser()->GetTabStripModel() ||
+        !browser()->GetTabStripModel()->GetActiveWebContents()) {
       return nullptr;
     }
 
     return VirtualCardEnrollBubbleControllerImpl::FromWebContents(
-        browser()->tab_strip_model()->GetActiveWebContents());
+        browser()->GetTabStripModel()->GetActiveWebContents());
   }
 
   SavePaymentMethodAndVirtualCardEnrollConfirmationBubbleViews* BubbleView() {
@@ -363,13 +370,16 @@ class VirtualCardEnrollConfirmationBubbleViewsInteractiveUiTest
         GetController()->GetVirtualCardBubbleView());
   }
 
-  IconLabelBubbleView* IconView() {
+  page_actions::PageActionTestAccessor GetIconAccessor() {
+    return page_actions::PageActionTestAccessor(browser(),
+                                                kActionVirtualCardEnroll);
+  }
+
+  page_actions::PageActionViewInterface* IconView() {
     BrowserView* browser_view =
         BrowserView::GetBrowserViewForBrowser(browser());
     auto* provider = browser_view->toolbar_button_provider();
-    IconLabelBubbleView* icon = page_actions::GetIconLabelBubbleViewForTesting(
-        provider->GetPageActionViewInterface(kActionVirtualCardEnroll),
-        kActionVirtualCardEnroll);
+    auto* icon = provider->GetPageActionViewInterface(kActionVirtualCardEnroll);
     CHECK(icon);
     return icon;
   }
@@ -414,13 +424,13 @@ IN_PROC_BROWSER_TEST_P(
   EXPECT_TRUE(
       BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL)->GetVisible());
   EXPECT_EQ(
-      static_cast<views::Label*>(
+      static_cast<views::StyledLabel*>(
           BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
           ->GetText(),
       l10n_util::GetStringUTF16(
           IDS_AUTOFILL_VIRTUAL_CARD_ENROLL_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT));
   EXPECT_EQ(
-      static_cast<views::Label*>(
+      static_cast<views::StyledLabel*>(
           BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
           ->GetViewAccessibility()
           .GetCachedName(),
@@ -428,11 +438,11 @@ IN_PROC_BROWSER_TEST_P(
           IDS_AUTOFILL_VIRTUAL_CARD_ENROLL_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT));
   EXPECT_EQ(BubbleView()->buttons(),
             static_cast<int>(ui::mojom::DialogButton::kNone));
-  EXPECT_TRUE(IconView()->GetVisible());
+  EXPECT_TRUE(GetIconAccessor().GetVisible());
 
   GetController()->HideIconAndBubble();
   EXPECT_EQ(BubbleView(), nullptr);
-  EXPECT_FALSE(IconView()->GetVisible());
+  EXPECT_FALSE(GetIconAccessor().GetVisible());
 }
 
 IN_PROC_BROWSER_TEST_P(
@@ -484,14 +494,14 @@ IN_PROC_BROWSER_TEST_P(
   EXPECT_TRUE(
       BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL)->GetVisible());
   EXPECT_EQ(
-      static_cast<views::Label*>(
+      static_cast<views::StyledLabel*>(
           BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
           ->GetText(),
       l10n_util::GetStringFUTF16(
           IDS_AUTOFILL_VIRTUAL_CARD_ENROLL_CONFIRMATION_FAILURE_DESCRIPTION_TEXT,
           card.NetworkAndLastFourDigits()));
   EXPECT_EQ(
-      static_cast<views::Label*>(
+      static_cast<views::StyledLabel*>(
           BubbleView()->GetViewByID(DialogViewId::DESCRIPTION_LABEL))
           ->GetViewAccessibility()
           .GetCachedName(),
@@ -508,11 +518,11 @@ IN_PROC_BROWSER_TEST_P(
       BubbleView()->GetOkButton()->GetViewAccessibility().GetCachedName(),
       l10n_util::GetStringUTF16(
           IDS_AUTOFILL_SAVE_CARD_AND_VIRTUAL_CARD_ENROLL_CONFIRMATION_BUTTON_TEXT));
-  EXPECT_TRUE(IconView()->GetVisible());
+  EXPECT_TRUE(GetIconAccessor().GetVisible());
 
   GetController()->HideIconAndBubble();
   EXPECT_EQ(BubbleView(), nullptr);
-  EXPECT_FALSE(IconView()->GetVisible());
+  EXPECT_FALSE(GetIconAccessor().GetVisible());
 }
 
 INSTANTIATE_TEST_SUITE_P(

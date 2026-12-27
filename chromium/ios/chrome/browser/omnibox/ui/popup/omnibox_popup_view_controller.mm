@@ -20,11 +20,11 @@
 #import "ios/chrome/browser/omnibox/ui/popup/carousel/carousel_item.h"
 #import "ios/chrome/browser/omnibox/ui/popup/carousel/omnibox_popup_carousel_cell.h"
 #import "ios/chrome/browser/omnibox/ui/popup/omnibox_popup_mutator.h"
+#import "ios/chrome/browser/omnibox/ui/popup/omnibox_popup_util.h"
 #import "ios/chrome/browser/omnibox/ui/popup/row/actions/omnibox_popup_actions_row_content_configuration.h"
 #import "ios/chrome/browser/omnibox/ui/popup/row/actions/omnibox_popup_actions_row_delegate.h"
 #import "ios/chrome/browser/omnibox/ui/popup/row/omnibox_popup_row_content_configuration.h"
 #import "ios/chrome/browser/omnibox/ui/popup/row/omnibox_popup_row_delegate.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/shared/ui/elements/self_sizing_table_view.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
@@ -36,7 +36,6 @@
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
-#import "ui/base/device_form_factor.h"
 
 // Vivaldi
 #import "app/vivaldi_apptools.h"
@@ -89,6 +88,10 @@ const CGFloat kCloseButtonPadding = 16.0f;
 /// Keyboard frame used to compute the number of visible suggestions above the
 /// keyboard in composebox.
 @property(nonatomic, assign) CGRect keyboardFrame;
+
+// Vivaldi
+@property(nonatomic, readwrite) CGFloat visibleKeyboardHeight;
+// End Vivaldi
 
 /// Table view that displays the results.
 @property(nonatomic, strong) SelfSizingTableView* tableView;
@@ -184,7 +187,7 @@ const CGFloat kCloseButtonPadding = 16.0f;
 - (void)setAdditionalVerticalContentInset:
     (UIEdgeInsets)additionalVerticalContentInset {
   CGFloat bottomInset = additionalVerticalContentInset.bottom;
-  if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
+  if (ShouldApplyOmniboxPopoutLayout(self)) {
     bottomInset += kBottomPadding;
   }
   self.tableView.contentInset = UIEdgeInsetsMake(
@@ -266,9 +269,8 @@ const CGFloat kCloseButtonPadding = 16.0f;
   [self.view addSubview:self.tableView];
   [self.view addSubview:_closeButton];
 
-  AddSameConstraintsToSides(
-      self.tableView, self.view,
-      LayoutSides::kLeading | LayoutSides::kTrailing | LayoutSides::kBottom);
+  AddSameConstraintsToSides(self.tableView, self.view,
+                            LayoutSides::kBottom | LayoutSides::kHorizontal);
   AddSameConstraintsToSidesWithInsets(
       _closeButton, self.view, LayoutSides::kTop | LayoutSides::kTrailing,
       NSDirectionalEdgeInsetsMake(kCloseButtonPadding, 0, 0,
@@ -764,10 +766,10 @@ const CGFloat kCloseButtonPadding = 16.0f;
       initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width,
                                2 / tableView.window.screen.scale)];
 
-  hairline.backgroundColor = [UIColor
-      colorNamed:ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET
-                     ? kOmniboxPopoutSuggestionRowSeparatorColor
-                     : kOmniboxSuggestionRowSeparatorColor];
+  hairline.backgroundColor =
+      [UIColor colorNamed:ShouldApplyOmniboxPopoutLayout(self)
+                              ? kOmniboxPopoutSuggestionRowSeparatorColor
+                              : kOmniboxSuggestionRowSeparatorColor];
   [footer addSubview:hairline];
   hairline.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 
@@ -867,8 +869,9 @@ const CGFloat kCloseButtonPadding = 16.0f;
         // Inset the header to match the omnibox width, similar to
         // `adjustMarginsToMatchOmniboxWidth` method.
         CGFloat leadingPadding = kHeaderPadding;
-        if (IsRegularXRegularSizeClass(strongSelf) && strongSelf.omniboxGuide) {
-          leadingPadding += CGRectGetMinX(weakSelf.omniboxGuide.layoutFrame);
+        if (ShouldApplyOmniboxPopoutLayout(strongSelf) &&
+            strongSelf.omniboxGuide) {
+          leadingPadding += CGRectGetMinX(strongSelf.omniboxGuide.layoutFrame);
         }
 
         UIListContentConfiguration* configurationCopy =
@@ -977,10 +980,7 @@ const CGFloat kCloseButtonPadding = 16.0f;
 #pragma mark - SelfSizingTableViewDelegate
 
 - (void)tableViewContentSizeDidChange:(CGSize)contentSize {
-  CGFloat height = contentSize.height;
-  if (IsComposeboxIpadEnabled()) {
-    height = self.tableView.intrinsicContentSize.height;
-  }
+  CGFloat height = self.tableView.intrinsicContentSize.height;
   self.preferredContentSize = CGSizeMake(contentSize.width, height);
 }
 
@@ -1044,7 +1044,7 @@ const CGFloat kCloseButtonPadding = 16.0f;
 /// Updates the color of the background based on the incognito-ness and the size
 /// class.
 - (void)updateBackgroundColor {
-  if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
+  if (ShouldApplyOmniboxPopoutLayout(self)) {
     UIColor* primaryBackgroundColor =
         [UIColor colorNamed:kPrimaryBackgroundColor];
     self.view.backgroundColor = primaryBackgroundColor;
@@ -1088,6 +1088,12 @@ const CGFloat kCloseButtonPadding = 16.0f;
 - (void)keyboardDidChangeFrame:(NSNotification*)notification {
   CGRect keyboardFrame =
       [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+
+  if (IsVivaldiRunning()) {
+    self.visibleKeyboardHeight =
+        VisibleKeyboardHeightFromNotification(notification, self.view.window);
+  } // End Vivaldi
+
     if (!CGRectEqualToRect(self.keyboardFrame, keyboardFrame)) {
       self.keyboardFrame = keyboardFrame;
       self.shouldUpdateVisibleSuggestionCount = YES;
@@ -1145,9 +1151,7 @@ const CGFloat kCloseButtonPadding = 16.0f;
                                            style:UITableViewStyleGrouped];
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
   self.tableView.delegate = self;
-  if (IsComposeboxIpadEnabled()) {
-    self.tableView.contentSizeDelegate = self;
-  }
+  self.tableView.contentSizeDelegate = self;
   self.tableView.dataSource = self;
 
   self.tableView.accessibilityIdentifier =
@@ -1164,20 +1168,7 @@ const CGFloat kCloseButtonPadding = 16.0f;
   self.tableView.contentInsetAdjustmentBehavior =
       UIScrollViewContentInsetAdjustmentAutomatic;
 
-  if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
-    self.tableView.tableFooterView =
-        [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, FLT_MIN)];
-    [self.tableView setDirectionalLayoutMargins:NSDirectionalEdgeInsetsMake(
-                                                    kOmniboxPopupTopPadding, 0,
-                                                    kBottomPadding, 0)];
-    self.tableView.contentInset =
-        UIEdgeInsetsMake(kOmniboxPopupTopPadding, 0, kBottomPadding, 0);
-  } else {
-    [self.tableView setDirectionalLayoutMargins:NSDirectionalEdgeInsetsMake(
-                                                    0, 0, kBottomPadding, 0)];
-    self.tableView.contentInset =
-        UIEdgeInsetsMake(kOmniboxPopupTopPadding, 0, 0, 0);
-  }
+  [self updateTableViewForCurrentSizeClass];
 
   self.tableView.sectionHeaderHeight = 0.1;
   self.tableView.estimatedRowHeight = 0;
@@ -1363,15 +1354,32 @@ const CGFloat kCloseButtonPadding = 16.0f;
   return _omniboxGuide;
 }
 
+// Updates table view insets and margins based on the current size class.
+- (void)updateTableViewForCurrentSizeClass {
+  if (ShouldApplyOmniboxPopoutLayout(self)) {
+    self.tableView.tableFooterView =
+        [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, FLT_MIN)];
+    [self.tableView setDirectionalLayoutMargins:NSDirectionalEdgeInsetsMake(
+                                                    kOmniboxPopupTopPadding, 0,
+                                                    kBottomPadding, 0)];
+    self.tableView.contentInset =
+        UIEdgeInsetsMake(kOmniboxPopupTopPadding, 0, kBottomPadding, 0);
+  } else {
+    [self.tableView setDirectionalLayoutMargins:NSDirectionalEdgeInsetsMake(
+                                                    0, 0, kBottomPadding, 0)];
+    self.tableView.contentInset =
+        UIEdgeInsetsMake(kOmniboxPopupTopPadding, 0, 0, 0);
+  }
+}
+
 // Update the view controller's background color and notifies `delegate` when a
 // UITrait has been changed.
 - (void)updateUIOnTraitChange {
   [self updateBackgroundColor];
-
-  if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
-    [self updateCloseButtonVisibility];
-    [self.mutator onTraitCollectionChange];
-  }
+  [self updateTableViewForCurrentSizeClass];
+  [self updateCloseButtonVisibility];
+  [self adjustMarginsToMatchOmniboxWidth];
+  [self.mutator onTraitCollectionChange];
 }
 
 #pragma mark - Vivaldi
@@ -1411,36 +1419,48 @@ const CGFloat kCloseButtonPadding = 16.0f;
     return;
 
   // Note: (prio@vivaldi.com) - Important to read.
-  // This is a "workaround" to flip the 'Delete' button on swiping the row
-  // for the case when bottom omnibox and reverse search suggestions enabled.
-  // Reason is we flip the Y-axis of the TableView and Cell Content view but
-  // that doesn't affect the cell swipe actions. So, we have to visually flip
-  // the actions too.
-  // It depends on the implementation details of the TableView, and far from
-  // the proper solution. But, it works and requires less chromium patch to
-  // actually reverse the data source, and manage correct TableView row
-  // selection and scrolling etc.
-  // This can break if Apple changes the implementation details of used property
-  // below.
-  for (UIView *subview in tableView.subviews) {
-    if ([NSStringFromClass([subview class])
-            isEqualToString:@"_UITableViewCellSwipeContainerView"]) {
-      for (UIView *swipeContainerSubview in subview.subviews) {
-        if ([NSStringFromClass([swipeContainerSubview class])
-              isEqualToString:@"UISwipeActionPullView"]) {
-          for (UIView *swipeSubview in swipeContainerSubview.subviews) {
-            if ([swipeSubview isKindOfClass:[UIButton class]]) {
-              UIButton *button = (UIButton *)swipeSubview;
-              CGAffineTransform rotate =
-                  CGAffineTransformRotate(button.transform, M_PI);
-              CGAffineTransform translate = CGAffineTransformMakeScale(-1, 1);
-              button.transform = CGAffineTransformConcat(translate, rotate);
-            }
-          }
-        }
-      }
+  // This is a workaround to flip the content of the 'Delete' button when
+  // swiping a row with the bottom omnibox and reverse search suggestions
+  // enabled. We flip the Y-axis of the TableView and Cell content view, which
+  // leaves the swipe action content upside down. UIKit creates the swipe
+  // action hierarchy after this delegate callback, so the correction must run
+  // on the next run-loop turn. Only the button title and image are flipped to
+  // avoid changing the button's frame, swipe animation, or hit target.
+  // This depends on private UIKit implementation details and can break if
+  // Apple changes the swipe action view hierarchy or class names below.
+  __weak UITableView* weakTableView = tableView;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    UITableView* strongTableView = weakTableView;
+    if (!strongTableView || !self.shouldReverseSearchResults) {
+      return;
     }
-  }
+    [strongTableView layoutIfNeeded];
+
+    NSMutableArray<UIView*>* pendingViews =
+        [NSMutableArray arrayWithArray:strongTableView.subviews];
+    while (pendingViews.count) {
+      UIView* view = pendingViews.lastObject;
+      [pendingViews removeLastObject];
+      NSString* className = NSStringFromClass(view.class);
+      if ([className containsString:@"SwipeAction"] ||
+          [className containsString:@"CellSwipe"]) {
+        NSMutableArray<UIView*>* swipeViews =
+            [NSMutableArray arrayWithObject:view];
+        while (swipeViews.count) {
+          UIView* swipeView = swipeViews.lastObject;
+          [swipeViews removeLastObject];
+          if ([swipeView isKindOfClass:UIButton.class]) {
+            UIButton* button = static_cast<UIButton*>(swipeView);
+            button.titleLabel.transform = CGAffineTransformMakeScale(1, -1);
+            button.imageView.transform = CGAffineTransformMakeScale(1, -1);
+          }
+          [swipeViews addObjectsFromArray:swipeView.subviews];
+        }
+        continue;
+      }
+      [pendingViews addObjectsFromArray:view.subviews];
+    }
+  });
 }
 
 #pragma mark - OmniboxPopupRowDelegate (Vivaldi)

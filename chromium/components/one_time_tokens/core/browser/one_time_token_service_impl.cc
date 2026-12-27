@@ -4,7 +4,12 @@
 
 #include "components/one_time_tokens/core/browser/one_time_token_service_impl.h"
 
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 #include "base/containers/adapters.h"
+#include "base/containers/extend.h"
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -22,16 +27,34 @@ OneTimeTokenServiceImpl::OneTimeTokenServiceImpl(
     : sms_{.has_pending_request = false, .backend = sms_otp_backend},
       gmail_{.backend = gmail_otp_backend},
       cache_(kCacheDurationForOldTokens,
-             &OneTimeToken::on_device_arrival_time) {}
-OneTimeTokenServiceImpl::~OneTimeTokenServiceImpl() = default;
+             &OneTimeToken::on_device_arrival_time,
+             CacheProjection()) {
+  if (gmail_.backend) {
+    gmail_.backend->SetLogSink(&log_sink_);
+  }
+}
+OneTimeTokenServiceImpl::~OneTimeTokenServiceImpl() {
+  if (gmail_.backend) {
+    gmail_.backend->SetLogSink(nullptr);
+  }
+}
+
+OneTimeTokenLogSink* OneTimeTokenServiceImpl::log_sink() {
+  return &log_sink_;
+}
 
 void OneTimeTokenServiceImpl::GetRecentOneTimeTokens(Callback callback) {
   std::vector<OneTimeToken> recent_tokens =
       base::ToVector(cache_.PurgeExpiredAndGetItems());
-  // The tokens in `cache_` are sorted by `on_device_arrival_time` in ascending
-  // order. We want to deliver the most recent token first, but `callback` does
-  // not strictly guarantee this order, because multiple backends may
-  // need to be asked in parallel in the future.
+  if (gmail_.backend) {
+    std::vector<OneTimeToken> gmail_tokens =
+        gmail_.backend->PurgeExpiredAndGetCachedOneTimeTokens();
+    base::Extend(recent_tokens, std::move(gmail_tokens));
+  }
+  // The tokens in `cache_` and `gmail_.backend` are sorted by
+  // `on_device_arrival_time` in ascending order. We sort the combined list so
+  // that we can deliver the most recent token first.
+  std::ranges::sort(recent_tokens, {}, &OneTimeToken::on_device_arrival_time);
   for (const auto& token : base::Reversed(recent_tokens)) {
     OneTimeTokenSource source;
     switch (token.type()) {
@@ -53,6 +76,12 @@ ExpiringSubscription OneTimeTokenServiceImpl::Subscribe(
     base::OnceClosure expiration_callback) {
   switch (source) {
     case OneTimeTokenSource::kOnDeviceSms: {
+      if (!sms_.backend) {
+        callback.Run(OneTimeTokenSource::kOnDeviceSms,
+                     base::unexpected(OneTimeTokenRetrievalError::
+                                          kSmsOtpBackendPlatformNotSupported));
+        return ExpiringSubscription();
+      }
       ExpiringSubscription subscription = sms_subscription_manager_.Subscribe(
           expiration, std::move(callback), std::move(expiration_callback));
       RetrieveSmsOtpIfNeeded();
@@ -61,18 +90,63 @@ ExpiringSubscription OneTimeTokenServiceImpl::Subscribe(
     case OneTimeTokenSource::kGmail: {
       ExpiringSubscription subscription = gmail_subscription_manager_.Subscribe(
           expiration, std::move(callback), std::move(expiration_callback));
-      RetrieveGmailOtpIfNeeded();
+      RetrieveGmailOtpIfNeeded(expiration);
       return subscription;
     }
-    default:
-      NOTREACHED() << "OneTimeTokenServiceImpl::Subscribe: Unsupported source "
-                   << static_cast<int>(source);
+    case OneTimeTokenSource::kUnknown:
+      break;
+  }
+  NOTREACHED() << "OneTimeTokenServiceImpl::Subscribe: Unsupported source "
+               << static_cast<int>(source);
+}
+
+ExpiringSubscription OneTimeTokenServiceImpl::SubscribeToTickles(
+    OneTimeTokenSource source,
+    base::Time expiration,
+    TickleCallback callback) {
+  switch (source) {
+    case OneTimeTokenSource::kGmail: {
+      if (!gmail_.backend) {
+        return ExpiringSubscription();
+      }
+      return gmail_.backend->SubscribeToTickles(
+          expiration,
+          base::BindRepeating(std::move(callback), OneTimeTokenSource::kGmail));
+    }
+    case OneTimeTokenSource::kUnknown:
+    case OneTimeTokenSource::kOnDeviceSms:
+      NOTREACHED()
+          << "OneTimeTokenServiceImpl::SubscribeToTickles: Unsupported source "
+          << static_cast<int>(source);
   }
 }
 
 std::vector<OneTimeToken> OneTimeTokenServiceImpl::GetCachedOneTimeTokens()
     const {
-  return base::ToVector(cache_.GetItems());
+  std::vector<OneTimeToken> tokens = base::ToVector(cache_.GetItems());
+  if (gmail_.backend) {
+    std::vector<OneTimeToken> gmail_tokens =
+        gmail_.backend->GetCachedOneTimeTokens();
+    base::Extend(tokens, std::move(gmail_tokens));
+  }
+  // The tokens in `cache_` and `gmail_.backend` are sorted by
+  // `on_device_arrival_time` in ascending order. We sort the combined list so
+  // that we can deliver the most recent token first.
+  std::ranges::sort(tokens, {}, &OneTimeToken::on_device_arrival_time);
+  return tokens;
+}
+
+bool OneTimeTokenServiceImpl::HasPendingRequests(
+    OneTimeTokenSource source) const {
+  switch (source) {
+    case OneTimeTokenSource::kGmail:
+      return gmail_.backend && gmail_.backend->HasPendingRequests();
+    case OneTimeTokenSource::kOnDeviceSms:
+      return sms_.has_pending_request;
+    case OneTimeTokenSource::kUnknown:
+      break;
+  }
+  return false;
 }
 
 void OneTimeTokenServiceImpl::RequestOneTimeToken(
@@ -102,16 +176,25 @@ void OneTimeTokenServiceImpl::RequestOneTimeToken(
   }
 }
 
+void OneTimeTokenServiceImpl::FetchUserDataProcessingConsent(
+    FetchUserDataProcessingConsentCallback callback) {
+  if (gmail_.backend) {
+    gmail_.backend->FetchUserDataProcessingConsent(std::move(callback));
+  } else {
+    std::move(callback).Run(std::nullopt);
+  }
+}
+
 void OneTimeTokenServiceImpl::RetrieveSmsOtpIfNeeded() {
-  if (!sms_.backend || sms_.has_pending_request ||
+  if (sms_.has_pending_request ||
       !sms_subscription_manager_.GetNumberSubscribers()) {
     return;
   }
+  CHECK(sms_.backend);
+  sms_.has_pending_request = true;
   sms_.backend->RetrieveSmsOtp(
       base::BindOnce(&OneTimeTokenServiceImpl::OnResponseFromSmsOtpBackend,
                      weakptr_factory_.GetWeakPtr()));
-
-  sms_.has_pending_request = true;
 }
 
 void OneTimeTokenServiceImpl::OnResponseFromSmsOtpBackend(
@@ -143,29 +226,33 @@ void OneTimeTokenServiceImpl::OnResponseFromSmsOtpBackend(
       kSmsRefetchInterval);
 }
 
-void OneTimeTokenServiceImpl::RetrieveGmailOtpIfNeeded() {
+void OneTimeTokenServiceImpl::RetrieveGmailOtpIfNeeded(base::Time expiration) {
   if (!gmail_.backend || !gmail_subscription_manager_.GetNumberSubscribers()) {
     return;
   }
 
   if (gmail_subscription_.IsAlive()) {
-    gmail_subscription_.SetExpirationTime(base::Time::Now() +
-                                          kCacheDurationForOldTokens);
+    // We use std::max to ensure that a new subscriber with a shorter expiration
+    // doesn't accidentally terminate the backend session for existing
+    // subscribers who need it to stay alive longer.
+    base::Time new_expiration =
+        std::max(expiration, gmail_subscription_.GetExpirationTime());
+    LOG_OTT(&log_sink_) << "Extended existing Gmail backend subscription to "
+                        << "expiration=" << new_expiration;
+    gmail_subscription_.SetExpirationTime(new_expiration);
     return;
   }
 
+  LOG_OTT(&log_sink_) << "Created new Gmail backend subscription with "
+                      << "expiration=" << expiration;
   gmail_subscription_ = gmail_.backend->Subscribe(
-      base::Time::Now() + kCacheDurationForOldTokens,
-      base::BindRepeating(
-          &OneTimeTokenServiceImpl::OnResponseFromGmailOtpBackend,
-          weakptr_factory_.GetWeakPtr()));
+      expiration, base::BindRepeating(
+                      &OneTimeTokenServiceImpl::OnResponseFromGmailOtpBackend,
+                      weakptr_factory_.GetWeakPtr()));
 }
 
 void OneTimeTokenServiceImpl::OnResponseFromGmailOtpBackend(
     base::expected<OneTimeToken, OneTimeTokenRetrievalError> reply) {
-  if (reply.has_value()) {
-    cache_.PurgeExpiredAndAdd(*reply);
-  }
   gmail_subscription_manager_.Notify(OneTimeTokenSource::kGmail,
                                      std::move(reply));
 }

@@ -117,6 +117,9 @@ namespace device {
 
 namespace {
 
+// GCControllerPlayerIndex defines four assignable indices. The legacy polling
+// path below uses them as Chromium gamepad slot indices, so it can expose at
+// most four controllers even when Gamepads::kItemsLengthCap is larger.
 const int kGCControllerPlayerIndexCount = 4;
 
 // Returns GameControllerMacOutcome::kSuccess if |controller| should be
@@ -193,7 +196,7 @@ void GameControllerDataFetcherMac::GameControllerDataFetcherMacImpl::
 
   // Initialize the pad state if a slot is available. If not, GetGamepadData
   // will try again during the next polling cycle.
-  PadState* state = owner_->GetPadState(owner_->next_source_id_);
+  PadState* state = owner_->GetPadState(source_id);
   if (state) {
     state->is_initialized = true;
     gamepad->InitializeStaticData(state->data);
@@ -236,6 +239,11 @@ void GameControllerDataFetcherMac::GameControllerDataFetcherMacImpl::
     RegisterOnMainThread(
         base::WeakPtr<GameControllerDataFetcherMacImpl> impl,
         scoped_refptr<base::SingleThreadTaskRunner> polling_task_runner) {
+  // Enable background event monitoring so that controllers are detected when
+  // Chrome is running as a background application (e.g., when an installed PWA
+  // App Shim is the active foreground application).
+  GCController.shouldMonitorBackgroundEvents = YES;
+
   GameControllerNotificationHandler* handler =
       [[GameControllerNotificationHandler alloc]
           initWithImpl:impl
@@ -269,6 +277,8 @@ void GameControllerDataFetcherMac::GameControllerDataFetcherMacImpl::
 void GameControllerDataFetcherMac::GameControllerDataFetcherMacImpl::
     UnregisterOnMainThread(GameControllerNotificationHandler* handler) {
   [[NSNotificationCenter defaultCenter] removeObserver:handler];
+
+  GCController.shouldMonitorBackgroundEvents = NO;
 }
 
 GameControllerDataFetcherMac::GameControllerDataFetcherMac()
@@ -344,9 +354,7 @@ void GameControllerDataFetcherMac::GetGamepadData(bool) {
 
   // In the first pass, record which player indices are still in use so unused
   // indices can be assigned to newly connected gamepads.
-  bool player_indices[Gamepads::kItemsLengthCap];
-  std::fill(player_indices,
-            UNSAFE_TODO(player_indices + Gamepads::kItemsLengthCap), false);
+  std::array<bool, Gamepads::kItemsLengthCap> player_indices = {};
   for (GCController* controller in controllers) {
     if (GetSupportOutcome(controller) != GameControllerMacOutcome::kSuccess) {
       continue;
@@ -354,12 +362,12 @@ void GameControllerDataFetcherMac::GetGamepadData(bool) {
 
     int player_index = controller.playerIndex;
     if (player_index != GCControllerPlayerIndexUnset)
-      UNSAFE_TODO(player_indices[player_index]) = true;
+      player_indices[player_index] = true;
   }
 
   for (size_t i = 0; i < Gamepads::kItemsLengthCap; ++i) {
-    if (UNSAFE_TODO(connected_[i]) && !UNSAFE_TODO(player_indices[i])) {
-      UNSAFE_TODO(connected_[i]) = false;
+    if (connected_[i] && !player_indices[i]) {
+      connected_[i] = false;
     }
   }
 
@@ -398,7 +406,7 @@ void GameControllerDataFetcherMac::GetGamepadData(bool) {
       pad.axes_length = AXIS_INDEX_COUNT;
       pad.buttons_length = BUTTON_INDEX_COUNT - 1;
       pad.connected = true;
-      UNSAFE_TODO(connected_[player_index]) = true;
+      connected_[player_index] = true;
 
       controller.playerIndex =
           static_cast<GCControllerPlayerIndex>(player_index);
@@ -441,7 +449,7 @@ void GameControllerDataFetcherMac::GetGamepadData(bool) {
 
 int GameControllerDataFetcherMac::NextUnusedPlayerIndex() {
   for (int i = 0; i < kGCControllerPlayerIndexCount; ++i) {
-    if (!UNSAFE_TODO(connected_[i])) {
+    if (!connected_[i]) {
       return i;
     }
   }

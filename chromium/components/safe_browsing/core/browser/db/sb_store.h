@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/containers/flat_set.h"
 #include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/location.h"
@@ -21,7 +22,6 @@
 #include "third_party/protobuf/src/google/protobuf/io/zero_copy_stream_impl_lite.h"
 class V5StoreFileFormat;
 
-// TODO(crbug.com/362791941): replace all |comments| with `comments`.
 namespace safe_browsing {
 
 namespace V5 {
@@ -66,6 +66,38 @@ enum class SBStoreWriteResult {
   // Renaming the temporary file to store file failed.
   kUnableToRenameFailure = 2,
 };
+
+// Categories of update responses received from the Safe Browsing service.
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(SafeBrowsingUpdateCategory)
+enum class SafeBrowsingUpdateCategory {
+  // First update after an attempted disk migration, server returned partial
+  // update.
+  kPostMigrationPartialUpdate = 0,
+
+  // First update after an attempted disk migration, server returned full
+  // update.
+  kPostMigrationFullUpdate = 1,
+
+  // New database (clean install where no old store existed on disk at startup),
+  // server returned partial update. Note: this is never expected to be logged,
+  // and including it validates that.
+  kNewDatabasePartialUpdate = 2,
+
+  // New database (clean install where no old store existed on disk at startup),
+  // server returned full update.
+  kNewDatabaseFullUpdate = 3,
+
+  // Steady-state database, server returned partial update.
+  kRegularPartialUpdate = 4,
+
+  // Steady-state database, server returned full update.
+  kRegularFullUpdate = 5,
+
+  kMaxValue = kRegularFullUpdate
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/safe_browsing/enums.xml:SafeBrowsingUpdateCategory)
 
 // A ZeroCopyOutputStream that writes to a file using base::File. Any errors
 // during serialization close the file.
@@ -279,11 +311,11 @@ class BaseFileInputStream : public google::protobuf::io::ZeroCopyInputStream {
 // The base class for the Safe Browsing V4 and V5 stores.
 class SBStore {
  public:
-  // The |task_runner| is used to ensure that the operations in this file are
-  // performed on the correct thread. |store_path| specifies the location on
+  // The `task_runner` is used to ensure that the operations in this file are
+  // performed on the correct thread. `store_path` specifies the location on
   // disk for this file. The constructor doesn't read the store file from disk.
   // If the store is being created to apply an update to the old store, then
-  // |old_file_size| is the size of the existing file on disk for this store;
+  // `old_file_size` is the size of the existing file on disk for this store;
   // 0 otherwise. This is needed so that we can correctly report the size of
   // store file on disk, even if writing the new file fails after successfully
   // applying an update.
@@ -300,6 +332,10 @@ class SBStore {
 
   int64_t file_size() const { return file_size_; }
 
+  // Returns all file paths currently in use on disk by this store, including
+  // the main store file and all active hash prefix files.
+  virtual std::vector<base::FilePath> GetPathsInUse() const = 0;
+
   // Records (in kilobytes) and returns the size of the file on disk for this
   // store using `base_metric` as prefix and the filename as suffix.
   virtual int64_t RecordAndReturnFileSize(const std::string& base_metric);
@@ -307,11 +343,9 @@ class SBStore {
   // Reset internal state.
   virtual void Reset() = 0;
 
-  // TODO(crbug.com/362791941): All comments in sb_* files should use the modern
-  // `code` format rather than the older |code| format.
   // Scheduled after reading the store file from disk on startup. When run, it
   // ensures that the checksum of the hash prefixes in lexicographical sorted
-  // order matches the expected value in |expected_checksum_|. Returns true if
+  // order matches the expected value in `expected_checksum_`. Returns true if
   // it matches; false otherwise. Checksum verification can take a long time,
   // so it is performed outside of the hotpath of loading SafeBrowsing database,
   // which blocks resource loads.
@@ -336,6 +370,13 @@ class SBStore {
 
   // Returns the state of the store (i.e. state for V4, version for V5).
   virtual const std::string& GetStoreState() const = 0;
+
+  // Cleans up files associated with `store_path` that are no longer needed.
+  // `store_path`: The base path of the store whose extra files to clean up.
+  // `paths_in_use`: The set of file paths currently in use by the active store.
+  static void CleanupExtraFiles(
+      const base::FilePath& store_path,
+      const base::flat_set<base::FilePath>& paths_in_use);
 
   // Converts a 32-character extension ID string into its raw 16-byte binary
   // hash representation.
@@ -384,7 +425,6 @@ class SBStore {
   //    store file path as argument.
   //  - `get_hash_files_size`: Callback to calculate the total size of the hash
   //    files.
-  //  - `cleanup_extra_files`: Callback to clean up any old/temporary files.
   // Returns the final size of the written file on success, or an
   // SBStoreWriteResult indicating the specific failure reason on failure.
   // TODO(crbug.com/372395685): Collapse + simplify this method into v5
@@ -396,8 +436,7 @@ class SBStore {
       Container* container,
       base::FunctionRef<void()> set_file_metadata,
       base::FunctionRef<void(const base::FilePath&)> cleanup_on_error,
-      base::FunctionRef<int64_t()> get_hash_files_size,
-      base::FunctionRef<void()> cleanup_extra_files);
+      base::FunctionRef<int64_t()> get_hash_files_size);
 
   // Helper template method to merge additions and removals into
   // `out_container`. It performs a merge sort of `old_prefixes` and

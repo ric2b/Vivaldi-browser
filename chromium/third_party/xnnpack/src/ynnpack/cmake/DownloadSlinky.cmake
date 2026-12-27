@@ -14,8 +14,8 @@ ENDIF()
 
 INCLUDE(ExternalProject)
 ExternalProject_Add(slinky
-  URL https://github.com/dsharlet/slinky/archive/8eda4a050105a7148d3d6cb77960077790d69b01.zip
-  URL_HASH SHA256=eee999088e6105043663abf22a00268b22013151166109fafb15635da81f2de6
+  URL https://github.com/dsharlet/slinky/archive/97c346749bf0f7fbdc2b0b8e6ff0c380806a32e2.zip
+  URL_HASH SHA256=e6125bb88be445bb3ccbaf609accdaf5ae4f0563b93775f1824fd4388609b402
   SOURCE_DIR "${CMAKE_BINARY_DIR}/slinky-source"
   BINARY_DIR "${CMAKE_BINARY_DIR}/slinky"
   CONFIGURE_COMMAND ""

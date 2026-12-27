@@ -190,7 +190,7 @@ void AddTreeLevelDataToViewStructure(
 // static
 WebContents* WebContents::FromJavaWebContents(
     const JavaRef<jobject>& jweb_contents_android) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M158);
   if (jweb_contents_android.is_null())
     return NULL;
 
@@ -248,8 +248,9 @@ WebContentsAndroid::WebContentsAndroid(WebContentsImpl* web_contents)
 }
 
 WebContentsAndroid::~WebContentsAndroid() {
-  DCHECK(GetAllocatedWebContentsAndroids().find(this) !=
-         GetAllocatedWebContentsAndroids().end());
+  CHECK(GetAllocatedWebContentsAndroids().find(this) !=
+            GetAllocatedWebContentsAndroids().end(),
+        base::NotFatalUntil::M158);
   GetAllocatedWebContentsAndroids().erase(this);
   offset_tag_mediator_ = nullptr;
   for (auto& observer : destruction_observers_)
@@ -340,6 +341,8 @@ void WebContentsAndroid::SetTopLevelNativeWindow(
     view->RemoveFromParent();
   if (window)
     window->AddChild(view);
+
+  web_contents_->SetColorProviderSource(window);
 }
 
 void WebContentsAndroid::SetViewAndroidDelegate(
@@ -606,7 +609,7 @@ void WebContentsAndroid::EvaluateJavaScript(JNIEnv* env,
                                             const JavaRef<jstring>& script,
                                             const JavaRef<jobject>& callback) {
   RenderViewHost* rvh = web_contents_->GetRenderViewHost();
-  DCHECK(rvh);
+  CHECK(rvh, base::NotFatalUntil::M158);
 
   if (!InitializeRenderFrameForJavaScript())
     return;
@@ -633,7 +636,7 @@ void WebContentsAndroid::EvaluateJavaScriptForTests(
     const JavaRef<jstring>& script,
     const JavaRef<jobject>& callback) {
   RenderViewHost* rvh = web_contents_->GetRenderViewHost();
-  DCHECK(rvh);
+  CHECK(rvh, base::NotFatalUntil::M158);
 
   if (!InitializeRenderFrameForJavaScript())
     return;
@@ -661,8 +664,9 @@ void WebContentsAndroid::AddMessageToDevToolsConsole(
     JNIEnv* env,
     int32_t level,
     const JavaRef<jstring>& message) {
-  DCHECK_GE(level, 0);
-  DCHECK_LE(level, static_cast<int>(blink::mojom::ConsoleMessageLevel::kError));
+  CHECK_GE(level, 0, base::NotFatalUntil::M158);
+  CHECK_LE(level, static_cast<int>(blink::mojom::ConsoleMessageLevel::kError),
+           base::NotFatalUntil::M158);
 
   web_contents_->GetPrimaryMainFrame()->AddMessageToConsole(
       static_cast<blink::mojom::ConsoleMessageLevel>(level),

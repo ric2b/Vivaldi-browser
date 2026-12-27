@@ -16,12 +16,12 @@ import "url/mojom/url.mojom";
 // Do not modify the integer values because they are used UKM metrics.
 enum FormControlType {
   kContentEditable = 0,
-  kInputCheckbox = 1,
+  // deprecated: kInputCheckbox = 1,
   kInputEmail = 2,
   kInputMonth = 3,
   kInputNumber = 4,
   kInputPassword = 5,
-  kInputRadio = 6,
+  // deprecated: kInputRadio = 6,
   kInputSearch = 7,
   kInputTelephone = 8,
   kInputText = 9,
@@ -31,7 +31,7 @@ enum FormControlType {
   // deprecated: kSelectList = 13
   kTextArea = 14,
   kInputDate = 15,
-  kInputHiddenEmailVerification = 16,
+  // deprecated: kInputHiddenEmailVerification = 16,
 };
 
 // The list of all HTML autocomplete field mode hints supported by Chrome.
@@ -184,6 +184,7 @@ enum FocusedFieldType {
   kFillableWebauthnTaggedField,
   kFillableUsernameField,
   kFillablePasswordField,
+  kContenteditableField,
 };
 
 // Describes how a form button is implemented in HTML source. Should be
@@ -251,12 +252,6 @@ struct AutocompleteParsingResult {
 
 // autofill::FormFieldData (components/autofill/core/common/form_field_data.h)
 struct FormFieldData {
-  enum CheckStatus {
-    kNotCheckable,
-    kCheckableButUnchecked,
-    kChecked,
-  };
-
   // Copied to components/autofill/ios/browser/resources/autofill_controller.js.
   enum RoleAttribute {
     // "presentation"
@@ -282,10 +277,6 @@ struct FormFieldData {
                         // via its id attribute.
     kForName,           // <label> for-attribute that links to an control
                         // via its name attribute.
-    kForShadowHostId,   // <label> for-attribute that links to an control
-                        // (inside a shadow DOM) via its id attribute.
-    kForShadowHostName, // <label> for-attribute that links to an control
-                        // (inside a shadow DOM) via its name attribute.
     kOverlayingLabel,   // Succeeding DOM node overlaying the input.
   };
 
@@ -313,7 +304,6 @@ struct FormFieldData {
 
   uint64 max_length;
   bool is_autofilled_according_to_renderer;
-  CheckStatus check_status;
   bool is_focusable;
   bool is_visible;
   bool should_autocomplete;
@@ -373,6 +363,7 @@ struct FormData {
 // (components/autofill/core/common/form_field_data_predictions.h)
 struct FormFieldDataPredictions {
   string host_form_signature;
+  string host_form_structural_signature;
   string signature;
   string heuristic_type;
   // The type predicted by the Password Manager's ML model.
@@ -517,10 +508,17 @@ enum FormActionType {
 
 // The possible actions that Autofill can perform on fields.
 enum FieldActionType {
-  kReplaceAll,              // Replace the field's current value.
-  kReplaceSelection,        // Replace only the currently selected text.
-  kSelectAll,               // Selects all the text within this field.
-  kReplaceAtMemoryTrigger,  // Replaces the "@@" trigger preceding the cursor.
+  // Replace the field's current value.
+  kReplaceAll,
+  // Replace only the currently selected text. This may use smart replace, which
+  // may insert spaces around the value.
+  kReplaceSelection,
+  // Replaces the text that was selected at the time AtMemory was triggered
+  // according to AutofillAgent's bookkeeping. This may use smart replace, which
+  // may insert spaces around the value.
+  kReplaceSelectionForAtMemory,
+  // Selects all the text within this field.
+  kSelectAll,
 };
 
 // LINT.IfChange(AutofillSuggestionTriggerSource)
@@ -596,38 +594,26 @@ enum AutofillSuggestionTriggerSource {
   // after the field was focused (likely due to autofocus on the page load).
   kPasswordManagerProcessedFocusedField = 17,
   // kAutofillAi = 18 is deprecated
-  // An update to the suggestions is triggered, e.g. because a user decided
-  // to refresh a plus address suggestion or because a network request for a
-  // plus address suggestion terminated and its result needs to be shown.
-  // This value is not allowed to be sent from the renderer to the browser since
-  // it disables some of the click-jacking protections in the browser.
-  kPlusAddressUpdatedInBrowserProcess = 19,
+  // kPlusAddressUpdatedInBrowserProcess = 19 is deprecated
   // Suggestion triggered when Password Manager detects a potentially failed
   // login attempt that used a credential with a recovery password.
   kProactivePasswordRecovery = 20,
   // Suggestions triggered by the GLIC service.
   kGlic = 21,
-  // Suggestions triggered by the @memory feature (typing "@@").
-  kAtMemoryTriggerString = 22,
-  // Suggestions triggered by the @memory feature via context menu.
+  // Suggestions triggered by the AtMemory feature (typing "@@").
+  // kAtMemoryTriggerString = 22 is deprecated
+  // Suggestions triggered by the AtMemory feature via context menu.
   kAtMemoryContextMenu = 23,
   // Suggestions triggered by the inactivity timer.
   kAtMemoryInactivityNudge = 24,
-  // Suggestions triggered by the @memory keyboard shortcut.
+  // Suggestions triggered by the AtMemory keyboard shortcut.
   kAtMemoryKeyboardShortcut = 25,
+  // Suggestions triggered by the AtMemory double Ctrl press.
+  kAtMemoryDoubleCtrl = 26,
+  // Suggestions triggered when a Gmail one-time password becomes available.
+  kGmailOneTimePasswordAvailable = 27,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/autofill/enums.xml:AutofillSuggestionTriggerSource)
-
-// LINT.IfChange(EmailVerificationState)
-// Represents the visual verification state of an email input element.
-enum EmailVerificationState {
-  kNone,
-  kLoading,
-  kVerified,
-  kLoggedOutOrUnsupported,
-  kFailed,
-};
-// LINT.ThenChange(//third_party/blink/public/common/webid/email_verification_state.h:EmailVerificationState)
 
 // Represents the type of modification made by JavaScript to a form field's
 // value.
@@ -649,6 +635,7 @@ enum JavaScriptModificationType {
 struct JavaScriptFieldModification {
   FieldRendererId field_id;
   JavaScriptModificationType modification_type;
+  mojo_base.mojom.TimeTicks timestamp;
 };
 
 // Observer interface to receive visibility notifications for a field.

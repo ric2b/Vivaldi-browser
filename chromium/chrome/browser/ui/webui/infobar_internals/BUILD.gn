@@ -2,6 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/chrome_build.gni")
 import("//content/public/common/features.gni")
 import("//extensions/buildflags/buildflags.gni")
 import("//mojo/public/tools/bindings/mojom.gni")
@@ -21,6 +22,9 @@ mojom("mojo_bindings") {
   }
   if (is_win && is_chrome_branded) {
     enabled_features += [ "is_win_and_chrome_branded" ]
+  }
+  if (is_chrome_for_testing) {
+    enabled_features += [ "is_chrome_for_testing" ]
   }
 }
 
@@ -56,16 +60,21 @@ source_set("impl") {
     "//chrome/browser:global_features",
     "//chrome/browser/devtools",
     "//chrome/browser/infobars",
+    "//chrome/browser/omnibox",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/infobar_internals:resources",
+    "//chrome/browser/ssl",
     "//chrome/browser/ui",
     "//chrome/browser/ui:collected_cookies_infobar_delegate",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/page_info",
+    "//chrome/browser/ui/startup",
     "//chrome/browser/ui/views/site_data",
     "//components/infobars/content",
+    "//components/infobars/core",
     "//content/public/browser",
+    "//sandbox/policy",
   ]
 
   if (is_win && is_chrome_branded) {
@@ -78,6 +87,7 @@ source_set("impl") {
     deps += [
       "//chrome/browser/ui/startup/default_browser_prompt",
       "//chrome/browser/ui/views/session_restore_infobar",
+      "//chrome/browser/web_applications",
     ]
   }
 
@@ -102,8 +112,13 @@ source_set("impl") {
       "//chrome/browser/extensions/api/debugger",
       "//chrome/browser/extensions/api/messaging",
       "//chrome/browser/themes",
+      "//chrome/browser/ui/extensions",
       "//extensions/browser",
       "//extensions/common",
     ]
+  }
+
+  if (is_chrome_for_testing) {
+    deps += [ "//chrome/browser/ui/startup" ]
   }
 }

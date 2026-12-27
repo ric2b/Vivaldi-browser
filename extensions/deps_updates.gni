@@ -1,49 +1,101 @@
 import("//vivaldi/testing/testing.gni")
+# Vivaldi VAB-12623: for is_desktop_android (a declare_arg, not a global var).
+import("//build/config/chrome_build.gni")
+# Vivaldi VAB-12623: for enable_extensions / enable_extensions_core.
+import("//extensions/buildflags/buildflags.gni")
 
-update_template_instance("//chrome:packed_resources") {
-  if (!defined(additional_extra_paks)) {
-    additional_extra_paks = []
-  }
-  additional_extra_paks +=
-      [ "$root_gen_dir/vivaldi/vivaldi_extension_resources.pak" ]
+# Vivaldi VAB-12623: //chrome:packed_resources is a desktop resource-pack target
+# (Android packs resources via the APK, not this target), so it is not built on
+# desktop-android. TODO(VAB-12623): route vivaldi_extension_resources.pak into
+# the Android resource pipeline if extension resources are needed at runtime.
+if (!is_android) {
+  update_template_instance("//chrome:packed_resources") {
+    if (!defined(additional_extra_paks)) {
+      additional_extra_paks = []
+    }
+    additional_extra_paks +=
+        [ "$root_gen_dir/vivaldi/vivaldi_extension_resources.pak" ]
 
-  # Both deps and public_deps need to be updated; deps are used by subtargets
-  if (!defined(deps)) {
-    deps = []
+    # Both deps and public_deps need to be updated; deps are used by subtargets
+    if (!defined(deps)) {
+      deps = []
+    }
+    deps += [ "//vivaldi/extensions:resources" ]
+    if (!defined(public_deps)) {
+      public_deps = []
+    }
+    public_deps += [ "//vivaldi/extensions:resources" ]
   }
-  deps += [ "//vivaldi/extensions:resources" ]
-  if (!defined(public_deps)) {
-    public_deps = []
-  }
-  public_deps += [ "//vivaldi/extensions:resources" ]
 }
 
-if (!is_android) {
+if (!is_android || enable_extensions_core) {
+  update_target("//chrome/common:common_lib") {
+    deps += [ "//vivaldi/extensions:extensions_client" ]
+  }
+}
+
+# Vivaldi VAB-12623: also apply these extension deps on desktop-android so the
+# Vivaldi extension implementations link.
+if (!is_android || is_desktop_android) {
   update_target("//chrome/browser:browser") {
-    public_deps += [
-      "//vivaldi/extensions/api:apis",
-      "//vivaldi/extensions/helper",
-      "//vivaldi/extensions/helper:app_helper",
-      "//vivaldi/extensions/schema",
-      "//vivaldi/extensions/tools",
-    ]
+    public_deps += [ "//vivaldi/extensions/tools" ]
+
+    if (!is_android) {
+      public_deps += [
+        "//vivaldi/extensions/api:apis",
+        "//vivaldi/extensions/helper",
+        "//vivaldi/extensions/helper:app_helper",
+        "//vivaldi/extensions/schema",
+      ]
+    }
   }
   update_target("//chrome/browser/extensions:extensions") {
     deps += [
       "//vivaldi/extensions/ext_data",
-      "//vivaldi/extensions/schema",
       "//vivaldi/prefs:prefs_files_generator",
     ]
+
+    if (!is_android) {
+      deps += [ "//vivaldi/extensions/schema" ]
+    }
+  }
+}
+
+if (is_android) {
+  update_target("//chrome/browser/ui/extensions:impl") {
+    deps += [ "//vivaldi/app:vivaldi_native_strings" ]
   }
 }
 
 update_target("//chrome/browser/ui:ui") {
   public_deps += [
     "//components/sessions",
-    "//vivaldi/extensions/api:apis",
-    "//vivaldi/extensions/schema",
     "//vivaldi/extensions/tools",
   ]
+
+  if (!is_android) {
+    public_deps += [
+      "//vivaldi/extensions/api:apis",
+      "//vivaldi/extensions/schema",
+    ]
+  }
+}
+
+# Vivaldi VAB-13557
+if (is_android && enable_extensions_core) {
+  update_template_instance("//chrome/browser/ui/android/extensions:java") {
+    deps += [ "//components/permissions/android:java" ]
+  }
+}
+
+# Vivaldi VAB-13401
+if (enable_extensions_core) {
+  update_target("//chrome/browser/ui/webui/extensions:extensions") {
+    deps += [
+      "//vivaldi/app:vivaldi_native_strings",
+      "//vivaldi/prefs:prefs_files_generator",
+    ]
+  }
 }
 
 update_target("//components/guest_view/browser:browser") {
@@ -52,8 +104,11 @@ update_target("//components/guest_view/browser:browser") {
     "//extensions/browser:cws_item_service_proto",
     "//extensions/buildflags",
     "//vivaldi/extensions:vivaldi_extension_component_wrapper",
-    "//vivaldi/extensions/helper:app_helper",
   ]
+
+  if (!is_android) {
+    public_deps += [ "//vivaldi/extensions/helper:app_helper" ]
+  }
 }
 
 update_target("//components/zoom:zoom") {
@@ -64,18 +119,34 @@ update_target("//components/zoom:zoom") {
 }
 
 update_target("//components/history/core/browser:browser") {
-  public_deps += [
-    "//vivaldi/db",
-    "//vivaldi/extensions/schema",
-  ]
+  public_deps += [ "//vivaldi/db" ]
+
+  if (!is_android) {
+    public_deps += [ "//vivaldi/extensions/schema" ]
+  }
 }
 
 update_target("//content/common:common") {
   deps += [ "//base/version_info:generate_version_info" ]
 }
 
-update_target("//chrome/browser/apps/platform_apps:platform_apps") {
-  deps += [ "//vivaldi/extensions/tools" ]
+# Vivaldi VAB-12623
+if (enable_extensions_core && !enable_extensions) {
+  update_target("//chrome/browser/profiles:profile") {
+    deps += [ "//extensions/browser" ]
+  }
+
+  update_target("//chrome/browser/preloading/prefetch/search_prefetch:impl") {
+    deps += [ "//extensions/browser" ]
+  }
+}
+
+# Vivaldi VAB-12623: platform_apps requires enable_extensions (false on
+# desktop-android), so the target is not built there; skip the (unused) update.
+if (enable_extensions) {
+  update_target("//chrome/browser/apps/platform_apps:platform_apps") {
+    deps += [ "//vivaldi/extensions/tools" ]
+  }
 }
 
 update_template_instance("//third_party/blink/renderer/platform:platform") {

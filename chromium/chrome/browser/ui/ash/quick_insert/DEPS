@@ -8,33 +8,58 @@ include_rules = [
   "+chrome/browser/ui/ash/quick_insert",
 
   # Existing dependencies within //chrome. There is an active effort to
-  # refactor ash codes in //chrome to break these dependencies; see b/332804822.
+  # refactor Ash code in //chrome to break these dependencies; see b/332804822.
   # Whenever possible, avoid adding new //chrome dependencies to this list.
   "+chrome/browser/ash/accessibility",
   "+chrome/browser/ash/app_list/app_list_controller_delegate.h",
   "+chrome/browser/ash/app_list/search",
   "+chrome/browser/ash/drive",
-  "+chrome/browser/ash/fileapi",
   "+chrome/browser/ash/file_manager",
+  "+chrome/browser/ash/fileapi",
   "+chrome/browser/ash/input_method",
   "+chrome/browser/ash/lobster",
   "+chrome/browser/ash/login/session",
   "+chrome/browser/bookmarks",
-  "+chrome/browser/favicon",
-  "+chrome/browser/history",
   "+chrome/browser/profiles",
-  "+chrome/browser/search_engines",
   "+chrome/browser/ui/ash/thumbnail_loader",
   "+chrome/browser/ui/browser_window",
-  "+chrome/browser/ui/browser.h",
   "+chrome/browser/ui/interaction",
   "+chrome/browser/ui/webui/ash/mako",
   "+chrome/common",
-  "+chrome/test",
 ]
 
 specific_include_rules = {
   "quick_insert_accessibility_browsertest\\.cc": [
     "+chrome/browser/browser_process.h",
+  ],
+  "quick_insert_client_impl_browsertest\\.cc": [
+    "+chrome/browser/browser_process.h",
+    "+chrome/browser/history/history_service_factory.h",
+    "+chrome/browser/ui/tabs/tab_strip_model.h",
+  ],
+
+  # Unlike production code, tests construct the //chrome-side
+  # TemplateURLServiceProviderImpl themselves so it registers as the
+  # process-wide TemplateURLServiceProvider::Get() singleton.
+  ".*(unittest|browsertest)\\.cc": [
+    "+chrome/browser/ash/browser_delegate/keyed_service_provider",
+  ],
+
+  # Besides the provider above, this unittest also needs TemplateURLService
+  # itself installed through its //chrome-side Profile-keyed factory, because
+  # ChromeAutocompleteProviderClient (created inside OmniboxProvider)
+  # unconditionally calls TemplateURLServiceFactory::GetForProfile().
+  ".*unittest\\.cc": [
+    "+chrome/browser/search_engines",
+  ],
+
+  # Only the tests still create the HistoryService via chrome/browser/history's
+  # factory; production uses ash::HistoryServiceProvider.
+  ".*(unittest|uitest)\\.cc": [
+    "+chrome/browser/history",
+  ],
+
+  "quick_insert_client_impl_unittest\\.cc": [
+    "+chrome/browser/signin/identity_manager_factory.h",
   ],
 }

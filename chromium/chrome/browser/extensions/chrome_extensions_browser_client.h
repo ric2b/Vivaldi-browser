@@ -215,6 +215,7 @@ class ChromeExtensionsBrowserClient : public ExtensionsBrowserClient {
   bool ShouldSchemeBypassNavigationChecks(
       const std::string& scheme) const override;
   bool IsDefaultSearchEngineRedirect(content::BrowserContext* context,
+                                     const ExtensionId& extension_id,
                                      const GURL& request_url,
                                      const GURL& redirect_url) const override;
   base::FilePath GetSaveFilePath(content::BrowserContext* context) override;
@@ -290,7 +291,7 @@ class ChromeExtensionsBrowserClient : public ExtensionsBrowserClient {
   void CheckManagementPolicy(content::BrowserContext* context) override;
   scoped_refptr<safe_browsing::SafeBrowsingDatabaseManager>
   GetSafeBrowsingDatabaseManager() const override;
-  std::optional<safe_browsing::V4ProtocolConfig> GetV4ProtocolConfig()
+  std::optional<safe_browsing::SBProtocolConfig> GetSBProtocolConfig()
       const override;
   void OnActiveTabPermissionGranted(
       const Extension* extension,
@@ -335,6 +336,14 @@ class ChromeExtensionsBrowserClient : public ExtensionsBrowserClient {
   std::unique_ptr<ExtensionInstallPromptClient> CreateInstallPrompt(
       content::WebContents* web_contents,
       std::unique_ptr<InstallPromptData> prompt) override;
+  std::unique_ptr<ExtensionInstallPromptClient>
+  CreateInstallPromptForNativeWindow(
+      gfx::NativeWindow native_window,
+      content::BrowserContext& browser_context,
+      std::unique_ptr<InstallPromptData> prompt) override;
+  gfx::NativeWindow GetNativeWindowForFunction(
+      ExtensionFunction& function) override;
+  bool IsLazyKeyedServiceInstantiationEnabled() const override;
 
   void SetAPIClientForTest(std::unique_ptr<ExtensionsAPIClient> client);
 

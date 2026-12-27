@@ -10,30 +10,48 @@
 #import <string>
 
 #import "base/check.h"
+#import "base/check_op.h"
 #import "base/containers/span.h"
 #import "base/feature_list.h"
+#import "base/functional/bind.h"
+#import "base/functional/callback_helpers.h"
+#import "base/not_fatal_until.h"
+#import "base/strings/utf_string_conversions.h"
 #import "components/infobars/core/infobar.h"
 #import "components/infobars/core/infobar_manager.h"
 #import "components/send_tab_to_self/features.h"
-#import "components/send_tab_to_self/metrics_util.h"
+#import "components/send_tab_to_self/page_context.h"
+#import "components/send_tab_to_self/send_tab_to_self_entry.h"
 #import "components/send_tab_to_self/send_tab_to_self_model.h"
 #import "components/send_tab_to_self/send_tab_to_self_sync_service.h"
+#import "components/strings/grit/components_strings.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
 #import "ios/chrome/browser/infobars/model/infobar_utils.h"
 #import "ios/chrome/browser/send_tab_to_self/model/ios_send_tab_to_self_infobar_delegate.h"
 #import "ios/chrome/browser/send_tab_to_self/model/send_tab_to_self_load_navigation_user_data.h"
 #import "ios/chrome/browser/send_tab_to_self/model/send_tab_to_self_tab_card_label_data.h"
+#import "ios/chrome/browser/send_tab_to_self/model/send_tab_to_self_text_fragment_selector_generator.h"
 #import "ios/chrome/browser/send_tab_to_self/model/send_tab_to_self_util.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
+#import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
+#import "ios/chrome/browser/shared/public/snackbar/snackbar_message.h"
+#import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
+#import "ios/chrome/browser/signin/model/authentication_service.h"
+#import "ios/chrome/browser/signin/model/authentication_service_factory.h"
+#import "ios/chrome/browser/signin/model/system_identity.h"
 #import "ios/chrome/browser/sync/model/send_tab_to_self_sync_service_factory.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
+#import "ios/chrome/grit/ios_strings.h"
+#import "ios/web/public/thread/web_task_traits.h"
+#import "ios/web/public/thread/web_thread.h"
 #import "ios/web/public/web_state.h"
+#import "ui/base/l10n/l10n_util.h"
 
 namespace {
 
@@ -67,6 +85,166 @@ void RemoveInfoBarsForGUIDs(web::WebState* web_state,
   }
 }
 
+// Returns the most recently shared SendTabToSelfEntry from a span of entries.
+const send_tab_to_self::SendTabToSelfEntry* GetMostRecentlySharedEntry(
+    base::span<const send_tab_to_self::SendTabToSelfEntry* const> entries) {
+  CHECK(!entries.empty());
+  auto max_it = std::ranges::max_element(
+      entries, [](const send_tab_to_self::SendTabToSelfEntry* first_entry,
+                  const send_tab_to_self::SendTabToSelfEntry* second_entry) {
+        return first_entry->GetSharedTime() < second_entry->GetSharedTime();
+      });
+  return *max_it;
+}
+
+// Displays the appropriate post-send snackbar or toast based on `result`.
+void ShowPostSendSnackbar(
+    id<SnackbarCommands> snackbar_commands,
+    const std::string& target_device_name,
+    NSString* email,
+    send_tab_to_self::SendTabToSelfResult result) {
+  if (!snackbar_commands) {
+    return;
+  }
+
+  bool post_send_toast_enabled = base::FeatureList::IsEnabled(
+      send_tab_to_self::kSendTabToSelfPostSendToast);
+
+  NSString* message_text = nil;
+  switch (result) {
+    case send_tab_to_self::SendTabToSelfResult::kSuccess: {
+      TriggerHapticFeedbackForNotification(UINotificationFeedbackTypeSuccess);
+      NSString* text = nil;
+      if (!post_send_toast_enabled) {
+        text = l10n_util::GetNSStringF(
+            IDS_IOS_SEND_TAB_TO_SELF_SNACKBAR_MESSAGE,
+            base::UTF8ToUTF16(target_device_name));
+      } else {
+        text = l10n_util::GetNSStringF(
+            IDS_SEND_TAB_TO_SELF_POST_SEND_SUCCESS_TOAST,
+            base::UTF8ToUTF16(target_device_name));
+      }
+      SnackbarMessage* message =
+          [[SnackbarMessage alloc] initWithTitle:text];
+      if (post_send_toast_enabled && email.length > 0) {
+        message.subtitle = email;
+      }
+      [snackbar_commands showSnackbarMessage:message];
+      return;
+    }
+    case send_tab_to_self::SendTabToSelfResult::kSuccessThrottled: {
+      TriggerHapticFeedbackForNotification(UINotificationFeedbackTypeSuccess);
+      NSString* text = nil;
+      if (!post_send_toast_enabled) {
+        text = l10n_util::GetNSStringF(
+            IDS_IOS_SEND_TAB_TO_SELF_SNACKBAR_MESSAGE,
+            base::UTF8ToUTF16(target_device_name));
+      } else {
+        text = l10n_util::GetNSStringF(
+            IDS_SEND_TAB_TO_SELF_POST_SEND_THROTTLED_TOAST,
+            base::UTF8ToUTF16(target_device_name));
+      }
+      SnackbarMessage* message =
+          [[SnackbarMessage alloc] initWithTitle:text];
+      [snackbar_commands showSnackbarMessage:message];
+      return;
+    }
+    case send_tab_to_self::SendTabToSelfResult::kFailureNoInternetConnection:
+    case send_tab_to_self::SendTabToSelfResult::kFailureCommitTimeout: {
+      if (!post_send_toast_enabled) {
+        return;
+      }
+      TriggerHapticFeedbackForNotification(UINotificationFeedbackTypeError);
+      message_text = l10n_util::GetNSString(
+          IDS_SEND_TAB_TO_SELF_POST_SEND_NO_INTERNET_TOAST);
+      break;
+    }
+    case send_tab_to_self::SendTabToSelfResult::kFailureNotTrackingMetadata:
+    case send_tab_to_self::SendTabToSelfResult::kFailureInvalidUrl:
+    case send_tab_to_self::SendTabToSelfResult::kFailureCommitAttemptFailed:
+    case send_tab_to_self::SendTabToSelfResult::kFailureCommitAttemptError:
+    case send_tab_to_self::SendTabToSelfResult::kFailureSyncDisabled:
+    case send_tab_to_self::SendTabToSelfResult::kFailureEntryRemoved: {
+      if (!post_send_toast_enabled) {
+        return;
+      }
+      TriggerHapticFeedbackForNotification(UINotificationFeedbackTypeError);
+      message_text =
+          l10n_util::GetNSString(IDS_SEND_TAB_TO_SELF_POST_SEND_FAILURE_TOAST);
+      break;
+    }
+  }
+
+  SnackbarMessage* message =
+      [[SnackbarMessage alloc] initWithTitle:message_text];
+  [snackbar_commands showSnackbarMessage:message];
+}
+
+// Records the scroll position generation outcome and selector length based on
+// the generator result, mirroring the metrics recorded on Blink platforms
+// (`SendTabToSelfPageHandler::ProcessSelectorGenerationResult`).
+//
+// Matches Blink metrics for:
+// - `kMainFrameChanged`: WebState navigated or changed URL during generation.
+// - `kRendererTimeout`: Generator timed out or returned no fragment.
+// - `kEmptySelector`: Generation succeeded but produced an empty selector.
+// - `kLinkGenerationError`: Polyfill reported invalid selection, ambiguous
+//   match, or execution failure.
+// - `kSuccess`: Valid text fragment was generated.
+//
+// Differences from Blink:
+// - `kBrowserTimeout`: Not recorded on iOS because selector generation is
+//   handled directly via JavaScript execution rather than a separate
+//   browser-side timeout timer; timeouts map to `kRendererTimeout`.
+// - `kInvalidSelector`: Not recorded on iOS because the polyfill produces a
+//   structured `SendTabToSelfTextFragment` rather than an escaped string that
+//   requires parsing.
+// - Selector length: Recorded as the combined length of text fragment
+//   components rather than the raw serialized directive string.
+void RecordScrollPositionResult(
+    web::WebState* active_web_state,
+    const GURL& expected_url,
+    const std::optional<SendTabToSelfTextFragment>& fragment) {
+  if (!active_web_state ||
+      active_web_state->GetLastCommittedURL() != expected_url) {
+    send_tab_to_self::RecordScrollPositionGenerationOutcome(
+        send_tab_to_self::ScrollPositionGenerationOutcome::kMainFrameChanged);
+    return;
+  }
+
+  if (!fragment) {
+    send_tab_to_self::RecordScrollPositionGenerationOutcome(
+        send_tab_to_self::ScrollPositionGenerationOutcome::kRendererTimeout);
+    return;
+  }
+
+  switch (fragment->status) {
+    case TextFragmentGenerationStatus::kSuccess:
+      if (fragment->text_start.empty()) {
+        send_tab_to_self::RecordScrollPositionGenerationOutcome(
+            send_tab_to_self::ScrollPositionGenerationOutcome::kEmptySelector);
+        return;
+      }
+      send_tab_to_self::RecordScrollPositionGenerationOutcome(
+          send_tab_to_self::ScrollPositionGenerationOutcome::kSuccess);
+      send_tab_to_self::RecordScrollPositionSelectorLength(
+          fragment->text_start.length() + fragment->text_end.length() +
+          fragment->prefix.length() + fragment->suffix.length());
+      return;
+    case TextFragmentGenerationStatus::kTimeout:
+      send_tab_to_self::RecordScrollPositionGenerationOutcome(
+          send_tab_to_self::ScrollPositionGenerationOutcome::kRendererTimeout);
+      return;
+    case TextFragmentGenerationStatus::kInvalidSelection:
+    case TextFragmentGenerationStatus::kAmbiguous:
+    case TextFragmentGenerationStatus::kExecutionFailed:
+      send_tab_to_self::RecordScrollPositionGenerationOutcome(
+          send_tab_to_self::ScrollPositionGenerationOutcome::
+              kLinkGenerationError);
+      return;
+  }
+}
+
 }  // namespace
 
 SendTabToSelfBrowserAgent::SendTabToSelfBrowserAgent(Browser* browser)
@@ -81,7 +259,7 @@ SendTabToSelfBrowserAgent::SendTabToSelfBrowserAgent(Browser* browser)
   if (loading_notifier) {
     url_loading_observation_.Observe(loading_notifier);
   }
-  StartObserving(browser_);
+  web_state_list_observation_.Observe(browser_->GetWebStateList());
   if (base::FeatureList::IsEnabled(send_tab_to_self::kSendTabToSelfAutoOpen)) {
     if (web::WebState* web_state =
             browser_->GetWebStateList()->GetActiveWebState()) {
@@ -93,12 +271,11 @@ SendTabToSelfBrowserAgent::SendTabToSelfBrowserAgent(Browser* browser)
   }
 }
 
-SendTabToSelfBrowserAgent::~SendTabToSelfBrowserAgent() {
-  StopObserving();
-}
+SendTabToSelfBrowserAgent::~SendTabToSelfBrowserAgent() = default;
 
 void SendTabToSelfBrowserAgent::BrowserDestroyed(Browser* browser) {
-  StopObserving();
+  weak_ptr_factory_.InvalidateWeakPtrs();
+  web_state_list_observation_.Reset();
   url_loading_observation_.Reset();
   model_observation_.Reset();
   browser_observation_.Reset();
@@ -149,7 +326,8 @@ void SendTabToSelfBrowserAgent::DisplayNewEntries(
       // Only display the infobar banner if the active WebState is currently
       // visible (i.e., user is not in the Tab Grid screen or a Settings page).
       if (web_state->IsVisible()) {
-        DisplayInfoBar(web_state, new_entries.back());
+        DisplayInfoBar(web_state, GetMostRecentlySharedEntry(new_entries),
+                       new_entries.size());
       }
     } else {
       for (size_t ii = 0; ii < new_entries.size(); ++ii) {
@@ -172,19 +350,20 @@ void SendTabToSelfBrowserAgent::DisplayNewEntries(
       web_state_observation_.Observe(pending_web_state_.get());
     }
 
-
-    // Pick the most recent entry since only one Infobar can be shown at a time.
-    // TODO(crbug.com/40619532): Create a function that returns the most
-    // recently shared entry.
-    pending_entry_ = new_entries.back();
+    // Pick the most recently shared entry since only one infobar can be shown
+    // at a time.
+    const send_tab_to_self::SendTabToSelfEntry* entry =
+        GetMostRecentlySharedEntry(new_entries);
+    pending_entry_guid_ =
+        entry ? std::make_optional(entry->GetGUID()) : std::nullopt;
 
     return;
   }
 
-  // Since we can only show one infobar at the time, pick the most recent entry.
-  // TODO(crbug.com/40619532): Create a function that returns the most recently
+  // Since only one infobar can be shown at a time, pick the most recently
   // shared entry.
-  DisplayInfoBar(web_state, new_entries.back());
+  DisplayInfoBar(web_state, GetMostRecentlySharedEntry(new_entries),
+                 new_entries.size());
 }
 
 void SendTabToSelfBrowserAgent::DismissEntries(
@@ -198,8 +377,8 @@ void SendTabToSelfBrowserAgent::DismissEntries(
     return;
   }
 
-  if (pending_entry_ &&
-      std::ranges::contains(guids, pending_entry_->GetGUID())) {
+  if (pending_entry_guid_ &&
+      std::ranges::contains(guids, *pending_entry_guid_)) {
     CleanUpObserversAndVariables();
   }
 
@@ -209,17 +388,25 @@ void SendTabToSelfBrowserAgent::DismissEntries(
   }
 }
 
-#pragma mark - TabsDependencyInstaller
+#pragma mark - WebStateListObserver
 
-void SendTabToSelfBrowserAgent::OnWebStateInserted(web::WebState* web_state) {}
+void SendTabToSelfBrowserAgent::WebStateListWillChange(
+    WebStateList* web_state_list,
+    const WebStateListChangeDetach& detach_change,
+    const WebStateListStatus& status) {
+  if (!detach_change.is_closing()) {
+    return;
+  }
 
-void SendTabToSelfBrowserAgent::OnWebStateRemoved(web::WebState* web_state) {}
+  if (!detach_change.is_user_action() && !detach_change.is_tabs_cleanup()) {
+    return;
+  }
 
-void SendTabToSelfBrowserAgent::OnWebStateDeleted(web::WebState* web_state) {
   if (base::FeatureList::IsEnabled(send_tab_to_self::kSendTabToSelfAutoOpen)) {
     // If the tab is being closed explicitly by the user (and not due to browser
     // shutdown, tab strip destruction, or tab dragging between windows), log
     // the abandonment metric.
+    web::WebState* web_state = detach_change.detached_web_state();
     SendTabToSelfTabCardLabelData* label_data =
         SendTabToSelfTabCardLabelData::FromWebState(web_state);
     if (label_data) {
@@ -228,9 +415,15 @@ void SendTabToSelfBrowserAgent::OnWebStateDeleted(web::WebState* web_state) {
   }
 }
 
-void SendTabToSelfBrowserAgent::OnActiveWebStateChanged(
-    web::WebState* old_active,
-    web::WebState* new_active) {
+void SendTabToSelfBrowserAgent::WebStateListDidChange(
+    WebStateList* web_state_list,
+    const WebStateListChange& change,
+    const WebStateListStatus& status) {
+  if (!status.active_web_state_change()) {
+    return;
+  }
+
+  web::WebState* new_active = status.new_active_web_state;
   if (!new_active) {
     return;
   }
@@ -242,10 +435,21 @@ void SendTabToSelfBrowserAgent::OnActiveWebStateChanged(
     return;
   }
 
-  if (pending_entry_) {
-    DisplayInfoBar(new_active, pending_entry_);
-    CleanUpObserversAndVariables();
+  if (!pending_entry_guid_) {
+    return;
   }
+
+  const send_tab_to_self::SendTabToSelfEntry* entry =
+      model_->GetEntryByGUID(*pending_entry_guid_);
+  if (entry) {
+    DisplayInfoBar(new_active, entry, /*opened_tab_count=*/1);
+  }
+  CleanUpObserversAndVariables();
+}
+
+void SendTabToSelfBrowserAgent::WebStateListDestroyed(
+    WebStateList* web_state_list) {
+  web_state_list_observation_.Reset();
 }
 
 #pragma mark - WebStateObserver
@@ -257,10 +461,14 @@ void SendTabToSelfBrowserAgent::WasShown(web::WebState* web_state) {
     return;
   }
 
-  DCHECK(pending_entry_);
-  DCHECK(pending_web_state_);
+  CHECK(pending_entry_guid_.has_value(), base::NotFatalUntil::M158);
+  CHECK(pending_web_state_, base::NotFatalUntil::M158);
 
-  DisplayInfoBar(pending_web_state_, pending_entry_);
+  const send_tab_to_self::SendTabToSelfEntry* entry =
+      model_->GetEntryByGUID(*pending_entry_guid_);
+  if (entry) {
+    DisplayInfoBar(pending_web_state_, entry, /*opened_tab_count=*/1);
+  }
 
   CleanUpObserversAndVariables();
 }
@@ -271,8 +479,8 @@ void SendTabToSelfBrowserAgent::WebStateDestroyed(web::WebState* web_state) {
     return;
   }
 
-  DCHECK(pending_web_state_);
-  DCHECK(pending_web_state_ == web_state);
+  CHECK(pending_web_state_, base::NotFatalUntil::M158);
+  CHECK_EQ(pending_web_state_, web_state, base::NotFatalUntil::M158);
 
   web_state_observation_.Reset();
   pending_web_state_ = nullptr;
@@ -280,7 +488,8 @@ void SendTabToSelfBrowserAgent::WebStateDestroyed(web::WebState* web_state) {
 
 void SendTabToSelfBrowserAgent::DisplayInfoBar(
     web::WebState* web_state,
-    const send_tab_to_self::SendTabToSelfEntry* entry) {
+    const send_tab_to_self::SendTabToSelfEntry* entry,
+    size_t opened_tab_count) {
   infobars::InfoBarManager* infobar_manager =
       InfoBarManagerImpl::FromWebState(web_state);
 
@@ -288,17 +497,18 @@ void SendTabToSelfBrowserAgent::DisplayInfoBar(
     return;
   }
 
-  send_tab_to_self::RecordNotificationShown();
+  send_tab_to_self::RecordNotificationStatus(
+      send_tab_to_self::NotificationStatus::kShown);
 
   infobar_manager->AddInfoBar(CreateConfirmInfoBar(
       send_tab_to_self::IOSSendTabToSelfInfoBarDelegate::Create(
-          entry, model_,
+          entry, opened_tab_count, model_,
           HandlerForProtocol(browser_->GetCommandDispatcher(), SceneCommands),
           browser_->GetWebStateList())));
 }
 
 void SendTabToSelfBrowserAgent::CleanUpObserversAndVariables() {
-  pending_entry_ = nullptr;
+  pending_entry_guid_.reset();
 
   web_state_observation_.Reset();
   pending_web_state_ = nullptr;
@@ -362,8 +572,173 @@ void SendTabToSelfBrowserAgent::CheckAndOpenPendingEntriesIfBrowserVisible() {
             kTabsOpenedInBackgroundUponActivation);
   }
   if (web_state->IsVisible()) {
-    DisplayInfoBar(web_state, pending_entries.back());
+    // Show an infobar for the most recently shared entry among the pending
+    // entries.
+    DisplayInfoBar(web_state, GetMostRecentlySharedEntry(pending_entries),
+                   pending_entries.size());
   }
+}
+
+void SendTabToSelfBrowserAgent::SendTabToTargetDevice(
+    const GURL& url,
+    const std::string& title,
+    const std::string& target_guid,
+    const std::string& target_device_name,
+    send_tab_to_self::ShareEntryPoint entry_point,
+    SendResultCallback send_result_callback) {
+  if (!browser_) {
+    return;
+  }
+
+  web::WebState* web_state = browser_->GetWebStateList()->GetActiveWebState();
+  send_tab_to_self::PageContext page_context;
+  if (base::FeatureList::IsEnabled(
+          send_tab_to_self::kSendTabToSelfPropagateFormFields) &&
+      web_state) {
+    page_context = send_tab_to_self::ExtractFormFieldsFromWebState(web_state);
+  }
+
+  if (!base::FeatureList::IsEnabled(
+          send_tab_to_self::kSendTabToSelfPropagateScrollPosition)) {
+    HandleTextFragmentGenerated(url, title, target_guid, target_device_name,
+                                entry_point, std::move(page_context),
+                                std::move(send_result_callback),
+                                /*start_time=*/std::nullopt, std::nullopt);
+    return;
+  }
+
+  std::optional<send_tab_to_self::ScrollPositionGenerationOutcome>
+      failure_outcome;
+  if (!web_state) {
+    failure_outcome = send_tab_to_self::ScrollPositionGenerationOutcome::
+        kMainFrameUnavailable;
+  } else if (web_state->GetLastCommittedURL() != url) {
+    failure_outcome =
+        send_tab_to_self::ScrollPositionGenerationOutcome::kMainFrameChanged;
+  } else if (web_state->IsLoading()) {
+    failure_outcome = send_tab_to_self::ScrollPositionGenerationOutcome::
+        kMainFrameUnavailable;
+  }
+
+  if (failure_outcome) {
+    send_tab_to_self::RecordScrollPositionGenerationOutcome(*failure_outcome);
+    HandleTextFragmentGenerated(url, title, target_guid, target_device_name,
+                                entry_point, std::move(page_context),
+                                std::move(send_result_callback),
+                                /*start_time=*/std::nullopt, std::nullopt);
+    return;
+  }
+
+  base::TimeTicks start_time = base::TimeTicks::Now();
+  SendTabToSelfTextFragmentSelectorGenerator::GetInstance()->GetTextFragment(
+      web_state,
+      base::BindOnce(&SendTabToSelfBrowserAgent::HandleTextFragmentGenerated,
+                     weak_ptr_factory_.GetWeakPtr(), url, title, target_guid,
+                     target_device_name, entry_point, std::move(page_context),
+                     std::move(send_result_callback), start_time));
+}
+
+void SendTabToSelfBrowserAgent::HandleTextFragmentGenerated(
+    const GURL& url,
+    const std::string& title,
+    const std::string& target_guid,
+    const std::string& target_device_name,
+    send_tab_to_self::ShareEntryPoint entry_point,
+    send_tab_to_self::PageContext page_context,
+    SendResultCallback send_result_callback,
+    std::optional<base::TimeTicks> start_time,
+    std::optional<SendTabToSelfTextFragment> fragment) {
+  if (!browser_) {
+    return;
+  }
+
+  if (start_time.has_value()) {
+    send_tab_to_self::RecordScrollPositionGenerationTime(
+        base::TimeTicks::Now() - *start_time);
+    web::WebState* active_web_state =
+        browser_->GetWebStateList()->GetActiveWebState();
+    RecordScrollPositionResult(active_web_state, url, fragment);
+  }
+
+  send_tab_to_self::SendTabToSelfSyncService* service =
+      SendTabToSelfSyncServiceFactory::GetForProfile(browser_->GetProfile());
+  if (!service || !service->GetSendTabToSelfModel()) {
+    return;
+  }
+
+  id<SnackbarCommands> snackbar_commands = nil;
+  if (browser_->GetCommandDispatcher() &&
+      [browser_->GetCommandDispatcher()
+          dispatchingForProtocol:@protocol(SnackbarCommands)]) {
+    snackbar_commands =
+        HandlerForProtocol(browser_->GetCommandDispatcher(), SnackbarCommands);
+  }
+
+  if (fragment &&
+      fragment->status == TextFragmentGenerationStatus::kSuccess &&
+      !fragment->text_start.empty()) {
+    page_context.scroll_position.text_fragment =
+        send_tab_to_self::TextFragmentData(
+            fragment->text_start, fragment->text_end,
+            fragment->prefix, fragment->suffix);
+  }
+
+  service->GetSendTabToSelfModel()->SendEntry(
+      url, title, target_guid, page_context,
+      send_tab_to_self::NavigationHistory(),
+      base::BindOnce(&SendTabToSelfBrowserAgent::HandleEntrySent,
+                     weak_ptr_factory_.GetWeakPtr(), snackbar_commands,
+                     target_device_name, std::move(send_result_callback)),
+      entry_point);
+}
+
+void SendTabToSelfBrowserAgent::HandleEntrySent(
+    id<SnackbarCommands> snackbar_commands,
+    const std::string& target_device_name,
+    SendResultCallback send_result_callback,
+    send_tab_to_self::SendTabToSelfResult result) {
+  if (!snackbar_commands) {
+    if (send_result_callback) {
+      std::move(send_result_callback).Run(result);
+    }
+    return;
+  }
+
+  AuthenticationService* auth_service =
+      AuthenticationServiceFactory::GetForProfile(browser_->GetProfile());
+  id<SystemIdentity> account =
+      auth_service ? auth_service->GetPrimaryIdentity() : nil;
+  NSString* email = account ? account.userEmail : nil;
+
+  ShowPostSendSnackbar(snackbar_commands, target_device_name, email, result);
+
+  if (send_result_callback) {
+    std::move(send_result_callback).Run(result);
+  }
+}
+
+void SendTabToSelfBrowserAgent::HandleEntrySentForTest(
+    id<SnackbarCommands> snackbar_commands,
+    const std::string& target_device_name,
+    send_tab_to_self::SendTabToSelfResult result) {
+  HandleEntrySent(snackbar_commands, target_device_name, base::NullCallback(),
+                  result);
+}
+
+void SendTabToSelfBrowserAgent::HandleTextFragmentGeneratedForTesting(
+    const GURL& url,
+    const std::string& title,
+    const std::string& target_guid,
+    const std::string& target_device_name,
+    send_tab_to_self::ShareEntryPoint entry_point,
+    send_tab_to_self::PageContext page_context,
+    SendResultCallback send_result_callback,
+    std::optional<base::TimeTicks> start_time,
+    std::optional<SendTabToSelfTextFragment> text_fragment) {
+  HandleTextFragmentGenerated(url, title, target_guid, target_device_name,
+                              entry_point, std::move(page_context),
+                              std::move(send_result_callback), start_time,
+                              std::move(text_fragment));
 }
 
 void SendTabToSelfBrowserAgent::OpenEntryInBackgroundTab(

@@ -12,7 +12,6 @@ android_library("java") {
     "java/src/org/chromium/chrome/browser/tab/CollectionSaveForwarder.java",
     "java/src/org/chromium/chrome/browser/tab/CollectionStorageObserverFactory.java",
     "java/src/org/chromium/chrome/browser/tab/CurrentTabObserver.java",
-    "java/src/org/chromium/chrome/browser/tab/EmptyTabObserver.java",
     "java/src/org/chromium/chrome/browser/tab/LookAheadObservableSupplier.java",
     "java/src/org/chromium/chrome/browser/tab/SadTab.java",
     "java/src/org/chromium/chrome/browser/tab/SadTabView.java",
@@ -33,6 +32,7 @@ android_library("java") {
     "java/src/org/chromium/chrome/browser/tab/TabId.java",
     "java/src/org/chromium/chrome/browser/tab/TabIdManager.java",
     "java/src/org/chromium/chrome/browser/tab/TabInternal.java",
+    "java/src/org/chromium/chrome/browser/tab/TabLaunchTypeUtils.java",
     "java/src/org/chromium/chrome/browser/tab/TabLifecycle.java",
     "java/src/org/chromium/chrome/browser/tab/TabNativeUtils.java",
     "java/src/org/chromium/chrome/browser/tab/TabObscuringHandler.java",
@@ -73,6 +73,7 @@ android_library("java") {
     "java/src/org/chromium/chrome/browser/tab/state/Serializer.java",
     "java/src/org/chromium/chrome/browser/tab/state/ShoppingPersistedTabData.java",
     "java/src/org/chromium/chrome/browser/tab/state/ShoppingPersistedTabDataService.java",
+    "java/src/org/chromium/chrome/browser/tab/utilities/OnDemandBackgroundTabCaptureConfig.java",
     "java/src/org/chromium/chrome/browser/tab/utilities/TabLoadingService.java",
   ]
 
@@ -108,7 +109,6 @@ android_library("java") {
     "//chrome/browser/ui/android/pdf:pdf_info_java",
     "//chrome/browser/ui/android/strings:ui_strings_grd",
     "//chrome/browser/util:java",
-    "//components/autofill/android:autofill_features_java",
     "//components/browser_ui/util/android:java",
     "//components/commerce/core:proto_java",
     "//components/commerce/core/android:core_java",
@@ -187,14 +187,17 @@ proto_java_library("critical_persisted_tab_data_proto_java") {
 robolectric_library("junit") {
   sources = [
     "java/src/org/chromium/chrome/browser/tab/CurrentTabObserverTest.java",
+    "java/src/org/chromium/chrome/browser/tab/StorageLoadedDataUnitTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabAssociatedAppTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabContextMenuDataUnitTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabDragStateDataTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabIdManagerTest.java",
+    "java/src/org/chromium/chrome/browser/tab/TabLaunchTypeUtilsUnitTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabStateAttributesRegistryTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabStateAttributesTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabStateExtractorTest.java",
     "java/src/org/chromium/chrome/browser/tab/TabSupplierObserverTest.java",
+    "java/src/org/chromium/chrome/browser/tab/state/LevelDBPersistedTabDataStorageFactoryUnitTest.java",
     "java/src/org/chromium/chrome/browser/tab/state/PriceDropMetricsLoggerTest.java",
     "java/src/org/chromium/chrome/browser/tab/state/SendTabToSelfTabCardLabelDataUnitTest.java",
     "java/src/org/chromium/chrome/browser/tab/utilities/TabLoadingServiceTest.java",
@@ -216,7 +219,6 @@ robolectric_library("junit") {
     "//content/public/android:content_full_java",
     "//content/public/android:content_main_dex_java",
     "//content/public/test/android:content_java_test_support",
-    "//third_party/androidx:androidx_test_runner_java",
     "//third_party/junit",
     "//third_party/mockito:mockito_java",
     "//ui/android:ui_java_test_support",
@@ -228,7 +230,6 @@ robolectric_library("junit") {
 
 source_set("tab") {
   sources = [
-    "android_tab_package.h",
     "collection_save_forwarder.h",
     "collection_storage_observer.h",
     "collection_storage_package.h",
@@ -274,7 +275,6 @@ source_set("tab") {
 
 source_set("impl") {
   sources = [
-    "android_tab_package.cc",
     "collection_save_forwarder.cc",
     "collection_storage_observer.cc",
     "collection_storage_package.cc",
@@ -316,13 +316,14 @@ source_set("unit_tests") {
   sources = [
     "payload_util_unittest.cc",
     "tab_state_storage_service_unittest.cc",
+    "tab_storage_package_unittest.cc",
     "tab_storage_util_unittest.cc",
   ]
   deps = [
     ":tab",
     "//base",
     "//base/test:test_support",
-    "//chrome/browser",
+    "//chrome/browser/tab/protocol",
     "//components/tabs:public",
     "//testing/gtest",
   ]

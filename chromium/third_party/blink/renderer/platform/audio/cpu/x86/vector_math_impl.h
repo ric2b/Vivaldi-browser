@@ -13,9 +13,11 @@
 #if defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
+#include "base/bit_cast.h"
 #include "base/check_op.h"
 #include "base/containers/span.h"
 #include "third_party/blink/renderer/platform/audio/audio_array.h"
@@ -37,13 +39,9 @@ bool IsAligned(const float* p) {
 }
 
 void PrepareFilterForConv(const float* filter_p,
-                          int filter_stride,
                           size_t filter_size,
                           AudioFloatArray* prepared_filter) {
-  // Only contiguous convolution is implemented. Correlation (positive
-  // |filter_stride|) and support for non-contiguous vectors are not
-  // implemented.
-  DCHECK_EQ(-1, filter_stride);
+  // Only contiguous convolution is implemented.
   DCHECK(prepared_filter);
 
   // Reverse the filter and repeat each value across a vector
@@ -102,8 +100,9 @@ void Conv(const float* source_p,
 void Vadd(base::span<const float> source1,
           base::span<const float> source2,
           base::span<float> dest) {
-  DCHECK_EQ(source1.size(), dest.size());
-  DCHECK_EQ(source2.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source1.size(), dest.size());
+  CHECK_EQ(source2.size(), dest.size());
   DCHECK(IsAligned(source1.data()));
   DCHECK_EQ(0u, dest.size() % kPackedFloatsPerRegister);
 
@@ -138,8 +137,9 @@ void Vadd(base::span<const float> source1,
 void Vsub(base::span<const float> source1,
           base::span<const float> source2,
           base::span<float> dest) {
-  DCHECK_EQ(source1.size(), dest.size());
-  DCHECK_EQ(source2.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source1.size(), dest.size());
+  CHECK_EQ(source2.size(), dest.size());
   DCHECK(IsAligned(source1.data()));
   DCHECK_EQ(0u, dest.size() % kPackedFloatsPerRegister);
 
@@ -177,7 +177,8 @@ void Vclip(base::span<const float> source,
            float low_threshold,
            float high_threshold,
            base::span<float> dest) {
-  DCHECK_EQ(source.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
   DCHECK(IsAligned(source.data()));
   DCHECK_EQ(0u, dest.size() % kPackedFloatsPerRegister);
 
@@ -203,41 +204,46 @@ void Vclip(base::span<const float> source,
 #undef CLIP_ALL
 }
 
-// *max_p = max(*max_p, source_max) where
-// source_max = max(abs(source[k])) for all k
-void Vmaxmgv(const float* source_p, float* max_p, size_t frames_to_process) {
-  constexpr uint32_t kMask = 0x7FFFFFFFu;
-  float kMask_float;
-  UNSAFE_TODO(std::memcpy(&kMask_float, &kMask, sizeof(float)));
-  const float* const source_end_p = UNSAFE_TODO(source_p + frames_to_process);
+// max = max(abs(source[k])) for all k
+float Vmaxmgv(base::span<const float> source) {
+  DCHECK(IsAligned(source.data()));
+  DCHECK_EQ(0u, source.size() % kPackedFloatsPerRegister);
 
-  DCHECK(IsAligned(source_p));
-  DCHECK_EQ(0u, frames_to_process % kPackedFloatsPerRegister);
+  constexpr uint32_t kMask = 0x7FFFFFFFu;
+  const float kMask_float = base::bit_cast<float>(kMask);
 
   MType m_mask = MM_PS(set1)(kMask_float);
   MType m_max = MM_PS(setzero)();
 
-  while (source_p < source_end_p) {
-    MType m_source = MM_PS(load)(source_p);
-    // Calculate the absolute value by ANDing the source with the mask,
-    // which will set the sign bit to 0.
-    m_source = MM_PS(and)(m_source, m_mask);
-    m_max = MM_PS(max)(m_source, m_max);
-    UNSAFE_TODO(source_p += kPackedFloatsPerRegister);
+  if (source.size() >= kPackedFloatsPerRegister) {
+    const size_t end = source.size() - kPackedFloatsPerRegister;
+    for (size_t i = 0; i <= end; i += kPackedFloatsPerRegister) {
+      MType m_source =
+          MM_PS(load)(source.subspan(i, kPackedFloatsPerRegister).data());
+      // Calculate the absolute value by ANDing the source with the mask,
+      // which will set the sign bit to 0.
+      m_source = MM_PS (and)(m_source, m_mask);
+      m_max = MM_PS(max)(m_source, m_max);
+    }
   }
 
   // Combine the packed floats.
-  const float* maxes = reinterpret_cast<const float*>(&m_max);
-  for (unsigned i = 0u; i < kPackedFloatsPerRegister; ++i)
-    *max_p = std::max(*max_p, UNSAFE_TODO(maxes[i]));
+  alignas(alignof(MType)) std::array<float, kPackedFloatsPerRegister> maxes;
+  MM_PS(store)(maxes.data(), m_max);
+  float max = 0;
+  for (float max_val : maxes) {
+    max = std::max(max, max_val);
+  }
+  return max;
 }
 
 // dest[k] = source1[k] * source2[k]
 void Vmul(base::span<const float> source1,
           base::span<const float> source2,
           base::span<float> dest) {
-  DCHECK_EQ(source1.size(), dest.size());
-  DCHECK_EQ(source2.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source1.size(), dest.size());
+  CHECK_EQ(source2.size(), dest.size());
   DCHECK(IsAligned(source1.data()));
   DCHECK_EQ(0u, dest.size() % kPackedFloatsPerRegister);
 
@@ -270,115 +276,116 @@ void Vmul(base::span<const float> source1,
 }
 
 // dest[k] += scale * source[k]
-void Vsma(const float* source_p,
-          const float* scale,
-          float* dest_p,
-          size_t frames_to_process) {
-  const float* const source_end_p = UNSAFE_TODO(source_p + frames_to_process);
+void Vsma(base::span<const float> source, float scale, base::span<float> dest) {
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
+  DCHECK(IsAligned(source.data()));
+  DCHECK_EQ(0u, dest.size() % kPackedFloatsPerRegister);
 
-  DCHECK(IsAligned(source_p));
-  DCHECK_EQ(0u, frames_to_process % kPackedFloatsPerRegister);
+  const MType m_scale = MM_PS(set1)(scale);
 
-  const MType m_scale = MM_PS(set1)(*scale);
-
-#define SCALAR_MULTIPLY_AND_ADD_ALL(loadDest, storeDest)        \
-  while (source_p < source_end_p) {                             \
-    MType m_source = MM_PS(load)(source_p);                     \
-    MType m_dest = MM_PS(loadDest)(dest_p);                     \
-    m_dest = MM_PS(add)(m_dest, MM_PS(mul)(m_scale, m_source)); \
-    MM_PS(storeDest)(dest_p, m_dest);                           \
-    source_p += kPackedFloatsPerRegister;                       \
-    dest_p += kPackedFloatsPerRegister;                         \
+#define SCALAR_MULTIPLY_AND_ADD_ALL(loadDest, storeDest)                   \
+  for (size_t i = 0; i < dest.size(); i += kPackedFloatsPerRegister) {     \
+    MType m_source =                                                       \
+        MM_PS(load)(source.subspan(i, kPackedFloatsPerRegister).data());   \
+    MType m_dest =                                                         \
+        MM_PS(loadDest)(dest.subspan(i, kPackedFloatsPerRegister).data()); \
+    m_dest = MM_PS(add)(m_dest, MM_PS(mul)(m_scale, m_source));            \
+    MM_PS(storeDest)(dest.subspan(i, kPackedFloatsPerRegister).data(),     \
+                     m_dest);                                              \
   }
 
-  if (IsAligned(dest_p)) {
-    UNSAFE_TODO(SCALAR_MULTIPLY_AND_ADD_ALL(load, store));
+  if (IsAligned(dest.data())) {
+    SCALAR_MULTIPLY_AND_ADD_ALL(load, store);
   } else {
-    UNSAFE_TODO(SCALAR_MULTIPLY_AND_ADD_ALL(loadu, storeu));
+    SCALAR_MULTIPLY_AND_ADD_ALL(loadu, storeu);
   }
 
 #undef SCALAR_MULTIPLY_AND_ADD_ALL
 }
 
 // dest[k] = scale * source[k]
-void Vsmul(const float* source_p,
-           const float* scale,
-           float* dest_p,
-           size_t frames_to_process) {
-  const float* const source_end_p = UNSAFE_TODO(source_p + frames_to_process);
+void Vsmul(base::span<const float> source,
+           float scale,
+           base::span<float> dest) {
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
+  DCHECK(IsAligned(source.data()));
+  DCHECK_EQ(0u, dest.size() % kPackedFloatsPerRegister);
 
-  DCHECK(IsAligned(source_p));
-  DCHECK_EQ(0u, frames_to_process % kPackedFloatsPerRegister);
+  const MType m_scale = MM_PS(set1)(scale);
 
-  const MType m_scale = MM_PS(set1)(*scale);
-
-#define SCALAR_MULTIPLY_ALL(storeDest)            \
-  while (source_p < source_end_p) {               \
-    MType m_source = MM_PS(load)(source_p);       \
-    MType m_dest = MM_PS(mul)(m_scale, m_source); \
-    MM_PS(storeDest)(dest_p, m_dest);             \
-    source_p += kPackedFloatsPerRegister;         \
-    dest_p += kPackedFloatsPerRegister;           \
+#define SCALAR_MULTIPLY_ALL(storeDest)                                   \
+  for (size_t i = 0; i < dest.size(); i += kPackedFloatsPerRegister) {   \
+    MType m_source =                                                     \
+        MM_PS(load)(source.subspan(i, kPackedFloatsPerRegister).data()); \
+    MType m_dest = MM_PS(mul)(m_scale, m_source);                        \
+    MM_PS(storeDest)(dest.subspan(i, kPackedFloatsPerRegister).data(),   \
+                     m_dest);                                            \
   }
 
-  if (IsAligned(dest_p)) {
-    UNSAFE_TODO(SCALAR_MULTIPLY_ALL(store));
+  if (IsAligned(dest.data())) {
+    SCALAR_MULTIPLY_ALL(store);
   } else {
-    UNSAFE_TODO(SCALAR_MULTIPLY_ALL(storeu));
+    SCALAR_MULTIPLY_ALL(storeu);
   }
 
 #undef SCALAR_MULTIPLY_ALL
 }
 
 // dest[k] = addend + source[k]
-void Vsadd(const float* source_p,
-           const float* addend,
-           float* dest_p,
-           size_t frames_to_process) {
-  const float* const source_end_p = UNSAFE_TODO(source_p + frames_to_process);
+void Vsadd(base::span<const float> source,
+           float addend,
+           base::span<float> dest) {
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
+  DCHECK(IsAligned(source.data()));
+  DCHECK_EQ(0u, dest.size() % kPackedFloatsPerRegister);
 
-  DCHECK(IsAligned(source_p));
-  DCHECK_EQ(0u, frames_to_process % kPackedFloatsPerRegister);
+  const MType m_addend = MM_PS(set1)(addend);
 
-  const MType m_addend = MM_PS(set1)(*addend);
-
-#define SCALAR_ADD_ALL(storeDest)                  \
-  while (source_p < source_end_p) {                \
-    MType m_source = MM_PS(load)(source_p);        \
-    MType m_dest = MM_PS(add)(m_addend, m_source); \
-    MM_PS(storeDest)(dest_p, m_dest);              \
-    source_p += kPackedFloatsPerRegister;          \
-    dest_p += kPackedFloatsPerRegister;            \
+#define SCALAR_ADD_ALL(storeDest)                                        \
+  for (size_t i = 0; i < dest.size(); i += kPackedFloatsPerRegister) {   \
+    MType m_source =                                                     \
+        MM_PS(load)(source.subspan(i, kPackedFloatsPerRegister).data()); \
+    MType m_dest = MM_PS(add)(m_addend, m_source);                       \
+    MM_PS(storeDest)(dest.subspan(i, kPackedFloatsPerRegister).data(),   \
+                     m_dest);                                            \
   }
 
-  if (IsAligned(dest_p)) {
-    UNSAFE_TODO(SCALAR_ADD_ALL(store));
+  if (IsAligned(dest.data())) {
+    SCALAR_ADD_ALL(store);
   } else {
-    UNSAFE_TODO(SCALAR_ADD_ALL(storeu));
+    SCALAR_ADD_ALL(storeu);
   }
 
 #undef SCALAR_ADD_ALL
 }
 
-// sum += sum(source[k]^2) for all k
-void Vsvesq(const float* source_p, float* sum_p, size_t frames_to_process) {
-  const float* const source_end_p = UNSAFE_TODO(source_p + frames_to_process);
-
-  DCHECK(IsAligned(source_p));
-  DCHECK_EQ(0u, frames_to_process % kPackedFloatsPerRegister);
+// sum = sum(source[k]^2) for all k
+float Vsvesq(base::span<const float> source) {
+  DCHECK(IsAligned(source.data()));
+  DCHECK_EQ(0u, source.size() % kPackedFloatsPerRegister);
 
   MType m_sum = MM_PS(setzero)();
 
-  while (source_p < source_end_p) {
-    MType m_source = MM_PS(load)(source_p);
-    m_sum = MM_PS(add)(m_sum, MM_PS(mul)(m_source, m_source));
-    UNSAFE_TODO(source_p += kPackedFloatsPerRegister);
+  if (source.size() >= kPackedFloatsPerRegister) {
+    const size_t end = source.size() - kPackedFloatsPerRegister;
+    for (size_t i = 0; i <= end; i += kPackedFloatsPerRegister) {
+      MType m_source =
+          MM_PS(load)(source.subspan(i, kPackedFloatsPerRegister).data());
+      m_sum = MM_PS(add)(m_sum, MM_PS(mul)(m_source, m_source));
+    }
   }
 
   // Combine the packed floats.
-  const float* sums = reinterpret_cast<const float*>(&m_sum);
-  for (unsigned i = 0u; i < kPackedFloatsPerRegister; ++i)
-    *sum_p += UNSAFE_TODO(sums[i]);
+  alignas(alignof(MType)) std::array<float, kPackedFloatsPerRegister> sums;
+  MM_PS(store)(sums.data(), m_sum);
+  float sum = 0;
+  for (float sum_val : sums) {
+    sum += sum_val;
+  }
+  return sum;
 }
 
 // real_dest[k] = real1[k] * real2[k] - imag1[k] * imag2[k]

@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 
@@ -24,15 +25,17 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/with_feature_override.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/types/pass_key.h"
 #include "base/values.h"
 #include "build/build_config.h"
-#include "chrome/browser/extensions/api/permissions/permissions_api.h"
 #include "chrome/browser/extensions/browsertest_util.h"
 #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
 #include "chrome/browser/extensions/chrome_test_extension_loader.h"
+#include "chrome/browser/extensions/component_loader.h"
 #include "chrome/browser/extensions/error_console/error_console.h"
 #include "chrome/browser/extensions/error_console/error_console_test_observer.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
@@ -50,6 +53,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/extensions/api/web_navigation.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+#include "components/crx_file/id_util.h"
 #include "components/gcm_driver/fake_gcm_profile_service.h"
 #include "components/gcm_driver/instance_id/fake_gcm_driver_for_instance_id.h"
 #include "components/push_messaging/push_messaging_features.h"
@@ -72,6 +76,8 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_mock_cert_verifier.h"
 #include "content/public/test/service_worker_test_helpers.h"
+#include "content/public/test/test_launcher.h"
+#include "extensions/browser/api/permissions/permissions_api.h"
 #include "extensions/browser/api/web_request/extension_web_request_event_router.h"
 #include "extensions/browser/api/web_request/web_request_api_helpers.h"
 #include "extensions/browser/browsertest_util.h"
@@ -79,6 +85,9 @@
 #include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_function_histogram_value.h"
 #include "extensions/browser/extension_host.h"
+#include "extensions/browser/extension_mojo_binder_registry.h"
+#include "extensions/browser/extension_mojo_binder_registry_factory.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/process_map.h"
@@ -105,6 +114,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/service_worker/service_worker_status_code.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/message_center/public/cpp/notification.h"
 #include "url/url_constants.h"
 
@@ -129,8 +139,9 @@ class WebContentsLoadStopObserver : content::WebContentsObserver {
       delete;
 
   void WaitForLoadStop() {
-    if (load_stop_observed_)
+    if (load_stop_observed_) {
       return;
+    }
     message_loop_runner_ = new content::MessageLoopRunner;
     message_loop_runner_->Run();
   }
@@ -138,8 +149,9 @@ class WebContentsLoadStopObserver : content::WebContentsObserver {
  private:
   void DidStopLoading() override {
     load_stop_observed_ = true;
-    if (message_loop_runner_)
+    if (message_loop_runner_) {
       message_loop_runner_->Quit();
+    }
   }
 
   bool load_stop_observed_;
@@ -369,7 +381,7 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerBasedBackgroundTest,
   const Extension* extension = LoadExtension(
       test_data_dir_.AppendASCII("service_worker/worker_based_background/"
                                  "service_worker_registration_failure"),
-                                 {.wait_for_renderers = false});
+      {.wait_for_renderers = false});
 
   ASSERT_TRUE(extension);
   observer.WaitForErrors();
@@ -1592,7 +1604,7 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerBasedBackgroundTest,
 // This test also verifies that if the requested resource exists in the manifest
 // but is not present in the extension directory, the Service Worker can still
 // serve the resource file.
-// TODO(crbug.com/469417243): Port to desktop Android. The test requires a
+// TODO(crbug.com/555405342): Port to desktop Android. The test requires a
 // background page to use window.registerServiceWorker, which is not
 // supported on Android's MV3 extensions.
 IN_PROC_BROWSER_TEST_F(ServiceWorkerTest, WebAccessibleResourcesIframeSrc) {
@@ -1722,7 +1734,7 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerTest,
 }
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
-// TODO(crbug.com/469417243): Port to desktop Android. Fails because
+// TODO(crbug.com/555404293): Port to desktop Android. Fails because
 // gcm_driver()->last_gettoken_app_id() is empty.
 IN_PROC_BROWSER_TEST_F(ServiceWorkerPushMessagingTest, OnPush) {
   const Extension* extension = LoadExtension(
@@ -2721,30 +2733,6 @@ constexpr char kListenerAdded[] = "listener-added";
 using ServiceWorkerWebRequestEarlyListenerTest =
     ServiceWorkerWithEarlyMessageListenerTest<kListenerAdded>;
 
-IN_PROC_BROWSER_TEST_F(ServiceWorkerWebRequestEarlyListenerTest,
-                       PRE_WebRequestAfterRestart) {
-  base::FilePath extension_path = test_data_dir_.AppendASCII("service_worker")
-                                      .AppendASCII("worker_based_background")
-                                      .AppendASCII("web_request_after_restart");
-  const Extension* extension =
-      LoadExtension(extension_path, {.wait_for_registration_stored = true});
-  ASSERT_TRUE(extension);
-  EXPECT_TRUE(WaitForMessage());
-}
-
-// After browser restarts, this test step ensures that navigating a tab fires
-// the webRequest listener.
-IN_PROC_BROWSER_TEST_F(ServiceWorkerWebRequestEarlyListenerTest,
-                       WebRequestAfterRestart) {
-  // Wait for the page to load.
-  EXPECT_TRUE(WaitForMessage());
-  // Navigate and expect the listener in the extension to be triggered.
-  ResultCatcher catcher;
-  ASSERT_TRUE(NavigateToURL(GetActiveWebContents(),
-                            embedded_test_server()->GetURL("/empty.html")));
-  EXPECT_TRUE(catcher.GetNextResult()) << message_;
-}
-
 // Disabled on win due to flakiness: https://crbug.com/40718882.
 #if BUILDFLAG(IS_WIN)
 #define MAYBE_PRE_FilteredEventsAfterRestart \
@@ -2814,10 +2802,6 @@ class ServiceWorkerWebRequestPersistFilteredEventsTest
   WebRequestEventRouter* web_request_router() {
     return WebRequestEventRouter::Get(profile());
   }
-
- private:
-  base::AutoReset<bool> disable_lazy_context_spinup_ =
-      ExtensionRegistrar::DisableLazyContextSpinupForTest();
 };
 
 // Test that persisted webRequest filters are restored after browser restart.
@@ -2934,11 +2918,24 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerWebRequestPersistFilteredEventsTest,
                     profile(), "webRequest.onBeforeRequest"));
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
+
+  // Removing the listener should not leave an empty filter list in prefs.
+  // Regression check for crbug.com/526929792.
+  const base::DictValue* filtered_events =
+      ExtensionPrefs::Get(profile())->ReadPrefAsDict(
+          extension->id(), EventRouter::kFilteredServiceWorkerEvents);
+  // Before restart, `RemoveFilterFromEvent` will empty the preference,
+  // but not delete it.
+  ASSERT_TRUE(filtered_events);
+  EXPECT_TRUE(filtered_events->empty());
 }
 
 // Step 2: test that filters are NOT restored post restart.
 IN_PROC_BROWSER_TEST_F(ServiceWorkerWebRequestPersistFilteredEventsTest,
                        WebRequestAfterRestart_RemoveListener) {
+  const Extension* extension = GetSingleLoadedExtension();
+  ASSERT_TRUE(extension);
+
   // No service worker should be running yet.
   EXPECT_EQ(process_manager()->GetAllWorkersIdsForTesting().size(), 0u);
 
@@ -2947,6 +2944,161 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerWebRequestPersistFilteredEventsTest,
                     profile(), "webRequest.onBeforeRequest"));
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
+
+  const base::DictValue* filtered_events =
+      ExtensionPrefs::Get(profile())->ReadPrefAsDict(
+          extension->id(), EventRouter::kFilteredServiceWorkerEvents);
+  // After restart, `CleanUpEmptyFilteredEventLists` will have
+  // deleted the empty preference.
+  EXPECT_EQ(nullptr, filtered_events);
+}
+
+// Runs the PRE_ step with legacy webRequest dispatch and the main step with
+// per-context dispatch.
+class ServiceWorkerWebRequestPersistFilteredEventsToPerContextTest
+    : public ServiceWorkerWebRequestPersistFilteredEventsTest {
+ public:
+  ServiceWorkerWebRequestPersistFilteredEventsToPerContextTest() {
+    feature_list_.InitWithFeatureState(
+        extensions_features::kWebRequestPerContextEventDispatch,
+        /*enabled=*/!content::IsPreTest());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Tests that a webRequest filter persisted in a legacy session is ignored upon
+// restart in a per-context session, and that the extension worker wakes to
+// re-register it.
+// Step 1: Persist the listener in a legacy session.
+IN_PROC_BROWSER_TEST_F(
+    ServiceWorkerWebRequestPersistFilteredEventsToPerContextTest,
+    PRE_WebRequestAfterRestart) {
+  base::FilePath extension_path = test_data_dir_.AppendASCII("service_worker")
+                                      .AppendASCII("worker_based_background")
+                                      .AppendASCII("web_request_after_restart");
+  const Extension* extension =
+      LoadExtension(extension_path, {.wait_for_registration_stored = true});
+  ASSERT_TRUE(extension);
+  EXPECT_TRUE(WaitForMessage());
+
+  // Verify the listener receives the request.
+  ResultCatcher catcher;
+  ASSERT_TRUE(NavigateToURL(GetActiveWebContents(),
+                            embedded_test_server()->GetURL("/empty.html")));
+  EXPECT_TRUE(catcher.GetNextResult()) << message_;
+}
+
+// Step 2: Verify that the legacy registration is ignored on load, waking the
+// worker to re-register under per-context dispatch while keeping the legacy
+// entry in prefs.
+IN_PROC_BROWSER_TEST_F(
+    ServiceWorkerWebRequestPersistFilteredEventsToPerContextTest,
+    WebRequestAfterRestart) {
+  const Extension* extension = GetSingleLoadedExtension();
+  ASSERT_TRUE(extension);
+
+  // Extension load wakes the worker, which re-registers its listener.
+  EXPECT_TRUE(WaitForMessage());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return web_request_router()->GetListenerCountForTesting(
+               profile(), "webRequest.onBeforeRequest") == 1u;
+  }));
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+                    profile(), "webRequest.onBeforeRequest"));
+
+  // The legacy entry remains in prefs, but is not active.
+  const base::DictValue* filtered_events =
+      ExtensionPrefs::Get(profile())->ReadPrefAsDict(
+          extension->id(), EventRouter::kFilteredServiceWorkerEvents);
+  ASSERT_TRUE(filtered_events);
+  EXPECT_TRUE(filtered_events->contains("webRequest.onBeforeRequest"));
+  const auto legacy_entry =
+      std::ranges::find_if(*filtered_events, [](const auto& entry) {
+        return EventRouter::IsSubEventName(entry.first);
+      });
+  ASSERT_NE(legacy_entry, filtered_events->end());
+  EXPECT_FALSE(EventRouter::Get(profile())->ExtensionHasEventListener(
+      extension->id(), legacy_entry->first));
+
+  // Verify the listener receives the request.
+  ResultCatcher catcher;
+  ASSERT_TRUE(NavigateToURL(GetActiveWebContents(),
+                            embedded_test_server()->GetURL("/empty.html")));
+  EXPECT_TRUE(catcher.GetNextResult()) << message_;
+}
+
+// Runs the PRE_ step with per-context webRequest dispatch and the main step
+// with legacy dispatch.
+class ServiceWorkerWebRequestPersistFilteredEventsToLegacyTest
+    : public ServiceWorkerWebRequestPersistFilteredEventsTest {
+ public:
+  ServiceWorkerWebRequestPersistFilteredEventsToLegacyTest() {
+    feature_list_.InitWithFeatureState(
+        extensions_features::kWebRequestPerContextEventDispatch,
+        /*enabled=*/content::IsPreTest());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Tests that a webRequest filter persisted in a per-context session is ignored
+// upon restart in a legacy session, and that the extension worker wakes to
+// re-register it.
+// Step 1: Persist the listener in a per-context session.
+IN_PROC_BROWSER_TEST_F(ServiceWorkerWebRequestPersistFilteredEventsToLegacyTest,
+                       PRE_WebRequestAfterRestart) {
+  base::FilePath extension_path = test_data_dir_.AppendASCII("service_worker")
+                                      .AppendASCII("worker_based_background")
+                                      .AppendASCII("web_request_after_restart");
+  const Extension* extension =
+      LoadExtension(extension_path, {.wait_for_registration_stored = true});
+  ASSERT_TRUE(extension);
+  EXPECT_TRUE(WaitForMessage());
+
+  // Verify the listener receives the request.
+  ResultCatcher catcher;
+  ASSERT_TRUE(NavigateToURL(GetActiveWebContents(),
+                            embedded_test_server()->GetURL("/empty.html")));
+  EXPECT_TRUE(catcher.GetNextResult()) << message_;
+}
+
+// Step 2: Verify that the per-context registration is ignored on load, waking
+// the worker to re-register under legacy dispatch while keeping the per-context
+// entry in prefs.
+IN_PROC_BROWSER_TEST_F(ServiceWorkerWebRequestPersistFilteredEventsToLegacyTest,
+                       WebRequestAfterRestart) {
+  const Extension* extension = GetSingleLoadedExtension();
+  ASSERT_TRUE(extension);
+
+  // Extension load wakes the worker, which re-registers its listener.
+  EXPECT_TRUE(WaitForMessage());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return web_request_router()->GetListenerCountForTesting(
+               profile(), "webRequest.onBeforeRequest") == 1u;
+  }));
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+                    profile(), "webRequest.onBeforeRequest"));
+
+  // The per-context entry remains in prefs, but is not active.
+  const base::DictValue* filtered_events =
+      ExtensionPrefs::Get(profile())->ReadPrefAsDict(
+          extension->id(), EventRouter::kFilteredServiceWorkerEvents);
+  ASSERT_TRUE(filtered_events);
+  EXPECT_TRUE(filtered_events->contains("webRequest.onBeforeRequest"));
+  EXPECT_TRUE(std::ranges::any_of(*filtered_events, [](const auto& entry) {
+    return EventRouter::IsSubEventName(entry.first);
+  }));
+  EXPECT_FALSE(EventRouter::Get(profile())->ExtensionHasEventListener(
+      extension->id(), "webRequest.onBeforeRequest"));
+
+  // Verify the listener receives the request.
+  ResultCatcher catcher;
+  ASSERT_TRUE(NavigateToURL(GetActiveWebContents(),
+                            embedded_test_server()->GetURL("/empty.html")));
+  EXPECT_TRUE(catcher.GetNextResult()) << message_;
 }
 
 // Tests that chrome.action.onClicked sees user gesture.
@@ -3260,8 +3412,9 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerLazyBackgroundTest, ConsoleLogging) {
         const content::ConsoleMessage& message) override {
       // NOTE: We could check the version_id, but it shouldn't be necessary with
       // the expected messages we're verifying (they're uncommon enough).
-      if (message.message != expected_message_)
+      if (message.message != expected_message_) {
         return;
+      }
       scoped_observation_.Reset();
       run_loop_.QuitWhenIdle();
     }
@@ -3368,6 +3521,97 @@ IN_PROC_BROWSER_TEST_P(ServiceWorkerCheckBindingsTest, BindingsAvailability) {
 
   EXPECT_TRUE(BackgroundInfo::IsServiceWorkerBased(extension.get()));
   EXPECT_TRUE(result_listener.WaitUntilSatisfied());
+}
+
+IN_PROC_BROWSER_TEST_F(ServiceWorkerTest, MojoJsBindingsInServiceWorker) {
+  ComponentLoader::EnableBackgroundExtensionsForTesting();
+
+  class SWExtensionMojoBinderProvider : public ExtensionMojoBinderProvider {
+   public:
+    explicit SWExtensionMojoBinderProvider(ExtensionId id)
+        : ExtensionMojoBinderProvider(std::move(id)) {}
+    bool IsMojoJsEnabledForServiceWorker() const override { return true; }
+  };
+
+  static constexpr char kManifestTemplate[] =
+      R"({
+           "name": "Test Extension",
+           "version": "0.1",
+           "manifest_version": 3,
+           "key": "%s",
+           "background": {
+             "service_worker": "worker.js"
+           }
+         })";
+  static constexpr char kScript[] =
+      R"(
+         chrome.test.sendMessage(
+             typeof Mojo !== 'undefined' &&
+             typeof Mojo.bindInterface === 'function'
+                 ? 'HAS_MOJO'
+                 : 'NO_MOJO');
+       )";
+
+  int counter = 0;
+  auto run_sw_and_get_message = [&](bool is_component,
+                                    std::optional<bool> allow_mojo_in_sw) {
+    std::string seed = base::StringPrintf("seed_%d", ++counter);
+    std::string key;
+    EXPECT_TRUE(Extension::ProducePEM(seed, &key));
+    ExtensionId extension_id = crx_file::id_util::GenerateId(seed);
+
+    if (allow_mojo_in_sw.has_value()) {
+      auto provider =
+          *allow_mojo_in_sw
+              ? std::make_unique<SWExtensionMojoBinderProvider>(extension_id)
+              : std::make_unique<ExtensionMojoBinderProvider>(extension_id);
+      ExtensionMojoBinderRegistryFactory::GetOrCreateForBrowserContext(
+          profile())
+          ->RegisterProvider(GetPassKey(), std::move(provider));
+    }
+
+    TestExtensionDir test_dir;
+    test_dir.WriteManifest(base::StringPrintf(kManifestTemplate, key.c_str()));
+    test_dir.WriteFile(FILE_PATH_LITERAL("worker.js"), kScript);
+
+    ExtensionTestMessageListener listener;
+    const Extension* extension =
+        is_component ? LoadExtensionAsComponent(test_dir.UnpackedPath())
+                     : LoadExtension(test_dir.UnpackedPath());
+    EXPECT_TRUE(extension);
+    EXPECT_TRUE(listener.WaitUntilSatisfied());
+    return listener.message();
+  };
+
+#if BUILDFLAG(IS_CHROMEOS)
+  // On ChromeOS, all component extensions are auto-granted `mojoPrivate`,
+  // which unconditionally enables Mojo JS bindings in
+  // `ContextNeedsMojoBindings`.
+  constexpr char kExpectedDefaultComponentMojo[] = "HAS_MOJO";
+#else
+  constexpr char kExpectedDefaultComponentMojo[] = "NO_MOJO";
+#endif
+
+  // Standard extension.
+  EXPECT_EQ("NO_MOJO", run_sw_and_get_message(
+                           /*is_component=*/false,
+                           /*allow_mojo_in_sw=*/std::nullopt));
+
+  // Component extension with no provider.
+  EXPECT_EQ(kExpectedDefaultComponentMojo,
+            run_sw_and_get_message(
+                /*is_component=*/true,
+                /*allow_mojo_in_sw=*/std::nullopt));
+
+  // Component extension with default provider.
+  EXPECT_EQ(kExpectedDefaultComponentMojo, run_sw_and_get_message(
+                                               /*is_component=*/true,
+                                               /*allow_mojo_in_sw=*/false));
+
+  // Component extension with provider enabling SW Mojo JS.
+  EXPECT_EQ("HAS_MOJO", run_sw_and_get_message(
+                            /*is_component=*/true,
+                            /*allow_mojo_in_sw=*/true));
 }
 
 INSTANTIATE_TEST_SUITE_P(Unknown,

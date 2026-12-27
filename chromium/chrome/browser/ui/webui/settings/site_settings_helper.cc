@@ -16,7 +16,6 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/command_line.h"
-#include "base/containers/adapters.h"
 #include "base/feature_list.h"
 #include "base/json/values_util.h"
 #include "base/logging.h"
@@ -31,6 +30,7 @@
 #include "chrome/browser/file_system_access/file_system_access_features.h"
 #include "chrome/browser/file_system_access/file_system_access_permission_context_factory.h"
 #include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/selection/inline_cue_blocklist_utils.h"
 #include "chrome/browser/hid/hid_chooser_context.h"
 #include "chrome/browser/hid/hid_chooser_context_factory.h"
 #include "chrome/browser/profiles/profile.h"
@@ -243,9 +243,8 @@ constexpr auto kContentSettingsTypeGroupNames = std::to_array<
     {ContentSettingsType::DIRECT_SOCKETS, nullptr},
     {ContentSettingsType::REVOKED_ABUSIVE_NOTIFICATION_PERMISSIONS, nullptr},
     {ContentSettingsType::DISPLAY_MEDIA_SYSTEM_AUDIO, nullptr},
-    {ContentSettingsType::STORAGE_ACCESS_HEADER_ORIGIN_TRIAL, nullptr},
-    // TODO(crbug.com/368266658): Implement the UI for Direct Sockets PNA.
-    {ContentSettingsType::DIRECT_SOCKETS_PRIVATE_NETWORK_ACCESS, nullptr},
+    {ContentSettingsType::DEPRECATED_DIRECT_SOCKETS_PRIVATE_NETWORK_ACCESS,
+     nullptr},
     {ContentSettingsType::LEGACY_COOKIE_SCOPE, nullptr},
     {ContentSettingsType::ARE_SUSPICIOUS_NOTIFICATIONS_ALLOWLISTED_BY_USER,
      nullptr},
@@ -651,12 +650,6 @@ std::vector<ContentSettingsType> GetVisiblePermissionCategories(
   if (!initialized) {
     // The permission categories in this block are only shown when running with
     // certain flags/switches.
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-    if (base::FeatureList::IsEnabled(features::kGlicSelectionPrompt)) {
-      base_types->push_back(ContentSettingsType::INLINE_CUE_MENU);
-    }
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-
     if (base::CommandLine::ForCurrentProcess()->HasSwitch(
             ::switches::kEnableExperimentalWebPlatformFeatures)) {
       base_types->push_back(ContentSettingsType::BLUETOOTH_SCANNING);
@@ -1196,6 +1189,24 @@ void GetExceptionsForContentType(ContentSettingsType type,
     GetFileSystemGrantedEntries(&urls_with_granted_entries, profile, incognito);
   }
 
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  // Display default blocked sites for the inline cue in the
+  // settings so users can see and manage those sites.
+  if (type == ContentSettingsType::INLINE_CUE_MENU) {
+    auto& pref_exceptions =
+        all_provider_exceptions[ProviderType::kPrefProvider];
+    std::vector<std::string> blocked_sites =
+        glic::GetActiveDefaultBlockedSitePatternsForInlineCue(profile);
+    for (const std::string& site : blocked_sites) {
+      ContentSettingsPattern pattern = ContentSettingsPattern::FromString(site);
+      pref_exceptions.push_back(GetExceptionForPage(
+          type, profile, pattern, ContentSettingsPattern::Wildcard(),
+          GetDisplayNameForPattern(profile, pattern), CONTENT_SETTING_BLOCK,
+          SiteSettingSource::kPreference, base::Time(), incognito));
+    }
+  }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
   for (auto& one_provider_exceptions : all_provider_exceptions) {
     for (auto& exception : one_provider_exceptions.second) {
       exceptions->Append(std::move(exception));
@@ -1471,7 +1482,8 @@ base::ListValue GetChooserExceptionListFromProfile(
       continue;
     }
 
-    std::u16string name = chooser_context->GetObjectDisplayName(object->value);
+    std::u16string name =
+        chooser_context->GetObjectDisplayNameForUI(object->value);
     auto& chooser_exception_details = all_chooser_objects[std::make_pair(
         name, base::Value(object->value.Clone()))];
 

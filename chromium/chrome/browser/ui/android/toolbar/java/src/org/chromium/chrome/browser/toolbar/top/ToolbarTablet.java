@@ -19,6 +19,8 @@ import android.view.ViewGroup;
 import android.view.ViewStub;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.TextView;
 
 import androidx.annotation.ColorInt;
 import androidx.annotation.ColorRes;
@@ -44,6 +46,7 @@ import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
 import org.chromium.chrome.browser.theme.ThemeColorProvider;
 import org.chromium.chrome.browser.toolbar.R;
 import org.chromium.chrome.browser.toolbar.ToolbarDataProvider;
+import org.chromium.chrome.browser.toolbar.ToolbarFeatures;
 import org.chromium.chrome.browser.toolbar.ToolbarProgressBar;
 import org.chromium.chrome.browser.toolbar.ToolbarTabController;
 import org.chromium.chrome.browser.toolbar.back_button.BackButtonCoordinator;
@@ -128,12 +131,18 @@ public class ToolbarTablet extends ToolbarLayout {
     private @Nullable TabletCaptureStateToken mLastCaptureStateToken;
     private @DrawableRes int mBookmarkButtonImageRes;
     private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
-    private @Nullable ImageButton mGlicActionChip;
+    private @Nullable View mGlicActionChip;
+    private @Nullable ImageView mGlicIcon;
+    private @Nullable TextView mGlicText;
     //private @Nullable View mGlicDivider; Not needed in Vivaldi
     private boolean mShouldShowGlicButton;
-    private boolean mHasSpaceToShowGlicButton = true;
+    private boolean mHasSpaceToShowGlicIcon = true;
+    private boolean mHasSpaceToShowGlicText = true;
+    private boolean mIsGlicUiVisible;
     private View.@Nullable OnClickListener mGlicClickListener;
     private View.@Nullable OnLongClickListener mGlicLongClickListener;
+
+    private @Nullable AiOverlayMicrophoneButtonView mAiOverlayMicrophoneButton;
 
     private final @Nullable ToolbarWidthConsumer[] mToolbarWidthConsumers =
             new ToolbarWidthConsumer[ToolbarComponentId.COUNT];
@@ -193,6 +202,7 @@ public class ToolbarTablet extends ToolbarLayout {
         mBookmarkButton = findViewById(R.id.bookmark_button);
         mFixedHeightBackground = findViewById(R.id.toolbar_tablet_fixed_height_bg);
         mToolbarTabletLayout = findViewById(R.id.toolbar_tablet_layout);
+        mAiOverlayMicrophoneButton = findViewById(R.id.ai_overlay_microphone_button);
 
         // Vivaldi Ref. VAB-8862
         int dimensionOffset =
@@ -353,6 +363,12 @@ public class ToolbarTablet extends ToolbarLayout {
 
         if (mOptionalButton != null && mOptionalButtonUsesTint) {
             ImageViewCompat.setImageTintList(mOptionalButton, activityFocusTint);
+        }
+        if (mGlicIcon != null) {
+            ImageViewCompat.setImageTintList(mGlicIcon, activityFocusTint);
+        }
+        if (mAiOverlayMicrophoneButton != null) {
+            mAiOverlayMicrophoneButton.setIconTint(activityFocusTint);
         }
     }
 
@@ -528,6 +544,12 @@ public class ToolbarTablet extends ToolbarLayout {
         mToolbarWidthConsumers[ToolbarComponentId.MENU] = menuButtonCoordinator;
         mToolbarWidthConsumers[ToolbarComponentId.PADDING] =
                 new ToolbarPaddingWidthConsumer(mToolbarTabletLayout, mStartPaddingWithButtons);
+        /* Not needed in Vivaldi
+        if (ToolbarFeatures.isAiOverlayDialogEnabled()) {
+            mToolbarWidthConsumers[ToolbarComponentId.AI_OVERLAY_MICROPHONE_BUTTON] =
+                    new AiOverlayMicrophoneButtonWidthConsumer();
+        }
+        */ // Vivaldi
 
         mTabController = tabController; // Vivaldi
         mForwardButtonCoordinator.getButton().setImageDrawable(getResources()
@@ -587,6 +609,11 @@ public class ToolbarTablet extends ToolbarLayout {
     @Override
     public LocationBar getLocationBar() {
         return mLocationBar;
+    }
+
+    @Override
+    public View getContainerView() {
+        return mToolbarTabletLayout;
     }
 
     public LocationBarCoordinator getLocationBarCoordinatorForTesting() {
@@ -761,14 +788,31 @@ public class ToolbarTablet extends ToolbarLayout {
     }
 
     /**
-     * Ensure {@link ToolbarWidthConsumer} for Glic button pinned on the tab strip (moved to the
-     * toolbar when the tab strip becomes hidden) is installed.
+     * Updates the Glic button tooltip and content description based on the Glic panel open/closed
+     * state.
+     */
+    public void setGlicPanelIsOpen(boolean isOpen) {
+        mIsGlicUiVisible = isOpen;
+        if (mGlicActionChip == null) return;
+        String tooltip =
+                getContext()
+                        .getString(
+                                isOpen
+                                        ? R.string.glic_tab_strip_button_tooltip_close
+                                        : R.string.glic_tab_strip_button_tooltip);
+
+        mGlicActionChip.setContentDescription(tooltip);
+        super.setTooltipText(mGlicActionChip, tooltip);
+    }
+
+    /**
+     * Ensure {@link ToolbarWidthConsumer}s for Glic button (icon and text) pinned on the tab strip
+     * (moved to the toolbar when the tab strip becomes hidden) are installed.
      */
     public void ensureGlicToolbarWidthConsumer() {
-        var widthConsumer = mToolbarWidthConsumers[ToolbarComponentId.GLIC_PINNED_MOVED];
-        if (widthConsumer != null) return;
+        if (mToolbarWidthConsumers[ToolbarComponentId.GLIC_ICON] != null) return;
 
-        mToolbarWidthConsumers[ToolbarComponentId.GLIC_PINNED_MOVED] =
+        mToolbarWidthConsumers[ToolbarComponentId.GLIC_ICON] =
                 new ToolbarWidthConsumer() {
                     @Override
                     public boolean isVisible() {
@@ -778,20 +822,24 @@ public class ToolbarTablet extends ToolbarLayout {
 
                     @Override
                     public boolean hasSpaceToShow() {
-                        return mHasSpaceToShowGlicButton;
+                        return mHasSpaceToShowGlicIcon;
                     }
 
                     @Override
                     public int updateVisibility(int availableWidth) {
                         if (!mShouldShowGlicButton) {
-                            mHasSpaceToShowGlicButton = false;
+                            mHasSpaceToShowGlicIcon = false;
+                            mHasSpaceToShowGlicText = false;
                             updateGlicActionChipVisibilityInternal();
                             return 0;
                         }
 
                         int width =
                                 getResources().getDimensionPixelSize(R.dimen.min_touch_target_size);
-                        mHasSpaceToShowGlicButton = availableWidth >= width;
+                        mHasSpaceToShowGlicIcon = availableWidth >= width;
+                        if (!mHasSpaceToShowGlicIcon) {
+                            mHasSpaceToShowGlicText = false;
+                        }
                         updateGlicActionChipVisibilityInternal();
                         return Math.min(width, availableWidth);
                     }
@@ -802,6 +850,68 @@ public class ToolbarTablet extends ToolbarLayout {
                         return updateVisibility(availableWidth);
                     }
                 };
+
+        mToolbarWidthConsumers[ToolbarComponentId.GLIC_TEXT] =
+                new ToolbarWidthConsumer() {
+                    @Override
+                    public boolean isVisible() {
+                        return mGlicActionChip != null
+                                && mGlicActionChip.getVisibility() == View.VISIBLE
+                                && mGlicText != null
+                                && mGlicText.getVisibility() == View.VISIBLE;
+                    }
+
+                    @Override
+                    public boolean hasSpaceToShow() {
+                        return mHasSpaceToShowGlicText;
+                    }
+
+                    @Override
+                    public int updateVisibility(int availableWidth) {
+                        if (!mShouldShowGlicButton || !mHasSpaceToShowGlicIcon) {
+                            mHasSpaceToShowGlicText = false;
+                            updateGlicActionChipVisibilityInternal();
+                            return 0;
+                        }
+
+                        int width = getGlicTextWidth();
+                        mHasSpaceToShowGlicText = availableWidth >= width;
+                        updateGlicActionChipVisibilityInternal();
+                        return Math.min(width, availableWidth);
+                    }
+
+                    @Override
+                    public int updateVisibilityWithAnimation(
+                            int availableWidth, Collection<Animator> animators) {
+                        return updateVisibility(availableWidth);
+                    }
+                };
+    }
+
+    private int getGlicTextWidth() {
+        if (mGlicText == null) {
+            inflateGlicActionChip();
+        }
+        if (mGlicText == null) return 0;
+
+        int unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+        mGlicText.measure(unspecified, unspecified);
+        return mGlicText.getMeasuredWidth();
+    }
+
+    private void inflateGlicActionChip() {
+        if (mGlicActionChip != null) return;
+        ViewStub glicActionChipStub = findViewById(R.id.glic_action_chip_stub);
+
+        mGlicActionChip = assumeNonNull(glicActionChipStub).inflate();
+        mGlicActionChip.setVisibility(GONE);
+        mGlicIcon = mGlicActionChip.findViewById(R.id.glic_icon);
+        mGlicText = mGlicActionChip.findViewById(R.id.glic_text);
+        setGlicActionListeners();
+        setGlicPanelIsOpen(mIsGlicUiVisible);
+        if (mGlicIcon != null) {
+            ImageViewCompat.setImageTintList(mGlicIcon, getButtonTintList());
+        }
     }
 
     /**
@@ -817,38 +927,42 @@ public class ToolbarTablet extends ToolbarLayout {
         mShouldShowGlicButton = visible;
         mGlicClickListener = clickListener;
         mGlicLongClickListener = longClickListener;
+        if (mGlicActionChip != null) setGlicActionListeners();
         updateGlicActionChipVisibilityInternal();
         onWidthConsumerVisibilityChanged();
     }
 
+    private void setGlicActionListeners() {
+        assertNonNull(mGlicActionChip);
+        mGlicActionChip.setOnClickListener(mGlicClickListener);
+        mGlicActionChip.setOnLongClickListener(mGlicLongClickListener);
+        mGlicActionChip.setOnContextClickListener(
+                mGlicLongClickListener != null ? mGlicLongClickListener::onLongClick : null);
+    }
+
     private void updateGlicActionChipVisibilityInternal() {
+        /* Not needed in Vivaldi
         boolean show = mShouldShowGlicButton && mHasSpaceToShowGlicButton;
-        /*if (mGlicDivider == null) {
+        if (mGlicDivider == null) {
             mGlicDivider = assumeNonNull(findViewById(R.id.glic_divider));
         }
-        mGlicDivider.setVisibility(show ? VISIBLE : GONE); Not needed in Vivaldi */
+        mGlicDivider.setVisibility(show ? VISIBLE : GONE);
         if (show) {
-            ViewStub glicActionChipStub = findViewById(R.id.glic_action_chip_stub);
-            if (mGlicActionChip == null && glicActionChipStub != null) {
-                mGlicActionChip = (ImageButton) glicActionChipStub.inflate();
-                mGlicActionChip.setOnClickListener(mGlicClickListener);
-                mGlicActionChip.setImageResource(R.drawable.ic_spark_24dp);
-                mGlicActionChip.setContentDescription(
-                        getContext().getString(R.string.glic_tab_strip_button_tooltip));
-                ImageViewCompat.setImageTintList(mGlicActionChip, getButtonTintList());
-            }
-            ImageButton actionChip = assumeNonNull(mGlicActionChip);
+            inflateGlicActionChip();
+            View actionChip = assumeNonNull(mGlicActionChip);
             actionChip.setVisibility(VISIBLE);
-            View.OnLongClickListener longClickListener = assumeNonNull(mGlicLongClickListener);
-            // These listeners are for Vertical Tabs only.
-            actionChip.setOnLongClickListener(longClickListener);
-            // Right-click has the same behavior as long-press.
-            actionChip.setOnContextClickListener(longClickListener::onLongClick);
+            if (mGlicText != null) {
+                mGlicText.setVisibility(mHasSpaceToShowGlicText ? VISIBLE : GONE);
+            }
         } else {
             if (mGlicActionChip != null) {
                 mGlicActionChip.setVisibility(GONE);
             }
+            if (mGlicText != null) {
+                mGlicText.setVisibility(GONE);
+            }
         }
+        */ // Vivaldi
     }
 
     /**
@@ -969,6 +1083,40 @@ public class ToolbarTablet extends ToolbarLayout {
             return updateVisibility(availableWidth);
         }
     }
+
+    /* Not needed in Vivaldi
+    private class AiOverlayMicrophoneButtonWidthConsumer implements ToolbarWidthConsumer {
+        private boolean mHasSpaceToShow;
+
+        @Override
+        public boolean isVisible() {
+            return mAiOverlayMicrophoneButton != null
+                    && mAiOverlayMicrophoneButton.getVisibility() == View.VISIBLE;
+        }
+
+        @Override
+        public boolean hasSpaceToShow() {
+            return mHasSpaceToShow;
+        }
+
+        @Override
+        public int updateVisibility(int availableWidth) {
+            if (mAiOverlayMicrophoneButton == null || !ToolbarFeatures.isAiOverlayDialogEnabled()) {
+                return 0;
+            }
+            int width = getResources().getDimensionPixelSize(R.dimen.toolbar_button_width);
+            mHasSpaceToShow = availableWidth >= width;
+            mAiOverlayMicrophoneButton.setVisibility(mHasSpaceToShow ? View.VISIBLE : View.GONE);
+            return Math.min(availableWidth, width);
+        }
+
+        @Override
+        public int updateVisibilityWithAnimation(
+                int availableWidth, Collection<Animator> animators) {
+            return updateVisibility(availableWidth);
+        }
+    }
+    */ // Vivaldi
 
     @Override
     public @Nullable View getOptionalButtonViewForTesting() {
@@ -1146,8 +1294,20 @@ public class ToolbarTablet extends ToolbarLayout {
         return mGlicActionChip;
     }
 
-    @Nullable ToolbarWidthConsumer getGlicWidthConsumerForTesting() {
-        return mToolbarWidthConsumers[ToolbarComponentId.GLIC_PINNED_MOVED];
+    @Nullable ToolbarWidthConsumer getGlicIconWidthConsumerForTesting() {
+        return mToolbarWidthConsumers[ToolbarComponentId.GLIC_ICON];
+    }
+
+    @Nullable ToolbarWidthConsumer getGlicTextWidthConsumerForTesting() {
+        return mToolbarWidthConsumers[ToolbarComponentId.GLIC_TEXT];
+    }
+
+    @Nullable View getGlicIconViewForTesting() {
+        return mGlicIcon;
+    }
+
+    @Nullable View getGlicTextViewForTesting() {
+        return mGlicText;
     }
 
     void setTabStackButtonCoordinatorForTesting(ToggleTabStackButtonCoordinator coordinator) {
@@ -1200,7 +1360,8 @@ public class ToolbarTablet extends ToolbarLayout {
                             : mThemeColorProvider.getThemeColor());
             mShowingFusebox = false;
             updateHairlineVisibility();
-            layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            layoutParams.height =
+                    getResources().getDimensionPixelSize(R.dimen.toolbar_height_no_shadow);
         }
         setLayoutParams(layoutParams);
     }

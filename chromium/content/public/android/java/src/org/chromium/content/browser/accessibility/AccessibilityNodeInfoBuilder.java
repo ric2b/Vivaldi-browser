@@ -224,7 +224,8 @@ public class AccessibilityNodeInfoBuilder {
             boolean hasCharacterLocations,
             boolean isRequired,
             boolean isHeading,
-            boolean hasLayoutBasedActions) {
+            boolean hasLayoutBasedActions,
+            boolean hasNonEmptyInnerText) {
         node.setCheckable(checkable);
         node.setClickable(clickable);
         node.setEditable(editable);
@@ -262,11 +263,13 @@ public class AccessibilityNodeInfoBuilder {
 
         node.setAvailableExtraData(availableExtraData);
 
-        node.setMovementGranularities(
-                MOVEMENT_GRANULARITY_CHARACTER
-                        | MOVEMENT_GRANULARITY_WORD
-                        | MOVEMENT_GRANULARITY_LINE
-                        | MOVEMENT_GRANULARITY_PARAGRAPH);
+        if (hasNonEmptyInnerText) {
+            node.setMovementGranularities(
+                    MOVEMENT_GRANULARITY_CHARACTER
+                            | MOVEMENT_GRANULARITY_WORD
+                            | MOVEMENT_GRANULARITY_LINE
+                            | MOVEMENT_GRANULARITY_PARAGRAPH);
+        }
 
         boolean isAF = mDelegate.currentAccessibilityFocusId() == virtualViewId;
         node.setAccessibilityFocused(isAF);
@@ -451,16 +454,7 @@ public class AccessibilityNodeInfoBuilder {
         node.setTooltipText(tooltipText);
         node.setExpandedState(expandedState);
 
-        // If we have deprecated TYPE_ANNOUNCEMENT or enabled the new live region behavior, we
-        // should properly mark live region root nodes.
-        // Otherwise, we choose to use AnnounceLiveRegionText() to make this announcement for us.
-        // TODO(crbug.com/507858294): Remove the following flags after a period of stability in
-        // several stable releases.
-        if (ContentFeatureMap.isEnabled(ContentFeatureList.ACCESSIBILITY_DEPRECATE_TYPE_ANNOUNCE)
-                || ContentFeatureMap.isEnabled(
-                        ContentFeatureList.ACCESSIBILITY_IMPROVE_LIVE_REGION_ANNOUNCE)) {
-            node.setLiveRegion(liveRegion);
-        }
+        node.setLiveRegion(liveRegion);
 
         // We only apply the |errorMessage| if {@link setAccessibilityNodeInfoBooleanAttributes}
         // set |contentInvalid| to true.
@@ -533,7 +527,7 @@ public class AccessibilityNodeInfoBuilder {
             // If our previously assigned contentDescription is null or empty, assign the
             // computedText as our contentDescription instead.
             if (contentDescription == null || contentDescription.isEmpty()) {
-                node.setContentDescription(computedText);
+                node.setContentDescription(computedText.toString());
             }
         } else {
             node.setText(computedText);
@@ -603,7 +597,7 @@ public class AccessibilityNodeInfoBuilder {
         // We expose the nested structure of links, which results in the roles of all nested nodes
         // being read. Use content description in the case of links to prevent verbose TalkBack
         if (annotateAsLink && (contentDescription == null || contentDescription.isEmpty())) {
-            node.setContentDescription(computedText);
+            node.setContentDescription(computedText.toString());
         } else {
             node.setText(computedText);
         }

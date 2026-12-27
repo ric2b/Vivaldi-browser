@@ -40,6 +40,9 @@ BASE_FEATURE(kPermissionsAIv4, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPermissionsAIP92, base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kPermissionsAILikelihoodOrRelevance,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kPermissionOnDeviceNotificationPredictions,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -122,7 +125,7 @@ BASE_FEATURE(kPermissionsGestureGatedPrompts,
 // persistently (until the tab is navigated away) if a document requests
 // notification permission.
 BASE_FEATURE(kPermanentNotificationSubscribeInPageInfo,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 }  // namespace features

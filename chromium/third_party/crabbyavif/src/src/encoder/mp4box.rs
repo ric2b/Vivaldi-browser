@@ -130,26 +130,27 @@ pub(crate) fn write_tmap(metadata: &GainMapMetadata) -> AvifResult<Vec<u8>> {
 
 impl Encoder {
     pub(crate) fn write_avif_ftyp(&self, stream: &mut OStream) -> AvifResult<()> {
-        let mut compatible_brands = vec![
+        let mut compatible_brands = Vec::new();
+        compatible_brands.try_extend_from_slice(&[
             String::from("avif"),
             String::from("mif1"),
             String::from("miaf"),
-        ];
+        ])?;
         // TODO: check if avio brand is necessary.
         if self.is_sequence() {
-            compatible_brands.extend_from_slice(&[
+            compatible_brands.try_extend_from_slice(&[
                 String::from("avis"),
                 String::from("msf1"),
                 String::from("iso8"),
-            ]);
+            ])?;
         }
         if self.items.iter().any(|x| x.is_tmap()) {
-            compatible_brands.push(String::from("tmap"));
+            compatible_brands.try_push(String::from("tmap"))?;
         }
         match self.image_metadata.depth {
             8 | 10 => match self.image_metadata.yuv_format {
-                PixelFormat::Yuv420 => compatible_brands.push(String::from("MA1B")),
-                PixelFormat::Yuv444 => compatible_brands.push(String::from("MA1A")),
+                PixelFormat::Yuv420 => compatible_brands.try_push(String::from("MA1B"))?,
+                PixelFormat::Yuv444 => compatible_brands.try_push(String::from("MA1A"))?,
                 _ => {}
             },
             _ => {}
@@ -174,25 +175,26 @@ impl Encoder {
     #[cfg(feature = "avm")]
     pub(crate) fn write_avif2_ftyp(&self, stream: &mut OStream) -> AvifResult<()> {
         // TODO: b/437292541 - Adapt once AVIF2 is finalized.
-        let mut compatible_brands = vec![
+        let mut compatible_brands = Vec::new();
+        compatible_brands.try_extend_from_slice(&[
             String::from("av2f"),
             String::from("mif1"),
             String::from("miaf"),
-        ];
+        ])?;
         if self.is_sequence() {
-            compatible_brands.extend_from_slice(&[
+            compatible_brands.try_extend_from_slice(&[
                 String::from("av2s"),
                 String::from("msf1"),
                 String::from("iso8"),
-            ]);
+            ])?;
         }
         if self.items.iter().any(|x| x.is_tmap()) {
-            compatible_brands.push(String::from("tmap"));
+            compatible_brands.try_push(String::from("tmap"))?;
         }
         match self.image_metadata.depth {
             8 | 10 => match self.image_metadata.yuv_format {
-                PixelFormat::Yuv420 => compatible_brands.push(String::from("MA1B")),
-                PixelFormat::Yuv444 => compatible_brands.push(String::from("MA1A")),
+                PixelFormat::Yuv420 => compatible_brands.try_push(String::from("MA1B"))?,
+                PixelFormat::Yuv444 => compatible_brands.try_push(String::from("MA1A"))?,
                 _ => {}
             },
             _ => {}
@@ -219,30 +221,31 @@ impl Encoder {
         stream.start_box("ftyp")?;
         // No need to repeat the major_brand in the compatible_brands starting
         // with ISO/IEC 14496-12:2025/DAmd 1.
-        let (major_brand, compatible_brands) = if self.is_sequence() {
-            (
-                String::from("hxlS"),
-                vec![
-                    String::from("msf1"),
-                    String::from("iso8"),
-                    // Also contains an image item.
+        let (major_brand, compatible_brands): (String, &[std::string::String]) =
+            if self.is_sequence() {
+                (
+                    String::from("hxlS"),
+                    &[
+                        String::from("msf1"),
+                        String::from("iso8"),
+                        // Also contains an image item.
+                        String::from("hxlI"),
+                        String::from("mif1"),
+                        String::from("miaf"),
+                    ],
+                )
+            } else {
+                (
                     String::from("hxlI"),
-                    String::from("mif1"),
-                    String::from("miaf"),
-                ],
-            )
-        } else {
-            (
-                String::from("hxlI"),
-                vec![String::from("mif1"), String::from("miaf")],
-            )
-        };
+                    &[String::from("mif1"), String::from("miaf")],
+                )
+            };
         // unsigned int(32) major_brand;
         stream.write_string(&major_brand)?;
         // unsigned int(32) minor_version;
         stream.write_u32(0)?;
         // unsigned int(32) compatible_brands[];
-        for compatible_brand in &compatible_brands {
+        for compatible_brand in compatible_brands {
             stream.write_string(compatible_brand)?;
         }
         if self.items.iter().any(|x| x.is_tmap()) {
@@ -284,22 +287,22 @@ impl Encoder {
                 // unsigned int(16) extent_count;
                 stream.write_u16(layer_count)?;
                 for i in 0..layer_count as usize {
-                    item.mdat_offset_locations.push(stream.offset());
+                    item.mdat_offset_locations.try_push(stream.offset())?;
                     // unsigned int(offset_size*8) extent_offset;
                     stream.write_u32(0)?;
                     // unsigned int(length_size*8) extent_length;
-                    stream.write_u32(u32_from_usize(item.samples[i].data.len())?)?;
+                    stream.write_u32(u32_from_usize(item.samples[i].sample_data().len())?)?;
                 }
             } else {
                 // unsigned int(16) extent_count;
                 stream.write_u16(1)?;
-                item.mdat_offset_locations.push(stream.offset());
+                item.mdat_offset_locations.try_push(stream.offset())?;
                 // unsigned int(offset_size*8) extent_offset;
                 stream.write_u32(0)?;
                 let extent_length = if item.samples.is_empty() {
                     u32_from_usize(item.metadata_payload.len())?
                 } else {
-                    u32_from_usize(item.samples[0].data.len())?
+                    u32_from_usize(item.samples[0].sample_data().len())?
                 };
                 // unsigned int(length_size*8) extent_length;
                 stream.write_u32(extent_length)?;
@@ -352,7 +355,7 @@ impl Encoder {
                 .iter()
                 .filter(|dimg_item| dimg_item.dimg_from_id.unwrap_or_default() == item.id)
                 .map(|dimg_item| dimg_item.id)
-                .collect();
+                .try_collect()?;
             if !dimg_item_ids.is_empty() {
                 if !box_started {
                     stream.start_full_box("iref", (0, 0))?;
@@ -507,13 +510,13 @@ impl Encoder {
                 Some(property_index) => {
                     // A duplicate stream was already written. Simply store the index of that
                     // stream.
-                    property_index_map.push(property_index_map[property_index]);
+                    property_index_map.try_push(property_index_map[property_index])?;
                 }
                 None => {
                     // No duplicate streams were found. Write this stream and store its index.
                     stream.write_slice(current_data)?;
                     last_written_property_index += 1;
-                    property_index_map.push(last_written_property_index);
+                    property_index_map.try_push(last_written_property_index)?;
                 }
             }
         }
@@ -594,8 +597,11 @@ impl Encoder {
     }
 
     pub(crate) fn write_track_meta(&mut self, stream: &mut OStream) -> AvifResult<()> {
-        let mut metadata_items: Vec<_> =
-            self.items.iter_mut().filter(|x| x.is_metadata()).collect();
+        let mut metadata_items: Vec<_> = self
+            .items
+            .iter_mut()
+            .filter(|x| x.is_metadata())
+            .try_collect()?;
         if metadata_items.is_empty() {
             return Ok(());
         }
@@ -713,9 +719,9 @@ impl Encoder {
                 }
                 if self.settings.extra_layer_count > 0 && !item.samples.is_empty() {
                     if item.category == Category::Color {
-                        layered_item_ids[1].push(item.id);
+                        layered_item_ids[1].try_push(item.id)?;
                     } else if item.category == Category::Alpha {
-                        layered_item_ids[0].push(item.id);
+                        layered_item_ids[0].try_push(item.id)?;
                     }
                     continue;
                 }
@@ -725,11 +731,11 @@ impl Encoder {
                     if item.samples.len() > 1 {
                         // If there is more than 1 sample, then we do not de-duplicate the chunks.
                         for sample in &item.samples {
-                            stream.write_slice(&sample.data)?;
+                            stream.write_slice(sample.sample_data())?;
                         }
                     } else {
-                        chunk_offset =
-                            stream.write_slice_dedupe(mdat_start_offset, &item.samples[0].data)?;
+                        chunk_offset = stream
+                            .write_slice_dedupe(mdat_start_offset, item.samples[0].sample_data())?;
                     }
                 } else if !item.metadata_payload.is_empty() {
                     chunk_offset =
@@ -765,7 +771,7 @@ impl Encoder {
                     }
 
                     let chunk_offset = stream.offset();
-                    stream.write_slice(&item.samples[layer_index].data)?;
+                    stream.write_slice(item.samples[layer_index].sample_data())?;
                     stream.write_u32_at_offset(
                         u32_from_usize(chunk_offset)?,
                         item.mdat_offset_locations[layer_index],
@@ -784,7 +790,7 @@ impl Encoder {
         stream.start_full_box("meta", (0, 0))?;
         write_hdlr(stream, "pict")?;
         write_pitm(stream, self.primary_item_id)?;
-        let mut items_ref: Vec<_> = self.items.iter_mut().collect();
+        let mut items_ref: Vec<_> = self.items.iter_mut().try_collect()?;
         Self::write_iloc(stream, &mut items_ref)?;
         Self::write_iinf(stream, &items_ref)?;
         self.write_iref(stream)?;

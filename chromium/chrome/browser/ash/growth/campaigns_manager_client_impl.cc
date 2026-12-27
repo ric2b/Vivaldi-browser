@@ -39,7 +39,6 @@
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/metrics/chrome_metrics_service_accessor.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chromeos/ash/components/demo_mode/utils/demo_session_utils.h"
 #include "chromeos/ash/components/growth/campaigns_logger.h"
 #include "chromeos/ash/components/growth/campaigns_manager.h"
@@ -127,10 +126,6 @@ void CampaignsManagerClientImpl::AddOnTrackerInitializedCallback(
 
 bool CampaignsManagerClientImpl::IsDeviceInDemoMode() const {
   return ash::demo_mode::IsDeviceInDemoMode();
-}
-
-bool CampaignsManagerClientImpl::IsCloudGamingDevice() const {
-  return ash::demo_mode::IsCloudGamingDevice();
 }
 
 bool CampaignsManagerClientImpl::IsFeatureAwareDevice() const {
@@ -321,11 +316,6 @@ bool CampaignsManagerClientImpl::WouldTriggerHelpUI(
 
   UpdateConfig(params);
   return tracker->WouldTriggerHelpUI(feature_engagement::kIPHGrowthFramework);
-}
-
-signin::IdentityManager* CampaignsManagerClientImpl::GetIdentityManager()
-    const {
-  return IdentityManagerFactory::GetForProfile(GetProfile());
 }
 
 void CampaignsManagerClientImpl::OnReadyToLogImpression(

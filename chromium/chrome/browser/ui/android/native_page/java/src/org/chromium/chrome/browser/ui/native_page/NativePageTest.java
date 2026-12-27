@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.ui.native_page;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -14,16 +16,15 @@ import org.junit.runner.RunWith;
 import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.components.extensions.ExtensionsBuildflags;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.ui.native_page.NativePage.NativePageType;
+import org.chromium.components.extensions.ExtensionsBuildflags;
 import org.chromium.url.GURL;
 
 /** Tests public methods in NativePage. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class NativePageTest {
     public static class UrlCombo {
         public String url;
@@ -102,6 +103,7 @@ public class NativePageTest {
 
     @Test
     @EnableFeatures(ChromeFeatureList.SETTINGS_IN_TAB)
+    @Config(qualifiers = "sw600dp")
     public void testNativePageType_Settings() {
         String url = "chrome://settings";
         GURL gurl = new GURL(url);
@@ -112,7 +114,32 @@ public class NativePageTest {
     }
 
     @Test
-    @DisableFeatures(ChromeFeatureList.SETTINGS_IN_TAB)
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IN_TAB)
+    @Config(qualifiers = "sw600dp")
+    public void testNativePageType_SettingsInIncognito() {
+        String url = "chrome://settings";
+        GURL gurl = new GURL(url);
+        Assert.assertEquals(
+                "Settings page should not exist in incognito",
+                NativePageType.NONE,
+                NativePage.nativePageType(gurl, null, /* isIncognito= */ true, false, false));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IN_TAB)
+    @Config(qualifiers = "sw320dp")
+    public void testNativePageType_SettingsOnPhone() {
+        String url = "chrome://settings";
+        GURL gurl = new GURL(url);
+        Assert.assertEquals(
+                "Settings page should be a native page on phone",
+                NativePageType.SETTINGS,
+                NativePage.nativePageType(gurl, null, false, false, false));
+    }
+
+    @Test
+    @DisableFeatures({ChromeFeatureList.SETTINGS_IN_TAB, ChromeFeatureList.SETTINGS_IN_TAB_DESKTOP})
+    @Config(qualifiers = "sw600dp")
     public void testNativePageType_SettingsDisabled() {
         String url = "chrome://settings";
         GURL gurl = new GURL(url);
@@ -163,6 +190,39 @@ public class NativePageTest {
                 "Native page should not be created without associated pdf download",
                 NativePageType.NONE,
                 NativePage.nativePageType(gurl1, candidatePage, !incognito, !urlTyped, !loadPdf));
+    }
+
+    @Test
+    public void testNativePageType_FrozenCandidateIsNeverReused() {
+        // A frozen page has no view, so it must never be returned as CANDIDATE even when its URL or
+        // host matches (crbug.com/568278676).
+        NativePage candidatePage = mock(NativePage.class);
+        doReturn(true).when(candidatePage).isFrozen();
+
+        String pdfUrl = "chrome-native://pdf/link?url=xyz";
+        doReturn(pdfUrl).when(candidatePage).getUrl();
+        doReturn(true).when(candidatePage).isPdf();
+        doReturn(true).when(candidatePage).shouldReusePage(any(), any(), anyBoolean());
+        Assert.assertEquals(
+                "Frozen pdf candidate should not be reused",
+                NativePageType.PDF,
+                NativePage.nativePageType(
+                        new GURL(pdfUrl),
+                        candidatePage,
+                        /* isIncognito= */ false,
+                        /* preferReuse= */ true,
+                        /* hasPdfDownload= */ true));
+
+        doReturn("newtab").when(candidatePage).getHost();
+        Assert.assertEquals(
+                "Frozen chrome-scheme candidate should not be reused",
+                NativePageType.NTP,
+                NativePage.nativePageType(
+                        new GURL("chrome-native://newtab/"),
+                        candidatePage,
+                        /* isIncognito= */ false,
+                        /* preferReuse= */ false,
+                        /* hasPdfDownload= */ false));
     }
 
     @Test

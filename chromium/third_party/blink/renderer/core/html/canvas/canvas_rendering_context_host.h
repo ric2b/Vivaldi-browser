@@ -35,6 +35,8 @@ namespace blink {
 class CanvasRenderingContext;
 class CanvasResourceDispatcher;
 class ComputedStyle;
+class ElementImage;
+class FloatClipRect;
 class KURL;
 class LayoutLocale;
 class PlainTextPainter;
@@ -117,7 +119,6 @@ class CORE_EXPORT CanvasRenderingContextHost
   int height() const { return Size().height(); }
 
   // Partial CanvasResourceProvider::Delegate implementation
-  void InitializeForRecording(cc::PaintCanvas*) const final;
   scoped_refptr<const cc::AnimatedImageFrameIndexMap>
   GetAnimatedImageFrameIndexes(uint32_t id) const override;
   void DidFlush() override;
@@ -165,6 +166,18 @@ class CORE_EXPORT CanvasRenderingContextHost
       DOMNodeId child_id) const {
     return std::nullopt;
   }
+
+  enum UpdateGeometryBehavior { kUpdateHitTestOrder, kPreserveHitTestOrder };
+  virtual void UpdateDrawnElementGeometry(Element&,
+                                          const gfx::Transform*,
+                                          const FloatClipRect*,
+                                          bool update_hit_test_order) = 0;
+  virtual void UpdateDrawnElementGeometry(ElementImage&,
+                                          const gfx::Transform*,
+                                          const FloatClipRect*,
+                                          bool update_hit_test_order) = 0;
+  virtual void ClearDrawnElementGeometry(Element&) = 0;
+  virtual void ClearDrawnElementGeometry(ElementImage&) = 0;
 
  protected:
   ~CanvasRenderingContextHost() override;

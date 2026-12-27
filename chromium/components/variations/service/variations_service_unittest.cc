@@ -14,8 +14,10 @@
 #include "base/base64.h"
 #include "base/byte_size.h"
 #include "base/feature_list.h"
+#include "base/features.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/runtime_field_trial_overrides.h"
 #include "base/run_loop.h"
@@ -38,10 +40,13 @@
 #include "components/metrics/startup_visibility.h"
 #include "components/metrics/test/test_enabled_state_provider.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/variations/hashing.h"
 #include "components/variations/pref_names.h"
 #include "components/variations/proto/study.pb.h"
 #include "components/variations/proto/variations_seed.pb.h"
 #include "components/variations/scoped_variations_ids_provider.h"
+#include "components/variations/study_filtering.h"
+#include "components/variations/variations_associated_data.h"
 #include "components/variations/variations_seed_simulator.h"
 #include "components/variations/variations_switches.h"
 #include "components/version_info/channel.h"
@@ -57,6 +62,7 @@
 #include "services/network/test/test_network_connection_tracker.h"
 #include "services/network/test/test_url_loader_factory.h"
 #include "services/network/test/test_utils.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 // A fake version of RuntimeMutableFeaturesHandlerBase, to generate PassKeys for
@@ -86,8 +92,18 @@ const char kBase64SeedSignature[] =
     "MEQCIDD1IVxjzWYncun+9IGzqYjZvqxxujQEayJULTlbTGA/AiAr0oVmEgVUQZBYq5VLOSvy"
     "96JkMYgzTkHPwbv7K/CmgA==";
 
-const char kApplyRuntimeMutableChangesResultMetric[] =
-    "Variations.ApplyRuntimeMutableChanges.Result";
+const char kPrepareRuntimeMutableChangesResultMetric[] =
+    "Variations.PrepareRuntimeMutableChanges.Result";
+const char kApplyRuntimeMutableChangesHasConflictingChangesMetric[] =
+    "Variations.ApplyRuntimeMutableChanges.HasConflictingChanges";
+const char kApplyRuntimeMutableChangesValidationFailedStudyNameMetric[] =
+    "Variations.ApplyRuntimeMutableChanges.ValidationFailedStudyName";
+const char kSimulateAndApplyRuntimeMutableChangesRotateUmaLogResultMetric[] =
+    "Variations.SimulateAndApplyRuntimeMutableChanges.RotateUmaLogResult";
+const char kSimulateAndApplyRuntimeMutableChangesRotateUmaLogTimeMetric[] =
+    "Variations.SimulateAndApplyRuntimeMutableChanges.RotateUmaLogTime";
+const char kSimulateAndApplyRuntimeMutableChangesTimeMetric[] =
+    "Variations.SimulateAndApplyRuntimeMutableChanges.Time";
 
 // TODO(crbug.com/40742801): Remove when fake VariationsServiceClient created.
 class TestVariationsServiceClient : public VariationsServiceClient {
@@ -132,6 +148,21 @@ class TestVariationsServiceClient : public VariationsServiceClient {
     return &test_url_loader_factory_;
   }
 
+  metrics::MetricsService::RotateUmaLogResult RotateUmaLogForRuntimeMutability(
+      metrics::MetricsService::RuntimeMutabilityPassKey) override {
+    rotate_uma_log_for_runtime_mutability_call_count_++;
+    return rotate_uma_log_result_;
+  }
+
+  void set_rotate_uma_log_result(
+      metrics::MetricsService::RotateUmaLogResult result) {
+    rotate_uma_log_result_ = result;
+  }
+
+  int rotate_uma_log_for_runtime_mutability_call_count() const {
+    return rotate_uma_log_for_runtime_mutability_call_count_;
+  }
+
  private:
   // VariationsServiceClient:
   version_info::Channel GetChannel() override { return channel_; }
@@ -140,6 +171,9 @@ class TestVariationsServiceClient : public VariationsServiceClient {
   version_info::Channel channel_ = version_info::Channel::UNKNOWN;
   network::TestURLLoaderFactory test_url_loader_factory_;
   scoped_refptr<network::SharedURLLoaderFactory> test_shared_loader_factory_;
+  int rotate_uma_log_for_runtime_mutability_call_count_ = 0;
+  metrics::MetricsService::RotateUmaLogResult rotate_uma_log_result_ =
+      metrics::MetricsService::RotateUmaLogResult::kSuccess;
 };
 
 // A test class used to validate expected functionality in VariationsService.
@@ -183,6 +217,7 @@ class TestVariationsService : public VariationsService {
   bool delta_compressed_seed() const { return delta_compressed_seed_; }
   bool gzip_compressed_seed() const { return gzip_compressed_seed_; }
   bool runtime_simulation_called() const { return runtime_simulation_called_; }
+  base::Time stored_date() const { return stored_date_; }
 
   bool CallMaybeRetryOverHTTP() { return CallMaybeRetryOverHTTPForTesting(); }
   void SimulateAndApplyRuntimeMutableChanges(
@@ -205,26 +240,40 @@ class TestVariationsService : public VariationsService {
     base::RunLoop().RunUntilIdle();
   }
 
-  bool DoFetchFromURL(const GURL& url, bool is_http_retry) override {
+  void DoFetchFromURL(const GURL& url,
+                      std::string header_serial_number) override {
+    last_header_serial_number_ = header_serial_number;
     if (intercepts_fetch_) {
       fetch_attempted_ = true;
-      return true;
+      if (fetch_intercepted_callback_) {
+        std::move(fetch_intercepted_callback_).Run();
+      }
+      return;
     }
 
-    return VariationsService::DoFetchFromURL(url, is_http_retry);
+    VariationsService::DoFetchFromURL(url, std::move(header_serial_number));
+  }
+
+  const std::string& last_header_serial_number() const {
+    return last_header_serial_number_;
+  }
+
+  void set_fetch_intercepted_callback(base::OnceClosure callback) {
+    fetch_intercepted_callback_ = std::move(callback);
   }
 
   void StoreSeed(std::string seed_data,
                  std::string seed_signature,
                  std::string country_code,
                  std::string geo_level1,
-                 base::Time date_fetched,
+                 base::Time seed_date,
                  bool is_delta_compressed,
                  bool is_gzip_compressed) override {
     seed_stored_ = true;
     stored_seed_data_ = seed_data;
     stored_country_ = country_code;
     stored_geo_level_ = geo_level1;
+    stored_date_ = seed_date;
     delta_compressed_seed_ = is_delta_compressed;
     gzip_compressed_seed_ = is_gzip_compressed;
     OnSeedStoreResult(is_delta_compressed, seed_stores_succeed_,
@@ -253,6 +302,9 @@ class TestVariationsService : public VariationsService {
   bool delta_compressed_seed_ = false;
   bool gzip_compressed_seed_ = false;
   bool runtime_simulation_called_ = false;
+  base::OnceClosure fetch_intercepted_callback_;
+  std::string last_header_serial_number_;
+  base::Time stored_date_;
 };
 
 class TestVariationsServiceObserver : public VariationsService::Observer {
@@ -276,11 +328,15 @@ class TestVariationsServiceObserver : public VariationsService::Observer {
     }
   }
 
+  void OnSeedFetched() override { ++seed_fetched_notified_; }
+
   int best_effort_changes_notified() const {
     return best_effort_changes_notified_;
   }
 
   int crticial_changes_notified() const { return crticial_changes_notified_; }
+
+  int seed_fetched_notified() const { return seed_fetched_notified_; }
 
  private:
   // Number of notification received with BEST_EFFORT severity.
@@ -288,6 +344,9 @@ class TestVariationsServiceObserver : public VariationsService::Observer {
 
   // Number of notification received with CRITICAL severity.
   int crticial_changes_notified_ = 0;
+
+  // Number of notifications received for seed fetch completion.
+  int seed_fetched_notified_ = 0;
 };
 
 // Constants used to create the test seed.
@@ -329,8 +388,9 @@ void AddOKResponseWithIM(
   auto head = network::mojom::URLResponseHead::New();
   head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
       net::HttpUtil::AssembleRawHeaders(headers));
-  if (!im.empty())
+  if (!im.empty()) {
     head->headers->SetHeader("IM", im);
+  }
   network::URLLoaderCompletionStatus status;
   status.decoded_body_length = base::ByteSize(body.size());
   test_url_loader_factory->AddResponse(interception_url, std::move(head), body,
@@ -490,6 +550,22 @@ TEST_F(VariationsServiceTest, VariationsURLHasParams) {
   url = service.GetVariationsServerURL(TestVariationsService::USE_HTTPS);
   EXPECT_TRUE(net::GetValueForKeyInQuery(url, "corpus", &corpus));
   EXPECT_EQ(corpus, "test_corpus");
+}
+
+TEST_F(VariationsServiceTest, RespectsFakePlatformSwitch) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), /*use_secure_url=*/true);
+
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      switches::kFakeVariationsPlatform, "ios");
+  GURL url = service.GetVariationsServerURL(TestVariationsService::USE_HTTPS);
+
+  std::string osname;
+  EXPECT_TRUE(net::GetValueForKeyInQuery(url, "osname", &osname));
+  EXPECT_EQ(osname, "ios");
 }
 
 TEST_F(VariationsServiceTest, RequestsInitiallyNotAllowed) {
@@ -737,7 +813,7 @@ TEST_F(VariationsServiceTest, CountryHeaderNotTrustedOverHTTP) {
   EXPECT_TRUE(service.stored_geo_level().empty());
 }
 
-TEST_F(VariationsServiceTest, Observer) {
+TEST_F(VariationsServiceTest, Observer_OnExperimentChangesDetected) {
   VariationsService service(
       std::make_unique<TestVariationsServiceClient>(),
       std::make_unique<web_resource::TestRequestAllowedNotifier>(
@@ -764,7 +840,7 @@ TEST_F(VariationsServiceTest, Observer) {
     result.normal_group_change_count = test_case.normal_count;
     result.kill_best_effort_group_change_count = test_case.best_effort_count;
     result.kill_critical_group_change_count = test_case.critical_count;
-    service.NotifyObservers(result);
+    service.NotifyExperimentChangesDetected(result);
 
     EXPECT_EQ(test_case.expected_best_effort_notifications,
               observer.best_effort_changes_notified());
@@ -773,6 +849,36 @@ TEST_F(VariationsServiceTest, Observer) {
 
     service.RemoveObserver(&observer);
   }
+}
+
+TEST_F(VariationsServiceTest, Observer_OnSeedFetched) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), /*use_secure_url=*/true);
+
+  TestVariationsServiceObserver observer;
+  service.AddObserver(&observer);
+
+  EXPECT_EQ(0, observer.seed_fetched_notified());
+
+  // Simulating a successful seed store should trigger OnSeedFetched()
+  // notification.
+  service.OnSeedStoreResult(/*is_delta_compressed=*/false,
+                            /*store_success=*/true, VariationsSeed());
+  EXPECT_EQ(1, observer.seed_fetched_notified());
+
+  // Failed seed store should not trigger OnSeedFetched() notification.
+  service.OnSeedStoreResult(/*is_delta_compressed=*/false,
+                            /*store_success=*/false, VariationsSeed());
+  EXPECT_EQ(1, observer.seed_fetched_notified());
+
+  // 304 response (RecordSuccessfulFetchSeedNotModified) should not trigger
+  // OnSeedFetched() notification.
+  service.RecordSuccessfulFetchSeedNotModified(base::Time::Now());
+  EXPECT_EQ(1, observer.seed_fetched_notified());
+
+  service.RemoveObserver(&observer);
 }
 
 TEST_F(VariationsServiceTest, GetStoredPermanentCountry) {
@@ -786,6 +892,7 @@ TEST_F(VariationsServiceTest, GetStoredPermanentCountry) {
     const std::string permanent_consistency_country_before;
     const std::string expected_country;
   } test_cases[] = {
+      // clang-format off
       {"", "", "<VERSION>,us", "us"},
       {"", "us", "<VERSION>,us", "us"},
       {"", "ca", "<VERSION>,us", "ca"},
@@ -794,6 +901,7 @@ TEST_F(VariationsServiceTest, GetStoredPermanentCountry) {
       {"gb", "us", "<VERSION>,us", "gb"},
       {"gb", "ca", "<VERSION>,us", "gb"},
       {"gb", "ca", "", "gb"},
+      // clang-format on
   };
 
   for (const auto& test : test_cases) {
@@ -833,7 +941,6 @@ TEST_F(VariationsServiceTest, GetStoredPermanentCountry) {
                      std::move(list_value));
     }
 
-    VariationsSeed seed(CreateTestSeed());
     // GetClientFilterableStateForVersion needs to be called before
     // service.GetStoredPermanentCountry can be used in tests.
     service.GetClientFilterableStateForVersion();
@@ -876,8 +983,6 @@ TEST_F(VariationsServiceTest, OverrideStoredPermanentCountry) {
                        test.pref_value_before);
     }
 
-    VariationsSeed seed(CreateTestSeed());
-
     EXPECT_EQ(test.has_updated, service.OverrideStoredPermanentCountry(
                                     test.country_code_override))
         << test.pref_value_before << ", " << test.country_code_override;
@@ -887,6 +992,32 @@ TEST_F(VariationsServiceTest, OverrideStoredPermanentCountry) {
     EXPECT_EQ(test.expected_pref_value_after, pref_value)
         << test.pref_value_before << ", " << test.country_code_override;
   }
+}
+
+TEST_F(VariationsServiceTest, GetLatestGeoLevel1) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  prefs_.SetString(prefs::kVariationsGeoLevel1, "us-ca");
+  EXPECT_EQ("us-ca", service.GetLatestGeoLevel1());
+}
+
+TEST_F(VariationsServiceTest, OverrideLatestGeoLevel1) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  prefs_.SetString(prefs::kVariationsGeoLevel1, "us-ca");
+  EXPECT_EQ("us-ca", service.GetLatestGeoLevel1());
+
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      switches::kVariationsOverrideGeoLevel1, "US-NY");
+
+  EXPECT_EQ("us-ny", service.GetLatestGeoLevel1());
 }
 
 struct VariationsServiceSafeModeFetchTestCase {
@@ -992,6 +1123,88 @@ TEST_F(VariationsServiceTest, SafeMode_NotModifiedFetchClearsFailureStreaks) {
   EXPECT_EQ(0, prefs_.GetInteger(prefs::kVariationsFailedToFetchSeedStreak));
 }
 
+TEST_F(VariationsServiceTest, NotModifiedOverHttpRetryDoesNotUpdateState) {
+  // Set a fixed past reference date (2024-01-01 00:00:00 UTC).
+  base::Time initial_time;
+  ASSERT_TRUE(
+      base::Time::FromUTCString("2024-01-01 00:00:00 UTC", &initial_time));
+  prefs_.SetInteger(prefs::kVariationsCrashStreak, 2);
+  prefs_.SetInteger(prefs::kVariationsFailedToFetchSeedStreak, 1);
+  prefs_.SetTime(prefs::kVariationsSeedDate, initial_time);
+  prefs_.SetTime(prefs::kVariationsLastFetchTime, initial_time);
+  VariationsService::EnableFetchForTesting();
+
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), /*use_secure_url=*/false);
+  service.set_intercepts_fetch(false);
+
+  std::string headers("HTTP/1.1 304 Not Modified\n\n");
+  auto head = network::mojom::URLResponseHead::New();
+  head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
+      net::HttpUtil::AssembleRawHeaders(headers));
+  // Set a spoofed Date header in the future relative to initial_time.
+  head->headers->SetHeader(
+      "Date", net::HttpUtil::TimeFormatHTTP(initial_time + base::Days(30)));
+  network::URLLoaderCompletionStatus status;
+  service.test_url_loader_factory()->AddResponse(service.interception_url(),
+                                                 std::move(head), "", status);
+
+  service.set_last_request_was_retry(false);
+  service.set_insecure_url(service.interception_url());
+  EXPECT_TRUE(service.CallMaybeRetryOverHTTP());
+  base::RunLoop().RunUntilIdle();
+
+  // A 304 received over the HTTP retry should not be treated as confirmation
+  // that the stored seed is current, so the seed date should not be updated.
+  // However, since we successfully reached the server, the last fetch time
+  // and failure streaks should be updated (using the local time, which cannot
+  // be spoofed).
+  EXPECT_EQ(0, prefs_.GetInteger(prefs::kVariationsCrashStreak));
+  EXPECT_EQ(0, prefs_.GetInteger(prefs::kVariationsFailedToFetchSeedStreak));
+  EXPECT_EQ(initial_time, prefs_.GetTime(prefs::kVariationsSeedDate));
+  EXPECT_NE(initial_time, prefs_.GetTime(prefs::kVariationsLastFetchTime));
+}
+
+TEST_F(VariationsServiceTest, SeedDateIgnoredOverHttpRetry) {
+  // Set a fixed past reference date (2024-01-01 00:00:00 UTC).
+  base::Time initial_time;
+  ASSERT_TRUE(
+      base::Time::FromUTCString("2024-01-01 00:00:00 UTC", &initial_time));
+  prefs_.SetTime(prefs::kVariationsSeedDate, initial_time);
+  prefs_.SetTime(prefs::kVariationsLastFetchTime, initial_time);
+  VariationsService::EnableFetchForTesting();
+
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), /*use_secure_url=*/false);
+  service.set_intercepts_fetch(false);
+
+  // Return 200 OK with a spoofed Date header in the future.
+  std::string headers("HTTP/1.1 200 OK\n\n");
+  auto head = network::mojom::URLResponseHead::New();
+  head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
+      net::HttpUtil::AssembleRawHeaders(headers));
+  // Set a spoofed Date header in the future relative to initial_time.
+  head->headers->SetHeader(
+      "Date", net::HttpUtil::TimeFormatHTTP(initial_time + base::Days(30)));
+  network::URLLoaderCompletionStatus status;
+  std::string seed_body = SerializeSeed(CreateTestSeed());
+  service.test_url_loader_factory()->AddResponse(
+      service.interception_url(), std::move(head), seed_body, status);
+
+  service.set_last_request_was_retry(false);
+  service.set_insecure_url(service.interception_url());
+  EXPECT_TRUE(service.CallMaybeRetryOverHTTP());
+  base::RunLoop().RunUntilIdle();
+
+  // The seed date should NOT be set to the future date. It should be
+  // base::Time() because the fetch was insecure.
+  EXPECT_EQ(base::Time(), service.stored_date());
+}
+
 TEST_F(VariationsServiceTest, FieldTrialCreatorInitializedCorrectly) {
   TestVariationsService service(
       std::make_unique<web_resource::TestRequestAllowedNotifier>(
@@ -1013,6 +1226,34 @@ TEST_F(VariationsServiceTest, RetryOverHTTPIfURLisSet) {
   service.set_insecure_url(GURL("http://example.test"));
   EXPECT_TRUE(service.CallMaybeRetryOverHTTP());
   EXPECT_TRUE(service.fetch_attempted());
+}
+
+TEST_F(VariationsServiceTest, RetryOverHTTPWithBackgroundEncryption) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+  service.set_intercepts_fetch(true);
+  service.set_last_request_was_retry(false);
+  service.set_insecure_url(GURL("http://example.test"));
+  service.set_latest_serial_number("test_serial_number");
+
+  base::RunLoop run_loop;
+  service.set_fetch_intercepted_callback(run_loop.QuitClosure());
+
+  // The retry should be initiated, but the actual fetch is delayed
+  // because encryption happens on a background thread.
+  EXPECT_TRUE(service.CallMaybeRetryOverHTTP());
+  EXPECT_FALSE(service.fetch_attempted());
+
+  // Run the loop until the background task and reply callback execute.
+  run_loop.Run();
+
+  EXPECT_TRUE(service.fetch_attempted());
+  EXPECT_NE(service.last_header_serial_number(), "test_serial_number");
+  std::string decoded;
+  EXPECT_TRUE(
+      base::Base64Decode(service.last_header_serial_number(), &decoded));
 }
 
 TEST_F(VariationsServiceTest, DoNotRetryAfterARetry) {
@@ -1226,6 +1467,9 @@ TEST_F(VariationsServiceTest,
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
 
@@ -1236,12 +1480,67 @@ TEST_F(VariationsServiceTest,
         {kTestRuntimeFeatureA.name, kTestRegularFeature.name});
     seed.mutable_study(0)->set_runtime_mutable(false);
     service.SimulateAndApplyRuntimeMutableChanges(seed);
-    histogram_tester.ExpectTotalCount(kApplyRuntimeMutableChangesResultMetric,
+    histogram_tester.ExpectTotalCount(kPrepareRuntimeMutableChangesResultMetric,
                                       0);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
+  }
+}
+
+// Verifies that policy restrictions apply to runtime mutable changes.
+TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_PolicyRestriction) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  {
+    // Case 1: When policy restriction is set to ALL, runtime mutable changes
+    // should be filtered out and not applied.
+    prefs_.SetInteger(prefs::kVariationsRestrictionsByPolicy,
+                      static_cast<int>(RestrictionPolicy::ALL));
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "MyStudy", "Group1", {}, {kTestRuntimeFeatureA.name});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectTotalCount(kPrepareRuntimeMutableChangesResultMetric,
+                                      0);
+    EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
+  }
+
+  {
+    // Case 2: When policy restriction is NO_RESTRICTIONS, runtime mutable
+    // changes should be applied normally.
+    prefs_.SetInteger(prefs::kVariationsRestrictionsByPolicy,
+                      static_cast<int>(RestrictionPolicy::NO_RESTRICTIONS));
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "MyStudy", "Group1", {}, {kTestRuntimeFeatureA.name});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
+    EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+    auto* override =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy");
+    ASSERT_TRUE(override);
+    EXPECT_EQ(override->group_name, "Group1");
   }
 }
 
@@ -1256,6 +1555,9 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_NotNull) {
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
 
@@ -1266,12 +1568,12 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_NotNull) {
         /*default_experiment_name=*/"", /*probability_weight=*/0);
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSimulatedGroupIsNull, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSimulatedGroupIsNull, 1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
   }
 }
 
@@ -1286,9 +1588,15 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_StrictKillswitch) {
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
 
@@ -1296,66 +1604,241 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_StrictKillswitch) {
     // Case 1: Only specifies features to enable.
     base::HistogramTester histogram_tester;
     VariationsSeed seed = CreateTestRuntimeMutableSeed(
-        "MyStudy", "Group1", {kTestRuntimeFeatureA.name}, {});
+        "MyStudy1", "Group1", {kTestRuntimeFeatureA.name}, {});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kNotStrictKillswitch, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kNotStrictKillswitch, 1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy1"));
   }
 
   {
     // Case 2: Specifies a mix of features to enable and disable.
     base::HistogramTester histogram_tester;
     VariationsSeed seed = CreateTestRuntimeMutableSeed(
-        "MyStudy", "Group1", {kTestRuntimeFeatureA.name},
+        "MyStudy2", "Group1", {kTestRuntimeFeatureA.name},
         {kTestRuntimeFeatureB.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kNotStrictKillswitch, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kNotStrictKillswitch, 1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy2"));
   }
 
   {
-    // Case 3: Specifies no features.
+    // Case 3: Specifies no features. This should work.
     base::HistogramTester histogram_tester;
     VariationsSeed seed =
-        CreateTestRuntimeMutableSeed("MyStudy", "Group1", {}, {});
+        CreateTestRuntimeMutableSeed("MyStudy3", "Group1", {}, {});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kNotStrictKillswitch, 1);
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
+    auto* override =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy3");
+    ASSERT_TRUE(override);
+    EXPECT_EQ(override->group_name, "Group1");
+    EXPECT_FALSE(override->overridden_trial);
   }
 
   {
     // Case 4: Specifies a feature to disable. This should work.
     base::HistogramTester histogram_tester;
     VariationsSeed seed = CreateTestRuntimeMutableSeed(
-        "MyStudy", "Group1", {}, {kTestRuntimeFeatureA.name});
+        "MyStudy4", "Group1", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
-            "MyStudy");
-    ASSERT_TRUE(override.has_value());
+            "MyStudy4");
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Group1");
     // This is not overriding any specific trial since the feature was simply
     // ENABLED_BY_DEFAULT and not controlled by any field trial.
     EXPECT_FALSE(override->overridden_trial);
+  }
+}
+
+// Verifies that no-op field trials can be runtime overridden by no-op runtime
+// overrides.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_NoOpFieldTrialOverride) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  // Create a no-op FieldTrial at startup with no features associated.
+  base::FieldTrial* trial =
+      base::FieldTrialList::CreateFieldTrial("NoOpStudy", "Default");
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  {
+    // 1. Attempt to override the no-op study with a runtime mutable experiment
+    // that specifies features. It should not be applied.
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "NoOpStudy", "Disable", {}, {kTestRuntimeFeatureA.name});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kTrialNameCollision, 1);
+    EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+  }
+
+  {
+    // 2. Attempt to override the no-op study with a runtime override specifying
+    // no features. This should succeed.
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed =
+        CreateTestRuntimeMutableSeed("NoOpStudy", "NewDefault", {}, {});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
+    // A new override should be active.
+    auto* override_info =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "NoOpStudy");
+    ASSERT_TRUE(override_info);
+    EXPECT_EQ(override_info->group_name, "NewDefault");
+    EXPECT_EQ(override_info->overridden_trial, trial);
+  }
+
+  {
+    // 3. Attempt yet again to override the no-op study with a runtime mutable
+    // experiment that specifies features. It should not be applied.
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "NoOpStudy", "Disable", {}, {kTestRuntimeFeatureA.name});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kTrialNameCollision, 1);
+    EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+    // Previous override should still be active.
+    auto* override_info =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "NoOpStudy");
+    ASSERT_TRUE(override_info);
+    EXPECT_EQ(override_info->group_name, "NewDefault");
+    EXPECT_EQ(override_info->overridden_trial, trial);
+  }
+
+  {
+    // 4. For good measure, attempt again to override the no-op study with a new
+    // no-op runtime override. This should succeed.
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed =
+        CreateTestRuntimeMutableSeed("NoOpStudy", "EvenNewerDefault", {}, {});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
+    // The new override should be active.
+    auto* override_info =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "NoOpStudy");
+    ASSERT_TRUE(override_info);
+    EXPECT_EQ(override_info->group_name, "EvenNewerDefault");
+    EXPECT_EQ(override_info->overridden_trial, trial);
+  }
+}
+
+// Verifies no-op runtime overrides can be applied, even if they don't override
+// any existing FieldTrial.
+TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_NoOpOverride) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  {
+    // 1. Attempt to apply a no-op runtime override that does not override any
+    // existing trial. This should succeed.
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed =
+        CreateTestRuntimeMutableSeed("NoOpStudy", "Default", {}, {});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
+    EXPECT_FALSE(base::FieldTrialList::Find("NoOpStudy"));
+    // The new override should be active.
+    auto* override_info =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "NoOpStudy");
+    ASSERT_TRUE(override_info);
+    EXPECT_EQ(override_info->group_name, "Default");
+    EXPECT_FALSE(override_info->overridden_trial);
+  }
+
+  {
+    // 2. Attempt to override the no-op study with a runtime mutable
+    // experiment that specifies features. It should not be applied.
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "NoOpStudy", "Disable", {}, {kTestRuntimeFeatureA.name});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kTrialNameCollision, 1);
+    EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+    // Previous override should still be active.
+    auto* override_info =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "NoOpStudy");
+    ASSERT_TRUE(override_info);
+    EXPECT_EQ(override_info->group_name, "Default");
+    EXPECT_FALSE(override_info->overridden_trial);
+  }
+
+  {
+    // 3. For good measure, attempt again to override the no-op study with a new
+    // no-op runtime override. This should succeed.
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed =
+        CreateTestRuntimeMutableSeed("NoOpStudy", "NewDefault", {}, {});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
+    // The new override should be active.
+    auto* override_info =
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "NoOpStudy");
+    ASSERT_TRUE(override_info);
+    EXPECT_EQ(override_info->group_name, "NewDefault");
+    EXPECT_FALSE(override_info->overridden_trial);
   }
 }
 
@@ -1370,6 +1853,9 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_NotStartsActive) {
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
 
@@ -1380,12 +1866,12 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_NotStartsActive) {
     seed.mutable_study(0)->set_activation_type(Study::ACTIVATE_ON_QUERY);
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kNotStartsActive, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kNotStartsActive, 1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
   }
 }
 
@@ -1401,6 +1887,9 @@ TEST_F(VariationsServiceTest,
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
 
@@ -1411,12 +1900,12 @@ TEST_F(VariationsServiceTest,
     seed.mutable_study(0)->set_consistency(Study::SESSION);
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kNotPermanentConsistency, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kNotPermanentConsistency, 1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
   }
 }
 
@@ -1441,6 +1930,9 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_AlreadyApplied) {
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   base::FieldTrial* trial =
       base::FieldTrialList::CreateFieldTrial("Killswitch", "Disabled50");
@@ -1457,12 +1949,12 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_AlreadyApplied) {
         "Killswitch", "Disabled50", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kAlreadyApplied, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kAlreadyApplied, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("Killswitch")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "Killswitch"));
   }
 
   {
@@ -1473,13 +1965,13 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_AlreadyApplied) {
         "Killswitch", "Disabled100", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Killswitch");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled100");
     EXPECT_EQ(override->overridden_trial, trial);
   }
@@ -1492,14 +1984,14 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_AlreadyApplied) {
         "Killswitch", "Disabled100", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kAlreadyApplied, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kAlreadyApplied, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     // Override should be unchanged.
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Killswitch");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled100");
     EXPECT_EQ(override->overridden_trial, trial);
   }
@@ -1514,15 +2006,149 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_AlreadyApplied) {
         "Killswitch", "Disabled50", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Killswitch");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled50");
     EXPECT_EQ(override->overridden_trial, trial);
+  }
+}
+
+// Verifies that runtime experiments with Google web experiment IDs are not
+// applied.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_RuntimeExperimentHasGoogleWebId) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  {
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "MyStudy", "Group1", {}, {kTestRuntimeFeatureA.name});
+    seed.mutable_study(0)->mutable_experiment(0)->set_google_web_experiment_id(
+        12345);
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kRuntimeExperimentHasGoogleWebId,
+        1);
+    EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
+  }
+
+  {
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "MyStudy", "Group1", {}, {kTestRuntimeFeatureA.name});
+    seed.mutable_study(0)
+        ->mutable_experiment(0)
+        ->set_google_web_trigger_experiment_id(12345);
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kRuntimeExperimentHasGoogleWebId,
+        1);
+    EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
+  }
+}
+
+// Verifies that runtime experiments with params are not applied.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_RuntimeExperimentHasParams) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  base::HistogramTester histogram_tester;
+  VariationsSeed seed = CreateTestRuntimeMutableSeed(
+      "MyStudy", "Group1", {}, {kTestRuntimeFeatureA.name});
+  Study::Experiment::Param* param =
+      seed.mutable_study(0)->mutable_experiment(0)->add_param();
+  param->set_name("param_name");
+  param->set_value("param_value");
+  service.SimulateAndApplyRuntimeMutableChanges(seed);
+  histogram_tester.ExpectUniqueSample(
+      kPrepareRuntimeMutableChangesResultMetric,
+      PrepareRuntimeMutableChangesResult::kRuntimeExperimentHasParams, 1);
+  EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+  EXPECT_FALSE(
+      base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+          "MyStudy") != nullptr);
+}
+
+// Verifies that overriding a trial with Google web experiment IDs is not
+// allowed (even if the variation ID was set on an unselected group in that
+// trial).
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_OverriddenTrialHasGoogleWebId) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  base::FieldTrial* trial =
+      base::FieldTrialList::CreateFieldTrial("MyTrial", "Group1");
+  feature_list->RegisterFieldTrialOverride(
+      kTestRuntimeFeatureA.name, base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+      trial);
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  // Associate a Google web VariationID with an unselected group in "MyTrial".
+  AssociateGoogleVariationIDForTesting(GOOGLE_WEB_PROPERTIES_ANY_CONTEXT,
+                                       "MyTrial", "UnselectedGroup", 12345);
+
+  {
+    base::HistogramTester histogram_tester;
+    VariationsSeed seed = CreateTestRuntimeMutableSeed(
+        "MyStudy", "Group1", {}, {kTestRuntimeFeatureA.name});
+    service.SimulateAndApplyRuntimeMutableChanges(seed);
+    histogram_tester.ExpectUniqueSample(
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kOverriddenTrialHasGoogleWebId, 1);
+    EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
   }
 }
 
@@ -1538,9 +2164,15 @@ TEST_F(VariationsServiceTest,
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
 
@@ -1551,13 +2183,13 @@ TEST_F(VariationsServiceTest,
         {kTestRuntimeFeatureA.name, kTestRegularFeature.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kNonRuntimeMutableFeature, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kNonRuntimeMutableFeature, 1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRegularFeature));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
   }
 }
 
@@ -1574,9 +2206,15 @@ TEST_F(VariationsServiceTest,
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->InitFromCommandLine(kTestRuntimeFeatureB.name, "");
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
@@ -1588,13 +2226,14 @@ TEST_F(VariationsServiceTest,
         {kTestRuntimeFeatureA.name, kTestRuntimeFeatureB.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kFeatureOverriddenFromCommandLine, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kFeatureOverriddenFromCommandLine,
+        1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("MyStudy")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "MyStudy"));
   }
 }
 
@@ -1622,9 +2261,15 @@ TEST_F(VariationsServiceTest,
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   base::FieldTrial* trial1 =
       base::FieldTrialList::CreateFieldTrial("Trial1", "Group1");
@@ -1646,13 +2291,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial,
+        1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchAAndB")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchAAndB"));
   }
 
   {
@@ -1662,14 +2308,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchA");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled");
     EXPECT_EQ(override->overridden_trial, trial1);
   }
@@ -1682,13 +2328,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial,
+        1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchAAndB")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchAAndB"));
   }
 
   {
@@ -1698,14 +2345,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchB");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled");
     EXPECT_EQ(override->overridden_trial, trial2);
   }
@@ -1718,13 +2365,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial,
+        1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchAAndB")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchAAndB"));
   }
 }
 
@@ -1748,9 +2396,15 @@ TEST_F(VariationsServiceTest,
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   base::FieldTrial* trial =
       base::FieldTrialList::CreateFieldTrial("Trial1", "Group1");
@@ -1767,13 +2421,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial,
+        1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchAAndB")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchAAndB"));
   }
 
   {
@@ -1783,14 +2438,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchA");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled");
     EXPECT_EQ(override->overridden_trial, trial);
   }
@@ -1803,13 +2458,14 @@ TEST_F(VariationsServiceTest,
     service.SimulateAndApplyRuntimeMutableChanges(seed);
 
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial,
+        1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchAAndB")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchAAndB"));
   }
 }
 
@@ -1827,9 +2483,15 @@ TEST_F(VariationsServiceTest,
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   base::FieldTrial* trial =
       base::FieldTrialList::CreateFieldTrial("Trial1", "Group1");
@@ -1849,13 +2511,14 @@ TEST_F(VariationsServiceTest,
         "KillswitchA", "Disabled", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kControllingTrialHasOtherFeatures, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kControllingTrialHasOtherFeatures,
+        1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchA")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchA"));
   }
 
   {
@@ -1866,14 +2529,14 @@ TEST_F(VariationsServiceTest,
         {kTestRuntimeFeatureB.name, kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchAAndB");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled");
     EXPECT_EQ(override->overridden_trial, trial);
   }
@@ -1886,18 +2549,19 @@ TEST_F(VariationsServiceTest,
         "KillswitchA", "Disable", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kControllingTrialHasOtherFeatures, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kControllingTrialHasOtherFeatures,
+        1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchA")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchA"));
     // Previous override is still active.
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchAAndB");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled");
     EXPECT_EQ(override->overridden_trial, trial);
   }
@@ -1923,6 +2587,9 @@ TEST_F(VariationsServiceTest,
   // "Trial1".
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   base::FieldTrial* trial =
       base::FieldTrialList::CreateFieldTrial("Trial1", "Group1");
@@ -1937,13 +2604,13 @@ TEST_F(VariationsServiceTest,
         "KillswitchA", "Disabled", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
-    auto override_info =
+    auto* override_info =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchA");
-    ASSERT_TRUE(override_info.has_value());
+    ASSERT_TRUE(override_info);
     EXPECT_EQ(override_info->group_name, "Disabled");
     EXPECT_EQ(override_info->overridden_trial, trial);
   }
@@ -1962,12 +2629,21 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_FeaturesWithNoTrials) {
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureC,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   scoped_feature_list.InitWithFeatureList(std::move(feature_list));
 
@@ -1980,15 +2656,15 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_FeaturesWithNoTrials) {
         {kTestRuntimeFeatureA.name, kTestRuntimeFeatureB.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureC));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchAAndB");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled50");
     EXPECT_EQ(override->overridden_trial, nullptr);
   }
@@ -2006,19 +2682,20 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_FeaturesWithNoTrials) {
          kTestRuntimeFeatureC.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kFeaturesNotControlledBySameTrial,
+        1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureC));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchABC")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchABC"));
     // Previous override is still active.
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchAAndB");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled50");
     EXPECT_EQ(override->overridden_trial, nullptr);
   }
@@ -2034,19 +2711,20 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_FeaturesWithNoTrials) {
         "KillswitchA", "DisableA", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kControllingTrialHasOtherFeatures, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kControllingTrialHasOtherFeatures,
+        1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureC));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("KillswitchA")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "KillswitchA"));
     // Previous override is still active.
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchAAndB");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled50");
     EXPECT_EQ(override->overridden_trial, nullptr);
   }
@@ -2060,15 +2738,15 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_FeaturesWithNoTrials) {
         {kTestRuntimeFeatureA.name, kTestRuntimeFeatureB.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureC));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "KillswitchAAndB");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled100");
     EXPECT_EQ(override->overridden_trial, nullptr);
   }
@@ -2088,9 +2766,15 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_TrialNameCollision) {
   auto feature_list = std::make_unique<base::FeatureList>();
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   feature_list->EnableRuntimeMutability(
       kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
       base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
   base::FieldTrial* trial1 =
       base::FieldTrialList::CreateFieldTrial("Trial1", "Group1");
@@ -2113,13 +2797,13 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_TrialNameCollision) {
         "Trial2", "Group3", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kTrialNameCollision, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kTrialNameCollision, 1);
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("Trial2")
-                     .has_value());
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "Trial2"));
   }
 
   {
@@ -2132,14 +2816,14 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_TrialNameCollision) {
         "Trial1", "Group3", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Trial1");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Group3");
     EXPECT_EQ(override->overridden_trial, trial1);
   }
@@ -2153,17 +2837,17 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_TrialNameCollision) {
         "Killswitch", "Disabled50", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("Trial1")
-                     .has_value());
-    auto override =
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "Trial1"));
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Killswitch");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled50");
     EXPECT_EQ(override->overridden_trial, trial1);
   }
@@ -2177,15 +2861,15 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_TrialNameCollision) {
         "Killswitch", "DisableB", {}, {kTestRuntimeFeatureB.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kTrialNameCollision, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kTrialNameCollision, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
     // The previously existing override should be unchanged.
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Killswitch");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled50");
     EXPECT_EQ(override->overridden_trial, trial1);
   }
@@ -2200,14 +2884,14 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_TrialNameCollision) {
         "Killswitch", "Disabled100", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    auto override =
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Killswitch");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled100");
     EXPECT_EQ(override->overridden_trial, trial1);
   }
@@ -2222,20 +2906,630 @@ TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_TrialNameCollision) {
         "Trial1", "Disabled", {}, {kTestRuntimeFeatureA.name});
     service.SimulateAndApplyRuntimeMutableChanges(seed);
     histogram_tester.ExpectUniqueSample(
-        kApplyRuntimeMutableChangesResultMetric,
-        ApplyRuntimeMutableChangesResult::kSuccess, 1);
+        kPrepareRuntimeMutableChangesResultMetric,
+        PrepareRuntimeMutableChangesResult::kSuccess, 1);
     EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
     EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
-    EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
-                     ->GetRuntimeOverride("Killswitch")
-                     .has_value());
-    auto override =
+    EXPECT_FALSE(
+        base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+            "Killswitch"));
+    auto* override =
         base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
             "Trial1");
-    ASSERT_TRUE(override.has_value());
+    ASSERT_TRUE(override);
     EXPECT_EQ(override->group_name, "Disabled");
     EXPECT_EQ(override->overridden_trial, trial1);
   }
+}
+
+// Verifies that the "SeedRolloutRuntimeMutable" study is processed first during
+// SimulateAndApplyRuntimeMutableChanges.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_RuntimeMonitoringStudyProcessedFirst) {
+  EXPECT_STREQ(kRuntimeMonitoringStudyName, "SeedRolloutRuntimeMutable");
+
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureC,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  class TestObserver : public base::RuntimeFieldTrialOverrides::Observer {
+   public:
+    void OnRuntimeFieldTrialOverride(
+        const base::RuntimeFieldTrialInfo& override_info,
+        std::string_view previous_override_trial_name) override {
+      applied_order.push_back(override_info.trial_name);
+    }
+    std::vector<std::string> applied_order;
+  };
+
+  TestObserver observer;
+  base::RuntimeFieldTrialOverrides::GetInstance()->AddObserver(&observer);
+
+  base::HistogramTester histogram_tester;
+  VariationsSeed seed;
+  *seed.add_study() = *CreateTestRuntimeMutableSeed("Study1", "Group1", {},
+                                                    {kTestRuntimeFeatureA.name})
+                           .mutable_study(0);
+  *seed.add_study() = *CreateTestRuntimeMutableSeed("Study2", "Group2", {},
+                                                    {kTestRuntimeFeatureB.name})
+                           .mutable_study(0);
+  *seed.add_study() = *CreateTestRuntimeMutableSeed(kRuntimeMonitoringStudyName,
+                                                    "GroupRollout", {}, {})
+                           .mutable_study(0);
+  *seed.add_study() = *CreateTestRuntimeMutableSeed("Study3", "Group3", {},
+                                                    {kTestRuntimeFeatureC.name})
+                           .mutable_study(0);
+
+  service.SimulateAndApplyRuntimeMutableChanges(seed);
+
+  // The `kRuntimeMonitoringStudyName` study should have been applied first,
+  // and the other studies should have been applied in their original relative
+  // order.
+  EXPECT_THAT(observer.applied_order,
+              testing::ElementsAre(kRuntimeMonitoringStudyName, "Study1",
+                                   "Study2", "Study3"));
+
+  auto* rollout_override =
+      base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+          kRuntimeMonitoringStudyName);
+  ASSERT_TRUE(rollout_override);
+  EXPECT_EQ(rollout_override->group_name, "GroupRollout");
+  EXPECT_EQ(rollout_override->overridden_trial, nullptr);
+
+  base::RuntimeFieldTrialOverrides::GetInstance()->RemoveObserver(&observer);
+}
+
+// Verifies that `base::RuntimeFieldTrialOverrides::Observer`s, which are
+// notified synchronously from within the mutation phase, observe the *new*
+// feature state (i.e. the feature states are updated before the field trial
+// override is applied).
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_ObserverSeesUpdatedFeatureState) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  ASSERT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+
+  class TestObserver : public base::RuntimeFieldTrialOverrides::Observer {
+   public:
+    void OnRuntimeFieldTrialOverride(
+        const base::RuntimeFieldTrialInfo& override_info,
+        std::string_view previous_override_trial_name) override {
+      notified = true;
+      feature_enabled = base::FeatureList::IsEnabled(kTestRuntimeFeatureA);
+      auto override_info_opt =
+          base::FeatureList::GetInstance()
+              ->GetAssociatedRuntimeFieldTrialOverrideInfoByFeatureName(
+                  kTestRuntimeFeatureA.name);
+      CHECK(override_info_opt.has_value())
+          << kTestRuntimeFeatureA.name
+          << " is not registered as runtime-mutable.";
+      CHECK(override_info_opt.value())
+          << "Observers must not be notified before the runtime override for "
+          << kTestRuntimeFeatureA.name << " has been applied.";
+      associated_trial_name = override_info_opt.value()->trial_name;
+    }
+
+    bool notified = false;
+    // The state observed from within `OnRuntimeFieldTrialOverride()`.
+    bool feature_enabled = true;
+    std::string associated_trial_name;
+  };
+
+  TestObserver observer;
+  base::RuntimeFieldTrialOverrides::GetInstance()->AddObserver(&observer);
+
+  VariationsSeed seed = CreateTestRuntimeMutableSeed(
+      "Study1", "Group1", {}, {kTestRuntimeFeatureA.name});
+  service.SimulateAndApplyRuntimeMutableChanges(seed);
+
+  EXPECT_TRUE(observer.notified);
+  // The feature state must already reflect the killswitch when the observer is
+  // notified.
+  EXPECT_FALSE(observer.feature_enabled);
+  EXPECT_EQ(observer.associated_trial_name, "Study1");
+  EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+
+  base::RuntimeFieldTrialOverrides::GetInstance()->RemoveObserver(&observer);
+}
+
+// Verifies that across multiple studies, all pre-mutation callbacks are run
+// before any mutations (FieldTrial override and feature state update), and all
+// mutations are applied before any post-mutation callbacks are run.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_CallbackOrderAcrossMultipleStudies) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  std::vector<std::string> event_log;
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [&event_log](std::reference_wrapper<const base::Feature> feature,
+                       std::string_view study_name, std::string_view group_name,
+                       base::FeatureList::OverrideState state) {
+            event_log.push_back("A_pre");
+            EXPECT_EQ(study_name, "Study1");
+            EXPECT_EQ(group_name, "Group1");
+            EXPECT_EQ(state, base::FeatureList::OVERRIDE_DISABLE_FEATURE);
+            // Neither feature should have been mutated yet.
+            EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+            EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
+            EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
+                             ->GetRuntimeOverride("Study1"));
+            EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
+                             ->GetRuntimeOverride("Study2"));
+          }),
+      /*post_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [&event_log](std::reference_wrapper<const base::Feature> feature,
+                       std::string_view study_name, std::string_view group_name,
+                       base::FeatureList::OverrideState state) {
+            event_log.push_back("A_post");
+            EXPECT_EQ(study_name, "Study1");
+            EXPECT_EQ(group_name, "Group1");
+            EXPECT_EQ(state, base::FeatureList::OVERRIDE_DISABLE_FEATURE);
+            // All mutations should have been applied already.
+            EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+            EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
+            EXPECT_TRUE(base::RuntimeFieldTrialOverrides::GetInstance()
+                            ->GetRuntimeOverride("Study1"));
+            EXPECT_TRUE(base::RuntimeFieldTrialOverrides::GetInstance()
+                            ->GetRuntimeOverride("Study2"));
+          }));
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureB,
+      /*pre_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [&event_log](std::reference_wrapper<const base::Feature> feature,
+                       std::string_view study_name, std::string_view group_name,
+                       base::FeatureList::OverrideState state) {
+            event_log.push_back("B_pre");
+            EXPECT_EQ(study_name, "Study2");
+            EXPECT_EQ(group_name, "Group2");
+            EXPECT_EQ(state, base::FeatureList::OVERRIDE_DISABLE_FEATURE);
+            // Neither feature should have been mutated yet.
+            EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+            EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
+            EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
+                             ->GetRuntimeOverride("Study1"));
+            EXPECT_FALSE(base::RuntimeFieldTrialOverrides::GetInstance()
+                             ->GetRuntimeOverride("Study2"));
+          }),
+      /*post_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [&event_log](std::reference_wrapper<const base::Feature> feature,
+                       std::string_view study_name, std::string_view group_name,
+                       base::FeatureList::OverrideState state) {
+            event_log.push_back("B_post");
+            EXPECT_EQ(study_name, "Study2");
+            EXPECT_EQ(group_name, "Group2");
+            EXPECT_EQ(state, base::FeatureList::OVERRIDE_DISABLE_FEATURE);
+            // All mutations should have been applied already.
+            EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+            EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureB));
+            EXPECT_TRUE(base::RuntimeFieldTrialOverrides::GetInstance()
+                            ->GetRuntimeOverride("Study1"));
+            EXPECT_TRUE(base::RuntimeFieldTrialOverrides::GetInstance()
+                            ->GetRuntimeOverride("Study2"));
+          }));
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  base::HistogramTester histogram_tester;
+  VariationsSeed seed;
+  *seed.add_study() = *CreateTestRuntimeMutableSeed("Study1", "Group1", {},
+                                                    {kTestRuntimeFeatureA.name})
+                           .mutable_study(0);
+  *seed.add_study() = *CreateTestRuntimeMutableSeed("Study2", "Group2", {},
+                                                    {kTestRuntimeFeatureB.name})
+                           .mutable_study(0);
+
+  service.SimulateAndApplyRuntimeMutableChanges(seed);
+
+  EXPECT_THAT(event_log,
+              testing::ElementsAre("A_pre", "B_pre", "A_post", "B_post"));
+  histogram_tester.ExpectBucketCount(
+      kPrepareRuntimeMutableChangesResultMetric,
+      PrepareRuntimeMutableChangesResult::kSuccess, 2);
+  histogram_tester.ExpectTotalCount(
+      kApplyRuntimeMutableChangesValidationFailedStudyNameMetric, 0);
+}
+
+// Verifies that right before runtime mutable mutations are applied, the UMA log
+// is rotated (closed and reopened) via the client. Also verifies that it is not
+// rotated if there are no prepared changes or conflicting changes.
+TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_RotatesUmaLog) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  std::vector<std::string> event_log;
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->InitFromCommandLine(
+      "VariationsRuntimeMutability:rotate_uma_log/true",
+      base::features::kFeatureParamWithCache.name);
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [&event_log, &service](
+              std::reference_wrapper<const base::Feature> feature,
+              std::string_view study_name, std::string_view group_name,
+              base::FeatureList::OverrideState state) {
+            event_log.push_back("pre_mutation");
+            // Before mutations are applied, RotateUmaLogForRuntimeMutability
+            // should not have been called yet.
+            EXPECT_EQ(service.client()
+                          ->rotate_uma_log_for_runtime_mutability_call_count(),
+                      0);
+            EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+          }),
+      /*post_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [&event_log, &service](
+              std::reference_wrapper<const base::Feature> feature,
+              std::string_view study_name, std::string_view group_name,
+              base::FeatureList::OverrideState state) {
+            event_log.push_back("post_mutation");
+            // After mutations are applied, RotateUmaLogForRuntimeMutability
+            // should have been called exactly once.
+            EXPECT_EQ(service.client()
+                          ->rotate_uma_log_for_runtime_mutability_call_count(),
+                      1);
+            EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+          }));
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  // Case 1: Empty prepared changes (e.g. no eligible studies in seed).
+  // RotateUmaLogForRuntimeMutability should not be called.
+  {
+    base::HistogramTester histogram_tester;
+    VariationsSeed empty_seed;
+    service.SimulateAndApplyRuntimeMutableChanges(empty_seed);
+    EXPECT_EQ(
+        service.client()->rotate_uma_log_for_runtime_mutability_call_count(),
+        0);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesTimeMetric, 1);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesRotateUmaLogResultMetric, 0);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesRotateUmaLogTimeMetric, 0);
+  }
+
+  // Case 2: Conflicting changes. RotateUmaLogForRuntimeMutability should not be
+  // called.
+  {
+    base::HistogramTester histogram_tester;
+    VariationsSeed conflicting_seed;
+    *conflicting_seed.add_study() =
+        *CreateTestRuntimeMutableSeed("Study1", "Group1", {},
+                                      {kTestRuntimeFeatureA.name})
+             .mutable_study(0);
+    *conflicting_seed.add_study() =
+        *CreateTestRuntimeMutableSeed("Study2", "Group2", {},
+                                      {kTestRuntimeFeatureA.name})
+             .mutable_study(0);
+    service.SimulateAndApplyRuntimeMutableChanges(conflicting_seed);
+    EXPECT_EQ(
+        service.client()->rotate_uma_log_for_runtime_mutability_call_count(),
+        0);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesTimeMetric, 1);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesRotateUmaLogResultMetric, 0);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesRotateUmaLogTimeMetric, 0);
+  }
+
+  // Case 3: Valid changes. RotateUmaLogForRuntimeMutability should be called
+  // exactly once, right after pre-mutation callbacks and right before
+  // mutations are applied.
+  {
+    base::HistogramTester histogram_tester;
+    VariationsSeed valid_seed = CreateTestRuntimeMutableSeed(
+        "Study1", "Group1", {}, {kTestRuntimeFeatureA.name});
+    service.SimulateAndApplyRuntimeMutableChanges(valid_seed);
+    EXPECT_THAT(event_log,
+                testing::ElementsAre("pre_mutation", "post_mutation"));
+    EXPECT_EQ(
+        service.client()->rotate_uma_log_for_runtime_mutability_call_count(),
+        1);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesTimeMetric, 1);
+    histogram_tester.ExpectUniqueSample(
+        kSimulateAndApplyRuntimeMutableChangesRotateUmaLogResultMetric,
+        metrics::MetricsService::RotateUmaLogResult::kSuccess, 1);
+    histogram_tester.ExpectTotalCount(
+        kSimulateAndApplyRuntimeMutableChangesRotateUmaLogTimeMetric, 1);
+  }
+}
+
+// Verifies that when the rotate_uma_log param is false (the default),
+// RotateUmaLogForRuntimeMutability is not called when applying mutations.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_RotateUmaLogDisabledByDefault) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->InitFromCommandLine("VariationsRuntimeMutability", "");
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/base::DoNothing(),
+      /*post_mutation_callback=*/base::DoNothing());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  base::HistogramTester histogram_tester;
+  VariationsSeed valid_seed = CreateTestRuntimeMutableSeed(
+      "Study1", "Group1", {}, {kTestRuntimeFeatureA.name});
+  service.SimulateAndApplyRuntimeMutableChanges(valid_seed);
+
+  EXPECT_FALSE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+  EXPECT_EQ(
+      service.client()->rotate_uma_log_for_runtime_mutability_call_count(), 0);
+  histogram_tester.ExpectTotalCount(
+      kSimulateAndApplyRuntimeMutableChangesRotateUmaLogResultMetric, 0);
+  histogram_tester.ExpectTotalCount(
+      kSimulateAndApplyRuntimeMutableChangesRotateUmaLogTimeMetric, 0);
+}
+
+// Verifies that when RotateUmaLogForRuntimeMutability returns a non-success
+// result, RotateUmaLogResult records that result and RotateUmaLogTime is not
+// recorded.
+TEST_F(VariationsServiceTest, ApplyRuntimeMutableChanges_RotateUmaLogFails) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+  service.client()->set_rotate_uma_log_result(
+      metrics::MetricsService::RotateUmaLogResult::kTooEarly);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->InitFromCommandLine(
+      "VariationsRuntimeMutability:rotate_uma_log/true",
+      base::features::kFeatureParamWithCache.name);
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/base::DoNothing(),
+      /*post_mutation_callback=*/base::DoNothing());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  base::HistogramTester histogram_tester;
+  VariationsSeed valid_seed = CreateTestRuntimeMutableSeed(
+      "Study1", "Group1", {}, {kTestRuntimeFeatureA.name});
+  service.SimulateAndApplyRuntimeMutableChanges(valid_seed);
+
+  EXPECT_EQ(
+      service.client()->rotate_uma_log_for_runtime_mutability_call_count(), 1);
+  histogram_tester.ExpectUniqueSample(
+      kSimulateAndApplyRuntimeMutableChangesRotateUmaLogResultMetric,
+      metrics::MetricsService::RotateUmaLogResult::kTooEarly, 1);
+  histogram_tester.ExpectTotalCount(
+      kSimulateAndApplyRuntimeMutableChangesRotateUmaLogTimeMetric, 0);
+}
+
+// Verifies that if post-mutation validation fails, the study name hash is
+// emitted to Variations.ApplyRuntimeMutableChanges.ValidationFailedStudyName.
+//
+// This test simulates a corrupted mutation by injecting a post-mutation
+// callback that actively subverts the freshly-created RuntimeFieldTrialInfo
+// struct's group_name. VariationsService iterates over the live overrides
+// during its final validation pass, detects the mismatch between the expected
+// "Group1" and the corrupted group name, and logs the telemetry failure.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_ValidationFailedTelemetry) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback(),
+      /*post_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [](std::reference_wrapper<const base::Feature> feature,
+             std::string_view study_name, std::string_view group_name,
+             base::FeatureList::OverrideState state) {
+            // Tamper with the runtime override to simulate a corrupted state.
+            auto override_info =
+                base::FeatureList::GetInstance()
+                    ->GetAssociatedRuntimeFieldTrialOverrideInfoByFeatureName(
+                        feature.get().name);
+            CHECK(override_info.has_value())
+                << feature.get().name
+                << " is not registered as runtime-mutable.";
+            CHECK(override_info.value())
+                << "Post-mutation callbacks must not run before the runtime "
+                   "override for "
+                << feature.get().name << " has been applied.";
+            const_cast<std::string&>(override_info.value()->group_name) =
+                "CorruptedGroup";
+          }));
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  base::HistogramTester histogram_tester;
+  VariationsSeed seed = CreateTestRuntimeMutableSeed(
+      "Study1", "Group1", {}, {kTestRuntimeFeatureA.name});
+
+  service.SimulateAndApplyRuntimeMutableChanges(seed);
+
+  histogram_tester.ExpectUniqueSample(
+      kPrepareRuntimeMutableChangesResultMetric,
+      PrepareRuntimeMutableChangesResult::kSuccess, 1);
+  histogram_tester.ExpectUniqueSample(
+      kApplyRuntimeMutableChangesValidationFailedStudyNameMetric,
+      static_cast<int>(variations::HashName("Study1")), 1);
+}
+
+// Verifies that if multiple studies in the same seed contain conflicting
+// changes (e.g. overlapping features), the batch is rejected and
+// Variations.ApplyRuntimeMutableChanges.HasConflictingChanges records true.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_HasConflictingChanges_OverlappingFeatures) {
+  TestVariationsService service(
+      std::make_unique<web_resource::TestRequestAllowedNotifier>(
+          &prefs_, network_tracker_),
+      &prefs_, GetMetricsStateManager(), true);
+
+  bool callback_called = false;
+  base::test::ScopedFeatureList scoped_feature_list;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  feature_list->EnableRuntimeMutability(
+      kTestRuntimeFeatureA,
+      /*pre_mutation_callback=*/
+      base::BindLambdaForTesting(
+          [&callback_called](
+              std::reference_wrapper<const base::Feature> feature,
+              std::string_view study_name, std::string_view group_name,
+              base::FeatureList::OverrideState state) {
+            callback_called = true;
+          }),
+      /*post_mutation_callback=*/
+      base::FeatureList::OnRuntimeMutableFeatureStateChangedCallback());
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  base::HistogramTester histogram_tester;
+  VariationsSeed seed;
+  *seed.add_study() = *CreateTestRuntimeMutableSeed("Study1", "Group1", {},
+                                                    {kTestRuntimeFeatureA.name})
+                           .mutable_study(0);
+  *seed.add_study() = *CreateTestRuntimeMutableSeed("Study2", "Group2", {},
+                                                    {kTestRuntimeFeatureA.name})
+                           .mutable_study(0);
+
+  service.SimulateAndApplyRuntimeMutableChanges(seed);
+
+  // Both studies independently succeeded in preparation.
+  histogram_tester.ExpectBucketCount(
+      kPrepareRuntimeMutableChangesResultMetric,
+      PrepareRuntimeMutableChangesResult::kSuccess, 2);
+  // Conflict was detected before mutations; batch aborted.
+  histogram_tester.ExpectUniqueSample(
+      kApplyRuntimeMutableChangesHasConflictingChangesMetric, true, 1);
+  EXPECT_FALSE(callback_called);
+  EXPECT_TRUE(base::FeatureList::IsEnabled(kTestRuntimeFeatureA));
+  EXPECT_FALSE(
+      base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+          "Study1"));
+  EXPECT_FALSE(
+      base::RuntimeFieldTrialOverrides::GetInstance()->GetRuntimeOverride(
+          "Study2"));
+}
+
+// Verifies that HasConflictingRuntimeMutableChanges detects overlapping study
+// names between prepared changes. Note that duplicate study names in a seed are
+// filtered out earlier by FilterAndValidateStudies(), but
+// HasConflictingRuntimeMutableChanges verifies this as defense-in-depth.
+TEST_F(VariationsServiceTest,
+       ApplyRuntimeMutableChanges_HasConflictingChanges_OverlappingStudyNames) {
+  VariationsService::RuntimeMutableChanges c1;
+  c1.study_name = "Study1";
+  c1.feature_names = {kTestRuntimeFeatureA.name};
+  VariationsService::RuntimeMutableChanges c2;
+  c2.study_name = "Study1";
+  c2.feature_names = {kTestRuntimeFeatureB.name};
+  std::vector<VariationsService::RuntimeMutableChanges> changes;
+  changes.push_back(std::move(c1));
+  changes.push_back(std::move(c2));
+  EXPECT_TRUE(VariationsService::HasConflictingRuntimeMutableChanges(changes));
+}
+
+TEST_F(VariationsServiceTest,
+       HasConflictingRuntimeMutableChanges_OverlappingTrialsToOverride) {
+  base::FieldTrial* trial =
+      base::FieldTrialList::CreateFieldTrial("Trial", "Group");
+  VariationsService::RuntimeMutableChanges c1;
+  c1.study_name = "Study1";
+  c1.trial_to_override = trial;
+  VariationsService::RuntimeMutableChanges c2;
+  c2.study_name = "Study2";
+  c2.trial_to_override = trial;
+  std::vector<VariationsService::RuntimeMutableChanges> changes;
+  changes.push_back(std::move(c1));
+  changes.push_back(std::move(c2));
+  EXPECT_TRUE(VariationsService::HasConflictingRuntimeMutableChanges(changes));
+}
+
+TEST_F(VariationsServiceTest,
+       HasConflictingRuntimeMutableChanges_OverlappingPreviousOverrides) {
+  VariationsService::RuntimeMutableChanges c1;
+  c1.study_name = "Study1";
+  c1.previous_override_to_replace = "Override1";
+  VariationsService::RuntimeMutableChanges c2;
+  c2.study_name = "Study2";
+  c2.previous_override_to_replace = "Override1";
+  std::vector<VariationsService::RuntimeMutableChanges> changes;
+  changes.push_back(std::move(c1));
+  changes.push_back(std::move(c2));
+  EXPECT_TRUE(VariationsService::HasConflictingRuntimeMutableChanges(changes));
+}
+
+TEST_F(VariationsServiceTest, HasConflictingRuntimeMutableChanges_NoConflicts) {
+  VariationsService::RuntimeMutableChanges c1;
+  c1.study_name = "Study1";
+  c1.feature_names = {kTestRuntimeFeatureA.name};
+  c1.previous_override_to_replace = "Override1";
+  VariationsService::RuntimeMutableChanges c2;
+  c2.study_name = "Study2";
+  c2.feature_names = {kTestRuntimeFeatureB.name};
+  c2.previous_override_to_replace = "Override2";
+  std::vector<VariationsService::RuntimeMutableChanges> changes;
+  changes.push_back(std::move(c1));
+  changes.push_back(std::move(c2));
+  EXPECT_FALSE(VariationsService::HasConflictingRuntimeMutableChanges(changes));
 }
 
 // TODO(isherman): Add an integration test for saving and loading a safe seed,

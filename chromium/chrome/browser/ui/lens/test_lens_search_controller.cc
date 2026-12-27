@@ -19,6 +19,7 @@
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/variations/variations_client.h"
+#include "content/public/browser/navigation_controller.h"
 
 namespace lens {
 
@@ -96,6 +97,7 @@ MockLensSearchController::MockLensSearchController(tabs::TabInterface* tab)
       .WillByDefault([this](lens::LensOverlayDismissalSource dismissal_source) {
         LensSearchController::CloseLensSync(dismissal_source);
       });
+  ON_CALL(*this, IsCurrentTabSameOrigin()).WillByDefault(testing::Return(true));
 }
 
 MockLensSearchController::~MockLensSearchController() = default;
@@ -194,7 +196,9 @@ FakeLensQueryFlowRouter::FakeLensQueryFlowRouter(
           fake_tab_interface_.get());
 }
 
-FakeLensQueryFlowRouter::~FakeLensQueryFlowRouter() = default;
+FakeLensQueryFlowRouter::~FakeLensQueryFlowRouter() {
+  reset_context_upload_status_observation();
+}
 
 bool FakeLensQueryFlowRouter::IsActiveTabContextEligible() const {
   return true;

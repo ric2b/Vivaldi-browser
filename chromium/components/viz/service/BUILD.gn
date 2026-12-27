@@ -468,8 +468,6 @@ viz_component("service") {
 
   if (use_ozone) {
     sources += [
-      "display/overlay_processor_delegated.cc",
-      "display/overlay_processor_delegated.h",
       "display/overlay_processor_delegated_support.cc",
       "display/overlay_processor_delegated_support.h",
       "display/overlay_processor_ozone.cc",
@@ -583,6 +581,12 @@ viz_component("service") {
         "display_embedder/skia_output_device_dawn.h",
       ]
     }
+    if (is_win) {
+      sources += [
+        "display_embedder/skia_output_device_dawn_d3d11_blt_mode.cc",
+        "display_embedder/skia_output_device_dawn_d3d11_blt_mode.h",
+      ]
+    }
     public_deps += [ "//third_party/dawn/include/dawn:headers" ]
 
     deps += [
@@ -670,6 +674,7 @@ viz_source_set("unit_tests") {
     "main/viz_main_impl_unittest.cc",
     "performance_hint/boost_manager_unittest.cc",
     "surfaces/referenced_surface_tracker_unittest.cc",
+    "surfaces/surface_dependency_deadline_unittest.cc",
     "surfaces/surface_saved_frame_unittest.cc",
     "surfaces/surface_unittest.cc",
     "transitions/transferable_resource_tracker_unittest.cc",
@@ -787,13 +792,6 @@ viz_source_set("unit_tests") {
       "input/viz_touch_state_handler_unittest.cc",
     ]
     deps += [ "//ui/events:motionevent_jni_headers" ]
-  }
-
-  if (enable_vulkan) {
-    deps += [
-      "//gpu/vulkan:test_support",
-      "//gpu/vulkan/init",
-    ]
   }
 }
 

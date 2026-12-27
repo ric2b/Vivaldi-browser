@@ -30,6 +30,7 @@
 
 #include "base/auto_reset.h"
 #include "base/containers/span.h"
+#include "base/feature_list.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory_coordinator/memory_consumer.h"
 #include "base/task/single_thread_task_runner.h"
@@ -71,6 +72,11 @@ class Clock;
 }
 
 namespace blink {
+
+PLATFORM_EXPORT BASE_DECLARE_FEATURE(
+    kPreventExtensionResourceFetchAcrossIsolatedWorlds);
+PLATFORM_EXPORT BASE_DECLARE_FEATURE(
+    kPreventCrossWorldServiceWorkerResourceReuse);
 
 class BackgroundResponseProcessorFactory;
 class BlobDataHandle;
@@ -165,6 +171,10 @@ class PLATFORM_EXPORT Resource : public GarbageCollected<Resource>,
 
     // Match fails because it's a cross-world service worker resource request.
     kCrossWorldServiceWorkerResourceMismatch,
+
+    // Match fails because the response status code is 304 (Not Modified)
+    // without a body, but all other request parameters matched.
+    k304NotModified,
   };
 
   Resource(const Resource&) = delete;

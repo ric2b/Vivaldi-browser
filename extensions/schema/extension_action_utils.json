@@ -1,5 +1,4 @@
 // Copyright 2015 Vivaldi Technologies AS. All rights reserved.
-
 [
   {
     "namespace": "extensionActionUtils",
@@ -8,25 +7,39 @@
       {
         "id": "ActionType",
         "type": "string",
-        "enum": [ "browser", "page" ],
+        "enum": [
+          "browser",
+          "page"
+        ],
         "description": "browser- or pageAction."
       },
       {
         "id": "ExtensionType",
         "type": "string",
-        "enum": [ "extensionAction", "componentAction" ],
+        "enum": [
+          "extensionAction",
+          "componentAction"
+        ],
         "description": "Regular extension- or componentAction. Component actions will go through ToolbarActionViewController"
       },
       {
         "id": "MenuType",
         "type": "string",
-        "enum": [ "normal", "checkbox", "radio", "separator" ],
+        "enum": [
+          "normal",
+          "checkbox",
+          "radio",
+          "separator"
+        ],
         "description": "What type of menu item."
       },
       {
         "id": "GlobalErrorType",
         "type": "string",
-        "enum": [ "installed", "upgrade" ],
+        "enum": [
+          "installed",
+          "upgrade"
+        ],
         "description": "Type of global error. Disabled because of permission increase, or installed by third-party."
       },
       {
@@ -59,24 +72,11 @@
           },
           "submenu": {
             "type": "array",
-            "items": { "$ref": "MenuItem" },
+            "items": {
+              "$ref": "MenuItem"
+            },
             "optional": true,
             "description": "Sub menu items if the extension supplies a custom menu."
-          }
-        }
-      },
-      {
-        "id": "SidePanelInfo",
-        "type": "object",
-        "description": "Side Panel description (if exists).",
-        "properties": {
-          "url": {
-            "type": "string",
-            "description": "Side Panel URL."
-          },
-          "activeUrl": {
-            "type": "string",
-            "description": "Side Panel URL."
           }
         }
       },
@@ -91,15 +91,10 @@
           },
           "path": {
             "optional": true,
-            "description": "The path to the side panel HTML file to use. This must be a local resource within the extension package.",
+            "description": "The name of the side panel HTML file to use, without the extension id.",
             "type": "string"
           },
           "extensionId": {
-            "optional": true,
-            "description": "The path to the side panel HTML file to use. This must be a local resource within the extension package.",
-            "type": "string"
-          },
-          "resourceUrl": {
             "optional": true,
             "description": "The path to the side panel HTML file to use. This must be a local resource within the extension package.",
             "type": "string"
@@ -108,6 +103,23 @@
             "optional": true,
             "description": "Whether the side panel should be enabled. This is optional. The default value is true.",
             "type": "boolean"
+          }
+        }
+      },
+      {
+        "id": "SidePanelInfo",
+        "type": "object",
+        "description": "Side Panel (if exists).",
+        "properties": {
+          "defaultPath": {
+            "optional": true,
+            "description": "The side panel default path, from the side_panel key of manifest.json.",
+            "type": "string"
+          },
+          "options": {
+            "optional": true,
+            "$ref": "SidePanelOptions",
+            "description": "The side panel options, as last set by chrome.sidePanel.setOptions()."
           }
         }
       },
@@ -244,7 +256,7 @@
         "type": "object",
         "description": "Describes action when the extension button is clicked",
         "properties": {
-          "extensionId" : {
+          "extensionId": {
             "type": "string",
             "optional": true,
             "description": "Related extensionId"
@@ -274,7 +286,9 @@
             {
               "name": "results",
               "type": "array",
-              "items": { "$ref": "ExtensionInfo" }
+              "items": {
+                "$ref": "ExtensionInfo"
+              }
             }
           ]
         }
@@ -357,7 +371,9 @@
             {
               "name": "items",
               "type": "array",
-              "items": { "$ref": "MenuItem" },
+              "items": {
+                "$ref": "MenuItem"
+              },
               "description": "Menu items if the extension supplies a custom menu."
             }
           ]
@@ -424,7 +440,9 @@
             {
               "name": "items",
               "type": "array",
-              "items": { "$ref": "ExtensionInstallError" },
+              "items": {
+                "$ref": "ExtensionInstallError"
+              },
               "description": "Errors triggered before the window was shown."
             }
           ]

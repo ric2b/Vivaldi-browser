@@ -6,21 +6,18 @@ import {assert} from 'chai';
 import sinon from 'sinon';
 
 import * as Host from '../../../core/host/host.js';
-import * as Platform from '../../../core/platform/platform.js';
-import * as SDK from '../../../core/sdk/sdk.js';
+import type * as SDK from '../../../core/sdk/sdk.js';
 import * as TextUtils from '../../../core/text_utils/text_utils.js';
 import type * as Protocol from '../../../generated/protocol.js';
 import {mockAidaClient} from '../../../testing/AiAssistanceHelpers.js';
 import {deinitializeGlobalVars, updateHostConfig} from '../../../testing/EnvironmentHelpers.js';
+import {createNetworkRequest} from '../../../testing/NetworkRequestHelpers.js';
 import {setupSettingsHooks} from '../../../testing/SettingsHelpers.js';
 import {SnapshotTester} from '../../../testing/SnapshotTester.js';
 import {TestUniverse} from '../../../testing/TestUniverse.js';
-import * as RenderCoordinator from '../../../ui/components/render_coordinator/render_coordinator.js';
 import * as Logs from '../../logs/logs.js';
 import * as NetworkTimeCalculator from '../../network_time_calculator/network_time_calculator.js';
 import {AiAgent, NetworkAgent, RequestContext} from '../ai_assistance.js';
-
-const {urlString} = Platform.DevToolsPath;
 
 describe('NetworkAgent', function() {
   setupSettingsHooks();
@@ -41,8 +38,7 @@ describe('NetworkAgent', function() {
     sinon.stub(Logs.NetworkLog.NetworkLog, 'instance').returns(universe.networkLog);
   });
 
-  afterEach(async () => {
-    await RenderCoordinator.done();
+  after(async () => {
     await deinitializeGlobalVars();
   });
 
@@ -94,51 +90,66 @@ describe('NetworkAgent', function() {
     } as unknown as Protocol.Network.ResourceTiming;
 
     beforeEach(() => {
-      selectedNetworkRequest = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId, urlString`https://www.example.com`, urlString``, null, null, null);
-      selectedNetworkRequest.statusCode = 200;
-      selectedNetworkRequest.setRequestHeaders([{name: 'content-type', value: 'bar1'}]);
-      selectedNetworkRequest.responseHeaders =
-          [{name: 'content-type', value: 'bar2'}, {name: 'x-forwarded-for', value: 'bar3'}];
-      selectedNetworkRequest.timing = timingInfo;
-      selectedNetworkRequest.requestContentData = () => {
-        return Promise.resolve(
-            new TextUtils.ContentData.ContentData(exampleResponse, false, 'application/json', 'utf-8'));
-      };
-      const initiatorNetworkRequest = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId, urlString`https://www.initiator.com`, urlString``, null, null,
-          null);
-      const initiatedNetworkRequest1 = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId, urlString`https://www.example.com/1`, urlString``, null, null,
-          null);
-      const initiatedNetworkRequest2 = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId, urlString`https://www.example.com/2`, urlString``, null, null,
-          null);
+      selectedNetworkRequest = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://www.example.com',
+        documentURL: 'https://www.example.com',
+        statusCode: 200,
+        requestHeaders: [{name: 'content-type', value: 'bar1'}],
+        responseHeaders: [{name: 'content-type', value: 'bar2'}, {name: 'x-forwarded-for', value: 'bar3'}],
+        timing: timingInfo,
+        contentData: () =>
+            Promise.resolve(new TextUtils.ContentData.ContentData(exampleResponse, false, 'application/json', 'utf-8')),
+      });
+      const initiatorNetworkRequest = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://www.initiator.com',
+        documentURL: 'https://www.example.com',
+      });
+      const initiatedNetworkRequest1 = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://www.example.com/1',
+        documentURL: 'https://www.example.com',
+      });
+      const initiatedNetworkRequest2 = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://www.example.com/2',
+        documentURL: 'https://www.example.com',
+      });
 
-      sinon.stub(universe.networkLog, 'initiatorGraphForRequest')
-          .withArgs(selectedNetworkRequest)
-          .returns({
+      const initiatorGraphStub = sinon.stub(universe.networkLog, 'initiatorGraphForRequest');
+      initiatorGraphStub.callsFake((req: SDK.NetworkRequest.NetworkRequest) => {
+        if (req === selectedNetworkRequest) {
+          return {
             initiators: new Set([selectedNetworkRequest, initiatorNetworkRequest]),
             initiated: new Map([
               [selectedNetworkRequest, initiatorNetworkRequest],
               [initiatedNetworkRequest1, selectedNetworkRequest],
               [initiatedNetworkRequest2, selectedNetworkRequest],
             ]),
-          })
-          .withArgs(initiatedNetworkRequest1)
-          .returns({
+          };
+        }
+        if (req === initiatedNetworkRequest1) {
+          return {
             initiators: new Set([]),
             initiated: new Map([
               [initiatedNetworkRequest1, selectedNetworkRequest],
             ]),
-          })
-          .withArgs(initiatedNetworkRequest2)
-          .returns({
+          };
+        }
+        if (req === initiatedNetworkRequest2) {
+          return {
             initiators: new Set([]),
             initiated: new Map([
               [initiatedNetworkRequest2, selectedNetworkRequest],
             ]),
-          });
+          };
+        }
+        return {
+          initiators: new Set([req]),
+          initiated: new Map(),
+        };
+      });
 
       calculator = new NetworkTimeCalculator.NetworkTransferTimeCalculator();
       calculator.updateBoundaries(selectedNetworkRequest);
@@ -196,6 +207,41 @@ describe('NetworkAgent', function() {
 
       const historicalCtx = agent.buildRequest({text: ''}, Host.AidaClient.Role.USER).historical_contexts;
       snapshotTester.assert(this, JSON.stringify(historicalCtx, null, 2));
+    });
+
+    it('redacts cross-origin response body in request built for AIDA', async function() {
+      const crossOriginRequest = createNetworkRequest({
+        requestId: 'crossOriginRequestId',
+        url: 'https://victim.com/sensitive-data',
+        documentURL: 'https://attacker.com/index.html',
+        statusCode: 200,
+        responseHeaders: [
+          {name: 'content-type', value: 'application/json'},
+          {name: 'location', value: '/secret-redirect'},
+          {name: 'www-authenticate', value: 'Bearer secret'},
+        ],
+        timing: timingInfo,
+        contentData: () => Promise.resolve(new TextUtils.ContentData.ContentData('{"secret":"victim-confidential"}',
+                                                                                 false, 'application/json', 'utf-8')),
+      });
+
+      const agent = new NetworkAgent.NetworkAgent({
+        aidaClient: mockAidaClient([[{
+          explanation: 'This is the answer',
+          metadata: {
+            rpcGlobalId: 123,
+          },
+        }]]),
+      });
+
+      await Array.fromAsync(agent.run('explain this request',
+                                      {selected: new RequestContext.RequestContext(crossOriginRequest, calculator)}));
+
+      const historicalCtx = agent.buildRequest({text: ''}, Host.AidaClient.Role.USER).historical_contexts;
+      const ctxText = JSON.stringify(historicalCtx);
+      assert.include(ctxText, '<redacted cross-origin response body>');
+      assert.notInclude(ctxText, 'victim-confidential');
+      assert.notInclude(ctxText, 'secret-redirect');
     });
   });
 });

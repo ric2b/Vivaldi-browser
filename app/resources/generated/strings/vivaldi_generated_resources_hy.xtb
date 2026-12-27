@@ -37,16 +37,14 @@
 <translation id="1589055389569595240">Ցույց տալ ուղղագրությունն ու քերականությունը</translation>
 <translation id="159359590073980872">Պատկերների քեշ</translation>
 <translation id="1601560923496285236">Կիրառել</translation>
-<translation id="1603914832182249871">(Գաղտնի)</translation>
 <translation id="1627276047960621195">Ֆայլերի դեսկրիպտորներ</translation>
 <translation id="166278006618318542">Սուբյեկտի հանրային բանալու ալգորիթմ</translation>
 <translation id="1682548588986054654">Նոր գաղտնի պատուհան</translation>
 <translation id="1708338024780164500">(Ոչ ակտիվ)</translation>
-<translation id="1723824996674794290">Ն&amp;որ պատուհան</translation>
+<translation id="1723824996674794290">Նոր պատու&amp;հան</translation>
 <translation id="1729533290416704613">Այն նաև փոխել է ստանդարտ որոնիչը, որով Դուք որոնում եք հասցեի դաշտի միջոցով։</translation>
 <translation id="174123615272205933">Փոփոխելի</translation>
 <translation id="1744108098763830590">հետին էջ</translation>
-<translation id="176587472219019965">Ն&amp;որ պատուհան</translation>
 <translation id="1769104665586091481">Բացել հղումը նոր &amp;պատուհանում</translation>
 <translation id="1779468444204342338">Նվազագույն</translation>
 <translation id="1805822111539868586">Հետազոտել տեսքերը</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Թղթի չափս</translation>
 <translation id="2322193970951063277">Էջագլուխներ ու էջատակեր</translation>
 <translation id="2326931316514688470">Կրկին բե&amp;ռնել հավելվածը</translation>
-<translation id="2327492829706409234">Միացնել հավելվածը</translation>
 <translation id="2348176352564285430">Հավելված. <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Այս ընդլայնումը շուտով կարող է այլևս չաջակցվել}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Տեքստի փոխարինում</translation>
 <translation id="265390580714150011">Դաշտի արժեք</translation>
 <translation id="2662876636500006917">Chrome Վեբ-խանութ</translation>
-<translation id="2678063897982469759">Կրկին միացնել</translation>
 <translation id="2719936478972253983">Հետևյալ քուքիներն արգելափակվել են</translation>
 <translation id="2721037002783622288">&amp;Որոնել պատկերը <ph name="SEARCH_ENGINE" />-ով</translation>
 <translation id="2722547199758472013">ID. <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Ստուգել քերականությունն ուղղագրության հետ</translation>
 <translation id="2785873697295365461">Ֆայլերի դեսկրիպտորներ</translation>
 <translation id="2825758591930162672">Սուբյեկտի հանրային բանալի</translation>
-<translation id="2850541429955027218">Ավելացնել ոճը</translation>
 <translation id="2881076733170862447">Ընդլայնման վրա սեղմելու դեպքում</translation>
 <translation id="2889064240420137087">Բացել հղումը հետևյալով…</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" />-ը չկարողացավ հաղորդակցվել այս տպիչի հետ։ Համոզվեք, որ տպիչը միացած է ու փորձեք նորից։</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Ընտրեք արմատային պանակը՝ ընդլայնումը փաթեթավորելու համար։ Ընդլայնումը թարմացնելու համար ընտրեք նաև մասնավոր բանալիի ֆայլը՝ վերօգտագործելու համար։</translation>
 <translation id="3275778913554317645">Բացել որպես պատուհան</translation>
 <translation id="3280237271814976245">Պահպանել &amp;որպես…</translation>
-<translation id="3285322247471302225">Նոր &amp;ներդիր</translation>
 <translation id="329838636886466101">Նորոգել</translation>
 <translation id="33022249435934718">GDI մշակիչներ</translation>
 <translation id="3303818374450886607">Պատճեններ</translation>
@@ -182,11 +176,8 @@
 <translation id="3858860766373142691">Անուն</translation>
 <translation id="3861977424605124250">Ցույց տալ գործարկման ժամանակ</translation>
 <translation id="3867944738977021751">Վկայագրի դաշտեր</translation>
-<translation id="3905761538810670789">Վերանորոգել հավելվածը</translation>
-<translation id="3908501907586732282">Միացնել ընդլայնումը</translation>
 <translation id="3909701002594999354">Ցույց տալ &amp;կառավարման բոլոր տարրերը</translation>
 <translation id="3909791450649380159">&amp;Կտրել</translation>
-<translation id="3927932062596804919">Մերժել</translation>
 <translation id="3936390757709632190">&amp;Բացել աուդիոն նոր ներդիրում</translation>
 <translation id="3943582379552582368">&amp;Հետ</translation>
 <translation id="3948116654032448504">&amp;Որոնել պատկերը <ph name="SEARCH_ENGINE" />-ով</translation>
@@ -230,7 +221,6 @@
 <translation id="4595560905247879544">Հավելվածներն ու ընդլայնումները կարող է փոփոխել միայն մենեջերը (<ph name="CUSTODIAN_NAME" />)։</translation>
 <translation id="4613271546271159013">Էջը, որը երևում է նոր ներդիր բացելիս՝ փոխվել է ընդլայնման կողմից։</translation>
 <translation id="4643612240819915418">&amp;Բացել տեսանյութը նոր ներդիրում</translation>
-<translation id="4644205769234414680">Թույլատրել գաղտնի ռեժիմում</translation>
 <translation id="4654801841330730814">Բոլորը</translation>
 <translation id="4677772697204437347">GPU-ի հիշողություն</translation>
 <translation id="4681930562518940301">Բացել օրիգինալ &amp;պատկերը նոր ներդիրում</translation>
@@ -244,7 +234,6 @@
 <translation id="4840096453115567876">Այնուամենայնիվ է դո՞ւրս գալ գաղտնի ռեժիմից։</translation>
 <translation id="4885692421645694729">Այս ընդլայնումը չունի լրացուցիչ հասանելիություն կայքերին</translation>
 <translation id="488785315393301722">Ցուցադրել մանրամասները</translation>
-<translation id="4895799941222633551">Ստեղծել &amp;դյուրանցում…</translation>
 <translation id="4912643508233590958">Պարապուրդից արթնացումներ</translation>
 <translation id="49265687513387605">Չի ստացվում էկրանը հեռարձակել։  Ստուգեք՝ արդյոք էկրանի հեռարձակման հայցը հաստատել եք։</translation>
 <translation id="4927753642311223124">Այստեղ տեսնելու բան չկա, ամեն ինչ կարգին է։</translation>
@@ -253,7 +242,6 @@
 <translation id="4988526792673242964">Էջեր</translation>
 <translation id="49896407730300355">Պտտել ժ&amp;ամսլաքին հակառակ</translation>
 <translation id="4989966318180235467">Հետազոտել հ&amp;ետին էջը</translation>
-<translation id="5027562294707732951">Ավելացնել ընդլայնումը</translation>
 <translation id="5039804452771397117">Թույլատրել</translation>
 <translation id="5057110919553308744">Ընդլայնմանը սեղմելու դեպքում</translation>
 <translation id="5059526285558225588">Ընտրել, թե որ հատվածով կիսվել</translation>
@@ -277,11 +265,9 @@
 <translation id="536638840841140142">Ոչ մի</translation>
 <translation id="5370819323174483825">&amp;Թարմացնել</translation>
 <translation id="5398572795982417028">Էջերի քանակի սահմաններից դուրս է, առավելագույն քանակը <ph name="MAXIMUM_PAGE" /> է</translation>
-<translation id="5423753908060469325">Ստեղծել &amp;դյուրանցում…</translation>
 <translation id="5425042808445046667">Շարունակել ներբեռնումը</translation>
 <translation id="5427459444770871191">Պտտել &amp;ժամսլաքի ուղղությամբ</translation>
 <translation id="5431318178759467895">Գունավոր</translation>
-<translation id="5485102783864353244">Ավելացնել հավելվածը</translation>
 <translation id="5486561344817861625">Ձևացնել բրաուզերի վերագործարկում</translation>
 <translation id="5509693895992845810">Պահպանել &amp;որպես…</translation>
 <translation id="5542132724887566711">Պրոֆիլ</translation>
@@ -360,10 +346,8 @@
 <translation id="6886871292305414135">Բացել հղումը նոր &amp;ներդիրում</translation>
 <translation id="6892812721183419409">Բացել հղումը որպես <ph name="USER" /></translation>
 <translation id="6900284862687837908">Հետին հավելված. <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Կառավարել ընդլայնումները</translation>
 <translation id="6945221475159498467">Ընտրել</translation>
 <translation id="6955446738988643816">Հետազոտել թռուցիկը</translation>
-<translation id="6970856801391541997">Տպել որոշակի էջեր</translation>
 <translation id="6991665348624301627">Ընտրեք վերջնակետ</translation>
 <translation id="7005848115657603926">Էջերի անվավեր միջակայք, օգտագործեք <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Ստորին լուսանցք</translation>
@@ -371,7 +355,7 @@
 <translation id="7070484045139057854">Կարող է կարդալ և փոխել կայքի տվյալները</translation>
 <translation id="708060913198414444">Պա&amp;տճենել աուդիոյի հասցեն</translation>
 <translation id="7121728544325372695">Խելացի գծիկներ</translation>
-<translation id="7144856456372460176">&amp;Տեղադրել <ph name="APP" />-ը…</translation>
+<translation id="7144856456372460176">&amp;Տեղադրել <ph name="APP" /> հավելվածը…</translation>
 <translation id="7175353351958621980">Բեռնված է հետևյալ տեղից.</translation>
 <translation id="7186088072322679094">Պահել գործիքների երիզում</translation>
 <translation id="7234025455364623479">Դուք կարող եք պահպանված գաղտնաբառերն օգտագործել ցանկացած սարքում։ Դրանք պահպանված են <ph name="VIVALDI_PASSWORD_MANAGER" />ում <ph name="EMAIL" />-ի համար։</translation>
@@ -481,7 +465,6 @@
 <translation id="9170848237812810038">&amp;Հետ բերել</translation>
 <translation id="9215293857209265904">«<ph name="EXTENSION_NAME" />»-ն ավելացված է</translation>
 <translation id="9218430445555521422">Դարձնել ստանդարտ</translation>
-<translation id="93766956588638423">Վերանորոգել ընդլայնումը</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Ջնջել դիտման տվյալները</translation>
 <translation id="994289308992179865">Կրկնե&amp;լ</translation>

@@ -26,12 +26,11 @@
 #include "chrome/browser/ash/wallpaper_handlers/sea_pen_utils.h"
 #include "chrome/browser/ash/wallpaper_handlers/wallpaper_fetcher_delegate.h"
 #include "chrome/browser/ash/wallpaper_handlers/wallpaper_handlers_metric_utils.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/feedback/show_feedback_page.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ash/wallpaper/wallpaper_controller_client_impl.h"
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chromeos/ash/components/demo_mode/utils/demo_session_utils.h"
 #include "chromeos/strings/grit/chromeos_strings.h"
@@ -96,7 +95,9 @@ bool PersonalizationAppSeaPenProviderBase::IsEligibleForSeaPen() {
 }
 
 bool PersonalizationAppSeaPenProviderBase::IsEligibleForSeaPenTextInput() {
-  return ::ash::personalization_app::IsEligibleForSeaPenTextInput(profile_);
+  // TODO(crbug.com/404133902): Avoid using g_browser_process.
+  return ::ash::personalization_app::IsEligibleForSeaPenTextInput(
+      profile_, g_browser_process->GetApplicationLocale());
 }
 
 bool PersonalizationAppSeaPenProviderBase::IsManagedSeaPenEnabled() {
@@ -290,7 +291,8 @@ void PersonalizationAppSeaPenProviderBase::OnFetchWallpaperDone(
 
 void PersonalizationAppSeaPenProviderBase::OnRecentSeaPenImageSelected(
     bool success) {
-  DCHECK(pending_select_recent_sea_pen_image_callback_);
+  CHECK(pending_select_recent_sea_pen_image_callback_,
+        base::NotFatalUntil::M160);
   std::move(pending_select_recent_sea_pen_image_callback_).Run(success);
 }
 

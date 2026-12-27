@@ -13,12 +13,11 @@ import * as NetworkForward from '../../panels/network/forward/forward.js';
 import * as Buttons from '../../ui/components/buttons/buttons.js';
 import {createIcon, type Icon} from '../../ui/kit/kit.js';
 import * as UI from '../../ui/legacy/legacy.js';
-import {Directives, html, nothing, render, type TemplateResult} from '../../ui/lit/lit.js';
+import {Directives, html, type LitTemplate, nothing, render, type TemplateResult} from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 
 import lockIconStyles from './lockIcon.css.js';
 import mainViewStyles from './mainView.css.js';
-import {ShowOriginEvent} from './OriginTreeElement.js';
 import originViewStyles from './originView.css.js';
 import {
   Events,
@@ -32,6 +31,7 @@ import {SecurityPanelSidebar} from './SecurityPanelSidebar.js';
 
 const {widget, widgetRef} = UI.Widget;
 
+/* eslint-disable @devtools/l10n-uistrings-sentence-punctuation -- Kept with periods to avoid breaking Blink layout tests in chromium/src: http/tests/devtools/security/ */
 const UIStrings = {
   /**
    * @description Title of the overview section in the Security panel.
@@ -429,6 +429,7 @@ const UIStrings = {
    */
   enabled: 'enabled',
 } as const;
+/* eslint-enable @devtools/l10n-uistrings-sentence-punctuation */
 const str_ = i18n.i18n.registerUIStrings('panels/security/SecurityPanel.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 
@@ -460,8 +461,7 @@ const LOCK_ICON_NAME = 'lock';
 const WARNING_ICON_NAME = 'warning';
 const UNKNOWN_ICON_NAME = 'indeterminate-question-box';
 
-export function getSecurityStateIconForDetailedView(
-    securityState: Protocol.Security.SecurityState, className: string): Icon {
+function getSecurityStateIconNameForDetailedView(securityState: Protocol.Security.SecurityState): string {
   let iconName: string;
 
   switch (securityState) {
@@ -479,7 +479,12 @@ export function getSecurityStateIconForDetailedView(
       break;
   }
 
-  return createIcon(iconName, className);
+  return iconName;
+}
+
+export function getSecurityStateIconForDetailedView(securityState: Protocol.Security.SecurityState,
+                                                    className: string): Icon {
+  return createIcon(getSecurityStateIconNameForDetailedView(securityState), className);
 }
 
 export function getSecurityStateIconForOverview(
@@ -568,9 +573,11 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
   private eventListeners: Common.EventTarget.EventDescriptor[];
   private securityModel: SecurityModel|null;
   readonly splitWidget!: UI.SplitWidget.SplitWidget;
+  private view: View;
 
-  constructor(private view: View = DEFAULT_VIEW) {
+  constructor(view: View|undefined = DEFAULT_VIEW) {
     super('security');
+    this.view = view;
 
     this.update();
 
@@ -580,13 +587,13 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
 
     this.mainView = new SecurityMainView();
     this.mainView.panel = this;
-    this.element.addEventListener(ShowOriginEvent.eventName, (event: ShowOriginEvent) => {
-      if (event.origin) {
-        this.showOrigin(event.origin);
+    this.sidebar.onShowOrigin = (origin: Platform.DevToolsPath.UrlString|null) => {
+      if (origin) {
+        this.showOrigin(origin);
       } else {
         this.setVisibleView(this.mainView);
       }
-    });
+    };
 
     this.lastResponseReceivedForLoaderId = new Map();
 
@@ -603,7 +610,7 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
         SDK.ResourceTreeModel.ResourceTreeModel, SDK.ResourceTreeModel.Events.PrimaryPageChanged,
         this.onPrimaryPageChanged, this);
 
-    this.sidebar.showLastSelectedElement();
+    this.sidebar.showOverview();
   }
 
   static instance(opts: {forceNew: boolean|null} = {forceNew: null}): SecurityPanel {
@@ -613,18 +620,6 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
     }
 
     return securityPanelInstance;
-  }
-
-  static createCertificateViewerButtonForOrigin(text: string, origin: string): Element {
-    const certificateButton = UI.UIUtils.createTextButton(text, async (e: Event) => {
-      e.consume();
-      const names = await SDK.NetworkManager.MultitargetNetworkManager.instance().getCertificate(origin);
-      if (names.length > 0) {
-        Host.InspectorFrontendHost.InspectorFrontendHostInstance.showCertificateViewer(names);
-      }
-    }, {className: 'origin-button', jslogContext: 'security.view-certificate-for-origin', title: text});
-    UI.ARIAUtils.markAsButton(certificateButton);
-    return certificateButton;
   }
 
   static createCertificateViewerButtonForCert(text: string, names: string[]): Element {
@@ -641,7 +636,7 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
   }
 
   private updateVisibleSecurityState(visibleSecurityState: PageVisibleSecurityState): void {
-    this.sidebar.securityOverviewElement.setSecurityState(visibleSecurityState.securityState);
+    this.sidebar.updateOverviewSecurityState(visibleSecurityState.securityState);
     this.mainView.updateVisibleSecurityState(visibleSecurityState);
   }
 
@@ -664,7 +659,7 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
   override wasShown(): void {
     super.wasShown();
     if (!this.visibleView) {
-      this.sidebar.showLastSelectedElement();
+      this.sidebar.showOverview();
     }
   }
 
@@ -815,7 +810,7 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
     const {frame} = event.data;
     const request = this.lastResponseReceivedForLoaderId.get(frame.loaderId);
 
-    this.sidebar.showLastSelectedElement();
+    this.sidebar.showOverview();
     this.sidebar.clearOrigins();
     this.origins.clear();
     this.lastResponseReceivedForLoaderId.clear();
@@ -838,8 +833,8 @@ export class SecurityPanel extends UI.Panel.Panel implements SDK.TargetManager.S
   private onInterstitialShown(): void {
     // The panel might have been displaying the origin view on the
     // previously loaded page. When showing an interstitial, switch
-    // back to the sidebar's last shown view.
-    this.sidebar.showLastSelectedElement();
+    // back to the overview view.
+    this.sidebar.showOverview();
     this.sidebar.toggleOriginsList(true /* hidden */);
   }
 
@@ -1314,12 +1309,16 @@ export class SecurityMainView extends UI.Widget.VBox {
 
 const SAN_NUM_SHOWN_WHEN_TRUNCATED = 2;
 
-function renderSan(sanList: string[], isSanListTruncatable: boolean, isSanListTruncated: boolean,
-                   onToggleTruncation: () => void): TemplateResult {
+function isSanListTruncatable(sanList: string[]): boolean {
+  return sanList.length > SAN_NUM_SHOWN_WHEN_TRUNCATED + 1;
+}
+
+function renderSan(sanList: string[], isSanListTruncated: boolean, onToggleTruncation: () => void): TemplateResult {
   if (sanList.length === 0) {
     return html`<div class="san empty-san">${i18nString(UIStrings.na)}</div>`;
   }
 
+  const isTruncatable = isSanListTruncatable(sanList);
   const toggleButtonText =
       isSanListTruncated ? i18nString(UIStrings.showMoreSTotal, {PH1: sanList.length}) : i18nString(UIStrings.showLess);
 
@@ -1330,10 +1329,10 @@ function renderSan(sanList: string[], isSanListTruncatable: boolean, isSanListTr
         return html`
           <span class=${Directives.classMap({
             'san-entry': true,
-            'truncated-entry': isSanListTruncatable && index >= SAN_NUM_SHOWN_WHEN_TRUNCATED,
+            'truncated-entry': isTruncatable && index >= SAN_NUM_SHOWN_WHEN_TRUNCATED,
           })}>${san}</span>`;
       })}
-      ${isSanListTruncatable ? html`
+      ${isTruncatable ? html`
         <devtools-button
           .variant=${Buttons.Button.Variant.OUTLINED}
           .accessibleLabel=${toggleButtonText}
@@ -1345,9 +1344,235 @@ function renderSan(sanList: string[], isSanListTruncatable: boolean, isSanListTr
   // clang-format on
 }
 
+interface DetailsTableRow {
+  key?: string;
+  value: string|TemplateResult;
+}
+
+function renderDetailsTable(rows: DetailsTableRow[], additionalClasses: Directives.ClassInfo = {}): TemplateResult {
+  // clang-format off
+  return html`
+    <table class=${Directives.classMap({'details-table': true, ...additionalClasses})}>
+      ${rows.map(row => html`
+        <tr class="details-table-row">
+          <td>${row.key ?? nothing}</td>
+          <td>${row.value}</td>
+        </tr>`)}
+    </table>`;
+  // clang-format on
+}
+
+function formatKeyExchange(securityDetails: Protocol.Network.SecurityDetails): string|null {
+  // A TLS connection negotiates a cipher suite and, when doing an ephemeral
+  // ECDH key exchange, a "named group". In TLS 1.2, the cipher suite is
+  // named like TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256. The DevTools protocol
+  // tried to decompose this name and calls the "ECDHE_RSA" portion the
+  // "keyExchange", because it determined the rough shape of the key
+  // exchange portion of the handshake. (A keyExchange of "RSA" meant a very
+  // different handshake set.) But ECDHE_RSA was still parameterized by a
+  // named group (e.g. X25519), which the DevTools protocol exposes as
+  // "keyExchangeGroup".
+  //
+  // Then, starting TLS 1.3, the cipher suites are named like
+  // TLS_AES_128_GCM_SHA256. The handshake shape is implicit in the
+  // protocol. keyExchange is empty and we only have keyExchangeGroup.
+  //
+  // "Key exchange group" isn't common terminology and, in TLS 1.3,
+  // something like "X25519" is better labelled as "key exchange" than "key
+  // exchange group" anyway. So combine the two fields when displaying in
+  // the UI.
+  if (securityDetails.keyExchange && securityDetails.keyExchangeGroup) {
+    return securityDetails.keyExchange + ' with ' + securityDetails.keyExchangeGroup;
+  }
+  return securityDetails.keyExchange || securityDetails.keyExchangeGroup || null;
+}
+
+function buildConnectionDetailsRows(securityDetails: Protocol.Network.SecurityDetails): DetailsTableRow[] {
+  const rows: DetailsTableRow[] = [{key: i18nString(UIStrings.protocol), value: securityDetails.protocol}];
+
+  const keyExchange = formatKeyExchange(securityDetails);
+  if (keyExchange) {
+    rows.push({key: i18nString(UIStrings.keyExchange), value: keyExchange});
+  }
+
+  if (securityDetails.serverSignatureAlgorithm) {
+    // See https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-signaturescheme
+    let sigString = SignatureSchemeStrings.get(securityDetails.serverSignatureAlgorithm);
+    sigString ??= i18nString(UIStrings.unknownField) + ' (' + securityDetails.serverSignatureAlgorithm + ')';
+    rows.push({key: i18nString(UIStrings.serverSignature), value: sigString});
+  }
+
+  rows.push({
+    key: i18nString(UIStrings.cipher),
+    value: securityDetails.cipher + (securityDetails.mac ? ' with ' + securityDetails.mac : ''),
+  });
+
+  if (securityDetails.encryptedClientHello) {
+    rows.push({key: i18nString(UIStrings.encryptedClientHello), value: i18nString(UIStrings.enabled)});
+  }
+
+  return rows;
+}
+
+function renderConnectionSection(securityDetails: Protocol.Network.SecurityDetails): TemplateResult {
+  const rows = buildConnectionDetailsRows(securityDetails);
+
+  // clang-format off
+  return html`
+    <div class="origin-view-section-title" role="heading" aria-level="2">${i18nString(UIStrings.connection)}</div>
+    ${renderDetailsTable(rows)}`;
+  // clang-format on
+}
+
+function renderTitleSection(origin: Platform.DevToolsPath.UrlString, securityState: Protocol.Security.SecurityState,
+                            onRevealInNetwork: (event: Event) => void): TemplateResult {
+  // clang-format off
+  return html`
+    <div class="title-section-header" role="heading" aria-level="1">${i18nString(UIStrings.origin)}</div>
+    <div class="origin-display">
+      <devtools-icon
+          name=${getSecurityStateIconNameForDetailedView(securityState)}
+          class=${`security-property security-property-${securityState}`}>
+      </devtools-icon>
+      ${renderHighlightedUrl(origin, securityState)}
+    </div>
+    <div class="view-network-button">
+      <devtools-button
+          .variant=${Buttons.Button.Variant.OUTLINED}
+          .jslogContext=${'reveal-in-network'}
+          @click=${onRevealInNetwork}>${i18nString(UIStrings.viewRequestsInNetworkPanel)}</devtools-button>
+    </div>`;
+  // clang-format on
+}
+
+interface CertificateSectionInput {
+  securityDetails: Protocol.Network.SecurityDetails;
+  isSanListTruncated: boolean;
+  onToggleSanTruncation: () => void;
+  onViewCertificate: (event: Event) => void;
+}
+
+function buildCertificateDetailsRows(input: CertificateSectionInput): DetailsTableRow[] {
+  const {
+    securityDetails,
+    isSanListTruncated,
+    onToggleSanTruncation,
+    onViewCertificate,
+  } = input;
+  const certificateButtonText = i18nString(UIStrings.openFullCertificateDetails);
+
+  // clang-format off
+  return [
+    {key: i18nString(UIStrings.subject), value: securityDetails.subjectName},
+    {
+      key: i18n.i18n.lockedString('SAN'),
+      value: renderSan(securityDetails.sanList, isSanListTruncated, onToggleSanTruncation),
+    },
+    {key: i18nString(UIStrings.validFrom), value: new Date(1000 * securityDetails.validFrom).toUTCString()},
+    {key: i18nString(UIStrings.validUntil), value: new Date(1000 * securityDetails.validTo).toUTCString()},
+    {key: i18nString(UIStrings.issuer), value: securityDetails.issuer},
+    {
+      value: html`
+        <devtools-button
+            class="origin-button"
+            title=${certificateButtonText}
+            .variant=${Buttons.Button.Variant.OUTLINED}
+            .jslogContext=${'security.view-certificate-for-origin'}
+            @click=${onViewCertificate}>${certificateButtonText}</devtools-button>`,
+    },
+  ];
+  // clang-format on
+}
+
+function renderCertificateSection(input: CertificateSectionInput): TemplateResult {
+  const rows = buildCertificateDetailsRows(input);
+
+  // clang-format off
+  return html`
+    <div class="origin-view-section-title" role="heading" aria-level="2">${i18nString(UIStrings.certificate)}</div>
+    ${renderDetailsTable(rows)}`;
+  // clang-format on
+}
+
+interface CertificateTransparencySectionInput {
+  securityDetails: Protocol.Network.SecurityDetails;
+  isDetailsShown: boolean;
+  onToggleDetails: () => void;
+}
+
+function renderSctSummary(scts: Protocol.Network.SignedCertificateTimestamp[], isShown: boolean): TemplateResult {
+  const rows = scts.map(sct => ({
+                          key: i18nString(UIStrings.sct),
+                          value: `${sct.logDescription} (${sct.origin}, ${sct.status})`,
+                        }));
+  return renderDetailsTable(rows, {'sct-summary': true, hidden: !isShown});
+}
+
+function renderSctDetails(scts: Protocol.Network.SignedCertificateTimestamp[], isShown: boolean): TemplateResult {
+  // clang-format off
+  return html`
+    <div class=${Directives.classMap({'sct-details': true, hidden: !isShown})}>
+      ${scts.map(sct => renderDetailsTable([
+        {key: i18nString(UIStrings.logName), value: sct.logDescription},
+        {key: i18nString(UIStrings.logId), value: sct.logId.replace(/(.{2})/g, '$1 ')},
+        {key: i18nString(UIStrings.validationStatus), value: sct.status},
+        {key: i18nString(UIStrings.source), value: sct.origin},
+        {key: i18nString(UIStrings.issuedAt), value: new Date(sct.timestamp).toUTCString()},
+        {key: i18nString(UIStrings.hashAlgorithm), value: sct.hashAlgorithm},
+        {key: i18nString(UIStrings.signatureAlgorithm), value: sct.signatureAlgorithm},
+        {key: i18nString(UIStrings.signatureData), value: sct.signatureData.replace(/(.{2})/g, '$1 ')},
+      ]))}
+    </div>`;
+  // clang-format on
+}
+
+function renderCertificateTransparencyNote(compliance: Protocol.Network.CertificateTransparencyCompliance):
+    LitTemplate {
+  if (compliance === Protocol.Network.CertificateTransparencyCompliance.Unknown) {
+    return nothing;
+  }
+
+  const note = compliance === Protocol.Network.CertificateTransparencyCompliance.Compliant ?
+      i18nString(UIStrings.thisRequestCompliesWithChromes) :
+      i18nString(UIStrings.thisRequestDoesNotComplyWith);
+
+  return html`<div class="origin-view-section-notes">${note}</div>`;
+}
+
+function renderCertificateTransparencySection(input: CertificateTransparencySectionInput): TemplateResult {
+  const {securityDetails, isDetailsShown, onToggleDetails} = input;
+  const scts = securityDetails.signedCertificateTimestampList;
+  const toggleButtonText =
+      isDetailsShown ? i18nString(UIStrings.hideFullDetails) : i18nString(UIStrings.showFullDetails);
+
+  // clang-format off
+  return html`
+    <div class="origin-view-section-title" role="heading" aria-level="2">${i18nString(UIStrings.certificateTransparency)}</div>
+    ${renderSctSummary(scts, !isDetailsShown)}
+    ${renderSctDetails(scts, isDetailsShown)}
+    ${scts.length ? html`
+      <devtools-button
+          class="details-toggle"
+          .variant=${Buttons.Button.Variant.OUTLINED}
+          .accessibleLabel=${toggleButtonText}
+          .accessibleExpanded=${isDetailsShown}
+          .jslogContext=${'security.toggle-scts-details'}
+          @click=${onToggleDetails}>${toggleButtonText}</devtools-button>` : nothing}
+    ${renderCertificateTransparencyNote(securityDetails.certificateTransparencyCompliance)}`;
+  // clang-format on
+}
+
+function renderNoteSection(loadedFromCache: boolean): TemplateResult {
+  // clang-format off
+  return html`
+    ${loadedFromCache ? html`<div>${i18nString(UIStrings.thisResponseWasLoadedFromCache)}</div>` : nothing}
+    <div>${i18nString(UIStrings.theSecurityDetailsAboveAreFrom)}</div>`;
+  // clang-format on
+}
+
 export class SecurityOriginView extends UI.Widget.VBox {
   readonly #origin: Platform.DevToolsPath.UrlString;
-  readonly #originDisplay: HTMLElement;
+  readonly #titleSection: HTMLElement;
 
   constructor(origin: Platform.DevToolsPath.UrlString, originState: OriginState) {
     super({jslog: `${VisualLogging.pane('security.origin-view')}`});
@@ -1357,186 +1582,25 @@ export class SecurityOriginView extends UI.Widget.VBox {
 
     this.element.classList.add('security-origin-view');
 
-    const titleSection = this.element.createChild('div', 'title-section');
-    const titleDiv = titleSection.createChild('div', 'title-section-header');
-    titleDiv.textContent = i18nString(UIStrings.origin);
-    UI.ARIAUtils.markAsHeading(titleDiv, 1);
-
-    this.#originDisplay = titleSection.createChild('div', 'origin-display');
-    this.#renderOriginDisplay(originState.securityState);
-
-    const originNetworkDiv = titleSection.createChild('div', 'view-network-button');
-    const originNetworkButton = UI.UIUtils.createTextButton(i18nString(UIStrings.viewRequestsInNetworkPanel), event => {
-      event.consume();
-      const parsedURL = new Common.ParsedURL.ParsedURL(origin);
-      void Common.Revealer.reveal(NetworkForward.UIFilter.UIRequestFilter.filters([
-        {filterType: NetworkForward.UIFilter.FilterType.Domain, filterValue: parsedURL.host},
-        {filterType: NetworkForward.UIFilter.FilterType.Scheme, filterValue: parsedURL.scheme},
-      ]));
-    }, {jslogContext: 'reveal-in-network'});
-    originNetworkDiv.appendChild(originNetworkButton);
-    UI.ARIAUtils.markAsLink(originNetworkButton);
+    this.#titleSection = this.element.createChild('div', 'title-section');
+    this.#renderTitleSection(originState.securityState);
 
     if (originState.securityDetails) {
-      const connectionSection = this.element.createChild('div', 'origin-view-section');
-      const connectionDiv = connectionSection.createChild('div', 'origin-view-section-title');
-      connectionDiv.textContent = i18nString(UIStrings.connection);
-      UI.ARIAUtils.markAsHeading(connectionDiv, 2);
+      const connectionSection = this.element.createChild('div', 'origin-view-section connection-section');
+      // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
+      render(renderConnectionSection(originState.securityDetails), connectionSection);
 
-      let table: SecurityDetailsTable = new SecurityDetailsTable();
-      connectionSection.appendChild(table.element());
-      table.addRow(i18nString(UIStrings.protocol), originState.securityDetails.protocol);
-
-      // A TLS connection negotiates a cipher suite and, when doing an ephemeral
-      // ECDH key exchange, a "named group". In TLS 1.2, the cipher suite is
-      // named like TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256. The DevTools protocol
-      // tried to decompose this name and calls the "ECDHE_RSA" portion the
-      // "keyExchange", because it determined the rough shape of the key
-      // exchange portion of the handshake. (A keyExchange of "RSA" meant a very
-      // different handshake set.) But ECDHE_RSA was still parameterized by a
-      // named group (e.g. X25519), which the DevTools protocol exposes as
-      // "keyExchangeGroup".
-      //
-      // Then, starting TLS 1.3, the cipher suites are named like
-      // TLS_AES_128_GCM_SHA256. The handshake shape is implicit in the
-      // protocol. keyExchange is empty and we only have keyExchangeGroup.
-      //
-      // "Key exchange group" isn't common terminology and, in TLS 1.3,
-      // something like "X25519" is better labelled as "key exchange" than "key
-      // exchange group" anyway. So combine the two fields when displaying in
-      // the UI.
-      if (originState.securityDetails.keyExchange && originState.securityDetails.keyExchangeGroup) {
-        table.addRow(
-            i18nString(UIStrings.keyExchange),
-            originState.securityDetails.keyExchange + ' with ' + originState.securityDetails.keyExchangeGroup);
-      } else if (originState.securityDetails.keyExchange) {
-        table.addRow(i18nString(UIStrings.keyExchange), originState.securityDetails.keyExchange);
-      } else if (originState.securityDetails.keyExchangeGroup) {
-        table.addRow(i18nString(UIStrings.keyExchange), originState.securityDetails.keyExchangeGroup);
-      }
-
-      if (originState.securityDetails.serverSignatureAlgorithm) {
-        // See https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-signaturescheme
-        let sigString = SignatureSchemeStrings.get(originState.securityDetails.serverSignatureAlgorithm);
-        sigString ??=
-            i18nString(UIStrings.unknownField) + ' (' + originState.securityDetails.serverSignatureAlgorithm + ')';
-        table.addRow(i18nString(UIStrings.serverSignature), sigString);
-      }
-
-      table.addRow(
-          i18nString(UIStrings.cipher),
-          originState.securityDetails.cipher +
-              (originState.securityDetails.mac ? ' with ' + originState.securityDetails.mac : ''));
-
-      if (originState.securityDetails.encryptedClientHello) {
-        table.addRow(i18nString(UIStrings.encryptedClientHello), i18nString(UIStrings.enabled));
-      }
-
-      // Create the certificate section outside the callback, so that it appears in the right place.
-      const certificateSection = this.element.createChild('div', 'origin-view-section');
-      const certificateDiv = certificateSection.createChild('div', 'origin-view-section-title');
-      certificateDiv.textContent = i18nString(UIStrings.certificate);
-      UI.ARIAUtils.markAsHeading(certificateDiv, 2);
+      this.#createCertificateSection(originState.securityDetails);
 
       const sctListLength = originState.securityDetails.signedCertificateTimestampList.length;
       const ctCompliance = originState.securityDetails.certificateTransparencyCompliance;
-      let sctSection;
       if (sctListLength || ctCompliance !== Protocol.Network.CertificateTransparencyCompliance.Unknown) {
-        // Create the Certificate Transparency section outside the callback, so that it appears in the right place.
-        sctSection = this.element.createChild('div', 'origin-view-section');
-        const sctDiv = sctSection.createChild('div', 'origin-view-section-title');
-        sctDiv.textContent = i18nString(UIStrings.certificateTransparency);
-        UI.ARIAUtils.markAsHeading(sctDiv, 2);
-      }
-
-      const sanDiv = this.#createSanDiv(originState.securityDetails.sanList);
-      const validFromString = new Date(1000 * originState.securityDetails.validFrom).toUTCString();
-      const validUntilString = new Date(1000 * originState.securityDetails.validTo).toUTCString();
-
-      table = new SecurityDetailsTable();
-      certificateSection.appendChild(table.element());
-      table.addRow(i18nString(UIStrings.subject), originState.securityDetails.subjectName);
-      table.addRow(i18n.i18n.lockedString('SAN'), sanDiv);
-      table.addRow(i18nString(UIStrings.validFrom), validFromString);
-      table.addRow(i18nString(UIStrings.validUntil), validUntilString);
-      table.addRow(i18nString(UIStrings.issuer), originState.securityDetails.issuer);
-
-      table.addRow(
-          '',
-          SecurityPanel.createCertificateViewerButtonForOrigin(
-              i18nString(UIStrings.openFullCertificateDetails), origin));
-
-      if (!sctSection) {
-        return;
-      }
-
-      // Show summary of SCT(s) of Certificate Transparency.
-      const sctSummaryTable = new SecurityDetailsTable();
-      sctSummaryTable.element().classList.add('sct-summary');
-      sctSection.appendChild(sctSummaryTable.element());
-      for (let i = 0; i < sctListLength; i++) {
-        const sct = originState.securityDetails.signedCertificateTimestampList[i];
-        sctSummaryTable.addRow(
-            i18nString(UIStrings.sct), sct.logDescription + ' (' + sct.origin + ', ' + sct.status + ')');
-      }
-
-      // Show detailed SCT(s) of Certificate Transparency.
-      const sctTableWrapper = sctSection.createChild('div', 'sct-details');
-      sctTableWrapper.classList.add('hidden');
-      for (let i = 0; i < sctListLength; i++) {
-        const sctTable = new SecurityDetailsTable();
-        sctTableWrapper.appendChild(sctTable.element());
-        const sct = originState.securityDetails.signedCertificateTimestampList[i];
-        sctTable.addRow(i18nString(UIStrings.logName), sct.logDescription);
-        sctTable.addRow(i18nString(UIStrings.logId), sct.logId.replace(/(.{2})/g, '$1 '));
-        sctTable.addRow(i18nString(UIStrings.validationStatus), sct.status);
-        sctTable.addRow(i18nString(UIStrings.source), sct.origin);
-        sctTable.addRow(i18nString(UIStrings.issuedAt), new Date(sct.timestamp).toUTCString());
-        sctTable.addRow(i18nString(UIStrings.hashAlgorithm), sct.hashAlgorithm);
-        sctTable.addRow(i18nString(UIStrings.signatureAlgorithm), sct.signatureAlgorithm);
-        sctTable.addRow(i18nString(UIStrings.signatureData), sct.signatureData.replace(/(.{2})/g, '$1 '));
-      }
-
-      // Add link to toggle between displaying of the summary of the SCT(s) and the detailed SCT(s).
-      if (sctListLength) {
-        function toggleSctDetailsDisplay(): void {
-          let buttonText;
-          const isDetailsShown = !sctTableWrapper.classList.contains('hidden');
-          if (isDetailsShown) {
-            buttonText = i18nString(UIStrings.showFullDetails);
-          } else {
-            buttonText = i18nString(UIStrings.hideFullDetails);
-          }
-          toggleSctsDetailsLink.textContent = buttonText;
-          UI.ARIAUtils.setLabel(toggleSctsDetailsLink, buttonText);
-          UI.ARIAUtils.setExpanded(toggleSctsDetailsLink, !isDetailsShown);
-          sctSummaryTable.element().classList.toggle('hidden');
-          sctTableWrapper.classList.toggle('hidden');
-        }
-        const toggleSctsDetailsLink = UI.UIUtils.createTextButton(
-            i18nString(UIStrings.showFullDetails), toggleSctDetailsDisplay,
-            {className: 'details-toggle', jslogContext: 'security.toggle-scts-details'});
-        sctSection.appendChild(toggleSctsDetailsLink);
-      }
-
-      switch (ctCompliance) {
-        case Protocol.Network.CertificateTransparencyCompliance.Compliant:
-          sctSection.createChild('div', 'origin-view-section-notes').textContent =
-              i18nString(UIStrings.thisRequestCompliesWithChromes);
-          break;
-        case Protocol.Network.CertificateTransparencyCompliance.NotCompliant:
-          sctSection.createChild('div', 'origin-view-section-notes').textContent =
-              i18nString(UIStrings.thisRequestDoesNotComplyWith);
-          break;
-        case Protocol.Network.CertificateTransparencyCompliance.Unknown:
-          break;
+        this.#createCertificateTransparencySection(originState.securityDetails);
       }
 
       const noteSection = this.element.createChild('div', 'origin-view-section origin-view-notes');
-      if (originState.loadedFromCache) {
-        noteSection.createChild('div').textContent = i18nString(UIStrings.thisResponseWasLoadedFromCache);
-      }
-      noteSection.createChild('div').textContent = i18nString(UIStrings.theSecurityDetailsAboveAreFrom);
+      // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
+      render(renderNoteSection(originState.loadedFromCache), noteSection);
     } else if (originState.securityState === Protocol.Security.SecurityState.Secure) {
       // If the security state is secure but there are no security details,
       // this means that the origin is a non-cryptographic secure origin, e.g.
@@ -1561,67 +1625,67 @@ export class SecurityOriginView extends UI.Widget.VBox {
     }
   }
 
-  #createSanDiv(sanList: string[]): Element {
-    const container = document.createElement('div');
-    const isSanListTruncatable = sanList.length > SAN_NUM_SHOWN_WHEN_TRUNCATED + 1;
-    let isSanListTruncated = isSanListTruncatable;
-
-    const onToggleTruncation = (): void => {
+  #createCertificateSection(securityDetails: Protocol.Network.SecurityDetails): void {
+    const certificateSection = this.element.createChild('div', 'origin-view-section certificate-section');
+    let isSanListTruncated = isSanListTruncatable(securityDetails.sanList);
+    const onToggleSanTruncation = (): void => {
       isSanListTruncated = !isSanListTruncated;
-      updateSan();
+      updateCertificateSection();
     };
-
-    const updateSan = (): void => {
+    const updateCertificateSection = (): void => {
       // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
-      render(renderSan(sanList, isSanListTruncatable, isSanListTruncated, onToggleTruncation), container);
+      render(renderCertificateSection({
+               securityDetails,
+               isSanListTruncated,
+               onToggleSanTruncation,
+               onViewCertificate: this.#showCertificateViewer,
+             }),
+             certificateSection);
     };
-
-    updateSan();
-    return container;
+    updateCertificateSection();
   }
+
+  #createCertificateTransparencySection(securityDetails: Protocol.Network.SecurityDetails): void {
+    const section = this.element.createChild('div', 'origin-view-section certificate-transparency-section');
+    let isDetailsShown = false;
+    const onToggleDetails = (): void => {
+      isDetailsShown = !isDetailsShown;
+      updateSection();
+    };
+    const updateSection = (): void => {
+      // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
+      render(renderCertificateTransparencySection({securityDetails, isDetailsShown, onToggleDetails}), section);
+    };
+    updateSection();
+  }
+
+  #showCertificateViewer = async(event: Event): Promise<void> => {
+    event.consume();
+    const names = await SDK.NetworkManager.MultitargetNetworkManager.instance().getCertificate(this.#origin);
+    if (names.length > 0) {
+      Host.InspectorFrontendHost.InspectorFrontendHostInstance.showCertificateViewer(names);
+    }
+  };
 
   setSecurityState(newSecurityState: Protocol.Security.SecurityState): void {
-    this.#renderOriginDisplay(newSecurityState);
+    this.#renderTitleSection(newSecurityState);
   }
 
-  #renderOriginDisplay(securityState: Protocol.Security.SecurityState): void {
-    const icon =
-        getSecurityStateIconForDetailedView(securityState, `security-property security-property-${securityState}`);
-
-    // clang-format off
+  #renderTitleSection(securityState: Protocol.Security.SecurityState): void {
     // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
-    render(html`
-      ${icon}
-      ${renderHighlightedUrl(this.#origin, securityState)}
-    `, this.#originDisplay);
-    // clang-format on
+    render(renderTitleSection(this.#origin, securityState, this.#revealInNetwork), this.#titleSection);
   }
+
+  #revealInNetwork = (event: Event): void => {
+    event.consume();
+    const parsedURL = new Common.ParsedURL.ParsedURL(this.#origin);
+    void Common.Revealer.reveal(NetworkForward.UIFilter.UIRequestFilter.filters([
+      {filterType: NetworkForward.UIFilter.FilterType.Domain, filterValue: parsedURL.host},
+      {filterType: NetworkForward.UIFilter.FilterType.Scheme, filterValue: parsedURL.scheme},
+    ]));
+  };
 }
 
-export class SecurityDetailsTable {
-  readonly #element: HTMLTableElement;
-
-  constructor() {
-    this.#element = document.createElement('table');
-    this.#element.classList.add('details-table');
-  }
-
-  element(): HTMLTableElement {
-    return this.#element;
-  }
-
-  addRow(key: string, value: string|Node): void {
-    const row = this.#element.createChild('tr', 'details-table-row');
-    row.createChild('td').textContent = key;
-
-    const valueCell = row.createChild('td');
-    if (typeof value === 'string') {
-      valueCell.textContent = value;
-    } else {
-      valueCell.appendChild(value);
-    }
-  }
-}
 export interface OriginState {
   securityState: Protocol.Security.SecurityState;
   securityDetails: Protocol.Network.SecurityDetails|null;

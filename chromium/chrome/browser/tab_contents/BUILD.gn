@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("//extensions/buildflags/buildflags.gni")
+
 source_set("tab_contents") {
   public = [
     "form_interaction_tab_helper.h",
@@ -15,6 +16,7 @@ source_set("tab_contents") {
     "//base",
     "//components/content_settings/core/browser:cookie_settings",
     "//content/public/browser",
+    "//ui/base/unowned_user_data",
     "//url",
   ]
 }
@@ -33,10 +35,12 @@ source_set("impl") {
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui",
+    "//chrome/browser/ui/webui:chrome_web_ui_controller_factory",
     "//components/navigation_metrics",
     "//components/performance_manager",
     "//components/profile_metrics",
     "//components/site_engagement/content",
+    "//components/tabs:public",
     "//extensions/buildflags",
   ]
 
@@ -56,13 +60,18 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/performance_manager",
     "//components/performance_manager/test_support",
     "//components/performance_manager/test_support:test_support_common",
+    "//components/tabs:public",
+    "//components/tabs:test_support",
     "//content/public/browser",
     "//content/test:test_support",
+    "//testing/gmock",
     "//testing/gtest",
     "//third_party/blink/public/common:headers",
+    "//ui/base/unowned_user_data",
   ]
 }
 
@@ -85,6 +94,7 @@ if (!is_android) {
       "//chrome/app:command_ids",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common:chrome_features",
       "//chrome/test:test_support_ui",

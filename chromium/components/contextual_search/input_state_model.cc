@@ -20,6 +20,7 @@
 #include "components/lens/contextual_input.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/prefs/pref_service.h"
+#include "components/signin/public/base/signin_buildflags.h"
 #include "net/base/url_util.h"
 #include "third_party/omnibox_proto/input_type.pb.h"
 #include "third_party/omnibox_proto/rule_set.pb.h"
@@ -88,6 +89,47 @@ void MaybePopulateBrowserTabInputTypeRule(omnibox::SearchboxConfig* config) {
       model_rule.add_allowed_input_types(omnibox::INPUT_TYPE_BROWSER_TAB);
     }
   }
+}
+
+// Populates `InputTypeRule` for `omnibox::INPUT_TYPE_DRIVE` if it does
+// not exist and the signin promo feature is enabled on DICE platforms.
+// This option is available even on signout, which will prompt the signin promo
+// when clicked.
+void MaybePopulateDriveInputTypeRule(omnibox::SearchboxConfig* config) {
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  if (!config || !base::FeatureList::IsEnabled(
+                     omnibox::kComposeboxDriveContextMenuOptionSigninPromo)) {
+    return;
+  }
+  omnibox::RuleSet* rule_set = config->mutable_rule_set();
+
+  bool drive_rule_exists =
+      std::ranges::any_of(rule_set->input_type_rules(), [](const auto& rule) {
+        return rule.input_type() == omnibox::INPUT_TYPE_DRIVE;
+      });
+
+  if (drive_rule_exists) {
+    return;
+  }
+
+  // Populate `InputTypeRule` for `omnibox::INPUT_TYPE_DRIVE`.
+  omnibox::InputTypeRule* new_rule = rule_set->add_input_type_rules();
+  new_rule->set_input_type(omnibox::INPUT_TYPE_DRIVE);
+  new_rule->add_allowed_input_types(omnibox::INPUT_TYPE_DRIVE);
+
+  for (auto& tool_rule : *rule_set->mutable_tool_rules()) {
+    if (!std::ranges::contains(tool_rule.allowed_input_types(),
+                               omnibox::INPUT_TYPE_DRIVE)) {
+      tool_rule.add_allowed_input_types(omnibox::INPUT_TYPE_DRIVE);
+    }
+  }
+  for (auto& model_rule : *rule_set->mutable_model_rules()) {
+    if (!std::ranges::contains(model_rule.allowed_input_types(),
+                               omnibox::INPUT_TYPE_DRIVE)) {
+      model_rule.add_allowed_input_types(omnibox::INPUT_TYPE_DRIVE);
+    }
+  }
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 }
 
 std::optional<omnibox::ModelMode> GetActiveModelFromUrl(
@@ -199,72 +241,15 @@ InputStateModel::InputStateModel(
     const SearchboxConfig& config,
     const GURL& active_url,
     bool is_off_the_record,
+    bool is_signed_in,
     bool browser_identity_matches_aim_identity)
     : session_handle_(session_handle.AsWeakPtr()),
       is_off_the_record_(is_off_the_record),
+      is_signed_in_(is_signed_in),
       browser_identity_matches_aim_identity_(
           browser_identity_matches_aim_identity),
       current_url_(active_url) {
-  SearchboxConfig mutable_config = config;
-  MaybePopulateBrowserTabInputTypeRule(&mutable_config);
-
-  if (mutable_config.has_rule_set()) {
-    rule_set_ = mutable_config.rule_set();
-
-    // Initialize allowed tools, models, inputs in `state_`.
-    state_.allowed_tools.reserve(mutable_config.tool_configs().size());
-    for (const auto& tool_config : mutable_config.tool_configs()) {
-      if (tool_config.tool() == omnibox::ToolMode::TOOL_MODE_IMAGE_GEN_UPLOAD) {
-        continue;
-      }
-      if (is_off_the_record_ &&
-          tool_config.tool() == omnibox::ToolMode::TOOL_MODE_IMAGE_GEN) {
-        continue;
-      }
-      state_.allowed_tools.push_back(tool_config.tool());
-    }
-    state_.allowed_models.reserve(mutable_config.model_configs().size());
-    for (const auto& model_config : mutable_config.model_configs()) {
-      state_.allowed_models.push_back(model_config.model());
-    }
-    configured_input_types_.reserve(mutable_config.input_type_configs().size());
-    for (const auto& input_type_config : mutable_config.input_type_configs()) {
-      if (input_type_config.has_input_type()) {
-        configured_input_types_.push_back(input_type_config.input_type());
-      }
-    }
-    state_.tool_configs.reserve(mutable_config.tool_configs_size());
-    for (const auto& tool_config : mutable_config.tool_configs()) {
-      state_.tool_configs.push_back(tool_config);
-    }
-    state_.model_configs.reserve(mutable_config.model_configs_size());
-    for (const auto& model_config : mutable_config.model_configs()) {
-      state_.model_configs.push_back(model_config);
-    }
-    state_.input_type_configs.reserve(mutable_config.input_type_configs_size());
-    for (const auto& input_type_config : mutable_config.input_type_configs()) {
-      state_.input_type_configs.push_back(input_type_config);
-    }
-    if (mutable_config.has_tools_section_config()) {
-      state_.tools_section_config = mutable_config.tools_section_config();
-    }
-    if (mutable_config.has_model_section_config()) {
-      state_.model_section_config = mutable_config.model_section_config();
-    }
-    if (mutable_config.has_hint_text()) {
-      state_.hint_text = mutable_config.hint_text();
-    }
-    if (rule_set_.has_max_total_inputs()) {
-      state_.max_total_inputs = rule_set_.max_total_inputs();
-    }
-    for (const auto& rule : rule_set_.input_type_rules()) {
-      if (rule.has_input_type() && rule.has_max_instance()) {
-        state_.max_inputs_by_type[rule.input_type()] = rule.max_instance();
-      }
-    }
-  }
-
-
+  PopulateConfig(config);
 
   state_.active_tool = omnibox::ToolMode::TOOL_MODE_UNSPECIFIED;
   state_.is_canvas_query_submitted = false;
@@ -276,7 +261,7 @@ InputStateModel::InputStateModel(
       state_.is_canvas_query_submitted = true;
     }
   }
-  // the initial model should be the first allowed model, but can be
+  // The initial model should be the first allowed model, but can be
   // overridden by parameters in the active web contents URL.
   state_.active_model = state_.GetDefaultModel();
 
@@ -291,18 +276,145 @@ InputStateModel::InputStateModel(
   updateDisabledState();
 }
 
+void InputStateModel::PopulateConfig(const SearchboxConfig& config) {
+  has_valid_config_ = IsConfigPopulated(&config);
+  serialized_config_ = config.SerializeAsString();
+
+  SearchboxConfig mutable_config = config;
+  MaybePopulateBrowserTabInputTypeRule(&mutable_config);
+  MaybePopulateDriveInputTypeRule(&mutable_config);
+
+  if (mutable_config.has_rule_set()) {
+    rule_set_ = mutable_config.rule_set();
+
+    state_.allowed_tools.clear();
+    state_.allowed_tools.reserve(mutable_config.tool_configs().size());
+    for (const auto& tool_config : mutable_config.tool_configs()) {
+      if (tool_config.hide_from_menu()) {
+        continue;
+      }
+      if (tool_config.tool() == omnibox::ToolMode::TOOL_MODE_IMAGE_GEN_UPLOAD) {
+        continue;
+      }
+      if (is_off_the_record_ &&
+          tool_config.tool() == omnibox::ToolMode::TOOL_MODE_IMAGE_GEN) {
+        continue;
+      }
+      state_.allowed_tools.push_back(tool_config.tool());
+    }
+    state_.allowed_models.clear();
+    state_.allowed_models.reserve(mutable_config.model_configs().size());
+    for (const auto& model_config : mutable_config.model_configs()) {
+      state_.allowed_models.push_back(model_config.model());
+    }
+    configured_input_types_.clear();
+    configured_input_types_.reserve(mutable_config.input_type_configs().size());
+    for (const auto& input_type_config : mutable_config.input_type_configs()) {
+      if (input_type_config.has_input_type()) {
+        configured_input_types_.push_back(input_type_config.input_type());
+      }
+    }
+    state_.tool_configs.clear();
+    state_.tool_configs.reserve(mutable_config.tool_configs_size());
+    for (const auto& tool_config : mutable_config.tool_configs()) {
+      state_.tool_configs.push_back(tool_config);
+    }
+    state_.model_configs.clear();
+    state_.model_configs.reserve(mutable_config.model_configs_size());
+    for (const auto& model_config : mutable_config.model_configs()) {
+      state_.model_configs.push_back(model_config);
+    }
+    state_.input_type_configs.clear();
+    state_.input_type_configs.reserve(mutable_config.input_type_configs_size());
+    for (const auto& input_type_config : mutable_config.input_type_configs()) {
+      state_.input_type_configs.push_back(input_type_config);
+    }
+    if (mutable_config.has_tools_section_config()) {
+      state_.tools_section_config = mutable_config.tools_section_config();
+    } else {
+      state_.tools_section_config.reset();
+    }
+    if (mutable_config.has_model_section_config()) {
+      state_.model_section_config = mutable_config.model_section_config();
+    } else {
+      state_.model_section_config.reset();
+    }
+    if (mutable_config.has_hint_text()) {
+      state_.hint_text = mutable_config.hint_text();
+    } else {
+      state_.hint_text.clear();
+    }
+    if (rule_set_.has_max_total_inputs()) {
+      state_.max_total_inputs = rule_set_.max_total_inputs();
+    } else {
+      state_.max_total_inputs = 0;
+    }
+    state_.max_inputs_by_type.clear();
+    for (const auto& rule : rule_set_.input_type_rules()) {
+      if (rule.has_input_type() && rule.has_max_instance()) {
+        state_.max_inputs_by_type[rule.input_type()] = rule.max_instance();
+      }
+    }
+  }
+}
+
+void InputStateModel::SetIdentityState(
+    bool is_signed_in,
+    bool browser_identity_matches_aim_identity) {
+  if (is_signed_in_ == is_signed_in &&
+      browser_identity_matches_aim_identity_ ==
+          browser_identity_matches_aim_identity) {
+    return;
+  }
+  is_signed_in_ = is_signed_in;
+  browser_identity_matches_aim_identity_ =
+      browser_identity_matches_aim_identity;
+
+  RebuildAllowedInputTypes();
+  updateDisabledState();
+  notifySubscribers();
+}
+
+bool InputStateModel::UpdateConfig(const SearchboxConfig& config) {
+  if (!IsConfigPopulated(&config)) {
+    return false;
+  }
+  std::string serialized = config.SerializeAsString();
+  if (has_valid_config_ && serialized == serialized_config_) {
+    return false;
+  }
+
+  PopulateConfig(config);
+
+  if (!std::ranges::contains(state_.allowed_models, state_.active_model)) {
+    state_.active_model = state_.GetDefaultModel();
+  }
+  if (state_.active_tool != omnibox::ToolMode::TOOL_MODE_UNSPECIFIED &&
+      !std::ranges::contains(state_.allowed_tools, state_.active_tool)) {
+    state_.active_tool = omnibox::ToolMode::TOOL_MODE_UNSPECIFIED;
+  }
+
+  updateDisabledState();
+  RebuildAllowedInputTypes();
+
+  subscribers_.Notify(state_);
+  return true;
+}
+
 InputStateModel::InputStateModel(
     const InputStateModel& new_input_state_model,
     contextual_search::ContextualSearchSessionHandle& new_session_handle)
     : session_handle_(new_session_handle.AsWeakPtr()),
       is_off_the_record_(new_input_state_model.is_off_the_record_),
+      is_signed_in_(new_input_state_model.is_signed_in_),
       browser_identity_matches_aim_identity_(
           new_input_state_model.browser_identity_matches_aim_identity_),
-      current_url_(new_input_state_model.current_url_),
-      drive_consent_state_(new_input_state_model.drive_consent_state_) {
+      current_url_(new_input_state_model.current_url_) {
   state_ = new_input_state_model.state_;
   rule_set_ = new_input_state_model.rule_set_;
+  serialized_config_ = new_input_state_model.serialized_config_;
   configured_input_types_ = new_input_state_model.configured_input_types_;
+  has_valid_config_ = new_input_state_model.has_valid_config_;
   is_smart_tab_sharing_active_ =
       new_input_state_model.is_smart_tab_sharing_active_;
   permanently_disabled_tools_ =
@@ -312,9 +424,20 @@ InputStateModel::InputStateModel(
   if (new_input_state_model.pref_service_) {
     SetPrefService(new_input_state_model.pref_service_);
   }
+  user_modified_tool_in_thread_ =
+      new_input_state_model.user_modified_tool_in_thread_;
+  lens_crop_ = new_input_state_model.lens_crop_;
 }
 
 InputStateModel::~InputStateModel() = default;
+
+// static
+bool InputStateModel::IsConfigPopulated(
+    const omnibox::SearchboxConfig* config) {
+  return config && (config->has_rule_set() || !config->tool_configs().empty() ||
+                    !config->model_configs().empty() ||
+                    !config->input_type_configs().empty());
+}
 
 // static
 std::vector<omnibox::InputType> InputStateModel::GetCurrentInputTypes(
@@ -401,10 +524,6 @@ void InputStateModel::SetPrefService(PrefService* pref_service) {
   if (pref_service_) {
     pref_change_registrar_.Init(pref_service_);
     pref_change_registrar_.Add(
-        contextual_search::kDriveConsentState,
-        base::BindRepeating(&InputStateModel::OnPrefChanged,
-                            base::Unretained(this)));
-    pref_change_registrar_.Add(
         contextual_search::kSearchContentSharingSettings,
         base::BindRepeating(&InputStateModel::OnPrefChanged,
                             base::Unretained(this)));
@@ -418,9 +537,6 @@ void InputStateModel::OnPrefChanged() {
   if (!pref_service_) {
     return;
   }
-  int pref_value =
-      pref_service_->GetInteger(contextual_search::kDriveConsentState);
-  drive_consent_state_ = static_cast<DriveConsentState>(pref_value);
 
   updateDisabledState();
   notifySubscribers();
@@ -523,15 +639,19 @@ void InputStateModel::SetPermanentlyDisabledInputTypes(
 
 void InputStateModel::TogglePermanentlyDisabledInputType(InputType input_type,
                                                          bool disabled) {
+  bool changed = false;
   if (disabled) {
     if (!std::ranges::contains(permanently_disabled_input_types_, input_type)) {
       permanently_disabled_input_types_.push_back(input_type);
+      changed = true;
     }
   } else {
-    std::erase(permanently_disabled_input_types_, input_type);
+    changed = std::erase(permanently_disabled_input_types_, input_type) > 0;
   }
-  updateDisabledState();
-  notifySubscribers();
+  if (changed) {
+    updateDisabledState();
+    notifySubscribers();
+  }
 }
 
 void InputStateModel::updateSelectedState(ToolMode tool, ModelMode model) {
@@ -559,23 +679,32 @@ void InputStateModel::updateSelectedState(ToolMode tool, ModelMode model) {
 }
 
 bool InputStateModel::IsDriveSupported() const {
-  bool identity_matches = browser_identity_matches_aim_identity_;
   bool incognito = is_off_the_record_;
   bool feature_enabled =
       base::FeatureList::IsEnabled(omnibox::kComposeboxDriveContextMenuOption);
+  bool identity_matches = browser_identity_matches_aim_identity_;
 
-  // If the disclaimer flag is enabled, then the user can see Drive in the menu
-  // even if they have not consented, since selecting it will trigger the
-  // disclaimer flow. Otherwise, the user must have consented to see Drive in
-  // the menu. In either case, we do not show Drive if the user is restricted.
-  bool consented =
-      drive_consent_state_ == DriveConsentState::kConsent ||
-      base::FeatureList::IsEnabled(omnibox::kForceDriveDisclaimerAccepted) ||
-      (base::FeatureList::IsEnabled(
-           omnibox::kComposeboxDriveContextMenuOptionDisclaimer) &&
-       drive_consent_state_ != DriveConsentState::kRestricted);
+  // TODO(545561312): When restricted, the option should still be visible but
+  // greyed out (disabled).
 
-  return identity_matches && !incognito && feature_enabled && consented;
+  if (incognito || !feature_enabled) {
+    return false;
+  }
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  // Drive option is available even on signout with the signin promo.
+  if (!is_signed_in_ &&
+      base::FeatureList::IsEnabled(
+          omnibox::kComposeboxDriveContextMenuOptionSigninPromo)) {
+    return true;
+  }
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+  if (!is_signed_in_ || !identity_matches) {
+    return false;
+  }
+
+  return true;
 }
 
 // Helper to check if search content sharing is enabled based on the
@@ -787,6 +916,14 @@ void InputStateModel::RebuildAllowedInputTypes() {
       contains(omnibox::INPUT_TYPE_LENS_FILE) && sharing_enabled) {
     state_.allowed_input_types.push_back(omnibox::INPUT_TYPE_BROWSER_TAB);
   }
+
+  // Fallback for drive if not already present in SearchboxConfig and drive is
+  // supported. This option is available on signout when the signin promo
+  // feature flag is enabled, which will prompt the signin promo when clicked.
+  if (!contains(omnibox::INPUT_TYPE_DRIVE) && !is_signed_in_ &&
+      IsDriveSupported() && sharing_enabled) {
+    state_.allowed_input_types.push_back(omnibox::INPUT_TYPE_DRIVE);
+  }
 }
 
 std::map<std::string, std::string> InputStateModel::GetAdditionalQueryParams() {
@@ -824,6 +961,27 @@ std::map<std::string, std::string> InputStateModel::GetAdditionalQueryParams() {
 
 const InputState& InputStateModel::GetInputState() const {
   return state_;
+}
+
+void InputStateModel::SetLensCrop(const std::string& data_uri) {
+  // There is only ever one region crop; setting a crop replaces any existing
+  // crop.
+  lens_crop_ = LensCrop{data_uri};
+  notifySubscribers();
+}
+
+std::optional<std::string> InputStateModel::GetLensCrop() const {
+  if (lens_crop_.has_value()) {
+    return lens_crop_->data_uri;
+  }
+  return std::nullopt;
+}
+
+void InputStateModel::RemoveLensCrop() {
+  if (lens_crop_.has_value()) {
+    lens_crop_.reset();
+    notifySubscribers();
+  }
 }
 
 }  // namespace contextual_search

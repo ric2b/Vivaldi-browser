@@ -929,12 +929,13 @@ TEST_F(FPDFEditEmbedderTest, SetPositionsVertical) {
   static constexpr char kExpected[] = "vertical_text_positioned";
   {
     ScopedFPDFBitmap bitmap = RenderPage(page.get());
-    CompareBitmapWithFuzzyExpectationSuffix(bitmap.get(), kExpected);
+    CompareBitmapWithExpectationSuffix(bitmap.get(), kExpected,
+                                       kFuzzyDiffOptions);
   }
   ASSERT_TRUE(FPDFPage_GenerateContent(page.get()));
 
   ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, 0));
-  VerifySavedDocumentWithFuzzyExpectationSuffix(kExpected);
+  VerifySavedDocumentWithExpectationSuffix(kExpected, kFuzzyDiffOptions);
 }
 
 TEST_F(FPDFEditEmbedderTest, SetPositionsBengali2) {
@@ -1061,7 +1062,8 @@ TEST_F(FPDFEditEmbedderTest, SetPositionsBengali3) {
 
   static constexpr char kExpected[] = "set_positions_bengali3";
   ScopedFPDFBitmap page_bitmap = RenderPage(page.get());
-  CompareBitmapWithFuzzyExpectationSuffix(page_bitmap.get(), kExpected);
+  CompareBitmapWithExpectationSuffix(page_bitmap.get(), kExpected,
+                                     kFuzzyDiffOptions);
 
   ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, 0));
   VerifySavedDocumentWithExpectationSuffix(kExpected);
@@ -2730,6 +2732,81 @@ TEST_F(FPDFEditEmbedderTest, PathsPoints) {
   EXPECT_FALSE(FPDFPathSegment_GetClose(nullptr));
 }
 
+TEST_F(FPDFEditEmbedderTest, PathBezierControlPoints) {
+  CreateNewDocument();
+
+  FS_POINTF first_control_point = {11.0f, 12.0f};
+  FS_POINTF second_control_point = {13.0f, 14.0f};
+
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(nullptr, 0, &first_control_point,
+                                               &second_control_point));
+  EXPECT_FLOAT_EQ(11.0f, first_control_point.x);
+  EXPECT_FLOAT_EQ(12.0f, first_control_point.y);
+  EXPECT_FLOAT_EQ(13.0f, second_control_point.x);
+  EXPECT_FLOAT_EQ(14.0f, second_control_point.y);
+
+  ScopedFPDFPageObject image(FPDFPageObj_NewImageObj(document()));
+  ASSERT_TRUE(image);
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      image.get(), 0, &first_control_point, &second_control_point));
+
+  ScopedFPDFPageObject path(FPDFPageObj_CreateNewPath(1.0f, 2.0f));
+  ASSERT_TRUE(path);
+  ASSERT_TRUE(
+      FPDFPath_BezierTo(path.get(), 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f));
+  ASSERT_TRUE(
+      FPDFPath_BezierTo(path.get(), 9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f));
+  ASSERT_EQ(7, FPDFPath_CountSegments(path.get()));
+
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      path.get(), std::numeric_limits<size_t>::max(), &first_control_point,
+      &second_control_point));
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      path.get(), 7, &first_control_point, &second_control_point));
+
+  // Index 0 is the initial move-to point, not a cubic Bezier endpoint.
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      path.get(), 0, &first_control_point, &second_control_point));
+  EXPECT_FLOAT_EQ(11.0f, first_control_point.x);
+  EXPECT_FLOAT_EQ(12.0f, first_control_point.y);
+  EXPECT_FLOAT_EQ(13.0f, second_control_point.x);
+  EXPECT_FLOAT_EQ(14.0f, second_control_point.y);
+
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      path.get(), 1, &first_control_point, &second_control_point));
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      path.get(), 2, &first_control_point, &second_control_point));
+  EXPECT_TRUE(FPDFPath_GetBezierControlPoints(
+      path.get(), 3, &first_control_point, &second_control_point));
+  EXPECT_FLOAT_EQ(3.0f, first_control_point.x);
+  EXPECT_FLOAT_EQ(4.0f, first_control_point.y);
+  EXPECT_FLOAT_EQ(5.0f, second_control_point.x);
+  EXPECT_FLOAT_EQ(6.0f, second_control_point.y);
+
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      path.get(), 4, &first_control_point, &second_control_point));
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(
+      path.get(), 5, &first_control_point, &second_control_point));
+  EXPECT_TRUE(FPDFPath_GetBezierControlPoints(
+      path.get(), 6, &first_control_point, &second_control_point));
+  EXPECT_FLOAT_EQ(9.0f, first_control_point.x);
+  EXPECT_FLOAT_EQ(10.0f, first_control_point.y);
+  EXPECT_FLOAT_EQ(11.0f, second_control_point.x);
+  EXPECT_FLOAT_EQ(12.0f, second_control_point.y);
+
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(path.get(), 3, nullptr,
+                                               &second_control_point));
+
+  first_control_point = {11.0f, 12.0f};
+  second_control_point = {13.0f, 14.0f};
+  EXPECT_FALSE(FPDFPath_GetBezierControlPoints(path.get(), 3,
+                                               &first_control_point, nullptr));
+  EXPECT_FLOAT_EQ(11.0f, first_control_point.x);
+  EXPECT_FLOAT_EQ(12.0f, first_control_point.y);
+  EXPECT_FLOAT_EQ(13.0f, second_control_point.x);
+  EXPECT_FLOAT_EQ(14.0f, second_control_point.y);
+}
+
 TEST_F(FPDFEditEmbedderTest, PathOnTopOfText) {
   // Load document with some text
   ASSERT_TRUE(OpenDocument("hello_world.pdf"));
@@ -4082,14 +4159,15 @@ TEST_F(FPDFEditEmbedderTest, SaveAndRender) {
     EXPECT_TRUE(FPDFPath_Close(green_path));
     EXPECT_TRUE(FPDFPage_InsertObject(page.get(), green_path));
     ScopedFPDFBitmap page_bitmap = RenderLoadedPage(page.get());
-    CompareBitmapWithFuzzyExpectationSuffix(page_bitmap.get(), kBug779Png);
+    CompareBitmapWithExpectationSuffix(page_bitmap.get(), kBug779Png,
+                                       kFuzzyDiffOptions);
 
     // Now save the result, closing the page and document
     EXPECT_TRUE(FPDFPage_GenerateContent(page.get()));
     EXPECT_TRUE(FPDF_SaveAsCopy(document(), this, 0));
   }
 
-  VerifySavedDocumentWithFuzzyExpectationSuffix(kBug779Png);
+  VerifySavedDocumentWithExpectationSuffix(kBug779Png, kFuzzyDiffOptions);
 }
 
 TEST_F(FPDFEditEmbedderTest, AddMark) {
@@ -4764,7 +4842,12 @@ TEST_F(FPDFEditEmbedderTest, GetBitmap) {
     ASSERT_EQ(FPDF_PAGEOBJ_IMAGE, FPDFPageObj_GetType(obj));
     ScopedFPDFBitmap bitmap(FPDFImageObj_GetBitmap(obj));
     EXPECT_EQ(FPDFBitmap_BGR, FPDFBitmap_GetFormat(bitmap.get()));
+#if defined(PDF_ENABLE_RUST_JPEG)
+    CompareBitmapWithExpectationSuffix(bitmap.get(), "embedded_images_37",
+                                       kFuzzyDiffOptions);
+#else
     CompareBitmap(bitmap.get(), "embedded_images_37");
+#endif
   }
 
   {
@@ -4772,7 +4855,14 @@ TEST_F(FPDFEditEmbedderTest, GetBitmap) {
     ASSERT_EQ(FPDF_PAGEOBJ_IMAGE, FPDFPageObj_GetType(obj));
     ScopedFPDFBitmap bitmap(FPDFImageObj_GetBitmap(obj));
     EXPECT_EQ(FPDFBitmap_BGR, FPDFBitmap_GetFormat(bitmap.get()));
+#if defined(PDF_ENABLE_RUST_JPEG)
+    CompareBitmapWithExpectationSuffix(
+        bitmap.get(), "embedded_images_38",
+        DiffOptions{.max_pixel_per_channel_delta = 3,
+                    .max_mean_squared_error = 0.3});
+#else
     CompareBitmap(bitmap.get(), "embedded_images_38");
+#endif
   }
 }
 
@@ -5437,6 +5527,134 @@ TEST_F(FPDFEditEmbedderTest, GetRenderedBitmapForTextWithBadParameters) {
   ScopedFPDFDocument empty_document(FPDF_CreateNewDocument());
   EXPECT_FALSE(FPDFTextObj_GetRenderedBitmap(empty_document.get(), page.get(),
                                              text_object, 1));
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedStrokePattern) {
+  ASSERT_TRUE(OpenDocument("pattern_stroke.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_EQ(FPDF_PAGEOBJ_PATH, FPDFPageObj_GetType(path_object));
+
+  ScopedFPDFBitmap bitmap(
+      FPDFPageObj_GetRenderedStrokePattern(document(), path_object));
+  ASSERT_TRUE(bitmap);
+  // This is the case when a colored pattern has a color of its own.
+  CompareBitmapWithExpectationSuffix(bitmap.get(), "pattern_stroke");
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedStrokePatternUncolored) {
+  ASSERT_TRUE(OpenDocument("pattern_stroke_uncolored.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_EQ(FPDF_PAGEOBJ_PATH, FPDFPageObj_GetType(path_object));
+
+  ScopedFPDFBitmap bitmap(
+      FPDFPageObj_GetRenderedStrokePattern(document(), path_object));
+  ASSERT_TRUE(bitmap);
+  // This is the case when an uncolored pattern has no color of its own.
+  CompareBitmapWithExpectationSuffix(bitmap.get(), "pattern_stroke_uncolored");
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedStrokePatternBadParams) {
+  ASSERT_TRUE(OpenDocument("pattern_stroke.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_TRUE(path_object);
+
+  // Simple bad parameters testing.
+  EXPECT_FALSE(FPDFPageObj_GetRenderedStrokePattern(nullptr, nullptr));
+  EXPECT_FALSE(FPDFPageObj_GetRenderedStrokePattern(document(), nullptr));
+  EXPECT_FALSE(FPDFPageObj_GetRenderedStrokePattern(nullptr, path_object));
+
+  // A page object that is not a path has no stroke pattern, either.
+  FPDF_PAGEOBJECT text_object =
+      FPDFPageObj_NewTextObj(document(), "Arial", 12.0f);
+  ASSERT_EQ(FPDF_PAGEOBJ_TEXT, FPDFPageObj_GetType(text_object));
+  EXPECT_TRUE(FPDFPage_InsertObject(page.get(), text_object));
+  ASSERT_EQ(2, FPDFPage_CountObjects(page.get()));
+  EXPECT_FALSE(FPDFPageObj_GetRenderedStrokePattern(document(), text_object));
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedStrokePatternNoPattern) {
+  ASSERT_TRUE(OpenDocument("rectangles.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_EQ(FPDF_PAGEOBJ_PATH, FPDFPageObj_GetType(path_object));
+
+  // The stroke color is a plain color, not a pattern.
+  EXPECT_FALSE(FPDFPageObj_GetRenderedStrokePattern(document(), path_object));
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedFillPattern) {
+  ASSERT_TRUE(OpenDocument("pattern_fill.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_EQ(FPDF_PAGEOBJ_PATH, FPDFPageObj_GetType(path_object));
+
+  ScopedFPDFBitmap bitmap(
+      FPDFPageObj_GetRenderedFillPattern(document(), path_object));
+  ASSERT_TRUE(bitmap);
+  // This is the case when a colored pattern has a color of its own.
+  CompareBitmapWithExpectationSuffix(bitmap.get(), "pattern_fill");
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedFillPatternUncolored) {
+  ASSERT_TRUE(OpenDocument("pattern_fill_uncolored.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_EQ(FPDF_PAGEOBJ_PATH, FPDFPageObj_GetType(path_object));
+
+  ScopedFPDFBitmap bitmap(
+      FPDFPageObj_GetRenderedFillPattern(document(), path_object));
+  ASSERT_TRUE(bitmap);
+  // This is the case when an uncolored pattern has no color of its own.
+  CompareBitmapWithExpectationSuffix(bitmap.get(), "pattern_fill_uncolored");
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedFillPatternBadParams) {
+  ASSERT_TRUE(OpenDocument("pattern_fill.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_TRUE(path_object);
+
+  // Simple bad parameters testing.
+  EXPECT_FALSE(FPDFPageObj_GetRenderedFillPattern(nullptr, nullptr));
+  EXPECT_FALSE(FPDFPageObj_GetRenderedFillPattern(document(), nullptr));
+  EXPECT_FALSE(FPDFPageObj_GetRenderedFillPattern(nullptr, path_object));
+
+  // A page object that is not a path has no fill pattern, either.
+  FPDF_PAGEOBJECT text_object =
+      FPDFPageObj_NewTextObj(document(), "Arial", 12.0f);
+  ASSERT_EQ(FPDF_PAGEOBJ_TEXT, FPDFPageObj_GetType(text_object));
+  EXPECT_TRUE(FPDFPage_InsertObject(page.get(), text_object));
+  ASSERT_EQ(2, FPDFPage_CountObjects(page.get()));
+  EXPECT_FALSE(FPDFPageObj_GetRenderedFillPattern(document(), text_object));
+}
+
+TEST_F(FPDFEditEmbedderTest, GetRenderedFillPatternNoPattern) {
+  ASSERT_TRUE(OpenDocument("rectangles.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  FPDF_PAGEOBJECT path_object = FPDFPage_GetObject(page.get(), 0);
+  ASSERT_EQ(FPDF_PAGEOBJ_PATH, FPDFPageObj_GetType(path_object));
+
+  // The fill color is a plain color, not a pattern.
+  EXPECT_FALSE(FPDFPageObj_GetRenderedFillPattern(document(), path_object));
 }
 
 TEST_F(FPDFEditEmbedderTest, GetRenderedBitmapForRotatedImage) {

@@ -55,6 +55,7 @@
 #include "content/browser/buckets/bucket_context.h"
 #include "content/browser/can_commit_status.h"
 #include "content/browser/locks/lock_manager.h"
+#include "content/browser/renderer_host/back_forward_cache_disabling_feature_handle.h"
 #include "content/browser/renderer_host/browsing_context_state.h"
 #include "content/browser/renderer_host/code_cache_host_impl.h"
 #include "content/browser/renderer_host/cookie_access_observers.h"
@@ -67,6 +68,7 @@
 #include "content/browser/renderer_host/origin_trial_state_host_impl.h"
 #include "content/browser/renderer_host/page_impl.h"
 #include "content/browser/renderer_host/policy_container_host.h"
+#include "content/browser/renderer_host/render_frame_host_lifecycle_state_impl.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/renderer_host/transient_allow_popup.h"
 #include "content/browser/renderer_host/transient_focus_source_user_activation.h"
@@ -92,6 +94,7 @@
 #include "content/public/browser/frame_type.h"
 #include "content/public/browser/global_request_id.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/initiator_navigation_state.h"
 #include "content/public/browser/javascript_dialog_manager.h"
 #include "content/public/browser/navigation_discard_reason.h"
 #include "content/public/browser/reload_type.h"
@@ -125,6 +128,7 @@
 #include "net/net_buildflags.h"
 #include "services/device/public/mojom/vibration_manager.mojom.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
+#include "services/network/public/cpp/connection_allowlist.h"
 #include "services/network/public/cpp/cross_origin_embedder_policy.h"
 #include "services/network/public/cpp/cross_origin_opener_policy.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy.h"
@@ -203,6 +207,7 @@
 #include "ui/accessibility/platform/ax_unique_id.h"
 #include "ui/base/clipboard/clipboard_metadata.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
@@ -272,6 +277,9 @@ namespace features {
 
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kDoNotEvictOnAXLocationChange);
 
+CONTENT_EXPORT BASE_DECLARE_FEATURE(
+    kDefaultToMainFrameFocusWhenNoSubframeFocused);
+
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kEnforceUserActivationForBeforeUnload);
 }  // namespace features
 
@@ -282,23 +290,21 @@ class RemoteValidation;
 namespace content {
 
 class AgentSchedulingGroupHost;
-class UnboundedSurfaceWindow;
 class BrowsingContextState;
 class CodeCacheHostImpl;
 class CrossOriginEmbedderPolicyReporter;
 class CrossOriginOpenerPolicyAccessReportManager;
 class EmbedderIsolationInfo;
 class FeatureObserver;
-class FencedFrame;
 class FileSystemManagerImpl;
 class FrameTree;
 class FrameTreeNode;
 class GeolocationServiceImpl;
 class GuestPageHolderImpl;
+class HoldingBlockingIDBLockHandle;
 class IdleManagerImpl;
 class NavigationEarlyHintsManager;
 class NavigationRequest;
-class InitiatorNavigationStateImpl;
 class PeerConnectionTrackerHost;
 class PendingNavigation;
 class PrefetchedSignedExchangeCache;
@@ -318,6 +324,7 @@ class RenderWidgetHostView;
 class ServiceWorkerClient;
 class SiteInfo;
 class SpeechSynthesisImpl;
+class UnboundedSurfaceWindow;
 class WebAuthRequestSecurityChecker;
 class WebAuthRequestSecurityCheckerImpl;
 class WebUIImpl;
@@ -328,10 +335,6 @@ struct ResourceTimingInfo;
 typedef base::RepeatingCallback<
     void(RenderFrameHostImpl*, ax::mojom::Event, int)>
     AccessibilityCallbackForTesting;
-
-using CachedPermissionMap =
-    std::optional<base::flat_map<blink::mojom::PermissionName,
-                                 blink::mojom::PermissionStatus>>;
 
 class CONTENT_EXPORT RenderFrameHostImpl
     : public RenderFrameHost,
@@ -459,13 +462,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   static void SetCodeCacheHostReceiverHandlerForTesting(
       CodeCacheHostReceiverHandler handler);
 
-  // Get the InitiatorNavigationStateImpl associated with `frame_token`.
-  static scoped_refptr<InitiatorNavigationState>
-  GetInitiatorNavigationStateFromFrameToken(
-      const blink::LocalFrameToken* frame_token,
-      int initiator_process_id,
-      BrowserContext* browser_context);
-
   RenderFrameHostImpl(const RenderFrameHostImpl&) = delete;
   RenderFrameHostImpl& operator=(const RenderFrameHostImpl&) = delete;
 
@@ -474,10 +470,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // RenderFrameHost
   const blink::StorageKey& GetStorageKey() const override;
   int GetRoutingID() const override;
+  int64_t GetNavigationId() const override;
   const blink::LocalFrameToken& GetFrameToken() const override;
   const perfetto::Track& GetTracingTrack() const override;
   const base::UnguessableToken& GetReportingSource() override;
-
   ui::AXTreeID GetAXTreeID() override;
   NavigationController& GetController() override;
   SiteInstanceImpl* GetSiteInstance() const override;
@@ -609,9 +605,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
       blink::mojom::UserActivationNotificationType notification_type) override;
   bool Reload() override;
   bool IsDOMContentLoaded() override;
-  void UpdateIsAdFrame(bool is_ad_frame) override;
+  void UpdateToAdFrame() override;
   bool IsAdFrame() const override;
   void SetIsXrOverlaySetup() override;
+  bool HasSeenRecentXrOverlaySetup();
   ukm::SourceId GetPageUkmSourceId() override;
   StoragePartitionImpl* GetStoragePartition() override;
   BrowserContext* GetBrowserContext() override;
@@ -652,6 +649,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // - the RenderFrameHost is speculative
   const blink::DocumentToken& GetDocumentToken() const;
 
+  const blink::InitiatorStateToken& current_initiator_state_token() const {
+    return current_initiator_state_token_;
+  }
+
   // Retrieving the document token is disallowed during times when the result
   // might be misleading / confusing (kPendingCommit or kSpeculative).
   // Internally, the content implementation may still need to retrieve the
@@ -684,6 +685,12 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // to be immediately reused after a crash. Only usable for a main frame where
   // `is_render_frame_deleted()` is true.
   void ReinitializeDocumentAssociatedDataForReuseAfterCrash(
+      base::PassKey<RenderFrameHostManager>);
+
+  // Immediately reinitializes `current_initiator_state_token_` when the
+  // RenderFrameHost needs to be immediately reused after a crash. Only usable
+  // for a main frame where `is_render_frame_deleted()` is true.
+  void ReinitializeInitiatorStateTokenAfterCrash(
       base::PassKey<RenderFrameHostManager>);
 
   // Immediately reinitializes DocumentUserData for testing a corner case crash
@@ -796,6 +803,15 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void PerformAction(const ui::AXActionData& data) override;
   bool RequiresPerformActionPointInPixels() const override;
 
+  // Returns whether or not this RenderFrameHost is a descendant of |ancestor|.
+  // This is equivalent to check that |ancestor| is reached by iterating on
+  // GetParent().
+  // This is a strict relationship, a RenderFrameHost is never an ancestor of
+  // itself.
+  // This does not consider inner frame trees (i.e. not accounting for fenced
+  // frames or GuestView).
+  bool IsDescendantOfWithinFrameTree(RenderFrameHostImpl* ancestor);
+
   // Creates a RenderFrame in the renderer process.
   bool CreateRenderFrame(
       const std::optional<blink::FrameToken>& previous_frame_token,
@@ -885,6 +901,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::LocalFrameToken& frame_token,
       const base::UnguessableToken& devtools_frame_token,
       const blink::DocumentToken& document_token,
+      const blink::InitiatorStateToken& initiator_state_token,
       const blink::FramePolicy& frame_policy,
       const blink::mojom::FrameOwnerProperties& frame_owner_properties,
       blink::FrameOwnerElementType owner_type,
@@ -922,6 +939,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::LocalFrameToken& frame_token,
       const blink::DocumentToken& document_token,
       base::UnguessableToken devtools_frame_token,
+      const blink::InitiatorStateToken& initiator_state_token,
       const blink::FramePolicy& frame_policy,
       std::string frame_name,
       std::string frame_unique_name,
@@ -932,17 +950,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Set the URL of the document represented by this RenderFrameHost. Called
   // when the navigation commits. See also `GetLastCommittedURL`.
   void SetLastCommittedUrl(const GURL& url);
-
-  // RenderFrameHost represents a document in a frame. It is either:
-  // 1. The initial empty document,
-  // 2. A document created by a navigation.
-  //
-  // In case of (2), this returns the ID of the navigation who created this
-  // document.
-  //
-  // Note 1: This is updated after receiving DidCommitNavigation IPC.
-  // Note 2: Same-document navigation are not updating this field.
-  int64_t navigation_id() const { return navigation_id_; }
 
   // The most recent non-net-error URL to commit in this frame.  In almost all
   // cases, use GetLastCommittedURL instead.
@@ -1087,7 +1094,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Mojo.bindInterface. This method should be called in
   // ReadyToCommitNavigation.
   void EnableMojoJsBindingsWithBroker(
-      mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker);
+      mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker)
+      override;
 
   // Frame trees may be nested so it can be the case that is_main_frame() is
   // true, but is not the outermost RenderFrameHost (it only checks for nullity
@@ -1255,154 +1263,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Stop the load in progress.
   void Stop();
 
-  // Defines different states the RenderFrameHost can be in during its lifetime
-  // i.e., from point of creation to deletion. See |SetLifecycleState|.
-  // NOTE: this must be kept consistent with the
-  // RenderFrameHostImpl.LifecycleState enum in chrome_track_event.proto for
-  // tracing.
-  enum class LifecycleStateImpl {
-    // This state corresponds to when a speculative RenderFrameHost is created
-    // for an ongoing navigation (to new URL) but the navigation hasn't reached
-    // ReadyToCommitNavigation stage yet, mainly created for performance
-    // optimization. The frame can only be created in this state and no
-    // transitions happen to this state.
-    //
-    // Transitions from this state happen to one of:
-    // - kPendingCommit - when cross-RenderFrameHost navigation commits in
-    // the renderer and becomes ready to commit and the //content embedders are
-    // notified about the navigation's association with this RenderFrameHost.
-    // - kActive -- when speculative RenderFrameHost is swapped indirectly
-    // instead of following the full navigation path (known as "early commit").
-    // This happens when current RenderFrameHost is not live. The work to
-    // remove this transition is tracked in crbug.com/1072817.
-    //
-    // Speculative RenderFrameHost deletion happens without running any unload
-    // handlers and with LifecycleStateImpl remaining in kSpeculative state.
-    //
-    // Note that the term speculative is used, because the navigation might be
-    // canceled or redirected and the RenderFrameHost might get deleted before
-    // being used.
-    kSpeculative,
-
-    // This state corresponds to when a cross-RenderFrameHost navigation is
-    // waiting for an acknowledgment from the renderer to swap the
-    // RenderFrameHost.
-    //
-    // Note that cross-document same-RenderFrameHost navigations are not covered
-    // by this state, despite going through ReadyToCommitNavigation (the
-    // RenderFrameHost will be considered current and be in either kActive or
-    // kPrerendering state). The work to eliminate cross-document
-    // same-RenderFrameHost navigations is tracked in crbug.com/936696.
-    //
-    // Transitions from this state happen to one of:
-    // - kActive -- when a cross-RenderFrameHost navigation commits inside
-    // the primary frame tree.
-    // - kPrerendering -- when a cross-RenderFrameHost navigation commits
-    // inside prerendered frame tree.
-    // - kReadyToBeDeleted -- when the navigation gets aborted. The work to
-    // eliminate this is tracked in crbug.com/999255.
-    //
-    // Transition to this state only happens from kSpeculative state when a
-    // speculative RenderFrameHost created for cross-RenderFrameHost navigation
-    // commits in the renderer.
-    kPendingCommit,
-
-    // Prerender2:
-    // This state corresponds to when a RenderFrameHost is the current one in
-    // its RenderFrameHostManager and FrameTreeNode for a prerendered frame
-    // tree. Documents in this state are invisible to the user and aren't
-    // allowed to show any UI changes, but the page is allowed to load and run
-    // in the background. Documents in kPrerendering state can be evicted
-    // (cancelling prerendering) at any time.
-    //
-    // A prerendered page is created by an initial navigation in a prerendered
-    // frame tree. For the prerendered page to be shown to the user, another
-    // navigation in the primary frame tree activates the prerendered page.
-    //
-    // Transitions from this state happen to one of:
-    // - kActive -- when the prerendered page is activated.
-    // - kRunningUnloadHandlers -- when a navigation commits in a prerendered
-    // frame tree, unloading the previous one.
-    // - kReadyToBeDeleted -- when prerendering is cancelled and the prerendered
-    // page is deleted.
-    //
-    // Document can be created in kPrerendering state (while initializing root
-    // and child in a prerendered frame tree).
-    //
-    // Transition to kPrerendering can happen from kPendingCommit (when
-    // cross-RenderFrameHost navigation commits inside a prerendered frame
-    // tree).
-    //
-    // Please note that Prerender2 is an experimental feature behind the flag.
-    //
-    // Note that at the moment, this state is *not* used for RenderFrameHosts in
-    // nested FrameTrees inside prerendered pages. See crbug.com/1232528,
-    // crbug.com/1244274 for more discussion on whether or not we should support
-    // nested FrameTrees inside prerendered pages.
-    kPrerendering,
-
-    // This state corresponds to when a RenderFrameHost is the current one in
-    // its RenderFrameHostManager/FrameTreeNode inside a primary FrameTree or
-    // its descendant FrameTrees. In this state, RenderFrameHost is visible to
-    // the user. TODO(crbug.com/1232528, crbug.com/1244274): At the moment,
-    // prerendered pages implicitly support nested frame trees, whose
-    // RenderFrameHost's are always kActive even though they are not shown to
-    // the user. We need to formally determine if prerenders should support
-    // nested FrameTrees.
-    //
-    // Transition to kActive state may happen from one of:
-    // - kSpeculative -- when a speculative RenderFrameHost commits to make it
-    // the current one in primary frame tree before the corresponding navigation
-    // commits.
-    // - kPendingCommit -- when a cross-RenderFrameHost navigation commits. The
-    // work to eliminate these early commits is tracked in crbug.com/936696
-    // - kInBackForwardCache -- when restoring from BackForwardCache.
-    // - kPrerendering -- when a prerendered page activates.
-    //
-    // RenderFrameHost can also be created in this state for an empty document
-    // in a FrameTreeNode (e.g initializing root and child in an empty
-    // primary FrameTree).
-    //
-    // Note that this state is also used for nested pages e.g., the
-    // RenderFrameHosts in <fencedframe> elements, as these nested contexts do
-    // not get their own lifecycle state. A RenderFrameHost can tell if it is in
-    // a <fencedframe> however, by checking its `FrameTree`'s type.
-    kActive,
-
-    // This state corresponds to when RenderFrameHost is stored in
-    // BackForwardCache. This happens when the user navigates away from a
-    // document, so that the RenderFrameHost can be re-used after a history
-    // navigation. Transition to this state happens only from kActive state.
-    // BackForwardCache is disabled in prerendering frame trees because a
-    // prerendered page is invisible, and the user can't perform any
-    // back/forward navigations.
-    kInBackForwardCache,
-
-    // This state corresponds to when RenderFrameHost has started running unload
-    // handlers (this includes handlers for the "unload", "pagehide", and
-    // "visibilitychange" events). An event such as navigation commit or
-    // detaching the frame causes the RenderFrameHost to transition to this
-    // state. Then, the RenderFrameHost sends IPCs to the renderer process to
-    // execute unload handlers and deletes the RenderFrame. The RenderFrameHost
-    // waits for an ACK from the renderer process, either
-    // mojo::AgentSchedulingGroupHost::DidUnloadRenderFrame for a navigating
-    // frame or FrameHostMsg_Detach for its subframes, after which the
-    // RenderFrameHost transitions to kReadyToBeDeleted state.
-    //
-    // Transition to this state happens only from kActive and kPrerendering
-    // states. Note that eviction from BackForwardCache does not wait for unload
-    // handlers, and kInBackForwardCache moves to kReadyToBeDeleted.
-    kRunningUnloadHandlers,
-
-    // This state corresponds to when RenderFrameHost has completed running the
-    // unload handlers. Once all the descendant frames in other processes are
-    // gone, this RenderFrameHost will delete itself. Transition to this state
-    // may happen from one of kPrerendering, kActive, kInBackForwardCache or
-    // kRunningUnloadHandlers states.
-    kReadyToBeDeleted,
-  };
-  // Returns the string corresponding to LifecycleStateImpl, used for logging
-  // crash keys.
+  using LifecycleStateImpl = content::RenderFrameHostLifecycleStateImpl;
   static const char* LifecycleStateImplToString(LifecycleStateImpl state);
 
   LifecycleStateImpl lifecycle_state() const { return lifecycle_state_; }
@@ -1511,6 +1372,13 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // a renderer.
   void UpdateAXTreeData();
 
+  // Clears the embedder parent AX tree id from this frame's
+  // BrowserAccessibilityManager. Unlike UpdateAXTreeData() this does not
+  // re-derive the id from the surface-embed connector, so it can be called
+  // while the connector is still alive to drop the id before the connector goes
+  // away.
+  void ClearEmbedderAXTreeData();
+
   // Updating focus in the presence of multiple frame trees requires multiple
   // focus changes. The existence of this class will defer UpdateAXTreeData()
   // until this process has finished and the focus states are consistent.
@@ -1545,7 +1413,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Indicates that this process wants the |untrusted_stack_trace| parameter of
   // FrameHost.DidAddMessageToConsole() to be filled in as much as possible for
   // log_level == kError messages.
-  void SetWantErrorMessageStackTrace();
+  void SetWantErrorMessageStackTrace() override;
 
   // Listens to the change events of the cookies associated with the domain of
   // the specified URL during initialization. It also contains the information
@@ -1704,10 +1572,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // END IPC REVIEW BOUNDARY
 
-  // Returns whether the frame is focused. A frame is considered focused when it
-  // is the parent chain of the focused frame within the frame tree. In
-  // addition, its associated RenderWidgetHost has to be focused.
-  bool IsFocused();
+  bool IsFocused() override;
 
   // Sets the WebUI owned by `request` as the WebUI for this RenderFrameHost,
   // which is based on the provided `request`'s URL.
@@ -1943,13 +1808,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void NavigationRequestCancelled(NavigationRequest* navigation_request,
                                   NavigationDiscardReason reason);
 
-  // Return fenced frames owned by |this|. The returned vector is in the order
-  // the fenced frames were added (most recent at end).
-  std::vector<FencedFrame*> GetFencedFrames() const;
-
-  // Called when a fenced frame needs to be destroyed.
-  void DestroyFencedFrame(FencedFrame& fenced_frame);
-
   void TakeGuestOwnership(std::unique_ptr<GuestPageHolderImpl> guest_page);
   void DestroyGuestPage(const FrameTreeNode* child_frame_tree_node);
   GuestPageHolderImpl* FindGuestPageHolder(
@@ -2024,32 +1882,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Clears the entries in the PrefetchedSignedExchangeCache if exists.
   void ClearPrefetchedSignedExchangeCache();
 
-  class BackForwardCacheDisablingFeatureHandle {
-   public:
-    BackForwardCacheDisablingFeatureHandle();
-    BackForwardCacheDisablingFeatureHandle(
-        BackForwardCacheDisablingFeatureHandle&&);
-    BackForwardCacheDisablingFeatureHandle& operator=(
-        BackForwardCacheDisablingFeatureHandle&& other) = default;
-
-    ~BackForwardCacheDisablingFeatureHandle();
-
-    bool IsValid() const;
-
-    // This will reduce the feature count for |feature_| for the first time, and
-    // do nothing for further calls.
-    void Reset();
-
-   private:
-    friend class RenderFrameHostImpl;
-    BackForwardCacheDisablingFeatureHandle(
-        RenderFrameHostImpl* render_frame_host,
-        BackForwardCacheDisablingFeature feature);
-
-    base::WeakPtr<RenderFrameHostImpl> render_frame_host_ = nullptr;
-    BackForwardCacheDisablingFeature feature_;
-  };
-
   // A feature that blocks back/forward cache is used. This function is used for
   // non sticky blocking features.
   BackForwardCacheDisablingFeatureHandle
@@ -2060,29 +1892,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // sticky blocking features.
   void OnBackForwardCacheDisablingStickyFeatureUsed(
       BackForwardCacheDisablingFeature feature);
-
-  // Used to notify that a document is blocking another IDB transaction, which
-  // means that it must not be frozen.
-  class HoldingBlockingIDBLockHandle {
-   public:
-    HoldingBlockingIDBLockHandle();
-    HoldingBlockingIDBLockHandle(HoldingBlockingIDBLockHandle&&);
-    HoldingBlockingIDBLockHandle& operator=(
-        HoldingBlockingIDBLockHandle&& other) = default;
-
-    ~HoldingBlockingIDBLockHandle();
-
-    bool IsValid() const;
-
-    void Reset();
-
-   private:
-    friend class RenderFrameHostImpl;
-    explicit HoldingBlockingIDBLockHandle(
-        RenderFrameHostImpl* render_frame_host);
-
-    base::WeakPtr<RenderFrameHostImpl> render_frame_host_ = nullptr;
-  };
 
   // Disables freezing for this document for the duration of the handle's
   // lifetime.
@@ -2143,6 +1952,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   void GetPresentationService(
       mojo::PendingReceiver<blink::mojom::PresentationService> receiver);
+
+  void GetPresentationReceiverService(
+      mojo::PendingReceiver<blink::mojom::PresentationReceiverService>
+          receiver);
 
   PresentationServiceImpl& GetPresentationServiceForTesting();
 
@@ -2356,6 +2169,14 @@ class CONTENT_EXPORT RenderFrameHostImpl
     return required_csp_.get();
   }
 
+  // The Connection-Allowlist required of documents framed by this one, via the
+  // `connectionallowlist` attribute (Connection-Allowlist embedded
+  // enforcement). Used to propagate the requirement to descendant frames.
+  const std::optional<network::ConnectionAllowlist>&
+  required_connection_allowlist() const {
+    return required_connection_allowlist_;
+  }
+
   bool IsCredentialless() const override;
 
   bool IsLastCrossDocumentNavigationStartedByUser() const override;
@@ -2367,6 +2188,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   PolicyContainerHost* policy_container_host() const {
     return policy_container_host_.get();
+  }
+
+  scoped_refptr<InitiatorNavigationState> current_navigation_state() const {
+    return current_navigation_state_;
   }
 
   // This is used by RenderFrameHostManager to ensure the replacement
@@ -2425,10 +2250,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   }
 
   int renderer_exit_count() const { return renderer_exit_count_; }
-
-  std::unique_ptr<base::UnguessableToken> TakeSandboxOriginToken() {
-    return std::move(sandbox_origin_token_);
-  }
 
   // Returns the sandbox origin token that was last consumed by
   // `SetOriginDependentStateOfNewFrame()`, for verification in tests.
@@ -2569,6 +2390,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void UpdateFaviconURL(std::vector<blink::mojom::FaviconURLPtr> favicon_urls,
                         blink::mojom::FaviconUpdateReason reason) override;
   void DownloadURL(blink::mojom::DownloadURLParamsPtr params) override;
+  void ShowCaptionSettings() override;
+  void UpdateToVideoAdFrame() override;
   void FocusedElementChanged(
       bool is_editable_element,
       bool is_richly_editable_element,
@@ -2630,31 +2453,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
                        const std::string& srcdoc_value) override;
   void ReceivedDelegatedCapability(
       blink::mojom::DelegatedCapability delegated_capability) override;
-  void SendFencedFrameReportingBeacon(
-      const std::string& event_data,
-      const std::string& event_type,
-      const std::vector<blink::FencedFrame::ReportingDestination>& destinations,
-      bool cross_origin_exposed) override;
-  void SendFencedFrameReportingBeaconToCustomURL(
-      const GURL& destination_url,
-      bool cross_origin_exposed) override;
-  void SetFencedFrameAutomaticBeaconReportEventData(
-      blink::mojom::AutomaticBeaconType event_type,
-      const std::string& event_data,
-      const std::vector<blink::FencedFrame::ReportingDestination>& destinations,
-      bool once,
-      bool cross_origin_exposed) override;
   void SendLegacyTechEvent(
       const std::string& type,
       blink::mojom::LegacyTechEventCodeLocationPtr code_location) override;
-
-  void CreateFencedFrame(
-      mojo::PendingAssociatedReceiver<blink::mojom::FencedFrameOwnerHost>
-          pending_receiver,
-      blink::mojom::RemoteFrameInterfacesFromRendererPtr
-          remote_frame_interfaces,
-      const blink::RemoteFrameToken& frame_token,
-      const base::UnguessableToken& devtools_frame_token) override;
   void OnViewTransitionOptInChanged(blink::mojom::ViewTransitionSameOriginOptIn
                                         view_transition_opt_in) override;
   void StartDragging(blink::mojom::DragDataPtr drag_data,
@@ -2665,7 +2466,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
                      blink::mojom::DragEventSourceInfoPtr event_info) override;
   void IssueKeepAliveHandle(
       mojo::PendingReceiver<blink::mojom::NavigationStateKeepAliveHandle>
-          receiver) override;
+          receiver,
+      const blink::InitiatorStateToken& initiator_state_token) override;
   void NotifyStorageAccessed(blink::mojom::StorageTypeAccessed storage_type,
                              bool blocked) override;
   void RecordWindowProxyUsageMetrics(
@@ -2679,6 +2481,13 @@ class CONTENT_EXPORT RenderFrameHostImpl
       mojo::PendingAssociatedRemote<blink::mojom::UnboundedSurfaceClient>
           client,
       const gfx::Rect& bounds) override;
+  enum class UnboundedElementAuth {
+    kDenied,
+    kAllowedOpenWeb,
+    kAllowedPrivileged,
+  };
+  UnboundedElementAuth GetUnboundedElementAuth() const;
+
   UnboundedSurfaceWindow* GetUnboundedSurfaceWindow();
   RenderWidgetHostViewBase* GetUnboundedSurfaceRootView(
       RenderWidgetHostViewBase** out_parent_view = nullptr);
@@ -2722,12 +2531,15 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void DraggableRegionsChanged(
       std::vector<blink::mojom::DraggableRegionPtr> regions) override;
   void NotifyDocumentInteractive() override;
+  void SuppressXSLTDeprecationBanner() override;
   void OnFirstContentfulPaint(base::TimeTicks presentation_time) override;
   void OnLargestContentfulPaint(base::TimeTicks presentation_time) override;
   void SetStorageAccessApiStatus(net::StorageAccessApiStatus status) override;
   std::unique_ptr<download::DownloadUrlParameters> CreateDownloadUrlParameters(
       const GURL& url,
       const net::NetworkTrafficAnnotationTag& traffic_annotation)
+      const override;
+  scoped_refptr<InitiatorNavigationState> GetCurrentInitiatorNavigationState()
       const override;
 
   // Dispatches the first contentful paint notification to the delegate when
@@ -3019,7 +2831,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // origin when the frame is sandboxed (i.e., has the `kOrigin` sandbox flag).
   // For child iframes, the token is passed in from frame creation. For
   // sandboxed popups via `window.open()`, it is null here and generated
-  // on-demand, then stored in `sandbox_origin_token_` to be sent to the
+  // on-demand, then stored in `PageImpl` to be sent to the
   // renderer.
   void SetOriginDependentStateOfNewFrame(
       RenderFrameHostImpl* creator_frame,
@@ -3167,7 +2979,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
     return last_user_activation_consumed_time_;
   }
   void ClearUserActivation();
-  void ConsumeTransientUserActivation();
+  bool ConsumeTransientUserActivation() override;
+  void ConsumeTransientUserActivationLocal();
   void ActivateUserActivation(
       blink::mojom::UserActivationNotificationType notification_type,
       bool sticky_only = false);
@@ -3270,13 +3083,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void RecordBackForwardCacheDisablingReason(
       BackForwardCacheDisablingFeature feature);
 
-  // Send an automatic beacon of type `event_type` if one was registered
-  // with the NavigationRequest's initiator frame using the
-  // `window.fence.setReportEventDataForAutomaticBeacons` API.
-  void MaybeSendFencedFrameAutomaticReportingBeacon(
-      NavigationRequest& navigation_request,
-      blink::mojom::AutomaticBeaconType event_type);
-
   // If this RenderFrameHost is a local root (i.e., either the main frame or a
   // subframe in a different process than its parent), this returns the
   // RenderWidgetHost corresponding to this frame. Otherwise this returns null.
@@ -3299,7 +3105,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // beforeunload is currently in progress.
   RenderFrameHostImpl* GetBeforeUnloadInitiator();
 
-
   void GetBoundInterfacesForTesting(std::vector<std::string>& out);
 
   void GetBoundAssociatedInterfacesForTesting(std::vector<std::string>& out) {
@@ -3310,17 +3115,14 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // this instance's AXNodeIdDelegate implementation.
   size_t GetAxUniqueIdCountForTesting() const { return ax_unique_ids_.size(); }
 
-  // Query necessary permission statues in order to propagate to the renderer.
-  // Right now, we're only caring about permissions for Geolocation, Camera, and
-  // Microphone. The permission statuses already take into account the device's
-  // status.
-  CachedPermissionMap GetCachedPermissionStatuses();
-
+  // Returns the Storage Access API status for this instance.
+  net::StorageAccessApiStatus GetStorageAccessApiStatus();
   // Allows tests to disable the unload event timer to simulate bugs that
   // happen before it fires (to avoid flakiness).
   void DisableUnloadTimerForTesting();
 
   bool IsFullCookieAccessAllowed() override;
+  bool IsStorageAccessRestricted() override;
 
   void SimulateDiscardShutdownKeepAliveTimeoutForTesting();
 
@@ -3357,10 +3159,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void SetPrerenderStateChangedCallback(
       PrerenderStateChangedCallback prerender_state_callback);
 
-  // Records the current navigation state of this RFH. It should be passed to
-  // NavigationRequests initiated by this RFH.
-  scoped_refptr<InitiatorNavigationState>
-  CreateInitiatorStateFromCurrentFrame();
+  // Used in tests. This bypasses normal lifecycle security checks around
+  // setting a PolicyContainerHost and generating an InitiatorNavigationState.
+  void SetPolicyContainerHostForTesting(
+      scoped_refptr<PolicyContainerHost> policy_container_host,
+      const blink::InitiatorStateToken& new_initiator_state_token);
 
  protected:
   friend class RenderFrameHostFactory;
@@ -3382,6 +3185,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::LocalFrameToken& frame_token,
       const blink::DocumentToken& document_token,
       base::UnguessableToken devtools_frame_token,
+      const blink::InitiatorStateToken& initiator_state_token,
       bool renderer_initiated_creation_of_main_frame,
       LifecycleStateImpl lifecycle_state,
       scoped_refptr<BrowsingContextState> browsing_context_state,
@@ -3443,14 +3247,16 @@ class CONTENT_EXPORT RenderFrameHostImpl
                                 base::WeakPtr<RenderFrameHostImpl> impl);
 
  private:
+  friend class BackForwardCacheDisablingFeatureHandle;
   friend class CommitNavigationPauser;
+  friend class HoldingBlockingIDBLockHandle;
+  friend class NavigationBrowserTest;
+  friend class RenderFrameHostManagerUnloadBrowserTest;
   friend class RenderFrameHostPermissionsPolicyTest;
   friend class TestRenderFrameHost;
   friend class TestRenderViewHost;
   friend class TextInputTestLocalFrame;
   friend class WebContentsSplitCacheBrowserTest;
-  friend class RenderFrameHostManagerUnloadBrowserTest;
-  friend class NavigationBrowserTest;
 
   FRIEND_TEST_ALL_PREFIXES(NavigatorTest, TwoNavigationsRacingCommit);
   FRIEND_TEST_ALL_PREFIXES(RenderFrameHostImplBeforeUnloadBrowserTest,
@@ -3464,6 +3270,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   FRIEND_TEST_ALL_PREFIXES(RenderFrameHostImplTest, NavigationStateKeepAlive);
   FRIEND_TEST_ALL_PREFIXES(RenderFrameHostImplTest,
                            CreateNewWindowInvalidDisposition);
+  FRIEND_TEST_ALL_PREFIXES(RenderFrameHostImplTest,
+                           InvalidConnectionAllowlistAttributeIsBadMessage);
   FRIEND_TEST_ALL_PREFIXES(RenderFrameHostImplBrowserTest,
                            FindImmediateLocalRoots);
   FRIEND_TEST_ALL_PREFIXES(RenderFrameHostImplBrowserTest,
@@ -3595,7 +3403,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   FRIEND_TEST_ALL_PREFIXES(
       NavigationSuddenTerminationDisablerTypeBrowserTest,
       NavigationSuddenTerminationDisablerTypeRecordUmaActivation);
-  FRIEND_TEST_ALL_PREFIXES(NavigationRequestTest, SharedStorageWritable);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplBrowserTest, SetTitleOnPagehide);
   FRIEND_TEST_ALL_PREFIXES(SitePerProcessBrowserTest,
                            DetachedIframePagehideHandlerABCB);
@@ -3640,6 +3447,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void OnSaveImageFromDataURL(const std::string& url_str);
   bool ValidateOutermostMainFrameWindowChange(std::string_view method_name);
 
+  // Maps `root_point` into this frame's view coordinates for actions like
+  // CopyImageAt(). Returns nullopt if the point cannot be mapped.
+  std::optional<gfx::Point> TransformRootPointForContextMenuAction(
+      const gfx::Point& root_point);
+
   // Computes the IsolationInfo for both navigations and subresources.
   //
   // For navigations, |frame_origin| is the origin being navigated to. For
@@ -3655,15 +3467,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
       bool is_credentialless,
       std::optional<base::UnguessableToken> fenced_frame_nonce_for_navigation);
 
-  // Returns whether or not this RenderFrameHost is a descendant of |ancestor|.
-  // This is equivalent to check that |ancestor| is reached by iterating on
-  // GetParent().
-  // This is a strict relationship, a RenderFrameHost is never an ancestor of
-  // itself.
-  // This does not consider inner frame trees (i.e. not accounting for fenced
-  // frames or GuestView).
-  bool IsDescendantOfWithinFrameTree(RenderFrameHostImpl* ancestor);
-
   // mojom::FrameHost:
   void CreateNewWindow(mojom::CreateNewWindowParamsPtr params,
                        CreateNewWindowCallback callback) override;
@@ -3676,6 +3479,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
       override;
   void CreateChildFrame(
       const blink::LocalFrameToken& frame_token,
+      const blink::InitiatorStateToken& initiator_state_token,
       mojo::PendingAssociatedRemote<mojom::Frame> frame_remote,
       mojo::PendingReceiver<blink::mojom::BrowserInterfaceBroker>
           browser_interface_broker_receiver,
@@ -3857,9 +3661,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // ExecuteJavaScriptForTests.  See also AssertFrameWasCommitted method.
   bool CanExecuteJavaScript();
 
-  // Returns the AXTreeID of the parent when the current frame is a child frame
-  // (i.e. not a main frame) or when it's an embedded browser plugin guest, or
-  // ui::AXTreeIDUnknown() otherwise.
+  // Returns the AXTreeID of the parent frame, outer document, or platform
+  // accessibility tree, or ui::AXTreeIDUnknown() if none exists.
   ui::AXTreeID GetParentAXTreeID();
 
   // Returns the AXTreeID of the currently focused frame in the frame tree if
@@ -3998,8 +3801,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Update this frame's last committed origin. This will also update the origin
   // and the "has_potentially_trustworthy_unique_origin" bit in the
   // FrameReplicationState.
-  void SetLastCommittedOrigin(const url::Origin& origin,
-                              bool is_potentially_trustworthy_unique_origin);
+  void SetLastCommittedOrigin(const url::Origin& origin);
 
   // Stores a snapshot of the inherited base URL from the initiator's
   // FrameLoadRequest, if this document inherited one (e.g., about:srcdoc).
@@ -4270,9 +4072,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
                               bool success,
                               const std::u16string& user_input);
 
-  // See |SetIsXrOverlaySetup()|
-  bool HasSeenRecentXrOverlaySetup();
-
   bool has_unload_handlers() const {
     return has_unload_handler_ || has_pagehide_handler_ ||
            has_visibilitychange_handler_ || do_not_delete_for_testing_;
@@ -4311,12 +4110,42 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // Sets |policy_container_host_| and associates it with the current frame.
   // |policy_container_host| must not be nullptr.
+  // `current_initiator_state_token_` will also be set to
+  // `new_initiator_state_token` to reflect the update of policies in the
+  // RenderFrameHost.
+  // This will also cause the creation of a new `current_navigation_state_`
+  // identified by the passed `new_initiator_state_token`.
+  // `bypass_lifecycle_checks` is used to bypass the lifecycle checks when
+  // creating the new `current_navigation_state_`. This is only ever true for
+  // the early commit after a crash (where a speculative RFH is committed) and
+  // in tests.
   void SetPolicyContainerHost(
-      scoped_refptr<PolicyContainerHost> policy_container_host);
+      scoped_refptr<PolicyContainerHost> policy_container_host,
+      const blink::InitiatorStateToken& new_initiator_state_token,
+      bool bypass_lifecycle_checks);
 
   // PolicyContainerHost::Client:
   void DidChangeReferrerPolicy(
       network::mojom::ReferrerPolicy referrer_policy) final;
+  void DidUpdateInitiatorStateToken(
+      const blink::InitiatorStateToken& new_initiator_state_token) final;
+
+  // Updates the `current_initiator_navigation_state_` following an updated of
+  // `current_initiator_state_token_`. This returns false if the updated
+  // `current_initiator_state_token_` already has an InitiatorNavigationState
+  // associated to it in the BrowsingInstance, as InitiatorNavigationStates must
+  // be uniquely identified by `initiator_state_token`. The caller of the
+  // function must take into account the return value of this function. When the
+  // initiator state token is updated by the browser process, failure should
+  // never happen. When the token is updated by the renderer process, failure
+  // can only happen in the case of a compromised renderer and should cause
+  // termination of the renderer process.
+  // `bypass_lifecycle_checks` is used to bypass the lifecycle checks when
+  // creating the new `current_navigation_state_`. This is only ever true for
+  // the early commit after a crash (where a speculative RFH is committed) and
+  // in tests.
+  [[nodiscard]] bool UpdateCurrentInitiatorNavigationState(
+      bool bypass_lifecycle_checks);
 
   // Initializes |local_network_access_request_policy_|. Constructor helper.
   void InitializeLocalNetworkAccessRequestPolicy();
@@ -4429,23 +4258,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
       ClosePageSource source,
       base::RepeatingClosure completion_callback = base::DoNothing());
 
-  // Perform pre-conditions checks on RenderFrameHost lifecycle state and fenced
-  // frame properties that are common for `SendFencedFrameReportingBeacon()` and
-  // `SendFencedFrameReportingBeaconToCustomURL()`, both are from renderers. If
-  // checks fail, it implies none of the reporting beacons can be sent. This
-  // function should only handle checks not specific to individual destination
-  // and event data.
-  // Note: This function has side effects. It may terminate misbehaving
-  // renderers. It may also add messages for certain cases that return false.
-  bool IsFencedFrameReportingFromRendererAllowed(bool cross_origin_exposed);
-
-  // Helper function that handles creating and sending a fenced frame beacon for
-  // a given destination.
-  void SendFencedFrameReportingBeaconInternal(
-      const FencedFrameReporter::DestinationVariant& event_variant,
-      blink::FencedFrame::ReportingDestination destination,
-      std::optional<int64_t> navigation_id = std::nullopt);
-
   // Indicates whether this frame has third-party storage
   // partitioning enabled. This depends on the deprecation trial (which can
   // block), content browser client (which can block), and base feature (which
@@ -4485,6 +4297,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
       bool is_cross_origin,
       blink::mojom::AuthenticatorStatus status);
 #endif
+
+  // Updates the frame's ad status to `ad_frame_status`.
+  void UpdateAdFrameStatus(blink::mojom::FrameAdStatus ad_frame_status);
 
   // Notifies the RenderProcessHost instance that this frame no longer has any
   // media stream. Called when this render frame is deleted or when the process
@@ -5289,10 +5104,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Keeps the track of the latest ServiceWorkerClient.
   base::WeakPtr<ServiceWorkerClient> last_committed_service_worker_client_;
 
-  // The fenced frames owned by this document, ordered with newer fenced frames
-  // being appended to the end.
-  std::vector<std::unique_ptr<FencedFrame>> fenced_frames_;
-
   // The guest frame trees owned by this document.
   std::vector<std::unique_ptr<GuestPageHolderImpl>> guest_pages_;
 
@@ -5432,6 +5243,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // stored when the frame commits the navigation.
   network::mojom::ContentSecurityPolicyPtr required_csp_;
 
+  // The Connection-Allowlist this document requires of the documents it frames
+  // (Connection-Allowlist embedded enforcement), stored when the frame commits
+  // the navigation so descendant frames can inherit it.
+  std::optional<network::ConnectionAllowlist> required_connection_allowlist_;
+
   // The PolicyContainerHost for the current document, containing security
   // policies that apply to it. It should never be null if the RenderFrameHost
   // is displaying a document. Its lifetime should coincide with the lifetime of
@@ -5447,6 +5263,21 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // PolicyContainer. Cf. the documentation string of the PolicyContainerHost
   // class for more information.
   scoped_refptr<PolicyContainerHost> policy_container_host_;
+
+  // Used to identify the current state of the RenderFrameHost and retrieve an
+  // InitiatorNavigationState to pass to navigations started from this
+  // RenderFrameHost in this state. Note that this doesn't always correspond to
+  // the InitiatorNavigationState set at the time this document was created,
+  // because it could've changed with dynamic CSP policies set via meta tags,
+  // or the referrer policy being updated in the renderer process.
+  blink::InitiatorStateToken current_initiator_state_token_;
+
+  // A record of the current state of the RenderFrameHost, to pass to
+  // navigations started from the current document. It is updated when the state
+  // of the `policy_container_host_` changes. Note that this is not the state of
+  // the initiator of the navigation that committed inside the RenderFrameHost,
+  // but the state of the RenderFrameHost itself.
+  scoped_refptr<InitiatorNavigationState> current_navigation_state_;
 
   // The current document's HTTP response head. This is used by back-forward
   // cache, for navigating a second time toward the same document.
@@ -5620,7 +5451,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   std::unique_ptr<webauthn::RemoteValidation> webauthn_remote_rp_id_validation_;
 #endif
 
-
   // The default group for crash reports is `default`. However, if
   // `Reporting-Endpoints` response header specifies `crash-reporting`, crash
   // reports will be grouped under `crash-reporting`.
@@ -5647,21 +5477,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   base::MemoryConsumerRegistration memory_consumer_registration_;
 
-  // Token used to deterministically generate the opaque origin for the initial
-  // empty document of a sandboxed popup (e.g.,
-  // `window.open('', '', 'sandbox=allow-scripts')`). Sent to the renderer via
-  // `mojom::CreateNewWindowReply` and `mojom::CreateViewParams` so both
-  // processes derive the same origin.
-  //
-  // Generated on-demand in `SetOriginDependentStateOfNewFrame()`
-  // when the main frame is sandboxed. Consumed (reset to nullptr) by
-  // `TakeSandboxOriginToken()` when building the reply.
-  //
-  // TODO(crbug.com/489973915): Move this to PageImpl, as it is only needed
-  // for main frames (popups). For iframes, the token is consumed immediately
-  // in `SetOriginDependentStateOfNewFrame()` and does not need to be stored.
-  std::unique_ptr<base::UnguessableToken> sandbox_origin_token_;
-
   // Stores the sandbox origin token value after it is consumed by
   // `SetOriginDependentStateOfNewFrame()`, for use in tests to verify the
   // pre-commit opaque origin was derived from the expected token.
@@ -5669,6 +5484,18 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // True if this rfh was created via a window creation with user activation.
   bool opener_had_user_gesture_ = false;
+
+  // Caches context menu coordinates so actions from that menu (e.g.
+  // CopyImageAt) act on `local_point` even if the frame moves or hides.
+  struct ContextMenuLocation {
+    // Menu location in root coordinates (or `local_point` if unmapped).
+    gfx::Point root_point;
+    // Click location in this frame's view coordinates.
+    gfx::Point local_point;
+  };
+
+  // Cached location from the last ShowContextMenu().
+  std::optional<ContextMenuLocation> context_menu_location_;
 
   // WeakPtrFactories are the last members, to ensure they are destroyed before
   // all other fields of `this`.
@@ -5680,11 +5507,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   base::WeakPtrFactory<RenderFrameHostImpl>
       render_frame_scoped_weak_ptr_factory_{this};
 };
-
-// Used when DCHECK_STATE_TRANSITION triggers.
-CONTENT_EXPORT std::ostream& operator<<(
-    std::ostream& o,
-    const RenderFrameHostImpl::LifecycleStateImpl& s);
 
 }  // namespace content
 

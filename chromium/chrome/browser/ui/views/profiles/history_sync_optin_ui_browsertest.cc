@@ -10,8 +10,8 @@
 #include "base/strings/strcat.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/signin/signin_browser_test_base.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/signin/signin_view_controller.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
 #include "chrome/browser/ui/test/test_browser_ui.h"
@@ -23,6 +23,7 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/sync/base/features.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
@@ -87,7 +88,7 @@ class HistorySyncOptinUIDialogPixelTest
         views::test::AnyWidgetTestPasskey{},
         "SigninViewControllerDelegateViews");
 
-    auto* controller = browser()->GetFeatures().signin_view_controller();
+    auto* controller = SigninViewController::From(browser());
     controller->ShowModalHistorySyncOptInDialog(
         should_close_modal_dialog_,
         HistorySyncOptinHelper::FlowCompletedCallback(base::DoNothing()));
@@ -127,7 +128,7 @@ class HistorySyncOptinStepControllerForTest
   void Show(StepSwitchFinishedCallback step_shown_callback,
             bool reset_state) override {
     // Reload the WebUI in the picker contents.
-    host()->ShowScreenInPickerContents(
+    host().ShowScreenInPickerContents(
         history_sync_optin_url_,
         base::BindOnce(
             &HistorySyncOptinStepControllerForTest::OnHistorySyncOptinLoaded,
@@ -138,7 +139,7 @@ class HistorySyncOptinStepControllerForTest
       StepSwitchFinishedCallback step_shown_callback) {
     HistorySyncOptinUI* history_sync_optin_ui =
         static_cast<HistorySyncOptinUI*>(
-            host()->GetPickerContents()->GetWebUI()->GetController());
+            host().GetPickerContents()->GetWebUI()->GetController());
 
     history_sync_optin_ui->Initialize(
         /*browser=*/nullptr,

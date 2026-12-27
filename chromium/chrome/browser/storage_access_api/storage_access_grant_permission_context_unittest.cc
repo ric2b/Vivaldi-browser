@@ -29,6 +29,7 @@
 #include "components/content_settings/core/common/content_settings_constraints.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/content_settings/core/common/content_settings_utils.h"
+#include "components/content_settings/core/common/features.h"
 #include "components/content_settings/core/common/pref_names.h"
 #include "components/metrics/dwa/dwa_recorder.h"
 #include "components/permissions/constants.h"
@@ -84,7 +85,6 @@ using PermissionStatus = blink::mojom::PermissionStatus;
 constexpr char kGrantIsImplicitHistogram[] =
     "API.StorageAccess.GrantIsImplicit";
 constexpr char kPromptResultHistogram[] = "Permissions.Action.StorageAccess";
-constexpr char kRequestOutcomeHistogram[] = "API.StorageAccess.RequestOutcome";
 constexpr int kImplicitGrantLimit = 5;  // Implicit grant limit for testing.
 constexpr int kDefaultDismissalsBeforeEmbargo = 3;
 
@@ -353,60 +353,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, OpaqueOriginDisallowed) {
                    ->bad_msg_count());
 }
 
-TEST_F(StorageAccessGrantPermissionContextTest, FencedFrameDisallowed) {
-  NavigateAndCommit(GetTopLevelURL());
-
-  content::RenderFrameHost* fenced_frame_rfh =
-      content::RenderFrameHostTester::For(main_rfh())->AppendFencedFrame();
-
-  auto request_data = std::make_unique<permissions::PermissionRequestData>(
-      content::PermissionDescriptorUtil::
-          CreatePermissionDescriptorForPermissionType(
-              permissions::PermissionUtil::ContentSettingsTypeToPermissionType(
-                  ContentSettingsType::STORAGE_ACCESS)),
-      CreateFakeID(fenced_frame_rfh), /*user_gesture=*/true, GetRequesterURL(),
-      GetTopLevelURL());
-
-  content::PermissionResult result =
-      RequestPermission(std::move(request_data)).Take();
-
-  EXPECT_EQ(PermissionStatus::DENIED, result.status);
-  EXPECT_EQ(content::PermissionStatusSource::FENCED_FRAME, result.source);
-
-  EXPECT_EQ(1, static_cast<content::MockRenderProcessHost*>(
-                   fenced_frame_rfh->GetProcess())
-                   ->bad_msg_count());
-}
-
-TEST_F(StorageAccessGrantPermissionContextTest,
-       FencedFrameQueryReturnsDeniedEvenWithGrant) {
-  NavigateAndCommit(GetTopLevelURL());
-
-  // Set an explicit grant.
-  HostContentSettingsMap* settings_map =
-      HostContentSettingsMapFactory::GetForProfile(profile());
-  settings_map->SetContentSettingDefaultScope(
-      GetRequesterURL(), GetTopLevelURL(), ContentSettingsType::STORAGE_ACCESS,
-      CONTENT_SETTING_ALLOW);
-
-  content::RenderFrameHost* fenced_frame_rfh =
-      content::RenderFrameHostTester::For(main_rfh())->AppendFencedFrame();
-
-  // The permissions framework transforms all permissions statuses to `DENIED`
-  // within fenced frames.
-  EXPECT_EQ(
-      PermissionStatus::DENIED,
-      permission_context()
-          ->GetPermissionStatus(
-              content::PermissionDescriptorUtil::
-                  CreatePermissionDescriptorForPermissionType(
-                      permissions::PermissionUtil::
-                          ContentSettingsTypeToPermissionType(
-                              permission_context()->content_settings_type())),
-              fenced_frame_rfh, GetRequesterURL(), GetTopLevelURL())
-          .status);
-}
-
 TEST_F(StorageAccessGrantPermissionContextTest,
        CredentiallessFrameQueryReturnsAskEvenWithGrant) {
   NavigateAndCommit(GetTopLevelURL());
@@ -462,8 +408,6 @@ TEST_F(StorageAccessGrantPermissionContextTest,
   histogram_tester().ExpectUniqueSample(
       kPromptResultHistogram, /*sample=*/permissions::PermissionAction::GRANTED,
       1);
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, /*sample=*/RequestOutcome::kGrantedByUser, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -495,8 +439,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, PermissionDecided) {
 
   request_manager()->Dismiss(/*prompt_options=*/std::monostate());
   EXPECT_EQ(PermissionStatus::ASK, future.Get().status);
-  histogram_tester().ExpectUniqueSample(kRequestOutcomeHistogram,
-                                        RequestOutcome::kDismissedByUser, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -516,8 +458,6 @@ TEST_F(StorageAccessGrantPermissionContextTest,
             DecidePermission(MakePermissionRequestData(/*user_gesture=*/false))
                 .Get()
                 .status);
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kDeniedByPrerequisites, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -537,8 +477,6 @@ TEST_F(StorageAccessGrantPermissionContextTest,
                              /*simulate_user_gesture=*/false)
                 .Get()
                 .status);
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kDeniedByPrerequisites, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -558,8 +496,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, PermissionGrantReused) {
   EXPECT_TRUE(
       RequestPermission(MakePermissionRequestData(/*user_gesture=*/true))
           .Wait());
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kReusedPreviousDecision, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -579,8 +515,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, BlockReused) {
   EXPECT_TRUE(
       RequestPermission(MakePermissionRequestData(/*user_gesture=*/true))
           .Wait());
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kReusedPreviousDecision, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -603,8 +537,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, FpsGrantReused) {
   EXPECT_TRUE(
       RequestPermission(MakePermissionRequestData(/*user_gesture=*/true))
           .Wait());
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kReusedImplicitGrant, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -646,8 +578,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, AllowedByCookieSettings) {
             DecidePermission(MakePermissionRequestData(/*user_gesture=*/false))
                 .Get()
                 .status);
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kAllowedByCookieSettings, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -673,8 +603,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, DeniedByCookieSettings) {
             DecidePermission(MakePermissionRequestData(/*user_gesture=*/false))
                 .Get()
                 .status);
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kDeniedByCookieSettings, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -737,9 +665,6 @@ TEST_F(StorageAccessGrantPermissionContextAPIWithImplicitGrantsTest,
                                       kImplicitGrantLimit);
   histogram_tester().ExpectBucketCount(kGrantIsImplicitHistogram,
                                        /*sample=*/true, kImplicitGrantLimit);
-  EXPECT_EQ(histogram_tester().GetBucketCount(
-                kRequestOutcomeHistogram, RequestOutcome::kGrantedByAllowance),
-            kImplicitGrantLimit);
 
   std::vector<Matcher<mojo::StructPtr<DwaEntry>>> expected_dwa_entries(
       kImplicitGrantLimit,
@@ -762,9 +687,6 @@ TEST_F(StorageAccessGrantPermissionContextAPIWithImplicitGrantsTest,
     request_manager()->Dismiss(/*prompt_options=*/std::monostate());
     EXPECT_EQ(PermissionStatus::ASK, future.Get().status);
   }
-  EXPECT_EQ(histogram_tester().GetBucketCount(kRequestOutcomeHistogram,
-                                              RequestOutcome::kDismissedByUser),
-            1);
 
   expected_dwa_entries.emplace_back(
       Pointee(DwaEntryMatches(RequestOutcome::kDismissedByUser,
@@ -801,9 +723,6 @@ TEST_F(StorageAccessGrantPermissionContextAPIWithImplicitGrantsTest,
   // We should have no prompts still and our latest result should be an allow.
   EXPECT_EQ(PermissionStatus::GRANTED, future.Get().status);
   EXPECT_FALSE(request_manager()->IsRequestInProgress());
-  EXPECT_EQ(histogram_tester().GetBucketCount(
-                kRequestOutcomeHistogram, RequestOutcome::kGrantedByAllowance),
-            6);
 
   expected_dwa_entries.emplace_back(
       Pointee(DwaEntryMatches(RequestOutcome::kGrantedByAllowance,
@@ -852,12 +771,6 @@ TEST_F(StorageAccessGrantPermissionContextAPIWithImplicitGrantsTest,
                 .Get()
                 .status);
   EXPECT_FALSE(request_manager()->IsRequestInProgress());
-  EXPECT_EQ(histogram_tester().GetBucketCount(
-                kRequestOutcomeHistogram, RequestOutcome::kGrantedByAllowance),
-            implicit_grant_limit);
-  EXPECT_EQ(histogram_tester().GetBucketCount(
-                kRequestOutcomeHistogram, RequestOutcome::kReusedImplicitGrant),
-            1);
 
   expected_dwa_entries.emplace_back(
       Pointee(DwaEntryMatches(RequestOutcome::kReusedImplicitGrant,
@@ -893,8 +806,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, ExplicitGrantDenial) {
   histogram_tester().ExpectUniqueSample(
       kPromptResultHistogram, /*sample=*/permissions::PermissionAction::DENIED,
       1);
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, /*sample=*/RequestOutcome::kDeniedByUser, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -966,8 +877,6 @@ TEST_F(StorageAccessGrantPermissionContextTest, ExplicitGrantAccept) {
                                         /*sample=*/false, 1);
   histogram_tester().ExpectUniqueSample(
       kPromptResultHistogram, permissions::PermissionAction::GRANTED, 1);
-  histogram_tester().ExpectUniqueSample(kRequestOutcomeHistogram,
-                                        RequestOutcome::kGrantedByUser, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(
@@ -987,7 +896,7 @@ class StorageAccessGrantPermissionContextAPIWithFirstPartySetsTest
   void SetUp() override {
     StorageAccessGrantPermissionContextTest::SetUp();
     additional_features_.InitAndEnableFeature(
-        blink::features::kStorageAccessAPIRelatedWebsiteSets);
+        content_settings::features::kStorageAccessAPIRelatedWebsiteSets);
 
     // Enable Related Website Sets (formerly First Party Sets).
     profile()->GetPrefs()->SetBoolean(
@@ -1035,8 +944,6 @@ TEST_F(StorageAccessGrantPermissionContextAPIWithFirstPartySetsTest,
                 .status,
             PermissionStatus::GRANTED);
 
-  histogram_tester().ExpectUniqueSample(
-      kRequestOutcomeHistogram, RequestOutcome::kGrantedByFirstPartySet, 1);
   histogram_tester().ExpectUniqueSample(kGrantIsImplicitHistogram,
                                         /*sample=*/true, 1);
 
@@ -1075,7 +982,7 @@ class
     StorageAccessGrantPermissionContext::SetImplicitGrantLimitForTesting(
         kImplicitGrantLimit);
     additional_features_.InitAndDisableFeature(
-        blink::features::kStorageAccessAPIRelatedWebsiteSets);
+        content_settings::features::kStorageAccessAPIRelatedWebsiteSets);
 
     // Enable Related Website Sets (formerly First Party Sets).
     profile()->GetPrefs()->SetBoolean(
@@ -1119,8 +1026,6 @@ TEST_F(
                 .status,
             PermissionStatus::GRANTED);
 
-  histogram_tester().ExpectUniqueSample(kRequestOutcomeHistogram,
-                                        RequestOutcome::kGrantedByAllowance, 1);
   histogram_tester().ExpectUniqueSample(kGrantIsImplicitHistogram,
                                         /*sample=*/true, 1);
 
@@ -1229,9 +1134,6 @@ TEST_P(StorageAccessGrantPermissionContextAPIWithFedCMConnectionTest,
   // Ensure no prompt is shown.
   ASSERT_FALSE(request_manager()->IsRequestInProgress());
   EXPECT_EQ(PermissionStatus::GRANTED, future.Get().status);
-
-  histogram_tester().ExpectUniqueSample(kRequestOutcomeHistogram,
-                                        RequestOutcome::kAllowedByFedCM, 1);
 
   EXPECT_THAT(metrics::dwa::DwaRecorder::Get()->GetEntriesForTesting(),
               ElementsAre(Pointee(

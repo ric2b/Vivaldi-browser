@@ -25,6 +25,7 @@ import org.chromium.chrome.browser.share.ShareDelegate.ShareOrigin;
 import org.chromium.chrome.browser.tab.SadTab;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.components.dom_distiller.core.DomDistillerUrlUtils;
+import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.omnibox.AutocompleteInput;
 import org.chromium.components.omnibox.AutocompleteMatch;
 import org.chromium.components.omnibox.OmniboxCapabilities;
@@ -73,11 +74,10 @@ public class EditUrlSuggestionProcessor extends BaseSuggestionViewProcessor {
         // show mobile-optimized actions in a desktop-like context.
         if (OmniboxCapabilities.hasDesktopExperience(mContext)) return false;
 
+        if (!UrlUtilities.isAcceptedScheme(suggestion.getUrl())) return false;
+
         Tab activeTab = mTabSupplier.get();
-        if (activeTab == null
-                || !activeTab.isInitialized()
-                || activeTab.isNativePage()
-                || SadTab.isShowing(activeTab)) {
+        if (activeTab == null || !activeTab.isInitialized() || SadTab.isShowing(activeTab)) {
             return false;
         }
 
@@ -95,7 +95,7 @@ public class EditUrlSuggestionProcessor extends BaseSuggestionViewProcessor {
 
     @Override
     public PropertyModel createModel() {
-        return new PropertyModel(SuggestionViewProperties.ALL_KEYS);
+        return createPropertyModel(SuggestionViewProperties.ALL_KEYS);
     }
 
     @Override
@@ -112,7 +112,7 @@ public class EditUrlSuggestionProcessor extends BaseSuggestionViewProcessor {
         if (!tab.isLoading()) {
             title = tab.getTitle();
         } else if (TextUtils.isEmpty(title)) {
-            title = mContext.getResources().getText(R.string.tab_loading_default_title).toString();
+            title = mUiContext.resourceProvider.getString(R.string.tab_loading_default_title);
         }
 
         boolean isSearch = suggestion.isSearchSuggestion();
@@ -139,23 +139,26 @@ public class EditUrlSuggestionProcessor extends BaseSuggestionViewProcessor {
                 // Vivaldi
                 BuildConfig.IS_OEM_AUTOMOTIVE_BUILD
                         ? Arrays.asList(new Action(mContext,
-                                                OmniboxDrawableState.forSmallIcon(mContext,
+                                                OmniboxDrawableState.forSmallIcon(
+                                                        mUiContext.resourceProvider,
                                                         R.drawable.ic_content_copy, true),
                                                 R.string.copy_link, () -> onCopyLink(suggestion)),
                                   // TODO(https://crbug.com/1090187): do not re-use
                                   // bookmark_item_edit here.
                                   new Action(mContext,
                                           OmniboxDrawableState.forSmallIcon(
-                                                  mContext, R.drawable.ic_edit_24dp, true),
+                                                  mUiContext.resourceProvider,
+                                                  R.drawable.ic_edit_24dp, true),
                                           R.string.bookmark_item_edit,
                                           () -> onEditLink(suggestion)))
                 :
                 Arrays.asList(
                         new Action(
                                 OmniboxDrawableState.forSmallIcon(
-                                        mContext, R.drawable.ic_share_white_24dp, true),
-                                OmniboxResourceProvider.getString(
-                                        mContext,
+                                        mUiContext.resourceProvider,
+                                        R.drawable.ic_share_white_24dp,
+                                        true),
+                                mUiContext.resourceProvider.getString(
                                         isSearch
                                                 ? R.string.accessibility_omnibox_btn_share_srp
                                                 : R.string.accessibility_omnibox_btn_share_url,
@@ -165,9 +168,10 @@ public class EditUrlSuggestionProcessor extends BaseSuggestionViewProcessor {
                                 this::onShareLink),
                         new Action(
                                 OmniboxDrawableState.forSmallIcon(
-                                        mContext, R.drawable.ic_content_copy, true),
-                                OmniboxResourceProvider.getString(
-                                        mContext,
+                                        mUiContext.resourceProvider,
+                                        R.drawable.ic_content_copy,
+                                        true),
+                                mUiContext.resourceProvider.getString(
                                         isSearch
                                                 ? R.string.accessibility_omnibox_btn_copy_srp
                                                 : R.string.accessibility_omnibox_btn_copy_url,
@@ -176,9 +180,8 @@ public class EditUrlSuggestionProcessor extends BaseSuggestionViewProcessor {
                                 () -> onCopyLink(suggestion)),
                         new Action(
                                 OmniboxDrawableState.forSmallIcon(
-                                        mContext, R.drawable.ic_edit_24dp, true),
-                                OmniboxResourceProvider.getString(
-                                        mContext,
+                                        mUiContext.resourceProvider, R.drawable.ic_edit_24dp, true),
+                                mUiContext.resourceProvider.getString(
                                         isSearch
                                                 ? R.string.accessibility_omnibox_btn_edit_query
                                                 : R.string.accessibility_omnibox_btn_edit_url,

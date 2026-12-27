@@ -28,7 +28,7 @@ const UIStrings = {
   /**
    * @description Text to show in Console panel when a third-party cookie is blocked in Chrome.
    */
-  consoleTpcdErrorMessage: 'Third-party cookie blocked in Chrome due to Chrome flags or browser settings.',
+  consoleTpcdErrorMessage: 'Third-party cookie blocked in Chrome due to Chrome flags or browser settings',
 
 } as const;
 const str_ = i18n.i18n.registerUIStrings('models/issues_manager/CookieIssue.ts', UIStrings);
@@ -306,8 +306,6 @@ export function isCausedByThirdParty(
   //     site. Only cookies that have their domain also set to this third-party
   //     are included in the request. We assume that the cookie was set by the same
   //     third-party at some point, so we treat this as a third-party issue.
-  //
-  // TODO(crbug.com/1080589): Use "First-Party sets" instead of the sites registered domain.
   return !isSubdomainOf(parsedCookieUrl.domain(), outermostFrame.domainAndRegistry());
 }
 
@@ -403,11 +401,6 @@ const excludeDomainNonAscii: LazyMarkdownIssueDescription = {
   links: [],
 };
 
-const excludeBlockedWithinRelatedWebsiteSet: LazyMarkdownIssueDescription = {
-  file: 'cookieExcludeBlockedWithinRelatedWebsiteSet.md',
-  links: [],
-};
-
 const cookieCrossSiteRedirectDowngrade: LazyMarkdownIssueDescription = {
   file: 'cookieCrossSiteRedirectDowngrade.md',
   links: [{
@@ -451,14 +444,6 @@ const issueDescriptions = new Map<string, LazyMarkdownIssueDescription>([
   ['CookieIssue::WarnDomainNonASCII::SetCookie', warnDomainNonAscii],
   ['CookieIssue::ExcludeDomainNonASCII::ReadCookie', excludeDomainNonAscii],
   ['CookieIssue::ExcludeDomainNonASCII::SetCookie', excludeDomainNonAscii],
-  [
-    'CookieIssue::ExcludeThirdPartyCookieBlockedInRelatedWebsiteSet::ReadCookie',
-    excludeBlockedWithinRelatedWebsiteSet,
-  ],
-  [
-    'CookieIssue::ExcludeThirdPartyCookieBlockedInRelatedWebsiteSet::SetCookie',
-    excludeBlockedWithinRelatedWebsiteSet,
-  ],
   ['CookieIssue::WarnThirdPartyPhaseout::ReadCookie', placeholderDescriptionForInvisibleIssues],
   ['CookieIssue::WarnThirdPartyPhaseout::SetCookie', placeholderDescriptionForInvisibleIssues],
   ['CookieIssue::WarnDeprecationTrialMetadata::ReadCookie', placeholderDescriptionForInvisibleIssues],

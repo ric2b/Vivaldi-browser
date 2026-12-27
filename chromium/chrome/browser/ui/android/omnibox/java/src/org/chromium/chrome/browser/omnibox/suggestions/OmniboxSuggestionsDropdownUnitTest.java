@@ -10,12 +10,13 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
-import static org.mockito.Mockito.when;
 
 import static org.chromium.ui.test.util.MockitoHelper.clearInvocations;
 
@@ -36,6 +37,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.annotation.Config;
 
 import org.chromium.base.supplier.ObservableSuppliers;
@@ -46,6 +48,7 @@ import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.omnibox.R;
 import org.chromium.chrome.browser.omnibox.suggestions.OmniboxSuggestionsDropdown.SuggestionLayoutScrollListener;
+import org.chromium.chrome.browser.omnibox.suggestions.SelectionController.TraversalMode;
 import org.chromium.components.omnibox.OmniboxFeatureList;
 import org.chromium.components.omnibox.suggestions.OmniboxSuggestionUiType;
 import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
@@ -56,12 +59,14 @@ import org.chromium.ui.modelutil.PropertyModel;
 @RunWith(BaseRobolectricTestRunner.class)
 @Config(sdk = BaseRobolectricTestRunner.MIN_SDK)
 public class OmniboxSuggestionsDropdownUnitTest {
-    public @Rule MockitoRule mMockitoRule = MockitoJUnit.rule();
-    private @Mock Runnable mDropdownScrollListener;
-    private @Mock Runnable mDropdownScrollToTopListener;
-    private @Mock OmniboxSuggestionsDropdownAdapter mAdapter;
-    private @Mock View mView;
-    private @Mock OmniboxSuggestionsDropdown.NavigationListener mNavigationListener;
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
+
+    @Mock private Runnable mDropdownScrollListener;
+    @Mock private Runnable mDropdownScrollToTopListener;
+    @Mock private OmniboxSuggestionsDropdownAdapter mAdapter;
+    @Mock private View mView;
+    @Mock private OmniboxSuggestionsDropdown.NavigationListener mNavigationListener;
 
     private Context mContext;
     private OmniboxSuggestionsDropdown mDropdown;
@@ -77,9 +82,9 @@ public class OmniboxSuggestionsDropdownUnitTest {
                         ApplicationProvider.getApplicationContext(),
                         R.style.Theme_BrowserUI_DayNight);
         mListener = spy(new OmniboxSuggestionsDropdown.SuggestionLayoutScrollListener(mContext));
-        when(mListener.getItemCount()).thenReturn(3);
-        when(mListener.findViewByPosition(anyInt())).thenReturn(mView);
-        when(mView.isFocusable()).thenReturn(true);
+        lenient().doReturn(3).when(mListener).getItemCount();
+        lenient().doReturn(mView).when(mListener).findViewByPosition(anyInt());
+        lenient().doReturn(true).when(mView).isFocusable();
         mDropdown = spy(new OmniboxSuggestionsDropdown(mContext, null, mListener));
         mDropdown.setId(R.id.omnibox_suggestions_dropdown);
         mDropdown.setAdapter(mAdapter);
@@ -99,7 +104,7 @@ public class OmniboxSuggestionsDropdownUnitTest {
 
         // Scroll attempt should suppress the scroll and emit keyboard dismiss.
         assertEquals(0, mListener.updateKeyboardVisibilityAndScroll(10, 10));
-        verify(mDropdownScrollListener, times(1)).run();
+        verify(mDropdownScrollListener).run();
         verifyNoMoreInteractions(mDropdownScrollListener);
 
         // Subsequent scroll events should pass through.
@@ -114,7 +119,7 @@ public class OmniboxSuggestionsDropdownUnitTest {
 
         // Scroll attempt should suppress the scroll and emit keyboard dismiss.
         assertEquals(0, mListener.updateKeyboardVisibilityAndScroll(10, 10));
-        verify(mDropdownScrollListener, times(1)).run();
+        verify(mDropdownScrollListener).run();
         verifyNoMoreInteractions(mDropdownScrollListener);
 
         // Subsequent scroll events should pass through.
@@ -130,7 +135,7 @@ public class OmniboxSuggestionsDropdownUnitTest {
 
         // Scroll attempt should suppress the scroll and emit keyboard dismiss.
         assertEquals(0, mListener.updateKeyboardVisibilityAndScroll(10, 10));
-        verify(mDropdownScrollListener, times(1)).run();
+        verify(mDropdownScrollListener).run();
         verifyNoMoreInteractions(mDropdownScrollListener);
 
         // Pretend we scroll up, while keyboard is hidden.
@@ -145,7 +150,7 @@ public class OmniboxSuggestionsDropdownUnitTest {
         // Overscroll to top again, but this time as a new gesture.
         mListener.onNewGesture();
         assertEquals(-5, mListener.updateKeyboardVisibilityAndScroll(-5, -10));
-        verify(mDropdownScrollToTopListener, times(1)).run();
+        verify(mDropdownScrollToTopListener).run();
         verifyNoMoreInteractions(mDropdownScrollToTopListener);
 
         // Overscroll again. Make sure we don't call the keyboard up again.
@@ -208,7 +213,7 @@ public class OmniboxSuggestionsDropdownUnitTest {
         // Scroll attempt should suppress the scroll and emit keyboard dismiss.
         // This time the scroll happens, even if just by one pixel.
         assertEquals(0, mListener.updateKeyboardVisibilityAndScroll(10, 10));
-        verify(mDropdownScrollListener, times(1)).run();
+        verify(mDropdownScrollListener).run();
         verifyNoMoreInteractions(mDropdownScrollListener);
 
         // Simulate lists being shown again.
@@ -238,26 +243,22 @@ public class OmniboxSuggestionsDropdownUnitTest {
 
     @Test
     public void translateChildrenVertical() {
-        View childView = mock(View.class);
-
         mDropdown.translateChildrenVertical(45.6f);
-        mDropdown.onChildAttachedToWindow(childView);
-        verify(childView).setTranslationY(45.6f);
+        mDropdown.onChildAttachedToWindow(mView);
+        verify(mView).setTranslationY(45.6f);
 
-        mDropdown.onChildDetachedFromWindow(childView);
-        verify(childView).setTranslationY(0.0f);
+        mDropdown.onChildDetachedFromWindow(mView);
+        verify(mView).setTranslationY(0.0f);
     }
 
     @Test
     public void setChildAlpha() {
-        View childView = mock(View.class);
-
         mDropdown.setChildAlpha(0.6f);
-        mDropdown.onChildAttachedToWindow(childView);
-        verify(childView).setAlpha(0.6f);
+        mDropdown.onChildAttachedToWindow(mView);
+        verify(mView).setAlpha(0.6f);
 
-        mDropdown.onChildDetachedFromWindow(childView);
-        verify(childView).setAlpha(1.0f);
+        mDropdown.onChildDetachedFromWindow(mView);
+        verify(mView).setAlpha(1.0f);
     }
 
     @Test
@@ -279,12 +280,12 @@ public class OmniboxSuggestionsDropdownUnitTest {
         clearInvocations(mListener);
 
         mListener.updateVisualScrollState();
-        verify(mListener, times(0)).postOnAnimation(any());
+        verify(mListener, never()).postOnAnimation(any());
     }
 
     @Test
     public void onKeyDown_beforeShownDoesNotHandleTabNavigation() {
-        when(mDropdown.isShown()).thenReturn(false);
+        doReturn(false).when(mDropdown).isShown();
         assertFalse(
                 mDropdown.onKeyDown(
                         KeyEvent.KEYCODE_TAB,
@@ -303,7 +304,7 @@ public class OmniboxSuggestionsDropdownUnitTest {
 
     @Test
     public void onKeyDown_handlesTabNavigationEvents() {
-        when(mDropdown.isShown()).thenReturn(true);
+        doReturn(true).when(mDropdown).isShown();
 
         // Tab should be handled the first time to put focus on the first item.
         assertTrue(
@@ -366,24 +367,27 @@ public class OmniboxSuggestionsDropdownUnitTest {
     @DisableFeatures(OmniboxFeatureList.RESET_SUGGESTIONS_SCROLL)
     public void testOnLayoutChildren_flagDisabled_noScroll() {
         mListener.onLayoutChildren(null, new RecyclerView.State());
-        verify(mListener, times(0)).scrollToPositionWithOffset(anyInt(), anyInt());
+        verify(mListener, never()).scrollToPositionWithOffset(anyInt(), anyInt());
     }
 
     @Test
-    public void testSetAllowParkingAtSentinel() {
+    public void testSetSelectionMode() {
         SelectionController controller = mDropdown.getSelectionControllerForTesting();
 
-        mDropdown.setAllowParkingAtSentinel(true);
+        mDropdown.setSelectionMode(TraversalMode.WRAPPING_WITH_SENTINEL);
         assertTrue(controller.isParkedAtSentinel());
 
-        mDropdown.setAllowParkingAtSentinel(false);
+        mDropdown.setSelectionMode(TraversalMode.SENTINEL_THEN_WRAPPING);
+        assertTrue(controller.isParkedAtSentinel());
+
+        mDropdown.setSelectionMode(TraversalMode.WRAPPING);
         assertFalse(controller.isParkedAtSentinel());
     }
 
     @Test
     public void testNavigationListener_notifiedOnKeyDown() {
         mDropdown.setNavigationListener(mNavigationListener);
-        when(mDropdown.isShown()).thenReturn(true);
+        doReturn(true).when(mDropdown).isShown();
 
         mDropdown.onKeyDown(
                 KeyEvent.KEYCODE_TAB,

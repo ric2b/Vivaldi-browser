@@ -22,9 +22,10 @@
 #include "chrome/browser/page_load_metrics/page_load_metrics_initialize.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/task_manager/web_contents_tags.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/prefs/prefs_tab_helper.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/webui/log_web_ui_url.h"
@@ -44,6 +45,7 @@
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "ui/base/models/menu_model.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/views/controls/webview/web_contents_set_background_color.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
@@ -278,6 +280,7 @@ constexpr base::MemoryConsumerTraits kWebUIContentsPreloadManagerTraits(
 
 WebUIContentsPreloadManager::WebUIContentsPreloadManager()
     : memory_consumer_registration_(
+          std::in_place,
           /*consumer_name=*/"WebUIContentsPreloadManager",
           kWebUIContentsPreloadManagerTraits,
           this,
@@ -302,6 +305,13 @@ WebUIContentsPreloadManager::WebUIContentsPreloadManager()
   }
 }
 
+void WebUIContentsPreloadManager::ReregisterMemoryConsumerForTesting() {
+  memory_consumer_registration_.emplace(
+      /*consumer_name=*/"WebUIContentsPreloadManager",
+      kWebUIContentsPreloadManagerTraits, this,
+      base::MemoryConsumerRegistration::CheckUnregister::kDisabled);
+}
+
 WebUIContentsPreloadManager::~WebUIContentsPreloadManager() = default;
 
 // static
@@ -310,10 +320,11 @@ WebUIContentsPreloadManager* WebUIContentsPreloadManager::GetInstance() {
   return s_instance.get();
 }
 
-void WebUIContentsPreloadManager::WarmupForBrowser(Browser* browser) {
+void WebUIContentsPreloadManager::WarmupForBrowser(
+    BrowserWindowInterface* browser) {
   // Most WebUIs, if not all, are hosted by a TYPE_NORMAL browser. This check
   // skips unnecessary preloading for the majority of WebUIs.
-  if (!browser->is_type_normal()) {
+  if (browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
     return;
   }
 
@@ -326,7 +337,7 @@ void WebUIContentsPreloadManager::WarmupForBrowser(Browser* browser) {
   if (IsDelayPreloadEnabled()) {
     MaybePreloadForBrowserContextLater(
         browser->GetProfile(),
-        browser->tab_strip_model()->GetActiveWebContents(),
+        browser->GetTabStripModel()->GetActiveWebContents(),
         PreloadReason::kBrowserWarmup);
   } else {
     MaybePreloadForBrowserContext(browser->GetProfile(),
@@ -537,6 +548,10 @@ void WebUIContentsPreloadManager::DisableNavigationForTesting() {
   is_navigation_disabled_for_test_ = true;
 }
 
+void WebUIContentsPreloadManager::ReenableNavigationForTesting() {
+  is_navigation_disabled_for_test_ = false;
+}
+
 std::unique_ptr<content::WebContents>
 WebUIContentsPreloadManager::CreateNewContents(
     content::BrowserContext* browser_context,
@@ -601,7 +616,7 @@ bool WebUIContentsPreloadManager::ShouldPreloadForBrowserContext(
   }
 
   // Don't preload if under heavy memory pressure.
-  if (memory_limit() <= base::kModerateMemoryPressureThreshold) {
+  if (memory_limit() <= base::MemoryLimit::ModeratePressureThreshold()) {
     return false;
   }
 

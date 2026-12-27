@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "base/files/file_util.h"
+#include "base/i18n/win/embedded_i18n/language_selector.h"
 #include "base/logging.h"
 #include "base/notreached.h"
 #include "base/path_service.h"
@@ -23,7 +24,6 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/win/atl.h"
-#include "base/win/embedded_i18n/language_selector.h"
 #include "base/win/registry.h"
 #include "base/win/scoped_gdi_object.h"
 #include "base/win/scoped_hdc.h"

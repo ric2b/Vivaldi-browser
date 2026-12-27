@@ -27,6 +27,9 @@ pub mod avm;
 #[cfg(feature = "jpegxl")]
 pub mod libjxl;
 
+#[cfg(feature = "encoder")]
+use crate::internal_utils::*;
+
 use crate::decoder::item::Item;
 use crate::decoder::GridImageHelper;
 use crate::image::Image;
@@ -102,6 +105,7 @@ pub(crate) struct EncoderConfig {
     pub speed: Option<u32>,
     pub extra_layer_count: u32,
     pub threads: u32,
+    pub keyframe_interval: i32,
     pub scaling_mode: ScalingMode,
     pub codec_specific_options: CodecSpecificOptions,
 }
@@ -122,9 +126,11 @@ impl EncoderConfig {
         }
     }
 
-    pub(crate) fn codec_specific_options(&self, category: Category) -> Vec<(String, String)> {
-        let options: Vec<(String, String)> = self
-            .codec_specific_options
+    pub(crate) fn codec_specific_options(
+        &self,
+        category: Category,
+    ) -> AvifResult<Vec<(String, String)>> {
+        self.codec_specific_options
             .iter()
             .filter(|(key, _value)| {
                 // If there is a key in a requested category, return it. Otherwise, return the
@@ -137,24 +143,7 @@ impl EncoderConfig {
                             .contains_key(&(Some(category), key.1.clone())))
             })
             .map(|(key, value)| (key.1.clone(), value.clone()))
-            .collect();
-        options
-    }
-
-    pub(crate) fn quantizer(&self) -> i32 {
-        ((100 - (self.quality.clamp(0.0, 100.0) as i32)) * 63 + 50) / 100
-    }
-
-    pub(crate) fn min_max_quantizers(&self) -> (u32, u32) {
-        let quantizer = self.quantizer();
-        if quantizer == 0 {
-            (0, 0)
-        } else {
-            (
-                std::cmp::max(quantizer - 4, 0) as u32,
-                std::cmp::min(quantizer + 4, 63) as u32,
-            )
-        }
+            .try_collect()
     }
 }
 
@@ -220,7 +209,7 @@ mod tests {
             Some(String::from("generic_value2")),
         );
 
-        let mut actual = config.codec_specific_options(Category::Color);
+        let mut actual = config.codec_specific_options(Category::Color).unwrap();
         actual.sort();
         let mut expected = vec![
             (String::from("hjkl"), String::from("generic_value2")),
@@ -229,7 +218,7 @@ mod tests {
         expected.sort();
         assert_eq!(expected, actual);
 
-        actual = config.codec_specific_options(Category::Alpha);
+        actual = config.codec_specific_options(Category::Alpha).unwrap();
         actual.sort();
         expected = vec![
             (String::from("hjkl"), String::from("generic_value2")),

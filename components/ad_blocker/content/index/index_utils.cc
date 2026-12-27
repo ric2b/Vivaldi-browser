@@ -5,25 +5,18 @@
 #include "base/hash/hash.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
+#include "components/ad_blocker/public/core/adblock_types.h"
+#include "vivaldi/components/ad_blocker/content/index/flat/adblock_rules_index_generated.h"
 #include "vivaldi/components/ad_blocker/content/index/flat/adblock_rules_list_generated.h"
 
 namespace {
 // Increment this whenever an incompatible change is made to
 // adblock_rules_list.fbs or to the parser
-constexpr int kRulesListFormatVersion = 16;
+constexpr int kRulesListFormatVersion = 17;
 
 // Increment this whenever an incompatible change is made to
 // adblock_rules_index.fbs
-constexpr int kIndexFormatVersion = 7;
-
-enum RulePriorities {
-  kModifyPriority = 0,
-  kPassPriority,
-  kPassAdAttributionPriority,
-  kPassAllPriority,
-  kModifyImportantPriority,
-  kMaxPriority = kModifyImportantPriority
-};
+constexpr int kIndexFormatVersion = 9;
 }  // namespace
 
 namespace adblock_filter {
@@ -51,30 +44,25 @@ std::string_view ToStringPiece(const flatbuffers::String* string) {
   return std::string_view(string->c_str(), string->size());
 }
 
-int GetMaxRulePriority() {
-  return kMaxPriority;
-}
-
-int GetRulePriority(const flat::RequestFilterRule& rule) {
+RulePriority GetRulePriority(const flat::RequestFilterRule& rule) {
   switch (rule.decision()) {
     case flat::Decision_MODIFY:
-      return kModifyPriority;
+      return RulePriority::kModify;
     case flat::Decision_PASS:
       if (rule.ad_domains_and_query_triggers()) {
-        return kPassAdAttributionPriority;
+        return RulePriority::kPassAdAttribution;
       }
       if (IsFullModifierPassRule(rule)) {
-        return kPassAllPriority;
+        return RulePriority::kPassAll;
       }
-      return kPassPriority;
+      return RulePriority::kPass;
     case flat::Decision_MODIFY_IMPORTANT:
-      return kModifyImportantPriority;
+      return RulePriority::kModifyImportant;
   }
 }
 
 bool IsFullModifierPassRule(const flat::RequestFilterRule& rule) {
-  return rule.decision() == flat::Decision_PASS &&
-         rule.modifier() != flat::Modifier_NO_MODIFIER &&
+  return rule.decision() == flat::Decision_PASS && rule.modifier() &&
          !rule.modifier_values();
 }
 
@@ -185,4 +173,48 @@ std::weak_ordering FastCompareFlatStringVector(
                                                 rhs->begin(), rhs->end(),
                                                 FastCompareFlatString);
 }
+
+flat::BlockingCategory ToFlatBlockingCategory(BlockingCategory category) {
+  switch (category) {
+    case BlockingCategory::kSecurity:
+      return flat::BlockingCategory_SECURITY;
+    case BlockingCategory::kInternal:
+      return flat::BlockingCategory_INTERNAL;
+    case BlockingCategory::kAdBlocking1:
+      return flat::BlockingCategory_AD_BLOCKING_1;
+    case BlockingCategory::kAdBlocking2:
+      return flat::BlockingCategory_AD_BLOCKING_2;
+    case BlockingCategory::kAdBlocking3:
+      return flat::BlockingCategory_AD_BLOCKING_3;
+    case BlockingCategory::kAdBlocking4:
+      return flat::BlockingCategory_AD_BLOCKING_4;
+    case BlockingCategory::kAdBlocking5:
+      return flat::BlockingCategory_AD_BLOCKING_5;
+    case BlockingCategory::kAdBlocking6:
+      return flat::BlockingCategory_AD_BLOCKING_6;
+    case BlockingCategory::kAdBlocking7:
+      return flat::BlockingCategory_AD_BLOCKING_7;
+    case BlockingCategory::kAdBlocking8:
+      return flat::BlockingCategory_AD_BLOCKING_8;
+    case BlockingCategory::kAdBlocking9:
+      return flat::BlockingCategory_AD_BLOCKING_9;
+    case BlockingCategory::kAdBlocking10:
+      return flat::BlockingCategory_AD_BLOCKING_10;
+    case BlockingCategory::kAdBlocking11:
+      return flat::BlockingCategory_AD_BLOCKING_11;
+    case BlockingCategory::kAdBlocking12:
+      return flat::BlockingCategory_AD_BLOCKING_12;
+    case BlockingCategory::kAdBlocking13:
+      return flat::BlockingCategory_AD_BLOCKING_13;
+  }
+}
+
+uint8_t ToFlatBlockingCategories(BlockingCategories categories) {
+  uint8_t result = 0;
+  for (BlockingCategory category : categories) {
+    result |= ToFlatBlockingCategory(category);
+  }
+  return result;
+}
+
 }  // namespace adblock_filter

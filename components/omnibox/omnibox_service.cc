@@ -85,6 +85,15 @@ void OmniboxService::OnResultChanged(AutocompleteController* controller,
   }
 }
 
+void OmniboxService::DeleteMatch(const GURL& url) {
+  for (const auto& result : controller_->result()) {
+    if (result.destination_url == url) {
+      controller_->DeleteMatch(result);
+      break;
+    }
+  }
+}
+
 void OmniboxService::AddObserver(OmniboxServiceObserver* observer) {
   observers_.AddObserver(observer);
 }

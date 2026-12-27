@@ -44,7 +44,9 @@ class PhysicalDevice : public PhysicalDeviceBase {
     ~PhysicalDevice() override;
 
     IDXGIAdapter3* GetHardwareAdapter() const;
-    Backend* GetBackend() const;
+    Backend* GetBackendBase() const;
+
+    const LUID& GetAdapterLUID() const;
 
     ResultOrError<PhysicalDeviceSurfaceCapabilities> GetSurfaceCapabilities(
         InstanceBase* instance,
@@ -56,6 +58,7 @@ class PhysicalDevice : public PhysicalDeviceBase {
   private:
     ComPtr<IDXGIAdapter3> mHardwareAdapter;
     raw_ptr<Backend> mBackend;
+    LUID mAdapterLUID = {};
 };
 
 }  // namespace dawn::native::d3d

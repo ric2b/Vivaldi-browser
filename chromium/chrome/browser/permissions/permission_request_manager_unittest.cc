@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 
+#include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -24,6 +25,7 @@
 #include "chrome/browser/permissions/permission_actions_history_factory.h"
 #include "chrome/browser/permissions/quiet_notification_permission_ui_config.h"
 #include "chrome/browser/permissions/quiet_notification_permission_ui_state.h"
+#include "chrome/browser/permissions/system/system_permission_settings.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "chrome/test/base/testing_browser_process.h"
@@ -44,10 +46,10 @@
 #include "components/permissions/test/mock_permission_request.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/scoped_user_pref_update.h"
-#include "components/site_engagement/content/site_engagement_service.h"
 #include "components/ukm/content/source_url_recorder.h"
 #include "components/ukm/test_ukm_recorder.h"
 #include "components/user_manager/scoped_user_manager.h"
+#include "content/public/browser/navigation_entry.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -58,7 +60,9 @@
 #include "chrome/browser/ash/login/users/fake_chrome_user_manager.h"
 #endif
 
-const double kTestEngagementScore = 29;
+#if BUILDFLAG(IS_ANDROID)
+#include "components/permissions/android/android_permission_util.h"
+#endif
 
 class PermissionRequestManagerTest
     : public ChromeRenderViewHostTestHarness,
@@ -82,11 +86,6 @@ class PermissionRequestManagerTest
     ChromeRenderViewHostTestHarness::SetUp();
     SetContents(CreateTestWebContents());
     NavigateAndCommit(GURL(permissions::MockPermissionRequest::kDefaultOrigin));
-
-    site_engagement::SiteEngagementService::Get(profile())
-        ->ResetBaseScoreForURL(
-            GURL(permissions::MockPermissionRequest::kDefaultOrigin),
-            kTestEngagementScore);
 
     permissions::PermissionRequestManager::CreateForWebContents(web_contents());
     manager_ =
@@ -219,9 +218,6 @@ TEST_F(PermissionRequestManagerTest, UMAForSimpleAcceptedGestureBubble) {
       static_cast<base::HistogramBase::Sample32>(geolocation_request_type), 1);
   histograms.ExpectTotalCount(
       permissions::PermissionUmaUtil::kPermissionsPromptShownNoGesture, 0);
-  histograms.ExpectTotalCount(base::StrCat({"Permissions.Engagement.Accepted.",
-                                            geolocation_prompt_name}),
-                              0);
 
   Accept(base::FeatureList::IsEnabled(
              content_settings::features::kApproximateGeolocationPermission)
@@ -239,10 +235,6 @@ TEST_F(PermissionRequestManagerTest, UMAForSimpleAcceptedGestureBubble) {
       static_cast<base::HistogramBase::Sample32>(geolocation_request_type), 1);
   histograms.ExpectTotalCount(
       permissions::PermissionUmaUtil::kPermissionsPromptAcceptedNoGesture, 0);
-  histograms.ExpectUniqueSample(
-      base::StrCat(
-          {"Permissions.Engagement.Accepted.", geolocation_prompt_name}),
-      kTestEngagementScore, 1);
 }
 
 TEST_F(PermissionRequestManagerTest, UMAForSimpleDeniedNoGestureBubble) {
@@ -259,8 +251,6 @@ TEST_F(PermissionRequestManagerTest, UMAForSimpleDeniedNoGestureBubble) {
       static_cast<base::HistogramBase::Sample32>(
           permissions::RequestTypeForUma::DOWNLOAD),
       1);
-  histograms.ExpectTotalCount("Permissions.Engagement.Denied.MultipleDownload",
-                              0);
   // No need to test the other UMA for showing prompts again, they were tested
   // in UMAForSimpleAcceptedBubble.
 
@@ -280,9 +270,6 @@ TEST_F(PermissionRequestManagerTest, UMAForSimpleDeniedNoGestureBubble) {
       1);
   histograms.ExpectTotalCount(
       permissions::PermissionUmaUtil::kPermissionsPromptDeniedGesture, 0);
-  histograms.ExpectUniqueSample(
-      "Permissions.Engagement.Denied.MultipleDownload", kTestEngagementScore,
-      1);
 }
 
 TEST_F(PermissionRequestManagerTest, UMAForMergedAcceptedBubble) {
@@ -303,8 +290,6 @@ TEST_F(PermissionRequestManagerTest, UMAForMergedAcceptedBubble) {
       permissions::PermissionUmaUtil::kPermissionsPromptShownGesture, 0);
   histograms.ExpectTotalCount(
       permissions::PermissionUmaUtil::kPermissionsPromptShownNoGesture, 0);
-  histograms.ExpectTotalCount(
-      "Permissions.Engagement.Accepted.AudioAndVideoCapture", 0);
 
   Accept();
 
@@ -313,9 +298,6 @@ TEST_F(PermissionRequestManagerTest, UMAForMergedAcceptedBubble) {
       static_cast<base::HistogramBase::Sample32>(
           permissions::RequestTypeForUma::MULTIPLE_AUDIO_AND_VIDEO_CAPTURE),
       1);
-  histograms.ExpectUniqueSample(
-      "Permissions.Engagement.Accepted.AudioAndVideoCapture",
-      kTestEngagementScore, 1);
 }
 
 TEST_F(PermissionRequestManagerTest, UMAForMergedDeniedBubble) {
@@ -326,8 +308,6 @@ TEST_F(PermissionRequestManagerTest, UMAForMergedDeniedBubble) {
   manager_->AddRequest(web_contents()->GetPrimaryMainFrame(),
                        CreateRequest(params_request_camera_));
   WaitForBubbleToBeShown();
-  histograms.ExpectTotalCount(
-      "Permissions.Engagement.Denied.AudioAndVideoCapture", 0);
   // No need to test UMA for showing prompts again, they were tested in
   // UMAForMergedAcceptedBubble.
 
@@ -338,45 +318,16 @@ TEST_F(PermissionRequestManagerTest, UMAForMergedDeniedBubble) {
       static_cast<base::HistogramBase::Sample32>(
           permissions::RequestTypeForUma::MULTIPLE_AUDIO_AND_VIDEO_CAPTURE),
       1);
-  histograms.ExpectUniqueSample(
-      "Permissions.Engagement.Denied.AudioAndVideoCapture",
-      kTestEngagementScore, 1);
-}
-
-TEST_F(PermissionRequestManagerTest, UMAForIgnores) {
-  base::HistogramTester histograms;
-
-  std::string_view geolocation_prompt_name =
-      base::FeatureList::IsEnabled(
-          content_settings::features::kApproximateGeolocationPermission)
-          ? "GeolocationApproximateOrPrecise"
-          : "Geolocation";
-
-  manager_->AddRequest(web_contents()->GetPrimaryMainFrame(),
-                       CreateRequest(params_request1_));
-  WaitForBubbleToBeShown();
-  histograms.ExpectTotalCount(base::StrCat({"Permissions.Engagement.Ignored.",
-                                            geolocation_prompt_name}),
-                              0);
-
-  GURL youtube("http://www.youtube.com/");
-  NavigateAndCommit(youtube);
-  histograms.ExpectUniqueSample(base::StrCat({"Permissions.Engagement.Ignored.",
-                                              geolocation_prompt_name}),
-                                kTestEngagementScore, 1);
-
-  auto youtube_request = std::make_unique<permissions::MockPermissionRequest>(
-      youtube, permissions::RequestType::kCameraStream);
-  manager_->AddRequest(web_contents()->GetPrimaryMainFrame(),
-                       std::move(youtube_request));
-  WaitForBubbleToBeShown();
-
-  NavigateAndCommit(GURL(permissions::MockPermissionRequest::kDefaultOrigin));
-  histograms.ExpectUniqueSample("Permissions.Engagement.Ignored.VideoCapture",
-                                0, 1);
 }
 
 TEST_F(PermissionRequestManagerTest, TestEmbargoForEmbeddedPermissionRequest) {
+#if BUILDFLAG(IS_ANDROID)
+  base::AutoReset<bool> enable_android_permissions =
+      permissions::EnableAllAndroidPermissionsForTesting();
+#endif
+  system_permission_settings::ScopedSettingsForTesting scoped_system_permission(
+      ContentSettingsType::MEDIASTREAM_CAMERA, /*blocked=*/false);
+
   GURL url(permissions::MockPermissionRequest::kDefaultOrigin);
   permissions::RequestType request_type =
       permissions::RequestType::kCameraStream;

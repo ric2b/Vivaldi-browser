@@ -4,9 +4,11 @@
 
 #include "chrome/updater/tag.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <algorithm>
 #include <array>
-#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -600,19 +602,12 @@ std::string ParseTagBuffer(const std::vector<uint8_t>& tag_buffer) {
 }
 
 std::vector<uint8_t> ReadEntireFile(const base::FilePath& file) {
-  std::optional<int64_t> file_size = base::GetFileSize(file);
-  if (!file_size.has_value()) {
-    PLOG(ERROR) << __func__ << ": Could not get file size: " << file;
-    return {};
-  }
-
-  std::vector<uint8_t> contents(file_size.value());
-  if (base::ReadFile(file, reinterpret_cast<char*>(&contents.front()),
-                     contents.size()) == -1) {
+  std::optional<std::vector<uint8_t>> contents = base::ReadFileToBytes(file);
+  if (!contents) {
     PLOG(ERROR) << __func__ << ": Could not read file: " << file;
     return {};
   }
-  return contents;
+  return std::move(*contents);
 }
 
 }  // namespace
@@ -827,12 +822,8 @@ std::unique_ptr<tagging::BinaryInterface> CreateBinary(
 }
 
 std::string BinaryReadTagString(const base::FilePath& file) {
-  if (file.MatchesExtension(FILE_PATH_LITERAL(".pkg"))) {
-    return ReadTagFromPkg(ReadFileTail(file));
-  }
-
   // For MSI files, simply search the tail of the file for the tag.
-  if (!file.MatchesExtension(FILE_PATH_LITERAL(".exe"))) {
+  if (file.MatchesExtension(FILE_PATH_LITERAL(".msi"))) {
     return ParseTagBuffer(ReadFileTail(file));
   }
 
@@ -850,12 +841,11 @@ std::string BinaryReadTagString(const base::FilePath& file) {
 
   std::optional<std::vector<uint8_t>> tag = bin->tag();
   if (!tag) {
-    LOG(ERROR) << __func__ << ": No superfluous certificate in file: " << file;
+    LOG(ERROR) << __func__ << ": No tag in file: " << file;
     return {};
   }
 
-  const std::vector<uint8_t> tag_data = {tag->begin(), tag->end()};
-  const std::string tag_string = ReadTag(tag_data);
+  const std::string tag_string = ReadTag(*tag);
   if (tag_string.empty()) {
     LOG(ERROR) << __func__ << ": file is untagged: " << file;
   }

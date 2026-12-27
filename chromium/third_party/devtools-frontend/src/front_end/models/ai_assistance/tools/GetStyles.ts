@@ -5,15 +5,15 @@
 import * as Host from '../../../core/host/host.js';
 import * as SDK from '../../../core/sdk/sdk.js';
 import type * as Protocol from '../../../generated/protocol.js';
-import type {ComputedStyleAiWidget, FunctionCallHandlerResult, FunctionHandlerOptions} from '../agents/AiAgent.js';
-import {DOMNodeContext} from '../contexts/DOMNodeContext.js';
-import {debugLog} from '../debug.js';
+import type {ComputedStyleAiWidget, FunctionHandlerOptions} from '../agents/AiAgent.js';
 
 import {
   type BaseToolCapability,
+  type DataHandlerResult,
+  type DataTool,
+  isOriginAllowedByLock,
   type OriginLockCapability,
   type TargetCapability,
-  type Tool,
   type ToolArgs,
   ToolName,
 } from './Tool.js';
@@ -25,10 +25,10 @@ export interface GetStylesArgs extends ToolArgs {
 }
 
 export class GetStylesTool implements
-    Tool<GetStylesArgs, unknown, BaseToolCapability&TargetCapability&OriginLockCapability> {
-  readonly name = ToolName.GET_STYLES;
-  readonly description =
-      `Get computed and source styles for one or multiple elements on the inspected page for multiple elements at once by uid.
+    DataTool<GetStylesArgs, unknown, BaseToolCapability&TargetCapability&OriginLockCapability> {
+  readonly name: ToolName = ToolName.GET_STYLES;
+  readonly description: string =
+      `Retrieves computed and authored CSS styles for one or more elements by their backend node IDs (uids).
 
 **CRITICAL** An element uid is a number, not a selector.
 **CRITICAL** Use selectors to refer to elements in the text output. Do not use uids.
@@ -77,11 +77,17 @@ export class GetStylesTool implements
     };
   }
 
+  /**
+   * Handles the request to retrieve computed and authored CSS styles for specified elements.
+   *
+   * Resolves element backend node IDs using the primary page target and verifies that each
+   * element's security origin matches the established origin lock before querying CSS models.
+   */
   async handler(
       params: GetStylesArgs,
       context: BaseToolCapability&TargetCapability&OriginLockCapability,
       _options?: FunctionHandlerOptions,
-      ): Promise<FunctionCallHandlerResult<unknown>> {
+      ): Promise<DataHandlerResult<unknown>> {
     const widgets: ComputedStyleAiWidget[] = [];
     const result:
         Record<string, {computed: Record<string, string|undefined>, authored: Record<string, string|undefined>}> = {};
@@ -91,21 +97,17 @@ export class GetStylesTool implements
       return {error: 'Error: Could not find the inspected page.'};
     }
 
-    const establishedOrigin = context.getEstablishedOrigin();
-    if (!establishedOrigin) {
-      return {error: 'Error: Origin lock is not established.'};
-    }
-
     for (const uid of params.elements) {
       result[uid] = {computed: {}, authored: {}};
-      debugLog(`Action to execute: uid=${uid}`);
       const node = new SDK.DOMModel.DeferredDOMNode(target, uid as Protocol.DOM.BackendNodeId);
       const resolved = await node.resolvePromise();
       if (!resolved) {
         return {error: 'Error: Could not find the element with uid=' + uid};
       }
-      const newContext = new DOMNodeContext(resolved);
-      if (!newContext.isOriginAllowed(establishedOrigin)) {
+      // Security check: Ensure the resolved element belongs to the locked origin.
+      // Because getTarget() returns the primary page target to support resolving elements
+      // across frames, origin validation must be enforced directly on the resolved node.
+      if (!isOriginAllowedByLock(context.getOriginLock(), resolved.securityOrigin())) {
         return {error: 'Error: Node does not belong to the current origin.'};
       }
       const styles = await resolved.domModel().cssModel().getComputedStyle(resolved.id);

@@ -6,16 +6,16 @@
 #import <Cocoa/Cocoa.h>
 
 #include "base/run_loop.h"
+#include "base/test/run_until.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #import "chrome/browser/global_keyboard_shortcuts_mac.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_view.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -129,6 +129,9 @@ IN_PROC_BROWSER_TEST_F(GlobalKeyboardShortcutsTest, CopyPasteOmnibox) {
   // Cmd+L focuses the omnibox and selects all the text.
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_L,
                                NSEventModifierFlagCommand));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return location_bar->IsFocusWithin() && omnibox_view->IsSelectAll();
+  }));
 
   // The first typed letter overrides the existing contents.
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_A,
@@ -136,32 +139,46 @@ IN_PROC_BROWSER_TEST_F(GlobalKeyboardShortcutsTest, CopyPasteOmnibox) {
   // The second typed letter just appends.
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_B,
                                /*flags=*/0));
-  ASSERT_EQ(omnibox_view->GetText(), u"ab");
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return omnibox_view->GetText() == u"ab"; }));
 
   // Cmd+A selects the contents.
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_A,
                                NSEventModifierFlagCommand));
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return omnibox_view->IsSelectAll(); }));
+
+  [NSPasteboard.generalPasteboard clearContents];
 
   // Cmd+C copies the contents.
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_C,
                                NSEventModifierFlagCommand));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return [[NSPasteboard.generalPasteboard
+        stringForType:NSPasteboardTypeString] isEqualToString:@"ab"];
+  }));
 
   // The first typed letter overrides the existing contents.
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_C,
                                /*flags=*/0));
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_D,
                                /*flags=*/0));
-  ASSERT_EQ(omnibox_view->GetText(), u"cd");
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return omnibox_view->GetText() == u"cd"; }));
 
   // Cmd + left arrow moves to the beginning. It should not perform history
   // navigation because the firstResponder is not a WebContents..
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_LEFT,
                                NSEventModifierFlagCommand));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return omnibox_view->GetSelectionBounds() == gfx::Range(0, 0);
+  }));
 
   // Cmd+V pastes the contents.
   SendEvent(SynthesizeKeyEvent(ns_window, /*keydown=*/true, ui::VKEY_V,
                                NSEventModifierFlagCommand));
-  EXPECT_EQ(omnibox_view->GetText(), u"abcd");
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return omnibox_view->GetText() == u"abcd"; }));
 }
 
 // Tests that the shortcut to reopen a previous tab works.

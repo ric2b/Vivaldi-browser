@@ -44,6 +44,11 @@
 #include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_function_dispatcher.h"
 #include "extensions/buildflags/buildflags.h"
+#include "ui/base/page_transition_types.h"
+
+#if !BUILDFLAG(IS_ANDROID)
+#include "components/webapps/isolated_web_apps/scheme.h"
+#endif
 
 #include "app/vivaldi_apptools.h"
 #include "app/vivaldi_constants.h"
@@ -127,19 +132,33 @@ void BookmarkEventRouter::BookmarkNodeMoved(const BookmarkNode* old_parent,
   // moved from/to it. Validate this assumption here, as otherwise this method
   // would need to recalculate child indices. This is a debug-only check since
   // it is not constant-time.
+  // Vivaldi trash folder has invisible items (removed partner bookmarks list)
+  if (!vivaldi::IsVivaldiRunning()) {
   DCHECK(std::ranges::all_of(old_parent->children(), [](const auto& child) {
     return child->IsVisible();
   }));
   DCHECK(std::ranges::all_of(new_parent->children(), [](const auto& child) {
     return child->IsVisible();
   }));
+  } // End Vivaldi
 
   const BookmarkNode* node = new_parent->children()[new_index].get();
+  // Vivaldi
+  if (vivaldi_bookmark_kit::IsRemovedPartnerListNode(node)) {
+    return;
+  }
   api::bookmarks::OnMoved::MoveInfo move_info;
   move_info.parent_id = base::NumberToString(new_parent->id());
   move_info.index = static_cast<int>(new_index);
   move_info.old_parent_id = base::NumberToString(old_parent->id());
   move_info.old_index = static_cast<int>(old_index);
+
+  // Vivaldi: convert to the API index, skipping invisible items
+  if (vivaldi::IsVivaldiRunning()) {
+    move_info.index = bookmarks_helpers::GetAPIIndexOf(*new_parent, new_index);
+    move_info.old_index =
+        bookmarks_helpers::GetAPIIndexOf(*old_parent, old_index);
+  }  // End Vivaldi
 
   DispatchEvent(events::BOOKMARKS_ON_MOVED, api::bookmarks::OnMoved::kEventName,
                 api::bookmarks::OnMoved::Create(
@@ -152,6 +171,10 @@ void BookmarkEventRouter::BookmarkNodeAdded(const BookmarkNode* parent,
   const BookmarkNode* node = parent->children()[index].get();
   if (base::FeatureList::IsEnabled(kEnforceBookmarkVisibilityOnExtensionsAPI) &&
       !node->IsVisible()) {
+    return;
+  }
+  // Vivaldi
+  if (vivaldi_bookmark_kit::IsRemovedPartnerListNode(node)) {
     return;
   }
 
@@ -172,6 +195,10 @@ void BookmarkEventRouter::BookmarkNodeRemoved(
   CHECK(parent);
   if (base::FeatureList::IsEnabled(kEnforceBookmarkVisibilityOnExtensionsAPI) &&
       !node->IsVisible()) {
+    return;
+  }
+  // Vivaldi
+  if (vivaldi_bookmark_kit::IsRemovedPartnerListNode(node)) {
     return;
   }
 
@@ -219,6 +246,10 @@ void BookmarkEventRouter::BookmarkNodeChanged(const BookmarkNode* node) {
   }
 
   // Additions for vivaldi
+  if (vivaldi_bookmark_kit::IsRemovedPartnerListNode(node)) {
+    return;
+  }
+
   change_info.speeddial = vivaldi_bookmark_kit::GetSpeeddial(node);
   change_info.bookmarkbar = vivaldi_bookmark_kit::GetBookmarkbar(node);
   change_info.description = vivaldi_bookmark_kit::GetDescription(node);
@@ -553,7 +584,8 @@ ExtensionFunction::ResponseAction BookmarksRemoveFunctionBase::RunOnReady() {
     if (!node || !trash_node) {
       return RespondNow(Error(bookmarks_errors::kNoNodeError));
     }
-    if (model->is_permanent_node(node)) {
+    if (model->is_permanent_node(node) ||
+        vivaldi_bookmark_kit::IsRemovedPartnerListNode(node)) {
       return RespondNow(Error(bookmarks_errors::kModifySpecialError));
     }
 
@@ -682,6 +714,16 @@ const BookmarkNode* BookmarksCreateFunction::CreateBookmarkNode(
     *error = bookmarks_errors::kInvalidUrlError;
     return nullptr;
   }
+
+#if !BUILDFLAG(IS_ANDROID)
+  // Match tabs.create/tabs.update: extensions may not plant isolated-app://
+  // deep-link bookmarks. Opening such a bookmark would deep-link the IWA via
+  // PAGE_TRANSITION_AUTO_BOOKMARK, bypassing start_url + launchQueue routing.
+  if (url.SchemeIs(webapps::kIsolatedAppScheme)) {
+    *error = bookmarks_errors::kInvalidUrlError;
+    return nullptr;
+  }
+#endif
 
   if (extension() && IsVivaldiApp(extension_id()) == false) {
     // NOTE(pettern): Vivaldi-specific properties, no extension are allowed to
@@ -867,6 +909,14 @@ ExtensionFunction::ResponseAction BookmarksUpdateFunction::RunOnReady() {
   if (!url_string.empty() && !url.is_valid()) {
     return RespondNow(Error(bookmarks_errors::kInvalidUrlError));
   }
+
+#if !BUILDFLAG(IS_ANDROID)
+  // Match tabs.create/tabs.update: reject isolated-app:// URLs. See
+  // BookmarksCreateFunction::CreateBookmarkNode.
+  if (url.SchemeIs(webapps::kIsolatedAppScheme)) {
+    return RespondNow(Error(bookmarks_errors::kInvalidUrlError));
+  }
+#endif
 
   std::string error;
   const BookmarkNode* node = GetBookmarkNodeFromId(params->id, &error);

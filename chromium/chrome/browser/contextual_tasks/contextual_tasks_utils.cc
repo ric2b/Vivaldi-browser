@@ -4,7 +4,8 @@
 
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
 
-#include "base/containers/flat_set.h"
+#include <algorithm>
+
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
@@ -17,22 +18,37 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_interface.h"
+#include "chrome/browser/contextual_tasks/entry_point_eligibility_manager.h"
 #include "chrome/browser/contextual_tasks/site_exclusion_detail.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search/search.h"
+#include "chrome/browser/tab_list/constants.h"
+#include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/contextual_tasks/active_task_context_provider.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/contextual_search/tab_contextualization_controller.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
+#include "components/lens/contextual_input.h"
+#include "components/omnibox/common/composebox_features.h"
 #include "components/omnibox/common/omnibox_features.h"
+#include "components/sessions/core/session_id.h"
 #endif
 #include "chrome/common/webui_url_constants.h"
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
+#include "components/contextual_search/contextual_search_service.h"
 #include "components/contextual_search/contextual_search_session_handle.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/contextual_tasks/public/prefs.h"
+#include "components/contextual_tasks/public/utils.h"
 #include "components/omnibox/browser/aim_eligibility_service.h"
 #include "components/omnibox/browser/location_bar_model_util.h"
 #include "content/public/browser/web_contents.h"
@@ -47,6 +63,12 @@
 #include "chrome/browser/contextual_tasks/android/contextual_tasks_panel_host_desktop_android.h"
 #else
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host_desktop.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/actions/chrome_action_id.h"
+#include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
+#include "components/omnibox/common/omnibox_features.h"
 #endif
 
 namespace contextual_tasks {
@@ -139,6 +161,215 @@ bool IsTabSharingEligible(Profile* profile) {
          aim_service->IsFuseboxEligible();
 }
 
+bool CanShareTabContext(Profile* profile) {
+  if (!profile || !IsTabSharingEligible(profile)) {
+    return false;
+  }
+  return contextual_search::ContextualSearchService::IsContextSharingEnabled(
+      profile->GetPrefs());
+}
+
+lens::ImageEncodingOptions CreateImageEncodingOptions() {
+  const auto& image_upload_config =
+      ntp_composebox::FeatureConfig::Get().config.composebox().image_upload();
+  return lens::ImageEncodingOptions{
+      .max_size = image_upload_config.downscale_max_image_size(),
+      .max_height = image_upload_config.downscale_max_image_height(),
+      .max_width = image_upload_config.downscale_max_image_width(),
+      .compression_quality = image_upload_config.image_compression_quality()};
+}
+
+void RecordTabAddedMetric(
+    tabs::TabInterface* tab,
+    contextual_search::ContextualSearchMetricsRecorder* metrics_recorder,
+    bool is_tab_suggestion_chip,
+    BrowserWindowInterface* browser_window_interface) {
+  if (!metrics_recorder || !tab) {
+    return;
+  }
+  if (!browser_window_interface) {
+    browser_window_interface = tab->GetBrowserWindowInterface();
+  }
+  if (!browser_window_interface) {
+    return;
+  }
+
+  auto* tab_list = TabListInterface::From(browser_window_interface);
+  if (!tab_list) {
+    return;
+  }
+  int tab_index = tab_list->GetIndexOfTab(tab->GetHandle());
+  if (tab_index == ::tab_list::kNoTabIndex) {
+    return;
+  }
+
+  const std::u16string& current_title = tab->GetContents()->GetTitle();
+
+  int title_count = 0;
+  std::vector<std::pair<size_t, base::TimeTicks>> last_active_times;
+  auto all_tabs = tab_list->GetAllTabs();
+  for (size_t i = 0; i < all_tabs.size(); i++) {
+    tabs::TabInterface* tab_interface = all_tabs[i];
+
+    const std::u16string& tab_title = tab_interface->GetContents()->GetTitle();
+    if (tab_title == current_title) {
+      title_count++;
+    }
+
+    last_active_times.emplace_back(
+        i, tab_interface->GetContents()->GetLastActiveTimeTicks());
+  }
+
+  bool has_duplicate_title = title_count > 1;
+
+  std::vector<std::pair<size_t, base::TimeTicks>>
+      reverse_chron_last_active_times(last_active_times.begin(),
+                                      last_active_times.end());
+  std::sort(reverse_chron_last_active_times.begin(),
+            reverse_chron_last_active_times.end(),
+            [](const std::pair<size_t, base::TimeTicks>& a,
+               const std::pair<size_t, base::TimeTicks>& b) {
+              return a.second > b.second;
+            });
+  std::optional<int> recency_ranking;
+  for (size_t i = 0; i < reverse_chron_last_active_times.size(); ++i) {
+    if (reverse_chron_last_active_times[i].first ==
+        static_cast<size_t>(tab_index)) {
+      recency_ranking = static_cast<int>(i);
+      break;
+    }
+  }
+
+  metrics_recorder->RecordTabAddedMetrics(has_duplicate_title, recency_ranking,
+                                          is_tab_suggestion_chip);
+
+  if (is_tab_suggestion_chip) {
+    metrics_recorder->RecordAttachmentButtonUsed(
+        contextual_search::ContextualSearchAttachmentButtonType::kSuggestedTab);
+  } else {
+    tabs::TabInterface* active_tab = tab_list->GetActiveTab();
+    if (active_tab == tab) {
+      metrics_recorder->RecordAttachmentButtonUsed(
+          contextual_search::ContextualSearchAttachmentButtonType::kCurrentTab);
+    } else {
+      metrics_recorder->RecordAttachmentButtonUsed(
+          contextual_search::ContextualSearchAttachmentButtonType::kRecentTab);
+    }
+  }
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+void RemoveTabUnderline(int32_t tab_id,
+                        BrowserWindowInterface* browser_window_interface) {
+  if (base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox)) {
+    const tabs::TabHandle handle = tabs::TabHandle(tab_id);
+    tabs::TabInterface* const tab = handle.Get();
+    auto* browser_window =
+        browser_window_interface
+            ? browser_window_interface
+            : (tab ? tab->GetBrowserWindowInterface() : nullptr);
+    if (browser_window) {
+      if (auto* provider = ActiveTaskContextProvider::From(browser_window)) {
+        provider->RemoveLocalTabUnderline(handle);
+      }
+    }
+  }
+}
+
+base::expected<base::UnguessableToken,
+               contextual_search::ContextUploadErrorType>
+CaptureAndUploadTabContext(
+    int32_t tab_id,
+    contextual_search::ContextualSearchSessionHandle* session_handle,
+    bool delay_upload,
+    base::RepeatingClosure on_context_uploaded,
+    BrowserWindowInterface* browser_window_interface,
+    TabContextSnapshotCallback on_snapshot) {
+  if (!session_handle) {
+    return base::unexpected(
+        contextual_search::ContextUploadErrorType::kBrowserProcessingError);
+  }
+
+  const tabs::TabHandle handle = tabs::TabHandle(tab_id);
+  tabs::TabInterface* const tab = handle.Get();
+  if (!tab) {
+    return base::unexpected(
+        contextual_search::ContextUploadErrorType::kBrowserProcessingError);
+  }
+
+  lens::TabContextualizationController* tab_contextualization_controller =
+      lens::TabContextualizationController::From(tab);
+  if (!tab_contextualization_controller) {
+    return base::unexpected(
+        contextual_search::ContextUploadErrorType::kBrowserProcessingError);
+  }
+
+  RecordTabAddedMetric(tab, session_handle->GetMetricsRecorder(),
+                       /*is_tab_suggestion_chip=*/delay_upload,
+                       browser_window_interface);
+
+  if (omnibox::IsTabDeselectionInComposeboxEnabled()) {
+    session_handle->RemoveDeselectedTab(SessionID::FromSerializedValue(tab_id));
+  }
+
+  if (base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox)) {
+    if (auto* browser_window = browser_window_interface
+                                   ? browser_window_interface
+                                   : tab->GetBrowserWindowInterface()) {
+      if (auto* provider = ActiveTaskContextProvider::From(browser_window)) {
+        provider->AddLocalTabUnderline(handle);
+      }
+    }
+  }
+
+  auto context_token = session_handle->CreateContextToken();
+
+  tab_contextualization_controller->GetPageContext(base::BindOnce(
+      [](base::UnguessableToken context_token,
+         base::WeakPtr<contextual_search::ContextualSearchSessionHandle>
+             session_handle,
+         bool delay_upload, base::RepeatingClosure on_context_uploaded,
+         TabContextSnapshotCallback on_snapshot,
+         std::unique_ptr<lens::ContextualInputData> page_content_data) {
+        if (!session_handle || !page_content_data) {
+          return;
+        }
+        auto uploaded_context_tokens =
+            session_handle->GetUploadedContextTokens();
+        if (std::ranges::find(uploaded_context_tokens, context_token) ==
+            uploaded_context_tokens.end()) {
+          return;
+        }
+        if (delay_upload) {
+          // TODO(crbug.com/568013317): Track delayed tabs in the session
+          // handle and upload them at submit via QueryContextualizer instead
+          // of handing a snapshot to `on_snapshot`.
+          if (page_content_data->tab_session_id.has_value()) {
+            session_handle->AddDelayedTabContext(
+                context_token, page_content_data->tab_session_id->id(),
+                page_content_data->page_url.value_or(GURL()),
+                page_content_data->page_title.value_or(""));
+          }
+          if (on_snapshot) {
+            std::move(on_snapshot)
+                .Run(context_token, std::move(page_content_data));
+          }
+        } else {
+          session_handle->StartTabContextUploadFlow(
+              context_token, std::move(page_content_data),
+              CreateImageEncodingOptions());
+        }
+        if (on_context_uploaded) {
+          on_context_uploaded.Run();
+        }
+      },
+      context_token, session_handle->AsWeakPtr(), delay_upload,
+      std::move(on_context_uploaded), std::move(on_snapshot)));
+
+  return base::ok(context_token);
+}
+#endif
+
 bool IsValidUrlForSuggestedTab(const GURL& url,
                                Profile* profile,
                                SiteExclusionDetail& site_exclusion_detail) {
@@ -212,7 +443,7 @@ PrepareClientToAimRequestInfo(
     info->context_turn_metadata.push_back(active_tab_context_turn_metadata);
   }
 
-  base::flat_set<base::UnguessableToken> file_tokens;
+  std::vector<base::UnguessableToken> file_tokens;
   if (session_handle) {
     file_tokens = session_handle->GetUploadedContextTokens();
   }
@@ -227,7 +458,9 @@ PrepareClientToAimRequestInfo(
   }
 
   if (overlay_token.has_value()) {
-    file_tokens.insert(*overlay_token);
+    if (!std::ranges::contains(file_tokens, *overlay_token)) {
+      file_tokens.push_back(*overlay_token);
+    }
     // When an overlay token is present, it implies a recent Lens Overlay
     // interaction, such as a region search. Setting this flag forces the
     // inclusion of that interaction's data in the request. This is required
@@ -237,7 +470,7 @@ PrepareClientToAimRequestInfo(
     info->force_include_latest_interaction_request_data = true;
   }
 
-  info->file_tokens = std::move(file_tokens).extract();
+  info->file_tokens = std::move(file_tokens);
 
   return info;
 }
@@ -274,10 +507,7 @@ void SendInjectedInputRemovedUpdate(AimMessagePoster* message_poster,
 
 bool ShouldShowSidePanel() {
 #if BUILDFLAG(IS_ANDROID)
-  bool is_tablet_or_desktop =
-      (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET ||
-       ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_DESKTOP);
-  return is_tablet_or_desktop &&
+  return IsAndroidLargeFormFactor() &&
          !base::FeatureList::IsEnabled(
              kContextualTasksOverrideShowBottomSheetOnLargeScreen);
 #else
@@ -288,6 +518,16 @@ bool ShouldShowSidePanel() {
 bool IsAndroidMobileFormFactor() {
 #if BUILDFLAG(IS_ANDROID)
   return ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_PHONE;
+#else
+  return false;
+#endif
+}
+
+bool IsAndroidLargeFormFactor() {
+#if BUILDFLAG(IS_ANDROID)
+  const ui::DeviceFormFactor form_factor = ui::GetDeviceFormFactor();
+  return form_factor == ui::DEVICE_FORM_FACTOR_TABLET ||
+         form_factor == ui::DEVICE_FORM_FACTOR_DESKTOP;
 #else
   return false;
 #endif
@@ -331,14 +571,13 @@ bool GetEffectivePinState(Profile* profile) {
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-void UpdatePinButtonVisibilityState(BrowserWindowInterface* browser_window,
-                                    bool eligible) {
-  if (!browser_window || !browser_window->GetActions()) {
+void UpdatePinButtonVisibilityState(BrowserWindowInterface* browser_window) {
+  if (!browser_window || !BrowserActions::From(browser_window)) {
     return;
   }
 
   actions::ActionItem* const scope_action =
-      browser_window->GetActions()->root_action_item();
+      BrowserActions::From(browser_window)->root_action_item();
   if (!scope_action) {
     return;
   }
@@ -355,12 +594,69 @@ void UpdatePinButtonVisibilityState(BrowserWindowInterface* browser_window,
         if (auto* model =
                 PinnedToolbarActionsModel::Get(browser_window->GetProfile())) {
           if (model->Contains(kActionSidePanelShowContextualTasks)) {
-            action_item->SetVisible(eligible);
+            action_item->SetVisible(
+                contextual_tasks::EntryPointEligibilityManager::
+                    IsPinningEligible(browser_window->GetProfile()));
           }
         }
       }
   }
 }
 #endif
+
+lens::ClientToAimMessage GetHandshakeMessageProto() {
+  lens::ClientToAimMessage message;
+  lens::HandshakePing* ping = message.mutable_handshake_ping();
+  ping->add_capabilities(lens::FeatureCapability::DEFAULT);
+  ping->add_capabilities(lens::FeatureCapability::OPEN_THREADS_VIEW);
+  ping->add_capabilities(lens::FeatureCapability::COBROWSING_DISPLAY_CONTROL);
+  if (base::FeatureList::IsEnabled(kContextualTasksContextLibrary)) {
+    ping->add_capabilities(lens::FeatureCapability::THREAD_CONTEXT_LIBRARY);
+  }
+  if (base::FeatureList::IsEnabled(kEnableNotifyZeroStateRenderedCapability)) {
+    ping->add_capabilities(lens::FeatureCapability::NOTIFY_ZERO_STATE_RENDERED);
+  }
+  if (ShouldEnableLockAndUnlockInputCapability()) {
+    ping->add_capabilities(lens::FeatureCapability::UNLOCK_INPUT);
+    ping->add_capabilities(lens::FeatureCapability::LOCK_INPUT);
+  }
+  return message;
+}
+
+std::vector<uint8_t> GetSerializedHandshakeMessage() {
+  lens::ClientToAimMessage message = GetHandshakeMessageProto();
+  const size_t size = message.ByteSizeLong();
+  std::vector<uint8_t> serialized_message(size);
+  message.SerializeToArray(serialized_message.data(), size);
+  return serialized_message;
+}
+
+bool ShouldUseDarkMode(Profile* profile, const GURL& url) {
+  std::optional<bool> url_dark_mode = GetDarkModeFromUrl(url);
+  if (url_dark_mode.has_value()) {
+    return *url_dark_mode;
+  }
+  return ShouldUseDarkMode(profile);
+}
+
+bool ShouldUseDarkMode(Profile* profile) {
+#if !BUILDFLAG(IS_ANDROID)
+  // Assume light mode as fallback.
+  if (!profile) {
+    return false;
+  }
+
+  // Always use dark mode in incognito.
+  if (profile->IsOffTheRecord()) {
+    return true;
+  }
+
+  // In all other cases, respect the theme service dark mode preferences.
+  ThemeService* theme_service = ThemeServiceFactory::GetForProfile(profile);
+  return theme_service && theme_service->BrowserUsesDarkColors();
+#else
+  return false;
+#endif
+}
 
 }  // namespace contextual_tasks

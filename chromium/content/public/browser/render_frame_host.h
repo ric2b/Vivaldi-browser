@@ -21,6 +21,7 @@
 #include "content/public/browser/back_forward_cache.h"
 #include "content/public/browser/editable_level.h"
 #include "content/public/browser/frame_tree_node_id.h"
+#include "content/public/browser/initiator_navigation_state.h"
 #include "content/public/browser/web_exposed_isolation_level.h"
 #include "content/public/common/bindings_policy.h"
 #include "content/public/common/extra_mojo_js_features.mojom.h"
@@ -37,6 +38,7 @@
 #include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/common/frame/frame_owner_element_type.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
+#include "third_party/blink/public/mojom/browser_interface_broker.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-forward.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom-forward.h"
@@ -90,6 +92,8 @@ class Size;
 namespace mojo {
 template <typename T>
 class PendingReceiver;
+template <typename T>
+class PendingRemote;
 }  // namespace mojo
 
 namespace net {
@@ -224,6 +228,18 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
 
   // Returns the route id for this frame.
   virtual int GetRoutingID() const = 0;
+
+  // Returns the ID of the NavigationHandle that created the document that this
+  // RenderFrameHost represents, if there was such a navigation. The value is
+  // assigned after receiving the DidCommitNavigation IPC. It is not updated
+  // after same-document navigations (which may have their own navigation
+  // IDs).
+  //
+  // Returns 0 if this RenderFrameHost is for an initial empty document of a
+  // frame, and thus was not created for a navigation. This may later change to
+  // a non-zero value if the RenderFrameHost is reused for a navigation to a
+  // non-initial document.
+  virtual int64_t GetNavigationId() const = 0;
 
   // Returns the frame token for this frame.
   virtual const blink::LocalFrameToken& GetFrameToken() const = 0;
@@ -686,18 +702,18 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
 
   // Defines different states the RenderFrameHost can be in during its lifetime,
   // i.e., from the point of creation to deletion. Please see comments in
-  // RenderFrameHostImpl::LifecycleStateImpl for more details.
+  // RenderFrameHostLifecycleStateImpl for more details.
   //
-  // Compared to the internal LifecycleStateImpl, this public LifecycleState has
-  // two main differences. First, it collapses kRunningUnloadHandlers and
-  // kReadyToBeDeleted into a single kPendingDeletion state, since embedders
-  // need not care about the difference between having started and having
-  // finished running unload handlers. Second, it intentionally does not expose
-  // speculative RenderFrameHosts (corresponding to the kSpeculative internal
-  // state): this is a content-internal implementation detail that is planned to
-  // be eventually removed, and //content embedders shouldn't rely on their
-  // existence.
-  // A Java counterpart will be generated for this enum.
+  // Compared to the internal RenderFrameHostLifecycleStateImpl, this public
+  // LifecycleState has two main differences. First, it collapses
+  // kRunningUnloadHandlers and kReadyToBeDeleted into a single kPendingDeletion
+  // state, since embedders need not care about the difference between having
+  // started and having finished running unload handlers. Second, it
+  // intentionally does not expose speculative RenderFrameHosts (corresponding
+  // to the kSpeculative internal state): this is a content-internal
+  // implementation detail that is planned to be eventually removed, and
+  // //content embedders shouldn't rely on their existence. A Java counterpart
+  // will be generated for this enum.
   // GENERATED_JAVA_ENUM_PACKAGE: (
   //   org.chromium.content_public.browser)
   enum class LifecycleState {
@@ -830,6 +846,11 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // Embedders should use a value equal to or greater than
   // DisallowActivationReasonId.kMinEmbedderDisallowActivationReason.
   virtual bool IsInactiveAndDisallowActivation(uint64_t reason) = 0;
+
+  // Returns whether the frame is focused. A frame is considered focused when it
+  // is the parent chain of the focused frame within the frame tree. In
+  // addition, its associated RenderWidgetHost has to be focused.
+  virtual bool IsFocused() = 0;
 
   // Get the number of proxies to this frame, in all processes. Exposed for
   // use by resource metrics.
@@ -1028,6 +1049,17 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // FrameTreeNode associated with this RenderFrameHost.
   virtual bool HasTransientUserActivation() = 0;
 
+  // Consumes the transient bit of the User Activation v2 state across the
+  // frame tree of the FrameTreeNode associated with this RenderFrameHost.
+  // Returns true if there was an active transient activation to consume.
+  //
+  // Prefer this over HasTransientUserActivation() when gating a privileged
+  // operation on a user gesture, so that a single gesture cannot be replayed
+  // into several such operations. Renderer code that also consumes the
+  // activation locally must pass UserActivationUpdateSource::kBrowser,
+  // otherwise the browser-side state is cleared before this is called.
+  [[nodiscard]] virtual bool ConsumeTransientUserActivation() = 0;
+
   // Notifies the renderer of a user activation event for the associated frame.
   // The |notification_type| parameter is used for histograms only.
   virtual void NotifyUserActivation(
@@ -1041,15 +1073,14 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // Returns true if this frame has fired DOMContentLoaded.
   virtual bool IsDOMContentLoaded() = 0;
 
-  // Update or retrieve whether the frame is considered an ad frame by Ad
-  // Tagging.
+  // Marks the frame as an ad frame.
   //
   // Note: This ad status is currently maintained and updated *outside* content.
   // This is used to ensure the render frame proxies are in sync (since they
   // aren't exposed in the public API). Eventually, we might be able to simplify
   // this somewhat (maybe //content would be responsible for maintaining the
   // state, with some content client method used to update it).
-  virtual void UpdateIsAdFrame(bool is_ad_frame) = 0;
+  virtual void UpdateToAdFrame() = 0;
   virtual bool IsAdFrame() const = 0;
 
   // Tells the host that this is part of setting up a WebXR DOM Overlay. This
@@ -1141,6 +1172,20 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // example, helper methods for MojoJs to better work with Web API objects.
   virtual void EnableMojoJsBindings(mojom::ExtraMojoJsFeaturesPtr features) = 0;
 
+  // Like EnableMojoJsBindings(), but JavaScript calls to Mojo.bindInterface
+  // are routed to |broker| instead of the frame's BrowserInterfaceBroker, so
+  // the page can only reach the interfaces |broker| chooses to serve. Should
+  // be called in ReadyToCommitNavigation. The caller retains ownership of the
+  // broker implementation and must keep it alive for as long as the document
+  // may use it. Callers for frames without an associated WebUI must be
+  // sanctioned by ContentBrowserClient::ShouldAllowMojoJsBindingsForFrame().
+  virtual void EnableMojoJsBindingsWithBroker(
+      mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> broker) = 0;
+
+  // Indicates that this frame wants stack traces included in console error
+  // notifications (`untrusted_stack_trace` in `DidAddMessageToConsole`).
+  virtual void SetWantErrorMessageStackTrace() = 0;
+
   // Whether the current document is loaded inside iframe credentialless.
   // Updated on every cross-document navigation.
   virtual bool IsCredentialless() const = 0;
@@ -1217,6 +1262,10 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   // Returns true if this RenderFrameHost has access to cookies.
   virtual bool IsFullCookieAccessAllowed() = 0;
 
+  // Returns true if this RenderFrameHost is disallowed from interacting with
+  // unpartitioned storage and the Storage Access API.
+  virtual bool IsStorageAccessRestricted() = 0;
+
   // Sets the Storage Access API status for this RenderFrameHost.
   //
   // Note: this is not trusted by the browser. This input alone does not grant
@@ -1234,6 +1283,12 @@ class CONTENT_EXPORT RenderFrameHost : public IPC::Listener {
   CreateDownloadUrlParameters(
       const GURL& url,
       const net::NetworkTrafficAnnotationTag& traffic_annotation) const = 0;
+
+  // Returns a record of the current state of the document hosted in the
+  // RenderFrameHost. This should be passed to all navigations started by this
+  // RenderFrameHost.
+  virtual scoped_refptr<InitiatorNavigationState>
+  GetCurrentInitiatorNavigationState() const = 0;
 
  private:
   // This interface should only be implemented inside content.

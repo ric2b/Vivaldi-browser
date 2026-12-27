@@ -301,6 +301,10 @@ class VisitDatabase {
   // if there is at least one visit with the URL that is known to sync.
   bool GetIsUrlKnownToSync(URLID url_id, bool* is_known_to_sync);
 
+  // Sets the local device Originator Cache GUID.
+  void SetLocalDeviceOriginatorCacheGuid(
+      std::string local_device_originator_cache_guid);
+
   // NOTE(arnar): Quickly drops history and visits db tables
   bool DropHistoryTables();
 
@@ -388,6 +392,10 @@ class VisitDatabase {
   bool PrepareVisibleVisitsQuery(const QueryOptions& options,
                                  std::optional<URLID> url_id_to_bind,
                                  sql::Statement& out_statement);
+
+ private:
+  // The local sync client ID.
+  std::string local_device_originator_cache_guid_;
 };
 
 // Columns, in order, of the visit table.

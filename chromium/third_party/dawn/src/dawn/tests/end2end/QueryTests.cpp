@@ -36,7 +36,7 @@ namespace dawn {
 namespace {
 
 // Clear the content of the result buffer into 0xFFFFFFFF.
-constexpr static uint64_t kSentinelValue = ~uint64_t(0u);
+constexpr static uint64_t kSentinelValue = ~uint64_t{0};
 constexpr static uint64_t kZero = 0u;
 constexpr static unsigned int kRTSize = 4;
 constexpr uint64_t kMinDestinationOffset = kQueryResolveAlignment;
@@ -713,6 +713,22 @@ TEST_P(OcclusionQueryTests, ResolveZeroQueries) {
     queue.Submit(1, &commands);
 }
 
+// Regression test for https://crbug.com/541130706 where the skipping of empty resolves would
+// take a pointer to the WebGPU objects but fail to take a ref to them.
+TEST_P(OcclusionQueryTests, ResolveZeroQueriesEarlyObjectDestroy) {
+    wgpu::CommandBuffer commands;
+    {
+        wgpu::QuerySet querySet = CreateOcclusionQuerySet(1);
+        wgpu::Buffer destination = CreateResolveBuffer(sizeof(uint64_t));
+
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        encoder.ResolveQuerySet(querySet, 0, 0, destination, 0);
+
+        commands = encoder.Finish();
+    }
+    queue.Submit(1, &commands);
+}
+
 class TimestampExpectation : public detail::Expectation {
   public:
     ~TimestampExpectation() override = default;
@@ -737,8 +753,6 @@ class TimestampQueryTestsBase : public QueryTests {
     void SetUp() override {
         QueryTests::SetUp();
 
-        // TODO(crbug.com/458607667): Timestamp tests are flaky on WARP.
-        DAWN_SUPPRESS_TEST_IF(IsWARP());
 
         // TODO(crbug.com/451389800): [Capture] implement query set.
         DAWN_SUPPRESS_TEST_IF(IsCaptureReplayCheckingEnabled());

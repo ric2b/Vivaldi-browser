@@ -59,6 +59,7 @@ cc_library(
     "//src/tint/lang/core/intrinsic",
     "//src/tint/lang/core/ir",
     "//src/tint/lang/core/ir/transform",
+    "//src/tint/lang/core/ir/validator",
     "//src/tint/lang/core/type",
     "//src/tint/lang/wgsl",
     "//src/tint/lang/wgsl/intrinsic",
@@ -94,6 +95,7 @@ cc_library(
     "//src/tint/lang/core/intrinsic",
     "//src/tint/lang/core/ir",
     "//src/tint/lang/core/ir/transform:test",
+    "//src/tint/lang/core/ir/validator",
     "//src/tint/lang/core/type",
     "//src/tint/lang/wgsl/writer/raise",
     "//src/tint/utils",
@@ -112,5 +114,23 @@ cc_library(
   ],
   copts = COPTS,
   visibility = ["//visibility:public"],
+)
+
+alias(
+  name = "tint_build_fuzzers",
+  actual = "//src/tint:tint_build_fuzzers_true",
+)
+
+alias(
+  name = "tint_build_wgsl_writer",
+  actual = "//src/tint:tint_build_wgsl_writer_true",
+)
+
+selects.config_setting_group(
+    name = "tint_build_fuzzers_and_tint_build_wgsl_writer",
+    match_all = [
+        ":tint_build_fuzzers",
+        ":tint_build_wgsl_writer",
+    ],
 )
 

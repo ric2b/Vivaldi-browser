@@ -55,10 +55,10 @@
 #include "build/build_config.h"
 #include "components/cbor/reader.h"
 #include "components/cbor/values.h"
-#include "components/ukm/test_ukm_recorder.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/webauth/authenticator_common_impl.h"
 #include "content/browser/webauth/authenticator_environment.h"
+#include "content/browser/webauth/authenticator_impl_unittest_test_base.h"
 #include "content/browser/webauth/authenticator_request_outcome_enums.h"
 #include "content/browser/webauth/authenticator_test_base.h"
 #include "content/browser/webauth/client_data_json.h"
@@ -85,14 +85,6 @@
 #include "device/fido/attested_credential_data.h"
 #include "device/fido/authenticator_data.h"
 #include "device/fido/authenticator_get_assertion_response.h"
-#include "device/fido/cable/cable_mock_bluetooth_adapter.h"
-#include "device/fido/cable/fido_tunnel_device.h"
-#include "device/fido/cable/pairing.h"
-#include "device/fido/cable/v2_authenticator.h"
-#include "device/fido/cable/v2_constants.h"
-#include "device/fido/cable/v2_discovery.h"
-#include "device/fido/cable/v2_handshake.h"
-#include "device/fido/cable/v2_test_util.h"
 #include "device/fido/discoverable_credential_metadata.h"
 #include "device/fido/fake_fido_discovery.h"
 #include "device/fido/fido_authenticator.h"
@@ -125,11 +117,13 @@
 #include "services/data_decoder/public/cpp/test_support/in_process_data_decoder.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_source.h"
+#include "services/network/public/cpp/content_security_policy/content_security_policy.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy_declaration.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-shared.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/webauthn/authenticator.mojom.h"
 #include "third_party/boringssl/src/include/openssl/base.h"
 #include "third_party/boringssl/src/include/openssl/ec.h"
@@ -205,27 +199,8 @@ using cbor::Reader;
 using cbor::Value;
 using device::VirtualCtap2Device;
 using device::VirtualFidoDevice;
-using device::cablev2::Event;
 
 namespace {
-
-using InterestingFailureReason =
-    AuthenticatorRequestClientDelegate::InterestingFailureReason;
-using FailureReasonFuture = base::test::TestFuture<InterestingFailureReason>;
-
-constexpr base::TimeDelta kTestTimeout = base::Minutes(1);
-
-constexpr char kTestOrigin1[] = "https://a.google.com";
-constexpr char kTestOrigin2[] = "https://acme.org";
-constexpr char kDifferentTestRelyingPartyId[] = "different-rp.com";
-constexpr char kExtensionScheme[] = "chrome-extension";
-static constexpr char kCorpCrdOrigin[] =
-    "https://remotedesktop.corp.google.com";
-
-constexpr uint8_t kTestChallengeBytes[] = {
-    0x68, 0x71, 0x34, 0x96, 0x82, 0x22, 0xEC, 0x17, 0x20, 0x2E, 0x42,
-    0x50, 0x5F, 0x8E, 0xD2, 0xB1, 0x6A, 0xE2, 0x2F, 0x16, 0xBB, 0x05,
-    0xB8, 0x8C, 0x25, 0xDB, 0x9E, 0x60, 0x26, 0x45, 0xF1, 0x41};
 
 constexpr char kTestRegisterClientDataJsonString[] =
     R"({"challenge":"aHE0loIi7BcgLkJQX47SsWriLxa7BbiMJdueYCZF8UE","origin":)"
@@ -235,399 +210,7 @@ constexpr char kTestSignClientDataJsonString[] =
     R"({"challenge":"aHE0loIi7BcgLkJQX47SsWriLxa7BbiMJdueYCZF8UE","origin":)"
     R"("https://a.google.com", "type":"webauthn.get"})";
 
-using TestGetClientCapabilityFuture = base::test::TestFuture<
-    std::vector<blink::mojom::WebAuthnClientCapabilityPtr>>;
-using TestIsUvpaaFuture = base::test::TestFuture<bool>;
-using TestMakeCredentialFuture =
-    base::test::TestFuture<AuthenticatorStatus,
-                           MakeCredentialAuthenticatorResponsePtr,
-                           WebAuthnDOMExceptionDetailsPtr>;
-using TestGetAssertionFuture =
-    base::test::TestFuture<AuthenticatorStatus,
-                           GetAssertionAuthenticatorResponsePtr,
-                           WebAuthnDOMExceptionDetailsPtr>;
-using TestGetCredentialFuture =
-    base::test::TestFuture<blink::mojom::GetCredentialResponsePtr>;
-using TestRequestStartedFuture = base::test::TestFuture<void>;
-using TestReportFuture =
-    base::test::TestFuture<AuthenticatorStatus, WebAuthnDOMExceptionDetailsPtr>;
-
-std::vector<uint8_t> GetTestChallengeBytes() {
-  return std::vector<uint8_t>(std::begin(kTestChallengeBytes),
-                              std::end(kTestChallengeBytes));
-}
-
-PublicKeyCredentialReportOptionsPtr GetTestPublicKeyCredentialReportOptions() {
-  auto options = PublicKeyCredentialReportOptions::New();
-  options->relying_party_id = std::string(kTestRelyingPartyId);
-  return options;
-}
-
-device::AuthenticatorData AuthDataFromMakeCredentialResponse(
-    const MakeCredentialAuthenticatorResponsePtr& response) {
-  std::optional<Value> attestation_value =
-      Reader::Read(response->attestation_object);
-  CHECK(attestation_value);
-  const auto& attestation = attestation_value->GetMap();
-
-  const auto auth_data_it = attestation.find(Value(device::kAuthDataKey));
-  CHECK(auth_data_it != attestation.end());
-  const std::vector<uint8_t>& auth_data = auth_data_it->second.GetBytestring();
-  std::optional<device::AuthenticatorData> parsed_auth_data =
-      device::AuthenticatorData::DecodeAuthenticatorData(auth_data);
-  return std::move(parsed_auth_data.value());
-}
-
-bool HasUV(const MakeCredentialAuthenticatorResponsePtr& response) {
-  return AuthDataFromMakeCredentialResponse(response)
-      .obtained_user_verification();
-}
-
-bool HasUV(const GetAssertionAuthenticatorResponsePtr& response) {
-  std::optional<device::AuthenticatorData> auth_data =
-      device::AuthenticatorData::DecodeAuthenticatorData(
-          response->info->authenticator_data);
-  return auth_data->obtained_user_verification();
-}
-
-url::Origin GetTestOrigin() {
-  const GURL test_relying_party_url(kTestOrigin1);
-  CHECK(test_relying_party_url.is_valid());
-  return url::Origin::Create(test_relying_party_url);
-}
-
-std::string GetTestClientDataJSON(webauthn::ClientDataRequestType type) {
-  return BuildClientDataJson({std::move(type), GetTestOrigin(), GetTestOrigin(),
-                              GetTestChallengeBytes(),
-                              /*is_cross_origin_iframe=*/false});
-}
-
-device::LargeBlob CompressLargeBlob(base::span<const uint8_t> blob) {
-  data_decoder::Gzipper gzipper;
-  std::vector<uint8_t> compressed;
-  base::RunLoop run_loop;
-  gzipper.Deflate(blob, base::BindLambdaForTesting(
-                            [&](std::optional<mojo_base::BigBuffer> result) {
-                              compressed = base::ToVector(*result);
-                              run_loop.Quit();
-                            }));
-  run_loop.Run();
-  return device::LargeBlob(std::move(compressed), blob.size());
-}
-
-std::vector<uint8_t> UncompressLargeBlob(device::LargeBlob blob) {
-  data_decoder::Gzipper gzipper;
-  std::vector<uint8_t> uncompressed;
-  base::RunLoop run_loop;
-  gzipper.Inflate(
-      {blob.compressed_data}, blob.original_size,
-      base::BindLambdaForTesting(
-          [&](std::optional<mojo_base::BigBuffer> result) {
-            if (result) {
-              uncompressed = base::ToVector(*result);
-            } else {
-              // Magic value to indicate failure.
-              const char kErrorMsg[] = "decompress error";
-              uncompressed.assign(
-                  reinterpret_cast<const uint8_t*>(kErrorMsg),
-                  reinterpret_cast<const uint8_t*>(std::end(kErrorMsg)));
-            }
-            run_loop.Quit();
-          }));
-  run_loop.Run();
-  return uncompressed;
-}
-
-// Convert a blink::mojom::AttestationConveyancePreference to a
-// device::AtttestationConveyancePreference.
-device::AttestationConveyancePreference ConvertAttestationConveyancePreference(
-    AttestationConveyancePreference in) {
-  switch (in) {
-    case AttestationConveyancePreference::NONE:
-      return ::device::AttestationConveyancePreference::kNone;
-    case AttestationConveyancePreference::INDIRECT:
-      return ::device::AttestationConveyancePreference::kIndirect;
-    case AttestationConveyancePreference::DIRECT:
-      return ::device::AttestationConveyancePreference::kDirect;
-    case AttestationConveyancePreference::ENTERPRISE:
-      return ::device::AttestationConveyancePreference::
-          kEnterpriseIfRPListedOnAuthenticator;
-  }
-}
-
 }  // namespace
-
-class AuthenticatorImplTest : public AuthenticatorTestBase {
- protected:
-  AuthenticatorImplTest() {
-    url::AddStandardScheme("chrome-extension", url::SCHEME_WITH_HOST);
-  }
-  ~AuthenticatorImplTest() override = default;
-
-  void SetUp() override {
-    AuthenticatorTestBase::SetUp();
-    SetBluetoothLESupported(true);
-    device::BluetoothAdapterFactory::SetAdapterForTesting(mock_adapter_);
-  }
-
-  void SetBluetoothLESupported(bool supported) {
-    bluetooth_global_values_->SetLESupported(supported);
-  }
-
-  void NavigateAndCommit(const GURL& url) {
-    RenderViewHostTestHarness::NavigateAndCommit(url);
-  }
-
-  mojo::Remote<blink::mojom::Authenticator> ConnectToAuthenticator() {
-    mojo::Remote<blink::mojom::Authenticator> authenticator;
-    static_cast<RenderFrameHostImpl*>(main_rfh())
-        ->GetWebAuthenticationService(
-            authenticator.BindNewPipeAndPassReceiver());
-    return authenticator;
-  }
-
-  bool AuthenticatorIsUvpaa() {
-    TestIsUvpaaFuture future;
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    authenticator->IsUserVerifyingPlatformAuthenticatorAvailable(
-        future.GetCallback());
-    EXPECT_TRUE(future.Wait());
-    return future.Get();
-  }
-
-  using ClientCapabilitiesList =
-      std::vector<blink::mojom::WebAuthnClientCapabilityPtr>;
-
-  ClientCapabilitiesList AuthenticatorGetClientCapabilities() {
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    TestGetClientCapabilityFuture future;
-    authenticator->GetClientCapabilities(future.GetCallback());
-    EXPECT_TRUE(future.Wait());
-    return future.Take();
-  }
-
-  void ExpectCapability(
-      const std::vector<blink::mojom::WebAuthnClientCapabilityPtr>&
-          capabilities,
-      std::string_view capability_name,
-      std::optional<bool> supported) {
-    auto capability_it =
-        std::find_if(capabilities.begin(), capabilities.end(),
-                     [&capability_name](const auto& capability) {
-                       return capability->name == capability_name;
-                     });
-
-    if (supported.has_value()) {
-      ASSERT_NE(capability_it, capabilities.end());
-      EXPECT_EQ(supported, (*capability_it)->supported);
-    } else {
-      EXPECT_EQ(capability_it, capabilities.end());
-    }
-  }
-
-  bool AuthenticatorIsConditionalMediationAvailable() {
-    TestIsUvpaaFuture future;
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    authenticator->IsConditionalMediationAvailable(future.GetCallback());
-    EXPECT_TRUE(future.Wait());
-    return future.Get();
-  }
-
-  struct MakeCredentialResult {
-    AuthenticatorStatus status;
-    MakeCredentialAuthenticatorResponsePtr response;
-  };
-
-  MakeCredentialResult AuthenticatorMakeCredential() {
-    return AuthenticatorMakeCredential(
-        GetTestPublicKeyCredentialCreationOptions());
-  }
-
-  MakeCredentialResult AuthenticatorMakeCredential(
-      PublicKeyCredentialCreationOptionsPtr options) {
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    TestMakeCredentialFuture future;
-    authenticator->MakeCredential(std::move(options), future.GetCallback());
-    EXPECT_TRUE(future.Wait());
-    auto [status, response, dom_exception] = future.Take();
-    return {status, std::move(response)};
-  }
-
-  MakeCredentialResult AuthenticatorMakeCredentialAndWaitForTimeout(
-      PublicKeyCredentialCreationOptionsPtr options) {
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    TestMakeCredentialFuture future;
-    authenticator->MakeCredential(std::move(options), future.GetCallback());
-    task_environment()->FastForwardBy(kTestTimeout);
-    EXPECT_TRUE(future.Wait());
-    auto [status, response, dom_exception] = future.Take();
-    return {status, std::move(response)};
-  }
-
-  struct GetAssertionResult {
-    AuthenticatorStatus status;
-    GetAssertionAuthenticatorResponsePtr response;
-  };
-
-  GetAssertionResult AuthenticatorGetAssertion() {
-    return AuthenticatorGetAssertion(
-        GetTestPublicKeyCredentialRequestOptions());
-  }
-
-  GetAssertionResult AuthenticatorGetAssertion(
-      PublicKeyCredentialRequestOptionsPtr options) {
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    TestGetCredentialFuture future;
-    GetCredentialOptionsPtr get_credential_options =
-        GetCredentialOptions::New();
-    get_credential_options->public_key = std::move(options);
-    authenticator->GetCredential(std::move(get_credential_options),
-                                 future.GetCallback());
-    EXPECT_TRUE(future.Wait());
-    auto get_assertion_response =
-        std::move(future.Take()->get_get_assertion_response());
-    return {get_assertion_response->status,
-            std::move(get_assertion_response->credential)};
-  }
-
-  GetAssertionResult AuthenticatorGetAssertionAndWaitForTimeout(
-      PublicKeyCredentialRequestOptionsPtr options) {
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    TestGetCredentialFuture future;
-    GetCredentialOptionsPtr get_credential_options =
-        GetCredentialOptions::New();
-    get_credential_options->public_key = std::move(options);
-    authenticator->GetCredential(std::move(get_credential_options),
-                                 future.GetCallback());
-    task_environment()->FastForwardBy(kTestTimeout);
-    auto get_assertion_response =
-        std::move(future.Take()->get_get_assertion_response());
-    return {get_assertion_response->status,
-            std::move(get_assertion_response->credential)};
-  }
-
-  GetAssertionResult AuthenticatorGetCredential(
-      GetCredentialOptionsPtr options) {
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    TestGetCredentialFuture future;
-    authenticator->GetCredential(std::move(options), future.GetCallback());
-    task_environment()->FastForwardBy(kTestTimeout);
-    auto get_assertion_response =
-        std::move(future.Take()->get_get_assertion_response());
-    return {get_assertion_response->status,
-            std::move(get_assertion_response->credential)};
-  }
-
-  AuthenticatorStatus AuthenticatorReport(
-      PublicKeyCredentialReportOptionsPtr options) {
-    mojo::Remote<blink::mojom::Authenticator> authenticator =
-        ConnectToAuthenticator();
-    TestReportFuture future;
-    authenticator->Report(std::move(options), future.GetCallback());
-    EXPECT_TRUE(future.Wait());
-    auto [status, dom_exception] = future.Take();
-    return status;
-  }
-
-  AuthenticatorStatus TryAuthenticationWithAppId(std::string_view origin,
-                                                 std::string_view appid) {
-    const GURL origin_url(origin);
-    NavigateAndCommit(origin_url);
-
-    PublicKeyCredentialRequestOptionsPtr options =
-        GetTestPublicKeyCredentialRequestOptions();
-    options->relying_party_id = origin_url.GetHost();
-    options->extensions->appid = appid;
-
-    return AuthenticatorGetAssertion(std::move(options)).status;
-  }
-
-  AuthenticatorStatus TryRegistrationWithAppIdExclude(
-      std::string_view origin,
-      std::string_view appid_exclude) {
-    const GURL origin_url(origin);
-    NavigateAndCommit(origin_url);
-
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    options->relying_party.id = origin_url.GetHost();
-    options->appid_exclude = appid_exclude;
-
-    return AuthenticatorMakeCredential(std::move(options)).status;
-  }
-
-  ukm::TestUkmRecorder* GetTestUkmRecorder() { return &test_ukm_recorder_; }
-
-  void VerifyGetAssertionOutcomeUkm(uint32_t index,
-                                    GetAssertionOutcome outcome,
-                                    AuthenticationRequestMode mode) {
-    auto entries = GetTestUkmRecorder()->GetEntriesByName(
-        ukm::builders::WebAuthn_SignCompletion::kEntryName);
-    ASSERT_GT(entries.size(), index);
-    GetTestUkmRecorder()->ExpectEntryMetric(
-        entries[index], "SignCompletionResult", static_cast<int64_t>(outcome));
-    GetTestUkmRecorder()->ExpectEntryMetric(entries[index], "RequestMode",
-                                            static_cast<int64_t>(mode));
-  }
-
-  void VerifyMakeCredentialOutcomeUkm(uint32_t index,
-                                      MakeCredentialOutcome outcome,
-                                      AuthenticationRequestMode mode) {
-    auto entries = GetTestUkmRecorder()->GetEntriesByName(
-        ukm::builders::WebAuthn_RegisterCompletion::kEntryName);
-    ASSERT_GT(entries.size(), index);
-    GetTestUkmRecorder()->ExpectEntryMetric(entries[index],
-                                            "RegisterCompletionResult",
-                                            static_cast<int64_t>(outcome));
-    GetTestUkmRecorder()->ExpectEntryMetric(entries[index], "RequestMode",
-                                            static_cast<int64_t>(mode));
-  }
-
-  // Replaces the virtual authenticator with a multiple discovery for all
-  // transports.
-  void InjectVirtualAuthenticatorForAllTransports() {
-    EXPECT_CALL(*mock_adapter_, IsPresent())
-        .WillRepeatedly(::testing::Return(true));
-    auto discovery =
-        std::make_unique<device::test::MultipleVirtualFidoDeviceFactory>();
-    for (device::FidoTransportProtocol transport : {
-             device::FidoTransportProtocol::kUsbHumanInterfaceDevice,
-             device::FidoTransportProtocol::kNearFieldCommunication,
-             device::FidoTransportProtocol::kBluetoothLowEnergy,
-             device::FidoTransportProtocol::kHybrid,
-             device::FidoTransportProtocol::kInternal,
-         }) {
-      device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device;
-      device.transport = transport;
-      device.state->transport = transport;
-      ASSERT_TRUE(device.state->InjectResidentKey(
-          /*credential_id=*/{{1, 2, 3, 4}}, kTestRelyingPartyId,
-          /*user_id=*/{{1, 1, 1, 1}}, "test@example.com", "Test User"));
-      discovery->AddDevice(std::move(device));
-    }
-    ReplaceDiscoveryFactory(std::move(discovery));
-  }
-
-  scoped_refptr<::testing::NiceMock<device::MockBluetoothAdapter>>
-      mock_adapter_ = base::MakeRefCounted<
-          ::testing::NiceMock<device::MockBluetoothAdapter>>();
-
- private:
-  std::unique_ptr<device::BluetoothAdapterFactory::GlobalOverrideValues>
-      bluetooth_global_values_ =
-          device::BluetoothAdapterFactory::Get()->InitGlobalOverrideValues();
-  data_decoder::test::InProcessDataDecoder data_decoder_service_;
-  url::ScopedSchemeRegistryForTests scoped_registry_;
-  ukm::TestAutoSetUkmRecorder test_ukm_recorder_;
-};
 
 TEST_F(AuthenticatorImplTest, ClientDataJSONSerialization) {
   // First test that the output is in the expected form. Some verifiers may be
@@ -922,13 +505,14 @@ static void CheckJSONIsSubsetOfJSON(std::string_view subset_str,
 TEST(ClientDataSerializationTest, Register) {
   CheckJSONIsSubsetOfJSON(
       kTestRegisterClientDataJsonString,
-      GetTestClientDataJSON(webauthn::ClientDataRequestType::kWebAuthnCreate));
+      AuthenticatorImplTest::GetTestClientDataJSON(
+          webauthn::ClientDataRequestType::kWebAuthnCreate));
 }
 
 TEST(ClientDataSerializationTest, Sign) {
-  CheckJSONIsSubsetOfJSON(
-      kTestSignClientDataJsonString,
-      GetTestClientDataJSON(webauthn::ClientDataRequestType::kWebAuthnGet));
+  CheckJSONIsSubsetOfJSON(kTestSignClientDataJsonString,
+                          AuthenticatorImplTest::GetTestClientDataJSON(
+                              webauthn::ClientDataRequestType::kWebAuthnGet));
 }
 
 TEST_F(AuthenticatorImplTest, TestMakeCredentialTimeout) {
@@ -2047,7 +1631,8 @@ TEST_F(AuthenticatorContentBrowserClientTest,
                   device::FidoTransportProtocol::kNearFieldCommunication,
                   device::FidoTransportProtocol::kBluetoothLowEnergy,
                   device::FidoTransportProtocol::kHybrid,
-                  device::FidoTransportProtocol::kInternal));
+                  device::FidoTransportProtocol::kInternal,
+                  device::FidoTransportProtocol::kSmartCard));
 }
 
 TEST_F(AuthenticatorContentBrowserClientTest,
@@ -2065,7 +1650,8 @@ TEST_F(AuthenticatorContentBrowserClientTest,
                   device::FidoTransportProtocol::kNearFieldCommunication,
                   device::FidoTransportProtocol::kBluetoothLowEnergy,
                   device::FidoTransportProtocol::kHybrid,
-                  device::FidoTransportProtocol::kInternal));
+                  device::FidoTransportProtocol::kInternal,
+                  device::FidoTransportProtocol::kSmartCard));
 }
 
 // Test that credentials can be created and used from an extension origin when
@@ -3052,11 +2638,14 @@ TEST_F(AuthenticatorContentBrowserClientTest,
   ASSERT_TRUE(AuthenticatorIsConditionalMediationAvailable());
 }
 
-// AuthenticatorImplRemoteDesktopClientOverrideTest exercises the
-// RemoteDesktopClientOverride extension, which is used by remote desktop
-// applications exercising requests on behalf of other origins.
-class AuthenticatorImplRemoteDesktopClientOverrideTest
+class AuthenticatorImplRemoteDesktopTestBase
     : public AuthenticatorContentBrowserClientTest {
+ public:
+  enum class RemoteDesktopExtension {
+    kRemoteDesktopClientOverride,
+    kRemoteClientDataJSON,
+  };
+
  protected:
   static constexpr char kOtherRdpOrigin[] = "https://myrdp.test";
   static constexpr char kExampleOrigin[] = "https://example.test";
@@ -3067,24 +2656,69 @@ class AuthenticatorImplRemoteDesktopClientOverrideTest
 
   void SetUp() override {
     AuthenticatorContentBrowserClientTest::SetUp();
-    // Authorize `kCorpCrdOrigin` to exercise the extension. In //chrome, this
-    // is controlled by the `WebAuthenticationRemoteProxiedRequestsAllowed`
-    // enterprise policy.
+    // Simulate enterprise-policy authorization for `kCorpCrdOrigin`.
     test_client_.GetTestWebAuthenticationDelegate()
         ->remote_desktop_client_override_origin =
         url::Origin::Create(GURL(kCorpCrdOrigin));
-    // Controls the Blink feature gating the extension.
     scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
         switches::kWebAuthRemoteDesktopSupport);
   }
 
+  static std::string MakeClientDataJSON(const std::string& origin) {
+    return R"({"type":"webauthn.create","challenge":"dGVzdA","origin":")" +
+           origin + R"(","crossOrigin":false})";
+  }
+
+  static std::string MakeGetClientDataJSON(const std::string& origin) {
+    return R"({"type":"webauthn.get","challenge":"dGVzdA","origin":")" +
+           origin + R"(","crossOrigin":false})";
+  }
+
+  static void SetRemoteDesktopExtension(
+      blink::mojom::PublicKeyCredentialCreationOptions& options,
+      const std::string& origin,
+      RemoteDesktopExtension extension) {
+    if (extension == RemoteDesktopExtension::kRemoteClientDataJSON) {
+      options.remote_client_data_json = MakeClientDataJSON(origin);
+      return;
+    }
+    options.remote_desktop_client_override = RemoteDesktopClientOverride::New(
+        url::Origin::Create(GURL(origin)), true);
+  }
+
+  static void SetRemoteDesktopExtension(
+      blink::mojom::PublicKeyCredentialRequestOptions& options,
+      const std::string& origin,
+      RemoteDesktopExtension extension) {
+    if (extension == RemoteDesktopExtension::kRemoteClientDataJSON) {
+      options.extensions->remote_client_data_json =
+          MakeGetClientDataJSON(origin);
+      return;
+    }
+    options.extensions->remote_desktop_client_override =
+        RemoteDesktopClientOverride::New(url::Origin::Create(GURL(origin)),
+                                         true);
+  }
+
+  base::test::ScopedFeatureList scoped_feature_list_;
   base::test::ScopedCommandLine scoped_command_line_;
 };
 
-TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, MakeCredential) {
-  // Verify that an authorized origin may use the extension. Regular RP ID
-  // processing applies, i.e. the origin override must be authorized to claim
-  // the specified RP ID.
+// Tests both remote-desktop extension encodings.
+class AuthenticatorImplRemoteDesktopExtensionTest
+    : public AuthenticatorImplRemoteDesktopTestBase,
+      public testing::WithParamInterface<
+          AuthenticatorImplRemoteDesktopTestBase::RemoteDesktopExtension> {
+ protected:
+  void SetUp() override {
+    scoped_feature_list_.InitWithFeatureState(
+        device::kWebAuthnRemoteClientDataJson,
+        GetParam() == RemoteDesktopExtension::kRemoteClientDataJSON);
+    AuthenticatorImplRemoteDesktopTestBase::SetUp();
+  }
+};
+
+TEST_P(AuthenticatorImplRemoteDesktopExtensionTest, MakeCredential) {
   const struct TestCase {
     std::string local_origin;
     std::string remote_origin;
@@ -3106,20 +2740,28 @@ TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, MakeCredential) {
     PublicKeyCredentialCreationOptionsPtr options =
         GetTestPublicKeyCredentialCreationOptions();
     options->relying_party.id = test.rp_id;
-    options->remote_desktop_client_override = RemoteDesktopClientOverride::New(
-        url::Origin::Create(GURL(test.remote_origin)), true);
+    SetRemoteDesktopExtension(*options, test.remote_origin, GetParam());
 
-    EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
+    auto result = AuthenticatorMakeCredential(std::move(options));
+    EXPECT_EQ(result.status,
               test.success ? AuthenticatorStatus::SUCCESS
                            : AuthenticatorStatus::
                                  REMOTE_DESKTOP_CLIENT_OVERRIDE_NOT_AUTHORIZED);
+    if (test.success) {
+      ASSERT_TRUE(result.response);
+      const bool used_remote_client_data_json =
+          GetParam() == RemoteDesktopExtension::kRemoteClientDataJSON;
+      EXPECT_EQ(result.response->echo_remote_client_data_json,
+                used_remote_client_data_json);
+      if (used_remote_client_data_json) {
+        EXPECT_EQ(base::as_string_view(result.response->info->client_data_json),
+                  MakeClientDataJSON(test.remote_origin));
+      }
+    }
   }
 }
 
-TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, GetAssertion) {
-  // Verify that an authorized origin may use the extension. Regular RP ID
-  // processing applies, i.e. the origin override must be authorized to claim
-  // the specified RP ID.
+TEST_P(AuthenticatorImplRemoteDesktopExtensionTest, GetAssertion) {
   const struct TestCase {
     std::string local_origin;
     std::string remote_origin;
@@ -3142,24 +2784,32 @@ TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, GetAssertion) {
     PublicKeyCredentialRequestOptionsPtr options =
         GetTestPublicKeyCredentialRequestOptions();
     options->relying_party_id = test.rp_id;
-    options->extensions->remote_desktop_client_override =
-        RemoteDesktopClientOverride::New(
-            url::Origin::Create(GURL(test.remote_origin)), true);
+    SetRemoteDesktopExtension(*options, test.remote_origin, GetParam());
 
     ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
         options->allow_credentials[0].id, test.rp_id));
 
-    EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
+    auto result = AuthenticatorGetAssertion(std::move(options));
+    EXPECT_EQ(result.status,
               test.success ? AuthenticatorStatus::SUCCESS
                            : AuthenticatorStatus::
                                  REMOTE_DESKTOP_CLIENT_OVERRIDE_NOT_AUTHORIZED);
+    if (test.success) {
+      ASSERT_TRUE(result.response);
+      ASSERT_TRUE(result.response->extensions);
+      const bool used_remote_client_data_json =
+          GetParam() == RemoteDesktopExtension::kRemoteClientDataJSON;
+      EXPECT_EQ(result.response->extensions->echo_remote_client_data_json,
+                used_remote_client_data_json);
+      if (used_remote_client_data_json) {
+        EXPECT_EQ(base::as_string_view(result.response->info->client_data_json),
+                  MakeGetClientDataJSON(test.remote_origin));
+      }
+    }
   }
 }
 
-TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, MakeCredentialAppid) {
-  // Verify that origin overriding extends to the appidExclude extension. If the
-  // caller origin is authorized to use the extension, App ID processing is
-  // applied to the overridden origin.
+TEST_P(AuthenticatorImplRemoteDesktopExtensionTest, MakeCredentialAppid) {
   const struct TestCase {
     std::string local_origin;
     std::string remote_origin;
@@ -3192,18 +2842,21 @@ TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, MakeCredentialAppid) {
         GetTestPublicKeyCredentialCreationOptions();
     options->relying_party.id = test.rp_id;
     options->appid_exclude = test.app_id;
-    options->remote_desktop_client_override = RemoteDesktopClientOverride::New(
-        url::Origin::Create(GURL(test.remote_origin)), true);
+    SetRemoteDesktopExtension(*options, test.remote_origin, GetParam());
 
     auto result = AuthenticatorMakeCredential(std::move(options));
-    EXPECT_EQ(result.status, test.expected);
+    // remoteClientDataJSON delegates AppID validation to the remote client;
+    // both extensions still require caller authorization.
+    const AuthenticatorStatus expected =
+        GetParam() == RemoteDesktopExtension::kRemoteClientDataJSON &&
+                test.local_origin == kCorpCrdOrigin
+            ? AuthenticatorStatus::SUCCESS
+            : test.expected;
+    EXPECT_EQ(result.status, expected);
   }
 }
 
-TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, GetAssertionAppid) {
-  // Verify that origin overriding extends to the appid extension. If the
-  // caller origin is authorized to use the extension, App ID processing is
-  // applied to the overridden origin.
+TEST_P(AuthenticatorImplRemoteDesktopExtensionTest, GetAssertionAppid) {
   const struct TestCase {
     std::string local_origin;
     std::string remote_origin;
@@ -3237,31 +2890,63 @@ TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest, GetAssertionAppid) {
         GetTestPublicKeyCredentialRequestOptions();
     options->relying_party_id = test.rp_id;
     options->extensions->appid = test.app_id;
-    options->extensions->remote_desktop_client_override =
-        RemoteDesktopClientOverride::New(
-            url::Origin::Create(GURL(test.remote_origin)), true);
+    SetRemoteDesktopExtension(*options, test.remote_origin, GetParam());
 
     ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
         options->allow_credentials[0].id, test.rp_id));
 
     auto result = AuthenticatorGetAssertion(std::move(options));
-    EXPECT_EQ(result.status, test.expected);
+    // remoteClientDataJSON delegates AppID validation to the remote client;
+    // both extensions still require caller authorization.
+    const AuthenticatorStatus expected =
+        GetParam() == RemoteDesktopExtension::kRemoteClientDataJSON &&
+                test.local_origin == kCorpCrdOrigin
+            ? AuthenticatorStatus::SUCCESS
+            : test.expected;
+    EXPECT_EQ(result.status, expected);
   }
 }
 
-TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest,
+// A Chrome extension should not be authorized to use the
+// remote-desktop request extensions.
+TEST_P(AuthenticatorImplRemoteDesktopExtensionTest, ExtensionCallerOrigin) {
+  static const std::string kExtensionOrigin =
+      base::StrCat({kExtensionScheme, "://abcdefg"});
+  test_client_.GetTestWebAuthenticationDelegate()->permit_extensions = true;
+  NavigateAndCommit(GURL(kExtensionOrigin + "/test.html"));
+
+  {
+    PublicKeyCredentialCreationOptionsPtr options =
+        GetTestPublicKeyCredentialCreationOptions();
+    options->relying_party.id = kExampleRpId;
+    SetRemoteDesktopExtension(*options, kExampleOrigin, GetParam());
+    EXPECT_EQ(
+        AuthenticatorMakeCredential(std::move(options)).status,
+        AuthenticatorStatus::REMOTE_DESKTOP_CLIENT_OVERRIDE_NOT_AUTHORIZED);
+  }
+
+  {
+    PublicKeyCredentialRequestOptionsPtr options =
+        GetTestPublicKeyCredentialRequestOptions();
+    options->relying_party_id = kExampleRpId;
+    SetRemoteDesktopExtension(*options, kExampleOrigin, GetParam());
+    ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
+        options->allow_credentials[0].id, kExtensionOrigin));
+    EXPECT_EQ(
+        AuthenticatorGetAssertion(std::move(options)).status,
+        AuthenticatorStatus::REMOTE_DESKTOP_CLIENT_OVERRIDE_NOT_AUTHORIZED);
+  }
+}
+
+TEST_P(AuthenticatorImplRemoteDesktopExtensionTest,
        GetAssertionImmediateMediation) {
-  // Verify that an authorized origin may not use the extension with immediate
-  // mediation.
   NavigateAndCommit(GURL(kCorpCrdOrigin));
 
   PublicKeyCredentialRequestOptionsPtr options =
       GetTestPublicKeyCredentialRequestOptions();
   options->allow_credentials.clear();
   options->relying_party_id = kExampleRpId;
-  options->extensions->remote_desktop_client_override =
-      RemoteDesktopClientOverride::New(
-          url::Origin::Create(GURL(kExampleOrigin)), true);
+  SetRemoteDesktopExtension(*options, kExampleOrigin, GetParam());
 
   mojo::Remote<blink::mojom::Authenticator> authenticator =
       ConnectToAuthenticator();
@@ -3281,94 +2966,344 @@ TEST_F(AuthenticatorImplRemoteDesktopClientOverrideTest,
   EXPECT_TRUE(mojo_error_future.Wait());
 }
 
-class MockAuthenticatorRequestDelegateObserver
-    : public TestAuthenticatorRequestDelegate {
- public:
-  using InterestingFailureReasonCallback =
-      base::OnceCallback<void(InterestingFailureReason)>;
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    AuthenticatorImplRemoteDesktopExtensionTest,
+    testing::Values(AuthenticatorImplRemoteDesktopTestBase::
+                        RemoteDesktopExtension::kRemoteDesktopClientOverride,
+                    AuthenticatorImplRemoteDesktopTestBase::
+                        RemoteDesktopExtension::kRemoteClientDataJSON));
 
-  explicit MockAuthenticatorRequestDelegateObserver(
-      InterestingFailureReasonCallback failure_reasons_callback =
-          base::DoNothing())
-      : TestAuthenticatorRequestDelegate(
-            nullptr /* render_frame_host */,
-            base::DoNothing() /* did_start_request_callback */,
-            /*started_over_callback=*/base::OnceClosure(),
-            /*simulate_user_cancelled=*/false,
-            /*enclave_discovered_callback=*/base::DoNothing(),
-            /*transports_discovered_callback=*/base::DoNothing()),
-        failure_reasons_callback_(std::move(failure_reasons_callback)) {}
-
-  MockAuthenticatorRequestDelegateObserver(
-      const MockAuthenticatorRequestDelegateObserver&) = delete;
-  MockAuthenticatorRequestDelegateObserver& operator=(
-      const MockAuthenticatorRequestDelegateObserver&) = delete;
-
-  ~MockAuthenticatorRequestDelegateObserver() override = default;
-
-  bool DoesBlockRequestOnFailure(InterestingFailureReason reason) override {
-    CHECK(failure_reasons_callback_);
-    std::move(failure_reasons_callback_).Run(reason);
-    return false;
+// Tests behavior specific to the RemoteClientDataJSON extension.
+class AuthenticatorImplRemoteClientDataJSONTest
+    : public AuthenticatorImplRemoteDesktopTestBase {
+ protected:
+  void SetUp() override {
+    scoped_feature_list_.InitAndEnableFeature(
+        device::kWebAuthnRemoteClientDataJson);
+    AuthenticatorImplRemoteDesktopTestBase::SetUp();
   }
 
-  MOCK_METHOD1(
-      OnTransportAvailabilityEnumerated,
-      void(device::FidoRequestHandlerBase::TransportAvailabilityInfo data));
-  MOCK_METHOD1(EmbedderControlsAuthenticatorDispatch,
-               bool(const device::FidoAuthenticator&));
-  MOCK_METHOD1(FidoAuthenticatorAdded, void(const device::FidoAuthenticator&));
-  MOCK_METHOD1(FidoAuthenticatorRemoved, void(std::string_view));
+  // Verifies that MakeCredential rejects malformed clientDataJSON.
+  void ExpectMakeCredentialRejectsBadJson(const std::string& bad_json) {
+    NavigateAndCommit(GURL(kCorpCrdOrigin));
 
- private:
-  InterestingFailureReasonCallback failure_reasons_callback_;
-};
-
-// Fake test construct that shares all other behavior with
-// AuthenticatorCommonImpl except that:
-//  - FakeAuthenticatorCommonImpl does not trigger UI activity.
-//  - MockAuthenticatorRequestDelegateObserver is injected to
-//  |request_delegate_|
-//    instead of ChromeAuthenticatorRequestDelegate.
-class FakeAuthenticatorCommonImpl : public AuthenticatorCommonImpl {
- public:
-  explicit FakeAuthenticatorCommonImpl(
-      RenderFrameHost* render_frame_host,
-      std::unique_ptr<MockAuthenticatorRequestDelegateObserver> mock_delegate)
-      : AuthenticatorCommonImpl(render_frame_host,
-                                ServingRequestsFor::kWebContents),
-        mock_delegate_(std::move(mock_delegate)) {}
-  ~FakeAuthenticatorCommonImpl() override = default;
-
-  std::unique_ptr<AuthenticatorRequestClientDelegate>
-  MaybeCreateRequestDelegate() override {
-    DCHECK(mock_delegate_);
-    return std::move(mock_delegate_);
-  }
-
- private:
-  friend class AuthenticatorImplRequestDelegateTest;
-
-  std::unique_ptr<MockAuthenticatorRequestDelegateObserver> mock_delegate_;
-};
-
-class AuthenticatorImplRequestDelegateTest : public AuthenticatorImplTest {
- public:
-  AuthenticatorImplRequestDelegateTest() = default;
-  ~AuthenticatorImplRequestDelegateTest() override = default;
-
-  mojo::Remote<blink::mojom::Authenticator> ConnectToFakeAuthenticator(
-      std::unique_ptr<MockAuthenticatorRequestDelegateObserver> delegate) {
-    mojo::Remote<blink::mojom::Authenticator> authenticator;
-    // AuthenticatorImpl owns itself. It self-destructs when the RenderFrameHost
-    // navigates or is deleted.
-    AuthenticatorImpl::CreateForTesting(
-        *main_rfh(), authenticator.BindNewPipeAndPassReceiver(),
-        std::make_unique<FakeAuthenticatorCommonImpl>(main_rfh(),
-                                                      std::move(delegate)));
-    return authenticator;
+    PublicKeyCredentialCreationOptionsPtr options =
+        GetTestPublicKeyCredentialCreationOptions();
+    options->relying_party.id = kExampleRpId;
+    options->remote_client_data_json = bad_json;
+    auto result = AuthenticatorMakeCredential(std::move(options));
+    EXPECT_EQ(result.status,
+              AuthenticatorStatus::REMOTE_CLIENT_DATA_JSON_INVALID);
   }
 };
+
+// The renderer gates this field, so receiving it with the browser feature
+// disabled is treated as a bad message.
+class AuthenticatorImplRemoteClientDataJSONDisabledTest
+    : public AuthenticatorImplRemoteDesktopTestBase {
+ protected:
+  void SetUp() override {
+    scoped_feature_list_.InitAndDisableFeature(
+        device::kWebAuthnRemoteClientDataJson);
+    AuthenticatorImplRemoteDesktopTestBase::SetUp();
+  }
+};
+
+TEST_F(AuthenticatorImplRemoteClientDataJSONDisabledTest,
+       MakeCredentialRejectsExtensionWhenFeatureDisabled) {
+  NavigateAndCommit(GURL(kExampleOrigin));
+
+  PublicKeyCredentialCreationOptionsPtr options =
+      GetTestPublicKeyCredentialCreationOptions();
+  options->relying_party.id = kExampleRpId;
+  options->remote_client_data_json = MakeClientDataJSON(kExampleOrigin);
+
+  mojo::Remote<blink::mojom::Authenticator> authenticator =
+      ConnectToAuthenticator();
+  base::test::TestFuture<void> mojo_error_future;
+  SetMojoErrorHandler(base::BindLambdaForTesting([&](const std::string& error) {
+    EXPECT_EQ(error, "invalid remoteClientDataJSON request");
+    mojo_error_future.SetValue();
+  }));
+
+  authenticator->MakeCredential(std::move(options), base::DoNothing());
+  EXPECT_TRUE(mojo_error_future.Wait());
+}
+
+TEST_F(AuthenticatorImplRemoteClientDataJSONDisabledTest,
+       CrossOriginMakeCredentialRejectsExtensionWhenFeatureDisabled) {
+  NavigateAndCommit(GURL(kExampleOrigin));
+  RenderFrameHost* child =
+      RenderFrameHostTester::For(main_rfh())->AppendChild("child");
+  child = NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL(kOtherRdpOrigin), child);
+
+  PublicKeyCredentialCreationOptionsPtr options =
+      GetTestPublicKeyCredentialCreationOptions();
+  options->relying_party.id = kExampleRpId;
+  options->remote_client_data_json = MakeClientDataJSON(kExampleOrigin);
+
+  mojo::Remote<blink::mojom::Authenticator> authenticator;
+  static_cast<RenderFrameHostImpl*>(child)->GetWebAuthenticationService(
+      authenticator.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<void> mojo_error_future;
+  SetMojoErrorHandler(base::BindLambdaForTesting([&](const std::string& error) {
+    EXPECT_EQ(error, "invalid remoteClientDataJSON request");
+    mojo_error_future.SetValue();
+  }));
+
+  authenticator->MakeCredential(std::move(options), base::DoNothing());
+  EXPECT_TRUE(mojo_error_future.Wait());
+}
+
+TEST_F(AuthenticatorImplRemoteClientDataJSONDisabledTest,
+       GetAssertionRejectsExtensionWhenFeatureDisabled) {
+  NavigateAndCommit(GURL(kExampleOrigin));
+
+  PublicKeyCredentialRequestOptionsPtr options =
+      GetTestPublicKeyCredentialRequestOptions();
+  options->relying_party_id = kExampleRpId;
+  options->extensions->remote_client_data_json =
+      MakeGetClientDataJSON(kExampleOrigin);
+
+  mojo::Remote<blink::mojom::Authenticator> authenticator =
+      ConnectToAuthenticator();
+  base::test::TestFuture<void> mojo_error_future;
+  SetMojoErrorHandler(base::BindLambdaForTesting([&](const std::string& error) {
+    EXPECT_EQ(error,
+              "remoteClientDataJSON sent without the "
+              "WebAuthenticationRemoteClientDataJson feature enabled");
+    mojo_error_future.SetValue();
+  }));
+
+  auto get_credential_options = GetCredentialOptions::New();
+  get_credential_options->public_key = std::move(options);
+  authenticator->GetCredential(std::move(get_credential_options),
+                               base::DoNothing());
+  EXPECT_TRUE(mojo_error_future.Wait());
+}
+
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest, PrecedenceOverOldExtension) {
+  // When both remoteClientDataJSON and remoteDesktopClientOverride are
+  // provided, remoteClientDataJSON takes precedence.
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialCreationOptionsPtr options =
+      GetTestPublicKeyCredentialCreationOptions();
+  options->relying_party.id = kExampleRpId;
+  std::string expected_json = MakeClientDataJSON(kExampleOrigin);
+  options->remote_client_data_json = expected_json;
+  // Also set the old extension with a different origin. remoteClientDataJSON
+  // should win.
+  options->remote_desktop_client_override = RemoteDesktopClientOverride::New(
+      url::Origin::Create(GURL("https://other-ignored.test")), true);
+
+  auto result = AuthenticatorMakeCredential(std::move(options));
+  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
+
+  // Verify the clientDataJSON matches what we provided, not what
+  // remoteDesktopClientOverride would have produced.
+  ASSERT_TRUE(result.response);
+  EXPECT_EQ(base::as_string_view(result.response->info->client_data_json),
+            expected_json);
+}
+
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       GetAssertionConditionalMediation) {
+  // Verify that remoteClientDataJSON rejects conditional mediation.
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialRequestOptionsPtr options =
+      GetTestPublicKeyCredentialRequestOptions();
+  options->relying_party_id = kExampleRpId;
+  options->extensions->remote_client_data_json =
+      MakeGetClientDataJSON(kExampleOrigin);
+
+  mojo::Remote<blink::mojom::Authenticator> authenticator =
+      ConnectToAuthenticator();
+  base::test::TestFuture<void> mojo_error_future;
+  SetMojoErrorHandler(base::BindLambdaForTesting([&](const std::string& error) {
+    EXPECT_EQ(error,
+              "Conditional mediation cannot be used with a "
+              "remoteClientDataJSON request");
+    mojo_error_future.SetValue();
+  }));
+
+  auto get_credential_options = GetCredentialOptions::New();
+  get_credential_options->public_key = std::move(options);
+  get_credential_options->mediation = blink::mojom::Mediation::CONDITIONAL;
+  authenticator->GetCredential(std::move(get_credential_options),
+                               base::DoNothing());
+  EXPECT_TRUE(mojo_error_future.Wait());
+}
+
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialConditionalMediation) {
+  // Verify that remoteClientDataJSON rejects conditional mediation (the
+  // passkey upgrade flow) on create.
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialCreationOptionsPtr options =
+      GetTestPublicKeyCredentialCreationOptions();
+  options->relying_party.id = kExampleRpId;
+  options->remote_client_data_json = MakeClientDataJSON(kExampleOrigin);
+  options->is_conditional = true;
+
+  mojo::Remote<blink::mojom::Authenticator> authenticator =
+      ConnectToAuthenticator();
+  base::test::TestFuture<void> mojo_error_future;
+  SetMojoErrorHandler(base::BindLambdaForTesting([&](const std::string& error) {
+    EXPECT_EQ(error, "invalid remoteClientDataJSON request");
+    mojo_error_future.SetValue();
+  }));
+
+  authenticator->MakeCredential(std::move(options), base::DoNothing());
+  EXPECT_TRUE(mojo_error_future.Wait());
+}
+
+// Verifies that JSON containing a `// comment` (a
+// `JSON_PARSE_CHROMIUM_EXTENSIONS` extension that the browser previously
+// accepted) is rejected by the strict `JSON_PARSE_RFC` parser
+// (RFC 8259 strict).
+// https://w3c.github.io/webauthn/#sctn-remote-client-data-json-extension
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialRejectsJsonWithComments) {
+  ExpectMakeCredentialRejectsBadJson(
+      R"({"type":"webauthn.create","challenge":"dGVzdA",)"
+      R"("origin":"https://example.test","crossOrigin":false // comment
+        })");
+}
+
+// Verifies that a clientDataJSON with the wrong `type` (e.g., `webauthn.get`
+// in a create flow) is rejected.
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialRejectsWrongType) {
+  ExpectMakeCredentialRejectsBadJson(
+      R"({"type":"webauthn.get","challenge":"dGVzdA",)"
+      R"("origin":"https://example.test","crossOrigin":false})");
+}
+
+// Verifies that a clientDataJSON missing the `type` field is rejected.
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialRejectsMissingType) {
+  ExpectMakeCredentialRejectsBadJson(
+      R"({"challenge":"dGVzdA","origin":"https://example.test","crossOrigin":false})");
+}
+
+// Verifies that a clientDataJSON missing the `origin` field is rejected.
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialRejectsMissingOrigin) {
+  ExpectMakeCredentialRejectsBadJson(
+      R"({"type":"webauthn.create","challenge":"dGVzdA","crossOrigin":false})");
+}
+
+// Verifies that a clientDataJSON with a non-boolean `crossOrigin` is rejected
+// (sanity check that the field, if present, has the spec-required type).
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialRejectsNonBoolCrossOrigin) {
+  ExpectMakeCredentialRejectsBadJson(
+      R"({"type":"webauthn.create","challenge":"dGVzdA",)"
+      R"("origin":"https://example.test","crossOrigin":"not_a_bool"})");
+}
+
+// Verifies that completely malformed JSON (unclosed brace, etc.) is rejected.
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialRejectsMalformedJson) {
+  ExpectMakeCredentialRejectsBadJson("not valid json {{{ ");
+}
+
+// Verifies that an empty `rp.id` is rejected with NotAllowedError when the
+// extension is present. The Blink IDL allows `rp.id` to be absent (USVString
+// with no presence requirement); the browser explicitly rejects empty values.
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialRejectsEmptyRpId) {
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialCreationOptionsPtr options =
+      GetTestPublicKeyCredentialCreationOptions();
+  options->relying_party.id = "";  // Empty.
+  options->remote_client_data_json = MakeClientDataJSON(kExampleOrigin);
+
+  auto result = AuthenticatorMakeCredential(std::move(options));
+  EXPECT_EQ(result.status, AuthenticatorStatus::NOT_ALLOWED_ERROR);
+}
+
+// Verifies the get() flow also rejects an empty `rp.id` with NotAllowedError
+// when the extension is present, mirroring the create() guard. The spec
+// requires `rp.id` to be present for both registration and authentication.
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       GetAssertionRejectsEmptyRpId) {
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialRequestOptionsPtr options =
+      GetTestPublicKeyCredentialRequestOptions();
+  options->relying_party_id = "";  // Empty.
+  options->extensions->remote_client_data_json =
+      MakeGetClientDataJSON(kExampleOrigin);
+
+  auto result = AuthenticatorGetAssertion(std::move(options));
+  EXPECT_EQ(result.status, AuthenticatorStatus::NOT_ALLOWED_ERROR);
+}
+
+// Verifies the same parse rejection in the GetAssertion flow. webauthn.create
+// in a get flow is rejected with REMOTE_CLIENT_DATA_JSON_INVALID (mapped to
+// EncodingError at the renderer boundary).
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       GetAssertionRejectsWrongType) {
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialRequestOptionsPtr options =
+      GetTestPublicKeyCredentialRequestOptions();
+  options->relying_party_id = kExampleRpId;
+  // webauthn.create instead of webauthn.get for a get flow.
+  options->extensions->remote_client_data_json =
+      MakeClientDataJSON(kExampleOrigin);
+
+  auto result = AuthenticatorGetAssertion(std::move(options));
+  EXPECT_EQ(result.status,
+            AuthenticatorStatus::REMOTE_CLIENT_DATA_JSON_INVALID);
+}
+
+// Verifies that a clientDataJSON whose `origin` is a non-web format (as a
+// native app on another platform might supply) is accepted: origin validation
+// is delegated to the remote client, so the browser does not reject opaque or
+// otherwise non-URL origins.
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       MakeCredentialAcceptsNonWebOrigin) {
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialCreationOptionsPtr options =
+      GetTestPublicKeyCredentialCreationOptions();
+  options->relying_party.id = kExampleRpId;
+  // A non-web origin format parses to an opaque origin; it must still be
+  // accepted because origin validation is delegated to the remote client.
+  options->remote_client_data_json =
+      MakeClientDataJSON("android:apk-key-hash:abc123");
+
+  auto result = AuthenticatorMakeCredential(std::move(options));
+  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
+}
+
+TEST_F(AuthenticatorImplRemoteClientDataJSONTest,
+       GetAssertionAcceptsNonWebOrigin) {
+  ResetVirtualDevice();
+  NavigateAndCommit(GURL(kCorpCrdOrigin));
+
+  PublicKeyCredentialRequestOptionsPtr options =
+      GetTestPublicKeyCredentialRequestOptions();
+  options->relying_party_id = kExampleRpId;
+  // A non-web origin format parses to an opaque origin; it must still be
+  // accepted because origin validation is delegated to the remote client.
+  options->extensions->remote_client_data_json =
+      MakeGetClientDataJSON("android:apk-key-hash:abc123");
+
+  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
+      options->allow_credentials[0].id, kExampleRpId));
+
+  auto result = AuthenticatorGetAssertion(std::move(options));
+  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
+}
 
 TEST_F(AuthenticatorImplRequestDelegateTest,
        TestRequestDelegateObservesFidoRequestHandler) {
@@ -3430,6 +3365,10 @@ TEST_F(AuthenticatorImplRequestDelegateTest, FailureReasonForTimeout) {
   auto mock_delegate = std::make_unique<
       ::testing::NiceMock<MockAuthenticatorRequestDelegateObserver>>(
       failure_reason_future.GetCallback());
+  EXPECT_CALL(*mock_delegate,
+              OnTransactionFailed(std::optional<device::AuthenticatorType>(),
+                                  AuthenticatorRequestClientDelegate::
+                                      InterestingFailureReason::kTimeout));
   auto authenticator = ConnectToFakeAuthenticator(std::move(mock_delegate));
 
   TestGetCredentialFuture future;
@@ -3485,6 +3424,11 @@ TEST_F(AuthenticatorImplRequestDelegateTest,
   auto mock_delegate = std::make_unique<
       ::testing::NiceMock<MockAuthenticatorRequestDelegateObserver>>(
       failure_reason_future.GetCallback());
+  EXPECT_CALL(
+      *mock_delegate,
+      OnTransactionFailed(std::optional(device::AuthenticatorType::kOther),
+                          AuthenticatorRequestClientDelegate::
+                              InterestingFailureReason::kKeyNotRegistered));
   auto authenticator = ConnectToFakeAuthenticator(std::move(mock_delegate));
 
   TestGetCredentialFuture future;
@@ -4164,6 +4108,9 @@ TEST_F(AuthenticatorImplTest, GetPublicKey) {
       {device::CoseAlgorithmIdentifier::kEs256, EVP_PKEY_EC},
       {device::CoseAlgorithmIdentifier::kRs256, EVP_PKEY_RSA},
       {device::CoseAlgorithmIdentifier::kEdDSA, EVP_PKEY_ED25519},
+      {device::CoseAlgorithmIdentifier::kMlDsa44, EVP_PKEY_ML_DSA_44},
+      {device::CoseAlgorithmIdentifier::kMlDsa65, EVP_PKEY_ML_DSA_65},
+      {device::CoseAlgorithmIdentifier::kMlDsa87, EVP_PKEY_ML_DSA_87},
       {device::CoseAlgorithmIdentifier::kInvalidForTesting, std::nullopt},
   };
 
@@ -4278,6 +4225,9 @@ TEST_F(AuthenticatorImplTest, VirtualAuthenticatorPublicKeyAlgos) {
       {device::CoseAlgorithmIdentifier::kEs256, EVP_sha256()},
       {device::CoseAlgorithmIdentifier::kRs256, EVP_sha256()},
       {device::CoseAlgorithmIdentifier::kEdDSA, nullptr},
+      {device::CoseAlgorithmIdentifier::kMlDsa44, nullptr},
+      {device::CoseAlgorithmIdentifier::kMlDsa65, nullptr},
+      {device::CoseAlgorithmIdentifier::kMlDsa87, nullptr},
   };
 
   std::vector<device::CoseAlgorithmIdentifier> advertised_algorithms;
@@ -4746,2110 +4696,6 @@ TEST_F(VirtualAuthenticatorSignalTest, SignalCurrentUserDetails) {
   }
 }
 
-static constexpr char kTestPIN[] = "1234";
-static constexpr char16_t kTestPIN16[] = u"1234";
-
-class UVTestAuthenticatorClientDelegate
-    : public DefaultAuthenticatorRequestClientDelegate {
- public:
-  explicit UVTestAuthenticatorClientDelegate(bool* collected_pin,
-                                             uint32_t* min_pin_length,
-                                             bool* did_bio_enrollment,
-                                             bool cancel_bio_enrollment,
-                                             bool block_request_on_failure_once)
-      : collected_pin_(collected_pin),
-        min_pin_length_(min_pin_length),
-        did_bio_enrollment_(did_bio_enrollment),
-        cancel_bio_enrollment_(cancel_bio_enrollment),
-        block_request_on_failure_once_(block_request_on_failure_once) {
-    *collected_pin_ = false;
-    *did_bio_enrollment_ = false;
-  }
-
-  bool SupportsPIN() const override { return true; }
-
-  void CollectPIN(
-      CollectPINOptions options,
-      base::OnceCallback<void(std::u16string)> provide_pin_cb) override {
-    *collected_pin_ = true;
-    *min_pin_length_ = options.min_pin_length;
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(std::move(provide_pin_cb), kTestPIN16));
-  }
-
-  void StartBioEnrollment(base::OnceClosure next_callback) override {
-    *did_bio_enrollment_ = true;
-    if (cancel_bio_enrollment_) {
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, std::move(next_callback));
-      return;
-    }
-    bio_callback_ = std::move(next_callback);
-  }
-
-  void OnSampleCollected(int remaining_samples) override {
-    if (remaining_samples <= 0) {
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, std::move(bio_callback_));
-    }
-  }
-
-  void FinishCollectToken() override {}
-
-  bool DoesBlockRequestOnFailure(InterestingFailureReason reason) override {
-    bool block = block_request_on_failure_once_;
-    block_request_on_failure_once_ = false;
-    return block;
-  }
-
- private:
-  raw_ptr<bool> collected_pin_;
-  raw_ptr<uint32_t> min_pin_length_;
-  base::OnceClosure bio_callback_;
-  raw_ptr<bool> did_bio_enrollment_;
-  bool cancel_bio_enrollment_;
-  bool block_request_on_failure_once_;
-};
-
-class UVTestAuthenticatorContentBrowserClient : public ContentBrowserClient {
- public:
-  // ContentBrowserClient:
-  WebAuthenticationDelegate* GetWebAuthenticationDelegate() override {
-    return &web_authentication_delegate;
-  }
-
-  std::unique_ptr<AuthenticatorRequestClientDelegate>
-  GetWebAuthenticationRequestDelegate(
-      RenderFrameHost* render_frame_host) override {
-    return std::make_unique<UVTestAuthenticatorClientDelegate>(
-        &collected_pin, &min_pin_length, &did_bio_enrollment,
-        cancel_bio_enrollment, block_request_on_failure_once);
-  }
-
-  TestWebAuthenticationDelegate web_authentication_delegate;
-
-  bool collected_pin;
-  uint32_t min_pin_length = 0;
-  bool did_bio_enrollment;
-  bool cancel_bio_enrollment = false;
-  bool block_request_on_failure_once = false;
-};
-
-class UVAuthenticatorImplTest : public AuthenticatorImplTest {
- public:
-  UVAuthenticatorImplTest() = default;
-
-  UVAuthenticatorImplTest(const UVAuthenticatorImplTest&) = delete;
-  UVAuthenticatorImplTest& operator=(const UVAuthenticatorImplTest&) = delete;
-
-  void SetUp() override {
-    AuthenticatorImplTest::SetUp();
-    old_client_ = SetBrowserClientForTesting(&test_client_);
-  }
-
-  void TearDown() override {
-    SetBrowserClientForTesting(old_client_);
-    AuthenticatorImplTest::TearDown();
-  }
-
- protected:
-  static PublicKeyCredentialCreationOptionsPtr make_credential_options(
-      device::UserVerificationRequirement uv =
-          device::UserVerificationRequirement::kRequired,
-      bool exclude_credentials = false,
-      bool appid_exclude = false) {
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    if (exclude_credentials) {
-      options->exclude_credentials = GetTestCredentials(/*num_credentials=*/1);
-    }
-    if (appid_exclude) {
-      CHECK(exclude_credentials);
-      options->appid_exclude = kTestOrigin1;
-    }
-    options->authenticator_selection->user_verification_requirement = uv;
-    return options;
-  }
-
-  static PublicKeyCredentialRequestOptionsPtr get_credential_options(
-      device::UserVerificationRequirement uv =
-          device::UserVerificationRequirement::kRequired) {
-    PublicKeyCredentialRequestOptionsPtr options =
-        GetTestPublicKeyCredentialRequestOptions();
-    options->user_verification = uv;
-    return options;
-  }
-
-  UVTestAuthenticatorContentBrowserClient test_client_;
-
- private:
-  raw_ptr<ContentBrowserClient> old_client_ = nullptr;
-};
-
-using PINReason = device::pin::PINEntryReason;
-using PINError = device::pin::PINEntryError;
-
-// PINExpectation represent expected |mode|, |attempts|, |min_pin_length| and
-// the PIN to answer with.
-struct PINExpectation {
-  PINReason reason;
-  std::u16string pin;
-  int attempts;
-  uint32_t min_pin_length = device::kMinPinLength;
-  PINError error = PINError::kNoError;
-};
-
-class PINTestAuthenticatorRequestDelegate
-    : public DefaultAuthenticatorRequestClientDelegate {
- public:
-  PINTestAuthenticatorRequestDelegate(
-      bool supports_pin,
-      const std::list<PINExpectation>& pins,
-      std::optional<InterestingFailureReason>* failure_reason,
-      base::RepeatingCallback<bool()> collect_pin_cb)
-      : supports_pin_(supports_pin),
-        expected_(pins),
-        failure_reason_(failure_reason),
-        collect_pin_cb_(collect_pin_cb) {}
-
-  PINTestAuthenticatorRequestDelegate(
-      const PINTestAuthenticatorRequestDelegate&) = delete;
-  PINTestAuthenticatorRequestDelegate& operator=(
-      const PINTestAuthenticatorRequestDelegate&) = delete;
-
-  ~PINTestAuthenticatorRequestDelegate() override {
-    DCHECK(expected_.empty())
-        << expected_.size() << " unsatisifed PIN expectations";
-  }
-
-  bool SupportsPIN() const override { return supports_pin_; }
-
-  void CollectPIN(
-      CollectPINOptions options,
-      base::OnceCallback<void(std::u16string)> provide_pin_cb) override {
-    if (collect_pin_cb_ && !collect_pin_cb_.Run()) {
-      return;
-    }
-    DCHECK(supports_pin_);
-    DCHECK(!expected_.empty()) << "unexpected PIN request";
-    if (expected_.front().reason == PINReason::kChallenge) {
-      DCHECK(options.attempts == expected_.front().attempts)
-          << "got: " << options.attempts
-          << " expected: " << expected_.front().attempts;
-    }
-    DCHECK_EQ(expected_.front().min_pin_length, options.min_pin_length);
-    DCHECK_EQ(expected_.front().reason, options.reason);
-    DCHECK_EQ(expected_.front().error, options.error);
-    std::u16string pin = std::move(expected_.front().pin);
-    expected_.pop_front();
-
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(std::move(provide_pin_cb), std::move(pin)));
-  }
-
-  void FinishCollectToken() override {}
-
-  bool DoesBlockRequestOnFailure(InterestingFailureReason reason) override {
-    *failure_reason_ = reason;
-    return AuthenticatorRequestClientDelegate::DoesBlockRequestOnFailure(
-        reason);
-  }
-
- private:
-  const bool supports_pin_;
-  std::list<PINExpectation> expected_;
-  const raw_ptr<std::optional<InterestingFailureReason>> failure_reason_;
-  // collect_pin_cb_ is optional. If present, it returns whether `CollectPIN`
-  // should continue and invoke its main callback.
-  base::RepeatingCallback<bool()> collect_pin_cb_;
-};
-
-class PINTestAuthenticatorContentBrowserClient : public ContentBrowserClient {
- public:
-  // ContentBrowserClient:
-  WebAuthenticationDelegate* GetWebAuthenticationDelegate() override {
-    return &web_authentication_delegate;
-  }
-
-  std::unique_ptr<AuthenticatorRequestClientDelegate>
-  GetWebAuthenticationRequestDelegate(
-      RenderFrameHost* render_frame_host) override {
-    return std::make_unique<PINTestAuthenticatorRequestDelegate>(
-        supports_pin, expected, &failure_reason, collect_pin_cb);
-  }
-
-  TestWebAuthenticationDelegate web_authentication_delegate;
-
-  bool supports_pin = true;
-  std::list<PINExpectation> expected;
-  std::optional<InterestingFailureReason> failure_reason;
-  base::RepeatingCallback<bool()> collect_pin_cb;
-};
-
-class PINAuthenticatorImplTest : public UVAuthenticatorImplTest {
- public:
-  PINAuthenticatorImplTest() = default;
-
-  PINAuthenticatorImplTest(const PINAuthenticatorImplTest&) = delete;
-  PINAuthenticatorImplTest& operator=(const PINAuthenticatorImplTest&) = delete;
-
-  void SetUp() override {
-    UVAuthenticatorImplTest::SetUp();
-    old_client_ = SetBrowserClientForTesting(&test_client_);
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    virtual_device_factory_->SetCtap2Config(config);
-    NavigateAndCommit(GURL(kTestOrigin1));
-  }
-
-  void TearDown() override {
-    SetBrowserClientForTesting(old_client_);
-    UVAuthenticatorImplTest::TearDown();
-  }
-
- protected:
-  PINTestAuthenticatorContentBrowserClient test_client_;
-
-  // An enumerate of outcomes for PIN tests.
-  enum {
-    kFailure,
-    kNoPIN,
-    kSetPIN,
-    kUsePIN,
-  };
-
-  void ConfigureVirtualDevice(device::PINUVAuthProtocol pin_protocol,
-                              bool pin_uv_auth_token,
-                              int support_level) {
-    device::VirtualCtap2Device::Config config;
-    config.pin_protocol = pin_protocol;
-    config.pin_uv_auth_token_support = pin_uv_auth_token;
-    config.ctap2_versions = {device::Ctap2Version::kCtap2_0,
-                             device::Ctap2Version::kCtap2_1};
-    switch (support_level) {
-      case 0:
-        // No support.
-        config.pin_support = false;
-        virtual_device_factory_->mutable_state()->pin = "";
-        virtual_device_factory_->mutable_state()->pin_retries = 0;
-        break;
-
-      case 1:
-        // PIN supported, but no PIN set.
-        config.pin_support = true;
-        virtual_device_factory_->mutable_state()->pin = "";
-        virtual_device_factory_->mutable_state()->pin_retries = 0;
-        break;
-
-      case 2:
-        // PIN set.
-        config.pin_support = true;
-        virtual_device_factory_->mutable_state()->pin = kTestPIN;
-        virtual_device_factory_->mutable_state()->pin_retries =
-            device::kMaxPinRetries;
-        break;
-
-      default:
-        NOTREACHED();
-    }
-
-    virtual_device_factory_->SetCtap2Config(config);
-  }
-
- private:
-  raw_ptr<ContentBrowserClient> old_client_ = nullptr;
-};
-
-static constexpr std::array<device::UserVerificationRequirement, 3> kUVLevel = {
-    device::UserVerificationRequirement::kDiscouraged,
-    device::UserVerificationRequirement::kPreferred,
-    device::UserVerificationRequirement::kRequired,
-};
-
-static const std::array<std::string_view, 3> kUVDescription = {
-    device::kUserVerificationDiscouraged, device::kUserVerificationPreferred,
-    device::kUserVerificationRequired};
-
-static const std::array<std::string_view, 3> kPINSupportDescription = {
-    "no PIN support", "PIN not set", "PIN set"};
-
-TEST_F(PINAuthenticatorImplTest, MakeCredential) {
-  typedef std::array<int, 3> UvRequirement;
-  typedef std::array<UvRequirement, 3> Expectations;
-  // kExpectedWithUISupport enumerates the expected behaviour when the embedder
-  // supports prompting the user for a PIN.
-  // clang-format off
-  const Expectations kExpectedWithUISupport = std::to_array<UvRequirement>({
-    //                   discouraged | preferred | required
-    /* No support */  {    kNoPIN,      kNoPIN,     kFailure },
-    /* PIN not set */ {    kNoPIN,      kNoPIN,     kSetPIN  },
-    /* PIN set */     {    kUsePIN,     kUsePIN,    kUsePIN  },
-    //                        ^
-    //                        |
-    //            VirtualCtap2Device cannot fall back to U2F.
-  });
-  // clang-format on
-
-  // kExpectedWithoutUISupport enumerates the expected behaviour when the
-  // embedder cannot prompt the user for a PIN.
-  // clang-format off
-  const Expectations kExpectedWithoutUISupport = std::to_array<UvRequirement>({
-    //                   discouraged | preferred | required
-    /* No support */  {    kNoPIN,      kNoPIN,     kFailure },
-    /* PIN not set */ {    kNoPIN,      kNoPIN,     kFailure },
-    /* PIN set */     {    kFailure,    kFailure,   kFailure },
-    //                        ^            ^
-    //                        |            |
-    //            VirtualCtap2Device cannot fall back to U2F and
-    //            a PIN is required to create credentials once set
-    //            in CTAP 2.0.
-  });
-  // clang-format on
-
-  for (bool pin_uv_auth_token : {false, true}) {
-    SCOPED_TRACE(::testing::Message()
-                 << "pin_uv_auth_token=" << pin_uv_auth_token);
-    for (bool ui_support : {false, true}) {
-      SCOPED_TRACE(::testing::Message() << "ui_support=" << ui_support);
-      const Expectations& expected =
-          ui_support ? kExpectedWithUISupport : kExpectedWithoutUISupport;
-      test_client_.supports_pin = ui_support;
-
-      for (int support_level = 0; support_level <= 2; support_level++) {
-        for (const auto pin_protocol :
-             {device::PINUVAuthProtocol::kV1, device::PINUVAuthProtocol::kV2}) {
-          SCOPED_TRACE(testing::Message()
-                       << "support_level="
-                       << kPINSupportDescription[support_level]
-                       << ", pin_protocol=" << static_cast<int>(pin_protocol));
-          for (const bool excluded_credentials : {false, true}) {
-            SCOPED_TRACE(::testing::Message()
-                         << "excluded_credentials=" << excluded_credentials);
-            for (const bool appid_exclude : {false, true}) {
-              if (appid_exclude && !excluded_credentials) {
-                continue;
-              }
-              SCOPED_TRACE(::testing::Message()
-                           << "appid_exclude=" << appid_exclude);
-
-              for (const bool always_uv : {false, true}) {
-                if (always_uv &&
-                    (!ui_support ||
-                     virtual_device_factory_->mutable_state()->pin.empty())) {
-                  continue;
-                }
-                SCOPED_TRACE(::testing::Message() << "always_uv=" << always_uv);
-
-                ConfigureVirtualDevice(pin_protocol, pin_uv_auth_token,
-                                       support_level);
-
-                for (int uv_level = 0; uv_level <= 2; uv_level++) {
-                  SCOPED_TRACE(kUVDescription[uv_level]);
-
-                  switch (expected[support_level][uv_level]) {
-                    case kNoPIN:
-                    case kFailure:
-                      // There shouldn't be any PIN prompts.
-                      test_client_.expected.clear();
-                      break;
-
-                    case kSetPIN:
-                      // A single PIN prompt to set a PIN is expected.
-                      test_client_.expected = {{PINReason::kSet, kTestPIN16}};
-                      break;
-
-                    case kUsePIN:
-                      // A single PIN prompt to get the PIN is expected.
-                      test_client_.expected = {
-                          {PINReason::kChallenge, kTestPIN16, 8}};
-                      break;
-
-                    default:
-                      NOTREACHED();
-                  }
-
-                  MakeCredentialResult result =
-                      AuthenticatorMakeCredential(make_credential_options(
-                          kUVLevel[uv_level], excluded_credentials,
-                          appid_exclude));
-
-                  switch (expected[support_level][uv_level]) {
-                    case kFailure:
-                      EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR,
-                                result.status);
-                      break;
-
-                    case kNoPIN:
-                      ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-                      EXPECT_EQ("",
-                                virtual_device_factory_->mutable_state()->pin);
-                      EXPECT_FALSE(HasUV(result.response));
-                      break;
-
-                    case kSetPIN:
-                    case kUsePIN:
-                      ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-                      EXPECT_EQ(kTestPIN,
-                                virtual_device_factory_->mutable_state()->pin);
-                      EXPECT_TRUE(HasUV(result.response));
-                      break;
-
-                    default:
-                      NOTREACHED();
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialSoftLock) {
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-
-  test_client_.expected = {{PINReason::kChallenge, u"wrong", 8},
-                           {PINReason::kChallenge, u"wrong", 7,
-                            device::kMinPinLength, PINError::kWrongPIN},
-                           {PINReason::kChallenge, u"wrong", 6,
-                            device::kMinPinLength, PINError::kWrongPIN}};
-  EXPECT_EQ(AuthenticatorMakeCredential(make_credential_options()).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  EXPECT_EQ(5, virtual_device_factory_->mutable_state()->pin_retries);
-  EXPECT_TRUE(virtual_device_factory_->mutable_state()->soft_locked);
-  ASSERT_TRUE(test_client_.failure_reason.has_value());
-  EXPECT_EQ(InterestingFailureReason::kSoftPINBlock,
-            *test_client_.failure_reason);
-  VerifyMakeCredentialOutcomeUkm(0, MakeCredentialOutcome::kSoftPinBlock,
-                                 AuthenticationRequestMode::kModalWebAuthn);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialHardLock) {
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries = 1;
-
-  test_client_.expected = {{PINReason::kChallenge, u"wrong", 1}};
-  EXPECT_EQ(AuthenticatorMakeCredential().status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  EXPECT_EQ(0, virtual_device_factory_->mutable_state()->pin_retries);
-  ASSERT_TRUE(test_client_.failure_reason.has_value());
-  EXPECT_EQ(InterestingFailureReason::kHardPINBlock,
-            *test_client_.failure_reason);
-  VerifyMakeCredentialOutcomeUkm(0, MakeCredentialOutcome::kHardPinBlock,
-                                 AuthenticationRequestMode::kModalWebAuthn);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialWrongPINFirst) {
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-
-  // Test that we can successfully get a PIN token after a failure.
-  test_client_.expected = {{PINReason::kChallenge, u"wrong", 8},
-                           {PINReason::kChallenge, kTestPIN16, 7,
-                            device::kMinPinLength, PINError::kWrongPIN}};
-  EXPECT_EQ(AuthenticatorMakeCredential().status, AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(static_cast<int>(device::kMaxPinRetries),
-            virtual_device_factory_->mutable_state()->pin_retries);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialSkipPINTouch) {
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  int taps = 0;
-  virtual_device_factory_->mutable_state()->simulate_press_callback =
-      base::BindLambdaForTesting([&](device::VirtualFidoDevice* device) {
-        ++taps;
-        return true;
-      });
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-  EXPECT_EQ(AuthenticatorMakeCredential().status, AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(taps, 1);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialDontSkipPINTouch) {
-  // Create two devices. Both are candidates but only the second one will
-  // respond to touches.
-  auto discovery =
-      std::make_unique<device::test::MultipleVirtualFidoDeviceFactory>();
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_1;
-  device_1.config.pin_support = true;
-  device_1.state->simulate_press_callback =
-      base::BindRepeating([](VirtualFidoDevice* ignore) { return false; });
-  discovery->AddDevice(std::move(device_1));
-
-  int taps = 0;
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_2;
-  device_2.state->pin = kTestPIN;
-  device_2.config.pin_support = true;
-  device_2.state->simulate_press_callback =
-      base::BindLambdaForTesting([&](VirtualFidoDevice* ignore) {
-        ++taps;
-        return true;
-      });
-  discovery->AddDevice(std::move(device_2));
-
-  ReplaceDiscoveryFactory(std::move(discovery));
-
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-  EXPECT_EQ(AuthenticatorMakeCredential().status, AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(taps, 2);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialAlwaysUv) {
-  // Test that if an authenticator is reporting alwaysUv = 1, UV is attempted
-  // even if the user verification requirement is discouraged.
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.always_uv = true;
-
-  // Enable u2f support. Normally, this would allow chrome to create a
-  // credential without internal user verification, but we should not attempt
-  // that with the alwaysUv flag on.
-  config.u2f_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-
-  MakeCredentialResult result =
-      AuthenticatorMakeCredential(make_credential_options(
-          device::UserVerificationRequirement::kDiscouraged));
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialMinPINLengthNewPIN) {
-  // Test that an authenticator advertising a min PIN length other than the
-  // default makes it all the way to CollectPIN when setting a new PIN.
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.min_pin_length_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->min_pin_length = 6;
-  test_client_.expected = {{PINReason::kSet, u"123456", 0, 6}};
-
-  MakeCredentialResult result =
-      AuthenticatorMakeCredential(make_credential_options());
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialMinPINLengthExistingPIN) {
-  // Test that an authenticator advertising a min PIN length other than the
-  // default makes it all the way to CollectPIN when using an existing PIN and
-  // the forcePINChange flag is false.
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.min_pin_length_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->min_pin_length = 6;
-  virtual_device_factory_->mutable_state()->pin = "123456";
-  test_client_.expected = {
-      {PINReason::kChallenge, u"123456", device::kMaxPinRetries, 6}};
-
-  MakeCredentialResult result =
-      AuthenticatorMakeCredential(make_credential_options());
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialForcePINChange) {
-  // Test that an authenticator with the forcePINChange flag set to true updates
-  // the PIN before attempting to make a credential. When querying for an
-  // existing PIN, the default min PIN length should be asked since there is no
-  // way to know the current PIN length.
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.min_pin_length_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->force_pin_change = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->mutable_state()->min_pin_length = 6;
-  test_client_.expected = {{PINReason::kChallenge, kTestPIN16,
-                            device::kMaxPinRetries, device::kMinPinLength},
-                           {PINReason::kChange, u"567890", 0, 6}};
-
-  MakeCredentialResult result =
-      AuthenticatorMakeCredential(make_credential_options());
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ("567890", virtual_device_factory_->mutable_state()->pin);
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredUvNotRqd) {
-  // Test that on an authenticator with the makeCredUvNotRqd option enabled,
-  // non-discoverable credentials can be created without requiring a PIN.
-  for (bool discoverable : {false, true}) {
-    for (bool request_uv : {false, true}) {
-      SCOPED_TRACE(testing::Message() << "discoverable=" << discoverable
-                                      << " request_uv=" << request_uv);
-
-      test_client_.web_authentication_delegate.supports_resident_keys = true;
-      ResetVirtualDevice();
-      device::VirtualCtap2Device::Config config;
-      config.u2f_support = true;
-      config.pin_support = true;
-      config.resident_key_support = true;
-      config.pin_uv_auth_token_support = true;
-      config.allow_non_resident_credential_creation_without_uv = true;
-      config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-      virtual_device_factory_->SetCtap2Config(config);
-      virtual_device_factory_->mutable_state()->pin = kTestPIN;
-      // PIN is still required for discoverable credentials, or if the caller
-      // requests it.
-      if (discoverable || request_uv) {
-        test_client_.expected = {{PINReason::kChallenge, kTestPIN16,
-                                  device::kMaxPinRetries,
-                                  device::kMinPinLength}};
-      } else {
-        test_client_.expected = {};
-      }
-
-      PublicKeyCredentialCreationOptionsPtr request = make_credential_options();
-      request->authenticator_selection->user_verification_requirement =
-          request_uv ? device::UserVerificationRequirement::kPreferred
-                     : device::UserVerificationRequirement::kDiscouraged;
-      request->authenticator_selection->resident_key =
-          discoverable ? device::ResidentKeyRequirement::kPreferred
-                       : device::ResidentKeyRequirement::kDiscouraged;
-
-      MakeCredentialResult result =
-          AuthenticatorMakeCredential(std::move(request));
-      EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-      // Requests shouldn't fall back to creating U2F credentials.
-      EXPECT_FALSE(virtual_device_factory_->mutable_state()
-                       ->registrations.begin()
-                       ->second.is_u2f);
-    }
-  }
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredUvNotRqdAndAlwaysUv) {
-  // makeCredUvNotRqd and alwaysUv can be combined even though they contradict
-  // each other. In that case, makeCredUvNotRqd should be ignored and PIN/UV
-  // should be collected before creating non-discoverable credentials. If PIN/UV
-  // isn't configured, that should be taken care of first.
-  for (bool pin_set : {false, true}) {
-    SCOPED_TRACE(testing::Message() << "pin_set=" << pin_set);
-
-    ResetVirtualDevice();
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    config.pin_uv_auth_token_support = true;
-    config.always_uv = true;
-    config.allow_non_resident_credential_creation_without_uv = true;
-    config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-    virtual_device_factory_->SetCtap2Config(config);
-    if (pin_set) {
-      virtual_device_factory_->mutable_state()->pin = kTestPIN;
-      test_client_.expected = {{PINReason::kChallenge, kTestPIN16,
-                                device::kMaxPinRetries, device::kMinPinLength}};
-    } else {
-      test_client_.expected = {{PINReason::kSet, kTestPIN16,
-                                device::kMaxPinRetries, device::kMinPinLength}};
-    }
-
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(make_credential_options());
-    EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  }
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialHMACSecret) {
-  // uv=preferred is more preferred when hmac-secret is in use so that the
-  // PRF is consistent. (Security keys have two PRFs per credential: one for
-  // UV and one for non-UV assertions.)
-  struct TestCase {
-    device::UserVerificationRequirement uv;
-    bool hmac_secret;
-    bool should_configure_uv;
-  };
-
-  constexpr TestCase kTests[] = {
-      {device::UserVerificationRequirement::kDiscouraged, false, false},
-      {device::UserVerificationRequirement::kPreferred, false, false},
-      {device::UserVerificationRequirement::kRequired, false, true},
-      {device::UserVerificationRequirement::kDiscouraged, true, true},
-      {device::UserVerificationRequirement::kPreferred, true, true},
-      {device::UserVerificationRequirement::kRequired, true, true},
-  };
-
-  NavigateAndCommit(GURL(kTestOrigin1));
-  unsigned index = 0;
-  for (const TestCase& test : kTests) {
-    SCOPED_TRACE(index++);
-
-    ResetVirtualDevice();
-    device::VirtualCtap2Device::Config config;
-    config.hmac_secret_support = true;
-    config.pin_support = true;
-    config.pin_uv_auth_token_support = true;
-    config.allow_non_resident_credential_creation_without_uv = true;
-    config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-    virtual_device_factory_->SetCtap2Config(config);
-
-    if (test.should_configure_uv) {
-      test_client_.expected = {{PINReason::kSet, kTestPIN16,
-                                device::kMaxPinRetries, device::kMinPinLength}};
-    } else {
-      test_client_.expected.clear();
-    }
-
-    auto options = make_credential_options(test.uv);
-    options->hmac_create_secret = test.hmac_secret;
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  }
-}
-
-TEST_F(PINAuthenticatorImplTest, PRFOnCreate) {
-  // WebAuthn PRF client registration extension allows a Relying Party
-  // to evaluate outputs from a PRF associated with the credential to be
-  // registered.
-  // Some hybrid and platform authenticators (i.e. QR code) supports this
-  // with PRF extension, some others (i.e. security keys) supports this
-  // with hmac-secret-mc extension.
-  enum ExtensionSupport {
-    kNone,
-    kPRF,
-    kHmacSecretMc,
-  };
-
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  // Verifies PRF-on-create with or without hmac-secret-mc support flag set.
-  // Verifies PRF-on-create with authenticator's extension support cases.
-  for (ExtensionSupport extension_support : {kPRF, kHmacSecretMc, kNone}) {
-    // Verifies PRF result values depending on whether authenticator supports
-    // user verification or not.
-    for (bool uv_required : {true, false}) {
-      SCOPED_TRACE(::testing::Message()
-                   << "extension_support: " << extension_support << ", "
-                   << "uv_required: " << uv_required);
-      ResetVirtualDevice();
-
-      // Configure virtual CTAP2 device.
-      device::VirtualCtap2Device::Config config;
-      switch (extension_support) {
-        case kPRF:
-          // authenticator supports PRF extension.
-          config.prf_support = true;
-          config.internal_account_chooser = true;
-          break;
-        case kHmacSecretMc:
-          // authenticator supports hmac-secret-mc extension.
-          config.hmac_secret_support = true;
-          config.hmac_secret_mc_support = true;
-          break;
-        case kNone:
-          // authenticator doesn't support the extensions.
-          break;
-      }
-      if (uv_required) {
-        // Set authenticator supports pin for the case with 'required'
-        // user verification requirement option.
-        config.pin_support = true;
-      }
-      config.pin_uv_auth_token_support = true;
-      config.ctap2_versions = {device::Ctap2Version::kCtap2_2};
-      // Set authenticator creates the hmac secret key for the new
-      // credential, filled with 3 for the uv unsupported authenticators,
-      // with 4 for the uv supported authenticators.
-      config.make_credential_hmac_key_byte.emplace(3, 4);
-      virtual_device_factory_->SetCtap2Config(config);
-
-      if (uv_required) {
-        test_client_.expected = {{PINReason::kSet, kTestPIN16,
-                                  device::kMaxPinRetries,
-                                  device::kMinPinLength}};
-      } else {
-        test_client_.expected.clear();
-      }
-
-      // Prepare expected PRF results.
-      device::PRFInput prf_input_eval;
-      prf_input_eval.input1 = std::vector<uint8_t>(32, 1);
-      prf_input_eval.input2 = std::vector<uint8_t>(32, 2);
-      prf_input_eval.HashInputsIntoSalts();
-      auto make_prf_results_eval =
-          [&prf_input_eval](
-              uint8_t hmac_key_byte) -> const std::vector<uint8_t> {
-        return device::PRFInput::EvaluateHMAC(
-            std::vector<uint8_t>(32, hmac_key_byte), prf_input_eval.salt1,
-            prf_input_eval.salt2);
-      };
-      const std::vector<uint8_t> prf_results_eval =
-          uv_required ? make_prf_results_eval(
-                            config.make_credential_hmac_key_byte->second)
-                      : make_prf_results_eval(
-                            config.make_credential_hmac_key_byte->first);
-
-      // Make credential with prf input, and get result.
-      auto options = make_credential_options(
-          uv_required ? device::UserVerificationRequirement::kRequired
-                      : device::UserVerificationRequirement::kPreferred);
-      options->prf_enable = true;
-      options->prf_input = blink::mojom::PRFValues::New();
-      options->prf_input->first = prf_input_eval.input1;
-      options->prf_input->second = prf_input_eval.input2;
-      MakeCredentialResult result =
-          AuthenticatorMakeCredential(std::move(options));
-
-      // Verify make credential result.
-      EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-      EXPECT_TRUE(result.response->echo_prf);
-      switch (extension_support) {
-        case kHmacSecretMc:
-          ABSL_FALLTHROUGH_INTENDED;
-        case kPRF:
-          // In case that authenticator supports PRF extension, or
-          // authenticator supports hmac-secret-mc extension and
-          // the feature flag is enabled, the make credential result
-          // contains prf results.
-          EXPECT_TRUE(result.response->prf);
-          ASSERT_TRUE(result.response->prf_results);
-          EXPECT_EQ(result.response->prf_results->first.size(), 32u);
-          EXPECT_EQ(result.response->prf_results->second->size(), 32u);
-          // validate the prf results in the make credential result.
-          EXPECT_EQ(result.response->prf_results->first,
-                    std::vector<uint8_t>(&prf_results_eval[0],
-                                         &prf_results_eval[32]));
-          EXPECT_EQ(result.response->prf_results->second,
-                    std::vector<uint8_t>(prf_results_eval.begin() + 32,
-                                         prf_results_eval.end()));
-          break;
-        case kNone:
-          EXPECT_FALSE(result.response->prf);
-          ASSERT_FALSE(result.response->prf_results);
-          break;
-      }
-
-      // Verify make credential authentication data.
-      device::AuthenticatorData parsed_auth_data =
-          AuthDataFromMakeCredentialResponse(result.response);
-      bool has_hmac_secret = false;
-      bool has_hmac_secret_mc = false;
-      const auto& extensions = parsed_auth_data.extensions();
-      if (extensions) {
-        CHECK(extensions->is_map());
-        const cbor::Value::MapValue& extensions_map = extensions->GetMap();
-
-        const auto hmac_secret_it =
-            extensions_map.find(cbor::Value(device::kExtensionHmacSecret));
-        // Verify hmac-secret extension response if exists.
-        if (hmac_secret_it != extensions_map.end()) {
-          ASSERT_TRUE(hmac_secret_it->second.is_bool());
-          EXPECT_TRUE(hmac_secret_it->second.GetBool());
-          has_hmac_secret = true;
-        }
-
-        const auto hmac_secret_mc_it =
-            extensions_map.find(cbor::Value(device::kExtensionHmacSecretMc));
-        // Verify hmac-secret-mc extension response if exists.
-        if (hmac_secret_mc_it != extensions_map.end()) {
-          ASSERT_TRUE(hmac_secret_mc_it->second.is_bytestring());
-          // Since the authenticator encrypts and returns the hashed
-          // hmac secret key generated for the requested credentials,
-          // the hmac-secret-mc response in the authentication data
-          // must be different from the hashed secret key generated
-          // by the authenticator.
-          EXPECT_NE(prf_results_eval,
-                    hmac_secret_mc_it->second.GetBytestring());
-          has_hmac_secret_mc = true;
-        }
-      }
-      switch (extension_support) {
-        case kPRF:
-        case kNone:
-          EXPECT_FALSE(has_hmac_secret);
-          EXPECT_FALSE(has_hmac_secret_mc);
-          break;
-        case kHmacSecretMc:
-          EXPECT_TRUE(has_hmac_secret);
-          EXPECT_TRUE(has_hmac_secret_mc);
-          break;
-      }
-    }
-  }
-}
-
-TEST_F(PINAuthenticatorImplTest, HmacSecretMcWithVirtualAuthenticator) {
-  // Test PRF-on-create with a VirtualAuthenticator that supports
-  // hmac-secret-mc extension and doesn't support user verification.
-
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  virtual_device_factory_ = nullptr;
-  content::AuthenticatorEnvironment* authenticator_environment =
-      content::AuthenticatorEnvironment::GetInstance();
-  authenticator_environment->Reset();
-  FrameTreeNode* frame_tree_node =
-      static_cast<content::RenderFrameHostImpl*>(main_rfh())->frame_tree_node();
-  authenticator_environment->EnableVirtualAuthenticatorFor(frame_tree_node,
-                                                           /*enable_ui=*/false);
-  VirtualAuthenticatorManagerImpl* virtual_authenticator_manager =
-      authenticator_environment->MaybeGetVirtualAuthenticatorManager(
-          frame_tree_node);
-  VirtualAuthenticator::Options virt_auth_options;
-  virt_auth_options.protocol = device::ProtocolVersion::kCtap2;
-  virt_auth_options.ctap2_version = device::Ctap2Version::kCtap2_2;
-  virt_auth_options.has_hmac_secret = true;
-  virt_auth_options.has_hmac_secret_mc = true;
-  VirtualAuthenticator* authenticator =
-      virtual_authenticator_manager->AddAuthenticatorAndReturnNonOwningPointer(
-          virt_auth_options);
-
-  test_client_.expected.clear();
-
-  auto options =
-      make_credential_options(device::UserVerificationRequirement::kPreferred);
-  options->prf_enable = true;
-  options->prf_input = blink::mojom::PRFValues::New();
-  options->prf_input->first = std::vector<uint8_t>(32, 1);
-  options->prf_input->second = std::vector<uint8_t>(32, 2);
-
-  MakeCredentialResult result = AuthenticatorMakeCredential(std::move(options));
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-
-  EXPECT_TRUE(result.response->prf);
-  ASSERT_TRUE(result.response->prf_results);
-  EXPECT_EQ(result.response->prf_results->first.size(), 32u);
-  EXPECT_EQ(result.response->prf_results->second->size(), 32u);
-
-  device::AuthenticatorData parsed_auth_data =
-      AuthDataFromMakeCredentialResponse(result.response);
-
-  bool has_hmac_secret = false;
-  bool has_hmac_secret_mc = false;
-  const auto& extensions = parsed_auth_data.extensions();
-  if (extensions) {
-    CHECK(extensions->is_map());
-    const cbor::Value::MapValue& extensions_map = extensions->GetMap();
-
-    const auto hmac_secret_it =
-        extensions_map.find(cbor::Value(device::kExtensionHmacSecret));
-    if (hmac_secret_it != extensions_map.end()) {
-      ASSERT_TRUE(hmac_secret_it->second.is_bool());
-      EXPECT_TRUE(hmac_secret_it->second.GetBool());
-      has_hmac_secret = true;
-    }
-
-    const auto hmac_secret_mc_it =
-        extensions_map.find(cbor::Value(device::kExtensionHmacSecretMc));
-    if (hmac_secret_mc_it != extensions_map.end()) {
-      ASSERT_TRUE(hmac_secret_mc_it->second.is_bytestring());
-      has_hmac_secret_mc = true;
-    }
-  }
-
-  EXPECT_TRUE(has_hmac_secret);
-  EXPECT_TRUE(has_hmac_secret_mc);
-
-  EXPECT_TRUE(
-      authenticator->registrations().contains(result.response->info->raw_id));
-}
-
-TEST_F(PINAuthenticatorImplTest, GetAssertion) {
-  typedef std::array<int, 3> UvRequirement;
-  typedef std::array<UvRequirement, 3> Expectations;
-  // kExpectedWithUISupport enumerates the expected behaviour when the embedder
-  // supports prompting the user for a PIN.
-  // clang-format off
-  const Expectations kExpectedWithUISupport = std::to_array<UvRequirement>({
-    //                   discouraged | preferred | required
-    /* No support */  {    kNoPIN,      kNoPIN,     kFailure },
-    /* PIN not set */ {    kNoPIN,      kNoPIN,     kFailure },
-    /* PIN set */     {    kNoPIN,      kUsePIN,    kUsePIN  },
-  });
-  // clang-format on
-
-  // kExpectedWithoutUISupport enumerates the expected behaviour when the
-  // embedder cannot prompt the user for a PIN.
-  // clang-format off
-  const Expectations kExpectedWithoutUISupport = std::to_array<UvRequirement>({
-    //                   discouraged | preferred | required
-    /* No support */  {    kNoPIN,      kNoPIN,     kFailure },
-    /* PIN not set */ {    kNoPIN,      kNoPIN,     kFailure },
-    /* PIN set */     {    kNoPIN,      kNoPIN,     kFailure },
-  });
-  // clang-format on
-
-  PublicKeyCredentialRequestOptionsPtr dummy_options = get_credential_options();
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      dummy_options->allow_credentials[0].id, kTestRelyingPartyId));
-
-  for (bool pin_uv_auth_token : {false, true}) {
-    for (bool ui_support : {false, true}) {
-      SCOPED_TRACE(::testing::Message() << "ui_support=" << ui_support);
-      const Expectations& expected =
-          ui_support ? kExpectedWithUISupport : kExpectedWithoutUISupport;
-      test_client_.supports_pin = ui_support;
-
-      for (int support_level = 0; support_level <= 2; support_level++) {
-        SCOPED_TRACE(kPINSupportDescription[support_level]);
-        for (const auto pin_protocol :
-             {device::PINUVAuthProtocol::kV1, device::PINUVAuthProtocol::kV2}) {
-          SCOPED_TRACE(testing::Message()
-                       << "support_level="
-                       << kPINSupportDescription[support_level]
-                       << ", pin_protocol=" << static_cast<int>(pin_protocol));
-          ConfigureVirtualDevice(pin_protocol, pin_uv_auth_token,
-                                 support_level);
-
-          for (int uv_level = 0; uv_level <= 2; uv_level++) {
-            SCOPED_TRACE(kUVDescription[uv_level]);
-
-            switch (expected[support_level][uv_level]) {
-              case kNoPIN:
-              case kFailure:
-                // No PIN prompts are expected.
-                test_client_.expected.clear();
-                break;
-
-              case kUsePIN:
-                // A single prompt to get the PIN is expected.
-                test_client_.expected = {
-                    {PINReason::kChallenge, kTestPIN16, 8}};
-                break;
-
-              default:
-                NOTREACHED();
-            }
-
-            GetAssertionResult result = AuthenticatorGetAssertion(
-                get_credential_options(kUVLevel[uv_level]));
-
-            switch (expected[support_level][uv_level]) {
-              case kFailure:
-                EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR,
-                          result.status);
-                break;
-
-              case kNoPIN:
-                EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-                EXPECT_FALSE(HasUV(result.response));
-                break;
-
-              case kUsePIN:
-                EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-                EXPECT_EQ(kTestPIN,
-                          virtual_device_factory_->mutable_state()->pin);
-                EXPECT_TRUE(HasUV(result.response));
-                break;
-
-              default:
-                NOTREACHED();
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-TEST_F(PINAuthenticatorImplTest, GetAssertionSoftLock) {
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-
-  PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      options->allow_credentials[0].id, kTestRelyingPartyId));
-
-  test_client_.expected = {{PINReason::kChallenge, u"wrong", 8},
-                           {PINReason::kChallenge, u"wrong", 7,
-                            device::kMinPinLength, PINError::kWrongPIN},
-                           {PINReason::kChallenge, u"wrong", 6,
-                            device::kMinPinLength, PINError::kWrongPIN}};
-  EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  EXPECT_EQ(5, virtual_device_factory_->mutable_state()->pin_retries);
-  EXPECT_TRUE(virtual_device_factory_->mutable_state()->soft_locked);
-  ASSERT_TRUE(test_client_.failure_reason.has_value());
-  EXPECT_EQ(InterestingFailureReason::kSoftPINBlock,
-            *test_client_.failure_reason);
-  VerifyGetAssertionOutcomeUkm(0, GetAssertionOutcome::kSoftPinBlock,
-                               AuthenticationRequestMode::kModalWebAuthn);
-}
-
-TEST_F(PINAuthenticatorImplTest, GetAssertionHardLock) {
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries = 1;
-
-  PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      options->allow_credentials[0].id, kTestRelyingPartyId));
-
-  test_client_.expected = {{PINReason::kChallenge, u"wrong", 1}};
-  EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  EXPECT_EQ(0, virtual_device_factory_->mutable_state()->pin_retries);
-  ASSERT_TRUE(test_client_.failure_reason.has_value());
-  EXPECT_EQ(InterestingFailureReason::kHardPINBlock,
-            *test_client_.failure_reason);
-  VerifyGetAssertionOutcomeUkm(0, GetAssertionOutcome::kHardPinBlock,
-                               AuthenticationRequestMode::kModalWebAuthn);
-}
-
-TEST_F(PINAuthenticatorImplTest, GetAssertionSkipPINTouch) {
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  int taps = 0;
-  virtual_device_factory_->mutable_state()->simulate_press_callback =
-      base::BindLambdaForTesting([&](device::VirtualFidoDevice* device) {
-        ++taps;
-        return true;
-      });
-  PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      options->allow_credentials[0].id, kTestRelyingPartyId));
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-  EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(taps, 1);
-}
-
-TEST_F(PINAuthenticatorImplTest, GetAssertionDontSkipPINTouch) {
-  // Create two devices. Both are candidates but only the second one will
-  // respond to touches.
-  auto discovery =
-      std::make_unique<device::test::MultipleVirtualFidoDeviceFactory>();
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_1;
-  device_1.config.pin_support = true;
-  device_1.state->simulate_press_callback =
-      base::BindRepeating([](VirtualFidoDevice* ignore) { return false; });
-  discovery->AddDevice(std::move(device_1));
-
-  int taps = 0;
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_2;
-  device_2.state->pin = kTestPIN;
-  device_2.config.pin_support = true;
-  device_2.state->simulate_press_callback =
-      base::BindLambdaForTesting([&](VirtualFidoDevice* ignore) {
-        ++taps;
-        return true;
-      });
-  PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-  ASSERT_TRUE(device_2.state->InjectRegistration(
-      options->allow_credentials[0].id, kTestRelyingPartyId));
-  discovery->AddDevice(std::move(device_2));
-
-  ReplaceDiscoveryFactory(std::move(discovery));
-
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-  EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(taps, 2);
-}
-
-TEST_F(PINAuthenticatorImplTest, GetAssertionAlwaysUv) {
-  // Test that if an authenticator is reporting alwaysUv = 1, UV is attempted
-  // even if the user verification requirement is discouraged.
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.always_uv = true;
-  config.u2f_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  PublicKeyCredentialRequestOptionsPtr options =
-      get_credential_options(device::UserVerificationRequirement::kDiscouraged);
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      options->allow_credentials[0].id, kTestRelyingPartyId));
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-
-  GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-TEST_F(PINAuthenticatorImplTest, MakeCredentialNoSupportedAlgorithm) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  for (int i = 0; i < 3; i++) {
-    SCOPED_TRACE(i);
-
-    test_client_.expected.clear();
-    bool expected_to_succeed = false;
-    if (i == 0) {
-      device::VirtualCtap2Device::Config config;
-      // The first config is a CTAP2 device that doesn't support the
-      // kInvalidForTesting algorithm. A dummy touch should be requested in this
-      // case.
-      virtual_device_factory_->SetCtap2Config(config);
-    } else if (i == 1) {
-      device::VirtualCtap2Device::Config config;
-      // The second config is a device with a PIN set that _does_ support the
-      // algorithm. Since the PIN is set, we might convert the makeCredential
-      // request to U2F, but shouldn't because the algorithm cannot be
-      // represented in U2F.
-      config.u2f_support = true;
-      config.pin_support = true;
-      config.advertised_algorithms = {
-          device::CoseAlgorithmIdentifier::kInvalidForTesting};
-      virtual_device_factory_->mutable_state()->pin = kTestPIN;
-      virtual_device_factory_->mutable_state()->pin_retries =
-          device::kMaxPinRetries;
-      virtual_device_factory_->SetCtap2Config(config);
-      test_client_.expected = {
-          {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-      // Since converting to U2F isn't possible, this will trigger a PIN prompt
-      // and succeed because the device does actually support the algorithm.
-      expected_to_succeed = true;
-    } else if (i == 2) {
-      // The third case is a plain U2F authenticator, which implicitly only
-      // supports ES256.
-      virtual_device_factory_->SetSupportedProtocol(
-          device::ProtocolVersion::kU2f);
-    }
-
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    // Set uv=discouraged so that U2F fallback is possible.
-    options->authenticator_selection->user_verification_requirement =
-        device::UserVerificationRequirement::kDiscouraged;
-    options->public_key_parameters =
-        GetTestPublicKeyCredentialParameters(static_cast<int32_t>(
-            device::CoseAlgorithmIdentifier::kInvalidForTesting));
-
-    EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-              expected_to_succeed ? AuthenticatorStatus::SUCCESS
-                                  : AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  }
-}
-
-TEST_F(PINAuthenticatorImplTest, PRFCreatedOnCTAP2) {
-  // Check that credential creation requests that include the PRF extension use
-  // CTAP2 if possible.
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  for (int i = 0; i < 3; i++) {
-    SCOPED_TRACE(i);
-
-    device::VirtualCtap2Device::Config config;
-    config.u2f_support = true;
-    config.pin_support = true;
-    config.hmac_secret_support = true;
-    virtual_device_factory_->mutable_state()->pin = kTestPIN;
-    virtual_device_factory_->mutable_state()->pin_retries =
-        device::kMaxPinRetries;
-
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    // Set uv=discouraged so that U2F fallback is possible.
-    options->authenticator_selection->user_verification_requirement =
-        device::UserVerificationRequirement::kDiscouraged;
-
-    if (i == 0) {
-      // Sanity check: request should fallback to U2F. (If it doesn't fallback
-      // to U2F then the PIN test infrastructure will CHECK because
-      // |test_client_.expected| is empty.)
-      test_client_.expected.clear();
-    } else if (i == 1) {
-      // If PRF is requested, the fallback to U2F should not happen because the
-      // PRF request is higher priority than avoiding a PIN prompt. (The PIN
-      // test infrastructure will CHECK if |expected| is set and not used.)
-      options->prf_enable = true;
-      test_client_.expected = {
-          {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-    } else {
-      // If PRF is requested, but the authenticator doesn't support it, then we
-      // should still use U2F.
-      options->prf_enable = true;
-      config.hmac_secret_support = false;
-      test_client_.expected.clear();
-    }
-
-    virtual_device_factory_->SetCtap2Config(config);
-
-    EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-              AuthenticatorStatus::SUCCESS);
-  }
-}
-
-// Test that pinUvAuthToken gets sent with every single batch of an exclude
-// list. If it wasn't, any batch after the first would be unable to match
-// credProtect=uvRequired credentials.
-TEST_F(PINAuthenticatorImplTest, ExcludeListBatchesIncludePinToken) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  // Set up a CTAP 2.1 authenticator with pinUvAuthToken and exclude list
-  // batching.
-  device::VirtualCtap2Device::Config config;
-  config.max_credential_id_length = kTestCredentialIdLength;
-  constexpr size_t kBatchSize = 10;
-  config.max_credential_count_in_list = kBatchSize;
-  config.pin_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_0,
-                           device::Ctap2Version::kCtap2_1};
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-
-  // Craft an exclude list that is large enough to trigger batched probing and
-  // includes one match for a credProtect=uvRequired credential.
-  auto test_credentials = GetTestCredentials(kBatchSize + 1);
-
-  device::VirtualFidoDevice::RegistrationData cred_protect_credential(
-      kTestRelyingPartyId);
-  cred_protect_credential.protection = device::CredProtect::kUVRequired;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      test_credentials.back().id, std::move(cred_protect_credential)));
-
-  // The request should fail because the exclude list matches.
-  PublicKeyCredentialCreationOptionsPtr options =
-      GetTestPublicKeyCredentialCreationOptions();
-  options->exclude_credentials = std::move(test_credentials);
-  EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-            AuthenticatorStatus::CREDENTIAL_EXCLUDED);
-}
-
-TEST_F(PINAuthenticatorImplTest, RemoveSecondAuthenticator) {
-  // Create two PIN-capable devices. Touch one of them to trigger a prompt for
-  // a PIN. Remove the other. Don't crash.
-  base::RepeatingCallback<void(bool)> disconnect_1, disconnect_2;
-
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_1;
-  device_1.state->pin = kTestPIN;
-  device_1.config.pin_support = true;
-  std::tie(disconnect_1, device_1.disconnect_events) =
-      device::FidoDiscoveryBase::EventStream<bool>::New();
-
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_2;
-  device_2.state->pin = kTestPIN;
-  device_2.config.pin_support = true;
-  std::tie(disconnect_2, device_2.disconnect_events) =
-      device::FidoDiscoveryBase::EventStream<bool>::New();
-
-  int callbacks = 0;
-  auto touch_callback = [&](int device_num) -> bool {
-    callbacks++;
-    if (callbacks == 1) {
-      // Wait for the other authenticator to be triggered.
-      return false;
-    } else if (callbacks == 2) {
-      // Touch authenticator to collect a PIN.
-      return true;
-    } else {
-      CHECK_EQ(callbacks, 3);
-
-      // Disconnect other authenticator then complete with a touch.
-      if (device_num == 1) {
-        disconnect_2.Run(false);
-      } else {
-        disconnect_1.Run(false);
-      }
-      return true;
-    }
-  };
-
-  device_1.state->simulate_press_callback = base::BindLambdaForTesting(
-      [&](VirtualFidoDevice* ignore) -> bool { return touch_callback(1); });
-  device_2.state->simulate_press_callback = base::BindLambdaForTesting(
-      [&](VirtualFidoDevice* ignore) -> bool { return touch_callback(2); });
-
-  auto discovery =
-      std::make_unique<device::test::MultipleVirtualFidoDeviceFactory>();
-  discovery->AddDevice(std::move(device_1));
-  discovery->AddDevice(std::move(device_2));
-  ReplaceDiscoveryFactory(std::move(discovery));
-
-  test_client_.expected = {
-      {PINReason::kChallenge, kTestPIN16, device::kMaxPinRetries}};
-  EXPECT_EQ(AuthenticatorMakeCredential().status, AuthenticatorStatus::SUCCESS);
-}
-
-TEST_F(PINAuthenticatorImplTest,
-       RemoveAuthenticatorDuringRegistrationPINPrompt) {
-  // Regression test for crbug.com/370000838: removing an authenticator while
-  // the PIN prompt was showing would crash.
-  base::RepeatingCallback<void(bool)> disconnect_1;
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_1;
-  device_1.state->pin = kTestPIN;
-  device_1.config.pin_support = true;
-  std::tie(disconnect_1, device_1.disconnect_events) =
-      device::FidoDiscoveryBase::EventStream<bool>::New();
-
-  auto discovery =
-      std::make_unique<device::test::MultipleVirtualFidoDeviceFactory>();
-  discovery->AddDevice(std::move(device_1));
-  ReplaceDiscoveryFactory(std::move(discovery));
-
-  test_client_.collect_pin_cb =
-      base::BindLambdaForTesting([&disconnect_1]() -> bool {
-        disconnect_1.Run(false);
-        return false;
-      });
-
-  EXPECT_EQ(AuthenticatorMakeCredential().status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-}
-
-TEST_F(PINAuthenticatorImplTest, RemoveAuthenticatorDuringAssertionPINPrompt) {
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  base::RepeatingCallback<void(bool)> disconnect_1;
-  device::test::MultipleVirtualFidoDeviceFactory::DeviceDetails device_1;
-  device_1.state->pin = kTestPIN;
-  device_1.config.pin_support = true;
-  std::tie(disconnect_1, device_1.disconnect_events) =
-      device::FidoDiscoveryBase::EventStream<bool>::New();
-
-  auto discovery =
-      std::make_unique<device::test::MultipleVirtualFidoDeviceFactory>();
-  discovery->AddDevice(std::move(device_1));
-  ReplaceDiscoveryFactory(std::move(discovery));
-
-  test_client_.collect_pin_cb =
-      base::BindLambdaForTesting([&disconnect_1]() -> bool {
-        disconnect_1.Run(false);
-        return false;
-      });
-
-  PublicKeyCredentialRequestOptionsPtr options =
-      GetTestPublicKeyCredentialRequestOptions();
-  options->user_verification = device::UserVerificationRequirement::kRequired;
-  EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-}
-
-TEST_F(PINAuthenticatorImplTest, AppIdExcludeExtensionWithPinRequiredError) {
-  // Some alwaysUv authenticators apply the alwaysUv logic even when up=false.
-  // That causes them to return `kCtap2ErrPinRequired` to appIdExclude probes
-  // which broke makeCredential at one point. See crbug.com/1443039.
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  device::VirtualCtap2Device::Config config;
-  config.always_uv = true;
-  config.always_uv_for_up_false = true;
-  config.pin_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  virtual_device_factory_->SetCtap2Config(config);
-
-  test_client_.expected = {{PINReason::kSet, kTestPIN16}};
-
-  PublicKeyCredentialCreationOptionsPtr options =
-      GetTestPublicKeyCredentialCreationOptions();
-  options->authenticator_selection->user_verification_requirement =
-      device::UserVerificationRequirement::kRequired;
-  options->appid_exclude = kTestOrigin1;
-  options->exclude_credentials = GetTestCredentials();
-
-  EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-}
-
-class InternalUVAuthenticatorImplTest : public UVAuthenticatorImplTest {
- public:
-  struct TestCase {
-    const bool fingerprints_enrolled;
-    const bool supports_pin;
-    const device::UserVerificationRequirement uv;
-  };
-
-  InternalUVAuthenticatorImplTest() = default;
-
-  InternalUVAuthenticatorImplTest(const InternalUVAuthenticatorImplTest&) =
-      delete;
-  InternalUVAuthenticatorImplTest& operator=(
-      const InternalUVAuthenticatorImplTest&) = delete;
-
-  void SetUp() override {
-    UVAuthenticatorImplTest::SetUp();
-    NavigateAndCommit(GURL(kTestOrigin1));
-  }
-
-  std::vector<TestCase> GetTestCases() {
-    std::vector<TestCase> test_cases;
-    for (const bool fingerprints_enrolled : {true, false}) {
-      for (const bool supports_pin : {true, false}) {
-        // Avoid just testing for PIN.
-        if (!fingerprints_enrolled && supports_pin) {
-          continue;
-        }
-        for (const auto uv : {device::UserVerificationRequirement::kDiscouraged,
-                              device::UserVerificationRequirement::kPreferred,
-                              device::UserVerificationRequirement::kRequired}) {
-          test_cases.push_back({fingerprints_enrolled, supports_pin, uv});
-        }
-      }
-    }
-    return test_cases;
-  }
-
-  void ConfigureDevice(const TestCase& test_case) {
-    device::VirtualCtap2Device::Config config;
-    config.internal_uv_support = true;
-    config.u2f_support = true;
-    config.pin_support = test_case.supports_pin;
-    virtual_device_factory_->mutable_state()->pin = kTestPIN;
-    virtual_device_factory_->mutable_state()->pin_retries =
-        device::kMaxPinRetries;
-    virtual_device_factory_->mutable_state()->fingerprints_enrolled =
-        test_case.fingerprints_enrolled;
-    virtual_device_factory_->SetCtap2Config(config);
-    SCOPED_TRACE(::testing::Message() << "fingerprints_enrolled="
-                                      << test_case.fingerprints_enrolled);
-    SCOPED_TRACE(::testing::Message()
-                 << "supports_pin=" << test_case.supports_pin);
-    SCOPED_TRACE(device::ToString(test_case.uv));
-  }
-};
-
-TEST_F(InternalUVAuthenticatorImplTest, MakeCredential) {
-  for (const auto test_case : GetTestCases()) {
-    ConfigureDevice(test_case);
-
-    auto options = make_credential_options(test_case.uv);
-    // UV cannot be satisfied without fingerprints.
-    const bool should_timeout =
-        !test_case.fingerprints_enrolled &&
-        test_case.uv == device::UserVerificationRequirement::kRequired;
-    if (should_timeout) {
-      options->timeout = base::Milliseconds(100);
-    }
-
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-
-    if (should_timeout) {
-      EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, result.status);
-    } else {
-      EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-      EXPECT_EQ(test_case.fingerprints_enrolled, HasUV(result.response));
-    }
-  }
-}
-
-// Test falling back to PIN for devices that support internal user verification
-// but not uv token.
-TEST_F(InternalUVAuthenticatorImplTest, MakeCredentialFallBackToPin) {
-  device::VirtualCtap2Device::Config config;
-  config.internal_uv_support = true;
-  config.pin_support = true;
-  config.user_verification_succeeds = false;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  auto options =
-      make_credential_options(device::UserVerificationRequirement::kRequired);
-
-  MakeCredentialResult result = AuthenticatorMakeCredential(std::move(options));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-}
-
-// Test making a credential on an authenticator that supports biometric
-// enrollment but has no fingerprints enrolled.
-TEST_F(InternalUVAuthenticatorImplTest, MakeCredentialInlineBioEnrollment) {
-  device::VirtualCtap2Device::Config config;
-  config.internal_uv_support = true;
-  config.pin_support = true;
-  config.user_verification_succeeds = true;
-  config.bio_enrollment_support = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = false;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  MakeCredentialResult result = AuthenticatorMakeCredential(
-      make_credential_options(device::UserVerificationRequirement::kRequired));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-  EXPECT_TRUE(test_client_.did_bio_enrollment);
-  EXPECT_TRUE(virtual_device_factory_->mutable_state()->fingerprints_enrolled);
-}
-
-// Test having an authenticator report an error during inline biometrics
-// enrollment. Regression test for crbug.com/410985009.
-TEST_F(InternalUVAuthenticatorImplTest,
-       MakeCredentialInlineBioEnrollmentError) {
-  device::VirtualCtap2Device::Config config;
-  config.internal_uv_support = true;
-  config.pin_support = true;
-  config.user_verification_succeeds = true;
-  config.bio_enrollment_support = true;
-  config.override_response_map
-      [device::CtapRequestCommand::kAuthenticatorBioEnrollment] =
-      std::make_pair(device::CtapDeviceResponseCode::kCtap2ErrUserActionTimeout,
-                     std::nullopt);
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = false;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  MakeCredentialResult result = AuthenticatorMakeCredential(
-      make_credential_options(device::UserVerificationRequirement::kRequired));
-
-  EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, result.status);
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-  EXPECT_TRUE(test_client_.did_bio_enrollment);
-  EXPECT_FALSE(virtual_device_factory_->mutable_state()->fingerprints_enrolled);
-}
-
-// Regression test for https://crbug.com/442489275.
-// Tests that removing the authenticator during bio enrollment does not leave a
-// dangling pointer.
-TEST_F(InternalUVAuthenticatorImplTest,
-       InlineBioEnrollmentRemoveAuthenticator) {
-  device::VirtualCtap2Device::Config config;
-  config.internal_uv_support = true;
-  config.pin_support = true;
-  config.user_verification_succeeds = true;
-  config.bio_enrollment_support = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = false;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  // Stall the biometric enrollment so we can disconnect the authenticator.
-  base::test::TestFuture<void> touch_fingerprint_future;
-  virtual_device_factory_->mutable_state()->simulate_press_callback =
-      base::BindLambdaForTesting([&](device::VirtualFidoDevice* device) {
-        touch_fingerprint_future.SetValue();
-        return false;
-      });
-
-  // Block the request on failure, otherwise the request ends immediately and
-  // the bug doesn't trigger.
-  test_client_.block_request_on_failure_once = true;
-
-  // Make a credential and wait for the touch.
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-  TestMakeCredentialFuture request_future;
-  authenticator->MakeCredential(
-      make_credential_options(device::UserVerificationRequirement::kRequired),
-      request_future.GetCallback());
-  ASSERT_TRUE(touch_fingerprint_future.Wait());
-
-  // Disconnect the device, which should clean up the bio enroller.
-  virtual_device_factory_->DisconnectDevice();
-
-  // Time the request out.
-  task_environment()->FastForwardBy(kTestTimeout);
-  ASSERT_TRUE(request_future.Wait());
-  // No crashes due to dangling pointers.
-}
-
-// Test making a credential skipping biometric enrollment during credential
-// creation.
-TEST_F(InternalUVAuthenticatorImplTest, MakeCredentialSkipInlineBioEnrollment) {
-  test_client_.cancel_bio_enrollment = true;
-
-  device::VirtualCtap2Device::Config config;
-  config.internal_uv_support = true;
-  config.pin_support = true;
-  config.user_verification_succeeds = true;
-  config.bio_enrollment_support = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = false;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  MakeCredentialResult result = AuthenticatorMakeCredential(
-      make_credential_options(device::UserVerificationRequirement::kRequired));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-  EXPECT_TRUE(test_client_.did_bio_enrollment);
-  EXPECT_FALSE(virtual_device_factory_->mutable_state()->fingerprints_enrolled);
-}
-
-TEST_F(InternalUVAuthenticatorImplTest, MakeCredUvNotRqd) {
-  // Test that on an authenticator with the makeCredUvNotRqd option enabled,
-  // non-discoverable credentials can be created without requiring UV or a PIN.
-  for (bool discoverable : {false, true}) {
-    for (bool request_uv : {false, true}) {
-      SCOPED_TRACE(testing::Message() << "discoverable=" << discoverable
-                                      << " request_uv=" << request_uv);
-
-      test_client_.web_authentication_delegate.supports_resident_keys = true;
-      ResetVirtualDevice();
-      device::VirtualCtap2Device::Config config;
-      config.u2f_support = true;
-      config.internal_uv_support = true;
-      config.user_verification_succeeds = true;
-      config.pin_support = true;
-      config.resident_key_support = true;
-      config.pin_uv_auth_token_support = true;
-      config.allow_non_resident_credential_creation_without_uv = true;
-      config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-      virtual_device_factory_->SetCtap2Config(config);
-      virtual_device_factory_->mutable_state()->pin = kTestPIN;
-      virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-
-      PublicKeyCredentialCreationOptionsPtr request = make_credential_options();
-      request->authenticator_selection->user_verification_requirement =
-          request_uv ? device::UserVerificationRequirement::kPreferred
-                     : device::UserVerificationRequirement::kDiscouraged;
-      request->authenticator_selection->resident_key =
-          discoverable ? device::ResidentKeyRequirement::kPreferred
-                       : device::ResidentKeyRequirement::kDiscouraged;
-
-      MakeCredentialResult result =
-          AuthenticatorMakeCredential(std::move(request));
-      EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-      EXPECT_EQ(HasUV(result.response), discoverable || request_uv);
-      EXPECT_FALSE(test_client_.collected_pin);
-      // Requests shouldn't fall back to creating U2F credentials.
-      EXPECT_FALSE(virtual_device_factory_->mutable_state()
-                       ->registrations.begin()
-                       ->second.is_u2f);
-    }
-  }
-}
-
-TEST_F(InternalUVAuthenticatorImplTest, GetAssertion) {
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  for (const auto test_case : GetTestCases()) {
-    ConfigureDevice(test_case);
-    // Without a fingerprint enrolled we assume that a UV=required request
-    // cannot be satisfied by an authenticator that cannot do UV. It is
-    // possible for a credential to be created without UV and then later
-    // asserted with UV=required, but that would be bizarre behaviour from
-    // an RP and we currently don't worry about it.
-    const bool should_be_unrecognized =
-        !test_case.fingerprints_enrolled &&
-        test_case.uv == device::UserVerificationRequirement::kRequired;
-
-    GetAssertionResult result =
-        AuthenticatorGetAssertion(get_credential_options(test_case.uv));
-
-    if (should_be_unrecognized) {
-      EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, result.status);
-    } else {
-      EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-      EXPECT_EQ(
-          test_case.fingerprints_enrolled &&
-              test_case.uv != device::UserVerificationRequirement::kDiscouraged,
-          HasUV(result.response));
-    }
-  }
-}
-
-// Test falling back to PIN for devices that support internal user verification
-// but not uv token.
-TEST_F(InternalUVAuthenticatorImplTest, GetAssertionFallbackToPIN) {
-  device::VirtualCtap2Device::Config config;
-  config.internal_uv_support = true;
-  config.pin_support = true;
-  config.user_verification_succeeds = false;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  GetAssertionResult result = AuthenticatorGetAssertion(
-      get_credential_options(device::UserVerificationRequirement::kRequired));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-}
-
-class UVTokenAuthenticatorImplTest : public UVAuthenticatorImplTest {
- public:
-  UVTokenAuthenticatorImplTest() = default;
-  UVTokenAuthenticatorImplTest(const UVTokenAuthenticatorImplTest&) = delete;
-
-  void SetUp() override {
-    UVAuthenticatorImplTest::SetUp();
-    device::VirtualCtap2Device::Config config;
-    config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-    config.internal_uv_support = true;
-    config.pin_uv_auth_token_support = true;
-    virtual_device_factory_->SetCtap2Config(config);
-    NavigateAndCommit(GURL(kTestOrigin1));
-  }
-};
-
-TEST_F(UVTokenAuthenticatorImplTest, GetAssertionUVToken) {
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  for (const auto fingerprints_enrolled : {false, true}) {
-    SCOPED_TRACE(::testing::Message()
-                 << "fingerprints_enrolled=" << fingerprints_enrolled);
-    virtual_device_factory_->mutable_state()->fingerprints_enrolled =
-        fingerprints_enrolled;
-
-    for (auto uv : {device::UserVerificationRequirement::kDiscouraged,
-                    device::UserVerificationRequirement::kPreferred,
-                    device::UserVerificationRequirement::kRequired}) {
-      SCOPED_TRACE(device::ToString(uv));
-
-      // Without a fingerprint enrolled we assume that a UV=required request
-      // cannot be satisfied by an authenticator that cannot do UV. It is
-      // possible for a credential to be created without UV and then later
-      // asserted with UV=required, but that would be bizarre behaviour from
-      // an RP and we currently don't worry about it.
-      const bool should_be_unrecognized =
-          !fingerprints_enrolled &&
-          uv == device::UserVerificationRequirement::kRequired;
-
-      GetAssertionResult result =
-          AuthenticatorGetAssertion(get_credential_options(uv));
-
-      if (should_be_unrecognized) {
-        EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, result.status);
-      } else {
-        EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-        EXPECT_EQ(fingerprints_enrolled &&
-                      uv != device::UserVerificationRequirement::kDiscouraged,
-                  HasUV(result.response));
-      }
-    }
-  }
-}
-
-// Test exhausting all internal user verification attempts on an authenticator
-// that does not support PINs.
-TEST_F(UVTokenAuthenticatorImplTest, GetAssertionUvFails) {
-  device::VirtualCtap2Device::Config config;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  config.internal_uv_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.user_verification_succeeds = false;
-  config.pin_support = false;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  int expected_retries = 5;
-  virtual_device_factory_->mutable_state()->uv_retries = expected_retries;
-  virtual_device_factory_->mutable_state()->simulate_press_callback =
-      base::BindLambdaForTesting([&](device::VirtualFidoDevice* device) {
-        EXPECT_EQ(--expected_retries,
-                  virtual_device_factory_->mutable_state()->uv_retries);
-        return true;
-      });
-
-  EXPECT_EQ(AuthenticatorGetAssertion(get_credential_options()).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  VerifyGetAssertionOutcomeUkm(0, GetAssertionOutcome::kUvNotSupported,
-                               AuthenticationRequestMode::kModalWebAuthn);
-  EXPECT_EQ(0, expected_retries);
-}
-
-// Test exhausting all internal user verification attempts on an authenticator
-// that supports PINs.
-TEST_F(UVTokenAuthenticatorImplTest, GetAssertionFallBackToPin) {
-  device::VirtualCtap2Device::Config config;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  config.internal_uv_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.user_verification_succeeds = false;
-  config.pin_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  int taps = 0;
-  virtual_device_factory_->mutable_state()->uv_retries = 5;
-  virtual_device_factory_->mutable_state()->simulate_press_callback =
-      base::BindLambdaForTesting([&](device::VirtualFidoDevice* device) {
-        ++taps;
-        return true;
-      });
-
-  EXPECT_EQ(AuthenticatorGetAssertion(get_credential_options()).status,
-            AuthenticatorStatus::SUCCESS);
-  // 5 retries + 1 tap for the actual get assertion request.
-  EXPECT_EQ(taps, 6);
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-  EXPECT_EQ(5, virtual_device_factory_->mutable_state()->uv_retries);
-}
-
-// Tests that a device supporting UV token with UV blocked at the start of a get
-// assertion request gets a touch and then falls back to PIN.
-TEST_F(UVTokenAuthenticatorImplTest, GetAssertionUvBlockedFallBackToPin) {
-  device::VirtualCtap2Device::Config config;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  config.internal_uv_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.user_verification_succeeds = false;
-  config.pin_support = true;
-
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->uv_retries = 0;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  EXPECT_EQ(AuthenticatorGetAssertion(get_credential_options()).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-  EXPECT_EQ(5, virtual_device_factory_->mutable_state()->uv_retries);
-}
-
-TEST_F(UVTokenAuthenticatorImplTest, MakeCredentialUVToken) {
-  for (const auto fingerprints_enrolled : {false, true}) {
-    SCOPED_TRACE(::testing::Message()
-                 << "fingerprints_enrolled=" << fingerprints_enrolled);
-    virtual_device_factory_->mutable_state()->fingerprints_enrolled =
-        fingerprints_enrolled;
-
-    for (const auto uv : {device::UserVerificationRequirement::kDiscouraged,
-                          device::UserVerificationRequirement::kPreferred,
-                          device::UserVerificationRequirement::kRequired}) {
-      SCOPED_TRACE(device::ToString(uv));
-
-      // UV cannot be satisfied without fingerprints.
-      const bool should_timeout =
-          !fingerprints_enrolled &&
-          uv == device::UserVerificationRequirement::kRequired;
-
-      if (should_timeout) {
-        EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR,
-                  AuthenticatorMakeCredentialAndWaitForTimeout(
-                      make_credential_options(uv))
-                      .status);
-      } else {
-        MakeCredentialResult result =
-            AuthenticatorMakeCredential(make_credential_options(uv));
-        EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-        EXPECT_EQ(fingerprints_enrolled, HasUV(result.response));
-      }
-    }
-  }
-}
-
-// Test exhausting all internal user verification attempts on an authenticator
-// that does not support PINs.
-TEST_F(UVTokenAuthenticatorImplTest, MakeCredentialUvFails) {
-  device::VirtualCtap2Device::Config config;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  config.internal_uv_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.user_verification_succeeds = false;
-  config.pin_support = false;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  int expected_retries = 5;
-  virtual_device_factory_->mutable_state()->uv_retries = expected_retries;
-  virtual_device_factory_->mutable_state()->simulate_press_callback =
-      base::BindLambdaForTesting([&](device::VirtualFidoDevice* device) {
-        EXPECT_EQ(--expected_retries,
-                  virtual_device_factory_->mutable_state()->uv_retries);
-        return true;
-      });
-
-  EXPECT_EQ(AuthenticatorMakeCredential(make_credential_options()).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  EXPECT_EQ(0, expected_retries);
-}
-
-// Test exhausting all internal user verification attempts on an authenticator
-// that supports PINs.
-TEST_F(UVTokenAuthenticatorImplTest, MakeCredentialFallBackToPin) {
-  device::VirtualCtap2Device::Config config;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  config.internal_uv_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.user_verification_succeeds = false;
-  config.pin_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  int taps = 0;
-  virtual_device_factory_->mutable_state()->uv_retries = 5;
-  virtual_device_factory_->mutable_state()->simulate_press_callback =
-      base::BindLambdaForTesting([&](device::VirtualFidoDevice* device) {
-        ++taps;
-        return true;
-      });
-
-  EXPECT_EQ(AuthenticatorMakeCredential(make_credential_options()).status,
-            AuthenticatorStatus::SUCCESS);
-  // 5 retries + 1 tap for the actual get assertion request.
-  EXPECT_EQ(taps, 6);
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-  EXPECT_EQ(5, virtual_device_factory_->mutable_state()->uv_retries);
-}
-
-// Tests that a device supporting UV token with UV blocked at the start of a get
-// assertion request gets a touch and then falls back to PIN.
-TEST_F(UVTokenAuthenticatorImplTest, MakeCredentialUvBlockedFallBackToPin) {
-  device::VirtualCtap2Device::Config config;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  config.internal_uv_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.user_verification_succeeds = false;
-  config.pin_support = true;
-
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->uv_retries = 0;
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      get_credential_options()->allow_credentials[0].id, kTestRelyingPartyId));
-
-  EXPECT_EQ(AuthenticatorMakeCredential(make_credential_options()).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(test_client_.collected_pin);
-  EXPECT_EQ(device::kMinPinLength, test_client_.min_pin_length);
-  EXPECT_EQ(5, virtual_device_factory_->mutable_state()->uv_retries);
-}
-
 class BlockingAuthenticatorRequestDelegate
     : public DefaultAuthenticatorRequestClientDelegate {
  public:
@@ -6979,3214 +4825,6 @@ TEST_F(BlockingDelegateAuthenticatorImplTest, PostCancelMessage) {
             AuthenticatorStatus::CREDENTIAL_EXCLUDED);
 }
 
-// ResidentKeyTestAuthenticatorRequestDelegate is a delegate that:
-//   a) always returns |kTestPIN| when asked for a PIN.
-//   b) sorts potential resident-key accounts by user ID, maps them to a string
-//      form ("<hex user ID>:<user name>:<display name>"), joins the strings
-//      with "/", and compares the result against |expected_accounts|.
-//   c) auto-selects the account with the user ID matching |selected_user_id|.
-class ResidentKeyTestAuthenticatorRequestDelegate
-    : public DefaultAuthenticatorRequestClientDelegate {
- public:
-  struct Config {
-    // A string representation of the accounts expected to be passed to
-    // `SelectAccount()`.
-    std::string expected_accounts;
-
-    // The user ID of the account that should be selected by `SelectAccount()`.
-    std::vector<uint8_t> selected_user_id;
-
-    // Indicates whether `SetUIPresentation(kAutofill)` is expected to be
-    // called.
-    bool expect_conditional = false;
-
-    // Indicates whether `RegisterActionCallbacks()` should run the cancel UI
-    // timeout callback.
-    bool run_cancel_ui_timeout_callback = false;
-
-    // If set, indicates that `DoesBlockRequestOnFailure()` is expected to be
-    // called with this value.
-    std::optional<AuthenticatorRequestClientDelegate::InterestingFailureReason>
-        expected_failure_reason;
-
-    // If set, indicates that the `AccountPreselectCallback` should be invoked
-    // with this credential ID at the beginning of the request.
-    // `preselected_authenticator_id` contains the authenticator ID to which the
-    // request should be dispatched in this case.
-    std::optional<std::vector<uint8_t>> preselected_credential_id;
-    std::optional<std::string> preselected_authenticator_id;
-  };
-
-  explicit ResidentKeyTestAuthenticatorRequestDelegate(Config config)
-      : config_(std::move(config)) {}
-
-  ~ResidentKeyTestAuthenticatorRequestDelegate() override {
-    CHECK(!config_.expect_conditional || expect_conditional_satisfied_)
-        << "SetUIPresentation(kAutofill) expected but not called";
-    DCHECK(!config_.expected_failure_reason ||
-           expected_failure_reason_satisfied_)
-        << "DoesRequestBlockOnFailure() expected but not called";
-  }
-
-  ResidentKeyTestAuthenticatorRequestDelegate(
-      const ResidentKeyTestAuthenticatorRequestDelegate&) = delete;
-  ResidentKeyTestAuthenticatorRequestDelegate& operator=(
-      const ResidentKeyTestAuthenticatorRequestDelegate&) = delete;
-
-  bool SupportsPIN() const override { return true; }
-
-  void CollectPIN(
-      CollectPINOptions options,
-      base::OnceCallback<void(std::u16string)> provide_pin_cb) override {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(std::move(provide_pin_cb), kTestPIN16));
-  }
-
-  void FinishCollectToken() override {}
-
-  void RegisterActionCallbacks(
-      base::OnceClosure cancel_callback,
-      base::OnceClosure immediate_not_found_callback,
-      base::RepeatingClosure start_over_callback,
-      AccountPreselectedCallback account_preselected_callback,
-      PasswordSelectedCallback password_selected_callback,
-      device::FidoRequestHandlerBase::RequestCallback request_callback,
-      base::OnceClosure cancel_ui_timeout_callback,
-      base::RepeatingClosure bluetooth_adapter_power_on_callback,
-      base::RepeatingCallback<
-          void(device::FidoRequestHandlerBase::BlePermissionCallback)>
-          ble_status_callback) override {
-    account_preselected_callback_ = account_preselected_callback;
-    request_callback_ = request_callback;
-    if (config_.run_cancel_ui_timeout_callback) {
-      std::move(cancel_ui_timeout_callback).Run();
-    }
-  }
-
-  void SelectAccount(
-      std::vector<device::AuthenticatorGetAssertionResponse> responses,
-      base::OnceCallback<void(device::AuthenticatorGetAssertionResponse)>
-          callback) override {
-    std::sort(responses.begin(), responses.end(),
-              [](const device::AuthenticatorGetAssertionResponse& a,
-                 const device::AuthenticatorGetAssertionResponse& b) {
-                return a.user_entity->id < b.user_entity->id;
-              });
-
-    std::vector<std::string> string_reps;
-    std::ranges::transform(
-        responses, std::back_inserter(string_reps),
-        [](const device::AuthenticatorGetAssertionResponse& response) {
-          const device::PublicKeyCredentialUserEntity& user =
-              response.user_entity.value();
-          return base::HexEncode(user.id) + ":" + user.name.value_or("") + ":" +
-                 user.display_name.value_or("");
-        });
-
-    EXPECT_EQ(config_.expected_accounts, base::JoinString(string_reps, "/"));
-
-    const auto selected = std::ranges::find(
-        responses, config_.selected_user_id,
-        [](const device::AuthenticatorGetAssertionResponse& response) {
-          return response.user_entity->id;
-        });
-    ASSERT_TRUE(selected != responses.end());
-
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(std::move(callback), std::move(*selected)));
-  }
-
-  bool DoesBlockRequestOnFailure(InterestingFailureReason reason) override {
-    if (config_.expected_failure_reason) {
-      EXPECT_EQ(*config_.expected_failure_reason, reason);
-      expected_failure_reason_satisfied_ = true;
-    }
-    return AuthenticatorRequestClientDelegate::DoesBlockRequestOnFailure(
-        reason);
-  }
-
-  void SetUIPresentation(UIPresentation ui_presentation) override {
-    if (config_.expect_conditional) {
-      EXPECT_EQ(ui_presentation, UIPresentation::kAutofill);
-    } else {
-      EXPECT_TRUE(ui_presentation == UIPresentation::kModal ||
-                  ui_presentation == UIPresentation::kModalImmediate);
-    }
-    EXPECT_TRUE(!expect_conditional_satisfied_);
-    expect_conditional_satisfied_ = true;
-  }
-
-  bool EmbedderControlsAuthenticatorDispatch(
-      const device::FidoAuthenticator& authenticator) override {
-    // Don't instantly dispatch platform authenticator requests if the test is
-    // exercising platform credential preselection.
-    // `OnTransportAvailabilityEnumerated()` will run the `request_callback_` in
-    // this case to mimic behavior of the real UI.
-    return authenticator.AuthenticatorTransport() ==
-               device::FidoTransportProtocol::kInternal &&
-           config_.preselected_credential_id;
-  }
-
-  void OnTransportAvailabilityEnumerated(
-      device::FidoRequestHandlerBase::TransportAvailabilityInfo info) override {
-    if (config_.preselected_credential_id) {
-      DCHECK(config_.preselected_authenticator_id);
-      EXPECT_EQ(info.has_platform_authenticator_credential,
-                device::FidoRequestHandlerBase::RecognizedCredential::
-                    kHasRecognizedCredential);
-      const auto cred = std::ranges::find(
-          info.recognized_credentials, *config_.preselected_credential_id,
-          &device::DiscoverableCredentialMetadata::cred_id);
-      ASSERT_NE(cred, info.recognized_credentials.end());
-      std::move(account_preselected_callback_).Run(*cred);
-      request_callback_.Run(*config_.preselected_authenticator_id);
-    }
-  }
-
- private:
-  const Config config_;
-  bool expect_conditional_satisfied_ = false;
-  bool expected_failure_reason_satisfied_ = false;
-  device::FidoRequestHandlerBase::RequestCallback request_callback_;
-  AccountPreselectedCallback account_preselected_callback_;
-  base::OnceClosure cancel_ui_timeout_callback_;
-};
-
-class ResidentKeyTestAuthenticatorContentBrowserClient
-    : public ContentBrowserClient {
- public:
-  ResidentKeyTestAuthenticatorContentBrowserClient() {
-    web_authentication_delegate.supports_resident_keys = true;
-  }
-
-  WebAuthenticationDelegate* GetWebAuthenticationDelegate() override {
-    return &web_authentication_delegate;
-  }
-
-  std::unique_ptr<AuthenticatorRequestClientDelegate>
-  GetWebAuthenticationRequestDelegate(
-      RenderFrameHost* render_frame_host) override {
-    return std::make_unique<ResidentKeyTestAuthenticatorRequestDelegate>(
-        delegate_config);
-  }
-
-  TestWebAuthenticationDelegate web_authentication_delegate;
-
-  ResidentKeyTestAuthenticatorRequestDelegate::Config delegate_config;
-};
-
-class ResidentKeyAuthenticatorImplTest : public UVAuthenticatorImplTest {
- public:
-  ResidentKeyAuthenticatorImplTest(const ResidentKeyAuthenticatorImplTest&) =
-      delete;
-  ResidentKeyAuthenticatorImplTest& operator=(
-      const ResidentKeyAuthenticatorImplTest&) = delete;
-
- protected:
-  ResidentKeyAuthenticatorImplTest() = default;
-
-  void SetUp() override {
-    UVAuthenticatorImplTest::SetUp();
-    old_client_ = SetBrowserClientForTesting(&test_client_);
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    config.resident_key_support = true;
-    virtual_device_factory_->SetCtap2Config(config);
-    virtual_device_factory_->mutable_state()->pin = kTestPIN;
-    virtual_device_factory_->mutable_state()->pin_retries =
-        device::kMaxPinRetries;
-    NavigateAndCommit(GURL(kTestOrigin1));
-  }
-
-  void TearDown() override {
-    SetBrowserClientForTesting(old_client_);
-    UVAuthenticatorImplTest::TearDown();
-  }
-
-  static PublicKeyCredentialCreationOptionsPtr make_credential_options(
-      device::ResidentKeyRequirement resident_key =
-          device::ResidentKeyRequirement::kRequired) {
-    PublicKeyCredentialCreationOptionsPtr options =
-        UVAuthenticatorImplTest::make_credential_options();
-    options->authenticator_selection->resident_key = resident_key;
-    options->user.id = {1, 2, 3, 4};
-    return options;
-  }
-
-  static PublicKeyCredentialRequestOptionsPtr get_credential_options() {
-    PublicKeyCredentialRequestOptionsPtr options =
-        UVAuthenticatorImplTest::get_credential_options();
-    options->allow_credentials.clear();
-    return options;
-  }
-
-  ResidentKeyTestAuthenticatorContentBrowserClient test_client_;
-
- private:
-  raw_ptr<ContentBrowserClient> old_client_ = nullptr;
-};
-
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialRkRequired) {
-  for (const bool internal_uv : {false, true}) {
-    SCOPED_TRACE(::testing::Message() << "internal_uv=" << internal_uv);
-
-    if (internal_uv) {
-      device::VirtualCtap2Device::Config config;
-      config.resident_key_support = true;
-      config.internal_uv_support = true;
-      virtual_device_factory_->SetCtap2Config(config);
-      virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-    }
-
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(make_credential_options());
-
-    EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(HasUV(result.response));
-    ASSERT_EQ(1u,
-              virtual_device_factory_->mutable_state()->registrations.size());
-    const device::VirtualFidoDevice::RegistrationData& registration =
-        virtual_device_factory_->mutable_state()->registrations.begin()->second;
-    EXPECT_TRUE(registration.is_resident);
-    ASSERT_TRUE(registration.user.has_value());
-    const auto options = make_credential_options();
-    EXPECT_EQ(options->user.name, registration.user->name);
-    EXPECT_EQ(options->user.display_name, registration.user->display_name);
-    EXPECT_EQ(options->user.id, registration.user->id);
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialRkPreferred) {
-  for (const bool supports_rk : {false, true}) {
-    SCOPED_TRACE(::testing::Message() << "supports_rk=" << supports_rk);
-    ResetVirtualDevice();
-
-    device::VirtualCtap2Device::Config config;
-    config.internal_uv_support = true;
-    config.resident_key_support = supports_rk;
-    virtual_device_factory_->SetCtap2Config(config);
-    virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-
-    MakeCredentialResult result = AuthenticatorMakeCredential(
-        make_credential_options(device::ResidentKeyRequirement::kPreferred));
-
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(HasUV(result.response));
-    ASSERT_EQ(1u,
-              virtual_device_factory_->mutable_state()->registrations.size());
-    const device::VirtualFidoDevice::RegistrationData& registration =
-        virtual_device_factory_->mutable_state()->registrations.begin()->second;
-    EXPECT_EQ(registration.is_resident, supports_rk);
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialRkPreferredStorageFull) {
-  // Making a credential on an authenticator with full storage falls back to
-  // making a non-resident key.
-  for (bool is_ctap_2_1 : {false, true}) {
-    ResetVirtualDevice();
-
-    size_t num_taps = 0;
-    virtual_device_factory_->mutable_state()->simulate_press_callback =
-        base::BindLambdaForTesting(
-            [&num_taps](device::VirtualFidoDevice* device) {
-              num_taps++;
-              return true;
-            });
-
-    device::VirtualCtap2Device::Config config;
-    if (is_ctap_2_1) {
-      config.ctap2_versions = {std::begin(device::kCtap2Versions2_1),
-                               std::end(device::kCtap2Versions2_1)};
-    }
-
-    config.internal_uv_support = true;
-    config.resident_key_support = true;
-    config.resident_credential_storage = 0;
-    virtual_device_factory_->SetCtap2Config(config);
-    virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-
-    MakeCredentialResult result = AuthenticatorMakeCredential(
-        make_credential_options(device::ResidentKeyRequirement::kPreferred));
-
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(HasUV(result.response));
-    ASSERT_EQ(1u,
-              virtual_device_factory_->mutable_state()->registrations.size());
-    const device::VirtualFidoDevice::RegistrationData& registration =
-        virtual_device_factory_->mutable_state()->registrations.begin()->second;
-    EXPECT_EQ(registration.is_resident, false);
-    // In CTAP 2.0, the first request with rk=false fails due to exhausted
-    // storage and then needs to be retried with rk=false, requiring a second
-    // tap. In 2.1 remaining storage capacity can be checked up front such that
-    // the request is sent with rk=false right away.
-    EXPECT_EQ(num_taps, is_ctap_2_1 ? 1u : 2u);
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest,
-       MakeCredentialRkPreferredStorageFull_LargeBlob) {
-  device::VirtualCtap2Device::Config config;
-  config.ctap2_versions = {std::begin(device::kCtap2Versions2_1),
-                           std::end(device::kCtap2Versions2_1)};
-  config.internal_uv_support = true;
-  config.resident_key_support = true;
-  config.resident_credential_storage = 0;
-  config.large_blob_support = true;
-  config.pin_uv_auth_token_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  {
-    PublicKeyCredentialCreationOptionsPtr options =
-        make_credential_options(device::ResidentKeyRequirement::kPreferred);
-    options->large_blob_enable = device::LargeBlobSupport::kRequired;
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-    EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, result.status);
-  }
-  {
-    PublicKeyCredentialCreationOptionsPtr options =
-        make_credential_options(device::ResidentKeyRequirement::kPreferred);
-    options->large_blob_enable = device::LargeBlobSupport::kPreferred;
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(result.response->echo_large_blob);
-    EXPECT_FALSE(result.response->supports_large_blob);
-    EXPECT_EQ(1u,
-              virtual_device_factory_->mutable_state()->registrations.size());
-    const device::VirtualFidoDevice::RegistrationData& registration =
-        virtual_device_factory_->mutable_state()->registrations.begin()->second;
-    EXPECT_FALSE(registration.is_resident);
-    EXPECT_FALSE(registration.large_blob);
-    EXPECT_FALSE(registration.large_blob_key);
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialRkPreferredSetsPIN) {
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.internal_uv_support = false;
-  config.resident_key_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->pin = "";
-
-  MakeCredentialResult result = AuthenticatorMakeCredential(
-      make_credential_options(device::ResidentKeyRequirement::kPreferred));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-  ASSERT_EQ(1u, virtual_device_factory_->mutable_state()->registrations.size());
-  const device::VirtualFidoDevice::RegistrationData& registration =
-      virtual_device_factory_->mutable_state()->registrations.begin()->second;
-  EXPECT_EQ(registration.is_resident, true);
-  EXPECT_EQ(virtual_device_factory_->mutable_state()->pin, kTestPIN);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, StorageFull) {
-  device::VirtualCtap2Device::Config config;
-  config.resident_key_support = true;
-  config.internal_uv_support = true;
-  config.resident_credential_storage = 1;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-
-  // Add a resident key to fill the authenticator.
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 1, 1, 1}}, "test@example.com", "Test User"));
-
-  test_client_.delegate_config.expected_failure_reason =
-      AuthenticatorRequestClientDelegate::InterestingFailureReason::
-          kStorageFull;
-  EXPECT_EQ(AuthenticatorMakeCredential(make_credential_options()).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  VerifyMakeCredentialOutcomeUkm(0, MakeCredentialOutcome::kStorageFull,
-                                 AuthenticationRequestMode::kModalWebAuthn);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest,
-       MakeCredentialEmptyFields_SecurityKey) {
-  VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.resident_key_support = true;
-  config.reject_empty_display_name = true;
-  virtual_device_factory_->SetCtap2Config(std::move(config));
-  virtual_device_factory_->SetTransport(
-      device::FidoTransportProtocol::kUsbHumanInterfaceDevice);
-
-  PublicKeyCredentialCreationOptionsPtr options = make_credential_options();
-
-  // This value is perfectly legal, but our VirtualCtap2Device simulates
-  // some security keys in rejecting empty values. CBOR serialisation should
-  // omit these values rather than send empty ones.
-  options->user.display_name = "";
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS,
-            AuthenticatorMakeCredential(std::move(options)).status);
-}
-
-// Regression test for crbug.com/346835891.
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialEmptyFields_Phone) {
-  // iPhones reject a request with a missing display name.
-  VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.resident_key_support = true;
-  config.reject_missing_display_name = true;
-  virtual_device_factory_->SetCtap2Config(std::move(config));
-  virtual_device_factory_->SetTransport(device::FidoTransportProtocol::kHybrid);
-
-  PublicKeyCredentialCreationOptionsPtr options = make_credential_options();
-  options->user.display_name = "";
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS,
-            AuthenticatorMakeCredential(std::move(options)).status);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionSingleNoPII) {
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-  // |SelectAccount| should not be called when there's only a single response
-  // with no identifying user info because the UI is bad in that case: we can
-  // only display the single choice of "Unknown user".
-  test_client_.delegate_config.expected_accounts = "<invalid>";
-  GetAssertionResult result =
-      AuthenticatorGetAssertion(get_credential_options());
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionUserSelected) {
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, "Test", "User"));
-
-  for (const bool internal_account_chooser : {false, true}) {
-    SCOPED_TRACE(internal_account_chooser);
-
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    config.resident_key_support = true;
-    config.internal_account_chooser = internal_account_chooser;
-    virtual_device_factory_->SetCtap2Config(config);
-
-    // |SelectAccount| should not be called when userSelected is set.
-    if (internal_account_chooser) {
-      test_client_.delegate_config.expected_accounts = "<invalid>";
-    } else {
-      test_client_.delegate_config.expected_accounts = "01020304:Test:User";
-      test_client_.delegate_config.selected_user_id = {1, 2, 3, 4};
-    }
-    GetAssertionResult result =
-        AuthenticatorGetAssertion(get_credential_options());
-
-    EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(HasUV(result.response));
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionSingleWithPII) {
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, "Test User"));
-
-  // |SelectAccount| should be called when PII is available.
-  test_client_.delegate_config.expected_accounts = "01020304::Test User";
-  test_client_.delegate_config.selected_user_id = {1, 2, 3, 4};
-  GetAssertionResult result =
-      AuthenticatorGetAssertion(get_credential_options());
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionMulti) {
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, "test@example.com", "Test User"));
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 2}}, kTestRelyingPartyId,
-      /*user_id=*/{{5, 6, 7, 8}}, "test2@example.com", "Test User 2"));
-
-  test_client_.delegate_config.expected_accounts =
-      "01020304:test@example.com:Test User/"
-      "05060708:test2@example.com:Test User 2";
-  test_client_.delegate_config.selected_user_id = {1, 2, 3, 4};
-
-  GetAssertionResult result =
-      AuthenticatorGetAssertion(get_credential_options());
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionUVDiscouraged) {
-  device::VirtualCtap2Device::Config config;
-  config.resident_key_support = true;
-  config.internal_uv_support = true;
-  config.u2f_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-  // |SelectAccount| should not be called when there's only a single response
-  // without identifying information.
-  test_client_.delegate_config.expected_accounts = "<invalid>";
-  PublicKeyCredentialRequestOptionsPtr options(get_credential_options());
-  options->user_verification =
-      device::UserVerificationRequirement::kDiscouraged;
-
-  GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  // The UV=discouraged should have been ignored for a resident-credential
-  // request.
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-static const char* BlobSupportDescription(device::LargeBlobSupport support) {
-  switch (support) {
-    case device::LargeBlobSupport::kNotRequested:
-      return "Blob not requested";
-    case device::LargeBlobSupport::kPreferred:
-      return "Blob preferred";
-    case device::LargeBlobSupport::kRequired:
-      return "Blob required";
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialLargeBlob) {
-  constexpr auto BlobRequired = device::LargeBlobSupport::kRequired;
-  constexpr auto BlobPreferred = device::LargeBlobSupport::kPreferred;
-  constexpr auto BlobNotRequested = device::LargeBlobSupport::kNotRequested;
-  constexpr auto nullopt = std::nullopt;
-
-  constexpr struct {
-    bool large_blob_extension;
-    std::optional<bool> large_blob_support;
-    bool rk_required;
-    device::LargeBlobSupport large_blob_enable;
-    bool request_success;
-    bool did_create_large_blob;
-  } kLargeBlobTestCases[] = {
-      // clang-format off
-      // ext,  support,  rk,    enabled,          success, did create
-      { false, true,     true,  BlobRequired,     true,    true},
-      { false, true,     true,  BlobPreferred,    true,    true},
-      { false, true,     true,  BlobNotRequested, true,    false},
-      { false, true,     false, BlobRequired,     false,   false},
-      { false, true,     false, BlobPreferred,    true,    false},
-      { false, true,     true,  BlobNotRequested, true,    false},
-      { false, false,    true,  BlobRequired,     false,   false},
-      { false, false,    true,  BlobPreferred,    true,    false},
-      { false, true,     true,  BlobNotRequested, true,    false},
-
-      { true,  true,     true,  BlobRequired,     true,    true},
-      { true,  true,     true,  BlobPreferred,    true,    true},
-      { true,  true,     true,  BlobNotRequested, true,    false},
-      { true,  true,     false, BlobRequired,     false,   false},
-      { true,  true,     false, BlobPreferred,    true,    false},
-      { true,  true,     true,  BlobNotRequested, true,    false},
-      { true,  nullopt,  true,  BlobRequired,     false,   false},
-      { true,  nullopt,  true,  BlobPreferred,    true,    false},
-      { true,  true,     true,  BlobNotRequested, true,    false},
-      { true,  false,    true,  BlobPreferred,    true,    false},
-      { true,  false,    true,  BlobRequired,     false,   false},
-      // clang-format on
-  };
-  for (auto& test : kLargeBlobTestCases) {
-    if (test.large_blob_support) {
-      SCOPED_TRACE(::testing::Message()
-                   << "support=" << *test.large_blob_support);
-    } else {
-      SCOPED_TRACE(::testing::Message() << "support={}");
-    }
-    SCOPED_TRACE(::testing::Message() << "rk_required=" << test.rk_required);
-    SCOPED_TRACE(::testing::Message()
-                 << "enabled="
-                 << BlobSupportDescription(test.large_blob_enable));
-    SCOPED_TRACE(::testing::Message() << "success=" << test.request_success);
-    SCOPED_TRACE(::testing::Message()
-                 << "did create=" << test.did_create_large_blob);
-    SCOPED_TRACE(::testing::Message()
-                 << "large_blob_extension=" << test.large_blob_extension);
-
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    config.pin_uv_auth_token_support = true;
-    config.resident_key_support = true;
-    config.ctap2_versions = {std::begin(device::kCtap2Versions2_1),
-                             std::end(device::kCtap2Versions2_1)};
-    if (test.large_blob_extension) {
-      config.large_blob_extension_support = test.large_blob_support;
-    } else {
-      config.large_blob_support = *test.large_blob_support;
-    }
-    virtual_device_factory_->SetCtap2Config(config);
-
-    PublicKeyCredentialCreationOptionsPtr options = make_credential_options(
-        test.rk_required ? device::ResidentKeyRequirement::kRequired
-                         : device::ResidentKeyRequirement::kDiscouraged);
-    options->large_blob_enable = test.large_blob_enable;
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-
-    if (test.request_success) {
-      ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-      ASSERT_EQ(1u,
-                virtual_device_factory_->mutable_state()->registrations.size());
-      const device::VirtualFidoDevice::RegistrationData& registration =
-          virtual_device_factory_->mutable_state()
-              ->registrations.begin()
-              ->second;
-      EXPECT_EQ(test.did_create_large_blob && !test.large_blob_extension,
-                registration.large_blob_key.has_value());
-      EXPECT_EQ(test.large_blob_enable != BlobNotRequested,
-                result.response->echo_large_blob);
-      EXPECT_EQ(test.did_create_large_blob,
-                result.response->supports_large_blob);
-    } else {
-      ASSERT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, result.status);
-      ASSERT_EQ(0u,
-                virtual_device_factory_->mutable_state()->registrations.size());
-    }
-    virtual_device_factory_->mutable_state()->registrations.clear();
-    virtual_device_factory_->mutable_state()->ClearLargeBlobs();
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionLargeBlobRead) {
-  constexpr struct {
-    bool large_blob_support;
-    bool large_blob_set;
-    bool large_blob_key_set;
-    bool did_read_large_blob;
-  } kLargeBlobTestCases[] = {
-      // clang-format off
-      // support,  set,   key_set, did_read
-       { true,     true,  true,    true  },
-       { true,     false, false,   false },
-       { true,     false, true,    false },
-       { false,    false, false,   false },
-      // clang-format on
-  };
-  for (auto& test : kLargeBlobTestCases) {
-    SCOPED_TRACE(::testing::Message() << "support=" << test.large_blob_support);
-    SCOPED_TRACE(::testing::Message() << "set=" << test.large_blob_set);
-    SCOPED_TRACE(::testing::Message() << "key_set=" << test.large_blob_key_set);
-    SCOPED_TRACE(::testing::Message()
-                 << "did_read=" << test.did_read_large_blob);
-
-    const std::vector<uint8_t> large_blob = {'b', 'l', 'o', 'b'};
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    config.pin_uv_auth_token_support = true;
-    config.resident_key_support = true;
-    config.ctap2_versions = {std::begin(device::kCtap2Versions2_1),
-                             std::end(device::kCtap2Versions2_1)};
-    config.large_blob_support = test.large_blob_support;
-    virtual_device_factory_->SetCtap2Config(config);
-    ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-        /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-        /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-    if (test.large_blob_set) {
-      virtual_device_factory_->mutable_state()->InjectLargeBlob(
-          &virtual_device_factory_->mutable_state()
-               ->registrations.begin()
-               ->second,
-          CompressLargeBlob(large_blob));
-    } else if (test.large_blob_key_set) {
-      virtual_device_factory_->mutable_state()
-          ->registrations.begin()
-          ->second.large_blob_key = {{0}};
-    }
-
-    PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-    options->extensions->large_blob_read = true;
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(result.response->extensions->echo_large_blob);
-    EXPECT_FALSE(result.response->extensions->echo_large_blob_written);
-    if (test.did_read_large_blob) {
-      EXPECT_EQ(large_blob, *result.response->extensions->large_blob);
-    } else {
-      EXPECT_FALSE(result.response->extensions->large_blob.has_value());
-    }
-    virtual_device_factory_->mutable_state()->registrations.clear();
-    virtual_device_factory_->mutable_state()->ClearLargeBlobs();
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionLargeBlobWrite) {
-  constexpr struct {
-    bool large_blob_support;
-    bool large_blob_set;
-    bool large_blob_key_set;
-    bool did_write_large_blob;
-  } kLargeBlobTestCases[] = {
-      // clang-format off
-      // support,  set,   key_set, did_write
-       { true,     true,  true,    true  },
-       { true,     false, false,   false },
-       { true,     false, true,    true  },
-       { false,    false, false,   false },
-      // clang-format on
-  };
-  for (auto& test : kLargeBlobTestCases) {
-    SCOPED_TRACE(::testing::Message() << "support=" << test.large_blob_support);
-    SCOPED_TRACE(::testing::Message() << "set=" << test.large_blob_set);
-    SCOPED_TRACE(::testing::Message() << "key_set=" << test.large_blob_key_set);
-    SCOPED_TRACE(::testing::Message()
-                 << "did_write=" << test.did_write_large_blob);
-
-    const std::vector<uint8_t> large_blob = {'b', 'l', 'o', 'b'};
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    config.pin_uv_auth_token_support = true;
-    config.resident_key_support = true;
-    config.ctap2_versions = {std::begin(device::kCtap2Versions2_1),
-                             std::end(device::kCtap2Versions2_1)};
-    config.large_blob_support = test.large_blob_support;
-    virtual_device_factory_->SetCtap2Config(config);
-    const std::vector<uint8_t> cred_id = {4, 3, 2, 1};
-    ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-        cred_id, kTestRelyingPartyId,
-        /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-    if (test.large_blob_set) {
-      virtual_device_factory_->mutable_state()->InjectLargeBlob(
-          &virtual_device_factory_->mutable_state()
-               ->registrations.begin()
-               ->second,
-          CompressLargeBlob(large_blob));
-    } else if (test.large_blob_key_set) {
-      virtual_device_factory_->mutable_state()
-          ->registrations.begin()
-          ->second.large_blob_key = {{0}};
-    }
-
-    PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-    options->allow_credentials = {device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, cred_id)};
-    options->extensions->large_blob_write = large_blob;
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(result.response->extensions->echo_large_blob);
-    EXPECT_FALSE(result.response->extensions->large_blob.has_value());
-    EXPECT_TRUE(result.response->extensions->echo_large_blob_written);
-    EXPECT_EQ(test.did_write_large_blob,
-              result.response->extensions->large_blob_written);
-    if (test.did_write_large_blob) {
-      std::optional<device::LargeBlob> compressed_blob =
-          virtual_device_factory_->mutable_state()->GetLargeBlob(
-              virtual_device_factory_->mutable_state()
-                  ->registrations.begin()
-                  ->second);
-      EXPECT_EQ(large_blob, UncompressLargeBlob(*compressed_blob));
-    }
-    virtual_device_factory_->mutable_state()->registrations.clear();
-    virtual_device_factory_->mutable_state()->ClearLargeBlobs();
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest,
-       GetAssertionLargeBlobExtensionNoSupport) {
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.resident_key_support = true;
-  config.ctap2_versions = {std::begin(device::kCtap2Versions2_1),
-                           std::end(device::kCtap2Versions2_1)};
-  virtual_device_factory_->SetCtap2Config(config);
-
-  const std::vector<uint8_t> cred_id = {4, 3, 2, 1};
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      cred_id, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-  // Try to read a large blob that doesn't exist and couldn't exist because the
-  // authenticator doesn't support large blobs.
-  PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-  options->allow_credentials = {device::PublicKeyCredentialDescriptor(
-      device::CredentialType::kPublicKey, cred_id)};
-  options->extensions->large_blob_read = true;
-  GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-  ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(result.response->extensions->echo_large_blob);
-  EXPECT_FALSE(result.response->extensions->echo_large_blob_written);
-  ASSERT_FALSE(result.response->extensions->large_blob);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, GetAssertionLargeBlobExtension) {
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.resident_key_support = true;
-  config.large_blob_extension_support = true;
-  config.ctap2_versions = {std::begin(device::kCtap2Versions2_1),
-                           std::end(device::kCtap2Versions2_1)};
-  virtual_device_factory_->SetCtap2Config(config);
-
-  const std::vector<uint8_t> large_blob = {'b', 'l', 'o', 'b'};
-  const std::vector<uint8_t> cred_id = {4, 3, 2, 1};
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      cred_id, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-  {
-    // Try to read a large blob that doesn't exist.
-    PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-    options->allow_credentials = {device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, cred_id)};
-    options->extensions->large_blob_read = true;
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(result.response->extensions->echo_large_blob);
-    EXPECT_FALSE(result.response->extensions->echo_large_blob_written);
-    ASSERT_FALSE(result.response->extensions->large_blob);
-  }
-
-  {
-    // Write a large blob.
-    PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-    options->allow_credentials = {device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, cred_id)};
-    options->extensions->large_blob_write = large_blob;
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(result.response->extensions->echo_large_blob);
-    EXPECT_TRUE(result.response->extensions->echo_large_blob_written);
-    EXPECT_FALSE(result.response->extensions->large_blob);
-  }
-
-  {
-    // Read it back.
-    PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-    options->allow_credentials = {device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, cred_id)};
-    options->extensions->large_blob_read = true;
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(result.response->extensions->echo_large_blob);
-    EXPECT_FALSE(result.response->extensions->echo_large_blob_written);
-    ASSERT_TRUE(result.response->extensions->large_blob);
-    EXPECT_EQ(large_blob, *result.response->extensions->large_blob);
-  }
-
-  // Corrupt the large blob data and attempt to read it back. The invalid
-  // large blob should be ignored.
-  virtual_device_factory_->mutable_state()
-      ->registrations.begin()
-      ->second.large_blob->compressed_data = {1, 2, 3, 4};
-
-  {
-    PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-    options->allow_credentials = {device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, cred_id)};
-    options->extensions->large_blob_read = true;
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-    ASSERT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    EXPECT_TRUE(result.response->extensions->echo_large_blob);
-    EXPECT_FALSE(result.response->extensions->echo_large_blob_written);
-    ASSERT_FALSE(result.response->extensions->large_blob);
-  }
-}
-
-static const char* ProtectionPolicyDescription(
-    blink::mojom::ProtectionPolicy p) {
-  switch (p) {
-    case blink::mojom::ProtectionPolicy::UNSPECIFIED:
-      return "UNSPECIFIED";
-    case blink::mojom::ProtectionPolicy::NONE:
-      return "NONE";
-    case blink::mojom::ProtectionPolicy::UV_OR_CRED_ID_REQUIRED:
-      return "UV_OR_CRED_ID_REQUIRED";
-    case blink::mojom::ProtectionPolicy::UV_REQUIRED:
-      return "UV_REQUIRED";
-  }
-}
-
-static const char* CredProtectDescription(device::CredProtect cred_protect) {
-  switch (cred_protect) {
-    case device::CredProtect::kUVOptional:
-      return "UV optional";
-    case device::CredProtect::kUVOrCredIDRequired:
-      return "UV or cred ID required";
-    case device::CredProtect::kUVRequired:
-      return "UV required";
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, CredProtectRegistration) {
-  const auto UNSPECIFIED = blink::mojom::ProtectionPolicy::UNSPECIFIED;
-  const auto NONE = blink::mojom::ProtectionPolicy::NONE;
-  const auto UV_OR_CRED =
-      blink::mojom::ProtectionPolicy::UV_OR_CRED_ID_REQUIRED;
-  const auto UV_REQ = blink::mojom::ProtectionPolicy::UV_REQUIRED;
-  const int kOk = 0;
-  const int kNonsense = 1;
-  const int kNotAllow = 2;
-  const device::UserVerificationRequirement kUV =
-      device::UserVerificationRequirement::kRequired;
-  const device::UserVerificationRequirement kUP =
-      device::UserVerificationRequirement::kDiscouraged;
-  const device::UserVerificationRequirement kUVPref =
-      device::UserVerificationRequirement::kPreferred;
-
-  const struct {
-    bool supported_by_authenticator;
-    bool is_resident;
-    blink::mojom::ProtectionPolicy protection;
-    bool enforce;
-    device::UserVerificationRequirement uv;
-    int expected_outcome;
-    blink::mojom::ProtectionPolicy resulting_policy;
-  } kExpectations[] = {
-      // clang-format off
-    // Support | Resdnt | Level      | Enf  |  UV  || Result   | Prot level
-    {  false,   false,   UNSPECIFIED, false, kUP,     kOk,       NONE},
-    {  false,   false,   UNSPECIFIED, true,  kUP,     kNonsense, UNSPECIFIED},
-    {  false,   false,   UNSPECIFIED, false, kUVPref, kOk,       NONE},
-    {  false,   false,   NONE,        false, kUP,     kNonsense, UNSPECIFIED},
-    {  false,   false,   NONE,        true,  kUP,     kNonsense, UNSPECIFIED},
-    {  false,   false,   UV_OR_CRED,  false, kUP,     kOk,       NONE},
-    {  false,   false,   UV_OR_CRED,  true,  kUP,     kNotAllow, UNSPECIFIED},
-    {  false,   false,   UV_OR_CRED,  false, kUV,     kOk,       NONE},
-    {  false,   false,   UV_OR_CRED,  true,  kUV,     kNotAllow, UNSPECIFIED},
-    {  false,   false,   UV_REQ,      false, kUP,     kNonsense, UNSPECIFIED},
-    {  false,   false,   UV_REQ,      false, kUV,     kOk,       NONE},
-    {  false,   false,   UV_REQ,      true,  kUP,     kNonsense, UNSPECIFIED},
-    {  false,   false,   UV_REQ,      true,  kUV,     kNotAllow, UNSPECIFIED},
-    {  false,   true,    UNSPECIFIED, false, kUP,     kOk,       NONE},
-    {  false,   true,    UNSPECIFIED, true,  kUP,     kNonsense, UNSPECIFIED},
-    {  false,   true,    NONE,        false, kUP,     kOk,       NONE},
-    {  false,   true,    NONE,        true,  kUP,     kNonsense, UNSPECIFIED},
-    {  false,   true,    UV_OR_CRED,  false, kUP,     kOk,       NONE},
-    {  false,   true,    UV_OR_CRED,  true,  kUP,     kNotAllow, UNSPECIFIED},
-    {  false,   true,    UV_REQ,      false, kUP,     kNonsense, UNSPECIFIED},
-    {  false,   true,    UV_REQ,      false, kUV,     kOk,       NONE},
-    {  false,   true,    UV_REQ,      true,  kUP,     kNonsense, UNSPECIFIED},
-    {  false,   true,    UV_REQ,      true,  kUV,     kNotAllow, UNSPECIFIED},
-
-    // For the case where the authenticator supports credProtect we do not
-    // repeat the cases above that are |kNonsense| on the assumption that
-    // authenticator support is irrelevant. Therefore these are just the non-
-    // kNonsense cases from the prior block.
-    {  true,    false,   UNSPECIFIED, false, kUP,     kOk,       NONE},
-    {  true,    false,   UV_OR_CRED,  false, kUP,     kOk,       UV_OR_CRED},
-    {  true,    false,   UV_OR_CRED,  true,  kUP,     kOk,       UV_OR_CRED},
-    {  true,    false,   UV_OR_CRED,  false, kUV,     kOk,       UV_OR_CRED},
-    {  true,    false,   UV_OR_CRED,  true,  kUV,     kOk,       UV_OR_CRED},
-    {  true,    false,   UV_REQ,      false, kUV,     kOk,       UV_REQ},
-    {  true,    false,   UV_REQ,      true,  kUV,     kOk,       UV_REQ},
-    {  true,    true,    UNSPECIFIED, false, kUP,     kOk,       UV_OR_CRED},
-    {  true,    true,    UNSPECIFIED, false, kUVPref, kOk,       UV_REQ},
-    {  true,    true,    NONE,        false, kUP,     kOk,       NONE},
-    {  true,    true,    NONE,        false, kUVPref, kOk,       NONE},
-    {  true,    true,    UV_OR_CRED,  false, kUP,     kOk,       UV_OR_CRED},
-    {  true,    true,    UV_OR_CRED,  true,  kUP,     kOk,       UV_OR_CRED},
-    {  true,    true,    UV_OR_CRED,  false, kUVPref, kOk,       UV_OR_CRED},
-    {  true,    true,    UV_REQ,      false, kUV,     kOk,       UV_REQ},
-    {  true,    true,    UV_REQ,      true,  kUV,     kOk,       UV_REQ},
-      // clang-format on
-  };
-
-  for (const auto& test : kExpectations) {
-    device::VirtualCtap2Device::Config config;
-    config.pin_support = true;
-    config.resident_key_support = true;
-    config.cred_protect_support = test.supported_by_authenticator;
-    virtual_device_factory_->SetCtap2Config(config);
-    virtual_device_factory_->mutable_state()->registrations.clear();
-
-    SCOPED_TRACE(::testing::Message() << "uv=" << device::ToString(test.uv));
-    SCOPED_TRACE(::testing::Message() << "enforce=" << test.enforce);
-    SCOPED_TRACE(::testing::Message()
-                 << "level=" << ProtectionPolicyDescription(test.protection));
-    SCOPED_TRACE(::testing::Message() << "resident=" << test.is_resident);
-    SCOPED_TRACE(::testing::Message()
-                 << "support=" << test.supported_by_authenticator);
-
-    PublicKeyCredentialCreationOptionsPtr options = make_credential_options();
-    options->authenticator_selection->resident_key =
-        test.is_resident ? device::ResidentKeyRequirement::kRequired
-                         : device::ResidentKeyRequirement::kDiscouraged;
-    options->protection_policy = test.protection;
-    options->enforce_protection_policy = test.enforce;
-    options->authenticator_selection->user_verification_requirement = test.uv;
-
-    AuthenticatorStatus status =
-        AuthenticatorMakeCredential(std::move(options)).status;
-
-    switch (test.expected_outcome) {
-      case kOk: {
-        EXPECT_EQ(AuthenticatorStatus::SUCCESS, status);
-        ASSERT_EQ(
-            1u, virtual_device_factory_->mutable_state()->registrations.size());
-        const device::CredProtect result =
-            virtual_device_factory_->mutable_state()
-                ->registrations.begin()
-                ->second.protection;
-
-        switch (test.resulting_policy) {
-          case UNSPECIFIED:
-            NOTREACHED();
-          case NONE:
-            EXPECT_EQ(device::CredProtect::kUVOptional, result);
-            break;
-          case UV_OR_CRED:
-            EXPECT_EQ(device::CredProtect::kUVOrCredIDRequired, result);
-            break;
-          case UV_REQ:
-            EXPECT_EQ(device::CredProtect::kUVRequired, result);
-            break;
-        }
-        break;
-      }
-      case kNonsense:
-        EXPECT_EQ(AuthenticatorStatus::PROTECTION_POLICY_INCONSISTENT, status);
-        break;
-      case kNotAllow:
-        EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, status);
-        break;
-      default:
-        NOTREACHED();
-    }
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, AuthenticatorSetsCredProtect) {
-  // Some authenticators are expected to set the credProtect extension ad
-  // libitum. Therefore we should only require that the returned extension is at
-  // least as restrictive as requested, but perhaps not exactly equal.
-  constexpr std::array<blink::mojom::ProtectionPolicy, 3> kMojoLevels = {
-      blink::mojom::ProtectionPolicy::NONE,
-      blink::mojom::ProtectionPolicy::UV_OR_CRED_ID_REQUIRED,
-      blink::mojom::ProtectionPolicy::UV_REQUIRED,
-  };
-  constexpr std::array<device::CredProtect, 3> kDeviceLevels = {
-      device::CredProtect::kUVOptional,
-      device::CredProtect::kUVOrCredIDRequired,
-      device::CredProtect::kUVRequired,
-  };
-
-  for (int requested_level = 0; requested_level < 3; requested_level++) {
-    for (int forced_level = 1; forced_level < 3; forced_level++) {
-      SCOPED_TRACE(::testing::Message() << "requested=" << requested_level);
-      SCOPED_TRACE(::testing::Message() << "forced=" << forced_level);
-      device::VirtualCtap2Device::Config config;
-      config.pin_support = true;
-      config.resident_key_support = true;
-      config.cred_protect_support = true;
-      config.force_cred_protect = kDeviceLevels[forced_level];
-      virtual_device_factory_->SetCtap2Config(config);
-      virtual_device_factory_->mutable_state()->registrations.clear();
-
-      PublicKeyCredentialCreationOptionsPtr options = make_credential_options();
-      options->authenticator_selection->resident_key =
-          device::ResidentKeyRequirement::kRequired;
-      options->protection_policy = kMojoLevels[requested_level];
-      options->authenticator_selection->user_verification_requirement =
-          device::UserVerificationRequirement::kRequired;
-
-      AuthenticatorStatus status =
-          AuthenticatorMakeCredential(std::move(options)).status;
-
-      if (requested_level <= forced_level) {
-        EXPECT_EQ(AuthenticatorStatus::SUCCESS, status);
-        ASSERT_EQ(
-            1u, virtual_device_factory_->mutable_state()->registrations.size());
-        const std::optional<device::CredProtect> result =
-            virtual_device_factory_->mutable_state()
-                ->registrations.begin()
-                ->second.protection;
-        EXPECT_EQ(*result, config.force_cred_protect);
-      } else {
-        EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, status);
-      }
-    }
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, AuthenticatorDefaultCredProtect) {
-  // Some authenticators may have a default credProtect level that isn't
-  // kUVOptional. This has complex interactions that are tested here.
-  constexpr struct {
-    blink::mojom::ProtectionPolicy requested_level;
-    device::CredProtect authenticator_default;
-    device::CredProtect result;
-  } kExpectations[] = {
-      // Standard case: normal authenticator and nothing specified. Chrome sets
-      // a default of kUVOrCredIDRequired for discoverable credentials.
-      {
-          blink::mojom::ProtectionPolicy::UNSPECIFIED,
-          device::CredProtect::kUVOptional,
-          device::CredProtect::kUVOrCredIDRequired,
-      },
-      // Chrome's default of |kUVOrCredIDRequired| should not prevent a site
-      // from requesting |kUVRequired| from a normal authenticator.
-      {
-          blink::mojom::ProtectionPolicy::UV_REQUIRED,
-          device::CredProtect::kUVOptional,
-          device::CredProtect::kUVRequired,
-      },
-      // Authenticator has a non-standard default, which should work fine.
-      {
-          blink::mojom::ProtectionPolicy::UNSPECIFIED,
-          device::CredProtect::kUVOrCredIDRequired,
-          device::CredProtect::kUVOrCredIDRequired,
-      },
-      // Authenticators can have a default of kUVRequired, but Chrome has a
-      // default of kUVOrCredIDRequired for discoverable credentials. We should
-      // not get a lesser protection level because of that.
-      {
-          blink::mojom::ProtectionPolicy::UNSPECIFIED,
-          device::CredProtect::kUVRequired,
-          device::CredProtect::kUVRequired,
-      },
-      // Site should be able to explicitly set credProtect kUVOptional despite
-      // an authenticator default.
-      {
-          blink::mojom::ProtectionPolicy::NONE,
-          device::CredProtect::kUVOrCredIDRequired,
-          device::CredProtect::kUVOptional,
-      },
-  };
-
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.resident_key_support = true;
-  config.cred_protect_support = true;
-
-  for (const auto& test : kExpectations) {
-    config.default_cred_protect = test.authenticator_default;
-    virtual_device_factory_->SetCtap2Config(config);
-    virtual_device_factory_->mutable_state()->registrations.clear();
-
-    SCOPED_TRACE(::testing::Message()
-                 << "result=" << CredProtectDescription(test.result));
-    SCOPED_TRACE(::testing::Message()
-                 << "default="
-                 << CredProtectDescription(test.authenticator_default));
-    SCOPED_TRACE(::testing::Message()
-                 << "request="
-                 << ProtectionPolicyDescription(test.requested_level));
-
-    PublicKeyCredentialCreationOptionsPtr options = make_credential_options();
-    options->authenticator_selection->resident_key =
-        device::ResidentKeyRequirement::kRequired;
-    options->protection_policy = test.requested_level;
-    options->authenticator_selection->user_verification_requirement =
-        device::UserVerificationRequirement::kRequired;
-
-    EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-              AuthenticatorStatus::SUCCESS);
-    ASSERT_EQ(1u,
-              virtual_device_factory_->mutable_state()->registrations.size());
-    const device::CredProtect result = virtual_device_factory_->mutable_state()
-                                           ->registrations.begin()
-                                           ->second.protection;
-
-    EXPECT_EQ(result, test.result) << CredProtectDescription(result);
-  }
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, ProtectedNonResidentCreds) {
-  // Until we have UVToken, there's a danger that we'll preflight UV-required
-  // credential IDs such that the authenticator denies knowledge of all of them
-  // for silent requests and then we fail the whole request.
-  device::VirtualCtap2Device::Config config;
-  config.pin_support = true;
-  config.resident_key_support = true;
-  config.cred_protect_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectRegistration(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId));
-  ASSERT_EQ(1u, virtual_device_factory_->mutable_state()->registrations.size());
-  virtual_device_factory_->mutable_state()
-      ->registrations.begin()
-      ->second.protection = device::CredProtect::kUVRequired;
-
-  // |SelectAccount| should not be called when there's only a single response.
-  test_client_.delegate_config.expected_accounts = "<invalid>";
-
-  PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-  options->allow_credentials = GetTestCredentials(5);
-  options->allow_credentials[0].id = {4, 3, 2, 1};
-
-  GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, WithAppIDExtension) {
-  // Setting an AppID value for a resident-key request should be ignored.
-  device::VirtualCtap2Device::Config config;
-  config.u2f_support = true;
-  config.pin_support = true;
-  config.resident_key_support = true;
-  config.cred_protect_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-  // |SelectAccount| should not be called when there's only a single response
-  // without identifying information.
-  test_client_.delegate_config.expected_accounts = "<invalid>";
-
-  PublicKeyCredentialRequestOptionsPtr options = get_credential_options();
-  options->extensions->appid = kTestOrigin1;
-
-  GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  EXPECT_TRUE(HasUV(result.response));
-}
-
-#if BUILDFLAG(IS_WIN)
-// Requests with a credProtect extension that have |enforce_protection_policy|
-// set should be rejected if the Windows WebAuthn API doesn't support
-// credProtect.
-TEST_F(ResidentKeyAuthenticatorImplTest, WinCredProtectApiVersion) {
-  // The canned response returned by the Windows API fake is for acme.com.
-  virtual_device_factory_->set_discover_win_webauthn_api_authenticator(true);
-  fake_win_webauthn_api_.set_available(true);
-  NavigateAndCommit(GURL("https://acme.com"));
-  for (const bool supports_cred_protect : {false, true}) {
-    SCOPED_TRACE(testing::Message()
-                 << "supports_cred_protect: " << supports_cred_protect);
-
-    fake_win_webauthn_api_.set_version(supports_cred_protect
-                                           ? WEBAUTHN_API_VERSION_2
-                                           : WEBAUTHN_API_VERSION_1);
-
-    PublicKeyCredentialCreationOptionsPtr options = make_credential_options();
-    options->relying_party = device::PublicKeyCredentialRpEntity();
-    options->relying_party.id = device::test_data::kRelyingPartyId;
-    options->relying_party.name = "";
-    options->authenticator_selection->user_verification_requirement =
-        device::UserVerificationRequirement::kRequired;
-    options->authenticator_selection->resident_key =
-        device::ResidentKeyRequirement::kRequired;
-    options->protection_policy =
-        blink::mojom::ProtectionPolicy::UV_OR_CRED_ID_REQUIRED;
-    options->enforce_protection_policy = true;
-
-    EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-              supports_cred_protect ? AuthenticatorStatus::SUCCESS
-                                    : AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  }
-}
-
-// Regression test for crbug.com/512385679.
-// Tests that Chrome supports the hmac secret extension on create on Windows 10.
-TEST_F(ResidentKeyAuthenticatorImplTest, WinCreateHmacSecret) {
-  virtual_device_factory_->set_discover_win_webauthn_api_authenticator(true);
-  fake_win_webauthn_api_.set_available(true);
-  fake_win_webauthn_api_.set_version(2);
-  NavigateAndCommit(GURL("https://acme.com"));
-  PublicKeyCredentialCreationOptionsPtr options = make_credential_options();
-  options->relying_party = device::PublicKeyCredentialRpEntity();
-  options->relying_party.id = device::test_data::kRelyingPartyId;
-  options->relying_party.name = "";
-  options->authenticator_selection->user_verification_requirement =
-      device::UserVerificationRequirement::kRequired;
-  options->authenticator_selection->resident_key =
-      device::ResidentKeyRequirement::kRequired;
-  options->hmac_create_secret = true;
-  MakeCredentialResult result = AuthenticatorMakeCredential(std::move(options));
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(result.response->echo_hmac_create_secret);
-  EXPECT_TRUE(result.response->hmac_create_secret);
-}
-
-// Tests that the incognito flag is plumbed through conditional UI requests.
-TEST_F(ResidentKeyAuthenticatorImplTest, ConditionalUI_Incognito) {
-  virtual_device_factory_->set_discover_win_webauthn_api_authenticator(true);
-  fake_win_webauthn_api_.set_available(true);
-  fake_win_webauthn_api_.set_version(WEBAUTHN_API_VERSION_4);
-  fake_win_webauthn_api_.set_supports_silent_discovery(true);
-  device::PublicKeyCredentialRpEntity rp(kTestRelyingPartyId);
-  device::PublicKeyCredentialUserEntity user({1, 2, 3, 4});
-  fake_win_webauthn_api_.InjectDiscoverableCredential(
-      /*credential_id=*/{{4, 3, 2, 1}}, std::move(rp), std::move(user),
-      /*provider_name=*/std::nullopt);
-
-  // |SelectAccount| should not be called for conditional UI requests.
-  test_client_.delegate_config.expected_accounts = "<invalid>";
-  test_client_.delegate_config.expect_conditional = true;
-
-  for (bool is_off_the_record : {true, false}) {
-    SCOPED_TRACE(is_off_the_record ? "off the record" : "on the record");
-    static_cast<TestBrowserContext*>(GetBrowserContext())
-        ->set_is_off_the_record(is_off_the_record);
-    auto options = GetCredentialOptions::New();
-    PublicKeyCredentialRequestOptionsPtr public_key(get_credential_options());
-    options->mediation = blink::mojom::Mediation::CONDITIONAL;
-    options->public_key = std::move(public_key);
-    GetAssertionResult result = AuthenticatorGetCredential(std::move(options));
-    EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-    ASSERT_TRUE(fake_win_webauthn_api_.last_get_credentials_options());
-    EXPECT_EQ(fake_win_webauthn_api_.last_get_credentials_options()
-                  ->bBrowserInPrivateMode,
-              is_off_the_record);
-  }
-}
-
-// Tests that attempting to make a credential with large blob = required and
-// attachment = platform on Windows fails and the request is not sent to the
-// WebAuthn API.
-// This is because largeBlob = required is ignored by the Windows platform
-// authenticator at the time of writing (Feb 2023).
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialLargeBlobWinPlatform) {
-  virtual_device_factory_->set_discover_win_webauthn_api_authenticator(true);
-  fake_win_webauthn_api_.set_available(true);
-  fake_win_webauthn_api_.set_version(WEBAUTHN_API_VERSION_3);
-  PublicKeyCredentialCreationOptionsPtr options =
-      GetTestPublicKeyCredentialCreationOptions();
-  options->large_blob_enable = device::LargeBlobSupport::kRequired;
-  options->authenticator_selection->resident_key =
-      device::ResidentKeyRequirement::kRequired;
-  options->authenticator_selection->authenticator_attachment =
-      device::AuthenticatorAttachment::kPlatform;
-  MakeCredentialResult result = AuthenticatorMakeCredential(std::move(options));
-  EXPECT_EQ(result.status, AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  EXPECT_FALSE(fake_win_webauthn_api_.last_make_credential_options());
-}
-
-// Tests that attempting to make a credential with large blob = preferred does
-// not fail the request on Windows.
-// Regression test for crbug.com/325934997.
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialLargeBlobWinPreferred) {
-  virtual_device_factory_->set_discover_win_webauthn_api_authenticator(true);
-  fake_win_webauthn_api_.set_available(true);
-  fake_win_webauthn_api_.set_version(WEBAUTHN_API_VERSION_3);
-  for (bool large_blob_supported : {false, true}) {
-    fake_win_webauthn_api_.set_large_blob_supported(large_blob_supported);
-    SCOPED_TRACE(large_blob_supported);
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    options->large_blob_enable = device::LargeBlobSupport::kPreferred;
-    options->authenticator_selection->resident_key =
-        device::ResidentKeyRequirement::kRequired;
-    options->authenticator_selection->authenticator_attachment =
-        device::AuthenticatorAttachment::kCrossPlatform;
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-    ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-    EXPECT_TRUE(result.response->echo_large_blob);
-    EXPECT_EQ(result.response->supports_large_blob, large_blob_supported);
-  }
-}
-
-// Tests that the AAGUID is not zeroed out for Windows Hello on Windows versions
-// where Chrome can learn the transport used.
-// Regression test for crbug.com/446157740.
-TEST_F(ResidentKeyAuthenticatorImplTest,
-       WinPlatformAuthenticatorAttestationAAGUID) {
-  enum Test {
-    kWindowsReportsUsb,
-    kWindowsReportsInternal,
-    kWindowsDoesNotReportTransport
-  };
-  virtual_device_factory_->set_discover_win_webauthn_api_authenticator(true);
-  fake_win_webauthn_api_.set_available(true);
-  for (Test test : {kWindowsReportsUsb, kWindowsReportsInternal,
-                    kWindowsDoesNotReportTransport}) {
-    SCOPED_TRACE(test);
-    fake_win_webauthn_api_.set_version(test == kWindowsDoesNotReportTransport
-                                           ? WEBAUTHN_API_VERSION_5
-                                           : WEBAUTHN_API_VERSION_6);
-    fake_win_webauthn_api_.set_transport(test == kWindowsReportsInternal
-                                             ? WEBAUTHN_CTAP_TRANSPORT_INTERNAL
-                                             : WEBAUTHN_CTAP_TRANSPORT_USB);
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-    ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-
-    const device::AuthenticatorData auth_data =
-        AuthDataFromMakeCredentialResponse(result.response);
-
-    std::optional<Value> attestation_value =
-        Reader::Read(result.response->attestation_object);
-    ASSERT_TRUE(attestation_value);
-    ASSERT_TRUE(attestation_value->is_map());
-    if (test == kWindowsReportsInternal) {
-      EXPECT_EQ(auth_data.attested_data()->aaguid(),
-                device::FakeWinWebAuthnApi::kTestWindowsAaguid);
-    } else {
-      EXPECT_TRUE(auth_data.attested_data()->IsAaguidZero());
-    }
-  }
-}
-#endif  // BUILDFLAG(IS_WIN)
-
-// Tests that chrome does not attempt setting the PRF extension during a
-// PinUvAuthToken GetAssertion request if it is not supported by the
-// authenticator.
-// Regression test for crbug.com/1408786.
-TEST_F(ResidentKeyAuthenticatorImplTest, PRFNotSupportedWithPinUvAuthToken) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  device::VirtualCtap2Device::Config config;
-  config.resident_key_support = true;
-  config.u2f_support = true;
-  config.pin_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.hmac_secret_support = false;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  virtual_device_factory_->mutable_state()->pin = kTestPIN;
-  virtual_device_factory_->mutable_state()->pin_retries =
-      device::kMaxPinRetries;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  PublicKeyCredentialRequestOptionsPtr options =
-      GetTestPublicKeyCredentialRequestOptions();
-  options->user_verification = device::UserVerificationRequirement::kRequired;
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      options->allow_credentials[0].id, options->relying_party_id,
-      std::vector<uint8_t>{1, 2, 3, 4}, std::nullopt, std::nullopt));
-
-  auto prf_value = blink::mojom::PRFValues::New();
-  prf_value->first = std::vector<uint8_t>(32, 1);
-  std::vector<blink::mojom::PRFValuesPtr> inputs;
-  inputs.emplace_back(std::move(prf_value));
-  options->extensions->prf = true;
-  options->extensions->prf_inputs = std::move(inputs);
-  options->allow_credentials.clear();
-  EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, PRFExtension) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  for (bool use_prf_extension_instead : {false, true}) {
-    for (const auto pin_protocol :
-         {device::PINUVAuthProtocol::kV1, device::PINUVAuthProtocol::kV2}) {
-      SCOPED_TRACE(use_prf_extension_instead);
-      SCOPED_TRACE(static_cast<unsigned>(pin_protocol));
-
-      std::optional<device::PublicKeyCredentialDescriptor> credential;
-      for (bool authenticator_support : {false, true}) {
-        // Setting the PRF extension on an authenticator that doesn't support it
-        // should cause the extension to be echoed, but with enabled=false.
-        // Otherwise, enabled should be true.
-        device::VirtualCtap2Device::Config config;
-        if (authenticator_support) {
-          config.prf_support = use_prf_extension_instead;
-          config.hmac_secret_support = !use_prf_extension_instead;
-        }
-        config.internal_account_chooser = config.prf_support;
-        config.always_uv = config.prf_support;
-        config.max_credential_count_in_list = 3;
-        config.max_credential_id_length = 256;
-        config.pin_support = true;
-        config.pin_protocol = pin_protocol;
-        config.resident_key_support = true;
-        virtual_device_factory_->SetCtap2Config(config);
-
-        PublicKeyCredentialCreationOptionsPtr options =
-            GetTestPublicKeyCredentialCreationOptions();
-        options->prf_enable = true;
-        options->authenticator_selection->resident_key =
-            authenticator_support
-                ? device::ResidentKeyRequirement::kRequired
-                : device::ResidentKeyRequirement::kDiscouraged;
-        options->user.id = {1, 2, 3, 4};
-        options->user.name = "name";
-        options->user.display_name = "displayName";
-        MakeCredentialResult result =
-            AuthenticatorMakeCredential(std::move(options));
-        EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-
-        ASSERT_TRUE(result.response->echo_prf);
-        ASSERT_EQ(result.response->prf, authenticator_support);
-
-        if (authenticator_support) {
-          device::AuthenticatorData auth_data =
-              AuthDataFromMakeCredentialResponse(result.response);
-          credential.emplace(device::CredentialType::kPublicKey,
-                             auth_data.GetCredentialId());
-        }
-      }
-
-      auto assertion = [&](std::vector<blink::mojom::PRFValuesPtr> inputs,
-                           unsigned allow_list_size = 1,
-                           device::UserVerificationRequirement uv =
-                               device::UserVerificationRequirement::kPreferred)
-          -> blink::mojom::PRFValuesPtr {
-        PublicKeyCredentialRequestOptionsPtr options =
-            GetTestPublicKeyCredentialRequestOptions();
-        options->extensions->prf = true;
-        options->extensions->prf_inputs = std::move(inputs);
-        options->allow_credentials.clear();
-        options->user_verification = uv;
-        if (allow_list_size >= 1) {
-          for (unsigned i = 0; i < allow_list_size - 1; i++) {
-            std::vector<uint8_t> random_credential_id(32,
-                                                      static_cast<uint8_t>(i));
-            options->allow_credentials.emplace_back(
-                device::CredentialType::kPublicKey,
-                std::move(random_credential_id));
-          }
-          options->allow_credentials.push_back(*credential);
-        }
-
-        GetAssertionResult result =
-            AuthenticatorGetAssertion(std::move(options));
-
-        EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-        CHECK(result.response->extensions->prf_results);
-        CHECK(!result.response->extensions->prf_results->id);
-        return std::move(result.response->extensions->prf_results);
-      };
-
-      const std::vector<uint8_t> salt1(32, 1);
-      const std::vector<uint8_t> salt2(32, 2);
-      std::vector<uint8_t> salt1_eval;
-      std::vector<uint8_t> salt2_eval;
-
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->first = salt1;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result = assertion(std::move(inputs));
-        salt1_eval = std::move(result->first);
-      }
-
-      // The result should be consistent
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->first = salt1;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result = assertion(std::move(inputs));
-        ASSERT_EQ(result->first, salt1_eval);
-      }
-
-      // Security keys will use a different PRF if UV isn't done. But the PRF
-      // extension should always get the UV PRF so uv=discouraged shouldn't
-      // change the output.
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->first = salt1;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result =
-            assertion(std::move(inputs), 1,
-                      device::UserVerificationRequirement::kDiscouraged);
-        ASSERT_EQ(result->first, salt1_eval);
-      }
-
-      // Should be able to evaluate two points at once.
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->first = salt1;
-        prf_value->second = salt2;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result = assertion(std::move(inputs));
-        ASSERT_EQ(result->first, salt1_eval);
-        ASSERT_TRUE(result->second);
-        salt2_eval = std::move(*result->second);
-        ASSERT_NE(salt1_eval, salt2_eval);
-      }
-
-      // Should be consistent if swapped.
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->first = salt2;
-        prf_value->second = salt1;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result = assertion(std::move(inputs));
-        ASSERT_EQ(result->first, salt2_eval);
-        ASSERT_TRUE(result->second);
-        ASSERT_EQ(*result->second, salt1_eval);
-      }
-
-      // Should still trigger if the credential ID is specified
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->id.emplace(credential->id);
-        prf_value->first = salt1;
-        prf_value->second = salt2;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result = assertion(std::move(inputs));
-        ASSERT_EQ(result->first, salt1_eval);
-        ASSERT_TRUE(result->second);
-        ASSERT_EQ(*result->second, salt2_eval);
-      }
-
-      // And the specified credential ID should override any default inputs.
-      {
-        auto prf_value1 = blink::mojom::PRFValues::New();
-        prf_value1->first = std::vector<uint8_t>(32, 3);
-        auto prf_value2 = blink::mojom::PRFValues::New();
-        prf_value2->id.emplace(credential->id);
-        prf_value2->first = salt1;
-        prf_value2->second = salt2;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value1));
-        inputs.emplace_back(std::move(prf_value2));
-        auto result = assertion(std::move(inputs));
-        ASSERT_EQ(result->first, salt1_eval);
-        ASSERT_TRUE(result->second);
-        ASSERT_EQ(*result->second, salt2_eval);
-      }
-
-      // ... and that should still be true if there there are lots of dummy
-      // entries in the allowlist. Note that the virtual authenticator was
-      // configured such that this will cause multiple batches.
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->id.emplace(credential->id);
-        prf_value->first = salt1;
-        prf_value->second = salt2;
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result = assertion(std::move(inputs), /*allowlist_size=*/20);
-        ASSERT_EQ(result->first, salt1_eval);
-        ASSERT_TRUE(result->second);
-        ASSERT_EQ(*result->second, salt2_eval);
-      }
-
-      // Default PRF values should be passed down when the allowlist is empty.
-      {
-        auto prf_value = blink::mojom::PRFValues::New();
-        prf_value->first = salt1;
-        prf_value->second = salt2;
-        test_client_.delegate_config.expected_accounts =
-            "01020304:name:displayName";
-        test_client_.delegate_config.selected_user_id = {1, 2, 3, 4};
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value));
-        auto result = assertion(std::move(inputs), /*allowlist_size=*/0);
-        ASSERT_EQ(result->first, salt1_eval);
-        ASSERT_TRUE(result->second);
-        ASSERT_EQ(*result->second, salt2_eval);
-      }
-
-      // And the default PRF values should be used if none of the specific
-      // values match.
-      {
-        auto prf_value1 = blink::mojom::PRFValues::New();
-        prf_value1->first = salt1;
-        auto prf_value2 = blink::mojom::PRFValues::New();
-        prf_value2->first = std::vector<uint8_t>(32, 3);
-        prf_value2->id = std::vector<uint8_t>(32, 4);
-        std::vector<blink::mojom::PRFValuesPtr> inputs;
-        inputs.emplace_back(std::move(prf_value1));
-        inputs.emplace_back(std::move(prf_value2));
-        auto result = assertion(std::move(inputs), /*allowlist_size=*/20);
-        ASSERT_EQ(result->first, salt1_eval);
-        ASSERT_FALSE(result->second);
-      }
-    }
-  }
-}
-
-// Tests that the PRF function is evaluated for all credentials in an empty
-// allow-list request. Regression test for crbug.com/1520646.
-TEST_F(ResidentKeyAuthenticatorImplTest, PRFEvaluationForMultipleCreds) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-  device::PublicKeyCredentialDescriptor cred1;
-  device::PublicKeyCredentialDescriptor cred2;
-  device::VirtualCtap2Device::Config config;
-  config.prf_support = false;
-  config.hmac_secret_support = true;
-  config.pin_support = true;
-  config.resident_key_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  {
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    options->prf_enable = true;
-    options->authenticator_selection->resident_key =
-        device::ResidentKeyRequirement::kRequired;
-    options->user.id = {1};
-    options->user.name = "noah";
-    options->user.display_name = "Noah";
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-    ASSERT_TRUE(result.response->echo_prf);
-    ASSERT_EQ(result.response->prf, true);
-    device::AuthenticatorData auth_data =
-        AuthDataFromMakeCredentialResponse(result.response);
-    cred1 = device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, auth_data.GetCredentialId());
-  }
-  {
-    PublicKeyCredentialCreationOptionsPtr options =
-        GetTestPublicKeyCredentialCreationOptions();
-    options->prf_enable = true;
-    options->authenticator_selection->resident_key =
-        device::ResidentKeyRequirement::kRequired;
-    options->user.id = {2};
-    options->user.name = "mio";
-    options->user.display_name = "Mio";
-    MakeCredentialResult result =
-        AuthenticatorMakeCredential(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-    ASSERT_TRUE(result.response->echo_prf);
-    ASSERT_EQ(result.response->prf, true);
-    device::AuthenticatorData auth_data =
-        AuthDataFromMakeCredentialResponse(result.response);
-    cred2 = device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, auth_data.GetCredentialId());
-  }
-
-  const std::vector<uint8_t> salt(32, 1);
-  std::vector<uint8_t> salt1_eval;
-  std::vector<uint8_t> salt2_eval;
-  {
-    PublicKeyCredentialRequestOptionsPtr options =
-        GetTestPublicKeyCredentialRequestOptions();
-    options->extensions->prf = true;
-    auto prf_value = blink::mojom::PRFValues::New();
-    prf_value->first = salt;
-    std::vector<blink::mojom::PRFValuesPtr> inputs;
-    inputs.emplace_back(std::move(prf_value));
-    options->extensions->prf_inputs = std::move(inputs);
-    options->allow_credentials.clear();
-    test_client_.delegate_config.expected_accounts = "01:noah:Noah/02:mio:Mio";
-    test_client_.delegate_config.selected_user_id = {1};
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-    ASSERT_TRUE(result.response->extensions->prf_results);
-    ASSERT_FALSE(result.response->extensions->prf_results->id);
-    salt1_eval = result.response->extensions->prf_results->first;
-  }
-  {
-    PublicKeyCredentialRequestOptionsPtr options =
-        GetTestPublicKeyCredentialRequestOptions();
-    options->extensions->prf = true;
-    auto prf_value = blink::mojom::PRFValues::New();
-    prf_value->first = salt;
-    std::vector<blink::mojom::PRFValuesPtr> inputs;
-    inputs.emplace_back(std::move(prf_value));
-    options->extensions->prf_inputs = std::move(inputs);
-    options->allow_credentials.clear();
-    test_client_.delegate_config.expected_accounts = "01:noah:Noah/02:mio:Mio";
-    test_client_.delegate_config.selected_user_id = {2};
-    GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-    ASSERT_TRUE(result.response->extensions->prf_results);
-    ASSERT_FALSE(result.response->extensions->prf_results->id);
-    salt2_eval = result.response->extensions->prf_results->first;
-  }
-  EXPECT_NE(salt1_eval, salt2_eval);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, PRFEvaluationDuringMakeCredential) {
-  // The WebAuthn "prf" extension supports evaluating the PRF when making a
-  // credential. The hmac-secret extension does not support this, but hybrid
-  // devices (and our virtual authenticator) can support it using the
-  // CTAP2-level "prf" extension.
-  NavigateAndCommit(GURL(kTestOrigin1));
-
-  device::VirtualCtap2Device::Config config;
-  config.prf_support = true;
-  config.internal_account_chooser = true;
-  config.always_uv = true;
-  config.pin_support = true;
-  config.resident_key_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  PublicKeyCredentialCreationOptionsPtr options =
-      GetTestPublicKeyCredentialCreationOptions();
-  options->prf_enable = true;
-  options->authenticator_selection->resident_key =
-      device::ResidentKeyRequirement::kRequired;
-  options->user.id = {1, 2, 3, 4};
-  options->user.name = "name";
-  options->user.display_name = "displayName";
-  options->prf_input = blink::mojom::PRFValues::New();
-  const std::vector<uint8_t> salt1(32, 1);
-  const std::vector<uint8_t> salt2(32, 2);
-  options->prf_input->first = salt1;
-  options->prf_input->second = salt2;
-
-  MakeCredentialResult result = AuthenticatorMakeCredential(std::move(options));
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-
-  EXPECT_TRUE(result.response->echo_prf);
-  EXPECT_TRUE(result.response->prf);
-  ASSERT_TRUE(result.response->prf_results);
-  EXPECT_EQ(result.response->prf_results->first.size(), 32u);
-  EXPECT_EQ(result.response->prf_results->second->size(), 32u);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, MakeCredentialPRFExtension) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest,
-       PRFExtensionOnUnconfiguredAuthenticator) {
-  // If a credential is on a UV-capable, but not UV-configured authenticator and
-  // then an assertion with `prf` is requested there shouldn't be a result
-  // because it would be from the wrong PRF. (This state should only happen when
-  // the credential was created without the `prf` extension, which is an RP
-  // issue.)
-  device::VirtualCtap2Device::Config config;
-  config.hmac_secret_support = true;
-  config.internal_uv_support = true;
-  config.pin_uv_auth_token_support = true;
-  config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-  config.resident_key_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-
-  PublicKeyCredentialRequestOptionsPtr options =
-      GetTestPublicKeyCredentialRequestOptions();
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      options->allow_credentials[0].id, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-  device::VirtualFidoDevice::RegistrationData& registration =
-      virtual_device_factory_->mutable_state()->registrations.begin()->second;
-  const std::array<uint8_t, 32> key1 = {1};
-  const std::array<uint8_t, 32> key2 = {2};
-  registration.hmac_key.emplace(key1, key2);
-
-  auto prf_value = blink::mojom::PRFValues::New();
-  const std::vector<uint8_t> salt1(32, 1);
-  prf_value->first = salt1;
-  std::vector<blink::mojom::PRFValuesPtr> inputs;
-  inputs.emplace_back(std::move(prf_value));
-
-  options->extensions->prf = true;
-  options->extensions->prf_inputs = std::move(inputs);
-  options->user_verification =
-      device::UserVerificationRequirement::kDiscouraged;
-  GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_FALSE(result.response->extensions->prf_results);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest, ConditionalUI) {
-  device::VirtualCtap2Device::Config config;
-  config.resident_key_support = true;
-  config.internal_uv_support = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      /*credential_id=*/{{4, 3, 2, 1}}, kTestRelyingPartyId,
-      /*user_id=*/{{1, 2, 3, 4}}, std::nullopt, std::nullopt));
-
-  // |SelectAccount| should not be called for conditional UI requests.
-  test_client_.delegate_config.expected_accounts = "<invalid>";
-  test_client_.delegate_config.expect_conditional = true;
-  auto options = GetCredentialOptions::New();
-  PublicKeyCredentialRequestOptionsPtr public_key(get_credential_options());
-  options->mediation = blink::mojom::Mediation::CONDITIONAL;
-  options->public_key = std::move(public_key);
-  GetAssertionResult result = AuthenticatorGetCredential(std::move(options));
-  EXPECT_EQ(AuthenticatorStatus::SUCCESS, result.status);
-  VerifyGetAssertionOutcomeUkm(0, GetAssertionOutcome::kSuccess,
-                               AuthenticationRequestMode::kConditional);
-}
-
-// Tests that the AuthenticatorRequestDelegate can choose a known platform
-// authentictor credential as "preselected", which causes the request to be
-// specialized to the chosen credential ID and post-request account selection UI
-// to be skipped.
-TEST_F(ResidentKeyAuthenticatorImplTest, PreselectDiscoverableCredential) {
-  virtual_device_factory_->SetTransport(
-      device::FidoTransportProtocol::kInternal);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  constexpr char kAuthenticatorId[] = "internal-authenticator";
-  virtual_device_factory_->mutable_state()->device_id_override =
-      kAuthenticatorId;
-  std::vector<uint8_t> kFirstCredentialId{{1, 2, 3, 4}};
-  std::vector<uint8_t> kSecondCredentialId{{10, 20, 30, 40}};
-  std::vector<uint8_t> kFirstUserId{{2, 3, 4, 5}};
-  std::vector<uint8_t> kSecondUserId{{20, 30, 40, 50}};
-
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      kFirstCredentialId, kTestRelyingPartyId, kFirstUserId, std::nullopt,
-      std::nullopt));
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      kSecondCredentialId, kTestRelyingPartyId, kSecondUserId, std::nullopt,
-      std::nullopt));
-  for (bool has_pin_uv_auth_token : {false, true}) {
-    SCOPED_TRACE(has_pin_uv_auth_token);
-    device::VirtualCtap2Device::Config config;
-    config.pin_uv_auth_token_support = has_pin_uv_auth_token;
-    config.ctap2_versions = {device::Ctap2Version::kCtap2_1};
-    config.resident_key_support = true;
-    config.internal_uv_support = true;
-    virtual_device_factory_->SetCtap2Config(std::move(config));
-
-    // |SelectAccount| should not be called if an account was chosen from
-    // pre-select UI.
-    test_client_.delegate_config.expected_accounts = "<invalid>";
-
-    for (const auto& id : {kFirstCredentialId, kSecondCredentialId}) {
-      test_client_.delegate_config.preselected_credential_id = id;
-      test_client_.delegate_config.preselected_authenticator_id =
-          kAuthenticatorId;
-      PublicKeyCredentialRequestOptionsPtr options(get_credential_options());
-      GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-      EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-      EXPECT_EQ(result.response->info->raw_id, id);
-    }
-  }
-}
-
-// Tests that preselecting a credential sets the response user entity to that of
-// the credential metadata if it is not present in the response.
-// Regression test for crbug.com/329412574.
-TEST_F(ResidentKeyAuthenticatorImplTest, PreselectCredentialUserEntity) {
-  device::VirtualCtap2Device::Config config;
-  config.resident_key_support = true;
-  config.internal_uv_support = true;
-  config.omit_user_entity_on_allow_credentials_requests = true;
-  virtual_device_factory_->SetCtap2Config(config);
-  virtual_device_factory_->SetTransport(
-      device::FidoTransportProtocol::kInternal);
-  virtual_device_factory_->mutable_state()->fingerprints_enrolled = true;
-  constexpr char kAuthenticatorId[] = "internal-authenticator";
-  virtual_device_factory_->mutable_state()->device_id_override =
-      kAuthenticatorId;
-  std::vector<uint8_t> kCredId{{1, 2, 3, 4}};
-  std::vector<uint8_t> kUserId{{5, 6, 7, 8}};
-
-  ASSERT_TRUE(virtual_device_factory_->mutable_state()->InjectResidentKey(
-      kCredId, kTestRelyingPartyId, kUserId, std::nullopt, std::nullopt));
-
-  // |SelectAccount| should not be called if an account was chosen from
-  // pre-select UI.
-  test_client_.delegate_config.expected_accounts = "<invalid>";
-
-  test_client_.delegate_config.preselected_credential_id = kCredId;
-  test_client_.delegate_config.preselected_authenticator_id = kAuthenticatorId;
-  PublicKeyCredentialRequestOptionsPtr options(get_credential_options());
-  GetAssertionResult result = AuthenticatorGetAssertion(std::move(options));
-  EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(result.response->info->raw_id, kCredId);
-  EXPECT_EQ(result.response->user_handle, kUserId);
-}
-
-#if BUILDFLAG(IS_MAC)
-class TouchIdAuthenticatorImplTest : public AuthenticatorImplTest {
- protected:
-  using Credential = device::fido::mac::Credential;
-  using CredentialMetadata = device::fido::mac::CredentialMetadata;
-
-  void SetUp() override {
-    AuthenticatorImplTest::SetUp();
-    test_client_.web_authentication_delegate.touch_id_authenticator_config =
-        config_;
-    test_client_.web_authentication_delegate.supports_resident_keys = true;
-    old_client_ = SetBrowserClientForTesting(&test_client_);
-  }
-
-  void TearDown() override {
-    SetBrowserClientForTesting(old_client_);
-    AuthenticatorImplTest::TearDown();
-  }
-
-  void ResetVirtualDevice() override {}
-
-  std::vector<Credential> GetCredentials(const std::string& rp_id) {
-    return device::fido::mac::TouchIdCredentialStore::FindCredentialsForTesting(
-        config_, rp_id);
-  }
-
-  TestAuthenticatorContentBrowserClient test_client_;
-  raw_ptr<ContentBrowserClient> old_client_ = nullptr;
-  device::fido::mac::AuthenticatorConfig config_{
-      .keychain_access_group = "test-keychain-access-group",
-      .metadata_secret = "TestMetadataSecret"};
-  device::fido::mac::ScopedTouchIdTestEnvironment touch_id_test_environment_{
-      config_};
-};
-
-TEST_F(TouchIdAuthenticatorImplTest, IsUVPAA) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-  for (const bool touch_id_available : {false, true}) {
-    SCOPED_TRACE(::testing::Message()
-                 << "touch_id_available=" << touch_id_available);
-    touch_id_test_environment_.SetTouchIdAvailable(touch_id_available);
-    EXPECT_EQ(AuthenticatorIsUvpaa(), touch_id_available);
-  }
-}
-
-TEST_F(TouchIdAuthenticatorImplTest, MakeCredential) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-  auto options = GetTestPublicKeyCredentialCreationOptions();
-  options->authenticator_selection->authenticator_attachment =
-      device::AuthenticatorAttachment::kPlatform;
-  touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-  EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-  auto credentials = GetCredentials(kTestRelyingPartyId);
-  EXPECT_EQ(credentials.size(), 1u);
-  const CredentialMetadata& metadata = credentials.at(0).metadata;
-  // New credentials are always created discoverable.
-  EXPECT_TRUE(metadata.is_resident);
-  auto expected_user = GetTestPublicKeyCredentialUserEntity();
-  EXPECT_EQ(metadata.ToPublicKeyCredentialUserEntity(), expected_user);
-}
-
-TEST_F(TouchIdAuthenticatorImplTest, MakeCredentialUnsupportedAlgorithm) {
-  // crbug.com/362766319
-  NavigateAndCommit(GURL(kTestOrigin1));
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-  auto options = GetTestPublicKeyCredentialCreationOptions();
-  options->authenticator_selection->authenticator_attachment =
-      device::AuthenticatorAttachment::kPlatform;
-  options->public_key_parameters = GetTestPublicKeyCredentialParameters(
-      static_cast<int32_t>(device::CoseAlgorithmIdentifier::kEdDSA));
-  touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-  EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-}
-
-TEST_F(TouchIdAuthenticatorImplTest, OptionalUv) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-  // Disable biometrics to verify that requests without uv required do not
-  // prompt the user for their macOS password.
-  touch_id_test_environment_.keychain()->SetUVMethod(
-      crypto::apple::ScopedFakeKeychainV2::UVMethod::kPasswordOnly);
-  for (const auto uv : {device::UserVerificationRequirement::kDiscouraged,
-                        device::UserVerificationRequirement::kPreferred,
-                        device::UserVerificationRequirement::kRequired}) {
-    SCOPED_TRACE(static_cast<int>(uv));
-    auto options = GetTestPublicKeyCredentialCreationOptions();
-    options->authenticator_selection->authenticator_attachment =
-        device::AuthenticatorAttachment::kPlatform;
-    // Set rk to required. On platform authenticators Chrome should not
-    // universally require UV to make make a resident/discoverable credential,
-    // like it would on a security key.
-    options->authenticator_selection->resident_key =
-        device::ResidentKeyRequirement::kRequired;
-    options->authenticator_selection->user_verification_requirement = uv;
-    bool requires_uv = uv == device::UserVerificationRequirement::kRequired;
-    if (requires_uv) {
-      touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-    } else {
-      touch_id_test_environment_.DoNotResolveNextPrompt();
-    }
-    auto result = AuthenticatorMakeCredential(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-    EXPECT_EQ(HasUV(result.response), requires_uv);
-    auto credentials = GetCredentials(kTestRelyingPartyId);
-    EXPECT_EQ(credentials.size(), 1u);
-
-    auto assertion_options = GetTestPublicKeyCredentialRequestOptions();
-    assertion_options->user_verification = uv;
-    assertion_options->allow_credentials =
-        std::vector<device::PublicKeyCredentialDescriptor>(
-            {{device::CredentialType::kPublicKey,
-              credentials[0].credential_id}});
-    if (requires_uv) {
-      touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-    } else {
-      touch_id_test_environment_.DoNotResolveNextPrompt();
-    }
-    auto assertion = AuthenticatorGetAssertion(std::move(assertion_options));
-    EXPECT_EQ(assertion.status, AuthenticatorStatus::SUCCESS);
-    EXPECT_EQ(HasUV(assertion.response), requires_uv);
-  }
-}
-
-TEST_F(TouchIdAuthenticatorImplTest, MakeCredential_Resident) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-  auto options = GetTestPublicKeyCredentialCreationOptions();
-  options->authenticator_selection->authenticator_attachment =
-      device::AuthenticatorAttachment::kPlatform;
-  options->authenticator_selection->resident_key =
-      device::ResidentKeyRequirement::kRequired;
-  touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-  EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-  auto credentials = GetCredentials(kTestRelyingPartyId);
-  EXPECT_EQ(credentials.size(), 1u);
-  EXPECT_TRUE(credentials.at(0).metadata.is_resident);
-}
-
-TEST_F(TouchIdAuthenticatorImplTest, MakeCredential_Eviction) {
-  NavigateAndCommit(GURL(kTestOrigin1));
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-
-  // A resident credential will overwrite the non-resident one.
-  auto options = GetTestPublicKeyCredentialCreationOptions();
-  options->authenticator_selection->authenticator_attachment =
-      device::AuthenticatorAttachment::kPlatform;
-  options->authenticator_selection->resident_key =
-      device::ResidentKeyRequirement::kRequired;
-  touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-  EXPECT_EQ(AuthenticatorMakeCredential(options->Clone()).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(GetCredentials(kTestRelyingPartyId).size(), 1u);
-
-  // Another resident credential for the same user will evict the previous one.
-  touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-  EXPECT_EQ(AuthenticatorMakeCredential(options->Clone()).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(GetCredentials(kTestRelyingPartyId).size(), 1u);
-
-  // But a resident credential for a different user shouldn't.
-  touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-  options->user.id = std::vector<uint8_t>({99});
-  EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(GetCredentials(kTestRelyingPartyId).size(), 2u);
-
-  // Neither should a credential for a different RP.
-  touch_id_test_environment_.SimulateTouchIdPromptSuccess();
-  options = GetTestPublicKeyCredentialCreationOptions();
-  options->authenticator_selection->authenticator_attachment =
-      device::AuthenticatorAttachment::kPlatform;
-  options->relying_party.id = "a.google.com";
-  EXPECT_EQ(AuthenticatorMakeCredential(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(GetCredentials(kTestRelyingPartyId).size(), 2u);
-}
-
-class ICloudKeychainAuthenticatorImplTest : public AuthenticatorImplTest {
- protected:
-  class InspectTAIAuthenticatorRequestDelegate
-      : public DefaultAuthenticatorRequestClientDelegate {
-   public:
-    using Callback = base::RepeatingCallback<void(
-        const device::FidoRequestHandlerBase::TransportAvailabilityInfo&,
-        const std::optional<std::string>& icloud_keychain_id,
-        device::FidoRequestHandlerBase::RequestCallback request_callback)>;
-    explicit InspectTAIAuthenticatorRequestDelegate(Callback callback)
-        : callback_(std::move(callback)) {}
-
-    void RegisterActionCallbacks(
-        base::OnceClosure cancel_callback,
-        base::OnceClosure immediate_not_found_callback,
-        base::RepeatingClosure start_over_callback,
-        AccountPreselectedCallback account_preselected_callback,
-        PasswordSelectedCallback password_selected_callback,
-        device::FidoRequestHandlerBase::RequestCallback request_callback,
-        base::OnceClosure cancel_ui_timeout_callback,
-        base::RepeatingClosure bluetooth_adapter_power_on_callback,
-        base::RepeatingCallback<
-            void(device::FidoRequestHandlerBase::BlePermissionCallback)>
-            request_ble_permission_callback) override {
-      request_callback_ = std::move(request_callback);
-    }
-
-    void ConfigureDiscoveries(
-        const url::Origin& origin,
-        const std::string& rp_id,
-        RequestSource request_source,
-        device::FidoRequestType request_type,
-        std::optional<device::ResidentKeyRequirement> resident_key_requirement,
-        device::UserVerificationRequirement user_verification_requirement,
-        bool cmtg_key_requested,
-        std::optional<std::string_view> user_name,
-        bool is_enclave_authenticator_available,
-        device::FidoDiscoveryFactory* fido_discovery_factory) override {
-      fido_discovery_factory->set_allow_no_nswindow_for_testing(true);
-    }
-
-    void OnTransportAvailabilityEnumerated(
-        device::FidoRequestHandlerBase::TransportAvailabilityInfo tai)
-        override {
-      callback_.Run(tai, icloud_keychain_id_, request_callback_);
-    }
-
-    void FidoAuthenticatorAdded(
-        const device::FidoAuthenticator& authenticator) override {
-      if (authenticator.GetType() ==
-          device::AuthenticatorType::kICloudKeychain) {
-        CHECK(!icloud_keychain_id_);
-        icloud_keychain_id_ = authenticator.GetId();
-      }
-    }
-
-   private:
-    Callback callback_;
-    device::FidoRequestHandlerBase::RequestCallback request_callback_;
-    std::optional<std::string> icloud_keychain_id_;
-  };
-
-  class InspectTAIContentBrowserClient : public ContentBrowserClient {
-   public:
-    explicit InspectTAIContentBrowserClient(
-        InspectTAIAuthenticatorRequestDelegate::Callback callback)
-        : callback_(std::move(callback)) {}
-
-    std::unique_ptr<AuthenticatorRequestClientDelegate>
-    GetWebAuthenticationRequestDelegate(
-        RenderFrameHost* render_frame_host) override {
-      return std::make_unique<InspectTAIAuthenticatorRequestDelegate>(
-          callback_);
-    }
-
-   private:
-    InspectTAIAuthenticatorRequestDelegate::Callback callback_;
-  };
-
-  void SetUp() override {
-    AuthenticatorImplTest::SetUp();
-    old_client_ = SetBrowserClientForTesting(&test_client_);
-    // This test uses the real discoveries and sets the transports on an
-    // allowlist entry to limit it to kInternal.
-    virtual_device_factory_ = nullptr;
-    AuthenticatorEnvironment::GetInstance()->Reset();
-  }
-
-  void TearDown() override {
-    SetBrowserClientForTesting(old_client_);
-    AuthenticatorImplTest::TearDown();
-  }
-
-  void OnTransportAvailabilityEnumerated(
-      const device::FidoRequestHandlerBase::TransportAvailabilityInfo& tai,
-      const std::optional<std::string>& icloud_keychain_id,
-      device::FidoRequestHandlerBase::RequestCallback request_callback) {
-    if (tai_callback_) {
-      std::move(tai_callback_).Run(tai, icloud_keychain_id, request_callback);
-    }
-  }
-
-  static std::vector<device::DiscoverableCredentialMetadata> GetCredentials() {
-    device::DiscoverableCredentialMetadata metadata(
-        device::AuthenticatorType::kICloudKeychain, kTestRelyingPartyId,
-        {1, 2, 3, 4}, {{5, 6, 7, 8}, "name", "displayName"},
-        /*provider_name=*/std::nullopt);
-    return {std::move(metadata)};
-  }
-
-  InspectTAIContentBrowserClient test_client_{base::BindRepeating(
-      &ICloudKeychainAuthenticatorImplTest::OnTransportAvailabilityEnumerated,
-      base::Unretained(this))};
-  raw_ptr<ContentBrowserClient> old_client_ = nullptr;
-  InspectTAIAuthenticatorRequestDelegate::Callback tai_callback_;
-};
-
-TEST_F(ICloudKeychainAuthenticatorImplTest, Discovery) {
-  if (__builtin_available(macOS 13.5, *)) {
-    NavigateAndCommit(GURL(kTestOrigin1));
-    device::fido::icloud_keychain::ScopedTestEnvironment test_environment(
-        GetCredentials());
-    bool tai_seen = false;
-    tai_callback_ = base::BindLambdaForTesting(
-        [&tai_seen](
-            const device::FidoRequestHandlerBase::TransportAvailabilityInfo&
-                tai,
-            const std::optional<std::string>& icloud_keychain_id,
-            device::FidoRequestHandlerBase::RequestCallback request_callback) {
-          tai_seen = true;
-          CHECK_EQ(tai.has_icloud_keychain, true);
-          CHECK_EQ(tai.recognized_credentials.size(), 1u);
-          CHECK_EQ(tai.has_icloud_keychain_credential,
-                   device::FidoRequestHandlerBase::RecognizedCredential::
-                       kHasRecognizedCredential);
-
-          CHECK_EQ(tai.recognized_credentials[0].user.name.value(), "name");
-        });
-
-    auto options = GetTestPublicKeyCredentialRequestOptions();
-    options->allow_credentials.clear();
-    options->allow_credentials.push_back(device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, {1, 2, 3, 4},
-        {device::FidoTransportProtocol::kInternal}));
-    const auto result = AuthenticatorGetAssertion(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::NOT_ALLOWED_ERROR);
-    EXPECT_TRUE(tai_seen);
-  } else {
-    GTEST_SKIP() << "Need macOS 13.5 for this test";
-  }
-}
-
-TEST_F(ICloudKeychainAuthenticatorImplTest, PRFOnCreate) {
-  if (__builtin_available(macOS 15.0, *)) {
-    NavigateAndCommit(GURL(kTestOrigin1));
-    device::fido::icloud_keychain::ScopedTestEnvironment test_environment(
-        GetCredentials());
-
-    auto prf_value = blink::mojom::PRFValues::New();
-    const std::vector<uint8_t> input1(8, 1);
-    const std::vector<uint8_t> input2(8, 2);
-    prf_value->first = input1;
-    prf_value->second = input2;
-
-    bool callback_was_called = false;
-    test_environment.SetMakeCredentialCallback(base::BindLambdaForTesting(
-        [&input1, &input2, &callback_was_called](
-            const device::CtapMakeCredentialRequest& request) {
-          CHECK(request.prf);
-          CHECK(request.prf_input.has_value());
-          CHECK(input1 == request.prf_input->input1);
-          CHECK(input2 == request.prf_input->input2);
-          callback_was_called = true;
-        }));
-
-    auto options = GetTestPublicKeyCredentialCreationOptions();
-    options->prf_enable = true;
-    options->prf_input = std::move(prf_value);
-
-    const auto result = AuthenticatorMakeCredential(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::NOT_ALLOWED_ERROR);
-    EXPECT_TRUE(callback_was_called);
-  } else {
-    GTEST_SKIP() << "Need macOS 15.0 for this test";
-  }
-}
-
-TEST_F(ICloudKeychainAuthenticatorImplTest, PRFOnGet) {
-  if (__builtin_available(macOS 15.0, *)) {
-    NavigateAndCommit(GURL(kTestOrigin1));
-    device::fido::icloud_keychain::ScopedTestEnvironment test_environment(
-        GetCredentials());
-
-    auto prf_value = blink::mojom::PRFValues::New();
-    const std::vector<uint8_t> input1(8, 1);
-    const std::vector<uint8_t> input2(8, 2);
-    prf_value->first = input1;
-    prf_value->second = input2;
-    std::vector<blink::mojom::PRFValuesPtr> prf_inputs;
-    prf_inputs.emplace_back(std::move(prf_value));
-
-    bool callback_was_called = false;
-    test_environment.SetGetAssertionCallback(base::BindLambdaForTesting(
-        [&input1, &input2,
-         &callback_was_called](const device::CtapGetAssertionRequest& request) {
-          CHECK_EQ(request.prf_inputs.size(), 1u);
-          CHECK(input1 == request.prf_inputs[0].input1);
-          CHECK(input2 == request.prf_inputs[0].input2);
-          callback_was_called = true;
-        }));
-
-    tai_callback_ = base::BindLambdaForTesting(
-        [](const device::FidoRequestHandlerBase::TransportAvailabilityInfo& tai,
-           const std::optional<std::string>& icloud_keychain_id,
-           device::FidoRequestHandlerBase::RequestCallback request_callback) {
-          CHECK_EQ(tai.has_icloud_keychain, true);
-          CHECK(icloud_keychain_id.has_value());
-          base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-              FROM_HERE, base::BindOnce(request_callback, *icloud_keychain_id));
-        });
-
-    auto options = GetTestPublicKeyCredentialRequestOptions();
-    options->extensions->prf = true;
-    options->extensions->prf_inputs = std::move(prf_inputs);
-    options->allow_credentials.clear();
-    options->allow_credentials.push_back(device::PublicKeyCredentialDescriptor(
-        device::CredentialType::kPublicKey, {1, 2, 3, 4},
-        {device::FidoTransportProtocol::kInternal}));
-
-    const auto result = AuthenticatorGetAssertion(std::move(options));
-    EXPECT_EQ(result.status, AuthenticatorStatus::NOT_ALLOWED_ERROR);
-    EXPECT_TRUE(callback_was_called);
-  } else {
-    GTEST_SKIP() << "Need macOS 15.0 for this test";
-  }
-}
-
-#endif  // BUILDFLAG(IS_MAC)
-
-TEST_F(ResidentKeyAuthenticatorImplTest,
-       GetAssertionImmediateMediationTimeout_NoUI) {
-  base::HistogramTester histogram_tester;
-  constexpr base::TimeDelta kImmediateTimeout = base::Milliseconds(500);
-
-  ReplaceDiscoveryFactory(std::make_unique<device::FidoDiscoveryFactory>());
-
-  GetCredentialOptionsPtr options = GetTestGetCredentialOptions();
-  options->mediation = blink::mojom::Mediation::IMMEDIATE;
-  options->public_key->allow_credentials.clear();
-  options->public_key->timeout = kTestTimeout;
-
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-  TestGetCredentialFuture future;
-  authenticator->GetCredential(std::move(options), future.GetCallback());
-
-  task_environment()->FastForwardBy(kImmediateTimeout);
-
-  EXPECT_TRUE(future.Wait());
-  ASSERT_TRUE(future.Get()->is_get_assertion_response());
-  auto& get_assertion_response = future.Get()->get_get_assertion_response();
-  EXPECT_EQ(get_assertion_response->status,
-            AuthenticatorStatus::IMMEDIATE_NOT_FOUND);
-  histogram_tester.ExpectUniqueSample(
-      "WebAuthentication.GetAssertion.Immediate.TimeoutWhileWaitingForUi", true,
-      1);
-}
-
-TEST_F(ResidentKeyAuthenticatorImplTest,
-       GetAssertionImmediateMediationTimeout_WithUiThenNoImmediateTimeout) {
-  base::HistogramTester histogram_tester;
-  test_client_.delegate_config.run_cancel_ui_timeout_callback = true;
-  constexpr base::TimeDelta kImmediateTimeout = base::Milliseconds(500);
-
-  ReplaceDiscoveryFactory(std::make_unique<device::FidoDiscoveryFactory>());
-
-  auto options = GetTestGetCredentialOptions();
-  options->mediation = blink::mojom::Mediation::IMMEDIATE;
-  options->public_key->allow_credentials.clear();
-  options->public_key->timeout = kTestTimeout;
-
-  mojo::Remote<blink::mojom::Authenticator> authenticator =
-      ConnectToAuthenticator();
-  TestGetCredentialFuture future;
-
-  authenticator->GetCredential(std::move(options), future.GetCallback());
-  // Fast forward by the immediate mediation timeout.
-  task_environment()->FastForwardBy(kImmediateTimeout + base::Milliseconds(1));
-
-  // The request should NOT be complete yet because UI is displayed,
-  // which bypasses the immediate timeout.
-  EXPECT_FALSE(future.IsReady());
-  histogram_tester.ExpectUniqueSample(
-      "WebAuthentication.GetAssertion.Immediate.TimeoutWhileWaitingForUi",
-      false, 1);
-  test_client_.delegate_config.run_cancel_ui_timeout_callback = false;
-}
-
-// AuthenticatorCableV2Test tests features of the caBLEv2 transport and
-// protocol.
-class AuthenticatorCableV2Test : public AuthenticatorImplRequestDelegateTest {
- public:
-  void SetUp() override {
-    AuthenticatorImplTest::SetUp();
-
-    NavigateAndCommit(GURL(kTestOrigin1));
-    ResetNetworkService();
-
-    old_client_ = SetBrowserClientForTesting(&browser_client_);
-
-    bssl::UniquePtr<EC_GROUP> p256(
-        EC_GROUP_new_by_curve_name(NID_X9_62_prime256v1));
-    bssl::UniquePtr<EC_KEY> peer_identity(EC_KEY_derive_from_secret(
-        p256.get(), zero_seed_.data(), zero_seed_.size()));
-    CHECK_EQ(sizeof(peer_identity_x962_),
-             EC_POINT_point2oct(
-                 p256.get(), EC_KEY_get0_public_key(peer_identity.get()),
-                 POINT_CONVERSION_UNCOMPRESSED, peer_identity_x962_,
-                 sizeof(peer_identity_x962_), /*ctx=*/nullptr));
-
-    // These tests use a more specialized adapter than is used in the base
-    // class.
-    mock_bluetooth_adapter_ =
-        device::cablev2::CableMockBluetoothAdapter::MakePoweredOn();
-    device::BluetoothAdapterFactory::SetAdapterForTesting(
-        mock_bluetooth_adapter_);
-  }
-
-  void TearDown() override {
-    // Ensure that all pending caBLE connections have timed out and closed.
-    task_environment()->FastForwardBy(base::Minutes(10));
-
-    SetBrowserClientForTesting(old_client_);
-    AuthenticatorImplTest::TearDown();
-
-    // All `EstablishedConnection` instances should have been destroyed.
-    CHECK_EQ(device::cablev2::FidoTunnelDevice::
-                 GetNumEstablishedConnectionInstancesForTesting(),
-             0);
-  }
-
-  base::RepeatingCallback<void(std::unique_ptr<device::cablev2::Pairing>)>
-  GetPairingCallback() {
-    return base::BindRepeating(&AuthenticatorCableV2Test::OnNewPairing,
-                               base::Unretained(this));
-  }
-
-  base::RepeatingCallback<void(std::unique_ptr<device::cablev2::Pairing>)>
-  GetInvalidatedPairingCallback() {
-    return base::BindRepeating(&AuthenticatorCableV2Test::OnInvalidatedPairing,
-                               base::Unretained(this));
-  }
-
-  base::RepeatingCallback<void(Event)> GetEventCallback() {
-    return base::BindRepeating(&AuthenticatorCableV2Test::OnCableEvent,
-                               base::Unretained(this));
-  }
-
-  void EnableConnectionSignalAtTunnelServer() {
-    // Recreate the tunnel server so that it supports the connection signal.
-    network_context_ = device::cablev2::NewMockTunnelServer(
-        base::BindRepeating(&AuthenticatorCableV2Test::OnContact,
-                            base::Unretained(this)),
-        /*supports_connect_signal=*/true);
-  }
-
- protected:
-  class DiscoveryFactory : public device::FidoDiscoveryFactory {
-   public:
-    explicit DiscoveryFactory(
-        std::unique_ptr<device::cablev2::Discovery> discovery)
-        : discovery_(std::move(discovery)) {}
-
-    std::vector<std::unique_ptr<device::FidoDiscoveryBase>> Create(
-        device::FidoTransportProtocol transport) override {
-      if (transport != device::FidoTransportProtocol::kHybrid || !discovery_) {
-        return {};
-      }
-
-      return SingleDiscovery(std::move(discovery_));
-    }
-
-   private:
-    std::unique_ptr<device::cablev2::Discovery> discovery_;
-  };
-
-  class TestAuthenticationDelegate : public WebAuthenticationDelegate {
-   public:
-    bool SupportsResidentKeys(RenderFrameHost*) override { return true; }
-
-    bool IsFocused(WebContents* web_contents) override { return true; }
-  };
-
-  class ContactWhenReadyAuthenticatorRequestDelegate
-      : public DefaultAuthenticatorRequestClientDelegate {
-   public:
-    explicit ContactWhenReadyAuthenticatorRequestDelegate(
-        base::RepeatingClosure callback)
-        : callback_(callback) {}
-    ~ContactWhenReadyAuthenticatorRequestDelegate() override = default;
-
-    void OnTransportAvailabilityEnumerated(
-        device::FidoRequestHandlerBase::TransportAvailabilityInfo) override {
-      callback_.Run();
-    }
-
-   private:
-    base::RepeatingClosure callback_;
-  };
-
-  class ContactWhenReadyContentBrowserClient : public ContentBrowserClient {
-   public:
-    explicit ContactWhenReadyContentBrowserClient(
-        base::RepeatingClosure callback)
-        : callback_(callback) {}
-
-    std::unique_ptr<AuthenticatorRequestClientDelegate>
-    GetWebAuthenticationRequestDelegate(
-        RenderFrameHost* render_frame_host) override {
-      return std::make_unique<ContactWhenReadyAuthenticatorRequestDelegate>(
-          callback_);
-    }
-
-    WebAuthenticationDelegate* GetWebAuthenticationDelegate() override {
-      return &authentication_delegate_;
-    }
-
-   private:
-    base::RepeatingClosure callback_;
-    TestAuthenticationDelegate authentication_delegate_;
-  };
-
-  // MaybeContactPhones is called when OnTransportAvailabilityEnumerated is
-  // called by the request handler.
-  void MaybeContactPhones() {
-    if (maybe_contact_phones_callback_) {
-      std::move(maybe_contact_phones_callback_).Run();
-    }
-  }
-
-  void OnContact(
-      base::span<const uint8_t, device::cablev2::kTunnelIdSize> tunnel_id,
-      base::span<const uint8_t, device::cablev2::kPairingIDSize> pairing_id,
-      base::span<const uint8_t, device::cablev2::kClientNonceSize> client_nonce,
-      const std::string& request_type_hint) {
-    std::move(contact_callback_)
-        .Run(tunnel_id, pairing_id, client_nonce, request_type_hint);
-  }
-
-  void OnNewPairing(std::unique_ptr<device::cablev2::Pairing> pairing) {
-    pairings_.emplace_back(std::move(pairing));
-  }
-
-  void OnInvalidatedPairing(
-      std::unique_ptr<device::cablev2::Pairing> disabled_pairing) {
-    pairings_.erase(std::ranges::find_if(
-        pairings_, [&disabled_pairing](const auto& pairing) {
-          return device::cablev2::Pairing::EqualPublicKeys(pairing,
-                                                           disabled_pairing);
-        }));
-  }
-
-  void OnCableEvent(Event event) { events_.push_back(event); }
-
-  void MaybeExpectDiscoveryWithScanCallback() {
-#if BUILDFLAG(IS_CHROMEOS)
-    if (!floss::features::IsFlossEnabled()) {
-      mock_bluetooth_adapter_->ExpectDiscoveryWithScanCallback();
-    }
-#else
-    mock_bluetooth_adapter_->ExpectDiscoveryWithScanCallback();
-#endif
-  }
-
-  void DoPairingConnection() {
-    // First do unpaired exchange to get pairing data.
-    auto discovery = std::make_unique<device::cablev2::Discovery>(
-        device::FidoRequestType::kGetAssertion,
-        base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-        qr_generator_key_,
-        /*contact_device_stream=*/nullptr,
-        GetPairingCallback(), GetInvalidatedPairingCallback(),
-        GetEventCallback(), /*must_support_ctap=*/true);
-
-    ReplaceDiscoveryFactory(
-        std::make_unique<DiscoveryFactory>(std::move(discovery)));
-    MaybeExpectDiscoveryWithScanCallback();
-
-    const std::vector<uint8_t> contact_id(/*count=*/200, /*value=*/1);
-    std::unique_ptr<device::cablev2::authenticator::Transaction> transaction =
-        device::cablev2::authenticator::TransactFromQRCode(
-            device::cablev2::authenticator::NewMockPlatform(
-                &virtual_device_, mock_bluetooth_adapter_,
-                /*observer=*/nullptr),
-            base::BindLambdaForTesting(
-                [&]() { return network_context_.get(); }),
-            root_secret_, "Test Authenticator", zero_qr_secret_,
-            peer_identity_x962_, contact_id);
-
-    EXPECT_EQ(AuthenticatorMakeCredential().status,
-              AuthenticatorStatus::SUCCESS);
-    EXPECT_EQ(pairings_.size(), 1u);
-
-    // Now do a pairing-based exchange. Generate a random request type hint to
-    // ensure that all values work.
-    device::FidoRequestType request_type =
-        device::FidoRequestType::kMakeCredential;
-    std::string expected_request_type_string = "mc";
-    if (base::RandDouble() < 0.5) {
-      request_type = device::FidoRequestType::kGetAssertion;
-      expected_request_type_string = "ga";
-    }
-
-    auto callback_and_event_stream = device::cablev2::Discovery::EventStream<
-        std::unique_ptr<device::cablev2::Pairing>>::New();
-    discovery = std::make_unique<device::cablev2::Discovery>(
-        request_type,
-        base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-        qr_generator_key_, std::move(callback_and_event_stream.second),
-        GetPairingCallback(), GetInvalidatedPairingCallback(),
-        GetEventCallback(), /*must_support_ctap=*/true);
-
-    maybe_contact_phones_callback_ = base::BindLambdaForTesting([&]() {
-      callback_and_event_stream.first.Run(
-          std::make_unique<device::cablev2::Pairing>(*pairings_[0]));
-    });
-
-    const std::array<uint8_t, device::cablev2::kRoutingIdSize> routing_id = {0};
-    bool contact_callback_IsReady = false;
-    // When the |cablev2::Discovery| starts it'll make a connection to the
-    // tunnel service with the contact ID from the pairing data. This will be
-    // handled by the |TestNetworkContext| and turned into a call to
-    // |contact_callback_|. This simulates the tunnel server sending a cloud
-    // message to a phone. Given the information from the connection, a
-    // transaction can be created.
-    contact_callback_ = base::BindLambdaForTesting(
-        [this, &transaction, routing_id, contact_id, &contact_callback_IsReady,
-         &expected_request_type_string](
-            base::span<const uint8_t, device::cablev2::kTunnelIdSize> tunnel_id,
-            base::span<const uint8_t, device::cablev2::kPairingIDSize>
-                pairing_id,
-            base::span<const uint8_t, device::cablev2::kClientNonceSize>
-                client_nonce,
-            const std::string& request_type_hint) -> void {
-          contact_callback_IsReady = true;
-          CHECK_EQ(request_type_hint, expected_request_type_string);
-          transaction = device::cablev2::authenticator::TransactFromFCM(
-              device::cablev2::authenticator::NewMockPlatform(
-                  &virtual_device_, mock_bluetooth_adapter_,
-                  /*observer=*/nullptr),
-              base::BindLambdaForTesting(
-                  [&]() { return network_context_.get(); }),
-              root_secret_, routing_id, tunnel_id, pairing_id, client_nonce,
-              contact_id);
-        });
-
-    ReplaceDiscoveryFactory(
-        std::make_unique<DiscoveryFactory>(std::move(discovery)));
-    MaybeExpectDiscoveryWithScanCallback();
-
-    EXPECT_EQ(AuthenticatorMakeCredential().status,
-              AuthenticatorStatus::SUCCESS);
-    EXPECT_TRUE(contact_callback_IsReady);
-  }
-
-  void ResetNetworkService() {
-    network_context_ = device::cablev2::NewMockTunnelServer(base::BindRepeating(
-        &AuthenticatorCableV2Test::OnContact, base::Unretained(this)));
-  }
-
-  const std::array<uint8_t, device::cablev2::kRootSecretSize> root_secret_ = {
-      0};
-  const std::array<uint8_t, device::cablev2::kQRKeySize> qr_generator_key_ = {
-      0};
-  const std::array<uint8_t, device::cablev2::kQRSecretSize> zero_qr_secret_ = {
-      0};
-  const std::array<uint8_t, device::cablev2::kQRSeedSize> zero_seed_ = {0};
-
-  std::unique_ptr<network::mojom::NetworkContext> network_context_;
-  uint8_t peer_identity_x962_[device::kP256X962Length] = {};
-  device::VirtualCtap2Device virtual_device_{DeviceState(), DeviceConfig()};
-  std::vector<std::unique_ptr<device::cablev2::Pairing>> pairings_;
-  base::OnceCallback<void(
-      base::span<const uint8_t, device::cablev2::kTunnelIdSize> tunnel_id,
-      base::span<const uint8_t, device::cablev2::kPairingIDSize> pairing_id,
-      base::span<const uint8_t, device::cablev2::kClientNonceSize> client_nonce,
-      const std::string& request_type_hint)>
-      contact_callback_;
-  ContactWhenReadyContentBrowserClient browser_client_{
-      base::BindRepeating(&AuthenticatorCableV2Test::MaybeContactPhones,
-                          base::Unretained(this))};
-  raw_ptr<ContentBrowserClient> old_client_ = nullptr;
-  base::OnceClosure maybe_contact_phones_callback_;
-  std::vector<Event> events_;
-
-  scoped_refptr<device::cablev2::CableMockBluetoothAdapter>
-      mock_bluetooth_adapter_;
-
- private:
-  static VirtualCtap2Device::State* DeviceState() {
-    VirtualCtap2Device::State* state = new VirtualCtap2Device::State;
-    state->fingerprints_enrolled = true;
-    state->default_backup_eligibility = true;
-    return state;
-  }
-
-  static VirtualCtap2Device::Config DeviceConfig() {
-    // `MockPlatform` uses a virtual device to answer requests, but it can't
-    // handle the credential ID being omitted in responses.
-    VirtualCtap2Device::Config ret;
-    ret.include_credential_in_assertion_response =
-        VirtualCtap2Device::Config::IncludeCredential::ALWAYS;
-    ret.prf_support = true;
-    ret.internal_account_chooser = true;
-    ret.internal_uv_support = true;
-    ret.always_uv = true;
-    return ret;
-  }
-};
-
-TEST_F(AuthenticatorCableV2Test, QRBasedWithNoPairing) {
-  auto discovery = std::make_unique<device::cablev2::Discovery>(
-      device::FidoRequestType::kGetAssertion,
-      base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-      qr_generator_key_,
-      /*contact_device_stream=*/nullptr,
-      GetPairingCallback(), GetInvalidatedPairingCallback(), GetEventCallback(),
-      /*must_support_ctap=*/true);
-
-  ReplaceDiscoveryFactory(
-      std::make_unique<DiscoveryFactory>(std::move(discovery)));
-  MaybeExpectDiscoveryWithScanCallback();
-
-  std::unique_ptr<device::cablev2::authenticator::Transaction> transaction =
-      device::cablev2::authenticator::TransactFromQRCode(
-          device::cablev2::authenticator::NewMockPlatform(
-              &virtual_device_, mock_bluetooth_adapter_,
-              /*observer=*/nullptr),
-          base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-          root_secret_, "Test Authenticator", zero_qr_secret_,
-          peer_identity_x962_,
-          /*contact_id=*/std::nullopt);
-
-  EXPECT_EQ(AuthenticatorMakeCredential().status, AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(pairings_.size(), 0u);
-}
-
-TEST_F(AuthenticatorCableV2Test, HandshakeError) {
-  // A handshake error should be fatal to the request with
-  // `kHybridTransportError`.
-  auto network_context_factory =
-      base::BindLambdaForTesting([&]() { return network_context_.get(); });
-  auto discovery = std::make_unique<device::cablev2::Discovery>(
-      device::FidoRequestType::kGetAssertion, network_context_factory,
-      qr_generator_key_,
-      /*contact_device_stream=*/nullptr,
-      GetPairingCallback(), GetInvalidatedPairingCallback(), GetEventCallback(),
-      /*must_support_ctap=*/true);
-
-  ReplaceDiscoveryFactory(
-      std::make_unique<DiscoveryFactory>(std::move(discovery)));
-  MaybeExpectDiscoveryWithScanCallback();
-
-  std::unique_ptr<device::cablev2::authenticator::Transaction> transaction =
-      device::cablev2::authenticator::NewHandshakeErrorDevice(
-          device::cablev2::authenticator::NewMockPlatform(
-              &virtual_device_, mock_bluetooth_adapter_,
-              /*observer=*/nullptr),
-          network_context_factory, zero_qr_secret_);
-
-  FailureReasonFuture failure_reason_future;
-  auto mock_delegate = std::make_unique<
-      ::testing::NiceMock<MockAuthenticatorRequestDelegateObserver>>(
-      failure_reason_future.GetCallback());
-  auto authenticator = ConnectToFakeAuthenticator(std::move(mock_delegate));
-
-  TestMakeCredentialFuture future;
-  authenticator->MakeCredential(GetTestPublicKeyCredentialCreationOptions(),
-                                future.GetCallback());
-
-  EXPECT_TRUE(future.Wait());
-  EXPECT_EQ(AuthenticatorStatus::NOT_ALLOWED_ERROR, std::get<0>(future.Get()));
-
-  ASSERT_TRUE(failure_reason_future.IsReady());
-  EXPECT_EQ(AuthenticatorRequestClientDelegate::InterestingFailureReason::
-                kHybridTransportError,
-            failure_reason_future.Get());
-}
-
-// Test having the network service crash between creating a discovery and
-// performing a cable transaction. Regression test for crbug.com/332724843.
-TEST_F(AuthenticatorCableV2Test, NetworkServiceCrash) {
-  auto discovery = std::make_unique<device::cablev2::Discovery>(
-      device::FidoRequestType::kGetAssertion,
-      base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-      qr_generator_key_,
-      /*contact_device_stream=*/nullptr,
-      GetPairingCallback(), GetInvalidatedPairingCallback(), GetEventCallback(),
-      /*must_support_ctap=*/true);
-
-  ReplaceDiscoveryFactory(
-      std::make_unique<DiscoveryFactory>(std::move(discovery)));
-  MaybeExpectDiscoveryWithScanCallback();
-
-  // Simulate the network service restarting.
-  ResetNetworkService();
-
-  std::unique_ptr<device::cablev2::authenticator::Transaction> transaction =
-      device::cablev2::authenticator::TransactFromQRCode(
-          device::cablev2::authenticator::NewMockPlatform(
-              &virtual_device_, mock_bluetooth_adapter_,
-              /*observer=*/nullptr),
-          base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-          root_secret_, "Test Authenticator", zero_qr_secret_,
-          peer_identity_x962_,
-          /*contact_id=*/std::nullopt);
-
-  EXPECT_EQ(AuthenticatorMakeCredential().status, AuthenticatorStatus::SUCCESS);
-  EXPECT_EQ(pairings_.size(), 0u);
-}
-
-TEST_F(AuthenticatorCableV2Test, PairingBased) {
-  DoPairingConnection();
-
-  const std::vector<Event> kExpectedEvents = {
-      // From the QR connection
-      Event::kBLEAdvertReceived,
-      Event::kReady,
-      // From the paired connection
-      Event::kBLEAdvertReceived,
-      Event::kReady,
-  };
-  EXPECT_EQ(events_, kExpectedEvents);
-}
-
-TEST_F(AuthenticatorCableV2Test, PairingBasedWithConnectionSignal) {
-  EnableConnectionSignalAtTunnelServer();
-  DoPairingConnection();
-
-  const std::vector<Event> kExpectedEvents = {
-      // From the QR connection
-      Event::kBLEAdvertReceived,
-      Event::kReady,
-      // From the paired connection
-      Event::kPhoneConnected,
-      Event::kBLEAdvertReceived,
-      Event::kReady,
-  };
-  EXPECT_EQ(events_, kExpectedEvents);
-}
-
-static std::unique_ptr<device::cablev2::Pairing> DummyPairing() {
-  auto ret = std::make_unique<device::cablev2::Pairing>();
-  ret->tunnel_server_domain = device::cablev2::kTunnelServer;
-  ret->contact_id = {1, 2, 3, 4, 5};
-  ret->id = {6, 7, 8, 9};
-  ret->secret = {10, 11, 12, 13};
-  std::fill(ret->peer_public_key_x962.begin(), ret->peer_public_key_x962.end(),
-            22);
-  ret->name = __func__;
-
-  return ret;
-}
-
-TEST_F(AuthenticatorCableV2Test, ContactIDDisabled) {
-  // Passing |nullopt| as the callback here causes all contact IDs to be
-  // rejected.
-  network_context_ = device::cablev2::NewMockTunnelServer(std::nullopt);
-  auto callback_and_event_stream = device::cablev2::Discovery::EventStream<
-      std::unique_ptr<device::cablev2::Pairing>>::New();
-  auto discovery = std::make_unique<device::cablev2::Discovery>(
-      device::FidoRequestType::kGetAssertion,
-      base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-      qr_generator_key_, std::move(callback_and_event_stream.second),
-      GetPairingCallback(), GetInvalidatedPairingCallback(), GetEventCallback(),
-      /*must_support_ctap=*/true);
-
-  ReplaceDiscoveryFactory(
-      std::make_unique<DiscoveryFactory>(std::move(discovery)));
-  MaybeExpectDiscoveryWithScanCallback();
-
-  maybe_contact_phones_callback_ =
-      base::BindLambdaForTesting([&callback_and_event_stream]() {
-        callback_and_event_stream.first.Run(DummyPairing());
-      });
-
-  pairings_.emplace_back(DummyPairing());
-  ASSERT_EQ(pairings_.size(), 1u);
-  EXPECT_EQ(AuthenticatorMakeCredentialAndWaitForTimeout(
-                GetTestPublicKeyCredentialCreationOptions())
-                .status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-  // The pairing should be been erased because of the signal from the tunnel
-  // server.
-  ASSERT_EQ(pairings_.size(), 0u);
-}
-
-TEST_F(AuthenticatorCableV2Test, LateLinking) {
-  auto network_context_factory =
-      base::BindLambdaForTesting([&]() { return network_context_.get(); });
-  auto discovery = std::make_unique<device::cablev2::Discovery>(
-      device::FidoRequestType::kGetAssertion, network_context_factory,
-      qr_generator_key_,
-      /*contact_device_stream=*/nullptr,
-      GetPairingCallback(), GetInvalidatedPairingCallback(), GetEventCallback(),
-      /*must_support_ctap=*/true);
-
-  ReplaceDiscoveryFactory(
-      std::make_unique<DiscoveryFactory>(std::move(discovery)));
-  MaybeExpectDiscoveryWithScanCallback();
-
-  const std::vector<uint8_t> contact_id(/*count=*/200, /*value=*/1);
-  std::unique_ptr<device::cablev2::authenticator::Transaction> transaction =
-      device::cablev2::authenticator::NewLateLinkingDevice(
-          device::CtapDeviceResponseCode::kCtap2ErrOperationDenied,
-          device::cablev2::authenticator::NewMockPlatform(
-              &virtual_device_, mock_bluetooth_adapter_,
-              /*observer=*/nullptr),
-          network_context_factory, zero_qr_secret_, peer_identity_x962_);
-
-  EXPECT_EQ(AuthenticatorMakeCredential().status,
-            AuthenticatorStatus::NOT_ALLOWED_ERROR);
-
-  // There should not be any pairing at this point because the device shouldn't
-  // have sent the information yet.
-  EXPECT_EQ(pairings_.size(), 0u);
-
-  // After 30 seconds, a pairing should have been recorded even though the
-  // WebAuthn request has completed.
-  task_environment()->FastForwardBy(base::Seconds(30));
-  EXPECT_EQ(pairings_.size(), 1u);
-}
-
-// AuthenticatorCableV2AuthenticatorTest tests aspects of the authenticator
-// implementation, rather than of the underlying caBLEv2 transport.
-class AuthenticatorCableV2AuthenticatorTest
-    : public AuthenticatorCableV2Test,
-      public device::cablev2::authenticator::Observer {
- public:
-  void SetUp() override {
-    AuthenticatorCableV2Test::SetUp();
-
-    auto discovery = std::make_unique<device::cablev2::Discovery>(
-        device::FidoRequestType::kGetAssertion,
-        base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-        qr_generator_key_,
-        /*contact_device_stream=*/nullptr,
-        GetPairingCallback(), GetInvalidatedPairingCallback(),
-        GetEventCallback(), /*must_support_ctap=*/true);
-
-    ReplaceDiscoveryFactory(
-        std::make_unique<DiscoveryFactory>(std::move(discovery)));
-    MaybeExpectDiscoveryWithScanCallback();
-
-    transaction_ = device::cablev2::authenticator::TransactFromQRCode(
-        device::cablev2::authenticator::NewMockPlatform(
-            &virtual_device_, mock_bluetooth_adapter_, this),
-        base::BindLambdaForTesting([&]() { return network_context_.get(); }),
-        root_secret_, "Test Authenticator", zero_qr_secret_,
-        peer_identity_x962_,
-        /*contact_id=*/std::nullopt);
-  }
-
- protected:
-  // device::cablev2::authenticator::Observer
-  void OnStatus(device::cablev2::authenticator::Platform::Status) override {}
-  void OnCompleted(
-      std::optional<device::cablev2::authenticator::Platform::Error> error)
-      override {
-    CHECK(!did_complete_);
-    did_complete_ = true;
-    error_ = error;
-  }
-
-  std::unique_ptr<device::cablev2::authenticator::Transaction> transaction_;
-  bool did_complete_ = false;
-  std::optional<device::cablev2::authenticator::Platform::Error> error_;
-};
-
-TEST_F(AuthenticatorCableV2AuthenticatorTest, GetAssertion) {
-  PublicKeyCredentialRequestOptionsPtr options =
-      GetTestPublicKeyCredentialRequestOptions();
-  options->allow_credentials[0].transports.insert(
-      device::FidoTransportProtocol::kHybrid);
-  ASSERT_TRUE(virtual_device_.mutable_state()->InjectRegistration(
-      options->allow_credentials[0].id, options->relying_party_id));
-
-  EXPECT_EQ(AuthenticatorGetAssertion(std::move(options)).status,
-            AuthenticatorStatus::SUCCESS);
-}
-
-TEST_F(AuthenticatorCableV2AuthenticatorTest, MakeDiscoverableCredential) {
-  auto options = GetTestPublicKeyCredentialCreationOptions();
-  options->authenticator_selection->resident_key =
-      device::ResidentKeyRequirement::kRequired;
-  EXPECT_EQ(
-      AuthenticatorMakeCredentialAndWaitForTimeout(std::move(options)).status,
-      AuthenticatorStatus::NOT_ALLOWED_ERROR);
-
-  ASSERT_TRUE(did_complete_);
-  ASSERT_TRUE(error_.has_value());
-  EXPECT_EQ(*error_, device::cablev2::authenticator::Platform::Error::
-                         DISCOVERABLE_CREDENTIALS_REQUEST);
-}
-
-TEST_F(AuthenticatorCableV2AuthenticatorTest, EmptyAllowList) {
-  auto options = GetTestPublicKeyCredentialRequestOptions();
-  options->allow_credentials.clear();
-  EXPECT_EQ(
-      AuthenticatorGetAssertionAndWaitForTimeout(std::move(options)).status,
-      AuthenticatorStatus::NOT_ALLOWED_ERROR);
-
-  ASSERT_TRUE(did_complete_);
-  ASSERT_TRUE(error_.has_value());
-  EXPECT_EQ(*error_, device::cablev2::authenticator::Platform::Error::
-                         DISCOVERABLE_CREDENTIALS_REQUEST);
-}
-
-TEST_F(AuthenticatorCableV2AuthenticatorTest, PRFMakeCredential) {
-  auto options = GetTestPublicKeyCredentialCreationOptions();
-  options->prf_enable = true;
-
-  const auto result = AuthenticatorMakeCredential(std::move(options));
-
-  ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(result.response->echo_prf);
-  EXPECT_TRUE(result.response->prf);
-}
-
-static std::vector<uint8_t> HashPRFInput(base::span<const uint8_t> input) {
-  crypto::hash::Hasher hasher(crypto::hash::kSha256);
-  // clang-format off
-  constexpr auto kPrefix = std::to_array<uint8_t>({
-      'W', 'e', 'b', 'A', 'u', 't', 'h', 'n',
-      ' ', 'P', 'R', 'F',
-      0x00,
-  });
-  // clang-format on
-  hasher.Update(kPrefix);
-  hasher.Update(input);
-  std::array<uint8_t, crypto::hash::kSha256Size> result;
-  hasher.Finish(result);
-  return base::ToVector(result);
-}
-
-static std::tuple<PublicKeyCredentialRequestOptionsPtr,
-                  std::vector<uint8_t>,
-                  std::vector<uint8_t>>
-BuildPRFGetAssertion(device::VirtualCtap2Device& virtual_device,
-                     bool use_eval_by_credential) {
-  const std::vector<uint8_t> input1(32, 1);
-  const std::vector<uint8_t> input2(32, 2);
-  const std::vector<uint8_t> salt1 = HashPRFInput(input1);
-  const std::vector<uint8_t> salt2 = HashPRFInput(input2);
-  const std::array<uint8_t, 32> key1 = {1};
-  const std::array<uint8_t, 32> key2 = {2};
-  const std::array<uint8_t, 32> output1 = crypto::hmac::SignSha256(key2, salt1);
-  const std::array<uint8_t, 32> output2 = crypto::hmac::SignSha256(key2, salt2);
-  auto options = GetTestPublicKeyCredentialRequestOptions();
-
-  CHECK(virtual_device.mutable_state()->InjectRegistration(
-      options->allow_credentials[0].id, options->relying_party_id));
-  virtual_device.mutable_state()
-      ->registrations.begin()
-      ->second.hmac_key.emplace(key1, key2);
-
-  std::vector<blink::mojom::PRFValuesPtr> prf_inputs;
-  auto prf_value = blink::mojom::PRFValues::New();
-  prf_value->first = input1;
-  prf_value->second = input2;
-  if (use_eval_by_credential) {
-    prf_value->id = options->allow_credentials[0].id;
-  }
-  prf_inputs.emplace_back(std::move(prf_value));
-
-  options->allow_credentials[0].transports.insert(
-      device::FidoTransportProtocol::kHybrid);
-  options->extensions->prf = true;
-  options->extensions->prf_inputs = std::move(prf_inputs);
-  options->user_verification = device::UserVerificationRequirement::kRequired;
-
-  return std::make_tuple(std::move(options), base::ToVector(output1),
-                         base::ToVector(output2));
-}
-
-TEST_F(AuthenticatorCableV2AuthenticatorTest, PRFGetAssertion) {
-  PublicKeyCredentialRequestOptionsPtr options;
-  std::vector<uint8_t> output1, output2;
-  std::tie(options, output1, output2) = BuildPRFGetAssertion(
-      virtual_device_, /* use_eval_by_credential= */ false);
-
-  const auto result = AuthenticatorGetAssertion(std::move(options));
-
-  ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(result.response->extensions->echo_prf);
-  EXPECT_TRUE(result.response->extensions->prf_results);
-  EXPECT_EQ(result.response->extensions->prf_results->first, output1);
-  ASSERT_TRUE(result.response->extensions->prf_results->second.has_value());
-  EXPECT_EQ(*result.response->extensions->prf_results->second, output2);
-}
-
-TEST_F(AuthenticatorCableV2AuthenticatorTest, PRFGetAssertionByCredential) {
-  PublicKeyCredentialRequestOptionsPtr options;
-  std::vector<uint8_t> output1, output2;
-  std::tie(options, output1, output2) =
-      BuildPRFGetAssertion(virtual_device_, /* use_eval_by_credential= */ true);
-
-  const auto result = AuthenticatorGetAssertion(std::move(options));
-
-  ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-  EXPECT_TRUE(result.response->extensions->echo_prf);
-  EXPECT_TRUE(result.response->extensions->prf_results);
-  EXPECT_EQ(result.response->extensions->prf_results->first, output1);
-  ASSERT_TRUE(result.response->extensions->prf_results->second.has_value());
-  EXPECT_EQ(*result.response->extensions->prf_results->second, output2);
-}
-
 // AuthenticatorImplWithRequestProxyTest tests behavior with an installed
 // TestWebAuthenticationRequestProxy that takes over WebAuthn request handling.
 class AuthenticatorImplWithRequestProxyTest : public AuthenticatorImplTest {
@@ -10287,6 +4925,34 @@ TEST_F(AuthenticatorImplWithRequestProxyTest, MakeCredential) {
       url::Origin::Create(GURL(kTestOrigin1));
   expected->remote_desktop_client_override->same_origin_with_ancestors = true;
   EXPECT_EQ(request_proxy().observations().create_requests.at(0), expected);
+}
+
+// remoteClientDataJSON is mutually exclusive with an active request proxy: an
+// already-proxied request must not be re-proxied, so a request carrying the
+// extension is rejected with NOT_ALLOWED_ERROR and never forwarded to the
+// proxy.
+TEST_F(AuthenticatorImplWithRequestProxyTest, RemoteClientDataJsonNotProxied) {
+  // remoteClientDataJSON is gated by a browser-side feature check; enable it so
+  // the request reaches the proxy mutual-exclusion logic under test.
+  base::test::ScopedFeatureList scoped_feature_list(
+      device::kWebAuthnRemoteClientDataJson);
+  request_proxy().config().is_active = true;
+  // Authorize the caller to use the override extensions so the request passes
+  // RP ID validation and reaches the proxy mutual-exclusion check.
+  test_client_.GetTestWebAuthenticationDelegate()
+      ->remote_desktop_client_override_origin =
+      url::Origin::Create(GURL(kTestOrigin1));
+
+  NavigateAndCommit(GURL(kTestOrigin1));
+  auto request = GetTestPublicKeyCredentialCreationOptions();
+  request->remote_client_data_json =
+      R"({"type":"webauthn.create","challenge":"dGVzdA",)"
+      R"("origin":"https://example.test","crossOrigin":false})";
+  MakeCredentialResult result = AuthenticatorMakeCredential(std::move(request));
+
+  EXPECT_EQ(result.status, AuthenticatorStatus::NOT_ALLOWED_ERROR);
+  // The proxy must never have been asked to handle the request.
+  EXPECT_EQ(request_proxy().observations().create_requests.size(), 0u);
 }
 
 // Verify requests with an attached proxy run RP ID checks.
@@ -10725,7 +5391,7 @@ TEST_F(AuthenticatorImplTest, InactiveRenderFrameHost) {
   // inactive.
   static_cast<RenderFrameHostImpl*>(main_rfh())
       ->SetLifecycleState(
-          RenderFrameHostImpl::LifecycleStateImpl::kInBackForwardCache);
+          RenderFrameHostLifecycleStateImpl::kInBackForwardCache);
   ASSERT_FALSE(main_rfh()->IsActive());
 
   // Try to connect to the authenticator service.
@@ -10788,5 +5454,83 @@ TEST_F(AuthenticatorImplTest, CmtgKeyEndToEnd) {
   EXPECT_NE(get_result2.response->extensions->cmtg_key->cmtg_key,
             initial_cmtg_key);
 }
+
+class AuthenticatorImplVirtualAuthenticatorTransportTest
+    : public AuthenticatorImplTest,
+      public ::testing::WithParamInterface<device::FidoTransportProtocol> {
+ protected:
+  void SetUp() override {
+    AuthenticatorImplTest::SetUp();
+    NavigateAndCommit(GURL(kTestOrigin1));
+    virtual_device_factory_ = nullptr;
+    content::AuthenticatorEnvironment::GetInstance()->Reset();
+  }
+};
+
+TEST_P(AuthenticatorImplVirtualAuthenticatorTransportTest,
+       MakeCredentialAndGetAssertion) {
+  device::FidoTransportProtocol transport = GetParam();
+
+  content::AuthenticatorEnvironment* authenticator_environment =
+      content::AuthenticatorEnvironment::GetInstance();
+  FrameTreeNode* frame_tree_node =
+      static_cast<content::RenderFrameHostImpl*>(main_rfh())->frame_tree_node();
+  authenticator_environment->EnableVirtualAuthenticatorFor(frame_tree_node,
+                                                           /*enable_ui=*/false);
+  VirtualAuthenticatorManagerImpl* virtual_authenticator_manager =
+      authenticator_environment->MaybeGetVirtualAuthenticatorManager(
+          frame_tree_node);
+
+  VirtualAuthenticator::Options virt_auth_options;
+  virt_auth_options.protocol = device::ProtocolVersion::kCtap2;
+  virt_auth_options.transport = transport;
+
+  if (transport == device::FidoTransportProtocol::kInternal) {
+    virt_auth_options.has_user_verification = true;
+    virt_auth_options.attachment = device::AuthenticatorAttachment::kPlatform;
+  }
+
+  VirtualAuthenticator* authenticator =
+      virtual_authenticator_manager->AddAuthenticatorAndReturnNonOwningPointer(
+          std::move(virt_auth_options));
+  ASSERT_TRUE(authenticator);
+
+  PublicKeyCredentialCreationOptionsPtr options =
+      GetTestPublicKeyCredentialCreationOptions();
+
+  if (transport == device::FidoTransportProtocol::kInternal) {
+    options->authenticator_selection = device::AuthenticatorSelectionCriteria(
+        device::AuthenticatorAttachment::kPlatform,
+        device::ResidentKeyRequirement::kDiscouraged,
+        device::UserVerificationRequirement::kPreferred);
+  }
+
+  MakeCredentialResult result = AuthenticatorMakeCredential(std::move(options));
+  ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
+  EXPECT_TRUE(std::ranges::contains(result.response->transports, transport));
+
+  const std::vector<uint8_t> credential_id = result.response->info->raw_id;
+
+  PublicKeyCredentialRequestOptionsPtr get_options =
+      GetTestPublicKeyCredentialRequestOptions();
+  get_options->allow_credentials[0].id = credential_id;
+  get_options->allow_credentials[0].transports = {transport};
+
+  GetAssertionResult get_result =
+      AuthenticatorGetAssertion(std::move(get_options));
+  EXPECT_EQ(get_result.status, AuthenticatorStatus::SUCCESS);
+}
+
+// LINT.IfChange(VirtualAuthenticatorTransports)
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    AuthenticatorImplVirtualAuthenticatorTransportTest,
+    ::testing::Values(device::FidoTransportProtocol::kUsbHumanInterfaceDevice,
+                      device::FidoTransportProtocol::kNearFieldCommunication,
+                      device::FidoTransportProtocol::kBluetoothLowEnergy,
+                      device::FidoTransportProtocol::kHybrid,
+                      device::FidoTransportProtocol::kInternal,
+                      device::FidoTransportProtocol::kSmartCard));
+// LINT.ThenChange(//device/fido/public/fido_transport_protocol.h:FidoTransportProtocol)
 
 }  // namespace content

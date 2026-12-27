@@ -45,17 +45,17 @@ func makeAppcasts(archivesSourceDir: URL, outputPathURL: URL?, cacheDirectory ca
     // Group updates by appcast feed
     var updatesByAppcast: [FeedName: [ArchiveItem]] = [:]
     for update in allUpdates {
-        var appcastFile: String
+        let appcastFile: String
 
+        // For Vivaldi
+        if (deltaSuffix != "") {
+          appcastFile = "appcast." + deltaSuffix + ".xml"
+        } else { // Vivaldi
         if let lastComponent = update.feedURL?.lastPathComponent, !lastComponent.isEmpty {
             appcastFile = lastComponent
         } else {
             appcastFile = "appcast.xml"
         }
-
-        // For Vivaldi
-        if (deltaSuffix != "") {
-          appcastFile = "appcast." + deltaSuffix + ".xml"
         } // End Vivaldi
 
         updatesByAppcast[appcastFile, default: []].append(update)

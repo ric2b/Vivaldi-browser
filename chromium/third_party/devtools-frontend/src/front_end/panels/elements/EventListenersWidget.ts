@@ -43,35 +43,35 @@ const {bindToAction, bindToSetting} = UI.UIUtils;
 
 const UIStrings = {
   /**
-   * @description Title of show framework listeners setting in event listeners widget of the elements panel
+   * @description Title of show framework listeners setting in the Event listeners tab of the Elements panel.
    */
   frameworkListeners: 'Resolve `Framework` listeners',
   /**
-   * @description Tooltip text that appears on the setting when hovering over it in Event Listeners Widget of the Elements panel
+   * @description Tooltip text that appears on the setting when hovering over it in the Event listeners tab of the Elements panel.
    */
   showListenersOnTheAncestors: 'Show listeners on the ancestors',
   /**
-   * @description Alternative title text of a setting in Event Listeners Widget of the Elements panel
+   * @description Alternative title text of a setting in the Event listeners tab of the Elements panel.
    */
   ancestors: 'Ancestors',
   /**
-   * @description Title of dispatch filter in event listeners widget of the elements panel
+   * @description Title of dispatch filter in the Event listeners tab of the Elements panel.
    */
   eventListenersCategory: 'Event listeners category',
   /**
-   * @description Text for everything
+   * @description Text for everything.
    */
   all: 'All',
   /**
-   * @description Text in Event Listeners Widget of the Elements panel
+   * @description Text in the Event listeners tab of the Elements panel.
    */
   passive: 'Passive',
   /**
-   * @description Text in Event Listeners Widget of the Elements panel
+   * @description Text in the Event listeners tab of the Elements panel.
    */
   blocking: 'Blocking',
   /**
-   * @description Tooltip text that appears on the setting when hovering over it in Event Listeners Widget of the Elements panel
+   * @description Tooltip text that appears on the setting when hovering over it in the Event listeners tab of the Elements panel.
    */
   resolveEventListenersBoundWith: 'Resolve event listeners bound with framework',
 } as const;
@@ -125,7 +125,6 @@ export const DEFAULT_VIEW: View = (input, _output, target) => {
         </devtools-checkbox>
       </devtools-toolbar>
       ${widget(EventListeners.EventListenersView.EventListenersView, {
-        changeCallback: input.onEventListenersViewChange,
         objects: input.eventListenerObjects,
         filter: input.filter,
       })}
@@ -240,17 +239,16 @@ export class EventListenersWidget extends UI.Widget.VBox {
     }
 
     return context
-        .evaluate(
-            {
-              expression: 'self',
-              objectGroup: objectGroupName,
-              includeCommandLineAPI: false,
-              silent: true,
-              returnByValue: false,
-              generatePreview: false,
-            },
-            /* userGesture */ false,
-            /* awaitPromise */ false)
+        .evaluateWithSelectedFrameFallback({
+          expression: 'self',
+          objectGroup: objectGroupName,
+          includeCommandLineAPI: false,
+          silent: true,
+          returnByValue: false,
+          generatePreview: false,
+        },
+                                           /* userGesture */ false,
+                                           /* awaitPromise */ false)
         .then(result => {
           if ('object' in result) {
             return result.object;

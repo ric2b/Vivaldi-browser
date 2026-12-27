@@ -9,7 +9,10 @@
 
 /// The minimum height of the omnibox.
 extern const CGFloat kOmniboxMinHeight;
+extern const CGFloat kOmniboxCobrowseMinHeight;
 extern const CGFloat kOmniboxIPadMinHeight;
+/// The minimum width as percentage of the containing window.
+extern const CGFloat kOmniboxIPadMinWidthPercentage;
 /// The  margin  for the input plate container with its parent view.
 extern const CGFloat kInputPlateMargin;
 extern const CGFloat kInputPlateIpadMargin;
@@ -54,6 +57,8 @@ extern NSString* const kComposeboxCameraActionAccessibilityIdentifier;
 extern NSString* const kComposeboxAttachCurrentTabActionAccessibilityIdentifier;
 // Accessibility identifier for the Select Tabs button in the plus menu.
 extern NSString* const kComposeboxSelectTabsActionAccessibilityIdentifier;
+// Accessibility identifier for the Attach Drive button in the plus menu.
+extern NSString* const kComposeboxAttachDriveActionAccessibilityIdentifier;
 
 // Accessibility identifier for the carousel in the composebox.
 extern NSString* const kComposeboxCarouselAccessibilityIdentifier;

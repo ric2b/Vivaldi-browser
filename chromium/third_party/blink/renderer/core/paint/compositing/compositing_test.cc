@@ -1257,6 +1257,53 @@ TEST_P(CompositingTest, MergeStickyLayersWithCullRectBothAxesScrollRange) {
   EXPECT_TRUE(CcLayerByDOMElementId("d5"));
 }
 
+TEST_P(CompositingTest, DontMergeStickyLayersAcrossNon2dTranslationTransform) {
+  InitializeWithHTML(*WebView()->MainFrameImpl()->GetFrame(), R"HTML(
+    <style>
+      .scroller {
+        width: 200px;
+        height: 200px;
+        overflow: scroll;
+        position: relative;
+      }
+      .wrapper {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100px;
+        height: 400px;
+        visibility: hidden;
+      }
+      .sticky {
+        position: sticky;
+        top: 0;
+        width: 100px;
+        height: 100px;
+        visibility: visible;
+      }
+    </style>
+    <div class="scroller">
+      <div style="height: 400px"></div>
+      <div class="wrapper">
+        <div id="a" class="sticky"></div>
+      </div>
+      <div class="wrapper" style="transform: rotate(1deg)">
+        <div id="b" class="sticky"></div>
+      </div>
+    </div>
+  )HTML");
+
+  // The two sticky elements have matching sticky constraints, but `b` is under
+  // a non-2d-translation transform. They should not be merged because the
+  // compositor sticky offset applied to a merged layer would not correctly
+  // account for the transform above `b`.
+  cc::Layer* a = CcLayerByDOMElementId("a");
+  ASSERT_TRUE(a);
+  cc::Layer* b = CcLayerByDOMElementId("b");
+  ASSERT_TRUE(b);
+  EXPECT_NE(a->transform_tree_index(), b->transform_tree_index());
+}
+
 TEST_P(CompositingTest, DontCompositeStickyAlongNonScrollableAxis) {
   InitializeWithHTML(*WebView()->MainFrameImpl()->GetFrame(), R"HTML(
     <style>
@@ -4344,7 +4391,7 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayers) {
     <style>
       div { width: 100px; height: 100px; }
     </style>
-    <canvas id="canvas" width="200" height="200" layoutsubtree>
+    <canvas id="canvas" width="200" height="200" content=drawable>
       <div id="child_a">
         <div id="grandchild_a">a1</div>
         <div id="grandchild_a_wct" style="will-change: transform;">a2</div>
@@ -4403,8 +4450,9 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayers) {
   EXPECT_FALSE(CcLayerByDOMElementId("grandchild_a_wct"));
   EXPECT_FALSE(CcLayerByDOMElementId("grandchild_a_bdf"));
 
-  // Removing layoutsubtree from canvas should remove the corresponding layers.
-  canvas_element->removeAttribute(html_names::kLayoutsubtreeAttr);
+  // Removing content=drawable from canvas should remove the corresponding
+  // layers.
+  canvas_element->removeAttribute(html_names::kContentAttr);
   Compositor().BeginFrame();
   EXPECT_FALSE(CcLayerByDOMElementId("child_a"));
   EXPECT_FALSE(CcLayerByDOMElementId("child_b"));
@@ -4414,14 +4462,161 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayers) {
   EXPECT_FALSE(CcLayerByDOMElementId("grandchild_a_bdf"));
 }
 
+TEST_P(CompositingSimTest, CanvasDrawDescendantsLayers) {
+  ScopedCanvasDrawElementForTest forced_canvas_draw_element_feature(true);
+
+  InitializeWithHTML(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      div { width: 100px; height: 100px; will-change: transform; }
+    </style>
+    <canvas id="canvas" width="300" height="300" content=drawable>
+      <div id="a">
+        <div id="aa" drawable style="background: red;">
+          <div id="aaa">a1</div>
+          <div id="aab" drawable style="background: green;">
+            <div id="aaba">a2</div>
+          </div>
+          <div id="aac">a3</div>
+        </div>
+        <div id="ab">b1</div>
+      </div>
+      <div id="b" drawable style="background: blue;">
+        <div id="ba" drawable></div>
+      </div>
+    </canvas>
+  )HTML");
+  Compositor().BeginFrame();
+
+  // Drawable elements (including nested drawable elements) should all have
+  // layers.
+  auto* aa_layer = CcLayerByDOMElementId("aa");
+  EXPECT_TRUE(aa_layer);
+  auto* aab_layer = CcLayerByDOMElementId("aab");
+  EXPECT_TRUE(aab_layer);
+  auto* b_layer = CcLayerByDOMElementId("b");
+  EXPECT_TRUE(b_layer);
+  auto* ba_layer = CcLayerByDOMElementId("ba");
+  EXPECT_TRUE(ba_layer);
+
+  // Non-drawable elements (even with will-change: transform) should not have
+  // layers because their content is merged into the layer for their nearest
+  // drawable ancestor.
+
+  // TODO(paint-dev): Uncomment this check when we stop treating immediate
+  // children of canvas as implicitly drawable.
+  // EXPECT_FALSE(CcLayerByDOMElementId("a"));
+  EXPECT_FALSE(CcLayerByDOMElementId("aaa"));
+  EXPECT_FALSE(CcLayerByDOMElementId("aaba"));
+  EXPECT_FALSE(CcLayerByDOMElementId("aac"));
+  EXPECT_FALSE(CcLayerByDOMElementId("ab"));
+
+  // Ensure canvas_child_id is set correctly for all layers.
+  Element* el = GetElementById("aa");
+  auto el_id = CompositorElementIdFromDOMNodeId(el->GetDomNodeId());
+  EXPECT_EQ(aa_layer->canvas_child_id(), el_id);
+  EXPECT_TRUE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      el->GetDomNodeId()));
+
+  el = GetElementById("aab");
+  el_id = CompositorElementIdFromDOMNodeId(el->GetDomNodeId());
+  EXPECT_EQ(aab_layer->canvas_child_id(), el_id);
+  EXPECT_TRUE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      el->GetDomNodeId()));
+
+  el = GetElementById("b");
+  el_id = CompositorElementIdFromDOMNodeId(el->GetDomNodeId());
+  EXPECT_EQ(b_layer->canvas_child_id(), el_id);
+  EXPECT_TRUE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      el->GetDomNodeId()));
+
+  el = GetElementById("ba");
+  el_id = CompositorElementIdFromDOMNodeId(el->GetDomNodeId());
+  EXPECT_EQ(ba_layer->canvas_child_id(), el_id);
+  EXPECT_TRUE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      el->GetDomNodeId()));
+
+  // Verify non-drawable elements do not have paint records of their own.
+
+  // TODO(paint-dev): Uncomment this check when we stop treating immediate
+  // children of canvas as implicitly drawable.
+  // EXPECT_FALSE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+  //    GetElementById("a")->GetDomNodeId()));
+  EXPECT_FALSE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      GetElementById("aaa")->GetDomNodeId()));
+  EXPECT_FALSE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      GetElementById("aaba")->GetDomNodeId()));
+  EXPECT_FALSE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      GetElementById("aac")->GetDomNodeId()));
+  EXPECT_FALSE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      GetElementById("ab")->GetDomNodeId()));
+
+  // Remove drawable attribute and re-verify
+  el = GetElementById("aab");
+  el->toggleAttribute(html_names::kDrawableAttr.LocalName(),
+                      ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhases();
+  EXPECT_FALSE(CcLayerByDOMElementId("aab"));
+  EXPECT_FALSE(paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      el->GetDomNodeId()));
+}
+
+TEST_P(CompositingSimTest, NestedDrawableOverlapPaintRecordLoss) {
+  ScopedCanvasDrawElementForTest forced_canvas_draw_element_feature(true);
+
+  InitializeWithHTML(R"HTML(
+    <!DOCTYPE html>
+    <canvas id="canvas" width="300" height="300" content=drawable>
+      <div id="parent" drawable style="width: 200px; height: 200px; background: red;">
+        <div id="child" drawable style="width: 100px; height: 100px; background: green;"></div>
+        <div id="sibling" style="width: 100px; height: 100px; background: blue; position: relative; margin-top: -50px;"></div>
+      </div>
+    </canvas>
+  )HTML");
+  Compositor().BeginFrame();
+
+  auto parent_record = paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      GetElementById("parent")->GetDomNodeId());
+  ASSERT_TRUE(parent_record);
+  auto child_record = paint_artifact_compositor()->GetCanvasChildPaintRecord(
+      GetElementById("child")->GetDomNodeId());
+  ASSERT_TRUE(child_record);
+
+  // #parent has two chunks: red background (chunk 0) and blue background of
+  // #sibling (chunk 2). Because #sibling overlaps #child, if layer merging
+  // fails or overwrites the layer map, the paint record will only contain one
+  // of the chunks instead of all non-drawable content of #parent.
+  auto count_rects = [](const cc::PaintRecord& record) -> size_t {
+    size_t draw_rect_count = 0;
+    for (const cc::PaintOp& op : record) {
+      if (op.GetType() == cc::PaintOpType::kDrawRecord) {
+        const auto& record_op = static_cast<const cc::DrawRecordOp&>(op);
+        for (const cc::PaintOp& inner_op : record_op.record) {
+          if (inner_op.GetType() == cc::PaintOpType::kDrawRect ||
+              inner_op.GetType() == cc::PaintOpType::kDrawColor) {
+            draw_rect_count++;
+          }
+        }
+      }
+      if (op.GetType() == cc::PaintOpType::kDrawRect ||
+          op.GetType() == cc::PaintOpType::kDrawColor) {
+        draw_rect_count++;
+      }
+    }
+    return draw_rect_count;
+  };
+  EXPECT_GE(count_rects(parent_record->record), 2u);
+  EXPECT_GE(count_rects(child_record->record), 1u);
+}
+
 TEST_P(CompositingSimTest, NestedCanvasDrawElementLayers) {
   ScopedCanvasDrawElementForTest forced_canvas_draw_element_feature(true);
 
   InitializeWithHTML(R"HTML(
-    <canvas id="canvas" layoutsubtree width="200" height="300">
+    <canvas id="canvas" content=drawable width="200" height="300">
       <div id="target" style="width: 100px; height: 300px;">
         <div id="sibling_div_a" style="width: 100px; height: 100px; background: #0f0;"></div>
-        <canvas id="nested_canvas" layoutsubtree width="100" height="100">
+        <canvas id="nested_canvas" content=drawable width="100" height="100">
           <div id="nested_canvas_target_a" style="width: 50px; height: 50px; background: #00f;"></div>
           <div id="nested_canvas_target_b" style="width: 50px; height: 50px; background: #0ff;">
             <div id="nested_canvas_target_b_child" style="width: 10px; height: 10px; background: #000; will-change: transform;"></div>
@@ -4481,9 +4676,9 @@ TEST_P(CompositingSimTest, CanvasChildPaintRecordWithNestedCanvas) {
       #parent_child { width: 100px; height: 100px; background: blue; }
       #nested_child { width: 50px; height: 50px; background: green; }
     </style>
-    <canvas id="parent_canvas" width="200" height="200" layoutsubtree>
+    <canvas id="parent_canvas" width="200" height="200" content=drawable>
       <div id="parent_child">
-        <canvas id="nested_canvas" width="100" height="100" layoutsubtree>
+        <canvas id="nested_canvas" width="100" height="100" content=drawable>
           <div id="nested_child"></div>
         </canvas>
       </div>
@@ -4528,8 +4723,8 @@ TEST_P(CompositingSimTest, DirectChildNestedCanvasDrawElementLayers) {
 
   InitializeWithHTML(R"HTML(
     <!DOCTYPE html>
-    <canvas id="parent_canvas" width="200" height="200" layoutsubtree>
-      <canvas id="nested_canvas" width="100" height="100" layoutsubtree>
+    <canvas id="parent_canvas" width="200" height="200" content=drawable>
+      <canvas id="nested_canvas" width="100" height="100" content=drawable>
         <div id="nested_child" style="width: 50px; height: 50px; background: green;"></div>
       </canvas>
     </canvas>
@@ -4573,7 +4768,7 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayersWithWillChange) {
         background: blue;
       }
     </style>
-    <canvas id="canvas" width="200" height="200" layoutsubtree>
+    <canvas id="canvas" width="200" height="200" content=drawable>
       <div id="target">
         <div id="willchange"></div>
       </div>
@@ -4615,7 +4810,7 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayersWithScrolling) {
         background: darkblue;
       }
     </style>
-    <canvas id="canvas" width="200" height="200" layoutsubtree>
+    <canvas id="canvas" width="200" height="200" content=drawable>
       <div id="target">
         <div id="scroller">
           <div id="scrolled"></div>
@@ -4685,7 +4880,7 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayersWithCaret) {
         background: lightblue;
       }
     </style>
-    <canvas id="canvas" width="200" height="200" layoutsubtree>
+    <canvas id="canvas" width="200" height="200" content=drawable>
       <div id="target">
         <input id="input">
       </div>
@@ -4731,7 +4926,7 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayersWithAnonymousCaret) {
         background: lightblue;
       }
     </style>
-    <canvas id="canvas" width="200" height="200" layoutsubtree>
+    <canvas id="canvas" width="200" height="200" content=drawable>
       <div id="target" contenteditable="true">
         Text
         <div>Block</div>
@@ -4778,7 +4973,7 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayersWithScrollableDrawnElement) {
         background: darkblue;
       }
     </style>
-    <canvas id="canvas" width="200" height="200" layoutsubtree>
+    <canvas id="canvas" width="200" height="200" content=drawable>
       <div id="scroller">
         <div id="scrolled"></div>
       </div>

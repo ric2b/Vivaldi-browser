@@ -17,9 +17,13 @@
 
 #include <sys/stat.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <new>
+#include <string_view>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -76,7 +80,7 @@ extern "C" void __lsan_register_root_region(const void* p, size_t size);
 extern "C" void __lsan_unregister_root_region(const void* p, size_t size);
 
 // Wraps an object of `T` stored as a plain byte array with explicit
-// construction/destruction. Needed for runner/dispatcher related global states
+// construction/destruction. Needed for runner related global states
 // that need extended lifetime. (Alternatively we could using dynamic pointers
 // for them, but that would introduce extra pointer check/dereference on every
 // use.)
@@ -123,6 +127,45 @@ class ExplicitLifetime {
 
  private:
   alignas(T) unsigned char space_[sizeof(T)];
+};
+
+// Processes the `flags` buffer in-place, which comes with the format of
+// :(NAME=VALUE:|NAME:)+, where NAME and VALUE can contain escaped chars with
+// backslash (\). It drops any chars before the first colon or after the last
+// unescaped colon, drops any empty flags, and replaces unescaped colons with
+// '\0'. Returns the number of chars in the processed result.
+//
+// Returns 0 if no proper flags are found in the `flags` buffer.
+size_t ProcessEngineFlags(char* flags, size_t size);
+
+// Helper class for processing and reading the engine flags.
+class EngineFlagHelper {
+ public:
+  // Constructs the helper for a C-string `flags` with the format of :(ENTRY:)+.
+  explicit EngineFlagHelper(const char* absl_nullable flags);
+
+  EngineFlagHelper(const EngineFlagHelper&) = delete;
+  EngineFlagHelper& operator=(const EngineFlagHelper&) = delete;
+
+  ~EngineFlagHelper();
+
+  bool HasAllocationFailure() const;
+
+  bool HasSwitchFlag(std::string_view flag) const;
+
+  uint64_t GetIntFlag(std::string_view header, uint64_t default_value) const;
+
+  const char* absl_nullable GetStringFlag(std::string_view header) const;
+
+ private:
+  // Returns an entry in the flags for `flag`. If `match_whole` is set, match
+  // `flag` as the whole entry, otherwise match it as a prefix.
+  const char* absl_nullable FindEntry(std::string_view flag,
+                                      bool match_whole = false) const;
+
+  char* absl_nullable flags_;
+  size_t size_;
+  bool has_allocation_failure_;
 };
 
 }  // namespace fuzztest::internal

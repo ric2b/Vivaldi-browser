@@ -12,12 +12,10 @@ import * as Logs from '../../../../models/logs/logs.js';
 import {
   assertScreenshot,
   getCleanTextContentFromElements,
-  getElementWithinComponent,
   renderElementIntoDOM,
 } from '../../../../testing/DOMHelpers.js';
 import {describeWithEnvironment} from '../../../../testing/EnvironmentHelpers.js';
-import * as RenderCoordinator from '../../../../ui/components/render_coordinator/render_coordinator.js';
-import * as ReportView from '../../../../ui/components/report_view/report_view.js';
+import type * as ReportView from '../../../../ui/components/report_view/report_view.js';
 
 import * as PreloadingComponents from './components.js';
 
@@ -34,8 +32,8 @@ const renderPreloadingDetailsReportView =
   const component = new PreloadingComponents.PreloadingDetailsReportView.PreloadingDetailsReportView();
   component.data = data;
   renderElementIntoDOM(component, renderOptions);
-  assert.isNotNull(component.shadowRoot);
-  await RenderCoordinator.done();
+  await component.updateComplete;
+  assert.isNotNull(component.contentElement);
 
   return component;
 };
@@ -47,8 +45,8 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     const data = null;
 
     const component = await renderPreloadingDetailsReportView(data);
-    assert.isNotNull(component.shadowRoot);
-    const placeholder = component.shadowRoot.querySelector('.empty-state');
+    assert.isNotNull(component.contentElement);
+    const placeholder = component.contentElement.querySelector('.empty-state');
 
     assert.include(placeholder?.textContent, 'Select an element for more details');
   });
@@ -109,14 +107,14 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prerender'],
-      ['Status', 'Speculative load is running.'],
+      ['Status', 'Speculative load is running'],
       ['Rule set', 'example.com/'],
     ]);
   });
@@ -148,7 +146,7 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
 
     const report = await renderPreloadingDetailsReportView(data);
 
-    assert.isTrue(report.shadowRoot?.textContent?.includes('Form submissionYes'));
+    assert.isTrue(report.contentElement.textContent?.includes('Form submissionYes'));
   });
 
   it('renders prerendering details with target hint blank', async () => {
@@ -192,14 +190,14 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prerender'],
-      ['Status', 'Speculative load is running.'],
+      ['Status', 'Speculative load is running'],
       ['Target hint', '_blank'],
       ['Rule set', 'example.com/'],
     ]);
@@ -246,14 +244,14 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prerender'],
-      ['Status', 'Speculative load is running.'],
+      ['Status', 'Speculative load is running'],
       ['Target hint', '_self'],
       ['Rule set', 'example.com/'],
     ]);
@@ -299,14 +297,14 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prerender'],
-      ['Status', 'Speculative load is running.'],
+      ['Status', 'Speculative load is running'],
       ['Rule set', 'example.com/'],
     ]);
   });
@@ -369,17 +367,17 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prerender (automatically fell back to prefetch)'],
-      ['Status', 'Speculative load failed, but fallback to prefetch succeeded.'],
+      ['Status', 'Speculative load failed, but fallback to prefetch succeeded'],
       [
         'Failure reason',
-        'The prerendered page used a forbidden JavaScript API that is currently not supported. (Internal Mojo interface: device.mojom.GamepadMonitor)',
+        'The prerendered page used a forbidden JavaScript API that isn’t currently supported. (Internal Mojo interface: device.mojom.GamepadMonitor)',
       ],
       ['Rule set', 'example.com/'],
     ]);
@@ -430,15 +428,15 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', ''],
       ['Action', 'Prefetch'],
-      ['Status', 'Speculative load failed.'],
-      ['Failure reason', 'The prefetch failed because of a non-2xx HTTP response status code.'],
+      ['Status', 'Speculative load failed'],
+      ['Failure reason', 'The prefetch failed because of a non-2xx HTTP response status code'],
       ['Rule set', 'example.com/'],
     ]);
   });
@@ -493,15 +491,15 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', ''],
       ['Action', 'Prefetch'],
-      ['Status', 'Speculative load failed.'],
-      ['Failure reason', 'The prefetch failed because of a non-2xx HTTP response status code (404).'],
+      ['Status', 'Speculative load failed'],
+      ['Failure reason', 'The prefetch failed because of a non-2xx HTTP response status code (404)'],
       ['Rule set', 'example.com/'],
     ]);
   });
@@ -558,15 +556,15 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prerender'],
-      ['Status', 'Speculative load failed.'],
-      ['Failure reason', 'The prerendering navigation failed because of a non-2xx HTTP response status code (404).'],
+      ['Status', 'Speculative load failed'],
+      ['Failure reason', 'The prerendering navigation failed because of a non-2xx HTTP response status code (404)'],
       ['Rule set', 'example.com/'],
     ]);
   });
@@ -617,14 +615,14 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', ''],
       ['Action', 'Prefetch'],
-      ['Status', 'Speculative load finished and the result is ready for the next navigation.'],
+      ['Status', 'Speculative load finished and the result is ready for the next navigation'],
       ['Rule set', 'example.com/speculation-rules.json'],
     ]);
   });
@@ -675,7 +673,7 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
@@ -685,7 +683,7 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prefetch'],
-      ['Status', 'Speculative load attempt is not yet triggered.'],
+      ['Status', 'Speculative load attempt isn’t yet triggered'],
       ['Rule set', 'example.com/'],
     ]);
     assert.isNull(requestLinkIcon);
@@ -733,14 +731,14 @@ describeWithEnvironment('PreloadingDetailsReportView', () => {
     };
 
     const component = await renderPreloadingDetailsReportView(data);
-    const report = getElementWithinComponent(component, 'devtools-report', ReportView.ReportView.Report);
+    const report = component.contentElement.querySelector('devtools-report') as ReportView.ReportView.Report;
 
     const keys = getCleanTextContentFromElements(report, 'devtools-report-key');
     const values = getCleanTextContentFromElements(report, 'devtools-report-value');
     assert.deepEqual(zip2(keys, values), [
       ['URL', url],
       ['Action', 'Prerender until script'],
-      ['Status', 'Speculative load is running.'],
+      ['Status', 'Speculative load is running'],
       ['Rule set', 'example.com/'],
     ]);
   });

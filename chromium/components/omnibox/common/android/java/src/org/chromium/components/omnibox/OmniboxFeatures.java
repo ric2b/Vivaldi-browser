@@ -13,6 +13,7 @@ import androidx.annotation.IntDef;
 import com.google.android.gms.location.Priority;
 
 import org.chromium.base.ContextUtils;
+import org.chromium.base.ResettersForTesting;
 import org.chromium.base.SysUtils;
 import org.chromium.base.TimeUtils;
 import org.chromium.base.metrics.RecordHistogram;
@@ -88,10 +89,15 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_TOUCH_DOWN_TRIGGER_FOR_PREFETCH,
                     FeatureState.ENABLED_IN_PROD);
 
+    public static final CachedFlag sPrefetchSelectedSuggestionsOmtAndroid =
+            newFlag(
+                    OmniboxFeatureList.OMNIBOX_PREFETCH_SELECTED_SUGGESTIONS_OMT_ANDROID,
+                    FeatureState.DISABLED);
+
     public static final CachedFlag sOmniboxSearchPrefetchOnEnterKeyDown =
             newFlag(
                     OmniboxFeatureList.OMNIBOX_SEARCH_PREFETCH_ON_ENTER_KEY_DOWN,
-                    FeatureState.DISABLED);
+                    FeatureState.ENABLED_IN_TEST);
 
     public static final CachedFlag sUrlBarWithoutLigatures =
             newFlag(OmniboxFeatureList.URL_BAR_WITHOUT_LIGATURES, FeatureState.ENABLED_IN_PROD);
@@ -110,13 +116,13 @@ public class OmniboxFeatures {
                     FeatureState.ENABLED_IN_PROD);
 
     public static final CachedFlag sPlatformAgnosticXGeo =
-            newFlag(OmniboxFeatureList.PLATFORM_AGNOSTIC_X_GEO, FeatureState.DISABLED);
+            newFlag(OmniboxFeatureList.PLATFORM_AGNOSTIC_X_GEO, FeatureState.ENABLED_IN_TEST);
 
     public static final CachedFlag sInlineLocationSignaling =
-            newFlag(OmniboxFeatureList.INLINE_LOCATION_SIGNALING, FeatureState.DISABLED);
+            newFlag(OmniboxFeatureList.INLINE_LOCATION_SIGNALING, FeatureState.ENABLED_IN_TEST);
 
     public static final CachedFlag sAsyncViewInflation =
-            newFlag(OmniboxFeatureList.OMNIBOX_ASYNC_VIEW_INFLATION, FeatureState.ENABLED_IN_TEST);
+            newFlag(OmniboxFeatureList.OMNIBOX_ASYNC_VIEW_INFLATION, FeatureState.ENABLED_IN_PROD);
 
     public static final CachedFlag sFuseboxAsyncInflation =
             newFlag(
@@ -132,6 +138,11 @@ public class OmniboxFeatures {
     public static final CachedFlag sForceAndroidRealbox =
             newFlag(OmniboxFeatureList.FORCE_ANDROID_REALBOX, FeatureState.DISABLED);
 
+    public static final CachedFlag sDebounceKeyboardVisibility =
+            newFlag(
+                    OmniboxFeatureList.OMNIBOX_DEBOUNCE_KEYBOARD_VISIBILITY,
+                    FeatureState.ENABLED_IN_PROD);
+
     public static final CachedFlag sPostDelayedTaskFocusTab =
             newFlag(OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB, FeatureState.ENABLED_IN_PROD);
 
@@ -146,8 +157,18 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_SESSIONLESS_VOICE_SEARCH,
                     FeatureState.ENABLED_IN_PROD);
 
+    public static final CachedFlag sSuppressStatusIconDuringHttpNavigation =
+            newFlag(
+                    OmniboxFeatureList.SUPPRESS_STATUS_ICON_DURING_HTTP_NAVIGATION,
+                    FeatureState.ENABLED_IN_PROD);
+
     private static final CachedFlag sOmniboxMultimodalInput =
-            newFlag(OmniboxFeatureList.OMNIBOX_MULTIMODAL_INPUT, FeatureState.ENABLED_IN_TEST);
+            newFlag(OmniboxFeatureList.OMNIBOX_MULTIMODAL_INPUT, FeatureState.ENABLED_IN_PROD);
+
+    public static final CachedFlag sOmniboxFuseboxPopupVariations =
+            newFlag(
+                    OmniboxFeatureList.OMNIBOX_FUSEBOX_POPUP_VARIATIONS,
+                    FeatureState.ENABLED_IN_TEST);
 
     public static final BooleanCachedFeatureParam sMultiattachmentFusebox =
             newBooleanParam(sOmniboxMultimodalInput, "multi_context", true);
@@ -160,19 +181,53 @@ public class OmniboxFeatures {
             newBooleanParam(sOmniboxMultimodalInput, "allow_current_tab", true);
 
     /**
-     * If the expanded set of inputs (model picker as well as canvas tool) should be options. These
-     * new types, as well as all existing types, should be driven through PEC instead of hard coded
-     * into the client when this param is enabled.
+     * Whether the bottom sheet popup should be shown for multimodal input.
      */
-    public static final BooleanCachedFeatureParam sShowModelPicker =
-            newBooleanParam(sOmniboxMultimodalInput, "show_model_picker", false);
+    private static final BooleanCachedFeatureParam sMultimodalShowBottomSheetPopup =
+            newBooleanParam(sOmniboxMultimodalInput, "show_bottom_sheet_popup", false);
 
     /**
-     * Whether the bottom sheet popup should be shown. This is private to ensure that callers use
-     * {@link #shouldShowBottomSheetPopup()} which also checks if the platform is desktop.
+     * Whether the bottom sheet popup should be shown for fusebox popup variations.
+     *
+     * <p>Defaults to true: the bottom sheet is the pre-variations behavior on mobile, so it must
+     * remain in place both when {@link #sOmniboxFuseboxPopupVariations} is disabled and when an arm
+     * of that study leaves this param unset. Arms that want the anchored context menu must opt out
+     * explicitly. Desktop is unaffected, as {@link #shouldShowBottomSheetPopup()} returns early
+     * there and always shows the context menu.
      */
-    private static final BooleanCachedFeatureParam sShowBottomSheetPopup =
-            newBooleanParam(sOmniboxMultimodalInput, "show_bottom_sheet_popup", false);
+    private static final BooleanCachedFeatureParam sFuseboxPopupShowBottomSheet =
+            newBooleanParam(sOmniboxFuseboxPopupVariations, "show_bottom_sheet_popup", true);
+
+    /**
+     * Whether the popup should use a horizontal carousel for attachments. This is private to ensure
+     * that callers use {@link #shouldUseCarousel()} which also checks if the platform is desktop.
+     *
+     * <p>Defaults to true: the carousel is the pre-variations behavior, so it must remain in place
+     * both when {@link #sOmniboxFuseboxPopupVariations} is disabled and when an arm of that study
+     * leaves this param unset. Arms that want the vertical list must opt out explicitly.
+     */
+    private static final BooleanCachedFeatureParam sFuseboxPopupCarousel =
+            newBooleanParam(sOmniboxFuseboxPopupVariations, "fusebox_popup_carousel", true);
+
+    /**
+     * Whether the horizontal attachments carousel should be scrollable. This is private to ensure
+     * that callers use {@link #shouldUseScrollableCarousel()}.
+     */
+    private static final BooleanCachedFeatureParam sFuseboxPopupScrollableCarousel =
+            newBooleanParam(
+                    sOmniboxFuseboxPopupVariations, "fusebox_popup_scrollable_carousel", false);
+
+    /**
+     * Whether the popup should use an accordion for tools. This is private to ensure that callers
+     * use {@link #hasAccordion()} which also checks if the platform is desktop.
+     */
+    private static final BooleanCachedFeatureParam sFuseboxPopupAccordion =
+            newBooleanParam(sOmniboxFuseboxPopupVariations, "fusebox_popup_use_accordion", false);
+
+    /** Whether the "Ask about this page" item should be placed first, before attachments. */
+    private static final BooleanCachedFeatureParam sFuseboxPopupPutCurrentTabFirst =
+            newBooleanParam(
+                    sOmniboxFuseboxPopupVariations, "fusebox_popup_put_current_tab_first", false);
 
     public static final BooleanCachedFeatureParam sUseAskHintForNtp =
             newBooleanParam(sOmniboxMultimodalInput, "use_ask_hint_for_ntp", false);
@@ -180,22 +235,26 @@ public class OmniboxFeatures {
     public static final BooleanCachedFeatureParam sShowNtpPlusButton =
             newBooleanParam(sOmniboxMultimodalInput, "show_ntp_plus_button", false);
 
-    public static final CachedFlag sAndroidDesktopAimGate =
-            newFlag(OmniboxFeatureList.ANDROID_DESKTOP_AIM_GATE, FeatureState.ENABLED_IN_PROD);
-
-    public static final CachedFlag sMultilineEditField =
-            newFlag(OmniboxFeatureList.MULTILINE_EDIT_FIELD, FeatureState.ENABLED_IN_PROD);
-
-    public static final BooleanCachedFeatureParam sWrapAutocompleteText =
-            newBooleanParam(sOmniboxMultimodalInput, "wrap_autocomplete_text", false);
+    public static final BooleanCachedFeatureParam sFocusFuseboxFromNtpPlusButton =
+            newBooleanParam(sOmniboxMultimodalInput, "focus_fusebox_from_ntp_plus_button", false);
 
     public static final CachedFlag sAIMSuppressVerbatimMatch =
             newFlag(OmniboxFeatureList.AIM_SUPPRESS_VERBATIM_MATCH, FeatureState.ENABLED_IN_PROD);
 
+    /**
+     * Gates the AI Mode entrypoint for third party search engines. Disabled in prod on Android,
+     * mirroring the native default, until the Android entrypoint UI is implemented; enabled in
+     * tests so that UI can be exercised without per-test opt-in. Even when enabled, the entrypoint
+     * is additionally gated per search engine on whether that engine declares an {@code
+     * AiModeButtonUiConfig}.
+     */
+    public static final CachedFlag sAim3pEntrypoint =
+            newFlag(OmniboxFeatureList.AIM3P_ENTRYPOINT, FeatureState.ENABLED_IN_TEST);
+
     // Shows the preview match's favicon in the status view. Originally and incorrectly called exact
     // match. The feature string remains exact, but java code should be updated to the right name.
     public static final CachedFlag sPreviewMatchFavicons =
-            newFlag(OmniboxFeatureList.EXACT_MATCH_FAVICONS, FeatureState.ENABLED_IN_TEST);
+            newFlag(OmniboxFeatureList.EXACT_MATCH_FAVICONS, FeatureState.ENABLED_IN_PROD);
 
     public static final CachedFlag sServeJavaCachedZeroSuggest =
             newFlag(
@@ -205,10 +264,21 @@ public class OmniboxFeatures {
     public static final CachedFlag sResetSuggestionsScroll =
             newFlag(OmniboxFeatureList.RESET_SUGGESTIONS_SCROLL, FeatureState.DISABLED);
 
-    public static final CachedFlag sOmniboxListMenuContextMenu =
+    public static final CachedFlag sOmniboxDisableTabsForCanvas =
             newFlag(
-                    OmniboxFeatureList.OMNIBOX_LIST_MENU_CONTEXT_MENU,
+                    OmniboxFeatureList.OMNIBOX_DISABLE_TABS_FOR_CANVAS,
                     FeatureState.ENABLED_IN_PROD);
+
+    public static final CachedFlag sComposeboxDriveContextMenuOption =
+            newFlag(OmniboxFeatureList.COMPOSEBOX_DRIVE_CONTEXT_MENU_OPTION, FeatureState.DISABLED);
+
+    public static final CachedFlag sComposeboxDriveContextMenuOptionDisclaimer =
+            newFlag(
+                    OmniboxFeatureList.COMPOSEBOX_DRIVE_CONTEXT_MENU_OPTION_DISCLAIMER,
+                    FeatureState.DISABLED);
+
+    public static final CachedFlag sForceDriveDisclaimerAccepted =
+            newFlag(OmniboxFeatureList.FORCE_DRIVE_DISCLAIMER_ACCEPTED, FeatureState.DISABLED);
 
     public static final IntCachedFeatureParam sGeolocationRequestTimeoutMinutes =
             newIntParam(
@@ -344,6 +414,39 @@ public class OmniboxFeatures {
     }
 
     /**
+     * Returns whether off-main-thread (OMT) prefetch of search suggestions upon touch down is
+     * enabled on Android.
+     */
+    public static boolean isPrefetchSelectedSuggestionsOmtAndroidEnabled() {
+        return sPrefetchSelectedSuggestionsOmtAndroid.isEnabled();
+    }
+
+    /**
+     * Returns whether the AI Mode entrypoint is permitted for third party search engines. A true
+     * value does not imply the entrypoint is shown: the active search engine must also declare an
+     * {@code AiModeButtonUiConfig}.
+     */
+    public static boolean isAim3pEntrypointEnabled() {
+        return sAim3pEntrypoint.isEnabled();
+    }
+
+    private static @Nullable Boolean sDebounceKeyboardVisibilityForTesting;
+
+    /** Returns whether keyboard visibility transitions should be debounced. */
+    public static boolean isDebounceKeyboardVisibilityEnabled() {
+        if (sDebounceKeyboardVisibilityForTesting != null) {
+            return sDebounceKeyboardVisibilityForTesting;
+        }
+        return sDebounceKeyboardVisibility.isEnabled();
+    }
+
+    /** Modifies the output of {@link #isDebounceKeyboardVisibilityEnabled()} for testing. */
+    public static void setDebounceKeyboardVisibilityForTesting(@Nullable Boolean value) {
+        sDebounceKeyboardVisibilityForTesting = value;
+        ResettersForTesting.register(() -> sDebounceKeyboardVisibilityForTesting = null);
+    }
+
+    /**
      * Returns the maximum number of prefetches that can be triggered by touch down events within an
      * omnibox session.
      */
@@ -363,30 +466,70 @@ public class OmniboxFeatures {
 
     /** Modifies the output of {@link #shouldShowBottomSheetPopup()} for testing. */
     public static void setShowBottomSheetPopupForTesting(boolean value) {
-        sShowBottomSheetPopup.setForTesting(value);
+        sMultimodalShowBottomSheetPopup.setForTesting(value);
+        sFuseboxPopupShowBottomSheet.setForTesting(value);
     }
 
-    /**
-     * Returns whether the bottom sheet popup should be shown.
-     *
-     * <p>This checks both the feature param and whether the platform is desktop.
-     */
+    /** Modifies the output of {@link #shouldUseCarousel()} for testing. */
+    public static void setUseCarouselForTesting(boolean value) {
+        sFuseboxPopupCarousel.setForTesting(value);
+    }
+
+    /** Modifies the output of {@link #shouldUseScrollableCarousel()} for testing. */
+    public static void setUseScrollableCarouselForTesting(boolean value) {
+        sFuseboxPopupScrollableCarousel.setForTesting(value);
+    }
+
+    /** Modifies the output of {@link #hasAccordion()} for testing. */
+    public static void setUseAccordionForTesting(boolean value) {
+        sFuseboxPopupAccordion.setForTesting(value);
+    }
+
+    /** Modifies the output of {@link #shouldPutCurrentTabFirst()} for testing. */
+    public static void setPutCurrentTabFirstForTesting(boolean value) {
+        sFuseboxPopupPutCurrentTabFirst.setForTesting(value);
+    }
+
+    /** Returns whether the bottom sheet popup should be shown. */
     public static boolean shouldShowBottomSheetPopup() {
-        return !OmniboxCapabilities.isDesktopPlatform() && sShowBottomSheetPopup.getValue();
+        if (OmniboxCapabilities.isDesktopPlatform()) {
+            return false;
+        }
+        return sOmniboxFuseboxPopupVariations.isEnabled()
+                ? sFuseboxPopupShowBottomSheet.getValue()
+                : sMultimodalShowBottomSheetPopup.getValue();
+    }
+
+    /** Returns whether the popup should use a horizontal carousel for attachments. */
+    public static boolean shouldUseCarousel() {
+        return shouldShowBottomSheetPopup() && sFuseboxPopupCarousel.getValue();
+    }
+
+    /** Returns whether the popup should use a scrollable carousel for attachments. */
+    public static boolean shouldUseScrollableCarousel() {
+        return shouldUseCarousel() && sFuseboxPopupScrollableCarousel.getValue();
+    }
+
+    /** Returns whether the popup should use a collapsible accordion for tools. */
+    public static boolean hasAccordion() {
+        if (OmniboxCapabilities.isDesktopPlatform()) {
+            return false;
+        }
+        return sFuseboxPopupAccordion.getValue();
+    }
+
+    /** Returns whether "Ask about this page" should be placed first before attachments. */
+    public static boolean shouldPutCurrentTabFirst() {
+        return sFuseboxPopupPutCurrentTabFirst.getValue();
     }
 
     /**
-     * Explicitly disable fusebox for desktop for release users, but not for tests or for local
-     * development. Fusebox feature checks should go through this instead of the feature directly.
-     * This should be removed in a milestone or two, before fusebox launch for desktop.
-     *
-     * <p>Checks whether the fusebox is enabled for the current combination of context, device and
-     * flag state, disabling the fusebox on unsupported device and experience configurations.
+     * Checks whether the fusebox is enabled for the current combination of context, device and flag
+     * state, disabling the fusebox on unsupported device and experience configurations.
      */
     public static boolean isMultimodalInputEnabled(Context context) {
-        if (OmniboxCapabilities.isDesktopPlatform()
-                || OmniboxCapabilities.hasDesktopExperience(context)) {
-            return sAndroidDesktopAimGate.isEnabled() && sOmniboxMultimodalInput.isEnabled();
+        if (!OmniboxCapabilities.isFuseboxSupportedDeviceType()) {
+            return false;
         }
         return sOmniboxMultimodalInput.isEnabled();
     }

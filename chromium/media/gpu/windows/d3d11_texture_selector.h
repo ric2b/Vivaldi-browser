@@ -12,9 +12,10 @@
 #include <vector>
 
 #include "components/viz/common/resources/shared_image_format.h"
+#include "gpu/config/gpu_driver_bug_workarounds.h"
 #include "media/gpu/media_gpu_export.h"
-#include "media/gpu/windows/d3d11_picture_buffer.h"
 #include "media/gpu/windows/d3d11_video_processor_proxy.h"
+#include "media/gpu/windows/d3d_picture_buffer.h"
 #include "ui/gfx/color_space.h"
 #include "ui/gfx/geometry/size.h"
 
@@ -29,7 +30,7 @@ class MEDIA_GPU_EXPORT TextureSelector {
  public:
   TextureSelector(VideoPixelFormat pixfmt,
                   viz::SharedImageFormat output_si_format,
-                  ComD3D11VideoDevice video_device,
+                  ComD3D11VideoDevice1 video_device,
                   ComD3D11DeviceContext d3d11_device_context,
                   bool use_shared_handle);
   virtual ~TextureSelector();
@@ -39,7 +40,7 @@ class MEDIA_GPU_EXPORT TextureSelector {
       const gpu::GpuDriverBugWorkarounds& workarounds,
       DXGI_FORMAT decoder_output_format,
       const FormatSupportChecker* format_checker,
-      ComD3D11VideoDevice video_device,
+      ComD3D11VideoDevice1 video_device,
       ComD3D11DeviceContext device_context,
       MediaLog* media_log,
       gfx::ColorSpace input_color_space,
@@ -63,7 +64,7 @@ class MEDIA_GPU_EXPORT TextureSelector {
   virtual bool WillCopyForTesting() const;
 
  protected:
-  const ComD3D11VideoDevice& video_device() const { return video_device_; }
+  const ComD3D11VideoDevice1& video_device() const { return video_device_; }
 
   const ComD3D11DeviceContext& device_context() const {
     return device_context_;
@@ -75,7 +76,7 @@ class MEDIA_GPU_EXPORT TextureSelector {
   const VideoPixelFormat pixel_format_;
   const viz::SharedImageFormat output_si_format_;
 
-  ComD3D11VideoDevice video_device_;
+  ComD3D11VideoDevice1 video_device_;
   ComD3D11DeviceContext device_context_;
 
   bool shared_image_use_shared_handle_;
@@ -85,9 +86,10 @@ class MEDIA_GPU_EXPORT CopyTextureSelector : public TextureSelector {
  public:
   CopyTextureSelector(VideoPixelFormat pixfmt,
                       viz::SharedImageFormat output_si_format,
-                      ComD3D11VideoDevice video_device,
+                      ComD3D11VideoDevice1 video_device,
                       ComD3D11DeviceContext d3d11_device_context,
-                      bool use_shared_handle);
+                      bool use_shared_handle,
+                      gpu::GpuDriverBugWorkarounds workarounds);
   ~CopyTextureSelector() override;
 
   std::unique_ptr<Texture2DWrapper> CreateTextureWrapper(
@@ -100,6 +102,7 @@ class MEDIA_GPU_EXPORT CopyTextureSelector : public TextureSelector {
   bool WillCopyForTesting() const override;
 
  private:
+  const gpu::GpuDriverBugWorkarounds workarounds_;
   scoped_refptr<VideoProcessorProxy> video_processor_proxy_;
 };
 

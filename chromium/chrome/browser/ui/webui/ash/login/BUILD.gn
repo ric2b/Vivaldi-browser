@@ -316,6 +316,7 @@ static_library("login") {
     "//chromeos/dbus/power",
     "//chromeos/strings",
     "//chromeos/version",
+    "//components/application_locale_storage",
     "//components/content_settings/core/common",
     "//components/enterprise/device_trust",
     "//components/onc",
@@ -349,7 +350,6 @@ static_library("login") {
 
   allow_circular_includes_from = [
     "//chrome/browser/ash/arc/optin",
-    "//chrome/browser/ash/customization",
     "//chrome/browser/ash/login",
     "//chrome/browser/ash/login/app_mode",
     "//chrome/browser/ash/login/enrollment",
@@ -433,6 +433,7 @@ source_set("unit_tests") {
     "//chrome/browser/ash/settings:test_support",
     "//chrome/test:test_support",
     "//chrome/test:test_support_unit",
+    "//chrome/test/base:testing_browser_process",
     "//chromeos/ash/components/proximity_auth",
     "//chromeos/ash/components/system",
     "//components/account_id",

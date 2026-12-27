@@ -57,7 +57,8 @@ std::ostream& operator<<(std::ostream& os, const RequestFilterRule& rule) {
      << std::setw(kAlignemntPosition) << "Modify block:" << rule.modify_block
      << "\n"
      << std::setw(kAlignemntPosition)
-     << "Modifier:" << static_cast<int>(rule.modifier) << "\n"
+     << "Modifier:" << (rule.modifier ? static_cast<int>(*rule.modifier) : -1)
+     << "\n"
      << std::setw(kAlignemntPositionNoColon) << "Modifier value";
 
   print_strings(rule.modifier_values);
@@ -80,6 +81,7 @@ std::ostream& operator<<(std::ostream& os, const RequestFilterRule& rule) {
      << "Activations:" << rule.activation_types.ToString() << "\n"
      << std::setw(kAlignemntPosition)
      << "Case sensitive:" << rule.is_case_sensitive << "\n"
+     << "For ad query trigger:" << rule.for_ad_query_trigger << "\n"
      << std::setw(kAlignemntPosition) << "Host:" << rule.host.value_or("<NULL>")
      << "\n"
      << std::setw(kAlignemntPositionNoColon)

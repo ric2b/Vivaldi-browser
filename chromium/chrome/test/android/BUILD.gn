@@ -53,7 +53,7 @@ android_library("chrome_java_test_pagecontroller") {
   public_deps = [ ":pagecontroller_utils_java" ]
 }
 
-generate_jni_registration("baseline_profile_test_apk_dummy_jni_registration") {
+generate_final_jni("baseline_profile_test_apk_dummy_jni_registration") {
   testonly = true
   java_targets = [ ":baseline_profile_test_apk" ]
 
@@ -139,6 +139,7 @@ android_library("chrome_java_transit") {
   resources_package = "org.chromium.chrome"
 
   sources = [
+    "javatests/src/org/chromium/chrome/test/transit/AddToGroupSubmenuFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/AppMenuFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/AppMenuSubmenuFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/AutoResetCtaTransitTestRule.java",
@@ -153,6 +154,7 @@ android_library("chrome_java_transit") {
     "javatests/src/org/chromium/chrome/test/transit/Journeys.java",
     "javatests/src/org/chromium/chrome/test/transit/ReusedCtaTransitTestRule.java",
     "javatests/src/org/chromium/chrome/test/transit/SoftKeyboardFacility.java",
+    "javatests/src/org/chromium/chrome/test/transit/TabGroupsSubmenuFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/bookmarks/BookmarksPhoneStation.java",
     "javatests/src/org/chromium/chrome/test/transit/bookmarks/BookmarksTabletStation.java",
     "javatests/src/org/chromium/chrome/test/transit/browser_controls/BrowserControlsFacility.java",
@@ -206,8 +208,10 @@ android_library("chrome_java_transit") {
     "javatests/src/org/chromium/chrome/test/transit/ntp/RegularNewTabPageAppMenuFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/ntp/RegularNewTabPageStation.java",
     "javatests/src/org/chromium/chrome/test/transit/omnibox/FakeOmniboxSuggestions.java",
+    "javatests/src/org/chromium/chrome/test/transit/omnibox/OmniboxDraftingFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/omnibox/OmniboxEnteredTextFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/omnibox/OmniboxFacility.java",
+    "javatests/src/org/chromium/chrome/test/transit/omnibox/OmniboxSuggestionsFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/page/BasePageStation.java",
     "javatests/src/org/chromium/chrome/test/transit/page/CctPageStation.java",
     "javatests/src/org/chromium/chrome/test/transit/page/CtaPageStation.java",
@@ -234,6 +238,7 @@ android_library("chrome_java_transit") {
     "javatests/src/org/chromium/chrome/test/transit/settings/SettingsStation.java",
     "javatests/src/org/chromium/chrome/test/transit/signin/SigninBottomSheetFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/ssl/AskBeforeHttpDialogFacility.java",
+    "javatests/src/org/chromium/chrome/test/transit/tab_search/TabSearchOverlayFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/tabmodel/TabCountChangedCondition.java",
     "javatests/src/org/chromium/chrome/test/transit/tabmodel/TabGroupCreatedCondition.java",
     "javatests/src/org/chromium/chrome/test/transit/tabmodel/TabGroupExistsCondition.java",
@@ -256,10 +261,6 @@ android_library("chrome_java_transit") {
     "javatests/src/org/chromium/chrome/test/transit/ui/MessageFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/ui/ModalDialogFacility.java",
     "javatests/src/org/chromium/chrome/test/transit/ui/SnackbarFacility.java",
-    "javatests/src/org/chromium/chrome/test/transit/webapps/PwaRestoreCarryOn.java",
-    "javatests/src/org/chromium/chrome/test/transit/webapps/PwaRestoreHiddenCarryOn.java",
-    "javatests/src/org/chromium/chrome/test/transit/webapps/PwaReviewAppEntryCarryOn.java",
-    "javatests/src/org/chromium/chrome/test/transit/webapps/PwaReviewCarryOn.java",
   ]
 
   deps = [
@@ -276,6 +277,7 @@ android_library("chrome_java_transit") {
     "//chrome/android:chrome_test_util_java",
     "//chrome/android/features/tab_ui:java_resources",
     "//chrome/android/features/tab_ui:test_support_javalib",
+    "//chrome/browser/bookmarks/android:java",
     "//chrome/browser/browser_controls/android:java",
     "//chrome/browser/browsing_data/android:java",
     "//chrome/browser/collaboration:factory_java",
@@ -383,6 +385,7 @@ android_library("chrome_java_integration_test_support") {
     "javatests/src/org/chromium/chrome/test/util/TabRestoreServiceUtils.java",
     "javatests/src/org/chromium/chrome/test/util/TabStripUtils.java",
     "javatests/src/org/chromium/chrome/test/util/ToolbarTestUtils.java",
+    "javatests/src/org/chromium/chrome/test/util/VerticalTabsTestUtils.java",
     "javatests/src/org/chromium/chrome/test/util/WaitForFocusHelper.java",
     "javatests/src/org/chromium/chrome/test/util/browser/TabLoadObserver.java",
     "javatests/src/org/chromium/chrome/test/util/browser/TabTitleObserver.java",
@@ -412,6 +415,7 @@ android_library("chrome_java_integration_test_support") {
     "//chrome/android:browser_java_test_support",
     "//chrome/android:chrome_app_java_resources",
     "//chrome/android:chrome_java",
+    "//chrome/android/features/tab_ui:java_resources",
     "//chrome/browser/android/browserservices/intents:java",
     "//chrome/browser/bookmarks/android:java",
     "//chrome/browser/feature_engagement:java",
@@ -440,11 +444,14 @@ android_library("chrome_java_integration_test_support") {
     "//chrome/browser/ui/android/bottombar:java",
     "//chrome/browser/ui/android/favicon:java",
     "//chrome/browser/ui/android/layouts:java",
+    "//chrome/browser/ui/android/layouts/test:java",
     "//chrome/browser/ui/android/native_page:java",
     "//chrome/browser/ui/android/omnibox:java",
     "//chrome/browser/ui/android/theme:java",
     "//chrome/browser/ui/android/toolbar:java",
     "//chrome/browser/ui/messages/android:java",
+    "//chrome/browser/ui/vertical_tabs:java",
+    "//chrome/browser/url_constants/android:java",
     "//chrome/browser/util:java",
     "//components/bookmarks/common/android:bookmarks_java",
     "//components/browser_ui/bottomsheet/android:java",
@@ -467,6 +474,7 @@ android_library("chrome_java_integration_test_support") {
     "//components/policy/android:policy_java",
     "//components/policy/android:policy_java_test_support",
     "//components/safe_browsing/android:safe_browsing_java",
+    "//components/search_engines/android:java",
     "//components/signin/public/android:java",
     "//components/signin/public/android:signin_java_test_support",
     "//components/sync/android:sync_java",
@@ -496,6 +504,7 @@ android_library("chrome_java_integration_test_support") {
     "//third_party/androidx:androidx_test_uiautomator_uiautomator_java",
     "//third_party/blink/public:blink_headers_java",
     "//third_party/hamcrest:hamcrest_java",
+    "//third_party/jni_zero:jni_zero_java",
     "//third_party/junit",
     "//ui/android:ui_java",
     "//ui/android:ui_java_test_support",
@@ -572,6 +581,7 @@ android_library("chrome_java_test_support_common") {
     "//components/signin/public/android:java",
     "//components/signin/public/android:signin_java_test_support",
     "//components/signin/public/android:signin_test_resources",
+    "//components/tabs/public/android:java",
     "//components/webapps/browser/android:java",
     "//content/public/android:content_java",
     "//content/public/test/android:content_java_test_support",

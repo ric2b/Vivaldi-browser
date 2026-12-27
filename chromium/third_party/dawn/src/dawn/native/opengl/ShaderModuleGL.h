@@ -50,8 +50,10 @@ namespace opengl {
 
 class Device;
 class EmulatedTextureBuiltinRegistrar;
+// NOLINTNEXTLINE(cppcoreguidelines-virtual-class-destructor)
 class PipelineLayout;
 struct OpenGLFunctions;
+struct StorageBufferSizeImmediateInfo;
 
 #define COMBINED_SAMPLER_ELEMENT_MEMBERS(X)                                                 \
     X(BindGroupIndex, group)                                                                \
@@ -89,10 +91,10 @@ class ShaderModule final : public ShaderModuleBase {
                                         SingleShaderStage stage,
                                         const ImmediateMask& pipelineImmediateMask,
                                         VertexAttributeMask bgraSwizzleAttributes,
-                                        std::vector<CombinedSampler>* combinedSamplers,
+                                        std::vector<CombinedSampler>* combinedSamplersOut,
                                         const PipelineLayout* layout,
-                                        EmulatedTextureBuiltinRegistrar* emulatedTextureBuiltings,
-                                        bool* needsSSBOLengthUniformBuffer,
+                                        const StorageBufferSizeImmediateInfo& storageBufferSizeInfo,
+                                        EmulatedTextureBuiltinRegistrar* emulatedTextureBuiltins,
                                         Extent3D* workgroupSize);
 
   private:

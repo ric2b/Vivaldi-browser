@@ -16,6 +16,7 @@
 #include "base/time/default_clock.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/personal_context/personal_context_eligibility_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/sync/data_type_store_service_factory.h"
@@ -78,6 +79,7 @@ DeviceInfoSyncServiceFactory::DeviceInfoSyncServiceFactory()
               .WithAshInternals(ProfileSelection::kNone)
               .Build()) {
   DependsOn(DataTypeStoreServiceFactory::GetInstance());
+  DependsOn(PersonalContextEligibilityServiceFactory::GetInstance());
   DependsOn(SyncInvalidationsServiceFactory::GetInstance());
 }
 
@@ -113,7 +115,5 @@ DeviceInfoSyncServiceFactory::BuildServiceInstanceForBrowserContext(
       std::move(device_info_sync_client),
       SyncInvalidationsServiceFactory::GetForProfile(profile),
       /*pulse_task_runner=*/
-      base::FeatureList::IsEnabled(base::features::kReducePPMs)
-          ? content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
-          : content::GetUIThreadTaskRunner());
+      content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT}));
 }

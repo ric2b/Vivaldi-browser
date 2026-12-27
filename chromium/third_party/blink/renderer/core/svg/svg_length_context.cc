@@ -118,7 +118,7 @@ const ComputedStyle* SVGLengthContext::ComputedStyleForLengthResolving(
   const ContainerNode* current_context = &context;
   do {
     if (current_context->GetLayoutObject()) {
-      return current_context->GetLayoutObject()->Style();
+      return &current_context->GetLayoutObject()->StyleRef();
     }
     current_context = current_context->parentNode();
   } while (current_context);
@@ -130,7 +130,7 @@ const ComputedStyle* SVGLengthContext::ComputedStyleForLengthResolving(
   }
   // We can end up here if trying to resolve values for elements in an
   // inactive document.
-  return ComputedStyle::GetInitialStyleSingleton();
+  return &ComputedStyle::GetInitialStyleSingleton();
 }
 
 float SVGLengthContext::GetZoom() const {

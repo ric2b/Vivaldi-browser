@@ -7,23 +7,28 @@ package org.chromium.chrome.browser.omnibox;
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
 import static androidx.test.espresso.assertion.ViewAssertions.doesNotExist;
-import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 
+import static org.hamcrest.Matchers.allOf;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import static org.chromium.ui.test.util.ViewUtils.onViewWaiting;
+
 import android.annotation.SuppressLint;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.widget.ImageView;
 
+import androidx.annotation.StringRes;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.filters.MediumTest;
 import androidx.test.filters.SmallTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.hamcrest.Matchers;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -34,6 +39,7 @@ import org.chromium.base.test.params.SkipCommandLineParameterization;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CommandLineFlags;
+import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.EnormousTest;
@@ -43,14 +49,15 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.Manual;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
+import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
+import org.chromium.chrome.browser.layouts.LayoutTestUtils;
+import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.omnibox.status.StatusCoordinator;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
-import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteController.OnSuggestionsReceivedListener;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorTabObserver;
@@ -62,6 +69,11 @@ import org.chromium.chrome.test.transit.omnibox.OmniboxFacility;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.chrome.test.util.OmniboxTestUtils;
+import org.chromium.components.omnibox.AutocompleteMatch;
+import org.chromium.components.omnibox.AutocompleteMatchBuilder;
+import org.chromium.components.omnibox.AutocompleteResult;
+import org.chromium.components.omnibox.OmniboxCapabilities;
+import org.chromium.components.omnibox.OmniboxSuggestionType;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.net.test.EmbeddedTestServer;
@@ -80,13 +92,17 @@ import java.util.List;
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
 @SuppressLint("SetTextI18n")
 @Batch(Batch.PER_CLASS)
+// TODO(b/555414915): Update Android tests with WebUI NTP enabled on AL.
+@DisableFeatures(ChromeFeatureList.USE_WEB_UI_NTP_ANDROID)
 public class OmniboxTest {
+    private static final String SUGGESTION_TEXT = "suggestion text";
+
     @Rule
     public FreshCtaTransitTestRule mActivityTestRule =
             ChromeTransitTestRules.freshChromeTabbedActivityRule();
 
-    private static final OnSuggestionsReceivedListener sEmptySuggestionListener =
-            (result, isFinal) -> {};
+    /** Keyword of the default search engine, captured before the test swaps it out. */
+    private String mDefaultSearchEngineKeyword;
 
     @Test
     @EnormousTest
@@ -121,14 +137,17 @@ public class OmniboxTest {
         Assert.assertNotNull(urlBar);
         assertEquals("Location bar has text.", "", urlBar.getText().toString());
 
+        @StringRes
+        int expectedHintRes =
+                OmniboxCapabilities.isDesktopPlatform()
+                        ? R.string.omnibox_empty_ask_hint_with_dse_name
+                        : R.string.omnibox_empty_hint_with_dse_name;
         CriteriaHelper.pollUiThread(
                 () -> {
                     assertEquals(
                             "Location bar has incorrect hint.",
                             OmniboxResourceProvider.getString(
-                                    mActivityTestRule.getActivity(),
-                                    R.string.omnibox_empty_hint_with_dse_name,
-                                    "Google"),
+                                    mActivityTestRule.getActivity(), expectedHintRes, "Google"),
                             urlBar.getHint().toString());
                 });
 
@@ -168,6 +187,31 @@ public class OmniboxTest {
                 "Tab count should reflect new tab.",
                 tabCount + 1,
                 ChromeTabUtils.getNumOpenTabs(mActivityTestRule.getActivity()));
+    }
+
+    @Test
+    @MediumTest
+    @Feature({"Omnibox"})
+    public void testTabSelectsFirstSuggestionUpdatesUrlBarText() {
+        mActivityTestRule.startOnBlankPage();
+        OmniboxTestUtils omnibox = new OmniboxTestUtils(mActivityTestRule.getActivity());
+        omnibox.requestFocus();
+
+        AutocompleteMatch match =
+                AutocompleteMatchBuilder.searchWithType(OmniboxSuggestionType.SEARCH_SUGGEST)
+                        .setDisplayText(SUGGESTION_TEXT)
+                        .setFillIntoEdit(SUGGESTION_TEXT)
+                        .build();
+
+        omnibox.setSuggestions(AutocompleteResult.fromCache(List.of(match), null));
+        omnibox.checkSuggestionsShown();
+
+        // Navigate into the suggestions list.
+        omnibox.sendKey(KeyEvent.KEYCODE_TAB);
+
+        // Verify the first suggestion is selected and reflected in the URL bar.
+        omnibox.checkSuggestionSelected(0);
+        omnibox.checkText(SUGGESTION_TEXT);
     }
 
     /**
@@ -244,7 +288,7 @@ public class OmniboxTest {
                         ApplicationProvider.getApplicationContext(), ServerCertificate.CERT_OK);
         CallbackHelper onSSLStateUpdatedCallbackHelper = new CallbackHelper();
         TabObserver observer =
-                new EmptyTabObserver() {
+                new TabObserver() {
                     @Override
                     public void onSSLStateUpdated(Tab tab) {
                         onSSLStateUpdatedCallbackHelper.notifyCalled();
@@ -285,7 +329,7 @@ public class OmniboxTest {
                         ApplicationProvider.getApplicationContext(), ServerCertificate.CERT_OK);
         CallbackHelper onSSLStateUpdatedCallbackHelper = new CallbackHelper();
         TabObserver observer =
-                new EmptyTabObserver() {
+                new TabObserver() {
                     @Override
                     public void onSSLStateUpdated(Tab tab) {
                         onSSLStateUpdatedCallbackHelper.notifyCalled();
@@ -296,9 +340,6 @@ public class OmniboxTest {
 
         final String testHttpsUrl =
                 httpsTestServer.getURL("/chrome/test/data/android/omnibox/one.html");
-        ImageView securityView =
-                (ImageView)
-                        mActivityTestRule.getActivity().findViewById(R.id.location_bar_status_icon);
         mActivityTestRule.loadUrl(testHttpsUrl);
         onSSLStateUpdatedCallbackHelper.waitForCallback(0);
         final LocationBarLayout locationBar =
@@ -327,7 +368,6 @@ public class OmniboxTest {
     @MediumTest
     @SkipCommandLineParameterization
     @DisableFeatures({ChromeFeatureList.ANDROID_PAGE_INFO_AS_APP_MENU_ITEM})
-    @DisabledTest(message = "https://crbug.com/524704358")
     public void testSecurityIconOnHTTPSFocusAndBack() throws Exception {
         mActivityTestRule.startOnBlankPage();
         setNonDefaultSearchEngine();
@@ -337,7 +377,7 @@ public class OmniboxTest {
                         ApplicationProvider.getApplicationContext(), ServerCertificate.CERT_OK);
         CallbackHelper onSSLStateUpdatedCallbackHelper = new CallbackHelper();
         TabObserver observer =
-                new EmptyTabObserver() {
+                new TabObserver() {
                     @Override
                     public void onSSLStateUpdated(Tab tab) {
                         onSSLStateUpdatedCallbackHelper.notifyCalled();
@@ -403,6 +443,7 @@ public class OmniboxTest {
                     List<TemplateUrl> searchEngines = templateUrlService.getTemplateUrls();
                     TemplateUrl defaultEngine =
                             templateUrlService.getDefaultSearchEngineTemplateUrl();
+                    mDefaultSearchEngineKeyword = defaultEngine.getKeyword();
 
                     TemplateUrl notDefault = null;
                     for (TemplateUrl searchEngine : searchEngines) {
@@ -420,13 +461,10 @@ public class OmniboxTest {
 
     private void restoreDefaultSearchEngine() {
         ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    TemplateUrlService service =
-                            TemplateUrlServiceFactory.getForProfile(
-                                    ProfileManager.getLastUsedRegularProfile());
-                    TemplateUrl defaultEngine = service.getDefaultSearchEngineTemplateUrl();
-                    service.setSearchEngine(defaultEngine.getKeyword());
-                });
+                () ->
+                        TemplateUrlServiceFactory.getForProfile(
+                                        ProfileManager.getLastUsedRegularProfile())
+                                .setSearchEngine(mDefaultSearchEngineKeyword));
     }
 
     /** Test whether the color of the Location bar is correct for HTTPS scheme. */
@@ -434,6 +472,7 @@ public class OmniboxTest {
     @SmallTest
     @SkipCommandLineParameterization
     @DisableFeatures({ChromeFeatureList.ANDROID_PAGE_INFO_AS_APP_MENU_ITEM})
+    @DisabledTest(message = "Page theme color never arrives on the CQ AVD. crbug.com/556414361")
     public void testHttpsLocationBarColor() throws Exception {
         mActivityTestRule.startOnBlankPage();
         EmbeddedTestServer testServer =
@@ -468,6 +507,9 @@ public class OmniboxTest {
 
         final String testHttpsUrl =
                 testServer.getURL("/chrome/test/data/android/theme_color_test.html");
+        ImageView securityView =
+                (ImageView)
+                        mActivityTestRule.getActivity().findViewById(R.id.location_bar_status_icon);
         mActivityTestRule.loadUrl(testHttpsUrl);
         // Tablets don't have website theme colors.
         if (!mActivityTestRule.getActivity().isTablet()) {
@@ -476,9 +518,6 @@ public class OmniboxTest {
         onSSLStateUpdatedCallbackHelper.waitForCallback(0);
         LocationBarLayout locationBarLayout =
                 (LocationBarLayout) mActivityTestRule.getActivity().findViewById(R.id.location_bar);
-        ImageView securityView =
-                (ImageView)
-                        mActivityTestRule.getActivity().findViewById(R.id.location_bar_status_icon);
         boolean securityIcon =
                 locationBarLayout.getStatusCoordinatorForTesting().isSecurityViewShown();
         assertTrue("Omnibox should have a Security icon", securityIcon);
@@ -507,6 +546,7 @@ public class OmniboxTest {
     @SmallTest
     @SkipCommandLineParameterization
     @EnableFeatures({ChromeFeatureList.ANDROID_PAGE_INFO_AS_APP_MENU_ITEM})
+    @DisabledTest(message = "Page theme color never arrives on the CQ AVD. crbug.com/556408574")
     public void testHttpsLocationBarColor_PageInfoAsAppMenuItemFlagEnabled() throws Exception {
         mActivityTestRule.startOnBlankPage();
         EmbeddedTestServer testServer =
@@ -579,7 +619,106 @@ public class OmniboxTest {
                         .getURL("/chrome/test/data/android/omnibox/one.html");
         mActivityTestRule.loadUrl(testUrl);
 
-        onView(withId(R.id.location_bar_status_icon)).perform(click());
-        onView(withId(R.id.page_info_url_wrapper)).check(matches(isDisplayed()));
+        onViewWaiting(withId(R.id.location_bar_status_icon)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_url_wrapper), isDisplayed()));
+    }
+
+    @Test
+    @MediumTest
+    @Feature({"Omnibox"})
+    public void testPersistedEditingState() {
+        mActivityTestRule.startOnBlankPage();
+        OmniboxTestUtils omnibox = new OmniboxTestUtils(mActivityTestRule.getActivity());
+
+        // 1. In Tab 1, focus omnibox and type first text without committing.
+        Tab tab1 = getActivityTab();
+        omnibox.requestFocus();
+        omnibox.typeText("first query", false);
+        omnibox.checkText("first query");
+
+        // 2. Open another tab using Ctrl+T keyboard shortcut. Wait for it to become the active tab
+        // and for the browsing layout to settle, so that Tab 1 has handed over its editing state.
+        omnibox.sendShortcut(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON);
+        CriteriaHelper.pollUiThread(
+                () -> mActivityTestRule.getActivity().getActivityTab() != tab1,
+                "The new tab never became the active tab.");
+        Tab tab2 = getActivityTab();
+        waitForTabSelectedAndRestored(tab2);
+
+        // 3. In Tab 2, focus omnibox and type second text without committing.
+        omnibox.requestFocus();
+        omnibox.typeText("second query", false);
+        omnibox.checkText("second query");
+
+        // 4. Send Ctrl+PageUp to switch back to Tab 1.
+        omnibox.sendShortcut(KeyEvent.KEYCODE_PAGE_UP, KeyEvent.META_CTRL_ON);
+        waitForTabSelectedAndRestored(tab1);
+        omnibox.checkText("first query");
+
+        // 5. Send Ctrl+PageDown to switch back to Tab 2.
+        omnibox.sendShortcut(KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.META_CTRL_ON);
+        waitForTabSelectedAndRestored(tab2);
+        omnibox.checkText("second query");
+    }
+
+    private Tab getActivityTab() {
+        return ThreadUtils.runOnUiThreadBlocking(
+                () -> mActivityTestRule.getActivity().getActivityTab());
+    }
+
+    private void waitForTabSelectedAndRestored(Tab expected) {
+        ChromeTabbedActivity cta = mActivityTestRule.getActivity();
+        LayoutTestUtils.waitForLayout(cta.getLayoutManager(), LayoutType.BROWSING);
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    Criteria.checkThat(
+                            "ActivityTabProvider tab mismatch",
+                            cta.getActivityTabProvider().get(),
+                            Matchers.is(expected));
+                    Criteria.checkThat(
+                            "LocationBarModel tab mismatch",
+                            cta.getToolbarManager().getLocationBarModelForTesting().getTab(),
+                            Matchers.is(expected));
+                });
+    }
+
+    @Test
+    @MediumTest
+    @Feature({"Omnibox"})
+    @DisabledTest(message = "crbug.com/565931069")
+    public void testFastTypingWithLatency() {
+        mActivityTestRule.startOnBlankPage();
+        OmniboxTestUtils omnibox = new OmniboxTestUtils(mActivityTestRule.getActivity());
+        final String textToType = "fasttyping";
+
+        for (int rep = 0; rep < 10; rep++) {
+            // Open a new tab using Ctrl+T keyboard shortcut.
+            int currentTabCount = ChromeTabUtils.getNumOpenTabs(mActivityTestRule.getActivity());
+            omnibox.sendShortcut(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON);
+            CriteriaHelper.pollUiThread(
+                    () ->
+                            ChromeTabUtils.getNumOpenTabs(mActivityTestRule.getActivity())
+                                    == currentTabCount + 1);
+
+            // Focus the omnibox in the new tab to prepare for typing.
+            omnibox.requestFocus();
+
+            // Simulate realistic human reaction time and physical key transition latency (~350ms)
+            // between opening a tab and beginning to type.
+            SystemClock.sleep(350);
+
+            // Type text with ~25ms latency between key events.
+            omnibox.typeTextWithLatency(textToType, 25);
+
+            // Confirm that the Omnibox holds the exact text typed without dropped characters.
+            omnibox.checkText(textToType);
+
+            // Close the tab using Ctrl+W shortcut to clean up before the next repetition.
+            omnibox.sendShortcut(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON);
+            CriteriaHelper.pollUiThread(
+                    () ->
+                            ChromeTabUtils.getNumOpenTabs(mActivityTestRule.getActivity())
+                                    == currentTabCount);
+        }
     }
 }

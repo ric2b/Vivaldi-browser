@@ -140,6 +140,8 @@ source_set("common") {
     "input/synthetic_touchpad_pinch_gesture.h",
     "input/synthetic_touchscreen_pinch_gesture.cc",
     "input/synthetic_touchscreen_pinch_gesture.h",
+    "lazy_shared_url_loader_factory.cc",
+    "lazy_shared_url_loader_factory.h",
     "media/cdm_info.cc",
     "memory_coordinator/constants.h",
     "memory_coordinator/memory_consumer_group_controller.h",
@@ -222,6 +224,7 @@ source_set("common") {
     "//build:branding_buildflags",
     "//components/discardable_memory/common",
     "//components/input",
+    "//components/network_session_configurator/common",
     "//components/services/filesystem/public/mojom",
     "//components/tracing:tracing_config",
     "//content:content_resources",
@@ -248,6 +251,7 @@ source_set("common") {
     "//net",
     "//sandbox",
     "//sandbox:sandbox_buildflags",
+    "//services/data_decoder/public/cpp",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//services/resource_coordinator/public/cpp/memory_instrumentation",
@@ -434,9 +438,6 @@ group("for_content_tests") {
 mojom("mojo_bindings") {
   # This interface is internal to content.
   visibility = [ "//content/*" ]
-
-  disable_variants = true
-
   sources = [
     "agent_scheduling_group.mojom",
     "associated_interfaces.mojom",
@@ -629,21 +630,6 @@ mojom("mojo_bindings") {
     public_deps += [
       "//ui/base/cursor/mojom",
       "//ui/display/mojom",
-    ]
-    cpp_typemaps += [
-      {
-        types = [
-          {
-            mojom = "content.mojom.ScrollerStyle"
-            cpp = "::blink::ScrollerStyle"
-          },
-        ]
-        traits_headers = [ "scroller_style_mojom_traits.h" ]
-        traits_public_deps = [
-          "//base",
-          "//third_party/blink/public:blink_headers",
-        ]
-      },
     ]
   }
 

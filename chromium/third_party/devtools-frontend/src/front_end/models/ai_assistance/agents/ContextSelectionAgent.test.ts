@@ -9,7 +9,6 @@ import * as Common from '../../../core/common/common.js';
 import * as Host from '../../../core/host/host.js';
 import * as Platform from '../../../core/platform/platform.js';
 import * as SDK from '../../../core/sdk/sdk.js';
-import type * as Protocol from '../../../generated/protocol.js';
 import {mockAidaClient} from '../../../testing/AiAssistanceHelpers.js';
 import {
   deinitializeGlobalVars,
@@ -18,6 +17,7 @@ import {
   updateHostConfig,
 } from '../../../testing/EnvironmentHelpers.js';
 import {setupLocaleHooks} from '../../../testing/LocaleHelpers.js';
+import {createNetworkRequest} from '../../../testing/NetworkRequestHelpers.js';
 import {setupSettingsHooks} from '../../../testing/SettingsHelpers.js';
 import {SnapshotTester} from '../../../testing/SnapshotTester.js';
 import {TestUniverse} from '../../../testing/TestUniverse.js';
@@ -32,7 +32,7 @@ import {
   FileContext,
   PerformanceTraceContext,
   RequestContext,
-  StorageAgent,
+  StorageContext,
   StorageItem,
 } from '../ai_assistance.js';
 
@@ -70,7 +70,7 @@ describe('ContextSelectionAgent', function() {
     sinon.stub(Workspace.IgnoreListManager.IgnoreListManager, 'instance').returns(ignoreListManager);
   });
 
-  afterEach(async () => {
+  after(async () => {
     await deinitializeGlobalVars();
   });
 
@@ -80,7 +80,7 @@ describe('ContextSelectionAgent', function() {
       sinon.stub(crypto, 'randomUUID').returns('sessionId' as `${string}-${string}-${string}-${string}-${string}`);
       const agent = new ContextSelectionAgent.ContextSelectionAgent({
         aidaClient: mockAidaClient([[{explanation: 'answer'}]]),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
       await Array.fromAsync(agent.run('question', {selected: null}));
 
@@ -167,15 +167,12 @@ describe('ContextSelectionAgent', function() {
 
   describe('listNetworkRequests', () => {
     it('lists network requests', async () => {
-      const request = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId,
-          urlString`https://example.com/`,
-          urlString`https://example.com/`,
-          null,
-          null,
-          null,
-      );
-      request.statusCode = 200;
+      const request = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://example.com/',
+        documentURL: 'https://example.com/',
+        statusCode: 200,
+      });
       request.setIssueTime(0, 0);
       request.setTransferSize(3000);
       request.endTime = 2;
@@ -194,6 +191,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -240,6 +238,40 @@ describe('ContextSelectionAgent', function() {
       ]);
     });
 
+    it('fails to list network requests when origin is undefined', async () => {
+      const request = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://example.com/secret',
+        documentURL: 'https://example.com/',
+        statusCode: 200,
+      });
+      sinon.stub(universe.networkLog, 'requests').returns([request]);
+
+      const agent = new ContextSelectionAgent.ContextSelectionAgent({
+        aidaClient: mockAidaClient([
+          [{
+            functionCalls: [{
+              name: 'listNetworkRequests',
+              args: {},
+            }],
+            explanation: '',
+          }],
+          [{explanation: 'Done'}],
+        ]),
+        allowedOrigin: () => ({origin: undefined}),
+      });
+
+      await Array.fromAsync(agent.run('test', {selected: null}));
+
+      const requestToAida = agent.buildRequest({text: ''}, Host.AidaClient.Role.USER);
+      const part = requestToAida.historical_contexts?.[2].parts[0];
+      assert(part && 'functionResponse' in part);
+      assert.deepEqual(part.functionResponse.response, {
+        error: 'No requests recorded by DevTools',
+        widgets: undefined,
+      });
+    });
+
     it('fails to list network requests for opaque origins', async () => {
       const agent = new ContextSelectionAgent.ContextSelectionAgent({
         aidaClient: mockAidaClient([
@@ -252,7 +284,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'null'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('null')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -278,7 +310,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'data:'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('data:')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -293,26 +325,20 @@ describe('ContextSelectionAgent', function() {
     });
 
     it('filters network requests by origin', async () => {
-      const request1 = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId1' as Protocol.Network.RequestId,
-          urlString`https://example.com/`,
-          urlString`https://example.com/`,
-          null,
-          null,
-          null,
-      );
-      request1.statusCode = 200;
+      const request1 = createNetworkRequest({
+        requestId: 'requestId1',
+        url: 'https://example.com/',
+        documentURL: 'https://example.com/',
+        statusCode: 200,
+      });
       request1.setIssueTime(0, 0);
       request1.endTime = 1;
-      const request2 = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId2' as Protocol.Network.RequestId,
-          urlString`https://another.com/`,
-          urlString`https://another.com/`,
-          null,
-          null,
-          null,
-      );
-      request2.statusCode = 200;
+      const request2 = createNetworkRequest({
+        requestId: 'requestId2',
+        url: 'https://another.com/',
+        documentURL: 'https://another.com/',
+        statusCode: 200,
+      });
       request2.setIssueTime(0, 0);
       request2.endTime = 1;
 
@@ -330,7 +356,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -378,15 +404,12 @@ describe('ContextSelectionAgent', function() {
     });
 
     it('returns error when all network requests are cross-origin', async () => {
-      const request1 = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId1' as Protocol.Network.RequestId,
-          urlString`https://another.com/`,
-          urlString`https://another.com/`,
-          null,
-          null,
-          null,
-      );
-      request1.statusCode = 200;
+      const request1 = createNetworkRequest({
+        requestId: 'requestId1',
+        url: 'https://another.com/',
+        documentURL: 'https://another.com/',
+        statusCode: 200,
+      });
 
       const networkLog = universe.networkLog;
       sinon.stub(networkLog, 'requests').returns([request1]);
@@ -402,7 +425,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -442,14 +465,14 @@ describe('ContextSelectionAgent', function() {
     });
 
     it('filters out HAR requests if the allowed origin is not the virtual HAR origin', async () => {
-      const request = SDK.NetworkRequest.NetworkRequest.createWithoutBackendRequest(
-          'requestId1',
-          urlString`https://example.com/`,
-          urlString`https://example.com/`,
-          null,
-      );
-      request.setIsImportedHar(true);
-      request.statusCode = 200;
+      const request = createNetworkRequest({
+        withoutBackend: true,
+        requestId: 'requestId1',
+        url: 'https://example.com/',
+        documentURL: 'https://example.com/',
+        isImportedHar: true,
+        statusCode: 200,
+      });
       request.setIssueTime(0, 0);
       request.endTime = 1;
 
@@ -467,7 +490,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -482,14 +505,14 @@ describe('ContextSelectionAgent', function() {
     });
 
     it('includes HAR requests if the allowed origin is the virtual HAR origin', async () => {
-      const request = SDK.NetworkRequest.NetworkRequest.createWithoutBackendRequest(
-          'requestId1',
-          urlString`https://example.com/`,
-          urlString`https://example.com/`,
-          null,
-      );
-      request.setIsImportedHar(true);
-      request.statusCode = 200;
+      const request = createNetworkRequest({
+        withoutBackend: true,
+        requestId: 'requestId1',
+        url: 'https://example.com/',
+        documentURL: 'https://example.com/',
+        isImportedHar: true,
+        statusCode: 200,
+      });
       request.setIssueTime(0, 0);
       request.endTime = 1;
 
@@ -507,7 +530,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'imported-har://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('imported-har://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -544,7 +567,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -584,15 +607,12 @@ describe('ContextSelectionAgent', function() {
     });
 
     it('handles invalid documentURL when listing network requests', async () => {
-      const request = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId,
-          urlString`https://example.com/`,
-          urlString`invalid-url`,
-          null,
-          null,
-          null,
-      );
-      request.statusCode = 200;
+      const request = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://example.com/',
+        documentURL: 'invalid-url',
+        statusCode: 200,
+      });
 
       const networkLog = universe.networkLog;
       sinon.stub(networkLog, 'requests').returns([request]);
@@ -608,7 +628,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -628,27 +648,21 @@ describe('ContextSelectionAgent', function() {
     });
 
     it('lists network requests with different origins but same document origin', async () => {
-      const request1 = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId1' as Protocol.Network.RequestId,
-          urlString`https://example.com/`,
-          urlString`https://example.com/`,
-          null,
-          null,
-          null,
-      );
-      request1.statusCode = 200;
+      const request1 = createNetworkRequest({
+        requestId: 'requestId1',
+        url: 'https://example.com/',
+        documentURL: 'https://example.com/',
+        statusCode: 200,
+      });
       request1.setIssueTime(0, 0);
       request1.endTime = 1;
 
-      const request2 = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId2' as Protocol.Network.RequestId,
-          urlString`https://another.com/script.js`,
-          urlString`https://example.com/`,
-          null,
-          null,
-          null,
-      );
-      request2.statusCode = 200;
+      const request2 = createNetworkRequest({
+        requestId: 'requestId2',
+        url: 'https://another.com/script.js',
+        documentURL: 'https://example.com/',
+        statusCode: 200,
+      });
       request2.setIssueTime(0, 0);
       request2.endTime = 1;
 
@@ -666,7 +680,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       await Array.fromAsync(agent.run('test', {selected: null}));
@@ -734,15 +748,12 @@ describe('ContextSelectionAgent', function() {
 
   describe('selectNetworkRequest', () => {
     it('selects a network request', async () => {
-      const request = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId,
-          urlString`https://example.com/`,
-          urlString`https://example.com/`,
-          null,
-          null,
-          null,
-      );
-      request.statusCode = 200;
+      const request = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://example.com/',
+        documentURL: 'https://example.com/',
+        statusCode: 200,
+      });
 
       const networkLog = universe.networkLog;
       sinon.stub(networkLog, 'requests').returns([request]);
@@ -760,6 +771,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
@@ -775,16 +787,48 @@ describe('ContextSelectionAgent', function() {
       assert.strictEqual(widget.data.request, request);
     });
 
+    it('fails to select network request when origin is undefined', async () => {
+      const request = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://example.com/',
+        documentURL: 'https://example.com/',
+        statusCode: 200,
+      });
+      sinon.stub(universe.networkLog, 'requests').returns([request]);
+
+      const agent = new ContextSelectionAgent.ContextSelectionAgent({
+        aidaClient: mockAidaClient([
+          [{
+            functionCalls: [{
+              name: 'selectNetworkRequest',
+              args: {id: 'requestId'},
+            }],
+            explanation: '',
+          }],
+          [{explanation: 'Done'}],
+        ]),
+        allowedOrigin: () => ({origin: undefined}),
+      });
+
+      const responses = await Array.fromAsync(agent.run('test', {selected: null}));
+      assert.isUndefined(responses.find(r => r.type === AiAgent.ResponseType.CONTEXT_CHANGE));
+
+      const requestToAida = agent.buildRequest({text: ''}, Host.AidaClient.Role.USER);
+      const part = requestToAida.historical_contexts?.[2].parts[0];
+      assert(part && 'functionResponse' in part);
+      assert.deepEqual(part.functionResponse.response, {
+        error: 'No request found',
+        widgets: undefined,
+      });
+    });
+
     it('returns an error when selecting cross-origin network request', async () => {
-      const request = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId,
-          urlString`https://another.com/`,
-          urlString`https://another.com/`,
-          null,
-          null,
-          null,
-      );
-      request.statusCode = 200;
+      const request = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://another.com/',
+        documentURL: 'https://another.com/',
+        statusCode: 200,
+      });
 
       const networkLog = universe.networkLog;
       sinon.stub(networkLog, 'requests').returns([request]);
@@ -802,7 +846,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
@@ -824,15 +868,12 @@ describe('ContextSelectionAgent', function() {
     });
 
     it('handles invalid documentURL when selecting network request', async () => {
-      const request = SDK.NetworkRequest.NetworkRequest.create(
-          'requestId' as Protocol.Network.RequestId,
-          urlString`https://example.com/`,
-          urlString`invalid-url`,
-          null,
-          null,
-          null,
-      );
-      request.statusCode = 200;
+      const request = createNetworkRequest({
+        requestId: 'requestId',
+        url: 'https://example.com/',
+        documentURL: 'invalid-url',
+        statusCode: 200,
+      });
 
       const networkLog = universe.networkLog;
       sinon.stub(networkLog, 'requests').returns([request]);
@@ -850,7 +891,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
@@ -898,6 +939,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
@@ -910,6 +952,45 @@ describe('ContextSelectionAgent', function() {
       const widget = contextChange.widgets[0] as AiAgent.SourceFileAiWidget;
       assert.strictEqual(widget.name, 'SOURCE_FILE');
       assert.strictEqual(widget.data.uiSourceCode, file);
+    });
+
+    it('fails to select source file when origin is undefined', async () => {
+      const workspace = universe.workspace;
+      const project = {
+        id: () => 'test-project',
+        type: () => Workspace.Workspace.projectTypes.Network,
+        uiSourceCodes: () => [file],
+        fullDisplayName: () => 'script.js',
+      } as unknown as Workspace.Workspace.Project;
+      const file = new Workspace.UISourceCode.UISourceCode(project, urlString`https://example.com/script.js`,
+                                                           Common.ResourceType.resourceTypes.Script);
+      sinon.stub(workspace, 'projects').returns([project]);
+      ContextSelectionAgent.ContextSelectionAgent.uiSourceCodeId.set(file, 1);
+
+      const agent = new ContextSelectionAgent.ContextSelectionAgent({
+        aidaClient: mockAidaClient([
+          [{
+            functionCalls: [{
+              name: 'selectSourceFile',
+              args: {id: 1},
+            }],
+            explanation: '',
+          }],
+          [{explanation: 'Done'}],
+        ]),
+        allowedOrigin: () => ({origin: undefined}),
+      });
+
+      const responses = await Array.fromAsync(agent.run('test', {selected: null}));
+      assert.isUndefined(responses.find(r => r.type === AiAgent.ResponseType.CONTEXT_CHANGE));
+
+      const requestToAida = agent.buildRequest({text: ''}, Host.AidaClient.Role.USER);
+      const part = requestToAida.historical_contexts?.[2].parts[0];
+      assert(part && 'functionResponse' in part);
+      assert.deepEqual(part.functionResponse.response, {
+        error: 'Unable to find file.',
+        widgets: undefined,
+      });
     });
 
     it('returns an error when selecting cross-origin source file', async () => {
@@ -938,7 +1019,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
@@ -984,6 +1065,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
@@ -994,6 +1076,7 @@ describe('ContextSelectionAgent', function() {
         type: AiAgent.ResponseType.ACTION,
         code: 'listSourceFiles()',
         output: '[{"file":"script.js","id":1}]',
+        toolName: 'listSourceFiles',
         widgets: [{
           name: 'SOURCE_FILES_LIST',
           data: {
@@ -1019,6 +1102,47 @@ describe('ContextSelectionAgent', function() {
             widgets: undefined,
           },
         },
+      });
+    });
+
+    it('returns empty list for listSourceFiles when origin is undefined', async () => {
+      const workspace = universe.workspace;
+      const project = {
+        id: () => 'test-project',
+        type: () => Workspace.Workspace.projectTypes.Network,
+        uiSourceCodes: () => [file],
+        fullDisplayName: () => 'script.js',
+      } as unknown as Workspace.Workspace.Project;
+      const file = new Workspace.UISourceCode.UISourceCode(project, urlString`https://example.com/script.js`,
+                                                           Common.ResourceType.resourceTypes.Script);
+      sinon.stub(workspace, 'projects').returns([project]);
+      ContextSelectionAgent.ContextSelectionAgent.uiSourceCodeId.set(file, 1);
+
+      const agent = new ContextSelectionAgent.ContextSelectionAgent({
+        aidaClient: mockAidaClient([
+          [{
+            functionCalls: [{
+              name: 'listSourceFiles',
+              args: {},
+            }],
+            explanation: '',
+          }],
+          [{explanation: 'Done'}],
+        ]),
+        allowedOrigin: () => ({origin: undefined}),
+      });
+
+      const responses = await Array.fromAsync(agent.run('test', {selected: null}));
+      const actionResponse = responses.find(response => response.type === AiAgent.ResponseType.ACTION);
+      assert.exists(actionResponse);
+      assert.isUndefined(actionResponse.widgets);
+
+      const requestToAida = agent.buildRequest({text: ''}, Host.AidaClient.Role.USER);
+      const part = requestToAida.historical_contexts?.[2].parts[0];
+      assert(part && 'functionResponse' in part);
+      assert.deepEqual(part.functionResponse.response, {
+        result: [],
+        widgets: undefined,
       });
     });
 
@@ -1049,7 +1173,7 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
@@ -1060,6 +1184,7 @@ describe('ContextSelectionAgent', function() {
         type: AiAgent.ResponseType.ACTION,
         code: 'listSourceFiles()',
         output: '[{"file":"script.js","id":1}]',
+        toolName: 'listSourceFiles',
         widgets: [{
           name: 'SOURCE_FILES_LIST',
           data: {
@@ -1109,19 +1234,117 @@ describe('ContextSelectionAgent', function() {
           }],
           [{explanation: 'Done'}],
         ]),
-        allowedOrigin: () => ({origin: 'https://example.com'}),
+        allowedOrigin: () => ({origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')}),
       });
 
       const responses = await Array.fromAsync(agent.run('test', {selected: null}));
 
       const contextChange = responses.find(response => response.type === AiAgent.ResponseType.CONTEXT_CHANGE);
       assert.exists(contextChange);
-      assert.instanceOf(contextChange.context, StorageAgent.StorageContext);
-      const storageContext = contextChange.context as StorageAgent.StorageContext;
+      assert.instanceOf(contextChange.context, StorageContext.StorageContext);
+      const storageContext = contextChange.context as StorageContext.StorageContext;
       assert.strictEqual(storageContext.getItem().constructor, StorageItem.StorageItem);
       assert.strictEqual(storageContext.getItem().origin, 'https://example.com');
       assert.strictEqual(storageContext.getItem().primaryTargetOrigin, 'https://example.com');
       assert.strictEqual(contextChange.description, 'User selected page storage');
+    });
+
+    it('fails to analyzeStorage when origin is undefined or opaque', async () => {
+      updateHostConfig({
+        devToolsAiAssistanceContextSelectionAgent: {
+          enabled: true,
+        },
+        devToolsAiAssistanceStorageAgent: {
+          enabled: true,
+        },
+      });
+
+      for (const origin of [undefined, SDK.SecurityOrigin.SecurityOrigin.create('about:blank')]) {
+        const agent = new ContextSelectionAgent.ContextSelectionAgent({
+          aidaClient: mockAidaClient([
+            [{
+              functionCalls: [{
+                name: 'analyzeStorage',
+                args: {},
+              }],
+              explanation: '',
+            }],
+            [{explanation: 'Done'}],
+          ]),
+          allowedOrigin: () => ({origin}),
+        });
+
+        const responses = await Array.fromAsync(agent.run('test', {selected: null}));
+        assert.isUndefined(responses.find(response => response.type === AiAgent.ResponseType.CONTEXT_CHANGE));
+
+        const requestToAida = agent.buildRequest({text: ''}, Host.AidaClient.Role.USER);
+        const part = requestToAida.historical_contexts?.[2].parts[0];
+        assert(part && 'functionResponse' in part);
+        assert.deepEqual(part.functionResponse.response, {
+          error: 'Unable to find page storage.',
+          widgets: undefined,
+        });
+      }
+    });
+  });
+
+  describe('getSourceById', () => {
+    let file: Workspace.UISourceCode.UISourceCode;
+    const sameOrigin = SDK.SecurityOrigin.SecurityOrigin.create('https://example.com');
+
+    beforeEach(() => {
+      const workspace = universe.workspace;
+      const project = {
+        id: () => 'test-project',
+        type: () => Workspace.Workspace.projectTypes.Network,
+        uiSourceCodes: () => [file],
+        fullDisplayName: () => 'script.js',
+      } as unknown as Workspace.Workspace.Project;
+      file = new Workspace.UISourceCode.UISourceCode(project, urlString`https://example.com/script.js`,
+                                                     Common.ResourceType.resourceTypes.Script);
+      sinon.stub(workspace, 'projects').returns([project]);
+      ContextSelectionAgent.ContextSelectionAgent.uiSourceCodeId.set(file, 42);
+    });
+
+    it('returns source matching ID and established origin', () => {
+      const found = ContextSelectionAgent.ContextSelectionAgent.getSourceById(42, sameOrigin, universe.workspace);
+      assert.strictEqual(found, file);
+    });
+
+    it('returns source matching ID using default workspace parameter', () => {
+      const found = ContextSelectionAgent.ContextSelectionAgent.getSourceById(42, sameOrigin);
+      assert.strictEqual(found, file);
+    });
+
+    it('returns undefined when origin is undefined', () => {
+      const found = ContextSelectionAgent.ContextSelectionAgent.getSourceById(42, undefined, universe.workspace);
+      assert.isUndefined(found);
+    });
+
+    it('returns undefined when origin does not match', () => {
+      const crossOrigin = SDK.SecurityOrigin.SecurityOrigin.create('https://attacker.com');
+      const found = ContextSelectionAgent.ContextSelectionAgent.getSourceById(42, crossOrigin, universe.workspace);
+      assert.isUndefined(found);
+    });
+
+    it('returns undefined when origin is opaque', () => {
+      const opaqueOrigin = SDK.SecurityOrigin.SecurityOrigin.create('about:blank');
+      const found = ContextSelectionAgent.ContextSelectionAgent.getSourceById(42, opaqueOrigin, universe.workspace);
+      assert.isUndefined(found);
+    });
+
+    it('returns undefined when source ID is not found', () => {
+      const found = ContextSelectionAgent.ContextSelectionAgent.getSourceById(999, sameOrigin, universe.workspace);
+      assert.isUndefined(found);
+    });
+
+    it('returns undefined when source ID is non-positive or not an integer', () => {
+      assert.isUndefined(ContextSelectionAgent.ContextSelectionAgent.getSourceById(0, sameOrigin, universe.workspace));
+      assert.isUndefined(ContextSelectionAgent.ContextSelectionAgent.getSourceById(-1, sameOrigin, universe.workspace));
+      assert.isUndefined(
+          ContextSelectionAgent.ContextSelectionAgent.getSourceById(1.5, sameOrigin, universe.workspace));
+      assert.isUndefined(
+          ContextSelectionAgent.ContextSelectionAgent.getSourceById(NaN, sameOrigin, universe.workspace));
     });
   });
 });

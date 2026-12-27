@@ -233,8 +233,6 @@ class EigenTest {
   void EIGEN_CAT(test_, X)()
 }  // namespace Eigen
 
-#define TRACK std::cerr << __FILE__ << " " << __LINE__ << std::endl
-
 #define EIGEN_DEFAULT_IO_FORMAT IOFormat(4, 0, "  ", "\n", "", "", "", "")
 
 #if (defined(_CPPUNWIND) || defined(__EXCEPTIONS)) && !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__) && \
@@ -339,10 +337,6 @@ static std::vector<std::string> eigen_assert_list;
 #define VERIFY_RAISES_ASSERT(a) std::cout << "Can't VERIFY_RAISES_ASSERT( " #a " ) with exceptions disabled\n";
 #endif
 
-#if !defined(__CUDACC__) && !defined(__HIPCC__) && !defined(SYCL_DEVICE_ONLY)
-#define EIGEN_USE_CUSTOM_ASSERT
-#endif
-
 #else  // EIGEN_NO_ASSERTION_CHECKING
 
 #define VERIFY_RAISES_ASSERT(a) \
@@ -427,6 +421,13 @@ inline void set_seed_from_time() {
   g_seed = static_cast<decltype(g_seed)>(ns);
 }
 
+// Reports the test as skipped and exits with 77, the code CTest maps to "skipped"
+// (SKIP_RETURN_CODE in cmake/EigenTesting.cmake).
+[[noreturn]] inline void skip_test(const char* reason) {
+  std::cout << "SKIP: " << reason << std::endl;
+  std::exit(77);
+}
+
 #if defined(EIGEN_USE_GPU)
 inline int maybe_skip_gpu_tests() {
 #if defined(EIGEN_USE_HIP)
@@ -456,6 +457,25 @@ inline int maybe_skip_gpu_tests() {
 #endif
   return 0;
 }
+#endif
+
+// GCC's AddressSanitizer instrumentation relocates a function's locals into the fake stack it uses
+// for stack-use-after-return detection, and it lays that frame out on a 32-byte grid. A frame GCC
+// aligned to more than that then faults on its own aligned vector accesses, since vmovdqa64 raises
+// #GP off an address that is not 64-byte aligned. An AVX-512 build under ASan therefore dies with
+// a SEGV unrelated to the code under test, in whichever frame the layout happens to hit. Opt those
+// builds out of the fake stack; clang aligns its fake frames correctly and keeps the detector.
+// ASAN_OPTIONS from the environment still overrides this.
+//
+// The condition asks what alignment compiled stack objects require, which is
+// EIGEN_MAX_STATIC_ALIGN_BYTES rather than the dynamic-allocation bound EIGEN_MAX_ALIGN_BYTES --
+// the latter is only an upper bound for it, so it is 64 even in a default-ISA build that aligns no
+// local past 16. EIGEN_VECTORIZE_AVX512 is checked as well because the AVX-512 backend declares
+// EIGEN_ALIGN64 locals and spills 64-byte vectors unconditionally, whatever the user caps the
+// Eigen alignment macros at.
+#if defined(__SANITIZE_ADDRESS__) && EIGEN_COMP_GNUC_STRICT && \
+    (EIGEN_MAX_STATIC_ALIGN_BYTES > 32 || defined(EIGEN_VECTORIZE_AVX512))
+extern "C" const char* __asan_default_options() { return "detect_stack_use_after_return=0"; }
 #endif
 
 int main(int argc, char* argv[]) {

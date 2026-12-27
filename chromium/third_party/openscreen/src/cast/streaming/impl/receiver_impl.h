@@ -32,6 +32,8 @@
 #include "platform/base/span.h"
 #include "util/alarm.h"
 #include "util/chrono_helpers.h"
+#include "util/raw_ptr.h"
+#include "util/raw_ref.h"
 
 namespace openscreen::cast {
 
@@ -133,6 +135,12 @@ class ReceiverImpl : public Receiver,
   // frames.
   void DropAllFramesBefore(FrameId first_kept_frame);
 
+  // Checks if the given frame is ready for consumption. If ready, drops any
+  // skipped frames and returns the payload size.
+  std::optional<int> AdvanceToFrameIfReady(FrameId f,
+                                           FrameId immediate_next_frame,
+                                           const PendingFrame& entry);
+
   // Sets the `consumption_alarm_` to check whether any frames are ready,
   // including possibly skipping over late frames in order to make not-yet-late
   // frames become ready. The default argument value means "without delay."
@@ -142,7 +150,7 @@ class ReceiverImpl : public Receiver,
                              RtcpReceiverEventLogMessage event_log);
 
   const ClockNowFunctionPtr now_;
-  ReceiverPacketRouter& packet_router_;
+  const raw_ref<ReceiverPacketRouter> packet_router_;
   const SessionConfig config_;
   RtcpSession rtcp_session_;
   SenderReportParser rtcp_parser_;
@@ -189,6 +197,10 @@ class ReceiverImpl : public Receiver,
   // after the consumer has seen a key frame that would clear the condition.
   FrameId last_key_frame_received_;
 
+  // The local time at which the last Picture Loss Indicator (PLI) was sent.
+  // Initialized to the minimum possible time-point to represent "never".
+  Clock::time_point last_pli_send_time_{Clock::time_point::min()};
+
   // The frame queue (circular), which tracks which frames are in-flight, stores
   // data for partially-received frames, and holds onto completed frames until
   // the consumer consumes them. After the frame has been consumed, its capture
@@ -218,7 +230,7 @@ class ReceiverImpl : public Receiver,
 
   // The consumer to notify when there are one or more frames completed and
   // ready to be consumed.
-  Consumer* consumer_ = nullptr;
+  raw_ptr<Consumer> consumer_ = nullptr;
 
   // The additional time needed to decode/play-out each frame after being
   // consumed from this Receiver.

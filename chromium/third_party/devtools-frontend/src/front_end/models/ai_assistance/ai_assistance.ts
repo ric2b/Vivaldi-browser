@@ -12,7 +12,7 @@ import * as StylingAgent from './agents/StylingAgent.js';
 import * as AiAgent2 from './AiAgent2.js';
 import * as AiConversation from './AiConversation.js';
 import * as AiHistoryStorage from './AiHistoryStorage.js';
-import * as AiOrigins from './AiOrigins.js';
+import * as AiSetting from './AiSetting.js';
 import * as AiUtils from './AiUtils.js';
 import * as BuiltInAi from './BuiltInAi.js';
 import * as ChangeManager from './ChangeManager.js';
@@ -21,6 +21,7 @@ import * as DOMNodeContext from './contexts/DOMNodeContext.js';
 import * as FileContext from './contexts/FileContext.js';
 import * as PerformanceTraceContext from './contexts/PerformanceTraceContext.js';
 import * as RequestContext from './contexts/RequestContext.js';
+import * as StorageContext from './contexts/StorageContext.js';
 import * as ConversationSummary from './ConversationSummary.js';
 import * as FileFormatter from './data_formatters/FileFormatter.js';
 import * as LighthouseFormatter from './data_formatters/LighthouseFormatter.js';
@@ -29,6 +30,7 @@ import * as PerformanceInsightFormatter from './data_formatters/PerformanceInsig
 import * as PerformanceTraceFormatter from './data_formatters/PerformanceTraceFormatter.js';
 import * as UnitFormatters from './data_formatters/UnitFormatters.js';
 import * as Debug from './debug.js';
+import * as DOMHelpers from './DOMHelpers.js';
 import * as EvaluateAction from './EvaluateAction.js';
 import * as ExtensionScope from './ExtensionScope.js';
 import * as Injected from './injected.js';
@@ -36,14 +38,36 @@ import * as AICallTree from './performance/AICallTree.js';
 import * as AIContext from './performance/AIContext.js';
 import * as AIQueries from './performance/AIQueries.js';
 import * as PerformanceAnnotations from './PerformanceAnnotations.js';
+import * as Skill from './skills/Skill.js';
+import * as SkillRegistry from './skills/SkillRegistry.js';
 import * as StorageItem from './StorageItem.js';
+import * as CookieUtils from './tools/CookieUtils.js';
+import * as DOMStorageUtils from './tools/DOMStorageUtils.js';
 import * as ExecuteJavaScript from './tools/ExecuteJavaScript.js';
+import * as GetCookieValues from './tools/GetCookieValues.js';
+import * as GetDetailedCallTree from './tools/GetDetailedCallTree.js';
 import * as GetElementAccessibilityDetails from './tools/GetElementAccessibilityDetails.js';
+import * as GetInsightDetails from './tools/GetInsightDetails.js';
 import * as GetLighthouseAudits from './tools/GetLighthouseAudits.js';
 import * as GetNetworkRequestDetails from './tools/GetNetworkRequestDetails.js';
+import * as GetSourceContent from './tools/GetSourceContent.js';
+import * as GetStorageBreakdown from './tools/GetStorageBreakdown.js';
+import * as GetStorageValues from './tools/GetStorageValues.js';
 import * as GetStyles from './tools/GetStyles.js';
+import * as GetTraceEventByKey from './tools/GetTraceEventByKey.js';
+import * as GetTraceFunctionCode from './tools/GetTraceFunctionCode.js';
+import * as GetTraceMainThreadSummary from './tools/GetTraceMainThreadSummary.js';
+import * as GetTraceNetworkSummary from './tools/GetTraceNetworkSummary.js';
+import * as GetTraceResourceContent from './tools/GetTraceResourceContent.js';
+import * as ListCookies from './tools/ListCookies.js';
 import * as ListNetworkRequests from './tools/ListNetworkRequests.js';
+import * as ListPageOrigins from './tools/ListPageOrigins.js';
+import * as ListSources from './tools/ListSources.js';
+import * as ListStorageKeys from './tools/ListStorageKeys.js';
+import * as RecordPerformanceTrace from './tools/RecordPerformanceTrace.js';
 import * as ResolveDevtoolsNodePath from './tools/ResolveDevtoolsNodePath.js';
+import * as RunLighthouse from './tools/RunLighthouse.js';
+import * as SelectTraceEventByKey from './tools/SelectTraceEventByKey.js';
 import * as Tool from './tools/Tool.js';
 import * as ToolRegistry from './tools/ToolRegistry.js';
 
@@ -56,28 +80,46 @@ export {
   AIContext,
   AiConversation,
   AiHistoryStorage,
-  AiOrigins,
   AIQueries,
+  AiSetting,
   AiUtils,
   BuiltInAi,
   ChangeManager,
   ContextSelectionAgent,
   ConversationSummary,
+  CookieUtils,
   Debug,
+  DOMHelpers,
   DOMNodeContext,
+  DOMStorageUtils,
   EvaluateAction,
   ExecuteJavaScript,
   ExtensionScope,
   FileAgent,
   FileContext,
   FileFormatter,
+  GetCookieValues,
+  GetDetailedCallTree,
   GetElementAccessibilityDetails,
+  GetInsightDetails,
   GetLighthouseAudits,
   GetNetworkRequestDetails,
+  GetSourceContent,
+  GetStorageBreakdown,
+  GetStorageValues,
   GetStyles,
+  GetTraceEventByKey,
+  GetTraceFunctionCode,
+  GetTraceMainThreadSummary,
+  GetTraceNetworkSummary,
+  GetTraceResourceContent,
   Injected,
   LighthouseFormatter,
+  ListCookies,
   ListNetworkRequests,
+  ListPageOrigins,
+  ListSources,
+  ListStorageKeys,
   NetworkAgent,
   NetworkRequestFormatter,
   PerformanceAgent,
@@ -85,9 +127,15 @@ export {
   PerformanceInsightFormatter,
   PerformanceTraceContext,
   PerformanceTraceFormatter,
+  RecordPerformanceTrace,
   RequestContext,
   ResolveDevtoolsNodePath,
+  RunLighthouse,
+  SelectTraceEventByKey,
+  Skill,
+  SkillRegistry,
   StorageAgent,
+  StorageContext,
   StorageItem,
   StylingAgent,
   Tool,

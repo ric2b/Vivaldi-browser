@@ -46,8 +46,8 @@ if (is_android) {
     deps = [
       "//components/vrp_flags:buildflags",
       "//third_party/rust/font_types/v0_12:lib",
-      "//third_party/rust/read_fonts/v0_41:lib",
-      "//third_party/rust/skrifa/v0_44:lib",
+      "//third_party/rust/read_fonts/v0_43:lib",
+      "//third_party/rust/skrifa/v0_46:lib",
     ]
   }
 }
@@ -81,6 +81,8 @@ rust_static_library("child_process_security_policy_impl") {
   deps = [
     ":browser_id_types",
     "//base:feature",
+    "//base:file_path",
+    "//base:unguessable_token",
     "//content/common:common_id_types",
     "//storage/common:storage_common_rust",
     "//third_party/blink/public/common",
@@ -143,10 +145,8 @@ source_set("browser") {
     "//cc/animation",
     "//cc/mojo_embedder",
     "//cc/paint",
-    "//components/aggregation_service",
     "//components/back_forward_cache:enum",
     "//components/browsing_data/core:cookie_or_cache_deletion_choice",
-    "//components/browsing_topics/common",
     "//components/cbor",
     "//components/discardable_memory/common",
     "//components/discardable_memory/service",
@@ -156,7 +156,6 @@ source_set("browser") {
     "//components/embedder_support:user_agent",
     "//components/file_access",
     "//components/filename_generation",
-    "//components/history/core/browser:features",
     "//components/input",
     "//components/language/core/common",
     "//components/language_detection/content/common",
@@ -187,6 +186,7 @@ source_set("browser") {
     "//components/services/storage/public/mojom",
     "//components/sqlite_proto",
     "//components/system_media_controls",
+    "//components/tracing:background_tracing_utils",
     "//components/tracing:tracing_config",
     "//components/ukm",
     "//components/ukm/debug:util",
@@ -204,7 +204,6 @@ source_set("browser") {
     "//components/webauthn/core/browser:client_data",
     "//components/webauthn/core/browser:common_utils",
     "//content:content_resources",
-    "//content/browser/aggregation_service/proto:aggregatable_report_proto",
     "//content/browser/background_fetch:background_fetch_proto",
     "//content/browser/background_sync:background_sync_proto",
     "//content/browser/cache_storage:cache_storage_proto",
@@ -231,6 +230,7 @@ source_set("browser") {
     "//content/public/common:common_sources",
     "//content/public/common:content_descriptor_keys",
     "//content/public/common/zygote:buildflags",
+    "//content/services/devtools_media_encoding_service/public/mojom",
     "//crypto",
     "//device/base",
     "//device/bluetooth",
@@ -287,6 +287,7 @@ source_set("browser") {
     "//services/network:network_service",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
+    "//services/on_device_model/public/cpp",
     "//services/resource_coordinator:lib",
     "//services/resource_coordinator/public/cpp:resource_coordinator_cpp",
     "//services/resource_coordinator/public/cpp/memory_instrumentation:browser",
@@ -421,6 +422,8 @@ source_set("browser") {
     "$target_gen_dir/devtools/protocol/fed_cm.h",
     "$target_gen_dir/devtools/protocol/fetch.cc",
     "$target_gen_dir/devtools/protocol/fetch.h",
+    "$target_gen_dir/devtools/protocol/find_in_page.cc",
+    "$target_gen_dir/devtools/protocol/find_in_page.h",
     "$target_gen_dir/devtools/protocol/forward.h",
     "$target_gen_dir/devtools/protocol/input.cc",
     "$target_gen_dir/devtools/protocol/input.h",
@@ -476,33 +479,6 @@ source_set("browser") {
     "after_startup_task_utils.h",
     "agent_cluster_key.cc",
     "agent_cluster_key.h",
-    "aggregation_service/aggregatable_report.cc",
-    "aggregation_service/aggregatable_report.h",
-    "aggregation_service/aggregatable_report_assembler.cc",
-    "aggregation_service/aggregatable_report_assembler.h",
-    "aggregation_service/aggregatable_report_request_storage_id.h",
-    "aggregation_service/aggregatable_report_scheduler.cc",
-    "aggregation_service/aggregatable_report_scheduler.h",
-    "aggregation_service/aggregatable_report_sender.cc",
-    "aggregation_service/aggregatable_report_sender.h",
-    "aggregation_service/aggregation_service.h",
-    "aggregation_service/aggregation_service_impl.cc",
-    "aggregation_service/aggregation_service_impl.h",
-    "aggregation_service/aggregation_service_key_fetcher.cc",
-    "aggregation_service/aggregation_service_key_fetcher.h",
-    "aggregation_service/aggregation_service_network_fetcher_impl.cc",
-    "aggregation_service/aggregation_service_network_fetcher_impl.h",
-    "aggregation_service/aggregation_service_observer.h",
-    "aggregation_service/aggregation_service_storage.h",
-    "aggregation_service/aggregation_service_storage_context.h",
-    "aggregation_service/aggregation_service_storage_sql.cc",
-    "aggregation_service/aggregation_service_storage_sql.h",
-    "aggregation_service/public_key.cc",
-    "aggregation_service/public_key.h",
-    "aggregation_service/public_key_parsing_utils.cc",
-    "aggregation_service/public_key_parsing_utils.h",
-    "aggregation_service/report_scheduler_timer.cc",
-    "aggregation_service/report_scheduler_timer.h",
     "ai/echo_ai_language_model.cc",
     "ai/echo_ai_language_model.h",
     "ai/echo_ai_manager_impl.cc",
@@ -681,10 +657,6 @@ source_set("browser") {
     "browsing_data/storage_partition_code_cache_data_remover.h",
     "browsing_instance.cc",
     "browsing_instance.h",
-    "browsing_topics/browsing_topics_site_data_manager_impl.cc",
-    "browsing_topics/browsing_topics_site_data_manager_impl.h",
-    "browsing_topics/browsing_topics_site_data_storage.cc",
-    "browsing_topics/browsing_topics_site_data_storage.h",
     "btm/btm_bounce_detector.cc",
     "btm/btm_bounce_detector.h",
     "btm/btm_database.cc",
@@ -855,8 +827,6 @@ source_set("browser") {
     "devtools/forwarding_agent_host.h",
     "devtools/frame_auto_attacher.cc",
     "devtools/frame_auto_attacher.h",
-    "devtools/mojom_devtools_agent_host.cc",
-    "devtools/mojom_devtools_agent_host.h",
     "devtools/network_service_devtools_observer.cc",
     "devtools/network_service_devtools_observer.h",
     "devtools/protocol/audits_handler.cc",
@@ -889,6 +859,8 @@ source_set("browser") {
     "devtools/protocol/fedcm_handler.h",
     "devtools/protocol/fetch_handler.cc",
     "devtools/protocol/fetch_handler.h",
+    "devtools/protocol/find_in_page_handler.cc",
+    "devtools/protocol/find_in_page_handler.h",
     "devtools/protocol/handler_helpers.cc",
     "devtools/protocol/handler_helpers.h",
     "devtools/protocol/hidden_target_manager.cc",
@@ -901,6 +873,8 @@ source_set("browser") {
     "devtools/protocol/io_handler.h",
     "devtools/protocol/log_handler.cc",
     "devtools/protocol/log_handler.h",
+    "devtools/protocol/media_recorder.cc",
+    "devtools/protocol/media_recorder.h",
     "devtools/protocol/memory_handler.cc",
     "devtools/protocol/memory_handler.h",
     "devtools/protocol/native_input_event_builder.h",
@@ -963,8 +937,8 @@ source_set("browser") {
     "display_cutout/safe_area_insets_host_impl.h",
     "dom_storage/dom_storage_context_wrapper.cc",
     "dom_storage/dom_storage_context_wrapper.h",
-    "dom_storage/session_storage_namespace_impl.cc",
-    "dom_storage/session_storage_namespace_impl.h",
+    "dom_storage/session_storage_namespace_handle_impl.cc",
+    "dom_storage/session_storage_namespace_handle_impl.h",
     "download/data_url_blob_reader.cc",
     "download/data_url_blob_reader.h",
     "download/download_item_utils.cc",
@@ -997,12 +971,6 @@ source_set("browser") {
     "eye_dropper_chooser_impl.h",
     "feature_observer.cc",
     "feature_observer.h",
-    "fenced_frame/automatic_beacon_info.cc",
-    "fenced_frame/automatic_beacon_info.h",
-    "fenced_frame/fenced_document_data.cc",
-    "fenced_frame/fenced_document_data.h",
-    "fenced_frame/fenced_frame.cc",
-    "fenced_frame/fenced_frame.h",
     "fenced_frame/fenced_frame_config.cc",
     "fenced_frame/fenced_frame_config.h",
     "fenced_frame/fenced_frame_reporter.cc",
@@ -1076,12 +1044,8 @@ source_set("browser") {
     "find_in_page_client.h",
     "find_request_manager.cc",
     "find_request_manager.h",
-    "first_party_sets/database/first_party_sets_database.cc",
-    "first_party_sets/database/first_party_sets_database.h",
     "first_party_sets/first_party_set_parser.cc",
     "first_party_sets/first_party_set_parser.h",
-    "first_party_sets/first_party_sets_handler_database_helper.cc",
-    "first_party_sets/first_party_sets_handler_database_helper.h",
     "first_party_sets/first_party_sets_handler_impl.h",
     "first_party_sets/first_party_sets_handler_impl_instance.cc",
     "first_party_sets/first_party_sets_handler_impl_instance.h",
@@ -1089,8 +1053,6 @@ source_set("browser") {
     "first_party_sets/first_party_sets_loader.h",
     "first_party_sets/first_party_sets_overrides_policy.cc",
     "first_party_sets/first_party_sets_overrides_policy.h",
-    "first_party_sets/first_party_sets_site_data_remover.cc",
-    "first_party_sets/first_party_sets_site_data_remover.h",
     "font_access/font_access_manager.cc",
     "font_access/font_access_manager.h",
     "font_access/font_enumeration_cache.cc",
@@ -1104,6 +1066,8 @@ source_set("browser") {
     "generic_sensor/web_contents_sensor_provider_proxy.h",
     "geolocation/geolocation_service_impl.cc",
     "geolocation/geolocation_service_impl.h",
+    "global_privacy_control_util.cc",
+    "global_privacy_control_util.h",
     "gpu/browser_gpu_channel_host_factory.cc",
     "gpu/browser_gpu_channel_host_factory.h",
     "gpu/browser_gpu_client_delegate.cc",
@@ -1136,6 +1100,9 @@ source_set("browser") {
     "handwriting/handwriting_recognition_service_impl.h",
     "handwriting/handwriting_recognizer_impl.cc",
     "handwriting/handwriting_recognizer_impl.h",
+    "haptics/haptics_manager.h",
+    "haptics/haptics_service_impl.cc",
+    "haptics/haptics_service_impl.h",
     "hid/hid_service.cc",
     "hid/hid_service.h",
     "host_zoom_level_context.cc",
@@ -1241,6 +1208,8 @@ source_set("browser") {
     "media/capture/desktop_streams_registry_impl.cc",
     "media/capture/desktop_streams_registry_impl.h",
     "permissions/permission_descriptor_util.cc",
+    "renderer_preferences_util.cc",
+    "renderer_preferences_util.h",
     "web_contents_based_canceller.cc",
     "web_contents_based_canceller.h",
 
@@ -1332,8 +1301,6 @@ source_set("browser") {
     "media/session/media_session_uma_helper.h",
     "media/system_media_controls/system_media_controls_notifier.cc",
     "media/system_media_controls/system_media_controls_notifier.h",
-    "media/url_provision_fetcher.cc",
-    "media/url_provision_fetcher.h",
     "media/webaudio/audio_context_manager_impl.cc",
     "media/webaudio/audio_context_manager_impl.h",
     "media_session/media_session_service.cc",
@@ -1649,6 +1616,8 @@ source_set("browser") {
     "renderer_host/ancestor_throttle.h",
     "renderer_host/async_before_unload_commit_deferring_condition.cc",
     "renderer_host/async_before_unload_commit_deferring_condition.h",
+    "renderer_host/back_forward_cache_disabling_feature_handle.cc",
+    "renderer_host/back_forward_cache_disabling_feature_handle.h",
     "renderer_host/batched_proxy_ipc_sender.cc",
     "renderer_host/batched_proxy_ipc_sender.h",
     "renderer_host/blocked_scheme_navigation_throttle.cc",
@@ -1697,6 +1666,8 @@ source_set("browser") {
     "renderer_host/frame_tree_node.cc",
     "renderer_host/frame_tree_node.h",
     "renderer_host/global_routing_id.cc",
+    "renderer_host/holding_blocking_idb_lock_handle.cc",
+    "renderer_host/holding_blocking_idb_lock_handle.h",
     "renderer_host/http_error_navigation_throttle.cc",
     "renderer_host/http_error_navigation_throttle.h",
     "renderer_host/indexed_db_client_state_checker_factory.cc",
@@ -1871,6 +1842,8 @@ source_set("browser") {
     "renderer_host/render_frame_host_impl.cc",
     "renderer_host/render_frame_host_impl.h",
     "renderer_host/render_frame_host_impl_interface_binders.cc",
+    "renderer_host/render_frame_host_lifecycle_state_impl.cc",
+    "renderer_host/render_frame_host_lifecycle_state_impl.h",
     "renderer_host/render_frame_host_manager.cc",
     "renderer_host/render_frame_host_manager.h",
     "renderer_host/render_frame_host_owner.h",
@@ -1929,6 +1902,7 @@ source_set("browser") {
     "renderer_host/transient_allow_popup.h",
     "renderer_host/transient_focus_source_user_activation.cc",
     "renderer_host/transient_focus_source_user_activation.h",
+    "renderer_host/unbounded_surface_window.cc",
     "renderer_host/unbounded_surface_window.h",
     "renderer_host/view_transition_commit_deferring_condition.cc",
     "renderer_host/view_transition_commit_deferring_condition.h",
@@ -1939,6 +1913,8 @@ source_set("browser") {
     "resource_coordinator_service.cc",
     "sandboxed_opaque_origin_creator.cc",
     "sandboxed_opaque_origin_creator.h",
+    "sandboxed_process_launcher_delegate.cc",
+    "sandboxed_process_launcher_delegate.h",
     "scheduler/browser_io_thread_delegate.cc",
     "scheduler/browser_io_thread_delegate.h",
     "scheduler/browser_task_executor.cc",
@@ -1983,6 +1959,8 @@ source_set("browser") {
     "security/coop/cross_origin_opener_policy_status.h",
     "security/cpsp/child_process_security_policy_impl.cc",
     "security/cpsp/child_process_security_policy_impl.h",
+    "security/cpsp/child_process_security_policy_shim.cc",
+    "security/cpsp/child_process_security_policy_shim.h",
     "security/dip/document_isolation_policy_reporter.cc",
     "security/dip/document_isolation_policy_reporter.h",
     "serial/serial_service.cc",
@@ -2284,6 +2262,8 @@ source_set("browser") {
     "webid/document_metadata.h",
     "webid/fake_identity_request_dialog_controller.cc",
     "webid/fake_identity_request_dialog_controller.h",
+    "webid/fedcm_request_spec.cc",
+    "webid/fedcm_request_spec.h",
     "webid/federated_embedder_login_request.cc",
     "webid/flags.cc",
     "webid/flags.h",
@@ -2294,6 +2274,8 @@ source_set("browser") {
     "webid/identity_registry.cc",
     "webid/identity_registry.h",
     "webid/identity_registry_delegate.h",
+    "webid/idp_accounts_parser.cc",
+    "webid/idp_accounts_parser.h",
     "webid/idp_network_request_manager.cc",
     "webid/idp_network_request_manager.h",
     "webid/idp_registration_handler.cc",
@@ -2318,10 +2300,19 @@ source_set("browser") {
     "webid/user_info_request.h",
     "webid/webid_utils.cc",
     "webid/webid_utils.h",
+    "webnn/webnn_browser_host_impl.cc",
+    "webnn/webnn_browser_host_impl.h",
     "webnn/webnn_introspection_manager_impl.cc",
     "webnn/webnn_introspection_manager_impl.h",
+    "webrtc/mock_camera_device.cc",
+    "webrtc/mock_camera_device.h",
+    "webrtc/mock_capture_device_controller.cc",
+    "webrtc/mock_capture_device_controller.h",
     "webrtc/webrtc_connections_observer.cc",
     "webrtc/webrtc_connections_observer.h",
+    "webrtc/webrtc_diagnostics.cc",
+    "webrtc/webrtc_diagnostics_impl.cc",
+    "webrtc/webrtc_diagnostics_impl.h",
     "webrtc/webrtc_internals.cc",
     "webrtc/webrtc_internals.h",
     "webrtc/webrtc_internals_connections_observer.h",
@@ -2397,6 +2388,8 @@ source_set("browser") {
       "memory_pressure/user_level_memory_pressure_signal_generator.h",
       "renderer_host/input/touch_selection_controller_input_observer.cc",
       "renderer_host/input/touch_selection_controller_input_observer.h",
+      "renderer_host/unbounded_surface_window_android.cc",
+      "renderer_host/unbounded_surface_window_android.h",
     ]
   }
 
@@ -2516,7 +2509,7 @@ source_set("browser") {
     deps += [ "//components/services/font_data:lib" ]
   }
 
-  if (allow_oop_video_decoder) {
+  if (enable_oop_video_decoder) {
     sources += [ "media/oop_video_decoder_factory.cc" ]
     deps += [ "//media/mojo/mojom" ]
   }
@@ -2649,6 +2642,13 @@ source_set("browser") {
     sources += [
       "file_system_access/file_system_access_local_path_watcher.cc",
       "file_system_access/file_system_access_local_path_watcher.h",
+    ]
+  }
+
+  if (enable_cdm_provision_fetcher) {
+    sources += [
+      "media/url_provision_fetcher.cc",
+      "media/url_provision_fetcher.h",
     ]
   }
 
@@ -2876,6 +2876,8 @@ source_set("browser") {
         "media/capture/desktop_capture_device.h",
         "media/capture/mouse_cursor_overlay_controller.cc",
         "media/capture/mouse_cursor_overlay_controller.h",
+        "media/capture/screenshot_capture_request_impl.cc",
+        "media/capture/screenshot_capture_request_impl.h",
       ]
       public_deps += [ "//ui/base/cursor" ]
 
@@ -2893,6 +2895,11 @@ source_set("browser") {
           "media/captured_surface_controller.h",
         ]
       }
+    } else {
+      sources += [
+        "media/capture/screenshot_capture_request_impl.h",
+        "media/capture/screenshot_capture_request_impl_ios.cc",
+      ]
     }
     if (use_aura) {
       sources += [
@@ -2969,6 +2976,9 @@ source_set("browser") {
       "file_system_access/file_path_watcher/file_path_watcher_win.cc",
       "font_access/font_enumeration_data_source_win.cc",
       "font_access/font_enumeration_data_source_win.h",
+      "haptics/haptics_manager_impl_win.cc",
+      "haptics/haptics_manager_impl_win.h",
+      "haptics/haptics_waveforms_statics3_win.h",
       "installedapp/fetch_related_win_apps_task.cc",
       "installedapp/fetch_related_win_apps_task.h",
       "installedapp/native_win_app_fetcher.h",
@@ -3006,8 +3016,6 @@ source_set("browser") {
       "speech/tts_win.cc",
       "speech/tts_win_utils.cc",
       "speech/tts_win_utils.h",
-      "webnn/webnn_compiler_process_host.cc",
-      "webnn/webnn_compiler_process_host.h",
     ]
     deps += [
       "//components/app_launch_prefetch",
@@ -3115,8 +3123,6 @@ source_set("browser") {
       "accessibility/accessibility_tree_formatter_android.h",
       "accessibility/accessibility_tree_formatter_android_external.cc",
       "accessibility/accessibility_tree_formatter_android_external.h",
-      "accessibility/accessibility_tree_snapshot_combiner.cc",
-      "accessibility/accessibility_tree_snapshot_combiner.h",
       "accessibility/ax_style_data.cc",
       "accessibility/ax_style_data.h",
       "accessibility/browser_accessibility_android.cc",
@@ -3135,6 +3141,8 @@ source_set("browser") {
       "android/additional_navigation_params.h",
       "android/android_overlay_provider_impl.cc",
       "android/android_overlay_provider_impl.h",
+      "android/android_surface_control_compositor.cc",
+      "android/android_surface_control_compositor.h",
       "android/app_web_message_port.cc",
       "android/app_web_message_port.h",
       "android/background_sync_network_observer_android.cc",
@@ -3414,10 +3422,7 @@ source_set("browser") {
         "speech/soda_speech_recognition_engine_impl.h",
       ]
 
-      deps += [
-        "//components/crash/content/browser/error_reporting",
-        "//media/mojo/mojom:web_speech_recognition",
-      ]
+      deps += [ "//media/mojo/mojom:web_speech_recognition" ]
     }
 
     deps += [
@@ -3433,6 +3438,10 @@ source_set("browser") {
       "//media/mojo/mojom:speech_recognition",
       "//ui/base",
     ]
+  }
+
+  if (!is_fuchsia) {
+    deps += [ "//components/crash/content/browser/error_reporting" ]
   }
 
   # For platforms that support extension service workers.
@@ -3475,7 +3484,10 @@ source_set("browser") {
   }
 
   if (is_win) {
-    deps += [ "//ui/base/ime/win" ]
+    deps += [
+      "//components/tracing:tracing_etw",
+      "//ui/base/ime/win",
+    ]
   }
 
   if (use_aura) {
@@ -3588,6 +3600,7 @@ source_set("browser") {
       "//content/browser/xr/webxr_internals/mojom:mojo_bindings",
       "//device/vr/buildflags",
       "//device/vr/orientation",
+      "//device/vr/public/cpp",
       "//services/metrics/public/cpp:ukm_builders",
     ]
   }
@@ -3611,6 +3624,8 @@ source_set("browser") {
     sources += [
       "vrp_flags/vrp_flags_factory_impl.cc",
       "vrp_flags/vrp_flags_factory_impl.h",
+      "vrp_flags/vrp_navigation_throttle.cc",
+      "vrp_flags/vrp_navigation_throttle.h",
     ]
     deps += [ "//components/vrp_flags" ]
     public_deps += [ "//components/vrp_flags:mojom" ]
@@ -3632,6 +3647,7 @@ if (is_android) {
 group("for_content_tests") {
   visibility = [
     "//content/browser/btm:unit_tests",
+    "//content/browser/indexed_db:idb_factory_mojolpm_fuzzer",
     "//content/browser/indexed_db:unit_tests",
     "//content/public/test/android/*",
     "//content/test/*",

@@ -329,6 +329,10 @@ const CGFloat kButtonHorizontalInset = 16;
 }
 
 - (void)loadMigrationToAccountModal {
+
+#if defined(VIVALDI_BUILD)
+  return; // Not needed for us.
+#else
   [_contentStack addArrangedSubview:[self migrationPromptFooter]];
 
   [_contentStack
@@ -344,6 +348,8 @@ const CGFloat kButtonHorizontalInset = 16;
   if (!self.currentAddressProfileSaved) {
     [_contentStack addArrangedSubview:[self noThanksButton]];
   }
+#endif // End Vivaldi
+
 }
 
 - (UIView*)saveButton {

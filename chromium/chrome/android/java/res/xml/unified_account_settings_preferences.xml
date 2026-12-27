@@ -22,7 +22,7 @@ found in the LICENSE file.
         android:key="batch_upload_card"
         app:isPreferenceVisible="false"/>
 
-    <PreferenceCategory
+    <org.chromium.components.browser_ui.settings.ChromeBasePreferenceCategory
         android:key="account_section_header"
         android:title="@string/account_section_header"/>
 
@@ -64,7 +64,7 @@ found in the LICENSE file.
 
     <org.chromium.components.browser_ui.settings.ChromeSwitchPreference
         android:key="account_section_payments_toggle"
-        android:title="@string/account_section_payments_toggle"
+        android:title="@string/account_section_payments_and_info_toggle"
         android:persistent="false"/>
 
     <org.chromium.components.browser_ui.settings.ChromeSwitchPreference
@@ -82,7 +82,7 @@ found in the LICENSE file.
         android:summary="@string/account_section_footer"
         android:selectable="false"/>
 
-    <PreferenceCategory
+    <org.chromium.components.browser_ui.settings.ChromeBasePreferenceCategory
         android:key="account_advanced_header"
         android:title="@string/account_advanced_header"/>
 
@@ -107,6 +107,11 @@ found in the LICENSE file.
     <org.chromium.components.browser_ui.settings.ChromeBasePreference
         android:key="account_android_device_accounts"
         android:title="@string/account_android_device_accounts"/>
+
+    <org.chromium.components.browser_ui.settings.ClickableSummaryPreference
+        android:key="switch_to_incognito"
+        android:title="@string/account_settings_switch_to_incognito"
+        android:summary="@string/account_settings_switch_to_incognito_summary"/>
 
     <org.chromium.chrome.browser.ui.signin.SignoutButtonPreference
         android:key="sign_out_button"

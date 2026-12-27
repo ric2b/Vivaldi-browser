@@ -21,11 +21,11 @@
 #include "base/test/test_future.h"
 #include "base/test/test_io_thread.h"
 #include "build/build_config.h"
+#include "services/device/hid/hid_collection.h"
 #include "services/device/hid/hid_connection.h"
 #include "services/device/hid/hid_service.h"
 #include "services/device/public/cpp/device_features.h"
 #include "services/device/public/cpp/hid/hid_blocklist.h"
-#include "services/device/public/cpp/hid/hid_collection.h"
 #include "services/device/public/cpp/test/test_report_descriptors.h"
 #include "services/device/public/mojom/hid.mojom.h"
 #include "services/device/test/usb_test_gadget.h"
@@ -688,6 +688,296 @@ TEST_F(HidConnectionProtectedReportTest,
   // Close the connection.
   connection().Close();
   EXPECT_TRUE(connection().closed());
+}
+
+TEST_F(HidConnectionProtectedReportTest, CollectionTypeAffectsProtection) {
+  constexpr uint8_t kTestReportId = 1;
+
+  // Case 1: Collection type is Physical (0). Reports should NOT be protected.
+  {
+    auto collection = mojom::HidCollectionInfo::New();
+    collection->usage = mojom::HidUsageAndPage::New(
+        mojom::kGenericDesktopKeyboard, mojom::kPageGenericDesktop);
+    collection->collection_type = mojom::kHIDCollectionTypePhysical;
+    collection->report_ids.push_back(kTestReportId);
+    auto report = mojom::HidReportDescription::New();
+    report->report_id = kTestReportId;
+    collection->input_reports.push_back(std::move(report));
+
+    auto device_info = CreateHidDeviceInfo(std::move(collection),
+                                           /*max_input_report_size=*/1,
+                                           /*max_output_report_size=*/0,
+                                           /*max_feature_report_size=*/0);
+    CreateConnection(device_info);
+
+    TestFuture<bool, scoped_refptr<base::RefCountedBytes>, size_t> read_future;
+    auto buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{kTestReportId});
+    connection().SimulateInputReport(buffer);
+    connection().Read(read_future.GetCallback());
+    EXPECT_TRUE(read_future.Get<0>());
+    connection().Close();
+  }
+
+  // Case 2: Collection type is Application (1). Reports SHOULD be protected.
+  {
+    auto collection = mojom::HidCollectionInfo::New();
+    collection->usage = mojom::HidUsageAndPage::New(
+        mojom::kGenericDesktopKeyboard, mojom::kPageGenericDesktop);
+    collection->collection_type = mojom::kHIDCollectionTypeApplication;
+    collection->report_ids.push_back(kTestReportId);
+    auto report = mojom::HidReportDescription::New();
+    report->report_id = kTestReportId;
+    collection->input_reports.push_back(std::move(report));
+
+    auto device_info = CreateHidDeviceInfo(std::move(collection),
+                                           /*max_input_report_size=*/1,
+                                           /*max_output_report_size=*/0,
+                                           /*max_feature_report_size=*/0);
+    CreateConnection(device_info);
+
+    TestFuture<bool, scoped_refptr<base::RefCountedBytes>, size_t> read_future;
+    auto buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{kTestReportId});
+    connection().SimulateInputReport(buffer);
+    connection().Read(read_future.GetCallback());
+    EXPECT_FALSE(read_future.IsReady());
+    connection().Close();
+  }
+}
+
+TEST_F(HidConnectionProtectedReportTest, OutputReportBufferTooLong) {
+  constexpr uint8_t kTestReportId = 1;
+  constexpr size_t kMaxOutputReportSize = 2;
+  auto collection = mojom::HidCollectionInfo::New();
+  collection->usage = mojom::HidUsageAndPage::New(mojom::kGenericDesktopGamePad,
+                                                  mojom::kPageGenericDesktop);
+  collection->collection_type = mojom::kHIDCollectionTypeApplication;
+  collection->report_ids.push_back(kTestReportId);
+  auto report = mojom::HidReportDescription::New();
+  report->report_id = kTestReportId;
+  collection->output_reports.push_back(std::move(report));
+
+  auto device_info =
+      CreateHidDeviceInfo(std::move(collection),
+                          /*max_input_report_size=*/0, kMaxOutputReportSize,
+                          /*max_feature_report_size=*/0);
+  CreateConnection(device_info);
+
+  // A buffer matching the maximum report size (1 byte report ID + 2 bytes data)
+  // succeeds.
+  {
+    TestFuture<bool> write_future;
+    auto valid_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{kTestReportId, 0x01, 0x02});
+    connection().Write(valid_buffer, write_future.GetCallback());
+    EXPECT_TRUE(write_future.Get());
+  }
+
+  // A buffer exceeding the maximum report size (1 byte report ID + 3 bytes
+  // data) fails.
+  {
+    TestFuture<bool> write_future;
+    auto long_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{kTestReportId, 0x01, 0x02, 0x03});
+    connection().Write(long_buffer, write_future.GetCallback());
+    EXPECT_FALSE(write_future.Get());
+  }
+
+  connection().Close();
+}
+
+TEST_F(HidConnectionProtectedReportTest,
+       OutputReportBufferTooLongWithoutReportId) {
+  constexpr size_t kMaxOutputReportSize = 2;
+  auto collection = mojom::HidCollectionInfo::New();
+  collection->usage = mojom::HidUsageAndPage::New(mojom::kGenericDesktopGamePad,
+                                                  mojom::kPageGenericDesktop);
+  collection->collection_type = mojom::kHIDCollectionTypeApplication;
+  auto report = mojom::HidReportDescription::New();
+  report->report_id = 0;
+  collection->output_reports.push_back(std::move(report));
+
+  auto device_info =
+      CreateHidDeviceInfo(std::move(collection),
+                          /*max_input_report_size=*/0, kMaxOutputReportSize,
+                          /*max_feature_report_size=*/0);
+  CreateConnection(device_info);
+
+  // A buffer matching the maximum report size (1 byte report ID 0 + 2 bytes
+  // data) succeeds.
+  {
+    TestFuture<bool> write_future;
+    auto valid_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{0, 0x01, 0x02});
+    connection().Write(valid_buffer, write_future.GetCallback());
+    EXPECT_TRUE(write_future.Get());
+  }
+
+  // A buffer exceeding the maximum report size (1 byte report ID 0 + 3 bytes
+  // data) fails.
+  {
+    TestFuture<bool> write_future;
+    auto long_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{0, 0x01, 0x02, 0x03});
+    connection().Write(long_buffer, write_future.GetCallback());
+    EXPECT_FALSE(write_future.Get());
+  }
+
+  connection().Close();
+}
+
+TEST_F(HidConnectionProtectedReportTest, FeatureReportBufferTooLong) {
+  constexpr uint8_t kTestReportId = 1;
+  constexpr size_t kMaxFeatureReportSize = 2;
+  auto collection = mojom::HidCollectionInfo::New();
+  collection->usage = mojom::HidUsageAndPage::New(mojom::kGenericDesktopGamePad,
+                                                  mojom::kPageGenericDesktop);
+  collection->collection_type = mojom::kHIDCollectionTypeApplication;
+  collection->report_ids.push_back(kTestReportId);
+  auto report = mojom::HidReportDescription::New();
+  report->report_id = kTestReportId;
+  collection->feature_reports.push_back(std::move(report));
+
+  auto device_info =
+      CreateHidDeviceInfo(std::move(collection),
+                          /*max_input_report_size=*/0,
+                          /*max_output_report_size=*/0, kMaxFeatureReportSize);
+  CreateConnection(device_info);
+
+  // A buffer matching the maximum report size (1 byte report ID + 2 bytes data)
+  // succeeds.
+  {
+    TestFuture<bool> send_feature_future;
+    auto valid_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{kTestReportId, 0x01, 0x02});
+    connection().SendFeatureReport(valid_buffer,
+                                   send_feature_future.GetCallback());
+    EXPECT_TRUE(send_feature_future.Get());
+  }
+
+  // A buffer exceeding the maximum report size (1 byte report ID + 3 bytes
+  // data) fails.
+  {
+    TestFuture<bool> send_feature_future;
+    auto long_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{kTestReportId, 0x01, 0x02, 0x03});
+    connection().SendFeatureReport(long_buffer,
+                                   send_feature_future.GetCallback());
+    EXPECT_FALSE(send_feature_future.Get());
+  }
+
+  connection().Close();
+}
+
+TEST_F(HidConnectionProtectedReportTest,
+       FeatureReportBufferTooLongFeatureDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kHidValidateFeatureReportSize);
+
+  constexpr uint8_t kTestReportId = 1;
+  constexpr size_t kMaxFeatureReportSize = 2;
+  auto collection = mojom::HidCollectionInfo::New();
+  collection->usage = mojom::HidUsageAndPage::New(mojom::kGenericDesktopGamePad,
+                                                  mojom::kPageGenericDesktop);
+  collection->collection_type = mojom::kHIDCollectionTypeApplication;
+  collection->report_ids.push_back(kTestReportId);
+  auto report = mojom::HidReportDescription::New();
+  report->report_id = kTestReportId;
+  collection->feature_reports.push_back(std::move(report));
+
+  auto device_info =
+      CreateHidDeviceInfo(std::move(collection),
+                          /*max_input_report_size=*/0,
+                          /*max_output_report_size=*/0, kMaxFeatureReportSize);
+  CreateConnection(device_info);
+
+  // When kHidValidateFeatureReportSize is disabled, an oversized buffer is
+  // permitted.
+  TestFuture<bool> send_feature_future;
+  auto long_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+      std::vector<uint8_t>{kTestReportId, 0x01, 0x02, 0x03});
+  connection().SendFeatureReport(long_buffer,
+                                 send_feature_future.GetCallback());
+  EXPECT_TRUE(send_feature_future.Get());
+
+  connection().Close();
+}
+
+TEST_F(HidConnectionProtectedReportTest,
+       FeatureReportBufferTooLongWithoutReportId) {
+  constexpr size_t kMaxFeatureReportSize = 2;
+  auto collection = mojom::HidCollectionInfo::New();
+  collection->usage = mojom::HidUsageAndPage::New(mojom::kGenericDesktopGamePad,
+                                                  mojom::kPageGenericDesktop);
+  collection->collection_type = mojom::kHIDCollectionTypeApplication;
+  auto report = mojom::HidReportDescription::New();
+  report->report_id = 0;
+  collection->feature_reports.push_back(std::move(report));
+
+  auto device_info =
+      CreateHidDeviceInfo(std::move(collection),
+                          /*max_input_report_size=*/0,
+                          /*max_output_report_size=*/0, kMaxFeatureReportSize);
+  CreateConnection(device_info);
+
+  // A buffer matching the maximum report size (1 byte report ID 0 + 2 bytes
+  // data) succeeds.
+  {
+    TestFuture<bool> send_feature_future;
+    auto valid_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{0, 0x01, 0x02});
+    connection().SendFeatureReport(valid_buffer,
+                                   send_feature_future.GetCallback());
+    EXPECT_TRUE(send_feature_future.Get());
+  }
+
+  // A buffer exceeding the maximum report size (1 byte report ID 0 + 3 bytes
+  // data) fails.
+  {
+    TestFuture<bool> send_feature_future;
+    auto long_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+        std::vector<uint8_t>{0, 0x01, 0x02, 0x03});
+    connection().SendFeatureReport(long_buffer,
+                                   send_feature_future.GetCallback());
+    EXPECT_FALSE(send_feature_future.Get());
+  }
+
+  connection().Close();
+}
+
+TEST_F(HidConnectionProtectedReportTest,
+       FeatureReportBufferTooLongWithoutReportIdFeatureDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kHidValidateFeatureReportSize);
+
+  constexpr size_t kMaxFeatureReportSize = 2;
+  auto collection = mojom::HidCollectionInfo::New();
+  collection->usage = mojom::HidUsageAndPage::New(mojom::kGenericDesktopGamePad,
+                                                  mojom::kPageGenericDesktop);
+  collection->collection_type = mojom::kHIDCollectionTypeApplication;
+  auto report = mojom::HidReportDescription::New();
+  report->report_id = 0;
+  collection->feature_reports.push_back(std::move(report));
+
+  auto device_info =
+      CreateHidDeviceInfo(std::move(collection),
+                          /*max_input_report_size=*/0,
+                          /*max_output_report_size=*/0, kMaxFeatureReportSize);
+  CreateConnection(device_info);
+
+  // When kHidValidateFeatureReportSize is disabled, an oversized buffer is
+  // permitted.
+  TestFuture<bool> send_feature_future;
+  auto long_buffer = base::MakeRefCounted<base::RefCountedBytes>(
+      std::vector<uint8_t>{0, 0x01, 0x02, 0x03});
+  connection().SendFeatureReport(long_buffer,
+                                 send_feature_future.GetCallback());
+  EXPECT_TRUE(send_feature_future.Get());
+
+  connection().Close();
 }
 
 }  // namespace device

@@ -355,19 +355,19 @@ CommandBufferStateTracker& CommandBufferStateTracker::operator=(const CommandBuf
 CommandBufferStateTracker& CommandBufferStateTracker::operator=(CommandBufferStateTracker&&) =
     default;
 
-MaybeError CommandBufferStateTracker::ValidateCanDispatch() {
+MaybeValError CommandBufferStateTracker::ValidateCanDispatch() {
     return ValidateOperation(kDispatchAspects);
 }
 
-MaybeError CommandBufferStateTracker::ValidateCanDraw() {
+MaybeValError CommandBufferStateTracker::ValidateCanDraw() {
     return ValidateOperation(kDrawAspects);
 }
 
-MaybeError CommandBufferStateTracker::ValidateCanDrawIndexed() {
+MaybeValError CommandBufferStateTracker::ValidateCanDrawIndexed() {
     return ValidateOperation(kDrawIndexedAspects);
 }
 
-MaybeError CommandBufferStateTracker::ValidateNoDifferentTextureViewsOnSameTexture() {
+MaybeValError CommandBufferStateTracker::ValidateNoDifferentTextureViewsOnSameTexture() {
     // TODO(dawn:1855): Look into optimizations as flat_hash_map does many allocations
     absl::flat_hash_map<const TextureBase*, VectorOfTextureViews> textureToViews;
 
@@ -402,8 +402,9 @@ MaybeError CommandBufferStateTracker::ValidateNoDifferentTextureViewsOnSameTextu
     return {};
 }
 
-MaybeError CommandBufferStateTracker::ValidateBufferInRangeForVertexBuffer(uint32_t vertexCount,
-                                                                           uint32_t firstVertex) {
+MaybeValError CommandBufferStateTracker::ValidateBufferInRangeForVertexBuffer(
+    uint32_t vertexCount,
+    uint32_t firstVertex) {
     uint64_t strideCount = static_cast<uint64_t>(firstVertex) + vertexCount;
 
     if (strideCount == 0) {
@@ -447,7 +448,7 @@ MaybeError CommandBufferStateTracker::ValidateBufferInRangeForVertexBuffer(uint3
     return {};
 }
 
-MaybeError CommandBufferStateTracker::ValidateBufferInRangeForInstanceBuffer(
+MaybeValError CommandBufferStateTracker::ValidateBufferInRangeForInstanceBuffer(
     uint32_t instanceCount,
     uint32_t firstInstance) {
     uint64_t strideCount = static_cast<uint64_t>(firstInstance) + instanceCount;
@@ -494,8 +495,8 @@ MaybeError CommandBufferStateTracker::ValidateBufferInRangeForInstanceBuffer(
     return {};
 }
 
-MaybeError CommandBufferStateTracker::ValidateIndexBufferInRange(uint32_t indexCount,
-                                                                 uint32_t firstIndex) {
+MaybeValError CommandBufferStateTracker::ValidateIndexBufferInRange(uint32_t indexCount,
+                                                                    uint32_t firstIndex) {
     // Validate the range of index buffer
     // firstIndex and indexCount are in uint32_t, while IndexFormatSize is 2 (for
     // wgpu::IndexFormat::Uint16) or 4 (for wgpu::IndexFormat::Uint32), so by doing checks in
@@ -509,7 +510,7 @@ MaybeError CommandBufferStateTracker::ValidateIndexBufferInRange(uint32_t indexC
     return {};
 }
 
-MaybeError CommandBufferStateTracker::ValidateOperation(ValidationAspects requiredAspects) {
+MaybeValError CommandBufferStateTracker::ValidateOperation(ValidationAspects requiredAspects) {
     // Fast return-true path if everything is good
     ValidationAspects missingAspects = requiredAspects & ~mAspects;
     if (missingAspects.none()) {
@@ -565,7 +566,7 @@ void CommandBufferStateTracker::RecomputeLazyAspects(ValidationAspects aspects) 
     if (aspects[VALIDATION_ASPECT_RESOURCE_TABLES]) {
         // If current pipeline uses a resource table, make sure one has been set on the pass
         // encoder
-        if (!mLastPipelineLayout->UsesResourceTable() || mResourceTable) {
+        if (!mLastPipelineLayout->UsesResourceTable() || mHasResourceTable) {
             mAspects.set(VALIDATION_ASPECT_RESOURCE_TABLES);
         }
     }
@@ -595,7 +596,7 @@ void CommandBufferStateTracker::RecomputeLazyAspects(ValidationAspects aspects) 
     }
 }
 
-MaybeError CommandBufferStateTracker::CheckMissingAspects(ValidationAspects aspects) {
+MaybeValError CommandBufferStateTracker::CheckMissingAspects(ValidationAspects aspects) {
     if (!aspects.any()) {
         return {};
     }
@@ -645,7 +646,7 @@ MaybeError CommandBufferStateTracker::CheckMissingAspects(ValidationAspects aspe
 
         VertexBufferSlot firstMissing = GetHighestBitIndexPlusOne(missingVertexBuffers).MinusOne();
         return DAWN_VALIDATION_ERROR("Vertex buffer slot %u required by %s was not set.",
-                                     uint8_t(firstMissing), GetRenderPipeline());
+                                     uint8_t{firstMissing}, GetRenderPipeline());
     }
 
     if (aspects[VALIDATION_ASPECT_IMMEDIATE_DATA]) {
@@ -800,7 +801,12 @@ void CommandBufferStateTracker::SetBindGroup(
 
 void CommandBufferStateTracker::SetResourceTable(ResourceTableBase* resourceTable) {
     mResourceTable = resourceTable;
+    mHasResourceTable = resourceTable != nullptr;
     mAspects.reset(VALIDATION_ASPECT_RESOURCE_TABLES);
+}
+
+void CommandBufferStateTracker::SetRenderBundleHasResourceTable() {
+    mHasResourceTable = true;
 }
 
 void CommandBufferStateTracker::SetIndexBuffer(BufferBase* buffer,
@@ -832,7 +838,7 @@ void CommandBufferStateTracker::SetImmediateData(uint32_t offset, size_t size) {
 
     static_assert(ImmediateMask{}.size() <= 64);
     uint32_t startSlot = offset / kImmediateElementByteSize;
-    uint32_t slotCount = size / kImmediateElementByteSize;
+    uint32_t slotCount = static_cast<uint32_t>(size) / kImmediateElementByteSize;
 
     mImmediateDataMask |= ImmediateMask(((1u << slotCount) - 1u) << startSlot);
 }
@@ -863,6 +869,10 @@ ityp::span<BindingIndex, const uint32_t> CommandBufferStateTracker::GetDynamicOf
 
 bool CommandBufferStateTracker::HasPipeline() const {
     return mLastPipeline != nullptr;
+}
+
+bool CommandBufferStateTracker::HasResourceTable() const {
+    return mResourceTable != nullptr;
 }
 
 bool CommandBufferStateTracker::IndexBufferSet() const {

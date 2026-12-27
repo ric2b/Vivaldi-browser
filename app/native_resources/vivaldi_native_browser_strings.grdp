@@ -239,6 +239,14 @@
     Reload
   </message>
 
+  <message name="IDS_VIVALDI_EXTENSIONS_MOBILE_DISCLAIMER" desc="Note shown below the search field on the extensions manager page on mobile, warning that desktop extensions may misbehave.">
+    Some extensions are designed for desktop browsers and may not work as expected on mobile devices.
+  </message>
+
+  <message name="IDS_VIVALDI_EXTENSIONS_NOT_ALLOWED_THIS_PAGE" desc="Shown in the extensions menu when extensions cannot run on an internal browser page with no site name to show, such as the Speed Dial.">
+    Extensions are not allowed on this page
+  </message>
+
   <part file="vivaldi_bookmark_strings.grdp" />
   <part file="vivaldi_context_menu_strings.grdp" />
   <part file="vivaldi_importer_strings.grdp" />

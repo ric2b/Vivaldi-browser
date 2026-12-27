@@ -8,12 +8,13 @@ import android.app.Activity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewStub;
-import android.view.accessibility.AccessibilityEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.PopupWindow.OnDismissListener;
 import android.widget.TextView;
 
+import androidx.annotation.DrawableRes;
+import androidx.annotation.IdRes;
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.window.layout.WindowMetrics;
@@ -24,7 +25,9 @@ import org.chromium.base.task.TaskTraits;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.omnibox.R;
+import org.chromium.chrome.browser.omnibox.fusebox.FuseboxCoordinator.CurrentTabPlacement;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxCoordinator.PopupState;
+import org.chromium.components.omnibox.OmniboxCapabilities;
 import org.chromium.ui.base.LocalizationUtils;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.insets.InsetObserver;
@@ -40,28 +43,31 @@ import java.util.Set;
 /** A popup for the Fusebox component. */
 @NullMarked
 class FuseboxPopup {
-    /**
-     * Delay (in milliseconds) between calling up the popup window and requesting focus for
-     * accessibility. This is needed because Popup views are not shown instantaneously.
-     */
-    private static final int ACCESSIBILITY_VIEW_FOCUS_DELAY_MS = 500;
-
     /* package */ final AnchoredPopupWindow mPopupWindow;
     /* package */ final ViewGroup mViewGroup;
     /* package */ final FuseboxScrollView mScrollView;
     /* package */ final View mAddCurrentTab;
+
+    /** Divider below the "Add current tab" button; only present when it is placed on top. */
+    /* package */ final @Nullable View mCurrentTabTopDivider;
+
     /* package */ final View mTabButton;
     /* package */ final View mCameraButton;
     /* package */ final View mGalleryButton;
     /* package */ final View mFileButton;
+    /* package */ final View mDriveButton;
+    /* package */ final View mMoreOptionsButton;
+    /* package */ final LinearLayout mAccordionContainer;
     /* package */ final View mToolsDivider;
     /* package */ final TextView mToolsHeader;
 
     /* package */ final View mModelsDivider;
     /* package */ final TextView mModelsHeader;
-    /* package */ final @Nullable TextView mRecentTabsHeader;
-    /* package */ final @Nullable ViewGroup mRecentTabsContainer;
-    /* package */ final @Nullable View mRecentTabsDivider;
+    /* package */ final TextView mAttachmentsHeader;
+    /* package */ final View mAttachmentsContainer;
+    /* package */ final TextView mRecentTabsHeader;
+    /* package */ final ViewGroup mRecentTabsContainer;
+    /* package */ final View mRecentTabsDivider;
     /* package */ final List<View> mAttachmentButtons;
     /* package */ final Set<View> mDynamicThemedButtons = new HashSet<>();
     /* package */ final List<View> mDividers;
@@ -72,6 +78,7 @@ class FuseboxPopup {
     private final @Nullable InsetObserver mInsetObserver;
     private final int mInitialScrollPaddingBottom;
     private @PopupState int mCurrentState = PopupState.HIDDEN;
+    private boolean mIsFirstShow = true;
     private @Nullable Integer mPreviousAccessibilityImportance;
     private @Nullable View mCachedContentView;
 
@@ -105,7 +112,10 @@ class FuseboxPopup {
             AnchoredPopupWindow popupWindow,
             View contentView,
             DynamicRectProvider dynamicRectProvider,
-            boolean isBottomSheet) {
+            boolean isBottomSheet,
+            boolean useCarousel,
+            boolean useScrollableCarousel,
+            @CurrentTabPlacement int currentTabPlacement) {
         mActivity = activity;
         mPopupWindow = popupWindow;
         mPopupWindow.setClippingEnabled(false);
@@ -136,17 +146,25 @@ class FuseboxPopup {
 
         ViewStub stub = contentView.findViewById(R.id.fusebox_attachments_stub);
         stub.setLayoutResource(
-                isBottomSheet
-                        ? R.layout.fusebox_horizontal_attachments
+                useCarousel
+                        ? useScrollableCarousel
+                                ? R.layout.fusebox_horizontal_scrollable_attachments
+                                : R.layout.fusebox_horizontal_attachments
                         : R.layout.fusebox_vertical_attachments);
-        stub.inflate();
+        mAttachmentsContainer = stub.inflate();
 
-        mAddCurrentTab = contentView.findViewById(R.id.fusebox_add_current_tab);
+        mAddCurrentTab = contentView.findViewById(getAddCurrentTabId(currentTabPlacement));
+        mCurrentTabTopDivider =
+                currentTabPlacement == CurrentTabPlacement.ABOVE_ATTACHMENTS
+                        ? contentView.findViewById(R.id.fusebox_current_tab_top_divider)
+                        : null;
         mTabButton = contentView.findViewById(R.id.fusebox_pick_tabs_button);
         mCameraButton = contentView.findViewById(R.id.fusebox_camera_button);
         mGalleryButton = contentView.findViewById(R.id.fusebox_pick_picture_button);
         mFileButton = contentView.findViewById(R.id.fusebox_pick_file_button);
-
+        mDriveButton = contentView.findViewById(R.id.fusebox_pick_drive_button);
+        mMoreOptionsButton = contentView.findViewById(R.id.fusebox_more_options_button);
+        mAccordionContainer = contentView.findViewById(R.id.fusebox_accordion_container);
         mToolsDivider = contentView.findViewById(R.id.fusebox_tools_divider);
         mToolsHeader = contentView.findViewById(R.id.fusebox_tools_header);
 
@@ -167,33 +185,58 @@ class FuseboxPopup {
                 R.string.accessibility_omnibox_add_camera_picture);
         initializeItem(
                 mGalleryButton,
-                R.string.omnibox_navattach_gallery,
-                R.drawable.photo_24dp,
+                OmniboxCapabilities.isDesktopPlatform()
+                        ? R.string.omnibox_navattach_add_images
+                        : R.string.omnibox_navattach_gallery,
+                R.drawable.add_photo_alternate_24dp,
                 R.string.accessibility_omnibox_add_images);
         initializeItem(
                 mFileButton,
-                R.string.omnibox_navattach_files,
+                OmniboxCapabilities.isDesktopPlatform()
+                        ? R.string.omnibox_navattach_add_files
+                        : R.string.omnibox_navattach_files,
                 R.drawable.ic_attach_file_24dp,
                 R.string.accessibility_omnibox_add_files);
+        initializeItem(
+                mDriveButton,
+                R.string.omnibox_navattach_drive,
+                R.drawable.gs_drive_vd_theme_24,
+                R.string.accessibility_omnibox_add_from_drive);
+        initializeItem(
+                mMoreOptionsButton,
+                R.string.fusebox_more_options,
+                0,
+                R.string.fusebox_more_options);
+        ImageView startIcon = mMoreOptionsButton.findViewById(R.id.start_icon);
+        startIcon.setVisibility(View.GONE);
+        updateMoreOptionsButtonIcon(/* expand= */ false);
 
         mModelsDivider = contentView.findViewById(R.id.fusebox_models_divider);
         mModelsHeader = contentView.findViewById(R.id.fusebox_models_header);
 
+        mAttachmentsHeader = contentView.findViewById(R.id.fusebox_attachments_header);
         mRecentTabsDivider = contentView.findViewById(R.id.fusebox_recent_tabs_divider);
         mRecentTabsHeader = contentView.findViewById(R.id.fusebox_recent_tabs_header);
         mRecentTabsContainer = contentView.findViewById(R.id.fusebox_recent_tabs_container);
 
         mAttachmentButtons =
-                List.of(mAddCurrentTab, mTabButton, mGalleryButton, mCameraButton, mFileButton);
+                List.of(
+                        mAddCurrentTab,
+                        mTabButton,
+                        mGalleryButton,
+                        mCameraButton,
+                        mFileButton,
+                        mDriveButton);
 
         mDividers =
-                mRecentTabsDivider != null
-                        ? List.of(mRecentTabsDivider, mToolsDivider, mModelsDivider)
-                        : List.of(mToolsDivider, mModelsDivider);
-        mHeaders =
-                mRecentTabsHeader != null
-                        ? List.of(mRecentTabsHeader, mToolsHeader, mModelsHeader)
-                        : List.of(mToolsHeader, mModelsHeader);
+                mCurrentTabTopDivider != null
+                        ? List.of(
+                                mCurrentTabTopDivider,
+                                mRecentTabsDivider,
+                                mToolsDivider,
+                                mModelsDivider)
+                        : List.of(mRecentTabsDivider, mToolsDivider, mModelsDivider);
+        mHeaders = List.of(mRecentTabsHeader, mToolsHeader, mModelsHeader);
     }
 
     void destroy() {
@@ -207,12 +250,6 @@ class FuseboxPopup {
     /** Show the popup window. */
     void show() {
         mPopupWindow.show();
-        // TODO(crbug.com/470324794): This isn't right. Figure out why AnchoredPopupWindow won't
-        // focus views for us.
-        PostTask.postDelayedTask(
-                TaskTraits.UI_DEFAULT,
-                this::focusFirstViewForAccessibility,
-                ACCESSIBILITY_VIEW_FOCUS_DELAY_MS);
     }
 
     /**
@@ -241,7 +278,16 @@ class FuseboxPopup {
         }
 
         updateLayout();
-        show();
+        if (mIsFirstShow) {
+            mIsFirstShow = false;
+            // Defer showing the popup window by one main-looper tick when transitioning from
+            // HIDDEN on the very first show so that pending PropertyModel view-binder callbacks
+            // (e.g., model selection buttons) finish populating content views into mViewGroup.
+            updateDesiredWidth();
+            PostTask.postTask(TaskTraits.UI_DEFAULT, this::show);
+        } else {
+            show();
+        }
     }
 
     private void hideBackgroundAccessibility() {
@@ -264,14 +310,45 @@ class FuseboxPopup {
     }
 
     /**
+     * Sets whether the accordion container functions as an expandable accordion. When disabled, the
+     * container remains permanently visible.
+     */
+    void setAccordionEnabled(boolean enabled) {
+        if (!enabled) {
+            mAccordionContainer.setVisibility(View.VISIBLE);
+            mAccordionContainer.setAlpha(1f);
+            mAccordionContainer.setTranslationY(0f);
+        } else {
+            mAccordionContainer.setVisibility(View.GONE);
+        }
+    }
+
+    /** Toggles the accordion menu. */
+    void setAccordionExpanded(boolean expand) {
+        updateMoreOptionsButtonIcon(expand);
+        mAccordionContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
+        updateLayout();
+    }
+
+    private void updateMoreOptionsButtonIcon(boolean expand) {
+        ImageView endIcon = mMoreOptionsButton.findViewById(R.id.end_icon);
+        @DrawableRes
+        int iconRes =
+                expand
+                        ? R.drawable.ic_expand_less_black_24dp
+                        : R.drawable.ic_expand_more_black_24dp;
+        endIcon.setImageResource(iconRes);
+        endIcon.setVisibility(View.VISIBLE);
+    }
+
+    /**
      * Update the layout of the popup if it is showing. This is useful when contents change
      * visibility.
      */
     void updateLayout() {
         if (!isShowing() || mCurrentState == PopupState.HIDDEN) return;
         updateInsets();
-        int width = mDynamicRectProvider.getPopupWidth(mCurrentState, mViewGroup.getResources());
-        mPopupWindow.updateDesiredContentSize(width, /* height= */ 0, /* updateLayout= */ true);
+        updateDesiredWidth();
     }
 
     private void initializeItem(View item, int textRes, int iconRes, int a11yRes) {
@@ -286,41 +363,6 @@ class FuseboxPopup {
         if (a11yRes != 0) {
             item.setContentDescription(item.getContext().getString(a11yRes));
         }
-    }
-
-    /**
-     * Focuses for accessibility the first view marked as important for accessibility.
-     *
-     * <p>This is important because Android Popup windows are not focused for accessibility by
-     * default and do not automatically move the Accessibility focus when called up.
-     *
-     * <p>TODO(crbug.com/470324794): This isn't right. Figure out why AnchoredPopupWindow won't
-     * focus views for us.
-     */
-    @SuppressWarnings("AccessibilityFocus")
-    void focusFirstViewForAccessibility() {
-        View viewForAccessibility = findFirstViewForAccessibility(mViewGroup);
-        if (viewForAccessibility == null) return;
-
-        // Move focus to the view, emitting event.
-        viewForAccessibility.requestFocus();
-        viewForAccessibility.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED);
-        viewForAccessibility.performAccessibilityAction(
-                AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
-    }
-
-    private @Nullable View findFirstViewForAccessibility(View view) {
-        if (view.getVisibility() != View.VISIBLE) return null;
-        if (view.isImportantForAccessibility()) return view;
-
-        if (view instanceof ViewGroup) {
-            ViewGroup viewGroup = (ViewGroup) view;
-            for (int i = 0; i < viewGroup.getChildCount(); i++) {
-                View result = findFirstViewForAccessibility(viewGroup.getChildAt(i));
-                if (result != null) return result;
-            }
-        }
-        return null;
     }
 
     /** Dismiss the popup window. */
@@ -371,5 +413,22 @@ class FuseboxPopup {
                 mScrollView.getPaddingTop(),
                 mScrollView.getPaddingEnd(),
                 bottomPadding);
+    }
+
+    private void updateDesiredWidth() {
+        int width = mDynamicRectProvider.getPopupWidth(mCurrentState, mViewGroup.getResources());
+        mPopupWindow.updateDesiredContentSize(width, /* height= */ 0, /* updateLayout= */ true);
+    }
+
+    private static @IdRes int getAddCurrentTabId(@CurrentTabPlacement int placement) {
+        return switch (placement) {
+            case CurrentTabPlacement.ABOVE_ATTACHMENTS -> R.id.fusebox_add_current_tab_top;
+            case CurrentTabPlacement.WITH_ATTACHMENTS -> R.id.fusebox_add_current_tab;
+            case CurrentTabPlacement.BELOW_ATTACHMENTS -> R.id.fusebox_add_current_tab_pinned;
+            default -> {
+                assert false : "Unknown CurrentTabPlacement: " + placement;
+                yield R.id.fusebox_add_current_tab;
+            }
+        };
     }
 }

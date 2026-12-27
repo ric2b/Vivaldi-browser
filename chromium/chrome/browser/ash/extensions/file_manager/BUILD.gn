@@ -67,6 +67,7 @@ static_library("file_manager") {
     "//chrome/browser:browser_public_dependencies",
     "//chrome/browser/notifications",
     "//chrome/browser/sharesheet",
+    "//chromeos/ash/experiences/extensions/common/api",
     "//third_party/ced",
   ]
 
@@ -83,7 +84,6 @@ static_library("file_manager") {
     "//chrome/browser/ash/arc",
     "//chrome/browser/ash/arc:arc_util",
     "//chrome/browser/ash/arc/fileapi",
-    "//chrome/browser/ash/browser_delegate",
     "//chrome/browser/ash/crostini",
     "//chrome/browser/ash/drive",
     "//chrome/browser/ash/exo",
@@ -93,7 +93,6 @@ static_library("file_manager") {
     "//chrome/browser/ash/fusebox",
     "//chrome/browser/ash/guest_os",
     "//chrome/browser/ash/guest_os/public",
-    "//chrome/browser/ash/plugin_vm",
     "//chrome/browser/ash/policy/dlp",
     "//chrome/browser/ash/policy/dlp/dialogs",
     "//chrome/browser/ash/policy/skyvault",
@@ -114,16 +113,13 @@ static_library("file_manager") {
     "//chrome/browser/pdf:pdf_service",
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile",
-    "//chrome/browser/signin",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/ash/login",
     "//chrome/browser/ui/ash/multi_user",
-    "//chrome/browser/ui/webui/ash/manage_mirrorsync",
     "//chrome/common",
-    "//chrome/services/media_gallery_util/public/cpp",
-    "//chrome/services/media_gallery_util/public/mojom",
     "//chrome/services/pdf/public/mojom",
     "//chromeos/ash/components/browser_context_helper",
+    "//chromeos/ash/components/browser_delegate",
     "//chromeos/ash/components/dbus/cros_disks",
     "//chromeos/ash/components/disks",
     "//chromeos/ash/components/drivefs",
@@ -135,6 +131,7 @@ static_library("file_manager") {
     "//chromeos/ash/experiences/arc",
     "//chromeos/ash/experiences/arc/intent_helper",
     "//chromeos/ash/experiences/arc/mojom",
+    "//chromeos/ash/experiences/extensions/common/api",
     "//chromeos/ash/experiences/settings_ui",
     "//chromeos/components/disks:prefs",
     "//chromeos/components/sharesheet:constants",
@@ -144,6 +141,8 @@ static_library("file_manager") {
     "//components/drive",
     "//components/drive:drive_chromeos",
     "//components/enterprise/data_controls/core/browser",
+    "//components/media_gallery_util",
+    "//components/media_gallery_util/public/mojom",
     "//components/prefs",
     "//components/services/unzip/content",
     "//components/services/unzip/public/cpp",
@@ -171,7 +170,6 @@ static_library("file_manager") {
 
   allow_circular_includes_from = [
     "//chrome/browser/ash/drive",
-    "//chrome/browser/ash/exo",
     "//chrome/browser/ash/policy/dlp",
     "//chrome/browser/ash/system_web_apps/apps",
   ]
@@ -197,12 +195,15 @@ source_set("unit_tests") {
     "//chrome/browser/ash/policy/dlp",
     "//chrome/browser/ash/policy/dlp/dialogs",
     "//chrome/browser/ash/policy/dlp/test:test_support",
+    "//chrome/browser/ui:settings_window_manager_chromeos",
     "//chrome/common",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//chromeos/ash/components/dbus/cros_disks",
     "//chromeos/ash/components/disks",
     "//chromeos/ash/components/disks:test_support",
     "//chromeos/ash/experiences/arc",
+    "//chromeos/ash/experiences/extensions/common/api",
     "//components/services/unzip/content",
     "//components/services/unzip/public/cpp",
     "//storage/browser",
@@ -212,10 +213,6 @@ source_set("unit_tests") {
     "//ui/chromeos/strings",
     "//ui/display:test_support",
   ]
-
-  # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-  # enable the diagnostic by removing this line.
-  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
 }
 
 source_set("browser_tests") {
@@ -241,7 +238,6 @@ source_set("browser_tests") {
     "//chrome/browser/ash/policy/dlp/test:test_support",
     "//chrome/browser/chromeos/policy/dlp",
     "//chrome/browser/chromeos/policy/dlp/test:test_support",
-    "//chrome/browser/signin",
     "//chrome/browser/ui",
     "//chrome/common",
     "//chrome/common:constants",
@@ -249,6 +245,7 @@ source_set("browser_tests") {
     "//chromeos/ash/components/dbus/cros_disks",
     "//chromeos/ash/components/disks",
     "//chromeos/ash/components/disks:test_support",
+    "//chromeos/ash/experiences/extensions/common",
     "//chromeos/dbus/dlp",
     "//components/drive",
     "//components/prefs",

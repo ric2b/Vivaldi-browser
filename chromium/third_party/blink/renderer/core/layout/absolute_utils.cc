@@ -69,13 +69,13 @@ InsetBias GetAlignmentInsetBias(
         is_justify_axis ? bias.InlineStart() : bias.BlockStart();
   }
   if (alignment.Overflow() == OverflowAlignment::kDefault &&
-      alignment.GetPosition() != ItemPosition::kNormal) {
+      alignment.GetComputedPosition() != ItemPosition::kNormal) {
     *out_has_default_alignment_overflow = true;
   }
 
-  switch (alignment.GetPosition()) {
+  switch (alignment.GetUsedPosition()) {
     case ItemPosition::kStart:
-    case ItemPosition::kFlexStart:
+    case ItemPosition::kFlowStart:
     case ItemPosition::kBaseline:
     case ItemPosition::kStretch:
     case ItemPosition::kNormal:
@@ -84,7 +84,7 @@ InsetBias GetAlignmentInsetBias(
     case ItemPosition::kCenter:
       return InsetBias::kEqual;
     case ItemPosition::kEnd:
-    case ItemPosition::kFlexEnd:
+    case ItemPosition::kFlowEnd:
     case ItemPosition::kLastBaseline:
       return is_justify_axis ? bias.InlineEnd() : bias.BlockEnd();
     case ItemPosition::kSelfStart:
@@ -99,6 +99,8 @@ InsetBias GetAlignmentInsetBias(
       DCHECK(is_justify_axis);
       return container_writing_direction.IsRtl() ? bias.InlineStart()
                                                  : bias.InlineEnd();
+    case ItemPosition::kFlexStart:
+    case ItemPosition::kFlexEnd:
     case ItemPosition::kLegacy:
     case ItemPosition::kAuto:
       NOTREACHED();
@@ -462,9 +464,9 @@ LogicalOofInsets ComputeOutOfFlowInsets(const ComputedStyle& style,
             position == ItemPosition::kAnchorCenter);
   };
   const bool force_inline_insets_to_zero =
-      force_insets_to_zero(alignment.inline_alignment.GetPosition());
+      force_insets_to_zero(alignment.inline_alignment.GetComputedPosition());
   const bool force_block_insets_to_zero =
-      force_insets_to_zero(alignment.block_alignment.GetPosition());
+      force_insets_to_zero(alignment.block_alignment.GetComputedPosition());
 
   auto resolve_inset =
       [](const Length& length, LayoutUnit available_size,
@@ -554,13 +556,14 @@ LogicalAnchorCenterPosition ComputeAnchorCenterPosition(
   WritingModeConverter converter(style.GetWritingDirection(), available_size);
   const LogicalOffset offset =
       converter.ToLogical(*physical_offset, /*inner_size=*/PhysicalSize());
-  return {
-      alignment.inline_alignment.GetPosition() == ItemPosition::kAnchorCenter
-          ? std::make_optional(offset.inline_offset)
-          : std::nullopt,
-      alignment.block_alignment.GetPosition() == ItemPosition::kAnchorCenter
-          ? std::make_optional(offset.block_offset)
-          : std::nullopt};
+  return {alignment.inline_alignment.GetComputedPosition() ==
+                  ItemPosition::kAnchorCenter
+              ? std::make_optional(offset.inline_offset)
+              : std::nullopt,
+          alignment.block_alignment.GetComputedPosition() ==
+                  ItemPosition::kAnchorCenter
+              ? std::make_optional(offset.block_offset)
+              : std::nullopt};
 }
 
 InsetModifiedContainingBlock ComputeInsetModifiedContainingBlock(
@@ -648,7 +651,8 @@ bool ComputeOofInlineDimensions(
     builder.SetPercentageResolutionSize(space.PercentageResolutionSize());
     builder.SetBlockAutoBehavior(block_auto_size_behavior);
     return node.ComputeMinMaxSizes(style.GetWritingMode(), type,
-                                   builder.ToConstraintSpace());
+                                   builder.ToConstraintSpace(),
+                                   MinMaxSizesInput::Unconstrained());
   };
 
   LayoutUnit inline_size;

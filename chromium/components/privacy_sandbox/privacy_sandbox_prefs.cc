@@ -16,30 +16,12 @@ namespace privacy_sandbox {
 
 void RegisterProfilePrefs(PrefRegistrySimple* registry) {
   if (vivaldi::IsVivaldiRunning()) {
-    registry->RegisterBooleanPref(prefs::kPrivacySandboxM1ConsentDecisionMade,
-                                  false);
-    registry->RegisterBooleanPref(prefs::kPrivacySandboxM1EEANoticeAcknowledged,
-                                  false);
-    registry->RegisterBooleanPref(prefs::kPrivacySandboxM1RowNoticeAcknowledged,
-                                  false);
-    registry->RegisterBooleanPref(
-        prefs::kPrivacySandboxM1RestrictedNoticeAcknowledged, false);
-    registry->RegisterIntegerPref(prefs::kPrivacySandboxM1PromptSuppressed, 0);
     registry->RegisterBooleanPref(prefs::kPrivacySandboxM1TopicsEnabled, false);
     registry->RegisterBooleanPref(prefs::kPrivacySandboxM1FledgeEnabled, false);
     registry->RegisterBooleanPref(prefs::kPrivacySandboxM1AdMeasurementEnabled,
                                   false);
     registry->RegisterBooleanPref(prefs::kPrivacySandboxM1Restricted, false);
   } else {
-  registry->RegisterBooleanPref(prefs::kPrivacySandboxM1ConsentDecisionMade,
-                                false);
-  registry->RegisterBooleanPref(prefs::kPrivacySandboxM1EEANoticeAcknowledged,
-                                false);
-  registry->RegisterBooleanPref(prefs::kPrivacySandboxM1RowNoticeAcknowledged,
-                                false);
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxM1RestrictedNoticeAcknowledged, false);
-  registry->RegisterIntegerPref(prefs::kPrivacySandboxM1PromptSuppressed, 0);
   registry->RegisterBooleanPref(prefs::kPrivacySandboxM1TopicsEnabled, false);
   registry->RegisterBooleanPref(prefs::kPrivacySandboxM1FledgeEnabled, false);
   registry->RegisterBooleanPref(prefs::kPrivacySandboxM1AdMeasurementEnabled,
@@ -47,50 +29,12 @@ void RegisterProfilePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(prefs::kPrivacySandboxM1Restricted, false);
   } // vivaldi disabled
 
-  registry->RegisterTimePref(prefs::kPrivacySandboxTopicsDataAccessibleSince,
-                             base::Time());
-  registry->RegisterListPref(prefs::kPrivacySandboxBlockedTopics);
-  registry->RegisterDictionaryPref(prefs::kPrivacySandboxFledgeJoinBlocked);
-  registry->RegisterBooleanPref(prefs::kPrivacySandboxNoticeDisplayed, false);
-  registry->RegisterBooleanPref(prefs::kPrivacySandboxConsentDecisionMade,
-                                false);
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxNoConfirmationSandboxDisabled, false);
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxNoConfirmationSandboxRestricted, false);
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxNoConfirmationSandboxManaged, false);
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxNoConfirmationThirdPartyCookiesBlocked, false);
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxNoConfirmationManuallyControlled, false);
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxDisabledInsufficientConfirmation, false);
   registry->RegisterBooleanPref(
       prefs::kPrivacySandboxRelatedWebsiteSetsDataAccessAllowedInitialized,
       false);
   registry->RegisterBooleanPref(
       prefs::kPrivacySandboxRelatedWebsiteSetsEnabled, false, // Vivaldi
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
-
-  registry->RegisterBooleanPref(prefs::kPrivacySandboxTopicsConsentGiven,
-                                false);
-  registry->RegisterTimePref(prefs::kPrivacySandboxTopicsConsentLastUpdateTime,
-                             base::Time());
-  registry->RegisterIntegerPref(
-      prefs::kPrivacySandboxTopicsConsentLastUpdateReason,
-      static_cast<int>(TopicsConsentUpdateSource::kDefaultValue));
-  registry->RegisterStringPref(
-      prefs::kPrivacySandboxTopicsConsentTextAtLastUpdate, "");
-
-  registry->RegisterBooleanPref(
-      prefs::kPrivacySandboxAllowNoticeFor3PCBlockedTrial, false);
-  // TODO: b/462419925 - Deprecate these prefs post-Mode B rollback.
-  registry->RegisterBooleanPref(prefs::kShowRollbackUiModeB, false);
-  registry->RegisterBooleanPref(
-      prefs::kBlockAll3pcToggleEnabled, false,
-      user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
-  registry->RegisterBooleanPref(prefs::kTrackingProtection3pcdEnabled, false);
 }
 
 void MaybeClearAdPrivacyPrefs(PrefService* prefs) {

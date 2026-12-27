@@ -266,6 +266,11 @@ bool AndroidAutofillProvider::IsFormSimilarToCachedForm(
   if (!cached_data_ || !cached_data_->cached_form) {
     return false;
   }
+  if (!std::ranges::equal(cached_data_->cached_form->form().fields(),
+                          form.fields(), {}, &FormFieldData::global_id,
+                          &FormFieldData::global_id)) {
+    return false;
+  }
   if (form_structure) {
     CHECK_EQ(form.global_id(), form_structure->global_id());
     std::unique_ptr<PasswordForm> pw_form =
@@ -509,12 +514,8 @@ void AndroidAutofillProvider::OnTextFieldDidScroll(
   }
   CHECK(session_state_ && session_state_->form);
 
-  // IsLinkedForm ensures session_state_ and session_state_->form exist.
-  if (base::FeatureList::IsEnabled(
-          features::kAutofillAndroidFormDataCompareFieldGlobalId)
-          ? !session_state_->form->GetFieldByGlobalId(field, &field_info.index)
-          : !session_state_->form->GetSimilarFieldIndex(field,
-                                                        &field_info.index)) {
+  // `IsLinkedForm()` ensures session_state_ and session_state_->form exist.
+  if (!session_state_->form->GetFieldByGlobalId(field, &field_info.index)) {
     return;
   }
 
@@ -535,7 +536,11 @@ void AndroidAutofillProvider::OnSelectControlSelectionChanged(
   }
   if (base::FeatureList::IsEnabled(
           features::kAndroidAutofillFieldsUpdatedOnSelect)) {
-    UpdateCurrentField(manager, form, field);
+    if (!IsLinkedForm(form) ||
+        (session_state_ &&
+         session_state_->current_field.id == field.global_id())) {
+      UpdateCurrentField(manager, form, field);
+    }
   }
   if (!IsLinkedForm(form)) {
     StartNewSession(manager, form, field);
@@ -638,12 +643,7 @@ std::optional<FieldInfo> AndroidAutofillProvider::StartFocusChange(
   }
   CHECK(session_state_ && session_state_->form);
   FieldInfo field_to_focus;
-  if (base::FeatureList::IsEnabled(
-          features::kAutofillAndroidFormDataCompareFieldGlobalId)
-          ? !session_state_->form->GetFieldByGlobalId(field,
-                                                      &field_to_focus.index)
-          : !session_state_->form->GetSimilarFieldIndex(
-                field, &field_to_focus.index)) {
+  if (!session_state_->form->GetFieldByGlobalId(field, &field_to_focus.index)) {
     return std::nullopt;
   }
   field_to_focus.bounds = ToClientAreaBound(field.bounds());
@@ -665,11 +665,7 @@ void AndroidAutofillProvider::MaybeFireFormFieldDidChange(
     return;
   }
   CHECK(session_state_ && session_state_->form);
-  if (base::FeatureList::IsEnabled(
-          features::kAutofillAndroidFormDataCompareFieldGlobalId)
-          ? !session_state_->form->GetFieldByGlobalId(field, &field_info.index)
-          : !session_state_->form->GetSimilarFieldIndex(field,
-                                                        &field_info.index)) {
+  if (!session_state_->form->GetFieldByGlobalId(field, &field_info.index)) {
     return;
   }
   // Propagate the changed values to Java.
@@ -825,6 +821,9 @@ bool AndroidAutofillProvider::ShowCredManSheet(
 }
 
 void AndroidAutofillProvider::MaybeInitKeyboardSuppressor() {
+  if (keyboard_suppressor_) {
+    return;
+  }
   keyboard_suppressor_ = std::make_unique<TouchToFillKeyboardSuppressor>(
       ContentAutofillClient::FromWebContents(web_contents()),
       base::BindRepeating(&AndroidAutofillProvider::WasBottomSheetJustShown,

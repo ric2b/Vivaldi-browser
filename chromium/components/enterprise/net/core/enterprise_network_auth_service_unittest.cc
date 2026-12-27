@@ -7,17 +7,21 @@
 #include <optional>
 #include <string>
 
+#include "base/strings/string_util.h"
 #include "base/test/gtest_util.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "components/enterprise/browser/identifiers/profile_id_service.h"
+#include "components/enterprise/net/core/auth_scope_metadata.h"
+#include "components/enterprise/net/core/scoped_extra_allowed_domains_for_testing.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "google_apis/gaia/google_service_auth_error.h"
+#include "net/base/scheme_host_port_matcher.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -27,6 +31,7 @@ namespace {
 
 constexpr char kTestOAuthToken[] = "test_access_token_123";
 constexpr char kTestHistogramName[] = "Enterprise.NetworkAuth.TokenFetchError";
+constexpr char kTestDestinationUrl[] = "https://example.com";
 
 class EnterpriseNetworkAuthServiceTest : public testing::Test {
  public:
@@ -35,23 +40,34 @@ class EnterpriseNetworkAuthServiceTest : public testing::Test {
                                                  "en-US,en;q=0.9");
   }
 
+  void SetUp() override {
+    scoped_allowed_domains_ =
+        std::make_unique<ScopedExtraAllowedDomainsForTesting>(
+            std::vector<std::string>{"example.com"});
+  }
+
  protected:
   void SetUpManagedPrimaryAccount(
       const std::string& email = "user@managed.com") {
     AccountInfo account_info = identity_test_env_.MakePrimaryAccountAvailable(
         email, signin::ConsentLevel::kSignin);
     identity_test_env_.SimulateSuccessfulFetchOfAccountInfo(
-        account_info.account_id, account_info.email, account_info.gaia,
-        "managed.com", "Full Name", "Given Name", "en-US", "picture_url");
+        account_info.GetAccountId(), account_info.GetEmail(),
+        account_info.GetGaiaId(), "managed.com", "Full Name", "Given Name",
+        "en-US", "picture_url");
   }
 
   // Synchronously fetches an access token for immediate precondition checks
-  // (e.g. unsupported scope) where no async network fetch is started.
+  // (e.g. unsupported scope, inapplicable server) where no async network fetch
+  // is started.
   AccessTokenResult FetchAccessTokenSyncFailure(
       EnterpriseNetworkAuthService& service,
-      AuthScope scope) {
+      AuthScope scope,
+      std::optional<GURL> destination_url = std::nullopt) {
     base::test::TestFuture<AccessTokenResult> future;
-    service.FetchAccessToken(scope, future.GetCallback());
+    service.FetchAccessToken(
+        scope, destination_url.value_or(GURL(kTestDestinationUrl)),
+        future.GetCallback());
     return future.Take();
   }
 
@@ -60,9 +76,12 @@ class EnterpriseNetworkAuthServiceTest : public testing::Test {
   AccessTokenResult FetchAccessTokenAsyncSuccess(
       EnterpriseNetworkAuthService& service,
       AuthScope scope,
-      const std::string& token) {
+      const std::string& token,
+      std::optional<GURL> destination_url = std::nullopt) {
     base::test::TestFuture<AccessTokenResult> future;
-    service.FetchAccessToken(scope, future.GetCallback());
+    service.FetchAccessToken(
+        scope, destination_url.value_or(GURL(kTestDestinationUrl)),
+        future.GetCallback());
     identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
         token, base::Time::Max());
     return future.Take();
@@ -72,9 +91,12 @@ class EnterpriseNetworkAuthServiceTest : public testing::Test {
   AccessTokenResult FetchAccessTokenAsyncFailure(
       EnterpriseNetworkAuthService& service,
       AuthScope scope,
-      const GoogleServiceAuthError& error) {
+      const GoogleServiceAuthError& error,
+      std::optional<GURL> destination_url = std::nullopt) {
     base::test::TestFuture<AccessTokenResult> future;
-    service.FetchAccessToken(scope, future.GetCallback());
+    service.FetchAccessToken(
+        scope, destination_url.value_or(GURL(kTestDestinationUrl)),
+        future.GetCallback());
     identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithError(
         error);
     return future.Take();
@@ -84,6 +106,7 @@ class EnterpriseNetworkAuthServiceTest : public testing::Test {
   signin::IdentityTestEnvironment identity_test_env_;
   TestingPrefServiceSimple pref_service_;
   enterprise::ProfileIdService profile_id_service_{"test_profile_id"};
+  std::unique_ptr<ScopedExtraAllowedDomainsForTesting> scoped_allowed_domains_;
 };
 
 TEST_F(EnterpriseNetworkAuthServiceTest, SuccessfulAccessTokenFetch) {
@@ -117,9 +140,10 @@ TEST_F(EnterpriseNetworkAuthServiceTest, ConcurrentAccessTokenFetches) {
   EXPECT_CALL(callback1, Run(AccessTokenResult(kTestOAuthToken)));
   EXPECT_CALL(callback2, Run(AccessTokenResult(kTestOAuthToken)));
 
-  auth_service.FetchAccessToken(AuthScope::kCloudSecureGateway,
+  GURL destination_url(kTestDestinationUrl);
+  auth_service.FetchAccessToken(AuthScope::kCloudSecureGateway, destination_url,
                                 callback1.Get());
-  auth_service.FetchAccessToken(AuthScope::kCloudSecureGateway,
+  auth_service.FetchAccessToken(AuthScope::kCloudSecureGateway, destination_url,
                                 callback2.Get());
 
   identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
@@ -146,7 +170,7 @@ TEST_F(EnterpriseNetworkAuthServiceTest,
   // 2nd request: Failure (Transient network error)
   AccessTokenResult result2 = FetchAccessTokenAsyncFailure(
       auth_service, AuthScope::kCloudSecureGateway,
-      GoogleServiceAuthError(GoogleServiceAuthError::CONNECTION_FAILED));
+      GoogleServiceAuthError::FromConnectionError(net::ERR_FAILED));
   ASSERT_FALSE(result2.has_value());
   EXPECT_EQ(TokenFetchError::kTransientError, result2.error());
   EXPECT_EQ(0u, auth_service.GetPendingTokenFetchCountForTesting());
@@ -177,6 +201,7 @@ TEST_F(EnterpriseNetworkAuthServiceTest, CancelPendingFetchesOnShutdown) {
       Run(AccessTokenResult(base::unexpected(TokenFetchError::kCanceled))));
 
   auth_service->FetchAccessToken(AuthScope::kCloudSecureGateway,
+                                 GURL(kTestDestinationUrl),
                                  mock_callback.Get());
 
   auth_service->Shutdown();
@@ -193,24 +218,24 @@ TEST_F(EnterpriseNetworkAuthServiceTest, MapsGoogleServiceAuthErrors) {
       &profile_id_service_);
 
   const struct {
-    GoogleServiceAuthError::State gaia_state;
+    GoogleServiceAuthError auth_error;
     TokenFetchError expected_error;
   } kTestCases[] = {
-      {GoogleServiceAuthError::CONNECTION_FAILED,
+      {GoogleServiceAuthError::FromConnectionError(net::ERR_FAILED),
        TokenFetchError::kTransientError},
-      {GoogleServiceAuthError::SERVICE_UNAVAILABLE,
+      {GoogleServiceAuthError::FromServiceUnavailable(""),
        TokenFetchError::kTransientError},
-      {GoogleServiceAuthError::INVALID_GAIA_CREDENTIALS,
+      {GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
+           GoogleServiceAuthError::InvalidGaiaCredentialsReason::UNKNOWN),
        TokenFetchError::kInvalidCredentials},
-      {GoogleServiceAuthError::ACCOUNT_NOT_FOUND,
+      {GoogleServiceAuthError::CreateAccountNotFound(),
        TokenFetchError::kNoPrimaryAccount},
   };
 
   for (const auto& test_case : kTestCases) {
     base::HistogramTester histogram_tester;
     AccessTokenResult result = FetchAccessTokenAsyncFailure(
-        auth_service, AuthScope::kCloudSecureGateway,
-        GoogleServiceAuthError(test_case.gaia_state));
+        auth_service, AuthScope::kCloudSecureGateway, test_case.auth_error);
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(test_case.expected_error, result.error());
     histogram_tester.ExpectBucketCount(kTestHistogramName,
@@ -280,7 +305,8 @@ TEST_F(EnterpriseNetworkAuthServiceTest,
           signin::ConsentLevel::kSignin);
   identity_test_env_.UpdatePersistentErrorOfRefreshTokenForAccount(
       primary_account.account_id,
-      GoogleServiceAuthError(GoogleServiceAuthError::INVALID_GAIA_CREDENTIALS));
+      GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
+          GoogleServiceAuthError::InvalidGaiaCredentialsReason::UNKNOWN));
 
   EnterpriseNetworkAuthService auth_service(
       identity_test_env_.identity_manager(), &pref_service_,
@@ -310,14 +336,15 @@ TEST_F(EnterpriseNetworkAuthServiceTest,
   EXPECT_CALL(mock_callback, Run(AccessTokenResult(kTestOAuthToken)));
 
   auth_service.FetchAccessToken(AuthScope::kCloudSecureGateway,
-                                mock_callback.Get());
+                                GURL(kTestDestinationUrl), mock_callback.Get());
 
   EXPECT_EQ(1u, auth_service.GetPendingTokenFetchCountForTesting());
 
   // Simulate extended account info update confirming managed status.
   identity_test_env_.SimulateSuccessfulFetchOfAccountInfo(
-      account_info.account_id, account_info.email, account_info.gaia,
-      "custom-domain.com", "Full Name", "Given Name", "en-US", "picture_url");
+      account_info.GetAccountId(), account_info.GetEmail(),
+      account_info.GetGaiaId(), "custom-domain.com", "Full Name", "Given Name",
+      "en-US", "picture_url");
 
   identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
       kTestOAuthToken, base::Time::Max());
@@ -371,6 +398,136 @@ TEST_F(EnterpriseNetworkAuthServiceTest,
   EXPECT_EQ("en-US,ja", *val4);
 
   EXPECT_FALSE(resolved.HasHeader("X-Variable-Unsupported"));
+}
+
+class MockNetworkAuthObserver : public EnterpriseNetworkAuthService::Observer {
+ public:
+  MOCK_METHOD(void, OnAccountStateChanged, (), (override));
+};
+
+TEST_F(EnterpriseNetworkAuthServiceTest, ObserverNotifiedOnAccountChanges) {
+  EnterpriseNetworkAuthService auth_service(
+      identity_test_env_.identity_manager(), &pref_service_,
+      &profile_id_service_);
+
+  MockNetworkAuthObserver observer;
+  auth_service.AddObserver(&observer);
+
+  // Primary account set and refresh token issued.
+  EXPECT_CALL(observer, OnAccountStateChanged()).Times(testing::AtLeast(1));
+  AccountInfo account_info = identity_test_env_.MakePrimaryAccountAvailable(
+      "user@managed.com", signin::ConsentLevel::kSignin);
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  // Set persistent auth error on primary account.
+  identity_test_env_.UpdatePersistentErrorOfRefreshTokenForAccount(
+      account_info.GetAccountId(),
+      GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
+          GoogleServiceAuthError::InvalidGaiaCredentialsReason::
+              CREDENTIALS_REJECTED_BY_SERVER));
+
+  // Error state resolved for primary account should notify.
+  EXPECT_CALL(observer, OnAccountStateChanged()).Times(1);
+  identity_test_env_.UpdatePersistentErrorOfRefreshTokenForAccount(
+      account_info.GetAccountId(), GoogleServiceAuthError::AuthErrorNone());
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  // Secondary account actions should NOT notify.
+  EXPECT_CALL(observer, OnAccountStateChanged()).Times(0);
+  AccountInfo secondary_account =
+      identity_test_env_.MakeAccountAvailable("other@managed.com");
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  auth_service.RemoveObserver(&observer);
+
+  // After removing observer, subsequent token updates should NOT notify.
+  EXPECT_CALL(observer, OnAccountStateChanged()).Times(0);
+  identity_test_env_.SetRefreshTokenForAccount(account_info.GetAccountId());
+}
+
+// Verifies that ScopedExtraAllowedDomainsForTesting dynamically adds test
+// domains to the allowed list for the duration of the scope, rejects other
+// domains and non-HTTPS schemes, and restores the original allowed list upon
+// destruction.
+TEST_F(EnterpriseNetworkAuthServiceTest,
+       IsDestinationAllowedForScope_ExtraAllowedDomainsForTesting) {
+  const GURL kCustomUrl("https://pvd.custom.com");
+  EXPECT_FALSE(
+      IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway, kCustomUrl));
+
+  {
+    ScopedExtraAllowedDomainsForTesting scoped_domains({"custom.com"});
+    EXPECT_TRUE(IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway,
+                                             kCustomUrl));
+    EXPECT_TRUE(IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway,
+                                             GURL("https://custom.com")));
+    EXPECT_TRUE(IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway,
+                                             GURL("http://custom.com")));
+    EXPECT_FALSE(IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway,
+                                              GURL("https://other.com")));
+    EXPECT_FALSE(IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway,
+                                              GURL("http://other.com")));
+  }
+
+  // Restored after going out of scope.
+  EXPECT_FALSE(
+      IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway, kCustomUrl));
+}
+
+// Verifies that test destinations (e.g. localhost or mock servers) added to
+// extra allowed domains are permitted over HTTP.
+TEST_F(EnterpriseNetworkAuthServiceTest,
+       IsDestinationAllowedForScope_TestDestinationsAllowedOverHttp) {
+  ScopedExtraAllowedDomainsForTesting scoped_domains(
+      {"127.0.0.1", "localhost"});
+  EXPECT_TRUE(IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway,
+                                           GURL("http://127.0.0.1:8080/pvd")));
+  EXPECT_TRUE(IsDestinationAllowedForScope(AuthScope::kCloudSecureGateway,
+                                           GURL("http://localhost:8080/pvd")));
+  // Domains not in extra allowed domains must still be rejected.
+  EXPECT_FALSE(IsDestinationAllowedForScope(
+      AuthScope::kCloudSecureGateway, GURL("http://example.com:8080/pvd")));
+}
+
+// Verifies that FetchAccessToken rejects destination servers not matching the
+// allowed domains for the scope with TokenFetchError::kInapplicableServer.
+TEST_F(EnterpriseNetworkAuthServiceTest,
+       FetchAccessToken_InapplicableServerRejected) {
+  base::HistogramTester histogram_tester;
+  SetUpManagedPrimaryAccount();
+
+  EnterpriseNetworkAuthService auth_service(
+      identity_test_env_.identity_manager(), &pref_service_,
+      &profile_id_service_);
+
+  AccessTokenResult result =
+      FetchAccessTokenSyncFailure(auth_service, AuthScope::kCloudSecureGateway,
+                                  GURL("https://untrusted-server.com"));
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(TokenFetchError::kInapplicableServer, result.error());
+  histogram_tester.ExpectUniqueSample(kTestHistogramName,
+                                      TokenFetchError::kInapplicableServer, 1);
+}
+
+// Verifies that FetchAccessToken rejects invalid destination URLs with
+// TokenFetchError::kInapplicableServer.
+TEST_F(EnterpriseNetworkAuthServiceTest,
+       FetchAccessToken_InvalidDestinationUrlRejected) {
+  base::HistogramTester histogram_tester;
+  SetUpManagedPrimaryAccount();
+
+  EnterpriseNetworkAuthService auth_service(
+      identity_test_env_.identity_manager(), &pref_service_,
+      &profile_id_service_);
+
+  AccessTokenResult result = FetchAccessTokenSyncFailure(
+      auth_service, AuthScope::kCloudSecureGateway, GURL("invalid_url"));
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(TokenFetchError::kInapplicableServer, result.error());
+  histogram_tester.ExpectUniqueSample(kTestHistogramName,
+                                      TokenFetchError::kInapplicableServer, 1);
 }
 
 }  // namespace

@@ -10,8 +10,10 @@ import "components/browser_apis/ui_controllers/toolbar/icon_handle.mojom";
 import "components/content_settings/core/common/content_settings_types.mojom";
 import "mojo/public/mojom/base/string16.mojom";
 import "mojo/public/mojom/base/time.mojom";
+import "skia/public/mojom/skcolor.mojom";
 import "ui/gfx/geometry/mojom/geometry.mojom";
 import "ui/gfx/range/mojom/range.mojom";
+import "ui/webui/resources/js/tracked_element/tracked_element.mojom";
 
 // The context menu types that can be opened with ToolbarUIService's
 // ShowContextMenu.
@@ -25,6 +27,7 @@ enum ContextMenuType {
   kForward,
   kHome,
   kBatterySaver,
+  kMedia,
 
   // Pinned toolbar action buttons
   kPinnedActionNewIncognitoWindow,
@@ -57,10 +60,14 @@ enum ContextMenuType {
   kPinnedActionSidePanelShowComments,
   // App Menu Button
   kAppMenu,
+  // Glic Button
+  kGlic,
 };
 
 struct BackForwardButtonState {
   bool enabled;
+  // Whether the button should be shown.
+  // Corresponds to `OverflowableButtonState.shouldBeShown`.
   bool should_be_shown;
   bool is_context_menu_visible;
 };
@@ -94,6 +101,11 @@ struct OmniboxActionFocusChange {
   // `has_focus` = true.
   bool start_zero_suggest = false;
 
+  // The version of the input on the browser side, incremented when the
+  // state is reset due to navigation or selection from completion popup.
+  // (Wraparound is OK, it looks for equality).
+  uint32 browser_version;
+
   gfx.mojom.Range selection;
 };
 
@@ -119,6 +131,13 @@ struct OmniboxActionTextInput {
   // selection changes as well.
   uint32 ui_version;
 
+  // If true, this text change was an unelision (and thus should not be
+  // viewed as actually changing the URL).
+  bool unelision = false;
+
+  // If true, this change was a paste.
+  bool paste = false;
+
   gfx.mojom.Range selection;
 };
 
@@ -136,13 +155,16 @@ struct OmniboxActionKey {
 };
 
 // Used to notify the browser process that the user has either pressed or
-// released the mouse on the omnibox.
-struct OmniboxActionMouse {
-  bool is_mouse_down = false;
+// released a pointer (mouse, touch, or pen) on the omnibox.
+struct OmniboxActionPointer {
+  bool is_pointer_down = false;
 
   // If true, asks for zero-suggest completion to start. Applies only if
-  // `is_mouse_down` is false.
+  // `is_pointer_down` is false.
   bool start_zero_suggest = false;
+
+  // State of the selection in the omnibox on the WebUI side.
+  gfx.mojom.Range selection;
 };
 
 struct OmniboxActionDropText {
@@ -173,7 +195,7 @@ union OmniboxAction {
   OmniboxActionFocusChange focus_change;
   OmniboxActionTextInput text_input;
   OmniboxActionKey key;
-  OmniboxActionMouse mouse;
+  OmniboxActionPointer pointer;
   OmniboxActionDropText drop_text;
   OmniboxActionDropFile drop_file;
 };
@@ -199,19 +221,87 @@ struct ReloadControlState {
 struct SplitTabsControlState {
   bool is_current_tab_split;
   SplitTabActiveLocation location;
+  // Whether the button should be shown.
+  // Corresponds to `OverflowableButtonState.shouldBeShown`.
   bool should_be_shown;
   bool is_context_menu_visible;
+
+  // The value of the `show_menu_token` from the most recent
+  // ShowContextMenu() call made for one of the split-tabs menus. 0 if no
+  // ShowContextMenu() calls have been received yet.
+  uint32 menu_open_token;
 };
 
 struct BackForwardControlState {
   BackForwardButtonState back_button_state;
   BackForwardButtonState forward_button_state;
-  int32 back_button_leading_margin;
+  // True if the window is maximized or fullscreen.
+  bool window_is_maximized_or_fullscreen;
 };
 
 struct HomeControlState {
+  // Whether the button should be shown.
+  // Corresponds to `OverflowableButtonState.shouldBeShown`.
   bool should_be_shown;
   bool is_context_menu_visible;
+};
+
+struct PerformanceInterventionControlState {
+  // Whether the button should be shown.
+  // Corresponds to `OverflowableButtonState.shouldBeShown`.
+  bool should_be_shown;
+  // Boolean that keeps track if the intervention button icon should be shown
+  // in the active color. The intervention button should show the active color
+  // when it becomes visible and stay in the active color until the user clicks
+  // on the button.
+  bool is_active;
+};
+
+// State of media button that shows up in toolbar when a tab is playing media.
+struct MediaControlState {
+  // If disabled, the icon is drawn grey.
+  bool enabled = true;
+  // Whether the button should be shown.
+  // Corresponds to `OverflowableButtonState.shouldBeShown`.
+  bool should_be_shown = false;
+  // Whether the context menu is currently showing.
+  bool is_context_menu_visible = false;
+};
+
+// State of the battery saver button that shows up in toolbar when battery saver
+// mode is active.
+struct BatterySaverControlState {
+  // Whether the button should be shown.
+  // Corresponds to `OverflowableButtonState.shouldBeShown`.
+  bool should_be_shown;
+
+  // Indicates whether the button should be subject to overflow logic, which
+  // hides the button and adds it to the overflow menu when there's insufficient
+  // space for it to fit.
+  //
+  // If `should_be_shown` is false, should not be set.
+  //
+  // Set while the browser is attempting to show the battery saver bubble, and
+  // while that bubble is open, since the bubble is anchored to the button and
+  // so needs it to remain visible.
+  //
+  // Corresponds to `OverflowableButtonState.preventOverflow`.
+  bool? prevent_overflow;
+};
+
+// State of the Glic button in the toolbar.
+struct GlicButtonState {
+  // Whether the Glic panel is currently open.
+  bool open = false;
+  // Whether the Glic button should be shown in the toolbar (i.e., when it is
+  // both pinned and eligible to be displayed in the toolbar).
+  bool should_show = false;
+  // Whether the context menu is currently visible.
+  bool is_context_menu_visible = false;
+  // Dynamic nudge label to display in the button when a nudge is active, if
+  // available. This string is for display only and must not be
+  // programmatically parsed.
+  string? nudge_label;
 };
 
 // The type of icon state for the app menu. These values drive the visual
@@ -252,13 +342,14 @@ struct AppMenuControlState {
 
   bool is_context_menu_visible;
 
-  // The trailing margin for the app menu control.
-  int32 trailing_margin;
+  // True if the window is maximized or fullscreen.
+  bool window_is_maximized_or_fullscreen;
 };
 
 enum AvatarToolbarButtonState {
   kGuestSession,
   kIncognitoProfile,
+  kEnterpriseIsolatedProfile,
   kExplicitTextShowing,
   kOnSignin,
   kShowIdentityName,
@@ -283,6 +374,12 @@ struct AvatarControlState {
   mojo_base.mojom.String16 accessibility_description;
   bool enabled = true;
   bool has_linear_gradient_ring = false;
+};
+
+// Current state related to and managed by the overflow button.
+struct OverflowButtonControlState {
+  // True if the overflow menu is currently open.
+  bool is_context_menu_visible;
 };
 
 // The type of the content setting image model.
@@ -340,24 +437,16 @@ struct ContentSettingImageState {
   // the blocked status.
   bool is_blocked;
 
-  // If true, the bubble is visible, so the icon should be highlighted.
-  //
-  // TODO: crbug.com/489109708 - Consider removing `should_run_animation` if we
-  // can use element tracking for highlighting instead.
-  bool is_bubble_visible;
+  // Explanatory text that animates in if non empty.
+  mojo_base.mojom.String16 explanatory_string;
 
-  // TODO: crbug.com/489109708 - For stateful property below, we'll need to
-  // send an incrementing generation number instead, as updates can be
-  // consolidated, and check against the last known number on the WebUI side.
-  // This prevents an issue where the initial message (run animation) gets lost
-  // in consolidation.
-
-  // If true, when `explanitory_string` is displayed, it should appear via an
+  // If true, when `explanatory_string` is displayed, it should appear via an
   // animation.
   bool should_run_animation;
 
-  // Explanatory text that animates in if `should_run_animation` is true.
-  mojo_base.mojom.String16 explanatory_string;
+  // The TrackedElement id to use for the content setting icon button. Used for
+  // element tracking.
+  tracked_element.mojom.TrackedElementIdentifier identifier;
 
   // NOTE: The visual icon to display is determined by `type`
   // and `is_blocked`.
@@ -376,7 +465,7 @@ enum PageActionId {
   kActionShowJsOptimizationsIcon,
   kActionRecordReplay,
   kActionShowIntentPicker,
-  kActionZoomNormal,
+  kActionShowZoomBubble,
   kActionSidePanelShowReadAnything,
   kActionOffersAndRewardsForPage,
   kActionShowFileSystemAccess,
@@ -401,6 +490,7 @@ enum PageActionId {
   kActionAutofillPayment,
   kActionShowPaymentsChurnedUsersBubble,
   kActionFakePageActionForDebug,
+  kActionWalletReminderNotice,
 };
 // LINT.ThenChange(//chrome/browser/ui/page_action/page_action_properties_provider.cc:kPageActionProperties,//chrome/browser/ui/page_action/action_ids.h:kActionIds)
 
@@ -410,6 +500,21 @@ enum PageActionTrigger {
   kMouse = 0,
   kKeyboard = 1,
   kGesture = 2,
+};
+
+// Dictates the animation style used when expanding, collapsing,
+// or transitioning a page action chip.
+enum PageActionAnimationStyle {
+  // Standard animation style used by most page actions (e.g. Translate, Lens,
+  // Bookmark, Memory Saver) where the label slides out horizontally beside the
+  // leading icon as the button expands or collapses.
+  kStandard = 0,
+
+  // Animation style used by chips such as AI Mode (AIM) where the leading icon
+  // fades out and collapses while a trailing icon (e.g. an arrow indicator)
+  // crossfades in as the label slides when user typing begins or ends in the
+  // omnibox.
+  kSlideAndCrossfade = 1,
 };
 
 // These fields correspond to PageActionModel accessors.
@@ -426,7 +531,49 @@ struct PageActionState {
   // The icon to display.
   IconHandle icon;
 
-  // TODO: crbug.com/501449027 - Add remaining fields.
+  // The text to display on the page action chip.
+  mojo_base.mojom.String16 text;
+
+  // Represents the target visibility state of the suggestion chip. If true, the
+  // frontend should apply the expanded CSS layout.
+  bool should_show_chip;
+
+  // Represents whether the chip should animate when expanding, as opposed to
+  // snapping open instantly. Has no effect if `should_show_chip` is false.
+  bool should_animate_chip_in;
+
+  // Represents whether the chip should animate when collapsing, as opposed to
+  // snapping shut instantly. Has no effect if `should_show_chip` is true.
+  bool should_animate_chip_out;
+
+  // Overrides background color from its usual behavior.
+  skia.mojom.SkColor? background_color_override;
+
+  // The TrackedElement id to use for the page action icon button. Used for
+  // element tracking.
+  tracked_element.mojom.TrackedElementIdentifier identifier;
+
+  // Whether the action is currently active, indicating there is at least one
+  // active `ScopedPageActionActivity` associated with this action in the
+  // C++ `PageActionModel` (for example, when a feature's UI like the Find bar
+  // is currently open). When true, the icon button is rendered with an active
+  // highlight state (via the `is-menu-open` attribute in WebUI).
+  bool is_active;
+
+  // Token that changes when the active tab or URL navigation changes. Used to
+  // suppress tab-switching and navigation icon animations and synchronize state
+  // in the WebUI.
+  uint32 tab_switch_token;
+
+  // The animation style to use for this chip.
+  PageActionAnimationStyle animation_style;
+
+  // Optional trailing icon handle to display (e.g. arrow icon for
+  // slide-and-crossfade).
+  IconHandle? trailing_icon;
+
+  // Whether the trailing icon should currently be shown.
+  bool show_trailing_icon;
 };
 
 // Colors used by the omnibox.
@@ -477,6 +624,11 @@ struct OmniboxViewState {
   // Additional text to paint to the right of the URL.
   mojo_base.mojom.String16 additional_text;
 
+  // Accessibility info on the selected suggestion, including text
+  // (empty when no suggestion is relevant), and its position in the list
+  // of suggestions, along with the list's length.
+  mojo_base.mojom.String16 a11y_friendly_suggestion_text;
+
   // Selection or caret (if start == end) to set on the omnibox view, if any.
   gfx.mojom.Range? selection;
 
@@ -497,6 +649,12 @@ struct LocationBarFlags {
 
   // Whether the omnibox popup is open
   bool popup_open = false;
+
+  // Whether to render the AIM button as focused even when it's not.
+  bool force_aim_button_focus_ring = false;
+
+  // Whether the virtual keyboard is visible.
+  bool is_virtual_keyboard_visible = false;
 };
 
 // Search keyword chip, which shows up when the user enters things like
@@ -641,6 +799,18 @@ struct PermissionChipState {
   PermissionPromptStyle prompt_style;
   bool is_fully_collapsed;
   mojo_base.mojom.String16 accessibility_name;
+
+  // A generation counter incremented on the browser side whenever the chip
+  // visibility changes or its animation state is reset (which occurs on tab
+  // switches, navigations, and prompt dismissal/destruction).
+  //
+  // When a click event is sent back from WebUI, this token is echoed back to
+  // ensure the click is dropped if the chip state has changed in the meantime
+  // (e.g., dropping stale clicks queued before a tab switch).
+  //
+  // Note that this is a best-effort staleness check within the browser process,
+  // not a security boundary against a compromised renderer.
+  uint32 state_token;
 };
 
 struct PermissionDashboardState {
@@ -659,7 +829,13 @@ enum SecurityLevel {
   kWarning,
 };
 
+enum SecurityChipRole {
+  kButton,
+  kImage,
+};
+
 struct SecurityChipAccessibilityState {
+  SecurityChipRole role;
   mojo_base.mojom.String16 label;
   mojo_base.mojom.String16 description;
 };
@@ -668,6 +844,7 @@ struct SecurityChipState {
   IconHandle icon;
   SecurityLevel security_level;
   mojo_base.mojom.String16 text;
+  mojo_base.mojom.String16 tooltip;
   SecurityChipAccessibilityState accessibility_state;
   bool is_clickable;
   // True specifically when the text is exactly "Dangerous" (e.g. Malware). This
@@ -677,6 +854,7 @@ struct SecurityChipState {
   // Whether the security chip is visible. It might be hidden if it is
   // overridden by permission chips.
   bool is_visible;
+  bool is_context_menu_visible;
 };
 
 // Note: The security chip and permission chips are visually mutually exclusive.
@@ -698,9 +876,12 @@ struct NavigationControlsState {
   SplitTabsControlState split_tabs_control_state;
   BackForwardControlState back_forward_control_state;
   HomeControlState home_control_state;
+  PerformanceInterventionControlState performance_intervention_control_state;
   AppMenuControlState app_menu_control_state;
   AvatarControlState avatar_control_state;
-  bool battery_saver_button_visible;
+  OverflowButtonControlState overflow_button_control_state;
+  MediaControlState media_control_state;
+  BatterySaverControlState battery_saver_control_state;
   LocationBarState location_bar_state;
   // State of extensions.
   array<extensions_bar.mojom.ExtensionActionInfo> extensions_state;
@@ -713,6 +894,9 @@ struct NavigationControlsState {
 
   // This is true if we're in touch mode.
   bool touch_ui = false;
+
+  // State of the Glic button in the toolbar.
+  GlicButtonState glic_button_state;
 };
 
 enum FocusRequestTarget {

@@ -12,6 +12,7 @@
 #include "components/optimization_guide/core/model_execution/model_execution_fetcher.h"
 #include "components/optimization_guide/core/model_execution/optimization_guide_model_execution_error.h"
 #include "components/optimization_guide/core/model_execution/private_ai_utils.h"
+#include "components/optimization_guide/core/model_execution/remote_model_execution_common.h"
 #include "components/optimization_guide/core/optimization_guide_proto_util.h"
 #include "components/optimization_guide/proto/common_types.pb.h"
 #include "components/optimization_guide/proto/features/zero_state_suggestions.pb.h"
@@ -49,7 +50,9 @@ OptimizationGuideModelExecutionError ToModelExecutionError(
     private_ai::StatusCode error) {
   switch (error) {
     case private_ai::StatusCode::kAuthenticationFailed:
-    case private_ai::StatusCode::kClientAttestationFailed:
+    case private_ai::StatusCode::kClientAttestationFailedRequestNotSent:
+    case private_ai::StatusCode::kClientAttestationPresumedRejectedByServer:
+    case private_ai::StatusCode::kClientAttestationFailedConnectionAborted:
       return OptimizationGuideModelExecutionError::FromModelExecutionError(
           ModelExecutionError::kPermissionDenied);
     case private_ai::StatusCode::kTimeout:
@@ -83,9 +86,9 @@ void PrivateAiModelExecutionFetcher::ExecuteModel(
   auto private_ai_feature_name = ToPrivateAiFeatureName(feature);
 
   private_ai::proto::PaicMessage paic_message;
-  private_ai::PopulatePaicMessage(private_ai_feature_name,
-                                  ToExecuteRequest(feature, request_metadata),
-                                  &paic_message);
+  private_ai::PopulatePaicMessage(
+      private_ai_feature_name, CreateExecuteRequest(feature, request_metadata),
+      &paic_message);
 
   private_ai::Client::RequestOptions options;
   if (timeout) {

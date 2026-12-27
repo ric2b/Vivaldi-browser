@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef COMPONENTS_PRIVATE_AI_FEATURES_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef COMPONENTS_PRIVATE_AI_FEATURES_H_
 #define COMPONENTS_PRIVATE_AI_FEATURES_H_
 
 #include "base/features.h"
@@ -19,6 +19,9 @@ BASE_DECLARE_FEATURE(kPrivateAiServerAttestation);
 
 // Feature flag to enable token attestation.
 BASE_DECLARE_FEATURE(kPrivateAiUseTokenAttestation);
+
+// Feature flag to enable client metadata collection.
+BASE_DECLARE_FEATURE(kPrivateAiSendClientMetadata);
 
 // The API key for Private AI. Uses Chrome's default API key when not set.
 extern const base::FeatureParam<std::string> kPrivateAiApiKey;

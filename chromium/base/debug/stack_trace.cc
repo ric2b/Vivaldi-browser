@@ -327,12 +327,16 @@ void StackTrace::InitializeFeatures() {
   if (FeatureList::IsEnabled(
           features::kStackScanMaxFramePointerToStackEndGap)) {
     g_stack_scan_max_fp_to_stack_end_gap_bytes =
-        MiBU(checked_cast<unsigned>(
-                 features::kStackScanMaxFramePointerToStackEndGapThresholdMB
-                     .Get()))
+        MiB(checked_cast<unsigned>(
+                features::kStackScanMaxFramePointerToStackEndGapThresholdMB
+                    .Get()))
             .InBytes();
   }
 #endif  // BUILDFLAG(CAN_UNWIND_WITH_FRAME_POINTERS)
+}
+
+span<const void* const> StackTrace::addresses() const {
+  return span(trace_).first(count_);
 }
 
 void StackTrace::Print() const {

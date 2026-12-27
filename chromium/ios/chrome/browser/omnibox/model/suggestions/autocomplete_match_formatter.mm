@@ -18,7 +18,6 @@
 #import "components/omnibox/browser/autocomplete_match.h"
 #import "components/omnibox/browser/autocomplete_provider.h"
 #import "components/omnibox/browser/omnibox_field_trial.h"
-#import "components/omnibox/browser/suggestion_answer.h"
 #import "components/omnibox/common/omnibox_feature_configs.h"
 #import "ios/chrome/browser/net/model/crurl.h"
 #import "ios/chrome/browser/omnibox/model/suggestions/omnibox_icon_formatter.h"
@@ -27,11 +26,8 @@
 #import "ios/chrome/browser/omnibox/public/omnibox_ui_features.h"
 #import "ios/chrome/browser/omnibox/public/omnibox_util.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
-#import "ios/chrome/browser/shared/model/url/url_util.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/common/NSString+Chromium.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
-#import "ios/web/public/web_client.h"
 
 namespace {
 
@@ -56,13 +52,6 @@ UIColor* DimColorIncognito() {
   return UIColor.whiteColor;
 }
 
-/// Returns whether the given URL is shareable.
-BOOL IsShareableURL(GURL URL) {
-  return URL.is_valid() &&
-         (UrlIsDownloadedFile(URL) || UrlIsExternalFileReference(URL) ||
-          !web::GetWebClient()->IsAppSpecificURL(URL));
-}
-
 }  // namespace
 
 @implementation AutocompleteMatchFormatter {
@@ -79,8 +68,10 @@ BOOL IsShareableURL(GURL URL) {
   if (self) {
     _match = AutocompleteMatch(match);
     _isReverseColorLogic = std::ranges::contains(
-        kReverseColorLocales,
-        GetApplicationContext()->GetApplicationLocaleStorage()->Get());
+        kReverseColorLocales, GetApplicationContext()
+                                  ->GetApplicationLocaleStorage()
+                                  ->GetTag()
+                                  .tag_string());
   }
   return self;
 }
@@ -117,7 +108,14 @@ BOOL IsShareableURL(GURL URL) {
 }
 
 - (BOOL)isURL {
+
+#if defined(VIVALDI_BUILD)
+  return _match.type != omnibox::AutocompleteMatchType::kVivaldiCalculator &&
+         !AutocompleteMatch::IsSearchType(_match.type);
+#else
   return !AutocompleteMatch::IsSearchType(_match.type);
+#endif // End Vivaldi
+
 }
 
 - (NSAttributedString*)detailText {
@@ -132,7 +130,8 @@ BOOL IsShareableURL(GURL URL) {
     NSString* detailText = nil;
     if (self.isURL) {
       detailText = base::SysUTF16ToNSString(_match.contents);
-    } else if (_match.type == AutocompleteMatchType::SEARCH_SUGGEST_ENTITY) {
+    } else if (_match.type ==
+               omnibox::AutocompleteMatchType::kSearchSuggestEntity) {
       detailText = base::SysUTF16ToNSString(_match.description);
     } else if (_match.suggest_template &&
                _match.suggest_template->has_secondary_text()) {
@@ -153,7 +152,8 @@ BOOL IsShareableURL(GURL URL) {
     if (_match.suggest_template &&
         _match.suggest_template->has_secondary_text()) {
       suggestionDetailTextColor = SuggestionDetailTextColor();
-    } else if (_match.type != AutocompleteMatchType::SEARCH_SUGGEST_ENTITY) {
+    } else if (_match.type !=
+               omnibox::AutocompleteMatchType::kSearchSuggestEntity) {
       suggestionDetailTextColor = SuggestionDetailTextColor();
     } else {
       suggestionDetailTextColor = SuggestionTextColor();
@@ -168,62 +168,7 @@ BOOL IsShareableURL(GURL URL) {
 }
 
 - (NSAttributedString*)answerDetailText {
-  DCHECK(self.hasAnswer);
-  NSMutableAttributedString* result =
-      [[NSMutableAttributedString alloc] initWithString:@""];
-  NSAttributedString* spacer = [[self class] spacerAttributedString];
-
-  if (_match.answer_type == omnibox::ANSWER_TYPE_DICTIONARY) {
-    auto subheadFragments =
-        _match.answer_template->answers(0).subhead().fragments();
-
-    for (auto fragment : subheadFragments) {
-      NSAttributedString* fragmentText =
-          [self attributedStringForFragment:fragment
-                                      color:SuggestionDetailTextColor()
-                     useDeemphasizedStyling:YES];
-      [result appendAttributedString:fragmentText];
-      [result appendAttributedString:spacer];
-    }
-  } else {
-    auto headLineFragments =
-        _match.answer_template->answers(0).headline().fragments();
-
-    for (NSInteger i = 0; i < headLineFragments.size(); i++) {
-      NSAttributedString* fragmentText;
-      // The first fragment has a html bold tag so we skip it and use the
-      // match contents instead. The match contents has the first fragment
-      // text without the bold tag (eg. match contents : abc , first fragment
-      // : ab<b>c</b>).
-      // TODO(crbug.com/343706167): Follow up on removing the bold tag from
-      // the first fragment.
-      if (i == 0) {
-        fragmentText = [self
-            attributedStringWithString:base::SysUTF16ToNSString(_match.contents)
-                       classifications:&_match.contents_class
-                             smallFont:NO
-                                 color:SuggestionDetailTextColor()
-                              dimColor:DimColor()];
-      } else {
-        fragmentText =
-            [self attributedStringForFragment:headLineFragments[i]
-                                        color:SuggestionDetailTextColor()
-                       useDeemphasizedStyling:YES];
-      }
-
-      [result appendAttributedString:fragmentText];
-      [result appendAttributedString:spacer];
-    }
-  }
-
-  // Remove the extra spacer.
-  if (result.length > 0) {
-    NSRange lastCharacterRange =
-        NSMakeRange(result.length - spacer.length, spacer.length);
-    [result deleteCharactersInRange:lastCharacterRange];
-  }
-
-  return result;
+  return [[NSAttributedString alloc] initWithString:@""];
 }
 
 - (id<OmniboxIcon>)icon {
@@ -233,8 +178,17 @@ BOOL IsShareableURL(GURL URL) {
   return icon;
 }
 
+- (BOOL)wrapSecondaryText {
+  return _match.suggest_template &&
+         _match.suggest_template->has_wrap_secondary_text() &&
+         _match.suggest_template->wrap_secondary_text();
+}
+
 - (NSInteger)numberOfLines {
-  return _match.answer_type == omnibox::ANSWER_TYPE_DICTIONARY ? 3 : 1;
+  if (self.wrapSecondaryText) {
+    return 2;
+  }
+  return 1;
 }
 
 - (NSNumber*)suggestionGroupId {
@@ -258,8 +212,8 @@ BOOL IsShareableURL(GURL URL) {
     // Clipboard suggestion "Text you copied" text is stored in description.
     // The content is empty as iOS doesn't access the clipboard when creating
     // the match.
-    if (_match.type == AutocompleteMatchType::CLIPBOARD_TEXT ||
-        _match.type == AutocompleteMatchType::CLIPBOARD_IMAGE) {
+    if (_match.type == omnibox::AutocompleteMatchType::kClipboardText ||
+        _match.type == omnibox::AutocompleteMatchType::kClipboardImage) {
       textString = _match.description;
     }
 
@@ -300,65 +254,7 @@ BOOL IsShareableURL(GURL URL) {
 }
 
 - (NSAttributedString*)answerText {
-  DCHECK(self.hasAnswer);
-  UIColor* suggestionTextColor = SuggestionTextColor();
-  UIColor* dimColor = self.incognito ? DimColorIncognito() : DimColor();
-
-  NSMutableAttributedString* result =
-      [[NSMutableAttributedString alloc] initWithString:@""];
-  NSAttributedString* spacer = [[self class] spacerAttributedString];
-
-  if (_match.answer_type == omnibox::ANSWER_TYPE_DICTIONARY) {
-    auto headlineFragments =
-        _match.answer_template->answers(0).headline().fragments();
-
-    for (NSInteger i = 0; i < headlineFragments.size(); i++) {
-      NSAttributedString* fragmentText;
-      // The first fragment has a html bold tag so we skip it and use the
-      // match contents instead. The match contents has the first fragment
-      // text without the bold tag (eg. match contents : abc , first fragment
-      // : ab<b>c</b>).
-      // TODO(crbug.com/343706167): Follow up on removing the bold tag from
-      // the first fragment.
-      if (i == 0) {
-        fragmentText = [self
-            attributedStringWithString:base::SysUTF16ToNSString(_match.contents)
-                       classifications:&_match.contents_class
-                             smallFont:NO
-                                 color:suggestionTextColor
-                              dimColor:dimColor];
-      } else {
-        fragmentText =
-            [self attributedStringForFragment:headlineFragments[i]
-                                        color:SuggestionDetailTextColor()
-                       useDeemphasizedStyling:NO];
-      }
-
-      [result appendAttributedString:fragmentText];
-      [result appendAttributedString:spacer];
-    }
-  } else {
-    auto subheadFragments =
-        _match.answer_template->answers(0).subhead().fragments();
-
-    for (auto fragment : subheadFragments) {
-      NSAttributedString* fragmentText =
-          [self attributedStringForFragment:fragment
-                                      color:SuggestionDetailTextColor()
-                     useDeemphasizedStyling:NO];
-      [result appendAttributedString:fragmentText];
-      [result appendAttributedString:spacer];
-    }
-  }
-
-  // Remove the extra spacer.
-  if (result.length > 0) {
-    NSRange lastCharacterRange =
-        NSMakeRange(result.length - spacer.length, spacer.length);
-    [result deleteCharactersInRange:lastCharacterRange];
-  }
-
-  return result;
+  return [[NSAttributedString alloc] initWithString:@""];
 }
 
 - (NSAttributedString*)omniboxPreviewText {
@@ -379,42 +275,34 @@ BOOL IsShareableURL(GURL URL) {
     return YES;
   }
 
-  return _match.type == AutocompleteMatchType::BOOKMARK_TITLE ||
-         _match.type == AutocompleteMatchType::CALCULATOR ||
-         _match.type == AutocompleteMatchType::HISTORY_BODY ||
-         _match.type == AutocompleteMatchType::HISTORY_CLUSTER ||
-         _match.type == AutocompleteMatchType::HISTORY_KEYWORD ||
-         _match.type == AutocompleteMatchType::HISTORY_TITLE ||
-         _match.type == AutocompleteMatchType::HISTORY_URL ||
-         _match.type == AutocompleteMatchType::NAVSUGGEST ||
-         _match.type == AutocompleteMatchType::NAVSUGGEST_PERSONALIZED ||
-         _match.type == AutocompleteMatchType::PHYSICAL_WEB_DEPRECATED ||
-         _match.type == AutocompleteMatchType::SEARCH_HISTORY ||
+  return _match.type == omnibox::AutocompleteMatchType::kBookmarkTitle ||
+         _match.type == omnibox::AutocompleteMatchType::kCalculator ||
+         _match.type == omnibox::AutocompleteMatchType::kHistoryBody ||
+         _match.type == omnibox::AutocompleteMatchType::kHistoryCluster ||
+         _match.type == omnibox::AutocompleteMatchType::kHistoryKeyword ||
+         _match.type == omnibox::AutocompleteMatchType::kHistoryTitle ||
+         _match.type == omnibox::AutocompleteMatchType::kHistoryUrl ||
+         _match.type == omnibox::AutocompleteMatchType::kNavsuggest ||
+         _match.type ==
+             omnibox::AutocompleteMatchType::kNavsuggestPersonalized ||
+         _match.type ==
+             omnibox::AutocompleteMatchType::kPhysicalWebDeprecated ||
+         _match.type == omnibox::AutocompleteMatchType::kSearchHistory ||
 
           // Vivaldi
-         _match.type == AutocompleteMatchType::RECENT_TYPED_HISTORY ||
+         _match.type == omnibox::AutocompleteMatchType::kRecentTypedHistory ||
           // End Vivaldi
 
-         _match.type == AutocompleteMatchType::SEARCH_SUGGEST ||
-         _match.type == AutocompleteMatchType::SEARCH_SUGGEST_ENTITY ||
-         _match.type == AutocompleteMatchType::SEARCH_SUGGEST_PERSONALIZED ||
-         _match.type == AutocompleteMatchType::SEARCH_SUGGEST_TAIL ||
-         _match.type == AutocompleteMatchType::STARTER_PACK;
+         _match.type == omnibox::AutocompleteMatchType::kSearchSuggest ||
+         _match.type == omnibox::AutocompleteMatchType::kSearchSuggestEntity ||
+         _match.type ==
+             omnibox::AutocompleteMatchType::kSearchSuggestPersonalized ||
+         _match.type == omnibox::AutocompleteMatchType::kSearchSuggestTail ||
+         _match.type == omnibox::AutocompleteMatchType::kStarterPack;
 }
 
 - (BOOL)isTabMatch {
   return _match.has_tab_match.value_or(false);
-}
-
-- (BOOL)isShareable {
-  if (!base::FeatureList::IsEnabled(kShareInVerbatimMatch)) {
-    return NO;
-  }
-
-  return _match.IsVerbatimUrlSuggestion() &&
-         (_match.suggestion_group_id ==
-          omnibox::GROUP_MOBILE_SEARCH_READY_OMNIBOX) &&
-         IsShareableURL(_match.destination_url);
 }
 
 - (id<OmniboxPedal>)pedal {
@@ -431,7 +319,8 @@ BOOL IsShareableURL(GURL URL) {
 }
 
 - (NSString*)matchTypeIconAccessibilityIdentifier {
-  return base::SysUTF8ToNSString(AutocompleteMatchType::ToString(_match.type));
+  return base::SysUTF8ToNSString(
+      omnibox::AutocompleteMatchTypeToString(_match.type));
 }
 
 - (BOOL)isMatchTypeSearch {
@@ -439,11 +328,19 @@ BOOL IsShareableURL(GURL URL) {
 }
 
 - (BOOL)isWrapping {
+
+#if defined(VIVALDI_BUILD)
+  if (_match.type == omnibox::AutocompleteMatchType::kVivaldiCalculator) {
+    return NO;
+  }
+#endif // End Vivaldi
+
   // Don't allow wrapping on entities, unless it uses a template icon.
   BOOL hasTemplateIcon =
       _match.suggest_template && _match.suggest_template->has_type_icon();
-  BOOL isEntity = _match.type == AutocompleteMatchType::SEARCH_SUGGEST_ENTITY &&
-                  !hasTemplateIcon;
+  BOOL isEntity =
+      _match.type == omnibox::AutocompleteMatchType::kSearchSuggestEntity &&
+      !hasTemplateIcon;
   return self.isMatchTypeSearch && !self.hasAnswer && !isEntity;
 }
 
@@ -458,7 +355,7 @@ BOOL IsShareableURL(GURL URL) {
 #pragma mark tail suggest
 
 - (BOOL)isTailSuggestion {
-  return _match.type == AutocompleteMatchType::SEARCH_SUGGEST_TAIL;
+  return _match.type == omnibox::AutocompleteMatchType::kSearchSuggestTail;
 }
 
 - (NSString*)commonPrefix {
@@ -509,23 +406,18 @@ BOOL IsShareableURL(GURL URL) {
                                                  : SuggestionTextColor();
 
   omnibox::FormattedString::ColorType color = fragment.color();
-  BOOL isFinanceMatch = _match.answer_type == omnibox::ANSWER_TYPE_FINANCE;
   switch (color) {
     case omnibox::FormattedString::COLOR_ON_SURFACE_POSITIVE:
       return @{
         NSFontAttributeName : [UIFont fontWithDescriptor:defaultFontDescriptor
                                                     size:0],
-        NSForegroundColorAttributeName : _isReverseColorLogic && isFinanceMatch
-            ? [UIColor colorNamed:kRedColor]
-            : [UIColor colorNamed:kGreenColor],
+        NSForegroundColorAttributeName : [UIColor colorNamed:kGreenColor],
       };
     case omnibox::FormattedString::COLOR_ON_SURFACE_NEGATIVE:
       return @{
         NSFontAttributeName : [UIFont fontWithDescriptor:defaultFontDescriptor
                                                     size:0],
-        NSForegroundColorAttributeName : _isReverseColorLogic && isFinanceMatch
-            ? [UIColor colorNamed:kGreenColor]
-            : [UIColor colorNamed:kRedColor],
+        NSForegroundColorAttributeName : [UIColor colorNamed:kRedColor],
       };
     case omnibox::FormattedString::COLOR_PRIMARY: {
       // Calculate a slightly smaller font. The ratio here is somewhat
@@ -546,14 +438,10 @@ BOOL IsShareableURL(GURL URL) {
       };
     }
     default:
-      BOOL isFinanceDetailText =
-          _match.answer_type == omnibox::ANSWER_TYPE_FINANCE &&
-          useDeemphasizedStyling;
       return @{
         NSFontAttributeName : [UIFont fontWithDescriptor:defaultFontDescriptor
                                                     size:0],
-        NSForegroundColorAttributeName : isFinanceDetailText ? UIColor.grayColor
-                                                             : defaultColor,
+        NSForegroundColorAttributeName : defaultColor,
       };
   }
 }
@@ -625,7 +513,11 @@ BOOL IsShareableURL(GURL URL) {
 }
 
 - (BOOL)isDirectMatch {
-  return _match.type == AutocompleteMatchType::DIRECT_MATCH;
+  return _match.type == omnibox::AutocompleteMatchType::kDirectMatch;
+}
+
+- (BOOL)isCopyable {
+  return _match.type == omnibox::AutocompleteMatchType::kVivaldiCalculator;
 }
 
 - (BOOL)isDeletable {

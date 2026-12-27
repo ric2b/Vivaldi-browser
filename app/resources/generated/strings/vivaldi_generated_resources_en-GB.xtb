@@ -34,7 +34,6 @@
 <translation id="1589055389569595240">Show Spelling and Grammar</translation>
 <translation id="159359590073980872">Image Cache</translation>
 <translation id="1601560923496285236">Apply</translation>
-<translation id="1603914832182249871">(Incognito)</translation>
 <translation id="1627276047960621195">File Descriptors</translation>
 <translation id="166278006618318542">Subject Public Key Algorithm</translation>
 <translation id="1682548588986054654">New Incognito Window</translation>
@@ -43,7 +42,6 @@
 <translation id="1729533290416704613">It also controls what page is shown when you search from the Omnibox.</translation>
 <translation id="174123615272205933">Custom</translation>
 <translation id="1744108098763830590">background page</translation>
-<translation id="176587472219019965">&amp;New Window</translation>
 <translation id="1769104665586091481">Open Link in New &amp;Window</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1815083418640426271">Paste as Plain Text</translation>
@@ -74,7 +72,6 @@
 <translation id="2318143611928805047">Paper size</translation>
 <translation id="2322193970951063277">Headers and footers</translation>
 <translation id="2326931316514688470">&amp;Reload app</translation>
-<translation id="2327492829706409234">Enable app</translation>
 <translation id="2348176352564285430">App: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Select the extension directory.</translation>
 <translation id="2379281330731083556">Print using system dialogue... <ph name="SHORTCUT_KEY" /></translation>
@@ -92,13 +89,11 @@
 <translation id="2653275834716714682">Text Replacement</translation>
 <translation id="265390580714150011">Field Value</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Re-enable</translation>
 <translation id="2719936478972253983">The following cookies were blocked</translation>
 <translation id="2721037002783622288">&amp;Search <ph name="SEARCH_ENGINE" /> for image</translation>
 <translation id="2749881179542288782">Check Grammar with Spelling</translation>
 <translation id="2785873697295365461">File descriptors</translation>
 <translation id="2825758591930162672">Subject's Public Key</translation>
-<translation id="2850541429955027218">Add theme</translation>
 <translation id="2881076733170862447">When You Click the Extension</translation>
 <translation id="2889064240420137087">Open link with...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> could not communicate with this printer. Make sure the printer is plugged in and try again.</translation>
@@ -125,7 +120,6 @@
 <translation id="3241680850019875542">Select the root directory of the extension to pack. To update an extension, also select the private key file to reuse.</translation>
 <translation id="3275778913554317645">Open as window</translation>
 <translation id="3280237271814976245">Save &amp;as...</translation>
-<translation id="3285322247471302225">New &amp;Tab</translation>
 <translation id="329838636886466101">Repair</translation>
 <translation id="33022249435934718">GDI Handles</translation>
 <translation id="3303818374450886607">Copies</translation>
@@ -159,11 +153,8 @@
 <translation id="383891835335927981">No sites have been zoomed in or out</translation>
 <translation id="385051799172605136">Back</translation>
 <translation id="3867944738977021751">Certificate Fields</translation>
-<translation id="3905761538810670789">Repair app</translation>
-<translation id="3908501907586732282">Enable extension</translation>
 <translation id="3909701002594999354">Show All &amp;Controls</translation>
 <translation id="3909791450649380159">Cu&amp;t</translation>
-<translation id="3927932062596804919">Deny</translation>
 <translation id="3936390757709632190">&amp;Open audio in new tab</translation>
 <translation id="3943582379552582368">&amp;Back</translation>
 <translation id="3948116654032448504">&amp;Search <ph name="SEARCH_ENGINE" /> for Image</translation>
@@ -216,7 +207,6 @@
 <translation id="4839303808932127586">Sa&amp;ve video as...</translation>
 <translation id="4840096453115567876">Quit Incognito mode anyway?</translation>
 <translation id="488785315393301722">Show Details</translation>
-<translation id="4895799941222633551">Create &amp;shortcut...</translation>
 <translation id="4912643508233590958">Idle Wake Ups</translation>
 <translation id="49265687513387605">Unable to cast screen.  Check to see if you confirmed the prompt to start sharing your screen.</translation>
 <translation id="4927753642311223124">Nothing to see here, move along.</translation>
@@ -225,7 +215,6 @@
 <translation id="4988526792673242964">Pages</translation>
 <translation id="49896407730300355">Rotate c&amp;ounterclockwise</translation>
 <translation id="4989966318180235467">Inspect &amp;background page</translation>
-<translation id="5027562294707732951">Add extension</translation>
 <translation id="5039804452771397117">Allow</translation>
 <translation id="5057110919553308744">When you click the extension</translation>
 <translation id="5059526285558225588">Choose what to share</translation>
@@ -248,11 +237,9 @@
 <translation id="536638840841140142">None</translation>
 <translation id="5370819323174483825">&amp;Reload</translation>
 <translation id="5398572795982417028">Out of bounds page reference, limit is <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Create &amp;Shortcut...</translation>
 <translation id="5425042808445046667">Continue downloading</translation>
 <translation id="5427459444770871191">Rotate &amp;Clockwise</translation>
 <translation id="5431318178759467895">Colour</translation>
-<translation id="5485102783864353244">Add app</translation>
 <translation id="5486561344817861625">Simulate Browser Restart</translation>
 <translation id="5509693895992845810">Save &amp;As...</translation>
 <translation id="5542132724887566711">Profile</translation>
@@ -328,10 +315,8 @@
 <translation id="6886871292305414135">Open link in new &amp;tab</translation>
 <translation id="6892812721183419409">Open Link as <ph name="USER" /></translation>
 <translation id="6900284862687837908">Background App: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Manage Extensions</translation>
 <translation id="6945221475159498467">Select</translation>
 <translation id="6955446738988643816">Inspect Popup</translation>
-<translation id="6970856801391541997">Print Specific Pages</translation>
 <translation id="6991665348624301627">Select a destination</translation>
 <translation id="7005848115657603926">Invalid page range, use <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Bottom margin</translation>
@@ -339,7 +324,6 @@
 <translation id="7070484045139057854">This Can Read and Change Site Data</translation>
 <translation id="708060913198414444">C&amp;opy audio address</translation>
 <translation id="7121728544325372695">Smart Dashes</translation>
-<translation id="7144856456372460176">&amp;Install <ph name="APP" />...</translation>
 <translation id="7175353351958621980">Loaded from:</translation>
 <translation id="7186088072322679094">Keep in Toolbar</translation>
 <translation id="7288676996127329262"><ph name="HORIZONTAL_DPI" />x<ph name="VERTICAL_DPI" /> dpi</translation>
@@ -437,7 +421,6 @@ Keep your key file in a safe place. You will need it to create new versions of y
 <translation id="9170848237812810038">&amp;Undo</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" added</translation>
 <translation id="9218430445555521422">Set as default</translation>
-<translation id="93766956588638423">Repair extension</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="994289308992179865">&amp;Loop</translation>
 <translation id="998747458861718449">I&amp;nspect</translation>

@@ -7,6 +7,7 @@
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/ui/settings/pagezoom/vivaldi_pagezoom_settings_mediator.h"
 #import "ios/ui/settings/pagezoom/vivaldi_pagezoom_settings_swift.h"
+#import "ios/ui/settings/vivaldi_settings_navigation_helper.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 #import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 
@@ -101,12 +102,18 @@
 #pragma mark - Private
 - (void)handleDoneButtonTap {
   if (self.isFromDialog) {
+    [self stop];
     [self.baseViewController dismissViewControllerAnimated:YES completion:nil];
-  } else {
-    [self.baseNavigationController dismissViewControllerAnimated:YES
-                                                      completion:nil];
+    return;
   }
+
+  if (VivaldiCloseSettingsIfPossible(self.baseNavigationController)) {
+    return;
+  }
+
   [self stop];
+  [self.baseNavigationController dismissViewControllerAnimated:YES
+                                                    completion:nil];
 }
 
 - (void)observeResetDomainSettingsButtonTapEvent {

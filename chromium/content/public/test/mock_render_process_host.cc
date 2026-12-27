@@ -13,6 +13,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/lazy_instance.h"
 #include "base/location.h"
+#include "base/no_destructor.h"
 #include "base/notimplemented.h"
 #include "base/process/process_handle.h"
 #include "base/task/single_thread_task_runner.h"
@@ -78,7 +79,6 @@ MockRenderProcessHost::MockRenderProcessHost(
       deletion_callback_called_(false),
       is_for_guests_only_(is_for_guests_only),
       priority_(base::Process::Priority::kUserBlocking),
-      is_unused_(true),
       pending_view_count_(0),
       worker_ref_count_(0),
       pending_reuse_ref_count_(0),
@@ -98,6 +98,7 @@ MockRenderProcessHost::~MockRenderProcessHost() {
       observer.RenderProcessHostDestroyed(this);
     RenderProcessHostImpl::UnregisterHost(GetID());
   }
+  ClearAllUserData();
 }
 
 void MockRenderProcessHost::SimulateCrash() {
@@ -129,6 +130,10 @@ void MockRenderProcessHost::SimulateReady() {
   is_ready_ = true;
   for (auto& observer : observers_)
     observer.RenderProcessReady(this);
+}
+
+bool MockRenderProcessHost::IsMock() const {
+  return true;
 }
 
 bool MockRenderProcessHost::Init() {
@@ -205,6 +210,10 @@ bool MockRenderProcessHost::ShouldSendGpuChannelEarly() const {
 
 bool MockRenderProcessHost::IsForGuestsOnly() {
   return is_for_guests_only_;
+}
+
+bool MockRenderProcessHost::IsPrivileged() {
+  return GetProcessLock().is_privileged();
 }
 
 bool MockRenderProcessHost::IsJitDisabled() {
@@ -295,8 +304,12 @@ bool MockRenderProcessHost::FastShutdownStarted() {
 }
 
 const base::Process& MockRenderProcessHost::GetProcess() {
-  if (process.IsValid())
-    return process;
+  if (process_still_launching_) {
+    // Matches RenderProcessHostImpl::GetProcess() while the launcher is still
+    // starting: a sentinel for "no process".
+    static const base::NoDestructor<base::Process> null_process;
+    return *null_process;
+  }
 
   static const base::Process current_process(base::Process::Current());
   return current_process;
@@ -505,7 +518,7 @@ void MockRenderProcessHost::ForEachRenderFrameHost(
     // Speculative RFHs are not exposed to //content embedders, so we have to
     // explicitly check them here to avoid leaks.
     if (rfh->lifecycle_state() ==
-        RenderFrameHostImpl::LifecycleStateImpl::kSpeculative) {
+        RenderFrameHostLifecycleStateImpl::kSpeculative) {
       continue;
     }
     on_render_frame_host(rfh);
@@ -573,11 +586,11 @@ bool MockRenderProcessHost::MayReuseHost() {
 }
 
 bool MockRenderProcessHost::IsUnused() {
-  return is_unused_;
+  return GetProcessLock().is_unused();
 }
 
 void MockRenderProcessHost::SetIsUsed() {
-  is_unused_ = false;
+  ChildProcessSecurityPolicyImpl::GetInstance()->SetProcessIsUsed(GetID());
 }
 
 bool MockRenderProcessHost::HostHasNotBeenUsed() {
@@ -593,7 +606,7 @@ void MockRenderProcessHost::SetProcessLock(
     const IsolationContext& isolation_context,
     const ProcessLock& process_lock) {
   ChildProcessSecurityPolicyImpl::GetInstance()->LockProcess(
-      isolation_context, GetID(), !IsUnused(), process_lock);
+      isolation_context, GetID(), process_lock);
   if (process_lock.IsASiteOrOrigin())
     is_renderer_locked_to_site_ = true;
 }
@@ -634,6 +647,29 @@ void MockRenderProcessHost::GetSandboxedFileSystemForBucket(
 std::string
 MockRenderProcessHost::GetInfoForBrowserContextDestructionCrashReporting() {
   return std::string();
+}
+
+const std::string&
+MockRenderProcessHost::GetUnresponsiveDocumentJavascriptCallStack() const {
+  return unresponsive_document_javascript_call_stack_;
+}
+
+const blink::LocalFrameToken&
+MockRenderProcessHost::GetUnresponsiveDocumentToken() const {
+  return unresponsive_document_token_;
+}
+
+std::optional<blink::OomInterventionMetrics>
+MockRenderProcessHost::GetCrashMemoryMetrics() const {
+  return std::nullopt;
+}
+
+void MockRenderProcessHost::SetUnresponsiveDocumentJSCallStackAndToken(
+    std::string javascript_call_stack,
+    blink::LocalFrameToken token) {
+  unresponsive_document_javascript_call_stack_ =
+      std::move(javascript_call_stack);
+  unresponsive_document_token_ = token;
 }
 
 void MockRenderProcessHost::WriteIntoTrace(

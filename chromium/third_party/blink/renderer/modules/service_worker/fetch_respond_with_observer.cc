@@ -163,7 +163,7 @@ class FetchLoaderClient final : public GarbageCollected<FetchLoaderClient>,
     callback_->OnAborted();
     token_.reset();
   }
-  void Abort() override {
+  void Abort(ScriptValue reason) override {
     // A fetch() aborted via AbortSignal in the ServiceWorker will just look
     // like an ordinary failure to the page.
     // TODO(ricea): Should a fetch() on the page get an AbortError instead?
@@ -355,6 +355,12 @@ void FetchRespondWithObserver::OnResponseFulfilled(ScriptState* script_state,
           request_mode_, request_destination_, *response)) {
     OnResponseRejected(ServiceWorkerResponseError::kDisallowedByCorp);
     return;
+  }
+
+  if (auto pending_side_data_writer =
+          response->GetResponse()->TakeCacheStorageSideDataWriter()) {
+    fetch_api_response->cache_storage_side_data_writer =
+        std::move(pending_side_data_writer);
   }
 
   BodyStreamBuffer* buffer = response->InternalBodyBuffer();

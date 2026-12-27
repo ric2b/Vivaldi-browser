@@ -21,7 +21,7 @@
 #include "components/country_codes/country_codes.h"
 #include "components/regional_capabilities/regional_capabilities_service.h"
 #include "components/regional_capabilities/regional_capabilities_switches.h"
-#include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+#include "components/safe_browsing/buildflags.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_service.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
 #include "components/search_engines/search_engine_type.h"
@@ -37,6 +37,10 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
 #include "ui/events/devices/device_data_manager.h"
+
+#if BUILDFLAG(FULL_SAFE_BROWSING)
+#include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+#endif
 
 using ::country_codes::CountryId;
 
@@ -83,12 +87,16 @@ class SearchEnginesHandlerTest : public testing::Test {
     ASSERT_TRUE(profile_manager_.SetUp());
   }
 
-  void ConfigureTestWithRegularProfile() {
-    ConfigureTestWithProfile(
-        profile_manager_.CreateTestingProfile("Profile 1"));
+  void ConfigureTestWithRegularProfile(
+      base::OnceCallback<void(TemplateURLService&)> post_service_init_callback =
+          {}) {
+    ConfigureTestWithProfile(profile_manager_.CreateTestingProfile("Profile 1"),
+                             std::move(post_service_init_callback));
   }
 
-  void ConfigureTestWithProfile(Profile* profile) {
+  void ConfigureTestWithProfile(Profile* profile,
+                                base::OnceCallback<void(TemplateURLService&)>
+                                    post_service_init_callback = {}) {
     // The test should be configured only once.
     ASSERT_FALSE(handler_);
     ASSERT_FALSE(web_ui_);
@@ -109,6 +117,10 @@ class SearchEnginesHandlerTest : public testing::Test {
         /*url=*/std::nullopt);
 
     template_url_service->SetUserSelectedDefaultSearchProvider(default_engine);
+
+    if (post_service_init_callback) {
+      std::move(post_service_init_callback).Run(*template_url_service);
+    }
 
     web_ui_ = std::make_unique<content::TestWebUI>();
     web_ui_->set_web_contents(web_contents_factory_.CreateWebContents(profile));
@@ -419,12 +431,9 @@ TEST_F(SearchEnginesHandlerTest, UpdateSavedGuestSearch_NonEEA) {
             choice_service->GetSavedSearchEngineBetweenGuestSessions());
 }
 
+#if BUILDFLAG(FULL_SAFE_BROWSING)
 TEST_F(SearchEnginesHandlerTest, TrafficHijackingHeuristic_Unknown) {
   ConfigureTestWithRegularProfile();
-
-  base::ListValue args;
-  args.Append("callback_id_1");
-  web_ui()->HandleReceivedMessage("getSearchEnginesList", args);
 
   histogram_tester().ExpectBucketCount(
       "Settings.SearchEngines.SearchHijackingDetector.HeuristicAvailable",
@@ -434,24 +443,18 @@ TEST_F(SearchEnginesHandlerTest, TrafficHijackingHeuristic_Unknown) {
       0);
   histogram_tester().ExpectTotalCount(
       "Settings.SearchEngines.SearchHijackingDetector.HeuristicMatch", 0);
-
-  base::ListValue args2;
-  args2.Append("callback_id_2");
-  web_ui()->HandleReceivedMessage("getSearchEnginesList", args2);
-
   histogram_tester().ExpectTotalCount(
       "Settings.SearchEngines.SearchHijackingDetector.HeuristicAvailable", 1);
 }
 
 TEST_F(SearchEnginesHandlerTest, TrafficHijackingHeuristic_NoMatch) {
-  ConfigureTestWithRegularProfile();
-  PrefService* pref_service = profile()->GetPrefs();
+  TestingProfile* test_profile =
+      profile_manager().CreateTestingProfile("Profile 1");
+  test_profile->GetPrefs()->SetTime(
+      prefs::kExtensionTelemetrySearchHijackingLastCheckTime,
+      base::Time::Now());
 
-  pref_service->SetTime(prefs::kExtensionTelemetrySearchHijackingLastCheckTime,
-                        base::Time::Now());
-  base::ListValue args;
-  args.Append("callback_id");
-  web_ui()->HandleReceivedMessage("getSearchEnginesList", args);
+  ConfigureTestWithProfile(test_profile);
 
   histogram_tester().ExpectBucketCount(
       "Settings.SearchEngines.SearchHijackingDetector.HeuristicAvailable", true,
@@ -467,11 +470,13 @@ TEST_F(SearchEnginesHandlerTest, TrafficHijackingHeuristic_NoMatch) {
 }
 
 TEST_F(SearchEnginesHandlerTest, TrafficHijackingHeuristic_Match) {
-  ConfigureTestWithRegularProfile();
-  PrefService* pref_service = profile()->GetPrefs();
+  TestingProfile* test_profile =
+      profile_manager().CreateTestingProfile("Profile 1");
+  PrefService* pref_service = test_profile->GetPrefs();
 
   pref_service->SetTime(prefs::kExtensionTelemetrySearchHijackingLastCheckTime,
                         base::Time::Now());
+
   base::DictValue signal_data;
   signal_data.Set(
       "detection_timestamp",
@@ -479,21 +484,62 @@ TEST_F(SearchEnginesHandlerTest, TrafficHijackingHeuristic_Match) {
   pref_service->SetDict(prefs::kExtensionTelemetrySearchHijackingSignalData,
                         std::move(signal_data));
 
-  base::ListValue args;
-  args.Append("callback_id");
-  web_ui()->HandleReceivedMessage("getSearchEnginesList", args);
+  ConfigureTestWithProfile(test_profile);
 
   histogram_tester().ExpectBucketCount(
       "Settings.SearchEngines.SearchHijackingDetector.HeuristicAvailable", true,
       1);
   histogram_tester().ExpectBucketCount(
-      "Settings.SearchEngines.SearchHijackingDetector.HeuristicAvailable",
-      false, 0);
-  histogram_tester().ExpectBucketCount(
       "Settings.SearchEngines.SearchHijackingDetector.HeuristicMatch", true, 1);
   histogram_tester().ExpectBucketCount(
       "Settings.SearchEngines.SearchHijackingDetector.HeuristicMatch", false,
       0);
+}
+#endif
+
+TEST_F(SearchEnginesHandlerTest, IsRecommendedFromPolicy) {
+  ConfigureTestWithRegularProfile();
+  TemplateURLService* template_url_service =
+      TemplateURLServiceFactory::GetForProfile(profile());
+
+  TemplateURLData rec_data;
+  rec_data.SetShortName(u"Recommended Search");
+  rec_data.SetKeyword(u"rec_keyword");
+  rec_data.SetURL("https://www.recommended.com/search?q={searchTerms}");
+  rec_data.policy_origin =
+      TemplateURLData::PolicyOrigin::kDefaultSearchProvider;
+  rec_data.enforced_by_policy = false;
+
+  template_url_service->Add(std::make_unique<TemplateURL>(rec_data));
+
+  base::ListValue args;
+  args.Append("callback_id");
+  web_ui()->HandleReceivedMessage("getCategorizedTemplateUrls", args);
+
+  const content::TestWebUI::CallData& call_data = *web_ui()->call_data().back();
+  EXPECT_EQ("cr.webUIResponse", call_data.function_name());
+  EXPECT_EQ("callback_id", call_data.arg1()->GetString());
+  EXPECT_TRUE(call_data.arg2()->GetBool());
+
+  ASSERT_TRUE(call_data.arg3()->is_dict());
+  const base::DictValue& response = call_data.arg3()->GetDict();
+
+  const base::ListValue* active_shortcuts =
+      response.FindList("activeSiteShortcuts");
+  ASSERT_TRUE(active_shortcuts);
+
+  bool found_rec = false;
+  for (const auto& entry : *active_shortcuts) {
+    ASSERT_TRUE(entry.is_dict());
+    const base::DictValue& dict = entry.GetDict();
+    if (dict.FindString("keyword") &&
+        *dict.FindString("keyword") == "rec_keyword") {
+      found_rec = true;
+      EXPECT_TRUE(dict.FindBool("isRecommendedFromPolicy").value_or(false));
+      EXPECT_FALSE(dict.FindBool("isManaged").value_or(true));
+    }
+  }
+  EXPECT_TRUE(found_rec);
 }
 
 }  // namespace settings

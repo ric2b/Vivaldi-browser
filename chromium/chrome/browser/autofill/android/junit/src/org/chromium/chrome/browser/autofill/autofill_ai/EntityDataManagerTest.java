@@ -22,13 +22,16 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
+import org.chromium.base.Callback;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.components.autofill.autofill_ai.AutofillAiOptInStatus;
+import org.chromium.components.autofill.autofill_ai.DetailsForUpsertPass;
 import org.chromium.components.autofill.autofill_ai.EntityInstance;
 import org.chromium.components.autofill.autofill_ai.EntityInstanceWithLabels;
 import org.chromium.components.autofill.autofill_ai.EntityType;
 import org.chromium.components.autofill.autofill_ai.EntityTypeName;
+import org.chromium.components.autofill.autofill_ai.RecordType;
 import org.chromium.components.autofill.autofill_ai.utils.TestUtils;
 
 import java.util.ArrayList;
@@ -45,6 +48,7 @@ public class EntityDataManagerTest {
     @Mock private EntityDataManager.Natives mEntityDataManagerJniMock;
     @Mock private Profile mProfile;
     @Mock private EntityInstance mEntityInstance;
+    @Mock private Callback<DetailsForUpsertPass> mGetDetailsForUpsertPassCallback;
 
     private EntityDataManager mEntityDataManager;
     private static final long NATIVE_PTR = 12345L;
@@ -87,14 +91,63 @@ public class EntityDataManagerTest {
         int descriptionStringId = 123;
         int acceptButtonStringId = 456;
         mEntityDataManager.addOrUpdateEntityInstance(
-                mEntityInstance, descriptionStringId, acceptButtonStringId, localSaveFallback);
+                mEntityInstance,
+                descriptionStringId,
+                acceptButtonStringId,
+                /* contextToken= */ null,
+                localSaveFallback);
         verify(mEntityDataManagerJniMock)
                 .addOrUpdateEntityInstance(
                         NATIVE_PTR,
                         mEntityInstance,
                         descriptionStringId,
                         acceptButtonStringId,
+                        null,
                         localSaveFallback);
+    }
+
+    @Test
+    public void testAddOrUpdateEntityInstance_withContextToken() {
+        Runnable localSaveFallback = () -> {};
+        int descriptionStringId = 123;
+        int acceptButtonStringId = 456;
+        String contextToken = "context_token";
+        mEntityDataManager.addOrUpdateEntityInstance(
+                mEntityInstance,
+                descriptionStringId,
+                acceptButtonStringId,
+                contextToken,
+                localSaveFallback);
+        verify(mEntityDataManagerJniMock)
+                .addOrUpdateEntityInstance(
+                        NATIVE_PTR,
+                        mEntityInstance,
+                        descriptionStringId,
+                        acceptButtonStringId,
+                        contextToken,
+                        localSaveFallback);
+    }
+
+    @Test
+    public void testIsEligibleForWalletNotice() {
+        when(mEntityDataManagerJniMock.isEligibleForWalletNotice(
+                        NATIVE_PTR, EntityTypeName.VEHICLE, RecordType.SERVER_WALLET))
+                .thenReturn(true);
+        assertTrue(
+                mEntityDataManager.isEligibleForWalletNotice(
+                        EntityTypeName.VEHICLE, RecordType.SERVER_WALLET));
+        verify(mEntityDataManagerJniMock)
+                .isEligibleForWalletNotice(
+                        NATIVE_PTR, EntityTypeName.VEHICLE, RecordType.SERVER_WALLET);
+    }
+
+    @Test
+    public void testGetDetailsForUpsertPass() {
+        mEntityDataManager.getDetailsForUpsertPass(
+                EntityTypeName.VEHICLE, mGetDetailsForUpsertPassCallback);
+        verify(mEntityDataManagerJniMock)
+                .getDetailsForUpsertPass(
+                        NATIVE_PTR, EntityTypeName.VEHICLE, mGetDetailsForUpsertPassCallback);
     }
 
     @Test
@@ -249,6 +302,16 @@ public class EntityDataManagerTest {
         when(mEntityDataManagerJniMock.getIsAutofillAiDisabledByEnterprisePolicy(NATIVE_PTR))
                 .thenReturn(true);
         assertTrue(mEntityDataManager.getIsAutofillAiDisabledByEnterprisePolicy());
+    }
+
+    @Test
+    public void testIsAutofillAiEntityTypeDisabledByEnterprisePolicy() {
+        when(mEntityDataManagerJniMock.getIsAutofillAiEntityTypeDisabledByEnterprisePolicy(
+                        NATIVE_PTR, EntityTypeName.PASSPORT))
+                .thenReturn(true);
+        assertTrue(
+                mEntityDataManager.getIsAutofillAiEntityTypeDisabledByEnterprisePolicy(
+                        EntityTypeName.PASSPORT));
     }
 
     @Test

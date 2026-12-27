@@ -10,7 +10,6 @@ var PIP = {
   host_: null,
   root_: null,
   videos_: null,
-  tabId_: 0,
   overrideTable_: [],
   seenVideoElements_: new WeakSet(),
 
@@ -238,7 +237,7 @@ var PIP = {
     }
   },
 
-  onElementAdded: function(tabId) {
+  onElementAdded: function() {
     // If a video element is added dynamically, we need to attach the handlers
     // to any new video element.
     let videos = Array.from(document.querySelectorAll('video'));
@@ -252,23 +251,17 @@ var PIP = {
   },
 
   injectPip() {
-    // Get hold of the tabId by bouncing a message to the background script.
-    chrome.runtime.sendMessage({method: "getCurrentId"}, (response) => {
-      if (!response) {
-        console.warn("No valid response from extension script.");
+    const URL = chrome.extension.getURL('config.json');
+    fetch(URL).then(json_response => {
+      if (json_response.ok) {
+        json_response.json().then(json => {
+          this.overrideTable_ = json;
+          this.onElementAdded();
+          window.vivaldi.pipPrivate.onVideoElementCreated.addListener(
+              this.onElementAdded.bind(this));
+
+        });
       }
-      this.tabId_ = response ? response.tabId : 0;
-      const URL = chrome.extension.getURL('config.json');
-      fetch(URL).then(json_response => {
-        if (json_response.ok) {
-          json_response.json().then(json => {
-            this.overrideTable_ = json;
-            this.onElementAdded();
-            window.vivaldi.pipPrivate.onVideoElementCreated.addListener(
-                this.onElementAdded.bind(this));
-          });
-        }
-      });
     });
   }
 };

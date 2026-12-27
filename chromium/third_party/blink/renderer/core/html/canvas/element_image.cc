@@ -16,14 +16,18 @@ double ElementImage::width() const {
   if (!record_) {
     return 0;
   }
-  return record_->paint_state.box_size.width();
+  gfx::Vector2dF canvas_grid_scale_factor = GetCanvasGridScaleFactor(
+      record_->paint_state, record_->paint_state.canvas_size);
+  return record_->paint_state.box_size.width() * canvas_grid_scale_factor.x();
 }
 
 double ElementImage::height() const {
   if (!record_) {
     return 0;
   }
-  return record_->paint_state.box_size.height();
+  gfx::Vector2dF canvas_grid_scale_factor = GetCanvasGridScaleFactor(
+      record_->paint_state, record_->paint_state.canvas_size);
+  return record_->paint_state.box_size.height() * canvas_grid_scale_factor.y();
 }
 
 void ElementImage::close() {
@@ -32,6 +36,15 @@ void ElementImage::close() {
 
 std::unique_ptr<CanvasChildPaintRecord> ElementImage::TransferPaintRecord() {
   return std::move(record_);
+}
+
+DOMNodeId ElementImage::GetNodeId() const {
+  return record_ ? record_->paint_state.canvas_child_node_id
+                 : kInvalidDOMNodeId;
+}
+
+DOMNodeId ElementImage::GetCanvasNodeId() const {
+  return record_ ? record_->paint_state.canvas_node_id : kInvalidDOMNodeId;
 }
 
 }  // namespace blink

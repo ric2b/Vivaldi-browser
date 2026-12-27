@@ -9,31 +9,22 @@
 #include <utility>
 #include <vector>
 
-#include "app/vivaldi_constants.h"
 #include "base/base64.h"
-#include "base/json/json_reader.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/utf_string_conversions.h"
-#include "base/values.h"
 #include "browser/vivaldi_browser_finder.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
-#include "chrome/browser/extensions/context_menu_helpers.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
 #include "chrome/browser/extensions/extension_service.h"
 #include "chrome/browser/extensions/menu_manager.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
-#include "chrome/browser/ui/global_error/global_error_service.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/extensions/api/context_menus.h"
 #include "chrome/common/extensions/api/side_panel/side_panel_info.h"
-#include "chrome/grit/theme_resources.h"
 #include "components/sessions/content/session_tab_helper.h"
-#include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
-#include "extensions/api/tabs_private/tabs_private_api.h"
 #include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
@@ -42,7 +33,6 @@
 #include "extensions/browser/extension_registry_factory.h"
 #include "extensions/browser/extension_util.h"
 #include "extensions/browser/image_loader.h"
-#include "extensions/common/api/commands/commands_handler.h"
 #include "extensions/common/api/extension_action/action_info.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/icons/extension_icon_set.h"
@@ -86,7 +76,8 @@ std::string GetShortcutTextForExtensionAction(
 // Encodes the passed bitmap as a PNG represented as a dataurl.
 std::string EncodeBitmapToPng(const SkBitmap& bitmap) {
   std::optional<std::vector<uint8_t>> data =
-      gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, /*discard_transparency=*/false);
+      gfx::PNGCodec::EncodeBGRASkBitmap(bitmap,
+                                        /*discard_transparency=*/false);
   if (!data) {
     return std::string();
   }
@@ -173,15 +164,10 @@ void UpdateSidePanelInfoIfExists(
   vivaldi::extension_action_utils::SidePanelInfo info_param;
 
   auto* side_panel_info = static_cast<const SidePanelInfo*>(
-      extension->GetManifestData("side_panel"));
-
-  info_param.url = extension->GetResourceURL("").spec();
+      extension->GetManifestData<SidePanelInfo>("side_panel"));
 
   if (side_panel_info) {
-    GURL url = extension->GetResourceURL(side_panel_info->default_path);
-    info_param.active_url = url.spec();
-  } else {
-    info_param.active_url = "about:blank";
+    info_param.default_path = side_panel_info->default_path;
   }
   info->side_panel = std::move(info_param);
 }
@@ -659,7 +645,7 @@ ExtensionActionUtilsRemoveExtensionFunction::Run() {
   if (!extension)
     return RespondNow(Error(NoSuchExtension(params->extension_id)));
 
-  Browser* browser =
+  BrowserWindowInterface* browser =
       VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
           params->window_id);
   if (!browser)
@@ -685,7 +671,7 @@ ExtensionActionUtilsShowExtensionOptionsFunction::Run() {
   if (!extension)
     return RespondNow(Error(NoSuchExtension(params->extension_id)));
 
-  Browser* browser =
+  BrowserWindowInterface* browser =
       VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
           params->window_id);
   if (!browser)

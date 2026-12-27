@@ -14,7 +14,7 @@ import jsonViewStyles from './jsonView.css.js';
 
 const UIStrings = {
   /**
-   * @description Text to find an item
+   * @description Placeholder text for the search input in the json view.
    */
   find: 'Find',
 } as const;
@@ -34,7 +34,10 @@ const DEFAULT_VIEW = (input: ViewInput, _output: ViewOutput, target: HTMLElement
   const title = html`<span>${titleText}</span>`;
   render(html`
     <style>${jsonViewStyles}</style>
-    ${ObjectUI.ObjectPropertiesSection.renderObjectPropertiesSection(input.objectTree, title)}
+    ${UI.Widget.widget(ObjectUI.ObjectPropertiesSection.ObjectPropertiesSectionWidget, {
+           objectTree: input.objectTree,
+           title,
+         })}
   `,
          target, {
 
@@ -93,6 +96,8 @@ export class JSONView extends UI.Widget.VBox implements UI.SearchableView.Search
   set parsedJSON(parsedJSON: ParsedJSON) {
     if (this.objectTree) {
       this.objectTree.removeEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.CHILDREN_CHANGED,
+                                          this.#onChildrenChanged, this);
+      this.objectTree.removeEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.EXPANDED_CHANGED,
                                           this.#onChildrenChanged, this);
     }
     this.#parsedJSON = parsedJSON;
@@ -187,6 +192,8 @@ export class JSONView extends UI.Widget.VBox implements UI.SearchableView.Search
     }
     this.objectTree.addEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.CHILDREN_CHANGED,
                                      this.#onChildrenChanged, this);
+    this.objectTree.addEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.EXPANDED_CHANGED,
+                                     this.#onChildrenChanged, this);
   }
 
   #onChildrenChanged(): void {
@@ -222,13 +229,16 @@ export class JSONView extends UI.Widget.VBox implements UI.SearchableView.Search
     }
   }
 
-  performSearch(searchConfig: UI.SearchableView.SearchConfig, shouldJump: boolean, jumpBackwards?: boolean): void {
+  async performSearch(searchConfig: UI.SearchableView.SearchConfig, shouldJump: boolean,
+                      jumpBackwards?: boolean): Promise<void> {
     this.initialize();
     this.onSearchCanceled();
     const searchRegex = searchConfig.toSearchRegex(true).regex;
     if (!this.objectTree) {
       return;
     }
+
+    await this.objectTree.populateChildrenIfNeeded();
 
     this.search.search(this.objectTree, jumpBackwards ?? false, (node, closeTag) => {
       if (closeTag || !searchRegex) {

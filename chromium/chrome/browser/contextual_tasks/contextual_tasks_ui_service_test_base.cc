@@ -39,8 +39,14 @@ void FakeContextualTasksEligibilityManager::SetIsEligible(bool eligible) {
   MaybeNotifyEligibilityChanged();
 }
 
+void FakeContextualTasksEligibilityManager::SetIsEligibleWithoutIdentity(
+    bool eligible) {
+  is_eligible_without_identity_ = eligible;
+  MaybeNotifyEligibilityChanged();
+}
+
 bool FakeContextualTasksEligibilityManager::IsEligibleWithoutIdentity() const {
-  return is_eligible_;
+  return is_eligible_without_identity_.value_or(is_eligible_);
 }
 
 bool FakeContextualTasksEligibilityManager::CalculateEligibility() const {
@@ -109,6 +115,8 @@ void ContextualTasksUiServiceTestBase::SetUp() {
   // By default, assume URLs have the correct URL params to be intercepted.
   ON_CALL(*aim_eligibility_service_, HasAimUrlParams(_))
       .WillByDefault(Return(true));
+  ON_CALL(*aim_eligibility_service_, IsAimEligible())
+      .WillByDefault(Return(true));
   ON_CALL(*aim_eligibility_service_, IsCobrowseEligible())
       .WillByDefault(Return(true));
   ON_CALL(*aim_eligibility_service_, RegisterEligibilityChangedCallback(_))
@@ -131,6 +139,8 @@ void ContextualTasksUiServiceTestBase::SetUp() {
                     .WillByDefault(Return(true));
                 ON_CALL(*mock_service,
                         IsSignedInToBrowserWithValidCredentials())
+                    .WillByDefault(Return(true));
+                ON_CALL(*mock_service, IsSignedInForWebContentsOnInit(_))
                     .WillByDefault(Return(true));
                 return mock_service;
               },

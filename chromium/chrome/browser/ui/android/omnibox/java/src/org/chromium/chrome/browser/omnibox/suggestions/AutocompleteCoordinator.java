@@ -23,6 +23,7 @@ import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.metrics.TimingMetric;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
+import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.build.annotations.Initializer;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -80,12 +81,18 @@ import org.vivaldi.browser.suggestions.SearchEngineSuggestionView;
 /** Coordinator that handles the interactions with the autocomplete system. */
 @NullMarked
 public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
-    @IntDef({NavigationTarget.CURRENT_TAB, NavigationTarget.NEW_TAB, NavigationTarget.NEW_WINDOW})
+    @IntDef({
+        NavigationTarget.CURRENT_TAB,
+        NavigationTarget.NEW_TAB,
+        NavigationTarget.NEW_BACKGROUND_TAB,
+        NavigationTarget.NEW_WINDOW
+    })
     @Retention(RetentionPolicy.SOURCE)
     public @interface NavigationTarget {
         int CURRENT_TAB = 0;
         int NEW_TAB = 1;
-        int NEW_WINDOW = 2;
+        int NEW_BACKGROUND_TAB = 2;
+        int NEW_WINDOW = 3;
     }
 
     private final ViewGroup mParent;
@@ -136,7 +143,8 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
             LocationBarEmbedderUiOverrides uiOverrides,
             WindowAndroid windowAndroid,
             DeferredIMEWindowInsetApplicationCallback deferredIMEWindowInsetApplicationCallback,
-            FuseboxCoordinator fuseboxCoordinator) {
+            FuseboxCoordinator fuseboxCoordinator,
+            NonNullObservableSupplier<Boolean> urlTextWrappingSupplier) {
         mParent = parent;
         mLocationBarEmbedder = locationBarEmbedder;
         mModalDialogManagerSupplier = modalDialogManagerSupplier;
@@ -145,6 +153,7 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
         ModelList listItems = new ModelList();
         PropertyModel listModel =
                 new PropertyModel.Builder(SuggestionListProperties.ALL_KEYS)
+                        .with(SuggestionListProperties.RESOURCE_PROVIDER, resourceProvider)
                         .with(SuggestionListProperties.EMBEDDER, dropdownEmbedder)
                         .with(SuggestionListProperties.OMNIBOX_SESSION_ACTIVE, false)
                         .with(
@@ -175,7 +184,8 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
                         windowAndroid,
                         deferredIMEWindowInsetApplicationCallback,
                         fuseboxCoordinator,
-                        uiOverrides);
+                        uiOverrides,
+                        urlTextWrappingSupplier);
 
         mMediator.initDefaultProcessors();
 
@@ -208,20 +218,20 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
                 listModel,
                 SuggestionListProperties.OMNIBOX_SESSION_ACTIVE,
                 mViewProvider,
-                new SuggestionListViewBinder(resourceProvider));
+                new SuggestionListViewBinder());
 
         BaseSuggestionViewBinder.resetCachedResources();
 
         mProfileSupplier = profileObservableSupplier;
         mProfileChangeCallback = this::setAutocompleteProfile;
-        mProfileSupplier.addSyncObserverAndPostIfNonNull(mProfileChangeCallback);
+        mProfileSupplier.addSyncObserverAndCallIfNonNull(mProfileChangeCallback);
 
         // When AsyncViewInflation is disabled, OmniboxSuggestionsDropdown cannot create the
         // recycled view pool b/c it causes issues with the timing of prewarming views. Creation of
         // the pool is moved to the AutocompleteCoordinator so AutocompleteCoordinator can
         // tell the pool to start prewarming and then pass it to the dropdown.
         if (!OmniboxFeatures.sAsyncViewInflation.isEnabled()) {
-            mViewHolderFactory = new OmniboxViewHolderFactory(resourceProvider);
+            mViewHolderFactory = new OmniboxViewHolderFactory();
             mRecycledViewPool = new PreWarmingRecycledViewPool(mViewHolderFactory, context);
         } else {
             mViewHolderFactory = null;
@@ -247,7 +257,7 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
         mMediator = mediator;
         mProfileSupplier = profileObservableSupplier;
         mProfileChangeCallback = this::setAutocompleteProfile;
-        mProfileSupplier.addSyncObserverAndPostIfNonNull(mProfileChangeCallback);
+        mProfileSupplier.addSyncObserverAndCallIfNonNull(mProfileChangeCallback);
         mLocationBarEmbedder = locationBarEmbedder;
         mModalDialogManagerSupplier = modalDialogManagerSupplier;
         mViewProvider = new SuggestionListViewHolderProvider(new ModelList());
@@ -296,7 +306,6 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
         private @Nullable SuggestionListViewHolder mHolder;
         private boolean mForceSyncInflate;
         private final ModelList mListItems;
-
         SuggestionListViewHolderProvider(ModelList listItems) {
             mListItems = listItems;
         }
@@ -348,12 +357,19 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
             if (BuildConfig.IS_VIVALDI) {
                 // Inflate the search engine suggestion layout and pass the handle of
                 // AutocompleteMediator
-                mSearchEngineSuggestionView =
-                        (SearchEngineSuggestionView)((ViewStub) mParent.getRootView().findViewById(
-                                             R.id.search_engine_suggestion_stub))
-                                .inflate();
-                SearchEngineSuggestionAdapter searchEngineAdapter
-                        = mSearchEngineSuggestionView.getAdapter();
+                // A ViewStub removes itself once inflated, so this runs at most once.
+                if (mSearchEngineSuggestionView == null) {
+                    ViewStub stub = (ViewStub) mParent.getRootView().findViewById(
+                            R.id.search_engine_suggestion_stub);
+                    if (stub != null) {
+                        mSearchEngineSuggestionView =
+                                (SearchEngineSuggestionView) stub.inflate();
+                    }
+                }
+                SearchEngineSuggestionAdapter searchEngineAdapter =
+                        mSearchEngineSuggestionView != null
+                                ? mSearchEngineSuggestionView.getAdapter()
+                                : null;
                 if (searchEngineAdapter != null) {
                     searchEngineAdapter.setMediator(mMediator);
                     searchEngineAdapter.setProfile(mProfileSupplier);
@@ -405,6 +421,19 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
     public void loadTypedOmniboxText(long eventTime, @NavigationTarget int target) {
         if (mMediator.hasAutocompleteController()) {
             mMediator.loadTypedOmniboxText(eventTime, target);
+        }
+    }
+
+    /**
+     * Navigate using the pasted omnibox text, disabling inline autocompletion.
+     *
+     * @param text The pasted text to load.
+     * @param eventTime The timestamp when the navigation was triggered (e.g., uptimeMillis).
+     * @param target The target destination for the navigation (current tab, new tab, new window).
+     */
+    public void loadPastedText(String text, long eventTime, @NavigationTarget int target) {
+        if (mMediator.hasAutocompleteController()) {
+            mMediator.loadPastedText(text, eventTime, target);
         }
     }
 
@@ -559,8 +588,7 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
                 || (keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
                 || KeyNavigationUtil.isTabNavigation(event)) {
             mMediator.allowPendingItemSelection();
-            assumeNonNull(mContainer).onKeyDown(keyCode, event);
-            return true;
+            return assumeNonNull(mContainer).onKeyDown(keyCode, event);
         } else if (KeyNavigationUtil.isEnter(event)) {
             return assumeNonNull(mContainer).onKeyDown(keyCode, event);
         }
@@ -590,16 +618,32 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
         mDropdown.resetSelection();
     }
 
-    /** Keyboard select the first item in the suggestions list. */
-    public void selectFirstItem() {
-        if (mDropdown == null) return;
-        mDropdown.selectFirstItem();
+    /**
+     * Keyboard select the first item in the suggestions list. Returns true if this selected an
+     * item, false if no item was selected.
+     */
+    public boolean selectFirstItem() {
+        if (mDropdown == null) return false;
+        mMediator.allowPendingItemSelection();
+        boolean selected = mDropdown.selectFirstItem();
+        if (!selected) {
+            mMediator.ignorePendingItemSelection();
+        }
+        return selected;
     }
 
-    /** Keyboard select the last item in the suggestions list. */
-    public void selectLastItem() {
-        if (mDropdown == null) return;
-        mDropdown.selectLastItem();
+    /**
+     * Keyboard select the last item in the suggestions list. Returns true if this selected an item,
+     * false if no item was selected.
+     */
+    public boolean selectLastItem() {
+        if (mDropdown == null) return false;
+        mMediator.allowPendingItemSelection();
+        boolean selected = mDropdown.selectLastItem();
+        if (!selected) {
+            mMediator.ignorePendingItemSelection();
+        }
+        return selected;
     }
 
     /**
@@ -671,7 +715,7 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
         mMediator.stopAutocomplete(AutocompleteStopReason.CLOBBERED);
     }
 
-    /** {@see AutocompleteMediator#loadUrlFromVoice(String, Profile)} */
+    /** {@link AutocompleteMediator#loadUrlFromVoice(String, Profile)} */
     public void loadUrlFromVoice(String query) {
         mMediator.loadUrlFromVoice(query, mProfileSupplier.get());
     }

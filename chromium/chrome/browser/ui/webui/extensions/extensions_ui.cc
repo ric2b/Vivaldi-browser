@@ -57,6 +57,9 @@
 #include "chrome/browser/ui/webui/current_channel_logo.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
+// Vivaldi VAB-13401
+#include "app/grit/vivaldi_native_strings.h"
+
 namespace extensions {
 
 namespace {
@@ -159,6 +162,8 @@ content::WebUIDataSource* CreateAndAddExtensionsSource(Profile* profile,
        IDS_EXTENSIONS_NEW_HOST_PERMISSIONS_HEADING},
       {"hostPermissionsSubHeading",
        IDS_EXTENSIONS_HOST_PERMISSIONS_SUB_HEADING},
+      {"hostPermissionsOverrideWarning",
+       IDS_EXTENSIONS_HOST_PERMISSIONS_OVERRIDE_WARNING},
       {"hostAccessAskOnEveryVisit",
        IDS_EXTENSIONS_HOST_ACCESS_ASK_ON_EVERY_VISIT},
       {"hostAccessOnClick", IDS_EXTENSIONS_HOST_ACCESS_ON_CLICK},
@@ -184,6 +189,10 @@ content::WebUIDataSource* CreateAndAddExtensionsSource(Profile* profile,
       {"itemDependencies", IDS_EXTENSIONS_ITEM_DEPENDENCIES},
       {"itemDependentEntry", IDS_EXTENSIONS_DEPENDENT_ENTRY},
       {"itemDetails", IDS_EXTENSIONS_ITEM_DETAILS},
+      {"itemRateExtension", IDS_EXTENSIONS_ITEM_RATE_IT},
+      {"itemDisabledByExtension", IDS_EXTENSIONS_ITEM_DISABLED_BY_EXTENSION},
+      {"itemDisabledByExtensionGeneric",
+       IDS_EXTENSIONS_ITEM_DISABLED_BY_EXTENSION_GENERIC},
       {"itemDetailsBackButtonAriaLabel",
        IDS_EXTENSIONS_DETAILS_BACK_BUTTON_ARIA_LABEL},
       {"itemDetailsBackButtonRoleDescription",
@@ -371,6 +380,8 @@ content::WebUIDataSource* CreateAndAddExtensionsSource(Profile* profile,
       {"setShortcutInSystemSettings",
        IDS_EXTENSIONS_SET_SHORTCUT_IN_SYSTEM_SETTINGS},
       {"shortcutNotSet", IDS_SHORTCUT_NOT_SET},
+      {"shortcutInputLabel", IDS_EXTENSIONS_SHORTCUT_INPUT_LABEL},
+      {"shortcutScope", IDS_EXTENSIONS_SHORTCUT_SCOPE},
       {"shortcutClear", IDS_SHORTCUT_CLEAR},
       {"shortcutScopeGlobal", IDS_EXTENSIONS_SHORTCUT_SCOPE_GLOBAL},
       {"shortcutScopeLabel", IDS_EXTENSIONS_SHORTCUT_SCOPE_LABEL},
@@ -472,6 +483,16 @@ content::WebUIDataSource* CreateAndAddExtensionsSource(Profile* profile,
   source->AddBoolean(
       "enableExtensionsPinnedByDefault",
       base::FeatureList::IsEnabled(features::kExtensionsPinnedByDefault));
+  // `prefs::kExtensionReviewPromptsAllowed` is a dynamic preference that can
+  // change at runtime. We evaluate it statically at page load as a tradeoff:
+  // stale values will be updated the next time the page loads, and backend
+  // checks prevent execution if disabled mid-session.
+  source->AddBoolean("cwsReviewPromptingEnabled",
+                     base::FeatureList::IsEnabled(
+                         extensions_features::kCWSReviewPromptingNativeUI) &&
+                         profile->IsRegularProfile() &&
+                         profile->GetPrefs()->GetBoolean(
+                             prefs::kExtensionReviewPromptsAllowed));
   source->AddBoolean(kShowActivityLogKey,
                      base::CommandLine::ForCurrentProcess()->HasSwitch(
                          ::switches::kEnableExtensionActivityLogging));
@@ -501,6 +522,9 @@ content::WebUIDataSource* CreateAndAddExtensionsSource(Profile* profile,
 #if BUILDFLAG(IS_ANDROID)
   source->AddResourcePath("images/product_logo.png",
                           webui::CurrentChannelLogoResourceId());
+  // Vivaldi VAB-13401
+  source->AddLocalizedString("vivaldiMobileDisclaimer",
+                             IDS_VIVALDI_EXTENSIONS_MOBILE_DISCLAIMER);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -585,7 +609,7 @@ ExtensionsUI::ExtensionsUI(content::WebUI* web_ui)
 ExtensionsUI::~ExtensionsUI() = default;
 
 // static
-base::RefCountedMemory* ExtensionsUI::GetFaviconResourceBytes(
+scoped_refptr<base::RefCountedMemory> ExtensionsUI::GetFaviconResourceBytes(
     ui::ResourceScaleFactor scale_factor) {
   ui::ResourceBundle& rb = ui::ResourceBundle::GetSharedInstance();
   return rb.LoadDataResourceBytesForScale(IDR_EXTENSIONS_FAVICON, scale_factor);

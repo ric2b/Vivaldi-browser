@@ -10,26 +10,30 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
+#include "chrome/browser/ui/views/bubble/webui_bubble_reopen_suppressor.h"
+#include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
 #include "components/browser_apis/ui_controllers/toolbar/icon_handle.h"
 #include "ui/views/controls/button/button.h"
 
-class Browser;
 class AvatarToolbarButtonStateManager;
 class WebUIToolbarControlDelegate;
 class AvatarToolbarButtonTestAccessor;
 
 // WebUIAvatarToolbarButton implements C++-side functionality for the
 // WebUI-based implementation of the avatar button in the toolbar.
-class WebUIAvatarToolbarButton : public AvatarToolbarButtonInterface {
+class WebUIAvatarToolbarButton : public AvatarToolbarButtonInterface,
+                                 public ProfileMenuCoordinator::Observer {
  public:
-  WebUIAvatarToolbarButton(WebUIToolbarControlDelegate* delegate,
-                           Browser* browser);
+  explicit WebUIAvatarToolbarButton(WebUIToolbarControlDelegate* delegate);
   WebUIAvatarToolbarButton(const WebUIAvatarToolbarButton&) = delete;
   WebUIAvatarToolbarButton& operator=(const WebUIAvatarToolbarButton&) = delete;
   ~WebUIAvatarToolbarButton() override;
 
   void Initialize();
+  void OnClicked(bool is_pointer_interaction);
+  void OnMousePressed();
   void SetAvatarButtonHovered(bool hovered);
   void SetAvatarButtonFocused(bool focused);
 
@@ -65,12 +69,15 @@ class WebUIAvatarToolbarButton : public AvatarToolbarButtonInterface {
   void ClearActiveStateForTesting() override;
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   void ForceShowingPromoForTesting() override;
-  bool GetStateAndFireSignedOutTriggerDelayTimerForTesting() override;
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
   bool is_initialized() const { return is_initialized_; }
 
   void NotifyIPHPromoChanged(bool has_promo);
+
+  // ProfileMenuCoordinator::Observer:
+  void OnProfileMenuShown(views::Widget* widget) override;
+  void OnProfileMenuCoordinatorDestroyed() override;
 
  private:
   // Used by tests to access the private state_manager_ for verification and
@@ -79,12 +86,20 @@ class WebUIAvatarToolbarButton : public AvatarToolbarButtonInterface {
   void UpdateState();
   void UpdateAccessibilityLabel();
   void AnnounceInternal(std::u16string text);
+  void EnsureProfileMenuCoordinatorObserved();
   base::OnceCallback<void(std::u16string)> announce_callback_for_testing_;
 
   const raw_ptr<WebUIToolbarControlDelegate> delegate_;
 
   // May be null.
   std::unique_ptr<AvatarToolbarButtonStateManager> state_manager_;
+
+  // Helper to prevent mouse clicks from immediately reopening a bubble that was
+  // just closed.
+  WebUIBubbleReopenSuppressor reopen_suppressor_;
+  base::ScopedObservation<ProfileMenuCoordinator,
+                          ProfileMenuCoordinator::Observer>
+      profile_menu_observation_{this};
 
   bool is_initialized_ = false;
   bool hovered_ = false;

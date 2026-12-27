@@ -83,6 +83,9 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
+// Vivaldi
+import org.vivaldi.browser.extensions.VivaldiExtensionNotifications;
+
 /**
  * Provides the ability for the NotificationPlatformBridgeAndroid to talk to the Android platform
  * notification system.
@@ -358,6 +361,9 @@ public class NotificationPlatformBridge {
             int actionIndex =
                     intent.getIntExtra(
                             NotificationConstants.EXTRA_NOTIFICATION_INFO_ACTION_INDEX, -1);
+            // Vivaldi VAB-13838
+            VivaldiExtensionNotifications.onNotificationClicked(
+                    attributes.notificationType, actionIndex);
             sInstance.onNotificationClicked(attributes, actionIndex, getNotificationReply(intent));
             return true;
         } else if (NotificationConstants.ACTION_CLOSE_NOTIFICATION.equals(intent.getAction())) {
@@ -514,7 +520,11 @@ public class NotificationPlatformBridge {
      * @param actionIndex The zero-based index of the action button, or -1 if not applicable.
      */
     static Uri makeIntentData(String notificationId, String origin, int actionIndex) {
-        return Uri.parse(origin).buildUpon().fragment(notificationId + "," + actionIndex).build();
+        return Uri.parse(origin)
+                .buildUpon()
+                .appendPath(notificationId)
+                .appendQueryParameter("actionIndex", String.valueOf(actionIndex))
+                .build();
     }
 
     /**
@@ -572,7 +582,7 @@ public class NotificationPlatformBridge {
         intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         return PendingIntentProvider.getBroadcast(
                 context,
-                PENDING_INTENT_REQUEST_CODE,
+                actionIndex >= 0 ? actionIndex : PENDING_INTENT_REQUEST_CODE,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT,
                 mutable);
@@ -801,7 +811,7 @@ public class NotificationPlatformBridge {
 
         ChromeWebApkHost.checkChromeBacksWebApkAsync(
                 webApkPackage,
-                (doesBrowserBackWebApk, browserPackageName) -> {
+                (doesBrowserBackWebApk, _) -> {
                     try {
                         future.complete(doesBrowserBackWebApk ? webApkPackage : "");
                     } catch (Throwable t) {
@@ -850,12 +860,6 @@ public class NotificationPlatformBridge {
                         identifyingAttributes.webApkPackage);
         // Record whether it's known whether notifications can be shown to the user at all.
         NotificationSystemStatusUtil.recordAppNotificationStatusHistogram();
-
-        if (image != null) {
-            RecordHistogram.recordCount100000Histogram(
-                    "Notifications.Android.ImageMemorySizeInKB",
-                    image.getAllocationByteCount() / 1000);
-        }
 
         NotificationBuilderBase notificationBuilder =
                 prepareNotificationBuilder(
@@ -1300,8 +1304,7 @@ public class NotificationPlatformBridge {
             String action) {
         PendingIntentProvider reportIntentProvider =
                 makePendingIntent(identifyingAttributes, action, /* actionIndex= */ -1, false);
-        @NotificationUmaTracker.ActionType
-        int umaActionType = NotificationUmaTracker.ActionType.UNKNOWN;
+        @NotificationUmaTracker.ActionType int umaActionType;
         switch (action) {
             case ACTION_REPORT_AS_SAFE:
                 umaActionType = NotificationUmaTracker.ActionType.REPORT_AS_SAFE;
@@ -1400,17 +1403,11 @@ public class NotificationPlatformBridge {
                             ContextUtils.getApplicationContext(), scopeUrl);
             if (webApkPackageFound != null) {
                 WebApkIdentityServiceClient.CheckBrowserBacksWebApkCallback callback =
-                        new WebApkIdentityServiceClient.CheckBrowserBacksWebApkCallback() {
-                            @Override
-                            public void onChecked(
-                                    boolean doesBrowserBackWebApk,
-                                    @Nullable String backingBrowser) {
+                        (doesBrowserBackWebApk, _) ->
                                 closeNotificationInternal(
                                         notificationId,
                                         doesBrowserBackWebApk ? webApkPackageFound : null,
                                         scopeUrl);
-                            }
-                        };
                 ChromeWebApkHost.checkChromeBacksWebApkAsync(webApkPackageFound, callback);
                 return;
             }
@@ -1734,7 +1731,6 @@ public class NotificationPlatformBridge {
                                 identifyingAttributes.origin,
                                 identifyingAttributes.profileId,
                                 identifyingAttributes.incognito);
-                return;
         }
     }
 
@@ -1875,7 +1871,7 @@ public class NotificationPlatformBridge {
                 boolean incognito,
                 @JniType("std::string") String webApkPackage,
                 int actionIndex,
-                @Nullable String reply);
+                @JniType("std::optional<std::u16string>") @Nullable String reply);
 
         void onNotificationClosed(
                 long nativeNotificationPlatformBridgeAndroid,

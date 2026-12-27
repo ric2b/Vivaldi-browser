@@ -35,10 +35,10 @@
 #include <utility>
 
 #include "src/tint/lang/core/enums.h"
+#include "src/tint/lang/core/ir/array_count.h"
 #include "src/tint/lang/core/ir/builder.h"
 #include "src/tint/lang/core/ir/control_instruction.h"
 #include "src/tint/lang/core/ir/module.h"
-#include "src/tint/lang/core/ir/type/array_count.h"
 #include "src/tint/lang/core/type/binding_array.h"
 #include "src/tint/lang/core/type/builtin_structs.h"
 #include "src/tint/lang/core/type/depth_multisampled_texture.h"
@@ -544,6 +544,10 @@ struct Decoder {
             results.Push(ValueAs<ir::InstructionResult>(id));
         }
         inst_out->SetResults(std::move(results));
+
+        if (inst_in.has_alignment()) {
+            inst_out->SetAlignment(inst_in.alignment());
+        }
 
         if (inst_in.has_break_if()) {
             auto num_next_iter_values = inst_in.break_if().num_next_iter_values();
@@ -1146,9 +1150,6 @@ struct Decoder {
             err_ << "invalid subtype for subgroup matrix\n";
             return mod_out_.Types().invalid();
         }
-        if (el_ty->IsAnyOf<core::type::I8, core::type::U8>()) {
-            mod_out_.properties.Add(core::ir::Property::kAllow8BitIntegers);
-        }
         return mod_out_.Types().subgroup_matrix(kind, el_ty, subgroup_matrix.columns(),
                                                 subgroup_matrix.rows());
     }
@@ -1511,11 +1512,6 @@ struct Decoder {
             err_ << "cannot create a splat of type " << type->FriendlyName() << "\n";
             return b.InvalidConstant()->Value();
         }
-        if (DAWN_UNLIKELY(num_elements > internal_limits::kMaxArrayConstructorElements)) {
-            err_ << "array constructor has excessive number of elements (>"
-                 << internal_limits::kMaxArrayConstructorElements << ")\n";
-            return b.InvalidConstant()->Value();
-        }
         auto* value = ConstantValue(splat_in.elements());
         for (uint32_t i = 0; i < num_elements; i++) {
             auto* el_type = type->Element(i);
@@ -1605,6 +1601,11 @@ struct Decoder {
     }
 
     core::Majorness Majorness(pb::Majorness in) {
+        if (!Majorness_IsValid(in)) {
+            err_ << "invalid majorness, " << std::to_string(in) << "\n";
+            return core::Majorness::kUndefined;
+        }
+
         switch (in) {
             case pb::Majorness::row_major:
                 return core::Majorness::kRowMajor;
@@ -2046,6 +2047,8 @@ struct Decoder {
                 return core::BuiltinFn::kMix;
             case pb::BuiltinFn::modf:
                 return core::BuiltinFn::kModf;
+            case pb::BuiltinFn::mul_sat:
+                return core::BuiltinFn::kMulSat;
             case pb::BuiltinFn::normalize:
                 return core::BuiltinFn::kNormalize;
             case pb::BuiltinFn::pack2x16_float:

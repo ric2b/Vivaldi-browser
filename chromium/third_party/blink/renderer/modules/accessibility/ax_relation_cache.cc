@@ -252,17 +252,25 @@ void AXRelationCache::CheckElementWasProcessed(Element& element) {
 #endif  // AX_FAIL_FAST_BUILD()
 
 void AXRelationCache::ProcessUpdatesWithCleanLayout() {
-  HashSet<DOMNodeId> old_owner_axids_to_update;
-  old_owner_axids_to_update.swap(owner_axids_to_update_);
+  while (!owner_axids_to_update_.empty()) {
+    HashSet<DOMNodeId> old_owner_axids_to_update;
+    old_owner_axids_to_update.swap(owner_axids_to_update_);
 
-  for (DOMNodeId aria_owner_axid : old_owner_axids_to_update) {
-    AXObject* obj = ObjectFromAXID(aria_owner_axid);
-    if (obj) {
-      UpdateAriaOwnsWithCleanLayout(obj);
+    for (DOMNodeId aria_owner_axid : old_owner_axids_to_update) {
+      AXObject* obj = ObjectFromAXID(aria_owner_axid);
+      if (!obj) {
+        owner_axids_to_update_.erase(aria_owner_axid);
+        continue;
+      }
+
+      if (!UpdateAriaOwnsWithCleanLayout(obj)) {
+        // Processing can requeue the same owner even when its validated mapping
+        // is unchanged. Drop only that redundant self-requeue; other owners
+        // queued while processing remain pending.
+        owner_axids_to_update_.erase(aria_owner_axid);
+      }
     }
   }
-
-  owner_axids_to_update_.clear();
 }
 
 void AXRelationCache::QueueOwnerToUpdate(AXObject* owner) {
@@ -331,7 +339,9 @@ AXObject* AXRelationCache::ValidatedAriaOwner(const AXObject* child) {
   if (!owner || IsValidOwnsRelation(owner, *child->GetNode())) {
     return owner;
   }
-  RemoveOwnedRelation(child->AXObjectID());
+  AXID child_axid = child->AXObjectID();
+  RemoveOwnedRelation(child_axid);
+  MaybeRestoreParentOfOwnedChild(child_axid);
   return nullptr;
 }
 
@@ -792,8 +802,9 @@ void AXRelationCache::MapOwnedChildrenWithCleanLayout(
   DCHECK(!owner->IsDetached());
   for (AXID added_child_id : child_ids) {
     AXObject* added_child = ObjectFromAXID(added_child_id);
-    DCHECK(added_child);
-    DCHECK(!added_child->IsDetached());
+    if (!added_child || added_child->IsDetached()) {
+      continue;
+    }
 
     // Invalidating ensures that cached "included in tree" state is recomputed
     // on objects with changed ownership -- owned children must always be
@@ -808,7 +819,7 @@ void AXRelationCache::MapOwnedChildrenWithCleanLayout(
     AXObject* original_parent = added_child->ParentObjectIfPresent();
     if (original_parent != owner) {
       if (original_parent) {
-        added_child->DetachFromParent();
+        added_child->DetachFromParentNoNotify();
       }
       added_child->SetParent(const_cast<AXObject*>(owner));
       if (original_parent) {
@@ -841,6 +852,7 @@ void AXRelationCache::MapOwnedChildrenWithCleanLayout(
     if (added_child->ChildrenNeedToUpdateCachedValues()) {
       object_cache_->RemoveSubtree(added_child->GetNode(),
                                    /*remove_root*/ false);
+      added_child->UpdateChildrenIfNecessary();
     }
   }
 }
@@ -899,15 +911,22 @@ void AXRelationCache::ValidatedAriaOwnedChildren(
   }
 }
 
-void AXRelationCache::UpdateAriaOwnsWithCleanLayout(AXObject* owner,
+bool AXRelationCache::UpdateAriaOwnsWithCleanLayout(AXObject* owner,
                                                     bool force) {
   CHECK(!object_cache_->IsFrozen());
   DCHECK(owner);
   Element* element = owner->GetElement();
   if (!element)
-    return;
+    return false;
 
   DCHECK(!element->GetDocument().NeedsLayoutTreeUpdateForNode(*element));
+
+  Vector<AXID> previously_owned_child_ids;
+  auto previous_mapping =
+      aria_owner_to_children_mapping_.find(owner->AXObjectID());
+  if (previous_mapping != aria_owner_to_children_mapping_.end()) {
+    previously_owned_child_ids = previous_mapping->value;
+  }
 
   // A refresh can occur even if not a valid owner, because the old object
   // that |owner| is replacing may have previously been a valid owner. In this
@@ -918,7 +937,7 @@ void AXRelationCache::UpdateAriaOwnsWithCleanLayout(AXObject* owner,
     // aria-owns is empty, or the object is not a valid owner. This protects
     // from ending up with a previous owner containing invalid children.
     ChildrenChangedWithCleanLayout(owner);
-    return;
+    return false;
   }
 
   HeapVector<Member<AXObject>> owned_children;
@@ -991,6 +1010,13 @@ void AXRelationCache::UpdateAriaOwnsWithCleanLayout(AXObject* owner,
   // Update the internal validated mapping of owned children. This will
   // fire an event if the mapping has changed.
   UpdateAriaOwnerToChildrenMappingWithCleanLayout(owner, owned_children, force);
+
+  auto updated_mapping =
+      aria_owner_to_children_mapping_.find(owner->AXObjectID());
+  if (updated_mapping == aria_owner_to_children_mapping_.end()) {
+    return !previously_owned_child_ids.empty();
+  }
+  return previously_owned_child_ids != updated_mapping->value;
 }
 
 void AXRelationCache::UpdateAriaOwnerToChildrenMappingWithCleanLayout(
@@ -1028,11 +1054,27 @@ void AXRelationCache::UpdateAriaOwnerToChildrenMappingWithCleanLayout(
   Vector<AXID> unparented_child_ids;
   UnmapOwnedChildrenWithCleanLayout(owner, previously_owned_child_ids,
                                     unparented_child_ids);
+
+  // Update the mapping from the owner to the list of child IDs first, so that
+  // if any child or its descendants are removed during
+  // MapOwnedChildrenWithCleanLayout (e.g. via RemoveSubtree),
+  // RemoveOwnedRelation() will find the owner in
+  // aria_owner_to_children_mapping_.
+  if (validated_owned_child_axids.empty()) {
+    aria_owner_to_children_mapping_.erase(owner->AXObjectID());
+  } else {
+    aria_owner_to_children_mapping_.Set(owner->AXObjectID(),
+                                        validated_owned_child_axids);
+  }
+
   MapOwnedChildrenWithCleanLayout(owner, validated_owned_child_axids);
 
 #if DCHECK_IS_ON()
   // Owned children must be in tree to avoid serialization issues.
   for (AXObject* child : validated_owned_children_result) {
+    if (!child || child->IsDetached()) {
+      continue;
+    }
     DCHECK(IsAriaOwned(child));
     DCHECK(child->ComputeIsIgnoredButIncludedInTree())
         << "Owned child not in tree: " << child
@@ -1040,14 +1082,6 @@ void AXRelationCache::UpdateAriaOwnerToChildrenMappingWithCleanLayout(
         << child->ComputeIsIgnoredButIncludedInTree();
   }
 #endif
-
-  // Finally, update the mapping from the owner to the list of child IDs.
-  if (validated_owned_child_axids.empty()) {
-    aria_owner_to_children_mapping_.erase(owner->AXObjectID());
-  } else {
-    aria_owner_to_children_mapping_.Set(owner->AXObjectID(),
-                                        validated_owned_child_axids);
-  }
 
   // Ensure that objects that have lost their parent have one, or that their
   // subtree is pruned if there is no available parent.
@@ -1068,7 +1102,7 @@ void AXRelationCache::UpdateAriaOwnerToChildrenMappingWithCleanLayout(
       AXObject* original_parent = ax_unparented->ParentObjectIfPresent();
 
       // Recompute the real parent .
-      ax_unparented->DetachFromParent();
+      ax_unparented->DetachFromParentNoNotify();
       MaybeRestoreParentOfOwnedChild(unparented_child_id);
 
       // Mark everything dirty so that the serializer sees all changes.
@@ -1263,11 +1297,15 @@ void AXRelationCache::UpdateRelatedTreeAfterChange(Element& element) {
 void AXRelationCache::UpdateRegisteredIdAttribute(Element& element,
                                                   DOMNodeId node_id) {
   const auto& id_attr = element.GetIdAttribute();
-  if (id_attr == g_null_atom) {
+  if (!element.isConnected() || id_attr == g_null_atom) {
     registered_id_attributes_.erase(node_id);
   } else {
     registered_id_attributes_.Set(node_id, id_attr);
   }
+}
+
+void AXRelationCache::RemoveRegisteredIdAttribute(DOMNodeId node_id) {
+  registered_id_attributes_.erase(node_id);
 }
 
 void AXRelationCache::UpdateRelatedText(Node* node) {
@@ -1403,7 +1441,7 @@ void AXRelationCache::RemoveAXID(AXID obj_id) {
     if (!object_cache_->IsDisposing()) {
       for (const auto& child_axid : child_axids) {
         if (AXObject* owned_child = ObjectFromAXID(child_axid)) {
-          owned_child->DetachFromParent();
+          owned_child->DetachFromParentNoNotify();
           CHECK(object_cache_->lifecycle().StateAllowsReparentingAXObjects())
               << "Removing owned child at a bad time, which leads to "
                  "parentless objects at a bad time: "
@@ -1412,7 +1450,6 @@ void AXRelationCache::RemoveAXID(AXID obj_id) {
         MaybeRestoreParentOfOwnedChild(child_axid);
       }
     }
-    registered_id_attributes_.erase(obj_id);
   }
 
   // Another id owned |obj_id|:
@@ -1464,7 +1501,7 @@ void AXRelationCache::RemoveOwnedRelation(AXID obj_id) {
       }
     }
     if (AXObject* owned_child = ObjectFromAXID(obj_id)) {
-      owned_child->DetachFromParent();
+      owned_child->DetachFromParentNoNotify();
     }
   }
 }

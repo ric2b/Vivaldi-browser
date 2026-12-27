@@ -35,6 +35,12 @@ import org.chromium.ui.widget.ViewRectProvider;
 import java.util.ArrayList;
 import java.util.List;
 
+// Vivaldi VAB-12623
+import org.chromium.base.Callback;
+import org.chromium.build.BuildConfig;
+
+import org.vivaldi.browser.common.VivaldiUrlConstants;
+
 /**
  * Mediator for the extensions menu. This class is responsible for listening to changes in the
  * extensions and updating the model accordingly.
@@ -52,6 +58,8 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
     private final ChromeAndroidTask mTask;
     private final Profile mProfile;
     private final TabCreator mTabCreator;
+    // Vivaldi VAB-12623
+    private final Callback<String> mOnExtensionItemClicked;
 
     /**
      * @param context The context to use.
@@ -76,12 +84,16 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
             PropertyModel mainPageModel,
             PropertyModel sitePermissionsPropertyModel,
             Runnable onDismissMenu,
+            // Vivaldi VAB-12623: invoked with the extension ID when a menu item
+            // is tapped, to execute the extension's action directly.
+            Callback<String> onExtensionItemClicked,
             Runnable onReady) {
         mActionModels = actionModels;
         mContext = context;
         mCurrentTabSupplier = currentTabSupplier;
         mOnDismissMenu = onDismissMenu;
         mOnReady = onReady;
+        mOnExtensionItemClicked = onExtensionItemClicked; // Vivaldi VAB-12623
         mTabCreator = tabCreator;
         mTask = task;
         mProfile = profile;
@@ -149,11 +161,22 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
 
     /** Called when the discover extensions button is clicked. */
     public void onDiscoverExtensionsClicked() {
+        // Vivaldi VAB-13696
+        if (BuildConfig.IS_VIVALDI) {
+            openUrlFromMenu(VivaldiUrlConstants.CHROME_WEBSTORE_EXTENSIONS_URL);
+            return;
+        } // End Vivaldi
         openUrlFromMenu(UrlConstants.CHROME_WEBSTORE_URL);
     }
 
     /** Called when the manage extensions button is clicked. */
     public void onManageExtensionsClicked() {
+        // Vivaldi VAB-13414: Extension management is exposed as
+        // vivaldi://extensions.
+        if (BuildConfig.IS_VIVALDI) {
+            openUrlFromMenu(VivaldiUrlConstants.VIVALDI_EXTENSIONS_URL);
+            return;
+        } // End Vivaldi
         openUrlFromMenu(UrlConstants.CHROME_EXTENSIONS_URL);
     }
 
@@ -162,6 +185,12 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
         assert getCurrentPage() == ExtensionsMenuProperties.Page.SITE_PERMISSIONS;
         String extensionId =
                 mSitePermissionsPageModel.get(SitePermissionsPageProperties.EXTENSION_ID);
+        // Vivaldi VAB-13414: Extension management is exposed as
+        // vivaldi://extensions.
+        if (BuildConfig.IS_VIVALDI) {
+            openUrlFromMenu(VivaldiUrlConstants.VIVALDI_EXTENSIONS_ID_URL + extensionId);
+            return;
+        } // End Vivaldi
         openUrlFromMenu(UrlConstants.CHROME_EXTENSIONS_ID_URL + extensionId);
     }
 
@@ -182,30 +211,31 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
     }
 
     /**
-     * Called when the native extensions menu model has changed. This method checks which page is
-     * currently visible and pulls the relevant data from native to update the UI.
+     * Called when the native extensions menu model has changed. This method navigates back to the
+     * main page if the site permissions page is open and pulls the relevant data from native to
+     * update the UI.
      */
     @Override
     public void onModelChanged() {
-        if (getCurrentPage() == ExtensionsMenuProperties.Page.MAIN) {
-            int optionalSection = mMenuBridge.getOptionalSection();
-            mMainPageModel.set(ExtensionsMenuProperties.OPTIONAL_SECTION_TYPE, optionalSection);
-
-            if (optionalSection == ExtensionsMenuTypes.OptionalSectionType.HOST_ACCESS_REQUESTS) {
-                mMainPageModel.set(
-                        ExtensionsMenuProperties.HOST_ACCESS_REQUESTS,
-                        mMenuBridge.getHostAccessRequests());
-            } else {
-                mMainPageModel.set(
-                        ExtensionsMenuProperties.HOST_ACCESS_REQUESTS, new ArrayList<>());
-            }
-
-            updateMenuEntries();
-        } else if (getCurrentPage() == ExtensionsMenuProperties.Page.SITE_PERMISSIONS) {
-            String extensionId =
-                    mSitePermissionsPageModel.get(SitePermissionsPageProperties.EXTENSION_ID);
-            updateSitePermissionsPage(extensionId);
+        if (getCurrentPage() == ExtensionsMenuProperties.Page.SITE_PERMISSIONS) {
+            // If the site permissions page is open, navigate back to the main page to
+            // ensure settings are not applied to an unexpected origin.
+            mMainPageModel.set(
+                    ExtensionsMenuProperties.CURRENT_PAGE, ExtensionsMenuProperties.Page.MAIN);
         }
+
+        int optionalSection = mMenuBridge.getOptionalSection();
+        mMainPageModel.set(ExtensionsMenuProperties.OPTIONAL_SECTION_TYPE, optionalSection);
+
+        if (optionalSection == ExtensionsMenuTypes.OptionalSectionType.HOST_ACCESS_REQUESTS) {
+            mMainPageModel.set(
+                    ExtensionsMenuProperties.HOST_ACCESS_REQUESTS,
+                    mMenuBridge.getHostAccessRequests());
+        } else {
+            mMainPageModel.set(ExtensionsMenuProperties.HOST_ACCESS_REQUESTS, new ArrayList<>());
+        }
+
+        updateMenuEntries();
     }
 
     @Override
@@ -265,10 +295,9 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
             return;
         }
 
-        // Return to the main page when extension is removed and had the site permissions page
-        // opened.
-        mMainPageModel.set(
-                ExtensionsMenuProperties.CURRENT_PAGE, ExtensionsMenuProperties.Page.MAIN);
+        // Return to the main page and refresh the menu entries when an extension with the site
+        // permissions page opened is removed.
+        onModelChanged();
     }
 
     @Override
@@ -383,10 +412,21 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
         PropertyModel model =
                 new PropertyModel.Builder(ExtensionsMenuItemProperties.ALL_KEYS)
                         .with(ExtensionsMenuItemProperties.EXTENSION_ID, entry.id)
+                        // Vivaldi VAB-12623: tapping the item executes the action.
+                        .with(
+                                ExtensionsMenuItemProperties.ON_CLICK_LISTENER,
+                                (view) -> mOnExtensionItemClicked.onResult(entry.id))
                         .with(
                                 ExtensionsMenuItemProperties.CONTEXT_MENU_BUTTON_ON_CLICK,
                                 (view) ->
                                         onContextMenuButtonClicked((ListMenuButton) view, entry.id))
+                        // Vivaldi VAB-13378: long pressing the item opens its context menu.
+                        .with(
+                                ExtensionsMenuItemProperties.ON_LONG_CLICK_LISTENER,
+                                (view) -> {
+                                    onContextMenuButtonClicked((ListMenuButton) view, entry.id);
+                                    return true;
+                                })
                         .with(
                                 ExtensionsMenuItemProperties.PRIMARY_ACTION_ON_CLICK,
                                 (view) -> mMenuBridge.executeAction(entry.id))
@@ -433,12 +473,12 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
     private void onSitePermissionsButtonClicked(String extensionId) {
         mSitePermissionsPageModel.set(SitePermissionsPageProperties.EXTENSION_ID, extensionId);
 
-        updateSitePermissionsPage(extensionId);
-
-        // Set current page to site permissions page.
-        mMainPageModel.set(
-                ExtensionsMenuProperties.CURRENT_PAGE,
-                ExtensionsMenuProperties.Page.SITE_PERMISSIONS);
+        if (updateSitePermissionsPage(extensionId)) {
+            // Set current page to site permissions page.
+            mMainPageModel.set(
+                    ExtensionsMenuProperties.CURRENT_PAGE,
+                    ExtensionsMenuProperties.Page.SITE_PERMISSIONS);
+        }
     }
 
     private void openUrlFromMenu(String url) {
@@ -541,14 +581,16 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
      * Updates the site permissions page for the given extension.
      *
      * @param extensionId The ID of the extension to show permissions for.
+     * @return Whether the site permissions page was successfully updated.
      */
-    private void updateSitePermissionsPage(String extensionId) {
+    private boolean updateSitePermissionsPage(String extensionId) {
         ExtensionsMenuTypes.ExtensionSitePermissionsState sitePermissionsState =
                 mMenuBridge.getExtensionSitePermissionsState(extensionId);
         if (sitePermissionsState == null) {
             mMainPageModel.set(
                     ExtensionsMenuProperties.CURRENT_PAGE, ExtensionsMenuProperties.Page.MAIN);
-            return;
+            onModelChanged();
+            return false;
         }
 
         mSitePermissionsPageModel.set(
@@ -577,6 +619,7 @@ class ExtensionsMenuMediator implements Destroyable, ExtensionsMenuBridge.Observ
                 SitePermissionsPageProperties.SHOW_REQUESTS_TOGGLE_CLICK_LISTENER,
                 (buttonView, isChecked) ->
                         mMenuBridge.onShowRequestsTogglePressed(extensionId, isChecked));
+        return true;
     }
 
     /** Updates the zero state visibility. */

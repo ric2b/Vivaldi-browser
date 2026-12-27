@@ -371,6 +371,8 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="ViaSmds"/>
 </enum>
 
+<!-- LINT.IfChange(ESimSetupFlowResult) -->
+
 <enum name="ESimSetupFlowResult">
   <int value="0" label="SUCCESS"/>
   <int value="1" label="INSTALL_FAIL"/>
@@ -381,6 +383,8 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="CANCELLED_NO_PROFILES"/>
   <int value="7" label="NO_NETWORK"/>
 </enum>
+
+<!-- LINT.ThenChange(//ash/webui/common/resources/cellular_setup/esim_flow_ui.ts:EsimSetupFlowResult) -->
 
 <enum name="ESimUserInstallMethod">
   <int value="0" label="ViaSmds"/>
@@ -1181,6 +1185,15 @@ chromium-metrics-reviews@google.com.
   <int value="20" label="OWE"/>
 </enum>
 
+<!-- LINT.IfChange(NetworkServiceClearHttpCacheMode) -->
+
+<enum name="NetworkServiceClearHttpCacheMode">
+  <int value="0" label="Physical"/>
+  <int value="1" label="Logical"/>
+</enum>
+
+<!-- LINT.ThenChange(//services/network/network_context.h:ClearHttpCacheMode) -->
+
 <enum name="NetworkServiceCorsPreflightMethodAllowed">
   <int value="0" label="Both Disallowed"/>
   <int value="1" label="Only normalized_method allowed"/>
@@ -1452,7 +1465,7 @@ chromium-metrics-reviews@google.com.
   <int value="27" label="keepalive"/>
   <int value="28" label="browsing_topics"/>
   <int value="29" label="ad_auction_headers (deprecated)"/>
-  <int value="30" label="shared_storage_writable_eligible"/>
+  <int value="30" label="shared_storage_writable_eligible (deprecated)"/>
   <int value="31" label="has_user_gesture"/>
   <int value="32" label="enable_load_timing"/>
   <int value="33" label="enable_upload_progress"/>
@@ -1491,9 +1504,13 @@ chromium-metrics-reviews@google.com.
   <int value="66" label="client_side_content_decoding_enabled"/>
   <int value="67" label="allow_unsafe_redirect_schemes (deprecated)"/>
   <int value="68" label="is_reload_navigation"/>
+  <int value="69" label="revalidation_etag"/>
+  <int value="70" label="revalidation_last_modified"/>
 </enum>
 
 <!-- LINT.ThenChange(//services/network/prefetch_matches.cc:FieldsForUma) -->
+
+<!-- LINT.IfChange(PSimSetupFlowResult) -->
 
 <enum name="PSimSetupFlowResult">
   <int value="0" label="SUCCESS"/>
@@ -1503,9 +1520,10 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="CANCELLED_CARRIER_PORTAL"/>
   <int value="5" label="CANCELLED_PORTAL_ERROR"/>
   <int value="6" label="CARRIER_PORTAL_TIMEOUT"/>
-  <int value="7" label="TIMEOUT_FINISH_ACTIVATION"/>
-  <int value="8" label="NETWORK_ERROR"/>
+  <int value="7" label="NETWORK_ERROR"/>
 </enum>
+
+<!-- LINT.ThenChange(//ash/webui/common/resources/cellular_setup/psim_flow_ui.ts:PsimSetupFlowResult) -->
 
 <enum name="RegulatoryDomain">
   <int value="1" label="00"/>

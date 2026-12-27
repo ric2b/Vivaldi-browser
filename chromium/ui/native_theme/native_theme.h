@@ -383,6 +383,15 @@ class COMPONENT_EXPORT(NATIVE_THEME) NativeTheme {
   static NativeTheme* GetInstanceForNativeUi();
   static NativeTheme* GetInstanceForWeb();
 
+  // A process-wide preferred color scheme that takes precedence over the
+  // `OsSettingsProvider` value, e.g. for an application-level light/dark
+  // setting. Initially kDark if `switches::kForceDarkMode` is present and unset
+  // otherwise. Changing it notifies observers of every instance that observes
+  // OS setting changes.
+  static void SetPreferredColorSchemeOverride(
+      std::optional<PreferredColorScheme> color_scheme);
+  static std::optional<PreferredColorScheme> GetPreferredColorSchemeOverride();
+
   // Convenience methods to scale a width/radius by a zoom factor.
   static float AdjustBorderWidthByZoom(float border_width, float zoom_level);
   static float AdjustBorderRadiusByZoom(Part part,
@@ -536,12 +545,12 @@ class COMPONENT_EXPORT(NATIVE_THEME) NativeTheme {
     caret_blink_interval_ = caret_blink_interval;
   }
 
+  size_t system_color_version() const { return system_color_version_; }
+  void IncrementSystemColorVersion() { ++system_color_version_; }
+
  protected:
   explicit NativeTheme(SystemTheme system_theme = SystemTheme::kDefault);
   virtual ~NativeTheme();
-
-  // Whether dark mode is forced via command-line flag.
-  static bool IsForcedDarkMode();
 
   // Whether high contrast is forced via command-line flag.
   static bool IsForcedHighContrast();
@@ -594,6 +603,7 @@ class COMPONENT_EXPORT(NATIVE_THEME) NativeTheme {
   bool CalculateUseOverlayScrollbar() const;
 
   base::CallbackListSubscription os_settings_changed_subscription_;
+  base::CallbackListSubscription color_scheme_override_subscription_;
   base::CallbackListSubscription update_delay_subscription_;
   // TODO(crbug.com/484371187): Investigate if reentrancy can be removed.
   base::ObserverList<
@@ -615,6 +625,7 @@ class COMPONENT_EXPORT(NATIVE_THEME) NativeTheme {
   ColorProviderKey::UserColorSource preferred_color_source_ =
       ColorProviderKey::UserColorSource::kAccent;
   base::TimeDelta caret_blink_interval_;
+  size_t system_color_version_ = 0;
 
   raw_ptr<NativeTheme> associated_web_instance_ = nullptr;
 

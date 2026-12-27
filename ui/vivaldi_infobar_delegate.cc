@@ -4,6 +4,7 @@
 
 #include "base/check_op.h"
 #include "base/strings/utf_string_conversions.h"
+#include "browser/vivaldi_browser_finder.h"
 #include "build/build_config.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "components/infobars/content/content_infobar_manager.h"
@@ -27,6 +28,11 @@ void VivaldiInfoBarDelegate::Create(
 void VivaldiInfoBarDelegate::CreateForVivaldi(
     infobars::ContentInfoBarManager* infobar_manager,
     VivaldiInfoBarDelegate::SpawnParams spawn_params) {
+  // VB-132371 - web proxy bars only render in Vivaldi web UI windows.
+  if (!vivaldi::IsVivaldiWebUIHosted(infobar_manager->web_contents())) {
+    Create(infobar_manager, std::move(spawn_params));
+    return;
+  }
   std::unique_ptr<vivaldi::ConfirmInfoBarWebProxy> infobar =
       std::make_unique<vivaldi::ConfirmInfoBarWebProxy>(
           std::unique_ptr<ConfirmInfoBarDelegate>(

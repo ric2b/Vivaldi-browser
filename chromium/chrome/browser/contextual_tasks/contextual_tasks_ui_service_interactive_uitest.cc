@@ -2,32 +2,41 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
+
 #include "base/check_deref.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
+#include "chrome/browser/contextual_search/contextual_search_service_factory.h"
+#include "chrome/browser/contextual_search/contextual_search_web_contents_helper.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_composebox_handler.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/tab_list/tab_list_interface_observer.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
+#include "components/contextual_search/contextual_search_service.h"
+#include "components/contextual_search/contextual_search_session_handle.h"
 #include "components/contextual_tasks/public/contextual_tasks_service.h"
 #include "components/contextual_tasks/public/features.h"
+#include "components/lens/contextual_input.h"
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_id.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
@@ -140,6 +149,113 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksUiServiceInteractiveUiTest,
   histogram_tester.ExpectUniqueSample("ContextualTasks.ActiveTasksCount", 1, 1);
   histogram_tester.ExpectUniqueSample("ContextualTasks.Session.Completed", true,
                                       1);
+}
+
+class ContextualTasksUiServiceSidePanelNavigationInteractiveUiTest
+    : public InteractiveBrowserTest,
+      public testing::WithParamInterface<bool> {
+ public:
+  ContextualTasksUiServiceSidePanelNavigationInteractiveUiTest() {
+    std::vector<base::test::FeatureRef> enabled_features = {
+        kContextualTasks, kContextualTasksForceEntryPointEligibility};
+    std::vector<base::test::FeatureRef> disabled_features;
+    if (GetParam()) {
+      enabled_features.push_back(kContextualTasksRearchitecture);
+    } else {
+      disabled_features.push_back(kContextualTasksRearchitecture);
+    }
+    scoped_feature_list_.InitWithFeatures(enabled_features, disabled_features);
+  }
+
+  bool IsRearchitectureEnabled() const { return GetParam(); }
+
+ protected:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ContextualTasksUiServiceSidePanelNavigationInteractiveUiTest,
+    testing::Bool(),
+    [](const testing::TestParamInfo<bool>& info) {
+      return info.param ? "RearchitectureEnabled" : "RearchitectureDisabled";
+    });
+
+// This tests the following CUJ:
+//  (1) User opens the Contextual Tasks side panel for an active task.
+//  (2) Navigation to a non-HTTP/HTTPS URL (e.g. file://) is not handled or
+//  routed to the tab strip.
+//  (3) Side panel WebContents initiates a navigation to an external HTTP/HTTPS
+//  URL.
+//  (4) Navigation is intercepted and handled by ContextualTasksUiService.
+//  (5) A new tab is created in the browser tab strip for the external URL.
+IN_PROC_BROWSER_TEST_P(
+    ContextualTasksUiServiceSidePanelNavigationInteractiveUiTest,
+    SidePanelNavigation_ExternalLink_RoutesToTabStrip) {
+  // Disable side panel animations to make test deterministic.
+  SidePanelUI::From(browser())->DisableAnimationsForTesting();
+
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  ContextualTasksUiService* service =
+      ContextualTasksUiServiceFactory::GetForBrowserContext(
+          browser()->GetProfile());
+  ASSERT_TRUE(service);
+  ASSERT_TRUE(contextual_tasks_service);
+
+  const GURL initial_search_url("https://www.google.com/search?q=test");
+  int initial_tab_count = TabListInterface::From(browser())->GetTabCount();
+  const GURL external_url("https://example.com/article");
+
+  ContextualTasksPanelController* coordinator =
+      ContextualTasksPanelController::From(browser());
+
+  RunTestSequence(
+      Do([&]() {
+        service->StartTaskUiInSidePanel(browser(),
+                                        browser()->GetActiveTabInterface(),
+                                        initial_search_url, nullptr);
+      }),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId), Do([&]() {
+        EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask());
+        content::WebContents* panel_contents =
+            coordinator->GetActiveWebContents();
+        ASSERT_TRUE(panel_contents);
+
+        // Verify that navigating to a non-HTTP(S) URL (e.g. file://) does not
+        // open a tab in the browser tab strip.
+        const GURL file_url("file:///path/to/test.pdf");
+        EXPECT_TRUE(content::ExecJs(
+            panel_contents,
+            content::JsReplace("window.open($1, '_blank');", file_url)));
+        EXPECT_EQ(TabListInterface::From(browser())->GetTabCount(),
+                  initial_tab_count);
+
+        // Emulate clicking a link in the side panel via window.open.
+        EXPECT_TRUE(content::ExecJs(
+            panel_contents,
+            content::JsReplace("window.open($1, '_blank');", external_url)));
+      }),
+      // Verify tab strip behavior based on whether rearchitecture is enabled.
+      Check([&]() {
+        if (IsRearchitectureEnabled()) {
+          return base::test::RunUntil([&]() {
+            return TabListInterface::From(browser())->GetTabCount() ==
+                   initial_tab_count + 1;
+          });
+        }
+        return TabListInterface::From(browser())->GetTabCount() ==
+               initial_tab_count;
+      }),
+      Check([&]() {
+        if (IsRearchitectureEnabled()) {
+          return TabListInterface::From(browser())
+                     ->GetActiveTab()
+                     ->GetContents()
+                     ->GetVisibleURL() == external_url;
+        }
+        return true;
+      }));
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualTasksUiServiceInteractiveUiTest,
@@ -422,6 +538,56 @@ IN_PROC_BROWSER_TEST_F(
       contextual_tasks_service->GetContextualTaskForTab(tab2_id)->GetTaskId());
 }
 
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksUiServiceInteractiveUiTest,
+    OnTaskChanged_ActiveTabSwitchedToUnrelatedTab_PreservesOldTaskTabsAffiliation) {
+  // Add two new tabs.
+  chrome::AddTabAt(browser(), GURL(chrome::kChromeUISettingsURL), -1, true);
+  chrome::AddTabAt(browser(), GURL(chrome::kChromeUIHistoryURL), -1, true);
+
+  contextual_tasks::ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  ContextualTasksUiService* service =
+      ContextualTasksUiServiceFactory::GetForBrowserContext(
+          browser()->GetProfile());
+  ASSERT_TRUE(service);
+
+  // Create two tasks.
+  ContextualTask task1 = contextual_tasks_service->CreateTask();
+  ContextualTask task2 = contextual_tasks_service->CreateTask();
+
+  // Associate only the first tab (index 1) with task1.
+  content::WebContents* tab1_contents =
+      TabListInterface::From(browser())->GetTab(1)->GetContents();
+  content::WebContents* tab2_contents =
+      TabListInterface::From(browser())->GetTab(2)->GetContents();
+  SessionID tab1_id = sessions::SessionTabHelper::IdForTab(tab1_contents);
+  SessionID tab2_id = sessions::SessionTabHelper::IdForTab(tab2_contents);
+  contextual_tasks_service->AssociateTabWithTask(task1.GetTaskId(), tab1_id);
+
+  // Activate the second tab (index 2), simulating the user switching to an
+  // unrelated tab while the task change was in-flight.
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(2)->GetHandle());
+  EXPECT_EQ(2, TabListInterface::From(browser())->GetActiveIndex());
+
+  // Call OnTaskChanged for task1 -> task2.
+  auto dummy_web_contents = content::WebContents::Create(
+      content::WebContents::CreateParams(browser()->GetProfile()));
+  service->OnTaskChanged(browser(), dummy_web_contents.get(), task1.GetTaskId(),
+                         task2.GetTaskId(), /*is_shown_in_tab=*/false);
+
+  // Verify that tab 1 is now associated with task2.
+  EXPECT_EQ(
+      task2.GetTaskId(),
+      contextual_tasks_service->GetContextualTaskForTab(tab1_id)->GetTaskId());
+
+  // Verify that tab 2 (active during OnTaskChanged) is not associated with
+  // task2.
+  EXPECT_FALSE(
+      contextual_tasks_service->GetContextualTaskForTab(tab2_id).has_value());
+}
+
 IN_PROC_BROWSER_TEST_F(ContextualTasksUiServiceInteractiveUiTest,
                        OnTaskChanged_WithInvalidTaskId) {
   // Add two new tabs.
@@ -599,6 +765,123 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksUiServiceInteractiveUiTest,
       }));
 }
 
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksUiServiceInteractiveUiTest,
+    StartTaskUiInSidePanel_MultipleContextTabs_SidePanelAttachesToAllContextTabs) {
+  // Disable side panel animations to make test deterministic.
+  SidePanelUI::From(browser())->DisableAnimationsForTesting();
+
+  // Navigate initial active tab (tab 0) to settings, and add history (tab 1)
+  // and version (tab 2) in the background.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           GURL(chrome::kChromeUISettingsURL)));
+  chrome::AddTabAt(browser(), GURL(chrome::kChromeUIHistoryURL), -1,
+                   /*foreground=*/false);
+  chrome::AddTabAt(browser(), GURL(chrome::kChromeUIVersionURL), -1,
+                   /*foreground=*/false);
+
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  content::WaitForLoadStop(tab_list->GetTab(0)->GetContents());
+  content::WaitForLoadStop(tab_list->GetTab(1)->GetContents());
+  content::WaitForLoadStop(tab_list->GetTab(2)->GetContents());
+  EXPECT_EQ(0, tab_list->GetActiveIndex());
+
+  contextual_tasks::ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  ContextualTasksUiService* service =
+      ContextualTasksUiServiceFactory::GetForBrowserContext(
+          browser()->GetProfile());
+  ASSERT_TRUE(service);
+  ASSERT_TRUE(contextual_tasks_service);
+
+  SessionID tab0_id =
+      sessions::SessionTabHelper::IdForTab(tab_list->GetTab(0)->GetContents());
+  SessionID tab1_id =
+      sessions::SessionTabHelper::IdForTab(tab_list->GetTab(1)->GetContents());
+  SessionID tab2_id =
+      sessions::SessionTabHelper::IdForTab(tab_list->GetTab(2)->GetContents());
+  ASSERT_TRUE(tab0_id.is_valid());
+  ASSERT_TRUE(tab1_id.is_valid());
+  ASSERT_TRUE(tab2_id.is_valid());
+
+  // Create a contextual search session handle on tab 0 with tab 0 and tab 1 as
+  // context.
+  auto* contextual_search_service =
+      ContextualSearchServiceFactory::GetForProfile(browser()->GetProfile());
+  auto session_handle = contextual_search_service->CreateSession(
+      std::make_unique<
+          contextual_search::ContextualSearchContextController::ConfigParams>(),
+      contextual_search::ContextualSearchSource::kOmnibox,
+      lens::LensOverlayInvocationSource::kOmnibox);
+  session_handle->CheckSearchContentSharingSettings(
+      browser()->GetProfile()->GetPrefs());
+
+  base::UnguessableToken token0 = session_handle->CreateContextToken();
+  auto data0 = std::make_unique<lens::ContextualInputData>();
+  data0->tab_session_id = tab0_id;
+  data0->page_url = GURL(chrome::kChromeUISettingsURL);
+  session_handle->StartTabContextUploadFlow(token0, std::move(data0),
+                                            std::nullopt);
+
+  base::UnguessableToken token1 = session_handle->CreateContextToken();
+  auto data1 = std::make_unique<lens::ContextualInputData>();
+  data1->tab_session_id = tab1_id;
+  data1->page_url = GURL(chrome::kChromeUIHistoryURL);
+  session_handle->StartTabContextUploadFlow(token1, std::move(data1),
+                                            std::nullopt);
+
+  session_handle->set_submitted_context_tokens({token0, token1});
+  session_handle->set_persisted_tabs({
+      {tab0_id, {token0, lens::LensOverlayRequestId()}},
+      {tab1_id, {token1, lens::LensOverlayRequestId()}},
+  });
+  ASSERT_TRUE(session_handle->IsTabInContext(tab0_id));
+  ASSERT_TRUE(session_handle->IsTabInContext(tab1_id));
+
+  const GURL search_url("https://google.com/search?udm=50&q=test");
+
+  ContextualTasksPanelController* coordinator =
+      ContextualTasksPanelController::From(browser());
+
+  RunTestSequence(
+      Do([&]() {
+        service->StartTaskUiInSidePanel(browser(), tab_list->GetTab(0),
+                                        search_url, std::move(session_handle));
+      }),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId), Do([&]() {
+        // Verify side panel opened for tab 0 and task is associated with tab 0.
+        EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask());
+
+        std::optional<ContextualTask> task =
+            contextual_tasks_service->GetContextualTaskForTab(tab0_id);
+        ASSERT_TRUE(task.has_value());
+        base::Uuid task_id = task->GetTaskId();
+
+        // Verify that tab 1 is also associated with the same task, but tab 2 is
+        // not.
+        std::optional<ContextualTask> task1 =
+            contextual_tasks_service->GetContextualTaskForTab(tab1_id);
+        ASSERT_TRUE(task1.has_value());
+        EXPECT_EQ(task1->GetTaskId(), task_id);
+        EXPECT_FALSE(contextual_tasks_service->GetContextualTaskForTab(tab2_id)
+                         .has_value());
+      }),
+      // Switch to tab 1 (which was in context). Side panel should remain open.
+      SelectTab(kTabStripElementId, 1),
+      Do([&]() { EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask()); }),
+      // Switch to tab 2 (which was not in context). Side panel should close.
+      SelectTab(kTabStripElementId, 2),
+      WaitForHide(kContextualTasksSidePanelWebViewElementId),
+      Do([&]() { EXPECT_FALSE(coordinator->IsPanelOpenForContextualTask()); }),
+      // Switch back to tab 1. Side panel should reopen.
+      SelectTab(kTabStripElementId, 1),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      Do([&]() { EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask()); }),
+      // Switch back to tab 0. Side panel should remain open.
+      SelectTab(kTabStripElementId, 0),
+      Do([&]() { EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask()); }));
+}
+
 IN_PROC_BROWSER_TEST_F(ContextualTasksUiServiceInteractiveUiTest,
                        MoveTaskUiToNewTab) {
   // Add 2 new tabs.
@@ -754,7 +1037,7 @@ IN_PROC_BROWSER_TEST_F(
     MockEligibilityServiceContextualTasksUiServiceInteractiveUiTest,
     RedirectToAimDefaultUrl) {
   EXPECT_CALL(*GetMockAimEligibilityService(browser()->GetProfile()),
-              IsCobrowseEligible())
+              IsAimEligible())
       .WillRepeatedly(testing::Return(false));
 
   EXPECT_TRUE(ui_test_utils::NavigateToURL(
@@ -768,7 +1051,7 @@ IN_PROC_BROWSER_TEST_F(
     MockEligibilityServiceContextualTasksUiServiceInteractiveUiTest,
     DoNotRedirectToAimDefaultUrl) {
   EXPECT_CALL(*GetMockAimEligibilityService(browser()->GetProfile()),
-              IsCobrowseEligible())
+              IsAimEligible())
       .WillRepeatedly(testing::Return(true));
 
   EXPECT_TRUE(ui_test_utils::NavigateToURL(

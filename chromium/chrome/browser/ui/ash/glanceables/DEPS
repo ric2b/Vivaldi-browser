@@ -13,9 +13,19 @@ include_rules = [
   "+chrome/browser/apps/app_service",
   "+chrome/browser/ash/api/tasks",
   "+chrome/browser/ash/profiles",
-  "+chrome/browser/prefs",
   "+chrome/browser/profiles",
-  "+chrome/browser/signin",
-  "+chrome/browser/ui/browser.h",
-  "+chrome/test",
 ]
+
+specific_include_rules = {
+  # The keyed service factory is the //chrome seam: it resolves the
+  # signin::IdentityManager that the ash class takes by constructor.
+  "glanceables_keyed_service_(factory|unittest)\\.cc": [
+    "+chrome/browser/signin/identity_manager_factory.h",
+  ],
+  ".*unittest\\.cc": [
+    "+chrome/browser/prefs",
+  ],
+  ".*browsertest\\.cc": [
+    "+chrome/browser/ui/tabs/tab_strip_model.h",
+  ],
+}

@@ -10,6 +10,8 @@
 
 #include "base/base64.h"
 #include "base/build_time.h"
+#include "base/byte_size.h"
+#include "base/debug/dump_without_crashing.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/callback_helpers.h"
@@ -33,11 +35,12 @@
 #include "components/variations/proto/study.pb.h"
 #include "components/variations/proto/variations_seed.pb.h"
 #include "components/variations/seed_reader_writer.h"
-#include "components/variations/variations_safe_seed_store_local_state.h"
+#include "components/variations/variations_safe_seed_store.h"
 #include "components/variations/variations_switches.h"
 #include "components/variations/variations_test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #include "third_party/zlib/google/compression_utils.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -53,8 +56,6 @@ using ::testing::Not;
 // File used by SeedReaderWriter to store a latest seed.
 const base::FilePath::CharType kSeedFilename[] =
     FILE_PATH_LITERAL("VariationsSeedV2");
-const base::FilePath::CharType kOldSeedFilename[] =
-    FILE_PATH_LITERAL("VariationsSeedV1");
 const base::FilePath::CharType kSafeSeedFilename[] =
     FILE_PATH_LITERAL("VariationsSafeSeedV2");
 
@@ -80,18 +81,21 @@ class TestVariationsSeedStore : public VariationsSeedStore {
           std::make_unique<const MockEntropyProviders>(
               MockEntropyProviders::Results{
                   .low_entropy = kAlwaysUseLastGroup}))
-      : VariationsSeedStore(local_state,
-                            std::move(initial_seed),
-                            signature_verification_needed,
-                            std::make_unique<VariationsSafeSeedStoreLocalState>(
-                                local_state,
-                                seed_file_dir,
-                                channel,
-                                entropy_providers.get()),
-                            channel,
-                            seed_file_dir,
-                            entropy_providers.get(),
-                            use_first_run_prefs) {}
+      : VariationsSeedStore(
+            local_state,
+            std::move(initial_seed),
+            /*signature_verification_enabled_on_load=*/
+            signature_verification_needed,
+            /*signature_verification_enabled_on_receive=*/
+            signature_verification_needed,
+            std::make_unique<VariationsSafeSeedStore>(local_state,
+                                                      seed_file_dir,
+                                                      channel,
+                                                      entropy_providers.get()),
+            channel,
+            seed_file_dir,
+            entropy_providers.get(),
+            use_first_run_prefs) {}
   ~TestVariationsSeedStore() override = default;
 
   void SetSerialNumberForTesting(std::string_view serial_number) {
@@ -419,7 +423,7 @@ class SeedStoreGroupTestBase : public ::testing::Test {
     temp_seed_file_path_ = temp_dir_.GetPath().Append(kSeedFilename);
 
     VariationsSeedStore::RegisterPrefs(prefs_.registry());
-    SetUpSeedFileTrial(std::string(field_trial_group));
+    SetUpSeedFileTrial(field_trial_group);
 
     const std::string_view seed_data_field = seed_fields_prefs.seed;
     std::string histogram_suffix =
@@ -427,8 +431,8 @@ class SeedStoreGroupTestBase : public ::testing::Test {
 
     // Initialize |seed_reader_writer_|.
     seed_reader_writer_ = std::make_unique<SeedReaderWriter>(
-        &prefs_, temp_dir_.GetPath(), kSeedFilename, kOldSeedFilename,
-        seed_fields_prefs, version_info::Channel::UNKNOWN,
+        &prefs_, temp_dir_.GetPath(), kSeedFilename, seed_fields_prefs,
+        version_info::Channel::UNKNOWN,
         std::make_unique<const MockEntropyProviders>(
             MockEntropyProviders::Results{.low_entropy = kAlwaysUseLastGroup})
             .get(),
@@ -823,7 +827,6 @@ TEST_P(LoadSeedDataControlAndDefaultGroupsTest, LoadSeedAsync_ValidSeed) {
       });
 
   base::HistogramTester histogram_tester;
-  VariationsSeed loaded_seed;
   // Check that loading a seed works correctly.
   base::RunLoop run_loop;
   seed_store.LoadSeed(base::BindLambdaForTesting(
@@ -864,7 +867,6 @@ TEST_P(LoadSeedDataControlAndDefaultGroupsTest,
       });
 
   base::HistogramTester histogram_tester;
-  VariationsSeed loaded_seed;
   // Check that loading a seed fails.
   base::RunLoop run_loop;
   seed_store.LoadSeed(base::BindLambdaForTesting(
@@ -896,7 +898,6 @@ TEST_P(LoadSeedDataControlAndDefaultGroupsTest, LoadSeedAsync_EmptySeed) {
   ASSERT_EQ(result, LoadSeedResult::kEmpty);
 
   base::HistogramTester histogram_tester;
-  VariationsSeed loaded_seed;
 
   // Verify that loading a seed fails.
   base::RunLoop run_loop;
@@ -1391,7 +1392,6 @@ TEST_F(LoadSeedDataSeedFilesGroupTest, LoadSeedAsync_ValidSeed) {
   histogram_tester.ExpectUniqueSample("Variations.SeedFileReadResult.Latest",
                                       LoadSeedResult::kSuccess, 1);
 
-  VariationsSeed loaded_seed;
   // Check that loading a seed works correctly.
   base::RunLoop run_loop;
   seed_store.LoadSeed(base::BindLambdaForTesting(
@@ -1430,7 +1430,6 @@ TEST_F(LoadSeedDataSeedFilesGroupTest, LoadSeedAsync_InvalidSignature) {
   histogram_tester.ExpectUniqueSample("Variations.SeedFileReadResult.Latest",
                                       LoadSeedResult::kSuccess, 1);
 
-  VariationsSeed loaded_seed;
   // Check that loading a seed fails because the signature is invalid.
   base::RunLoop run_loop;
   seed_store.LoadSeed(base::BindLambdaForTesting(
@@ -1615,6 +1614,14 @@ TEST_P(StoreSeedDataAllGroupsTest, ParsedSeed) {
 }
 
 TEST_P(StoreSeedDataAllGroupsTest, GzipUncompressSizeLimit) {
+  static int dump_count = 0;
+  dump_count = 0;
+  base::debug::ResetDumpWithoutCrashingThrottlingForTesting();
+  base::debug::SetDumpWithoutCrashingFunction([]() { ++dump_count; });
+  absl::Cleanup reset_dump_fn = [] {
+    base::debug::SetDumpWithoutCrashingFunction(nullptr);
+  };
+
   TestVariationsSeedStore seed_store(&prefs_, temp_dir_.GetPath());
   ASSERT_EQ(base::FieldTrialList::FindFullName(kSeedFileTrial),
             GetParam().field_trial_group);
@@ -1624,9 +1631,11 @@ TEST_P(StoreSeedDataAllGroupsTest, GzipUncompressSizeLimit) {
 
   base::HistogramTester histogram_tester;
 
-  // Storing should fail because the uncompressed size exceeds the 50 MiB limit.
+  // Storing should fail because the uncompressed size exceeds the 50 MiB limit,
+  // and should not trigger DumpWithoutCrashing.
   EXPECT_FALSE(
       StoreSeedData(seed_store, compressed, {.is_gzip_compressed = true}));
+  EXPECT_EQ(dump_count, 0);
 
   histogram_tester.ExpectBucketCount("Variations.SeedStoreResult",
                                      StoreSeedResult::kGzipFullCount, 1);
@@ -1640,6 +1649,39 @@ TEST_P(StoreSeedDataAllGroupsTest, GzipUncompressSizeLimit) {
   CheckRegularSeedAndSeedPrefsAreCleared(prefs_, seed_store);
   EXPECT_FALSE(timer_.IsRunning());
   EXPECT_FALSE(base::PathExists(temp_seed_file_path_));
+}
+
+TEST_F(VariationsSeedStoreTest, DumpWithoutCrashingOnlyOnValidLargeSeed) {
+  static int dump_count = 0;
+  dump_count = 0;
+  base::debug::ResetDumpWithoutCrashingThrottlingForTesting();
+  base::debug::SetDumpWithoutCrashingFunction([]() { ++dump_count; });
+  absl::Cleanup reset_dump_fn = [] {
+    base::debug::SetDumpWithoutCrashingFunction(nullptr);
+  };
+
+  // An invalid protobuf exceeding 40 MiB (but under 50 MiB) should fail
+  // validation without triggering DumpWithoutCrashing. Use wire type 7
+  // ('\x07') so ParseFromString() fails immediately on the first byte.
+  VariationsSeedStore::SeedData invalid_seed_data;
+  invalid_seed_data.data = std::string(base::MiB(41).InBytes(), '\x07');
+  auto invalid_result = VariationsSeedStore::ProcessSeedData(
+      /*signature_verification_enabled=*/false, std::move(invalid_seed_data));
+  EXPECT_EQ(invalid_result.result, StoreSeedResult::kSuccess);
+  EXPECT_EQ(invalid_result.validate_result, StoreSeedResult::kFailedParse);
+  EXPECT_EQ(dump_count, 0);
+
+  // A valid seed exceeding 40 MiB should succeed and trigger
+  // DumpWithoutCrashing after validation.
+  VariationsSeed valid_large_seed = CreateTestSeed();
+  valid_large_seed.set_serial_number(std::string(base::MiB(41).InBytes(), 'A'));
+  VariationsSeedStore::SeedData valid_seed_data;
+  valid_seed_data.data = SerializeSeed(valid_large_seed);
+  auto valid_result = VariationsSeedStore::ProcessSeedData(
+      /*signature_verification_enabled=*/false, std::move(valid_seed_data));
+  EXPECT_EQ(valid_result.result, StoreSeedResult::kSuccess);
+  EXPECT_EQ(valid_result.validate_result, StoreSeedResult::kSuccess);
+  EXPECT_EQ(dump_count, 1);
 }
 
 TEST_P(StoreSeedDataAllGroupsTest, CountryCode) {

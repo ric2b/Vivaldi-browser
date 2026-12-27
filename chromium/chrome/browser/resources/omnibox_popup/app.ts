@@ -256,7 +256,7 @@ export class OmniboxPopupAppElement extends SearchboxSelectionMixin
     const oldSelection = this.selection;
     super.setSelection(selection);
     this.getDropdown().updateSelection(oldSelection, this.selection);
-    if (notify) {
+    if (notify && this.webuiOmniboxPopupSelectionControlEnabled_) {
       this.searchboxBrowserProxy_.handler.setPopupSelection(
           selectionIsNativelySupported(this.selection) ? this.selection :
                                                          kDefaultSelection);
@@ -264,8 +264,7 @@ export class OmniboxPopupAppElement extends SearchboxSelectionMixin
 
     const entrypoint = this.getContextualEntrypointButton_();
     if (entrypoint) {
-      entrypoint.hasPopupFocus = this.selection.state ===
-          SelectionLineState.kFocusedButtonContextEntrypoint;
+      entrypoint.hasVirtualFocus = this.isContextEntrypointVirtualFocused();
     }
   }
 
@@ -285,8 +284,7 @@ export class OmniboxPopupAppElement extends SearchboxSelectionMixin
   // Opens the current popup selection (the one visually indicated by the
   // element with popup-focus).
   private openCurrentSelection_(disposition: WindowOpenDisposition) {
-    if (this.selection.state ===
-        SelectionLineState.kFocusedButtonContextEntrypoint) {
+    if (this.isContextEntrypointVirtualFocused()) {
       this.getContextualEntrypointButton_()?.showContextMenu();
     } else if (selectionIsNativelySupported(this.selection)) {
       this.searchboxBrowserProxy_.handler.openPopupSelection(

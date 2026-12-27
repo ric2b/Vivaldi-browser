@@ -203,6 +203,8 @@ constexpr CGFloat kSegmentedControlCornerRadius = 20.0;
   hc.navigationBar.prefersLargeTitles = NO;
   tc.navigationBar.prefersLargeTitles = NO;
 
+  [self applyPanelBackgroundColorOn:hc];
+
   [self applyTransparecyOn:nvc];
   [self applyTransparecyOn:bvc];
   [self applyTransparecyOn:rvc];
@@ -272,6 +274,22 @@ constexpr CGFloat kSegmentedControlCornerRadius = 20.0;
   noteNavigationController = nil;
   historyController = nil;
   translateController = nil;
+}
+
+- (void)applyPanelBackgroundColorOn:(UINavigationController*)controller {
+  // VIB-1931: [ios18] History panel uses table_view_navigation_controller.mm
+  // as root nav controller and it does not set the correct background color.
+  // Fix here for our controller only so we don't change something else.
+  if (!controller) {
+    return;
+  }
+  UINavigationBarAppearance* appearance =
+      [[UINavigationBarAppearance alloc] init];
+  [appearance configureWithDefaultBackground];
+  appearance.backgroundColor =
+      [UIColor colorNamed:kGroupedPrimaryBackgroundColor];
+  controller.navigationBar.standardAppearance = appearance;
+  controller.navigationBar.scrollEdgeAppearance = appearance;
 }
 
 - (void)applyTransparecyOn:(UINavigationController*)controller {

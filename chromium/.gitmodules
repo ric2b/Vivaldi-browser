@@ -379,3 +379,9 @@
 [submodule "v8"]
 	path = v8
 	url = ../../v8/v8.git
+[submodule "third_party/pipewire/src"]
+	path = third_party/pipewire/src
+	url = ../../external/gitlab.freedesktop.org/pipewire/pipewire.git
+[submodule "third_party/microsoft_multimedia_redirection/src"]
+	path = third_party/microsoft_multimedia_redirection/src
+	url = ../../external/github.com/microsoft/multimedia-redirection.git

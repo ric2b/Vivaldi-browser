@@ -19,6 +19,7 @@ public class OmniboxLoadUrlParams {
     public final long inputStartTimestamp;
     public final boolean openInNewTab;
     public final boolean openInNewWindow;
+    public final boolean openInBackground;
     public final byte @Nullable [] postData;
     public final Map<String, String> extraHeaders;
     public final @Nullable AutocompleteLoadCallback callback;
@@ -29,6 +30,7 @@ public class OmniboxLoadUrlParams {
             long inputStartTimestamp,
             boolean openInNewTab,
             boolean openInNewWindow,
+            boolean openInBackground,
             byte @Nullable [] postData,
             Map<String, String> extraHeaders,
             @Nullable AutocompleteLoadCallback callback) {
@@ -37,6 +39,7 @@ public class OmniboxLoadUrlParams {
         this.inputStartTimestamp = inputStartTimestamp;
         this.openInNewTab = openInNewTab;
         this.openInNewWindow = openInNewWindow;
+        this.openInBackground = openInBackground;
         this.postData = postData;
         this.extraHeaders = extraHeaders;
         this.callback = callback;
@@ -49,6 +52,7 @@ public class OmniboxLoadUrlParams {
         public long inputStartTimestamp;
         public boolean openInNewTab;
         public boolean openInNewWindow;
+        public boolean openInBackground;
         public byte @Nullable [] postData;
         public Map<String, String> extraHeaders = Map.of();
         public @Nullable AutocompleteLoadCallback callback;
@@ -65,6 +69,7 @@ public class OmniboxLoadUrlParams {
         /**
          * @param inputStartTimestamp the timestamp of the event in the location bar that triggered
          *     this URL load.
+         * @return This builder instance.
          */
         public Builder setInputStartTimestamp(long inputStartTimestamp) {
             this.inputStartTimestamp = inputStartTimestamp;
@@ -75,6 +80,7 @@ public class OmniboxLoadUrlParams {
          * Set Whether the URL will be loaded in a new tab.
          *
          * @param openInNewTab Whether the URL will be loaded in a new tab.
+         * @return This builder instance.
          */
         public Builder setOpenInNewTab(boolean openInNewTab) {
             this.openInNewTab = openInNewTab;
@@ -84,7 +90,8 @@ public class OmniboxLoadUrlParams {
         /**
          * Set Whether the URL will be loaded in a new window.
          *
-         * @param openInNewTab Whether the URL will be loaded in a new window.
+         * @param openInNewWindow Whether the URL will be loaded in a new window.
+         * @return This builder instance.
          */
         public Builder setOpenInNewWindow(boolean openInNewWindow) {
             this.openInNewWindow = openInNewWindow;
@@ -92,9 +99,21 @@ public class OmniboxLoadUrlParams {
         }
 
         /**
+         * Sets whether the URL will be loaded in the background.
+         *
+         * @param openInBackground Whether the URL will be loaded in the background.
+         * @return This builder instance.
+         */
+        public Builder setOpenInBackground(boolean openInBackground) {
+            this.openInBackground = openInBackground;
+            return this;
+        }
+
+        /**
          * Set the post data of this load, and its type.
          *
          * @param postData Post data for this http post load.
+         * @return This builder instance.
          */
         public Builder setPostData(byte @Nullable [] postData) {
             this.postData = postData;
@@ -105,6 +124,7 @@ public class OmniboxLoadUrlParams {
          * Set the extra headers for this navigation.
          *
          * @param extraHeaders Extra headers to be included with the HTTP request.
+         * @return This builder instance.
          */
         public Builder setExtraHeaders(Map<String, String> extraHeaders) {
             this.extraHeaders = extraHeaders;
@@ -115,6 +135,7 @@ public class OmniboxLoadUrlParams {
          * Specify callback to be invoked once the URL is loaded.
          *
          * @param callback The callback to be invoked.
+         * @return This builder instance.
          */
         public Builder setAutocompleteLoadCallback(AutocompleteLoadCallback callback) {
             this.callback = callback;
@@ -129,6 +150,7 @@ public class OmniboxLoadUrlParams {
                     inputStartTimestamp,
                     openInNewTab,
                     openInNewWindow,
+                    openInBackground,
                     postData,
                     extraHeaders,
                     callback);

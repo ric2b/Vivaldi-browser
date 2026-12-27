@@ -41,7 +41,6 @@ import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.notifications.channels.SiteChannelsManager;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.privacy_sandbox.PrivacySandboxBridge;
-import org.chromium.chrome.browser.privacy_sandbox.PrivacySandboxSnackbarController;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.settings.ChromeManagedPreferenceDelegate;
 import org.chromium.chrome.browser.settings.FaviconLoader;
@@ -59,7 +58,6 @@ import org.chromium.components.embedder_support.util.Origin;
 import org.chromium.components.favicon.LargeIconBridge;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.permissions.PermissionUtil;
-import org.chromium.components.prefs.PrefService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.BrowserContextHandle;
 import org.chromium.content_public.browser.ContentFeatureList;
@@ -82,15 +80,12 @@ public class ChromeSiteSettingsDelegate implements SiteSettingsDelegate {
     private @Nullable BrowsingDataModel mBrowsingDataModel;
     private @Nullable ManagedPreferenceDelegate mManagedPreferenceDelegate;
     private @Nullable SnackbarManager mSnackbarManager;
-    private final @Nullable PrivacySandboxSnackbarController mPrivacySandboxController;
     private @Nullable LargeIconBridge mLargeIconBridge;
 
     public ChromeSiteSettingsDelegate(Context context, Profile profile) {
         mContext = context;
         mProfile = profile;
         mPrivacySandboxBridge = new PrivacySandboxBridge(profile);
-        // disabled in vivaldi
-        mPrivacySandboxController = null;
     }
 
     @Override
@@ -113,8 +108,6 @@ public class ChromeSiteSettingsDelegate implements SiteSettingsDelegate {
         snackbarManagerSupplier.onAvailable(
                 (snackbarManager) -> {
                     mSnackbarManager = snackbarManager;
-                    mPrivacySandboxController =
-                            new PrivacySandboxSnackbarController(mContext, snackbarManager);
                 });
         */ // End Vivaldi
     }
@@ -166,6 +159,8 @@ public class ChromeSiteSettingsDelegate implements SiteSettingsDelegate {
             case SiteSettingsCategory.Type.BLUETOOTH:
                 return ContentFeatureMap.isEnabled(
                         ContentFeatureList.WEB_BLUETOOTH_NEW_PERMISSIONS_BACKEND);
+            case SiteSettingsCategory.Type.HID_DEVICES:
+                return ContentFeatureMap.isEnabled(ContentFeatureList.WEB_HID);
             case SiteSettingsCategory.Type.BLUETOOTH_SCANNING:
                 return CommandLine.getInstance()
                         .hasSwitch(ContentSwitches.ENABLE_EXPERIMENTAL_WEB_PLATFORM_FEATURES);
@@ -322,32 +317,6 @@ public class ChromeSiteSettingsDelegate implements SiteSettingsDelegate {
     }
 
     @Override
-    public void maybeDisplayPrivacySandboxSnackbar() {
-        if (mPrivacySandboxController == null) return;
-
-        // Only show the snackbar when Privacy Sandbox APIs are enabled.
-        if (!isAnyPrivacySandboxApiEnabledV4()) return;
-
-        if (mPrivacySandboxBridge.isPrivacySandboxRestricted()) return;
-
-        mPrivacySandboxController.showSnackbar();
-    }
-
-    private boolean isAnyPrivacySandboxApiEnabledV4() {
-        PrefService prefs = UserPrefs.get(mProfile);
-        return prefs.getBoolean(Pref.PRIVACY_SANDBOX_M1_TOPICS_ENABLED)
-                || prefs.getBoolean(Pref.PRIVACY_SANDBOX_M1_AD_MEASUREMENT_ENABLED)
-                || prefs.getBoolean(Pref.PRIVACY_SANDBOX_M1_FLEDGE_ENABLED);
-    }
-
-    @Override
-    public void dismissPrivacySandboxSnackbar() {
-        if (mPrivacySandboxController != null) {
-            mPrivacySandboxController.dismissSnackbar();
-        }
-    }
-
-    @Override
     public boolean isRelatedWebsiteSetsDataAccessEnabled() {
         return mPrivacySandboxBridge.isRelatedWebsiteSetsDataAccessEnabled();
     }
@@ -368,7 +337,7 @@ public class ChromeSiteSettingsDelegate implements SiteSettingsDelegate {
     }
 
     @Override
-    public String getRelatedWebsiteSetOwner(String memberOrigin) {
+    public @Nullable String getRelatedWebsiteSetOwner(String memberOrigin) {
         return mPrivacySandboxBridge.getRelatedWebsiteSetOwner(memberOrigin);
     }
 
@@ -379,7 +348,7 @@ public class ChromeSiteSettingsDelegate implements SiteSettingsDelegate {
 
     @Override
     public void launchClearBrowsingDataDialog(Activity currentActivity) {
-        SettingsNavigationFactory.createSettingsNavigation()
+        SettingsNavigationFactory.createSettingsNavigation(currentActivity)
                 .startSettings(
                         currentActivity,
                         SettingsNavigation.SettingsFragment.CLEAR_BROWSING_DATA,
@@ -421,11 +390,6 @@ public class ChromeSiteSettingsDelegate implements SiteSettingsDelegate {
     @Override
     public boolean isRelatedWebsiteSetsUiEnabled() {
         return ChromeFeatureList.isEnabled(ChromeFeatureList.RELATED_WEBSITE_SETS_UI);
-    }
-
-    @Override
-    public boolean isSettingsContainmentEnabled() {
-        return ChromeFeatureList.sAndroidSettingsContainment.isEnabled();
     }
 
     @Override

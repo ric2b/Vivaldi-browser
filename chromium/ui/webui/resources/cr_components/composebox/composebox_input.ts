@@ -13,11 +13,70 @@ import {getCss} from './composebox_input.css.js';
 import {getHtml} from './composebox_input.html.js';
 
 const ZERO_SPACE_STRING: string = '\u200b';
+export const NON_BREAKING_SPACE = '\u00A0';
+
+export const CHIP_CLASS = 'aim-chip';
+export const CHIP_LABEL_CLASS = 'chip-label';
+
+export const CHIP_DATASET_ID = 'chipId';
+export const CHIP_DATASET_TEXT = 'chipText';
+export const CHIP_DATASET_EMOJI = 'chipEmoji';
+export const CHIP_DATASET_ICON_URL = 'chipIconUrl';
+
+let chipPolicy: Pick<TrustedTypePolicy, 'createHTML'>|undefined;
+
+export const chipSanitizer = new Sanitizer({
+  elements: [
+    {
+      name: 'span',
+      attributes: [
+        'class',
+        'contenteditable',
+        'tabindex',
+        'title',
+        'data-chip-id',
+        'data-chip-text',
+        'data-chip-emoji',
+        'data-chip-icon-url',
+      ],
+    },
+    {
+      name: 'img',
+      attributes: ['src', 'class', 'alt'],
+    },
+  ],
+});
+
+function ensureChipPolicy(): void {
+  if (window.trustedTypes && !chipPolicy) {
+    chipPolicy = window.trustedTypes.createPolicy('composebox-input', {
+      createHTML: (untrustedHtml: string) => {
+        const tempContainer = document.createElement('div');
+        tempContainer.setHTML(untrustedHtml, {sanitizer: chipSanitizer});
+        return tempContainer.innerHTML;
+      },
+    });
+  }
+}
+
+export function getChipPolicyForTesting():
+    Pick<TrustedTypePolicy, 'createHTML'>|undefined {
+  ensureChipPolicy();
+  return chipPolicy;
+}
+
+export interface ComposeboxChip {
+  id?: string;
+  text: string;
+  description?: string;
+  emoji?: string;
+  iconUrl?: string;
+}
 
 export interface ComposeboxInputElement {
   $: {
     cancelIcon: CrIconButtonElement,
-    input: HTMLInputElement|HTMLTextAreaElement,
+    input: HTMLElement,
   };
 }
 
@@ -78,9 +137,10 @@ export class ComposeboxInputElement extends I18nMixinLit
   // Min height of the input wrapper so that it doesn't collapse when text is
   // deleted.
   private lockedMinHeight_: number = 0;
+  private heightLockGeneration_: number = 0;
   private isRtl_: boolean = false;
 
-  get inputElement(): HTMLInputElement|HTMLTextAreaElement {
+  get inputElement(): HTMLElement {
     return this.$.input;
   }
 
@@ -95,6 +155,7 @@ export class ComposeboxInputElement extends I18nMixinLit
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this.heightLockGeneration_++;
     if (this.resizeObserver_) {
       this.resizeObserver_.disconnect();
       this.resizeObserver_ = null;
@@ -113,15 +174,29 @@ export class ComposeboxInputElement extends I18nMixinLit
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
 
+    if (changedProperties.has('input')) {
+      if (this.composeboxSkillsEnabled) {
+        const text = (this.input || '').replaceAll(NON_BREAKING_SPACE, ' ');
+        const plainText = getPlainText(this.$.input);
+        if (text !== plainText && text.trim() !== plainText.trim()) {
+          if (text === '') {
+            this.$.input.replaceChildren();
+          } else {
+            this.$.input.innerText = text;
+          }
+          if (this.shadowRoot?.activeElement === this.$.input) {
+            setCaretToEnd(this.$.input, this.shadowRoot);
+          }
+        }
+      }
+    }
+
     if (changedProperties.has('input') ||
         changedProperties.has('disableCaretColorAnimation')) {
       if (!this.input) {
         this.resetHeight();
       }
-      if (!this.disableCaretColorAnimation) {
-        this.updateMirror_();
-        this.updateCaret_();
-      }
+      this.updateMirrorAndCaret_();
     }
 
     if (changedProperties.has('smartComposeInlineHint') ||
@@ -239,16 +314,81 @@ export class ComposeboxInputElement extends I18nMixinLit
   }
 
   protected onInputInput_(e: Event) {
-    this.input = (e.target as HTMLInputElement).value;
-    if (!this.disableCaretColorAnimation) {
-      this.updateMirror_();
-      this.updateCaret_();
+    if (this.composeboxSkillsEnabled) {
+      this.input = getPlainText(this.$.input);
+    } else {
+      this.input = (e.target as HTMLTextAreaElement).value;
     }
+
+    this.updateMirrorAndCaret_();
     this.dispatchEvent(new CustomEvent('input-input', {detail: e}));
   }
 
   protected onInputFocusin_(e: FocusEvent) {
     this.dispatchEvent(new CustomEvent('input-focusin', {detail: e}));
+  }
+
+  protected onInputCopy_(e: ClipboardEvent) {
+    if (!this.composeboxSkillsEnabled || !e.clipboardData) {
+      return;
+    }
+    const sel = this.shadowRoot.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      return;
+    }
+    const range = sel.getRangeAt(0).cloneRange();
+
+    // Expand range boundaries if they fall inside a chip element so the full
+    // chip is copied.
+    const startElement = range.startContainer instanceof Element ?
+        range.startContainer :
+        range.startContainer.parentElement;
+    const startChip = startElement?.closest(`.${CHIP_CLASS}`);
+    if (startChip) {
+      range.setStartBefore(startChip);
+    }
+    const endElement = range.endContainer instanceof Element ?
+        range.endContainer :
+        range.endContainer.parentElement;
+    const endChip = endElement?.closest(`.${CHIP_CLASS}`);
+    if (endChip) {
+      range.setEndAfter(endChip);
+    }
+
+    const fragment = range.cloneContents();
+    const tempContainer = document.createElement('div');
+    tempContainer.appendChild(fragment);
+
+    const plainText = `${getPlainText(tempContainer).trimEnd()} `;
+    const html =
+        `${tempContainer.innerHTML.replace(/(&nbsp;|\s)+$/, '')}&nbsp;`;
+    e.clipboardData.setData('text/plain', plainText);
+    e.clipboardData.setData('text/html', html);
+    e.preventDefault();
+  }
+
+  protected onInputCut_(e: ClipboardEvent) {
+    this.onInputCopy_(e);
+    if (e.defaultPrevented) {
+      document.execCommand('delete');
+    }
+  }
+
+  protected onInputPaste_(e: ClipboardEvent) {
+    if (!this.composeboxSkillsEnabled || !e.clipboardData ||
+        e.clipboardData.files.length > 0) {
+      return;
+    }
+    const html = e.clipboardData.getData('text/html');
+    // Only intercept paste when the clipboard HTML contains a chip; otherwise
+    // let `contenteditable="plaintext-only"` handle plain text and external
+    // rich text natively.
+    if (!html || !html.includes(CHIP_CLASS)) {
+      return;
+    }
+
+    e.preventDefault();
+    this.insertHtmlWithChips_(html);
   }
 
   protected onCancelClick_(e: Event) {
@@ -261,7 +401,7 @@ export class ComposeboxInputElement extends I18nMixinLit
       return false;
     }
 
-    const cursorPosition = this.$.input.selectionEnd;
+    const cursorPosition = this.getSelectionEnd();
     // Don't show smart compose if the cursor is not at the end of the text.
     if (cursorPosition === null || cursorPosition !== this.input.length) {
       return false;
@@ -356,7 +496,11 @@ export class ComposeboxInputElement extends I18nMixinLit
       // Handle height changes.
       const currentHeight = inputWrapper.clientHeight;
       if (currentHeight > this.lockedMinHeight_) {
+        const generation = this.heightLockGeneration_;
         requestAnimationFrame(() => {
+          if (generation !== this.heightLockGeneration_) {
+            return;
+          }
           if (currentHeight > this.lockedMinHeight_) {
             this.lockedMinHeight_ = currentHeight;
             inputWrapper.style.minHeight = `${currentHeight}px`;
@@ -375,33 +519,104 @@ export class ComposeboxInputElement extends I18nMixinLit
     this.isRtl_ = window.getComputedStyle(this).direction === 'rtl';
   }
 
+  insertSkillChip(chip: ComposeboxChip) {
+    const chipElement = createChipElement(chip);
+    const rawHtml = `${chipElement.outerHTML}&nbsp;`;
+    this.insertHtmlWithChips_(rawHtml);
+  }
+
+  private focusAndEnsureSelection_() {
+    this.$.input.focus();
+    const sel = this.shadowRoot.getSelection();
+    const isSelectionInside =
+        !!sel && sel.rangeCount > 0 && this.$.input.contains(sel.anchorNode);
+    if (!isSelectionInside) {
+      setCaretToEnd(this.$.input, this.shadowRoot);
+    }
+  }
+
+  private insertHtmlWithChips_(rawHtml: string) {
+    let trustedHtml: TrustedHTML|string = rawHtml;
+    if (window.trustedTypes) {
+      ensureChipPolicy();
+      trustedHtml = chipPolicy!.createHTML(rawHtml);
+    }
+    this.focusAndEnsureSelection_();
+    // Temporarily switch to 'true' so that Blink does not strip HTML tags
+    // (such as .aim-chip spans) during execCommand('insertHTML'), while still
+    // preserving the native undo/redo stack. Revert immediately to
+    // 'plaintext-only' to keep user input and paste operations unformatted.
+    this.$.input.contentEditable = 'true';
+    document.execCommand('insertHTML', false, trustedHtml);
+    this.$.input.contentEditable = 'plaintext-only';
+  }
+
+  private updateMirrorAndCaret_() {
+    if (!this.disableCaretColorAnimation) {
+      this.updateMirror_();
+      this.updateCaret_();
+    }
+  }
+
+  /**
+   * Reconstructs the `#mirror` element's DOM spans to mirror each character and
+   * chip in `#input` for caret anchor positioning.
+   */
   private updateMirror_() {
     const mirror = this.shadowRoot.getElementById('mirror');
     if (!mirror) {
       return;
     }
 
-    mirror.textContent = '';
-    const chars = this.input.split('');
+    if (this.composeboxSkillsEnabled) {
+      mirror.replaceChildren();
 
-    if (chars.length === 0) {
-      const emptySpan = document.createElement('span');
-      emptySpan.textContent = ZERO_SPACE_STRING;
-      mirror.appendChild(emptySpan);
-      return;
-    }
-
-    chars.forEach(char => {
-      const span = document.createElement('span');
-      if (char === ' ') {
-        span.textContent = ' ';
-      } else if (char === '\n') {
-        span.textContent = `\n${ZERO_SPACE_STRING}`;
-      } else {
-        span.textContent = char;
+      if (this.input.length === 0) {
+        appendCharSpan(ZERO_SPACE_STRING, mirror);
+        return;
       }
-      mirror.appendChild(span);
-    });
+
+      for (const node of this.$.input.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const text = node.textContent || '';
+          for (const char of text) {
+            appendCharSpan(char, mirror);
+          }
+        } else if (
+            node instanceof HTMLElement &&
+            node.classList.contains(CHIP_CLASS)) {
+          const chipText = node.dataset[CHIP_DATASET_TEXT] || '';
+          const chipContainer = document.createElement('span');
+          chipContainer.classList.add(CHIP_CLASS);
+          for (const char of chipText) {
+            appendCharSpan(char, chipContainer);
+          }
+          mirror.appendChild(chipContainer);
+        }
+      }
+    } else {
+      mirror.textContent = '';
+      const chars = this.input.split('');
+
+      if (chars.length === 0) {
+        const emptySpan = document.createElement('span');
+        emptySpan.textContent = ZERO_SPACE_STRING;
+        mirror.appendChild(emptySpan);
+        return;
+      }
+
+      chars.forEach(char => {
+        const span = document.createElement('span');
+        if (char === ' ') {
+          span.textContent = ' ';
+        } else if (char === '\n') {
+          span.textContent = `\n${ZERO_SPACE_STRING}`;
+        } else {
+          span.textContent = char;
+        }
+        mirror.appendChild(span);
+      });
+    }
   }
 
   private updateCaret_() {
@@ -413,7 +628,7 @@ export class ComposeboxInputElement extends I18nMixinLit
       return;
     }
 
-    if (mirror.textContent?.length !== input.value.length) {
+    if (mirror.textContent?.length !== this.input.length) {
       this.updateMirror_();
     }
 
@@ -429,10 +644,11 @@ export class ComposeboxInputElement extends I18nMixinLit
 
     // Set anchor-name on the span at the cursor position.
     // CSS `position-anchor: --cursor-char` on #caret does the rest.
-    const selectionEnd = (input as HTMLInputElement).selectionEnd;
+    const selectionEnd = this.getSelectionEnd();
     const atStart = selectionEnd === 0;
-    const targetSpan =
-        getTargetSpan(input as HTMLInputElement, mirror, this.isRtl_);
+    const targetSpan = getTargetSpan(
+        selectionEnd, this.input.length, mirror, this.isRtl_,
+        this.composeboxSkillsEnabled);
 
     if (targetSpan) {
       targetSpan.style.anchorName = '--cursor-char';
@@ -460,7 +676,9 @@ export class ComposeboxInputElement extends I18nMixinLit
     // current textarea selectionEnd. The parent calls this after clearing its
     // input property, but before the child's Lit render flushes,
     // so selectionEnd may still reflect the old cursor.
-    const firstSpan = mirror.firstChild as HTMLElement;
+    const firstSpan = this.composeboxSkillsEnabled ?
+        mirror.querySelector<HTMLElement>(`span:not(.${CHIP_CLASS})`) :
+        (mirror.firstChild as HTMLElement);
     if (firstSpan) {
       firstSpan.style.anchorName = '--cursor-char';
       this.anchoredSpan_ = firstSpan;
@@ -469,6 +687,7 @@ export class ComposeboxInputElement extends I18nMixinLit
   }
 
   resetHeight() {
+    this.heightLockGeneration_++;
     this.lockedMinHeight_ = 0;
     this.$.input.style.minHeight = '';
     const inputWrapper = this.shadowRoot.querySelector<HTMLElement>('#inputWrapper');
@@ -476,34 +695,199 @@ export class ComposeboxInputElement extends I18nMixinLit
       inputWrapper.style.minHeight = '';
     }
   }
+
+  getSelectionEnd(): number {
+    const isFocused = this.shadowRoot?.activeElement === this.$.input;
+    if (!isFocused) {
+      return this.input ? this.input.length : 0;
+    }
+    if (this.composeboxSkillsEnabled) {
+      return getCaretCharacterOffsetWithin(this.$.input, this.shadowRoot);
+    }
+    return (this.$.input as HTMLTextAreaElement).selectionEnd ??
+        (this.input ? this.input.length : 0);
+  }
+
+  selectAll() {
+    if (this.composeboxSkillsEnabled) {
+      selectContents(this.$.input, this.shadowRoot);
+    } else {
+      (this.$.input as HTMLTextAreaElement).select();
+    }
+    if (!this.disableCaretColorAnimation) {
+      this.updateCaret_();
+    }
+  }
+}
+
+function getCaretCharacterOffsetWithin(
+    element: HTMLElement, shadowRoot?: ShadowRoot|null): number {
+  let caretOffset = 0;
+  const sel = shadowRoot?.getSelection() ?? window.getSelection();
+  if (sel && sel.rangeCount > 0) {
+    const range = sel.getRangeAt(0);
+    try {
+      const preCaretRange = range.cloneRange();
+      preCaretRange.selectNodeContents(element);
+      preCaretRange.setEnd(range.endContainer, range.endOffset);
+      caretOffset = preCaretRange.toString().length;
+    } catch {
+      return 0;
+    }
+  }
+  return caretOffset;
+}
+
+/**
+ * Selects the contents of `element`, or places the caret at the end of it if
+ * `collapseToEnd` is true.
+ */
+function selectContents(
+    element: HTMLElement, shadowRoot?: ShadowRoot|null,
+    collapseToEnd: boolean = false) {
+  const sel = shadowRoot?.getSelection() ?? window.getSelection();
+  if (sel) {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    if (collapseToEnd) {
+      range.collapse(false);
+    }
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+}
+
+function setCaretToEnd(element: HTMLElement, shadowRoot?: ShadowRoot|null) {
+  selectContents(element, shadowRoot, /* collapseToEnd= */ true);
 }
 
 function getTargetSpan(
-    input: Readonly<HTMLInputElement|HTMLTextAreaElement>,
-    mirror: Readonly<HTMLElement>, isRtl: boolean): HTMLElement|null {
-  const selectionEnd = input.selectionEnd;
+    selectionEnd: number, textLength: number, mirror: Readonly<HTMLElement>,
+    isRtl: boolean, composeboxSkillsEnabled: boolean): HTMLElement|null {
   const atStart = selectionEnd === 0;
-  const atEnd = selectionEnd === input.value.length;
+  const atEnd = selectionEnd === textLength;
 
-  if (atStart) {
-    return mirror.firstChild as HTMLElement;
+  if (composeboxSkillsEnabled) {
+    if (atStart) {
+      return mirror.querySelector<HTMLElement>(`span:not(.${CHIP_CLASS})`);
+    }
+    const allSpans =
+        mirror.querySelectorAll<HTMLElement>(`span:not(.${CHIP_CLASS})`);
+    if (isRtl && atEnd) {
+      let targetSpan: HTMLElement|null = null;
+      let minLeft = Infinity;
+      for (const element of allSpans) {
+        if (element.offsetLeft < minLeft) {
+          minLeft = element.offsetLeft;
+          targetSpan = element;
+        }
+      }
+      return targetSpan;
+    }
+    if (allSpans.length > 0) {
+      if (selectionEnd - 1 < allSpans.length) {
+        return allSpans[selectionEnd - 1] as HTMLElement;
+      }
+      return allSpans[allSpans.length - 1] as HTMLElement;
+    }
+    return null;
+  } else {
+    if (atStart) {
+      return mirror.firstChild as HTMLElement;
+    }
+    if (isRtl && atEnd) {
+      let targetSpan: HTMLElement|null = null;
+      let minLeft = Infinity;
+      for (const child of mirror.children) {
+        const element = child as HTMLElement;
+        if (element.offsetLeft < minLeft) {
+          minLeft = element.offsetLeft;
+          targetSpan = element;
+        }
+      }
+      return targetSpan;
+    }
+    return mirror.childNodes[selectionEnd - 1] as HTMLElement;
   }
-  if (isRtl && atEnd) {
-    let targetSpan: HTMLElement|null = null;
-    let minLeft = Infinity;
-    for (const child of mirror.children) {
-      const element = child as HTMLElement;
-      if (element.offsetLeft < minLeft) {
-        minLeft = element.offsetLeft;
-        targetSpan = element;
+}
+
+/**
+ * Creates a span mirroring a single character and appends it to `container`.
+ * Newlines are followed by a zero-width space so that the line break is
+ * measurable for caret positioning. Spaces are mirrored as-is.
+ */
+function appendCharSpan(char: string, container: Node) {
+  const span = document.createElement('span');
+  span.textContent = char === '\n' ? `\n${ZERO_SPACE_STRING}` : char;
+  container.appendChild(span);
+}
+
+/**
+ * Creates and returns a non-editable HTML span element representing a chip,
+ * along with associated data attributes.
+ */
+export function createChipElement(chip: ComposeboxChip): HTMLElement {
+  const chipEl = document.createElement('span');
+  chipEl.classList.add(CHIP_CLASS);
+  chipEl.setAttribute('contenteditable', 'false');
+  chipEl.setAttribute('tabindex', '-1');
+  chipEl.title = chip.description || chip.text;
+  if (chip.id) {
+    chipEl.dataset[CHIP_DATASET_ID] = chip.id;
+  }
+  chipEl.dataset[CHIP_DATASET_TEXT] = chip.text;
+  if (chip.emoji) {
+    chipEl.dataset[CHIP_DATASET_EMOJI] = chip.emoji;
+  }
+  if (chip.iconUrl) {
+    chipEl.dataset[CHIP_DATASET_ICON_URL] = chip.iconUrl;
+  }
+
+  const textSpan = document.createElement('span');
+  textSpan.classList.add(CHIP_LABEL_CLASS);
+  textSpan.textContent = chip.text;
+  chipEl.appendChild(textSpan);
+
+  return chipEl;
+}
+
+/**
+ * Traverses the DOM tree inside `container` recursively to extract plaintext,
+ * converting `.aim-chip` elements to their plain text representation.
+ */
+function getPlainText(container: Node): string {
+  let result = '';
+  function traverse(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      result += node.textContent || '';
+    } else if (
+        node instanceof HTMLElement && node.classList.contains(CHIP_CLASS)) {
+      result += node.dataset[CHIP_DATASET_TEXT] || '';
+    } else {
+      for (const child of node.childNodes) {
+        traverse(child);
       }
     }
-    return targetSpan;
   }
-  return mirror.childNodes[selectionEnd! - 1] as HTMLElement;
+  traverse(container);
+  return result.replaceAll(NON_BREAKING_SPACE, ' ');
 }
 
 declare global {
+  interface Document {
+    execCommand(
+        commandId: string, showUI?: boolean,
+        value?: string|TrustedHTML): boolean;
+  }
+
+  interface SetHtmlOptions {
+    sanitizer?: Sanitizer|SanitizerConfig;
+  }
+
+  interface Element {
+    setHTML(html: string, options?: SetHtmlOptions): void;
+  }
+
   interface HTMLElementTagNameMap {
     'cr-composebox-input': ComposeboxInputElement;
   }

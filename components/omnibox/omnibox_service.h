@@ -35,6 +35,8 @@ class OmniboxService : public KeyedService,
   void OnResultChanged(AutocompleteController* controller,
                        bool default_match_changed) override;
 
+  void DeleteMatch(const GURL& url);
+
   // Adds/Removes an Observer.
   void AddObserver(OmniboxServiceObserver* observer);
   void RemoveObserver(OmniboxServiceObserver* observer);

@@ -32,7 +32,6 @@ source_set("omnibox") {
       "ai_mode_page_action_controller.h",
       "alternate_nav_infobar_delegate.h",
       "chrome_omnibox_client.h",
-      "chrome_omnibox_navigation_observer.h",
       "clipboard_utils.h",
       "omnibox_context_menu_controller.h",
       "omnibox_everywhere_service.h",
@@ -47,6 +46,7 @@ source_set("omnibox") {
       "//chrome/browser/page_content_annotations:extraction_service",
       "//chrome/browser/ui/color:color_headers",
       "//chrome/browser/ui/page_action",
+      "//chrome/browser/ui/webui/omnibox_everywhere/mojom:mojo_bindings",
       "//chrome/browser/ui/webui/top_chrome",
       "//chrome/common",
       "//components/infobars/core",
@@ -97,6 +97,7 @@ source_set("impl") {
     "//chrome/browser/bookmarks",
     "//chrome/browser/contextual_search",
     "//chrome/browser/contextual_tasks",
+    "//chrome/browser/contextual_tasks:ui",
     "//chrome/browser/favicon",
     "//chrome/browser/feedback",
     "//chrome/browser/feedback:feedback_enum",
@@ -111,6 +112,7 @@ source_set("impl") {
     "//components/contextual_tasks/public",
     "//components/favicon/core",
     "//components/history/core/browser",
+    "//components/lens:features",
     "//components/navigation_metrics",
     "//components/omnibox/browser",
     "//components/omnibox/browser:vector_icons",
@@ -132,7 +134,6 @@ source_set("impl") {
       "ai_mode_page_action_controller.cc",
       "alternate_nav_infobar_delegate.cc",
       "chrome_omnibox_client.cc",
-      "chrome_omnibox_navigation_observer.cc",
       "clipboard_utils.cc",
       "omnibox_context_menu_controller.cc",
       "omnibox_everywhere_service.cc",
@@ -148,15 +149,21 @@ source_set("impl") {
       "//chrome/browser:intranet_redirect_detector",
       "//chrome/browser:primitives",
       "//chrome/browser/extensions/api/omnibox",
+      "//chrome/browser/feature_engagement",
       "//chrome/browser/history_embeddings",
+      "//chrome/browser/infobars",
       "//chrome/browser/omnibox",
       "//chrome/browser/predictors",
       "//chrome/browser/preloading/search_preload",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles/keep_alive",
       "//chrome/browser/resources/omnibox_popup:resources_grit",
       "//chrome/browser/safe_browsing",
       "//chrome/browser/ssl",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:layout_constants",
+      "//chrome/browser/ui:tab_ui_helper",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/bookmarks",
       "//chrome/browser/ui/browser_window",
@@ -171,12 +178,15 @@ source_set("impl") {
       "//chrome/browser/ui/search",
       "//chrome/browser/ui/search_engines",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/location_bar",
+      "//chrome/browser/ui/views/search_engines",
       "//chrome/browser/ui/webui:webui_util",
       "//chrome/browser/ui/webui/cr_components/composebox",
       "//chrome/browser/ui/webui/omnibox_everywhere",
       "//chrome/browser/ui/webui/omnibox_popup",
       "//chrome/browser/ui/webui/top_chrome",
+      "//chrome/browser/user_education",
       "//chrome/common",
       "//components/contextual_search:public",
       "//components/dom_distiller/core",
@@ -186,6 +196,8 @@ source_set("impl") {
       "//components/infobars/content",
       "//components/infobars/core",
       "//components/resources:components_scaled_resources_grit",
+      "//components/tabs:public",
+      "//components/user_education/common",
       "//content/public/browser",
       "//extensions/buildflags",
       "//net",
@@ -213,13 +225,11 @@ source_set("test_support") {
   testonly = true
   public = [
     "test_omnibox_edit_model.h",
-    "test_omnibox_popup_view.h",
     "test_omnibox_view.h",
   ]
 
   sources = [
     "test_omnibox_edit_model.cc",
-    "test_omnibox_popup_view.cc",
     "test_omnibox_view.cc",
   ]
 
@@ -236,9 +246,15 @@ source_set("test_support") {
   ]
 
   if (!is_android) {
-    public += [ "test_omnibox_popup_file_selector.h" ]
+    public += [
+      "test_omnibox_popup_file_selector.h",
+      "test_omnibox_popup_view.h",
+    ]
 
-    sources += [ "test_omnibox_popup_file_selector.cc" ]
+    sources += [
+      "test_omnibox_popup_file_selector.cc",
+      "test_omnibox_popup_view.cc",
+    ]
 
     deps += [ "//chrome/browser/ui/views/location_bar" ]
   }
@@ -266,14 +282,19 @@ if (!is_android) {
       "//base/test:test_support",
       "//chrome/browser/autocomplete:aim_eligibility_service",
       "//chrome/browser/contextual_search",
+      "//chrome/browser/contextual_tasks",
+      "//chrome/browser/omnibox",
       "//chrome/browser/optimization_guide:test_support",
       "//chrome/browser/search_engines",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/contextual_search",
+      "//chrome/browser/ui/omnibox/omnibox_everywhere:prefs",
       "//chrome/browser/ui/views:layout_provider",
       "//chrome/browser/ui/webui:webui_util",
       "//chrome/browser/ui/webui/cr_components/searchbox",
       "//chrome/test:test_support",
+      "//chrome/test/base:chrome_render_view_host_test_harness",
+      "//chrome/test/base:testing_browser_process",
       "//components/bookmarks/test",
       "//components/contextual_search:test_support",
       "//components/contextual_tasks/public:query_contextualizer",
@@ -285,6 +306,7 @@ if (!is_android) {
       "//components/omnibox/common",
       "//components/omnibox/common:features",
       "//components/open_from_clipboard:test_support",
+      "//components/prefs",
       "//components/search_engines",
       "//components/sync_preferences:test_support",
       "//components/url_formatter",
@@ -314,6 +336,7 @@ if (!is_android) {
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
     sources = [
       "alternate_nav_infobar_delegate_browsertest.cc",
+      "omnibox_edit_model_browsertest.cc",
       "omnibox_metrics_browsertest.cc",
       "omnibox_search_aggregator_browsertest.cc",
     ]
@@ -323,21 +346,28 @@ if (!is_android) {
       "//chrome/browser/autocomplete",
       "//chrome/browser/contextual_search",
       "//chrome/browser/contextual_tasks",
+      "//chrome/browser/infobars",
+      "//chrome/browser/omnibox",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/search_engines",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/contextual_search",
       "//chrome/browser/ui/location_bar",
       "//chrome/browser/ui/omnibox:test_support",
       "//chrome/browser/ui/search",
+      "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/test:browser_tests",
       "//chrome/browser/ui/test:test_support",
       "//chrome/browser/ui/views/drive_picker_host:mojo_bindings",
+      "//chrome/browser/ui/views/location_bar",
       "//chrome/browser/ui/webui:webui_util",
       "//chrome/browser/ui/webui/cr_components/composebox",
       "//chrome/browser/ui/webui/searchbox:searchbox_test_utils",
       "//chrome/test:test_support",
       "//chrome/test:test_support_ui",
+      "//chrome/test/base:browser_test_waiters",
       "//components/contextual_search/internal:test_support",
       "//components/infobars/core",
       "//components/omnibox/browser",
@@ -349,6 +379,9 @@ if (!is_android) {
       "//components/policy/core/common:test_support",
       "//components/search_engines",
       "//components/search_engines:search_engine_type",
+      "//components/sessions",
+      "//components/tabs:public",
+      "//content/public/browser",
       "//content/test:test_support",
       "//net:test_support",
       "//third_party/metrics_proto",
@@ -374,6 +407,7 @@ if (!is_android) {
       defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
       sources = [ "ai_mode_page_action_controller_interactive_uitest.cc" ]
       deps = [
+        ":omnibox",
         "//base/test:test_support",
         "//chrome/browser/autocomplete",
         "//chrome/browser/autocomplete:aim_eligibility_service",
@@ -382,11 +416,14 @@ if (!is_android) {
         "//chrome/browser/contextual_tasks",
         "//chrome/browser/profiles:profile",
         "//chrome/browser/search_engines",
+        "//chrome/browser/ui:browser_commands",
         "//chrome/browser/ui:ui_features",
         "//chrome/browser/ui/location_bar",
         "//chrome/browser/ui/search",
+        "//chrome/browser/ui/views/page_action:page_action_test_support",
         "//chrome/test:test_support",
         "//chrome/test:test_support_ui",
+        "//chrome/test/base:browser_test_waiters",
         "//components/contextual_tasks/public:test_support",
         "//components/omnibox/browser",
         "//components/omnibox/browser:location_bar",
@@ -406,6 +443,7 @@ if (!is_android) {
         deps += [
           ":omnibox",
           "//chrome/browser/history",
+          "//chrome/browser/ui:browser_window_header",
           "//chrome/browser/ui/browser_window",
           "//chrome/browser/ui/navigator",
         ]

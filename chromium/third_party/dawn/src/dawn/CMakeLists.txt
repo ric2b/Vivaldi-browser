@@ -129,8 +129,9 @@ if(DAWN_SUPPORTS_CXX_MODULES)
     FILES     "${DAWNCPP_MODULES_GEN_SOURCES}"
   )
   target_include_directories(dawncpp_module PRIVATE
-    "${cpp_modules_includes}"
-    "${DAWN_INCLUDE_DIR}"
+    "$<BUILD_INTERFACE:${cpp_modules_includes}>"
+    "$<BUILD_INTERFACE:${DAWN_INCLUDE_DIR}>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   )
   add_dependencies(dawncpp_module webgpu_cpp webgpu_c)
   get_target_property(webgpu_cpp_ALIASED webgpu_cpp ALIASED_TARGET)
@@ -142,6 +143,15 @@ if(DAWN_SUPPORTS_CXX_MODULES)
   set_target_properties(dawncpp_module PROPERTIES
     CXX_STANDARD    ${DAWN_TOPLEVEL_CXX_STANDARD}
     CXX_EXTENSIONS  ${DAWN_TOPLEVEL_CXX_EXTENSIONS}
+  )
+  target_compile_features(dawncpp_module PUBLIC cxx_std_20)
+
+  set_property(TARGET dawncpp_module PROPERTY EXPORT_NAME cpp_module)
+
+  install(TARGETS dawncpp_module
+    EXPORT DawnTargets
+    FILE_SET dawncpp_modules
+    DESTINATION "."
   )
 
   if (EMSCRIPTEN)
@@ -229,3 +239,51 @@ DawnJSONGenerator(
 add_custom_target(webgpu_headers_gen
     DEPENDS ${WEBGPU_HEADERS_GEN_HEADERS}
 )
+
+###############################################################################
+# Upstream WebGPU C++ headers
+#   Pairs with the webgpu.h of whichever implementation is targeted
+###############################################################################
+
+set(WEBGPU_UPSTREAM_GEN_DIR
+    "${DAWN_BUILD_GEN_DIR}/include/webgpu_upstream")
+
+# Needed alongside the generated headers
+add_custom_command(
+    OUTPUT
+        "${WEBGPU_UPSTREAM_GEN_DIR}/webgpu/webgpu_enum_class_bitmasks.h"
+    DEPENDS
+        "${DAWN_INCLUDE_DIR}/webgpu/webgpu_enum_class_bitmasks.h"
+    COMMAND ${CMAKE_COMMAND} -E copy
+        "${DAWN_INCLUDE_DIR}/webgpu/webgpu_enum_class_bitmasks.h"
+        "${WEBGPU_UPSTREAM_GEN_DIR}/webgpu/webgpu_enum_class_bitmasks.h"
+)
+set(WEBGPU_UPSTREAM_CPP_HEADERS
+    "${WEBGPU_UPSTREAM_GEN_DIR}/webgpu/webgpu_cpp.h"
+    "${WEBGPU_UPSTREAM_GEN_DIR}/webgpu/webgpu_cpp_chained_struct.h"
+    "${WEBGPU_UPSTREAM_GEN_DIR}/webgpu/webgpu_cpp_print.h"
+    "${WEBGPU_UPSTREAM_GEN_DIR}/webgpu/webgpu_enum_class_bitmasks.h"
+)
+
+add_custom_target(webgpu_upstream_cpp_headers_gen ALL
+    DEPENDS "${WEBGPU_UPSTREAM_GEN_DIR}/webgpu/webgpu_enum_class_bitmasks.h"
+)
+add_dependencies(webgpu_upstream_cpp_headers_gen webgpu_headers_gen)
+
+add_library(webgpu_upstream_cpp_headers INTERFACE)
+add_library(dawn::webgpu_upstream_cpp_headers
+    ALIAS webgpu_upstream_cpp_headers)
+# BEFORE so this flavor wins over Dawn's webgpu/webgpu_cpp.h
+target_include_directories(webgpu_upstream_cpp_headers BEFORE INTERFACE
+    "$<BUILD_INTERFACE:${WEBGPU_UPSTREAM_GEN_DIR}>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/webgpu_upstream>"
+)
+
+target_link_libraries(webgpu_upstream_cpp_headers INTERFACE dawn_public_config)
+add_dependencies(webgpu_upstream_cpp_headers webgpu_upstream_cpp_headers_gen)
+
+if (DAWN_ENABLE_INSTALL)
+    install(TARGETS webgpu_upstream_cpp_headers EXPORT DawnTargets)
+    install(FILES ${WEBGPU_UPSTREAM_CPP_HEADERS}
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/webgpu_upstream/webgpu")
+endif ()

@@ -123,7 +123,6 @@ android_library("java") {
     "//base:base_java",
     "//build/android:build_java",
     "//chrome/browser/device_reauth/android:java",
-    "//chrome/browser/feedback/android:factory_java",
     "//chrome/browser/feedback/android:java",
     "//chrome/browser/flags:java",
     "//chrome/browser/lifetime/android:java",
@@ -143,7 +142,6 @@ android_library("java") {
     "//components/browser_ui/settings/android:managed_prefs_java_resources",
     "//components/browser_ui/widget/android:java",
     "//components/browser_ui/widget/android:java_resources",
-    "//components/device_reauth:device_reauth_java_enums",
     "//components/password_manager/core/browser:password_manager_java_enums",
     "//components/prefs/android:java",
     "//components/signin/public/android:java",
@@ -216,7 +214,6 @@ android_library("utils_java") {
   sources = [
     "java/src/org/chromium/chrome/browser/password_manager/CustomTabIntentHelper.java",
     "java/src/org/chromium/chrome/browser/password_manager/GmsUpdateLauncher.java",
-    "java/src/org/chromium/chrome/browser/password_manager/HelpUrlLauncher.java",
     "java/src/org/chromium/chrome/browser/password_manager/LoginDbDeprecationUtilBridge.java",
     "java/src/org/chromium/chrome/browser/password_manager/PasswordExportLauncher.java",
   ]
@@ -229,7 +226,6 @@ android_library("utils_java") {
     "//base:base_java",
     "//base:resetters_java",
     "//base:tasks_java",
-    "//chrome/browser/preferences:java",
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/settings:factory_java",
     "//chrome/browser/ui/android/strings:ui_strings_grd",
@@ -276,7 +272,6 @@ robolectric_binary("password_manager_junit_tests") {
     "junit/src/org/chromium/chrome/browser/password_manager/FakePasswordSettingsAccessorFactoryImplTest.java",
     "junit/src/org/chromium/chrome/browser/password_manager/FakePasswordStoreAndroidBackendTest.java",
     "junit/src/org/chromium/chrome/browser/password_manager/GmsUpdateLauncherTest.java",
-    "junit/src/org/chromium/chrome/browser/password_manager/HelpUrlLauncherTest.java",
     "junit/src/org/chromium/chrome/browser/password_manager/LoginDbDeprecationUtilBridgeTest.java",
     "junit/src/org/chromium/chrome/browser/password_manager/PasswordCheckupClientMetricsRecorderTest.java",
     "junit/src/org/chromium/chrome/browser/password_manager/PasswordExportLauncherTest.java",
@@ -342,7 +337,6 @@ robolectric_binary("password_manager_junit_tests") {
     "//third_party/androidx:androidx_fragment_fragment_java",
     "//third_party/androidx:androidx_fragment_fragment_testing_java",
     "//third_party/androidx:androidx_test_core_java",
-    "//third_party/androidx:androidx_test_runner_java",
     "//third_party/hamcrest:hamcrest_core_java",
     "//third_party/hamcrest:hamcrest_library_java",
     "//third_party/jni_zero:jni_zero_java",
@@ -374,7 +368,6 @@ android_resources("java_resources") {
 
 android_library("settings_interface_java") {
   deps = [
-    ":backend_interface_java",
     "//base:base_java",
     "//base:service_loader_java",
     "//components/password_manager/core/browser:password_manager_java_enums",
@@ -399,7 +392,6 @@ android_library("settings_interface_java") {
 
 android_library("backend_interface_java") {
   deps = [
-    ":android_backend_java_enums",
     "//base:base_java",
     "//base:service_loader_java",
     "//components/password_manager/core/browser:password_manager_java_enums",
@@ -484,7 +476,6 @@ android_library("password_manager_resource_provider_java") {
   deps = [
     "//base:service_loader_java",
     "//chrome/android:chrome_app_java_resources",
-    "//chrome/browser/flags:java",
     "//third_party/androidx:androidx_annotation_annotation_java",
   ]
 
@@ -576,7 +567,6 @@ source_set("unit_tests") {
     ":utils",
     "//base/test:test_support",
     "//chrome/app:generated_resources",
-    "//chrome/browser",
     "//chrome/browser/autofill",
     "//chrome/browser/keyboard_accessory/test_utils/android",
     "//chrome/browser/password_edit_dialog/android",
@@ -584,7 +574,6 @@ source_set("unit_tests") {
     "//chrome/browser/password_manager:test_support",
     "//chrome/browser/password_manager/android/add_username_dialog:android",
     "//chrome/browser/password_manager/factories",
-    "//chrome/browser/plus_addresses",
     "//chrome/browser/prefs",
     "//chrome/browser/sync",
     "//chrome/browser/touch_to_fill/password_manager/password_generation/android:public",
@@ -593,6 +582,7 @@ source_set("unit_tests") {
     "//chrome/browser/ui/android/passwords",
     "//chrome/browser/ui/autofill",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/affiliations/core/browser:test_support",
     "//components/autofill/core/browser",
     "//components/autofill/core/common",
@@ -612,9 +602,6 @@ source_set("unit_tests") {
     "//components/password_manager/core/browser/password_store:password_store_interface",
     "//components/password_manager/core/browser/password_store:test_support",
     "//components/password_manager/core/common",
-    "//components/plus_addresses/core/browser:test_support",
-    "//components/plus_addresses/core/browser/settings:test_support",
-    "//components/plus_addresses/core/common:features",
     "//components/safe_browsing/core/browser/password_protection:test_support",
     "//components/security_state/core",
     "//components/signin/public/identity_manager:test_support",
@@ -679,5 +666,36 @@ group("password_manager_android") {
     ":utils_jni_headers",
     "add_username_dialog:android",
     "grouped_affiliations:public",
+  ]
+}
+
+source_set("android_browsertests") {
+  testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+
+  sources = [ "password_manager_android_browsertest.cc" ]
+  deps = [
+    ":test_support",
+    "//chrome/browser/keyboard_accessory/android",
+    "//chrome/browser/password_manager",
+    "//chrome/browser/password_manager:test_support",
+    "//chrome/browser/password_manager/factories",
+    "//chrome/browser/policy:test_support",
+    "//chrome/browser/touch_to_fill/password_manager/password_generation/android",
+    "//chrome/test/base:android_browser_test",
+    "//chrome/test/base:chrome_test_utils",
+    "//components/autofill/core/common",
+    "//components/autofill/core/common:test_support",
+    "//components/enterprise:test_support",
+    "//components/enterprise/connectors/core",
+    "//components/enterprise/connectors/core:test_support",
+    "//components/keyed_service/core",
+    "//components/password_manager/content/browser",
+    "//components/password_manager/core/browser",
+    "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//components/password_manager/core/browser/password_store:test_support",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//testing/gtest",
   ]
 }

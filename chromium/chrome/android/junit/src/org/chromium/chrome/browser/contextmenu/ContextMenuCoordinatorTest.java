@@ -106,8 +106,7 @@ public class ContextMenuCoordinatorTest {
                         mActivity,
                         TOP_CONTENT_OFFSET_PX,
                         mNativeDelegate,
-                        /* isCustomItemPresent= */ false,
-                        /* leftSideUiWidthSupplier= */ () -> 0);
+                        /* isCustomItemPresent= */ false);
         Profile.setProfileFromWebContentsForTesting(mProfile);
         ContextMenuHeaderCoordinator.setDisableForTesting(true);
         ContextMenuDialog.setForceEmptyForTesting(true);
@@ -123,7 +122,6 @@ public class ContextMenuCoordinatorTest {
     }
 
     @Test
-    @DisabledTest(message = "crbug.com/40912149")
     @EnableFeatures({ContentFeatures.TOUCH_DRAG_AND_CONTEXT_MENU})
     @Config(qualifiers = "mdpi")
     @CommandLineFlags.Add(ContextMenuSwitches.FORCE_CONTEXT_MENU_POPUP)
@@ -214,7 +212,6 @@ public class ContextMenuCoordinatorTest {
     }
 
     @Test
-    @DisabledTest(message = "crbug.com/40912149")
     @DisableFeatures(ContentFeatures.TOUCH_DRAG_AND_CONTEXT_MENU)
     @Config(qualifiers = "mdpi")
     public void testDisplayMenu() {
@@ -356,7 +353,6 @@ public class ContextMenuCoordinatorTest {
                 ContextMenuUtils.isPopupSupported(mActivity),
                 0,
                 0,
-                null,
                 null,
                 webContentView,
                 new Rect(0, 0, 0, 0),

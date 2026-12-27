@@ -1,0 +1,12 @@
+# IOS deps modifications for AI goes here
+
+deps_ios_update_deps_list = [
+  "//components/optimization_guide/core:model_execution",
+  "//ios/chrome/browser/optimization_guide/model:model",
+  "//ios/chrome/browser/webui/ui_bundled:coordinator",
+  "//ios/chrome/browser/webui/ui_bundled:webui_internal",
+  "//ios/chrome/browser/profile/model:keyed_service_factories",
+]
+
+deps_ios_update_deps_templ_list = [
+]

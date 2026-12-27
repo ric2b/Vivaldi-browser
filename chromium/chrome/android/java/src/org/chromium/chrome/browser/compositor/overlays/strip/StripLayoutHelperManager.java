@@ -6,8 +6,6 @@ package org.chromium.chrome.browser.compositor.overlays.strip;
 
 import static org.chromium.build.NullUtil.assertNonNull;
 import static org.chromium.build.NullUtil.assumeNonNull;
-import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.BUTTON_TOUCH_TARGET_SIZE_DP;
-import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.MIN_TAB_WIDTH_DP;
 import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.TAB_OVERLAP_WIDTH_DP;
 
 import android.animation.Animator;
@@ -28,10 +26,12 @@ import android.view.ViewStub;
 import android.view.animation.Interpolator;
 
 import androidx.annotation.ColorInt;
-import androidx.annotation.Px;
 import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.Callback;
+import org.chromium.base.DeviceInfo;
+import org.chromium.base.Log;
+import org.chromium.base.MathUtils;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.NonNullObservableSupplier;
@@ -43,8 +43,6 @@ import org.chromium.build.annotations.MonotonicNonNull;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.actor.ui.ActorUiTabController;
-import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.bookmarks.TabBookmarker;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsOffsetTagsInfo;
@@ -66,7 +64,6 @@ import org.chromium.chrome.browser.compositor.scene_layer.TabStripSceneLayer;
 import org.chromium.chrome.browser.data_sharing.DataSharingTabManager;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 //import org.chromium.chrome.browser.glic.GlicButtonDelegate;
-import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.layouts.EventFilter;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserver;
 import org.chromium.chrome.browser.layouts.LayoutType;
@@ -78,11 +75,12 @@ import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
 import org.chromium.chrome.browser.lifecycle.TopResumedActivityChangedObserver;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
+import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
+import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher.MultiWindowModeObserver;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.omnibox.OmniboxStub;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
-import org.chromium.chrome.browser.tab.MediaState;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.Tab.LoadUrlResult;
 import org.chromium.chrome.browser.tab.TabClosingSource;
@@ -116,16 +114,17 @@ import org.chromium.components.browser_ui.desktop_windowing.AppHeaderState;
 import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
 import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager.AppHeaderObserver;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
+import org.chromium.components.tabs.TabAlert;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.base.PageTransition;
+import org.chromium.ui.base.UiAndroidFeatureList;
 import org.chromium.ui.display.DisplayUtil;
 import org.chromium.ui.dragdrop.DragAndDropDelegate;
 import org.chromium.ui.dragdrop.DragDropGlobalState;
 import org.chromium.ui.interpolators.Interpolators;
 import org.chromium.ui.resources.ResourceManager;
-import org.chromium.ui.util.StyleUtils;
 import org.chromium.url.GURL;
 
 import java.util.ArrayList;
@@ -138,12 +137,14 @@ import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.chrome.browser.ActivityTabProvider;
 import org.chromium.chrome.browser.ChromeApplicationImpl;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
+import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.compositor.overlay_panel.OverlayPanel;
 import org.chromium.chrome.browser.tabmodel.TabCreatorUtil;
 import org.chromium.chrome.browser.toolbar.top.TabSwitcherActionMenuCoordinator;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.ui.listmenu.ListMenuButton;
 import org.chromium.ui.util.ColorUtils;
+import org.chromium.base.supplier.NullableObservableSupplier;
 import org.vivaldi.browser.common.VivaldiUtils;
 import org.chromium.build.BuildConfig;
 import org.vivaldi.browser.preferences.VivaldiPreferences;
@@ -162,7 +163,8 @@ public class StripLayoutHelperManager
                 TabStripSceneLayerHolder,
                 TopResumedActivityChangedObserver,
                 AppHeaderObserver,
-                TabObscuringHandler.Observer {
+                TabObscuringHandler.Observer,
+                MultiWindowModeObserver {
     /**
      * POD type that contains the necessary tab model info on startup. Used in the startup flicker
      * fix experiment where we create a placeholder tab strip on startup to mitigate jank as tabs
@@ -192,6 +194,8 @@ public class StripLayoutHelperManager
         }
     }
 
+    private static final String TAG = "StripLayoutManager";
+
     private static final FloatProperty<StripLayoutHelperManager> SCRIM_OPACITY =
             new FloatProperty<>("scrimOpacity") {
                 @Override
@@ -204,10 +208,6 @@ public class StripLayoutHelperManager
                     return object.mStripTransitionScrimOpacity;
                 }
             };
-
-    // Shared button constants (Model selector and Glic).
-    static final float BUTTON_DESIRED_TOUCH_TARGET_SIZE =
-            StyleUtils.shouldApplyDesktopDensity() ? 32.f : 48.f;
 
     // Tab strip transition constants.
     @VisibleForTesting
@@ -246,7 +246,7 @@ public class StripLayoutHelperManager
     private float mTopPadding; // in dp units
     private final float mDensity;
     private int mOrientation;
-    private final StripLayoutTrailingButtonsCoordinator mTrailingButtonsCoordinator;
+    private StripLayoutTrailingButtonsCoordinator mTrailingButtonsCoordinator;
     private final Context mContext;
     private float mStripTransitionScrimOpacity;
     private @Nullable Animator mFadeTransitionAnimator;
@@ -272,9 +272,9 @@ public class StripLayoutHelperManager
     private float mSceneLayerVisibleHeight; // Used during height transition.
 
     /**
-     * Whether the current activity is the top resumed activity. This is only relevant for use in
-     * the desktop windowing mode, to determine the tab strip background color and the Glic button
-     * opacity.
+     * Whether the current activity is the top resumed activity. This is used in desktop windowing
+     * mode to determine the tab strip background color, and in multi-window mode to determine the
+     * Glic button opacity.
      */
     private boolean mIsTopResumedActivity;
 
@@ -282,6 +282,7 @@ public class StripLayoutHelperManager
             ObservableSuppliers.createNonNull(false);
 
     private final @Nullable DesktopWindowStateManager mDesktopWindowStateManager;
+    private final @Nullable MultiWindowModeStateDispatcher mMultiWindowModeStateDispatcher;
 
     private @MonotonicNonNull TabModelSelectorTabModelObserver mTabModelSelectorTabModelObserver;
     private @MonotonicNonNull TabModelSelectorTabObserver mTabModelSelectorTabObserver;
@@ -289,24 +290,32 @@ public class StripLayoutHelperManager
             (tabModel) -> {
                 tabModelSwitched(tabModel.isIncognito());
             };
-    private final ActorUiTabController.Observer mActorObserver;
 
     private @MonotonicNonNull TabModelObserver mTabModelObserver; // Set on native initialization.
     private final ActivityLifecycleDispatcher mLifecycleDispatcher;
     private final String mDefaultTitle;
     private final SettableMonotonicObservableSupplier<LayerTitleCache> mLayerTitleCacheSupplier; // Vivaldi
     private final BrowserControlsStateProvider mBrowserControlsStateProvider;
+    private final BrowserControlsStateProvider.Observer mBrowserControlsObserver;
     private final Callback<Integer> mStripVisibilityStateObserver;
     private final SettableNonNullObservableSupplier<@StripVisibilityState Integer>
             mStripVisibilityStateSupplier =
                     ObservableSuppliers.createNonNull(StripVisibilityState.VISIBLE);
-    private final SettableNonNullObservableSupplier<Integer> mStripBottomPxSupplier =
-            ObservableSuppliers.createNonNull(0);
     private final @Nullable NonNullObservableSupplier<Boolean> mXrSpaceModeObservableSupplier;
 
     // Vivaldi
     private final ChromeTabbedActivity mActivity;
     private float mViewportHeightOffset;
+    // Last value pushed to shouldHideOverlay(), null until the first frame.
+    private @Nullable Boolean mHideOverlayRequested;
+    private @Nullable NonNullObservableSupplier<Boolean> mMiniBarActiveSupplier;
+    private @Nullable Callback<Boolean> mMiniBarActiveObserver;
+    // Vivaldi VAB-13790
+    private @Nullable NonNullObservableSupplier<Integer> mBottomLiftSupplier;
+    private @Nullable Callback<Integer> mBottomLiftObserver;
+    // Vivaldi VAB-13793
+    private @Nullable NullableObservableSupplier<Integer> mStackYOffsetSupplier;
+    private @Nullable Callback<@Nullable Integer> mStackYOffsetObserver;
     private boolean mIsStackStrip;
     private static float MODEL_SELECTOR_BUTTON_BACKGROUND_Y_OFFSET_DP = 3.f;
 
@@ -535,11 +544,12 @@ public class StripLayoutHelperManager
      *     tab drag and drop.
      * @param controlContainerView View passed to {@link TabStripDragHandler} for drag and drop.
      * @param tabHoverCardViewStub The ViewStub representing the strip tab hover card.
-     * @param tabContentManagerSupplier Supplier of the TabContentManager instance.
+     * @param tabContentManagerSupplier Supplier of the manager providing tab thumbnail snapshots.
      * @param browserControlsStateProvider BrowserControlsStateProvider for drag drop.
      * @param windowAndroid The {@link WindowAndroid} instance to access Activity.
      * @param toolbarManager The ToolbarManager instance.
      * @param desktopWindowStateManager The DesktopWindowStateManager for the app header.
+     * @param multiWindowModeStateDispatcher The {@link MultiWindowModeStateDispatcher}.
      * @param actionConfirmationManager The {@link ActionConfirmationManager} for group actions.
      * @param dataSharingTabManager The {@link DataSharingTabManager} for shared groups.
      * @param bottomSheetController The {@link BottomSheetController} used to show bottom sheets.
@@ -554,6 +564,7 @@ public class StripLayoutHelperManager
      * @param leadingButtonDelegate The {@link LeadingButtonDelegate} for the leading button.
      * @param sideUiStateProviderSupplier Supplier of the {@link SideUiStateProvider}.
      * @param tabObscuringHandler The {@link TabObscuringHandler} to manage tab obscuring.
+     * @param canActivateTabLayoutToggleMenuSupplier Whether the tab layout toggle menu can open.
      * @param isStackStrip Vivaldi: Set to true if this is a stack strip.
      */
     // TODO(crbug.com/484116872): Suppressing to observe SharedPreferences, which is discouraged;
@@ -578,6 +589,7 @@ public class StripLayoutHelperManager
             // implement an interface to manage strip transition states.
             ToolbarManager toolbarManager,
             @Nullable DesktopWindowStateManager desktopWindowStateManager,
+            @Nullable MultiWindowModeStateDispatcher multiWindowModeStateDispatcher,
             ActionConfirmationManager actionConfirmationManager,
             DataSharingTabManager dataSharingTabManager,
             BottomSheetController bottomSheetController,
@@ -601,15 +613,16 @@ public class StripLayoutHelperManager
         mUpdateHost = updateHost;
         mRenderHost = renderHost;
 
-        mActorObserver =
-                state -> {
-                    getStripLayoutHelper(false)
-                            .onActuationStateChanged(state.tabId, state.tabIndicator);
-                    mRenderHost.requestRender();
-                };
         mLayerTitleCacheSupplier = layerTitleCacheSupplier;
         mDensity = res.getDisplayMetrics().density;
         mTabStripTreeProvider = new TabStripSceneLayer(mDensity);
+        if (UiAndroidFeatureList.sConnectedDisplayDensityDebugLogs.isEnabled()) {
+            Log.i(
+                    TAG,
+                    "init: stripDensity=%.2f, windowDipScale=%.2f",
+                    mDensity,
+                    windowAndroid.getDisplay().getDipScale());
+        }
         mTabStripEventHandler = new TabStripEventHandler();
         mTabSwitcherLayoutObserver = new TabSwitcherLayoutObserver();
         mLifecycleDispatcher = lifecycleDispatcher;
@@ -648,6 +661,18 @@ public class StripLayoutHelperManager
                         : mScrollableStripHeight;
         mTopPadding = mHeight - mScrollableStripHeight;
         mDesktopWindowStateManager = desktopWindowStateManager;
+        if (mDesktopWindowStateManager != null) {
+            mDesktopWindowStateManager.addObserver(this);
+        }
+        if (isAppInDesktopWindow()) {
+            mIsTopResumedActivity = !mDesktopWindowStateManager.isInUnfocusedDesktopWindow();
+        } else {
+            mIsTopResumedActivity = AppHeaderUtils.isActivityFocusedAtStartup(lifecycleDispatcher);
+        }
+        mMultiWindowModeStateDispatcher = multiWindowModeStateDispatcher;
+        if (mMultiWindowModeStateDispatcher != null) {
+            mMultiWindowModeStateDispatcher.addObserver(this);
+        }
         mStripVisibilityStateObserver =
                 state -> {
                     if (mEventFilter == null) return;
@@ -663,6 +688,23 @@ public class StripLayoutHelperManager
                 };
         mStripVisibilityStateSupplier.addSyncObserverAndPostIfNonNull(
                 mStripVisibilityStateObserver);
+        mBrowserControlsObserver =
+                new BrowserControlsStateProvider.Observer() {
+                    @Override
+                    public void onControlsOffsetChanged(
+                            int topOffset,
+                            int topControlsMinHeightOffset,
+                            boolean topControlsMinHeightChanged,
+                            int bottomOffset,
+                            int bottomControlsMinHeightOffset,
+                            boolean bottomControlsMinHeightChanged,
+                            boolean requestNewFrame,
+                            boolean isVisibilityForced) {
+                        setStripVisibilityState(
+                                StripVisibilityState.HIDDEN_BY_SCROLL, /* clear= */ topOffset >= 0);
+                    }
+                };
+        mBrowserControlsStateProvider.addObserver(mBrowserControlsObserver);
 
         Runnable selectorClickHandler = () -> handleModelSelectorButtonClick();
         StripLayoutViewOnKeyboardFocusHandler selectorKeyboardFocusHandler =
@@ -678,18 +720,20 @@ public class StripLayoutHelperManager
                         mWindowAndroid,
                         mDensity,
                         controlContainerView,
-                        isAppInDesktopWindow(),
+                        isInMultiWindowMode(),
                         mIsTopResumedActivity,
                         ChromeAndroidTaskTrackerFactory.getInstance(),
                         mIsIncognito,
                         () -> mTabModelSelector,
                         sideUiStateProviderSupplier,
+                        this::getGlicButtonsAvailableSpaceDp,
                         () -> getActiveStripLayoutHelper().getUnpinnedTabWidth(),
                         selectorClickHandler,
                         selectorKeyboardFocusHandler,
                         // glicClickHandler, Not needed in Vivaldi
                         glicKeyboardFocusHandler,
                         this::isNormalHelperGlicIphShowing,
+                        open -> toolbarManager.getTopToolbarCoordinator().setGlicPanelIsOpen(open),
                         this::updateHelperEndMargins);
 
         // Vivaldi VAB-13333
@@ -714,7 +758,8 @@ public class StripLayoutHelperManager
                             () -> windowAndroid.getActivity().get(),
                             toolbarManager.getTabStripHeightSupplier());
 
-            if (ChromeFeatureList.sEscCancelDrag.isEnabled()) {
+            // Vivaldi: only the main strip registers, the type allows one handler.
+            if (!isStackStrip) {
                 backPressManager.addHandler(
                         mTabStripDragHandler, BackPressHandler.Type.CANCEL_TAB_STRIP_DRAG);
             }
@@ -835,12 +880,6 @@ public class StripLayoutHelperManager
                     mTrailingButtonsCoordinator.setLayerTitleCache(layerTitleCache);
                 });
 
-        if (mDesktopWindowStateManager != null) {
-            mDesktopWindowStateManager.addObserver(this);
-            mIsTopResumedActivity = !mDesktopWindowStateManager.isInUnfocusedDesktopWindow();
-        } else {
-            mIsTopResumedActivity = AppHeaderUtils.isActivityFocusedAtStartup(lifecycleDispatcher);
-        }
         if (isAppInDesktopWindow()) {
             @Nullable AppHeaderState appHeaderState =
                     mDesktopWindowStateManager.getAppHeaderState();
@@ -860,6 +899,27 @@ public class StripLayoutHelperManager
         setIsStackStrip(isStackStrip);
 
         mActivity = (ChromeTabbedActivity)context;
+
+        // Vivaldi VAB-13363: Nothing draws a frame when the mini origin bar goes away.
+        if (mToolbarManager != null) {
+            mMiniBarActiveSupplier = mToolbarManager.getVivaldiMiniBarActiveSupplier();
+            if (mMiniBarActiveSupplier != null) {
+                mMiniBarActiveObserver = active -> mUpdateHost.requestUpdate();
+                mMiniBarActiveSupplier.addSyncObserver(mMiniBarActiveObserver);
+            }
+            // Vivaldi VAB-13790
+            mBottomLiftSupplier = mToolbarManager.getVivaldiBottomLiftSupplier();
+            if (mBottomLiftSupplier != null) {
+                mBottomLiftObserver = lift -> mUpdateHost.requestUpdate();
+                mBottomLiftSupplier.addSyncObserver(mBottomLiftObserver);
+            }
+            // Vivaldi VAB-13793
+            if (isStackStrip) {
+                mStackYOffsetSupplier = mToolbarManager.getVivaldiStackStripYOffsetSupplier();
+                mStackYOffsetObserver = yOffset -> mUpdateHost.requestUpdate();
+                mStackYOffsetSupplier.addSyncObserver(mStackYOffsetObserver);
+            }
+        }
         // End Vivaldi
     }
 
@@ -872,6 +932,11 @@ public class StripLayoutHelperManager
     private boolean isAppInDesktopWindow() {
         return AppHeaderUtils.isAppInDesktopWindow(mDesktopWindowStateManager)
                 && mDesktopWindowStateManager != null;
+    }
+
+    private boolean isInMultiWindowMode() {
+        return mMultiWindowModeStateDispatcher != null
+                && mMultiWindowModeStateDispatcher.isInMultiWindowMode();
     }
 
     private boolean isNormalHelperGlicIphShowing() {
@@ -897,10 +962,33 @@ public class StripLayoutHelperManager
             mOmniboxStub = null;
         }
         mTabObscuringHandler.removeObserver(this);
-        mTabStripTreeProvider.destroy();
-        mTabStripTreeProvider = null;
+
+        // Vivaldi VAB-13363
+        if (mMiniBarActiveSupplier != null && mMiniBarActiveObserver != null) {
+            mMiniBarActiveSupplier.removeObserver(mMiniBarActiveObserver);
+            mMiniBarActiveSupplier = null;
+            mMiniBarActiveObserver = null;
+        }
+        // Vivaldi VAB-13790
+        if (mBottomLiftSupplier != null && mBottomLiftObserver != null) {
+            mBottomLiftSupplier.removeObserver(mBottomLiftObserver);
+            mBottomLiftSupplier = null;
+            mBottomLiftObserver = null;
+        }
+        // Vivaldi VAB-13793
+        if (mStackYOffsetSupplier != null && mStackYOffsetObserver != null) {
+            mStackYOffsetSupplier.removeObserver(mStackYOffsetObserver);
+            mStackYOffsetSupplier = null;
+            mStackYOffsetObserver = null;
+        } // End Vivaldi
+
+        if (mTabStripTreeProvider != null) {
+            mTabStripTreeProvider.destroy();
+            mTabStripTreeProvider = null;
+        }
         mTrailingButtonsCoordinator.destroy();
         mLifecycleDispatcher.unregister(this);
+        mBrowserControlsStateProvider.removeObserver(mBrowserControlsObserver);
         // Remove the observer to prevent any updates on a destroyed EventFilter.
         mStripVisibilityStateSupplier.removeObserver(mStripVisibilityStateObserver);
         // Delete the EventFilter to avoid any updates on destroyed StripLayoutHelpers.
@@ -913,12 +1001,6 @@ public class StripLayoutHelperManager
 
             mTabModelSelector.getCurrentTabModelSupplier().removeObserver(mCurrentTabModelObserver);
 
-            // Remove observers for Glic actuation icons.
-            TabModel standardModel = mTabModelSelector.getModel(false);
-            for (int i = 0; i < standardModel.getCount(); i++) {
-                unregisterActorObserver(standardModel.getTabAt(i));
-            }
-
             mTabModelSelectorTabModelObserver.destroy();
             mTabModelSelectorTabObserver.destroy();
         }
@@ -928,6 +1010,9 @@ public class StripLayoutHelperManager
         }
         if (mDesktopWindowStateManager != null) {
             mDesktopWindowStateManager.removeObserver(this);
+        }
+        if (mMultiWindowModeStateDispatcher != null) {
+            mMultiWindowModeStateDispatcher.removeObserver(this);
         }
     }
 
@@ -939,6 +1024,19 @@ public class StripLayoutHelperManager
 
     @Override
     public void onResumeWithNative() {
+        if (UiAndroidFeatureList.sConnectedDisplayDensityDebugLogs.isEnabled()) {
+            float currentResDensity = mContext.getResources().getDisplayMetrics().density;
+            float windowDipScale = mWindowAndroid.getDisplay().getDipScale();
+            if (mDensity != currentResDensity || mDensity != windowDipScale) {
+                Log.i(
+                        TAG,
+                        "onResumeWithNative density mismatch: stripDensity=%.2f, resDensity=%.2f,"
+                                + " windowDipScale=%.2f",
+                        mDensity,
+                        currentResDensity,
+                        windowDipScale);
+            }
+        }
         if (mTabModelSelector == null) return;
         Tab currentTab = mTabModelSelector.getCurrentTab();
         if (currentTab == null) return;
@@ -993,19 +1091,23 @@ public class StripLayoutHelperManager
         assert mTabStripTreeProvider != null;
         mResourceManager = resourceManager;
 
+        // Vivaldi VAB-13225
+        float stackerYOffset = mSceneLayerYOffset;
         // Note(david@vivaldi.com): Apply the correct |yOffset| according to the toolbar position.
         mSceneLayerYOffset = (mBrowserControlsStateProvider.getTopControlOffset()
                 + mBrowserControlsStateProvider.getTopControlsMinHeight()) / mDensity;
         if (!VivaldiUtils.isTopToolbarOn()) {
             mViewportHeightOffset = viewport.height()
                     * (1.f / mActivity.getResources().getDisplayMetrics().density);
-            mSceneLayerYOffset += mViewportHeightOffset - mHeight;
+            mSceneLayerYOffset += mViewportHeightOffset - mHeight - getBottomLiftDp();
             // Pass the yOffset of the main strip here as it is used to calculate the visibility of
             // the tab strip container.
             mTabStripTreeProvider.setMainYOffset(mSceneLayerYOffset);
             // Place the stack strip above the main strip.
             if (mIsStackStrip) mSceneLayerYOffset = -getHeight();
         } else {
+            // Vivaldi VAB-13225
+            if (!mIsStackStrip) mSceneLayerYOffset = stackerYOffset;
             mViewportHeightOffset = 0;
             // Add vertical offset when there is an active panel.
             if (mActivity.getLayoutManager() != null) {
@@ -1017,12 +1119,17 @@ public class StripLayoutHelperManager
             // the tab strip container.
             mTabStripTreeProvider.setMainYOffset(mSceneLayerYOffset);
             // Place the stack strip under the main strip.
-            if (mIsStackStrip) mSceneLayerYOffset = getHeight();
+            if (mIsStackStrip) mSceneLayerYOffset = getStackStripYOffsetDp();
         }
         // Vivaldi VAB-12859: hide tab strip compositor layer when mini origin bar is showing.
+        // This runs while building a frame, so only request another one on a change.
         if (!VivaldiUtils.isTopToolbarOn()) {
-            mTabStripTreeProvider.shouldHideOverlay(mToolbarManager.isShowingMiniOriginBar());
-            mUpdateHost.requestUpdate();
+            boolean hideOverlay = mToolbarManager.isShowingMiniOriginBar();
+            mTabStripTreeProvider.shouldHideOverlay(hideOverlay);
+            if (mHideOverlayRequested == null || mHideOverlayRequested != hideOverlay) {
+                mHideOverlayRequested = hideOverlay;
+                mUpdateHost.requestUpdate();
+            }
         }
         // End Vivaldi
 
@@ -1033,9 +1140,6 @@ public class StripLayoutHelperManager
     private void pushAndUpdateStrip(float yOffsetDp, float visibleHeightDp) {
         if (mResourceManager == null) return;
 
-        setStripVisibilityState(
-                StripVisibilityState.HIDDEN_BY_SCROLL,
-                /* clear= */ mBrowserControlsStateProvider.getTopControlOffset() >= 0);
         Tab selectedTab =
                 mTabModelSelector == null
                         ? null
@@ -1159,11 +1263,15 @@ public class StripLayoutHelperManager
                 mStripFilterArea.set(0, top, mWidth, mIsStackStrip ? getHeight() * 2 : getHeight());
             } else {
                 mStripFilterArea.set(0,
-                        mIsStackStrip ? getHeight() : height - getHeight(), mWidth,
-                        mIsStackStrip ? getHeight() * 2 : height);
+                        mIsStackStrip ? getHeight() : 0, mWidth,
+                        mIsStackStrip ? getHeight() * 2 : getHeight());
                 if (!VivaldiUtils.isTabStackVisible())
                     mStripFilterArea.set(0, 0, mWidth, getHeight());
             }
+
+            // Clear the event area when tabs are off (VAB-13452).
+            if (!VivaldiUtils.isTabStripOn()) mStripFilterArea.setEmpty();
+
             if (mEventFilter != null)
                 mEventFilter.setEventArea(mStripFilterArea); // VAB-9797
         } else // End Vivaldi
@@ -1219,10 +1327,6 @@ public class StripLayoutHelperManager
             mSceneLayerYOffset = yOffsetDp;
             mSceneLayerVisibleHeight = visibleHeightDp;
             pushAndUpdateStrip(mSceneLayerYOffset, mSceneLayerVisibleHeight);
-            @Px
-            int tabStripBottomPx =
-                    Math.round(mDensity * (mSceneLayerYOffset + mSceneLayerVisibleHeight));
-            mStripBottomPxSupplier.set(tabStripBottomPx);
         }
     }
 
@@ -1313,28 +1417,36 @@ public class StripLayoutHelperManager
     @Override
     public int getFadeTransitionThresholdDp() {
         if (mTabModelSelector == null) return 0;
-        TabModel incognitoTabModel = mTabModelSelector.getModel(/* incognito= */ true);
-        boolean hasIncognitoTabs = incognitoTabModel != null && incognitoTabModel.getCount() > 0;
-        boolean shouldShowMsb = !IncognitoUtils.shouldOpenIncognitoAsWindow() && hasIncognitoTabs;
 
         // The threshold is the minimum width required to start showing fade.
         // Base = 2 * minTabWidth - tabOverlap + newTabButton:
         //   Tablet Base: 2 * minTabWidth(108) - tabOverlap(28) + newTabButton (48) = 236dp
-        //   Desktop Base: 2 * minTabWidth(76) - tabOverlap(28) + newTabButton (32) = 156dp
+        //   Desktop Base: 2 * minTabWidth(68) - tabOverlap(28) + newTabButton (32) = 140dp
         // Optional Additions:
         //   + Tab Search Button: 48dp (Tablet) / 32dp (Desktop)
-        //   + Trailing Buttons (Glic, Glic actor): Dynamic (e.g. ~109dp in default state with only
-        //     Glic showing, ~96dp in collapsed state with both Glic and Glic actor showing)
-        //   + Model Selector Button (MSB): 48dp (Tablet) / 32dp (Desktop)
-
+        //   + Model Selector Button (MSB): 48dp (Tablet) / 32dp (Desktop).
+        // Note: Glic buttons self-hide depending on available horizontal space, so their widths are
+        // not counted towards the fade threshold.
+        float buttonTouchTargetSize = StripLayoutUtils.getButtonTouchTargetSizeDp(mContext);
         float thresholdDp =
-                (2 * MIN_TAB_WIDTH_DP)
+                (2 * StripLayoutUtils.getMinTabWidthDp())
                         - TAB_OVERLAP_WIDTH_DP
-                        + BUTTON_TOUCH_TARGET_SIZE_DP
-                        + getActiveStripLayoutHelper().getTabSearchButtonWidth()
-                        + mTrailingButtonsCoordinator.getTrailingButtonsWidthWithPadding()
-                        + (shouldShowMsb ? BUTTON_TOUCH_TARGET_SIZE_DP : 0f);
+                        + buttonTouchTargetSize
+                        + (getActiveStripLayoutHelper().getTabSearchButton().isVisible()
+                                ? buttonTouchTargetSize
+                                : 0.f)
+                        + (mTrailingButtonsCoordinator.shouldModelSelectorButtonBeVisible()
+                                ? buttonTouchTargetSize
+                                : 0.f);
         return Math.round(thresholdDp);
+    }
+
+    /**
+     * Returns the available space in DP for Glic buttons before the strip reaches its fade
+     * transition threshold.
+     */
+    /* package */ float getGlicButtonsAvailableSpaceDp() {
+        return mWidth - mLeftPadding - mRightPadding - getFadeTransitionThresholdDp();
     }
 
     @Override
@@ -1356,6 +1468,8 @@ public class StripLayoutHelperManager
         // Use mScrollableStripHeight as the baseline height because mHeight may have already
         // changed during a height transition to hide the strip.
         float divisor = mHeight > 0 ? mHeight : mScrollableStripHeight;
+        // Vivaldi VAB-13717
+        if (divisor <= 0.f) return 0.0f;
         float ratio = 1 - visibleHeight / divisor;
         float newOpacity = TAB_STRIP_TRANSITION_INTERPOLATOR.getInterpolation(ratio);
         boolean isHidden =
@@ -1388,8 +1502,7 @@ public class StripLayoutHelperManager
             // the same subtree and move together with the same offset. We need to release the
             // content offset tag from the static layout first before adding it to the tab strip.
             mStaticLayoutNeedsOffsetTagSupplier.set(false);
-            // TODO CHR 146: This will crash the browser. Figure out why.
-            // mTabStripTreeProvider.updateOffsetTag(offsetTagsInfo.getContentOffsetTag());
+            mTabStripTreeProvider.updateOffsetTag(offsetTagsInfo.getContentOffsetTag());
         } else {
             mTabStripTreeProvider.updateOffsetTag(null);
             mStaticLayoutNeedsOffsetTagSupplier.set(true);
@@ -1403,15 +1516,20 @@ public class StripLayoutHelperManager
 
     @Override
     public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
-        // TODO (crbug/328055199): Check if losing focus to a non-Chrome task.
-        if (!mIsHeaderCustomizationSupported) return;
+        // TODO(crbug.com/333794203): Check if losing focus to a non-Chrome task.
         mIsTopResumedActivity = isTopResumedActivity;
+        if (!mIsHeaderCustomizationSupported && !isInMultiWindowMode()) return;
 
         /* Not needed in Vivaldi
         mTrailingButtonsCoordinator.updateGlicButtonOpacity(
-                isAppInDesktopWindow(), mIsTopResumedActivity); */
+                isInMultiWindowMode(), mIsTopResumedActivity); */
+    }
 
-        mUpdateHost.requestUpdate();
+    @Override
+    public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
+        /* Not needed in Vivaldi
+        mTrailingButtonsCoordinator.updateGlicButtonOpacity(
+                isInMultiWindowMode, mIsTopResumedActivity); */
     }
 
     public TintedCompositorButton getNewTabButton() {
@@ -1597,6 +1715,11 @@ public class StripLayoutHelperManager
         }
     }
 
+    private boolean isSpinnerFixEnabled() {
+        return ChromeFeatureList.isEnabled(ChromeFeatureList.TAB_STRIP_STOP_SPINNER_ON_LOAD_STOP)
+                || DeviceInfo.isDesktop();
+    }
+
     /**
      * Sets the TabModelSelector that this StripLayoutHelperManager will visually represent, and
      * various objects associated with it.
@@ -1676,13 +1799,11 @@ public class StripLayoutHelperManager
                     @Override
                     public void willCloseTab(Tab tab, boolean didCloseAlone) {
                         getStripLayoutHelper(tab.isIncognitoBranded()).willCloseTab(tab);
-                        unregisterActorObserver(tab);
                     }
 
                     @Override
                     public void tabRemoved(Tab tab) {
                         getStripLayoutHelper(tab.isIncognitoBranded()).tabClosed(tab);
-                        unregisterActorObserver(tab);
                         mTrailingButtonsCoordinator.updateTrailingButtons();
                     }
 
@@ -1701,7 +1822,6 @@ public class StripLayoutHelperManager
                     public void tabClosureUndone(Tab tab) {
                         getStripLayoutHelper(tab.isIncognitoBranded())
                                 .tabClosureCancelled(time(), tab.getId());
-                        registerActorObserver(tab);
                         mTrailingButtonsCoordinator.updateTrailingButtons();
                     }
 
@@ -1738,6 +1858,17 @@ public class StripLayoutHelperManager
                     }
 
                     @Override
+                    public void willCloseTabs(
+                            List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
+                        if (tabs.isEmpty()) return;
+                        getStripLayoutHelper(tabs.get(0).isIncognitoBranded())
+                                .willCloseTabs(tabs, isAllTabs, allowUndo);
+                        if (isAllTabs) {
+                            mTrailingButtonsCoordinator.updateTrailingButtons();
+                        }
+                    }
+
+                    @Override
                     public void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
                         if (tab.getId() == lastId) return;
                         getStripLayoutHelper(tab.isIncognitoBranded())
@@ -1759,7 +1890,15 @@ public class StripLayoutHelperManager
                         getStripLayoutHelper(tab.isIncognitoBranded())
                                 .tabCreated(
                                         time(), tab.getId(), markedForSelection, false, onStartup);
-                        registerActorObserver(tab);
+                        // When all tabs are closed, trailing buttons like Glic are hidden because
+                        // side UI cannot be shown without a current tab. When the first tab is
+                        // added back, update trailing buttons to restore them. On startup, trailing
+                        // buttons are updated in onTabStateInitialized().
+                        if (!onStartup
+                                && mTabModelSelector.getModel(tab.isIncognitoBranded()).getCount()
+                                        == 1) {
+                            mTrailingButtonsCoordinator.updateTrailingButtons();
+                        }
                     }
                 };
 
@@ -1778,26 +1917,61 @@ public class StripLayoutHelperManager
 
                     @Override
                     public void onLoadStarted(Tab tab, boolean toDifferentDocument) {
-                        if (!toDifferentDocument) return;
-                        getStripLayoutHelper(tab.isIncognitoBranded()).tabLoadStarted(tab.getId());
+                        if (!isSpinnerFixEnabled() && !toDifferentDocument) return;
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        helper.tabLoadStarted(tab.getId());
                     }
 
                     @Override
                     public void onLoadStopped(Tab tab, boolean toDifferentDocument) {
-                        if (!toDifferentDocument) return;
-                        getStripLayoutHelper(tab.isIncognitoBranded()).tabLoadFinished(tab.getId());
+                        if (!isSpinnerFixEnabled() && !toDifferentDocument) {
+                            return;
+                        }
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        helper.tabLoadFinished(tab.getId());
+                    }
+
+                    @Override
+                    public void onLoadProgressChanged(Tab tab, float progress) {
+                        if (isSpinnerFixEnabled() && MathUtils.areFloatsEqual(progress, 1.0f)) {
+                            StripLayoutHelper helper =
+                                    getStripLayoutHelper(tab.isIncognitoBranded());
+                            helper.tabLoadFinished(tab.getId());
+                        }
+                    }
+
+                    @Override
+                    public void onPageLoadFailed(Tab tab, int errorCode) {
+                        if (isSpinnerFixEnabled()) {
+                            StripLayoutHelper helper =
+                                    getStripLayoutHelper(tab.isIncognitoBranded());
+                            helper.tabLoadFinished(tab.getId());
+                        }
                     }
 
                     @Override
                     public void onCrash(Tab tab) {
-                        getStripLayoutHelper(tab.isIncognitoBranded()).tabLoadFinished(tab.getId());
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        helper.tabLoadFinished(tab.getId());
+                    }
+
+                    @Override
+                    public void onDocumentLoadedInPrimaryMainFrame(Tab tab) {
+                        if (isSpinnerFixEnabled()) {
+                            StripLayoutHelper helper =
+                                    getStripLayoutHelper(tab.isIncognitoBranded());
+                            helper.tabLoadFinished(tab.getId());
+                        }
                     }
 
                     @Override
                     public void onPageLoadFinished(Tab tab, GURL url) {
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        if (isSpinnerFixEnabled()) {
+                            helper.tabLoadFinished(tab.getId());
+                        }
                         if (tab == mTabModelSelector.getCurrentTab()) {
-                            getStripLayoutHelper(tab.isIncognitoBranded())
-                                    .attemptToQueueGlicIph(tab);
+                            helper.attemptToQueueGlicIph(tab);
                         }
                     }
 
@@ -1813,9 +1987,9 @@ public class StripLayoutHelperManager
                     }
 
                     @Override
-                    public void onMediaStateChanged(Tab tab, @MediaState int mediaState) {
+                    public void onAlertStateChanged(Tab tab, @TabAlert int alertState) {
                         getStripLayoutHelper(tab.isIncognito())
-                                .onMediaStateChanged(tab, mediaState);
+                                .onAlertStateChanged(tab, alertState);
                         mRenderHost.requestRender();
                     }
 
@@ -1851,16 +2025,8 @@ public class StripLayoutHelperManager
             mTabStripDragHandler.setTabModelSelector(mTabModelSelector);
         }
 
-        // Register Glic actor observer for existing standard tabs.
-        TabModel standardModel = mTabModelSelector.getModel(false);
-        for (int i = 0; i < standardModel.getCount(); i++) {
-            Tab tab = standardModel.getTabAt(i);
-            if (tab != null) {
-                registerActorObserver(tab);
-            }
-        }
-
         // Register Glic pref change observer for Glic button pin state.
+        TabModel standardModel = mTabModelSelector.getModel(false);
         Profile profile = standardModel.getProfile();
         if (profile != null) {
             mTrailingButtonsCoordinator.onProfileAvailable(profile);
@@ -1885,12 +2051,12 @@ public class StripLayoutHelperManager
         // We do not update the layer's height in this method. The height adjustment will be
         // triggered by #onHeightChanged.
 
-        mDesktopWindowStateManager.updateForegroundColor(getBackgroundColor());
+        mDesktopWindowStateManager.onBackgroundColorChanged(getBackgroundColor());
         updateHorizontalPaddings(newState.getLeftPadding(), newState.getRightPadding());
 
         /* Not needed in Vivaldi
         mTrailingButtonsCoordinator.updateGlicButtonOpacity(
-                isAppInDesktopWindow(), mIsTopResumedActivity);*/
+                isInMultiWindowMode(), mIsTopResumedActivity);*/
     }
 
     /**
@@ -1913,28 +2079,6 @@ public class StripLayoutHelperManager
         String title = layerCache.getUpdatedTitle(tab, mDefaultTitle);
         getStripLayoutHelper(tab.isIncognito()).tabTitleChanged(tab.getId(), title);
         mUpdateHost.requestUpdate();
-    }
-
-    private void registerActorObserver(Tab tab) {
-        if (tab.isIncognitoBranded()) return;
-        ActorUiTabController controller = ActorUiTabController.from(tab);
-        if (controller == null) return;
-
-        controller.addObserver(mActorObserver);
-
-        ActorUiTabController.UiTabState state = controller.getUiTabState();
-        if (state != null) {
-            getStripLayoutHelper(/* incognito= */ false)
-                    .onActuationStateChanged(tab.getId(), state.tabIndicator);
-        }
-    }
-
-    private void unregisterActorObserver(Tab tab) {
-        if (tab == null || tab.isIncognitoBranded()) return;
-        ActorUiTabController controller = ActorUiTabController.from(tab);
-        if (controller != null) {
-            controller.removeObserver(mActorObserver);
-        }
     }
 
     public float getHeight() {
@@ -1982,7 +2126,7 @@ public class StripLayoutHelperManager
 
         // If we are in DW mode, notify DW state provider since the model changed.
         if (isAppInDesktopWindow()) {
-            mDesktopWindowStateManager.updateForegroundColor(getBackgroundColor());
+            mDesktopWindowStateManager.onBackgroundColorChanged(getBackgroundColor());
         }
 
         mManagerHost.resetKeyboardFocus(); // Reset virtual views index & keyboard focus state.
@@ -2036,16 +2180,15 @@ public class StripLayoutHelperManager
         return mStripVisibilityStateSupplier;
     }
 
+    BrowserControlsStateProvider.Observer getBrowserControlsObserverForTesting() {
+        return mBrowserControlsObserver;
+    }
+
     @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
     public void setStripVisibilityState(@StripVisibilityState int visibilityState, boolean clear) {
         @StripVisibilityState int curVisibility = mStripVisibilityStateSupplier.get();
         mStripVisibilityStateSupplier.set(
                 clear ? (curVisibility & ~visibilityState) : (curVisibility | visibilityState));
-    }
-
-    /** Returns a {@link NonNullObservableSupplier} for the bottom of the tab strip in px. */
-    public NonNullObservableSupplier<Integer> getStripBottomPxSupplier() {
-        return mStripBottomPxSupplier;
     }
 
     void simulateHoverEventForTesting(int event, float x, float y) {
@@ -2064,6 +2207,11 @@ public class StripLayoutHelperManager
 
     void setTabStripTreeProviderForTesting(TabStripSceneLayer tabStripTreeProvider) {
         mTabStripTreeProvider = tabStripTreeProvider;
+    }
+
+    void setTrailingButtonsCoordinatorForTesting(
+            StripLayoutTrailingButtonsCoordinator trailingButtonsCoordinator) {
+        mTrailingButtonsCoordinator = trailingButtonsCoordinator;
     }
 
     ViewStub getTabHoverCardViewStubForTesting() {
@@ -2175,12 +2323,7 @@ public class StripLayoutHelperManager
 
     /** Vivaldi - Whether (x, y) hits the '+', offset-corrected for a bottom address bar. */
     private boolean isNewTabButtonClicked(float x, float y) {
-        if (VivaldiUtils.isTopToolbarOn()) {
-            if (mIsStackStrip) y -= getHeight();
-        } else {
-            y += mIsStackStrip ? getHeight() : 0;
-            y = mViewportHeightOffset - y;
-        }
+        if (mIsStackStrip) y -= getHeight();
         return getModelSelectorButton() != null
                 && getModelSelectorButton().checkClickedOrHovered(x, y);
     }
@@ -2221,12 +2364,24 @@ public class StripLayoutHelperManager
     /** Vivaldi - Function to return value of y with correct offset value **/
     private float getValueOfY(float y) {
         if (!VivaldiUtils.isTopToolbarOn()) {
-            y += mIsStackStrip ? getHeight() : 0;
-            return mViewportHeightOffset - y;
+            if (mIsStackStrip) {
+                y -= getHeight();
+                return y;
+            }
+            // Vivaldi VAB-12623: offsetEventForTabStrip has already flipped y
+            // relative to the window height. Convert to strip-local coordinates:
+            // top of strip = 0, bottom = stripHeight.
+            return getHeight() - y;
         }
         float dpToPx = (1.f / mActivity.getResources().getDisplayMetrics().density);
         if (mIsStackStrip) y -= getHeight();
-        return y - (mActivity.getBrowserControlsManager().getTopControlsMinHeight() *dpToPx);
+        // Vivaldi VAB-12623: when controls are locked (min == total), the strip is
+        // always at y=0 on screen, so no offset adjustment is needed. Only subtract
+        // when controls can partially scroll.
+        int minHeight = mActivity.getBrowserControlsManager().getTopControlsMinHeight();
+        int totalHeight = mActivity.getBrowserControlsManager().getTopControlsHeight();
+        if (minHeight < totalHeight) y -= (minHeight * dpToPx);
+        return y;
     }
 
     /** Vivaldi - Get the right background color for the current strip **/
@@ -2253,6 +2408,29 @@ public class StripLayoutHelperManager
             offset = VivaldiUtils.isTopToolbarOn() ? 5f : -1f;
         }
         MODEL_SELECTOR_BUTTON_BACKGROUND_Y_OFFSET_DP = center + offset;
+    }
+
+    /** Vivaldi
+     * Returns how far the bars are lifted above the keyboard accessory, in pixels.
+     */
+    public int getBottomLiftPx() {
+        return mBottomLiftSupplier != null ? mBottomLiftSupplier.get() : 0;
+    }
+
+    /** Vivaldi
+     * Returns how far the bars are lifted above the keyboard accessory, in dp.
+     */
+    private float getBottomLiftDp() {
+        return getBottomLiftPx() / mActivity.getResources().getDisplayMetrics().density;
+    }
+
+    /** Vivaldi
+     * Returns where the stack strip is drawn, which follows its top control layer.
+     */
+    private float getStackStripYOffsetDp() {
+        Integer yOffsetPx =
+                mStackYOffsetSupplier != null ? mStackYOffsetSupplier.get() : null;
+        return yOffsetPx != null ? yOffsetPx / mDensity : getHeight();
     }
     // End Vivaldi
 }

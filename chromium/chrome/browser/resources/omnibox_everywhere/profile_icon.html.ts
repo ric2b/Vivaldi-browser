@@ -8,10 +8,21 @@ import type {OmniboxEverywhereProfileIconElement} from './profile_icon.js';
 
 export function getHtml(this: OmniboxEverywhereProfileIconElement) {
   return html`
-    <img id="profileIcon" src="${this.profileAvatarUrl_}"
-        alt="${this.i18n('profileButtonLabel')}"
+    <button id="profileContainer"
         class="${this.profilePickerEnabled_ ? 'clickable' : ''}"
+        aria-disabled="${!this.profilePickerEnabled_}"
+        aria-label="${this.getProfileAriaLabel_()}"
+        title="${this.getProfileTooltip_()}"
         @click="${this.onProfileIconClick_}">
+      ${this.isEnterpriseProfile_ ? html`
+        <div id="enterpriseBadge" aria-hidden="true"
+            title="${this.i18n('managedByYourOrganization')}">
+          <cr-icon icon="cr:domain"></cr-icon>
+        </div>
+      ` : ''}
+      <img id="profileIcon" src="${this.profileAvatarUrl_}"
+          alt="${this.i18n('profileButtonLabel')}">
+    </button>
     <cr-action-menu id="profileMenu">
       <div class="profile-card">
         <div class="profile-card-header">

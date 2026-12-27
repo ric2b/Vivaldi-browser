@@ -104,10 +104,12 @@ bool AllowLocalHistoryZeroSuggestSuggestions(AutocompleteProviderClient* client,
   }
 
   // Allow local history query suggestions only when the omnibox is empty and is
-  // focused from the NTP.
+  // focused from the NTP or Omnibox Everywhere.
   return input.focus_type() == metrics::OmniboxFocusType::INTERACTION_FOCUS &&
          input.type() == OmniboxInputType::EMPTY &&
-         omnibox::IsNTPPage(input.current_page_classification());
+         (omnibox::IsNTPPage(input.current_page_classification()) ||
+          input.current_page_classification() ==
+              metrics::OmniboxEventProto::OMNIBOX_EVERYWHERE);
 }
 
 }  // namespace
@@ -206,7 +208,7 @@ LocalHistoryZeroSuggestProvider::LocalHistoryZeroSuggestProvider(
     AutocompleteProviderClient* client,
     AutocompleteProviderListener* listener)
     : AutocompleteProvider(
-          AutocompleteProvider::TYPE_ZERO_SUGGEST_LOCAL_HISTORY),
+          AutocompleteProvider::Type::kZeroSuggestLocalHistory),
       max_matches_(AutocompleteResult::GetMaxMatches(true)),
       client_(client) {
   AddListener(listener);
@@ -259,7 +261,8 @@ void LocalHistoryZeroSuggestProvider::QueryURLDatabase(
             ? result->term
             : result->normalized_term;
     SearchSuggestionParser::SuggestResult suggestion(
-        /*suggestion=*/suggestion_term, AutocompleteMatchType::SEARCH_HISTORY,
+        /*suggestion=*/suggestion_term,
+        omnibox::AutocompleteMatchType::kSearchHistory,
         /*suggest_type=*/omnibox::TYPE_NATIVE_CHROME,
         /*subtypes=*/{}, /*from_keyword=*/false,
         /*navigational_intent=*/omnibox::NAV_INTENT_NONE, relevance--,

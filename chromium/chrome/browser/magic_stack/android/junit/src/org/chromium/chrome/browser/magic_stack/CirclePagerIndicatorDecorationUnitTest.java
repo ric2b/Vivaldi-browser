@@ -27,7 +27,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.RecyclerView.State;
 import androidx.test.core.app.ApplicationProvider;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -37,7 +36,6 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.components.browser_ui.widget.displaystyle.HorizontalDisplayStyle;
@@ -48,7 +46,6 @@ import java.util.Locale;
 
 /** Unit tests for {@link CirclePagerIndicatorDecoration}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class CirclePagerIndicatorDecorationUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
     private static final Locale DEFAULT_LOCALE = Locale.getDefault();
@@ -94,13 +91,11 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testNoScrolling_Phone() {
         testNoScrollingImpl(/* isTablet= */ false);
     }
 
     @Test
-    @SmallTest
     public void testNoScrolling_Tablet() {
         testNoScrollingImpl(/* isTablet= */ true);
     }
@@ -144,7 +139,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testScrollTheRecyclerView_Phone() {
         mDecoration = create(/* isTablet= */ false);
         assertTrue(mDecoration.getIsLTRForTesting());
@@ -218,7 +212,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testScrollTheRecyclerView_Tablet() {
         mDecoration = create(/* isTablet= */ true);
         mDecoration.setItemPerScreenForTesting(2);
@@ -291,7 +284,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetItemOffsets_Phone() {
         mDecoration = create(/* isTablet= */ false);
 
@@ -308,7 +300,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetItemOffsets_DoNotShowPageIndicator() {
         mDecoration = create(/* isTablet= */ true);
 
@@ -340,7 +331,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetItemOffsets_ShowPageIndicator() {
         mDecoration = create(/* isTablet= */ true);
 
@@ -369,7 +359,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetItemPerScreen() {
         // Sets the tablet as a wide screen.
         DisplayStyle displayStyle =
@@ -383,7 +372,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testNoScrolling_RTL() {
         Locale.setDefault(new Locale("ar"));
         mDecoration = create(/* isTablet= */ false);
@@ -419,7 +407,6 @@ public class CirclePagerIndicatorDecorationUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testScrollTheRecyclerView_RTL() {
         Locale.setDefault(new Locale("ar"));
         mDecoration = create(/* isTablet= */ false);

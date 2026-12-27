@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_SERVICE_GLIC_INSTANCE_HELPER_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_SERVICE_GLIC_INSTANCE_HELPER_H_
 #define CHROME_BROWSER_GLIC_SERVICE_GLIC_INSTANCE_HELPER_H_
 
 #include <memory>
@@ -38,6 +38,7 @@ class GlicInstanceHelper {
     virtual std::optional<std::string> conversation_id() const = 0;
     virtual std::string conversation_title() const = 0;
     virtual std::optional<int> task_id() const = 0;
+    virtual bool IsShowing() const = 0;
   };
 
   explicit GlicInstanceHelper(tabs::TabInterface* tab);
@@ -52,6 +53,7 @@ class GlicInstanceHelper {
 
   void OnPinnedByInstance(Instance* instance);
   void OnUnpinnedByInstance(Instance* instance);
+  void OnPinnedInstanceVisibilityChanged(Instance* instance);
 
   std::vector<Instance*> GetPinnedInstances() const;
 
@@ -67,6 +69,8 @@ class GlicInstanceHelper {
 #endif
 
  private:
+  void UpdateGlicPinnedToVisibleInstanceProperty();
+
   raw_ptr<Instance> bound_instance_ = nullptr;
   base::flat_set<raw_ptr<Instance>> pinned_instances_;
   raw_ptr<tabs::TabInterface> tab_;

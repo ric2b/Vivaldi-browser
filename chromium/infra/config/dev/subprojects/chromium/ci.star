@@ -27,6 +27,13 @@ luci.bucket(
             groups = "project-chromium-admins",
         ),
     ],
+    bindings = [
+        # Allow everyone to view Turbo CI workflows
+        luci.binding(
+            roles = "role/turboci.nodeReaderExternal",
+            groups = "all",
+        ),
+    ],
 )
 
 luci.bucket(
@@ -64,6 +71,9 @@ defaults.builderless.set(None)
 defaults.cpu.set(cpu.X86_64)
 defaults.executable.set("recipe:chromium")
 defaults.execution_timeout.set(3 * time.hour)
+defaults.experiments.set({
+    "luci.buildbucket.run_in_turboci": 100,
+})
 defaults.os.set(os.LINUX_DEFAULT)
 defaults.properties.set({
     "$build/chromium_swarming": {
@@ -164,6 +174,7 @@ ci_builder(
 
 ci_builder(
     name = "linux-rel-jammy-dev",
+    description_html = "Run chromium tests on Linux Jammy.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(config = "chromium"),
         chromium_config = builder_config.chromium_config(
@@ -181,7 +192,6 @@ ci_builder(
             "gpu_tests",
             "release_builder",
             "remoteexec",
-            "devtools_do_typecheck",
             "linux",
             "x64",
         ],
@@ -213,7 +223,6 @@ ci_builder(
             "gpu_tests",
             "release_builder",
             "remoteexec",
-            "devtools_do_typecheck",
             "linux",
             "x64",
         ],
@@ -240,7 +249,6 @@ ci_builder(
             "gpu_tests",
             "release_builder",
             "remoteexec",
-            "devtools_do_typecheck",
             "linux",
             "x64",
         ],
@@ -252,6 +260,7 @@ ci_builder(
 
 ci_builder(
     name = "mac-rel-dev",
+    description_html = "Run chromium tests on Mac x64.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(config = "chromium"),
         chromium_config = builder_config.chromium_config(
@@ -279,11 +288,13 @@ ci_builder(
             "mac_15_x64",
         ],
     ),
-    os = os.MAC_DEFAULT,
+    # TODO(crbug.com/543006750): Revert to MAC_DEFAULT after arm migration.
+    os = os.MAC_15,
 )
 
 ci_builder(
     name = "mac-arm-rel-dev",
+    description_html = "Run chromium tests on Mac ARM64.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(config = "chromium"),
         chromium_config = builder_config.chromium_config(
@@ -345,6 +356,7 @@ ci_builder(
 
 ci_builder(
     name = "win-rel-dev",
+    description_html = "Run chromium tests on Windows 10.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(config = "chromium"),
         chromium_config = builder_config.chromium_config(
@@ -378,6 +390,7 @@ ci_builder(
 
 ci_builder(
     name = "win11-rel-dev",
+    description_html = "Run chromium tests on Windows 11.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(config = "chromium"),
         chromium_config = builder_config.chromium_config(

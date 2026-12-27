@@ -271,7 +271,8 @@ void JsBinding::OnExecuteJavaScript(const std::u16string& javascript,
       wants_result
           ? blink::mojom::WantResultOption::kWantResultDateAndRegExpAllowed
           : blink::mojom::WantResultOption::kNoResult,
-      blink::mojom::PromiseResultOption::kDoNotWait);
+      blink::mojom::PromiseResultOption::kDoNotWait,
+      /*script_injector_id=*/blink::WebString());
 }
 
 void JsBinding::ReleaseV8GlobalObjects() {

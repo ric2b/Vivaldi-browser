@@ -1,7 +1,7 @@
 ; SPIR-V
 ; Version: 1.3
 ; Generator: Google Tint Compiler; 1
-; Bound: 138
+; Bound: 111
 ; Schema: 0
                OpCapability Shader
                OpCapability VulkanMemoryModel
@@ -70,11 +70,9 @@
        %void = OpTypeVoid
          %55 = OpTypeFunction %void
 %_ptr_StorageBuffer__runtimearr_float = OpTypePointer StorageBuffer %_runtimearr_float
-        %int = OpTypeInt 32 1
-      %int_0 = OpConstant %int 0
-     %int_64 = OpConstant %int 64
-     %uint_7 = OpConstant %uint 7
+   %uint_456 = OpConstant %uint 456
        %bool = OpTypeBool
+    %uint_64 = OpConstant %uint 64
 %_ptr_StorageBuffer_float = OpTypePointer StorageBuffer %float
 %make_matrix = OpFunction %7 None %12
          %13 = OpLabel
@@ -111,91 +109,51 @@
          %57 = OpFunctionCall %7 %make_matrix
          %58 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
          %60 = OpArrayLength %uint %1 0
-         %61 = OpBitcast %uint %int_0
-         %64 = OpBitcast %uint %int_64
-         %66 = OpIMul %uint %64 %uint_7
-         %68 = OpIAdd %uint %61 %66
-         %69 = OpIAdd %uint %68 %uint_8
-         %70 = OpULessThanEqual %bool %69 %60
-               OpSelectionMerge %72 None
-               OpBranchConditional %70 %73 %72
-         %73 = OpLabel
-        %122 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-        %123 = OpAccessChain %_ptr_StorageBuffer_float %122 %uint_0
-               OpCooperativeMatrixStoreKHR %123 %57 %uint_0 %int_64 NonPrivatePointer
-               OpBranch %72
-         %72 = OpLabel
-         %74 = OpFunctionCall %_arr_7_uint_4 %make_array
-         %75 = OpCompositeExtract %7 %74 0
-         %76 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-         %77 = OpArrayLength %uint %1 0
-         %78 = OpBitcast %uint %int_0
-         %79 = OpBitcast %uint %int_64
-         %80 = OpIMul %uint %79 %uint_7
-         %81 = OpIAdd %uint %78 %80
-         %82 = OpIAdd %uint %81 %uint_8
-         %83 = OpULessThanEqual %bool %82 %77
-               OpSelectionMerge %84 None
-               OpBranchConditional %83 %85 %84
-         %85 = OpLabel
-        %126 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-        %127 = OpAccessChain %_ptr_StorageBuffer_float %126 %uint_0
-               OpCooperativeMatrixStoreKHR %127 %75 %uint_0 %int_64 NonPrivatePointer
-               OpBranch %84
-         %84 = OpLabel
-         %86 = OpFunctionCall %_arr__arr_7_uint_4_uint_4 %make_nested_array
-         %87 = OpCompositeExtract %7 %86 1 2
+         %61 = OpULessThanEqual %bool %uint_456 %60
+         %64 = OpSelect %uint %61 %uint_0 %uint_0
+         %65 = OpSelect %uint %61 %uint_64 %uint_8
+         %67 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+         %68 = OpAccessChain %_ptr_StorageBuffer_float %67 %64
+               OpCooperativeMatrixStoreKHR %68 %57 %uint_0 %65 NonPrivatePointer
+         %71 = OpFunctionCall %_arr_7_uint_4 %make_array
+         %72 = OpCompositeExtract %7 %71 0
+         %73 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+         %74 = OpArrayLength %uint %1 0
+         %75 = OpULessThanEqual %bool %uint_456 %74
+         %76 = OpSelect %uint %75 %uint_0 %uint_0
+         %77 = OpSelect %uint %75 %uint_64 %uint_8
+         %78 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+         %79 = OpAccessChain %_ptr_StorageBuffer_float %78 %76
+               OpCooperativeMatrixStoreKHR %79 %72 %uint_0 %77 NonPrivatePointer
+         %81 = OpFunctionCall %_arr__arr_7_uint_4_uint_4 %make_nested_array
+         %82 = OpCompositeExtract %7 %81 1 2
+         %83 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+         %84 = OpArrayLength %uint %1 0
+         %85 = OpULessThanEqual %bool %uint_456 %84
+         %86 = OpSelect %uint %85 %uint_0 %uint_0
+         %87 = OpSelect %uint %85 %uint_64 %uint_8
          %88 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-         %89 = OpArrayLength %uint %1 0
-         %90 = OpBitcast %uint %int_0
-         %91 = OpBitcast %uint %int_64
-         %92 = OpIMul %uint %91 %uint_7
-         %93 = OpIAdd %uint %90 %92
-         %94 = OpIAdd %uint %93 %uint_8
-         %95 = OpULessThanEqual %bool %94 %89
-               OpSelectionMerge %96 None
-               OpBranchConditional %95 %97 %96
-         %97 = OpLabel
-        %129 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-        %130 = OpAccessChain %_ptr_StorageBuffer_float %129 %uint_0
-               OpCooperativeMatrixStoreKHR %130 %87 %uint_0 %int_64 NonPrivatePointer
-               OpBranch %96
-         %96 = OpLabel
-         %98 = OpFunctionCall %S %make_struct
-         %99 = OpCompositeExtract %7 %98 0
-        %100 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-        %101 = OpArrayLength %uint %1 0
-        %102 = OpBitcast %uint %int_0
-        %103 = OpBitcast %uint %int_64
-        %104 = OpIMul %uint %103 %uint_7
-        %105 = OpIAdd %uint %102 %104
-        %106 = OpIAdd %uint %105 %uint_8
-        %107 = OpULessThanEqual %bool %106 %101
-               OpSelectionMerge %108 None
-               OpBranchConditional %107 %109 %108
-        %109 = OpLabel
-        %132 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-        %133 = OpAccessChain %_ptr_StorageBuffer_float %132 %uint_0
-               OpCooperativeMatrixStoreKHR %133 %99 %uint_0 %int_64 NonPrivatePointer
-               OpBranch %108
-        %108 = OpLabel
-        %110 = OpFunctionCall %S_Nested %make_nested_struct
-        %111 = OpCompositeExtract %37 %110 0 1
-        %112 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-        %113 = OpArrayLength %uint %1 0
-        %114 = OpBitcast %uint %int_0
-        %115 = OpBitcast %uint %int_64
-        %116 = OpIMul %uint %115 %uint_7
-        %117 = OpIAdd %uint %114 %116
-        %118 = OpIAdd %uint %117 %uint_8
-        %119 = OpULessThanEqual %bool %118 %113
-               OpSelectionMerge %120 None
-               OpBranchConditional %119 %121 %120
-        %121 = OpLabel
-        %135 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
-        %136 = OpAccessChain %_ptr_StorageBuffer_float %135 %uint_0
-               OpCooperativeMatrixStoreKHR %136 %111 %uint_0 %int_64 NonPrivatePointer
-               OpBranch %120
-        %120 = OpLabel
+         %89 = OpAccessChain %_ptr_StorageBuffer_float %88 %86
+               OpCooperativeMatrixStoreKHR %89 %82 %uint_0 %87 NonPrivatePointer
+         %91 = OpFunctionCall %S %make_struct
+         %92 = OpCompositeExtract %7 %91 0
+         %93 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+         %94 = OpArrayLength %uint %1 0
+         %95 = OpULessThanEqual %bool %uint_456 %94
+         %96 = OpSelect %uint %95 %uint_0 %uint_0
+         %97 = OpSelect %uint %95 %uint_64 %uint_8
+         %98 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+         %99 = OpAccessChain %_ptr_StorageBuffer_float %98 %96
+               OpCooperativeMatrixStoreKHR %99 %92 %uint_0 %97 NonPrivatePointer
+        %101 = OpFunctionCall %S_Nested %make_nested_struct
+        %102 = OpCompositeExtract %37 %101 0 1
+        %103 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+        %104 = OpArrayLength %uint %1 0
+        %105 = OpULessThanEqual %bool %uint_456 %104
+        %106 = OpSelect %uint %105 %uint_0 %uint_0
+        %107 = OpSelect %uint %105 %uint_64 %uint_8
+        %108 = OpAccessChain %_ptr_StorageBuffer__runtimearr_float %1 %uint_0
+        %109 = OpAccessChain %_ptr_StorageBuffer_float %108 %106
+               OpCooperativeMatrixStoreKHR %109 %102 %uint_0 %107 NonPrivatePointer
                OpReturn
                OpFunctionEnd

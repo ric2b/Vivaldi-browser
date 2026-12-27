@@ -70,6 +70,7 @@ UIImage* GetOmniboxSuggestionIcon(OmniboxSuggestionIconType icon_type) {
 
       // Vivaldi
     case OmniboxSuggestionIconType::kDirectMatch:
+    case OmniboxSuggestionIconType::kVivaldiCalculator:
       break;
       // End Vivaldi
 
@@ -88,6 +89,9 @@ UIImage* GetOmniboxSuggestionIcon(OmniboxSuggestionIconType icon_type) {
       return CustomSymbolWithPointSize(vSearch, kSymbolSize);
     case OmniboxSuggestionIconType::kTranslation:
       return CustomSymbolWithPointSize(vOverflowTranslate, kSymbolSize);
+    case OmniboxSuggestionIconType::kVivaldiCalculator:
+      return [[UIImage imageNamed:vCalculator]
+          imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     default:
       break;
   }

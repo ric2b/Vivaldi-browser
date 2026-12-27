@@ -24,11 +24,13 @@
 #include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/nix/mime_util_xdg.h"
 #include "base/nix/xdg_util.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/observer_list.h"
+#include "base/scoped_environment_variable_override.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "chrome/browser/themes/theme_properties.h"  // nogncheck
@@ -104,8 +106,6 @@ namespace gtk {
 
 namespace {
 
-constexpr double kDefaultDPI = 96;
-
 // The unknown content type.
 constexpr char kUnknownContentType[] = "application/octet-stream";
 
@@ -159,6 +159,17 @@ gfx::FontRenderParams GetGtkFontRenderParams() {
   return params;
 }
 
+const char* GdkBackendName(ui::LinuxUiBackend backend) {
+  switch (backend) {
+    case ui::LinuxUiBackend::kX11:
+      return "x11";
+    case ui::LinuxUiBackend::kWayland:
+      return "wayland";
+    default:
+      return nullptr;
+  }
+}
+
 std::unique_ptr<GtkUiPlatform> CreateGtkUiPlatform(ui::LinuxUiBackend backend) {
   switch (backend) {
     case ui::LinuxUiBackend::kStub:
@@ -174,26 +185,6 @@ std::unique_ptr<GtkUiPlatform> CreateGtkUiPlatform(ui::LinuxUiBackend backend) {
     default:
       NOTREACHED();
   }
-}
-
-int GetXftDpi() {
-  int dpi = -1;
-  g_object_get(gtk_settings_get_default(), "gtk-xft-dpi", &dpi, nullptr);
-  return dpi < 0 ? 0 : dpi;
-}
-
-double FontScale() {
-  double resolution = 0;
-  if (const int dpi = GetXftDpi()) {
-    resolution = dpi / 1024.0;
-  } else {
-    GdkScreen* screen = gdk_screen_get_default();
-    resolution = gdk_screen_get_resolution(screen);
-  }
-  const double font_scale = resolution > 0 ? resolution / kDefaultDPI : 1.0;
-  // Round to the nearest 1/64th so that UI can losslessly multiply and divide
-  // the scale factor.
-  return std::round(font_scale * 64) / 64;
 }
 
 // Some misconfigured systems have missing or corrupted schemas, see
@@ -313,7 +304,9 @@ std::string GetThemeName() {
 
 GtkUi::GtkUi() : window_frame_actions_() {}
 
-GtkUi::~GtkUi() = default;
+GtkUi::~GtkUi() {
+  SetGtkShutdownCb(base::NullCallback());
+}
 
 bool GtkUi::Initialize() {
   const auto* delegate = ui::LinuxUiDelegate::GetInstance();
@@ -328,6 +321,11 @@ bool GtkUi::Initialize() {
     return false;
   }
 
+  // The GtkSettings interceptor must be installed early (before GTK
+  // initialization like gtk_init_check()) to intercept and sanitize
+  // settings such as gtk-modules when initial XSETTINGS are read.
+  InstallGtkSettingsInterceptor();
+
   // Gtk initialization through pango may call FcInit() before we get to that.
   // Retrieve global FontConfig config here to call FcInit() with configuration
   // we control.
@@ -339,9 +337,37 @@ bool GtkUi::Initialize() {
   // do it once it is ready.
   std::unique_ptr<base::Environment> env(base::Environment::Create());
   env->SetVar("NO_AT_BRIDGE", "1");
+  // GTK's module loading mechanism can be bypassed with the GTK_MODULES
+  // environment variable, so unset it here.
+  env->UnSetVar("GTK_MODULES");
+
+  // When GDK opens the display during gtk_init() it probes it for OpenGL
+  // support (GLX/EGL version and extension queries), which loads the GL
+  // driver into this process and costs tens of milliseconds on the main
+  // thread during startup. GTK 3 is only used here to render theme parts
+  // through cairo and for dialogs, neither of which uses GdkGLContext, so
+  // skip the probe. GDK reads the variable once during initialization; it is
+  // restored afterwards so that processes launched from the browser are not
+  // affected, and left alone if the user set it.
+  constexpr char kGdkGl[] = "GDK_GL";
+  std::optional<base::ScopedEnvironmentVariableOverride> disable_gdk_gl_probe;
+  if (!GtkCheckVersion(4) && !env->HasVar(kGdkGl)) {
+    disable_gdk_gl_probe.emplace(kGdkGl, "disable");
+  }
+  // GDK_BACKEND takes precedence over gdk_set_allowed_backends(), so force it
+  // to the platform's backend while GDK opens the display, and restore it
+  // afterwards for the same reason as GDK_GL.
+  std::optional<base::ScopedEnvironmentVariableOverride> gdk_backend;
+  if (const char* name = GdkBackendName(backend)) {
+    gdk_backend.emplace("GDK_BACKEND", name);
+  }
   // gtk_init_check() modifies argv, so make a copy first.
   CmdLineArgs cmd_line = CopyCmdLine(*base::CommandLine::ForCurrentProcess());
-  if (!GtkInitFromCommandLine(&cmd_line.argc, cmd_line.argv.data())) {
+  const bool initialized =
+      GtkInitFromCommandLine(&cmd_line.argc, cmd_line.argv.data());
+  gdk_backend.reset();
+  disable_gdk_gl_probe.reset();
+  if (!initialized) {
     return false;
   }
 
@@ -366,14 +392,16 @@ bool GtkUi::Initialize() {
   };
 
   GtkSettings* settings = gtk_settings_get_default();
-  // Pin `gtk-modules` to an empty string with APPLICATION source priority
-  // to prevent XSETTINGS updates from loading GTK modules.
-  g_object_set(settings, "gtk-modules", "", nullptr);
+  if (!GtkCheckVersion(4)) {
+    // Pin `gtk-modules` to an empty string with APPLICATION source priority
+    // to prevent XSETTINGS updates from loading GTK modules.  GTK4 does not
+    // have this property.
+    g_object_set(settings, "gtk-modules", "", nullptr);
+  }
   SanitizeIconThemeName();
   SanitizeThemeName();
   SanitizeCursorThemeName();
   SanitizeCursorThemeSize();
-  InstallGtkSettingsInterceptor();
 
   if (!GtkCheckVersion(4)) {
     SanitizeKeyThemeName();
@@ -393,8 +421,10 @@ bool GtkUi::Initialize() {
   connect(settings, "notify::gtk-enable-primary-paste",
           &GtkUi::OnPrimaryPasteChanged);
 
-  // Listen for DPI changes, if supported.
-  if (GetXftDpi() > 0) {
+  // Listen for DPI changes, if supported.  GdkScreen was removed in GTK4, so
+  // `gtk-xft-dpi` is the only DPI source there, even if it's currently unset
+  // (eg. on Wayland without the xdg-desktop-portal Settings interface).
+  if (GtkCheckVersion(4) || GetXftDpi() > 0) {
     connect(settings, "notify::gtk-xft-dpi", &GtkUi::OnGtkXftDpiChanged);
   } else {
     GdkScreen* screen = gdk_screen_get_default();
@@ -444,7 +474,7 @@ void GtkUi::InitializeFontSettings() {
   double pango_size =
       pango_font_description_get_size(desc) / static_cast<double>(PANGO_SCALE);
   if (GtkCheckVersion(4)) {
-    pango_size /= FontScale();
+    pango_size /= GetFontScale();
   }
   double size_pixels;
   if (pango_font_description_get_size_is_absolute(desc)) {
@@ -459,7 +489,7 @@ void GtkUi::InitializeFontSettings() {
     query.point_size = std::round(pango_size);
   }
   if (!platform_->IncludeFontScaleInDeviceScale()) {
-    size_pixels *= FontScale();
+    size_pixels *= GetFontScale();
   }
 
   query.style = gfx::Font::NORMAL;
@@ -690,6 +720,10 @@ std::vector<std::string> GtkUi::GetCmdLineFlagsForCopy() const {
               base::NumberToString(major_version)};
 }
 
+void GtkUi::SetShutdownCb(base::OnceClosure shutdown_cb) {
+  SetGtkShutdownCb(std::move(shutdown_cb));
+}
+
 void GtkUi::SetDarkTheme(bool dark) {
   auto* settings = gtk_settings_get_default();
   g_object_set(settings, "gtk-application-prefer-dark-theme", dark, nullptr);
@@ -697,9 +731,20 @@ void GtkUi::SetDarkTheme(bool dark) {
   // notify::gtk-application-prefer-dark-theme handler to update the colors.
 }
 
+void GtkUi::SetColorScheme(std::optional<bool> prefer_dark) {
+  // Route the color scheme through the OS settings provider, which sources the
+  // web `NativeTheme::preferred_color_scheme()` via
+  // `UpdateVariablesForToolkitSettings()`.
+  os_settings_provider_->SetColorScheme(prefer_dark);
+}
+
 void GtkUi::SetAccentColor(std::optional<SkColor> accent_color) {
   accent_color_ = accent_color;
-  native_theme_->NotifyOnNativeThemeUpdated();
+  // Route the accent color through the OS settings provider. This updates
+  // `NativeTheme::user_color()` (via `UpdateVariablesForToolkitSettings()`) and
+  // notifies all observing native themes, which re-runs the native color mixer
+  // using the freshly-set `accent_color_`.
+  os_settings_provider_->SetAccentColor(accent_color);
 }
 
 bool GtkUi::AnimationsEnabled() const {
@@ -923,6 +968,7 @@ gfx::Size GtkUi::GetPdfPaperSize(printing::PrintingContextLinux* context) {
 #endif
 
 void GtkUi::OnThemeChanged(GtkSettings* settings, GtkParamSpec* param) {
+  ClearStyleColorCache();
   if (SanitizeIconThemeName() || SanitizeThemeName()) {
     return;  // Exit early; modifying the setting re-triggered this function
   }
@@ -963,7 +1009,7 @@ void GtkUi::OnCursorThemeSizeChanged(GtkSettings* settings,
 
 void GtkUi::OnEnableAnimationsChanged(GtkSettings* settings,
                                       GtkParamSpec* param) {
-  gfx::Animation::UpdatePrefersReducedMotion();
+  NotifyAnimationsEnabledChanged();
 }
 
 void GtkUi::OnPrimaryPasteChanged(GtkSettings* settings, GtkParamSpec* param) {
@@ -1190,7 +1236,7 @@ display::DisplayConfig GtkUi::GetDisplayConfig() const {
   }
 
   const double font_scale =
-      platform_->IncludeFontScaleInDeviceScale() ? FontScale() : 1.0;
+      platform_->IncludeFontScaleInDeviceScale() ? GetFontScale() : 1.0;
 
   GdkDisplay* display = gdk_display_get_default();
   GdkMonitor* primary = nullptr;

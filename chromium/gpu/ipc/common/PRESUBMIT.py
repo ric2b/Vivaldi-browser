@@ -9,10 +9,20 @@ for more details on the presubmit API built into depot_tools.
 """
 
 import os.path
-import tempfile
 
 
 def CommonChecks(input_api, output_api):
+  if not input_api.HasAffectedFiles(
+    path=[
+      'generate_vulkan_types.py',
+      'vulkan_types.mojom',
+      'vulkan_types_mojom_traits.h',
+      'vulkan_types_mojom_traits.cc',
+      'generated_vulkan_type_mappings.gni',
+      'PRESUBMIT.py',
+    ]
+  ):
+    return []
   generating_files = input_api.AffectedFiles(
       file_filter=lambda x: os.path.basename(x.LocalPath()) in [
           'generate_vulkan_types.py'])
@@ -34,18 +44,18 @@ def CommonChecks(input_api, output_api):
           'Vulkan types generated files changed but the generator '
           'did not.', long_text=long_text))
 
-  with tempfile.TemporaryDirectory() as temp_dir:
-    commands = []
-    if generating_files:
-      commands.append(input_api.Command(name='generate_vulkan_types',
-                                        cmd=[input_api.python3_executable,
-                                             'generate_vulkan_types.py',
-                                             '--check',
-                                             '--output-dir=' + temp_dir],
-                                        kwargs={},
-                                        message=output_api.PresubmitError))
-    if commands:
-      messages.extend(input_api.RunTests(commands))
+  temp_dir = input_api.CreateTemporaryDirectory()
+  commands = []
+  if generating_files:
+    commands.append(input_api.Command(name='generate_vulkan_types',
+                                      cmd=[input_api.python3_executable,
+                                           'generate_vulkan_types.py',
+                                           '--check',
+                                           '--output-dir=' + temp_dir],
+                                      kwargs={},
+                                      message=output_api.PresubmitError))
+  if commands:
+    messages.extend(input_api.RunTests(commands))
 
   return messages
 

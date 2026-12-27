@@ -57,7 +57,9 @@ class WebUIToolbarExtensionsContainerWrapper
     return extensions_container_.get();
   }
 
-  void ExecuteUserAction(const std::string& extension_id);
+  void ExecuteUserAction(const std::string& extension_id,
+                         bool is_pointer_interaction = false);
+  void OnPointerDown(const std::string& extension_id);
   void ShowContextMenu(ui::mojom::MenuSourceType source,
                        const std::string& extension_id);
   void MoveExtension(const std::string& extension_id, int32_t target_index);
@@ -105,6 +107,8 @@ class WebUIToolbarExtensionsContainerWrapper
   // Current state of extensions UI. Map from extension ID to extension state.
   std::map<std::string, extensions_bar::mojom::ExtensionActionInfoPtr>
       cached_actions_;
+
+  std::vector<std::string> last_sent_extension_ids_;
 
   std::list<PendingAnchorRequest> pending_anchor_requests_;
 

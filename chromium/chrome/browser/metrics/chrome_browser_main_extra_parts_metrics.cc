@@ -50,7 +50,6 @@
 #include "chrome/browser/ui/performance_controls/performance_controls_metrics.h"
 #include "chrome/browser/web_applications/sampling_metrics_provider.h"
 #include "chrome/common/chrome_switches.h"
-#include "components/metrics/android_metrics_helper.h"
 #include "components/metrics/metrics_reporting_choice_service.h"
 #include "components/metrics/metrics_service.h"
 #include "components/policy/core/common/management/management_service.h"
@@ -68,20 +67,19 @@
 #include "ui/base/ui_base_switches.h"
 #include "ui/display/screen.h"
 
-#if !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID)
+#include "base/android/apk_info.h"
+#include "components/metrics/android_metrics_helper.h"
+#include "components/metrics/android_unconditional_persistent_histograms_field_trial.h"
+#if defined(__arm__)
+#include <cpu-features.h>
+#endif  // defined(__arm__)
+#else
 #include "base/power_monitor/battery_state_sampler.h"
 #include "chrome/browser/metrics/first_web_contents_profiler.h"
 #include "chrome/browser/metrics/power/battery_discharge_reporter.h"
 #include "chrome/browser/metrics/power/power_metrics_reporter.h"
 #include "chrome/browser/metrics/power/process_monitor.h"
-#endif  // !BUILDFLAG(IS_ANDROID)
-
-#if BUILDFLAG(IS_ANDROID)
-#include "base/android/apk_info.h"
-#include "components/metrics/android_unconditional_persistent_histograms_field_trial.h"
-#if defined(__arm__)
-#include <cpu-features.h>
-#endif
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_LINUX)
@@ -93,6 +91,7 @@
 #include "base/linux_util.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/metrics/pressure/pressure_metrics_reporter.h"
 #endif  // BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(IS_WIN)
@@ -110,10 +109,6 @@
 #include "chrome/installer/util/taskbar_util.h"
 #endif  // BUILDFLAG(IS_WIN)
 
-#if BUILDFLAG(IS_LINUX)
-#include "chrome/browser/metrics/pressure/pressure_metrics_reporter.h"
-#endif  // BUILDFLAG(IS_LINUX)
-
 #if BUILDFLAG(IS_CHROMEOS)
 #include "base/files/file_util.h"
 #include "base/strings/string_util.h"
@@ -129,6 +124,13 @@
 #include "base/mac/process_requirement.h"
 #include "chrome/browser/signin/bound_session_credentials/unexportable_key_service_factory.h"
 #endif  // BUILDFLAG(IS_MAC)
+
+#if BUILDFLAG(IS_WIN)
+namespace features {
+// Controls sampling/recording of Windows.IsPinnedToTaskbar3.
+BASE_FEATURE(kWindowsIsPinnedToTaskbar3, base::FEATURE_ENABLED_BY_DEFAULT);
+}  // namespace features
+#endif  // BUILDFLAG(IS_WIN)
 
 namespace {
 
@@ -742,16 +744,15 @@ void RecordLinuxGlibcVersion() {
 #if BUILDFLAG(IS_WIN)
 // Record the UMA histogram when a response is received.
 void OnIsPinnedToTaskbarResult(bool succeeded, bool is_pinned_to_taskbar) {
-  // Used for histograms; do not reorder.
-  enum Result { kNotPinned = 0, kPinned = 1, kFailure = 2, kNumResults };
+  using shell_integration::win::IsPinnedToTaskbarResult;
 
-  Result result = kFailure;
+  IsPinnedToTaskbarResult result = IsPinnedToTaskbarResult::kFailure;
   if (succeeded) {
-    result = is_pinned_to_taskbar ? kPinned : kNotPinned;
+    result = is_pinned_to_taskbar ? IsPinnedToTaskbarResult::kPinned
+                                  : IsPinnedToTaskbarResult::kNotPinned;
   }
 
-  base::UmaHistogramEnumeration("Windows.IsPinnedToTaskbar", result,
-                                kNumResults);
+  base::UmaHistogramEnumeration("Windows.IsPinnedToTaskbar", result);
 
   // If Chrome is not pinned to taskbar, clear the recording that the installer
   // pinned Chrome to the taskbar, so that if the user pins Chrome back to the
@@ -765,12 +766,12 @@ void OnIsPinnedToTaskbarResult(bool succeeded, bool is_pinned_to_taskbar) {
   // true if the installer pinned Chrome, and it's not pinned on this startup,
   // false if the installer pinned Chrome, and it's still pinned.
   if (GetInstallerPinnedChromeToTaskbar().value_or(false)) {
-    if (result == kNotPinned) {
+    if (result == IsPinnedToTaskbarResult::kNotPinned) {
       SetInstallerPinnedChromeToTaskbar(false);
     }
-    if (result != kFailure) {
+    if (result != IsPinnedToTaskbarResult::kFailure) {
       base::UmaHistogramBoolean("Windows.InstallerPinUnpinned",
-                                result == kNotPinned);
+                                result == IsPinnedToTaskbarResult::kNotPinned);
     }
   }
 }
@@ -781,6 +782,14 @@ void OnIsPinnedToTaskbarResult(bool succeeded, bool is_pinned_to_taskbar) {
 void RecordIsPinnedToTaskbarHistogram() {
   shell_integration::win::GetIsPinnedToTaskbarState(
       base::BindOnce(&OnIsPinnedToTaskbarResult));
+}
+
+// Records the Windows.IsPinnedToTaskbar3 histogram. Runs on a best-effort STA
+// thread.
+void RecordIsPinnedToTaskbar3Histogram() {
+  base::UmaHistogramEnumeration(
+      "Windows.IsPinnedToTaskbar3",
+      shell_integration::win::GetIsPinnedToTaskbar3State());
 }
 
 // This registry key is not fully documented but there is information on it
@@ -822,17 +831,17 @@ void RecordAppCompatMetrics() {
 
 void RecordWin11HardwareRequirementsMetrics(
     const base::win::HardwareEvaluationResult& result) {
-  base::UmaHistogramBoolean("Windows.Win11UpgradeEligible",
+  base::UmaHistogramBoolean("Windows.Win11UpgradeEligible2",
                             result.IsEligible());
-  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements.CPUCheck",
+  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements2.CPUCheck",
                             result.cpu);
-  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements.MemoryCheck",
+  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements2.MemoryCheck",
                             result.memory);
-  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements.DiskCheck",
+  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements2.DiskCheck",
                             result.disk);
-  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements.FirmwareCheck",
+  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements2.FirmwareCheck",
                             result.firmware);
-  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements.TPMCheck",
+  base::UmaHistogramBoolean("Windows.Win11HardwareRequirements2.TPMCheck",
                             result.tpm);
 }
 
@@ -1128,6 +1137,17 @@ void ChromeBrowserMainExtraPartsMetrics::PostBrowserStart() {
     background_task_runner->PostDelayedTask(
         FROM_HERE, base::BindOnce(&RecordIsPinnedToTaskbarHistogram),
         base::Seconds(45));
+  }
+
+  // Windows.IsPinnedToTaskbar3 uses IPinnedList3 to verify taskbar pinning
+  // state when kWindowsIsPinnedToTaskbar3 is enabled.
+  if (base::FeatureList::IsEnabled(features::kWindowsIsPinnedToTaskbar3)) {
+    base::ThreadPool::CreateCOMSTATaskRunner(
+        {base::TaskPriority::BEST_EFFORT,
+         base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN, base::MayBlock()})
+        ->PostDelayedTask(FROM_HERE,
+                          base::BindOnce(&RecordIsPinnedToTaskbar3Histogram),
+                          base::Seconds(45));
   }
 #endif  // BUILDFLAG(IS_WIN)
 

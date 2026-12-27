@@ -46,13 +46,13 @@ robolectric_binary("captured_sites_junit_tests") {
     "//third_party/android_deps:playcore_java",
     "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/androidx:androidx_test_monitor_java",
-    "//third_party/androidx:androidx_test_runner_java",
     "//third_party/androidx:androidx_test_uiautomator_uiautomator_java",
     "//third_party/hamcrest:hamcrest_java",
     "//third_party/junit",
     "//ui/android:ui_java_test_support",
   ]
 }
+
 android_library("webview_captured_sites_app_java") {
   sources = [
     "../automated_ui_tests/java/src/org/chromium/webview_ui_test/WebViewUiTestActivity.java",

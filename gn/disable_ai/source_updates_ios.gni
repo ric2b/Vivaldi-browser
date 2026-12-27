@@ -1,0 +1,20 @@
+# IOS source modifications for AI goes here
+
+# Private AI is disabled in Vivaldi, including iOS model execution.
+update_target(
+    "//components/optimization_guide/core:model_execution_unit_tests") {
+  sources -=
+      [ "model_execution/private_ai_model_execution_fetcher_unittest.cc" ]
+}
+
+update_target("//ios/chrome/browser/optimization_guide/model:model") {
+  sources -= [
+    "ios_model_execution_manager_delegate.h",
+    "ios_model_execution_manager_delegate.mm",
+  ]
+}
+
+update_template_instance(
+    "//ios/chrome/app/resources:repack_unscaled_resources") {
+  sources -= [ "$root_gen_dir/components/private_ai_internals_resources.pak" ]
+}

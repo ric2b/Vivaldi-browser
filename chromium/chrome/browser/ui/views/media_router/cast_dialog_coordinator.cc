@@ -19,6 +19,7 @@
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "components/media_router/browser/media_router_metrics.h"
 #include "ui/actions/actions.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/view.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget.h"
@@ -67,7 +68,8 @@ void CastDialogCoordinator::OnBubbleAnchorVisible(
   }
   if (anchor.has_value()) {
     auto* action_item = actions::ActionManager::Get().FindAction(
-        kActionRouteMedia, browser->GetActions()->root_action_item());
+        kActionRouteMedia,
+        BrowserActions::From(browser.get())->root_action_item());
     Show(anchor.value(), views::BubbleBorder::TOP_RIGHT, controller.get(),
          browser->GetProfile(), start_time, activation_location, action_item,
          std::move(after_shown_callback));
@@ -105,16 +107,15 @@ void CastDialogCoordinator::ShowDialogCentered(
     AfterShownCallback after_shown_callback) {
 
   if (vivaldi::IsVivaldiRunning()) {
-    Browser* active_browser =
-        GetLastActiveBrowserWindowInterfaceWithAnyProfile()
-            ->GetBrowserForMigrationOnly();
+    BrowserWindowInterface* active_browser =
+        GetLastActiveBrowserWindowInterfaceWithAnyProfile();
     VivaldiBrowserWindow* window = VivaldiBrowserWindow::FromBrowser(active_browser);
     views::View* anchor_view = window->GetWebView();
     extensions::VivaldiUtilitiesAPI* api =
       extensions::VivaldiUtilitiesAPI::GetFactoryInstance()->Get(
         profile);
     std::string flow_direction;
-    gfx::Rect rect(api->GetDialogPosition(active_browser->session_id().id(),
+    gfx::Rect rect(api->GetDialogPosition(active_browser->GetSessionID().id(),
       "chromecast", &flow_direction));
     Show(views::BubbleAnchor(anchor_view), views::BubbleBorder::FLOAT,
          controller, profile, start_time, activation_location, nullptr,

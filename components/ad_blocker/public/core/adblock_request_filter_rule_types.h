@@ -3,8 +3,8 @@
 #ifndef COMPONENTS_AD_BLOCKER_PUBLIC_CORE_ADBLOCK_REQUEST_FILTER_RULE_TYPES_H_
 #define COMPONENTS_AD_BLOCKER_PUBLIC_CORE_ADBLOCK_REQUEST_FILTER_RULE_TYPES_H_
 
-#include "base/containers/enum_array.h"
 #include "base/containers/enum_set.h"
+#include "components/ad_blocker/public/core/adblock_types.h"
 
 namespace adblock_filter {
 
@@ -48,11 +48,14 @@ enum class ActivationType {
   kGenericHide,
   kGenericBlock,
   kAttributeAds,
-  kActivationCount,
-  kMax = kActivationCount,
+  kMax = kAttributeAds,
 };
 using ActivationTypes =
     base::EnumSet<ActivationType, ActivationType::kMin, ActivationType::kMax>;
+
+template <typename T>
+using ActivationArray = base::
+    EnumArray<T, ActivationType, ActivationType::kMin, ActivationType::kMax>;
 
 enum class RequestMethod {
   kMin = 0,
@@ -82,7 +85,6 @@ enum class Party {
 enum class RuleDecision { kModify, kPass, kModifyImportant };
 
 enum class ModifierType {
-  kNoModifier = -1,
   kFirst,
   kRedirect = kFirst,
   kCsp,
@@ -90,7 +92,19 @@ enum class ModifierType {
   kLast = kAdQueryTrigger
 };
 
+enum class RulePriority {
+  kModify = 0,
+  kPass,
+  kPassAll,
+  kPassAdAttribution,
+  kModifyImportant,
+  kMax = kModifyImportant
+};
+
 struct RequestFilterRuleStub {
+  // Which category the rule belongs to.
+  BlockingCategory category;
+
   // Whether a match causes the request to be modified or passed as-is.
   RuleDecision decision = RuleDecision::kModify;
 
@@ -104,31 +118,11 @@ struct RequestFilterRuleStub {
   std::string original_rule_text;
 
   // The calculated rule priority
-  int priority = -1;
+  RulePriority priority = RulePriority::kModify;
 
   // The rule source which had the rule from which this stub was generated.
   uint32_t rule_source_id;
 };
-
-struct ActivationResult {
-  bool from_parent = false;
-  std::optional<RequestFilterRuleStub> rule_stub;
-
-  bool IsDecision(RuleDecision match_decision) const;
-};
-
-struct ActivationResults {
-  bool document_exception = false;
-  base::EnumArray<ActivationResult,
-                  ActivationType,
-                  ActivationType::kMin,
-                  ActivationType::kMax>
-      by_type;
-
-  bool IsDocumentDecision(RuleDecision decision) const;
-};
-inline constexpr ActivationResults kEmptyActivationResults{};
-
 }  // namespace adblock_filter
 
 #endif  // COMPONENTS_AD_BLOCKER_PUBLIC_CORE_ADBLOCK_REQUEST_FILTER_RULE_TYPES_H_

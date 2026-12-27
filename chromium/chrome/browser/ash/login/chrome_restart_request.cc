@@ -11,6 +11,7 @@
 
 #include "ash/constants/ash_features.h"
 #include "ash/constants/ash_switches.h"
+#include "ash/constants/chrome_switches.h"
 #include "ash/constants/chrome_webui_url_constants.h"
 #include "base/base_switches.h"
 #include "base/command_line.h"
@@ -27,9 +28,7 @@
 #include "chrome/browser/ash/boot_times_recorder/boot_times_recorder.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/common/chrome_constants.h"
-#include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_paths.h"
-#include "chrome/common/chrome_switches.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
 #include "chromeos/ash/components/cryptohome/cryptohome_parameters.h"
 #include "chromeos/ash/components/dbus/dbus_thread_manager.h"
@@ -52,7 +51,6 @@
 #include "media/base/media_switches.h"
 #include "media/capture/capture_switches.h"
 #include "media/media_buildflags.h"
-#include "mojo/core/embedder/features.h"
 #include "sandbox/policy/switches.h"
 #include "third_party/blink/public/common/switches.h"
 #include "third_party/cros_system_api/switches/chrome_switches.h"
@@ -91,7 +89,7 @@ void DeriveCommandLine(const GURL& start_url,
                        const base::CommandLine& base_command_line,
                        const base::DictValue& new_switches,
                        base::CommandLine* command_line) {
-  DCHECK_NE(&base_command_line, command_line);
+  CHECK_NE(&base_command_line, command_line, base::NotFatalUntil::M160);
 
   static const char* const kForwardSwitches[] = {
       sandbox::policy::switches::kDisableGpuSandbox,
@@ -145,10 +143,11 @@ void DeriveCommandLine(const GURL& start_url,
       ::switches::kHardwareVideoDevicePath,
 #endif
       ::switches::kUseGL,
-      ::switches::kUserDataDir,
+      ash::chrome_switches::kUserDataDir,
       ::switches::kV,
       ::switches::kVModule,
       ::switches::kVideoCaptureUseGpuMemoryBuffer,
+      ::switches::kVideoCaptureUseVirtualDevicesOnly,
       ::switches::kWebAuthRemoteDesktopSupport,
       ::switches::kEnableWebGLDeveloperExtensions,
       ::switches::kEnableWebGLDraftExtensions,
@@ -247,19 +246,16 @@ void DeriveCommandLine(const GURL& start_url,
 // current session.
 void DeriveFeatures(base::CommandLine* out_command_line) {
   auto kForwardFeatures = {
-      &::features::kAccessibilityManifestV3EspeakNGTts,
       &::features::kAccessibilityManifestV3GoogleTts,
       &features::kAutoNightLight,
       &chromeos::features::kFeatureManagementRoundedWindows,
       &ash::features::kSeamlessRefreshRateSwitching,
-      &::features::kPluginVm,
       &display::features::kCtmColorManagement,
       &display::features::kDrmColorSpaceDefaultIsRec709,
       &display::features::kOledScaleFactorEnabled,
 #if BUILDFLAG(ENABLE_PLATFORM_HEVC)
       &media::kPlatformHEVCDecoderSupport,
 #endif
-      &mojo::core::kMojoIpcz,
   };
   std::vector<std::string> enabled_features;
   std::vector<std::string> disabled_features;
@@ -344,7 +340,7 @@ void ChromeRestartRequest::Start() {
 }
 
 void ChromeRestartRequest::RestartJob() {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   VLOG(1) << "ChromeRestartRequest::RestartJob";
 
   // The session manager requires a RestartJob caller to open a socket pair and
@@ -386,7 +382,7 @@ void GetOffTheRecordCommandLine(const GURL& start_url,
                                 base::CommandLine* command_line) {
   base::DictValue otr_switches;
   otr_switches.Set(switches::kGuestSession, std::string());
-  otr_switches.Set(::switches::kIncognito, std::string());
+  otr_switches.Set(ash::chrome_switches::kIncognito, std::string());
   otr_switches.Set(::switches::kLoggingLevel, kGuestModeLoggingLevel);
   otr_switches.Set(
       switches::kLoginUser,
@@ -397,7 +393,7 @@ void GetOffTheRecordCommandLine(const GURL& start_url,
   }
 
   // Override the home page.
-  otr_switches.Set(::switches::kHomePage,
+  otr_switches.Set(ash::chrome_switches::kHomePage,
                    GURL(ash::chrome_urls::kChromeUINewTabURL).spec());
 
   DeriveCommandLine(start_url, base_command_line, otr_switches, command_line);
@@ -406,7 +402,7 @@ void GetOffTheRecordCommandLine(const GURL& start_url,
 
 void RestartChrome(const base::CommandLine& command_line,
                    RestartChromeReason reason) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   BootTimesRecorder::Get()->set_restart_requested();
 
   static bool restart_requested = false;

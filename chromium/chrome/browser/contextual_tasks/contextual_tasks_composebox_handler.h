@@ -19,8 +19,6 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
-#include "mojo/public/cpp/bindings/receiver.h"
-#include "mojo/public/cpp/bindings/remote.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 #include "ui/webui/resources/cr_components/composebox/composebox.mojom.h"
@@ -193,10 +191,6 @@ class ContextualTasksComposeboxHandler
       bool is_voice_search,
       const std::map<std::string, std::string>& additional_cgi_params = {});
 
-  // Called when side panel navigation is complete to trigger Lens overlay if
-  // it was configured to auto-trigger on navigation.
-  void MaybeTriggerLens();
-
 #if !BUILDFLAG(IS_ANDROID)
   void OnVisualSelectionAdded(
       base::UnguessableToken overlay_token,
@@ -216,6 +210,23 @@ class ContextualTasksComposeboxHandler
 
   // Helper to send the pending query if all uploads are complete.
   void MaybeSendPendingQuery();
+
+  // Returns true if the current contextual session handle has previous turns
+  // or submitted context.
+  bool HasSubmittedContextOrTurns();
+
+  // Deactivates Smart Tab Sharing across thread state, session handle,
+  // input state model, and the WebUI page.
+  void DeactivateSmartTabSharing();
+
+  void ForwardTabContextResult(
+      const base::UnguessableToken& token,
+      AddTabContextCallback callback,
+      base::expected<base::UnguessableToken,
+                     contextual_search::ContextUploadErrorType> result);
+
+  // Updates the composebox with any submitted tabs from the session handle.
+  void CacheSubmittedTabsFromSessionHandle();
 
   TakeInputStateModelCallback take_input_model_callback_;
   raw_ptr<contextual_tasks::ContextualTasksUIInterface> web_ui_interface_;

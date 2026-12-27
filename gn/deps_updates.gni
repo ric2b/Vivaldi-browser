@@ -1,9 +1,15 @@
 import("//build/config/features.gni")
+# Vivaldi VAB-12623: for is_desktop_android (a declare_arg, not a global var).
+import("//build/config/chrome_build.gni")
+# Vivaldi VAB-12623: for enable_webui_ntp.
+import("//ui/webui/webui_features.gni")
 
 import("//vivaldi/app/deps_updates_all.gni")
 import("//vivaldi/base/deps_updates.gni")
 import("//vivaldi/db/deps_updates.gni")
 import("//vivaldi/sync/deps_updates_all.gni")
+
+import("//vivaldi/gn/disable_ai/deps_updates.gni")
 
 if (!is_ios) {
   import("//vivaldi/app/deps_updates.gni")
@@ -12,7 +18,10 @@ if (!is_ios) {
   import("//vivaldi/clientparts/deps_updates.gni")
   import("//vivaldi/components/deps_updates.gni")
   import("//vivaldi/contact/deps_updates.gni")
-  if (!is_android) {
+  # Vivaldi VAB-12623: also apply the Vivaldi extension dep updates on
+  # desktop-android (extensions are enabled there via
+  # enable_desktop_android_extensions).
+  if (!is_android || is_desktop_android) {
     import("//vivaldi/extensions/deps_updates.gni")
   }
   import("//vivaldi/extraparts/deps_updates.gni")
@@ -32,7 +41,6 @@ if (!is_ios) {
   import("//vivaldi/vivaldi_account/deps_updates.gni")
   import("//vivaldi/vivapp/deps_updates.gni")
 
-  import("//vivaldi/gn/disable_ai/deps_updates.gni")
 
   if (is_android) {
     import("//vivaldi/android/deps_updates.gni")
@@ -133,6 +141,7 @@ if (!is_ios) {
         "//chrome/browser/default_browser:browser_tests",
         "//chrome/browser/infobars:browser_tests",
         "//chrome/browser/ui/startup/default_browser_prompt",
+        "//chrome/browser/ui/startup/default_browser_prompt:browser_tests",
       ]
       if (is_mac) {
         deps -= [ "//chrome/app_shim:browser_tests" ]
@@ -140,7 +149,10 @@ if (!is_ios) {
     }
 
     update_template_instance("//chrome/test:interactive_ui_tests") {
-      deps -= [ "//chrome/browser/ui/startup/default_browser_prompt:interactive_ui_tests" ]
+      deps -= [
+        "//chrome/browser/autofill:interactive_ui_tests",
+        "//chrome/browser/ui/startup/default_browser_prompt:interactive_ui_tests",
+      ]
       if (is_win) {
         deps -= [ "//chrome/browser/ui/webui/default_browser:pixel_tests" ]
       }
@@ -155,7 +167,10 @@ if (!is_ios) {
         deps -= [ "//chrome/browser/ui/webui/default_browser:unit_tests" ]
       }
       if (is_win || is_mac) {
-        deps -= [ "//chrome/browser/ui/startup/default_browser_prompt/pin_infobar:unit_tests" ]
+        deps -= [
+          "//chrome/browser/ui/omnibox/omnibox_everywhere:unit_tests",
+          "//chrome/browser/ui/startup/default_browser_prompt/pin_infobar:unit_tests",
+        ]
       }
     }
 
@@ -164,6 +179,10 @@ if (!is_ios) {
         "//chrome/browser/default_browser",
         "//chrome/browser/default_browser:test_support",
       ]
+    }
+
+    update_target("//chrome/browser/ui/toolbar:browser_tests") {
+      deps -= [ "//chrome/browser/ui/startup/default_browser_prompt" ]
     }
 
     update_target("//chrome/browser/ui/toolbar:unit_tests") {
@@ -183,6 +202,14 @@ if (!is_ios) {
 
     update_template_instance("//ui/views:views_unittests") {
       deps += [ "//printing/buildflags" ]
+    }
+
+    update_template_instance("//chrome/test:sync_performance_tests") {
+      deps = []
+    }
+
+    update_template_instance("//chrome/test:captured_sites_interactive_tests") {
+      deps = []
     }
   }
 
@@ -296,6 +323,40 @@ if (!is_ios) {
   update_template_instance("//third_party/blink/renderer/core:core_hot") {
     deps += [ ":xml_ffi" ]
   }
+
+  if (toolkit_views) {
+    update_target("//chrome/browser/ui/views:chrome_javascript_app_modal_view_factory_views") {
+      deps += [
+        "//chrome/browser/ui/webui/tab_search:mojo_bindings",
+        "//components/tab_groups/public/mojom:mojo_bindings",
+        "//components/tabs/public/mojom:mojom",
+      ]
+    }
+  }
+
+  # Vivaldi VAB-12623
+  if (is_desktop_android && enable_webui_ntp) {
+    update_target(
+        "//chrome/browser/ui/webui/new_tab_page/action_chips:action_chips") {
+      deps += [
+        "//chrome/browser/new_tab_page/modules/file_suggestion:mojo_bindings",
+        "//chrome/browser/new_tab_page/modules/v2/calendar:mojo_bindings",
+        "//chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption:mojo_bindings",
+        "//chrome/browser/new_tab_page/modules/v2/tab_groups:mojo_bindings",
+        "//chrome/browser/ui/webui/customize_buttons:mojo_bindings",
+        "//chrome/browser/ui/webui/new_tab_page:mojo_bindings",
+        "//components/page_image_service/mojom:mojo_bindings",
+        "//ui/webui/resources/cr_components/composebox:mojo_bindings",
+        "//ui/webui/resources/cr_components/help_bubble:mojo_bindings",
+        "//ui/webui/resources/js/browser_command:mojo_bindings",
+      ]
+
+      if (!is_official_build) {
+        deps += [ "//chrome/browser/ui/webui/new_tab_page/foo:mojo_bindings" ]
+      }
+    }
+  }
+
 } else {  # !is_ios
   import("//vivaldi/ios/deps_update_ios.gni")
   import("//vivaldi/thirdparty/deps_updates.gni")

@@ -155,7 +155,8 @@ void BoardingPassExtractor::ExtractBoardingPassWithScript(
                      base::Unretained(this), std::move(callback)),
       blink::BackForwardCacheAware::kAllow,
       blink::mojom::WantResultOption::kWantResult,
-      blink::mojom::PromiseResultOption::kAwait);
+      blink::mojom::PromiseResultOption::kAwait,
+      /*script_injector_id=*/blink::WebString());
 }
 
 void BoardingPassExtractor::OnBoardingPassExtracted(

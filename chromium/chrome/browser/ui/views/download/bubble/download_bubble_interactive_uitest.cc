@@ -15,6 +15,7 @@
 #include "chrome/browser/ui/accelerator_utils.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_test.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/download/bubble/download_bubble_contents_view.h"
@@ -194,7 +195,8 @@ class DownloadBubbleInteractiveUiTest
 
   auto DownloadBubblePromoIsActive(bool active, const base::Feature& feature) {
     return base::BindOnce(
-        [](Browser* browser, bool active, const base::Feature& feature) {
+        [](BrowserWindowInterface* browser, bool active,
+           const base::Feature& feature) {
           return active == BrowserUserEducationInterface::From(browser)
                                ->IsFeaturePromoActive(feature);
         },
@@ -474,9 +476,17 @@ IN_PROC_BROWSER_TEST_F(
 // Test that downloading a file in tab fullscreen (not browser fullscreen)
 // results in an exclusive access bubble, and the partial view, if enabled, is
 // displayed after the tab exits fullscreen.
+// TODO(crbug.com/562031019): Flaky on Mac.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_ExclusiveAccessBubbleShownForTabFullscreenDownloadThenPartialView \
+  DISABLED_ExclusiveAccessBubbleShownForTabFullscreenDownloadThenPartialView
+#else
+#define MAYBE_ExclusiveAccessBubbleShownForTabFullscreenDownloadThenPartialView \
+  ExclusiveAccessBubbleShownForTabFullscreenDownloadThenPartialView
+#endif
 IN_PROC_BROWSER_TEST_F(
     DownloadBubbleInteractiveUiTest,
-    ExclusiveAccessBubbleShownForTabFullscreenDownloadThenPartialView) {
+    MAYBE_ExclusiveAccessBubbleShownForTabFullscreenDownloadThenPartialView) {
   using ui_test_utils::FullscreenWaiter;
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kWebContentsElementId);

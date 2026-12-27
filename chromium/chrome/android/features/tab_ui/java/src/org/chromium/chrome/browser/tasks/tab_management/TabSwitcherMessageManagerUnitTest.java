@@ -37,6 +37,7 @@ import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator;
 import org.chromium.chrome.browser.back_press.BackPressManager;
@@ -51,11 +52,11 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
 import org.chromium.chrome.browser.price_tracking.PriceTrackingFeatures;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.MockTab;
+import org.chromium.chrome.browser.tab.TabArchiveSettings;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncServiceFactory;
 import org.chromium.chrome.browser.tab_ui.OnTabSelectingListener;
 import org.chromium.chrome.browser.tab_ui.SuggestionLifecycleObserverHandler;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
-import org.chromium.chrome.browser.tab_ui.TabListMode;
 import org.chromium.chrome.browser.tabmodel.TabCreator;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
@@ -63,6 +64,8 @@ import org.chromium.chrome.browser.tasks.tab_management.PriceMessageService.Pric
 import org.chromium.chrome.browser.tasks.tab_management.TabProperties.UiType;
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherMessageManager.MessageType;
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherMessageManager.MessageUpdateObserver;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabListHighlighter;
+import org.chromium.chrome.browser.ui.desktop_windowing.AppHeaderUtils;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.feature_engagement.Tracker;
@@ -110,6 +113,7 @@ public class TabSwitcherMessageManagerUnitTest {
     @Mock private Supplier<PaneManager> mPaneManagerSupplier;
     @Mock private Supplier<TabGroupUiActionHandler> mTabGroupUiActionHandlerSupplier;
     @Mock private ArchivedTabModelOrchestrator mArchivedTabModelOrchestrator;
+    @Mock private TabArchiveSettings mTabArchiveSettings;
     @Mock private Supplier<LayoutStateProvider> mLayoutStateProviderSupplier;
     @Captor private ArgumentCaptor<TabModelObserver> mTabModelObserverCaptor;
 
@@ -148,7 +152,8 @@ public class TabSwitcherMessageManagerUnitTest {
         doReturn(mProfile).when(mProfile).getOriginalProfile();
 
         mCurrentTabModelSupplier.set(mTabModel);
-        when(mArchivedTabModelOrchestrator.getTabCountSupplier()).thenReturn(mTabCountSupplier);
+        when(mTabArchiveSettings.getArchivedTabCountSupplier()).thenReturn(mTabCountSupplier);
+        when(mArchivedTabModelOrchestrator.getTabArchiveSettings()).thenReturn(mTabArchiveSettings);
 
         ReauthenticatorBridge.setInstanceForTesting(mReauthenticatorBridge);
         mActivityScenarioRule.getScenario().onActivity(this::onActivityReady);
@@ -168,7 +173,6 @@ public class TabSwitcherMessageManagerUnitTest {
                         mModalDialogManager,
                         mBrowserControlsStateProvider,
                         mTabContentManager,
-                        TabListMode.GRID,
                         mRootView,
                         mRegularTabCreator,
                         mBackPressManager,
@@ -185,7 +189,7 @@ public class TabSwitcherMessageManagerUnitTest {
                 mPriceWelcomeMessageReviewActionProvider,
                 mOnTabSelectingListener);
         mMessageManager.addObserver(mMessageUpdateObserver);
-        mMessageManager.initWithNative(mProfile, TabListMode.GRID);
+        mMessageManager.initWithNative(mProfile);
         verify(mTabModel, times(2)).addObserver(mTabModelObserverCaptor.capture());
 
         assertTrue(mCurrentTabModelSupplier.hasObservers());
@@ -193,8 +197,10 @@ public class TabSwitcherMessageManagerUnitTest {
 
     @After
     public void tearDown() {
+        AppHeaderUtils.setAppInDesktopWindowForTesting(false);
         mMessageManager.removeObserver(mMessageUpdateObserver);
         mMessageManager.destroy();
+        ArchivedTabModelOrchestrator.setInstanceForTesting(null);
         assertFalse(mCurrentTabModelSupplier.hasObservers());
     }
 
@@ -220,6 +226,7 @@ public class TabSwitcherMessageManagerUnitTest {
     }
 
     @Test
+    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void removeMessageItemsWhenCloseLastTab() {
         // Mock that mTab1 is not the only tab in the current tab model and it will be closed.
         doReturn(2).when(mTabModel).getCount();
@@ -244,6 +251,36 @@ public class TabSwitcherMessageManagerUnitTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
+    public void removeMessageItemsWhenCloseLastTab_WillCloseTabs() {
+        // Mock that mTab1 is not the only tab in the current tab model and it will be closed.
+        doReturn(2).when(mTabModel).getCount();
+        getTabModelObserver(0)
+                .willCloseTabs(
+                        List.of(mTab1), /* isAllTabs= */ false, /* allowUndo= */ true);
+        verify(mTabListCoordinator, never()).removeSpecialListItem(anyInt(), anyInt());
+
+        // Mock that mTab1 is the only tab in the current tab model and it will be closed.
+        doReturn(1).when(mTabModel).getCount();
+        getTabModelObserver(0)
+                .willCloseTabs(
+                        List.of(mTab1), /* isAllTabs= */ false, /* allowUndo= */ true);
+
+        verify(mTabListCoordinator).removeSpecialListItem(UiType.IPH_MESSAGE, MessageType.IPH);
+        verify(mTabListCoordinator)
+                .removeSpecialListItem(UiType.PRICE_MESSAGE, MessageType.PRICE_MESSAGE);
+        verify(mTabListCoordinator)
+                .removeSpecialListItem(
+                        UiType.INCOGNITO_REAUTH_PROMO_MESSAGE,
+                        MessageType.INCOGNITO_REAUTH_PROMO_MESSAGE);
+        verify(mTabListCoordinator, never())
+                .removeSpecialListItem(
+                        UiType.ARCHIVED_TABS_MESSAGE, MessageType.ARCHIVED_TABS_MESSAGE);
+        verify(mMessageUpdateObserver).onRemoveAllAppendedMessage();
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void removeMessageItemsWhenCloseMultipleTabs() {
         // Simulate only some tabs being closed.
         doReturn(3).when(mTabModel).getCount();
@@ -268,6 +305,36 @@ public class TabSwitcherMessageManagerUnitTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
+    public void removeMessageItemsWhenCloseMultipleTabs_WillCloseTabs() {
+        // Simulate only some tabs being closed.
+        doReturn(3).when(mTabModel).getCount();
+        getTabModelObserver(0)
+                .willCloseTabs(
+                        List.of(mTab1, mTab2), /* isAllTabs= */ false, /* allowUndo= */ false);
+        verify(mTabListCoordinator, never()).removeSpecialListItem(anyInt(), anyInt());
+
+        // Simulate all tabs being closed.
+        doReturn(2).when(mTabModel).getCount();
+        getTabModelObserver(0)
+                .willCloseTabs(
+                        List.of(mTab1, mTab2), /* isAllTabs= */ false, /* allowUndo= */ false);
+
+        verify(mTabListCoordinator).removeSpecialListItem(UiType.IPH_MESSAGE, MessageType.IPH);
+        verify(mTabListCoordinator)
+                .removeSpecialListItem(UiType.PRICE_MESSAGE, MessageType.PRICE_MESSAGE);
+        verify(mTabListCoordinator)
+                .removeSpecialListItem(
+                        UiType.INCOGNITO_REAUTH_PROMO_MESSAGE,
+                        MessageType.INCOGNITO_REAUTH_PROMO_MESSAGE);
+        verify(mTabListCoordinator, never())
+                .removeSpecialListItem(
+                        UiType.ARCHIVED_TABS_MESSAGE, MessageType.ARCHIVED_TABS_MESSAGE);
+        verify(mMessageUpdateObserver).onRemoveAllAppendedMessage();
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void removeMessageItemsWhenCloseLastTab_withGroupSuggestion() {
         createGroupSuggestion();
 
@@ -279,6 +346,42 @@ public class TabSwitcherMessageManagerUnitTest {
         // Mock that mTab1 is the only tab in the current tab model and it will be closed.
         doReturn(1).when(mTabModel).getCount();
         getTabModelObserver(0).willCloseTab(mTab1, true);
+
+        verify(mTabListCoordinator).removeSpecialListItem(UiType.IPH_MESSAGE, MessageType.IPH);
+        verify(mTabListCoordinator)
+                .removeSpecialListItem(UiType.PRICE_MESSAGE, MessageType.PRICE_MESSAGE);
+        verify(mTabListCoordinator)
+                .removeSpecialListItem(
+                        UiType.INCOGNITO_REAUTH_PROMO_MESSAGE,
+                        MessageType.INCOGNITO_REAUTH_PROMO_MESSAGE);
+        verify(mTabListCoordinator, never())
+                .removeSpecialListItem(
+                        UiType.ARCHIVED_TABS_MESSAGE, MessageType.ARCHIVED_TABS_MESSAGE);
+        verify(mTabListCoordinator)
+                .removeSpecialListItem(
+                        UiType.TAB_GROUP_SUGGESTION_MESSAGE,
+                        MessageType.TAB_GROUP_SUGGESTION_MESSAGE);
+        verify(mTabListHighlighter).unhighlightTabs();
+        verify(mMessageUpdateObserver).onRemoveAllAppendedMessage();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
+    public void removeMessageItemsWhenCloseLastTab_withGroupSuggestion_WillCloseTabs() {
+        createGroupSuggestion();
+
+        // Mock that mTab1 is not the only tab in the current tab model and it will be closed.
+        doReturn(2).when(mTabModel).getCount();
+        getTabModelObserver(0)
+                .willCloseTabs(
+                        List.of(mTab1), /* isAllTabs= */ false, /* allowUndo= */ true);
+        verify(mTabListCoordinator, never()).removeSpecialListItem(anyInt(), anyInt());
+
+        // Mock that mTab1 is the only tab in the current tab model and it will be closed.
+        doReturn(1).when(mTabModel).getCount();
+        getTabModelObserver(0)
+                .willCloseTabs(
+                        List.of(mTab1), /* isAllTabs= */ false, /* allowUndo= */ true);
 
         verify(mTabListCoordinator).removeSpecialListItem(UiType.IPH_MESSAGE, MessageType.IPH);
         verify(mTabListCoordinator)
@@ -358,6 +461,38 @@ public class TabSwitcherMessageManagerUnitTest {
         mMultiWindowModeObserverCaptor.getValue().onMultiWindowModeChanged(false);
 
         verify(mMessageUpdateObserver).onRestoreAllAppendedMessage();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_SWITCHER_MESSAGES_ON_DESKTOP_WINDOWING_KILL_SWITCH)
+    public void multiWindowMode_desktopWindow_killswitchEnabled() {
+        AppHeaderUtils.setAppInDesktopWindowForTesting(true);
+        when(mMultiWindowModeStateDispatcher.isInMultiWindowMode()).thenReturn(true);
+
+        mMultiWindowModeObserverCaptor.getValue().onMultiWindowModeChanged(false);
+
+        verify(mMessageUpdateObserver).onRestoreAllAppendedMessage();
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.TAB_SWITCHER_MESSAGES_ON_DESKTOP_WINDOWING_KILL_SWITCH)
+    public void multiWindowMode_desktopWindow_killswitchDisabled() {
+        AppHeaderUtils.setAppInDesktopWindowForTesting(true);
+        when(mMultiWindowModeStateDispatcher.isInMultiWindowMode()).thenReturn(true);
+
+        mMultiWindowModeObserverCaptor.getValue().onMultiWindowModeChanged(false);
+
+        verify(mMessageUpdateObserver, never()).onRestoreAllAppendedMessage();
+    }
+
+    @Test
+    public void multiWindowMode_notInDesktopWindow() {
+        AppHeaderUtils.setAppInDesktopWindowForTesting(false);
+        when(mMultiWindowModeStateDispatcher.isInMultiWindowMode()).thenReturn(true);
+
+        mMultiWindowModeObserverCaptor.getValue().onMultiWindowModeChanged(false);
+
+        verify(mMessageUpdateObserver, never()).onRestoreAllAppendedMessage();
     }
 
     @Test

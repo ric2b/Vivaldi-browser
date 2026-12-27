@@ -12,7 +12,6 @@
 #include "chrome/browser/ash/policy/login/login_policy_test_base.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -51,7 +50,7 @@ class ForceMaximizeOnFirstRunTest : public LoginPolicyTestBase {
         .UpdateDisplay(resolution);
   }
 
-  const Browser* OpenNewBrowserWindow() {
+  const BrowserWindowInterface* OpenNewBrowserWindow() {
     const user_manager::User* const user =
         user_manager::UserManager::Get()->GetActiveUser();
     Profile* const profile = ash::ProfileHelper::Get()->GetProfileByUser(user);
@@ -88,7 +87,7 @@ IN_PROC_BROWSER_TEST_F(ForceMaximizeOnFirstRunTest, TwoRuns) {
                                           true /* check_if_submittable */);
   ash::test::WaitForPrimaryUserSessionStart();
 
-  const Browser* const browser = OpenNewBrowserWindow();
+  const BrowserWindowInterface* const browser = OpenNewBrowserWindow();
   ASSERT_TRUE(browser);
   EXPECT_FALSE(browser->GetWindow()->IsMaximized());
 }

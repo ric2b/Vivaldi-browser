@@ -15,6 +15,7 @@ import("//chrome/android/trichrome.gni")
 import("//chrome/common/features.gni")
 import("//chrome/version.gni")
 import("//components/crash/android/silent_java_assert_reporting.gni")
+import("//components/optimization_guide/features.gni")
 import("//content/public/common/features.gni")
 import("//device/vr/buildflags/buildflags.gni")
 import("//media/media_options.gni")
@@ -66,6 +67,7 @@ default_chrome_public_jinja_variables = [
 template("split_manifest_template") {
   _definitions_in_split =
       defined(invoker.definitions_in_split) && invoker.definitions_in_split
+
   jinja_template(target_name) {
     forward_variables_from(invoker,
                            [
@@ -141,6 +143,11 @@ template("chrome_common_apk_or_module_tmpl") {
   _is_64_bit_browser =
       android_64bit_target_cpu &&
       (!defined(invoker.is_64_bit_browser) || invoker.is_64_bit_browser)
+  if (android_64bit_target_cpu && defined(android_app_secondary_abi)) {
+    _secondary_out_dir =
+        get_label_info("X($android_secondary_abi_toolchain)", "root_out_dir")
+    not_needed([ "_secondary_out_dir" ])
+  }
   if (_is_trichrome) {
     _include_64_bit_webview =
         android_64bit_target_cpu && (!defined(invoker.include_64_bit_webview) ||
@@ -151,11 +158,6 @@ template("chrome_common_apk_or_module_tmpl") {
                            _include_64_bit_webview
     _include_secondary_abi = defined(android_app_secondary_abi) &&
                              (!_is_64_bit_browser || _include_32_bit_webview)
-    if (_include_secondary_abi) {
-      _secondary_out_dir =
-          get_label_info("X($android_secondary_abi_toolchain)", "root_out_dir")
-      not_needed([ "_secondary_out_dir" ])
-    }
   }
 
   assert(_is_trichrome == defined(invoker.static_library_provider),
@@ -169,6 +171,8 @@ template("chrome_common_apk_or_module_tmpl") {
   } else
   if (_is_trichrome) {
     _version_code = TRICHROME_VERSION_MAP["${android_64bit_target_cpu}_${_is_64_bit_browser}_${_include_64_bit_webview}_${_include_32_bit_webview}"]
+  } else if (android_64bit_target_cpu && !_is_64_bit_browser) {
+    _version_code = chrome_32_version_code
   } else {
     _version_code = chrome_version_code
   }
@@ -190,18 +194,28 @@ template("chrome_common_apk_or_module_tmpl") {
     _manifest_package = chrome_public_manifest_package
   }
 
+  _target_sdk_version = default_target_sdk_version
+  if (defined(invoker.override_target_sdk)) {
+    _target_sdk_version = invoker.override_target_sdk
+  } else if (defined(invoker.target_sdk_version)) {
+    _target_sdk_version = invoker.target_sdk_version
+  }
+
   _android_manifest = "$target_gen_dir/$target_name/AndroidManifest.xml"
   _split_android_manifest =
       "$target_gen_dir/$target_name/AndroidManifest_split.xml"
   _android_manifest_target_name = "${target_name}__android_manifest"
+
   split_manifest_template(_android_manifest_target_name) {
     definitions_in_split = _is_bundle
     split_input = "//chrome/android/java/AndroidManifest_split.xml"
     split_output = _split_android_manifest
     includes = []
     output = _android_manifest
-    variables = default_chrome_public_jinja_variables +
-                [ "manifest_package=$_manifest_package" ]
+    variables = default_chrome_public_jinja_variables + [
+                  "manifest_package=$_manifest_package",
+                  "target_sdk_version=$_target_sdk_version",
+                ]
     if (_is_trichrome) {
       input = "//chrome/android/java/AndroidManifest_trichrome_chrome.xml"
       includes = [ "//chrome/android/java/AndroidManifest.xml" ]
@@ -240,6 +254,7 @@ template("chrome_common_apk_or_module_tmpl") {
       includes += invoker.jinja_extra_includes
     }
   }
+
   target(_target_type, target_name) {
     android_manifest = _android_manifest
     android_manifest_dep = ":$_android_manifest_target_name"
@@ -359,10 +374,12 @@ template("chrome_common_apk_or_module_tmpl") {
 
     if (!_is_trichrome) {
       # These go in trichrome library.
-      deps += [
-        "//gin:v8_snapshot_assets",
-        "//third_party/icu:icu_assets",
-      ]
+      if (android_64bit_target_cpu && !_is_64_bit_browser) {
+        deps += [ "//gin:v8_snapshot_secondary_abi_assets" ]
+      } else {
+        deps += [ "//gin:v8_snapshot_assets" ]
+      }
+      deps += [ "//third_party/icu:icu_assets" ]
 
       # TODO(agrieve): This is excluded from trichrome in preparation for
       # "synchronized proguarding", which we've since abandoned. Enable for
@@ -399,11 +416,14 @@ template("chrome_common_apk_or_module_tmpl") {
           loadable_modules += _desc.loadable_modules
         }
         if (android_64bit_target_cpu) {
-          if (defined(_desc.loadable_modules_64_bit)) {
-            loadable_modules += _desc.loadable_modules_64_bit
-          }
-          if (defined(_desc.loadable_modules_32_bit)) {
-            secondary_abi_loadable_modules += _desc.loadable_modules_32_bit
+          if (_is_64_bit_browser) {
+            if (defined(_desc.loadable_modules_64_bit)) {
+              loadable_modules += _desc.loadable_modules_64_bit
+            }
+          } else {
+            if (defined(_desc.loadable_modules_32_bit)) {
+              secondary_abi_loadable_modules += _desc.loadable_modules_32_bit
+            }
           }
         } else {
           if (defined(_desc.loadable_modules_32_bit)) {
@@ -433,7 +453,7 @@ template("chrome_common_apk_or_module_tmpl") {
       # it contains more assets than we need (always use the 64_32 variant).
       # https://crbug.com/357131361
       suffix_apk_assets_used_by = system_webview_apk_target
-    } else {
+    } else if (!is_vivaldi) {
       # This must be done even for non-Trichrome due to Android R & S putting
       # old versions of our TrichromeLibrary into our AssetManager:
       # crbug.com/40064988
@@ -544,7 +564,12 @@ template("chrome_common_apk_or_module_tmpl") {
         srcjar_deps += [ "//chrome/android:libmonochrome__jni_registration($default_toolchain)" ]
       }
     } else if (!_is_trichrome) {
-      shared_libraries += [ "//chrome/android:libchrome" ]
+      if (android_64bit_target_cpu && !_is_64_bit_browser) {
+        secondary_abi_shared_libraries +=
+            [ "//chrome/android:libchrome($android_secondary_abi_toolchain)" ]
+      } else {
+        shared_libraries += [ "//chrome/android:libchrome" ]
+      }
       srcjar_deps +=
           [ "//chrome/android:libchrome__jni_registration($default_toolchain)" ]
     }
@@ -586,14 +611,33 @@ template("chrome_common_apk_or_module_tmpl") {
 
     if (!_is_trichrome) {
       # https://chromium.googlesource.com/chromium/src/+/main/docs/android_native_libraries.md#Crashpad-Packaging
-      deps += [
-        "//third_party/crashpad/crashpad/handler:crashpad_handler_trampoline",
-      ]
-      loadable_modules += [ "$root_out_dir/libcrashpad_handler_trampoline.so" ]
+      if (android_64bit_target_cpu && !_is_64_bit_browser) {
+        deps += [ "//third_party/crashpad/crashpad/handler:crashpad_handler_trampoline($android_secondary_abi_toolchain)" ]
+        secondary_abi_loadable_modules +=
+            [ "$_secondary_out_dir/libcrashpad_handler_trampoline.so" ]
+      } else {
+        deps += [
+          "//third_party/crashpad/crashpad/handler:crashpad_handler_trampoline",
+        ]
+        loadable_modules +=
+            [ "$root_out_dir/libcrashpad_handler_trampoline.so" ]
+      }
     }
 
-    # The Chromium Linker depends on ASharedMemory_create() introduced in O.
-    use_chromium_linker = chromium_linker_supported && _is_trichrome
+    if (build_with_internal_optimization_guide) {
+      if (android_64bit_target_cpu && !_is_64_bit_browser) {
+        asset_deps += [ "//components/optimization_guide/internal:optimization_guide_internal($android_secondary_abi_toolchain)" ]
+        secondary_abi_loadable_modules +=
+            [ "$_secondary_out_dir/liboptimization_guide_internal.so" ]
+      } else {
+        asset_deps += [ "//components/optimization_guide/internal:optimization_guide_internal" ]
+        loadable_modules +=
+            [ "$root_out_dir/liboptimization_guide_internal.so" ]
+      }
+    }
+
+    # Chromium Linker used for shared relros.
+    use_chromium_linker = chromium_linker_supported && !_is_test
 
     if (use_chromium_linker) {
       if (android_64bit_target_cpu && !_is_64_bit_browser) {

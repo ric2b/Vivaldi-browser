@@ -48,23 +48,23 @@ class ProgrammableEncoder : public ApiObjectBase {
   public:
     ProgrammableEncoder(DeviceBase* device, StringView label, EncodingContext* encodingContext);
 
-    void APIInsertDebugMarker(StringView groupLabel);
+    void APIInsertDebugMarker(StringView marker);
     void APIPopDebugGroup();
     void APIPushDebugGroup(StringView groupLabel);
 
   protected:
     bool IsValidationEnabled() const;
     bool NeedsIndirectGPUValidation() const;
-    MaybeError ValidateProgrammableEncoderEnd() const;
+    MaybeValError ValidateProgrammableEncoderEnd() const;
 
-    MaybeError ValidateSetImmediates(uint32_t offset, size_t size) const;
+    MaybeValError ValidateSetImmediates(uint32_t offset, size_t size) const;
     void RecordSetImmediates(CommandAllocator* allocator,
                              uint32_t offset,
                              Span<const std::byte> data);
 
     // Compute and render passes do different things on SetBindGroup. These are helper functions
     // for the logic they have in common.
-    MaybeError ValidateSetBindGroup(
+    MaybeValError ValidateSetBindGroup(
         BindGroupIndex index,
         BindGroupBase* group,
         ityp::span<BindingIndex, const uint32_t> dynamicOffsetsIn) const;
@@ -78,9 +78,6 @@ class ProgrammableEncoder : public ApiObjectBase {
                         EncodingContext* encodingContext,
                         ErrorTag errorTag,
                         StringView label);
-
-    // Called by APISetResourceTable in child classes
-    MaybeError SetResourceTable(ResourceTableBase* table, CommandAllocator* allocator);
 
     raw_ptr<EncodingContext> mEncodingContext = nullptr;
 

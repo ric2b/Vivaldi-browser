@@ -6,6 +6,8 @@ import '//resources/cr_components/composebox/composebox_lens_search.js';
 import '//resources/cr_components/composebox/current_tab_chip.js';
 import './omnibox_popup_contextual_entrypoint_button.js';
 
+import type {ComposeboxLensSearchElement} from '//resources/cr_components/composebox/composebox_lens_search.js';
+import type {CurrentTabChipElement} from '//resources/cr_components/composebox/current_tab_chip.js';
 import {SearchboxBrowserProxy} from '//resources/cr_components/searchbox/searchbox_browser_proxy.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
@@ -14,7 +16,6 @@ import {TabAttachmentSource} from '//resources/mojo/components/omnibox/browser/s
 import type {TabInfo} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {InputType} from '//resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 import type {InputState} from '//resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
-import type {Url} from '//resources/mojo/url/mojom/url.mojom-webui.js';
 
 import {browserProxyFactory} from './omnibox_popup.mojom-webui.js';
 import type {BrowserProxy} from './omnibox_popup.mojom-webui.js';
@@ -58,7 +59,6 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
       applyContextButtonBackground_: {type: Boolean},
       usePecApi_: {type: Boolean},
       isOblongShape_: {type: Boolean},
-      showContextButtonSuggestionLabel_: {type: Boolean},
     };
   }
 
@@ -81,11 +81,9 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
       loadTimeData.getBoolean('contextualMenuUsePecApi');
   protected accessor isOblongShape_: boolean =
       loadTimeData.getBoolean('contextButtonShapeIsOblong');
-  protected accessor showContextButtonSuggestionLabel_: boolean =
-      loadTimeData.getBoolean('omniboxShowContextButtonSuggestionLabel');
 
-  private isLensSearchEnabled_: boolean =
-      loadTimeData.getBoolean('composeboxShowLensSearchChip');
+  private isComposeboxChipEnabled_: boolean =
+      loadTimeData.getBoolean('composeboxShowChip');
   private isLensIconEnabled_: boolean =
       loadTimeData.getBoolean('composeboxShowLensIcon');
   private hideContextButton_: boolean =
@@ -102,6 +100,15 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
 
   get showContextEntrypoint(): boolean {
     return this.showContextEntrypoint_ && !this.shouldHideEntrypointButton_();
+  }
+
+  get showContextualChip(): boolean {
+    return this.showContextEntrypoint_ &&
+        (this.isCurrentTabChipShown_ || this.isLensChipShown_);
+  }
+
+  get showLensSearchIcon(): boolean {
+    return this.showContextEntrypoint_ && this.isLensIconShown_;
   }
 
   constructor() {
@@ -122,7 +129,8 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
     this.searchboxListenerIds_ = [
       callbackRouter.updateLensSearchEligibility.addListener(
           (eligible: boolean) => {
-            this.isLensSearchEligible = this.isLensSearchEnabled_ && eligible;
+            this.isLensSearchEligible =
+                this.isComposeboxChipEnabled_ && eligible;
             this.isLensIconEligible = this.isLensIconEnabled_ && eligible;
           }),
       callbackRouter.updateContentSharingPolicy.addListener(
@@ -142,8 +150,14 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
               }));
     }
 
+    // Fetch the initial input state async, but only apply it if
+    // `onInputStateChanged` push updates haven't already populated it. This
+    // prevents a race condition where a late-resolving `getInputState` response
+    // could clobber newer state received via push notifications.
     this.searchboxBrowserProxy_.handler.getInputState().then(({state}) => {
-      this.inputState = state;
+      if (this.inputState === null && state) {
+        this.inputState = state;
+      }
     });
   }
 
@@ -177,10 +191,10 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
         changedProps.has('inputState')) {
       this.isCurrentTabChipShown_ = this.isContentSharingEnabled &&
           this.isLensSearchEligible && this.computeShowCurrentTabChip_();
-      this.isLensIconShown_ =
-          this.isContentSharingEnabled && this.isLensIconEligible;
       this.isLensChipShown_ = this.isContentSharingEnabled &&
           this.isLensSearchEligible && !this.isCurrentTabChipShown_;
+      this.isLensIconShown_ = this.isContentSharingEnabled &&
+          this.isLensIconEligible && !this.isLensChipShown_;
       this.applyContextButtonBackground_ =
           this.contextButtonHasBackground_ && !this.isLensChipShown_;
     }
@@ -190,9 +204,28 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
       |null {
     if (this.showContextEntrypoint) {
       return this.shadowRoot
-                 ?.querySelector<OmniboxPopupContextualEntrypointButtonElement>(
-                     '#context') ??
-          null;
+          .querySelector<OmniboxPopupContextualEntrypointButtonElement>(
+              '#context');
+    }
+    return null;
+  }
+
+  getContextualChipElement():
+      (CurrentTabChipElement|ComposeboxLensSearchElement)|null {
+    if (this.showContextualChip) {
+      // Search for class instead of ID since the contextual chip is either a
+      // CurrentTabChipElement or ComposeboxLensSearchElement.
+      return this.shadowRoot
+          .querySelector<CurrentTabChipElement|ComposeboxLensSearchElement>(
+              '.contextual-chip');
+    }
+    return null;
+  }
+
+  getLensSearchIconElement(): ComposeboxLensSearchElement|null {
+    if (this.showLensSearchIcon) {
+      return this.shadowRoot.querySelector<ComposeboxLensSearchElement>(
+          '#lensSearchIcon');
     }
     return null;
   }
@@ -218,6 +251,17 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
     return false;
   }
 
+  onContextualChipClick() {
+    if (!this.showContextualChip) {
+      return;
+    }
+    if (this.isCurrentTabChipShown_) {
+      this.onAddTabContext_();
+    } else if (this.isLensChipShown_) {
+      this.onLensSearchClick_();
+    }
+  }
+
   protected onLensSearchClick_() {
     this.searchboxBrowserProxy_.handler.openLensSearch();
   }
@@ -230,14 +274,18 @@ export class OmniboxPopupContextualEntrypointElement extends CrLitElement {
         tabs.find(tab => tab.showInCurrentTabChip) || null;
   }
 
-  protected onAddTabContext_(e: CustomEvent<{
-    id: number,
-    title: string,
-    url: Url,
-  }>) {
-    this.searchboxBrowserProxy_.handler.addTabContext(
-        e.detail.id, /*delayUpload=*/ false,
-        TabAttachmentSource.kCurrentTabChip);
+  protected async onAddTabContext_() {
+    if (!this.currentTabForChip_) {
+      return;
+    }
+    try {
+      await this.searchboxBrowserProxy_.handler.addTabContext(
+          this.currentTabForChip_.tabId, /*delayUpload=*/ false,
+          TabAttachmentSource.kCurrentTabChip);
+    } catch {
+      // TODO (b/563357265) - Surface addTabContext failures for the current-tab
+      // chip so they are visible to the user in the omnibox popup.
+    }
   }
 
   protected computeShowCurrentTabChip_() {

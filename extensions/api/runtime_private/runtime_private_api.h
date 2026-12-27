@@ -16,6 +16,7 @@
 
 class ProfileAttributesStorage;
 class Browser;
+class BrowserWindowInterface;
 
 namespace extensions {
 
@@ -227,7 +228,7 @@ class RuntimePrivateCreateProfileFunction : public ExtensionFunction {
 
   void OnProfileCreated(bool create_shortcut, Profile* profile);
   void CreateShortcutAndShowSuccess(bool create_shortcut, Profile* profile);
-  void OnBrowserReadyCallback(Browser* browser);
+  void OnBrowserReadyCallback(BrowserWindowInterface* browser);
   void OpenNewWindowForProfile(Profile* profile);
 
   ResponseAction Run() override;

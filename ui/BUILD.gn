@@ -16,6 +16,8 @@ static_library("ui") {
     "webui/game_ui.h",
     "webui/privacy_report_ui.cc",
     "webui/privacy_report_ui.h",
+    "webui/reader_ui.cc",
+    "webui/reader_ui.h",
     "webui/vivaldi_web_ui_controller_factory.cc",
     "webui/vivaldi_web_ui_controller_factory.h",
   ]
@@ -40,6 +42,7 @@ static_library("ui") {
     "//chrome/browser/devtools",
     "//chrome/common:buildflags",
     "//components/keyed_service/content",
+    "//components/sessions",
     "//components/translate/content/browser",
     "//content/public/browser",
     "//skia",
@@ -47,7 +50,7 @@ static_library("ui") {
     "//vivaldi/components/ad_blocker/public/content",
     "//vivaldi/prefs:prefs_files_generator",
   ]
-  if (!is_android) {
+  if (!is_ios && !is_android) {
     sources += [
       "devtools/devtools_connector.cc",
       "devtools/devtools_connector.h",
@@ -65,6 +68,8 @@ static_library("ui") {
       "window_registry_service.h",
       "window_registry_service_factory.cc",
       "window_registry_service_factory.h",
+      "ui_bindings/interface_impl.h",
+      "ui_bindings/interface_impl.cc",
     ]
     deps += [
       "//chrome/browser/extensions",
@@ -73,6 +78,9 @@ static_library("ui") {
       "//extensions/browser",
       "//ui/views",
       "//vivaldi/extensions/schema",
+      "//vivaldi/extensions/tools",
+      "//vivaldi/ui/ui_bindings:mojom",
+      "//vivaldi/ui/ui_bindings:vivaldi_extension_binder_service",
     ]
   } else {
     sources += [ "web_ui_native_call_utils.h" ]

@@ -10,11 +10,9 @@
 #import "base/strings/sys_string_conversions.h"
 #import "base/test/ios/wait_util.h"
 #import "base/test/metrics/histogram_tester.h"
-#import "base/test/scoped_feature_list.h"
 #import "components/prefs/pref_service.h"
 #import "components/signin/internal/identity_manager/account_capabilities_constants.h"
 #import "components/signin/public/base/signin_metrics.h"
-#import "components/signin/public/base/signin_switches.h"
 #import "components/signin/public/identity_manager/account_capabilities.h"
 #import "components/signin/public/identity_manager/account_capabilities_test_mutator.h"
 #import "components/signin/public/identity_manager/identity_test_utils.h"
@@ -37,13 +35,12 @@
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
-#import "ios/chrome/browser/shared/public/commands/scene_commands.h"
+#import "ios/chrome/browser/shared/public/commands/scene_sign_in_commands.h"
 #import "ios/chrome/browser/shared/public/commands/show_signin_command.h"
 #import "ios/chrome/browser/signin/model/account_capabilities_fetcher_ios.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/authentication_service_observer_bridge.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -65,9 +62,6 @@
 class SigninAccountCapabilitiesSceneAgentTest : public PlatformTest {
  public:
   SigninAccountCapabilitiesSceneAgentTest() : PlatformTest() {
-    feature_list_.InitAndEnableFeature(
-        switches::kEnforceCanSignInToChromeCapability);
-
     fake_system_identity_manager_ =
         FakeSystemIdentityManager::FromSystemIdentityManager(
             GetApplicationContext()->GetSystemIdentityManager());
@@ -75,8 +69,7 @@ class SigninAccountCapabilitiesSceneAgentTest : public PlatformTest {
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
                               SyncServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(
@@ -140,7 +133,7 @@ class SigninAccountCapabilitiesSceneAgentTest : public PlatformTest {
         identity_manager, identity_manager
                               ->FindExtendedAccountInfoByEmailAddress(
                                   base::SysNSStringToUTF8(identity.userEmail))
-                              .account_id);
+                              .GetAccountId());
   }
 
   void FetchCapabilities(FakeSystemIdentity* identity) {
@@ -154,7 +147,8 @@ class SigninAccountCapabilitiesSceneAgentTest : public PlatformTest {
 
     base::RunLoop run_loop;
     ios::AccountCapabilitiesFetcherIOS fetcher(
-        account, AccountCapabilitiesFetcher::FetchPriority::kForeground,
+        account.GetCoreAccountInfo(),
+        AccountCapabilitiesFetcher::FetchPriority::kForeground,
         account_manager_service,
         base::BindRepeating(^(const CoreAccountId& account_id,
                               const AccountCapabilities& capabilities) {
@@ -176,7 +170,6 @@ class SigninAccountCapabilitiesSceneAgentTest : public PlatformTest {
  protected:
   web::WebTaskEnvironment task_environment_{
       web::WebTaskEnvironment::MainThreadType::IO};
-  base::test::ScopedFeatureList feature_list_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   TestProfileManagerIOS profile_manager_;
   raw_ptr<TestProfileIOS> profile_;
@@ -190,19 +183,19 @@ class SigninAccountCapabilitiesSceneAgentTest : public PlatformTest {
 
 // Tests that the agent handles the sign-in request from the coordinator.
 TEST_F(SigninAccountCapabilitiesSceneAgentTest, TestWantsToSignIn) {
-  // Mock the SceneCommands handler.
-  id<SceneCommands> scene_commands_mock =
-      OCMProtocolMock(@protocol(SceneCommands));
+  // Mock the sign-in handler.
+  id<SceneSignInCommands> mock_scene_sign_in_handler =
+      OCMProtocolMock(@protocol(SceneSignInCommands));
   [browser()->GetCommandDispatcher()
-      startDispatchingToTarget:scene_commands_mock
-                   forProtocol:@protocol(SceneCommands)];
+      startDispatchingToTarget:mock_scene_sign_in_handler
+                   forProtocol:@protocol(SceneSignInCommands)];
 
   // Create a mock coordinator.
   id coordinator_mock = OCMClassMock([AgeMismatchSignoutCoordinator class]);
   [agent_ setValue:coordinator_mock forKey:@"ageMismatchSignoutCoordinator"];
 
   // Expect the sign-in command to be shown.
-  OCMExpect([scene_commands_mock
+  OCMExpect([mock_scene_sign_in_handler
               showSignin:[OCMArg checkWithBlock:^BOOL(
                                      ShowSigninCommand* command) {
                 return command.accessPoint ==
@@ -225,7 +218,7 @@ TEST_F(SigninAccountCapabilitiesSceneAgentTest, TestWantsToSignIn) {
   [agent_ setValue:nil forKey:@"ageMismatchSignoutCoordinator"];
 
   // Verify that the sign-in command was shown.
-  EXPECT_OCMOCK_VERIFY((id)scene_commands_mock);
+  EXPECT_OCMOCK_VERIFY((id)mock_scene_sign_in_handler);
   EXPECT_OCMOCK_VERIFY(coordinator_mock);
 }
 

@@ -25,11 +25,9 @@ window.openLinkInNewTab=openLinkInNewTab;
 
 // Generate the list of trackers/ads blocked per site into the HTML
 export function createSiteDivs(websitesArray) {
-  websitesArray.sort((function(index) {
-    return function(a, b) {
-      return (a[index] === b[index] ? 0 : (a[index] > b[index] ? -1 : 1));
-    };
-  })(0));
+  // Sort by total blocked (ads + trackers)
+  const total = (row) => Number(row[1]) + Number(row[2]);
+  websitesArray.sort((a, b) => total(b) - total(a));
   const tableWebsites = document.querySelector('.table.websites');
   const divs = tableWebsites.querySelectorAll('div');
   divs.forEach((div) => {
@@ -39,33 +37,25 @@ export function createSiteDivs(websitesArray) {
   });
   for (let entry in websitesArray) {
     var sitenameDiv = document.createElement('div');
-    var trackersDiv = document.createElement('div');
-    var adsDiv = document.createElement('div');
+    var totalDiv = document.createElement('div');
 
     sitenameDiv.classList.add('sitename');
     sitenameDiv.innerHTML = `${websitesArray[entry][0]}`;
 
-    trackersDiv.classList.add('siteAds');
-    trackersDiv.innerHTML = `${websitesArray[entry][1]}`;
-
-    adsDiv.classList.add('siteTrackers');
-    adsDiv.innerHTML = `${websitesArray[entry][2]}`;
+    totalDiv.classList.add('siteTotal');
+    totalDiv.innerHTML = `${total(websitesArray[entry])}`;
 
     document.getElementsByClassName('table websites')[0].appendChild(
         sitenameDiv);
-    document.getElementsByClassName('table websites')[0].appendChild(
-        trackersDiv);
-    document.getElementsByClassName('table websites')[0].appendChild(adsDiv);
+    document.getElementsByClassName('table websites')[0].appendChild(totalDiv);
   }
 }
 
 // Generate the list of trackers blocked into the HTML
 export function createTrackerDivs(websitesArray) {
-  websitesArray.sort((function(index) {
-    return function(a, b) {
-      return (a[index] === b[index] ? 0 : (a[index] > b[index] ? -1 : 1));
-    };
-  })(2));
+  // Sort by total blocked (ads + trackers)
+  const total = (row) => Number(row[1]) + Number(row[2]);
+  websitesArray.sort((a, b) => total(b) - total(a));
   const tableWebsites = document.querySelector('.table.trackers');
   const divs = tableWebsites.querySelectorAll('div');
   divs.forEach((div) => {
@@ -75,26 +65,96 @@ export function createTrackerDivs(websitesArray) {
   });
   for (let entry in websitesArray) {
     var sitenameDiv = document.createElement('div');
-    var trackersDiv = document.createElement('div');
-    var adsDiv = document.createElement('div');
+    var totalDiv = document.createElement('div');
 
     sitenameDiv.classList.add('sitename');
     sitenameDiv.innerHTML = `${websitesArray[entry][0]}`;
 
-    trackersDiv.classList.add('siteAds');
-    trackersDiv.innerHTML = `${websitesArray[entry][1]}`;
-
-    adsDiv.classList.add('siteTrackers');
-    adsDiv.innerHTML = `${websitesArray[entry][2]}`;
-
+    totalDiv.classList.add('siteTotal');
+    totalDiv.innerHTML = `${total(websitesArray[entry])}`;
     document.getElementsByClassName('table trackers')[0].appendChild(
         sitenameDiv);
-    document.getElementsByClassName('table trackers')[0].appendChild(
-        trackersDiv);
-    document.getElementsByClassName('table trackers')[0].appendChild(adsDiv);
+    document.getElementsByClassName('table trackers')[0].appendChild(totalDiv);
   }
 }
 
+// Generate the list of Distributions blocked into the HTML
+export function createDistributionDiv(distributionArray) {
+  // Sort by count (index 1) in descending order
+  distributionArray.sort((a, b) => b[1] - a[1]);
+
+  const distributionContainer =
+      document.querySelector('.distribution-container');
+  const existingItems = distributionContainer.querySelectorAll(
+      '.distribution-item');
+  existingItems.forEach(item => item.remove());
+
+  var totalBlocked = 0;
+  for (let entry of distributionArray) {
+    const purposeName = entry[0];
+    const count = entry[1];
+    const purposeID = entry[2];
+
+    if (Number(count) == 0) {
+        continue;
+    }
+    // Map purpose names to CSS class names and display labels
+    let cssClass;
+    switch (Number(purposeID)) {
+      case 0:
+        cssClass = 'dot-ads';
+        break;
+      case 1:
+        cssClass = 'dot-privacy';
+        break;
+      case 2:
+        cssClass = 'dot-partners';
+        break;
+      case 3:
+        cssClass = 'dot-security';
+        break;
+      case 4:
+        cssClass = 'dot-annoyances';
+        break;
+      case 5:
+        cssClass = 'dot-cookie-warnings';
+        break;
+      case 6:
+        cssClass = 'dot-mobile-app-ads';
+        break;
+      case 7:
+        cssClass = 'dot-social-widgets';
+        break;
+      case 8:
+        cssClass = 'dot-other';
+        break;
+      default:
+        continue;
+    }
+    const distItem = document.createElement('div');
+    distItem.classList.add('distribution-item');
+
+    const dotSpan = document.createElement('span');
+    dotSpan.classList.add('distribution-dot', cssClass);
+    dotSpan.setAttribute('title', purposeName);
+
+    const countSpan = document.createElement('span');
+    countSpan.classList.add('distribution-count');
+    countSpan.textContent = count.toLocaleString();
+
+    const labelSpan = document.createElement('span');
+    labelSpan.classList.add('distribution-label');
+    labelSpan.textContent = purposeName;
+
+    distItem.appendChild(dotSpan);
+    distItem.appendChild(labelSpan);
+    distItem.appendChild(countSpan);
+
+    distributionContainer.appendChild(distItem);
+    totalBlocked += Number(count);
+  }
+  document.getElementById('totalBlocked').textContent = `${totalBlocked}`;
+}
 export function formatTime(seconds) {
   if (seconds <= 60) {
     return seconds.toFixed(2) + ' s';
@@ -128,22 +188,21 @@ export async function updateState() {
     var adBlockEnabled = await isAdBlockEnabled();
     var trackerBlockEnabled = await isTrackerBlockEnabled();
     var blockingData = await getBlockingData(interval);
-    var adsBlocked = parseInt(blockingData[1]);
-    var trackersBlocked = parseInt(blockingData[2]);
-    var timeSaved = Math.round((trackersBlocked * 0.02  + adsBlocked * 0.02)* 100) / 100;
-    var bandwidthSaved = Math.round((trackersBlocked * 15  + adsBlocked * 15) *100) / 100000.0;
+    var totalBlocked = parseInt(blockingData[1]);
+    var timeSaved = Math.round((totalBlocked * 0.02)* 100) / 100;
+    var bandwidthSaved = Math.round((totalBlocked * 15) *100) / 100000.0;
 
-    // Create the list for the ads blocked / tracker sites blocked
-    createTrackerDivs(blockingData[3]);
-    createSiteDivs(blockingData[4]);
-
+    // Create the list for the ads blocked / tracker sites blocked / distributions blocked
+    createTrackerDivs(blockingData[2]);
+    createSiteDivs(blockingData[3]);
+    createDistributionDiv(blockingData[4]);
 
     document.getElementById('timeSavedNumber').innerHTML = formatTime(timeSaved);
     document.getElementById('bandwidthNumber').innerHTML = formatData(bandwidthSaved);
     updateReport(
-        adBlockEnabled, trackerBlockEnabled, adsBlocked, trackersBlocked)
+        adBlockEnabled, trackerBlockEnabled)
   } catch (error) {
-    updateReport(false, false, 0, 0)
+    updateReport(false, false)
     document.getElementById('errorMessage').innerHTML = "Error: Something went wrong";
   } finally {
     document.body.style.visibility = 'visible';
@@ -151,21 +210,14 @@ export async function updateState() {
 }
 
 // Update all visual elements based on the enabled Adblocking level
-export function updateReport(
-    adBlockEnabled, trackerBlockEnabled, sumAds, sumTrackers) {
+export function updateReport(adBlockEnabled, trackerBlockEnabled) {
   const mainShield = document.getElementById('mainShield');
   const notification = document.getElementById('notification');
   const pageHeader = document.getElementById('pageHeader');
-  const adBox = document.getElementById('adBox');
-  const trackerBox = document.getElementById('trackerBox');
   const bandwidthBox = document.getElementById('bandwidthBox');
   const timeBox = document.getElementById('timeBox');
-  const adsNumber = document.getElementById('adsNumber');
-  const trackerNumber = document.getElementById('trackerNumber');
 
   // Update common elements
-  adsNumber.innerHTML = sumAds;
-  trackerNumber.innerHTML = sumTrackers;
   notification.className = 'hidden notification';
   pageHeader.className = '';
 
@@ -181,9 +233,6 @@ export function updateReport(
   }
 
   // Update box designs
-  const adBoxClass = adBlockEnabled ? 'box blue' : 'box blue disabled';
-  const trackerBoxClass =
-      trackerBlockEnabled ? 'box blue' : 'box blue disabled';
   const bandwidthBoxClass = (adBlockEnabled || trackerBlockEnabled) ?
       'box green' :
       'box green disabled';
@@ -191,8 +240,6 @@ export function updateReport(
       'box green' :
       'box green disabled';
 
-  adBox.className = adBoxClass;
-  trackerBox.className = trackerBoxClass;
   bandwidthBox.className = bandwidthBoxClass;
   timeBox.className = timeBoxClass;
 }
@@ -200,3 +247,4 @@ export function updateReport(
 document.getElementById('timeperiod').addEventListener('change', updateState);
 window.addEventListener('load', updateState);
 document.body.style.display = 'block';
+document.body.style.visibility = 'visible';

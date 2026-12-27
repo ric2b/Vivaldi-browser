@@ -6,7 +6,6 @@
 
 #include "base/json/json_string_value_serializer.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_util.h"
 #include "components/ad_blocker/core/parser/adblock_domain_constraints_tree.h"
 #include "components/ad_blocker/ios/ios_rule_utils.h"
 #include "components/ad_blocker/ios/utils.h"
@@ -23,8 +22,6 @@ constexpr size_t kMaxRules = 150000;
 // resaonable space left for other rules.
 constexpr size_t kMaxAllowRules = 5000;
 constexpr size_t kMaxGenericAllowRules = 500;
-constexpr size_t kMaxAllowAndGenericAllowRules =
-    kMaxAllowRules + kMaxGenericAllowRules;
 
 const int kMaxSelectorsPerCssRule = 1024;
 
@@ -44,20 +41,37 @@ class BlockListListMaker {
   BlockListListMaker(const BlockListListMaker&) = delete;
   BlockListListMaker& operator=(const BlockListListMaker&) = delete;
 
-  void AddRule(base::DictValue rule) {
-    if ((next_list_.size() + allow_rules_.size()) == kMaxRules) {
+  void AddRule(base::DictValue rule, bool ensure_document_allowed) {
+    if ((next_list_.size() + (ensure_document_allowed ? 1 : 0) +
+         allow_rules_.size()) == kMaxRules) {
+      if (ensure_document_allowed) {
+        AddDocumentAllowedRule();
+      }
       AddNextList();
     }
     next_list_.Append(std::move(rule));
   }
 
-  void AddRules(base::ListValue rules) {
+  void AddRules(base::ListValue rules, bool ensure_document_allowed) {
     for (auto& rule : rules) {
-      if (!rule.is_dict()) {
-        continue;
+      if (rule.is_dict()) {
+        AddRule(std::move(rule.GetDict()), ensure_document_allowed);
       }
-      AddRule(std::move(rule.GetDict()));
     }
+  }
+
+  void AddDocumentAllowedRule() {
+    if (next_list_.empty()) {
+      // The rule wouldn't do anything
+      return;
+    }
+
+    ios_rule_utils::Trigger allow_documents_trigger(
+        ios_rule_utils::kWildcardRegex, false);
+    allow_documents_trigger.set_resource_type({ResourceType::kDocument});
+    next_list_.Append(ios_rule_utils::MakeRule(
+        std::move(allow_documents_trigger),
+        ios_rule_utils::Action::IgnorePreviousAction()));
   }
 
   void AddRulePairs(base::ListValue pairs) {
@@ -66,8 +80,10 @@ class BlockListListMaker {
       CHECK(pair.GetList().size() <= 2);
       CHECK(pair.GetList().size() >= 1);
       // Make sure we have space for the pair.
-      if ((next_list_.size() + allow_rules_.size()) >
+      if ((next_list_.size() + 1 + allow_rules_.size()) >
           kMaxRules - pair.GetList().size()) {
+        // We don't bother allowing document blocking from block-allow pairs
+        AddDocumentAllowedRule();
         AddNextList();
       }
       if (pair.GetList().size() == 2) {
@@ -77,7 +93,7 @@ class BlockListListMaker {
     }
   }
 
-  base::ListValue GetAndReset() {
+  base::ListValue GetLists() && {
     if (!next_list_.empty())
       AddNextList();
 
@@ -99,6 +115,62 @@ class BlockListListMaker {
   base::ListValue block_lists_;
   base::ListValue next_list_;
   base::ListValue allow_rules_;
+};
+
+class CombinedRules {
+ public:
+  CombinedRules(base::ListValue allow_rules)
+      : block_list_list_maker_(std::move(allow_rules)) {}
+  ~CombinedRules() = default;
+  CombinedRules(const CombinedRules&) = delete;
+  CombinedRules& operator=(const CombinedRules&) = delete;
+
+  void AddCompiledRules(const base::DictValue& compiled_rules) {
+    const base::ListValue* resource_blocking_rules =
+        compiled_rules.FindList(ios_rule_utils::kResourceBlockingRules);
+    if (resource_blocking_rules) {
+      resource_blocking_.push_back(resource_blocking_rules);
+    }
+
+    const base::ListValue* document_blocking_rules =
+        compiled_rules.FindList(ios_rule_utils::kDocumentBlockingRules);
+    if (document_blocking_rules) {
+      document_blocking_.push_back(document_blocking_rules);
+    }
+
+    const base::ListValue* block_allow_pairs =
+        compiled_rules.FindList(ios_rule_utils::kBlockAllowPairs);
+    // The allow rules of block-allow pairs can technically interfere with
+    // unrelated block rules, so we place them first to reduce this risk,
+    // since allow rules only override rules that came before them. They may
+    // still interfere among each other, but avoiding that would require
+    // making one list for each pair, which would quickly become expensive.
+    // Note that generic rules never result in block-allow pairs.
+    if (block_allow_pairs) {
+      block_allow_pairs_.push_back(block_allow_pairs);
+    }
+  }
+
+  base::ListValue GetRulesList() && {
+    for (const base::ListValue* block_allow_pairs : block_allow_pairs_) {
+      block_list_list_maker_.AddRulePairs(block_allow_pairs->Clone());
+    }
+    for (const base::ListValue* resource_blocking_rules : resource_blocking_) {
+      block_list_list_maker_.AddRules(resource_blocking_rules->Clone(), true);
+    }
+    block_list_list_maker_.AddDocumentAllowedRule();
+    for (const base::ListValue* document_blocking_rules : document_blocking_) {
+      block_list_list_maker_.AddRules(document_blocking_rules->Clone(), false);
+    }
+
+    return std::move(block_list_list_maker_).GetLists();
+  }
+
+ private:
+  BlockListListMaker block_list_list_maker_;
+  std::vector<const base::ListValue*> document_blocking_;
+  std::vector<const base::ListValue*> resource_blocking_;
+  std::vector<const base::ListValue*> block_allow_pairs_;
 };
 
 class ContentInjectionRuleDomainConstraints {
@@ -324,7 +396,7 @@ MakeCosmeticRulesResult MakeCosmeticRule(
   }
 
   result.rule = ios_rule_utils::MakeRule(
-      trigger, ios_rule_utils::Action::CssHideAction(selector));
+      std::move(trigger), ios_rule_utils::Action::CssHideAction(selector));
 
   return result;
 }
@@ -449,20 +521,21 @@ CompiledRules::CompiledRules(base::Value rules, std::string checksum)
     : rules_(std::move(rules)), checksum_(std::move(checksum)) {}
 CompiledRules::~CompiledRules() = default;
 
-base::Value OrganizeRules(
+std::optional<base::DictValue> OrganizeRules(
     std::map<uint32_t, scoped_refptr<CompiledRules>> all_compiled_rules,
-    base::Value exception_rule) {
+    bool add_builtin_list,
+    base::Value category_override_rule,
+    base::Value document_blocking_override_rule,
+    base::Value first_party_blocking_override_rule) {
   base::ListValue all_network_allow_rules;
   all_network_allow_rules.reserve(kMaxAllowRules);
-  base::ListValue all_network_allow_and_generic_allow_rules;
-  all_network_allow_and_generic_allow_rules.reserve(
-      kMaxAllowAndGenericAllowRules);
   // This is essentially specifichide allow rules
   base::ListValue all_cosmetic_specific_allow_rules;
   all_cosmetic_specific_allow_rules.reserve(kMaxGenericAllowRules);
   // This is essentially generichide allow rules
   base::ListValue all_cosmetic_generic_allow_rules;
   all_cosmetic_generic_allow_rules.reserve(kMaxGenericAllowRules);
+  base::ListValue all_override_rules;
 
   base::ListValue all_partner_list_allowed_documents;
 
@@ -486,14 +559,7 @@ base::Value OrganizeRules(
       if (network_allow_rules) {
         for (const auto& rule : *network_allow_rules) {
           all_network_allow_rules.Append(rule.Clone());
-          all_network_allow_and_generic_allow_rules.Append(rule.Clone());
         }
-      }
-      const base::ListValue* network_generic_allow_rules =
-          network_rules->FindList(ios_rule_utils::kGenericAllowRules);
-      if (network_generic_allow_rules) {
-        for (const auto& rule : *network_generic_allow_rules)
-          all_network_allow_and_generic_allow_rules.Append(rule.Clone());
       }
     }
 
@@ -536,42 +602,34 @@ base::Value OrganizeRules(
   }
 
   if (all_network_allow_rules.size() > kMaxAllowRules ||
-      all_network_allow_and_generic_allow_rules.size() >
-          kMaxAllowAndGenericAllowRules ||
       all_cosmetic_specific_allow_rules.size() > kMaxAllowRules ||
       all_cosmetic_generic_allow_rules.size() > kMaxGenericAllowRules) {
-    return base::Value();
+    return std::nullopt;
   }
 
-  if (exception_rule.is_dict()) {
-    all_network_allow_rules.Append(exception_rule.Clone());
-    all_network_allow_and_generic_allow_rules.Append(exception_rule.Clone());
-    all_cosmetic_specific_allow_rules.Append(exception_rule.Clone());
-    all_cosmetic_generic_allow_rules.Append(exception_rule.Clone());
-    std::string serialized_exception;
-    if (!JSONStringValueSerializer(&serialized_exception)
-             .Serialize(exception_rule))
-      NOTREACHED();
-    metadata.Set(ios_rule_utils::kExceptionRule,
-                 CalculateBufferChecksum(serialized_exception));
+  for (const auto& [override_rule, override_label] : std::initializer_list<
+           std::pair<const base::Value&, const std::string_view>>{
+           {category_override_rule, ios_rule_utils::kCategoryOverrides},
+           {document_blocking_override_rule,
+            ios_rule_utils::kDocumentBlockingOverrides},
+           {first_party_blocking_override_rule,
+            ios_rule_utils::kFirstPartyBlockingOverrides}}) {
+    if (override_rule.is_dict()) {
+      all_network_allow_rules.Append(override_rule.Clone());
+      all_cosmetic_specific_allow_rules.Append(override_rule.Clone());
+      all_cosmetic_generic_allow_rules.Append(override_rule.Clone());
+      all_override_rules.Append(override_rule.Clone());
+      std::string serialized_override;
+      if (!JSONStringValueSerializer(&serialized_override)
+               .Serialize(override_rule))
+        NOTREACHED();
+      metadata.Set(override_label,
+                   CalculateBufferChecksum(serialized_override));
+    }
   }
 
-  // Add a rule to block any url with user credentials. Those are unfortunately
-  // passed as-is to the filter, even if the credentials are removed upon making
-  // the request, allowing for potential semantic URL attacks on the ad blocker.
-  ios_rule_utils::Trigger block_userpass_url_trigger(
-      std::string(kBlockUserPassUrl), false);
-  base::DictValue block_userpass_url_rule = ios_rule_utils::MakeRule(
-      block_userpass_url_trigger, ios_rule_utils::Action::BlockAction());
-  all_network_allow_rules.Append(block_userpass_url_rule.Clone());
-  all_network_allow_and_generic_allow_rules.Append(
-      std::move(block_userpass_url_rule));
-
-  BlockListListMaker network_specific_block_lists_maker(
-      std::move(all_network_allow_rules));
-  BlockListListMaker network_generic_block_lists_maker(
-      std::move(all_network_allow_and_generic_allow_rules));
-  BlockListListMaker network_block_important_lists_maker(base::ListValue{});
+  CombinedRules block_rules_combined(std::move(all_network_allow_rules));
+  CombinedRules important_block_rules_combined(std::move(all_override_rules));
   // This map doesn't strictly need ordering, but writing unit tests is much
   // harder without it
   std::map<std::string, ContentInjectionRuleDomainConstraints>
@@ -583,39 +641,15 @@ base::Value OrganizeRules(
     const base::DictValue* network_rules =
         rules.FindDict(ios_rule_utils::kNetworkRules);
     if (network_rules) {
-      const base::ListValue* block_allow_pairs =
-          network_rules->FindList(ios_rule_utils::kBlockAllowPairs);
-      // The allow rules of block-allow pairs can technically interfere with
-      // unrelated block rules, so we place them first to reduce this risk,
-      // since allow rules only override rules that came before them. They may
-      // still interfere among each other, but avoiding that would require
-      // making one list for each pair, which would quickly become expensive.
-      // Note that generic rules never result in block-allow pairs.
-      if (block_allow_pairs) {
-        network_specific_block_lists_maker.AddRulePairs(
-            block_allow_pairs->Clone());
-      }
       const base::DictValue* block_rules =
           network_rules->FindDict(ios_rule_utils::kBlockRules);
       if (block_rules) {
-        const base::ListValue* specific_block_rules =
-            block_rules->FindList(ios_rule_utils::kSpecific);
-        if (specific_block_rules) {
-          network_specific_block_lists_maker.AddRules(
-              specific_block_rules->Clone());
-        }
-        const base::ListValue* generic_block_rules =
-            block_rules->FindList(ios_rule_utils::kGeneric);
-        if (generic_block_rules) {
-          network_generic_block_lists_maker.AddRules(
-              generic_block_rules->Clone());
-        }
+        block_rules_combined.AddCompiledRules(*block_rules);
       }
-      const base::ListValue* block_important_rules =
-          network_rules->FindList(ios_rule_utils::kBlockImportantRules);
+      const base::DictValue* block_important_rules =
+          network_rules->FindDict(ios_rule_utils::kBlockImportantRules);
       if (block_important_rules) {
-        network_block_important_lists_maker.AddRules(
-            block_important_rules->Clone());
+        important_block_rules_combined.AddCompiledRules(*block_important_rules);
       }
     }
 
@@ -638,13 +672,31 @@ base::Value OrganizeRules(
   }
 
   base::ListValue ios_content_blocker_rules;
-  for (auto* maker :
-       {&network_specific_block_lists_maker, &network_generic_block_lists_maker,
-        &network_block_important_lists_maker}) {
-    base::ListValue lists = maker->GetAndReset();
+  for (auto* combined_rules :
+       {&block_rules_combined, &important_block_rules_combined}) {
+    base::ListValue lists = std::move(*combined_rules).GetRulesList();
     for (auto& list : lists) {
       ios_content_blocker_rules.Append(std::move(list));
     }
+  }
+
+  if (add_builtin_list) {
+    // Add a list with a single rule to block any url with user credentials.
+    // Those are unfortunately passed as-is to the filter, even if the
+    // credentials are removed upon making the request, allowing for potential
+    // semantic URL attacks on the ad blocker.
+    ios_rule_utils::Trigger block_userpass_url_trigger(
+        std::string(kBlockUserPassUrl), false);
+    base::DictValue block_userpass_url_rule =
+        ios_rule_utils::MakeRule(std::move(block_userpass_url_trigger),
+                                 ios_rule_utils::Action::BlockAction());
+    base::ListValue block_userpass_url_rule_list;
+    block_userpass_url_rule_list.Append(std::move(block_userpass_url_rule));
+    std::string serialized_block_userpass_url_rule_list;
+    JSONStringValueSerializer(&serialized_block_userpass_url_rule_list)
+        .Serialize(block_userpass_url_rule_list);
+    ios_content_blocker_rules.Append(
+        std::move(serialized_block_userpass_url_rule_list));
   }
 
   std::string always_blocked;
@@ -662,13 +714,15 @@ base::Value OrganizeRules(
 
     if (rule.is_generic_hide) {
       if (rule.rule) {
-        cosmetic_generic_block_list_maker.AddRule(std::move(*rule.rule));
+        cosmetic_generic_block_list_maker.AddRule(std::move(*rule.rule), false);
 
       } else {
         if (always_blocked_count == kMaxSelectorsPerCssRule) {
-          cosmetic_generic_block_list_maker.AddRule(ios_rule_utils::MakeRule(
-              always_blocked_trigger,
-              ios_rule_utils::Action::CssHideAction(always_blocked)));
+          cosmetic_generic_block_list_maker.AddRule(
+              ios_rule_utils::MakeRule(
+                  always_blocked_trigger,
+                  ios_rule_utils::Action::CssHideAction(always_blocked)),
+              false);
           always_blocked.clear();
           always_blocked_count = 0;
         } else if (always_blocked_count != 0) {
@@ -678,19 +732,21 @@ base::Value OrganizeRules(
         always_blocked_count++;
       }
     } else if (rule.rule) {
-      cosmetic_specific_block_lists_maker.AddRule(std::move(*rule.rule));
+      cosmetic_specific_block_lists_maker.AddRule(std::move(*rule.rule), false);
     }
   }
 
   if (always_blocked_count != 0) {
-    cosmetic_generic_block_list_maker.AddRule(ios_rule_utils::MakeRule(
-        always_blocked_trigger,
-        ios_rule_utils::Action::CssHideAction(always_blocked)));
+    cosmetic_generic_block_list_maker.AddRule(
+        ios_rule_utils::MakeRule(
+            always_blocked_trigger,
+            ios_rule_utils::Action::CssHideAction(always_blocked)),
+        false);
   }
 
   for (auto* maker : {&cosmetic_specific_block_lists_maker,
                       &cosmetic_generic_block_list_maker}) {
-    base::ListValue lists = maker->GetAndReset();
+    base::ListValue lists = std::move(*maker).GetLists();
     for (auto& list : lists) {
       ios_content_blocker_rules.Append(std::move(list));
     }
@@ -712,6 +768,6 @@ base::Value OrganizeRules(
   result.Set(ios_rule_utils::kIosContentBlockerRules,
              std::move(ios_content_blocker_rules));
 
-  return base::Value(std::move(result));
+  return result;
 }
 }  // namespace adblock_filter

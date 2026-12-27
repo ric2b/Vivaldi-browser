@@ -5,17 +5,14 @@
 #ifndef CHROME_RENDERER_ACCESSIBILITY_READ_ANYTHING_READ_ANYTHING_APP_MODEL_H_
 #define CHROME_RENDERER_ACCESSIBILITY_READ_ANYTHING_READ_ANYTHING_APP_MODEL_H_
 
-#include <algorithm>
 #include <map>
 #include <memory>
-#include <numeric>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "base/check.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/time/time.h"
@@ -29,6 +26,7 @@
 #include "ui/accessibility/ax_tree_id.h"
 #include "ui/accessibility/ax_tree_manager.h"
 #include "ui/accessibility/ax_tree_update_forward.h"
+#include "url/gurl.h"
 
 namespace ui {
 class AXNode;
@@ -89,6 +87,13 @@ class ReadAnythingAppModel {
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingEarlySelection)
 
+  // Information about content on the original page, used for capturing
+  // differences in types of content on the original page and on the distilled
+  // page in metrics.
+  struct OriginalPageMetrics {
+    bool maybe_has_key_points = false;
+  };
+
   struct AXTreeInfo {
     explicit AXTreeInfo(std::unique_ptr<ui::AXTreeManager> manager);
     AXTreeInfo(const AXTreeInfo&) = delete;
@@ -122,6 +127,9 @@ class ReadAnythingAppModel {
 
     // Whether the latest tree is the "What's New" page.
     bool is_whats_new = false;
+
+    // Cached original page metrics for this tree.
+    mutable std::optional<OriginalPageMetrics> original_page_metrics;
 
     // TODO(41496290): Include any information that is associated with a
     // particular AXTree, namely is_pdf. Right now, this is set every time the
@@ -387,6 +395,14 @@ class ReadAnythingAppModel {
     return false;
   }
 
+  bool readability_distillation_complete_for_current_tree() const {
+    return readability_distillation_complete_for_current_tree_;
+  }
+  void set_readability_distillation_complete_for_current_tree(bool complete) {
+    readability_distillation_complete_for_current_tree_ = complete;
+    last_readability_distilled_url_ = complete ? GetActiveTreeUrl() : GURL();
+  }
+
   read_anything::mojom::LetterSpacing letter_spacing() const {
     return letter_spacing_;
   }
@@ -439,6 +455,13 @@ class ReadAnythingAppModel {
   }
   void set_screen2x_distiller_running(bool screen2x_distiller_running) {
     screen2x_distiller_running_ = screen2x_distiller_running;
+  }
+
+  bool is_screen_ai_service_ready() const {
+    return is_screen_ai_service_ready_;
+  }
+  void set_is_screen_ai_service_ready(bool is_screen_ai_service_ready) {
+    is_screen_ai_service_ready_ = is_screen_ai_service_ready;
   }
 
   bool should_extract_anchors_from_tree_for_readability() const {
@@ -557,6 +580,7 @@ class ReadAnythingAppModel {
   void SetUkmSourceIdForTree(const ui::AXTreeID& tree,
                              ukm::SourceId ukm_source_id);
 
+  GURL GetActiveTreeUrl() const;
   int GetNumSelections() const;
   void SetNumSelections(int num_selections);
   void SetTreeInfoUrlInformation(AXTreeInfo& tree_info);
@@ -577,6 +601,18 @@ class ReadAnythingAppModel {
                             std::set<ui::AXNodeID>& non_ignored_ids);
 
   bool NodeIsContentNode(ui::AXNodeID ax_node_id) const;
+
+  // Records that a visible node will be deleted. Returns true if the node was
+  // visible and scheduled for deletion.
+  bool OnNodeWillBeDeleted(ui::AXNodeID node_id);
+
+  // Records that a node was deleted. Returns true if the node was in
+  // `displayed_nodes_pending_deletion_`.
+  bool OnNodeDeleted(ui::AXNodeID node_id);
+
+  const std::set<ui::AXNodeID>& displayed_nodes_pending_deletion() const {
+    return displayed_nodes_pending_deletion_;
+  }
 
   void OnSettingsRestoredFromPrefs(
       read_anything::mojom::LineSpacing line_spacing,
@@ -658,6 +694,11 @@ class ReadAnythingAppModel {
 
   void OnAXTreeDestroyed(const ui::AXTreeID& tree_id);
 
+  // Compares the current URL of the active tree against the URL of the last
+  // distilled page. If a same-document navigation is detected, resets the
+  // distillation complete flag to allow the new page to be distilled.
+  void ResetDistillationCompleteIfNeeded();
+
   const PendingUpdates& pending_updates_for_testing() const {
     return pending_updates_;
   }
@@ -723,9 +764,12 @@ class ReadAnythingAppModel {
 
   bool has_pending_selection() const { return has_pending_selection_; }
 
-  // If the original page has something that looks like a key points section.
+  // Computes and returns original page metrics (e.g. key points section) for
+  // the active tree in a single pass.
+  OriginalPageMetrics GetOriginalPageMetrics() const;
+
+  // Checks if a specific AXNode seems likely to indicate a key points section.
   // This is a rough heuristic intended for metrics only and is not guaranteed.
-  bool MaybeHasKeyPointsSection() const;
   bool IsNodeLikelyKeyPoints(ui::AXNode* node) const;
   std::string GetKeyPointsRegex() const { return kKeyPointsRegex; }
 
@@ -921,6 +965,10 @@ class ReadAnythingAppModel {
   // same page's text.
   bool IsAXRangeOccupied(size_t ax_start, size_t ax_end) const;
 
+  // Updates the current distillation for Docs if it was previously updated
+  // in SetTreeInfoUrlInformation.
+  void UpdateDistillationForDocsIfNeeded();
+
   // State.
   std::map<ui::AXTreeID, std::unique_ptr<AXTreeInfo>> tree_infos_;
 
@@ -956,6 +1004,9 @@ class ReadAnythingAppModel {
   // new distillation requests during that time.
   bool screen2x_distiller_running_ = false;
 
+  // Whether the ScreenAI service is ready in the browser.
+  bool is_screen_ai_service_ready_ = false;
+
   // A mapping of a tree ID to a queue of pending updates on the active AXTree,
   // which will be unserialized once distillation completes.
   PendingUpdates pending_updates_;
@@ -969,6 +1020,9 @@ class ReadAnythingAppModel {
   // nodes will be displayed in the Read Anything app if there is no user
   // selection or if the users selection is contained within these nodes.
   std::set<ui::AXNodeID> display_node_ids_;
+
+  // Set of displayed nodes that will be deleted.
+  std::set<ui::AXNodeID> displayed_nodes_pending_deletion_;
 
   // If the user's selection contains nodes outside of display_node_ids, this
   // contains all nodes between the start and end nodes of the selection.
@@ -1104,6 +1158,13 @@ class ReadAnythingAppModel {
   // The distillation method that produced the content currently visible in the
   // UI.
   DistillationMethod current_content_distillation_method_;
+
+  // Track if a readability distillation has already been completed for the
+  // current active AX tree.
+  bool readability_distillation_complete_for_current_tree_ = false;
+
+  // Track the URL of the last successfully distilled page on the active tree.
+  GURL last_readability_distilled_url_;
 
   // Tracks whether the side panel distillation is derived from the main content
   // article (even for an empty distillation) or from a specific user

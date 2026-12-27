@@ -19,8 +19,8 @@ inline constexpr char kRegexEnd[] = "$";
 inline constexpr char kRegexOptional[] = "?";
 // The three next regexes are identical to those WebKit uses to tranform
 // if-domain to if-top-url
-inline constexpr char kSchemeRegex[] = "^[a-z][a-z+.-]*:\\/\\/";
-inline constexpr char kSubdomainRegex[] = "([^/]*\\.)*";
+inline constexpr char kSchemeRegex[] = "^[^:]+:(//)?";
+inline constexpr char kSubdomainRegex[] = "([^/]+\\.)?";
 inline constexpr char kEndDomainRegex[] = "[:/]";
 inline constexpr char kDelimRegex[] = "[^a-zA-Z0-9_.%-]";
 inline constexpr char kLastDelimRegex[] = "([^a-zA-Z0-9_.%-].*)?$";
@@ -30,6 +30,8 @@ inline constexpr char kVersion[] = "version";
 inline constexpr char kPartnerListAllowedDocuments[] =
     "partner-list-allowed-documents";
 inline constexpr char kNetworkRules[] = "network";
+inline constexpr char kDocumentBlockingRules[] = "document-blocking";
+inline constexpr char kResourceBlockingRules[] = "resource-blocking";
 inline constexpr char kCosmeticRules[] = "cosmetic";
 inline constexpr char kScriptletRules[] = "scriptlets";
 inline constexpr char kDomainConstraints[] = "domain-constraints";
@@ -38,7 +40,6 @@ inline constexpr char kAllowRules[] = "allow";
 inline constexpr char kBlockImportantRules[] = "block-important";
 inline constexpr char kGeneric[] = "generic";
 inline constexpr char kSpecific[] = "specific";
-inline constexpr char kGenericAllowRules[] = "generic-allow";
 inline constexpr char kBlockAllowPairs[] = "block-allow-pairs";
 // These names are used in a dict otherwise containing domain name labels
 // Prefixing them with a dot ensures they won't collide with an actual fragemnt.
@@ -91,8 +92,29 @@ inline constexpr std::string_view kDomainTreeExcludedRegexes = "~/";
 inline constexpr char kNonIosRulesAndMetadata[] = "non-ios-rules-and-metadata";
 inline constexpr char kMetadata[] = "metadata";
 inline constexpr char kListChecksums[] = "list-checksums";
-inline constexpr char kExceptionRule[] = "exception-rule";
+inline constexpr char kCategoryOverrides[] = "category-overrides";
+inline constexpr char kDocumentBlockingOverrides[] =
+    "document-locking-overrides";
+inline constexpr char kFirstPartyBlockingOverrides[] =
+    "first-party-locking-overrides";
 inline constexpr char kIosContentBlockerRules[] = "ios-content-blocker-rules";
+
+inline BlockingCategoryArray<std::string_view> kCategoryDict(
+    "security",
+    "internal",
+    "ad-blocking-light",
+    "ad-blocking-strong",
+    "ad-blocking-aggressive",
+    "ad-blocking-custom-1",
+    "ad-blocking-custom-2",
+    "ad-blocking-custom-3",
+    "ad-blocking-custom-4",
+    "ad-blocking-custom-5",
+    "ad-blocking-custom-6",
+    "ad-blocking-custom-7",
+    "ad-blocking-custom-8",
+    "ad-blocking-custom-9",
+    "ad-blocking-custom-10");
 
 class Trigger {
  public:
@@ -119,6 +141,8 @@ class Trigger {
   void set_frame_url_filter(std::vector<std::string> urls,
                             bool is_exclude,
                             bool case_sensitive);
+
+  static bool SupportsResourceType(ResourceType resource_type);
 
  private:
   Trigger(const Trigger&);

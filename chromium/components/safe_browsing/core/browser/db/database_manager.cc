@@ -9,8 +9,8 @@
 
 #include "base/functional/bind.h"
 #include "base/task/sequenced_task_runner.h"
+#include "components/safe_browsing/core/browser/db/sb_protocol_manager_util.h"
 #include "components/safe_browsing/core/browser/db/v4_get_hash_protocol_manager.h"
-#include "components/safe_browsing/core/browser/db/v4_protocol_manager_util.h"
 #include "components/safe_browsing/core/browser/db/v5_get_hash_protocol_manager.h"
 #include "components/safe_browsing/core/common/features.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
@@ -26,11 +26,6 @@ SafeBrowsingDatabaseManager::Client::GetWeakPtr() {
   return weak_factory_.GetWeakPtr();
 }
 
-// TODO(crbug.com/362791941): Remove default once all clients override this.
-base::WeakPtr<V5GetHashProtocolManager>
-SafeBrowsingDatabaseManager::Client::GetV5GetHashProtocolManager() {
-  return nullptr;
-}
 
 base::PassKey<SafeBrowsingDatabaseManager::Client>
 SafeBrowsingDatabaseManager::Client::GetPassKeyForTesting() {
@@ -97,8 +92,14 @@ bool SafeBrowsingDatabaseManager::CheckNotificationAbuseUrl(const GURL& url,
           std::move(full_hash),
           std::vector<SBThreatType>{SBThreatType::SB_THREAT_TYPE_API_ABUSE});
     }
+    std::optional<V5GetHashProtocolManager::CheckContext> check_context;
+    if (v5_get_hash_protocol_manager->HasWebUIListener()) {
+      check_context = V5GetHashProtocolManager::CheckContext{
+          /*urls=*/{url},
+          /*check_type=*/ClientCallbackType::CHECK_NOTIFICATION_ABUSE};
+    }
     v5_get_hash_protocol_manager->GetFullHashes(
-        full_hash_to_threat_types,
+        std::move(full_hash_to_threat_types),
         // Wrap with WrapCallbackWithDefaultInvokeIfNotRun to ensure
         // OnNotificationAbuseFullHashesResponse runs if
         // V5GetHashProtocolManager is destroyed, which ensure the caller gets
@@ -108,7 +109,8 @@ bool SafeBrowsingDatabaseManager::CheckNotificationAbuseUrl(const GURL& url,
                                OnNotificationAbuseFullHashesResponse,
                            weak_factory_.GetWeakPtr(), std::move(check)),
             /*threat_type=*/SBThreatType::SB_THREAT_TYPE_SAFE,
-            /*metadata=*/ThreatMetadata()));
+            /*metadata=*/ThreatMetadata()),
+        std::move(check_context));
     return false;
   }
 
@@ -193,7 +195,7 @@ void SafeBrowsingDatabaseManager::OnNotificationAbuseFullHashesResponse(
 
 void SafeBrowsingDatabaseManager::StartOnUIThread(
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-    const V4ProtocolConfig& config) {
+    const SBProtocolConfig& config) {
   DCHECK(ui_task_runner()->RunsTasksInCurrentSequence());
 
   if (!base::FeatureList::IsEnabled(kLocalListsUseSBv5)) {

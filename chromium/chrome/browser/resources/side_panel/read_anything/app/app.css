@@ -20,13 +20,7 @@
   --immersive-menu-font-weight: 400;
 }
 
-:host #appFlexParent {
-  flex: 1;
-  height: auto;
-  min-height: 0;
-}
-
-#lineFocus {
+:host > #appFlexParent > #lineFocus {
   position: absolute;
   top: var(--line-focus-y);
   left: var(--line-focus-left);
@@ -41,17 +35,17 @@
   z-index: 9997;
 }
 
-#lineFocus.line-mode {
+:host > #appFlexParent > #lineFocus.line-mode {
   --line-focus-left: var(--sp-card-block-padding);
   --line-focus-right: var(--sp-card-block-padding);
 }
 
-#lineFocus.window-mode {
+:host > #appFlexParent > #lineFocus.window-mode {
   --line-focus-left: 0;
   --line-focus-right: 0;
 }
 
-.immersive.full-page #lineFocus.line-mode {
+:host > #appFlexParent.immersive.full-page > #lineFocus.line-mode {
   --line-focus-left: var(--sp-card-block-padding);
   --line-focus-right: var(--immersive-scrollbar-width);
 }
@@ -62,7 +56,6 @@
   height: 100%;
   margin: 0 8px;
   margin-bottom: var(--sp-card-block-padding);
-  min-width: var(--container-min-width);
   overflow: auto;
   padding: 20px;
 }
@@ -88,9 +81,11 @@
 
 #appFlexParent {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  height: 100%;
-  overflow-x: var(--app-overflow-x);
+  height: auto;
+  min-height: 0;
+  overflow-x: hidden;
   width: 100%;
 }
 
@@ -105,7 +100,6 @@
   height: 100%;
   margin-bottom: var(--sp-card-block-padding);
   min-height: 0;
-  min-width: var(--container-min-width);
   padding-top: 2px;
   padding-left: var(--sp-card-block-padding);
   padding-right: var(--sp-card-block-padding);
@@ -244,7 +238,7 @@
     color: HighlightText;
   }
 
-  #lineFocus.line-mode {
+  :host > #appFlexParent > #lineFocus.line-mode {
     background-color: Highlight;
   }
 
@@ -259,7 +253,7 @@
    * without this rule, the line focus scrim will not work and therefore might
    * not support the user's color and contrast needs, this is an acceptable
    * use of forced-color-adjust: none */
-  #lineFocus.window-mode {
+  :host > #appFlexParent > #lineFocus.window-mode {
     forced-color-adjust: none;
   }
 
@@ -333,17 +327,20 @@
   border-inline-start: none;
 }
 
-#docs-load-more-button {
-  background: var(--color-sys-tonal-container);
-  margin: 0 auto;
-  border-width: 0;
-  width: 10em;
-  max-width: 100%;
-  height: 3em;
-  font-size: var(--font-size);
-  color: var(--cr-primary-text-color);
-  display: flex;
-  justify-content: center;
+/* Ensure text in <pre> preformatted tags (which can be distilled with
+ * Readability) wraps to fill the reading mode panel, instead of extending
+ * through a horizontal scrollbar. Also extend the font-family to ensure
+ * the reading mode preferred font is honored, even if the text
+ * was preformatted.
+ * The use of <pre> tags in this way is technically invalid HTML, but it does
+ * exist on some sites where people might want to use reading mode (such as
+ * Wattpad).
+ * In the future, this may need to be adjusted to support both incorrect <pre>
+ * tag usage and code blocks / math. */
+#appFlexParent pre {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-family: inherit;
 }
 
 figure:has(img.distilled-full-width-img) {
@@ -369,7 +366,7 @@ img.possibly-transparent-img {
   clip-path: inset(0);
 }
 
-.settings-overlay {
+:host > #appFlexParent > .settings-overlay {
   width: 100vw;
   height: 100vh;
   position: fixed;

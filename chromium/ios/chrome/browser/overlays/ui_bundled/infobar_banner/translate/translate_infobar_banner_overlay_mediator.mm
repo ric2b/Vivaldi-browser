@@ -22,6 +22,7 @@
 // Vivaldi
 #import "app/vivaldi_apptools.h"
 #import "ios/ui/vivaldi_overflow_menu/vivaldi_oveflow_menu_constants.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 
 using vivaldi::IsVivaldiRunning;
 // End Vivaldi

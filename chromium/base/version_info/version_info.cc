@@ -11,7 +11,19 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/version.h"
 
+// Vivaldi
+#if BUILDFLAG(IS_ANDROID) && !defined(VIVALDI_BUILD)
+#include "base/android/apk_info.h"
+#endif
+
 namespace version_info {
+
+// Vivaldi
+#if BUILDFLAG(IS_ANDROID) && !defined(VIVALDI_BUILD)
+std::string_view GetVersionNumber() {
+  return base::android::apk_info::package_version_name();
+}
+#endif
 
 int GetMajorVersionNumberAsInt() {
   DCHECK(GetVersion().IsValid());

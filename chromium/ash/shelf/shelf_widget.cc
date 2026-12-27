@@ -45,9 +45,10 @@
 #include "chromeos/ui/base/window_properties.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/chromeos/styles/cros_tokens_color_mappings.h"
-#include "ui/compositor/layer.h"
 #include "ui/compositor/layer_delegate.h"
 #include "ui/compositor/layer_owner.h"
+#include "ui/compositor/layer_solid_color.h"
+#include "ui/compositor/layer_textured.h"
 #include "ui/compositor/paint_recorder.h"
 #include "ui/compositor/scoped_layer_animation_settings.h"
 #include "ui/display/screen.h"
@@ -107,7 +108,7 @@ class ShelfBackgroundLayerDelegate : public ui::LayerOwner,
 
   void Initialize() {
     auto layer = std::make_unique<ui::LayerTextured>();
-    layer->SetName("shelf/Background");
+    layer->SetName("ShelfWidget:Background");
     layer->set_delegate(this);
     layer->SetFillsBoundsOpaquely(false);
     SetLayer(std::move(layer));
@@ -453,7 +454,7 @@ void ShelfWidgetDelegateView::UpdateBackgroundBlur() {
   opaque_background_layer()->SetBackgroundBlur(
       should_blur_background ? kShelfBlurRadius : 0);
   opaque_background_layer()->SetBackdropFilterQuality(
-      ColorProvider::kBackgroundBlurQuality);
+      StyleUtil::kBackgroundBlurQuality);
 
   background_is_currently_blurred_ = should_blur_background;
 }

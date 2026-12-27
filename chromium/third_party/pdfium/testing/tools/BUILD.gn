@@ -24,8 +24,6 @@ if (pdf_is_standalone) {
     data = [
       ".",
       "../SUPPRESSIONS",
-      "../SUPPRESSIONS_EXACT_MATCHING",
-      "../SUPPRESSIONS_IMAGE_DIFF",
       "../corpus/",
       "../../.vpython3",
       "../../build/skia_gold_common/",
@@ -37,8 +35,8 @@ if (pdf_is_standalone) {
 
     # Built runtime dependencies.
     data_deps = [
-      "../:pdfium_test",
-      "../../:pdfium_diff",
+      "../:pdfium_diff",
+      "../pdfium_test",
     ]
 
     # Force `data_deps` to be built before this target, rather than in parallel.

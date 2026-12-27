@@ -40,18 +40,14 @@
 
 namespace dawn::wire::client {
 
-Surface::Surface(const ObjectBaseParams& params, const WGPUSurfaceCapabilities* capabilities)
+Surface::Surface(const ObjectBaseParams& params, const SurfaceCapabilities* capabilities)
     : ObjectBase(params) {
     // Copy over the capabilities.
     mSupportedUsages = capabilities->usages;
-    mSupportedFormats.assign(capabilities->formats,
-                             DAWN_UNSAFE_TODO(capabilities->formats + capabilities->formatCount));
-    mSupportedPresentModes.assign(
-        capabilities->presentModes,
-        DAWN_UNSAFE_TODO(capabilities->presentModes + capabilities->presentModeCount));
-    mSupportedAlphaModes.assign(
-        capabilities->alphaModes,
-        DAWN_UNSAFE_TODO(capabilities->alphaModes + capabilities->alphaModeCount));
+    mSupportedFormats.assign(capabilities->formats.begin(), capabilities->formats.end());
+    mSupportedPresentModes.assign(capabilities->presentModes.begin(),
+                                  capabilities->presentModes.end());
+    mSupportedAlphaModes.assign(capabilities->alphaModes.begin(), capabilities->alphaModes.end());
 
     DAWN_ASSERT(!mSupportedFormats.empty() && !mSupportedPresentModes.empty() &&
                 !mSupportedAlphaModes.empty());
@@ -63,21 +59,21 @@ ObjectType Surface::GetObjectType() const {
     return ObjectType::Surface;
 }
 
-void Surface::APIConfigure(const WGPUSurfaceConfiguration* config) {
-    mConfiguredDevice = FromAPI(config->device);
+void Surface::APIConfigure(const SurfaceConfiguration* config) {
+    mConfiguredDevice = config->device;
 
     mTextureDescriptor = {};
     mTextureDescriptor.size = {config->width, config->height, 1};
     mTextureDescriptor.format = config->format;
     mTextureDescriptor.usage = config->usage;
-    mTextureDescriptor.dimension = WGPUTextureDimension_2D;
+    mTextureDescriptor.dimension = wgpu::TextureDimension::e2D;
     mTextureDescriptor.mipLevelCount = 1;
     mTextureDescriptor.sampleCount = 1;
 
     SurfaceConfigureCmd cmd;
     cmd.self = ToAPI(this);
-    cmd.config = config;
-    GetClient()->SerializeCommand(cmd);
+    cmd.config = ToWireCmd(config);
+    GetClient()->SerializeCommand(std::move(cmd));
 }
 
 wgpu::Status Surface::APIPresent() {
@@ -88,7 +84,7 @@ wgpu::Status Surface::APIPresent() {
 
     SurfacePresentCmd cmd;
     cmd.self = ToAPI(this);
-    GetClient()->SerializeCommand(cmd);
+    GetClient()->SerializeCommand(std::move(cmd));
 
     // The only synchronous error is if the surface isn't configured.
     // Otherwise, we let the server report errors via the device.
@@ -100,37 +96,34 @@ void Surface::APIUnconfigure() {
 
     SurfaceUnconfigureCmd cmd;
     cmd.self = ToAPI(this);
-    GetClient()->SerializeCommand(cmd);
+    GetClient()->SerializeCommand(std::move(cmd));
 }
 
-WGPUTextureFormat Surface::APIGetPreferredFormat([[maybe_unused]] WGPUAdapter adapter) const {
+wgpu::TextureFormat Surface::APIGetPreferredFormat([[maybe_unused]] Adapter* adapter) const {
     dawn::ErrorLog() << "Surface::GetPreferredFormat is deprecated, use "
                         "Surface::GetCapabilities().formats[0] instead.";
     return mSupportedFormats[0];
 }
 
-WGPUStatus Surface::APIGetCapabilities(WGPUAdapter adapter,
-                                       WGPUSurfaceCapabilities* capabilities) const {
+wgpu::Status Surface::APIGetCapabilities(Adapter* adapter,
+                                         SurfaceCapabilities* capabilities) const {
     // Return the capabilities that were provided when injecting the surface.
     capabilities->nextInChain = nullptr;
     capabilities->usages = mSupportedUsages;
 
-    // These will be freed by APIFreeMembers.
-    std::tie(capabilities->presentModeCount, capabilities->presentModes) =
-        HeapArrayFrom(mSupportedPresentModes).MoveToRawPointer();
-    std::tie(capabilities->formatCount, capabilities->formats) =
-        HeapArrayFrom(mSupportedFormats).MoveToRawPointer();
-    std::tie(capabilities->alphaModeCount, capabilities->alphaModes) =
-        HeapArrayFrom(mSupportedAlphaModes).MoveToRawPointer();
+    // These will be freed by APISurfaceCapabilitiesFreeMembers.
+    capabilities->presentModes = HeapArrayFrom(mSupportedPresentModes).MoveToSpan();
+    capabilities->formats = HeapArrayFrom(mSupportedFormats).MoveToSpan();
+    capabilities->alphaModes = HeapArrayFrom(mSupportedAlphaModes).MoveToSpan();
 
-    return WGPUStatus_Success;
+    return wgpu::Status::Success;
 }
 
-void Surface::APIGetCurrentTexture(WGPUSurfaceTexture* surfaceTexture) {
+void Surface::APIGetCurrentTexture(SurfaceTexture* surfaceTexture) {
     // Handle error cases that return no textures first.
     surfaceTexture->texture = nullptr;
 
-    surfaceTexture->status = WGPUSurfaceGetCurrentTextureStatus_Error;
+    surfaceTexture->status = wgpu::SurfaceGetCurrentTextureStatus::Error;
     if (mConfiguredDevice == nullptr) {
         return;
     }
@@ -143,13 +136,13 @@ void Surface::APIGetCurrentTexture(WGPUSurfaceTexture* surfaceTexture) {
     cmd.surfaceId = GetWireHandle(wireClient).id;
     cmd.textureHandle = texture->GetWireHandle(wireClient);
     cmd.configuredDeviceId = mConfiguredDevice->GetWireHandle(wireClient).id;
-    wireClient->SerializeCommand(cmd);
+    wireClient->SerializeCommand(std::move(cmd));
 
-    surfaceTexture->status = WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal;
-    surfaceTexture->texture = ReturnToAPI(std::move(texture));
+    surfaceTexture->status = wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal;
+    surfaceTexture->texture = ReturnToAPI2(std::move(texture));
 }
 
-void APIFreeMembers(WGPUSurfaceCapabilities capabilities) {
+void APISurfaceCapabilitiesFreeMembers(WGPUSurfaceCapabilities capabilities) {
     delete[] capabilities.presentModes;
     delete[] capabilities.formats;
     delete[] capabilities.alphaModes;

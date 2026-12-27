@@ -4,20 +4,83 @@
 
 source_set("ui") {
   sources = [
+    "actor_overlay_glow_view.h",
+    "actor_overlay_glow_view.mm",
+    "actor_overlay_glow_view_data.h",
+    "actor_overlay_scrim_view.h",
+    "actor_overlay_scrim_view.mm",
+    "actor_overlay_view_controller.h",
+    "actor_overlay_view_controller.mm",
     "actor_tool_chip_view.h",
     "actor_tool_chip_view.mm",
+    "actuation_header_view.h",
+    "actuation_header_view.mm",
+    "actuation_intervention_view.h",
+    "actuation_intervention_view.mm",
+    "actuation_task_button.h",
+    "actuation_task_button.mm",
+    "actuation_task_card_view.h",
+    "actuation_task_card_view.mm",
+    "actuation_worklog_accessory_view.h",
+    "actuation_worklog_accessory_view.mm",
     "actuation_worklog_compact_view.h",
     "actuation_worklog_compact_view.mm",
-    "actuation_worklog_item.h",
-    "actuation_worklog_item.mm",
+    "actuation_worklog_constants.h",
+    "actuation_worklog_consumer.h",
     "actuation_worklog_item_view.h",
     "actuation_worklog_item_view.mm",
+    "actuation_worklog_mutator.h",
+    "actuation_worklog_view.h",
+    "actuation_worklog_view.mm",
+    "actuation_worklog_view_controller.h",
+    "actuation_worklog_view_controller.mm",
+    "actuation_worklog_view_data.h",
+    "actuation_worklog_view_data.mm",
+    "gradient_activity_indicator_view.h",
+    "gradient_activity_indicator_view.mm",
   ]
   deps = [
     "//base",
+    "//components/strings:components_strings",
+    "//ios/chrome/browser/app_bar/ui:constants",
+    "//ios/chrome/browser/shared/coordinator/scene/state",
+    "//ios/chrome/browser/shared/ui:buildflags",
+    "//ios/chrome/browser/shared/ui/elements/gradient",
+    "//ios/chrome/browser/shared/ui/symbols",
     "//ios/chrome/browser/shared/ui/util",
+    "//ios/chrome/browser/shared/ui/util:util_swift",
     "//ios/chrome/common/ui/colors",
     "//ios/chrome/common/ui/util",
+    "//ui/base",
   ]
-  frameworks = [ "UIKit.framework" ]
+  frameworks = [
+    "QuartzCore.framework",
+    "UIKit.framework",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "actor_overlay_scrim_view_unittest.mm",
+    "actor_overlay_view_controller_unittest.mm",
+    "actuation_intervention_view_unittest.mm",
+    "actuation_worklog_view_controller_unittest.mm",
+    "test/actor_ui_test_utils_unittest.mm",
+  ]
+  deps = [
+    ":ui",
+    "test:test_support",
+    "//ios/chrome/browser/app_bar/ui:constants",
+    "//ios/chrome/browser/shared/coordinator/layout_guide",
+    "//ios/chrome/browser/shared/coordinator/scene/state",
+    "//ios/chrome/browser/shared/coordinator/scene/state:test_support",
+    "//ios/chrome/browser/shared/ui/util",
+    "//ios/chrome/browser/shared/ui/util:util_swift",
+    "//ios/chrome/common/ui/util",
+    "//ios/chrome/test:test_support",
+    "//ios/web/public/test",
+    "//testing/gtest",
+    "//ui/base",
+  ]
 }

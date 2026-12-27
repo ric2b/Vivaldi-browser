@@ -82,6 +82,14 @@ bool TH_Model::Save() {
   return false;
 }
 
+void TH_Model::WhenLoaded(base::OnceCallback<void(TH_Model*)> callback) {
+  if (loaded_) {
+    std::move(callback).Run(this);
+  } else {
+    load_waiters_.push_back(std::move(callback));
+  }
+}
+
 void TH_Model::LoadFinished(std::unique_ptr<TH_LoadDetails> details) {
   DCHECK(details);
 
@@ -91,6 +99,14 @@ void TH_Model::LoadFinished(std::unique_ptr<TH_LoadDetails> details) {
 
   for (auto& observer : observers_) {
     observer.TH_ModelLoaded(this);
+  }
+
+  // Waiters go last: they mutate the model, which notifies observers_, and
+  // notifying from inside the loop above CHECK-fails (VB-130454).
+  std::vector<base::OnceCallback<void(TH_Model*)>> waiters;
+  waiters.swap(load_waiters_);
+  for (auto& waiter : waiters) {
+    std::move(waiter).Run(this);
   }
 }
 

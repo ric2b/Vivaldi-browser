@@ -26,11 +26,11 @@
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "src/tint/lang/core/io_attributes.h"
+#include "src/tint/lang/core/ir/array_count.h"
 #include "src/tint/lang/core/ir/binary/decode.h"
 #include "src/tint/lang/core/ir/binary/encode.h"
 #include "src/tint/lang/core/ir/disassembler.h"
 #include "src/tint/lang/core/ir/ir_helper_test.h"
-#include "src/tint/lang/core/ir/type/array_count.h"
 #include "src/tint/lang/core/type/depth_multisampled_texture.h"
 #include "src/tint/lang/core/type/depth_texture.h"
 #include "src/tint/lang/core/type/external_texture.h"
@@ -818,6 +818,19 @@ TEST_F(IRBinaryRoundtripTest, Override_WorkgroupArraySize) {
         auto* count = ty.Get<core::ir::type::ValueArrayCount>(o->Result());
         auto* arr = ty.Get<core::type::Array>(ty.u32(), count, 0u);
         b.Var("arr", ty.ptr<workgroup>(arr));
+    });
+    RUN_TEST();
+}
+
+TEST_F(IRBinaryRoundtripTest, Alignment) {
+    auto* v = b.Var("v", ty.ptr(workgroup, ty.u32()));
+    mod.root_block->Append(v);
+
+    auto* foo = b.Function("foo", ty.void_());
+    b.Append(foo->Block(), [&] {
+        auto* ld = b.Load(v);
+        ld->SetAlignment(128);
+        b.Return(foo);
     });
     RUN_TEST();
 }

@@ -33,13 +33,16 @@
 #include "third_party/blink/renderer/core/css/counter_style_map.h"
 #include "third_party/blink/renderer/core/css/css_custom_ident_value.h"
 #include "third_party/blink/renderer/core/css/css_identifier_value.h"
+#include "third_party/blink/renderer/core/css/css_property_value_set.h"
 #include "third_party/blink/renderer/core/css/css_string_value.h"
+#include "third_party/blink/renderer/core/css/css_symbols_value.h"
 #include "third_party/blink/renderer/core/css/css_value_list.h"
 #include "third_party/blink/renderer/core/css/css_value_pair.h"
 #include "third_party/blink/renderer/core/css/media_values_cached.h"
 #include "third_party/blink/renderer/core/css/style_rule_counter_style.h"
 #include "third_party/blink/renderer/core/css_value_keywords.h"
 #include "third_party/blink/renderer/core/keywords.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/text/text_break_iterator.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 
@@ -607,7 +610,6 @@ CounterStyleSystem CounterStyle::ToCounterStyleSystemEnum(
     system_keyword = id->GetValueID();
   } else {
     // Either fixed or extends.
-    DCHECK(value->IsValuePair());
     const CSSValuePair* pair = To<CSSValuePair>(value);
     DCHECK(pair->First().IsIdentifierValue());
     system_keyword = To<CSSIdentifierValue>(pair->First()).GetValueID();
@@ -707,6 +709,53 @@ CounterStyle* CounterStyle::Create(
   return MakeGarbageCollected<CounterStyle>(rule);
 }
 
+// static
+CounterStyle* CounterStyle::CreateAnonymousCounterStyle(
+    const cssvalue::CSSSymbolsValue& symbols_value) {
+  auto* properties = MakeGarbageCollected<MutableCSSPropertyValueSet>(
+      kCSSCounterStyleRuleMode);
+
+  // A `StyleRuleCounterStyle` with no `system` descriptor already defaults to
+  // `symbolic`, so we only set it for non-default systems.
+  if (symbols_value.GetSystem() != CSSValueID::kSymbolic) {
+    properties->SetProperty(
+        CSSPropertyID::kSystem,
+        *CSSIdentifierValue::Create(symbols_value.GetSystem()));
+  }
+  properties->SetProperty(CSSPropertyID::kSymbols, symbols_value.Symbols());
+
+  // Unlike an @counter-style rule (whose `suffix` descriptor is author-settable
+  // and defaults to ". "), symbols() has no suffix descriptor, so per spec its
+  // suffix is always a single space.
+  properties->SetProperty(CSSPropertyID::kSuffix,
+                          *MakeGarbageCollected<CSSStringValue>(" "));
+
+  // The counter style is anonymous: it is created with an empty name and is
+  // never registered along with other custom counter styles in a
+  // `CounterStyleMap`.
+  auto* rule =
+      MakeGarbageCollected<StyleRuleCounterStyle>(g_empty_atom, properties);
+
+  // symbols() is parsed only after its symbol list is validated (>= 1 symbol,
+  // and >= 2 for the 'alphabetic' and 'numeric' systems), so the rule will
+  // always be valid.
+  CounterStyle* counter_style = CounterStyle::Create(
+      CascadeLayered<const StyleRuleCounterStyle>(rule, /*layer=*/nullptr));
+  CHECK(counter_style);
+
+  // Out-of-range counter values (e.g. 0 or negatives) fall back to 'decimal'.
+  // Resolve the fallback now so rendering never dereferences a null fallback.
+  counter_style->ResolveFallback(GetDecimal());
+  return counter_style;
+}
+
+bool CounterStyle::operator==(const CounterStyle& other) const {
+  return *style_rule_ == *other.style_rule_ &&
+         extended_style_ == other.extended_style_ &&
+         fallback_style_ == other.fallback_style_ &&
+         speak_as_style_ == other.speak_as_style_;
+}
+
 CounterStyle::CounterStyle(
     const CascadeLayered<const StyleRuleCounterStyle>& rule)
     : style_rule_(rule.value),
@@ -723,7 +772,8 @@ CounterStyle::CounterStyle(
     if (system_ == CounterStyleSystem::kUnresolvedExtends) {
       const auto& second = To<CSSValuePair>(system)->Second();
       extends_name_ = To<CSSCustomIdentValue>(second).Value();
-    } else if (system_ == CounterStyleSystem::kFixed && system->IsValuePair()) {
+    } else if (system_ == CounterStyleSystem::kFixed &&
+               system->IsBaseValuePair()) {
       const auto& second = To<CSSValuePair>(system)->Second();
       first_symbol_value_ =
           To<CSSPrimitiveValue>(second).ComputeInteger(*media_values);

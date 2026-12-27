@@ -1,6 +1,6 @@
 import("//vivaldi/testing/testing.gni")
 
-if (!is_android) {
+if (!is_android && !is_ios) {
   import("//vivaldi/gn/disable_ai/source_updates_desktop.gni")
   if (vivaldi_build_tests) {
     import("//vivaldi/gn/disable_ai/source_updates_tests.gni")
@@ -9,4 +9,17 @@ if (!is_android) {
 
 if (is_android) {
   import("//vivaldi/gn/disable_ai/source_updates_android.gni")
+}
+
+if (is_ios) {
+  import("//vivaldi/gn/disable_ai/source_updates_ios.gni")
+}
+
+update_target("//components/optimization_guide/core:model_execution") {
+  sources -= [
+      "model_execution/private_ai_model_execution_fetcher.cc",
+      "model_execution/private_ai_model_execution_fetcher.h",
+      "model_execution/private_ai_utils.cc",
+      "model_execution/private_ai_utils.h",
+  ]
 }

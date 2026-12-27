@@ -57,6 +57,7 @@
 #include "third_party/blink/renderer/core/clipboard/data_object.h"
 #include "third_party/blink/renderer/core/clipboard/data_transfer.h"
 #include "third_party/blink/renderer/core/clipboard/system_clipboard.h"
+#include "third_party/blink/renderer/core/display_lock/display_lock_utilities.h"
 #include "third_party/blink/renderer/core/dom/dom_node_ids.h"
 #include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
 #include "third_party/blink/renderer/core/events/drag_event.h"
@@ -162,19 +163,50 @@ void WebPluginContainerImpl::UpdateAllLifecyclePhases() {
     return;
 
   web_plugin_->UpdateAllLifecyclePhases(DocumentUpdateReason::kPlugin);
+
+  // A display lock on the plugin element itself or one of its same-document
+  // ancestors (e.g. content-visibility:hidden) is not reflected in the frame's
+  // throttling bits, so recompute it every lifecycle and forward on change.
+  const bool element_display_locked =
+      DisplayLockUtilities::LockedInclusiveAncestorPreventingPaint(*element_) !=
+      nullptr;
+  if (element_display_locked != element_display_locked_) {
+    element_display_locked_ = element_display_locked;
+    SendThrottlingStatus();
+  }
+}
+
+void WebPluginContainerImpl::UpdateRenderThrottlingStatus(
+    bool is_throttled,
+    bool subtree_throttled,
+    bool display_locked) {
+  if (is_throttled == is_throttled_ &&
+      subtree_throttled == subtree_throttled_ &&
+      display_locked == frame_display_locked_) {
+    return;
+  }
+  is_throttled_ = is_throttled;
+  subtree_throttled_ = subtree_throttled;
+  frame_display_locked_ = display_locked;
+  SendThrottlingStatus();
+}
+
+void WebPluginContainerImpl::SendThrottlingStatus() {
+  if (web_plugin_) {
+    web_plugin_->UpdateRenderThrottlingStatus(
+        is_throttled_, subtree_throttled_,
+        frame_display_locked_ || element_display_locked_);
+  }
 }
 
 void WebPluginContainerImpl::Paint(const PaintInfo& paint_info,
                                    const CullRect& cull_rect,
                                    const gfx::Vector2d& paint_offset) const {
   // Don't paint anything if the plugin doesn't intersect.
-  if (!cull_rect.Intersects(FrameRect()))
+  if (!RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled() &&
+      !cull_rect.Intersects(DeprecatedFrameRect())) {
     return;
-
-  gfx::Rect visual_rect = FrameRect();
-  visual_rect.Offset(paint_offset);
-
-  GraphicsContext& context = paint_info.context;
+  }
 
   if ((paint_info.GetPaintFlags() & PaintFlag::kPrivacyPreserving) &&
       !element_->GetExecutionContext()->GetSecurityOrigin()->CanReadContent(
@@ -182,23 +214,31 @@ void WebPluginContainerImpl::Paint(const PaintInfo& paint_info,
     return;
   }
 
+  gfx::Rect visual_rect(Size());
+  if (!RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    visual_rect.set_origin(DeprecatedLocation());
+  }
+  visual_rect.Offset(paint_offset);
+
+  GraphicsContext& context = paint_info.context;
+  const auto* layout = GetLayoutEmbeddedContent();
+
   if (WantsWheelEvents()) {
     context.GetPaintController().RecordHitTestData(
-        *GetLayoutEmbeddedContent(), visual_rect, TouchAction::kAuto,
+        *layout, visual_rect, TouchAction::kAuto,
         /*blocking_wheel=*/true, cc::HitTestOpaqueness::kMixed,
         DisplayItem::kWebPluginHitTest);
   }
 
   if (element_->GetRegionCaptureCropId()) {
     context.GetPaintController().RecordRegionCaptureData(
-        *GetLayoutEmbeddedContent(), *(element_->GetRegionCaptureCropId()),
-        visual_rect);
+        *layout, *(element_->GetRegionCaptureCropId()), visual_rect);
   }
 
   if (element_->GetTrackedElementSubRects()) {
     const auto* sub_rects = element_->GetTrackedElementSubRects();
-    context.GetPaintController().RecordTrackedElementData(
-        *GetLayoutEmbeddedContent(), visual_rect, *sub_rects);
+    context.GetPaintController().RecordTrackedElementData(*layout, visual_rect,
+                                                          *sub_rects);
   }
 
   if (layer_ && !paint_info.ShouldOmitCompositingInfo()) {
@@ -207,30 +247,51 @@ void WebPluginContainerImpl::Paint(const PaintInfo& paint_info,
     layer_->SetHitTestable(true);
     // Composited plugins should have their layers inserted rather than invoking
     // WebPlugin::paint.
-    RecordForeignLayer(context, *element_->GetLayoutObject(),
-                       DisplayItem::kForeignLayerPlugin, layer_,
-                       FrameRect().origin() + paint_offset);
+    gfx::Point layer_origin = gfx::PointAtOffsetFromOrigin(paint_offset);
+    if (!RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+      layer_origin += DeprecatedLocation().OffsetFromOrigin();
+    }
+    RecordForeignLayer(context, *layout, DisplayItem::kForeignLayerPlugin,
+                       layer_.get(), layer_origin);
     return;
   }
 
-  if (DrawingRecorder::UseCachedDrawingIfPossible(
-          context, *element_->GetLayoutObject(), DisplayItem::kWebPlugin))
+  if (DrawingRecorder::UseCachedDrawingIfPossible(context, *layout,
+                                                  DisplayItem::kWebPlugin)) {
     return;
+  }
 
-  DrawingRecorder recorder(context, *element_->GetLayoutObject(),
-                           DisplayItem::kWebPlugin, visual_rect);
+  DrawingRecorder recorder(context, *layout, DisplayItem::kWebPlugin,
+                           visual_rect);
   context.Save();
 
   // The plugin is positioned in the root frame's coordinates, so it needs to
   // be painted in them too.
-  gfx::PointF origin(ParentFrameView()->ConvertToRootFrame(gfx::Point()));
-  origin -= gfx::Vector2dF(paint_offset);
+  gfx::Point origin;
+  if (RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    origin = ToRoundedPoint(layout->LocalToAbsolutePoint(
+        layout->ReplacedContentRect().offset - PhysicalOffset(paint_offset),
+        {MapCoordinatesMode::kTraverseDocumentBoundaries}));
+  } else {
+    origin = ParentFrameView()->ConvertToRootFrame(gfx::Point());
+    origin -= paint_offset;
+  }
   context.Translate(-origin.x(), -origin.y());
 
   cc::PaintCanvas* canvas = context.Canvas();
 
-  gfx::Rect window_rect =
-      ParentFrameView()->ConvertToRootFrame(cull_rect.Rect());
+  gfx::Rect window_rect;
+  if (RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    window_rect = ToEnclosingRect(layout->LocalToAbsoluteRect(
+        PhysicalRect(
+            // From paint coordinates to plugin coordinates.
+            paint_info.GetCullRect().Rect() - paint_offset) +
+            // From plugin coordinates to layout object coordinates.
+            layout->ReplacedContentRect().offset,
+        {MapCoordinatesMode::kTraverseDocumentBoundaries}));
+  } else {
+    window_rect = ParentFrameView()->ConvertToRootFrame(cull_rect.Rect());
+  }
   web_plugin_->Paint(canvas, window_rect);
 
   context.Restore();
@@ -452,7 +513,7 @@ void WebPluginContainerImpl::PrintPage(int page_index, GraphicsContext& gc) {
     return;
 
   DrawingRecorder recorder(gc, *element_->GetLayoutObject(),
-                           DisplayItem::kWebPlugin, FrameRect());
+                           DisplayItem::kWebPlugin, DeprecatedFrameRect());
   gc.Save();
 
   cc::PaintCanvas* canvas = gc.Canvas();
@@ -548,7 +609,7 @@ void WebPluginContainerImpl::ScheduleAnimation() {
     frame_view->ScheduleAnimation();
 }
 
-void WebPluginContainerImpl::ReportGeometry() {
+void WebPluginContainerImpl::PropagateFrameRectsInternal() {
   // Ignore when SetFrameRect/ReportGeometry is called from
   // UpdateOnEmbeddedContentViewChange before plugin is attached.
   if (!IsAttached())
@@ -609,9 +670,13 @@ bool WebPluginContainerImpl::IsRectTopmost(const gfx::Rect& rect) {
   if (!frame)
     return false;
 
-  gfx::Rect frame_rect = rect;
-  frame_rect.Offset(Location().OffsetFromOrigin());
-  HitTestLocation location((PhysicalRect(frame_rect)));
+  PhysicalRect frame_rect(rect);
+  if (RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    frame_rect = element_->GetLayoutObject()->LocalToAbsoluteRect(frame_rect);
+  } else {
+    frame_rect.Move(PhysicalOffset(DeprecatedLocation().OffsetFromOrigin()));
+  }
+  HitTestLocation location(frame_rect);
   HitTestResult result = frame->GetEventHandler().HitTestResultAtLocation(
       location, HitTestRequest::kReadOnly | HitTestRequest::kActive |
                     HitTestRequest::kListBased);
@@ -802,8 +867,8 @@ void WebPluginContainerImpl::Dispose() {
   }
 
   if (web_plugin_) {
-    // Plugins may execute script on being detached during the lifecycle update.
-    ScriptForbiddenScope::AllowUserAgentScript allow_script;
+    // Plugins must not execute script while being detached.
+    ScriptForbiddenScope forbid_script;
     CHECK(web_plugin_->Container() == this);
     web_plugin_->Destroy();
     web_plugin_ = nullptr;
@@ -813,12 +878,13 @@ void WebPluginContainerImpl::Dispose() {
 }
 
 void WebPluginContainerImpl::SetFrameRect(const gfx::Rect& rect) {
-  gfx::Rect old_rect(FrameRect());
+  gfx::Rect old_rect(DeprecatedFrameRect());
   EmbeddedContentView::SetFrameRect(rect);
   // We need to report every time SetFrameRect is called, even if there is no
   // change (if there is a change, FrameRectsChanged will do the reporting).
-  if (old_rect == FrameRect())
+  if (old_rect == DeprecatedFrameRect()) {
     PropagateFrameRects();
+  }
 }
 
 void WebPluginContainerImpl::Trace(Visitor* visitor) const {
@@ -878,12 +944,17 @@ void WebPluginContainerImpl::HandleDragEvent(MouseEvent& event) {
       data_transfer->GetDataObject()->ToWebDragData(nullptr);
   DragOperationsMask drag_operation_mask = data_transfer->SourceOperation();
   gfx::PointF drag_screen_location(event.screenX(), event.screenY());
-  gfx::Point location(Location());
-  gfx::PointF drag_location(event.AbsoluteLocation().x() - location.x(),
-                            event.AbsoluteLocation().y() - location.y());
+  gfx::PointF drag_local_location;
+  if (RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    drag_local_location = element_->GetLayoutObject()->AbsoluteToLocalPoint(
+        event.AbsoluteLocation());
+  } else {
+    drag_local_location =
+        event.AbsoluteLocation() - DeprecatedLocation().OffsetFromOrigin();
+  }
 
   web_plugin_->HandleDragStatusUpdate(drag_status, drag_data,
-                                      drag_operation_mask, drag_location,
+                                      drag_operation_mask, drag_local_location,
                                       drag_screen_location);
 }
 
@@ -1107,12 +1178,17 @@ void WebPluginContainerImpl::ComputeClipRectsForPlugin(
   unclipped_root_frame_rect =
       root_view->GetFrameView()->DocumentToFrame(unclipped_root_frame_rect);
 
-  // The frameRect is already in absolute space of the local frame to the
-  // plugin so map it up to the root frame.
-  window_rect = FrameRect();
-  PhysicalRect layout_window_rect =
-      element_->GetDocument().View()->GetLayoutView()->LocalToAbsoluteRect(
-          PhysicalRect(window_rect), kTraverseDocumentBoundaries);
+  PhysicalRect layout_window_rect;
+  if (RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    layout_window_rect = box->LocalToAbsoluteRect(
+        box->PhysicalContentBoxRect(),
+        {MapCoordinatesMode::kTraverseDocumentBoundaries});
+  } else {
+    layout_window_rect =
+        element_->GetDocument().View()->GetLayoutView()->LocalToAbsoluteRect(
+            PhysicalRect(DeprecatedFrameRect()),
+            {MapCoordinatesMode::kTraverseDocumentBoundaries});
+  }
 
   window_rect = ToPixelSnappedRect(layout_window_rect);
 
@@ -1121,12 +1197,14 @@ void WebPluginContainerImpl::ComputeClipRectsForPlugin(
       PhysicalOffset(), PhysicalSize(root_view->GetFrameView()->Size())));
 
   unclipped_int_local_rect = ToEnclosingRect(box->AbsoluteToLocalRect(
-      unclipped_root_frame_rect, kTraverseDocumentBoundaries));
+      unclipped_root_frame_rect,
+      {MapCoordinatesMode::kTraverseDocumentBoundaries}));
   // As a performance optimization, map the clipped rect separately if is
   // different than the unclipped rect.
   if (clipped_root_frame_rect != unclipped_root_frame_rect) {
     clipped_local_rect = ToEnclosingRect(box->AbsoluteToLocalRect(
-        clipped_root_frame_rect, kTraverseDocumentBoundaries));
+        clipped_root_frame_rect,
+        {MapCoordinatesMode::kTraverseDocumentBoundaries}));
   } else {
     clipped_local_rect = unclipped_int_local_rect;
   }

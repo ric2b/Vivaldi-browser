@@ -12,7 +12,6 @@ source_set("send_tab_to_self") {
   ]
   public_deps = [
     "//base",
-    "//chrome/browser/notifications",
     "//chrome/browser/profiles:profile",
     "//components/keyed_service/core",
     "//components/send_tab_to_self",
@@ -63,6 +62,7 @@ source_set("unit_tests") {
     "//base",
     "//chrome/browser/sync",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/send_tab_to_self:test_support",
     "//content/test:test_support",
     "//testing/gmock",
@@ -75,6 +75,7 @@ source_set("unit_tests") {
       "../android/send_tab_to_self/android_notification_handler_unittest.cc",
     ]
     deps += [
+      "//chrome/android:chrome_jni_headers",
       "//chrome/browser/android/send_tab_to_self",
       "//chrome/browser/ui/android/tab_model:test_support",
       "//components/tabs:test_support",
@@ -114,7 +115,6 @@ if (is_android) {
     deps = [
       ":send_tab_to_self",
       "//base",
-      "//chrome/browser/notifications",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/sync",
       "//chrome/browser/ui",
@@ -135,5 +135,8 @@ if (is_android) {
       "//ui/strings:ui_strings",
       "//ui/strings:ui_strings_grit",
     ]
+    if (!is_android) {
+      deps += [ "//chrome/browser/ui:browser_window_header" ]
+    }
   }
 }

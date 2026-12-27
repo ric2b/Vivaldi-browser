@@ -10,7 +10,7 @@
 #include "components/adverse_adblocking/adverse_ad_filter_list.h"
 #include "components/adverse_adblocking/adverse_ad_filter_list_factory.h"
 #include "components/adverse_adblocking/vivaldi_subresource_filter_throttle_manager.h"
-#include "components/safe_browsing/core/browser/db/v4_protocol_manager_util.h"
+#include "components/safe_browsing/core/browser/db/sb_protocol_manager_util.h"
 #include "components/subresource_filter/content/browser/content_activation_list_utils.h"
 #include "components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h"
 #include "components/subresource_filter/content/browser/navigation_console_logger.h"
@@ -233,10 +233,10 @@ VivaldiSubresourceFilterAdblockingThrottle::GetHighestPriorityConfiguration(
         subresource_filter::mojom::ActivationLevel::kEnabled,
         subresource_filter::ActivationScope::ACTIVATION_LIST,
         subresource_filter::ActivationList::ABUSIVE);
-    decreasing_configs.emplace_back(
+    /* decreasing_configs.emplace_back(
         subresource_filter::mojom::ActivationLevel::kEnabled,
         subresource_filter::ActivationScope::ACTIVATION_LIST,
-        subresource_filter::ActivationList::SUBRESOURCE_FILTER);
+        subresource_filter::ActivationList::SUBRESOURCE_FILTER);*/
 
     const auto selected_config_itr =
         std::find_if(decreasing_configs.begin(), decreasing_configs.end(),

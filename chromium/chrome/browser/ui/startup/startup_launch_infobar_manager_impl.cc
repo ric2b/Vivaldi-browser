@@ -17,7 +17,6 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tab_strip_tracker.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -153,7 +152,7 @@ void StartupLaunchInfoBarManagerImpl::CreateInfoBarForWebContents(
 bool StartupLaunchInfoBarManagerImpl::ShouldTrackBrowser(
     BrowserWindowInterface* browser) {
   return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-         !browser->GetProfile()->IsIncognitoProfile() &&
+         !browser->GetProfile()->IsPrimaryOTRProfileWithRegularParent() &&
          !browser->GetProfile()->IsGuestSession();
 }
 

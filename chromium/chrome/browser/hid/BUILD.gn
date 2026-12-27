@@ -90,6 +90,10 @@ source_set("impl") {
     "//url",
   ]
 
+  if (is_android) {
+    deps += [ "//chrome/browser/ui/android/device_dialog" ]
+  }
+
   if (!is_android) {
     sources += [
       "hid_connection_tracker.cc",
@@ -122,8 +126,6 @@ source_set("impl") {
 source_set("test_support") {
   testonly = true
   sources = [
-    "hid_test_utils.cc",
-    "hid_test_utils.h",
     "mock_hid_device_observer.cc",
     "mock_hid_device_observer.h",
   ]
@@ -131,8 +133,11 @@ source_set("test_support") {
     ":hid",
     "//testing/gmock",
   ]
-  deps = [ "//chrome/browser" ]
   if (!is_android) {
+    sources += [
+      "hid_test_utils.cc",
+      "hid_test_utils.h",
+    ]
     public_deps += [ "//chrome/browser/device_notifications:test_support" ]
   }
 }
@@ -154,6 +159,8 @@ source_set("unit_tests") {
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/prefs",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_browser_process",
     "//components/account_id:test_support",
     "//components/prefs:test_support",
     "//content/test:test_support",

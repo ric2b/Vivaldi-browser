@@ -7,3 +7,4 @@
 #if defined(OEM_AUTOMOTIVE_BUILD)
 &vivaldi_features::kCinemaMode,
 #endif  // defined(OEM_AUTOMOTIVE_BUILD)
+&vivaldi_features::kVivaldiUseNewUrlSanitizer, // VAB-13029

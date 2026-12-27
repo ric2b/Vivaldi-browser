@@ -114,6 +114,21 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="Prefill request not sent - not enough time."/>
 </enum>
 
+<!--  LINT.IfChange(AtMemoryFailedToOpenReason) -->
+
+<enum name="AtMemoryFailedToOpenReason">
+  <int value="0" label="Opened: all prerequisites were met"/>
+  <int value="1" label="No browser or no web state list"/>
+  <int value="2" label="No active web state"/>
+  <int value="3" label="No autofill client"/>
+  <int value="4" label="No AtMemory manager"/>
+  <int value="5" label="No autofill manager for the primary main frame"/>
+  <int value="6" label="No focused field"/>
+  <int value="7" label="The AtMemory UI is already open"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/autofill/atmemory/utils/atmemory_ui_util.h:AtMemoryFailedToOpenReason) -->
+
 <!--  LINT.IfChange(AttemptFormFillingToolEvent) -->
 
 <enum name="AttemptFormFillingToolEvent">
@@ -318,6 +333,20 @@ Called by update_autofill_enums.py.-->
 
 <!-- LINT.ThenChange(/components/autofill/core/browser/integrators/autofill_ai/metrics/personal_context_metrics.h:PersonalContextCacheReadinessOnFirstInteraction) -->
 
+<!-- LINT.IfChange(AutofillAiPersonalContextPrefetchEntityValidationResult) -->
+
+<enum name="AutofillAiPersonalContextPrefetchEntityValidationResult">
+  <int value="0" label="Valid"/>
+  <int value="1" label="Failed: Import constraints not met"/>
+  <int value="2" label="Failed: TTL expired"/>
+  <int value="3" label="Failed: Missing date attribute for TTL"/>
+  <int value="4" label="Failed: Malformed date string"/>
+  <int value="5" label="Failed: Unsupported entity type"/>
+  <int value="6" label="Failed: Missing source"/>
+</enum>
+
+<!-- LINT.ThenChange(/components/autofill/core/browser/integrators/autofill_ai/metrics/personal_context_metrics.h:AutofillAiPersonalContextPrefetchEntityValidationResult) -->
+
 <!-- LINT.IfChange(AutofillAiPersonalContextPrefetchTriggerResult) -->
 
 <enum name="AutofillAiPersonalContextPrefetchTriggerResult">
@@ -328,17 +357,6 @@ Called by update_autofill_enums.py.-->
 </enum>
 
 <!-- LINT.ThenChange(/components/autofill/core/browser/integrators/autofill_ai/metrics/personal_context_metrics.h:PersonalContextPrefetchTriggerResult) -->
-
-<!-- LINT.IfChange(AutofillAiPrefMigrationStatus) -->
-
-<enum name="AutofillAiPrefMigrationStatus">
-  <int value="0" label="Pref migrated (set to true)"/>
-  <int value="1" label="Pref migrated (set to false)"/>
-  <int value="2" label="Pref already set"/>
-  <int value="3" label="Pref not migrated (account keyed pref never set)"/>
-</enum>
-
-<!-- LINT.ThenChange(/components/autofill/core/browser/data_manager/autofill_ai/entity_data_manager.h:AutofillAiPrefMigrationStatus) -->
 
 <enum name="AutofillAiReauthResultByFieldType">
 <!-- Generated from components/autofill/core/browser/field_types.h.
@@ -626,6 +644,15 @@ Called by update_autofill_enums.py.-->
   <int value="861" label="SHIPMENT_TRACKING_NUMBER: Failure"/>
 </enum>
 
+<!-- LINT.IfChange(AutofillAiSourceType) -->
+
+<enum name="AutofillAiSourceType">
+  <int value="0" label="Gmail"/>
+  <int value="1" label="Photos"/>
+</enum>
+
+<!-- LINT.ThenChange(/components/autofill/core/browser/data_model/autofill_ai/entity_instance.h:SourceType) -->
+
 <!-- LINT.IfChange(AutofillAiUnmaskResult) -->
 
 <enum name="AutofillAiUnmaskResult">
@@ -635,6 +662,7 @@ Called by update_autofill_enums.py.-->
   <int value="3" label="Network Error"/>
   <int value="4" label="Empty Response"/>
   <int value="5" label="Parsing Error"/>
+  <int value="6" label="Decryption Failed"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/autofill/core/browser/integrators/autofill_ai/metrics/autofill_ai_metrics.h:AutofillAiUnmaskResult) -->
@@ -669,7 +697,7 @@ Called by update_autofill_enums.py.-->
   <int value="15" label="Autofill, Gmail, Calendar, Photos"/>
 </enum>
 
-<!-- LINT.ThenChange(//components/autofill/core/browser/integrators/at_memory/memory_search_result.h:MemoryEntrySourceType) -->
+<!-- LINT.ThenChange(//components/autofill/core/browser/integrators/at_memory/memory_data_type.h:MemoryEntrySourceType) -->
 
 <enum name="AutofillAtMemoryQueryCompletedStatus">
   <int value="0" label="Query returned data"/>
@@ -693,10 +721,24 @@ Called by update_autofill_enums.py.-->
 <!-- LINT.ThenChange(//components/autofill/core/browser/integrators/at_memory/at_memory_query_service.h:SpiiRetrievalFailureReason) -->
 
 <enum name="AutofillAtMemoryTriggerSource">
-  <int value="0" label="Typed trigger"/>
+  <int value="0" label="(Obsolete) Typed trigger"/>
   <int value="1" label="Context menu"/>
   <int value="2" label="Keyboard shortcut"/>
+  <int value="3" label="Double Ctrl"/>
 </enum>
+
+<!-- LINT.IfChange(AutofillAtMemoryUiSessionOutcome) -->
+
+<enum name="AutofillAtMemoryUiSessionOutcome">
+  <int value="0" label="Dismissed before query"/>
+  <int value="1" label="Dismissed before results"/>
+  <int value="2" label="Dismissed empty results"/>
+  <int value="3" label="Dismissed results before acceptance"/>
+  <int value="4" label="Suggestion accepted but not filled"/>
+  <int value="5" label="Suggestion filled"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/autofill/core/browser/at_memory/at_memory_metrics_recorder.h:AtMemoryUiSessionOutcome) -->
 
 <enum name="AutofillAutocompleteState">
   <int value="0" label="None"/>
@@ -732,6 +774,7 @@ Called by update_autofill_enums.py.-->
   <int value="10" label="WalletablePassSave"/>
   <int value="11" label="OmniboxAutofill"/>
   <int value="12" label="PaymentsChurnedUsers"/>
+  <int value="13" label="WalletReminderNotice"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/autofill/bubble_controller_base.h:BubbleType) -->
@@ -1797,6 +1840,17 @@ Called by update_autofill_enums.py.-->
   <int value="0" label="EMAIL: accepted"/>
   <int value="1" label="LOYALTY_CARD: accepted"/>
 </enum>
+
+<!-- LINT.IfChange(AutofillEmailSuggestionAcceptedStatus) -->
+
+<enum name="AutofillEmailSuggestionAcceptedStatus">
+  <int value="0" label="Only Addresses available and selected"/>
+  <int value="1" label="Only Autocomplete available and selected"/>
+  <int value="2" label="Both available, Address selected"/>
+  <int value="3" label="Both available, Autocomplete selected"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/autofill/core/browser/metrics/suggestions_list_metrics.h:AutofillEmailSuggestionAcceptedStatus) -->
 
 <enum name="AutofillErrorDialogType">
   <int value="0" label="VIRTUAL_CARD_TEMPORARY_ERROR"/>
@@ -3037,6 +3091,26 @@ Called by update_autofill_enums.py.-->
   <int value="1" label="Suggestion Selected"/>
 </enum>
 
+<!-- LINT.IfChange(AutofillJavaScriptDropdownType) -->
+
+<enum name="AutofillJavaScriptDropdownType">
+  <int value="0" label="None"/>
+  <int value="1" label="Email Picker"/>
+  <int value="2" label="Address Picker"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/autofill/core/browser/foundations/browser_autofill_manager.h:JavaScriptDropdownType) -->
+
+<!-- LINT.IfChange(AutofillKeyboardAccessoryInteraction) -->
+
+<enum name="AutofillKeyboardAccessoryInteraction">
+  <int value="0" label="The keyboard accessory was shown"/>
+  <int value="1" label="A suggestion was selected"/>
+  <int value="2" label="A suggestion was accepted"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/autofill/core/browser/metrics/autofill_metrics.h:AutofillKeyboardAccessoryInteraction) -->
+
 <enum name="AutofillLoyaltyCardAffiliationCategoryFillingReadiness">
   <int value="0" label="No loyalty cards available"/>
   <int value="1" label="Only affiliated loyalty cards available"/>
@@ -3124,6 +3198,8 @@ Called by update_autofill_enums.py.-->
   <int value="10"
       label="User entered the autofill options via personal context ambient
              autofill notice."/>
+  <int value="11"
+      label="User entered the autofill options via settings search."/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/android/preferences/autofill/settings_navigation_helper.h:AutofillOptionsReferrer) -->
@@ -3168,15 +3244,6 @@ Called by update_autofill_enums.py.-->
              response"/>
 </enum>
 
-<enum name="AutofillPasswordFormType">
-  <int value="0" label="No password form"/>
-  <int value="1" label="Login form"/>
-  <int value="2" label="Signup form"/>
-  <int value="3" label="Change password form"/>
-  <int value="4" label="Reset password form"/>
-  <int value="5" label="Single username form"/>
-</enum>
-
 <enum name="AutofillPaymentMethodsActionEnum">
   <int value="0" label="Added with nickname"/>
   <int value="1" label="Added without nickname"/>
@@ -3189,13 +3256,6 @@ Called by update_autofill_enums.py.-->
   <int value="0" label="None: No phone number in import"/>
   <int value="1" label="Valid: Phone number was imported"/>
   <int value="2" label="Invalid: Phone number was removed before the import"/>
-</enum>
-
-<enum name="AutofillPlusAddressDelegateSuggestionContext">
-  <int value="0" label="Autofill profile filling on email field"/>
-  <int value="1" label="Autofill profile filling on non-email field"/>
-  <int value="2" label="Autocomplete"/>
-  <int value="3" label="Manual fallback"/>
 </enum>
 
 <enum name="AutofillPopupInteraction">
@@ -4077,6 +4137,21 @@ Called by update_autofill_enums.py.-->
   <int value="8" label="EditedFallback"/>
 </enum>
 
+<!-- LINT.IfChange(AutofillPromoCodeFormEvent) -->
+
+<enum name="AutofillPromoCodeFormEvent">
+<!-- Enum value 0 is reserved for navigated to a page with a promo code field
+     and promo code present (once) -->
+
+<!-- Enum value 1 is reserved for navigated to a page with a promo code field
+     and no promo code present (once) -->
+
+  <int value="2" label="Promo code suggestions shown (once)"/>
+  <int value="3" label="Promo code suggestion filled (once)"/>
+</enum>
+
+<!-- LINT.ThenChange(/components/autofill/core/browser/metrics/payments/promo_code_metrics.h:AutofillPromoCodeFormEvent) -->
+
 <enum name="AutofillPromptStatus">
   <int value="0" label="Address and credit card"/>
   <int value="1" label="Address only"/>
@@ -4107,15 +4182,6 @@ Called by update_autofill_enums.py.-->
   </summary>
   <int value="0" label="GET"/>
   <int value="1" label="POST"/>
-</enum>
-
-<enum name="AutofillQueryResult">
-  <int value="0" label="Sent"/>
-  <int value="1" label="Received"/>
-  <int value="2" label="Parsed"/>
-  <int value="3" label="Response matches local"/>
-  <int value="4" label="Response improves local (nonempty)"/>
-  <int value="5" label="Response improves local (empty)"/>
 </enum>
 
 <enum name="AutofillRationalizationQualityMetric">
@@ -4158,6 +4224,7 @@ Called by update_autofill_enums.py.-->
   <int value="1" label="Not shown, max strikes reached"/>
   <int value="2" label="Not shown, required delay has not passed"/>
   <int value="3" label="Not shown, CVC missing for possible card update"/>
+  <int value="4" label="Not shown, CVC missing for UnionPay upload"/>
 </enum>
 
 <!-- TODO(crbug.com/430588721): Clean up use of AutofillSavePaymentMethodPromptResultEnum once refactored save card metrics have rolled out. -->
@@ -4182,6 +4249,12 @@ Called by update_autofill_enums.py.-->
   <int value="2" label="Some other item selected"/>
 </enum>
 
+<enum name="AutofillScanCreditCardPromptEntryPoint">
+  <int value="0" label="Keyboard accessory"/>
+  <int value="1" label="Bottom sheet"/>
+  <int value="2" label="Settings page"/>
+</enum>
+
 <enum name="AutofillScanCreditCardResult">
   <int value="0" label="Unknown result"/>
   <int value="1"
@@ -4200,6 +4273,12 @@ Called by update_autofill_enums.py.-->
   <int value="5" label="Credit card scanner was started but cancelled"/>
   <int value="6"
       label="Credit card scanner option was shown to the user but not used"/>
+</enum>
+
+<enum name="AutofillScanCreditCardScreenType">
+  <int value="0" label="Unknown"/>
+  <int value="1" label="OCR"/>
+  <int value="2" label="NFC"/>
 </enum>
 
 <enum name="AutofillServerCardUnmaskResult">
@@ -4325,14 +4404,6 @@ Called by update_autofill_enums.py.-->
   <int value="7"
       label="(Error) Capitalization only and Capitalization and diacritic
              only and empty to non-empty update"/>
-</enum>
-
-<enum name="AutofillSingleEntryRemovalMethod">
-  <int value="0" label="Keyboard shift + delete pressed"/>
-  <int value="1" label="Delete button clicked"/>
-  <int value="2"
-      label="Keyboard accessory suggestion long pressed and deletion dialog
-             confirmed"/>
 </enum>
 
 <!-- LINT.IfChange(FieldPredictionOverlapXml) -->
@@ -4517,13 +4588,15 @@ Called by update_autofill_enums.py.-->
   <int value="16" label="Compose delayed proactive nudge"/>
   <int value="17" label="Password manager processed focused field"/>
   <int value="18" label="Autofill AI"/>
-  <int value="19" label="Plus address update in browser process"/>
+  <int value="19" label="(Obsolete) Plus address update in browser process"/>
   <int value="20" label="Proactive password recovery"/>
   <int value="21" label="Glic"/>
-  <int value="22" label="AtMemory trigger string"/>
+  <int value="22" label="(Obsolete) AtMemory trigger string"/>
   <int value="23" label="AtMemory context menu"/>
   <int value="24" label="AtMemory inactivity nudge"/>
   <int value="25" label="AtMemory keyboard shortcut"/>
+  <int value="26" label="AtMemory double Ctrl"/>
+  <int value="27" label="Gmail One-Time Password Available"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/autofill/core/common/mojom/autofill_types.mojom:AutofillSuggestionTriggerSource) -->
@@ -4602,6 +4675,30 @@ Called by update_autofill_enums.py.-->
   <int value="0" label="One strike logged"/>
   <int value="1" label="All strikes cleared"/>
 </enum>
+
+<!-- LINT.IfChange(AutofillWalletReminderNoticeInteraction) -->
+
+<enum name="AutofillWalletReminderNoticeInteraction">
+  <int value="0" label="Acknowledged notice"/>
+  <int value="1" label="Link in legal disclaimer clicked"/>
+  <int value="2" label="Dismissed notice"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/autofill/core/browser/metrics/payments/wallet_reminder_notice_metrics.h:WalletReminderNoticeInteraction) -->
+
+<!-- LINT.IfChange(AutofillWalletReminderNoticeShowResult) -->
+
+<enum name="AutofillWalletReminderNoticeShowResult">
+  <int value="0" label="Shown successfully"/>
+  <int value="1" label="Not shown: already acknowledged according to server"/>
+  <int value="2" label="Not shown: already acknowledged according to pref"/>
+  <int value="3" label="Not shown: network or server error"/>
+  <int value="4" label="Not shown: preempted by mandatory reauth"/>
+  <int value="5" label="Not shown: preempted by VCN enrollment"/>
+  <int value="6" label="Not shown: preempted by card or CVC save"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/autofill/core/browser/metrics/payments/wallet_reminder_notice_metrics.h:WalletReminderNoticeShowResult) -->
 
 <enum name="AutofillWebauthnOptInPromoUserDecision">
   <int value="0" label="Accepted"/>
@@ -5347,6 +5444,8 @@ Called by update_autofill_enums.py.-->
   <int value="21" label="One time token expired"/>
   <int value="22" label="OTP attribute not found"/>
   <int value="23" label="Server error"/>
+  <int value="24" label="Subscription expired"/>
+  <int value="25" label="Message authentication failed"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/one_time_tokens/core/browser/one_time_token_retrieval_error.h) -->
@@ -5555,7 +5654,6 @@ Called by update_autofill_enums.py.-->
   <int value="10" label="CompanyName"/>
   <int value="11" label="Iban"/>
   <int value="12" label="IbanNickname"/>
-  <int value="13" label="Vehicle"/>
   <int value="14" label="VehicleMake"/>
   <int value="15" label="VehicleModel"/>
   <int value="16" label="VehicleYear"/>
@@ -5563,13 +5661,11 @@ Called by update_autofill_enums.py.-->
   <int value="18" label="VehiclePlateNumber"/>
   <int value="19" label="VehiclePlateState"/>
   <int value="20" label="VehicleVin"/>
-  <int value="21" label="PassportFull"/>
   <int value="22" label="PassportName"/>
   <int value="23" label="PassportCountry"/>
   <int value="24" label="PassportNumber"/>
   <int value="25" label="PassportIssueDate"/>
   <int value="26" label="PassportExpirationDate"/>
-  <int value="27" label="FlightReservationFull"/>
   <int value="28" label="FlightReservationFlightNumber"/>
   <int value="29" label="FlightReservationTicketNumber"/>
   <int value="30" label="FlightReservationConfirmationCode"/>
@@ -5578,7 +5674,6 @@ Called by update_autofill_enums.py.-->
   <int value="33" label="FlightReservationArrivalAirport"/>
   <int value="34" label="FlightReservationDepartureDate"/>
   <int value="35" label="FlightReservationArrivalDate"/>
-  <int value="36" label="ShipmentFull"/>
   <int value="37" label="ShipmentTrackingNumber"/>
   <int value="38" label="ShipmentAssociatedOrderId"/>
   <int value="39" label="ShipmentDeliveryAddress"/>
@@ -5587,26 +5682,21 @@ Called by update_autofill_enums.py.-->
   <int value="42" label="ShipmentCarrierDomain"/>
   <int value="43" label="ShipmentEstimatedDeliveryDate"/>
   <int value="44" label="ShipmentShippedDate"/>
-  <int value="45" label="NationalIdCardFull"/>
   <int value="46" label="NationalIdCardName"/>
   <int value="47" label="NationalIdCardCountry"/>
   <int value="48" label="NationalIdCardNumber"/>
   <int value="49" label="NationalIdCardIssueDate"/>
   <int value="50" label="NationalIdCardExpirationDate"/>
-  <int value="51" label="RedressNumberFull"/>
   <int value="52" label="RedressNumberName"/>
   <int value="53" label="RedressNumberNumber"/>
-  <int value="54" label="KnownTravelerNumberFull"/>
   <int value="55" label="KnownTravelerNumberName"/>
   <int value="56" label="KnownTravelerNumberNumber"/>
   <int value="57" label="KnownTravelerNumberExpirationDate"/>
-  <int value="58" label="DriversLicenseFull"/>
   <int value="59" label="DriversLicenseName"/>
   <int value="60" label="DriversLicenseState"/>
   <int value="61" label="DriversLicenseNumber"/>
   <int value="62" label="DriversLicenseIssueDate"/>
   <int value="63" label="DriversLicenseExpirationDate"/>
-  <int value="64" label="OrderFull"/>
   <int value="65" label="OrderId"/>
   <int value="66" label="OrderAccount"/>
   <int value="67" label="OrderDate"/>
@@ -5649,10 +5739,13 @@ Called by update_autofill_enums.py.-->
   <int value="3" label="Aborted; failed to fetch cached form"/>
   <int value="4" label="Aborted; card number or expiration date field missing"/>
   <int value="5" label="Aborted; form or client context not secure"/>
-  <int value="6" label="Aborted; found multiple credit card number fields"/>
+  <int value="6"
+      label="Aborted; found multiple visible credit card number fields"/>
   <int value="7" label="Aborted; OptimizationGuideDecider missing"/>
   <int value="8" label="Aborted; found field from non-allowlisted iframe"/>
   <int value="9" label="All prior checks passed; started IntersectionObserver"/>
+  <int value="10"
+      label="Aborted; form did not contain a visible credit card number field"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/autofill/core/browser/metrics/payments/omnibox_autofill_metrics.h:OmniboxAutofillShowChipDecisionPart1) -->
@@ -5687,6 +5780,48 @@ Called by update_autofill_enums.py.-->
   <int value="2" label="Not Phishing"/>
 </enum>
 
+<!-- LINT.IfChange(OneTimeTokensTickleArrival) -->
+
+<enum name="OneTimeTokensTickleArrival">
+  <summary>
+    The arrival order and timing of push notifications (tickles) relative to OTP
+    form detection on a web page.
+  </summary>
+  <int value="0" label="After OTP field detection"/>
+  <int value="1" label="Before OTP field detection (pre-arrival)"/>
+  <int value="2" label="Without OTP field detection (orphan/expired in cache)"/>
+  <int value="3" label="Expired on arrival (from push service)"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/one_time_tokens/core/browser/one_time_token_service_constants.h:TickleArrival) -->
+
+<!-- LINT.IfChange(OneTimeTokensTickleFormOutcome) -->
+
+<enum name="OneTimeTokensTickleFormOutcome">
+  <summary>
+    The outcome of an OTP web form relative to push notification delivery and
+    user interaction.
+  </summary>
+  <int value="0"
+      label="Tickle before user interaction (active and unedited field)"/>
+  <int value="1"
+      label="Tickle after user interaction (typed, pasted, submitted, or
+             navigated)"/>
+  <int value="2" label="No tickle received (3 minutes elapsed)"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/one_time_tokens/core/browser/one_time_token_service_constants.h:TickleFormOutcome) -->
+
+<!-- LINT.IfChange(OtpFillingSafeBrowsingCheckResult) -->
+
+<enum name="OtpFillingSafeBrowsingCheckResult">
+  <int value="0" label="Safe"/>
+  <int value="1" label="Unsafe"/>
+  <int value="2" label="Timeout"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/autofill/otp_filling_safe_browsing_checker_client.h:OtpFillingSafeBrowsingCheckResult) -->
+
 <!-- LINT.IfChange(PayLaterTabsFormEvent) -->
 
 <enum name="PayLaterTabsFormEvent">
@@ -5711,6 +5846,26 @@ Called by update_autofill_enums.py.-->
 </enum>
 
 <!-- LINT.ThenChange(/components/autofill/core/browser/metrics/payments/bnpl_metrics.h:PayLaterTabsFormEvent) -->
+
+<enum name="PaymentsChurnedUsersBubbleShowResult">
+  <int value="0" label="Shown successfully"/>
+  <int value="1" label="Off The Record"/>
+  <int value="2" label="No Cached Form"/>
+  <int value="3" label="Strike Database Blocked"/>
+  <int value="4" label="No visible credit card form is present"/>
+  <int value="5" label="Pref Already Turned On"/>
+  <int value="6" label="Pref Not User Controlled"/>
+  <int value="7" label="No Account Info Present"/>
+</enum>
+
+<enum name="PaymentsUiClosedReason">
+  <int value="0" label="Unknown"/>
+  <int value="1" label="Accepted"/>
+  <int value="2" label="Cancelled"/>
+  <int value="3" label="Closed"/>
+  <int value="4" label="Not Interacted"/>
+  <int value="5" label="Lost Focus"/>
+</enum>
 
 <enum name="PaymentsWindowUserConsentDialogResult">
   <int value="0" label="The tab or browser was closed"/>
@@ -6039,8 +6194,8 @@ Called by update_autofill_enums.py.-->
   <int value="44" label="Webauthn sign-in with another device"/>
   <int value="45" label="Title"/>
   <int value="46" label="Separator"/>
-  <int value="47" label="Undo or clear"/>
-  <int value="48" label="Mixed form message"/>
+  <int value="47" label="Undo"/>
+  <int value="48" label="(Obsolete) Mixed form message"/>
   <int value="49" label="Devtools test addresses"/>
   <int value="50" label="Devtools test address entry"/>
   <int value="51" label="Devtools test address by country entry"/>
@@ -6075,7 +6230,7 @@ Called by update_autofill_enums.py.-->
   <int value="79" label="BNPL footnote"/>
   <int value="80" label="AtMemory inactivity nudge"/>
   <int value="81" label="Autocomplete AtMemory button"/>
-  <int value="82" label="Open Gemini"/>
+  <int value="82" label="AtMemory Open Gemini"/>
   <int value="83" label="AtMemory no connection"/>
   <int value="84" label="AtMemory search trigger affordance"/>
   <int value="85" label="Personal context notice"/>
@@ -6090,6 +6245,13 @@ Called by update_autofill_enums.py.-->
   <int value="94" label="AtMemory AI disclosure"/>
   <int value="95" label="Autofill AI other shipments"/>
   <int value="96" label="AtMemory source attribution"/>
+  <int value="97" label="AtMemory fetching"/>
+  <int value="98" label="Remove Autofill AI info"/>
+  <int value="99" label="Autofill AI source attribution"/>
+  <int value="100" label="Gmail one time password entry"/>
+  <int value="101" label="Open Gmail for OTPs"/>
+  <int value="102" label="Manage offers"/>
+  <int value="103" label="AtMemory shortcut settings promo"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/autofill/core/browser/suggestions/suggestion_type.h:SuggestionType) -->

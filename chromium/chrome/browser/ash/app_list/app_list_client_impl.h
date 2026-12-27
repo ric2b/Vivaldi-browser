@@ -14,7 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include "ash/app_list/apps_collections_controller.h"
 #include "ash/public/cpp/app_list/app_list_client.h"
 #include "ash/public/cpp/app_list/app_list_metrics.h"
 #include "base/gtest_prod_util.h"
@@ -38,7 +37,6 @@
 #include "ui/gfx/image/image.h"
 
 namespace app_list {
-class AppListSurveyHandler;
 class SearchController;
 }  // namespace app_list
 
@@ -176,11 +174,7 @@ class AppListClientImpl
   // Initializes as if a new user logged in for testing.
   void InitializeAsIfNewUserLoginForTest();
 
-  // Recalculate the default position of apps with a modified order.
-  void MaybeRecalculateAppsGridDefaultOrder();
-
  private:
-  friend class AppListSurveyTriggerTest;
   FRIEND_TEST_ALL_PREFIXES(AppListClientWithProfileTest, CheckDataRace);
 
   struct StateForNewUser {
@@ -211,7 +205,7 @@ class AppListClientImpl
   void SetUpSearchUI();
 
   // Records the metrics related to showing the app list.
-  void RecordViewShown(bool is_apps_collection_shown);
+  void RecordViewShown();
 
   // Records the browser window status + the opened search result type when
   // the result is opened from the search box.
@@ -225,10 +219,8 @@ class AppListClientImpl
   // Maybe record an activated item's visibility. An app item visibility refers
   // to above or below the fold of the launcher (i.e. is it is visible without
   // scrolling or switching the page).
-  void MaybeRecordActivatedItemVisibility(
-      const std::string& id,
-      ash::AppListLaunchedFrom launched_from,
-      bool is_app_above_the_fold);
+  void MaybeRecordActivatedItemVisibility(const std::string& id,
+                                          bool is_app_above_the_fold);
 
   const raw_ref<PrefService> local_state_;
   const raw_ref<user_manager::UserManager> user_manager_;
@@ -254,6 +246,7 @@ class AppListClientImpl
   std::unique_ptr<app_list::SearchController> search_controller_;
   std::unique_ptr<AppSyncUIStateWatcher> app_sync_ui_state_watcher_;
 
+  raw_ptr<TemplateURLService> template_url_service_ = nullptr;
   base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
       template_url_service_observation_{this};
 
@@ -281,8 +274,6 @@ class AppListClientImpl
   // sessions for the given user. As such, this value is absent until the first
   // app list sync of the session is completed.
   std::optional<bool> is_primary_profile_new_user_;
-
-  std::unique_ptr<app_list::AppListSurveyHandler> survey_handler_;
 
   base::ScopedObservation<user_manager::UserManager,
                           user_manager::UserManager::Observer>

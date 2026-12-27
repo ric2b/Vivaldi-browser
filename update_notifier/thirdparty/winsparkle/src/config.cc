@@ -5,7 +5,7 @@
 #include "base/check.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/win/registry.h"
-#include "chrome/installer/util/util_constants.h"
+#include "installer/mini_installer/util/util_constants.h"
 
 #include "installer/util/vivaldi_install_util.h"
 

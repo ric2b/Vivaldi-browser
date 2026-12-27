@@ -1228,7 +1228,7 @@ TEST_F(BubbleDialogDelegateViewTest, ClientViewIsPaintedToLayer) {
 
   auto* client_view_layer = bubble_widget->client_view()->layer();
   EXPECT_TRUE(client_view_layer);
-  EXPECT_EQ(client_view_layer->type(), ui::LAYER_TEXTURED);
+  EXPECT_TRUE(client_view_layer->AsTextured());
 }
 
 TEST_F(BubbleDialogDelegateViewTest, AlertAccessibleEvent) {
@@ -1294,6 +1294,60 @@ TEST_F(BubbleDialogDelegateViewTest, TrackedElementAnchorUpdates) {
   // Verify GetAnchorRect() returns the updated bounds.
   const gfx::Rect updated_screen_bounds = tracked_element->GetScreenBounds();
   EXPECT_EQ(updated_screen_bounds, bubble_delegate->GetAnchorRect());
+}
+
+// Tests that when a bubble is anchored to a non-Views TrackedElement (e.g. a
+// WebUI element) that is subsequently hidden and destroyed while the bubble is
+// still open, BubbleDialogDelegate safely drops its reference without dangling
+// pointers or UAFs, and GetAnchorRect() falls back to the last known anchor
+// bounds.
+TEST_F(BubbleDialogDelegateViewTest,
+       NonViewsTrackedElementAnchorDestroyedWhileOpen) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kTestElementId);
+
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  anchor_widget->Show();
+  const ui::ElementContext kTestElementContext =
+      ElementTrackerViews::GetContextForWidget(anchor_widget.get());
+
+  const gfx::Rect initial_bounds(100, 150, 50, 60);
+  auto tracked_element = std::make_unique<ui::test::TestElement>(
+      kTestElementId, kTestElementContext);
+  tracked_element->SetScreenBounds(initial_bounds);
+  tracked_element->SetNativeView(anchor_widget->GetNativeView());
+  tracked_element->Show();
+
+  TestBubbleDialogDelegateView* bubble_delegate =
+      new TestBubbleDialogDelegateView(
+          views::BubbleAnchor(tracked_element.get()));
+  bubble_delegate->set_close_on_deactivate(false);
+  Widget* bubble_widget =
+      BubbleDialogDelegateView::CreateBubble(bubble_delegate);
+  bubble_widget->Show();
+
+  EXPECT_EQ(tracked_element.get(), bubble_delegate->GetAnchor().GetIfElement());
+  EXPECT_EQ(initial_bounds, bubble_delegate->GetAnchorRect());
+
+  // Update the non-Views tracked element bounds and verify GetAnchorRect()
+  // updates.
+  const gfx::Rect updated_bounds(200, 250, 70, 80);
+  tracked_element->SetScreenBounds(updated_bounds);
+  EXPECT_EQ(updated_bounds, bubble_delegate->GetAnchorRect());
+
+  // Hide and destroy the TrackedElement while the bubble remains open.
+  tracked_element->Hide();
+  tracked_element.reset();
+
+  // The anchor should now be null (SafeElementReference automatically cleared),
+  // and GetAnchorRect() should safely return the cached screen bounds.
+  EXPECT_TRUE(bubble_delegate->GetAnchor().IsNull());
+  EXPECT_EQ(updated_bounds, bubble_delegate->GetAnchorRect());
+
+  // Resizing and closing the bubble should not crash or trigger dangling
+  // pointer checks.
+  bubble_delegate->SizeToContents();
+  bubble_widget->CloseNow();
 }
 
 // Anchoring Tests -------------------------------------------------------------
@@ -1717,6 +1771,31 @@ TEST_F(BubbleDialogDelegateViewTest, SizeToContentsDuringDestruction) {
   bubble_widget->AddObserver(&observer);
 
   // This will trigger OnWidgetDestroying synchronously.
+  bubble_widget->CloseNow();
+}
+
+TEST_F(BubbleDialogDelegateViewTest, ClampToWorkArea) {
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  TestBubbleDialogDelegateView* bubble_delegate =
+      new TestBubbleDialogDelegateView(nullptr);
+  bubble_delegate->set_parent_window(anchor_widget->GetNativeView());
+  bubble_delegate->set_clamp_to_work_area(true);
+  const gfx::Rect work_area{800, 600};
+  bubble_delegate->set_available_screen_bounds_callback(base::BindRepeating(
+      [](const gfx::Rect& work_area, const gfx::Rect&) { return work_area; },
+      work_area));
+
+  Widget* bubble_widget =
+      BubbleDialogDelegateView::CreateBubble(bubble_delegate);
+  bubble_widget->Show();
+
+  // Set an anchor rect outside the work area; the bubble bounds should be
+  // clamped to fit within `work_area`.
+  bubble_delegate->SetAnchorRect({900, 700, 10, 10});
+  EXPECT_TRUE(work_area.Contains(bubble_delegate->GetBubbleBounds()));
+  EXPECT_TRUE(work_area.Contains(bubble_widget->GetWindowBoundsInScreen()));
+
   bubble_widget->CloseNow();
 }
 

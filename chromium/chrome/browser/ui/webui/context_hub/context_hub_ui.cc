@@ -34,14 +34,26 @@ ContextHubUI::ContextHubUI(content::WebUI* web_ui)
   webui::SetupWebUIDataSource(source, kContextHubResources,
                               IDR_CONTEXT_HUB_CONTEXT_HUB_HTML);
 
+  source->AddResourcePath("save_to_memory_bank",
+                          IDR_CONTEXT_HUB_SAVE_TO_MEMORY_BANK_HTML);
+  source->AddResourcePath("topic_details", IDR_CONTEXT_HUB_TOPIC_DETAILS_HTML);
+
   source->AddBoolean("kAutoTabGroups",
                      base::FeatureList::IsEnabled(
                          browser::context_hub::mojom::kAutoTabGroups));
   source->AddBoolean(
       "kAutoTodos",
       base::FeatureList::IsEnabled(browser::context_hub::mojom::kAutoTodos));
+  source->AddBoolean(
+      "kSmartSearch",
+      base::FeatureList::IsEnabled(browser::context_hub::mojom::kSmartSearch));
+  source->AddBoolean("kTopics", base::FeatureList::IsEnabled(
+                                    browser::context_hub::mojom::kTopics));
   source->AddInteger("kMaxTabGroupChatHistoryTurns",
                      context_hub::features::kMaxTabGroupChatHistoryTurns.Get());
+  source->AddInteger(
+      "kMaxMemoryBankChatHistoryTurns",
+      context_hub::features::kMaxMemoryBankChatHistoryTurns.Get());
 
 #if !BUILDFLAG(IS_ANDROID)
   content::URLDataSource::Add(
@@ -60,9 +72,10 @@ void ContextHubUI::BindInterface(
 }
 
 void ContextHubUI::CreatePageHandler(
+    mojo::PendingRemote<browser::context_hub::mojom::Page> page,
     mojo::PendingReceiver<browser::context_hub::mojom::PageHandler> handler) {
   page_handler_ = std::make_unique<ContextHubPageHandler>(
-      std::move(handler), Profile::FromWebUI(web_ui()),
+      std::move(page), std::move(handler), Profile::FromWebUI(web_ui()),
       web_ui()->GetWebContents());
 }
 

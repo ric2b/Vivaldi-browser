@@ -3,10 +3,6 @@ include_rules = [
   # details.
   "-chrome",
 
-  # This directory is in //chrome, which violates the rule above. Allow this
-  # directory to #include its own files.
-  "+chrome/browser/ash/child_accounts/time_limits",
-
   # Existing dependencies within //chrome. There is an active effort to
   # refactor //chrome/browser/ash to break these dependencies; see b/332804822.
   # Whenever possible, avoid adding new //chrome dependencies to this list.
@@ -17,28 +13,23 @@ include_rules = [
   "+chrome/browser/apps/app_service",
   "+chrome/browser/ash/app_list/arc",
   "+chrome/browser/ash/arc",
-  "+chrome/browser/ash/browser_delegate",
   "+chrome/browser/ash/child_accounts",
   "+chrome/browser/ash/policy/core",
   "+chrome/browser/ash/profiles",
-  "+chrome/browser/extensions/extension_service.h",
   "+chrome/browser/extensions/launch_util.h",
-  "+chrome/browser/notifications",
   "+chrome/browser/profiles",
-  "+chrome/browser/ui",
   "+chrome/browser/web_applications/web_app_command_scheduler.h",
   "+chrome/browser/web_applications/web_app_constants.h",
-  "+chrome/browser/web_applications/web_app_management_type.h",
   "+chrome/browser/web_applications/web_app_helpers.h",
-  "+chrome/browser/web_applications/web_app_install_finalizer.h",
-  "+chrome/browser/web_applications/web_app_provider.h",
+  "+chrome/browser/web_applications/web_app_management_type.h",
   "+chrome/browser/web_applications/web_app_tab_helper.h",
   "+chrome/browser/web_applications/web_app_utils.h",
-  "+chrome/common/chrome_switches.h",
-  "+chrome/common/extensions",
 ]
 
 specific_include_rules = {
+  ".*(unittest|browsertest)\\.cc": [
+    "+chrome/browser/web_applications/web_app_provider.h",
+  ],
   "app_time_controller\\.cc": [
     "+chrome/grit",
   ],
@@ -46,7 +37,11 @@ specific_include_rules = {
   ".*test.*": [
     "+chrome/browser/ash/login/test",
     "+chrome/browser/extensions/test_extension_system.h",
-    "+chrome/browser/ui/browser.h",
+    "+chrome/browser/ui/browser_window.h",
+    "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
+    "+chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h",
+    "+chrome/browser/ui/navigator/browser_navigator_params.h",
+    "+chrome/browser/ui/tabs/tab_strip_model_delegate.h",
     "+chrome/browser/web_applications/test",
     "+chrome/test/base",
     "+chrome/test/views",

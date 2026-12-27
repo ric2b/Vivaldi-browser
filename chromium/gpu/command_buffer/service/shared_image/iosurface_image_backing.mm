@@ -17,7 +17,6 @@
 #include "base/compiler_specific.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_policy.h"
-#include "base/metrics/histogram_macros.h"
 #include "base/notimplemented.h"
 #include "base/trace_event/memory_dump_manager.h"
 #include "components/viz/common/resources/shared_image_format_utils.h"
@@ -33,7 +32,6 @@
 #include "gpu/command_buffer/service/shared_image/shared_image_gl_utils.h"
 #include "gpu/command_buffer/service/shared_image/skia_graphite_dawn_image_representation.h"
 #include "gpu/command_buffer/service/skia_utils.h"
-#include "gpu/config/gpu_finch_features.h"
 #include "third_party/angle/include/EGL/eglext_angle.h"
 #include "third_party/skia/include/core/SkColorSpace.h"
 #include "third_party/skia/include/gpu/ganesh/GrContextThreadSafeProxy.h"
@@ -991,8 +989,6 @@ IOSurfaceImageBacking::IOSurfaceImageBacking(
       framebuffer_attachment_angle_(framebuffer_attachment_angle),
       weak_factory_(this) {
   CHECK(io_surface_);
-  CHECK(!is_thread_safe ||
-        base::FeatureList::IsEnabled(features::kIOSurfaceMultiThreading));
 
   // Set the color space for the underlying IOSurface when it's used as overlay.
   gfx::IOSurfaceSetColorSpace(io_surface_.get(), si_info.color_space);
@@ -1294,8 +1290,6 @@ void IOSurfaceImageBacking::WaitForCommandsToBeScheduled(
     id<MTLDevice> waiting_device) {
   AssertLockAcquired();
   TRACE_EVENT0("gpu", "IOSurfaceImageBacking::WaitForCommandsToBeScheduled");
-  base::TimeDelta dawn_wait_time;
-  base::TimeDelta angle_wait_time;
 
   base::flat_map<wgpu::Device, wgpu::Future, WGPUDeviceCompare> futures_to_keep;
   for (const auto& [device, future] : wgpu_commands_scheduled_futures_) {
@@ -1307,13 +1301,11 @@ void IOSurfaceImageBacking::WaitForCommandsToBeScheduled(
 
     TRACE_EVENT0("gpu",
                  "IOSurfaceImageBacking::WaitForCommandsToBeScheduled::Dawn");
-    base::TimeTicks start_time = base::TimeTicks::Now();
     wgpu::WaitStatus status =
         device.GetAdapter().GetInstance().WaitAny(future, UINT64_MAX);
     if (status != wgpu::WaitStatus::Success) {
       LOG(ERROR) << "WaitAny on commandsScheduledFuture failed with " << status;
     }
-    dawn_wait_time += base::TimeTicks::Now() - start_time;
   }
   wgpu_commands_scheduled_futures_ = std::move(futures_to_keep);
 
@@ -1326,39 +1318,9 @@ void IOSurfaceImageBacking::WaitForCommandsToBeScheduled(
 
     TRACE_EVENT0("gpu",
                  "IOSurfaceImageBacking::WaitForCommandsToBeScheduled::ANGLE");
-    base::TimeTicks start_time = base::TimeTicks::Now();
     fence->ClientWait();
-    angle_wait_time += base::TimeTicks::Now() - start_time;
   }
   egl_commands_scheduled_fences_ = std::move(fences_to_keep);
-
-  // Record the time it takes to schedule the commands on Dawn and ANGLE.
-  // Here we use the same kWaitTimeMax from Compositing.Display.DrawToSwapUs.
-  static constexpr base::TimeDelta kWaitTimeMin = base::Microseconds(5);
-  static constexpr base::TimeDelta kWaitTimeMax = base::Milliseconds(50);
-  static constexpr uint32_t kCommandsScheduledBuckets = 50;
-
-  const base::TimeDelta total_wait_time = dawn_wait_time + angle_wait_time;
-
-  if (total_wait_time.is_positive() &&
-      base::ShouldRecordSubsampledMetric(0.01)) {
-    if (dawn_wait_time.is_positive()) {
-      UMA_HISTOGRAM_CUSTOM_MICROSECONDS_TIMES(
-          "GPU.IOSurface.WaitForCommandsToBeScheduledTimeUs.Dawn",
-          dawn_wait_time, kWaitTimeMin, kWaitTimeMax,
-          kCommandsScheduledBuckets);
-    }
-    if (angle_wait_time.is_positive()) {
-      UMA_HISTOGRAM_CUSTOM_MICROSECONDS_TIMES(
-          "GPU.IOSurface.WaitForCommandsToBeScheduledTimeUs.ANGLE",
-          angle_wait_time, kWaitTimeMin, kWaitTimeMax,
-          kCommandsScheduledBuckets);
-    }
-
-    UMA_HISTOGRAM_CUSTOM_MICROSECONDS_TIMES(
-        "GPU.IOSurface.WaitForCommandsToBeScheduledTimeUs", total_wait_time,
-        kWaitTimeMin, kWaitTimeMax, kCommandsScheduledBuckets);
-  }
 }
 
 IOSurfaceRef IOSurfaceImageBacking::GetIOSurface() {
@@ -1558,7 +1520,7 @@ bool IOSurfaceImageBacking::IsPurgeable() const {
   return purgeable_;
 }
 
-void IOSurfaceImageBacking::Update(std::unique_ptr<gfx::GpuFence> in_fence) {
+void IOSurfaceImageBacking::Update(gfx::GpuFenceHandle in_fence) {
   AutoLock auto_lock(this);
 #if BUILDFLAG(IS_IOS)
   {

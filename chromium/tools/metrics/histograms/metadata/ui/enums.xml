@@ -79,6 +79,8 @@ chromium-metrics-reviews@google.com.
   <int value="31" label="Open link in split view"/>
   <int value="32" label="Create image with Gemini in Chrome"/>
   <int value="33" label="Remove from dictionary"/>
+  <int value="34" label="Open link in isolated window"/>
+  <int value="35" label="Ask Google about this page"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/renderer_context_menu/render_view_context_menu.cc:ContextMenuOptionDesktop) -->
@@ -141,6 +143,43 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/default_browser/default_browser_controller.h:DefaultBrowserInteractionType) -->
 
+<!-- LINT.IfChange(DefaultBrowserVisualGuideOutcome) -->
+
+<enum name="DefaultBrowserVisualGuideOutcome">
+  <summary>
+    Outcome of the visual guided setter flow that docks the Windows Settings
+    default-apps window over the chrome://default-browser WebUI stage.
+  </summary>
+  <int value="0" label="Success"/>
+  <int value="1" label="Settings window not found (finder timeout)"/>
+  <int value="2" label="DPI mismatch (degraded to floating)"/>
+  <int value="3" label="Stage too small (degraded to floating)"/>
+  <int value="4" label="Settings window closed before completion"/>
+  <int value="5"
+      label="Settings launch failed (e.g. set-as-default unsupported by the
+             install mode)"/>
+  <int value="6" label="User navigated the guide tab away before completion"/>
+  <int value="7"
+      label="User moved or resized the Settings window (degraded to floating)"/>
+  <int value="8"
+      label="Settings page layout unpredictable (degraded to floating)"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/webui/default_browser/visual_guided_setter_controller_win.h:DefaultBrowserVisualGuideOutcome) -->
+
+<!-- LINT.IfChange(InitialWebUISurfaceSyncResult) -->
+
+<enum name="InitialWebUISurfaceSyncResult">
+  <int value="0" label="Ready Within Deadline"/>
+  <int value="1" label="Deadline Exceeded - Painted Later"/>
+  <int value="2" label="Deadline Exceeded - Closed Before Paint"/>
+  <int value="3" label="Deadline Exceeded - Render Process Gone"/>
+  <int value="4" label="Closed Before Browser Presentation"/>
+  <int value="5" label="Render Process Gone Before Browser Presentation"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/waap/waap_utils.h:InitialWebUISurfaceSyncResult) -->
+
 <!-- LINT.IfChange(InitialWebUIView) -->
 
 <enum name="InitialWebUIView">
@@ -149,6 +188,16 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/waap/waap_ui_metrics_service.cc:InitialWebUIView) -->
+
+<!-- LINT.IfChange(InitialWebUIWindowMetricsManagerBindingStatus) -->
+
+<enum name="InitialWebUIWindowMetricsManagerBindingStatus">
+  <int value="0" label="BoundAtStart"/>
+  <int value="1" label="BoundDeferred"/>
+  <int value="2" label="NeverBound"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/page_load_metrics/observers/initial_webui_page_load_metrics_observer.h:InitialWebUIWindowMetricsManagerBindingStatus) -->
 
 <!-- LINT.IfChange(PinInfoBarUserInteraction) -->
 
@@ -171,7 +220,10 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="KeyPress"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/ui/waap/waap_ui_metrics_recorder.h:ReloadButtonInputType) -->
+<!-- LINT.ThenChange(
+  //chrome/browser/ui/waap/waap_ui_metrics_recorder.h:ReloadButtonInputType,
+  //chrome/browser/resources/webui_toolbar/metrics_recorder.ts:ReloadButtonInputType
+) -->
 
 <!-- LINT.IfChange(RenderViewContextMenuItem) -->
 
@@ -341,7 +393,8 @@ chromium-metrics-reviews@google.com.
   <int value="141" label="IDC_CONTENT_CONTEXT_SAVEVIDEOFRAMEAS"/>
   <int value="142" label="IDC_CONTENT_CONTEXT_SEARCHLENSFORVIDEOFRAME"/>
   <int value="143" label="IDC_CONTENT_CONTEXT_SEARCHWEBFORVIDEOFRAME"/>
-  <int value="145" label="IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PLUS_ADDRESS"/>
+  <int value="145"
+      label="(Obsolete) IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PLUS_ADDRESS"/>
   <int value="146"
       label="(Obsolete) IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PASSWORDS"/>
   <int value="147"
@@ -376,6 +429,9 @@ chromium-metrics-reviews@google.com.
   <int value="166" label="IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST"/>
   <int value="167" label="IDC_SPELLCHECK_REMOVE_FROM_DICTIONARY"/>
   <int value="168" label="IDC_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS"/>
+  <int value="169" label="IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED"/>
+  <int value="170" label="IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE"/>
+  <int value="171" label="IDC_CONTENT_CONTEXT_CONTEXTUAL_TASKS_SUBMENU"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/renderer_context_menu/render_view_context_menu.cc:RenderViewContextMenuItem) -->
@@ -450,7 +506,7 @@ chromium-metrics-reviews@google.com.
   <int value="34" label="UMA_HOMEPAGE_PROMO_CHANGED_UNDO"/>
   <int value="35" label="UMA_CONDITIONAL_TAB_STRIP_DISMISS_UNDO"/>
   <int value="37" label="UMA_READING_LIST_BOOKMARK_ADDED"/>
-  <int value="38" label="UMA_PRIVACY_SANDBOX_PAGE_OPEN"/>
+  <int value="38" label="(Obsolete) UMA_PRIVACY_SANDBOX_PAGE_OPEN"/>
   <int value="39" label="(Obsolete) UMA_WEB_FEED_FOLLOW_SUCCESS"/>
   <int value="40" label="(Obsolete) UMA_WEB_FEED_FOLLOW_FAILURE"/>
   <int value="41" label="(Obsolete) UMA_WEB_FEED_UNFOLLOW_SUCCESS"/>
@@ -504,6 +560,12 @@ chromium-metrics-reviews@google.com.
   <int value="91" label="UMA_TIPS_OPT_IN"/>
   <int value="92" label="UMA_NTP_THEME_TIP"/>
   <int value="93" label="UMA_SEND_TAB_TO_SELF"/>
+  <int value="94"
+      label="UMA_FACILITATED_PAYMENTS_PIX_ACCOUNT_LINKING_FAILURE_NOTIFICATION"/>
+  <int value="95" label="UMA_GLIC_UNPIN_UNDO"/>
+  <int value="96" label="UMA_GLIC_MIC_DISABLED"/>
+  <int value="97" label="UMA_AUTOFILL_AI_SUPPRESSION_UNDO"/>
+  <int value="98" label="UMA_ACTOR_EXTERNAL_TRIGGER"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/messages/android/java/src/org/chromium/chrome/browser/ui/messages/snackbar/Snackbar.java:SnackbarIdentifier) -->
@@ -754,6 +816,7 @@ chromium-metrics-reviews@google.com.
   <int value="-1591890659" label="chrome://syncfs-internals/"/>
   <int value="-1564946100" label="chrome://tab-strip.top-chrome/"/>
   <int value="-1532727290" label="chrome://whats-new/"/>
+  <int value="-1503118064" label="chrome://critical-actions-internals/"/>
   <int value="-1500737448" label="chrome://manage-mirrorsync/"/>
   <int value="-1493822642" label="chrome://invalidations/"/>
   <int value="-1493762713" label="chrome://settings/cookies/"/>
@@ -911,7 +974,6 @@ chromium-metrics-reviews@google.com.
   <int value="112165789" label="chrome://device-emulator/"/>
   <int value="114748825" label="chrome-devtools://devtools/"/>
   <int value="147345232" label="chrome://default-browser-modal/"/>
-  <int value="151496823" label="chrome://personal-context-notice/"/>
   <int value="164517522" label="chrome://discards/"/>
   <int value="171659041" label="chrome://webrtc-device-provider/"/>
   <int value="182993612" label="chrome-untrusted://help-app-kids-magazine/"/>
@@ -941,7 +1003,8 @@ chromium-metrics-reviews@google.com.
   <int value="483244151" label="chrome://notebooks-internals/"/>
   <int value="502364118" label="chrome://default-browser/"/>
   <int value="507734656" label="chrome://profile-customization/"/>
-  <int value="519565566" label="chrome://personal-context-internals/"/>
+  <int value="519565566"
+      label="(Obsolete) chrome://personal-context-internals/"/>
   <int value="520299179" label="chrome://media-engagement/"/>
   <int value="543723090" label="chrome://traces-internals/"/>
   <int value="554090510" label="chrome://first-run/"/>
@@ -971,6 +1034,7 @@ chromium-metrics-reviews@google.com.
   <int value="762064551" label="chrome://graduation/"/>
   <int value="770641362" label="chrome://shortcut-customization/"/>
   <int value="784140714" label="chrome://predictors/"/>
+  <int value="806313658" label="chrome://browser-actuator-internals/"/>
   <int value="807323521" label="chrome://glic-fre/"/>
   <int value="812624791" label="chrome://dom-distiller/"/>
   <int value="821023334" label="chrome://screenlock-icon/"/>
@@ -1006,6 +1070,7 @@ chromium-metrics-reviews@google.com.
   <int value="1131279479" label="chrome://actor-internals/"/>
   <int value="1131405887" label="chrome://taskscheduler-internals/"/>
   <int value="1134924982" label="chrome://app-icon/"/>
+  <int value="1139989231" label="chrome://content-settings/"/>
   <int value="1145000455" label="chrome://arc-overview-tracing/"/>
   <int value="1145963223" label="chrome://process-internals/"/>
   <int value="1148733422" label="chrome://restart/"/>
@@ -1027,6 +1092,7 @@ chromium-metrics-reviews@google.com.
   <int value="1326111536" label="chrome://new-tab-page/"/>
   <int value="1332050252" label="chrome://borealis-installer/"/>
   <int value="1340926535" label="chrome://network/"/>
+  <int value="1350640659" label="chrome://page-action-internals/"/>
   <int value="1354146226" label="chrome://tab-modal-confirm-dialog/"/>
   <int value="1356087814" label="chrome://add-supervision/"/>
   <int value="1361577626" label="chrome://connectors-internals/"/>
@@ -1079,6 +1145,7 @@ chromium-metrics-reviews@google.com.
   <int value="1797107942" label="chrome://md-settings/"/>
   <int value="1834776370" label="chrome://password-change/"/>
   <int value="1846714330" label="chrome://sanitize/"/>
+  <int value="1866843116" label="chrome://organizer-panel.top-chrome/"/>
   <int value="1878438412" label="chrome://tabs-from-other-devices.top-chrome/"/>
   <int value="1887784693" label="chrome://policy/"/>
   <int value="1914132589" label="chrome-untrusted://boca-app/"/>
@@ -1166,7 +1233,7 @@ chromium-metrics-reviews@google.com.
   <int value="60" label="Show Chrome Labs"/>
   <int value="61" label="Install PWA"/>
   <int value="62" label="Open in PWA window"/>
-  <int value="63" label="Send to your devices"/>
+  <int value="63" label="Send to your device"/>
   <int value="64" label="Create QR Code"/>
   <int value="65" label="Customize your Chrome"/>
   <int value="66" label="Close this profile"/>
@@ -1207,6 +1274,8 @@ chromium-metrics-reviews@google.com.
   <int value="101" label="Contact info"/>
   <int value="102"
       label="(Obsolete) Show contextual tasks side panel. Removed 12/18/25"/>
+  <int value="103" label="New isolated window"/>
+  <int value="104" label="TTC app menu"/>
 </enum>
 
 <!-- LINT.ThenChange(/chrome/browser/ui/toolbar/app_menu_model.h:AppMenuAction) -->

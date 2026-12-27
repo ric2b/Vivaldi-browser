@@ -23,9 +23,6 @@ import gclient_utils
 import git_common
 import subprocess2
 
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
-
 # constants used to identify the tree state of a directory.
 VERSIONED_NO = 0
 VERSIONED_DIR = 1
@@ -236,16 +233,19 @@ class CachedGitConfigState(object):
 
         # Actual cached configuration from the point of view of this root.
         self._config: Optional[GitFlatConfigData] = None
+        self._lock = threading.Lock()
 
     def _maybe_load_config(self) -> GitFlatConfigData:
-        if self._config is None:
-            # NOTE: Implementations of self._impl must already ensure that all
-            # keys are canonicalized.
-            self._config = self._impl.load_config()
-        return self._config
+        with self._lock:
+            if self._config is None:
+                # NOTE: Implementations of self._impl must already ensure that all
+                # keys are canonicalized.
+                self._config = self._impl.load_config()
+            return self._config
 
     def clear_cache(self):
-        self._config = None
+        with self._lock:
+            self._config = None
 
     def GetConfig(
         self,
@@ -304,7 +304,7 @@ class CachedGitConfigState(object):
         'variable' will be lowercased, but 'subsection', if present, will not).
         """
         if pattern is None:
-            pred = lambda _: True
+            pred = lambda _: True  # noqa: E731
         else:
             pred = re.compile(pattern).match
         for key, values in sorted(
@@ -433,7 +433,14 @@ class GitConfigStateReal(GitConfigStateBase):
 
         i = 0
         while i < len(entries):
-            if entries[i] in ["local", "global", "system"]:
+            if entries[i] in [
+                "local",
+                "global",
+                "system",
+                "worktree",
+                "command",
+                "submodule",
+            ]:
                 scope = entries[i]
                 i += 1
                 if i < len(entries):
@@ -716,8 +723,13 @@ class GIT(object):
         return GitConfigStateReal(root)
 
     @classmethod
-    def _get_config_state(cls, cwd: str) -> CachedGitConfigState:
-        key = pathlib.Path(cwd).absolute()
+    def _get_config_state(
+        cls, cwd: Optional[str] = None
+    ) -> CachedGitConfigState:
+        if cwd:
+            key = pathlib.Path(cwd).resolve()
+        else:
+            key = pathlib.Path(os.getcwd()).resolve()
         with cls._CONFIG_CACHE_LOCK:
             cur = GIT._CONFIG_CACHE.get(key, None)
             if cur is not None:
@@ -968,6 +980,14 @@ class GIT(object):
             pass
         # Return default branch
         return "refs/remotes/%s/main" % remote
+
+    @staticmethod
+    def GetRemoteObjectFormat(url: str) -> str:
+        # TODO(b/532590208): update this to probe remote after sha256 migration is announced.
+        # GoB currently serves sha1 everywhere today so no need to probe at the moment.
+        # see https://chromium-review.googlesource.com/c/chromium/tools/depot_tools/+/8188296/8/scm.py
+        # for a possible implementation.
+        return "sha1"
 
     @staticmethod
     def GetBranch(cwd):
@@ -1246,7 +1266,10 @@ class GIT(object):
             # forces git to check if FULL_GIT_SHA refers to an object in the
             # local database.
             rev = rev[:-1]
-        res = GIT.Capture(["rev-parse", "--quiet", "--verify", rev], cwd=cwd)
+        res = GIT.Capture(
+            ["rev-parse", "--quiet", "--verify", "--end-of-options", rev],
+            cwd=cwd,
+        )
         if cache_key:
             # We don't expect concurrent execution, so we don't lock anything.
             GIT.rev_parse_cache[cache_key] = res
@@ -1259,6 +1282,8 @@ class GIT(object):
 
         sha_only: Fail unless rev is a sha hash.
         """
+        if not rev or rev.startswith("-"):
+            return None
         try:
             sha = GIT.ResolveCommit(cwd, rev)
         except subprocess2.CalledProcessError:

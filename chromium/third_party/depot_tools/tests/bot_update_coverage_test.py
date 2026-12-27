@@ -21,9 +21,6 @@ sys.path.insert(
 )
 import bot_update
 
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
-
 
 class MockedPopen(object):
     """A fake instance of a called subprocess.
@@ -400,6 +397,15 @@ class BotUpdateUnittests(unittest.TestCase):
         }
         actual_results = bot_update.parse_revisions(revisions, "root")
         self.assertEqual(expected_results, actual_results)
+
+        with self.assertRaises(ValueError):
+            bot_update.parse_revisions(["--upload-pack=foo"], "root")
+        with self.assertRaises(ValueError):
+            bot_update.parse_revisions(["src@--upload-pack=foo"], "root")
+        with self.assertRaises(ValueError):
+            bot_update.parse_revisions(["-bad_root@HEAD"], "root")
+        with self.assertRaises(ValueError):
+            bot_update.parse_revisions([], "-bad_root")
 
 
 class CallUnitTest(unittest.TestCase):

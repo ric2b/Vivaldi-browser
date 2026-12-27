@@ -12,8 +12,8 @@
 #include "chrome/browser/actor/ui/actor_ui_metrics.h"
 #include "chrome/browser/actor/ui/actor_ui_tab_controller.h"
 #include "chrome/browser/actor/ui/actor_ui_window_controller.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
-//#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/common/chrome_features.h"
@@ -159,7 +159,7 @@ class GradientBubbleFrameView : public views::BubbleFrameView {
     background_flags.setAntiAlias(true);
     background_flags.setStyle(cc::PaintFlags::kFill_Style);
     background_flags.setColor(
-        GetColorProvider()->GetColor(ui::kColorTextfieldBackground));
+        GetColorProvider()->GetColor(kColorActorUiHandoffButtonBackground));
     paint_canvas->drawRRect(background_rrect, background_flags);
   }
 
@@ -177,7 +177,7 @@ std::unique_ptr<views::FrameView> CreateHandoffButtonFrameView(
   const gfx::RoundedCornersF corners(kHandoffButtonCornerRadius);
   auto frame_view = std::make_unique<GradientBubbleFrameView>(
       total_insets, views::BubbleBorder::Arrow::NONE, corners);
-  frame_view->SetBackgroundColor(ui::kColorTextfieldBackground);
+  frame_view->SetBackgroundColor(kColorActorUiHandoffButtonBackground);
   return frame_view;
 }
 
@@ -263,7 +263,7 @@ void HandoffButtonController::UpdateState(HandoffButtonState state,
       icon = ImageModel::FromVectorIcon(
           features::IsRoundedIconsEnabled() ? vector_icons::kPauseFilledIcon
                                             : vector_icons::kPauseOldIcon,
-          ::ui::kColorLabelForeground, kHandoffButtonIconSize);
+          kColorActorUiHandoffButtonForeground, kHandoffButtonIconSize);
       break;
     case kClient:
       text = l10n_util::GetStringUTF16(IDS_HANDOFF_GIVE_TASK_BACK_LABEL);
@@ -273,7 +273,7 @@ void HandoffButtonController::UpdateState(HandoffButtonState state,
           features::IsRoundedIconsEnabled()
               ? vector_icons::kPlayArrowFilledFlippableIcon
               : vector_icons::kPlayArrowOldIcon,
-          ::ui::kColorLabelForeground, kHandoffButtonIconSize);
+          kColorActorUiHandoffButtonForeground, kHandoffButtonIconSize);
       break;
   }
 
@@ -315,9 +315,9 @@ void HandoffButtonController::CreateAndShowButton(
       text);
   button_view_ = button_view.get();
   button_view_->SetAccessibleDescription(a11y_text);
-  button_view_->SetEnabledTextColors(::ui::kColorLabelForeground);
+  button_view_->SetEnabledTextColors(kColorActorUiHandoffButtonForeground);
   button_view_->SetTextColor(views::Button::STATE_DISABLED,
-                             ::ui::kColorLabelForeground);
+                             kColorActorUiHandoffButtonForeground);
   button_view_->SetImageModel(views::Button::STATE_NORMAL, icon);
   button_view_->SetProperty(views::kElementIdentifierKey,
                             kHandoffButtonElementId);
@@ -373,10 +373,9 @@ gfx::Rect HandoffButtonController::GetHandoffButtonBounds() {
       anchor_bounds.x() + (anchor_bounds.width() - preferred_size.width()) / 2;
 
   // Calculate the Y coordinate based on tab strip visibility.
-  bool is_tab_strip_visible =
-      tab_interface_
-          ? tab_interface_->GetBrowserWindowInterface()->IsTabStripVisible()
-          : false;
+  BrowserWindowInterface* bwi =
+      tab_interface_ ? tab_interface_->GetBrowserWindowInterface() : nullptr;
+  bool is_tab_strip_visible = bwi && bwi->IsTabStripVisible();
 
   const int y =
       is_tab_strip_visible
@@ -424,11 +423,13 @@ void HandoffButtonController::OnButtonPressed() {
       tab_controller->SetActorTaskPaused();
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
       BrowserWindowInterface* bwi = tab_interface_->GetBrowserWindowInterface();
-      auto* glic_service =
-          glic::GlicKeyedServiceFactory::GetGlicKeyedService(bwi->GetProfile());
-      if (glic_service) {
-        glic_service->ToggleUI(bwi, /*prevent_close=*/true,
+      if (bwi) {
+        auto* glic_service = glic::GlicKeyedServiceFactory::GetGlicKeyedService(
+            bwi->GetProfile());
+        if (glic_service) {
+          glic_service->ShowUI(bwi,
                                glic::mojom::InvocationSource::kHandoffButton);
+        }
       }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     } else {

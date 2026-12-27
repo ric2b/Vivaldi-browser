@@ -44,7 +44,7 @@ using DownloadCallback =
 using OnDownloadReportCallback =
     base::RepeatingCallback<void(DownloadReport report)>;
 
-constexpr base::win::i18n::LanguageSelector::LangToOffset
+constexpr base::i18n::LanguageSelector::LangToOffset
     kLanguageOffsetPairs[] = {
 #define HANDLE_LANGUAGE(l_, o_) {L## #l_, o_},
         DO_LANGUAGES

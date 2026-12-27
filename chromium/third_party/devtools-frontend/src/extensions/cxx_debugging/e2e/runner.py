@@ -3,6 +3,13 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+# /// script
+# requires-python = '>=3.11,<3.12'
+# dependencies = [
+#   'pyyaml==5.4.1+chromium.1'
+# ]
+# ///
+
 import argparse
 from collections import Counter
 import http.server
@@ -133,6 +140,7 @@ class Test(object):
             f'-fdebug-prefix-map={os.path.dirname(self.source_file)}/='
         ]
         self.flags = [f + extra_flag for f in test_data['flags']]
+        self.test_flags = test_data['flags']
 
         input_basename, _ = os.path.splitext(self.source_file)
         output_file_name = input_basename + '__' + Test.__replace_special_characters(
@@ -280,10 +288,8 @@ class Compile(RunnerCommand):
         ninja(build_root, 'test_suite', verbose)
 
     def build_driver(self, build_root, verbose):
-        tsc = repo_path('//node_modules/typescript/bin/tsc')
+        tsc = repo_path('//third_party/typescript/typescript.py')
         run_process(sys.executable,
-                    NODE,
-                    '--output',
                     tsc,
                     '-p',
                     repo_path('//extensions/cxx_debugging/e2e'),
@@ -335,7 +341,7 @@ class Init(RunnerCommand):
         for idx, output_file in enumerate(test.output_files):
             tests.append({
                 "name":
-                f"{test.name} ({' '.join(test.flags[idx])})",
+                f"{test.name} ({' '.join(test.test_flags[idx])})",
                 "test":
                 os.path.relpath(
                     os.path.join(test.output_directory, output_file),
@@ -396,10 +402,12 @@ class Init(RunnerCommand):
             'slow':
             15000,
             'timeout':
-            0 if options.debug else 120000
+            0 if options.debug else 120000,
+            'retries':
+            4
         }
         with open(repo_path(test_suite_dir, '.mocharc.js'), 'w') as mocharc:
-            mocharc.write('module.exports = {};'.format(
+            mocharc.write('export default {};'.format(
                 json.dumps(mocha_spec, indent=2)))
 
         with open(repo_path(test_suite_dir, 'tests.json'), 'w') as tests_file:
@@ -420,7 +428,13 @@ class Init(RunnerCommand):
             repo_path(options.build_root,
                       get_artifact_dir('devtools-frontend'), 'gen',
                       'cxx_debugging'))
-
+        create_symlink(repo_path('//node_modules'),
+                       repo_path(options.build_root, 'node_modules'))
+        create_symlink(
+            repo_path(options.build_root,
+                      get_artifact_dir('devtools-frontend'), 'gen', 'test'),
+            repo_path(options.build_root,
+                      'extensions/cxx_debugging/e2e/node_modules/test'))
 
 class Inspect(Init):
     Command = 'inspect'

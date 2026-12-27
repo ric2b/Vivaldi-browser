@@ -21,6 +21,7 @@
 #import "base/trace_event/trace_log.h"
 #import "base/tracing/perfetto_platform.h"
 #import "components/tracing/common/tracing_switches.h"
+#import "ios/chrome/browser/tracing/test_utils.h"
 #import "services/tracing/public/cpp/background_tracing/trace_report_database.h"
 #import "services/tracing/public/cpp/background_tracing/tracing_scenario.h"
 #import "services/tracing/public/cpp/perfetto/perfetto_data_source_names.h"
@@ -53,23 +54,22 @@ class IOSTracingControllerTest : public PlatformTest {
  protected:
   void SetUp() override {
     PlatformTest::SetUp();
-    IOSTracingController::MaybeCreateInstanceForTesting();
-    IOSTracingController::GetInstance().InitializeForTesting();
+    tracing_controller_ = std::make_unique<IOSTracingControllerForTesting>();
   }
 
   void TearDown() override {
-    IOSTracingController::GetInstance().ResetForTesting();
+    tracing_controller_.reset();
     PlatformTest::TearDown();
   }
 
   bool IsRecordingAllowed(IOSTracingController& instance,
-                          bool privacy_filter_enabled,
                           base::TimeTicks scenario_start_time) {
-    return instance.IsRecordingAllowed(privacy_filter_enabled,
+    return instance.IsRecordingAllowed(/*is_local_scenario=*/false,
                                        scenario_start_time);
   }
 
   base::test::TaskEnvironment task_environment_;
+  std::unique_ptr<IOSTracingControllerForTesting> tracing_controller_;
 };
 
 // Tests that the manager successfully creates the standard developer
@@ -133,13 +133,10 @@ TEST_F(IOSTracingControllerTest, StartupTraceRecording) {
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
       switches::kTraceStartupFormat, "proto");
 
-  // Reset the config to pick up the new command line switches.
-  tracing::TraceStartupConfig::ResetForTesting();
-
-  // Reset and re-initialize to restart startup tracing.
-  IOSTracingController::GetInstance().ResetForTesting();
-  base::ThreadPoolInstance::Get()->FlushForTesting();
-  IOSTracingController::GetInstance().InitializeForTesting();
+  // Reset and recreate the controller with the new command line switches.
+  tracing_controller_.reset();
+  tracing_controller_ = std::make_unique<IOSTracingControllerForTesting>(
+      *scoped_command_line.GetProcessCommandLine());
 
   // Wait for the background tracer to start blocking and actually begin
   // tracing.
@@ -346,26 +343,16 @@ TEST_F(IOSTracingControllerTest, IsRecordingAllowedOTRProtection) {
 
   base::TimeTicks now = base::TimeTicks::Now();
 
-  // 1. Without privacy filter enabled, recording is always allowed.
-  EXPECT_TRUE(
-      IsRecordingAllowed(instance, /*privacy_filter_enabled=*/false, now));
+  // 1. If no incognito session was ever launched, recording is allowed.
+  EXPECT_TRUE(IsRecordingAllowed(instance, now));
 
-  // 2. With privacy filter enabled:
-  // - If no incognito session was ever launched, recording is allowed.
-  EXPECT_TRUE(
-      IsRecordingAllowed(instance, /*privacy_filter_enabled=*/true, now));
-
-  // - If an incognito session was launched AFTER the tracing session started
-  // (session <= incognito),
-  //   recording is blocked.
+  // 2. If an incognito session was launched AFTER the tracing session started
+  // (session <= incognito), recording is blocked.
   instance.SetLatestIncognitoLaunchedForTesting(now + base::Seconds(5));
-  EXPECT_FALSE(
-      IsRecordingAllowed(instance, /*privacy_filter_enabled=*/true, now));
+  EXPECT_FALSE(IsRecordingAllowed(instance, now));
 
-  // - If an incognito session was launched BEFORE the tracing session started
-  // (session > incognito),
-  //   recording is allowed again.
+  // 3. If an incognito session was launched BEFORE the tracing session started
+  // (session > incognito), recording is allowed again.
   instance.SetLatestIncognitoLaunchedForTesting(now - base::Seconds(5));
-  EXPECT_TRUE(
-      IsRecordingAllowed(instance, /*privacy_filter_enabled=*/true, now));
+  EXPECT_TRUE(IsRecordingAllowed(instance, now));
 }

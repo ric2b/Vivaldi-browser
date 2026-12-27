@@ -770,7 +770,12 @@ const markerTypeGuards = [
   isSoftNavigationStart,
 ];
 
-export const MarkerName = [
+export type MarkerEventName = Name.MARK_DOM_CONTENT|Name.MARK_LOAD|Name.MARK_FIRST_PAINT|Name.MARK_FCP|
+                              Name.MARK_SOFT_FCP|Name.MARK_LCP_CANDIDATE|
+                              Name.MARK_LCP_CANDIDATE_FOR_SOFT_NAVIGATION|Name.NAVIGATION_START|
+                              Name.SOFT_NAVIGATION_START;
+
+export const MarkerName: readonly MarkerEventName[] = [
   Name.MARK_DOM_CONTENT,
   Name.MARK_LOAD,
   Name.MARK_FIRST_PAINT,
@@ -780,10 +785,10 @@ export const MarkerName = [
   Name.MARK_LCP_CANDIDATE_FOR_SOFT_NAVIGATION,
   Name.NAVIGATION_START,
   Name.SOFT_NAVIGATION_START,
-] as const;
+];
 
 export interface MarkerEvent extends Event {
-  name: typeof MarkerName[number];
+  name: MarkerEventName;
 }
 
 export function isMarkerEvent(event: Event): event is MarkerEvent {
@@ -2623,8 +2628,8 @@ export function isUpdateLayer(event: Event): event is UpdateLayer {
   return event.name === Name.UPDATE_LAYER;
 }
 
-export interface DisplayItemListSnapshot extends Event {
-  name: Name.DISPLAY_ITEM_LIST_SNAPSHOT;
+export interface LegacyDisplayItemListSnapshot extends Event {
+  name: Name.LEGACY_DISPLAY_ITEM_LIST_SNAPSHOT;
   ph: Phase.OBJECT_SNAPSHOT;
   id2: {
     local?: string,
@@ -2633,14 +2638,29 @@ export interface DisplayItemListSnapshot extends Event {
     snapshot: {
       skp64: string,
       params?: {
-
         layer_rect: [number, number, number, number],
       },
     },
   };
 }
+
+export interface InstantDisplayItemListSnapshot extends Instant {
+  name: Name.DISPLAY_ITEM_LIST_SNAPSHOT;
+  args: Args&{
+    snapshot: {
+      skp64: string,
+      params?: {
+        layer_rect: [number, number, number, number],
+      },
+    },
+  };
+}
+
+export type DisplayItemListSnapshot = LegacyDisplayItemListSnapshot|InstantDisplayItemListSnapshot;
+
 export function isDisplayListItemListSnapshot(event: Event): event is DisplayItemListSnapshot {
-  return event.name === Name.DISPLAY_ITEM_LIST_SNAPSHOT;
+  return (event.name === Name.LEGACY_DISPLAY_ITEM_LIST_SNAPSHOT && event.ph === Phase.OBJECT_SNAPSHOT) ||
+      (event.name === Name.DISPLAY_ITEM_LIST_SNAPSHOT && event.ph === Phase.INSTANT);
 }
 
 export interface LayerTreeHostImplSnapshot extends Event {
@@ -3241,7 +3261,8 @@ export const enum Name {
   LAZY_PIXEL_REF = 'LazyPixelRef',
   LAYER_TREE_HOST_IMPL_SNAPSHOT = 'cc::LayerTreeHostImpl',
   PICTURE_SNAPSHOT = 'cc::Picture',
-  DISPLAY_ITEM_LIST_SNAPSHOT = 'cc::DisplayItemList',
+  LEGACY_DISPLAY_ITEM_LIST_SNAPSHOT = 'cc::DisplayItemList',
+  DISPLAY_ITEM_LIST_SNAPSHOT = 'cc::DisplayItemList:snapshot',
   INPUT_LATENCY_MOUSE_MOVE = 'InputLatency::MouseMove',
   INPUT_LATENCY_MOUSE_WHEEL = 'InputLatency::MouseWheel',
   IMPL_SIDE_FLING = 'InputHandlerProxy::HandleGestureFling::started',
@@ -3275,6 +3296,42 @@ export const Categories = {
   Console: 'blink.console',
   UserTiming: 'blink.user_timing',
   Loading: 'loading',
+} as const;
+
+export const DefaultCategories = [
+  'blink.console',
+  'blink.user_timing',
+  'loading',
+  'devtools.timeline',
+  'disabled-by-default-devtools.target-rundown',
+  'disabled-by-default-devtools.timeline.frame',
+  'disabled-by-default-devtools.timeline.stack',
+  'disabled-by-default-devtools.timeline',
+  'disabled-by-default-devtools.v8-source-rundown-sources',
+  'disabled-by-default-devtools.v8-source-rundown',
+  'disabled-by-default-layout_shift.debug',
+  'disabled-by-default-v8.inspector',
+  'disabled-by-default-v8.cpu_profiler.hires',
+  'disabled-by-default-lighthouse',
+  'v8.execute',
+  'v8',
+  'cppgc',
+  'navigation,rail',
+] as const;
+
+export const OptionalCategories = {
+  JsSampling: ['disabled-by-default-v8.cpu_profiler'],
+  InvalidationTracking: ['disabled-by-default-devtools.timeline.invalidationTracking'],
+  AdvancedPaint: [
+    'disabled-by-default-devtools.timeline.layers',
+    'disabled-by-default-devtools.timeline.picture',
+    'disabled-by-default-blink.graphics_context_annotations',
+  ],
+  Screenshot: ['disabled-by-default-devtools.screenshot'],
+  CssSelectorStats: [
+    'disabled-by-default-blink.debug',
+    'disabled-by-default-devtools.timeline.invalidationTracking',
+  ],
 } as const;
 
 /**

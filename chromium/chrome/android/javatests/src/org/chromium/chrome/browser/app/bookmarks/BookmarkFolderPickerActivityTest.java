@@ -10,6 +10,7 @@ import static androidx.test.espresso.matcher.ViewMatchers.hasDescendant;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -37,11 +38,16 @@ import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.Feature;
+import org.chromium.base.test.util.Features.DisableFeatures;
+import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.R;
+import org.chromium.chrome.browser.bookmarks.BookmarkFolderPickerMetrics.BookmarkFolderPickerOutcome;
 import org.chromium.chrome.browser.bookmarks.BookmarkManagerOpener;
 import org.chromium.chrome.browser.bookmarks.BookmarkManagerOpenerImpl;
 import org.chromium.chrome.browser.bookmarks.BookmarkModel;
 import org.chromium.chrome.browser.bookmarks.BookmarkModelObserver;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
@@ -114,6 +120,12 @@ public class BookmarkFolderPickerActivityTest {
     @MediumTest
     @Feature({"Bookmark"})
     public void testMoveBookmark() throws ExecutionException, TimeoutException, Exception {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "Bookmarks.FolderPicker.Outcome", BookmarkFolderPickerOutcome.MOVED)
+                        .build();
+
         BookmarkId bookmark =
                 addBookmark(mMobileFolderId, 0, "bookmark", new GURL("https://google.com"));
         BookmarkId folder = addFolder(mMobileFolderId, 1, "folder");
@@ -122,8 +134,8 @@ public class BookmarkFolderPickerActivityTest {
 
         ThreadUtils.runOnUiThreadBlocking(() -> mBookmarkModel.addObserver(mBookmarkModelObserver));
 
-        onView(withText("Mobile bookmarks")).perform(click());
-        onView(withText("folder")).perform(click());
+        onView(withText(startsWith("Mobile bookmarks"))).perform(click());
+        onView(withText(startsWith("folder"))).perform(click());
         onView(withText("Move here")).perform(click());
 
         BookmarkItem oldParent = getBookmarkItem(mMobileFolderId);
@@ -132,6 +144,7 @@ public class BookmarkFolderPickerActivityTest {
         verifyNoMoreInteractions(mBookmarkModelObserver);
 
         CriteriaHelper.pollUiThread(() -> mActivity.isFinishing());
+        histogramWatcher.assertExpected();
     }
 
     @Test
@@ -139,6 +152,12 @@ public class BookmarkFolderPickerActivityTest {
     @Feature({"Bookmark"})
     public void testMoveBookmarkToReadingList()
             throws ExecutionException, TimeoutException, Exception {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "Bookmarks.FolderPicker.Outcome", BookmarkFolderPickerOutcome.MOVED)
+                        .build();
+
         String title = "bookmark";
         GURL url = new GURL("https://google.com");
 
@@ -148,8 +167,10 @@ public class BookmarkFolderPickerActivityTest {
         ThreadUtils.runOnUiThreadBlocking(() -> mBookmarkModel.addObserver(mBookmarkModelObserver));
 
         onView(withId(R.id.folder_recycler_view))
-                .perform(RecyclerViewActions.scrollTo(hasDescendant(withText("Reading list"))));
-        onView(withText("Reading list")).perform(click());
+                .perform(
+                        RecyclerViewActions.scrollTo(
+                                hasDescendant(withText(startsWith("Reading list")))));
+        onView(withText(startsWith("Reading list"))).perform(click());
         onView(withText("Move here")).perform(click());
 
         BookmarkItem oldParent = getBookmarkItem(mMobileFolderId);
@@ -158,13 +179,22 @@ public class BookmarkFolderPickerActivityTest {
         verifyNoMoreInteractions(mBookmarkModelObserver);
 
         CriteriaHelper.pollUiThread(() -> mActivity.isFinishing());
+        histogramWatcher.assertExpected();
     }
 
     @Test
     @MediumTest
     @Feature({"Bookmark"})
+    @DisableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_DIALOG)
     public void testCancelButton()
             throws ExecutionException, TimeoutException, InterruptedException {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "Bookmarks.FolderPicker.Outcome",
+                                BookmarkFolderPickerOutcome.CLOSED)
+                        .build();
+
         BookmarkId bookmark =
                 addBookmark(mMobileFolderId, 0, "bookmark", new GURL("https://google.com"));
         startFolderPickerActivity(bookmark);
@@ -172,6 +202,30 @@ public class BookmarkFolderPickerActivityTest {
         onView(withText("Cancel")).perform(click());
 
         CriteriaHelper.pollUiThread(() -> mActivity.isFinishing());
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    @MediumTest
+    @Feature({"Bookmark"})
+    @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_DIALOG)
+    public void testCloseButton_Desktop()
+            throws ExecutionException, TimeoutException, InterruptedException {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "Bookmarks.FolderPicker.Outcome",
+                                BookmarkFolderPickerOutcome.CLOSED)
+                        .build();
+
+        BookmarkId bookmark =
+                addBookmark(mMobileFolderId, 0, "bookmark", new GURL("https://google.com"));
+        startFolderPickerActivity(bookmark);
+
+        onView(withId(R.id.close_button)).perform(click());
+
+        CriteriaHelper.pollUiThread(() -> mActivity.isFinishing());
+        histogramWatcher.assertExpected();
     }
 
     private BookmarkItem getBookmarkItem(BookmarkId bookmarkId) throws ExecutionException {

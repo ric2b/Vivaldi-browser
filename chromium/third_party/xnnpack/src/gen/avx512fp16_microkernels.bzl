@@ -6,6 +6,10 @@
 #
 
 PROD_AVX512FP16_MICROKERNEL_SRCS = [
+    "src/f16-dwconv/gen/f16-dwconv-3p32c-minmax-avx512fp16.c",
+    "src/f16-dwconv/gen/f16-dwconv-4p32c-minmax-avx512fp16.c",
+    "src/f16-dwconv/gen/f16-dwconv-9p32c-minmax-avx512fp16.c",
+    "src/f16-dwconv/gen/f16-dwconv-25p32c-minmax-avx512fp16-acc2.c",
     "src/f16-gemm/gen/f16-gemm-1x32-minmax-avx512fp16-broadcast.c",
     "src/f16-gemm/gen/f16-gemm-8x32-minmax-avx512fp16-broadcast.c",
     "src/f16-igemm/gen/f16-igemm-1x32-minmax-avx512fp16-broadcast.c",
@@ -33,12 +37,16 @@ PROD_AVX512FP16_MICROKERNEL_SRCS = [
     "src/f16-vbinary/gen/f16-vsqrdiffc-avx512fp16-u64.c",
     "src/f16-vbinary/gen/f16-vsub-avx512fp16-u64.c",
     "src/f16-vbinary/gen/f16-vsubc-avx512fp16-u64.c",
+    "src/f16-vcos/gen/f16-vcos-avx512fp16-poly-3.c",
     "src/f16-vexp/gen/f16-vexp-avx512fp16-poly-3.c",
     "src/f16-vlog/gen/f16-vlog-avx512fp16-rational-1-3-div.c",
+    "src/f16-vsin/gen/f16-vsin-avx512fp16-poly-3.c",
     "src/f16-vtanh/gen/f16-vtanh-avx512fp16-rational-5-4-div.c",
 ]
 
 NON_PROD_AVX512FP16_MICROKERNEL_SRCS = [
+    "src/f16-dwconv/gen/f16-dwconv-9p32c-minmax-avx512fp16-acc2.c",
+    "src/f16-dwconv/gen/f16-dwconv-25p32c-minmax-avx512fp16.c",
     "src/f16-gemm/gen/f16-gemm-1x64-minmax-avx512fp16-broadcast.c",
     "src/f16-gemm/gen/f16-gemm-4x32-minmax-avx512fp16-broadcast.c",
     "src/f16-gemm/gen/f16-gemm-4x64-minmax-avx512fp16-broadcast.c",

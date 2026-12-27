@@ -4,8 +4,11 @@
 
 #import "chrome/browser/ui/views/frame/browser_native_widget_mac.h"
 
+#include <array>
+
 #import "base/apple/foundation_util.h"
 #include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
@@ -23,12 +26,16 @@
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #import "chrome/browser/ui/cocoa/browser_window_command_handler.h"
 #import "chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.h"
 #import "chrome/browser/ui/cocoa/touchbar/browser_window_touch_bar_controller.h"
 #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
+#include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_metrics.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -36,6 +43,7 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/browser/ui/views/frame/glass_frame_service.h"
+#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/web_apps/frame_toolbar/web_app_frame_toolbar_utils.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/common/pref_names.h"
@@ -53,6 +61,7 @@
 #include "components/remote_cocoa/common/application.mojom.h"
 #include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
 #include "components/remote_cocoa/common/native_widget_ns_window_host.mojom.h"
+#include "components/viz/common/frame_timing_details.h"
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "ui/accessibility/platform/ax_platform_node.h"
 #include "ui/actions/actions.h"
@@ -61,6 +70,9 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/compositor/compositor.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/native_theme/native_theme.h"
 #import "ui/views/cocoa/native_widget_mac_ns_window_host.h"
 #include "ui/views/interaction/element_tracker_views.h"
@@ -75,7 +87,7 @@ AppShimHost* GetHostForBrowser(BrowserView* browser_view) {
   return shim_manager->GetHostForRemoteCocoaBrowser(browser_view->browser());
 }
 
-bool UsesRemoteCocoaApplicationHost(Browser* browser) {
+bool UsesRemoteCocoaApplicationHost(BrowserWindowInterface* browser) {
   auto* const shim_manager = apps::AppShimManager::Get();
   return shim_manager && shim_manager->BrowserUsesRemoteCocoa(browser);
 }
@@ -98,19 +110,36 @@ bool ShouldHandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
 }
 
 double GetGlassFrameTintOpacity(bool is_dark_mode, bool is_vertical_tabs) {
-  double opacity_value = is_dark_mode
-                             ? features::kGlassTintOpacityForDarkMode.Get()
-                             : features::kGlassTintOpacityForLightMode.Get();
+  // Default opacities mapped by [is_vertical_tabs][is_dark_mode]:
+  // Values updated after discussion with UX.
+  static constexpr std::array<std::array<double, 2>, 2> kDefaultOpacities = {{
+      {0.55, 0.80},  // Horizontal: light, dark
+      {0.65, 0.80},  // Vertical: light, dark
+  }};
 
-  constexpr double kLiquidGlassOpacityLightMode = 0.55;
-  constexpr double kLiquidGlassOpacityDarkMode = 0.80;
-
-  double opacity = opacity_value >= 0.0
-                       ? opacity_value
-                       : (is_dark_mode ? kLiquidGlassOpacityDarkMode
-                                       : kLiquidGlassOpacityLightMode);
-
+  const double opacity = kDefaultOpacities[is_vertical_tabs][is_dark_mode];
   return std::clamp(opacity, 0.0, 1.0);
+}
+
+bool IsCommandTriggeredFromMacMenu(NSInteger parent_menu_tag, int command_id) {
+  NSEvent* current_event = [NSApp currentEvent];
+  const bool is_mouse_click =
+      current_event && (current_event.type == NSEventTypeLeftMouseUp ||
+                        current_event.type == NSEventTypeLeftMouseDown);
+
+  NSMenuItem* parent_item = [[NSApp mainMenu] itemWithTag:parent_menu_tag];
+  NSMenuItem* command_item = [[parent_item submenu] itemWithTag:command_id];
+  const bool is_menu_item_focused =
+      command_item && [command_item isHighlighted];
+
+  return is_mouse_click || is_menu_item_focused;
+}
+
+// Returns the corner padding used to extend the glass frame region past the
+// vertical tab strip corners to ensure the toolbar and window material corner
+// radii meet at the tangent point without visual gaps or overlap.
+int GetGlassCornerPadding() {
+  return GetLayoutConstant(LayoutConstant::kToolbarCornerRadius) * 2;
 }
 
 }  // namespace
@@ -128,6 +157,18 @@ API_AVAILABLE(macos(26.0))
 }
 @end
 
+@interface OpaqueFrameBackgroundView : NSView
+@end
+
+@implementation OpaqueFrameBackgroundView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+- (BOOL)isOpaque {
+  return YES;
+}
+@end
+
 // Bridge Obj-C class for WindowTouchBarDelegate and
 // BrowserWindowTouchBarController.
 @interface BrowserWindowTouchBarViewsDelegate
@@ -138,12 +179,13 @@ API_AVAILABLE(macos(26.0))
 @end
 
 @implementation BrowserWindowTouchBarViewsDelegate {
-  raw_ptr<Browser> _browser;
+  raw_ptr<BrowserWindowInterface> _browser;
   NSWindow* __weak _window;
   BrowserWindowTouchBarController* __strong _touchBarController;
 }
 
-- (instancetype)initWithBrowser:(Browser*)browser window:(NSWindow*)window {
+- (instancetype)initWithBrowser:(BrowserWindowInterface*)browser
+                         window:(NSWindow*)window {
   if ((self = [super init])) {
     _browser = browser;
     _window = window;
@@ -186,6 +228,16 @@ BrowserNativeWidgetMac::BrowserNativeWidgetMac(BrowserWidget* browser_widget,
           vertical_tab_strip_state_controller->RegisterOnModeChanged(
               base::BindRepeating(
                   &BrowserNativeWidgetMac::OnVerticalTabStripModeChanged,
+                  base::Unretained(this)));
+      vertical_tab_collapse_subscription_ =
+          vertical_tab_strip_state_controller->RegisterOnCollapseChanged(
+              base::BindRepeating(
+                  &BrowserNativeWidgetMac::OnVerticalTabStripCollapseChanged,
+                  base::Unretained(this)));
+      vertical_tab_resizing_subscription_ =
+          vertical_tab_strip_state_controller->RegisterOnResizingChanged(
+              base::BindRepeating(
+                  &BrowserNativeWidgetMac::OnVerticalTabStripResizingChanged,
                   base::Unretained(this)));
     }
   }
@@ -234,6 +286,60 @@ void BrowserNativeWidgetMac::GetWindowFrameTitlebarHeight(
   }
 }
 
+std::optional<int> BrowserNativeWidgetMac::GetGlassFrameHeight() const {
+  // If vertical tabs are being drawn, the glass effect view is not restricted
+  // vertically to top chrome (it spans full height).
+  if (!browser_view_ || browser_view_->ShouldDrawVerticalTabStrip()) {
+    return std::nullopt;
+  }
+
+  // Account for top window frame insets (e.g. native titlebar or caption area).
+  int height = 0;
+  if (browser_view_->browser_widget() &&
+      browser_view_->browser_widget()->GetFrameView()) {
+    height = browser_view_->browser_widget()->GetFrameView()->GetTopInset(true);
+  }
+  // The glass frame area covers the tab strip and toolbar plus a slight
+  // overlap into the web contents so the corner radii meet at the tangent point
+  // without visual overlap. It expands past the tabstrip to include the toolbar
+  // to prevent glass frame artifacts when one of the dimensions is too small.
+  const auto top_element_info = browser_view_->GetFrameElementInfo();
+  height += top_element_info.top_area_height();
+  height += top_element_info.toolbar_preferred_height;
+  return height;
+}
+
+std::optional<int> BrowserNativeWidgetMac::GetGlassFrameWidth() const {
+  // If vertical tabs are not being drawn (e.g. horizontal tab strip mode,
+  // popup/app windows, or window too narrow to render vertical tabs), the glass
+  // effect view spans the full window width without horizontal restriction.
+  if (!browser_view_ || !browser_view_->ShouldDrawVerticalTabStrip()) {
+    return std::nullopt;
+  }
+
+  const int corner_padding = GetGlassCornerPadding();
+  const int max_width =
+      VerticalTabStripRegionView::kUncollapsedMaxWidth + corner_padding;
+
+  auto* const controller =
+      tabs::VerticalTabStripStateController::From(browser_view_->browser());
+  CHECK(controller);
+
+  // While actively dragging either the window live resize handle or the
+  // vertical tab strip resize handle, expand the glass view to cover the
+  // maximum possible vertical tab strip width to avoid continuous resizing on
+  // every mouse movement.
+  if (is_window_live_resizing_ || controller->IsResizing()) {
+    return max_width;
+  }
+
+  const int width =
+      (controller->IsCollapsed() ? VerticalTabStripRegionView::kCollapsedWidth
+                                 : controller->GetUncollapsedWidth()) +
+      corner_padding;
+  return std::min(width, max_width);
+}
+
 void BrowserNativeWidgetMac::OnFocusWindowToolbar() {
   if (browser_view_) {
     chrome::ExecuteCommand(browser_view_->browser(), IDC_FOCUS_TOOLBAR);
@@ -252,6 +358,18 @@ void BrowserNativeWidgetMac::OnWindowFullscreenTransitionComplete() {
   }
 }
 
+void BrowserNativeWidgetMac::OnWindowWillStartLiveResize() {
+  NativeWidgetMac::OnWindowWillStartLiveResize();
+  is_window_live_resizing_ = true;
+  UpdateBackgroundGeometry();
+}
+
+void BrowserNativeWidgetMac::OnWindowDidEndLiveResize() {
+  NativeWidgetMac::OnWindowDidEndLiveResize();
+  is_window_live_resizing_ = false;
+  UpdateBackgroundGeometry();
+}
+
 void BrowserNativeWidgetMac::OnWidgetDestroyed(views::Widget* widget) {
   widget->RemoveObserver(this);
   CHECK(browser_view_);
@@ -260,17 +378,31 @@ void BrowserNativeWidgetMac::OnWidgetDestroyed(views::Widget* widget) {
     chrome::RemoveCommandObserver(browser_view_->browser(), IDC_FORWARD, this);
   }
   touch_bar_delegate_ = nullptr;
-  background_view_ = nil;
+  if (glass_background_view_) {
+    [glass_background_view_ removeFromSuperview];
+    glass_background_view_ = nil;
+  }
+  if (tint_view_) {
+    [tint_view_ removeFromSuperview];
+    tint_view_ = nil;
+  }
+  if (opaque_background_view_) {
+    [opaque_background_view_ removeFromSuperview];
+    opaque_background_view_ = nil;
+  }
   browser_view_ = nullptr;
-  last_preferred_color_scheme_.reset();
   last_theme_color_.reset();
+  last_is_vertical_tabs_.reset();
+  last_is_glass_eligible_ = false;
+  glass_frame_service_subscription_ = {};
   NativeWidgetMac::OnWidgetDestroyed(widget);
 }
 
 void BrowserNativeWidgetMac::ValidateUserInterfaceItem(
     int32_t tag,
     remote_cocoa::mojom::ValidateUserInterfaceItemResult* result) {
-  Browser* const browser = browser_view_ ? browser_view_->browser() : nullptr;
+  BrowserWindowInterface* const browser =
+      browser_view_ ? browser_view_->browser() : nullptr;
   if (!browser || !chrome::SupportsCommand(browser, tag)) {
     result->enable = false;
     return;
@@ -296,7 +428,8 @@ void BrowserNativeWidgetMac::ValidateUserInterfaceItem(
       // Hide this menu option if the window is tabbed or is the devtools
       // window.
       result->new_hidden_state =
-          browser->is_type_normal() || browser->is_type_devtools();
+          browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
+          browser->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS;
       break;
     }
     case IDC_ROUTE_MEDIA: {
@@ -481,7 +614,7 @@ bool BrowserNativeWidgetMac::WillExecuteCommand(
     return false;
   }
 
-  Browser* const browser = browser_view_->browser();
+  BrowserWindowInterface* const browser = browser_view_->browser();
 
   if (is_before_first_responder) {
     // The specification for this private extensions API is incredibly vague.
@@ -501,8 +634,8 @@ bool BrowserNativeWidgetMac::WillExecuteCommand(
     // on macOS.
     input::NativeWebKeyboardEvent dummy_event(
         blink::WebInputEvent::Type::kKeyDown, 0, base::TimeTicks());
-    if (!browser->command_controller()->IsReservedCommandOrKey(command,
-                                                               dummy_event)) {
+    if (!chrome::BrowserCommandController::From(browser)
+             ->IsReservedCommandOrKey(command, dummy_event)) {
       return false;
     }
   }
@@ -519,7 +652,7 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
     return false;
   }
 
-  Browser* browser = browser_view_->browser();
+  BrowserWindowInterface* browser = browser_view_->browser();
 
   if (command == IDC_TOGGLE_VERTICAL_TABS) {
     if (auto* controller =
@@ -529,21 +662,10 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
           is_vertical, tabs::VerticalTabStripEntryPoint::kMacViewMenu);
     }
   } else if (command == IDC_TOGGLE_VERTICAL_TABS_COLLAPSE) {
-    NSEvent* current_event = [NSApp currentEvent];
     if (auto* controller =
             tabs::VerticalTabStripStateController::From(browser)) {
-      const bool is_mouse_click =
-          current_event && (current_event.type == NSEventTypeLeftMouseUp ||
-                            current_event.type == NSEventTypeLeftMouseDown);
-
-      NSMenuItem* view_menu_item =
-          [[NSApp mainMenu] itemWithTag:kMacViewMenuId];
-      NSMenuItem* collapse_item = [[view_menu_item submenu]
-          itemWithTag:IDC_TOGGLE_VERTICAL_TABS_COLLAPSE];
-      const bool is_menu_item_focused =
-          collapse_item && [collapse_item isHighlighted];
-
-      const bool is_view_menu = is_mouse_click || is_menu_item_focused;
+      const bool is_view_menu = IsCommandTriggeredFromMacMenu(
+          IDC_VIEW_MENU, IDC_TOGGLE_VERTICAL_TABS_COLLAPSE);
 
       if (is_view_menu) {
         if (controller->IsCollapsed()) {
@@ -562,6 +684,19 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
               "VerticalTabs_TabStrip_KeyboardShortcutToggleCollapsed"));
         }
       }
+    }
+  } else if (command == IDC_NEW_SPLIT_TAB) {
+    const bool is_tab_menu =
+        IsCommandTriggeredFromMacMenu(IDC_TAB_MENU, IDC_NEW_SPLIT_TAB);
+
+    split_tabs::SplitTabCreatedSource source =
+        is_tab_menu ? split_tabs::SplitTabCreatedSource::kMacMenuBar
+                    : split_tabs::SplitTabCreatedSource::kKeyboardShortcut;
+
+    if (!browser->tab_strip_model()->GetActiveTab()->IsSplit()) {
+      chrome::NewSplitTab(browser, split_tabs::SplitTabLayout::kSideBySide,
+                          source);
+      return true;
     }
   } else if (command == IDC_CLEAR_BROWSING_DATA) {
     views::ElementTrackerViews::GetInstance()->NotifyCustomEvent(
@@ -645,27 +780,32 @@ void BrowserNativeWidgetMac::OnWidgetInitDone() {
   if (!GetWidget()->HasObserver(this)) {
     GetWidget()->AddObserver(this);
   }
+  paint_as_active_subscription_ =
+      GetWidget()->RegisterPaintAsActiveChangedCallback(
+          base::BindRepeating(&BrowserNativeWidgetMac::UpdateBackgroundColor,
+                              base::Unretained(this)));
   // GlassFrameService is only available if glass frame is enabled.
   if (auto* const glass_frame_service = GlassFrameService::GetInstance()) {
     glass_frame_service_subscription_ =
         glass_frame_service->RegisterGlassFrameEligibilityChangedCallback(
             browser_view_->browser(),
-            base::BindRepeating(&BrowserNativeWidgetMac::UpdateBackground,
+            base::BindRepeating(&BrowserNativeWidgetMac::UpdateGlassEligibility,
                                 base::Unretained(this)));
-    UpdateBackground(
-        glass_frame_service->IsBrowserWindowEligible(browser_view_->browser()));
+    if (glass_frame_service->IsBrowserWindowEligible(
+            browser_view_->browser())) {
+      UpdateGlassEligibility(true);
+    }
   }
 }
 
 void BrowserNativeWidgetMac::OnWidgetThemeChanged(views::Widget* widget) {
   NativeWidgetMac::OnWidgetThemeChanged(widget);
-  if (features::IsGlassFrameEnabled()) {
-    UpdateBackground(IsBrowserWidgetEligible());
-  }
+  UpdateBackgroundColor();
 }
 
 void BrowserNativeWidgetMac::OnWindowDestroying(
     gfx::NativeWindow native_window) {
+  weak_ptr_factory_.InvalidateWeakPtrs();
   // Clear delegates set in CreateNSWindow() to prevent objects with a reference
   // to |window| attempting to validate commands by looking for a Browser*.
   NativeWidgetMacNSWindow* ns_window =
@@ -677,8 +817,7 @@ void BrowserNativeWidgetMac::OnWindowDestroying(
 void BrowserNativeWidgetMac::OnWidgetActivationChanged(views::Widget* widget,
                                                        bool active) {
   last_theme_color_.reset();
-  last_preferred_color_scheme_.reset();
-  UpdateBackground(IsBrowserWidgetEligible());
+  UpdateBackgroundColor();
 }
 
 void BrowserNativeWidgetMac::EnabledStateChangedForCommand(int id,
@@ -782,11 +921,55 @@ void BrowserNativeWidgetMac::AnnounceTextInInProcessWindow(
 void BrowserNativeWidgetMac::OnVerticalTabStripModeChanged(
     tabs::VerticalTabStripStateController* controller) {
   last_theme_color_.reset();
-  last_preferred_color_scheme_.reset();
-  UpdateBackground(IsBrowserWidgetEligible());
+  UpdateBackgroundGeometry();
+  UpdateBackgroundColor();
 }
 
-bool BrowserNativeWidgetMac::IsBrowserWidgetEligible() const {
+void BrowserNativeWidgetMac::OnVerticalTabStripCollapseChanged(
+    tabs::VerticalTabStripCollapseState state) {
+  UpdateBackgroundGeometry();
+}
+
+void BrowserNativeWidgetMac::OnVerticalTabStripResizingChanged(
+    bool is_resizing) {
+  UpdateBackgroundGeometry();
+}
+
+void BrowserNativeWidgetMac::RemoveGlassBackground(
+    const viz::FrameTimingDetails& frame_timing_details) {
+  if (last_is_glass_eligible_) {
+    return;
+  }
+
+  if (!GetNSWindowHost()) {
+    return;
+  }
+
+  NSWindow* const ns_window = GetNSWindowHost()->GetInProcessNSWindow();
+  if (!ns_window) {
+    return;
+  }
+
+  GetNSWindowHost()->SetLayerAndCompositorOpaque(true);
+  [ns_window setBackgroundColor:[NSColor windowBackgroundColor]];
+  [ns_window setOpaque:YES];
+  if (glass_background_view_) {
+    [glass_background_view_ removeFromSuperview];
+    glass_background_view_ = nil;
+  }
+  if (tint_view_) {
+    [tint_view_ removeFromSuperview];
+    tint_view_ = nil;
+  }
+  if (opaque_background_view_) {
+    [opaque_background_view_ removeFromSuperview];
+    opaque_background_view_ = nil;
+  }
+  last_theme_color_.reset();
+  last_is_vertical_tabs_.reset();
+}
+
+bool BrowserNativeWidgetMac::IsGlassEligible() const {
   if (auto* const glass_frame_service = GlassFrameService::GetInstance()) {
     if (auto* const browser = browser_view_->browser()) {
       return glass_frame_service->IsBrowserWindowEligible(browser);
@@ -795,73 +978,53 @@ bool BrowserNativeWidgetMac::IsBrowserWidgetEligible() const {
   return false;
 }
 
-void BrowserNativeWidgetMac::UpdateBackground(bool is_eligible) {
+void BrowserNativeWidgetMac::UpdateGlassEligibility(bool is_glass_eligible) {
+  if (!GetNSWindowHost()) {
+    return;
+  }
+
   NSWindow* const ns_window = GetNSWindowHost()->GetInProcessNSWindow();
   if (!ns_window) {
     return;
   }
 
-  [ns_window setOpaque:!is_eligible];
-
-  if (!is_eligible) {
-    if (background_view_) {
-      [ns_window setBackgroundColor:[NSColor windowBackgroundColor]];
-      [background_view_ removeFromSuperview];
-      background_view_ = nil;
-    }
-    if (tint_view_) {
-      [tint_view_ removeFromSuperview];
-      tint_view_ = nil;
-    }
-    last_preferred_color_scheme_.reset();
-    last_theme_color_.reset();
+  if (last_is_glass_eligible_ == is_glass_eligible) {
     return;
   }
 
-  const ui::NativeTheme::PreferredColorScheme color_scheme =
-      browser_view_->GetNativeTheme()->preferred_color_scheme();
-  const bool is_active = GetWidget()->IsActive();
-  const SkColor theme_color = browser_view_->GetColorProvider()->GetColor(
-      is_active ? ui::kColorFrameActive : ui::kColorFrameInactive);
+  last_is_glass_eligible_ = is_glass_eligible;
+  weak_ptr_factory_.InvalidateWeakPtrs();
 
-  // Avoid updating the background view if the theme colors haven't changed.
-  if (background_view_ && last_preferred_color_scheme_ == color_scheme &&
-      last_theme_color_ == theme_color) {
+  if (!is_glass_eligible) {
+    // While waiting for the opaque frame to present, update the underlying view
+    // background to the inactive theme color.
+    UpdateBackgroundColor();
+
+    // Defer tearing down the glass views and switching the window/compositor
+    // to opaque until the compositor presents the newly-painted opaque frame.
+    // This avoids a white flash during the transition.
+    auto* const compositor = GetWidget()->GetCompositor();
+    CHECK(compositor);
+    compositor->RequestSuccessfulPresentationTimeForNextFrame(
+        base::BindOnce(&BrowserNativeWidgetMac::RemoveGlassBackground,
+                       weak_ptr_factory_.GetWeakPtr()));
     return;
   }
 
-  last_preferred_color_scheme_ = color_scheme;
-  last_theme_color_ = theme_color;
+  if (@available(macOS 26.0, *)) {
+    GetNSWindowHost()->SetLayerAndCompositorOpaque(false);
+    [ns_window setOpaque:NO];
 
-  bool is_vertical_tabs = false;
-  if (auto* controller = tabs::VerticalTabStripStateController::From(
-          browser_view_->browser())) {
-    is_vertical_tabs = controller->ShouldDisplayVerticalTabs();
-  }
+    // A completely transparent background ([NSColor clearColor]) causes AppKit
+    // to continuously invalidate the window surface, resulting in high CPU
+    // and energy usage. Using an almost-transparent color (alpha 0.001) avoids
+    // this performance issue while remaining visually indistinguishable.
+    [ns_window setBackgroundColor:[[NSColor windowBackgroundColor]
+                                      colorWithAlphaComponent:0.001]];
 
-  const CGFloat r = SkColorGetR(theme_color) / 255.0;
-  const CGFloat g = SkColorGetG(theme_color) / 255.0;
-  const CGFloat b = SkColorGetB(theme_color) / 255.0;
-  const CGFloat a =
-      GetGlassFrameTintOpacity(last_preferred_color_scheme_ ==
-                                   ui::NativeTheme::PreferredColorScheme::kDark,
-                               is_vertical_tabs);
+    if (!glass_background_view_) {
+      NSView* const content_view = [ns_window contentView];
 
-  // A completely transparent background ([NSColor clearColor]) causes AppKit
-  // to continuously invalidate the window surface, resulting in high CPU
-  // and energy usage. Using an almost-transparent color (alpha 0.001) avoids
-  // this performance issue while remaining visually indistinguishable.
-  [ns_window setBackgroundColor:[[NSColor windowBackgroundColor]
-                                    colorWithAlphaComponent:0.001]];
-
-  if (tint_view_) {
-    tint_view_.layer.backgroundColor =
-        [NSColor colorWithSRGBRed:r green:g blue:b alpha:a].CGColor;
-  } else {
-    DCHECK(!background_view_);
-    NSView* const content_view = [ns_window contentView];
-
-    if (@available(macOS 26.0, *)) {
       NSGlassEffectView* const glass_view =
           [[GlassFrameBackgroundView alloc] initWithFrame:content_view.bounds];
       glass_view.wantsLayer = YES;
@@ -873,16 +1036,141 @@ void BrowserNativeWidgetMac::UpdateBackground(bool is_eligible) {
       NSView* tint_view = [[NSView alloc] initWithFrame:glass_view.bounds];
       tint_view.wantsLayer = YES;
       tint_view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-      tint_view.layer.backgroundColor =
-          [NSColor colorWithSRGBRed:r green:g blue:b alpha:a].CGColor;
 
       tint_view_ = tint_view;
       [glass_view addSubview:tint_view_];
 
-      background_view_ = glass_view;
-      [content_view addSubview:background_view_
+      glass_background_view_ = glass_view;
+      [content_view addSubview:glass_background_view_
                     positioned:NSWindowBelow
                     relativeTo:nil];
+
+      NSView* opaque_view =
+          [[OpaqueFrameBackgroundView alloc] initWithFrame:content_view.bounds];
+      opaque_view.identifier =
+          remote_cocoa::kOpaqueFrameBackgroundViewIdentifier;
+      opaque_view.wantsLayer = YES;
+      opaque_view.layer.opaque = YES;
+      opaque_background_view_ = opaque_view;
+      [content_view addSubview:opaque_background_view_
+                    positioned:NSWindowBelow
+                    relativeTo:glass_background_view_];
     }
+
+    UpdateBackgroundGeometry();
+    UpdateBackgroundColor();
+  }
+}
+
+void BrowserNativeWidgetMac::UpdateBackgroundGeometry() {
+  if (!glass_background_view_ || !GetNSWindowHost()) {
+    return;
+  }
+
+  NSWindow* const ns_window = GetNSWindowHost()->GetInProcessNSWindow();
+  if (!ns_window) {
+    return;
+  }
+
+  NSView* const content_view = [ns_window contentView];
+
+  const int content_width = static_cast<int>(content_view.bounds.size.width);
+  const int content_height = static_cast<int>(content_view.bounds.size.height);
+
+  const std::optional<int> target_width = GetGlassFrameWidth();
+  const std::optional<int> target_height = GetGlassFrameHeight();
+
+  int glass_x = 0;
+  int glass_y = 0;
+  int glass_width = content_width;
+  int glass_height = content_height;
+  NSAutoresizingMaskOptions mask = 0;
+
+  if (!target_width.has_value()) {
+    mask |= NSViewWidthSizable;
+  } else {
+    glass_width = *target_width;
+    glass_x = base::i18n::IsRTL() ? (content_width - glass_width) : 0;
+    mask |= base::i18n::IsRTL() ? NSViewMinXMargin : NSViewMaxXMargin;
+  }
+
+  if (!target_height.has_value()) {
+    mask |= NSViewHeightSizable;
+  } else {
+    glass_height = *target_height;
+    glass_y = content_height - glass_height;
+    mask |= NSViewMinYMargin;
+  }
+
+  const NSRect glass_frame =
+      NSMakeRect(glass_x, glass_y, glass_width, glass_height);
+
+  glass_background_view_.frame = glass_frame;
+  glass_background_view_.autoresizingMask = mask;
+  if (tint_view_) {
+    tint_view_.frame = glass_background_view_.bounds;
+  }
+
+  if (opaque_background_view_) {
+    int opaque_x = 0;
+    int opaque_y = 0;
+    int opaque_width = content_width;
+    int opaque_height = content_height;
+    NSAutoresizingMaskOptions opaque_mask = 0;
+
+    // Compute the bounds for the opaque view which is basically covers
+    // the remaining portion of the window that isn't occupied by glass.
+    // Unlike glass view, opaque view must resize in both directions.
+    if (target_width.has_value()) {
+      opaque_width = std::max(0, content_width - glass_width);
+      opaque_x = base::i18n::IsRTL() ? 0 : glass_width;
+      opaque_mask = NSViewWidthSizable | NSViewHeightSizable;
+    }
+
+    if (target_height.has_value()) {
+      opaque_height = std::max(0, content_height - glass_height);
+      opaque_y = 0;
+      opaque_mask = NSViewWidthSizable | NSViewHeightSizable;
+    }
+
+    opaque_background_view_.frame =
+        NSMakeRect(opaque_x, opaque_y, opaque_width, opaque_height);
+    opaque_background_view_.autoresizingMask = opaque_mask;
+  }
+}
+
+void BrowserNativeWidgetMac::UpdateBackgroundColor() {
+  if (!tint_view_ || !browser_view_) {
+    return;
+  }
+
+  const bool is_active = GetWidget()->ShouldPaintAsActive();
+  const SkColor theme_color = browser_view_->GetColorProvider()->GetColor(
+      is_active ? ui::kColorFrameActive : ui::kColorFrameInactive);
+
+  bool is_vertical_tabs = browser_view_->ShouldDrawVerticalTabStrip();
+
+  // Avoid updating the background view if the theme colors and the tab strip
+  // orientation have not changed.
+  if (last_theme_color_ == theme_color &&
+      last_is_vertical_tabs_ == is_vertical_tabs) {
+    return;
+  }
+
+  last_theme_color_ = theme_color;
+  last_is_vertical_tabs_ = is_vertical_tabs;
+
+  const CGFloat r = SkColorGetR(theme_color) / 255.0;
+  const CGFloat g = SkColorGetG(theme_color) / 255.0;
+  const CGFloat b = SkColorGetB(theme_color) / 255.0;
+  const CGFloat a = GetGlassFrameTintOpacity(color_utils::IsDark(theme_color),
+                                             is_vertical_tabs);
+
+  tint_view_.layer.backgroundColor =
+      [NSColor colorWithSRGBRed:r green:g blue:b alpha:a].CGColor;
+
+  if (opaque_background_view_) {
+    opaque_background_view_.layer.backgroundColor =
+        [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0].CGColor;
   }
 }

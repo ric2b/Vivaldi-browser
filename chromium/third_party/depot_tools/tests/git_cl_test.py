@@ -7,15 +7,16 @@
 
 import codecs
 import datetime
+import io
 import json
 import logging
 import multiprocessing
 import optparse
 import os
-import io
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 
 from unittest import mock
@@ -30,21 +31,18 @@ import metrics_utils
 # We have to disable monitoring before importing git_cl.
 metrics_utils.COLLECT_METRICS = False
 
-import auth
-import clang_format
-import contextlib
-import gclient_utils
-import gerrit_util
-import git_cl
-import git_common
-import git_footers
-import git_new_branch
-import owners_client
-import scm
-import subprocess2
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
+import auth  # noqa: E402
+import contextlib  # noqa: E402
+import gclient_utils  # noqa: E402
+import gerrit_util  # noqa: E402
+import git_cl  # noqa: E402
+import git_cl_core  # noqa: E402
+import git_common  # noqa: E402
+import git_footers  # noqa: E402
+import git_new_branch  # noqa: E402
+import owners_client  # noqa: E402
+import scm  # noqa: E402
+import subprocess2  # noqa: E402
 
 
 def callError(code=1, cmd="", cwd="", stdout=b"", stderr=b""):
@@ -115,7 +113,6 @@ class CodereviewSettingsFileMock(object):
     def __init__(self):
         pass
 
-    # pylint: disable=no-self-use
     def read(self):
         return (
             "CODE_REVIEW_SERVER: gerrit.chromium.org\n" + "GERRIT_HOST: True\n"
@@ -147,7 +144,7 @@ def CookiesAuthenticatorMockFactory(hosts_with_creds=None, same_auth=False):
     """
 
     class CookiesAuthenticatorMock(git_cl.gerrit_util.CookiesAuthenticator):
-        def __init__(self):  # pylint: disable=super-init-not-called
+        def __init__(self):
             # Intentionally not calling super() because it reads actual cookie
             # files.
             pass
@@ -206,6 +203,13 @@ class TestGitClBasic(unittest.TestCase):
         self.assertEqual(sys.stderr.getvalue(), "foo\n")
         self.assertEqual(sys.stdout.getvalue(), "")
         sys.exit.assert_called_once_with(1)
+
+    def test_cherry_pick_line_regex(self):
+        pattern = git_cl.ChangeDescription.CHERRY_PICK_LINE
+        self.assertRegex(f"(cherry picked from commit {'a' * 40})", pattern)
+        self.assertRegex(f"(cherry picked from commit {'a' * 64})", pattern)
+        self.assertNotRegex(f"(cherry picked from commit {'a' * 50})", pattern)
+        self.assertNotRegex("(cherry picked from commit zzzz)", pattern)
 
     @mock.patch("git_cl.subcommand.CommandDispatcher.execute")
     def test_main_outside_git_repo(self, mock_execute):
@@ -601,7 +605,7 @@ class TestGitClBasic(unittest.TestCase):
         )
 
     def test_get_bug_line_values(self):
-        f = lambda p, bugs: list(git_cl._get_bug_line_values(p, bugs))
+        f = lambda p, bugs: list(git_cl._get_bug_line_values(p, bugs))  # noqa: E731
         self.assertEqual(f("", ""), [])
         self.assertEqual(f("", "123,v8:456"), ["123", "v8:456"])
         # Prefix that ends with colon.
@@ -691,7 +695,15 @@ class TestGitClBasic(unittest.TestCase):
 
 
 class TestParseIssueURL(unittest.TestCase):
-    def _test(self, arg, issue=None, patchset=None, hostname=None, fail=False):
+    def _test(
+        self,
+        arg,
+        issue=None,
+        patchset=None,
+        hostname=None,
+        project=None,
+        fail=False,
+    ):
         parsed = git_cl.ParseIssueNumberArgument(arg)
         self.assertIsNotNone(parsed)
         if fail:
@@ -701,6 +713,7 @@ class TestParseIssueURL(unittest.TestCase):
         self.assertEqual(parsed.issue, issue)
         self.assertEqual(parsed.patchset, patchset)
         self.assertEqual(parsed.hostname, hostname)
+        self.assertEqual(parsed.project, project)
 
     def test_basic(self):
         self._test("123", 123)
@@ -712,6 +725,20 @@ class TestParseIssueURL(unittest.TestCase):
         self._test("ssh://chrome-review.source.com/c/123/1/", fail=True)
 
     def test_gerrit_url(self):
+        self._test(
+            "https://chrome-internal-review.googlesource.com/c/chrome/experimental/chromium/src/+/9739452",
+            9739452,
+            None,
+            "chrome-internal-review.googlesource.com",
+            project="chrome/experimental/chromium/src",
+        )
+        self._test(
+            "https://chrome-internal-review.googlesource.com/c/chrome/experimental/chromium/src/+/9739452/3",
+            9739452,
+            3,
+            "chrome-internal-review.googlesource.com",
+            project="chrome/experimental/chromium/src",
+        )
         self._test(
             "https://codereview.source.com/123",
             123,
@@ -901,9 +928,9 @@ class GitCookiesCheckerTest(unittest.TestCase):
             }
 
         def by_line(text):
-            return [l.rstrip() for l in text.rstrip().splitlines()]
+            return [l.rstrip() for l in text.rstrip().splitlines()]  # noqa: E741
 
-        self.maxDiff = 10000  # pylint: disable=attribute-defined-outside-init
+        self.maxDiff = 10000
         self.assertEqual(
             by_line(sys.stdout.getvalue().strip()), by_line(expected)
         )
@@ -952,7 +979,16 @@ class TestGitCl(unittest.TestCase):
             "git_cl.gclient_utils.CheckCallAndFilter", self._mocked_call
         ).start()
         mock.patch("git_common.is_dirty_git_tree", lambda x: False).start()
-        mock.patch("git_cl.FindCodereviewSettingsFile", return_value="").start()
+        mock.patch(
+            "git_common.async_is_dirty_git_tree", lambda x: lambda: False
+        ).start()
+        mock.patch(
+            "git_cl_core.FindCodereviewSettingsFile", return_value=""
+        ).start()
+        mock.patch(
+            "git_cl_core.SaveDescriptionBackup",
+            lambda _: self._mocked_call("SaveDescriptionBackup"),
+        ).start()
         mock.patch(
             "git_cl.SaveDescriptionBackup",
             lambda _: self._mocked_call("SaveDescriptionBackup"),
@@ -967,6 +1003,12 @@ class TestGitCl(unittest.TestCase):
         mock.patch("git_cl.watchlists.Watchlists", WatchlistsMock).start()
         mock.patch("git_cl.auth.Authenticator", AuthenticatorMock).start()
         mock.patch("git_cl.subprocess2.call", return_value=0).start()
+        git_cl.Changelist._DETAIL_CACHE.clear()
+        git_cl.Changelist._ASYNC_DETAIL_THREADS.clear()
+        self.addCleanup(git_cl.Changelist._DETAIL_CACHE.clear)
+        self.addCleanup(git_cl.Changelist._ASYNC_DETAIL_THREADS.clear)
+        git_cl._get_superproject_push_option.cache_clear()
+        self.addCleanup(git_cl._get_superproject_push_option.cache_clear)
         mock.patch("gerrit_util.GetChangeDetail").start()
         mock.patch(
             "git_cl.gerrit_util.GetChangeComments",
@@ -1025,6 +1067,7 @@ class TestGitCl(unittest.TestCase):
         ).start()
         # It's important to reset settings to not have inter-tests interference.
         git_cl.settings = git_cl.Settings()
+        git_cl_core.settings = git_cl.settings
         self.addCleanup(mock.patch.stopall)
         gerrit_util._Authenticator._resolved = None
 
@@ -1249,6 +1292,7 @@ class TestGitCl(unittest.TestCase):
         ref_to_push="abcdef0123456789",
         external_parent=None,
         push_opts=None,
+        trace=False,
     ):
         if post_amend_description is None:
             post_amend_description = description
@@ -1479,132 +1523,145 @@ class TestGitCl(unittest.TestCase):
 
         final_description = final_description or post_amend_description.strip()
 
-        trace_name = os.path.join("TRACES_DIR", "20170316T200041.000000")
+        if trace or os.environ.get("GIT_CL_TRACE") == "1":
+            trace_name = os.path.join("TRACES_DIR", "20170316T200041.000000")
 
-        # Trace-related calls
-        calls += [
-            # Write a description with context for the current trace.
-            (
-                (
-                    [
-                        "FileWrite",
-                        trace_name + "-README",
-                        "%(date)s\n"
-                        "%(short_hostname)s-review.googlesource.com\n"
-                        "%(change_id)s\n"
-                        "%(title)s\n"
-                        "%(description)s\n"
-                        "1000\n"
-                        "0\n"
-                        "%(trace_name)s"
-                        % {
-                            "date": "2017-03-16T20:00:41.000000",
-                            "short_hostname": short_hostname,
-                            "change_id": change_id,
-                            "description": final_description,
-                            "title": title or "<untitled>",
-                            "trace_name": trace_name,
-                        },
-                    ],
-                ),
-                None,
-            ),
-            # Read traces and shorten git hashes.
-            (
-                (["os.path.isfile", os.path.join("TEMP_DIR", "trace-packet")],),
-                True,
-            ),
-            (
-                (["FileRead", os.path.join("TEMP_DIR", "trace-packet")],),
-                (
-                    "git-hash: 0123456789012345678901234567890123456789\n"
-                    "git-hash: abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde\n"
-                ),
-            ),
-            (
-                (
-                    [
-                        "FileWrite",
-                        os.path.join("TEMP_DIR", "trace-packet"),
-                        "git-hash: 012345\ngit-hash: abcdea\n",
-                    ],
-                ),
-                None,
-            ),
-            # Make zip file for the git traces.
-            (
-                (["make_archive", trace_name + "-traces", "zip", "TEMP_DIR"],),
-                None,
-            ),
-            # Collect git config and gitcookies.
-            #
-            # We accept ANY for the git-config file because it's just reflecting
-            # our mocked git config in scm.GIT anyway.
-            (
-                (
-                    [
-                        "FileWrite",
-                        os.path.join("TEMP_DIR", "git-config"),
-                        mock.ANY,
-                    ],
-                ),
-                None,
-            ),
-            (
-                (["os.path.isfile", os.path.join("~", ".gitcookies")],),
-                gitcookies_exists,
-            ),
-        ]
-        if gitcookies_exists:
+            # Trace-related calls
             calls += [
+                # Write a description with context for the current trace.
                 (
-                    (["FileRead", os.path.join("~", ".gitcookies")],),
-                    "gitcookies 1/SECRET",
+                    (
+                        [
+                            "FileWrite",
+                            trace_name + "-README",
+                            "%(date)s\n"
+                            "%(short_hostname)s-review.googlesource.com\n"
+                            "%(change_id)s\n"
+                            "%(title)s\n"
+                            "%(description)s\n"
+                            "1000\n"
+                            "0\n"
+                            "%(trace_name)s"
+                            % {
+                                "date": "2017-03-16T20:00:41.000000",
+                                "short_hostname": short_hostname,
+                                "change_id": change_id,
+                                "description": final_description,
+                                "title": title or "<untitled>",
+                                "trace_name": trace_name,
+                            },
+                        ],
+                    ),
+                    None,
+                ),
+                # Read traces and shorten git hashes.
+                (
+                    (
+                        [
+                            "os.path.isfile",
+                            os.path.join("TEMP_DIR", "trace-packet"),
+                        ],
+                    ),
+                    True,
+                ),
+                (
+                    (["FileRead", os.path.join("TEMP_DIR", "trace-packet")],),
+                    (
+                        "git-hash: 0123456789012345678901234567890123456789\n"
+                        "git-hash: abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde\n"
+                    ),
                 ),
                 (
                     (
                         [
                             "FileWrite",
-                            os.path.join(
-                                "TEMP_DIR",
-                                "CookiesAuthenticatorMock.debug_summary_state",
-                            ),
-                            "gitcookies REDACTED",
+                            os.path.join("TEMP_DIR", "trace-packet"),
+                            "git-hash: 012345\ngit-hash: abcdea\n",
                         ],
                     ),
                     None,
                 ),
-            ]
-        else:
-            calls += [
+                # Make zip file for the git traces.
+                (
+                    (
+                        [
+                            "make_archive",
+                            trace_name + "-traces",
+                            "zip",
+                            "TEMP_DIR",
+                        ],
+                    ),
+                    None,
+                ),
+                # Collect git config and gitcookies.
+                #
+                # We accept ANY for the git-config file because it's just reflecting
+                # our mocked git config in scm.GIT anyway.
                 (
                     (
                         [
                             "FileWrite",
-                            os.path.join(
-                                "TEMP_DIR",
-                                "CookiesAuthenticatorMock.debug_summary_state",
-                            ),
-                            "",
+                            os.path.join("TEMP_DIR", "git-config"),
+                            mock.ANY,
+                        ],
+                    ),
+                    None,
+                ),
+                (
+                    (["os.path.isfile", os.path.join("~", ".gitcookies")],),
+                    gitcookies_exists,
+                ),
+            ]
+            if gitcookies_exists:
+                calls += [
+                    (
+                        (["FileRead", os.path.join("~", ".gitcookies")],),
+                        "gitcookies 1/SECRET",
+                    ),
+                    (
+                        (
+                            [
+                                "FileWrite",
+                                os.path.join(
+                                    "TEMP_DIR",
+                                    "CookiesAuthenticatorMock.debug_summary_state",
+                                ),
+                                "gitcookies REDACTED",
+                            ],
+                        ),
+                        None,
+                    ),
+                ]
+            else:
+                calls += [
+                    (
+                        (
+                            [
+                                "FileWrite",
+                                os.path.join(
+                                    "TEMP_DIR",
+                                    "CookiesAuthenticatorMock.debug_summary_state",
+                                ),
+                                "",
+                            ],
+                        ),
+                        None,
+                    ),
+                ]
+            calls += [
+                # Make zip file for the git config and gitcookies.
+                (
+                    (
+                        [
+                            "make_archive",
+                            trace_name + "-git-info",
+                            "zip",
+                            "TEMP_DIR",
                         ],
                     ),
                     None,
                 ),
             ]
-        calls += [
-            # Make zip file for the git config and gitcookies.
-            (
-                (
-                    [
-                        "make_archive",
-                        trace_name + "-git-info",
-                        "zip",
-                        "TEMP_DIR",
-                    ],
-                ),
-                None,
-            ),
-        ]
 
         # TODO(crbug/877717): this should never be used.
         if squash and short_hostname != "chromium":
@@ -1653,6 +1710,7 @@ class TestGitCl(unittest.TestCase):
         external_parent=None,
         push_opts=None,
         reset_issue=False,
+        trace=False,
     ):
         """Generic gerrit upload test framework."""
         if squash_mode is None:
@@ -1810,6 +1868,7 @@ class TestGitCl(unittest.TestCase):
                 ref_to_push=ref_to_push,
                 external_parent=external_parent,
                 push_opts=push_opts,
+                trace=trace,
             )
         # Uncomment when debugging.
         # print('\n'.join(map(lambda x: '%2i: %s' % x, enumerate(self.calls))))
@@ -1918,7 +1977,7 @@ class TestGitCl(unittest.TestCase):
             options.push_options,
         )
         mockPostUploadUpdates.assert_called_once_with(
-            options, new_upload, "1234"
+            options, new_upload, "1234", update_reviewers=False
         )
 
     @mock.patch(
@@ -2015,6 +2074,12 @@ class TestGitCl(unittest.TestCase):
             "googlesource.com/c/chromium/circus/clown/+/1234 stonks"
         )
 
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "upstream-branch"],), ""),
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
         # Call
         git_cl.UploadAllSquashed(options, orig_args)
 
@@ -2052,10 +2117,1315 @@ class TestGitCl(unittest.TestCase):
         self.assertEqual(
             mockPostUploadUpdates.mock_calls,
             [
-                mock.call(options, new_upload_upstream, "1233"),
-                mock.call(options, new_upload_current, "1234"),
+                mock.call(
+                    options,
+                    new_upload_upstream,
+                    "1233",
+                    update_reviewers=False,
+                ),
+                mock.call(
+                    options,
+                    new_upload_current,
+                    "1234",
+                    update_reviewers=False,
+                ),
             ],
         )
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        side_effect=["current-upstream-ancestor", "next-upstream-ancestor"],
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_concurrent_reviewer_updates(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+            git_cl.Changelist(branchref="refs/heads/upstream-branch"),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        new_upload_upstream = git_cl._NewUpload(
+            ["r2@google.com"],
+            ["c2@google.com"],
+            "upstream_push_commit",
+            "upstrea-last-upload",
+            "origin-commit",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [
+            new_upload_upstream,
+            new_upload_current,
+        ]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1233\n"
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.side_effect = [
+            "project~1233",
+            "project~1234",
+        ]
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = None
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "upstream-branch"],), ""),
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_called_once_with(max_workers=2)
+        self.assertEqual(2, mockPostUploadUpdates.call_count)
+        self.assertEqual(2, mockAddReviewers.call_count)
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        side_effect=["current-upstream-ancestor", "next-upstream-ancestor"],
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_no_reviewers_synchronous(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+            git_cl.Changelist(branchref="refs/heads/upstream-branch"),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            [],
+            [],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        new_upload_upstream = git_cl._NewUpload(
+            [],
+            [],
+            "upstream_push_commit",
+            "upstrea-last-upload",
+            "origin-commit",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [
+            new_upload_upstream,
+            new_upload_current,
+        ]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1233\n"
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = None
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "upstream-branch"],), ""),
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        self.assertEqual(2, mockPostUploadUpdates.call_count)
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_update(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        mockPostUploadUpdates.assert_called_once_with(
+            options, new_upload_current, "1234", update_reviewers=False
+        )
+        # Reviewers and CCs are folded into push options with :silent, avoiding separate AddReviewers REST call.
+        mockAddReviewers.assert_not_called()
+        mockRunGitPush.assert_called_once()
+        refspec_arg = mockRunGitPush.call_args[0][0]
+        push_options_arg = mockRunGitPush.call_args[0][3]
+        self.assertIn("m=stonks", refspec_arg)
+        self.assertNotIn("notify=NONE", refspec_arg)
+        self.assertNotIn("r=r1@google.com", refspec_arg)
+        self.assertIn("r=r1@google.com:silent", push_options_arg)
+        self.assertIn("cc=c1@google.com:silent", push_options_arg)
+        self.assertEqual(new_upload_current.reviewers, [])
+        self.assertEqual(new_upload_current.ccs, [])
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_fallback(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com", "ldap:invalid_reviewer", "user~name@domain.com"],
+            ["ldap:invalid_cc", "group/team"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        mockPostUploadUpdates.assert_called_once_with(
+            options, new_upload_current, "1234", update_reviewers=False
+        )
+        refspec_arg = mockRunGitPush.call_args[0][0]
+        push_options_arg = mockRunGitPush.call_args[0][3]
+        # r1@google.com was pushed with :silent in push options
+        self.assertNotIn("r=r1@google.com", refspec_arg)
+        self.assertIn("r=r1@google.com:silent", push_options_arg)
+        self.assertNotIn("ldap:invalid_reviewer", push_options_arg)
+        self.assertNotIn("user~name@domain.com", push_options_arg)
+        self.assertNotIn("ldap:invalid_cc", push_options_arg)
+        self.assertNotIn("group/team", push_options_arg)
+        # Non-standard identifiers fell back to AddReviewers REST
+        mockAddReviewers.assert_called_once_with(
+            "chromium-review.googlesource.com",
+            "project~1234",
+            reviewers=["ldap:invalid_reviewer", "user~name@domain.com"],
+            ccs=["ldap:invalid_cc", "group/team"],
+            notify=False,
+        )
+        self.assertEqual(
+            new_upload_current.reviewers,
+            ["ldap:invalid_reviewer", "user~name@domain.com"],
+        )
+        self.assertEqual(
+            new_upload_current.ccs, ["ldap:invalid_cc", "group/team"]
+        )
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_send_mail(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = True
+        options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        mockPostUploadUpdates.assert_called_once_with(
+            options, new_upload_current, "1234", update_reviewers=False
+        )
+        mockAddReviewers.assert_not_called()
+        refspec_arg = mockRunGitPush.call_args[0][0]
+        push_options_arg = mockRunGitPush.call_args[0][3]
+        # When send_mail is True, ready and notify=ALL are set in refspec
+        self.assertIn("ready", refspec_arg)
+        self.assertIn("notify=ALL", refspec_arg)
+        self.assertNotIn("notify=NONE", refspec_arg)
+        self.assertNotIn("r=r1@google.com", refspec_arg)
+        # Reviewers and CCs are passed as push options without :silent
+        self.assertIn("r=r1@google.com", push_options_arg)
+        self.assertIn("cc=c1@google.com", push_options_arg)
+        self.assertNotIn("r=r1@google.com:silent", push_options_arg)
+        self.assertNotIn("cc=c1@google.com:silent", push_options_arg)
+        self.assertEqual(new_upload_current.reviewers, [])
+        self.assertEqual(new_upload_current.ccs, [])
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_dedup_and_disjoint(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com", "r1@google.com", "r2@google.com"],
+            ["r1@google.com", "c1@google.com", "c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        mockAddReviewers.assert_not_called()
+        push_options_arg = mockRunGitPush.call_args[0][3]
+        # Reviewers deduplicated with :silent
+        self.assertEqual(push_options_arg.count("r=r1@google.com:silent"), 1)
+        self.assertEqual(push_options_arg.count("r=r2@google.com:silent"), 1)
+        # CCs deduplicated and r1@google.com removed from CCs because it is a reviewer
+        self.assertEqual(push_options_arg.count("cc=c1@google.com:silent"), 1)
+        self.assertNotIn("cc=r1@google.com:silent", push_options_arg)
+        self.assertEqual(new_upload_current.reviewers, [])
+        self.assertEqual(new_upload_current.ccs, [])
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_push_failure_preserves_state(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.side_effect = Exception("Push failed: network error")
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        with self.assertRaises(Exception):
+            git_cl.UploadAllSquashed(options, [])
+
+        # Reviewers and CCs must remain intact in new_upload_current if push failed
+        self.assertEqual(new_upload_current.reviewers, ["r1@google.com"])
+        self.assertEqual(new_upload_current.ccs, ["c1@google.com"])
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_silent_rejected_retry_fallback(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        called_proc_err = subprocess2.CalledProcessError(
+            1,
+            ["git", "push"],
+            "cwd",
+            b"remote: error: reviewer r1@google.com:silent not found",
+            b"",
+        )
+        mockRunGitPush.side_effect = [
+            git_cl.GitPushError(
+                "Failed to create a change", push_error=called_proc_err
+            ),
+            "remote: https://chromium-review.googlesource.com/1234\n",
+        ]
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        self.assertEqual(mockRunGitPush.call_count, 2)
+        first_push_options = mockRunGitPush.call_args_list[0][0][3]
+        second_push_options = mockRunGitPush.call_args_list[1][0][3]
+
+        # First push contained :silent options
+        self.assertIn("r=r1@google.com:silent", first_push_options)
+        self.assertIn("cc=c1@google.com:silent", first_push_options)
+        # Second push stripped :silent options
+        self.assertNotIn("r=r1@google.com:silent", second_push_options)
+        self.assertNotIn("cc=c1@google.com:silent", second_push_options)
+
+        # Fallback to AddReviewers REST
+        mockAddReviewers.assert_called_once_with(
+            "chromium-review.googlesource.com",
+            "project~1234",
+            reviewers=["r1@google.com"],
+            ccs=["c1@google.com"],
+            notify=False,
+        )
+        self.assertEqual(new_upload_current.reviewers, ["r1@google.com"])
+        self.assertEqual(new_upload_current.ccs, ["c1@google.com"])
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_not_found_send_mail_retry_fallback(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        called_proc_err = subprocess2.CalledProcessError(
+            1,
+            ["git", "push"],
+            "cwd",
+            b"remote: error: Account 'r1@google.com' not found",
+            b"",
+        )
+        mockRunGitPush.side_effect = [
+            git_cl.GitPushError(
+                "Failed to create a change", push_error=called_proc_err
+            ),
+            "remote: https://chromium-review.googlesource.com/1234\n",
+        ]
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = True
+        options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        self.assertEqual(mockRunGitPush.call_count, 2)
+        first_push_options = mockRunGitPush.call_args_list[0][0][3]
+        second_push_options = mockRunGitPush.call_args_list[1][0][3]
+
+        # First push contained non-silent options because send_mail=True
+        self.assertIn("r=r1@google.com", first_push_options)
+        self.assertIn("cc=c1@google.com", first_push_options)
+        # Second push stripped folded reviewer/CC options
+        self.assertNotIn("r=r1@google.com", second_push_options)
+        self.assertNotIn("cc=c1@google.com", second_push_options)
+
+        # Fallback to AddReviewers REST
+        mockAddReviewers.assert_called_once_with(
+            "chromium-review.googlesource.com",
+            "project~1234",
+            reviewers=["r1@google.com"],
+            ccs=["c1@google.com"],
+            notify=True,
+        )
+        self.assertEqual(new_upload_current.reviewers, ["r1@google.com"])
+        self.assertEqual(new_upload_current.ccs, ["c1@google.com"])
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_standard_push_error_no_retry(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        called_proc_err = subprocess2.CalledProcessError(
+            1, ["git", "push"], "cwd", b"remote: error: branch protected", b""
+        )
+        mockRunGitPush.side_effect = git_cl.GitPushError(
+            "Failed to create a change", push_error=called_proc_err
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        with self.assertRaises(git_cl.GitPushError):
+            git_cl.UploadAllSquashed(options, [])
+
+        # Standard push errors should fail immediately and NOT retry
+        self.assertEqual(mockRunGitPush.call_count, 1)
+        mockAddReviewers.assert_not_called()
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.ValidAccounts")
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="webrtc-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_non_chromium_host_no_valid_accounts(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockValidAccounts,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@webrtc.org"],
+            ["c1@webrtc.org"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.return_value = (
+            "remote: https://webrtc-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        mockPostUploadUpdates.assert_called_once_with(
+            options, new_upload_current, "1234", update_reviewers=False
+        )
+        # Non-Chromium hosts must fold into push options without calling ValidAccounts or AddReviewers REST
+        mockValidAccounts.assert_not_called()
+        mockAddReviewers.assert_not_called()
+        refspec_arg = mockRunGitPush.call_args[0][0]
+        push_options_arg = mockRunGitPush.call_args[0][3]
+        self.assertIn("m=stonks", refspec_arg)
+        self.assertNotIn("notify=NONE", refspec_arg)
+        self.assertIn("r=r1@webrtc.org:silent", push_options_arg)
+        self.assertIn("cc=c1@webrtc.org:silent", push_options_arg)
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_preserves_custom_notify(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            ["r1@google.com"],
+            ["c1@google.com"],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = False
+        options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = ["notify=OWNERS"]
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        mockAddReviewers.assert_not_called()
+        refspec_arg = mockRunGitPush.call_args[0][0]
+        push_options_arg = mockRunGitPush.call_args[0][3]
+        self.assertNotIn("notify=NONE", refspec_arg)
+        self.assertNotIn("r=r1@google.com", refspec_arg)
+        # Push options are passed as the 4th argument to _RunGitPushWithTraces
+        self.assertIn("notify=OWNERS", push_options_arg)
+        self.assertIn("r=r1@google.com:silent", push_options_arg)
+        self.assertIn("cc=c1@google.com:silent", push_options_arg)
+
+    @mock.patch(
+        "concurrent.futures.ThreadPoolExecutor",
+        wraps=git_cl.concurrent.futures.ThreadPoolExecutor,
+    )
+    @mock.patch("git_cl.gerrit_util.AddReviewers")
+    @mock.patch("git_cl.Changelist._GerritChangeIdentifier")
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_single_cl_reviewer_regex_edge_cases(
+        self,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        mockGetCommonAncestor,
+        mockGetRemoteBranch,
+        mockGetGerritHost,
+        mockGerritChangeIdentifier,
+        mockAddReviewers,
+        mockExecutor,
+    ):
+        cls = [
+            git_cl.Changelist(
+                branchref="refs/heads/current-branch", issue="12345"
+            ),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        change_desc = git_cl.ChangeDescription(
+            "stonks\nChange-Id: ec15e81197380"
+        )
+        new_upload_current = git_cl._NewUpload(
+            [
+                "user+tag@example.com",
+                "user-name@domain-name.com",
+                "user,comma@example.com",
+                "user..name@example.com",
+            ],
+            [
+                "user@sub.domain.co.uk",
+                "user@domain..com",
+            ],
+            "commit-to-push",
+            "new-last-upload",
+            "next-upstream-ancestor",
+            change_desc,
+            2,
+        )
+        mockSquashedCommit.side_effect = [new_upload_current]
+        mockRunGitPush.return_value = (
+            "remote: https://chromium-review.googlesource.com/1234\n"
+        )
+        mockGerritChangeIdentifier.return_value = "project~1234"
+        options = optparse.Values()
+        options.send_mail = False
+        options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "stonks"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+        mockExecutor.assert_not_called()
+        refspec_arg = mockRunGitPush.call_args[0][0]
+        push_options_arg = mockRunGitPush.call_args[0][3]
+        self.assertNotIn("user+tag@example.com", refspec_arg)
+        # Valid emails with +, -, and subdomains are pushed in push_options with :silent
+        self.assertIn("r=user+tag@example.com:silent", push_options_arg)
+        self.assertIn("r=user-name@domain-name.com:silent", push_options_arg)
+        self.assertIn("cc=user@sub.domain.co.uk:silent", push_options_arg)
+        # Comma, consecutive dots in local part, and double dots in domain must NOT be in push_options
+        self.assertNotIn("user,comma@example.com:silent", push_options_arg)
+        self.assertNotIn("user..name@example.com:silent", push_options_arg)
+        self.assertNotIn("user@domain..com:silent", push_options_arg)
+        # Invalid / non-safe entries fall back to AddReviewers REST
+        mockAddReviewers.assert_called_once_with(
+            "chromium-review.googlesource.com",
+            "project~1234",
+            reviewers=["user,comma@example.com", "user..name@example.com"],
+            ccs=["user@domain..com"],
+            notify=False,
+        )
+        self.assertEqual(
+            new_upload_current.reviewers,
+            ["user,comma@example.com", "user..name@example.com"],
+        )
+        self.assertEqual(new_upload_current.ccs, ["user@domain..com"])
 
     @mock.patch(
         "git_cl.Changelist.GetGerritHost",
@@ -2152,6 +3522,12 @@ class TestGitCl(unittest.TestCase):
             "googlesource.com/c/chromium/depot_tools/+/1234"
         )
 
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "upstream-branch"],), ""),
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
         # Call
         git_cl.UploadAllSquashed(options, orig_args)
 
@@ -2159,8 +3535,18 @@ class TestGitCl(unittest.TestCase):
         self.assertEqual(
             mockPostUploadUpdates.mock_calls,
             [
-                mock.call(options, new_upload_upstream, "1233"),
-                mock.call(options, new_upload_current, "1234"),
+                mock.call(
+                    options,
+                    new_upload_upstream,
+                    "1233",
+                    update_reviewers=False,
+                ),
+                mock.call(
+                    options,
+                    new_upload_current,
+                    "1234",
+                    update_reviewers=False,
+                ),
             ],
         )
 
@@ -2257,6 +3643,12 @@ class TestGitCl(unittest.TestCase):
             "googlesource.com/c/chromium/depot_tools/+/1233"
         )
 
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "upstream-branch"],), ""),
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
         # Call
         with self.assertRaises(SystemExitMock):
             git_cl.UploadAllSquashed(options, orig_args)
@@ -2349,6 +3741,11 @@ class TestGitCl(unittest.TestCase):
         mockExternalChanges.reset_mock()
         mockExternalChanges.return_value = "external-commit"
 
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
         # Call
         git_cl.UploadAllSquashed(options, orig_args)
 
@@ -2379,12 +3776,21 @@ class TestGitCl(unittest.TestCase):
 
         self.assertEqual(
             mockPostUploadUpdates.mock_calls,
-            [mock.call(options, new_upload_current, "1233")],
+            [
+                mock.call(
+                    options, new_upload_current, "1233", update_reviewers=False
+                )
+            ],
         )
 
         # Test case: user does not want external changes or there are none.
         mockSquashedCommit.reset_mock()
         mockExternalChanges.return_value = None
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
 
         # Call
         git_cl.UploadAllSquashed(options, orig_args)
@@ -2401,6 +3807,224 @@ class TestGitCl(unittest.TestCase):
                 )
             ],
         )
+
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        side_effect=["current-upstream-ancestor", "next-upstream-ancestor"],
+    )
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    def test_upload_all_squashed_restores_branch_on_exception(
+        self, mockSquashedCommit, mockUploadAllPrecheck, *_mocks
+    ):
+        cls = [
+            git_cl.Changelist(branchref="refs/heads/current-branch"),
+            git_cl.Changelist(branchref="refs/heads/upstream-branch"),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+        mockSquashedCommit.side_effect = RuntimeError("Presubmit hook failure")
+
+        options = optparse.Values()
+        options.squash = True
+
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "upstream-branch"],), ""),
+            ((["git", "checkout", "-q", "main"],), ""),
+        ]
+
+        with self.assertRaises(RuntimeError):
+            git_cl.UploadAllSquashed(options, [])
+
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    @mock.patch(
+        "scm.GIT.GetBranch",
+        return_value="current-branch",
+    )
+    def test_upload_all_squashed_skips_redundant_checkout(
+        self,
+        mockGetBranch,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        *_mocks,
+    ):
+        new_upload = git_cl._NewUpload(
+            [],
+            [],
+            "commit-to-push",
+            "end-commit",
+            "parent",
+            git_cl.ChangeDescription("description"),
+            0,
+        )
+        mockSquashedCommit.return_value = new_upload
+        cl = git_cl.Changelist(branchref="refs/heads/current-branch")
+        mockUploadAllPrecheck.return_value = ([cl], False)
+
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "msg"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        mockRunGitPush.return_value = (
+            "remote:   https://chromium-review."
+            "googlesource.com/c/project/+/1234\n"
+        )
+
+        # self.calls is empty: no git checkout commands should be invoked.
+        self.calls = []
+
+        git_cl.UploadAllSquashed(options, [])
+
+        self.assertEqual([], self.calls)
+        mockSquashedCommit.assert_called_once()
+        mockRunGitPush.assert_called_once()
+        mockPostUploadUpdates.assert_called_once()
+
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="current-upstream-ancestor",
+    )
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    @mock.patch(
+        "scm.GIT.GetBranch",
+        return_value="current-branch",
+    )
+    def test_upload_all_squashed_single_branch_exception_skips_restore(
+        self,
+        mockGetBranch,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        *_mocks,
+    ):
+        cl = git_cl.Changelist(branchref="refs/heads/current-branch")
+        mockUploadAllPrecheck.return_value = ([cl], False)
+        mockSquashedCommit.side_effect = RuntimeError("Hook failure")
+
+        options = optparse.Values()
+        options.squash = True
+
+        # self.calls is empty: no checkouts should be called even on failure.
+        self.calls = []
+
+        with self.assertRaises(RuntimeError):
+            git_cl.UploadAllSquashed(options, [])
+
+        self.assertEqual([], self.calls)
+
+    @mock.patch(
+        "git_cl.Changelist.GetGerritHost",
+        return_value="chromium-review.googlesource.com",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteBranch",
+        return_value=("origin", "refs/remotes/origin/main"),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        side_effect=["current-upstream-ancestor", "next-upstream-ancestor"],
+    )
+    @mock.patch("git_cl.Changelist.PostUploadUpdates")
+    @mock.patch("git_cl.Changelist._RunGitPushWithTraces")
+    @mock.patch("git_cl._UploadAllPrecheck")
+    @mock.patch("git_cl.Changelist.PrepareSquashedCommit")
+    @mock.patch(
+        "scm.GIT.GetBranch",
+        return_value="current-branch",
+    )
+    def test_upload_all_squashed_multi_branch_from_leaf(
+        self,
+        mockGetBranch,
+        mockSquashedCommit,
+        mockUploadAllPrecheck,
+        mockRunGitPush,
+        mockPostUploadUpdates,
+        *_mocks,
+    ):
+        new_upload = git_cl._NewUpload(
+            [],
+            [],
+            "commit-to-push",
+            "end-commit",
+            "parent",
+            git_cl.ChangeDescription("description"),
+            0,
+        )
+        mockSquashedCommit.return_value = new_upload
+        cls = [
+            git_cl.Changelist(branchref="refs/heads/current-branch"),
+            git_cl.Changelist(branchref="refs/heads/upstream-branch"),
+        ]
+        mockUploadAllPrecheck.return_value = (cls, False)
+
+        options = optparse.Values()
+        options.send_mail = options.private = False
+        options.squash = True
+        options.title = None
+        options.message = "msg"
+        options.topic = None
+        options.enable_auto_submit = False
+        options.enable_owners_override = False
+        options.set_bot_commit = False
+        options.cq_dry_run = False
+        options.use_commit_queue = False
+        options.hashtags = []
+        options.target_branch = None
+        options.push_options = []
+
+        mockRunGitPush.return_value = (
+            "remote:   https://chromium-review."
+            "googlesource.com/c/project/+/1233\n"
+            "remote:   https://chromium-review."
+            "googlesource.com/c/project/+/1234\n"
+        )
+
+        # Expected checkout sequence: checkout upstream-branch, then
+        # current-branch, and restore current-branch in finally.
+        self.calls = [
+            ((["git", "checkout", "-q", "--detach", "upstream-branch"],), ""),
+            ((["git", "checkout", "-q", "--detach", "current-branch"],), ""),
+            ((["git", "checkout", "-q", "current-branch"],), ""),
+        ]
+
+        git_cl.UploadAllSquashed(options, [])
+
+        self.assertEqual([], self.calls)
 
     @mock.patch(
         "git_cl.Changelist._GerritCommitMsgHookCheck",
@@ -2931,13 +4555,67 @@ class TestGitCl(unittest.TestCase):
                 (["git", "var", "GIT_COMMITTER_IDENT"],),
                 "C D <c@d.org> 1456858326 +0100",
             ),
+        ]
+        change_id = git_cl.GenerateGerritChangeId("line1\nline2\n")
+        self.assertEqual(change_id, "Ied144e9f47cb1522a09e2bbf4c4824255973ff53")
+
+    def test_gerrit_change_id_initial_commit(self):
+        """Tests Change-Id generation when HEAD~0 does not exist (root commit)."""
+        self.calls = [
+            ((["git", "write-tree"],), "hashtree"),
+            ((["git", "rev-parse", "HEAD~0"],), CERR1),
             (
-                (["git", "hash-object", "-t", "commit", "--stdin"],),
-                "hashchange",
+                (["git", "var", "GIT_AUTHOR_IDENT"],),
+                "A B <a@b.org> 1456848326 +0100",
+            ),
+            (
+                (["git", "var", "GIT_COMMITTER_IDENT"],),
+                "C D <c@d.org> 1456858326 +0100",
+            ),
+        ]
+        change_id = git_cl.GenerateGerritChangeId("initial commit\n")
+        self.assertEqual(change_id, "I35c843e461cacf1a8a20af8f6c7307bc221886d8")
+
+    def test_gerrit_change_id_utf8_multibyte(self):
+        """Tests that multibyte UTF-8 messages use exact byte-length in the commit header."""
+        self.calls = [
+            ((["git", "write-tree"],), "hashtree"),
+            ((["git", "rev-parse", "HEAD~0"],), "branch-parent"),
+            (
+                (["git", "var", "GIT_AUTHOR_IDENT"],),
+                "A B <a@b.org> 1456848326 +0100",
+            ),
+            (
+                (["git", "var", "GIT_COMMITTER_IDENT"],),
+                "C D <c@d.org> 1456858326 +0100",
+            ),
+        ]
+        msg = "Feature with emoji 🚀 and accents: café\n"
+        change_id = git_cl.GenerateGerritChangeId(msg)
+        self.assertEqual(change_id, "Ibc994371bc1b328858a1dcc1dfcf48e9a5a02f74")
+
+    def test_gerrit_change_id_sha256(self):
+        """Tests that 64-character tree hashes automatically use SHA-256."""
+        sha256_tree = (
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        )
+        self.calls = [
+            ((["git", "write-tree"],), sha256_tree),
+            ((["git", "rev-parse", "HEAD~0"],), "branch-parent"),
+            (
+                (["git", "var", "GIT_AUTHOR_IDENT"],),
+                "A B <a@b.org> 1456848326 +0100",
+            ),
+            (
+                (["git", "var", "GIT_COMMITTER_IDENT"],),
+                "C D <c@d.org> 1456858326 +0100",
             ),
         ]
         change_id = git_cl.GenerateGerritChangeId("line1\nline2\n")
-        self.assertEqual(change_id, "Ihashchange")
+        self.assertEqual(
+            change_id,
+            "I102fa6c23d397531ba7821e07a2ab103a1125f6c58e1d5afc1c1306e0c9b4001",
+        )
 
     @mock.patch("gerrit_util.IsCodeOwnersEnabledOnHost")
     @mock.patch("git_cl.Settings.GetBugPrefix")
@@ -3143,6 +4821,10 @@ class TestGitCl(unittest.TestCase):
             desc = git_cl.ChangeDescription(init_desc)
             desc.append_footer(footer_line)
             self.assertEqual(desc.description, expected_desc)
+
+    def test_get_reviewers(self):
+        desc = git_cl.ChangeDescription("foo\nR=a@c, b@c\nR=d@c")
+        self.assertEqual(desc.get_reviewers(), ["a@c", "b@c", "d@c"])
 
     def test_update_reviewers(self):
         data = [
@@ -3547,6 +5229,52 @@ class TestGitCl(unittest.TestCase):
             0,
         )
         self.assertIssueAndPatchset(patchset="1", git_short_host="else")
+
+    @unittest.skipIf(
+        gclient_utils.IsEnvCog(), "not supported in non-git environment"
+    )
+    def test_patch_gerrit_guess_by_url_with_experimental_repo(self):
+        self._patch_common("chromium")
+        gerrit_util.GetChangeDetail.return_value = {
+            "current_revision": "1111111111",
+            "revisions": {
+                "1111111111": {
+                    "_number": 1,
+                    "fetch": {
+                        "http": {
+                            "url": "https://chrome-internal.googlesource.com/chrome/experimental/my/repo",
+                            "ref": "refs/changes/56/123456/1",
+                        }
+                    },
+                },
+            },
+        }
+        self.calls += [
+            (
+                (
+                    [
+                        "git",
+                        "fetch",
+                        "https://chrome-internal.googlesource.com/chrome/experimental/my/repo",
+                        "refs/changes/56/123456/1",
+                    ],
+                ),
+                "",
+            ),
+            ((["git", "cherry-pick", "FETCH_HEAD"],), ""),
+        ]
+        self.assertEqual(
+            git_cl.main(
+                [
+                    "patch",
+                    "https://chrome-internal-review.googlesource.com/c/chrome/experimental/my/repo/+/123456/1",
+                ]
+            ),
+            0,
+        )
+        self.assertIssueAndPatchset(
+            patchset="1", git_short_host="chrome-internal"
+        )
 
     @unittest.skipIf(
         gclient_utils.IsEnvCog(), "not supported in non-git environment"
@@ -4648,6 +6376,245 @@ class TestGitCl(unittest.TestCase):
         self.assertEqual(cl.FetchDescription(), "desc1")
         self.assertEqual(cl.FetchDescription(), "desc1")  # cache hit.
 
+    def test_gerrit_async_warm_change_detail_no_issue(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        cl = git_cl.Changelist()
+        join_fn = cl.AsyncWarmChangeDetail()
+        join_fn()
+        gerrit_util.GetChangeDetail.assert_not_called()
+
+    def test_gerrit_async_warm_change_detail_success(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        gerrit_util.GetChangeDetail.return_value = {
+            "current_revision": "rev1",
+            "revisions": {
+                "rev1": {"commit": {"message": "desc1"}},
+            },
+        }
+        cl = git_cl.Changelist(issue=1)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join_fn = cl.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        join_fn()
+        # Ensure that GetChangeDetail was called once
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+        # Subsequent sync call hits cache without invoking GetChangeDetail again
+        detail = cl._GetChangeDetail(options=["CURRENT_REVISION"])
+        self.assertEqual(detail["current_revision"], "rev1")
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+
+    def test_gerrit_async_warm_change_detail_empty_options(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        gerrit_util.GetChangeDetail.return_value = {"id": "123"}
+        cl = git_cl.Changelist(issue=1)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join_fn = cl.AsyncWarmChangeDetail(options=[])
+        join_fn()
+        gerrit_util.GetChangeDetail.assert_called_once_with(
+            "host", "my%2Frepo~1", frozenset()
+        )
+
+    def test_gerrit_async_warm_change_detail_already_cached(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        gerrit_util.GetChangeDetail.return_value = {"id": "123"}
+        cl = git_cl.Changelist(issue=1)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        cl._GetChangeDetail(options=["DETAILED_ACCOUNTS", "CURRENT_REVISION"])
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+        # Async warming for a subset of cached options is a no-op
+        join_fn = cl.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        join_fn()
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+
+    def test_gerrit_async_warm_change_detail_error_propagation(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        gerrit_util.GetChangeDetail.side_effect = gerrit_util.GerritError(
+            404, "Not Found"
+        )
+        cl = git_cl.Changelist(issue=999)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join_fn = cl.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        with self.assertRaises(git_cl.GerritChangeNotExists):
+            join_fn()
+
+    def test_gerrit_async_warm_change_detail_cross_instance_sharing(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        gerrit_util.GetChangeDetail.return_value = {
+            "current_revision": "rev1",
+            "revisions": {"rev1": {"commit": {"message": "desc1"}}},
+        }
+        cl1 = git_cl.Changelist(issue=100)
+        cl1._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join_fn = cl1.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        join_fn()
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+
+        # A separate Changelist instance for the same issue gets a cache hit
+        cl2 = git_cl.Changelist(issue=100)
+        cl2._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        detail = cl2._GetChangeDetail(options=["CURRENT_REVISION"])
+        self.assertEqual(detail["current_revision"], "rev1")
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+
+    def test_gerrit_async_warm_change_detail_superset_options_refetches(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        gerrit_util.GetChangeDetail.side_effect = [
+            {"current_revision": "rev1"},
+            {"current_revision": "rev1", "messages": ["msg1"]},
+        ]
+        cl = git_cl.Changelist(issue=1)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join_fn = cl.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        join_fn()
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+
+        # Requesting superset options fetches the broader set
+        detail = cl._GetChangeDetail(options=["CURRENT_REVISION", "MESSAGES"])
+        self.assertEqual(detail["messages"], ["msg1"])
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 2)
+
+    def test_gerrit_async_warm_change_detail_retry_after_failure(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        gerrit_util.GetChangeDetail.side_effect = [
+            gerrit_util.GerritError(500, "Transient Server Error"),
+            {"current_revision": "rev1"},
+        ]
+        cl = git_cl.Changelist(issue=1)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join_fn = cl.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        with self.assertRaises(gerrit_util.GerritError):
+            join_fn()
+
+        # Subsequent call retries cleanly and succeeds
+        detail = cl._GetChangeDetail(options=["CURRENT_REVISION"])
+        self.assertEqual(detail["current_revision"], "rev1")
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 2)
+
+    def test_gerrit_async_warm_change_detail_realistic_concurrency_barrier(
+        self,
+    ):
+        self._mock_gerrit_changes_for_detail_cache()
+        in_flight_event = threading.Event()
+        release_event = threading.Event()
+
+        def _mock_get_change_detail(host, change, options):
+            in_flight_event.set()
+            if not release_event.wait(timeout=5.0):
+                raise RuntimeError("Timeout waiting for release_event")
+            return {"status": "NEW", "options": list(options)}
+
+        gerrit_util.GetChangeDetail.side_effect = _mock_get_change_detail
+
+        cl = git_cl.Changelist(issue=1)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join_fn = cl.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+
+        self.assertTrue(
+            in_flight_event.wait(timeout=5.0),
+            "Background thread did not enter GetChangeDetail",
+        )
+
+        results = []
+        barrier = threading.Barrier(5)
+
+        def _worker():
+            barrier.wait(timeout=5.0)
+            results.append(cl._GetChangeDetail(options=["CURRENT_REVISION"]))
+
+        threads = [threading.Thread(target=_worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+
+        barrier.wait(timeout=5.0)
+        release_event.set()
+
+        for t in threads:
+            t.join(timeout=5.0)
+        join_fn()
+
+        self.assertEqual(len(results), 4)
+        for res in results:
+            self.assertEqual(res["status"], "NEW")
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 1)
+
+    def test_gerrit_async_warm_change_detail_multi_host_isolation(self):
+        gerrit_util.GetChangeDetail.side_effect = [
+            {"host": "chromium"},
+            {"host": "webrtc"},
+        ]
+        cl1 = git_cl.Changelist(
+            issue=1, codereview_host="chromium-review.googlesource.com"
+        )
+        cl1._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        join1 = cl1.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        join1()
+
+        cl2 = git_cl.Changelist(
+            issue=1, codereview_host="webrtc-review.googlesource.com"
+        )
+        cl2._cached_remote_url = (
+            True,
+            "https://webrtc.googlesource.com/a/src.git/",
+        )
+        join2 = cl2.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+        join2()
+
+        self.assertEqual(
+            cl1._GetChangeDetail(options=["CURRENT_REVISION"])["host"],
+            "chromium",
+        )
+        self.assertEqual(
+            cl2._GetChangeDetail(options=["CURRENT_REVISION"])["host"],
+            "webrtc",
+        )
+        self.assertEqual(gerrit_util.GetChangeDetail.call_count, 2)
+
+    def test_gerrit_async_warm_change_detail_thread_start_failure_no_leak(self):
+        self._mock_gerrit_changes_for_detail_cache()
+        cl = git_cl.Changelist(issue=1)
+        cl._cached_remote_url = (
+            True,
+            "https://chromium.googlesource.com/a/my/repo.git/",
+        )
+        with mock.patch(
+            "threading.Thread.start",
+            side_effect=RuntimeError("Cannot start thread"),
+        ):
+            with self.assertRaises(RuntimeError):
+                cl.AsyncWarmChangeDetail(options=["CURRENT_REVISION"])
+
+        cache_key = (cl.GetGerritHost(), str(cl.GetIssue()))
+        self.assertNotIn(cache_key, git_cl.Changelist._ASYNC_DETAIL_THREADS)
+
     def test_print_current_creds(self):
         class CookiesAuthenticatorMock(object):
             def __init__(self):
@@ -5148,6 +7115,396 @@ class TestGitCl(unittest.TestCase):
         cl = git_cl.Changelist(issue=123456)
         self.assertEqual(cl._GerritChangeIdentifier(), "123456")
 
+    def test_prepare_superproject_push_option_no_gclient_root(self):
+        with mock.patch(
+            "git_cl.gclient_paths.FindGclientRoot",
+            autospec=True,
+            return_value=None,
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_no_solution_url(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value=None,
+            ),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_invalid_solution_url(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://",
+            ),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_urlparse_value_error(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://[invalid-ipv6/repo",
+            ),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_no_solution_path(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://chromium.googlesource.com/chromium/src.git",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value=None,
+            ),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_solution_path_not_dir(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://chromium.googlesource.com/chromium/src.git",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value="/nonexistent/path",
+            ),
+            mock.patch("git_cl.os.path.isdir", return_value=False),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_empty_rev(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://chromium.googlesource.com/chromium/src.git",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value="/soln/path",
+            ),
+            mock.patch("git_cl.os.path.isdir", return_value=True),
+            mock.patch("git_cl.RunGitWithCode", return_value=(0, "")),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_git_rev_none(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://chromium.googlesource.com/chromium/src.git",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value="/soln/path",
+            ),
+            mock.patch("git_cl.os.path.isdir", return_value=True),
+            mock.patch("git_cl.RunGitWithCode", return_value=(0, None)),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_git_error_code(self):
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value="/gclient/root",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://chromium.googlesource.com/chromium/src.git",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value="/soln/path",
+            ),
+            mock.patch("git_cl.os.path.isdir", return_value=True),
+            mock.patch(
+                "git_cl.RunGitWithCode", return_value=(128, "refs/heads/main\n")
+            ),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_os_error(self):
+        with mock.patch(
+            "git_cl.gclient_paths.FindGclientRoot",
+            autospec=True,
+            side_effect=OSError("Disk read error"),
+        ):
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/some/dir")
+            )
+
+    def test_prepare_superproject_push_option_getcwd_os_error(self):
+        with mock.patch(
+            "git_cl.os.getcwd",
+            side_effect=OSError("Working directory deleted"),
+        ):
+            self.assertIsNone(git_cl._prepare_superproject_push_option())
+
+    def test_prepare_superproject_push_option_os_error_not_cached_and_retries(
+        self,
+    ):
+        expected_canonical_path = os.path.realpath("/my/project/src")
+        expected_gclient_root = os.path.realpath("/gclient/root")
+        expected_soln_path = os.path.realpath("/soln/path")
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                side_effect=[
+                    OSError("Transient disk error"),
+                    expected_gclient_root,
+                ],
+            ) as mock_find_root,
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://user@chromium.googlesource.com/chromium/src.git",
+            ),
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value=expected_soln_path,
+            ),
+            mock.patch("git_cl.os.path.isdir", return_value=True),
+            mock.patch("git_cl.RunGitWithCode", return_value=(0, "d3adb33f\n")),
+        ):
+            # First call fails with OSError and returns None without caching
+            self.assertIsNone(
+                git_cl._prepare_superproject_push_option("/my/project/src")
+            )
+            self.assertEqual(mock_find_root.call_count, 1)
+            mock_find_root.assert_called_with(expected_canonical_path)
+
+            # Subsequent call retries resolution and succeeds
+            opt = git_cl._prepare_superproject_push_option("/my/project/src")
+            mock_find_root.assert_called_with(expected_canonical_path)
+            self.assertEqual(
+                opt,
+                "custom-keyed-value=rootRepo:chromium/chromium/src@d3adb33f",
+            )
+            self.assertEqual(mock_find_root.call_count, 2)
+
+    def test_prepare_superproject_push_option_programming_error_raises(self):
+        with mock.patch(
+            "git_cl.gclient_paths.FindGclientRoot",
+            autospec=True,
+            side_effect=TypeError("Unexpected type"),
+        ):
+            with self.assertRaises(TypeError):
+                git_cl._prepare_superproject_push_option("/some/dir")
+
+    def test_prepare_superproject_push_option_success_and_cached(self):
+        expected_canonical_path = os.path.realpath("/my/project/src")
+        expected_gclient_root = os.path.realpath("/gclient/root")
+        expected_soln_path = os.path.realpath("/soln/path")
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value=expected_gclient_root,
+            ) as mock_find_root,
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://user@chromium.googlesource.com/chromium/src.git",
+            ) as mock_get_url,
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value=expected_soln_path,
+            ) as mock_get_soln,
+            mock.patch("git_cl.os.path.isdir", return_value=True),
+            mock.patch(
+                "git_cl.RunGitWithCode", return_value=(0, "d3adb33f\n")
+            ) as mock_run_git,
+        ):
+            opt1 = git_cl._prepare_superproject_push_option("/my/project/src")
+            self.assertEqual(
+                opt1,
+                "custom-keyed-value=rootRepo:chromium/chromium/src@d3adb33f",
+            )
+            self.assertEqual(mock_find_root.call_count, 1)
+            mock_find_root.assert_called_with(expected_canonical_path)
+            self.assertEqual(mock_get_url.call_count, 1)
+            mock_get_url.assert_called_with(expected_gclient_root)
+            self.assertEqual(mock_get_soln.call_count, 1)
+            mock_get_soln.assert_called_with(expected_canonical_path)
+            self.assertEqual(mock_run_git.call_count, 1)
+            mock_run_git.assert_called_with(
+                ["rev-parse", "--verify", "refs/heads/main"],
+                suppress_stderr=True,
+                cwd=expected_soln_path,
+            )
+
+            # Second call for the same path hits the lru cache without invoking subprocesses again
+            opt2 = git_cl._prepare_superproject_push_option("/my/project/src")
+            self.assertEqual(opt2, opt1)
+            self.assertEqual(mock_find_root.call_count, 1)
+            self.assertEqual(mock_get_url.call_count, 1)
+            self.assertEqual(mock_get_soln.call_count, 1)
+            self.assertEqual(mock_run_git.call_count, 1)
+
+            # Relative equivalent path also hits the normalized cache
+            opt3 = git_cl._prepare_superproject_push_option(
+                "/my/project/sub/../src"
+            )
+            self.assertEqual(opt3, opt1)
+            self.assertEqual(mock_find_root.call_count, 1)
+            self.assertEqual(mock_get_url.call_count, 1)
+            self.assertEqual(mock_get_soln.call_count, 1)
+            self.assertEqual(mock_run_git.call_count, 1)
+
+    def test_prepare_superproject_push_option_symlink_cached(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            real_path = os.path.join(temp_dir, "real")
+            symlink_path = os.path.join(temp_dir, "link")
+            os.makedirs(real_path)
+            try:
+                os.symlink(real_path, symlink_path)
+            except OSError:
+                self.skipTest("Skip on systems without symlink support")
+
+            with (
+                mock.patch(
+                    "git_cl.gclient_paths.FindGclientRoot",
+                    autospec=True,
+                    return_value=real_path,
+                ) as mock_find_root,
+                mock.patch(
+                    "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                    autospec=True,
+                    return_value="https://chromium.googlesource.com/chromium/src.git",
+                ),
+                mock.patch(
+                    "git_cl.gclient_paths.GetPrimarySolutionPath",
+                    autospec=True,
+                    return_value=real_path,
+                ),
+                mock.patch("git_cl.os.path.isdir", return_value=True),
+                mock.patch(
+                    "git_cl.RunGitWithCode", return_value=(0, "d3adb33f\n")
+                ),
+            ):
+                opt1 = git_cl._prepare_superproject_push_option(real_path)
+                self.assertIsNotNone(opt1)
+                self.assertEqual(mock_find_root.call_count, 1)
+
+                # Calling via symlink path resolves to real_path and hits the cache
+                opt2 = git_cl._prepare_superproject_push_option(symlink_path)
+                self.assertEqual(opt2, opt1)
+                self.assertEqual(mock_find_root.call_count, 1)
+
+    def test_prepare_superproject_push_option_default_cwd(self):
+        expected_gclient_root = os.path.realpath("/gclient/root")
+        expected_soln_path = os.path.realpath("/soln/path")
+        with (
+            mock.patch(
+                "git_cl.gclient_paths.FindGclientRoot",
+                autospec=True,
+                return_value=expected_gclient_root,
+            ) as mock_find_root,
+            mock.patch(
+                "git_cl.gclient_paths.GetGClientPrimarySolutionURL",
+                autospec=True,
+                return_value="https://chromium.googlesource.com/chromium/src.git",
+            ) as mock_get_url,
+            mock.patch(
+                "git_cl.gclient_paths.GetPrimarySolutionPath",
+                autospec=True,
+                return_value=expected_soln_path,
+            ) as mock_get_soln,
+            mock.patch("git_cl.os.path.isdir", return_value=True),
+            mock.patch(
+                "git_cl.RunGitWithCode", return_value=(0, "d3adb33f\n")
+            ) as mock_run_git,
+        ):
+            opt = git_cl._prepare_superproject_push_option()
+            self.assertEqual(
+                opt,
+                "custom-keyed-value=rootRepo:chromium/chromium/src@d3adb33f",
+            )
+            expected_cwd = os.path.realpath(os.getcwd())
+            mock_find_root.assert_called_with(expected_cwd)
+            mock_get_url.assert_called_with(expected_gclient_root)
+            mock_get_soln.assert_called_with(expected_cwd)
+            mock_run_git.assert_called_with(
+                ["rev-parse", "--verify", "refs/heads/main"],
+                suppress_stderr=True,
+                cwd=expected_soln_path,
+            )
+
 
 class ChangelistTest(unittest.TestCase):
     LAST_COMMIT_SUBJECT = "Fixes goat teleporter destination to be Australia"
@@ -5309,6 +7666,7 @@ class ChangelistTest(unittest.TestCase):
                 "--name",
                 "main",
                 "--upload",
+                "--no-parallel",
                 "--json_output",
                 "/tmp/fake-temp2",
                 "--description_file",
@@ -5381,6 +7739,7 @@ class ChangelistTest(unittest.TestCase):
                 "--name",
                 "main",
                 "--upload",
+                "--no-parallel",
                 "--json_output",
                 "/tmp/fake-temp2",
                 "--description_file",
@@ -5431,6 +7790,7 @@ class ChangelistTest(unittest.TestCase):
                 "--name",
                 "main",
                 "--upload",
+                "--no-parallel",
                 "--json_output",
                 "/tmp/fake-temp2",
                 "--description_file",
@@ -5508,6 +7868,239 @@ class ChangelistTest(unittest.TestCase):
         gclient_utils.FileWrite.assert_called_once_with(
             "/tmp/fake-temp1", "description"
         )
+
+    @mock.patch.object(
+        gclient_utils,
+        "FileRead",
+        return_value="def CheckChangeOnUpload(): pass",
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.listdir", return_value=["PRESUBMIT.py"])
+    @mock.patch("os.path.isfile", return_value=True)
+    def testHasPostUploadHook_NoHook(
+        self, _mock_isfile, _mock_listdir, _mock_status, _mock_fileread
+    ):
+        cl = git_cl.Changelist()
+        self.assertFalse(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch.object(
+        gclient_utils,
+        "FileRead",
+        return_value="def PostUploadHook(gerrit, change, output): pass",
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.listdir", return_value=["PRESUBMIT.py"])
+    @mock.patch("os.path.isfile", return_value=True)
+    def testHasPostUploadHook_WithHook(
+        self, _mock_isfile, _mock_listdir, _mock_status, _mock_fileread
+    ):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch.object(
+        gclient_utils, "FileRead", return_value="def PostUploadHook(): pass"
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.listdir", return_value=["PRESUBMIT_extra.py"])
+    @mock.patch("os.path.isfile", return_value=True)
+    def testHasPostUploadHook_VariantFilename(
+        self, _mock_isfile, _mock_listdir, _mock_status, _mock_fileread
+    ):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch.object(
+        gclient_utils, "FileRead", return_value="def PostUploadHook(): pass"
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.listdir", return_value=["PRESUBMIT.py"])
+    @mock.patch(
+        "os.path.isfile",
+        side_effect=lambda p: (
+            "inherit-review-settings-ok" in p or "PRESUBMIT.py" in p
+        ),
+    )
+    def testHasPostUploadHook_InheritReviewSettingsOk(
+        self, _mock_isfile, _mock_listdir, _mock_status, _mock_fileread
+    ):
+        cl = git_cl.Changelist()
+        # Should traverse beyond root when inherit-review-settings-ok is present
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch.object(
+        gclient_utils, "FileRead", return_value="def PostUploadHook(): pass"
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "submodule_dir")])
+    @mock.patch("os.listdir", return_value=["PRESUBMIT.py"])
+    @mock.patch("os.path.isfile", return_value=True)
+    def testHasPostUploadHook_SubmoduleStatus(
+        self, _mock_isfile, _mock_listdir, mock_status, _mock_fileread
+    ):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+        mock_status.assert_called_once_with(
+            os.path.abspath("root"), "upstream", ignore_submodules=False
+        )
+
+    @mock.patch.object(
+        gclient_utils,
+        "FileRead",
+        return_value="def PostUploadHook(gerrit, change, output): pass",
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "submodule_dir")])
+    @mock.patch("os.path.isfile", return_value=True)
+    @mock.patch("os.path.isdir", return_value=True)
+    @mock.patch("os.listdir")
+    def testHasPostUploadHook_SubmoduleDirectoryScanned(
+        self,
+        mock_listdir,
+        _mock_isdir,
+        _mock_isfile,
+        _mock_status,
+        _mock_fileread,
+    ):
+        submodule_path = os.path.normpath(
+            os.path.join(os.path.abspath("root"), "submodule_dir")
+        )
+
+        def listdir_side_effect(path):
+            if path == submodule_path:
+                return ["PRESUBMIT.py"]
+            return []
+
+        mock_listdir.side_effect = listdir_side_effect
+
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+        mock_listdir.assert_any_call(submodule_path)
+
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.path.isfile", return_value=True)
+    @mock.patch("os.path.isdir")
+    @mock.patch("os.listdir", return_value=[])
+    def testHasPostUploadHook_RegularFileDoesNotListdirFile(
+        self, mock_listdir, mock_isdir, _mock_isfile, _mock_status
+    ):
+        mock_isdir.side_effect = lambda p: not p.endswith(".cc")
+        cl = git_cl.Changelist()
+        cl.HasPostUploadHook("upstream")
+        file_path = os.path.normpath(
+            os.path.join(os.path.abspath("root"), "foo.cc")
+        )
+        self.assertNotIn(
+            file_path, [call[0][0] for call in mock_listdir.call_args_list]
+        )
+
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[])
+    def testHasPostUploadHook_NoFilesDescriptionOnlyChangeFailsOpen(
+        self, _mock_status
+    ):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch("scm.GIT.CaptureStatus", side_effect=SystemExit(1))
+    def testHasPostUploadHook_SystemExitFailsOpen(self, _mock_status):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch.object(
+        gclient_utils, "FileRead", side_effect=PermissionError("EACCES")
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.listdir", return_value=["PRESUBMIT.py"])
+    @mock.patch("os.path.isfile", return_value=True)
+    def testHasPostUploadHook_UnreadablePresubmitFailsOpen(
+        self, _mock_isfile, _mock_listdir, _mock_status, _mock_fileread
+    ):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch.object(git_cl.Settings, "GetRoot", return_value=".")
+    @mock.patch.object(
+        gclient_utils,
+        "FileRead",
+        return_value="def PostUploadHook(gerrit, change, output): pass",
+    )
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.listdir", return_value=["PRESUBMIT.py"])
+    @mock.patch("os.path.isfile", return_value=True)
+    def testHasPostUploadHook_RelativeRootPathAbspath(
+        self,
+        _mock_isfile,
+        _mock_listdir,
+        _mock_status,
+        _mock_fileread,
+        _mock_root,
+    ):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.path.isfile", return_value=True)
+    @mock.patch("os.listdir", side_effect=PermissionError("EACCES"))
+    def testHasPostUploadHook_PermissionErrorOnListdirFailsOpen(
+        self, _mock_listdir, _mock_isfile, _mock_status
+    ):
+        cl = git_cl.Changelist()
+        self.assertTrue(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch("scm.GIT.CaptureStatus", return_value=[("M", "foo.cc")])
+    @mock.patch("os.path.isfile", return_value=True)
+    @mock.patch("os.listdir", side_effect=FileNotFoundError("ENOENT"))
+    def testHasPostUploadHook_FileNotFoundErrorOnListdirIgnored(
+        self, _mock_listdir, _mock_isfile, _mock_status
+    ):
+        cl = git_cl.Changelist()
+        self.assertFalse(cl.HasPostUploadHook("upstream"))
+
+    @mock.patch("git_cl.Settings.GetRunPostUploadHook", return_value=True)
+    def testPostUploadUpdates_SkipsWhenNoHook(self, _mock_get_hook):
+        cl = git_cl.Changelist()
+        options = mock.MagicMock()
+        new_upload = mock.MagicMock()
+        new_upload.parent = "upstream"
+        new_upload.prev_patchset = 1
+        new_upload.commit_to_push = "abc"
+        new_upload.new_last_uploaded_commit = "def"
+        new_upload.reviewers = []
+        new_upload.ccs = []
+
+        with (
+            mock.patch.object(cl, "HasPostUploadHook", return_value=False),
+            mock.patch.object(cl, "RunPostUploadHook") as mock_run_hook,
+            mock.patch.object(cl, "SetPatchset"),
+            mock.patch.object(cl, "_GitSetBranchConfigValue"),
+        ):
+            cl.PostUploadUpdates(
+                options, new_upload, "12345", update_reviewers=False
+            )
+            mock_run_hook.assert_not_called()
+
+    @mock.patch("git_cl.Settings.GetRunPostUploadHook", return_value=True)
+    def testPostUploadUpdates_RunsWhenHookPresent(self, _mock_get_hook):
+        cl = git_cl.Changelist()
+        options = mock.MagicMock()
+        new_upload = mock.MagicMock()
+        new_upload.parent = "upstream"
+        new_upload.change_desc.description = "desc"
+        new_upload.prev_patchset = 1
+        new_upload.commit_to_push = "abc"
+        new_upload.new_last_uploaded_commit = "def"
+        new_upload.reviewers = []
+        new_upload.ccs = []
+
+        with (
+            mock.patch.object(cl, "HasPostUploadHook", return_value=True),
+            mock.patch.object(cl, "RunPostUploadHook") as mock_run_hook,
+            mock.patch.object(cl, "SetPatchset"),
+            mock.patch.object(cl, "_GitSetBranchConfigValue"),
+        ):
+            cl.PostUploadUpdates(
+                options, new_upload, "12345", update_reviewers=False
+            )
+            mock_run_hook.assert_called_once_with(
+                options.verbose, "upstream", "desc"
+            )
 
     def testRunPostUploadHookPy3Only(self):
         cl = git_cl.Changelist()
@@ -5770,6 +8363,44 @@ class ChangelistTest(unittest.TestCase):
             end_commit="420latest_tree",
         )
 
+    @mock.patch("git_cl.watchlists.Watchlists")
+    @mock.patch("git_cl.Changelist.GetAffectedFiles", return_value=["foo.cc"])
+    @mock.patch("git_cl.Changelist.GetIssue", return_value=None)
+    @mock.patch("git_cl.ChangeDescription.prompt")
+    @mock.patch("git_cl.Changelist.RunHook", return_value={"more_cc": []})
+    @mock.patch("git_cl.Changelist._GetDescriptionForUpload")
+    @mock.patch("git_cl.Changelist.EnsureCanUploadPatchset")
+    def testPrepareChange_bypassWatchlists(
+        self,
+        mockEnsureCanUploadPatchset,
+        mockGetDescriptionForupload,
+        mockRunHook,
+        mockPrompt,
+        mockGetIssue,
+        mockGetAffectedFiles,
+        mockWatchlists,
+    ):
+        cl = git_cl.Changelist()
+        options = optparse.Values()
+        options.force = True
+        options.bypass_hooks = True
+        options.bypass_watchlists = True
+        options.verbose = False
+        options.parallel = False
+        options.edit_description = False
+        options.preserve_tryjobs = False
+        options.private = False
+        options.no_autocc = False
+        options.message_file = None
+        options.commit_description = None
+        options.cc = []
+        mockGetDescriptionForupload.return_value = git_cl.ChangeDescription(
+            "title\n\nChange-Id: 1a2b3c"
+        )
+
+        cl._PrepareChange(options, "parent", "latest_tree")
+        mockWatchlists.assert_not_called()
+
     @mock.patch("git_cl.Changelist.GetAffectedFiles", return_value=[])
     @mock.patch("git_cl.Changelist.GetIssue", return_value="123")
     @mock.patch("git_cl.ChangeDescription.prompt")
@@ -5925,6 +8556,10 @@ class ChangelistTest(unittest.TestCase):
                 "https://chromium.googlesource.com/build",
                 "sso://chromium.googlesource.com/build",
             ),
+            (
+                "https://chromium.googlesource.com/chromium/src",
+                "https://chrome-internal.googlesource.com/chrome/experimental/chromium/src",
+            ),
         ]
         for a, b in cases:
             with self.subTest(c=(a, b)):
@@ -5933,6 +8568,10 @@ class ChangelistTest(unittest.TestCase):
             (
                 "https://chrome-internal.googlesource.com/chromium/tools/depot_tools",
                 "sso://chromium/chromium/tools/depot_tools",
+            ),
+            (
+                "https://chromium.googlesource.com/v8/v8",
+                "https://chrome-internal.googlesource.com/chrome/experimental/chromium/src",
             ),
         ]
         for a, b in cases:
@@ -5948,6 +8587,10 @@ class ChangelistTest(unittest.TestCase):
             (
                 "sso://chromium/chromium/tools/depot_tools",
                 ("chromium", "/chromium/tools/depot_tools"),
+            ),
+            (
+                "https://chrome-internal.googlesource.com/chrome/experimental/chromium/src",
+                ("chromium", "/chromium/src"),
             ),
         ]
         for x, want in cases:
@@ -6040,6 +8683,9 @@ class CMDTestCaseBase(unittest.TestCase):
             "git_cl._buildbucket_search", return_value=self._DEFAULT_RESPONSE
         ).start()
         mock.patch("git_common.is_dirty_git_tree", return_value=False).start()
+        mock.patch(
+            "git_common.async_is_dirty_git_tree", return_value=lambda: False
+        ).start()
         self.addCleanup(mock.patch.stopall)
 
 
@@ -6071,6 +8717,7 @@ class CMDPresubmitTestCase(CMDTestCaseBase):
         mock.patch(
             "git_cl.Changelist.RunHook", return_value=self._RUN_HOOK_RETURN
         ).start()
+        mock.patch("git_cl.Changelist.AsyncWarmChangeDetail").start()
 
     def testDefaultCase(self):
         self.assertEqual(0, git_cl.main(["presubmit"]))
@@ -6078,7 +8725,7 @@ class CMDPresubmitTestCase(CMDTestCaseBase):
             committing=True,
             may_prompt=False,
             verbose=0,
-            parallel=None,
+            parallel=True,
             upstream="upstream",
             description="fetch description",
             all_files=None,
@@ -6094,7 +8741,7 @@ class CMDPresubmitTestCase(CMDTestCaseBase):
             committing=True,
             may_prompt=False,
             verbose=0,
-            parallel=None,
+            parallel=True,
             upstream="upstream",
             description="get description",
             all_files=None,
@@ -6109,8 +8756,23 @@ class CMDPresubmitTestCase(CMDTestCaseBase):
             committing=True,
             may_prompt=False,
             verbose=0,
-            parallel=None,
+            parallel=True,
             upstream="custom_branch",
+            description="fetch description",
+            all_files=None,
+            files=None,
+            resultdb=None,
+            realm=None,
+        )
+
+    def testNoParallelOption(self):
+        self.assertEqual(0, git_cl.main(["presubmit", "--no-parallel"]))
+        git_cl.Changelist.RunHook.assert_called_once_with(
+            committing=True,
+            may_prompt=False,
+            verbose=0,
+            parallel=False,
+            upstream="upstream",
             description="fetch description",
             all_files=None,
             files=None,
@@ -6154,6 +8816,59 @@ class CMDPresubmitTestCase(CMDTestCaseBase):
         mock_write_json.assert_called_once_with(
             "file.json", self._RUN_HOOK_RETURN
         )
+
+    def testWarmsChangeDetailBeforeBlocking(self):
+        # The whole point of the warm is that the RPC is in flight while the
+        # `git status` scan runs, so assert on ordering rather than just that
+        # the call happened.
+        calls = []
+        git_cl.Changelist.AsyncWarmChangeDetail.side_effect = lambda *_args: (
+            calls.append("warm")
+        )
+        git_common.async_is_dirty_git_tree.return_value = lambda: calls.append(
+            "dirty_check"
+        )
+        git_cl.Changelist.FetchDescription.side_effect = lambda *_a, **_kw: (
+            calls.append("fetch") or "fetch description"
+        )
+
+        self.assertEqual(0, git_cl.main(["presubmit", "-u"]))
+
+        self.assertEqual(["warm", "dirty_check", "fetch"], calls)
+        # The warm must request exactly what FetchDescription() needs,
+        # otherwise it is a cache miss and costs a second RPC.
+        git_cl.Changelist.AsyncWarmChangeDetail.assert_called_once_with(
+            git_cl._DESCRIPTION_DETAIL_OPTIONS
+        )
+
+    @mock.patch.dict(os.environ, {"PRESUBMIT_SKIP_NETWORK": "1"})
+    def testSkipNetwork(self):
+        self.assertEqual(0, git_cl.main(["presubmit", "-u"]))
+        git_cl.Changelist.AsyncWarmChangeDetail.assert_not_called()
+        git_cl.Changelist.FetchDescription.assert_not_called()
+        self.assertEqual(
+            "get description",
+            git_cl.Changelist.RunHook.call_args.kwargs["description"],
+        )
+
+    def testFetchDescriptionFailureFallsBackToLog(self):
+        git_cl.Changelist.FetchDescription.side_effect = Exception("boom")
+        self.assertEqual(0, git_cl.main(["presubmit", "-u"]))
+        self.assertEqual(
+            "get description",
+            git_cl.Changelist.RunHook.call_args.kwargs["description"],
+        )
+
+    def testDirtyTree(self):
+        git_common.async_is_dirty_git_tree.return_value = lambda: True
+        self.assertEqual(1, git_cl.main(["presubmit"]))
+        git_cl.Changelist.RunHook.assert_not_called()
+
+    def testDirtyTreeForce(self):
+        # --force skips the scan entirely rather than ignoring its result.
+        self.assertEqual(0, git_cl.main(["presubmit", "--force"]))
+        git_common.async_is_dirty_git_tree.assert_not_called()
+        git_cl.Changelist.RunHook.assert_called_once()
 
 
 class CMDTryResultsTestCase(CMDTestCaseBase):
@@ -6708,6 +9423,112 @@ class CMDUploadTestCase(CMDTestCaseBase):
         ).start()
         self.addCleanup(mock.patch.stopall)
 
+    def test_upload_abort_on_dirty_tree(self):
+        with (
+            mock.patch("git_cl.Changelist.EnsureAuthenticated"),
+            mock.patch(
+                "git_common.async_is_dirty_git_tree", return_value=lambda: True
+            ),
+            mock.patch("scm.GIT.GetBranchRef", return_value="refs/heads/main"),
+            mock.patch(
+                "git_cl.Changelist.GetCommonAncestorWithUpstream",
+                return_value="base",
+            ),
+            mock.patch("git_cl.RunGit", return_value="head_sha"),
+            mock.patch(
+                "git_cl._GetCommitCountSummary", return_value="1 commit"
+            ),
+            mock.patch(
+                "git_cl.Changelist.FetchUpstreamTuple",
+                return_value=("origin", "refs/remotes/origin/main"),
+            ),
+        ):
+            self.assertEqual(1, git_cl.main(["upload", "-f", "--bypass-hooks"]))
+
+    def test_upload_squashed_fallback_dirty_check_when_none(self):
+        mock_account = mock.MagicMock()
+        with (
+            mock.patch("scm.GIT.GetBranchRef", return_value="refs/heads/main"),
+            mock.patch(
+                "git_cl.Changelist.GetCommonAncestorWithUpstream",
+                return_value="base",
+            ),
+            mock.patch("git_cl.RunGit", return_value="head_sha"),
+            mock.patch(
+                "git_cl._GetCommitCountSummary", return_value="1 commit"
+            ),
+            mock.patch(
+                "git_cl.Changelist.FetchUpstreamTuple",
+                return_value=("origin", "refs/remotes/origin/main"),
+            ),
+            mock.patch(
+                "git_common.is_dirty_git_tree", return_value=True
+            ) as mock_dirty,
+        ):
+            ret = git_cl.UploadAllSquashed(
+                optparse.Values(),
+                [],
+                wait_dirty_check=None,
+                wait_for_account=mock_account,
+            )
+            self.assertEqual(1, ret)
+            mock_dirty.assert_called_once_with("upload")
+            mock_account.assert_not_called()
+
+    def test_upload_squashed_does_not_call_account_when_dirty(self):
+        mock_account = mock.MagicMock()
+        with (
+            mock.patch("scm.GIT.GetBranchRef", return_value="refs/heads/main"),
+            mock.patch(
+                "git_cl.Changelist.GetCommonAncestorWithUpstream",
+                return_value="base",
+            ),
+            mock.patch("git_cl.RunGit", return_value="head_sha"),
+            mock.patch(
+                "git_cl._GetCommitCountSummary", return_value="1 commit"
+            ),
+            mock.patch(
+                "git_cl.Changelist.FetchUpstreamTuple",
+                return_value=("origin", "refs/remotes/origin/main"),
+            ),
+        ):
+            ret = git_cl.UploadAllSquashed(
+                optparse.Values(),
+                [],
+                wait_dirty_check=lambda: True,
+                wait_for_account=mock_account,
+            )
+            self.assertEqual(1, ret)
+            mock_account.assert_not_called()
+
+    def test_upload_precheck_aborts_before_prompts_when_dirty(self):
+        with (
+            mock.patch("git_cl.Changelist.GetBranch", return_value="feature"),
+            mock.patch(
+                "git_cl.Changelist.GetCommonAncestorWithUpstream",
+                return_value="base",
+            ),
+            mock.patch("git_cl.RunGit", return_value="head_sha"),
+            mock.patch(
+                "git_cl._GetCommitCountSummary", return_value="1 commit"
+            ),
+            mock.patch(
+                "git_cl.Changelist.FetchUpstreamTuple",
+                return_value=("origin", "refs/remotes/origin/main"),
+            ),
+            mock.patch(
+                "git_cl.Changelist._GerritCommitMsgHookCheck"
+            ) as mock_hook,
+            mock.patch("git_cl.gclient_utils.AskForData") as mock_prompt,
+        ):
+            cls, cherry_pick = git_cl._UploadAllPrecheck(
+                optparse.Values(), [], wait_dirty_check=lambda: True
+            )
+            self.assertIsNone(cls)
+            self.assertFalse(cherry_pick)
+            mock_hook.assert_not_called()
+            mock_prompt.assert_not_called()
+
 
 class MakeRequestsHelperTestCase(unittest.TestCase):
     def exampleGerritChange(self):
@@ -6811,907 +9632,6 @@ class MakeRequestsHelperTestCase(unittest.TestCase):
         )
 
 
-test_format_input_diff = """
-diff --git a/README.md b/README.md
---- a/README.md
-+++ b/README.md
-@@ -6,11 +6,8 @@
- The project's web site is https://www.chromium.org.
-
- To check out the source code locally, don't use `git clone`! Instead,
--follow [the instructions on how to get the code](docs/get_the_code.md).
-+follow [the instructionource is rooted in [docs/README.md](docs/README.md).
-
--Documentation in the source is rooted in [docs/README.md](docs/README.md).
--
--Learn how to [Get Around the Chromium Source Code Directory
- Structure](https://www.chromium.org/developers/how-tos/getting-around-the-chrome-source-code).
-
- For historical reasons, there are some small top level directories. Now the
-diff --git a/net/base/net_error_details.h b/net/base/net_error_details.h
---- a/net/base/net_error_details.h
-+++ b/net/base/net_error_details.h
-@@ -13,13 +13,12 @@
- namespace net {
-
- // A record of net errors with granular error specification generated by
--// net stack.
- struct NET_EXPORT NetErrorDetails {
-   NetErrorDetails()
-       : quic_broken(false), quic_connection_error(quic::QUIC_NO_ERROR) {}
-
-   NetErrorDetails(bool quic_broken, quic::QuicErrorCode quic_connection_error)
--      : quic_broken(quic_broken),
-+           : quic_broken(quic_broken),
-         quic_connection_error(quic_connection_error) {}
-
-   // True if all QUIC alternative services are marked broken for the origin.
-diff --git a/net/base/net_error_list.h b/net/base/net_error_list.h
---- a/net/base/net_error_list.h
-+++ b/net/base/net_error_list.h
-@@ -1063,7 +1063,6 @@
- // were no outstanding references (no one is waiting to read) to keep the
- // blob alive.
- NET_ERROR(BLOB_DEREFERENCED_WHILE_BUILDING, -904)
--
- // A blob that we referenced during construction is broken, or a browser-side
- // builder tries to build a blob with a blob reference that isn't finished
- // constructing.
-diff --git a/testing/xvfb_unittest.py b/testing/xvfb_unittest.py
---- a/testing/xvfb_unittest.py
-+++ b/testing/xvfb_unittest.py
-@@ -18,7 +18,7 @@
- # pylint: disable=super-with-arguments
-
- TEST_FILE = __file__.replace('.pyc', '.py')
--XVFB = TEST_FILE.replace('_unittest', '')
-+XVFB =      TEST_FILE.replace('_unittest', '')
- XVFB_TEST_SCRIPT = TEST_FILE.replace('_unittest', '_test_script')
-
-
-"""
-
-test_format_input_diff_windows = "\r\n".join(
-    [
-        'diff --git "a/C:\\\\path\\\\to\\\\src\\\\file.cc" "b/C:\\\\path\\\\to\\\\dst\\\\file.cc"',
-        "index ce013625..dd7e1c6f 100644",
-        '--- "a/C:\\\\path\\\\to\\\\src\\\\file.cc',
-        '+++ "b/C:\\\\path\\\\to\\\\dst\\\\file.cc',
-        "@@ -1 +1 @@",
-        "-random",
-        "+content",
-    ]
-)
-
-
-class CMDFormatTestCase(unittest.TestCase):
-    def setUp(self):
-        super(CMDFormatTestCase, self).setUp()
-        mock.patch("git_cl.RunCommand").start()
-        mock.patch("clang_format.FindClangFormatToolInChromiumTree").start()
-        mock.patch("clang_format.FindClangFormatScriptInChromiumTree").start()
-        mock.patch("git_cl.settings").start()
-        self._top_dir = tempfile.mkdtemp()
-        self.addCleanup(mock.patch.stopall)
-
-    def tearDown(self):
-        shutil.rmtree(self._top_dir)
-        super(CMDFormatTestCase, self).tearDown()
-
-    def _make_temp_file(self, fname, contents):
-        dir_path = os.path.dirname(fname)
-        if dir_path:
-            os.makedirs(os.path.join(self._top_dir, dir_path), exist_ok=True)
-
-        gclient_utils.FileWrite(
-            os.path.join(self._top_dir, fname), ("\n".join(contents))
-        )
-
-    def _make_yapfignore(self, contents):
-        self._make_temp_file(".yapfignore", contents)
-
-    def _check_yapf_filtering(self, files, expected):
-        self.assertEqual(
-            expected,
-            git_cl._FilterYapfIgnoredFiles(
-                files, git_cl._GetYapfIgnorePatterns(self._top_dir)
-            ),
-        )
-
-    def _make_markdown_config(self, path):
-        self._make_temp_file(os.path.join(path, ".style.mdformat"), [])
-
-    def _make_lit_template_formatter_config(self, path):
-        self._make_temp_file(
-            os.path.join(path, ".style.lit_template_formatter"), []
-        )
-
-    def testMarkdownFormat(self):
-        self._make_markdown_config("agents")
-        to_be_fixed_md = os.path.join(self._top_dir, "agents/to_be_fixed.md")
-        remain_intact_md = os.path.join(self._top_dir, "other/remain_intact.md")
-        self._make_temp_file(
-            "agents/to_be_fixed.md", ["#  Hello", "", "world  "]
-        )
-        self._make_temp_file(
-            "other/remain_intact.md", ["#  Hello", "", "world  "]
-        )
-
-        files = [to_be_fixed_md, remain_intact_md]
-        mock_opts = mock.Mock(check=False, dry_run=False, diff=False)
-
-        # Only agents/to_be_fixed.md should be formatted because of the config file.
-        # other/remain_intact.md won't be formatted.
-        ret = git_cl._RunMarkdownFormat(mock_opts, files, self._top_dir, None)
-        self.assertEqual(0, ret)
-
-        with open(to_be_fixed_md, "r") as f:
-            self.assertEqual("# Hello\n\nworld\n", f.read())
-
-        with open(remain_intact_md, "r") as f:
-            self.assertEqual("#  Hello\n\nworld  ", f.read())
-
-    def testMarkdownFormatNumberedList(self):
-        self._make_markdown_config("agents")
-        foo_md = os.path.join(self._top_dir, "agents/foo.md")
-        self._make_temp_file(
-            "agents/foo.md", ["#  Hello", "", "1. First item", "2. Second item"]
-        )
-
-        files = [foo_md]
-        mock_opts = mock.Mock(check=False, dry_run=False, diff=False)
-
-        ret = git_cl._RunMarkdownFormat(mock_opts, files, self._top_dir, None)
-        self.assertEqual(0, ret)
-
-        with open(foo_md, "r") as f:
-            self.assertEqual(
-                "# Hello\n\n1. First item\n2. Second item\n", f.read()
-            )
-
-    def testMarkdownFormatCheck(self):
-        self._make_markdown_config("agents")
-        foo_md = os.path.join(self._top_dir, "agents/foo.md")
-        self._make_temp_file("agents/foo.md", ["#  Hello", "", "world  "])
-
-        files = [foo_md]
-        # --check should return 2 if files are unformatted
-        mock_opts = mock.Mock(dry_run=True, diff=False)
-        self.assertEqual(
-            git_cl._RunMarkdownFormat(mock_opts, files, self._top_dir, None), 2
-        )
-
-        with open(foo_md, "r") as f:
-            self.assertEqual("#  Hello\n\nworld  ", f.read())
-
-    @mock.patch("git_cl.subprocess2.call")
-    def testMarkdownFormatDiff(self, mock_call):
-        self._make_markdown_config("agents")
-        foo_md = os.path.join(self._top_dir, "agents/foo.md")
-        # Add an empty string at the end so it ends with a newline
-        self._make_temp_file("agents/foo.md", ["#  Hello", "", "world  ", ""])
-
-        captured_stdout = []
-
-        def fake_call(cmd, **kwargs):
-            import subprocess
-
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            captured_stdout.append(res.stdout)
-            return res.returncode
-
-        mock_call.side_effect = fake_call
-
-        files = [foo_md]
-        # --diff should return 2 if there's a diff, but not modify the file.
-        mock_opts = mock.Mock(dry_run=False, diff=True)
-        ret = git_cl._RunMarkdownFormat(mock_opts, files, self._top_dir, None)
-        self.assertEqual(2, ret)
-
-        with open(foo_md, "r") as f:
-            self.assertEqual("#  Hello\n\nworld  \n", f.read())
-
-        stdout_val = captured_stdout[0]
-        expected_diff = (
-            f"--- a/{foo_md}\n"
-            f"+++ b/{foo_md}\n"
-            "@@ -1,3 +1,3 @@\n"
-            "-#  Hello\n"
-            "+# Hello\n"
-            " \n"
-            "-world  \n"
-            "+world\n"
-        )
-        self.assertEqual(expected_diff, stdout_val)
-
-    @mock.patch("gclient_paths.GetPrimarySolutionPath")
-    @mock.patch("git_cl.subprocess2.call")
-    def testLitTemplateFormatter(self, mock_call, mock_solution_path):
-        """Note: This test does not run the real formatter. It validates that
-        the correct arguments are passed to it and that it is invoked for
-        .html.ts files when the style file is found.
-        """
-        mock_solution_path.return_value = self._top_dir
-        self._make_temp_file(
-            os.path.join(
-                "ui",
-                "webui",
-                "resources",
-                "tools",
-                "lit_template_formatter",
-                "main.js",
-            ),
-            ["// dummy"],
-        )
-        self._make_temp_file(
-            os.path.join("third_party", "node", "node.py"), ["# dummy"]
-        )
-        self._make_lit_template_formatter_config("webui")
-        foo_html_ts = os.path.join(self._top_dir, "webui", "foo.html.ts")
-        bar_html_ts = os.path.join(self._top_dir, "other", "bar.html.ts")
-        self._make_temp_file(os.path.join("webui", "foo.html.ts"), ["// test"])
-        self._make_temp_file(os.path.join("other", "bar.html.ts"), ["// test"])
-
-        expected_formatter = os.path.join(
-            self._top_dir,
-            "ui",
-            "webui",
-            "resources",
-            "tools",
-            "lit_template_formatter",
-            "main.js",
-        )
-        expected_node = os.path.join(
-            self._top_dir, "third_party", "node", "node.py"
-        )
-
-        # 1. Normal format: only foo_html_ts should be formatted (bar_html_ts skipped).
-        mock_call.return_value = 0
-        mock_opts = mock.Mock(dry_run=False, diff=False)
-        self.assertEqual(
-            0,
-            git_cl._RunLitTemplateFormatter(
-                mock_opts, [foo_html_ts, bar_html_ts], self._top_dir, None
-            ),
-        )
-        mock_call.assert_called_once_with(
-            ["vpython3", expected_node, expected_formatter, foo_html_ts],
-            cwd=self._top_dir,
-        )
-
-        # 2. Dry-run mode: should pass --dry-run and return 2 when unformatted.
-        mock_call.reset_mock()
-        mock_call.return_value = 2
-        mock_opts = mock.Mock(dry_run=True, diff=False)
-        self.assertEqual(
-            2,
-            git_cl._RunLitTemplateFormatter(
-                mock_opts, [foo_html_ts], self._top_dir, None
-            ),
-        )
-        mock_call.assert_called_once_with(
-            [
-                "vpython3",
-                expected_node,
-                expected_formatter,
-                "--dry-run",
-                foo_html_ts,
-            ],
-            cwd=self._top_dir,
-        )
-
-        # 3. Diff mode: should pass --diff.
-        mock_call.reset_mock()
-        mock_call.return_value = 0
-        mock_opts = mock.Mock(dry_run=False, diff=True)
-        self.assertEqual(
-            0,
-            git_cl._RunLitTemplateFormatter(
-                mock_opts, [foo_html_ts], self._top_dir, None
-            ),
-        )
-        mock_call.assert_called_once_with(
-            [
-                "vpython3",
-                expected_node,
-                expected_formatter,
-                "--diff",
-                foo_html_ts,
-            ],
-            cwd=self._top_dir,
-        )
-
-    def _run_command_mock(self, return_value):
-        def f(*args, **kwargs):
-            if "stdin" in kwargs:
-                self.assertIsInstance(kwargs["stdin"], bytes)
-            return return_value
-
-        return f
-
-    @mock.patch("git_cl.Settings.GetRoot")
-    def testClangFormatDryRun(self, GetRoot):
-        diffs = git_cl._SplitDiffsByFile(test_format_input_diff)
-        files = [f for f in diffs if f.endswith(".h")]
-        mock_opts = mock.Mock(full=True, dry_run=True, diff=False)
-        for f in files:
-            self._make_temp_file(f, ["// test"])
-
-        try:
-            previous_cwd = os.getcwd()
-            os.chdir(self._top_dir)
-            # If the clang-format-diff returns 0, if the input and output codes
-            # are the same.
-            git_cl.RunCommand.side_effect = self._run_command_mock("// test")
-            return_value = git_cl._RunClangFormatDiff(
-                mock_opts, files, self._top_dir, None
-            )
-            self.assertEqual(0, return_value)
-
-            # Returns 2, otherwise.
-            git_cl.RunCommand.side_effect = self._run_command_mock("  // test")
-            return_value = git_cl._RunClangFormatDiff(
-                mock_opts, files, self._top_dir, None
-            )
-            self.assertEqual(2, return_value)
-        finally:
-            os.chdir(previous_cwd)
-
-    def testClangFormatDiff(self):
-        diffs = git_cl._SplitDiffsByFile(test_format_input_diff)
-        files = [f for f in diffs if f.endswith(".h")]
-        mock_opts = mock.Mock(full=False, dry_run=False, diff=False)
-
-        # Diff
-        git_cl.RunCommand.return_value = ""
-        return_value = git_cl._RunClangFormatDiff(
-            mock_opts, files, self._top_dir, diffs
-        )
-        self.assertEqual(0, return_value)
-        git_cl.RunCommand.assert_called_with(
-            mock.ANY,  # command
-            error_ok=True,
-            # it should stream the patches for the selected files only.
-            stdin="\n".join(diffs.get(f, "") for f in files).encode(),
-            cwd=self._top_dir,
-            env=mock.ANY,
-            shell=mock.ANY,
-        )
-
-    def testClangFormatDiffFilter(self):
-        diffs = git_cl._SplitDiffsByFile(test_format_input_diff)
-        files = [f for f in diffs if f.endswith(".h")]
-        mock_opts = mock.Mock(full=False, dry_run=True, diff=True)
-
-        # Simulate clang-format-diff.py returning a full-deletion diff for an
-        # ignored file, plus a regular valid diff for another file.
-        mock_stdout = (
-            "--- a/ignored_file.h\n"
-            "+++ b/ignored_file.h\n"
-            "@@ -1,10 +0,0 @@\n"
-            "-deleted\n"
-            "--- a/valid_file.h\n"
-            "+++ b/valid_file.h\n"
-            "@@ -5,2 +5,2 @@\n"
-            "-old\n"
-            "+new\n"
-        )
-        git_cl.RunCommand.return_value = mock_stdout
-
-        with mock.patch("sys.stdout.write") as mock_stdout_write:
-            return_value = git_cl._RunClangFormatDiff(
-                mock_opts, files, self._top_dir, diffs
-            )
-
-            self.assertEqual(2, return_value)
-
-            expected_output = (
-                "--- a/valid_file.h\n"
-                "+++ b/valid_file.h\n"
-                "@@ -5,2 +5,2 @@\n"
-                "-old\n"
-                "+new\n"
-            )
-            mock_stdout_write.assert_called_once_with(expected_output)
-
-    def testYapfignoreExplicit(self):
-        self._make_yapfignore(["foo/bar.py", "foo/bar/baz.py"])
-        files = [
-            "bar.py",
-            "foo/bar.py",
-            "foo/baz.py",
-            "foo/bar/baz.py",
-            "foo/bar/foobar.py",
-        ]
-        expected = [
-            "bar.py",
-            "foo/baz.py",
-            "foo/bar/foobar.py",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    def testYapfignoreSingleWildcards(self):
-        self._make_yapfignore(["*bar.py", "foo*", "baz*.py"])
-        files = [
-            "bar.py",  # Matched by *bar.py.
-            "bar.txt",
-            "foobar.py",  # Matched by *bar.py, foo*.
-            "foobar.txt",  # Matched by foo*.
-            "bazbar.py",  # Matched by *bar.py, baz*.py.
-            "bazbar.txt",
-            "foo/baz.txt",  # Matched by foo*.
-            "bar/bar.py",  # Matched by *bar.py.
-            "baz/foo.py",  # Matched by baz*.py, foo*.
-            "baz/foo.txt",
-        ]
-        expected = [
-            "bar.txt",
-            "bazbar.txt",
-            "baz/foo.txt",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    def testYapfignoreMultiplewildcards(self):
-        self._make_yapfignore(["*bar*", "*foo*baz.txt"])
-        files = [
-            "bar.py",  # Matched by *bar*.
-            "bar.txt",  # Matched by *bar*.
-            "abar.py",  # Matched by *bar*.
-            "foobaz.txt",  # Matched by *foo*baz.txt.
-            "foobaz.py",
-            "afoobaz.txt",  # Matched by *foo*baz.txt.
-        ]
-        expected = [
-            "foobaz.py",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    def testYapfignoreComments(self):
-        self._make_yapfignore(["test.py", "#test2.py"])
-        files = [
-            "test.py",
-            "test2.py",
-        ]
-        expected = [
-            "test2.py",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    def testYapfHandleUtf8(self):
-        self._make_yapfignore(["test.py", "test_🌐.py"])
-        files = [
-            "test.py",
-            "test_🌐.py",
-            "test2.py",
-        ]
-        expected = [
-            "test2.py",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    def testYapfignoreBlankLines(self):
-        self._make_yapfignore(["test.py", "", "", "test2.py"])
-        files = [
-            "test.py",
-            "test2.py",
-            "test3.py",
-        ]
-        expected = [
-            "test3.py",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    def testYapfignoreWhitespace(self):
-        self._make_yapfignore([" test.py "])
-        files = [
-            "test.py",
-            "test2.py",
-        ]
-        expected = [
-            "test2.py",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    def testYapfignoreNoFiles(self):
-        self._make_yapfignore(["test.py"])
-        self._check_yapf_filtering([], [])
-
-    def testYapfignoreMissingYapfignore(self):
-        files = [
-            "test.py",
-        ]
-        expected = [
-            "test.py",
-        ]
-        self._check_yapf_filtering(files, expected)
-
-    @mock.patch("gclient_paths.GetPrimarySolutionPath")
-    def testRunMetricsXMLFormatSkipIfPresubmit(self, find_top_dir):
-        """Verifies that it skips the formatting if opts.presubmit is True."""
-        find_top_dir.return_value = self._top_dir
-        mock_opts = mock.Mock(
-            full=True, dry_run=True, diff=False, presubmit=True
-        )
-        files = [
-            os.path.join(self._top_dir, "tools", "metrics", "ukm", "ukm.xml"),
-        ]
-        return_value = git_cl._RunMetricsXMLFormat(
-            mock_opts, files, self._top_dir, "HEAD"
-        )
-        git_cl.RunCommand.assert_not_called()
-        self.assertEqual(0, return_value)
-
-    @mock.patch("gclient_paths.GetPrimarySolutionPath")
-    def testRunMetricsFormatWithUkm(self, find_top_dir):
-        """Checks if the command line arguments do not contain the input path."""
-        find_top_dir.return_value = self._top_dir
-        mock_opts = mock.Mock(
-            full=True, dry_run=False, diff=False, presubmit=False
-        )
-        files = [
-            os.path.join(self._top_dir, "tools", "metrics", "ukm", "ukm.xml"),
-        ]
-        git_cl._RunMetricsXMLFormat(mock_opts, files, self._top_dir, "HEAD")
-        git_cl.RunCommand.assert_called_with(
-            [
-                mock.ANY,
-                os.path.join(
-                    self._top_dir, "tools", "metrics", "ukm", "pretty_print.py"
-                ),
-                "--non-interactive",
-            ],
-            cwd=self._top_dir,
-        )
-
-    @mock.patch("gclient_paths.GetPrimarySolutionPath")
-    def testRunMetricsFormatWithHistograms(self, find_top_dir):
-        """Checks if the command line arguments contain the input file paths."""
-        find_top_dir.return_value = self._top_dir
-        mock_opts = mock.Mock(
-            full=True, dry_run=False, diff=False, presubmit=False
-        )
-        files = [
-            os.path.join(
-                self._top_dir, "tools", "metrics", "histograms", "enums.xml"
-            ),
-            os.path.join(
-                self._top_dir,
-                "tools",
-                "metrics",
-                "histograms",
-                "test_data",
-                "enums.xml",
-            ),
-        ]
-        git_cl._RunMetricsXMLFormat(mock_opts, files, self._top_dir, "HEAD")
-
-        pretty_print_path = os.path.join(
-            self._top_dir, "tools", "metrics", "histograms", "pretty_print.py"
-        )
-        git_cl.RunCommand.assert_has_calls(
-            [
-                mock.call(
-                    [
-                        mock.ANY,
-                        pretty_print_path,
-                        "--non-interactive",
-                        files[0],
-                    ],
-                    cwd=self._top_dir,
-                ),
-                mock.call(
-                    [
-                        mock.ANY,
-                        pretty_print_path,
-                        "--non-interactive",
-                        files[1],
-                    ],
-                    cwd=self._top_dir,
-                ),
-            ]
-        )
-
-    @mock.patch("subprocess2.call")
-    def testLUCICfgFormatWorks(self, mock_call):
-        """Checks if lucicfg is given then input file path."""
-        mock_opts = mock.Mock(dry_run=False)
-        files = ["test/main.star"]
-        mock_call.return_value = 0
-        ret = git_cl._RunLUCICfgFormat(mock_opts, files, self._top_dir, "HEAD")
-        mock_call.assert_called_with(
-            [
-                mock.ANY,
-                "fmt",
-                "test/main.star",
-            ]
-        )
-        self.assertEqual(ret, 0)
-
-    @mock.patch("subprocess2.call")
-    def testLUCICfgFormatWithDryRun(self, mock_call):
-        """Tests the command with --dry-run."""
-        mock_opts = mock.Mock(dry_run=True)
-        files = ["test/main.star"]
-        git_cl._RunLUCICfgFormat(mock_opts, files, self._top_dir, "HEAD")
-        mock_call.assert_called_with(
-            [
-                mock.ANY,
-                "fmt",
-                "--dry-run",
-                "test/main.star",
-            ]
-        )
-
-    @mock.patch("subprocess2.call")
-    def testLUCICfgFormatWithDryRunReturnCode(self, mock_call):
-        """Tests that it returns 2 for non-zero exit codes."""
-        mock_opts = mock.Mock(dry_run=True)
-        files = ["test/main.star"]
-        run = git_cl._RunLUCICfgFormat
-
-        mock_call.return_value = 0
-        self.assertEqual(run(mock_opts, files, self._top_dir, "HEAD"), 0)
-        mock_call.return_value = 1
-        self.assertEqual(run(mock_opts, files, self._top_dir, "HEAD"), 2)
-        mock_call.return_value = 2
-        self.assertEqual(run(mock_opts, files, self._top_dir, "HEAD"), 2)
-        mock_call.return_value = 255
-        self.assertEqual(run(mock_opts, files, self._top_dir, "HEAD"), 2)
-
-    @mock.patch("sys.stderr", io.StringIO())
-    def testInputDiffFileIsMutallyExclusiveWithFull(self):
-        """Verifies that opts.input_diff_file cannot be set with opts.full."""
-        ret = git_cl.main(
-            [
-                "format",
-                "--input_diff_file",
-                "/tmp/patch.diff",
-                "--full",
-            ]
-        )
-        self.assertEqual(1, ret)
-        self.assertEqual(
-            sys.stderr.getvalue().strip(),
-            "--full and --input_diff_file cannot be used together.",
-        )
-
-    @mock.patch("sys.stderr", io.StringIO())
-    def testInputDiffFileIsMutallyExclusiveWithPositionalFilePaths(self):
-        """Verifies that opts.input_diff_file cannot be set if file given."""
-        ret = git_cl.main(
-            [
-                "format",
-                "--input_diff_file",
-                "/tmp/patch.diff",
-                "common.cc",
-            ]
-        )
-        self.assertEqual(1, ret)
-        self.assertEqual(
-            sys.stderr.getvalue().strip(),
-            "No file paths to format are allowed "
-            "if --input_diff_file is given.",
-        )
-
-    @mock.patch("git_cl._IsRuffBatchSupported", return_value=False)
-    @mock.patch("git_cl._RunClangFormatDiff", return_value=0)
-    def testInputDiffFile(self, clang_formatter, mock_supported):
-        """Tests git cl format with --input_diff_file."""
-        # Windows doesn't allow a file to be reopened while it's open by
-        # another handler.
-        with tempfile.NamedTemporaryFile(mode="w+", delete=False) as input_diff:
-            input_diff.write(test_format_input_diff)
-
-        try:
-            previous_cwd = os.getcwd()
-            os.chdir(self._top_dir)
-            ret = git_cl.main(
-                [
-                    "format",
-                    "--input_diff_file",
-                    input_diff.name,
-                    "--presubmit",
-                    "--dry-run",
-                    "--python",
-                ]
-            )
-            self.assertEqual(0, ret)
-
-            clang_formatter.assert_called_with(
-                mock.ANY,
-                ["net/base/net_error_details.h", "net/base/net_error_list.h"],
-                mock.ANY,
-                mock.ANY,
-            )
-            git_cl.RunCommand.assert_called_with(
-                [
-                    "vpython3",
-                    mock.ANY,
-                    "--style",
-                    mock.ANY,
-                    "testing/xvfb_unittest.py",
-                    "-l",
-                    "18-24",
-                    "--diff",
-                ],
-                cwd=self._top_dir,
-                error_ok=True,
-                shell=mock.ANY,
-                stderr=-1,
-            )
-        finally:
-            os.remove(input_diff.name)
-            os.chdir(previous_cwd)
-
-    @mock.patch("git_cl._RunClangFormatDiff", return_value=0)
-    def testInputDiffFileWithWindowsPatch(self, clang_formatter):
-        # Windows doesn't allow a file to be reopened while it's open by
-        # another handler.
-        with tempfile.NamedTemporaryFile(mode="w+", delete=False) as input_diff:
-            input_diff.write(test_format_input_diff_windows)
-
-        try:
-            ret = git_cl.main(
-                [
-                    "format",
-                    "--input_diff_file",
-                    input_diff.name,
-                    "--presubmit",
-                ]
-            )
-            self.assertEqual(0, ret)
-            clang_formatter.assert_called_with(
-                mock.ANY,
-                ["C:\\\\path\\\\to\\\\dst\\\\file.cc"],
-                mock.ANY,
-                mock.ANY,
-            )
-        finally:
-            os.remove(input_diff.name)
-
-    @mock.patch("git_cl._RunClangFormatDiff", return_value=0)
-    @mock.patch("git_cl.settings.GetFormatJs", return_value=True)
-    def testJsDefaultTrue(self, get_format_js_mock, clang_formatter):
-        # Note: The paths in this diff are dummy files used for testing and do not
-        # actually exist in the repository.
-        test_format_input_diff_html_ts = """
-diff --git a/ui/webui/resources/tools/foo.ts b/ui/webui/resources/tools/foo.ts
---- a/ui/webui/resources/tools/foo.ts
-+++ b/ui/webui/resources/tools/foo.ts
-@@ -1,2 +1,2 @@
--const a = 1;
-+const a  =  1;
-diff --git a/ui/webui/resources/tools/bar.html.ts b/ui/webui/resources/tools/bar.html.ts
---- a/ui/webui/resources/tools/bar.html.ts
-+++ b/ui/webui/resources/tools/bar.html.ts
-@@ -1,2 +1,2 @@
--const html = `<div></div>`;
-+const html  =  `<div></div>`;
-         """
-
-        with tempfile.NamedTemporaryFile(mode="w+", delete=False) as input_diff:
-            input_diff.write(test_format_input_diff_html_ts)
-
-        try:
-            previous_cwd = os.getcwd()
-            os.chdir(self._top_dir)
-            ret = git_cl.main(
-                [
-                    "format",
-                    "--input_diff_file",
-                    input_diff.name,
-                    "--presubmit",
-                    "--dry-run",
-                ]
-            )
-            self.assertEqual(0, ret)
-
-            # If GetFormatJs is True, it should format JS/TS by default, but exempt .html.ts files.
-            # So only foo.ts should be passed to the formatter, and bar.html.ts should be skipped.
-            clang_formatter.assert_called_with(
-                mock.ANY,
-                ["ui/webui/resources/tools/foo.ts"],
-                mock.ANY,
-                mock.ANY,
-            )
-        finally:
-            os.remove(input_diff.name)
-            os.chdir(previous_cwd)
-
-    @mock.patch("git_cl._RunClangFormatDiff", return_value=0)
-    @mock.patch("git_cl.settings.GetFormatJs", return_value=False)
-    def testJsDefaultFalse(self, get_format_js_mock, clang_formatter):
-        # Note: The paths in this diff are dummy files used for testing and do not
-        # actually exist in the repository.
-        test_format_input_diff_html_ts = """
-diff --git a/ui/webui/resources/tools/foo.ts b/ui/webui/resources/tools/foo.ts
---- a/ui/webui/resources/tools/foo.ts
-+++ b/ui/webui/resources/tools/foo.ts
-@@ -1,2 +1,2 @@
--const a = 1;
-+const a  =  1;
-diff --git a/ui/webui/resources/tools/bar.html.ts b/ui/webui/resources/tools/bar.html.ts
---- a/ui/webui/resources/tools/bar.html.ts
-+++ b/ui/webui/resources/tools/bar.html.ts
-@@ -1,2 +1,2 @@
--const html = `<div></div>`;
-+const html  =  `<div></div>`;
-         """
-
-        with tempfile.NamedTemporaryFile(mode="w+", delete=False) as input_diff:
-            input_diff.write(test_format_input_diff_html_ts)
-
-        try:
-            previous_cwd = os.getcwd()
-            os.chdir(self._top_dir)
-            ret = git_cl.main(
-                [
-                    "format",
-                    "--input_diff_file",
-                    input_diff.name,
-                    "--presubmit",
-                    "--dry-run",
-                ]
-            )
-            self.assertEqual(0, ret)
-
-            # If format_js is False, JS formatting is off by default, so clang_formatter should NOT be called.
-            clang_formatter.assert_not_called()
-        finally:
-            os.remove(input_diff.name)
-            os.chdir(previous_cwd)
-
-    @mock.patch("git_cl._RunClangFormatDiff", return_value=0)
-    @mock.patch("git_cl.settings.GetFormatJs", return_value=False)
-    def testJsOptIn(self, get_format_js_mock, clang_formatter):
-        # Note: The paths in this diff are dummy files used for testing and do not
-        # actually exist in the repository.
-        test_format_input_diff_html_ts = """
-diff --git a/ui/webui/resources/tools/foo.ts b/ui/webui/resources/tools/foo.ts
---- a/ui/webui/resources/tools/foo.ts
-+++ b/ui/webui/resources/tools/foo.ts
-@@ -1,2 +1,2 @@
--const a = 1;
-+const a  =  1;
-diff --git a/ui/webui/resources/tools/bar.html.ts b/ui/webui/resources/tools/bar.html.ts
---- a/ui/webui/resources/tools/bar.html.ts
-+++ b/ui/webui/resources/tools/bar.html.ts
-@@ -1,2 +1,2 @@
--const html = `<div></div>`;
-+const html  =  `<div></div>`;
-         """
-
-        with tempfile.NamedTemporaryFile(mode="w+", delete=False) as input_diff:
-            input_diff.write(test_format_input_diff_html_ts)
-
-        try:
-            previous_cwd = os.getcwd()
-            os.chdir(self._top_dir)
-            ret = git_cl.main(
-                [
-                    "format",
-                    "--input_diff_file",
-                    input_diff.name,
-                    "--presubmit",
-                    "--dry-run",
-                    "--js",
-                ]
-            )
-            self.assertEqual(0, ret)
-
-            # If format_js is False, JS formatting is off by default, but we can opt-in using --js.
-            # bar.html.ts should still be exempted.
-            clang_formatter.assert_called_with(
-                mock.ANY,
-                ["ui/webui/resources/tools/foo.ts"],
-                mock.ANY,
-                mock.ANY,
-            )
-        finally:
-            os.remove(input_diff.name)
-            os.chdir(previous_cwd)
-
-
 @unittest.skipIf(
     gclient_utils.IsEnvCog(), "not supported in non-git environment"
 )
@@ -7803,7 +9723,7 @@ class CMDStatusTestCase(CMDTestCaseBase):
     @mock.patch("git_cl.Settings.GetRoot", return_value="")
     @mock.patch("git_cl.Settings.IsStatusCommitOrderByDate", return_value=True)
     @mock.patch("scm.GIT.GetBranch", return_value="a")
-    def testStatusByDate(self, *_mocks):
+    def testStatusByDate(self, *_mocks):  # noqa: F811
         self.assertEqual(0, git_cl.main(["status", "--no-branch-color"]))
         self.maxDiff = None
         self.assertEqual(
@@ -7961,7 +9881,7 @@ class CMDLintTestCase(CMDTestCaseBase):
         return_value="upstream",
     )
     @mock.patch("git_cl.Settings.GetRoot", return_value=".")
-    @mock.patch("git_cl.FindCodereviewSettingsFile", return_value=None)
+    @mock.patch("git_cl_core.FindCodereviewSettingsFile", return_value=None)
     def testLintChangelist(self, *_mock):
         codecs.open().read.return_value = self.bad_indent
         self.assertEqual(1, git_cl.main(["lint"]))
@@ -7973,6 +9893,422 @@ class CMDLintTestCase(CMDTestCaseBase):
             "chg-2.cc:3:  (cpplint) Do not indent within a namespace",
             git_cl.sys.stderr.getvalue(),
         )
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("ruff", None),
+    )
+    @mock.patch("git_cl.subprocess2.call", return_value=0)
+    def testLintPythonRuff(self, mock_call, _mock_linter):
+        self.assertEqual(0, git_cl.main(["lint", "test.py"]))
+        expected_tool = os.path.join(git_cl.DEPOT_TOOLS, "ruff_chromium")
+        mock_call.assert_called_once_with(
+            ["vpython3", expected_tool, "check", "test.py"],
+            cwd=mock.ANY,
+        )
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("ruff", None),
+    )
+    @mock.patch("git_cl.subprocess2.call", return_value=0)
+    def testLintPythonRuffFix(self, mock_call, _mock_linter):
+        self.assertEqual(0, git_cl.main(["lint", "--fix", "test.py"]))
+        expected_tool = os.path.join(git_cl.DEPOT_TOOLS, "ruff_chromium")
+        mock_call.assert_called_once_with(
+            ["vpython3", expected_tool, "check", "--fix", "test.py"],
+            cwd=mock.ANY,
+        )
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("ruff", None),
+    )
+    @mock.patch(
+        "os.path.exists",
+        side_effect=lambda p: False if "ruff_chromium" in str(p) else True,
+    )
+    def testLintPythonRuffMissingTool(self, _mock_exists, _mock_linter):
+        self.assertEqual(1, git_cl.main(["lint", "test.py"]))
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("ruff", None),
+    )
+    @mock.patch("git_cl.subprocess2.call", return_value=0)
+    def testLintMixedCppAndPython(self, mock_call, _mock_linter):
+        codecs.open().read.return_value = self.bad_indent
+        self.assertEqual(1, git_cl.main(["lint", "test.h", "test.py"]))
+        self.assertIn(
+            "test.h:3:  (cpplint) Do not indent within a namespace",
+            git_cl.sys.stderr.getvalue(),
+        )
+        expected_tool = os.path.join(git_cl.DEPOT_TOOLS, "ruff_chromium")
+        mock_call.assert_called_once_with(
+            ["vpython3", expected_tool, "check", "test.py"],
+            cwd=mock.ANY,
+        )
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("pylint", "3.2"),
+    )
+    @mock.patch("git_cl.subprocess2.Popen")
+    def testLintPythonPylint(self, mock_popen, _mock_linter):
+        proc = mock.MagicMock()
+        proc.returncode = 0
+        mock_popen.return_value = proc
+        self.assertEqual(0, git_cl.main(["lint", "test.py"]))
+        expected_tool = os.path.join(git_cl.DEPOT_TOOLS, "pylint-3.2")
+        mock_popen.assert_called_once_with(
+            ["vpython3", expected_tool, "--args-on-stdin", "--score=no"],
+            stdin=git_cl.subprocess2.PIPE,
+            cwd=mock.ANY,
+        )
+        proc.communicate.assert_called_once_with(b"test.py")
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("pylint", "2.7"),
+    )
+    @mock.patch("git_cl.subprocess2.Popen")
+    def testLintPythonPylintFixDormant(self, mock_popen, _mock_linter):
+        proc = mock.MagicMock()
+        proc.returncode = 0
+        mock_popen.return_value = proc
+        self.assertEqual(0, git_cl.main(["lint", "--fix", "test.py"]))
+        expected_tool = os.path.join(git_cl.DEPOT_TOOLS, "pylint-2.7")
+        mock_popen.assert_called_once_with(
+            ["vpython3", expected_tool, "--args-on-stdin", "--score=no"],
+            stdin=git_cl.subprocess2.PIPE,
+            cwd=mock.ANY,
+        )
+        proc.communicate.assert_called_once_with(b"test.py")
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("ruff", None),
+    )
+    @mock.patch("git_cl.subprocess2.call", return_value=1)
+    def testLintPythonNonZeroExit(self, mock_call, _mock_linter):
+        self.assertEqual(1, git_cl.main(["lint", "test.py"]))
+
+    @mock.patch(
+        "git_cl._GetPythonLinterForFile",
+        return_value=git_cl.PythonLinterConfig("ruff", None),
+    )
+    @mock.patch("git_cl.subprocess2.call", return_value=0)
+    @mock.patch("sys.platform", "win32")
+    def testLintPythonRuffWindowsChunking(self, mock_call, _mock_linter):
+        files = [f"file_{i}.py" for i in range(150)]
+        self.assertEqual(0, git_cl.main(["lint"] + files))
+        self.assertEqual(mock_call.call_count, 3)
+        expected_tool = os.path.join(git_cl.DEPOT_TOOLS, "ruff_chromium")
+        # Each chunk has 50 files
+        self.assertEqual(
+            mock_call.call_args_list[0][0][0],
+            ["vpython3", expected_tool, "check"] + files[:50],
+        )
+        self.assertEqual(
+            mock_call.call_args_list[1][0][0],
+            ["vpython3", expected_tool, "check"] + files[50:100],
+        )
+        self.assertEqual(
+            mock_call.call_args_list[2][0][0],
+            ["vpython3", expected_tool, "check"] + files[100:150],
+        )
+
+    @mock.patch("git_cl._GetPythonLinterForFile", return_value=None)
+    @mock.patch("git_cl.subprocess2.call")
+    def testLintPythonSkippedNoConfig(self, mock_call, _mock_linter):
+        self.assertEqual(0, git_cl.main(["lint", "test.py"]))
+        mock_call.assert_not_called()
+
+    @mock.patch(
+        "git_cl.Changelist.GetAffectedFiles",
+        return_value=["deleted.py"],
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetCommonAncestorWithUpstream",
+        return_value="upstream",
+    )
+    @mock.patch("git_cl.Settings.GetRoot", return_value=".")
+    @mock.patch("git_cl.FindCodereviewSettingsFile", return_value=None)
+    @mock.patch("git_cl._GetPythonLinterForFile")
+    @mock.patch("git_cl.subprocess2.call")
+    @mock.patch(
+        "os.path.isfile",
+        side_effect=lambda p: False if "deleted.py" in str(p) else True,
+    )
+    def testLintPythonSkipsDeletedFiles(
+        self, _mock_isfile, mock_call, mock_linter, *_mock
+    ):
+        self.assertEqual(0, git_cl.main(["lint"]))
+        mock_linter.assert_not_called()
+        mock_call.assert_not_called()
+
+
+class InspectPresubmitTestCase(unittest.TestCase):
+    def testInspectPresubmitForPythonLinter(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            # Presubmit 2.0 with GetRuff
+            ruff_20_presubmit = os.path.join(temp_dir, "ruff_20_PRESUBMIT.py")
+            with open(ruff_20_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "PRESUBMIT_VERSION = '2.0.0'\n"
+                    "def CheckRuff(input_api, output_api):\n"
+                    "    return input_api.RunTests(input_api.canned_checks.GetRuff(input_api, output_api))\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._InspectPresubmitForPythonLinter(ruff_20_presubmit),
+            )
+
+            # Presubmit 1.0 with RunRuff
+            ruff_10_presubmit = os.path.join(temp_dir, "ruff_10_PRESUBMIT.py")
+            with open(ruff_10_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def CheckChangeOnUpload(input_api, output_api):\n"
+                    "    results = []\n"
+                    "    results.extend(input_api.canned_checks.RunRuff(input_api, output_api))\n"
+                    "    return results\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._InspectPresubmitForPythonLinter(ruff_10_presubmit),
+            )
+
+            # Presubmit 1.0 with RunPylint (version 3.2)
+            pylint32_presubmit = os.path.join(temp_dir, "pylint32_PRESUBMIT.py")
+            with open(pylint32_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def CheckChangeOnUpload(input_api, output_api):\n"
+                    "    return input_api.canned_checks.RunPylint(input_api, output_api, version='3.2')\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("pylint", "3.2"),
+                git_cl._InspectPresubmitForPythonLinter(pylint32_presubmit),
+            )
+
+            # Presubmit 2.0 with GetPylint (default version 2.7)
+            pylint_default_presubmit = os.path.join(
+                temp_dir, "pylint_default_PRESUBMIT.py"
+            )
+            with open(pylint_default_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "PRESUBMIT_VERSION = '2.0.0'\n"
+                    "def CheckPylint(input_api, output_api):\n"
+                    "    return input_api.RunTests(input_api.canned_checks.GetPylint(input_api, output_api))\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("pylint", "2.7"),
+                git_cl._InspectPresubmitForPythonLinter(
+                    pylint_default_presubmit
+                ),
+            )
+
+            # Presubmit 1.0 with RunPylint (version 3.2, pylintrc)
+            pylint32_rc_presubmit = os.path.join(
+                temp_dir, "pylint32_rc_PRESUBMIT.py"
+            )
+            with open(pylint32_rc_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def CheckChangeOnUpload(input_api, output_api):\n"
+                    "    return input_api.canned_checks.RunPylint(\n"
+                    "        input_api, output_api, version='3.2', pylintrc='pylintrc-3.2')\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig(
+                    "pylint", "3.2", os.path.join(temp_dir, "pylintrc-3.2")
+                ),
+                git_cl._InspectPresubmitForPythonLinter(pylint32_rc_presubmit),
+            )
+
+            empty_presubmit = os.path.join(temp_dir, "empty_PRESUBMIT.py")
+            with open(empty_presubmit, "w", encoding="utf-8") as f:
+                f.write("# No python checks\n")
+            self.assertIsNone(
+                git_cl._InspectPresubmitForPythonLinter(empty_presubmit)
+            )
+
+    def testInspectPresubmitMultiplePylintCalls(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            multi_pylint_presubmit = os.path.join(
+                temp_dir, "multi_pylint_PRESUBMIT.py"
+            )
+            with open(multi_pylint_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def Check1(input_api, output_api):\n"
+                    "    return input_api.canned_checks.RunPylint(input_api, output_api, version='3.2')\n"
+                    "def Check2(input_api, output_api):\n"
+                    "    return input_api.canned_checks.RunPylint(input_api, output_api)\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("pylint", "3.2"),
+                git_cl._InspectPresubmitForPythonLinter(multi_pylint_presubmit),
+            )
+
+    def testInspectPresubmitCommentedOutChecksIgnored(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            commented_presubmit = os.path.join(
+                temp_dir, "commented_PRESUBMIT.py"
+            )
+            with open(commented_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def invalid_syntax(\n"
+                    "# RunRuff(input_api, output_api)\n"
+                    "# RunPylint(input_api, output_api)\n"
+                )
+            self.assertIsNone(
+                git_cl._InspectPresubmitForPythonLinter(commented_presubmit)
+            )
+
+    def testInspectPresubmitFunctionDefWithoutCannedCall(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ruff_func_presubmit = os.path.join(
+                temp_dir, "ruff_func_PRESUBMIT.py"
+            )
+            with open(ruff_func_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "PRESUBMIT_VERSION = '2.0.0'\n"
+                    "def CheckRuff(input_api, output_api):\n"
+                    "    return []\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._InspectPresubmitForPythonLinter(ruff_func_presubmit),
+            )
+
+            pylint_func_presubmit = os.path.join(
+                temp_dir, "pylint_func_PRESUBMIT.py"
+            )
+            with open(pylint_func_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "PRESUBMIT_VERSION = '2.0.0'\n"
+                    "def CheckPylint(input_api, output_api):\n"
+                    "    return []\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("pylint", "2.7"),
+                git_cl._InspectPresubmitForPythonLinter(pylint_func_presubmit),
+            )
+
+    def testInspectPresubmitNumericVersion(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pylint_num_presubmit = os.path.join(
+                temp_dir, "pylint_num_PRESUBMIT.py"
+            )
+            with open(pylint_num_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def CheckChangeOnUpload(input_api, output_api):\n"
+                    "    return input_api.canned_checks.RunPylint(input_api,"
+                    " output_api, version=3.2)\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("pylint", "3.2"),
+                git_cl._InspectPresubmitForPythonLinter(pylint_num_presubmit),
+            )
+
+    def testInspectPresubmitSyntaxErrorFallback(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            syntax_err_presubmit = os.path.join(
+                temp_dir, "syntax_err_PRESUBMIT.py"
+            )
+            with open(syntax_err_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def invalid_syntax(\n"  # unclosed parenthesis
+                    "RunRuff(input_api, output_api)\n"
+                )
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._InspectPresubmitForPythonLinter(syntax_err_presubmit),
+            )
+
+    def testGetPythonLinterForFileAncestorWalk(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            top_presubmit = os.path.join(temp_dir, "PRESUBMIT.py")
+            with open(top_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def Check(input_api, output_api): return"
+                    " input_api.canned_checks.RunRuff(input_api, output_api)\n"
+                )
+            sub_dir = os.path.join(temp_dir, "sub", "dir")
+            os.makedirs(sub_dir)
+            target_file = os.path.join(sub_dir, "target.py")
+            with open(target_file, "w", encoding="utf-8") as f:
+                f.write("print('hello')\n")
+
+            git_cl._ClearDirLinterCache()
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._GetPythonLinterForFile(target_file, root_dir=temp_dir),
+            )
+
+    def testGetPythonLinterForFileIntermediateCacheHit(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            top_presubmit = os.path.join(temp_dir, "PRESUBMIT.py")
+            with open(top_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def Check(input_api, output_api): return"
+                    " input_api.canned_checks.RunRuff(input_api, output_api)\n"
+                )
+            mid_dir = os.path.join(temp_dir, "mid")
+            sub_dir = os.path.join(mid_dir, "sub")
+            os.makedirs(sub_dir)
+            target1 = os.path.join(mid_dir, "file1.py")
+            target2 = os.path.join(sub_dir, "file2.py")
+            with open(target1, "w") as f:
+                f.write("")
+            with open(target2, "w") as f:
+                f.write("")
+
+            git_cl._ClearDirLinterCache()
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._GetPythonLinterForFile(target1, root_dir=temp_dir),
+            )
+            # Intermediate dir `mid` is now cached
+            self.assertIn((mid_dir, temp_dir), git_cl._dir_linter_cache)
+            # Querying target2 should hit the cached intermediate dir `mid`
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._GetPythonLinterForFile(target2, root_dir=temp_dir),
+            )
+
+    def testGetPythonLinterForFileStopsAtGitBorder(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            # Parent directory outside repo has a PRESUBMIT.py with Ruff
+            parent_presubmit = os.path.join(temp_dir, "PRESUBMIT.py")
+            with open(parent_presubmit, "w", encoding="utf-8") as f:
+                f.write(
+                    "def Check(input_api, output_api): return"
+                    " input_api.canned_checks.RunRuff(input_api, output_api)\n"
+                )
+
+            # Repo directory with .git
+            repo_dir = os.path.join(temp_dir, "repo")
+            os.makedirs(os.path.join(repo_dir, ".git"))
+            sub_dir = os.path.join(repo_dir, "sub")
+            os.makedirs(sub_dir)
+            target_file = os.path.join(sub_dir, "target.py")
+            with open(target_file, "w", encoding="utf-8") as f:
+                f.write("print('hello')\n")
+
+            git_cl._ClearDirLinterCache()
+            # Climbing should stop at repo_dir (.git border) and NOT find parent_presubmit
+            self.assertIsNone(git_cl._GetPythonLinterForFile(target_file))
+
+            # If inherit-review-settings-ok is present in repo_dir, it can climb past .git
+            with open(
+                os.path.join(repo_dir, "inherit-review-settings-ok"), "w"
+            ) as f:
+                f.write("")
+
+            git_cl._ClearDirLinterCache()
+            self.assertEqual(
+                git_cl.PythonLinterConfig("ruff", None),
+                git_cl._GetPythonLinterForFile(target_file),
+            )
 
 
 class CMDCherryPickTestCase(CMDTestCaseBase):
@@ -8509,83 +10845,6 @@ class BuildbucketBatchTest(unittest.TestCase):
             git_cl._buildbucket_search("cr-buildbucket.appspot.com", {})
         self.assertIn("search fail", str(cm.exception))
 
-    def test_compute_format_diff_line_ranges_starts_at_line_1(self):
-        diff = (
-            "diff --git a/foo.py b/foo.py\n"
-            "index 0000000..1111111\n"
-            "--- /dev/null\n"
-            "+++ b/foo.py\n"
-            "@@ -0,0 +1,5 @@\n"
-            "+# new file\n"
-            "+x = 1\n"
-            "+y = 2\n"
-            "+z = 3\n"
-            "+w = 4\n"
-        )
-        res = git_cl._ComputeFormatDiffLineRanges(["foo.py"], {"foo.py": diff})
-        self.assertEqual({"foo.py": [(1, 5)]}, res)
-
-    def test_compute_format_diff_line_ranges_with_at_at_in_header(self):
-        diff = (
-            "diff --git a/foo.py b/foo.py\n"
-            "index 0000000..1111111 100644\n"
-            "--- a/foo.py\n"
-            "+++ b/foo.py\n"
-            "@@ -17 +17 @@ _REGEX = re.compile(r\"^@@ \\-(\\d+),?(\\d+)? \\+(\\d+),?(\\d+)? @@\")\n"
-            "-x = 1\n"
-            "+x = 2\n"
-        )
-        res = git_cl._ComputeFormatDiffLineRanges(["foo.py"], {"foo.py": diff})
-        self.assertEqual({"foo.py": [(17, 17)]}, res)
-
-
-class TestRuffBatchIntegration(unittest.TestCase):
-    def setUp(self):
-        super(TestRuffBatchIntegration, self).setUp()
-        self.test_dir = tempfile.mkdtemp()
-        self.orig_cwd = os.getcwd()
-        os.chdir(self.test_dir)
-        self.addCleanup(shutil.rmtree, self.test_dir)
-        self.addCleanup(os.chdir, self.orig_cwd)
-
-    @mock.patch("git_cl._IsRuffBatchSupported", return_value=False)
-    @mock.patch("git_cl._RunYapf")
-    def test_fallback_to_yapf(self, mock_run_yapf, mock_supported):
-        mock_opts = mock.Mock(python=True, full=True, diff=False, dry_run=False)
-        with mock.patch("os.path.exists", return_value=True):
-            git_cl._RunPythonFormat(mock_opts, ["foo.py"], self.test_dir, None)
-        mock_run_yapf.assert_called_once_with(
-            mock_opts, ["foo.py"], self.test_dir, None
-        )
-
-    @mock.patch("git_cl._IsRuffBatchSupported", return_value=True)
-    @mock.patch("subprocess2.communicate")
-    def test_ruff_batch_success(self, mock_communicate, mock_supported):
-        mock_opts = mock.Mock(python=True, full=True, diff=False, dry_run=False)
-        mock_communicate.return_value = ((b"", b""), 0)
-
-        with mock.patch("os.path.exists", return_value=True):
-            code = git_cl._RunPythonFormat(
-                mock_opts, ["foo.py"], self.test_dir, None
-            )
-
-        self.assertEqual(0, code)
-        expected_config = {
-            "root": self.test_dir,
-            "diff": False,
-            "dry_run": False,
-            "full": True,
-            "files": [{"path": "foo.py"}],
-        }
-        self.assertEqual(1, mock_communicate.call_count)
-        call_args, call_kwargs = mock_communicate.call_args
-        self.assertEqual(
-            ["vpython3", git_cl._GetRuffChromiumPath(), "--batch"], call_args[0]
-        )
-        self.assertEqual(
-            json.dumps(expected_config).encode("utf-8"), call_kwargs["stdin"]
-        )
-
 
 class TestFindGitDir(unittest.TestCase):
     def setUp(self):
@@ -8657,6 +10916,1096 @@ class TestFindGitDir(unittest.TestCase):
             "builtins.open", side_effect=OSError("permission denied")
         ):
             self.assertIsNone(git_cl.FindGitDir(wt_root))
+
+
+class TestRunGitPushWithTraces(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch("git_cl._is_ai_agent", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @mock.patch("git_cl._prepare_superproject_push_option", return_value=None)
+    @mock.patch(
+        "git_cl.gclient_utils.CheckCallAndFilter",
+        return_value=b"remote: ok",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteUrl",
+        return_value="https://example.com/repo",
+    )
+    @mock.patch("git_cl.Changelist._WriteGitPushTraces")
+    @mock.patch("git_cl.Changelist._CleanUpOldTraces")
+    @mock.patch("git_cl.gclient_utils.rmtree")
+    def test_run_git_push_with_traces_success(
+        self,
+        mock_rmtree,
+        mock_cleanup,
+        mock_write_traces,
+        _mock_url,
+        _mock_call,
+        _mock_superproject,
+    ) -> None:
+        cl = git_cl.Changelist()
+        metadata = {}
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GIT_CL_TRACE", None)
+            out = cl._RunGitPushWithTraces("refspec", [], metadata)
+        self.assertEqual(out, "remote: ok")
+        self.assertEqual(mock_write_traces.call_count, 0)
+        self.assertEqual(mock_cleanup.call_count, 0)
+        self.assertEqual(mock_rmtree.call_count, 1)
+
+    @mock.patch("git_cl._prepare_superproject_push_option", return_value=None)
+    @mock.patch(
+        "git_cl.gclient_utils.CheckCallAndFilter",
+        return_value=b"remote: ok",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteUrl",
+        return_value="https://example.com/repo",
+    )
+    @mock.patch("git_cl.Changelist._WriteGitPushTraces")
+    @mock.patch("git_cl.Changelist._CleanUpOldTraces")
+    @mock.patch("git_cl.gclient_utils.rmtree")
+    def test_run_git_push_with_traces_trace_env(
+        self,
+        mock_rmtree,
+        mock_cleanup,
+        mock_write_traces,
+        _mock_url,
+        _mock_call,
+        _mock_superproject,
+    ) -> None:
+        cl = git_cl.Changelist()
+        metadata = {}
+        with mock.patch.dict(os.environ, {"GIT_CL_TRACE": "1"}):
+            out = cl._RunGitPushWithTraces("refspec", [], metadata)
+        self.assertEqual(out, "remote: ok")
+        self.assertEqual(mock_write_traces.call_count, 1)
+        self.assertEqual(mock_cleanup.call_count, 1)
+        self.assertEqual(mock_rmtree.call_count, 1)
+
+    @mock.patch("git_cl._prepare_superproject_push_option", return_value=None)
+    @mock.patch(
+        "git_cl.gclient_utils.CheckCallAndFilter",
+        side_effect=subprocess2.CalledProcessError(
+            1, ["git", "push"], "repo", b"error", b"error"
+        ),
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteUrl",
+        return_value="https://example.com/repo",
+    )
+    @mock.patch("git_cl.Changelist._WriteGitPushTraces")
+    @mock.patch("git_cl.Changelist._CleanUpOldTraces")
+    @mock.patch("git_cl.gclient_utils.rmtree")
+    def test_run_git_push_with_traces_failure(
+        self,
+        mock_rmtree,
+        mock_cleanup,
+        mock_write_traces,
+        _mock_url,
+        _mock_call,
+        _mock_superproject,
+    ) -> None:
+        cl = git_cl.Changelist()
+        metadata = {}
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GIT_CL_TRACE", None)
+            with self.assertRaises(git_cl.GitPushError):
+                cl._RunGitPushWithTraces("refspec", [], metadata)
+        self.assertEqual(mock_write_traces.call_count, 1)
+        self.assertEqual(mock_cleanup.call_count, 1)
+        self.assertEqual(mock_rmtree.call_count, 1)
+
+    @mock.patch(
+        "git_cl._prepare_superproject_push_option",
+        return_value="custom-keyed-value=rootRepo:chromium/chromium/src@d3adb33f",
+    )
+    @mock.patch(
+        "git_cl.gclient_utils.CheckCallAndFilter",
+        return_value=b"remote: ok",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteUrl",
+        return_value="https://example.com/repo",
+    )
+    @mock.patch("git_cl.Changelist._WriteGitPushTraces")
+    @mock.patch("git_cl.Changelist._CleanUpOldTraces")
+    @mock.patch("git_cl.gclient_utils.rmtree")
+    def test_run_git_push_with_traces_with_superproject_push_option(
+        self,
+        mock_rmtree,
+        mock_cleanup,
+        mock_write_traces,
+        _mock_url,
+        mock_call,
+        _mock_superproject,
+    ) -> None:
+        cl = git_cl.Changelist()
+        metadata = {}
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GIT_CL_TRACE", None)
+            out = cl._RunGitPushWithTraces(
+                "refspec",
+                [],
+                metadata,
+                git_push_options=["user_opt=1"],
+            )
+        self.assertEqual(out, "remote: ok")
+        self.assertEqual(mock_call.call_count, 1)
+        push_cmd = mock_call.call_args[0][0]
+        self.assertEqual(push_cmd.count("-o"), 2)
+        self.assertIn("user_opt=1", push_cmd)
+        self.assertIn(
+            "custom-keyed-value=rootRepo:chromium/chromium/src@d3adb33f",
+            push_cmd,
+        )
+
+
+class TestAIAgentProgressSuppression(unittest.TestCase):
+    """Tests detection of AI agents and suppression of repeating progress messages."""
+
+    def test_is_ai_agent_env_detection(self):
+        """Verifies that `git_cl._is_ai_agent` detects environment variables.
+
+        Tests that all recognized AI agent variables return True when set to
+        truthy values and False when unset or explicitly disabled.
+        """
+        for var in (
+            "ANTIGRAVITY_AGENT",
+            "AI_AGENT",
+            "GEMINI_CLI",
+            "CLAUDECODE",
+            "CODEX_SANDBOX",
+            "CURSOR_AGENT",
+        ):
+            with mock.patch.dict(os.environ, {var: "1"}, clear=True):
+                self.assertTrue(git_cl._is_ai_agent())
+
+            with mock.patch.dict(os.environ, {var: "true"}, clear=True):
+                self.assertTrue(git_cl._is_ai_agent())
+
+            with mock.patch.dict(os.environ, {var: "0"}, clear=True):
+                self.assertFalse(git_cl._is_ai_agent())
+
+            with mock.patch.dict(os.environ, {var: "false"}, clear=True):
+                self.assertFalse(git_cl._is_ai_agent())
+
+        # Test with multiple variables set
+        with mock.patch.dict(
+            os.environ,
+            {"ANTIGRAVITY_AGENT": "1", "AI_AGENT": "1"},
+            clear=True,
+        ):
+            self.assertTrue(git_cl._is_ai_agent())
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(git_cl._is_ai_agent())
+
+    def test_is_repeating_progress_message(self):
+        """Verifies detection of repeating intermediate progress lines.
+
+        Tests that spinner frames, incomplete percentages, and countdown messages
+        are classified as repeating, while step completions, successes, URLs,
+        and errors are preserved.
+        """
+        # Intermediate repeating spinner frames should be detected
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: (\\)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: (|)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: (/)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: (-)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: updated: 1 (/)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: refs: 1, updated: 1 (/)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: ()"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: updated: 1 ()"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: refs: 1, updated: 1 ()"
+            )
+        )
+        self.assertTrue(git_cl._is_repeating_progress_message("remote: ()"))
+
+        # Intermediate percentages and object counting should be detected
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Resolving deltas:   3% (1/29)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Resolving deltas:  97% (28/29)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Counting objects: 75"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Counting objects: 2375"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message("Counting objects: 1% (1/63)")
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "Counting objects: 100% (63/63)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Waiting for private key checker: 6/14 objects left"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "Compressing objects:  50% (5/10)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "Compressing objects: 100% (35/35)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "Writing objects: 100% (36/36)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "Enumerating objects: 1% (1/63)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "Enumerating objects: 100% (63/63)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Checking connectivity: 1% (1/100)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Unpacking objects: 1% (1/50)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: updated: 1"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Finding sources:  52% (160/309)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "remote: Finding sources:   1% (3/309)"
+            )
+        )
+        self.assertTrue(
+            git_cl._is_repeating_progress_message(
+                "Finding sources: 99% (305/309)"
+            )
+        )
+
+        # Step completions and non-repeating status lines should not be detected
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Finding sources: 100% (309/309)"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Finding sources: 100% (309/309), done"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Resolving deltas: 100% (29/29)"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Counting objects: 1286, done"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Counting objects: 51860, done"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "Counting objects: 100% (63/63), done."
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "Enumerating objects: 100% (63/63), done."
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Checking connectivity: 100% (100/100), done."
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Unpacking objects: 100% (50/50), done."
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "Compressing objects: 100% (35/35), done."
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "Writing objects: 100% (36/36), 7.06 KiB | 361.00 KiB/s, done."
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "Delta compression using up to 128 threads"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "Total 36 (delta 24), reused 0 (delta 0), pack-reused 0 (from 0)"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: refs: 1, updated: 1, done"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message("remote: SUCCESS")
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote:   https://chromium-review.googlesource.com/c/chromium/src/+/8310252 [Extensions] Remove Uncaught Error"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: The following approvals got outdated and were removed:"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: * Commit-Queue+1 by Justin Lulejian"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "To sso://chromium/chromium/src.git"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                " * [new reference]               cbf60b4cd17a1e7e213e73fe49aafb737cb2d560 -> refs/for/refs/heads/main"
+            )
+        )
+
+        # Errors and rejection messages should not be classified as repeating
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: ERROR: [banned-words] blocked keyword found"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: refs: 1, rejected: 1, done"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: Processing changes: refs: 1, rejected: 1"
+            )
+        )
+        self.assertFalse(
+            git_cl._is_repeating_progress_message(
+                "remote: WARNING: commit message line is too long"
+            )
+        )
+
+    def test_create_ai_agent_push_filter_streaming_snippet(self):
+        """Verifies filtering of repeating messages in a streaming carriage-return format.
+
+        Tests that intermediate spinner and delta updates separated by carriage returns
+        are stripped, while final step completions, review URL, and success status are preserved.
+        """
+        raw_snippet = (
+            "remote: Resolving deltas:   3% (1/29)\r"
+            "remote: Resolving deltas:   7% (2/29)\r"
+            "remote: Resolving deltas:  10% (3/29)\r"
+            "remote: Resolving deltas: 100% (29/29)\r"
+            "remote: Resolving deltas: 100% (29/29)\n"
+            "remote: Waiting for private key checker: 6/14 objects left\n"
+            "remote: Counting objects: 75\r"
+            "remote: Counting objects: 1286, done\n"
+            "remote: Finding sources:  52% (160/309)\r"
+            "remote: Finding sources: 100% (309/309)\n"
+            "remote: Processing changes: (\\)\r"
+            "remote: Processing changes: (|)\r"
+            "remote: Processing changes: (/)\r"
+            "remote: Processing changes: (-)\r"
+            "remote: Processing changes: updated: 1 (/)\r"
+            "remote: Processing changes: refs: 1, updated: 1 (/)\r"
+            "remote: Processing changes: refs: 1, updated: 1, done\n"
+            "remote:\n"
+            "remote: SUCCESS\n"
+            "remote:\n"
+            "remote:   https://chromium-review.googlesource.com/c/chromium/src/+/8310252 [Extensions] Remove Uncaught Error prefix\n"
+            "remote:\n"
+            "remote: The following approvals got outdated and were removed:\n"
+            "remote: * Commit-Queue+1 by Justin Lulejian\n"
+            "remote:\n"
+            "To sso://chromium/chromium/src.git\n"
+            " * [new reference]               cbf60b4cd17a1e7e213e73fe49aafb737cb2d560 -> refs/for/refs/heads/main\n"
+        )
+
+        # Execute filter with string buffer output stream
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(raw_snippet)
+        output = buf.getvalue()
+
+        # Check that intermediate repeating lines are suppressed
+        self.assertNotIn("Resolving deltas:   3%", output)
+        self.assertNotIn("Resolving deltas:   7%", output)
+        self.assertNotIn("Waiting for private key checker", output)
+        self.assertNotIn("Counting objects: 75", output)
+        self.assertNotIn("Finding sources:  52%", output)
+        self.assertNotIn("Processing changes: (\\)", output)
+        self.assertNotIn("Processing changes: (|)", output)
+        self.assertNotIn("Processing changes: updated: 1 (/)", output)
+
+        # Check that step completions and ultimate success/URLs are reported
+        self.assertIn("remote: Resolving deltas: 100% (29/29)", output)
+        self.assertIn("remote: Counting objects: 1286, done", output)
+        self.assertIn("remote: Finding sources: 100% (309/309)", output)
+        self.assertIn(
+            "remote: Processing changes: refs: 1, updated: 1, done", output
+        )
+        self.assertIn("remote: SUCCESS", output)
+        self.assertIn(
+            "https://chromium-review.googlesource.com/c/chromium/src/+/8310252",
+            output,
+        )
+        self.assertIn(
+            "The following approvals got outdated and were removed:", output
+        )
+        self.assertIn("To sso://chromium/chromium/src.git", output)
+        self.assertIn("* [new reference]", output)
+
+    def test_create_ai_agent_push_filter_exact_prompt_snippet(self):
+        """Verifies filtering of repeating messages using the exact task snippet.
+
+        Tests that intermediate spinner and delta updates concatenated across
+        lines without carriage returns are stripped, while final step completions,
+        review URL, and success status are preserved.
+        """
+        prompt_snippet = (
+            "remote: Resolving deltas:   3% (1/29)           "
+            "remote: Resolving deltas:   7% (2/29)           "
+            "remote: Resolving deltas:  10% (3/29)           "
+            "remote: Resolving deltas: 100% (29/29)           "
+            "remote: Resolving deltas: 100% (29/29)        \n"
+            "remote: Waiting for private key checker: 6/14 objects left        \n"
+            "remote: Counting objects: 75           remote: Counting objects: 1286, done        \n"
+            "remote: remote: Processing changes: (\\)        "
+            "remote: Processing changes: (|)        "
+            "remote: Processing changes: (/)        "
+            "remote: Processing changes: (-)        "
+            "remote: Processing changes: updated: 1 (/)        "
+            "remote: Processing changes: updated: 1 (-)        "
+            "remote: Processing changes: refs: 1, updated: 1 (/)        "
+            "remote: Processing changes: refs: 1, updated: 1, done            \n"
+            "remote: \n"
+            "remote: SUCCESS        \n"
+            "remote: \n"
+            "remote:   https://chromium-review.googlesource.com/c/chromium/src/+/8310252 "
+            "[Extensions] Remove Uncaught Error prefix from onMessage error responses [WIP]        \n"
+            "remote: \n"
+            "remote: The following approvals got outdated and were removed:        \n"
+            "remote: * Commit-Queue+1 by Justin Lulejian        \n"
+            "remote: \n"
+            "remote: \n"
+            "To sso://chromium/chromium/src.git\n"
+            " * [new reference]               cbf60b4cd17a1e7e213e73fe49aafb737cb2d560 -> "
+            "refs/for/refs/heads/main%m=%5BExtensions%5D_Remove_Uncaught_Error_prefix_from_onMessage_error_responses,l=Commit-Queue+1\n"
+        )
+
+        # Execute filter with string buffer output stream
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(prompt_snippet)
+        output = buf.getvalue()
+
+        # Check that intermediate repeating lines are suppressed
+        self.assertNotIn("Resolving deltas:   3%", output)
+        self.assertNotIn("Resolving deltas:   7%", output)
+        self.assertNotIn("Waiting for private key checker", output)
+        self.assertNotIn("Counting objects: 75", output)
+        self.assertNotIn("Processing changes: (\\)", output)
+        self.assertNotIn("Processing changes: (|)", output)
+        self.assertNotIn("Processing changes: updated: 1 (/)", output)
+
+        # Check that step completions and ultimate success/URLs are reported
+        self.assertIn("remote: Resolving deltas: 100% (29/29)", output)
+        self.assertIn("remote: Counting objects: 1286, done", output)
+        self.assertIn(
+            "remote: Processing changes: refs: 1, updated: 1, done", output
+        )
+        self.assertIn("remote: SUCCESS", output)
+        self.assertIn(
+            "https://chromium-review.googlesource.com/c/chromium/src/+/8310252",
+            output,
+        )
+        self.assertIn(
+            "The following approvals got outdated and were removed:", output
+        )
+        self.assertIn("To sso://chromium/chromium/src.git", output)
+        self.assertIn("* [new reference]", output)
+
+    def test_create_ai_agent_push_filter_concatenated_second_snippet(self):
+        """Verifies filtering of repeating messages using the second concatenated snippet.
+
+        Tests that single-space-separated local git progress frames, zero-space-separated
+        concatenated remote progress frames, and empty parentheses spinner animation frames
+        are fully suppressed while step completions, review URLs, and status lines are preserved.
+        """
+        second_snippet = (
+            "Counting objects: 1% (1/63) Counting objects: 3% (2/63) Counting objects: 4% (3/63) "
+            "Counting objects: 6% (4/63) Counting objects: 7% (5/63) Counting objects: 9% (6/63) "
+            "Counting objects: 11% (7/63) Counting objects: 12% (8/63) Counting objects: 14% (9/63) "
+            "Counting objects: 15% (10/63) Counting objects: 17% (11/63) Counting objects: 19% (12/63) "
+            "Counting objects: 20% (13/63) Counting objects: 22% (14/63) Counting objects: 23% (15/63) "
+            "Counting objects: 25% (16/63) Counting objects: 26% (17/63) Counting objects: 28% (18/63) "
+            "Counting objects: 30% (19/63) Counting objects: 31% (20/63) Counting objects: 33% (21/63) "
+            "Counting objects: 34% (22/63) Counting objects: 36% (23/63) Counting objects: 38% (24/63) "
+            "Counting objects: 39% (25/63) Counting objects: 41% (26/63) Counting objects: 42% (27/63) "
+            "Counting objects: 44% (28/63) Counting objects: 46% (29/63) Counting objects: 47% (30/63) "
+            "Counting objects: 49% (31/63) Counting objects: 50% (32/63) Counting objects: 52% (33/63) "
+            "Counting objects: 53% (34/63) Counting objects: 55% (35/63) Counting objects: 57% (36/63) "
+            "Counting objects: 58% (37/63) Counting objects: 60% (38/63) Counting objects: 61% (39/63) "
+            "Counting objects: 63% (40/63) Counting objects: 65% (41/63) Counting objects: 66% (42/63) "
+            "Counting objects: 68% (43/63) Counting objects: 69% (44/63) Counting objects: 71% (45/63) "
+            "Counting objects: 73% (46/63) Counting objects: 74% (47/63) Counting objects: 76% (48/63) "
+            "Counting objects: 77% (49/63) Counting objects: 79% (50/63) Counting objects: 80% (51/63) "
+            "Counting objects: 82% (52/63) Counting objects: 84% (53/63) Counting objects: 85% (54/63) "
+            "Counting objects: 87% (55/63) Counting objects: 88% (56/63) Counting objects: 90% (57/63) "
+            "Counting objects: 92% (58/63) Counting objects: 93% (59/63) Counting objects: 95% (60/63) "
+            "Counting objects: 96% (61/63) Counting objects: 98% (62/63) Counting objects: 100% (63/63) "
+            "Counting objects: 100% (63/63), done.\n"
+            "Delta compression using up to 128 threads\n"
+            "Compressing objects: 2% (1/35) Compressing objects: 5% (2/35) Compressing objects: 8% (3/35) "
+            "Compressing objects: 11% (4/35) Compressing objects: 14% (5/35) Compressing objects: 17% (6/35) "
+            "Compressing objects: 20% (7/35) Compressing objects: 22% (8/35) Compressing objects: 25% (9/35) "
+            "Compressing objects: 28% (10/35) Compressing objects: 31% (11/35) Compressing objects: 34% (12/35) "
+            "Compressing objects: 37% (13/35) Compressing objects: 40% (14/35) Compressing objects: 42% (15/35) "
+            "Compressing objects: 45% (16/35) Compressing objects: 48% (17/35) Compressing objects: 51% (18/35) "
+            "Compressing objects: 54% (19/35) Compressing objects: 57% (20/35) Compressing objects: 60% (21/35) "
+            "Compressing objects: 62% (22/35) Compressing objects: 65% (23/35) Compressing objects: 68% (24/35) "
+            "Compressing objects: 71% (25/35) Compressing objects: 74% (26/35) Compressing objects: 77% (27/35) "
+            "Compressing objects: 80% (28/35) Compressing objects: 82% (29/35) Compressing objects: 85% (30/35) "
+            "Compressing objects: 88% (31/35) Compressing objects: 91% (32/35) Compressing objects: 94% (33/35) "
+            "Compressing objects: 97% (34/35) Compressing objects: 100% (35/35) Compressing objects: 100% (35/35), done.\n"
+            "Writing objects: 2% (1/36) Writing objects: 5% (2/36) Writing objects: 8% (3/36) "
+            "Writing objects: 11% (4/36) Writing objects: 13% (5/36) Writing objects: 16% (6/36) "
+            "Writing objects: 19% (7/36) Writing objects: 22% (8/36) Writing objects: 25% (9/36) "
+            "Writing objects: 27% (10/36) Writing objects: 30% (11/36) Writing objects: 33% (12/36) "
+            "Writing objects: 36% (13/36) Writing objects: 38% (14/36) Writing objects: 41% (15/36) "
+            "Writing objects: 44% (16/36) Writing objects: 47% (17/36) Writing objects: 50% (18/36) "
+            "Writing objects: 52% (19/36) Writing objects: 55% (20/36) Writing objects: 58% (21/36) "
+            "Writing objects: 61% (22/36) Writing objects: 63% (23/36) Writing objects: 69% (25/36) "
+            "Writing objects: 72% (26/36) Writing objects: 75% (27/36) Writing objects: 77% (28/36) "
+            "Writing objects: 80% (29/36) Writing objects: 83% (30/36) Writing objects: 88% (32/36) "
+            "Writing objects: 91% (33/36) Writing objects: 94% (34/36) Writing objects: 97% (35/36) "
+            "Writing objects: 100% (36/36) Writing objects: 100% (36/36), 7.06 KiB | 361.00 KiB/s, done.\n"
+            "Total 36 (delta 24), reused 0 (delta 0), pack-reused 0 (from 0)\n"
+            "remote: Resolving deltas: 4% (1/24)remote: Resolving deltas: 8% (2/24)"
+            "remote: Resolving deltas: 13% (3/24)remote: Resolving deltas: 17% (4/24)"
+            "remote: Resolving deltas: 21% (5/24)remote: Resolving deltas: 25% (6/24)"
+            "remote: Resolving deltas: 29% (7/24)remote: Resolving deltas: 33% (8/24)"
+            "remote: Resolving deltas: 38% (9/24)remote: Resolving deltas: 42% (10/24)"
+            "remote: Resolving deltas: 46% (11/24)remote: Resolving deltas: 50% (12/24)"
+            "remote: Resolving deltas: 54% (13/24)remote: Resolving deltas: 58% (14/24)"
+            "remote: Resolving deltas: 63% (15/24)remote: Resolving deltas: 67% (16/24)"
+            "remote: Resolving deltas: 71% (17/24)remote: Resolving deltas: 75% (18/24)"
+            "remote: Resolving deltas: 79% (19/24)remote: Resolving deltas: 83% (20/24)"
+            "remote: Resolving deltas: 88% (21/24)remote: Resolving deltas: 92% (22/24)"
+            "remote: Resolving deltas: 96% (23/24)remote: Resolving deltas: 100% (24/24)"
+            "remote: Resolving deltas: 100% (24/24)\n"
+            "remote: Waiting for private key checker: 13/13 objects left\n"
+            "remote: Counting objects: 2375remote: Counting objects: 6404"
+            "remote: Counting objects: 10018remote: Counting objects: 13729"
+            "remote: Counting objects: 17787remote: Counting objects: 21725"
+            "remote: Counting objects: 26320remote: Counting objects: 31174"
+            "remote: Counting objects: 36048remote: Counting objects: 41557"
+            "remote: Counting objects: 47251remote: Counting objects: 51826"
+            "remote: Counting objects: 51860, done\n"
+            "remote: remote: Processing changes: ()remote: Processing changes: (|)"
+            "remote: Processing changes: (/)remote: Processing changes: (-)"
+            "remote: Processing changes: ()remote: Processing changes: updated: 1 (|)"
+            "remote: Processing changes: updated: 1 (/)remote: Processing changes: updated: 1 (-)"
+            "remote: Processing changes: updated: 1 ()remote: Processing changes: updated: 1 (|)"
+            "remote: Processing changes: updated: 1 (/)remote: Processing changes: updated: 1 (-)"
+            "remote: Processing changes: updated: 1 ()remote: Processing changes: refs: 1, updated: 1 ()"
+            "remote: Processing changes: refs: 1, updated: 1 ()remote: Processing changes: refs: 1, updated: 1 ()"
+            "remote: Processing changes: refs: 1, updated: 1, done\n"
+            "remote:\n"
+            "remote: SUCCESS\n"
+            "remote:\n"
+            "remote: [https://chromium-review.googlesource.com/c/chromium/src/+/8310252](https://chromium-review.googlesource.com/c/chromium/src/+/8310252) "
+            "[Extensions] Remove Uncaught Error prefix from onMessage error responses\n"
+            "remote:\n"
+            "To sso://chromium/chromium/src.git\n"
+            "[new reference] 6df7d46a36a378aa11feded6ce73460c2ca6c9d5 -> refs/for/refs/heads/main%m=%5BExtensions%5D_Address_review_comments_for_onMessage_error_handling,l=Commit-Queue+1\n"
+        )
+
+        # Execute filter with string buffer output stream
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(second_snippet)
+        output = buf.getvalue()
+
+        # Check that intermediate local progress updates are suppressed
+        self.assertNotIn("Counting objects: 1%", output)
+        self.assertNotIn("Counting objects: 98%", output)
+        self.assertNotIn("Compressing objects: 2%", output)
+        self.assertNotIn("Compressing objects: 97%", output)
+        self.assertNotIn("Writing objects: 2%", output)
+        self.assertNotIn("Writing objects: 97%", output)
+
+        # Check that intermediate remote progress updates and empty spinner
+        # frames are suppressed
+        self.assertNotIn("Resolving deltas: 4%", output)
+        self.assertNotIn("Resolving deltas: 96%", output)
+        self.assertNotIn("Waiting for private key checker", output)
+        self.assertNotIn("Counting objects: 2375", output)
+        self.assertNotIn("Counting objects: 51826", output)
+        self.assertNotIn("Processing changes: ()", output)
+        self.assertNotIn("Processing changes: (|)", output)
+        self.assertNotIn("Processing changes: updated: 1", output)
+
+        # Check that step completions, URLs, and static status lines are
+        # preserved
+        self.assertIn("Counting objects: 100% (63/63), done.", output)
+        self.assertIn("Delta compression using up to 128 threads", output)
+        self.assertIn("Compressing objects: 100% (35/35), done.", output)
+        self.assertIn(
+            "Writing objects: 100% (36/36), 7.06 KiB | 361.00 KiB/s, done.",
+            output,
+        )
+        self.assertIn(
+            "Total 36 (delta 24), reused 0 (delta 0), pack-reused 0 (from 0)",
+            output,
+        )
+        self.assertIn("remote: Resolving deltas: 100% (24/24)", output)
+        self.assertIn("remote: Counting objects: 51860, done", output)
+        self.assertIn(
+            "remote: Processing changes: refs: 1, updated: 1, done",
+            output,
+        )
+        self.assertIn("remote: SUCCESS", output)
+        self.assertIn(
+            "https://chromium-review.googlesource.com/c/chromium/src/+/8310252",
+            output,
+        )
+        self.assertIn("To sso://chromium/chromium/src.git", output)
+        self.assertIn("[new reference]", output)
+
+    def test_create_ai_agent_push_filter_with_errors(self):
+        """Verifies that push errors and rejection lines are preserved.
+
+        Tests that when Gerrit rejects a push or returns an error, the rejection
+        line and error details are preserved and written to the output stream.
+        """
+        error_output = (
+            "remote: Processing changes: (\\)\r"
+            "remote: Processing changes: refs: 1, rejected: 1, done\n"
+            "remote: ERROR: [banned-words] blocked keyword found\n"
+            "To sso://chromium/chromium/src.git\n"
+            " ! [remote rejected] HEAD -> refs/for/main (pre-receive hook declined)\n"
+            "error: failed to push some refs to 'sso://chromium/chromium/src.git'\n"
+        )
+
+        # Execute filter with string buffer output stream
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(error_output)
+        output = buf.getvalue()
+
+        # Check that intermediate spinner frame is suppressed
+        self.assertNotIn("Processing changes: (\\)", output)
+
+        # Check that rejection line and error details are preserved
+        self.assertIn(
+            "remote: Processing changes: refs: 1, rejected: 1, done", output
+        )
+        self.assertIn(
+            "remote: ERROR: [banned-words] blocked keyword found", output
+        )
+        self.assertIn("! [remote rejected]", output)
+        self.assertIn("error: failed to push some refs", output)
+
+    def test_create_ai_agent_push_filter_edge_cases(self):
+        """Verifies filtering of edge-case progress formats and concatenation.
+
+        Tests that modern git `Enumerating objects`, remote `Checking
+        connectivity`, remote `Unpacking objects`, trailing empty spinner
+        frames `remote: ()`, concatenation directly with status tokens
+        `remote: SUCCESS`, and streaming line feeds do not leak repeating
+        progress or empty `remote:` lines.
+        """
+        # Test modern git object enumeration progress updates
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(
+            "Enumerating objects: 1% (1/63) Enumerating objects: 3% (2/63) "
+            "Enumerating objects: 100% (63/63) Enumerating objects: 100% (63/63), done.\n"
+        )
+        output = buf.getvalue()
+        self.assertNotIn("Enumerating objects: 1%", output)
+        self.assertNotIn("Enumerating objects: 3%", output)
+        self.assertIn("Enumerating objects: 100% (63/63), done.", output)
+
+        # Test remote connectivity check and unpacking progress frames
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(
+            "remote: Checking connectivity: 1% (1/100) remote: Checking connectivity: 100% (100/100), done.\n"
+            "remote: Unpacking objects: 1% (1/50) remote: Unpacking objects: 100% (50/50), done.\n"
+        )
+        output = buf.getvalue()
+        self.assertNotIn("Checking connectivity: 1%", output)
+        self.assertIn(
+            "remote: Checking connectivity: 100% (100/100), done.", output
+        )
+        self.assertNotIn("Unpacking objects: 1%", output)
+        self.assertIn("remote: Unpacking objects: 100% (50/50), done.", output)
+
+        # Test trailing empty spinner frames without completion keyword
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn("remote: (|)remote: (/)remote: ()\n")
+        self.assertEqual(buf.getvalue(), "")
+
+        # Test spinner frame concatenated directly with `remote: SUCCESS`
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(
+            "remote: Processing changes: refs: 1, updated: 1 ()remote: SUCCESS\n"
+        )
+        output = buf.getvalue()
+        self.assertNotIn("Processing changes: refs: 1, updated: 1 ()", output)
+        self.assertIn("remote: SUCCESS", output)
+
+        # Test streaming lines do not emit orphan `remote:` lines
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        for line in [
+            "remote: Processing changes: refs: 1, updated: 1, done",
+            "remote:",
+            "remote: SUCCESS",
+            "remote:",
+            "remote: https://chromium-review.googlesource.com/c/123",
+            "remote:",
+            "To sso://chromium/chromium/src.git",
+        ]:
+            filter_fn(line)
+        output = buf.getvalue()
+        self.assertNotIn("\nremote:\n", output)
+        self.assertFalse(output.startswith("remote:\n"))
+        self.assertIn(
+            "remote: Processing changes: refs: 1, updated: 1, done", output
+        )
+        self.assertIn("remote: SUCCESS", output)
+        self.assertIn("https://chromium-review.googlesource.com/c/123", output)
+        self.assertIn("To sso://chromium/chromium/src.git", output)
+
+    def test_create_ai_agent_push_filter_consecutive_rejections_not_deduplicated(
+        self,
+    ):
+        """Verifies that consecutive rejection or error lines are both preserved.
+
+        Tests that when push produces multiple consecutive rejection lines,
+        the deduplication check does not suppress subsequent error lines.
+        """
+        rejection_output = (
+            "! [remote rejected] HEAD -> refs/for/main (pre-receive hook declined)\n"
+            "! [remote rejected] HEAD -> refs/for/main (pre-receive hook declined)\n"
+            "remote: ERROR: rejected keyword\n"
+            "remote: ERROR: rejected keyword\n"
+        )
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(rejection_output)
+        output = buf.getvalue()
+        self.assertEqual(output.count("pre-receive hook declined"), 2)
+        self.assertEqual(output.count("ERROR: rejected keyword"), 2)
+
+    def test_create_ai_agent_push_filter_preserves_refspec_and_ref_lines(self):
+        """Verifies that ref update lines and refspecs with `remote:` are preserved.
+
+        Tests that lines containing `->`, starting with `To `, or containing
+        embedded `remote:` in refspecs/messages are not incorrectly split.
+        """
+        raw_output = (
+            "remote: Resolving deltas: 100% (29/29)\n"
+            "To sso://chromium/chromium/src.git\n"
+            " * [new reference] cbf60b4 -> refs/for/main%m=Fix_remote:_problem\n"
+        )
+        buf = io.StringIO()
+        filter_fn = git_cl._create_ai_agent_push_filter(out_stream=buf)
+        filter_fn(raw_output)
+        output = buf.getvalue()
+        self.assertIn(
+            " * [new reference] cbf60b4 -> refs/for/main%m=Fix_remote:_problem\n",
+            output,
+        )
+        self.assertIn("To sso://chromium/chromium/src.git\n", output)
+
+    @mock.patch("git_cl._prepare_superproject_push_option", return_value=None)
+    @mock.patch(
+        "git_cl.gclient_utils.CheckCallAndFilter",
+        return_value=b"remote: ok",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteUrl",
+        return_value="https://example.com/repo",
+    )
+    @mock.patch("git_cl.Changelist._WriteGitPushTraces")
+    @mock.patch("git_cl.Changelist._CleanUpOldTraces")
+    @mock.patch("git_cl.gclient_utils.rmtree")
+    def test_run_git_push_with_traces_ai_agent_active(
+        self,
+        mock_rmtree,
+        mock_cleanup,
+        mock_write_traces,
+        _mock_url,
+        mock_call,
+        _mock_superproject,
+    ) -> None:
+        """Verifies that `_RunGitPushWithTraces` activates filter and emits log message.
+
+        Tests that when an AI agent environment variable is set, `print_stdout`
+        is set to False and the suppression log message is printed.
+        """
+        cl = git_cl.Changelist()
+        metadata = {}
+
+        # Test detection with `ANTIGRAVITY_AGENT` set
+        with (
+            mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1"}, clear=True),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as mock_stdout,
+        ):
+            out = cl._RunGitPushWithTraces("refspec", [], metadata)
+
+        # Verify output from `git push`
+        self.assertEqual(out, "remote: ok")
+        self.assertEqual(mock_call.call_count, 1)
+
+        # Verify that `print_stdout` is False so repeating raw bytes are not streamed
+        kwargs = mock_call.call_args[1]
+        self.assertFalse(kwargs.get("print_stdout"))
+
+        # Verify that the log message about suppressing repeating messages was emitted
+        stdout_output = mock_stdout.getvalue()
+        self.assertIn(
+            "AI agent detected; "
+            "suppressing repeating progress messages to avoid context pollution.",
+            stdout_output,
+        )
+
+        # Test detection with `AI_AGENT` set
+        with (
+            mock.patch.dict(os.environ, {"AI_AGENT": "1"}, clear=True),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as mock_stdout,
+        ):
+            out = cl._RunGitPushWithTraces("refspec", [], metadata)
+
+        self.assertEqual(out, "remote: ok")
+        self.assertEqual(mock_call.call_count, 2)
+        kwargs = mock_call.call_args[1]
+        self.assertFalse(kwargs.get("print_stdout"))
+        self.assertIn(
+            "AI agent detected; "
+            "suppressing repeating progress messages to avoid context pollution.",
+            mock_stdout.getvalue(),
+        )
+
+        # Test detection with `GEMINI_CLI` set
+        with (
+            mock.patch.dict(os.environ, {"GEMINI_CLI": "1"}, clear=True),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as mock_stdout,
+        ):
+            out = cl._RunGitPushWithTraces("refspec", [], metadata)
+
+        self.assertEqual(out, "remote: ok")
+        self.assertEqual(mock_call.call_count, 3)
+        kwargs = mock_call.call_args[1]
+        self.assertFalse(kwargs.get("print_stdout"))
+        self.assertIn(
+            "AI agent detected; "
+            "suppressing repeating progress messages to avoid context pollution.",
+            mock_stdout.getvalue(),
+        )
+
+    @mock.patch("git_cl._prepare_superproject_push_option", return_value=None)
+    @mock.patch(
+        "git_cl.gclient_utils.CheckCallAndFilter",
+        return_value=b"remote: ok",
+    )
+    @mock.patch(
+        "git_cl.Changelist.GetRemoteUrl",
+        return_value="https://example.com/repo",
+    )
+    @mock.patch("git_cl.Changelist._WriteGitPushTraces")
+    @mock.patch("git_cl.Changelist._CleanUpOldTraces")
+    @mock.patch("git_cl.gclient_utils.rmtree")
+    def test_run_git_push_with_traces_non_ai_agent(
+        self,
+        mock_rmtree,
+        mock_cleanup,
+        mock_write_traces,
+        _mock_url,
+        mock_call,
+        _mock_superproject,
+    ) -> None:
+        """Verifies that `_RunGitPushWithTraces` behaves normally when not an AI agent.
+
+        Tests that when no AI agent variables are set, `print_stdout` remains True
+        and no suppression log message is printed.
+        """
+        cl = git_cl.Changelist()
+        metadata = {}
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as mock_stdout,
+        ):
+            out = cl._RunGitPushWithTraces("refspec", [], metadata)
+
+        # Verify output from `git push`
+        self.assertEqual(out, "remote: ok")
+        self.assertEqual(mock_call.call_count, 1)
+
+        # Verify that `print_stdout` is True for standard users
+        kwargs = mock_call.call_args[1]
+        self.assertTrue(kwargs.get("print_stdout"))
+
+        # Verify that the suppression log message was not emitted
+        stdout_output = mock_stdout.getvalue()
+        self.assertNotIn("AI agent detected", stdout_output)
+
+
+class TestCMDDescription(unittest.TestCase):
+    """Tests for `git cl description` AI agent detection and hint output."""
+
+    def setUp(self):
+        super().setUp()
+        self.mock_stderr = io.StringIO()
+        self.mock_stdout = io.StringIO()
+        mock.patch("sys.stderr", self.mock_stderr).start()
+        mock.patch("sys.stdout", self.mock_stdout).start()
+        mock.patch("git_cl.Changelist.GetIssue", return_value=12345).start()
+        mock.patch(
+            "git_cl.Changelist.FetchDescription",
+            return_value="Initial description\n\nBug: 123",
+        ).start()
+        self.addCleanup(mock.patch.stopall)
+
+    @mock.patch("git_cl._is_ai_agent", return_value=True)
+    @mock.patch("git_cl.ChangeDescription.prompt")
+    def test_description_ai_agent_blocked_with_hints(
+        self, mock_prompt, _mock_ai
+    ):
+        """Verifies that opening an editor is blocked in AI agent mode and hints are shown."""
+        result = git_cl.main(["description"])
+        self.assertEqual(result, 1)
+        mock_prompt.assert_not_called()
+        stderr = self.mock_stderr.getvalue()
+        self.assertIn(
+            "AI agent detected; opening an interactive editor is not supported.",
+            stderr,
+        )
+        self.assertIn("git cl description -d (--display)", stderr)
+        self.assertIn("git cl description -n <desc>", stderr)
+        self.assertIn("git cl description -n -", stderr)
+        self.assertIn("git cl description -n +", stderr)
+
+    @mock.patch("git_cl._is_ai_agent", return_value=True)
+    def test_description_ai_agent_display_allowed(self, _mock_ai):
+        """Verifies that --display works normally even in AI agent mode."""
+        result = git_cl.main(["description", "-d"])
+        self.assertEqual(result, 0)
+        self.assertIn("Initial description", self.mock_stdout.getvalue())
+
+    @mock.patch("git_cl._is_ai_agent", return_value=True)
+    @mock.patch("git_cl.Changelist.UpdateDescription")
+    def test_description_ai_agent_new_description_allowed(
+        self, mock_update, _mock_ai
+    ):
+        """Verifies that -n sets description normally even in AI agent mode."""
+        result = git_cl.main(
+            ["description", "-n", "New description\n\nBug: 123"]
+        )
+        self.assertEqual(result, 0)
+        mock_update.assert_called_once_with(
+            "New description\n\nBug: 123", force=None
+        )
+
+    @mock.patch("git_cl._is_ai_agent", return_value=False)
+    @mock.patch("git_cl.ChangeDescription.prompt")
+    def test_description_non_ai_agent_prompts(self, mock_prompt, _mock_ai):
+        """Verifies that normal non-AI users still get the interactive prompt."""
+        result = git_cl.main(["description"])
+        self.assertEqual(result, 0)
+        mock_prompt.assert_called_once()
 
 
 if __name__ == "__main__":

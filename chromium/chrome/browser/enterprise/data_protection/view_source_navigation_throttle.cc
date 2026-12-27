@@ -5,12 +5,10 @@
 #include "chrome/browser/enterprise/data_protection/view_source_navigation_throttle.h"
 
 #include "base/memory/ptr_util.h"
-#include "base/metrics/histogram_functions.h"
 #include "chrome/browser/devtools/devtools_availability_checker.h"
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/devtools/devtools_policy_dialog.h"
 #endif
-#include "chrome/browser/devtools/features.h"
 #include "chrome/browser/enterprise/connectors/connectors_service.h"
 #include "chrome/browser/policy/developer_tools_policy_checker.h"
 #include "chrome/browser/policy/developer_tools_policy_checker_factory.h"
@@ -64,7 +62,7 @@ bool IsEnterpriseLookupEnabled(Profile* profile) {
       connectors_service->GetDMTokenForRealTimeUrlCheck().has_value();
   return safe_browsing::RealTimePolicyEngine::CanPerformEnterpriseFullURLLookup(
       profile->GetPrefs(), has_valid_dm_token, profile->IsOffTheRecord(),
-      profile->IsGuestSession());
+      profile->IsGuestSession(), profile->IsEnterpriseIsolatedModeProfile());
 }
 
 // Helper function to create an UnsafeResource from an RTLookupResponse.
@@ -197,14 +195,10 @@ ViewSourceNavigationThrottle::WillProcessResponse() {
   }
 #if !BUILDFLAG(IS_ANDROID) // Vivaldi
   if (!IsViewSourceAllowedByPolicy(profile_, navigation_handle())) {
-    if (base::FeatureList::IsEnabled(features::kDevToolsShowPolicyDialog)) {
 #if !BUILDFLAG(IS_ANDROID)
-      DevToolsPolicyDialog::Show(navigation_handle()->GetWebContents());
+    DevToolsPolicyDialog::Show(navigation_handle()->GetWebContents());
 #endif
-      return content::NavigationThrottle::ThrottleCheckResult(CANCEL);
-    }
-    return content::NavigationThrottle::ThrottleCheckResult(
-        CANCEL, net::ERR_BLOCKED_BY_ADMINISTRATOR);
+    return content::NavigationThrottle::ThrottleCheckResult(CANCEL);
   }
 #endif
   return content::NavigationThrottle::PROCEED;

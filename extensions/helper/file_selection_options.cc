@@ -4,8 +4,14 @@
 
 #include "base/logging.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
+// Vivaldi VAB-12623: browser.h / browser_window.h are desktop-only; the file
+// dialog parent-window lookup below is guarded out on Android.
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#endif
 #include "extensions/vivaldi_browser_component_wrapper.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "ui/shell_dialogs/selected_file_info.h"
@@ -63,7 +69,8 @@ FileSelectionOptions::FileSelectionOptions(SessionID::id_type window_id)
 FileSelectionOptions::~FileSelectionOptions() = default;
 
 void FileSelectionOptions::RunDialog(RunDialogResult callback) && {
-  Browser* browser = nullptr;
+#if !BUILDFLAG(IS_ANDROID)
+  BrowserWindowInterface* browser = nullptr;
   if (window_id_.is_valid()) {
     browser =
         VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
@@ -86,6 +93,13 @@ void FileSelectionOptions::RunDialog(RunDialogResult callback) && {
   runner->select_file_dialog_->SelectFile(
       type_, title_, default_path_, &file_type_info_, /*file_type_index=*/0,
       base::FilePath::StringType(), window, nullptr);
+#else
+  // Vivaldi VAB-12623: this shell file dialog needs a desktop Browser native
+  // window, which does not exist on Android. Return no file for now.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(std::move(callback), base::FilePath(),
+                                /*cancelled=*/false));
+#endif
 }
 
 void FileSelectionOptions::SetTitle(std::string_view str) {

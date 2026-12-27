@@ -28,7 +28,7 @@
 #include "chrome/browser/extensions/menu_manager.h"
 #include "chrome/browser/extensions/menu_manager_factory.h"
 #include "chrome/browser/extensions/test_extension_environment.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/navigation_predictor/navigation_predictor_keyed_service.h"
 #include "chrome/browser/navigation_predictor/navigation_predictor_keyed_service_factory.h"
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
@@ -43,7 +43,6 @@
 #include "chrome/browser/sync/send_tab_to_self_sync_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/browser/ui/chrome_pages.h"
@@ -57,9 +56,9 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "chrome/test/base/search_test_utils.h"
-#include "chrome/test/base/test_browser_window.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/autofill/content/browser/test_autofill_client_injector.h"
@@ -72,7 +71,7 @@
 #include "components/autofill/core/browser/foundations/test_browser_autofill_manager.h"
 #include "components/autofill/core/browser/suggestions/suggestion_hiding_reason.h"
 #include "components/autofill/core/browser/suggestions/suggestion_type.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/custom_handlers/protocol_handler_registry.h"
@@ -103,7 +102,6 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/test/browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/mock_render_process_host.h"
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_renderer_host.h"
@@ -122,6 +120,7 @@
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/base/clipboard/clipboard.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 #include "url/gurl.h"
 
@@ -396,6 +395,19 @@ class RenderViewContextMenuPrefsTest
     last_preresolved_url_ = GURL();
   }
 
+  void OnPreconnectUrl(
+      const GURL& url,
+      int num_sockets,
+      bool allow_credentials,
+      const net::NetworkAnonymizationKey& network_anonymization_key,
+      mojo::PendingRemote<network::mojom::ConnectionChangeObserverClient>&
+          connection_change_observer_client) override {
+    last_preresolved_url_ = url;
+    if (preresolved_finished_closure_) {
+      std::move(preresolved_finished_closure_).Run();
+    }
+  }
+
   void OnPreresolveFinished(
       const GURL& url,
       const net::NetworkAnonymizationKey& network_anonymization_key,
@@ -403,7 +415,7 @@ class RenderViewContextMenuPrefsTest
           observer,
       bool success) override {
     last_preresolved_url_ = url;
-    if (!preresolved_finished_closure_.is_null()) {
+    if (preresolved_finished_closure_) {
       std::move(preresolved_finished_closure_).Run();
     }
   }
@@ -1442,7 +1454,7 @@ TEST_F(RenderViewContextMenuPrefsTest,
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(features::kGlicShareImage);
 
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(true);
+  glic::GlicEnabling::ScopedBypassEnablementChecksForTesting scoped_glic_bypass;
 
   content::ContextMenuParams params = CreateParams(MenuItem::IMAGE);
   params.has_image_contents = true;
@@ -1452,8 +1464,6 @@ TEST_F(RenderViewContextMenuPrefsTest,
   menu.Init();
 
   EXPECT_FALSE(menu.IsItemPresent(IDC_CONTENT_CONTEXT_GLICSHAREIMAGE));
-
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(false);
 }
 
 class MockPageContextEligibilityHelper
@@ -1472,7 +1482,7 @@ class MockPageContextEligibilityHelper
 TEST_F(RenderViewContextMenuPrefsTest, GlicShareImageEligibility) {
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(features::kGlicShareImage);
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(true);
+  glic::GlicEnabling::ScopedBypassEnablementChecksForTesting scoped_glic_bypass;
 
   // Create a MockTabInterface and link it to our web contents
   tabs::MockTabInterface mock_tab;
@@ -1528,8 +1538,6 @@ TEST_F(RenderViewContextMenuPrefsTest, GlicShareImageEligibility) {
     menu.Init();
     EXPECT_TRUE(menu.IsItemPresent(IDC_CONTENT_CONTEXT_GLICSHAREIMAGE));
   }
-
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(false);
 }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
@@ -2082,9 +2090,9 @@ TEST_F(RenderViewContextMenuPrefsTest, PrintSelectionLabel) {
   ui::MenuModel* model = model_and_index->first;
   size_t index = model_and_index->second;
 
-  // Verify that the print menu item contains the selection text.
+  // Verify that the print menu item does not contain the selection text.
   std::u16string label = model->GetLabelAt(index);
-  EXPECT_NE(label.find(u"hello world"), std::u16string::npos);
+  EXPECT_EQ(label.find(u"hello world"), std::u16string::npos);
 }
 #endif  // BUILDFLAG(ENABLE_PRINTING)
 
@@ -2116,12 +2124,12 @@ TEST_F(RenderViewContextMenuPrefsTest, CopySelectionLabel) {
   size_t index = model_and_index->second;
 
   std::u16string label = model->GetLabelAt(index);
-  // The label should contain the truncated text.
+  // The label shouldn't contain the truncated text.
   // Expected truncated text: 24 chars + ellipsis.
   std::u16string expected_selection =
       u"012345678901234567890123" + std::u16string(1, 0x2026);
 
-  EXPECT_NE(label.find(expected_selection), std::u16string::npos);
+  EXPECT_EQ(label.find(expected_selection), std::u16string::npos);
 }
 TEST_F(RenderViewContextMenuPrefsTest,
        ReadingModeSidePanelContextMenuAllowlist) {
@@ -2323,7 +2331,7 @@ TEST_P(RenderViewContextMenuReadAnythingTest, GlicNotPresentInReadingMode) {
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(features::kGlicContextMenu);
 
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(true);
+  glic::GlicEnabling::ScopedBypassEnablementChecksForTesting scoped_glic_bypass;
 
   // Simulate a context menu request with page level options.
   content::ContextMenuParams params = CreateParams(MenuItem::PAGE);
@@ -2335,8 +2343,6 @@ TEST_P(RenderViewContextMenuReadAnythingTest, GlicNotPresentInReadingMode) {
   menu.Init();
 
   EXPECT_FALSE(menu.IsItemPresent(IDC_CONTENT_CONTEXT_GLIC));
-
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(false);
 }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
@@ -2355,7 +2361,7 @@ class RenderViewContextMenuListenToThisPageTest
 
 TEST_F(RenderViewContextMenuListenToThisPageTest, MenuItemPresentWhenEnabled) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kImprovedReadAloud);
+  feature_list.InitAndEnableFeature(features::kReadAnythingImprovedUi);
 
   content::ContextMenuParams params = CreateParams(MenuItem::PAGE);
   TestRenderViewContextMenu menu(*web_contents()->GetPrimaryMainFrame(),
@@ -2368,7 +2374,7 @@ TEST_F(RenderViewContextMenuListenToThisPageTest, MenuItemPresentWhenEnabled) {
 
 TEST_F(RenderViewContextMenuListenToThisPageTest, MenuItemAbsentWhenDisabled) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kImprovedReadAloud);
+  feature_list.InitAndDisableFeature(features::kReadAnythingImprovedUi);
 
   content::ContextMenuParams params = CreateParams(MenuItem::PAGE);
   TestRenderViewContextMenu menu(*web_contents()->GetPrimaryMainFrame(),
@@ -2459,20 +2465,6 @@ class RenderViewContextMenuMenuSimplificationTest
   base::test::ScopedFeatureList feature_list_;
 };
 
-TEST_F(RenderViewContextMenuMenuSimplificationTest, CopySelectionTruncated) {
-  content::ContextMenuParams params;
-  params.selection_text = u"Long text exceeding twenty five characters";
-  TestRenderViewContextMenu menu(*web_contents()->GetPrimaryMainFrame(),
-                                 params);
-  ChromeTranslateClient::CreateForWebContents(web_contents());
-  menu.Init();
-
-  size_t index =
-      menu.menu_model().GetIndexOfCommandId(IDC_CONTENT_CONTEXT_COPY).value();
-  std::u16string label = menu.menu_model().GetLabelAt(index);
-  EXPECT_EQ(label, u"&Copy \x201CLong text exceeding twen\x2026\x201D");
-}
-
 TEST_F(RenderViewContextMenuMenuSimplificationTest, PasswordFieldRestricted) {
   content::ContextMenuParams params;
   params.form_control_type = blink::mojom::FormControlType::kInputPassword;
@@ -2512,7 +2504,7 @@ TEST_F(RenderViewContextMenuMenuSimplificationTest,
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(features::kGlicContextMenu);
 
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(true);
+  glic::GlicEnabling::ScopedBypassEnablementChecksForTesting scoped_glic_bypass;
 
   content::ContextMenuParams params =
       CreateParams(MenuItem::SELECTION | MenuItem::EDITABLE);
@@ -2526,8 +2518,6 @@ TEST_F(RenderViewContextMenuMenuSimplificationTest,
   menu.Init();
 
   EXPECT_FALSE(menu.IsItemPresent(IDC_CONTENT_CONTEXT_GLIC));
-
-  glic::GlicEnabling::SetBypassEnablementChecksForTesting(false);
 }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
@@ -2664,16 +2654,8 @@ TEST_F(RenderViewContextMenuMenuSimplificationTest,
 using send_tab_to_self::EntryPointDisplayReason;
 using send_tab_to_self::StubSendTabToSelfSyncService;
 
-struct SendTabToSelfPageMenuTestParam {
-  bool feature_enabled;
-  std::optional<EntryPointDisplayReason> display_reason;
-  bool expected_present;
-  std::optional<ui::MenuModel::ItemType> expected_type = std::nullopt;
-};
-
 class RenderViewContextMenuSendTabToSelfPageTest
-    : public RenderViewContextMenuMenuSimplificationTest,
-      public testing::WithParamInterface<SendTabToSelfPageMenuTestParam> {
+    : public RenderViewContextMenuMenuSimplificationTest {
  public:
   void SetUp() override {
     RenderViewContextMenuMenuSimplificationTest::SetUp();
@@ -2688,61 +2670,151 @@ class RenderViewContextMenuSendTabToSelfPageTest
       content::BrowserContext* context) {
     return std::make_unique<StubSendTabToSelfSyncService>();
   }
+
+  std::unique_ptr<TestRenderViewContextMenu> CreatePageMenu(
+      std::optional<EntryPointDisplayReason> display_reason) {
+    auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
+        SendTabToSelfSyncServiceFactory::GetForProfile(profile()));
+    sync_service->SetEntryPointDisplayReason(display_reason);
+
+    content::ContextMenuParams params = CreateParams(MenuItem::PAGE);
+    auto menu = std::make_unique<TestRenderViewContextMenu>(
+        *web_contents()->GetPrimaryMainFrame(), params);
+    menu->SetBrowser(GetBrowser());
+    menu->Init();
+    return menu;
+  }
 };
 
-// Tests Send Tab to Self page menu item presence and type across varied feature
-// flag states and target device availability reasons.
-TEST_P(RenderViewContextMenuSendTabToSelfPageTest, CheckPageMenuState) {
-  const SendTabToSelfPageMenuTestParam& param = GetParam();
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatureState(
-      send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2,
-      param.feature_enabled);
+// Tests that the Send Tab to Self item is not present when no display reason
+// is provided.
+TEST_F(RenderViewContextMenuSendTabToSelfPageTest,
+       ItemNotPresentWhenNoDisplayReason) {
+  base::test::ScopedFeatureList feature_list(
+      send_tab_to_self::kSendTabToSelfEnhancedDesktopUI);
 
-  auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
-      SendTabToSelfSyncServiceFactory::GetForProfile(profile()));
-  sync_service->SetEntryPointDisplayReason(param.display_reason);
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreatePageMenu(std::nullopt);
 
-  content::ContextMenuParams params = CreateParams(MenuItem::PAGE);
-
-  TestRenderViewContextMenu menu(*web_contents()->GetPrimaryMainFrame(),
-                                 params);
-  menu.SetBrowser(GetBrowser());
-  menu.Init();
-
-  EXPECT_EQ(param.expected_present, menu.IsItemPresent(IDC_SEND_TAB_TO_SELF));
-  if (param.expected_present) {
-    ASSERT_TRUE(param.expected_type.has_value());
-    std::optional<size_t> index =
-        menu.menu_model().GetIndexOfCommandId(IDC_SEND_TAB_TO_SELF);
-    ASSERT_TRUE(index.has_value());
-    EXPECT_EQ(param.expected_type.value(),
-              menu.menu_model().GetTypeAt(index.value()));
-  }
+  EXPECT_FALSE(menu->IsItemPresent(IDC_SEND_TAB_TO_SELF));
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    ,
-    RenderViewContextMenuSendTabToSelfPageTest,
-    testing::Values(
-        SendTabToSelfPageMenuTestParam{/*feature_enabled=*/true,
-                                       /*display_reason=*/std::nullopt,
-                                       /*expected_present=*/false},
-        SendTabToSelfPageMenuTestParam{
-            /*feature_enabled=*/true,
-            /*display_reason=*/EntryPointDisplayReason::kInformNoTargetDevice,
-            /*expected_present=*/true,
-            /*expected_type=*/ui::MenuModel::TYPE_COMMAND},
-        SendTabToSelfPageMenuTestParam{
-            /*feature_enabled=*/true,
-            /*display_reason=*/EntryPointDisplayReason::kOfferFeature,
-            /*expected_present=*/true,
-            /*expected_type=*/ui::MenuModel::TYPE_SUBMENU},
-        SendTabToSelfPageMenuTestParam{
-            /*feature_enabled=*/false,
-            /*display_reason=*/EntryPointDisplayReason::kOfferFeature,
-            /*expected_present=*/true,
-            /*expected_type=*/ui::MenuModel::TYPE_COMMAND}));
+// Tests that Send Tab to Self is displayed as a command item when informing
+// the user that no target device is available.
+TEST_F(RenderViewContextMenuSendTabToSelfPageTest,
+       CommandItemPresentWhenInformNoTargetDevice) {
+  base::test::ScopedFeatureList feature_list(
+      send_tab_to_self::kSendTabToSelfEnhancedDesktopUI);
+
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreatePageMenu(EntryPointDisplayReason::kInformNoTargetDevice);
+
+  ASSERT_TRUE(menu->IsItemPresent(IDC_SEND_TAB_TO_SELF));
+  std::optional<size_t> index =
+      menu->menu_model().GetIndexOfCommandId(IDC_SEND_TAB_TO_SELF);
+  ASSERT_TRUE(index.has_value());
+  EXPECT_EQ(ui::MenuModel::TYPE_COMMAND,
+            menu->menu_model().GetTypeAt(index.value()));
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_CONTEXT_MENU_SEND_TAB_TO_SELF),
+            menu->menu_model().GetLabelAt(index.value()));
+}
+
+// Tests that Send Tab to Self is displayed as a submenu when
+// `kSendTabToSelfEnhancedDesktopUI` is enabled and target devices are
+// available.
+TEST_F(RenderViewContextMenuSendTabToSelfPageTest,
+       SubmenuPresentWhenEnhancedDesktopUIEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{send_tab_to_self::kSendTabToSelfEnhancedDesktopUI},
+      /*disabled_features=*/{
+          send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2});
+
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreatePageMenu(EntryPointDisplayReason::kOfferFeature);
+
+  ASSERT_TRUE(menu->IsItemPresent(IDC_SEND_TAB_TO_SELF));
+  std::optional<size_t> index =
+      menu->menu_model().GetIndexOfCommandId(IDC_SEND_TAB_TO_SELF);
+  ASSERT_TRUE(index.has_value());
+  EXPECT_EQ(ui::MenuModel::TYPE_SUBMENU,
+            menu->menu_model().GetTypeAt(index.value()));
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_CONTEXT_MENU_SEND_TAB_TO_SELF),
+            menu->menu_model().GetLabelAt(index.value()));
+}
+
+// Tests that Send Tab to Self is displayed as a submenu when only
+// `kSendTabToSelfEnhancedDesktopUIv2` is enabled.
+TEST_F(RenderViewContextMenuSendTabToSelfPageTest,
+       SubmenuPresentWhenOnlyEnhancedDesktopUIv2Enabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/
+      {send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2},
+      /*disabled_features=*/
+      {send_tab_to_self::kSendTabToSelfEnhancedDesktopUI});
+
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreatePageMenu(EntryPointDisplayReason::kOfferFeature);
+
+  ASSERT_TRUE(menu->IsItemPresent(IDC_SEND_TAB_TO_SELF));
+  std::optional<size_t> index =
+      menu->menu_model().GetIndexOfCommandId(IDC_SEND_TAB_TO_SELF);
+  ASSERT_TRUE(index.has_value());
+  EXPECT_EQ(ui::MenuModel::TYPE_SUBMENU,
+            menu->menu_model().GetTypeAt(index.value()));
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_CONTEXT_MENU_SEND_TAB_TO_SELF),
+            menu->menu_model().GetLabelAt(index.value()));
+}
+
+// Tests that Send Tab to Self is displayed as a submenu when both
+// `kSendTabToSelfEnhancedDesktopUI` and `kSendTabToSelfEnhancedDesktopUIv2` are
+// enabled.
+TEST_F(RenderViewContextMenuSendTabToSelfPageTest,
+       SubmenuPresentWhenBothEnhancedDesktopUIFlagsEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{send_tab_to_self::kSendTabToSelfEnhancedDesktopUI,
+                            send_tab_to_self::
+                                kSendTabToSelfEnhancedDesktopUIv2},
+      /*disabled_features=*/{});
+
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreatePageMenu(EntryPointDisplayReason::kOfferFeature);
+
+  ASSERT_TRUE(menu->IsItemPresent(IDC_SEND_TAB_TO_SELF));
+  std::optional<size_t> index =
+      menu->menu_model().GetIndexOfCommandId(IDC_SEND_TAB_TO_SELF);
+  ASSERT_TRUE(index.has_value());
+  EXPECT_EQ(ui::MenuModel::TYPE_SUBMENU,
+            menu->menu_model().GetTypeAt(index.value()));
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_CONTEXT_MENU_SEND_TAB_TO_SELF),
+            menu->menu_model().GetLabelAt(index.value()));
+}
+
+// Tests that Send Tab to Self falls back to a command item when both enhanced
+// desktop UI features are disabled.
+TEST_F(RenderViewContextMenuSendTabToSelfPageTest,
+       CommandItemPresentWhenEnhancedDesktopUIDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{},
+      /*disabled_features=*/{
+          send_tab_to_self::kSendTabToSelfEnhancedDesktopUI,
+          send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2});
+
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreatePageMenu(EntryPointDisplayReason::kOfferFeature);
+
+  ASSERT_TRUE(menu->IsItemPresent(IDC_SEND_TAB_TO_SELF));
+  std::optional<size_t> index =
+      menu->menu_model().GetIndexOfCommandId(IDC_SEND_TAB_TO_SELF);
+  ASSERT_TRUE(index.has_value());
+  EXPECT_EQ(ui::MenuModel::TYPE_COMMAND,
+            menu->menu_model().GetTypeAt(index.value()));
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_CONTEXT_MENU_SEND_TAB_TO_SELF),
+            menu->menu_model().GetLabelAt(index.value()));
+}
 
 class RenderViewContextMenuSendTabToSelfLinkTest
     : public RenderViewContextMenuMenuSimplificationTest {
@@ -2766,8 +2838,45 @@ class RenderViewContextMenuSendTabToSelfLinkTest
 // submenu when enhanced desktop UI v2 is enabled.
 TEST_F(RenderViewContextMenuSendTabToSelfLinkTest, SubmenuPresentForLink) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(
-      send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2);
+  feature_list.InitWithFeatures(
+      {send_tab_to_self::kSendTabToSelfEnhancedDesktopUI,
+       send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2},
+      {});
+
+  auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
+      SendTabToSelfSyncServiceFactory::GetForProfile(profile()));
+  sync_service->SetEntryPointDisplayReason(
+      EntryPointDisplayReason::kOfferFeature);
+
+  content::ContextMenuParams params = CreateParams(MenuItem::LINK);
+  params.unfiltered_link_url = params.link_url =
+      GURL("https://example.com/link");
+
+  TestRenderViewContextMenu menu(*web_contents()->GetPrimaryMainFrame(),
+                                 params);
+  menu.SetBrowser(GetBrowser());
+  menu.set_protocol_handler_registry(protocol_handler_registry());
+  menu.Init();
+
+  ASSERT_TRUE(menu.IsItemPresent(IDC_SEND_TAB_TO_SELF));
+  std::optional<size_t> index =
+      menu.menu_model().GetIndexOfCommandId(IDC_SEND_TAB_TO_SELF);
+  ASSERT_TRUE(index.has_value());
+  EXPECT_EQ(ui::MenuModel::TYPE_SUBMENU,
+            menu.menu_model().GetTypeAt(index.value()));
+}
+
+// Tests that right-clicking a hyperlink offers the Send Tab to Self item as a
+// submenu when only `kSendTabToSelfEnhancedDesktopUIv2` is enabled and
+// `kSendTabToSelfEnhancedDesktopUI` is disabled.
+TEST_F(RenderViewContextMenuSendTabToSelfLinkTest,
+       SubmenuPresentForLinkWhenOnlyV2Enabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/
+      {send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2},
+      /*disabled_features=*/
+      {send_tab_to_self::kSendTabToSelfEnhancedDesktopUI});
 
   auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
       SendTabToSelfSyncServiceFactory::GetForProfile(profile()));
@@ -2798,8 +2907,10 @@ TEST_F(RenderViewContextMenuSendTabToSelfLinkTest, SubmenuPresentForLink) {
 TEST_F(RenderViewContextMenuSendTabToSelfLinkTest,
        InGroupWithSaveLinkAsAndCopyLinkAddress) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(
-      send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2);
+  feature_list.InitWithFeatures(
+      {send_tab_to_self::kSendTabToSelfEnhancedDesktopUI,
+       send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2},
+      {});
 
   auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
       SendTabToSelfSyncServiceFactory::GetForProfile(profile()));
@@ -2839,8 +2950,10 @@ TEST_F(RenderViewContextMenuSendTabToSelfLinkTest,
 TEST_F(RenderViewContextMenuSendTabToSelfLinkTest,
        NoSubmenuWhenNoDevicesForLink) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(
-      send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2);
+  feature_list.InitWithFeatures(
+      {send_tab_to_self::kSendTabToSelfEnhancedDesktopUI,
+       send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2},
+      {});
 
   auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(
       SendTabToSelfSyncServiceFactory::GetForProfile(profile()));
@@ -2891,4 +3004,39 @@ TEST_F(RenderViewContextMenuSendTabToSelfLinkTest,
   menu.Init();
 
   EXPECT_FALSE(menu.IsItemPresent(IDC_SEND_TAB_TO_SELF));
+}
+
+namespace {
+
+class PlatformCommandTestContextMenu : public TestRenderViewContextMenu {
+ public:
+  using TestRenderViewContextMenu::TestRenderViewContextMenu;
+
+  bool ExecPlatformCommand(int command_id, int event_flags) override {
+    if (command_id == IDC_CONTENT_CONTEXT_LOOK_UP) {
+      platform_command_executed_ = true;
+      return true;
+    }
+    return false;
+  }
+
+  bool platform_command_executed() const { return platform_command_executed_; }
+
+ private:
+  bool platform_command_executed_ = false;
+};
+
+}  // namespace
+
+TEST_F(RenderViewContextMenuPrefsTest, ExecPlatformCommandCalledAndLogged) {
+  base::HistogramTester histogram_tester;
+  content::ContextMenuParams params = CreateParams(MenuItem::ALL);
+  PlatformCommandTestContextMenu menu(*web_contents()->GetPrimaryMainFrame(),
+                                      params);
+  menu.Init();
+
+  menu.ExecuteCommand(IDC_CONTENT_CONTEXT_LOOK_UP, 0);
+  EXPECT_TRUE(menu.platform_command_executed());
+  histogram_tester.ExpectBucketCount("RenderViewContextMenu.Used", /*98*/ 98,
+                                     1);
 }

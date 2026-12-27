@@ -32,7 +32,7 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.StrictModeContext;
 import org.chromium.base.metrics.ScopedSysTraceEvent;
-import org.chromium.base.version_info.VersionConstants;
+import org.chromium.base.version_info.VersionInfo;
 import org.chromium.build.annotations.NullUnmarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.components.autofill.AutofillPopup.AutofillDropdownItem;
@@ -206,7 +206,7 @@ public class AutofillProvider {
         if (bundle != null) {
             bundle.putCharSequence("VIRTUAL_STRUCTURE_PROVIDER_NAME", mProviderName);
             bundle.putCharSequence(
-                    "VIRTUAL_STRUCTURE_PROVIDER_VERSION", VersionConstants.PRODUCT_VERSION);
+                    "VIRTUAL_STRUCTURE_PROVIDER_VERSION", VersionInfo.getProductVersion());
 
             if (mRequest != null && mRequest.getAutofillHintsService() != null) {
                 bundle.putBinder(
@@ -349,15 +349,10 @@ public class AutofillProvider {
             notifyVirtualViewEntered(mContainerView, focus, absBound);
             // Vivaldi: Explicitly request autofill for the focused virtual field. Some Autofill
             // services (incl. Google) require this in addition to the focus event (VAB-12399).
-            // Restrict this to login forms (forms containing a password field) to avoid triggering
-            // third-party autofill error popups on non-credential fields (VAB-12696).
-            boolean isLoginForm = false;
-            for (FormFieldData field : formData.mFields) {
-                if ("password".equals(field.mType)) {
-                    isLoginForm = true;
-                    break;
-                }
-            }
+            // Restrict this to the credential fields of login forms (the password field and the
+            // field before it) to avoid triggering third-party autofill error popups on other
+            // fields (VAB-12696, VAB-12882).
+            boolean isLoginForm = isCredentialField(mRequest, focus);
             if (isLoginForm) {
                 getAutofillManagerWrapper().requestAutofill(
                         mContainerView,
@@ -412,10 +407,14 @@ public class AutofillProvider {
         // Check index inside short value?
         if (mRequest == null) return;
 
-        short sIndex = (short) index;
+        short shortIndex = (short) index;
         FocusField focusField = mRequest.getFocusField();
-        if (focusField == null || sIndex != focusField.fieldIndex) {
-            onFocusChangedImpl(true, index, x, y, width, height, /* causedByValueChange= */ true);
+        if (focusField == null || shortIndex != focusField.fieldIndex) {
+            if (!AndroidAutofillFeatures.ANDROID_AUTOFILL_FIELDS_UPDATED_ON_SELECT.isEnabled()
+                    || focusField == null) {
+                onFocusChangedImpl(
+                        true, index, x, y, width, height, /* causedByValueChange= */ true);
+            }
         } else {
             // Currently there is no api to notify both value and position
             // change, before the API is available, we still need to call
@@ -430,7 +429,8 @@ public class AutofillProvider {
             }
         }
         notifyVirtualValueChanged(index, /* forceNotify= */ false);
-        mAutofillUMA.onUserChangeFieldValue(mRequest.getField(sIndex).hasPreviouslyAutofilled());
+        mAutofillUMA.onUserChangeFieldValue(
+                mRequest.getField(shortIndex).hasPreviouslyAutofilled());
     }
 
     /**
@@ -465,8 +465,8 @@ public class AutofillProvider {
     public void onTextFieldDidScroll(int index, float x, float y, float width, float height) {
         if (mRequest == null) return;
 
-        short sIndex = (short) index;
-        FormFieldData fieldData = mRequest.getField(sIndex);
+        short shortIndex = (short) index;
+        FormFieldData fieldData = mRequest.getField(shortIndex);
         if (fieldData != null) fieldData.updateBounds(new RectF(x, y, x + width, y + height));
     }
 
@@ -608,6 +608,14 @@ public class AutofillProvider {
             }
 
             notifyVirtualViewEntered(mContainerView, focusField, absBound);
+            // Vivaldi VAB-12882
+            if (isCredentialField(mRequest, focusField)) {
+                getAutofillManagerWrapper()
+                        .requestAutofill(
+                                mContainerView,
+                                mRequest.getFieldVirtualId((short) focusField),
+                                absBound);
+            }
 
             if (!causedByValueChange) {
                 // The focus field value might not sync with platform's
@@ -679,12 +687,23 @@ public class AutofillProvider {
     }
 
     /**
-     * Display the simplest popup for the datalist. This is same as WebView's datalist popup in
+     * Displays the simplest popup for the datalist. This is same as WebView's datalist popup in
      * Android pre-o. No suggestion from the autofill service will be presented, No advance features
-     * of AutofillPopup are used.
+     * of AutofillPopup are used. Does nothing if {@code bounds} lie entirely outside the container
+     * view's visible area.
      */
     private void showDatalistPopup(
             String[] datalistValues, String[] datalistLabels, RectF bounds, boolean isRtl) {
+        // Suppress the popup if the field is entirely outside the visible bounds of the container
+        // view; renderer-supplied bounds could otherwise place the dropdown over browser or
+        // embedder UI (crbug.com/562236428). We clamp the anchor bounds themselves rather than
+        // FocusField.absBound.
+        @Nullable Rect clampedBounds = clampToVisibleBounds(transformToWindowBounds(bounds));
+        if (AndroidAutofillFeatures.ANDROID_AUTOFILL_SUPPRESS_OFFSCREEN_DATALIST.isEnabled()
+                && (clampedBounds == null || clampedBounds.isEmpty())) {
+            hideDatalistPopup();
+            return;
+        }
         mDatalistSuggestions = new AutofillDropdownItem[datalistValues.length];
         for (int i = 0; i < mDatalistSuggestions.length; i++) {
             mDatalistSuggestions[i] =
@@ -711,8 +730,8 @@ public class AutofillProvider {
                                     }
 
                                     @Override
-                                    public void suggestionSelected(int listIndex) {
-                                        onSuggestionSelected(
+                                    public void suggestionAccepted(int listIndex) {
+                                        onSuggestionAccepted(
                                                 mDatalistSuggestions[listIndex].getLabel());
                                     }
 
@@ -744,7 +763,7 @@ public class AutofillProvider {
         mAnchorView = null;
     }
 
-    private void onSuggestionSelected(String value) {
+    private void onSuggestionAccepted(String value) {
         if (mNativeAutofillProvider != 0) {
             acceptDataListSuggestion(mNativeAutofillProvider, value);
         }
@@ -815,6 +834,10 @@ public class AutofillProvider {
 
     public AutofillPopup getDatalistPopupForTesting() {
         return mDatalistPopup;
+    }
+
+    void setDatalistPopupForTesting(AutofillPopup datalistPopup) {
+        mDatalistPopup = datalistPopup;
     }
 
     private int getToolbarOffset() {
@@ -969,8 +992,18 @@ public class AutofillProvider {
         mRequest = null;
     }
 
+    // Vivaldi VAB-12882
+    private static boolean isCredentialField(AutofillRequest request, int index) {
+        int count = request.getFieldCount();
+        if (index < 0 || index >= count) return false;
+        if ("password".equals(request.getField((short) index).mType)) return true;
+        // The field before a password field is the username.
+        return index + 1 < count && "password".equals(request.getField((short) (index + 1)).mType);
+    }
+
     @NativeMethods
-    interface Natives {
+    @VisibleForTesting
+    public interface Natives {
         void init(AutofillProvider caller, WebContents webContents);
 
         void detachFromJavaAutofillProvider(long nativeAndroidAutofillProviderBridgeImpl);

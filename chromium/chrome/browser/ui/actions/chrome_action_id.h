@@ -87,9 +87,15 @@
   E(kActionShowMemorySaverChip) \
   E(kActionShowJsOptimizationsIcon) \
   E(kActionShowCookieControls) \
+  E(kActionShowZoomBubble) \
   E(kActionUnfocusTabGroup, IDC_UNFOCUS_TAB_GROUP) \
   E(kActionAddNewTabToGroup, IDC_ADD_NEW_TAB_TO_GROUP) \
   E(kActionCreateNewTabGroup, IDC_CREATE_NEW_TAB_GROUP) \
+  E(kActionTabGroupOpenInBrowser) \
+  E(kActionTabGroupOpenInNewWindow) \
+  E(kActionToggleTabGroupFocus) \
+  E(kActionTabGroupPin) \
+  E(kActionTabGroupDelete) \
   E(kActionFocusNextTabGroup, IDC_FOCUS_NEXT_TAB_GROUP) \
   E(kActionFocusPrevTabGroup, IDC_FOCUS_PREV_TAB_GROUP) \
   E(kActionCloseTabGroup, IDC_CLOSE_TAB_GROUP) \
@@ -150,6 +156,7 @@
     IDC_BOOKMARK_BAR_SUBMENU_ONLY_ON_NTP) \
   E(kActionShowHistory, IDC_SHOW_HISTORY) \
   E(kActionShowBookmarkManager, IDC_SHOW_BOOKMARK_MANAGER) \
+  E(kActionShowDownloadsPage, IDC_SHOW_DOWNLOADS) \
   E(kActionImportSettings, IDC_IMPORT_SETTINGS) \
   E(kActionOptions, IDC_OPTIONS) \
   E(kActionEditSearchEngines, IDC_EDIT_SEARCH_ENGINES) \
@@ -166,6 +173,7 @@
     IDC_CHROME_ENTERPRISE_RELEASE_NOTES) \
   E(kActionDevToolsInspect, IDC_DEV_TOOLS_INSPECT) \
   E(kActionUpgradeDialog, IDC_UPGRADE_DIALOG) \
+  E(kActionGlobalError) \
   E(kActionSetBrowserAsDefault, IDC_SET_BROWSER_AS_DEFAULT) \
   E(kActionProfilingEnabled, IDC_PROFILING_ENABLED) \
   E(kActionExtensionErrors, IDC_EXTENSION_ERRORS) \
@@ -201,6 +209,8 @@
     IDC_EXTENSIONS_SUBMENU_MANAGE_EXTENSIONS) \
   E(kActionExtensionsSubmenuVisitChromeWebStore, \
     IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE) \
+  E(kActionManageSkills, IDC_MANAGE_SKILLS) \
+  E(kActionBrowseSkills, IDC_BROWSE_SKILLS) \
   E(kActionReadingListMenuAddTab, IDC_READING_LIST_MENU_ADD_TAB) \
   E(kActionRecentTabsLoginForDeviceTabs, \
     IDC_RECENT_TABS_LOGIN_FOR_DEVICE_TABS) \
@@ -215,6 +225,7 @@
   E(kActionSpellcheckMultiLingual, IDC_SPELLCHECK_MULTI_LINGUAL) \
   E(kActionSpellcheckRemoveFromDictionary, \
     IDC_SPELLCHECK_REMOVE_FROM_DICTIONARY) \
+  E(kActionShowTtcMenu, IDC_SHOW_TTC_MENU) \
   /* Writing direction */ \
   E(kActionWritingDirectionLtr, IDC_WRITING_DIRECTION_LTR) \
   E(kActionWritingDirectionRtl, IDC_WRITING_DIRECTION_RTL) \
@@ -225,6 +236,8 @@
     IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW) \
   E(kActionContentContextOpenLinkOffTheRecord, \
     IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD) \
+  E(kActionContentContextOpenLinkIsolated, \
+    IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED) \
   E(kActionContentContextSaveLinkAs, IDC_CONTENT_CONTEXT_SAVELINKAS) \
   E(kActionContentContextCopyLinkLocation, \
     IDC_CONTENT_CONTEXT_COPYLINKLOCATION) \
@@ -300,6 +313,8 @@
     IDC_CONTENT_CONTEXT_RESTART_PACKAGED_APP) \
   E(kActionContentContextLensRegionSearch, \
     IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH) \
+  E(kActionContentContextAskGoogleAboutThisPage, \
+    IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE) \
   E(kActionAiMode) \
   E(kActionLensOverlayHomework) \
   E(kActionContentContextWebRegionSearch, \
@@ -330,6 +345,7 @@
   E(kActionBookmarkBarOpenAllNewWindow, IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW) \
   E(kActionBookmarkBarOpenAllIncognito, IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO) \
   E(kActionBookmarkBarOpenIncognito, IDC_BOOKMARK_BAR_OPEN_INCOGNITO) \
+  E(kActionBookmarkBarOpenAllIsolated, IDC_BOOKMARK_BAR_OPEN_ALL_ISOLATED) \
   E(kActionBookmarkBarOpenAllNewTabGroup, \
     IDC_BOOKMARK_BAR_OPEN_ALL_NEW_TAB_GROUP) \
   E(kActionBookmarkBarRenameFolder, IDC_BOOKMARK_BAR_RENAME_FOLDER) \
@@ -381,6 +397,8 @@
   /* Tab Search */ \
   E(kActionTabSearchClose, IDC_TAB_SEARCH_CLOSE) \
   E(kActionTabSearchTogglePin, IDC_TAB_SEARCH_TOGGLE_PIN) \
+  /* Tab Scroll */ \
+  E(kActionTabScrollTogglePin, IDC_TAB_SCROLL_BUTTONS_TOGGLE_PIN) \
   /* Views debug commands. */ \
   E(kActionDebugToggleTabletMode, IDC_DEBUG_TOGGLE_TABLET_MODE) \
   E(kActionDebugPrintViewTree, IDC_DEBUG_PRINT_VIEW_TREE) \
@@ -431,6 +449,15 @@
   E(kActionOmniboxContextSetModelAuto, IDC_OMNIBOX_CONTEXT_SET_MODEL_AUTO)  \
   E(kActionOmniboxContextSetModelThinking, IDC_OMNIBOX_CONTEXT_SET_MODEL_THINKING)  \
   E(kActionOmniboxContextSetModelRegular, IDC_OMNIBOX_CONTEXT_SET_MODEL_REGULAR)  \
+  /*Omnibox Everywhere Status Icon Menu*/ \
+  E(kActionOmniboxEverywhereStatusIconMenuToggle, \
+    IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE) \
+  E(kActionOmniboxEverywhereStatusIconMenuCustomizeKeyboardShortcut, \
+    IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_CUSTOMIZE_KEYBOARD_SHORTCUT) \
+  E(kActionOmniboxEverywhereStatusIconMenuSettings, \
+    IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_SETTINGS) \
+  E(kActionOmniboxEverywhereStatusIconMenuExit, \
+    IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_EXIT) \
   E(kActionShowPaymentsChurnedUsersBubble) \
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -476,13 +503,15 @@
   E(kActionSidePanelShowCustomizeChromeToolbar, \
     IDC_SHOW_CUSTOMIZE_CHROME_TOOLBAR) \
   E(kActionSidePanelShowFeed) \
+  E(kActionSidePanelShowGeic) \
   E(kActionSidePanelShowGlic) \
   E(kActionSidePanelShowContextualTasks) \
   E(kActionSidePanelShowHistoryCluster, IDC_SHOW_HISTORY_CLUSTERS_SIDE_PANEL) \
   E(kActionSidePanelShowHistory, IDC_SHOW_HISTORY_SIDE_PANEL) \
   E(kActionSidePanelShowLens) \
   E(kActionSidePanelShowLensOverlayResults) \
-  E(kActionSidePanelShowReadAnything, IDC_SHOW_READING_MODE_SIDE_PANEL) \
+  E(kActionSidePanelShowReadAnything) \
+  E(kActionShowReadingModeSidePanel, IDC_SHOW_READING_MODE_SIDE_PANEL) \
   E(kActionShowReadingModeKeyboard, IDC_SHOW_READING_MODE_KEYBOARD) \
   E(kActionSidePanelShowReadingList, IDC_READING_LIST_MENU_SHOW_UI) \
   E(kActionSidePanelShowSearchCompanion) \
@@ -496,12 +525,12 @@
   E(kActionHome, IDC_HOME) \
   E(kActionForward, IDC_FORWARD) \
   E(kActionNewIncognitoWindow, IDC_NEW_INCOGNITO_WINDOW) \
+  E(kActionNewIsolatedWindow, IDC_NEW_ISOLATED_WINDOW) \
   E(kActionSendSharedTabGroupFeedback, IDC_SEND_SHARED_TAB_GROUP_FEEDBACK) \
   E(kActionShowPasswordManager, IDC_SHOW_PASSWORD_MANAGER) \
   E(kActionShowPaymentMethods, IDC_SHOW_PAYMENT_METHODS) \
-  E(kActionShowAddresses, IDC_SHOW_ADDRESSES) \
   E(kActionShowAddressesBubbleOrPage) \
-  E(kActionShowDownloads, IDC_SHOW_DOWNLOADS) \
+  E(kActionShowDownloads) \
   E(kActionClearBrowsingData, IDC_CLEAR_BROWSING_DATA) \
   E(kActionPrint, IDC_PRINT) \
   E(kActionShowTranslate, IDC_SHOW_TRANSLATE) \
@@ -521,7 +550,7 @@
   E(kActionShowPasswordsBubbleOrPage) \
   E(kActionManagePasswordsForPage, IDC_MANAGE_PASSWORDS_FOR_PAGE) \
   E(kActionCopyUrl, IDC_COPY_URL) \
-  E(kActionTabGroupsMenu, kSavedTabGroupsMenuId) \
+  E(kActionTabGroupsMenu, IDC_SAVED_TAB_GROUPS_MENU) \
   E(kActionTabSearch, IDC_TAB_SEARCH) \
   E(kActionSplitTab, IDC_NEW_SPLIT_TAB) \
   E(kActionFederation) \
@@ -531,19 +560,25 @@
   E(kActionShowAiOverlayDialog) \
   E(kActionWebAuthnAmbientSignin) \
   E(kActionAutofillPayment) \
+  E(kActionWalletReminderNotice) \
+  E(kActionTtcToolbar) \
 
 #define SUBMENU_ACTION_IDS                                                     \
-  E(kActionMenuBookmarksSubmenu, kBookmarksMenuId)                             \
-  E(kActionMenuPasswordsAndAutofillSubmenu, kPasswordsAndAutofillMenuId)       \
-  E(kActionMenuReadingListSubmenu, kReadingListMenuId)                         \
-  E(kActionMenuZoomSubmenu, kZoomMenuId)                                       \
-  E(kActionMenuProfileSubmenu, kProfileMenuId)                                 \
-  E(kActionMenuFindAndEditSubmenu, kFindAndEditMenuId)                         \
-  E(kActionMenuSaveAndShareSubmenu, kSaveAndShareMenuId)                       \
-  E(kActionMenuHelpSubmenu, kHelpMenuId)                                       \
-  E(kActionMenuSavedTabGroupsSubmenu, kSavedTabGroupsMenuId)                   \
-  E(kActionMenuRecentTabsSubmenu, kRecentTabsMenuId)                           \
-  E(kActionMenuDeveloperSubmenu, kDeveloperMenuId)
+  E(kActionAppMenuRoot)                                                        \
+  E(kActionBookmarksSubmenu, IDC_BOOKMARKS_MENU)                               \
+  E(kActionBookmarkBarSubmenu, IDC_BOOKMARK_BAR_SUBMENU)                       \
+  E(kActionPasswordsAndAutofillSubmenu, IDC_PASSWORDS_AND_AUTOFILL_MENU)       \
+  E(kActionReadingListSubmenu, IDC_READING_LIST_MENU)                      \
+  E(kActionZoomSubmenu, IDC_ZOOM_MENU)                                     \
+  E(kActionProfileSubmenu, IDC_PROFILE_MENU_IN_APP_MENU)                   \
+  E(kActionFindAndEditSubmenu, IDC_FIND_AND_EDIT_MENU)                     \
+  E(kActionSaveAndShareSubmenu, IDC_SAVE_AND_SHARE_MENU)                   \
+  E(kActionHelpSubmenu, IDC_HELP_MENU)                                     \
+  E(kActionSavedTabGroupsSubmenu, IDC_SAVED_TAB_GROUPS_MENU)               \
+  E(kActionRecentTabsSubmenu, IDC_RECENT_TABS_MENU)                       \
+  E(kActionDeveloperSubmenu, IDC_DEVELOPER_MENU)                               \
+  E(kActionExtensionsSubmenu, IDC_EXTENSIONS_SUBMENU)                          \
+  E(kActionSkillsSubmenu, IDC_SKILLS_MENU)
 
 #define CHROME_ACTION_IDS \
     CHROME_COMMON_ACTION_IDS \

@@ -10,26 +10,28 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
+#import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/page_info_commands.h"
-#import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
+#import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
 #import "ios/chrome/browser/web/model/web_navigation_util.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
-#import "ios/ui/ad_tracker_blocker/settings/vivaldi_atb_settings_view_controller.h"
 #import "ios/ui/site_tracker_prefs/site_tracker_prefs_view_swift.h"
 #import "ios/ui/site_tracker_prefs/vivaldi_site_tracker_prefs_mediator.h"
 #import "ios/web/public/navigation/navigation_manager.h"
 #import "ios/web/public/web_state.h"
-#import "ui/base/l10n/l10n_util.h"
-#import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
+
+namespace {
+UISheetPresentationControllerDetentIdentifier const
+    kSiteTrackerPrefsDetentIdentifier = @"VivaldiSiteTrackerPrefsDetent";
+}
 
 @interface VivaldiSiteTrackerPrefsCoordinator () <
     PageInfoCommands,
     PageInfoPresentationCommands,
     UIAdaptivePresentationControllerDelegate,
-    VivaldiSiteTrackerPrefsViewPresentationDelegate,
-    VivaldiATBSettingsViewControllerDelegate> {
+    VivaldiSiteTrackerPrefsViewPresentationDelegate> {
   // Coordinator for the security screen.
   PageInfoSecurityCoordinator* _securityCoordinator;
   PageInfoSiteSecurityDescription* _siteSecurityDescription;
@@ -42,6 +44,7 @@
 @property(nonatomic, strong) VivaldiSiteTrackerPrefsMediator* mediator;
 // Navigation controller where settings controller is presented
 @property(nonatomic, strong) UINavigationController* navigationController;
+@property(nonatomic, strong) UISheetPresentationControllerDetent* contentDetent;
 
 @property(nonatomic, strong) CommandDispatcher* dispatcher;
 
@@ -74,25 +77,43 @@
   navigationController.presentationController.delegate = self;
   self.navigationController = navigationController;
 
-  UISheetPresentationController* sheetPc =
+  UISheetPresentationController* sheet =
       navigationController.sheetPresentationController;
-  if (IsSplitToolbarMode(self.baseViewController)) {
-    sheetPc.detents = @[
-      UISheetPresentationControllerDetent.mediumDetent,
-      UISheetPresentationControllerDetent.largeDetent
-    ];
-  } else {
-    sheetPc.detents = @[ UISheetPresentationControllerDetent.largeDetent ];
-  }
-  sheetPc.prefersScrollingExpandsWhenScrolledToEdge = NO;
-  sheetPc.widthFollowsPreferredContentSizeWhenEdgeAttached = YES;
 
-  sheetPc.prefersScrollingExpandsWhenScrolledToEdge = NO;
-  sheetPc.widthFollowsPreferredContentSizeWhenEdgeAttached = YES;
+  __weak __typeof(self) weakSelf = self;
+  self.contentDetent = [UISheetPresentationControllerDetent
+      customDetentWithIdentifier:kSiteTrackerPrefsDetentIdentifier
+                        resolver:^CGFloat(
+                            id<UISheetPresentationControllerDetentResolutionContext>
+                                context) {
+                          __strong __typeof(weakSelf) strongSelf = weakSelf;
+                          CGFloat contentHeight =
+                              strongSelf.viewProvider.contentHeight;
+                          if (contentHeight <= 0) {
+                            return context.maximumDetentValue / 2;
+                          }
+
+                          CGFloat navigationBarHeight =
+                              CGRectGetHeight(strongSelf.navigationController
+                                                  .navigationBar.bounds);
+                          return MIN(contentHeight + navigationBarHeight,
+                                     context.maximumDetentValue);
+                        }];
+  sheet.detents = @[ self.contentDetent ];
+  sheet.selectedDetentIdentifier = kSiteTrackerPrefsDetentIdentifier;
+
+  sheet.prefersScrollingExpandsWhenScrolledToEdge = NO;
+  sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = YES;
+
+  self.viewProvider.heightDidChange = ^{
+    [weakSelf updateSheetHeight];
+  };
 
   [self.baseViewController presentViewController:navigationController
                                         animated:YES
-                                      completion:nil];
+                                      completion:^{
+                                        [weakSelf updateSheetHeight];
+                                      }];
 
   [self observeTapEvents];
 }
@@ -102,9 +123,11 @@
   [self.mediator disconnect];
   self.mediator = nil;
 
+  self.viewProvider.heightDidChange = nil;
   self.viewProvider = nil;
   self.controller = nil;
   self.navigationController = nil;
+  self.contentDetent = nil;
 
   if (_securityCoordinator) {
     [_securityCoordinator stop];
@@ -113,6 +136,21 @@
 }
 
 #pragma mark - Private
+
+- (void)updateSheetHeight {
+  UISheetPresentationController* sheet =
+      self.navigationController.sheetPresentationController;
+  if (!sheet || self.viewProvider.contentHeight <= 0 ||
+      self.navigationController.topViewController != self.controller) {
+    return;
+  }
+
+  [sheet invalidateDetents];
+  [sheet animateChanges:^{
+    sheet.selectedDetentIdentifier = kSiteTrackerPrefsDetentIdentifier;
+  }];
+}
+
 - (void)observeTapEvents {
   __weak __typeof(self) weakSelf = self;
   [self.viewProvider observeSiteInfoTapEvent:^{
@@ -129,27 +167,23 @@
 }
 
 - (void)handleBlockerSettingsButtonTap {
-  NSString* settingsTitleString =
-      l10n_util::GetNSString(IDS_IOS_PREFS_VIVALDI_AD_AND_TRACKER_BLOCKER);
-  VivaldiATBSettingsViewController* settingsController =
-      [[VivaldiATBSettingsViewController alloc]
-          initWithBrowser:self.browser
-                    title:settingsTitleString];
-  settingsController.delegate = self;
-  [self.navigationController pushViewController:settingsController
-                                       animated:YES];
+  id<SettingsCommands> settingsHandler = HandlerForProtocol(
+      self.browser->GetCommandDispatcher(), SettingsCommands);
+  UIViewController* baseViewController = self.baseViewController;
+
+  [self stop];
+  [baseViewController
+      dismissViewControllerAnimated:YES
+                         completion:^{
+                           [settingsHandler
+                               showVivaldiAdAndTrackerBlockerSettingsFromViewController:
+                                   baseViewController];
+                         }];
 }
 
 - (void)handleDoneButtonTap {
   [self stop];
   [self.baseViewController dismissViewControllerAnimated:YES completion:nil];
-}
-
-#pragma mark - VivaldiATBSettingsViewControllerDelegate
-
-- (void)vivaldiATBSettingsViewControllerDidTapDone:
-    (VivaldiATBSettingsViewController*)controller {
-  [self handleDoneButtonTap];
 }
 
 #pragma mark - VivaldiSiteTrackerPrefsViewPresentationDelegate

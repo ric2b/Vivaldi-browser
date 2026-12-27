@@ -539,7 +539,7 @@ void ShowAccessibilityNotification(
   std::unique_ptr<message_center::Notification> notification =
       ash::CreateSystemNotificationPtr(
           message_center::NOTIFICATION_TYPE_SIMPLE, notification_id, title,
-          text, display_source, GURL(),
+          text, display_source,
           message_center::NotifierId(
               message_center::NotifierType::SYSTEM_COMPONENT,
               kNotifierAccessibility, catalog_name),
@@ -1517,11 +1517,9 @@ void AccessibilityController::RegisterProfilePrefs(
       kDefaultFaceGazePrecisionClickSpeedFactor,
       user_prefs::PrefRegistrySyncable::SYNCABLE_OS_PREF);
 
-  if (::features::IsAccessibilityMagnifierFollowsChromeVoxEnabled()) {
-    registry->RegisterBooleanPref(
-        prefs::kAccessibilityMagnifierFollowsChromeVox, true,
-        user_prefs::PrefRegistrySyncable::SYNCABLE_OS_PREF);
-  }
+  registry->RegisterBooleanPref(
+      prefs::kAccessibilityMagnifierFollowsChromeVox, true,
+      user_prefs::PrefRegistrySyncable::SYNCABLE_OS_PREF);
 
   registry->RegisterBooleanPref(
       prefs::kAccessibilityMagnifierFollowsSts, true,
@@ -1536,10 +1534,8 @@ void AccessibilityController::RegisterProfilePrefs(
   RegisterAccessibilityPrefsWithConditionalSync(
       registry, GetSyncableAccessibilityPrefsBatch3());
 
-  if (::features::IsAccessibilityFlashScreenFeatureEnabled()) {
-    registry->RegisterIntegerPref(prefs::kAccessibilityFlashNotificationsColor,
-                                  kDefaultFlashNotificationsColor);
-  }
+  registry->RegisterIntegerPref(prefs::kAccessibilityFlashNotificationsColor,
+                                kDefaultFlashNotificationsColor);
 
   registry->RegisterBooleanPref(
       prefs::kAccessibilityAlwaysShowScrollbarsEnabled, false);
@@ -2101,10 +2097,6 @@ bool AccessibilityController::IsEnterpriseIconVisibleForStickyKeys() {
 }
 
 bool AccessibilityController::IsReducedAnimationsSettingVisibleInTray() {
-  if (!::features::IsAccessibilityReducedAnimationsInKioskEnabled()) {
-    return false;
-  }
-
   // Only visible in kiosk mode.
   if (!Shell::Get()->session_controller()->IsRunningInAppMode()) {
     return false;
@@ -2684,28 +2676,26 @@ void AccessibilityController::ObservePrefs(PrefService* prefs) {
       prefs::kAccessibilitySlowKeysDelayMs,
       base::BindRepeating(&AccessibilityController::UpdateSlowKeysDelayFromPref,
                           base::Unretained(this)));
-  if (::features::IsAccessibilityMouseKeysEnabled()) {
-    pref_change_registrar_->Add(
-        prefs::kAccessibilityMouseKeysAcceleration,
-        base::BindRepeating(
-            &AccessibilityController::UpdateMouseKeysAccelerationFromPref,
-            base::Unretained(this)));
-    pref_change_registrar_->Add(
-        prefs::kAccessibilityMouseKeysMaxSpeed,
-        base::BindRepeating(
-            &AccessibilityController::UpdateMouseKeysMaxSpeedFromPref,
-            base::Unretained(this)));
-    pref_change_registrar_->Add(
-        prefs::kAccessibilityMouseKeysUsePrimaryKeys,
-        base::BindRepeating(
-            &AccessibilityController::UpdateMouseKeysUsePrimaryKeysFromPref,
-            base::Unretained(this)));
-    pref_change_registrar_->Add(
-        prefs::kAccessibilityMouseKeysDominantHand,
-        base::BindRepeating(
-            &AccessibilityController::UpdateMouseKeysDominantHandFromPref,
-            base::Unretained(this)));
-  }
+  pref_change_registrar_->Add(
+      prefs::kAccessibilityMouseKeysAcceleration,
+      base::BindRepeating(
+          &AccessibilityController::UpdateMouseKeysAccelerationFromPref,
+          base::Unretained(this)));
+  pref_change_registrar_->Add(
+      prefs::kAccessibilityMouseKeysMaxSpeed,
+      base::BindRepeating(
+          &AccessibilityController::UpdateMouseKeysMaxSpeedFromPref,
+          base::Unretained(this)));
+  pref_change_registrar_->Add(
+      prefs::kAccessibilityMouseKeysUsePrimaryKeys,
+      base::BindRepeating(
+          &AccessibilityController::UpdateMouseKeysUsePrimaryKeysFromPref,
+          base::Unretained(this)));
+  pref_change_registrar_->Add(
+      prefs::kAccessibilityMouseKeysDominantHand,
+      base::BindRepeating(
+          &AccessibilityController::UpdateMouseKeysDominantHandFromPref,
+          base::Unretained(this)));
   pref_change_registrar_->Add(
       prefs::kAccessibilityFloatingMenuPosition,
       base::BindRepeating(
@@ -2779,20 +2769,16 @@ void AccessibilityController::ObservePrefs(PrefService* prefs) {
       base::BindRepeating(
           &AccessibilityController::UpdateCaretBlinkIntervalFromPrefs,
           base::Unretained(this)));
-  if (::features::IsAccessibilityFlashScreenFeatureEnabled()) {
-    pref_change_registrar_->Add(
-        prefs::kAccessibilityFlashNotificationsColor,
-        base::BindRepeating(
-            &AccessibilityController::UpdateFlashNotificationsFromPrefs,
-            base::Unretained(this)));
-  }
-  if (::features::IsAccessibilityDisableTouchpadEnabled()) {
-    pref_change_registrar_->Add(
-        prefs::kAccessibilityDisableTrackpadMode,
-        base::BindRepeating(
-            &AccessibilityController::UpdateDisableTouchpadFromPrefs,
-            base::Unretained(this), /*notify*/ true));
-  }
+  pref_change_registrar_->Add(
+      prefs::kAccessibilityFlashNotificationsColor,
+      base::BindRepeating(
+          &AccessibilityController::UpdateFlashNotificationsFromPrefs,
+          base::Unretained(this)));
+  pref_change_registrar_->Add(
+      prefs::kAccessibilityDisableTrackpadMode,
+      base::BindRepeating(
+          &AccessibilityController::UpdateDisableTouchpadFromPrefs,
+          base::Unretained(this), /*notify*/ true));
 
   for (const std::unique_ptr<Feature>& feature : features_) {
     // Log previous duration and clear duration metric if necessary
@@ -2812,12 +2798,10 @@ void AccessibilityController::ObservePrefs(PrefService* prefs) {
   UpdateAutoclickMenuPositionFromPref();
   UpdateBounceKeysDelayFromPref();
   UpdateSlowKeysDelayFromPref();
-  if (::features::IsAccessibilityMouseKeysEnabled()) {
-    UpdateMouseKeysAccelerationFromPref();
-    UpdateMouseKeysMaxSpeedFromPref();
-    UpdateMouseKeysUsePrimaryKeysFromPref();
-    UpdateMouseKeysDominantHandFromPref();
-  }
+  UpdateMouseKeysAccelerationFromPref();
+  UpdateMouseKeysMaxSpeedFromPref();
+  UpdateMouseKeysUsePrimaryKeysFromPref();
+  UpdateMouseKeysDominantHandFromPref();
   UpdateFloatingMenuPositionFromPref();
   UpdateLargeCursorFromPref();
   UpdateCursorColorFromPrefs(/*notify=*/true);
@@ -2825,6 +2809,7 @@ void AccessibilityController::ObservePrefs(PrefService* prefs) {
   UpdateTabletModeShelfNavigationButtonsFromPref();
   UpdateColorCorrectionFromPrefs();
   UpdateCaretBlinkIntervalFromPrefs();
+  UpdateUseOverlayScrollbarFromPref();
 
   UpdateFaceGazeFromPrefs();
   pref_change_registrar_->Add(
@@ -2841,12 +2826,8 @@ void AccessibilityController::ObservePrefs(PrefService* prefs) {
                           prefs::kAccessibilityFaceGazeActionsEnabledSentinel,
                           prefs::kAccessibilityFaceGazeActionsEnabled));
 
-  if (::features::IsAccessibilityFlashScreenFeatureEnabled()) {
-    UpdateFlashNotificationsFromPrefs();
-  }
-  if (::features::IsAccessibilityDisableTouchpadEnabled()) {
-    UpdateDisableTouchpadFromPrefs(/*notify=*/false);
-  }
+  UpdateFlashNotificationsFromPrefs();
+  UpdateDisableTouchpadFromPrefs(/*notify=*/false);
 }
 
 void AccessibilityController::UpdateAutoclickDelayFromPref() {
@@ -3069,13 +3050,7 @@ void AccessibilityController::UpdateCursorColorFromPrefs(bool notify) {
   const SkColor cursor_color =
       active_user_prefs_->GetInteger(prefs::kAccessibilityCursorColor);
   if (enabled && cursor_color == kAccessibilityCursorColorInverted) {
-    if (::features::IsAccessibilityInvertedMouseCursorEnabled()) {
-      shell->SetCursorInverted(true);
-    } else {
-      // Use default cursor if inverted cursor is not supported.
-      shell->SetCursorInverted(false);
-      shell->SetCursorColor(ui::kDefaultCursorColor);
-    }
+    shell->SetCursorInverted(true);
   } else {
     shell->SetCursorInverted(false);
     shell->SetCursorColor(
@@ -3128,9 +3103,6 @@ void AccessibilityController::UpdateFaceGazeFromPrefs() {
 }
 
 void AccessibilityController::UpdateFlashNotificationsFromPrefs() {
-  if (!::features::IsAccessibilityFlashScreenFeatureEnabled()) {
-    return;
-  }
   flash_screen_controller_->set_enabled(active_user_prefs_->GetBoolean(
       prefs::kAccessibilityFlashNotificationsEnabled));
   flash_screen_controller_->set_color(active_user_prefs_->GetInteger(
@@ -3138,8 +3110,7 @@ void AccessibilityController::UpdateFlashNotificationsFromPrefs() {
 }
 
 void AccessibilityController::UpdateDisableTouchpadFromPrefs(bool notify) {
-  if (!disable_touchpad_event_rewriter_ ||
-      !::features::IsAccessibilityDisableTouchpadEnabled()) {
+  if (!disable_touchpad_event_rewriter_) {
     return;
   }
 
@@ -3318,13 +3289,8 @@ void AccessibilityController::UpdateCaretBlinkIntervalFromPrefs() const {
 }
 
 void AccessibilityController::UpdateUseOverlayScrollbarFromPref() const {
-  const bool overlay_scrollbar_enabled_by_feature_flag =
-      ::ui::IsOverlayScrollbarEnabledByFeatureFlag();
-  const bool overlay_scrollbar_enabled_by_os_setting =
-      !always_show_scrollbar().enabled();
   const bool use_overlay_scrollbar =
-      overlay_scrollbar_enabled_by_feature_flag ||
-      overlay_scrollbar_enabled_by_os_setting;
+      ::ui::ShouldUseOverlayScrollbar(!always_show_scrollbar().enabled());
   if (auto* const native_theme = ui::NativeTheme::GetInstanceForNativeUi();
       native_theme->use_overlay_scrollbar() != use_overlay_scrollbar) {
     native_theme->set_use_overlay_scrollbar(use_overlay_scrollbar);
@@ -3603,7 +3569,7 @@ void AccessibilityController::SetVirtualKeyboardVisible(bool is_visible) {
 }
 
 void AccessibilityController::ToggleMouseKeys() {
-  if (::features::IsAccessibilityMouseKeysEnabled() && mouse_keys().enabled()) {
+  if (mouse_keys().enabled()) {
     Shell::Get()->mouse_keys_controller()->Toggle();
     NotifyAccessibilityStatusChanged();
   }
@@ -3851,8 +3817,7 @@ void AccessibilityController::UpdateFeatureFromPref(FeatureType feature) {
       }
       break;
     case FeatureType::kDisableTouchpad:
-      if (!::features::IsAccessibilityDisableTouchpadEnabled() ||
-          !disable_touchpad_event_rewriter_) {
+      if (!disable_touchpad_event_rewriter_) {
         return;
       }
 
@@ -3889,11 +3854,8 @@ void AccessibilityController::UpdateFeatureFromPref(FeatureType feature) {
       CrasAudioHandler::Get()->SetOutputMonoEnabled(enabled);
       break;
     case FeatureType::kMouseKeys:
-      if (::features::IsAccessibilityMouseKeysEnabled()) {
-        // TODO(b/259372916): Consider creating/deleting MouseKeysController
-        // here.
-        Shell::Get()->mouse_keys_controller()->set_enabled(enabled);
-      }
+      // TODO(b/259372916): Consider creating/deleting MouseKeysController here.
+      Shell::Get()->mouse_keys_controller()->set_enabled(enabled);
       break;
     case FeatureType::kSpokenFeedback:
       message_center::MessageCenter::Get()->SetSpokenFeedbackEnabled(enabled);

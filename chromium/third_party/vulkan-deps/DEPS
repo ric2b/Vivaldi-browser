@@ -10,34 +10,34 @@ vars = {
   'chromium_git': 'https://chromium.googlesource.com',
 
   # Current revision of glslang, the Khronos SPIRV compiler.
-  'glslang_revision': '8292684e941bf22583b257bd9dfe47daccacb665',
+  'glslang_revision': '2ff6f609379ce43c4291c732cf6a19dd2461a680',
 
   # Current revision of Lunarg VulkanTools
-  'lunarg_vulkantools_revision': 'b3021c5be335f01fe5abda9d10e7a977610d8882',
+  'lunarg_vulkantools_revision': '98254945250cdf47d66779d427bed964071d7271',
 
   # Current revision of spirv-cross, the Khronos SPIRV cross compiler.
   'spirv_cross_revision': 'b8fcf307f1f347089e3c46eb4451d27f32ebc8d3',
 
   # Current revision fo the SPIRV-Headers Vulkan support library.
-  'spirv_headers_revision': '29981f65241605e08b0ede4cfeb999fe3b723c6a',
+  'spirv_headers_revision': 'cb42dec3830d3ac67fa449ecdc0c0f73d5e74498',
 
   # Current revision of SPIRV-Tools for Vulkan.
-  'spirv_tools_revision': 'a665e21f3061f34064b39937cf00fe8d8769f4ef',
+  'spirv_tools_revision': '1d0401cd2b68ae34cda9ff625bedd1be4ed6214a',
 
   # Current revision of Khronos Vulkan-Headers.
-  'vulkan_headers_revision': 'd314eae73fdc90847bb8304a86ee7c6a8ee023b6',
+  'vulkan_headers_revision': '3c65a01745e4a1134d32b9c2c456472212dba16d',
 
   # Current revision of Khronos Vulkan-Loader.
-  'vulkan_loader_revision': '59a70594de4559fd3aed73fe8ac2d6c48ca002d4',
+  'vulkan_loader_revision': '3270cf8a1349306f0ddee1b500ee2b0d552e1c82',
 
   # Current revision of Khronos Vulkan-Tools.
-  'vulkan_tools_revision': '286299bb6b732e4b22771cfb9d7d421542d40501',
+  'vulkan_tools_revision': '69ca4d4b6590ab32e7a398725bfc90f81e6338e6',
 
   # Current revision of Khronos Vulkan-Utility-Libraries.
-  'vulkan_utility_libraries_revision': 'e9585c3e3d41ab608ee3b098ce4721d357308fc8',
+  'vulkan_utility_libraries_revision': '666fdaa0f87b9d49ae576473227b4b4cf428ba7e',
 
   # Current revision of Khronos Vulkan-ValidationLayers.
-  'vulkan_validation_revision': '11079f041fa85ec27c40c4ef2d63531138a2ab98',
+  'vulkan_validation_revision': 'b0688753f1fc04a382ef0fd8c46ecb5a7c91486c',
 }
 
 deps = {

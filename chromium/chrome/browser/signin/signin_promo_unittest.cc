@@ -52,6 +52,7 @@
 #include "components/sync/test/test_sync_service.h"
 #include "components/sync_bookmarks/switches.h"
 #include "content/public/test/browser_task_environment.h"
+#include "device/bluetooth/bluetooth_adapter.h"
 #include "device/bluetooth/bluetooth_adapter_factory.h"
 #include "device/bluetooth/test/mock_bluetooth_adapter.h"
 #include "extensions/common/extension_builder.h"
@@ -166,19 +167,78 @@ TEST_F(SigninPromoUrlTest, SigninURLForDiceWithHistorySyncOptin) {
                               GURL("https://continue_url/")));
 }
 
-TEST_F(SigninPromoUrlTest, SigninURLForDiceMagiChromeExperiments) {
+TEST_F(SigninPromoUrlTest, SigninURLForDiceForwardsGaiaExpBranch) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeaturesAndParameters(
-      /*enabled_features=*/{{switches::kMagiChromeSignInExperimentsBatch1,
-                             {{"magichrome_fre_exp_branch", "test_branch"}}},
+      /*enabled_features=*/{{switches::kMagiChromePasskeySignIn,
+                             {{"flow_type", "autofill"},
+                              {"magichrome_fre_exp_branch", "2"}}},
                             {syncer::kReplaceSyncPromosWithSignInPromos, {}}},
       /*disabled_features=*/{});
 
   EXPECT_EQ(
       "https://accounts.google.com/signin/chrome/sync?ssp=1&"
-      "flow=history_opt_in&theme=mn&magichrome_fre_exp_branch=test_branch",
+      "flow=history_opt_in&theme=mn&magichrome_fre_exp_branch=2",
       GetChromeSyncURLForDice({}));
 }
+
+TEST_F(SigninPromoUrlTest, SigninURLForDiceForwardsServerOnlyGaiaExpBranch) {
+  // A server-only arm sets no `flow_type`.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      /*enabled_features=*/{{switches::kMagiChromePasskeySignIn,
+                             {{"magichrome_fre_exp_branch", "3"}}},
+                            {syncer::kReplaceSyncPromosWithSignInPromos, {}}},
+      /*disabled_features=*/{});
+
+  EXPECT_EQ(
+      "https://accounts.google.com/signin/chrome/sync?ssp=1&"
+      "flow=history_opt_in&theme=mn&magichrome_fre_exp_branch=3",
+      GetChromeSyncURLForDice({}));
+}
+
+TEST_F(SigninPromoUrlTest, SigninURLForDiceUnsetGaiaExpBranchAddsNoParam) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      /*enabled_features=*/{{switches::kMagiChromePasskeySignIn,
+                             {{"flow_type", "autofill"}}},
+                            {syncer::kReplaceSyncPromosWithSignInPromos, {}}},
+      /*disabled_features=*/{});
+
+  EXPECT_EQ(
+      "https://accounts.google.com/signin/chrome/sync?ssp=1&"
+      "flow=history_opt_in&theme=mn",
+      GetChromeSyncURLForDice({}));
+}
+
+TEST_F(SigninPromoUrlTest, SigninURLForDiceNonNumericGaiaExpBranchAddsNoParam) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      /*enabled_features=*/{{switches::kMagiChromePasskeySignIn,
+                             {{"magichrome_fre_exp_branch", "autofill"}}},
+                            {syncer::kReplaceSyncPromosWithSignInPromos, {}}},
+      /*disabled_features=*/{});
+
+  EXPECT_EQ(
+      "https://accounts.google.com/signin/chrome/sync?ssp=1&"
+      "flow=history_opt_in&theme=mn",
+      GetChromeSyncURLForDice({}));
+}
+
+TEST_F(SigninPromoUrlTest, SigninURLForDicePasskeyFeatureDisabledAddsNoParam) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{syncer::kReplaceSyncPromosWithSignInPromos},
+      /*disabled_features=*/{switches::kMagiChromePasskeySignIn});
+
+  EXPECT_EQ(
+      "https://accounts.google.com/signin/chrome/sync?ssp=1&"
+      "flow=history_opt_in&theme=mn",
+      GetChromeSyncURLForDice({}));
+}
+
+using HybridTransportFuture =
+    base::test::TestFuture<bool, scoped_refptr<device::BluetoothAdapter>>;
 
 TEST(SigninPromoTest,
      IsHybridTransportSupportedForQrCodeSignin_LeNotSupported) {
@@ -187,9 +247,10 @@ TEST(SigninPromoTest,
       device::BluetoothAdapterFactory::Get()->InitGlobalOverrideValues();
   bluetooth_override_values->SetLESupported(false);
 
-  base::test::TestFuture<bool> future;
+  HybridTransportFuture future;
   IsHybridTransportSupportedForQrCodeSignin(future.GetCallback());
-  EXPECT_FALSE(future.Get());
+  EXPECT_FALSE(future.Get<0>());
+  EXPECT_FALSE(future.Get<1>());
   task_environment.RunUntilIdle();
 }
 
@@ -204,9 +265,10 @@ TEST(SigninPromoTest,
   ON_CALL(*mock_adapter, IsPresent()).WillByDefault(testing::Return(false));
   device::BluetoothAdapterFactory::SetAdapterForTesting(mock_adapter);
 
-  base::test::TestFuture<bool> future;
+  HybridTransportFuture future;
   IsHybridTransportSupportedForQrCodeSignin(future.GetCallback());
-  EXPECT_FALSE(future.Get());
+  EXPECT_FALSE(future.Get<0>());
+  EXPECT_EQ(future.Get<1>().get(), mock_adapter.get());
   task_environment.RunUntilIdle();
 }
 
@@ -225,9 +287,10 @@ TEST(SigninPromoTest,
   ON_CALL(*mock_adapter, IsPowered()).WillByDefault(testing::Return(true));
   device::BluetoothAdapterFactory::SetAdapterForTesting(mock_adapter);
 
-  base::test::TestFuture<bool> future;
+  HybridTransportFuture future;
   IsHybridTransportSupportedForQrCodeSignin(future.GetCallback());
-  EXPECT_TRUE(future.Get());
+  EXPECT_TRUE(future.Get<0>());
+  EXPECT_EQ(future.Get<1>().get(), mock_adapter.get());
   task_environment.RunUntilIdle();
 }
 
@@ -246,9 +309,10 @@ TEST(SigninPromoTest,
   ON_CALL(*mock_adapter, IsPowered()).WillByDefault(testing::Return(false));
   device::BluetoothAdapterFactory::SetAdapterForTesting(mock_adapter);
 
-  base::test::TestFuture<bool> future;
+  HybridTransportFuture future;
   IsHybridTransportSupportedForQrCodeSignin(future.GetCallback());
-  EXPECT_FALSE(future.Get());
+  EXPECT_FALSE(future.Get<0>());
+  EXPECT_EQ(future.Get<1>().get(), mock_adapter.get());
   task_environment.RunUntilIdle();
 }
 
@@ -266,9 +330,10 @@ TEST(SigninPromoTest,
           testing::Return(device::BluetoothAdapter::PermissionStatus::kDenied));
   device::BluetoothAdapterFactory::SetAdapterForTesting(mock_adapter);
 
-  base::test::TestFuture<bool> future;
+  HybridTransportFuture future;
   IsHybridTransportSupportedForQrCodeSignin(future.GetCallback());
-  EXPECT_FALSE(future.Get());
+  EXPECT_FALSE(future.Get<0>());
+  EXPECT_EQ(future.Get<1>().get(), mock_adapter.get());
   task_environment.RunUntilIdle();
 }
 
@@ -286,9 +351,10 @@ TEST(SigninPromoTest,
           device::BluetoothAdapter::PermissionStatus::kUndetermined));
   device::BluetoothAdapterFactory::SetAdapterForTesting(mock_adapter);
 
-  base::test::TestFuture<bool> future;
+  HybridTransportFuture future;
   IsHybridTransportSupportedForQrCodeSignin(future.GetCallback());
-  EXPECT_FALSE(future.Get());
+  EXPECT_FALSE(future.Get<0>());
+  EXPECT_EQ(future.Get<1>().get(), mock_adapter.get());
   task_environment.RunUntilIdle();
 }
 
@@ -341,6 +407,10 @@ TEST(SigninPromoTest, GetSignInPromoTypeFromAccessPoint) {
   EXPECT_EQ(SignInPromoType::kSendTabToSelf,
             GetSignInPromoTypeFromAccessPoint(
                 signin_metrics::AccessPoint::kSendTabToSelfPromo));
+  EXPECT_EQ(SignInPromoType::kComposeboxDriveContextMenuOption,
+            GetSignInPromoTypeFromAccessPoint(
+                signin_metrics::AccessPoint::
+                    kComposeboxDriveContextMenuOptionBubble));
 }
 
 class ShowPromoTest : public testing::Test {
@@ -733,11 +803,11 @@ TEST_F(ShowSigninPromoTestWithFeatureFlags,
   EXPECT_EQ(1, profile()->GetPrefs()->GetInteger(
                    prefs::kBookmarkSignInPromoShownCountPerProfile));
   EXPECT_EQ(0, SigninPrefs(*profile()->GetPrefs())
-                   .GetPasswordSigninPromoImpressionCount(account.gaia));
+                   .GetPasswordSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(0, SigninPrefs(*profile()->GetPrefs())
-                   .GetAddressSigninPromoImpressionCount(account.gaia));
+                   .GetAddressSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(0, SigninPrefs(*profile()->GetPrefs())
-                   .GetBookmarkSigninPromoImpressionCount(account.gaia));
+                   .GetBookmarkSigninPromoImpressionCount(account.GetGaiaId()));
 
   EXPECT_TRUE(ShouldShowPasswordSignInPromo(*profile()));
   EXPECT_TRUE(ShouldShowAddressSignInPromo(*profile(), CreateAddress()));
@@ -777,7 +847,7 @@ TEST_F(ShowSigninPromoTestWithFeatureFlags,
   EXPECT_EQ(5, profile()->GetPrefs()->GetInteger(
                    prefs::kPasswordSignInPromoShownCountPerProfile));
   EXPECT_EQ(0, SigninPrefs(*profile()->GetPrefs())
-                   .GetPasswordSigninPromoImpressionCount(account.gaia));
+                   .GetPasswordSigninPromoImpressionCount(account.GetGaiaId()));
 
   EXPECT_FALSE(ShouldShowPasswordSignInPromo(*profile()));
   EXPECT_TRUE(ShouldShowAddressSignInPromo(*profile(), CreateAddress()));
@@ -824,11 +894,11 @@ TEST_F(ShowSigninPromoTestWithFeatureFlags, RecordSignInPromoShownWithAccount) {
   EXPECT_EQ(0, profile.get()->GetPrefs()->GetInteger(
                    prefs::kBookmarkSignInPromoShownCountPerProfile));
   EXPECT_EQ(1, SigninPrefs(*profile.get()->GetPrefs())
-                   .GetPasswordSigninPromoImpressionCount(account.gaia));
+                   .GetPasswordSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(1, SigninPrefs(*profile.get()->GetPrefs())
-                   .GetAddressSigninPromoImpressionCount(account.gaia));
+                   .GetAddressSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(1, SigninPrefs(*profile.get()->GetPrefs())
-                   .GetBookmarkSigninPromoImpressionCount(account.gaia));
+                   .GetBookmarkSigninPromoImpressionCount(account.GetGaiaId()));
 }
 
 TEST_F(ShowSigninPromoTestWithFeatureFlags,
@@ -879,7 +949,7 @@ TEST_F(ShowSigninPromoTestWithFeatureFlags,
   EXPECT_EQ(0, profile->GetPrefs()->GetInteger(
                    prefs::kAddressSignInPromoShownCountPerProfile));
   EXPECT_EQ(5, SigninPrefs(*profile.get()->GetPrefs())
-                   .GetAddressSigninPromoImpressionCount(account.gaia));
+                   .GetAddressSigninPromoImpressionCount(account.GetGaiaId()));
 
   EXPECT_FALSE(ShouldShowAddressSignInPromo(*profile.get(), CreateAddress()));
   EXPECT_TRUE(ShouldShowPasswordSignInPromo(*profile.get()));
@@ -1086,11 +1156,11 @@ TEST_F(ShowSigninPromoTestWithFeatureFlagsPromoLimitsExperiment,
       profile()->GetPrefs()->GetInteger(
           prefs::kBookmarkSignInPromoShownCountPerProfileForLimitsExperiment));
   EXPECT_EQ(0, SigninPrefs(*profile()->GetPrefs())
-                   .GetPasswordSigninPromoImpressionCount(account.gaia));
+                   .GetPasswordSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(0, SigninPrefs(*profile()->GetPrefs())
-                   .GetAddressSigninPromoImpressionCount(account.gaia));
+                   .GetAddressSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(0, SigninPrefs(*profile()->GetPrefs())
-                   .GetBookmarkSigninPromoImpressionCount(account.gaia));
+                   .GetBookmarkSigninPromoImpressionCount(account.GetGaiaId()));
 
   EXPECT_TRUE(ShouldShowPasswordSignInPromo(*profile()));
   EXPECT_TRUE(ShouldShowAddressSignInPromo(*profile(), CreateAddress()));
@@ -1144,11 +1214,11 @@ TEST_F(ShowSigninPromoTestWithFeatureFlagsPromoLimitsExperiment,
       profile.get()->GetPrefs()->GetInteger(
           prefs::kBookmarkSignInPromoShownCountPerProfileForLimitsExperiment));
   EXPECT_EQ(1, SigninPrefs(*profile.get()->GetPrefs())
-                   .GetPasswordSigninPromoImpressionCount(account.gaia));
+                   .GetPasswordSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(1, SigninPrefs(*profile.get()->GetPrefs())
-                   .GetAddressSigninPromoImpressionCount(account.gaia));
+                   .GetAddressSigninPromoImpressionCount(account.GetGaiaId()));
   EXPECT_EQ(1, SigninPrefs(*profile.get()->GetPrefs())
-                   .GetBookmarkSigninPromoImpressionCount(account.gaia));
+                   .GetBookmarkSigninPromoImpressionCount(account.GetGaiaId()));
 }
 
 TEST_F(ShowSigninPromoTestWithFeatureFlagsPromoLimitsExperiment,
@@ -1260,12 +1330,8 @@ class AvatarButtonPromoManagerTest : public testing::Test {
  public:
   AvatarButtonPromoManagerTest()
       : identity_test_environment_(&test_url_loader_factory_) {
-    scoped_feature_list_.InitWithFeatures(
-        /*enabled_features=*/{syncer::kReplaceSyncPromosWithSignInPromos,
-                              switches::kAvatarButtonSyncPromoForTesting,
-                              switches::
-                                  kSigninWindows10DepreciationStateForTesting},
-        /*disabled_features=*/{});
+    scoped_feature_list_.InitAndEnableFeature(
+        switches::kSigninWindows10DepreciationStateForTesting);
 
     AvatarButtonPromoManager::RegisterProfilePrefs(pref_service_.registry());
     SigninPrefs::RegisterProfilePrefs(pref_service_.registry());
@@ -1279,7 +1345,6 @@ class AvatarButtonPromoManagerTest : public testing::Test {
       case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
       case ProfileMenuAvatarButtonPromoInfo::Type::
           kBatchUploadWindows10DepreciationPromo:
-      case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
         // Signed in.
         // Only sign in if the profile was not already signed in.
         if (!identity_manager()->HasPrimaryAccount(ConsentLevel::kSignin)) {
@@ -1307,11 +1372,11 @@ class AvatarButtonPromoManagerTest : public testing::Test {
       case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
       case ProfileMenuAvatarButtonPromoInfo::Type::
           kBatchUploadWindows10DepreciationPromo:
-      case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
         break;
       case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
         task_environment_.FastForwardBy(
-            switches::kSigninPromoOnAvatarPillDelayForNextPromoAllowed.Get() +
+            AvatarButtonPromoManager::
+                kSigninPromoMinimumDelayForNextPromoAllowed +
             base::Days(1));
         break;
     }
@@ -1329,30 +1394,42 @@ class AvatarButtonPromoManagerTest : public testing::Test {
     return &test_url_loader_factory_;
   }
 
+  BatchUploadService* batch_upload_service() {
+    if (!batch_upload_service_) {
+      batch_upload_service_ =
+          batch_upload_test_helper_.CreateBatchUploadService(identity_manager(),
+                                                             &pref_service());
+    }
+    return batch_upload_service_.get();
+  }
+
  private:
   content::BrowserTaskEnvironment task_environment_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   network::TestURLLoaderFactory test_url_loader_factory_;
   IdentityTestEnvironment identity_test_environment_;
   TestingPrefServiceSimple pref_service_;
+  BatchUploadServiceTestHelper batch_upload_test_helper_;
+  std::unique_ptr<BatchUploadService> batch_upload_service_;
 
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 TEST_F(AvatarButtonPromoManagerTest, PromoTypesUseDifferentShownLimits) {
-  std::array<ProfileMenuAvatarButtonPromoInfo::Type, 6> promo_type_list{
+  std::array<ProfileMenuAvatarButtonPromoInfo::Type, 5> promo_type_list{
       ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::
           kBatchUploadWindows10DepreciationPromo,
-      ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo,
   };
 
   const size_t max_shown_count = 4;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   max_shown_count, /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), max_shown_count,
+      /*max_used_count=*/2);
 
   for (auto promo_type : promo_type_list) {
     SCOPED_TRACE("Iteration: promo_type - " + base::ToString(promo_type));
@@ -1367,18 +1444,19 @@ TEST_F(AvatarButtonPromoManagerTest, PromoTypesUseDifferentShownLimits) {
 }
 
 TEST_F(AvatarButtonPromoManagerTest, PromoTypesUseDifferentUsedLimits) {
-  std::array<ProfileMenuAvatarButtonPromoInfo::Type, 6> promo_type_list{
+  std::array<ProfileMenuAvatarButtonPromoInfo::Type, 5> promo_type_list{
       ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::
           kBatchUploadWindows10DepreciationPromo,
-      ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo,
       ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo,
   };
 
   const size_t max_used_count = 2;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
+  AvatarButtonPromoManager manager(identity_manager(),
+                                   /*account_preview_data_service=*/nullptr,
+                                   batch_upload_service(), &pref_service(),
                                    /*max_shown_count=*/4, max_used_count);
 
   for (auto promo_type : promo_type_list) {
@@ -1397,8 +1475,10 @@ TEST_F(AvatarButtonPromoManagerTest,
   ProfileMenuAvatarButtonPromoInfo::Type promo_type =
       ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo;
   const int max_shown_count = 3;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   max_shown_count, /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), max_shown_count,
+      /*max_used_count=*/2);
   // Signed out state.
   {
     ASSERT_EQ(signin_util::GetSignedInState(identity_manager()),
@@ -1444,7 +1524,9 @@ TEST_F(AvatarButtonPromoManagerTest,
   ProfileMenuAvatarButtonPromoInfo::Type promo_type =
       ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo;
   const int max_used_count = 2;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
+  AvatarButtonPromoManager manager(identity_manager(),
+                                   /*account_preview_data_service=*/nullptr,
+                                   batch_upload_service(), &pref_service(),
                                    /*max_shown_count=*/3, max_used_count);
   // Signed out state.
   {
@@ -1488,8 +1570,10 @@ TEST_F(AvatarButtonPromoManagerTest,
        SigninPromoHasShownTimeCheckForSignedOutState) {
   ProfileMenuAvatarButtonPromoInfo::Type signin_promo_type =
       ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   /*max_shown_count=*/3, /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), /*max_shown_count=*/3,
+      /*max_used_count=*/2);
 
   ASSERT_EQ(signin_util::GetSignedInState(identity_manager()),
             signin_util::SignedInState::kSignedOut);
@@ -1503,7 +1587,7 @@ TEST_F(AvatarButtonPromoManagerTest,
   // Fast forward by less than expected.
   base::TimeDelta time_remaining_for_promo_to_show = base::Days(1);
   FastForwardBy(
-      switches::kSigninPromoOnAvatarPillDelayForNextPromoAllowed.Get() -
+      AvatarButtonPromoManager::kSigninPromoMinimumDelayForNextPromoAllowed -
       time_remaining_for_promo_to_show);
   // Promo shown time check should still not allow the promo to show yet.
   ASSERT_FALSE(manager.ShouldShowPromo(signin_promo_type));
@@ -1518,8 +1602,10 @@ TEST_F(AvatarButtonPromoManagerTest,
        SigninPromoHasShownTimeCheckForWebSigninState) {
   ProfileMenuAvatarButtonPromoInfo::Type signin_promo_type =
       ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   /*max_shown_count=*/3, /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), /*max_shown_count=*/3,
+      /*max_used_count=*/2);
 
   signin::MakeAccountAvailable(
       identity_manager(),
@@ -1538,7 +1624,7 @@ TEST_F(AvatarButtonPromoManagerTest,
   // Fast forward by less than expected.
   base::TimeDelta time_remaining_for_promo_to_show = base::Days(1);
   FastForwardBy(
-      switches::kSigninPromoOnAvatarPillDelayForNextPromoAllowed.Get() -
+      AvatarButtonPromoManager::kSigninPromoMinimumDelayForNextPromoAllowed -
       time_remaining_for_promo_to_show);
   // Promo shown time check should still not allow the promo to show yet.
   ASSERT_FALSE(manager.ShouldShowPromo(signin_promo_type));
@@ -1552,8 +1638,10 @@ TEST_F(AvatarButtonPromoManagerTest,
 TEST_F(AvatarButtonPromoManagerTest, SigninPromoHasLastExternalEventTimeCheck) {
   ProfileMenuAvatarButtonPromoInfo::Type signin_promo_type =
       ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   /*max_shown_count=*/3, /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), /*max_shown_count=*/3,
+      /*max_used_count=*/2);
 
   AccountInfo account_info = signin::MakeAccountAvailable(
       identity_manager(),
@@ -1575,10 +1663,11 @@ TEST_F(AvatarButtonPromoManagerTest, SigninPromoHasLastExternalEventTimeCheck) {
 
   // Fast forward by less than expected.
   base::TimeDelta time_remaining_for_promo_to_show = base::Days(1);
-  // Uses `switches::kSigninPromoOnAvatarPillDelayForNextPromoAllowed`
+  // Uses
+  // `AvatarButtonPromoManager::kSigninPromoMinimumDelayForNextPromoAllowed`
   // explicitly as the threshold value is shared.
   FastForwardBy(
-      switches::kSigninPromoOnAvatarPillDelayForNextPromoAllowed.Get() -
+      AvatarButtonPromoManager::kSigninPromoMinimumDelayForNextPromoAllowed -
       time_remaining_for_promo_to_show);
   // Last external event time check should still not allow the promo to show
   // yet.
@@ -1598,9 +1687,10 @@ class AvatarButtonPromoManagerPromoTypeParamTest
 TEST_P(AvatarButtonPromoManagerPromoTypeParamTest, MaxShownCountReached) {
   SetSigninStateFromPromoType(GetParam());
   const int max_shown_count = 10;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   max_shown_count,
-                                   /*max_used_count=*/1);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), max_shown_count,
+      /*max_used_count=*/1);
 
   for (int i = 0; i < max_shown_count; ++i) {
     SCOPED_TRACE("Iteration: " + base::ToString(i));
@@ -1617,7 +1707,9 @@ TEST_P(AvatarButtonPromoManagerPromoTypeParamTest, MaxShownCountReached) {
 TEST_P(AvatarButtonPromoManagerPromoTypeParamTest, MaxUsedCountReached) {
   SetSigninStateFromPromoType(GetParam());
   const int max_used_count = 5;
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
+  AvatarButtonPromoManager manager(identity_manager(),
+                                   /*account_preview_data_service=*/nullptr,
+                                   batch_upload_service(), &pref_service(),
                                    /*max_shown_count=*/10, max_used_count);
 
   for (int i = 0; i < max_used_count; ++i) {
@@ -1632,9 +1724,10 @@ TEST_P(AvatarButtonPromoManagerPromoTypeParamTest, MaxUsedCountReached) {
 }
 
 TEST_P(AvatarButtonPromoManagerPromoTypeParamTest, ShowPromoStateIfSignedOut) {
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   /*max_shown_count=*/10,
-                                   /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), /*max_shown_count=*/10,
+      /*max_used_count=*/2);
 
   switch (GetParam()) {
     case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
@@ -1642,7 +1735,6 @@ TEST_P(AvatarButtonPromoManagerPromoTypeParamTest, ShowPromoStateIfSignedOut) {
     case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
     case ProfileMenuAvatarButtonPromoInfo::Type::
         kBatchUploadWindows10DepreciationPromo:
-    case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
       EXPECT_FALSE(manager.ShouldShowPromo(GetParam()));
       break;
     case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
@@ -1660,9 +1752,10 @@ TEST_P(AvatarButtonPromoManagerPromoTypeParamTest,
 
   SetSigninStateFromPromoType(GetParam());
   signin::SetInvalidRefreshTokenForPrimaryAccount(identity_manager());
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   /*max_shown_count=*/10,
-                                   /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), /*max_shown_count=*/10,
+      /*max_used_count=*/2);
   EXPECT_FALSE(manager.ShouldShowPromo(GetParam()));
 }
 
@@ -1671,9 +1764,39 @@ TEST_P(AvatarButtonPromoManagerPromoTypeParamTest,
   TestingBrowserProcess::GetGlobal()->local_state()->SetBoolean(
       prefs::kPromotionsEnabled, false);
   SetSigninStateFromPromoType(GetParam());
-  AvatarButtonPromoManager manager(identity_manager(), &pref_service(),
-                                   /*max_shown_count=*/10,
-                                   /*max_used_count=*/2);
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), /*max_shown_count=*/10,
+      /*max_used_count=*/2);
+  EXPECT_FALSE(manager.ShouldShowPromo(GetParam()));
+}
+
+TEST_P(AvatarButtonPromoManagerPromoTypeParamTest,
+       DoNotShowBatchUploadPromoIfSubsetUploaded) {
+  switch (GetParam()) {
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::
+        kBatchUploadWindows10DepreciationPromo:
+      break;
+    case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
+      GTEST_SKIP() << "Not a batch upload promo type.";
+  }
+
+  SetSigninStateFromPromoType(GetParam());
+  AvatarButtonPromoManager manager(
+      identity_manager(), /*account_preview_data_service=*/nullptr,
+      batch_upload_service(), &pref_service(), /*max_shown_count=*/10,
+      /*max_used_count=*/5);
+
+  EXPECT_TRUE(manager.ShouldShowPromo(GetParam()));
+
+  const AccountInfo account = signin_ui_util::GetSingleAccountForPromos(
+      identity_manager(), /*account_preview_data_service=*/nullptr);
+  SigninPrefs(pref_service())
+      .SetBatchUploadLastUploadRemainingLocalDataCount(account.GetGaiaId(), 1);
+
   EXPECT_FALSE(manager.ShouldShowPromo(GetParam()));
 }
 
@@ -1686,61 +1809,13 @@ INSTANTIATE_TEST_SUITE_P(
          ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo,
          ProfileMenuAvatarButtonPromoInfo::Type::
              kBatchUploadWindows10DepreciationPromo,
-         ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo,
          ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo}));
 
-class ComputeProfileMenuAvatarButtonPromoInfoParamTest
-    : public testing::Test,
-      public testing::WithParamInterface<
-          ProfileMenuAvatarButtonPromoInfo::Type> {
+// Sets up a profile with the services needed to compute the profile menu
+// avatar button promo info. Feature flags are configured by the derived
+// fixtures, which own their own `base::test::ScopedFeatureList`.
+class ComputeProfileMenuAvatarButtonPromoInfoTestBase : public testing::Test {
  public:
-  ComputeProfileMenuAvatarButtonPromoInfoParamTest() {
-    switch (GetParam()) {
-      case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
-      case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
-      case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
-      case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
-        scoped_feature_list_.InitWithFeatures(
-            // Enabling both features to ensure that
-            // `syncer::kReplaceSyncPromosWithSignInPromos` takes over.
-            // Enable
-            // `switches::kSigninWindows10DepreciationStateBypassForTesting` to
-            // allow Windows machine to test the regular flow (non-Windows10
-            // specific flow).
-            /*enabled_features=*/
-            {syncer::kReplaceSyncPromosWithSignInPromos,
-             switches::kAvatarButtonSyncPromoForTesting,
-             switches::kSigninWindows10DepreciationStateBypassForTesting,
-             switches::kSigninPromoOnAvatarPill},
-            /*disabled_features=*/{});
-        break;
-      case ProfileMenuAvatarButtonPromoInfo::Type::
-          kBatchUploadWindows10DepreciationPromo:
-        scoped_feature_list_.InitWithFeatures(
-            // Enabling both features to ensure that
-            // `syncer::kReplaceSyncPromosWithSignInPromos` takes over. Also
-            // enabling `switches::kSigninWindows10DepreciationStateForTesting`
-            // to simulate Windows10 setup.
-            /*enabled_features=*/
-            {syncer::kReplaceSyncPromosWithSignInPromos,
-             switches::kAvatarButtonSyncPromoForTesting,
-             switches::kSigninWindows10DepreciationStateForTesting,
-             switches::kSigninPromoOnAvatarPill},
-            /*disabled_features=*/{});
-        break;
-      case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
-        scoped_feature_list_.InitWithFeatures(
-            // For the Sync promo to be shown
-            // `syncer::kReplaceSyncPromosWithSignInPromos` must be off.
-            /*enabled_features=*/{switches::kAvatarButtonSyncPromoForTesting,
-                                  switches::kSigninPromoOnAvatarPill},
-            /*disabled_features=*/{
-                syncer::kReplaceSyncPromosWithSignInPromos,
-                syncer::kReplaceSyncPromosWithSigninPromosNewSignin});
-        break;
-    }
-  }
-
   void SetUp() override {
     TestingProfile::Builder builder;
     builder.AddTestingFactories(
@@ -1761,11 +1836,7 @@ class ComputeProfileMenuAvatarButtonPromoInfoParamTest
                            return static_cast<std::unique_ptr<KeyedService>>(
                                batch_upload_test_helper
                                    ->CreateBatchUploadService(
-                                       IdentityManagerFactory::GetForProfile(
-                                           Profile::FromBrowserContext(
-                                               context)),
-                                       std::make_unique<
-                                           BatchUploadUIDelegate>()));
+                                       Profile::FromBrowserContext(context)));
                          },
                          &batch_upload_test_helper_)}}));
     profile_ = builder.Build();
@@ -1790,17 +1861,6 @@ class ComputeProfileMenuAvatarButtonPromoInfoParamTest
 
     UpdateAccountInfoForAccount(identity_manager, account_info);
 
-    // This simplifies the setup for tests that expect to show the SyncPromo.
-    if (switches::IsAvatarSyncPromoFeatureEnabled()) {
-      // Simulate setting enough time passing for the cookie change.
-      profile()->GetPrefs()->SetDouble(
-          prefs::kGaiaCookieChangedTime,
-          (base::Time::Now() -
-           (switches::GetAvatarSyncPromoFeatureMinimumCookeAgeParam() +
-            base::Minutes(1)))
-              .InSecondsFSinceUnixEpoch());
-    }
-
     return account_info;
   }
 
@@ -1819,7 +1879,6 @@ class ComputeProfileMenuAvatarButtonPromoInfoParamTest
   size_t GetLocalDataCount(ProfileMenuAvatarButtonPromoInfo::Type promo_type) {
     switch (promo_type) {
       case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
-      case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
       case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
         return 0u;
       case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
@@ -1852,15 +1911,11 @@ class ComputeProfileMenuAvatarButtonPromoInfoParamTest
         AccountInfo primary_account = Signin();
         profile()->GetPrefs()->SetString(
             prefs::kGoogleServicesLastSyncingGaiaId,
-            primary_account.gaia.ToString());
+            primary_account.GetGaiaId().ToString());
         batch_upload_test_helper_.SetReturnDescriptions(
             syncer::BOOKMARKS, GetLocalDataCount(promo_type));
         break;
       }
-      case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
-        Signin();
-        ASSERT_FALSE(identity_manager->HasPrimaryAccount(ConsentLevel::kSync));
-        break;
       case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
         ASSERT_FALSE(
             identity_manager->HasPrimaryAccount(ConsentLevel::kSignin));
@@ -1882,9 +1937,6 @@ class ComputeProfileMenuAvatarButtonPromoInfoParamTest
         SetHistorySyncPreferenceState(/*is_type_on=*/true);
         batch_upload_test_helper_.ClearReturnDescriptions();
         break;
-      case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
-        Signin(ConsentLevel::kSync);
-        break;
       case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
         Signin();
         break;
@@ -1896,7 +1948,73 @@ class ComputeProfileMenuAvatarButtonPromoInfoParamTest
 
   std::unique_ptr<TestingProfile> profile_;
   BatchUploadServiceTestHelper batch_upload_test_helper_;
+};
 
+using ComputeProfileMenuAvatarButtonPromoInfoSignInPromoTest =
+    ComputeProfileMenuAvatarButtonPromoInfoTestBase;
+
+TEST_F(ComputeProfileMenuAvatarButtonPromoInfoSignInPromoTest,
+       SigninPromoWhenSignedOut) {
+  ASSERT_FALSE(
+      IdentityManagerFactory::GetForProfile(profile())->HasPrimaryAccount(
+          ConsentLevel::kSignin));
+
+  base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
+      result_callback;
+  EXPECT_CALL(result_callback,
+              Run(ProfileMenuAvatarButtonPromoInfo{
+                  .type = ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo,
+                  .local_data_count = 0u}));
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
+}
+
+// Regression test for the sign in promo being shown even though signing in is
+// not possible, e.g. because it is disabled by the `BrowserSignin` enterprise
+// policy.
+TEST_F(ComputeProfileMenuAvatarButtonPromoInfoSignInPromoTest,
+       NoSigninPromoWhenSigninIsNotAllowed) {
+  ASSERT_FALSE(
+      IdentityManagerFactory::GetForProfile(profile())->HasPrimaryAccount(
+          ConsentLevel::kSignin));
+  profile()->GetPrefs()->SetBoolean(prefs::kSigninAllowed, false);
+
+  base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
+      result_callback;
+  EXPECT_CALL(result_callback, Run(ProfileMenuAvatarButtonPromoInfo()));
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
+}
+
+class ComputeProfileMenuAvatarButtonPromoInfoParamTest
+    : public ComputeProfileMenuAvatarButtonPromoInfoTestBase,
+      public testing::WithParamInterface<
+          ProfileMenuAvatarButtonPromoInfo::Type> {
+ public:
+  ComputeProfileMenuAvatarButtonPromoInfoParamTest() {
+    switch (GetParam()) {
+      case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
+      case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
+      case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
+      case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
+        // Enable
+        // `switches::kSigninWindows10DepreciationStateBypassForTesting` to
+        // allow Windows machine to test the regular flow (non-Windows10
+        // specific flow).
+        scoped_feature_list_.InitAndEnableFeature(
+            switches::kSigninWindows10DepreciationStateBypassForTesting);
+        break;
+      case ProfileMenuAvatarButtonPromoInfo::Type::
+          kBatchUploadWindows10DepreciationPromo:
+        // Enabling `switches::kSigninWindows10DepreciationStateForTesting`
+        // to simulate Windows10 setup.
+        scoped_feature_list_.InitAndEnableFeature(
+            switches::kSigninWindows10DepreciationStateForTesting);
+        break;
+    }
+  }
+
+ private:
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
@@ -1905,23 +2023,12 @@ TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
   base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
       result_callback;
 
-  ProfileMenuAvatarButtonPromoInfo expected_info;
-  switch (GetParam()) {
-    case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
-    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
-    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
-    case ProfileMenuAvatarButtonPromoInfo::Type::
-        kBatchUploadWindows10DepreciationPromo:
-    case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
-      expected_info.type = ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo;
-      break;
-    case ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo:
-      // When this promo is possible - the sign in promo should not be shown.
-      break;
-  }
-
-  EXPECT_CALL(result_callback, Run(expected_info));
-  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get());
+  EXPECT_CALL(
+      result_callback,
+      Run(ProfileMenuAvatarButtonPromoInfo{
+          .type = ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo}));
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
 }
 
 TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
@@ -1934,7 +2041,145 @@ TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
               Run(ProfileMenuAvatarButtonPromoInfo{
                   .type = GetParam(),
                   .local_data_count = GetLocalDataCount(GetParam())}));
-  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get());
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
+}
+
+TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
+       DisallowBatchUploadPromos) {
+  ASSERT_NO_FATAL_FAILURE(SetRequirementsForInputPromo(GetParam()));
+
+  base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
+      result_callback;
+
+  ProfileMenuAvatarButtonPromoInfo expected_info;
+  switch (GetParam()) {
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::
+        kBatchUploadWindows10DepreciationPromo:
+      // In SetRequirementsForInputPromo, history sync was not turned off (or
+      // was explicitly enabled), so when batch upload promos are disallowed, no
+      // promo type is returned.
+      expected_info = {.type = std::nullopt,
+                       .local_data_count = GetLocalDataCount(GetParam())};
+      break;
+    case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
+      // Non-batch upload promos are unaffected by allow_batch_upload_promos.
+      expected_info = {.type = GetParam(),
+                       .local_data_count = GetLocalDataCount(GetParam())};
+      break;
+  }
+
+  EXPECT_CALL(result_callback, Run(expected_info));
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/false);
+}
+
+TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
+       DisallowBatchUploadPromosWhenSubsetUploaded) {
+  ASSERT_NO_FATAL_FAILURE(SetRequirementsForInputPromo(GetParam()));
+
+  IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(profile());
+  const GaiaId primary_gaia =
+      identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin)
+          .gaia;
+  if (!primary_gaia.empty()) {
+    SigninPrefs(*profile()->GetPrefs())
+        .SetBatchUploadLastUploadRemainingLocalDataCount(primary_gaia, 1);
+  }
+
+  base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
+      result_callback;
+
+  ProfileMenuAvatarButtonPromoInfo expected_info;
+  switch (GetParam()) {
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::
+        kBatchUploadWindows10DepreciationPromo:
+      expected_info = {.type = std::nullopt,
+                       .local_data_count = GetLocalDataCount(GetParam())};
+      break;
+    case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
+      expected_info = {.type = GetParam(),
+                       .local_data_count = GetLocalDataCount(GetParam())};
+      break;
+  }
+
+  EXPECT_CALL(result_callback, Run(expected_info));
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
+}
+
+TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
+       BatchUploadPromoDisallowedFallsThroughToHistorySync) {
+  switch (GetParam()) {
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::
+        kBatchUploadWindows10DepreciationPromo:
+      break;
+    case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
+      GTEST_SKIP() << "Not a batch upload promo type.";
+  }
+
+  ASSERT_NO_FATAL_FAILURE(SetRequirementsForInputPromo(GetParam()));
+  // Explicitly ensure history sync is off so history sync promo is eligible.
+  SetHistorySyncPreferenceState(/*is_type_on=*/false);
+
+  // When allow_batch_upload_promos is false, any batch upload promo falls
+  // through to history sync!
+  base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
+      result_callback;
+  EXPECT_CALL(
+      result_callback,
+      Run(ProfileMenuAvatarButtonPromoInfo{
+          .type = ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo,
+          .local_data_count = GetLocalDataCount(GetParam())}));
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/false);
+}
+
+TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
+       BatchUploadPromoNotShownIfSubsetUploaded) {
+  switch (GetParam()) {
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::
+        kBatchUploadWindows10DepreciationPromo:
+      break;
+    case ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo:
+    case ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo:
+      GTEST_SKIP() << "Not a batch upload promo type.";
+  }
+
+  ASSERT_NO_FATAL_FAILURE(SetRequirementsForInputPromo(GetParam()));
+  // Explicitly ensure history sync is off so history sync promo is eligible.
+  SetHistorySyncPreferenceState(/*is_type_on=*/false);
+
+  IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(profile());
+  const GaiaId primary_gaia =
+      identity_manager->GetPrimaryAccountInfo(ConsentLevel::kSignin).gaia;
+  SigninPrefs(*profile()->GetPrefs())
+      .SetBatchUploadLastUploadRemainingLocalDataCount(primary_gaia, 1);
+
+  // When a subset of local data was uploaded, batch upload promo is not
+  // allowed and falls through to history sync!
+  base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
+      result_callback;
+  EXPECT_CALL(
+      result_callback,
+      Run(ProfileMenuAvatarButtonPromoInfo{
+          .type = ProfileMenuAvatarButtonPromoInfo::Type::kHistorySyncPromo,
+          .local_data_count = GetLocalDataCount(GetParam())}));
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
 }
 
 TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
@@ -1945,7 +2190,8 @@ TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
   base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
       result_callback;
   EXPECT_CALL(result_callback, Run(ProfileMenuAvatarButtonPromoInfo()));
-  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get());
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
 }
 
 TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
@@ -1959,7 +2205,8 @@ TEST_P(ComputeProfileMenuAvatarButtonPromoInfoParamTest,
   base::MockCallback<base::OnceCallback<void(ProfileMenuAvatarButtonPromoInfo)>>
       result_callback;
   EXPECT_CALL(result_callback, Run(ProfileMenuAvatarButtonPromoInfo()));
-  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get());
+  ComputeProfileMenuAvatarButtonPromoInfo(*profile(), result_callback.Get(),
+                                          /*allow_batch_upload_promos=*/true);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -1971,9 +2218,7 @@ INSTANTIATE_TEST_SUITE_P(
          ProfileMenuAvatarButtonPromoInfo::Type::kBatchUploadBookmarksPromo,
          ProfileMenuAvatarButtonPromoInfo::Type::
              kBatchUploadWindows10DepreciationPromo,
-         ProfileMenuAvatarButtonPromoInfo::Type::kSyncPromo,
          ProfileMenuAvatarButtonPromoInfo::Type::kSigninPromo}));
-
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 }  // namespace signin

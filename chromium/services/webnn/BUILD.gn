@@ -194,6 +194,8 @@ component("webnn_service") {
 
     if (webnn_use_litert) {
       deps += [
+        "//third_party/dawn/src/dawn:proc",
+        "//third_party/dawn/src/dawn/native",
         "//third_party/litert",
         "//third_party/litert:buildflags",
       ]
@@ -249,10 +251,6 @@ component("webnn_service") {
     ]
 
     libs = [ "runtimeobject.lib" ]
-
-    # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-    # enable the diagnostic by removing this line.
-    configs += [ "//build/config/compiler:no_exit_time_destructors" ]
   }
 
   if (is_apple || webnn_use_tflite || webnn_use_litert) {
@@ -368,6 +366,8 @@ if (!is_debug) {
       "CPU.GatherElements",
       "CPU.GatherND",
       "CPU.Gemm",
+      "CPU.Gru",
+      "CPU.GruCell",
       "CPU.HardSigmoid",
       "CPU.InstanceNormalization",
       "CPU.LayerNormalization",
@@ -427,6 +427,8 @@ if (!is_debug) {
       "GPU.GatherElements",
       "GPU.GatherND",
       "GPU.Gemm",
+      "GPU.Gru",
+      "GPU.GruCell",
       "GPU.HardSigmoid",
       "GPU.InstanceNormalization",
       "GPU.LayerNormalization",
@@ -486,6 +488,8 @@ if (!is_debug) {
       "NPU.GatherElements",
       "NPU.GatherND",
       "NPU.Gemm",
+      "NPU.Gru",
+      "NPU.GruCell",
       "NPU.HardSigmoid",
       "NPU.InstanceNormalization",
       "NPU.LayerNormalization",

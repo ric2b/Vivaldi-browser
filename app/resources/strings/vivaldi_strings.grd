@@ -135,6 +135,10 @@
           When on, Vivaldi conserves battery power by limiting background activity and visual effects, such as smooth scrolling and video frame rates. <ph name="BEGIN_LINK">&lt;a id="batterySaverLearnMore" target="_blank" href="$1" aria-label="$2"&gt;</ph>Learn more<ph name="END_LINK">&lt;/a&gt;</ph>
         </message>
       </if>
+      <!-- Incognito (Chromium) >> Private (Vivaldi) -->
+      <message name="IDS_EXTENSIONS_INCOGNITO_WARNING" desc="Warns the user that Vivaldi cannot prevent extensions from recording history in private mode. Displayed in extensions management UI after an extension is selected to be run in private mode.">
+        Warning: Vivaldi cannot prevent extensions from recording your browsing history. To disable this extension in private mode, unselect this option.
+      </message>
       <message name="IDS_EXTENSIONS_MANIFEST_V2_DEPRECATION_DISABLED_DIALOG_DESCRIPTION"  desc="The description of the dialog that appears when extensions were disabled due to the Manifest V2 deprecation">
         {NUM_EXTENSIONS, plural,
         =1 {This extension was turned off because it's no longer supported by Chromium. You can turn it back on for now, but it might soon get removed. Please consider looking for alternatives in the Chrome Web Store.}

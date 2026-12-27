@@ -78,7 +78,7 @@ PhysicalNaturalSizingInfo LayoutHTMLCanvas::GetNaturalDimensions() const {
 bool LayoutHTMLCanvas::DrawsBackgroundOntoContentLayer() const {
   NOT_DESTROYED();
   auto* canvas = To<HTMLCanvasElement>(GetNode());
-  if (canvas->IsInCanvasSubtree() && canvas->layoutSubtree()) {
+  if (canvas->IsInCanvasSubtree() && canvas->IsContentDrawable()) {
     return false;
   }
   if (canvas->SurfaceLayerBridge())
@@ -114,15 +114,17 @@ void LayoutHTMLCanvas::InvalidatePaint(
 void LayoutHTMLCanvas::StyleDidChange(
     StyleDifference diff,
     const ComputedStyle* old_style,
+    const ComputedStyle& new_style,
     const StyleChangeContext& style_change_context) {
   NOT_DESTROYED();
-  LayoutReplaced::StyleDidChange(diff, old_style, style_change_context);
-  To<HTMLCanvasElement>(GetNode())->StyleDidChange(old_style, StyleRef());
+  LayoutReplaced::StyleDidChange(diff, old_style, new_style,
+                                 style_change_context);
+  To<HTMLCanvasElement>(GetNode())->StyleDidChange(old_style, new_style);
 }
 
-void LayoutHTMLCanvas::WillBeDestroyed() {
+void LayoutHTMLCanvas::WillBeDestroyed(const ComputedStyle* style) {
   NOT_DESTROYED();
-  LayoutReplaced::WillBeDestroyed();
+  LayoutReplaced::WillBeDestroyed(style);
   To<HTMLCanvasElement>(GetNode())->LayoutObjectDestroyed();
 }
 
@@ -139,7 +141,7 @@ bool LayoutHTMLCanvas::IsChildAllowed(LayoutObject* child,
   }
 
   const auto* canvas = To<HTMLCanvasElement>(GetNode());
-  return canvas->layoutSubtree();
+  return canvas->IsContentDrawable();
 }
 
 }  // namespace blink

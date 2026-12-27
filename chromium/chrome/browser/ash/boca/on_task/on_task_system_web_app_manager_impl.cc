@@ -6,17 +6,13 @@
 
 #include "ash/system/privacy_hub/camera_privacy_switch_controller.h"
 #include "ash/wm/window_pin_util.h"
+#include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
-#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ash/boca/on_task/locked_session_window_tracker_factory.h"
-#include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
 #include "chrome/browser/ash/boca/on_task/on_task_locked_session_window_tracker.h"
-#include "chrome/browser/ash/browser_delegate/browser_controller.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
-#include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -25,22 +21,37 @@
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
-#include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/unload_controller.h"
 #include "chromeos/ash/components/audio/cras_audio_handler.h"
 #include "chromeos/ash/components/boca/on_task/activity/active_tab_tracker.h"
 #include "chromeos/ash/components/boca/on_task/on_task_blocklist.h"
+#include "chromeos/ash/components/browser_delegate/browser_controller.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #include "chromeos/ui/base/window_properties.h"
 #include "components/services/app_service/public/cpp/launch_result.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/common/url_constants.h"
 #include "ui/aura/window.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "url/gurl.h"
 
 namespace ash::boca {
 namespace {
+
+bool IsBocaHomePageTab(content::WebContents* tab) {
+  if (!tab) {
+    return false;
+  }
+  const GURL tab_url = tab->GetLastCommittedURL().is_empty()
+                           ? tab->GetVisibleURL()
+                           : tab->GetLastCommittedURL();
+  return tab_url.SchemeIs(content::kChromeUIUntrustedScheme) &&
+         tab_url.host() == ash::boca::kChromeBocaAppHost;
+}
 
 // Returns a pointer to the browser window with the specified id. Returns
 // nullptr if there is no match.
@@ -75,14 +86,13 @@ OnTaskSystemWebAppManagerImpl::OnTaskSystemWebAppManagerImpl(Profile* profile)
 OnTaskSystemWebAppManagerImpl::~OnTaskSystemWebAppManagerImpl() = default;
 
 void OnTaskSystemWebAppManagerImpl::LaunchSystemWebAppAsync(
-    base::OnceCallback<void(bool)> callback,
-    const GURL& url) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    base::OnceCallback<void(bool)> callback) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
 
   // Include Boca URL in the SWA launch params so the downstream helper triggers
   // the specified callback on launch.
   SystemAppLaunchParams launch_params;
-  launch_params.url = url;
+  launch_params.url = GURL(kChromeBocaAppUntrustedIndexURL);
   ash::LaunchSystemWebAppAsync(
       profile_, SystemWebAppType::BOCA, launch_params,
       /*window_info=*/nullptr,
@@ -104,22 +114,19 @@ void OnTaskSystemWebAppManagerImpl::LaunchSystemWebAppAsync(
 
 void OnTaskSystemWebAppManagerImpl::CloseSystemWebAppWindow(
     SessionID window_id) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
   BrowserDelegate* const browser = GetBrowserWindowWithID(window_id);
   LockedSessionWindowTracker* const window_tracker = GetWindowTracker();
   if (window_tracker) {
     window_tracker->InitializeBrowserInfoForTracking(nullptr);
   }
   if (browser) {
-    // Skips the tab unload process so that browser closes immediately.
-    UnloadController::From(&browser->GetBrowser())
-        ->set_force_skip_warning_user_on_close(true);
     browser->Close();
   }
 }
 
 SessionID OnTaskSystemWebAppManagerImpl::GetActiveSystemWebAppWindowID() {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
 
   BrowserDelegate* const browser = FindSystemWebAppBrowser(
       profile_, SystemWebAppType::BOCA, BrowserType::kApp);
@@ -134,21 +141,21 @@ SessionID OnTaskSystemWebAppManagerImpl::GetActiveSystemWebAppWindowID() {
 void OnTaskSystemWebAppManagerImpl::SetPinStateForSystemWebAppWindow(
     bool pinned,
     SessionID window_id) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
   BrowserDelegate* const browser = GetBrowserWindowWithID(window_id);
   if (!browser) {
     return;
   }
 
-  const bool currently_pinned = browser->IsLockedFullscreen();
+  const bool currently_pinned =
+      browser->IsOnTaskState(ash::BrowserDelegate::OnTaskState::kLocked);
 
   // If the window is not pinned, and we don't want it pinned, check if we need
   // to exit standard fullscreen mode (e.g. after a session restore).
   if (!currently_pinned && !pinned) {
-    auto* const fullscreen_controller = browser->GetBrowser()
-                                            .GetFeatures()
-                                            .exclusive_access_manager()
-                                            ->fullscreen_controller();
+    auto* const fullscreen_controller =
+        ExclusiveAccessManager::From(&browser->GetBrowser())
+            ->fullscreen_controller();
     if (fullscreen_controller->IsFullscreenForBrowser()) {
       fullscreen_controller->ToggleBrowserFullscreenMode(
           /*user_initiated=*/false);
@@ -165,18 +172,15 @@ void OnTaskSystemWebAppManagerImpl::SetPinStateForSystemWebAppWindow(
   // unpinning it. This fixes a bug on tablets that results in no content being
   // rendered on pinning.
   browser->Show();
-  if (pinned) {
-    browser->EnterLockedFullscreen(/*focus_toolbar=*/true);
-  } else {
-    browser->LeaveLockedFullscreen();
-    browser->SetDevToolsCommandsEnabled(false);
-  }
+  browser->SetOnTaskState(pinned
+                              ? ash::BrowserDelegate::OnTaskState::kLocked
+                              : ash::BrowserDelegate::OnTaskState::kPrepared);
 }
 
 void OnTaskSystemWebAppManagerImpl::SetPauseStateForSystemWebAppWindow(
     bool paused,
     SessionID window_id) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
   BrowserDelegate* const browser = GetBrowserWindowWithID(window_id);
   if (!browser) {
     return;
@@ -184,7 +188,15 @@ void OnTaskSystemWebAppManagerImpl::SetPauseStateForSystemWebAppWindow(
 
   if (paused) {
     // Focus on the boca homepage in pause mode.
-    browser->ActivateWebContentsAt(0);
+    CHECK_GT(browser->GetWebContentsCount(), 0u, base::NotFatalUntil::M160);
+    size_t activation_index = 0;
+    for (size_t idx = 0; idx < browser->GetWebContentsCount(); ++idx) {
+      if (IsBocaHomePageTab(browser->GetWebContentsAt(idx))) {
+        activation_index = idx;
+        break;
+      }
+    }
+    browser->ActivateWebContentsAt(activation_index);
 
     // Cache current camera and microphone states before pausing, only if not
     // already cached.
@@ -204,6 +216,9 @@ void OnTaskSystemWebAppManagerImpl::SetPauseStateForSystemWebAppWindow(
     // Force pause camera and microphone inputs.
     PauseCameraInput(true);
     PauseMicrophoneInput(true);
+    if (browser->IsOnTaskState(ash::BrowserDelegate::OnTaskState::kLocked)) {
+      browser->SetOnTaskState(ash::BrowserDelegate::OnTaskState::kPaused);
+    }
   } else {
     // Restore inputs to their cached states only if previous states were
     // cached.
@@ -217,8 +232,10 @@ void OnTaskSystemWebAppManagerImpl::SetPauseStateForSystemWebAppWindow(
     // Clear the cached states.
     was_camera_disabled_ = std::nullopt;
     was_microphone_disabled_ = std::nullopt;
+    if (browser->IsOnTaskState(ash::BrowserDelegate::OnTaskState::kPaused)) {
+      browser->SetOnTaskState(ash::BrowserDelegate::OnTaskState::kLocked);
+    }
   }
-  browser->SetTabSwitchCommandsEnabled(!paused);
 
   // Configure SWA window and the OnTask pod for paused mode. This needs to be
   // done after switching tabs to ensure the pod is not visible when in paused
@@ -334,8 +351,7 @@ void OnTaskSystemWebAppManagerImpl::RemoveTabsWithTabIds(
     content::WebContents* const tab = browser->GetWebContentsAt(idx);
     const SessionID tab_id = sessions::SessionTabHelper::IdForTab(tab);
     if (tab_ids_to_remove.contains(tab_id)) {
-      browser->GetBrowser().GetTabStripModel()->DetachAndDeleteWebContentsAt(
-          idx);
+      browser->ForceCloseWebContentsAt(idx);
     }
   }
   window_tracker->set_can_start_navigation_throttle(true);
@@ -348,16 +364,12 @@ void OnTaskSystemWebAppManagerImpl::PrepareSystemWebAppWindowForOnTask(
   if (!browser) {
     return;
   }
-  browser->SetDevToolsCommandsEnabled(false);
-
   // Configure the browser window for OnTask. This is required to ensure
   // downstream components (especially UI controls) are setup for locked mode
   // transitions.
-  OnTaskLockedController::From(&browser->GetBrowser())
-      ->set_locked_for_on_task(true);
+  browser->SetOnTaskState(ash::BrowserDelegate::OnTaskState::kPrepared);
   MakeWindowResizable(browser->GetNativeWindow());
-  UnloadController::From(&browser->GetBrowser())
-      ->set_force_skip_warning_user_on_close(true);
+  browser->SetSkipWarningUserOnClose(true);
 
   // Remove the floating button on the browser window for OnTask.
   aura::Window* const native_window = browser->GetNativeWindow();
@@ -367,11 +379,15 @@ void OnTaskSystemWebAppManagerImpl::PrepareSystemWebAppWindowForOnTask(
   // de-dupe content and ensure that the tabs are set up for locked mode.
   if (close_bundle_content) {
     std::set<SessionID> tab_ids_to_remove;
-    for (size_t idx = browser->GetWebContentsCount(); idx-- > 1;) {
+    for (size_t idx = 0; idx < browser->GetWebContentsCount(); ++idx) {
       content::WebContents* const tab = browser->GetWebContentsAt(idx);
-      const SessionID tab_id = sessions::SessionTabHelper::IdForTab(tab);
-      tab_ids_to_remove.insert(tab_id);
+      if (!IsBocaHomePageTab(tab)) {
+        const SessionID tab_id = sessions::SessionTabHelper::IdForTab(tab);
+        tab_ids_to_remove.insert(tab_id);
+      }
     }
+    CHECK_NE(tab_ids_to_remove.size(), browser->GetWebContentsCount(),
+             base::NotFatalUntil::M160);
     RemoveTabsWithTabIds(window_id, tab_ids_to_remove);
   }
 }
@@ -427,7 +443,8 @@ void OnTaskSystemWebAppManagerImpl::SetAllChromeTabsMuted(bool muted) {
 
 bool OnTaskSystemWebAppManagerImpl::IsWindowPinned(SessionID window_id) {
   BrowserDelegate* const browser = GetBrowserWindowWithID(window_id);
-  return browser ? browser->IsLockedFullscreen() : false;
+  return browser &&
+         browser->IsOnTaskState(ash::BrowserDelegate::OnTaskState::kLocked);
 }
 
 void OnTaskSystemWebAppManagerImpl::SetWindowTrackerForTesting(

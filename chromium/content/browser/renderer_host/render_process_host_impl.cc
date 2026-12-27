@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/atomicops.h"
 #include "base/base_switches.h"
 #include "base/byte_size.h"
 #include "base/clang_profiling_buildflags.h"
@@ -121,7 +122,6 @@
 #include "content/browser/push_messaging/push_messaging_manager.h"
 #include "content/browser/quota/quota_context.h"
 #include "content/browser/renderer_host/embedded_frame_sink_provider_impl.h"
-#include "content/browser/renderer_host/indexed_db_client_state_checker_factory.h"
 #include "content/browser/renderer_host/media/media_stream_track_metrics_host.h"
 #include "content/browser/renderer_host/recently_destroyed_hosts.h"
 #include "content/browser/renderer_host/render_frame_host_delegate.h"
@@ -177,7 +177,6 @@
 #include "gpu/config/gpu_finch_features.h"
 #include "gpu/config/gpu_switches.h"
 #include "ipc/constants.mojom.h"
-#include "ipc/ipc_channel_factory.h"
 #include "ipc/ipc_channel_proxy.h"
 #include "media/base/media_switches.h"
 #include "media/capture/capture_switches.h"
@@ -208,7 +207,9 @@
 #include "third_party/blink/public/common/page/launching_process_state.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/common/switches.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/blob/file_backed_blob_factory.mojom.h"
+#include "third_party/blink/public/mojom/crash/crash_memory_metrics_reporter.mojom.h"
 #include "third_party/blink/public/mojom/disk_allocator.mojom.h"
 #include "third_party/blink/public/mojom/origin_trials/origin_trials_settings.mojom.h"
 #include "third_party/blink/public/mojom/plugins/plugin_registry.mojom.h"
@@ -241,7 +242,7 @@
 #include "content/common/thread_type_switcher.mojom.h"
 #endif
 
-#if BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 #include "content/public/browser/oop_video_decoder_factory.h"
 #endif
 
@@ -303,18 +304,6 @@
 #endif
 
 #include "browser/vivaldi_child_process_flags.h"
-
-namespace features {
-
-#if BUILDFLAG(IS_ANDROID)
-// The feature flag is added for a holdback experiment to estimate
-// the performance impace of the first spare renderer not using the warm-up
-// process in webview.
-BASE_FEATURE(kSpareRendererUseWarmupConnection,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-#endif
-
-}  // namespace features
 
 namespace content {
 
@@ -500,8 +489,19 @@ class RenderProcessHostIsReadyObserver : public RenderProcessHostObserver {
   base::WeakPtrFactory<RenderProcessHostIsReadyObserver> weak_factory_{this};
 };
 
+// Context in which process reuse eligibility is being checked.
+enum class ProcessReuseContext {
+  // Evaluated during actual process allocation/reuse for navigation.
+  kProcessAllocation,
+  // Evaluated during warm process queries (e.g., checking if a warm process
+  // exists for SiteInstance swap decisions) where side-effects like UMA logging
+  // should be avoided.
+  kWarmProcessQuery,
+};
+
 bool HasEnoughMemoryForAnotherMainFrame(RenderProcessHost* host,
-                                        size_t main_frame_count) {
+                                        size_t main_frame_count,
+                                        ProcessReuseContext context) {
   // Grab the current memory footprint and determine if we can fit the size
   // of another main frame into the memory space that is set as an upper limit.
   //
@@ -558,11 +558,10 @@ bool HasEnoughMemoryForAnotherMainFrame(RenderProcessHost* host,
     return true;
   }
 
-  // Only log the histogram once per RenderProcessHost. Since the
-  // RenderProcessHost can enter and exit this condition because of the dynamic
-  // nature of memory allocation we don't want to over-record it so we only
-  // record it on the first time we determine we are over the limit.
-  if (!host->GetUserData(kProcessPerSiteUmaLoggedKey)) {
+  // Only log the histogram once per RenderProcessHost during actual allocation.
+  // Speculative queries should not trigger UMA side-effects.
+  if (context == ProcessReuseContext::kProcessAllocation &&
+      !host->GetUserData(kProcessPerSiteUmaLoggedKey)) {
     base::UmaHistogramCounts1000(
         "BrowserRenderProcessHost.ProcessPerSiteMainFrameLimit",
         main_frame_count);
@@ -573,7 +572,8 @@ bool HasEnoughMemoryForAnotherMainFrame(RenderProcessHost* host,
 }
 
 bool IsBelowReuseResourceThresholds(RenderProcessHost* host,
-                                    ProcessReusePolicy process_reuse_policy) {
+                                    ProcessReusePolicy process_reuse_policy,
+                                    ProcessReuseContext context) {
   if (process_reuse_policy !=
           ProcessReusePolicy::
               kReusePendingOrCommittedSiteWithMainFrameThreshold &&
@@ -620,7 +620,7 @@ bool IsBelowReuseResourceThresholds(RenderProcessHost* host,
       return false;
     }
 
-    return HasEnoughMemoryForAnotherMainFrame(host, main_frame_count);
+    return HasEnoughMemoryForAnotherMainFrame(host, main_frame_count, context);
   }
 
   CHECK_EQ(process_reuse_policy,
@@ -784,7 +784,8 @@ class SiteProcessCountTracker : public base::SupportsUserData::Data,
 
       if (!IsEligibleForProcessReuse(host, site_instance->GetIsolationContext(),
                                      site_instance->GetSiteInfo(),
-                                     process_reuse_policy)) {
+                                     process_reuse_policy,
+                                     ProcessReuseContext::kProcessAllocation)) {
         continue;
       }
 
@@ -821,7 +822,8 @@ class SiteProcessCountTracker : public base::SupportsUserData::Data,
       if (host->GetProcessLock().IsLockedToSite() &&
           host->GetProcessLock() == ProcessLock::FromSiteInfo(site_info) &&
           IsEligibleForProcessReuse(host, isolation_context, site_info,
-                                    process_reuse_policy)) {
+                                    process_reuse_policy,
+                                    ProcessReuseContext::kWarmProcessQuery)) {
         return true;
       }
     }
@@ -926,7 +928,8 @@ class SiteProcessCountTracker : public base::SupportsUserData::Data,
       RenderProcessHost* host,
       const IsolationContext& isolation_context,
       const SiteInfo& site_info,
-      ProcessReusePolicy process_reuse_policy) {
+      ProcessReusePolicy process_reuse_policy,
+      ProcessReuseContext context) {
     // It's possible that |host| has become unsuitable for hosting
     // |site_info|, for example if it was reused by a navigation to a
     // different site, and |site_info| requires a dedicated process. Do
@@ -937,7 +940,7 @@ class SiteProcessCountTracker : public base::SupportsUserData::Data,
     }
 
     // Don't reuse processes that have high resource usage already.
-    if (!IsBelowReuseResourceThresholds(host, process_reuse_policy)) {
+    if (!IsBelowReuseResourceThresholds(host, process_reuse_policy, context)) {
       return false;
     }
 
@@ -1251,7 +1254,7 @@ void LogDelayReasonForCleanup(
                             reason);
 }
 
-#if BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 RenderProcessHostImpl::VideoDecoderFactoryCreationCB&
 GetVideoDecoderFactoryCreationCB() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
@@ -1276,7 +1279,7 @@ void InvokeVideoDecoderEventCB(RenderProcessHostImpl::VideoDecoderEvent event) {
     callback.Run(event);
   }
 }
-#endif  // BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#endif  // BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 
 #if !BUILDFLAG(IS_ANDROID)
 // Enables kUserVisible process priority. Otherwise when feature is disabled,
@@ -1435,7 +1438,7 @@ size_t GetOutermostMainFrameCountForFastShutdown(RenderProcessHost* process) {
         RenderFrameHostImpl* const outermost_rfh =
             static_cast<RenderFrameHostImpl*>(rfh)->GetOutermostMainFrame();
         if (outermost_rfh->lifecycle_state() ==
-            RenderFrameHostImpl::LifecycleStateImpl::kActive) {
+            RenderFrameHostLifecycleStateImpl::kActive) {
           outermost_main_frames.insert(outermost_rfh);
         }
       });
@@ -1515,6 +1518,15 @@ size_t RenderProcessHost::GetMaxRendererProcessCount() {
   // This has shown to have adversarial effects, so we fall back to desktop
   // behavior for desktop-like form factors.
   if (base::FeatureList::IsEnabled(features::kRendererProcessLimitOnAndroid)) {
+    if (base::SysInfo::HasLargeProcessCountSupport() &&
+        base::FeatureList::IsEnabled(
+            features::kHigherRendererProcessLimitOnAndroid)) {
+      size_t memory_mib = base::SysInfo::AmountOfTotalPhysicalMemory().InMiB();
+      // Arbitrary, 200 for a 16GiB machine is not implausible for actual
+      // workloads.
+      return std::max(memory_mib / 80,
+                      features::kRendererProcessLimitOnAndroidCount.Get());
+    }
     return features::kRendererProcessLimitOnAndroidCount.Get();
   } else {
     return std::numeric_limits<size_t>::max();
@@ -1581,15 +1593,23 @@ void RenderProcessHost::SetMaxRendererProcessCount(size_t count) {
 }
 
 // static
-int RenderProcessHost::GetCurrentRenderProcessCountForTesting() {
-  RenderProcessHost::iterator it = RenderProcessHost::AllHostsIterator();
+int RenderProcessHost::GetCurrentRenderProcessCountForTesting(
+    RenderProcessCountMode mode) {
   int count = 0;
-  while (!it.IsAtEnd()) {
+  for (RenderProcessHost::iterator it = RenderProcessHost::AllHostsIterator();
+       !it.IsAtEnd(); it.Advance()) {
     RenderProcessHost* host = it.GetCurrentValue();
-    if (host->IsInitializedAndNotDead() && !host->IsSpare()) {
-      count++;
+    if (!host->IsInitializedAndNotDead()) {
+      continue;
     }
-    it.Advance();
+    if (host->IsSpare()) {
+      continue;
+    }
+    if (mode == RenderProcessCountMode::kExcludePrerenderOnlyOrEmptyProcess &&
+        host->IsOnlyHostingPrerenderedFramesOrEmpty()) {
+      continue;
+    }
+    count++;
   }
   return count;
 }
@@ -1630,6 +1650,9 @@ RenderProcessHost* RenderProcessHostImpl::CreateRenderProcessHost(
     }
     if (site_instance->IsPdf()) {
       flags |= RenderProcessFlags::kPdf;
+    }
+    if (site_instance->IsPrivileged()) {
+      flags |= RenderProcessFlags::kPrivileged;
     }
     if (site_instance->AreV8OptimizationsDisabled()) {
       flags |= RenderProcessFlags::kV8OptimizationsDisabled;
@@ -1723,11 +1746,11 @@ RenderProcessHostImpl::RenderProcessHostImpl(
   TRACE_EVENT_BEGIN("shutdown", "Browser.RenderProcessHostImpl", tracing_track_,
                     ChromeTrackEvent::kRenderProcessHost, *this);
 
-#if BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
   video_decoder_trackers_.set_disconnect_handler(
       base::BindRepeating(&RenderProcessHostImpl::OnVideoDecoderDisconnected,
                           instance_weak_factory_.GetWeakPtr()));
-#endif  // BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#endif  // BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 
   widget_helper_ = new RenderWidgetHelper();
 
@@ -1750,11 +1773,13 @@ RenderProcessHostImpl::RenderProcessHostImpl(
 
   InitializeChannelProxy();
 
-  const int id = GetDeprecatedID();
+  const content::ChildProcessId id = GetID();
   const uint64_t tracing_id =
-      ChildProcessHostImpl::ChildProcessUniqueIdToTracingProcessId(id);
+      ChildProcessHostImpl::ChildProcessIdToTracingProcessId(id);
+  // TODO(crbug.com/379869738): Remove GetUnsafeValue.
   gpu_client_ = std::make_unique<viz::GpuClient>(
-      std::make_unique<BrowserGpuClientDelegate>(), id, tracing_id,
+      std::make_unique<BrowserGpuClientDelegate>(), id.GetUnsafeValue(),
+      tracing_id,
       /*enable_extra_handles_validation=*/false, GetUIThreadTaskRunner({}));
 }
 
@@ -1858,6 +1883,12 @@ RenderProcessHostImpl::~RenderProcessHostImpl() {
   // "Browser.RenderProcessHostImpl"
   TRACE_EVENT_END("shutdown", tracing_track_,
                   ChromeTrackEvent::kRenderProcessHost, *this);
+
+  ClearAllUserData();
+}
+
+bool RenderProcessHostImpl::IsMock() const {
+  return false;
 }
 
 bool RenderProcessHostImpl::Init() {
@@ -1919,8 +1950,9 @@ bool RenderProcessHostImpl::Init() {
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
-  int flags = renderer_prefix.empty() ? ChildProcessHost::CHILD_ALLOW_SELF
-                                      : ChildProcessHost::CHILD_NORMAL;
+  int flags = renderer_prefix.empty() ? (ChildProcessHost::CHILD_ALLOW_SELF |
+                                         ChildProcessHost::CHILD_RENDERER)
+                                      : ChildProcessHost::CHILD_RENDERER;
 #elif BUILDFLAG(IS_MAC)
   int flags = ChildProcessHost::CHILD_RENDERER;
 #else
@@ -1998,13 +2030,15 @@ bool RenderProcessHostImpl::Init() {
   CreateMessageFilters();
   RegisterMojoInterfaces();
   CreateMetricsAllocator();
+  CreateCrashMemoryMetricsBuffer();
 
   // Calculate the CPU performance tier, allowing for overrides.
   content::cpu_performance::Tier cpu_tier;
   if (std::optional<int> override =
           GetContentClient()->browser()->GetCpuPerformanceTierOverride(
               GetBrowserContext())) {
-    cpu_tier = content::cpu_performance::TierFromInt(*override);
+    cpu_tier = content::cpu_performance::TierFromInt(*override).value_or(
+        content::cpu_performance::Tier::kUnknown);
   } else {
     cpu_tier = content::cpu_performance::GetTier();
   }
@@ -2151,7 +2185,7 @@ bool RenderProcessHostImpl::Init() {
 
     // In single process mode, browser-side tracing and memory will cover the
     // whole process including renderers.
-    BackgroundTracingManagerImpl::ActivateForProcess(GetDeprecatedID(),
+    BackgroundTracingManagerImpl::ActivateForProcess(GetID(),
                                                      child_process_.get());
 
     fast_shutdown_started_ = false;
@@ -2212,16 +2246,12 @@ void RenderProcessHostImpl::InitializeChannelProxy() {
   // Bootstrap the IPC Channel.
   mojo::ScopedMessagePipeHandle bootstrap =
       mojo_invitation_.AttachMessagePipe(kLegacyIpcBootstrapAttachmentName);
-  std::unique_ptr<IPC::ChannelFactory> channel_factory =
-      IPC::ChannelFactory::CreateServerFactory(
-          std::move(bootstrap), io_task_runner,
-          base::SingleThreadTaskRunner::GetCurrentDefault());
 
   ResetChannelProxy();
 
   CHECK(!channel_, base::NotFatalUntil::M152);
   channel_ = IPC::ChannelProxy::Create(
-      std::move(channel_factory), this,
+      std::move(bootstrap), IPC::Channel::MODE_SERVER, this,
       /*ipc_task_runner=*/io_task_runner.get(),
       /*listener_task_runner=*/
       base::SingleThreadTaskRunner::GetCurrentDefault());
@@ -2298,7 +2328,7 @@ void RenderProcessHostImpl::CreateMessageFilters() {
   // TODO(crbug.com/40169214): Move this initialization out of
   // CreateMessageFilters().
   p2p_socket_dispatcher_host_ =
-      std::make_unique<P2PSocketDispatcherHost>(GetDeprecatedID());
+      std::make_unique<P2PSocketDispatcherHost>(GetID());
 #endif  // BUILDFLAG(IS_P2P_ENABLED)
 }
 
@@ -2344,17 +2374,9 @@ void RenderProcessHostImpl::BindIndexedDB(
     return;
   }
 
-  storage::BucketClientInfo client_info = bucket_context.GetBucketClientInfo();
-  auto state_checker =
-      IndexedDBClientStateCheckerFactory::InitializePendingRemote(client_info);
-  if (!state_checker) {
-    // The client is not in a valid state to use IndexedDB.
-    return;
-  }
-
   storage_partition_impl_->BindIndexedDB(
-      storage::BucketLocator::ForDefaultBucket(storage_key), client_info,
-      std::move(state_checker), std::move(receiver));
+      storage::BucketLocator::ForDefaultBucket(storage_key),
+      bucket_context.GetBucketClientInfo(), std::move(receiver));
 }
 
 void RenderProcessHostImpl::BindBucketManagerHost(
@@ -2366,7 +2388,8 @@ void RenderProcessHostImpl::BindBucketManagerHost(
       mojo::GetBadMessageCallback());
 }
 
-void RenderProcessHostImpl::ForceCrash() {
+void RenderProcessHostImpl::CrashHungProcess() {
+  shutdown_exit_code_ = RESULT_CODE_HUNG;
   child_process_->CrashHungProcess();
 }
 
@@ -2407,7 +2430,7 @@ void RenderProcessHostImpl::BindFileBackedBlobFactory(
   if (!file_backed_blob_factory_) {
     file_backed_blob_factory_ =
         std::make_unique<FileBackedBlobFactoryWorkerImpl>(browser_context_,
-                                                          GetDeprecatedID());
+                                                          GetID());
   }
   file_backed_blob_factory_->BindReceiver(std::move(receiver), origin.GetURL());
 }
@@ -2442,6 +2465,7 @@ void RenderProcessHostImpl::BindRestrictedCookieManagerForServiceWorker(
       network::mojom::RestrictedCookieManagerRole::SCRIPT, storage_key.origin(),
       storage_key.ToPartialNetIsolationInfo(),
       /*is_service_worker=*/true, GetDeprecatedID(), IPC::mojom::kRoutingIdNone,
+      /*prefer_bound_cookie_context=*/false,
       /*cookie_setting_overrides=*/net::CookieSettingOverrides(),
       /*devtools_cookie_setting_overrides=*/net::CookieSettingOverrides(),
       std::move(receiver),
@@ -2548,7 +2572,7 @@ void RenderProcessHostImpl::SetBatterySaverMode(
   child_process_->SetBatterySaverMode(battery_saver_mode_enabled);
 }
 
-#if BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 void RenderProcessHostImpl::CreateOOPVideoDecoder(
     mojo::PendingReceiver<media::mojom::VideoDecoder> receiver) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
@@ -2556,17 +2580,15 @@ void RenderProcessHostImpl::CreateOOPVideoDecoder(
     auto creation_cb = GetVideoDecoderFactoryCreationCB();
     if (creation_cb.is_null()) {
       mojo::PendingRemote<viz::mojom::Gpu> gpu_remote;
-      if (base::FeatureList::IsEnabled(media::kUseSharedImageInOOPVDProcess)) {
-        if (!oop_video_decoder_gpu_client_) {
-          mojo::PendingReceiver<viz::mojom::Gpu> gpu_receiver =
-              gpu_remote.InitWithNewPipeAndPassReceiver();
-          oop_video_decoder_gpu_client_ = content::CreateGpuClient(
-              std::move(gpu_receiver),
-              /*enable_extra_handles_validation=*/true);
-        } else {
-          oop_video_decoder_gpu_client_->Add(
-              gpu_remote.InitWithNewPipeAndPassReceiver());
-        }
+      if (!oop_video_decoder_gpu_client_) {
+        mojo::PendingReceiver<viz::mojom::Gpu> gpu_receiver =
+            gpu_remote.InitWithNewPipeAndPassReceiver();
+        oop_video_decoder_gpu_client_ =
+            content::CreateGpuClient(std::move(gpu_receiver),
+                                     /*enable_extra_handles_validation=*/true);
+      } else {
+        oop_video_decoder_gpu_client_->Add(
+            gpu_remote.InitWithNewPipeAndPassReceiver());
       }
       LaunchOOPVideoDecoderFactory(
           video_decoder_factory_remote_.BindNewPipeAndPassReceiver(),
@@ -2652,7 +2674,7 @@ void RenderProcessHostImpl::SetVideoDecoderEventCBForTesting(
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
   GetVideoDecoderEventCB() = callback;
 }
-#endif  // BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#endif  // BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 
 base::ScopedClosureRunner RenderProcessHostImpl::DelayProcessShutdown(
     const base::TimeDelta& subframe_shutdown_timeout,
@@ -2825,21 +2847,21 @@ void RenderProcessHostImpl::BindAecDumpManager(
 }
 
 void RenderProcessHostImpl::CreateOneShotSyncService(
-    const url::Origin& origin,
+    const blink::StorageKey& storage_key,
     mojo::PendingReceiver<blink::mojom::OneShotBackgroundSyncService>
         receiver) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
   storage_partition_impl_->GetBackgroundSyncContext()->CreateOneShotSyncService(
-      origin, this, std::move(receiver));
+      storage_key, this, std::move(receiver));
 }
 
 void RenderProcessHostImpl::CreatePeriodicSyncService(
-    const url::Origin& origin,
+    const blink::StorageKey& storage_key,
     mojo::PendingReceiver<blink::mojom::PeriodicBackgroundSyncService>
         receiver) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
   storage_partition_impl_->GetBackgroundSyncContext()
-      ->CreatePeriodicSyncService(origin, this, std::move(receiver));
+      ->CreatePeriodicSyncService(storage_key, this, std::move(receiver));
 }
 
 void RenderProcessHostImpl::BindPushMessaging(
@@ -3080,7 +3102,7 @@ void RenderProcessHostImpl::ForEachRenderFrameHost(
     // Speculative RFHs are not exposed to //content embedders, so we have to
     // explicitly check them here to avoid leaks.
     if (rfh->lifecycle_state() ==
-        RenderFrameHostImpl::LifecycleStateImpl::kSpeculative) {
+        RenderFrameHostLifecycleStateImpl::kSpeculative) {
       continue;
     }
     on_render_frame_host(rfh);
@@ -3196,11 +3218,11 @@ bool RenderProcessHostImpl::MayReuseHost() {
 }
 
 bool RenderProcessHostImpl::IsUnused() {
-  return is_unused_;
+  return GetProcessLock().is_unused();
 }
 
 void RenderProcessHostImpl::SetIsUsed() {
-  is_unused_ = false;
+  ChildProcessSecurityPolicyImpl::GetInstance()->SetProcessIsUsed(GetID());
 }
 
 void RenderProcessHostImpl::AddRoute(int32_t routing_id,
@@ -3306,6 +3328,8 @@ void RenderProcessHostImpl::ShutdownForBadMessage(
 void RenderProcessHostImpl::UpdateClientPriority(
     RenderProcessHostPriorityClient* client) {
   CHECK(client, base::NotFatalUntil::M152);
+  // CHECK-exclusion: This DCHECK has non-negligible performance impact in
+  // production and better to not convert to a CHECK.
   DCHECK_EQ(1u, priority_clients_.count(client));
   UpdateProcessPriorityInputs();
 }
@@ -3542,7 +3566,7 @@ bool RenderProcessHostImpl::IsSpareProcessKeptAtAllTimes() {
   // ensure that devices with exactly 1GB of RAM won't get included because of
   // inaccuracies or off-by-one errors.
   if (base::SysInfo::AmountOfTotalPhysicalMemory() <=
-      base::MiBU(base::saturated_cast<uint64_t>(
+      base::MiB(base::saturated_cast<uint64_t>(
           features::kAndroidSpareRendererMemoryThreshold.Get()))) {
     return false;
   }
@@ -3588,7 +3612,7 @@ void RenderProcessHostImpl::SetProcessLock(
   TRACE_EVENT_BEGIN("shutdown", "Lock process", tracing_track_,
                     ChromeTrackEvent::kRenderProcessHost, *this);
   ChildProcessSecurityPolicyImpl::GetInstance()->LockProcess(
-      isolation_context, GetID(), !IsUnused(), process_lock);
+      isolation_context, GetID(), process_lock);
 
   // Note that SetProcessLock is only called on ProcessLock state transitions.
   // (e.g. invalid -> allows_any_site and allows_any_site -> locked_to_site).
@@ -3647,6 +3671,15 @@ void RenderProcessHostImpl::NotifyRendererOfLockedStateUpdate() {
 
 bool RenderProcessHostImpl::IsForGuestsOnly() {
   return !!(flags_ & RenderProcessFlags::kForGuestsOnly);
+}
+
+bool RenderProcessHostImpl::IsPrivileged() {
+  // The flag is set at process creation (before the process lock is applied),
+  // so that this returns true even before LockProcessIfNeeded() runs. The lock
+  // is also checked as a fallback for processes that become privileged without
+  // going through CreateRenderProcessHost() (e.g. in tests).
+  return !!(flags_ & RenderProcessFlags::kPrivileged) ||
+         GetProcessLock().is_privileged();
 }
 
 bool RenderProcessHostImpl::IsForTopChromeWebUI() const {
@@ -3847,6 +3880,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
       sandbox::policy::switches::kEnableSandboxLogging,
 #endif
       switches::kAllowCommandLinePlugins,
+      switches::kAllowFileAccessFromFiles,
       switches::kAllowLoopbackInPeerConnection,
       switches::kAudioBufferSize,
       switches::kAutoplayPolicy,
@@ -3880,6 +3914,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
       switches::kEnableExperimentalAccessibilityLabelsDebugging,
       switches::kEnableExperimentalWebPlatformFeatures,
       switches::kEnableBlinkTestFeatures,
+      switches::kExposeInternalsForTesting,
       switches::kEnableGPUClientLogging,
       switches::kEnableGpuClientTracing,
       switches::kEnableGpuMemoryBufferVideoFrames,
@@ -3941,6 +3976,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
       switches::kWebSettingsForTesting,
       // Please keep these in alphabetical order.
       blink::switches::kAllowPreCommitInput,
+      blink::switches::kAsyncTouchMoveThrottleTimeMs,
       blink::switches::kDisableBackForwardCacheForWebSockets,
       blink::switches::kBlinkSettings,
       blink::switches::kDarkModeSettings,
@@ -4111,6 +4147,18 @@ RenderProcessHostImpl::GetUnresponsiveDocumentJavascriptCallStack() const {
 const blink::LocalFrameToken&
 RenderProcessHostImpl::GetUnresponsiveDocumentToken() const {
   return unresponsive_document_token_;
+}
+
+std::optional<blink::OomInterventionMetrics>
+RenderProcessHostImpl::GetCrashMemoryMetrics() const {
+  if (!crash_memory_metrics_mapping_.IsValid()) {
+    return std::nullopt;
+  }
+  blink::OomInterventionMetrics memory_metrics;
+  base::subtle::RelaxedAtomicWriteMemcpy(
+      base::byte_span_from_ref(memory_metrics),
+      crash_memory_metrics_mapping_.GetMemoryAsSpan<uint8_t>());
+  return memory_metrics;
 }
 
 void RenderProcessHostImpl::SetUnresponsiveDocumentJSCallStackAndToken(
@@ -4329,13 +4377,6 @@ void RenderProcessHostImpl::OnChannelError() {
   ProcessDied(info);
 }
 
-void RenderProcessHostImpl::OnBadMessageReceived() {
-  // Message de-serialization failed. We consider this a capital crime. Kill
-  // the renderer if we have one.
-  LOG(ERROR) << "bad message, terminating renderer.";
-  bad_message::ReceivedBadMessage(this,
-                                  bad_message::RPH_DESERIALIZATION_FAILED);
-}
 
 BrowserContext* RenderProcessHostImpl::GetBrowserContext() {
   return browser_context_;
@@ -4677,15 +4718,15 @@ void RenderProcessHostImpl::RemovePendingView() {
 
 void RenderProcessHostImpl::AddPriorityClient(
     RenderProcessHostPriorityClient* priority_client) {
-  DCHECK(!priority_clients_.contains(priority_client));
-  priority_clients_.insert(priority_client);
+  const auto [_, inserted] = priority_clients_.insert(priority_client);
+  CHECK(inserted, base::NotFatalUntil::M155);
   UpdateProcessPriorityInputs();
 }
 
 void RenderProcessHostImpl::RemovePriorityClient(
     RenderProcessHostPriorityClient* priority_client) {
-  CHECK(priority_clients_.contains(priority_client), base::NotFatalUntil::M152);
-  priority_clients_.erase(priority_client);
+  const size_t count = priority_clients_.erase(priority_client);
+  CHECK_NE(count, 0u, base::NotFatalUntil::M152);
   UpdateProcessPriorityInputs();
 }
 
@@ -4771,11 +4812,6 @@ bool RenderProcessHostImpl::FastShutdownStarted() {
 }
 
 // static
-void RenderProcessHostImpl::RegisterHost(int host_id, RenderProcessHost* host) {
-  RenderProcessHostImpl::RegisterHost(ChildProcessId(host_id), host);
-}
-
-// static
 void RenderProcessHostImpl::RegisterHost(ChildProcessId host_id,
                                          RenderProcessHost* host) {
   TRACE_EVENT(
@@ -4786,11 +4822,6 @@ void RenderProcessHostImpl::RegisterHost(ChildProcessId host_id,
             host_id.GetUnsafeValue());
       });
   GetAllHosts().AddWithID(host, host_id);
-}
-
-// static
-void RenderProcessHostImpl::UnregisterHost(int host_id) {
-  return UnregisterHost(ChildProcessId(host_id));
 }
 
 // static
@@ -4945,6 +4976,15 @@ bool RenderProcessHostImpl::IsSuitableHost(
   // PDF and non-PDF content cannot share processes.
   if (host->IsPdf() != site_info.is_pdf())
     return false;
+
+  // Privileged and non-privileged content cannot share processes. This also
+  // ensures a privileged SiteInstance always gets a freshly created process
+  // (which carries the kPrivileged flag) rather than reusing a spare or
+  // existing process.
+  if (host->IsPrivileged() !=
+      site_info.embedder_isolation_info().is_privileged()) {
+    return false;
+  }
 
   ProcessLock process_lock = host->GetProcessLock();
 
@@ -5575,13 +5615,30 @@ void RenderProcessHostImpl::CreateMetricsAllocator() {
   CHECK(shared_memory_config.has_value());
 
   // Create the shared memory region and allocator.
+  // TODO(crbug.com/379869738): Remove GetUnsafeValue.
   auto shared_memory = base::HistogramSharedMemory::Create(
-      GetDeprecatedID(), shared_memory_config.value());
+      GetID().GetUnsafeValue(), shared_memory_config.value());
   if (shared_memory.has_value()) {
     metrics_memory_region_ =
         MakeRefCounted<base::RefCountedData<base::UnsafeSharedMemoryRegion>>(
             std::move(shared_memory->region));
     metrics_allocator_ = std::move(shared_memory->allocator);
+  }
+}
+
+void RenderProcessHostImpl::CreateCrashMemoryMetricsBuffer() {
+  base::UnsafeSharedMemoryRegion shared_metrics_buffer =
+      base::UnsafeSharedMemoryRegion::Create(
+          sizeof(blink::OomInterventionMetrics));
+  if (shared_metrics_buffer.IsValid()) {
+    crash_memory_metrics_mapping_ = shared_metrics_buffer.Map();
+    if (crash_memory_metrics_mapping_.IsValid()) {
+      std::ranges::fill(
+          crash_memory_metrics_mapping_.GetMemoryAsSpan<uint8_t>(), 0);
+      mojo::Remote<blink::mojom::CrashMemoryMetricsReporter> reporter;
+      BindReceiver(reporter.BindNewPipeAndPassReceiver());
+      reporter->SetSharedMemory(shared_metrics_buffer.Duplicate());
+    }
   }
 }
 
@@ -5742,9 +5799,9 @@ void RenderProcessHostImpl::ResetIPC() {
   coordinator_connector_receiver_.reset();
   tracing_registration_.reset();
 
-#if BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
   ResetVideoDecoderFactory();
-#endif  // BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
+#endif  // BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 
   // Destroy all embedded CompositorFrameSinks.
   embedded_frame_sink_provider_.reset();
@@ -6011,14 +6068,7 @@ void RenderProcessHostImpl::UpdateProcessPriority() {
         process_priority == base::Process::Priority::kUserVisible) {
       process_priority = base::Process::Priority::kUserBlocking;
     }
-#if BUILDFLAG(IS_MAC)
-    if (base::FeatureList::IsEnabled(
-            features::kMacAllowBackgroundingRenderProcesses)) {
-      child_process_launcher_->SetProcessPriority(process_priority);
-    }
-#else   // !BUILDFLAG(IS_MAC)
     child_process_launcher_->SetProcessPriority(process_priority);
-#endif  // BUILDFLAG(IS_MAC)
 #endif  // BUILDFLAG(IS_ANDROID)
   }
 
@@ -6203,10 +6253,12 @@ void RenderProcessHostImpl::OnProcessLaunched() {
   aec_dump_manager_.set_pid(GetProcess().Pid());
   aec_dump_manager_.AutoStart();
 
-  tracing_registration_ = TracingServiceController::Get().RegisterClient(
-      GetProcess().Pid(),
-      base::BindRepeating(&RenderProcessHostImpl::BindTracedProcess,
-                          instance_weak_factory_.GetWeakPtr()));
+  if (!run_renderer_in_process()) {
+    tracing_registration_ = TracingServiceController::Get().RegisterClient(
+        GetProcess().Pid(),
+        base::BindRepeating(&RenderProcessHostImpl::BindTracedProcess,
+                            instance_weak_factory_.GetWeakPtr()));
+  }
 
 #if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_ANDROID)
   system_tracing_service_ = std::make_unique<tracing::SystemTracingService>();
@@ -6236,14 +6288,6 @@ void RenderProcessHostImpl::OnProcessLaunchFailed(int error_code) {
 }
 
 #if BUILDFLAG(IS_ANDROID)
-bool RenderProcessHostImpl::CanUseWarmUpConnection() {
-  // TODO(crbug.com/455620851): Remove the function after finishing the
-  // holdback experiment.
-  return base::FeatureList::IsEnabled(
-             features::kSpareRendererUseWarmupConnection) ||
-         !HasSpareRendererPriority();
-}
-
 bool RenderProcessHostImpl::HasSpareRendererPriority() {
   return spare_renderer_priority_status_ !=
          SpareRendererPriorityStatus::kNormal;

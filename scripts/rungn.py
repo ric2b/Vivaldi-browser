@@ -169,7 +169,16 @@ if args.refresh or args.bootstrap or not os.access(gn_path, os.F_OK):
 
   if full_bootstrap:
     def do_full_bootstrap():
+      gen_env = bootstrap_env
       extra_bootstrap_args = []
+
+      if is_linux:
+          import build_linux_gn
+
+          env_vars, extra_args = build_linux_gn.build_cxx_libs(gn_workdir)
+          gen_env.update(env_vars)
+          extra_bootstrap_args += extra_args
+
       if os.access(os.path.join(sourcedir, "thirdparty", "gn", "src", "last_commit_position.h"), os.F_OK):
         extra_bootstrap_args.append("--no-last-commit-position")
       if is_windows:

@@ -280,15 +280,6 @@
       "chrome://lock-reauth/*",
       "chrome://skills/*"
     ]
-  }, {
-    "internal": true,
-    "channel": "stable",
-    "contexts": [
-      "webui_untrusted"
-    ],
-    "matches": [
-      "chrome-untrusted://lens/*"
-    ]
   }],
   "chromeWebViewInternal": [{
     "internal": true,
@@ -302,15 +293,6 @@
     // to the specified set of URLs, so this could even be <all_urls>. Just to
     // be extra-cautious, we restrict to the chrome scheme.
     "matches": [ "chrome://*/*" ]
-  }, {
-    "internal": true,
-    "channel": "stable",
-    "contexts": [
-      "webui_untrusted"
-    ],
-    "matches": [
-      "chrome-untrusted://lens/*"
-    ]
   }, {
     // This feature is used by the Controlled Frame API and is specifically
     // enabled by //chrome.
@@ -332,21 +314,12 @@
     "dependencies": ["manifest:commands"],
     "contexts": ["privileged_extension"]
   },
-  "contentSettings": [{
+  "contentSettings": {
     "dependencies": ["permission:contentSettings"],
     "contexts": [
       "privileged_extension"
-    ],
-    "default_parent": true
-  },{
-    "channel": "stable",
-    "contexts": [
-      "webui_untrusted"
-    ],
-    "matches": [
-      "chrome-untrusted://boca-app/*"
     ]
-  }],
+  },
   "contentSettings.clipboard": {
     "feature_flag": "ApiContentSettingsClipboard"
   },
@@ -498,10 +471,17 @@
   "enterprise.reportingPrivate.onDataMaskingRulesTriggered": {
     "feature_flag": "ApiEnterpriseReportingPrivateOnDataMaskingRulesTriggered"
   },
+  "enterprise.reportingPrivate.reportForceSaveToCloudEventHandled": {
+    "feature_flag": "ApiEnterpriseReportingPrivateReportForceSaveToCloudEventHandled"
+  },
   "proxyOverrideRulesPrivate": {
     "dependencies": ["permission:proxyOverrideRulesPrivate"],
     "contexts": ["privileged_extension"],
     "feature_flag": "ApiProxyOverrideRulesPrivate"
+  },
+  "enterprise.webrtc": {
+    "dependencies": ["permission:enterprise.webrtc"],
+    "contexts": ["privileged_extension"]
   },
   "experimental.devtools.audits": {
     "nocompile": true,
@@ -610,54 +590,6 @@
     "contexts": ["privileged_extension"],
     "disallow_for_service_workers": true
   },
-  "fileManagerPrivate": [{
-    "dependencies": ["permission:fileManagerPrivate"],
-    "contexts": ["privileged_extension"]
-  }, {
-    "channel": "stable",
-    "contexts": ["webui"],
-    "matches": [
-      "chrome://file-manager/*",
-      "chrome://webui-test/*"
-    ]
-  }],
-  "fileManagerPrivateInternal": [{
-    "internal": true,
-    "dependencies": ["permission:fileManagerPrivate"],
-    "contexts": ["privileged_extension"]
-  }, {
-    "internal": true,
-    "channel": "stable",
-    "contexts": ["webui"],
-    "matches": [
-      "chrome://file-manager/*",
-      "chrome://webui-test/*"
-    ]
-  }],
-  "fileSystemProvider": [{
-    "dependencies": ["permission:fileSystemProvider"],
-    "contexts": ["privileged_extension"]
-  }, {
-    "channel": "stable",
-    "contexts": ["webui_untrusted"],
-    "matches": [
-      "chrome-untrusted://terminal/*"
-    ],
-    "platforms": ["chromeos"]
-  }],
-  "fileSystemProviderInternal": [{
-    "internal": true,
-    "dependencies": ["permission:fileSystemProvider"],
-    "contexts": ["privileged_extension"]
-  }, {
-    "internal": true,
-    "channel": "stable",
-    "contexts": ["webui_untrusted"],
-    "matches": [
-      "chrome-untrusted://terminal/*"
-    ],
-    "platforms": ["chromeos"]
-  }],
   "fontSettings": {
     "dependencies": ["permission:fontSettings"],
     "contexts": ["privileged_extension"]
@@ -695,15 +627,17 @@
     "contexts": ["privileged_extension"],
     "platforms": ["chromeos"]
   },
-  "inputMethodPrivate": [{
-    "dependencies": ["permission:inputMethodPrivate"],
+  "instanceID": {
+    "dependencies": ["permission:gcm"],
     "contexts": ["privileged_extension"]
+  },
+  "languageSettingsPrivate": [{
+    "dependencies": ["permission:languageSettingsPrivate"],
+    "contexts": ["privileged_extension"],
+    "default_parent": true
   }, {
     "channel": "stable",
     "contexts": ["webui"],
-    "allowlist": [
-      "A414F2F4543AC9C68DDF663D0A459E6053E3373C" // Vivaldi
-    ],
     "matches": [
       // TODO(maybelle): Audit and remove chrome://settings or
       // chrome://os-settings as appropriate
@@ -711,28 +645,41 @@
       "chrome://settings/*"
     ]
   }],
-  "instanceID": {
-    "dependencies": ["permission:gcm"],
-    "contexts": ["privileged_extension"]
-  },
-  "languageSettingsPrivate": [{
-    "dependencies": ["permission:languageSettingsPrivate"],
+  // chrome-untrusted://lens-overlay only needs getLanguageList and
+  // getTranslateTargetLanguage; grant them individually instead of the whole
+  // namespace (crbug.com/561921279).
+  "languageSettingsPrivate.getLanguageList": [{
     "contexts": ["privileged_extension"]
   }, {
     "channel": "stable",
     "contexts": ["webui"],
+    "dependencies": [],
     "matches": [
-      // TODO(maybelle): Audit and remove chrome://settings or
-      // chrome://os-settings as appropriate
       "chrome://os-settings/*",
       "chrome://settings/*"
     ]
-  },
-  {
+  }, {
     "channel": "stable",
-    "contexts": [
-      "webui_untrusted"
-    ],
+    "contexts": ["webui_untrusted"],
+    "dependencies": [],
+    "matches": [
+      "chrome-untrusted://lens-overlay/*"
+    ]
+  }],
+  "languageSettingsPrivate.getTranslateTargetLanguage": [{
+    "contexts": ["privileged_extension"]
+  }, {
+    "channel": "stable",
+    "contexts": ["webui"],
+    "dependencies": [],
+    "matches": [
+      "chrome://os-settings/*",
+      "chrome://settings/*"
+    ]
+  }, {
+    "channel": "stable",
+    "contexts": ["webui_untrusted"],
+    "dependencies": [],
     "matches": [
       "chrome-untrusted://lens-overlay/*"
     ]
@@ -845,22 +792,6 @@
       "A414F2F4543AC9C68DDF663D0A459E6053E3373C"          // Vivaldi
     ]
   }],
-  "permissions": {
-    "channel": "stable",
-    "extension_types": [
-      "extension",
-      "legacy_packaged_app",
-      "platform_app",
-      "chromeos_system_extension"
-    ],
-    "contexts": ["privileged_extension"]
-  },
-  "permissions.addHostAccessRequest": {
-    "min_manifest_version": 3
-  },
-  "permissions.removeHostAccessRequest": {
-    "min_manifest_version": 3
-  },
   "platformKeys": {
     "dependencies": ["permission:platformKeys"],
     "contexts": ["privileged_extension"]
@@ -957,10 +888,6 @@
     "dependencies": ["permission:smartCardProviderPrivate"],
     "contexts": ["privileged_extension"]
   },
-  "speechRecognitionPrivate": {
-    "dependencies": ["permission:speechRecognitionPrivate"],
-    "contexts": ["privileged_extension"]
-  },
   "systemLog": {
     "dependencies": ["permission:systemLog"],
     "contexts": ["privileged_extension"]
@@ -1011,6 +938,12 @@
       "A414F2F4543AC9C68DDF663D0A459E6053E3373C" // Vivaldi
     ]
   }],
+  "tabs.createSplit": {
+    "feature_flag": "ApiTabsSplitView"
+  },
+  "tabs.unsplit": {
+    "feature_flag": "ApiTabsSplitView"
+  },
   "tabs.executeScript": {
     "max_manifest_version": 2
   },

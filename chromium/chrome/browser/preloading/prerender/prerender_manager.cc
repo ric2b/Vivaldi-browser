@@ -15,6 +15,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/after_startup_task_utils.h"
 #include "chrome/browser/browser_features.h"
+#include "chrome/browser/chrome_content_browser_client.h"
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/page_load_metrics/chrome_initiator_location.h"
 #include "chrome/browser/preloading/chrome_preloading.h"
@@ -23,13 +24,12 @@
 #include "chrome/browser/preloading/prefetch/search_prefetch/search_prefetch_service_factory.h"
 #include "chrome/browser/preloading/preloading_features.h"
 #include "chrome/browser/preloading/prerender/prerender_utils.h"
-#include "chrome/browser/preloading/prerender/search_prewarm_progress_service.h"
-#include "chrome/browser/preloading/prerender/search_prewarm_progress_service_factory.h"
+#include "chrome/browser/preloading/prerender/search_preload_progress_service.h"
+#include "chrome/browser/preloading/prerender/search_preload_progress_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "components/omnibox/browser/autocomplete_match.h"
-#include "components/page_load_metrics/browser/navigation_handle_user_data.h"
-#include "components/page_load_metrics/google/browser/prerender_prewarm_navigation_data.h"
+#include "components/page_load_metrics/google/browser/search_preload_process_data.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_thread.h"
@@ -41,17 +41,20 @@
 #include "content/public/browser/preloading.h"
 #include "content/public/browser/preloading_data.h"
 #include "content/public/browser/prerender_handle.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/replaced_navigation_entry_data.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/content_features.h"
 #include "net/base/url_util.h"
 #include "net/http/http_response_headers.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #endif
 
@@ -315,7 +318,7 @@ bool PrerenderManager::MaybeStartPrewarmSearchResult() {
       search_prewarm_handle_->IsWaitingForResponseHeaders()) {
     auto* profile =
         Profile::FromBrowserContext(web_contents()->GetBrowserContext());
-    auto* service = SearchPrewarmProgressServiceFactory::GetForProfile(profile);
+    auto* service = SearchPreloadProgressServiceFactory::GetForProfile(profile);
     if (service) {
       service->OnSearchPrewarmStarted(
           search_prewarm_handle_->GetPrerenderHostId());
@@ -330,13 +333,12 @@ bool PrerenderManager::MaybeStartPrewarmSearchResult() {
 void PrerenderManager::NotifySearchPrewarmFinished(
     content::PrerenderLifecycleStatus result) {
   CHECK(is_search_prewarm_ongoing_);
+  CHECK(search_prewarm_handle_);
   is_search_prewarm_ongoing_ = false;
-  if (search_prewarm_handle_) {
-    search_prewarm_handle_->RemoveObserver(this);
-  }
+  search_prewarm_handle_->RemoveObserver(this);
   auto* profile =
       Profile::FromBrowserContext(web_contents()->GetBrowserContext());
-  auto* service = SearchPrewarmProgressServiceFactory::GetForProfile(profile);
+  auto* service = SearchPreloadProgressServiceFactory::GetForProfile(profile);
   if (service) {
     service->OnSearchPrewarmFinished(
         search_prewarm_handle_->GetPrerenderHostId(), result);
@@ -521,7 +523,7 @@ PrerenderManager::PrewarmDecision PrerenderManager::ShouldPrewarm(
       !AfterStartupTaskUtils::IsBrowserStartupComplete()) {
     return PrewarmDecision::kDisabledOnStartup;
   }
-  auto* service = SearchPrewarmProgressServiceFactory::GetForProfile(
+  auto* service = SearchPreloadProgressServiceFactory::GetForProfile(
       Profile::FromBrowserContext(web_contents()->GetBrowserContext()));
   if (service && service->ShouldBlockPrewarm()) {
     return PrewarmDecision::kDisabledByBlackout;
@@ -539,8 +541,8 @@ PrerenderManager::PrewarmDecision PrerenderManager::ShouldPrewarm(
     // is implemented in the CDP.
     return PrewarmDecision::kDebuggerAttached;
   }
-  prewarm_url =
-      prewarm_url_for_testing_.value_or(GURL(features::kPrewarmUrl.Get()));
+  prewarm_url = prewarm_url_for_testing_.value_or(
+      ChromeContentBrowserClient::GetPrewarmUrl());
   if (!prewarm_url.is_valid()) {
     // A valid URL would not be provided if the feature is enabled from
     // chrome://flags, or arbitrary command line options.
@@ -600,14 +602,17 @@ bool PrerenderManager::IsPrewarmValid() {
 
 void PrerenderManager::OnSearchPrewarmPrerenderNavigationHandle(
     content::NavigationHandle& navigation_handle) {
-  // Set the PrerenderPrewarmNavigationData for the navigation. This is used to
-  // determine if a navigation is a DSE prewarm navigation, and if the
-  // navigation happened after a DSE prewarm. Note that `prerender_host_reused`
-  // is set to false here because this is a new navigation and we are not
-  // certain if this is a prerender navigation or not yet.
-  page_load_metrics::PrerenderPrewarmNavigationData::GetOrCreate(
-      &navigation_handle,
-      /*prewarm_committed=*/true);
+  // `StartingSiteInstance` provides the SiteInstance allocated for the
+  // prerender host's initial frame tree. Tagging `SearchPreloadProcessData`
+  // here ensures this renderer process is tracked as hosting the prewarmed
+  // content.
+  content::RenderProcessHost* rph =
+      navigation_handle.GetStartingSiteInstance()
+          ? navigation_handle.GetStartingSiteInstance()->GetProcess()
+          : nullptr;
+  if (rph) {
+    page_load_metrics::SearchPreloadProcessData::GetOrCreate(rph);
+  }
 }
 
 PrerenderManager::PrerenderManager(content::WebContents* web_contents)

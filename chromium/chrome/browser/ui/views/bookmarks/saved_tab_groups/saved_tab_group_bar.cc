@@ -15,13 +15,12 @@
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils_desktop.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
-#include "chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.h"
+#include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_metrics.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -29,7 +28,6 @@
 #include "chrome/browser/ui/views/bookmarks/saved_tab_groups/saved_tab_group_button.h"
 #include "chrome/browser/ui/views/bookmarks/saved_tab_groups/saved_tab_group_drag_data.h"
 #include "chrome/browser/ui/views/bookmarks/saved_tab_groups/saved_tab_group_overflow_button.h"
-#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "components/saved_tab_groups/public/features.h"
@@ -387,7 +385,7 @@ void SavedTabGroupBar::AddTabGroupButton(const SavedTabGroup& group,
           base::BindRepeating(&SavedTabGroupBar::OnTabGroupButtonPressed,
                               weak_ptr_factory_.GetWeakPtr(),
                               group.saved_guid()),
-          browser_->GetBrowserForMigrationOnly(), animations_enabled_),
+          browser_, animations_enabled_),
       clamped_index);
   view->SetProperty(views::kMarginsKey, gfx::Insets::VH(kButtonPadding, 0));
   if (group.saved_tabs().size() == 0) {
@@ -409,8 +407,7 @@ void SavedTabGroupBar::ShowEverythingMenuInternal() {
   }
 
   everything_menu_ = std::make_unique<STGEverythingMenu>(
-      everything_menu_button_->button_controller(),
-      browser_->GetBrowserForMigrationOnly(),
+      everything_menu_button_->button_controller(), browser_,
       STGEverythingMenu::MenuContext::kSavedTabGroupBar);
 
   everything_menu_->RunMenu();
@@ -543,8 +540,7 @@ void SavedTabGroupBar::OnTabGroupButtonPressed(const base::Uuid& id,
     base::RecordAction(
         base::UserMetricsAction("TabGroups_SavedTabGroups_Opened"));
     tab_groups::SavedTabGroupUtils::OpenSavedTabGroup(
-        browser_->GetBrowserForMigrationOnly(), group->saved_guid(),
-        OpeningSource::kOpenedFromRevisitUi);
+        browser_, group->saved_guid(), OpeningSource::kOpenedFromRevisitUi);
 
     if (will_open_shared_group) {
       saved_tab_groups::metrics::RecordSharedTabGroupRecallType(

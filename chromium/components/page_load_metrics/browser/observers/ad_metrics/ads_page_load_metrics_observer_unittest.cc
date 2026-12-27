@@ -198,9 +198,9 @@ class ResourceLoadingCancellingThrottle
     // Load a resource for the main frame before it commits.
     std::vector<mojom::ResourceDataUpdatePtr> resources;
     mojom::ResourceDataUpdatePtr resource = mojom::ResourceDataUpdate::New();
-    resource->received_data_length = base::KiBU(10);
-    resource->delta_bytes = base::KiBU(10);
-    resource->encoded_body_length = base::KiBU(10);
+    resource->received_data_length = base::KiB(10);
+    resource->delta_bytes = base::KiB(10);
+    resource->encoded_body_length = base::KiB(10);
     resource->cache_type = mojom::CacheType::kNotCached;
     resource->is_complete = true;
     resource->is_primary_frame_resource = true;
@@ -488,14 +488,14 @@ class AdsPageLoadMetricsObserverTest
         web_contents(), this,
         base::BindRepeating(&AdsPageLoadMetricsObserverTest::RegisterObservers,
                             base::Unretained(this)));
-    ConfigureAsSubresourceFilterOnlyURL(GURL(kAdUrl));
+    ConfigureAsBetterAdsURL(GURL(kAdUrl));
 
     // Run all sites in dry run mode, so that AdTagging works as expected. In
     // browser environments, all sites activate with dry run by default.
     scoped_configuration().ResetConfiguration(subresource_filter::Configuration(
         subresource_filter::mojom::ActivationLevel::kDryRun,
         subresource_filter::ActivationScope::ALL_SITES,
-        subresource_filter::ActivationList::SUBRESOURCE_FILTER));
+        subresource_filter::ActivationList::BETTER_ADS));
   }
 
   // Returns the final RenderFrameHost after navigation commits.
@@ -673,7 +673,7 @@ class AdsPageLoadMetricsObserverTest
 
       // Load bytes in frame.
       ResourceDataUpdate(current_frame, ResourceCached::kNotCached,
-                         base::KiBU(10));
+                         base::KiB(10));
     }
 
     // In order to test that |creative_origin_status_| in FrameTreeData is
@@ -738,7 +738,7 @@ class AdsPageLoadMetricsObserverTest
 
       // Load bytes in frame.
       ResourceDataUpdate(current_frame, ResourceCached::kNotCached,
-                         base::KiBU(10));
+                         base::KiB(10));
     }
 
     // Create a vector of indices to easily ensure frames are processed in
@@ -930,9 +930,9 @@ TEST_P(AdsPageLoadMetricsObserverTest, PageWithNoAds) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
   RenderFrameHost* frame1 = CreateAndNavigateSubFrame(kNonAdUrl, main_frame);
   RenderFrameHost* frame2 = CreateAndNavigateSubFrame(kNonAdUrl, main_frame);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(frame1, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(frame2, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(frame1, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(frame2, ResourceCached::kNotCached, base::KiB(10));
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
@@ -940,7 +940,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, PageWithNoAds) {
   TestHistograms(histogram_tester(), test_ukm_recorder(),
                  std::vector<ExpectedFrameBytes>(),
                  /*non_ad_cached=*/base::ByteSize(0),
-                 /*non_ad_uncached=*/base::KiBU(30));
+                 /*non_ad_uncached=*/base::KiB(30));
 
   // Verify that other UMA wasn't written.
   histogram_tester().ExpectTotalCount(
@@ -1000,36 +1000,36 @@ TEST_P(AdsPageLoadMetricsObserverTest, PageWithAds) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
   RenderFrameHost* frame1 = CreateAndNavigateSubFrame(kNonAdUrl, main_frame);
   RenderFrameHost* frame2 = CreateAndNavigateSubFrame(kAdUrl, main_frame);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(frame1, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(frame2, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(frame1, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(frame2, ResourceCached::kNotCached, base::KiB(10));
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(10)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(20));
+                 {{base::ByteSize(0), base::KiB(10)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(20));
 }
 
 TEST_P(AdsPageLoadMetricsObserverTest, PageWithAdsButNoAdFrame) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(40),
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(40),
                      /*mime_type=*/"", /*is_ad_resource=*/false);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10),
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10),
                      /*mime_type=*/"", /*is_ad_resource=*/true);
-  ResourceDataUpdate(main_frame, ResourceCached::kCachedHttp, base::KiBU(30),
+  ResourceDataUpdate(main_frame, ResourceCached::kCachedHttp, base::KiB(30),
                      /*mime_type=*/"", /*is_ad_resource=*/false);
-  ResourceDataUpdate(main_frame, ResourceCached::kCachedHttp, base::KiBU(20),
+  ResourceDataUpdate(main_frame, ResourceCached::kCachedHttp, base::KiB(20),
                      /*mime_type=*/"", /*is_ad_resource=*/true);
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(), {},
-                 /*non_ad_cached=*/base::KiBU(50),
-                 /*non_ad_uncached=*/base::KiBU(50));
+                 /*non_ad_cached=*/base::KiB(50),
+                 /*non_ad_uncached=*/base::KiB(50));
 
   // We expect the ad bytes percentages to be correctly reported, even though
   // there was no ad frame.
@@ -1046,20 +1046,20 @@ TEST_P(AdsPageLoadMetricsObserverTest, PageWithAdsButNoAdFrame) {
 TEST_P(AdsPageLoadMetricsObserverTest, AdFrameMimeTypeBytes) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
   ResourceDataUpdate(
-      ad_frame, ResourceCached::kNotCached, /*resource_size=*/base::KiBU(10),
+      ad_frame, ResourceCached::kNotCached, /*resource_size=*/base::KiB(10),
       /*mime_type=*/"application/javascript", /*is_ad_resource=*/true);
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     /*resource_size=*/base::KiBU(20),
+                     /*resource_size=*/base::KiB(20),
                      /*mime_type=*/"image/png", /*is_ad_resource=*/true);
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     /*resource_size=*/base::KiBU(30),
+                     /*resource_size=*/base::KiB(30),
                      /*mime_type=*/"video/webm", /*is_ad_resource=*/true);
 
   // Cached resource not counted.
   ResourceDataUpdate(ad_frame, ResourceCached::kCachedHttp,
-                     /*resource_size=*/base::KiBU(40),
+                     /*resource_size=*/base::KiB(40),
                      /*mime_type=*/"video/webm", /*is_ad_resource=*/true);
 
   // Navigate again to trigger histograms.
@@ -1090,21 +1090,21 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdFrameMimeTypeBytes) {
 TEST_P(AdsPageLoadMetricsObserverTest, ResourceBeforeAdFrameCommits) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
 
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Create subframe and load resource before commit.
   RenderFrameHost* subframe = AppendChildFrame(main_frame);
   auto navigation_simulator = CreateNavigationSimulator(kAdUrl, subframe);
-  ResourceDataUpdate(subframe, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(subframe, ResourceCached::kNotCached, base::KiB(10));
   navigation_simulator->Commit();
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(10)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(10));
+                 {{base::ByteSize(0), base::KiB(10)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(10));
 }
 
 // Test that the cross-origin ad subframe navigation metric works as it's
@@ -1124,11 +1124,10 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdsOriginStatusMetrics) {
     RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
     RenderFrameHost* ad_sub_frame =
         CreateAndNavigateSubFrame(kAdUrl, main_frame);
-    ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-    ResourceDataUpdate(ad_sub_frame, ResourceCached::kNotCached,
-                       base::KiBU(10));
+    ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
+    ResourceDataUpdate(ad_sub_frame, ResourceCached::kNotCached, base::KiB(10));
     ResourceDataUpdate(CreateAndNavigateSubFrame(kAdUrl, ad_sub_frame),
-                       ResourceCached::kNotCached, base::KiBU(10));
+                       ResourceCached::kNotCached, base::KiB(10));
     // Trigger histograms by navigating away, then test them.
     NavigateFrame(kAdUrl, main_frame);
     histograms.ExpectUniqueSample(kCrossOriginHistogramId, OriginStatus::kCross,
@@ -1147,11 +1146,11 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdsOriginStatusMetrics) {
     base::HistogramTester histograms;
     ukm::TestAutoSetUkmRecorder ukm_recorder;
     RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
-    ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+    ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
     ResourceDataUpdate(CreateAndNavigateSubFrame(kAdUrl, main_frame),
-                       ResourceCached::kNotCached, base::KiBU(10));
+                       ResourceCached::kNotCached, base::KiB(10));
     ResourceDataUpdate(CreateAndNavigateSubFrame(kNonAdUrl, main_frame),
-                       ResourceCached::kNotCached, base::KiBU(10));
+                       ResourceCached::kNotCached, base::KiB(10));
     // Trigger histograms by navigating away, then test them.
     NavigateFrame(kAdUrl, main_frame);
     histograms.ExpectUniqueSample(kCrossOriginHistogramId, OriginStatus::kCross,
@@ -1171,9 +1170,9 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdsOriginStatusMetrics) {
     base::HistogramTester histograms;
     ukm::TestAutoSetUkmRecorder ukm_recorder;
     RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrlSameOrigin);
-    ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+    ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
     ResourceDataUpdate(CreateAndNavigateSubFrame(kAdUrl, main_frame),
-                       ResourceCached::kNotCached, base::KiBU(10));
+                       ResourceCached::kNotCached, base::KiB(10));
     // Trigger histograms by navigating away, then test them.
     NavigateFrame(kAdUrl, main_frame);
     histograms.ExpectUniqueSample(kCrossOriginHistogramId, OriginStatus::kSame,
@@ -1191,22 +1190,22 @@ TEST_P(AdsPageLoadMetricsObserverTest, PageWithAdFrameThatRenavigates) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Navigate the ad frame again.
   ad_frame = NavigateFrame(kAdUrl, ad_frame);
 
   // In total, 30KB for entire page and 20 in one ad frame.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(20)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(10));
+                 {{base::ByteSize(0), base::KiB(20)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(10));
 }
 
 TEST_P(AdsPageLoadMetricsObserverTest, PageWithNonAdFrameThatRenavigatesToAd) {
@@ -1220,14 +1219,14 @@ TEST_P(AdsPageLoadMetricsObserverTest, PageWithNonAdFrameThatRenavigatesToAd) {
   RenderFrameHost* sub_frame_child_ad =
       CreateAndNavigateSubFrame(kAdUrl, sub_frame);
 
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiB(10));
   ResourceDataUpdate(sub_frame_child_ad, ResourceCached::kNotCached,
-                     base::KiBU(10));
+                     base::KiB(10));
 
   // Navigate the subframe again, this time it's an ad.
   sub_frame = NavigateFrame(kAdUrl, sub_frame);
-  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // In total, 40KB was loaded for the entire page and 20KB from ad
   // frames (the original child ad frame and the renavigated frame which
@@ -1236,123 +1235,99 @@ TEST_P(AdsPageLoadMetricsObserverTest, PageWithNonAdFrameThatRenavigatesToAd) {
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
-  TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(10)},
-                  {base::ByteSize(0), base::KiBU(10)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(20));
+  TestHistograms(
+      histogram_tester(), test_ukm_recorder(),
+      {{base::ByteSize(0), base::KiB(10)}, {base::ByteSize(0), base::KiB(10)}},
+      /*non_ad_cached=*/base::KiB(0),
+      /*non_ad_uncached=*/base::KiB(20));
 }
 
 TEST_P(AdsPageLoadMetricsObserverTest, CountAbortedNavigation) {
   // If the first navigation in a frame is aborted, keep track of its bytes.
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Create an ad subframe that aborts before committing.
   RenderFrameHost* subframe_ad = AppendChildFrame(main_frame);
   auto navigation_simulator = CreateNavigationSimulator(kAdUrl, subframe_ad);
   // The sub-frame renavigates before it commits.
   navigation_simulator->Start();
-  SetIsAdFrame(subframe_ad, /*is_ad_frame=*/true);
+  UpdateToAdFrame(subframe_ad);
   navigation_simulator->Fail(net::ERR_ABORTED);
 
   // Load resources for the aborted frame (e.g., simulate the navigation
   // aborting due to a doc.write during provisional navigation). They should
   // be counted.
-  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiB(10));
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(20)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(10));
+                 {{base::ByteSize(0), base::KiB(20)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(10));
 }
 
 TEST_P(AdsPageLoadMetricsObserverTest, CountAbortedSecondNavigationForFrame) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Sub frame that is not an ad.
   RenderFrameHost* sub_frame = CreateAndNavigateSubFrame(kNonAdUrl, main_frame);
-  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Now navigate (and abort) the subframe to an ad.
   auto navigation_simulator = CreateNavigationSimulator(kAdUrl, sub_frame);
   // The sub-frame renavigates before it commits.
   navigation_simulator->Start();
-  SetIsAdFrame(sub_frame, /*is_ad_frame=*/true);
+  UpdateToAdFrame(sub_frame);
   navigation_simulator->Fail(net::ERR_ABORTED);
 
   // Load resources for the aborted frame (e.g., simulate the navigation
   // aborting due to a doc.write during provisional navigation). Since the
   // frame attempted to load an ad, the frame is tagged forever as an ad.
-  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(sub_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(20)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(20));
+                 {{base::ByteSize(0), base::KiB(20)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(20));
 }
 
 TEST_P(AdsPageLoadMetricsObserverTest, TwoResourceLoadsBeforeCommit) {
   // Main frame.
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Now open a subframe and have its resource load before notification of
   // navigation finishing.
   RenderFrameHost* subframe_ad = AppendChildFrame(main_frame);
   auto navigation_simulator = CreateNavigationSimulator(kAdUrl, subframe_ad);
-  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiB(10));
 
   // The sub-frame renavigates before it commits.
   navigation_simulator->Start();
-  SetIsAdFrame(subframe_ad, /*is_ad_frame=*/true);
+  UpdateToAdFrame(subframe_ad);
   navigation_simulator->Fail(net::ERR_ABORTED);
 
   // Renavigate the subframe to a successful commit. But again, the resource
   // loads before the observer sees the finished navigation.
-  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(subframe_ad, ResourceCached::kNotCached, base::KiB(10));
   NavigateFrame(kAdUrl, subframe_ad);
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(20)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(10));
-}
-
-TEST_P(AdsPageLoadMetricsObserverTest, UntaggingAdFrame) {
-  RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
-  RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
-
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
-
-  // Renavigate and untag the ad frame.
-  auto navigation_simulator = CreateNavigationSimulator(kNonAdUrl, ad_frame);
-  SetIsAdFrame(ad_frame, /*is_ad_frame=*/false);
-  navigation_simulator->Commit();
-
-  ResourceDataUpdate(navigation_simulator->GetFinalRenderFrameHost(),
-                     ResourceCached::kNotCached, base::KiBU(10));
-
-  // Navigate again to trigger histograms.
-  NavigateFrame(kNonAdUrl, main_frame);
-
-  // As the frame was untagged, no ad bytes should have been recorded.
-  TestHistograms(histogram_tester(), test_ukm_recorder(), {},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(20));
+                 {{base::ByteSize(0), base::KiB(20)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(10));
 }
 
 TEST_P(AdsPageLoadMetricsObserverTest, MainFrameResource) {
@@ -1363,7 +1338,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, MainFrameResource) {
   navigation_simulator->Commit();
 
   ResourceDataUpdate(navigation_simulator->GetFinalRenderFrameHost(),
-                     ResourceCached::kNotCached, base::KiBU(10));
+                     ResourceCached::kNotCached, base::KiB(10));
 
   NavigateMainFrame(kNonAdUrl);
 
@@ -1462,20 +1437,20 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   scoped_configuration().ResetConfiguration(subresource_filter::Configuration(
       subresource_filter::mojom::ActivationLevel::kDisabled,
       subresource_filter::ActivationScope::ALL_SITES,
-      subresource_filter::ActivationList::SUBRESOURCE_FILTER));
+      subresource_filter::ActivationList::BETTER_ADS));
 
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
                  std::vector<ExpectedFrameBytes>(),
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(20));
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(20));
 
   // Verify that other UMA wasn't written.
   histogram_tester().ExpectTotalCount(
@@ -1489,18 +1464,18 @@ TEST_P(AdsPageLoadMetricsObserverTest, FilterAds_DoNotLogMetrics) {
   scoped_configuration().ResetConfiguration(subresource_filter::Configuration(
       subresource_filter::mojom::ActivationLevel::kEnabled,
       subresource_filter::ActivationScope::ACTIVATION_LIST,
-      subresource_filter::ActivationList::SUBRESOURCE_FILTER));
+      subresource_filter::ActivationList::BETTER_ADS));
 
-  ConfigureAsSubresourceFilterOnlyURL(GURL(kNonAdUrl));
+  ConfigureAsBetterAdsURL(GURL(kNonAdUrl));
   NavigateMainFrame(kNonAdUrl);
 
-  ResourceDataUpdate(main_rfh(), ResourceCached::kNotCached, base::KiBU(10),
+  ResourceDataUpdate(main_rfh(), ResourceCached::kNotCached, base::KiB(10),
                      /*mime_type=*/"", /*is_ad_resource=*/false);
 
   RenderFrameHost* subframe = AppendChildFrame(main_rfh());
   std::unique_ptr<NavigationSimulator> simulator =
       CreateNavigationSimulator(kDefaultDisallowedUrl, subframe);
-  ResourceDataUpdate(subframe, ResourceCached::kNotCached, base::KiBU(10),
+  ResourceDataUpdate(subframe, ResourceCached::kNotCached, base::KiB(10),
                      /*mime_type=*/"", /*is_ad_resource=*/true);
   simulator->Commit();
 
@@ -1525,12 +1500,11 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
   RenderFrameHost* child_ad_frame = CreateAndNavigateSubFrame(kAdUrl, ad_frame);
 
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Add some data to the ad frame so it gets reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(child_ad_frame, ResourceCached::kNotCached,
-                     base::KiBU(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(child_ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   {
     content::RenderFrameDeletedObserver observer(child_ad_frame);
@@ -1562,9 +1536,9 @@ TEST_P(AdsPageLoadMetricsObserverTest,
 
   // Verify histograms are logged correctly for the whole page.
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(20)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(10));
+                 {{base::ByteSize(0), base::KiB(20)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(10));
 }
 
 TEST_P(AdsPageLoadMetricsObserverTest,
@@ -1575,7 +1549,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   RenderFrameHost* subframe = AppendChildFrame(main_frame);
   auto navigation_simulator =
       CreateNavigationSimulator("https://foo.com", subframe);
-  SetIsAdFrame(subframe, /*is_ad_frame=*/true);
+  UpdateToAdFrame(subframe);
   navigation_simulator->Commit();
 
   subframe = navigation_simulator->GetFinalRenderFrameHost();
@@ -1596,15 +1570,15 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   // Update the nested subframe. If the frame was untracked the underlying
   // object would be deleted.
   ResourceDataUpdate(nested_subframe, ResourceCached::kNotCached,
-                     base::KiBU(10));
+                     base::KiB(10));
 
   NavigateMainFrame(kNonAdUrl);
 
   // Verify histograms for the frame.
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::ByteSize(0), base::KiBU(10)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(0));
+                 {{base::ByteSize(0), base::KiB(10)}},
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(0));
 }
 
 // Tests that a non ad frame that is deleted does not cause any unspecified
@@ -1614,7 +1588,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, NonAdFrameDestroyed_FrameDeleted) {
   RenderFrameHost* vanilla_frame =
       CreateAndNavigateSubFrame(kNonAdUrl, main_frame);
 
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
 
   content::RenderFrameDeletedObserver observer(vanilla_frame);
   content::RenderFrameHostTester::For(vanilla_frame)->Detach();
@@ -1627,17 +1601,17 @@ TEST_P(AdsPageLoadMetricsObserverTest, NonAdFrameDestroyed_FrameDeleted) {
 TEST_P(AdsPageLoadMetricsObserverTest, MainFrameAdBytesRecorded) {
   NavigateMainFrame(kNonAdUrl);
 
-  ResourceDataUpdate(main_rfh(), ResourceCached::kNotCached, base::KiBU(10),
+  ResourceDataUpdate(main_rfh(), ResourceCached::kNotCached, base::KiB(10),
                      /*mime_type=*/"", /*is_ad_resource=*/true);
-  ResourceDataUpdate(main_rfh(), ResourceCached::kCachedHttp, base::KiBU(10),
+  ResourceDataUpdate(main_rfh(), ResourceCached::kCachedHttp, base::KiB(10),
                      /*mime_type=*/"", /*is_ad_resource=*/true);
 
   RenderFrameHost* subframe = AppendChildFrame(main_rfh());
   std::unique_ptr<NavigationSimulator> simulator =
       CreateNavigationSimulator(kDefaultDisallowedUrl, subframe);
-  ResourceDataUpdate(subframe, ResourceCached::kNotCached, base::KiBU(10),
+  ResourceDataUpdate(subframe, ResourceCached::kNotCached, base::KiB(10),
                      /*mime_type=*/"", /*is_ad_resource=*/true);
-  ResourceDataUpdate(subframe, ResourceCached::kCachedHttp, base::KiBU(10),
+  ResourceDataUpdate(subframe, ResourceCached::kCachedHttp, base::KiB(10),
                      /*mime_type=*/"", /*is_ad_resource=*/true);
   simulator->Commit();
 
@@ -1666,17 +1640,17 @@ TEST_P(AdsPageLoadMetricsObserverTest, MemoryCacheAdBytesRecorded) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
   RenderFrameHost* frame1 = CreateAndNavigateSubFrame(kNonAdUrl, main_frame);
   RenderFrameHost* frame2 = CreateAndNavigateSubFrame(kAdUrl, main_frame);
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
-  ResourceDataUpdate(frame1, ResourceCached::kCachedMemory, base::KiBU(10));
-  ResourceDataUpdate(frame2, ResourceCached::kCachedMemory, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
+  ResourceDataUpdate(frame1, ResourceCached::kCachedMemory, base::KiB(10));
+  ResourceDataUpdate(frame2, ResourceCached::kCachedMemory, base::KiB(10));
 
   // Navigate again to trigger histograms.
   NavigateFrame(kNonAdUrl, main_frame);
 
   TestHistograms(histogram_tester(), test_ukm_recorder(),
-                 {{base::KiBU(10), base::ByteSize(0)}},
-                 /*non_ad_cached=*/base::KiBU(10),
-                 /*non_ad_uncached=*/base::KiBU(10));
+                 {{base::KiB(10), base::ByteSize(0)}},
+                 /*non_ad_cached=*/base::KiB(10),
+                 /*non_ad_uncached=*/base::KiB(10));
 }
 
 // UKM metrics for ad page load are recorded correctly.
@@ -1694,13 +1668,13 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdPageLoadUKM) {
   PopulateRequiredTimingFields(&timing);
   tester()->SimulateTimingUpdate(timing);
   ResourceDataUpdate(
-      main_rfh(), ResourceCached::kNotCached, /*resource_size=*/base::KiBU(10),
+      main_rfh(), ResourceCached::kNotCached, /*resource_size=*/base::KiB(10),
       /*mime_type=*/"application/javascript", /*is_ad_resource=*/false);
   ResourceDataUpdate(
-      main_rfh(), ResourceCached::kNotCached, /*resource_size=*/base::KiBU(10),
+      main_rfh(), ResourceCached::kNotCached, /*resource_size=*/base::KiB(10),
       /*mime_type=*/"application/javascript", /*is_ad_resource=*/true);
   ResourceDataUpdate(main_rfh(), ResourceCached::kNotCached,
-                     /*resource_size=*/base::KiBU(10),
+                     /*resource_size=*/base::KiB(10),
                      /*mime_type=*/"video/webm", /*is_ad_resource=*/true);
 
   // Update cpu timings.
@@ -1749,7 +1723,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, ZeroBytesNonZeroCpuFrame_Recorded) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
-  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(main_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Use CPU but maintain zero bytes in the ad frame
   OnCpuTimingUpdate(ad_frame, base::Milliseconds(1000));
@@ -1759,8 +1733,8 @@ TEST_P(AdsPageLoadMetricsObserverTest, ZeroBytesNonZeroCpuFrame_Recorded) {
   // We expect the frame to be recorded as it has non-zero CPU usage
   TestHistograms(histogram_tester(), test_ukm_recorder(),
                  {{base::ByteSize(0), base::ByteSize(0)}},
-                 /*non_ad_cached=*/base::KiBU(0),
-                 /*non_ad_uncached=*/base::KiBU(10));
+                 /*non_ad_cached=*/base::KiB(0),
+                 /*non_ad_uncached=*/base::KiB(10));
 
   histogram_tester().ExpectUniqueSample(
       SuffixedHistogram("Cpu.FullPage.TotalUsage2"), 1000, 1);
@@ -1772,7 +1746,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, TestCpuTimingMetricsWindowUnactivated) {
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
   // Add some data to the ad frame so it gets reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Perform some updates on ad and non-ad frames. Usage 1%.
   OnCpuTimingUpdate(ad_frame, base::Milliseconds(500));
@@ -1832,7 +1806,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdDensityDistributionMoments) {
 
   // Add some ad resource so that ad density metrics are recorded in the end.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     /*resource_size=*/base::KiBU(10),
+                     /*resource_size=*/base::KiB(10),
                      /*mime_type=*/"",
                      /*is_ad_resource=*/true);
 
@@ -1884,8 +1858,8 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdCountDistributionMoments) {
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
 
   page_load_metrics::mojom::FrameMetadata metadata;
-  metadata.main_frame_rect = gfx::Rect(0, 0, 1, 100);
-  metadata.main_frame_viewport_rect = gfx::Rect(0, 0, 1, 100);
+  metadata.main_frame_rect = gfx::Rect(0, 0, 100, 1000);
+  metadata.main_frame_viewport_rect = gfx::Rect(0, 0, 100, 1000);
   tester_->SimulateMetadataUpdate(metadata, main_frame);
 
   const int id1 = 1;
@@ -1893,8 +1867,8 @@ TEST_P(AdsPageLoadMetricsObserverTest, AdCountDistributionMoments) {
 
   // Simulate 2 ads being in the viewport for 1 millisecond.
   page_load_metrics::mojom::FrameMetadata metadata2;
-  metadata2.main_frame_ad_rects = {{id1, gfx::Rect(0, 0, 1, 10)},
-                                   {id2, gfx::Rect(0, 20, 1, 10)}};
+  metadata2.main_frame_ad_rects = {{id1, gfx::Rect(0, 0, 100, 100)},
+                                   {id2, gfx::Rect(0, 200, 100, 100)}};
 
   tester_->SimulateMetadataUpdate(metadata2, main_frame);
   AdvancePageDuration(base::Milliseconds(1));
@@ -2006,7 +1980,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, TestCpuTimingMetricsWindowedActivated) {
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
   // Add some data to the ad frame so it gets reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Perform some updates on ad and non-ad frames. Usage 1%.
   OnCpuTimingUpdate(ad_frame, base::Milliseconds(500));
@@ -2057,7 +2031,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, TestCpuTimingMetricsNoActivation) {
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
   // Add some data to the ad frame so it gets reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Perform some updates on ad and non-ad frames.
   OnCpuTimingUpdate(ad_frame, base::Milliseconds(500));
@@ -2108,7 +2082,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, TestCpuTimingMetricsOnActivation) {
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
   // Add some data to the ad frame so it get reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(10));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(10));
 
   // Perform some updates on ad and non-ad frames.
   OnCpuTimingUpdate(ad_frame, base::Milliseconds(1000));
@@ -2360,11 +2334,11 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdFeatureOff_UMARecorded) {
       content::RenderFrameHostTester::For(ad_frame_total_cpu);
 
   // Load some bytes in each frame so they are considered ad iframes.
-  ResourceDataUpdate(ad_frame_none, ResourceCached::kNotCached, base::KiBU(1));
-  ResourceDataUpdate(ad_frame_net, ResourceCached::kNotCached, base::KiBU(1));
-  ResourceDataUpdate(ad_frame_cpu, ResourceCached::kNotCached, base::KiBU(1));
+  ResourceDataUpdate(ad_frame_none, ResourceCached::kNotCached, base::KiB(1));
+  ResourceDataUpdate(ad_frame_net, ResourceCached::kNotCached, base::KiB(1));
+  ResourceDataUpdate(ad_frame_cpu, ResourceCached::kNotCached, base::KiB(1));
   ResourceDataUpdate(ad_frame_total_cpu, ResourceCached::kNotCached,
-                     base::KiBU(1));
+                     base::KiB(1));
 
   // Make three of the ad frames hit thresholds for heavy ads.
   ResourceDataUpdate(ad_frame_net, ResourceCached::kNotCached,
@@ -2414,6 +2388,183 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdFeatureOff_UMARecorded) {
       SuffixedHistogram("HeavyAds.NetworkBytesAtFrameUnload"), 0);
 }
 
+// Checks re-entrancy: replaying a stashed navigation resource can trigger the
+// heavy ad intervention, which synchronously destroys another in-flight
+// NavigationRequest in the same frame. The resulting DidFinishNavigation
+// re-enters ProcessOngoingNavigationResource for the same frame while the
+// outer call is still in progress.
+TEST_P(AdsPageLoadMetricsObserverTest,
+       HeavyAdIntervention_ReentrantNavigationFinish) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {heavy_ad_intervention::features::kHeavyAdIntervention},
+      {heavy_ad_intervention::features::kHeavyAdPrivacyMitigations});
+
+  RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
+  RenderFrameHost* subframe = AppendChildFrame(main_frame);
+
+  // Start a navigation in the subframe but don't commit it yet.
+  auto nav1 = CreateNavigationSimulator(kAdUrl, subframe);
+  nav1->Start();
+  nav1->ReadyToCommit();
+
+  // Start a second navigation in the same subframe to give us an in-flight
+  // NavigationRequest that will be cancelled when the intervention triggers.
+  auto nav2 = content::NavigationSimulator::CreateRendererInitiated(
+      GURL(kAdUrl), subframe);
+  nav2->Start();
+
+  // Stash a complete primary frame resource for the subframe under `nav1` that
+  // exceeds the heavy-ad network limit. It is replayed when nav1 finishes.
+  ResourceDataUpdate(subframe, ResourceCached::kNotCached,
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
+
+  // The intervention triggers synchronously during nav1's commit, canceling
+  // nav2 and navigating the frame to the error page. `waiter` confirms it.
+  ErrorPageWaiter waiter(web_contents());
+  nav1->Commit();
+
+  RenderFrameHost* final_ad_frame = nav1->GetFinalRenderFrameHost();
+  waiter.WaitForError();
+
+  // The stashed resource must be processed exactly once, even though the
+  // intervention re-enters this code path for the same frame.
+  histogram_tester().ExpectUniqueSample(
+      SuffixedHistogram("HeavyAds.InterventionType2"), HeavyAdStatus::kNetwork,
+      1);
+  histogram_tester().ExpectTotalCount(
+      SuffixedHistogram("HeavyAds.NetworkBytesAtFrameUnload"), 1);
+
+  content::RenderFrameHostTester* rfh_tester =
+      content::RenderFrameHostTester::For(final_ad_frame);
+  EXPECT_EQ(
+      rfh_tester->GetHeavyAdIssueCount(
+          content::RenderFrameHostTester::HeavyAdIssueType::kNetworkTotal),
+      1);
+  EXPECT_EQ(rfh_tester->GetHeavyAdIssueCount(
+                content::RenderFrameHostTester::HeavyAdIssueType::kAll),
+            1);
+}
+
+// Verify that metrics/timing IPCs from a pending-commit (uncommitted /
+// non-active) RenderFrameHost on a FrameTreeNode that already has an ad frame
+// are ignored.
+TEST_P(AdsPageLoadMetricsObserverTest,
+       HeavyAdIntervention_PendingCommitSubframeResourceUpdateIgnored) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {heavy_ad_intervention::features::kHeavyAdIntervention},
+      {heavy_ad_intervention::features::kHeavyAdPrivacyMitigations});
+
+  RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
+  RenderFrameHost* ad_subframe = CreateAndNavigateSubFrame(kAdUrl, main_frame);
+
+  // Start a cross-site navigation in that ad subframe and advance to
+  // ReadyToCommit() so that a kPendingCommit RenderFrameHost exists on the same
+  // FrameTreeNode.
+  auto nav =
+      CreateNavigationSimulator("https://another-ad-site.com/ad", ad_subframe);
+  nav->Start();
+  nav->ReadyToCommit();
+
+  RenderFrameHost* pending_commit_rfh = nav->GetFinalRenderFrameHost();
+  ASSERT_NE(pending_commit_rfh, ad_subframe);
+  ASSERT_FALSE(pending_commit_rfh->IsActive());
+  ASSERT_TRUE(pending_commit_rfh->IsInLifecycleState(
+      RenderFrameHost::LifecycleState::kPendingCommit));
+
+  // Simulate a multi-resource update targeting the pending-commit RFH.
+  std::vector<mojom::ResourceDataUpdatePtr> resources;
+  mojom::ResourceDataUpdatePtr resource1 = mojom::ResourceDataUpdate::New();
+  resource1->received_data_length =
+      heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1);
+  resource1->delta_bytes = resource1->received_data_length;
+  resource1->encoded_body_length = resource1->received_data_length;
+  resource1->cache_type = mojom::CacheType::kNotCached;
+  resource1->is_complete = true;
+  resources.push_back(std::move(resource1));
+
+  mojom::ResourceDataUpdatePtr resource2 = mojom::ResourceDataUpdate::New();
+  resource2->received_data_length = base::KiB(10);
+  resource2->delta_bytes = resource2->received_data_length;
+  resource2->encoded_body_length = resource2->received_data_length;
+  resource2->cache_type = mojom::CacheType::kNotCached;
+  resource2->is_complete = true;
+  resources.push_back(std::move(resource2));
+
+  tester()->SimulateResourceDataUseUpdate(resources, pending_commit_rfh);
+
+  // Also simulate CPU timing update targeting pending_commit_rfh.
+  mojom::CpuTiming cpu_timing(
+      base::Milliseconds(heavy_ad_thresholds::kMaxCpuTime + 1));
+  tester()->SimulateCpuTimingUpdate(cpu_timing, pending_commit_rfh);
+
+  // Verify that the pending-commit RFH IPCs were ignored: no intervention fired
+  // and no reports were sent.
+  EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_subframe));
+  histogram_tester().ExpectTotalCount(
+      SuffixedHistogram("HeavyAds.InterventionType2"), 0);
+  histogram_tester().ExpectTotalCount(
+      SuffixedHistogram("HeavyAds.NetworkBytesAtFrameUnload"), 0);
+}
+
+// Updates from a speculative RenderFrameHost (a navigation that hasn't been
+// asked to commit yet) must be ignored.
+TEST_P(AdsPageLoadMetricsObserverTest,
+       HeavyAdIntervention_SpeculativeRfhUpdateIgnored) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {heavy_ad_intervention::features::kHeavyAdIntervention},
+      {heavy_ad_intervention::features::kHeavyAdPrivacyMitigations});
+
+  RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
+  RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
+
+  // Defer a cross-site navigation of the ad frame at WillProcessResponse, so
+  // that a speculative RenderFrameHost exists but hasn't been asked to commit.
+  content::TestNavigationThrottleInserter throttle_inserter(
+      web_contents(),
+      base::BindRepeating([](content::NavigationThrottleRegistry& registry) {
+        auto throttle = std::make_unique<TestNavigationThrottle>(registry);
+        throttle->SetResponse(TestNavigationThrottle::WILL_PROCESS_RESPONSE,
+                              TestNavigationThrottle::SYNCHRONOUS,
+                              content::NavigationThrottle::DEFER);
+        registry.AddThrottle(std::move(throttle));
+      }));
+  std::unique_ptr<NavigationSimulator> navigation =
+      NavigationSimulator::CreateRendererInitiated(GURL(kOtherAdUrl), ad_frame);
+  navigation->Start();
+  navigation->SetAutoAdvance(false);
+  navigation->ReadyToCommit();
+  ASSERT_TRUE(navigation->IsDeferred());
+  RenderFrameHost* speculative_rfh =
+      navigation->GetNavigationHandle()->GetRenderFrameHost();
+  ASSERT_NE(speculative_rfh, ad_frame);
+  ASSERT_FALSE(speculative_rfh->IsActive());
+  ASSERT_FALSE(speculative_rfh->IsInLifecycleState(
+      RenderFrameHost::LifecycleState::kPendingCommit));
+  content::RenderFrameDeletedObserver deleted_observer(speculative_rfh);
+
+  // Two resources, each over the heavy ad network limit.
+  std::vector<mojom::ResourceDataUpdatePtr> resources;
+  for (int i = 0; i < 2; ++i) {
+    mojom::ResourceDataUpdatePtr resource = mojom::ResourceDataUpdate::New();
+    resource->request_id = 1000 + i;
+    resource->received_data_length =
+        heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1);
+    resource->delta_bytes = resource->received_data_length;
+    resource->encoded_body_length = resource->received_data_length;
+    resource->cache_type = mojom::CacheType::kNotCached;
+    resources.push_back(std::move(resource));
+  }
+  tester()->SimulateResourceDataUseUpdate(resources, speculative_rfh);
+
+  EXPECT_FALSE(deleted_observer.deleted());
+  EXPECT_TRUE(navigation->IsDeferred());
+  histogram_tester().ExpectTotalCount(
+      SuffixedHistogram("HeavyAds.InterventionType2"), 0);
+}
+
 TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdNetworkUsage_InterventionFired) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(
@@ -2427,7 +2578,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdNetworkUsage_InterventionFired) {
   // Load just under the threshold amount of bytes.
   ResourceDataUpdate(
       ad_frame, ResourceCached::kNotCached,
-      (heavy_ad_thresholds::kMaxNetworkBytes - base::KiBU(1)).AsByteSize());
+      (heavy_ad_thresholds::kMaxNetworkBytes - base::KiB(1)).AsByteSize());
 
   // Verify we did not trigger the intervention.
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
@@ -2440,7 +2591,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdNetworkUsage_InterventionFired) {
   ErrorPageWaiter waiter(web_contents());
 
   // Load enough bytes to trigger the intervention.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(2));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(2));
 
   const char kInterventionMessage[] =
       "Ad was removed because its network usage exceeded the limit. "
@@ -2482,7 +2633,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdCpuInterventionInBackground) {
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
   // Add some data to the ad frame so it get reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(1));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(1));
 
   // Use just under the peak threshold amount of CPU.
   OnCpuTimingUpdate(
@@ -2533,7 +2684,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   // Load just under the threshold amount of bytes.
   ResourceDataUpdate(
       ad_frame, ResourceCached::kNotCached,
-      (heavy_ad_thresholds::kMaxNetworkBytes - base::KiBU(1)).AsByteSize());
+      (heavy_ad_thresholds::kMaxNetworkBytes - base::KiB(1)).AsByteSize());
 
   // Verify we did not trigger the intervention.
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
@@ -2556,7 +2707,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
 
   // Load enough bytes to trigger the intervention.
   ErrorPageWaiter waiter(web_contents());
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(2));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(2));
 
   // Wait for an error page and then check there's an intervention on the frame.
   waiter.WaitForError();
@@ -2577,14 +2728,14 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
 
   OverrideHeavyAdNoiseProvider(
-      std::make_unique<MockNoiseProvider>(/*network noise=*/base::KiBU(2)));
+      std::make_unique<MockNoiseProvider>(/*network noise=*/base::KiB(2)));
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
   content::RenderFrameHostTester* rfh_tester =
       content::RenderFrameHostTester::For(ad_frame);
 
   // Load just under the threshold amount of bytes with noise included.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
   histogram_tester().ExpectTotalCount(
       SuffixedHistogram("HeavyAds.InterventionType2"), 0);
   EXPECT_EQ(rfh_tester->GetHeavyAdIssueCount(
@@ -2598,7 +2749,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   ErrorPageWaiter waiter(web_contents());
 
   // Load enough bytes to meet the noised threshold criteria.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(1));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(1));
 
   waiter.WaitForError();
   histogram_tester().ExpectUniqueSample(
@@ -2631,12 +2782,12 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
 
   OverrideHeavyAdNoiseProvider(
-      std::make_unique<MockNoiseProvider>(/*network noise=*/base::KiBU(2)));
+      std::make_unique<MockNoiseProvider>(/*network noise=*/base::KiB(2)));
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
   // Load network bytes that trip the heavy ad threshold without noise.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   // Verify we did not trigger the intervention.
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
@@ -2659,14 +2810,14 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   RenderFrameHost* main_frame = NavigateMainFrame(kNonAdUrl);
 
   OverrideHeavyAdNoiseProvider(
-      std::make_unique<MockNoiseProvider>(base::KiBU(2)));
+      std::make_unique<MockNoiseProvider>(base::KiB(2)));
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
   content::RenderFrameHostTester* rfh_tester =
       content::RenderFrameHostTester::For(ad_frame);
 
   // Load network bytes that trip the heavy ad threshold without noise.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
   histogram_tester().ExpectTotalCount(
       SuffixedHistogram("HeavyAds.InterventionType2"), 0);
   EXPECT_EQ(rfh_tester->GetHeavyAdIssueCount(
@@ -2717,7 +2868,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdTotalCpuUsage_InterventionFired) {
       content::RenderFrameHostTester::For(ad_frame);
 
   // Add some data to the ad frame so it get reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(1));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(1));
 
   // Use just under the threshold amount of CPU.Needs to spread across enough
   // windows to not trigger peak threshold.
@@ -2759,7 +2910,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdPeakCpuUsage_InterventionFired) {
       content::RenderFrameHostTester::For(ad_frame);
 
   // Add some data to the ad frame so it get reported.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(1));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(1));
 
   // Use just under the peak threshold amount of CPU.
   OnCpuTimingUpdate(
@@ -2795,6 +2946,11 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdPeakCpuUsage_InterventionFired) {
 
 TEST_P(AdsPageLoadMetricsObserverTest,
        ErrorPageNavigationReplaceNavigationEntry) {
+  if (WithFencedFrames()) {
+    // Fenced frames are deprecated and no longer have independent frame trees.
+    return;
+  }
+
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(
       heavy_ad_intervention::features::kHeavyAdIntervention);
@@ -2812,7 +2968,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   // Add enough data to trigger the intervention.
   ErrorPageWaiter waiter(web_contents());
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   EXPECT_TRUE(HasInterventionReportsAfterFlush(ad_frame));
   waiter.WaitForError();
@@ -2834,7 +2990,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdFeatureDisabled_NotFired) {
 
   // Add enough data to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     kMaxHeavyAdNetworkBytes + base::KiBU(1));
+                     kMaxHeavyAdNetworkBytes + base::KiB(1));
 
   // Verify we did not trigger the intervention.
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
@@ -2857,7 +3013,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
 
   // Add enough data to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
 
@@ -2921,7 +3077,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdPolicyProvided) {
     ErrorPageWaiter waiter(web_contents());
     if (test_case.exceed_network) {
       ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                         heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                         heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
     }
     if (test_case.exceed_cpu) {
       OnCpuTimingUpdate(
@@ -2951,7 +3107,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdPageReload_MetricsRecorded) {
 
   // Add enough data to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   // Reload the page.
   NavigationSimulator::Reload(web_contents());
@@ -2977,7 +3133,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdPageReload_InterventionIgnored) {
 
   // Add enough data to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   // Verify we did not trigger the intervention.
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
@@ -2999,7 +3155,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
 
   // Add enough data to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   // Verify we trigger the intervention.
   EXPECT_TRUE(HasInterventionReportsAfterFlush(ad_frame));
@@ -3025,7 +3181,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdBlocklistFull_NotFired) {
 
   // Add enough data to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   // Verify we did not trigger the intervention.
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
@@ -3051,7 +3207,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   // Add enough data to trigger the intervention.
   ErrorPageWaiter waiter(web_contents());
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   EXPECT_TRUE(HasInterventionReportsAfterFlush(ad_frame));
   waiter.WaitForError();
@@ -3086,7 +3242,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdBlocklist_InterventionReported) {
   // Add enough data to trigger the intervention.
   ErrorPageWaiter waiter(web_contents());
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   // Verify the intervention triggered.
   EXPECT_TRUE(HasInterventionReportsAfterFlush(ad_frame));
@@ -3102,7 +3258,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, HeavyAdBlocklist_InterventionReported) {
 
   // Add enough data to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   // Verify the intervention did not occur again.
   EXPECT_FALSE(HasInterventionReportsAfterFlush(ad_frame));
@@ -3126,7 +3282,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
 
   // Load enough bytes to trigger the intervention.
   ResourceDataUpdate(ad_frame, ResourceCached::kNotCached,
-                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiBU(1));
+                     heavy_ad_thresholds::kMaxNetworkBytes + base::KiB(1));
 
   const char kReportOnlyMessage[] =
       "A future version of Chrome may remove this ad because its network "
@@ -3159,7 +3315,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, NoFirstContentfulPaint_NotRecorded) {
   RenderFrameHost* ad_frame = CreateAndNavigateSubFrame(kAdUrl, main_frame);
 
   // Load some bytes so that the frame is recorded.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(100));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(100));
 
   // Navigate away and check the histogram.
   NavigateFrame(kNonAdUrl, main_frame);
@@ -3218,7 +3374,7 @@ TEST_P(AdsPageLoadMetricsObserverTest, FirstContentfulPaint_Recorded) {
       kAdUrl, main_frame, start + base::Milliseconds(100));
 
   // Load some bytes so that the frame is recorded.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(100));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(100));
 
   // Set FirstContentfulPaint.
   SimulateFirstContentfulPaint(ad_frame, base::Milliseconds(100));
@@ -3259,7 +3415,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
       kAdUrl, ad_frame, start + base::Milliseconds(200));
 
   // Load some bytes so that the frame is recorded.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(100));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(100));
 
   // Set FirstContentfulPaint for nested subframe. Assume that it paints first.
   SimulateFirstContentfulPaint(sub_frame, base::Milliseconds(90));
@@ -3297,7 +3453,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   RenderFrameHost* sub_frame = CreateAndNavigateSubFrame(kAdUrl, ad_frame);
 
   // Load some bytes so that the frame is recorded.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(100));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(100));
 
   // Set FirstContentfulPaint for root ad frame.
   SimulateFirstContentfulPaint(ad_frame, base::Milliseconds(100));
@@ -3339,11 +3495,11 @@ TEST_P(AdsPageLoadMetricsObserverTest,
 
   // Load some bytes so that the frame is recorded.
   ResourceDataUpdate(ad_frame_at_100ms, ResourceCached::kNotCached,
-                     base::KiBU(100));
+                     base::KiB(100));
   ResourceDataUpdate(ad_frame_at_200ms, ResourceCached::kNotCached,
-                     base::KiBU(100));
+                     base::KiB(100));
   ResourceDataUpdate(ad_frame_at_300ms, ResourceCached::kNotCached,
-                     base::KiBU(100));
+                     base::KiB(100));
 
   SimulateFirstContentfulPaint(ad_frame_at_100ms,
                                base::Milliseconds(300));  // @400ms
@@ -3388,7 +3544,7 @@ TEST_P(AdsPageLoadMetricsObserverTest,
   RenderFrameHost* sub_frame = CreateAndNavigateSubFrame(kAdUrl, ad_frame);
 
   // Load some bytes so that the frame is recorded.
-  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiBU(100));
+  ResourceDataUpdate(ad_frame, ResourceCached::kNotCached, base::KiB(100));
 
   // Set FirstContentfulPaint for nested subframe. It is the only frame painted.
   SimulateFirstContentfulPaint(sub_frame, base::Milliseconds(90));

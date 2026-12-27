@@ -23,14 +23,13 @@ import("//build/gn_logs.gni")
 import("//build/toolchain/rbe.gni")
 import("//build/util/generate_wrapper.gni")
 import("//chrome/browser/buildflags.gni")
-import("//chrome/enterprise_companion/buildflags.gni")
+import("//chrome/enterprise_companion/config.gni")
 import("//components/enterprise/buildflags/buildflags.gni")
 import("//device/vr/buildflags/buildflags.gni")
 import("//extensions/buildflags/buildflags.gni")
 import("//gpu/vulkan/features.gni")
 import("//media/gpu/args.gni")
 import("//media/media_options.gni")
-import("//mojo/features.gni")
 import("//pdf/features.gni")
 import("//printing/buildflags/buildflags.gni")
 import("//remoting/remoting_enable.gni")
@@ -155,6 +154,12 @@ group("gn_all") {
           "//chrome/browser/ui/color:dump_colors",
           "//chrome/test:browser_tests",
         ]
+        if (!is_chromeos_device) {
+          deps += [
+            "//third_party/chromium-bidi:webdriver_bidi_e2e_tests",
+            "//third_party/chromium-bidi:webdriver_bidi_unittests",
+          ]
+        }
       }
       deps += [
         "//components/subresource_filter/tools:subresource_filter_tools",
@@ -303,7 +308,7 @@ group("gn_all") {
     if (enable_pdf) {
       deps += [
         "//pdf/pdfium/fuzzers",
-        "//third_party/pdfium/testing:pdfium_test",
+        "//third_party/pdfium/testing/pdfium_test",
       ]
     }
 
@@ -341,6 +346,9 @@ group("gn_all") {
         "//components/sync:sync_full_proto_unittests",
         "//ui/webui/examples:webui_examples",
       ]
+      if (!is_castos) {
+        deps += [ "//tools/pgo:generate_profile" ]
+      }
     }
 
     if (use_ozone) {
@@ -397,14 +405,17 @@ group("gn_all") {
         "//third_party/jni_zero:jni_zero_tests",
         "//third_party/r8:custom_d8_java",
         "//tools/android:android_tools",
-        "//tools/cygprofile:generate_orderfile_android_trichrome_chrome_bundle",
-        "//tools/pgo:generate_profile_android_trichrome_chrome_bundle",
+        "//tools/cygprofile:generate_orderfile_android_chrome_bundle",
+        "//tools/pgo:generate_profile_android_chrome_bundle",
         "//ui:ui_junit_tests",
       ]
       deps -= [
         "//net:net_perftests",
         "//url:url_unittests",
       ]
+      if (is_java_debug && !incremental_install) {
+        deps += [ "//chrome/android/javatests:check_settings_enums" ]
+      }
 
       if (!is_cast_android) {
         deps += [
@@ -425,6 +436,10 @@ group("gn_all") {
         if (defined(android_app_secondary_abi)) {
           deps += [ "//android_webview/tools/pinlist:generate_pinlist" ]
         }
+      }
+
+      if (checkout_fuchsia) {
+        deps += [ "//build/fuchsia/starview:run_cuttlefish_test" ]
       }
 
       if (enable_chrome_android_internal) {
@@ -478,18 +493,12 @@ group("gn_all") {
         "//sandbox/linux:sandbox_linux_unittests",
       ]
 
-      # TODO(crbug.com/359926651): move these tests to ChromeOS only.
-      if (is_linux) {
+      if (is_chromeos) {
         deps += [
+          "//chromeos/ash/components/mojo_proxy/mojo_core:mojo_legacy_unittests",
           "//chromeos/ash/components/mojo_proxy/service:mojo_proxy_unittests",
         ]
       }
-
-      # The frozen legacy Mojo Core clone is self-contained, so its unit tests
-      # build wherever it does (it has no dependency on //mojo's legacy core).
-      deps += [
-        "//chromeos/ash/components/mojo_proxy/mojo_core:mojo_legacy_unittests",
-      ]
 
       if (!is_clang) {
         deps += [ "//testing:empty_main" ]
@@ -856,26 +865,14 @@ group("all_rust") {
   testonly = true
 
   deps = [
-    ":rust_build_tests",
     "//base:base_unittests",  # There is rust stuff in here.
+    "//build/rust/tests",
     "//third_party/cloud_authenticator/processor",
   ]
-
-  # TODO(https://crbug.com/405379314): This fails to build on some iOS ASAN
-  # builders.
-  if (!is_ios || !is_asan) {
-    deps += [ "//testing/rust_gtest_interop:rust_gtest_interop_unittests" ]
-  }
 
   if (!is_cronet_build) {
     deps += [ "//skia" ]
   }
-}
-
-# This group exists to give targets for the waterfall to refer to.
-group("rust_build_tests") {
-  testonly = true
-  deps = [ "//build/rust/tests" ]
 }
 
 # TODO(https://crbug.com/1112776): ensure remoting is functional on Linux builds with
@@ -924,11 +921,13 @@ if (is_fuchsia) {
     manifest = "//v8/gni/v8.cml"
     data_deps = [ "//v8:d8" ]
   }
+
   fuchsia_package("d8_pkg") {
     testonly = true
     package_name = "d8"
     deps = [ ":d8_component" ]
   }
+
   fuchsia_package_installer("d8_fuchsia") {
     testonly = true
     package = ":d8_pkg"
@@ -1564,6 +1563,7 @@ group("chromium_builder_perf") {
       data_deps += [
         "//chrome/test:load_library_perf_tests",
         "//chrome/test:performance_test_suite",
+        "//tools/pgo:generate_profile",
       ]
     }
 
@@ -1615,7 +1615,7 @@ if (!is_ios && !is_android && !is_castos && !is_cronet_build) {
     if (!is_chromeos) {
       data_deps += [ "//v8:v8_shell($v8_snapshot_toolchain)" ]
       if (enable_pdf) {
-        data_deps += [ "//third_party/pdfium/testing:pdfium_test" ]
+        data_deps += [ "//third_party/pdfium/testing/pdfium_test" ]
       }
     }
   }
@@ -1644,8 +1644,6 @@ if (is_chromeos && enable_js_type_check) {
     testonly = true
     data_deps = [
       "ash/webui:closure_compile",
-      "chrome/browser/resources:closure_compile",
-      "chrome/test/data/webui:closure_compile",
       "mojo/public/tools/bindings/generators/js_templates/lite/test:closure_compile",
       "mojo/public/tools/bindings/generators/js_templates/lite/test:closure_compile_modules",
     ]

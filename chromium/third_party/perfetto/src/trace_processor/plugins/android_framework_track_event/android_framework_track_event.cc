@@ -61,9 +61,12 @@ class Parser : public TrackEventExtensionParser {
   }
   ~Parser() override = default;
 
-  Result OnTrackEventSliceExtension(const TrackEventExtensionField& field,
-                                    SliceId id) override {
-    int64_t ts = trace_context_->storage->slice_table()[id].ts();
+  Result OnTrackEventField(const TrackEventExtensionField& field,
+                           const TrackEventFieldContext& event) override {
+    if (event.row_kind != TrackEventFieldContext::RowKind::kSlice) {
+      return Result::kIgnored;
+    }
+    int64_t ts = event.ts;
     switch (field.id()) {
       case FBTE::kProcessStartEventFieldNumber:
         HandleProcessStart(field.Cast<FBTE::kProcessStartEvent>(), ts);
@@ -114,6 +117,15 @@ class Parser : public TrackEventExtensionParser {
     auto row = GetOrInsertRow(upid);
     if (evt.has_start_seq_id()) {
       row.set_start_seq_id(evt.start_seq_id());
+    }
+    if (evt.has_package_uid()) {
+      row.set_package_uid(evt.package_uid());
+    }
+    if (evt.has_caller_uid()) {
+      row.set_caller_uid(evt.caller_uid());
+    }
+    if (evt.has_defining_uid()) {
+      row.set_defining_uid(evt.defining_uid());
     }
     if (!row.fw_start_ts().has_value()) {
       row.set_fw_start_ts(ts);

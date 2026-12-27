@@ -34,6 +34,30 @@
 //   }
 // };
 
+template <typename Scalar>
+struct scaled_permutation_product {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* in, float* out) const {
+    using MatrixType = Eigen::Matrix<Scalar, 3, 3>;
+    Eigen::ScaledPermutationMatrix<Scalar, 3> scaled;
+    scaled.setIdentity();
+    scaled.indices() << 1, 2, 0;
+    scaled.scales() << Scalar(2), Scalar(3), Scalar(-1);
+    const MatrixType matrix = Eigen::Map<const Eigen::Matrix3f>(in + i).template cast<Scalar>();
+    MatrixType result = scaled * matrix;
+    result.noalias() += matrix * scaled;
+    result.noalias() -= scaled * matrix;
+    result = scaled * result;
+    result = result * scaled;
+    result += scaled;
+    result -= scaled;
+    result += scaled.toDenseMatrix();
+    result = result + scaled;
+    result.noalias() += scaled * matrix.template triangularView<Eigen::Lower>();
+    result.noalias() += matrix.template selfadjointView<Eigen::Upper>() * scaled;
+    Eigen::Map<Eigen::Matrix3f>(out + 9 * i) = result.template cast<float>();
+  }
+};
+
 template <typename T>
 struct coeff_wise {
   EIGEN_DEVICE_FUNC void operator()(int i, const typename T::Scalar* in, typename T::Scalar* out) const {
@@ -44,6 +68,114 @@ struct coeff_wise {
     Map<T> res(out + i * T::MaxSizeAtCompileTime);
 
     res.array() += (in[0] * x1 + x2).array() * x3.array();
+  }
+};
+
+template <int Order>
+struct scaled_structured_product {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* in, float* out) const {
+    using Mat = Eigen::Matrix<float, 3, 3, Order>;
+    const Eigen::Map<const Mat> matrix(in + i);
+    Eigen::Map<Mat> result(out + i * 9);
+    result.noalias() = 3.0f * (matrix.template triangularView<Eigen::UnitLower>() * matrix.diagonal().asDiagonal());
+    result += 2.0f * (matrix.diagonal().asDiagonal() * matrix) + Mat::Zero();
+  }
+};
+
+template <int Order>
+struct scaled_outer_product {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* in, float* out) const {
+    // More than 16 rows select the scaled outer-product functor.
+    using Lhs = Eigen::Matrix<float, 17, 1>;
+    using Rhs = Eigen::RowVector3f;
+    using ProductImpl =
+        Eigen::internal::generic_product_impl<Lhs, Rhs, Eigen::DenseShape, Eigen::DenseShape, Eigen::OuterProduct>;
+    const Lhs lhs(in + i);
+    const Rhs rhs(in + i + 17);
+    Eigen::Map<Eigen::Matrix<float, 17, 3, Order>> result(out + i * 51);
+    result.setZero();
+    ProductImpl::scaleAndAddTo(result, lhs, rhs, 2.0f);
+  }
+};
+
+template <int Order>
+struct mixed_outer_product {
+  EIGEN_DEVICE_FUNC void operator()(int i, const std::complex<float>* in, std::complex<float>* out) const {
+    using Mat = Eigen::Matrix<std::complex<float>, 4, 4, Order>;
+    const Eigen::Map<const Eigen::Vector4cf> complex(in + i);
+    const Eigen::Vector4f real = complex.real();
+    Eigen::Map<Mat> result(out + i * 16);
+    if (Order == Eigen::RowMajor) {
+      result.noalias() = complex * real.transpose();
+      result += complex.lazyProduct(real.transpose());
+    } else {
+      result.noalias() = real * complex.transpose();
+      result += real.lazyProduct(complex.transpose());
+    }
+  }
+};
+
+template <int Order>
+struct scaled_selfadjoint_diagonal_product {
+  EIGEN_DEVICE_FUNC void operator()(int i, const std::complex<float>* in, std::complex<float>* out) const {
+    using Scalar = std::complex<float>;
+    using Mat = Eigen::Matrix<Scalar, 3, 3, Order>;
+    const Eigen::Map<const Mat> matrix(in + i);
+    const Eigen::Vector3cf diagonal = Eigen::Vector3cf::Constant(Scalar(2, 1));
+    const Scalar alpha(2, 3);
+    Eigen::Map<Mat> result(out + i * 9);
+    result = (alpha * matrix.template selfadjointView<Eigen::Lower>()) * diagonal.asDiagonal() + Mat::Zero();
+    result += diagonal.asDiagonal() * (alpha * matrix.template selfadjointView<Eigen::Upper>()) + Mat::Zero();
+  }
+};
+
+struct make_householder_small_tail {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* /*in*/, float* out) const {
+    Eigen::Vector3f vector;
+    vector << 0.0f, 1e-20f, -2e-20f;
+    Eigen::Vector2f essential;
+    float tau;
+    float beta;
+    vector.makeHouseholder(essential, tau, beta);
+    out[4 * i] = tau;
+    out[4 * i + 1] = beta;
+    out[4 * i + 2] = essential[0];
+    out[4 * i + 3] = essential[1];
+  }
+};
+
+struct make_householder_complex_zero_tail {
+  EIGEN_DEVICE_FUNC void operator()(int i, const std::complex<float>* /*in*/, std::complex<float>* out) const {
+    Eigen::Vector2cf vector;
+    vector << std::complex<float>(0.0f, 1e-20f), std::complex<float>(0.0f, 0.0f);
+    Eigen::Matrix<std::complex<float>, 1, 1> essential;
+    std::complex<float> tau;
+    float beta;
+    vector.makeHouseholder(essential, tau, beta);
+    out[3 * i] = tau;
+    out[3 * i + 1] = std::complex<float>(beta, 0.0f);
+    out[3 * i + 2] = essential[0];
+  }
+};
+
+// Applies the complex operators inside Eigen's own templates, which see the device overloads only through
+// Eigen/Core's include order; complex_operators below finds them through its using-directive.
+template <typename ComplexType>
+struct complex_internal_operators {
+  EIGEN_DEVICE_FUNC void operator()(int i, const ComplexType* in, ComplexType* out) const {
+    const int num_operators = 8;
+    int out_idx = i * num_operators;
+    const ComplexType a = in[i];
+    const ComplexType b = in[i + 1];
+
+    out[out_idx++] = numext::negate(a);
+    out[out_idx++] = numext::conj(a);
+    out[out_idx++] = internal::padd(a, b);
+    out[out_idx++] = internal::psub(a, b);
+    out[out_idx++] = internal::pmul(a, b);
+    out[out_idx++] = internal::pdiv(a, b);
+    out[out_idx++] = internal::pnegate(a);
+    out[out_idx++] = internal::pconj(a);
   }
 };
 
@@ -290,6 +422,39 @@ struct diagonal {
 };
 
 template <typename T>
+struct jacobi_rotations {
+  EIGEN_DEVICE_FUNC void operator()(int i, const typename T::Scalar* in, typename T::Scalar* out) const {
+    using Scalar = typename T::Scalar;
+    constexpr int size = T::SizeAtCompileTime;
+    const Eigen::JacobiRotation<Scalar> rotation(Scalar(3) / Scalar(5), Scalar(4) / Scalar(5));
+
+    T fixed(in + i);
+    fixed.applyOnTheLeft(0, 1, rotation);
+    fixed.applyOnTheRight(0, 1, rotation);
+    Eigen::Map<T>(out + 2 * i * size) = fixed;
+
+    using DynamicMatrix = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, T::Options>;
+    Eigen::Map<DynamicMatrix> dynamic(out + (2 * i + 1) * size, T::RowsAtCompileTime, T::ColsAtCompileTime);
+    dynamic = T(in + i);
+    dynamic.applyOnTheLeft(0, 1, rotation);
+    dynamic.applyOnTheRight(0, 1, rotation);
+  }
+};
+
+template <typename Scalar, int Options>
+void test_jacobi_rotations() {
+  constexpr int n = 4;
+  Eigen::Array<Scalar, Eigen::Dynamic, 1> in(n * 512), out(n * 512);
+  in.setRandom();
+  out.setZero();
+
+  // Sizes 3, 4 and 9 cover scalar fallback, aligned packets, and dynamic packets with a tail.
+  run_and_compare_to_gpu(jacobi_rotations<Eigen::Matrix<Scalar, 3, 3, Options>>(), n, in, out);
+  run_and_compare_to_gpu(jacobi_rotations<Eigen::Matrix<Scalar, 4, 4, Options>>(), n, in, out);
+  run_and_compare_to_gpu(jacobi_rotations<Eigen::Matrix<Scalar, 9, 9, Options>>(), n, in, out);
+}
+
+template <typename T>
 struct eigenvalues_direct {
   EIGEN_DEVICE_FUNC void operator()(int i, const typename T::Scalar* in, typename T::Scalar* out) const {
     using namespace Eigen;
@@ -328,6 +493,16 @@ struct selfadjoint_rank2_update {
     Map<T> res(out + i * T::MaxSizeAtCompileTime);
     res = M;
     res.template selfadjointView<UpLo>().rankUpdate(u, v, typename T::Scalar(0.25));
+  }
+};
+
+template <typename T, int UpLo>
+struct selfadjoint_l1_norm {
+  EIGEN_DEVICE_FUNC void operator()(int i, const typename T::Scalar* in, typename T::Scalar* out) const {
+    using namespace Eigen;
+    T M(in + i);
+    // l1Norm() has a separate device implementation, so the host result is the reference.
+    out[i] = M.template selfadjointView<UpLo>().l1Norm();
   }
 };
 
@@ -396,11 +571,13 @@ struct float_nan_minmax_test {
     out[1] = Eigen::numext::mini(one, nan);
     out[2] = Eigen::numext::maxi(nan, one);
     out[3] = Eigen::numext::maxi(one, nan);
+    out[4] = Eigen::numext::mini(nan, nan);
+    out[5] = Eigen::numext::maxi(nan, nan);
   }
 };
 
 void test_float_nan_minmax() {
-  Eigen::ArrayXf in(2), out_ref(4), out_gpu(4);
+  Eigen::ArrayXf in(2), out_ref(6), out_gpu(6);
   in << std::numeric_limits<float>::quiet_NaN(), 1.f;
   out_ref.setConstant(-1.f);
   out_gpu.setConstant(-1.f);
@@ -410,10 +587,18 @@ void test_float_nan_minmax() {
 
 #if !defined(EIGEN_GPU_COMPILE_PHASE)
   VERIFY_IS_CWISE_EQUAL(out_ref, out_gpu);
+#if defined(EIGEN_CONSTEXPR_ARE_DEVICE_FUNC)
   VERIFY((numext::isnan)(out_ref(0)));
-  VERIFY_IS_EQUAL(out_ref(1), 1.f);
   VERIFY((numext::isnan)(out_ref(2)));
+#else
+  // Without relaxed constexpr, numext::mini/maxi select the number-preferring fmin/fmax overloads.
+  VERIFY_IS_EQUAL(out_ref(0), 1.f);
+  VERIFY_IS_EQUAL(out_ref(2), 1.f);
+#endif
+  VERIFY_IS_EQUAL(out_ref(1), 1.f);
   VERIFY_IS_EQUAL(out_ref(3), 1.f);
+  VERIFY((numext::isnan)(out_ref(4)));
+  VERIFY((numext::isnan)(out_ref(5)));
 #endif
 }
 
@@ -479,6 +664,63 @@ void test_with_infs_nans(const Kernel& ker, int n, const Input& in, Output& out)
 #endif
 }
 
+// `preverse` falls back to returning the packet unchanged for any packet type
+// that does not override it, which is only correct for a packet of one element.
+// A GPU translation unit resolves both the host and the device side to the same
+// packet type, so running the same reversal on both and comparing them cannot
+// catch a missing override: check the reversed values instead.
+template <typename T>
+struct reverse_test {
+  EIGEN_DEVICE_FUNC void operator()(int i, const typename T::Scalar* in, typename T::Scalar* out) const {
+    constexpr int size = T::SizeAtCompileTime;
+    Eigen::Map<T>(out + i * size) = T(in + i * size).reverse();
+  }
+};
+
+template <typename Scalar>
+struct packet_any_test {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* /*in*/, float* out) const {
+#if defined(EIGEN_GPU_COMPILE_PHASE)
+    using Packet = typename Eigen::internal::packet_traits<Scalar>::type;
+    const Packet zero = Eigen::internal::pzero(Packet());
+    const Packet sequence = Eigen::internal::plset<Packet>(Scalar(0));
+    const Packet mixed = Eigen::internal::pcmp_eq(sequence, Eigen::internal::pset1<Packet>(Scalar(1)));
+    out[3 * i] = float(Eigen::internal::predux_any(zero));
+    out[3 * i + 1] = float(Eigen::internal::predux_any(Eigen::internal::ptrue(zero)));
+    out[3 * i + 2] = float(Eigen::internal::predux_any(mixed));
+#else
+    out[3 * i] = 0;
+    out[3 * i + 1] = 1;
+    out[3 * i + 2] = 1;
+#endif
+  }
+};
+
+template <typename T>
+void test_reverse() {
+  typedef typename T::Scalar Scalar;
+  constexpr int size = T::SizeAtCompileTime;
+  constexpr int n = 4;
+
+  Eigen::Array<Scalar, Eigen::Dynamic, 1> in(n * size), out_ref(n * size), out_gpu(n * size);
+  for (int i = 0; i < n * size; ++i) in(i) = static_cast<Scalar>(i + 1);
+  out_ref.setZero();
+  out_gpu.setZero();
+
+  run_on_cpu(reverse_test<T>(), n, in, out_ref);
+  run_on_gpu(reverse_test<T>(), n, in, out_gpu);
+
+#if !defined(EIGEN_GPU_COMPILE_PHASE)
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < size; ++j) {
+      const Scalar expected = in(i * size + size - 1 - j);
+      VERIFY_IS_EQUAL(out_ref(i * size + j), expected);
+      VERIFY_IS_EQUAL(out_gpu(i * size + j), expected);
+    }
+  }
+#endif
+}
+
 EIGEN_DECLARE_TEST(gpu_basic) {
   ei_test_init_gpu();
 
@@ -496,6 +738,8 @@ EIGEN_DECLARE_TEST(gpu_basic) {
 
   CALL_SUBTEST(run_and_compare_to_gpu(coeff_wise<Vector3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(coeff_wise<Array44f>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(make_householder_small_tail(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(make_householder_complex_zero_tail(), nthreads, cfin, cfout));
 
 #if !defined(EIGEN_USE_HIP)
   // FIXME
@@ -517,6 +761,16 @@ EIGEN_DECLARE_TEST(gpu_basic) {
 
   CALL_SUBTEST(run_and_compare_to_gpu(prod_test<Matrix3f, Matrix3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(prod_test<Matrix4f, Vector4f>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_structured_product<RowMajor>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_structured_product<ColMajor>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_outer_product<RowMajor>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_outer_product<ColMajor>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_permutation_product<float>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_permutation_product<double>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(mixed_outer_product<RowMajor>(), nthreads, cfin, cfout));
+  CALL_SUBTEST(run_and_compare_to_gpu(mixed_outer_product<ColMajor>(), nthreads, cfin, cfout));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_selfadjoint_diagonal_product<RowMajor>(), nthreads, cfin, cfout));
+  CALL_SUBTEST(run_and_compare_to_gpu(scaled_selfadjoint_diagonal_product<ColMajor>(), nthreads, cfin, cfout));
 
   CALL_SUBTEST(run_and_compare_to_gpu(diagonal<Matrix3f, Vector3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(diagonal<Matrix4f, Vector4f>(), nthreads, in, out));
@@ -525,11 +779,17 @@ EIGEN_DECLARE_TEST(gpu_basic) {
   CALL_SUBTEST(run_and_compare_to_gpu(matrix_inverse<Matrix3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(matrix_inverse<Matrix4f>(), nthreads, in, out));
 
+  CALL_SUBTEST((test_jacobi_rotations<float, ColMajor>()));
+  CALL_SUBTEST((test_jacobi_rotations<float, RowMajor>()));
+  CALL_SUBTEST((test_jacobi_rotations<double, ColMajor>()));
+  CALL_SUBTEST((test_jacobi_rotations<double, RowMajor>()));
+
   CALL_SUBTEST(run_and_compare_to_gpu(eigenvalues_direct<Matrix3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(eigenvalues_direct<Matrix2f>(), nthreads, in, out));
 
   // Test std::complex.
   CALL_SUBTEST(run_and_compare_to_gpu(complex_operators<Vector3cf>(), nthreads, cfin, cfout));
+  CALL_SUBTEST(run_and_compare_to_gpu(complex_internal_operators<std::complex<float>>(), nthreads, cfin, cfout));
   CALL_SUBTEST(test_with_infs_nans(complex_sqrt<Vector3cf>(), nthreads, cfin, cfout));
 
   // numeric_limits
@@ -543,9 +803,23 @@ EIGEN_DECLARE_TEST(gpu_basic) {
   CALL_SUBTEST(test_custom_less_scalar_minmax());
   CALL_SUBTEST(test_float_nan_minmax());
 
+  // `preverse` on every GPU packet type. 32 elements cover several packets of
+  // each, including `Packet4h2`, the widest at 8.
+  CALL_SUBTEST((test_reverse<Eigen::Array<float, 32, 1>>()));
+  CALL_SUBTEST((test_reverse<Eigen::Array<double, 32, 1>>()));
+  CALL_SUBTEST((test_reverse<Eigen::Array<Eigen::half, 32, 1>>()));
+  CALL_SUBTEST(run_and_compare_to_gpu(packet_any_test<float>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(packet_any_test<double>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(packet_any_test<Eigen::half>(), nthreads, in, out));
+
   typedef Matrix<float, 6, 6> Matrix6f;
   CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_rank2_update<Matrix4f, Lower>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_rank2_update<Matrix4f, Upper>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_rank2_update<Matrix6f, Lower>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_rank2_update<Matrix6f, Upper>(), nthreads, in, out));
+
+  CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_l1_norm<Matrix4f, Lower>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_l1_norm<Matrix4f, Upper>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_l1_norm<Matrix6f, Lower>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_l1_norm<Matrix6f, Upper>(), nthreads, in, out));
 }

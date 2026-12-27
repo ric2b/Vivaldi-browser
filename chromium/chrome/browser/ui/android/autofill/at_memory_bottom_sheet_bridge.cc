@@ -5,20 +5,24 @@
 #include "chrome/browser/ui/android/autofill/at_memory_bottom_sheet_bridge.h"
 
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/check.h"
+#include "base/check_deref.h"
 #include "base/containers/to_vector.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/android/resource_mapper.h"
-#include "chrome/browser/autofill/android/at_memory_bottom_sheet_delegate.h"
 #include "chrome/browser/personal_context/first_run/personal_context_first_run_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
-#include "components/autofill/core/browser/ui/autofill_resource_utils.h"
+#include "chrome/browser/ui/autofill/at_memory_suggestion_controller.h"
+#include "chrome/browser/ui/autofill/autofill_suggestion_controller_utils.h"
+#include "components/autofill/core/browser/ui/autofill_resource_util.h"
 #include "components/personal_context/first_run/personal_context_first_run_service.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/default_conversions.h"
 #include "ui/android/window_android.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
@@ -28,12 +32,14 @@ namespace autofill {
 namespace {
 
 // Creates a Java `AutofillSuggestion` from a C++ `Suggestion`:
-// - `main_text.value` -> `label`
+// - `main_text.value` (or `minor_texts[0].value` if `main_text` is empty) ->
+// `label`
 // - `labels[0]` (joined with spaces) -> `sublabel`
 // - `icon` -> `iconId` (mapped via ResourceMapper)
 // - `type` -> `suggestionType`
 // - `children` -> `children`
-// TODO(crbug.com/536821036): Add support for `payload` and pass name of the type there.
+// - `is_loading` -> `isLoading`
+// - `payload` -> `payload`
 base::android::ScopedJavaLocalRef<jobject> CreateJavaSuggestion(
     JNIEnv* env,
     const Suggestion& suggestion) {
@@ -41,12 +47,6 @@ base::android::ScopedJavaLocalRef<jobject> CreateJavaSuggestion(
   if (!suggestion.labels.empty()) {
     sub_label = base::JoinString(
         base::ToVector(suggestion.labels[0], &Suggestion::Text::value), u" ");
-  }
-
-  std::u16string secondary_label;
-  if (std::holds_alternative<Suggestion::AtMemoryPayload>(suggestion.payload)) {
-    secondary_label =
-        std::get<Suggestion::AtMemoryPayload>(suggestion.payload).type_name;
   }
 
   int android_icon_id = 0;
@@ -60,17 +60,34 @@ base::android::ScopedJavaLocalRef<jobject> CreateJavaSuggestion(
         return CreateJavaSuggestion(env, child);
       });
 
+  base::android::ScopedJavaLocalRef<jobject> payload;
+  if (const auto* at_memory_payload =
+          std::get_if<Suggestion::AtMemoryPayload>(&suggestion.payload)) {
+    payload = at_memory_payload->CreateJavaObject();
+  }
+
+  // Some suggestions (e.g. `kAtMemorySourceAttribution`) store their display
+  // text in `minor_texts` for Desktop Views styling. Fall back to `minor_texts`
+  // so Java `AutofillSuggestion` gets a non-empty label.
+  std::u16string label = suggestion.main_text.value;
+  if (label.empty() && !suggestion.minor_texts.empty()) {
+    label = suggestion.minor_texts[0].value;
+  }
+
   return Java_AtMemoryBottomSheetBridge_createAutofillSuggestion(
-      env, suggestion.main_text.value, secondary_label, sub_label,
-      android_icon_id, std::to_underlying(suggestion.type), children,
-      suggestion.IsAcceptable(), suggestion.HasDeactivatedStyle());
+      env, label, sub_label, android_icon_id,
+      std::to_underlying(suggestion.type), children,
+      std::to_underlying(suggestion.acceptability),
+      ShouldApplyDeactivatedStyle(suggestion), *suggestion.is_loading, payload);
 }
 
 }  // namespace
 
 AtMemoryBottomSheetBridge::AtMemoryBottomSheetBridge(
     ui::WindowAndroid* window_android,
-    Profile* profile) {
+    Profile* profile,
+    AtMemorySuggestionController* controller)
+    : controller_(CHECK_DEREF(controller)) {
   CHECK(window_android);
   CHECK(profile);
   // AtMemoryBottomSheetBridge creates Java bottom sheet UI which depends on
@@ -86,6 +103,10 @@ AtMemoryBottomSheetBridge::AtMemoryBottomSheetBridge(
       window_android->GetJavaObject(), profile);
 }
 
+AtMemoryBottomSheetBridge::AtMemoryBottomSheetBridge(
+    AtMemorySuggestionController* controller)
+    : controller_(CHECK_DEREF(controller)) {}
+
 AtMemoryBottomSheetBridge::~AtMemoryBottomSheetBridge() {
   if (java_object_) {
     Java_AtMemoryBottomSheetBridge_destroy(base::android::AttachCurrentThread(),
@@ -94,15 +115,10 @@ AtMemoryBottomSheetBridge::~AtMemoryBottomSheetBridge() {
 }
 
 void AtMemoryBottomSheetBridge::RequestShowContent(
-    std::unique_ptr<AtMemoryBottomSheetDelegate> delegate,
-    base::span<const Suggestion> suggestions) {
-  delegate_ = std::move(delegate);
-
+    base::span<const Suggestion> suggestions,
+    std::optional<std::u16string> search_bar_initial_value) {
   if (!java_object_) {
-    if (delegate_) {
-      delegate_->OnDismissed();
-    }
-    ResetDelegate();
+    controller_->OnDismissed();
     return;
   }
 
@@ -113,8 +129,8 @@ void AtMemoryBottomSheetBridge::RequestShowContent(
         return CreateJavaSuggestion(env, suggestion);
       });
 
-  Java_AtMemoryBottomSheetBridge_show(env, java_object_,
-                                      std::move(java_suggestions));
+  Java_AtMemoryBottomSheetBridge_show(
+      env, java_object_, std::move(java_suggestions), search_bar_initial_value);
 }
 
 void AtMemoryBottomSheetBridge::Hide() {
@@ -125,62 +141,43 @@ void AtMemoryBottomSheetBridge::Hide() {
 }
 
 void AtMemoryBottomSheetBridge::OnDismissed(JNIEnv* env) {
-  if (delegate_) {
-    delegate_->OnDismissed();
-  }
-  ResetDelegate();
+  controller_->OnDismissed();
 }
 
 void AtMemoryBottomSheetBridge::OnQuerySubmitted(JNIEnv* env,
                                                  const std::u16string& query) {
-  if (delegate_) {
-    delegate_->OnQuerySubmitted(query);
-  }
+  controller_->OnQuerySubmitted(query);
 }
 
 void AtMemoryBottomSheetBridge::OnQueryTextChanged(
     JNIEnv* env,
     const std::u16string& query) {
-  if (delegate_) {
-    delegate_->OnQueryTextChanged(query);
-  }
+  controller_->OnQueryTextChanged(query);
 }
 
 void AtMemoryBottomSheetBridge::OnSuggestionDismissed(JNIEnv* env,
                                                       int position) {
-  if (delegate_) {
-    delegate_->OnSuggestionDismissed(position);
-  }
+  controller_->OnSuggestionDismissed(position);
 }
 
-void AtMemoryBottomSheetBridge::OnSuggestionSelected(JNIEnv* env,
+void AtMemoryBottomSheetBridge::OnSuggestionAccepted(JNIEnv* env,
                                                      int position) {
-  if (delegate_) {
-    delegate_->OnSuggestionSelected(position);
-  }
+  controller_->OnSuggestionAccepted(position);
 }
 
 void AtMemoryBottomSheetBridge::OnChildSuggestionsShown(JNIEnv* env,
                                                         int parent_position) {
-  if (delegate_) {
-    delegate_->OnChildSuggestionsShown(parent_position);
-  }
+  controller_->OnChildSuggestionsShown(parent_position);
 }
 
-void AtMemoryBottomSheetBridge::OnChildSuggestionSelected(JNIEnv* env,
+void AtMemoryBottomSheetBridge::OnChildSuggestionAccepted(JNIEnv* env,
                                                           int parent_position,
                                                           int child_position) {
-  if (delegate_) {
-    delegate_->OnChildSuggestionSelected(parent_position, child_position);
-  }
+  controller_->OnChildSuggestionAccepted(parent_position, child_position);
 }
 
 bool AtMemoryBottomSheetBridge::IsSearching(JNIEnv* env) {
-  return delegate_ && delegate_->IsSearching();
-}
-
-void AtMemoryBottomSheetBridge::ResetDelegate() {
-  delegate_.reset();
+  return controller_->IsSearching();
 }
 
 }  // namespace autofill

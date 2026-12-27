@@ -15,11 +15,11 @@ found in the LICENSE file.
         android:selectable="false"
         app:backgroundStyle="none" />
 
-    <PreferenceCategory
+    <org.chromium.components.browser_ui.settings.ChromeBasePreferenceCategory
         android:key="glic_preference_section"
         android:title="@string/settings_glic_preferences_section" />
 
-    <Preference
+    <org.chromium.components.browser_ui.settings.ChromeBasePreference
             android:key="glic_button"
             android:title="@string/glic_pin"
             android:summary="@string/settings_glic_button_toggle_sublabel"
@@ -44,7 +44,7 @@ found in the LICENSE file.
             android:defaultValue="false" />
 
     <!-- TODO(b/531824318): Make the shortcut customizable. -->
-    <Preference
+    <org.chromium.components.browser_ui.settings.ChromeBasePreference
             android:key="glic_launcher_hotkey"
             android:selectable="false"
             android:title="@string/settings_glic_keyboard_shortcut"
@@ -52,14 +52,14 @@ found in the LICENSE file.
             app:widgetLayout="@layout/preference_widget_hotkey" />
 
     <!-- TODO(b/531824318): Make the shortcut customizable. -->
-    <Preference
+    <org.chromium.components.browser_ui.settings.ChromeBasePreference
             android:key="glic_navigation_shortcut"
             android:selectable="false"
             android:title="@string/settings_glic_navigation_shortcut"
             android:summary="@string/settings_glic_navigation_shortcut_sublabel"
             app:widgetLayout="@layout/preference_widget_hotkey_navigation" />
 
-    <PreferenceCategory
+    <org.chromium.components.browser_ui.settings.ChromeBasePreferenceCategory
         android:key="glic_permissions_section"
         android:title="@string/settings_glic_permissions_section" />
 
@@ -71,6 +71,12 @@ found in the LICENSE file.
         <extra android:name="content_settings_type" android:value="GEOLOCATION_WITH_OPTIONS" />
         <extra android:name="supports_precise" android:value="true" />
     </org.chromium.components.browser_ui.settings.ChromeSwitchPreference>
+
+    <org.chromium.components.browser_ui.settings.ChromeSwitchPreference
+        android:key="permissions_microphone"
+        android:title="@string/settings_glic_permissions_microphone_toggle"
+        android:summary="@string/settings_glic_permissions_microphone_toggle_sublabel_data_protected_android"
+        android:defaultValue="false" />
 
     <org.chromium.components.browser_ui.settings.ChromeExpandableSwitchPreference
         android:key="glic_permissions_default_tab_access"
@@ -84,7 +90,13 @@ found in the LICENSE file.
         android:summary="@string/settings_glic_permissions_chrome_web_actuation_toggle_sublabel"
         app:expandedContentLayout="@layout/glic_auto_browse" />
 
-    <Preference
+    <org.chromium.components.browser_ui.settings.ChromeExpandableSwitchPreference
+        android:key="glic_permissions_spark_auto_browse"
+        android:title="@string/settings_glic_experimental_triggering_toggle"
+        android:summary="@string/settings_glic_experimental_triggering_sub_label"
+        app:expandedContentLayout="@layout/glic_spark_auto_browse" />
+
+    <org.chromium.components.browser_ui.settings.ChromeBasePreference
         android:key="glic_actor_login_permissions"
         android:title=
             "@string/settings_glic_actor_login_permissions_section_title"

@@ -69,6 +69,7 @@
 #include "third_party/blink/renderer/core/layout/layout_text_fragment.h"
 #include "third_party/blink/renderer/core/layout/layout_view.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 
 namespace blink {
 
@@ -216,7 +217,7 @@ bool DocumentMarkerController::PossiblyHasMarkers(
   return PossiblyHasMarkers(DocumentMarker::MarkerTypes(type));
 }
 
-inline bool DocumentMarkerController::PossiblyHasMarkers(
+bool DocumentMarkerController::PossiblyHasMarkers(
     DocumentMarker::MarkerTypes types) const {
   DCHECK(!markers_.empty() ||
          possibly_existing_marker_types_ == DocumentMarker::MarkerTypes(0));
@@ -1384,7 +1385,7 @@ void DocumentMarkerController::ShowMarkers() const {
     }
     for (auto& node_iterator : *marker_map) {
       const Text* node = node_iterator.key;
-      builder.AppendFormat("%p", node);
+      FormatTo(builder, "{}", node);
       DocumentMarkerList* const list = node_iterator.value;
       const HeapVector<Member<DocumentMarker>>& markers_in_list =
           list->GetMarkers();
@@ -1394,14 +1395,14 @@ void DocumentMarkerController::ShowMarkers() const {
           is_active_match = text_match->IsActiveMatch();
         }
 
-        builder.AppendFormat(
-            " %u:[%u:%u](%d)", static_cast<uint32_t>(marker->GetType()),
-            marker->StartOffset(), marker->EndOffset(), is_active_match);
+        FormatTo(builder, " {}:[{}:{}]({})",
+                 static_cast<uint32_t>(marker->GetType()),
+                 marker->StartOffset(), marker->EndOffset(), is_active_match);
       }
     }
     builder.Append("\n");
   }
-  LOG(INFO) << builder.ToString().Utf8();
+  LOG(INFO) << builder.Utf8();
 }
 #endif
 

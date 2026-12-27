@@ -27,15 +27,13 @@
 <translation id="1588870296199743671">Mở Liên kết Với...</translation>
 <translation id="159359590073980872">Bộ nhớ đệm Hình ảnh</translation>
 <translation id="1601560923496285236">Áp dụng</translation>
-<translation id="1603914832182249871">(Ẩn danh)</translation>
 <translation id="1627276047960621195">Phần mô tả Tệp</translation>
 <translation id="1682548588986054654">Cửa sổ Riêng tư Mới</translation>
 <translation id="1708338024780164500">(Không hiện dịch)</translation>
-<translation id="1723824996674794290">Cửa sổ &amp;mới</translation>
+<translation id="1723824996674794290">Cửa sổ &amp;Mới</translation>
 <translation id="1729533290416704613">Tiện ích này cũng điều khiển trang nào được hiển thị khi bạn tìm kiếm từ Thanh địa chỉ.</translation>
 <translation id="174123615272205933">Tùy chỉnh</translation>
 <translation id="1744108098763830590">trang chạy nền</translation>
-<translation id="176587472219019965">Cửa sổ &amp;Mới</translation>
 <translation id="1769104665586091481">Mở Liên kết trong Cửa sổ &amp;Mới</translation>
 <translation id="1779468444204342338">Tối thiểu</translation>
 <translation id="1815083418640426271">Dán Dưới dạng Văn bản Thuần túy</translation>
@@ -63,7 +61,6 @@
 <translation id="2318143611928805047">Khổ giấy</translation>
 <translation id="2322193970951063277">Đầu trang và chân trang</translation>
 <translation id="2326931316514688470">Tải &amp;lại ứng dụng</translation>
-<translation id="2327492829706409234">Bật ứng dụng</translation>
 <translation id="2348176352564285430">Ứng dụng: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Chọn thư mục tiện ích.</translation>
 <translation id="2379281330731083556">In bằng hộp thoại hệ thống... <ph name="SHORTCUT_KEY" /></translation>
@@ -76,10 +73,8 @@
 <translation id="2550212893339833758">Bộ nhớ hoán đổi</translation>
 <translation id="2553440850688409052">Ẩn Plugin Này</translation>
 <translation id="26224892172169984">Không cho phép bất kỳ trang web nào xử lý giao thức</translation>
-<translation id="2678063897982469759">Kích hoạt lại</translation>
 <translation id="2721037002783622288">&amp;Tìm kiếm hình ảnh trên <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2785873697295365461">Phần mô tả tệp</translation>
-<translation id="2850541429955027218">Thêm chủ đề</translation>
 <translation id="2881076733170862447">Khi Bạn Nhấp vào Tiện ích</translation>
 <translation id="2889064240420137087">Mở liên kết bằng...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> không thể giao tiếp với máy in này. Hãy đảm bảo rằng bạn đã cắm máy in rồi thử lại.</translation>
@@ -102,7 +97,6 @@
 <translation id="3222066309010235055">Trình kết xuất trước: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3241680850019875542">Chọn thư mục gốc của tiện ích để đóng gói. Để cập nhật tiện ích, bạn cũng chọn tệp khóa cá nhân để sử dụng lại.</translation>
 <translation id="3280237271814976245">Lưu &amp;dưới dạng...</translation>
-<translation id="3285322247471302225">&amp;Tab Mới</translation>
 <translation id="329838636886466101">Sửa chữa</translation>
 <translation id="33022249435934718">Xử lý GDI</translation>
 <translation id="3303818374450886607">Bản sao</translation>
@@ -127,9 +121,6 @@
 <translation id="3838085852053358637">Không tải được tiện ích</translation>
 <translation id="383891835335927981">Không có trang web nào được phóng to hoặc thu nhỏ</translation>
 <translation id="385051799172605136">Quay lại</translation>
-<translation id="3905761538810670789">Sửa ứng dụng</translation>
-<translation id="3908501907586732282">Bật tiện ích</translation>
-<translation id="3927932062596804919">Từ chối</translation>
 <translation id="3936390757709632190">&amp;Mở âm thanh trong tab mới</translation>
 <translation id="3948116654032448504">&amp;Tìm kiếm hình ảnh trên <ph name="SEARCH_ENGINE" /></translation>
 <translation id="3979395879372752341">Đã thêm tiện ích mới (<ph name="EXTENSION_NAME" />)</translation>
@@ -170,7 +161,6 @@
 <translation id="4988526792673242964">Trang</translation>
 <translation id="49896407730300355">Xoay &amp;nghịch kim đồng hồ</translation>
 <translation id="4989966318180235467">Kiểm tra trang &amp;nền</translation>
-<translation id="5027562294707732951">Thêm tiện ích</translation>
 <translation id="5039804452771397117">Cho phép</translation>
 <translation id="5057110919553308744">Khi bạn nhấp vào tiện ích</translation>
 <translation id="5063480226653192405">Sử dụng</translation>
@@ -191,7 +181,6 @@
 <translation id="5425042808445046667">Tiếp tục tải xuống</translation>
 <translation id="5427459444770871191">Xoay &amp;Thuận kim đồng hồ</translation>
 <translation id="5431318178759467895">Màu</translation>
-<translation id="5485102783864353244">Thêm ứng dụng</translation>
 <translation id="5486561344817861625">Mô phỏng Khởi động lại Trình duyệt</translation>
 <translation id="5509693895992845810">Lưu &amp;Dưới dạng...</translation>
 <translation id="5542132724887566711">Tiểu sử</translation>
@@ -251,7 +240,6 @@
 <translation id="6900284862687837908">Ứng dụng nền: <ph name="BACKGROUND_APP_URL" /></translation>
 <translation id="6945221475159498467">Chọn</translation>
 <translation id="6955446738988643816">Kiểm tra Cửa sổ bật lên</translation>
-<translation id="6970856801391541997">In Các trang Cụ thể</translation>
 <translation id="6991665348624301627">Chọn máy in đích</translation>
 <translation id="7005848115657603926">Phạm vi trang không hợp lệ, sử dụng <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Lề dưới</translation>
@@ -339,6 +327,5 @@ Giữ tệp khóa của bạn ở nơi an toàn. Bạn sẽ cần tệp khóa đ
 <translation id="916607977885256133">Ảnh trong Ảnh</translation>
 <translation id="9215293857209265904">Đã thêm "<ph name="EXTENSION_NAME" />"</translation>
 <translation id="9218430445555521422">Đặt làm mặc định</translation>
-<translation id="93766956588638423">Sửa tiện ích</translation>
 <translation id="998747458861718449">K&amp;iểm tra</translation>
 </translationbundle>

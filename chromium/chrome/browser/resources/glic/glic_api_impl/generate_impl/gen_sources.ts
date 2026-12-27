@@ -17,9 +17,9 @@ import * as path from 'path';
 import * as process from 'process';
 import {fileURLToPath} from 'url';
 
-import {CodeWriter} from './code_writer.ts';
-import {MojomModel} from './converter.ts';
-import type {MojomAst} from './mojom_types.ts';
+import {CodeWriter} from './code_writer.js';
+import {MojomModel} from './converter.js';
+import type {MojomAst} from './mojom_types.js';
 
 function generateTs(c: MojomModel): string {
   const writer = new CodeWriter();
@@ -45,6 +45,7 @@ function generateTs(c: MojomModel): string {
     'ReadableStream',
     'Promise',
     'Record',
+    'Date',
   ]);
   for (const t of c.referencedTypes) {
     if (!c.generatedNames.has(t) && !BUILTIN_TYPES.has(t)) {
@@ -53,8 +54,18 @@ function generateTs(c: MojomModel): string {
   }
 
   if (unresolvedTypes.size > 0) {
-    const importsList = Array.from(unresolvedTypes).sort().join(', ');
-    writer.writeLine(`import type {${importsList}} from './glic_api.js';`);
+    const sorted = Array.from(unresolvedTypes).sort();
+    const singleLine =
+        `import type {${sorted.join(', ')}} from './glic_api.js';`;
+    if (singleLine.length > 120 && sorted.length > 2) {
+      writer.writeLine('import type {//');
+      for (const t of sorted) {
+        writer.writeLine(`${t},//`);
+      }
+      writer.writeLine('} from \'./glic_api.js\';');
+    } else {
+      writer.writeLine(singleLine);
+    }
     writer.writeLine();
   }
 
@@ -63,7 +74,27 @@ function generateTs(c: MojomModel): string {
   return writer.toString();
 }
 
+function formatWithClangFormat(text: string, filePath: string): string {
+  let scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  if (!fs.existsSync(path.join(scriptDir, 'parse.py')) &&
+      process.env['GENERATE_IMPL_DIR']) {
+    scriptDir = process.env['GENERATE_IMPL_DIR'];
+  }
+  const pythonExe = process.env['PYTHON_EXECUTABLE'] ||
+      (process.platform === 'win32' ? 'python' : 'python3');
+  const clangFormatPy = path.resolve(
+      scriptDir, '../../../../../../third_party/depot_tools/clang_format.py');
+  try {
+    return execFileSync(
+        pythonExe, [clangFormatPy, `--assume-filename=${filePath}`],
+        {input: text, encoding: 'utf-8'});
+  } catch (e) {
+    return text;
+  }
+}
+
 function writeFile(targetPath: string, text: string, checkOnly: boolean) {
+  text = formatWithClangFormat(text, targetPath);
   if (fs.existsSync(targetPath)) {
     const originalText = fs.readFileSync(targetPath, 'utf-8');
     if (originalText === text) {
@@ -136,8 +167,11 @@ function updateGlicApiExports(
 function getAst(dirname: string): MojomAst {
   const parsePyPath = path.resolve(dirname, 'parse.py');
   try {
-    const jsonStr =
-        execFileSync('vpython3', [parsePyPath], {encoding: 'utf-8'});
+    const pythonCmd = process.env['PYTHON_EXECUTABLE'] ||
+        (process.platform === 'win32' ? 'vpython3.bat' : 'vpython3');
+    const jsonStr = execFileSync(
+        pythonCmd, [parsePyPath],
+        {encoding: 'utf-8', shell: process.platform === 'win32'});
     return JSON.parse(jsonStr) as MojomAst;
   } catch (e) {
     console.error('Failed to run parse.py:', e);
@@ -155,7 +189,11 @@ function main() {
   }
 
   const scriptPath = fileURLToPath(import.meta.url);
-  const scriptDir = path.dirname(scriptPath);
+  let scriptDir = path.dirname(scriptPath);
+  if (!fs.existsSync(path.join(scriptDir, 'parse.py')) &&
+      process.env['GENERATE_IMPL_DIR']) {
+    scriptDir = process.env['GENERATE_IMPL_DIR'];
+  }
 
   const ast = getAst(scriptDir);
 

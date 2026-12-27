@@ -42,6 +42,9 @@ enum class ActorTaskState {
   kFailed = 8
 };
 
+// Returns whether `state` corresponds to a terminal actor task state.
+bool IsTerminalState(ActorTaskState state);
+
 // Reasons why an ActorTask was stopped.
 enum class ActorTaskStoppedReason {
   // Task was explicitly stopped by the user.
@@ -54,10 +57,25 @@ enum class ActorTaskStoppedReason {
   kBrowserFailure = 3,
   // One of the tabs executing the task was detached or destroyed.
   kTabDetached = 4,
-  // System or browser is shutting down.
+  // System or browser is shutting down (including a cancelled/expired
+  // background task).
   kShutdown = 5,
   // User started a new chat session, aborting the current task.
   kUserStartedNewChat = 6
+};
+
+// Reasons why an ActorTask is interrupted to wait for user input.
+enum class ActorTaskInterruptReason {
+  // Unknown or unrecognized reason.
+  kUnknownReason = 0,
+  // Waiting for user confirmation.
+  kWaitingUserConfirmation = 1,
+  // Waiting for user clarification.
+  kWaitingUserClarification = 2,
+  // Waiting for user takeover.
+  kWaitingUserTakeover = 3,
+  // User provided irrelevant input.
+  kWaitingIrrelevantUserInput = 4,
 };
 
 // Represents the result of an action execution.

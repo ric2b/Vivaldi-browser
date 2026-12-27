@@ -4,12 +4,16 @@
 
 module glic.selection;
 
+import "chrome/browser/selection/mojom/action.mojom";
 import "ui/gfx/geometry/mojom/geometry.mojom";
 import "skia/public/mojom/bitmap.mojom";
+import "mojo/public/mojom/base/generic_pending_associated_receiver.mojom";
 import "mojo/public/mojom/base/unguessable_token.mojom";
 
 union RegionShape {
   // A rectangular region.
+  // Note that `x` and `y` denote the center of the rectangle instead of
+  // the top-left corner.
   gfx.mojom.RectF rect;
   // A polyline shape.
   array<gfx.mojom.PointF> polyline;
@@ -28,6 +32,22 @@ enum DismissOverlayReason {
   // The user clicks on the background (only possible when the screenshot does
   // not occupy) the entire viewport.
   kBackgroundClick = 1,
+};
+
+struct SuggestedAction {
+  // Unique identifier for the action.
+  mojo_base.mojom.UnguessableToken id;
+  // Display title shown on the action chip.
+  string title;
+  // Describes what executing this action should do to the overlay.
+  selection.mojom.Action action;
+};
+
+// Receives suggested actions in segments as they become available (e.g.,
+// immediate default suggestions followed by remote MES suggestions).
+interface SuggestedActionsListener {
+  // Called whenever a batch of suggested actions is available to be appended.
+  OnSuggestedActionsAvailable(array<SuggestedAction> actions);
 };
 
 // `chrome-untrusted://glic/selection-overlay/` WebUI calls this interface to
@@ -63,6 +83,23 @@ interface SelectionOverlayPageHandler {
 
   // Enables/disables the live blurring of the background
   SetLiveBlur(bool enabled);
+
+  // The user submits a prompt (e.g. from the input box). This prompt will be
+  // sent to the Glic side panel to be submitted to gemini.google.com and
+  // processed server-side.
+  SubmitPrompt(string prompt);
+
+  // Requests suggested actions from the browser for the current selection.
+  // Suggested actions are delivered in segments via `listener`.
+  GetSuggestedActions(pending_remote<SuggestedActionsListener> listener);
+
+  // The user executes a suggested action by ID. `channel` carries the endpoint
+  // the fulfillment talks over, tagged with the interface it speaks. It is
+  // required for `InlineFulfillment` actions and must be null for every other
+  // kind.
+  ExecuteSuggestedAction(
+      mojo_base.mojom.UnguessableToken action_id,
+      mojo_base.mojom.GenericPendingAssociatedReceiver? channel);
 };
 
 // `chrome-untrusted://glic/selection-overlay/` WebUI page handler that receives

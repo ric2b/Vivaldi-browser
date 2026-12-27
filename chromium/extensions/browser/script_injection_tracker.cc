@@ -97,8 +97,7 @@ class RenderProcessHostUserData : public base::SupportsUserData::Data {
 
   // base::SupportsUserData::Data override:
   ~RenderProcessHostUserData() override {
-    TRACE_EVENT_END("extensions", perfetto::Track::FromPointer(this),
-                    ChromeTrackEvent::kRenderProcessHost, *process_);
+    TRACE_EVENT_END("extensions", perfetto::Track::FromPointer(this));
   }
 
   bool HasScript(ScriptInjectionTracker::ScriptType script_type,
@@ -858,6 +857,25 @@ void ScriptInjectionTracker::WillExecuteCode(
 
   // Declarative content scripts are only ever of a kContentScript type and
   // never handle user scripts.
+  HandleProgrammaticScriptInjection(PassKey(), ScriptType::kContentScript,
+                                    frame, extension);
+}
+
+// static
+void ScriptInjectionTracker::WillExecuteCode(
+    base::PassKey<ExtensionActionRunner> pass_key,
+    mojom::InjectionType script_type,
+    content::RenderFrameHost* frame,
+    const Extension& extension) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  TRACE_EVENT("extensions", "ScriptInjectionTracker::WillExecuteCode/3",
+              ChromeTrackEvent::kRenderProcessHost, *frame->GetProcess(),
+              ChromeTrackEvent::kChromeExtensionId,
+              ExtensionIdForTracing(extension.id()));
+
+  // A programmatic injection that was deferred while host access was withheld
+  // is being permitted to run; this is treated like any other programmatic
+  // content script injection.
   HandleProgrammaticScriptInjection(PassKey(), ScriptType::kContentScript,
                                     frame, extension);
 }

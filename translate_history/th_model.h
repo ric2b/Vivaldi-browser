@@ -4,10 +4,9 @@
 #define TRANSLATE_HISTORY_TH_MODEL_H_
 
 #include <memory>
-#include <set>
 #include <vector>
 
-#include "base/memory/scoped_refptr.h"
+#include "base/functional/callback.h"
 #include "base/observer_list.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "translate_history/th_node.h"
@@ -47,6 +46,12 @@ class TH_Model : public KeyedService {
   virtual void AddObserver(TH_ModelObserver* observer);
   virtual void RemoveObserver(TH_ModelObserver* observer);
 
+  // Runs |callback| when the model has loaded, right away if it already has.
+  // Waiters run after the TH_ModelLoaded() observers have been notified, so a
+  // waiter may call Add(), Move(), Remove() or Reset(). Prefer this to
+  // observing the model (VB-130454).
+  void WhenLoaded(base::OnceCallback<void(TH_Model*)> callback);
+
   const TH_Node* GetByContent(TH_Node* candidate);
   int GetIndex(const std::string& id);
 
@@ -64,6 +69,7 @@ class TH_Model : public KeyedService {
 #endif
   std::unique_ptr<TH_Storage> store_;
   base::ObserverList<TH_ModelObserver> observers_;
+  std::vector<base::OnceCallback<void(TH_Model*)>> load_waiters_;
   bool loaded_ = false;
   bool session_only_;
   base::WeakPtrFactory<TH_Model> weak_factory_{this};

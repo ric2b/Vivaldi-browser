@@ -29,6 +29,8 @@ data/ac4-ims.ac4
 data/ac4-only-ajoc-frag.mp4
 data/ac4-only-channel-based-coding-frag.mp4
 data/ac4-only-ims-frag.mp4
+data/agtm-metadata-cdsc-track.mp4
+data/agtm-metadata-rndr-track.mp4
 data/agtm-metadata-track-frag.m4s
 data/agtm-metadata-track-frag.mp4
 data/audio-start-time-only.webm
@@ -469,6 +471,7 @@ data/red-a500hz.webm
 data/red-green.h264
 data/red_green_gradient_lossy.webp
 data/reference-frame-scaling-test.ivf
+data/repro-minimal.mp3
 data/sfx-flac.mp4
 data/sfx-flac_frag.mp4
 data/sfx-opus-441.webm
@@ -485,6 +488,7 @@ data/sfx_s16le.wav
 data/sfx_s24le.wav
 data/sfx_s32le.wav
 data/sfx_u8.wav
+data/silent-section.mp3
 data/solid_green_2015x2015.webp
 data/speech_16b_stereo_48kHz.raw
 data/speex_audio_vorbis_video.ogv
@@ -493,6 +497,7 @@ data/spherical_frag.mp4
 data/stereo_48000.wav
 data/sync2-trimmed.mp4
 data/sync2.ogv
+data/synth-bad.mp3
 data/ten_byte_file
 data/test-25fps.av1.ivf
 data/test-25fps.av1.ivf.json

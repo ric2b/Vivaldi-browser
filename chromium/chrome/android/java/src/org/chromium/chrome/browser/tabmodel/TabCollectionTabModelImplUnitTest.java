@@ -603,34 +603,6 @@ public class TabCollectionTabModelImplUnitTest {
     }
 
     @Test
-    public void testAllTabsAreClosing_closeAllTabs() {
-        @TabId int tabId = 789;
-        MockTab tab = createMockTab(tabId, mProfile);
-        tab.setIsInitialized(true);
-
-        when(mTabModelDelegate.getModel(anyBoolean())).thenReturn(mTabModel);
-
-        mTabModel.addTab(tab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
-        mTabModel.closeTabs(TabClosureParams.closeAllTabs().allowUndo(false).build());
-
-        verify(mTabModelObserver).allTabsAreClosing();
-    }
-
-    @Test
-    public void testAllTabsAreClosing_closeOneTab() {
-        when(mTabModelDelegate.getModel(anyBoolean())).thenReturn(mTabModel);
-
-        @TabId int tabId = 789;
-        MockTab tab = createMockTab(tabId, mProfile);
-        tab.setIsInitialized(true);
-        mTabModel.addTab(tab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
-        assertEquals(1, mTabModel.getCount());
-
-        mTabModel.closeTabs(TabClosureParams.closeTab(tab).allowUndo(false).build());
-        verify(mTabModelObserver).allTabsAreClosing();
-    }
-
-    @Test
     public void testAddTab_NotifyPendingTabClosureManager() {
         @TabId int tabId = 789;
         MockTab tab = createMockTab(tabId, mProfile);

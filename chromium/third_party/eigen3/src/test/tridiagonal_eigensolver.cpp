@@ -9,22 +9,29 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "fp_control.h"
 #include "tridiag_test_matrices.h"
 #include <limits>
 #include <Eigen/Eigenvalues>
 
+template <typename Packet>
+EIGEN_DONT_INLINE Packet packet_product_runtime(const Packet& lhs, const Packet& rhs) {
+  return internal::pmul(lhs, rhs);
+}
+
 // Some SIMD units flush subnormal operands and results to zero regardless of any library-side care
 // (ARMv7 NEON is hard-wired FTZ while its scalar VFP unit honors subnormals). Sections that feed
 // genuinely subnormal data through vectorized kernels cannot even observe their inputs on such
-// hardware, so they are gated on this runtime probe of the packet path. The volatile load keeps the
-// compiler from constant-folding the product with IEEE semantics.
+// hardware, so they are gated on this runtime probe of the packet path. The volatile load prevents
+// constant folding, while the EIGEN_DONT_INLINE wrapper prevents Clang from scalarizing the packet
+// product and applying scalar IEEE semantics.
 template <typename RealScalar>
 bool packet_path_flushes_subnormals() {
   typedef typename internal::packet_traits<RealScalar>::type Packet;
   volatile RealScalar vtiny = (std::numeric_limits<RealScalar>::min)();
   const RealScalar tiny = vtiny;
   const RealScalar half_tiny =
-      internal::pfirst(internal::pmul(internal::pset1<Packet>(tiny), internal::pset1<Packet>(RealScalar(0.5))));
+      internal::pfirst(packet_product_runtime(internal::pset1<Packet>(tiny), internal::pset1<Packet>(RealScalar(0.5))));
   return numext::is_exactly_zero(half_tiny);
 }
 
@@ -308,6 +315,13 @@ void tridiagonal_eigensolver_eigenvectors() {
     VERIFY_IS_EQUAL(dir.eigenvectors().rows(), n);
     VERIFY_IS_EQUAL(dir.eigenvectors().cols(), n);
     VERIFY_IS_EQUAL((dir.eigenvectors() - V).cwiseAbs().maxCoeff(), RealScalar(0));
+    VERIFY_IS_EQUAL(dir.info(), Success);
+    VERIFY_IS_EQUAL(dir.eigenvalues(), w);
+    const MatrixType& supplied_vectors = dir.eigenvectors();
+    for (Index i = 0; i < n; ++i)
+      VERIFY((T * supplied_vectors.col(i) - w(i) * supplied_vectors.col(i)).stableNorm() <= tol);
+    VERIFY((supplied_vectors.transpose() * supplied_vectors - MatrixType::Identity(n, n)).cwiseAbs().maxCoeff() <=
+           otol);
 
     // Index-subset eigenvectors: the bisection range selects a band, inverse iteration produces just
     // those columns; check residual and that they are orthonormal among themselves.
@@ -370,10 +384,8 @@ void tridiagonal_eigensolver_eigenvectors() {
     VERIFY_IS_EQUAL((staged.eigenvectors() - fz.eigenvectors()).cwiseAbs().maxCoeff(), RealScalar(0));
 
     // A matrix whose entries are all subnormal must still yield genuine unit-norm, orthonormal
-    // eigenvectors rather than all-zero columns. Inverse iteration normalizes the tridiagonal by
-    // dividing its entries directly by the largest magnitude; doing so (rather than multiplying by its
-    // reciprocal) keeps the normalization finite even when that magnitude is subnormal, where 1/scale
-    // overflows to infinity and would otherwise let the iterate underflow to zero. The eigenvalues are
+    // eigenvectors rather than all-zero columns. Normalization must avoid forming 1/scale when
+    // that reciprocal overflows; subnormal blocks require two finite scaling steps. The eigenvalues are
     // taken from the same matrix in a normal magnitude range (then scaled back down), so this exercises
     // the eigenvector normalization in isolation from the eigenvalue solver.
     // Skipped on flush-to-zero packet hardware, where the subnormal inputs read as zero (see the probe).
@@ -427,6 +439,72 @@ void tridiagonal_eigensolver_eigenvectors() {
         VERIFY_IS_EQUAL((one.eigenvectors().col(0) - MatrixType::Identity(5, 5).col(j)).cwiseAbs().maxCoeff(),
                         RealScalar(0));
       }
+    }
+
+    // Small-block shifts need local accuracy even above the old global clustering cutoff.
+    for (RealScalar c : {RealScalar(0.125), RealScalar(2), RealScalar(3.9), RealScalar(4), RealScalar(4.1),
+                         RealScalar(5), RealScalar(10), RealScalar(100), RealScalar(1000)}) {
+      VectorType d(3), e(2);
+      d << RealScalar(1), RealScalar(0), RealScalar(0);
+      e << RealScalar(0), c * eps;
+      for (const auto& range : {EigenvalueRange::all(), EigenvalueRange::indices(0, 2), EigenvalueRange::indices(1, 2),
+                                EigenvalueRange::values(-0.5, 0.5)}) {
+        TridiagonalEigenSolver<RealScalar> blocks;
+        blocks.computeEigenvalues(d, e, range);
+        const VectorType values = blocks.eigenvalues();
+        blocks.computeEigenvectors();
+        VERIFY_IS_EQUAL(blocks.info(), Success);
+        VERIFY_IS_EQUAL(blocks.eigenvalues(), values);
+        const MatrixType V = blocks.eigenvectors();
+        VERIFY(V.allFinite());
+        VERIFY((V.transpose() * V - MatrixType::Identity(V.cols(), V.cols())).cwiseAbs().maxCoeff() <=
+               RealScalar(32) * eps);
+        VERIFY((dense_symmetric_tridiag(d, e) * V - V * values.asDiagonal()).cwiseAbs().maxCoeff() <=
+               RealScalar(32) * eps);
+        // Independent local eigenvectors are (1,+/-1)/sqrt(2), irrespective of global shift error.
+        for (Index j = 0; j < V.cols(); ++j) {
+          if (numext::abs(values(j)) < RealScalar(0.5))
+            VERIFY(numext::abs(numext::abs(V(1, j)) - numext::abs(V(2, j))) <= RealScalar(32) * eps);
+        }
+      }
+    }
+
+    // Accurate supplied shifts must not inherit the unrelated block's scale, even after solver reuse.
+    {
+      const Index nb = 16;
+      VectorType d = VectorType::Constant(nb + 1, RealScalar(2));
+      VectorType e = VectorType::Ones(nb), w(nb);
+      d(0) = numext::ldexp(RealScalar(1), 60);
+      e(0) = RealScalar(0);
+      for (Index k = 0; k < nb; ++k) {
+        const RealScalar angle = RealScalar(EIGEN_PI) * RealScalar(k + 1) / RealScalar(2 * (nb + 1));
+        w(k) = RealScalar(4) * numext::abs2(numext::sin(angle));
+      }
+      TridiagonalEigenSolver<RealScalar> supplied, local;
+      supplied.computeEigenvalues(d, e);
+      supplied.computeEigenvectors(d, e, w);
+      local.computeEigenvectors(d.tail(nb).eval(), e.tail(nb - 1).eval(), w);
+      VERIFY_IS_EQUAL(supplied.info(), Success);
+      VERIFY_IS_EQUAL(local.info(), Success);
+      VERIFY_IS_EQUAL(supplied.eigenvalues(), w);
+      VERIFY_IS_EQUAL(supplied.eigenvectors().bottomRows(nb), local.eigenvectors());
+      VERIFY_IS_EQUAL(supplied.eigenvectors().row(0).squaredNorm(), RealScalar(0));
+    }
+
+    // A zero block's normalization placeholder must not change clustering under power-of-two scaling.
+    {
+      VectorType d(4), e(3), w(4);
+      d << RealScalar(0), RealScalar(2), RealScalar(2), RealScalar(2);
+      e << RealScalar(0), RealScalar(1), RealScalar(1);
+      const RealScalar root2 = numext::sqrt(RealScalar(2));
+      w << RealScalar(0), RealScalar(2) - root2, RealScalar(2), RealScalar(2) + root2;
+      TridiagonalEigenSolver<RealScalar> reference, scaled;
+      reference.computeEigenvectors(d, e, w);
+      const RealScalar scale = numext::ldexp(RealScalar(1), -60);
+      scaled.computeEigenvectors((d * scale).eval(), (e * scale).eval(), (w * scale).eval());
+      VERIFY_IS_EQUAL(reference.info(), Success);
+      VERIFY_IS_EQUAL(scaled.info(), Success);
+      VERIFY_IS_EQUAL((scaled.eigenvectors() - reference.eigenvectors()).cwiseAbs().maxCoeff(), RealScalar(0));
     }
 
     // A huge disconnected block must not force splitting of a strongly connected small block: a
@@ -551,7 +629,200 @@ void tridiagonal_eigensolver_narrow() {
   }
 }
 
+void tridiagonal_eigensolver_power_of_two_scaling() {
+  // An input sensitive to normalization rounding; bisection promises normwise accuracy, not correct rounding.
+  Vector3f diag;
+  diag << numext::bit_cast<float>(numext::uint32_t(0xf055994f)), numext::bit_cast<float>(numext::uint32_t(0x6fb2331a)),
+      numext::bit_cast<float>(numext::uint32_t(0x70d02374));
+  Vector2f subdiag;
+  subdiag << numext::bit_cast<float>(numext::uint32_t(0x70b84b8a)),
+      numext::bit_cast<float>(numext::uint32_t(0x6fc495b1));
+  Vector3f expected;
+  expected << numext::bit_cast<float>(numext::uint32_t(0xf0e811b7)),
+      numext::bit_cast<float>(numext::uint32_t(0x708f34f5)), numext::bit_cast<float>(numext::uint32_t(0x70eac055));
+
+  TridiagonalEigenSolver<float> eigenvalues;
+  eigenvalues.computeEigenvalues(diag, subdiag);
+  VERIFY_IS_EQUAL(eigenvalues.info(), Success);
+  VERIFY(eigenvalues.eigenvalues().allFinite());
+  const Matrix3d bisectionMatrix = dense_symmetric_tridiag(diag, subdiag).cast<double>();
+  const double bisectionNorm = bisectionMatrix.cwiseAbs().rowwise().sum().maxCoeff();
+  // Allow O(n*eps*||T||_inf) Sturm-count displacement, the final bracket width and reference rounding.
+  // Eight covers the 2.1*n*eps bracket expansion on both sides, with room for the latter two terms.
+  const double eigenvalueTolerance = 8.0 * double(diag.size()) * double(NumTraits<float>::epsilon()) * bisectionNorm;
+  VERIFY((eigenvalues.eigenvalues().cast<double>() - expected.cast<double>()).cwiseAbs().maxCoeff() <=
+         eigenvalueTolerance);
+
+  // Exercise normalization-sensitive inverse iteration with rounded supplied eigenvalues.
+  diag << numext::bit_cast<float>(numext::uint32_t(0x44d75b8b)), numext::bit_cast<float>(numext::uint32_t(0x45b9403d)),
+      numext::bit_cast<float>(numext::uint32_t(0x4554211f));
+  subdiag << numext::bit_cast<float>(numext::uint32_t(0x45609c76)),
+      numext::bit_cast<float>(numext::uint32_t(0xc590ed04));
+  expected << numext::bit_cast<float>(numext::uint32_t(0xc4e47d7d)),
+      numext::bit_cast<float>(numext::uint32_t(0x45173159)), numext::bit_cast<float>(numext::uint32_t(0x46235731));
+
+  TridiagonalEigenSolver<float> eigenvectors;
+  eigenvectors.computeEigenvectors(diag, subdiag, expected);
+  VERIFY_IS_EQUAL(eigenvectors.info(), Success);
+  const Matrix3d matrix = dense_symmetric_tridiag(diag, subdiag).cast<double>();
+  const Matrix3d vectors = eigenvectors.eigenvectors().cast<double>();
+  VERIFY(vectors.allFinite());
+  const double residual = (matrix * vectors - vectors * expected.cast<double>().asDiagonal()).cwiseAbs().maxCoeff();
+  // Match the inverse-iteration suite's 128*n*eps allowance for perturbed pivots, repeated solves and normalization.
+  const double tolerance = 128.0 * double(diag.size()) * double(NumTraits<float>::epsilon());
+  VERIFY(residual <= tolerance * matrix.cwiseAbs().maxCoeff());
+  VERIFY((vectors.transpose() * vectors - Matrix3d::Identity()).cwiseAbs().maxCoeff() <= tolerance);
+}
+
+template <typename Scalar>
+void tridiagonal_eigensolver_scaling_units() {
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  Vector diag(4), subdiag(3);
+  diag << Scalar(2), Scalar(2), Scalar(10), Scalar(10);
+  subdiag << Scalar(1), Scalar(0), Scalar(2);
+  Vector expected(4);
+  expected << Scalar(1), Scalar(3), Scalar(8), Scalar(12);
+  const MatrixType matrix = dense_symmetric_tridiag(diag, subdiag);
+  const Scalar tolerance = Scalar(32) * NumTraits<Scalar>::epsilon();
+  for (int exponent : {-60, 0, 60}) {
+    const Scalar scale = numext::ldexp(Scalar(1), exponent);
+    const Vector d = diag * scale, e = subdiag * scale;
+    TridiagonalEigenSolver<Scalar> solver(d, e);
+    VERIFY_IS_EQUAL(solver.info(), Success);
+    const Vector values = solver.eigenvalues() / scale;
+    VERIFY(values.allFinite());
+    VERIFY((values - expected).cwiseAbs().maxCoeff() <= tolerance * Scalar(12));
+    const MatrixType vectors = solver.eigenvectors();
+    VERIFY(vectors.allFinite());
+    VERIFY((matrix * vectors - vectors * values.asDiagonal()).norm() <= tolerance * matrix.norm());
+    VERIFY((vectors.transpose() * vectors - MatrixType::Identity(4, 4)).norm() <= tolerance);
+    solver.computeEigenvalues(
+        d, e, EigenvalueRange::values(static_cast<long double>(scale) * 2, static_cast<long double>(scale) * 9));
+    VERIFY_IS_EQUAL(solver.eigenvalues().size(), 2);
+    VERIFY((solver.eigenvalues() / scale - expected.segment(1, 2)).cwiseAbs().maxCoeff() <= tolerance * Scalar(12));
+
+    // The internal absolute tolerance is in input units, not normalized units.
+    Vector approximate;
+    const Scalar abs_tol = scale / Scalar(128);
+    internal::tridiagonal_bisection(d, e, EigenvalueRange::all(), abs_tol, approximate);
+    VERIFY((approximate / scale - expected).cwiseAbs().maxCoeff() <= Scalar(1) / Scalar(128) + tolerance);
+  }
+}
+
+template <typename Scalar>
+void tridiagonal_eigensolver_subnormal_staged() {
+  if (packet_path_flushes_subnormals<Scalar>()) return;
+  using Vector = Matrix<Scalar, 4, 1>;
+  using Subdiag = Matrix<Scalar, 3, 1>;
+  using MatrixType = Matrix<Scalar, 4, 4>;
+  const Vector diag = Vector::Constant(Scalar(2));
+  const Subdiag subdiag = Subdiag::Ones();
+  const MatrixType matrix = dense_symmetric_tridiag(diag, subdiag);
+  for (int divisor : {64, 1024, 4096}) {
+    const Scalar scale = (std::numeric_limits<Scalar>::min)() / Scalar(divisor);
+    const Vector d = diag * scale;
+    const Subdiag e = subdiag * scale;
+    TridiagonalEigenSolver<Scalar> solver;
+    solver.computeEigenvalues(d, e);
+    VERIFY_IS_EQUAL(solver.info(), Success);
+    solver.computeEigenvectors();
+    VERIFY_IS_EQUAL(solver.info(), Success);
+    const Vector values = solver.eigenvalues() / scale;
+    const MatrixType vectors = solver.eigenvectors();
+    VERIFY(values.allFinite());
+    VERIFY(vectors.allFinite());
+    // Restored eigenvalues have absolute quantization denorm_min/scale. This matrix has
+    // norm <= 4 and minimum eigenvalue gap 1, so both residual and orthogonality see this error.
+    const Scalar quantization = std::numeric_limits<Scalar>::denorm_min() / scale;
+    const Scalar tolerance = Scalar(128 * 4) * NumTraits<Scalar>::epsilon() + Scalar(8 * 4) * quantization;
+    VERIFY((matrix * vectors - vectors * values.asDiagonal()).norm() <= tolerance);
+    VERIFY((vectors.transpose() * vectors - MatrixType::Identity()).norm() <= tolerance);
+  }
+}
+
+// d and e against their power-of-two scaled copies, computed beforehand, in every flush-to-zero mode: eigenvalues to
+// the bisection error plus the quantization of the range they are stored in, eigenvectors (invariant under the
+// scaling) against the scaled residual.
+template <typename RealScalar>
+void tridiagonal_check_scaled_pair(const Matrix<RealScalar, Dynamic, 1>& d, const Matrix<RealScalar, Dynamic, 1>& e,
+                                   int k) {
+  using MatrixType = Matrix<RealScalar, Dynamic, Dynamic>;
+  using VectorType = Matrix<RealScalar, Dynamic, 1>;
+  const RealScalar eps = NumTraits<RealScalar>::epsilon();
+  constexpr int digits = std::numeric_limits<RealScalar>::digits;
+  const Index n = d.size();
+  const VectorType ds = d.unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  const VectorType es = e.unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  const MatrixType Ts = dense_symmetric_tridiag(ds, es);
+  TridiagonalEigenSolver<RealScalar> ref;
+  ref.compute(ds, es);
+  VERIFY_IS_EQUAL(ref.info(), Success);
+
+  forEachFlushToZeroMode([&](FlushToZeroMode) {
+    TridiagonalEigenSolver<RealScalar> sub;
+    sub.compute(d, e);
+    VERIFY_IS_EQUAL(sub.info(), Success);
+    const VectorType up = sub.eigenvalues().unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+    const RealScalar radius = ref.eigenvalues().cwiseAbs().maxCoeff();
+    // denorm_min 2^k: the spacing of the subnormal range the eigenvalues were stored in, scaled up with them.
+    const RealScalar granularity =
+        numext::ldexp(RealScalar(1), std::numeric_limits<RealScalar>::min_exponent - digits + k);
+    // Named before the checks: MSVC does not capture a local that a lambda first uses after a `.template` call in the
+    // same expression (C2065).
+    const RealScalar valueBound = RealScalar(16) * (RealScalar(n) * eps * radius + granularity);
+    const RealScalar residualBound = RealScalar(64) * RealScalar(n) * eps * radius;
+    VERIFY((up - ref.eigenvalues()).cwiseAbs().template maxCoeff<PropagateNaN>() <= valueBound);
+    const MatrixType V = sub.eigenvectors();
+    VERIFY_IS_UNITARY(V);
+    VERIFY((Ts * V - V * ref.eigenvalues().asDiagonal()).cwiseAbs().template maxCoeff<PropagateNaN>() <= residualBound);
+  });
+}
+
+// All-subnormal d and e, assembled from significands without floating-point arithmetic, which a SIMD unit that
+// flushes subnormal inputs (ARMv7 NEON, Arm FZ, DAZ) reads as zero in the maximum that selects the normalization.
+template <typename RealScalar>
+void tridiagonal_eigensolver_flushed_subnormal(Index n) {
+  using VectorType = Matrix<RealScalar, Dynamic, 1>;
+  using Binary = internal::binary_floating_point_traits<RealScalar>;
+  using Bits = typename Binary::Bits;
+  constexpr int digits = std::numeric_limits<RealScalar>::digits;
+  // Distinct diagonal significands of digits - 2 bits, off-diagonal ones of alternating sign.
+  const Bits top = Bits(1) << (digits - 3);
+  VectorType d(n), e(n - 1);
+  for (Index i = 0; i < n; ++i) d(i) = numext::bit_cast<RealScalar>(top + Bits(i) * (top / Bits(16)));
+  for (Index i = 0; i < n - 1; ++i) {
+    const Bits sign = (i % 2 == 0) ? Bits(0) : Binary::kSignBit;
+    e(i) = numext::bit_cast<RealScalar>(sign | (top / Bits(2) + Bits(i) * (top / Bits(32))));
+  }
+  tridiagonal_check_scaled_pair(d, e, 60);
+}
+
+// A normal maximum below min / eps with subnormal couplings: |e| flushed to zero would split the matrix into 1 x 1
+// blocks with eigenvectors e_i, although the true ones are (1, +-1) / sqrt(2) for equal d.
+template <typename RealScalar>
+void tridiagonal_eigensolver_flushed_subnormal_coupling() {
+  using VectorType = Matrix<RealScalar, Dynamic, 1>;
+  constexpr int minExponent = std::numeric_limits<RealScalar>::min_exponent;
+  VectorType d(4), e(3);
+  d.setConstant(numext::ldexp(RealScalar(1), minExponent + 5));
+  for (Index i = 0; i < 3; ++i) e(i) = numext::ldexp(RealScalar(1) + RealScalar(i) / RealScalar(4), minExponent - 4);
+  tridiagonal_check_scaled_pair(d, e, 40);
+}
+
 EIGEN_DECLARE_TEST(tridiagonal_eigensolver) {
+  CALL_SUBTEST_1(tridiagonal_eigensolver_subnormal_staged<double>());
+  CALL_SUBTEST_2(tridiagonal_eigensolver_subnormal_staged<float>());
+  CALL_SUBTEST_2(tridiagonal_eigensolver_power_of_two_scaling());
+  CALL_SUBTEST_2(tridiagonal_eigensolver_scaling_units<float>());
+  CALL_SUBTEST_1(tridiagonal_eigensolver_scaling_units<double>());
+  for (Index n : {Index(1), Index(2), Index(9)}) {
+    EIGEN_UNUSED_VARIABLE(n);  // parts 3-6 compile no subtest that takes n
+    CALL_SUBTEST_1(tridiagonal_eigensolver_flushed_subnormal<double>(n));
+    CALL_SUBTEST_2(tridiagonal_eigensolver_flushed_subnormal<float>(n));
+  }
+  CALL_SUBTEST_1(tridiagonal_eigensolver_flushed_subnormal_coupling<double>());
+  CALL_SUBTEST_2(tridiagonal_eigensolver_flushed_subnormal_coupling<float>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(tridiagonal_eigensolver_bisection<double>());
     CALL_SUBTEST_2(tridiagonal_eigensolver_bisection<float>());

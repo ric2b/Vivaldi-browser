@@ -37,9 +37,9 @@ static_library("android") {
 
 android_resources("java_resources") {
   sources = [
+    "java/res/drawable/page_info_shield_question.xml",
     "java/res/drawable/qwac_status.xml",
     "java/res/drawable/sticky_note_2.xml",
-    "java/res/layout/button_preference_text_button.xml",
     "java/res/layout/connection_info.xml",
     "java/res/layout/connection_security.xml",
     "java/res/layout/page_info.xml",
@@ -49,7 +49,6 @@ android_resources("java_resources") {
     "java/res/layout/page_info_title.xml",
     "java/res/values/dimens.xml",
     "java/res/values/ids.xml",
-    "java/res/xml/page_info_ad_personalization_preference.xml",
     "java/res/xml/page_info_cookie_preference.xml",
   ]
   deps = [
@@ -69,8 +68,6 @@ android_library("java") {
     "java/src/org/chromium/components/page_info/CertificateViewer.java",
     "java/src/org/chromium/components/page_info/ConnectionInfoView.java",
     "java/src/org/chromium/components/page_info/ConnectionSecurityView.java",
-    "java/src/org/chromium/components/page_info/PageInfoAdPersonalizationController.java",
-    "java/src/org/chromium/components/page_info/PageInfoAdPersonalizationSettings.java",
     "java/src/org/chromium/components/page_info/PageInfoConnectionController.java",
     "java/src/org/chromium/components/page_info/PageInfoConnectionSecurityController.java",
     "java/src/org/chromium/components/page_info/PageInfoContainer.java",
@@ -96,7 +93,6 @@ android_library("java") {
     ":page_info_action_enum_java",
     "//base:base_java",
     "//build/android:build_java",
-    "//chrome/browser/settings:search_java",
     "//components/browser_ui/settings/android:java",
     "//components/browser_ui/site_settings/android:java",
     "//components/browser_ui/styles/android:java",
@@ -107,7 +103,6 @@ android_library("java") {
     "//components/content_settings/android:java",
     "//components/dom_distiller/core/android:dom_distiller_core_java",
     "//components/embedder_support/android:util_java",
-    "//components/feature_engagement/public:public_java",
     "//components/location/android:location_java",
     "//components/omnibox/browser:scheme_classifier_java",
     "//components/permissions/android:java",

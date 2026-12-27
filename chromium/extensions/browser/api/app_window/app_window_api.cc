@@ -300,7 +300,7 @@ ExtensionFunction::ResponseAction AppWindowCreateFunction::Run() {
           "0F585FB1D0FDFBEBCE1FEB5E9DFFB6DA476B8C9B"};
       if (AppWindowClient::Get()->IsCurrentChannelOlderThanDev() &&
           !std::ranges::contains(kAllowlist,
-                                 extension()->hashed_id().value())) {
+                                 extension()->hashed_id().value_sha1())) {
         return RespondNow(
             Error(app_window_constants::kAlphaEnabledWrongChannel));
       }
@@ -397,12 +397,19 @@ ExtensionFunction::ResponseAction AppWindowCreateFunction::Run() {
   if (!app_window)
     return RespondNow(Error(app_window_constants::kAppWindowCreationFailed));
 
+  base::WeakPtr<AppWindow> weak_app_window = app_window->GetWeakPtr();
   app_window->Init(url, std::make_unique<AppWindowContentsImpl>(app_window),
                    render_frame_host(), create_params);
+  if (!weak_app_window) {
+    return RespondNow(Error(app_window_constants::kPrematureWindowClose));
+  }
 
   if (ExtensionsBrowserClient::Get()->IsRunningInForcedAppMode() &&
       !app_window->is_ime_window()) {
     app_window->ForcedFullscreen();
+    if (!weak_app_window) {
+      return RespondNow(Error(app_window_constants::kPrematureWindowClose));
+    }
   }
 
   if (AppWindowRegistry::Get(browser_context())

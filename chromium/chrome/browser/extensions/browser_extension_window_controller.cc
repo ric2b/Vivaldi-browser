@@ -16,6 +16,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/common/extensions/api/tabs.h"
 #include "chrome/common/webui_url_constants.h"
@@ -28,6 +29,8 @@
 #include "extensions/common/manifest_handlers/options_page_info.h"
 #include "extensions/common/mojom/context_type.mojom.h"
 #include "ui/base/base_window.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 // TODO(http://crbug.com/453008083): Stop including
 // "android/chrome_feature_list.h".
@@ -37,11 +40,16 @@
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/platform_util.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"  // nogncheck
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"  // nogncheck
 #include "chrome/browser/ui/scoped_tabbed_browser_displayer.h"
 #include "chrome/browser/ui/singleton_tabs.h"
+#endif
+
+#if BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
+#include "chrome/common/chrome_features.h"
 #endif
 
 #include "app/vivaldi_apptools.h"
@@ -78,7 +86,7 @@ api::tabs::WindowType GetTabsWindowType(const BrowserWindowInterface* browser) {
       return api::tabs::WindowType::kApp;
     // Browser::TYPE_APP_POPUP is considered 'popup' rather than 'app' since
     // chrome.windows.create({type: 'popup'}) uses
-    // Browser::CreateParams::CreateForAppPopup().
+    // BrowserWindowCreateParams::CreateForAppPopup().
     case BrowserWindowInterface::TYPE_APP_POPUP:
     case BrowserWindowInterface::TYPE_POPUP:
       return api::tabs::WindowType::kPopup;
@@ -157,8 +165,8 @@ BrowserExtensionWindowController::GetBrowserWindowInterface() {
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-Browser* BrowserExtensionWindowController::GetBrowser() const {
-  return browser_->GetBrowserForMigrationOnly();
+BrowserWindowInterface* BrowserExtensionWindowController::GetBrowser() const {
+  return &browser_.get();
 }
 #endif
 
@@ -215,7 +223,12 @@ base::DictValue BrowserExtensionWindowController::CreateWindowValueForExtension(
       return kShowStateValueMinimized;
     } else if (window()->IsFullscreen()) {
 #if BUILDFLAG(IS_CHROMEOS)
-      if (platform_util::IsBrowserLockedFullscreen(GetBrowser())) {
+      if (features::IsUseUnifiedLockedStateControllerEnabled()) {
+        if (chromeos::LockedStateController::From(GetBrowser())
+                ->IsLockedFullscreen()) {
+          return kShowStateValueLockedFullscreen;
+        }
+      } else if (platform_util::IsBrowserLockedFullscreen(GetBrowser())) {
         return kShowStateValueLockedFullscreen;
       }
 #endif
@@ -239,11 +252,15 @@ base::DictValue BrowserExtensionWindowController::CreateWindowValueForExtension(
     dict.Set(ExtensionTabUtil::kTabsKey, CreateTabList(extension, context));
   }
 
+  // Vivaldi VAB-12623: VivaldiBrowserUiData is defined in the desktop-only
+  // //vivaldi/ui target; window ext data is not tracked on Android.
+#if !BUILDFLAG(IS_ANDROID)
   vivaldi::VivaldiBrowserUiData* browser_ui_data =
     vivaldi::VivaldiBrowserUiData::From(&browser_.get());
   if (browser_ui_data) {
     dict.Set(vivaldi::kWindowExtDataKey, browser_ui_data->viv_ext_data());
   }
+#endif
   return dict;
 }
 
@@ -309,11 +326,12 @@ bool BrowserExtensionWindowController::OpenOptionsPage(
 
 #if BUILDFLAG(IS_ANDROID)
   // On Android, we just open the options page in a new tab.
-  content::OpenURLParams params(
-      url, content::Referrer(),
-      open_in_tab ? WindowOpenDisposition::NEW_FOREGROUND_TAB
-                  : WindowOpenDisposition::CURRENT_TAB,
-      ui::PAGE_TRANSITION_LINK, /*is_renderer_initiated=*/false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          url,
+          open_in_tab ? WindowOpenDisposition::NEW_FOREGROUND_TAB
+                      : WindowOpenDisposition::CURRENT_TAB,
+          ui::PAGE_TRANSITION_LINK);
   browser_->OpenURL(params, /*navigation_handle_callback=*/{});
 #else
   // Force the options page to open in non-OTR window if the extension is not

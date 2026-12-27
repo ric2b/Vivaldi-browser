@@ -2,12 +2,10 @@
 
 #include "components/ad_blocker/content/adblock_request_filter.h"
 
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "base/strings/string_util.h"
 #include "components/ad_blocker/content/adblock_document_state.h"
 #include "components/ad_blocker/content/adblock_navigation_tracker_impl.h"
 #include "components/ad_blocker/content/adblock_rule_service_impl.h"
@@ -17,7 +15,9 @@
 #include "components/ad_blocker/content/simple_index_base_query.h"
 #include "components/ad_blocker/content/utils.h"
 #include "components/ad_blocker/core/adblock_resources.h"
+#include "components/ad_blocker/core/types.h"
 #include "components/ad_blocker/public/core/adblock_request_filter_rule_types.h"
+#include "components/ad_blocker/public/core/adblock_rule_source.h"
 #include "components/prefs/pref_service.h"
 #include "components/request_filter/filtered_request_info.h"
 #include "content/public/browser/browser_context.h"
@@ -31,15 +31,6 @@
 namespace adblock_filter {
 
 namespace {
-int RuleGroupToPriority(RuleGroup group) {
-  switch (group) {
-    case RuleGroup::kTrackingRules:
-      return 1;
-    case RuleGroup::kAdBlockingRules:
-      return 0;
-  }
-}
-
 ResourceType ResourceTypeFromRequest(
     const vivaldi::FilteredRequestInfo& request,
     bool use_original_destination) {
@@ -72,7 +63,6 @@ ResourceType ResourceTypeFromRequest(
     case network::mojom::RequestDestination::kWorker:
     case network::mojom::RequestDestination::kSharedWorker:
     case network::mojom::RequestDestination::kServiceWorker:
-    case network::mojom::RequestDestination::kSharedStorageWorklet:
     case network::mojom::RequestDestination::kJson:
     case network::mojom::RequestDestination::kText:
       return ResourceType::kScript;
@@ -124,9 +114,7 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
   RequestHandler& operator=(RequestHandler&&) = default;
 
   RequestHandler(RuleServiceImpl& rule_service,
-                 RuleGroup group,
                  const vivaldi::FilteredRequestInfo* request,
-                 bool allow_blocking_documents,
                  bool block_pings,
                  bool is_main_frame,
                  url::Origin document_origin,
@@ -134,60 +122,79 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
                  ResourceType original_resource_type)
       : SimpleIndexBaseQuery(request->request.url, document_origin),
         rule_service_(rule_service),
-        group_(group),
         request_(request),
         is_main_frame_(is_main_frame),
         resource_type_(resource_type),
         original_resource_type_(resource_type),
-        allow_blocking_documents_(allow_blocking_documents),
         block_ping_handling_(block_pings &&
                              resource_type == ResourceType::kPing &&
                              IsThirdParty()) {}
 
-  RulesIndex* GetIndex() const { return rule_service_->GetRuleIndex(group_); }
+  const RulesIndex* GetIndex() const { return rule_service_->GetRuleIndex(); }
 
   void HandleBeforeRequest(
       vivaldi::RequestFilter::BeforeRequestCallback callback) && {
     Init();
-    if (IsExemptFramelessRequest()) {
-      std::move(callback).Run(vivaldi::RequestFilter::kAllow, false, GURL());
-      return;
-    }
 
     CHECK(activations_);
-    RulesIndex* index = GetIndex();
+    const RulesIndex* index = GetIndex();
     content::RenderFrameHost* frame = GetFrame();
 
-    // Even if we are to allow the whole document, we keep handling rules as
-    // usual, in case we encounter some ad attribution rules.
-    const bool allow_whole_document =
-        activations_->IsDocumentDecision(RuleDecision::kPass);
+    BlockingCategories active_categories = activations_->GetActiveCategories();
+    BlockingCategories active_categories_for_blocking_rules = active_categories;
+    if (is_main_frame_) {
+      std::optional<RuleManager::DocumentBlockingOverrideType>
+          document_blocking_override_type =
+              rule_service_->GetRuleManager()
+                  ->GetDocumentBlockingOverrideForOrigin(GetOrigin());
+      if (!document_blocking_override_type &&
+          !rule_service_->GetStateAndLogsImpl()
+               .PreventDocumentBlockingForAdAttribution(frame)) {
+        active_categories_for_blocking_rules.RetainAll(
+            rule_service_->GetRuleManager()->GetDocumentBlockingCategories());
+      } else {
+        active_categories_for_blocking_rules.Clear();
+      }
+      // if *active_categories_for_blocking_rules is true, we consider blocking
+      // rules from any active blocking categories
+    } else if (!IsThirdParty()) {
+      bool first_party_blocking_override =
+          rule_service_->GetRuleManager()
+              ->GetFirstPartyBlockingOverrideForOrigin(GetOrigin());
+      if (!first_party_blocking_override) {
+        active_categories_for_blocking_rules.RetainAll(
+            rule_service_->GetRuleManager()->GetFirstPartyBlockingCategories());
+      } else {
+        active_categories_for_blocking_rules.Clear();
+      }
+    }
 
     const std::optional<RequestFilterRuleStub>& rule_stub =
-        (!allow_whole_document &&
-         (!is_main_frame_ || allow_blocking_documents_))
-            ? index->FindMatchingBeforeRequestRule(
-                  *this, false /*must_intersect_host*/, resource_type_,
-                  rule_service_->GetStateAndLogsImpl()
-                      .GetAdAttributionMatchParams(frame))
-            : std::nullopt;
+        index->FindMatchingBlockingRule(
+            active_categories_for_blocking_rules, *this,
+            false /*must_intersect_host*/, resource_type_,
+            rule_service_->GetStateAndLogsImpl().IsAdAttributionEnabled(frame),
+            rule_service_->GetStateAndLogsImpl().GetAdAttributionMatchParams(
+                frame));
 
     CHECK(!rule_stub || rule_stub->modify_block);
 
     if ((!rule_stub && !block_ping_handling_) ||
         (rule_stub && rule_stub->decision == RuleDecision::kPass)) {
       if (is_main_frame_) {
-        const RulesIndex::FoundModifiersByType& modifiers_by_type =
-            index->FindMatchingModifierRules(
-                RulesIndex::ModifierCategory::kAllowedRequest, *this,
-                resource_type_);
-        const RulesIndex::FoundModifiers& ad_query_trigger_results =
-            modifiers_by_type[ModifierType::kAdQueryTrigger];
+        const BlockingCategoryArray<RulesIndex::FoundModifiersByType>&
+            modifiers_by_type = index->FindMatchingModifierRules(
+                RulesIndex::ModifierCategory::kAllowedRequest,
+                active_categories, *this, resource_type_);
         std::vector<std::string> ad_query_triggers;
-        for (const auto& [ad_query_trigger, ad_query_trigger_rule] :
-             ad_query_trigger_results.value_with_decision) {
-          if (ad_query_trigger_rule.decision != RuleDecision::kPass) {
-            ad_query_triggers.push_back(ad_query_trigger);
+        for (BlockingCategory category : active_categories) {
+          const RulesIndex::FoundModifiers& ad_query_trigger_results =
+              modifiers_by_type[category][ModifierType::kAdQueryTrigger];
+          for (const auto& [ad_query_trigger, ad_query_trigger_rule] :
+               ad_query_trigger_results.value_with_decision) {
+            if (ad_query_trigger_rule.decision != RuleDecision::kPass) {
+              ad_query_triggers.push_back(ad_query_trigger);
+            }
           }
         }
         if (!ad_query_triggers.empty() && frame) {
@@ -199,29 +206,8 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
       if (rule_stub && rule_stub->is_attribution_allow_rule) {
         rule_service_->GetStateAndLogsImpl().OnMatchedAttributionTracker(
             frame, GetUrl());
-        std::move(callback).Run(vivaldi::RequestFilter::kPreventCancel, false,
-                                GURL());
+        std::move(callback).Run(vivaldi::RequestFilter::kAllow, false, GURL());
         return;
-      }
-
-      if (group_ == RuleGroup::kAdBlockingRules) {
-        std::optional<uint32_t> rule_source_id;
-        if (activations_->by_type[ActivationType::kWholeDocument].rule_stub) {
-          rule_source_id = activations_->by_type[ActivationType::kWholeDocument]
-                               .rule_stub->rule_source_id;
-        } else if (rule_stub) {
-          rule_source_id = rule_stub->rule_source_id;
-        }
-        if (rule_source_id &&
-            rule_service_->GetKnownSourcesHandler()->GetPresetIdForSourceId(
-                RuleGroup::kAdBlockingRules, *rule_source_id) ==
-                base::Uuid::ParseLowercase(
-                    adblock_filter::KnownRuleSourcesHandler::
-                        kPartnersListUuid)) {
-          std::move(callback).Run(vivaldi::RequestFilter::kPreventCancel, false,
-                                  GURL());
-          return;
-        }
       }
 
       std::move(callback).Run(vivaldi::RequestFilter::kAllow, false, GURL());
@@ -229,41 +215,57 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
     }
 
     if (frame && rule_stub)
-      rule_service_->GetStateAndLogsImpl().OnUrlBlocked(group_, GetOrigin(),
-                                                        GetUrl(), frame);
+      rule_service_->GetStateAndLogsImpl().OnUrlBlocked(
+          rule_stub->rule_source_id, GetOrigin(), GetUrl(), frame);
 
-    const RulesIndex::FoundModifiersByType& modifiers =
+    const BlockingCategoryArray<RulesIndex::FoundModifiersByType>& modifiers =
         index->FindMatchingModifierRules(
-            RulesIndex::ModifierCategory::kBlockedRequest, *this,
-            resource_type_);
+            RulesIndex::ModifierCategory::kBlockedRequest, active_categories,
+            *this, resource_type_);
 
-    const RulesIndex::FoundModifiers& redirects =
-        modifiers[ModifierType::kRedirect];
+    if (RegularResourceTypes::All().Has(resource_type_)) {
+      const std::pair<const std::string, RequestFilterRuleStub>*
+          selected_redirect = [this, &active_categories, &modifiers]() {
+            const std::pair<const std::string, RequestFilterRuleStub>*
+                selected_redirect = nullptr;
+            for (BlockingCategory category : active_categories) {
+              const RulesIndex::FoundModifiers& redirects =
+                  modifiers[category][ModifierType::kRedirect];
+              for (const auto& redirect : redirects.value_with_decision) {
+                const auto& [value, redirect_rule_stub] = redirect;
+                if (!rule_service_->GetResources().GetRedirect(
+                        value, resource_type_)) {
+                  continue;
+                }
 
-    if (!redirects.value_with_decision.empty() &&
-        RegularResourceTypes::All().Has(resource_type_)) {
-      const auto redirect = std::max_element(
-          redirects.value_with_decision.begin(),
-          redirects.value_with_decision.end(), [this](auto& lhs, auto& rhs) {
-            if (!rule_service_->GetResources().GetRedirect(lhs.first,
-                                                           resource_type_)) {
-              return true;
+                switch (redirect_rule_stub.decision) {
+                  case RuleDecision::kModifyImportant:
+                    return &redirect;
+
+                  case RuleDecision::kModify:
+                    selected_redirect = &redirect;
+                    break;
+                  case RuleDecision::kPass:
+                    if (!selected_redirect) {
+                      selected_redirect = &redirect;
+                    }
+                }
+              }
             }
-            if (!rule_service_->GetResources().GetRedirect(rhs.first,
-                                                           resource_type_)) {
-              return false;
-            }
 
-            return lhs.second.priority < rhs.second.priority;
-          });
+            return selected_redirect;
+          }();
 
-      std::optional<std::string> resource(
-          rule_service_->GetResources().GetRedirect(redirect->first,
-                                                    resource_type_));
-      if (resource) {
-        std::move(callback).Run(vivaldi::RequestFilter::kAllow, false,
-                                GURL(resource.value()));
-        return;
+      if (selected_redirect &&
+          selected_redirect->second.decision != RuleDecision::kPass) {
+        std::optional<std::string> resource(
+            rule_service_->GetResources().GetRedirect(selected_redirect->first,
+                                                      resource_type_));
+        if (resource) {
+          std::move(callback).Run(vivaldi::RequestFilter::kAllow, false,
+                                  GURL(resource.value()));
+          return;
+        }
       }
     }
 
@@ -273,7 +275,7 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
                                           *request_->navigation_id)
                                 : nullptr;
     if (tracker) {
-      tracker->OnBlockedByRule(group_, *rule_stub);
+      tracker->OnBlockedByRule(*rule_stub);
     }
 
     std::move(callback).Run(vivaldi::RequestFilter::kCancel,
@@ -284,48 +286,32 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
       const net::HttpResponseHeaders* headers,
       vivaldi::RequestFilter::HeadersReceivedCallback callback) && {
     Init();
-    if (IsExemptFramelessRequest()) {
-      std::move(callback).Run(vivaldi::RequestFilter::kAllow, false, GURL(),
-                              vivaldi::RequestFilter::ResponseHeaderChanges());
-      return;
-    }
 
     CHECK(activations_);
-    RulesIndex* index = GetIndex();
+    const RulesIndex* index = GetIndex();
 
-    if (activations_->IsDocumentDecision(RuleDecision::kPass)) {
-      std::move(callback).Run(vivaldi::RequestFilter::kAllow, false, GURL(),
-                              vivaldi::RequestFilter::ResponseHeaderChanges());
-      return;
-    }
+    BlockingCategories active_categories = activations_->GetActiveCategories();
 
-    const RulesIndex::FoundModifiersByType& modifiers =
+    const BlockingCategoryArray<RulesIndex::FoundModifiersByType>& modifiers =
         index->FindMatchingModifierRules(
-            RulesIndex::ModifierCategory::kHeadersReceived, *this,
-            std::nullopt);
+            RulesIndex::ModifierCategory::kHeadersReceived, active_categories,
+            *this, std::nullopt);
 
-    const RulesIndex::FoundModifiers& csp = modifiers[ModifierType::kCsp];
+    std::vector<std::string> csp_subsets;
 
-    if (csp.value_with_decision.empty()) {
-      std::move(callback).Run(vivaldi::RequestFilter::kAllow, false, GURL(),
-                              vivaldi::RequestFilter::ResponseHeaderChanges());
-      return;
-    }
+    for (BlockingCategory category : active_categories) {
+      const RulesIndex::FoundModifiers& csp =
+          modifiers[category][ModifierType::kCsp];
 
-    std::set<std::string> added_headers;
-
-    for (const auto& [value, rule_stub] : csp.value_with_decision) {
-      if (rule_stub.decision == RuleDecision::kPass) {
-        continue;
+      for (const auto& [value, rule_stub] : csp.value_with_decision) {
+        if (rule_stub.decision != RuleDecision::kPass) {
+          csp_subsets.push_back(value);
+        }
       }
-      added_headers.insert(value);
     }
-
     vivaldi::RequestFilter::ResponseHeaderChanges response_header_changes;
-    for (const auto& added_header : added_headers) {
-      response_header_changes.headers_to_add.push_back(
-          std::make_pair("Content-Security-Policy", added_header));
-    }
+    response_header_changes.headers_to_add.push_back(std::make_pair(
+        "Content-Security-Policy", base::JoinString(csp_subsets, ", ")));
 
     std::move(callback).Run(vivaldi::RequestFilter::kAllow, false, GURL(),
                             std::move(response_header_changes));
@@ -333,63 +319,65 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
 
  private:
   void Init() {
-    RulesIndex* index = GetIndex();
+    CHECK(GetIndex()) << "Should not call this before we have an index";
     content::RenderFrameHost* frame = GetFrame();
-    CHECK(index) << "Should not call this before we have an index";
     const bool is_frame =
         is_main_frame_ || resource_type_ == ResourceType::kSubDocument ||
         (  // Extra step to detect the main frame if the request comes from a
-           // service worker. This behavior diverges from uBlock, but is limited
-           // enough that no issue is expected.
+           // service worker. This behavior diverges from uBlock, but is
+           // limited enough that no issue is expected.
             request_->request.mode == network::mojom::RequestMode::kNavigate &&
             request_->request.destination ==
                 network::mojom::RequestDestination::kEmpty &&
             original_resource_type_ == ResourceType::kSubDocument);
 
     /*It's possible that the navigation tracker already went away, if the page
-     * was closed before receiving the request response. In that case, behave as
-     * if this wasn't a navigation. The result probably won't matter.*/
+     * was closed before receiving the request response. In that case, behave
+     * as if this wasn't a navigation. The result probably won't matter.*/
     NavigationTrackerImpl* tracker =
         request_->navigation_id ? rule_service_->GetStateAndLogsImpl()
                                       .GetNavigationTrackerFromNavigationId(
                                           *request_->navigation_id)
                                 : nullptr;
     if (tracker) {
-      activations_ = &tracker->GetActivations(group_);
+      activations_ = &tracker->GetActivations();
     } else if (frame) {
-      activations_ = &DocumentState::GetActivations(group_, frame);
-    } else if (is_frame) {
-      activations_ = &index->FindActivations(*this);
+      activations_ = &DocumentState::GetActivations(frame);
     } else {
-      // Can't calculate the activation for a resource request not tied to a
-      // frame, since we need the URL of the frame
-      activations_ = &kEmptyActivationResults;
+      CalculateActivations(is_frame);
+      activations_ = &*calculated_activations_;
     }
 
-    disable_generic_rules_ =
-        activations_->by_type[ActivationType::kGenericBlock].IsDecision(
-            RuleDecision::kPass);
+    disable_generic_rules_ = activations_->HasActivationDecision(
+        ActivationType::kGenericBlock, RuleDecision::kPass);
 
     if (block_ping_handling_) {
-      const ActivationResult& document_activations =
-          activations_->by_type[ActivationType::kWholeDocument];
-      if (document_activations.IsDecision(RuleDecision::kPass) &&
-          document_activations.rule_stub &&
-          rule_service_->GetKnownSourcesHandler()->GetPresetIdForSourceId(
-              group_, document_activations.rule_stub->rule_source_id) ==
-              base::Uuid::ParseLowercase(
-                  adblock_filter::KnownRuleSourcesHandler::kPartnersListUuid)) {
-        block_ping_handling_ = false;
+      BlockingCategoryArray<const RequestFilterRuleStub*> activation_rules =
+          activations_->GetActivationRules(ActivationType::kWholeDocument);
+      for (const auto [_, activation_rule] : activation_rules) {
+        if (activation_rule &&
+            activation_rule->decision == RuleDecision::kPass &&
+            rule_service_->GetRuleManager()
+                    ->GetRuleSource(activation_rule->rule_source_id)
+                    ->GetPurpose() == RuleSource::Purpose::kPartners) {
+          block_ping_handling_ = false;
+        }
       }
     }
   }
 
-  bool IsExemptFramelessRequest() const {
-    // For requests happening outside of frames, we won't get cached activation
-    // results, so let's just check this directly instead.
-    return !GetFrame() && !block_ping_handling_ &&
-           rule_service_->GetRuleManager()->IsExemptOfFiltering(group_,
-                                                                GetOrigin());
+  void CalculateActivations(bool is_frame) {
+    BlockingCategories categories = ToBlockingCategories(
+        rule_service_->GetRuleManager()->GetBlockingCategoriesForOrigin(
+            GetOrigin()));
+    const RulesIndex::ActivationResults* activation_results = nullptr;
+    // Can't calculate the activation for a resource request not tied to a
+    // frame, since we need the URL of the frame.
+    if (is_frame) {
+      activation_results = &GetIndex()->FindActivations(categories, *this);
+    }
+    calculated_activations_ =
+        ActivationStatesImpl(categories, activation_results, nullptr);
   }
 
   content::RenderFrameHost* GetFrame() const {
@@ -400,20 +388,19 @@ class RequestHandler : public SimpleIndexBaseQuery, RulesIndex::RequestQuery {
     return request_->request.method;
   }
 
-  bool WantsDisableGenericRules() const override {
+  BlockingCategories WantsDisableGenericRules() const override {
     return disable_generic_rules_;
   }
 
   base::raw_ref<RuleServiceImpl> rule_service_;
-  RuleGroup group_;
   raw_ptr<const vivaldi::FilteredRequestInfo> request_;
   bool is_main_frame_;
   ResourceType resource_type_;
   ResourceType original_resource_type_;
-  bool allow_blocking_documents_;
   bool block_ping_handling_;
-  raw_ptr<const ActivationResults> activations_;
-  bool disable_generic_rules_ = false;
+  std::optional<ActivationStatesImpl> calculated_activations_;
+  raw_ptr<const ActivationStates> activations_;
+  BlockingCategories disable_generic_rules_;
 };
 
 struct CreateHandlerResult {
@@ -422,9 +409,7 @@ struct CreateHandlerResult {
 };
 
 CreateHandlerResult CreateHandler(base::WeakPtr<RuleServiceImpl> rule_service,
-                                  RuleGroup group,
                                   const vivaldi::FilteredRequestInfo* request,
-                                  bool allow_blocking_documents,
                                   bool block_pings) {
   auto destination = request->request.destination;
   // TODO(julien): Add filtering of csp reports
@@ -459,40 +444,28 @@ CreateHandlerResult CreateHandler(base::WeakPtr<RuleServiceImpl> rule_service,
 
   return {
       CreateHandlerResult::kHandler,
-      RequestHandler(*rule_service, group, request, allow_blocking_documents,
-                     block_pings, is_main_frame, document_origin, resource_type,
-                     original_resource_type)};
+      RequestHandler(*rule_service, request, block_pings, is_main_frame,
+                     document_origin, resource_type, original_resource_type)};
 }
 
 }  // namespace
 
 AdBlockRequestFilter::AdBlockRequestFilter(
     base::WeakPtr<RuleServiceImpl> rule_service,
-    RuleGroup group,
     PrefService* prefs)
     : vivaldi::RequestFilter(vivaldi::RequestFilter::kAdBlock,
-                             RuleGroupToPriority(group)),
-      rule_service_(std::move(rule_service)),
-      group_(group) {
-  if (!rule_service_->GetRuleIndex(group)) {
+                             ::vivaldi::RequestFilter::kAdBlock),
+      rule_service_(std::move(rule_service)) {
+  if (!rule_service_->GetRuleIndex()) {
     rule_service_->AddObserver(this);
   }
   pref_change_registrar_.Init(prefs);
 
-  allow_blocking_documents_ =
-      prefs->GetBoolean(vivaldiprefs::kPrivacyAdBlockerEnableDocumentBlocking);
+  block_pings_ = prefs->GetBoolean(vivaldiprefs::kPrivacyBlockPingsEnabled);
   pref_change_registrar_.Add(
-      vivaldiprefs::kPrivacyAdBlockerEnableDocumentBlocking,
-      base::BindRepeating(
-          &AdBlockRequestFilter::OnEnableDocumentBlockingChanged,
-          weak_factory_.GetWeakPtr()));
-  if (group == RuleGroup::kAdBlockingRules) {
-    block_pings_ = prefs->GetBoolean(vivaldiprefs::kPrivacyBlockPingsEnabled);
-    pref_change_registrar_.Add(
-        vivaldiprefs::kPrivacyBlockPingsEnabled,
-        base::BindRepeating(&AdBlockRequestFilter::OnPingBlockingChanged,
-                            weak_factory_.GetWeakPtr()));
-  }
+      vivaldiprefs::kPrivacyBlockPingsEnabled,
+      base::BindRepeating(&AdBlockRequestFilter::OnPingBlockingChanged,
+                          weak_factory_.GetWeakPtr()));
 }
 
 AdBlockRequestFilter::~AdBlockRequestFilter() {
@@ -502,11 +475,7 @@ AdBlockRequestFilter::~AdBlockRequestFilter() {
   }
 }
 
-void AdBlockRequestFilter::OnRulesIndexLoaded(RuleGroup group) {
-  if (group != group_) {
-    return;
-  }
-
+void AdBlockRequestFilter::OnRulesIndexLoaded() {
   // Avoid using iterators, as running the callbacks can lead to items being
   // removed and iterators consequently becoming invalid.
   while (!pending_.empty()) {
@@ -531,11 +500,6 @@ bool AdBlockRequestFilter::HasSecurityInfoListenerForRequest(
   return false;
 }
 
-void AdBlockRequestFilter::OnEnableDocumentBlockingChanged() {
-  allow_blocking_documents_ = pref_change_registrar_.prefs()->GetBoolean(
-      vivaldiprefs::kPrivacyAdBlockerEnableDocumentBlocking);
-}
-
 void AdBlockRequestFilter::OnPingBlockingChanged() {
   block_pings_ = pref_change_registrar_.prefs()->GetBoolean(
       vivaldiprefs::kPrivacyBlockPingsEnabled);
@@ -545,8 +509,8 @@ bool AdBlockRequestFilter::OnBeforeRequest(
     content::BrowserContext* browser_context,
     const vivaldi::FilteredRequestInfo* request,
     BeforeRequestCallback callback) {
-  CreateHandlerResult request_handler = CreateHandler(
-      rule_service_, group_, request, allow_blocking_documents_, block_pings_);
+  CreateHandlerResult request_handler =
+      CreateHandler(rule_service_, request, block_pings_);
   switch (request_handler.operation) {
     case CreateHandlerResult::kIgnore:
       return false;
@@ -593,8 +557,8 @@ bool AdBlockRequestFilter::OnHeadersReceived(
     const vivaldi::FilteredRequestInfo* request,
     const net::HttpResponseHeaders* headers,
     HeadersReceivedCallback callback) {
-  CreateHandlerResult request_handler = CreateHandler(
-      rule_service_, group_, request, allow_blocking_documents_, false);
+  CreateHandlerResult request_handler =
+      CreateHandler(rule_service_, request, false);
   switch (request_handler.operation) {
     case CreateHandlerResult::kIgnore:
       return false;

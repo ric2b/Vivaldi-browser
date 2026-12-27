@@ -10,7 +10,11 @@
 #include "components/facilitated_payments/core/browser/facilitated_payments_client.h"
 #include "components/facilitated_payments/core/features/features.h"
 #include "components/facilitated_payments/core/metrics/facilitated_payments_metrics.h"
+#include "components/optimization_guide/core/hints/optimization_guide_decider.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
+#include "url/gurl.h"
 
 namespace payments::facilitated {
 
@@ -36,7 +40,8 @@ ContentFacilitatedPaymentsDriverFactory::GetOrCreateForFrame(
     return *iter->second;
   }
   driver = std::make_unique<ContentFacilitatedPaymentsDriver>(
-      &*client_, render_frame_host, std::make_unique<SecurityChecker>());
+      &*client_, render_frame_host, std::make_unique<SecurityChecker>(),
+      /*factory=*/this);
   DCHECK_EQ(driver_map_.find(render_frame_host)->second.get(), driver.get());
   return *iter->second;
 }
@@ -78,30 +83,70 @@ void ContentFacilitatedPaymentsDriverFactory::DidFinishNavigation(
   }
   auto& driver = GetOrCreateForFrame(navigation_handle->GetRenderFrameHost());
   driver.DidNavigateToOrAwayFromPage();
+
+  // The agent starts every document dormant, so the decision is pushed on each
+  // commit rather than only when detection is eligible.
+  const mojo::AssociatedRemote<mojom::FacilitatedPaymentsAgent>& agent =
+      driver.GetFacilitatedPaymentsAgent();
+  if (!agent.is_bound()) {
+    return;
+  }
+  agent->SetQrCodeDetectionEnabled(
+      IsEligibleForQrCodeDetection(navigation_handle->GetURL()));
+}
+
+bool ContentFacilitatedPaymentsDriverFactory::IsEligibleForQrCodeDetection(
+    const GURL& url) const {
+  if (!base::FeatureList::IsEnabled(kEnableDesktopQrCodeDetection)) {
+    return false;
+  }
+
+  optimization_guide::OptimizationGuideDecider* decider =
+      client_->GetOptimizationGuideDecider();
+  if (!decider) {
+    return false;
+  }
+
+  // The Optimization Guide list answers "can this site be optimized?", so
+  // `kTrue` means `url` is allowed. `kUnknown` is returned when the
+  // optimization type has not been registered yet, and is treated as a
+  // rejection.
+  return decider->CanApplyOptimization(
+             url,
+             optimization_guide::proto::
+                 PAYMENT_QR_CODE_MERCHANT_URL_REGEX_ALLOWLIST,
+             /*optimization_metadata=*/nullptr) ==
+         optimization_guide::OptimizationGuideDecision::kTrue;
 }
 
 void ContentFacilitatedPaymentsDriverFactory::OnTextCopiedToClipboard(
     content::RenderFrameHost* render_frame_host,
     const std::u16string& copied_text) {
+  content::RenderFrameHost* main_frame =
+      render_frame_host->GetOutermostMainFrame();
+
   // If the copy event occurred in iframe, only proceed if the iframe flag is
   // enabled.
-  if (render_frame_host != render_frame_host->GetOutermostMainFrame() &&
+  if (render_frame_host != main_frame &&
       !base::FeatureList::IsEnabled(kEnableIframeForPix)) {
     LogPixFlowExitedReason(PixFlowExitedReason::kPixCodeInIFrame);
     return;
   }
+
   if (!render_frame_host->IsActive()) {
     LogPixFlowExitedReason(PixFlowExitedReason::kFrameNotActive);
     return;
   }
 
-  content::RenderFrameHost* main_frame =
-      render_frame_host->GetOutermostMainFrame();
   std::optional<GURL> iframe_url;
 
-  // If the copy event occurred in an iframe, capture the iframe URL.
   bool is_same_origin = false;
   if (render_frame_host != main_frame) {
+    if (render_frame_host->IsErrorDocument()) {
+      LogPixFlowExitedReason(PixFlowExitedReason::kFrameIsErrorDocument);
+      return;
+    }
+    // If the copy event occurred in an iframe, capture the iframe URL.
     iframe_url = render_frame_host->GetLastCommittedURL();
     is_same_origin =
         render_frame_host->GetLastCommittedOrigin().IsSameOriginWith(
@@ -120,6 +165,13 @@ void ContentFacilitatedPaymentsDriverFactory::OnTextCopiedToClipboard(
       /*main_frame_origin=*/main_frame->GetLastCommittedOrigin(), copied_text,
       render_frame_host->GetPageUkmSourceId(),
       /*is_same_origin=*/is_same_origin);
+}
+
+void ContentFacilitatedPaymentsDriverFactory::OnHeuristicScoreReported(
+    content::RenderFrameHost* render_frame_host,
+    double score) {
+  // TODO(crbug.com/556832672): Check OptimizationGuide merchant allowlist and
+  // evaluate heuristic score against thresholds to trigger image extraction.
 }
 
 }  // namespace payments::facilitated

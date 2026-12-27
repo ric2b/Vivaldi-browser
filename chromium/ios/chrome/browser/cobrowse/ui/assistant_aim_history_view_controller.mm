@@ -5,87 +5,101 @@
 #import "ios/chrome/browser/cobrowse/ui/assistant_aim_history_view_controller.h"
 
 #import "base/strings/sys_string_conversions.h"
+#import "ios/chrome/browser/cobrowse/ui/assistant_aim_ui_constants.h"
+#import "ios/chrome/browser/shared/public/features/features.h"
+#import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
+#import "ios/chrome/grit/ios_strings.h"
+#import "ui/base/l10n/l10n_util_mac.h"
 
 namespace {
 
-// The reuse identifier for the history table view cell.
-NSString* const kHistoryCellIdentifier = @"AssistantAIMHistoryCell";
-
-// The estimated row height for the history table view cells.
-const CGFloat kTableViewEstimatedRowHeight = 56.0;
-
-// The top inset for the history table view.
-const CGFloat kTableViewTopInset = 8.0;
+// The top inset for the history collection view.
+const CGFloat kCollectionViewTopInset = 8.0;
 
 // The number of lines for the title label in the history cell.
 const NSInteger kTitleNumberOfLines = 2;
 
+// Identifier for the section in diffable data source.
+NSString* const kHistorySectionIdentifier = @"kHistorySectionIdentifier";
+
+// The vertical spacing between the signed out zero state labels.
+const CGFloat kZeroStateLabelSpacing = 8.0;
+
+// The leading/trailing padding of the signed out zero state labels.
+const CGFloat kZeroStateHorizontalPadding = 32.0;
+
 }  // namespace
 
-@interface AssistantAIMHistoryViewController () <UITableViewDataSource,
-                                                 UITableViewDelegate>
+@interface AssistantAIMHistoryViewController () <UICollectionViewDelegate>
 @end
 
 @implementation AssistantAIMHistoryViewController {
-  UITableView* _tableView;
+  UICollectionView* _collectionView;
+  UICollectionViewDiffableDataSource<NSString*, NSString*>* _dataSource;
   std::vector<AssistantAIMHistoryItem> _items;
+  // Zero state displayed instead of the list when the user is signed out.
+  UIStackView* _signedOutZeroStateView;
 }
 
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.view.backgroundColor = [UIColor colorNamed:kSecondaryBackgroundColor];
+  self.view.backgroundColor = [UIColor clearColor];
 
-  [self setUpTableView];
+  [self setUpCollectionView];
+  [self setUpSignedOutZeroState];
+  [self updateContentVisibility];
 }
 
-- (void)setUpTableView {
-  _tableView = [[UITableView alloc] initWithFrame:CGRectZero
-                                            style:UITableViewStyleInsetGrouped];
-  _tableView.translatesAutoresizingMaskIntoConstraints = NO;
-  _tableView.delegate = self;
-  _tableView.dataSource = self;
-  _tableView.rowHeight = UITableViewAutomaticDimension;
-  _tableView.estimatedRowHeight = kTableViewEstimatedRowHeight;
-  _tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-  _tableView.tableHeaderView =
-      [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, CGFLOAT_MIN)];
-  [_tableView registerClass:[UITableViewCell class]
-      forCellReuseIdentifier:kHistoryCellIdentifier];
+- (void)setUpCollectionView {
+  UICollectionLayoutListConfiguration* config =
+      [[UICollectionLayoutListConfiguration alloc]
+          initWithAppearance:UICollectionLayoutListAppearanceInsetGrouped];
+  config.backgroundColor = [UIColor clearColor];
 
-  [self.view addSubview:_tableView];
+  UICollectionViewCompositionalLayout* layout =
+      [UICollectionViewCompositionalLayout layoutWithListConfiguration:config];
 
-  LayoutSides sides = LayoutSides::kTop | LayoutSides::kLeading |
-                      LayoutSides::kTrailing | LayoutSides::kBottom;
+  _collectionView = [[UICollectionView alloc] initWithFrame:CGRectZero
+                                       collectionViewLayout:layout];
+  _collectionView.translatesAutoresizingMaskIntoConstraints = NO;
+  _collectionView.delegate = self;
+
+  [self.view addSubview:_collectionView];
+
+  __weak __typeof(self) weakSelf = self;
+  UICollectionViewCellRegistration* cellRegistration =
+      [UICollectionViewCellRegistration
+          registrationWithCellClass:[UICollectionViewListCell class]
+               configurationHandler:^(UICollectionViewListCell* cell,
+                                      NSIndexPath* indexPath,
+                                      NSString* taskId) {
+                 [weakSelf configureListCell:cell atIndexPath:indexPath];
+               }];
+
+  _dataSource = [[UICollectionViewDiffableDataSource alloc]
+      initWithCollectionView:_collectionView
+                cellProvider:^UICollectionViewCell*(
+                    UICollectionView* collectionView, NSIndexPath* indexPath,
+                    NSString* taskId) {
+                  return [collectionView
+                      dequeueConfiguredReusableCellWithRegistration:
+                          cellRegistration
+                                                       forIndexPath:indexPath
+                                                               item:taskId];
+                }];
+
   NSDirectionalEdgeInsets insets =
-      NSDirectionalEdgeInsetsMake(kTableViewTopInset, 0, 0, 0);
-  AddSameConstraintsToSidesWithInsets(_tableView, self.view, sides, insets);
+      NSDirectionalEdgeInsetsMake(kCollectionViewTopInset, 0, 0, 0);
+  AddSameConstraintsWithInsets(_collectionView, self.view, insets);
 }
 
-- (void)updateHistoryItems:(const std::vector<AssistantAIMHistoryItem>&)items {
-  _items = items;
-  [_tableView reloadData];
-}
-
-#pragma mark - Actions
-
-- (void)didTapDismiss {
-  [self.delegate assistantAIMHistoryViewControllerDidTapDismiss:self];
-}
-
-#pragma mark - UITableViewDataSource
-
-- (NSInteger)tableView:(UITableView*)tableView
-    numberOfRowsInSection:(NSInteger)section {
-  return _items.size();
-}
-
-- (UITableViewCell*)tableView:(UITableView*)tableView
-        cellForRowAtIndexPath:(NSIndexPath*)indexPath {
-  UITableViewCell* cell =
-      [tableView dequeueReusableCellWithIdentifier:kHistoryCellIdentifier
-                                      forIndexPath:indexPath];
+- (void)configureListCell:(UICollectionViewListCell*)cell
+              atIndexPath:(NSIndexPath*)indexPath {
+  if (static_cast<size_t>(indexPath.row) >= _items.size()) {
+    return;
+  }
   const AssistantAIMHistoryItem& item = _items[indexPath.row];
 
   UIListContentConfiguration* content = [cell defaultContentConfiguration];
@@ -94,20 +108,164 @@ const NSInteger kTitleNumberOfLines = 2;
   content.textProperties.lineBreakMode = NSLineBreakByTruncatingTail;
   content.textProperties.font =
       [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+  content.textProperties.color = [UIColor colorNamed:kTextPrimaryColor];
   cell.contentConfiguration = content;
 
-  cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-
-  return cell;
+  UICellAccessoryDisclosureIndicator* disclosureIndicator =
+      [[UICellAccessoryDisclosureIndicator alloc] init];
+  cell.accessories = @[ disclosureIndicator ];
 }
 
-- (void)tableView:(UITableView*)tableView
-    didSelectRowAtIndexPath:(NSIndexPath*)indexPath {
-  [tableView deselectRowAtIndexPath:indexPath animated:YES];
+- (void)updateHistoryItems:(const std::vector<AssistantAIMHistoryItem>&)items {
+  _items = items;
+  [self applySnapshot];
+}
+
+- (void)setSignedIn:(BOOL)signedIn {
+  _signedIn = signedIn;
+  // The sign-in state can be set before the view hierarchy is built; in that
+  // case `viewDidLoad` applies it.
+  if (self.viewLoaded) {
+    [self updateContentVisibility];
+  }
+}
+
+- (void)applySnapshot {
+  NSDiffableDataSourceSnapshot<NSString*, NSString*>* snapshot =
+      [[NSDiffableDataSourceSnapshot alloc] init];
+  [snapshot appendSectionsWithIdentifiers:@[ kHistorySectionIdentifier ]];
+  NSMutableArray<NSString*>* taskIds = [[NSMutableArray alloc] init];
+  for (const AssistantAIMHistoryItem& item : _items) {
+    [taskIds addObject:base::SysUTF8ToNSString(item.task_id)];
+  }
+  [snapshot appendItemsWithIdentifiers:taskIds];
+  [_dataSource applySnapshot:snapshot animatingDifferences:NO];
+}
+
+#pragma mark - Actions
+
+- (void)didTapDismiss {
+  [self.delegate assistantAIMHistoryViewControllerDidTapDismiss:self];
+}
+
+#pragma mark - UICollectionViewDelegate
+
+- (void)collectionView:(UICollectionView*)collectionView
+    didSelectItemAtIndexPath:(NSIndexPath*)indexPath {
+  [collectionView deselectItemAtIndexPath:indexPath animated:YES];
+  if (static_cast<size_t>(indexPath.row) >= _items.size()) {
+    return;
+  }
   const AssistantAIMHistoryItem& item = _items[indexPath.row];
   [self.delegate
       assistantAIMHistoryViewController:self
                     didSelectTaskWithId:base::SysUTF8ToNSString(item.task_id)];
+}
+
+- (UIContextMenuConfiguration*)collectionView:(UICollectionView*)collectionView
+    contextMenuConfigurationForItemAtIndexPath:(NSIndexPath*)indexPath
+                                         point:(CGPoint)point {
+  if (!IsAimHistoryThreadsManagementEnabled() ||
+      static_cast<size_t>(indexPath.row) >= _items.size()) {
+    return nil;
+  }
+
+  __weak __typeof(self) weakSelf = self;
+  return [UIContextMenuConfiguration
+      configurationWithIdentifier:nil
+                  previewProvider:nil
+                   actionProvider:^UIMenu*(
+                       NSArray<UIMenuElement*>* suggestedActions) {
+                     return [weakSelf contextMenuForIndexPath:indexPath];
+                   }];
+}
+
+#pragma mark - Private
+
+// Returns the context menu for the item at `indexPath`.
+- (UIMenu*)contextMenuForIndexPath:(NSIndexPath*)indexPath {
+  if (static_cast<size_t>(indexPath.row) >= _items.size()) {
+    return nil;
+  }
+
+  UIAction* shareAction = [UIAction
+      actionWithTitle:l10n_util::GetNSString(IDS_IOS_SHARE_BUTTON_LABEL)
+                image:SymbolWithPointSize(SymbolShare, kSymbolActionPointSize)
+           identifier:nil
+              handler:^(UIAction* action){
+                  // TODO(crbug.com/545943169): Implement the action handler.
+              }];
+
+  UIAction* deleteAction = [UIAction
+      actionWithTitle:l10n_util::GetNSString(IDS_IOS_DELETE_ACTION_TITLE)
+                image:SymbolWithPointSize(SymbolDeleteAction,
+                                          kSymbolActionPointSize)
+           identifier:nil
+              handler:^(UIAction* action){
+                  // TODO(crbug.com/545943169): Implement the action handler.
+              }];
+  deleteAction.attributes = UIMenuElementAttributesDestructive;
+
+  return [UIMenu menuWithTitle:@"" children:@[ shareAction, deleteAction ]];
+}
+
+// Creates the zero state displayed when the user is signed out.
+- (void)setUpSignedOutZeroState {
+  UILabel* titleLabel =
+      [self zeroStateLabelWithText:l10n_util::GetNSString(
+                                       IDS_IOS_AIM_HISTORY_SIGNED_OUT_TITLE)
+                         textStyle:UIFontTextStyleTitle2
+                             color:[UIColor colorNamed:kTextPrimaryColor]];
+  UILabel* subtitleLabel =
+      [self zeroStateLabelWithText:l10n_util::GetNSString(
+                                       IDS_IOS_AIM_HISTORY_SIGNED_OUT_SUBTITLE)
+                         textStyle:UIFontTextStyleSubheadline
+                             color:[UIColor colorNamed:kTextSecondaryColor]];
+
+  _signedOutZeroStateView = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ titleLabel, subtitleLabel ]];
+  _signedOutZeroStateView.axis = UILayoutConstraintAxisVertical;
+  _signedOutZeroStateView.spacing = kZeroStateLabelSpacing;
+  _signedOutZeroStateView.alignment = UIStackViewAlignmentCenter;
+  _signedOutZeroStateView.translatesAutoresizingMaskIntoConstraints = NO;
+  _signedOutZeroStateView.accessibilityIdentifier =
+      kAssistantAIMHistorySignedOutViewAccessibilityIdentifier;
+
+  [self.view addSubview:_signedOutZeroStateView];
+
+  [NSLayoutConstraint activateConstraints:@[
+    [_signedOutZeroStateView.centerXAnchor
+        constraintEqualToAnchor:self.view.centerXAnchor],
+    [_signedOutZeroStateView.centerYAnchor
+        constraintEqualToAnchor:self.view.centerYAnchor],
+    [_signedOutZeroStateView.leadingAnchor
+        constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor
+                                    constant:kZeroStateHorizontalPadding],
+    [_signedOutZeroStateView.trailingAnchor
+        constraintLessThanOrEqualToAnchor:self.view.trailingAnchor
+                                 constant:-kZeroStateHorizontalPadding],
+  ]];
+}
+
+// Returns a centered, multiline label for the zero state.
+- (UILabel*)zeroStateLabelWithText:(NSString*)text
+                         textStyle:(UIFontTextStyle)textStyle
+                             color:(UIColor*)color {
+  UILabel* label = [[UILabel alloc] init];
+  label.text = text;
+  label.font = [UIFont preferredFontForTextStyle:textStyle];
+  label.adjustsFontForContentSizeCategory = YES;
+  label.textColor = color;
+  label.textAlignment = NSTextAlignmentCenter;
+  label.numberOfLines = 0;
+  return label;
+}
+
+// Displays either the history list or the signed out zero state, depending on
+// the sign-in state.
+- (void)updateContentVisibility {
+  _collectionView.hidden = !self.signedIn;
+  _signedOutZeroStateView.hidden = self.signedIn;
 }
 
 @end

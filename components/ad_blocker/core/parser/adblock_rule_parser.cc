@@ -30,10 +30,10 @@ namespace adblock_filter {
 namespace {
 constexpr char kConstraintExclusion = '~';
 
+constexpr std::string_view kMirroredFromTag = "Mirrored-From:";
 constexpr std::string_view kHomepageTag = "Homepage:";
 constexpr std::string_view kTitleTag = "Title:";
 constexpr std::string_view kLicenseTag = "Licence:";
-constexpr std::string_view kRedirectTag = "Redirect:";
 constexpr std::string_view kExpiresTag = "Expires:";
 constexpr std::string_view kVersionTag = "Version:";
 
@@ -504,8 +504,7 @@ bool ParseDomainConstraints(std::string_view constraints,
 bool SetModifier(RequestFilterRule& rule,
                  ModifierType type,
                  std::set<std::string> value) {
-  CHECK(type != ModifierType::kNoModifier);
-  if (rule.modifier != ModifierType::kNoModifier) {
+  if (rule.modifier) {
     return false;
   }
 
@@ -531,7 +530,7 @@ bool SetModifier(RequestFilterRule& rule,
 }  // namespace
 
 RuleParser::RuleParser(ParseResult* parse_result,
-                       RuleSourceSettings source_settings)
+                       RuleSourceSettingsImpl source_settings)
     : parse_result_(parse_result), source_settings_(source_settings) {}
 RuleParser::~RuleParser() = default;
 
@@ -596,6 +595,31 @@ RuleParser::Result RuleParser::Parse(std::string_view rule_string) {
   if (result != kRequestFilterRule)
     return result;
 
+  if (rule.modifier == ModifierType::kAdQueryTrigger && !rule.bad_filter) {
+    // Note: The fact we don't copy the domain constraints here is not strictly
+    // proper, but we don't currently expect to build any query trigger rule
+    // using those.
+    RequestFilterRule allow_query_trigger_document_rule;
+    allow_query_trigger_document_rule.decision = RuleDecision::kPass;
+    allow_query_trigger_document_rule.is_case_sensitive =
+        rule.is_case_sensitive;
+    allow_query_trigger_document_rule.for_ad_query_trigger = true;
+    allow_query_trigger_document_rule.explicit_types.Put(
+        ResourceType::kDocument);
+    allow_query_trigger_document_rule.request_methods = rule.request_methods;
+    allow_query_trigger_document_rule.party = rule.party;
+    allow_query_trigger_document_rule.anchor_type = rule.anchor_type;
+    allow_query_trigger_document_rule.pattern_type = rule.pattern_type;
+    allow_query_trigger_document_rule.host = rule.host;
+    allow_query_trigger_document_rule.pattern = rule.pattern;
+    allow_query_trigger_document_rule.ngram_search_string =
+        rule.ngram_search_string;
+    allow_query_trigger_document_rule.original_rule_text =
+        rule.original_rule_text;
+    parse_result_->request_filter_rules.push_back(
+        std::move(allow_query_trigger_document_rule));
+  }
+
   parse_result_->request_filter_rules.push_back(std::move(rule));
   return result;
 }
@@ -649,7 +673,7 @@ std::optional<RuleParser::Result> RuleParser::ParseContentInjectionRule(
     position++;
   } else if (rule_string[position] == '$') {
     // "#$..." or "#@$..."
-    if (!source_settings_.allow_abp_snippets) {
+    if (!source_settings_.public_settings.allow_abp_snippets) {
       // Assume that if abp snippet rules are not allowed, we are dealing with
       // an adg CSS injection rule and vice-versa
       result = Result::kUnsupported;
@@ -663,7 +687,7 @@ std::optional<RuleParser::Result> RuleParser::ParseContentInjectionRule(
 
     if (rule_string[position] == '?') {
       // "#$?..." or "#@$?..."
-      if (source_settings_.allow_abp_snippets) {
+      if (source_settings_.public_settings.allow_abp_snippets) {
         // adg rules in abp-specific rule file is considered an error.
         result = Result::kError;
       }
@@ -1060,7 +1084,8 @@ RuleParser::Result RuleParser::ParseRequestFilterRule(
     // This pattern is equivalent to a plain host check;
     if (!validation_url.has_port() && maybe_pure_host) {
       rule.host = validation_url.host();
-      if (source_settings_.pure_host_is_document_block && can_strict_block) {
+      if (source_settings_.public_settings.pure_host_is_document_block &&
+          can_strict_block) {
         rule.explicit_types.Put(ResourceType::kDocument);
       }
     }
@@ -1137,7 +1162,7 @@ bool RuleParser::MaybeAddPureHostRule(std::string_view maybe_hostname,
   rule.pattern_type = RequestFilterRule::kPlain;
   rule.pattern = maybe_hostname;
   rule.pattern.append("^");
-  if (source_settings_.pure_host_is_document_block) {
+  if (source_settings_.public_settings.pure_host_is_document_block) {
     rule.explicit_types.Put(ResourceType::kDocument);
   }
   parse_result_->request_filter_rules.push_back(std::move(rule));
@@ -1150,7 +1175,7 @@ std::optional<RuleParser::Result> RuleParser::ParseHostsFileOrNakedHost(
   std::string_view original_rule_text = rule_string;
   size_t first_space = rule_string.find_first_of(" \t");
   if (first_space == std::string_view::npos) {
-    if (source_settings_.naked_hostname_is_pure_host &&
+    if (source_settings_.public_settings.naked_hostname_is_pure_host &&
         MaybeAddPureHostRule(rule_string, original_rule_text)) {
       return kRequestFilterRule;
     }
@@ -1310,7 +1335,7 @@ RuleParser::Result RuleParser::ParseRequestFilterRuleOptions(
           explicit_types_set.Put(ResourceType::kDocument);
         // Block rules are irrelevant for the document activation, since a
         // blocked document doesn't load any resource by definition.
-        if (source_settings_.use_whole_document_allow &&
+        if (source_settings_.public_settings.use_whole_document_allow &&
             rule.decision == RuleDecision::kPass) {
           if (parsed_option.invert)
             activations_unset.Put(ActivationType::kWholeDocument);
@@ -1470,7 +1495,6 @@ RuleParser::Result RuleParser::ParseRequestFilterRuleOptions(
           return kUnsupported;
         }
         add_implicit_types = false;
-        rule.modify_block = false;
 
         CHECK(parsed_option.value);
 
@@ -1619,18 +1643,19 @@ bool RuleParser::MaybeParseMetadata(std::string_view comment) {
         return false;
       };
     }
-    parse_result_->metadata.title = *metadata;
+    parse_result_->title = *metadata;
     return true;
+  }
+
+  metadata = GetMetadata(comment, kMirroredFromTag);
+  if (metadata) {
+    return MaybeSetURLMetadata(*metadata,
+                               parse_result_->metadata.mirrored_from);
   }
 
   metadata = GetMetadata(comment, kHomepageTag);
   if (metadata) {
     return MaybeSetURLMetadata(*metadata, parse_result_->metadata.homepage);
-  }
-
-  metadata = GetMetadata(comment, kRedirectTag);
-  if (metadata) {
-    return MaybeSetURLMetadata(*metadata, parse_result_->metadata.redirect);
   }
 
   metadata = GetMetadata(comment, kLicenseTag);

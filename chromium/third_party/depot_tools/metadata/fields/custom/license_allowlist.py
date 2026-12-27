@@ -48,9 +48,9 @@
 #   * Remove 'LicenseRef-' prefix from license classifier outputs.
 #   * Case does not matter.
 import json
-import logging
 import os
 import subprocess
+import sys
 from typing import Optional
 
 _THIS_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -117,6 +117,7 @@ _ALLOWED_SPDX_LICENSES = frozenset(
         "HPND-sell-variant",
         "ICU",
         "IJG",
+        "Info-ZIP",
         "ISC",
         "JSON",
         "Libpng",
@@ -132,6 +133,7 @@ _ALLOWED_SPDX_LICENSES = frozenset(
         "NCSA",
         "OFL-1.1",
         "OpenSSL",
+        "PSF-2.0",
         "Python-2.0",
         "SGI-B-2.0",
         "Spencer-86",
@@ -351,6 +353,14 @@ def is_license_allowed(
     return False
 
 
+# Environment variable name to set when calling restrictive license approval
+# parsing script.
+SCRIPT_INPUT_ENV = "INPUT_PATH"
+
+# Exit code to use when textproto is invalid.
+SCRIPT_EXIT_CODE_INVALID_PROTO = 5
+
+
 def load_restrictive_license_approval_textproto(path: str) -> dict[str, int]:
     """Loads a restrictive_license_approval.textproto file and returns a mapping of license IDs to bug IDs."""
     covered = {}
@@ -360,9 +370,23 @@ def load_restrictive_license_approval_textproto(path: str) -> dict[str, int]:
         "scripts",
         "parse_restrictive_license_approval.py",
     )
-    stdout = subprocess.check_output(["vpython3", script_path, path]).decode(
-        "utf-8"
-    )
+    vpython_exe = "vpython3"
+    if sys.platform.startswith("win"):
+        vpython_exe += ".bat"
+
+    try:
+        stdout = subprocess.check_output(
+            [vpython_exe, script_path],
+            env={**os.environ, SCRIPT_INPUT_ENV: path},
+            encoding="utf-8",
+        )
+    except subprocess.CalledProcessError as e:
+        if e.returncode == SCRIPT_EXIT_CODE_INVALID_PROTO:
+            raise ValueError(
+                f"restricted license textproto is invalid: {e.stderr}"
+            )
+        raise e
+
     approvals = json.loads(stdout)
     for approval in approvals:
         license_id = approval.get("id")

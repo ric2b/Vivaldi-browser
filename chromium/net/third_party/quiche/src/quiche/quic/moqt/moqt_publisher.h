@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "absl/base/nullability.h"
+#include "absl/status/status.h"
 #include "quiche/quic/core/quic_time.h"
 #include "quiche/quic/moqt/moqt_error.h"
 #include "quiche/quic/moqt/moqt_fetch_task.h"
@@ -17,10 +18,13 @@
 #include "quiche/quic/moqt/moqt_names.h"
 #include "quiche/quic/moqt/moqt_object.h"
 #include "quiche/quic/moqt/moqt_priority.h"
+#include "quiche/quic/moqt/moqt_session_callbacks.h"
 #include "quiche/quic/moqt/moqt_types.h"
 #include "quiche/web_transport/web_transport.h"
 
 namespace moqt {
+
+class MoqtPublishingMonitorInterface;
 
 // MoqtObjectListener is an interface for any entity that is listening for
 // incoming objects for a given track.
@@ -83,7 +87,8 @@ class MoqtTrackPublisher {
   // whenever they are sent.  Once an object is not available via the cache, it
   // can no longer be sent; this ensures that objects are not buffered forever.
   //
-  // This method returns nullopt if the object is not currently available.
+  // This method returns nullopt if the object is not available, or a fragment
+  // at |offset| > 0 is not available.
   // If |subgroup| is nullopt, the object is a datagram.
   virtual std::optional<PublishedObject> GetCachedObject(
       uint64_t group, std::optional<uint64_t> subgroup, uint64_t min_object,
@@ -92,27 +97,41 @@ class MoqtTrackPublisher {
   // Registers a listener with the track.  The listener will be notified of all
   // newly arriving objects. The pointer to the listener must be valid until
   // removed.
-  virtual void AddObjectListener(MoqtObjectListener* listener) = 0;
+  virtual void AddObjectListener(MoqtObjectListener* listener,
+                                 const MessageParameters& parameters) = 0;
   virtual void RemoveObjectListener(MoqtObjectListener* listener) = 0;
+  virtual absl::Status UpdateObjectListener(
+      MoqtObjectListener* listener, const MessageParameters& parameters) = 0;
 
   // Methods to return various track properties. Returns nullopt if the value is
   // not yet available.
   // Track alias is not present because MoqtSession always uses locally
   // generated values.
   virtual std::optional<Location> largest_location() const = 0;
-  virtual const TrackExtensions& extensions() const = 0;
+  virtual const TrackProperties& properties() const = 0;
   virtual std::optional<quic::QuicTimeDelta> expiration() const = 0;
 
   // Performs a fetch for the specified range of objects. Should also be used
   // for joining fetches where Largest Location is known.
   virtual std::unique_ptr<MoqtFetchTask> StandaloneFetch(
-      Location start, Location end, MoqtDeliveryOrder order) = 0;
+      Location start, Location end, MoqtDeliveryOrder order,
+      FetchResponseCallback callback) = 0;
   // Use only when the subscription is pending, so that Largest Location is
   // unknown.
   virtual std::unique_ptr<MoqtFetchTask> RelativeFetch(
-      uint64_t group_diff, MoqtDeliveryOrder order) = 0;
+      uint64_t group_diff, MoqtDeliveryOrder order,
+      FetchResponseCallback callback) = 0;
   virtual std::unique_ptr<MoqtFetchTask> AbsoluteFetch(
-      uint64_t group, MoqtDeliveryOrder order) = 0;
+      uint64_t group, MoqtDeliveryOrder order,
+      FetchResponseCallback callback) = 0;
+
+  // Returns an optional monitoring interface for tracking delivery and object
+  // ACKs for this track.  Note that this only works if there is one subscriber
+  // associated with the track publisher object.
+  virtual MoqtPublishingMonitorInterface* absl_nullable
+  GetMonitoringInterface() {
+    return nullptr;
+  }
 };
 
 // MoqtPublisher is an interface to a publisher that allows it to publish

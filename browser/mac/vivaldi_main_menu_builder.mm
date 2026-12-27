@@ -29,7 +29,7 @@ NSMenuItem* BuildAppMenu(NSApplication* nsapp, AppController* app_controller) {
 
   NSMenuItem* item =
       Item(IDS_VIVALDI_APP_NAME)
-          .tag(kMacChromeMenuId)
+          .tag(IDC_CHROME_MENU)
           .submenu({
             Item(IDS_ABOUT_MAC)
                 .string_format_1(appname)
@@ -62,7 +62,7 @@ NSMenuItem* BuildAppMenu(NSApplication* nsapp, AppController* app_controller) {
 NSMenuItem* BuildFileMenu(NSApplication* nsapp, AppController* app_controller) {
   NSMenuItem* item =
       Item(IDS_FILE_MENU_MAC)
-          .tag(kMacFileMenuId)
+          .tag(IDC_FILE_MENU)
           .submenu({
             Item(IDS_NEW_TAB_MAC).command_id(IDC_NEW_TAB),
                 Item(IDS_NEW_WINDOW_MAC).command_id(IDC_NEW_WINDOW),
@@ -89,7 +89,7 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp, AppController* app_controller) {
 NSMenuItem* BuildEditMenu(NSApplication* nsapp, AppController* app_controller) {
   NSMenuItem* item =
       Item(IDS_EDIT_MENU_MAC)
-          .tag(kEditMenuId)
+          .tag(IDC_EDIT_MENU)
           .submenu({
             Item(IDS_EDIT_UNDO_MAC)
                 .tag(IDC_CONTENT_CONTEXT_UNDO)
@@ -119,7 +119,7 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp, AppController* app_controller) {
                 // Content below is not configurable. It will be tested for and
                 // kept when setting up menus with data from UI.
                 Item(IDS_EDIT_SPELLING_GRAMMAR_MAC)
-                    .tag(kSpellcheckMenuId)
+                    .tag(IDC_SPELLCHECK_MENU)
                     .submenu({
                       Item(IDS_EDIT_SHOW_SPELLING_GRAMMAR_MAC)
                           .action(@selector(showGuessPanel:))
@@ -183,7 +183,7 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp, AppController* app_controller) {
 NSMenuItem* BuildBookmarksMenu(NSApplication* nsapp,
                                AppController* app_controller) {
   NSMenuItem* item = Item(IDS_BOOKMARKS_MENU)
-                         .tag(kBookmarksMenuId)
+                         .tag(IDC_BOOKMARKS_MENU)
                          .submenu({
                              // Empty. Contents added elsewhere.
                          })
@@ -202,14 +202,14 @@ NSMenuItem* BuildWindowMenu(NSApplication* nsapp,
                             AppController* app_controller) {
   NSMenuItem* item =
       Item(IDS_WINDOW_MENU_MAC)
-          .tag(kMacWindowMenuId)
+          .tag(IDC_WINDOW_MENU)
           .submenu({
             Item(IDS_ZOOM_WINDOW_MAC)
                 .tag(IDC_MAXIMIZE_WINDOW)
                 .action(@selector(performZoom:)),
                 Item().is_separator(),
                 Item(IDS_ALL_WINDOWS_FRONT_MAC)
-                    .tag(kMacAllWindowsMenuId)
+                    .tag(IDC_ALL_WINDOWS_FRONT)
                     .action(@selector(arrangeInFront:)),
                 Item().is_separator().tag(
                     IDC_VIV_WINDOW_SEPARATOR_MAC),  // Start of dynamic tab list

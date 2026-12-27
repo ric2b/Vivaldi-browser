@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
@@ -28,6 +29,9 @@
 #include "testing/platform_test.h"
 
 namespace safe_browsing {
+
+using ::testing::ElementsAre;
+using ::testing::UnorderedElementsAre;
 
 class V5StoreTest : public PlatformTest {
  public:
@@ -376,6 +380,35 @@ class V5StoreTest : public PlatformTest {
     store.ApplyUpdate(std::move(sb_response), task_runner(),
                       std::move(store_ready_callback));
     run_loop.Run();
+    return updated_store;
+  }
+
+  SBStorePtr ApplyUpdateAndVerifyCategory(
+      V5Store& store,
+      bool is_partial_update,
+      SafeBrowsingUpdateCategory expected_category,
+      const std::string& version) {
+    base::HistogramTester histogram_tester;
+    auto hash_list = std::make_unique<V5::HashList>();
+    hash_list->set_version(version);
+    hash_list->set_partial_update(is_partial_update);
+    std::array<uint8_t, crypto::hash::kSha256Size> empty_checksum;
+    crypto::hash::Hash(crypto::hash::HashKind::kSha256,
+                       base::span<const uint8_t>(), empty_checksum);
+    hash_list->set_sha256_checksum(std::string(
+        reinterpret_cast<char*>(empty_checksum.data()), empty_checksum.size()));
+
+    SBStorePtr updated_store = RunApplyUpdateTest(store, std::move(hash_list));
+    EXPECT_TRUE(updated_store);
+
+    histogram_tester.ExpectUniqueSample("SafeBrowsing.V5Update.Category",
+                                        expected_category, 1);
+    histogram_tester.ExpectUniqueSample(
+        "SafeBrowsing.V5Update.Category.V5StoreTest_v5", expected_category, 1);
+    histogram_tester.ExpectUniqueSample("SafeBrowsing.SBUpdate.Category",
+                                        expected_category, 1);
+    histogram_tester.ExpectUniqueSample(
+        "SafeBrowsing.SBUpdate.Category.V5StoreTest", expected_category, 1);
     return updated_store;
   }
 
@@ -2397,6 +2430,13 @@ TEST_F(V5StoreTest, CleanUpOldFiles) {
   SBStorePtr updated_store = RunApplyUpdateTest(store, std::move(hash_list));
   ASSERT_TRUE(updated_store);
 
+  // Before cleanup, the dummy files exist.
+  EXPECT_TRUE(base::PathExists(dummy_file1));
+  EXPECT_TRUE(base::PathExists(dummy_file2));
+
+  SBStore::CleanupExtraFiles(store_path_, base::flat_set<base::FilePath>(
+                                              updated_store->GetPathsInUse()));
+
   // The dummy files should be deleted.
   EXPECT_FALSE(base::PathExists(dummy_file1));
   EXPECT_FALSE(base::PathExists(dummy_file2));
@@ -2519,6 +2559,7 @@ TEST_F(V5StoreTest, TestCollectStoreInfo) {
   EXPECT_EQ("kSuccess", updated_store_info.v5_update_status());
   EXPECT_EQ("new_version", updated_store_info.state());
   EXPECT_TRUE(updated_store_info.has_last_apply_update_time_millis());
+  EXPECT_EQ(2u, updated_store_info.checks_attempted());
 }
 
 TEST_F(V5StoreTest, TestRecordAndReturnFileSize) {
@@ -2678,6 +2719,108 @@ TEST_F(V5StoreTest, TestHashPrefixDoesNotMatchOverlappingBoundary) {
   CreateAndInitializeV5StoreWithPrefixes(store, "111122223333");
   FullHashStr full_hash = std::string("1122") + std::string(28, 'a');
   EXPECT_TRUE(store.GetMatchingHashPrefix(full_hash).empty());
+}
+
+TEST_F(V5StoreTest, UpdateCategory_PostMigrationPartialUpdate) {
+  WriteV4FileFormatProtoToFile(v4_store_path_, 0x600D71FE, 9, "v4_version", "",
+                               {});
+  base::FilePath store_path =
+      temp_dir_.GetPath().AppendASCII("V5StoreTest_v5.store");
+  V5Store store(task_runner(), store_path, /*prefix_size=*/4, v4_store_path_,
+                /*is_eligible_for_v4_to_v5_disk_migration=*/true,
+                /*is_extensions_blocklist=*/false);
+  store.Initialize();
+
+  ApplyUpdateAndVerifyCategory(
+      store, /*is_partial_update=*/true,
+      SafeBrowsingUpdateCategory::kPostMigrationPartialUpdate, "v5_version_1");
+}
+
+TEST_F(V5StoreTest, UpdateCategory_PostMigrationFullUpdate) {
+  WriteV4FileFormatProtoToFile(v4_store_path_, 0x600D71FE, 9, "v4_version", "",
+                               {});
+  base::FilePath store_path =
+      temp_dir_.GetPath().AppendASCII("V5StoreTest_v5.store");
+  V5Store store(task_runner(), store_path, /*prefix_size=*/4, v4_store_path_,
+                /*is_eligible_for_v4_to_v5_disk_migration=*/true,
+                /*is_extensions_blocklist=*/false);
+  store.Initialize();
+  EXPECT_EQ("v4_version", store.GetStoreState());
+
+  ApplyUpdateAndVerifyCategory(
+      store, /*is_partial_update=*/false,
+      SafeBrowsingUpdateCategory::kPostMigrationFullUpdate, "v5_version_1");
+}
+
+TEST_F(V5StoreTest, UpdateCategory_FullUpdate) {
+  base::FilePath store_path =
+      temp_dir_.GetPath().AppendASCII("V5StoreTest_v5.store");
+  V5Store store(task_runner(), store_path, /*prefix_size=*/4, v4_store_path_,
+                /*is_eligible_for_v4_to_v5_disk_migration=*/true,
+                /*is_extensions_blocklist=*/false);
+  store.Initialize();
+
+  SBStorePtr updated_store = ApplyUpdateAndVerifyCategory(
+      store, /*is_partial_update=*/false,
+      SafeBrowsingUpdateCategory::kNewDatabaseFullUpdate, "v5_version_1");
+  ASSERT_TRUE(updated_store);
+
+  ApplyUpdateAndVerifyCategory(
+      *static_cast<V5Store*>(updated_store.get()), /*is_partial_update=*/false,
+      SafeBrowsingUpdateCategory::kRegularFullUpdate, "v5_version_2");
+}
+
+TEST_F(V5StoreTest, UpdateCategory_PartialUpdate) {
+  base::FilePath store_path =
+      temp_dir_.GetPath().AppendASCII("V5StoreTest_v5.store");
+  V5Store store(task_runner(), store_path, /*prefix_size=*/4, v4_store_path_,
+                /*is_eligible_for_v4_to_v5_disk_migration=*/true,
+                /*is_extensions_blocklist=*/false);
+  store.Initialize();
+
+  SBStorePtr updated_store = ApplyUpdateAndVerifyCategory(
+      store, /*is_partial_update=*/true,
+      SafeBrowsingUpdateCategory::kNewDatabasePartialUpdate, "v5_version_1");
+  ASSERT_TRUE(updated_store);
+
+  ApplyUpdateAndVerifyCategory(
+      *static_cast<V5Store*>(updated_store.get()), /*is_partial_update=*/true,
+      SafeBrowsingUpdateCategory::kRegularPartialUpdate, "v5_version_2");
+}
+
+TEST_F(V5StoreTest, GetPathsInUse) {
+  V5Store store(task_runner(), store_path_, /*prefix_size=*/4, v4_store_path_,
+                /*is_eligible_for_v4_to_v5_disk_migration=*/true,
+                /*is_extensions_blocklist=*/false);
+  // Before hash prefix list is loaded, GetPathsInUse() returns just the store
+  // path.
+  EXPECT_THAT(store.GetPathsInUse(), ElementsAre(store_path_));
+
+  // Write main proto and hash file.
+  V5StoreFileFormat file_format;
+  file_format.set_magic_number(0x600D71FE);
+  file_format.set_file_version(10);
+  ListDetails* list_details = file_format.mutable_list_details();
+  list_details->set_version("test_version");
+  V5HashFile* hash_file = list_details->mutable_hash_file();
+  hash_file->set_extension("foo");
+  hash_file->set_file_size(4);
+
+  std::string data = "abcd";
+  std::array<uint8_t, crypto::hash::kSha256Size> checksum;
+  crypto::hash::Hash(crypto::hash::HashKind::kSha256, base::as_byte_span(data),
+                     checksum);
+  list_details->mutable_checksum()->set_sha256(
+      std::string(reinterpret_cast<char*>(checksum.data()), checksum.size()));
+
+  base::WriteFile(store_path_, file_format.SerializeAsString());
+  base::WriteFile(store_path_.AddExtensionASCII("foo"), data);
+
+  store.Initialize();
+  EXPECT_TRUE(store.HasValidData());
+  EXPECT_THAT(
+      store.GetPathsInUse(),
+      UnorderedElementsAre(store_path_, store_path_.AddExtensionASCII("foo")));
 }
 
 }  // namespace safe_browsing

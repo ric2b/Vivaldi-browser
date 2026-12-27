@@ -54,24 +54,28 @@ base::span<uint8_t> GetTargetData(base::MappedReadOnlyRegion& region,
   return base::span(region.mapping).subspan(offset, size);
 }
 
-std::vector<SyncToken> GenerateDependenciesFromSyncToken(
-    SyncToken sync_token,
+std::vector<SyncToken> GenerateDependenciesFromSyncTokens(
+    std::vector<SyncToken> sync_tokens,
     GpuChannelHost* const host) {
   DCHECK(host);
-  std::vector<SyncToken> dependencies;
-  if (sync_token.HasData()) {
-    dependencies.push_back(sync_token);
-    SyncToken& new_token = dependencies.back();
-    if (!new_token.verified_flush()) {
+  std::erase_if(sync_tokens, [](const SyncToken& st) { return !st.HasData(); });
+  for (auto& sync_token : sync_tokens) {
+    if (!sync_token.verified_flush()) {
       // Only allow unverified sync tokens for the same channel.
       DCHECK_EQ(sync_token.namespace_id(), gpu::CommandBufferNamespace::GPU_IO);
       int sync_token_channel_id =
           ChannelIdFromCommandBufferId(sync_token.command_buffer_id());
       DCHECK_EQ(sync_token_channel_id, host->channel_id());
-      new_token.SetVerifyFlush();
+      sync_token.SetVerifyFlush();
     }
   }
-  return dependencies;
+  return sync_tokens;
+}
+
+std::vector<SyncToken> GenerateDependenciesFromSyncToken(
+    SyncToken sync_token,
+    GpuChannelHost* const host) {
+  return GenerateDependenciesFromSyncTokens({std::move(sync_token)}, host);
 }
 
 mojom::SharedImageInfoPtr CreateSharedImageInfo(
@@ -143,6 +147,9 @@ Mailbox SharedImageInterfaceProxy::CreateSharedImage(
       (handle_to_populate->type ==
        gfx::GpuMemoryBufferType::SHARED_MEMORY_BUFFER)) {
     si_info.format.ClearPrefersExternalSampler();
+    if (si_info.alpha_type == kPremul_SkAlphaType) {
+      si_info.alpha_type = kUnpremul_SkAlphaType;
+    }
   }
 
   // Call existing SI method to create a SI from handle. Note that we are doing
@@ -322,10 +329,11 @@ void SharedImageInterfaceProxy::UpdateSharedImage(
   }
 }
 
-void SharedImageInterfaceProxy::DestroySharedImage(const SyncToken& sync_token,
-                                                   const Mailbox& mailbox) {
+void SharedImageInterfaceProxy::DestroySharedImage(
+    std::vector<SyncToken> sync_tokens,
+    const Mailbox& mailbox) {
   std::vector<SyncToken> dependencies =
-      GenerateDependenciesFromSyncToken(std::move(sync_token), host_);
+      GenerateDependenciesFromSyncTokens(std::move(sync_tokens), host_);
   {
     base::AutoLock lock(lock_);
 
@@ -574,6 +582,15 @@ void SharedImageInterfaceProxy::DestroySharedImagePool(
                 std::move(params))),
         /*sync_token_fences=*/{}, ++next_release_id_);
   }
+}
+
+void SharedImageInterfaceProxy::SignalSyncToken(
+    std::vector<SyncToken> sync_tokens,
+    base::OnceClosure callback) {
+  base::AutoLock lock(lock_);
+  host_->SignalSyncToken(
+      GenerateDependenciesFromSyncTokens(std::move(sync_tokens), host_),
+      std::move(callback));
 }
 
 SharedImageInterfaceProxy::SharedImageRefData::SharedImageRefData() = default;

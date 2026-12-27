@@ -29,7 +29,6 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider;
@@ -47,7 +46,6 @@ import java.util.Map;
 
 /** Unit tests for {@link CustomTabResumeManager}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class CustomTabResumeManagerUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -72,6 +70,8 @@ public class CustomTabResumeManagerUnitTest {
         setUpWindowAndroidMocks();
         setUpShoppingServiceMocks();
         setUpTabImplJniMocks();
+
+        when(mTabDelegateFactory.isCustomTab()).thenReturn(true);
 
         mResumeManager = new CustomTabResumeManager(mIntentDataProvider, mCipherFactory);
     }
@@ -356,6 +356,7 @@ public class CustomTabResumeManagerUnitTest {
                 new java.lang.ref.WeakReference<>(
                         androidx.test.core.app.ApplicationProvider.getApplicationContext());
         when(mWindowAndroid.getContext()).thenReturn(contextRef);
+        when(mWindowAndroid.getActivity()).thenReturn(new java.lang.ref.WeakReference<>(null));
     }
 
     private void setUpShoppingServiceMocks() {

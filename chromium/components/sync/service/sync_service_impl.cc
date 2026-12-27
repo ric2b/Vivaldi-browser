@@ -638,23 +638,24 @@ void SyncServiceImpl::TryStartImpl(
   params.encryption_observer_proxy = crypto_.GetEncryptionObserverProxy();
 
   params.extensions_activity = sync_client_->GetExtensionsActivity();
-  params.service_url = sync_service_url_;
-  params.http_factory_getter = base::BindOnce(
-      create_http_post_provider_factory_override_for_test_.value_or(
-          create_http_post_provider_factory_),
-      MakeUserAgentForSync(channel_), url_loader_factory_->Clone());
   params.authenticated_account_info = authenticated_account_info;
 
   params.sync_manager_factory =
       std::make_unique<SyncManagerFactory>(network_connection_tracker_);
   if (sync_prefs_.IsLocalSyncEnabled()) {
-    params.enable_local_sync_backend = true;
-    params.local_sync_backend_folder =
-        sync_client_->GetLocalSyncBackendFolder();
+    params.engine_components_factory =
+        EngineComponentsFactoryImpl::CreateForLocalSync(
+            EngineSwitchesFromCommandLine(),
+            sync_client_->GetLocalSyncBackendFolder());
+  } else {
+    params.engine_components_factory =
+        EngineComponentsFactoryImpl::CreateForServerSync(
+            EngineSwitchesFromCommandLine(), sync_service_url_,
+            base::BindOnce(
+                create_http_post_provider_factory_override_for_test_.value_or(
+                    create_http_post_provider_factory_),
+                MakeUserAgentForSync(channel_), url_loader_factory_->Clone()));
   }
-  params.engine_components_factory =
-      std::make_unique<EngineComponentsFactoryImpl>(
-          EngineSwitchesFromCommandLine());
 
   params.encryptor = std::move(encryptors[1]);
 
@@ -673,6 +674,8 @@ void SyncServiceImpl::TryStartImpl(
 void SyncServiceImpl::Shutdown() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   TRACE_EVENT0("sync", "SyncServiceImpl::Shutdown");
+
+  is_shutting_down_ = true;
 
   NotifyShutdown();
 
@@ -921,6 +924,23 @@ SyncService::UserActionableError SyncServiceImpl::GetUserActionableError()
 #endif  // !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_ANDROID)
 
   if (GetAuthError().state() != GoogleServiceAuthError::NONE) {
+#if BUILDFLAG(IS_IOS)
+    if (GetAuthError().state() ==
+            GoogleServiceAuthError::DEVICE_MANAGEMENT_ERROR &&
+        base::FeatureList::IsEnabled(
+            switches::kHandleMdmErrorsForDasherAccounts)) {
+      return UserActionableError::kDeviceManagementError;
+    }
+#elif BUILDFLAG(IS_ANDROID)
+    // TODO(crbug.com/530541220): Merge with the iOS section during the feature
+    // flag cleanup.
+    if (GetAuthError().state() ==
+            GoogleServiceAuthError::DEVICE_MANAGEMENT_ERROR &&
+        base::FeatureList::IsEnabled(
+            switches::kHandleMdmErrorsForDasherAccountsOnAndroid)) {
+      return UserActionableError::kDeviceManagementError;
+    }
+#endif
     return UserActionableError::kSignInNeedsUpdate;
   }
   if (last_actionable_error_.action == UPGRADE_CLIENT) {
@@ -963,6 +983,9 @@ SyncService::UserActionableError SyncServiceImpl::GetUserActionableError()
 }
 
 void SyncServiceImpl::NotifyObservers() {
+  if (is_shutting_down_) {
+    return;
+  }
   CHECK(observers_);
   SyncService::UserActionableError user_actionable_error =
       GetUserActionableError();
@@ -976,13 +999,28 @@ void SyncServiceImpl::NotifyObservers() {
   }
   for (SyncServiceObserver& observer : *observers_) {
     observer.OnStateChanged(this);
+    // Shutdown() can be triggered re-entrantly while this notification loop is
+    // already running. Shutdown destroys data type controllers and clears
+    // `observers_`, so abort remaining iteration to avoid use-after-free.
+    if (is_shutting_down_) {
+      return;
+    }
   }
 }
 
 void SyncServiceImpl::NotifySyncCycleCompleted() {
+  if (is_shutting_down_) {
+    return;
+  }
   CHECK(observers_);
   for (SyncServiceObserver& observer : *observers_) {
     observer.OnSyncCycleCompleted(this);
+    // Shutdown() can be triggered re-entrantly while this notification loop is
+    // already running. Shutdown destroys data type controllers and clears
+    // `observers_`, so abort remaining iteration to avoid use-after-free.
+    if (is_shutting_down_) {
+      return;
+    }
   }
 }
 
@@ -1239,6 +1277,22 @@ void SyncServiceImpl::OnNewInvalidatedDataTypes() {
   NotifyObservers();
 }
 
+void SyncServiceImpl::FetchAccessToken(
+    base::OnceCallback<void(signin::AccessTokenInfo)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  // Local sync communicates with a loopback server on disk and does not use
+  // access tokens.
+  CHECK(!IsLocalSyncEnabled());
+
+  if (!auth_manager_) {
+    std::move(callback).Run(signin::AccessTokenInfo());
+    return;
+  }
+
+  auth_manager_->FetchAccessToken(std::move(callback));
+}
+
 void SyncServiceImpl::OnConfigureDone(
     const DataTypeManager::ConfigureResult& result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1358,7 +1412,10 @@ void SyncServiceImpl::SyncAuthCredentialsChanged() {
 
   if (!engine_) {
     TryStart();
-  } else {
+  } else if (!base::FeatureList::IsEnabled(kSyncUsePropagatedAccessToken)) {
+    // When kSyncUsePropagatedAccessToken is enabled, access tokens are fetched
+    // on demand and propagated via SyncCycle when needed rather than cached in
+    // the network sync layer.
     // If the engine already exists, just propagate the new credentials.
     SyncCredentials credentials = auth_manager_->GetCredentials();
     if (credentials.access_token_info.token.empty()) {
@@ -1366,6 +1423,12 @@ void SyncServiceImpl::SyncAuthCredentialsChanged() {
     } else {
       engine_->UpdateCredentials(credentials);
     }
+  } else if (!auth_manager_->GetCredentials().access_token_info.token.empty()) {
+    // If a sync cycle previously failed due to an auth error (HTTP 401), the
+    // scheduler entered exponential backoff. Notifying the engine here allows
+    // it to exit backoff and immediately retry sync once new credentials
+    // are available.
+    engine_->OnCredentialsChanged();
   }
 
   DVLOG(2) << "Notify observers on credentials changed";
@@ -1830,17 +1893,13 @@ void SyncServiceImpl::UpdateDataTypesForInvalidations() {
   DataTypeSet types = Intersection(GetPreferredDataTypes(), ProtocolTypes());
   types.RemoveAll(CommitOnlyTypes());
 
-  bool should_register_sessions = sessions_invalidations_enabled_;
 #if BUILDFLAG(IS_ANDROID)
-  if (!should_register_sessions &&
-      base::FeatureList::IsEnabled(
+  if (!sessions_invalidations_enabled_ &&
+      !base::FeatureList::IsEnabled(
           kAlwaysRegisterSessionsInvalidationsAndroid)) {
-    should_register_sessions = true;
-  }
-#endif
-  if (!should_register_sessions) {
     types.Remove(SESSIONS);
   }
+#endif  // BUILDFLAG(IS_ANDROID)
 
   if (!data_type_manager_->GetDataTypesWithPermanentErrors().empty() &&
       base::FeatureList::IsEnabled(
@@ -2000,10 +2059,15 @@ SyncServiceImpl::CreateDeviceStatisticsRequest(const CoreAccountInfo& account,
       MakeUserAgentForSync(channel_), account, url);
 }
 
-std::vector<std::string>
-SyncServiceImpl::GetCurrentDeviceCacheGuidsForDeviceStatistics() {
-  return SyncTransportDataPrefs::GetCacheGuidsForAllGaiaIds(
+base::flat_set<std::string>
+SyncServiceImpl::GetCurrentDeviceCacheGuidsForAllGaiaIds() const {
+  return SyncTransportDataPrefs::GetCurrentDeviceCacheGuidsForAllGaiaIds(
       sync_client_->GetPrefService());
+}
+
+base::flat_set<std::string>
+SyncServiceImpl::GetCurrentDeviceCacheGuidsForDeviceStatistics() {
+  return GetCurrentDeviceCacheGuidsForAllGaiaIds();
 }
 
 void SyncServiceImpl::OnAccountsInCookieUpdatedWithCallback(
@@ -2172,18 +2236,18 @@ bool SyncServiceImpl::HasSyncConsent() const {
   return auth_manager_->GetActiveAccountInfo().is_sync_consented;
 }
 
+#if BUILDFLAG(IS_ANDROID)
 void SyncServiceImpl::SetInvalidationsForSessionsEnabled(bool enabled) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
   sessions_invalidations_enabled_ = enabled;
-#if BUILDFLAG(IS_ANDROID)
   if (base::FeatureList::IsEnabled(
           kAlwaysRegisterSessionsInvalidationsAndroid)) {
     return;
   }
-#endif
   UpdateDataTypesForInvalidations();
 }
+#endif  // BUILDFLAG(IS_ANDROID)
 
 void SyncServiceImpl::SendExplicitPassphraseToPlatformClient() {
   RunOrQueueTaskOnEngineInitialized(base::BindOnce(
@@ -2360,6 +2424,11 @@ const GURL& SyncServiceImpl::GetSyncServiceUrlForDebugging() const {
   return sync_service_url_;
 }
 
+base::FilePath SyncServiceImpl::GetLocalSyncBackendFolderForDebugging() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return sync_client_->GetLocalSyncBackendFolder();
+}
+
 std::string SyncServiceImpl::GetUnrecoverableErrorMessageForDebugging() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return unrecoverable_error_message_;
@@ -2432,7 +2501,12 @@ void SyncServiceImpl::GetLocalDataDescriptionsImpl(
         callback) {
   // Syncing users do not use separate local and account storages. Thus, there's
   // no local-only data. The same is true for local sync users.
+// Vivaldi VAB-13512
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+  if (IsLocalSyncEnabled()) {
+#else
   if (HasSyncConsent() || IsLocalSyncEnabled()) {
+#endif  // defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
     std::move(callback).Run({});
     return;
   }
@@ -2448,7 +2522,12 @@ void SyncServiceImpl::TriggerLocalDataMigration(DataTypeSet types) {
 
   // Syncing users do not use separate local and account storages. Thus, there's
   // no local-only data to migrate. The same is true for local sync users.
+// Vivaldi VAB-13512
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+  if (IsLocalSyncEnabled()) {
+#else
   if (HasSyncConsent() || IsLocalSyncEnabled()) {
+#endif  // defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
     return;
   }
 
@@ -2464,7 +2543,12 @@ void SyncServiceImpl::TriggerLocalDataMigrationForItems(
 
   // Syncing users do not use separate local and account storages. Thus, there's
   // no local-only data to migrate. The same is true for local sync users.
+// Vivaldi VAB-13512
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+  if (IsLocalSyncEnabled()) {
+#else
   if (HasSyncConsent() || IsLocalSyncEnabled()) {
+#endif  // defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
     return;
   }
 

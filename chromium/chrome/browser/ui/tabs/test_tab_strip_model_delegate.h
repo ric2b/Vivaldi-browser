@@ -10,7 +10,7 @@
 
 #include "base/memory/raw_ptr.h"
 //#include "chrome/browser/glic/host/glic.mojom.h"
-//#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "components/tab_groups/tab_group_id.h"
 
@@ -44,9 +44,10 @@ class TestTabStripModelDelegate : public TabStripModelDelegate {
                 bool foregroud,
                 std::optional<tab_groups::TabGroupId> group,
                 bool pinned) override;
-  Browser* CreateNewStripWithTabs(std::vector<NewStripContents> tabs,
-                                  const gfx::Rect& window_bounds,
-                                  bool maximize) override;
+  BrowserWindowInterface* CreateNewStripWithTabs(
+      std::vector<NewStripContents> tabs,
+      const gfx::Rect& window_bounds,
+      bool maximize) override;
   void WillAddWebContents(content::WebContents* contents) override;
   int GetDragActions() const override;
   bool CanDuplicateContentsAt(int index) override;
@@ -93,6 +94,9 @@ class TestTabStripModelDelegate : public TabStripModelDelegate {
   void GlicUnpinTabsFromAllConversations(
       base::span<const tabs::TabHandle> tab_handles) override;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  void CloseTab(const tabs::TabInterface* tab,
+                CloseTabSource source,
+                base::OnceCallback<void(CloseTabSource)> on_approved) override;
 
  private:
   raw_ptr<BrowserWindowInterface> browser_window_interface_;

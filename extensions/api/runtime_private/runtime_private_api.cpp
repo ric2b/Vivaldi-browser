@@ -191,14 +191,15 @@ RuntimePrivateGetAllFeatureFlagsFunction::Run() {
       &vivaldi_features::kChromePages,
       &vivaldi_features::kCssMods,
       &vivaldi_features::kDoubleClickMenu,
+      &vivaldi_features::kFollowTheme,
       &vivaldi_features::kHorizontalPinnedTabs,
       &vivaldi_features::kInternalPageReaderMode,
-      &vivaldi_features::kLocalCalculator,
       &vivaldi_features::kMailSavingAttachments,
       &vivaldi_features::kNoteEditor,
-      &vivaldi_features::kSettings20,
+      &vivaldi_features::kSettings30,
       &vivaldi_features::kToolbarOverflow,
       &vivaldi_features::kVivaldiUseNewUrlSanitizer,
+      &vivaldi_features::kVivaldiStackMapping,
   };
 
   std::vector<FeatureFlagInfo> results;
@@ -613,7 +614,7 @@ void RuntimePrivateCreateProfileFunction::OpenNewWindowForProfile(
 }
 
 void RuntimePrivateCreateProfileFunction::OnBrowserReadyCallback(
-    Browser* browser) {
+    BrowserWindowInterface* browser) {
   namespace Results = vivaldi::runtime_private::CreateProfile::Results;
 
   if (!did_respond()) {

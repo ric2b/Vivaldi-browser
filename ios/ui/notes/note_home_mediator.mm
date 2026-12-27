@@ -10,10 +10,7 @@
 #import "components/prefs/pref_change_registrar.h"
 #import "components/prefs/pref_service.h"
 #import "components/sync/service/sync_service.h"
-#import "ios/chrome/browser/authentication/ui_bundled/cells/table_view_signin_promo_item.h"
 #import "ios/chrome/browser/authentication/ui_bundled/enterprise/enterprise_utils.h"
-#import "ios/chrome/browser/authentication/ui_bundled/signin_presenter.h"
-#import "ios/chrome/browser/authentication/ui_bundled/signin_promo_view_mediator.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/table_view/cells/table_view_item.h"
@@ -46,7 +43,6 @@ class NoteModelBridge;
 
 @interface NoteHomeMediator () <NoteModelBridgeObserver,
                                 PrefObserverDelegate,
-                                SigninPresenter,
                                 SyncObserverModelBridge> {
   // Bridge to register for note changes.
   std::unique_ptr<notes::NoteModelBridge> _modelBridge;
@@ -418,13 +414,6 @@ class NoteModelBridge;
     }
   }
   return nil;
-}
-
-#pragma mark - SigninPresenter
-
-- (void)showSignin:(ShowSigninCommand*)command {
-  // Proxy this call along to the consumer.
-  [self.consumer showSignin:command];
 }
 
 #pragma mark - SyncObserverModelBridge

@@ -50,6 +50,7 @@
 #include "third_party/blink/renderer/core/frame/local_frame_client.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/settings.h"
+#include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_button_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_field_set_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
@@ -114,6 +115,7 @@
 #include "third_party/blink/renderer/core/style/computed_style_base_constants.h"
 #include "third_party/blink/renderer/core/style/shadow_list.h"
 #include "third_party/blink/renderer/core/style/style_overflow_clip_margin.h"
+#include "third_party/blink/renderer/core/style/style_position_anchor.h"
 #include "third_party/blink/renderer/platform/geometry/float_rounded_rect.h"
 #include "third_party/blink/renderer/platform/geometry/length_functions.h"
 #include "third_party/blink/renderer/platform/geometry/physical_offset.h"
@@ -152,10 +154,11 @@ struct SameSizeAsLayoutBox : public LayoutBoxModelObject {
   PhysicalOffset frame_location_;
   PhysicalSize frame_size_;
   PhysicalSize previous_size;
+  LayoutResultList previous_layout_results;
   MinMaxSizes intrinsic_logical_widths;
   Member<void*> min_max_sizes_cache;
   Member<void*> cache;
-  HeapVector<Member<const LayoutResult>, 1> layout_results;
+  LayoutResultList layout_results;
   wtf_size_t first_fragment_item_index_;
   Member<void*> members[2];
 };
@@ -287,10 +290,12 @@ LayoutUnit FileUploadControlIntrinsicInlineSize(const HTMLInputElement& input,
       WritingMode mode = button_style.GetWritingMode();
       ConstraintSpaceBuilder builder(mode, button_style.GetWritingDirection(),
                                      /* is_new_fc */ true);
-      LayoutUnit max = BlockNode(button_box)
-                           .ComputeMinMaxSizes(mode, SizeType::kIntrinsic,
-                                               builder.ToConstraintSpace())
-                           .sizes.max_size;
+      LayoutUnit max =
+          BlockNode(button_box)
+              .ComputeMinMaxSizes(mode, SizeType::kIntrinsic,
+                                  builder.ToConstraintSpace(),
+                                  MinMaxSizesInput::Unconstrained())
+              .sizes.max_size;
       default_label_width +=
           max + (kAfterButtonSpacing * box.StyleRef().EffectiveZoom());
     }
@@ -463,68 +468,60 @@ int HypotheticalScrollbarThickness(const LayoutBox& box,
                                   box.StyleRef().UsedScrollbarWidth());
 }
 
-void RecalcFragmentScrollableOverflow(RecalcScrollableOverflowResult& result,
-                                      const PhysicalBoxFragment& fragment) {
-  for (const auto& child : fragment.PostLayoutChildren()) {
-    if (child->GetLayoutObject()) {
-      if (const auto* box = DynamicTo<PhysicalBoxFragment>(child.get())) {
-        if (LayoutBox* owner_box = box->MutableOwnerLayoutBox())
-          result.Unite(owner_box->RecalcScrollableOverflow());
-      }
-    } else if (const auto* child_box_fragment =
-                   DynamicTo<PhysicalBoxFragment>(child.get())) {
-      // We enter this branch when the |child| is a fragmentainer.
-      RecalcFragmentScrollableOverflow(result, *child_box_fragment);
-    }
-  }
-}
-
-const PhysicalBoxFragment* FragmentForEdge(const LayoutBox& box,
-                                           const PhysicalBoxSides& edges) {
+const PhysicalBoxFragment& FragmentForEdge(
+    const LayoutBox::PhysicalFragmentList& fragments,
+    WritingDirectionMode writing_direction,
+    const PhysicalBoxSides& edges) {
   // Should only be here if there are multiple fragments. There's a fast-path
   // otherwise.
-  DCHECK_GT(box.PhysicalFragmentCount(), 1u);
+  DCHECK_GT(fragments.size(), 1u);
 
   // One, and only one, edge should be set.
   DCHECK_EQ(edges.top + edges.right + edges.bottom + edges.left, 1);
 
-  LogicalBoxSides logical_edges =
-      edges.ToLogical(box.StyleRef().GetWritingDirection());
+  LogicalBoxSides logical_edges = edges.ToLogical(writing_direction);
   if (logical_edges.block_end) {
     // The edge we're looking for is the block-end. It is found in the last
     // non-overflowing fragment.
-    for (wtf_size_t idx = box.PhysicalFragmentCount() - 1; idx > 0; idx--) {
-      const PhysicalBoxFragment* fragment = box.GetPhysicalFragment(idx);
-      if (!FindPreviousBreakToken(*fragment)->IsAtBlockEnd()) {
-        return fragment;
+    for (wtf_size_t idx = fragments.size() - 1; idx > 0; idx--) {
+      if (!fragments[idx - 1].GetBreakToken()->IsAtBlockEnd()) {
+        return fragments[idx];
       }
     }
   }
-  return box.GetPhysicalFragment(0);
+  return fragments.front();
 }
 
-const PhysicalBoxFragment* FragmentForLeftEdge(const LayoutBox& box) {
+const PhysicalBoxFragment& FragmentForLeftEdge(
+    const LayoutBox::PhysicalFragmentList& fragments,
+    WritingDirectionMode writing_direction) {
   PhysicalBoxSides edges(false);
   edges.left = true;
-  return FragmentForEdge(box, edges);
+  return FragmentForEdge(fragments, writing_direction, edges);
 }
 
-const PhysicalBoxFragment* FragmentForRightEdge(const LayoutBox& box) {
+const PhysicalBoxFragment& FragmentForRightEdge(
+    const LayoutBox::PhysicalFragmentList& fragments,
+    WritingDirectionMode writing_direction) {
   PhysicalBoxSides edges(false);
   edges.right = true;
-  return FragmentForEdge(box, edges);
+  return FragmentForEdge(fragments, writing_direction, edges);
 }
 
-const PhysicalBoxFragment* FragmentForTopEdge(const LayoutBox& box) {
+const PhysicalBoxFragment& FragmentForTopEdge(
+    const LayoutBox::PhysicalFragmentList& fragments,
+    WritingDirectionMode writing_direction) {
   PhysicalBoxSides edges(false);
   edges.top = true;
-  return FragmentForEdge(box, edges);
+  return FragmentForEdge(fragments, writing_direction, edges);
 }
 
-const PhysicalBoxFragment* FragmentForBottomEdge(const LayoutBox& box) {
+const PhysicalBoxFragment& FragmentForBottomEdge(
+    const LayoutBox::PhysicalFragmentList& fragments,
+    WritingDirectionMode writing_direction) {
   PhysicalBoxSides edges(false);
   edges.bottom = true;
-  return FragmentForEdge(box, edges);
+  return FragmentForEdge(fragments, writing_direction, edges);
 }
 
 }  // namespace
@@ -546,6 +543,7 @@ void LayoutBox::Trace(Visitor* visitor) const {
   visitor->Trace(min_max_sizes_cache_);
   visitor->Trace(measure_cache_);
   visitor->Trace(layout_results_);
+  visitor->Trace(previous_layout_results_);
   visitor->Trace(overflow_);
   visitor->Trace(rare_data_);
   LayoutBoxModelObject::Trace(visitor);
@@ -583,14 +581,14 @@ bool LayoutBox::TransformsChangeMayRequireLayout() const {
   return false;
 }
 
-void LayoutBox::WillBeDestroyed() {
+void LayoutBox::WillBeDestroyed(const ComputedStyle* style) {
   NOT_DESTROYED();
 
   ShapeOutsideInfo::RemoveInfo(*this);
 
   DisassociatePhysicalFragments();
 
-  LayoutBoxModelObject::WillBeDestroyed();
+  LayoutBoxModelObject::WillBeDestroyed(style);
 }
 
 void LayoutBox::DisassociatePhysicalFragments() {
@@ -618,7 +616,7 @@ void LayoutBox::WillBeRemovedFromTree() {
   ClearCustomLayoutChild();
 
   // Notify the display-locks that anchors within a sub-tree may disappear.
-  if (Style() && StyleRef().HasOutOfFlowPosition()) {
+  if (StyleRef().HasOutOfFlowPosition()) {
     NotifyContainingDisplayLocksForAnchorPositioning(
         DisplayLocksAffectedByAnchors(), nullptr);
   }
@@ -627,10 +625,10 @@ void LayoutBox::WillBeRemovedFromTree() {
 }
 
 void LayoutBox::StyleWillChange(StyleDifference diff,
+                                const ComputedStyle* old_style,
                                 const ComputedStyle& new_style,
                                 StyleChangeContext& style_change_context) {
   NOT_DESTROYED();
-  const ComputedStyle* old_style = Style();
   if (old_style) {
     // When a layout hint happens and an object's position style changes, we
     // have to do a layout to dirty the layout tree using the old position
@@ -644,14 +642,17 @@ void LayoutBox::StyleWillChange(StyleDifference diff,
         IsInsideMulticol() && ShouldPreventColumnSpannerDescendants();
   }
 
-  LayoutBoxModelObject::StyleWillChange(diff, new_style, style_change_context);
+  LayoutBoxModelObject::StyleWillChange(diff, old_style, new_style,
+                                        style_change_context);
 }
 
 void LayoutBox::StyleDidChange(StyleDifference diff,
                                const ComputedStyle* old_style,
+                               const ComputedStyle& new_style,
                                const StyleChangeContext& style_change_context) {
   NOT_DESTROYED();
-  LayoutBoxModelObject::StyleDidChange(diff, old_style, style_change_context);
+  LayoutBoxModelObject::StyleDidChange(diff, old_style, new_style,
+                                       style_change_context);
 
   // Reflection works through PaintLayer. Some child classes e.g. LayoutSVGBlock
   // don't create layers and ignore reflections.
@@ -665,7 +666,6 @@ void LayoutBox::StyleDidChange(StyleDifference diff,
   // scroll offset may be outside the normal min/max range of the scrollable
   // area, which is weird but OK, because the scrollable area will update its
   // min/max in updateAfterLayout().
-  const ComputedStyle& new_style = StyleRef();
   if (IsScrollContainer() && old_style &&
       old_style->EffectiveZoom() != new_style.EffectiveZoom()) {
     PaintLayerScrollableArea* scrollable_area = GetScrollableArea();
@@ -701,7 +701,6 @@ void LayoutBox::StyleDidChange(StyleDifference diff,
           diff.border_radius_changed ||
           (diff.border_shape_changed &&
            (new_style.HasBorderShape() || old_style->HasBorderShape())) ||
-          (HasControlClip() && !old_style->PaddingEqual(new_style)) ||
           (new_style.OverflowClipMargin() &&
            new_style.OverflowClipMargin()->GetReferenceBox() ==
                StyleOverflowClipMargin::ReferenceBox::kContentBox &&
@@ -779,14 +778,14 @@ void LayoutBox::StyleDidChange(StyleDifference diff,
 
   if (diff.NeedsFullLayout()) {
     if (IsValidColumnSpannerInTree(*old_style) !=
-        IsValidColumnSpannerInTree(StyleRef())) {
+        IsValidColumnSpannerInTree(new_style)) {
       MarkParentForSpannerOrOutOfFlowPositionedChange();
     }
   }
 
   // Update the script style map, from the new computed style.
   if (IsCustomItem())
-    GetCustomLayoutChild()->styleMap()->UpdateStyle(GetDocument(), StyleRef());
+    GetCustomLayoutChild()->styleMap()->UpdateStyle(GetDocument(), new_style);
 }
 
 void LayoutBox::UpdateShapeOutsideInfoAfterStyleChange(
@@ -862,14 +861,15 @@ void LayoutBox::UpdateGridPositionAfterStyleChange(
   const bool was_out_of_flow = old_style->HasOutOfFlowPosition();
   const bool is_out_of_flow = StyleRef().HasOutOfFlowPosition();
 
-  LayoutBlock* containing_block = ContainingBlock();
+  LayoutBox* containing_block = ContainingBlock();
   if ((containing_block && containing_block->IsLayoutGridOrGridLanes()) &&
       GridStyleChanged(old_style, StyleRef())) {
     // Out-of-flow items do not impact grid/grid-lanes placement.
     // TODO(kschmi): Scope this so that it only dirties the grid/grid-lanes when
     // track sizing depends on item sizes.
-    if (!was_out_of_flow || !is_out_of_flow)
+    if (!was_out_of_flow || !is_out_of_flow) {
       containing_block->SetGridPlacementDirty(true);
+    }
 
     // For out-of-flow elements with grid/grid-lanes container as containing
     // block, we need to run the entire algorithm to place and size them
@@ -1105,7 +1105,8 @@ LayoutBlock* LayoutBox::ScrollerFromScrollMarkerGroup() const {
 
 void LayoutBox::QuadsInAncestorInternal(Vector<gfx::QuadF>& quads,
                                         const LayoutBoxModelObject* ancestor,
-                                        MapCoordinatesFlags mode) const {
+                                        MapCoordinatesFlags mode,
+                                        BoxQuadType box_type) const {
   NOT_DESTROYED();
   const PhysicalBoxFragment* first_fragment = nullptr;
   for (const PhysicalBoxFragment& fragment : PhysicalFragments()) {
@@ -1118,7 +1119,8 @@ void LayoutBox::QuadsInAncestorInternal(Vector<gfx::QuadF>& quads,
       offset = fragment.OffsetFromRootFragmentationContext() -
                first_fragment->OffsetFromRootFragmentationContext();
     }
-    PhysicalRect rect(offset, fragment.Size());
+    PhysicalRect rect = LocalRectForBoxQuad(fragment, box_type);
+    rect.offset += offset;
     quads.push_back(LocalRectToAncestorQuad(rect, ancestor, mode));
   }
 }
@@ -1149,7 +1151,15 @@ void LayoutBox::UpdateAfterLayout() {
       frame.GetChromeClient().ResizeAfterLayout();
     }
     if (IsScrollContainer()) {
-      GetScrollableArea()->ClampScrollOffsetAfterOverflowChange();
+      auto* scrollable_area = GetScrollableArea();
+      using ClampScope = PaintLayerScrollableArea::DelayScrollOffsetClampScope;
+      if (GetFrameView()->IsAutoSizeModeEnabled() &&
+          RuntimeEnabledFeatures::AutoSizeUsesScrollWidthForOverflowEnabled() &&
+          ClampScope::ClampingIsDelayed()) {
+        ClampScope::SetNeedsClamp(scrollable_area);
+      } else {
+        scrollable_area->ClampScrollOffsetAfterOverflowChange();
+      }
     }
   }
 
@@ -1164,15 +1174,7 @@ void LayoutBox::UpdateAfterLayout() {
   if (IsPositioned())
     GetFrame()->GetInputMethodController().DidLayoutSubtree(*this);
 
-  if (StyleRef().HasColumnRule() && IsFragmentationContextRoot() &&
-      !RuntimeEnabledFeatures::CSSGapDecorationEnabled()) {
-    // Issue full invalidation, in case the number of column rules have changed.
-    // When CSSGapDecoration is enabled, gap decoration invalidation is handled
-    // by BoxPaintInvalidator.
-    ClearNeedsLayoutWithFullPaintInvalidation();
-  } else {
-    ClearNeedsLayout();
-  }
+  ClearNeedsLayout();
 
   // We should notify the display lock that we've done layout on self, and if
   // it's not blocked, on children.
@@ -1199,9 +1201,7 @@ LayoutUnit LayoutBox::OverrideIntrinsicContentInlineSize() const {
     const auto* context = GetDisplayLockContext();
     const bool is_locked = context && context->IsLocked();
     const auto* elem = DynamicTo<Element>(GetNode());
-    const bool is_vt_scope =
-        style.HasSizeContainmentForViewTransitionScope() &&
-        RuntimeEnabledFeatures::ScopedViewTransitionSizeContainmentEnabled();
+    const bool is_vt_scope = style.HasSizeContainmentForViewTransitionScope();
     if (is_locked || is_vt_scope) {
       if (elem) {
         if (const auto inline_size = elem->LastRememberedInlineSize()) {
@@ -1238,9 +1238,7 @@ LayoutUnit LayoutBox::OverrideIntrinsicContentBlockSize() const {
     const auto* context = GetDisplayLockContext();
     const bool is_locked = context && context->IsLocked();
     const auto* elem = DynamicTo<Element>(GetNode());
-    const bool is_vt_scope =
-        style.HasSizeContainmentForViewTransitionScope() &&
-        RuntimeEnabledFeatures::ScopedViewTransitionSizeContainmentEnabled();
+    const bool is_vt_scope = style.HasSizeContainmentForViewTransitionScope();
     if (is_locked || is_vt_scope) {
       if (elem) {
         if (const auto block_size = elem->LastRememberedBlockSize()) {
@@ -1717,13 +1715,6 @@ PhysicalOffset LayoutBox::ScrolledContentOffset() const {
       GetScrollableArea()->GetScrollOffset());
 }
 
-gfx::Vector2d LayoutBox::PixelSnappedScrolledContentOffset() const {
-  NOT_DESTROYED();
-  DCHECK(IsScrollContainer());
-  DCHECK(GetScrollableArea());
-  return GetScrollableArea()->ScrollOffsetInt();
-}
-
 PhysicalRect LayoutBox::ClippingRect() const {
   NOT_DESTROYED();
   PhysicalRect result(InfiniteIntRect());
@@ -1887,7 +1878,7 @@ bool LayoutBox::ApplyBoxClips(
     TransformState::TransformAccumulation accumulation,
     VisualRectFlags visual_rect_flags) const {
   NOT_DESTROYED();
-  if (visual_rect_flags & VisualRectFlags::kSkipAncestorAndViewportClips) {
+  if (visual_rect_flags.Has(VisualRectFlag::kSkipAncestorAndViewportClips)) {
     return true;
   }
   transform_state.Flatten();
@@ -1899,7 +1890,7 @@ bool LayoutBox::ApplyBoxClips(
   // receive CSS clip but for whom the current object is not in the containing
   // block chain.
   PhysicalRect clip_rect = ClippingRect();
-  if (visual_rect_flags & kEdgeInclusive) {
+  if (visual_rect_flags.Has(VisualRectFlag::kEdgeInclusive)) {
     does_intersect = rect.InclusiveIntersect(clip_rect);
   } else {
     rect.Intersect(clip_rect);
@@ -2130,7 +2121,7 @@ void LayoutBox::ImageChanged(WrappedImagePtr image,
 
   if (!BackgroundTransfersToView()) {
     for (const FillLayer* layer = &StyleRef().BackgroundLayers(); layer;
-         layer = layer->Next()) {
+         layer = layer->NextForUsedValue()) {
       if (layer->GetImage() && image == layer->GetImage()->Data()) {
         bool maybe_animated =
             layer->GetImage()->CachedImage() &&
@@ -2166,7 +2157,8 @@ ResourcePriority LayoutBox::ComputeResourcePriority() const {
   // TODO(japhet): Is this IgnoreTransforms correct? Would it be better to use
   // the visual rect (which has ancestor clips and transforms applied)? Should
   // we map to the top-level viewport instead of the current (sub) frame?
-  object_bounds.Move(LocalToAbsolutePoint(PhysicalOffset(), kIgnoreTransforms));
+  object_bounds.Move(LocalToAbsolutePoint(
+      PhysicalOffset(), {MapCoordinatesMode::kIgnoreTransforms}));
 
   // The object bounds might be empty right now, so intersects will fail since
   // it doesn't deal with empty rects. Use PhysicalRect::Contains in that case.
@@ -2334,23 +2326,11 @@ PhysicalRect LayoutBox::OverflowClipRect(
                       kExcludeScrollbarGutter);
   }
 
-  if (HasControlClip()) [[unlikely]] {
-    PhysicalRect control_clip = PhysicalContentBoxRect();
-    clip_rect.Intersect(control_clip);
-  }
-
   return clip_rect;
 }
 
 PhysicalRect LayoutBox::OverflowClipRectForScrollNode() const {
   return OverflowClipRect();
-}
-
-bool LayoutBox::HasControlClip() const {
-  NOT_DESTROYED();
-  return !RuntimeEnabledFeatures::SelectUsesUAClipEnabled() && IsMenuList() &&
-         StyleRef().EffectiveAppearance() != AppearanceValue::kBase &&
-         StyleRef().EffectiveAppearance() != AppearanceValue::kBaseSelect;
 }
 
 void LayoutBox::ExcludeScrollbars(
@@ -2436,7 +2416,7 @@ LayoutUnit LayoutBox::ContainingBlockLogicalWidthForContent() const {
   if (HasOverrideContainingBlockContentLogicalWidth())
     return OverrideContainingBlockContentLogicalWidth();
 
-  LayoutBlock* cb = ContainingBlock();
+  const LayoutBox* cb = ContainingBlock();
   if (IsOutOfFlowPositioned()) {
     const PhysicalSize size = cb->PhysicalPaddingBoxRect().size;
     return cb->StyleRef().IsHorizontalWritingMode() ? size.width : size.height;
@@ -2484,7 +2464,7 @@ void LayoutBox::InLayoutNGInlineFormattingContextWillChange(bool new_value) {
 }
 
 bool LayoutBox::PhysicalFragmentList::MayHaveFragmentItems() const {
-  return !IsEmpty() && front().IsInlineFormattingContext();
+  return !empty() && front().IsInlineFormattingContext();
 }
 
 bool LayoutBox::PhysicalFragmentList::SlowHasFragmentItems() const {
@@ -2493,23 +2473,6 @@ bool LayoutBox::PhysicalFragmentList::SlowHasFragmentItems() const {
       return true;
   }
   return false;
-}
-
-wtf_size_t LayoutBox::PhysicalFragmentList::IndexOf(
-    const PhysicalBoxFragment& fragment) const {
-  wtf_size_t index = 0;
-  for (const auto& result : layout_results_) {
-    if (&result->GetPhysicalFragment() == &fragment) {
-      return index;
-    }
-    ++index;
-  }
-  return kNotFound;
-}
-
-bool LayoutBox::PhysicalFragmentList::Contains(
-    const PhysicalBoxFragment& fragment) const {
-  return IndexOf(fragment) != kNotFound;
 }
 
 void LayoutBox::AddMeasureLayoutResult(const LayoutResult* result) {
@@ -2698,8 +2661,10 @@ void LayoutBox::RebuildFragmentTreeSpine() {
   LayoutBox* container = this;
   while (container && container->PhysicalFragmentCount() &&
          !container->NeedsLayout()) {
-    for (auto& result : container->layout_results_)
+    for (auto& result : container->layout_results_) {
       result = LayoutResult::CloneWithPostLayoutFragments(*result);
+    }
+    container->SetHavePhysicalFragmentsChanged();
     if (MeasureCache* measure_cache = container->measure_cache_) {
       // In case any of the now-replaced cached results above were in fact
       // measure-results (see how SetCachedLayoutResult() may write into both
@@ -2745,6 +2710,7 @@ void LayoutBox::CheckMayHaveFragmentItems() const {
 void LayoutBox::InvalidateCachedGeometry() {
   NOT_DESTROYED();
   SetHasValidCachedGeometry(false);
+  SetHavePhysicalFragmentsChanged();
 }
 
 // static
@@ -2816,6 +2782,11 @@ const LayoutResult* LayoutBox::GetLayoutResult(wtf_size_t i) const {
 const PhysicalBoxFragment&
 LayoutBox::PhysicalFragmentList::Iterator::operator*() const {
   return To<PhysicalBoxFragment>((*iterator_)->GetPhysicalFragment());
+}
+
+const PhysicalBoxFragment& LayoutBox::PhysicalFragmentList::operator[](
+    wtf_size_t i) const {
+  return To<PhysicalBoxFragment>(layout_results_[i]->GetPhysicalFragment());
 }
 
 const PhysicalBoxFragment& LayoutBox::PhysicalFragmentList::front() const {
@@ -2944,6 +2915,52 @@ void LayoutBox::MarkColumnSpannerCandidatesForLayoutIfNeeded() {
   }
 }
 
+void LayoutBox::RemovePositionedObjects(LayoutObject* stay_within) {
+  NOT_DESTROYED();
+
+  auto ProcessPositionedObjectRemoval = [&](LayoutObject* positioned_object) {
+    if (stay_within && (!positioned_object->IsDescendantOf(stay_within) ||
+                        stay_within == positioned_object)) {
+      return false;
+    }
+
+    positioned_object->SetChildNeedsLayout(kMarkOnlyThis);
+
+    // It is parent blocks job to add positioned child to positioned objects
+    // list of its containing block.
+    // Parent layout needs to be invalidated to ensure this happens.
+    positioned_object->MarkParentForSpannerOrOutOfFlowPositionedChange();
+    return true;
+  };
+
+  bool has_positioned_children_in_fragment_tree = false;
+
+  for (const PhysicalBoxFragment& fragment : PhysicalFragments()) {
+    if (!fragment.HasOutOfFlowFragmentChild()) {
+      continue;
+    }
+    for (const PhysicalFragmentLink& fragment_child : fragment.Children()) {
+      if (!fragment_child->IsOutOfFlowPositioned()) {
+        continue;
+      }
+      if (LayoutObject* child = fragment_child->GetMutableLayoutObject()) {
+        if (ProcessPositionedObjectRemoval(child)) {
+          has_positioned_children_in_fragment_tree = true;
+        }
+      }
+    }
+  }
+
+  // Invalidate the nearest OOF container to ensure it is marked for layout.
+  // Fixed containing blocks are always absolute containing blocks too,
+  // so we only need to look for absolute containing blocks.
+  if (has_positioned_children_in_fragment_tree) {
+    if (LayoutBox* containing_block = ContainingBlockForAbsolutePosition()) {
+      containing_block->SetChildNeedsLayout(kMarkContainerChain);
+    }
+  }
+}
+
 void LayoutBox::InflateVisualRectForFilterUnderContainer(
     TransformState& transform_state,
     const LayoutObject& container,
@@ -2980,8 +2997,18 @@ bool LayoutBox::MapToVisualRectInAncestorSpaceInternal(
   if (ancestor == this)
     return true;
 
-  if (!(visual_rect_flags & kIgnoreFilters)) {
+  if (!visual_rect_flags.Has(VisualRectFlag::kIgnoreFilters)) {
     InflateVisualRectForFilter(transform_state);
+  }
+
+  if (LayoutObject* canvas_layout_object = CanvasForDrawingLayoutObject()) {
+    if (!MapVisualRectToContainer(canvas_layout_object, PhysicalOffset(),
+                                  ancestor, visual_rect_flags,
+                                  transform_state)) {
+      return false;
+    }
+    return canvas_layout_object->MapToVisualRectInAncestorSpaceInternal(
+        ancestor, transform_state, visual_rect_flags);
   }
 
   AncestorSkipInfo skip_info(ancestor, true);
@@ -2997,7 +3024,8 @@ bool LayoutBox::MapToVisualRectInAncestorSpaceInternal(
     container_offset += AnchorPositionScrollTranslationOffset();
   }
 
-  if (skip_info.FilterSkipped() && !(visual_rect_flags & kIgnoreFilters)) {
+  if (skip_info.FilterSkipped() &&
+      !visual_rect_flags.Has(VisualRectFlag::kIgnoreFilters)) {
     InflateVisualRectForFilterUnderContainer(transform_state, *container,
                                              ancestor);
   }
@@ -3175,18 +3203,9 @@ bool LayoutBox::HasLeftOverflow() const {
   }
 }
 
-void LayoutBox::SetScrollableOverflowFromLayoutResults() {
+PhysicalRect LayoutBox::ComputeScrollableOverflowFromFragments(
+    const PhysicalFragmentList& fragments) const {
   NOT_DESTROYED();
-  ClearSelfNeedsScrollableOverflowRecalc();
-  ClearChildNeedsScrollableOverflowRecalc();
-  if (overflow_) {
-    overflow_->scrollable_overflow.reset();
-  }
-
-  if (IsLayoutReplaced()) {
-    return;
-  }
-
   const WritingMode writing_mode = StyleRef().GetWritingMode();
   std::optional<PhysicalRect> scrollable_overflow;
   LayoutUnit consumed_block_size;
@@ -3194,10 +3213,7 @@ void LayoutBox::SetScrollableOverflowFromLayoutResults() {
 
   // Iterate over all the fragments and unite their individual
   // scrollable-overflow to determine the final scrollable-overflow.
-  for (const auto& layout_result : layout_results_) {
-    const auto& fragment =
-        To<PhysicalBoxFragment>(layout_result->GetPhysicalFragment());
-
+  for (const auto& fragment : fragments) {
     // In order to correctly unite the overflow, we need to shift an individual
     // fragment's scrollable-overflow by previously consumed block-size so far.
     PhysicalOffset offset_adjust;
@@ -3237,32 +3253,52 @@ void LayoutBox::SetScrollableOverflowFromLayoutResults() {
       // The legacy engine doesn't understand our concept of repeated
       // fragments. Stop now. The overflow rectangle will represent the
       // fragment(s) generated under the first repeated root.
-      if (break_token->IsRepeated())
+      if (break_token->IsRepeated()) {
         break;
+      }
       consumed_block_size = break_token->ConsumedBlockSize();
     }
   }
 
   if (!scrollable_overflow) {
-    return;
+    return PhysicalRect();
   }
 
   if (IsFlippedBlocksWritingMode(writing_mode)) {
     scrollable_overflow->offset.left += fragment_width_sum;
   }
 
-  if (scrollable_overflow->IsEmpty() ||
-      PhysicalPaddingBoxRect().Contains(*scrollable_overflow)) {
+  return *scrollable_overflow;
+}
+
+void LayoutBox::SetScrollableOverflowFromLayoutResults() {
+  NOT_DESTROYED();
+  ClearSelfNeedsScrollableOverflowRecalc();
+  ClearChildNeedsScrollableOverflowRecalc();
+  if (overflow_) {
+    overflow_->scrollable_overflow.reset();
+  }
+
+  if (IsLayoutReplaced()) {
+    return;
+  }
+
+  const PhysicalRect scrollable_overflow =
+      ComputeScrollableOverflowFromFragments(PhysicalFragments());
+
+  if (scrollable_overflow.IsEmpty() ||
+      PhysicalPaddingBoxRect().Contains(scrollable_overflow)) {
     return;
   }
 
   DCHECK(!ScrollableOverflowIsSet());
-  if (!overflow_)
+  if (!overflow_) {
     overflow_ = MakeGarbageCollected<BoxOverflowModel>();
-  overflow_->scrollable_overflow.emplace(*scrollable_overflow);
+  }
+  overflow_->scrollable_overflow.emplace(scrollable_overflow);
 }
 
-RecalcScrollableOverflowResult LayoutBox::RecalcScrollableOverflowNG() {
+RecalcScrollableOverflowResult LayoutBox::RecalcScrollableOverflow() {
   NOT_DESTROYED();
 
   RecalcScrollableOverflowResult child_result;
@@ -3272,12 +3308,13 @@ RecalcScrollableOverflowResult LayoutBox::RecalcScrollableOverflowNG() {
     return RecalcScrollableOverflowResult();
 
   if (ChildNeedsScrollableOverflowRecalc()) {
-    child_result = RecalcChildScrollableOverflowNG();
+    child_result = RecalcChildScrollableOverflow();
   }
 
-  bool should_recalculate_scrollable_overflow =
-      SelfNeedsScrollableOverflowRecalc() ||
-      child_result.scrollable_overflow_changed;
+  const bool should_recalculate_scrollable_overflow =
+      (SelfNeedsScrollableOverflowRecalc() ||
+       child_result.scrollable_overflow_changed) &&
+      !IsLayoutReplaced();
   bool rebuild_fragment_tree = child_result.rebuild_fragment_tree;
   bool scrollable_overflow_changed = false;
 
@@ -3311,9 +3348,18 @@ RecalcScrollableOverflowResult LayoutBox::RecalcScrollableOverflowNG() {
         }
       }
 
-      if (scrollable_overflow) {
-        fragment.GetMutableForStyleRecalc().SetScrollableOverflow(
-            *scrollable_overflow);
+      if (RuntimeEnabledFeatures::
+              LayoutCloneForScrollableOverflowChangeEnabled()) {
+        if (rebuild_fragment_tree || scrollable_overflow) {
+          layout_result = LayoutResult::CloneWithPostLayoutFragments(
+              *layout_result, scrollable_overflow);
+          SetHavePhysicalFragmentsChanged();
+        }
+      } else {
+        if (scrollable_overflow) {
+          fragment.GetMutableForStyleRecalc().SetScrollableOverflow(
+              *scrollable_overflow);
+        }
       }
     }
     SetScrollableOverflowFromLayoutResults();
@@ -3334,7 +3380,25 @@ RecalcScrollableOverflowResult LayoutBox::RecalcScrollableOverflowNG() {
   return {scrollable_overflow_changed, rebuild_fragment_tree};
 }
 
-RecalcScrollableOverflowResult LayoutBox::RecalcChildScrollableOverflowNG() {
+void LayoutBox::RecalcFragmentScrollableOverflow(
+    const PhysicalBoxFragment& fragment,
+    RecalcScrollableOverflowResult& result) {
+  for (const auto& child : fragment.PostLayoutChildren()) {
+    if (child->GetLayoutObject()) {
+      if (const auto* box = DynamicTo<PhysicalBoxFragment>(child.get())) {
+        if (LayoutBox* owner_box = box->MutableOwnerLayoutBox()) {
+          result.Unite(owner_box->RecalcScrollableOverflow());
+        }
+      }
+    } else if (const auto* child_box_fragment =
+                   DynamicTo<PhysicalBoxFragment>(child.get())) {
+      // We enter this branch when the |child| is a fragmentainer.
+      RecalcFragmentScrollableOverflow(*child_box_fragment, result);
+    }
+  }
+}
+
+RecalcScrollableOverflowResult LayoutBox::RecalcChildScrollableOverflow() {
   NOT_DESTROYED();
   DCHECK(ChildNeedsScrollableOverflowRecalc());
   ClearChildNeedsScrollableOverflowRecalc();
@@ -3359,7 +3423,7 @@ RecalcScrollableOverflowResult LayoutBox::RecalcChildScrollableOverflowNG() {
       }
     }
 
-    RecalcFragmentScrollableOverflow(result, fragment);
+    RecalcFragmentScrollableOverflow(fragment, result);
   }
 
   return result;
@@ -3502,7 +3566,7 @@ void LayoutBox::CopyVisualOverflowFromFragmentsWithoutInvalidations() {
   }
 
   // When block-fragmented, stitch visual overflows from all fragments.
-  const LayoutBlock* cb = ContainingBlock();
+  const LayoutBox* cb = ContainingBlock();
   DCHECK(cb);
   const WritingMode writing_mode = cb->StyleRef().GetWritingMode();
   bool has_overflow = false;
@@ -3677,6 +3741,48 @@ PhysicalOffset LayoutBox::OffsetPoint(const Element* parent) const {
   return AdjustedPositionRelativeTo(PhysicalLocation(), parent);
 }
 
+LayoutUnit LayoutBox::StitchedBlockSize() const {
+  NOT_DESTROYED();
+  if (!PhysicalFragmentCount()) {
+    return LayoutUnit();
+  }
+  auto writing_direction = StyleRef().GetWritingDirection();
+  const auto& first_fragment = *GetPhysicalFragment(0);
+  if (first_fragment.IsOnlyForNode() ||
+      (first_fragment.GetBreakToken() &&
+       first_fragment.GetBreakToken()->IsRepeated())) {
+    // This node either generates a single fragment, or we're dealing with
+    // repeated content, which isn't stitched.
+    return LogicalFragment(writing_direction, first_fragment).BlockSize();
+  }
+
+  wtf_size_t idx = PhysicalFragmentCount();
+  DCHECK_GT(idx, 1u);
+  idx--;
+  // Calculating the stitched size is straight-forward if the node isn't
+  // overflowed: Just add the consumed block-size of the last break token
+  // and the block-size of the last fragment. If it is overflowed, on the
+  // other hand, we need to search backwards until we find the end of the
+  // block-end border edge.
+  PhysicalSize last_content_fragment_size = GetPhysicalFragment(idx)->Size();
+  LayoutUnit previously_consumed_block_size;
+  while (idx) {
+    // Look at the preceding break token.
+    idx--;
+    const BlockBreakToken* break_token =
+        GetPhysicalFragment(idx)->GetBreakToken();
+    if (!break_token->IsAtBlockEnd()) {
+      previously_consumed_block_size = break_token->ConsumedBlockSize();
+      break;
+    }
+    last_content_fragment_size = GetPhysicalFragment(idx)->Size();
+  }
+
+  LogicalSize logical_size(
+      ToLogicalSize(last_content_fragment_size, StyleRef().GetWritingMode()));
+  return previously_consumed_block_size + logical_size.block_size;
+}
+
 PhysicalSize LayoutBox::StitchedSize() const {
   NOT_DESTROYED();
   if (!HasValidCachedGeometry()) {
@@ -3748,40 +3854,47 @@ LayoutBox* LayoutBox::LocationContainer() const {
 }
 
 DISABLE_CFI_PERF
-PhysicalRect LayoutBox::PhysicalContractedBoxRect(ContractionEdge edge) const {
-  NOT_DESTROYED();
-  PhysicalRect rect(PhysicalOffset(), StitchedSize());
+PhysicalRect LayoutBox::PhysicalContractedBoxRect(
+    ContractionEdge edge,
+    const ComputedStyle& style,
+    const PhysicalFragmentList& fragments,
+    const PhysicalSize& size) {
+  PhysicalRect rect(PhysicalOffset(), size);
   PhysicalBoxStrut inset;
-  if (PhysicalFragmentCount() == 1u) {
+  if (fragments.size() == 1u) {
     // Optimize for the common case - one fragment.
-    const PhysicalBoxFragment* fragment = GetPhysicalFragment(0);
-    if (fragment->HasBorders()) {
-      inset += fragment->Borders();
+    const PhysicalBoxFragment& fragment = fragments.front();
+    if (fragment.HasBorders()) {
+      inset += fragment.Borders();
     }
-    if (fragment->HasScrollbar()) {
-      inset += fragment->Scrollbar();
+    if (fragment.HasScrollbar()) {
+      inset += fragment.Scrollbar();
     }
-    if (edge == kContractToContentEdge && fragment->HasPadding()) {
-      inset += fragment->Padding();
+    if (edge == kContractToContentEdge && fragment.HasPadding()) {
+      inset += fragment.Padding();
     }
-  } else if (PhysicalFragmentCount()) {
-    const PhysicalBoxFragment* top_fragment = FragmentForTopEdge(*this);
-    const PhysicalBoxFragment* right_fragment = FragmentForRightEdge(*this);
-    const PhysicalBoxFragment* bottom_fragment = FragmentForBottomEdge(*this);
-    const PhysicalBoxFragment* left_fragment = FragmentForLeftEdge(*this);
-    inset.top += top_fragment->Borders().top + top_fragment->Scrollbar().top;
+  } else if (!fragments.empty()) {
+    const WritingDirectionMode writing_direction = style.GetWritingDirection();
+    const PhysicalBoxFragment& top_fragment =
+        FragmentForTopEdge(fragments, writing_direction);
+    const PhysicalBoxFragment& right_fragment =
+        FragmentForRightEdge(fragments, writing_direction);
+    const PhysicalBoxFragment& bottom_fragment =
+        FragmentForBottomEdge(fragments, writing_direction);
+    const PhysicalBoxFragment& left_fragment =
+        FragmentForLeftEdge(fragments, writing_direction);
+    inset.top += top_fragment.Borders().top + top_fragment.Scrollbar().top;
     inset.right +=
-        right_fragment->Borders().right + right_fragment->Scrollbar().right;
+        right_fragment.Borders().right + right_fragment.Scrollbar().right;
     inset.bottom +=
-        bottom_fragment->Borders().bottom + bottom_fragment->Scrollbar().bottom;
-    inset.left +=
-        left_fragment->Borders().left + left_fragment->Scrollbar().left;
+        bottom_fragment.Borders().bottom + bottom_fragment.Scrollbar().bottom;
+    inset.left += left_fragment.Borders().left + left_fragment.Scrollbar().left;
 
     if (edge == kContractToContentEdge) {
-      inset.top += top_fragment->Padding().top;
-      inset.right += right_fragment->Padding().right;
-      inset.bottom += bottom_fragment->Padding().bottom;
-      inset.left += left_fragment->Padding().left;
+      inset.top += top_fragment.Padding().top;
+      inset.right += right_fragment.Padding().right;
+      inset.bottom += bottom_fragment.Padding().bottom;
+      inset.left += left_fragment.Padding().left;
     }
   }
 
@@ -3846,8 +3959,9 @@ PhysicalRect LayoutBox::DebugRect() const {
 
 OverflowClipAxes LayoutBox::ComputeOverflowClipAxes() const {
   NOT_DESTROYED();
-  if (ShouldApplyPaintContainment() || HasControlClip())
+  if (ShouldApplyPaintContainment()) {
     return kOverflowClipBothAxis;
+  }
 
   if (!RespectsCSSOverflow() || !HasNonVisibleOverflow())
     return kNoOverflowClip;
@@ -3860,7 +3974,13 @@ OverflowClipAxes LayoutBox::ComputeOverflowClipAxes() const {
                                                         : kOverflowClipY);
 }
 
+void LayoutBox::MutableForPainting::SavePreviousPhysicalFragments() {
+  GetLayoutBox().ClearHavePhysicalFragmentsChanged();
+  GetLayoutBox().previous_layout_results_ = GetLayoutBox().layout_results_;
+}
+
 void LayoutBox::MutableForPainting::SavePreviousOverflowData() {
+  DCHECK(!RuntimeEnabledFeatures::PrePaintBoxInvalidatorUsesFragmentsEnabled());
   if (!GetLayoutBox().overflow_)
     GetLayoutBox().overflow_ = MakeGarbageCollected<BoxOverflowModel>();
   auto& previous_overflow = GetLayoutBox().overflow_->previous_overflow_data;
@@ -3874,7 +3994,24 @@ void LayoutBox::MutableForPainting::SavePreviousOverflowData() {
       GetLayoutBox().SelfVisualOverflowRect();
 }
 
+void LayoutBox::MutableForPainting::SavePreviousVisualOverflowData() {
+  DCHECK(RuntimeEnabledFeatures::PrePaintBoxInvalidatorUsesFragmentsEnabled());
+  if (!GetLayoutBox().overflow_) {
+    GetLayoutBox().overflow_ = MakeGarbageCollected<BoxOverflowModel>();
+  }
+  std::optional<BoxOverflowModel::PreviousOverflowData>& previous_overflow =
+      GetLayoutBox().overflow_->previous_overflow_data;
+  if (!previous_overflow) {
+    previous_overflow.emplace();
+  }
+  previous_overflow->previous_visual_overflow_rect =
+      GetLayoutBox().VisualOverflowRect();
+  previous_overflow->previous_self_visual_overflow_rect =
+      GetLayoutBox().SelfVisualOverflowRect();
+}
+
 void LayoutBox::MutableForPainting::SavePreviousGapGeometries() {
+  DCHECK(!RuntimeEnabledFeatures::PrePaintBoxInvalidatorUsesFragmentsEnabled());
   auto* previous_gap_geometries =
       MakeGarbageCollected<GCedHeapVector<Member<const GapGeometry>>>();
   for (const PhysicalBoxFragment& fragment :
@@ -3886,6 +4023,7 @@ void LayoutBox::MutableForPainting::SavePreviousGapGeometries() {
 }
 
 void LayoutBox::MutableForPainting::ClearPreviousGapGeometries() {
+  DCHECK(!RuntimeEnabledFeatures::PrePaintBoxInvalidatorUsesFragmentsEnabled());
   if (auto* rare_data = GetLayoutBox().rare_data_.Get()) {
     rare_data->previous_gap_geometries_ = nullptr;
   }
@@ -3954,7 +4092,7 @@ void LayoutBox::InvalidatePaintForTickmarks() {
   Scrollbar* scrollbar = scrollable_area->VerticalScrollbar();
   if (!scrollbar)
     return;
-  scrollbar->SetNeedsPaintInvalidation(static_cast<ScrollbarPart>(~kThumbPart));
+  scrollbar->SetNeedsPaintInvalidation(~kThumbPart);
 }
 
 static bool HasInsetBoxShadow(const ComputedStyle& style) {
@@ -4071,14 +4209,14 @@ BackgroundPaintLocation LayoutBox::ComputeBackgroundPaintLocation(
   Color background_color = ResolveColor(GetCSSPropertyBackgroundColor());
 
   const FillLayer* layer = &(StyleRef().BackgroundLayers());
-  for (; layer; layer = layer->Next()) {
+  for (; layer; layer = layer->NextForUsedValue()) {
     if (layer->Attachment() == EFillAttachment::kLocal)
       continue;
 
     // The background color is either the only background or it's the
     // bottommost value from the background property (see final-bg-layer in
     // https://drafts.csswg.org/css-backgrounds/#the-background).
-    if (!layer->GetImage() && !layer->Next() &&
+    if (!layer->GetImage() && !layer->NextForUsedValue() &&
         !background_color.IsFullyTransparent() &&
         StyleRef().IsScrollbarGutterAuto()) {
       // Solid color layers with an effective background clip of the padding box
@@ -4275,9 +4413,8 @@ void ForEachAnchorMapOnContainer(const LayoutBox& box, Function func) {
 
 #if EXPENSIVE_DCHECKS_ARE_ON()
 template <typename Function>
-void AssertSameDataOnLayoutResults(
-    const LayoutBox::LayoutResultList& layout_results,
-    Function func) {
+void AssertSameDataOnLayoutResults(const LayoutResultList& layout_results,
+                                   Function func) {
   // When an out-of-flow box is fragmented, the position fallback results on all
   // fragments should be the same.
   for (wtf_size_t i = 1; i < layout_results.size(); ++i) {
@@ -4337,6 +4474,24 @@ const LayoutObject* LayoutBox::AcceptableImplicitAnchor() const {
   return is_acceptable_anchor ? anchor_layout_object : nullptr;
 }
 
+const LayoutObject* LayoutBox::FindDefaultAnchor() const {
+  NOT_DESTROYED();
+  DCHECK(IsOutOfFlowPositioned());
+  const DefaultAnchorData default_anchor_data =
+      StyleRef().GetDefaultAnchorData();
+  using Type = StylePositionAnchor::Type;
+  switch (default_anchor_data.GetType()) {
+    case Type::kNone:
+      return nullptr;
+    case Type::kAuto:
+      return AcceptableImplicitAnchor();
+    case Type::kName:
+      return FindTargetAnchor(default_anchor_data.GetName());
+    case Type::kNormal:
+      NOTREACHED();
+  }
+}
+
 const GCedHeapVector<NonOverflowingScrollRange>*
 LayoutBox::NonOverflowingScrollRanges() const {
   NOT_DESTROYED();
@@ -4344,13 +4499,14 @@ LayoutBox::NonOverflowingScrollRanges() const {
   if (layout_results.empty()) {
     return nullptr;
   }
-  // We only need to check the first fragment, because when the box is
-  // fragmented, position fallback results are duplicated on all fragments.
 #if EXPENSIVE_DCHECKS_ARE_ON()
-  for (wtf_size_t i = 1; i < layout_results.size(); ++i) {
-    DCHECK(base::ValuesEquivalent(
-        layout_results[i]->NonOverflowingScrollRanges(),
-        layout_results[i - 1]->NonOverflowingScrollRanges()));
+  // When the box is fragmented, there should be no position fallback results.
+  if (layout_results.size() > 1u) {
+    for (const auto& layout_result : layout_results) {
+      if (auto* ranges = layout_result->NonOverflowingScrollRanges()) {
+        DCHECK(ranges->empty());
+      }
+    }
   }
 #endif
   return layout_results.front()->NonOverflowingScrollRanges();
@@ -4441,6 +4597,20 @@ bool LayoutBox::NeedsAnchorPositionScrollAdjustmentInY() const {
   });
 #endif
   return layout_results.front()->NeedsAnchorPositionScrollAdjustmentInY();
+}
+
+std::optional<PhysicalRect> LayoutBox::InsetModifiedContainingBlockRect()
+    const {
+  NOT_DESTROYED();
+  if (!IsOutOfFlowPositioned()) {
+    return std::nullopt;
+  }
+  const auto& layout_results = GetLayoutResults();
+  if (layout_results.empty()) {
+    return std::nullopt;
+  }
+  // TODO(layout-dev): Devtools support when there are multiple fragments.
+  return layout_results.front()->InsetModifiedContainingBlock();
 }
 
 WritingModeConverter LayoutBox::CreateWritingModeConverter() const {

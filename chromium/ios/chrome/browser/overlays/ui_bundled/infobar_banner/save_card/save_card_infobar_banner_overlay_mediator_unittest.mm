@@ -13,7 +13,7 @@
 #import "base/uuid.h"
 #import "components/autofill/core/browser/data_model/payments/credit_card.h"
 #import "components/autofill/core/browser/foundations/autofill_client.h"
-#import "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#import "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #import "components/signin/public/identity_manager/account_info.h"
 #import "ios/chrome/browser/infobars/model/infobar_ios.h"
 #import "ios/chrome/browser/infobars/model/infobar_type.h"
@@ -87,7 +87,7 @@ class SaveCardInfobarBannerOverlayMediatorTest : public PlatformTest {
     mediator_.consumer = consumer_;
     mock_snackbar_commands_handler_ =
         OCMProtocolMock(@protocol(SnackbarCommands));
-    mediator_.snackbarCommandsHandler = mock_snackbar_commands_handler_;
+    mediator_.snackbarHandler = mock_snackbar_commands_handler_;
   }
 
  protected:

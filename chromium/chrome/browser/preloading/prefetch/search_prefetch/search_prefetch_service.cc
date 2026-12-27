@@ -16,7 +16,6 @@
 #include "base/metrics/histogram_macros.h"
 #include "base/time/time.h"
 #include "base/values.h"
-#include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/prefetch/pref_names.h"
 #include "chrome/browser/preloading/chrome_preloading.h"
@@ -50,7 +49,6 @@
 #include "content/public/browser/web_contents.h"
 #include "net/base/load_flags.h"
 #include "net/base/url_util.h"
-#include "services/network/public/cpp/network_quality_tracker.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "ui/base/page_transition_types.h"
 #include "url/origin.h"
@@ -180,18 +178,6 @@ content::PreloadingFailureReason ToPreloadingFailureReason(
       static_cast<int>(content::PreloadingFailureReason::
                            kPreloadingFailureReasonContentEnd));
 }
-
-bool IsSlowNetwork() {
-  static const base::TimeDelta kSlowNetworkThreshold =
-      kSuppressesSearchPrefetchOnSlowNetworkThreshold.Get();
-  if (g_browser_process->network_quality_tracker() &&
-      g_browser_process->network_quality_tracker()->GetHttpRTT() >
-          kSlowNetworkThreshold) {
-    return true;
-  }
-  return false;
-}
-
 
 }  // namespace
 
@@ -375,14 +361,6 @@ bool SearchPrefetchService::MaybePrefetchURL(
     return false;
   }
 
-  static const bool kSuppressesSearchPrefetchOnSlowNetworkIsEnabled =
-      base::FeatureList::IsEnabled(kSuppressesSearchPrefetchOnSlowNetwork);
-  if (kSuppressesSearchPrefetchOnSlowNetworkIsEnabled && IsSlowNetwork()) {
-    recorder.reason_ = SearchPrefetchEligibilityReason::kSlowNetwork;
-    SetEligibility(attempt, content::PreloadingEligibility::kSlowNetwork);
-    return false;
-  }
-
   // Prefetch has completed all the eligibility checks. Set the
   // PreloadingEligibility to kEligible.
   SetEligibility(attempt, content::PreloadingEligibility::kEligible);
@@ -460,20 +438,22 @@ void SearchPrefetchService::OnURLOpenedFromOmnibox(OmniboxLog* log) {
   }
 
   auto& match = log->result->match_at(log->selection.line);
-  if (match.type == AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED) {
+  if (match.type == omnibox::AutocompleteMatchType::kSearchWhatYouTyped) {
     bool has_search_suggest = false;
     bool has_history_search = false;
     for (auto& duplicate_match : match.duplicate_matches) {
-      if (duplicate_match.type == AutocompleteMatchType::SEARCH_SUGGEST ||
+      if (duplicate_match.type ==
+              omnibox::AutocompleteMatchType::kSearchSuggest ||
           AutocompleteMatch::IsSpecializedSearchType(duplicate_match.type)) {
         has_search_suggest = true;
       }
-      if (duplicate_match.type == AutocompleteMatchType::SEARCH_HISTORY) {
+      if (duplicate_match.type ==
+          omnibox::AutocompleteMatchType::kSearchHistory) {
         has_history_search = true;
       }
 
       // Vivaldi
-      if (duplicate_match.type == AutocompleteMatchType::RECENT_TYPED_HISTORY) {
+      if (duplicate_match.type == AutocompleteMatch::Type::kRecentTypedHistory) {
         has_history_search = true;
       }
       // End Vivaldi
@@ -510,7 +490,7 @@ void SearchPrefetchService::OnPrerenderedRequestUsed(
 }
 
 SearchPrefetchURLLoader::RequestHandler
-SearchPrefetchService::MaybeCreateResponseReader(
+SearchPrefetchService::MaybeCreateResponseReaderForPrerender(
     const network::ResourceRequest& tentative_resource_request) {
   SearchPrefetchServingReasonRecorder recorder{/*for_prerender=*/true};
   auto iter =
@@ -620,6 +600,7 @@ void SearchPrefetchService::ClearPrefetches() {
   prefetches_.clear();
   prefetch_expiry_timers_.clear();
   prefetch_cache_.clear();
+  serving_navigation_ids_.clear();
   SaveToPrefs();
 }
 
@@ -751,9 +732,7 @@ bool SearchPrefetchService::OnNavigationLikely(
   if (!web_contents) {
     return false;
   }
-  if (!AllowTopNavigationPrefetch() && index == 0) {
-    return false;
-  }
+
   // Only prefetch search types.
   if (!AutocompleteMatch::IsSearchType(match.type)) {
     return false;
@@ -788,15 +767,12 @@ bool SearchPrefetchService::OnNavigationLikely(
     return false;
   }
 
-
   // Search history suggestions (those that are not also server suggestions)
-  // don't have search term args. If search history suggestions are enabled,
-  // generate search term args to get a prefetch URL.
+  // don't have search term args. Generate search term args to get a prefetch
+  // URL.
   TemplateURLRef::SearchTermsArgs* search_terms_args_for_prefetch;
   std::unique_ptr<TemplateURLRef::SearchTermsArgs> search_terms_args;
   if (!match.search_terms_args) {
-    if (!PrefetchSearchHistorySuggestions())
-      return false;
     search_terms_args =
         std::make_unique<TemplateURLRef::SearchTermsArgs>(search_terms);
     search_terms_args_for_prefetch = search_terms_args.get();
@@ -1260,3 +1236,14 @@ void SearchPrefetchService::SetLoaderDestructionCallbackForTesting(
           std::move(streaming_url_loader_destruction_callback));
 }
 
+void SearchPrefetchService::AddServingNavigationId(int64_t navigation_id) {
+  serving_navigation_ids_.insert(navigation_id);
+}
+
+bool SearchPrefetchService::IsServingNavigation(int64_t navigation_id) const {
+  return serving_navigation_ids_.contains(navigation_id);
+}
+
+void SearchPrefetchService::RemoveServingNavigationId(int64_t navigation_id) {
+  serving_navigation_ids_.erase(navigation_id);
+}

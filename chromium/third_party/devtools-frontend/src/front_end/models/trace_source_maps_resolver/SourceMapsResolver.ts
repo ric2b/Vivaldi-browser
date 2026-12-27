@@ -23,7 +23,8 @@ export class SourceMappingsUpdated extends Event {
 }
 
 /** The code location key is created as a concatenation of its fields. **/
-export const resolvedCodeLocationDataNames = new Map<string, ResolvedCodeLocationData|null>();
+export const resolvedCodeLocationDataNames: Map<string, ResolvedCodeLocationData|null> =
+    new Map<string, ResolvedCodeLocationData|null>();
 
 export class SourceMapsResolver extends EventTarget {
   readonly #debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding;
@@ -46,7 +47,9 @@ export class SourceMapsResolver extends EventTarget {
       parsedTrace: Trace.TraceModel.ParsedTrace,
       entityMapper?: Trace.EntityMapper.EntityMapper,
       debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding =
-          Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance(),
+          // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+      Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance(),
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       targetManager: SDK.TargetManager.TargetManager = SDK.TargetManager.TargetManager.instance(),
   ) {
     super();

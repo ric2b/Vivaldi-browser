@@ -26,6 +26,7 @@
 #include "update_notifier/thirdparty/winsparkle/src/updatedownloader.h"
 
 #include "base/vivaldi_switches.h"
+#include "installer/mini_installer/util/util_constants.h"
 #include "installer/util/vivaldi_install_constants.h"
 #include "installer/win/vivaldi_install_l10n.h"
 #include "update_notifier/thirdparty/winsparkle/src/appcast.h"
@@ -43,7 +44,6 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/win/scoped_handle.h"
-#include "chrome/installer/util/util_constants.h"
 #include "crypto/sha2.h"
 
 // Windows must be included before Softpub. So prevent clang-format from sorting

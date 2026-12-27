@@ -27,8 +27,7 @@ buildflag_header("media_buildflags") {
   header = "media_buildflags.h"
 
   flags = [
-    "ALLOW_OOP_VIDEO_DECODER=$allow_oop_video_decoder",
-    "ALLOW_HOSTING_OOP_VIDEO_DECODER=$allow_hosting_oop_video_decoder",
+    "ENABLE_OOP_VIDEO_DECODER=$enable_oop_video_decoder",
     "ALTERNATE_CDM_STORAGE_ID_KEY=\"$alternate_cdm_storage_id_key\"",
     "CHROME_WIDE_ECHO_CANCELLATION=$chrome_wide_echo_cancellation_supported",
     "SYSTEM_LOOPBACK_AS_AEC_REFERENCE=$system_loopback_as_aec_reference_supported",
@@ -47,6 +46,7 @@ buildflag_header("media_buildflags") {
     "ENABLE_LIBRARY_CDMS=$enable_library_cdms",
     "ENABLE_LIBVPX=$media_use_libvpx",
     "ENABLE_LOGGING_OVERRIDE=$enable_logging_override",
+    "ENABLE_CDM_PROVISION_FETCHER=$enable_cdm_provision_fetcher",
     "ENABLE_MEDIA_DRM_STORAGE=$enable_media_drm_storage",
     "ENABLE_MEDIA_REMOTING=$enable_media_remoting",
     "ENABLE_MEDIA_REMOTING_RPC=$enable_media_remoting_rpc",
@@ -56,10 +56,11 @@ buildflag_header("media_buildflags") {
     "ENABLE_PLATFORM_DTS_AUDIO=$enable_platform_dts_audio",
     "ENABLE_IAMF_TOOLS=$media_use_iamf_tools",
     "ENABLE_PLATFORM_IAMF_AUDIO=$enable_platform_iamf_audio",
-    "ENABLE_IAMF_AUDIO=$enable_iamf_audio",
     "ENABLE_PLATFORM_MPEG_H_AUDIO=$enable_platform_mpeg_h_audio",
     "ENABLE_MSE_MPEG2TS_STREAM_PARSER=$enable_mse_mpeg2ts_stream_parser",
-    "ENABLE_SYMPHONIA=$media_use_symphonia",
+    "ENABLE_SYMPHONIA_AUDIO_DECODER=$media_use_symphonia_decoder",
+    "ENABLE_SYMPHONIA_DEMUXER=$media_use_symphonia_demuxer",
+    "ENABLE_SYMPHONIA=$media_use_symphonia_decoder",
     "PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT=$platform_has_optional_hevc_decode_support",
     "PLATFORM_HAS_OPTIONAL_HEVC_ENCODE_SUPPORT=$platform_has_optional_hevc_encode_support",
     "USE_ARC_PROTECTED_MEDIA=$use_arc_protected_media",
@@ -170,14 +171,18 @@ source_set("test_support") {
     ":media",
     "//media/audio:test_support",
     "//media/base:test_support",
-    "//media/base/android:test_support",
     "//media/filters:test_support",
     "//media/formats:test_support",
+    "//media/gfx:test_support",
     "//media/mojo/services:test_support",
     "//media/parsers:test_support",
-    "//media/renderers:test_support",
     "//media/video:test_support",
   ]
+
+  if (is_android) {
+    # TODO(crbug.com/41237623): These files should not be in //media/base.
+    public_deps += [ "//media/base/android:test_support" ]
+  }
 }
 
 if (is_ios) {
@@ -205,6 +210,7 @@ test("media_unittests") {
     "//media/device_monitors:unit_tests",
     "//media/filters:unit_tests",
     "//media/formats:unit_tests",
+    "//media/gfx:unit_tests",
     "//media/gpu:unit_tests",
     "//media/mojo:unit_tests",
     "//media/muxers:unit_tests",

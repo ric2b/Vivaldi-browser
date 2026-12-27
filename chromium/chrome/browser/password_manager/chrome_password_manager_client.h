@@ -58,6 +58,7 @@
 #include "chrome/browser/password_manager/android/save_update_password_message_delegate.h"
 #include "chrome/browser/touch_to_fill/password_manager/touch_to_fill_password_manager_controller.h"
 #include "components/enterprise/connectors/core/features.h"
+#include "components/password_manager/content/browser/keyboard_replacing_surface_visibility_controller.h"
 #include "components/password_manager/core/browser/credential_cache.h"
 #include "components/password_manager/core/browser/first_cct_page_load_passwords_ukm_recorder.h"
 #endif
@@ -102,6 +103,7 @@ namespace password_manager {
 class CredManController;
 class FieldInfoManager;
 class KeyboardReplacingSurfaceVisibilityController;
+class PasswordManagerCriticalActionLogger;
 class WebAuthnCredentialsDelegate;
 }  // namespace password_manager
 
@@ -231,6 +233,7 @@ class ChromePasswordManagerClient
   metrics::ProfileMetricsService* GetProfileMetricsService() override;
   PrefService* GetLocalStatePrefs() const override;
   const syncer::SyncService* GetSyncService() const override;
+  password_manager::ActionableError GetActionableError() const override;
   affiliations::AffiliationService* GetAffiliationService() override;
   password_manager::PasswordStoreInterface* GetProfilePasswordStore()
       const override;
@@ -316,9 +319,8 @@ class ChromePasswordManagerClient
   void UpdateFormManagers() override;
   void NavigateToManagePasswordsPage(
       password_manager::ManagePasswordsReferrer referrer) override;
-  void OnPasswordFilled(password_manager::PasswordManagerDriver* driver,
-                        const GURL& url,
-                        PasswordFillTrigger trigger_type) override;
+  void OnPasswordFilled(
+      password_manager::PasswordManagerDriver* driver) override;
 
 #if BUILDFLAG(IS_ANDROID)
   void NavigateToManagePasskeysPage(
@@ -400,6 +402,12 @@ class ChromePasswordManagerClient
     touch_to_fill_controller_ = std::move(controller);
   }
 
+  void SetKeyboardReplacingSurfaceVisibilityControllerForTesting(
+      std::unique_ptr<
+          password_manager::KeyboardReplacingSurfaceVisibilityController>
+          controller) {
+    keyboard_replacing_surface_visibility_controller_ = std::move(controller);
+  }
 #endif  // BUILDFLAG(IS_ANDROID)
 #endif  // defined(UNIT_TEST)
 
@@ -461,9 +469,6 @@ class ChromePasswordManagerClient
       const GURL& original_url,
       const blink::mojom::ResourceLoadInfo& resource_load_info) override;
   void OnFedCmFederatedLogin(bool success) override;
-  void DidFinishNavigation(
-      content::NavigationHandle* navigation_handle) override;
-  void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
 
   // autofill::AutofillManager::Observer:
   void OnFieldTypesDetermined(autofill::AutofillManager& manager,
@@ -505,12 +510,6 @@ class ChromePasswordManagerClient
   void MaybeShowSavePasswordPrimingPromo(const url::Origin& origin) override;
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-  gfx::RectF TransformToRootCoordinates(
-      content::RenderFrameHost* frame_host,
-      const gfx::RectF& bounds_in_frame_coordinates);
-
-  void LogCriticalAction(const critical_actions::CriticalActionEntry& entry);
-
 #if BUILDFLAG(IS_ANDROID)
   void ResetErrorMessageDelegate();
 
@@ -538,12 +537,6 @@ class ChromePasswordManagerClient
                                              FieldTypeSource source);
 
   void OnNonPasswordLoginDetected();
-
-  // Returns the navigation_id for the frame associated with `driver`, falling
-  // back to the primary main frame's navigation_id if applicable. Returns 0 if
-  // not found.
-  int64_t GetNavigationIdForDriver(
-      password_manager::PasswordManagerDriver* driver) const;
 
   password_manager::PasswordManager password_manager_;
   password_manager::PasswordFeatureManagerImpl password_feature_manager_;
@@ -646,13 +639,13 @@ class ChromePasswordManagerClient
   CrossDomainConfirmationPopupFactory
       cross_domain_confirmation_popup_factory_for_testing_;
 
-  // Maps active frame pointers to the navigation_id that committed them.
-  base::flat_map<content::RenderFrameHost*, int64_t> rfh_to_navigation_id_;
-
   password_manager::UndoPasswordChangeController
       undo_password_change_controller_;
 
   bool apply_client_side_prediction_override_ = false;
+
+  std::unique_ptr<password_manager::PasswordManagerCriticalActionLogger>
+      critical_action_logger_;
 
   base::WeakPtrFactory<ChromePasswordManagerClient> weak_ptr_factory_{this};
 

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_BROWSER_UI_GLIC_ACTOR_NUDGE_CONTROLLER_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_BROWSER_UI_GLIC_ACTOR_NUDGE_CONTROLLER_H_
 #define CHROME_BROWSER_GLIC_BROWSER_UI_GLIC_ACTOR_NUDGE_CONTROLLER_H_
 
 #include "base/callback_list.h"
@@ -16,6 +16,7 @@ class BrowserWindowInterface;
 
 namespace glic {
 
+class GlicSplitButtonController;
 class GlicSplitButtonDelegate;
 
 // Controller that handles Glic Actor notification/nudge handling.
@@ -23,7 +24,9 @@ class GlicSplitButtonDelegate;
 // controller in order to coordinate nudge behavior between Glic and Glic Actor.
 class GlicActorNudgeController {
  public:
-  explicit GlicActorNudgeController(BrowserWindowInterface* browser);
+  explicit GlicActorNudgeController(
+      BrowserWindowInterface* browser,
+      GlicSplitButtonController* split_button_controller);
 
   GlicActorNudgeController(const GlicActorNudgeController&) = delete;
   GlicActorNudgeController& operator=(const GlicActorNudgeController& other) =
@@ -53,30 +56,26 @@ class GlicActorNudgeController {
   virtual void ShowGlicActorTaskIcon();
   virtual void HideGlicActorTaskIcon();
   virtual void SetGlicActorNudgeLabel(const std::u16string& nudge_label);
-  virtual void TriggerGlicActorNudge(const std::u16string& nudge_text);
+  virtual void TriggerGlicActorNudge(const std::u16string& nudge_label);
   virtual void ShowBubble();
   virtual void CloseBubble();
   virtual bool IsShowingNudge();
   virtual void OnBubbleVisibilityChange(bool is_bubble_open);
 
  private:
-  // Subscribe to updates from the GlicActorTaskIconManager.
+  // Subscribe to updates from the GlicActivityManager.
   void RegisterActorNudgeStateCallback();
 
   // Only update the nudge label if it's already showing, otherwise retrigger
   // the nudge. Shows the task list bubble after if show_bubble is true.
-  void UpdateNudgeLabelOrRetrigger(std::u16string nudge_label_text,
+  void UpdateNudgeLabelOrRetrigger(std::u16string nudge_label,
                                    bool show_bubble);
 
   void CallOnBoth(base::RepeatingCallback<void(GlicSplitButtonDelegate&)> fn);
 
-  bool IsDelegateActive(GlicSplitButtonDelegate* delegate) const;
-  GlicSplitButtonDelegate* GetActiveDelegate() const;
-
-  const raw_ptr<Profile> profile_;
+  raw_ptr<Profile> profile_;
   raw_ptr<BrowserWindowInterface> browser_;
-  raw_ptr<GlicSplitButtonDelegate> horizontal_tabs_delegate_ = nullptr;
-  raw_ptr<GlicSplitButtonDelegate> vertical_tabs_delegate_ = nullptr;
+  raw_ptr<GlicSplitButtonController> split_button_controller_;
 
   std::vector<base::CallbackListSubscription>
       actor_nudge_state_change_callback_subscription_;

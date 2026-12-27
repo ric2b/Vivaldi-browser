@@ -4,6 +4,7 @@
 
 #include "third_party/blink/renderer/core/html/media/html_media_element.h"
 
+#include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/test/gtest_util.h"
 #include "base/time/time_override.h"
@@ -27,6 +28,7 @@
 #include "third_party/blink/renderer/core/fullscreen/fullscreen.h"
 #include "third_party/blink/renderer/core/html/html_document.h"
 #include "third_party/blink/renderer/core/html/html_head_element.h"
+#include "third_party/blink/renderer/core/html/html_source_element.h"
 #include "third_party/blink/renderer/core/html/media/html_audio_element.h"
 #include "third_party/blink/renderer/core/html/media/html_video_element.h"
 #include "third_party/blink/renderer/core/html/media/media_error.h"
@@ -42,6 +44,7 @@
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/heap/thread_state_scopes.h"
+#include "third_party/blink/renderer/platform/mediastream/media_stream_descriptor.h"
 #include "third_party/blink/renderer/platform/network/network_state_notifier.h"
 #include "third_party/blink/renderer/platform/testing/empty_web_media_player.h"
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
@@ -63,6 +66,11 @@ namespace {
 // Helper to simulate a Mojo IPC message from the Browser process.
 void SimulateRequestPlay(HTMLMediaElement* element, bool triggered_by_user) {
   static_cast<media::mojom::blink::MediaPlayer*>(element)->RequestPlay(
+      triggered_by_user);
+}
+
+void SimulateRequestPause(HTMLMediaElement* element, bool triggered_by_user) {
+  static_cast<media::mojom::blink::MediaPlayer*>(element)->RequestPause(
       triggered_by_user);
 }
 
@@ -587,6 +595,11 @@ class HTMLMediaElementTest : public testing::TestWithParam<MediaTestParam> {
   }
 
  protected:
+  KURL SelectNextSourceChild(String* content_type,
+                             HTMLMediaElement::InvalidURLAction action) {
+    return Media()->SelectNextSourceChild(content_type, action);
+  }
+
   // Helpers to call MediaPlayerObserver mojo methods and check their results.
   void NotifyMediaPlaying() {
     media_->DidPlayerStartPlaying();
@@ -838,7 +851,8 @@ class HTMLMediaElementTest : public testing::TestWithParam<MediaTestParam> {
   Persistent<FullscreenMockChromeClient> chrome_client_;
 
   // Owned by WebMediaStubLocalFrameClient.
-  MockWebMediaPlayer* media_player_;
+  raw_ptr<MockWebMediaPlayer, UnprotectedInRelease | DanglingUntriaged>
+      media_player_;
   base::WeakPtr<WebMediaPlayer> media_player_weak_;
 
   TestMediaPlayerHost media_player_host_;
@@ -1487,6 +1501,54 @@ TEST_P(HTMLMediaElementTest, ClearMediaPlayerResetsLazyMediaLoadState) {
   ClearMediaPlayer();
 
   EXPECT_TRUE(IsLazyMediaLoadStateNoneForTesting());
+}
+
+// The loading attribute's missing value default is the Eager state, so
+// removing it from a deferred element must resume loading.
+// https://html.spec.whatwg.org/#attr-media-loading
+TEST_P(HTMLMediaElementTest, RemovingLoadingAttributeResumesDeferredMedia) {
+  ScopedLazyLoadVideoAndAudioForTest scoped_feature(true);
+
+  Media()->setAttribute(html_names::kLoadingAttr, AtomicString("lazy"));
+  SetLazyMediaLoadStateToDeferredForTesting();
+
+  Media()->removeAttribute(html_names::kLoadingAttr);
+
+  EXPECT_TRUE(Media()->IsLazyLoadResumed());
+}
+
+// The loading attribute's invalid value default is also the Eager state.
+TEST_P(HTMLMediaElementTest, InvalidLoadingAttributeResumesDeferredMedia) {
+  ScopedLazyLoadVideoAndAudioForTest scoped_feature(true);
+
+  Media()->setAttribute(html_names::kLoadingAttr, AtomicString("lazy"));
+  SetLazyMediaLoadStateToDeferredForTesting();
+
+  Media()->setAttribute(html_names::kLoadingAttr, AtomicString("foo"));
+
+  EXPECT_TRUE(Media()->IsLazyLoadResumed());
+}
+
+TEST_P(HTMLMediaElementTest, EagerLoadingAttributeResumesDeferredMedia) {
+  ScopedLazyLoadVideoAndAudioForTest scoped_feature(true);
+
+  Media()->setAttribute(html_names::kLoadingAttr, AtomicString("lazy"));
+  SetLazyMediaLoadStateToDeferredForTesting();
+
+  Media()->setAttribute(html_names::kLoadingAttr, AtomicString("eager"));
+
+  EXPECT_TRUE(Media()->IsLazyLoadResumed());
+}
+
+TEST_P(HTMLMediaElementTest, LazyLoadingAttributeKeepsMediaDeferred) {
+  ScopedLazyLoadVideoAndAudioForTest scoped_feature(true);
+
+  Media()->setAttribute(html_names::kLoadingAttr, AtomicString("lazy"));
+  SetLazyMediaLoadStateToDeferredForTesting();
+
+  Media()->setAttribute(html_names::kLoadingAttr, AtomicString("LAZY"));
+
+  EXPECT_TRUE(Media()->IsLazyLoadDeferred());
 }
 
 TEST_P(HTMLMediaElementTest, DomInteractive) {
@@ -2293,6 +2355,39 @@ TEST_P(HTMLMediaElementTest, RequestPlay_SystemTriggered) {
   EXPECT_CALL(*MockMediaPlayer(), Paused()).WillRepeatedly(Return(true));
   EXPECT_CALL(*MockMediaPlayer(), Play());
   SimulateRequestPlay(Media(), /*triggered_by_user=*/false);
+
+  // The frame should NOT be granted transient user activation.
+  EXPECT_FALSE(LocalFrame::HasTransientUserActivation(
+      Media()->GetDocument().GetFrame()));
+}
+
+TEST_P(HTMLMediaElementTest, RequestPause_UserTriggered) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  test::RunPendingTasks();
+  SetReadyState(HTMLMediaElement::kHaveEnoughData);
+  test::RunPendingTasks();
+
+  EXPECT_CALL(*MockMediaPlayer(), Paused()).WillRepeatedly(Return(false));
+  EXPECT_CALL(*MockMediaPlayer(),
+              Pause(WebMediaPlayer::PauseReason::kPauseRequestedByUser));
+  SimulateRequestPause(Media(), /*triggered_by_user=*/true);
+
+  // The frame should NOT be granted transient user activation even when
+  // triggered by the user.
+  EXPECT_FALSE(LocalFrame::HasTransientUserActivation(
+      Media()->GetDocument().GetFrame()));
+}
+
+TEST_P(HTMLMediaElementTest, RequestPause_SystemTriggered) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  test::RunPendingTasks();
+  SetReadyState(HTMLMediaElement::kHaveEnoughData);
+  test::RunPendingTasks();
+
+  EXPECT_CALL(*MockMediaPlayer(), Paused()).WillRepeatedly(Return(false));
+  EXPECT_CALL(*MockMediaPlayer(),
+              Pause(WebMediaPlayer::PauseReason::kPauseRequestedInternally));
+  SimulateRequestPause(Media(), /*triggered_by_user=*/false);
 
   // The frame should NOT be granted transient user activation.
   EXPECT_FALSE(LocalFrame::HasTransientUserActivation(
@@ -3432,6 +3527,71 @@ TEST_P(HTMLMediaElementTest, MediaShouldBeOpaque_NetworkState) {
   // opaque.
   SetNetworkState(WebMediaPlayer::kNetworkStateIdle);
   EXPECT_TRUE(MediaShouldBeOpaque());
+}
+
+TEST_P(HTMLMediaElementTest, SelectNextSourceChildMediaQueryMatching) {
+  auto* source1 =
+      Media()->GetDocument().CreateRawElement(html_names::kSourceTag);
+  source1->setAttribute(html_names::kSrcAttr,
+                        AtomicString("http://example.com/not_matched.mp4"));
+  source1->setAttribute(html_names::kMediaAttr, AtomicString("not all"));
+  // Fill up inline attribute vector capacity to verify attribute stability.
+  for (int i = 0; i < 6; ++i) {
+    source1->setAttribute(AtomicString("data-attr" + String::Number(i)),
+                          AtomicString("val"));
+  }
+  Media()->AppendChild(source1);
+
+  auto* source2 =
+      Media()->GetDocument().CreateRawElement(html_names::kSourceTag);
+  source2->setAttribute(html_names::kSrcAttr,
+                        AtomicString("http://example.com/matched.mp4"));
+  source2->setAttribute(html_names::kMediaAttr, AtomicString("all"));
+  Media()->AppendChild(source2);
+
+  String content_type;
+  KURL url = SelectNextSourceChild(&content_type, HTMLMediaElement::kDoNothing);
+  EXPECT_EQ(url.GetString(), "http://example.com/matched.mp4");
+}
+
+TEST_P(HTMLMediaElementTest, SourceWasAddedIgnoredWithSrcObject) {
+  MediaStreamComponentVector audio_components;
+  MediaStreamComponentVector video_components;
+  auto* descriptor = MakeGarbageCollected<MediaStreamDescriptor>(
+      audio_components, video_components);
+  Media()->SetSrcObjectVariant(descriptor);
+  EXPECT_TRUE(Media()->HasSrcObject());
+
+  // With srcObject set, appending a <source> child element must be ignored.
+  auto* source =
+      Media()->GetDocument().CreateRawElement(html_names::kSourceTag);
+  source->setAttribute(html_names::kSrcAttr,
+                       AtomicString("http://example.com/test.mp4"));
+  Media()->appendChild(source);
+
+  test::RunPendingTasks();
+
+  EXPECT_TRUE(Media()->HasSrcObject());
+}
+
+TEST_P(HTMLMediaElementTest, SourceWasAddedIgnoredWhenNetworkStateNotNoSource) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  test::RunPendingTasks();
+  ASSERT_TRUE(Media()->GetWebMediaPlayer());
+
+  SetReadyState(HTMLMediaElement::kHaveMetadata);
+  SetNetworkState(WebMediaPlayer::kNetworkStateDecodeError);
+  EXPECT_EQ(Media()->getNetworkState(), HTMLMediaElement::kNetworkIdle);
+
+  auto* source =
+      Media()->GetDocument().CreateRawElement(html_names::kSourceTag);
+  source->setAttribute(html_names::kSrcAttr,
+                       AtomicString("http://example.com/test.mp4"));
+  Media()->appendChild(source);
+
+  test::RunPendingTasks();
+
+  EXPECT_EQ(Media()->getNetworkState(), HTMLMediaElement::kNetworkIdle);
 }
 
 }  // namespace blink

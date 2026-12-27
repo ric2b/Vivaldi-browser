@@ -4,80 +4,90 @@
 
 #import "ios/chrome/browser/autofill/atmemory/coordinator/at_memory_mediator.h"
 
-#import "ios/chrome/browser/autofill/atmemory/coordinator/scoped_at_memory_search_provider_override.h"
+#import "base/check.h"
+#import "base/memory/raw_ptr.h"
+#import "components/autofill/core/browser/at_memory/at_memory_manager.h"
+#import "components/autofill/core/browser/form_structure.h"
+#import "components/autofill/core/browser/foundations/browser_autofill_manager.h"
+#import "components/autofill/core/browser/suggestions/suggestion.h"
 #import "ios/chrome/browser/autofill/atmemory/public/at_memory_commands.h"
-#import "ios/chrome/browser/autofill/atmemory/public/at_memory_search_provider.h"
-#import "ios/chrome/browser/autofill/atmemory/ui/at_memory_consumer.h"
 #import "ios/chrome/browser/autofill/manual_fill/public/manual_fill_content_injector.h"
-#import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 
-@interface AtMemoryMediator () {
-  // Current search text entered by the user.
-  NSString* _searchText;
-  // Current list of search result items retrieved from the search provider.
-  NSArray<AtMemorySearchResultItem*>* _searchResults;
-  // Search provider used to fetch search results and granular fill items.
-  id<AtMemorySearchProvider> _searchProvider;
+using autofill::AtMemoryManager;
+using autofill::BrowserAutofillManager;
+using autofill::FieldGlobalId;
+using autofill::FormGlobalId;
+using autofill::FormStructure;
+using autofill::IsAsync;
+using autofill::Suggestion;
+
+@implementation AtMemoryMediator {
+  // Manager for AtMemory operations.
+  raw_ptr<AtMemoryManager> _atMemoryManager;
+  // Manager for Browser Autofill operations.
+  raw_ptr<BrowserAutofillManager> _autofillManager;
+  // Injector for manual fill data.
+  __weak id<ManualFillContentInjector> _contentInjector;
+  // Field ID that initiated AtMemory.
+  FieldGlobalId _fieldId;
 }
-@end
 
-@implementation AtMemoryMediator
-
-- (instancetype)init {
+- (instancetype)initWithAtMemoryManager:(AtMemoryManager*)atMemoryManager
+                        autofillManager:(BrowserAutofillManager*)autofillManager
+                        contentInjector:
+                            (id<ManualFillContentInjector>)contentInjector
+                                fieldId:(FieldGlobalId)fieldId {
   self = [super init];
   if (self) {
-    _searchProvider = ScopedAtMemorySearchProviderOverride::Get();
+    CHECK(atMemoryManager);
+    CHECK(autofillManager);
+    _atMemoryManager = atMemoryManager;
+    _autofillManager = autofillManager;
+    _contentInjector = contentInjector;
+    _fieldId = fieldId;
   }
   return self;
 }
 
-- (void)setConsumer:(id<AtMemoryConsumer>)consumer {
-  _consumer = consumer;
+- (void)dealloc {
+  [self disconnect];
 }
 
-#pragma mark - AtMemoryViewControllerDelegate
-
-- (void)atMemoryViewController:(AtMemoryViewController*)viewController
-           didChangeSearchText:(NSString*)searchText {
-  _searchText = [searchText copy];
-  [self.consumer setSearchQuery:searchText];
+- (void)disconnect {
+  _atMemoryManager = nullptr;
+  _autofillManager = nullptr;
+  _contentInjector = nil;
 }
 
-- (void)atMemoryViewControllerDidTapSearch:
-    (AtMemoryViewController*)viewController {
-  [self.consumer setSearchLoading:YES];
+#pragma mark - AtMemoryFillCommands
 
-  __weak AtMemoryMediator* weakSelf = self;
-  NSTimeInterval delay = _searchProvider ? 0.05 : 5.0;
-  dispatch_after(
-      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-      dispatch_get_main_queue(), ^{
-        [weakSelf didFinishSearch];
-      });
+- (void)fillWithContent:(NSString*)content {
+  [_contentInjector userDidPickContent:content
+                         passwordField:NO
+                         requiresHTTPS:YES
+                       jumpToNextField:NO
+                            actionType:autofill::mojom::FieldActionType::
+                                           kReplaceSelectionForAtMemory];
+  [self.atMemoryHandler dismissAtMemory];
 }
 
-- (void)atMemoryViewController:(AtMemoryViewController*)viewController
-    didTapSearchResultInfoForItem:(AtMemorySearchResultItem*)item {
-  NSArray<AtMemoryGranularFillItem*>* granularItems =
-      _searchProvider ? [_searchProvider granularFillItemsForItem:item] : @[];
-  [self.consumer setGranularFillItems:granularItems];
-}
+- (void)fillWithSuggestion:(const Suggestion&)suggestion {
+  if (!_atMemoryManager || !_autofillManager) {
+    return;
+  }
 
-- (void)atMemoryViewController:(AtMemoryViewController*)viewController
-              didSelectContent:(NSString*)content {
-  [self.contentInjector userDidPickContent:content
-                             passwordField:NO
-                             requiresHTTPS:NO];
-  [viewController.atMemoryHandler dismissAtMemory];
-}
+  const FormStructure* form = _autofillManager->FindCachedFormById(_fieldId);
+  FormGlobalId formId = form ? form->global_id() : FormGlobalId();
 
-#pragma mark - Private
-
-- (void)didFinishSearch {
-  [self.consumer setSearchLoading:NO];
-  _searchResults = _searchProvider
-                       ? [_searchProvider searchResultsForText:_searchText]
-                       : @[];
+  IsAsync isAsync = _atMemoryManager->FillSearchResult(
+      /*bam=*/*_autofillManager,
+      /*form_id=*/formId,
+      /*field_id=*/_fieldId,
+      /*suggestion=*/suggestion,
+      /*metadata=*/{});
+  if (!isAsync.value()) {
+    [self.atMemoryHandler dismissAtMemory];
+  }
 }
 
 @end

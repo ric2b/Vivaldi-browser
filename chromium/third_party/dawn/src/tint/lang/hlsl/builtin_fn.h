@@ -86,6 +86,8 @@ enum class BuiltinFn : uint8_t {
     kMultiplyAccumulate,
     kGet,
     kSet,
+    kLength,
+    kCast,
     kLoad,
     kLoad2,
     kLoad3,

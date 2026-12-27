@@ -42,7 +42,8 @@ import org.mockito.junit.MockitoRule;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.BaseJUnit4ClassRunner;
 import org.chromium.base.test.util.Batch;
-import org.chromium.base.test.util.DisabledTest;
+import org.chromium.base.test.util.CriteriaHelper;
+import org.chromium.base.test.util.CriteriaNotSatisfiedException;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features;
 import org.chromium.base.ui.KeyboardUtils;
@@ -62,9 +63,11 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabRemover;
 import org.chromium.chrome.browser.toolbar.ToolbarManager;
 import org.chromium.components.browser_ui.widget.MenuOrKeyboardActionController;
+import org.chromium.components.policy.test.annotations.Policies;
 import org.chromium.content_public.browser.ContentFeatureList;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.WebContents;
+import org.chromium.ui.util.KeyEventUtils;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
@@ -81,7 +84,6 @@ import java.util.Set;
 public class KeyboardShortcutsTest {
 
     private static final int TAB_ID = 0;
-    private static final int TAB_ID_2 = 0;
     // Want this to be less than 8 so we can test that "go to tab" keyboard shortcut is not called.
     private static final int SMALL_NUMBER_OF_TABS = 7;
     // Want this to be greater than 10 so we can test "go to tab" keyboard shortcut.
@@ -229,6 +231,45 @@ public class KeyboardShortcutsTest {
 
     @Test
     @SmallTest
+    public void testCloseWindow() {
+        boolean isKeyEventHandled =
+                keyDown(
+                        KeyEvent.KEYCODE_W,
+                        (KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON),
+                        /* isCurrentTabVisible= */ true);
+
+        assertTrue("Expected key event to be handled", isKeyEventHandled);
+        verify(mMenuOrKeyboardActionController, times(1))
+                .onMenuOrKeyboardAction(/* id= */ eq(R.id.close_window), /* fromMenu= */ eq(false));
+    }
+
+    @Test
+    @SmallTest
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_KEYBOARD_SHORTCUT_OPEN_FILE)
+    public void testOpenFile() {
+        boolean isKeyEventHandled =
+                keyDown(KeyEvent.KEYCODE_O, KeyEvent.META_CTRL_ON, /* isCurrentTabVisible= */ true);
+
+        assertTrue("Expected key event to be handled", isKeyEventHandled);
+        verify(mMenuOrKeyboardActionController, times(1))
+                .onMenuOrKeyboardAction(/* id= */ eq(R.id.open_file_id), /* fromMenu= */ eq(false));
+    }
+
+    @Test
+    @SmallTest
+    @Features.EnableFeatures(ChromeFeatureList.ANDROID_KEYBOARD_SHORTCUT_OPEN_FILE)
+    @Policies.Add({@Policies.Item(key = "AllowFileSelectionDialogs", string = "false")})
+    public void testOpenFile_disallowedByPolicy() {
+        boolean isKeyEventHandled =
+                keyDown(KeyEvent.KEYCODE_O, KeyEvent.META_CTRL_ON, /* isCurrentTabVisible= */ true);
+
+        assertTrue("Expected key event to be handled", isKeyEventHandled);
+        verify(mMenuOrKeyboardActionController, times(1))
+                .onMenuOrKeyboardAction(/* id= */ eq(R.id.open_file_id), /* fromMenu= */ eq(false));
+    }
+
+    @Test
+    @SmallTest
     public void testCloseTab_singlePinnedTab_firstAttempt_tabShouldNotClose() {
         // Setup the first closure attempt of a pinned tab.
         setUpTabModelSelector(List.of(mTab));
@@ -248,12 +289,11 @@ public class KeyboardShortcutsTest {
 
         // Verify pinned tab is not closed and toast is shown.
         verify(mTabRemover, never()).closeTabs(any(), anyBoolean());
-        verify(mPinnedTabCloseManager).showToast(any());
+        verify(mPinnedTabCloseManager).showToast(any(), eq(1));
     }
 
     @Test
     @SmallTest
-    @DisabledTest(message = "Flaky - crbug.com/490369117")
     public void testCloseTab_singlePinnedTab_firstAttempt_timeout() {
         // Setup the first closure attempt of a pinned tab.
         setUpTabModelSelector(List.of(mTab));
@@ -273,11 +313,19 @@ public class KeyboardShortcutsTest {
 
         // Verify pinned tab is not closed and toast is shown.
         verify(mTabRemover, never()).closeTabs(any(), anyBoolean());
-        verify(mPinnedTabCloseManager).showToast(any());
+        verify(mPinnedTabCloseManager).showToast(any(), eq(1));
 
         // Verify pending state is cleared after ~4 seconds.
-        SystemClock.sleep(4000);
-        verify(mPinnedTabCloseManager).clearPendingState(mTabModelSelector);
+        CriteriaHelper.pollInstrumentationThread(
+                () -> {
+                    try {
+                        verify(mPinnedTabCloseManager).clearPendingState(mTabModelSelector);
+                    } catch (AssertionError e) {
+                        throw new CriteriaNotSatisfiedException(e);
+                    }
+                },
+                CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
     }
 
     @Test
@@ -324,8 +372,8 @@ public class KeyboardShortcutsTest {
 
     @Test
     @SmallTest
-    public void testCloseTab_pinnedTab_multiselect_tabShouldClose() {
-        // Setup multi-select closure attempt.
+    public void testCloseTab_mixedPinnedAndUnpinnedTabs_multiselect_tabShouldClose() {
+        // Setup multi-select closure attempt with mixed tabs (1 pinned, 1 unpinned).
         setUpTabModelSelector(List.of(mTab, mTab2));
         when(mTab.getIsPinned()).thenReturn(true);
         when(mTabModel.isTabMultiSelected(0)).thenReturn(true);
@@ -357,6 +405,52 @@ public class KeyboardShortcutsTest {
                                         .build()),
                         /* allowDialog= */ eq(true));
         verify(mPinnedTabCloseManager).clearPendingState(mTabModelSelector);
+    }
+
+    @Test
+    @SmallTest
+    public void testCloseTab_multiplePinnedTabs_multiselect_requiresConfirmation() {
+        // Setup multi-select closure attempt where ALL tabs are pinned.
+        setUpTabModelSelector(List.of(mTab, mTab2));
+        when(mTab.getIsPinned()).thenReturn(true);
+        when(mTab2.getIsPinned()).thenReturn(true);
+        when(mTabModel.isTabMultiSelected(0)).thenReturn(true);
+        when(mTabModel.isTabMultiSelected(1)).thenReturn(true);
+        when(mTabModel.getOrderedMultiSelectedTabs()).thenReturn(List.of(mTab, mTab2));
+
+        // First Ctrl+W attempt should show plural toast and not close tabs.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    boolean isKeyEventHandled =
+                            keyDown(
+                                    KeyEvent.KEYCODE_W,
+                                    KeyEvent.META_CTRL_ON,
+                                    /* isCurrentTabVisible= */ true);
+                    assertTrue("Expected key event to be handled", isKeyEventHandled);
+                });
+
+        verify(mTabRemover, never()).closeTabs(any(), anyBoolean());
+        verify(mPinnedTabCloseManager).showToast(any(), eq(2));
+
+        // Second Ctrl+W attempt should close tabs.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    boolean isKeyEventHandled =
+                            keyDown(
+                                    KeyEvent.KEYCODE_W,
+                                    KeyEvent.META_CTRL_ON,
+                                    /* isCurrentTabVisible= */ true);
+                    assertTrue("Expected key event to be handled", isKeyEventHandled);
+                });
+
+        verify(mTabRemover)
+                .closeTabs(
+                        eq(
+                                TabClosureParams.closeTabs(List.of(mTab, mTab2))
+                                        .allowUndo(false)
+                                        .tabClosingSource(TabClosingSource.KEYBOARD_SHORTCUT)
+                                        .build()),
+                        /* allowDialog= */ eq(true));
     }
 
     // Bookmarks shortcuts
@@ -573,17 +667,26 @@ public class KeyboardShortcutsTest {
 
     @Test
     @SmallTest
-    public void testTabSearch() {
-        assertTrue(
-                keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, true));
+    public void testFocusSwitch_Reverse() {
+        assertTrue(dispatchKeyEvent(KeyEvent.KEYCODE_F6, KeyEvent.META_SHIFT_ON));
         verify(mMenuOrKeyboardActionController, times(1))
-                .onMenuOrKeyboardAction(/* id= */ eq(R.id.tab_search), /* fromMenu= */ eq(false));
+                .onMenuOrKeyboardAction(
+                        /* id= */ eq(R.id.switch_keyboard_focus_row_reverse),
+                        /* fromMenu= */ eq(false));
     }
 
     @Test
     @SmallTest
     @Features.DisableFeatures({ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP})
     public void testTabSearchSideUI_disabled() {
+        // Primary shortcut: Ctrl+Shift+A
+        assertTrue(
+                keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, true));
+        verify(mMenuOrKeyboardActionController, times(1))
+                .onMenuOrKeyboardAction(/* id= */ eq(R.id.tab_search), /* fromMenu= */ eq(false));
+
+        // Alternate shortcut: Alt+Shift+A
+        clearInvocations(mMenuOrKeyboardActionController);
         assertTrue(
                 keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON, true));
         verify(mMenuOrKeyboardActionController, times(1))
@@ -594,11 +697,38 @@ public class KeyboardShortcutsTest {
     @SmallTest
     @Features.EnableFeatures({ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP})
     public void testTabSearchSideUI_enabled() {
+        // Primary shortcut: Ctrl+Shift+A
+        assertTrue(
+                keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, true));
+        verify(mMenuOrKeyboardActionController, times(1))
+                .onMenuOrKeyboardAction(
+                        /* id= */ eq(R.id.tab_search_side_ui), /* fromMenu= */ eq(false));
+
+        // Alternate shortcut: Alt+Shift+A
+        clearInvocations(mMenuOrKeyboardActionController);
         assertTrue(
                 keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON, true));
         verify(mMenuOrKeyboardActionController, times(1))
                 .onMenuOrKeyboardAction(
                         /* id= */ eq(R.id.tab_search_side_ui), /* fromMenu= */ eq(false));
+    }
+
+    @Test
+    @SmallTest
+    public void testMoveToNextTab() {
+        assertTrue(dispatchKeyEvent(KeyEvent.KEYCODE_TAB, KeyEvent.META_CTRL_ON));
+        verify(mMenuOrKeyboardActionController, times(1))
+                .onMenuOrKeyboardAction(eq(R.id.select_next_tab), eq(false));
+    }
+
+    @Test
+    @SmallTest
+    public void testMoveToPreviousTab() {
+        assertTrue(
+                dispatchKeyEvent(
+                        KeyEvent.KEYCODE_TAB, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON));
+        verify(mMenuOrKeyboardActionController, times(1))
+                .onMenuOrKeyboardAction(eq(R.id.select_previous_tab), eq(false));
     }
 
     @Test
@@ -634,15 +764,21 @@ public class KeyboardShortcutsTest {
                 .onMenuOrKeyboardAction(eq(R.id.toggle_caret_browsing), eq(false));
     }
 
-    /** Test that pressing F1 triggers the help action. */
+    /** Tests that pressing F1 from an alphabetic keyboard triggers the help action. */
     @Test
     @SmallTest
     public void testOpenHelp() {
-        // Ensure we handle F1 key
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(true);
         assertTrue(keyDown(KeyEvent.KEYCODE_F1, 0, true));
-
-        // Ensure we trigger the help action
         verify(mMenuOrKeyboardActionController).onMenuOrKeyboardAction(eq(R.id.help_id), eq(false));
+    }
+
+    /** Tests that pressing F1 is ignored when it does not come from an alphabetic keyboard. */
+    @Test
+    @SmallTest
+    public void testOpenHelp_nonAlphabeticKeyboard() {
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(false);
+        assertFalse(dispatchKeyEvent(KeyEvent.KEYCODE_F1, 0));
     }
 
     @Test

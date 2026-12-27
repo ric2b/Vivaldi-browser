@@ -85,7 +85,7 @@ public class LayoutManagerChromePhone extends LayoutManagerChrome {
      *     to create overviewLayout if it has value, otherwise will use the accessibility overview
      *     layout.
      * @param tabModelSelectorSupplier Supplier for an interface to talk to the Tab Model Selector.
-     * @param tabContentManagerSupplier Supplier of the {@link TabContentManager} instance.
+     * @param tabContentManagerSupplier Supplier of the manager providing tab thumbnail snapshots.
      * @param toolbarThemeColorProvider {@link ThemeColorProvider} for the toolbar.
      * @param hubLayoutDependencyHolder The dependency holder for creating {@link HubLayout}.
      * @param compositorViewHolderSupplier Supplier of the {@link CompositorViewHolder} instance.
@@ -169,6 +169,7 @@ public class LayoutManagerChromePhone extends LayoutManagerChrome {
                             windowAndroid,
                             toolbarManager,
                             desktopWindowStateManager,
+                            /* multiWindowModeStateDispatcher= */ null,
                             actionConfirmationManager,
                             dataSharingTabManager,
                             bottomSheetController,
@@ -333,5 +334,12 @@ public class LayoutManagerChromePhone extends LayoutManagerChrome {
     public StripLayoutHelperManager getStripLayoutHelperManager() {
         // We always return our main strip here.
         return mTabStrips.get(0);
+    }
+
+    /** Vivaldi VAB-13225 */
+    @Override
+    public NonNullObservableSupplier<Boolean> getLayoutNeedOffsetTagSupplier() {
+        // We always return our main strip offset tag supplier.
+        return mTabStrips.get(0).getLayoutNeedOffsetTagSupplier();
     }
 }

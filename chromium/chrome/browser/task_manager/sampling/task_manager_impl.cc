@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,7 +16,6 @@
 
 #include "base/byte_size.h"
 #include "base/command_line.h"
-#include "base/containers/adapters.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/notimplemented.h"
@@ -31,6 +31,7 @@
 #include "chrome/browser/task_manager/providers/web_contents/web_contents_task_provider.h"
 #include "chrome/browser/task_manager/providers/worker_task_provider.h"
 #include "chrome/browser/task_manager/sampling/shared_sampler.h"
+#include "components/sessions/core/session_id.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_host.h"
 #include "content/public/browser/gpu_data_manager.h"
@@ -255,6 +256,10 @@ const gfx::ImageSkia& TaskManagerImpl::GetIcon(TaskId task_id) const {
   return GetTaskByTaskId(task_id)->icon();
 }
 
+bool TaskManagerImpl::ShouldThemifyIcon(TaskId task_id) const {
+  return GetTaskByTaskId(task_id)->should_themify_icon();
+}
+
 const base::ProcessHandle& TaskManagerImpl::GetProcessHandle(
     TaskId task_id) const {
   return GetTaskGroupByTaskId(task_id)->process_handle();
@@ -282,7 +287,8 @@ SessionID TaskManagerImpl::GetTabId(TaskId task_id) const {
   return GetTaskByTaskId(task_id)->GetTabId();
 }
 
-int TaskManagerImpl::GetChildProcessUniqueId(TaskId task_id) const {
+content::ChildProcessId TaskManagerImpl::GetChildProcessUniqueId(
+    TaskId task_id) const {
   return GetTaskByTaskId(task_id)->GetChildProcessUniqueID();
 }
 
@@ -317,8 +323,31 @@ bool TaskManagerImpl::GetV8Memory(TaskId task_id,
   const Task* task = GetTaskByTaskId(task_id);
   const std::optional<base::ByteSize> allocated_memory =
       task->GetV8MemoryAllocated();
+  if (!allocated_memory.has_value()) {
+    return false;
+  }
   const std::optional<base::ByteSize> used_memory = task->GetV8MemoryUsed();
-  if (!allocated_memory.has_value() || !used_memory.has_value()) {
+  if (!used_memory.has_value()) {
+    return false;
+  }
+
+  *allocated = allocated_memory.value();
+  *used = used_memory.value();
+
+  return true;
+}
+
+bool TaskManagerImpl::GetCppGCMemory(TaskId task_id,
+                                     base::ByteSize* allocated,
+                                     base::ByteSize* used) const {
+  const Task* task = GetTaskByTaskId(task_id);
+  const std::optional<base::ByteSize> allocated_memory =
+      task->GetCppGCMemoryAllocated();
+  if (!allocated_memory.has_value()) {
+    return false;
+  }
+  const std::optional<base::ByteSize> used_memory = task->GetCppGCMemoryUsed();
+  if (!used_memory.has_value()) {
     return false;
   }
 
@@ -448,7 +477,7 @@ const TaskIdList& TaskManagerImpl::GetTaskIdsList() const {
       // Find the children of the tasks we just added, and push them into
       // |tasks_to_visit|, so that we visit them soon. Work in reverse order,
       // so that we visit them in forward order.
-      for (Task* parent : base::Reversed(current_group_tasks)) {
+      for (Task* parent : std::views::reverse(current_group_tasks)) {
         auto children_of_parent = children.find(parent);
         if (children_of_parent != children.end()) {
           // Sort children[parent], and then append in reversed order.
@@ -614,7 +643,7 @@ void TaskManagerImpl::OnReceivedMemoryDump(
       if (it == task_groups_by_proc_id_.end()) {
         continue;
       }
-      it->second->set_footprint(base::KiBU(pmd.os_dump().private_footprint_kb));
+      it->second->set_footprint(base::KiB(pmd.os_dump().private_footprint_kb));
     }
   }
 

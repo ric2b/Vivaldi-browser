@@ -5,10 +5,8 @@
 #import "ios/chrome/browser/authentication/fullscreen_signin_screen/coordinator/fullscreen_signin_screen_coordinator.h"
 
 #import "base/apple/foundation_util.h"
-#import "base/feature_list.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/strings/sys_string_conversions.h"
-#import "components/signin/public/base/signin_switches.h"
 #import "ios/chrome/browser/authentication/fullscreen_signin_screen/coordinator/fullscreen_signin_screen_mediator.h"
 #import "ios/chrome/browser/authentication/fullscreen_signin_screen/coordinator/fullscreen_signin_screen_mediator_delegate.h"
 #import "ios/chrome/browser/authentication/fullscreen_signin_screen/ui/fullscreen_signin_screen_consumer.h"
@@ -100,8 +98,7 @@
   self = [super initWithBaseViewController:navigationController
                                    browser:browser];
   if (self) {
-    CHECK_EQ(browser->type(), Browser::Type::kRegular,
-             base::NotFatalUntil::M145);
+    CHECK_EQ(browser->type(), Browser::Type::kRegular);
     CHECK(changeProfileContinuationProvider);
     _baseNavigationController = navigationController;
     _delegate = delegate;
@@ -169,24 +166,21 @@
   BOOL animated = self.baseNavigationController.topViewController != nil;
   [self.baseNavigationController setViewControllers:@[ self.viewController ]
                                            animated:animated];
-  if (base::FeatureList::IsEnabled(switches::kBuildExternalPrivacyContext)) {
-    GetApplicationContext()
-        ->GetSystemIdentityManager()
-        ->RegisterExternalPrivacyContextProvider(self);
-    [self.browser->GetSceneState() addObserver:self];
-  }
+  GetApplicationContext()
+      ->GetSystemIdentityManager()
+      ->RegisterExternalPrivacyContextProvider(self);
+  [self.browser->GetSceneState() addObserver:self];
 }
 
 - (void)stop {
-  if (base::FeatureList::IsEnabled(switches::kBuildExternalPrivacyContext)) {
-    GetApplicationContext()
-        ->GetSystemIdentityManager()
-        ->UnregisterExternalPrivacyContextProvider(self);
-    [self.browser->GetSceneState() removeObserver:self];
-  }
+  GetApplicationContext()
+      ->GetSystemIdentityManager()
+      ->UnregisterExternalPrivacyContextProvider(self);
+  [self.browser->GetSceneState() removeObserver:self];
   [self stopAddAccountCoordinator];
   [self stopIdentityChooserCoordinator];
   self.delegate = nil;
+  self.viewController.delegate = nil;
   self.viewController = nil;
   [self.mediator disconnect];
   self.mediator = nil;
@@ -309,7 +303,7 @@
 
 // Shows the UMA dialog so the user can manage metric reporting.
 - (void)showUMADialog {
-  CHECK(!self.UMACoordinator, base::NotFatalUntil::M144);
+  CHECK(!self.UMACoordinator);
   self.UMACoordinator = [[UMACoordinator alloc]
       initWithBaseViewController:self.viewController
                          browser:self.browser
@@ -319,7 +313,7 @@
 }
 
 - (void)showTOSPage {
-  CHECK(!self.TOSCoordinator, base::NotFatalUntil::M144);
+  CHECK(!self.TOSCoordinator);
   self.mediator.TOSLinkWasTapped = YES;
   self.TOSCoordinator =
       [[TOSCoordinator alloc] initWithBaseViewController:self.viewController
@@ -332,13 +326,13 @@
 
 - (void)fullscreenSigninScreenMediatorDidFinishSignin:
     (FullscreenSigninScreenMediator*)mediator {
-  CHECK_EQ(mediator, self.mediator, base::NotFatalUntil::M140);
+  CHECK_EQ(mediator, self.mediator);
   [self finishPresentingWithSignIn:YES];
 }
 
 - (void)fullscreenSigninScreenMediatorWantsToBeDismissed:
     (FullscreenSigninScreenMediator*)mediator {
-  CHECK_EQ(mediator, self.mediator, base::NotFatalUntil::M141);
+  CHECK_EQ(mediator, self.mediator);
   [self finishPresentingWithSignIn:NO];
 }
 
@@ -426,7 +420,7 @@
 #pragma mark - TOSCoordinatorDelegate
 
 - (void)TOSCoordinatorWantsToBeStopped:(TOSCoordinator*)coordinator {
-  CHECK_EQ(self.TOSCoordinator, coordinator, base::NotFatalUntil::M144);
+  CHECK_EQ(self.TOSCoordinator, coordinator);
   [self.TOSCoordinator stop];
   self.TOSCoordinator.delegate = nil;
   self.TOSCoordinator = nil;
@@ -464,8 +458,7 @@
 #pragma mark - Private
 
 - (void)notifyProviderReadyIfUIAvailable {
-  if (base::FeatureList::IsEnabled(switches::kBuildExternalPrivacyContext) &&
-      [self isUIAvailableToShowIOSPrompt]) {
+  if ([self isUIAvailableToShowIOSPrompt]) {
     GetApplicationContext()
         ->GetSystemIdentityManager()
         ->ExternalPrivacyContextProviderReady(self);

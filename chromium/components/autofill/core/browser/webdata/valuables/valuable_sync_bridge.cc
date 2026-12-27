@@ -4,6 +4,7 @@
 
 #include "components/autofill/core/browser/webdata/valuables/valuable_sync_bridge.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -17,20 +18,28 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
 #include "base/sequence_checker.h"
+#include "base/strings/strcat.h"
 #include "build/build_config.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type_names.h"
 #include "components/autofill/core/browser/data_model/valuables/loyalty_card.h"
 #include "components/autofill/core/browser/data_model/valuables/valuable_types.h"
+#include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_import_util.h"
+#include "components/autofill/core/browser/integrators/autofill_ai/metrics/autofill_ai_metrics.h"
 #include "components/autofill/core/browser/webdata/autofill_ai/entity_sync_util.h"
 #include "components/autofill/core/browser/webdata/autofill_change.h"
 #include "components/autofill/core/browser/webdata/autofill_sync_metadata_table.h"
 #include "components/autofill/core/browser/webdata/autofill_webdata_service.h"
+#include "components/autofill/core/browser/webdata/payments/payments_autofill_table.h"
+#include "components/autofill/core/browser/webdata/payments/payments_sync_bridge_util.h"
 #include "components/autofill/core/browser/webdata/valuables/valuables_sync_util.h"
 #include "components/autofill/core/browser/webdata/valuables/valuables_table.h"
 #include "components/autofill/core/common/autofill_features.h"
+#include "components/autofill/core/common/autofill_payments_features.h"
+#include "components/autofill/core/common/dense_set.h"
 #include "components/sync/base/data_type.h"
 #include "components/sync/base/features.h"
 #include "components/sync/model/client_tag_based_data_type_processor.h"
@@ -59,16 +68,6 @@ using ValuableDatabaseOperationResult =
 // The address of this variable is used as the user data key.
 static const int kAutofillValuableSyncBridgeUserDataKey = 0;
 
-template <class Item>
-bool AreAnyItemsDifferent(const std::vector<Item>& old_data,
-                          const std::vector<Item>& new_data) {
-  if (old_data.size() != new_data.size()) {
-    return true;
-  }
-
-  return base::MakeFlatSet<Item>(old_data) != base::MakeFlatSet<Item>(new_data);
-}
-
 constexpr bool IsLoyaltyCardSyncEnabled() {
 #if BUILDFLAG(IS_IOS)
   return false;
@@ -94,6 +93,46 @@ bool AreAutofillLoyaltyCardSpecificsValid(
          HasEmptyOrValidProgramLogo(specifics);
 }
 
+// Tests if the valuable `specifics` are valid and can be converted into an
+// AutofillOfferData instance using `CreateOfferDataFromValuableSpecifics()`.
+bool AreAutofillOfferSpecificsValid(
+    const sync_pb::AutofillValuableSpecifics& specifics) {
+  CHECK(specifics.has_offer());
+  const sync_pb::Offer& offer = specifics.offer();
+  const bool has_valid_issuer_domains =
+      !offer.issuer_domains().empty() &&
+      std::ranges::all_of(offer.issuer_domains(),
+                          [](const std::string& domain) {
+                            return !domain.empty() && GURL(domain).is_valid();
+                          });
+  return !specifics.id().empty() && !offer.offer_code().empty() &&
+         !offer.description().empty() && !offer.offer_short_title().empty() &&
+         offer.expiration_time_unix_epoch_micros() > 0 &&
+         GURL(specifics.pass_view_url()).is_valid() && has_valid_issuer_domains;
+}
+
+// Tests whether the `EntityInstance` represented by the `specifics` meets the
+// AutofillAi import constraints.
+bool AreAutofillAiSpecificsValid(
+    const sync_pb::AutofillValuableSpecifics& specifics) {
+  if (!base::FeatureList::IsEnabled(
+          features::kAutofillAiImportConstraintsForSync)) {
+    return true;
+  }
+  std::optional<EntityInstance> entity =
+      CreateEntityInstanceFromSpecifics(specifics);
+  if (!entity) {
+    return false;
+  }
+  const bool meets_import_constraints = AttributesMeetImportConstraints(
+      entity->type(), DenseSet(entity->attributes(), &AttributeInstance::type));
+  base::UmaHistogramBoolean(
+      base::StrCat({"Autofill.Ai.ImportConstraintsMet.WalletSync.",
+                    EntityTypeToMetricsString(entity->type())}),
+      meets_import_constraints);
+  return meets_import_constraints;
+}
+
 bool IsSyncWalletFlightReservationsEnabled() {
   return base::FeatureList::IsEnabled(syncer::kSyncWalletFlightReservations);
 }
@@ -115,20 +154,39 @@ bool IsSyncWalletPrivatePassesEnabled() {
   return base::FeatureList::IsEnabled(features::kAutofillAiWalletPrivatePasses);
 }
 
+bool IsSyncWalletShoppingEnabled() {
+  return base::FeatureList::IsEnabled(features::kAutofillAiWalletShopping);
+}
+
+bool IsSyncWalletDirectOffersEnabled(std::string_view app_locale) {
+  return (app_locale == "en-US" || app_locale == "en-CA" ||
+          app_locale == "en-GB") &&
+         base::FeatureList::IsEnabled(
+             features::kAutofillEnableWalletDirectOffers);
+}
+
 // Returns if the entity `change` should be uploaded to AUTOFILL_VALUABLE.
 bool ShouldUploadEntityChange(const EntityInstanceChange& change) {
-  switch (change.data_model().record_type()) {
-    case EntityInstance::RecordType::kLocal:
-      // Local entities are not uploaded as AUTOFILL_VALUABLE.
-      return false;
-    case EntityInstance::RecordType::kServerWallet:
-      // Only public passes are uploaded. For private passes, the
-      // AUTOFILL_VALUABLE sync bridge is read-only.
-      return GetWalletPassType(change.data_model().type(),
-                               EntityInstance::RecordType::kServerWallet) ==
-             EntityInstance::WalletPassType::kPublic;
-    case EntityInstance::RecordType::kPersonalContext:
-      // Personal context entities are not uploaded as AUTOFILL_VALUABLE.
+  // AUTOFILL_VALUABLE is only used to sync kServerWallet entities.
+  if (change.data_model().record_type() !=
+      EntityInstance::RecordType::kServerWallet) {
+    return false;
+  }
+  switch (change.data_model().type().name()) {
+    // Vehicle info is read and written through AUTOFILL_VALUABLE.
+    case EntityTypeName::kVehicle:
+      return true;
+    // Flights and shopping types are read-only (except for metadata sync).
+    case EntityTypeName::kFlightReservation:
+    case EntityTypeName::kOrder:
+    case EntityTypeName::kShipment:
+    // AUTOFILL_VALUABLE is read-only for private passes. Saves go directly
+    // through the Wallet API.
+    case EntityTypeName::kPassport:
+    case EntityTypeName::kDriversLicense:
+    case EntityTypeName::kNationalIdCard:
+    case EntityTypeName::kKnownTravelerNumber:
+    case EntityTypeName::kRedressNumber:
       return false;
   }
   NOTREACHED();
@@ -169,7 +227,7 @@ bool IsPassTypeEnabled(EntityTypeName entity_name) {
       return IsSyncWalletPrivatePassesEnabled();
     case EntityTypeName::kOrder:
     case EntityTypeName::kShipment:
-      return false;
+      return IsSyncWalletShoppingEnabled();
   }
 }
 
@@ -194,11 +252,14 @@ LoyaltyCard CreateLoyaltyCardFromSpecificsAndLoadMetadata(
 
 ValuableSyncBridge::ValuableSyncBridge(
     std::unique_ptr<syncer::DataTypeLocalChangeProcessor> change_processor,
+    const std::string& app_locale,
     AutofillWebDataBackend* backend)
     : DataTypeSyncBridge(std::move(change_processor)),
+      app_locale_(app_locale),
       web_data_backend_(backend) {
   if (!web_data_backend_ || !web_data_backend_->GetDatabase() ||
-      !GetValuablesTable()) {
+      !GetValuablesTable() || !GetEntityTable() ||
+      !GetPaymentsAutofillTable()) {
     DataTypeSyncBridge::change_processor()->ReportError(
         {FROM_HERE,
          syncer::ModelError::Type::kAutofillValuableFailedToLoadDatabase});
@@ -206,8 +267,7 @@ ValuableSyncBridge::ValuableSyncBridge(
   }
 
   if (IsSyncWalletFlightReservationsEnabled() ||
-      IsSyncWalletVehicleRegistrationsEnabled() ||
-      IsSyncWalletPrivatePassesEnabled()) {
+      IsSyncWalletVehicleRegistrationsEnabled()) {
     scoped_observation_.Observe(web_data_backend_.get());
   }
 
@@ -218,6 +278,7 @@ ValuableSyncBridge::~ValuableSyncBridge() = default;
 
 // static
 void ValuableSyncBridge::CreateForWebDataServiceAndBackend(
+    const std::string& app_locale,
     AutofillWebDataBackend* web_data_backend,
     AutofillWebDataService* web_data_service) {
   web_data_service->GetDBUserData().SetUserData(
@@ -226,7 +287,7 @@ void ValuableSyncBridge::CreateForWebDataServiceAndBackend(
           std::make_unique<syncer::ClientTagBasedDataTypeProcessor>(
               syncer::AUTOFILL_VALUABLE,
               /*dump_stack=*/base::DoNothing()),
-          web_data_backend));
+          app_locale, web_data_backend));
 }
 
 // static
@@ -284,32 +345,41 @@ ValuableDatabaseOperationResult ValuableSyncBridge::HandleDeleteRequest(
     return ValuableDatabaseOperationResult::kDataChanged;
   }
 
-  if (!IsSyncWalletFlightReservationsEnabled() &&
-      !IsSyncWalletVehicleRegistrationsEnabled() &&
-      !IsSyncWalletPrivatePassesEnabled()) {
-    return ValuableDatabaseOperationResult::kNoChange;
-  }
-  EntityInstance::EntityId entity_id(storage_key);
-  if (GetEntityTable()->EntityInstanceExists(entity_id)) {
-    // Requesting the associated metadata before the entity removed.
-    std::optional<EntityInstance::EntityMetadata> metadata =
-        GetEntityTable()->GetEntityMetadata(entity_id);
-    if (!GetEntityTable()->RemoveEntityInstance(entity_id)) {
-      return ValuableDatabaseOperationResult::kDatabaseError;
-    }
+  if (IsSyncWalletFlightReservationsEnabled() ||
+      IsSyncWalletVehicleRegistrationsEnabled() ||
+      IsSyncWalletPrivatePassesEnabled() || IsSyncWalletShoppingEnabled()) {
+    EntityInstance::EntityId entity_id(storage_key);
+    if (GetEntityTable()->EntityInstanceExists(entity_id)) {
+      // Requesting the associated metadata before the entity removed.
+      std::optional<EntityInstance::EntityMetadata> metadata =
+          GetEntityTable()->GetEntityMetadata(entity_id);
+      if (!GetEntityTable()->RemoveEntityInstance(entity_id)) {
+        return ValuableDatabaseOperationResult::kDatabaseError;
+      }
 
-    // Server entities can not be removed directly by the user in the client.
-    // They are only removed via a ACTION_DELETE directive received through the
-    // valuables bridge. When the bridge removes an entity instance and its
-    // associated metadata directly from the local table, server metadata
-    // observers (e.g. ValuableMetadataSyncBridge) must be manually notified of
-    // the deletion so it can be committed to the server.
-    if (IsSyncAutofillValuableMetadataEnabled() && metadata) {
-      web_data_backend_->NotifyOnServerEntityMetadataChanged(
-          EntityInstanceMetadataChange(EntityInstanceMetadataChange::REMOVE,
-                                       entity_id, std::move(*metadata)));
+      // Server entities can not be removed directly by the user in the client.
+      // They are only removed via a ACTION_DELETE directive received through
+      // the valuables bridge. When the bridge removes an entity instance and
+      // its associated metadata directly from the local table, server metadata
+      // observers (e.g. ValuableMetadataSyncBridge) must be manually notified
+      // of the deletion so it can be committed to the server.
+      if (IsSyncAutofillValuableMetadataEnabled() && metadata) {
+        web_data_backend_->NotifyOnServerEntityMetadataChanged(
+            EntityInstanceMetadataChange(EntityInstanceMetadataChange::REMOVE,
+                                         entity_id, std::move(*metadata)));
+      }
+      return ValuableDatabaseOperationResult::kDataChanged;
     }
-    return ValuableDatabaseOperationResult::kDataChanged;
+  }
+
+  if (IsSyncWalletDirectOffersEnabled(app_locale_)) {
+    PaymentsAutofillTable* payments_table = GetPaymentsAutofillTable();
+    if (payments_table->AutofillOfferExists(storage_key)) {
+      if (!payments_table->RemoveAutofillOffer(storage_key)) {
+        return ValuableDatabaseOperationResult::kDatabaseError;
+      }
+      return ValuableDatabaseOperationResult::kDataChanged;
+    }
   }
 
   return ValuableDatabaseOperationResult::kNoChange;
@@ -368,9 +438,8 @@ ValuableSyncBridge::ApplyIncrementalSyncChanges(
           case sync_pb::AutofillValuableSpecifics::kNationalIdCard:
           case sync_pb::AutofillValuableSpecifics::kRedressNumber:
           case sync_pb::AutofillValuableSpecifics::kKnownTravelerNumber:
-          case sync_pb::AutofillValuableSpecifics::kEventTicket:
-          case sync_pb::AutofillValuableSpecifics::kTransitPass:
-          case sync_pb::AutofillValuableSpecifics::kOffer:
+          case sync_pb::AutofillValuableSpecifics::kOrder:
+          case sync_pb::AutofillValuableSpecifics::kShipment:
             if (std::optional<EntityInstance> entity =
                     CreateEntityInstanceFromSpecificsAndLoadMetadata(
                         specifics, *GetEntityTable())) {
@@ -380,6 +449,18 @@ ValuableSyncBridge::ApplyIncrementalSyncChanges(
               }
             }
             break;
+          case sync_pb::AutofillValuableSpecifics::kOffer: {
+            if (!GetPaymentsAutofillTable()->AddOrUpdateAutofillOffer(
+                    CreateOfferDataFromValuableSpecifics(specifics))) {
+              db_operation_result =
+                  ValuableDatabaseOperationResult::kDatabaseError;
+            }
+            break;
+          }
+          // Event ticket and transit pass are not supported by Chrome.
+          case sync_pb::AutofillValuableSpecifics::kEventTicket:
+          case sync_pb::AutofillValuableSpecifics::kTransitPass:
+          // Ignore new entry types that the client doesn't know about.
           case sync_pb::AutofillValuableSpecifics::VALUABLE_DATA_NOT_SET:
             break;
         }
@@ -390,7 +471,6 @@ ValuableSyncBridge::ApplyIncrementalSyncChanges(
             ValuableDatabaseOperationResult::kDatabaseError) {
           db_operation_result = ValuableDatabaseOperationResult::kDatabaseError;
         }
-
         break;
     }
   }
@@ -434,6 +514,9 @@ std::unique_ptr<syncer::MutableDataBatch> ValuableSyncBridge::GetData() {
     }
   }
 
+  // TODO(crbug.com/546252995): Add the offers from `PaymentsAutofillTable`.
+  // Without them, offers don't show up in chrome://sync-internals, which reads
+  // this batch through `GetAllDataForDebugging()`.
   return batch;
 }
 
@@ -482,20 +565,29 @@ bool ValuableSyncBridge::IsEntityDataValid(
       return IsLoyaltyCardSyncEnabled() &&
              AreAutofillLoyaltyCardSpecificsValid(autofill_valuable);
     case sync_pb::AutofillValuableSpecifics::kFlightReservation:
-      return IsSyncWalletFlightReservationsEnabled();
+      return IsSyncWalletFlightReservationsEnabled() &&
+             AreAutofillAiSpecificsValid(autofill_valuable);
     case sync_pb::AutofillValuableSpecifics::kVehicleRegistration:
-      return IsSyncWalletVehicleRegistrationsEnabled();
+      return IsSyncWalletVehicleRegistrationsEnabled() &&
+             AreAutofillAiSpecificsValid(autofill_valuable);
     case sync_pb::AutofillValuableSpecifics::kPassport:
     case sync_pb::AutofillValuableSpecifics::kDriverLicense:
     case sync_pb::AutofillValuableSpecifics::kNationalIdCard:
     case sync_pb::AutofillValuableSpecifics::kRedressNumber:
     case sync_pb::AutofillValuableSpecifics::kKnownTravelerNumber:
-      return IsSyncWalletPrivatePassesEnabled();
+      return IsSyncWalletPrivatePassesEnabled() &&
+             AreAutofillAiSpecificsValid(autofill_valuable);
+    case sync_pb::AutofillValuableSpecifics::kOrder:
+    case sync_pb::AutofillValuableSpecifics::kShipment:
+      return IsSyncWalletShoppingEnabled() &&
+             AreAutofillAiSpecificsValid(autofill_valuable);
+    case sync_pb::AutofillValuableSpecifics::kOffer:
+      return IsSyncWalletDirectOffersEnabled(app_locale_) &&
+             AreAutofillOfferSpecificsValid(autofill_valuable);
     case sync_pb::AutofillValuableSpecifics::kEventTicket:
     case sync_pb::AutofillValuableSpecifics::kTransitPass:
-    case sync_pb::AutofillValuableSpecifics::kOffer:
+    // Ignore new entry types that the client doesn't know about.
     case sync_pb::AutofillValuableSpecifics::VALUABLE_DATA_NOT_SET:
-      // Ignore new entry types that the client doesn't know about.
       return false;
   }
 }
@@ -622,6 +714,21 @@ ValuableDatabaseOperationResult ValuableSyncBridge::SetEntities(
                  : ValuableDatabaseOperationResult::kDatabaseError;
 }
 
+ValuableDatabaseOperationResult ValuableSyncBridge::SetWalletDirectOffers(
+    std::vector<AutofillOfferData> wallet_direct_offers) {
+  PaymentsAutofillTable* table = GetPaymentsAutofillTable();
+
+  std::vector<std::unique_ptr<AutofillOfferData>> existing_offers;
+  table->GetAutofillOffers(&existing_offers);
+
+  if (!AreAnyItemsDifferent(existing_offers, wallet_direct_offers)) {
+    return ValuableDatabaseOperationResult::kNoChange;
+  }
+
+  table->SetAutofillOffers(wallet_direct_offers);
+  return ValuableDatabaseOperationResult::kDataChanged;
+}
+
 std::optional<syncer::ModelError> ValuableSyncBridge::SetSyncData(
     const syncer::EntityChangeList& entity_data) {
   std::unique_ptr<sql::Transaction> transaction =
@@ -629,6 +736,7 @@ std::optional<syncer::ModelError> ValuableSyncBridge::SetSyncData(
 
   std::vector<LoyaltyCard> loyalty_cards;
   std::vector<EntityInstance> entities;
+  std::vector<AutofillOfferData> wallet_direct_offers;
   for (const std::unique_ptr<syncer::EntityChange>& change : entity_data) {
     switch (change->type()) {
       case syncer::EntityChange::ACTION_ADD: {
@@ -652,17 +760,24 @@ std::optional<syncer::ModelError> ValuableSyncBridge::SetSyncData(
           case sync_pb::AutofillValuableSpecifics::kNationalIdCard:
           case sync_pb::AutofillValuableSpecifics::kRedressNumber:
           case sync_pb::AutofillValuableSpecifics::kKnownTravelerNumber:
+          case sync_pb::AutofillValuableSpecifics::kOrder:
+          case sync_pb::AutofillValuableSpecifics::kShipment:
             if (std::optional<EntityInstance> entity =
                     CreateEntityInstanceFromSpecificsAndLoadMetadata(
                         autofill_valuable, *GetEntityTable())) {
               entities.push_back(std::move(*entity));
             }
             break;
+          case sync_pb::AutofillValuableSpecifics::kOffer: {
+            wallet_direct_offers.push_back(
+                CreateOfferDataFromValuableSpecifics(autofill_valuable));
+            break;
+          }
+          // Event ticket and transit pass are not supported by Chrome.
           case sync_pb::AutofillValuableSpecifics::kEventTicket:
           case sync_pb::AutofillValuableSpecifics::kTransitPass:
-          case sync_pb::AutofillValuableSpecifics::kOffer:
+          // Ignore new entry types that the client doesn't know about.
           case sync_pb::AutofillValuableSpecifics::VALUABLE_DATA_NOT_SET:
-            // Ignore new entry types that the client doesn't know about.
             break;
         }
 
@@ -682,11 +797,15 @@ std::optional<syncer::ModelError> ValuableSyncBridge::SetSyncData(
       SetLoyaltyCards(std::move(loyalty_cards));
   const ValuableDatabaseOperationResult set_entities_result =
       SetEntities(std::move(entities));
+  const ValuableDatabaseOperationResult set_wallet_direct_offers_result =
+      SetWalletDirectOffers(std::move(wallet_direct_offers));
 
   const bool set_valuables_error =
       set_loyalty_cards_result ==
           ValuableDatabaseOperationResult::kDatabaseError ||
-      set_entities_result == ValuableDatabaseOperationResult::kDatabaseError;
+      set_entities_result == ValuableDatabaseOperationResult::kDatabaseError ||
+      set_wallet_direct_offers_result ==
+          ValuableDatabaseOperationResult::kDatabaseError;
 
   if (set_valuables_error) {
     return syncer::ModelError(
@@ -705,7 +824,9 @@ std::optional<syncer::ModelError> ValuableSyncBridge::SetSyncData(
   const bool valuables_data_changed =
       set_loyalty_cards_result ==
           ValuableDatabaseOperationResult::kDataChanged ||
-      set_entities_result == ValuableDatabaseOperationResult::kDataChanged;
+      set_entities_result == ValuableDatabaseOperationResult::kDataChanged ||
+      set_wallet_direct_offers_result ==
+          ValuableDatabaseOperationResult::kDataChanged;
 
   if (valuables_data_changed) {
     web_data_backend_->NotifyOnAutofillChangedBySync(syncer::AUTOFILL_VALUABLE);
@@ -714,11 +835,11 @@ std::optional<syncer::ModelError> ValuableSyncBridge::SetSyncData(
 }
 
 void ValuableSyncBridge::EntityInstanceChanged(
-    const EntityInstanceChange& change) {
+    const EntityInstanceChange& change,
+    std::optional<std::string_view> context_token) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!IsSyncWalletFlightReservationsEnabled() &&
-      !IsSyncWalletVehicleRegistrationsEnabled() &&
-      !IsSyncWalletPrivatePassesEnabled()) {
+      !IsSyncWalletVehicleRegistrationsEnabled()) {
     return;
   }
 
@@ -737,12 +858,22 @@ void ValuableSyncBridge::EntityInstanceChanged(
 
   switch (change.type()) {
     case EntityInstanceChange::ADD:
-    case EntityInstanceChange::UPDATE:
       change_processor()->Put(
           *change.key(),
           CreateEntityDataFromEntityInstance(
               change.data_model(),
-              GetPossiblyTrimmedValuableSpecifics(*change.key())),
+              GetPossiblyTrimmedValuableSpecifics(*change.key()),
+              context_token.value_or("")),
+          metadata_change_list.get());
+      break;
+    case EntityInstanceChange::UPDATE:
+      CHECK(!context_token.has_value());
+      change_processor()->Put(
+          *change.key(),
+          CreateEntityDataFromEntityInstance(
+              change.data_model(),
+              GetPossiblyTrimmedValuableSpecifics(*change.key()),
+              /*context_token=*/{}),
           metadata_change_list.get());
       break;
     case EntityInstanceChange::REMOVE:
@@ -758,6 +889,11 @@ ValuablesTable* ValuableSyncBridge::GetValuablesTable() {
 
 EntityTable* ValuableSyncBridge::GetEntityTable() {
   return EntityTable::FromWebDatabase(web_data_backend_->GetDatabase());
+}
+
+PaymentsAutofillTable* ValuableSyncBridge::GetPaymentsAutofillTable() {
+  return PaymentsAutofillTable::FromWebDatabase(
+      web_data_backend_->GetDatabase());
 }
 
 }  // namespace autofill

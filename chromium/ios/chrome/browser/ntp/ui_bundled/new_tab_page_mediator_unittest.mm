@@ -17,6 +17,7 @@
 #import "components/image_fetcher/core/mock_image_fetcher.h"
 #import "components/omnibox/browser/mock_aim_eligibility_service.h"
 #import "components/signin/public/identity_manager/identity_manager.h"
+#import "components/subscription_eligibility/subscription_eligibility_service.h"
 #import "components/sync/protocol/theme_types.pb.h"
 #import "components/sync/test/test_sync_service.h"
 #import "ios/chrome/browser/browser_view/model/browser_view_visibility_notifier_browser_agent.h"
@@ -28,16 +29,17 @@
 #import "ios/chrome/browser/discover_feed/model/discover_feed_visibility_browser_agent.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_visibility_observer.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
+#import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
+#import "ios/chrome/browser/home_customization/model/home_background_customization_service.h"
 #import "ios/chrome/browser/home_customization/model/home_background_customization_service_factory.h"
 #import "ios/chrome/browser/home_customization/model/home_background_image_service_factory.h"
 #import "ios/chrome/browser/home_customization/model/user_uploaded_image_manager_factory.h"
 #import "ios/chrome/browser/image_fetcher/model/image_fetcher_service_factory.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
-#import "ios/chrome/browser/ntp/model/ntp_background_image_cache_service.h"
-#import "ios/chrome/browser/ntp/model/ntp_background_image_cache_service_factory.h"
 #import "ios/chrome/browser/ntp/search_engine_logo/ui/search_engine_logo_state.h"
 #import "ios/chrome/browser/ntp/shared/metrics/feed_metrics_constants.h"
 #import "ios/chrome/browser/ntp/shared/metrics/feed_metrics_recorder.h"
+#import "ios/chrome/browser/ntp/ui_bundled/ai_mode_button_service_ios.h"
 #import "ios/chrome/browser/ntp/ui_bundled/feed_control_delegate.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_consumer.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_content_delegate.h"
@@ -53,8 +55,8 @@
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
+#import "ios/chrome/browser/subscription_eligibility/model/subscription_eligibility_service_factory.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/test/toolbar_test_navigation_manager.h"
@@ -111,8 +113,7 @@ class NewTabPageMediatorTest : public PlatformTest {
         ios::TemplateURLServiceFactory::GetDefaultFactory());
     test_profile_builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     test_profile_builder.AddTestingFactory(
         SyncServiceFactory::GetInstance(),
         base::BindRepeating(&CreateTestSyncService));
@@ -123,15 +124,8 @@ class NewTabPageMediatorTest : public PlatformTest {
               return std::make_unique<HomeBackgroundCustomizationService>(
                   profile->GetPrefs(),
                   UserUploadedImageManagerFactory::GetForProfile(profile),
-                  HomeBackgroundImageServiceFactory::GetForProfile(profile));
-            }));
-    test_profile_builder.AddTestingFactory(
-        NTPBackgroundImageCacheServiceFactory::GetInstance(),
-        base::BindRepeating(
-            [](ProfileIOS* profile) -> std::unique_ptr<KeyedService> {
-              return std::make_unique<NTPBackgroundImageCacheService>(
-                  HomeBackgroundCustomizationServiceFactory::GetForProfile(
-                      profile));
+                  HomeBackgroundImageServiceFactory::GetForProfile(profile),
+                  /*url_loader_factory=*/nullptr, profile->GetStatePath());
             }));
     test_profile_builder.AddTestingFactory(
         ImageFetcherServiceFactory::GetInstance(),
@@ -176,23 +170,28 @@ class NewTabPageMediatorTest : public PlatformTest {
             nullptr, identity_manager_);
   }
 
-  /// Creates mediator with optional `aim_eligibility_service`.
-  void CreateMediator(bool with_aim_eligibility_service = false) {
+  /// Creates mediator with optional `aim_eligibility_service` and
+  /// `fullscreen_browser_agent`.
+  void CreateMediator(
+      bool with_aim_eligibility_service = false,
+      FullscreenBrowserAgent* fullscreen_browser_agent = nullptr) {
     ChromeAccountManagerService* account_manager_service =
         ChromeAccountManagerServiceFactory::GetForProfile(profile_.get());
     HomeBackgroundCustomizationService* background_customization_service =
         HomeBackgroundCustomizationServiceFactory::GetForProfile(
             profile_.get());
-    NTPBackgroundImageCacheService* background_image_cache_service =
-        NTPBackgroundImageCacheServiceFactory::GetForProfile(profile_.get());
     image_fetcher::ImageFetcherService* image_fetcher_service =
         ImageFetcherServiceFactory::GetForProfile(profile_.get());
     UserUploadedImageManager* user_uploaded_image_manager =
         UserUploadedImageManagerFactory::GetForProfile(profile_.get());
+    TemplateURLService* template_url_service =
+        ios::TemplateURLServiceFactory::GetForProfile(profile_.get());
+    AIModeButtonServiceIOS* ai_mode_button_service =
+        [[AIModeButtonServiceIOS alloc]
+            initWithTemplateURLService:template_url_service];
 
     mediator_ = [[NewTabPageMediator alloc]
-                initWithTemplateURLService:ios::TemplateURLServiceFactory::
-                                               GetForProfile(profile_.get())
+                initWithTemplateURLService:template_url_service
                                  URLLoader:url_loader_
                                authService:auth_service_
                            identityManager:identity_manager_
@@ -200,12 +199,14 @@ class NewTabPageMediatorTest : public PlatformTest {
                   identityDiscImageUpdater:image_updater_
                        discoverFeedService:test_discover_feed_service_
                                prefService:prefs_
+            subscriptionEligibilityService:
+                SubscriptionEligibilityServiceFactory::GetForProfile(
+                    profile_.get())
                                syncService:&test_sync_service_
                regionalCapabilitiesService:
                    ios::RegionalCapabilitiesServiceFactory::GetForProfile(
                        profile_.get())
             backgroundCustomizationService:background_customization_service
-               backgroundImageCacheService:background_image_cache_service
                        imageFetcherService:image_fetcher_service
                   userUploadedImageManager:user_uploaded_image_manager
              browserViewVisibilityNotifier:browser_view_visibility_notifier_
@@ -214,7 +215,9 @@ class NewTabPageMediatorTest : public PlatformTest {
                   featureEngagementTracker:&mock_tracker_
                      aimEligibilityService:with_aim_eligibility_service
                                                ? aim_eligibility_service_.get()
-                                               : nullptr];
+                                               : nullptr
+                    aiModeButtonServiceIOS:ai_mode_button_service
+                    fullscreenBrowserAgent:fullscreen_browser_agent];
     header_consumer_ = OCMProtocolMock(@protocol(NewTabPageHeaderConsumer));
     mediator_.headerConsumer = header_consumer_;
     visibility_observer_ =
@@ -247,10 +250,10 @@ class NewTabPageMediatorTest : public PlatformTest {
   }
 
   id SetupNTPConsumerMock() {
-    id ntp_consumer = OCMProtocolMock(@protocol(NewTabPageConsumer));
+    id ntp_consumer = OCMProtocolMock(@protocol(NewTabPageScrollConsumer));
     [[[ntp_consumer expect] andReturnValue:[NSNumber numberWithDouble:0.0]]
         heightAboveFeed];
-    mediator_.consumer = ntp_consumer;
+    mediator_.scrollConsumer = ntp_consumer;
     return ntp_consumer;
   }
 
@@ -600,4 +603,46 @@ TEST_F(NewTabPageMediatorTest, TestFetchCustomBackground_NewURL) {
 
   [mediator_ fetchCustomBackground:background1];
   [mediator_ fetchCustomBackground:background2];
+}
+
+// Tests that the scroll consumer receives feed bottom inset updates from
+// FullscreenBrowserAgent when ChromeNextIa and FullscreenRefactoring are
+// enabled.
+TEST_F(NewTabPageMediatorTest, TestFeedBottomInsetWithChromeNextIa) {
+  scoped_feature_list_.InitWithFeatures(
+      /*enabled_features=*/{kChromeNextIa, kFullscreenRefactoring},
+      /*disabled_features=*/{});
+  FullscreenBrowserAgent::CreateForBrowser(browser_.get());
+  FullscreenBrowserAgent* fullscreen_browser_agent =
+      FullscreenBrowserAgent::FromBrowser(browser_.get());
+  CreateMediator(/*with_aim_eligibility_service=*/false,
+                 fullscreen_browser_agent);
+
+  id scroll_consumer = OCMProtocolMock(@protocol(NewTabPageScrollConsumer));
+  OCMExpect([scroll_consumer
+      setFeedBottomInset:fullscreen_browser_agent->max_insets().bottom]);
+
+  mediator_.scrollConsumer = scroll_consumer;
+
+  EXPECT_OCMOCK_VERIFY(scroll_consumer);
+}
+
+// Tests that the scroll consumer receives restoreScrollPosition updates when
+// restoreNTPScrollPositionForWebState is called.
+TEST_F(NewTabPageMediatorTest, TestRestoreNTPScrollPosition) {
+  CreateMediator(/*with_aim_eligibility_service=*/false);
+  std::unique_ptr<web::FakeWebState> web_state =
+      std::make_unique<web::FakeWebState>();
+  NewTabPageTabHelper::CreateForWebState(web_state.get());
+  constexpr CGFloat kTestScrollPosition = 123.0;
+  NewTabPageTabHelper::FromWebState(web_state.get())
+      ->SetNTPScrollPosition(kTestScrollPosition);
+
+  id scroll_consumer = OCMProtocolMock(@protocol(NewTabPageScrollConsumer));
+  OCMExpect([scroll_consumer restoreScrollPosition:kTestScrollPosition]);
+
+  mediator_.scrollConsumer = scroll_consumer;
+  [mediator_ restoreNTPScrollPositionForWebState:web_state.get()];
+
+  EXPECT_OCMOCK_VERIFY(scroll_consumer);
 }

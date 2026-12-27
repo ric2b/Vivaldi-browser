@@ -8,13 +8,19 @@
 
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "build/build_config.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
-#include "chrome/browser/glic/host/webui_contents_container.h"
+#include "chrome/browser/glic/glic_warming_checks.h"
+#include "chrome/browser/glic/host/glic_ui.h"
+#include "chrome/browser/glic/host/glic_web_client_manager.h"
+#include "chrome/browser/glic/host/glic_web_contents_manager.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/service/glic_instance_coordinator_impl.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/policy/profile_policy_connector_builder.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/platform_browser_test.h"
@@ -24,7 +30,16 @@
 #include "components/policy/policy_constants.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/memory_coordinator_browsertest_util.h"
 #include "net/base/network_change_notifier.h"
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/browser_features.h"
+#include "chrome/browser/profiles/delete_profile_helper.h"
+#include "chrome/browser/profiles/profile_metrics.h"
+#include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/test/base/profile_destruction_waiter.h"
+#endif
 
 namespace glic {
 
@@ -44,8 +59,7 @@ class GlicWarmingPoolBrowserTest
  public:
   GlicWarmingPoolBrowserTest() {
     std::vector<base::test::FeatureRefAndParams> enabled_features = {
-        {features::kGlicWarming,
-         {{"glic-warming-delay-ms", "100"}, {"glic-warming-jitter-ms", "0"}}},
+        {features::kGlicWarming, {{"glic-warming-delay-ms", "100"}}},
         {features::kGlicWebContentsWarming,
          {{"glic-web-contents-warming-delay", "100ms"}}},
     };
@@ -86,7 +100,7 @@ IN_PROC_BROWSER_TEST_F(GlicWarmingPoolBrowserTest, MAYBE_BackfillWarming) {
 
   // Take the container, which should clear it and schedule a new delayed
   // preload.
-  std::unique_ptr<WebUIContentsContainer> container = pool().TakeContainer();
+  std::unique_ptr<GlicWebContentsManager> container = pool().TakeContainer();
   EXPECT_TRUE(container);
   EXPECT_FALSE(pool().HasWarmedContainerForTesting());
 
@@ -102,17 +116,130 @@ IN_PROC_BROWSER_TEST_F(GlicWarmingPoolBrowserTest, MAYBE_BackfillWarming) {
             base::Milliseconds(90));  // Allow slight scheduling leeway.
 }
 
+// Test fixture for verifying that a warmed container can properly load the
+// guest WebUI client and connect.
+//
+// When `features::kGlicWarming` is enabled, warming begins automatically
+// during profile initialization at browser startup, before
+// `GlicBrowserTestMixin::SetUpOnMainThread()` starts the embedded test server
+// and sets the `--glic-guest-url` command line switch. As a result, the early
+// warmed container attempts to load the default production URL and fails in
+// tests.
+//
+// This fixture leaves automatic startup warming disabled, allowing the test
+// to manually trigger warming via `MaybeStartInitialWarming()` after
+// `SetUpOnMainThread()` has configured the embedded test server and guest URL.
+class GlicManualWarmingPoolBrowserTest
+    : public GlicBrowserTestMixin<PlatformBrowserTest> {
+ public:
+  GlicManualWarmingPoolBrowserTest() {
+    std::vector<base::test::FeatureRef> enabled_features = {
+        features::kGlicWebContentsWarming};
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+    enabled_features.push_back(features::kDestroyProfileOnBrowserClose);
+#endif
+    scoped_feature_list_.InitWithFeatures(
+        enabled_features,
+        /*disabled_features=*/{features::kGlicWarming});
+  }
+
+  GlicWebContentsWarmingPool& pool() {
+    return coordinator().GetWebContentsWarmingPoolForTesting();
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// TODO(b/496609005): Skip on ChromeOS due to profile ineligibility timeouts.
+#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN)
+#define MAYBE_WarmedContainerConnects DISABLED_WarmedContainerConnects
+#else
+#define MAYBE_WarmedContainerConnects WarmedContainerConnects
+#endif
+IN_PROC_BROWSER_TEST_F(GlicManualWarmingPoolBrowserTest,
+                       MAYBE_WarmedContainerConnects) {
+  // 1. Manually start warming now that the embedded test server is running.
+  ASSERT_TRUE(pool().MaybeStartWarming(GlicWarmingTrigger::kStartup));
+  ASSERT_TRUE(
+      RunUntil([this]() { return pool().HasWarmedContainerForTesting(); },
+               "Wait for initial cold warming"));
+
+  // 2. Verify that guest is created and loaded.
+  auto* warmed_container = pool().GetWarmedContainerForTesting();
+  ASSERT_TRUE(warmed_container);
+
+  ASSERT_TRUE(RunUntil(
+      [warmed_container]() -> bool {
+        auto* guest_contents =
+            warmed_container->web_client_manager().web_client_contents();
+        return guest_contents != nullptr && !guest_contents->IsLoading();
+      },
+      "Wait for guest web contents to load"));
+
+  // 3. Open glic. This should use the warmed container.
+  ASSERT_OK(OpenGlicForActiveTab());
+
+  // 4. Verify that client connects.
+  ASSERT_OK(WaitForGlicClient());
+}
+
+// Multiple profiles and profile deletion upon window close are only supported
+// on desktop (Win/Mac/Linux).
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+IN_PROC_BROWSER_TEST_F(GlicManualWarmingPoolBrowserTest,
+                       DestroyProfileWithWarmedContainerDoesNotCrash) {
+  ProfileManager* profile_manager = g_browser_process->profile_manager();
+  base::FilePath new_profile_path =
+      profile_manager->GenerateNextProfileDirectoryPath();
+
+  Profile* new_profile =
+      &profiles::testing::CreateProfileSync(profile_manager, new_profile_path);
+  SetFRECompletion(new_profile, prefs::FreStatus::kCompleted);
+
+  BrowserWindowInterface* new_browser =
+      PlatformBrowserTest::CreateBrowser(new_profile);
+
+  GlicKeyedService* service = GlicKeyedService::Get(new_profile);
+  ASSERT_TRUE(service);
+  auto& warming_pool =
+      static_cast<GlicInstanceCoordinatorImpl&>(service->instance_coordinator())
+          .GetWebContentsWarmingPoolForTesting();
+  ASSERT_TRUE(warming_pool.MaybeStartWarming(GlicWarmingTrigger::kStartup));
+  ASSERT_TRUE(RunUntil(
+      [&warming_pool]() -> bool {
+        return warming_pool.HasWarmedContainerForTesting();
+      },
+      "Wait for initial cold warming"));
+  {
+    auto warmed_contents = warming_pool.GetWarmedWebContents();
+    ASSERT_TRUE(warmed_contents);
+    content::WaitForLoadStop(warmed_contents->guest_contents
+                                 ? warmed_contents->guest_contents.get()
+                                 : warmed_contents->webui_contents.get());
+  }
+
+  ProfileDestructionWaiter profile_destruction_waiter(new_profile);
+  profile_manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
+      new_profile_path, base::DoNothing(),
+      ProfileMetrics::DELETE_PROFILE_USER_MANAGER);
+  CloseBrowserSynchronously(new_browser);
+  profile_destruction_waiter.Wait();
+
+  EXPECT_FALSE(profile_manager->IsValidProfile(new_profile));
+}
+#endif
+
 class GlicWarmingCellularBrowserTest : public GlicWarmingPoolBrowserTest {
  public:
   void SetUp() override {
-    GlicProfileManager::ForceConnectionTypeForTesting(
-        net::NetworkChangeNotifier::CONNECTION_3G);
+    ForceConnectionTypeForTesting(net::NetworkChangeNotifier::CONNECTION_3G);
     GlicWarmingPoolBrowserTest::SetUp();
   }
 
   void TearDown() override {
     GlicWarmingPoolBrowserTest::TearDown();
-    GlicProfileManager::ForceConnectionTypeForTesting(std::nullopt);
+    ForceConnectionTypeForTesting(std::nullopt);
   }
 };
 
@@ -177,8 +304,10 @@ IN_PROC_BROWSER_TEST_F(GlicWarmingPoolBrowserTest,
                "Wait for initial preload"));
 
   // Simulate critical memory pressure.
-  base::MemoryPressureListener::SimulatePressureNotification(
-      base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  content::test::ScopedMemoryLimitOverride scoped_memory_limit_override(
+      GlicInstanceCoordinatorImpl::kMemoryConsumerName);
+  scoped_memory_limit_override.SetLimit(base::kCriticalMemoryPressureThreshold);
+  scoped_memory_limit_override.NotifyReleaseMemory();
 
   // Verify it is cleared immediately by the coordinator.
   EXPECT_FALSE(pool().HasWarmedContainerForTesting());
@@ -188,8 +317,8 @@ IN_PROC_BROWSER_TEST_F(GlicWarmingPoolBrowserTest, IncognitoCheck) {
   Profile* incognito =
       GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
   base::test::TestFuture<GlicPrewarmingChecksResult> future;
-  GlicProfileManager::GetInstance()->ShouldPreloadForProfile(
-      incognito, future.GetCallback());
+  ShouldPreloadForProfile(incognito, GlicWarmingTrigger::kStartup,
+                          future.GetCallback());
   EXPECT_EQ(future.Get(), GlicPrewarmingChecksResult::kProfileNotEligible);
 }
 
@@ -214,7 +343,7 @@ IN_PROC_BROWSER_TEST_F(GlicWarmingDisabledBrowserTest, NoWarming) {
   EXPECT_FALSE(pool().HasWarmedContainerForTesting());
 
   // Trigger preload attempt manually.
-  GlicKeyedService::Get(GetProfile())->TryPreload();
+  GlicKeyedService::Get(GetProfile())->TryPreload(GlicWarmingTrigger::kStartup);
 
   WaitForWarmingDelay();
 

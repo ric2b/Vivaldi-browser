@@ -6,10 +6,13 @@
 
 // class WebViewGuest .... {
 // other declarations
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+// Vivaldi VAB-12623: was ENABLE_EXTENSIONS, which is false on desktop-android;
+// gate on ENABLE_EXTENSIONS_CORE so these members exist wherever the forked
+// web_view_guest.cc references them (still true on desktop).
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
  public:
-  Browser* GetBrowser(content::WebContents* web_contents);
+  BrowserWindowInterface* GetBrowser(content::WebContents* web_contents);
   void ShowPageInfo(gfx::Point pos);
 
   void NavigationStateChanged(content::WebContents* source,
@@ -19,6 +22,14 @@
   void PasteAndGo(const base::ListValue& search) override;
   void ToggleFullscreenModeForTab(content::WebContents* web_contents,
                                   bool enter_fullscreen);
+  // Vivaldi VB-125832: Gate page (guest) fullscreen requests behind the
+  // FullscreenAllowed policy; see the implementation for why the guest path
+  // was never policy-checked before this.
+  bool CanEnterFullscreenModeForTab(content::RenderFrameHost* requesting_frame)
+      override;
+  // Vivaldi VB-125832: Follow the page (HTML5) fullscreen with the browser
+  // window; only reached when entering was allowed.
+  void VivaldiSetWindowFullscreenForPage(bool enter_fullscreen);
   void BeforeUnloadFired(content::WebContents* web_contents, bool proceed,
                          bool* proceed_to_fire_unload) override;
   // From WebContentsObserver, avoid compile error on the above override.
@@ -165,8 +176,6 @@
 
   void VivaldiSetLoadProgressEventExtraArgs(base::DictValue& dictionary);
 
-  bool is_fullscreen_ = false;
-  //ui::mojom::WindowShowState window_state_prior_to_fullscreen_ = ui::mojom::WindowShowState::kNormal;
 
   // Used to reset webkitprefs that is overridden in
   // extension_webkit_preferences::SetPreferences when navigating away from

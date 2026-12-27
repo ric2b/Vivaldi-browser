@@ -46,23 +46,6 @@
 
 namespace blink {
 
-#define SIMPLE_IMAGE       \
-  "data:image/gif;base64," \
-  "R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
-
-#define LARGE_IMAGE                                                            \
-  "data:image/gif;base64,"                                                     \
-  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABHNCSVQICAgIfAhkiAAAAAlwSF" \
-  "lzAAAN1wAADdcBQiibeAAAAb5JREFUOMulkr1KA0EQgGdvTwwnYmER0gQsrFKmSy+pLESw9Qm0" \
-  "F/ICNnba+h6iEOuAEWslKJKTOyJJvIT72d1xZuOFC0giOLA77O7Mt/PnNptN+I+49Xr9GhH3f3" \
-  "mb0v1ht9vtLAUYYw5ItkgDL3KyD8PhcLvdbl/WarXT3DjLMnAcR/f7/YfxeKwtgC5RKQVhGILW" \
-  "eg4hQ6hUKjWyucmhLFEUuWR3QYBWAZABQ9i5CCmXy16pVALP80BKaaG+70MQBLvzFMjRKKXh8j" \
-  "6FSYKF7ITdEWLa4/ktokN74wiqjSMpnVcbQZqmEJHz+ckeCPFjWKwULpyspAqhdXVXdcnZcPjs" \
-  "Ign+2BsVA8jVYuWlgJ3yBj0icgq2uoK+lg4t+ZvLomSKamSQ4AI5BcMADtMhyNoSgNIISUaFNt" \
-  "wlazcDcBc4gjjVwCWid2usCWroYEhnaqbzFJLUzAHIXRDChXCcQP8zhkSZ5eNLgHAUzwDcRu4C" \
-  "oIRn/wsGUQIIy4Vr9TH6SYFCNzw4nALn5627K4vIttOUOwfa5YnrDYzt/9OLv9I5l8kk5hZ3XL" \
-  "O20b7tbR7zHLy/BX8G0IeBEM7ZN1NGIaFUaKLgAAAAAElFTkSuQmCC"
-
 #define TRANSPARENT_PLACEHOLDER_IMAGE \
   "data:image/gif;base64,"            \
   "R0lGODlhAQABAIAAAP///////yH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
@@ -70,10 +53,17 @@ namespace blink {
 using UkmPaintTiming = ukm::builders::Blink_PaintTiming;
 using ::testing::Optional;
 
-class ImagePaintTimingDetectorTest : public PaintTimingTestBase,
-                                     public PaintTestConfigurations {
+class ImagePaintTimingDetectorTestBase : public PaintTimingTestBase {
  public:
-  ImagePaintTimingDetectorTest() = default;
+  ImagePaintTimingDetectorTestBase() = default;
+
+  void SetUp() override {
+    PaintTimingTestBase::SetUp();
+
+    main_frame_client_ =
+        MakeGarbageCollected<PendingPaintTimingRecordObserverClient>();
+    GetPaintTiming().AddClient(main_frame_client_.Get());
+  }
 
   const PerformanceTimingForReporting& GetPerformanceTimingForReporting() {
     PerformanceTimingForReporting* performance_for_reporting =
@@ -83,14 +73,14 @@ class ImagePaintTimingDetectorTest : public PaintTimingTestBase,
   }
 
   ImageRecord* LargestImage() {
-    return PaintTiming::From(GetDocument())
+    return GetPaintTiming()
         .GetLargestContentfulPaintManager()
         ->LargestContentfulPaintCalculatorForTest()
         ->LargestPaintedOrPendingImageForTest();
   }
 
   ImageRecord* LargestPaintedImage() {
-    return PaintTiming::From(GetDocument())
+    return GetPaintTiming()
         .GetLargestContentfulPaintManager()
         ->LargestContentfulPaintCalculatorForTest()
         ->LargestPaintedImageForTest();
@@ -122,7 +112,11 @@ class ImagePaintTimingDetectorTest : public PaintTimingTestBase,
                         .images_queued_for_paint_time_.size() +
                     GetPaintTimingDetector()
                         .GetImagePaintTimingDetector()
-                        .image_finished_times_.size();
+                        .animated_images_queued_for_first_frame_time_.size() +
+                    GetPaintTimingDetector()
+                        .GetImagePaintTimingDetector()
+                        .image_finished_times_.size() +
+                    main_frame_client_->PendingImageRecordsSize();
 
     return result;
   }
@@ -134,7 +128,7 @@ class ImagePaintTimingDetectorTest : public PaintTimingTestBase,
   }
 
   base::TimeTicks LargestPaintTime() {
-    return PaintTiming::From(GetDocument())
+    return GetPaintTiming()
         .GetLargestContentfulPaintManager()
         ->LargestContentfulPaintCalculatorForTest()
         ->LatestLcpDetails()
@@ -142,7 +136,7 @@ class ImagePaintTimingDetectorTest : public PaintTimingTestBase,
   }
 
   uint64_t LargestPaintSize() {
-    return PaintTiming::From(GetDocument())
+    return GetPaintTiming()
         .GetLargestContentfulPaintManager()
         ->LargestContentfulPaintCalculatorForTest()
         ->LatestLcpDetails()
@@ -150,32 +144,45 @@ class ImagePaintTimingDetectorTest : public PaintTimingTestBase,
   }
 
   bool HasLargestIgnoredImage() {
-    return PaintTiming::From(GetDocument())
+    return GetPaintTiming()
         .GetLargestContentfulPaintManager()
         ->HasLargestIgnoredImageForTest();
   }
 
-  void SetImageAndPaint(const char* id, int width, int height) {
-    Element* element = GetDocument().getElementById(AtomicString(id));
-    ImageResourceContent* content = CreateImageForTest(width, height);
-    To<HTMLImageElement>(element)->SetImageForTest(content);
+  void SimulateImagePaint(Element* element,
+                          MediaTiming* timing,
+                          int width,
+                          int height) {
+    // Fake the property tree state and border properties since these are
+    // invalid when simulating image paints.
+    gfx::Rect border(width, height);
+    auto property_tree_state = PropertyTreeStateOrAlias::Root();
+    GetPaintTimingDetector().NotifyImagePaint(*element->GetLayoutObject(),
+                                              gfx::Size(width, height), *timing,
+                                              property_tree_state, border);
   }
 
-  void SetChildFrameImageAndPaint(const char* id, int width, int height) {
-    Element* element = ChildDocument().getElementById(AtomicString(id));
-    DCHECK(element);
-    ImageResourceContent* content = CreateImageForTest(width, height);
-    To<HTMLImageElement>(element)->SetImageForTest(content);
-  }
-
-  void SetSVGImageAndPaint(const char* id, int width, int height) {
-    Element* element = GetDocument().getElementById(AtomicString(id));
-    ImageResourceContent* content = CreateImageForTest(width, height);
-    To<SVGImageElement>(element)->SetImageForTest(content);
+  void SimulateFirstVideoFrame(Element* element,
+                               VideoTiming* timing,
+                               int width,
+                               int height) {
+    // Unlike simulating image paints, the property tree state and border
+    // properties should be set for video elements.
+    GetPaintTimingDetector().NotifyFirstVideoFrame(
+        *element->GetLayoutObject(), gfx::Size(width, height), *timing,
+        element->GetLayoutObject()->FirstFragment().LocalBorderBoxProperties(),
+        element->GetLayoutObject()->AbsoluteBoundingBoxRect());
   }
 
  protected:
   base::test::TracingEnvironment tracing_environment_;
+  Persistent<PendingPaintTimingRecordObserverClient> main_frame_client_;
+};
+
+class ImagePaintTimingDetectorTest : public ImagePaintTimingDetectorTestBase,
+                                     public PaintTestConfigurations {
+ public:
+  ImagePaintTimingDetectorTest() = default;
 };
 
 INSTANTIATE_PAINT_TEST_SUITE_P(ImagePaintTimingDetectorTest);
@@ -194,12 +201,12 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_OneImage) {
   SetMainFrameBodyContent(R"HTML(
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record = LargestImage();
   EXPECT_TRUE(record);
   EXPECT_EQ(record->EffectiveVisualSize(), 25ul);
-  EXPECT_TRUE(record->HasLoadTime());
+  EXPECT_FALSE(record->LoadTime().is_null());
   // Simulate some input event to force StopRecordEntries().
   SimulateKeyDown();
   auto entries = test_ukm_recorder.GetEntriesByName(UkmPaintTiming::kEntryName);
@@ -216,17 +223,17 @@ TEST_P(ImagePaintTimingDetectorTest, InsertionOrderIsSecondaryRankingKey) {
   auto* image1 = MakeGarbageCollected<HTMLImageElement>(GetDocument());
   image1->setAttribute(html_names::kIdAttr, AtomicString("image1"));
   GetDocument().body()->AppendChild(image1);
-  SetImageAndPaint("image1", 5, 5);
+  SetImageContent("image1", 5, 5);
 
   auto* image2 = MakeGarbageCollected<HTMLImageElement>(GetDocument());
   image2->setAttribute(html_names::kIdAttr, AtomicString("image2"));
   GetDocument().body()->AppendChild(image2);
-  SetImageAndPaint("image2", 5, 5);
+  SetImageContent("image2", 5, 5);
 
   auto* image3 = MakeGarbageCollected<HTMLImageElement>(GetDocument());
   image3->setAttribute(html_names::kIdAttr, AtomicString("image3"));
   GetDocument().body()->AppendChild(image3);
-  SetImageAndPaint("image3", 5, 5);
+  SetImageContent("image3", 5, 5);
 
   SimulateRenderingAndPresentationTime();
 
@@ -241,7 +248,7 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_TraceEvent_Candidate) {
     SetMainFrameBodyContent(R"HTML(
       <img id="target"></img>
     )HTML");
-    SetImageAndPaint("target", 5, 5);
+    SetImageContent("target", 5, 5);
     SimulateRenderingAndPresentationTime();
   }
   auto analyzer = trace_analyzer::Stop();
@@ -293,7 +300,7 @@ TEST_P(ImagePaintTimingDetectorTest,
       </style>
       <img id="target"></img>
     )HTML");
-    SetChildFrameImageAndPaint("target", 5, 5);
+    SetChildFrameImageContent("target", 5, 5);
     SimulateRenderingAndPresentationTime();
   }
   auto analyzer = trace_analyzer::Stop();
@@ -339,7 +346,7 @@ TEST_P(ImagePaintTimingDetectorTest, UpdatePerformanceTiming) {
   SetMainFrameBodyContent(R"HTML(
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   largest_contentful_paint_details =
       GetPerformanceTimingForReporting()
@@ -352,7 +359,7 @@ TEST_P(ImagePaintTimingDetectorTest, UpdatePerformanceTimingToZero) {
   SetMainFrameBodyContent(R"HTML(
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   auto largest_contentful_paint_details =
       GetPerformanceTimingForReporting()
@@ -375,7 +382,7 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_OpacityZero) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
   ImageRecord* record = LargestImage();
@@ -391,7 +398,7 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_VisibilityHidden) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
   ImageRecord* record = LargestImage();
@@ -407,7 +414,7 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_DisplayNone) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
   ImageRecord* record = LargestImage();
@@ -423,7 +430,7 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_OpacityNonZero) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 1u);
   ImageRecord* record = LargestImage();
@@ -437,7 +444,7 @@ TEST_P(ImagePaintTimingDetectorTest,
   )HTML");
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record = LargestImage();
   EXPECT_TRUE(record);
@@ -451,14 +458,14 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_Largest) {
     <img id="medium"></img>
     <img id="larger"></img>
   )HTML");
-  SetImageAndPaint("smaller", 5, 5);
+  SetImageContent("smaller", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record;
   record = LargestImage();
   EXPECT_TRUE(record);
   EXPECT_EQ(record->EffectiveVisualSize(), 25ul);
 
-  SetImageAndPaint("larger", 9, 9);
+  SetImageContent("larger", 9, 9);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(LargestPaintSize(), 81ul);
 }
@@ -474,7 +481,7 @@ TEST_P(ImagePaintTimingDetectorTest,
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record = LargestImage();
   EXPECT_FALSE(record);
@@ -487,7 +494,7 @@ TEST_P(ImagePaintTimingDetectorTest,
       <img id="target"></img>
     </div>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record;
   record = LargestImage();
@@ -512,14 +519,14 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_UpdateOnRemoving) {
       <img id="target2"></img>
     </div>
   )HTML");
-  SetImageAndPaint("target1", 5, 5);
+  SetImageContent("target1", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record1 = LargestImage();
   EXPECT_TRUE(record1);
   EXPECT_NE(LargestPaintTime(), base::TimeTicks());
   base::TimeTicks first_largest_image_paint = LargestPaintTime();
 
-  SetImageAndPaint("target2", 10, 10);
+  SetImageContent("target2", 10, 10);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record2 = LargestImage();
   EXPECT_TRUE(record2);
@@ -546,7 +553,7 @@ TEST_P(ImagePaintTimingDetectorTest,
       <img id="target"></img>
     </div>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRendering();
 
   GetDocument()
@@ -567,7 +574,7 @@ TEST_P(ImagePaintTimingDetectorTest,
       <img id="target"></img>
     </div>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(ContainerTotalSize(), 2u);
 
@@ -596,7 +603,7 @@ TEST_P(ImagePaintTimingDetectorTest,
       <img id='target'></img>
     </div>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   // The out-of-viewport image will not have been recorded yet.
   EXPECT_EQ(ContainerTotalSize(), 1u);
@@ -636,9 +643,9 @@ TEST_P(ImagePaintTimingDetectorTest,
       <img id="target"></img>
     </div>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRendering();
-  EXPECT_EQ(ContainerTotalSize(), 4u);
+  EXPECT_EQ(ContainerTotalSize(), 3u);
 
   GetDocument()
       .getElementById(AtomicString("parent"))
@@ -659,7 +666,7 @@ TEST_P(ImagePaintTimingDetectorTest,
   auto* image = MakeGarbageCollected<HTMLImageElement>(GetDocument());
   image->setAttribute(html_names::kIdAttr, AtomicString("target"));
   GetDocument().getElementById(AtomicString("parent"))->AppendChild(image);
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   FastForwardBy(base::Seconds(1));
   SimulateRenderingAndPresentationTime();
   ImageRecord* record;
@@ -679,7 +686,7 @@ TEST_P(ImagePaintTimingDetectorTest,
             start_time + base::Seconds(1) + kQuantumOfTime);
 
   GetDocument().getElementById(AtomicString("parent"))->AppendChild(image);
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   FastForwardBy(base::Seconds(1));
   SimulateRenderingAndPresentationTime();
   record = LargestImage();
@@ -700,11 +707,11 @@ TEST_P(ImagePaintTimingDetectorTest,
     </div>
   )HTML");
 
-  SetImageAndPaint("smaller", 5, 5);
+  SetImageContent("smaller", 5, 5);
   SimulateRendering();
   SimulatePassOfTime();
 
-  SetImageAndPaint("larger", 9, 9);
+  SetImageContent("larger", 9, 9);
   SimulateRendering();
   SimulatePassOfTime();
 
@@ -733,14 +740,14 @@ TEST_P(ImagePaintTimingDetectorTest,
       <img id="target2"></img>
     </div>
   )HTML");
-  SetImageAndPaint("target1", 5, 5);
+  SetImageContent("target1", 5, 5);
   SimulateRenderingAndPresentationTime();
   base::TimeTicks time2 = NowTicks();
   base::TimeTicks result1 = LargestPaintTime();
   EXPECT_GE(result1, time1);
   EXPECT_GE(time2, result1);
 
-  SetImageAndPaint("target2", 10, 10);
+  SetImageContent("target2", 10, 10);
   SimulateRenderingAndPresentationTime();
   base::TimeTicks time3 = NowTicks();
   base::TimeTicks result2 = LargestPaintTime();
@@ -756,11 +763,11 @@ TEST_P(ImagePaintTimingDetectorTest, OnePresentationPromiseForOneFrame) {
       <img id="2"></img>
     </div>
   )HTML");
-  SetImageAndPaint("1", 5, 5);
+  SetImageContent("1", 5, 5);
   SimulateRendering();
   SimulatePassOfTime();
 
-  SetImageAndPaint("2", 9, 9);
+  SetImageContent("2", 9, 9);
   SimulateRendering();
   SimulatePassOfTime();
 
@@ -801,6 +808,69 @@ TEST_P(ImagePaintTimingDetectorTest, VideoImage_ImageNotLoaded) {
   EXPECT_FALSE(record);
 }
 
+TEST_P(ImagePaintTimingDetectorTest, VideoImage_DefaultPosterIgnored) {
+  GetDocument().GetSettings()->SetDefaultVideoPosterURL(
+      AtomicString(LARGE_IMAGE));
+  SetMainFrameBodyContent(R"HTML(
+    <video id="target" width="300" height="200"></video>
+  )HTML");
+  test::RunPendingTasks();
+  SimulateRenderingAndPresentationTime();
+  EXPECT_FALSE(LargestImage());
+  EXPECT_EQ(CountImageRecords(), 0u);
+
+  // Verify that a subsequent first video frame is not blocked by the ignored
+  // default poster image.
+  Element* video_element = GetDocument().getElementById(AtomicString("target"));
+  ASSERT_TRUE(video_element);
+  VideoTiming* video_timing = MakeGarbageCollected<VideoTiming>();
+  video_timing->SetFirstVideoFrameTime(NowTicks());
+  video_timing->SetIsSufficientContentLoadedForPaint();
+  video_timing->SetUrl(KURL("http://test.com/video.mp4"));
+  video_timing->SetContentSizeForEntropy(1024 * 1024);
+
+  SimulateFirstVideoFrame(video_element, video_timing, 300, 200);
+  SimulateRenderingAndPresentationTime();
+  ImageRecord* record = LargestImage();
+  ASSERT_TRUE(record);
+  EXPECT_EQ(record->GetMediaTiming(), video_timing);
+  EXPECT_TRUE(record->HasPaintTime());
+}
+
+TEST_P(ImagePaintTimingDetectorTest,
+       VideoImage_ExplicitPosterRecordedWhenDefaultSet) {
+  GetDocument().GetSettings()->SetDefaultVideoPosterURL(
+      AtomicString(SIMPLE_IMAGE));
+  SetMainFrameBodyContent(R"HTML(
+    <video id="target" width="300" height="200"></video>
+  )HTML");
+  test::RunPendingTasks();
+  SimulateRenderingAndPresentationTime();
+  EXPECT_FALSE(LargestImage());
+  EXPECT_EQ(CountImageRecords(), 0u);
+
+  // Changing the poster to an explicit image after the default poster loaded
+  // should record the new explicit poster.
+  Element* video_element = GetDocument().getElementById(AtomicString("target"));
+  ASSERT_TRUE(video_element);
+  video_element->setAttribute(html_names::kPosterAttr,
+                              AtomicString(LARGE_IMAGE));
+  test::RunPendingTasks();
+  SimulateRenderingAndPresentationTime();
+  ImageRecord* record = LargestImage();
+  ASSERT_TRUE(record);
+  EXPECT_GT(record->EffectiveVisualSize(), 0ul);
+  EXPECT_TRUE(record->HasPaintTime());
+
+  // Removing the explicit poster attribute reverts to the default poster,
+  // which should remove the explicit poster record and not record the default.
+  video_element->removeAttribute(html_names::kPosterAttr);
+  test::RunPendingTasks();
+  SimulateRenderingAndPresentationTime();
+  EXPECT_EQ(CountImageRecords(), 0u);
+  EXPECT_EQ(ContainerTotalSize(), 0u);
+}
+
 TEST_P(ImagePaintTimingDetectorTest, SVGImage) {
   SetMainFrameBodyContent(R"HTML(
     <svg>
@@ -808,7 +878,7 @@ TEST_P(ImagePaintTimingDetectorTest, SVGImage) {
     </svg>
   )HTML");
 
-  SetSVGImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
 
   SimulateRenderingAndPresentationTime();
   ImageRecord* record = LargestImage();
@@ -844,7 +914,7 @@ TEST_P(ImagePaintTimingDetectorTest,
       place-holder
     </img>
   )HTML");
-  SetImageAndPaint("target", 1, 1);
+  SetImageContent("target", 1, 1);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 2u);
   ImageRecord* record = LargestImage();
@@ -906,10 +976,9 @@ TEST_P(ImagePaintTimingDetectorTest, DeactivateAfterUserInput) {
     </div>
   )HTML");
   SimulateScroll();
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
-  EXPECT_FALSE(
-      PaintTiming::From(GetDocument()).GetLargestContentfulPaintManager());
+  EXPECT_FALSE(GetPaintTiming().GetLargestContentfulPaintManager());
 }
 
 TEST_P(ImagePaintTimingDetectorTest, ContinueAfterKeyUp) {
@@ -919,17 +988,16 @@ TEST_P(ImagePaintTimingDetectorTest, ContinueAfterKeyUp) {
     </div>
   )HTML");
   SimulateKeyUp();
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
-  EXPECT_TRUE(
-      PaintTiming::From(GetDocument()).GetLargestContentfulPaintManager());
+  EXPECT_TRUE(GetPaintTiming().GetLargestContentfulPaintManager());
 }
 
 TEST_P(ImagePaintTimingDetectorTest, NullTimeNoCrash) {
   SetMainFrameBodyContent(R"HTML(
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
 }
 
@@ -941,7 +1009,7 @@ TEST_P(ImagePaintTimingDetectorTest, Iframe) {
     <style>img { display:block }</style>
     <img id="target"></img>
   )HTML");
-  SetChildFrameImageAndPaint("target", 5, 5);
+  SetChildFrameImageContent("target", 5, 5);
   SimulateRendering();
   // Ensure main frame doesn't capture this image.
   EXPECT_EQ(CountImageRecords(), 0u);
@@ -966,7 +1034,7 @@ TEST_P(ImagePaintTimingDetectorTest, Iframe_ClippedByMainFrameViewport) {
   )HTML");
   // Make sure the iframe is out of main-frame's viewport.
   EXPECT_LT(GetViewportRect(GetFrameView()).height(), 1234567);
-  SetChildFrameImageAndPaint("target", 5, 5);
+  SetChildFrameImageContent("target", 5, 5);
   SimulateRendering();
   EXPECT_EQ(CountImageRecords(), 0u);
 }
@@ -982,7 +1050,7 @@ TEST_P(ImagePaintTimingDetectorTest, Iframe_HalfClippedByMainFrameViewport) {
     <style>img { display:block }</style>
     <img id="target"></img>
   )HTML");
-  SetChildFrameImageAndPaint("target", 10, 10);
+  SetChildFrameImageContent("target", 10, 10);
   SimulateRendering();
   EXPECT_EQ(CountImageRecords(), 0u);
   EXPECT_EQ(CountChildFrameRecords(), 1u);
@@ -999,9 +1067,9 @@ TEST_P(ImagePaintTimingDetectorTest, SameSizeShouldNotBeIgnored) {
     <img id='2'></img>
     <img id='3'></img>
   )HTML");
-  SetImageAndPaint("1", 5, 5);
-  SetImageAndPaint("2", 5, 5);
-  SetImageAndPaint("3", 5, 5);
+  SetImageContent("1", 5, 5);
+  SetImageContent("2", 5, 5);
+  SetImageContent("3", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 3u);
 }
@@ -1011,7 +1079,7 @@ TEST_P(ImagePaintTimingDetectorTest, UseIntrinsicSizeIfSmaller_Image) {
     <img height="300" width="300" display="block" id="target">
     </img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record = LargestImage();
   EXPECT_TRUE(record);
@@ -1023,7 +1091,7 @@ TEST_P(ImagePaintTimingDetectorTest, NotUseIntrinsicSizeIfLarger_Image) {
     <img height="1" width="1" display="block" id="target">
     </img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record = LargestImage();
   EXPECT_TRUE(record);
@@ -1077,7 +1145,7 @@ TEST_P(ImagePaintTimingDetectorTest, OpacityZeroHTML) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
   EXPECT_TRUE(HasLargestIgnoredImage());
@@ -1104,7 +1172,7 @@ TEST_P(ImagePaintTimingDetectorTest, OpacityZeroHTML2) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 5, 5);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
 
@@ -1129,7 +1197,7 @@ TEST_P(ImagePaintTimingDetectorTest, OpacityZeroHTMLWithInput) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 256, 256);
+  SetImageContent("target", 256, 256);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
 
@@ -1148,18 +1216,18 @@ TEST_P(ImagePaintTimingDetectorTest, OpacityZeroHTMLWithInput) {
   EXPECT_EQ(largest_contentful_paint_details.image_paint_size, 0u);
   EXPECT_EQ(largest_contentful_paint_details.image_paint_time, 0u);
 
-  PaintTiming& paint_timing = PaintTiming::From(GetDocument());
   // FCP and first image paint should not be marked, since this feature is tied
   // to hard LCP.
   //
   // Note: `PaintTiming` doesn't support `MockPaintTimingCallbackManager`, so
   // check the paint time instead of presentation time.
   base::TimeTicks fcp_timestamp =
-      paint_timing.FirstContentfulPaintRenderedButNotPresentedAsMonotonicTime();
+      GetPaintTiming()
+          .FirstContentfulPaintRenderedButNotPresentedAsMonotonicTime();
   EXPECT_TRUE(fcp_timestamp.is_null());
 
   base::TimeTicks image_timestamp =
-      paint_timing.FirstImagePaintRenderedButNotPresentedAsMonotonicTime();
+      GetPaintTiming().FirstImagePaintRenderedButNotPresentedAsMonotonicTime();
   EXPECT_TRUE(image_timestamp.is_null());
 }
 
@@ -1173,7 +1241,7 @@ TEST_P(ImagePaintTimingDetectorTest, OpacityZeroHTMLRemoveElement) {
     </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 256, 256);
+  SetImageContent("target", 256, 256);
   SimulateRenderingAndPresentationTime();
   EXPECT_EQ(CountImageRecords(), 0u);
   EXPECT_TRUE(HasLargestIgnoredImage());
@@ -1198,7 +1266,7 @@ TEST_P(ImagePaintTimingDetectorTest, LargestImagePaint_FullViewportImage) {
     <style>body {margin: 0px;}</style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 3000, 3000);
+  SetImageContent("target", 3000, 3000);
   SimulateRenderingAndPresentationTime();
   ImageRecord* record = LargestImage();
   EXPECT_FALSE(record);
@@ -1233,7 +1301,7 @@ TEST_P(ImagePaintTimingDetectorTest, MAYBE_LargestImagePaint_Detached_Frame) {
       </style>
       <img id="target"></img>
     )HTML");
-  SetChildFrameImageAndPaint("target", 5, 5);
+  SetChildFrameImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
   LocalFrame* child_frame = &ChildFrame();
   GetDocument().body()->SetInnerHTMLWithoutTrustedTypes("",
@@ -1277,12 +1345,7 @@ TEST_P(ImagePaintTimingDetectorTest, LargestPaintedImageSetForFirstVideoFrame) {
   // Since ReportFirstFrameTimeAsRenderTime is enabled, this should create an
   // `ImageRecord` and set its paint and presentation time. But the image will
   // only be pending until the next animation frame.
-  GetPaintTimingDetector().NotifyFirstVideoFrame(
-      *video_element->GetLayoutObject(), gfx::Size(300, 100), *video_timing,
-      video_element->GetLayoutObject()
-          ->FirstFragment()
-          .LocalBorderBoxProperties(),
-      video_element->GetLayoutObject()->AbsoluteBoundingBoxRect());
+  SimulateFirstVideoFrame(video_element, video_timing, 300, 100);
   EXPECT_FALSE(LargestPaintedImage());
   ImageRecord* record = LargestImage();
   ASSERT_TRUE(record);
@@ -1293,43 +1356,77 @@ TEST_P(ImagePaintTimingDetectorTest, LargestPaintedImageSetForFirstVideoFrame) {
   EXPECT_EQ(LargestPaintedImage(), record);
 }
 
-class ImagePaintTimingDetectorFencedFrameTest
-    : private ScopedFencedFramesForTest,
-      public ImagePaintTimingDetectorTest {
- public:
-  ImagePaintTimingDetectorFencedFrameTest() : ScopedFencedFramesForTest(true) {
-    scoped_feature_list_.InitAndEnableFeatureWithParameters(
-        features::kFencedFrames, {{"implementation_type", "mparch"}});
-  }
-
- protected:
-  void SetUp() override {
-    ImagePaintTimingDetectorTest::SetUp();
-
-    GetDocument().GetPage()->SetIsMainFrameFencedFrameRoot();
-    ASSERT_TRUE(GetDocument().GetFrame()->IsInFencedFrameTree());
-  }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
-
-INSTANTIATE_PAINT_TEST_SUITE_P(ImagePaintTimingDetectorFencedFrameTest);
-
-TEST_P(ImagePaintTimingDetectorFencedFrameTest, NotReported) {
-  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+TEST_P(ImagePaintTimingDetectorTest, FirstVideoFrameRacesWithPosterImage) {
   SetMainFrameBodyContent(R"HTML(
-    <style>body {margin: 0px;}</style>
+    <video id="target" width=300 height=200></video>
+  )HTML");
+  SimulateRenderingAndPresentationTime();
+  EXPECT_FALSE(LargestImage());
+
+  Element* video_element = GetDocument().getElementById(AtomicString("target"));
+  ASSERT_TRUE(video_element);
+  ASSERT_TRUE(video_element->GetLayoutObject());
+
+  // First, simulate painting the pending poster image.
+  ImageResourceContent* image_timing =
+      CreateImageForTest(300, 200, /*bytes=*/0, ImageStatus::kPending);
+  SimulateImagePaint(video_element, image_timing, 300, 200);
+  EXPECT_FALSE(LargestPaintedImage());
+  // LCP should track `image_timing` as the largest pending image.
+  ImageRecord* record1 = LargestImage();
+  ASSERT_TRUE(record1);
+  EXPECT_EQ(record1->GetMediaTiming(), image_timing);
+  EXPECT_EQ(CountImageRecords(), 1u);
+
+  // Next, simulate the first video frame while the poster image is still
+  // pending.
+  VideoTiming* video_timing = MakeGarbageCollected<VideoTiming>();
+  video_timing->SetFirstVideoFrameTime(NowTicks());
+  video_timing->SetIsSufficientContentLoadedForPaint();
+  video_timing->SetUrl(KURL("http://test.com/video"));
+  video_timing->SetContentSizeForEntropy(1024 * 1024);
+
+  // The first video frame should replace the poster image as the <video>'s
+  // media.
+  SimulateFirstVideoFrame(video_element, video_timing, 300, 200);
+  EXPECT_FALSE(LargestPaintedImage());
+  ImageRecord* record2 = LargestImage();
+  ASSERT_TRUE(record2);
+  EXPECT_NE(record1, record2);
+  EXPECT_EQ(record2->GetMediaTiming(), video_timing);
+  // There's still only 1 record since the poster image was replaced.
+  EXPECT_EQ(CountImageRecords(), 1u);
+
+  SimulateRenderingAndPresentationTime();
+  EXPECT_EQ(LargestPaintedImage(), record2);
+}
+
+TEST_P(ImagePaintTimingDetectorTest, LargestIgnoredImageRemovedBeforePaint) {
+  SetMainFrameBodyContent(R"HTML(
+    <style>
+      :root {
+        opacity: 0;
+        will-change: opacity;
+      }
+    </style>
     <img id="target"></img>
   )HTML");
-  SetImageAndPaint("target", 3000, 3000);
+  SetImageContent("target", 5, 5);
   SimulateRenderingAndPresentationTime();
-  ImageRecord* record = LargestImage();
-  EXPECT_EQ(record, nullptr);
-  // Simulate some input event to force StopRecordEntries().
-  SimulateKeyDown();
-  auto entries = test_ukm_recorder.GetEntriesByName(UkmPaintTiming::kEntryName);
-  EXPECT_EQ(0u, entries.size());
+  EXPECT_EQ(CountImageRecords(), 0u);
+  EXPECT_TRUE(HasLargestIgnoredImage());
+
+  GetDocument().documentElement()->setAttribute(html_names::kStyleAttr,
+                                                AtomicString("opacity: 1"));
+  GetDocument().UpdateStyleAndLayoutTree();
+  EXPECT_TRUE(HasLargestIgnoredImage());
+
+  GetElementById("target")->remove();
+  EXPECT_FALSE(HasLargestIgnoredImage());
+
+  SimulateRenderingAndPresentationTime();
+  EXPECT_EQ(CountImageRecords(), 0u);
+  EXPECT_EQ(LargestPaintedImage(), nullptr);
 }
 
 class ImagePaintTimingDetectorTransparentPlaceholderImageTest
@@ -1375,6 +1472,306 @@ TEST_P(ImagePaintTimingDetectorTransparentPlaceholderImageTest,
           .LargestContentfulPaintDetailsForMetrics();
   EXPECT_EQ(largest_contentful_paint_details.image_paint_size, 1u);
   EXPECT_GT(largest_contentful_paint_details.image_paint_time, 0u);
+}
+
+namespace {
+
+class FakeAnimatedImageTiming final
+    : public GarbageCollected<FakeAnimatedImageTiming>,
+      public MediaTiming {
+ public:
+  FakeAnimatedImageTiming() = default;
+
+  void SetFirstVideoFrameTime(base::TimeTicks) override { NOTREACHED(); }
+  base::TimeTicks GetFirstVideoFrameTime() const override {
+    return base::TimeTicks();
+  }
+  std::optional<WebURLRequest::Priority> RequestPriority() const override {
+    return std::nullopt;
+  }
+  bool IsDataUrl() const override { return false; }
+  bool IsBroken() const override { return false; }
+  base::TimeTicks DiscoveryTime() const override { return base::TimeTicks(); }
+  base::TimeTicks LoadStart() const override { return base::TimeTicks(); }
+  base::TimeTicks LoadEnd() const override { return base::TimeTicks(); }
+
+  const KURL& Url() const override { return url_; }
+  AtomicString MediaType() const override { return AtomicString("gif"); }
+
+  bool IsAnimatedImage() const override { return true; }
+
+  // Allows tests to control when the first frame was painted.
+  void SetIsPaintedFirstFrame() { is_painted_first_frame_ = true; }
+  bool IsPaintedFirstFrame() const override { return is_painted_first_frame_; }
+
+  // Allows tests to control when the image is sufficiently loaded.
+  void SetIsSufficientContentLoadedForPaint() override {
+    is_sufficiently_loaded_for_paint_ = true;
+  }
+  bool IsSufficientContentLoadedForPaint() const override {
+    return is_sufficiently_loaded_for_paint_;
+  }
+
+  // Ensure the image has enough entropy to be considered for LCP.
+  uint64_t ContentSizeForEntropy() const override { return 100000; }
+  bool IsCorsSameOrigin() const override { return true; }
+
+  void Trace(Visitor*) const override {}
+
+ private:
+  bool is_painted_first_frame_ = false;
+  bool is_sufficiently_loaded_for_paint_ = false;
+  KURL url_{"http://test.com/animated.gif"};
+};
+
+}  // namespace
+
+class ImagePaintTimingDetectorAnimatedImageTest
+    : public ImagePaintTimingDetectorTestBase,
+      public testing::WithParamInterface<bool> {
+ protected:
+  ImagePaintTimingDetectorAnimatedImageTest()
+      : scoped_feature_(IsReportFirstFrameTimeAsRenderTimeEnabled()) {}
+
+  bool IsReportFirstFrameTimeAsRenderTimeEnabled() { return GetParam(); }
+
+ private:
+  ScopedReportFirstFrameTimeAsRenderTimeForTest scoped_feature_;
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ImagePaintTimingDetectorAnimatedImageTest,
+    testing::Bool(),
+    [](const testing::TestParamInfo<bool>& info) {
+      return info.param ? "ReportFirstFrameTimeAsRenderTimeEnabled"
+                        : "ReportFirstFrameTimeAsRenderTimeDisabled";
+    });
+
+TEST_P(ImagePaintTimingDetectorAnimatedImageTest, ImageRenderingSequence) {
+  SetMainFrameBodyContent(R"HTML(
+      <img id="target" style:"width:100px;height:100px"></img>
+    )HTML");
+  SimulateRenderingAndPresentationTime();
+  EXPECT_FALSE(LargestImage());
+
+  Element* target = GetDocument().getElementById(AtomicString("target"));
+  ASSERT_TRUE(target);
+  auto* timing = MakeGarbageCollected<FakeAnimatedImageTiming>();
+
+  // Simulate a paint without the first frame or sufficiently loaded content.
+  SimulateImagePaint(target, timing, 100, 100);
+  // The image should be pending and recorded.
+  EXPECT_EQ(ContainerTotalSize(), 2u);
+  SimulateRenderingAndPresentationTime();
+  // For LCP, the largest pending should be set, but the largest should not be.
+  EXPECT_TRUE(LargestImage());
+  EXPECT_FALSE(LargestPaintedImage());
+
+  // Simulate a paint with the first frame painted.
+  timing->SetIsPaintedFirstFrame();
+  SimulateImagePaint(target, timing, 100, 100);
+  // The image should be pending, recorded, and queued for paint time for the
+  // first image frame (regardless of the feature), and queued for paint time
+  // for being sufficiently loaded (with the feature).
+  EXPECT_EQ(ContainerTotalSize(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? 4u : 3u);
+  SimulateRendering();
+
+  // Simulate presentation time. This should set the first animated frame time
+  // with and without the feature, and set the paint time with the feature.
+  SimulatePresentationTime();
+  base::TimeTicks expected_first_frame_time = base::TimeTicks::Now();
+
+  // There should be 1 entry if the feature is enabled (recorded) and 2 if not
+  // (recorded and pending).
+  EXPECT_EQ(ContainerTotalSize(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? 1u : 2u);
+  // In either case, `record` will be the largest pending image.
+  ImageRecord* record = LargestImage();
+  ASSERT_TRUE(record);
+  EXPECT_EQ(record->FirstAnimatedFrameTime(), expected_first_frame_time);
+  EXPECT_EQ(record->GetNode(), target);
+  // But the image should only be reported with the feature enabled.
+  EXPECT_EQ(record->IsSufficientlyLoadedForReporting(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled());
+  EXPECT_EQ(record->HasPaintTime(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled());
+  EXPECT_EQ(!!LargestPaintedImage(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled());
+
+  // Finally, simulate a paint with the `timing` sufficiently loaded. This
+  // should be a no-op if with the feature enabled, and it should cause the
+  // record to be reported without.
+  timing->SetIsSufficientContentLoadedForPaint();
+  SimulateImagePaint(target, timing, 100, 100);
+  // There should be 1 entry if the feature is enabled (recorded) and 3 if not
+  // (recorded, pending, and queued for paint time).
+  EXPECT_EQ(ContainerTotalSize(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? 1u : 3u);
+  SimulateRenderingAndPresentationTime();
+  EXPECT_EQ(ContainerTotalSize(), 1u);
+  record = LargestImage();
+  EXPECT_EQ(record->FirstAnimatedFrameTime(), expected_first_frame_time);
+  EXPECT_TRUE(record->IsSufficientlyLoadedForReporting());
+  EXPECT_EQ(record->GetNode(), target);
+  EXPECT_TRUE(record->HasPaintTime());
+  EXPECT_EQ(LargestPaintedImage(), record);
+}
+
+TEST_P(ImagePaintTimingDetectorAnimatedImageTest, DelayedPresentationFeedback) {
+  SetMainFrameBodyContent(R"HTML(
+      <img id="target" style:"width:100px;height:100px"></img>
+    )HTML");
+  SimulateRenderingAndPresentationTime();
+  EXPECT_FALSE(LargestImage());
+
+  Element* target = GetDocument().getElementById(AtomicString("target"));
+  ASSERT_TRUE(target);
+  auto* timing = MakeGarbageCollected<FakeAnimatedImageTiming>();
+  timing->SetIsPaintedFirstFrame();
+
+  // Simulate a paint with the first animated frame painted.
+  SimulateImagePaint(target, timing, 100, 100);
+  // The image should be pending, recorded, and queued for paint time for the
+  // first image frame (regardless of the feature), and queued for paint time
+  // for being sufficiently loaded (with the feature).
+  EXPECT_EQ(ContainerTotalSize(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? 4u : 3u);
+  SimulateRendering();
+  // For LCP, the largest pending should be set, but the largest should not be.
+  EXPECT_TRUE(LargestImage());
+  EXPECT_FALSE(LargestPaintedImage());
+
+  // Rendering will take the animated images queued for paint time, so the
+  // numbers should drop. The image should be recorded and pending without the
+  // feature, and recorded and queued with the feature.
+  EXPECT_EQ(ContainerTotalSize(), 2u);
+
+  // Simulate the sufficiently loaded paint while presentation time is still
+  // pending.
+  timing->SetIsSufficientContentLoadedForPaint();
+  SimulateImagePaint(target, timing, 100, 100);
+  // With the feature enabled, the count should stay the same, but without the
+  // feature, there's a second entry queued for first frame since the other is
+  // still pending, an entry queued for sufficiently loaded (also counted by the
+  // client observer), less one since it's removed from pending.
+  EXPECT_EQ(ContainerTotalSize(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? 2u : 4u);
+  SimulateRendering();
+
+  // Rendering will take the image records queued for paint time, so the count
+  // should decrease by 2 without the feature enabled (one for the animated
+  // image time, one for sufficiently loaded).
+  EXPECT_EQ(ContainerTotalSize(), 2u);
+
+  // The largest pending and painted should be unchanged.
+  EXPECT_TRUE(LargestImage());
+  EXPECT_FALSE(LargestPaintedImage());
+
+  // Now, simulate presentation time for the first frame. This should set the
+  // first animated frame time with and without the feature enabled, and set the
+  // paint time only with the feature enabled.
+  SimulatePresentationTime();
+  base::TimeTicks expected_first_frame_time = base::TimeTicks::Now();
+
+  // There should be 1 entry if the feature is enabled (recorded) and still 2 if
+  // not (recorded and 1 queued for the second frame's presentation time).
+  EXPECT_EQ(ContainerTotalSize(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? 1u : 2u);
+  // Without the feature enabled, `record` will be the largest pending image.
+  ImageRecord* record = LargestImage();
+  ASSERT_TRUE(record);
+  EXPECT_EQ(record->FirstAnimatedFrameTime(), expected_first_frame_time);
+  EXPECT_EQ(record->GetNode(), target);
+  // The record will be sufficiently loaded in either case (since it's set
+  // during paint), but setting the paint time needs to wait for the correct
+  // frame's feedback.
+  EXPECT_TRUE(record->IsSufficientlyLoadedForReporting());
+  EXPECT_EQ(record->HasPaintTime(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled());
+  EXPECT_EQ(!!LargestPaintedImage(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled());
+
+  // Finally, simulate the presentation time of the second frame. This should
+  // set the paint time with the feature disabled.
+  SimulatePresentationTime();
+  EXPECT_EQ(ContainerTotalSize(), 1u);
+  record = LargestImage();
+  // The second frame's presentation time should not overwrite the first
+  // animated frame time.
+  EXPECT_EQ(record->FirstAnimatedFrameTime(), expected_first_frame_time);
+  EXPECT_TRUE(record->IsSufficientlyLoadedForReporting());
+  EXPECT_EQ(record->GetNode(), target);
+  EXPECT_TRUE(record->HasPaintTime());
+  EXPECT_EQ(record, LargestPaintedImage());
+}
+
+TEST_P(ImagePaintTimingDetectorAnimatedImageTest,
+       FirstVideoFrameRacesWithAnimatedPosterImage) {
+  SetMainFrameBodyContent(R"HTML(
+    <video id="target" width=300 height=200></video>
+  )HTML");
+  SimulateRenderingAndPresentationTime();
+  EXPECT_FALSE(LargestImage());
+
+  Element* video_element = GetDocument().getElementById(AtomicString("target"));
+  ASSERT_TRUE(video_element);
+  ASSERT_TRUE(video_element->GetLayoutObject());
+
+  // First, simulate painting an animated pending poster image, with the first
+  // frame painted but not presented.
+  FakeAnimatedImageTiming* image_timing =
+      MakeGarbageCollected<FakeAnimatedImageTiming>();
+  image_timing->SetIsPaintedFirstFrame();
+  SimulateImagePaint(video_element, image_timing, 300, 200);
+  SimulateRendering();
+  // LCP should consider the poster image as the largest pending image, but it
+  // should not be considered painted yet.
+  EXPECT_FALSE(LargestPaintedImage());
+  ImageRecord* record1 = LargestImage();
+  ASSERT_TRUE(record1);
+  EXPECT_EQ(record1->GetMediaTiming(), image_timing);
+  EXPECT_EQ(CountImageRecords(), 1u);
+
+  // Next, simulate the first video frame while the poster image is still
+  // pending.
+  VideoTiming* video_timing = MakeGarbageCollected<VideoTiming>();
+  video_timing->SetFirstVideoFrameTime(base::TimeTicks::Now());
+  video_timing->SetIsSufficientContentLoadedForPaint();
+  video_timing->SetUrl(KURL("http://test.com/video"));
+  video_timing->SetContentSizeForEntropy(1024 * 1024);
+  SimulateFirstVideoFrame(video_element, video_timing, 300, 200);
+  // The first video frame should replace the poster image as the <video>'s
+  // media *if* not using first animated frame for presentation time. Otherwise,
+  // the first video frame should be ignored (first animated frame wins the race
+  // since it's only pending presentation time).
+  EXPECT_FALSE(LargestPaintedImage());
+  ImageRecord* record2 = LargestImage();
+  ASSERT_TRUE(record2);
+
+  if (IsReportFirstFrameTimeAsRenderTimeEnabled()) {
+    EXPECT_EQ(record1, record2);
+    EXPECT_EQ(record2->GetMediaTiming(), image_timing);
+  } else {
+    EXPECT_NE(record1, record2);
+    EXPECT_EQ(record2->GetMediaTiming(), video_timing);
+  }
+
+  // There's still only 1 record since either the poster image was replaced or
+  // the first video frame was ignored.
+  EXPECT_EQ(CountImageRecords(), 1u);
+
+  // Simulate presentation time for the animated image frame.
+  SimulatePresentationTime();
+  EXPECT_EQ(LargestPaintedImage(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? record1 : nullptr);
+
+  // Simulate rendering and presentation time to flush the first video frame.
+  SimulateRenderingAndPresentationTime();
+  EXPECT_EQ(LargestPaintedImage(),
+            IsReportFirstFrameTimeAsRenderTimeEnabled() ? record1 : record2);
+  EXPECT_EQ(LargestImage(), LargestPaintedImage());
 }
 
 }  // namespace blink

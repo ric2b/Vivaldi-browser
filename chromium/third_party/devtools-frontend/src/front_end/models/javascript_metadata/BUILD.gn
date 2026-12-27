@@ -7,13 +7,13 @@ import("../../../scripts/build/ninja/devtools_module.gni")
 import("../../../scripts/build/typescript/typescript.gni")
 import("../visibility.gni")
 
-devtools_module("javascript_metadata") {
+devtools_foundation_module("javascript_metadata") {
   sources = [
     "JavaScriptMetadata.ts",
-    "NativeFunctions.js",
+    "NativeFunctions.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/root:bundle",
   ]
@@ -22,7 +22,7 @@ devtools_module("javascript_metadata") {
 devtools_entrypoint("bundle") {
   entrypoint = "javascript_metadata.ts"
 
-  deps = [ ":javascript_metadata" ]
+  ts_deps = [ ":javascript_metadata" ]
 
   visibility = [
     ":*",
@@ -35,9 +35,9 @@ devtools_entrypoint("bundle") {
   visibility += devtools_models_visibility
 }
 
-ts_library("unittests") {
+devtools_foundation_module("foundation_unittests") {
   testonly = true
   sources = [ "JavaScriptMetadata.test.ts" ]
 
-  deps = [ ":bundle" ]
+  ts_deps = [ ":bundle" ]
 }

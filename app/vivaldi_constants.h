@@ -49,6 +49,7 @@ extern const char kVivaldiReservedApiError[];
 
 inline constexpr char kVivaldiUIScheme[] = "vivaldi";
 extern const char kVivaldiGameHost[];
+extern const char kVivaldiReaderHost[];
 
 extern const char kVivaldiNativeScheme[];
 

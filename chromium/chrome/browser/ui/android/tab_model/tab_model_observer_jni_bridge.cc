@@ -38,16 +38,28 @@ TabModelObserverJniBridge::~TabModelObserverJniBridge() {
   Java_TabModelObserverJniBridge_detachFromTabModel(env, java_object_);
 }
 
-void TabModelObserverJniBridge::DidSelectTab(JNIEnv* env,
-                                             TabAndroid* tab,
-                                             int type,
-                                             int last_id) {
+void TabModelObserverJniBridge::DidSelectTab(JNIEnv* env, TabAndroid* tab) {
   CHECK(tab);
   for (auto& observer : model_observers_) {
-    observer.DidSelectTab(tab, static_cast<TabModel::TabSelectionType>(type));
+    observer.DidSelectTab(tab);
   }
   for (auto& observer : interface_observers_) {
     observer.OnActiveTabChanged(*tab_model_, tab);
+  }
+}
+
+void TabModelObserverJniBridge::WillCloseTabs(
+    JNIEnv* env,
+    const std::vector<TabAndroid*>& tabs,
+    bool is_all_tabs,
+    bool allow_undo) {
+  for (auto& observer : model_observers_) {
+    observer.WillCloseTabs(tabs, is_all_tabs, allow_undo);
+  }
+  if (is_all_tabs) {
+    for (auto& observer : interface_observers_) {
+      observer.OnAllTabsAreClosing(*tab_model_);
+    }
   }
 }
 
@@ -88,12 +100,16 @@ void TabModelObserverJniBridge::OnFinishingMultipleTabClosure(
   }
 }
 
-void TabModelObserverJniBridge::WillAddTab(JNIEnv* env,
-                                           TabAndroid* tab,
-                                           int type) {
-  CHECK(tab);
+void TabModelObserverJniBridge::OnTabCloseCommitted(
+    JNIEnv* env,
+    const std::vector<TabAndroid*>& tabs,
+    bool is_all_tabs,
+    bool can_restore,
+    int source) {
   for (auto& observer : model_observers_) {
-    observer.WillAddTab(tab, static_cast<TabModel::TabLaunchType>(type));
+    observer.OnTabCloseCommitted(
+        tabs, is_all_tabs, can_restore,
+        static_cast<TabModel::TabClosingSource>(source));
   }
 }
 
@@ -237,12 +253,11 @@ void TabModelObserverJniBridge::OnTabGroupRemoving(JNIEnv* env,
 }
 
 void TabModelObserverJniBridge::OnTabGroupMoved(JNIEnv* env,
-                                                base::Token group_id,
-                                                int old_index) {
+                                                base::Token group_id) {
   auto tab_group_id = tab_groups::TabGroupId::FromRawToken(group_id);
   CHECK(!tab_group_id.is_empty());
   for (auto& observer : model_observers_) {
-    observer.OnTabGroupMoved(tab_group_id, old_index);
+    observer.OnTabGroupMoved(tab_group_id);
   }
 }
 
@@ -252,6 +267,25 @@ void TabModelObserverJniBridge::OnTabGroupVisualsChanged(JNIEnv* env,
   CHECK(!tab_group_id.is_empty());
   for (auto& observer : model_observers_) {
     observer.OnTabGroupVisualsChanged(tab_group_id);
+  }
+}
+
+void TabModelObserverJniBridge::OnWillActiveStateChange(JNIEnv* env,
+                                                        TabModel* tab_model,
+                                                        bool active) {
+  for (auto& observer : model_observers_) {
+    observer.OnWillActiveStateChange(*tab_model, active);
+  }
+}
+
+void TabModelObserverJniBridge::OnDidActiveStateChange(JNIEnv* env,
+                                                       TabModel* tab_model,
+                                                       bool active) {
+  for (auto& observer : model_observers_) {
+    observer.OnDidActiveStateChange(*tab_model, active);
+  }
+  for (auto& observer : interface_observers_) {
+    observer.OnTabListActiveChanged(*tab_model, active);
   }
 }
 

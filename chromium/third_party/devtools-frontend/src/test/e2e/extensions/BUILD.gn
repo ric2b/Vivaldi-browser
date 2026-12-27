@@ -14,7 +14,7 @@ ts_e2e_library("extensions") {
     "mock-extension.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../helpers",
     "../shared",
   ]

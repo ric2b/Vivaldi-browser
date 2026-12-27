@@ -9,6 +9,7 @@
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_table_backing.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector_backing.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+#include "third_party/blink/renderer/platform/heap/process_heap.h"
 #include "third_party/blink/renderer/platform/heap/thread_state_storage.h"
 #include "third_party/blink/renderer/platform/heap/visitor.h"
 #include "third_party/blink/renderer/platform/heap/write_barrier.h"
@@ -78,8 +79,9 @@ class PLATFORM_EXPORT HeapAllocator {
 
   template <typename T>
   static void FreeVectorBacking(T* array) {
-    if (!array)
+    if (!array || !ProcessHeap::IsHeapVectorPromptlyFreeEnabled()) {
       return;
+    }
 
     HeapVectorBacking<T>::FromArray(array)->Free(
         ThreadStateStorageFor<ThreadingTrait<T>::kAffinity>::GetState()
@@ -237,7 +239,8 @@ class PLATFORM_EXPORT HeapAllocator {
                                  const T* const* backing_slot) {
     using BackingType = HeapVectorBacking<T>;
 
-    if constexpr (BackingType::TraitsType::kCanMoveWithMemcpy) {
+    if constexpr (internal::CompactionTraits<
+                      BackingType>::SupportsCompaction()) {
       visitor->RegisterMovableReference(const_cast<const BackingType**>(
           reinterpret_cast<const BackingType* const*>(backing_slot)));
     }

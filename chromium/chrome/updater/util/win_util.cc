@@ -12,14 +12,15 @@
 #include <regstr.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <sysinfoapi.h>
 #include <winhttp.h>
 #include <wrl/client.h>
 #include <wtsapi32.h>
 
 #include <algorithm>
-#include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
@@ -162,7 +163,7 @@ HRESULT GetProcessIntegrityLevel(DWORD process_id, MANDATORY_LEVEL* level) {
     return E_FAIL;
   }
   std::unique_ptr<TOKEN_MANDATORY_LABEL, base::FreeDeleter> label(
-      static_cast<TOKEN_MANDATORY_LABEL*>(std::malloc(label_size)));
+      static_cast<TOKEN_MANDATORY_LABEL*>(malloc(label_size)));
   if (!::GetTokenInformation(token_holder.get(), TokenIntegrityLevel,
                              label.get(), label_size, &label_size)) {
     return HRESULTFromLastError();
@@ -256,7 +257,7 @@ std::optional<std::vector<std::wstring>> CommandLineToArgv(
     const std::wstring& command_line) {
   int num_args = 0;
   base::win::ScopedLocalAllocTyped<wchar_t*> argv(
-      ::CommandLineToArgvW(&command_line[0], &num_args));
+      ::CommandLineToArgvW(command_line.c_str(), &num_args));
   if (!argv || num_args < 1) {
     LOG(ERROR) << __func__ << "!argv || num_args < 1: " << num_args;
     return std::nullopt;
@@ -534,6 +535,42 @@ HResultOr<bool> IsCOMCallerAdmin() {
 
   return base::ok(
       token->IsMember(base::win::WellKnownSid::kBuiltinAdministrators));
+}
+
+std::wstring GetCOMCallerSid() {
+  ScopedClientImpersonation impersonate_client;
+  std::optional<base::win::AccessToken> token;
+  if (!impersonate_client.is_valid()) {
+    // RPC_E_CALL_COMPLETE indicates that the caller is in-proc.
+    if (impersonate_client.result() != RPC_E_CALL_COMPLETE) {
+      LOG(ERROR) << "Failed to impersonate caller: "
+                 << logging::SystemErrorCodeToString(
+                        impersonate_client.result());
+      return {};
+    }
+    token = base::win::AccessToken::FromCurrentProcess(/*impersonation=*/false,
+                                                       TOKEN_QUERY);
+    if (token && token->User() ==
+                     base::win::Sid(base::win::WellKnownSid::kLocalSystem)) {
+      LOG(ERROR) << "Cannot use LocalSystem process token for in-proc caller";
+      return {};
+    }
+  } else {
+    token = base::win::AccessToken::FromCurrentThread(
+        /*open_as_self=*/true, TOKEN_QUERY);
+  }
+
+  if (!token) {
+    PLOG(ERROR) << "Failed to get access token";
+    return {};
+  }
+
+  std::optional<std::wstring> sddl = token->User().ToSddlString();
+  if (!sddl) {
+    LOG(ERROR) << "Failed to convert user SID to SDDL";
+    return {};
+  }
+  return *std::move(sddl);
 }
 
 bool IsUACOn() {
@@ -896,20 +933,15 @@ std::optional<base::ScopedTempDir> CreateSecureTempDir() {
   // instead of just `base::ScopedTempDir::CreateUniqueTempDir`, because the
   // former allows setting a more recognizable prefix of
   // `COMPANY_SHORTNAME_STRING` on the temp directory.
-  base::FilePath parent_dir;
-  if (::IsUserAnAdmin()) {
-    if (!base::PathService::Get(base::DIR_SYSTEM_TEMP, &parent_dir)) {
-      return std::nullopt;
-    }
-  } else {
-    if (!base::GetTempDir(&parent_dir)) {
-      return std::nullopt;
-    }
+  std::optional<base::FilePath> parent_dir = GetUpdaterTempDir();
+  if (!parent_dir) {
+    return std::nullopt;
   }
 
   base::FilePath temp_dir;
   if (!base::CreateTemporaryDirInDir(
-          parent_dir, FILE_PATH_LITERAL(COMPANY_SHORTNAME_STRING), &temp_dir)) {
+          *parent_dir, FILE_PATH_LITERAL(COMPANY_SHORTNAME_STRING),
+          &temp_dir)) {
     return std::nullopt;
   }
 
@@ -1059,7 +1091,7 @@ bool IsGuid(const std::wstring& s) {
   CHECK(!s.empty());
 
   GUID guid = {0};
-  return SUCCEEDED(::IIDFromString(&s[0], &guid));
+  return SUCCEEDED(::IIDFromString(s.c_str(), &guid));
 }
 
 void ForEachRegistryRunValueWithPrefix(
@@ -1605,7 +1637,7 @@ HResultOr<std::wstring> GetCommandLineForPid(DWORD process_id) {
     return base::unexpected(HRESULTFromLastError());
   }
   cmd_line.resize(bytes_read / sizeof(wchar_t));
-  if (cmd_line.back() == L'\0') {
+  if (!cmd_line.empty() && cmd_line.back() == L'\0') {
     cmd_line.pop_back();
   }
   return cmd_line;
@@ -1661,6 +1693,21 @@ std::optional<base::win::AccessToken> GetLoggedOnUserToken() {
   return base::win::AccessToken::FromProcess(
       process.Handle(), /*impersonation=*/false,
       TOKEN_IMPERSONATE | TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE);
+}
+
+void DismissAppStartingCursor() {
+  if (base::win::IsUser32AndGdi32Available()) {
+    // Informs Windows that the process has completed startup. Calling
+    // `PeekMessage` on the primary thread clears the OS-level startup feedback
+    // (`IDC_APPSTARTING`) without modifying or removing any messages from the
+    // queue.
+    // NOTE: PeekMessage will synchronously dispatch sent messages from other
+    // threads. This is safe during early startup since no windows or other
+    // threads are running, but call locations should remain at the entry
+    // points of the process.
+    MSG msg = {};
+    ::PeekMessage(&msg, nullptr, 0, 0, PM_NOREMOVE);
+  }
 }
 
 }  // namespace updater

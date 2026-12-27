@@ -57,7 +57,6 @@ source_set("browser_sources") {
     "background_sync_parameters.h",
     "background_sync_registration.cc",
     "background_sync_registration.h",
-    "background_tracing.h",
     "blob_handle.h",
     "bluetooth_chooser.cc",
     "bluetooth_chooser.h",
@@ -88,7 +87,6 @@ source_set("browser_sources") {
     "browsing_data_remover.h",
     "browsing_data_remover_delegate.h",
     "browsing_instance_id.h",
-    "browsing_topics_site_data_manager.h",
     "btm_redirect.cc",
     "btm_redirect.h",
     "btm_service.h",
@@ -196,6 +194,8 @@ source_set("browser_sources") {
     "font_list_async.h",
     "frame_accept_header.cc",
     "frame_accept_header.h",
+    "frame_eviction_opt_out_client.cc",
+    "frame_eviction_opt_out_client.h",
     "frame_rate_throttling.h",
     "frame_tree_node_id.h",
     "frame_type.h",
@@ -263,7 +263,6 @@ source_set("browser_sources") {
     "message_port_provider.h",
     "mhtml_extra_parts.h",
     "mojo_binder_policy_map.h",
-    "mojom_devtools_agent_host_delegate.h",
     "navigation_controller.cc",
     "navigation_controller.h",
     "navigation_details.cc",
@@ -357,9 +356,6 @@ source_set("browser_sources") {
     "process_selection_user_data.cc",
     "process_selection_user_data.h",
     "process_visibility_util.h",
-    "provision_fetcher_factory.h",
-    "provision_fetcher_impl.cc",
-    "provision_fetcher_impl.h",
     "push_messaging_service.cc",
     "push_messaging_service.h",
     "reduce_accept_language_controller_delegate.h",
@@ -390,8 +386,6 @@ source_set("browser_sources") {
     "restore_type.h",
     "runtime_feature_state/runtime_feature_state_document_data.cc",
     "runtime_feature_state/runtime_feature_state_document_data.h",
-    "sandboxed_process_launcher_delegate.cc",
-    "sandboxed_process_launcher_delegate.h",
     "save_page_type.h",
     "scoped_accessibility_mode.h",
     "scoped_authenticator_environment_for_testing.h",
@@ -422,8 +416,8 @@ source_set("browser_sources") {
     "service_worker_running_info.h",
     "service_worker_version_base_info.cc",
     "service_worker_version_base_info.h",
-    "session_storage_namespace.cc",
-    "session_storage_namespace.h",
+    "session_storage_namespace_handle.cc",
+    "session_storage_namespace_handle.h",
     "session_storage_usage_info.h",
     "shape_detection_service.h",
     "shared_cors_origin_access_list.h",
@@ -542,8 +536,11 @@ source_set("browser_sources") {
     "webid/identity_request_account.h",
     "webid/identity_request_dialog_controller.cc",
     "webid/identity_request_dialog_controller.h",
+    "webid/native_idp_fetcher.cc",
+    "webid/native_idp_fetcher.h",
     "webnn_introspection_manager.cc",
     "webnn_introspection_manager.h",
+    "webrtc_diagnostics.h",
     "webrtc_event_logger.cc",
     "webrtc_event_logger.h",
     "webrtc_log.cc",
@@ -565,6 +562,14 @@ source_set("browser_sources") {
     sources += [ "color_chooser.h" ]
   }
 
+  if (enable_cdm_provision_fetcher) {
+    sources += [
+      "provision_fetcher_factory.h",
+      "provision_fetcher_impl.cc",
+      "provision_fetcher_impl.h",
+    ]
+  }
+
   if (is_linux || is_mac) {
     sources += [
       "cdm_helper.cc",
@@ -580,7 +585,6 @@ source_set("browser_sources") {
   public_deps = [
     "//base",
     "//build:chromecast_buildflags",
-    "//components/browsing_topics/common",
     "//components/download/public/common:public",
     "//components/file_access",
     "//components/services/storage/privileged/mojom",
@@ -613,6 +617,7 @@ source_set("browser_sources") {
     "//services/viz/public/mojom",
     "//services/webnn/public/cpp",
     "//services/webnn/public/mojom:webnn_service_introspection",
+    "//url",
 
     # We expose skia headers in the public API.
     "//skia",
@@ -644,6 +649,7 @@ source_set("browser_sources") {
     "//services/metrics/public/cpp:metrics_cpp",
     "//third_party/blink/public/common:buildflags",
     "//third_party/blink/public/common:headers",
+    "//third_party/libyuv",
     "//ui/accessibility",
     "//ui/base",
     "//ui/base/clipboard",
@@ -731,7 +737,7 @@ source_set("browser_sources") {
     sources += [ "zygote_host/zygote_host_linux.h" ]
   }
 
-  if (allow_oop_video_decoder) {
+  if (enable_oop_video_decoder) {
     sources += [ "oop_video_decoder_factory.h" ]
     public_deps += [ "//media/mojo/mojom" ]
   }
@@ -741,8 +747,8 @@ source_set("browser_sources") {
       "chromeos/delegate_to_browser_gpu_service_accelerator_factory.h",
       "lock_screen_storage.h",
       "smart_card_delegate.h",
-      "tts_controller_delegate.cc",
-      "tts_controller_delegate.h",
+      "tts_controller_delegate_chromeos.cc",
+      "tts_controller_delegate_chromeos.h",
     ]
   }
 
@@ -781,15 +787,18 @@ if (is_android) {
   java_cpp_enum("contacts_picker_properties_javagen") {
     sources = [ "contacts_picker_properties.h" ]
   }
+
   java_cpp_enum("bluetooth_chooser_event_javagen") {
     sources = [ "bluetooth_chooser.h" ]
   }
+
   java_cpp_enum("digital_identity_enum") {
     sources = [
       "digital_identity_interstitial_type.h",
       "digital_identity_provider.h",
     ]
   }
+
   java_cpp_enum("transfer_input_to_viz_result_enum") {
     sources = [ "android/transfer_input_to_viz_result.h" ]
   }

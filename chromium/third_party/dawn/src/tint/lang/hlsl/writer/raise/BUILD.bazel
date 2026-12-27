@@ -59,6 +59,7 @@ cc_library(
     "replace_subgroup_matrix_init.cc",
     "resource_table_helper.cc",
     "shader_io.cc",
+    "split_workgroup_atomics.cc",
   ],
   hdrs = [
     "array_offset_from_immediate.h",
@@ -77,6 +78,7 @@ cc_library(
     "replace_subgroup_matrix_init.h",
     "resource_table_helper.h",
     "shader_io.h",
+    "split_workgroup_atomics.h",
   ],
   deps = [
     "//src/tint/api/common",
@@ -85,6 +87,7 @@ cc_library(
     "//src/tint/lang/core/intrinsic",
     "//src/tint/lang/core/ir",
     "//src/tint/lang/core/ir/transform",
+    "//src/tint/lang/core/ir/validator",
     "//src/tint/lang/core/type",
     "//src/tint/lang/hlsl",
     "//src/tint/lang/hlsl/intrinsic",
@@ -125,6 +128,7 @@ cc_library(
     "replace_non_indexable_mat_vec_stores_test.cc",
     "replace_subgroup_matrix_init_test.cc",
     "shader_io_test.cc",
+    "split_workgroup_atomics_test.cc",
   ],
   deps = [
     "//src/tint/api/common",
@@ -134,6 +138,7 @@ cc_library(
     "//src/tint/lang/core/ir",
     "//src/tint/lang/core/ir/transform",
     "//src/tint/lang/core/ir/transform:test",
+    "//src/tint/lang/core/ir/validator",
     "//src/tint/lang/core/type",
     "//src/tint/lang/hlsl",
     "//src/tint/lang/hlsl/intrinsic",
@@ -157,5 +162,23 @@ cc_library(
   ],
   copts = COPTS,
   visibility = ["//visibility:public"],
+)
+
+alias(
+  name = "tint_build_fuzzers",
+  actual = "//src/tint:tint_build_fuzzers_true",
+)
+
+alias(
+  name = "tint_build_hlsl_writer",
+  actual = "//src/tint:tint_build_hlsl_writer_true",
+)
+
+selects.config_setting_group(
+    name = "tint_build_fuzzers_and_tint_build_hlsl_writer",
+    match_all = [
+        ":tint_build_fuzzers",
+        ":tint_build_hlsl_writer",
+    ],
 )
 

@@ -24,8 +24,8 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.customtabs.PopupCreatorFactory;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.NewWindowAppSource;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
-import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask.PendingTaskInfo;
 import org.chromium.chrome.browser.util.WindowFeatures;
+import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.display.DisplayAndroid;
 import org.chromium.ui.display.DisplayUtil;
@@ -57,13 +57,13 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
      * Maps {@link ChromeAndroidTask} IDs to their instances. This reflects the {@link
      * ChromeAndroidTask}'s ID when it is alive, and is different from its ID in the pending state.
      */
-    private final Map<Integer, ChromeAndroidTask> mTasks = new ArrayMap<>();
+    private final Map<Integer, ChromeAndroidTaskImpl> mTasks = new ArrayMap<>();
 
     /**
      * Maps pending {@link ChromeAndroidTask} IDs to their instances. This reflects the {@link
      * ChromeAndroidTask}'s ID when it is pending, and is different from its ID in the alive state.
      */
-    private final Map<Integer, ChromeAndroidTask> mPendingTasks = new ArrayMap<>();
+    private final Map<Integer, ChromeAndroidTaskImpl> mPendingTasks = new ArrayMap<>();
 
     /** List of observers currently observing this instance. */
     private final ObserverList<ChromeAndroidTaskTrackerObserver> mObservers = new ObserverList<>();
@@ -94,7 +94,7 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
         }
 
         if (pendingId != null) {
-            ChromeAndroidTask pendingTask = mPendingTasks.remove(pendingId);
+            ChromeAndroidTaskImpl pendingTask = mPendingTasks.remove(pendingId);
             assert pendingTask != null : "Invalid pendingId provided.";
             pendingTask.addActivityScopedObjects(activityScopedObjects);
             mTasks.put(taskId, pendingTask);
@@ -112,9 +112,23 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
         return newTask;
     }
 
-    @Override
-    @Nullable
-    public ChromeAndroidTask createPendingTask(
+    /**
+     * Creates a pending {@link ChromeAndroidTask} that is not yet associated with an {@code
+     * Activity}.
+     *
+     * @param createParams The {@link AndroidBrowserWindowCreateParams} that will determine the
+     *     newly created {@code Activity}'s startup state.
+     * @param callback The callback to be invoked when the pending {@link ChromeAndroidTask} is
+     *     fully initialized (i.e., when it's associated with an {@code Activity}). The callback's
+     *     parameter is a pointer to the native {@code AndroidBrowserWindow}. If a pending Task
+     *     can't be created, the callback will be invoked with 0 (value of a null pointer). If we
+     *     don't need to wait for the full initialization of the pending Task, pass {@code null} as
+     *     the callback.
+     * @return The pending {@link ChromeAndroidTask}, or {@code null} if a pending Task can't be
+     *     created.
+     * @see BrowserWindowCreatorBridge
+     */
+    @Nullable ChromeAndroidTaskImpl createPendingTask(
             AndroidBrowserWindowCreateParams createParams,
             @Nullable JniOnceCallback<Long> callback) {
         ThreadUtils.assertOnUiThread();
@@ -123,6 +137,7 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
         // Only the "NORMAL" browser window requires a source Activity. See
         // MultiInstanceOrchestrator for the reason.
         if (createParams.getWindowType() == BrowserWindowType.NORMAL && sourceActivity == null) {
+            createParams.destroyWebContents();
             if (callback != null) {
                 callback.onResult(0L);
             }
@@ -141,6 +156,7 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
                 if (callback != null) {
                     callback.onResult(0L);
                 }
+                pendingTask.destroy();
                 return null;
             }
         } else {
@@ -267,7 +283,7 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
         return mObservers.hasObserver(observer);
     }
 
-    @Nullable ChromeAndroidTask getPendingTaskForTesting(int pendingId) {
+    @Nullable ChromeAndroidTaskImpl getPendingTaskForTesting(int pendingId) {
         ThreadUtils.assertOnUiThread();
         return mPendingTasks.get(pendingId);
     }
@@ -380,12 +396,13 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
         ActivityOptions options =
                 getStartActivityOptions(sourceActivity, createParams.getInitialBoundsInDp());
 
-        if (createParams.getWebContents() != null) {
+        WebContents webContents = createParams.takeWebContents();
+        if (webContents != null) {
             return MultiInstanceOrchestratorFactory.getInstance()
                     .createNewWindowFromWebContents(
                             sourceActivity,
                             createParams.getProfile(),
-                            createParams.getWebContents(),
+                            webContents,
                             extrasBundle,
                             options != null ? options.toBundle() : null,
                             NewWindowAppSource.BROWSER_WINDOW_CREATOR);
@@ -411,19 +428,23 @@ final class ChromeAndroidTaskTrackerImpl implements ChromeAndroidTaskTracker {
         var context = ContextUtils.getApplicationContext();
         Rect bounds = createParams.getInitialBoundsInDp();
         WindowFeatures features =
-                new WindowFeatures(bounds.left, bounds.top, bounds.width(), bounds.height());
+                bounds.isEmpty()
+                        ? new WindowFeatures()
+                        : new WindowFeatures(
+                                bounds.left, bounds.top, bounds.width(), bounds.height());
 
         Bundle extrasBundle = new Bundle();
         extrasBundle.putInt(EXTRA_PENDING_BROWSER_WINDOW_TASK_ID, pendingId);
 
         ActivityOptions options = getStartActivityOptions(context, bounds);
 
-        if (createParams.getWebContents() != null) {
+        WebContents webContents = createParams.takeWebContents();
+        if (webContents != null) {
             return PopupCreatorFactory.getInstance()
                     .createNewPopupFromWebContents(
                             context,
                             createParams.getProfile(),
-                            createParams.getWebContents(),
+                            webContents,
                             features,
                             extrasBundle,
                             options != null ? options.toBundle() : null);

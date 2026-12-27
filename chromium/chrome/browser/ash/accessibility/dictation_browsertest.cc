@@ -42,7 +42,6 @@
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/speech/speech_recognition_constants.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -1542,9 +1541,9 @@ IN_PROC_BROWSER_TEST_P(DictationUITest, StandbyHints) {
 // Ensures that Search + D can be used to toggle Dictation when ChromeVox is
 // active. Also verifies that ChromeVox announces hints when they are shown in
 // the Dictation UI.
-// TODO(crbug.com/453928508): Flaky on Linux ChromiumOS MSan Tests, and Debug
-// bots.
-#if defined(MEMORY_SANITIZER) || !defined(NDEBUG)
+// TODO(crbug.com/453928508): Flaky on Linux ChromiumOS MSan Tests, ASan Tests,
+// and Debug bots.
+#if defined(MEMORY_SANITIZER) || defined(ADDRESS_SANITIZER) || !defined(NDEBUG)
 #define MAYBE_ChromeVoxAnnouncesHints DISABLED_ChromeVoxAnnouncesHints
 #else
 #define MAYBE_ChromeVoxAnnouncesHints ChromeVoxAnnouncesHints

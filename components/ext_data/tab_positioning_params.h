@@ -32,11 +32,19 @@ enum class TabInvokedBy {
   kPanelLink = 16,
   kVivaldiUi = 17,
   kDownload = 18,
+  kLinkDrop = 19,
 };
 
 struct TabPositioningParams {
   TabInvokedBy invoked_by = TabInvokedBy::kNone;
   std::optional<std::string> invoked_by_extra_arg;
+  std::optional<int> requested_index;
+  std::optional<double> requested_workspace;
+};
+
+struct TabDuplicateParams {
+  std::optional<int> add_types;
+  std::optional<int> requested_index;
 };
 
 }  // namespace vivaldi

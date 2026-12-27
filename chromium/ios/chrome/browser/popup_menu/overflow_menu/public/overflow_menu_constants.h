@@ -31,6 +31,7 @@ enum class Destination {
   PriceNotifications = 14,
   Cobalt = 15,
   LevelUp = 16,
+  DefaultBrowser = 17,
 };
 // LINT.ThenChange(overflow_menu_metrics.h:destination)
 #else
@@ -49,6 +50,7 @@ enum class Destination {
   PriceNotifications = 10,
   Cobalt = 11,
   LevelUp = 12,
+  DefaultBrowser = 13,
 };
 // LINT.ThenChange(
 // /ios/chrome/browser/popup_menu/overflow_menu/ui/overflow_menu_metrics.h:destination,
@@ -62,41 +64,34 @@ enum class Destination {
 // LINT.IfChange(actionType)
 enum class ActionType {
   Reload = 0,
-  NewTab,
-  NewIncognitoTab,
-  NewWindow,
-
-  // Vivaldi
-  // The order of the actions are important for these and they should be above
-  // Bookmarks(based on their place on the menu). Therefore, they are not
-  // added to the below vivaldi actions group block which is a separate section.
-  vAddPageTo,
-  vEditPage,
-  // End Vivaldi
-
-  Bookmark,
-  ReadingList,
-  ClearBrowsingData,
-  Translate,
-  ReaderMode,
-  DesktopSite,
-  FindInPage,
-  TextZoom,
-  ReportAnIssue,
-  Help,
-  ShareChrome,
-  EditActions,
-  LensOverlay,
-  AIPrototype,
-  SetTabReminder,
+  NewTab = 1,
+  NewIncognitoTab = 2,
+  NewWindow = 3,
+  // Follow = 4, Deprecated in M143.
+  Bookmark = 5,
+  ReadingList = 6,
+  ClearBrowsingData = 7,
+  Translate = 8,
+  DesktopSite = 9,
+  FindInPage = 10,
+  TextZoom = 11,
+  ReportAnIssue = 12,
+  Help = 13,
+  ShareChrome = 14,
+  EditActions = 15,
+  LensOverlay = 16,
+  AIPrototype = 17,
+  SetTabReminder = 18,
+  ReaderMode = 19,
   // TODO(crbug.com/416002705): Rename reference to BWG.
-  AskBWG,
-  HideToolbars,
-  TabGroupDeprecated,  // This enum is deprecated due to feature cleanup.
-  ShareThisPage,
-  SigninDeprecated,
-  Identity,
-  CustomizeHomePage,
+  AskBWG = 20,
+  // HideToolbars = 21, Deprecated in M154.
+  // TabGroup = 22, Deprecated in M150.
+  // ShareThisPage = 23, Deprecated in M155.
+  // Signin = 24, Deprecated in M152.
+  Identity = 25,
+  CustomizeHomePage = 26,
+  DefaultBrowser = 27,
 
   // Vivaldi action groups
   vStartPage,
@@ -104,7 +99,9 @@ enum class ActionType {
   vNotes,
   vHistory,
   vReadingList,
-  vDownloads
+  vDownloads,
+  vAddPageTo,
+  vEditPage,
   // End Vivaldi
 
 };

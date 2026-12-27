@@ -55,8 +55,10 @@ luci.project(
 )
 
 luci.milo(
-    logo = ("https://storage.googleapis.com/chrome-infra-public/logo/" +
-            "openscreen-logo.png"),
+    logo = (
+        "https://storage.googleapis.com/chrome-infra-public/logo/" +
+        "openscreen-logo.png"
+    ),
 )
 
 luci.logdog(gs_bucket = "chromium-luci-logdog")
@@ -110,6 +112,7 @@ luci.bucket(
             roles = "role/buildbucket.creator",
             groups = [
                 "mdb/chrome-build-access-sphinx",
+                "project-openscreen-tryjob-access",
             ],
         ),
     ],
@@ -139,6 +142,7 @@ luci.bucket(
             roles = "role/buildbucket.creator",
             groups = [
                 "mdb/chrome-build-access-sphinx",
+                "project-openscreen-tryjob-access",
             ],
         ),
     ],
@@ -163,6 +167,39 @@ _siso = struct(
     ),
 )
 
+def assemble_gn_args(args):
+    """Assembles a list of GN argument strings from a dictionary.
+
+    Args:
+      args: A dictionary of GN argument names and values.
+
+    Returns:
+      A list of "key=value" strings formatted for GN.
+    """
+    gn_args_list = []
+    for k in sorted(args.keys()):
+        v = args[k]
+        if type(v) == "bool":
+            gn_args_list.append("{}={}".format(k, "true" if v else "false"))
+        elif type(v) == "string":
+            v_stripped = v.strip('"')
+            if v_stripped.lower() in ("true", "false"):
+                gn_args_list.append("{}={}".format(k, v_stripped.lower()))
+            else:
+                gn_args_list.append('{}="{}"'.format(k, v_stripped))
+        else:
+            gn_args_list.append("{}={}".format(k, v))
+    return gn_args_list
+
+DEFAULT_BUILD_TARGETS = [
+    "gn_all",
+    "openscreen_unittests",
+    "e2e_tests",
+    "fuzzer_tests_all",
+    "cast_sender",
+    "cast_receiver",
+]
+
 def get_properties(
         target_cpu,
         is_debug = True,
@@ -170,12 +207,13 @@ def get_properties(
         is_asan = False,
         is_tsan = False,
         is_msan = False,
-        use_coverage = False,
+        use_clang_coverage = False,
         cast_receiver = False,
         chromium = False,
         is_presubmit = False,
         is_component_build = None,
-        is_ci = None):
+        is_ci = None,
+        build_targets = DEFAULT_BUILD_TARGETS):
     """Property generator method, used to configure the build system.
 
     Args:
@@ -186,45 +224,31 @@ def get_properties(
       is_asan: if True, this is an address sanitizer build.
       is_msan: if True, this is a memory sanitizer build.
       is_tsan: if True, this is a thread sanitizer build.
-      use_coverage: if True, this is a code coverage build.
+      use_clang_coverage: if True, this is a code coverage build.
       cast_receiver: if True, this build should include the cast standalone
         sender and receiver binaries.
       chromium: if True, the build is for use in an embedder, such as Chrome.
       is_presubmit: if True, this is a presubmit run.
       is_component_build: if set, enables or disables component builds.
       is_ci: If set, it adds is_ci flag to the properties.
+      build_targets: A list of build targets to compile with ninja.
 
     Returns:
-        A collection of GN properties for the build system.
+        A collection of properties for the build system.
     """
     properties = {
-        "clang_use_chrome_plugins": False,
-        "target_cpu": target_cpu,
         "$recipe_engine/swarming": {
             "server": "https://chromium-swarm.appspot.com",
         },
+        "target_cpu": target_cpu,
     }
-    if not is_debug:
-        properties["is_debug"] = False
-    if is_gcc:
-        properties["is_clang"] = False
-        properties["use_custom_libcxx"] = False
-    if is_asan:
-        properties["is_asan"] = True
-    if is_msan:
-        properties["is_msan"] = True
-    if is_tsan:
-        properties["is_tsan"] = True
-    if use_coverage:
-        properties["use_coverage"] = True
-    if cast_receiver:
-        # TODO(crbug.com/337080120): enable receiver-side dependencies.
-        #properties["have_ffmpeg"] = True
-        #properties["have_libsdl2"] = True
-        properties["have_libopus"] = True
-        properties["have_libvpx"] = True
+
+    if is_ci:
+        properties["is_ci"] = is_ci
+
     if chromium:
         properties["builder_group"] = "client.openscreen.chromium"
+        properties["clang_use_chrome_plugins"] = True
         properties[SISO_PROPERTY] = {
             "configs": ["builder"],
             "enable_cloud_monitoring": True,
@@ -232,16 +256,52 @@ def get_properties(
             "enable_cloud_trace": True,
             "project": _siso.project.DEFAULT_UNTRUSTED,
         }
+        return properties
 
     if is_presubmit:
+        properties["clang_use_chrome_plugins"] = False
         properties["repo_name"] = "openscreen"
         properties["runhooks"] = "true"
+        return properties
+
+    if build_targets != None:
+        properties["build_targets"] = build_targets
+
+    # Open Screen standalone builders pass GN arguments as a list of strings.
+    gn_args_dict = {
+        "clang_use_chrome_plugins": False,
+        "target_cpu": target_cpu,
+    }
+    if not is_debug:
+        gn_args_dict["is_debug"] = False
+    if is_gcc:
+        gn_args_dict["is_clang"] = False
+        gn_args_dict["use_custom_libcxx"] = False
+        gn_args_dict["enable_rust"] = False
+    if is_asan:
+        gn_args_dict["is_asan"] = True
+        properties["is_asan"] = True
+    if is_msan:
+        gn_args_dict["is_msan"] = True
+    if is_tsan:
+        gn_args_dict["is_tsan"] = True
+    if use_clang_coverage:
+        gn_args_dict["use_clang_coverage"] = True
+        properties["use_clang_coverage"] = True
+        if not is_ci:
+            gn_args_dict["coverage_instrumentation_input_file"] = "//.code-coverage/files_to_instrument.txt"
+    if cast_receiver:
+        # TODO(crbug.com/337080120): enable receiver-side dependencies.
+        # gn_args_dict["have_ffmpeg"] = True
+        # gn_args_dict["have_libsdl2"] = True
+        gn_args_dict["have_libopus"] = True
+        gn_args_dict["have_libvpx"] = True
 
     if is_component_build != None:
-        properties["is_component_build"] = is_component_build
+        gn_args_dict["is_component_build"] = is_component_build
 
-    if is_ci:
-        properties["is_ci"] = is_ci
+    properties["gn_args"] = assemble_gn_args(gn_args_dict)
+
     return properties
 
 def builder(builder_type, name, os, cpu, properties):
@@ -267,7 +327,11 @@ def builder(builder_type, name, os, cpu, properties):
 
     triggers = None
     if builder_type == "ci":
-        triggers = ["chromium-trigger" if recipe_id == "chromium" else "main-gitiles-trigger"]
+        triggers = [
+            (
+                "chromium-trigger" if recipe_id == "chromium" else "main-gitiles-trigger"
+            ),
+        ]
 
     luci.builder(
         name = name,
@@ -275,8 +339,7 @@ def builder(builder_type, name, os, cpu, properties):
         executable = luci.recipe(
             name = recipe_id,
             recipe = recipe_id,
-            cipd_package =
-                "infra/recipe_bundles/chromium.googlesource.com/chromium/tools/build",
+            cipd_package = "infra/recipe_bundles/chromium.googlesource.com/chromium/tools/build",
             cipd_version = "refs/heads/main",
             use_bbagent = True,
         ),
@@ -287,13 +350,13 @@ def builder(builder_type, name, os, cpu, properties):
         },
         caches = caches,
         properties = properties,
-        service_account =
-            "openscreen-{}-builder@chops-service-accounts.iam.gserviceaccount.com"
-                .format(builder_type),
+        service_account = "openscreen-{}-builder@chops-service-accounts.iam.gserviceaccount.com".format(
+            builder_type,
+        ),
         triggered_by = triggers,
     )
 
-    # CI jobs get triggered by |triggers|, try jobs get trigged by the commit
+    # CI jobs get triggered by |triggers|, try jobs get triggered by the commit
     # queue instead.
     if builder_type == "try":
         # We mark some bots as experimental to not block the build.
@@ -301,7 +364,6 @@ def builder(builder_type, name, os, cpu, properties):
         if name in [
             "linux_arm64",
             "linux_arm64_cast_receiver",
-            "linux_x64_coverage",
             "win_x64",
             "chromium_win_x64",
         ]:
@@ -323,11 +385,11 @@ def builder(builder_type, name, os, cpu, properties):
 def ci_builder(name, os, cpu, properties):
     """Defines a post submit builder.
 
-       Args:
-        name: name of the builder to define.
-        os: the target operating system.
-        cpu: the target central processing unit.
-        properties: configuration to be passed to GN.
+    Args:
+     name: name of the builder to define.
+     os: the target operating system.
+     cpu: the target central processing unit.
+     properties: configuration to be passed to GN.
     """
     builder("ci", name, os, cpu, properties)
 
@@ -378,8 +440,29 @@ try_and_ci_builders(
     "x86-64",
     get_properties("arm64", cast_receiver = True, is_component_build = False),
 )
-try_and_ci_builders("linux_x64_coverage", LINUX_VERSION, "x86-64", get_properties("x64", use_coverage = True))
-try_and_ci_builders("linux_x64", LINUX_VERSION, "x86-64", get_properties("x64", is_asan = True))
+try_builder(
+    "linux_x64",
+    LINUX_VERSION,
+    "x86-64",
+    get_properties(
+        "x64",
+        is_asan = True,
+        # TODO(crbug.com/155812080): Re-enable once recipe CL 8351276 lands.
+        use_clang_coverage = False,
+        is_ci = False,
+    ),
+)
+ci_builder(
+    "linux_x64",
+    LINUX_VERSION,
+    "x86-64",
+    get_properties(
+        "x64",
+        is_asan = True,
+        use_clang_coverage = True,
+        is_ci = True,
+    ),
+)
 try_and_ci_builders(
     "linux_x64_gcc",
     LINUX_VERSION,
@@ -410,7 +493,7 @@ try_and_ci_builders(
     "win_x64",
     WINDOWS_VERSION,
     "x86-64",
-    get_properties("x64"),
+    get_properties("x64", build_targets = ["gn_all"]),
 )
 try_and_ci_builders(
     "chromium_linux_x64",

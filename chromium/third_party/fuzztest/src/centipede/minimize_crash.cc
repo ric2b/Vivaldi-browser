@@ -143,12 +143,14 @@ void MinimizeCrash(ByteSpan crashy_input, const Environment& env,
   auto callbacks = scoped_callback.callbacks();
 
   FUZZTEST_LOG(INFO) << "MinimizeCrash: trying the original crashy input";
+  CreateLocalDirRemovedAtExit(TemporaryLocalDirPath());
 
   BatchResult batch_result;
   ByteArray original_crashy_input(crashy_input.begin(), crashy_input.end());
   if (callbacks->Execute(env.binary, {original_crashy_input}, batch_result)) {
     FUZZTEST_LOG(INFO) << "The original crashy input did not crash; exiting";
-    stop_condition.RequestEarlyStop(EXIT_FAILURE);
+    stop_condition.RequestStop(EXIT_FAILURE,
+                               "The original crashy input did not crash");
     return;
   }
 
@@ -162,14 +164,15 @@ void MinimizeCrash(ByteSpan crashy_input, const Environment& env,
     ThreadPool threads{static_cast<int>(env.num_threads)};
     for (size_t i = 0; i < env.num_threads; ++i) {
       threads.Schedule([&env, &callbacks_factory, &queue, &stop_condition]() {
+        CreateLocalDirRemovedAtExit(TemporaryLocalDirPath());
         MinimizeCrash(env, callbacks_factory, queue, stop_condition);
       });
     }
   }  // The threads join here.
 
-  if (stop_condition.EarlyStopRequested()) return;
+  if (stop_condition.StopRequested()) return;
   if (!queue.SmallerCrashesFound()) {
-    stop_condition.RequestEarlyStop(EXIT_FAILURE);
+    stop_condition.RequestStop(EXIT_FAILURE, "Smaller crashes not found");
   }
 }
 

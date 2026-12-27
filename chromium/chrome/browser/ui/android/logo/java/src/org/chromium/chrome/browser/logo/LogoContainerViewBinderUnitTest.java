@@ -26,7 +26,6 @@ import android.view.ViewGroup.LayoutParams;
 import android.view.ViewGroup.MarginLayoutParams;
 
 import androidx.core.content.ContextCompat;
-import androidx.test.filters.SmallTest;
 
 import jp.tomorrowkey.android.gifplayer.BaseGifImage;
 
@@ -39,7 +38,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.Callback;
@@ -55,7 +53,6 @@ import org.chromium.ui.widget.LoadingView;
 
 /** Unit tests for the {@link LogoContainerViewBinder}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class LogoContainerViewBinderUnitTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
     private Activity mActivity;
@@ -68,8 +65,6 @@ public class LogoContainerViewBinderUnitTest {
             "https://www.gstatic.com/chrome/ntp/doodle_test/ddljson_android4.json";
 
     @Mock private LogoContainerView mMockLogoView;
-
-    @Mock LogoBridge.Natives mLogoBridgeJniMock;
 
     @Mock LogoBridge mLogoBridge;
 
@@ -123,7 +118,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetShowAndHideLogoWithMetaData() {
         assertFalse(mLogoModel.get(LogoProperties.VISIBILITY));
         mLogoModel.set(LogoProperties.ALPHA, (float) 0.3);
@@ -150,7 +144,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testEndFadeAnimation() {
         Logo logo =
                 new Logo(
@@ -160,7 +153,10 @@ public class LogoContainerViewBinderUnitTest {
                         /* altText= */ null,
                         /* animatedLogoUrl= */ "https://www.gstatic.com/chrome/ntp/doodle_test/ddljson_android4.json",
                         /* darkAnimatedLogoUrl= */ null,
-                        /* logUrl= */ null);
+                        /* logUrl= */ null,
+                        /* darkLogUrl= */ null,
+                        /* ctaLogUrl= */ null,
+                        /* darkCtaLogUrl= */ null);
         assertNull(mLogoContainerView.getFadeAnimationForTesting());
         mLogoModel.set(LogoProperties.LOGO, logo);
         assertNotNull(mLogoContainerView.getFadeAnimationForTesting());
@@ -174,7 +170,10 @@ public class LogoContainerViewBinderUnitTest {
                         /* altText= */ null,
                         /* animatedLogoUrl= */ null,
                         /* darkAnimatedLogoUrl= */ null,
-                        /* logUrl= */ null);
+                        /* logUrl= */ null,
+                        /* darkLogUrl= */ null,
+                        /* ctaLogUrl= */ null,
+                        /* darkCtaLogUrl= */ null);
         mLogoModel.set(LogoProperties.LOGO, newLogo);
         assertNotNull(mLogoContainerView.getFadeAnimationForTesting());
         mLogoModel.set(LogoProperties.SET_END_FADE_ANIMATION, true);
@@ -182,7 +181,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testUpdateLogo() {
         Logo logo =
                 new Logo(
@@ -192,7 +190,10 @@ public class LogoContainerViewBinderUnitTest {
                         /* altText= */ null,
                         /* animatedLogoUrl= */ "https://www.gstatic.com/chrome/ntp/doodle_test/ddljson_android4.json",
                         /* darkAnimatedLogoUrl= */ null,
-                        /* logUrl= */ null);
+                        /* logUrl= */ null,
+                        /* darkLogUrl= */ null,
+                        /* ctaLogUrl= */ null,
+                        /* darkCtaLogUrl= */ null);
         assertNull(mLogoContainerView.getFadeAnimationForTesting());
         assertNotEquals(logo.image, mLogoContainerView.getNewLogoDrawableBitmapForTesting());
         mLogoModel.set(LogoProperties.LOGO, logo);
@@ -201,7 +202,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testUpdateLogo_Null_ShowsDefault() {
         Drawable defaultLogo =
                 ContextCompat.getDrawable(
@@ -214,7 +214,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testUpdateLogo_Null_ClearsLogo() {
         mLogoModel.set(LogoProperties.DEFAULT_GOOGLE_LOGO_DRAWABLE, null);
         Logo logo =
@@ -225,7 +224,10 @@ public class LogoContainerViewBinderUnitTest {
                         /* altText= */ null,
                         /* animatedLogoUrl= */ null,
                         /* darkAnimatedLogoUrl= */ null,
-                        /* logUrl= */ null);
+                        /* logUrl= */ null,
+                        /* darkLogUrl= */ null,
+                        /* ctaLogUrl= */ null,
+                        /* darkCtaLogUrl= */ null);
         mLogoModel.set(LogoProperties.LOGO, logo);
         mLogoModel.set(LogoProperties.LOGO, null);
         LogoView childLogoView = mLogoContainerView.findViewById(R.id.search_provider_logo);
@@ -233,7 +235,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testDefaultGoogleLogo() {
         Drawable defaultLogo =
                 ContextCompat.getDrawable(
@@ -244,7 +245,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testAnimationEnabled() {
         assertEquals(true, mLogoContainerView.getAnimationEnabledForTesting());
         mLogoModel.set(LogoProperties.ANIMATION_ENABLED, false);
@@ -254,7 +254,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetLogoClickHandler() {
         assertNull(mLogoContainerView.getClickHandlerForTesting());
         mLogoMediator.setLogoBridgeForTesting(mLogoBridge);
@@ -268,7 +267,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testShowSearchProviderInitialView() {
         PropertyModel logoModel = new PropertyModel(LogoProperties.ALL_KEYS);
         PropertyModelChangeProcessor.create(
@@ -280,7 +278,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testLoadingViewWithAnimatedLogo() {
         mLogoContainerView.setLoadingViewVisibilityForTesting(View.INVISIBLE);
         mLogoModel.set(LogoProperties.ANIMATED_LOGO, new BaseGifImage(new byte[] {}));
@@ -288,7 +285,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testLoadingViewWithAnimatedImageDrawable() {
         mLogoContainerView.setLoadingViewVisibilityForTesting(View.INVISIBLE);
         mLogoModel.set(LogoProperties.ANIMATED_LOGO, mock(AnimatedImageDrawable.class));
@@ -296,7 +292,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetDoodleSize() {
         assertEquals(DoodleSize.TABLET_SPLIT_SCREEN, mLogoContainerView.getDoodleSizeForTesting());
         mLogoModel.set(LogoProperties.DOODLE_SIZE, DoodleSize.REGULAR);
@@ -306,7 +301,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testShowDefaultGoogleLogo() {
         PropertyModel logoModel = new PropertyModel(LogoProperties.ALL_KEYS);
         PropertyModelChangeProcessor.create(
@@ -317,7 +311,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetLogoTopMargin() {
         mLogoModel.set(LogoProperties.LOGO_TOP_MARGIN, 10);
         LogoView childLogoView = mLogoContainerView.findViewById(R.id.search_provider_logo);
@@ -326,7 +319,13 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
+    public void testSetLogoTopPadding() {
+        mLogoModel.set(LogoProperties.LOGO_TOP_PADDING, 15);
+        LogoView childLogoView = mLogoContainerView.findViewById(R.id.search_provider_logo);
+        assertEquals(15, childLogoView.getPaddingTop());
+    }
+
+    @Test
     public void testSetLogoBottomMargin() {
         mLogoModel.set(LogoProperties.LOGO_BOTTOM_MARGIN, 20);
         MarginLayoutParams params = (MarginLayoutParams) mLogoContainerView.getLayoutParams();
@@ -334,7 +333,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetLogoHeight() {
         mLogoModel.set(LogoProperties.LOGO_HEIGHT, 50);
         LogoView childLogoView = mLogoContainerView.findViewById(R.id.search_provider_logo);
@@ -343,7 +341,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testShowLoadingView() {
         mLogoContainerView.setLoadingViewVisibilityForTesting(View.GONE);
         mLogoModel.set(LogoProperties.SHOW_LOADING_VIEW, true);
@@ -352,7 +349,6 @@ public class LogoContainerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetLogoAvailableCallback() {
         final boolean[] callbackCalled = new boolean[1];
         Callback<Logo> callback = (logo) -> callbackCalled[0] = true;
@@ -367,7 +363,10 @@ public class LogoContainerViewBinderUnitTest {
                         /* altText= */ null,
                         /* animatedLogoUrl= */ null,
                         /* darkAnimatedLogoUrl= */ null,
-                        /* logUrl= */ null);
+                        /* logUrl= */ null,
+                        /* darkLogUrl= */ null,
+                        /* ctaLogUrl= */ null,
+                        /* darkCtaLogUrl= */ null);
         mLogoModel.set(LogoProperties.LOGO, logo);
         mLogoContainerView.endAnimationsForTesting();
         assertTrue(callbackCalled[0]);

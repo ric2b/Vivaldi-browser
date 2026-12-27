@@ -21,15 +21,15 @@ class AdBlockerContentRuleListProvider {
  public:
   static std::unique_ptr<AdBlockerContentRuleListProvider> Create(
       web::BrowserState* browser_state,
-      RuleGroup group,
       base::OnceClosure on_loaded,
       base::RepeatingClosure on_done_applying_rules);
   virtual ~AdBlockerContentRuleListProvider();
 
   virtual void SetIncognitoBrowserState(web::BrowserState* browser_state) = 0;
-  virtual void InstallContentRuleLists(const base::ListValue& lists) = 0;
-  virtual void ApplyLoadedRules() = 0;
-  virtual bool IsApplyingRules() = 0;
+  virtual void InstallContentRuleLists(BlockingCategory category,
+                                       const base::ListValue& lists) = 0;
+  virtual void ApplyLoadedRules(BlockingCategory category) = 0;
+  virtual bool IsApplyingRules(BlockingCategory category) = 0;
 };
 
 }  // namespace adblock_filter

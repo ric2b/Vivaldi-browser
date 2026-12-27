@@ -46,6 +46,7 @@ source_set("location_bar") {
       "//chrome/browser/ui/views/bubble",
       "//chrome/browser/ui/views/omnibox",
       "//chrome/browser/ui/views/page_action",
+      "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_menu_button",
       "//chrome/browser/ui/web_applications",
       "//components/browser_apis/ui_controllers/toolbar:mojom",
       "//components/browser_apis/ui_controllers/toolbar:mojom_data_model",
@@ -68,19 +69,29 @@ source_set("location_bar") {
 
 source_set("impl") {
   sources = []
+  public = []
   deps = [
     ":icon_label_bubble",
     ":location_bar",
     "//chrome/browser:defaults",
+    "//chrome/browser/ui:browser_command_controller",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui/dialogs",
     "//chrome/browser/ui/select_file_policy",
+    "//chrome/browser/ui/views/frame:browser_view_header",
   ]
 
   if (toolkit_views) {
+    public += [
+      "location_bar_actions.h",
+      "zoom_bubble_manager_views.h",
+    ]
     sources += [
       "content_setting_image_view.cc",
       "custom_tab_bar_view.cc",
       "lens_overlay_homework_page_action_controller.cc",
+      "location_bar_actions.cc",
       "location_bar_bubble_delegate_view.cc",
       "location_bar_layout.cc",
       "location_bar_view.cc",
@@ -94,7 +105,6 @@ source_set("impl") {
       "webui_location_bar.cc",
       "zoom_bubble_coordinator.cc",
       "zoom_bubble_manager_views.cc",
-      "zoom_bubble_manager_views.h",
       "zoom_bubble_view.cc",
     ]
 
@@ -120,6 +130,7 @@ source_set("impl") {
       "//chrome/browser/themes",
       "//chrome/browser/translate",
       "//chrome/browser/ui:browser_actions",
+      "//chrome/browser/ui:bubble_anchor_util",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui:view_ids",
       "//chrome/browser/ui/actions",
@@ -137,14 +148,18 @@ source_set("impl") {
       "//chrome/browser/ui/tabs:tabs_public",
       "//chrome/browser/ui/tabs/saved_tab_groups",
       "//chrome/browser/ui/user_education",
+      "//chrome/browser/ui/views:bubble_anchor_util_views",
+      "//chrome/browser/ui/views:content_setting_bubble_contents",
       "//chrome/browser/ui/views:layout_provider",
       "//chrome/browser/ui/views/frame:toolbar_button_provider",
       "//chrome/browser/ui/views/interaction",
       "//chrome/browser/ui/views/page_action",
       "//chrome/browser/ui/views/page_info",
+      "//chrome/browser/ui/views/permissions",
       "//chrome/browser/ui/views/record_replay",
       "//chrome/browser/ui/views/sharing_hub",
       "//chrome/browser/ui/views/toolbar",
+      "//chrome/browser/ui/views/user_education:impl",
       "//chrome/browser/ui/views/zoom",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/ui/webui:webui_util",
@@ -173,6 +188,7 @@ source_set("impl") {
       "//components/security_interstitials/content:security_interstitial_page",
       "//components/security_state/content",
       "//components/security_state/core",
+      "//components/startup_metric_utils",
       "//components/strings:components_strings",
       "//components/user_education/common",
       "//components/zoom",
@@ -188,6 +204,9 @@ source_set("impl") {
       "//ui/native_theme",
       "//ui/strings:ui_strings_grit",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
+    }
   }
 }
 
@@ -233,7 +252,9 @@ source_set("omnibox_popup_file_selector_browsertest") {
   deps = [
     ":location_bar",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui/omnibox",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/searchbox:searchbox_test_utils",
     "//chrome/test:test_support",
@@ -266,12 +287,19 @@ source_set("browser_tests") {
     "//chrome/browser/apps/link_capturing:test_support",
     "//chrome/browser/content_settings",
     "//chrome/browser/ui:browser_actions",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:intent_picker_tab_helper",
     "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_web_contents_delegate",
+    "//chrome/browser/ui/find_bar",
     "//chrome/browser/ui/views/frame",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/frame:toolbar_button_provider",
     "//chrome/browser/ui/views/page_action",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/browser/ui/web_applications",
+    "//chrome/browser/ui/web_applications/test:test_support_ui",
     "//chrome/browser/web_applications",
     "//chrome/browser/web_applications:web_applications_test_support",
     "//chrome/test:test_support",
@@ -291,7 +319,13 @@ source_set("browser_tests") {
     deps += [ "//ui/ozone" ]
   }
   if (is_chromeos) {
-    deps += [ "//chromeos/ui/frame:test_support" ]
+    deps += [
+      "//chrome/browser/ui/views/frame:immersive_mode_controller_chromeos",
+      "//chromeos/ui/frame:test_support",
+    ]
+  }
+  if (is_mac) {
+    deps += [ "//chrome/browser/ui:browser_commands_mac" ]
   }
 }
 
@@ -308,6 +342,7 @@ source_set("unit_tests") {
     ":location_bar",
     "//chrome/app:generated_resources",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/omnibox/browser",
     "//components/omnibox/browser:vector_icons",
     "//components/strings:components_strings",
@@ -336,14 +371,20 @@ source_set("interactive_ui_tests") {
 
   deps = [
     ":location_bar",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/lens",
+    "//chrome/browser/ui/views:content_setting_bubble_contents",
     "//chrome/browser/ui/views/frame",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/page_action",
     "//chrome/browser/ui/views/page_info",
     "//chrome/browser/ui/views/record_replay",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/browser/ui/views/translate",
+    "//chrome/browser/ui/views/web_apps/frame_toolbar:test_support",
+    "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_frame_toolbar_view",
     "//chrome/browser/web_applications:web_applications_test_support",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
@@ -354,4 +395,26 @@ source_set("interactive_ui_tests") {
     "//ui/events:test_support",
     "//ui/views:test_support",
   ]
+}
+
+source_set("test_support") {
+  testonly = true
+
+  sources = [ "location_icon_test_accessor.cc" ]
+  public = [ "location_icon_test_accessor.h" ]
+
+  deps = [
+    ":location_bar",
+    "//chrome/browser/ui",
+    "//chrome/browser/ui:bubble_anchor_util",
+    "//chrome/browser/ui/interaction",
+    "//chrome/browser/ui/page_info",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:toolbar_button_provider",
+    "//chrome/browser/ui/views/page_info",
+    "//chrome/browser/ui/views/toolbar",
+    "//content/test:test_support",
+    "//ui/events:test_support",
+  ]
+  public_deps = [ "//base" ]
 }

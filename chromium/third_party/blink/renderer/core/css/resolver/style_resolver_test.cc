@@ -49,6 +49,7 @@
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/geometry/calculation_value.h"
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 
 namespace blink {
 
@@ -453,8 +454,8 @@ class StyleResolverFontRelativeUnitTest
 
 TEST_P(StyleResolverFontRelativeUnitTest,
        BaseNotReusableIfFontRelativeUnitPresent) {
-  GetDocument().documentElement()->SetInnerHTMLWithoutTrustedTypes(UNSAFE_TODO(
-      String::Format("<div id=div style='width:1%s'>Test</div>", GetParam())));
+  GetDocument().documentElement()->SetInnerHTMLWithoutTrustedTypes(
+      Format("<div id=div style='width:1{}'>Test</div>", GetParam()));
   UpdateAllLifecyclePhasesForTest();
 
   Element* div = GetDocument().getElementById(AtomicString("div"));
@@ -477,8 +478,8 @@ TEST_P(StyleResolverFontRelativeUnitTest,
 
 TEST_P(StyleResolverFontRelativeUnitTest,
        BaseReusableIfNoFontAffectingAnimation) {
-  GetDocument().documentElement()->SetInnerHTMLWithoutTrustedTypes(UNSAFE_TODO(
-      String::Format("<div id=div style='width:1%s'>Test</div>", GetParam())));
+  GetDocument().documentElement()->SetInnerHTMLWithoutTrustedTypes(
+      Format("<div id=div style='width:1{}'>Test</div>", GetParam()));
   UpdateAllLifecyclePhasesForTest();
 
   Element* div = GetDocument().getElementById(AtomicString("div"));
@@ -649,38 +650,44 @@ TEST_F(StyleResolverTest, BackgroundImageFetch) {
       first_line_none->EnsureComputedStyle(kPseudoIdFirstLine);
 
   ASSERT_TRUE(before_style);
-  EXPECT_TRUE(GetBackgroundImageValue(*before_style).IsCachePending())
+  EXPECT_TRUE(GetBackgroundImageValue(*before_style)
+                  .IsCachePending(GetDocument().Fetcher()))
       << "No fetch for non-generated ::before";
   ASSERT_TRUE(first_line_style);
-  EXPECT_FALSE(GetBackgroundImageValue(*first_line_style).IsCachePending())
+  EXPECT_FALSE(GetBackgroundImageValue(*first_line_style)
+                   .IsCachePending(GetDocument().Fetcher()))
       << "Fetched by layout of ::first-line";
   ASSERT_TRUE(first_line_span_style);
-  EXPECT_TRUE(GetBackgroundImageValue(*first_line_span_style).IsCachePending())
+  EXPECT_TRUE(GetBackgroundImageValue(*first_line_span_style)
+                  .IsCachePending(GetDocument().Fetcher()))
       << "No fetch for inline with ::first-line";
   ASSERT_TRUE(first_line_none_style);
-  EXPECT_TRUE(GetBackgroundImageValue(*first_line_none_style).IsCachePending())
+  EXPECT_TRUE(GetBackgroundImageValue(*first_line_none_style)
+                  .IsCachePending(GetDocument().Fetcher()))
       << "No fetch for display:none with ::first-line";
-  EXPECT_TRUE(GetBackgroundImageValue(none).IsCachePending())
+  EXPECT_TRUE(
+      GetBackgroundImageValue(none).IsCachePending(GetDocument().Fetcher()))
       << "No fetch for display:none";
-  EXPECT_TRUE(GetBackgroundImageValue(inside_none).IsCachePending())
+  EXPECT_TRUE(GetBackgroundImageValue(inside_none)
+                  .IsCachePending(GetDocument().Fetcher()))
       << "No fetch inside display:none";
-  EXPECT_TRUE(GetBackgroundImageSetValue(none_image_set).IsCachePending(1.0f))
+  EXPECT_TRUE(GetBackgroundImageSetValue(none_image_set)
+                  .IsCachePending(GetDocument().Fetcher(), 1.0f))
       << "No fetch for display:none";
-  EXPECT_FALSE(GetBackgroundImageValue(hidden).IsCachePending())
+  EXPECT_FALSE(
+      GetBackgroundImageValue(hidden).IsCachePending(GetDocument().Fetcher()))
       << "Fetch for visibility:hidden";
-  EXPECT_FALSE(GetBackgroundImageValue(inside_hidden).IsCachePending())
+  EXPECT_FALSE(GetBackgroundImageValue(inside_hidden)
+                   .IsCachePending(GetDocument().Fetcher()))
       << "Fetch for inherited visibility:hidden";
-  EXPECT_FALSE(GetBackgroundImageValue(contents).IsCachePending())
+  EXPECT_FALSE(
+      GetBackgroundImageValue(contents).IsCachePending(GetDocument().Fetcher()))
       << "Fetch for display:contents";
-  EXPECT_FALSE(GetBackgroundImageValue(inside_contents).IsCachePending())
+  EXPECT_FALSE(GetBackgroundImageValue(inside_contents)
+                   .IsCachePending(GetDocument().Fetcher()))
       << "Fetch for image inherited from display:contents";
 
-  if (RuntimeEnabledFeatures::GetComputedStyleOutsideFlatTreeEnabled()) {
-    EXPECT_TRUE(GetBackgroundImageValue(non_slotted).IsCachePending())
-        << "No fetch for element outside the flat tree";
-  } else {
-    ASSERT_EQ(non_slotted->GetComputedStyle(), nullptr);
-  }
+  EXPECT_EQ(non_slotted->GetComputedStyle(), nullptr);
 
   // Added two frameset elements to hit the MatchedPropertiesCache for the
   // second one. Frameset adjusts style to display:block in StyleAdjuster, but
@@ -688,9 +695,11 @@ TEST_F(StyleResolverTest, BackgroundImageFetch) {
   // MatchedPropertiesCache leaving the cached style with StylePendingImage
   // unless we also check for LayoutObjectIsNeeded in
   // StyleResolverState::LoadPendingImages.
-  EXPECT_FALSE(GetBackgroundImageValue(frameset1).IsCachePending())
+  EXPECT_FALSE(GetBackgroundImageValue(frameset1).IsCachePending(
+      GetDocument().Fetcher()))
       << "Fetch for display:none frameset";
-  EXPECT_FALSE(GetBackgroundImageValue(frameset2).IsCachePending())
+  EXPECT_FALSE(GetBackgroundImageValue(frameset2).IsCachePending(
+      GetDocument().Fetcher()))
       << "Fetch for display:none frameset - cached";
 }
 
@@ -706,14 +715,14 @@ TEST_F(StyleResolverTest, FetchForAtPage) {
   )HTML");
 
   UpdateAllLifecyclePhasesForTest();
-  const ComputedStyle* page_style =
+  const ComputedStyle& page_style =
       GetDocument().GetStyleResolver().StyleForPage(0, g_empty_atom);
-  ASSERT_TRUE(page_style);
   const CSSValue* computed_value = ComputedStyleUtils::ComputedPropertyValue(
-      GetCSSPropertyBackgroundImage(), *page_style);
+      GetCSSPropertyBackgroundImage(), page_style);
 
   const CSSValueList* bg_img_list = To<CSSValueList>(computed_value);
-  EXPECT_FALSE(To<CSSImageValue>(bg_img_list->Item(0)).IsCachePending());
+  EXPECT_FALSE(To<CSSImageValue>(bg_img_list->Item(0))
+                   .IsCachePending(GetDocument().Fetcher()));
 }
 
 TEST_F(StyleResolverTest, SingleAxisAdjustOverflow) {
@@ -757,11 +766,10 @@ TEST_F(StyleResolverTest, NoFetchForAtPage) {
   )HTML");
 
   UpdateAllLifecyclePhasesForTest();
-  const ComputedStyle* page_style =
+  const ComputedStyle& page_style =
       GetDocument().GetStyleResolver().StyleForPage(0, g_empty_atom);
-  ASSERT_TRUE(page_style);
   const CSSValue* computed_value = ComputedStyleUtils::ComputedPropertyValue(
-      GetCSSPropertyListStyleImage(), *page_style);
+      GetCSSPropertyListStyleImage(), page_style);
   const auto* keyword = DynamicTo<CSSIdentifierValue>(computed_value);
   ASSERT_TRUE(keyword);
   EXPECT_EQ(keyword->GetValueID(), CSSValueID::kNone);
@@ -802,38 +810,37 @@ TEST_F(StyleResolverTest, PageComputedStyle) {
   )HTML");
 
   UpdateAllLifecyclePhasesForTest();
-  const ComputedStyle* style =
+  const ComputedStyle& style =
       GetDocument().GetStyleResolver().StyleForPage(0, g_empty_atom);
-  ASSERT_TRUE(style);
 
-  EXPECT_EQ(style->GetPageSizeType(), PageSizeType::kFixed);
-  gfx::SizeF page_size = style->PageSize();
+  EXPECT_EQ(style.GetPageSizeType(), PageSizeType::kFixed);
+  gfx::SizeF page_size = style.PageSize();
   EXPECT_EQ(page_size.width(), 100);
   EXPECT_EQ(page_size.height(), 150);
 
-  EXPECT_EQ(style->MarginTop(), Length::Fixed(11));
-  EXPECT_EQ(style->MarginRight(), Length::Fixed(12));
-  EXPECT_EQ(style->MarginBottom(), Length::Fixed(66));
-  EXPECT_EQ(style->MarginLeft(), Length::Fixed(66));
-  EXPECT_EQ(style->GetPageOrientation(), PageOrientation::kRotateLeft);
+  EXPECT_EQ(style.MarginTop(), Length::Fixed(11));
+  EXPECT_EQ(style.MarginRight(), Length::Fixed(12));
+  EXPECT_EQ(style.MarginBottom(), Length::Fixed(66));
+  EXPECT_EQ(style.MarginLeft(), Length::Fixed(66));
+  EXPECT_EQ(style.GetPageOrientation(), PageOrientation::kRotateLeft);
 
-  EXPECT_EQ(style->PaddingTop(), Length::Fixed(7));
+  EXPECT_EQ(style.PaddingTop(), Length::Fixed(7));
 
-  EXPECT_EQ(style->Width(), Length::Auto());
+  EXPECT_EQ(style.Width(), Length::Auto());
 
-  EXPECT_EQ(style->LineHeight(), Length::Fixed(64));
-  EXPECT_EQ(style->FontSize(), 32);
+  EXPECT_EQ(style.LineHeight(), Length::Fixed(64));
+  EXPECT_EQ(style.FontSize(), 32);
   String font_family = ComputedStyleUtils::ValueForFontFamily(
-                           style->GetFontDescription().Family())
+                           style.GetFontDescription().Family())
                            ->CssText();
   EXPECT_EQ(
       font_family,
       R"(cursive, fantasy, monospace, sans-serif, serif, UnquotedFont, "QuotedFont\",")");
 
   // Non-applicable properties:
-  EXPECT_TRUE(style->HasAutoColumnCount());
-  EXPECT_TRUE(style->HasAutoColumnWidth());
-  EXPECT_FALSE(style->ColumnGap().has_value());
+  EXPECT_TRUE(style.HasAutoColumnCount());
+  EXPECT_TRUE(style.HasAutoColumnWidth());
+  EXPECT_FALSE(style.ColumnGap().has_value());
 }
 
 TEST_F(StyleResolverTest, NoFetchForHighlightPseudoElements) {
@@ -1178,114 +1185,6 @@ TEST_F(StyleResolverTestCQ, CascadedValuesForPseudoElementInContainer) {
   CSSPropertyName top(CSSPropertyID::kTop);
   ASSERT_TRUE(map.at(top));
   EXPECT_EQ("1em", map.at(top)->CssText());
-}
-
-TEST_F(StyleResolverTest, EnsureComputedStyleSlotFallback) {
-  ScopedGetComputedStyleOutsideFlatTreeForTest scoped_feature(true);
-
-  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
-    <div id="host"><span></span></div>
-  )HTML");
-
-  ShadowRoot& shadow_root =
-      GetDocument()
-          .getElementById(AtomicString("host"))
-          ->AttachShadowRootForTesting(ShadowRootMode::kOpen);
-  shadow_root.SetInnerHTMLWithoutTrustedTypes(R"HTML(
-    <style>
-      slot { color: red }
-    </style>
-    <slot><span id="fallback"></span></slot>
-  )HTML");
-  Element* fallback = shadow_root.getElementById(AtomicString("fallback"));
-  ASSERT_TRUE(fallback);
-
-  UpdateAllLifecyclePhasesForTest();
-
-  // Elements outside the flat tree does not get styles computed during the
-  // lifecycle update.
-  EXPECT_FALSE(fallback->GetComputedStyle());
-
-  // We are currently allowed to query the computed style of elements outside
-  // the flat tree, but slot fallback does not inherit from the slot.
-  const ComputedStyle* fallback_style = fallback->EnsureComputedStyle();
-  ASSERT_TRUE(fallback_style);
-  EXPECT_EQ(Color::kBlack,
-            fallback_style->VisitedDependentColor(GetCSSPropertyColor()));
-}
-
-TEST_F(StyleResolverTest, EnsureComputedStyleOutsideFlatTree) {
-  ScopedGetComputedStyleOutsideFlatTreeForTest scoped_feature(true);
-
-  GetDocument().documentElement()->SetHTMLUnsafeWithoutTrustedTypes(R"HTML(
-    <div id=host>
-      <template shadowrootmode=open>
-      </template>
-      <div id=a>
-        <div id=b>
-          <div id=c>
-            <div id=d>
-              <div id=e>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )HTML");
-  UpdateAllLifecyclePhasesForTest();
-
-  Element* host = GetElementById("host");
-  ASSERT_TRUE(host);
-  ASSERT_TRUE(host->GetShadowRoot());
-
-  Element* a = GetElementById("a");
-  Element* b = GetElementById("b");
-  Element* c = GetElementById("c");
-  Element* d = GetElementById("d");
-  Element* e = GetElementById("e");
-  ASSERT_TRUE(a);
-  ASSERT_TRUE(b);
-  ASSERT_TRUE(c);
-  ASSERT_TRUE(d);
-  ASSERT_TRUE(e);
-
-  EXPECT_FALSE(a->GetComputedStyle());
-  EXPECT_FALSE(b->GetComputedStyle());
-  EXPECT_FALSE(c->GetComputedStyle());
-  EXPECT_FALSE(d->GetComputedStyle());
-  EXPECT_FALSE(e->GetComputedStyle());
-
-  c->EnsureComputedStyle();
-
-  const ComputedStyle* a_style = a->GetComputedStyle();
-  const ComputedStyle* b_style = b->GetComputedStyle();
-  const ComputedStyle* c_style = c->GetComputedStyle();
-
-  ASSERT_TRUE(a_style);
-  ASSERT_TRUE(b_style);
-  ASSERT_TRUE(c_style);
-  EXPECT_FALSE(d->GetComputedStyle());
-  EXPECT_FALSE(e->GetComputedStyle());
-
-  // Dirty style of #a.
-  a->SetInlineStyleProperty(CSSPropertyID::kZIndex, "42");
-
-  // Note that there is no call to UpdateAllLifecyclePhasesForTest here,
-  // because #a is outside the flat tree, hence that process would anyway not
-  // reach #a.
-
-  // Ensuring the style of some deep descendant must discover that some ancestor
-  // is marked for recalc.
-  e->EnsureComputedStyle();
-  EXPECT_TRUE(a->GetComputedStyle());
-  EXPECT_TRUE(b->GetComputedStyle());
-  EXPECT_TRUE(c->GetComputedStyle());
-  EXPECT_TRUE(d->GetComputedStyle());
-  EXPECT_TRUE(e->GetComputedStyle());
-  EXPECT_NE(a_style, a->GetComputedStyle());
-  EXPECT_NE(b_style, b->GetComputedStyle());
-  EXPECT_NE(c_style, c->GetComputedStyle());
 }
 
 TEST_F(StyleResolverTest, EnsureComputedStyleForExistingScrollMarkerGroup) {
@@ -4838,24 +4737,46 @@ TEST_F(StyleResolverTest, FindContainerForElement_LayoutSiblings) {
   Element* button =
       scroller->GetPseudoElement(kPseudoIdScrollButtonInlineStart);
 
-  EXPECT_EQ(StyleResolver::FindContainerForElement(group, size_selector,
-                                                   &GetDocument()),
+  EXPECT_EQ(StyleResolver::FindContainerForElement(group, size_selector),
             outer);
-  EXPECT_EQ(StyleResolver::FindContainerForElement(group, scroll_state_selector,
-                                                   &GetDocument()),
+  EXPECT_EQ(
+      StyleResolver::FindContainerForElement(group, scroll_state_selector),
+      scroller);
+  EXPECT_EQ(StyleResolver::FindContainerForElement(group, anchored_selector),
             scroller);
-  EXPECT_EQ(StyleResolver::FindContainerForElement(group, anchored_selector,
-                                                   &GetDocument()),
-            scroller);
-  EXPECT_EQ(StyleResolver::FindContainerForElement(button, size_selector,
-                                                   &GetDocument()),
+  EXPECT_EQ(StyleResolver::FindContainerForElement(button, size_selector),
             outer);
-  EXPECT_EQ(StyleResolver::FindContainerForElement(
-                button, scroll_state_selector, &GetDocument()),
+  EXPECT_EQ(
+      StyleResolver::FindContainerForElement(button, scroll_state_selector),
+      scroller);
+  EXPECT_EQ(StyleResolver::FindContainerForElement(button, anchored_selector),
             scroller);
-  EXPECT_EQ(StyleResolver::FindContainerForElement(button, anchored_selector,
-                                                   &GetDocument()),
-            scroller);
+}
+
+TEST_F(StyleResolverTest, FindContainerForElement_SkeletonPseudo) {
+  ScopedDeclarativeSkeletonsForTest enable(true);
+
+  Element* root = GetDocument().documentElement();
+  root->SetInlineStyleProperty(CSSPropertyID::kContainerType, "inline-size");
+  root->SetInlineStyleProperty(CSSPropertyID::kContainerName, "--root");
+  UpdateAllLifecyclePhasesForTest();
+
+  ContainerSelector size_selector(g_null_atom, kPhysicalAxesNone,
+                                  kLogicalAxesInline,
+                                  /*scroll_state=*/false,
+                                  /*anchored_query=*/false);
+  ContainerSelector named_selector(AtomicString("--root"), kPhysicalAxesNone,
+                                   kLogicalAxesNone,
+                                   /*scroll_state=*/false,
+                                   /*anchored_query=*/false);
+
+  PseudoElement& skeleton =
+      GetDocument().documentElement()->EnsureSkeletonPseudo();
+
+  EXPECT_EQ(StyleResolver::FindContainerForElement(&skeleton, size_selector),
+            nullptr);
+  EXPECT_EQ(StyleResolver::FindContainerForElement(&skeleton, named_selector),
+            nullptr);
 }
 
 }  // namespace blink

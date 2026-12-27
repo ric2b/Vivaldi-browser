@@ -91,6 +91,9 @@
 // Used for any additional clean up on shutdown.
 - (void)disconnect;
 
+// Hides the composebox.
+- (void)hideComposebox;
+
 // Vivaldi
 // Whether to show progress bar alongside primary toolbar. A 'True' value of
 // this implies the current toolbar has the omnibox.

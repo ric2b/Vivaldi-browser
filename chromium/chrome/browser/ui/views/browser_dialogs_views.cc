@@ -8,7 +8,6 @@
 #include "chrome/browser/extensions/api/chrome_device_permissions_prompt.h"
 #include "chrome/browser/media/webrtc/select_audio_output_picker.h"
 #include "chrome/browser/task_manager/task_manager_metrics_recorder.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
@@ -19,6 +18,7 @@
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/permissions/chooser_controller.h"
 #include "ui/base/interaction/element_identifier.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/bubble/bubble_dialog_model_host.h"
 #include "ui/views/interaction/element_tracker_views.h"
 
@@ -49,7 +49,7 @@ std::unique_ptr<SelectAudioOutputPicker> SelectAudioOutputPicker::Create(
 namespace chrome {
 
 task_manager::TaskManagerTableModel* ShowTaskManager(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     task_manager::StartAction start_action) {
   return task_manager::TaskManagerView::Show(browser, start_action);
 }

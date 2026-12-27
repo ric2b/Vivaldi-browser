@@ -6,31 +6,40 @@
 // CLMemoryVk.cpp: Implements the class methods for CLMemoryVk.
 //
 
-#include "common/log_utils.h"
-#include "common/unsafe_buffers.h"
+#ifdef UNSAFE_BUFFERS_BUILD
+#    pragma allow_unsafe_buffers
+#endif
 
-#include <cstddef>
-#include <cstdint>
-#include "libANGLE/renderer/vulkan/CLContextVk.h"
 #include "libANGLE/renderer/vulkan/CLMemoryVk.h"
+#include "libANGLE/CLBuffer.h"
+#include "libANGLE/CLContext.h"
+#include "libANGLE/CLImage.h"
+#include "libANGLE/CLMemory.h"
+#include "libANGLE/cl_types.h"
+#include "libANGLE/cl_utils.h"
+#include "libANGLE/renderer/CLMemoryImpl.h"
+#include "libANGLE/renderer/vulkan/CLContextVk.h"
 #include "libANGLE/renderer/vulkan/vk_cl_utils.h"
 #include "libANGLE/renderer/vulkan/vk_renderer.h"
 #include "libANGLE/renderer/vulkan/vk_utils.h"
 #include "libANGLE/renderer/vulkan/vk_wrapper.h"
 
-#include "libANGLE/renderer/CLMemoryImpl.h"
-#include "libANGLE/renderer/Format.h"
-#include "libANGLE/renderer/FormatID_autogen.h"
+#include <cstddef>
+#include <limits>
 
-#include "libANGLE/CLBuffer.h"
-#include "libANGLE/CLContext.h"
-#include "libANGLE/CLImage.h"
-#include "libANGLE/CLMemory.h"
-#include "libANGLE/Error.h"
-#include "libANGLE/cl_types.h"
-#include "libANGLE/cl_utils.h"
-
-#include "CL/cl_half.h"
+namespace
+{
+bool ExtractFdHandle(const cl_properties handleProperty, int32_t *fdOut)
+{
+    intptr_t handleValue = static_cast<intptr_t>(handleProperty);
+    if (handleValue < 0 || static_cast<int64_t>(handleValue) > std::numeric_limits<int32_t>::max())
+    {
+        return false;
+    }
+    *fdOut = static_cast<int32_t>(handleValue);
+    return true;
+}
+}  // namespace
 
 namespace rx
 {
@@ -40,43 +49,26 @@ bool GetExternalMemoryHandleInfo(const cl_mem_properties *properties,
                                  VkExternalMemoryHandleTypeFlagBits *vkExtMemoryHandleType,
                                  int32_t *fd)
 {
-    bool propertyStatus = true;
     const cl::NameValueProperty *propertyIterator =
         reinterpret_cast<const cl::NameValueProperty *>(properties);
+    ASSERT(propertyIterator);
+
     while (propertyIterator->name != 0)
     {
         switch (propertyIterator->name)
         {
             case CL_EXTERNAL_MEMORY_HANDLE_OPAQUE_FD_KHR:
                 *vkExtMemoryHandleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-                break;
+                return ExtractFdHandle(propertyIterator->value, fd);
             case CL_EXTERNAL_MEMORY_HANDLE_DMA_BUF_KHR:
                 *vkExtMemoryHandleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
-                break;
-            case CL_EXTERNAL_MEMORY_HANDLE_OPAQUE_WIN32_KHR:
-                *vkExtMemoryHandleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
-                break;
-            case CL_EXTERNAL_MEMORY_HANDLE_OPAQUE_WIN32_KMT_KHR:
-                *vkExtMemoryHandleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT;
-                break;
+                return ExtractFdHandle(propertyIterator->value, fd);
             default:
-                propertyStatus = false;
-                break;
+                propertyIterator++;
+                continue;
         }
-
-        if (propertyStatus)
-        {
-            *fd = *(reinterpret_cast<int32_t *>(propertyIterator->value));
-            if (*fd < 0)
-            {
-                propertyStatus = false;
-            }
-            break;
-        }
-        ANGLE_UNSAFE_TODO(propertyIterator++);
     }
-
-    return propertyStatus;
+    return false;
 }
 
 }  // namespace
@@ -106,13 +98,24 @@ VkMemoryPropertyFlags CLMemoryVk::getVkMemPropertyFlags()
     return cl_vk::GetMemoryPropertyFlags(mMemory.getFlags());
 }
 
-angle::Result CLMemoryVk::map(uint8_t *&ptrOut, size_t offset)
+// This is used to report the mapped pointer to the user as required by OpenCL spec.
+// Any synchronization (device <-> host) required has to be handled by the caller.
+angle::Result CLMemoryVk::mapForUser(uint8_t *&ptrOut, size_t offset)
 {
     if (getFlags().intersects(CL_MEM_USE_HOST_PTR))
     {
         // as per spec, the returned pointer for USE_HOST_PTR will be derived from the hostptr...
-        ASSERT(mMemory.getHostPtr());
-        ptrOut = ANGLE_UNSAFE_TODO(static_cast<uint8_t *>(mMemory.getHostPtr()) + offset);
+        if (cl::Is1DImageBuffer(getType()))
+        {
+            ASSERT(mParent);
+            ASSERT(mParent->getHostPtr());
+            ptrOut = ANGLE_UNSAFE_TODO(static_cast<uint8_t *>(mParent->getHostPtr())) + offset;
+        }
+        else
+        {
+            ASSERT(mMemory.getHostPtr());
+            ptrOut = ANGLE_UNSAFE_TODO(static_cast<uint8_t *>(mMemory.getHostPtr())) + offset;
+        }
     }
     else
     {
@@ -124,24 +127,30 @@ angle::Result CLMemoryVk::map(uint8_t *&ptrOut, size_t offset)
     return angle::Result::Continue;
 }
 
-angle::Result CLMemoryVk::copyTo(void *dst, size_t srcOffset, size_t size)
+// Copy `size` bytes in this memory from `offset` into provided host `dst` pointer
+angle::Result CLMemoryVk::copyTo(void *dst, size_t offset, size_t size)
 {
+    ASSERT(offset + size <= getSize());
+
     uint8_t *src = nullptr;
     ANGLE_TRY(mapBufferHelper(src));
     ANGLE_UNSAFE_TODO({
-        src += srcOffset;
+        src += offset;
         std::memcpy(dst, src, size);
     })
     unmapBufferHelper();
     return angle::Result::Continue;
 }
 
-angle::Result CLMemoryVk::copyFrom(const void *src, size_t srcOffset, size_t size)
+// Copy `size` bytes from host `src` pointer into this memory at `offset`
+angle::Result CLMemoryVk::copyFrom(const void *src, size_t offset, size_t size)
 {
+    ASSERT(offset + size <= getSize());
+
     uint8_t *dst = nullptr;
     ANGLE_TRY(mapBufferHelper(dst));
     ANGLE_UNSAFE_TODO({
-        dst += srcOffset;
+        dst += offset;
         std::memcpy(dst, src, size);
     })
     unmapBufferHelper();
@@ -167,7 +176,8 @@ angle::Result CLMemoryVk::createSubBuffer(const cl::Buffer &buffer,
     return angle::Result::Continue;
 }
 
-CLBufferVk::CLBufferVk(const cl::Buffer &buffer) : CLMemoryVk(buffer)
+CLBufferVk::CLBufferVk(const cl::Buffer &buffer)
+    : CLMemoryVk(buffer), mImage2DFromThisBuffer(nullptr)
 {
     if (buffer.isSubBuffer())
     {
@@ -214,22 +224,26 @@ vk::BufferHelper &CLBufferVk::getBuffer()
 
 // For UHP buffers, the buffer contents and hostptr have to be in sync at appropriate times. Ensure
 // that if zero copy is not supported.
-angle::Result CLBufferVk::syncHost(CLBufferVk::SyncHostDirection direction)
+angle::Result CLBufferVk::syncHost(CLBufferVk::SyncHostDirection direction,
+                                   size_t offset,
+                                   size_t size)
 {
+    ASSERT(offset <= getSize() && size <= getSize() - offset);
+
+    uint8_t *hostPtr = nullptr;
+    ANGLE_TRY(mapForUser(hostPtr, offset));
     switch (direction)
     {
         case CLBufferVk::SyncHostDirection::FromHost:
             if (getFlags().intersects(CL_MEM_USE_HOST_PTR) && !supportsZeroCopy())
             {
-                ANGLE_CL_IMPL_TRY_ERROR(
-                    setDataImpl(static_cast<const uint8_t *>(getHostPtr()), getSize(), 0),
-                    CL_OUT_OF_RESOURCES);
+                ANGLE_TRY(copyFrom(hostPtr, offset, size));
             }
             break;
         case CLBufferVk::SyncHostDirection::ToHost:
             if (getFlags().intersects(CL_MEM_USE_HOST_PTR) && !supportsZeroCopy())
             {
-                ANGLE_TRY(copyTo(getHostPtr(), 0, getSize()));
+                ANGLE_TRY(copyTo(hostPtr, offset, size));
             }
             break;
         default:
@@ -237,6 +251,11 @@ angle::Result CLBufferVk::syncHost(CLBufferVk::SyncHostDirection direction)
             break;
     }
     return angle::Result::Continue;
+}
+
+angle::Result CLBufferVk::syncHost(CLBufferVk::SyncHostDirection direction)
+{
+    return syncHost(direction, 0, getSize());
 }
 
 // This is to sync only a rectangular region between hostptr and buffer contents. Intended to be
@@ -289,13 +308,14 @@ angle::Result CLBufferVk::create(void *hostPtr)
         }
 
         ANGLE_CL_IMPL_TRY_ERROR(mBuffer.init(mContext, createInfo, memFlags), CL_OUT_OF_RESOURCES);
-        // We need to copy the data from hostptr in the case of CHP buffer.
-        if (getFlags().intersects(CL_MEM_COPY_HOST_PTR))
+        // We need to copy the data from the supplied hostPtr in the following cases
+        // - CHP
+        // - UHP and no zero copy is supported
+        if (getFlags().intersects(CL_MEM_COPY_HOST_PTR) ||
+            (getFlags().intersects(CL_MEM_USE_HOST_PTR) && !supportsZeroCopy()))
         {
-            ANGLE_CL_IMPL_TRY_ERROR(setDataImpl(static_cast<uint8_t *>(hostPtr), getSize(), 0),
-                                    CL_OUT_OF_RESOURCES);
+            ANGLE_TRY(copyFrom(hostPtr, 0, getSize()));
         }
-        ANGLE_TRY(syncHost(CLBufferVk::SyncHostDirection::FromHost));
     }
     return angle::Result::Continue;
 }
@@ -332,6 +352,7 @@ angle::Result CLBufferVk::createWithProperties()
     {
         // Don't expect to be here, as validation layer should have caught unsupported uses.
         UNREACHABLE();
+        ANGLE_CL_RETURN_ERROR(CL_OUT_OF_RESOURCES);
     }
 
     return angle::Result::Continue;
@@ -437,7 +458,7 @@ angle::Result CLBufferVk::updateRect(UpdateRectOperation op,
                 ANGLE_UNSAFE_TODO(dataUint8Ptr + dataRect.getRowOffset(slice, row));
             uint8_t *offsetBufferPtr =
                 ANGLE_UNSAFE_TODO(bufferPtr + bufferRect.getRowOffset(slice, row));
-            size_t updateSize        = dataRect.mSize.width * dataRect.mElementSize;
+            size_t updateSize = dataRect.mSize.width * dataRect.mElementSize;
 
             switch (op)
             {
@@ -478,33 +499,6 @@ angle::Result CLBufferVk::getRect(const cl::BufferRect &bufferRect,
     return updateRect(UpdateRectOperation::Read, outData, dataRect, bufferRect);
 }
 
-// offset is for mapped pointer
-angle::Result CLBufferVk::setDataImpl(const uint8_t *data, size_t size, size_t offset)
-{
-    // buffer cannot be in use state
-    ASSERT(mBuffer.valid());
-    ASSERT(!isCurrentlyInUse());
-    ASSERT(size + offset <= getSize());
-    ASSERT(data != nullptr);
-
-    // Assuming host visible buffers for now
-    // TODO: http://anglebug.com/42267019
-    if (!mBuffer.isHostVisible())
-    {
-        UNIMPLEMENTED();
-        ANGLE_CL_RETURN_ERROR(CL_OUT_OF_RESOURCES);
-    }
-
-    uint8_t *mapPointer = nullptr;
-    ANGLE_TRY(mBuffer.mapWithOffset(mContext, &mapPointer, offset));
-    ASSERT(mapPointer != nullptr);
-
-    ANGLE_UNSAFE_TODO(std::memcpy(mapPointer, data, size));
-    mBuffer.unmap(mRenderer);
-
-    return angle::Result::Continue;
-}
-
 bool CLBufferVk::isCurrentlyInUse() const
 {
     return !mRenderer->hasResourceUseFinished(mBuffer.getResourceUse());
@@ -532,64 +526,197 @@ CLImageVk *CLImageVk::getParent<CLImageVk>() const
     return nullptr;
 }
 
-VkImageUsageFlags CLImageVk::getVkImageUsageFlags()
+CLImageVk::CLImageVk(const cl::Image &image)
+    : CLMemoryVk(image),
+      mExtent(cl::GetExtentFromDescriptor(image.getDescriptor())),
+      mAngleFormat(cl::GetImageAngleFormat(image.getFormat())),
+      mStagingBuffer(nullptr),
+      mImageViewType(cl_vk::GetImageViewType(image.getDescriptor().type)),
+      mIsImage2DFromBuffer(false)
 {
-    VkImageUsageFlags usageFlags = vk::kImageUsageTransferBits;
-
-    if (mMemory.getFlags().intersects(CL_MEM_WRITE_ONLY))
+    if (image.getParent())
     {
-        usageFlags |= VK_IMAGE_USAGE_STORAGE_BIT;
+        mParent = &image.getParent()->getImpl<CLMemoryVk>();
+        mIsImage2DFromBuffer =
+            cl::Is2DImage(image.getType()) && cl::IsBufferType(mParent->getType());
     }
-    else if (mMemory.getFlags().intersects(CL_MEM_READ_ONLY))
-    {
-        usageFlags |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    }
-    else
-    {
-        usageFlags |= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-    }
-
-    return usageFlags;
 }
 
-VkImageType CLImageVk::getVkImageType(const cl::ImageDescriptor &desc)
+CLImageVk::~CLImageVk()
 {
-    VkImageType imageType = VK_IMAGE_TYPE_MAX_ENUM;
-
-    switch (desc.type)
+    if (mIsImage2DFromBuffer)
     {
-        case cl::MemObjectType::Image1D_Buffer:
-        case cl::MemObjectType::Image1D:
-        case cl::MemObjectType::Image1D_Array:
-            return VK_IMAGE_TYPE_1D;
-        case cl::MemObjectType::Image2D:
-        case cl::MemObjectType::Image2D_Array:
-            return VK_IMAGE_TYPE_2D;
-        case cl::MemObjectType::Image3D:
-            return VK_IMAGE_TYPE_3D;
-        default:
-            UNREACHABLE();
-    }
-
-    return imageType;
-}
-
-angle::Result CLImageVk::getOrCreateStagingBuffer(CLBufferVk **clBufferOut)
-{
-    ASSERT(clBufferOut && "cannot pass nullptr to clBufferOut!");
-
-    std::lock_guard<angle::SimpleMutex> lock(mMutex);
-
-    if (!cl::Buffer::IsValid(mStagingBuffer))
-    {
-        mStagingBuffer = cl::Buffer::Cast(mContext->getFrontendObject().createBuffer(
-            nullptr, cl::MemFlags(CL_MEM_READ_WRITE), getSize(), nullptr));
-        if (!cl::Buffer::IsValid(mStagingBuffer))
+        // If this was image2d_from_buffer reset the pointer in the parent, so that syncing can be
+        // switched off.
+        if (IsError(getParent<CLBufferVk>()->setImage(nullptr)))
         {
+            ASSERT(false);
+        }
+    }
+
+    if (isMapped())
+    {
+        unmap();
+    }
+
+    if (mBufferViews.isInitialized())
+    {
+        mBufferViews.release(mContext->getRenderer());
+    }
+
+    mImage.destroy(mRenderer);
+    mImageView.destroy(mContext->getDevice());
+}
+
+// Create a 1Dbuffer
+angle::Result CLImageVk::createFromBuffer()
+{
+    // Only valid for 1D buffer types
+    ASSERT(mParent);
+    ASSERT(IsBufferType(getParentType()));
+
+    // initialize the buffer views
+    mBufferViews.init(mContext->getRenderer(), 0, getSize());
+
+    return angle::Result::Continue;
+}
+
+angle::Result CLImageVk::create(void *hostPtr)
+{
+    // There will be a parent memory object in the following cases
+    // - image1d_buffer
+    // - image2d_from_buffer
+    // - image2d from image2d
+    if (mParent)
+    {
+        if (getType() == cl::MemObjectType::Image1D_Buffer)
+        {
+            return createFromBuffer();
+        }
+        else if (mIsImage2DFromBuffer)
+        {
+            // We would liked to create this as a buffer view as well, clspv for now cannot mark
+            // this usage with texel buffer descriptor type. So for now we copy the buffer contents
+            // to this image.
+            ANGLE_TRY(getParent<CLBufferVk>()->setImage(this));
+        }
+        else
+        {
+            // image2d from image2d is unimplemented at the moment
+            UNIMPLEMENTED();
             ANGLE_CL_RETURN_ERROR(CL_OUT_OF_RESOURCES);
         }
     }
-    *clBufferOut = &mStagingBuffer->getImpl<CLBufferVk>();
+
+    ANGLE_CL_IMPL_TRY_ERROR(mImage.initStaging(mContext, false, cl_vk::GetImageType(getType()),
+                                               cl_vk::GetExtent(mExtent), mAngleFormat,
+                                               mAngleFormat, VK_SAMPLE_COUNT_1_BIT,
+                                               getVkImageUsageFlags(), 1, (uint32_t)getArraySize()),
+                            CL_OUT_OF_RESOURCES);
+
+    ASSERT(mStagingBuffer == nullptr);
+    CLBufferVk *stagingBuffer = nullptr;
+    if (getFlags().intersects(CL_MEM_USE_HOST_PTR | CL_MEM_COPY_HOST_PTR))
+    {
+        // in case of image2d from buffer, hostptr flag could be inherited from parent flags
+        if (!mIsImage2DFromBuffer)
+        {
+            // For UHP and CHP, we copy the user data to a staging buffer and upload to an optimally
+            // tiled image. As such the host pitches are preserved in the staging buffer.
+            //
+            // @todo Explore the option of linear image with zero-copy
+            ASSERT(hostPtr);
+            mStagingBuffer =
+                cl::BufferPtr::Create(const_cast<cl::Context &>(mMemory.getContext()),
+                                      cl::Memory::PropArray{}, getFlags(), getSize(), hostPtr);
+            if (!cl::Buffer::IsValid(mStagingBuffer.get()))
+            {
+                ANGLE_CL_RETURN_ERROR(CL_OUT_OF_RESOURCES);
+            }
+            stagingBuffer = &mStagingBuffer->getImpl<CLBufferVk>();
+        }
+        else
+        {
+            // for image2d from buffer we are copying from buffer to image
+            stagingBuffer = getParent<CLBufferVk>();
+        }
+        ASSERT(stagingBuffer);
+
+        // copy over the hostptr bits/parent buffer here to image in a one-off copy cmd
+        VkBufferImageCopy copyRegion = cl_vk::CalculateBufferImageCopyRegion(
+            stagingBuffer->getOffset(), static_cast<uint32_t>(getRowPitch()),
+            static_cast<uint32_t>(getSlicePitch()), cl::kOffsetZero, getImageExtent(), this);
+        ANGLE_CL_IMPL_TRY_ERROR(
+            mImage.copyToBufferOneOff(mContext, &stagingBuffer->getBuffer(), copyRegion),
+            CL_OUT_OF_RESOURCES);
+    }
+
+    ANGLE_TRY(initImageViewImpl());
+    return angle::Result::Continue;
+}
+
+angle::Result CLImageVk::initImageViewImpl()
+{
+    VkImageViewCreateInfo viewInfo = {};
+    viewInfo.sType                 = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.flags                 = 0;
+    viewInfo.image                 = getImage().getImage().getHandle();
+    viewInfo.format                = getImage().getActualVkFormat(mContext->getRenderer());
+    viewInfo.viewType              = mImageViewType;
+
+    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    // We don't support mip map levels and should have been validated
+    ASSERT(getDescriptor().numMipLevels == 0);
+    viewInfo.subresourceRange.baseMipLevel   = getDescriptor().numMipLevels;
+    viewInfo.subresourceRange.levelCount     = 1;
+    viewInfo.subresourceRange.baseArrayLayer = 0;
+    viewInfo.subresourceRange.layerCount     = static_cast<uint32_t>(getArraySize());
+
+    // apply CL order swizzle here OR We can do swizzle in shaders for read/write
+    viewInfo.components = cl_vk::GetChannelComponentMapping(getFormat().image_channel_order);
+
+    VkImageViewUsageCreateInfo imageViewUsageCreateInfo = {};
+    imageViewUsageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
+    imageViewUsageCreateInfo.usage = getVkImageUsageFlags();
+
+    viewInfo.pNext = &imageViewUsageCreateInfo;
+
+    ANGLE_VK_TRY(mContext, mImageView.init(mContext->getDevice(), viewInfo));
+    return angle::Result::Continue;
+}
+
+angle::Result CLImageVk::fillImageWithColor(const cl::Offset &origin,
+                                            const cl::Extents &region,
+                                            cl::PixelColor packedColor)
+{
+    size_t elementSize = getElementSize();
+    cl::BufferRect stagingBufferRect{
+        {}, {mExtent.width, mExtent.height, mExtent.depth}, 0, 0, elementSize};
+
+    uint8_t *imagePtr = nullptr;
+    ANGLE_TRY(mapBufferHelper(imagePtr));
+    cl::Defer deferUnmap([this]() { unmapBufferHelper(); });
+
+    uint8_t *ptrBase =
+        ANGLE_UNSAFE_TODO(imagePtr + (origin.z * stagingBufferRect.getSlicePitch()) +
+                          (origin.y * stagingBufferRect.getRowPitch()) + (origin.x * elementSize));
+
+    for (size_t slice = 0; slice < region.depth; slice++)
+    {
+        for (size_t row = 0; row < region.height; row++)
+        {
+            size_t stagingBufferOffset = stagingBufferRect.getRowOffset(slice, row);
+            uint8_t *pixelPtr          = ANGLE_UNSAFE_TODO(ptrBase + stagingBufferOffset);
+            for (size_t x = 0; x < region.width; x++)
+            {
+                ANGLE_UNSAFE_TODO({
+                    memcpy(pixelPtr, &packedColor, elementSize);
+                    pixelPtr += elementSize;
+                })
+            }
+        }
+    }
+
     return angle::Result::Continue;
 }
 
@@ -659,157 +786,6 @@ angle::Result CLImageVk::copyStagingToFromWithPitch(void *hostPtr,
     return angle::Result::Continue;
 }
 
-CLImageVk::CLImageVk(const cl::Image &image)
-    : CLMemoryVk(image),
-      mExtent(cl::GetExtentFromDescriptor(image.getDescriptor())),
-      mAngleFormat(cl::GetImageAngleFormat(image.getFormat())),
-      mStagingBuffer(nullptr),
-      mImageViewType(cl_vk::GetImageViewType(image.getDescriptor().type)),
-      mIsImage2DFromBuffer(false)
-{
-    if (image.getParent())
-    {
-        mParent = &image.getParent()->getImpl<CLMemoryVk>();
-        mIsImage2DFromBuffer =
-            cl::Is2DImage(image.getType()) && cl::IsBufferType(mParent->getType());
-    }
-}
-
-CLImageVk::~CLImageVk()
-{
-    if (isMapped())
-    {
-        unmap();
-    }
-
-    if (mBufferViews.isInitialized())
-    {
-        mBufferViews.release(mContext->getRenderer());
-    }
-
-    mImage.destroy(mRenderer);
-    mImageView.destroy(mContext->getDevice());
-    if (cl::Memory::IsValid(mStagingBuffer) && mStagingBuffer->release())
-    {
-        SafeDelete(mStagingBuffer);
-    }
-}
-
-angle::Result CLImageVk::createFromBuffer()
-{
-    ASSERT(mParent);
-    ASSERT(IsBufferType(getParentType()));
-
-    // initialize the buffer views
-    mBufferViews.init(mContext->getRenderer(), 0, getSize());
-
-    return angle::Result::Continue;
-}
-
-angle::Result CLImageVk::create(void *hostPtr)
-{
-    // There will be a parent memory object in the following cases
-    // - image1d_buffer
-    // - image2d_from_buffer
-    // - image2d from image2d
-    if (mParent)
-    {
-        if (getType() == cl::MemObjectType::Image1D_Buffer)
-        {
-            return createFromBuffer();
-        }
-        else if (mIsImage2DFromBuffer)
-        {
-            // Request for image2d_from_buffer - nothing to do for now
-            // We would liked to create this as a buffer view as well, clspv for now cannot mark
-            // this usage with texel buffer descriptor type usage.
-        }
-        else
-        {
-            // image2d from image2d is unimplemented at the moment
-            UNIMPLEMENTED();
-            ANGLE_CL_RETURN_ERROR(CL_OUT_OF_RESOURCES);
-        }
-    }
-
-    ANGLE_CL_IMPL_TRY_ERROR(mImage.initStaging(mContext, false, getVkImageType(getDescriptor()),
-                                               cl_vk::GetExtent(mExtent), mAngleFormat,
-                                               mAngleFormat, VK_SAMPLE_COUNT_1_BIT,
-                                               getVkImageUsageFlags(), 1, (uint32_t)getArraySize()),
-                            CL_OUT_OF_RESOURCES);
-
-    if (getFlags().intersects(CL_MEM_USE_HOST_PTR | CL_MEM_COPY_HOST_PTR))
-    {
-        // in case of image2d from buffer, hostptr flag could be inherited from parent flags
-        if (!mIsImage2DFromBuffer)
-        {
-            ASSERT(hostPtr);
-
-            if (getDescriptor().rowPitch == 0 && getDescriptor().slicePitch == 0)
-            {
-                ANGLE_CL_IMPL_TRY_ERROR(copyStagingFrom(hostPtr, 0, getSize()),
-                                        CL_OUT_OF_RESOURCES);
-            }
-            else
-            {
-                ANGLE_TRY(copyStagingToFromWithPitch(
-                    hostPtr, {mExtent.width, mExtent.height, mExtent.depth},
-                    getDescriptor().rowPitch, getDescriptor().slicePitch,
-                    StagingBufferCopyDirection::ToStagingBuffer));
-            }
-        }
-
-        // copy over the hostptr bits/parent buffer here to image in a one-off copy cmd
-        CLBufferVk *stagingBuffer = nullptr;
-        ANGLE_TRY(getOrCreateStagingBuffer(&stagingBuffer));
-        ASSERT(stagingBuffer);
-        VkBufferImageCopy copyRegion = cl_vk::CalculateBufferImageCopyRegion(
-            mIsImage2DFromBuffer ? getParent<CLBufferVk>()->getOffset() : 0,
-            mIsImage2DFromBuffer ? static_cast<uint32_t>(getRowPitch()) : 0, 0, cl::kOffsetZero,
-            getImageExtent(), this);
-        ANGLE_CL_IMPL_TRY_ERROR(
-            mImage.copyToBufferOneOff(mContext,
-                                      mIsImage2DFromBuffer
-                                          ? &static_cast<CLBufferVk *>(mParent)->getBuffer()
-                                          : &stagingBuffer->getBuffer(),
-                                      copyRegion),
-            CL_OUT_OF_RESOURCES);
-    }
-
-    ANGLE_TRY(initImageViewImpl());
-    return angle::Result::Continue;
-}
-
-angle::Result CLImageVk::initImageViewImpl()
-{
-    VkImageViewCreateInfo viewInfo = {};
-    viewInfo.sType                 = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewInfo.flags                 = 0;
-    viewInfo.image                 = getImage().getImage().getHandle();
-    viewInfo.format                = getImage().getActualVkFormat(mContext->getRenderer());
-    viewInfo.viewType              = mImageViewType;
-
-    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    // We don't support mip map levels and should have been validated
-    ASSERT(getDescriptor().numMipLevels == 0);
-    viewInfo.subresourceRange.baseMipLevel   = getDescriptor().numMipLevels;
-    viewInfo.subresourceRange.levelCount     = 1;
-    viewInfo.subresourceRange.baseArrayLayer = 0;
-    viewInfo.subresourceRange.layerCount     = static_cast<uint32_t>(getArraySize());
-
-    // apply CL order swizzle here OR We can do swizzle in shaders for read/write
-    viewInfo.components = cl_vk::GetChannelComponentMapping(getFormat().image_channel_order);
-
-    VkImageViewUsageCreateInfo imageViewUsageCreateInfo = {};
-    imageViewUsageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
-    imageViewUsageCreateInfo.usage = getVkImageUsageFlags();
-
-    viewInfo.pNext = &imageViewUsageCreateInfo;
-
-    ANGLE_VK_TRY(mContext, mImageView.init(mContext->getDevice(), viewInfo));
-    return angle::Result::Continue;
-}
-
 bool CLImageVk::isCurrentlyInUse() const
 {
     return !mRenderer->hasResourceUseFinished(mImage.getResourceUse());
@@ -820,129 +796,6 @@ bool CLImageVk::containsHostMemExtension()
     const vk::ExtensionNameList &enabledDeviceExtensions = mRenderer->getEnabledDeviceExtensions();
     return std::find(enabledDeviceExtensions.begin(), enabledDeviceExtensions.end(),
                      "VK_EXT_external_memory_host") != enabledDeviceExtensions.end();
-}
-
-angle::Result CLImageVk::fillImageWithColor(const cl::Offset &origin,
-                                            const cl::Extents &region,
-                                            cl::PixelColor packedColor)
-{
-    size_t elementSize = getElementSize();
-    cl::BufferRect stagingBufferRect{
-        {}, {mExtent.width, mExtent.height, mExtent.depth}, 0, 0, elementSize};
-
-    uint8_t *imagePtr = nullptr;
-    ANGLE_TRY(mapBufferHelper(imagePtr));
-    cl::Defer deferUnmap([this]() { unmapBufferHelper(); });
-
-    uint8_t *ptrBase =
-        ANGLE_UNSAFE_TODO(imagePtr + (origin.z * stagingBufferRect.getSlicePitch()) +
-                          (origin.y * stagingBufferRect.getRowPitch()) + (origin.x * elementSize));
-
-    for (size_t slice = 0; slice < region.depth; slice++)
-    {
-        for (size_t row = 0; row < region.height; row++)
-        {
-            size_t stagingBufferOffset = stagingBufferRect.getRowOffset(slice, row);
-            uint8_t *pixelPtr          = ANGLE_UNSAFE_TODO(ptrBase + stagingBufferOffset);
-            for (size_t x = 0; x < region.width; x++)
-            {
-                ANGLE_UNSAFE_TODO({
-                    memcpy(pixelPtr, &packedColor, elementSize);
-                    pixelPtr += elementSize;
-                })
-            }
-        }
-    }
-
-    return angle::Result::Continue;
-}
-
-cl::Extents CLImageVk::getExtentForCopy(const cl::Extents &region)
-{
-    cl::Extents extent = {};
-    extent.width       = region.width;
-    extent.height      = region.height;
-    extent.depth       = region.depth;
-    switch (getDescriptor().type)
-    {
-        case cl::MemObjectType::Image1D_Array:
-
-            extent.height = 1;
-            extent.depth  = 1;
-            break;
-        case cl::MemObjectType::Image2D_Array:
-            extent.depth = 1;
-            break;
-        default:
-            break;
-    }
-    return extent;
-}
-
-cl::Offset CLImageVk::getOffsetForCopy(const cl::Offset &origin)
-{
-    cl::Offset offset = {};
-    offset.x          = origin.x;
-    offset.y          = origin.y;
-    offset.z          = origin.z;
-    switch (getDescriptor().type)
-    {
-        case cl::MemObjectType::Image1D_Array:
-            offset.y = 0;
-            offset.z = 0;
-            break;
-        case cl::MemObjectType::Image2D_Array:
-            offset.z = 0;
-            break;
-        default:
-            break;
-    }
-    return offset;
-}
-
-VkImageSubresourceLayers CLImageVk::getSubresourceLayersForCopy(const cl::Offset &origin,
-                                                                const cl::Extents &region,
-                                                                cl::MemObjectType copyToType,
-                                                                ImageCopyWith imageCopy)
-{
-    VkImageSubresourceLayers subresource = {};
-    subresource.aspectMask               = VK_IMAGE_ASPECT_COLOR_BIT;
-    subresource.mipLevel                 = 0;
-    switch (getDescriptor().type)
-    {
-        case cl::MemObjectType::Image1D_Array:
-            subresource.baseArrayLayer = static_cast<uint32_t>(origin.y);
-            if (imageCopy == ImageCopyWith::Image)
-            {
-                subresource.layerCount = static_cast<uint32_t>(region.height);
-            }
-            else
-            {
-                subresource.layerCount = static_cast<uint32_t>(getArraySize());
-            }
-            break;
-        case cl::MemObjectType::Image2D_Array:
-            subresource.baseArrayLayer = static_cast<uint32_t>(origin.z);
-            if (copyToType == cl::MemObjectType::Image2D ||
-                copyToType == cl::MemObjectType::Image3D)
-            {
-                subresource.layerCount = 1;
-            }
-            else if (imageCopy == ImageCopyWith::Image)
-            {
-                subresource.layerCount = static_cast<uint32_t>(region.depth);
-            }
-            else
-            {
-                subresource.layerCount = static_cast<uint32_t>(getArraySize());
-            }
-            break;
-        default:
-            subresource.baseArrayLayer = 0;
-            subresource.layerCount     = 1;
-            break;
-    }
-    return subresource;
 }
 
 angle::Result CLImageVk::mapBufferHelper(uint8_t *&ptrOut)
@@ -989,21 +842,18 @@ void CLImageVk::unmapBufferHelper()
 {
     if (mParent)
     {
-        getParent<CLImageVk>()->unmapBufferHelper();
+        if (cl::IsBufferType(mParent->getType()))
+        {
+            getParent<CLBufferVk>()->unmapBufferHelper();
+        }
+        else
+        {
+            getParent<CLImageVk>()->unmapBufferHelper();
+        }
         return;
     }
     ASSERT(mStagingBuffer);
     mStagingBuffer->getImpl<CLBufferVk>().unmapBufferHelper();
-}
-
-size_t CLImageVk::getRowPitch() const
-{
-    return getFrontendObject().getRowSize();
-}
-
-size_t CLImageVk::getSlicePitch() const
-{
-    return getFrontendObject().getSliceSize();
 }
 
 cl::MemObjectType CLImageVk::getParentType() const
@@ -1013,6 +863,165 @@ cl::MemObjectType CLImageVk::getParentType() const
         return mParent->getType();
     }
     return cl::MemObjectType::InvalidEnum;
+}
+
+VkImageUsageFlags CLImageVk::getVkImageUsageFlags() const
+{
+    VkImageUsageFlags usageFlags =
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    if (mMemory.getFlags().intersects(CL_MEM_WRITE_ONLY))
+    {
+        usageFlags |= VK_IMAGE_USAGE_STORAGE_BIT;
+    }
+    else if (mMemory.getFlags().intersects(CL_MEM_READ_ONLY))
+    {
+        usageFlags |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    }
+    else
+    {
+        usageFlags |= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    }
+
+    return usageFlags;
+}
+
+cl::Extents CLImageVk::getExtentForCopy(const cl::Extents &region) const
+{
+    cl::Extents extent = {};
+    extent.width       = region.width;
+    extent.height      = region.height;
+    extent.depth       = region.depth;
+    switch (getDescriptor().type)
+    {
+        case cl::MemObjectType::Image1D_Array:
+
+            extent.height = 1;
+            extent.depth  = 1;
+            break;
+        case cl::MemObjectType::Image2D_Array:
+            extent.depth = 1;
+            break;
+        default:
+            break;
+    }
+    return extent;
+}
+
+cl::Offset CLImageVk::getOffsetForCopy(const cl::Offset &origin) const
+{
+    cl::Offset offset = {};
+    offset.x          = origin.x;
+    offset.y          = origin.y;
+    offset.z          = origin.z;
+    switch (getDescriptor().type)
+    {
+        case cl::MemObjectType::Image1D_Array:
+            offset.y = 0;
+            offset.z = 0;
+            break;
+        case cl::MemObjectType::Image2D_Array:
+            offset.z = 0;
+            break;
+        default:
+            break;
+    }
+    return offset;
+}
+
+// Given a linear size, this gives the rectangular region of the image.
+cl::Extents CLImageVk::getExtentForCopy(const size_t size) const
+{
+    // Given a size in bytes, get the extent of the image
+    // This is meant to be used for image2d_from_buffer for now
+    ASSERT(getDepth() == 1);
+    size_t height = size / getRowPitch();
+    size_t width  = getWidth();
+    // At a bare minimum we will covering an extent of height 1
+    if (height == 0)
+    {
+        height = 1;
+    }
+    if (size < width * getElementSize())
+    {
+        width = size / getElementSize();
+    }
+    return cl::Extents(width, height, 1);
+}
+
+VkImageSubresourceLayers CLImageVk::getSubresourceLayersForCopy(const cl::Offset &origin,
+                                                                const cl::Extents &region,
+                                                                cl::MemObjectType copyToType,
+                                                                ImageCopyWith imageCopy) const
+{
+    VkImageSubresourceLayers subresource = {};
+    subresource.aspectMask               = VK_IMAGE_ASPECT_COLOR_BIT;
+    subresource.mipLevel                 = 0;
+    switch (getDescriptor().type)
+    {
+        case cl::MemObjectType::Image1D_Array:
+            subresource.baseArrayLayer = static_cast<uint32_t>(origin.y);
+            if (imageCopy == ImageCopyWith::Image)
+            {
+                subresource.layerCount = static_cast<uint32_t>(region.height);
+            }
+            else
+            {
+                subresource.layerCount = static_cast<uint32_t>(getArraySize());
+            }
+            break;
+        case cl::MemObjectType::Image2D_Array:
+            subresource.baseArrayLayer = static_cast<uint32_t>(origin.z);
+            if (copyToType == cl::MemObjectType::Image2D ||
+                copyToType == cl::MemObjectType::Image3D)
+            {
+                subresource.layerCount = 1;
+            }
+            else if (imageCopy == ImageCopyWith::Image)
+            {
+                subresource.layerCount = static_cast<uint32_t>(region.depth);
+            }
+            else
+            {
+                subresource.layerCount = static_cast<uint32_t>(getArraySize());
+            }
+            break;
+        default:
+            subresource.baseArrayLayer = 0;
+            subresource.layerCount     = 1;
+            break;
+    }
+    return subresource;
+}
+
+// Given an offset and region of the image and the hostRowPitch, hostSlicePitch will give a
+// cl::BufferRect that will be representative of the region in buffer form.
+cl::BufferRect CLImageVk::getHostRectForCopy(const cl::Offset &origin,
+                                             const cl::Extents &region,
+                                             size_t hostRowPitch,
+                                             size_t hostSlicePitch) const
+{
+    // BufferRect to be returned here determines the geometry of the linear buffer for the given
+    // host row and slice pitch. The region and origin are as supplied through the entry point API
+    // dictate the portions of this image.
+    // The mapping is straightforward except for 1D array, where the layer count information
+    // is encoded in region[1] component. For this type, we keep the linear buffer
+    // geometry similar to 3D image where layer dimension is treated as depth.
+    //
+    // For 2D array, layer count is encoded in region[2] component and for buffer purposes, we can
+    // treat it as depth. This should be sufficient as there is no type for 3Darray.
+    cl::Offset updatedOffset  = origin;
+    cl::Extents updatedRegion = region;
+    if (getType() == cl::MemObjectType::Image1D_Array)
+    {
+        // Keep the layer information in the depth portion.
+        updatedRegion.depth  = region.height;
+        updatedOffset.z      = origin.y;
+        updatedRegion.height = 1;
+        updatedOffset.y      = 0;
+    }
+    return cl::BufferRect{updatedOffset, updatedRegion, hostRowPitch, hostSlicePitch,
+                          getElementSize()};
 }
 
 angle::Result CLImageVk::getBufferView(const vk::BufferView **viewOut)
@@ -1027,6 +1036,47 @@ angle::Result CLImageVk::getBufferView(const vk::BufferView **viewOut)
     return mBufferViews.getView(
         mContext, parent->getBuffer(), parent->getOffset(),
         mContext->getRenderer()->getFormat(cl::GetImageAngleFormat(getFormat())), viewOut, nullptr);
+}
+
+angle::Result CLImageVk::getOrCreateStagingBuffer(CLBufferVk **clBufferOut)
+{
+    ASSERT(clBufferOut && "cannot pass nullptr to clBufferOut!");
+
+    std::lock_guard<angle::SimpleMutex> lock(mMutex);
+
+    if (!mStagingBuffer)
+    {
+        mStagingBuffer = cl::BufferPtr::Create(const_cast<cl::Context &>(mMemory.getContext()),
+                                               cl::Memory::PropArray{},
+                                               cl::MemFlags(CL_MEM_READ_WRITE), getSize(), nullptr);
+        if (!mStagingBuffer)
+        {
+            ANGLE_CL_RETURN_ERROR(CL_OUT_OF_RESOURCES);
+        }
+    }
+    *clBufferOut = &mStagingBuffer->getImpl<CLBufferVk>();
+    return angle::Result::Continue;
+}
+
+angle::Result CLBufferVk::setImage(CLImageVk *image)
+{
+    if (image)
+    {
+        ASSERT(cl::Is2DImage(image->getType()) && cl::IsBufferType(image->getParentType()) &&
+               image->getParent<CLBufferVk>() == this);
+        if (mImage2DFromThisBuffer != nullptr)
+        {
+            // TODO: should be able to create create multiple 2D images from the same OpenCL buffer
+            // object? https://anglebug.com/487755327
+            WARN() << "An image2d_from_buffer already exists from this buffer in the descriptor. "
+                      "Cannot create multiple image2d's from the same buffer.";
+            UNIMPLEMENTED();
+            ANGLE_CL_RETURN_ERROR(CL_INVALID_IMAGE_DESCRIPTOR);
+        }
+    }
+    mImage2DFromThisBuffer = image;
+
+    return angle::Result::Continue;
 }
 
 }  // namespace rx

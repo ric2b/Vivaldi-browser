@@ -18,7 +18,7 @@ source_set("adverse_adblocking") {
     "//chrome/common:buildflags",
     "//components/keyed_service/content",
     "//components/prefs",
-    "//components/safe_browsing/core/browser/db:v4_protocol_manager_util",
+    "//components/safe_browsing/core/browser/db:sb_protocol_manager_util",
     "//components/subresource_filter/content/browser",
     "//components/subresource_filter/core/browser",
     "//components/subresource_filter/core/common",

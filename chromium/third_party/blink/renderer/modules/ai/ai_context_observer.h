@@ -11,6 +11,7 @@
 #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
 #include "third_party/blink/renderer/modules/ai/exception_helpers.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+#include "third_party/blink/renderer/platform/heap/self_keep_alive.h"
 
 namespace blink {
 
@@ -88,7 +89,7 @@ class AIContextObserver : public ContextLifecycleObserver {
   Member<ScriptPromiseResolver<V8SessionObjectType>> resolver_;
   Member<AbortSignal> abort_signal_;
   Member<AbortSignal::AlgorithmHandle> abort_handle_;
-  SelfKeepAlive<AIContextObserver> keep_alive_{this};
+  SelfKeepAlive<AIContextObserver> keep_alive_{{}, this};
 };
 
 }  // namespace blink

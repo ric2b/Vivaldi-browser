@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/authentication/ui_bundled/signin/signin_utils.h"
 
 #import "base/barrier_callback.h"
+#import "base/check.h"
 #import "base/command_line.h"
 #import "base/functional/bind.h"
 #import "base/functional/callback_helpers.h"
@@ -103,7 +104,7 @@ NSSet<NSString*>* GaiaIdSetWithAccountInfos(
     const std::vector<AccountInfo>& account_infos) {
   NSMutableSet* gaia_id_set = [NSMutableSet set];
   for (const AccountInfo& account_info : account_infos) {
-    [gaia_id_set addObject:account_info.gaia.ToNSString()];
+    [gaia_id_set addObject:account_info.GetGaiaId().ToNSString()];
   }
   return [gaia_id_set copy];
 }
@@ -398,17 +399,6 @@ void RecordFullscreenSigninPromoStarted(
   [defaults setInteger:display_count forKey:kSigninPromoViewDisplayCountKey];
 }
 
-Tribool TriboolFromCapabilityResult(SystemIdentityCapabilityResult result) {
-  switch (result) {
-    case SystemIdentityCapabilityResult::kTrue:
-      return Tribool::kTrue;
-    case SystemIdentityCapabilityResult::kFalse:
-      return Tribool::kFalse;
-    case SystemIdentityCapabilityResult::kUnknown:
-      return Tribool::kUnknown;
-  }
-  NOTREACHED();
-}
 
 NSArray<id<SystemIdentity>>* GetIdentitiesOnDevice(
     signin::IdentityManager* identityManager,
@@ -646,6 +636,12 @@ Browser* GetRegularBrowser(Browser* browser) {
   }
   return browser->GetSceneState()
       .browserProviderInterface.mainBrowserProvider.browser;
+}
+
+void CheckSigninCoordinatorResultAndIdentity(SigninCoordinatorResult result,
+                                             id<SystemIdentity> identity) {
+  CHECK((result == SigninCoordinatorResultSuccess) == (identity != nil))
+      << "result: " << result << ", identity: " << (identity ? "YES" : "NO");
 }
 
 }  // namespace signin

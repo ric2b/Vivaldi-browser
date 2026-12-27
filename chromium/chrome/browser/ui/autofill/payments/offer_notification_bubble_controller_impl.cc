@@ -8,18 +8,19 @@
 
 #include "base/check_deref.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_base.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
 #include "chrome/browser/ui/autofill/payments/payments_ui_constants.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/page_action/page_action_icon_type.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
 #include "components/autofill/core/browser/payments/offer_notification_options.h"
@@ -79,6 +80,8 @@ std::u16string OfferNotificationBubbleControllerImpl::GetWindowTitle() const {
     case AutofillOfferData::OfferType::GPAY_PROMO_CODE_OFFER:
       return l10n_util::GetStringUTF16(
           IDS_AUTOFILL_GPAY_PROMO_CODE_OFFERS_REMINDER_TITLE);
+    case AutofillOfferData::OfferType::WALLET_DIRECT_OFFER:
+      return base::UTF8ToUTF16(offer_.GetOfferRewardAmount());
     case AutofillOfferData::OfferType::UNKNOWN:
       NOTREACHED();
   }
@@ -279,6 +282,9 @@ void OfferNotificationBubbleControllerImpl::HideBubbleAndClearTimestamp(
   bubble_shown_timestamp_ = std::nullopt;
 }
 
+// TODO(crbug.com/546252995): Investigate whether this override is needed, since
+// AutofillBubbleControllerBase::UpdatePageActionIcon() already updates the
+// page action and no other bubble overrides it.
 void OfferNotificationBubbleControllerImpl::UpdatePageActionIcon() {
   // Page action icons do not exist for Android.
 #if !BUILDFLAG(IS_ANDROID)
@@ -287,11 +293,16 @@ void OfferNotificationBubbleControllerImpl::UpdatePageActionIcon() {
   if (web_contents()->IsBeingDestroyed()) {
     return;
   }
+  // The tab has no browser window while it is being detached, e.g. when it is
+  // closed.
+  BrowserWindowInterface* const browser =
+      tab_interface_->GetBrowserWindowInterface();
+  if (!browser) {
+    return;
+  }
   actions::ActionId action_id = *GetActionIdForPageAction();
   auto* action = actions::ActionManager::Get().FindAction(
-      action_id, tab_interface_->GetBrowserWindowInterface()
-                     ->GetActions()
-                     ->root_action_item());
+      action_id, BrowserActions::From(browser)->root_action_item());
   action->SetEnabled(ShouldShowPageAction());
 #endif  // BUILDFLAG(IS_ANDROID)
 }

@@ -37,16 +37,14 @@
 <translation id="1589055389569595240">Prikaži pravopis i gramatiku</translation>
 <translation id="159359590073980872">Keš slika</translation>
 <translation id="1601560923496285236">Primeni</translation>
-<translation id="1603914832182249871">(Privatno)</translation>
 <translation id="1627276047960621195">Deskriptori datoteka</translation>
 <translation id="166278006618318542">Algoritam javnog ključa subjekta</translation>
 <translation id="1682548588986054654">Novi privatni prozor</translation>
 <translation id="1708338024780164500">(Neaktivno)</translation>
-<translation id="1723824996674794290">&amp;Novi prozor</translation>
+<translation id="1723824996674794290">Novi prozor</translation>
 <translation id="1729533290416704613">Kontroliše i koja stranica će se prikazati kada pretražujete iz adresne trake.</translation>
 <translation id="174123615272205933">Prilagođeno</translation>
 <translation id="1744108098763830590">stranica u pozadini</translation>
-<translation id="176587472219019965">&amp;Novi prozor</translation>
 <translation id="1769104665586091481">Otvori vezu u novom &amp;prozoru</translation>
 <translation id="1779468444204342338">Minimalno</translation>
 <translation id="1805822111539868586">Ispitaj prikaze</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Veličina papira</translation>
 <translation id="2322193970951063277">Zaglavlja i podnožja</translation>
 <translation id="2326931316514688470">Ponovo &amp;učitaj aplikaciju</translation>
-<translation id="2327492829706409234">Omogući aplikaciju</translation>
 <translation id="2348176352564285430">Aplikacija: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Ovo proširenje možda uskoro više neće biti podržano}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Zamena teksta</translation>
 <translation id="265390580714150011">Vrednost polja</translation>
 <translation id="2662876636500006917">Chrome veb prodavnica</translation>
-<translation id="2678063897982469759">Ponovo omogući</translation>
 <translation id="2719936478972253983">Sledeći kolačići su blokirani</translation>
 <translation id="2721037002783622288">&amp;Traži sliku pomoću <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Proveri gramatiku sa pravopisom</translation>
 <translation id="2785873697295365461">Deskriptori datoteka</translation>
 <translation id="2825758591930162672">Javni ključ subjekta</translation>
-<translation id="2850541429955027218">Dodaj temu</translation>
 <translation id="2881076733170862447">Kada kliknete na proširenje</translation>
 <translation id="2889064240420137087">Otvori vezu pomoću...</translation>
 <translation id="2902127500170292085">Komunikacija proširenja <ph name="EXTENSION_NAME" /> sa ovim štampačem nije uspela. Proverite da li je štampač priključen i pokušajte ponovo.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Izaberite osnovni direktorijum proširenja koje ćete upakovati. Za ažuriranje proširenja, izaberite i datoteku privatnog ključa za ponovno korišćenje.</translation>
 <translation id="3275778913554317645">Otvori kao prozor</translation>
 <translation id="3280237271814976245">&amp;Sačuvaj kao...</translation>
-<translation id="3285322247471302225">Nova &amp;kartica</translation>
 <translation id="329838636886466101">Popravi</translation>
 <translation id="33022249435934718">GDI regulatori</translation>
 <translation id="3303818374450886607">Primeraka</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Nazad</translation>
 <translation id="3855441664322950881">Zapakuj proširenje</translation>
 <translation id="3858860766373142691">Ime</translation>
+<translation id="3860292630623580294">(Privatno)</translation>
 <translation id="3861977424605124250">Prikaži pri pokretanju</translation>
 <translation id="3867944738977021751">Polja sertifikata</translation>
-<translation id="3905761538810670789">Popravi aplikaciju</translation>
-<translation id="3908501907586732282">Omogući proširenje</translation>
 <translation id="3909701002594999354">Prikaži sve &amp;kontrole</translation>
 <translation id="3909791450649380159">&amp;Iseci</translation>
-<translation id="3927932062596804919">Odbij</translation>
 <translation id="3936390757709632190">&amp;Otvori zvučni zapis u novoj kartici</translation>
 <translation id="3943582379552582368">&amp;Nazad</translation>
 <translation id="3948116654032448504">&amp;Traži sliku pomoću <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Aplikacije i proširenja može da menja samo menadžer (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Proširenje je promenilo stranicu koja se prikazuje kada otvorite novu karticu.</translation>
 <translation id="4643612240819915418">&amp;Otvori video zapis u novoj kartici</translation>
-<translation id="4644205769234414680">Dozvoli u privatnom režimu</translation>
 <translation id="4654801841330730814">Sve</translation>
 <translation id="4677772697204437347">GPU memorija</translation>
 <translation id="4681930562518940301">Otvori originalnu &amp;sliku u novoj kartici</translation>
@@ -244,7 +235,7 @@
 <translation id="4840096453115567876">Ipak zatvoriti privatni režim?</translation>
 <translation id="4885692421645694729">Ovo proširenje nema dodatni pristup sajtovima</translation>
 <translation id="488785315393301722">Prikaži detalje</translation>
-<translation id="4895799941222633551">Kreiraj &amp;prečicu…</translation>
+<translation id="4895799941222633551">Kreiraj &amp;prečicu...</translation>
 <translation id="4912643508233590958">Aktiviranja iz stanja mirovanja</translation>
 <translation id="49265687513387605">Nije moguće prebacivanje ekrana. Proverite da li ste potvrdili upit za početak deljenja ekrana.</translation>
 <translation id="4927753642311223124">Nema grešaka, nastavite.</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Stranice</translation>
 <translation id="49896407730300355">Okreni u s&amp;meru suprotnom od kazaljke na satu</translation>
 <translation id="4989966318180235467">Ispitaj &amp;stranicu u pozadini</translation>
-<translation id="5027562294707732951">Dodaj proširenje</translation>
 <translation id="5039804452771397117">Dozvoli</translation>
 <translation id="5057110919553308744">Kada kliknete na proširenje</translation>
 <translation id="5059526285558225588">Odaberite šta ćete deliti</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Nema</translation>
 <translation id="5370819323174483825">&amp;Ponovo &amp;učitaj</translation>
 <translation id="5398572795982417028">Prevelika referenca za stranice, ograničenje je <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Kreiraj &amp;prečicu…</translation>
 <translation id="5425042808445046667">Nastavi preuzimanje</translation>
 <translation id="5427459444770871191">Okreni &amp;u smeru kazaljke na satu</translation>
 <translation id="5431318178759467895">Boja</translation>
-<translation id="5485102783864353244">Dodaj aplikaciju</translation>
 <translation id="5486561344817861625">Simuliraj ponovno pokretanje pregledača</translation>
 <translation id="5509693895992845810">Sačuvaj &amp;kao...</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Otvori u <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Sačuvajte lozinku</translation>
 <translation id="6691936601825168937">N&amp;apred</translation>
+<translation id="6777775718361680843">Dozvoli u privatnom režimu</translation>
 <translation id="6786747875388722282">Proširenja</translation>
 <translation id="6787839852456839824">Tasterske prečice</translation>
 <translation id="6812841287760418429">Zadrži promene</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Otvori vezu u novoj &amp;kartici</translation>
 <translation id="6892812721183419409">Otvori vezu kao <ph name="USER" /></translation>
 <translation id="6900284862687837908">Aplikacija u pozadini: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Upravljaj proširenjima</translation>
 <translation id="6945221475159498467">Izaberi</translation>
 <translation id="6955446738988643816">Ispitaj iskačući prozor</translation>
-<translation id="6970856801391541997">Štampanje određenih stranica</translation>
 <translation id="6991665348624301627">Izaberite odredište</translation>
 <translation id="7005848115657603926">Nevažeći opseg stranica, koristite <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Donja margina</translation>
@@ -429,6 +416,7 @@ Datoteka ključa: <ph name="KEY_FILE" />
         few {# obeleživača}
         other {# obeleživača}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />kB</translation>
+<translation id="8137559199583651773">Upravljaj proširenjima</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD,plural,
 =1 {Preuzimanje je u toku} one {Preuzimanja su u toku} few {Preuzimanja su u toku} other {Preuzimanja su u toku}}</translation>
 <translation id="8230134520748321204">Sačuvati lozinku za <ph name="ORIGIN" />?</translation>
@@ -482,7 +470,6 @@ Datoteka ključa: <ph name="KEY_FILE" />
 <translation id="9170848237812810038">&amp;Opozovi</translation>
 <translation id="9215293857209265904">Dodat je „<ph name="EXTENSION_NAME" />“</translation>
 <translation id="9218430445555521422">Postavi kao podrazumevano</translation>
-<translation id="93766956588638423">Popravi proširenje</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Brisanje podataka pregledanja</translation>
 <translation id="994289308992179865">&amp;Ponavljaj</translation>

@@ -58,13 +58,9 @@ namespace impl = scalar;
 void PrepareFilterForConv(base::span<const float> filter,
                           AudioFloatArray& prepared_filter) {
   // Only contiguous convolution is implemented by all implementations.
-  // Correlation (positive |filter_stride|) and support for non-contiguous
-  // vectors are not implemented by all implementations.
 #if defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
-  const int filter_stride = -1;
   const float* filter_p = &filter.back();
-  x86::PrepareFilterForConv(filter_p, filter_stride, filter.size(),
-                            &prepared_filter);
+  x86::PrepareFilterForConv(filter_p, filter.size(), &prepared_filter);
 #endif
 }
 
@@ -74,14 +70,9 @@ void Conv(base::span<const float> source,
           size_t frames_to_process,
           const AudioFloatArray& prepared_filter) {
   // Only contiguous convolution is implemented by all implementations.
-  // Correlation (positive |filter_stride|) and support for non-contiguous
-  // vectors are not implemented by all implementations.
-  const int source_stride = 1;
-  const int filter_stride = -1;
-  const int dest_stride = 1;
   const float* filter_p = &filter.back();
-  impl::Conv(source.data(), source_stride, filter_p, filter_stride, dest.data(),
-             dest_stride, frames_to_process, filter.size(), &prepared_filter);
+  impl::Conv(source, filter_p, dest, frames_to_process, filter.size(),
+             &prepared_filter);
 }
 
 void Vadd(base::span<const float> source1,
@@ -136,12 +127,8 @@ void Vclip(base::span<const float> source,
               dest.first(frames_to_process));
 }
 
-float Vmaxmgv(base::span<const float> source, size_t frames_to_process) {
-  float max = 0;
-
-  impl::Vmaxmgv(source.data(), 1, &max, frames_to_process);
-
-  return max;
+float Vmaxmgv(base::span<const float> source) {
+  return impl::Vmaxmgv(source);
 }
 
 void Vmul(base::span<const float> source1,
@@ -156,29 +143,28 @@ void Vsma(base::span<const float> source,
           float scale,
           base::span<float> dest,
           size_t frames_to_process) {
-  impl::Vsma(source.data(), 1, &scale, dest.data(), 1, frames_to_process);
+  impl::Vsma(source.first(frames_to_process), scale,
+             dest.first(frames_to_process));
 }
 
 void Vsmul(base::span<const float> source,
            float scale,
            base::span<float> dest,
            size_t frames_to_process) {
-  impl::Vsmul(source.data(), 1, &scale, dest.data(), 1, frames_to_process);
+  impl::Vsmul(source.first(frames_to_process), scale,
+              dest.first(frames_to_process));
 }
 
 void Vsadd(base::span<const float> source,
            float addend,
            base::span<float> dest,
            size_t frames_to_process) {
-  impl::Vsadd(source.data(), 1, &addend, dest.data(), 1, frames_to_process);
+  impl::Vsadd(source.first(frames_to_process), addend,
+              dest.first(frames_to_process));
 }
 
-float Vsvesq(base::span<const float> source, size_t frames_to_process) {
-  float sum = 0;
-
-  impl::Vsvesq(source.data(), 1, &sum, frames_to_process);
-
-  return sum;
+float Vsvesq(base::span<const float> source) {
+  return impl::Vsvesq(source);
 }
 
 void Zvmul(base::span<const float> real1,

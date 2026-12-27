@@ -25,15 +25,19 @@
 #include "components/password_manager/core/browser/features/password_features.h"
 #include "components/password_manager/core/browser/password_feature_manager.h"
 #include "components/password_manager/core/browser/password_manager_settings_service.h"
+#include "components/password_manager/core/browser/password_store/stored_credential.h"
+#include "components/password_manager/core/browser/ui/credential_ui_entry.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/password_manager/password_change/change_password_form_waiter.h"
 #include "chrome/browser/password_manager/password_change/features.h"
 #include "chrome/browser/password_manager/password_change/model_quality_logs_uploader.h"
 #include "chrome/browser/password_manager/password_change_delegate_impl.h"
+#include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace {
@@ -70,6 +74,22 @@ CreateLoggerPair(autofill::LogRouter* log_router) {
   return {std::move(log_manager), std::move(logger)};
 }
 
+#if !BUILDFLAG(IS_ANDROID)
+bool IsPasswordFieldVisible(const password_manager::PasswordForm& form) {
+  for (autofill::FieldRendererId renderer_id :
+       {form.password_element_renderer_id,
+        form.new_password_element_renderer_id}) {
+    if (!renderer_id) {
+      continue;
+    }
+    if (!FieldFocusable(renderer_id, form.form_data)) {
+      return false;
+    }
+  }
+  return true;
+}
+#endif
+
 }  // namespace
 
 ChromePasswordChangeService::ChromePasswordChangeService(
@@ -89,7 +109,7 @@ ChromePasswordChangeService::ChromePasswordChangeService(
 }
 
 ChromePasswordChangeService::~ChromePasswordChangeService() {
-  CHECK(password_change_delegates_.empty());
+  CHECK(password_change_data_.empty());
 }
 
 bool ChromePasswordChangeService::IsPasswordChangeAvailable() const {
@@ -181,60 +201,53 @@ GURL ChromePasswordChangeService::GetChangePasswordURLOverride(
 #endif
 
 void ChromePasswordChangeService::OfferPasswordChangeUi(
-    password_manager::PasswordForm credentials,
-    content::WebContents* web_contents) {
+    password_manager::LeakedPasswordDetails details,
+    content::WebContents* originator) {
 #if !BUILDFLAG(IS_ANDROID)
-  GURL change_pwd_url = GetChangePasswordURLOverride(credentials.url);
+  GURL change_pwd_url = GetChangePasswordURLOverride(details.credentials.url);
   if (!change_pwd_url.is_valid()) {
-    change_pwd_url = credentials.change_password_url;
+    change_pwd_url = details.credentials.change_password_url;
   }
 
-  CHECK(change_pwd_url.is_valid());
+  CHECK(change_pwd_url.is_valid() ||
+        base::FeatureList::IsEnabled(
+            password_change::features::kPasswordChangeWithGlic));
 
   std::unique_ptr<PasswordChangeDelegate> delegate =
       std::make_unique<PasswordChangeDelegateImpl>(
-          std::move(change_pwd_url), std::move(credentials),
-          tabs::TabInterface::GetFromContents(web_contents));
+          std::move(change_pwd_url), details.credentials,
+          tabs::TabInterface::GetFromContents(originator));
   delegate->AddObserver(this);
-  password_change_delegates_.push_back(std::move(delegate));
+  password_change_data_.push_back(
+      {std::move(delegate), originator->GetWeakPtr(), std::move(details)});
 #else
   NOTREACHED();
 #endif  // BUILDFLAG(IS_ANDROID)
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-void ChromePasswordChangeService::StartPasswordChangeFromCheckup(
-    const password_manager::CredentialUIEntry& credential,
+base::WeakPtr<PasswordChangeFromCheckupDelegate>
+ChromePasswordChangeService::StartPasswordChangeFromCheckup(
+    password_manager::StoredCredential credential,
     content::WebContents* web_contents,
     PasswordChangeFromCheckupDelegate::StateChangeCallback callback) {
   if (!web_contents) {
-    return;
+    return nullptr;
   }
 
-  if (!password_change_from_checkup_delegate_) {
-    password_change_from_checkup_delegate_ =
-        std::make_unique<PasswordChangeFromCheckupDelegate>(
-            ChromePasswordManagerClient::FromWebContents(web_contents));
-  }
-
-  password_change_from_checkup_delegate_->StartPasswordChangeFlow(
-      credential, web_contents->GetWeakPtr(), std::move(callback));
-}
-
-void ChromePasswordChangeService::StopPasswordChangeFromCheckup() {
-  if (password_change_from_checkup_delegate_) {
-    password_change_from_checkup_delegate_->Stop(
-        actor::ActorTask::StoppedReason::kStoppedByUser);
-    password_change_from_checkup_delegate_.reset();
-  }
+  auto delegate = std::make_unique<PasswordChangeFromCheckupDelegate>();
+  delegate->StartPasswordChangeFlow(
+      std::move(credential), web_contents->GetWeakPtr(), std::move(callback));
+  password_change_from_checkup_delegates_.push_back(std::move(delegate));
+  return password_change_from_checkup_delegates_.back()->GetWeakPtr();
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
 PasswordChangeDelegate* ChromePasswordChangeService::GetPasswordChangeDelegate(
     content::WebContents* web_contents) {
-  for (const auto& delegate : password_change_delegates_) {
-    if (delegate->IsPasswordChangeOngoing(web_contents)) {
-      return delegate.get();
+  for (const auto& data : password_change_data_) {
+    if (data.delegate->IsPasswordChangeOngoing(web_contents)) {
+      return data.delegate.get();
     }
   }
   return nullptr;
@@ -244,27 +257,57 @@ void ChromePasswordChangeService::OnPasswordChangeStopped(
     PasswordChangeDelegate* delegate) {
   delegate->RemoveObserver(this);
 
-  auto iter = std::ranges::find(password_change_delegates_, delegate,
-                                &std::unique_ptr<PasswordChangeDelegate>::get);
-  CHECK(iter != password_change_delegates_.end());
+  auto iter = std::ranges::find(
+      password_change_data_, delegate,
+      [](const PasswordChangeData& data) { return data.delegate.get(); });
+  CHECK(iter != password_change_data_.end());
 
-  std::unique_ptr<PasswordChangeDelegate> deleted_delegate = std::move(*iter);
-  password_change_delegates_.erase(iter);
+  std::unique_ptr<PasswordChangeDelegate> deleted_delegate =
+      std::move(iter->delegate);
+  password_change_data_.erase(iter);
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(
       FROM_HERE, std::move(deleted_delegate));
 }
 
-void ChromePasswordChangeService::Shutdown() {
-  for (const auto& delegate : password_change_delegates_) {
-    delegate->RemoveObserver(this);
-  }
-  password_change_delegates_.clear();
+void ChromePasswordChangeService::OnLoginCheckFailedWithServerError(
+    PasswordChangeDelegate* delegate) {
 #if !BUILDFLAG(IS_ANDROID)
-  if (password_change_from_checkup_delegate_) {
-    password_change_from_checkup_delegate_->Stop(
-        actor::ActorTask::StoppedReason::kShutdown);
-    password_change_from_checkup_delegate_.reset();
+  auto iter = std::ranges::find(
+      password_change_data_, delegate,
+      [](const PasswordChangeData& data) { return data.delegate.get(); });
+  if (iter == password_change_data_.end()) {
+    return;
   }
+
+  if (!iter->originator) {
+    return;
+  }
+
+  auto* controller =
+      ManagePasswordsUIController::FromWebContents(iter->originator.get());
+  if (!controller) {
+    return;
+  }
+
+  password_manager::LeakedPasswordDetails details = iter->details;
+  details.leak_type &=
+      ~password_manager::CredentialLeakFlags::kHasChangePasswordUrl;
+  controller->OnCredentialLeak(std::move(details));
+#else
+  NOTREACHED();
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
+void ChromePasswordChangeService::Shutdown() {
+  for (const auto& data : password_change_data_) {
+    data.delegate->RemoveObserver(this);
+  }
+  password_change_data_.clear();
+#if !BUILDFLAG(IS_ANDROID)
+  for (const auto& delegate : password_change_from_checkup_delegates_) {
+    delegate->Stop(actor::ActorTask::StoppedReason::kShutdown);
+  }
+  password_change_from_checkup_delegates_.clear();
 #endif
 }
 
@@ -327,6 +370,18 @@ PasswordChangeAvailability ChromePasswordChangeService::GetGeneralAvailability()
     return PasswordChangeAvailability::kDisabledByPolicy;
   }
 
+  // The preference is disabled by the user in settings (and feature is enabled)
+  if (!pref_service_->GetBoolean(
+          password_manager::prefs::kAutomatedPasswordChangeEnabled) &&
+      base::FeatureList::IsEnabled(
+          password_change::features::
+              kPasswordChangeWithPrivateInferenceLoginCheck)) {
+    if (logger) {
+      logger->LogMessage(Logger::STRING_PASSWORD_CHANGE_DISABLED_BY_USER);
+    }
+    return PasswordChangeAvailability::kDisabledByUser;
+  }
+
   if (!pref_service_->GetInteger(
           password_manager::prefs::kTotalPasswordsAvailableForAccount) &&
       !pref_service_->GetInteger(
@@ -379,7 +434,9 @@ PasswordChangeAvailability ChromePasswordChangeService::GetPerSiteAvailability(
                        has_change_url);
   }
 
-  if (!has_change_url) {
+  if (!has_change_url &&
+      !base::FeatureList::IsEnabled(
+          password_change::features::kPasswordChangeWithGlic)) {
     return PasswordChangeAvailability::kNotSupportedSite;
   }
 
@@ -389,6 +446,13 @@ PasswordChangeAvailability ChromePasswordChangeService::GetPerSiteAvailability(
                          true);
     }
     return PasswordChangeAvailability::kNonPasswordLogin;
+  }
+
+  if (base::FeatureList::IsEnabled(
+          password_change::features::
+              kCheckPasswordFieldFocusableBeforeOffering) &&
+      !IsPasswordFieldVisible(form)) {
+    return PasswordChangeAvailability::kInvisiblePasswordField;
   }
 
   return PasswordChangeAvailability::kAvailable;

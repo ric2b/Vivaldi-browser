@@ -75,6 +75,8 @@ class Observer : public mojom::ToolbarUIObserver {
   void OnFocusRequested(
       toolbar_ui_api::mojom::FocusRequestTarget target) override {}
 
+  void ShowSplitTabsContextMenu() override {}
+
   void FlushForTesting() { receiver_.FlushForTesting(); }
 
   // Easily accessible for testing. Start with nullopt to easily differentiate
@@ -162,12 +164,12 @@ class ToolbarUIServiceNoInitialObserverTest : public ToolbarUIServiceTest {
 
 // Tests that calling ShowContextMenu() opens the context menu.
 TEST_F(ToolbarUIServiceTest, TestShowContextMenu) {
-  EXPECT_CALL(delegate(),
-              HandleContextMenu(::testing::_, ::testing::_, ::testing::_));
+  EXPECT_CALL(delegate(), HandleContextMenu(::testing::_, ::testing::_,
+                                            ::testing::_, ::testing::_));
 
   service().ShowContextMenu(mojom::ContextMenuType::kReload,
                             gfx::RectF(1, 2, 3, 4),
-                            ui::mojom::MenuSourceType::kMouse);
+                            ui::mojom::MenuSourceType::kMouse, std::nullopt);
 }
 
 // Tests that calling OnNavigationControlsStateChanged() calls the page with the
@@ -399,9 +401,33 @@ TEST_F(ToolbarUIServiceNoInitialObserverTest, IconUpdatesBeforeConnect2) {
 
 // Tests that calling ShowAvatarMenu() calls the delegate.
 TEST_F(ToolbarUIServiceTest, TestShowAvatarMenu) {
-  EXPECT_CALL(delegate(), ShowAvatarMenu());
+  EXPECT_CALL(delegate(), ShowAvatarMenu(true));
 
-  service().ShowAvatarMenu(base::DoNothing());
+  service().ShowAvatarMenu(/*is_pointer_interaction=*/true, base::DoNothing());
+}
+
+// Tests that calling OnAvatarButtonMousePressed() calls the delegate.
+TEST_F(ToolbarUIServiceTest, TestOnAvatarButtonMousePressed) {
+  EXPECT_CALL(delegate(), OnAvatarButtonMousePressed());
+
+  service().OnAvatarButtonMousePressed();
+}
+
+// Tests that calling OnGlicButtonClicked() calls the delegate.
+TEST_F(ToolbarUIServiceTest, TestOnGlicButtonClicked) {
+  EXPECT_CALL(delegate(), OnGlicButtonClicked());
+
+  service().OnGlicButtonClicked();
+}
+
+// Tests that GlicButtonState updates in NavigationControlsState are received.
+TEST_F(ToolbarUIServiceTest, TestGlicButtonStateUpdate) {
+  navigation_controls_state()->glic_button_state->open = true;
+  navigation_controls_state()->glic_button_state->should_show = true;
+  PushNavigationControlsStateUpdate();
+
+  ASSERT_TRUE(observer()->state->glic_button_state->open);
+  ASSERT_TRUE(observer()->state->glic_button_state->should_show);
 }
 
 }  // namespace

@@ -13,9 +13,10 @@ import {formatAsHtml, formatDiff, resultAssertionsDiff} from './diff-utils.js';
 import {GEN_DIR} from './paths.js';
 import * as ResultsDb from './resultsdb.js';
 import {ScreenshotError} from './screenshot-error.js';
+import {TestConfig} from './test_config.js';
 import {isExpectedResult} from './test_expectations.js';
 
-export function formatAsPatch(assertionDiff: any) {
+export function formatAsPatch(assertionDiff: any): string|null {
   const consoleDiffLines = Array.from(formatDiff(
       assertionDiff,
       (same: string) => ` ${same}`,
@@ -28,8 +29,10 @@ export function formatAsPatch(assertionDiff: any) {
   return null;
 }
 
-export const ResultsDBReporter = function(
-    this: any, baseReporterDecorator: (arg0: any) => void, formatError: any, _config: any) {
+export const ResultsDBReporter: {
+  (this: any, baseReporterDecorator: (arg0: any) => void, formatError: any, _config: any): void,
+  $inject: string[],
+} = function(this: any, baseReporterDecorator: (arg0: any) => void, formatError: any, _config: any): void {
   baseReporterDecorator(this);
 
   this.USE_COLORS = false;
@@ -125,6 +128,13 @@ export const ResultsDBReporter = function(
       }
     }
 
+    if (result.artifacts) {
+      testResult.artifacts = {
+        ...testResult.artifacts,
+        ...result.artifacts,
+      };
+    }
+
     // Clear any leftover screenshot errors from retries of this test.
     // Mocha retries cause multiple ScreenshotErrors to be pushed, but specComplete
     // only shifts the first one. We must clear the rest so they don't bleed into the next test.
@@ -139,7 +149,7 @@ export const ResultsDBReporter = function(
   this.onRunComplete = (browsers: any, results: any) => {
     browsers.forEach((browser: any) => {
       const {total, success, failed, skipped} = browser.lastResult;
-      if (total !== success + failed + skipped && !this.hasExclusiveTests) {
+      if (total !== success + failed + skipped && !this.hasExclusiveTests && !TestConfig.bail) {
         throw new Error(`Karma exited early: executed ${success + failed + skipped} out of ${total} tests`);
       }
     });

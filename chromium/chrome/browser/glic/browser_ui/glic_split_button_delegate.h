@@ -2,11 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_BROWSER_UI_GLIC_SPLIT_BUTTON_DELEGATE_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_BROWSER_UI_GLIC_SPLIT_BUTTON_DELEGATE_H_
 #define CHROME_BROWSER_GLIC_BROWSER_UI_GLIC_SPLIT_BUTTON_DELEGATE_H_
 
 #include <optional>
 #include <string>
+
+#include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble_controller_delegate.h"
 
 namespace glic {
 
@@ -33,9 +35,9 @@ struct NudgeParams {
 
 // Delegate interface for the UI container that houses GlicButton and
 // GlicActorTaskIcon.
-class GlicSplitButtonDelegate {
+class GlicSplitButtonDelegate : public ActorTaskListBubbleControllerDelegate {
  public:
-  virtual ~GlicSplitButtonDelegate();
+  ~GlicSplitButtonDelegate() override;
 
   // Methods related to glic nudge.
 
@@ -62,13 +64,15 @@ class GlicSplitButtonDelegate {
   virtual void SetGlicActorNudgeLabel(const std::u16string& nudge_label);
 
   // Show the actor nudge with text.
-  virtual void TriggerGlicActorNudge(const std::u16string& nudge_text);
+  virtual void TriggerGlicActorNudge(const std::u16string& nudge_label);
 
   // Update the nudge button "pressed state".
   virtual void SetGlicActorNudgePressedState(bool pressed);
 
-  // Show the task list bubble anchored to the button.
-  virtual void ShowActorTaskListBubble();
+  // ActorTaskListBubbleControllerDelegate:
+  void ShowActorTaskListBubble() override;
+  void CloseActorTaskListBubble() override;
+  bool IsActorTaskListBubbleShowing() override;
 
   // Methods related to glic button visibility and glic panel visibility
 

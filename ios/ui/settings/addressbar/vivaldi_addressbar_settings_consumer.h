@@ -37,6 +37,8 @@ NS_SWIFT_UI_ACTOR
 // Updates the state with the enable address bar direct match prioritization
 // preference value.
 - (void)setPreferenceForEnableDirectMatchPrioritization:(BOOL)enable;
+// Updates the state with the enable local calculator preference value.
+- (void)setPreferenceForEnableCalculator:(BOOL)enable;
 
 @end
 

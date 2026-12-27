@@ -9,10 +9,10 @@ buffer s_block_1_ssbo {
   float inner;
 } v_2;
 float a(mat2 a_1[4]) {
-  return a_1[0u][0u].x;
+  return a_1[0][0].x;
 }
 float b(mat2 m) {
-  return m[0u].x;
+  return m[0].x;
 }
 float c(vec2 v) {
   return v.x;
@@ -50,5 +50,6 @@ void main() {
   float v_11 = a(v_8(0u));
   float v_12 = (v_11 + b(v_3(16u)));
   float v_13 = (v_12 + c(uintBitsToFloat(v_1.inner[1u].xy).yx));
-  v_2.inner = (v_13 + d(uintBitsToFloat(v_1.inner[1u].xy).yx.x));
+  uvec4 v_14 = v_1.inner[1u];
+  v_2.inner = (v_13 + d(uintBitsToFloat(v_14.y)));
 }

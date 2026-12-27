@@ -322,7 +322,7 @@ void WorkletGlobalScope::FetchAndInvokeScript(
   // Step 3 to 5 are implemented in
   // WorkletModuleTreeClient::NotifyModuleTreeLoadFinished.
   auto* client = MakeGarbageCollected<WorkletModuleTreeClient>(
-      ScriptController()->GetScriptState(),
+      ScriptController()->GetScriptState(), module_url_record,
       std::move(outside_settings_task_runner), pending_tasks);
 
   auto request_context_type = mojom::blink::RequestContextType::SCRIPT;
@@ -368,7 +368,6 @@ ukm::SourceId WorkletGlobalScope::UkmSourceID() const {
 
 mojo::PendingRemote<mojom::blink::BlobURLStore>
 WorkletGlobalScope::TakeBlobUrlStorePendingRemote() {
-  DCHECK(blob_url_store_pending_remote_.is_valid());
   return std::move(blob_url_store_pending_remote_);
 }
 

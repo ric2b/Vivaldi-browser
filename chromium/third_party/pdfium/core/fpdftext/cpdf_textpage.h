@@ -40,11 +40,11 @@ class CPDF_TextPage {
     kNotUnicode,
     kHyphen,
     kPiece,
+    kActualText,
   };
 
   class CharInfo {
    public:
-    CharInfo();
     CharInfo(CharType char_type,
              uint32_t char_code,
              wchar_t unicode,
@@ -142,13 +142,15 @@ class CPDF_TextPage {
   void ProcessObject();
   void ProcessFormObject(CPDF_FormObject* form_obj,
                          const CFX_Matrix& form_matrix);
-  void ProcessTextObject(const TransformedTextObject& obj);
   void ProcessTextObject(CPDF_TextObject* text_obj,
                          const CFX_Matrix& form_matrix,
                          const CPDF_PageObjectHolder* obj_list,
                          CPDF_PageObjectHolder::const_iterator obj_iter);
   GenerateCharacter ProcessInsertObject(const CPDF_TextObject* text_obj,
                                         const CFX_Matrix& form_matrix);
+
+  void ProcessTransformedTextObjects();
+
   // Returns whether to continue or not.
   bool ProcessGenerateCharacter(GenerateCharacter type,
                                 const CPDF_TextObject* text_object,
@@ -171,7 +173,11 @@ class CPDF_TextPage {
                         CPDF_TextObject* text_obj2) const;
   void CloseTempLine();
   MarkedContentState PreMarkedContent(const CPDF_TextObject* text_obj);
-  void ProcessMarkedContent(const TransformedTextObject& obj);
+  // Processes `/ActualText` marked content for `obj` and appends character info
+  // and text to `temp_char_list_` and `temp_text_buf_`.
+  // Returns true if the caller needs to call ReverseTempTextBufs() because the
+  // text is RTL, requiring the newly appended character order to be reversed.
+  bool ProcessMarkedContent(const TransformedTextObject& obj);
   void FindPreviousTextObject();
   void AddCharInfo(wchar_t wc, const CharInfo& info, bool is_rtl);
   TextOrientation GetTextObjectWritingMode(

@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
@@ -29,12 +29,13 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/actor.mojom-forward.h"
 #include "chrome/common/actor/action_result.h"
-#include "components/actor/core/actor_switches.h"
+#include "chrome/common/actor_webui.mojom.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/actor/core/shared_types.h"
 #include "components/autofill/content/browser/renderer_forms_from_browser_form.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/one_time_tokens/core/browser/one_time_token_retrieval_error.h"
+#include "components/one_time_tokens/core/browser/user_data_processing_consent_states.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
@@ -55,6 +56,20 @@ const char* PredictedOtpTypeToString(AttemptOtpFillingToolRequest::OtpType type)
       return "Email";
     case AttemptOtpFillingToolRequest::OtpType::kAuthenticatorApp:
       return "AuthenticatorApp";
+  }
+  NOTREACHED();
+}
+
+const char* ConsentStateToString(one_time_tokens::ConsentState state) {
+  switch (state) {
+    case one_time_tokens::ConsentState::kUndefined:
+      return "Undefined";
+    case one_time_tokens::ConsentState::kUnknown:
+      return "Unknown";
+    case one_time_tokens::ConsentState::kEnabled:
+      return "Enabled";
+    case one_time_tokens::ConsentState::kDisabled:
+      return "Disabled";
   }
   NOTREACHED();
 }
@@ -155,6 +170,64 @@ void AttemptOtpFillingTool::Validate(ToolCallback callback) {
           .Add("within_cool_off_period", within_cool_off_period)
           .Build());
 
+  tool_delegate()
+      .GetActorOneTimeTokenFillingService()
+      .FetchUserDataProcessingConsent(base::BindOnce(
+          &AttemptOtpFillingTool::OnUserDataProcessingConsentFetched,
+          weak_factory_.GetWeakPtr(), std::move(callback),
+          gmail_otp_filling_enabled, within_cool_off_period));
+}
+
+void AttemptOtpFillingTool::OnUserDataProcessingConsentFetched(
+    ToolCallback callback,
+    bool gmail_otp_filling_enabled,
+    bool within_cool_off_period,
+    std::optional<one_time_tokens::UserDataProcessingConsentStates>
+        consent_states) {
+  if (!consent_states.has_value()) {
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::
+            kUnableToRetrieveGmailAndGoogleSmartFeaturesConsent);
+    LogJournalEvent("AttemptOtpFillingTool::OnUserDataProcessingConsentFetched",
+                    JournalDetailsBuilder()
+                        .Add("error", "Consent states fetch returned nullopt")
+                        .Build());
+
+    std::move(callback).Run(MakeResult(
+        mojom::ActionResultCode::kOtpUnableToFill,
+        /*requires_page_stabilization=*/false,
+        "Could not retrieve Gmail and Google Smart Features consent."));
+    return;
+  }
+
+  LogJournalEvent("AttemptOtpFillingTool::OnUserDataProcessingConsentFetched",
+                  JournalDetailsBuilder()
+                      .Add("In-product User Data Processing (iUDP, comms_apps)",
+                           ConsentStateToString(consent_states->comms_apps))
+                      .Add("Google User Data Processing (gUDP, google_apps)",
+                           ConsentStateToString(consent_states->google_apps))
+                      .Build());
+
+  if (consent_states->comms_apps == one_time_tokens::ConsentState::kDisabled) {
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kGmailSmartFeaturesConsentRequired);
+    std::move(callback).Run(
+        MakeResult(mojom::ActionResultCode::kOtpGmailConsentRequired,
+                   /*requires_page_stabilization=*/false,
+                   "Gmail Smart Features consent is required."));
+    return;
+  }
+
+  if (consent_states->google_apps == one_time_tokens::ConsentState::kDisabled) {
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kGoogleSmartFeaturesConsentRequired);
+    std::move(callback).Run(
+        MakeResult(mojom::ActionResultCode::kOtpGoogleConsentRequired,
+                   /*requires_page_stabilization=*/false,
+                   "Google Smart Features consent is required."));
+    return;
+  }
+
   if (gmail_otp_filling_enabled) {
     std::move(callback).Run(MakeOkResult());
     return;
@@ -168,12 +241,13 @@ void AttemptOtpFillingTool::Validate(ToolCallback callback) {
                    /*requires_page_stabilization=*/false,
                    "Gmail OTP disabled and within cool-off period for Gmail "
                    "OTP opt-in dialog."));
-  } else {
-    RecordGmailOtpOptInCardInteraction(GmailOtpOptInCardInteraction::kShowCard);
-    tool_delegate().RequestToShowGmailOtpOptInDialog(
-        base::BindOnce(&AttemptOtpFillingTool::OnGmailOtpOptInResponse,
-                       weak_factory_.GetWeakPtr(), std::move(callback)));
+    return;
   }
+
+  RecordGmailOtpOptInCardInteraction(GmailOtpOptInCardInteraction::kShowCard);
+  tool_delegate().RequestToShowGmailOtpOptInDialog(
+      base::BindOnce(&AttemptOtpFillingTool::OnGmailOtpOptInResponse,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
 }
 
 void AttemptOtpFillingTool::OnGmailOtpOptInResponse(
@@ -326,56 +400,87 @@ void AttemptOtpFillingTool::Invoke(ToolCallback callback) {
                        "Target frame containing OTP fields not found.")));
     return;
   }
-
-  // Consume the context. The service clears its state and stops observing.
-  std::optional<autofill::ActorLoginContext> context =
+  std::optional<url::Origin> context_origin =
       tool_delegate()
           .GetActorOneTimeTokenFillingService()
-          .ConsumeLoginContext();
+          .GetLoginContextOrigin();
+  bool should_use_strong_matching =
+      tool_delegate()
+          .GetActorOneTimeTokenFillingService()
+          .GetLoginContextShouldUseStrongMatching();
+
+  tabs::TabInterface* tab = GetTargetTab().Get();
+  content::WebContents* web_contents = tab ? tab->GetContents() : nullptr;
+  url::Origin main_frame_origin =
+      web_contents
+          ? web_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin()
+          : url::Origin();
+
+  LogJournalEvent(
+      "AttemptOtpFillingTool::Invoke",
+      JournalDetailsBuilder()
+          .Add("otp_frame_id", otp_frame->GetFrameTreeNodeId())
+          .Add("otp_frame_origin", otp_frame->GetLastCommittedOrigin())
+          .Add("main_frame_origin", main_frame_origin)
+          .Add("should_use_strong_matching", should_use_strong_matching)
+          .Build());
 
   actor_login_flow_verifier_->VerifyIsActorLoginFlow(
       otp_frame->GetFrameTreeNodeId(), otp_frame->GetLastCommittedOrigin(),
-      context,
+      main_frame_origin, context_origin, should_use_strong_matching,
+      base::BindOnce(
+          [](base::WeakPtr<autofill::ActorOneTimeTokenFillingService> service)
+              -> std::optional<autofill::ActorLoginContext> {
+            return service ? service->ConsumeLoginContext() : std::nullopt;
+          },
+          tool_delegate().GetActorOneTimeTokenFillingService().GetWeakPtr()),
       base::BindOnce(&AttemptOtpFillingTool::OnActorLoginFlowChecked,
                      weak_factory_.GetWeakPtr(), std::move(callback)));
 }
 
-void AttemptOtpFillingTool::OnActorLoginFlowChecked(ToolCallback callback,
-                                                    bool is_actor_login) {
-  bool bypass_login_check =
-      base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kAttemptOtpFillingBypassLoginCheck);
+void AttemptOtpFillingTool::OnActorLoginFlowChecked(
+    ToolCallback callback,
+    ActorLoginFlowVerifier::Result result) {
+  RecordActorLoginFlowVerification(result);
+
+  bool is_actor_login = ActorLoginFlowVerifier::IsSuccess(result);
+  LogJournalEvent("AttemptOtpFillingTool::OnActorLoginFlowChecked",
+                  JournalDetailsBuilder()
+                      .Add("result", result)
+                      .Add("is_actor_login", is_actor_login)
+                      .Build());
+
+  requires_confirmation_ = !is_actor_login;
+
+  if (requires_confirmation_) {
+    LogJournalEvent(
+        "AttemptOtpFillingTool::OnActorLoginFlowChecked",
+        JournalDetailsBuilder()
+            .Add("status",
+                 "Not an Actor Login flow, will require confirmation dialog")
+            .Build());
+  }
+
+  content::RenderFrameHost* otp_frame =
+      GetOtpFrame(GetTargetTab(), trigger_field_ids_);
+  if (!otp_frame) {
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kNoTargetFrameWithOtpFound);
+    std::move(callback).Run(
+        MakeResult(mojom::ActionResultCode::kOtpTargetFrameNotFound,
+                   /*requires_page_stabilization=*/false,
+                   "Target frame containing OTP fields not found."));
+    return;
+  }
+
   LogJournalEvent(
       "AttemptOtpFillingTool::OnActorLoginFlowChecked",
-      JournalDetailsBuilder()
-          .Add("is_actor_login", is_actor_login)
-          .Add("bypass_login_check", bypass_login_check)
-          .Build());
-
-  if (is_actor_login || bypass_login_check) {
-    // Verified sign-in journey: proceed with silent OTP filling.
-    tool_delegate().GetActorOneTimeTokenFillingService().RetrieveOtp(
-        GetTargetTab(),
-        GetOtpFrame(GetTargetTab(), trigger_field_ids_)
-            ->GetLastCommittedOrigin(),
-        trigger_field_ids_, is_actor_login,
-        base::BindOnce(&AttemptOtpFillingTool::OnOtpRetrieved,
-                       weak_factory_.GetWeakPtr(), std::move(callback)));
-  } else {
-    RecordAttemptOtpFillingEvent(AttemptOtpFillingToolEvent::kNoActorLogin);
-    LogJournalEvent("AttemptOtpFillingTool::OnActorLoginFlowChecked",
-                    JournalDetailsBuilder()
-                        .Add("error", "Not an Actor Login flow")
-                        .Build());
-    // No recent login, origin mismatch, untracked frame, or sequence broken
-    // by too many navigations: require confirmation UI (Post-MVP).
-    // TODO(crbug.com/504573041): Implement confirmation UI.
-    std::move(callback).Run(
-        MakeResult(mojom::ActionResultCode::kOtpSigninContextMismatch,
-                   /*requires_page_stabilization=*/false,
-                   "Silent OTP filling is only allowed in the context of actor "
-                   "login flows."));
-  }
+      JournalDetailsBuilder().Add("status", "Calling RetrieveOtp").Build());
+  tool_delegate().GetActorOneTimeTokenFillingService().RetrieveOtp(
+      GetTargetTab(), otp_frame->GetLastCommittedOrigin(), trigger_field_ids_,
+      is_actor_login,
+      base::BindOnce(&AttemptOtpFillingTool::OnOtpRetrieved,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
 }
 
 void AttemptOtpFillingTool::OnOtpRetrieved(
@@ -427,6 +532,10 @@ void AttemptOtpFillingTool::OnOtpRetrieved(
         code = mojom::ActionResultCode::kOtpServiceUnavailable;
         message = "OTP filling service is not available.";
         break;
+      case kSubscriptionExpired:
+        code = mojom::ActionResultCode::kOtpRetrievalTimeout;
+        message = "OTP retrieval timed out.";
+        break;
       default:
         break;
     }
@@ -435,19 +544,48 @@ void AttemptOtpFillingTool::OnOtpRetrieved(
     return;
   }
 
+  std::string retrieved_otp = result.value();
+
   mojom::ActionResultPtr validation_result = GetResultFromFormFillingStatus(
       tool_delegate()
           .GetActorOneTimeTokenFillingService()
           .ValidateFormFillingContext(GetTargetTab(), trigger_field_ids_));
   if (!IsOk(*validation_result)) {
+    LogJournalEvent("AttemptOtpFillingTool::OnOtpRetrieved",
+                    JournalDetailsBuilder()
+                        .AddError("Form filling context validation failed")
+                        .Build());
     RecordAttemptOtpFillingEvent(
         AttemptOtpFillingToolEvent::kFormFillingNotSecureBeforeFilling);
     std::move(callback).Run(std::move(validation_result));
     return;
   }
 
+  if (requires_confirmation_) {
+    LogJournalEvent(
+        "AttemptOtpFillingTool::OnOtpRetrieved",
+        JournalDetailsBuilder()
+            .Add("status", "Requesting to show the confirmation dialog")
+            .Build());
+    RecordGmailOtpConfirmationDialogInteraction(
+        GmailOtpConfirmationDialogInteraction::kShowDialog);
+    std::string otp_code = retrieved_otp;
+    tool_delegate().RequestToShowGmailOtpConfirmationDialog(
+        otp_code,
+        base::BindOnce(&AttemptOtpFillingTool::OnGmailOtpConfirmationResponse,
+                       weak_factory_.GetWeakPtr(), std::move(callback),
+                       std::move(retrieved_otp)));
+    return;
+  }
+
+  LogJournalEvent(
+      "AttemptOtpFillingTool::OnOtpRetrieved",
+      JournalDetailsBuilder()
+          .Add("status",
+               "Calling FillOtp without showing the confirmation dialog")
+          .Build());
   tool_delegate().GetActorOneTimeTokenFillingService().FillOtp(
-      GetTargetTab(), trigger_field_ids_, result.value(),
+      GetTargetTab(), trigger_field_ids_, std::move(retrieved_otp),
       base::BindOnce(&AttemptOtpFillingTool::OnOtpFilled,
                      weak_factory_.GetWeakPtr(), std::move(callback)));
 }
@@ -510,6 +648,105 @@ AttemptOtpFillingTool::GetObservationDelayer(
 
 tabs::TabHandle AttemptOtpFillingTool::GetTargetTab() const {
   return tab_handle_;
+}
+
+void AttemptOtpFillingTool::OnGmailOtpConfirmationResponse(
+    ToolCallback callback,
+    std::string otp,
+    webui::mojom::GmailOtpConfirmationResultPtr response) {
+  if (!response || response.is_null()) {
+    LogJournalEvent("AttemptOtpFillingTool::OnGmailOtpConfirmationResponse",
+                    JournalDetailsBuilder()
+                        .Add("error", "Gmail OTP confirmation response is null")
+                        .Build());
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kGmailOtpConfirmationResponseNotValid);
+    RecordGmailOtpConfirmationDialogInteraction(
+        GmailOtpConfirmationDialogInteraction::kErrorResponse);
+    std::move(callback).Run(
+        MakeResult(mojom::ActionResultCode::kOtpUnableToFill,
+                   /*requires_page_stabilization=*/false,
+                   "Gmail OTP confirmation response is null"));
+    return;
+  }
+
+  if (response->is_error_reason()) {
+    LogJournalEvent("AttemptOtpFillingTool::OnGmailOtpConfirmationResponse",
+                    JournalDetailsBuilder()
+                        .Add("error_reason", response->get_error_reason())
+                        .Build());
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kGmailOtpConfirmationResponseNotValid);
+    RecordGmailOtpConfirmationDialogInteraction(
+        GmailOtpConfirmationDialogInteraction::kErrorResponse);
+    std::move(callback).Run(
+        MakeResult(mojom::ActionResultCode::kOtpUnableToFill,
+                   /*requires_page_stabilization=*/false,
+                   "Error in Gmail OTP confirmation response"));
+    return;
+  }
+
+  if (!response->is_response()) {
+    LogJournalEvent(
+        "AttemptOtpFillingTool::OnGmailOtpConfirmationResponse",
+        JournalDetailsBuilder()
+            .Add("error",
+                 "Gmail OTP confirmation response lacks response payload")
+            .Build());
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kGmailOtpConfirmationResponseNotValid);
+    RecordGmailOtpConfirmationDialogInteraction(
+        GmailOtpConfirmationDialogInteraction::kErrorResponse);
+    std::move(callback).Run(
+        MakeResult(mojom::ActionResultCode::kOtpUnableToFill,
+                   /*requires_page_stabilization=*/false,
+                   "Gmail OTP confirmation response is invalid"));
+    return;
+  }
+  bool permission_granted = response->get_response()->permission_granted;
+  LogJournalEvent("AttemptOtpFillingTool::OnGmailOtpConfirmationResponse",
+                  JournalDetailsBuilder()
+                      .Add("permission_granted", permission_granted)
+                      .Build());
+
+  if (!permission_granted) {
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kGmailOtpConfirmationDeclinedByUser);
+    RecordGmailOtpConfirmationDialogInteraction(
+        GmailOtpConfirmationDialogInteraction::kPermissionDenied);
+    std::move(callback).Run(
+        MakeResult(mojom::ActionResultCode::kOtpUserDeclinedOptingIntoFilling,
+                   /*requires_page_stabilization=*/false,
+                   "User declined Gmail OTP confirmation."));
+    return;
+  }
+
+  RecordGmailOtpConfirmationDialogInteraction(
+      GmailOtpConfirmationDialogInteraction::kPermissionGranted);
+
+  mojom::ActionResultPtr validation_result = GetResultFromFormFillingStatus(
+      tool_delegate()
+          .GetActorOneTimeTokenFillingService()
+          .ValidateFormFillingContext(GetTargetTab(), trigger_field_ids_));
+  if (!IsOk(*validation_result)) {
+    LogJournalEvent("AttemptOtpFillingTool::OnGmailOtpConfirmationResponse",
+                    JournalDetailsBuilder()
+                        .AddError("Form filling context validation failed")
+                        .Build());
+    RecordAttemptOtpFillingEvent(
+        AttemptOtpFillingToolEvent::kFormFillingNotSecureBeforeFilling);
+    std::move(callback).Run(std::move(validation_result));
+    return;
+  }
+
+  LogJournalEvent("AttemptOtpFillingTool::OnGmailOtpConfirmationResponse",
+                  JournalDetailsBuilder()
+                      .Add("status", "Calling FillOtp after confirmation")
+                      .Build());
+  tool_delegate().GetActorOneTimeTokenFillingService().FillOtp(
+      GetTargetTab(), trigger_field_ids_, std::move(otp),
+      base::BindOnce(&AttemptOtpFillingTool::OnOtpFilled,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
 }
 
 }  // namespace actor

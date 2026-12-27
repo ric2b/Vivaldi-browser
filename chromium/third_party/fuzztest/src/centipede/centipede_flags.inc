@@ -122,7 +122,7 @@ CENTIPEDE_FLAG(
     // https://bugs.chromium.org/p/chromium/issues/detail?id=853873#c2
     0
 #else
-    8192
+    10240
 #endif
     ,
     "If not zero, instructs the target to set setrlimit(RLIMIT_AS) to "
@@ -162,6 +162,8 @@ CENTIPEDE_FLAG(size_t, ignore_timeout_reports, false,
                "If set, will ignore reporting timeouts as errors.")
 CENTIPEDE_FLAG(absl::Duration, runner_cleanup_timeout, absl::Seconds(60),
                "Cleanup timeout for runner commands.")
+CENTIPEDE_FLAG(std::string, stop_reason_file, "",
+               "If set, will write any stop reason to the local file path.")
 CENTIPEDE_FLAG(
     absl::Time, stop_at, absl::InfiniteFuture(),
     "Stop fuzzing in all shards (--total_shards) at approximately this "
@@ -509,6 +511,12 @@ CENTIPEDE_FLAG(bool, fuzztest_only_replay, false,
                "If set, further steps are skipped after replaying with the "
                "corpus database.")
 CENTIPEDE_FLAG(
+    std::optional<bool>, fuzztest_update_corpus_database, std::nullopt,
+    "If true, update the corpus database. If false, do not update it. "
+    "If unspecified, it defaults to true in fuzzing mode and false "
+    "in replay mode. Note that in replay mode the coverage inputs are not "
+    "updated regardless of this flag's value.")
+CENTIPEDE_FLAG(
     std::string, fuzztest_execution_id, "",
     "If set, will be used when working on a corpus database to resume "
     "the progress in case the execution got interrupted.")
@@ -518,3 +526,9 @@ CENTIPEDE_FLAG(bool, fuzztest_replay_coverage_inputs, false,
 CENTIPEDE_FLAG(
     absl::Duration, fuzztest_time_limit_per_test, absl::InfiniteDuration(),
     "The time limit per fuzz test for working on the corpus database.")
+CENTIPEDE_FLAG(
+    size_t, replay_crash_attempts, 1,
+    "Number of attempts to replay a crash input during batch failure triage "
+    "or deduplication before considering it non-reproducible.")
+CENTIPEDE_FLAG(int, replay_coverage_attempts, 1,
+               "Number of attempts to replay coverage/corpus inputs.")

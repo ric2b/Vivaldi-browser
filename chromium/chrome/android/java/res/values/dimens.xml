@@ -66,6 +66,9 @@ found in the LICENSE file.
     <!-- Sheet tab toolbar dimensions -->
     <dimen name="sheet_tab_toolbar_height">70dp</dimen>
 
+    <!-- Tab sharing toolbar dimensions -->
+    <dimen name="tab_sharing_toolbar_height">48dp</dimen>
+
     <!-- Autofill address prompt dimensions -->
     <dimen name="address_prompt_end_margin">16dp</dimen>
     <dimen name="address_prompt_edit_button_size">48dp</dimen>
@@ -107,6 +110,8 @@ found in the LICENSE file.
     <item name="tab_strip_button_bg_hover_alpha" format="float" type="dimen">0.08</item>
     <item name="tab_strip_button_bg_peripheral_pressed_alpha" format="float" type="dimen">0.12</item>
     <item name="tab_strip_button_bg_pressed_alpha" format="float" type="dimen">0.2</item>
+    <dimen name="tab_strip_ntb_with_strip_button_padding">8dp</dimen>
+    <dimen name="tab_strip_ntb_with_strip_button_padding_desktop">24dp</dimen>
 
     <!-- Tab strip Glic buttons -->
     <!-- vertical margin = tab strip height - glic background height = 40 - 32 = 8dp. -->
@@ -122,9 +127,9 @@ found in the LICENSE file.
     <dimen name="tab_strip_glic_button_corner_radius">10dp</dimen>
     <dimen name="tab_strip_glic_button_inner_corner_radius">2dp</dimen>
     <dimen name="tab_strip_glic_actor_button_gap">2dp</dimen>
-    <dimen name="tab_strip_window_controls_divider_width">2dp</dimen>
     <item name="tab_strip_glic_button_bg_hover_alpha" format="float" type="dimen">0.20</item>
     <item name="tab_strip_glic_button_bg_pressed_alpha" format="float" type="dimen">0.30</item>
+    <item name="tab_strip_glic_button_icon_focused_alpha" format="float" type="dimen">1.0</item>
     <item name="tab_strip_glic_button_icon_unfocused_alpha" format="float" type="dimen">0.65</item>
     <item name="tab_strip_glic_button_icon_incognito_alpha" format="float" type="dimen">0.38</item>
     <item name="tab_strip_glic_button_bg_incognito_alpha" format="float" type="dimen">0.10</item>
@@ -155,17 +160,17 @@ found in the LICENSE file.
     <dimen name="find_in_page_popup_margin_end">62dp</dimen>
 
     <!-- NTP dimensions -->
-    <!-- Spacing between sections. -->
-    <dimen name="ntp_section_top_margin">12dp</dimen>
-    <dimen name="ntp_section_bottom_margin">4dp</dimen>
     <!-- Specific margins and paddings, ordered by appearance. -->
     <dimen name="ntp_search_box_transition_start_offset">16dp</dimen>
     <dimen name="ntp_search_box_transition_end_offset">4dp</dimen>
     <dimen name="ntp_search_box_max_width">680dp</dimen>
     <dimen name="ntp_search_box_action_button_margin">8dp</dimen>
-    <dimen name="composeplate_view_margin_top">4dp</dimen>
-    <dimen name="mvt_container_top_padding">17dp</dimen>
+    <dimen name="mvt_container_top_padding">16dp</dimen>
+    <dimen name="mvt_container_top_padding_small">10dp</dimen>
     <dimen name="mvt_container_bottom_padding">22dp</dimen>
+    <dimen name="mvt_container_bottom_padding_small">16dp</dimen>
+    <dimen name="mvt_container_top_margin_medium">24dp</dimen>
+    <dimen name="mvt_container_top_margin_large">32dp</dimen>
     <dimen name="tile_layout_no_logo_top_margin">16dp</dimen>
 
     <dimen name="content_suggestions_card_bottom_margin">12dp</dimen>
@@ -201,17 +206,35 @@ found in the LICENSE file.
     <dimen name="bookmark_minimum_dialog_size_tablet">500dp</dimen>
     <dimen name="bookmark_dialog_toolbar_shadow_height">4dp</dimen>
     <dimen name="bookmark_reading_list_section_header_padding_top">15dp</dimen>
+    <dimen name="bookmark_account_section_header_padding_top">18dp</dimen>
     <dimen name="improved_bookmark_favicon_text_size">18dp</dimen>
+
+    <!-- Bookmarks Desktop Layout dimensions -->
+    <dimen name="bookmark_desktop_navigation_pane_width">280dp</dimen>
+    <dimen name="bookmark_desktop_navigation_header_top_margin">24dp</dimen>
+    <dimen name="bookmark_desktop_navigation_header_start_margin">16dp</dimen>
+    <dimen name="bookmark_desktop_navigation_header_end_margin">16dp</dimen>
+    <dimen name="bookmark_desktop_navigation_header_bottom_margin">36dp</dimen>
+    <dimen name="bookmark_desktop_content_padding">24dp</dimen>
 
      <!-- Improved bookmark row properties. -->
      <!-- The size of the start image for compact rows. -->
     <dimen name="improved_bookmark_start_image_size_compact">48dp</dimen>
      <!-- The size of the start image for visual rows. -->
     <dimen name="improved_bookmark_start_image_size_visual">80dp</dimen>
+    <!-- The size of the start image for desktop bookmark rows. -->
+    <dimen name="improved_bookmark_start_image_size_desktop">36dp</dimen>
+    <!-- The corner radius of the start image for desktop bookmark rows. -->
+    <dimen
+        name="improved_bookmark_start_image_corner_radius_desktop">8dp</dimen>
     <dimen name="improved_bookmark_icon_radius">24dp</dimen>
     <dimen name="add_new_folder_dialog_horizontal_margin">24dp</dimen>
     <dimen name="bookmark_folder_picker_button_container_top_padding">10dp</dimen>
     <dimen name="bookmark_folder_picker_button_container_bottom_padding">16dp</dimen>
+    <dimen name="bookmark_folder_picker_button_horizontal_spacing">8dp</dimen>
+    <dimen name="desktop_bookmark_dialog_container_margin">12dp</dimen>
+    <dimen name="desktop_bookmark_dialog_padding">20dp</dimen>
+    <dimen name="desktop_bookmark_dialog_text_input_margin_top">24dp</dimen>
     <dimen name="improved_bookmark_row_horizontal_margin">10dp</dimen>
     <dimen name="improved_bookmark_row_horizontal_padding">6dp</dimen>
     <dimen name="improved_bookmark_row_horizontal_negative_margin">-10dp</dimen>
@@ -405,6 +428,7 @@ found in the LICENSE file.
     <dimen name="settings_detailed_title_padding">10dp</dimen>
     <dimen name="settings_detailed_title_height">48dp</dimen>
     <dimen name="settings_detailed_title_start_margin">16dp</dimen>
+    <dimen name="settings_top_padding">16dp</dimen>
     <dimen name="settings_multi_column_pane_gap">24dp</dimen>
 
     <!-- Sharing Hub dimensions -->
@@ -458,8 +482,6 @@ found in the LICENSE file.
     <dimen name="anchored_dialog_width">412dp</dimen>
 
     <!-- Autofill "virtual card number enrollment" bottom sheet dimensions. -->
-    <dimen name="autofill_bottom_sheet_drag_handlebar_height">4dp</dimen>
-    <dimen name="autofill_bottom_sheet_drag_handlebar_width">32dp</dimen>
     <dimen name="autofill_bottom_sheet_illustration_min_height">93dp</dimen>
     <dimen name="autofill_bottom_sheet_logo_min_height">32dp</dimen>
     <dimen name="autofill_bottom_sheet_spacing_large">22dp</dimen>
@@ -482,9 +504,13 @@ found in the LICENSE file.
     <dimen name="autofill_loading_dialog_spinner_size">36dp</dimen>
 
     <!-- tab strip context menu-->
-    <dimen name="tab_strip_group_context_menu_max_width">392dp</dimen>
-    <dimen name="tab_strip_context_menu_min_width">200dp</dimen>
-    <dimen name="tab_strip_context_menu_max_width">300dp</dimen>
+    <dimen name="tab_strip_group_context_menu_max_width">@dimen/menu_width_max</dimen>
+    <dimen name="tab_strip_context_menu_min_width">@dimen/menu_width_min</dimen>
+    <dimen name="tab_strip_context_menu_max_width">@dimen/menu_width_max</dimen>
+
+    <!-- Text selection context menu dimensions -->
+    <dimen name="text_selection_context_menu_max_width">800dp</dimen>
+    <dimen name="text_selection_context_menu_viewport_gutter">16dp</dimen>
 
     <!-- Link Hover Status Bar dimensions. -->
     <dimen name="link_hover_status_bar_max_width">300dp</dimen>
@@ -513,10 +539,6 @@ found in the LICENSE file.
     <!-- View list background dimensions -->
     <dimen name="view_list_item_large_radius">24dp</dimen>
     <dimen name="view_list_item_small_radius">3dp</dimen>
-
-    <!-- Caret browsing dimensions -->
-    <dimen name="caret_top_padding">18dp</dimen>
-    <dimen name="caret_external_margin">16dp</dimen>
 
     <!-- Auto PiP permission dialog dimensions -->
     <dimen name="auto_pip_permission_dialog_width">320dp</dimen>
@@ -555,4 +577,20 @@ found in the LICENSE file.
 
     <!-- Immersive Playback Confirmation Dialog dimens -->
     <dimen name="immersive_playback_confirmation_dialog_width">256dp</dimen>
+
+    <!-- Tab position settings. -->
+    <!-- TODO(crbug.com/559165430): Replace with the exact UX spec breakpoint. Two 180dp preview
+         illustrations plus 16dp padding on each side need at least 426dp to fit side by side. -->
+    <dimen name="tab_position_card_container_width_breakpoint">480dp</dimen>
+    <dimen name="tab_position_card_padding">16dp</dimen>
+    <dimen name="tab_position_card_title_margin_bottom">12dp</dimen>
+    <dimen name="tab_position_card_preview_corner_radius">8dp</dimen>
+    <dimen name="tab_position_card_active_stroke_width">2dp</dimen>
+    <dimen name="tab_position_card_inactive_stroke_width">1dp</dimen>
+    <!-- GradientDrawable insets its stroke path by half the stroke width, so the stroke radius is
+         tab_position_card_preview_corner_radius minus half the stroke width. This keeps the
+         stroke's corner arc concentric with the frame's outer corner. -->
+    <dimen name="tab_position_card_active_stroke_radius">7dp</dimen>
+    <dimen name="tab_position_card_inactive_stroke_radius">7.5dp</dimen>
+    <dimen name="tab_position_card_gap">2dp</dimen>
 </resources>

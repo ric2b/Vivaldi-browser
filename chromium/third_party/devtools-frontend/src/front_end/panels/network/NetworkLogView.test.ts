@@ -30,8 +30,10 @@ import {expectCalled} from '../../testing/ExpectStubCall.js';
 import {stubFileManager} from '../../testing/FileManagerHelpers.js';
 import {MockCDPConnection} from '../../testing/MockCDPConnection.js';
 import {dispatchEvent} from '../../testing/MockConnection.js';
+import {createNetworkRequest} from '../../testing/NetworkRequestHelpers.js';
 import {activate} from '../../testing/ResourceTreeHelpers.js';
 import * as RenderCoordinator from '../../ui/components/render_coordinator/render_coordinator.js';
+import * as DataGrid from '../../ui/legacy/components/data_grid/data_grid.js';
 import * as UI from '../../ui/legacy/legacy.js';
 
 import * as Network from './network.js';
@@ -321,6 +323,20 @@ describeWithEnvironment('NetworkLogView', () => {
     );
   });
 
+  it('generates a valid curl command when header values contain dollar, parentheses and backtick', async () => {
+    const request = createNetworkRequest(urlString`http://localhost`, {
+      requestHeaders: [{name: 'cookie', value: 'query=$(calc)`whoami`'}],
+    });
+    assert.strictEqual(
+        await Network.NetworkLogView.NetworkLogView.generateCurlCommand(request, 'unix'),
+        'curl --url \'http://localhost\' -b \'query=$(calc)`whoami`\'',
+    );
+    assert.strictEqual(
+        await Network.NetworkLogView.NetworkLogView.generateCurlCommand(request, 'win'),
+        'curl --url ^"http://localhost^" -b ^"query=^$^(calc^)^`whoami^`^"',
+    );
+  });
+
   it('generates a valid curl command for a POST request with data', async () => {
     const request = createNetworkRequest(urlString`http://localhost`, {});
     request.requestMethod = 'POST';
@@ -577,7 +593,7 @@ describeWithEnvironment('NetworkLogView', () => {
   describe('out of scope', tests(false));
 
   const handlesSwitchingScope = (preserveLog: boolean) => async () => {
-    Common.Settings.Settings.instance().moduleSetting('network-log.preserve-log').set(preserveLog);
+    Common.Settings.Settings.instance().resolve(SDK.SDKSettings.preserveNetworkLogSettingDescriptor).set(preserveLog);
     SDK.TargetManager.TargetManager.instance().setScopeTarget(target);
     const anotherTarget = createTarget();
     const networkManager = target.model(SDK.NetworkManager.NetworkManager);
@@ -604,7 +620,7 @@ describeWithEnvironment('NetworkLogView', () => {
   it('appends requests when switching scope with keep log on', handlesSwitchingScope(true));
 
   it('appends requests on prerender activation with keep log on', async () => {
-    Common.Settings.Settings.instance().moduleSetting('network-log.preserve-log').set(true);
+    Common.Settings.Settings.instance().resolve(SDK.SDKSettings.preserveNetworkLogSettingDescriptor).set(true);
     SDK.TargetManager.TargetManager.instance().setScopeTarget(target);
     const anotherTarget = createTarget();
     const networkManager = target.model(SDK.NetworkManager.NetworkManager);
@@ -814,6 +830,37 @@ describeWithEnvironment('NetworkLogView', () => {
     networkColumnWidget = columns.dataGrid().asWidget().parentWidget();
     assert.instanceOf(networkColumnWidget, UI.SplitWidget.SplitWidget);
     assert.strictEqual((networkColumnWidget).showMode(), UI.SplitWidget.ShowMode.BOTH);
+  });
+
+  it('persists waterfall and custom header column visibility across reloads', async () => {
+    const columnSettings = Common.Settings.Settings.instance().createSetting<Record<string, {
+      visible: boolean,
+      title?: string,
+    }>>('network-log-columns', {});
+    columnSettings.set({
+      'response-header-content-type': {visible: false, title: 'Content-Type'},
+      waterfall: {visible: true, title: 'Waterfall'},
+    });
+
+    // First open of NetworkLogView loads custom columns and settings.
+    networkLogView = createNetworkLogView();
+    let columns = networkLogView.columns();
+    columns.switchViewMode(true);
+    let networkColumnWidget = columns.dataGrid().asWidget().parentWidget();
+    assert.instanceOf(networkColumnWidget, UI.SplitWidget.SplitWidget);
+    assert.strictEqual(networkColumnWidget.showMode(), UI.SplitWidget.ShowMode.BOTH);
+    assert.isFalse(columns.dataGrid().visibleColumnsArray.some(c => c.id === 'response-header-content-type'));
+
+    // Second open of NetworkLogView (simulating closing and reopening DevTools) should preserve visibility.
+    networkLogView = createNetworkLogView();
+    columns = networkLogView.columns();
+    columns.switchViewMode(true);
+    networkColumnWidget = columns.dataGrid().asWidget().parentWidget();
+    assert.instanceOf(networkColumnWidget, UI.SplitWidget.SplitWidget);
+    assert.strictEqual(networkColumnWidget.showMode(), UI.SplitWidget.ShowMode.BOTH);
+    assert.isFalse(columns.dataGrid().visibleColumnsArray.some(c => c.id === 'response-header-content-type'));
+    assert.isTrue(columnSettings.get()['waterfall'].visible);
+    assert.isFalse(columnSettings.get()['response-header-content-type'].visible);
   });
 
   function createOverrideRequests() {
@@ -1238,6 +1285,31 @@ Invoke-WebRequest -UseBasicParsing -Uri "https://url-header-and-content-overridd
     assert.exists(customResponseHeaderItem, 'Custom response header item should be in the "Response headers" submenu');
   });
 
+  it('sorts requests by the value of a custom response header column', async () => {
+    const columnSettings = Common.Settings.Settings.instance().createSetting('network-log-columns', {});
+    columnSettings.set({
+      'response-header-age': {visible: true, title: 'Age'},
+    });
+
+    const r1 = createNetworkRequest(urlString`https://a.com/`, {target});
+    const r2 = createNetworkRequest(urlString`https://b.com/`, {target});
+    const r3 = createNetworkRequest(urlString`https://c.com/`, {target});
+    r1.responseHeaders = [{name: 'age', value: '30'}];
+    r2.responseHeaders = [{name: 'age', value: '10'}];
+    r3.responseHeaders = [{name: 'age', value: '20'}];
+
+    networkLogView = createNetworkLogView();
+    renderElementIntoDOM(networkLogView);
+    const columns = networkLogView.columns();
+    const dataGrid = columns.dataGrid();
+    dataGrid.markColumnAsSortedBy('response-header-age', DataGrid.DataGrid.Order.Ascending);
+    columns.sortByCurrentColumn();
+
+    const rootNode = dataGrid.rootNode();
+    assert.deepEqual(rootNode.children.map(n => (n as Network.NetworkDataGridNode.NetworkNode).request()?.url()),
+                     [urlString`https://b.com/`, urlString`https://c.com/`, urlString`https://a.com/`]);
+  });
+
   describe('Request blocking and throttling', () => {
     beforeEach(() => {
       Common.Settings.Settings.instance().createSetting('network-blocked-urls', []).set([]);
@@ -1363,9 +1435,7 @@ Invoke-WebRequest -UseBasicParsing -Uri "https://url-header-and-content-overridd
 
     SDK.NetworkManager.MultitargetNetworkManager.instance({forceNew: true});
     networkLogView = createNetworkLogView();
-    const container = renderElementIntoDOM(document.createElement('div'), {includeCommonStyles: true});
-    networkLogView.markAsRoot();
-    networkLogView.show(container);
+    renderElementIntoDOM(networkLogView, {includeCommonStyles: true, width: 400, height: 100});
     networkLogView.columns().switchViewMode(true);
     networkLogView.setRecording(true);
     const ruleId = 'rule-id';
@@ -1413,14 +1483,12 @@ Invoke-WebRequest -UseBasicParsing -Uri "https://url-header-and-content-overridd
     assert.exists(networkManager);
     networkLog.modelAdded(networkManager);
     networkManager.dispatchEventToListeners(SDK.NetworkManager.Events.LoadingFinished, request);
-    networkLogView.element.style.height = '100px';
-    networkLogView.element.style.width = '400px';
     networkLogView.columns().dataGrid().updateInstantly();
 
     await assertScreenshot('network-log/throttled-request.png');
 
     await RenderCoordinator.done();
-    const icons = Array.from(container.querySelectorAll('devtools-icon'));
+    const icons = Array.from(networkLogView.element.querySelectorAll('devtools-icon'));
     assert.deepEqual(icons.map(e => e.title), ['Other (throttled to 3G)', 'Request was throttled (3G)']);
 
     const appliedConditions = SDK.NetworkManager.MultitargetNetworkManager.instance().appliedRequestConditions(request);
@@ -1460,6 +1528,224 @@ Invoke-WebRequest -UseBasicParsing -Uri "https://url-header-and-content-overridd
   });
 });
 
+describeWithEnvironment('Edit and resend as fetch', () => {
+  let target: SDK.Target.Target;
+  let networkLogView: Network.NetworkLogView.NetworkLogView;
+  let connection: MockCDPConnection;
+
+  beforeEach(() => {
+    connection = new MockCDPConnection();
+    connection.setSuccessHandler('Debugger.enable', () => ({} as Protocol.Debugger.EnableResponse));
+    connection.setSuccessHandler('Storage.getStorageKey', () => ({} as Protocol.Storage.GetStorageKeyResponse));
+    const dummyStorage = new Common.Settings.SettingsStorage({});
+
+    for (const settingName of ['network-color-code-resource-types', 'network.group-by-frame']) {
+      Common.Settings.maybeRemoveSettingExtension(settingName);
+      Common.Settings.registerSettingExtension({
+        settingName,
+        settingType: Common.Settings.SettingType.BOOLEAN,
+        defaultValue: false,
+      });
+    }
+    Common.Settings.Settings.instance({
+      forceNew: true,
+      syncedStorage: dummyStorage,
+      globalStorage: dummyStorage,
+      localStorage: dummyStorage,
+      settingRegistrations: Common.SettingRegistration.getRegisteredSettings(),
+      console: Common.Console.Console.instance(),
+    });
+    registerNoopActions(['network.toggle-recording', 'inspector-main.reload']);
+
+    sinon.stub(UI.ShortcutRegistry.ShortcutRegistry, 'instance').returns({
+      shortcutTitleForAction: () => {},
+      shortcutsForAction: () => [],
+    } as unknown as UI.ShortcutRegistry.ShortcutRegistry);
+
+    const tabTarget = createTarget({type: SDK.Target.Type.TAB, connection});
+    createTarget({parentTarget: tabTarget, subtype: 'prerender'});
+    target = createTarget({parentTarget: tabTarget});
+  });
+
+  afterEach(() => {
+    if (networkLogView) {
+      networkLogView.detach();
+    }
+  });
+
+  function createRequest(url: string): SDK.NetworkRequest.NetworkRequest {
+    const networkManager = target.model(SDK.NetworkManager.NetworkManager);
+    assert.exists(networkManager);
+    let request: SDK.NetworkRequest.NetworkRequest|undefined;
+    const onRequestStarted = (event: Common.EventTarget.EventTargetEvent<SDK.NetworkManager.RequestStartedEvent>) => {
+      request = event.data.request;
+    };
+    networkManager.addEventListener(SDK.NetworkManager.Events.RequestStarted, onRequestStarted);
+    dispatchEvent(target, 'Network.requestWillBeSent',
+                  {requestId: `resendTest${Date.now()}`, loaderId: 'loaderId', request: {url}} as unknown as
+                      Protocol.Network.RequestWillBeSentEvent);
+    networkManager.removeEventListener(SDK.NetworkManager.Events.RequestStarted, onRequestStarted);
+    assert.exists(request);
+    request.requestMethod = 'GET';
+    request.setResourceType(Common.ResourceType.resourceTypes.Fetch);
+    return request;
+  }
+
+  function createNetworkLogViewForTest(): Network.NetworkLogView.NetworkLogView {
+    const filterBar = new UI.FilterBar.FilterBar('network-test');
+    return new Network.NetworkLogView.NetworkLogView(
+        filterBar, document.createElement('div'),
+        Common.Settings.Settings.instance().createSetting('network-log-large-rows', false));
+  }
+
+  it('context menu shows \'Edit and resend as fetch\' for eligible requests', () => {
+    networkLogView = createNetworkLogViewForTest();
+    const request = createRequest('https://example.com/api');
+
+    const event = new Event('contextmenu');
+    sinon.stub(event, 'target').value(document);
+    const contextMenu = new UI.ContextMenu.ContextMenu(event);
+
+    networkLogView.handleContextMenuForRequest(contextMenu, request);
+
+    const item = findMenuItemWithLabel(contextMenu.debugSection(), 'Edit and resend as fetch');
+    assert.exists(item);
+  });
+
+  it('Copy as fetch filters headers using the forbidden-header rules', async () => {
+    networkLogView = createNetworkLogViewForTest();
+    const request = createRequest('https://example.com/api');
+    request.setRequestHeaders([
+      {name: 'Sec-Fetch-Mode', value: 'cors'},
+      {name: 'X-HTTP-Method', value: 'TRACE'},
+      {name: 'X-HTTP-Method-Override', value: 'PATCH'},
+      {name: 'X-Custom', value: 'value'},
+      {name: 'User-Agent', value: 'custom'},
+    ]);
+    const copyText = sinon.stub(Host.InspectorFrontendHost.InspectorFrontendHostInstance, 'copyText').resolves();
+
+    const event = new Event('contextmenu');
+    sinon.stub(event, 'target').value(document);
+    const contextMenu = new UI.ContextMenu.ContextMenu(event);
+    networkLogView.handleContextMenuForRequest(contextMenu, request);
+
+    const copyMenu = contextMenu.clipboardSection().items[0] as UI.ContextMenu.SubMenu;
+    const item = findMenuItemWithLabel(copyMenu.defaultSection(), 'Copy as fetch');
+    assert.exists(item);
+    contextMenu.invokeHandler(item.id());
+    await expectCalled(copyText);
+
+    const fetchCall = copyText.lastCall.args[0] as string;
+    assert.notInclude(fetchCall, 'sec-fetch-mode');
+    assert.notInclude(fetchCall, 'x-http-method": "TRACE');
+    assert.notInclude(fetchCall, 'user-agent');
+    assert.include(fetchCall, 'x-http-method-override": "PATCH');
+    assert.include(fetchCall, 'x-custom": "value');
+  });
+
+  it('resendFromConsole generates fetch with await prefix', async () => {
+    networkLogView = createNetworkLogViewForTest();
+    const request = createRequest('https://example.com/data');
+    request.setRequestHeaders([{name: 'Host', value: 'example.com'}]);
+
+    // Stub InspectorView and ViewManager to avoid real UI interaction
+    sinon.stub(UI.InspectorView.InspectorView.instance(), 'showDrawer');
+    const fakeWidget = {insertIntoPrompt: sinon.stub()};
+    const fakeView = {widget: sinon.stub().resolves(fakeWidget)};
+    sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView').resolves();
+    sinon.stub(UI.ViewManager.ViewManager.instance(), 'view').returns(fakeView as unknown as UI.View.View);
+
+    // Trigger via context menu
+    const event = new Event('contextmenu');
+    sinon.stub(event, 'target').value(document);
+    const contextMenu = new UI.ContextMenu.ContextMenu(event);
+    networkLogView.handleContextMenuForRequest(contextMenu, request);
+
+    const item = findMenuItemWithLabel(contextMenu.debugSection(), 'Edit and resend as fetch');
+    assert.exists(item);
+    contextMenu.invokeHandler(item.id());
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    sinon.assert.calledOnce(fakeWidget.insertIntoPrompt);
+    const injected = fakeWidget.insertIntoPrompt.firstCall.args[0] as string;
+    assert.isTrue(injected.includes('await fetch('), 'should include await fetch(');
+    assert.isFalse(injected.includes('await await'), 'should not contain double await');
+    assert.include(injected, '// "host": "example.com"', 'should comment forbidden headers');
+  });
+
+  it('resendFromConsole logs console message with affectedResources', async () => {
+    networkLogView = createNetworkLogViewForTest();
+    const request = createRequest('https://example.com/api/data');
+
+    // Stub InspectorView and ViewManager
+    sinon.stub(UI.InspectorView.InspectorView.instance(), 'showDrawer');
+    const fakeWidget = {insertIntoPrompt: sinon.stub()};
+    const fakeView = {widget: sinon.stub().resolves(fakeWidget)};
+    sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView').resolves();
+    sinon.stub(UI.ViewManager.ViewManager.instance(), 'view').returns(fakeView as unknown as UI.View.View);
+
+    // Spy on console model
+    const consoleModel = target.model(SDK.ConsoleModel.ConsoleModel);
+    assert.exists(consoleModel);
+    const addMessageSpy = sinon.spy(consoleModel, 'addMessage');
+
+    // Trigger via context menu
+    const event = new Event('contextmenu');
+    sinon.stub(event, 'target').value(document);
+    const contextMenu = new UI.ContextMenu.ContextMenu(event);
+    networkLogView.handleContextMenuForRequest(contextMenu, request);
+
+    const item = findMenuItemWithLabel(contextMenu.debugSection(), 'Edit and resend as fetch');
+    assert.exists(item);
+    contextMenu.invokeHandler(item.id());
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    sinon.assert.calledOnce(addMessageSpy);
+    const message = addMessageSpy.firstCall.args[0];
+    assert.exists(message.getAffectedResources());
+    assert.strictEqual(message.getAffectedResources()?.requestId, request.requestId());
+    assert.include(message.messageText, 'GET');
+  });
+
+  it('resendFromConsole clears stackTrace/url from associated message', async () => {
+    networkLogView = createNetworkLogViewForTest();
+    const request = createRequest('https://example.com/api/data');
+
+    // Stub InspectorView and ViewManager
+    sinon.stub(UI.InspectorView.InspectorView.instance(), 'showDrawer');
+    const fakeWidget = {insertIntoPrompt: sinon.stub()};
+    const fakeView = {widget: sinon.stub().resolves(fakeWidget)};
+    sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView').resolves();
+    sinon.stub(UI.ViewManager.ViewManager.instance(), 'view').returns(fakeView as unknown as UI.View.View);
+
+    // Spy on console model
+    const consoleModel = target.model(SDK.ConsoleModel.ConsoleModel);
+    assert.exists(consoleModel);
+    const addMessageSpy = sinon.spy(consoleModel, 'addMessage');
+
+    // Trigger via context menu
+    const event = new Event('contextmenu');
+    sinon.stub(event, 'target').value(document);
+    const contextMenu = new UI.ContextMenu.ContextMenu(event);
+    networkLogView.handleContextMenuForRequest(contextMenu, request);
+
+    const item = findMenuItemWithLabel(contextMenu.debugSection(), 'Edit and resend as fetch');
+    assert.exists(item);
+    contextMenu.invokeHandler(item.id());
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    sinon.assert.calledOnce(addMessageSpy);
+    const message = addMessageSpy.firstCall.args[0];
+    assert.isUndefined(message.url);
+    assert.strictEqual(message.line, 0);
+    assert.strictEqual(message.column, 0);
+    assert.isUndefined(message.stackTrace);
+  });
+});
+
 describeWithEnvironment('NetworkLogView placeholder', () => {
   const START_RECORDING_ID = 'network.toggle-recording';
   const RELOAD_ID = 'inspector-main.reload';
@@ -1492,7 +1778,7 @@ describeWithEnvironment('NetworkLogView placeholder', () => {
     const networkLogView = createNetworkLogView();
     testPlaceholderText(
         networkLogView, 'No network activity recorded',
-        'Record network log to display network activity by using the \"Start recording\" button or by pressing Ctrl.');
+        'Record network log to display network activity by using the \"Start recording\" button or by pressing Ctrl');
     testPlaceholderButton(networkLogView, 'Start recording', START_RECORDING_ID);
   });
 
@@ -1500,9 +1786,8 @@ describeWithEnvironment('NetworkLogView placeholder', () => {
     const networkLogView = createNetworkLogView();
     networkLogView.setRecording(true);
 
-    testPlaceholderText(
-        networkLogView, 'Currently recording network activity',
-        'Perform a request or reload the page by using the \"Reload page\" button or by pressing Ctrl.');
+    testPlaceholderText(networkLogView, 'Currently recording network activity',
+                        'Perform a request or reload the page by using the \"Reload page\" button or by pressing Ctrl');
     testPlaceholderButton(networkLogView, 'Reload page', RELOAD_ID);
   });
 });
@@ -1534,9 +1819,7 @@ describeWithEnvironment('NetworkLogView', () => {
     const progressBarContainer = document.createElement('div');
     const setting = Common.Settings.Settings.instance().createSetting('network-log-large-rows', false);
     const networkLogView = new Network.NetworkLogView.NetworkLogView(filterBar, progressBarContainer, setting);
-    const request = SDK.NetworkRequest.NetworkRequest.create(
-        'requestId' as Protocol.Network.RequestId, Platform.DevToolsPath.urlString`https://www.example.com/script.js`,
-        Platform.DevToolsPath.urlString``, null, null, null);
+    const request = createNetworkRequest({url: 'https://www.example.com/script.js'});
 
     const event = new Event('contextmenu');
     sinon.stub(event, 'target').value(document);
@@ -1563,12 +1846,27 @@ describeWithEnvironment('NetworkLogView', () => {
     const preloadedItem = contextMenu.buildDescriptor().subItems?.find(item => item.jslogContext === 'is-preloaded');
     assert.exists(preloadedItem);
   });
+
+  it('dispatches RequestSelected with null when reset', () => {
+    stubNoopSettings();
+    const networkLogView = createNetworkLogView();
+    const dispatchEventSpy = sinon.spy(networkLogView, 'dispatchEventToListeners');
+
+    Logs.NetworkLog.NetworkLog.instance().dispatchEventToListeners(Logs.NetworkLog.Events.Reset,
+                                                                   {clearIfPreserved: false});
+
+    const call =
+        dispatchEventSpy.getCalls().find(c => c.args[0] === Network.NetworkDataGridNode.Events.RequestSelected);
+    assert.exists(call);
+    assert.isNull(call.args[1]);
+  });
 });
 
 function testPlaceholderText(
     networkLogView: Network.NetworkLogView.NetworkLogView, expectedHeaderText: string,
     expectedDescriptionText: string) {
-  const emptyWidget = networkLogView.element.querySelector('.empty-state');
+  const emptyWidgetHost = networkLogView.element.querySelector('.network-status-pane');
+  const emptyWidget = emptyWidgetHost?.shadowRoot;
 
   const header = emptyWidget?.querySelector('.empty-state-header')?.textContent;
   const description = emptyWidget?.querySelector('.empty-state-description > span')?.textContent;
@@ -1579,7 +1877,8 @@ function testPlaceholderText(
 
 function testPlaceholderButton(
     networkLogView: Network.NetworkLogView.NetworkLogView, expectedButtonText: string, actionId: string) {
-  const button = networkLogView.element.querySelector('.empty-state devtools-button');
+  const emptyWidgetHost = networkLogView.element.querySelector('.network-status-pane');
+  const button = emptyWidgetHost?.querySelector('devtools-button');
   assert.exists(button);
   assert.deepEqual(button.textContent, expectedButtonText);
 

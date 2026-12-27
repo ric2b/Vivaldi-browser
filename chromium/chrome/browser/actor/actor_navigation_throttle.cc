@@ -6,7 +6,6 @@
 
 #include <algorithm>
 
-#include "base/containers/fixed_flat_set.h"
 #include "base/types/pass_key.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -23,26 +22,9 @@
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/web_contents.h"
-#include "net/http/http_response_headers.h"
-#include "third_party/blink/public/common/mime_util/mime_util.h"
 #include "ui/base/page_transition_types.h"
 
 namespace actor {
-namespace {
-bool IsDangerousMimeType(std::string_view mime_type) {
-  static constexpr auto kBlockedTabularTypes =
-      base::MakeFixedFlatSet<std::string_view>({
-          "text/csv",
-          "text/comma-separated-values",
-          "text/tsv",
-          "text/tab-separated-values",
-      });
-  return kBlockedTabularTypes.contains(mime_type) ||
-         blink::IsJSONMimeType(mime_type) ||
-         blink::IsXMLMimeType(mime_type) ||
-         blink::IsSupportedJavascriptMimeType(mime_type);
-}
-}  // namespace
 
 // static
 void ActorNavigationThrottle::MaybeCreateAndAdd(
@@ -66,27 +48,31 @@ void ActorNavigationThrottle::MaybeCreateAndAdd(
   if (!tab) {
     return;
   }
-  const tabs::TabHandle tab_handle = tab->GetHandle();
 
   Profile* profile =
       Profile::FromBrowserContext(web_contents->GetBrowserContext());
+  if (!profile) {
+    return;
+  }
 
   auto* actor_service = actor::ActorKeyedService::Get(profile);
   if (!actor_service) {
     return;
   }
 
-  const auto& tasks = actor_service->GetActiveTasks();
-  auto task_it = std::ranges::find_if(tasks, [tab_handle](const auto& t) {
-    const ActorTask* task = t.second;
-    return task->IsActingOnTab(tab_handle);
-  });
-  if (task_it == tasks.end()) {
+  const ActorTask* task = actor_service->GetTaskFromTab(*tab);
+  if (!task) {
+    return;
+  }
+
+  if (!base::FeatureList::IsEnabled(
+          kGlicAttachNavigationThrottleToPausedTasks) &&
+      !task->IsActingOnTab(tab->GetHandle())) {
     return;
   }
 
   registry.AddThrottle(std::make_unique<ActorNavigationThrottle>(
-      base::PassKey<ActorNavigationThrottle>(), registry, *task_it->second));
+      base::PassKey<ActorNavigationThrottle>(), registry, *task));
 }
 
 ActorNavigationThrottle ActorNavigationThrottle::CreateForTesting(
@@ -118,61 +104,38 @@ ActorNavigationThrottle::WillRedirectRequest() {
 
 content::NavigationThrottle::ThrottleCheckResult
 ActorNavigationThrottle::WillProcessResponse() {
-  if (base::FeatureList::IsEnabled(
-          kGlicBlockNavigationToDangerousContentTypes)) {
-    if (const net::HttpResponseHeaders* headers =
-            navigation_handle()->GetResponseHeaders();
-        headers) {
-      std::string mime_type;
-
-      // Vivaldi
-      if (!ActorKeyedService::Get(GetProfile())) {
-        return content::NavigationThrottle::CANCEL_AND_IGNORE;
-      } // End Vivaldi
-
-      if (headers->GetMimeType(&mime_type) && IsDangerousMimeType(mime_type)) {
-        GetJournal().Log(navigation_handle()->GetURL(), task_id_, "NavThrottle",
-                         JournalDetailsBuilder()
-                             .AddError("Navigate to disallowed content-type")
-                             .Add("mime_type", mime_type)
-                             .Build());
-
-        // If the navigation we're about to cancel is attributable to the
-        // actor's tool usage, consider the action a failure.
-        if (navigation_handle()->IsInPrimaryMainFrame() && execution_engine_) {
-          execution_engine_->FailCurrentTool(
-              mojom::ActionResultCode::kTriggeredNavigationBlocked);
-        }
-
-        return content::NavigationThrottle::CANCEL_AND_IGNORE;
-      }
-    }
-  }
-
   if (!execution_engine_) {
     return content::NavigationThrottle::PROCEED;
   }
-  content::NavigationThrottle::ThrottleAction action =
-      execution_engine_->ShouldDeferNavigation(
-          *navigation_handle(),
-          base::BindOnce(
-              &ActorNavigationThrottle::OnNavigationConfirmationDecision,
-              weak_factory_.GetWeakPtr(), /*was_deferred=*/true));
-  if (action != content::NavigationThrottle::DEFER) {
-    OnNavigationConfirmationDecision(
-        /*was_deferred=*/false,
-        /*may_continue=*/action == content::NavigationThrottle::PROCEED);
+  execution_engine_->ShouldNavigationCommit(
+      *navigation_handle(),
+      base::BindOnce(&ActorNavigationThrottle::OnNavigationConfirmationDecision,
+                     weak_factory_.GetWeakPtr()));
+  return content::NavigationThrottle::DEFER;
+}
+
+content::NavigationThrottle::ThrottleCheckResult
+ActorNavigationThrottle::WillCommitWithoutUrlLoader() {
+  if (navigation_handle()->IsSameDocument()) {
+    return content::NavigationThrottle::PROCEED;
   }
-  return action;
+  if (!navigation_handle()->IsRendererInitiated()) {
+    return WillStartOrRedirectRequest(/*is_redirection=*/false);
+  }
+  if (!execution_engine_) {
+    return content::NavigationThrottle::CANCEL_AND_IGNORE;
+  }
+  execution_engine_->ShouldNavigationCommit(
+      *navigation_handle(),
+      base::BindOnce(&ActorNavigationThrottle::OnNavigationConfirmationDecision,
+                     weak_factory_.GetWeakPtr()));
+  return content::NavigationThrottle::DEFER;
 }
 
 void ActorNavigationThrottle::OnNavigationConfirmationDecision(
-    bool was_deferred,
-    bool may_continue) {
-  if (may_continue) {
-    if (was_deferred) {
-      Resume();
-    }
+    MayActOnUrlBlockReason block_reason) {
+  if (block_reason == MayActOnUrlBlockReason::kAllowed) {
+    Resume();
     return;
   }
   AggregatedJournal& journal = GetJournal();
@@ -183,11 +146,9 @@ void ActorNavigationThrottle::OnNavigationConfirmationDecision(
   // tool usage, consider the action a failure.
   if (navigation_handle()->IsInPrimaryMainFrame() && execution_engine_) {
     execution_engine_->FailCurrentTool(
-        mojom::ActionResultCode::kTriggeredNavigationBlocked);
+        BlockReasonToResultCode(block_reason, /*for_navigation=*/true));
   }
-  if (was_deferred) {
-    CancelDeferredNavigation(CANCEL_AND_IGNORE);
-  }
+  CancelDeferredNavigation(CANCEL_AND_IGNORE);
 }
 
 void ActorNavigationThrottle::OnUserLeaveDialogDecision(bool may_continue) {
@@ -311,13 +272,14 @@ ActorNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
 
   execution_engine_->IsAcceptableNavigationDestination(
       navigation_url,
-      base::BindOnce(&ActorNavigationThrottle::OnMayActOnUrlResult,
-                     weak_factory_.GetWeakPtr(), std::move(journal_entry)));
+      base::BindOnce(
+          &ActorNavigationThrottle::OnIsAcceptableNavigationDestinationResult,
+          weak_factory_.GetWeakPtr(), std::move(journal_entry)));
 
   return content::NavigationThrottle::DEFER;
 }
 
-void ActorNavigationThrottle::OnMayActOnUrlResult(
+void ActorNavigationThrottle::OnIsAcceptableNavigationDestinationResult(
     std::unique_ptr<AggregatedJournal::PendingAsyncEntry> journal_entry,
     MayActOnUrlBlockReason block_reason) {
   if (block_reason == MayActOnUrlBlockReason::kAllowed) {

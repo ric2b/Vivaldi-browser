@@ -234,6 +234,8 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="Agent"/>
   <int value="5" label="OS Signals"/>
   <int value="6" label="Browser Context Signals"/>
+  <int value="7" label="Certificates"/>
+  <int value="8" label="Verify Apps"/>
 </enum>
 
 <enum name="DeviceSignalsUserPermission">
@@ -393,6 +395,7 @@ chromium-metrics-reviews@google.com.
 <enum name="DTKeyType">
   <int value="0" label="RSA"/>
   <int value="1" label="EC"/>
+  <int value="2" label="Unknown"/>
 </enum>
 
 <enum name="DTLoadPersistedKeyResult">
@@ -486,6 +489,16 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="Organisational account, domain is verified"/>
   <int value="5" label="Dasher account"/>
 </enum>
+
+<!-- LINT.IfChange(EnterpriseAttestationBlobResult) -->
+
+<enum name="EnterpriseAttestationBlobResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="Generation failed"/>
+  <int value="2" label="Service unavailable"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/enterprise/device_attestation/device_attestation_metrics.h:AttestationBlobResult) -->
 
 <enum name="EnterpriseAttributesTPMConsistencyType">
   <int value="0" label="no attributes, other mode, TPM unlocked">
@@ -611,6 +624,7 @@ chromium-metrics-reviews@google.com.
   <int value="35" label="FAILURE_INVALID_ARGUMENT"/>
   <int value="36" label="FAILURE_NETWORK_FAILURE"/>
   <int value="37" label="FAILURE_OPERATION_TIMEOUT"/>
+  <int value="38" label="FAILURE_SOFTWARE_UPGRADED"/>
 </enum>
 
 <!-- LINT.IfChange(EnterpriseDeviceManagementStatus) -->
@@ -1092,6 +1106,50 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="Obfuscation/deobfuscation is not enabled"/>
   <int value="5" label="Error with obfuscation scheme"/>
 </enum>
+
+<!-- LINT.IfChange(EnterprisePasteProtectionEventResult) -->
+
+<enum name="EnterprisePasteProtectionEventResult">
+  <summary>The event result for a paste protection scan.</summary>
+  <int value="0" label="Allow"/>
+  <int value="1" label="Warn"/>
+  <int value="2" label="Block"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/enterprise/cloud_content_scanning/model/paste_protection_metrics.h:EnterprisePasteProtectionEventResult) -->
+
+<!-- LINT.IfChange(EnterprisePasteProtectionInvalidatedType) -->
+
+<enum name="EnterprisePasteProtectionInvalidatedType">
+  <summary>
+    Type of the scenario that can invalidate an ongoing scan request for paste
+    protection scan.
+  </summary>
+  <int value="0" label="Pasteboard Changed">
+    Pasteboard content was changed before a scan finishes.
+  </int>
+  <int value="1" label="Navigated Away">
+    User navigated away from the current webpage.
+  </int>
+  <int value="2" label="Invalid Tab State">
+    The tab originated the paste event is hidden.
+  </int>
+  <int value="3" label="Spinning Overlay Dismissed">
+    The in-progress spinning overlay is dimissed by other process (alerts, etc.)
+  </int>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/enterprise/cloud_content_scanning/model/paste_protection_metrics.h:EnterprisePasteProtectionInvalidatedType) -->
+
+<!-- LINT.IfChange(EnterprisePasteProtectionScanType) -->
+
+<enum name="EnterprisePasteProtectionScanType">
+  <summary>Type of the clipboard content of the paste protection scan.</summary>
+  <int value="0" label="Text"/>
+  <int value="1" label="Image"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/enterprise/cloud_content_scanning/model/paste_protection_metrics.h:EnterprisePasteProtectionScanType) -->
 
 <enum name="EnterprisePolicies">
 <!-- Generated from components/policy/resources/templates/policies.yaml -->
@@ -2277,8 +2335,6 @@ chromium-metrics-reviews@google.com.
   <int value="1214" label="GoogleLocationServicesEnabled"/>
   <int value="1215" label="ProvisionManagedClientCertificateForUser"/>
   <int value="1216" label="LocalUserFilesAllowed"/>
-  <int value="1218"
-      label="SubAppsAPIsAllowedWithoutGestureAndAuthorizationForOrigins"/>
   <int value="1219" label="DefaultWebPrintingSetting"/>
   <int value="1220" label="WebPrintingAllowedForUrls"/>
   <int value="1221" label="WebPrintingBlockedForUrls"/>
@@ -2356,9 +2412,6 @@ chromium-metrics-reviews@google.com.
   <int value="1300" label="AutofillPredictionSettings"/>
   <int value="1301" label="ArcOpenLinksInBrowserByDefault"/>
   <int value="1302" label="EnterpriseProfileBadgeToolbarSettings"/>
-  <int value="1303" label="DefaultDirectSocketsPrivateNetworkAccessSetting"/>
-  <int value="1304" label="DirectSocketsPrivateNetworkAccessAllowedForUrls"/>
-  <int value="1305" label="DirectSocketsPrivateNetworkAccessBlockedForUrls"/>
   <int value="1306" label="SelectParserRelaxationEnabled"/>
   <int value="1307" label="ClassManagementEnabled"/>
   <int value="1308" label="EnterpriseSearchAggregatorSettings"/>
@@ -2518,14 +2571,23 @@ chromium-metrics-reviews@google.com.
   <int value="1466" label="ProxyProvisioningDomains"/>
   <int value="1467" label="ThirdPartyAiChatSettings"/>
   <int value="1468" label="ProcessIsolationEnabled"/>
-  <int value="1469" label="Indigo"/>
+  <int value="1469" label="TryOnYouSettings"/>
   <int value="1470" label="DeviceOnlinePasswordMismatchBehavior"/>
   <int value="1471" label="UpdateOnZeroWindowEnabled"/>
   <int value="1472" label="BackForwardCacheForWebSocketsAllowed"/>
   <int value="1473" label="GeminiChromeFileUploadSettings"/>
-  <int value="1474" label="FindAndFillWithGeminiSettings"/>
+  <int value="1474" label="AutofillGenAiSettings"/>
   <int value="1475" label="OnNetworkRequestEnterpriseConnector"/>
   <int value="1476" label="EnterprisePublishedSkills"/>
+  <int value="1477" label="OnDataCopiedEnterpriseConnector"/>
+  <int value="1481" label="DeviceOsMigrationTargetDate"/>
+  <int value="1482" label="RendererAccessibilityEnabled"/>
+  <int value="1483" label="ExtensionReviewPromptsEnabled"/>
+  <int value="1484" label="BackgroundTabFreezingEnabled"/>
+  <int value="1485" label="ShowInputOptionsInShelfEnabled"/>
+  <int value="1486" label="AdminInstalledChromeAppsForceAllowed"/>
+  <int value="1487" label="DeviceMaxUserProfiles"/>
+  <int value="1489" label="LaunchOnStartupEnabled"/>
 </enum>
 
 <enum name="EnterprisePoliciesSources">
@@ -2630,6 +2692,19 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="User and device managed by cloud and unaffiliated"/>
 </enum>
 
+<!-- LINT.IfChange(EnterprisePublishedSkillsError) -->
+
+<enum name="EnterprisePublishedSkillsError">
+  <int value="0" label="Unknown"/>
+  <int value="1" label="Exceeds Maximum Limit"/>
+  <int value="2" label="Invalid JSON Type"/>
+  <int value="3" label="Missing URL or Hash"/>
+  <int value="4" label="Invalid or Non-HTTP(S) URL"/>
+  <int value="5" label="Duplicate URL"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/skills/public/skills_metrics.h:EnterprisePublishedSkillsError) -->
+
 <enum name="EnterpriseReportingEventType">
   <int value="0" label="Unknown event"/>
   <int value="1" label="Password reuse event"/>
@@ -2653,6 +2728,74 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Failed (Retry Limit Reached)"/>
   <int value="2" label="Failed (Permanent Error)"/>
 </enum>
+
+<!-- LINT.IfChange(EnterpriseSignalsDisclaimerDismissalCause) -->
+
+<enum name="EnterpriseSignalsDisclaimerDismissalCause">
+  <int value="0" label="Tapped accept"/>
+  <int value="1" label="Tapped sign out"/>
+  <int value="2" label="Dismissed by back press"/>
+  <int value="3" label="Dismissed by swipe down"/>
+  <int value="4" label="Dismissed by tap outside"/>
+  <int value="5" label="Dismissed by close button"/>
+  <int value="6" label="Dismissed without explicit user action"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/android/enterprise_signals_disclaimer/java/src/org/chromium/chrome/browser/ui/enterprise_signals_disclaimer/EnterpriseSignalsDisclaimerHost.java:EnterpriseSignalsDisclaimerDismissalCause) -->
+
+<!-- LINT.IfChange(EnterpriseSignalsDisclaimerModalResult) -->
+
+<enum name="EnterpriseSignalsDisclaimerModalResult">
+  <int value="0" label="Accepted"/>
+  <int value="1" label="Declined"/>
+  <int value="2" label="Dismissed by another window"/>
+  <int value="3" label="Dismissed without explicit user action"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/enterprise/signin/signals_disclaimer_metrics.h:EnterpriseSignalsDisclaimerModalResult) -->
+
+<!-- LINT.IfChange(EnterpriseSignalsDisclaimerNotShownReason) -->
+
+<enum name="EnterpriseSignalsDisclaimerNotShownReason">
+  <int value="0" label="Active web contents/tab not ready"/>
+  <int value="1" label="Profile creation in progress"/>
+  <int value="2" label="Other modal dialog shown"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/enterprise/signin/signals_disclaimer_metrics.h:EnterpriseSignalsDisclaimerNotShownReason) -->
+
+<!-- LINT.IfChange(EnterpriseSignalsDisclaimerProfilePickerResult) -->
+
+<enum name="EnterpriseSignalsDisclaimerProfilePickerResult">
+  <int value="0" label="Accepted"/>
+  <int value="1" label="Declined"/>
+  <int value="2" label="Profile picker closed"/>
+  <int value="3" label="Dismissed without explicit user action"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/enterprise/signin/signals_disclaimer_metrics.h:EnterpriseSignalsDisclaimerProfilePickerResult) -->
+
+<!-- LINT.IfChange(EnterpriseSignalsDisclaimerShownOn) -->
+
+<enum name="EnterpriseSignalsDisclaimerShownOn">
+  <int value="0" label="Startup"/>
+  <int value="1" label="Sign-in"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/android/enterprise_signals_disclaimer/java/src/org/chromium/chrome/browser/ui/enterprise_signals_disclaimer/MetricsHelper.java:EnterpriseSignalsDisclaimerShownOn) -->
+
+<!-- LINT.IfChange(EnterpriseSkillValidationResult) -->
+
+<enum name="EnterpriseSkillValidationResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="Hash Mismatch"/>
+  <int value="2" label="Invalid Format (parse error)"/>
+  <int value="3" label="Invalid Name"/>
+  <int value="4" label="Invalid Description"/>
+  <int value="5" label="Invalid Prompt"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/skills/internal/enterprise_skills_provider.h:EnterpriseSkillValidationResult) -->
 
 <!-- LINT.IfChange(EnterpriseSkyVaultMigrationDialogAction) -->
 
@@ -3121,6 +3264,19 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Canvas"/>
   <int value="7" label="[Deprecated] Google News"/>
   <int value="8" label="Explore"/>
+</enum>
+
+<enum name="WatermarkTimestampTimezoneType">
+  <int value="0" label="Default">Default local wall-clock time.</int>
+  <int value="1" label="UserDevice">
+    Admin-configured local wall-clock time.
+  </int>
+  <int value="2" label="ValidIANATimeZone">
+    Admin-configured valid time zone.
+  </int>
+  <int value="3" label="InvalidFallback">
+    Invalid string received, fell back to local device time.
+  </int>
 </enum>
 
 <enum name="WindowsProfileType">

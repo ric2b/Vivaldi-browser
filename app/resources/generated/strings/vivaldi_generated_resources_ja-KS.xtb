@@ -37,16 +37,13 @@
 <translation id="1589055389569595240">スペルと文法出す</translation>
 <translation id="159359590073980872">画像キャッシュ</translation>
 <translation id="1601560923496285236">適用</translation>
-<translation id="1603914832182249871">(プライベート)</translation>
 <translation id="1627276047960621195">ファイル記述子</translation>
 <translation id="166278006618318542">サブジェクトの公開鍵アルゴリズム</translation>
 <translation id="1682548588986054654">さらのプライベートウィンドウ</translation>
 <translation id="1708338024780164500">(非アクティブ)</translation>
-<translation id="1723824996674794290">おニューのウインドウ (&amp;N)</translation>
 <translation id="1729533290416704613">この拡張機能な、アドレスバーから検索する時に表示されるページも制御するで。</translation>
 <translation id="174123615272205933">個人設定</translation>
 <translation id="1744108098763830590">バックグラウンドページ</translation>
-<translation id="176587472219019965">おニューのウインドウ (&amp;N)</translation>
 <translation id="1769104665586091481">新しいウインドウでリンク開く (&amp;W)</translation>
 <translation id="1779468444204342338">最小</translation>
 <translation id="1805822111539868586">ビュー検査</translation>
@@ -82,7 +79,6 @@
 <translation id="2318143611928805047">用紙サイズ</translation>
 <translation id="2322193970951063277">ヘッダーとフッター</translation>
 <translation id="2326931316514688470">アプリもっかい読み込む (&amp;R)</translation>
-<translation id="2327492829706409234">アプリ有効にする</translation>
 <translation id="2348176352564285430">アプリ: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {この拡張機能もうすぐサポート終了する可能性あるで}
@@ -105,14 +101,12 @@
 <translation id="2653275834716714682">テキスト置換</translation>
 <translation id="265390580714150011">フィールド値</translation>
 <translation id="2662876636500006917">Chromeウェブストア</translation>
-<translation id="2678063897982469759">もっかい有効にする</translation>
 <translation id="2719936478972253983">ブロックされたCookie</translation>
 <translation id="2721037002783622288"><ph name="SEARCH_ENGINE" /> で画像検索 (&amp;S)</translation>
 <translation id="2722547199758472013">ID： <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">スペルと文法チェック</translation>
 <translation id="2785873697295365461">ファイル記述子</translation>
 <translation id="2825758591930162672">サブジェクトの公開鍵</translation>
-<translation id="2850541429955027218">テーマを追加</translation>
 <translation id="2881076733170862447">拡張機能クリックしたとき</translation>
 <translation id="2889064240420137087">このプログラムでリンク開くわ...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" />はこのプリンターと通信できへんかったわ。プリンターほんまに接続されてるか確認して、また試してみて。</translation>
@@ -143,7 +137,6 @@
 <translation id="3241680850019875542">パッケージ化する拡張機能のルートフォルダーを選んでな。拡張機能更新するんやったら、また使う秘密鍵ファイルも選んでな。</translation>
 <translation id="3275778913554317645">ウィンドウとして開く</translation>
 <translation id="3280237271814976245">芸名付けて保存するわ... (&amp;A)</translation>
-<translation id="3285322247471302225">さらのタブ (&amp;T)</translation>
 <translation id="329838636886466101">直す</translation>
 <translation id="33022249435934718">GDIハンドル</translation>
 <translation id="3303818374450886607">部数</translation>
@@ -182,11 +175,8 @@
 <translation id="3858860766373142691">名前</translation>
 <translation id="3861977424605124250">起動時に出す</translation>
 <translation id="3867944738977021751">証明書の項目</translation>
-<translation id="3905761538810670789">アプリ直す</translation>
-<translation id="3908501907586732282">拡張機能有効にする</translation>
 <translation id="3909701002594999354">コントロール全部出す (&amp;C)</translation>
 <translation id="3909791450649380159">切り取り (&amp;T)</translation>
-<translation id="3927932062596804919">断る</translation>
 <translation id="3936390757709632190">オーディオをおニューのタブで開く (&amp;O)</translation>
 <translation id="3943582379552582368">戻るわ (&amp;B)</translation>
 <translation id="3948116654032448504"><ph name="SEARCH_ENGINE" /> で画像検索 (&amp;S)</translation>
@@ -207,7 +197,6 @@
 <translation id="4131410914670010031">白黒</translation>
 <translation id="4165986682804962316">サイト設定</translation>
 <translation id="4170314459383239649">終了時に消す</translation>
-<translation id="4200983522494130825">さらのタブ (&amp;T)</translation>
 <translation id="4225397296022057997">全サイト</translation>
 <translation id="4242245038391716252">拡張機能でダウンロードされたで: &lt;a href="<ph name="URL" />"&gt;<ph name="EXTENSION" />&lt;/a&gt;</translation>
 <translation id="4256316378292851214">芸名付けて動画保存するわ... (&amp;V)</translation>
@@ -230,7 +219,6 @@
 <translation id="4595560905247879544">アプリと拡張機能は管理者(<ph name="CUSTODIAN_NAME" />)しか変えられへんねん。</translation>
 <translation id="4613271546271159013">さらのタブ開いたときに出るページが拡張機能に変更されたわ。</translation>
 <translation id="4643612240819915418">動画をおニューのタブで開く (&amp;O)</translation>
-<translation id="4644205769234414680">プライベートウィンドウで許可</translation>
 <translation id="4654801841330730814">全部</translation>
 <translation id="4677772697204437347">GPUメモリー</translation>
 <translation id="4681930562518940301">元の画像をさらのタブで開く (&amp;I)</translation>
@@ -244,7 +232,6 @@
 <translation id="4840096453115567876">プライベートモードやめる？</translation>
 <translation id="4885692421645694729">この拡張機能は追加のサイトアクセスないわ</translation>
 <translation id="488785315393301722">詳細を表示</translation>
-<translation id="4895799941222633551">ショートカット作る(&amp;S)...</translation>
 <translation id="4912643508233590958">アイドル状態から起きた</translation>
 <translation id="49265687513387605">画面キャストできへんわ。画面共有始めるんかを確認するメッセージで同意したかどうか確認してちょうだい。</translation>
 <translation id="4927753642311223124">ここ、なんも見るもんないで。</translation>
@@ -253,7 +240,6 @@
 <translation id="4988526792673242964">ページ</translation>
 <translation id="49896407730300355">反時計回りに回転 (&amp;O)</translation>
 <translation id="4989966318180235467">バックグラウンドページ調べる (&amp;B)</translation>
-<translation id="5027562294707732951">拡張機能を追加</translation>
 <translation id="5039804452771397117">許可</translation>
 <translation id="5057110919553308744">拡張機能クリックしたとき</translation>
 <translation id="5059526285558225588">シェアするやつ選んで</translation>
@@ -277,11 +263,9 @@
 <translation id="536638840841140142">なし</translation>
 <translation id="5370819323174483825">もっかい読み込む (&amp;R)</translation>
 <translation id="5398572795982417028">ページ範囲が上限超えてるわ。<ph name="MAXIMUM_PAGE" />が上限やねん。</translation>
-<translation id="5423753908060469325">ショートカット作る(&amp;S)...</translation>
 <translation id="5425042808445046667">ダウンロード続ける</translation>
 <translation id="5427459444770871191">時計回りに回転 (&amp;C)</translation>
 <translation id="5431318178759467895">カラー</translation>
-<translation id="5485102783864353244">アプリを追加</translation>
 <translation id="5486561344817861625">ブラウザー再起動のシミュレート</translation>
 <translation id="5509693895992845810">芸名付けて保存するわ... (&amp;A)</translation>
 <translation id="5542132724887566711">プロファイル</translation>
@@ -360,10 +344,8 @@
 <translation id="6886871292305414135">さらのタブでリンク開く (&amp;T)</translation>
 <translation id="6892812721183419409"><ph name="USER" /> としてリンク開く</translation>
 <translation id="6900284862687837908">バックグラウンドアプリ: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">拡張機能管理</translation>
 <translation id="6945221475159498467">選択</translation>
 <translation id="6955446738988643816">ポップアップ調べる</translation>
-<translation id="6970856801391541997">指定したページを印刷</translation>
 <translation id="6991665348624301627">送信先どれにするん</translation>
 <translation id="7005848115657603926">ページ範囲が無効やわ。<ph name="EXAMPLE_PAGE_RANGE" />の範囲で指定して。</translation>
 <translation id="7006634003215061422">下部の余白</translation>
@@ -480,7 +462,6 @@
 <translation id="9170848237812810038">やんぴ (&amp;U)</translation>
 <translation id="9215293857209265904">「<ph name="EXTENSION_NAME" />」が追加されたで</translation>
 <translation id="9218430445555521422">デフォルトにしとく</translation>
-<translation id="93766956588638423">拡張機能直す</translation>
 <translation id="961012016278832836">レガシーMicrosoft Edge</translation>
 <translation id="961856697154696964">ブラウジングデータほかす</translation>
 <translation id="994289308992179865">ループ (&amp;L)</translation>

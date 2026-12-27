@@ -13,10 +13,12 @@
 #include "base/memory/raw_ptr.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/pref_registry/pref_registry_syncable.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "ios/chrome/browser/level_up/model/task_info.h"
 #include "ios/chrome/browser/level_up/model/task_types.h"
 
 class BrowserList;
+class IOSChromePasswordCheckManager;
 class PrefService;
 class SessionRestorationService;
 
@@ -27,8 +29,12 @@ class LevelUpService : public KeyedService {
   LevelUpService(
       PrefService* pref_service,
       BrowserList* browser_list = nullptr,
-      SessionRestorationService* session_restoration_service = nullptr);
+      SessionRestorationService* session_restoration_service = nullptr,
+      IOSChromePasswordCheckManager* password_check_manager = nullptr);
   ~LevelUpService() override;
+
+  // Returns true if the user is opted in to Level Up.
+  bool IsOptedIn() const;
 
   // Returns true if the user has enabled the feature UI.
   bool IsUIEnabled() const;
@@ -39,12 +45,16 @@ class LevelUpService : public KeyedService {
   // Returns the current level of the user.
   int GetCurrentLevel() const;
 
-  // Returns the number of tasks remaining to reach the next level, or 0 if
-  // the max level is reached.
-  int GetTasksRemainingForNextLevel() const;
+  // Returns a pair of (the number of tasks remaining to reach the next level,
+  // total number of tasks required for the next level), or (0,0) if the max
+  // level is reached.
+  std::pair<int, int> GetTasksRemainingForNextLevel() const;
 
   // Marks a task as completed.
   void MarkTaskCompleted(TaskType task_type);
+
+  // Resets all task completion status and stats.
+  void ResetAllTasksStatus();
 
   // Returns true if the task is completed.
   bool IsTaskCompleted(TaskType task_type) const;
@@ -58,8 +68,16 @@ class LevelUpService : public KeyedService {
   // Increments the stat type by `delta`.
   void IncrementStatValue(LevelUpTaskStatType stat_type, int delta = 1);
 
+  // Returns up to 4 recommended tasks prioritized by category recency.
+  std::vector<const TaskInfo*> GetRecommendedTasks() const;
+
   // Returns all available tasks.
   const std::map<TaskType, std::unique_ptr<TaskInfo>>& GetTasks() const;
+
+  // Returns a map of user action strings to stat types that trigger stat
+  // increments.
+  const std::map<std::string, LevelUpTaskStatType>& GetStatTriggerUserActions()
+      const;
 
   // KeyedService implementation.
   void Shutdown() override;
@@ -68,6 +86,7 @@ class LevelUpService : public KeyedService {
   static void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 
  private:
+  class LevelUpPasswordCheckObserver;
   class LevelUpTabGroupObserver;
 
   // Populates the map of available tasks.
@@ -93,15 +112,21 @@ class LevelUpService : public KeyedService {
   // Declared const since it does not modify any service state.
   int CalculateLevel(size_t completed_count) const;
 
-  raw_ptr<PrefService> pref_service_;
+  // Called when the `kLevelUpUIEnabled` preference changes.
+  void OnUIEnabledPrefChanged();
+
+  raw_ptr<PrefService> pref_service_ = nullptr;
+  PrefChangeRegistrar pref_change_registrar_;
+  std::unique_ptr<LevelUpPasswordCheckObserver> password_check_observer_;
   std::unique_ptr<LevelUpTabGroupObserver> tab_group_observer_;
   std::map<TaskType, std::unique_ptr<TaskInfo>> tasks_;
-  // Set of completed task identifiers. Stored as strings rather than TaskType
-  // enums to support storing unknown tasks received via sync from newer
-  // versions of the app.
-  std::set<std::string> completed_tasks_;
+  std::map<std::string, LevelUpTaskStatType> stat_trigger_user_actions_;
+  // List of completed task identifiers in the order they were completed.
+  // Stored as strings rather than TaskType enums to support storing unknown
+  // tasks received via sync from newer versions of the app.
+  std::vector<std::string> completed_tasks_;
   int current_level_ = 1;
-  bool is_ui_enabled_ = false;
+  bool is_ui_enabled_ = true;
 };
 
 #endif  // IOS_CHROME_BROWSER_LEVEL_UP_MODEL_LEVEL_UP_SERVICE_H_

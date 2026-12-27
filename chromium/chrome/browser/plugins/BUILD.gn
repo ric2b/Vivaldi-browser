@@ -31,7 +31,6 @@ source_set("plugins") {
       "plugin_prefs_factory.h",
       "plugin_response_interceptor_url_loader_throttle.h",
       "plugin_utils.h",
-      "reload_plugin_infobar_delegate.h",
     ]
 
     public_deps += [
@@ -39,10 +38,12 @@ source_set("plugins") {
       "//components/infobars/core",
       "//components/keyed_service/core",
       "//components/prefs",
+      "//components/tabs:public",
       "//extensions/buildflags",
       "//media:media_buildflags",
       "//services/network/public/mojom",
       "//third_party/blink/public/common",
+      "//ui/base/unowned_user_data",
     ]
   }
 
@@ -52,6 +53,10 @@ source_set("plugins") {
 
   if (is_android) {
     sources += [ "plugin_observer_android.h" ]
+    public_deps += [
+      "//components/tabs:public",
+      "//ui/base/unowned_user_data",
+    ]
   }
 }
 
@@ -78,7 +83,6 @@ source_set("impl") {
       "plugin_prefs_factory.cc",
       "plugin_response_interceptor_url_loader_throttle.cc",
       "plugin_utils.cc",
-      "reload_plugin_infobar_delegate.cc",
     ]
 
     deps += [
@@ -136,9 +140,9 @@ source_set("unit_tests") {
     ":plugins",
     "//base",
     "//base/test:test_support",
-    "//chrome/browser",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/pdf/common:constants",
     "//components/pdf/common:util",
     "//content/public/common",

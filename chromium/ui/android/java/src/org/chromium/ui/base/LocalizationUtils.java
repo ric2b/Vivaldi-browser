@@ -36,16 +36,9 @@ public class LocalizationUtils {
     }
 
     @CalledByNative
-    // Vivaldi: Modified so that we can support "sr-Latn", ref. VAB-3887.
-    private static Locale getJavaLocale(String language, String country, String variant,
-                                        String script) {
-        return new Locale.Builder()
-                .setLanguage(language)
-                .setRegion(country)
-                .setVariant(variant)
-                .setScript(script)
-                .build();
-   }
+    static Locale getJavaLocaleForBcp47Tag(String bcp47tag) {
+        return Locale.forLanguageTag(bcp47tag);
+    }
 
     @CalledByNative
     private static String getDisplayNameForLocale(Locale locale, Locale displayLocale) {

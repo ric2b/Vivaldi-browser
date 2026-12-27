@@ -3,6 +3,7 @@
 #include "vivaldi_account/vivaldi_account_manager_factory.h"
 
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/password_manager/factories/account_password_store_factory.h"
 #include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
@@ -28,6 +29,7 @@ VivaldiAccountManagerFactory::VivaldiAccountManagerFactory()
           "VivaldiAccountManager",
           BrowserContextDependencyManager::GetInstance()) {
   DependsOn(ProfilePasswordStoreFactory::GetInstance());
+  DependsOn(AccountPasswordStoreFactory::GetInstance());  // VAB-13484
 }
 
 VivaldiAccountManagerFactory::~VivaldiAccountManagerFactory() {}
@@ -40,11 +42,14 @@ VivaldiAccountManagerFactory::BuildServiceInstanceForBrowserContext(
                                 ->GetURLLoaderFactoryForBrowserProcess();
   auto password_store = ProfilePasswordStoreFactory::GetForProfile(
       profile, ServiceAccessType::IMPLICIT_ACCESS);
+  // VAB-13484
+  auto account_password_store = AccountPasswordStoreFactory::GetForProfile(
+      profile, ServiceAccessType::IMPLICIT_ACCESS);
 
   return std::make_unique<VivaldiAccountManager>(
       profile->GetPrefs(), g_browser_process->local_state(),
       g_browser_process->os_crypt_async(), std::move(url_loader_factory),
-      std::move(password_store));
+      std::move(password_store), std::move(account_password_store));
 }
 
 }  // namespace vivaldi

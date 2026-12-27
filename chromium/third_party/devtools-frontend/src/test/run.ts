@@ -11,6 +11,7 @@ import unparse from 'yargs-unparser';
 
 import {commandLineArgs, expandResponseFiles} from './conductor/commandline.js';
 import {
+  BUILD_ROOT,
   BUILD_WITH_CHROMIUM,
   CHECKOUT_ROOT,
   GEN_DIR,
@@ -20,6 +21,7 @@ import {
   TEST_ID_REGEX,
   TestId,
 } from './conductor/paths.js';
+import {isAIAgent} from './conductor/test_config.js';
 
 const options =
     commandLineArgs(yargs(expandResponseFiles(process.argv.slice(2))))
@@ -87,11 +89,19 @@ function forwardOptions(): string[] {
 }
 
 function runProcess(exe: string, args: string[], options: childProcess.SpawnSyncOptionsWithStringEncoding) {
+  if (os.platform() === 'win32' && !exe.endsWith('.exe')) {
+    args = ['/c', 'vpython3.bat', '-x', exe, ...args];
+    exe = process.env.ComSpec ?? 'cmd.exe';
+  }
   if (logLevel !== 'error') {
     // eslint-disable-next-line no-console
     console.info(`Running '${exe}${args.length > 0 ? ` "${args.join('" "')}"` : ''}'`);
   }
-  return childProcess.spawnSync(exe, args, options);
+  const result = childProcess.spawnSync(exe, args, options);
+  if (result.error) {
+    console.error(result.error);
+  }
+  return result;
 }
 
 function ninja(stdio: 'inherit'|'pipe', ...args: string[]) {
@@ -135,12 +145,13 @@ function ninja(stdio: 'inherit'|'pipe', ...args: string[]) {
   return {status, output};
 }
 
-const MOCHA_BIN_PATH = path.join(SOURCE_ROOT, 'node_modules', 'mocha', 'bin', 'mocha.js');
-
 class Tests {
   readonly suite: PathPair;
   readonly extraPaths: PathPair[];
   protected readonly cwd = path.dirname(GEN_DIR);
+  protected get executable(): string {
+    return process.argv[0];
+  }
   constructor(suite: string, ...extraSuites: string[]) {
     const suitePath = PathPair.get(suite);
     if (!suitePath) {
@@ -197,7 +208,7 @@ class Tests {
         argumentsForNode.unshift('--inspect');
       }
 
-      const result = runProcess(process.argv[0], argumentsForNode, {
+      const result = runProcess(this.executable, argumentsForNode, {
         encoding: 'utf-8',
         stdio: 'inherit',
         cwd: this.cwd,
@@ -224,11 +235,23 @@ function isUnitTestFile(testId: TestId): boolean {
 }
 
 class MochaFrontendTests extends Tests {
+  #getWrapper(): string|undefined {
+    const wrapper = path.join(BUILD_ROOT, 'bin', 'run_devtools_node_unit_tests');
+    return fs.existsSync(wrapper) ? wrapper : undefined;
+  }
+
+  override get executable() {
+    return this.#getWrapper() ?? super.executable;
+  }
+
   override match(path: TestId): boolean {
     return super.match(path) && !isApiTestFile(path);
   }
 
   override run(tests: TestId[]) {
+    if (this.#getWrapper()) {
+      return super.run(tests, []);
+    }
     return super.run(
         tests,
         [
@@ -239,11 +262,23 @@ class MochaFrontendTests extends Tests {
 }
 
 class MochaApiTests extends Tests {
+  #getWrapper(): string|undefined {
+    const wrapper = path.join(BUILD_ROOT, 'bin', 'run_devtools_api_tests');
+    return fs.existsSync(wrapper) ? wrapper : undefined;
+  }
+
+  override get executable() {
+    return this.#getWrapper() ?? super.executable;
+  }
+
   override match(path: TestId): boolean {
     return super.match(path) && !isUnitTestFile(path);
   }
 
   override run(tests: TestId[]) {
+    if (this.#getWrapper()) {
+      return super.run(tests, []);
+    }
     return super.run(
         tests,
         [
@@ -297,21 +332,14 @@ class ScriptTestId extends TestId {
   }
 }
 
-class ScriptsMochaTests extends Tests {
+class ScriptTests extends Tests {
   override readonly cwd = SOURCE_ROOT;
-  override readonly useResponseFile = false;
 
   override run(tests: TestId[]) {
     return super.run(
         tests.map(test => ScriptTestId.getFromTestId(test)),
         [
-          MOCHA_BIN_PATH,
-          // Some test require spinning up a TypeScript
-          // typechecking service which take some time on
-          // the first test. We set 2 x Default(2000)
-          '--timeout=4000',
-          '--extension=ts,js',
-          '--fail-zero',
+          path.join(SOURCE_ROOT, 'test', 'scripts', 'run_mocha.ts'),
         ],
     );
   }
@@ -323,11 +351,26 @@ class ScriptsMochaTests extends Tests {
 }
 
 class KarmaTests extends Tests {
+  #getWrapper(): string|undefined {
+    const wrapper = path.join(BUILD_ROOT, 'bin', 'run_devtools_unit_tests');
+    return fs.existsSync(wrapper) ? wrapper : undefined;
+  }
+
+  override get executable() {
+    return this.#getWrapper() ?? super.executable;
+  }
+
   override match(path: TestId): boolean {
     return super.match(path) && !isApiTestFile(path);
   }
 
   override run(tests: TestId[]) {
+    if (this.#getWrapper()) {
+      return super.run(tests, [
+        '--log-level',
+        logLevel,
+      ]);
+    }
     return super.run(tests, [
       path.join(SOURCE_ROOT, 'node_modules', 'karma', 'bin', 'karma'),
       'start',
@@ -349,10 +392,12 @@ function main() {
     new (options['node-unit-tests'] ? MochaFrontendTests : KarmaTests)(
         path.join(GEN_DIR, 'front_end'), path.join(GEN_DIR, 'inspector_overlay'), path.join(GEN_DIR, 'mcp')),
     new MochaTests(path.join(GEN_DIR, 'test/e2e')),
+    new MochaTests(path.join(GEN_DIR, 'test/ai_evals')),
     new MochaTests(path.join(GEN_DIR, 'test/perf')),
-    new ScriptsMochaTests(path.join(SOURCE_ROOT, 'scripts/eslint_rules/tests')),
-    new ScriptsMochaTests(path.join(SOURCE_ROOT, 'scripts/stylelint_rules/tests')),
-    new ScriptsMochaTests(path.join(SOURCE_ROOT, 'scripts/build/tests')),
+    new ScriptTests(path.join(SOURCE_ROOT, 'scripts/eslint_rules/tests')),
+    new ScriptTests(path.join(SOURCE_ROOT, 'scripts/stylelint_rules/tests')),
+    new ScriptTests(path.join(SOURCE_ROOT, 'scripts/build/tests')),
+    new ScriptTests(path.join(SOURCE_ROOT, 'scripts/gn_deps_verifier/tests')),
   ];
 
   if (!options['skip-ninja']) {
@@ -363,9 +408,12 @@ function main() {
           'chrome',
           'third_party/devtools-frontend/src/test:test',
           'third_party/devtools-frontend/src/scripts/hosted_mode:hosted_mode',
+          'third_party/devtools-frontend/src/test/api:run_devtools_api_tests',
+          'third_party/devtools-frontend/src/test/unit:run_devtools_node_unit_tests',
+          'third_party/devtools-frontend/src/test/unit:run_devtools_unit_tests',
         ] :
         [];
-    const {status} = ninja('inherit', ...targets);
+    const {status} = ninja(isAIAgent() ? 'pipe' : 'inherit', ...targets);
     if (status) {
       return status;
     }

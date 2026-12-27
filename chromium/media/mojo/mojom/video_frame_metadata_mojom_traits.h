@@ -54,10 +54,6 @@ struct EnumTraits<media::mojom::EffectState, intermediate::EffectState> {
 template <>
 struct StructTraits<media::mojom::VideoFrameMetadataDataView,
                     media::VideoFrameMetadata> {
-  static bool allow_overlay(const media::VideoFrameMetadata& input) {
-    return input.allow_overlay;
-  }
-
   static bool copy_required(const media::VideoFrameMetadata& input) {
     return input.copy_required;
   }
@@ -165,6 +161,11 @@ struct StructTraits<media::mojom::VideoFrameMetadataDataView,
   static const std::optional<gfx::Rect>& region_capture_rect(
       const media::VideoFrameMetadata& input) {
     return input.region_capture_rect;
+  }
+
+  static const base::flat_map<base::Token, gfx::Rect>& region_capture_bounds(
+      const media::VideoFrameMetadata& input) {
+    return input.region_capture_bounds;
   }
 
   static const std::optional<base::UnguessableToken>& tracking_token(

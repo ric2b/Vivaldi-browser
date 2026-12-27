@@ -6,14 +6,27 @@
 #include <string>
 #include <vector>
 
+#include "build/build_config.h"
+// Vivaldi VAB-12623: browser.h / browser_window.h are desktop-only. Every
+// declaration below uses Browser* (and content types) only by pointer, so
+// forward declarations suffice on Android; desktop keeps the full includes.
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#else
+class Browser;
+namespace content {
+class BrowserContext;
+class WebContents;
+}  // namespace content
+#endif
 #include "extensions/common/api/extension_types.h"
 
 namespace extensions {
 class WebViewGuest;
 }
 
+class BrowserWindowInterface;
 class VivaldiBrowserWindow;
 
 namespace vivaldi {
@@ -33,15 +46,16 @@ extern content::WebContents* GetWebContentsFromTabStrip(
     content::BrowserContext* browser_context,
     std::string* error = nullptr);
 
-extern Browser* FindBrowserForPersistentTabs(Browser* current_browser);
-extern bool MoveTabToWindow(Browser* source_browser,
-                            Browser* target_browser,
+extern BrowserWindowInterface* FindBrowserForPersistentTabs(
+    BrowserWindowInterface* current_browser);
+extern bool MoveTabToWindow(BrowserWindowInterface* source_browser,
+                            BrowserWindowInterface* target_browser,
                             int tab_index,
                             int* new_index,
                             int iteration,
                             int add_types);
-extern content::WebContents* CloneTab(Browser* source_browser,
-                                      Browser* target_browser,
+extern content::WebContents* CloneTab(BrowserWindowInterface* source_browser,
+                                      BrowserWindowInterface* target_browser,
                                       int source_index,
                                       int* target_index,
                                       int add_types,

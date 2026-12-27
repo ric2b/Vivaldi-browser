@@ -15,17 +15,19 @@ BASE_DECLARE_FEATURE(kCssMods);
 
 BASE_DECLARE_FEATURE(kDoubleClickMenu);
 
+BASE_DECLARE_FEATURE(kFollowTheme);
+
 BASE_DECLARE_FEATURE(kHorizontalPinnedTabs);
 
 BASE_DECLARE_FEATURE(kInternalPageReaderMode);
 
-BASE_DECLARE_FEATURE(kLocalCalculator);
-
 BASE_DECLARE_FEATURE(kNoteEditor);
 
-BASE_DECLARE_FEATURE(kSettings20);
+BASE_DECLARE_FEATURE(kSettings30);
 
 BASE_DECLARE_FEATURE(kToolbarOverflow);
+
+BASE_DECLARE_FEATURE(kVivaldiStackMapping);
 
 #if BUILDFLAG(IS_IOS)
 // iOS specific feature flags should be delcared within this block.

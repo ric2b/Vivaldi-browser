@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <list>
 #include <memory>
@@ -400,7 +401,7 @@ constexpr bool IsSourceUdpPortBlocked(uint16_t port) {
       11211,  // memcache, vulnerable to reflection attacks.
               // This list MUST be sorted in increasing order.
   };
-  constexpr size_t num_blocked_ports = ABSL_ARRAYSIZE(blocked_ports);
+  constexpr size_t num_blocked_ports = std::size(blocked_ports);
   constexpr uint16_t highest_blocked_port =
       blocked_ports[num_blocked_ports - 1];
   if (ABSL_PREDICT_TRUE(port > highest_blocked_port)) {
@@ -1182,6 +1183,8 @@ void QuicDispatcher::ProcessBufferedChlos(size_t max_connections_to_create) {
         packet_list.connection_id_generator,
         packet_list.dispatcher_sent_packets);
     if (session_ptr != nullptr) {
+      OnNewSessionCreated(*session_ptr, packet_list.creation_time,
+                          /*entire_chlo_buffered=*/true);
       DeliverPacketsToSession(packets, session_ptr.get());
     }
   }
@@ -1260,6 +1263,8 @@ void QuicDispatcher::ProcessChlo(ParsedClientHello parsed_chlo,
     QUICHE_DCHECK_EQ(packet_list.connection_id_generator, nullptr);
     return;
   }
+  OnNewSessionCreated(*session_ptr, packet_list.creation_time,
+                      /*entire_chlo_buffered=*/false);
   // Process the current packet first, then deliver queued-up packets.
   // Note that multi-packet CHLOs, if received in packet number order, will
   // not be delivered in the same order. This needs to be fixed.

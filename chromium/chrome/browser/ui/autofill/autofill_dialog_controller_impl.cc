@@ -7,6 +7,7 @@
 #include <string>
 
 #include "base/check_deref.h"
+#include "base/location.h"
 #include "base/memory/weak_ptr.h"
 
 namespace autofill {
@@ -17,22 +18,27 @@ AutofillDialogControllerImpl::AutofillDialogControllerImpl(
 
 AutofillDialogControllerImpl::~AutofillDialogControllerImpl() {
   // If the tab is killed then dismiss the dialog if it's showing.
+  min_show_time_ = base::TimeDelta();
   Dismiss();
 }
 
 void AutofillDialogControllerImpl::Show(
     const std::u16string& title,
     const std::u16string& description,
-    const std::u16string& button_text,
+    const std::u16string& positive_button_text,
+    const std::u16string& negative_button_text,
     base::OnceClosure on_positive_button_clicked_callback) {
   if (autofill_dialog_view_) {
     // A dialog is already showing. Ignore the new request.
     return;
   }
 
+  min_show_time_ = base::TimeDelta();
+
   title_ = title;
   description_ = description;
-  button_text_ = button_text;
+  positive_button_text_ = positive_button_text;
+  negative_button_text_ = negative_button_text;
   on_positive_button_clicked_callback_ =
       std::move(on_positive_button_clicked_callback);
 
@@ -45,15 +51,20 @@ void AutofillDialogControllerImpl::Show(
 }
 
 void AutofillDialogControllerImpl::ShowLoadingDialog(
-    const std::u16string& title) {
+    const std::u16string& title,
+    base::TimeDelta min_time) {
   if (autofill_dialog_view_) {
     // A dialog is already showing. Ignore the new request.
     return;
   }
 
+  min_show_time_ = min_time;
+  dialog_show_time_ = base::ElapsedTimer();
+
   title_ = title;
   description_ = u"";
-  button_text_ = u"";
+  negative_button_text_ = u"";
+  positive_button_text_ = u"";
   on_positive_button_clicked_callback_ = base::DoNothing();
 
   if (view_factory_for_test_) {
@@ -80,8 +91,12 @@ std::u16string AutofillDialogControllerImpl::GetDescriptionText() const {
   return description_;
 }
 
-std::u16string AutofillDialogControllerImpl::GetButtonText() const {
-  return button_text_;
+std::u16string AutofillDialogControllerImpl::GetNegativeButtonText() const {
+  return negative_button_text_;
+}
+
+std::u16string AutofillDialogControllerImpl::GetPositiveButtonText() const {
+  return positive_button_text_;
 }
 
 content::WebContents& AutofillDialogControllerImpl::GetWebContents() const {
@@ -92,6 +107,17 @@ void AutofillDialogControllerImpl::Dismiss() {
   if (!autofill_dialog_view_) {
     return;
   }
+
+  base::TimeDelta time_shown = dialog_show_time_.Elapsed();
+  if (time_shown < min_show_time_) {
+    if (!dismiss_timer_.IsRunning()) {
+      dismiss_timer_.Start(FROM_HERE, min_show_time_ - time_shown, this,
+                           &AutofillDialogControllerImpl::Dismiss);
+    }
+    return;
+  }
+
+  dismiss_timer_.Stop();
 
   autofill_dialog_view_->Dismiss();
   autofill_dialog_view_.reset();

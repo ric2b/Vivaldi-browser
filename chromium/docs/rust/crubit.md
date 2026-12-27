@@ -22,11 +22,15 @@ following caveats:
     Chromium [uses Crubit](https://crrev.com/c/7749970)
     and ships to mobile and desktop targets.)
 
-*   **2nd-party project limitations:** Projects like PDFium or V8 currently
-    support non-Chromium clients and alternative toolchains that may lack
-    Crubit support. Adopting Crubit in these projects requires either helping
-    their clients adopt Crubit, or making a policy decision to only support
-    clients that have Crubit available.
+*   **2nd-party project limitations:** In principle, Crubit will work in
+    projects like PDFium or V8 as well. However, such projects usually
+    support non-Chromium clients or alternative toolchains that may lack
+    Crubit support. In order to use Crubit in a 2nd-party project, that
+    project must first:
+    * Make a policy decision to only support clients that have Crubit available,
+      and/or help their clients set up Crubit support.
+    * Enable Crubit in their build system by
+      [providing `//build_overrides/crubit.gni`](https://source.chromium.org/chromium/chromium/src/+/main:build/rust/gni_impl/cpp_api_from_rust.gni;l=59-62;drc=51d2448c9b469ac9a7e5fd349a624c71291a7510).
 
 Other notes:
 
@@ -56,8 +60,16 @@ Other notes:
 
 ## Known issues
 
-* https://crbug.com/536539387:
-  Crubit support libraries may trigger `-Wnullability-completeness`
+* https://crbug.com/545486505:
+  Crubit link failure: `lld-link: error: undefined symbol: ___crubit_thunk_foo_bar_baz`
+    - `cpp_api_from_rust`-generated APIs cannot be called from another build
+      component (another `.so` or `.dll`) than the one that contains the
+      Crubit-generated `source_set`.
+    - A workaround is to define and call out-of-line functions.  See for example
+      https://crbug.com/545486505#comment2
+* https://crbug.com/549864599:
+  `cpp_api_from_rust` is not supported in the host toolchain (e.g. when
+  generating bindings for host-side build tools).
 
 ## Using `cpp_api_from_rust` in Chromium
 
@@ -290,3 +302,10 @@ $ cat out/rel/gen/build/rust/tests/test_cpp_api_from_rust/rust_lib.h
 ```
 
 Then you want to read the "Specifying binding dependencies" section above.
+
+### Build performance
+
+Most Crubit users do not need to worry about this.  But if the bindings are used
+by a widely used C++ target (for example by a `component` that thousands of C++
+files depend on, directly or transitively), then see
+[Crubit and build performance](crubit/build_performance.md).

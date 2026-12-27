@@ -89,9 +89,6 @@
   } else {
     [self attachContextualPanelEntrypoint];
   }
-  id<GeminiCommands> geminiHandler =
-      HandlerForProtocol(_dispatcher, GeminiCommands);
-  _mediator.geminiHandler = geminiHandler;
   if (!IsChromeNextIaEnabled()) {
     [_dispatcher startDispatchingToTarget:_mediator
                               forProtocol:@protocol(LocationBarBadgeCommands)];
@@ -172,6 +169,16 @@
   return [self.viewController helpAnchorUsingBottomOmnibox:isBottomOmnibox];
 }
 
+- (void)locationBarBadgeMediator:(LocationBarBadgeMediator*)mediator
+    startGeminiEntryFlowWithStartupState:(GeminiStartupState*)startupState {
+  id<GeminiCommands> geminiHandler =
+      HandlerForProtocol(_dispatcher, GeminiCommands);
+  [geminiHandler startGeminiEntryFlowWithStartupState:startupState
+                                   baseViewController:self.baseViewController
+                             showSnackbarOnCompletion:YES
+                                           completion:nil];
+}
+
 #pragma mark - ContextualPanelEntrypointCommands
 
 - (void)notifyContextualPanelEntrypointIPHDismissed {
@@ -195,23 +202,23 @@
 #pragma mark - LocationBarBadgeCommands
 
 - (void)updateBadgeConfig:(LocationBarBadgeConfiguration*)config {
-  CHECK(IsChromeNextIaEnabled());
   [_mediator updateBadgeConfig:config];
 }
 
 - (void)updateColorForIPH {
-  CHECK(IsChromeNextIaEnabled());
   [_mediator updateColorForIPH];
 }
 
 - (void)markDisplayedBadgeAsUnread:(BOOL)read {
-  CHECK(IsChromeNextIaEnabled());
   [_mediator markDisplayedBadgeAsUnread:read];
 }
 
 - (void)setBadgeCustomLeadingViewType:(CustomLeadingViewType)type {
-  CHECK(IsChromeNextIaEnabled());
   // No-op.
+}
+
+- (void)hideBadgeForType:(LocationBarBadgeType)type {
+  [_mediator hideBadgeForType:type];
 }
 
 #pragma mark - Private

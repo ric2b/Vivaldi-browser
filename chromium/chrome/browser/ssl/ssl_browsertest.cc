@@ -57,12 +57,12 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ssl/cert_verifier_browser_test.h"
 #include "chrome/browser/ssl/chrome_security_blocking_page_factory.h"
+#include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/ssl/https_upgrades_util.h"
 #include "chrome/browser/ssl/ssl_browsertest_base.h"
 #include "chrome/browser/ssl/ssl_browsertest_util.h"
 #include "chrome/browser/ssl/ssl_client_certificate_selector.h"
 #include "chrome/browser/ssl/ssl_error_controller_client.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -95,6 +95,7 @@
 #include "components/policy/core/common/policy_types.h"
 #include "components/policy/policy_constants.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/safe_browsing/buildflags.h"
 #include "components/safe_browsing/core/common/features.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #include "components/security_interstitials/content/bad_clock_blocking_page.h"
@@ -115,7 +116,6 @@
 #include "components/security_interstitials/core/https_only_mode_metrics.h"
 #include "components/security_interstitials/core/metrics_helper.h"
 #include "components/security_interstitials/core/pref_names.h"
-#include "components/security_state/content/security_state_tab_helper.h"
 #include "components/security_state/core/security_state.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/tabs/public/tab_interface.h"
@@ -148,7 +148,6 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_mock_cert_verifier.h"
 #include "content/public/test/download_test_observer.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/prerender_test_util.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_renderer_host.h"
@@ -156,6 +155,7 @@
 #include "content/public/test/url_loader_interceptor.h"
 #include "crypto/hash.h"
 #include "extensions/browser/event_router.h"
+#include "extensions/buildflags/buildflags.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -203,6 +203,8 @@
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/extensions/chrome_test_extension_loader.h"
@@ -212,7 +214,7 @@
 #include "extensions/test/test_extension_dir.h"
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
-#if BUILDFLAG(USE_NSS_CERTS)
+#if BUILDFLAG(USE_NSS_CLIENT_CERTS)
 #include "chrome/browser/net/nss_service.h"
 #include "chrome/browser/net/nss_service_factory.h"
 #include "crypto/scoped_test_nss_db.h"
@@ -309,8 +311,9 @@ class SSLInterstitialTimerObserver {
  private:
   void OnTimerStarted(WebContents* web_contents) {
     timer_started_ = true;
-    if (web_contents_ == web_contents)
+    if (web_contents_ == web_contents) {
       message_loop_runner_->Quit();
+    }
   }
 
   bool timer_started_ = false;
@@ -405,7 +408,6 @@ void ExpectInterstitialElementHidden(WebContents* tab,
 }
 
 }  // namespace
-
 
 class SSLUITest : public SSLUITestBase {
  public:
@@ -932,7 +934,6 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestNoFaviconOnInterstitial) {
   EXPECT_FALSE(TabUIHelper::From(tab_interface)->ShouldDisplayFavicon());
 }
 
-
 // Visits a page with https error and don't proceed (and ensure we can still
 // navigate at that point):
 IN_PROC_BROWSER_TEST_F(SSLUITest, TestInterstitialCrossSiteNavigation) {
@@ -1167,8 +1168,9 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestWSSInvalidCertAndClose) {
   EXPECT_TRUE(base::EqualsCaseInsensitiveASCII(result, "pass"));
 
   // Close tabs which contains the test page.
-  for (int i = 0; i < 16; ++i)
+  for (int i = 0; i < 16; ++i) {
     chrome::CloseWebContents(browser(), tabs[i], false);
+  }
   chrome::CloseWebContents(browser(), tab, false);
 }
 
@@ -1205,16 +1207,13 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, MarkDataAsNonSecure) {
   WebContents* contents = browser()->tab_strip_model()->GetActiveWebContents();
   ASSERT_TRUE(contents);
 
-  SecurityStateTabHelper* helper =
-      SecurityStateTabHelper::FromWebContents(contents);
-  ASSERT_TRUE(helper);
-
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(browser(), GURL("data:text/plain,hello")));
-  EXPECT_EQ(security_state::WARNING, helper->GetSecurityLevel());
+  EXPECT_EQ(security_state::WARNING,
+            chrome_security_state::GetSecurityLevel(contents));
 }
 
-#if BUILDFLAG(USE_NSS_CERTS)
+#if BUILDFLAG(USE_NSS_CLIENT_CERTS)
 class SSLUITestWithClientCert : public SSLUITestBase {
  public:
   SSLUITestWithClientCert() : cert_db_(nullptr) {}
@@ -1304,7 +1303,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITestWithClientCert, DISABLED_TestWSSClientCert) {
   const std::u16string result = watcher.WaitAndGetTitle();
   EXPECT_TRUE(base::EqualsCaseInsensitiveASCII(result, "pass"));
 }
-#endif  // BUILDFLAG(USE_NSS_CERTS)
+#endif  // BUILDFLAG(USE_NSS_CLIENT_CERTS)
 
 // A stub ClientCertStore that returns a FakeClientCertIdentity.
 class ClientCertStoreStub : public net::ClientCertStore {
@@ -1337,8 +1336,9 @@ std::unique_ptr<net::ClientCertStore> CreateCertStore() {
         net::FakeClientCertIdentity::CreateFromCertAndKeyFiles(
             certs_dir, "client_1.pem", "client_1.pk8");
     EXPECT_TRUE(cert_identity.get());
-    if (cert_identity)
+    if (cert_identity) {
       cert_identity_list.push_back(std::move(cert_identity));
+    }
   }
 
   return std::unique_ptr<net::ClientCertStore>(
@@ -1357,8 +1357,9 @@ std::unique_ptr<net::ClientCertStore> CreateFailSigningCertStore() {
         net::FakeClientCertIdentity::CreateFromCertAndFailSigning(
             certs_dir, "client_1.pem");
     EXPECT_TRUE(cert_identity.get());
-    if (cert_identity)
+    if (cert_identity) {
       cert_identity_list.push_back(std::move(cert_identity));
+    }
   }
 
   return std::unique_ptr<net::ClientCertStore>(
@@ -1855,6 +1856,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestDisplaysInsecureForm) {
 
 // Verifies that an SSL interstitial generates SafeBrowsing extension api
 // events.
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 IN_PROC_BROWSER_TEST_F(SSLUITest, TestExtensionEvents) {
   class ExtensionEventObserver : public extensions::EventRouter::TestObserver {
    public:
@@ -1908,6 +1910,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestExtensionEvents) {
   extensions::EventRouter::Get(browser()->GetProfile())
       ->RemoveObserverForTesting(&observer);
 }
+#endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 
 // Visits a page that runs insecure content and tries to suppress the insecure
 // content warnings by randomizing location.hash.
@@ -2381,11 +2384,13 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestRedirectHTTPSToInvalidHTTP) {
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), GURL(https_url.spec() + invalid_url.spec())));
-  auto* helper = SecurityStateTabHelper::FromWebContents(
-      browser()->tab_strip_model()->GetActiveWebContents());
   // Check we don't keep the previous certificate state around.
-  EXPECT_FALSE(helper->GetVisibleSecurityState()->certificate);
-  EXPECT_EQ(helper->GetSecurityLevel(), security_state::SecurityLevel::NONE);
+  EXPECT_FALSE(chrome_security_state::GetVisibleSecurityState(
+                   browser()->tab_strip_model()->GetActiveWebContents())
+                   ->certificate);
+  EXPECT_EQ(chrome_security_state::GetSecurityLevel(
+                browser()->tab_strip_model()->GetActiveWebContents()),
+            security_state::SecurityLevel::NONE);
 }
 
 class SSLUITestWaitForDOMNotification : public SSLUITestIgnoreCertErrors,
@@ -2846,9 +2851,8 @@ class SSLUIWorkerFetchTest
                      ->IsContentBlocked(ContentSettingsType::MIXEDSCRIPT));
     ssl_test_util::CheckSecurityState(tab, CertError::NONE,
                                       security_state::NONE, AuthState::NONE);
-    EXPECT_FALSE(SecurityStateTabHelper::FromWebContents(tab)
-                     ->GetVisibleSecurityState()
-                     ->ran_mixed_content);
+    EXPECT_FALSE(
+        chrome_security_state::GetVisibleSecurityState(tab)->ran_mixed_content);
   }
 
   void CheckMixedContentSettings(bool allow_running_insecure_content,
@@ -2931,11 +2935,8 @@ IN_PROC_BROWSER_TEST_P(SSLUIWorkerFetchTest,
   ssl_test_util::CheckAuthenticationBrokenState(
       tab, net::CERT_STATUS_COMMON_NAME_INVALID, AuthState::NONE);
 
-  SecurityStateTabHelper* tab_helper =
-      SecurityStateTabHelper::FromWebContents(tab);
-  ASSERT_TRUE(tab_helper);
   std::unique_ptr<security_state::VisibleSecurityState> visible_security_state =
-      tab_helper->GetVisibleSecurityState();
+      chrome_security_state::GetVisibleSecurityState(tab);
   EXPECT_FALSE(visible_security_state->ran_mixed_content);
   EXPECT_FALSE(visible_security_state->displayed_mixed_content);
   EXPECT_FALSE(visible_security_state->ran_content_with_cert_errors);
@@ -2956,7 +2957,7 @@ IN_PROC_BROWSER_TEST_P(SSLUIWorkerFetchTest,
   ssl_test_util::CheckAuthenticationBrokenState(tab, CertError::NONE,
                                                 AuthState::NONE);
 
-  visible_security_state = tab_helper->GetVisibleSecurityState();
+  visible_security_state = chrome_security_state::GetVisibleSecurityState(tab);
   EXPECT_FALSE(visible_security_state->ran_mixed_content);
   EXPECT_FALSE(visible_security_state->displayed_mixed_content);
   EXPECT_TRUE(visible_security_state->ran_content_with_cert_errors);
@@ -3202,10 +3203,8 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestUnsafeContentsWithUserException) {
   ssl_test_util::CheckAuthenticationBrokenState(tab, CertError::NONE,
                                                 AuthState::NONE);
 
-  SecurityStateTabHelper* helper = SecurityStateTabHelper::FromWebContents(tab);
-  ASSERT_TRUE(helper);
   std::unique_ptr<security_state::VisibleSecurityState> visible_security_state =
-      helper->GetVisibleSecurityState();
+      chrome_security_state::GetVisibleSecurityState(tab);
   EXPECT_FALSE(visible_security_state->ran_mixed_content);
   EXPECT_FALSE(visible_security_state->displayed_mixed_content);
   EXPECT_TRUE(visible_security_state->ran_content_with_cert_errors);
@@ -3229,7 +3228,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestUnsafeContentsWithUserException) {
   ssl_test_util::CheckAuthenticationBrokenState(
       tab, net::CERT_STATUS_COMMON_NAME_INVALID, AuthState::NONE);
 
-  visible_security_state = helper->GetVisibleSecurityState();
+  visible_security_state = chrome_security_state::GetVisibleSecurityState(tab);
   EXPECT_FALSE(visible_security_state->ran_mixed_content);
   EXPECT_FALSE(visible_security_state->displayed_mixed_content);
   EXPECT_TRUE(visible_security_state->ran_content_with_cert_errors);
@@ -3242,10 +3241,8 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, TestUnsafeImageWithUserException) {
   ASSERT_NO_FATAL_FAILURE(
       SetUpUnsafeContentsWithUserException("/ssl/page_with_unsafe_image.html"));
 
-  SecurityStateTabHelper* helper = SecurityStateTabHelper::FromWebContents(tab);
-  ASSERT_TRUE(helper);
   std::unique_ptr<security_state::VisibleSecurityState> visible_security_state =
-      helper->GetVisibleSecurityState();
+      chrome_security_state::GetVisibleSecurityState(tab);
   EXPECT_FALSE(visible_security_state->ran_mixed_content);
   EXPECT_FALSE(visible_security_state->displayed_mixed_content);
   EXPECT_FALSE(visible_security_state->ran_content_with_cert_errors);
@@ -4287,9 +4284,9 @@ IN_PROC_BROWSER_TEST_F(SSLNetworkTimeBrowserTest,
   EXPECT_TRUE(contents->IsLoading());
   content::TestNavigationObserver observer(contents, 1);
   browser()->OpenURL(
-      content::OpenURLParams(https_server_.GetURL("/"), content::Referrer(),
-                             WindowOpenDisposition::CURRENT_TAB,
-                             ui::PAGE_TRANSITION_TYPED, false),
+      content::OpenURLParams::CreateBrowserInitiated(
+          https_server_.GetURL("/"), WindowOpenDisposition::CURRENT_TAB,
+          ui::PAGE_TRANSITION_TYPED),
       /*navigation_handle_callback=*/{});
   observer.Wait();
 
@@ -4333,11 +4330,7 @@ IN_PROC_BROWSER_TEST_F(SSLNetworkTimeBrowserTest,
 
 class CommonNameMismatchBrowserTest : public CertVerifierBrowserTest {
  public:
-  CommonNameMismatchBrowserTest() : CertVerifierBrowserTest() {
-    // Enable finch experiment for SSL common name mismatch handling.
-    base::FieldTrialList::CreateFieldTrial("SSLCommonNameMismatchHandling",
-                                           "Enabled");
-  }
+  CommonNameMismatchBrowserTest() = default;
 
   void SetUpOnMainThread() override {
     CertVerifierBrowserTest::SetUpOnMainThread();
@@ -4761,9 +4754,9 @@ IN_PROC_BROWSER_TEST_F(CommonNameMismatchBrowserTest,
   EXPECT_TRUE(contents->IsLoading());
   content::TestNavigationObserver observer(contents, 1);
   browser()->OpenURL(
-      content::OpenURLParams(GURL("https://google.com"), content::Referrer(),
-                             WindowOpenDisposition::CURRENT_TAB,
-                             ui::PAGE_TRANSITION_TYPED, false),
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL("https://google.com"), WindowOpenDisposition::CURRENT_TAB,
+          ui::PAGE_TRANSITION_TYPED),
       /*navigation_handle_callback=*/{});
   observer.Wait();
 
@@ -4859,11 +4852,11 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, RestoreHasSSLState) {
 
 void SetupRestoredTabWithNavigation(
     net::test_server::EmbeddedTestServer* https_server,
-    Browser* browser) {
+    BrowserWindowInterface* browser) {
   ASSERT_TRUE(https_server->Start());
   GURL url(https_server->GetURL("/ssl/google.html"));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser, url));
-  WebContents* tab = browser->tab_strip_model()->GetActiveWebContents();
+  WebContents* tab = browser->GetTabStripModel()->GetActiveWebContents();
 
   content::TestNavigationObserver observer(tab);
   EXPECT_TRUE(ExecJs(tab, "history.pushState({}, '', '');"));
@@ -4874,13 +4867,13 @@ void SetupRestoredTabWithNavigation(
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
   chrome::CloseTab(browser);
 
-  WebContents* blank_tab = browser->tab_strip_model()->GetActiveWebContents();
+  WebContents* blank_tab = browser->GetTabStripModel()->GetActiveWebContents();
 
   // Restore the tab.
   ui_test_utils::TabAddedWaiter tab_added_waiter(browser);
   chrome::RestoreTab(browser);
   tab_added_waiter.Wait();
-  tab = browser->tab_strip_model()->GetActiveWebContents();
+  tab = browser->GetTabStripModel()->GetActiveWebContents();
   EXPECT_TRUE(content::WaitForLoadStop(tab));
 
   EXPECT_NE(tab, blank_tab);
@@ -4924,8 +4917,9 @@ std::unique_ptr<net::test_server::HttpResponse> ChangingHandler(
     const std::string& relative_url,
     const GURL& redirect_url,
     const net::test_server::HttpRequest& request) {
-  if (request.relative_url != relative_url)
+  if (request.relative_url != relative_url) {
     return nullptr;
+  }
 
   std::unique_ptr<net::test_server::BasicHttpResponse> http_response(
       new net::test_server::BasicHttpResponse);
@@ -5228,8 +5222,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, SSLStateOnDifferentHttpResponses) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), success_url));
   WebContents* tab = browser()->tab_strip_model()->GetActiveWebContents();
 
-  auto* helper = SecurityStateTabHelper::FromWebContents(tab);
-  EXPECT_TRUE(helper->GetVisibleSecurityState()->certificate);
+  EXPECT_TRUE(chrome_security_state::GetVisibleSecurityState(tab)->certificate);
 
   content::NavigationEntry* entry = tab->GetController().GetVisibleEntry();
   ASSERT_TRUE(entry);
@@ -5242,8 +5235,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, SSLStateOnDifferentHttpResponses) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), error_url));
 
   tab = browser()->tab_strip_model()->GetActiveWebContents();
-  helper = SecurityStateTabHelper::FromWebContents(tab);
-  EXPECT_TRUE(helper->GetVisibleSecurityState()->certificate);
+  EXPECT_TRUE(chrome_security_state::GetVisibleSecurityState(tab)->certificate);
 
   entry = tab->GetController().GetVisibleEntry();
   ASSERT_TRUE(entry);
@@ -5255,8 +5247,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, SSLStateOnDifferentHttpResponses) {
   GURL not_found_url = https_server_.GetURL("/not-found");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), not_found_url));
   tab = browser()->tab_strip_model()->GetActiveWebContents();
-  helper = SecurityStateTabHelper::FromWebContents(tab);
-  EXPECT_TRUE(helper->GetVisibleSecurityState()->certificate);
+  EXPECT_TRUE(chrome_security_state::GetVisibleSecurityState(tab)->certificate);
 
   entry = tab->GetController().GetVisibleEntry();
   ASSERT_TRUE(entry);
@@ -6349,8 +6340,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, NetworkErrorDoesntRevokeExemptions) {
 // Checks we don't attempt to show an interstitial (or crash) when visiting an
 // SSL error related page in chrome://network-errors. Regression test for
 // crbug.com/41453481
-IN_PROC_BROWSER_TEST_F(SSLUITest,
-                       NoInterstitialOnNetworkErrorPage) {
+IN_PROC_BROWSER_TEST_F(SSLUITest, NoInterstitialOnNetworkErrorPage) {
   GURL invalid_cert_url(blink::kChromeUINetworkErrorURL);
   GURL::Replacements replacements;
   replacements.SetPathStr("-207");
@@ -6424,8 +6414,7 @@ IN_PROC_BROWSER_TEST_F(SSLUITest, OpenWhitepaperInNewTab) {
   content::TestNavigationObserver nav_observer(nullptr);
   nav_observer.StartWatchingNewWebContents();
   SendInterstitialCommand(
-      interstitial_tab,
-      security_interstitials::CMD_OPEN_WHITEPAPER_IN_NEW_TAB);
+      interstitial_tab, security_interstitials::CMD_OPEN_WHITEPAPER_IN_NEW_TAB);
   nav_observer.Wait();
 
   EXPECT_EQ(2, browser()->tab_strip_model()->count());
@@ -6615,8 +6604,9 @@ class SSLUIDynamicInterstitialTest : public CertVerifierBrowserTest {
     security_interstitials::SecurityInterstitialTabHelper* helper =
         security_interstitials::SecurityInterstitialTabHelper::FromWebContents(
             tab);
-    if (!helper)
+    if (!helper) {
       return nullptr;
+    }
     return helper->GetBlockingPageForCurrentlyCommittedNavigationForTesting();
   }
 
@@ -7206,74 +7196,6 @@ IN_PROC_BROWSER_TEST_F(SSLUITestWithEnhancedProtectionMessage,
   ASSERT_TRUE(chrome_browser_interstitials::IsShowingSSLInterstitial(contents));
   ExpectInterstitialElementHidden(contents, "enhanced-protection-message",
                                   true /* expect_hidden */);
-}
-
-class InsecureFormNavigationThrottleFencedFrameBrowserTest
-    : public InProcessBrowserTest {
- public:
-  InsecureFormNavigationThrottleFencedFrameBrowserTest() = default;
-  ~InsecureFormNavigationThrottleFencedFrameBrowserTest() override = default;
-
-  WebContents* GetWebContents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
-  }
-
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_helper_;
-  }
-
- private:
-  content::test::FencedFrameTestHelper fenced_frame_helper_;
-};
-
-// Tests that a fenced frame doesn't create a security interstitial.
-IN_PROC_BROWSER_TEST_F(InsecureFormNavigationThrottleFencedFrameBrowserTest,
-                       DoNotCreateSecurityInterstitialInFencedFrame) {
-  ASSERT_TRUE(embedded_test_server()->Start());
-  net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
-  https_server.AddDefaultHandlers(GetChromeTestDataDir());
-  ASSERT_TRUE(https_server.Start());
-
-  GURL initial_url = https_server.GetURL("/title1.html");
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), initial_url));
-
-  std::string replacement_path =
-      SSLUITestBase::GetFilePathWithHostAndPortReplacement(
-          "/ssl/page_displays_insecure_form.html",
-          embedded_test_server()->host_port_pair());
-  GURL form_site_url = https_server.GetURL(replacement_path);
-
-  // Navigate to site with an insecure form and submit it in a fenced frame.
-  content::RenderFrameHost* fenced_frame =
-      fenced_frame_test_helper().CreateFencedFrame(browser()
-                                                       ->tab_strip_model()
-                                                       ->GetActiveWebContents()
-                                                       ->GetPrimaryMainFrame(),
-                                                   form_site_url);
-  ASSERT_TRUE(fenced_frame);
-  content::TestNavigationObserver observer(GetWebContents());
-  content::WebContentsConsoleObserver console_observer(GetWebContents());
-  console_observer.SetPattern(
-      "Mixed Content: The page at * was loaded over a secure connection, but "
-      "contains a form that targets an insecure endpoint "
-      "'http://does-not-exist.test/ssl/google_files/logo.gif'. This endpoint "
-      "should be made available over a secure connection.");
-  ASSERT_TRUE(content::ExecJs(fenced_frame, "submitForm();"));
-  observer.Wait();
-
-  security_interstitials::SecurityInterstitialTabHelper* helper =
-      security_interstitials::SecurityInterstitialTabHelper::FromWebContents(
-          GetWebContents());
-
-  // No interstitial should be created in the fenced frame, and the the fenced
-  // frame should be in |form_site_url| and primary mainframe should be in the
-  // initial URL.
-  EXPECT_TRUE(!helper || !helper->IsDisplayingInterstitial());
-  EXPECT_EQ(fenced_frame->GetLastCommittedURL(), form_site_url);
-  EXPECT_EQ(GetWebContents()->GetVisibleURL(), initial_url);
-
-  // Check console message was printed.
-  EXPECT_EQ(console_observer.messages().size(), 1u);
 }
 
 // TODO(jcampan): more tests to do below.

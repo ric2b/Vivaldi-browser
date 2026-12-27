@@ -25,7 +25,7 @@ source_set("skills") {
     "//chrome/browser/optimization_guide",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/signin",
-    "//chrome/browser/sync:factories",
+    "//chrome/browser/sync:data_type_store_service_factory",
     "//chrome/common:channel_info",
     "//components/keyed_service/core",
     "//components/skills:features",
@@ -50,9 +50,11 @@ source_set("public") {
   ]
   if (!is_android) {
     sources += [ "skills_ui_window_controller.h" ]
+    public_deps = [ "//components/signin/public/identity_manager" ]
     deps += [
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/toasts/api:toasts",
+      "//components/prefs",
     ]
   }
 }
@@ -94,12 +96,15 @@ source_set("ui") {
   ]
   if (!is_android) {
     deps += [
+      "//chrome/browser/signin",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/toasts/api:toasts",
       "//chrome/browser/ui/webui",
       "//chrome/browser/ui/webui/skills",
       "//components/constrained_window",
+      "//components/prefs",
       "//components/web_modal",
     ]
   }
@@ -111,6 +116,7 @@ source_set("browser_tests") {
   sources = []
   if (!is_android) {
     sources += [
+      "enterprise_skills_provider_browsertest.cc",
       "skills_api_functional_browsertest.cc",
       "skills_dialog_launcher_browsertest.cc",
       "skills_functional_browsertest.cc",
@@ -126,17 +132,29 @@ source_set("browser_tests") {
     "//chrome/browser/glic",
     "//chrome/browser/glic/test_support",
     "//chrome/browser/ui",
+    "//chrome/browser/ui/browser_window",
     "//chrome/test:test_support",
     "//components/skills:features",
+    "//components/skills/internal",
     "//components/skills/public",
     "//components/skills/public:mojo_bindings",
   ]
   if (!is_android) {
     deps += [
+      "//chrome/browser/signin",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/toasts/api:toasts",
+      "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/webui",
       "//chrome/browser/ui/webui/skills",
+      "//components/signin/public/identity_manager:test_support",
+    ]
+  }
+  if (is_chromeos) {
+    deps += [
+      "//chrome/browser/chromeos/policy/dlp",
+      "//chrome/browser/chromeos/policy/dlp/test:test_support",
     ]
   }
 }
@@ -164,6 +182,7 @@ source_set("interactive_ui_tests") {
     "//chrome/browser/glic:mojo_bindings",
     "//chrome/browser/glic/test_support",
     "//chrome/browser/sync:factories",
+    "//chrome/browser/ui/browser_window",
     "//chrome/test:test_support",
     "//components/skills:features",
     "//components/skills/internal",
@@ -201,6 +220,8 @@ source_set("unit_tests") {
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/profiles:profile",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_browser_process",
     "//components/keyed_service/core",
     "//components/skills:features",
     "//components/skills/mocks",

@@ -19,7 +19,6 @@ import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.blink.mojom.RpContext;
 import org.chromium.blink.mojom.RpMode;
 import org.chromium.chrome.browser.customtabs.CustomTabActivity;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabFavicon;
 import org.chromium.chrome.browser.tab.TabObserver;
@@ -43,7 +42,6 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
-import org.chromium.components.browser_ui.bottomsheet.EmptyBottomSheetObserver;
 import org.chromium.components.ukm.UkmRecorder;
 import org.chromium.content.webid.IdentityRequestDialogDisclosureField;
 import org.chromium.content.webid.IdentityRequestDialogDismissReason;
@@ -74,8 +72,9 @@ class AccountSelectionMediator {
     private boolean mRegisteredObservers;
     private boolean mWasDismissed;
     private boolean mCanShowUi = true;
-    // Keeps track of the last bottom sheet seen by the BottomSheetObserver. Used to know whether a
-    // sheet state change affects the BottomSheet owned by this object or not.
+    // Keeps track of the last bottom sheet seen by the BottomSheetObserver.
+    // Used to know whether a sheet state change affects the BottomSheet owned
+    // by this object or not.
     private BottomSheetContent mLastSheetSeen;
     @VisibleForTesting private final Tab mTab;
     private final AccountSelectionComponent.Delegate mDelegate;
@@ -203,7 +202,7 @@ class AccountSelectionMediator {
         }
 
         mBottomSheetObserver =
-                new EmptyBottomSheetObserver() {
+                new BottomSheetObserver() {
                     // Sends focus events to the relevant views for accessibility.
                     // TODO(crbug.com/40262629): Add tests for TalkBack on FedCM.
                     private void focusForAccessibility() {
@@ -247,7 +246,6 @@ class AccountSelectionMediator {
                             if (reason == BottomSheetController.StateChangeReason.NONE) {
                                 mBottomSheetController.hideContent(mBottomSheetContent, true);
                             } else {
-                                super.onSheetClosed(reason);
                                 @IdentityRequestDialogDismissReason
                                 int dismissReason = IdentityRequestDialogDismissReason.OTHER;
                                 if (reason == BottomSheetController.StateChangeReason.SWIPE) {
@@ -343,7 +341,7 @@ class AccountSelectionMediator {
                 };
 
         mTabObserver =
-                new EmptyTabObserver() {
+                new TabObserver() {
                     @Override
                     public void onDidStartNavigationInPrimaryMainFrame(
                             Tab tab, NavigationHandle navigationHandle) {
@@ -407,7 +405,7 @@ class AccountSelectionMediator {
             @RpContext.EnumType int rpContext,
             Boolean isMultipleIdps) {
         Runnable closeOnClickRunnable = null;
-        if (!mBottomSheetController.isLargeFormFactorUiEnabled(mBottomSheetContent)) {
+        if (!mBottomSheetController.willShowFrameworkCloseButton(mBottomSheetContent)) {
             closeOnClickRunnable =
                     () -> {
                         onDismissed(IdentityRequestDialogDismissReason.CLOSE_BUTTON);
@@ -834,6 +832,14 @@ class AccountSelectionMediator {
         } else {
             showContent();
         }
+    }
+
+    /**
+     * Whether FedCM UI may currently be shown. Flows that do not go through {@link #showContent()}
+     * (such as the native app UI, which hands off to another activity) must consult this directly.
+     */
+    boolean canShowUi() {
+        return mCanShowUi;
     }
 
     void showUrl(Context context, @IdentityRequestDialogLinkType int linkType, GURL url) {
@@ -1297,8 +1303,6 @@ class AccountSelectionMediator {
     }
 
     private void recordCloseSheetMetrics() {
-        RecordHistogram.recordBooleanHistogram(
-                "Blink.FedCm.CloseVerifySheet.Android", mHeaderType == HeaderType.VERIFY);
         RecordHistogram.recordEnumeratedHistogram(
                 "Blink.FedCm.ClosedSheetType.Android", getSheetType(), SheetType.MAX_VALUE + 1);
     }

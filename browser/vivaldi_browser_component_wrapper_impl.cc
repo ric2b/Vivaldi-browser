@@ -33,11 +33,13 @@
 #include "chrome/browser/resource_coordinator/tab_manager.h"
 #include "chrome/browser/sessions/session_tab_helper_factory.h"
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
+#include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/tab_contents/tab_util.h"
 #include "chrome/browser/task_manager/web_contents_tags.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -120,6 +122,8 @@
 #include "components/send_tab_to_self/target_device_info.h"
 #include "components/sync_device_info/device_info_sync_service.h"
 
+#include "url/origin.h"
+
 // Note; |vivaldi_browser_component_wrapper_impl| needs to be included last
 // because trickery.
 #include "browser/tab_positioning.h"
@@ -166,7 +170,7 @@ void SetAllowRunningInsecureContent(content::RenderFrameHost* frame) {
   renderer->SetAllowRunningInsecureContent();
 }
 
-void UpdateExtData(Browser* browser,
+void UpdateExtData(BrowserWindowInterface* browser,
                    content::WebContents* source,
                    content::WebContents* target,
                    NavigateParams* nav_params) {
@@ -381,25 +385,22 @@ bool VivaldiBrowserComponentWrapperImpl::BrowserListHasActive(
 void VivaldiBrowserComponentWrapperImpl::BrowserListInitVivaldiCommandState() {
   ForEachCurrentAndNewBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser_window_interface) {
-        browser_window_interface->GetFeatures()
-            .browser_command_controller()
+        chrome::BrowserCommandController::From(browser_window_interface)
             ->InitVivaldiCommandState();
         return true;  // continue iterating
       });
 }
 
-Browser* VivaldiBrowserComponentWrapperImpl::FindBrowserWithTab(
+BrowserWindowInterface* VivaldiBrowserComponentWrapperImpl::FindBrowserWithTab(
     content::WebContents* tab) {
-  BrowserWindowInterface* browser =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(tab);
-  return browser ? browser->GetBrowserForMigrationOnly() : nullptr;
+  return GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(tab);
 }
 
-Browser* VivaldiBrowserComponentWrapperImpl::FindLastActiveBrowserWithProfile(
+BrowserWindowInterface*
+VivaldiBrowserComponentWrapperImpl::FindLastActiveBrowserWithProfile(
     Profile* profile) {
-  BrowserWindowInterface* const browser =
-      ProfileBrowserCollection::GetForProfile(profile)->GetLastActiveBrowser();
-  return browser ? browser->GetBrowserForMigrationOnly() : nullptr;
+  return ProfileBrowserCollection::GetForProfile(profile)
+      ->GetLastActiveBrowser();
 }
 
 void VivaldiBrowserComponentWrapperImpl::BrowserDoCloseContents(
@@ -407,17 +408,18 @@ void VivaldiBrowserComponentWrapperImpl::BrowserDoCloseContents(
   BrowserWindowInterface* browser =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(tab);
   if (browser) {
-    browser->GetBrowserForMigrationOnly()->DoCloseContents(tab);
+    BrowserWebContentsDelegate::From(browser)->CloseContents(tab);
   }
 }
 
-Browser* VivaldiBrowserComponentWrapperImpl::FindBrowserForEmbedderWebContents(
+BrowserWindowInterface*
+VivaldiBrowserComponentWrapperImpl::FindBrowserForEmbedderWebContents(
     content::WebContents* web_contents) {
   return vivaldi::FindBrowserForEmbedderWebContents(web_contents);
 }
 
 void VivaldiBrowserComponentWrapperImpl::ShowExtensionErrorDialog(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     extensions::ExternalInstallError* error) {
   static_cast<extensions::ExternalInstallErrorDesktop*>(error)->ShowDialog(
       browser);
@@ -431,7 +433,7 @@ void VivaldiBrowserComponentWrapperImpl::EnsureTabDialogsCreated(
 }
 
 content::WebContents* VivaldiBrowserComponentWrapperImpl::BrowserAddNewContents(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     content::WebContents* source,
     std::unique_ptr<content::WebContents> new_contents,
     const GURL& target_url,
@@ -439,7 +441,7 @@ content::WebContents* VivaldiBrowserComponentWrapperImpl::BrowserAddNewContents(
     const blink::mojom::WindowFeatures& window_features,
     bool user_gesture,
     bool* was_blocked) {
-  return browser->AddNewContentsVivaldi(
+  return BrowserWebContentsDelegate::From(browser)->AddNewContents(
       source, std::move(new_contents), target_url, disposition, window_features,
       user_gesture, was_blocked);
 }
@@ -465,11 +467,11 @@ VivaldiBrowserComponentWrapperImpl::WebViewGuestOpenUrlFromTab(
     profile = profile->GetPrimaryOTRProfile(/*create_if_needed=*/true);
   }
 
-  Browser* browser = ::vivaldi::FindBrowserWithTab(source);
+  BrowserWindowInterface* browser = ::vivaldi::FindBrowserWithTab(source);
   if (!browser || params.disposition == WindowOpenDisposition::OFF_THE_RECORD) {
     BrowserWindowInterface* bwi =
         ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
-    browser = bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+    browser = bwi;
   }
 
   if (!browser && params.disposition != WindowOpenDisposition::OFF_THE_RECORD) {
@@ -478,10 +480,12 @@ VivaldiBrowserComponentWrapperImpl::WebViewGuestOpenUrlFromTab(
     browser = ::vivaldi::FindBrowserWithNonTabContent(source);
   }
 
-  if (!browser && Browser::GetCreationStatusForProfile(profile) ==
+  if (!browser && GetBrowserWindowCreationStatusForProfile(*profile) ==
                       Browser::CreationStatus::kOk) {
-    browser =
-        Browser::Create(Browser::CreateParams(profile, params.user_gesture));
+    BrowserWindowCreateParams
+      window_params(BrowserWindowCreateParams(profile, params.user_gesture));
+    window_params.is_vivaldi = true;
+    browser = CreateBrowserWindow(std::move(window_params));
   }
 
   NavigateParams nav_params(browser, params.url, params.transition);
@@ -748,7 +752,7 @@ void VivaldiBrowserComponentWrapperImpl::SetContentSettingCustomScope(
 }
 
 content::WebContents* VivaldiBrowserComponentWrapperImpl::GetFollowerTab(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     const std::string follower_tab_ext_id) {
   TabStripModel* tab_strip = browser->tab_strip_model();
   for (int i = 0; i < tab_strip->count(); ++i) {
@@ -762,9 +766,9 @@ content::WebContents* VivaldiBrowserComponentWrapperImpl::GetFollowerTab(
   return nullptr;
 }
 
-Browser* VivaldiBrowserComponentWrapperImpl::GetWorkspaceBrowser(
+BrowserWindowInterface* VivaldiBrowserComponentWrapperImpl::GetWorkspaceBrowser(
     const double workspace_id) {
-  Browser* browser = nullptr;
+  BrowserWindowInterface* browser = nullptr;
   ForEachCurrentAndNewBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser_interface) {
         TabStripModel* tab_strip = browser_interface->GetTabStripModel();
@@ -775,7 +779,7 @@ Browser* VivaldiBrowserComponentWrapperImpl::GetWorkspaceBrowser(
             BrowserWindowInterface* bwi =
                 GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
                     browser_interface->GetSessionID());
-            browser = bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+            browser = bwi;
             return false;  // stop iterating
           }
         }
@@ -811,7 +815,7 @@ VivaldiBrowserComponentWrapperImpl::VivaldiBrowserWindowFromId(int id) {
 
 VivaldiBrowserWindow*
 VivaldiBrowserComponentWrapperImpl::VivaldiBrowserWindowFromBrowser(
-    Browser* browser) {
+    BrowserWindowInterface* browser) {
   return VivaldiBrowserWindow::FromBrowser(browser);
 }
 
@@ -837,15 +841,15 @@ int VivaldiBrowserComponentWrapperImpl::WindowPrivateCreate(
              extensions::vivaldi::window_private::WindowType::kDevtools) {
     browser_type = Browser::TYPE_DEVTOOLS;
   }
-  Browser* browser;
+  BrowserWindowInterface* browser;
   if (browser_type == Browser::TYPE_DEVTOOLS) {
-    Browser::CreateParams create_params =
-        Browser::CreateParams::CreateForDevToolsForVivaldi(profile);
+    BrowserWindowCreateParams create_params =
+        BrowserWindowCreateParams::CreateForDevToolsForVivaldi(profile);
     create_params.window_name = window_key;
     create_params.viv_ext_data = viv_ext_data;
-    browser = Browser::Create(create_params);
+    browser = CreateBrowserWindow(std::move(create_params));
   } else {
-    Browser::CreateParams create_params(browser_type, profile, true);
+    BrowserWindowCreateParams create_params(browser_type, profile, true);
     create_params.is_vivaldi = true;
     create_params.viv_ext_data = viv_ext_data;
 #if BUILDFLAG(IS_WIN)
@@ -854,9 +858,10 @@ int VivaldiBrowserComponentWrapperImpl::WindowPrivateCreate(
 #endif
     create_params.initial_bounds = window_bounds;
     create_params.window_name = window_key;
-    create_params.creation_source = Browser::CreationSource::kStartupCreator;
+    create_params.creation_source =
+        BrowserWindowCreateParams::CreationSource::kStartupCreator;
 
-    browser = Browser::Create(create_params);
+    browser = CreateBrowserWindow(std::move(create_params));
   }
   // Delay sending the response until the newly created window has
   // finished its navigation or was closed during that process.
@@ -871,10 +876,11 @@ int VivaldiBrowserComponentWrapperImpl::WindowPrivateCreate(
     browser->OpenURL(urlparams, /*navigation_handle = */ {});
   }
 
-  return browser->session_id().id();
+  return browser->GetSessionID().id();
 }
 
-Browser* VivaldiBrowserComponentWrapperImpl::FindBrowserByWindowId(
+BrowserWindowInterface*
+VivaldiBrowserComponentWrapperImpl::FindBrowserByWindowId(
     int32_t window_id) {
   return ::vivaldi::FindBrowserByWindowId(window_id);
 }
@@ -991,10 +997,11 @@ void VivaldiBrowserComponentWrapperImpl::DoBeforeUnloadFired(
     content::WebContents* web_contents,
     bool proceed,
     bool* proceed_to_fire_unload) {
-  Browser* browser = ::vivaldi::FindBrowserWithTab(web_contents);
+  BrowserWindowInterface* browser = ::vivaldi::FindBrowserWithTab(web_contents);
   DCHECK(browser);
   if (browser) {
-    browser->DoBeforeUnloadFired(web_contents, proceed, proceed_to_fire_unload);
+    BrowserWebContentsDelegate::From(browser)->BeforeUnloadFired(
+        web_contents, proceed, proceed_to_fire_unload);
   }
 }
 
@@ -1058,7 +1065,7 @@ void VivaldiBrowserComponentWrapperImpl::RevertTranslation(
 
 void VivaldiBrowserComponentWrapperImpl::ActivateWebContentsInTabStrip(
     content::WebContents* web_contents) {
-  Browser* browser = ::vivaldi::FindBrowserWithTab(web_contents);
+  BrowserWindowInterface* browser = ::vivaldi::FindBrowserWithTab(web_contents);
   DCHECK(browser);
   if (!browser) {
     return;
@@ -1081,7 +1088,7 @@ bool VivaldiBrowserComponentWrapperImpl::ShowGlobalError(
   GlobalError* error =
       root_doc_handler->GetGlobalErrorByMenuItemCommandID(command_id);
 
-  Browser* browser =
+  BrowserWindowInterface* browser =
       VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
           window_id);
   if (!error || !browser) {
@@ -1130,7 +1137,7 @@ void VivaldiBrowserComponentWrapperImpl::AddGuestToTabStripModel(
     bool activePage,
     bool inherit_opener,
     bool is_extension_host) {
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(windowId);
+  BrowserWindowInterface* browser = ::vivaldi::FindBrowserByWindowId(windowId);
 
   if (is_extension_host) {
     // This is an extension popup, split mode extensions (incognito) will have a
@@ -1142,7 +1149,7 @@ void VivaldiBrowserComponentWrapperImpl::AddGuestToTabStripModel(
 
     BrowserWindowInterface* bwi =
         ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
-    browser = bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+    browser = bwi;
 
     if (!browser) {
       sessions::TabRestoreService* trs =
@@ -1152,7 +1159,7 @@ void VivaldiBrowserComponentWrapperImpl::AddGuestToTabStripModel(
       trs->RestoreMostRecentEntry(nullptr);
       bwi =
           ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
-      browser = bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+      browser = bwi;
     }
   }
 
@@ -1166,7 +1173,7 @@ void VivaldiBrowserComponentWrapperImpl::AddGuestToTabStripModel(
         ProfileBrowserCollection::GetForProfile(
             Profile::FromBrowserContext(guest_content->GetBrowserContext()))
             ->FindTabbedBrowser();
-    browser = bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+    browser = bwi;
 
     if (!browser || !browser->GetWindow()) {
       NOTREACHED();
@@ -1580,7 +1587,8 @@ void VivaldiBrowserComponentWrapperImpl::AddRegistryHandlerPermissionRequest(
       requesting_frame,
       std::make_unique<
           custom_handlers::RegisterProtocolHandlerPermissionRequest>(
-          registry, handler, handler.url(), std::move(*fullscreen_block)));
+          registry, handler, url::Origin::Create(handler.url()),
+          std::move(*fullscreen_block)));
 }
 
 void VivaldiBrowserComponentWrapperImpl::SetOrRollbackProtocolHandler(
@@ -1735,9 +1743,15 @@ void VivaldiBrowserComponentWrapperImpl::CreateWebNavigationTabObserver(
   extensions::WebNavigationTabObserver::CreateForWebContents(web_contents);
 }
 
+BrowserWebContentsDelegate*
+VivaldiBrowserComponentWrapperImpl::GetBrowserWebContentsDelegate(
+    BrowserWindowInterface* browser) {
+  return BrowserWebContentsDelegate::From(browser);
+}
+
 void VivaldiBrowserComponentWrapperImpl::OpenExtensionOptionPage(
     const extensions::Extension* extension,
-    Browser* browser) {
+    BrowserWindowInterface* browser) {
   extensions::ExtensionTabUtil::OpenOptionsPage(extension, browser);
 }
 
@@ -1800,7 +1814,7 @@ bool VivaldiBrowserComponentWrapperImpl::ExecuteCommandMenuItem(
 }
 
 void VivaldiBrowserComponentWrapperImpl::VivaldiForBrowserShowWebsiteSettingsAt(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     Profile* profile,
     content::WebContents* web_contents,
     const GURL& url,
@@ -1810,4 +1824,31 @@ void VivaldiBrowserComponentWrapperImpl::VivaldiForBrowserShowWebsiteSettingsAt(
     browser_window->VivaldiShowWebsiteSettingsAt(profile, web_contents, url,
                                                  pos);
   }
+}
+
+void VivaldiBrowserComponentWrapperImpl::SetFullscreen(
+    BrowserWindowInterface* browser,
+    bool enable,
+    int64_t display_id) {
+  VivaldiBrowserWindow* window =
+      static_cast<VivaldiBrowserWindow*>(browser->GetWindow());
+  window->SetFullscreen(enable, display_id);
+}
+
+security_state::SecurityLevel
+VivaldiBrowserComponentWrapperImpl::VivaldiGetBrowserSecurityLevel(
+    content::WebContents* web_contents) {
+  return chrome_security_state::GetSecurityLevel(web_contents);
+}
+
+std::unique_ptr<security_state::VisibleSecurityState>
+VivaldiBrowserComponentWrapperImpl::VivaldiGetBrowserVisibleSecurityState(
+    content::WebContents* web_contents) {
+  return chrome_security_state::GetVisibleSecurityState(web_contents);
+}
+
+security_state::MaliciousContentStatus
+VivaldiBrowserComponentWrapperImpl::VivaldiGetBrowserMaliciousContentStatus(
+    content::WebContents* web_contents) {
+  return chrome_security_state::GetMaliciousContentStatus(web_contents);
 }

@@ -14,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/single_thread_task_runner.h"
 #include "media/base/bitrate.h"
 #include "media/base/encoder_status.h"
 #include "media/base/mac/videotoolbox_helpers.h"
@@ -22,10 +23,14 @@
 #include "media/media_buildflags.h"
 #include "media/video/video_encode_accelerator.h"
 #include "ui/gfx/color_space.h"
+#include "ui/gfx/hdr_metadata.h"
 
 namespace media {
 
+class CommandBufferHelper;
 class MediaLog;
+
+struct SharedImageEncodeAccess;
 
 // VideoToolbox.framework implementation of the VideoEncodeAccelerator
 // interface for MacOSX. VideoToolbox makes no guarantees that it is thread
@@ -56,10 +61,17 @@ class MEDIA_GPU_EXPORT VTVideoEncodeAccelerator
   void Destroy() override;
   void Flush(FlushCallback flush_callback) override;
   bool IsFlushSupported() override;
+  bool IsGpuFrameResizeSupported() override;
+  void SetCommandBufferHelperCB(
+      base::RepeatingCallback<scoped_refptr<CommandBufferHelper>()>
+          get_command_buffer_helper_cb,
+      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner) override;
 
   static double CalculatePsnrForTesting(double mse, VideoPixelFormat format);
 
  private:
+  struct PendingEncode;
+
   // Holds the associated data of a video frame being processed.
   struct InProgressFrameEncode;
 
@@ -88,7 +100,7 @@ class MEDIA_GPU_EXPORT VTVideoEncodeAccelerator
   // Reset the encoder's compression session by destroying the existing one and
   // creating a new one. The new session is configured using
   // ConfigureCompressionSession().
-  bool ResetCompressionSession();
+  bool ResetCompressionSession(gfx::ColorSpace::RangeID source_range);
 
   // Configure the current compression session using current encoder settings.
   bool ConfigureCompressionSession(VideoCodec codec);
@@ -96,6 +108,10 @@ class MEDIA_GPU_EXPORT VTVideoEncodeAccelerator
   // Flushes the encoder. The flush callback won't be run until all pending
   // encodes have been completed.
   void MaybeRunFlushCallback();
+
+  // Once the input queue drains, completes all submitted frames and waits for
+  // their encoded output before completing a pending flush.
+  void MaybeFinishFlush();
 
   void SetEncoderColorSpace();
 
@@ -105,6 +121,32 @@ class MEDIA_GPU_EXPORT VTVideoEncodeAccelerator
 
   static double CalculatePsnr(double mse, VideoPixelFormat format);
 
+  void OnCommandBufferHelperAvailable(
+      scoped_refptr<CommandBufferHelper> command_buffer_helper);
+
+  // Submits queued frames in order. An opaque SharedImage at the front waits
+  // for GPU resolve before any later frame can be submitted.
+  void ProcessPendingEncodes();
+
+  // Invoked when a SharedImage-backed frame has been resolved to a
+  // CVPixelBuffer (or failed).
+  void OnSharedImageResolved(
+      base::apple::ScopedCFTypeRef<CVPixelBufferRef> pixel_buffer,
+      scoped_refptr<SharedImageEncodeAccess> si_access,
+      EncoderStatus resolve_status);
+
+  // Submits `pixel_buffer` to VideoToolbox. `si_access` keeps SharedImage read
+  // access alive until InProgressFrameEncode is released.
+  bool EncodeWithPixelBuffer(
+      scoped_refptr<VideoFrame> frame,
+      const VideoEncoder::EncodeOptions& options,
+      base::apple::ScopedCFTypeRef<CVPixelBufferRef> pixel_buffer,
+      scoped_refptr<SharedImageEncodeAccess> si_access);
+
+  void FailPendingEncodes(EncoderStatus status);
+
+  bool CanEncodeOpaqueSharedImage(const VideoFrame& frame) const;
+
   video_toolbox::ScopedVTCompressionSessionRef compression_session_;
 
   gfx::Size input_visible_size_;
@@ -112,6 +154,7 @@ class MEDIA_GPU_EXPORT VTVideoEncodeAccelerator
   int32_t frame_rate_ = 0;
   int num_temporal_layers_ = 1;
   VideoPixelFormat input_format_ = PIXEL_FORMAT_UNKNOWN;
+  std::vector<VideoPixelFormat> gpu_supported_pixel_formats_;
   VideoCodecProfile profile_ = H264PROFILE_BASELINE;
   VideoCodec codec_ = VideoCodec::kH264;
   bool calculate_psnr_ = false;
@@ -148,15 +191,26 @@ class MEDIA_GPU_EXPORT VTVideoEncodeAccelerator
   // pending encodes have been returned.
   int pending_encodes_ = 0;
   FlushCallback pending_flush_cb_;
+  bool flush_complete_frames_issued_ = false;
 
   // Color space of the first frame sent to Encode().
   std::optional<gfx::ColorSpace> encoder_color_space_;
+  // HDR metadata from the first frame, used for VT session MDCV/CLLI
+  // properties.
+  std::optional<gfx::HDRMetadata> encoder_hdr_metadata_;
   bool can_set_encoder_color_space_ = true;
 
   bool encoder_produces_svc_spec_compliant_bitstream_ = false;
 
   // Monotonically-growing timestamp that will be assigned to the next frame
   base::TimeDelta next_timestamp_;
+
+  scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner_;
+  scoped_refptr<CommandBufferHelper> command_buffer_helper_;
+  bool command_buffer_helper_failed_ = false;
+
+  // Input frames waiting for in-order submission to VideoToolbox.
+  base::circular_deque<std::unique_ptr<PendingEncode>> pending_encode_queue_;
 
   // Declared last to ensure that all weak pointers are invalidated before
   // other destructors run.

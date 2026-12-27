@@ -175,7 +175,7 @@ void VivaldiSpatialNavigationController::HideIndicator() {
   if (style) {
     blink::ComputedStyleBuilder builder(*style);
     builder.SetVisibility(blink::EVisibility::kHidden);
-    indicator_node->GetLayoutObject()->SetStyle(builder.TakeStyle());
+    indicator_node->GetLayoutObject()->SetStyle(*builder.TakeStyle());
   }
 }
 
@@ -680,5 +680,5 @@ void VivaldiSpatialNavigationController::UpdateIndicator(
     builder.SetVisibility(blink::EVisibility::kVisible);
   }
 
-  indicator_node->GetLayoutObject()->SetStyle(builder.TakeStyle());
+  indicator_node->GetLayoutObject()->SetStyle(*builder.TakeStyle());
 }

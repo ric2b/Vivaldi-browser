@@ -29,7 +29,6 @@ import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bu
 
 import {DeepLinkingMixin} from '../common/deep_linking_mixin.js';
 import {RouteOriginMixin} from '../common/route_origin_mixin.js';
-import type {DevicePageBrowserProxy} from '../device_page/device_page_browser_proxy.js';
 import {DevicePageBrowserProxyImpl} from '../device_page/device_page_browser_proxy.js';
 import {Setting} from '../mojom-webui/setting.mojom-webui.js';
 import type {Route} from '../router.js';
@@ -137,7 +136,7 @@ export class SettingsCursorAndTouchpadPageElement extends
         readOnly: true,
         type: Array,
         value() {
-          const options = [
+          return [
             {
               value: DEFAULT_BLACK_CURSOR_COLOR,
               name: loadTimeData.getString('cursorColorBlack'),
@@ -170,15 +169,11 @@ export class SettingsCursorAndTouchpadPageElement extends
               value: 0xf50057,  // Pink A400
               name: loadTimeData.getString('cursorColorPink'),
             },
-          ];
-          if (loadTimeData.getBoolean(
-                  'isAccessibilityInvertedMouseCursorEnabled')) {
-            options.push({
+            {
               value: INVERTED_CURSOR_COLOR,
               name: loadTimeData.getString('cursorColorInverted'),
-            });
-          }
-          return options;
+            },
+          ];
         },
       },
 
@@ -250,29 +245,6 @@ export class SettingsCursorAndTouchpadPageElement extends
       },
 
       /**
-       * Whether the controlling the mouse cursor with the keyboard feature is
-       * enabled.
-       */
-      isAccessibilityDisableTouchpadEnabled_: {
-        type: Boolean,
-        value() {
-          return loadTimeData.getBoolean(
-              'isAccessibilityDisableTouchpadEnabled');
-        },
-      },
-
-      /**
-       * Whether the controlling the mouse cursor with the keyboard feature is
-       * enabled.
-       */
-      isAccessibilityMouseKeysEnabled_: {
-        type: Boolean,
-        value() {
-          return loadTimeData.getBoolean('isAccessibilityMouseKeysEnabled');
-        },
-      },
-
-      /**
        * Check if at least one mouse is connected.
        */
       hasMouse_: {
@@ -317,7 +289,7 @@ export class SettingsCursorAndTouchpadPageElement extends
   declare private autoClickDelayOptions_: Option[];
   declare private autoClickMovementThresholdOptions_: Option[];
   declare private cursorColorOptions_: Option[];
-  private deviceBrowserProxy_: DevicePageBrowserProxy;
+  private deviceBrowserProxy_ = DevicePageBrowserProxyImpl.getInstance();
   declare private disableTouchpadOptions_: Option[];
   declare private readonly isKioskModeActive_: boolean;
   declare private shelfNavigationButtonsImplicitlyEnabled_: boolean;
@@ -325,21 +297,12 @@ export class SettingsCursorAndTouchpadPageElement extends
       chrome.settingsPrivate.PrefObject<boolean>;
   declare private showFaceGazeRow_: boolean;
   declare private showShelfNavigationButtonsSettings_: boolean;
-  declare private readonly isAccessibilityDisableTouchpadEnabled_: boolean;
-  declare private readonly isAccessibilityMouseKeysEnabled_: boolean;
-  private readonly largeCursorMaxSize_: number;
   declare private hasMouse_: boolean;
   declare private hasTouchpad_: boolean;
   declare private hasPointingStick_: boolean;
 
-  constructor() {
-    super();
-
-    /** RouteOriginMixin override */
-    this.route = routes.A11Y_CURSOR_AND_TOUCHPAD;
-
-    this.deviceBrowserProxy_ = DevicePageBrowserProxyImpl.getInstance();
-  }
+  // RouteOriginMixin override
+  override route = routes.A11Y_CURSOR_AND_TOUCHPAD;
 
   override connectedCallback(): void {
     super.connectedCallback();

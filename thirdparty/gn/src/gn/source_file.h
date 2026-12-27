@@ -143,6 +143,8 @@ class SourceFile {
   StringAtom actual_path_;
 };
 
+std::string Pretty(const SourceFile& file);
+
 namespace std {
 
 template <>

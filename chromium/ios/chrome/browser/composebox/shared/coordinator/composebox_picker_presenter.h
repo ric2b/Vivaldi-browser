@@ -15,6 +15,7 @@
 #import "ios/web/public/web_state.h"
 #import "ios/web/public/web_state_id.h"
 
+@class ComposeboxMetricsRecorder;
 @class ComposeboxPickerPresenter;
 
 /// Delegate for various picker events.
@@ -30,7 +31,7 @@
              didPickFilesWithURLs:(NSArray<NSURL*>*)urls;
 
 /// Called when the camera picker presentation dismisses.
-- (void)composeboxPickerPresenterDidDissmissCamera:
+- (void)composeboxPickerPresenterDidDismissCamera:
     (ComposeboxPickerPresenter*)presenter;
 
 // Called when the tab picker finishes picking tabs.
@@ -45,6 +46,14 @@
                 didPickDriveItems:
                     (NSArray<ComposeboxPickerDriveResult*>*)results;
 
+// Called when the Drive picker is cancelled or dismissed without picking items.
+- (void)composeboxPickerPresenterDidCancelDrivePicker:
+    (ComposeboxPickerPresenter*)presenter;
+
+// Called when the tab picker is cancelled or dismissed without picking tabs.
+- (void)composeboxPickerPresenterDidCancelTabPicker:
+    (ComposeboxPickerPresenter*)presenter;
+
 @end
 
 /// Data source for providing information to the pickers.
@@ -57,6 +66,10 @@
 
 // Returns the max number of tab attachments.
 - (NSUInteger)maxTabAttachmentCountForPresenter:
+    (ComposeboxPickerPresenter*)presenter;
+
+// Returns the max number of Drive attachments allowed.
+- (NSUInteger)maxDriveAttachmentCountForPresenter:
     (ComposeboxPickerPresenter*)presenter;
 
 // Returns the asset IDs for currently attached images.
@@ -73,6 +86,9 @@
 
 /// Data source for this class.
 @property(nonatomic, weak) id<ComposeboxPickerPresenterDataSource> dataSource;
+
+/// The metrics recorder for tracking picker outcomes.
+@property(nonatomic, weak) ComposeboxMetricsRecorder* metricsRecorder;
 
 // Creates a new object of this type.
 - (instancetype)initWithBaseViewController:(UIViewController*)baseViewController
@@ -92,6 +108,9 @@
 
 // Presents the Drive file picker.
 - (void)presentDriveFilePicker;
+
+// Dismisses the presented picker.
+- (void)dismissPicker;
 
 @end
 

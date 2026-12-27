@@ -8,6 +8,10 @@ source_set("constants") {
     "gemini_constants.mm",
     "gemini_entry_flow_result.h",
   ]
+  deps = [
+    "//ios/chrome/browser/shared/ui/util",
+    "//ios/chrome/common/ui/colors",
+  ]
 }
 
 source_set("prefs") {
@@ -38,6 +42,21 @@ source_set("feature_availability") {
   ]
 }
 
+source_set("live_utils") {
+  sources = [
+    "gemini_live_utils.h",
+    "gemini_live_utils.mm",
+  ]
+  deps = [
+    "//ios/chrome/browser/intelligence/features",
+    "//ios/chrome/browser/shared/model/browser",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/public/commands",
+    "//ios/chrome/browser/shared/public/features",
+    "//ios/public/provider/chrome/browser/bwg:gemini_api",
+  ]
+}
+
 source_set("availability") {
   sources = [
     "gemini_availability.h",
@@ -48,18 +67,43 @@ source_set("availability") {
     ":constants",
     ":feature_availability",
     ":prefs",
+    "//base",
     "//components/country_codes",
     "//components/prefs",
     "//components/regional_capabilities",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager",
     "//components/variations/service",
+    "//ios/chrome/app/strings",
     "//ios/chrome/browser/intelligence/bwg/model:gemini_service",
     "//ios/chrome/browser/intelligence/bwg/model:gemini_service_factory",
     "//ios/chrome/browser/intelligence/bwg/model:tab_helper",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/shared/model/application_context",
     "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/signin/model",
     "//ios/chrome/browser/signin/model:authentication_service",
+    "//ios/chrome/browser/signin/model:authentication_service_factory",
+    "//ios/public/provider/chrome/browser/bwg:gemini_api",
     "//ios/web/public",
+    "//net",
+    "//ui/base",
+  ]
+}
+
+source_set("test_support") {
+  testonly = true
+  sources = [
+    "gemini_test_utils.h",
+    "gemini_test_utils.mm",
+  ]
+  public_deps = [ "//components/signin/public/identity_manager" ]
+  deps = [
+    "//base",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager:test_support",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/signin/model",
   ]
 }
 
@@ -74,23 +118,34 @@ source_set("unit_tests") {
     ":availability",
     ":feature_availability",
     ":prefs",
+    ":test_support",
     "//base",
     "//base/test:test_support",
+    "//components/prefs",
+    "//components/signin/public/base",
     "//components/signin/public/identity_manager",
     "//components/signin/public/identity_manager:test_support",
+    "//ios/chrome/app/strings",
     "//ios/chrome/browser/intelligence/bwg/model:gemini_service_factory",
     "//ios/chrome/browser/intelligence/bwg/model:tab_helper",
     "//ios/chrome/browser/intelligence/bwg/model:test_support",
     "//ios/chrome/browser/intelligence/features",
+    "//ios/chrome/browser/shared/model/application_context",
+    "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/browser/shared/model/profile/test",
     "//ios/chrome/browser/signin/model",
     "//ios/chrome/browser/signin/model:authentication_service",
     "//ios/chrome/browser/signin/model:authentication_service_factory",
+    "//ios/chrome/browser/signin/model:fake_system_identity",
+    "//ios/chrome/browser/signin/model:fake_system_identity_manager",
     "//ios/chrome/browser/signin/model:test_support",
     "//ios/chrome/browser/sync/model",
     "//ios/chrome/browser/sync/model:test_support",
     "//ios/chrome/test:test_support",
     "//ios/web/public/test",
+    "//net",
+    "//net:test_support",
     "//testing/gtest",
+    "//ui/base",
   ]
 }

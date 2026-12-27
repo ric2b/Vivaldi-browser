@@ -11,7 +11,7 @@
 #include "chrome/browser/send_tab_to_self/send_tab_to_self_client_service_factory.h"
 #include "chrome/browser/sync/send_tab_to_self_sync_service_factory.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_util.h"
 #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions.h"
@@ -67,7 +67,6 @@ SendTabToSelfToolbarBubbleView::SendTabToSelfToolbarBubbleView(
       ->SetOrientation(views::LayoutOrientation::kVertical)
       .SetCrossAxisAlignment(views::LayoutAlignment::kStart);
 
-  // TODO(crbug.com/40180897): metrics.
   auto margin = views::LayoutProvider::Get()->GetDistanceMetric(
       views::DISTANCE_BUTTON_HORIZONTAL_PADDING);
 
@@ -123,7 +122,8 @@ SendTabToSelfToolbarBubbleView::SendTabToSelfToolbarBubbleView(
 
 void SendTabToSelfToolbarBubbleView::OpenInNewTab() {
   opened_ = true;
-  send_tab_to_self::RecordNotificationOpened();
+  send_tab_to_self::RecordNotificationStatus(
+      send_tab_to_self::NotificationStatus::kOpened);
   OpenEntryInNewForegroundTab(
       browser_->GetProfile(), entry_,
       send_tab_to_self::ShareActivatedEntryPoint::kDesktopToolbarBubble);
@@ -131,35 +131,29 @@ void SendTabToSelfToolbarBubbleView::OpenInNewTab() {
 }
 
 void SendTabToSelfToolbarBubbleView::Timeout() {
-  send_tab_to_self::RecordNotificationTimedOut();
+  send_tab_to_self::RecordNotificationStatus(
+      send_tab_to_self::NotificationStatus::kTimedOut);
   GetWidget()->Close();
 }
 
 void SendTabToSelfToolbarBubbleView::Hide() {
   if (!opened_) {
-    send_tab_to_self::RecordNotificationDismissed();
+    send_tab_to_self::RecordNotificationStatus(
+        send_tab_to_self::NotificationStatus::kDismissed);
   }
   SendTabToSelfClientServiceFactory::GetForProfile(browser_->GetProfile())
       ->GetReceivingUiHandler()
       ->DismissEntries(std::vector<std::string>({entry_.GetGUID()}));
-  browser_->GetFeatures()
-      .pinned_toolbar_actions()
-      ->ShowActionEphemerallyInToolbar(kActionSendTabToSelf, false);
-}
-
-void SendTabToSelfToolbarBubbleView::ReplaceEntry(
-    const SendTabToSelfEntry& new_entry) {
-  SendTabToSelfSyncServiceFactory::GetForProfile(browser_->GetProfile())
-      ->GetSendTabToSelfModel()
-      ->DismissEntry(entry_.GetGUID());
-  title_label_->SetText(base::UTF8ToUTF16(new_entry.GetTitle()));
-
-  url_label_->SetText(
-      url_formatter::FormatUrlForSecurityDisplay(new_entry.GetURL()));
-  device_label_->SetText(l10n_util::GetStringFUTF16(
-      IDS_TOOLBAR_BUTTON_SEND_TAB_TO_SELF_FROM_DEVICE,
-      base::UTF8ToUTF16(new_entry.GetDeviceName())));
-  entry_ = new_entry;
+  // This bubble is dismissed as the window goes away, at which point
+  // BrowserWindow::FromBrowser() no longer resolves.
+  BrowserWindow* const browser_window =
+      BrowserWindow::FromBrowser(&browser_.get());
+  if (PinnedToolbarActions* const pinned_toolbar_actions =
+          browser_window ? browser_window->GetPinnedToolbarActions()
+                         : nullptr) {
+    pinned_toolbar_actions->ShowActionEphemerallyInToolbar(kActionSendTabToSelf,
+                                                           false);
+  }
 }
 
 BEGIN_METADATA(SendTabToSelfToolbarBubbleView)

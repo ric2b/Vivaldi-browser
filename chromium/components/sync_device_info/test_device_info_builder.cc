@@ -93,8 +93,11 @@ TestDeviceInfoBuilder::TestDeviceInfoBuilder(const DeviceInfo& other)
           other.glic_experimental_triggering_state()),
       glic_experimental_triggering_version_(
           other.glic_experimental_triggering_version()),
+      glic_experimental_triggering_capabilities_(
+          other.glic_experimental_triggering_capabilities()),
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-      server_determined_model_name_(other.server_determined_model_name()) {}
+      server_determined_model_name_(other.server_determined_model_name()),
+      personal_context_info_(other.personal_context_info()) {}
 
 TestDeviceInfoBuilder::~TestDeviceInfoBuilder() = default;
 
@@ -116,8 +119,9 @@ std::unique_ptr<DeviceInfo> TestDeviceInfoBuilder::Build() const {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
       glic_experimental_triggering_state_,
       glic_experimental_triggering_version_,
+      glic_experimental_triggering_capabilities_,
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-      android_os_build_fingerprint_prefix_);
+      android_os_build_fingerprint_prefix_, personal_context_info_);
 }
 
 TestDeviceInfoBuilder& TestDeviceInfoBuilder::WithGuid(
@@ -285,11 +289,26 @@ TestDeviceInfoBuilder::WithGlicExperimentalTriggeringVersion(
   glic_experimental_triggering_version_ = glic_experimental_triggering_version;
   return *this;
 }
+
+TestDeviceInfoBuilder&
+TestDeviceInfoBuilder::WithGlicExperimentalTriggeringCapabilities(
+    base::flat_set<std::string> glic_experimental_triggering_capabilities) {
+  glic_experimental_triggering_capabilities_ =
+      std::move(glic_experimental_triggering_capabilities);
+  return *this;
+}
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
 TestDeviceInfoBuilder& TestDeviceInfoBuilder::WithServerDeterminedModelName(
     const std::optional<std::string>& server_determined_model_name) {
   server_determined_model_name_ = server_determined_model_name;
+  return *this;
+}
+
+TestDeviceInfoBuilder& TestDeviceInfoBuilder::WithPersonalContextInfo(
+    const std::optional<DeviceInfo::PersonalContextInfo>&
+        personal_context_info) {
+  personal_context_info_ = personal_context_info;
   return *this;
 }
 

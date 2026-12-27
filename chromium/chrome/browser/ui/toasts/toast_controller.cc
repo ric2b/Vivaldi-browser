@@ -15,6 +15,7 @@
 #include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/i18n/message_formatter.h"
 #include "base/location.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -108,7 +109,7 @@ ToastController* ToastController::MaybeGetForTabInterface(
     return nullptr;
   }
 
-  return bwi->GetFeatures().toast_controller();
+  return ToastController::From(bwi);
 }
 
 void ToastController::Init() {
@@ -287,10 +288,10 @@ void ToastController::ShowToast(ToastParams params) {
       toast_registry_->GetToastSpecification(params.toast_id);
   CHECK(current_toast_spec);
   CHECK_EQ(current_toast_spec->has_menu(), !!params.menu_model);
+  CHECK_EQ(current_toast_spec->has_action_button_data_callback(),
+           params.action_button_callback_data.has_value());
   CHECK(current_toast_spec->body_string_id() != 0 ||
         params.body_string_override.has_value());
-  CHECK(params.body_string_replacement_params.empty() ||
-        !params.body_string_cardinality_param.has_value());
 
   currently_showing_toast_id_ = params.toast_id;
   currently_showing_toast_close_callback_ =
@@ -309,6 +310,9 @@ void ToastController::ShowToast(ToastParams params) {
 }
 
 void ToastController::CloseToast(toasts::ToastCloseReason reason) {
+  // Stop the auto-dismiss timer to prevent it from firing while the toast view
+  // is closing or animating out.
+  toast_close_timer_.Stop();
   if (toast_view_) {
     toast_view_->Close(reason);
   }
@@ -348,10 +352,24 @@ void ToastController::CreateToast(ToastParams params,
           : FormatString(spec->body_string_id(),
                          params.body_string_replacement_params,
                          params.body_string_cardinality_param);
-  auto toast_view = std::make_unique<toasts::ToastView>(
-      anchor_view, body_string, spec->icon(), params.image_override,
-      ShouldRenderToastOverWebContents(),
-      base::BindRepeating(&RecordToastDismissReason, params.toast_id));
+  std::unique_ptr<toasts::ToastView> toast_view;
+  // Toasts have either a static vector icon or an animated throbber. For
+  // throbber toasts, instantiate an iconless ToastView and add the throbber
+  // child view below.
+  if (spec->has_icon()) {
+    toast_view = std::make_unique<toasts::ToastView>(
+        anchor_view, body_string, spec->icon(), params.image_override,
+        ShouldRenderToastOverWebContents(),
+        base::BindRepeating(&RecordToastDismissReason, params.toast_id));
+  } else {
+    toast_view = std::make_unique<toasts::ToastView>(
+        anchor_view, body_string, ShouldRenderToastOverWebContents(),
+        base::BindRepeating(&RecordToastDismissReason, params.toast_id));
+  }
+
+  if (spec->has_throbber()) {
+    toast_view->AddThrobber();
+  }
 
   if (spec->has_close_button()) {
     toast_view->AddCloseButton(
@@ -363,8 +381,10 @@ void ToastController::CreateToast(ToastParams params,
         FormatString(spec->action_button_string_id().value(),
                      params.action_button_string_replacement_params,
                      std::nullopt),
-        spec->action_button_callback().Then(base::BindRepeating(
-            &RecordToastActionButtonClicked, params.toast_id)));
+        spec->GetActionButtonCallback(
+                std::move(params.action_button_callback_data))
+            .Then(base::BindRepeating(&RecordToastActionButtonClicked,
+                                      params.toast_id)));
   }
 
   if (spec->has_menu()) {
@@ -401,6 +421,11 @@ std::u16string ToastController::FormatString(
     std::vector<std::u16string> replacements,
     std::optional<int> cardinality) {
   if (cardinality.has_value()) {
+    if (!replacements.empty()) {
+      return base::i18n::MessageFormatter::FormatWithNumberedArgs(
+          l10n_util::GetStringFUTF16(string_id, replacements, nullptr),
+          cardinality.value());
+    }
     return l10n_util::GetPluralStringFUTF16(string_id, cardinality.value());
   } else {
     return l10n_util::GetStringFUTF16(string_id, replacements, nullptr);
@@ -490,7 +515,6 @@ void ToastController::ClearTabScopedToasts(bool is_navigation) {
     const bool should_persist =
         is_navigation && specification->persist_on_navigation();
     if (!specification->is_global_scope() && !should_persist) {
-      toast_close_timer_.Stop();
       CloseToast(toasts::ToastCloseReason::kAbort);
     }
   }

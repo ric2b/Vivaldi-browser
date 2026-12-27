@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/command_line.h"
@@ -16,6 +17,7 @@
 #include "base/strings/strcat.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
+#include "chrome/browser/enterprise/data_protection/data_protection_features.h"
 #include "chrome/browser/media/webrtc/desktop_media_list.h"
 #include "chrome/browser/media/webrtc/desktop_media_picker_controller.h"
 #include "chrome/browser/media/webrtc/desktop_media_picker_manager.h"
@@ -34,6 +36,7 @@
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/constrained_window/constrained_window_views.h"
+#include "components/enterprise/buildflags/buildflags.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -75,7 +78,6 @@
 #if defined(USE_AURA)
 #include "ui/aura/window_tree_host.h"
 #endif
-
 
 using ::blink::mojom::MediaStreamRequestResult;
 using ::content::DesktopMediaID;
@@ -464,7 +466,8 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
               ? params.web_contents->GetPrimaryMainFrame()->GetGlobalId()
               : content::GlobalRenderFrameHostId()),
       parent_(parent),
-      dialog_open_time_(base::TimeTicks::Now()) {
+      dialog_open_time_(base::TimeTicks::Now()),
+      on_picker_destroying_(std::move(params.on_picker_destroying)) {
   CHECK(!params.force_audio_checkboxes_to_default_checked ||
         !params.exclude_system_audio);
   RecordAction(base::UserMetricsAction("GetDisplayMedia.ShowDialog"));
@@ -665,6 +668,9 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
   if (request_source_ == RequestSource::kGlic) {
     description_label_->SetText(
         l10n_util::GetStringUTF16(IDS_GLIC_SCREEN_PICKER_DESCRIPTION));
+  } else if (request_source_ == RequestSource::kSearchbox) {
+    description_label_->SetText(
+        l10n_util::GetStringUTF16(IDS_SEARCHBOX_PICKER_DESCRIPTION));
   }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
@@ -678,12 +684,16 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
   ConfigureUIForNewPane(previously_selected_category_);
 
   bool modal_dialog = MediaPickerCanShowAsWebModal(params.web_contents);
+  // Pass `params.context` or fallback to `params.parent` (which Mac callers
+  // often set instead of `context`) so that `CreateMediaPickerDialogWidget` can
+  // identify the target display and parent window.
   views::Widget* widget = CreateMediaPickerDialogWidget(
       modal_dialog ? GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
                          params.web_contents)
                    : nullptr,
       params.web_contents,
-      /*delegate=*/this, params.context, /*parent=*/gfx::NativeView());
+      /*delegate=*/this, params.context ? params.context : params.parent,
+      /*parent=*/gfx::NativeView());
 
   extensions::SecurityDialogTracker::GetInstance()->AddSecurityDialog(widget);
 
@@ -737,6 +747,9 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
 }
 
 DesktopMediaPickerDialogView::~DesktopMediaPickerDialogView() {
+  if (on_picker_destroying_) {
+    std::move(on_picker_destroying_).Run();
+  }
 #if BUILDFLAG(IS_WIN)
   if (!pip_exclusion_session_id_) {
     return;
@@ -1093,10 +1106,6 @@ void DesktopMediaPickerDialogView::RecordAudioToggleUma(
       break;  // Should not happen - subsequent CHECK failure.
   }
   CHECK_NE(display_surface, nullptr);
-  const std::string name =
-      base::StrCat({"Media.Ui.GetDisplayMedia.BasicFlow.AudioToggleState.",
-                    display_surface});
-
   const DesktopMediaList::Type type = AsDesktopMediaListType(source.type);
   AudioToggleStatus status;
   if (!AudioRequestedForType(type)) {
@@ -1109,13 +1118,29 @@ void DesktopMediaPickerDialogView::RecordAudioToggleUma(
                  : AudioToggleStatus::kAudioRequestedButUserDidNotApprove;
   }
 
-  base::UmaHistogramEnumeration(name, status);
+  auto log_uma = [&](std::string_view flow, std::string_view surface) {
+    base::UmaHistogramEnumeration(
+        base::StrCat(
+            {"Media.Ui.GetDisplayMedia.", flow, ".AudioToggleState.", surface}),
+        status);
+  };
+
+  log_uma("BasicFlow", display_surface);
+  if (audio_selection_preferred_) {
+    log_uma("AudioSelectionPreferred", display_surface);
+  }
 
   if (source.type == DesktopMediaID::Type::TYPE_WINDOW &&
-      window_audio_type_offered_ == DesktopMediaID::AudioType::kApplication) {
-    base::UmaHistogramEnumeration(
-        "Media.Ui.GetDisplayMedia.BasicFlow.AudioToggleState.WindowsAppAudio",
-        status);
+      window_audio_type_offered_ != DesktopMediaID::AudioType::kNone) {
+    const std::string subset_suffix =
+        (window_audio_type_offered_ == DesktopMediaID::AudioType::kSystem)
+            ? "WindowsSystemAudio"
+            : "WindowsAppAudio";
+
+    log_uma("BasicFlow", subset_suffix);
+    if (audio_selection_preferred_) {
+      log_uma("AudioSelectionPreferred", subset_suffix);
+    }
   }
 }
 
@@ -1233,6 +1258,9 @@ std::u16string DesktopMediaPickerDialogView::GetWindowTitle() const {
     return l10n_util::GetStringUTF16(IDS_GLIC_SCREEN_PICKER_HEADLINE);
   }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  if (request_source_ == RequestSource::kSearchbox) {
+    return l10n_util::GetStringUTF16(IDS_SEARCHBOX_PICKER_HEADLINE);
+  }
 
   int title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE;
 
@@ -1257,9 +1285,24 @@ std::u16string DesktopMediaPickerDialogView::GetWindowTitle() const {
 
 bool DesktopMediaPickerDialogView::IsDialogButtonEnabled(
     ui::mojom::DialogButton button) const {
-  return button != ui::mojom::DialogButton::kOk ||
-         GetSelectedController()->GetSelection().has_value() ||
-         accepted_source_.has_value();
+  if (button != ui::mojom::DialogButton::kOk) {
+    return true;
+  }
+  const DesktopMediaListController* controller = GetSelectedController();
+  std::optional<content::DesktopMediaID> selection =
+      accepted_source_.has_value() ? accepted_source_
+                                   : controller->GetSelection();
+  if (!selection.has_value()) {
+    return false;
+  }
+#if BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+  if (base::FeatureList::IsEnabled(
+          enterprise_data_protection::kEnableTabSharingProtection) &&
+      controller->IsSourceSharingBlocked(*selection)) {
+    return false;
+  }
+#endif
+  return true;
 }
 
 views::View* DesktopMediaPickerDialogView::GetInitiallyFocusedView() {
@@ -1327,12 +1370,30 @@ void DesktopMediaPickerDialogView::OnSelectionChanged() {
 }
 
 void DesktopMediaPickerDialogView::AcceptSource() {
-  // This will call Accept() and close the dialog.
-  AcceptDialog();
+  if (IsDialogButtonEnabled(ui::mojom::DialogButton::kOk)) {
+    // This will call Accept() and close the dialog.
+    AcceptDialog();
+  }
 }
 
 void DesktopMediaPickerDialogView::AcceptSpecificSource(
     const DesktopMediaID& source) {
+#if BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+  if (base::FeatureList::IsEnabled(
+          enterprise_data_protection::kEnableTabSharingProtection)) {
+    // Only the category matching `source.type` can own `source`; the other
+    // controllers would scan their full source list only to report no match.
+    for (const auto& category : categories_) {
+      if (AsDesktopMediaIdType(category.type) != source.type) {
+        continue;
+      }
+      if (category.controller->IsSourceSharingBlocked(source)) {
+        return;
+      }
+      break;
+    }
+  }
+#endif
   VLOG(1) << "DMPDV::AcceptSpecificSource: source_id = " << source.id;
 
   if (tabbed_pane_) {
@@ -1418,8 +1479,6 @@ void DesktopMediaPickerDialogView::OnPermissionUpdate(bool has_permission) {
     category.pane->OnScreenCapturePermissionUpdate(has_permission);
   }
 }
-
-
 
 void DesktopMediaPickerDialogView::OnAudioSharingApprovedByUserUpdate() {
   UpdateAudioPermissionsWarningState(GetSelectedTabIndex());

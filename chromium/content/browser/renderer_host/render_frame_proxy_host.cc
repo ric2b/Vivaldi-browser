@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/containers/circular_deque.h"
+#include "base/feature_list.h"
 #include "base/functional/callback.h"
 #include "base/hash/hash.h"
 #include "base/lazy_instance.h"
@@ -21,6 +22,7 @@
 #include "base/trace_event/typed_macros.h"
 #include "base/types/optional_util.h"
 #include "content/browser/bad_message.h"
+#include "content/browser/browser_context_impl.h"
 #include "content/browser/renderer_host/agent_scheduling_group_host.h"
 #include "content/browser/renderer_host/batched_proxy_ipc_sender.h"
 #include "content/browser/renderer_host/cross_process_frame_connector.h"
@@ -55,6 +57,7 @@
 #include "third_party/blink/public/mojom/frame/frame_owner_properties.mojom.h"
 #include "third_party/blink/public/mojom/messaging/transferable_message.mojom.h"
 #include "third_party/blink/public/mojom/scroll/scroll_into_view_params.mojom.h"
+#include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "ui/gfx/geometry/rect_f.h"
 
 #include "app/vivaldi_apptools.h"
@@ -79,6 +82,11 @@ TokenFrameMap& GetTokenFrameProxyMap() {
   static base::NoDestructor<TokenFrameMap> token_frame_proxy_map;
   return *token_frame_proxy_map;
 }
+
+// A kill switch for the enforcement of cross-BrowsingInstance checks in
+// RenderFrameProxyHost IPC handlers. See https://crbug.com/495933780.
+BASE_FEATURE(kEnforceCrossBrowsingInstanceChecks,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace
 
@@ -135,9 +143,10 @@ RenderFrameProxyHost::RenderFrameProxyHost(
       render_frame_proxy_created_(false),
       render_view_host_(std::move(render_view_host)),
       frame_token_(frame_token) {
-  TRACE_EVENT_BEGIN("navigation.debug", "RenderFrameProxyHost",
-                    perfetto::Track::FromPointer(this),
-                    "render_frame_proxy_host_when_created", *this);
+  TRACE_EVENT_BEGIN(
+      "navigation.debug", "RenderFrameProxyHost",
+      perfetto::NamedTrack::FromPointer("RenderFrameProxyHost", this),
+      "render_frame_proxy_host_when_created", *this);
   GetAgentSchedulingGroup().AddRoute(routing_id_, this);
   CHECK(g_routing_id_frame_proxy_map.Get()
             .insert(std::make_pair(
@@ -199,7 +208,8 @@ RenderFrameProxyHost::~RenderFrameProxyHost() {
   g_routing_id_frame_proxy_map.Get().erase(
       RenderFrameProxyHostID(GetProcess()->GetDeprecatedID(), routing_id_));
   GetTokenFrameProxyMap().erase(frame_token_);
-  TRACE_EVENT_END("navigation.debug", perfetto::Track::FromPointer(this));
+  TRACE_EVENT_END("navigation.debug", perfetto::NamedTrack::FromPointer(
+                                          "RenderFrameProxyHost", this));
 }
 
 void RenderFrameProxyHost::SetChildRWHView(RenderWidgetHostViewChildFrame* view,
@@ -226,8 +236,9 @@ bool RenderFrameProxyHost::InitRenderFrameProxy(
   DCHECK(!render_frame_proxy_created_);
   // We shouldn't be creating proxies for subframes of frames in
   // BackForwardCache.
-  CHECK(!frame_tree_node_->current_frame_host()->IsInBackForwardCache(),
-        base::NotFatalUntil::M152);
+  // TODO(crbug.com/547219514): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(!frame_tree_node_->current_frame_host()->IsInBackForwardCache());
 
   // If the current RenderFrameHost is pending deletion, no new proxies should
   // be created for it, since this frame should no longer be visible from other
@@ -337,6 +348,65 @@ AgentSchedulingGroupHost& RenderFrameProxyHost::GetAgentSchedulingGroup() {
   return site_instance_group_->agent_scheduling_group();
 }
 
+bool RenderFrameProxyHost::VerifyHasCrossProcessFrameConnector(
+    bad_message::BadMessageReason reason) {
+  if (!cross_process_frame_connector_) {
+    bad_message::ReceivedBadMessage(GetProcess(), reason);
+    return false;
+  }
+  // A CrossProcessFrameConnector is only created for a proxy representing a
+  // subframe in its parent's SiteInstance, or for an outer delegate proxy.
+  CHECK((!frame_tree_node_->IsMainFrame() &&
+         frame_tree_node_->parent()->GetSiteInstance()->group() ==
+             site_instance_group_.get()) ||
+        frame_tree_node_->render_manager()->IsMainFrameForInnerDelegate());
+  return true;
+}
+
+bool RenderFrameProxyHost::IsRelatedToCurrentFrameHost(
+    CrossBrowsingInstanceExemption exemption) const {
+  if (!base::FeatureList::IsEnabled(kEnforceCrossBrowsingInstanceChecks)) {
+    return true;
+  }
+
+  // This check ensures that an IPC sent via a specific proxy (in the sender's
+  // process) can only affect a target frame if the proxy and the target belong
+  // to the same BrowsingInstance. Normally the active sender frame in this
+  // proxy's process will be in the same SiteInstanceGroup and BCG as this
+  // proxy, but even in compromised renderers we can guarantee that this proxy
+  // is legitimately in the BCG and under the renderer process's control.
+  //
+  // In some cases, it may also be useful to check the BCG of the sender frame
+  // when it will be used in response, such as DidChangeOpener or
+  // RouteMessageEvent.
+  RenderFrameHostImpl* current_rfh = frame_tree_node_->current_frame_host();
+  if (site_instance_group_->IsRelatedSiteInstanceGroup(
+          current_rfh->GetSiteInstance()->group())) {
+    return true;
+  }
+
+  switch (exemption) {
+    case CrossBrowsingInstanceExemption::kNone:
+      break;
+    case CrossBrowsingInstanceExemption::kEmbedderToInnerTree:
+      // An embedder could only target the inner frame tree's main frame. Note
+      // that using GetParent() instead of GetParentOrOuterDocument() allows any
+      // kind of outer-to-inner FrameTree interaction, including both <webview>
+      // tags and fenced frames. This is necessary because certain IPCs (such as
+      // AdvanceFocus) need to work with fenced frames.
+      if (!current_rfh->GetParent()) {
+        if (RenderFrameHostImpl* embedder =
+                current_rfh->GetParentOrOuterDocumentOrEmbedder()) {
+          if (site_instance_group_ == embedder->GetSiteInstance()->group()) {
+            return true;
+          }
+        }
+      }
+      break;
+  }
+  return false;
+}
+
 void RenderFrameProxyHost::SetRenderFrameProxyCreated(bool created) {
   render_frame_proxy_created_ = created;
 
@@ -362,6 +432,11 @@ RenderFrameProxyHost::GetAssociatedRemoteMainFrame() {
 
 void RenderFrameProxyHost::SetInheritedEffectiveTouchAction(
     cc::TouchAction touch_action) {
+  if (!VerifyHasCrossProcessFrameConnector(
+          bad_message::
+              RFPH_SET_INHERITED_EFFECTIVE_TOUCH_ACTION_WITHOUT_CPFC)) {
+    return;
+  }
   cross_process_frame_connector_->OnSetInheritedEffectiveTouchAction(
       touch_action);
 }
@@ -369,12 +444,20 @@ void RenderFrameProxyHost::SetInheritedEffectiveTouchAction(
 void RenderFrameProxyHost::UpdateRenderThrottlingStatus(bool is_throttled,
                                                         bool subtree_throttled,
                                                         bool display_locked) {
+  if (!VerifyHasCrossProcessFrameConnector(
+          bad_message::RFPH_UPDATE_RENDER_THROTTLING_STATUS_WITHOUT_CPFC)) {
+    return;
+  }
   cross_process_frame_connector_->UpdateRenderThrottlingStatus(
       is_throttled, subtree_throttled, display_locked);
 }
 
 void RenderFrameProxyHost::VisibilityChanged(
     blink::mojom::FrameVisibility visibility) {
+  if (!VerifyHasCrossProcessFrameConnector(
+          bad_message::RFPH_VISIBILITY_CHANGED_WITHOUT_CPFC)) {
+    return;
+  }
   cross_process_frame_connector_->OnVisibilityChanged(visibility);
 }
 
@@ -436,13 +519,29 @@ void RenderFrameProxyHost::Detach() {
   if (frame_tree_node_->IsMainFrame())
     return;
 
+  RenderFrameHostImpl* current_rfh = frame_tree_node_->current_frame_host();
+  if (current_rfh->IsInBackForwardCache()) {
+    if (render_view_host_ &&
+        render_view_host_->DidReceiveBackForwardCacheAck()) {
+      bad_message::ReceivedBadMessage(GetProcess(),
+                                      bad_message::RFH_DETACH_WHILE_BFCACHED);
+    } else {
+      current_rfh->IsInactiveAndDisallowActivation(
+          DisallowActivationReasonId::kDetach);
+    }
+    return;
+  }
+
   // Otherwise, a remote child frame has been removed from the frame tree.
   // Make sure that this action is mirrored to all the other renderers, so
   // the frame tree remains consistent.
-  frame_tree_node_->current_frame_host()->DetachFromProxy();
+  current_rfh->DetachFromProxy();
 }
 
 void RenderFrameProxyHost::CheckCompleted() {
+  if (!IsRelatedToCurrentFrameHost()) {
+    return;
+  }
   RenderFrameHostImpl* target_rfh = frame_tree_node()->current_frame_host();
   target_rfh->GetAssociatedLocalFrame()->CheckCompleted();
 }
@@ -492,12 +591,22 @@ void RenderFrameProxyHost::DidFocusFrame() {
   // Do not focus inactive RenderFrameHost.
   if (!render_frame_host->IsActive())
     return;
+  // Do not focus a RenderFrameHost in a different BrowsingInstance, except
+  // when focusing an inner FrameTree (e.g., for <webview> tags).
+  if (!IsRelatedToCurrentFrameHost(
+          CrossBrowsingInstanceExemption::kEmbedderToInnerTree)) {
+    return;
+  }
   frame_tree_node_->SetFocusedFrame(site_instance_group());
 }
 
 void RenderFrameProxyHost::CapturePaintPreviewOfCrossProcessSubframe(
     const gfx::Rect& clip_rect,
     const base::UnguessableToken& guid) {
+  if (!IsRelatedToCurrentFrameHost(
+          CrossBrowsingInstanceExemption::kEmbedderToInnerTree)) {
+    return;
+  }
   RenderFrameHostImpl* rfh = frame_tree_node_->current_frame_host();
   // Do not capture paint on behalf of inactive RenderFrameHost.
   if (rfh->IsInactiveAndDisallowActivation(
@@ -509,6 +618,10 @@ void RenderFrameProxyHost::CapturePaintPreviewOfCrossProcessSubframe(
 }
 
 void RenderFrameProxyHost::SetIsInert(bool inert) {
+  if (!VerifyHasCrossProcessFrameConnector(
+          bad_message::RFPH_SET_IS_INERT_WITHOUT_CPFC)) {
+    return;
+  }
   cross_process_frame_connector_->SetIsInert(inert);
 }
 
@@ -662,14 +775,7 @@ void RenderFrameProxyHost::RouteMessageEvent(
     // frame, ensure that any pending visual properties such as size are sent
     // to the target frame before the postMessage, as sites might implicitly
     // be relying on this ordering.
-    bool target_is_descendant_of_source = false;
-    for (RenderFrameHost* rfh = target_rfh; rfh; rfh = rfh->GetParent()) {
-      if (rfh == source_rfh) {
-        target_is_descendant_of_source = true;
-        break;
-      }
-    }
-    if (target_is_descendant_of_source) {
+    if (target_rfh->IsDescendantOfWithinFrameTree(source_rfh)) {
       target_rfh->GetRenderWidgetHost()
           ->SynchronizeVisualPropertiesIgnoringPendingAck();
     }
@@ -679,20 +785,16 @@ void RenderFrameProxyHost::RouteMessageEvent(
       // RenderFrameProxyHost because a persistent communication channel
       // shouldn't be persisted after the message is sent.
     } else if (is_embedder_to_guest_communication) {
-      // We create a RenderFrameProxyHost for the embedder in the guest's
-      // render process but we intentionally do not expose the embedder's
-      // opener chain to it.
-      // TODO(crbug.com/40261772): Using the main frame will lead to a null
-      // event.source if a subframe posts a message to the guest. See also
-      // https://crbug.com/41172969
       CHECK(target_rfh->is_main_frame());
-      source_rfh->GetMainFrame()
-          ->frame_tree_node()
-          ->render_manager()
-          ->CreateRenderFrameProxy(
-              target_rfh->GetSiteInstance()->group(),
-              source_rfh->GetMainFrame()->browsing_context_state(),
-              /*navigation_metrics_token=*/std::nullopt);
+      // Create proxies for the source frame and its ancestors up to the main
+      // frame. We explicitly avoid creating proxies for the entire frame tree
+      // to prevent leaking the embedder's full frame structure and the
+      // embedder's opener chain to the guest.
+
+      source_rfh->frame_tree_node()
+          ->GetRenderFrameHostManager()
+          .CreateRenderFrameProxyAndAncestorChainIfNeeded(
+              target_rfh->GetSiteInstance()->group());
     } else if (is_guest_to_embedder_communication) {
       // A RenderFrameProxyHost was already created when the guest was
       // attached.
@@ -772,27 +874,45 @@ void RenderFrameProxyHost::RouteMessageEvent(
 
 void RenderFrameProxyHost::PrintCrossProcessSubframe(const gfx::Rect& rect,
                                                      int32_t document_cookie) {
+  if (!IsRelatedToCurrentFrameHost(
+          CrossBrowsingInstanceExemption::kEmbedderToInnerTree)) {
+    return;
+  }
   RenderFrameHostImpl* rfh = frame_tree_node_->current_frame_host();
   rfh->delegate()->PrintCrossProcessSubframe(rect, document_cookie, rfh);
 }
 
 void RenderFrameProxyHost::SynchronizeVisualProperties(
     const blink::FrameVisualProperties& frame_visual_properties) {
+  if (!VerifyHasCrossProcessFrameConnector(
+          bad_message::RFPH_SYNCHRONIZE_VISUAL_PROPERTIES_WITHOUT_CPFC)) {
+    return;
+  }
   cross_process_frame_connector_->OnSynchronizeVisualProperties(
       frame_visual_properties);
 }
 
 void RenderFrameProxyHost::FocusPage() {
+  if (!IsRelatedToCurrentFrameHost()) {
+    return;
+  }
   frame_tree_node_->current_frame_host()->FocusPage();
 }
 
 void RenderFrameProxyHost::TakeFocus(bool reverse) {
+  if (!IsRelatedToCurrentFrameHost()) {
+    return;
+  }
   frame_tree_node_->current_frame_host()->TakeFocus(reverse);
 }
 
 void RenderFrameProxyHost::UpdateTargetURL(
     const GURL& url,
     blink::mojom::RemoteMainFrameHost::UpdateTargetURLCallback callback) {
+  if (!IsRelatedToCurrentFrameHost()) {
+    std::move(callback).Run();
+    return;
+  }
   frame_tree_node_->current_frame_host()->UpdateTargetURL(url,
                                                           std::move(callback));
 }
@@ -810,12 +930,10 @@ void RenderFrameProxyHost::RouteCloseEvent() {
 
   // Tell the active RenderFrameHost to run unload handlers and close, as long
   // as the request came from a RenderFrameHost in the same BrowsingInstance.
-  // We receive this from a WebViewImpl when it receives a request to close
-  // the window containing the active RenderFrameHost. Note that different
-  // BrowsingInstances in the same CoopRelatedGroup should not be able to close
-  // each other's windows, therefore checking IsRelatedSiteInstance() is enough.
-  if (site_instance_group()->IsRelatedSiteInstanceGroup(
-          rfh->GetSiteInstance()->group())) {
+  // We receive this from a WebViewImpl when it receives a request to close the
+  // window containing the active RenderFrameHost. Different BrowsingInstances
+  // should not be able to close each other's windows.
+  if (IsRelatedToCurrentFrameHost()) {
     rfh->ClosePage(RenderFrameHostImpl::ClosePageSource::kRenderer);
   }
 }
@@ -846,11 +964,9 @@ void RenderFrameProxyHost::OpenURL(blink::mojom::OpenURLParamsPtr params) {
   }
 
   // Verify that we are in the same BrowsingInstance as the current
-  // RenderFrameHost. Note that different BrowsingInstances in the same
-  // CoopRelatedGroup should not be able to navigate each other's frames,
-  // therefore checking IsRelatedSiteInstance() is enough.
-  if (!site_instance_group()->IsRelatedSiteInstanceGroup(
-          current_rfh->GetSiteInstance()->group())) {
+  // RenderFrameHost. Different BrowsingInstances should not be able to navigate
+  // each other's frames.
+  if (!IsRelatedToCurrentFrameHost()) {
     return;
   }
 
@@ -859,20 +975,43 @@ void RenderFrameProxyHost::OpenURL(blink::mojom::OpenURLParamsPtr params) {
         GetProcess()->GetID(), params->initiator_frame_token.value());
     if (current_rfh->IsOutermostMainFrame()) {
       MaybeRecordAdClickMainFrameNavigationMetrics(
-          /*initiator_frame=*/initiator_frame, /*target_frame=*/current_rfh,
-          validated_url, params->user_gesture, params->started_by_ad);
+          /*initiator_frame=*/initiator_frame, params->user_gesture,
+          params->started_by_ad);
     }
   }
 
   blink::LocalFrameToken* initiator_frame_token =
       base::OptionalToPtr(params->initiator_frame_token);
-  // TODO(crbug.com/510258191): Ensure that a well behaving renderer always has
-  // an associated |initiator_navigation_state|, and terminate renderer
-  // processes whose |initiator_navigation_state| we cannot find.
+
   scoped_refptr<InitiatorNavigationState> initiator_navigation_state =
-      RenderFrameHostImpl::GetInitiatorNavigationStateFromFrameToken(
-          initiator_frame_token, GetProcess()->GetDeprecatedID(),
-          current_rfh->GetBrowserContext());
+      BrowserContextImpl::From(current_rfh->GetBrowserContext())
+          ->GetInitiatorNavigationState(params->initiator_document_token,
+                                        params->initiator_state_token);
+
+  // A well behaving renderer should always have an InitiatorNavigationState
+  // associated to its `initiator_document_token` and `initiator_state_token`.
+  // Terminate those that don't.
+  if (!initiator_navigation_state) {
+    bad_message::ReceivedBadMessage(
+        GetProcess(), bad_message::RFPH_OPEN_URL_INVALID_INITIATOR_TOKENS);
+    return;
+  }
+
+  // RenderFrameProxyHost::OpenURL is used during navigation requests triggered
+  // by cross-process initiators. The initiator of the navigation must have the
+  // same process as this RenderFrameProxyHost. Otherwise, the navigation would
+  // have gone to a different RenderFrameProxyHost. Validate that the
+  // InitiatorNavigationState that we retrieved is indeed associated with the
+  // process of the RenderFrameProxyHost.
+  ChildProcessId initiator_state_process_id =
+      static_cast<InitiatorNavigationStateImpl*>(
+          initiator_navigation_state.get())
+          ->process_id();
+  if (initiator_state_process_id != GetProcess()->GetID()) {
+    bad_message::ReceivedBadMessage(
+        GetProcess(), bad_message::RFPH_OPEN_URL_INVALID_INITIATOR_PROCESS);
+    return;
+  }
 
   bool is_initiator_sandboxed_with_forms = false;
   if (initiator_navigation_state) {
@@ -916,6 +1055,30 @@ void RenderFrameProxyHost::OpenURL(blink::mojom::OpenURLParamsPtr params) {
   // the navigation start will be updated when the BeforeUnload ack is received.
   const auto navigation_start_time = base::TimeTicks::Now();
 
+  // Navigations from an isolated world (e.g., an extension content script) may
+  // ask to bypass the main world's CSP, just like they can for navigations of
+  // local frames (see FrameLoader::StartNavigation()). Since skipping this
+  // check waives the *parent* document's 'frame-src', only honor the request
+  // if it comes from the parent document's own SiteInstanceGroup; otherwise,
+  // an unrelated (possibly compromised) renderer could waive a CSP that
+  // doesn't belong to it.
+  network::mojom::CSPDisposition should_check_main_world_csp =
+      network::mojom::CSPDisposition::CHECK;
+  if (params->should_check_main_world_csp ==
+      network::mojom::CSPDisposition::DO_NOT_CHECK) {
+    // Note that when there is no parent, no 'frame-src' is enforced for this
+    // navigation, and the only policy that gets skipped is the initiator's own
+    // 'form-action'. The initiator is always in this proxy's SiteInstanceGroup
+    // (see the InitiatorNavigationState check above), so it is only waiving
+    // its own policy.
+    RenderFrameHostImpl* parent = frame_tree_node_->parent();
+    if (!parent ||
+        parent->GetSiteInstance()->group() == site_instance_group()) {
+      should_check_main_world_csp =
+          network::mojom::CSPDisposition::DO_NOT_CHECK;
+    }
+  }
+
   // TODO(lfg, lukasza): Remove |extra_headers| parameter from
   // RequestTransferURL method once both RenderFrameProxyHost and
   // RenderFrameHostImpl call RequestOpenURL from their OnOpenURL handlers.
@@ -935,18 +1098,25 @@ void RenderFrameProxyHost::OpenURL(blink::mojom::OpenURLParamsPtr params) {
       /*is_embedder_initiated_fenced_frame_navigation=*/false,
       /*is_unfenced_top_navigation=*/false,
       /*force_new_browsing_instance=*/false, params->is_container_initiated,
-      params->has_rel_opener);
+      params->has_rel_opener, should_check_main_world_csp);
 }
 
 void RenderFrameProxyHost::UpdateViewportIntersection(
     blink::mojom::ViewportIntersectionStatePtr intersection_state,
     const std::optional<blink::FrameVisualProperties>& visual_properties) {
+  if (!VerifyHasCrossProcessFrameConnector(
+          bad_message::RFPH_UPDATE_VIEWPORT_INTERSECTION_WITHOUT_CPFC)) {
+    return;
+  }
   cross_process_frame_connector_->UpdateViewportIntersection(
       *intersection_state, visual_properties);
 }
 
 void RenderFrameProxyHost::DidChangeOpener(
     const std::optional<blink::LocalFrameToken>& opener_frame_token) {
+  if (!IsRelatedToCurrentFrameHost()) {
+    return;
+  }
   // Note that this call internally protects against `opener_frame_token`
   // referring to an inactive frame.
   frame_tree_node_->render_manager()->DidChangeOpener(opener_frame_token,
@@ -956,6 +1126,13 @@ void RenderFrameProxyHost::DidChangeOpener(
 void RenderFrameProxyHost::AdvanceFocus(
     blink::mojom::FocusType focus_type,
     const blink::LocalFrameToken& source_frame_token) {
+  // Do not advance focus into a RenderFrameHost in a different
+  // BrowsingInstance.
+  if (!IsRelatedToCurrentFrameHost(
+          CrossBrowsingInstanceExemption::kEmbedderToInnerTree)) {
+    return;
+  }
+
   // Translate the source RenderFrameHost in this process to its equivalent
   // RenderFrameProxyHost in the target SiteInstanceGroup.  This is needed for
   // continuing the focus traversal from correct place in a parent frame after

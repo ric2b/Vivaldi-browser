@@ -22,9 +22,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -33,7 +36,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import static org.chromium.chrome.browser.keyboard_accessory.AccessoryAction.GENERATE_PASSWORD_AUTOMATIC;
-import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.IS_CREDENTIAL_FIELD_OR_HAS_AUTOFILL_SUGGESTIONS;
 import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.KEYBOARD_EXTENSION_STATE;
 import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.KeyboardExtensionState.EXTENDING_KEYBOARD;
 import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.KeyboardExtensionState.FLOATING_BAR;
@@ -42,36 +44,44 @@ import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProper
 import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.KeyboardExtensionState.REPLACING_KEYBOARD;
 import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.KeyboardExtensionState.WAITING_TO_REPLACE;
 import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.SHOULD_EXTEND_KEYBOARD;
+import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.SHOULD_SHOW_ON_LARGE_FORM_FACTOR;
 import static org.chromium.chrome.browser.keyboard_accessory.ManualFillingProperties.SHOW_WHEN_VISIBLE;
 import static org.chromium.chrome.browser.tab.Tab.INVALID_TAB_ID;
 import static org.chromium.chrome.browser.tab.TabLaunchType.FROM_BROWSER_ACTIONS;
 import static org.chromium.chrome.browser.tab.TabSelectionType.FROM_NEW;
 import static org.chromium.chrome.browser.tab.TabSelectionType.FROM_USER;
 
+import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.RectF;
+import android.text.Spanned;
+import android.text.style.ClickableSpan;
+import android.view.LayoutInflater;
 import android.view.Surface;
 import android.view.View;
 import android.view.Window;
 
 import androidx.annotation.Px;
+import androidx.test.core.app.ApplicationProvider;
 
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatcher;
 import org.mockito.Captor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.mockito.stubbing.Answer;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.UnownedUserDataHost;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.ObservableSuppliers;
@@ -103,13 +113,22 @@ import org.chromium.chrome.browser.keyboard_accessory.sheet_component.AccessoryS
 import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileJni;
+import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabHidingType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
+import org.chromium.components.autofill.autofill_ai.AutofillAiSourceAttributionInfo;
+import org.chromium.components.autofill.autofill_ai.SourceType;
+import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
+import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
+import org.chromium.components.browser_ui.settings.SettingsNavigation;
+import org.chromium.components.browser_ui.widget.ActionConfirmationDialog;
+import org.chromium.components.browser_ui.widget.ActionConfirmationDialog.DialogHandle;
+import org.chromium.components.browser_ui.widget.StrictButtonPressController.ButtonClickResult;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.content_public.browser.Visibility;
@@ -117,26 +136,28 @@ import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.mock.MockWebContents;
 import org.chromium.ui.base.ActivityKeyboardVisibilityDelegate;
 import org.chromium.ui.base.ApplicationViewportInsetTracker;
-import org.chromium.ui.base.DeviceInput;
 import org.chromium.ui.display.DisplayAndroid;
 import org.chromium.ui.edge_to_edge.EdgeToEdgeStateProvider;
 import org.chromium.ui.insets.InsetObserver;
+import org.chromium.ui.modaldialog.DialogDismissalCause;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.mojom.VirtualKeyboardMode;
+import org.chromium.url.GURL;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Controller tests for the root controller for interactions with the manual filling UI. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @Features.EnableFeatures({
     ChromeFeatureList.AUTOFILL_ANDROID_DESKTOP_SUPPRESS_ACCESSORY_ON_EMPTY,
     ChromeFeatureList.AUTOFILL_ANDROID_DESKTOP_KEYBOARD_ACCESSORY_REVAMP,
-    ChromeFeatureList.AUTOFILL_ANDROID_KEYBOARD_ACCESSORY_DYNAMIC_POSITIONING
+    ChromeFeatureList.AUTOFILL_ANDROID_KEYBOARD_ACCESSORY_DYNAMIC_POSITIONING,
+    ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
 })
 public class ManualFillingControllerTest {
     private static final int sKeyboardHeightDp = 100;
@@ -169,6 +190,7 @@ public class ManualFillingControllerTest {
     @Mock private EdgeToEdgeController mMockEdgeToEdgeController;
     @Mock private MultiWindowModeStateDispatcher mMockMultiWindowModeStateDispatcher;
     @Mock private BrowserControlsManager mMockBrowserControlsManager;
+    @Mock private ManualFillingComponentBridge.Natives mManualFillingComponentBridgeJniMock;
 
     private final ManualFillingCoordinator mController = new ManualFillingCoordinator();
     private final ManualFillingMediator mMediator = mController.getMediatorForTesting();
@@ -230,7 +252,7 @@ public class ManualFillingControllerTest {
          * @param actionType The type for the provided generation action.
          */
         void provideAction(@AccessoryAction int actionType) {
-            provideActions(new Action[] {new Action(actionType, action -> {})});
+            provideActions(new Action[] {new Action(actionType, wasObscured -> {})});
         }
 
         /**
@@ -358,8 +380,24 @@ public class ManualFillingControllerTest {
         when(mMockActivity.getCompositorViewHolderSupplier())
                 .thenReturn(compositorViewHolderSupplier);
         when(mMockActivity.getResources()).thenReturn(mMockResources);
+        ApplicationProvider.getApplicationContext().setTheme(R.style.Theme_BrowserUI_DayNight);
+        when(mMockActivity.getTheme())
+                .thenReturn(ApplicationProvider.getApplicationContext().getTheme());
+        when(mMockActivity.getColor(anyInt()))
+                .thenAnswer(
+                        invocation ->
+                                ApplicationProvider.getApplicationContext()
+                                        .getColor((Integer) invocation.getArgument(0)));
         when(mMockActivity.getPackageManager())
                 .thenReturn(RuntimeEnvironment.application.getPackageManager());
+        when(mMockActivity.getSystemService(Context.LAYOUT_INFLATER_SERVICE))
+                .thenReturn(
+                        ApplicationProvider.getApplicationContext()
+                                .getSystemService(Context.LAYOUT_INFLATER_SERVICE));
+        when(mMockActivity.getSystemService(LayoutInflater.class))
+                .thenReturn(
+                        ApplicationProvider.getApplicationContext()
+                                .getSystemService(LayoutInflater.class));
         when(mMockActivity.findViewById(android.R.id.content)).thenReturn(mMockContentView);
         when(mMockContentView.getRootView()).thenReturn(mock(View.class));
         mLastMockWebContents = mock(MockWebContents.class);
@@ -367,6 +405,7 @@ public class ManualFillingControllerTest {
 
         ProfileJni.setInstanceForTesting(mProfileJniMock);
         when(mProfileJniMock.fromWebContents(any())).thenReturn(mMockProfile);
+        ManualFillingComponentBridgeJni.setInstanceForTesting(mManualFillingComponentBridgeJniMock);
 
         when(mMockWindow.getKeyboardDelegate()).thenReturn(mMockKeyboardDelegate);
         when(mMockKeyboardDelegate.isKeyboardShowing(any())).thenReturn(false);
@@ -379,7 +418,6 @@ public class ManualFillingControllerTest {
         when(mMockResources.getDimensionPixelSize(
                         R.dimen.keyboard_accessory_bar_dynamic_positioning_max_width))
                 .thenReturn(sDynamicPositioningMaxWidthPx);
-        DeviceInput.setSupportsAlphabeticKeyboardForTesting(null);
         doNothing()
                 .when(mMockBackPressManager)
                 .addHandler(any(), eq(BackPressHandler.Type.MANUAL_FILLING));
@@ -446,6 +484,257 @@ public class ManualFillingControllerTest {
         mController.destroy();
 
         assertThat(mMediator.getActionConfirmationDialogForTesting(), is(nullValue()));
+    }
+
+    @Test
+    public void testShowAutofillAiSuggestionDetailsDeclines() {
+        ActionConfirmationDialog mockDialog = mock(ActionConfirmationDialog.class);
+        mMediator.setActionConfirmationDialogForTesting(mockDialog);
+
+        Runnable confirmedCallback = mock(Runnable.class);
+        Runnable declinedCallback = mock(Runnable.class);
+
+        mController.showAutofillAiSuggestionDetails(
+                "Remove this info?",
+                "Your info was suggested by Gemini.",
+                "Remove",
+                "Got it",
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com/"),
+                                "Flight Confirmation")),
+                confirmedCallback,
+                declinedCallback);
+
+        ArgumentCaptor<ActionConfirmationDialog.ConfirmationDialogParams> paramsCaptor =
+                ArgumentCaptor.forClass(ActionConfirmationDialog.ConfirmationDialogParams.class);
+        ArgumentCaptor<ActionConfirmationDialog.ConfirmationDialogHandler> handlerCaptor =
+                ArgumentCaptor.forClass(ActionConfirmationDialog.ConfirmationDialogHandler.class);
+
+        verify(mockDialog).show(paramsCaptor.capture(), handlerCaptor.capture());
+
+        // Clicking positive button (Got it) should trigger declinedCallback
+        handlerCaptor
+                .getValue()
+                .onDialogInteracted(
+                        mock(ActionConfirmationDialog.DismissHandler.class),
+                        ButtonClickResult.POSITIVE,
+                        /* stopShowing= */ false);
+        verify(declinedCallback).run();
+        verify(confirmedCallback, never()).run();
+    }
+
+    @Test
+    public void testShowAutofillAiSuggestionDetailsConfirms() {
+        ActionConfirmationDialog mockDialog = mock(ActionConfirmationDialog.class);
+        mMediator.setActionConfirmationDialogForTesting(mockDialog);
+
+        Runnable confirmedCallback = mock(Runnable.class);
+        Runnable declinedCallback = mock(Runnable.class);
+
+        mController.showAutofillAiSuggestionDetails(
+                "Remove this info?",
+                "Your info was suggested by Gemini.",
+                "Remove",
+                "Got it",
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com/"),
+                                "Flight Confirmation")),
+                confirmedCallback,
+                declinedCallback);
+
+        ArgumentCaptor<ActionConfirmationDialog.ConfirmationDialogParams> paramsCaptor =
+                ArgumentCaptor.forClass(ActionConfirmationDialog.ConfirmationDialogParams.class);
+        ArgumentCaptor<ActionConfirmationDialog.ConfirmationDialogHandler> handlerCaptor =
+                ArgumentCaptor.forClass(ActionConfirmationDialog.ConfirmationDialogHandler.class);
+
+        verify(mockDialog).show(paramsCaptor.capture(), handlerCaptor.capture());
+
+        // Clicking negative button (Remove) should trigger confirmedCallback
+        handlerCaptor
+                .getValue()
+                .onDialogInteracted(
+                        mock(ActionConfirmationDialog.DismissHandler.class),
+                        ButtonClickResult.NEGATIVE,
+                        /* stopShowing= */ false);
+        verify(confirmedCallback).run();
+        verify(declinedCallback, never()).run();
+    }
+
+    @Test
+    public void testFormatAutofillAiSuppressionMessage_WithSources() {
+        SettingsNavigation mockSettingsNavigation = mock(SettingsNavigation.class);
+        SettingsNavigationFactory.setInstanceForTesting(mockSettingsNavigation);
+
+        String rawBody =
+                "From Gemini and connected apps · <src_link>View sources</src_link>\n\n"
+                        + "You can remove this suggestion from Chrome. Your original source won't"
+                        + " be deleted. <manage_link>Manage enhanced autofill</manage_link>";
+        List<AutofillAiSourceAttributionInfo> sources =
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com"),
+                                "Flight Confirmation"));
+        CharSequence formatted =
+                mMediator.formatAutofillAiSuppressionMessage(rawBody, sources, "Passport details");
+
+        assertTrue(formatted instanceof Spanned);
+        Spanned spanned = (Spanned) formatted;
+        ClickableSpan[] spans = spanned.getSpans(0, spanned.length(), ClickableSpan.class);
+        assertEquals(2, spans.length);
+
+        String plainText = spanned.toString();
+
+        // Verify span 1 ("View sources")
+        int sourcesStart = plainText.indexOf("View sources");
+        int sourcesEnd = sourcesStart + "View sources".length();
+        assertEquals(sourcesStart, spanned.getSpanStart(spans[0]));
+        assertEquals(sourcesEnd, spanned.getSpanEnd(spans[0]));
+
+        // Verify span 2 ("Manage enhanced autofill")
+        int settingsStart = plainText.indexOf("Manage enhanced autofill");
+        int settingsEnd = settingsStart + "Manage enhanced autofill".length();
+        assertEquals(settingsStart, spanned.getSpanStart(spans[1]));
+        assertEquals(settingsEnd, spanned.getSpanEnd(spans[1]));
+
+        // Trigger settings click
+        spans[1].onClick(null);
+        verify(mockSettingsNavigation).startSettings(eq(mMockActivity), any(), any(), eq(true));
+
+        when(mMockBottomSheetController.requestShowContent(any(), eq(true))).thenReturn(true);
+        // Trigger attribution click
+        spans[0].onClick(null);
+
+        // Trigger attribution click a second time while active and verify debounce
+        spans[0].onClick(null);
+        verify(mMockBottomSheetController, times(1))
+                .requestShowContent(argThat(isAttributionSheet()), eq(true));
+    }
+
+    @Test
+    public void testDestroy_DestroysActiveSourceAttributionCoordinator() {
+        String rawBody = "Suggested by Gemini · <src_link>View sources</src_link>";
+        List<AutofillAiSourceAttributionInfo> sources =
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com/"),
+                                "Flight Confirmation"));
+        CharSequence formatted = mMediator.formatAutofillAiSuppressionMessage(rawBody, sources, "");
+        Spanned spanned = (Spanned) formatted;
+        ClickableSpan[] spans = spanned.getSpans(0, spanned.length(), ClickableSpan.class);
+        assertEquals(1, spans.length);
+
+        when(mMockBottomSheetController.requestShowContent(any(), eq(true))).thenReturn(true);
+        spans[0].onClick(null);
+
+        mMediator.destroy();
+        verify(mMockBottomSheetController)
+                .hideContent(argThat(isAttributionSheet()), eq(false), eq(StateChangeReason.NONE));
+    }
+
+    @Test
+    public void testPause_DestroysActiveSourceAttributionCoordinatorAndReleasesDebounce() {
+        String rawBody = "Suggested by Gemini · <src_link>View sources</src_link>";
+        List<AutofillAiSourceAttributionInfo> sources =
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com/"),
+                                "Flight Confirmation"));
+        CharSequence formatted = mMediator.formatAutofillAiSuppressionMessage(rawBody, sources, "");
+        Spanned spanned = (Spanned) formatted;
+        ClickableSpan[] spans = spanned.getSpans(0, spanned.length(), ClickableSpan.class);
+        assertEquals(1, spans.length);
+
+        when(mMockBottomSheetController.requestShowContent(any(), eq(true))).thenReturn(true);
+        spans[0].onClick(null);
+
+        mMediator.pause();
+        verify(mMockBottomSheetController)
+                .hideContent(argThat(isAttributionSheet()), eq(false), eq(StateChangeReason.NONE));
+
+        // Debounce guard should be released, allowing sheet to open again.
+        spans[0].onClick(null);
+        verify(mMockBottomSheetController, times(2))
+                .requestShowContent(argThat(isAttributionSheet()), eq(true));
+    }
+
+    @Test
+    public void testShowAutofillAiSourceAttribution_requestsShowContent() {
+        List<AutofillAiSourceAttributionInfo> sources =
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com/"),
+                                "Flight Confirmation"));
+        when(mMockBottomSheetController.requestShowContent(any(), eq(true))).thenReturn(true);
+        mMediator.showAutofillAiSourceAttribution(sources, "Remove passport?");
+        verify(mMockBottomSheetController)
+                .requestShowContent(argThat(isAttributionSheet()), eq(true));
+    }
+
+    private static ArgumentMatcher<BottomSheetContent> isAttributionSheet() {
+        return content ->
+                content != null
+                        && content.getSheetFullHeightAccessibilityStringId()
+                                == org.chromium.chrome.browser.autofill.R.string
+                                        .autofill_ai_attribution_sheet_accessibility_title;
+    }
+
+    @Test
+    public void testFormatAutofillAiSuppressionMessage_MalformedTagsFallbackStripsLinkTags() {
+        // Overlapping or nested tags causing SpanApplier to throw IllegalArgumentException
+        String malformedBody =
+                "Suggested by Gemini · <src_link><manage_link>View"
+                        + " sources</src_link></manage_link>\n\n"
+                        + "You can remove this suggestion. Manage";
+        List<AutofillAiSourceAttributionInfo> sources =
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com"),
+                                "Flight Confirmation"));
+        CharSequence formatted =
+                mMediator.formatAutofillAiSuppressionMessage(malformedBody, sources, "");
+
+        String plainText = formatted.toString();
+        assertFalse(plainText.contains("<src_link>"));
+        assertFalse(plainText.contains("</src_link>"));
+        assertFalse(plainText.contains("<manage_link>"));
+        assertFalse(plainText.contains("</manage_link>"));
+        assertTrue(plainText.contains("View sources"));
+        assertTrue(plainText.contains("Manage"));
+    }
+
+    @Test
+    public void testDestroyDismissesActiveConfirmationDialog() {
+        ActionConfirmationDialog mockDialog = mock(ActionConfirmationDialog.class);
+        ActionConfirmationDialog.DismissHandler mockDismissHandler =
+                mock(ActionConfirmationDialog.DismissHandler.class);
+        when(mockDialog.show(any(), any())).thenReturn(mockDismissHandler);
+        mMediator.setActionConfirmationDialogForTesting(mockDialog);
+
+        mController.showAutofillAiSuggestionDetails(
+                "Title",
+                "Body",
+                "Remove",
+                "Got it",
+                List.of(
+                        new AutofillAiSourceAttributionInfo(
+                                SourceType.GMAIL,
+                                new GURL("https://mail.google.com/"),
+                                "Flight Confirmation")),
+                () -> {},
+                () -> {});
+        verify(mockDialog).show(any(), any());
+
+        mMediator.destroy();
+        verify(mockDismissHandler).dismiss(DialogDismissalCause.UNKNOWN);
     }
 
     @Test
@@ -828,7 +1117,9 @@ public class ManualFillingControllerTest {
 
         // Show the accessory bar for the default dimensions (300x128@2.f).
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
         verify(mMockKeyboardAccessory).show();
 
         // The accessory is shown and the content area plus bar size don't exceed the threshold.
@@ -855,7 +1146,9 @@ public class ManualFillingControllerTest {
 
         // Show the accessory bar for the default dimensions (300x128@2.f).
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
         verify(mMockKeyboardAccessory).show();
 
         // The accessory is shown and the content area plus bar size don't exceed the threshold.
@@ -877,7 +1170,9 @@ public class ManualFillingControllerTest {
         when(mMockKeyboardAccessory.empty()).thenReturn(false);
 
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
         setContentAreaDimensions(2.f, 180, 220);
         mMediator.onLayoutChange(mMockContentView, 0, 0, 540, 360, 0, 0, 640, 360);
         verify(mMockKeyboardAccessory).show();
@@ -908,7 +1203,9 @@ public class ManualFillingControllerTest {
         simulateLayoutSizeChange(
                 2.0f, 300, 128, /* keyboardShown= */ true, VirtualKeyboardMode.RESIZES_CONTENT);
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), not(is(HIDDEN)));
         verify(mMockKeyboardAccessory).show();
 
@@ -949,7 +1246,9 @@ public class ManualFillingControllerTest {
         simulateLayoutSizeChange(
                 2.0f, 180, 128, /* keyboardShown= */ true, VirtualKeyboardMode.RESIZES_VISUAL);
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), not(is(HIDDEN)));
 
         // Use a width that is too small but with a valid height (e.g. resized multi-window window).
@@ -1396,7 +1695,9 @@ public class ManualFillingControllerTest {
 
         // Showing the keyboard should now trigger a transition into EXTENDING state.
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
 
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(EXTENDING_KEYBOARD));
     }
@@ -1413,7 +1714,9 @@ public class ManualFillingControllerTest {
 
         // Showing the keyboard should now trigger a transition into EXTENDING state.
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
 
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
     }
@@ -1543,7 +1846,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testLargeFormAccessoryHiddenWithNoSuggestions() {
-        updateConfiguration(/* widthDp= */ 1600, /* heightDp= */ 2560);
+        DeviceInfo.setIsDesktopForTesting(true);
         // Prepare a tab and register a new tab, so there is a reason to display the bar.
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
@@ -1553,7 +1856,8 @@ public class ManualFillingControllerTest {
         // Showing the keyboard should now trigger a transition into EXTENDING state.
         mController.show(
                 /* waitForKeyboard= */ true,
-                /* isCredentialFieldOrHasAutofillSuggestions= */ false);
+                /* shouldShowOnLargeFormFactor= */ false,
+                /* isContentEditable= */ false);
 
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(HIDDEN));
         verify(mMockKeyboardAccessory, never()).setStyle(any());
@@ -1563,7 +1867,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testLargeFormAccessoryShownWithSuggestions() {
-        updateConfiguration(/* widthDp= */ 1600, /* heightDp= */ 2560);
+        DeviceInfo.setIsDesktopForTesting(true);
         // Prepare a tab and register a new tab, so there is a reason to display the bar.
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
@@ -1574,7 +1878,9 @@ public class ManualFillingControllerTest {
 
         // Showing the keyboard should now trigger a transition into EXTENDING state.
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
 
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
         verify(mMockKeyboardAccessory).setStyle(mStyleCaptor.capture());
@@ -1587,7 +1893,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testLargeFormSheetShownWithUndockedStyle() {
-        updateConfiguration(/* widthDp= */ 1600, /* heightDp= */ 2560);
+        DeviceInfo.setIsDesktopForTesting(true);
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
         reset(mMockKeyboardAccessory, mMockAccessorySheet);
@@ -1601,7 +1907,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testNonLargeFormSheetShownWithDockedStyle() {
-        updateConfiguration(/* widthDp= */ 320, /* heightDp= */ 470);
+        DeviceInfo.setIsDesktopForTesting(false);
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
         reset(mMockKeyboardAccessory, mMockAccessorySheet);
@@ -1615,6 +1921,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testLargeFormAccessoryWithDynamicPositioningPositionBelowField() {
+        DeviceInfo.setIsDesktopForTesting(true);
         final int density = 2;
         final int paddingForNotch = 5;
         final int barHeight = 10;
@@ -1624,7 +1931,6 @@ public class ManualFillingControllerTest {
         final int bottomBound = 40;
         final int horizontalMargin = 20;
 
-        updateConfiguration(/* widthDp= */ 1600, /* heightDp= */ 2560);
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
         reset(mMockKeyboardAccessory, mMockAccessorySheet);
@@ -1642,7 +1948,9 @@ public class ManualFillingControllerTest {
                 .thenReturn(horizontalMargin);
 
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
 
         // Verify the accessory is shown as a floating bar with the correct style.
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
@@ -1658,6 +1966,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testLargeFormAccessoryWithDynamicPositioningPositionAboveField() {
+        DeviceInfo.setIsDesktopForTesting(true);
         final int density = 2;
         final int paddingForNotch = 5;
         final int barHeight = 10;
@@ -1667,7 +1976,6 @@ public class ManualFillingControllerTest {
         final int bottomBound = 40;
         final int horizontalMargin = 20;
 
-        updateConfiguration(/* widthDp= */ 1600, /* heightDp= */ 2560);
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
         reset(mMockKeyboardAccessory, mMockAccessorySheet);
@@ -1685,7 +1993,9 @@ public class ManualFillingControllerTest {
                 .thenReturn(horizontalMargin);
 
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
 
         // Verify the accessory is shown as a floating bar with the correct style.
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
@@ -1700,63 +2010,9 @@ public class ManualFillingControllerTest {
     }
 
     @Test
-    public void testLargeFormAccessoryShownMinWidthWithPhysicalKeyboard() {
-        updateConfiguration(/* widthDp= */ 900, /* heightDp= */ 450);
-        when(mMockSoftKeyboardDelegate.isSoftKeyboardShowing(any())).thenReturn(false);
-        DeviceInput.setSupportsAlphabeticKeyboardForTesting(true);
-        // Prepare a tab and register a new tab, so there is a reason to display the bar.
-        addBrowserTab(mMediator, 1111, null);
-        mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
-        reset(mMockKeyboardAccessory, mMockAccessorySheet);
-        when(mMockKeyboardAccessory.empty()).thenReturn(false);
-
-        mController.setFieldBounds(
-                new RectF(/* left= */ 10, /* top= */ 10, /* right= */ 20, /* bottom= */ 20));
-
-        // Showing the keyboard should now trigger a transition into FLOATING state.
-        mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
-
-        assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
-        verify(mMockKeyboardAccessory).setStyle(mStyleCaptor.capture());
-        KeyboardAccessoryStyle style = mStyleCaptor.getValue();
-        assertFalse(style.isDocked());
-        assertEquals(sDynamicPositioningMaxWidthPx, style.getMaxWidth());
-        verify(mMockKeyboardAccessory).setHasStickyLastItem(false);
-        verify(mMockKeyboardAccessory).setAnimateSuggestionsFromTop(true);
-    }
-
-    @Test
-    public void testLargeFormAccessoryShownMinWidthAndMinHeightWithPhysicalKeyboard() {
-        updateConfiguration(/* widthDp= */ 640, /* heightDp= */ 640);
-        when(mMockSoftKeyboardDelegate.isSoftKeyboardShowing(any())).thenReturn(false);
-        DeviceInput.setSupportsAlphabeticKeyboardForTesting(true);
-        // Prepare a tab and register a new tab, so there is a reason to display the bar.
-        addBrowserTab(mMediator, 1111, null);
-        mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
-        reset(mMockKeyboardAccessory, mMockAccessorySheet);
-        when(mMockKeyboardAccessory.empty()).thenReturn(false);
-        mController.setFieldBounds(
-                new RectF(/* left= */ 10, /* top= */ 10, /* right= */ 20, /* bottom= */ 20));
-
-        // Showing the keyboard should now trigger a transition into FLOATING state.
-        mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
-
-        assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
-        verify(mMockKeyboardAccessory).setStyle(mStyleCaptor.capture());
-        KeyboardAccessoryStyle style = mStyleCaptor.getValue();
-        assertFalse(style.isDocked());
-        assertEquals(sDynamicPositioningMaxWidthPx, style.getMaxWidth());
-        verify(mMockKeyboardAccessory).setHasStickyLastItem(false);
-        verify(mMockKeyboardAccessory).setAnimateSuggestionsFromTop(true);
-    }
-
-    @Test
-    public void testLargeFormAccessoryNotFloatingLessThanMinWidthAndMinHeight() {
-        updateConfiguration(/* widthDp= */ 320, /* heightDp= */ 470);
+    public void testNonLargeFormAccessoryNotFloating() {
+        DeviceInfo.setIsDesktopForTesting(false);
         when(mMockSoftKeyboardDelegate.isSoftKeyboardShowing(any())).thenReturn(true);
-        DeviceInput.setSupportsAlphabeticKeyboardForTesting(false);
         // Prepare a tab and register a new tab, so there is a reason to display the bar.
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
@@ -1765,7 +2021,9 @@ public class ManualFillingControllerTest {
 
         // Showing the keyboard should now trigger a transition into EXTENDING state.
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
 
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(EXTENDING_KEYBOARD));
         verify(mMockKeyboardAccessory).setStyle(mStyleCaptor.capture());
@@ -1802,7 +2060,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testScrollingShouldHideLargeFormAccessory() {
-        updateConfiguration(/* widthDp= */ 1600, /* heightDp= */ 2560);
+        DeviceInfo.setIsDesktopForTesting(true);
         // Prepare a tab and register a new tab, so there is a reason to display the bar.
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
@@ -1812,7 +2070,9 @@ public class ManualFillingControllerTest {
                 new RectF(/* left= */ 10, /* top= */ 10, /* right= */ 20, /* bottom= */ 20));
 
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
 
         // Scrolling should trigger a transition into HIDDEN state.
@@ -1822,7 +2082,7 @@ public class ManualFillingControllerTest {
 
     @Test
     public void testScrollingShouldNotHideAccessory() {
-        updateConfiguration(/* widthDp= */ 320, /* heightDp= */ 470);
+        DeviceInfo.setIsDesktopForTesting(false);
         // Prepare a tab and register a new tab, so there is a reason to display the bar.
         addBrowserTab(mMediator, 1111, null);
         mModel.set(KEYBOARD_EXTENSION_STATE, HIDDEN);
@@ -1832,7 +2092,9 @@ public class ManualFillingControllerTest {
                 new RectF(/* left= */ 10, /* top= */ 10, /* right= */ 20, /* bottom= */ 20));
 
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(FLOATING_BAR));
 
         // Scrolling shouldn't trigger a transition into HIDDEN state.
@@ -1865,7 +2127,9 @@ public class ManualFillingControllerTest {
         // Showing the keyboard should NOT reset mWaitingForFetch if it's already true.
         // (In the actual code, show() calls mMediator.show(), which should respect the flag).
         mController.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
 
         // We can't directly check mWaitingForFetch because it's private in Mediator,
         // but we can verify that dismissIfWaitingForFetch still works.
@@ -1882,7 +2146,7 @@ public class ManualFillingControllerTest {
         mController.registerSheetDataProvider(
                 mLastMockWebContents, AccessoryTabType.PASSWORDS, new Provider<>());
         mModel.set(SHOW_WHEN_VISIBLE, true);
-        mModel.set(IS_CREDENTIAL_FIELD_OR_HAS_AUTOFILL_SUGGESTIONS, true);
+        mModel.set(SHOULD_SHOW_ON_LARGE_FORM_FACTOR, true);
         mModel.set(KEYBOARD_EXTENSION_STATE, FLOATING_BAR);
 
         // 1. When NOT waiting, it should NOT dismiss.
@@ -1896,6 +2160,108 @@ public class ManualFillingControllerTest {
         mController.dismissIfWaitingForFetch();
         ShadowLooper.idleMainLooper();
         assertThat(mModel.get(KEYBOARD_EXTENSION_STATE), is(HIDDEN));
+    }
+
+    @Test
+    public void testRefreshTabsUpdatesComponentsInExpectedOrderOnAtMemoryEnabled() {
+        addBrowserTab(mMediator, 1111, null);
+
+        // Clear any calls that happened during initialization:
+        reset(mMockKeyboardAccessory);
+        reset(mMockAccessorySheet);
+
+        mController.registerSheetDataProvider(
+                mLastMockWebContents, AccessoryTabType.PASSWORDS, new Provider<>());
+
+        InOrder inOrder = inOrder(mMockAccessorySheet, mMockKeyboardAccessory);
+
+        inOrder.verify(mMockKeyboardAccessory).setAtMemoryEnabled(anyBoolean());
+        inOrder.verify(mMockAccessorySheet).setTabs(any());
+        inOrder.verify(mMockKeyboardAccessory).setTabs(any());
+    }
+
+    @Test
+    public void testUpdateAtMemoryEnablement_HidesBottomSheetWhenDisabled() {
+        when(mManualFillingComponentBridgeJniMock.isAtMemoryEnabled(any())).thenReturn(true);
+        Tab tab = addBrowserTab(mMediator, 1111, null);
+        reset(mManualFillingComponentBridgeJniMock);
+
+        when(mManualFillingComponentBridgeJniMock.isAtMemoryEnabled(any())).thenReturn(false);
+        mMediator.getTabModelObserverForTesting().didSelectTab(tab, FROM_NEW, INVALID_TAB_ID);
+        ShadowLooper.idleMainLooper();
+
+        verify(mManualFillingComponentBridgeJniMock)
+                .hideAtMemoryBottomSheet(eq(mLastMockWebContents));
+    }
+
+    @Test
+    public void testContentEditableHidesOtherTabs() {
+        when(mManualFillingComponentBridgeJniMock.isAtMemoryEnabled(any())).thenReturn(true);
+        addBrowserTab(mMediator, 1111, null);
+        mController.registerSheetDataProvider(
+                mLastMockWebContents, AccessoryTabType.PASSWORDS, new Provider<>());
+
+        // Verify that initially the passwords tab is set on both components and AtMemory is
+        // enabled.
+        ArgumentCaptor<KeyboardAccessoryData.Tab[]> barTabCaptor =
+                ArgumentCaptor.forClass(KeyboardAccessoryData.Tab[].class);
+        ArgumentCaptor<KeyboardAccessoryData.Tab[]> sheetTabCaptor =
+                ArgumentCaptor.forClass(KeyboardAccessoryData.Tab[].class);
+        verify(mMockKeyboardAccessory, atLeastOnce()).setTabs(barTabCaptor.capture());
+        verify(mMockAccessorySheet, atLeastOnce()).setTabs(sheetTabCaptor.capture());
+        verify(mMockKeyboardAccessory, atLeastOnce()).setAtMemoryEnabled(true);
+        assertThat(barTabCaptor.getValue().length, is(1));
+        assertThat(sheetTabCaptor.getValue().length, is(1));
+
+        reset(mMockKeyboardAccessory);
+        reset(mMockAccessorySheet);
+
+        // Show accessory on a contenteditable field.
+        mController.show(
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ true);
+
+        // Verify that AtMemory remains enabled while empty tabs are passed to both accessory bar
+        // and accessory sheet (so exclusively the AtMemory icon is displayed).
+        verify(mMockKeyboardAccessory).setAtMemoryEnabled(true);
+        verify(mMockKeyboardAccessory).setTabs(barTabCaptor.capture());
+        verify(mMockAccessorySheet).setTabs(sheetTabCaptor.capture());
+        assertThat(barTabCaptor.getValue().length, is(0));
+        assertThat(sheetTabCaptor.getValue().length, is(0));
+
+        reset(mMockKeyboardAccessory);
+        reset(mMockAccessorySheet);
+
+        // Switch focus back to a non-contenteditable field.
+        mController.show(
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
+
+        // Verify that the cached tabs (passwords) are restored alongside AtMemory enablement.
+        verify(mMockKeyboardAccessory).setAtMemoryEnabled(true);
+        verify(mMockKeyboardAccessory).setTabs(barTabCaptor.capture());
+        verify(mMockAccessorySheet).setTabs(sheetTabCaptor.capture());
+        assertThat(barTabCaptor.getValue().length, is(1));
+        assertThat(sheetTabCaptor.getValue().length, is(1));
+    }
+
+    @Test
+    public void testNotifyingNullSheetDataDuringTeardownDoesNotCrash() {
+        // Regression test for crbug.com/518916125. When the native bridge is
+        // destroyed it broadcasts null to every registered sheet data provider
+        // (ManualFillingComponentBridge#destroy). While the WebContents is still
+        // showing, this used to forward null into a monotonic supplier that
+        // rejects null, throwing an AssertionError that crashed the browser via
+        // CheckException in the native destructor.
+        addBrowserTab(mMediator, 1234, null);
+        Provider<AccessorySheetData> sheetDataProvider = new Provider<>();
+        mController.registerSheetDataProvider(
+                mLastMockWebContents, AccessoryTabType.PASSWORDS, sheetDataProvider);
+
+        // Simulates the teardown broadcast; this must not throw.
+        sheetDataProvider.notifyObservers(null);
     }
 
     private Tab addBrowserTab(ManualFillingMediator mediator, int id, @Nullable Tab lastTab) {
@@ -2050,14 +2416,6 @@ public class ManualFillingControllerTest {
         return mCache.getStateFor(mLastMockWebContents);
     }
 
-    private void updateConfiguration(int widthDp, int heightDp) {
-        final Configuration configuration = new Configuration();
-        configuration.screenWidthDp = widthDp;
-        configuration.screenHeightDp = heightDp;
-
-        when(mMockResources.getConfiguration()).thenReturn(configuration);
-    }
-
     private void simulateVisibleViewportSize(@Px int width, @Px int height) {
         RectF visibleViewport =
                 new RectF(/* left= */ 0, /* top= */ 0, /* right= */ width, /* bottom= */ height);
@@ -2071,5 +2429,151 @@ public class ManualFillingControllerTest {
                                 })
                 .when(mMockCompositorViewHolder)
                 .getVisibleViewport(any(RectF.class));
+    }
+
+    @Test
+    public void testConfirmDeletionOperation() {
+        ActionConfirmationDialog mockDialog = mock(ActionConfirmationDialog.class);
+        mMediator.setActionConfirmationDialogForTesting(mockDialog);
+
+        Runnable confirmedCallback = mock(Runnable.class);
+        Runnable declinedCallback = mock(Runnable.class);
+
+        mController.confirmDeletionOperation(
+                "Delete title",
+                "Delete message",
+                "",
+                "Delete",
+                confirmedCallback,
+                declinedCallback);
+
+        ArgumentCaptor<ActionConfirmationDialog.ConfirmationDialogParams> paramsCaptor =
+                ArgumentCaptor.forClass(ActionConfirmationDialog.ConfirmationDialogParams.class);
+        ArgumentCaptor<ActionConfirmationDialog.ConfirmationDialogHandler> handlerCaptor =
+                ArgumentCaptor.forClass(ActionConfirmationDialog.ConfirmationDialogHandler.class);
+
+        verify(mockDialog).show(paramsCaptor.capture(), handlerCaptor.capture());
+
+        // For standard dialog, positive button triggers confirmedCallback
+        handlerCaptor
+                .getValue()
+                .onDialogInteracted(
+                        mock(ActionConfirmationDialog.DismissHandler.class),
+                        ButtonClickResult.POSITIVE,
+                        /* stopShowing= */ false);
+        verify(confirmedCallback).run();
+        verify(declinedCallback, never()).run();
+
+        // For standard dialog, negative button triggers declinedCallback
+        reset(confirmedCallback, declinedCallback);
+        mController.confirmDeletionOperation(
+                "Delete title",
+                "Delete message",
+                "",
+                "Delete",
+                confirmedCallback,
+                declinedCallback);
+        verify(mockDialog, times(2)).show(paramsCaptor.capture(), handlerCaptor.capture());
+        handlerCaptor
+                .getValue()
+                .onDialogInteracted(
+                        mock(ActionConfirmationDialog.DismissHandler.class),
+                        ButtonClickResult.NEGATIVE,
+                        /* stopShowing= */ false);
+        verify(declinedCallback).run();
+        verify(confirmedCallback, never()).run();
+    }
+
+    @Test
+    public void testFormatDeletionMessageWithLink() {
+        String body = "Delete this item? <link>Learn more</link>";
+        String bodyLink = "https://google.com";
+        CharSequence result = mMediator.formatDeletionMessage(body, bodyLink);
+
+        assertThat(result).isInstanceOf(Spanned.class);
+        Spanned spanned = (Spanned) result;
+        ClickableSpan[] spans = spanned.getSpans(0, spanned.length(), ClickableSpan.class);
+        assertThat(spans.length).isEqualTo(1);
+        assertThat(spanned.toString()).isEqualTo("Delete this item? Learn more");
+    }
+
+    @Test
+    public void testFormatDeletionMessageWithoutLink() {
+        String body = "Delete this item without link.";
+        CharSequence result = mMediator.formatDeletionMessage(body, "");
+        assertThat(result.toString()).isEqualTo(body);
+    }
+
+    @Test
+    public void testDismissConfirmationDialogOnDestroy() {
+        ActionConfirmationDialog mockDialog = mock(ActionConfirmationDialog.class);
+        DialogHandle mockHandle = mock(DialogHandle.class);
+        when(mockDialog.show(any(), any())).thenReturn(mockHandle);
+        mMediator.setActionConfirmationDialogForTesting(mockDialog);
+
+        mController.confirmDeletionOperation(
+                "Delete title",
+                "Delete message",
+                "",
+                "Delete",
+                mock(Runnable.class),
+                mock(Runnable.class));
+        assertThat(mMediator.getConfirmationDialogDismissHandlerForTesting(), is(mockHandle));
+
+        mController.destroy();
+
+        verify(mockHandle).dismiss(DialogDismissalCause.UNKNOWN);
+        assertThat(mMediator.getConfirmationDialogDismissHandlerForTesting(), is(nullValue()));
+    }
+
+    @Test
+    public void testDismissConfirmationDialogOnPause() {
+        ActionConfirmationDialog mockDialog = mock(ActionConfirmationDialog.class);
+        DialogHandle mockHandle = mock(DialogHandle.class);
+        when(mockDialog.show(any(), any())).thenReturn(mockHandle);
+        mMediator.setActionConfirmationDialogForTesting(mockDialog);
+
+        mController.confirmDeletionOperation(
+                "Delete title",
+                "Delete message",
+                "",
+                "Delete",
+                mock(Runnable.class),
+                mock(Runnable.class));
+        assertThat(mMediator.getConfirmationDialogDismissHandlerForTesting(), is(mockHandle));
+
+        mMediator.pause();
+
+        verify(mockHandle).dismiss(DialogDismissalCause.UNKNOWN);
+        assertThat(mMediator.getConfirmationDialogDismissHandlerForTesting(), is(nullValue()));
+    }
+
+    @Test
+    public void testRepeatedConfirmDeletionOperationDismissesActiveDialog() {
+        ActionConfirmationDialog mockDialog = mock(ActionConfirmationDialog.class);
+        DialogHandle mockHandle1 = mock(DialogHandle.class);
+        DialogHandle mockHandle2 = mock(DialogHandle.class);
+        when(mockDialog.show(any(), any())).thenReturn(mockHandle1, mockHandle2);
+        mMediator.setActionConfirmationDialogForTesting(mockDialog);
+
+        mController.confirmDeletionOperation(
+                "Delete title 1",
+                "Delete message 1",
+                "",
+                "Delete",
+                mock(Runnable.class),
+                mock(Runnable.class));
+        assertThat(mMediator.getConfirmationDialogDismissHandlerForTesting(), is(mockHandle1));
+
+        mController.confirmDeletionOperation(
+                "Delete title 2",
+                "Delete message 2",
+                "",
+                "Delete",
+                mock(Runnable.class),
+                mock(Runnable.class));
+
+        verify(mockHandle1).dismiss(DialogDismissalCause.UNKNOWN);
+        assertThat(mMediator.getConfirmationDialogDismissHandlerForTesting(), is(mockHandle2));
     }
 }

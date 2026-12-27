@@ -12,6 +12,7 @@ build_webui("build") {
     "images/create_images.png",
     "omnibox_popup.html",
     "omnibox_popup_aim.html",
+    "omnibox_popup_document_style.css",
     "omnibox_popup_full.html",
   ]
   ts_files = [
@@ -30,7 +31,7 @@ build_webui("build") {
     "omnibox_popup_contextual_entrypoint_button.ts",
     "omnibox_popup_searchbox.html.ts",
     "omnibox_popup_searchbox.ts",
-    "utils.ts",
+    "textfield_model.ts",
   ]
   css_files = [
     "aim_app.css",

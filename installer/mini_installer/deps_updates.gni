@@ -25,6 +25,11 @@ if (is_win) {
       deps += [ "//vivaldi/installer/mini_installer/util:strings" ]
     }
 
+    update_target("//chrome/test/base:browser_tests_runner") {
+      deps -= [ "//chrome/installer/util:strings" ]
+      deps += [ "//vivaldi/installer/mini_installer/util:strings" ]
+    }
+
     update_target("//chrome/browser/notifications:unit_tests") {
       deps -= [ "//chrome/installer/setup:lib" ]
     }
@@ -47,7 +52,7 @@ if (is_win) {
     deps += [ "//vivaldi/installer/mini_installer/util:isolation_support" ]
   }
 
-  update_target("//chrome/browser/win:isolated_browser_support") {
+  update_target("//chrome/browser/win/isolated_browser:isolated_browser_support") {
     deps -= [ "//chrome/installer/util:isolation_support" ]
     deps += [ "//vivaldi/installer/mini_installer/util:isolation_support" ]
   }
@@ -60,13 +65,6 @@ if (is_win) {
   update_target("//chrome/updater:base") {
     deps -= [ "//chrome/installer/util:metainstaller_utils" ]
     deps += [ "//vivaldi/installer/mini_installer/util:metainstaller_utils" ]
-  }
-
-  if (vivaldi_build_tests) {
-    update_target("//chrome/test:browser_tests_runner") {
-      deps -= [ "//chrome/installer/util:strings" ]
-      deps += [ "//vivaldi/installer/mini_installer/util:strings" ]
-    }
   }
 }
 
@@ -81,7 +79,10 @@ if (is_win) {
     "//chrome/browser/enterprise/connectors/device_trust/key_management/core/persistence:persistence",
     "//chrome/browser/google:google",
     "//chrome/browser/media/router:router",
+    "//chrome/browser/profile_resetter:impl",
+    "//chrome/browser/startup:startup",
     "//chrome/browser/ui/dialogs:dialogs",
+    "//chrome/browser/ui/views:create_application_shortcut_view",
     "//chrome/browser/ui/webui/feature_showcase:feature_showcase",
     "//chrome/browser/web_applications/chrome_pwa_launcher:util",
     "//chrome/browser/win:impl",
@@ -92,7 +93,10 @@ if (is_win) {
   ]
   if (vivaldi_build_tests) {
     _targets += [
+      "//chrome/browser/component_updater:unit_tests",
+      "//chrome/browser:core_unit_tests",
       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/persistence:unit_tests",
+      "//chrome/browser/win/isolated_browser:unit_tests",
       "//chrome/updater:updater_tests_system",
       "//chrome/test:unit_tests",
       "//chrome/updater:updater_tests",
@@ -107,6 +111,7 @@ if (is_win || is_mac) {
     "//chrome/browser/component_updater:impl",
     "//chrome/browser/ui/pdf/infobar:infobar",
   ]
+
 }
 if (is_linux) {
   _targets += [ "//chrome:chrome_initial" ]
@@ -116,23 +121,15 @@ if (enable_extensions) {
 }
 if (!is_ios) {
   _targets += [
-    "//chrome/browser:browser",
     "//chrome/browser/google:unit_tests",
-    "//chrome/browser/ui:ui",
   ]
 }
 
 if (!is_android && !is_ios) {
-  _targets += [ "//chrome/browser/ui/startup:impl" ]
-  if (is_win) {
-    _targets += [
-      "//chrome/browser/startup:startup",
-      "//chrome/browser/profile_resetter:impl",
-    ]
-  }
-  if (vivaldi_build_tests) {
-    _targets += []
-  }
+  _targets += [
+    "//chrome/browser/ui/startup:impl",
+    "//chrome/browser/ui/views:session_crashed_bubble_view",
+  ]
 }
 
 foreach(_target, _targets) {

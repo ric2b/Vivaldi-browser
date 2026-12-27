@@ -11,6 +11,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/trusted_vault/local_recovery_factor.h"
 #include "components/trusted_vault/standalone_trusted_vault_storage.h"
+#include "components/trusted_vault/trusted_vault_connection.h"
 #include "components/trusted_vault/trusted_vault_histograms.h"
 #include "components/trusted_vault/trusted_vault_throttling_connection.h"
 #include "google_apis/gaia/gaia_id.h"
@@ -22,15 +23,13 @@ class ICloudRecoveryKey;
 // It stores required (private) keys in the iCloud Keychain.
 class ICloudKeychainRecoveryFactor : public LocalRecoveryFactor {
  public:
-  // `storage` and `connection` must not be null and must outlive this object.
-  // `storage` must contain a vault for `primary_account` when calling any
-  // method of this class.
-  // TODO(crbug.com/405381481): Refactor / remove the usage of
-  // StandaloneTrustedVaultStorage in this class.
+  // `registration_storage`, `key_storage`, and `connection` must not be null
+  // and must outlive this object.
   ICloudKeychainRecoveryFactor(
       const std::string& icloud_keychain_access_group_prefix,
       const SecurityDomainId security_domain_id,
-      StandaloneTrustedVaultStorage* storage,
+      RecoveryFactorRegistrationStorage* registration_storage,
+      KeyStorage* key_storage,
       TrustedVaultThrottlingConnection* connection,
       CoreAccountInfo primary_account);
   ICloudKeychainRecoveryFactor(const ICloudKeychainRecoveryFactor&) = delete;
@@ -40,17 +39,17 @@ class ICloudKeychainRecoveryFactor : public LocalRecoveryFactor {
 
   LocalRecoveryFactorType GetRecoveryFactorType() const override;
 
-  void AttemptRecovery(AttemptRecoveryCallback cb) override;
+  void AttemptRecovery(SecurityDomainId security_domain_id,
+                       AttemptRecoveryCallback cb) override;
 
-  bool IsRegistered() override;
-  void MarkAsNotRegistered() override;
+  bool IsRegistered(SecurityDomainId security_domain_id) override;
+  void MarkAsNotRegistered(SecurityDomainId security_domain_id) override;
 
   TrustedVaultRecoveryFactorRegistrationStateForUMA MaybeRegister(
+      SecurityDomainId security_domain_id,
       RegisterCallback cb) override;
 
  private:
-  trusted_vault_pb::LocalTrustedVaultPerUser* GetPrimaryAccountVault();
-
   void OnICloudKeysRetrievedForRecovery(
       AttemptRecoveryCallback cb,
       std::vector<std::unique_ptr<ICloudRecoveryKey>> local_icloud_keys);
@@ -65,24 +64,20 @@ class ICloudKeychainRecoveryFactor : public LocalRecoveryFactor {
   void MarkAsRegistered();
 
   void OnICloudKeysRetrievedForRegistration(
-      RegisterCallback cb,
       std::vector<std::unique_ptr<ICloudRecoveryKey>> local_icloud_keys);
   void OnRecoveryFactorStateDownloadedForRegistration(
-      RegisterCallback cb,
       std::vector<std::unique_ptr<ICloudRecoveryKey>> local_icloud_keys,
       DownloadAuthenticationFactorsRegistrationStateResult result);
   void OnICloudKeyCreatedForRegistration(
-      RegisterCallback cb,
       std::unique_ptr<ICloudRecoveryKey> local_icloud_key);
-  void OnRegistered(RegisterCallback cb,
-                    TrustedVaultRegistrationStatus status,
-                    int key_version);
+  void OnRegistered(TrustedVaultRegistrationStatus status, int key_version);
   void FulfillRegistrationWithFailure(TrustedVaultRegistrationStatus status,
                                       RegisterCallback cb);
 
   const std::string icloud_keychain_access_group_;
   const SecurityDomainId security_domain_id_;
-  const raw_ptr<StandaloneTrustedVaultStorage> storage_;
+  const raw_ptr<RecoveryFactorRegistrationStorage> registration_storage_;
+  const raw_ptr<KeyStorage> key_storage_;
   const raw_ptr<TrustedVaultThrottlingConnection> connection_;
   const CoreAccountInfo primary_account_;
 
@@ -95,8 +90,12 @@ class ICloudKeychainRecoveryFactor : public LocalRecoveryFactor {
   // Destroying this will cancel the ongoing request.
   std::unique_ptr<TrustedVaultConnection::Request>
       ongoing_registration_request_;
+  RegisterCallback ongoing_registration_callback_;
 
-  base::WeakPtrFactory<ICloudKeychainRecoveryFactor> weak_ptr_factory_{this};
+  base::WeakPtrFactory<ICloudKeychainRecoveryFactor> recovery_weak_ptr_factory_{
+      this};
+  base::WeakPtrFactory<ICloudKeychainRecoveryFactor>
+      registration_weak_ptr_factory_{this};
 };
 
 }  // namespace trusted_vault

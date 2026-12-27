@@ -4,16 +4,17 @@
 
 import * as Host from '../../../core/host/host.js';
 import * as i18n from '../../../core/i18n/i18n.js';
-import type * as Platform from '../../../core/platform/platform.js';
 import * as Root from '../../../core/root/root.js';
 import * as SDK from '../../../core/sdk/sdk.js';
 import type * as LHModel from '../../lighthouse/lighthouse.js';
-import {isSameOrigin} from '../AiUtils.js';
 import {ChangeManager} from '../ChangeManager.js';
 import {LighthouseFormatter} from '../data_formatters/LighthouseFormatter.js';
 import {debugLog} from '../debug.js';
 import {ExtensionScope} from '../ExtensionScope.js';
-import {ToolName} from '../tools/Tool.js';
+import {
+  type OriginLockState,
+  ToolName,
+} from '../tools/Tool.js';
 import {ToolRegistry} from '../tools/ToolRegistry.js';
 
 import {
@@ -85,8 +86,8 @@ If the user asks a question that requires an investigation of a problem, use thi
  * instance for a new conversation.
  */
 export class AccessibilityAgent extends AiAgent<LHModel.ReporterTypes.ReportJSON> {
-  readonly preamble = preamble;
-  readonly clientFeature = Host.AidaClient.ClientFeature.CHROME_ACCESSIBILITY_AGENT;
+  readonly preamble: string = preamble;
+  readonly clientFeature: Host.AidaClient.ClientFeature = Host.AidaClient.ClientFeature.CHROME_ACCESSIBILITY_AGENT;
   readonly #lighthouseRecording?:
       (overrides?: LHModel.RunTypes.RunOverrides) => Promise<LHModel.ReporterTypes.ReportJSON|null>;
 
@@ -155,11 +156,15 @@ export class AccessibilityAgent extends AiAgent<LHModel.ReporterTypes.ReportJSON
       return;
     }
 
-    const details = await lhr.getUserFacingDetails();
+    const [details, widgets] = await Promise.all([
+      lhr.getUserFacingDetails(),
+      lhr.getWidgets(),
+    ]);
     if (details) {
       yield {
         type: ResponseType.CONTEXT,
         details,
+        widgets,
       };
     }
   }
@@ -183,13 +188,7 @@ export class AccessibilityAgent extends AiAgent<LHModel.ReporterTypes.ReportJSON
     }
 
     const mainDocument = domModel.existingDocument();
-    if (!mainDocument) {
-      return null;
-    }
-    const mainDocumentURL = mainDocument.documentURL;
-    const nodeDocumentURL = node.ownerDocument?.documentURL ?? '' as Platform.DevToolsPath.UrlString;
-
-    if (!isSameOrigin(mainDocumentURL, nodeDocumentURL)) {
+    if (!mainDocument || !mainDocument.securityOrigin().isSameOriginWith(node.securityOrigin())) {
       return null;
     }
 
@@ -253,11 +252,15 @@ export class AccessibilityAgent extends AiAgent<LHModel.ReporterTypes.ReportJSON
         return await executeJsTool.handler(
             args,
             {
-              conversationContext: this.context ?? null,
               changeManager: this.#changes,
               createExtensionScope: this.#createExtensionScope.bind(this),
               execJs: this.#execJs,
               getExecutionContextNode: () => this.#getDocumentBodyNode(),
+              getOriginLock: (): OriginLockState => {
+                // V1 AccessibilityAgent adapts the selected node's security origin to OriginLockState.
+                const origin = this.context?.getOrigin();
+                return origin ? {status: 'ESTABLISHED_ORIGIN', origin} : {status: 'UNINITIALIZED'};
+              },
             },
             options,
         );

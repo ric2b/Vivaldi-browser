@@ -21,12 +21,15 @@
 #include "components/signin/public/identity_manager/access_token_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/sync/base/data_type.h"
+#include "components/sync/base/time.h"
 #include "google_apis/gaia/gaia_constants.h"
 #include "net/base/url_util.h"
 #include "net/http/http_request_headers.h"
+#include "net/http/http_status_code.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
 #include "url/gurl.h"
 
 namespace signin {
@@ -39,6 +42,14 @@ constexpr char kStagingPreviewUrl[] =
     "https://alpha-chromesyncpreview-googleapis.pa.sandbox.google.com/v1";
 
 constexpr char kFetchStateHistogram[] = "Signin.AccountPreviewData.FetchState";
+constexpr char kFetchHit429Histogram[] =
+    "Signin.AccountPreviewData.FetchHit429";
+constexpr char kFetchDurationSuccessHistogram[] =
+    "Signin.AccountPreviewData.FetchDuration.Success";
+constexpr char kFetchDurationFailureHistogram[] =
+    "Signin.AccountPreviewData.FetchDuration.Failure";
+constexpr char kFetchDurationTokenFailureHistogram[] =
+    "Signin.AccountPreviewData.FetchDuration.TokenFailure";
 
 // Parses the specifics field number (data type ID) from the stats name string.
 // Returns std::nullopt if the format doesn't match or cannot be parsed.
@@ -104,11 +115,13 @@ bool ParseStatsResponse(const std::string& response_body,
   return true;
 }
 
-// Parses the response from the previews endpoint. Returns true if the
-// response format is as expected (or if the data is properly structured
-// but empty).
-bool ParsePreviewsResponse(const std::string& response_body,
-                           AccountPreviewData& data) {
+// Parses the response from the previews endpoint (ProtoJSON format). Returns
+// true if the response format is as expected (or if the data is properly
+// structured but empty).
+bool ParsePreviewsResponse(
+    const std::string& response_body,
+    AccountPreviewData& data,
+    const base::flat_set<std::string>& current_device_cache_guids) {
   std::optional<base::Value> value =
       base::JSONReader::Read(response_body, base::JSON_PARSE_RFC);
   if (!value || !value->is_dict()) {
@@ -120,26 +133,64 @@ bool ParsePreviewsResponse(const std::string& response_body,
     // An empty valid result is still considered a success.
     return true;
   }
-  data.password_domains.clear();
+
+  data.devices.clear();
   for (const auto& item : *list) {
     if (!item.is_dict()) {
       continue;
     }
-    const auto& item_dict = item.GetDict();
-    const auto* specifics = item_dict.FindDict("specifics");
-    if (!specifics) {
+    const auto* specifics_preview = item.GetDict().FindDict("specificsPreview");
+    if (!specifics_preview) {
       continue;
     }
-    const auto* password_preview = specifics->FindDict("passwordPreview");
-    if (!password_preview) {
+    const auto* device_info_preview =
+        specifics_preview->FindDict("deviceInfoPreview");
+    if (!device_info_preview) {
       continue;
     }
-    const std::string* url = password_preview->FindString("url");
-    const std::string* domain =
-        url ? url : password_preview->FindString("hashedUrl");
-    if (domain) {
-      data.password_domains.push_back(*domain);
+
+    const std::string* cache_guid =
+        device_info_preview->FindString("cacheGuid");
+    if (!cache_guid) {
+      continue;
     }
+
+    // Filter out current device.
+    if (current_device_cache_guids.contains(*cache_guid)) {
+      continue;
+    }
+
+    const std::string* sync_user_agent =
+        device_info_preview->FindString("syncUserAgent");
+    // Filter out non-Chrome devices (e.g. Google Play Services or iGSA).
+    if (!device_info_preview->FindDict("chromeVersionInfo") ||
+        (sync_user_agent && sync_user_agent->starts_with("iGSA"))) {
+      continue;
+    }
+
+    DevicePreview device;
+    device.cache_guid = *cache_guid;
+
+    // ProtoJSON serializes uint64/int64 values as strings (or numbers).
+    int64_t timestamp = 0;
+    if (const std::string* ts_str =
+            device_info_preview->FindString("lastUpdatedTimestamp")) {
+      base::StringToInt64(*ts_str, &timestamp);
+    } else if (std::optional<double> ts_double =
+                   device_info_preview->FindDouble("lastUpdatedTimestamp")) {
+      timestamp = static_cast<int64_t>(*ts_double);
+    }
+    device.last_updated = syncer::ProtoTimeToTime(timestamp);
+
+    int os_type_int = device_info_preview->FindInt("osType").value_or(0);
+    device.os_type = static_cast<sync_pb::SyncEnums_OsType>(os_type_int);
+
+    int form_factor_int =
+        device_info_preview->FindInt("deviceFormFactor").value_or(0);
+    device.form_factor =
+        static_cast<sync_pb::SyncEnums_DeviceFormFactor>(form_factor_int);
+
+    data.devices.push_back(std::move(device));
   }
   return true;
 }
@@ -153,80 +204,94 @@ std::string_view GetBaseUrl(version_info::Channel channel) {
   return kStagingPreviewUrl;
 }
 
+}  // namespace
+
 // The list of data types to fetch statistics for. This list explicitly requests
 // only the data types currently used by metrics.
-// The comma-separated integer values map to the data type's specifics field.
-// 31729: AUTOFILL
-// 32904: BOOKMARKS
-// 37702: PREFERENCES
-// 41210: THEMES
-// 45873: PASSWORDS
-// 48119: EXTENSIONS
-// 48364: APPS
-// 50119: SESSIONS
-// 154522: DEVICE_INFO
-// 330441: AUTOFILL_WALLET_METADATA
-// 411028: READING_LIST
-// 1164238: AUTOFILL_WALLET_CREDENTIAL
-GURL GetStatsUrlForChannel(version_info::Channel channel) {
+// static
+GURL AccountPreviewDataFetcher::GetStatsUrlForChannel(
+    version_info::Channel channel) {
   GURL url(
       base::StrCat({GetBaseUrl(channel), "/dataTypes/-/dataTypesStatistics"}));
-  for (int data_type : signin::kRequestedDataTypes) {
-    url = net::AppendQueryParameter(url, "dataTypes",
-                                    base::NumberToString(data_type));
+  for (syncer::DataType data_type : signin::kRequestedDataTypes) {
+    url = net::AppendQueryParameter(
+        url, "dataTypes",
+        base::NumberToString(
+            syncer::GetSpecificsFieldNumberFromDataType(data_type)));
   }
   return url;
 }
 
-GURL GetPreviewsUrlForChannel(version_info::Channel channel) {
-  // ID: 154522 is specific to DEVICE_INFO.
-  // TODO(crbug.com/510760810): Fix parsing to match DEVICE_INFO results.
+// static
+GURL AccountPreviewDataFetcher::GetPreviewsUrlForChannel(
+    version_info::Channel channel) {
+  // Requesting only DEVICE_INFO.
   return GURL(base::StrCat(
-      {GetBaseUrl(channel), "/dataTypes/154522/entitiesPreviews"}));
+      {GetBaseUrl(channel), "/dataTypes/",
+       base::NumberToString(
+           syncer::GetSpecificsFieldNumberFromDataType(syncer::DEVICE_INFO)),
+       "/entitiesPreviews"}));
 }
-
-}  // namespace
 
 AccountPreviewDataFetcher::AccountPreviewDataFetcher(
     const GaiaId& gaia_id,
     IdentityManager* identity_manager,
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
     version_info::Channel channel,
+    base::flat_set<std::string> current_device_cache_guids,
     FetchCompleteCallback callback)
     : gaia_id_(gaia_id),
       identity_manager_(identity_manager),
       url_loader_factory_(std::move(url_loader_factory)),
       channel_(channel),
+      current_device_cache_guids_(std::move(current_device_cache_guids)),
       callback_(std::move(callback)) {
   CHECK(identity_manager_);
+}
+
+AccountPreviewDataFetcher::~AccountPreviewDataFetcher() = default;
+
+void AccountPreviewDataFetcher::Start() {
+  if (is_started_) {
+    return;
+  }
+  is_started_ = true;
+  fetch_timer_ = base::ElapsedTimer();
+
   AccountInfo account_info =
       identity_manager_->FindExtendedAccountInfoByGaiaId(gaia_id_);
   if (account_info.IsEmpty()) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(std::move(callback_), gaia_id_, std::nullopt));
+    fetched_data_ = std::nullopt;
+    CompleteFetch();
     return;
   }
 
   token_fetcher_ = identity_manager_->CreateAccessTokenFetcherForAccount(
-      account_info.account_id, OAuthConsumerId::kSyncPreview,
+      account_info.GetAccountId(), OAuthConsumerId::kSyncPreview,
       base::BindOnce(&AccountPreviewDataFetcher::OnAccessTokenReceived,
                      weak_ptr_factory_.GetWeakPtr()),
       AccessTokenFetcher::Mode::kImmediate);
 }
-
-AccountPreviewDataFetcher::~AccountPreviewDataFetcher() = default;
 
 void AccountPreviewDataFetcher::OnAccessTokenReceived(
     GoogleServiceAuthError error,
     AccessTokenInfo token_info) {
   token_fetcher_.reset();
   if (error.state() != GoogleServiceAuthError::NONE) {
-    std::move(callback_).Run(gaia_id_, std::nullopt);
+    CHECK(fetch_timer_.has_value());
+    base::UmaHistogramMediumTimes(kFetchDurationTokenFailureHistogram,
+                                  fetch_timer_->Elapsed());
+    fetched_data_ = std::nullopt;
+    CompleteFetch();
     return;
   }
 
   StartNetworkRequests(token_info.token);
+}
+
+void AccountPreviewDataFetcher::SetOnFetchCompletedForTesting(
+    base::OnceClosure closure) {
+  on_fetch_completed_for_testing_ = std::move(closure);
 }
 
 void AccountPreviewDataFetcher::StartNetworkRequests(
@@ -314,25 +379,44 @@ void AccountPreviewDataFetcher::StartNetworkRequests(
 
 void AccountPreviewDataFetcher::OnStatsFetchCompleted(
     std::optional<std::string> response_body) {
+  int response_code =
+      stats_url_loader_->ResponseInfo() &&
+              stats_url_loader_->ResponseInfo()->headers
+          ? stats_url_loader_->ResponseInfo()->headers->response_code()
+          : -1;
+  if (response_code == net::HTTP_TOO_MANY_REQUESTS) {
+    hit_429_error_ = true;
+  }
   stats_url_loader_.reset();
+  bool is_http_success = (response_code == net::HTTP_OK);
   base::UmaHistogramEnumeration(kFetchStateHistogram,
-                                response_body.has_value()
+                                response_body.has_value() && is_http_success
                                     ? FetchState::kStatisticsHasResult
                                     : FetchState::kStatisticsEmptyResult);
-  bool success = response_body.has_value() &&
+  bool success = is_http_success && response_body.has_value() &&
                  ParseStatsResponse(*response_body, *fetched_data_);
   barrier_callback_.Run(success);
 }
 
 void AccountPreviewDataFetcher::OnPreviewsFetchCompleted(
     std::optional<std::string> response_body) {
+  int response_code =
+      previews_url_loader_->ResponseInfo() &&
+              previews_url_loader_->ResponseInfo()->headers
+          ? previews_url_loader_->ResponseInfo()->headers->response_code()
+          : -1;
+  if (response_code == net::HTTP_TOO_MANY_REQUESTS) {
+    hit_429_error_ = true;
+  }
   previews_url_loader_.reset();
+  bool is_http_success = (response_code == net::HTTP_OK);
   base::UmaHistogramEnumeration(kFetchStateHistogram,
-                                response_body.has_value()
+                                response_body.has_value() && is_http_success
                                     ? FetchState::kEntityPreviewHasResult
                                     : FetchState::kEntityPreviewEmptyResult);
-  bool success = response_body.has_value() &&
-                 ParsePreviewsResponse(*response_body, *fetched_data_);
+  bool success = is_http_success && response_body.has_value() &&
+                 ParsePreviewsResponse(*response_body, *fetched_data_,
+                                       current_device_cache_guids_);
   barrier_callback_.Run(success);
 }
 
@@ -346,13 +430,33 @@ void AccountPreviewDataFetcher::OnFetchCompleted(std::vector<bool> results) {
                                 fetched_data_.has_value()
                                     ? FetchState::kCompletedWithResults
                                     : FetchState::kCompletedWithoutResults);
-  // PostTask is required here because `barrier_callback_` is owned by `this`
-  // and is triggering this callback (`OnFetchCompleted()`). If `callback_`
-  // causes `this` to be deleted, the destruction of `barrier_callback_` could
-  // result in a use-after-free.
+
+  base::UmaHistogramBoolean(kFetchHit429Histogram, hit_429_error_);
+
+  CHECK(fetch_timer_.has_value());
+  base::UmaHistogramMediumTimes(fetched_data_.has_value()
+                                    ? kFetchDurationSuccessHistogram
+                                    : kFetchDurationFailureHistogram,
+                                fetch_timer_->Elapsed());
+
+  CompleteFetch();
+}
+
+void AccountPreviewDataFetcher::CompleteFetch() {
+  // `PostTask` + `WeakPtr` prevents re-entrancy and stack-unwinding UAFs, and a
+  // subtle race where `this` is destroyed after posting but prior to execution
+  // (see crbug.com/533927599, crbug.com/542550030).
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(std::move(callback_), gaia_id_, std::move(fetched_data_)));
+      FROM_HERE, base::BindOnce(&AccountPreviewDataFetcher::RunCallback,
+                                weak_ptr_factory_.GetWeakPtr()));
+  if (on_fetch_completed_for_testing_) {
+    std::move(on_fetch_completed_for_testing_).Run();
+  }
+}
+
+void AccountPreviewDataFetcher::RunCallback() {
+  CHECK(callback_);
+  std::move(callback_).Run(gaia_id_, std::move(fetched_data_), hit_429_error_);
 }
 
 }  // namespace signin

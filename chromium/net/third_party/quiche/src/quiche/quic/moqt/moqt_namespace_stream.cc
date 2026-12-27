@@ -24,36 +24,39 @@
 #include "quiche/quic/moqt/moqt_parser.h"
 #include "quiche/quic/moqt/moqt_session_callbacks.h"
 #include "quiche/common/platform/api/quiche_logging.h"
+#include "quiche/common/quiche_status_utils.h"
 #include "quiche/web_transport/stream_helpers.h"
 
 namespace moqt {
 
-MoqtNamespaceSubscriberStream::~MoqtNamespaceSubscriberStream() {
+MoqtSubscribeNamespaceRequestStream::~MoqtSubscribeNamespaceRequestStream() {
   NamespaceTask* task = task_.GetIfAvailable();
   if (task != nullptr) {
     task->DeclareEof();
   }
   Detach();
 }
-absl::Status MoqtNamespaceSubscriberStream::OnRawControlMessage(
+absl::Status MoqtSubscribeNamespaceRequestStream::OnRawControlMessage(
     const MoqtRawControlMessage& message) {
   return ControlMessageDispatcher::DispatchControlMessage(
       *this, message_parser(), message, "namespace subscriber");
 }
 
-void MoqtNamespaceSubscriberStream::OnStreamBound() {
+void MoqtSubscribeNamespaceRequestStream::OnStreamBound() {
   // TODO(martinduke): Set the priority for this stream.
 }
 
-absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
+absl::Status MoqtSubscribeNamespaceRequestStream::OnControlMessage(
     const MoqtRequestOk& message) {
-  if (message.request_id == request_id_) {
-    // Response to the initial SUBSCRIBE_NAMESPACE.
-    if (response_callback_ == nullptr) {
-      return absl::InvalidArgumentError("Two responses");
-    }
-    std::move(response_callback_)(message.parameters);
+  if (!message.properties.empty()) {
+    OnFatalError(
+        absl::InvalidArgumentError("REQUEST_OK received with properties"));
+    return absl::OkStatus();
+  }
+  if (response_callback_ != nullptr) {
+    MoqtResponseCallback callback = std::move(response_callback_);
     response_callback_ = nullptr;
+    std::move(callback)(message.parameters);
     return absl::OkStatus();
   }
   NamespaceTask* task = task_.GetIfAvailable();
@@ -62,22 +65,14 @@ absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
     // This is irrelevant.
     return absl::OkStatus();
   }
-  MoqtResponseCallback callback = task->GetResponseCallback(message.request_id);
-  if (callback == nullptr) {
-    return absl::InvalidArgumentError("Unexpected request ID in response");
-  }
-  std::move(callback)(message.parameters);
-  return absl::OkStatus();
+  // TODO(martinduke): update parameters.
+  return request_update_queue().OnControlMessage(message);
 }
 
-absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
+absl::Status MoqtSubscribeNamespaceRequestStream::OnControlMessage(
     const MoqtRequestError& message) {
-  if (message.request_id == request_id_) {
-    if (response_callback_ == nullptr) {
-      return absl::InvalidArgumentError("Two responses");
-    }
-    std::move(response_callback_)(MoqtRequestErrorInfo{
-        message.error_code, message.retry_interval, message.reason_phrase});
+  if (response_callback_ != nullptr) {
+    std::move(response_callback_)(message);
     response_callback_ = nullptr;
     return absl::OkStatus();
   }
@@ -87,16 +82,10 @@ absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
     // This is irrelevant.
     return absl::OkStatus();
   }
-  MoqtResponseCallback callback = task->GetResponseCallback(message.request_id);
-  if (callback == nullptr) {
-    return absl::InvalidArgumentError("Unexpected request ID in response");
-  }
-  std::move(callback)(MoqtRequestErrorInfo{
-      message.error_code, message.retry_interval, message.reason_phrase});
-  return absl::OkStatus();
+  return request_update_queue().OnControlMessage(message);
 }
 
-absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
+absl::Status MoqtSubscribeNamespaceRequestStream::OnControlMessage(
     const MoqtNamespace& message) {
   if (response_callback_ != nullptr) {
     return absl::InvalidArgumentError(
@@ -130,7 +119,7 @@ absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
   return absl::OkStatus();
 }
 
-absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
+absl::Status MoqtSubscribeNamespaceRequestStream::OnControlMessage(
     const MoqtNamespaceDone& message) {
   if (response_callback_ != nullptr) {
     return absl::InvalidArgumentError(
@@ -151,8 +140,8 @@ absl::Status MoqtNamespaceSubscriberStream::OnControlMessage(
   return absl::OkStatus();
 }
 
-std::unique_ptr<MoqtNamespaceTask> MoqtNamespaceSubscriberStream::CreateTask(
-    const TrackNamespace& prefix) {
+std::unique_ptr<MoqtNamespaceTask>
+MoqtSubscribeNamespaceRequestStream::CreateTask(const TrackNamespace& prefix) {
   auto task = std::make_unique<NamespaceTask>(this, prefix);
   QUICHE_DCHECK(task != nullptr);
   task_ = task->GetWeakPtr();
@@ -160,21 +149,22 @@ std::unique_ptr<MoqtNamespaceTask> MoqtNamespaceSubscriberStream::CreateTask(
   return std::move(task);
 }
 
-MoqtNamespaceSubscriberStream::NamespaceTask::~NamespaceTask() {
+MoqtSubscribeNamespaceRequestStream::NamespaceTask::~NamespaceTask() {
   if (state_ != nullptr) {
     state_->Reset(kResetCodeCancelled);
   }
 }
 
-void MoqtNamespaceSubscriberStream::NamespaceTask::SetObjectsAvailableCallback(
-    ObjectsAvailableCallback absl_nullable callback) {
+void MoqtSubscribeNamespaceRequestStream::NamespaceTask::
+    SetObjectsAvailableCallback(ObjectsAvailableCallback
+                                absl_nullable callback) {
   callback_ = std::move(callback);
   if (!pending_suffixes_.empty() && callback_ != nullptr) {
     callback_();
   }
 }
 
-void MoqtNamespaceSubscriberStream::NamespaceTask::Update(
+void MoqtSubscribeNamespaceRequestStream::NamespaceTask::Update(
     const MessageParameters& parameters,
     MoqtResponseCallback response_callback) {
   if (state_ == nullptr) {
@@ -184,13 +174,14 @@ void MoqtNamespaceSubscriberStream::NamespaceTask::Update(
     return;
   }
   MoqtRequestUpdate message{next_request_id_, state_->request_id_, parameters};
-  pending_updates_[message.request_id] = std::move(response_callback);
+  state_->request_update_queue().Enqueue(parameters,
+                                         std::move(response_callback));
   state_->SendOrBufferMessageOrFatal(
       state_->framer()->SerializeRequestUpdate(message));
   next_request_id_ += 2;
 }
 
-GetNextResult MoqtNamespaceSubscriberStream::NamespaceTask::GetNextSuffix(
+GetNextResult MoqtSubscribeNamespaceRequestStream::NamespaceTask::GetNextSuffix(
     TrackNamespace& suffix, TransactionType& type) {
   if (pending_suffixes_.empty()) {
     if (error_.has_value()) {
@@ -207,7 +198,7 @@ GetNextResult MoqtNamespaceSubscriberStream::NamespaceTask::GetNextSuffix(
   return kSuccess;
 }
 
-void MoqtNamespaceSubscriberStream::NamespaceTask::AddPendingSuffix(
+void MoqtSubscribeNamespaceRequestStream::NamespaceTask::AddPendingSuffix(
     TrackNamespace suffix, TransactionType type) {
   if (pending_suffixes_.size() == kMaxPendingSuffixes) {
     error_ = kResetCodeTooFarBehind;
@@ -222,7 +213,7 @@ void MoqtNamespaceSubscriberStream::NamespaceTask::AddPendingSuffix(
   }
 }
 
-void MoqtNamespaceSubscriberStream::NamespaceTask::DeclareEof() {
+void MoqtSubscribeNamespaceRequestStream::NamespaceTask::DeclareEof() {
   if (eof_) {
     return;
   }
@@ -233,76 +224,73 @@ void MoqtNamespaceSubscriberStream::NamespaceTask::DeclareEof() {
   }
 }
 
-MoqtResponseCallback
-MoqtNamespaceSubscriberStream::NamespaceTask::GetResponseCallback(
-    uint64_t request_id) {
-  auto it = pending_updates_.find(request_id);
-  if (it == pending_updates_.end()) {
-    return nullptr;
-  }
-  MoqtResponseCallback callback = std::move(it->second);
-  pending_updates_.erase(it);
-  return callback;
-}
-
-MoqtNamespacePublisherStream::MoqtNamespacePublisherStream(
+MoqtSubscribeNamespaceResponseStream::MoqtSubscribeNamespaceResponseStream(
     MoqtFramer* framer, const MoqtControlMessageParser& message_parser,
     AddPrefixCallback add_callback, RemovePrefixCallback remove_callback,
     SessionErrorCallback session_error_callback,
+    ValidateRequestIdCallback validate_request_id,
     MoqtIncomingSubscribeNamespaceCallback& application)
     // No stream_deleted_callback because there's no state yet.
     : MoqtBidiStreamBase(framer, message_parser,
                          std::move(session_error_callback)),
       add_callback_(std::move(add_callback)),
       remove_callback_(std::move(remove_callback)),
+      validate_request_id_(std::move(validate_request_id)),
       application_(application) {}
 
-absl::Status MoqtNamespacePublisherStream::OnRawControlMessage(
+absl::Status MoqtSubscribeNamespaceResponseStream::OnRawControlMessage(
     const MoqtRawControlMessage& message) {
   return ControlMessageDispatcher::DispatchControlMessage(
       *this, message_parser(), message, "namespace publisher");
 }
 
-absl::Status MoqtNamespacePublisherStream::OnControlMessage(
+absl::Status MoqtSubscribeNamespaceResponseStream::OnControlMessage(
     const MoqtSubscribeNamespace& message) {
-  request_id_ = message.request_id;
   if (add_callback_ == nullptr) {
     return absl::InvalidArgumentError("Two SUBSCRIBE_NAMESPACE on one stream");
   }
+  QUICHE_RETURN_IF_ERROR(validate_request_id_(message.request_id));
+  request_id_ = message.request_id;
+  if (message.track_namespace_prefix.DoesNotExist()) {
+    add_callback_ = nullptr;
+    remove_callback_ = nullptr;
+    return SendRequestError(RequestErrorCode::kDoesNotExist,
+                            /*retry_interval=*/std::nullopt,
+                            "Reserved track namespace");
+  }
   if (!std::move(add_callback_)(message.track_namespace_prefix)) {
     add_callback_ = nullptr;
-    return SendRequestError(request_id_, RequestErrorCode::kPrefixOverlap,
-                            std::nullopt, "", /*fin=*/true);
+    return SendRequestError(RequestErrorCode::kPrefixOverlap, std::nullopt, "");
   }
   add_callback_ = nullptr;
   QUICHE_DCHECK(task_ == nullptr);
-  task_ =
-      application_(message.track_namespace_prefix, message.subscribe_options,
-                   message.parameters, ResponseCallback(request_id_));
+  task_ = application_(message.track_namespace_prefix, message.parameters,
+                       ResponseCallback());
   if (task_ != nullptr) {
     task_->SetObjectsAvailableCallback([this]() { ProcessNamespaces(); });
   }
   return absl::OkStatus();
 }
 
-absl::Status MoqtNamespacePublisherStream::OnControlMessage(
+absl::Status MoqtSubscribeNamespaceResponseStream::OnControlMessage(
     const MoqtRequestUpdate& message) {
+  QUICHE_RETURN_IF_ERROR(validate_request_id_(message.request_id));
   if (task_ == nullptr) {
     // This stream is dying.
     return absl::OkStatus();
   }
-  task_->Update(message.parameters, ResponseCallback(message.request_id));
+  task_->Update(message.parameters, ResponseCallback());
   return absl::OkStatus();
 }
 
-void MoqtNamespacePublisherStream::Detach() {
+void MoqtSubscribeNamespaceResponseStream::Detach() {
   if (remove_callback_ != nullptr) {
     std::move(remove_callback_)(prefix_);
     remove_callback_ = nullptr;
   }
 }
 
-void MoqtNamespacePublisherStream::ProcessNamespaces() {
+void MoqtSubscribeNamespaceResponseStream::ProcessNamespaces() {
   if (task_ == nullptr) {
     return;
   }
@@ -364,21 +352,18 @@ void MoqtNamespacePublisherStream::ProcessNamespaces() {
   }
 }
 
-MoqtResponseCallback MoqtNamespacePublisherStream::ResponseCallback(
-    uint64_t request_id) {
-  return [this, request_id](
+MoqtResponseCallback MoqtSubscribeNamespaceResponseStream::ResponseCallback() {
+  return [this](
              std::variant<MessageParameters, MoqtRequestErrorInfo> response) {
-    std::visit(absl::Overload{
-                   [this, request_id](const MessageParameters& parameters) {
-                     // In draft-18, there are no useful parameters in
-                     // SUBSCRIBE_NAMESPACE_OK, but Issue #1639 would change
-                     // that.
-                     CheckStatus(SendRequestOk(request_id, parameters));
-                   },
-                   [this, request_id](const MoqtRequestErrorInfo& error_info) {
-                     CheckStatus(SendRequestError(request_id, error_info,
-                                                  /*fin=*/true));
-                   }},
+    std::visit(absl::Overload{[this](const MessageParameters& parameters) {
+                                // In draft-18, there are no useful parameters
+                                // in SUBSCRIBE_NAMESPACE_OK, but Issue #1639
+                                // would change that.
+                                CheckStatus(SendRequestOk(parameters));
+                              },
+                              [this](const MoqtRequestErrorInfo& error_info) {
+                                CheckStatus(SendRequestError(error_info));
+                              }},
                response);
   };
 }

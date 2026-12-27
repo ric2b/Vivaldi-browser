@@ -32,6 +32,7 @@ dependencies {
     compileLatest 'com.google.protobuf:protobuf-javalite:+'
     compileLatest 'com.google.android.libraries.identity.googleid:googleid:+'
     compileLatest 'com.google.android.material:material:+'
+    compileLatest 'com.google.android.play:app-update:+'
     compileLatest 'com.google.android.play:feature-delivery:+'
     compileLatest 'com.google.android.play:review:+'
     compileLatest 'com.google.mlkit:common:+'
@@ -65,6 +66,8 @@ dependencies {
     compileLatest 'com.google.android.gms:play-services-vision-common:+'
     compileLatest 'com.google.android.gms:play-services-vision:+'
     compileLatest 'com.google.firebase:firebase-messaging:+'
+    compileLatest 'com.google.firebase:firebase-common:+'
+    compileLatest 'com.google.firebase:firebase-installations:+'
 
     // Other libraries
     compileLatest 'com.airbnb.android:lottie:+'
@@ -97,6 +100,42 @@ dependencies {
     supportsAndroidCompileLatest 'org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:+'
     supportsAndroidCompileLatest 'org.reactivestreams:reactive-streams:+'
     compileLatest 'org.jetbrains.kotlinx:kotlinx-coroutines-android:+'
+
+    // Needed by androidx and by doubledown targets. Pinned; version must
+    // match the resolveVersion overrides in ChromiumDepGraph.groovy.
+    compileLatest 'org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3'
+    compileLatest 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3'
+
+    // Pinned; migrated from //third_party/android_deps (crbug.com/562517138).
+    androidTestCompileLatest 'com.google.android.apps.common.testing.accessibility.framework:accessibility-test-framework:4.0.0'
+    androidTestCompileLatest 'com.googlecode.java-diff-utils:diffutils:1.3.0'
+    // Version 1.2 is needed by espresso-web, but we'll newer 1.2.1.
+    androidTestCompileLatest 'org.ccil.cowan.tagsoup:tagsoup:1.2.1'
+
+    androidTestCompileLatest 'org.mockito:mockito-android:5.19.0'
+    androidTestCompileLatest 'org.mockito:mockito-core:5.19.0'
+    androidTestCompileLatest 'org.mockito:mockito-subclass:5.19.0'
+
+    // Declared as a top-level dep so that //third_party/byte_buddy can depend
+    // on it. The version must match the byte-buddy that mockito depends on
+    // (see byte-buddy-agent / byte-buddy-android), otherwise gradle resolves
+    // to the higher of the two anyway.
+    androidTestCompileLatest 'net.bytebuddy:byte-buddy:1.17.6'
+
+    // Needed by androidx and by doubledown targets.
+    compileLatest 'org.jetbrains.kotlin:kotlin-parcelize-runtime:1.9.22'
+
+    // Used by ModuleInterfaceProcessor.java
+    buildCompileLatest 'com.squareup:javapoet:1.13.0'
+
+    // Used by resource shrinking.
+    // buildCompileNoDepsLatest targets do not bring in any of their
+    // dependencies, this list of targets is carefully curated for the use of
+    // the resources shrinker. If these are needed for something other than the
+    // resources shrinker, use buildCompileLatest instead.
+    buildCompileNoDepsLatest 'com.android.tools:sdk-common:30.2.0-beta01'
+    buildCompileNoDepsLatest 'com.android.tools:common:30.2.0-beta01'
+    buildCompileNoDepsLatest 'com.android.tools.layoutlib:layoutlib-api:30.2.0-beta01'
 }
 
 task setUpRepository(type: BuildConfigGenerator) {

@@ -39,7 +39,6 @@
 #import "ios/chrome/browser/saved_tab_groups/model/tab_group_service.h"
 #import "ios/chrome/browser/saved_tab_groups/model/tab_group_service_factory.h"
 #import "ios/chrome/browser/saved_tab_groups/model/tab_group_sync_service_factory.h"
-#import "ios/chrome/browser/shared/coordinator/scene/scene_controller.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/browser_list.h"
@@ -309,11 +308,11 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
 
   configuration.selectAllButton = !allItemsSelected;
   configuration.deselectAllButton = allItemsSelected;
-  configuration.exitTabGridButton = YES;
   configuration.closeSelectedTabsButton = selectedItemsCount > 0;
   configuration.shareButton = selectedShareableItemsCount > 0;
   configuration.addToButton = selectedItemsCount > 0;
   configuration.selectedItemsCount = selectedItemsCount;
+  configuration.searchButtonHidden = YES;
 
   configuration.addToButtonMenu =
       [UIMenu menuWithChildren:[self addToButtonMenuElements]];
@@ -886,14 +885,26 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
 
   int webStateListCount = self.webStateList->count();
 
-  if (IsVivaldiRunning() && !self.profile->IsOffTheRecord()) {
-  PrefService* prefs = self.profile->GetPrefs();
-  NSString* urlString = [VivaldiTabSettingsHelper getNewTabURLWithPref:prefs];
-  GURL url = url_formatter::FixupURL(base::SysNSStringToUTF8(urlString),
-                                       std::string());
-  [self insertNewWebStateAtGridIndex:self.webStateList->count() withURL:url];
-  return YES;
-  } // End Vivaldi
+  if (IsVivaldiRunning()) {
+    CHECK(self.URLLoader);
+    GURL url(kChromeUINewTabURL);
+    if (!self.profile->IsOffTheRecord()) {
+      PrefService* prefs = self.profile->GetPrefs();
+      NSString* urlString =
+          [VivaldiTabSettingsHelper getNewTabURLWithPref:prefs];
+      url = url_formatter::FixupURL(base::SysNSStringToUTF8(urlString),
+                                    std::string());
+    }
+
+    // Load with the URL loader so the Vivaldi insertion logic in the URL
+    // loading path decides where the tab goes
+    UrlLoadParams params = UrlLoadParams::InNewTab(url);
+    params.in_incognito = self.profile->IsOffTheRecord();
+    params.switch_mode_if_needed = false;
+    self.URLLoader->Load(params);
+    return YES;
+  }  // End Vivaldi
+
 
   // The function is clamping the value, so it safe to pass the total count of
   // the WebState even if it is supposed to be a grid index.

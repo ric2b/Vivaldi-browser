@@ -21,8 +21,63 @@ namespace vivaldi {
 
 class TabExtData;
 
+struct TabIndex {
+  TabIndex(int index) : index(index) {}
+  int index;
+};
+
 class TabsMotionHelper {
  public:
+  struct LocalParams {
+    using TabMotionTweaks = extensions::vivaldi::tabs_private::TabMotionTweaks;
+    enum class TargetType {
+      kIndex = 0,
+      kTabId = 1,
+      kExtId = 2,
+      kInvalid = 3,
+    };
+
+    std::variant<int, std::string, TabIndex> target;
+    std::vector<int> tab_ids;
+    std::vector<std::string> tab_ext_ids;
+    std::vector<TabMotionTweaks> tweaks;
+    std::optional<double> workspace_id;
+    std::optional<int> window_id;
+    std::optional<std::string> debug;
+
+    TargetType GetType() const {
+      if (is_target_index())
+        return TargetType::kIndex;
+      if (is_target_integer())
+        return TargetType::kTabId;
+      if (is_target_string())
+        return TargetType::kExtId;
+
+      return TargetType::kInvalid;
+    }
+
+    bool is_target_index() const {
+      return std::holds_alternative<TabIndex>(target);
+    }
+
+    bool is_target_integer() const {
+      return std::holds_alternative<int>(target);
+    }
+
+    bool is_target_string() const {
+      return std::holds_alternative<std::string>(target);
+    }
+  };
+
+  enum class TargetType {
+    kLeft,
+    kRight,
+    kFirst,
+    kLast,
+    kDefault,
+    kLastInWindow,
+  };
+
   struct Move {
     int id;
     int insert_index;
@@ -37,10 +92,12 @@ class TabsMotionHelper {
   };
 
   using TabMotionTweaks = extensions::vivaldi::tabs_private::TabMotionTweaks;
-  using Params = extensions::vivaldi::tabs_private::Move::Params;
   using Expected = base::expected<std::unique_ptr<TabsMotionHelper>, Error>;
+  using OptProbeOrError =
+      base::expected<std::optional<::vivaldi::TabProbe>, std::string>;
+  using ProbeOrError = base::expected<::vivaldi::TabProbe, std::string>;
 
-  static Expected Create(Params params, bool verbose = false);
+  static Expected Create(const LocalParams& local, bool verbose = false);
 
   TabsMotionHelper(const TabsMotionHelper&) = delete;
   TabsMotionHelper& operator=(const TabsMotionHelper&) = delete;
@@ -66,40 +123,48 @@ class TabsMotionHelper {
   bool IsEntireGroupMoving(const std::string& groupId) const;
   std::optional<std::string> GetNewGroupId() const;
 
-  const Params& GetParameters() const;
-
   // For debugging.
   static void Dump(const Diagnostics&);
   static void Dump(const Error&);
   Diagnostics GetDiagnostics() const;
 
+  // Public for testing
+  TargetType GetTargetType() const;
+  bool IsBelow() const;
+
  private:
-  explicit TabsMotionHelper(Params params);
+  explicit TabsMotionHelper(const LocalParams& local);
   TabExtData* GetExtDataClassRelative(int offset = 0) const;
   // ReparentId can be determined by the scheduled moves.
-  void UpdateReparenting(int fix);
+  std::optional<std::string> SuggestReparentId(int fix);
   bool MovingOverSelf() const;
   void UpdateTargetIndexByTweaks();
   std::optional<std::string> SuggestGroupInternal() const;
-  void ForceInDirection(bool reverse);
-  void HandleMoveLeftRight(bool reverse);
-  void HandleMoveFirstLast(bool reverse);
-  void RecognizeSpecialTarget(const std::string_view& target);
+  OptProbeOrError HandleMoveLeftRight(bool reverse) const;
+  OptProbeOrError HandleMoveFirstLast(bool reverse) const;
+  OptProbeOrError HandleLastInWindow() const;
+  OptProbeOrError RecognizeSpecialTarget() const;
   bool IsLinearStrip() const;  // accordion or disabled stacks
 
   // Init functions
   std::optional<std::string> TweaksConsistencyCheck();
-  std::optional<std::string> TakeTargetTabsFromParam();
+  std::optional<std::string> TakeMovingTabsFromParam();
   std::optional<std::string> RecognizeTarget();
   std::optional<std::string> UpdateGroupsCount();
   std::optional<std::string> UpdateCommonGroup();
   std::optional<std::string> CreateMoves();
-  std::optional<std::string> SecureReparentId();
   std::optional<std::string> RecognizeTargetGroup();
   std::optional<std::string> HandlePinning();
   std::optional<std::string> CheckGroupChange();
 
   std::optional<std::string> ChooseTargetWindowAndTabStrip();
+
+  TabStripModel* SuggestTabStrip(std::string* error) const;
+  TabStripModel* GetTabStripFromLocalWindowId() const;
+  ProbeOrError ResolveTarget(bool* is_group, bool* force_below) const;
+  TabsMotionHelper::ProbeOrError ResolveTargetByIndex(int index,
+                                                      bool* force_below) const;
+  bool IsStep() const;
 
   // Consider following tabs and a group [ B C ] withing them.
   // 0   1 2   3 4
@@ -109,8 +174,6 @@ class TabsMotionHelper {
   // actually move. We need to avoid such moves as executing them woudl cause a
   // glitch in the UI.
   bool IsVoidMotion();
-
-  void CreateMovesInternal();
 
   // Note, no group is also valid group. So, validity needed.
   bool group_cache_valid_ = false;  // only for CHECK
@@ -135,9 +198,6 @@ class TabsMotionHelper {
 
   std::vector<TabsMotionHelper::Move> moves_;
 
-  // Target tab_strip
-  base::raw_ptr<TabStripModel> tab_strip_ = nullptr;
-
   // The future parent of the moved tabs.
   std::optional<std::string> reparent_id_;
 
@@ -157,13 +217,15 @@ class TabsMotionHelper {
 
   std::optional<::vivaldi::TabProbe> target_probe_;
 
-  Params params_;
+  LocalParams local_;
 
   bool moving_pinned_ = false;
   bool new_group_ = false;
-  std::optional<TabMotionTweaks> force_direction_;
-  bool is_step_ = false;
-  bool avoid_groups_ = false;
+
+  bool force_below_ = false;
+
+  mutable std::optional<TargetType> target_type_cache_;
+  mutable std::optional<TabStripModel*> tab_strip_cache_;
 };
 
 }  // namespace vivaldi

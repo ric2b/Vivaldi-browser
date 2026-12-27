@@ -21,7 +21,7 @@ import java.util.Objects;
 
 /** Base class for NTP background data. */
 @NullMarked
-public abstract class NtpBackgroundDataBase {
+public class NtpBackgroundDataBase {
     public static final String PORTRAIT_MATRIX_KEY = "portraitMatrix";
     public static final String LANDSCAPE_MATRIX_KEY = "landscapeMatrix";
     public static final String BACKGROUND_IMAGE_INFO_KEY = "backgroundImageInfo";
@@ -32,9 +32,22 @@ public abstract class NtpBackgroundDataBase {
     @VisibleForTesting static final String FILE_ID_HASH_KEY = "fileIdHash";
 
     private final @PlatformType int mPlatformType;
+    private @Nullable String mContentDescription;
 
-    protected NtpBackgroundDataBase(@PlatformType int platformType) {
+    /**
+     * @param platformType The type of platform where this NTP background data comes from.
+     */
+    public NtpBackgroundDataBase(@PlatformType int platformType) {
         mPlatformType = platformType;
+    }
+
+    /**
+     * @param platformType The type of platform where this NTP background data comes from.
+     * @param contentDescription The content description string.
+     */
+    public NtpBackgroundDataBase(@PlatformType int platformType, String contentDescription) {
+        mPlatformType = platformType;
+        mContentDescription = contentDescription;
     }
 
     /** Returns the platform type. */
@@ -43,11 +56,23 @@ public abstract class NtpBackgroundDataBase {
     }
 
     /** Returns the NTP background type. */
-    public abstract @NtpBackgroundType int getBackgroundType();
+    public @NtpBackgroundType int getBackgroundType() {
+        return NtpBackgroundType.DEFAULT;
+    }
 
     /** Returns the image drawable of this background data. */
     public @Nullable Drawable getImageDrawable() {
         return null;
+    }
+
+    /** Sets the accessibility content description for this NTP background data. */
+    public void setContentDescription(@Nullable String contentDescription) {
+        mContentDescription = contentDescription;
+    }
+
+    /** Returns the accessibility content description for this NTP background data. */
+    public @Nullable String getContentDescription() {
+        return mContentDescription;
     }
 
     /**
@@ -66,12 +91,25 @@ public abstract class NtpBackgroundDataBase {
     }
 
     @Override
-    public boolean equals(Object obj) {
+    public boolean equals(@Nullable Object obj) {
         if (obj instanceof NtpBackgroundDataBase other) {
             return mPlatformType == other.getPlatformType()
                     && getBackgroundType() == other.getBackgroundType();
         }
         return false;
+    }
+
+    /**
+     * Returns whether this background data has the same theme identity and primary color as {@code
+     * obj}.
+     *
+     * <p>Unlike {@link #equals}, which compares theme identity (ignoring primary color for theme
+     * collections so that color updates merge into the existing history entry), this method also
+     * checks whether the primary color matches. Callers that decide whether to re-apply a theme or
+     * recreate the activity should use this method so that color-only updates are applied.
+     */
+    public boolean hasSameThemeAndColor(@Nullable Object obj) {
+        return equals(obj);
     }
 
     @Override

@@ -5,18 +5,26 @@
 package org.chromium.chrome.browser.actor;
 
 import android.content.pm.PackageManager;
+import android.os.Process;
+import android.util.DisplayMetrics;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
+import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
+import org.chromium.base.ApiCompatibilityUtils;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabObserver;
+import org.chromium.content_public.browser.Visibility;
 import org.chromium.content_public.browser.WebContents;
+import org.chromium.ui.base.ViewAndroidDelegate;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.permissions.AndroidPermissionDelegate;
 import org.chromium.ui.permissions.PermissionCallback;
@@ -37,9 +45,10 @@ public class OffscreenRenderingManager {
     private long mNativePtr;
     private @Nullable WindowAndroid mOffscreenWindow;
     private final Set<Tab> mOffscreenTabs = new HashSet<>();
+    private final Set<WebContents> mOffscreenWebContents = new HashSet<>();
     private final ManagerTabObserver mTabObserver = new ManagerTabObserver(this);
 
-    private static class ManagerTabObserver extends EmptyTabObserver {
+    private static class ManagerTabObserver implements TabObserver {
         private final OffscreenRenderingManager mManager;
 
         ManagerTabObserver(OffscreenRenderingManager manager) {
@@ -62,6 +71,30 @@ public class OffscreenRenderingManager {
 
     private OffscreenRenderingManager() {}
 
+    /**
+     * Starts offscreen rendering for a standalone WebContents (e.g. Glic WebContents).
+     *
+     * @param webContents The WebContents to render offscreen.
+     */
+    @CalledByNative
+    public static void startOffscreenRenderingForWebContents(WebContents webContents) {
+        DisplayMetrics displayMetrics =
+                ContextUtils.getApplicationContext().getResources().getDisplayMetrics();
+        getInstance()
+                .startOffscreenRenderingForWebContents(
+                        webContents, displayMetrics.widthPixels, displayMetrics.heightPixels);
+    }
+
+    /**
+     * Stops offscreen rendering for a standalone WebContents.
+     *
+     * @param webContents The WebContents to stop rendering offscreen.
+     */
+    @CalledByNative
+    public static void stopOffscreenRenderingForWebContents(WebContents webContents) {
+        getInstance().stopOffscreenRendering(webContents);
+    }
+
     private void ensureNativeInitialized() {
         if (mNativePtr != 0) return;
 
@@ -70,13 +103,20 @@ public class OffscreenRenderingManager {
                         ContextUtils.getApplicationContext(),
                         /* occlusionTrackingAllowed= */ false);
         // Offscreen windows do not have an associated Activity, so they cannot support or
-        // request permissions. We set a dummy delegate that denies all permissions to avoid
-        // crashing when permission checks are performed during navigation.
+        // request new permissions. We query the real application-level permission status
+        // for read operations (as permissions are granted per application package on Android)
+        // to ensure permission state consistency across windows. Interactive prompts and
+        // requests are rejected as there is no Activity to present UI.
         mOffscreenWindow.setAndroidPermissionDelegate(
                 new AndroidPermissionDelegate() {
                     @Override
                     public boolean hasPermission(String permission) {
-                        return false;
+                        return ApiCompatibilityUtils.checkPermission(
+                                        ContextUtils.getApplicationContext(),
+                                        permission,
+                                        Process.myPid(),
+                                        Process.myUid())
+                                == PackageManager.PERMISSION_GRANTED;
                     }
 
                     @Override
@@ -86,7 +126,11 @@ public class OffscreenRenderingManager {
 
                     @Override
                     public boolean isPermissionRevokedByPolicy(String permission) {
-                        return false;
+                        return ContextUtils.getApplicationContext()
+                                .getPackageManager()
+                                .isPermissionRevokedByPolicy(
+                                        permission,
+                                        ContextUtils.getApplicationContext().getPackageName());
                     }
 
                     @Override
@@ -134,6 +178,67 @@ public class OffscreenRenderingManager {
     }
 
     /**
+     * Starts offscreen rendering for a standalone WebContents (e.g. Glic WebContents).
+     *
+     * @param webContents The WebContents to render offscreen.
+     * @param width The width of the offscreen surface.
+     * @param height The height of the offscreen surface.
+     */
+    // TODO(b/560179581): Refactor to deduplicate logic with startOffscreenRendering(Tab).
+    public void startOffscreenRenderingForWebContents(
+            WebContents webContents, int width, int height) {
+        ensureNativeInitialized();
+        if (mNativePtr == 0
+                || webContents.isDestroyed()
+                || mOffscreenWebContents.contains(webContents)) {
+            return;
+        }
+
+        if (webContents.getViewAndroidDelegate() == null) {
+            ViewGroup containerView = new FrameLayout(ContextUtils.getApplicationContext());
+            webContents.setDelegates(
+                    "",
+                    ViewAndroidDelegate.createBasicDelegate(containerView),
+                    /* accessDelegate= */ null,
+                    /* windowAndroid= */ mOffscreenWindow,
+                    WebContents.createDefaultInternalsHolder());
+        }
+
+        webContents.setSize(width, height);
+        OffscreenRenderingManagerJni.get()
+                .startOffscreenRendering(mNativePtr, webContents, width, height);
+        webContents.setTopLevelNativeWindow(mOffscreenWindow);
+        webContents.updateWebContentsVisibility(Visibility.VISIBLE);
+
+        mOffscreenWebContents.add(webContents);
+    }
+
+    /**
+     * Stops offscreen rendering for a standalone WebContents.
+     *
+     * @param webContents The WebContents to stop rendering offscreen.
+     */
+    public void stopOffscreenRendering(WebContents webContents) {
+        if (!mOffscreenWebContents.contains(webContents)) {
+            return;
+        }
+
+        if (!webContents.isDestroyed()) {
+            if (mNativePtr != 0) {
+                OffscreenRenderingManagerJni.get().stopOffscreenRendering(mNativePtr, webContents);
+            }
+            if (webContents.getTopLevelNativeWindow() == mOffscreenWindow) {
+                webContents.setTopLevelNativeWindow(null);
+            }
+        }
+        mOffscreenWebContents.remove(webContents);
+
+        if (mOffscreenTabs.isEmpty() && mOffscreenWebContents.isEmpty()) {
+            destroy();
+        }
+    }
+
+    /**
      * Stops offscreen rendering for the given Tab.
      *
      * @param tab The Tab to stop rendering offscreen.
@@ -167,6 +272,10 @@ public class OffscreenRenderingManager {
         HashSet<Tab> remainingOffscreenTabs = new HashSet<>(mOffscreenTabs);
         for (Tab tab : remainingOffscreenTabs) {
             stopOffscreenRendering(tab);
+        }
+        HashSet<WebContents> remainingWebContents = new HashSet<>(mOffscreenWebContents);
+        for (WebContents webContents : remainingWebContents) {
+            stopOffscreenRendering(webContents);
         }
 
         if (mNativePtr != 0) {

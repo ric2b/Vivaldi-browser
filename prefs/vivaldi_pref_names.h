@@ -9,6 +9,7 @@ namespace vivaldiprefs {
 
 // Profile prefs go here.
 extern const char kAutoUpdateEnabled[];
+extern const char kPolicyEnableDefaultBookmarks[];
 extern const char kVivaldiLastTopSitesVacuumDate[];
 extern const char kVivaldiSearchEnginesKagiToken[];
 

@@ -37,7 +37,7 @@ namespace tint::core::type {
 
 ResourceTable::ResourceTable(const core::type::Type* binding_type)
     : Base(static_cast<size_t>(Hash(tint::TypeCode::Of<ResourceTable>().bits, binding_type)),
-           core::type::Flags{Flag::kCore}),
+           core::type::Flags{}),
       binding_type_(binding_type) {}
 
 bool ResourceTable::Equals(const UniqueNode& other) const {
@@ -50,6 +50,12 @@ bool ResourceTable::Equals(const UniqueNode& other) const {
 std::string ResourceTable::FriendlyName() const {
     std::stringstream str;
     str << "resource_table<" << binding_type_->FriendlyName() << ">";
+    return str.str();
+}
+
+std::string ResourceTable::IdentifierName() const {
+    std::stringstream str;
+    str << "resource_table_" << binding_type_->IdentifierName();
     return str.str();
 }
 

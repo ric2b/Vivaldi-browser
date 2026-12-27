@@ -12,6 +12,7 @@
 
 #include "base/check_deref.h"
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -100,6 +101,8 @@
 #include "net/base/mime_util.h"
 #include "net/base/network_change_notifier.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/content_uri_utils.h"
@@ -152,13 +155,17 @@
 #include "components/offline_pages/core/client_namespace_constants.h"  // nogncheck crbug.com/40147906
 #endif
 
-#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
 #include "components/enterprise/connectors/core/cloud_content_scanning/binary_upload_service.h"  // nogncheck crbug.com/40147906
-#include "components/enterprise/obfuscation/core/download_obfuscator.h"  // nogncheck crbug.com/40147906
+#include "components/enterprise/obfuscation/core/download_obfuscator.h"
+#include "components/enterprise/obfuscation/core/utils.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ash/policy/skyvault/skyvault_rename_handler.h"
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+#include "chrome/browser/enterprise/connectors/analysis/obfuscation_rename_handler.h"
+#endif
 #endif
 
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
@@ -181,7 +188,10 @@
 #include "app/vivaldi_apptools.h"
 #include "browser/vivaldi_internal_handlers.h"
 #include "components/infobars/content/content_infobar_manager.h"
+// Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/helper/mail_attachments_utils.h"
+#endif
 #include "vivaldi/prefs/vivaldi_gen_prefs.h"
 
 using content::BrowserThread;
@@ -218,8 +228,40 @@ bool IsEphemeralWarningCancellationEnabled() {
 #endif
 }
 
+#if BUILDFLAG(IS_CHROMEOS) && BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+base::FilePath CreateLocalTempFile() {
+  base::FilePath temp_dir;
+  if (base::GetTempDir(&temp_dir)) {
+    base::FilePath temp_file;
+    if (base::CreateTemporaryFileInDir(temp_dir, &temp_file)) {
+      return temp_file;
+    }
+  }
+  return base::FilePath();
+}
+#endif
+
 #if BUILDFLAG(IS_ANDROID)
 const char kPdfDirName[] = "pdfs";
+constexpr char kDownloadContentUri[] =
+    "content://com.android.externalstorage.documents/document/"
+    "primary%3ADownload";
+
+bool IsDownloadSaveAsContextMenuEnabled() {
+  return base::FeatureList::IsEnabled(
+             download::features::kEnableDownloadSaveAsContextMenu) &&
+         base::android::device_info::is_desktop();
+}
+
+base::FilePath GetTargetContentUri(const base::FilePath& suggested_path) {
+  if (suggested_path.IsContentUri()) {
+    return suggested_path;
+  }
+  if (suggested_path.empty()) {
+    return base::FilePath(kDownloadContentUri).AsEndingWithSeparator();
+  }
+  return base::FilePath(kDownloadContentUri).Append(suggested_path.BaseName());
+}
 #endif
 
 // Used with GetPlatformDownloadPath() to indicate which platform path to
@@ -240,6 +282,17 @@ enum PlatformDownloadPathType {
 // How the platform path is determined is based on PlatformDownloadPathType.
 base::FilePath GetPlatformDownloadPath(const DownloadItem* download,
                                        PlatformDownloadPathType path_type) {
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+  auto* obfuscation_data =
+      static_cast<enterprise_obfuscation::DownloadObfuscationData*>(
+          download->GetUserData(
+              enterprise_obfuscation::DownloadObfuscationData::kUserDataKey));
+  if (obfuscation_data && !obfuscation_data->original_target_path.empty() &&
+      path_type == PLATFORM_TARGET_PATH) {
+    return obfuscation_data->original_target_path;
+  }
+#endif
+
   if (path_type == PLATFORM_TARGET_PATH) {
     return download->GetTargetFilePath();
   }
@@ -403,15 +456,33 @@ bool ShouldOpenPdfInlineInternal(bool incognito) {
   return Java_PdfUtils_shouldOpenPdfInline(env, incognito);
 }
 
-void OnDetermineSavePackagePathDone(
+void OnSavePackageDownloadDialogClosed(
+    const GURL& url,
     content::SavePackagePathPickedCallback callback,
-    const base::FilePath& file_path,
-    const base::FilePath& display_name) {
-  content::SavePackagePathPickedParams param;
-  param.file_path = file_path;
-  param.save_type = content::SavePageType::SAVE_PAGE_TYPE_AS_MHTML;
-  param.display_name = display_name;
-  std::move(callback).Run(param, base::DoNothing());
+    DownloadDialogResult result) {
+  switch (result.location_result) {
+    case DownloadLocationDialogResult::USER_CONFIRMED:
+    case DownloadLocationDialogResult::CONFIRMED_WITHOUT_USER_INPUT:
+    case DownloadLocationDialogResult::DUPLICATE_DIALOG: {
+      download::DetermineSavePackagePath(
+          url, result.file_path,
+          base::BindOnce(
+              [](content::SavePackagePathPickedCallback callback,
+                 const base::FilePath& file_path,
+                 const base::FilePath& display_name) {
+                content::SavePackagePathPickedParams param;
+                param.file_path = file_path;
+                param.save_type =
+                    content::SavePageType::SAVE_PAGE_TYPE_AS_MHTML;
+                param.display_name = display_name;
+                std::move(callback).Run(param, base::DoNothing());
+              },
+              std::move(callback)));
+      break;
+    }
+    case DownloadLocationDialogResult::USER_CANCELED:
+      break;
+  }
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -519,7 +590,9 @@ void MaybeReportDangerousDownloadBlocked(
         download->GetTotalBytes(), referrer_chain,
         enterprise_connectors::CollectFrameUrls(
             content::DownloadItemUtils::GetWebContents(download),
-            enterprise_connectors::DeepScanAccessPoint::DOWNLOAD),
+            enterprise_connectors::DeepScanAccessPoint::DOWNLOAD,
+            std::make_optional(
+                content::DownloadItemUtils::GetRenderFrameHostId(download))),
         enterprise_connectors::EventResult::BLOCKED);
   }
 #endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
@@ -766,7 +839,8 @@ void ChromeDownloadManagerDelegate::GetNextId(
   DownloadCoreService* service =
       DownloadCoreServiceFactory::GetForBrowserContext(profile_);
   if (service) {
-    service->InitializeHistory();
+    service->InitializeHistory(DownloadCoreService::DownloadHistoryLoadTrigger::
+                                   kNewOrInProgressDownload);
   }
   if (!next_id_retrieved_) {
     id_callbacks_.push_back(std::move(callback));
@@ -925,7 +999,7 @@ bool ChromeDownloadManagerDelegate::IsDownloadReadyForCompletion(
     DownloadItem* item,
     base::OnceClosure internal_complete_callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
-#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
   if (item->GetDangerType() == download::DOWNLOAD_DANGER_TYPE_USER_VALIDATED) {
     // For obfuscated files, deobfuscate after validation.
     enterprise_obfuscation::DownloadObfuscationData* obfuscation_data =
@@ -1039,7 +1113,7 @@ bool ChromeDownloadManagerDelegate::IsDownloadReadyForCompletion(
   return true;
 }
 
-#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
 void ChromeDownloadManagerDelegate::OnDeobfuscationComplete(
     uint32_t download_id,
     base::OnceClosure callback,
@@ -1093,7 +1167,8 @@ bool ChromeDownloadManagerDelegate::ShouldOpenDownload(
     content::DownloadOpenDelayedCallback callback) {
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   if (extensions::util::IsExtensionDownload(*item) &&
-      !extensions::WebstoreInstaller::GetAssociatedApproval(*item)) {
+      !extensions::WebstoreInstaller::GetAssociatedApproval(*item) &&
+      !profile_->IsOffTheRecord()) {
     scoped_refptr<CrxInstaller> installer(
         download_crx_util::CreateCrxInstaller(profile_, *item));
 
@@ -1124,15 +1199,14 @@ bool ChromeDownloadManagerDelegate::ShouldOpenDownload(
 
 bool ChromeDownloadManagerDelegate::ShouldObfuscateDownload(
     download::DownloadItem* item) {
-#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
   if (!base::FeatureList::IsEnabled(
           enterprise_obfuscation::kEnterpriseFileObfuscation)) {
     return false;
   }
 
-  // Skip obfuscation for chrome-initiated, save package or parallel downloads.
-  if (!item || !item->RequireSafetyChecks() || item->IsSavePackageDownload() ||
-      item->IsParallelDownload()) {
+  // Skip obfuscation for chrome-initiated and save package downloads.
+  if (!item || !item->RequireSafetyChecks() || item->IsSavePackageDownload()) {
     return false;
   }
 
@@ -1151,10 +1225,13 @@ bool ChromeDownloadManagerDelegate::ShouldObfuscateDownload(
     if (settings.has_value() &&
         settings.value().block_until_verdict ==
             enterprise_connectors::BlockUntilVerdict::kBlock) {
-      item->SetUserData(
-          enterprise_obfuscation::DownloadObfuscationData::kUserDataKey,
-          std::make_unique<enterprise_obfuscation::DownloadObfuscationData>(
-              true));
+      if (!item->GetUserData(
+              enterprise_obfuscation::DownloadObfuscationData::kUserDataKey)) {
+        item->SetUserData(
+            enterprise_obfuscation::DownloadObfuscationData::kUserDataKey,
+            std::make_unique<enterprise_obfuscation::DownloadObfuscationData>(
+                true));
+      }
       return true;
     }
   }
@@ -1197,7 +1274,7 @@ bool ChromeDownloadManagerDelegate::InterceptDownloadIfApplicable(
       offline_pages::OfflinePageUtils::CanDownloadAsOfflinePage(url,
                                                                 mime_type)) {
 #if BUILDFLAG(IS_ANDROID)
-    if (profile_->IsOffTheRecord()) {
+    if (profile_->IsOffTheRecord() || IsDownloadSaveAsContextMenuEnabled()) {
       return false;
     }
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -1268,10 +1345,19 @@ void ChromeDownloadManagerDelegate::ChooseSavePath(
     return;
   }
 
+  if (IsDownloadSaveAsContextMenuEnabled() &&
+      base::FeatureList::IsEnabled(
+          download::features::kEnableDownloadSaveAsSystemFileDialog)) {
+    new SavePackageFilePicker(web_contents, GetTargetContentUri(suggested_path),
+                              default_extension, can_save_as_complete,
+                              download_prefs_.get(), std::move(callback));
+    return;
+  }
+
   base::OnceCallback<void(bool)> confirm_callback =
       base::BindOnce(&ChromeDownloadManagerDelegate::
                          RequestIncognitoSavePackageConfirmationDone,
-                     weak_ptr_factory_.GetWeakPtr(), web_contents->GetURL(),
+                     weak_ptr_factory_.GetWeakPtr(), web_contents,
                      suggested_path, std::move(callback));
   if (profile_->IsOffTheRecord()) {
     RequestIncognitoWarningConfirmation(web_contents,
@@ -1284,7 +1370,7 @@ void ChromeDownloadManagerDelegate::ChooseSavePath(
   new SavePackageFilePicker(web_contents, suggested_path, default_extension,
                             can_save_as_complete, download_prefs_.get(),
                             std::move(callback));
-#endif
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 void ChromeDownloadManagerDelegate::SanitizeSavePackageResourceName(
@@ -1359,10 +1445,10 @@ void ChromeDownloadManagerDelegate::OpenDownload(DownloadItem* download) {
   CHECK(browser &&
         WindowFeatureController::From(browser)->CanSupportWindowFeature(
             WindowFeatureController::WindowFeature::kFeatureTabStrip));
-  content::OpenURLParams params(
-      net::FilePathToFileURL(download->GetTargetFilePath()),
-      content::Referrer(), WindowOpenDisposition::NEW_FOREGROUND_TAB,
-      ui::PAGE_TRANSITION_LINK, false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          net::FilePathToFileURL(download->GetTargetFilePath()),
+          WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK);
 
 
   // NOTE(ondrej@vivaldi.com) VB-129611
@@ -1542,8 +1628,13 @@ void ChromeDownloadManagerDelegate::RequestConfirmation(
           ui::SelectedFileInfo(suggested_path));
       return;
     }
+    // Vivaldi VAB-13693
+    bool is_extension_download = false;
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+    is_extension_download = extensions::util::IsExtensionDownload(*download);
+#endif
     bool shownWithExternalDownloadManager = false;
-    if (download_dialog_bridge_) {
+    if (download_dialog_bridge_ && !is_extension_download) {// Vivaldi VAB-13693
       gfx::NativeWindow native_window = web_contents->GetTopLevelNativeWindow();
       shownWithExternalDownloadManager = DownloadWithExternalDownloadManager(
         native_window, DownloadLocationDialogType::DEFAULT, suggested_path, download);
@@ -1560,14 +1651,22 @@ void ChromeDownloadManagerDelegate::RequestConfirmation(
       return;
     }
   }
+  // End Vivaldi
 
-  bool is_save_as_enabled = base::FeatureList::IsEnabled(
-      download::features::kEnableDownloadSaveAsContextMenu);
+  bool is_save_as_enabled = IsDownloadSaveAsContextMenuEnabled();
   if (reason == DownloadConfirmationReason::SAVE_AS && !is_save_as_enabled) {
     // If this is a 'Save As' download, just run without confirmation.
     std::move(callback).Run(
         DownloadConfirmationResult::CONTINUE_WITHOUT_CONFIRMATION,
         ui::SelectedFileInfo(suggested_path));
+    return;
+  }
+
+  if (reason == DownloadConfirmationReason::SAVE_AS && is_save_as_enabled &&
+      base::FeatureList::IsEnabled(
+          download::features::kEnableDownloadSaveAsSystemFileDialog)) {
+    ShowFilePickerWithUserTakeover(
+        download, GetTargetContentUri(suggested_path), std::move(callback));
     return;
   }
 
@@ -1617,8 +1716,7 @@ void ChromeDownloadManagerDelegate::RequestConfirmation(
     bool is_save_as_prompt =
         (download->GetTargetDisposition() ==
          download::DownloadItem::TARGET_DISPOSITION_PROMPT) &&
-        base::FeatureList::IsEnabled(
-            download::features::kEnableDownloadSaveAsContextMenu);
+        IsDownloadSaveAsContextMenuEnabled();
     if (infobars::ContentInfoBarManager::FromWebContents(web_contents) &&
         !download_prefs_->PromptForDownload() && !is_save_as_prompt) {
       DuplicateDownloadDialogBridgeDelegate::GetInstance()->CreateDialog(
@@ -1669,11 +1767,22 @@ void ChromeDownloadManagerDelegate::RequestConfirmation(
   return;
 
 #else   // BUILDFLAG(IS_ANDROID)
+  ShowFilePickerWithUserTakeover(download, suggested_path, std::move(callback));
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
+void ChromeDownloadManagerDelegate::ShowFilePickerWithUserTakeover(
+    DownloadItem* download,
+    const base::FilePath& suggested_path,
+    DownloadTargetDeterminerDelegate::ConfirmationCallback callback) {
   auto trigger_user_takeover = base::BindOnce(
       [](base::WeakPtr<ChromeDownloadManagerDelegate> download_manager_delegate,
          const std::string& guid, const base::FilePath& suggested_path,
          DownloadTargetDeterminerDelegate::ConfirmationCallback callback,
          bool should_cancel) {
+        if (!download_manager_delegate) {
+          return;
+        }
         if (should_cancel) {
           download_manager_delegate->OnConfirmationCallbackComplete(
               std::move(callback), DownloadConfirmationResult::CANCELED,
@@ -1696,7 +1805,7 @@ void ChromeDownloadManagerDelegate::RequestConfirmation(
       },
       weak_ptr_factory_.GetWeakPtr(), download->GetGuid(), suggested_path);
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+#if !BUILDFLAG(IS_ANDROID) && BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (base::FeatureList::IsEnabled(
           actor::kGlicDeferDownloadFilePickerToUserTakeover)) {
     if (actor::ExecutionEngine* execution_engine =
@@ -1712,11 +1821,10 @@ void ChromeDownloadManagerDelegate::RequestConfirmation(
       return;
     }
   }
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+#endif  // !BUILDFLAG(IS_ANDROID)
 
   std::move(trigger_user_takeover)
       .Run(std::move(callback), /*should_cancel=*/false);
-#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 void ChromeDownloadManagerDelegate::OnConfirmationCallbackComplete(
@@ -1790,8 +1898,7 @@ void ChromeDownloadManagerDelegate::GenerateUniqueFileNameDone(
         download &&
         (download->GetTargetDisposition() ==
          download::DownloadItem::TARGET_DISPOSITION_PROMPT) &&
-        base::FeatureList::IsEnabled(
-            download::features::kEnableDownloadSaveAsContextMenu);
+        IsDownloadSaveAsContextMenuEnabled();
     if (download_prefs_->PromptForDownload() || is_save_as_enabled) {
       content::WebContents* web_contents =
           download ? content::DownloadItemUtils::GetWebContents(download)
@@ -1840,8 +1947,63 @@ void ChromeDownloadManagerDelegate::DetermineLocalPath(
 #endif // Android
 
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+#if BUILDFLAG(IS_CHROMEOS) && BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+  if (enterprise_obfuscation::IsVirtualFilesystem(virtual_path) &&
+      ShouldObfuscateDownload(download)) {
+    auto* obfuscation_data =
+        static_cast<enterprise_obfuscation::DownloadObfuscationData*>(
+            download->GetUserData(
+                enterprise_obfuscation::DownloadObfuscationData::kUserDataKey));
+    if (obfuscation_data) {
+      obfuscation_data->original_target_path = virtual_path;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&CreateLocalTempFile),
+        base::BindOnce(
+            &ChromeDownloadManagerDelegate::OnCreateDeobfuscationTempFile,
+            weak_ptr_factory_.GetWeakPtr(), download->GetId(), virtual_path,
+            std::move(callback)));
+    return;
+  }
+#endif
   download::DetermineLocalPath(download, virtual_path, std::move(callback));
 }
+
+#if BUILDFLAG(IS_CHROMEOS)
+void ChromeDownloadManagerDelegate::OnCreateDeobfuscationTempFile(
+    uint32_t download_id,
+    const base::FilePath& virtual_path,
+    download::LocalPathCallback callback,
+    base::FilePath temp_file_path) {
+  if (!temp_file_path.empty()) {
+    std::move(callback).Run(std::move(temp_file_path),
+                            /*file_name=*/base::FilePath());
+    return;
+  }
+
+  // When failing to obtain a temporary directory for deobfuscation, clear the
+  // original target path to let the download proceed normally with
+  // deobfuscation.
+  if (!download_manager_) {
+    return;
+  }
+
+  DownloadItem* item = download_manager_->GetDownload(download_id);
+  if (!item) {
+    return;
+  }
+
+  auto* obfuscation_data =
+      static_cast<enterprise_obfuscation::DownloadObfuscationData*>(
+          item->GetUserData(
+              enterprise_obfuscation::DownloadObfuscationData::kUserDataKey));
+  if (obfuscation_data) {
+    obfuscation_data->original_target_path.clear();
+  }
+  download::DetermineLocalPath(item, virtual_path, std::move(callback));
+}
+#endif
 
 void ChromeDownloadManagerDelegate::CheckDownloadUrl(
     DownloadItem* download,
@@ -2430,11 +2592,33 @@ std::unique_ptr<download::DownloadItemRenameHandler>
 ChromeDownloadManagerDelegate::GetRenameHandlerForDownload(
     download::DownloadItem* download_item) {
 #if BUILDFLAG(IS_CHROMEOS)
-  return policy::SkyvaultRenameHandler::CreateIfNeeded(
+  auto skyvault_handler = policy::SkyvaultRenameHandler::CreateIfNeeded(
       CHECK_DEREF(g_browser_process->local_state()), download_item);
-#else
-  return nullptr;
+  if (skyvault_handler) {
+    return skyvault_handler;
+  }
+
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+  // Check if this download requires obfuscation and is destined for a non-local
+  // virtual path (e.g. OneDrive).
+  if (ShouldObfuscateDownload(download_item)) {
+    auto* obfuscation_data =
+        static_cast<enterprise_obfuscation::DownloadObfuscationData*>(
+            download_item->GetUserData(
+                enterprise_obfuscation::DownloadObfuscationData::kUserDataKey));
+    const base::FilePath& target_path =
+        (obfuscation_data && !obfuscation_data->original_target_path.empty())
+            ? obfuscation_data->original_target_path
+            : download_item->GetTargetFilePath();
+    if (enterprise_obfuscation::IsVirtualFilesystem(target_path)) {
+      return enterprise_obfuscation::ObfuscationRenameHandler::CreateIfNeeded(
+          download_item);
+    }
+  }
+#endif  // BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
 #endif  // BUILDFLAG(IS_CHROMEOS)
+
+  return nullptr;
 }
 
 void ChromeDownloadManagerDelegate::CheckSavePackageAllowed(
@@ -2444,9 +2628,7 @@ void ChromeDownloadManagerDelegate::CheckSavePackageAllowed(
   DCHECK(download_item);
   DCHECK(download_item->IsSavePackageDownload());
 
-#if (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
-     BUILDFLAG(IS_MAC)) &&                                                 \
-    BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
   std::optional<enterprise_connectors::AnalysisSettings> settings =
       safe_browsing::ShouldUploadBinaryForDeepScanning(download_item);
 
@@ -2470,7 +2652,7 @@ void ChromeDownloadManagerDelegate::CheckSavePackageAllowed(
       return;
     }
   }
-#endif
+#endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
   std::move(callback).Run(true);
 }
 
@@ -2631,16 +2813,48 @@ void ChromeDownloadManagerDelegate::CancelAllEphemeralWarnings() {
 
 #if BUILDFLAG(IS_ANDROID)
 void ChromeDownloadManagerDelegate::RequestIncognitoSavePackageConfirmationDone(
-    const GURL& url,
+    content::WebContents* web_contents,
     const base::FilePath& suggested_path,
     content::SavePackagePathPickedCallback callback,
     bool accept) {
-  if (!accept) {
+  if (!accept || !web_contents) {
     return;
   }
+
+  bool is_save_as_enabled = IsDownloadSaveAsContextMenuEnabled();
+  if (is_save_as_enabled) {
+    gfx::NativeWindow native_window = web_contents->GetTopLevelNativeWindow();
+    base::FilePath mhtml_path = suggested_path.ReplaceExtension("mhtml");
+    ShowDownloadDialog(
+        native_window, 0 /* total_bytes */,
+        DownloadLocationDialogType::FORCE_PROMPT, mhtml_path,
+        base::BindOnce(&OnSavePackageDownloadDialogClosed,
+                       web_contents->GetURL(), std::move(callback)));
+    return;
+  }
+
   download::DetermineSavePackagePath(
-      url, suggested_path,
-      base::BindOnce(&OnDetermineSavePackagePathDone, std::move(callback)));
+      web_contents->GetURL(), suggested_path,
+      base::BindOnce(
+          &ChromeDownloadManagerDelegate::OnDetermineSavePackagePathDone,
+          weak_ptr_factory_.GetWeakPtr(), web_contents->GetWeakPtr(),
+          std::move(callback)));
+}
+
+void ChromeDownloadManagerDelegate::OnDetermineSavePackagePathDone(
+    base::WeakPtr<content::WebContents> web_contents,
+    content::SavePackagePathPickedCallback callback,
+    const base::FilePath& file_path,
+    const base::FilePath& display_name) {
+  if (!web_contents) {
+    return;
+  }
+
+  content::SavePackagePathPickedParams param;
+  param.file_path = file_path;
+  param.save_type = content::SavePageType::SAVE_PAGE_TYPE_AS_MHTML;
+  param.display_name = display_name;
+  std::move(callback).Run(param, base::DoNothing());
 }
 #endif
 

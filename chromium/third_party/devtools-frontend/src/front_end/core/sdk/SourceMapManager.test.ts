@@ -64,11 +64,10 @@ describe('SourceMapManager', () => {
     assert.isNotNull(debuggerModel);
     const sourceMapManager = debuggerModel.sourceMapManager();
 
-    const script = new SDK.Script.Script(
-        debuggerModel, '1' as Protocol.Runtime.ScriptId, scriptUrl, 0, 0, 0, 0, 0, '', false, false, sourceMapUrl,
-        false, 0, null, null, null, null, null, null, null);
+    const script = new SDK.Script.Script(debuggerModel, '1' as Protocol.Runtime.ScriptId, scriptUrl, 0, 0, 0, 0, 0, '',
+                                         false, sourceMapUrl, false, 0, null, null, null, null, null, null, null);
 
-    sourceMapManager.attachSourceMap(script, sourceUrl, sourceMapUrl);
+    sourceMapManager.attachSourceMap(script, sourceUrl, sourceMapUrl, SDK.SourceMap.SourceMapProvenance.CDP);
 
     const sourceMap = await sourceMapManager.sourceMapForClientPromise(script);
     // Check that the URLs are resolved relative to the frame.
@@ -93,11 +92,10 @@ describe('SourceMapManager', () => {
     assert.isNotNull(debuggerModel);
     const sourceMapManager = debuggerModel.sourceMapManager();
 
-    const script = new SDK.Script.Script(
-        debuggerModel, '1' as Protocol.Runtime.ScriptId, scriptUrl, 0, 0, 0, 0, 0, '', false, false, sourceMapUrl,
-        false, 0, null, null, null, null, null, null, null);
+    const script = new SDK.Script.Script(debuggerModel, '1' as Protocol.Runtime.ScriptId, scriptUrl, 0, 0, 0, 0, 0, '',
+                                         false, sourceMapUrl, false, 0, null, null, null, null, null, null, null);
 
-    sourceMapManager.attachSourceMap(script, sourceUrl, sourceMapUrl);
+    sourceMapManager.attachSourceMap(script, sourceUrl, sourceMapUrl, SDK.SourceMap.SourceMapProvenance.CDP);
 
     const sourceMap = await sourceMapManager.sourceMapForClientPromise(script);
     assert.deepEqual(sourceMap?.sourceURLs(), [urlString`/original-script.js`]);
@@ -124,8 +122,9 @@ describe('SourceMapManager', () => {
       const target = universe.createTarget();
       const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
       const client = new MockClient(target);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
-      assert.throws(() => sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL));
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
+      assert.throws(() => sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL,
+                                                           SDK.SourceMap.SourceMapProvenance.CDP));
       await sourceMapManager.sourceMapForClientPromise(client);
     });
 
@@ -138,7 +137,7 @@ describe('SourceMapManager', () => {
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapWillAttach, sourceMapWillAttach);
       const sourceMapAttached = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapAttached, sourceMapAttached);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       assert.strictEqual(sourceMapWillAttach.callCount, 1, 'SourceMapWillAttach events');
       sinon.assert.calledWith(sourceMapWillAttach, sinon.match.hasNested('data.client', client));
       const sourceMap = await sourceMapManager.sourceMapForClientPromise(client);
@@ -165,7 +164,7 @@ describe('SourceMapManager', () => {
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapWillAttach, sourceMapWillAttach);
       const sourceMapFailedToAttach = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapFailedToAttach, sourceMapFailedToAttach);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       assert.strictEqual(sourceMapWillAttach.callCount, 1, 'SourceMapWillAttach events');
       sinon.assert.calledWith(sourceMapWillAttach, sinon.match.hasNested('data.client', client));
       await sourceMapManager.sourceMapForClientPromise(client);
@@ -183,10 +182,10 @@ describe('SourceMapManager', () => {
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapAttached, sourceMapAttached);
       const sourceMapFailedToAttach = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapFailedToAttach, sourceMapFailedToAttach);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       sourceMapManager.detachSourceMap(client);
       sinon.assert.calledWith(sourceMapFailedToAttach, sinon.match.hasNested('data.client', client));
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       await sourceMapManager.sourceMapForClientPromise(client);
       assert.strictEqual(sourceMapAttached.callCount, 1, 'SourceMapAttached events');
       sinon.assert.calledWith(sourceMapAttached, sinon.match.hasNested('data.client', client));
@@ -199,8 +198,8 @@ describe('SourceMapManager', () => {
       const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
       const client1 = new MockClient(target);
       const client2 = new MockClient(target);
-      sourceMapManager.attachSourceMap(client1, sourceURL, sourceMappingURL);
-      sourceMapManager.attachSourceMap(client2, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client1, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
+      sourceMapManager.attachSourceMap(client2, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       const [sourceMap1, sourceMap2] = await Promise.all([
         sourceMapManager.sourceMapForClientPromise(client1),
         sourceMapManager.sourceMapForClientPromise(client2),
@@ -226,7 +225,7 @@ describe('SourceMapManager', () => {
       const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
       sourceMapManager.setEnabled(false);
       const client = new MockClient(target);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       assert.strictEqual(loadResourceSpy.callCount, 0, 'loadResource calls');
       assert.isUndefined(sourceMapManager.sourceMapForClient(client));
       assert.isUndefined(await sourceMapManager.sourceMapForClientPromise(client));
@@ -257,7 +256,7 @@ describe('SourceMapManager', () => {
           ({data: {client}}) => sourceMapManager.cancelAttachSourceMap(client));
       const sourceMapFailedToAttach = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapFailedToAttach, sourceMapFailedToAttach);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       assert.strictEqual(loadResourceSpy.callCount, 0, 'loadResource calls');
       await sourceMapManager.sourceMapForClientPromise(client);
       assert.strictEqual(sourceMapFailedToAttach.callCount, 1, 'SourceMapFailedToAttach events');
@@ -281,7 +280,7 @@ describe('SourceMapManager', () => {
       const client = new MockClient(target);
       const sourceMapDetached = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapDetached, sourceMapDetached);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       const sourceMap = await sourceMapManager.sourceMapForClientPromise(client);
       sourceMapManager.detachSourceMap(client);
       assert.strictEqual(sourceMapDetached.callCount, 1, 'SourceMapDetached events');
@@ -295,7 +294,7 @@ describe('SourceMapManager', () => {
       const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
       const client = new MockClient(target);
       sourceMapManager.setEnabled(false);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       const sourceMapFailedToAttach = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapFailedToAttach, sourceMapFailedToAttach);
       const sourceMapDetached = sinon.spy();
@@ -325,7 +324,7 @@ describe('SourceMapManager', () => {
       const target = universe.createTarget();
       const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
       const client = new MockClient(target);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       await Promise.resolve();
       const sourceMapFailedToAttach = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapFailedToAttach, sourceMapFailedToAttach);
@@ -343,7 +342,7 @@ describe('SourceMapManager', () => {
       const target = universe.createTarget();
       const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
       const client = new MockClient(target);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       const sourceMap = await sourceMapManager.sourceMapForClientPromise(client);
       const sourceMapDetached = sinon.spy();
       sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapDetached, sourceMapDetached);
@@ -360,7 +359,7 @@ describe('SourceMapManager', () => {
       const target = universe.createTarget();
       const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
       const client = new MockClient(target);
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       await sourceMapManager.sourceMapForClientPromise(client);
       sourceMapManager.setEnabled(false);
       const sourceMapDetached = sinon.spy();
@@ -426,7 +425,7 @@ describe('SourceMapManager', () => {
 
       await sourceMapCache.set(debugId, origin, cachedMap);
 
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       const sourceMap = await sourceMapManager.sourceMapForClientPromise(client);
 
       assert.isNotNull(sourceMap);
@@ -471,7 +470,7 @@ describe('SourceMapManager', () => {
 
       await sourceMapCache.set(debugId, cachedOrigin, cachedMap);
 
-      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL);
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
       const sourceMap = await sourceMapManager.sourceMapForClientPromise(client);
 
       assert.isNotNull(sourceMap);
@@ -480,6 +479,169 @@ describe('SourceMapManager', () => {
 
       const storedMap = await sourceMapCache.get(debugId, clientOrigin);
       assert.deepEqual(storedMap, networkMap);
+    });
+
+    it('isolates cached source maps across different file:// URLs', async () => {
+      const debugId = 'test-debug-id' as SDK.SourceMap.DebugId;
+      const attackerFileUrl = urlString`file:///tmp/attacker/poison.js`;
+      const victimFileUrl = urlString`file:///tmp/victim/dist/app.js`;
+
+      const poisonedMap: SDK.SourceMap.SourceMapV3 = {
+        version: 3,
+        sources: ['forged.ts'],
+        mappings: '',
+        debugId,
+      };
+
+      const genuineMap: SDK.SourceMap.SourceMapV3 = {
+        version: 3,
+        sources: ['genuine.ts'],
+        mappings: '',
+        debugId,
+      };
+
+      const loadResourceSpy = sinon.spy();
+      const universe = new TestUniverse({
+        pageResourceLoaderOptions: {
+          loadOverride: async url => {
+            loadResourceSpy(url);
+            return {
+              success: true,
+              content: JSON.stringify(genuineMap),
+              errorDescription: {message: '', statusCode: 0, netError: 0, netErrorName: '', urlValid: true},
+            };
+          },
+        },
+      });
+      const target = universe.createTarget();
+      const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
+
+      await sourceMapCache.set(debugId, attackerFileUrl, poisonedMap);
+
+      const victimClient = new MockClient(target, debugId, victimFileUrl);
+      sourceMapManager.attachSourceMap(victimClient, sourceURL, sourceMappingURL,
+                                       SDK.SourceMap.SourceMapProvenance.CDP);
+      const victimSourceMap = await sourceMapManager.sourceMapForClientPromise(victimClient);
+
+      assert.isNotNull(victimSourceMap);
+      assert.deepEqual(victimSourceMap?.sourceURLs(), [urlString`http://localhost/genuine.ts`]);
+      assert.strictEqual(loadResourceSpy.callCount, 1,
+                         'loadResource should have been called for a different file:// path');
+
+      const storedVictimMap = await sourceMapCache.get(debugId, victimFileUrl);
+      assert.deepEqual(storedVictimMap, genuineMap);
+
+      // Same file:// path should hit the cache without re-fetching.
+      const sameVictimClient = new MockClient(target, debugId, victimFileUrl);
+      sourceMapManager.attachSourceMap(sameVictimClient, sourceURL, sourceMappingURL,
+                                       SDK.SourceMap.SourceMapProvenance.CDP);
+      const cachedVictimSourceMap = await sourceMapManager.sourceMapForClientPromise(sameVictimClient);
+      assert.isNotNull(cachedVictimSourceMap);
+      assert.deepEqual(cachedVictimSourceMap?.sourceURLs(), [urlString`http://localhost/genuine.ts`]);
+      assert.strictEqual(loadResourceSpy.callCount, 1,
+                         'loadResource should not be called again for the same file:// path');
+    });
+
+    it('skips caching for scripts with no initiator URL or opaque initiator URLs', async () => {
+      const debugId = 'test-debug-id' as SDK.SourceMap.DebugId;
+      const map1: SDK.SourceMap.SourceMapV3 = {
+        version: 3,
+        sources: ['eval1.ts'],
+        mappings: '',
+        debugId,
+      };
+      const map2: SDK.SourceMap.SourceMapV3 = {
+        version: 3,
+        sources: ['eval2.ts'],
+        mappings: '',
+        debugId,
+      };
+
+      let callCount = 0;
+      const universe = new TestUniverse({
+        pageResourceLoaderOptions: {
+          loadOverride: async () => {
+            callCount++;
+            return {
+              success: true,
+              content: JSON.stringify(callCount === 1 ? map1 : map2),
+              errorDescription: {message: '', statusCode: 0, netError: 0, netErrorName: '', urlValid: true},
+            };
+          },
+        },
+      });
+      const target = universe.createTarget();
+      const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
+
+      const anonymousClient1 = new MockClient(target, debugId, null);
+      sourceMapManager.attachSourceMap(anonymousClient1, sourceURL, sourceMappingURL,
+                                       SDK.SourceMap.SourceMapProvenance.CDP);
+      const sourceMap1 = await sourceMapManager.sourceMapForClientPromise(anonymousClient1);
+      assert.deepEqual(sourceMap1?.sourceURLs(), [urlString`http://localhost/eval1.ts`]);
+
+      const anonymousClient2 = new MockClient(target, debugId, Platform.DevToolsPath.EmptyUrlString);
+      sourceMapManager.attachSourceMap(anonymousClient2, sourceURL, sourceMappingURL,
+                                       SDK.SourceMap.SourceMapProvenance.CDP);
+      const sourceMap2 = await sourceMapManager.sourceMapForClientPromise(anonymousClient2);
+      assert.deepEqual(sourceMap2?.sourceURLs(), [urlString`http://localhost/eval2.ts`]);
+      assert.strictEqual(callCount, 2, 'anonymous scripts must not share a cache entry');
+    });
+  });
+
+  describe('lazy loading source maps', () => {
+    it('defers loading until sourceMapForClientPromise is called when lazyLoading is enabled', async () => {
+      const loadResourceSpy = sinon.spy();
+      const universe = new TestUniverse({
+        pageResourceLoaderOptions: {
+          loadOverride: async url => {
+            loadResourceSpy(url);
+            return {
+              success: true,
+              content,
+              errorDescription: {message: '', statusCode: 0, netError: 0, netErrorName: '', urlValid: true},
+            };
+          },
+        },
+      });
+      universe.settings.resolve(SDK.SourceMapManager.lazyLoadingSettingDescriptor).set(true);
+      const target = universe.createTarget();
+      const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
+      const client = new MockClient(target);
+
+      const sourceMapWillAttach = sinon.spy();
+      const sourceMapAttached = sinon.spy();
+      sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapWillAttach, sourceMapWillAttach);
+      sourceMapManager.addEventListener(SDK.SourceMapManager.Events.SourceMapAttached, sourceMapAttached);
+
+      sourceMapManager.attachSourceMap(client, sourceURL, sourceMappingURL, SDK.SourceMap.SourceMapProvenance.CDP);
+
+      assert.strictEqual(sourceMapWillAttach.callCount, 0, 'SourceMapWillAttach should not fire on attach');
+      assert.strictEqual(sourceMapAttached.callCount, 0, 'SourceMapAttached should not fire on attach');
+      assert.strictEqual(loadResourceSpy.callCount, 0, 'loadResource should not be called on attach');
+      assert.isUndefined(sourceMapManager.sourceMapForClient(client), 'sourceMapForClient should be undefined');
+
+      const promise1 = sourceMapManager.sourceMapForClientPromise(client);
+      const promise2 = sourceMapManager.sourceMapForClientPromise(client);
+      assert.strictEqual(promise1, promise2, 'repeated calls should return the same promise');
+      assert.strictEqual(sourceMapWillAttach.callCount, 1, 'SourceMapWillAttach should fire once');
+
+      const sourceMap = await promise1;
+      assert.isNotNull(sourceMap);
+      assert.strictEqual(sourceMapAttached.callCount, 1, 'SourceMapAttached should fire once');
+      assert.strictEqual(loadResourceSpy.callCount, 1, 'loadResource should be called once');
+      assert.strictEqual(sourceMapManager.sourceMapForClient(client), sourceMap,
+                         'sourceMapForClient should return loaded map');
+    });
+
+    it('reads lazyLoadingSetting dynamically via isLazyLoadEnabled', () => {
+      const universe = new TestUniverse();
+      const target = universe.createTarget();
+      const sourceMapManager = new SDK.SourceMapManager.SourceMapManager(target);
+
+      assert.isFalse(sourceMapManager.isLazyLoadEnabled());
+
+      universe.settings.resolve(SDK.SourceMapManager.lazyLoadingSettingDescriptor).set(true);
+      assert.isTrue(sourceMapManager.isLazyLoadEnabled());
     });
   });
 });

@@ -5,18 +5,33 @@
 #include "chrome/browser/ui/webui/skills/skills_page_handler_v2.h"
 
 #include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
+#include "base/auto_reset.h"
+#include "base/test/bind.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/glic/public/glic_invoke_options.h"
+#include "chrome/browser/signin/signin_ui_delegate.h"
+#include "chrome/browser/signin/signin_ui_util.h"
+#include "chrome/browser/skills/skills_service_factory.h"
 #include "chrome/browser/skills/skills_ui_tab_controller_interface.h"
+#include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/browser/ui/webui/skills/skills_dialog_delegate.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
+#include "components/prefs/pref_service.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
+#include "components/skills/features.h"
+#include "components/skills/mocks/mock_skills_service.h"
 #include "components/skills/public/skill.h"
+#include "components/skills/public/skills_prefs.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
+#include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -25,12 +40,68 @@
 namespace skills {
 namespace {
 
+using ::testing::_;
+using ::testing::NiceMock;
+using ::testing::Return;
+using ::testing::ReturnRef;
+
+inline constexpr char kProvidedSkillId[] = "provided_id";
+inline constexpr char kProvidedSkillName[] = "Provided Skill";
+inline constexpr char kProvidedSkillIcon[] = "provided_icon";
+inline constexpr char kProvidedSkillPrompt[] = "Provided Prompt";
+
+class MockSkillsPageV2 : public skills::mojom::SkillsPageV2 {
+ public:
+  mojo::PendingRemote<skills::mojom::SkillsPageV2> BindAndGetRemote() {
+    DCHECK(!receiver_.is_bound());
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  MOCK_METHOD(void,
+              LoadProvidedSkills,
+              ((const std::vector<skills::Skill>&)),
+              (override));
+  MOCK_METHOD(void, OnUserSkillsUpdated, (), (override));
+
+  mojo::Receiver<skills::mojom::SkillsPageV2> receiver_{this};
+};
+
 class MockSkillsDialogDelegate : public SkillsDialogDelegate {
  public:
   MOCK_METHOD(void, CloseDialog, (), (override));
   MOCK_METHOD(void, OnSkillSaved, (const std::string& skill_id), (override));
   MOCK_METHOD(void, OnSkillDeleted, (const std::string& skill_id), (override));
+  MOCK_METHOD(BrowserWindowInterface*,
+              GetBrowserWindowInterface,
+              (),
+              (override));
 };
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+class MockSigninUiDelegate : public signin_ui_util::SigninUiDelegate {
+ public:
+  MOCK_METHOD(void,
+              ShowSigninUI,
+              (Profile*,
+               bool,
+               signin_metrics::AccessPoint,
+               signin_metrics::PromoAction,
+               const std::string&),
+              (override));
+  MOCK_METHOD(void,
+              ShowReauthUI,
+              (Profile*,
+               const std::string&,
+               bool,
+               signin_metrics::AccessPoint,
+               signin_metrics::PromoAction),
+              (override));
+  MOCK_METHOD(void,
+              ShowCrossDeviceSigninQrBubble,
+              (BrowserWindowInterface*, GURL, base::OnceClosure),
+              (override));
+};
+#endif
 
 class MockSkillsUiTabController : public SkillsUiTabControllerInterface {
  public:
@@ -45,13 +116,33 @@ class MockSkillsUiTabController : public SkillsUiTabControllerInterface {
                skills::mojom::SkillsDialogType dialog_type,
                std::unique_ptr<glic::Target> target),
               (override));
-  MOCK_METHOD(void, InvokeSkill, (std::string_view skill_id), (override));
+  MOCK_METHOD(void, CloseDialog, (), (override));
+  MOCK_METHOD(bool, IsShowing, (), (const, override));
+  MOCK_METHOD(void,
+              InvokeSkill,
+              (std::string_view skill_id,
+               std::string_view skill_name,
+               std::string_view skill_icon,
+               bool auto_submit),
+              (override));
+  MOCK_METHOD(void, SendPrompt, (std::string_view prompt), (override));
 };
 
 class SkillsPageHandlerV2Test : public ChromeRenderViewHostTestHarness {
  public:
+  SkillsPageHandlerV2Test() {
+    feature_list_.InitAndEnableFeature(features::kSkillsEnabled);
+  }
+
   void SetUp() override {
     ChromeRenderViewHostTestHarness::SetUp();
+
+    SkillsServiceFactory::GetInstance()->SetTestingFactory(
+        profile(),
+        base::BindLambdaForTesting([](content::BrowserContext* context)
+                                       -> std::unique_ptr<KeyedService> {
+          return std::make_unique<NiceMock<MockSkillsService>>();
+        }));
 
     handler_ = std::make_unique<SkillsPageHandlerV2>(
         remote_handler_.BindNewPipeAndPassReceiver(), profile(),
@@ -63,7 +154,12 @@ class SkillsPageHandlerV2Test : public ChromeRenderViewHostTestHarness {
     ChromeRenderViewHostTestHarness::TearDown();
   }
 
- protected:
+  MockSkillsService* mock_skills_service() {
+    return static_cast<MockSkillsService*>(
+        SkillsServiceFactory::GetForProfile(profile()));
+  }
+
+  base::test::ScopedFeatureList feature_list_;
   signin::IdentityTestEnvironment identity_test_env_;
   mojo::Remote<::skills::mojom::SkillsPageHandler> remote_handler_;
   std::unique_ptr<SkillsPageHandlerV2> handler_;
@@ -72,6 +168,17 @@ class SkillsPageHandlerV2Test : public ChromeRenderViewHostTestHarness {
 TEST_F(SkillsPageHandlerV2Test, SyncCookies) {
   base::test::TestFuture<bool> future;
   remote_handler_->SyncCookies(future.GetCallback());
+  EXPECT_FALSE(future.Get());
+}
+
+TEST_F(SkillsPageHandlerV2Test, ShowSaveToast) {
+  remote_handler_->ShowSaveToast();
+  remote_handler_.FlushForTesting();
+}
+
+TEST_F(SkillsPageHandlerV2Test, ShowDeleteToast) {
+  base::test::TestFuture<bool> future;
+  remote_handler_->ShowDeleteToast("test_skill_id", future.GetCallback());
   EXPECT_FALSE(future.Get());
 }
 
@@ -86,9 +193,82 @@ TEST_F(SkillsPageHandlerV2Test, InvokeSkill) {
 
   MockSkillsUiTabController mock_tab_controller(mock_tab);
 
-  EXPECT_CALL(mock_tab_controller, InvokeSkill("test_skill_id")).Times(1);
+  EXPECT_CALL(mock_tab_controller,
+              InvokeSkill("test_skill_id", std::string_view("test_name"),
+                          std::string_view("test_icon"),
+                          /*auto_submit=*/true))
+      .Times(1);
 
-  remote_handler_->InvokeSkill("test_skill_id");
+  remote_handler_->InvokeSkill("test_skill_id", "test_name", "test_icon");
+  remote_handler_.FlushForTesting();
+}
+
+TEST_F(SkillsPageHandlerV2Test, SendPrompt) {
+  tabs::MockTabInterface mock_tab;
+  ::ui::UnownedUserDataHost user_data_host;
+  EXPECT_CALL(mock_tab, GetUnownedUserDataHost())
+      .WillRepeatedly(testing::ReturnRef(user_data_host));
+
+  tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
+                                                       &mock_tab);
+
+  MockSkillsUiTabController mock_tab_controller(mock_tab);
+
+  EXPECT_CALL(mock_tab_controller, SendPrompt("test_prompt")).Times(1);
+
+  remote_handler_->SendPrompt("test_prompt");
+  remote_handler_.FlushForTesting();
+}
+
+// In the dialog the WebUI is hosted by a views::WebView rather than a tab, so
+// the handler must fall back to the browser's active tab.
+TEST_F(SkillsPageHandlerV2Test, SendPrompt_FromDialog) {
+  tabs::MockTabInterface mock_tab;
+  ::ui::UnownedUserDataHost tab_user_data_host;
+  EXPECT_CALL(mock_tab, GetUnownedUserDataHost())
+      .WillRepeatedly(testing::ReturnRef(tab_user_data_host));
+
+  // Note: no tabs::TabLookupFromWebContents is registered, so the WebContents
+  // does not resolve to a tab.
+  NiceMock<MockBrowserWindowInterface> mock_browser_window;
+  ON_CALL(mock_browser_window, GetActiveTabInterface())
+      .WillByDefault(Return(&mock_tab));
+
+  MockSkillsDialogDelegate mock_delegate;
+  ON_CALL(mock_delegate, GetBrowserWindowInterface())
+      .WillByDefault(Return(&mock_browser_window));
+  base::WeakPtrFactory<SkillsDialogDelegate> weak_factory(&mock_delegate);
+
+  MockSkillsUiTabController mock_tab_controller(mock_tab);
+  EXPECT_CALL(mock_tab_controller, SendPrompt("test_prompt")).Times(1);
+
+  mojo::Remote<::skills::mojom::SkillsPageHandler> remote_handler;
+  auto handler = std::make_unique<SkillsPageHandlerV2>(
+      remote_handler.BindNewPipeAndPassReceiver(), profile(),
+      identity_test_env_.identity_manager(), web_contents(),
+      weak_factory.GetWeakPtr());
+
+  remote_handler->SendPrompt("test_prompt");
+  remote_handler.FlushForTesting();
+}
+
+TEST_F(SkillsPageHandlerV2Test, InvokeSkill_NoOpWhenDisabled) {
+  profile()->GetPrefs()->SetBoolean(prefs::kChromeSkillsEnabled, false);
+  tabs::MockTabInterface mock_tab;
+  ::ui::UnownedUserDataHost user_data_host;
+  EXPECT_CALL(mock_tab, GetUnownedUserDataHost())
+      .WillRepeatedly(testing::ReturnRef(user_data_host));
+
+  tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
+                                                       &mock_tab);
+
+  MockSkillsUiTabController mock_tab_controller(mock_tab);
+
+  EXPECT_CALL(mock_tab_controller,
+              InvokeSkill(testing::_, testing::_, testing::_, testing::_))
+      .Times(0);
+
+  remote_handler_->InvokeSkill("test_skill_id", "test_name", "test_icon");
   remote_handler_.FlushForTesting();
 }
 
@@ -104,8 +284,121 @@ TEST_F(SkillsPageHandlerV2Test, CloseDialog) {
 
   EXPECT_CALL(mock_delegate, CloseDialog()).Times(1);
 
-  remote_handler->CloseDialog();
+  remote_handler->CloseDialog(nullptr);
   remote_handler.FlushForTesting();
+}
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+TEST_F(SkillsPageHandlerV2Test, SignInWithPrimaryAccount) {
+  testing::StrictMock<MockSigninUiDelegate> mock_signin_ui_delegate;
+  base::AutoReset<signin_ui_util::SigninUiDelegate*> delegate_auto_reset =
+      signin_ui_util::SetSigninUiDelegateForTesting(&mock_signin_ui_delegate);
+
+  identity_test_env_.MakePrimaryAccountAvailable("test@example.com",
+                                                 signin::ConsentLevel::kSignin);
+
+  EXPECT_CALL(
+      mock_signin_ui_delegate,
+      ShowReauthUI(profile(), "test@example.com", /*enable_sync=*/false,
+                   signin_metrics::AccessPoint::kSkills,
+                   signin_metrics::PromoAction::PROMO_ACTION_NO_SIGNIN_PROMO));
+
+  remote_handler_->SignIn();
+  remote_handler_.FlushForTesting();
+}
+
+TEST_F(SkillsPageHandlerV2Test, SignInWithoutPrimaryAccount) {
+  testing::StrictMock<MockSigninUiDelegate> mock_signin_ui_delegate;
+  base::AutoReset<signin_ui_util::SigninUiDelegate*> delegate_auto_reset =
+      signin_ui_util::SetSigninUiDelegateForTesting(&mock_signin_ui_delegate);
+
+  EXPECT_CALL(mock_signin_ui_delegate,
+              ShowSigninUI(profile(), /*enable_sync=*/false,
+                           signin_metrics::AccessPoint::kSkills,
+                           signin_metrics::PromoAction::
+                               PROMO_ACTION_NEW_ACCOUNT_NO_EXISTING_ACCOUNT,
+                           /*extension_name=*/""));
+
+  remote_handler_->SignIn();
+  remote_handler_.FlushForTesting();
+}
+#endif
+
+TEST_F(SkillsPageHandlerV2Test, ShowToastNoopWithoutBrowser) {
+  remote_handler_->ShowSaveToast();
+  remote_handler_->ShowSaveAndInvokeToast("id", "name", "icon");
+  remote_handler_.FlushForTesting();
+}
+TEST_F(SkillsPageHandlerV2Test, GetProvidedSkills) {
+  std::unordered_map<std::string, std::unique_ptr<Skill>> provided_skills;
+  provided_skills.emplace(
+      kProvidedSkillId,
+      std::make_unique<Skill>(kProvidedSkillId, kProvidedSkillName,
+                              kProvidedSkillIcon, kProvidedSkillPrompt));
+  EXPECT_CALL(*mock_skills_service(), GetProvidedSkills())
+      .WillOnce(ReturnRef(provided_skills));
+
+  base::test::TestFuture<const std::vector<skills::Skill>&> future;
+  remote_handler_->GetProvidedSkills(future.GetCallback());
+  const auto& skills = future.Get();
+  ASSERT_EQ(1u, skills.size());
+  EXPECT_EQ(kProvidedSkillId, skills[0].id);
+  EXPECT_EQ(kProvidedSkillName, skills[0].name);
+}
+
+TEST_F(SkillsPageHandlerV2Test, GetSkill) {
+  Skill skill(kProvidedSkillId, kProvidedSkillName, kProvidedSkillIcon,
+              kProvidedSkillPrompt);
+  EXPECT_CALL(*mock_skills_service(), GetSkillById(kProvidedSkillId))
+      .WillOnce(Return(&skill));
+
+  base::test::TestFuture<const std::optional<skills::Skill>&> future;
+  remote_handler_->GetProvidedSkill(kProvidedSkillId, future.GetCallback());
+  const auto& result = future.Get();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(kProvidedSkillId, result->id);
+  EXPECT_EQ(kProvidedSkillName, result->name);
+}
+
+TEST_F(SkillsPageHandlerV2Test, OnProvidedSkillsChanged) {
+  MockSkillsPageV2 mock_page;
+  remote_handler_->SetPage(mock_page.BindAndGetRemote());
+  remote_handler_.FlushForTesting();
+
+  std::unordered_map<std::string, std::unique_ptr<Skill>> provided_skills;
+  provided_skills.emplace(
+      kProvidedSkillId,
+      std::make_unique<Skill>(kProvidedSkillId, kProvidedSkillName,
+                              kProvidedSkillIcon, kProvidedSkillPrompt));
+  EXPECT_CALL(*mock_skills_service(), GetProvidedSkills())
+      .WillOnce(ReturnRef(provided_skills));
+
+  EXPECT_CALL(mock_page, LoadProvidedSkills(_))
+      .WillOnce([](const std::vector<skills::Skill>& skills) {
+        ASSERT_EQ(1u, skills.size());
+        EXPECT_EQ(kProvidedSkillId, skills[0].id);
+        EXPECT_EQ(kProvidedSkillName, skills[0].name);
+      });
+
+  handler_->OnProvidedSkillsChanged(nullptr);
+  mock_page.receiver_.FlushForTesting();
+}
+
+TEST_F(SkillsPageHandlerV2Test, OnSkillUpdated_NotifiesPage) {
+  MockSkillsPageV2 mock_page;
+  remote_handler_->SetPage(mock_page.BindAndGetRemote());
+  remote_handler_.FlushForTesting();
+
+  EXPECT_CALL(mock_page, OnUserSkillsUpdated()).Times(1);
+
+  handler_->OnSkillUpdated("skill_id", SkillsService::UpdateSource::kSync,
+                           /*is_position_changed=*/false);
+  mock_page.receiver_.FlushForTesting();
+}
+
+TEST_F(SkillsPageHandlerV2Test, OnSkillUpdated_PageNotBound_NoCrash) {
+  handler_->OnSkillUpdated("skill_id", SkillsService::UpdateSource::kSync,
+                           /*is_position_changed=*/false);
 }
 
 }  // namespace

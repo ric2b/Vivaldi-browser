@@ -19,11 +19,11 @@ GoogleServiceAuthError ToGoogleServiceAuthError(
     VivaldiAccountManager::FetchError error) {
   switch (error.type) {
     case VivaldiAccountManager::NONE:
-      return GoogleServiceAuthError(GoogleServiceAuthError::NONE);
+      return GoogleServiceAuthError::AuthErrorNone();
     case VivaldiAccountManager::NETWORK_ERROR:
       return GoogleServiceAuthError::FromConnectionError(error.error_code);
     case VivaldiAccountManager::SERVER_ERROR:
-      return GoogleServiceAuthError(GoogleServiceAuthError::SERVICE_ERROR);
+      return GoogleServiceAuthError::FromServiceError(error.server_message);
     case VivaldiAccountManager::INVALID_CREDENTIALS:
       return GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
           GoogleServiceAuthError::InvalidGaiaCredentialsReason::
@@ -87,8 +87,7 @@ syncer::SyncAccountInfo VivaldiSyncAuthManager::GetActiveAccountInfo() const {
 }
 
 syncer::SyncCredentials VivaldiSyncAuthManager::GetCredentials() const {
-  return {.email = account_info_.account_info.email,
-          .access_token_info = access_token_info_};
+  return {.access_token_info = access_token_info_};
 }
 
 syncer::SyncTokenStatus VivaldiSyncAuthManager::GetSyncTokenStatus() const {

@@ -105,6 +105,9 @@ message DeviceInfoSpecifics {
   // A name determined by the server that can be used to personalize the device.
   optional string server_determined_model_name = 22;
 
+  // Device specific information for Personal Context feature.
+  optional PersonalContextSpecificFields personal_context_fields = 23;
+
   optional int64 vivaldi_total_synced_files_size = 10000;
 }
 
@@ -148,6 +151,11 @@ message FeatureSpecificFields {
   // Tracks the experimental triggering version of Glic on the device.
   // Optional. If not set, the state is unavailable or unsupported.
   optional int32 glic_experimental_triggering_version = 8;
+
+  // Capabilities supported for experimental triggering. The possible
+  // values are defined in:
+  // //chrome/browser/glic/experimental_triggering/glic_experimental_triggering_types.h.
+  repeated string glic_experimental_triggering_capabilities = 9;
   */
 }
 
@@ -175,14 +183,16 @@ message SharingSpecificFields {
     REMOTE_COPY = 4;
     reserved 7;
     reserved "CLICK_TO_CALL_V2";
-    // Supports Shared Clipboard via sender ID.
-    SHARED_CLIPBOARD_V2 = 8;
+    reserved 8;
+    reserved "SHARED_CLIPBOARD_V2";
     // Supports optimization guide push notification.
     OPTIMIZATION_GUIDE_PUSH_NOTIFICATION = 9;
     // Supports receiving notifications about new OneTimeTokens in the backend.
     ONE_TIME_TOKEN_BACKEND_NOTIFICATION = 10;
     // Supports experimental triggering.
     GLIC_EXPERIMENTAL_TRIGGERING = 11;
+    // Supports browser actuator.
+    BROWSER_ACTUATOR = 12;
   }
   // LINT.ThenChange(/components/sync_device_info/device_info.h:SharingFeature)
 
@@ -262,3 +272,13 @@ message ChromeVersionInfo {
 message GooglePlayServicesVersionInfo {
   optional string apk_version_name = 1;
 }
+
+// Device specific information for Personal Context feature.
+message PersonalContextSpecificFields {
+  // Public key for message encryption using Personal Context sender ID.
+  optional bytes p256dh_v2 = 1 [deprecated = true];
+
+  // Serialized proto bytes of tink.Keyset
+  optional bytes serialized_tink_keyset = 2;
+}
+

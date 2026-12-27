@@ -44,13 +44,17 @@ cc_library(
   name = "type",
   srcs = [
     "bias.cc",
+    "cooperative_tensor.cc",
     "gradient.cc",
     "level.cc",
+    "tensor_inline.cc",
   ],
   hdrs = [
     "bias.h",
+    "cooperative_tensor.h",
     "gradient.h",
     "level.h",
+    "tensor_inline.h",
   ],
   deps = [
     "//src/tint/api/common",
@@ -76,22 +80,36 @@ cc_library(
   alwayslink = True,
   srcs = [
     "bias_test.cc",
+    "cooperative_tensor_test.cc",
     "gradient_test.cc",
     "level_test.cc",
+    "tensor_inline_test.cc",
   ],
   deps = [
+    "//src/tint/api/common",
+    "//src/tint/lang/core",
     "//src/tint/lang/core/type",
+    "//src/tint/lang/core/type:test",
     "//src/tint/lang/msl/type",
+    "//src/tint/utils",
     "//src/tint/utils/containers",
     "//src/tint/utils/ice",
     "//src/tint/utils/macros",
     "//src/tint/utils/math",
     "//src/tint/utils/memory",
+    "//src/tint/utils/reflection",
     "//src/tint/utils/rtti",
+    "//src/tint/utils/symbol",
+    "//src/tint/utils/text",
     "@gtest",
     "//src/utils",
   ],
   copts = COPTS,
   visibility = ["//visibility:public"],
+)
+
+alias(
+  name = "tint_build_msl_writer",
+  actual = "//src/tint:tint_build_msl_writer_true",
 )
 

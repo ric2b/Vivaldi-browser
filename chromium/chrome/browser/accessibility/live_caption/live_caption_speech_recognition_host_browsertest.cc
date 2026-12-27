@@ -12,7 +12,7 @@
 #include "chrome/browser/accessibility/live_caption/live_caption_test_util.h"
 #include "chrome/browser/accessibility/live_caption/live_translate_controller_factory.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/live_caption/caption_bubble_controller.h"
 #include "components/live_caption/google_api_translation_dispatcher.h"
@@ -65,14 +65,7 @@ MockLiveTranslateController::MockLiveTranslateController(
     content::BrowserContext* browser_context)
     : LiveTranslateController(
           profile_prefs,
-          std::make_unique<TranslationDispatcherOnDevice>(
-              std::make_unique<
-                  on_device_translation::OnDeviceTranslationServiceController>(
-                  on_device_translation::
-                      CreateOnDeviceTranslationServiceLauncher(),
-                  "",
-                  on_device_translation::OnDeviceTranslationInstaller::
-                      GetInstance())),
+          std::make_unique<TranslationDispatcherOnDevice>(),
           std::make_unique<GoogleApiTranslationDispatcher>("dummy_api_key",
                                                            browser_context)) {}
 

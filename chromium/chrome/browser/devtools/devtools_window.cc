@@ -30,22 +30,30 @@
 #include "chrome/browser/devtools/aida_client.h"
 #include "chrome/browser/devtools/devtools_availability_checker.h"
 #include "chrome/browser/devtools/devtools_eye_dropper.h"
-#if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/devtools/devtools_policy_dialog.h"
-#endif
 #include "chrome/browser/devtools/features.h"
+#include "chrome/browser/devtools/process_sharing_infobar.h"
 #include "chrome/browser/devtools/process_sharing_infobar_delegate.h"
 #include "chrome/browser/file_select_helper.h"
+#include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
+#include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/policy/chrome_policy_blocklist_service_factory.h"
 #include "chrome/browser/policy/developer_tools_policy_checker.h"
 #include "chrome/browser/policy/developer_tools_policy_checker_factory.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "components/sessions/core/session_id.h"
+#include "extensions/buildflags/buildflags.h"
+#include "ui/base/window_open_disposition.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_history_swiping_control.h"
+#endif
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/task_manager/web_contents_tags.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
 #include "chrome/browser/ui/prefs/prefs_tab_helper.h"
 #include "chrome/browser/ui/scoped_tabbed_browser_displayer.h"
@@ -111,12 +119,13 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "chrome/android/chrome_jni_headers/DevToolsActivity_jni.h"
 #else
+#include "chrome/browser/devtools/devtools_policy_dialog.h"
 #include "chrome/browser/devtools/devtools_ui_controller.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"  // nogncheck crbug.com/40147906
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"  // nogncheck crbug.com/40147906
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/web_modal/browser_window_modal_dialog_delegate.h"  // nogncheck crbug.com/40147906
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
@@ -535,9 +544,7 @@ DevToolsWindow::~DevToolsWindow() {
   UpdateBrowserWindow();
   UpdateBrowserToolbar();
 
-  if (sharing_infobar_) {
-    sharing_infobar_->RemoveSelf();
-  }
+  RemoveSharingInfoBar();
 
   capture_handle_.RunAndReset();
   owned_toolbox_web_contents_.reset();
@@ -654,7 +661,8 @@ DevToolsWindow* DevToolsWindow::GetInstanceForInspectedWebContents(
     return nullptr;
   }
   for (auto& instance : GetDevToolsWindowInstances()) {
-    if (instance->GetInspectedWebContents() == inspected_web_contents) {
+    if (instance->GetInspectedWebContents() == inspected_web_contents &&
+        instance->life_stage_ != kClosing) {
       return instance;
     }
   }
@@ -928,11 +936,9 @@ void DevToolsWindow::ToggleDevToolsWindow(
                     std::string(), true, settings, panel, agent->IsAttached(),
                     /* browser_connection */ false, toggled_by);
     if (!window) {
-      if (base::FeatureList::IsEnabled(features::kDevToolsShowPolicyDialog)) {
 #if !BUILDFLAG(IS_ANDROID)
-        DevToolsPolicyDialog::Show(inspected_web_contents);
+      DevToolsPolicyDialog::Show(inspected_web_contents);
 #endif
-      }
       return;
     }
     window->bindings_->AttachTo(agent.get());
@@ -1087,6 +1093,9 @@ void DevToolsWindow::Show(const DevToolsToggleAction& action) {
     // Tell inspected browser to update splitter and switch to inspected panel.
     ui::BaseWindow* inspected_window = inspected_browser->GetWindow();
 
+    // Vivaldi VAB-12623: DevtoolsConnectorAPI lives in the apis target, which is
+    // excluded on desktop-android; fall back to the plain delegate there.
+#if !BUILDFLAG(IS_ANDROID)
     if (vivaldi::IsVivaldiRunning()) {
       extensions::DevtoolsConnectorAPI* api =
           extensions::DevtoolsConnectorAPI::GetFactoryInstance()->Get(profile_);
@@ -1103,6 +1112,9 @@ void DevToolsWindow::Show(const DevToolsToggleAction& action) {
     } else { // Vivaldi
     main_web_contents_->SetDelegate(this);
     } // End Vivaldi
+#else
+    main_web_contents_->SetDelegate(this);
+#endif
 
     main_web_contents_->SetIgnoreZoomGestures(true);
 
@@ -1147,6 +1159,9 @@ void DevToolsWindow::Show(const DevToolsToggleAction& action) {
     want_docked = false;
   }
   // When inspecting an extension, we don't want a custom app window or docking.
+  // Vivaldi VAB-12623: DevtoolsConnectorAPI is in the excluded apis target; on
+  // desktop-android always take the non-docked path below.
+#if !BUILDFLAG(IS_ANDROID)
   if (inspected_web_contents_ &&
       !inspected_web_contents_->GetURL().SchemeIs(
           extensions::kExtensionScheme) &&
@@ -1169,7 +1184,9 @@ void DevToolsWindow::Show(const DevToolsToggleAction& action) {
     connector_item_->set_devtools_delegate(this);
     main_web_contents_->SetDelegate(connector_item_);
 
-  } else { // Vivaldi
+  } else  // Vivaldi
+#endif
+  { // Vivaldi
   if (!browser_) {
     CreateDevToolsBrowser();
   }
@@ -1320,6 +1337,9 @@ DevToolsWindow::DevToolsWindow(
   // It will not appear in UI though until |life_stage_ == kLoadCompleted|.
   main_web_contents_->SetDelegate(this);
   // Bindings take ownership over devtools as its delegate.
+  // Vivaldi VAB-12623: DevtoolsConnectorAPI is excluded on desktop-android; use
+  // the plain bindings delegate there.
+#if !BUILDFLAG(IS_ANDROID)
   if (vivaldi::IsVivaldiRunning() && can_dock) {
     extensions::DevtoolsConnectorAPI* api =
       extensions::DevtoolsConnectorAPI::GetFactoryInstance()->Get(profile_);
@@ -1332,7 +1352,9 @@ DevToolsWindow::DevToolsWindow(
 
     connector_item_->set_ui_bindings_delegate(this);
     bindings_->SetDelegate(connector_item_->ui_bindings_delegate());
-  } else {
+  } else  // Vivaldi
+#endif
+  {
   bindings_->SetDelegate(this);
   }
   // DevTools uses PageZoom::Zoom(), so main_web_contents_ requires a
@@ -1368,6 +1390,11 @@ DevToolsWindow::DevToolsWindow(
   // Tag the DevTools main WebContents with its TaskManager specific UserData
   // so that it shows up in the task manager.
   task_manager::WebContentsTags::CreateForDevToolsContents(main_web_contents_);
+
+#if BUILDFLAG(IS_MAC)
+  history_swiper::HistorySwipingControl::CreateForWebContents(
+      main_web_contents_, base::BindRepeating([] { return false; }));
+#endif
 
   std::vector<base::RepeatingCallback<void(DevToolsWindow*)>> copy(
       GetCreationCallbacks());
@@ -1416,9 +1443,8 @@ void DevToolsWindow::OnPolicyUpdated(const policy::PolicyNamespace& ns,
   OnDevToolsPolicyChanged();
 }
 
-// static
-bool DevToolsWindow::AllowDevToolsFor(Profile* profile,
-                                      content::WebContents* web_contents) {
+namespace {
+bool IsDevToolsAllowedForProfile(Profile* profile) {
   // Don't allow DevTools UI in kiosk mode, because the DevTools UI would be
   // broken there. See https://crbug.com/41191065 for context.
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kKioskMode)) {
@@ -1434,7 +1460,22 @@ bool DevToolsWindow::AllowDevToolsFor(Profile* profile,
     return false;
   }
 
-  return IsInspectionAllowed(profile, web_contents);
+  return true;
+}
+}  // namespace
+
+// static
+bool DevToolsWindow::AllowDevToolsFor(Profile* profile,
+                                      content::WebContents* web_contents) {
+  return IsDevToolsAllowedForProfile(profile) &&
+         IsInspectionAllowed(profile, web_contents);
+}
+
+// static
+bool DevToolsWindow::AllowDevToolsFor(Profile* profile,
+                                      content::DevToolsAgentHost* agent_host) {
+  return IsDevToolsAllowedForProfile(profile) &&
+         IsInspectionAllowed(profile, agent_host);
 }
 
 // static
@@ -1500,9 +1541,15 @@ DevToolsWindow* DevToolsWindow::Create(
   // NOTE(pettern@vivaldi.com): When inspecting a popup document, we will get
   // the default chromium undocked devtools window, so don't create a guest
   // view in that case.
-  bool browser_is_popup =
+  bool browser_is_popup = false;
+  // Vivaldi VAB-12623: `browser` and a complete BrowserWindowInterface only
+  // exist off Android (see the guarded block above); there is no Vivaldi popup
+  // browser window on Android, so leave browser_is_popup false there.
+#if !BUILDFLAG(IS_ANDROID)
+  browser_is_popup =
       (browser && browser->GetType() == BrowserWindowInterface::TYPE_POPUP &&
        browser->is_vivaldi());
+#endif
 
   params.always_create_guest =
       vivaldi::IsVivaldiRunning() && can_dock && !browser_is_popup;
@@ -1737,6 +1784,11 @@ void DevToolsWindow::WebContentsCreated(
     task_manager::WebContentsTags::CreateForDevToolsContents(
         toolbox_web_contents_);
 
+#if BUILDFLAG(IS_MAC)
+    history_swiper::HistorySwipingControl::CreateForWebContents(
+        toolbox_web_contents_, base::BindRepeating([] { return false; }));
+#endif
+
     // The toolbox holds a placeholder for the inspected WebContents. When the
     // placeholder is resized, a frame is requested. The inspected WebContents
     // is resized when the frame is rendered. Force rendering of the toolbox at
@@ -1825,7 +1877,17 @@ void DevToolsWindow::ActivateWindow() {
 }
 
 void DevToolsWindow::CloseWindow() {
-  Close(DevToolsClosedByAction::kCloseButton);
+  if (is_docked_) {
+    Close(DevToolsClosedByAction::kCloseButton);
+  } else {
+#if BUILDFLAG(IS_ANDROID)
+    main_web_contents_->Close();
+#else
+    if (browser_) {
+      browser_->GetWindow()->Close();
+    }
+#endif  // BUILDFLAG(IS_ANDROID)
+  }
 }
 
 void DevToolsWindow::Close(DevToolsClosedByAction closed_by) {
@@ -1835,7 +1897,7 @@ void DevToolsWindow::Close(DevToolsClosedByAction closed_by) {
   closed_by_ = closed_by;
 
   if (sharing_infobar_) {
-    sharing_infobar_->RemoveSelf();
+    RemoveSharingInfoBar();
     checked_sharing_process_id_ = content::ChildProcessHost::kInvalidUniqueID;
   }
 }
@@ -1970,9 +2032,11 @@ void DevToolsWindow::OpenInNewTab(const GURL& url) {
           child_id, fixed_url)) {
     fixed_url = GURL(url::kAboutBlankURL);
   }
-  content::OpenURLParams params(fixed_url, content::Referrer(),
-                                WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                                ui::PAGE_TRANSITION_LINK, false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          fixed_url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+          ui::PAGE_TRANSITION_LINK);
+
   // NOTE(david@vivaldi.com): In Vivaldi we only need to call OpenURL() without
   // checking the return value which can be null in particular when opening
   // links in a new tab. Otherwise we would get a second tab here (VB-11330).
@@ -2153,6 +2217,9 @@ void DevToolsWindow::SetOpenNewWindowForPopups(bool value) {
 }
 
 void DevToolsWindow::CreateDevToolsBrowser() {
+  // Vivaldi VAB-12623: DevtoolsConnectorAPI is excluded on desktop-android
+  // (connector_item_ is never set there).
+#if !BUILDFLAG(IS_ANDROID)
   if (connector_item_ && vivaldi::IsVivaldiRunning()) {
     // We let the client open a window hosting the main_web_contents_.
     extensions::DevtoolsConnectorAPI* api =
@@ -2161,6 +2228,7 @@ void DevToolsWindow::CreateDevToolsBrowser() {
     api->SendOnUndockedEvent(profile_, tab_id, true);
     return;
   }
+#endif
   PrefService* prefs = profile_->GetPrefs();
   bool resetPrefs = false;
   if (!prefs->GetDict(prefs::kAppWindowPlacement).Find(kDevToolsApp)) {
@@ -2196,12 +2264,12 @@ void DevToolsWindow::CreateDevToolsBrowser() {
 #if BUILDFLAG(IS_ANDROID)
   NOTIMPLEMENTED();
 #else
-  if (Browser::GetCreationStatusForProfile(profile_) !=
-      Browser::CreationStatus::kOk) {
+  if (GetBrowserWindowCreationStatusForProfile(*profile_) !=
+      BrowserWindowInterface::CreationStatus::kOk) {
     return;
   }
-  browser_ =
-      Browser::Create(Browser::CreateParams::CreateForDevTools(profile_));
+  browser_ = CreateBrowserWindow(
+      BrowserWindowCreateParams::CreateForDevTools(profile_));
   browser_->GetTabStripModel()->AddWebContents(
       OwnedMainWebContents::TakeWebContents(
           std::move(owned_main_web_contents_)),
@@ -2331,25 +2399,57 @@ void DevToolsWindow::MaybeShowSharedProcessInfobar() {
           });
 
   // Dismiss old infobar.
-  if (sharing_infobar_) {
-    sharing_infobar_->RemoveSelf();
-  }
+  RemoveSharingInfoBar();
 
   if (primary_main_frame_count > 1) {
 #if !BUILDFLAG(IS_ANDROID)
-    auto* info_bar_manager = GetInfoBarManager();
-    // NOTE(andre@vivaldi.com) : UIBindingsDelegate::GetInfoBarManager can
-    // return null. VB-105711.
-    if (info_bar_manager) {
-    sharing_infobar_ = info_bar_manager->AddInfoBar(
-        CreateConfirmInfoBar(std::make_unique<ProcessSharingInfobarDelegate>(
-            inspected_web_contents)));
-    info_bar_manager->AddObserver(this);
-    } // End Vivaldi
+    tabs::TabInterface* tab = nullptr;
+    auto* browser_infobar_manager =
+        infobars::BrowserInfoBarManager::From(g_browser_process);
+    if (browser_infobar_manager &&
+        infobars::IsInfoBarMigrated(
+            infobars::InfoBarDelegate::DEV_TOOLS_SHARED_PROCESS_DELEGATE)) {
+      tab = tabs::TabInterface::MaybeGetFromContents(
+          is_docked_ ? inspected_web_contents : main_web_contents_.get());
+    }
+
+    if (tab) {
+      RegisterProcessSharingInfoBarSpec(*browser_infobar_manager);
+      sharing_infobar_ = browser_infobar_manager->Show(
+          tab, infobars::InfoBarDelegate::DEV_TOOLS_SHARED_PROCESS_DELEGATE);
+    } else {
+      // NOTE(andre@vivaldi.com) : UIBindingsDelegate::GetInfoBarManager can
+      // return null. VB-105711.
+      if (GetInfoBarManager()) {
+      sharing_infobar_ = GetInfoBarManager()->AddInfoBar(
+          CreateConfirmInfoBar(std::make_unique<ProcessSharingInfobarDelegate>(
+              inspected_web_contents)));
+      } // End Vivaldi
+    }
+    if (GetInfoBarManager()) // Vivaldi
+    GetInfoBarManager()->AddObserver(this);
 #else
     NOTIMPLEMENTED();
 #endif
   }
+}
+
+void DevToolsWindow::RemoveSharingInfoBar() {
+#if !BUILDFLAG(IS_ANDROID)
+  if (!sharing_infobar_) {
+    return;
+  }
+
+  auto* browser_infobar_manager =
+      infobars::BrowserInfoBarManager::From(g_browser_process);
+  if (browser_infobar_manager &&
+      infobars::IsInfoBarMigrated(
+          infobars::InfoBarDelegate::DEV_TOOLS_SHARED_PROCESS_DELEGATE)) {
+    browser_infobar_manager->Hide(sharing_infobar_.get());
+  } else {
+    sharing_infobar_->RemoveSelf();
+  }
+#endif
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -2381,7 +2481,7 @@ void DevToolsWindow::DidFinishNavigation(
     return;
   }
   if (!AllowDevToolsFor(profile_, web_contents())) {
-    main_web_contents_->ClosePage();
+    CloseWindow();
   }
 }
 

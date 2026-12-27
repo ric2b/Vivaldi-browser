@@ -88,10 +88,26 @@ gfx::Insets ChromeLayoutProvider::GetInsetsMetric(int metric) const {
       return gfx::Insets::TLBR(4, 20, 20, 20);
     case INSETS_PAGE_INFO_FOOTER_BUTTON:
       return gfx::Insets::VH(12, 20);
-    case INSETS_ACTION_APP_MENU_POPUP:
-      return gfx::Insets::VH(16, 16);
     case INSETS_ACTION_APP_MENU_ITEM:
-      return gfx::Insets::TLBR(0, 16, 0, 12);
+      return gfx::Insets::VH(0, 24);
+    case INSETS_ACTION_APP_MENU_SEARCH_BAR_MARGIN:
+      return gfx::Insets::TLBR(0, 12, 12, 12);
+    case INSETS_ACTION_APP_MENU_BLOCK_MARGIN:
+      return gfx::Insets::TLBR(0, 12, 8, 12);
+    case INSETS_ACTION_APP_MENU_HEADER:
+      return gfx::Insets::VH(0, 12);
+    case INSETS_ACTION_APP_MENU_FOOTER_MARGIN:
+      return gfx::Insets::TLBR(8, 12, 8, 12);
+    case INSETS_ACTION_APP_MENU_FOOTER_BOTTOM_CONTAINER:
+      return gfx::Insets::TLBR(0, 0, 4, 0);
+    case INSETS_ACTION_APP_MENU_FOOTER_BUTTON:
+      return gfx::Insets::VH(4, 8);
+    case INSETS_APP_MENU_CHIP:
+      // Relies on the parent menu's margins for vertical alignment
+      // with other items.
+      return gfx::Insets::VH(0, 12);
+    case INSETS_ACTION_APP_MENU_BLOCK_ENTRY_BUTTON:
+      return gfx::Insets::VH(8, 0);
     default:
       return LayoutProvider::GetInsetsMetric(metric);
   }
@@ -251,20 +267,40 @@ int ChromeLayoutProvider::GetDistanceMetric(int metric) const {
     case DISTANCE_INFOBAR_BUTTON_HORIZONTAL_PADDING:
       return 12;
     // Block-style Action App Menu layout constants.
-    case DISTANCE_ACTION_APP_MENU_MINIMUM_WIDTH:
-      return 440;
     case DISTANCE_ACTION_APP_MENU_CONTAINER_CORNER_RADIUS:
-      return 8;
-    case DISTANCE_ACTION_APP_MENU_ITEM_FIRST_TOP_PADDING:
-      return 14;
-    case DISTANCE_ACTION_APP_MENU_ITEM_LAST_BOTTOM_PADDING:
-      return 14;
-    case DISTANCE_ACTION_APP_MENU_ITEM_DEFAULT_VERTICAL_MARGIN:
-      return 8;
+      return 12;
     case DISTANCE_ACTION_APP_MENU_ICON_SIZE:
       return 16;
     case DISTANCE_ACTION_APP_MENU_FULL_ITEM_HEIGHT:
       return 32;
+    case DISTANCE_ACTION_APP_MENU_EXPANDED_ITEM_HEIGHT:
+      return 48;
+    case DISTANCE_ACTION_APP_MENU_BLOCK_ENTRY_WIDTH:
+      return 94;
+    case DISTANCE_ACTION_APP_MENU_BLOCK_ENTRY_HEIGHT:
+      return 56;
+    case DISTANCE_ACTION_APP_MENU_BLOCK_ENTRY_ICON_SIZE:
+      return 20;
+    case DISTANCE_ACTION_APP_MENU_FOOTER_BUTTON_SPACING:
+      return 12;
+    case DISTANCE_ACTION_APP_MENU_FOOTER_BOTTOM_CONTAINER_SPACING:
+      return 8;
+    case DISTANCE_ACTION_APP_MENU_FOOTER_SEPARATOR_BOTTOM_MARGIN:
+      return 4;
+    case DISTANCE_ACTION_APP_MENU_CONTAINER_MARGIN:
+    case DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN:
+      return 12;
+    case DISTANCE_ACTION_APP_MENU_FOOTER_BUTTON_BETWEEN_CHILD_SPACING:
+    case DISTANCE_ACTION_APP_MENU_FOOTER_BUTTON_CORNER_RADIUS:
+    case DISTANCE_ACTION_APP_MENU_HEADER_VERTICAL_MARGIN:
+    case DISTANCE_ACTION_APP_MENU_BLOCK_ROW_SPACING:
+      return 8;
+    case DISTANCE_ACTION_APP_MENU_BLOCK_ENTRY_CORNER_RADIUS:
+      return 12;
+    case DISTANCE_ACTION_APP_MENU_BLOCK_ENTRY_BETWEEN_CHILD_SPACING:
+      return 4;
+    case DISTANCE_ACTION_APP_MENU_MAX_WIDTH:
+      return 800;
   }
   NOTREACHED();
 }

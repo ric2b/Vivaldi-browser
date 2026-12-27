@@ -15,6 +15,7 @@
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/service_worker_version_base_info.h"
 #include "extensions/browser/extension_mojo_binder_registry.h"
+#include "extensions/browser/extension_mojo_binder_registry_factory.h"
 #include "extensions/buildflags/buildflags.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
@@ -206,7 +207,9 @@ void PopulateChromeFrameBindersForExtension(
 // TODO(b/341493979): Deprecate after CfM LaCrOS migration is completed.
 #if BUILDFLAG(PLATFORM_CFM)
   if (chromeos::cfm::IsChromeboxForMeetingsHashedAppId(
-          extension->hashed_id().value())) {
+          extension->hashed_id().value_sha256()) ||
+      chromeos::cfm::IsChromeboxForMeetingsHashedAppId(
+          extension->hashed_id().value_sha1())) {
     binder_map->Add<ash::cfm::mojom::XuCamera>(
         [](content::RenderFrameHost* frame_host,
            mojo::PendingReceiver<ash::cfm::mojom::XuCamera> receiver) {
@@ -276,7 +279,9 @@ void PopulateChromeFrameBindersForExtension(
 
   // Only allow specific extensions to bind CfmServiceContext
   if (chromeos::cfm::IsChromeboxForMeetingsHashedAppId(
-          extension->hashed_id().value())) {
+          extension->hashed_id().value_sha256()) ||
+      chromeos::cfm::IsChromeboxForMeetingsHashedAppId(
+          extension->hashed_id().value_sha1())) {
     binder_map->Add<chromeos::cfm::mojom::CfmServiceContext>(
         &BindCfmServiceContext);
 
@@ -304,8 +309,10 @@ void PopulateChromeFrameBindersForExtension(
   binder_map->Add<mime_handler::BeforeUnloadControl>(&BindBeforeUnloadControl);
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
-  ExtensionMojoBinderRegistry::GetInstance()->PopulateFrameBinders(
-      binder_map, render_frame_host, extension);
+  if (auto* registry = ExtensionMojoBinderRegistryFactory::GetForBrowserContext(
+          render_frame_host->GetBrowserContext())) {
+    registry->PopulateFrameBinders(binder_map, render_frame_host, *extension);
+  }
 }
 
 void PopulateChromeServiceWorkerBindersForExtension(
@@ -313,6 +320,8 @@ void PopulateChromeServiceWorkerBindersForExtension(
         binder_map,
     content::BrowserContext* browser_context,
     const Extension* extension) {
+  DCHECK(extension);
+
 #if BUILDFLAG(IS_CHROMEOS)
   if (extension->id() == extension_misc::kGoogleSpeechSynthesisExtensionId) {
     binder_map->Add<chromeos::tts::mojom::GoogleTtsStream>(base::BindRepeating(
@@ -343,8 +352,11 @@ void PopulateChromeServiceWorkerBindersForExtension(
   }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
-  ExtensionMojoBinderRegistry::GetInstance()->PopulateServiceWorkerBinders(
-      binder_map, browser_context, extension);
+  if (auto* registry = ExtensionMojoBinderRegistryFactory::GetForBrowserContext(
+          browser_context)) {
+    registry->PopulateServiceWorkerBinders(binder_map, browser_context,
+                                           *extension);
+  }
 }
 
 }  // namespace extensions

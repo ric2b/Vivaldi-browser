@@ -18,10 +18,17 @@ namespace adblock_filter {
 
 class RuleServiceStorage : public base::ImportantFileWriter::DataSerializer {
  public:
+  using PathConverter = base::FunctionRef<base::FilePath(base::FilePath)>;
+  struct PathConversions {
+    PathConverter convert_to_storage;
+    PathConverter convert_from_storage;
+  };
+
   RuleServiceStorage(
       const base::FilePath& profile_path,
       RuleServiceStorageDelegate* delegate,
-      scoped_refptr<base::SequencedTaskRunner> file_io_task_runner);
+      scoped_refptr<base::SequencedTaskRunner> file_io_task_runner,
+      PathConversions path_conversions);
   ~RuleServiceStorage() override;
   RuleServiceStorage(const RuleServiceStorage&) = delete;
   RuleServiceStorage& operator=(const RuleServiceStorage&) = delete;
@@ -43,6 +50,9 @@ class RuleServiceStorage : public base::ImportantFileWriter::DataSerializer {
 
   // Sequenced task runner where file I/O operations will be performed at.
   scoped_refptr<base::SequencedTaskRunner> file_io_task_runner_;
+
+  // Converts stored path to relative and back. Required on iOS.
+  PathConversions path_conversions_;
 
   raw_ptr<RuleServiceStorageDelegate> delegate_;
 

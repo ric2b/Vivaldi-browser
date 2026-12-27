@@ -7,6 +7,7 @@
 #include "components/ad_blocker/content/index/adblock_rules_index.h"
 #include "components/ad_blocker/content/simple_index_request_query.h"
 #include "components/ad_blocker/content/utils.h"
+#include "components/ad_blocker/core/types.h"
 #include "components/ad_blocker/public/core/adblock_request_filter_rule_types.h"
 #include "components/ad_blocker/public/core/adblock_rule_manager.h"
 #include "content/public/browser/render_frame_host.h"
@@ -45,46 +46,46 @@ void CosmeticFilter::ShouldAllowWebRTC(const ::GURL& document_url,
   url::Origin document_origin = parent ? parent->GetLastCommittedOrigin()
                                        : url::Origin::Create(document_url);
 
-  for (auto group : {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-    RulesIndex* rules_index = rule_service_->GetRuleIndex(group);
+  const RulesIndex* rules_index = rule_service_->GetRuleIndex();
 
-    if (!rules_index || rule_service_->GetRuleManager()->IsExemptOfFiltering(
-                            group, document_origin)) {
+  if (!rules_index) {
+    return;
+  }
+  BlockingCategories categories_for_origin = ToBlockingCategories(
+      rule_service_->GetRuleManager()->GetBlockingCategoriesForOrigin(
+          document_origin));
+
+  if (categories_for_origin.empty()) {
+    return;
+  }
+
+  const ActivationStates& activations = DocumentState::GetActivations(frame);
+
+  bool should_allow = true;
+
+  for (const auto& ice_server : ice_servers) {
+    if (!CanFilterUrl(ice_server, false)) {
       continue;
     }
 
-    const ActivationResults& activations =
-        DocumentState::GetActivations(group, frame);
-
-    if (activations.IsDocumentDecision(RuleDecision::kPass)) {
-      continue;
+    const std::optional<RequestFilterRuleStub> rule_stub =
+        rules_index->FindMatchingBlockingRule(
+            activations.GetActiveCategories(),
+            SimpleIndexRequestQuery(
+                ice_server, document_origin, "" /*method*/,
+                activations.HasActivationDecision(ActivationType::kGenericBlock,
+                                                  RuleDecision::kPass)),
+            false /*must_intersect_host*/, ResourceType::kWebRTC,
+            false /*allow_documents_for_ad_attribution*/, std::nullopt);
+    if (rule_stub && rule_stub->decision != RuleDecision::kPass) {
+      should_allow = false;
+      break;
     }
+  }
 
-    bool should_allow = true;
-
-    for (const auto& ice_server : ice_servers) {
-      if (!CanFilterUrl(ice_server, false)) {
-        continue;
-      }
-
-      const std::optional<RequestFilterRuleStub> rule_stub =
-          rules_index->FindMatchingBeforeRequestRule(
-              SimpleIndexRequestQuery(
-                  ice_server, document_origin, "" /*method*/,
-                  (activations.by_type[ActivationType::kGenericBlock]
-                       .IsDecision(RuleDecision::kPass))),
-              false /*must_intersect_host*/, ResourceType::kWebRTC,
-              std::nullopt);
-      if (rule_stub && rule_stub->decision != RuleDecision::kPass) {
-        should_allow = false;
-        break;
-      }
-    }
-
-    if (!should_allow) {
-      std::move(callback).Run(false);
-      return;
-    }
+  if (!should_allow) {
+    std::move(callback).Run(false);
+    return;
   }
 
   std::move(callback).Run(true);

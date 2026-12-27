@@ -14,7 +14,7 @@ devtools_foundation_module("har") {
     "Writer.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/i18n:bundle",
     "../../core/platform:bundle",
@@ -27,7 +27,7 @@ devtools_foundation_module("har") {
 devtools_entrypoint("bundle") {
   entrypoint = "har.ts"
 
-  deps = [ ":har" ]
+  ts_deps = [ ":har" ]
 
   visibility = [
     ":*",
@@ -37,7 +37,7 @@ devtools_entrypoint("bundle") {
   ]
 }
 
-devtools_foundation_module("unittests") {
+devtools_foundation_module("foundation_unittests") {
   testonly = true
 
   sources = [
@@ -46,7 +46,7 @@ devtools_foundation_module("unittests") {
     "Writer.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/platform:bundle",

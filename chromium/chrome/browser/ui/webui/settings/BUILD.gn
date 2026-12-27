@@ -24,6 +24,7 @@ source_set("settings") {
     "import_data_handler.h",
     "languages_handler.h",
     "metrics_reporting_handler.h",
+    "omnibox_everywhere_settings_handler.h",
     "on_startup_handler.h",
     "password_manager_handler.h",
     "people_handler.h",
@@ -37,6 +38,7 @@ source_set("settings") {
     "search_engines_handler.h",
     "security_settings_provider.h",
     "settings_clear_browsing_data_handler.h",
+    "settings_element_ids.h",
     "settings_localized_strings_provider.h",
     "settings_media_devices_selection_handler.h",
     "settings_page_ui_handler.h",
@@ -58,8 +60,6 @@ source_set("settings") {
     "//chrome/browser/obsolete_system",
     "//chrome/browser/performance_manager/public/user_tuning",
     "//chrome/browser/permissions/system",
-    "//chrome/browser/plus_addresses",
-    "//chrome/browser/privacy_sandbox:countries",
     "//chrome/browser/profile_resetter",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/screen_ai:screen_ai_install_state",
@@ -71,7 +71,6 @@ source_set("settings") {
     "//chrome/browser/upgrade_detector",
     "//chrome/browser/web_applications",
     "//chrome/common",
-    "//components/browsing_topics",
     "//components/content_settings/core/browser",
     "//components/content_settings/core/common",
     "//components/custom_handlers",
@@ -80,7 +79,6 @@ source_set("settings") {
     "//components/media_effects",
     "//components/password_manager/core/browser/actor_login:common",
     "//components/permissions",
-    "//components/plus_addresses/core/browser",
     "//components/prefs",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
     "//components/search_engines",
@@ -104,6 +102,10 @@ source_set("settings") {
   if (enable_dice_support || is_chromeos) {
     public_deps +=
         [ "//ui/webui/resources/js/batch_upload_promo:mojo_bindings" ]
+  }
+
+  if (enable_dice_support) {
+    public_deps += [ "//ui/webui/resources/cr_components/signin:mojo_bindings" ]
   }
 
   if (is_win || is_mac || is_linux) {
@@ -150,6 +152,7 @@ source_set("impl") {
     "import_data_handler.cc",
     "languages_handler.cc",
     "metrics_reporting_handler.cc",
+    "omnibox_everywhere_settings_handler.cc",
     "on_startup_handler.cc",
     "password_manager_handler.cc",
     "people_handler.cc",
@@ -163,6 +166,7 @@ source_set("impl") {
     "search_engines_handler.cc",
     "security_settings_provider.cc",
     "settings_clear_browsing_data_handler.cc",
+    "settings_element_ids.cc",
     "settings_localized_strings_privacy_sandbox_provider.cc",
     "settings_localized_strings_provider.cc",
     "settings_media_devices_selection_handler.cc",
@@ -209,6 +213,8 @@ source_set("impl") {
     "//chrome/browser/file_system_access",
     "//chrome/browser/glic",
     "//chrome/browser/glic/actor",
+    "//chrome/browser/glic/gemini_enterprise",
+    "//chrome/browser/glic/selection",
     "//chrome/browser/google",
     "//chrome/browser/gpu",
     "//chrome/browser/hid",
@@ -226,7 +232,6 @@ source_set("impl") {
     "//chrome/browser/permissions",
     "//chrome/browser/permissions/system",
     "//chrome/browser/personal_context",
-    "//chrome/browser/plus_addresses",
     "//chrome/browser/prefs",
     "//chrome/browser/preloading",
     "//chrome/browser/privacy_sandbox:headers",
@@ -243,13 +248,19 @@ source_set("impl") {
     "//chrome/browser/subresource_filter",
     "//chrome/browser/sync",
     "//chrome/browser/themes",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui:confirm_bubble",
+    "//chrome/browser/ui:managed_ui",
+    "//chrome/browser/ui:singleton_tabs",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui:url_identity",
     "//chrome/browser/ui/desktop_to_mobile_promos:service",
     "//chrome/browser/ui/hats",
     "//chrome/browser/ui/interaction",
+    "//chrome/browser/ui/omnibox",
+    "//chrome/browser/ui/omnibox/omnibox_everywhere:prefs",
     "//chrome/browser/ui/page_info",
     "//chrome/browser/ui/passwords",
     "//chrome/browser/ui/profiles",
@@ -264,6 +275,7 @@ source_set("impl") {
     "//chrome/browser/ui/toasts/api:toasts",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
     "//chrome/browser/ui/views/side_panel",
+    "//chrome/browser/ui/views/tabs/organizer",
     "//chrome/browser/ui/webui:extension_control_handler",
     "//chrome/browser/ui/webui:favicon_source",
     "//chrome/browser/ui/webui:managed_ui_handler",
@@ -286,7 +298,6 @@ source_set("impl") {
     "//components/browsing_data/content",
     "//components/browsing_data/core",
     "//components/browsing_data/core:cookie_or_cache_deletion_choice",
-    "//components/browsing_topics",
     "//components/content_settings/core/browser",
     "//components/custom_handlers",
     "//components/desktop_to_mobile_promos",
@@ -299,20 +310,20 @@ source_set("impl") {
     "//components/performance_manager",
     "//components/permissions:permissions_common",
     "//components/personal_context/core",
-    "//components/plus_addresses/core/browser",
-    "//components/plus_addresses/core/browser/resources/strings",
-    "//components/plus_addresses/core/common:features",
     "//components/prefs",
     "//components/privacy_sandbox",
     "//components/safe_browsing/core/common:features",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
     "//components/safe_browsing/core/common/hashprefix_realtime:hash_realtime_utils",
     "//components/search_engines",
+    "//components/signin/core/browser",
     "//components/signin/public/base",
     "//components/site_engagement/content",
     "//components/skills:features",
     "//components/strings:components_strings",
+    "//components/sync/protocol",
     "//components/sync/service",
+    "//components/universal_optout",
     "//components/user_manager:common",
     "//components/wallet/core/browser",
     "//components/webapps/isolated_web_apps:scheme",
@@ -332,6 +343,7 @@ source_set("impl") {
     ]
     deps += [
       "//chrome/browser/default_browser",
+      "//chrome/browser/profiles:gaia_info_update_service",
       "//chrome/browser/ui/startup/default_browser_prompt",
       "//chrome/browser/ui/webui:profile_helper",
     ]
@@ -381,6 +393,7 @@ source_set("impl") {
       "//chrome/browser/ash/tpm",
       "//chrome/browser/search_engine_choice",
       "//chrome/browser/smart_card",
+      "//chrome/browser/ui:settings_window_manager_chromeos",
       "//chrome/browser/ui/ash/system_web_apps",
       "//chrome/browser/ui/webui:plural_string_handler",
       "//chrome/browser/ui/webui/ash/extended_updates",
@@ -394,6 +407,10 @@ source_set("impl") {
       "//chromeos/version",
       "//ui/chromeos",
     ]
+  }
+
+  if (enable_dice_support) {
+    deps += [ "//chrome/browser/ui/webui/cr_components/signin" ]
   }
 }
 
@@ -420,6 +437,7 @@ source_set("browser_tests") {
     "glic_handler_browsertest.cc",
     "people_handler_browsertest.cc",
     "performance_handler_browsertest.cc",
+    "settings_clear_browsing_data_handler_browsertest.cc",
     "settings_secure_dns_handler_browsertest.cc",
     "settings_ui_browsertest.cc",
   ]
@@ -434,6 +452,7 @@ source_set("browser_tests") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles/batch_upload",
     "//chrome/browser/signin",
+    "//chrome/browser/signin:signin_browser_test_base",
     "//chrome/browser/sync",
     "//chrome/browser/ui",
     "//chrome/browser/ui:chrome_pages",
@@ -444,17 +463,21 @@ source_set("browser_tests") {
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
     "//chrome/browser/ui/signin",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/toasts",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
     "//chrome/common",
     "//chrome/test:test_support",
+    "//components/browsing_data/core",
     "//components/country_codes",
     "//components/password_manager/core/browser/actor_login:common",
     "//components/policy/core/browser",
     "//components/policy/core/common:test_support",
     "//components/prefs",
+    "//components/search_engines",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
     "//components/signin/public/identity_manager:test_support",
+    "//components/strings:components_strings",
     "//components/subscription_eligibility",
     "//components/sync:test_support",
     "//components/sync/base",
@@ -466,6 +489,7 @@ source_set("browser_tests") {
     "//services/network:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//ui/base",
     "//ui/base:ozone_buildflags",
     "//ui/base/accelerators/global_accelerator_listener",
     "//ui/events",
@@ -495,6 +519,7 @@ if (!is_android) {
       "downloads_handler_unittest.cc",
       "hats_handler_unittest.cc",
       "metrics_reporting_handler_unittest.cc",
+      "omnibox_everywhere_settings_handler_unittest.cc",
       "on_startup_handler_unittest.cc",
       "people_handler_unittest.cc",
       "profile_info_handler_unittest.cc",
@@ -503,7 +528,6 @@ if (!is_android) {
       "safety_hub_handler_unittest.cc",
       "saved_info_handler_unittest.cc",
       "search_engines_handler_unittest.cc",
-      "settings_clear_browsing_data_handler_unittest.cc",
       "settings_media_devices_selection_handler_unittest.cc",
       "settings_security_key_handler_unittest.cc",
       "settings_utils_unittest.cc",
@@ -540,7 +564,6 @@ if (!is_android) {
       "//chrome/browser/permissions/system",
       "//chrome/browser/plugins",
       "//chrome/browser/prefs",
-      "//chrome/browser/privacy_sandbox",
       "//chrome/browser/privacy_sandbox:test_support",
       "//chrome/browser/profile_resetter",
       "//chrome/browser/profile_resetter:fake_profile_resetter",
@@ -553,8 +576,9 @@ if (!is_android) {
       "//chrome/browser/signin",
       "//chrome/browser/signin:test_support",
       "//chrome/browser/sync",
-      "//chrome/browser/ui",
+      "//chrome/browser/tab_list:test_support",
       "//chrome/browser/ui:chrome_pages",
+      "//chrome/browser/ui:test_support",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/desktop_to_mobile_promos:service",
       "//chrome/browser/ui/hats",
@@ -571,6 +595,8 @@ if (!is_android) {
       "//chrome/browser/webauthn",
       "//chrome/browser/webauthn:local_credential_management",
       "//chrome/test:test_support",
+      "//chrome/test/base:chrome_render_view_host_test_harness",
+      "//chrome/test/base:testing_browser_process",
       "//components/affiliations/core/browser:affiliations",
       "//components/affiliations/core/browser:test_support",
       "//components/autofill/core/browser",
@@ -578,8 +604,6 @@ if (!is_android) {
       "//components/browsing_data/content",
       "//components/browsing_data/content:test_support",
       "//components/browsing_data/core",
-      "//components/browsing_topics",
-      "//components/browsing_topics:test_support",
       "//components/client_hints/common",
       "//components/content_settings/core/browser",
       "//components/content_settings/core/common",
@@ -604,6 +628,7 @@ if (!is_android) {
       "//components/search_engines",
       "//components/search_engines:test_support",
       "//components/services/app_service",
+      "//components/signin/core/browser:test_support",
       "//components/signin/public/base",
       "//components/signin/public/identity_manager",
       "//components/signin/public/identity_manager:test_support",
@@ -613,12 +638,14 @@ if (!is_android) {
       "//components/sync/service",
       "//components/sync_preferences",
       "//components/sync_preferences:features",
+      "//components/tabs:test_support",
       "//components/ukm:test_support",
       "//components/version_info",
       "//components/webapps/common",
       "//components/webauthn/core/browser:passkey_model",
       "//components/webauthn/core/browser:test_support",
       "//content/test:test_support",
+      "//device/base/public/cpp",
       "//device/bluetooth",
       "//device/bluetooth:mocks",
       "//device/fido:test_support",
@@ -683,5 +710,64 @@ if (!is_android) {
         "//components/user_manager",
       ]
     }
+  }
+}
+
+source_set("interactive_ui_tests") {
+  testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+  sources = [
+    "performance_settings_interactive_uitest.cc",
+    "settings_interactive_uitest.cc",
+  ]
+  deps = [
+    ":settings",
+    "//chrome/browser/performance_manager",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/themes",
+    "//chrome/browser/ui",
+    "//chrome/browser/ui:chrome_pages",
+    "//chrome/browser/ui/performance_controls/test_support",
+    "//chrome/browser/ui/webui/feedback",
+    "//chrome/browser/ui/webui/test_support",
+    "//chrome/common",
+    "//chrome/test:test_support",
+    "//components/content_settings/core/common",
+    "//components/performance_manager",
+    "//components/prefs",
+    "//components/privacy_sandbox:features",
+    "//content/test:test_support",
+    "//ui/base/interaction",
+  ]
+
+  if (is_win) {
+    deps += [
+      "//chrome/browser/win/isolated_browser:isolated_browser_support",
+      "//chrome/install_static/test:test_support",
+    ]
+  }
+
+  if (is_chromeos) {
+    deps += [ "//chrome/test/base/ash/interactive:test_support" ]
+  }
+
+  if ((is_mac || is_linux || is_win) && enable_dice_support) {
+    sources += [ "sync_settings_interactive_uitest.cc" ]
+    deps += [
+      "//chrome/browser/signin",
+      "//chrome/browser/signin:signin_browser_test_base",
+      "//chrome/browser/sync",
+      "//chrome/browser/ui/signin",
+      "//chrome/browser/ui/webui/signin/signout_confirmation",
+      "//components/signin/public/base",
+      "//components/signin/public/identity_manager",
+      "//components/signin/public/identity_manager:test_support",
+      "//components/sync:test_support",
+      "//components/sync/base",
+      "//content/test:test_support",
+      "//device/bluetooth:mocks",
+      "//ui/views",
+    ]
   }
 }

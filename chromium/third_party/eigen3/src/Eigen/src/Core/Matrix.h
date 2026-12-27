@@ -22,7 +22,7 @@ template <typename Scalar_, int Rows_, int Cols_, int Options_, int MaxRows_, in
 struct traits<Matrix<Scalar_, Rows_, Cols_, Options_, MaxRows_, MaxCols_>> {
  private:
   constexpr static int size = internal::size_at_compile_time(Rows_, Cols_);
-  typedef typename find_best_packet<Scalar_, size>::type PacketScalar;
+  using PacketScalar = typename find_best_packet<Scalar_, size>::type;
   enum {
     row_major_bit = Options_ & RowMajor ? RowMajorBit : 0,
     is_dynamic_size_storage = MaxRows_ == Dynamic || MaxCols_ == Dynamic,
@@ -37,10 +37,10 @@ struct traits<Matrix<Scalar_, Rows_, Cols_, Options_, MaxRows_, MaxCols_>> {
   };
 
  public:
-  typedef Scalar_ Scalar;
-  typedef Dense StorageKind;
-  typedef Eigen::Index StorageIndex;
-  typedef MatrixXpr XprKind;
+  using Scalar = Scalar_;
+  using StorageKind = Dense;
+  using StorageIndex = Eigen::Index;
+  using XprKind = MatrixXpr;
   enum {
     RowsAtCompileTime = Rows_,
     ColsAtCompileTime = Cols_,
@@ -190,13 +190,13 @@ class Matrix : public PlainObjectBase<Matrix<Scalar_, Rows_, Cols_, Options_, Ma
   /** \brief Base class typedef.
    * \sa PlainObjectBase
    */
-  typedef PlainObjectBase<Matrix> Base;
+  using Base = PlainObjectBase<Matrix>;
 
   enum { Options = Options_ };
 
   EIGEN_DENSE_PUBLIC_INTERFACE(Matrix)
 
-  typedef typename Base::PlainObject PlainObject;
+  using PlainObject = typename Base::PlainObject;
 
   using Base::base;
   using Base::coeffRef;
@@ -245,8 +245,7 @@ class Matrix : public PlainObjectBase<Matrix<Scalar_, Rows_, Cols_, Options_, Ma
    * For fixed-size matrices, does nothing.
    *
    * For dynamic-size matrices, creates an empty matrix of size 0. Does not allocate any array. Such a matrix
-   * is called a null matrix. This constructor is the unique way to create null matrices: resizing
-   * a matrix to 0 is not supported.
+   * is called a null matrix. An existing matrix can also be turned into a null matrix by resizing it to 0.
    *
    * \sa resize(Index,Index)
    */
@@ -262,7 +261,7 @@ class Matrix : public PlainObjectBase<Matrix<Scalar_, Rows_, Cols_, Options_, Ma
    */
   EIGEN_DEVICE_FUNC constexpr Matrix& operator=(Matrix&& other) noexcept(
       std::is_nothrow_move_assignable<Scalar>::value) {
-    Base::operator=(std::move(other));
+    this->m_storage = std::move(other.m_storage);
     return *this;
   }
 
@@ -390,9 +389,12 @@ class Matrix : public PlainObjectBase<Matrix<Scalar_, Rows_, Cols_, Options_, Ma
   EIGEN_DEVICE_FUNC constexpr Matrix(const Matrix&) = default;
 
   /** \brief Copy constructor for generic expressions.
+   * For coefficient-wise dense expressions, implicit conversion requires compatible scalar types.
+   * Use \c .cast<NewScalar>() to convert between scalar types.
    * \sa MatrixBase::operator=(const EigenBase<OtherDerived>&)
    */
-  template <typename OtherDerived>
+  template <typename OtherDerived,
+            std::enable_if_t<internal::is_valid_dense_conversion<Scalar, OtherDerived>::value, int> = 0>
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Matrix(const EigenBase<OtherDerived>& other)
       : Base(other.derived()) {}
 

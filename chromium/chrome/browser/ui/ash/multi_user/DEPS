@@ -9,24 +9,27 @@ include_rules = [
   "+chrome/browser/ash/profiles",
   "+chrome/browser/ash/settings",
   "+chrome/browser/profiles",
-  "+chrome/browser/signin",
   "+chrome/browser/ui/ash/new_window",
   "+chrome/browser/ui/ash/session",
   "+chrome/browser/ui/ash/shelf",
-  "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
   "+chrome/browser/ui/browser_window/public/global_browser_collection.h",
   "+chrome/browser/ui/dialogs/browser_dialogs.h",
   "+chrome/grit",
 ]
 
 specific_include_rules = {
+  ".*(unittest|browsertest)\\.cc": [
+    "+chrome/browser/signin/identity_manager_factory.h",
+    "+chrome/browser/signin/identity_test_environment_profile_adaptor.h",
+  ],
   "multi_profile_support\\.cc": [
     "+components/app_restore/full_restore_utils.h",
   ],
   ".*_unittest\\.cc": [
     "+chrome/browser/ash/browser_delegate/browser_controller_impl.h",
-    "+chrome/browser/ui/browser.h",
+    "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
     "+chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h",
+    "+chrome/browser/ui/browser_window/public/create_browser_window.h",
     "+chrome/test",
   ],
 }

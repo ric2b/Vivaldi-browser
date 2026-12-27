@@ -26,7 +26,9 @@ include_rules = [
   "+chrome/browser/ash/scanning",
   "+chrome/browser/ash/shimless_rma",
   "+chrome/browser/ash/system_web_apps/apps",
+  "+chrome/browser/browser_process.h",
   "+chrome/browser/feedback",
+  "+chrome/browser/global_features.h",
   "+chrome/browser/ui/ash/holding_space",
   "+chrome/browser/ui/select_file_policy/chrome_select_file_policy.h",
   "+chrome/browser/ui/webui/about/about_ui.h",
@@ -54,7 +56,6 @@ include_rules = [
   "+chrome/browser/ui/webui/ash/lock_screen_reauth",
   "+chrome/browser/ui/webui/ash/login",
   "+chrome/browser/ui/webui/ash/mako",
-  "+chrome/browser/ui/webui/ash/manage_mirrorsync",
   "+chrome/browser/ui/webui/ash/multidevice_internals",
   "+chrome/browser/ui/webui/ash/multidevice_setup",
   "+chrome/browser/ui/webui/ash/network_ui",
@@ -73,3 +74,9 @@ include_rules = [
   "+chrome/browser/ui/webui/nearby_internals",
   "+chrome/browser/ui/webui/nearby_share",
 ]
+
+specific_include_rules = {
+  "ash_web_ui_config_manager_unittest\\.cc": [
+    "+chrome/test/base/testing_browser_process.h",
+  ],
+}

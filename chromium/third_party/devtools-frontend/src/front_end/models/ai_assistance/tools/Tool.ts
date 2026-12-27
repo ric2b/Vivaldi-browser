@@ -5,19 +5,67 @@
 import type * as Host from '../../../core/host/host.js';
 import type * as SDK from '../../../core/sdk/sdk.js';
 import type * as LHModel from '../../lighthouse/lighthouse.js';
-import type {ConversationContext, FunctionCallHandlerResult, FunctionHandlerOptions} from '../agents/AiAgent.js';
+import type * as Trace from '../../trace/trace.js';
+import type {AiWidget, ConversationContext, FunctionHandlerOptions} from '../agents/AiAgent.js';
 import type {executeJsCode} from '../agents/ExecuteJavascript.js';
 import type {ChangeManager} from '../ChangeManager.js';
+import type {PerformanceTraceContext} from '../contexts/PerformanceTraceContext.js';
 
 /**
- * Base capability for all tool contexts, providing access to the conversation context.
+ * Result indicating an error occurred during tool execution.
  */
-export interface BaseToolCapability {
-  /**
-   * The active context for the current conversation step, if any.
-   */
-  conversationContext: ConversationContext<unknown>|null;
+export interface ToolErrorResult {
+  error: string;
 }
+
+/**
+ * Result indicating user approval is required before running the tool.
+ */
+export interface ToolApprovalResult {
+  requiresApproval: true;
+  description: string|null;
+}
+
+/**
+ * Result produced by a DataTool (`DataTool`). Contains a structured data payload (`result`)
+ * returned to answer the AI query without altering the conversation's active focus target.
+ * May optionally include UI widgets to render in the panel.
+ */
+export interface ToolDataResult<DataType> {
+  result: DataType;
+  widgets?: AiWidget[];
+}
+
+/**
+ * Result produced by a ContextTool (`ContextTool`). Switches or introduces a new active focal entity
+ * (`context`) into the conversation session (e.g., attaching a performance trace or selecting a DOM node)
+ * along with a human-readable `description` explaining the context switch and optional UI widgets.
+ */
+export interface ToolContextResult<ContextType = unknown> {
+  context: ConversationContext<ContextType>;
+  description: string;
+  widgets?: AiWidget[];
+}
+
+/**
+ * Union for tools that produce data output (`DataTool`).
+ */
+export type DataHandlerResult<DataType> = ToolDataResult<DataType>|ToolApprovalResult|ToolErrorResult;
+
+/**
+ * Union for tools that switch or return conversation context (`ContextTool`).
+ */
+export type ContextHandlerResult<ContextType = unknown> =
+    ToolContextResult<ContextType>|ToolApprovalResult|ToolErrorResult;
+
+/**
+ * Base capability interface for all tool contexts.
+ * This interface is intentionally empty: tools must explicitly declare any
+ * capabilities they require (e.g. `TargetCapability`, `PerformanceTraceCapability`)
+ * rather than relying on implicitly provided context.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface BaseToolCapability {}
 
 /**
  * Capability for tools that need to execute JavaScript code on the inspected page.
@@ -58,26 +106,116 @@ export interface StyleMutationCapability {
  */
 export interface TargetCapability {
   /**
-   * Returns the current SDK Target for the inspected page.
+   * Returns the primary SDK Target for the inspected page.
+   *
+   * WARNING: This method does not perform a security origin check. When a conversation
+   * is locked to an iframe or subframe origin, this still returns the primary page target
+   * so tools can resolve DOM nodes and frame hierarchies across frames.
+   *
+   * Tools that consume this target must independently validate the security origin of
+   * any resolved entities (e.g. via `node.securityOrigin()`) against `getOriginLock()`.
    */
   getTarget(): SDK.Target.Target|null;
 }
 
 /**
- * Capability for tools that need to enforce origin locking for security.
+ * Origin-locking state for AI Assistance:
+ * - `ESTABLISHED_ORIGIN`: The conversation is bound to a specific origin. Operations are
+ *   limited to this origin.
+ * - `BLOCKED_BY_NAVIGATION`: An unapproved cross-origin navigation occurred during the
+ *   active run. Origin-restricted operations are blocked and must return an error.
+ * - `UNINITIALIZED`: No origin lock has been established yet. Operations requiring a locked
+ *   origin must return an error.
+ */
+export type OriginLockState = {
+  status: 'ESTABLISHED_ORIGIN',
+  origin: SDK.SecurityOrigin.SecurityOrigin,
+}|{
+  status: 'BLOCKED_BY_NAVIGATION',
+}|{
+  status: 'UNINITIALIZED',
+};
+
+/**
+ * Capability for tools that enforce conversation origin boundaries.
  */
 export interface OriginLockCapability {
   /**
-   * Returns the origin that the current conversation is locked to, if any.
+   * Returns the current origin-locking state for the active conversation.
    */
-  getEstablishedOrigin(): string|undefined;
+  getOriginLock(): OriginLockState;
 }
 
 /**
- * Capability for tools that need to run or query Lighthouse audits.
+ * Checks whether a target origin matches the established conversation origin lock.
+ * Returns `false` if the lock is not established, either origin is opaque, or the
+ * target origin does not match the established origin.
  */
-export interface LighthouseCapability {
-  lighthouseRecording?: (overrides?: LHModel.RunTypes.RunOverrides) => Promise<LHModel.ReporterTypes.ReportJSON|null>;
+export function isOriginAllowedByLock(
+    originLock: OriginLockState,
+    targetOrigin: SDK.SecurityOrigin.SecurityOrigin|null|undefined,
+    ): boolean {
+  if (originLock.status !== 'ESTABLISHED_ORIGIN') {
+    return false;
+  }
+  if (originLock.origin.isOpaque()) {
+    return false;
+  }
+  if (!targetOrigin || targetOrigin.isOpaque()) {
+    return false;
+  }
+  return targetOrigin.isSameOriginWith(originLock.origin);
+}
+
+/**
+ * Resolves the conversation's established origin from the origin lock state.
+ * Returns an error object if origin access is blocked by navigation, the lock
+ * is uninitialized, or the established origin is opaque.
+ */
+export function resolveOriginFromLock(
+    originLock: OriginLockState,
+    ): {origin: SDK.SecurityOrigin.SecurityOrigin}|{
+  error: string,
+}
+{
+  if (originLock.status === 'BLOCKED_BY_NAVIGATION') {
+    return {error: 'Cross-origin access blocked due to navigation.'};
+  }
+  if (originLock.status === 'UNINITIALIZED') {
+    return {error: 'No origin established for this conversation.'};
+  }
+  if (originLock.origin.isOpaque()) {
+    return {error: 'No origin available or not allowed.'};
+  }
+  return {origin: originLock.origin};
+}
+
+/**
+ * Capability for tools that need to inspect an active Lighthouse report from context.
+ */
+export interface LighthouseReportCapability {
+  getLighthouseReport(): LHModel.ReporterTypes.ReportJSON|null;
+}
+
+/**
+ * Capability for tools that trigger new Lighthouse audit runs.
+ */
+export interface LighthouseRecordingCapability {
+  runLighthouse(overrides?: LHModel.RunTypes.RunOverrides): Promise<LHModel.ReporterTypes.ReportJSON|null>;
+}
+
+/**
+ * Capability for tools that need access to the active performance trace context.
+ */
+export interface PerformanceTraceCapability {
+  getPerformanceTraceContext(): PerformanceTraceContext|null;
+}
+
+/**
+ * Capability for tools that need to record performance traces.
+ */
+export interface PerformanceRecordingCapability {
+  performanceRecordAndReload?: () => Promise<Trace.TraceModel.ParsedTrace>;
 }
 
 /**
@@ -85,12 +223,18 @@ export interface LighthouseCapability {
  * Used by the agent to pass a complete context to any tool type-safely.
  */
 export type AllToolsCapabilities = BaseToolCapability&PageExecutionCapability&StyleMutationCapability&TargetCapability&
-    OriginLockCapability&LighthouseCapability;
+    OriginLockCapability&LighthouseReportCapability&LighthouseRecordingCapability&PerformanceRecordingCapability&
+    PerformanceTraceCapability&ServerLoggingCapability;
 
 /**
  * Base argument type for AI Tools.
  */
 export type ToolArgs = Record<string, unknown>;
+
+// The maximum size (in bytes) of a function execution result.
+// Approximately 16k tokens at ~4 characters per token, designed to limit
+// result sizes to prevent overloading the LLM's context window.
+export const MAX_FUNCTION_RESULT_BYTE_LENGTH: number = 16384 * 4;
 
 export const enum ToolName {
   EXECUTE_JAVASCRIPT = 'executeJavaScript',
@@ -100,51 +244,121 @@ export const enum ToolName {
   GET_LIGHTHOUSE_AUDITS = 'getLighthouseAudits',
   RESOLVE_DEVTOOLS_NODE_PATH = 'resolveDevtoolsNodePath',
   GET_ELEMENT_ACCESSIBILITY_DETAILS = 'getElementAccessibilityDetails',
+  RECORD_PERFORMANCE_TRACE = 'recordPerformanceTrace',
+  LIST_PAGE_ORIGINS = 'listPageOrigins',
+  LIST_STORAGE_KEYS = 'listStorageKeys',
+  GET_STORAGE_VALUES = 'getStorageValues',
+  LIST_COOKIES = 'listCookies',
+  GET_COOKIE_VALUES = 'getCookieValues',
+  GET_TRACE_EVENT_BY_KEY = 'getTraceEventByKey',
+  SELECT_TRACE_EVENT_BY_KEY = 'selectTraceEventByKey',
+  LIST_SOURCES = 'listSources',
+  GET_SOURCE_CONTENT = 'getSourceContent',
+  GET_TRACE_MAIN_THREAD_SUMMARY = 'getTraceMainThreadSummary',
+  GET_TRACE_NETWORK_SUMMARY = 'getTraceNetworkSummary',
+  RUN_LIGHTHOUSE = 'runLighthouse',
+  GET_DETAILED_CALL_TREE = 'getDetailedCallTree',
+  GET_TRACE_FUNCTION_CODE = 'getTraceFunctionCode',
+  GET_TRACE_RESOURCE_CONTENT = 'getTraceResourceContent',
+  GET_INSIGHT_DETAILS = 'getInsightDetails',
+  GET_STORAGE_BREAKDOWN = 'getStorageBreakdown',
 }
 
 /**
- * Non-generic metadata interface for a Tool.
- * Used for storing and retrieving tools generically without type-erasure concerns.
+ * Base metadata interface for a Tool.
+ * Provides parameter schema and display info formatting for tool argument types.
+ *
+ * @template ArgsType The expected object schema for tool arguments. Defaults to `ToolArgs`.
  */
-export interface BaseTool {
+export interface BaseTool<ArgsType extends ToolArgs = ToolArgs> {
   readonly name: ToolName;
   readonly description: string;
   /**
    * JSON schema representing the parameters this tool accepts.
    */
-  readonly parameters: Host.AidaClient.FunctionObjectParam<string|number|symbol>;
-}
-
-/**
- * Main generic interface for defining a Tool.
- * Binds the parameter schema properties and the handler implementation to a strict `Args` and `ContextType` contract.
- *
- * @template Args - The expected object type for tool arguments. Must be an object type.
- * @template ReturnType - The type of data returned by the handler function.
- * @template ContextType - The interface defining the capabilities this tool requires. Defaults to `BaseToolCapability`.
- */
-export interface Tool<Args extends ToolArgs = ToolArgs, ReturnType = unknown,
-                                   ContextType extends BaseToolCapability = BaseToolCapability> extends BaseTool {
-  readonly parameters: Host.AidaClient.FunctionObjectParam<keyof Args>;
+  readonly parameters: Host.AidaClient.FunctionObjectParam<keyof ArgsType>;
   /**
    * Converts the tool arguments into user-friendly display information.
    * This is used by the UI to show what the agent is doing (e.g., in the history/steps log).
    */
   readonly displayInfoFromArgs?: (
-      args: Args,
+      args: ArgsType,
       ) => {
     title?: string, thought?: string, action?: string, suggestions?: [string, ...string[]],
   };
+  readonly annotations?: ToolAnnotation[];
+}
+
+/**
+ * Generic tool interface for tools that process inputs and return structured data results.
+ *
+ * @template ArgsType The expected object schema for tool arguments.
+ * @template ReturnType The concrete type of data payload returned in the result.
+ * @template CapabilitiesType The capabilities interface required by this tool. Defaults to `BaseToolCapability`.
+ */
+export interface DataTool<
+    ArgsType extends ToolArgs = ToolArgs,
+    ReturnType = unknown,
+    CapabilitiesType extends BaseToolCapability = BaseToolCapability,
+    > extends BaseTool<ArgsType> {
   /**
    * The implementation function called when the AI invokes this tool.
    *
    * @param args The arguments provided by the AI model matching the tool's parameter schema.
-   * @param context The context object providing the capabilities requested by `ContextType`.
+   * @param capabilities The context object providing the capabilities requested by `CapabilitiesType`.
    * @param options Additional runtime options for the handler execution.
    */
   handler(
-      args: Args,
-      context: ContextType,
+      args: ArgsType,
+      capabilities: CapabilitiesType,
       options?: FunctionHandlerOptions,
-      ): Promise<FunctionCallHandlerResult<ReturnType>>;
+      ): Promise<DataHandlerResult<ReturnType>>;
+}
+
+/**
+ * Generic tool interface for tools that yield a new `ConversationContext` rather than plain data.
+ *
+ * @template ArgsType The expected object schema for tool arguments.
+ * @template ContextClass The concrete item type wrapped by the returned `ConversationContext`.
+ * @template CapabilitiesType The capabilities interface required by this tool. Defaults to `BaseToolCapability`.
+ */
+export interface ContextTool<
+    ArgsType extends ToolArgs = ToolArgs,
+    ContextClass = unknown,
+    CapabilitiesType extends BaseToolCapability = BaseToolCapability,
+    > extends BaseTool<ArgsType> {
+  /**
+   * The implementation function called when the AI invokes this tool.
+   *
+   * @param args The arguments provided by the AI model matching the tool's parameter schema.
+   * @param capabilities The context object providing the capabilities requested by `CapabilitiesType`.
+   * @param options Additional runtime options for the handler execution.
+   */
+  handler(
+      args: ArgsType,
+      capabilities: CapabilitiesType,
+      options?: FunctionHandlerOptions,
+      ): Promise<ContextHandlerResult<ContextClass>>;
+}
+
+/**
+ * Represents any AI Assistance tool: either a `DataTool` (returns data/widgets) or a `ContextTool` (switches active context).
+ */
+export type Tool<
+    ArgsType extends ToolArgs = ToolArgs,
+    ReturnType = unknown,
+    CapabilitiesType extends BaseToolCapability = BaseToolCapability,
+    > = DataTool<ArgsType, ReturnType, CapabilitiesType>|ContextTool<ArgsType, ReturnType, CapabilitiesType>;
+
+/**
+ * Capability provided to tools that handle sensitive user data (e.g. cookies or storage values).
+ * Calling `disableLogging()` irreversibly disables server-side logging for the remainder of
+ * the conversation session to prevent sensitive data from being logged on future turns.
+ */
+export interface ServerLoggingCapability {
+  disableLogging(): void;
+}
+
+export const enum ToolAnnotation {
+  REDACT_FROM_HISTORY = 'redact-from-history',
 }

@@ -1,0 +1,30 @@
+caption: Enable Vivaldi Feed Reader
+default: null
+desc: |-
+  Enable the Vivaldi Feed Reader, with support for Atom and RSS syndication feeds.
+
+        If 'Enabled' is set, the Vivaldi Feed Reader is enabled.
+
+        If 'Disabled' is set, the Vivaldi Feed Reader is disabled.
+
+        If the policy is left unset, the user decides whether to enable the Vivaldi Feed Reader.
+example_value: true
+features:
+  can_be_recommended: true
+  dynamic_refresh: true
+  per_profile: true
+items:
+- caption: Enable Vivaldi Feed Reader
+  value: true
+- caption: Disable Vivaldi Feed Reader
+  value: false
+- caption: Allow the user to decide
+  value: null
+owners:
+- dev@vivaldi.com
+schema:
+  type: boolean
+supported_on:
+- chrome.*:152-
+tags: []
+type: main

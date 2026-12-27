@@ -33,6 +33,7 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.omnibox.ChromeAutocompleteSchemeClassifier;
 import org.chromium.chrome.browser.omnibox.FuseboxSessionState;
 import org.chromium.chrome.browser.omnibox.LocationBarDataProvider;
+import org.chromium.chrome.browser.omnibox.LocationBarDataProvider.AppInstallState;
 import org.chromium.chrome.browser.omnibox.NewTabPageDelegate;
 import org.chromium.chrome.browser.omnibox.UrlBarData;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
@@ -49,8 +50,9 @@ import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.dom_distiller.core.DomDistillerUrlUtils;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.embedder_support.util.UrlUtilities;
-import org.chromium.components.metrics.OmniboxEventProtos.OmniboxEventProto.PageClassification;
+import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
 import org.chromium.components.omnibox.AutocompleteSchemeClassifier;
+import org.chromium.components.omnibox.OmniboxFeatures;
 import org.chromium.components.omnibox.OmniboxUrlEmphasizer;
 import org.chromium.components.omnibox.SecurityStatusIcon;
 import org.chromium.components.security_state.ConnectionMaliciousContentStatus;
@@ -65,13 +67,37 @@ import java.util.function.Supplier;
 
 // Vivaldi
 import org.chromium.build.BuildConfig;
+import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.url.Origin;
 
-import org.vivaldi.browser.adblock.AdblockManager;
-import org.vivaldi.browser.adblock.AdblockManager.BlockerModeSetting;
+import org.vivaldi.browser.adblock.AdblockServiceBridge;
+import org.vivaldi.browser.adblock.AdblockServiceFactory;
+import org.vivaldi.browser.adblock.BlockingCategory;
+import org.vivaldi.browser.adblock.CategoryGroup;
+import org.vivaldi.browser.adblock.SelectedCategory;
 import org.vivaldi.browser.common.VivaldiUrlConstants;
 import org.vivaldi.browser.omnibox.status.SearchEngineIconHandler;
 
-/** Provides a way of accessing toolbar data and state. */
+import java.util.Map;
+
+/**
+ * Primary concrete implementation of {@link LocationBarDataProvider} and {@link
+ * ToolbarDataProvider} used by Chrome browser to manage and expose toolbar and location bar state.
+ *
+ * <p><b>State Mutation:</b> While {@link LocationBarDataProvider} is strictly read-only and
+ * immutable, all mutators and state modifiers (such as {@link #setTab(Tab, Profile)}, {@link
+ * #setPrimaryColor(int)}, navigation lifecycle callbacks, and observer dispatch methods) are hosted
+ * here (or in other concrete embedders/implementations).
+ *
+ * <p><b>Native Integration:</b> Acts as the JNI bridge to native C++ ({@code
+ * LocationBarModelAndroid}) for compute-intensive operations such as URL formatting and display
+ * string computation, URL scheme emphasis ({@link OmniboxUrlEmphasizer}), security status
+ * evaluation, and page classification.
+ *
+ * <p><b>Caching & Optimization:</b> Manages LRU caching for styled spannable display text and
+ * deduplicates redundant notifications (such as short-circuiting spurious duplicate events during
+ * same-document navigations).
+ */
 @NullMarked
 public class LocationBarModel implements ToolbarDataProvider, LocationBarDataProvider {
     private static final int LRU_CACHE_SIZE = 10;
@@ -183,6 +209,8 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
     protected GURL mVisibleGurl = GURL.emptyGURL();
     protected String mFormattedFullUrl;
     protected String mUrlForDisplay;
+    private LocationBarDataProvider.@Nullable AppInstalledDelegate mAppInstalledDelegate;
+    private final Runnable mAppInstallationObserver = this::notifyAppInstallationStateChanged;
 
     // notifyUrlChanged and notifySecurityStateChanged are usually called 3 times across a same
     // document navigation. The first call is usually necessary, which updates the UrlBar to reflect
@@ -266,6 +294,8 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
             mChromeAutocompleteSchemeClassifier = null;
         }
 
+        setAppInstalledDelegate(null);
+
         if (mNativeLocationBarModelAndroid == 0) return;
         LocationBarModelJni.get().destroy(mNativeLocationBarModelAndroid);
         mNativeLocationBarModelAndroid = 0;
@@ -294,6 +324,9 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
 
         boolean isTabChanging = mTab != tab;
         Tab previousTab = mTab;
+        if (isTabChanging) {
+            resetSameDocNavFlags();
+        }
         mTab = tab;
         mProfile = profile;
         performProfileDependentInitializationIfRequired();
@@ -752,8 +785,8 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
     }
 
     @Override
-    public int getPageClassification(boolean prefetch) {
-        if (mNativeLocationBarModelAndroid == 0) return PageClassification.INVALID_SPEC_VALUE;
+    public @PageClassification int getPageClassification(boolean prefetch) {
+        if (mNativeLocationBarModelAndroid == 0) return PageClassification.INVALID_SPEC;
 
         return LocationBarModelJni.get()
                 .getPageClassification(mNativeLocationBarModelAndroid, prefetch);
@@ -854,11 +887,15 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
                     : R.drawable.omnibox_info;
         }
 
-        // Suppress neutral/info icon during page load to avoid transition jank if the toolbar
-        // refactor is enabled.
-        if (ToolbarVariationUtils.isToolbarUiRefactorEnabled(mContext)
+        // Suppress neutral/info icon during page load to avoid transition jank before
+        // SSL state is resolved for HTTP/HTTPS URLs.
+        // Non-HTTP(S) schemes (e.g. chrome://, file://) never transition to SECURE and
+        // should show their neutral icon immediately.
+        if ((ToolbarVariationUtils.isToolbarUiRefactorEnabled(mContext)
+                        || OmniboxFeatures.sSuppressStatusIconDuringHttpNavigation.isEnabled())
                 && securityLevel == ConnectionSecurityLevel.NONE
-                && isLoading()) {
+                && isLoading()
+                && UrlUtilities.isHttpOrHttps(getCurrentGurl())) {
             return Resources.ID_NULL;
         }
 
@@ -914,11 +951,11 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
             boolean isIncognito) {
         // Return regular color scheme if the website does not show warning.
         if (connectionSecurityLevel == ConnectionSecurityLevel.DANGEROUS) {
+            // Suspicious sites display a themed neutral icon (on-surface-variant) in the Omnibox
+            // rather than a danger/error red tint.
             if (getMaliciousContentStatus()
                     == ConnectionMaliciousContentStatus.WARNABLE_SUSPICIOUS_SITE) {
-                // Return Resources.ID_NULL to skip color tinting so the shield_question icon
-                // retains its internal red fill and white question mark vector colors.
-                return Resources.ID_NULL;
+                return ThemeUtils.getThemedToolbarIconTintRes(brandedColorScheme);
             }
             // Assign red color only on light or dark background including Incognito mode.
             // We will not change the security icon to red when BrandedColorScheme is
@@ -1057,6 +1094,7 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
 
         GURL getUrlOfVisibleNavigationEntry(long nativeLocationBarModelAndroid);
 
+        @PageClassification
         int getPageClassification(long nativeLocationBarModelAndroid, boolean isPrefetch);
     }
 
@@ -1076,32 +1114,50 @@ public class LocationBarModel implements ToolbarDataProvider, LocationBarDataPro
         return mToolbarPositionSupplier;
     }
 
+    public void setAppInstalledDelegate(LocationBarDataProvider.AppInstalledDelegate delegate) {
+        if (mAppInstalledDelegate != null) {
+            mAppInstalledDelegate.removeObserver(mAppInstallationObserver);
+        }
+        mAppInstalledDelegate = delegate;
+        if (mAppInstalledDelegate != null) {
+            mAppInstalledDelegate.addObserver(mAppInstallationObserver);
+        }
+    }
+
+    public void notifyAppInstallationStateChanged() {
+        for (LocationBarDataProvider.Observer observer : mLocationBarDataObservers) {
+            observer.onAppInstallationStateChanged();
+        }
+    }
+
+    @Override
+    public @AppInstallState int getAppInstallState() {
+        return mAppInstalledDelegate != null
+                ? mAppInstalledDelegate.getAppInstallState(getTab())
+                : AppInstallState.NOT_INSTALLED;
+    }
+
     // Vivaldi - Returns the appropriate Shield icon to replace the page info icon in the url bar
     public int getTrackerBlockerIcon() {
-        if (!AdblockManager.getInstance().isLoaded())
+        if (mTab == null) return R.drawable.tracker_shield_url_no_blocking;
+        AdblockServiceBridge adBlockBridge =
+                AdblockServiceFactory.getForProfile(mTab.getProfile());
+
+        if (adBlockBridge == null || !adBlockBridge.isLoaded())
             return R.drawable.tracker_shield_url_no_blocking;
 
-        boolean isBlockingTrackers = !AdblockManager.getInstance().isExemptOfFiltering(
-                AdblockManager.GroupRule.TRACKING_RULES, mFormattedFullUrl);
-        boolean isBlockingAds = !AdblockManager.getInstance().isExemptOfFiltering(
-                AdblockManager.GroupRule.ADBLOCKING_RULES, mFormattedFullUrl);
+        Origin origin = Origin.create(mTab.getUrl());
+        Map<@CategoryGroup Integer, SelectedCategory> originExceptionMap =
+                adBlockBridge.getBlockingCategoriesForOrigin(origin);
+        SelectedCategory selectedCategory = originExceptionMap.get(CategoryGroup.AD_BLOCKING);
+        @BlockingCategory
+        Integer pageBlockingCategory =
+                selectedCategory == null ? null : selectedCategory.getBlockingCategory();
 
-        int blockerMode = BlockerModeSetting.NO_BLOCKING;
-        if (isBlockingTrackers) {
-            if (isBlockingAds)
-                blockerMode = BlockerModeSetting.BLOCK_TRACKERS_AND_ADS;
-            else
-                blockerMode = BlockerModeSetting.BLOCK_TRACKERS;
-        }
-
-        switch (blockerMode) {
-            case BlockerModeSetting.BLOCK_TRACKERS:
-                return R.drawable.shield_block_trackers_24dp;
-            case BlockerModeSetting.BLOCK_TRACKERS_AND_ADS:
-                return R.drawable.shield_block_ads_24dp;
-            default:
-                return R.drawable.shield_no_blocking_24dp;
-        }
+        if (pageBlockingCategory == null) {
+            return R.drawable.shield_no_blocking_24dp;
+        } else
+            return R.drawable.shield_block_ads_24dp;
     }
     // End Vivaldi
 }

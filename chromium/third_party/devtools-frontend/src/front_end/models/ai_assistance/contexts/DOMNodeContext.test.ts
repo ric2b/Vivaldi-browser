@@ -6,11 +6,12 @@ import {assert} from 'chai';
 import sinon from 'sinon';
 
 import * as SDK from '../../../core/sdk/sdk.js';
-import {describeWithEnvironment} from '../../../testing/EnvironmentHelpers.js';
+import {setupLocaleHooks} from '../../../testing/LocaleHelpers.js';
 import {SnapshotTester} from '../../../testing/SnapshotTester.js';
 import * as AiAssistance from '../ai_assistance.js';
 
-describeWithEnvironment('DOMNodeContext', function() {
+describe('DOMNodeContext', function() {
+  setupLocaleHooks();
   const snapshotTester = new SnapshotTester(this, import.meta);
 
   let element: sinon.SinonStubbedInstance<SDK.DOMModel.DOMNode>;
@@ -77,10 +78,10 @@ describeWithEnvironment('DOMNodeContext', function() {
       sinon.createStubInstance(SDK.DOMModel.DOMNode),
       sinon.createStubInstance(SDK.DOMModel.DOMNode),
     ];
-    childNodes[0].nodeType.returns(Node.ELEMENT_NODE);
+    childNodes[0].nodeType.returns(1);
     childNodes[0].simpleSelector.returns('span.child1');
-    childNodes[1].nodeType.returns(Node.TEXT_NODE);
-    childNodes[2].nodeType.returns(Node.ELEMENT_NODE);
+    childNodes[1].nodeType.returns(3);
+    childNodes[2].nodeType.returns(1);
     childNodes[2].simpleSelector.returns('span.child2');
 
     element.simpleSelector.returns('div#parentElement');
@@ -97,9 +98,9 @@ describeWithEnvironment('DOMNodeContext', function() {
 
   it('describes an element with siblings and a parent', async function() {
     const nextSibling = sinon.createStubInstance(SDK.DOMModel.DOMNode);
-    nextSibling.nodeType.returns(Node.ELEMENT_NODE);
+    nextSibling.nodeType.returns(1);
     const previousSibling = sinon.createStubInstance(SDK.DOMModel.DOMNode);
-    previousSibling.nodeType.returns(Node.TEXT_NODE);
+    previousSibling.nodeType.returns(3);
 
     const parentNode = sinon.createStubInstance(SDK.DOMModel.DOMNode);
     parentNode.simpleSelector.returns('div#grandparentElement');
@@ -107,9 +108,9 @@ describeWithEnvironment('DOMNodeContext', function() {
       sinon.createStubInstance(SDK.DOMModel.DOMNode),
       sinon.createStubInstance(SDK.DOMModel.DOMNode),
     ];
-    parentChildNodes[0].nodeType.returns(Node.ELEMENT_NODE);
+    parentChildNodes[0].nodeType.returns(1);
     parentChildNodes[0].simpleSelector.returns('span.sibling1');
-    parentChildNodes[1].nodeType.returns(Node.TEXT_NODE);
+    parentChildNodes[1].nodeType.returns(3);
     parentNode.getChildNodesPromise.resolves(parentChildNodes);
 
     element.simpleSelector.returns('div#parentElement');
@@ -122,5 +123,34 @@ describeWithEnvironment('DOMNodeContext', function() {
     const result = await nodeContext.describe();
 
     snapshotTester.assert(this, result);
+  });
+
+  describe('getOrigin', () => {
+    it('returns the security origin reported by the node', () => {
+      const origin = SDK.SecurityOrigin.SecurityOrigin.create('https://example.com');
+      element.securityOrigin.returns(origin);
+
+      const nodeContext = new AiAssistance.DOMNodeContext.DOMNodeContext(element);
+      assert.strictEqual(nodeContext.getOrigin(), origin);
+    });
+
+    it('returns the opaque origin reported by the node rather than minting a new one', () => {
+      const origin = SDK.SecurityOrigin.SecurityOrigin.createUniqueOpaque();
+      element.securityOrigin.returns(origin);
+
+      const nodeContext = new AiAssistance.DOMNodeContext.DOMNodeContext(element);
+      assert.strictEqual(nodeContext.getOrigin(), origin);
+    });
+
+    it('returns a stable opaque origin when the node has no security origin', () => {
+      element.securityOrigin.returns(null);
+
+      const nodeContext = new AiAssistance.DOMNodeContext.DOMNodeContext(element);
+      const origin1 = nodeContext.getOrigin();
+      const origin2 = nodeContext.getOrigin();
+
+      assert.isTrue(origin1.isOpaque());
+      assert.isTrue(origin1.isSameOriginWith(origin2));
+    });
   });
 });

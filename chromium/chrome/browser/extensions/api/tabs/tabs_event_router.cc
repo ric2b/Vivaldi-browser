@@ -16,6 +16,8 @@
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/common/extensions/api/tabs.h"
 #include "components/favicon/content/content_favicon_driver.h"
+#include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "content/public/browser/favicon_status.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -24,20 +26,34 @@
 #include "third_party/blink/public/common/page/page_zoom.h"
 
 // Vivaldi
+#include "build/build_config.h"
 #include "app/vivaldi_apptools.h"
 #include "browser/tab_strip_sanitizer.h"
 #include "browser/ui/vivaldi_tab_helpers.h"
+// Vivaldi VAB-12623: vivaldi_browser_finder.h pulls in the desktop-only
+// chrome/browser/ui/browser.h. The Browser* it returns is used only by the
+// desktop multi-window workspace move below, which is guarded out on Android.
+#if !BUILDFLAG(IS_ANDROID)
 #include "browser/vivaldi_browser_finder.h"
+#endif
+// Vivaldi VAB-12623: The web_applications headers are desktop-only and pull in
+// generated protos not built here. Their only use is Android-guarded below.
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/web_applications/web_app_command_scheduler.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
+#endif
 #include "components/ext_data/tab_ext_data.h"
 #include "components/extensions/vivaldi_panel_utils.h"
 #include "components/tabs/tab_helpers.h"
 #include "extensions/api/web_view_private/parent_tab_user_data.h"
 #include "extensions/vivaldi_associated_tabs.h"
 #include "extensions/vivaldi_browser_component_wrapper.h"
+// Vivaldi VAB-12623: vivaldi_ui_utils.h pulls in desktop-only browser.h. Its
+// only use here is MoveTabToWindow in the Android-guarded workspace block.
+#if !BUILDFLAG(IS_ANDROID)
 #include "ui/vivaldi_ui_utils.h"
+#endif
 
 using vivaldi::SuggestFiltering;
 
@@ -165,9 +181,15 @@ void TabsEventRouter::TabEntry::NavigationEntryCommitted(
   Profile* profile =
       Profile::FromBrowserContext(web_contents()->GetBrowserContext());
   auto ignoreLinkRouting = web_contents()->GetIgnoreLinkRouting();
+  // Vivaldi VAB-12623: WebAppTabHelper is not linked into this target on
+  // Android; workspace link routing is desktop-only.
+#if !BUILDFLAG(IS_ANDROID)
   web_app::WebAppTabHelper* tab_helper =
       web_app::WebAppTabHelper::FromWebContents(web_contents());
   bool is_in_pwa = tab_helper && tab_helper->is_in_app_window();
+#else
+  bool is_in_pwa = false;
+#endif
 
   if (::vivaldi::IsVivaldiRunning() &&
     ::vivaldi::IsWorkspacesEnabled(web_contents()) &&
@@ -234,8 +256,13 @@ void TabsEventRouter::TabEntry::NavigationEntryCommitted(
 
     if (target_workspace_id > -1) {
       // Check if workspace is in another window and move the tab if needed.
-      Browser *current_browser = ::vivaldi::FindBrowserWithTab(web_contents());
-      Browser* target_browser =
+      // Vivaldi VAB-12623: the cross-window move relies on the desktop-only
+      // Browser / TabStripModel, absent on Android. The workspace-id update
+      // below is cross-platform and still runs.
+#if !BUILDFLAG(IS_ANDROID)
+      BrowserWindowInterface* current_browser =
+          ::vivaldi::FindBrowserWithTab(web_contents());
+      BrowserWindowInterface* target_browser =
           VivaldiBrowserComponentWrapper::GetInstance()->GetWorkspaceBrowser(
               target_workspace_id);
 
@@ -256,6 +283,7 @@ void TabsEventRouter::TabEntry::NavigationEntryCommitted(
           NOTREACHED();
         }
       }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
       // Set the workspace ID and notify that it's been updated.
 
@@ -267,7 +295,10 @@ void TabsEventRouter::TabEntry::NavigationEntryCommitted(
           // NOTE(ondrej@vivaldi.com): VB-126370
           ext->Ungroup();
           changed_property_names.insert("vivExtData");
+          // Vivaldi VAB-12623: desktop tab-strip sanitizer; N/A on Android.
+#if !BUILDFLAG(IS_ANDROID)
           ::vivaldi::SanitizeAllTabs();
+#endif
         }
       }
     }
@@ -492,7 +523,11 @@ void TabsEventRouter::DispatchTabRemovedEvent(
                 EventRouter::UserGestureState::kUnknown,
                 SuggestFiltering(&web_contents)); // Vivaldi
 
-  UnregisterForTabNotifications(web_contents, /*expect_registered=*/true);
+  // Vivaldi VAB-12623: on Android a tab frozen (no WebContents) when added
+  // skipped registration; if it later gains a WebContents and is closed, don't
+  // assert it was registered.
+  UnregisterForTabNotifications(
+      web_contents, /*expect_registered=*/GetTabEntry(web_contents) != nullptr);
 }
 
 void TabsEventRouter::DispatchTabDetachedEvent(
@@ -543,7 +578,10 @@ void TabsEventRouter::UpdateTabIndices(TabListInterface& tab_list) {
   std::vector<tabs::TabInterface*> tabs = tab_list.GetAllTabs();
   for (size_t i = 0; i < tabs.size(); ++i) {
     content::WebContents* web_contents = tabs[i]->GetContents();
-    CHECK(web_contents);
+    // Vivaldi VAB-12623: on Android, frozen/restored tabs may lack WebContents.
+    if (!web_contents) {
+      continue;
+    }
     TabEntry* tab_entry = GetTabEntry(*web_contents);
     if (!tab_entry) {
       // We're not yet tracking this tab; this can happen when this is called
@@ -559,7 +597,10 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
                                  tabs::TabInterface* tab,
                                  int index) {
   content::WebContents* contents = tab->GetContents();
-  CHECK(contents);
+  // Vivaldi VAB-12623: on Android, frozen/restored tabs may lack WebContents.
+  if (!contents) {
+    return;
+  }
 
   // Adding a new tab can affect the indices of all existing tabs in the tab
   // list. Update them.
@@ -579,7 +620,10 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
                     base::Value(ExtensionTabUtil::GetWindowIdOfTab(contents)));
     object_args.Set(kNewPositionKey, base::Value(index));
 
+    // Vivaldi VAB-12623: defined in the desktop-only extensions group.
+#if !BUILDFLAG(IS_ANDROID)
     ::vivaldi::AddVivaldiTabItemsToEvent(contents, object_args);
+#endif
 
     args.Append(std::move(object_args));
 
@@ -617,7 +661,10 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
 void TabsEventRouter::OnActiveTabChanged(TabListInterface& tab_list,
                                          tabs::TabInterface* tab) {
   content::WebContents* tab_contents = tab->GetContents();
-  CHECK(tab_contents);
+  // Vivaldi VAB-12623: on Android, frozen/restored tabs may lack WebContents.
+  if (!tab_contents) {
+    return;
+  }
 
   base::ListValue args;
   int tab_id = ExtensionTabUtil::GetTabId(tab_contents);
@@ -656,7 +703,10 @@ void TabsEventRouter::OnTabRemoved(TabListInterface& tab_list,
                                    tabs::TabInterface* tab,
                                    TabRemovedReason removed_reason) {
   content::WebContents* web_contents = tab->GetContents();
-  CHECK(web_contents);
+  // Vivaldi VAB-12623: on Android, frozen/restored tabs may lack WebContents.
+  if (!web_contents) {
+    return;
+  }
 
   // Removing a tab can affect the indices of all existing tabs in the tab
   // list. Update them.
@@ -682,7 +732,10 @@ void TabsEventRouter::OnTabMoved(TabListInterface& tab_list,
                                  int to_index) {
   CHECK(tab);
   content::WebContents* web_contents = tab->GetContents();
-  CHECK(web_contents);
+  // Vivaldi VAB-12623: on Android, frozen/restored tabs may lack WebContents.
+  if (!web_contents) {
+    return;
+  }
 
   // Moving tab can affect the indices of all existing tabs in the tab list
   // (not just the one being moved). Update them.
@@ -721,7 +774,10 @@ void TabsEventRouter::OnHighlightedTabsChanged(
 
   for (tabs::TabInterface* tab : highlighted_tabs) {
     content::WebContents* web_contents = tab->GetContents();
-    CHECK(web_contents);
+    // Vivaldi VAB-12623: on Android, frozen/restored tabs may lack WebContents.
+    if (!web_contents) {
+      continue;
+    }
 
     // All the tabs should be in the same window, so just grab the window ID and
     // browser context from the first.

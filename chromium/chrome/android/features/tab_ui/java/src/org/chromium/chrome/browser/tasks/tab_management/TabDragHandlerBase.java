@@ -4,7 +4,6 @@
 
 package org.chromium.chrome.browser.tasks.tab_management;
 
-import static org.chromium.build.NullUtil.assertNonNull;
 import static org.chromium.chrome.browser.tabwindow.TabWindowManager.INVALID_WINDOW_ID;
 
 import android.app.Activity;
@@ -40,12 +39,14 @@ import org.chromium.chrome.browser.tabmodel.TabGroupMetadata;
 import org.chromium.chrome.browser.tabmodel.TabGroupMetadataExtractor;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.tabmodel.TabModelSelectorTabModelObserver;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 import org.chromium.ui.base.MimeTypeUtils;
 import org.chromium.ui.dragdrop.DragAndDropDelegate;
 import org.chromium.ui.dragdrop.DragDropGlobalState;
 import org.chromium.ui.dragdrop.DragDropMetricUtils;
 import org.chromium.ui.dragdrop.DragDropMetricUtils.DragDropResult;
+import org.chromium.ui.dragdrop.DropDataAndroid;
 
 import java.util.Collections;
 import java.util.List;
@@ -66,6 +67,7 @@ public abstract class TabDragHandlerBase
     protected final DragAndDropDelegate mDragAndDropDelegate;
     private @Nullable TabModelSelector mTabModelSelector;
     private @Nullable MonotonicObservableSupplier<TabModel> mCurrentTabModelSupplier;
+    private @Nullable TabModelSelectorTabModelObserver mTabModelSelectorTabModelObserver;
     protected @Nullable View mDragSourceView;
 
     /**
@@ -89,8 +91,22 @@ public abstract class TabDragHandlerBase
 
     /** Sets @{@link TabModelSelector} to retrieve model info. */
     public void setTabModelSelector(TabModelSelector tabModelSelector) {
+        assert mTabModelSelector == null;
         mTabModelSelector = tabModelSelector;
         mCurrentTabModelSupplier = mTabModelSelector.getCurrentTabModelSupplier();
+        mTabModelSelectorTabModelObserver =
+                new TabModelSelectorTabModelObserver(mTabModelSelector) {
+                    @Override
+                    public void willCloseTab(Tab tab, boolean didCloseAlone) {
+                        onTabsClosed(Collections.singletonList(tab));
+                    }
+
+                    @Override
+                    public void willCloseTabs(
+                            List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
+                        onTabsClosed(tabs);
+                    }
+                };
     }
 
     /** Whether a view drag and drop has started. */
@@ -100,7 +116,10 @@ public abstract class TabDragHandlerBase
 
     @Override
     public void destroy() {
-        // Not implemented.
+        if (mTabModelSelectorTabModelObserver != null) {
+            mTabModelSelectorTabModelObserver.destroy();
+            mTabModelSelectorTabModelObserver = null;
+        }
     }
 
     protected Activity getActivity() {
@@ -214,7 +233,8 @@ public abstract class TabDragHandlerBase
                 && getDragDropGlobalState(null) != null;
     }
 
-    protected boolean isDragSource() {
+    /** Returns whether this handler instance initiated the active drag operation. */
+    public boolean isDragSource() {
         // If this handler instance did not initiate the drag, it is not the drag source.
         if (mDragSourceView == null) return false;
 
@@ -224,30 +244,47 @@ public abstract class TabDragHandlerBase
         return globalState.isDragSourceInstance(mMultiInstanceManager.getCurrentInstanceId());
     }
 
-    protected boolean isDraggedItemIncognito() {
+    /** Returns whether the active drag operation was initiated by this Chrome window instance. */
+    public boolean isDragSourceInstance() {
         DragDropGlobalState globalState = getDragDropGlobalState(null);
-        assert globalState != null;
+        if (globalState == null) return false;
+        return globalState.isDragSourceInstance(mMultiInstanceManager.getCurrentInstanceId());
+    }
 
-        ChromeDropDataAndroid dropData = (ChromeDropDataAndroid) globalState.getData();
-        assert dropData != null;
+    /** Returns whether the item currently being dragged is incognito branded. */
+    public boolean isDraggedItemIncognito() {
+        DragDropGlobalState globalState = getDragDropGlobalState(null);
+        if (globalState == null) return false;
 
-        return dropData.isIncognito();
+        if (globalState.getData() instanceof ChromeDropDataAndroid dropData) {
+            return dropData.isIncognito();
+        }
+        return false;
     }
 
     protected boolean isTabGroupDrop() {
         DragDropGlobalState globalState = getDragDropGlobalState(/* dragEvent= */ null);
-        assertNonNull(globalState);
+        if (globalState == null) return false;
         return ChromeDragDropUtils.getTabGroupMetadataFromGlobalState(globalState) != null;
     }
 
     protected boolean isMultiTabDrop() {
         DragDropGlobalState globalState = getDragDropGlobalState(/* dragEvent= */ null);
-        assertNonNull(globalState);
+        if (globalState == null) return false;
         return ChromeDragDropUtils.getTabsFromGlobalState(globalState) != null;
     }
 
-    protected boolean doesBelongToCurrentModel(boolean draggedIncognito) {
-        return getTabModelSelector().getCurrentModel().isIncognitoBranded() == draggedIncognito;
+    /**
+     * Returns whether the incognito state of a dragged item matches the current tab model.
+     *
+     * @param draggedIncognito True if the dragged item is incognito, false otherwise.
+     * @return True if the dragged item belongs to the active {@link TabModel}, false otherwise.
+     */
+    public boolean doesBelongToCurrentModel(boolean draggedIncognito) {
+        if (mTabModelSelector == null) return false;
+        TabModel currentModel = mTabModelSelector.getCurrentModel();
+        if (currentModel == null) return false;
+        return currentModel.isIncognitoBranded() == draggedIncognito;
     }
 
     protected ChromeDropDataAndroid prepareTabDropData(Tab tab) {
@@ -329,6 +366,7 @@ public abstract class TabDragHandlerBase
         if (!res) {
             // The drag failed to start reset the token.
             clearDragDropGlobalState();
+            mDragSourceView = null;
         } else {
             // The drag succeed we can begin the drag.
             setTabDraggingState(dropData, true);
@@ -345,8 +383,9 @@ public abstract class TabDragHandlerBase
     protected void finishDrag(boolean dropHandled) {
         // Get the drag source Chrome instance id before it is cleared as it may be closed.
         @Nullable DragDropGlobalState dragDropGlobalState = getDragDropGlobalState(null);
-        if (dragDropGlobalState != null && dragDropGlobalState.getData() != null) {
-            setTabDraggingState((ChromeDropDataAndroid) dragDropGlobalState.getData(), false);
+        if (dragDropGlobalState != null
+                && dragDropGlobalState.getData() instanceof ChromeDropDataAndroid chromeDropData) {
+            setTabDraggingState(chromeDropData, false);
         }
         int sourceInstanceId =
                 dragDropGlobalState != null
@@ -393,8 +432,14 @@ public abstract class TabDragHandlerBase
         }
     }
 
+    /**
+     * Retrieves the {@link DragDropGlobalState} for the active drag session.
+     *
+     * @param dragEvent The current {@link DragEvent}, or null to look up via the stored drag token.
+     * @return The active {@link DragDropGlobalState}, or null if no drag state exists.
+     */
     @Nullable
-    protected static DragDropGlobalState getDragDropGlobalState(@Nullable DragEvent dragEvent) {
+    public static DragDropGlobalState getDragDropGlobalState(@Nullable DragEvent dragEvent) {
         if (dragEvent != null) {
             return DragDropGlobalState.getState(dragEvent);
         }
@@ -442,21 +487,49 @@ public abstract class TabDragHandlerBase
         ResettersForTesting.register(() -> sDragToken = null);
     }
 
-    private void setTabDraggingState(ChromeDropDataAndroid dropData, boolean isDragging) {
-        final List<Tab> tabs;
+    private static @Nullable List<Tab> getDraggedTabs(ChromeDropDataAndroid dropData) {
         if (dropData instanceof ChromeTabDropDataAndroid tabDropData) {
-            tabs = Collections.singletonList(tabDropData.tab);
+            return Collections.singletonList(tabDropData.tab);
         } else if (dropData instanceof ChromeMultiTabDropDataAndroid tabsDropData) {
-            tabs = tabsDropData.tabs;
+            return tabsDropData.tabs;
         } else if (dropData instanceof ChromeTabGroupDropDataAndroid groupDropData) {
-            tabs = groupDropData.tabs;
-        } else {
-            assert false : "Unsupported drop data type: " + dropData.getClass().getName();
-            return;
+            return groupDropData.tabs;
         }
 
-        if (tabs != null) {
-            for (Tab tab : tabs) {
+        assert false : "Unsupported drop data type: " + dropData.getClass().getName();
+        return null;
+    }
+
+    private void onTabsClosed(List<Tab> closedTabs) {
+        // No-op if not currently dragging.
+        DragDropGlobalState globalState = getDragDropGlobalState(/* dragEvent= */ null);
+        if (globalState == null) return;
+
+        // Check drop data type.
+        DropDataAndroid dropData = globalState.getData();
+        if (!(dropData instanceof ChromeDropDataAndroid)) return;
+
+        // Find dragged tabs.
+        List<Tab> draggedTabs = getDraggedTabs((ChromeDropDataAndroid) dropData);
+        if (draggedTabs == null || draggedTabs.isEmpty()) return;
+
+        // If closing a dragged tab, cancel the current drag.
+        for (Tab closedTab : closedTabs) {
+            for (Tab draggedTab : draggedTabs) {
+                if (closedTab.getId() == draggedTab.getId()) {
+                    cancelDrag();
+                    return;
+                }
+            }
+        }
+    }
+
+    private void setTabDraggingState(ChromeDropDataAndroid dropData, boolean isDragging) {
+        final List<Tab> tabs = getDraggedTabs(dropData);
+        if (tabs == null) return;
+
+        for (Tab tab : tabs) {
+            if (tab != null && tab.getUserDataHost() != null && !tab.isDestroyed()) {
                 TabDragStateData.getOrCreateForTab(tab).setIsDragging(isDragging);
             }
         }

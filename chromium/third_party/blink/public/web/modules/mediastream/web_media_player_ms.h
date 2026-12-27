@@ -16,8 +16,8 @@
 #include "base/threading/thread_checker.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "media/gfx/paint_canvas_video_renderer.h"
 #include "media/mojo/mojom/media_types.mojom-shared.h"
-#include "media/renderers/paint_canvas_video_renderer.h"
 #include "media/video/gpu_video_accelerator_factories.h"
 #include "third_party/blink/public/platform/media/web_media_player_delegate.h"
 #include "third_party/blink/public/platform/modules/mediastream/web_media_stream.h"
@@ -321,6 +321,11 @@ class BLINK_MODULES_EXPORT WebMediaPlayerMS
   bool pending_rvfc_request_ = false;
 
   bool paused_;
+
+  // A MediaStream has a wall-clock timeline which advances while its media
+  // element is playing, even when no new media frames are received.
+  base::TimeDelta elapsed_playback_time_;
+  base::TimeTicks playback_started_at_;
 
   std::unique_ptr<media::MediaLog> media_log_;
 

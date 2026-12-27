@@ -7,9 +7,14 @@
 #import "base/test/scoped_feature_list.h"
 #import "components/autofill/core/browser/data_manager/test_personal_data_manager.h"
 #import "components/autofill/core/browser/filling/filling_product.h"
-#import "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#import "components/autofill/core/browser/test_utils/autofill_test_util.h"
+#import "components/autofill/core/common/autofill_debug_features.h"
+#import "components/autofill/core/common/autofill_features.h"
+#import "components/autofill/ios/browser/autofill_driver_ios.h"
+#import "components/autofill/ios/browser/autofill_java_script_feature.h"
 #import "components/autofill/ios/browser/form_suggestion.h"
 #import "components/autofill/ios/browser/form_suggestion_provider.h"
+#import "components/autofill/ios/browser/test_autofill_client_ios.h"
 #import "components/autofill/ios/common/javascript_feature_util.h"
 #import "components/autofill/ios/form_util/form_activity_params.h"
 #import "components/autofill/ios/form_util/test_form_activity_tab_helper.h"
@@ -22,7 +27,9 @@
 #import "ios/chrome/browser/autofill/model/bottom_sheet/autofill_bottom_sheet_tab_helper.h"
 #import "ios/chrome/browser/autofill/model/features.h"
 #import "ios/chrome/browser/autofill/model/form_input_suggestions_provider.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_prefs.h"
 #import "ios/chrome/browser/passwords/model/password_tab_helper.h"
+#import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/test/fake_web_state_list_delegate.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
@@ -38,22 +45,19 @@
 #import "third_party/ocmock/gtest_support.h"
 #import "ui/base/device_form_factor.h"
 
+using autofill::FieldGlobalId;
+using autofill::FieldRendererId;
 using autofill::FormActivityParams;
 
 namespace {
 
-// A period for unit tests to fast forward time to observe the result of
-// optional updates. This is used to wait out cooldowns and delays. The 10ms
-// buffer is added to create a slighly longer time delta.
-const base::TimeDelta kDelayForAcceptingOptionalUpdates =
-    kOptionalUpdateCooldownPeriod + base::Milliseconds(10);
-
-FormActivityParams CreateFormActivityParams(const std::string field_type) {
+FormActivityParams CreateFormActivityParams(
+    FormActivityParams::FieldType field_type) {
   FormActivityParams params;
   params.form_name = "form";
   params.field_identifier = "field_id";
   params.field_type = field_type;
-  params.type = "type";
+  params.type = FormActivityParams::ActivityType::kFocus;
   params.value = "value";
   params.input_missing = false;
   return params;
@@ -76,6 +80,8 @@ FormSuggestion* CreateFormSuggestion(NSString* value) {
                   payload:autofill::Suggestion::Payload()
            requiresReauth:NO];
 }
+
+NSString* const kTestSuggestionValue = @"value";
 
 }  // namespace
 
@@ -278,7 +284,7 @@ TEST_F(FormInputAccessoryMediatorTest, PickerReset) {
   }
 
   FormActivityParams params =
-      CreateFormActivityParams(/*field_type=*/"select-one");
+      CreateFormActivityParams(FormActivityParams::FieldType::kSelectOne);
 
   OCMExpect([handler_ resetFormInputView]);
   test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
@@ -297,7 +303,7 @@ TEST_F(FormInputAccessoryMediatorTest, PickerDoesNotReset) {
   }
 
   FormActivityParams params =
-      CreateFormActivityParams(/*field_type=*/"select-one");
+      CreateFormActivityParams(FormActivityParams::FieldType::kSelectOne);
 
   OCMExpect([consumer_ showNavigationButtons]);
   test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
@@ -307,7 +313,8 @@ TEST_F(FormInputAccessoryMediatorTest, PickerDoesNotReset) {
 
 // Tests consumer and handler are not reset when a field is text.
 TEST_F(FormInputAccessoryMediatorTest, TextDoesNotReset) {
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
 
   [[handler_ reject] resetFormInputView];
   test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
@@ -323,7 +330,8 @@ TEST_F(FormInputAccessoryMediatorTest,
 
   OCMExpect([handler_ resetFormInputView]);
   test_form_activity_tab_helper_.FormActivityRegistered(
-      main_frame_.get(), CreateFormActivityParams(/*field_type=*/"text"));
+      main_frame_.get(),
+      CreateFormActivityParams(FormActivityParams::FieldType::kText));
 
   EXPECT_FALSE(received_suggestions_.count);
 }
@@ -336,7 +344,8 @@ TEST_F(FormInputAccessoryMediatorTest, FormActivityShouldBeIgnoredWhenNotHtml) {
 
   OCMExpect([handler_ resetFormInputView]);
   test_form_activity_tab_helper_.FormActivityRegistered(
-      main_frame_.get(), CreateFormActivityParams(/*field_type=*/"text"));
+      main_frame_.get(),
+      CreateFormActivityParams(FormActivityParams::FieldType::kText));
 
   EXPECT_FALSE(received_suggestions_.count);
 }
@@ -345,7 +354,8 @@ TEST_F(FormInputAccessoryMediatorTest, FormActivityShouldBeIgnoredWhenNotHtml) {
 TEST_F(FormInputAccessoryMediatorTest,
        NavigationShouldRestoreKeyboardAccessoryView) {
   CaptureAccessorySuggestions();
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   SetUpProviderWithSuggestions(params, @[ CreateFormSuggestion(@"foo") ]);
 
   test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
@@ -364,7 +374,8 @@ TEST_F(FormInputAccessoryMediatorTest,
 TEST_F(FormInputAccessoryMediatorTest,
        SameDocumentNavigationShouldNotResetKeyboardAccessorySuggestions) {
   CaptureAccessorySuggestions();
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   SetUpProviderWithSuggestions(params, @[ CreateFormSuggestion(@"foo") ]);
 
   test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
@@ -386,8 +397,9 @@ TEST_F(FormInputAccessoryMediatorTest, FormActivityBlurShouldBeIgnored) {
   provider_ = OCMProtocolMock(@protocol(FormInputSuggestionsProvider));
   [mediator_ injectProvider:provider_];
 
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
-  params.type = "blur";
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
+  params.type = FormActivityParams::ActivityType::kBlur;
   [[handler_ reject] resetFormInputView];
   [[provider_ reject] retrieveSuggestionsForForm:params
                                         webState:static_cast<web::WebState*>(
@@ -408,7 +420,8 @@ TEST_F(FormInputAccessoryMediatorTest, ShowSuggestions_NotStateless) {
   id providerMock = OCMProtocolMock(@protocol(FormInputSuggestionsProvider));
   [mediator_ injectProvider:providerMock];
 
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
 
   __block FormSuggestionsReadyCompletion suggestionsQueryCompletion;
 
@@ -460,7 +473,8 @@ TEST_F(FormInputAccessoryMediatorTest, ShowSuggestions) {
   [testSuggestionProvider
       setMainFillingProduct:autofill::FillingProduct::kAutocomplete];
 
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
 
   __block FormSuggestionsReadyCompletion suggestionsQueryCompletion;
 
@@ -507,7 +521,8 @@ TEST_F(FormInputAccessoryMediatorTest, AutofillSuggestionIPH) {
   [testSuggestionProvider
       setType:SuggestionProviderType::SuggestionProviderTypeAutofill];
 
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   FormSuggestion* suggestion = CreateFormSuggestion(@"foo");
   suggestion.featureForIPH =
       SuggestionFeatureForIPH::kAutofillExternalAccountProfile;
@@ -528,7 +543,8 @@ TEST_F(FormInputAccessoryMediatorTest, AutofillSuggestionIPH) {
 // Tests that only the suggestions from the latest query in concurrent queries
 // are updated and shown.
 TEST_F(FormInputAccessoryMediatorTest, ShowSuggestions_WithConcurrentQueries) {
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   NSMutableArray<FormSuggestionsReadyCompletion>* suggestionsCompletionsQueue =
       SetUpProviderWithPendingSuggestionQueries(params);
 
@@ -582,7 +598,8 @@ TEST_F(FormInputAccessoryMediatorTest, ShowSuggestions_WithConcurrentQueries) {
 TEST_F(FormInputAccessoryMediatorTest,
        ShowEmptySuggestions_WithConcurrentQueries) {
   CaptureAccessorySuggestions();
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   NSMutableArray<FormSuggestionsReadyCompletion>* suggestionsCompletionsQueue =
       SetUpProviderWithPendingSuggestionQueries(params);
 
@@ -612,7 +629,8 @@ TEST_F(FormInputAccessoryMediatorTest, DidSelectSuggestion_NoReauth) {
 
   // Make a credit card suggestion that wraps all the information needed by
   // Stateless.
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   TestFormSuggestionProvider* testSuggestionProvider =
       [[TestFormSuggestionProvider alloc] init];
   [testSuggestionProvider
@@ -648,7 +666,8 @@ TEST_F(FormInputAccessoryMediatorTest, DidSelectSuggestion_AfterDisconnect) {
       OCMProtocolMock(@protocol(FormInputSuggestionsProvider));
   [mediator_ injectCurrentProvider:formInputSuggestionProviderMock];
 
-  FormActivityParams params = CreateFormActivityParams(/*field_type=*/"text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   TestFormSuggestionProvider* testSuggestionProvider =
       [[TestFormSuggestionProvider alloc] init];
   [testSuggestionProvider
@@ -700,13 +719,9 @@ TEST_F(FormInputAccessoryMediatorTest, DidSelectSuggestion_AfterDisconnect) {
 #endif
 TEST_F(FormInputAccessoryMediatorTest,
        MAYBE_keyboardWillShowRefresh_NotThrottledOrSuppressed) {
-  base::test::ScopedFeatureList scoped_featurelist;
-  scoped_featurelist.InitWithFeatures(
-      /*enabled_features=*/{},
-      /*disabled_features=*/{kSuppressKeyboardWillShowSuggestionRefresh,
-                             kAutofillThrottleOptionalSuggestionRefresh});
 
-  FormActivityParams params = CreateFormActivityParams("text");
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
   test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
                                                         params);
 
@@ -723,135 +738,6 @@ TEST_F(FormInputAccessoryMediatorTest,
 
   PostKeyboardWillShowNotifications(3);
   EXPECT_EQ(count, 3);
-}
-
-// Tests that suggestion refreshes triggered by keyboardWillShow are throttled
-// when only kAutofillThrottleOptionalSuggestionRefresh is enabled.
-// TODO(crbug.com/477866475): Flaky on device.
-#if TARGET_OS_SIMULATOR
-#define MAYBE_keyboardWillShowRefresh_Throttled \
-  keyboardWillShowRefresh_Throttled
-#else
-#define MAYBE_keyboardWillShowRefresh_Throttled \
-  DISABLED_keyboardWillShowRefresh_Throttled
-#endif
-TEST_F(FormInputAccessoryMediatorTest,
-       MAYBE_keyboardWillShowRefresh_Throttled) {
-  base::test::ScopedFeatureList scoped_featurelist;
-  scoped_featurelist.InitWithFeatures(
-      /*enabled_features=*/{kAutofillThrottleOptionalSuggestionRefresh},
-      /*disabled_features=*/{kSuppressKeyboardWillShowSuggestionRefresh});
-
-  FormActivityParams params = CreateFormActivityParams("text");
-  test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
-                                                        params);
-  task_environment_.FastForwardBy(kDelayForAcceptingOptionalUpdates);
-
-  FormInputAccessoryMediator* mock_mediator_ = OCMPartialMock(mediator_);
-  __block int count = 0;
-  OCMStub([mock_mediator_
-              retrieveSuggestionsForForm:params
-                                webState:static_cast<web::WebState*>(
-                                             [OCMArg anyPointer])])
-      .ignoringNonObjectArgs()
-      .andDo(^(NSInvocation*) {
-        count++;
-      });
-
-  PostKeyboardWillShowNotifications(3);
-  // Update isn't immediately triggered -- delayed.
-  EXPECT_EQ(count, 0);
-
-  task_environment_.FastForwardBy(kOptionalUpdateDelay +
-                                  base::Milliseconds(10));
-  // Update is triggered once -- throttled.
-  EXPECT_EQ(count, 1);
-}
-
-// Tests that suggestion refreshes triggered by keyboardWillShow restarts the
-// delay when throttled.
-// TODO(crbug.com/477866475): Flaky on device.
-#if TARGET_OS_SIMULATOR
-#define MAYBE_keyboardWillShowRefresh_Throttled_RollingOver \
-  keyboardWillShowRefresh_Throttled_RollingOver
-#else
-#define MAYBE_keyboardWillShowRefresh_Throttled_RollingOver \
-  DISABLED_keyboardWillShowRefresh_Throttled_RollingOver
-#endif
-TEST_F(FormInputAccessoryMediatorTest,
-       MAYBE_keyboardWillShowRefresh_Throttled_RollingOver) {
-  base::test::ScopedFeatureList scoped_featurelist;
-  scoped_featurelist.InitWithFeatures(
-      /*enabled_features=*/{kAutofillThrottleOptionalSuggestionRefresh},
-      /*disabled_features=*/{kSuppressKeyboardWillShowSuggestionRefresh});
-
-  FormActivityParams params = CreateFormActivityParams("text");
-  test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
-                                                        params);
-  task_environment_.FastForwardBy(kDelayForAcceptingOptionalUpdates);
-
-  FormInputAccessoryMediator* mock_mediator_ = OCMPartialMock(mediator_);
-  __block int count = 0;
-  OCMStub([mock_mediator_
-              retrieveSuggestionsForForm:params
-                                webState:static_cast<web::WebState*>(
-                                             [OCMArg anyPointer])])
-      .ignoringNonObjectArgs()
-      .andDo(^(NSInvocation*) {
-        count++;
-      });
-
-  const base::TimeDelta halfDelay =
-      kOptionalUpdateDelay / 2 + base::Milliseconds(10);
-
-  // keyboardWillShow notification should not trigger a refresh immediately.
-  PostKeyboardWillShowNotifications(1);
-  EXPECT_EQ(count, 0);
-
-  // After half of the delay, no refreshes should be triggered.
-  task_environment_.FastForwardBy(halfDelay);
-  EXPECT_EQ(count, 0);
-
-  // A new notification restarts the delay. So, no refreshes should be triggered
-  // after the delay since the first event.
-  PostKeyboardWillShowNotifications(1);
-  task_environment_.FastForwardBy(halfDelay);
-  EXPECT_EQ(count, 0);
-
-  // After another half delay, the refresh should now be triggered.
-  task_environment_.FastForwardBy(halfDelay);
-  EXPECT_EQ(count, 1);
-}
-
-// Tests that suggestion refreshes triggered by keyboardWillShow are suppressed
-// when kSuppressKeyboardWillShowSuggestionRefresh is enabled.
-TEST_F(FormInputAccessoryMediatorTest, keyboardWillShowRefresh_Suppressed) {
-  base::test::ScopedFeatureList scoped_featurelist;
-  scoped_featurelist.InitWithFeatures(
-      /*enabled_features=*/{kSuppressKeyboardWillShowSuggestionRefresh},
-      /*disabled_features=*/{kAutofillThrottleOptionalSuggestionRefresh});
-
-  FormActivityParams params = CreateFormActivityParams("text");
-  test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
-                                                        params);
-  task_environment_.FastForwardBy(kDelayForAcceptingOptionalUpdates);
-
-  FormInputAccessoryMediator* mock_mediator_ = OCMPartialMock(mediator_);
-  __block int count = 0;
-  OCMStub([mock_mediator_
-              retrieveSuggestionsForForm:params
-                                webState:static_cast<web::WebState*>(
-                                             [OCMArg anyPointer])])
-      .ignoringNonObjectArgs()
-      .andDo(^(NSInvocation*) {
-        count++;
-      });
-
-  PostKeyboardWillShowNotifications(3);
-  EXPECT_EQ(count, 0);
-
-  task_environment_.FastForwardBy(kDelayForAcceptingOptionalUpdates);
-  EXPECT_EQ(count, 0);
 }
 
 // Tests that shouldShowRPId returns YES if and only if the suggestion RP ID
@@ -967,4 +853,180 @@ TEST_F(FormInputAccessoryMediatorTest, OpenAddressEditTriggered) {
   [mediator_ openEditForSuggestion:suggestion];
 
   EXPECT_OCMOCK_VERIFY(handler_);
+}
+
+// Tests that `updateWithNewWebState:` updates `atMemoryButtonHidden` on the
+// consumer.
+TEST_F(FormInputAccessoryMediatorTest,
+       UpdateWithNewWebStateSetsAtMemoryButtonHidden) {
+  OCMExpect([consumer_ setAtMemoryButtonHidden:YES]);
+
+  [mediator_ updateWithNewWebState:nullptr];
+
+  EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
+// Tests that `updateWithNewWebState:` does not hide `atMemoryButtonHidden` when
+// AutofillAtMemory and SkipEligibility are enabled and user consented to
+// Gemini.
+TEST_F(FormInputAccessoryMediatorTest,
+       UpdateWithNewWebStateAtMemoryButtonNotHidden) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {autofill::features::kAutofillAtMemory,
+       autofill::features::debug::kAtMemorySkipEnablementChecks},
+      {});
+
+  autofill::TestAutofillClientIOS autofill_client(
+      web_state_list_.GetActiveWebState(), nil);
+  autofill_client.GetPrefs()->registry()->RegisterBooleanPref(
+      prefs::kIOSBwgConsent, false);
+  gemini::UpdateUserConsentPrefs(true, autofill_client.GetPrefs());
+
+  OCMExpect([consumer_ setAtMemoryButtonHidden:NO]);
+
+  [mediator_ updateWithNewWebState:web_state_list_.GetActiveWebState()];
+
+  EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
+// Tests that lastFocusedFieldGlobalId returns nullopt when no field is focused.
+TEST_F(FormInputAccessoryMediatorTest,
+       LastFocusedFieldGlobalIdEmptyWhenNoFieldFocused) {
+  EXPECT_EQ(mediator_.lastFocusedFieldGlobalId, std::nullopt);
+}
+
+// Tests that lastFocusedFieldGlobalId returns a valid FieldGlobalId when a
+// field is focused on an HTTPS frame.
+TEST_F(FormInputAccessoryMediatorTest,
+       LastFocusedFieldGlobalIdValidOnHttpsFrame) {
+  autofill::TestAutofillClientIOS autofill_client(
+      web_state_list_.GetActiveWebState(), nil);
+
+  auto* fake_frames_manager = static_cast<web::FakeWebFramesManager*>(
+      autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
+          web_state_list_.GetActiveWebState()));
+  auto https_frame =
+      web::FakeWebFrame::CreateMainWebFrame(GURL("https://example.com"));
+  std::string frame_id = https_frame->GetFrameId();
+  web::WebFrame* frame_ptr = https_frame.get();
+  fake_frames_manager->AddWebFrame(std::move(https_frame));
+
+  autofill::AutofillDriverIOS* driver =
+      autofill::AutofillDriverIOS::FromWebStateAndWebFrame(
+          web_state_list_.GetActiveWebState(), frame_ptr);
+  ASSERT_TRUE(driver);
+
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
+  params.frame_id = frame_id;
+  params.field_renderer_id = autofill::FieldRendererId(123);
+
+  test_form_activity_tab_helper_.FormActivityRegistered(frame_ptr, params);
+
+  FieldGlobalId expected_field_id(driver->GetFrameToken(),
+                                  autofill::FieldRendererId(123));
+  EXPECT_EQ(mediator_.lastFocusedFieldGlobalId, expected_field_id);
+}
+
+// Tests that lastFocusedFieldGlobalId returns nullopt on a non-cryptographic
+// HTTP frame.
+TEST_F(FormInputAccessoryMediatorTest,
+       LastFocusedFieldGlobalIdEmptyOnHttpFrame) {
+  autofill::TestAutofillClientIOS autofill_client(
+      web_state_list_.GetActiveWebState(), nil);
+
+  auto* fake_frames_manager = static_cast<web::FakeWebFramesManager*>(
+      autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
+          web_state_list_.GetActiveWebState()));
+  auto http_frame =
+      web::FakeWebFrame::CreateMainWebFrame(GURL("http://example.com"));
+  std::string frame_id = http_frame->GetFrameId();
+  web::WebFrame* frame_ptr = http_frame.get();
+  fake_frames_manager->AddWebFrame(std::move(http_frame));
+
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
+  params.frame_id = frame_id;
+  params.field_renderer_id = autofill::FieldRendererId(123);
+
+  test_form_activity_tab_helper_.FormActivityRegistered(frame_ptr, params);
+
+  EXPECT_EQ(mediator_.lastFocusedFieldGlobalId, std::nullopt);
+}
+
+// Tests that lastFocusedFieldGlobalId returns nullopt after disconnecting the
+// mediator.
+TEST_F(FormInputAccessoryMediatorTest,
+       LastFocusedFieldGlobalIdResetOnDisconnect) {
+  autofill::TestAutofillClientIOS autofill_client(
+      web_state_list_.GetActiveWebState(), nil);
+
+  auto* fake_frames_manager = static_cast<web::FakeWebFramesManager*>(
+      autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
+          web_state_list_.GetActiveWebState()));
+  auto https_frame =
+      web::FakeWebFrame::CreateMainWebFrame(GURL("https://example.com"));
+  std::string frame_id = https_frame->GetFrameId();
+  web::WebFrame* frame_ptr = https_frame.get();
+  fake_frames_manager->AddWebFrame(std::move(https_frame));
+
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
+  params.frame_id = frame_id;
+  params.field_renderer_id = autofill::FieldRendererId(123);
+
+  test_form_activity_tab_helper_.FormActivityRegistered(frame_ptr, params);
+  EXPECT_NE(mediator_.lastFocusedFieldGlobalId, std::nullopt);
+
+  [mediator_ disconnect];
+
+  EXPECT_EQ(mediator_.lastFocusedFieldGlobalId, std::nullopt);
+}
+
+// Test that `setSuggestionsEnabled:YES` with
+// `kThrottleFormInputAccessorySuggestionRefresh` enabled refreshes suggestions
+// when suggestions have not yet been shown (even though `suggestionsEnabled` is
+// `YES` by default), and throttles redundant refreshes once suggestions have
+// been shown.
+TEST_F(FormInputAccessoryMediatorTest,
+       SetSuggestionsEnabledThrottlesOnlyAfterSuggestionsShown) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kThrottleFormInputAccessorySuggestionRefresh);
+
+  CaptureAccessorySuggestions();
+  FormActivityParams params =
+      CreateFormActivityParams(FormActivityParams::FieldType::kText);
+  NSMutableArray<FormSuggestionsReadyCompletion>* suggestions_completions =
+      SetUpProviderWithPendingSuggestionQueries(params);
+
+  // Register a form activity so `_hasLastSeenParams` is set, and return empty
+  // suggestions initially so `_suggestionsHaveBeenShown` remains `NO`.
+  test_form_activity_tab_helper_.FormActivityRegistered(main_frame_.get(),
+                                                        params);
+  ASSERT_EQ(suggestions_completions.count, 1ul);
+  suggestions_completions[0](@[], provider_);
+  EXPECT_EQ(received_suggestions_.count, 0u);
+
+  // Even though `suggestionsEnabled` is `YES` by default, calling
+  // `setSuggestionsEnabled:YES` must refresh suggestions because no
+  // suggestions have been shown yet.
+  [mediator_ setSuggestionsEnabled:YES];
+  ASSERT_EQ(suggestions_completions.count, 2ul);
+
+  // Deliver non-empty suggestions so `_suggestionsHaveBeenShown` becomes `YES`.
+  NSArray<FormSuggestion*>* suggestions =
+      @[ CreateFormSuggestion(kTestSuggestionValue) ];
+  suggestions_completions[1](suggestions, provider_);
+  EXPECT_EQ(received_suggestions_.count, 1u);
+
+  // Calling `setSuggestionsEnabled:YES` again while `suggestionsEnabled` is
+  // already `YES` and suggestions have been shown should now be throttled.
+  [mediator_ setSuggestionsEnabled:YES];
+  EXPECT_EQ(suggestions_completions.count, 2ul);
+
+  // Disabling and re-enabling suggestions should still trigger a refresh.
+  [mediator_ setSuggestionsEnabled:NO];
+  [mediator_ setSuggestionsEnabled:YES];
+  EXPECT_EQ(suggestions_completions.count, 3ul);
 }

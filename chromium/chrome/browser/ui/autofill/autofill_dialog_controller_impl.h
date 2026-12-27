@@ -9,6 +9,9 @@
 #include <string>
 
 #include "base/memory/raw_ref.h"
+#include "base/time/time.h"
+#include "base/timer/elapsed_timer.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/ui/autofill/autofill_dialog_controller.h"
 #include "chrome/browser/ui/autofill/autofill_dialog_view.h"
 #include "content/public/browser/web_contents.h"
@@ -28,16 +31,19 @@ class AutofillDialogControllerImpl : public AutofillDialogController {
   // AutofillDialogController:
   void Show(const std::u16string& title,
             const std::u16string& description,
-            const std::u16string& button_text,
+            const std::u16string& positive_button_text,
+            const std::u16string& negative_button_text,
             base::OnceClosure on_positive_button_clicked_callback) override;
-  void ShowLoadingDialog(const std::u16string& title) override;
+  void ShowLoadingDialog(const std::u16string& title,
+                         base::TimeDelta min_time) override;
   void Dismiss() override;
 
   void OnPositiveButtonClicked() override;
   void OnDismissed() override;
   std::u16string GetTitleText() const override;
   std::u16string GetDescriptionText() const override;
-  std::u16string GetButtonText() const override;
+  std::u16string GetNegativeButtonText() const override;
+  std::u16string GetPositiveButtonText() const override;
   content::WebContents& GetWebContents() const override;
 
   // Method for tests to inject a mock or test view.
@@ -46,7 +52,7 @@ class AutofillDialogControllerImpl : public AutofillDialogController {
   void SetViewFactoryForTest(FactoryCallback view_factory_for_test) {
     view_factory_for_test_ = std::move(view_factory_for_test);
   }
-  bool HasDialogViewForTest() const { return !!autofill_dialog_view_; }
+  bool HasDialogViewForTest() const { return autofill_dialog_view_ != nullptr; }
   void DismissForTest() { Dismiss(); }
 
  private:
@@ -56,7 +62,12 @@ class AutofillDialogControllerImpl : public AutofillDialogController {
 
   std::u16string title_;
   std::u16string description_;
-  std::u16string button_text_;
+  std::u16string negative_button_text_;
+  std::u16string positive_button_text_;
+
+  base::OneShotTimer dismiss_timer_;
+  base::ElapsedTimer dialog_show_time_;
+  base::TimeDelta min_show_time_;
 
   // Callback to run after the dialog positive button is clicked.
   base::OnceClosure on_positive_button_clicked_callback_;

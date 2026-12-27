@@ -772,5 +772,4 @@ void SyncedNoteTracker::CheckAllNodesTracked(
   }
 #endif  // DCHECK_IS_ON()
 }
-
 }  // namespace sync_notes

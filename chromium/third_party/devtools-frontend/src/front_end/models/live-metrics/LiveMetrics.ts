@@ -14,6 +14,13 @@ import * as CrUXManager from '../crux-manager/crux-manager.js';
 
 import * as Spec from './web-vitals-injected/spec/spec.js';
 
+export const timelineEnableSoftNavigationsSettingDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+  name: 'timeline-enable-soft-navigations',
+  type: Common.Settings.SettingType.BOOLEAN,
+  storageType: Common.Settings.SettingStorageType.SYNCED,
+  defaultValue: true,
+};
+
 const UIStrings = {
   /**
    * @description Warning text indicating that the Largest Contentful Paint (LCP) performance metric was affected by the user changing the simulated device.
@@ -22,7 +29,7 @@ const UIStrings = {
   /**
    * @description Warning text indicating that the Largest Contentful Paint (LCP) performance metric was affected by the page loading in the background.
    */
-  lcpVisibilityWarning: 'LCP may be inflated because the page started loading in the background.',
+  lcpVisibilityWarning: 'LCP may be inflated because the page started loading in the background',
 } as const;
 
 const str_ = i18n.i18n.registerUIStrings('models/live-metrics/LiveMetrics.ts', UIStrings);
@@ -35,8 +42,7 @@ class InjectedScript {
   static async get(): Promise<string> {
     if (!this.#injectedScript) {
       const url = new URL('./web-vitals-injected/web-vitals-injected.generated.js', import.meta.url);
-      const result = await fetch(url);
-      this.#injectedScript = await result.text();
+      this.#injectedScript = await Platform.HostRuntime.HOST_RUNTIME.loadTextFile(url);
     }
     return this.#injectedScript;
   }
@@ -61,18 +67,19 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
   #mutex = new Common.Mutex.Mutex();
   readonly #targetManager: SDK.TargetManager.TargetManager;
   readonly #deviceModeModel: EmulationModel.DeviceModeModel.DeviceModeModel|null;
+  readonly #settings: Common.Settings.Settings;
 
-  constructor(targetManager: SDK.TargetManager.TargetManager,
+  constructor(targetManager: SDK.TargetManager.TargetManager, settings: Common.Settings.Settings,
               deviceModeModel: EmulationModel.DeviceModeModel.DeviceModeModel|null) {
     super();
     this.#targetManager = targetManager;
+    this.#settings = settings;
     this.#deviceModeModel = deviceModeModel;
     this.#targetManager.observeTargets(this, {scoped: true});
     this.#targetManager.addModelListener(SDK.ResourceTreeModel.ResourceTreeModel,
                                          SDK.ResourceTreeModel.Events.PrimaryPageChanged, this.#onPrimaryPageChanged,
                                          this);
-    Common.Settings.Settings.instance()
-        .moduleSetting('timeline-enable-soft-navigations')
+    this.#settings.resolve(timelineEnableSoftNavigationsSettingDescriptor)
         .addChangeListener(this.#onSettingChanged, this);
   }
 
@@ -104,7 +111,8 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
     if (!Root.DevToolsContext.globalInstance().has(LiveMetrics) || forceNew) {
       Root.DevToolsContext.globalInstance().set(
           LiveMetrics,
-          new LiveMetrics(SDK.TargetManager.TargetManager.instance(),
+          // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+          new LiveMetrics(SDK.TargetManager.TargetManager.instance(), Common.Settings.Settings.instance(),
                           EmulationModel.DeviceModeModel.DeviceModeModel.tryInstance()));
     }
 
@@ -149,6 +157,19 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
       return false;
     }
 
+    // Validate duration at runtime to prevent code injection via interpolation.
+    const duration = Number(interaction.duration);
+    if (!Number.isFinite(duration)) {
+      return false;
+    }
+
+    // JSON.stringify escapes quotes. We concatenate safeInteractionType (which is
+    // wrapped in double quotes) instead of interpolating it directly inside the
+    // single-quoted template below. This avoids syntax errors if the value contains
+    // single quotes (e.g. "pointer'"), which would otherwise terminate the
+    // single-quoted template string.
+    const safeInteractionType = JSON.stringify(interaction.interactionType ?? 'unknown');
+
     const scriptsTable = [];
     for (const loaf of interaction.longAnimationFrameTimings) {
       for (const script of loaf.scripts) {
@@ -179,8 +200,8 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
           '';
       await this.#target.runtimeAgent().invoke_evaluate({
         expression: `
-          console.group('[DevTools] Long animation frames for ${interaction.duration}ms ${
-            interaction.interactionType} interaction');
+          console.group('[DevTools] Long animation frames for ${duration}ms ' + ${
+            safeInteractionType} + ' interaction');
           console.log('Scripts${scriptLimitText}:');
           console.table(${JSON.stringify(scriptsTable)});
           console.log('Intersecting long animation frame events${loafLimitText}:', ${
@@ -206,6 +227,12 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
    */
   async #resolveNodeRef(index: number, executionContextId: Protocol.Runtime.ExecutionContextId):
       Promise<SDK.DOMModel.DOMNode|null> {
+    // Validate index at runtime because the payload comes from an untrusted binding
+    // and could contain malicious strings if type casted.
+    if (!Number.isInteger(index)) {
+      return null;
+    }
+
     if (!this.#target) {
       return null;
     }
@@ -343,12 +370,18 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
           // Use our own "interactionId" rather than the Chrome/web-vitals
           // provided one, so we can group events with same start time
           // (e.g. `pointerup` and `click` are one interaction log entry)
-          interactionId: `interaction-${webVitalsEvent.entryGroupId}-${webVitalsEvent.startTime}`,
+          interactionId: webVitalsEvent.entryGroupId !== undefined && webVitalsEvent.startTime !== undefined ?
+              `interaction-${webVitalsEvent.entryGroupId}-${webVitalsEvent.startTime}` :
+              undefined,
         };
         this.#inpValue = inpEvent;
         break;
       }
       case 'InteractionEntry': {
+        if (webVitalsEvent.entryGroupId === undefined || webVitalsEvent.startTime === undefined) {
+          break;
+        }
+
         const groupInteractions =
             Platform.MapUtilities.getWithDefault(this.#interactionsByGroupId, webVitalsEvent.entryGroupId, () => []);
 
@@ -381,7 +414,7 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
         // We can get multiple instances of the first input interaction since web-vitals.js installs
         // an extra listener for events of type `first-input`. This is a simple way to de-dupe those
         // events without adding complexity to the injected code.
-        if (!interaction.eventNames.includes(webVitalsEvent.eventName)) {
+        if (webVitalsEvent.eventName && !interaction.eventNames.includes(webVitalsEvent.eventName)) {
           interaction.eventNames.push(webVitalsEvent.eventName);
         }
 
@@ -412,7 +445,9 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
         this.#clearMetrics();
         this.#navigationType = webVitalsEvent.navigationType;
         if (webVitalsEvent.url) {
+          // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
           CrUXManager.CrUXManager.instance().setMainDocumentURL(webVitalsEvent.url);
+          // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
           void CrUXManager.CrUXManager.instance().refresh();
         }
         break;
@@ -445,7 +480,10 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
 
     const resourceTreeModel = this.#target.model(SDK.ResourceTreeModel.ResourceTreeModel);
     const primaryFrameId = resourceTreeModel?.mainFrame?.id;
-    return Boolean(primaryFrameId && executionContext.frameId === primaryFrameId);
+    // Ensure the context belongs to our isolated world and is not the default
+    // page context, to prevent the page from spoofing events.
+    return Boolean(primaryFrameId && executionContext.frameId === primaryFrameId &&
+                   executionContext.name === LIVE_METRICS_WORLD_NAME && !executionContext.isDefault);
   }
 
   async #onBindingCalled(event: {data: Protocol.Runtime.BindingCalledEvent}): Promise<void> {
@@ -546,8 +584,7 @@ export class LiveMetrics extends Common.ObjectWrapper.ObjectWrapper<EventTypes> 
       });
     }
 
-    const softNavsSettingValue =
-        Common.Settings.Settings.instance().moduleSetting('timeline-enable-soft-navigations').get();
+    const softNavsSettingValue = this.#settings.resolve(timelineEnableSoftNavigationsSettingDescriptor).get();
     const source = `window.devToolsReportSoftNavs = ${softNavsSettingValue};\n` + await InjectedScript.get();
 
     // Inject the script
@@ -688,7 +725,7 @@ export interface LcpValue extends MetricValue {
 
 export interface InpValue extends MetricValue {
   subparts: Spec.InpSubparts;
-  interactionId: InteractionId;
+  interactionId?: InteractionId;
 }
 
 export interface ClsValue extends MetricValue {

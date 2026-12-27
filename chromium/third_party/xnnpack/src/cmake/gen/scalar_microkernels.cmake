@@ -16,6 +16,12 @@ SET(PROD_SCALAR_MICROKERNEL_SRCS
   src/bf16-rminmax/gen/bf16-rmax-scalar-u2-acc2.c
   src/bf16-rminmax/gen/bf16-rmin-scalar-u2-acc2.c
   src/bf16-rminmax/gen/bf16-rminmax-scalar-u2-acc2.c
+  src/bf16-vunary/gen/bf16-vunary-scalar.c
+  src/f16-avgpool/gen/f16-f32acc-avgpool-9p-minmax-scalar-u1.c
+  src/f16-dwconv/gen/f16-f32acc-dwconv-3p1c-minmax-scalar-acc2.c
+  src/f16-dwconv/gen/f16-f32acc-dwconv-4p1c-minmax-scalar-acc2.c
+  src/f16-dwconv/gen/f16-f32acc-dwconv-9p1c-minmax-scalar-acc2.c
+  src/f16-dwconv/gen/f16-f32acc-dwconv-25p2c-minmax-scalar-acc2.c
   src/f16-f32-vcvt/gen/f16-f32-vcvt-scalar-u4.c
   src/f16-qs8-vcvt/gen/f16-qs8-vcvt-scalar-imagic-u4.c
   src/f16-qu8-vcvt/gen/f16-qu8-vcvt-scalar-imagic-u4.c
@@ -25,11 +31,13 @@ SET(PROD_SCALAR_MICROKERNEL_SRCS
   src/f16-rminmax/gen/f16-rmin-scalar-u2-acc2.c
   src/f16-rminmax/gen/f16-rminmax-scalar-u2-acc2.c
   src/f16-vapproxgelu/gen/f16-f32acc-vapproxgelu-scalar-rational-6-4-div.c
-  src/f16-vcos/gen/f16-vcos-scalar-rational-3-2-div.c
+  src/f16-vbinary/gen/f16-vadd-scalar-u1.c
+  src/f16-vbinary/gen/f16-vaddc-scalar-u1.c
+  src/f16-vcos/gen/f16-f32acc-vcos-scalar-poly-3.c
   src/f16-vexp/gen/f16-f32acc-vexp-scalar-poly-3.c
   src/f16-vgelu/gen/f16-vgelu-scalar-rational-6-4-div.c
   src/f16-vlog/gen/f16-f32acc-vlog-scalar-rational-1-3-div.c
-  src/f16-vsin/gen/f16-vsin-scalar-rational-3-2-div.c
+  src/f16-vsin/gen/f16-f32acc-vsin-scalar-poly-3.c
   src/f16-vsqrt/gen/f16-vsqrt-scalar-sqrt.c
   src/f16-vtanh/gen/f16-f32acc-vtanh-scalar-rational-5-4-div.c
   src/f32-argmaxpool/f32-argmaxpool-9p8x-scalar-c1.c
@@ -249,7 +257,6 @@ SET(PROD_SCALAR_MICROKERNEL_SRCS
   src/x16-packw/gen/x16-packw-x8-gemm-gio-scalar.c
   src/x16-packw/gen/x16-packw-x16-gemm-gio-scalar.c
   src/x16-packw/gen/x16-packw-x32-gemm-gio-scalar.c
-  src/x16-packw/gen/x16-packw-x32-gemm-goi-scalar-int-u4.c
   src/x16-transposec/gen/x16-transposec-2x4-scalar-int.c
   src/x16-x32-packw/gen/x16-x32-packw-x32c2-gemm-gio-scalar.c
   src/x16-x32-packw/gen/x16-x32-packw-x32c2-gemm-goi-scalar.c
@@ -294,6 +301,10 @@ SET(NON_PROD_SCALAR_MICROKERNEL_SRCS
   src/bf16-rminmax/gen/bf16-rminmax-scalar-u3-acc3.c
   src/bf16-rminmax/gen/bf16-rminmax-scalar-u4-acc2.c
   src/bf16-rminmax/gen/bf16-rminmax-scalar-u4-acc4.c
+  src/f16-dwconv/gen/f16-dwconv-3p1c-minmax-scalar-acc2.c
+  src/f16-dwconv/gen/f16-dwconv-4p1c-minmax-scalar-acc2.c
+  src/f16-dwconv/gen/f16-dwconv-9p1c-minmax-scalar-acc2.c
+  src/f16-dwconv/gen/f16-dwconv-25p2c-minmax-scalar-acc2.c
   src/f16-f32-vcvt/gen/f16-f32-vcvt-scalar-u1.c
   src/f16-f32-vcvt/gen/f16-f32-vcvt-scalar-u2.c
   src/f16-f32-vcvt/gen/f16-f32-vcvt-scalar-u3.c
@@ -320,8 +331,12 @@ SET(NON_PROD_SCALAR_MICROKERNEL_SRCS
   src/f16-rminmax/gen/f16-rminmax-scalar-u4-acc2.c
   src/f16-rminmax/gen/f16-rminmax-scalar-u4-acc4.c
   src/f16-vapproxgelu/gen/f16-vapproxgelu-scalar-rational-6-4-div.c
+  src/f16-vcos/gen/f16-vcos-scalar-poly-3.c
+  src/f16-vcos/gen/f16-vcos-scalar-rational-3-2-div.c
   src/f16-vexp/gen/f16-vexp-scalar-poly-3.c
   src/f16-vlog/gen/f16-vlog-scalar-rational-1-3-div.c
+  src/f16-vsin/gen/f16-vsin-scalar-poly-3.c
+  src/f16-vsin/gen/f16-vsin-scalar-rational-3-2-div.c
   src/f16-vtanh/gen/f16-vtanh-scalar-rational-5-4-div.c
   src/f32-bf16-vcvt/gen/f32-bf16-vcvt-scalar-u1.c
   src/f32-bf16-vcvt/gen/f32-bf16-vcvt-scalar-u3.c
@@ -895,6 +910,7 @@ SET(NON_PROD_SCALAR_MICROKERNEL_SRCS
   src/x16-packw/gen/x16-packw-x4-gemm-gio-scalar.c
   src/x16-packw/gen/x16-packw-x8-gemm-goi-scalar-int-u4.c
   src/x16-packw/gen/x16-packw-x16-gemm-goi-scalar-int-u4.c
+  src/x16-packw/gen/x16-packw-x32-gemm-goi-scalar-int-u4.c
   src/x16-packw/gen/x16-packw-x64-gemm-gio-scalar.c
   src/x16-packw/gen/x16-packw-x64-gemm-goi-scalar-int-u4.c
   src/x16-transposec/gen/x16-transposec-1x2-scalar-int.c

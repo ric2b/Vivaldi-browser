@@ -36,7 +36,6 @@
 <translation id="1589055389569595240">Zobrazit pravopis a gramatiku</translation>
 <translation id="159359590073980872">Mezipaměť obrázků</translation>
 <translation id="1601560923496285236">Použít</translation>
-<translation id="1603914832182249871">(Soukromý režim)</translation>
 <translation id="1627276047960621195">Popisovače souborů</translation>
 <translation id="166278006618318542">Algoritmus veřejného klíče subjektu</translation>
 <translation id="1682548588986054654">Nové soukromé okno</translation>
@@ -45,7 +44,6 @@
 <translation id="1729533290416704613">Také řídí, která stránka se zobrazí, když budete vyhledávat v omniboxu.</translation>
 <translation id="174123615272205933">Vlastní</translation>
 <translation id="1744108098763830590">Prozkoumat stránku na &amp;pozadí</translation>
-<translation id="176587472219019965">&amp;Nové okno</translation>
 <translation id="1769104665586091481">Otevřít odkaz v &amp;novém okně</translation>
 <translation id="1779468444204342338">Minimální</translation>
 <translation id="1815083418640426271">Vložit jako prostý text</translation>
@@ -79,7 +77,6 @@
 <translation id="2318143611928805047">Velikost papíru</translation>
 <translation id="2322193970951063277">Záhlaví a zápatí</translation>
 <translation id="2326931316514688470">Znovu načíst &amp;aplikaci</translation>
-<translation id="2327492829706409234">Aktivovat aplikaci</translation>
 <translation id="2348176352564285430">Aplikace: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Vyberte adresář rozšíření.</translation>
 <translation id="2379281330731083556">Tisk pomocí dialogového okna systému… <ph name="SHORTCUT_KEY" /></translation>
@@ -97,13 +94,11 @@
 <translation id="2653275834716714682">Nahrazení textu</translation>
 <translation id="265390580714150011">Hodnota pole</translation>
 <translation id="2662876636500006917">Internetový obchod Chrome</translation>
-<translation id="2678063897982469759">Znovu aktivovat</translation>
 <translation id="2719936478972253983">Následující soubory cookie byly zablokovány</translation>
 <translation id="2721037002783622288">&amp;Vyhledat obrázek pomocí vyhledávače <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2749881179542288782">Zkontrolovat pravopis a gramatiku</translation>
 <translation id="2785873697295365461">Popisovače souborů</translation>
 <translation id="2825758591930162672">Veřejný klíč subjektu</translation>
-<translation id="2850541429955027218">Přidat motiv</translation>
 <translation id="2881076733170862447">Když kliknete na rozšíření</translation>
 <translation id="2889064240420137087">Otevřít odkaz pomocí…</translation>
 <translation id="2902127500170292085">Rozšíření <ph name="EXTENSION_NAME" /> s touto tiskárnou nedokáže komunikovat. Ujistěte se, zda je tiskárna zapojena, a zkuste to znovu.</translation>
@@ -130,7 +125,6 @@
 <translation id="3241680850019875542">Vyberte kořenový adresář rozšíření, které chcete zabalit. Chcete-li rozšíření aktualizovat, vyberte také soubor soukromého klíče, jenž chcete znovu použít.</translation>
 <translation id="3275778913554317645">Otevřít jako okno</translation>
 <translation id="3280237271814976245">Uložit &amp;jako…</translation>
-<translation id="3285322247471302225">Nový &amp;list</translation>
 <translation id="329838636886466101">Opravit aplikaci</translation>
 <translation id="33022249435934718">Popisovače – GDI</translation>
 <translation id="3303818374450886607">Kopie</translation>
@@ -166,11 +160,8 @@
 <translation id="3858860766373142691">Název</translation>
 <translation id="3861977424605124250">Zobrazit při spuštění</translation>
 <translation id="3867944738977021751">Pole certifikátu</translation>
-<translation id="3905761538810670789">Opravit aplikaci</translation>
-<translation id="3908501907586732282">Aktivovat rozšíření</translation>
 <translation id="3909701002594999354">Zobrazit všechny ovláda&amp;cí prvky</translation>
 <translation id="3909791450649380159">Vyjmou&amp;t</translation>
-<translation id="3927932062596804919">Odmítnout</translation>
 <translation id="3936390757709632190">&amp;Otevřít zvuk v novém listu</translation>
 <translation id="3943582379552582368">&amp;Zpět</translation>
 <translation id="3948116654032448504">&amp;Vyhledat obrázek pomocí vyhledávače <ph name="SEARCH_ENGINE" /></translation>
@@ -213,7 +204,6 @@
 <translation id="4595560905247879544">Aplikace a rozšíření může upravit pouze správce (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Rozšíření změnilo stránku, která se zobrazí při otevření nového listu.</translation>
 <translation id="4643612240819915418">&amp;Otevřít video v novém listu</translation>
-<translation id="4644205769234414680">Povolit v soukromém režimu</translation>
 <translation id="4654801841330730814">Vše</translation>
 <translation id="4677772697204437347">Paměť GPU</translation>
 <translation id="4681930562518940301">Otevřít původní &amp;obrázek v novém listu</translation>
@@ -225,7 +215,6 @@
 <translation id="4839303808932127586">Uložit &amp;video jako…</translation>
 <translation id="4840096453115567876">Přesto ukončit soukromý režim?</translation>
 <translation id="488785315393301722">Zobrazit podrobnosti</translation>
-<translation id="4895799941222633551">Vytvořit zá&amp;stupce…</translation>
 <translation id="4912643508233590958">Probuzení z nečinnosti</translation>
 <translation id="49265687513387605">Obrazovku nelze sdílet. Zkontrolujte, zda jste potvrdili výzvu k zahájení sdílení obrazovky.</translation>
 <translation id="4927753642311223124">Není tu nic k vidění, vše v pořádku.</translation>
@@ -234,7 +223,6 @@
 <translation id="4988526792673242964">Stránky</translation>
 <translation id="49896407730300355">Otočit &amp;proti směru hodinových ručiček</translation>
 <translation id="4989966318180235467">Prozkoumat stránku na &amp;pozadí</translation>
-<translation id="5027562294707732951">Přidat rozšíření</translation>
 <translation id="5039804452771397117">Povolit</translation>
 <translation id="5057110919553308744">Když kliknete na rozšíření</translation>
 <translation id="5059526285558225588">Vyberte, co budete sdílet</translation>
@@ -257,11 +245,9 @@
 <translation id="536638840841140142">Žádné</translation>
 <translation id="5370819323174483825">Načíst &amp;znovu</translation>
 <translation id="5398572795982417028">Odkaz na stránku je mimo rozsah, limit je <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Vytvořit zá&amp;stupce…</translation>
 <translation id="5425042808445046667">Pokračovat ve stahování</translation>
 <translation id="5427459444770871191">Otočit &amp;ve směru hodinových ručiček</translation>
 <translation id="5431318178759467895">Barevně</translation>
-<translation id="5485102783864353244">Přidat aplikaci</translation>
 <translation id="5486561344817861625">Simulovat restart prohlížeče</translation>
 <translation id="5509693895992845810">Uložit &amp;jako…</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -338,10 +324,8 @@
 <translation id="6886871292305414135">Otevřít odkaz v novém lis&amp;tu</translation>
 <translation id="6892812721183419409">Otevřít odkaz jako <ph name="USER" /></translation>
 <translation id="6900284862687837908">Aplikace na pozadí: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Spravovat rozšíření</translation>
 <translation id="6945221475159498467">Vybrat</translation>
 <translation id="6955446738988643816">Prozkoumat vyskakovací okno</translation>
-<translation id="6970856801391541997">Tisknout konkrétní stránky</translation>
 <translation id="6991665348624301627">Vybrat cíl</translation>
 <translation id="7005848115657603926">Neplatný rozsah stránek. použijte formát: <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Dolní okraj</translation>
@@ -455,7 +439,6 @@ Svůj soubor klíče uchovávejte na bezpečném místě. Budete jej potřebovat
 <translation id="9170848237812810038">Z&amp;pět</translation>
 <translation id="9215293857209265904">Bylo přidáno rozšíření <ph name="EXTENSION_NAME" /></translation>
 <translation id="9218430445555521422">Nastavit jako výchozí</translation>
-<translation id="93766956588638423">Opravit rozšíření</translation>
 <translation id="961012016278832836">Zastaralý Microsoft Edge</translation>
 <translation id="961856697154696964">Vymazat údaje o prohlížení</translation>
 <translation id="994289308992179865">&amp;Opakovat</translation>

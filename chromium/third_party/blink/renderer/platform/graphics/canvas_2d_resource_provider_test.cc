@@ -14,6 +14,7 @@
 #include "components/viz/test/test_context_provider.h"
 #include "components/viz/test/test_raster_interface.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
+#include "gpu/config/gpu_finch_features.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/platform/scheduler/test/renderer_scheduler_test_support.h"
@@ -127,11 +128,7 @@ class Canvas2DResourceProviderTest : public Test {
   }
 
   void EnsureResourceRecycled(scoped_refptr<CanvasResource>&& resource) {
-    viz::TransferableResource transferable_resource;
-    CHECK(resource->PrepareTransferableResource(
-        &transferable_resource,
-        /*needs_verified_synctoken=*/false));
-
+    auto transferable_resource = resource->PrepareTransferableResource();
     CanvasResource::DropRefOnOwningThread(std::move(resource));
   }
 
@@ -186,19 +183,33 @@ std::unique_ptr<Canvas2DResourceProvider> MakeCanvas2DResourceProvider(
       RasterMode::kGPU, shared_image_usage_flags);
 }
 
-scoped_refptr<CanvasResource> UpdateResource(
-    Canvas2DResourceProvider* provider) {
-  if (provider->Recorder().HasReleasableDrawOps()) {
-    provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
+class Canvas2DResourceProviderSyncTokenTest
+    : public Canvas2DResourceProviderTest,
+      public testing::WithParamInterface<bool> {
+ public:
+  Canvas2DResourceProviderSyncTokenTest() {
+    if (GetParam()) {
+      feature_list_.InitAndEnableFeature(
+          features::kUseAutomaticSyncTokenManagement);
+    } else {
+      feature_list_.InitAndDisableFeature(
+          features::kUseAutomaticSyncTokenManagement);
+    }
   }
-  provider->ProduceCanvasResource();
-  // Resource updated after draw.
-  provider->GetCanvasForTesting().clear(SkColors::kWhite);
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
-  return provider->ProduceCanvasResource();
-}
 
-TEST_F(Canvas2DResourceProviderTest, SharedImageResourceRecycling) {
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         Canvas2DResourceProviderSyncTokenTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "AutomaticSyncTokens"
+                                             : "ManualSyncTokens";
+                         });
+
+TEST_P(Canvas2DResourceProviderSyncTokenTest, SharedImageResourceRecycling) {
   const gfx::Size kSize(10, 10);
   const SkImageInfo kInfo =
       SkImageInfo::MakeN32Premul(10, 10, SkColorSpace::MakeSRGB());
@@ -234,32 +245,53 @@ TEST_F(Canvas2DResourceProviderTest, SharedImageResourceRecycling) {
   EXPECT_EQ(resource, provider->ProduceCanvasResource());
   EXPECT_EQ(sync_token, GetSyncToken(resource.get()));
 
-  provider->GetCanvasForTesting().clear(SkColors::kWhite);
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
+  MemoryManagedPaintRecorder recorder(provider->Size(), nullptr);
+  recorder.getRecordingCanvas().clear(SkColors::kWhite);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
   auto new_resource = provider->ProduceCanvasResource();
   EXPECT_NE(resource, new_resource);
-  EXPECT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  if (base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    EXPECT_FALSE(GetSyncToken(resource.get()).HasData());
+    EXPECT_FALSE(GetSyncToken(new_resource.get()).HasData());
+  } else {
+    EXPECT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  }
   auto* resource_ptr = resource.get();
 
   EnsureResourceRecycled(std::move(resource));
 
-  provider->GetCanvasForTesting().clear(SkColors::kBlack);
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
+  recorder.getRecordingCanvas().clear(SkColors::kBlack);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
   auto resource_again = provider->ProduceCanvasResource();
   EXPECT_EQ(resource_ptr, resource_again);
-  EXPECT_NE(sync_token, GetSyncToken(resource_again.get()));
+  if (base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    EXPECT_FALSE(GetSyncToken(resource_again.get()).HasData());
+  } else {
+    EXPECT_NE(sync_token, GetSyncToken(resource_again.get()));
+  }
 }
 
-TEST_F(Canvas2DResourceProviderTest, UnusedResources) {
+TEST_P(Canvas2DResourceProviderSyncTokenTest, UnusedResources) {
   base::test::ScopedFeatureList feature_list{kCanvas2DReclaimUnusedResources};
 
   auto provider = MakeCanvas2DResourceProvider(context_provider_wrapper_);
 
   auto resource = provider->ProduceCanvasResource();
-  auto new_resource = UpdateResource(provider.get());
+  MemoryManagedPaintRecorder recorder(provider->Size(), nullptr);
+  recorder.getRecordingCanvas().clear(SkColors::kWhite);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
+  auto new_resource = provider->ProduceCanvasResource();
   ASSERT_NE(resource, new_resource);
 
-  ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  if (base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    EXPECT_FALSE(GetSyncToken(resource.get()).HasData());
+    EXPECT_FALSE(GetSyncToken(new_resource.get()).HasData());
+  } else {
+    ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  }
 
   EXPECT_FALSE(
       provider->unused_resources_reclaim_timer_is_running_for_testing());
@@ -278,7 +310,7 @@ TEST_F(Canvas2DResourceProviderTest, UnusedResources) {
       provider->unused_resources_reclaim_timer_is_running_for_testing());
 }
 
-TEST_F(Canvas2DResourceProviderTest,
+TEST_P(Canvas2DResourceProviderSyncTokenTest,
        DontReclaimUnusedResourcesWhenFeatureIsDisabled) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndDisableFeature(kCanvas2DReclaimUnusedResources);
@@ -286,9 +318,18 @@ TEST_F(Canvas2DResourceProviderTest,
   auto provider = MakeCanvas2DResourceProvider(context_provider_wrapper_);
 
   auto resource = provider->ProduceCanvasResource();
-  auto new_resource = UpdateResource(provider.get());
+  MemoryManagedPaintRecorder recorder(provider->Size(), nullptr);
+  recorder.getRecordingCanvas().clear(SkColors::kWhite);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
+  auto new_resource = provider->ProduceCanvasResource();
   ASSERT_NE(resource, new_resource);
-  ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  if (base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    EXPECT_FALSE(GetSyncToken(resource.get()).HasData());
+    EXPECT_FALSE(GetSyncToken(new_resource.get()).HasData());
+  } else {
+    ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  }
   EXPECT_FALSE(
       provider->unused_resources_reclaim_timer_is_running_for_testing());
   EnsureResourceRecycled(std::move(resource));
@@ -299,15 +340,25 @@ TEST_F(Canvas2DResourceProviderTest,
       provider->unused_resources_reclaim_timer_is_running_for_testing());
 }
 
-TEST_F(Canvas2DResourceProviderTest, UnusedResourcesAreNotCollectedWhenYoung) {
+TEST_P(Canvas2DResourceProviderSyncTokenTest,
+       UnusedResourcesAreNotCollectedWhenYoung) {
   base::test::ScopedFeatureList feature_list{kCanvas2DReclaimUnusedResources};
 
   auto provider = MakeCanvas2DResourceProvider(context_provider_wrapper_);
 
   auto resource = provider->ProduceCanvasResource();
-  auto new_resource = UpdateResource(provider.get());
+  MemoryManagedPaintRecorder recorder(provider->Size(), nullptr);
+  recorder.getRecordingCanvas().clear(SkColors::kWhite);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
+  auto new_resource = provider->ProduceCanvasResource();
   ASSERT_NE(resource, new_resource);
-  ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  if (base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    EXPECT_FALSE(GetSyncToken(resource.get()).HasData());
+    EXPECT_FALSE(GetSyncToken(new_resource.get()).HasData());
+  } else {
+    ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  }
   EXPECT_FALSE(
       provider->unused_resources_reclaim_timer_is_running_for_testing());
   EnsureResourceRecycled(std::move(resource));
@@ -323,11 +374,21 @@ TEST_F(Canvas2DResourceProviderTest, UnusedResourcesAreNotCollectedWhenYoung) {
   EXPECT_TRUE(
       provider->unused_resources_reclaim_timer_is_running_for_testing());
 
-  resource = UpdateResource(provider.get());
+  recorder.getRecordingCanvas().clear(SkColors::kWhite);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
+  resource = provider->ProduceCanvasResource();
   EXPECT_FALSE(provider->HasUnusedResourcesForTesting());
-  new_resource = UpdateResource(provider.get());
+  recorder.getRecordingCanvas().clear(SkColors::kWhite);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
+  new_resource = provider->ProduceCanvasResource();
   ASSERT_NE(resource, new_resource);
-  ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  if (base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    EXPECT_FALSE(GetSyncToken(resource.get()).HasData());
+    EXPECT_FALSE(GetSyncToken(new_resource.get()).HasData());
+  } else {
+    ASSERT_NE(GetSyncToken(resource.get()), GetSyncToken(new_resource.get()));
+  }
 
   EnsureResourceRecycled(std::move(resource));
   EXPECT_TRUE(provider->HasUnusedResourcesForTesting());
@@ -371,96 +432,49 @@ TEST_F(Canvas2DResourceProviderTest, SharedImageStaticBitmapImage) {
             image->GetSharedImage());
 
   // Resource updated after draw.
-  provider->GetCanvasForTesting().clear(SkColors::kWhite);
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
+  MemoryManagedPaintRecorder recorder(provider->Size(), nullptr);
+  recorder.getRecordingCanvas().clear(SkColors::kWhite);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
   new_image = provider->Snapshot();
   EXPECT_NE(new_image->GetSharedImage(), image->GetSharedImage());
 
   // Resource recycled.
   auto original_shared_image = image->GetSharedImage();
   image.reset();
-  provider->GetCanvasForTesting().clear(SkColors::kBlack);
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
+  recorder.getRecordingCanvas().clear(SkColors::kBlack);
+  provider->RasterRecord(recorder.ReleaseMainRecording());
   EXPECT_EQ(original_shared_image, provider->Snapshot()->GetSharedImage());
 }
 
-TEST_F(Canvas2DResourceProviderTest, ImageCacheOnContextLost) {
-  auto provider = MakeCanvas2DResourceProvider(context_provider_wrapper_);
+TEST_F(Canvas2DResourceProviderTest, EstimatedSizeInBytesSoftware) {
+  constexpr gfx::Size kSize(20, 20);
+  viz::SharedImageFormat format = viz::SharedImageFormat::N32Format();
+  auto sii_provider =
+      std::make_unique<TestWebGraphicsSharedImageInterfaceProvider>(
+          test_context_provider_->SharedImageInterface());
 
-  Vector<cc::DrawImage> images = {
-      cc::DrawImage(cc::CreateDiscardablePaintImage(gfx::Size(10, 10)), false,
-                    SkIRect::MakeWH(10, 10),
-                    cc::PaintFlags::FilterQuality::kNone, SkM44(), 0u,
-                    cc::TargetColorParams()),
-      cc::DrawImage(cc::CreateDiscardablePaintImage(gfx::Size(20, 20)), false,
-                    SkIRect::MakeWH(5, 5), cc::PaintFlags::FilterQuality::kNone,
-                    SkM44(), 0u, cc::TargetColorParams())};
-  provider->GetCanvasForTesting().drawImage(images[0].paint_image(), 0u, 0u,
-                                            SkSamplingOptions(), nullptr);
+  ScopedTestingPlatformSupport<GpuCompositingTestPlatform> platform;
+  platform->SetGpuCompositingDisabled(true);
 
-  static_cast<WebGraphicsContext3DProviderWrapper::DestructionObserver*>(
-      provider.get())
-      ->OnContextDestroyed();
-  // We should unref all images on the cache when the context is destroyed.
-  EXPECT_EQ(image_decode_cache_.num_locked_images(), 0);
-  image_decode_cache_.set_disallow_cache_use(true);
-  provider->GetCanvasForTesting().drawImage(images[1].paint_image(), 0u, 0u,
-                                            SkSamplingOptions(), nullptr);
+  auto provider =
+      Canvas2DResourceProvider::CreateWithClearForSoftwareCompositor(
+          kSize, format, kPremul_SkAlphaType, gfx::ColorSpace::CreateSRGB(),
+          gfx::HDRMetadata(), sii_provider.get());
+
+  ASSERT_TRUE(provider && provider->IsValid());
+  EXPECT_TRUE(provider->IsSoftware());
+  EXPECT_EQ(provider->EstimatedSizeInBytes(),
+            base::ByteSize(kSize.width() * kSize.height() * 4));
 }
 
-TEST_F(Canvas2DResourceProviderTest, FlushCanvasReleasesAllReleasableOps) {
+TEST_F(Canvas2DResourceProviderTest, EstimatedSizeInBytesAccelerated) {
+  constexpr gfx::Size kSize(10, 10);
   auto provider = MakeCanvas2DResourceProvider(context_provider_wrapper_);
 
-  EXPECT_FALSE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasReleasableDrawOps());
-
-  provider->GetCanvasForTesting().drawRect({0, 0, 10, 10}, cc::PaintFlags());
-  EXPECT_TRUE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_TRUE(provider->Recorder().HasReleasableDrawOps());
-
-  // `FlushCanvas` releases all ops, leaving the canvas clean.
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
-  EXPECT_FALSE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasReleasableDrawOps());
-}
-
-TEST_F(Canvas2DResourceProviderTest, FlushCanvasReleasesAllOpsOutsideLayers) {
-  auto provider = MakeCanvas2DResourceProvider(context_provider_wrapper_);
-
-  EXPECT_FALSE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasReleasableDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasSideRecording());
-
-  // Side canvases (used for canvas 2d layers) cannot be flushed until closed.
-  // Open one and validate that flushing the canvas only flushed that main
-  // recording, not the side one.
-  provider->GetCanvasForTesting().drawRect({0, 0, 10, 10}, cc::PaintFlags());
-  provider->Recorder().BeginSideRecording();
-  provider->GetCanvasForTesting().saveLayerAlphaf(0.5f);
-  provider->GetCanvasForTesting().drawRect({0, 0, 10, 10}, cc::PaintFlags());
-  EXPECT_TRUE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_TRUE(provider->Recorder().HasReleasableDrawOps());
-  EXPECT_TRUE(provider->Recorder().HasSideRecording());
-
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
-  EXPECT_TRUE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasReleasableDrawOps());
-  EXPECT_TRUE(provider->Recorder().HasSideRecording());
-
-  provider->GetCanvasForTesting().restore();
-  EXPECT_TRUE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasReleasableDrawOps());
-  EXPECT_TRUE(provider->Recorder().HasSideRecording());
-
-  provider->Recorder().EndSideRecording();
-  EXPECT_TRUE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_TRUE(provider->Recorder().HasReleasableDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasSideRecording());
-
-  provider->RasterRecord(provider->Recorder().ReleaseMainRecording());
-  EXPECT_FALSE(provider->Recorder().HasRecordedDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasReleasableDrawOps());
-  EXPECT_FALSE(provider->Recorder().HasSideRecording());
+  ASSERT_TRUE(provider && provider->IsValid());
+  EXPECT_TRUE(provider->IsAccelerated());
+  EXPECT_EQ(provider->EstimatedSizeInBytes(),
+            base::ByteSize(kSize.width() * kSize.height() * 4));
 }
 
 }  // namespace blink

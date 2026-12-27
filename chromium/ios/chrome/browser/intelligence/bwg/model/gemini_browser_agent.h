@@ -12,6 +12,7 @@
 #import <utility>
 #import <vector>
 
+#import "base/functional/callback.h"
 #import "base/memory/raw_ptr.h"
 #import "base/observer_list.h"
 #import "base/time/time.h"
@@ -23,8 +24,8 @@
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent_observer.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller_observer.h"
+#import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_mediator_event_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_helper_observer.h"
-#import "ios/chrome/browser/intelligence/bwg/model/gemini_view_state_change_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/persist_tab_context/model/persist_tab_context_browser_agent.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_activation_level.h"
@@ -53,6 +54,7 @@ class ScopedFullscreenDisabler;
 @class GeminiCameraHandler;
 @class GeminiTabPickerHandler;
 @class GeminiConsentProviderHandler;
+@class GeminiSharedTabsDelegateBridge;
 @class GeminiPageContext;
 @class GeminiViewStateChangeHandler;
 @class GeminiScrollObserver;
@@ -74,9 +76,9 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
                            public BrowserObserver,
                            public signin::IdentityManager::Observer,
                            public TabGridStateObserver,
-                           public GeminiViewStateChangeHandlerTarget {
+                           public GeminiContainerMediatorEventHandler {
  public:
-  using AttachedTabsList =
+  using SharedTabsList =
       std::vector<std::pair<web::WebStateID, __strong GeminiPageContext*>>;
 
   // Observer interface for GeminiBrowserAgent.
@@ -136,9 +138,6 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   void StartGeminiFlow(UIViewController* base_view_controller,
                        GeminiStartupState* startup_state);
 
-  // Returns the gateway for bridging internal protocols.
-  id<BWGGatewayProtocol> bwg_gateway() const { return bwg_gateway_; }
-
   // Sets the UI command handlers on the session handler.
   void SetSessionCommandHandlers();
 
@@ -152,8 +151,8 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   // Called when the tab picker selection changes.
   void OnTabPickerSelectionChanged(std::set<web::WebStateID> selected_tabs);
 
-  // Returns the number of currently attached tabs.
-  NSUInteger AttachedTabsCount() const;
+  // Returns the number of all currently shared tabs (active and inactive ones)
+  NSUInteger SharedTabsCount() const;
 
   // Hide Gemini floaty with `animated` flag. When in a hidden state, the floaty
   // view is dismissed but still persists in memory and needs to be properly
@@ -167,11 +166,19 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   // floaty to be shown.
   void ShowFloatyIfInvoked(bool animated, gemini::FloatyUpdateSource source);
 
+  // Collapses floaty if invoked.
+  void CollapseFloatyIfInvoked();
+
+  // Temporarily route SDK events from GeminiContainerMediator to
+  // GeminiBrowserAgent to handle work that is necessary for the overlay UI but
+  // not for the embedded UI. TODO(crbug.com/535579970): Remove this once
+  // migration is complete.
+
+  // GeminiContainerMediatorEventHandler:
   void OnViewStateChanged(ios::provider::GeminiViewState view_state) override;
   void OnProcessingStatusChanged(
       ios::provider::GeminiClientMode processing_status,
       ios::provider::GeminiDormantReason dormant_reason) override;
-  void CollapseFloatyIfInvoked() override;
   void SetLastShownViewState(
       ios::provider::GeminiViewState view_state) override;
   void OnLiveButtonTapped() override;
@@ -195,6 +202,18 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   // Returns the entry point that triggered the current Gemini flow.
   gemini::EntryPoint GetEntryPoint() const;
 
+  // Saves `active_page_context` to `shared_tabs_`.
+  void SaveActivePageContextToSharedTabs(
+      GeminiPageContext* active_page_context);
+
+  // Clears the set of all shared tabs if it doesn't include the active web
+  // state.
+  void UpdateSharedTabsForActiveWebState(web::WebState* active_web_state);
+
+  // Returns the array of page contexts for all currently attached
+  // inactive shared tabs.
+  NSArray<GeminiPageContext*>* GetInactiveSharedTabs() const;
+
  private:
   explicit GeminiBrowserAgent(Browser* browser);
   friend class BrowserUserData<GeminiBrowserAgent>;
@@ -203,44 +222,28 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   friend class ToolbarMediatorTest;
   friend class LocationBarBadgeMediatorTest;
 
-  // Fetches the full context of the active page and feeds it to Gemini.
-  void RequestPageContextGeneration();
-
-  // Updates the active page context and passes it to the Gemini provider, along
-  // with any shared tabs.
-  void PropagatePageContextToProvider(GeminiPageContext* active_page_context);
-
-  // Updates the floaty with partial page context synchronously if the tab
-  // helper is available.
-  void UpdateFloatyWithPartialPageContext();
-
-  // Returns the array of page contexts for all currently attached
-  // shared tabs.
-  NSArray<GeminiPageContext*>* GetSharedTabs() const;
-
-  // Returns whether there is at least one shared (non-active) tab attached.
-  bool HasSharedTabs() const;
+  // Returns whether there is at least one inactive shared tab attached.
+  bool HasInactiveSharedTabs() const;
 
   // Generates partial page contexts for `tabs_to_fetch` and triggers async
   // full page context retrieval for them. Page contexts are inserted directly
-  // into `attached_tabs_`.
-  void UpdateAttachedTabContexts(
+  // into `shared_tabs_`.
+  void UpdateSharedTabContexts(
       const std::vector<web::WebStateID>& tabs_to_fetch);
 
   // Starts the Gemini session (prepares context and shows overlay).
   void PresentFloaty(UIViewController* base_view_controller,
                      GeminiStartupState* startup_state);
 
-  // Adjusts the configuration around the Gemini page context based on user
-  // prefs.
-  void ApplyUserPrefsToPageContext(GeminiPageContext* gemini_page_context);
-
   // Records the page type when Gemini is invoked.
   void RecordInvocationPageType();
 
-  // Helper to get the GeminiTabHelper for the active web state if it matches
-  // the provided web state.
-  GeminiTabHelper* GetActiveTabHelper(web::WebState* web_state) const;
+  // Configures Gemini with startup parameters.
+  void ConfigureGemini();
+
+  // Helper to get the GeminiTabHelper for the active web state, or nullptr if
+  // none exists.
+  GeminiTabHelper* GetActiveTabHelper() const;
 
   // Returns the ID of the active web state, or an invalid ID if none exists.
   web::WebStateID GetActiveWebStateID() const;
@@ -297,6 +300,26 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
 
   // Invokes the floaty.
   void InvokeFloaty(GeminiConfiguration* config);
+
+  // Invokes a new floaty for `startup_state`, configured with `page_context`
+  // (the partial page context of the active web state is used when nil).
+  // `start_time` is used to record the startup latency.
+  void InvokeNewFloaty(UIViewController* base_view_controller,
+                       GeminiStartupState* startup_state,
+                       base::TimeTicks start_time,
+                       GeminiPageContext* page_context);
+
+  // Runs the presentation deferred by `StartGeminiFlow()`, if any, with
+  // `page_context`. Called when the active page context generation completes.
+  void RunPendingPresentation(GeminiPageContext* page_context);
+
+  // Runs the pending presentation with the partial page context when the
+  // active page context generation did not complete in time.
+  void OnPendingPresentationTimeout();
+
+  // Cancels the presentation deferred by `StartGeminiFlow()`, if any. Page
+  // context generated for it afterwards is ignored.
+  void CancelPendingPresentation();
 
   // Forces the floaty to be shown if it is invoked. Can be used to set the
   // floaty opacity to 1.0 effectively re-showing the floaty. Useful to re-show
@@ -360,8 +383,8 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   // Called when keyboard state changes.
   void OnKeyboardStateChanged(bool is_visible);
 
-  // Handles an generated page context by updating the floaty.
-  void OnPageContextGenerated(GeminiPageContext* gemini_page_context);
+  // Called when the application enters the foreground.
+  void OnAppWillEnterForeground();
 
   // Called when a request for APC for a list of tabs has completed.
   void OnPersistTabContextLookupComplete(
@@ -385,18 +408,11 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   // Called for the fullscreen update animation.
   void FullscreenProgressUpdatedForAnimation();
 
-  // Configures Gemini for the authenticated user.
-  void ConfigureGemini();
-
   // Called when the page content sharing preference changes.
   void OnPageContentPrefChanged();
 
   // Called when the microphone preference changes.
   void OnMicrophonePrefChanged();
-
-  // Clears the set of attached tabs if it doesn't include the active web
-  // state.
-  void UpdateAttachedTabsForActiveWebState(web::WebState* active_web_state);
 
   // Creates a partial page context synchronously for a web state.
   GeminiPageContext* CreatePartialPageContext(web::WebState* web_state);
@@ -411,53 +427,27 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
       NSString* tab_id,
       ios::provider::GeminiPageContextAttachmentState new_state);
 
-  // The gateway for bridging internal protocols.
-  __strong id<BWGGatewayProtocol> bwg_gateway_ = nullptr;
+  // Returns whether all Gemini Live permissions and preferences have been
+  // granted (user consent, intro played, Chrome mic setting, and OS mic
+  // permission).
+  bool HasGivenAllLivePermissions() const;
 
-  /// TODO(crbug.com/491093929): Rename the below classes to move away from the
-  /// `-Handler` naming scheme used by Chromium Objective-C command protocols.
-  // Handler for opening links from Gemini.
-  __strong GeminiLinkOpeningHandler* gemini_link_opening_handler_ = nullptr;
+  // Returns the shared page context for `tab_id`, or nil if not found.
+  GeminiPageContext* GetSharedPageContext(web::WebStateID tab_id) const;
 
-  // Handler for PageState changes.
-  __strong GeminiPageStateChangeHandler* gemini_page_state_change_handler_ =
-      nullptr;
-
-  // Handler for the Gemini sessions.
-  __strong GeminiSessionHandler* bwg_session_handler_ = nullptr;
-
-  // Handler for Gemini camera.
-  __strong GeminiCameraHandler* gemini_camera_handler_ = nullptr;
-
-  // Handler for Gemini tab picker.
-  __strong GeminiTabPickerHandler* gemini_tab_picker_handler_ = nullptr;
-
-  // Handler for Gemini consent provider.
-  __strong GeminiConsentProviderHandler* gemini_consent_provider_handler_ =
-      nullptr;
-
-  // Handler for Gemini suggestion chips.
-  __strong GeminiSuggestionHandler* gemini_suggestion_handler_ = nullptr;
-
-  // Handler for Gemini actor.
-  __strong GeminiActuationHandler* gemini_actuation_handler_ = nullptr;
-
-  // Returns the attached page context for `tab_id`, or nil if not found.
-  GeminiPageContext* GetAttachedPageContext(web::WebStateID tab_id) const;
-
-  // Adds or updates `page_context` for `tab_id` in `attached_tabs_`, preserving
+  // Adds or updates `page_context` for `tab_id` in `shared_tabs_`, preserving
   // the insertion order if `tab_id` already exists.
-  void SetAttachedPageContext(web::WebStateID tab_id,
-                              GeminiPageContext* page_context);
+  void SetSharedPageContext(web::WebStateID tab_id,
+                            GeminiPageContext* page_context);
 
-  // Removes the entry for `tab_id` from `attached_tabs_`.
-  void RemoveAttachedPageContext(web::WebStateID tab_id);
+  // Removes the entry for `tab_id` from `shared_tabs_`.
+  void RemoveSharedPageContext(web::WebStateID tab_id);
 
   // Mediator for the Gemini container. Remove after bottom sheet migrations.
   __strong GeminiContainerMediator* gemini_container_mediator_ = nil;
 
-  // Delegate implementation for BWGSessionHandler.
-  __strong GeminiViewStateChangeHandler* gemini_view_state_handler_ = nullptr;
+  // Handler for link opening.
+  __strong GeminiLinkOpeningHandler* link_opening_handler_ = nil;
 
   // Reference to fullscreen controller. Used to observe fullscreen progress
   // updates related to the Gemini overlay for the legacy fullscreen
@@ -471,6 +461,9 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   id keyboard_show_observer_ = nil;
   id keyboard_hide_observer_ = nil;
 
+  // Observer for application foregrounding events.
+  id application_foregrounding_observer_ = nil;
+
   // Observer for scene state activation changes.
   __strong GeminiSceneStateObserver* scene_state_observer_ = nil;
 
@@ -483,9 +476,10 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   // Whether the keyboard is currently visible.
   bool is_keyboard_visible_ = false;
 
-  // The active and shared tabs currently attached to the floaty, represented by
-  // a list of WebStateID and page context tuples in insertion order.
-  AttachedTabsList attached_tabs_;
+  // The active and inactive shared tabs currently attached to the floaty,
+  // represented by a list of WebStateID and page context tuples in insertion
+  // order.
+  SharedTabsList shared_tabs_;
 
   // Used to track the last shown view state of an invoked floaty. Used to show
   // a hidden floaty with the previous view state.
@@ -494,6 +488,20 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
 
   // Whether the floaty is currently invoked.
   bool is_floaty_invoked_ = false;
+
+  // Presentation deferred until the active page context is generated, so that
+  // an auto-submitted prompt is sent with the full page context. Null when no
+  // presentation is pending.
+  base::OnceCallback<void(GeminiPageContext*)> pending_presentation_;
+
+  // Bounds how long `pending_presentation_` waits for page context generation,
+  // which may never complete (e.g. when cancelled by a navigation).
+  base::OneShotTimer pending_presentation_timer_;
+
+  // Whether to skip the page context generation requested on the next floaty
+  // expansion. Set when the floaty is invoked with an already generated page
+  // context, since the floaty reports its expansion as soon as it appears.
+  bool skip_page_context_generation_on_expansion_ = false;
 
   // Tracks the number of times the active tab was switched while the floaty
   // was invoked.
@@ -544,6 +552,9 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
   // overall interaction.
   base::TimeDelta live_session_accumulated_duration_;
 
+  // Records Gemini live session started metrics and initializes session timing.
+  void LogLiveSessionStartedMetrics();
+
   // Logs Gemini live related metrics and resets values if needed.
   void LogLiveSessionMetrics(bool floaty_dismissed = false);
 
@@ -572,6 +583,16 @@ class GeminiBrowserAgent : public BrowserUserData<GeminiBrowserAgent>,
 
   // Observers for GeminiBrowserAgent.
   base::ObserverList<Observer> observers_;
+
+  // Bridge for GeminiSharedTabsDelegate.
+  __strong GeminiSharedTabsDelegateBridge* shared_tabs_delegate_bridge_ = nil;
+
+  // Weak pointer factory for the page context generation callback of the
+  // presentation deferred by `StartGeminiFlow()`. Invalidated when that
+  // presentation is cancelled since the generation may still complete, e.g.
+  // for a tab that is no longer active, and must not run a later presentation.
+  base::WeakPtrFactory<GeminiBrowserAgent> pending_presentation_weak_factory_{
+      this};
 
   // Weak pointer factory.
   base::WeakPtrFactory<GeminiBrowserAgent> weak_factory_{this};

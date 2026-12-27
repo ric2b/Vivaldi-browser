@@ -104,10 +104,11 @@ HRESULT PlatformFunctions::CreateDevice(IUnknown* adapter,
                                         REFIID riid,
                                         void** ppDevice) const {
 #ifdef DAWN_USE_AGILITY_SDK
-    return mDeviceFactory->CreateDevice(adapter, featureLevel, riid, ppDevice);
-#else
-    return d3d12CreateDevice(adapter, featureLevel, riid, ppDevice);
+    if (mDeviceFactory) {
+        return mDeviceFactory->CreateDevice(adapter, featureLevel, riid, ppDevice);
+    }
 #endif
+    return d3d12CreateDevice(adapter, featureLevel, riid, ppDevice);
 }
 
 HRESULT PlatformFunctions::SerializeVersionedRootSignature(
@@ -115,10 +116,11 @@ HRESULT PlatformFunctions::SerializeVersionedRootSignature(
     ID3DBlob** ppResult,
     ID3DBlob** ppError) const {
 #ifdef DAWN_USE_AGILITY_SDK
-    return mDeviceConfiguration->SerializeVersionedRootSignature(pDesc, ppResult, ppError);
-#else
-    return d3d12SerializeVersionedRootSignature(pDesc, ppResult, ppError);
+    if (mDeviceConfiguration) {
+        return mDeviceConfiguration->SerializeVersionedRootSignature(pDesc, ppResult, ppError);
+    }
 #endif
+    return d3d12SerializeVersionedRootSignature(pDesc, ppResult, ppError);
 }
 
 HRESULT PlatformFunctions::CreateVersionedRootSignatureDeserializer(const void* pBlob,
@@ -126,17 +128,24 @@ HRESULT PlatformFunctions::CreateVersionedRootSignatureDeserializer(const void* 
                                                                     REFIID riid,
                                                                     void** ppDeserializer) const {
 #ifdef DAWN_USE_AGILITY_SDK
-    return mDeviceConfiguration->CreateVersionedRootSignatureDeserializer(pBlob, size, riid,
-                                                                          ppDeserializer);
-#else
-    return d3d12CreateVersionedRootSignatureDeserializer(pBlob, size, riid, ppDeserializer);
+    if (mDeviceConfiguration) {
+        return mDeviceConfiguration->CreateVersionedRootSignatureDeserializer(pBlob, size, riid,
+                                                                              ppDeserializer);
+    }
 #endif
+    return d3d12CreateVersionedRootSignatureDeserializer(pBlob, size, riid, ppDeserializer);
 }
 
 #ifdef DAWN_USE_AGILITY_SDK
 void PlatformFunctions::EnsureAgilitySDKDeviceFactory() {
     // This helper is invoked exactly once by Initialize().
     DAWN_CHECK(!mDeviceFactory);
+
+    if (!IsWindowsDeveloperModeEnabled()) {
+        dawn::InfoLog() << "[AgilitySDK] Developer Mode is not enabled; skipping Agility SDK "
+                           "device factory creation.";
+        return;
+    }
 
     // d3d12GetInterface must be available when building with Agility SDK.
     // TODO(crbug.com/517940507): Gracefully handle when D3D12GetInterface is not available.
@@ -146,7 +155,12 @@ void PlatformFunctions::EnsureAgilitySDKDeviceFactory() {
     DAWN_CHECK(
         SUCCEEDED(d3d12GetInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfig1))));
 
-    DAWN_CHECK(SUCCEEDED(sdkConfig1->CreateDeviceFactory(D3D12_PREVIEW_SDK_VERSION, ".\\D3D12\\",
+    std::string baseDir = std::string(".") + GetPathSeparator();
+    if (auto moduleDirectory = GetModuleDirectory()) {
+        baseDir = std::move(*moduleDirectory);
+    }
+    std::string sdkPath = std::move(baseDir) + "D3D12" + GetPathSeparator();
+    DAWN_CHECK(SUCCEEDED(sdkConfig1->CreateDeviceFactory(D3D12_PREVIEW_SDK_VERSION, sdkPath.c_str(),
                                                          IID_PPV_ARGS(&mDeviceFactory))));
 
     // Allow the factory to return an existing compatible device rather than
@@ -165,10 +179,10 @@ void PlatformFunctions::EnsureAgilitySDKDeviceFactory() {
         HRESULT hr = mDeviceFactory->EnableExperimentalFeatures(_countof(features), features,
                                                                 nullptr, nullptr);
         if (FAILED(hr)) {
-            dawn::InfoLog()
-                << "D3D12ExperimentalShaderModels, needed for LinAlg, is not supported, either "
-                   "because it's unrecognized, or Developer Mode is not enabled, or some other "
-                   "reason.";
+            dawn::InfoLog() << "[AgilitySDK] D3D12ExperimentalShaderModels, needed for LinAlg, is "
+                               "not supported, either because it's unrecognized, or Developer Mode "
+                               "is not enabled, or some other reason.";
+            return;
         }
     }
 
@@ -196,23 +210,16 @@ MaybeError PlatformFunctions::EnsureDXCLibraries(std::span<const std::string> se
     // TODO(dawn:766)
     // Statically linked with dxcompiler.lib in UWP
     // currently linked with dxcompiler.lib making CoreApp unable to activate
-    // LoadDXIL and LoadDXCompiler will fail in UWP, but Initialize() can still be
+    // LoadDXCompiler will fail in UWP, but Initialize() can still be
     // successfully executed.
 
-    if (mDXILLib.Valid()) {
-        // The libraries are already loaded, no need to load them again.
-        DAWN_CHECK(mDXCompilerLib.Valid());
+    if (mDXCompilerLib.Valid()) {
+        // The library is already loaded, no need to load it again.
         return {};
     }
 
-    DynamicLib dxilLib;
-    std::string error;
-    // DXIL must be loaded before DXC, otherwise shader signing is unavailable
-    if (!dxilLib.Open("dxil.dll", searchPaths, &error)) {
-        return DAWN_INTERNAL_ERROR(std::move(error));
-    }
-
     DynamicLib dxCompilerLib;
+    std::string error;
     if (!dxCompilerLib.Open("dxcompiler.dll", searchPaths, &error)) {
         return DAWN_INTERNAL_ERROR(std::move(error));
     }
@@ -222,7 +229,6 @@ MaybeError PlatformFunctions::EnsureDXCLibraries(std::span<const std::string> se
     }
 
     mDXCompilerLib = std::move(dxCompilerLib);
-    mDXILLib = std::move(dxilLib);
     return {};
 }
 #endif  // DAWN_USE_BUILT_DXC

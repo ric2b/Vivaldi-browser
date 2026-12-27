@@ -209,7 +209,6 @@ public class NtpThemeCoordinatorUnitTest {
         verify(mNtpThemeCollectionsCoordinator)
                 .initializeBottomSheetContent(eq(BottomSheetType.THEME_COLLECTIONS));
         verify(mBottomSheetDelegate).onNewColorSelected(eq(true));
-        verify(mBottomSheetDelegate).onNewThemeCollectionImageSelected(eq(bitmap));
         verify(mMediator)
                 .updateTrailingIconVisibilityForSectionType(NtpBackgroundType.THEME_COLLECTION);
 
@@ -249,9 +248,9 @@ public class NtpThemeCoordinatorUnitTest {
                 mock(NtpChromeColorsCoordinator.class);
         mCoordinator.setNtpChromeColorsCoordinatorForTesting(mockChromeColorsCoordinator);
         mCoordinator.addThemeBottomSheetObserverForTesting(mockChromeColorsCoordinator);
-
         mCoordinator.onChromeColorSelected();
 
+        verify(mMediator).onChromeColorSelected();
         // Verifies that notifyBottomSheetBackgroundTypeChanged() is called and triggers
         // onBackgroundTypeChanged() for all registered observers
         verify(mMockObserver).onBackgroundTypeChanged();

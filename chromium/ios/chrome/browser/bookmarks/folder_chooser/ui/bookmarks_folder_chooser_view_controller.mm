@@ -208,9 +208,15 @@ using bookmarks::BookmarkNode;
 
 }
 
-- (void)didMoveToParentViewController:(UIViewController*)parent {
-  [super didMoveToParentViewController:parent];
-  if (!parent) {
+- (void)viewDidDisappear:(BOOL)animated {
+  [super viewDidDisappear:animated];
+  if (self.coordinatorIsStopping) {
+    return;
+  }
+  // Exclude when the disappearance is due to pushing a new view controller
+  // into stack.
+  if (self.isBeingDismissed || self.navigationController.isBeingDismissed ||
+      self.isMovingFromParentViewController) {
     [self.delegate bookmarksFolderChooserViewControllerDidDismiss:self];
   }
 }
@@ -289,6 +295,20 @@ using bookmarks::BookmarkNode;
       [self.delegate showBookmarksFolderEditorWithParentFolderNode:parentNode];
       return;
     }
+
+    if (IsVivaldiRunning()) {
+      TableViewBookmarksFolderItem* folderItem =
+          base::apple::ObjCCast<TableViewBookmarksFolderItem>(
+              [self.tableViewModel itemAtIndexPath:indexPath]);
+      const BookmarkNode* folder = folderItem.bookmarkNode;
+      if (!folder) {
+        return;
+      }
+      [_mutator setSelectedFolderNode:folder];
+      [self delayedNotifyDelegateOfSelection];
+      return;
+    } // End Vivaldi
+
     // If new folders are allowed, we need to offset by 1 to get the right
     // BookmarkNode from folders.
     CHECK(folderIndex > 0, base::NotFatalUntil::M152);
@@ -311,13 +331,6 @@ using bookmarks::BookmarkNode;
           ? [self.dataSource.accountDataSource bookmarkNodeForId:folderId]
           : [self.dataSource.localOrSyncableDataSource
                 bookmarkNodeForId:folderId];
-
-  if (IsVivaldiRunning()) {
-    TableViewBookmarksFolderItem* folderItem =
-        base::apple::ObjCCast<TableViewBookmarksFolderItem>(
-            [self.tableViewModel itemAtIndexPath:indexPath]);
-    folder = folderItem.bookmarkNode;
-  } // End Vivaldi
 
   if (!folder) {
     return;

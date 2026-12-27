@@ -774,8 +774,7 @@ void WidgetBase::RequestNewLayerTreeFrameSink(
         main_thread_compositor_task_runner_;
   }
 
-  if (base::FeatureList::IsEnabled(features::kDirectCompositorThreadIpc) &&
-      !for_web_tests && params.embedder_params->compositor_task_runner &&
+  if (!for_web_tests && params.embedder_params->compositor_task_runner &&
       mojo::IsDirectReceiverSupported()) {
     params.embedder_params->use_direct_client_receiver = true;
   }
@@ -1264,7 +1263,11 @@ void WidgetBase::UpdateTextInputStateInternal(bool show_virtual_keyboard,
       ime_event_guard_->set_show_virtual_keyboard(true);
     return;
   }
+  base::WeakPtr<WidgetBase> weak_this = weak_ptr_factory_.GetWeakPtr();
   ui::TextInputType new_type = GetTextInputType();
+  if (!weak_this) {
+    return;
+  }
   if (IsDateTimeInput(new_type))
     return;  // Not considered as a text input field in WebKit/Chromium.
 
@@ -1276,7 +1279,6 @@ void WidgetBase::UpdateTextInputStateInternal(bool show_virtual_keyboard,
   std::optional<gfx::Rect> control_bounds;
   std::optional<gfx::Rect> selection_bounds;
   if (frame_widget) {
-    base::WeakPtr<WidgetBase> weak_this = weak_ptr_factory_.GetWeakPtr();
     new_info = frame_widget->TextInputInfo();
     if (!weak_this) {
       return;
@@ -1290,6 +1292,12 @@ void WidgetBase::UpdateTextInputStateInternal(bool show_virtual_keyboard,
     // focused element.
     frame_widget->GetEditContextBoundsInWindow(&control_bounds,
                                                &selection_bounds);
+    // Querying edit context bounds can trigger layout updates or synchronous
+    // events that may result in widget destruction. Ensure WidgetBase is still
+    // alive before proceeding.
+    if (!weak_this) {
+      return;
+    }
   }
   const ui::TextInputMode new_mode =
       ConvertWebTextInputMode(new_info.input_mode);
@@ -1324,6 +1332,11 @@ void WidgetBase::UpdateTextInputStateInternal(bool show_virtual_keyboard,
     if (!new_info.ime_text_spans.empty() && frame_widget) {
       params->ime_text_spans_info =
           frame_widget->GetImeTextSpansInfo(new_info.ime_text_spans);
+      // Querying IME text spans info can update layout and destroy the widget.
+      // Ensure WidgetBase is still alive before proceeding.
+      if (!weak_this) {
+        return;
+      }
     }
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
     if (next_previous_flags_ == kInvalidNextPreviousFlagsValue) {
@@ -1332,8 +1345,14 @@ void WidgetBase::UpdateTextInputStateInternal(bool show_virtual_keyboard,
       // Also we won't send WidgetHostMsg_TextInputStateChanged if next/previous
       // focusable status is changed.
       if (frame_widget) {
-        next_previous_flags_ =
+        const int32_t next_previous_flags =
             frame_widget->ComputeWebTextInputNextPreviousFlags();
+        // Computing focus navigation flags can potentially result in widget
+        // destruction. Ensure WidgetBase is still alive before proceeding.
+        if (!weak_this) {
+          return;
+        }
+        next_previous_flags_ = next_previous_flags;
       } else {
         // For safety in case GetInputMethodController() is null, because -1 is
         // invalid value to send to browser process.
@@ -1374,6 +1393,10 @@ void WidgetBase::UpdateTextInputStateInternal(bool show_virtual_keyboard,
           ui::mojom::VirtualKeyboardVisibilityRequest::NONE) {
         // Reset the visibility state.
         frame_widget->ResetVirtualKeyboardVisibilityRequest();
+        // Ensure WidgetBase is still alive before proceeding.
+        if (!weak_this) {
+          return;
+        }
       }
     }
 
@@ -1470,11 +1493,16 @@ void WidgetBase::UpdateCompositionInfo(bool immediate_request) {
   gfx::Range range;
   Vector<gfx::Rect> character_bounds;
 
-  if (GetTextInputType() == ui::TextInputType::TEXT_INPUT_TYPE_NONE) {
+  base::WeakPtr<WidgetBase> weak_this = weak_ptr_factory_.GetWeakPtr();
+  ui::TextInputType text_input_type = GetTextInputType();
+  if (!weak_this) {
+    return;
+  }
+
+  if (text_input_type == ui::TextInputType::TEXT_INPUT_TYPE_NONE) {
     // Composition information is only available on editable node.
     range = gfx::Range::InvalidRange();
   } else {
-    base::WeakPtr<WidgetBase> weak_this = weak_ptr_factory_.GetWeakPtr();
     GetCompositionRange(&range);
     if (!weak_this) {
       return;

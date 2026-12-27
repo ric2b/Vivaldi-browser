@@ -4,9 +4,13 @@
 
 #include "components/history/core/browser/url_database.h"
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "base/check.h"
+#include "base/containers/flat_map.h"
 #include "base/i18n/case_conversion.h"
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
@@ -134,6 +138,57 @@ bool URLDatabase::GetURLRow(URLID url_id, URLRow* info) {
     return FillURLRow(statement, info);
   }
   return false;
+}
+
+bool URLDatabase::GetURLRows(base::span<const URLID> url_ids,
+                             base::flat_map<URLID, URLRow>* url_rows) {
+  CHECK(url_rows);
+  url_rows->clear();
+  if (url_ids.empty()) {
+    return true;
+  }
+
+  std::vector<std::pair<URLID, URLRow>> rows;
+  rows.reserve(url_ids.size());
+
+  // 250 items easily fits the default 150-item page size in a single query
+  // while staying well below SQLite's max variable limits.
+  constexpr size_t kBatchSize = 250;
+
+  for (size_t chunk_start = 0; chunk_start < url_ids.size();
+       chunk_start += kBatchSize) {
+    const size_t chunk_end = std::min(chunk_start + kBatchSize, url_ids.size());
+    const size_t chunk_size = chunk_end - chunk_start;
+
+    std::string sql = "SELECT" HISTORY_URL_ROW_FIELDS "FROM urls WHERE id IN (";
+    sql.reserve(sql.size() + chunk_size * 2);
+    for (size_t j = 0; j < chunk_size; ++j) {
+      if (j > 0) {
+        sql.push_back(',');
+      }
+      sql.push_back('?');
+    }
+    sql.push_back(')');
+
+    sql::Statement statement(GetDB().GetUniqueStatement(sql));
+
+    for (size_t j = 0; j < chunk_size; ++j) {
+      statement.BindInt64(static_cast<int>(j), url_ids[chunk_start + j]);
+    }
+
+    while (statement.Step()) {
+      URLRow row;
+      if (FillURLRow(statement, &row)) {
+        rows.emplace_back(row.id(), std::move(row));
+      }
+    }
+
+    if (!statement.Succeeded()) {
+      return false;
+    }
+  }
+  *url_rows = base::flat_map<URLID, URLRow>(std::move(rows));
+  return true;
 }
 
 URLID URLDatabase::GetRowForURL(const GURL& url, URLRow* info) {
@@ -295,6 +350,18 @@ bool URLDatabase::InitURLEnumeratorForEverything(URLEnumerator* enumerator) {
   return enumerator->statement_.is_valid();
 }
 
+bool URLDatabase::InitURLEnumeratorForTypedOrSearched(
+    URLEnumerator* enumerator) {
+  DCHECK(!enumerator->initialized_);
+  DCHECK(has_keyword_search_terms_);
+  enumerator->statement_.Assign(GetDB().GetCachedStatement(
+      SQL_FROM_HERE, "SELECT" HISTORY_URL_ROW_FIELDS
+                     "FROM urls WHERE typed_count > 0 OR "
+                     "id IN (SELECT url_id FROM keyword_search_terms)"));
+  enumerator->initialized_ = enumerator->statement_.is_valid();
+  return enumerator->statement_.is_valid();
+}
+
 bool URLDatabase::InitURLEnumeratorForSignificant(URLEnumerator* enumerator) {
   DCHECK(!enumerator->initialized_);
   static constexpr char kSql[] =
@@ -414,6 +481,34 @@ bool URLDatabase::FindShortestURLFromBase(const std::string& base,
   return false;
 }
 
+bool URLDatabase::GetURLCountAndLastVisitForPrefix(
+    const std::string& prefix,
+    URLCountAndLastVisitRow* row) {
+  if (prefix.empty()) {
+    return false;
+  }
+
+  sql::Statement statement(
+      GetDB().GetCachedStatement(SQL_FROM_HERE,
+                                 "SELECT COUNT(*), MAX(last_visit_time) "
+                                 "FROM urls "
+                                 "WHERE url >= ? AND url < ?"));
+
+  std::string end_query = database_utils::UpperBoundString(prefix);
+  statement.BindString(0, prefix);
+  statement.BindString(1, end_query);
+
+  if (!statement.Step()) {
+    return false;
+  }
+
+  if (row) {
+    row->count = statement.ColumnInt(0);
+    row->last_visit_time = statement.ColumnTime(1);
+  }
+  return true;
+}
+
 URLRows URLDatabase::GetTextMatches(const std::u16string& query) {
   return GetTextMatchesWithAlgorithm(query,
                                      query_parser::MatchingAlgorithm::DEFAULT);
@@ -528,6 +623,19 @@ bool URLDatabase::SetKeywordSearchTermsForURL(URLID url_id,
   statement.BindInt64(1, url_id);
   statement.BindString16(2, term);
   statement.BindString16(3, NormalizeTerm(term));
+  return statement.Run();
+}
+
+bool URLDatabase::InsertKeywordSearchTermRow(const KeywordSearchTermRow& row) {
+  DCHECK(has_keyword_search_terms_);
+  sql::Statement statement(GetDB().GetCachedStatement(
+      SQL_FROM_HERE,
+      "INSERT INTO keyword_search_terms (keyword_id, url_id, term, "
+      "normalized_term) VALUES (?,?,?,?)"));
+  statement.BindInt64(0, row.keyword_id);
+  statement.BindInt64(1, row.url_id);
+  statement.BindString16(2, row.term);
+  statement.BindString16(3, row.normalized_term);
   return statement.Run();
 }
 
@@ -676,6 +784,20 @@ URLDatabase::CreateKeywordSearchTermVisitEnumerator(KeywordID keyword_id) {
   return enumerator;
 }
 
+std::unique_ptr<KeywordSearchTermRowEnumerator>
+URLDatabase::CreateKeywordSearchTermRowEnumerator() {
+  DCHECK(has_keyword_search_terms_);
+  auto enumerator = base::WrapUnique(new KeywordSearchTermRowEnumerator());
+  enumerator->statement_.Assign(GetDB().GetCachedStatement(
+      SQL_FROM_HERE,
+      "SELECT keyword_id, url_id, term, normalized_term "
+      "FROM keyword_search_terms"));
+  if (!enumerator->statement_.is_valid()) {
+    return nullptr;
+  }
+  return enumerator;
+}
+
 bool URLDatabase::DeleteKeywordSearchTerm(const std::u16string& term) {
   sql::Statement statement(GetDB().GetCachedStatement(SQL_FROM_HERE,
       "DELETE FROM keyword_search_terms WHERE term=?"));
@@ -739,8 +861,8 @@ bool URLDatabase::CreateURLTable(bool is_temporary) {
        "typed_count INTEGER DEFAULT 0 NOT NULL,"
        "last_visit_time INTEGER NOT NULL,"
        "hidden INTEGER DEFAULT 0 NOT NULL)"});
-  // IMPORTANT: If you change the columns, also update in_memory_database.cc
-  // where the values are copied (InitFromDisk).
+  // IMPORTANT: If you change the columns, also update FillURLRow() and
+  // InsertOrUpdateURLRowByID(), which InMemoryDatabase uses to copy rows.
 
   return GetDB().Execute(sql);
 }

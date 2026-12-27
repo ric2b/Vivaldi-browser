@@ -15,8 +15,11 @@
 #include "components/omnibox/browser/actions/omnibox_pedal_provider.h"
 #include "components/omnibox/browser/mock_autocomplete_provider_client.h"
 #include "components/omnibox/common/omnibox_features.h"
+#include "components/strings/grit/components_strings.h"
 #include "components/sync/base/features.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 
 class OmniboxPedalImplementationsTest : public testing::Test {
@@ -32,16 +35,15 @@ class OmniboxPedalImplementationsTest : public testing::Test {
     InitPedals();
   }
 
-  void InitPedals() {
+  void InitPedals(
+      OmniboxPedalProfileType profile_type = OmniboxPedalProfileType::kRegular,
+      OmniboxPedalOtrType otr_type = OmniboxPedalOtrType::kIncognito) {
     // Note, pedals initialization must happen after features are initialized so
     // that field trial checks will allow instantiation of all pedals.
     autocomplete_provider_client_.set_pedal_provider(
         std::make_unique<OmniboxPedalProvider>(
             autocomplete_provider_client_,
-            GetPedalImplementations(
-                autocomplete_provider_client_.IsIncognitoProfile(),
-                autocomplete_provider_client_.IsGuestSession(),
-                /*testing=*/true)));
+            GetPedalImplementations(profile_type, otr_type, /*testing=*/true)));
   }
 
   OmniboxPedalProvider* provider() {
@@ -49,24 +51,20 @@ class OmniboxPedalImplementationsTest : public testing::Test {
   }
 
   void SetIncognitoProfile() {
-    // This macro mutates the client state to go off the record.
-    EXPECT_CALL(autocomplete_provider_client_, IsIncognitoProfile())
-        .WillOnce(testing::Return(true));
-    InitPedals();
+    InitPedals(OmniboxPedalProfileType::kOtrWithRegularParent,
+               OmniboxPedalOtrType::kIncognito);
   }
 
   void SetGuestSession() {
-    // This macro mutates the client state to go off the record.
-    EXPECT_CALL(autocomplete_provider_client_, IsGuestSession())
-        .WillOnce(testing::Return(true));
-    InitPedals();
+    InitPedals(OmniboxPedalProfileType::kGuest,
+               OmniboxPedalOtrType::kIncognito);
   }
 
   void OnAutocompleteAccept(const GURL& destination_url,
                             TemplateURLRef::PostContent* post_content,
                             WindowOpenDisposition disposition,
                             ui::PageTransition transition,
-                            AutocompleteMatchType::Type match_type,
+                            omnibox::AutocompleteMatchType match_type,
                             base::TimeTicks match_selection_timestamp,
                             bool destination_url_entered_without_scheme,
                             bool destination_url_entered_with_http_scheme,
@@ -18018,6 +18016,74 @@ TEST_F(OmniboxPedalImplementationsTest,
 TEST_F(OmniboxPedalImplementationsTest,
        UnorderedSynonymExpressionsAreConceptMatches) {
   TestLiteralConceptExpressions();
+}
+
+TEST_F(OmniboxPedalImplementationsTest, PedalCloseIncognitoWindowsStrings) {
+#if !BUILDFLAG(IS_ANDROID)
+  auto pedals_incognito = GetPedalImplementations(
+      OmniboxPedalProfileType::kOtrWithRegularParent,
+      OmniboxPedalOtrType::kIncognito, /*testing=*/true);
+  auto it_incognito =
+      pedals_incognito.find(OmniboxPedalId::CLOSE_INCOGNITO_WINDOWS);
+  ASSERT_NE(it_incognito, pedals_incognito.end());
+  EXPECT_EQ(it_incognito->second->GetLabelStrings().hint,
+            l10n_util::GetStringUTF16(
+                IDS_OMNIBOX_PEDAL_CLOSE_INCOGNITO_WINDOWS_HINT));
+  EXPECT_EQ(it_incognito->second->GetLabelStrings().suggestion_contents,
+            l10n_util::GetStringUTF16(
+                IDS_OMNIBOX_PEDAL_CLOSE_INCOGNITO_WINDOWS_SUGGESTION_CONTENTS));
+
+  auto pedals_isolated =
+      GetPedalImplementations(OmniboxPedalProfileType::kOtrWithRegularParent,
+                              OmniboxPedalOtrType::kIsolated, /*testing=*/true);
+  auto it_isolated =
+      pedals_isolated.find(OmniboxPedalId::CLOSE_INCOGNITO_WINDOWS);
+  ASSERT_NE(it_isolated, pedals_isolated.end());
+  EXPECT_EQ(
+      it_isolated->second->GetLabelStrings().hint,
+      l10n_util::GetStringUTF16(IDS_OMNIBOX_PEDAL_CLOSE_ISOLATED_WINDOWS_HINT));
+  EXPECT_EQ(it_isolated->second->GetLabelStrings().suggestion_contents,
+            l10n_util::GetStringUTF16(
+                IDS_OMNIBOX_PEDAL_CLOSE_ISOLATED_WINDOWS_SUGGESTION_CONTENTS));
+#endif
+}
+
+TEST_F(OmniboxPedalImplementationsTest, PedalLaunchIncognitoStrings) {
+#if !BUILDFLAG(IS_ANDROID)
+  auto pedals_regular = GetPedalImplementations(
+      OmniboxPedalProfileType::kRegular, OmniboxPedalOtrType::kIncognito,
+      /*testing=*/true);
+  auto it_regular = pedals_regular.find(OmniboxPedalId::LAUNCH_INCOGNITO);
+  ASSERT_NE(it_regular, pedals_regular.end());
+  EXPECT_EQ(it_regular->second->GetLabelStrings().hint,
+            l10n_util::GetStringUTF16(IDS_OMNIBOX_PEDAL_LAUNCH_INCOGNITO_HINT));
+  EXPECT_EQ(it_regular->second->GetLabelStrings().suggestion_contents,
+            l10n_util::GetStringUTF16(
+                IDS_OMNIBOX_PEDAL_LAUNCH_INCOGNITO_SUGGESTION_CONTENTS));
+
+  auto pedals_isolated = GetPedalImplementations(
+      OmniboxPedalProfileType::kRegular, OmniboxPedalOtrType::kIsolated,
+      /*testing=*/true);
+  auto it_isolated = pedals_isolated.find(OmniboxPedalId::LAUNCH_INCOGNITO);
+  ASSERT_NE(it_isolated, pedals_isolated.end());
+  EXPECT_EQ(it_isolated->second->GetLabelStrings().hint,
+            l10n_util::GetStringUTF16(IDS_OMNIBOX_PEDAL_LAUNCH_ISOLATED_HINT));
+  EXPECT_EQ(it_isolated->second->GetLabelStrings().suggestion_contents,
+            l10n_util::GetStringUTF16(
+                IDS_OMNIBOX_PEDAL_LAUNCH_ISOLATED_SUGGESTION_CONTENTS));
+
+  auto pedals_otr_isolated =
+      GetPedalImplementations(OmniboxPedalProfileType::kOtrWithRegularParent,
+                              OmniboxPedalOtrType::kIsolated, /*testing=*/true);
+  auto it_otr_isolated =
+      pedals_otr_isolated.find(OmniboxPedalId::LAUNCH_INCOGNITO);
+  ASSERT_NE(it_otr_isolated, pedals_otr_isolated.end());
+  EXPECT_EQ(it_otr_isolated->second->GetLabelStrings().hint,
+            l10n_util::GetStringUTF16(IDS_OMNIBOX_PEDAL_LAUNCH_ISOLATED_HINT));
+  EXPECT_EQ(it_otr_isolated->second->GetLabelStrings().suggestion_contents,
+            l10n_util::GetStringUTF16(
+                IDS_OMNIBOX_PEDAL_LAUNCH_ISOLATED_SUGGESTION_CONTENTS));
+#endif
 }
 
 TEST_F(OmniboxPedalImplementationsTest, MemoryUsageIsModerate) {

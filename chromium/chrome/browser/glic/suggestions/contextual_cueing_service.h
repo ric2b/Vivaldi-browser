@@ -16,8 +16,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
 #include "base/time/time.h"
-#include "chrome/browser/contextual_cueing/nudge_cap_tracker.h"
 #include "chrome/browser/glic/suggestions/contextual_cueing_enums.h"
+#include "components/contextual_cueing/nudge_cap_tracker.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/page_content_annotations/content/page_content_extraction_service.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
@@ -120,6 +120,8 @@ class ContextualCueingService
   GetOutstandingPinnedTabsContents();
 
  private:
+  friend class ContextualCueingServiceTest;
+
   // page_content_annotations::PageContentExtractionService::Observer:
   void OnPageContentExtracted(
       content::Page& page,
@@ -130,7 +132,7 @@ class ContextualCueingService
 
   // Returns true if the given url is of a page type eligible for contextual
   // suggestions.
-  bool IsPageTypeEligibleForContextualSuggestions(GURL url) const;
+  bool IsPageTypeEligibleForContextualSuggestions(const GURL& url) const;
 
   // Utility method to create the initial zero state suggestions request.
   std::unique_ptr<ZeroStateSuggestionsRequest> MakeZeroStateSuggestionsRequest(

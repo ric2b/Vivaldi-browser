@@ -8,7 +8,9 @@
 
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -17,7 +19,8 @@
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
-#include "base/win/security_descriptor.h"
+#include "base/win/access_token.h"
+#include "base/win/scoped_handle.h"
 #include "base/win/sid.h"
 #include "chrome/updater/app/server/win/updater_idl.h"
 #include "chrome/updater/app/server/win/updater_internal_idl.h"
@@ -62,24 +65,66 @@ Microsoft::WRL::ComPtr<IUnknown> DialUpdateService(UpdaterScope scope,
 }
 
 bool IsServerElevated(HANDLE pipe_handle) {
-  std::optional<base::win::SecurityDescriptor> sd =
-      base::win::SecurityDescriptor::FromHandle(
-          pipe_handle, base::win::SecurityObjectType::kFile,
-          OWNER_SECURITY_INFORMATION);
-  if (!sd) {
-    PLOG(ERROR) << "Failed to get security descriptor for pipe";
+  DWORD pid = 0;
+  if (!::GetNamedPipeServerProcessId(pipe_handle, &pid)) {
+    PLOG(ERROR) << "Failed to get named pipe server process ID";
     return false;
   }
 
-  const std::optional<base::win::Sid>& owner = sd->owner();
-  if (!owner) {
-    LOG(ERROR) << "Pipe owner is missing";
+  base::win::ScopedHandle process(
+      ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+  if (!process.is_valid()) {
+    PLOG(ERROR) << "Failed to open named pipe server process " << pid;
     return false;
   }
 
-  return *owner == base::win::Sid(base::win::WellKnownSid::kLocalSystem) ||
-         *owner ==
+  std::optional<base::win::AccessToken> server_token =
+      base::win::AccessToken::FromProcess(process.get());
+  if (!server_token) {
+    LOG(ERROR) << "Failed to get access token for server process " << pid;
+    return false;
+  }
+
+  const base::win::Sid owner = server_token->Owner();
+  return owner == base::win::Sid(base::win::WellKnownSid::kLocalSystem) ||
+         owner ==
              base::win::Sid(base::win::WellKnownSid::kBuiltinAdministrators);
+}
+
+std::optional<mojo::PlatformChannelEndpoint> ConnectToUpdateService(
+    UpdaterScope scope,
+    const mojo::NamedPlatformChannel::ServerName& server_name,
+    mojo::NamedPlatformChannel::PipeNameType pipe_name_type) {
+  mojo::NamedPlatformChannel::Options options;
+  options.server_name = server_name;
+  options.allow_impersonation = true;
+  options.verify_server_privilege = true;
+  options.pipe_name_type = pipe_name_type;
+  mojo::PlatformChannelEndpoint connected_endpoint =
+      named_mojo_ipc_server::ConnectToServer(options);
+  if (!connected_endpoint.is_valid() ||
+      (IsSystemInstall(scope) &&
+       !IsServerElevated(
+           connected_endpoint.platform_handle().GetHandle().get()))) {
+    return std::nullopt;
+  }
+  return connected_endpoint;
+}
+
+// `::WaitNamedPipeW` reports ERROR_FILE_NOT_FOUND only when NPFS has no pipe
+// registered under the name, and ERROR_PATH_NOT_FOUND when the prefix
+// directory itself is absent; a pipe that exists but is busy reports
+// ERROR_SEM_TIMEOUT instead.
+bool IsPipeMissing(const mojo::NamedPlatformChannel::ServerName& server_name,
+                   mojo::NamedPlatformChannel::PipeNameType pipe_name_type) {
+  const std::wstring pipe_name =
+      mojo::NamedPlatformChannel::GetPipeNameFromServerName(server_name,
+                                                            pipe_name_type);
+  if (::WaitNamedPipeW(pipe_name.c_str(), 1)) {
+    return false;
+  }
+  const DWORD error = ::GetLastError();
+  return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 }
 
 void ConnectMojoImpl(
@@ -87,6 +132,7 @@ void ConnectMojoImpl(
     bool is_internal_service,
     int tries,
     base::Time deadline,
+    Microsoft::WRL::ComPtr<IUnknown> server,
     base::OnceCallback<void(std::optional<mojo::PlatformChannelEndpoint>,
                             Microsoft::WRL::ComPtr<IUnknown>)>
         connected_callback) {
@@ -98,51 +144,104 @@ void ConnectMojoImpl(
     return;
   }
 
-  Microsoft::WRL::ComPtr<IUnknown> server;
   auto endpoint = [&]() -> std::optional<mojo::PlatformChannelEndpoint> {
-    Microsoft::WRL::ComPtr<IUnknown> result =
-        DialUpdateService(scope, is_internal_service);
-    if (!result) {
-      return std::nullopt;
+    // Dial once per connect sequence and hold the reference across retries.
+    // Releasing it between attempts can drop the server's WRL module object
+    // count to zero, at which point the `Module<OutOfProc>` release notifier
+    // calls `AppServerWin::Stop`, which revokes the class objects and shuts
+    // the server down; re-dialing then activates yet another server process.
+    // For user installs, COM launches a new server process once the class
+    // objects are revoked. For system installs, the server runs as a Windows
+    // service, and `AppServerWin::Stop` first reports `SERVICE_STOP_PENDING`
+    // so that the SCM hands new activations to a fresh service process. Since
+    // the reference is never re-acquired, a server that dies while a client is
+    // connecting fails this sequence; the proxy reconnects from scratch on
+    // the next RPC.
+    if (!server) {
+      server = DialUpdateService(scope, is_internal_service);
+      if (!server) {
+        return std::nullopt;
+      }
     }
 
-    server = result;
-    mojo::NamedPlatformChannel::Options options;
-    options.server_name = is_internal_service
-                              ? GetUpdateServiceInternalServerName(scope)
-                              : GetUpdateServiceServerName(scope);
-    options.allow_impersonation = true;
-    options.verify_server_privilege = true;
-    mojo::PlatformChannelEndpoint connected_endpoint =
-        named_mojo_ipc_server::ConnectToServer(options);
-    if (IsSystemInstall(scope) && connected_endpoint.is_valid() &&
-        !IsServerElevated(
-            connected_endpoint.platform_handle().GetHandle().get())) {
-      return std::nullopt;
+    const mojo::NamedPlatformChannel::ServerName server_name =
+        is_internal_service ? GetUpdateServiceInternalServerName(scope)
+                            : GetUpdateServiceServerName(scope);
+
+    if (IsSystemInstall(scope) && !is_internal_service) {
+      return SelectUpdateServiceEndpoint(
+          [&](mojo::NamedPlatformChannel::PipeNameType pipe_name_type) {
+            return ConnectToUpdateService(scope, server_name, pipe_name_type);
+          },
+          [&](mojo::NamedPlatformChannel::PipeNameType pipe_name_type) {
+            return IsPipeMissing(server_name, pipe_name_type);
+          });
     }
-    return connected_endpoint;
+
+    return ConnectToUpdateService(
+        scope, server_name, mojo::NamedPlatformChannel::PipeNameType::kDefault);
   }();
 
-  if (tries >= 1 && !endpoint) {
-    VLOG(1) << "Failed to connect to remote mojo service, is_internal_service: "
+  if (endpoint) {
+    std::move(connected_callback).Run(std::move(endpoint), std::move(server));
+    return;
+  }
+
+  // `server` is still null only if `CoCreateInstance` failed, and every earlier
+  // attempt must have failed the same way, so `tries` counts failed dials. A
+  // failed dial is not waiting for a server that is already starting, so the
+  // time-bounded wait below does not apply; keep the previous limit of two
+  // attempts.
+  constexpr int kMaxDialAttempts = 2;
+  if (!server && tries + 1 >= kMaxDialAttempts) {
+    VLOG(1) << "Failed to activate remote mojo service, is_internal_service: "
             << is_internal_service << ", scope: " << scope;
     std::move(connected_callback).Run(std::nullopt, {});
     return;
   }
 
-  if (endpoint && endpoint->is_valid()) {
-    std::move(connected_callback).Run(std::move(endpoint), server);
-    return;
-  }
-
+  // Keep retrying until `deadline`, which is clamped in `ConnectMojo`. A retry
+  // does not relaunch anything; it only waits for the server that is already
+  // starting to publish its pipe, so back off linearly up to a cap.
+  constexpr base::TimeDelta kRetryBackoffStep = base::Milliseconds(200);
+  constexpr base::TimeDelta kMaxRetryBackoff = base::Seconds(1);
+  const base::TimeDelta delay =
+      std::min(kRetryBackoffStep * (tries + 1), kMaxRetryBackoff);
+  VLOG(2) << "Failed to connect to remote mojo service, is_internal_service: "
+          << is_internal_service << ", scope: " << scope << ", retrying in "
+          << delay;
   base::ThreadPool::PostDelayedTask(
       FROM_HERE, {base::MayBlock()},
       base::BindOnce(&ConnectMojoImpl, scope, is_internal_service, tries + 1,
-                     deadline, std::move(connected_callback)),
-      base::Milliseconds(200 * tries));
+                     deadline, std::move(server),
+                     std::move(connected_callback)),
+      delay);
 }
 
 }  // namespace
+
+std::optional<mojo::PlatformChannelEndpoint> SelectUpdateServiceEndpoint(
+    base::FunctionRef<std::optional<mojo::PlatformChannelEndpoint>(
+        mojo::NamedPlatformChannel::PipeNameType)> connect,
+    base::FunctionRef<bool(mojo::NamedPlatformChannel::PipeNameType)>
+        is_pipe_missing) {
+  constexpr auto kProtected =
+      mojo::NamedPlatformChannel::PipeNameType::kAdminProtected;
+  constexpr auto kDefault = mojo::NamedPlatformChannel::PipeNameType::kDefault;
+
+  if (std::optional<mojo::PlatformChannelEndpoint> endpoint =
+          connect(kProtected)) {
+    return endpoint;
+  }
+
+  // A server serving the legacy pipe but not the protected one either predates
+  // it or failed to create it; both want the fallback. While the server is
+  // still starting neither pipe exists yet, so retry instead of downgrading.
+  if (is_pipe_missing(kProtected) && !is_pipe_missing(kDefault)) {
+    return connect(kDefault);
+  }
+  return std::nullopt;
+}
 
 void ConnectMojo(
     UpdaterScope scope,
@@ -151,8 +250,14 @@ void ConnectMojo(
     base::OnceCallback<void(std::optional<mojo::PlatformChannelEndpoint>,
                             Microsoft::WRL::ComPtr<IUnknown>)>
         connected_callback) {
-  ConnectMojoImpl(scope, is_internal_service, /*tries=*/0, deadline,
-                  std::move(connected_callback));
+  // Bound the whole connect sequence, not each attempt. Giving up releases
+  // the activation reference, which can shut down a server that is still
+  // starting, so wait long enough for a slow server to publish its pipe, but
+  // not for the caller's full `deadline`.
+  constexpr base::TimeDelta kMaxConnectDuration = base::Seconds(30);
+  ConnectMojoImpl(scope, is_internal_service, /*tries=*/0,
+                  std::min(deadline, base::Time::Now() + kMaxConnectDuration),
+                  /*server=*/{}, std::move(connected_callback));
 }
 
 }  // namespace updater

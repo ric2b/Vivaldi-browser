@@ -7,13 +7,16 @@ import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 
 import androidx.annotation.IntDef;
+import androidx.core.app.NotificationCompat;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.actor.ui.R;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.notifications.NotificationUmaTracker;
 import org.chromium.chrome.browser.notifications.NotificationWrapperBuilderFactory;
 import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions;
@@ -31,6 +34,12 @@ public class ActorNotificationFactory {
     /** Extra for the Intent to show the actor control bottom sheet. */
     public static final String EXTRA_SHOW_ACTOR_CONTROL =
             "org.chromium.chrome.browser.actor.SHOW_ACTOR_CONTROL";
+
+    // Constants for Android 16 (API 36) Promoted Ongoing (Live Updates) notifications.
+    public static final String EXTRA_REQUEST_PROMOTED_ONGOING =
+            Notification.EXTRA_REQUEST_PROMOTED_ONGOING;
+    public static final String EXTRA_SHORT_CRITICAL_TEXT =
+            NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT;
 
     public static final int TASK_STARTS_SOON_NOTIFICATION_ID = 101;
 
@@ -63,6 +72,26 @@ public class ActorNotificationFactory {
      */
     public static NotificationWrapper buildNotification(
             ActorTask task, @ActorTaskState int state, boolean isSilent, boolean isWarning) {
+        return buildNotification(task, state, isSilent, isWarning, /* isLive= */ true);
+    }
+
+    /**
+     * Builds a notification for an actor task with an explicit state, warning mode, and live
+     * status.
+     *
+     * @param task The {@link ActorTask} to build the notification for.
+     * @param state The {@link ActorTaskState} of the task.
+     * @param isSilent Whether the notification should be silent.
+     * @param isWarning Whether the notification is in a warning state.
+     * @param isLive Whether the notification should be configured as a live notification.
+     * @return The built {@link NotificationWrapper}.
+     */
+    public static NotificationWrapper buildNotification(
+            ActorTask task,
+            @ActorTaskState int state,
+            boolean isSilent,
+            boolean isWarning,
+            boolean isLive) {
         int notificationId = task.getId();
         Context context = ContextUtils.getApplicationContext();
         NotificationWrapperBuilder builder =
@@ -76,6 +105,20 @@ public class ActorNotificationFactory {
                         .setLocalOnly(true)
                         .setSilent(isSilent);
 
+        if (ActorUtils.isOngoingNotification(isLive)) {
+            Bundle extras = new Bundle();
+            extras.putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true);
+            String chipText = getStatusChipText(context, state, isWarning);
+            if (chipText != null) {
+                extras.putCharSequence(EXTRA_SHORT_CRITICAL_TEXT, chipText);
+            }
+            builder.addExtras(extras);
+        } else {
+            // A non-live notification replaces a notification that was already shown, so it must
+            // not alert again.
+            builder.setOnlyAlertOnce(true);
+        }
+
         if (isWarning) {
             return buildWarningNotification(builder, context, task, notificationId, state);
         } else if (ActorUtils.isRunningState(state)) {
@@ -85,9 +128,9 @@ public class ActorNotificationFactory {
         } else if (state == ActorTaskState.WAITING_ON_USER) {
             return buildUserInputNotification(builder, context, task, notificationId);
         } else if (state == ActorTaskState.FINISHED) {
-            return buildSuccessNotification(builder, context, task, notificationId);
+            return buildSuccessNotification(builder, context, task, notificationId, isLive);
         } else {
-            return buildStoppedNotification(builder, context, task, notificationId);
+            return buildStoppedNotification(builder, context, task, notificationId, isLive);
         }
     }
 
@@ -100,6 +143,9 @@ public class ActorNotificationFactory {
      */
     public static boolean shouldUpdateNotification(
             @ActorTaskState int oldState, @ActorTaskState int newState) {
+        if (oldState == ActorTaskState.CREATED && newState != ActorTaskState.CREATED) {
+            return true;
+        }
         return getNotificationCategory(oldState) != getNotificationCategory(newState);
     }
 
@@ -140,7 +186,18 @@ public class ActorNotificationFactory {
 
     private static NotificationWrapper buildRunningNotification(
             NotificationWrapperBuilder builder, Context context, ActorTask task, int id) {
-        String body = context.getString(R.string.actor_notification_body_working, task.getTitle());
+        String actionName =
+                ChromeFeatureList.sActorStepProgressNotification.isEnabled()
+                        ? task.getCurrentActionName()
+                        : null;
+        String body =
+                (actionName != null && !actionName.isEmpty())
+                        ? context.getString(
+                                R.string.actor_notification_body_working_with_step_info,
+                                task.getTitle(),
+                                actionName)
+                        : context.getString(
+                                R.string.actor_notification_body_working, task.getTitle());
         builder.setOngoing(true)
                 .setContentTitle(
                         context.getString(R.string.actor_notification_title_working_on_task))
@@ -179,10 +236,15 @@ public class ActorNotificationFactory {
     }
 
     private static NotificationWrapper buildSuccessNotification(
-            NotificationWrapperBuilder builder, Context context, ActorTask task, int id) {
+            NotificationWrapperBuilder builder,
+            Context context,
+            ActorTask task,
+            int id,
+            boolean isLive) {
         String body = context.getString(R.string.actor_notification_body_complete, task.getTitle());
+        boolean isOngoing = ActorUtils.isOngoingNotification(isLive);
         builder.setAutoCancel(true)
-                .setOngoing(false)
+                .setOngoing(isOngoing)
                 .setContentTitle(context.getString(R.string.actor_notification_title_task_complete))
                 .setContentText(body)
                 .setBigTextStyle(body)
@@ -192,13 +254,16 @@ public class ActorNotificationFactory {
     }
 
     private static NotificationWrapper buildStoppedNotification(
-            NotificationWrapperBuilder builder, Context context, ActorTask task, int id) {
-        String body =
-                context.getString(R.string.actor_notification_body_stopped, task.getTitle());
+            NotificationWrapperBuilder builder,
+            Context context,
+            ActorTask task,
+            int id,
+            boolean isLive) {
+        String body = context.getString(R.string.actor_notification_body_stopped, task.getTitle());
+        boolean isOngoing = ActorUtils.isOngoingNotification(isLive);
         builder.setAutoCancel(true)
-                .setOngoing(false)
-                .setContentTitle(
-                        context.getString(R.string.actor_notification_title_task_stopped))
+                .setOngoing(isOngoing)
+                .setContentTitle(context.getString(R.string.actor_notification_title_task_stopped))
                 .setContentText(body)
                 .setBigTextStyle(body)
                 .setContentIntent(createTabRoutingIntent(context, id, task));
@@ -232,12 +297,49 @@ public class ActorNotificationFactory {
     }
 
     /**
+     * Determines the status chip text based on the task's state and warning mode.
+     *
+     * @param context The application context.
+     * @param state The {@link ActorTaskState}.
+     * @param isWarning Whether the task is in a warning state.
+     * @return The status chip text ("Review", "Done", "Stopped", "Paused"), or null for icon-only
+     *     chip.
+     */
+    public static @Nullable String getStatusChipText(
+            Context context, @ActorTaskState int state, boolean isWarning) {
+        if (isWarning) {
+            return context.getString(R.string.actor_notification_live_status_review);
+        }
+        if (state == ActorTaskState.FINISHED) {
+            return context.getString(R.string.actor_notification_live_status_done);
+        } else if (ActorUtils.isStoppedState(state)) {
+            return context.getString(R.string.actor_notification_live_status_stopped);
+        } else if (state == ActorTaskState.WAITING_ON_USER) {
+            return context.getString(R.string.actor_notification_live_status_review);
+        } else if (ActorUtils.isPausedState(state)) {
+            return context.getString(R.string.actor_notification_live_status_paused);
+        }
+        return null;
+    }
+
+    /**
+     * Determines the status chip text based on the task's state.
+     *
+     * @param context The application context.
+     * @param state The {@link ActorTaskState}.
+     * @return The status chip text ("Review", "Done", "Stopped", "Paused"), or null for icon-only
+     *     chip.
+     */
+    public static @Nullable String getStatusChipText(Context context, @ActorTaskState int state) {
+        return getStatusChipText(context, state, /* isWarning= */ false);
+    }
+
+    /**
      * Builds a notification to show that the foreground service has started and the task will start
      * soon.
      *
      * @return The built {@link NotificationWrapper}.
      */
-    // TODO(crbug.com/533082119): Enable translation when UX is finalized.
     public static NotificationWrapper buildTaskStartsSoonNotification() {
         Context context = ContextUtils.getApplicationContext();
         NotificationMetadata metadata =
@@ -249,9 +351,8 @@ public class ActorNotificationFactory {
                         ChromeChannelDefinitions.ChannelId.ACTOR, metadata)
                 .setSmallIcon(R.drawable.ic_chrome)
                 .setContentTitle(
-                        context.getString(R.string.actor_notification_title_task_starts_soon))
-                .setContentText(
-                        context.getString(R.string.actor_notification_body_task_starts_soon))
+                        context.getString(
+                                R.string.actor_notification_title_preparing_to_start_task))
                 .buildNotificationWrapper();
     }
 }

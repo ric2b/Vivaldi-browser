@@ -5,21 +5,34 @@
 package org.chromium.chrome.browser.sync.synced_set_up;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import static org.chromium.chrome.browser.flags.ChromeFeatureList.CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS;
-import static org.chromium.chrome.browser.flags.ChromeFeatureList.XPLAT_SYNCED_SETUP;
 import static org.chromium.chrome.browser.ntp_customization.ntp_cards.NtpCardsMediator.MODULE_TYPE_TO_USER_PREFS_KEY;
+import static org.chromium.chrome.browser.ntp_customization.theme_sync.ServiceStatus.ACTIVE;
+import static org.chromium.chrome.browser.ntp_customization.theme_sync.ServiceStatus.INITIALIZING;
+import static org.chromium.chrome.browser.ntp_customization.theme_sync.ServiceStatus.SYNC_DISABLED;
+import static org.chromium.chrome.browser.sync.synced_set_up.CrossDeviceSettingImporter.INVALID_TASK_ID;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 
@@ -33,8 +46,8 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
+import org.chromium.base.FeatureOverrides;
 import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
@@ -42,24 +55,42 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.UserActionTester;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.magic_stack.HomeModulesConfigManager;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager;
+import org.chromium.chrome.browser.ntp_customization.theme.NtpThemeStateProvider;
+import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo.NtpThemeColorId;
+import org.chromium.chrome.browser.ntp_customization.theme.theme_collections.CustomBackgroundInfo;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.CrossDeviceThemeTracker;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataBase;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataColor;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataCustomizedColor;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataThemeCollection;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.prefs.LocalStatePrefs;
 import org.chromium.chrome.browser.prefs.LocalStatePrefsJni;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.sync.SyncServiceFactory;
 import org.chromium.chrome.browser.sync.prefs.CrossDevicePrefTrackerFactory;
+import org.chromium.chrome.browser.sync.synced_set_up.CrossDeviceSettingImporter.CrossDeviceSettingImportOutcome;
+import org.chromium.chrome.browser.sync.synced_set_up.CrossDeviceSettingImporter.PendingSnackbar;
+import org.chromium.chrome.browser.sync.synced_set_up.CrossDeviceSettingImporter.SyncedSetupSettings;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.toolbar.ToolbarPositionController.ToolbarPositionAndSource;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.prefs.PrefService;
+import org.chromium.components.sync.SyncService;
+import org.chromium.components.sync.UserSelectableType;
 import org.chromium.components.sync_preferences.cross_device_pref_tracker.CrossDevicePrefTracker;
 import org.chromium.components.sync_preferences.cross_device_pref_tracker.CrossDevicePrefTracker.CrossDevicePrefTrackerObserver;
 import org.chromium.components.sync_preferences.cross_device_pref_tracker.ServiceStatus;
@@ -67,6 +98,7 @@ import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogManager.ModalDialogManagerObserver;
+import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
 import java.util.HashMap;
@@ -76,9 +108,8 @@ import java.util.function.Supplier;
 
 /** Unit tests for {@link CrossDeviceSettingImporter}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
-@EnableFeatures(XPLAT_SYNCED_SETUP)
 @DisableFeatures(CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)
+@EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_THEME_SYNC)
 public class CrossDeviceSettingImporterUnitTest {
     @Rule
     public ActivityScenarioRule<TestActivity> mActivityScenarioRule =
@@ -100,11 +131,16 @@ public class CrossDeviceSettingImporterUnitTest {
     @Mock private LocalStatePrefs.Natives mLocalStatePrefsNatives;
     @Mock private PrefService mLocalPrefService;
     @Mock private CrossDevicePrefTracker mCrossDevicePrefTracker;
+    @Mock private CrossDeviceThemeTracker.Natives mCrossDeviceThemeTrackerNatives;
+    @Mock private CrossDeviceThemeTracker mCrossDeviceThemeTracker;
     @Mock private SyncedSetUpUtilsBridge.Natives mSyncedSetUpUtilsBridgeNatives;
+    @Mock private NtpCustomizationConfigManager mNtpCustomizationConfigManager;
+    @Mock private SyncService mSyncService;
 
     @Captor private ArgumentCaptor<ModalDialogManagerObserver> mModalDialogManagerObserverCaptor;
     @Captor private ArgumentCaptor<Snackbar> mSnackbarCaptor;
-    @Captor private ArgumentCaptor<CrossDevicePrefTrackerObserver> mTrackerObserverCaptor;
+    @Captor private ArgumentCaptor<CrossDevicePrefTrackerObserver> mPrefTrackerObserverCaptor;
+    @Captor private ArgumentCaptor<CrossDeviceThemeTracker.Observer> mThemeTrackerObserverCaptor;
 
     private final SettableNullableObservableSupplier<Tab> mActivityTabSupplier =
             ObservableSuppliers.createNullable();
@@ -132,23 +168,32 @@ public class CrossDeviceSettingImporterUnitTest {
         sharedPrefManager.writeBoolean(
                 ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false);
         sharedPrefManager.writeBoolean(
+                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS, false);
+        sharedPrefManager.writeBoolean(
                 ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, false);
 
         // PrefService and ConfigManager mocks.
         UserPrefs.setPrefServiceForTesting(mPrefService);
         HomeModulesConfigManager.setInstanceForTesting(mHomeModulesConfigManager);
+        NtpCustomizationConfigManager.setInstanceForTesting(mNtpCustomizationConfigManager);
+        SyncServiceFactory.setInstanceForTesting(mSyncService);
+
+        // Sync and Cross-Device tracker mocks (registered before LocalStatePrefs notifications).
+        CrossDevicePrefTrackerFactory.setInstanceForTesting(mCrossDevicePrefTracker);
+        CrossDeviceThemeTracker.setInstanceForTesting(mCrossDeviceThemeTrackerNatives);
+        when(mCrossDeviceThemeTrackerNatives.getForProfile(mProfile))
+                .thenReturn(mCrossDeviceThemeTracker);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(ACTIVE);
+        SyncedSetUpUtilsBridgeJni.setInstanceForTesting(mSyncedSetUpUtilsBridgeNatives);
 
         // Native pref mocks.
-        LocalStatePrefs.setNativePrefsLoadedForTesting(true);
         LocalStatePrefsJni.setInstanceForTesting(mLocalStatePrefsNatives);
         when(mLocalStatePrefsNatives.getPrefService()).thenReturn(mLocalPrefService);
-
-        // Sync and Cross-Device tracker mocks.
-        CrossDevicePrefTrackerFactory.setInstanceForTesting(mCrossDevicePrefTracker);
-        SyncedSetUpUtilsBridgeJni.setInstanceForTesting(mSyncedSetUpUtilsBridgeNatives);
+        LocalStatePrefs.setNativePrefsLoadedForTesting(true);
 
         mUserActionTester = new UserActionTester();
         RobolectricUtil.runAllBackgroundAndUi();
+        CrossDeviceSettingImporter.setPendingSnackbarForTesting(null);
     }
 
     private CrossDeviceSettingImporter initializeCrossDeviceSettingImporter() {
@@ -164,9 +209,20 @@ public class CrossDeviceSettingImporterUnitTest {
 
     @After
     public void tearDown() {
-        mUserActionTester.tearDown();
+        if (mCrossDeviceSettingImporter != null) {
+            mCrossDeviceSettingImporter.destroy();
+        }
+        // Clear static pending snackbar state so snackbars scheduled by production code paths in
+        // tests do not leak across test cases (mock SnackbarManager does not trigger auto-dismiss).
+        CrossDeviceSettingImporter.setPendingSnackbarForTesting(null);
+        RobolectricUtil.runAllBackgroundAndUi();
+        if (mUserActionTester != null) {
+            mUserActionTester.tearDown();
+        }
         ChromeSharedPreferences.getInstance()
                 .removeKey(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS);
+        ChromeSharedPreferences.getInstance()
+                .removeKey(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS);
         ChromeSharedPreferences.getInstance()
                 .removeKey(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX);
     }
@@ -186,7 +242,301 @@ public class CrossDeviceSettingImporterUnitTest {
 
         // Simulate dialog dismissal.
         mModalDialogManagerObserverCaptor.getValue().onLastDialogDismissed();
+        verify(mModalDialogManager).removeObserver(mModalDialogManagerObserverCaptor.getValue());
         verify(mSnackbarManager).showSnackbar(mSnackbar);
+    }
+
+    @Test
+    public void testDestroy_RemovesModalDialogObserver() {
+        when(mModalDialogManager.isShowing()).thenReturn(true);
+        initializeCrossDeviceSettingImporter().showSnackbarAfterDialogs(mSnackbar, false);
+        verify(mModalDialogManager).addObserver(mModalDialogManagerObserverCaptor.capture());
+
+        mCrossDeviceSettingImporter.destroy();
+
+        verify(mModalDialogManager).removeObserver(mModalDialogManagerObserverCaptor.getValue());
+    }
+
+    @Test
+    public void testOnTabChangeOrGainFocus_incognitoProfile_ignored() {
+        when(mProfile.isOffTheRecord()).thenReturn(true);
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+
+        verify(mCrossDevicePrefTracker, never()).getServiceStatus();
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        importer.destroy();
+    }
+
+    @Test
+    public void testPendingSnackbar_recreateSurvival_undoSnackbar() {
+        Activity spyActivity1 = spy(mActivity);
+        CrossDeviceSettingImporter importer1 =
+                new CrossDeviceSettingImporter(
+                        mActivityLifecycleDispatcher,
+                        mActivityTabSupplier,
+                        spyActivity1,
+                        mModalDialogManagerSupplier,
+                        mSnackbarManagerSupplier);
+        Map<String, Object> prefs = Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false);
+        SyncedSetupSettings prev =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, true));
+        SyncedSetupSettings toApply = new SyncedSetupSettings(prefs);
+
+        importer1.showOfferUndoSnackbarAfterDialogs(mProfile, prev, toApply, /* nonNtp= */ false);
+        verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar initialSnackbar = mSnackbarCaptor.getValue();
+
+        // Simulate activity terminating due to configuration change (theme recreate or rotation):
+        // SnackbarManager.onStop() calls onDismissNoAction(), followed by importer1.destroy().
+        doReturn(true).when(spyActivity1).isChangingConfigurations();
+        initialSnackbar.getController().onDismissNoAction(null);
+        importer1.destroy();
+
+        PendingSnackbar pending = CrossDeviceSettingImporter.getPendingSnackbarForTesting();
+        assertNotNull(
+                "Pending snackbar should survive recreate/rotation onStop & destroy", pending);
+        assertFalse(pending.isRedo);
+        assertEquals(prev, pending.previousSettings);
+        assertEquals(toApply, pending.settingsToApply);
+
+        // Simulate activity recreation: new importer instance with same task ID.
+        Activity spyActivity2 = spy(mActivity);
+        CrossDeviceSettingImporter importer2 =
+                new CrossDeviceSettingImporter(
+                        mActivityLifecycleDispatcher,
+                        mActivityTabSupplier,
+                        spyActivity2,
+                        mModalDialogManagerSupplier,
+                        mSnackbarManagerSupplier);
+
+        // On tab focus/change in the recreated activity, the pending snackbar should be restored
+        // and displayed.
+        importer2.onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager, times(2)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar restoredSnackbar = mSnackbarCaptor.getValue();
+        assertEquals(
+                mActivity.getString(R.string.synced_set_up_snackbar_applied_confirmation),
+                restoredSnackbar.getTextForTesting());
+        assertEquals(mActivity.getString(R.string.undo), restoredSnackbar.getActionText());
+
+        // Subsequent tab changes in the same activity should not re-trigger snackbar restoration.
+        importer2.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(2)).showSnackbar(any());
+
+        // Simulate a second activity recreation before timeout (e.g. screen rotation while snackbar
+        // is active): pending snackbar should survive and be restored again.
+        doReturn(true).when(spyActivity2).isChangingConfigurations();
+        restoredSnackbar.getController().onDismissNoAction(null);
+        importer2.destroy();
+
+        CrossDeviceSettingImporter importer3 =
+                new CrossDeviceSettingImporter(
+                        mActivityLifecycleDispatcher,
+                        mActivityTabSupplier,
+                        mActivity,
+                        mModalDialogManagerSupplier,
+                        mSnackbarManagerSupplier);
+        importer3.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(3)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar restoredSnackbar2 = mSnackbarCaptor.getValue();
+
+        // Dismiss without action when NOT changing configurations should clear the pending
+        // snackbar.
+        restoredSnackbar2.getController().onDismissNoAction(null);
+        assertNull(
+                "Pending snackbar should be cleared on dismiss no action",
+                CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+        importer3.destroy();
+    }
+
+    @Test
+    public void testDestroy_clearsPendingSnackbarWhenNotChangingConfigurations() {
+        Activity spyActivity = spy(mActivity);
+        CrossDeviceSettingImporter importer =
+                new CrossDeviceSettingImporter(
+                        mActivityLifecycleDispatcher,
+                        mActivityTabSupplier,
+                        spyActivity,
+                        mModalDialogManagerSupplier,
+                        mSnackbarManagerSupplier);
+        SyncedSetupSettings prev =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, true));
+        SyncedSetupSettings toApply =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+
+        importer.showOfferUndoSnackbarAfterDialogs(mProfile, prev, toApply, /* nonNtp= */ false);
+        assertNull(
+                "Pending snackbar should not be set statically during normal operation",
+                CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+
+        // Destroy with configuration change promotes active snackbar to static pending snackbar.
+        doReturn(true).when(spyActivity).isChangingConfigurations();
+        importer.destroy();
+        assertNotNull(CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+
+        // Normal destroy (not configuration change) clears static pending snackbar.
+        CrossDeviceSettingImporter importer2 = initializeCrossDeviceSettingImporter();
+        importer2.destroy();
+        assertNull(CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+    }
+
+    @Test
+    public void testPendingSnackbar_noDuplicateOnSameActivityWithoutRecreate() {
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        SyncedSetupSettings prev =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, true));
+        SyncedSetupSettings toApply =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+
+        importer.showOfferUndoSnackbarAfterDialogs(mProfile, prev, toApply, /* nonNtp= */ false);
+        verify(mSnackbarManager, times(1)).showSnackbar(any());
+        assertNull(CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+
+        // Subsequent tab focus/load on the same non-recreating activity must not re-show snackbar.
+        importer.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(1)).showSnackbar(any());
+        importer.destroy();
+    }
+
+    @Test
+    public void testPendingSnackbar_recreateSurvival_redoSnackbar() {
+        Activity spyActivity1 = spy(mActivity);
+        CrossDeviceSettingImporter importer1 =
+                new CrossDeviceSettingImporter(
+                        mActivityLifecycleDispatcher,
+                        mActivityTabSupplier,
+                        spyActivity1,
+                        mModalDialogManagerSupplier,
+                        mSnackbarManagerSupplier);
+        SyncedSetupSettings toApply =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+
+        importer1.showOfferRedoSnackbarAfterDialogs(
+                mProfile, toApply, /* hadThemeChange= */ true, /* nonNtp= */ false);
+        verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar initialSnackbar = mSnackbarCaptor.getValue();
+
+        doReturn(true).when(spyActivity1).isChangingConfigurations();
+        initialSnackbar.getController().onDismissNoAction(null);
+        importer1.destroy();
+
+        PendingSnackbar pending = CrossDeviceSettingImporter.getPendingSnackbarForTesting();
+        assertNotNull("Pending redo snackbar should be stored across recreate", pending);
+        assertTrue(pending.isRedo);
+        assertEquals(toApply, pending.settingsToApply);
+        assertTrue(pending.hadThemeChange);
+
+        // Simulate activity recreation: new importer instance with same task ID.
+        Activity spyActivity2 = spy(mActivity);
+        CrossDeviceSettingImporter importer2 =
+                new CrossDeviceSettingImporter(
+                        mActivityLifecycleDispatcher,
+                        mActivityTabSupplier,
+                        spyActivity2,
+                        mModalDialogManagerSupplier,
+                        mSnackbarManagerSupplier);
+
+        importer2.onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager, times(2)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar restoredSnackbar = mSnackbarCaptor.getValue();
+        assertEquals(
+                mActivity.getString(R.string.synced_set_up_snackbar_removed_confirmation),
+                restoredSnackbar.getTextForTesting());
+        assertEquals(mActivity.getString(R.string.redo), restoredSnackbar.getActionText());
+
+        // Click Redo: onAction should clear the redo pending snackbar and trigger apply.
+        restoredSnackbar.getController().onAction(null);
+        verify(mSnackbarManager, times(3)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar undoSnackbarAfterRedo = mSnackbarCaptor.getValue();
+
+        doReturn(true).when(spyActivity2).isChangingConfigurations();
+        undoSnackbarAfterRedo.getController().onDismissNoAction(null);
+        importer2.destroy();
+
+        PendingSnackbar newPending = CrossDeviceSettingImporter.getPendingSnackbarForTesting();
+        assertNotNull(newPending);
+        assertFalse(newPending.isRedo);
+    }
+
+    @Test
+    public void testPendingSnackbar_differentTaskId_ignored() {
+        when(mPrefService.isDefaultValuePreference(any())).thenReturn(true);
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        int currentTaskId = importer.getTaskId();
+        int differentTaskId = currentTaskId + 1;
+
+        SyncedSetupSettings prev =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, true));
+        SyncedSetupSettings toApply =
+                new SyncedSetupSettings(Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+
+        PendingSnackbar pending =
+                new PendingSnackbar(
+                        /* isRedo= */ false,
+                        prev,
+                        toApply,
+                        /* hadThemeChange= */ false,
+                        /* nonNtp= */ false,
+                        differentTaskId);
+        CrossDeviceSettingImporter.setPendingSnackbarForTesting(pending);
+
+        assertFalse(importer.matchesCurrentTask(differentTaskId));
+        assertFalse(importer.matchesCurrentTask(INVALID_TASK_ID));
+        assertFalse(importer.maybeShowPendingSnackbar(mProfile));
+        assertEquals(pending, CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+
+        importer.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        assertTrue(
+                ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+        assertEquals(pending, CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+
+        importer.destroy();
+        assertEquals(pending, CrossDeviceSettingImporter.getPendingSnackbarForTesting());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testApplyThemeSettings_notifiesThemeChanges() {
+        NtpThemeStateProvider.Observer observer = mock(NtpThemeStateProvider.Observer.class);
+        NtpThemeStateProvider.getInstance().addObserver(observer);
+
+        try {
+            NtpBackgroundDataBase theme =
+                    new NtpBackgroundDataColor(
+                            mActivity,
+                            PlatformType.ANDROID,
+                            NtpThemeColorId.NTP_COLORS_BLUE,
+                            false);
+            initializeCrossDeviceSettingImporter().applyThemeSettings(theme);
+
+            verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), eq(theme));
+            verify(observer).applyThemeChanges();
+        } finally {
+            NtpThemeStateProvider.getInstance().removeObserver(observer);
+        }
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testApplyThemeSettings_customizedColor() {
+        NtpBackgroundDataBase theme =
+                new NtpBackgroundDataCustomizedColor(
+                        mActivity,
+                        PlatformType.DESKTOP,
+                        /* primaryColorLight= */ 0xFF112233,
+                        /* primaryColorDark= */ 0xFF445566,
+                        /* ntpBackgroundColorLight= */ 0xFF778899,
+                        /* ntpBackgroundColorDark= */ 0xFFAABBCC);
+        initializeCrossDeviceSettingImporter().applyThemeSettings(theme);
+
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), eq(theme));
+        verify(mNtpCustomizationConfigManager)
+                .maybeSaveUserSelectedBackgroundTypeToSharedPreference(any());
     }
 
     @Test
@@ -198,8 +548,7 @@ public class CrossDeviceSettingImporterUnitTest {
         when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ false);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ false);
 
         verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
         Snackbar snackbar = mSnackbarCaptor.getValue();
@@ -247,8 +596,7 @@ public class CrossDeviceSettingImporterUnitTest {
         }
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ false);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ false);
 
         verify(mSnackbarManager, times(0)).showSnackbar(mSnackbarCaptor.capture());
     }
@@ -262,8 +610,7 @@ public class CrossDeviceSettingImporterUnitTest {
         when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ false);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ false);
 
         verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
         Snackbar snackbar = mSnackbarCaptor.getValue();
@@ -309,8 +656,7 @@ public class CrossDeviceSettingImporterUnitTest {
         when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ false);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ false);
 
         verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
         Snackbar snackbar = mSnackbarCaptor.getValue();
@@ -342,17 +688,17 @@ public class CrossDeviceSettingImporterUnitTest {
     }
 
     @Test
-    public void testAskToApplyNtpSettingImportIfNeeded_OmniboxOnly_differs() {
+    public void testAskToApplySettingImportIfNeeded_NonNtp_differs() {
         Map<String, Object> preferencesToApply = new HashMap<>();
         preferencesToApply.put(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, false);
+        preferencesToApply.put(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false);
         when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(true);
 
         when(mCrossDevicePrefTracker.getServiceStatus())
                 .thenReturn(ServiceStatus.DEVICE_INFO_TRACKER_MISSING);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ true);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ true);
 
         verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
         Snackbar snackbar = mSnackbarCaptor.getValue();
@@ -365,28 +711,27 @@ public class CrossDeviceSettingImporterUnitTest {
                 .setBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, false);
         verify(mHomeModulesConfigManager, never()).setPrefAllCardsEnabled(any(Boolean.class));
         assertTrue(
-                "The 'Apply' user action for Omnibox position should be recorded.",
+                "The 'Apply' user action for non-NTP settings should be recorded.",
                 mUserActionTester
                         .getActions()
-                        .contains("Android.CrossDeviceSettingImport.OmniboxPosition.Apply"));
+                        .contains("Android.CrossDeviceSettingImport.NonNtp.Apply"));
     }
 
     @Test
-    public void testAskToApplyNtpSettingImportIfNeeded_OmniboxOnly_noDiffs() {
+    public void testAskToApplySettingImportIfNeeded_NonNtp_noDiffs() {
         Map<String, Object> preferencesToApply = new HashMap<>();
         preferencesToApply.put(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, true);
         when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(true);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ true);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ true);
 
         verify(mSnackbarManager, never()).showSnackbar(any(Snackbar.class));
     }
 
     @Test
     public void testImportedSettingsHavePreferenceChange_includesOmnibox() {
-        // Test that when onlyOmniboxPosition=false, omnibox changes still trigger the snackbar.
+        // Test that when nonNtp=false, omnibox changes still trigger the snackbar.
         Map<String, Object> preferencesToApply = new HashMap<>();
         preferencesToApply.put(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, false);
         when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(true);
@@ -396,8 +741,7 @@ public class CrossDeviceSettingImporterUnitTest {
         when(mPrefService.getBoolean(any(String.class))).thenReturn(true);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ false);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ false);
 
         verify(mSnackbarManager).showSnackbar(any(Snackbar.class));
     }
@@ -409,8 +753,7 @@ public class CrossDeviceSettingImporterUnitTest {
         when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(true);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ true);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ true);
 
         verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
         Snackbar snackbar = mSnackbarCaptor.getValue();
@@ -421,20 +764,20 @@ public class CrossDeviceSettingImporterUnitTest {
         undoSnackbar.getController().onAction(null); // Undo
 
         assertTrue(
-                "The 'Undo' user action for Omnibox position should be recorded.",
+                "The 'Undo' user action for non-NTP settings should be recorded.",
                 mUserActionTester
                         .getActions()
-                        .contains("Android.CrossDeviceSettingImport.OmniboxPosition.Undo"));
+                        .contains("Android.CrossDeviceSettingImport.NonNtp.Undo"));
 
         verify(mSnackbarManager, times(3)).showSnackbar(mSnackbarCaptor.capture());
         Snackbar redoSnackbar = mSnackbarCaptor.getValue();
         redoSnackbar.getController().onAction(null); // Redo
 
         assertTrue(
-                "The 'Redo' user action for Omnibox position should be recorded.",
+                "The 'Redo' user action for non-NTP settings should be recorded.",
                 mUserActionTester
                         .getActions()
-                        .contains("Android.CrossDeviceSettingImport.OmniboxPosition.Redo"));
+                        .contains("Android.CrossDeviceSettingImport.NonNtp.Redo"));
     }
 
     @Test
@@ -492,24 +835,6 @@ public class CrossDeviceSettingImporterUnitTest {
     }
 
     @Test
-    @DisableFeatures(XPLAT_SYNCED_SETUP)
-    public void testOnTabChange_FeatureDisabled_NoAction() {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false);
-        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
-
-        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
-
-        verify(mCrossDevicePrefTracker, never()).getServiceStatus();
-        assertTrue(
-                "The preference for having imported all settings should not be set if the "
-                        + "feature is disabled.",
-                !ChromeSharedPreferences.getInstance()
-                        .readBoolean(
-                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
-    }
-
-    @Test
     public void testOnTabChange_ProfileNull_NoAction() {
         when(mTab.getProfile()).thenReturn(null);
 
@@ -552,6 +877,7 @@ public class CrossDeviceSettingImporterUnitTest {
 
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
+        verify(mNtpCustomizationConfigManager, never()).ensureInitialized(any());
         verify(mSnackbarManager, never()).showSnackbar(any());
     }
 
@@ -577,11 +903,11 @@ public class CrossDeviceSettingImporterUnitTest {
     }
 
     @Test
-    public void testOnTabChange_TrackerReady_OmniboxImported() {
+    public void testOnTabChange_TrackerReady_NonNtpSettingsImported() {
         ChromeSharedPreferences.getInstance()
                 .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false);
         ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, false);
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS, false);
 
         when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
         when(mCrossDevicePrefTracker.getNativePtr()).thenReturn(0L);
@@ -591,17 +917,18 @@ public class CrossDeviceSettingImporterUnitTest {
                 Map.of(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, false));
         when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(true);
 
-        // Simulate tab change to a non-NTP (omnibox import only).
+        // Simulate tab change to a non-NTP (non-NTP settings import only).
         when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
         verify(mCrossDevicePrefTracker, never()).addObserver(any());
         verify(mSnackbarManager).showSnackbar(any());
         assertTrue(
-                "The preference for having imported bottom omnibox should be set to true.",
+                "The preference for having imported non-NTP settings should be set to true.",
                 ChromeSharedPreferences.getInstance()
                         .readBoolean(
-                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, false));
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS,
+                                false));
     }
 
     @Test
@@ -610,7 +937,7 @@ public class CrossDeviceSettingImporterUnitTest {
     }
 
     @Test
-    public void testAskToApplyNtpSettingImportIfNeeded_honorsImportedSettings() {
+    public void testAskToApplySettingImportIfNeeded_honorsImportedSettings() {
         ChromeSharedPreferences.getInstance()
                 .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, true);
 
@@ -618,17 +945,35 @@ public class CrossDeviceSettingImporterUnitTest {
         preferencesToApply.put(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, false);
         SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(preferencesToApply);
 
-        // Even if there are diffs, it should return early if onlyOmniboxPosition=false because
+        // Even if there are diffs, it should return early if nonNtp=false because
         // CROSS_DEVICE_IMPORTED_ALL_SETTINGS is true.
         initializeCrossDeviceSettingImporter()
-                .onCrossDevicePrefTrackerAndLocalStateReady(
+                .onDependenciesReady(
                         mCrossDevicePrefTracker, ServiceStatus.AVAILABLE, mProfile, mTab, true);
 
         verify(mSnackbarManager, never()).showSnackbar(any());
     }
 
     @Test
-    public void testAskToApplyNtpSettingImportIfNeeded_honorsImportedOmnibox() {
+    public void testAskToApplySettingImportIfNeeded_honorsImportedNonNtpSettings() {
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS, true);
+
+        when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(true);
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        initializeCrossDeviceSettingImporter()
+                .onDependenciesReady(
+                        mCrossDevicePrefTracker, ServiceStatus.AVAILABLE, mProfile, mTab, true);
+
+        verify(mSnackbarManager, never()).showSnackbar(any());
+    }
+
+    @Test
+    public void testMigration_FromBottomOmniboxToNonNtpSettings() {
+        // Old key was set, new key was not yet set.
+        ChromeSharedPreferences.getInstance()
+                .removeKey(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS);
         ChromeSharedPreferences.getInstance()
                 .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, true);
 
@@ -636,10 +981,17 @@ public class CrossDeviceSettingImporterUnitTest {
         when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
 
         initializeCrossDeviceSettingImporter()
-                .onCrossDevicePrefTrackerAndLocalStateReady(
+                .onDependenciesReady(
                         mCrossDevicePrefTracker, ServiceStatus.AVAILABLE, mProfile, mTab, true);
 
+        // Should return early and migrate the key to true.
         verify(mSnackbarManager, never()).showSnackbar(any());
+        assertTrue(
+                "Old key value should migrate into CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS.",
+                ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS,
+                                false));
     }
 
     @Test
@@ -666,8 +1018,7 @@ public class CrossDeviceSettingImporterUnitTest {
                         ToolbarPositionAndSource.TOP_SETTINGS);
 
         initializeCrossDeviceSettingImporter()
-                .askToApplyNtpSettingImportIfNeeded(
-                        mProfile, preferencesToApply, /* onlyOmniboxPosition= */ true);
+                .askToApplySettingImportIfNeeded(mProfile, preferencesToApply, /* nonNtp= */ true);
 
         verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
         Snackbar snackbar = mSnackbarCaptor.getValue();
@@ -738,11 +1089,11 @@ public class CrossDeviceSettingImporterUnitTest {
 
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
-        verify(mCrossDevicePrefTracker).addObserver(mTrackerObserverCaptor.capture());
+        verify(mCrossDevicePrefTracker).addObserver(mPrefTrackerObserverCaptor.capture());
 
         // Simulate tracker becoming ready.
         when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
-        mTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
+        mPrefTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
 
         // Still haven't imported yet because LocalState is not ready.
         verify(mSnackbarManager, never()).showSnackbar(any());
@@ -798,20 +1149,32 @@ public class CrossDeviceSettingImporterUnitTest {
     }
 
     @Test
+    public void testTabObserver_OnDestroyed() {
+        initializeCrossDeviceSettingImporter();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        ArgumentCaptor<TabObserver> tabObserverCaptor = ArgumentCaptor.forClass(TabObserver.class);
+        verify(mTab).addObserver(tabObserverCaptor.capture());
+
+        tabObserverCaptor.getValue().onDestroyed(mTab);
+        verify(mTab).removeObserver(tabObserverCaptor.getValue());
+    }
+
+    @Test
     public void testOnServiceStatusChanged_TabBecomesNull_NoCrash() {
         when(mCrossDevicePrefTracker.getServiceStatus())
                 .thenReturn(ServiceStatus.DEVICE_INFO_TRACKER_MISSING);
 
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
-        verify(mCrossDevicePrefTracker).addObserver(mTrackerObserverCaptor.capture());
+        verify(mCrossDevicePrefTracker).addObserver(mPrefTrackerObserverCaptor.capture());
 
         // Simulate tab becoming null.
         mActivityTabSupplier.set(null);
 
         // Simulate tracker becoming ready.
         // This should NOT crash even though mActivityTabSupplier.get() is null.
-        mTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
+        mPrefTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
     }
 
     @Test
@@ -821,14 +1184,14 @@ public class CrossDeviceSettingImporterUnitTest {
 
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
-        verify(mCrossDevicePrefTracker).addObserver(mTrackerObserverCaptor.capture());
+        verify(mCrossDevicePrefTracker).addObserver(mPrefTrackerObserverCaptor.capture());
 
         // Simulate profile becoming null on the tab.
         when(mTab.getProfile()).thenReturn(null);
 
         // Simulate tracker becoming ready.
         // This should NOT crash even though tab.getProfile() is null.
-        mTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
+        mPrefTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
     }
 
     @Test
@@ -838,13 +1201,13 @@ public class CrossDeviceSettingImporterUnitTest {
 
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
-        verify(mCrossDevicePrefTracker).addObserver(mTrackerObserverCaptor.capture());
+        verify(mCrossDevicePrefTracker).addObserver(mPrefTrackerObserverCaptor.capture());
 
         // Simulate tracker becoming ready.
         when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
-        mTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
+        mPrefTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
 
-        verify(mCrossDevicePrefTracker).removeObserver(mTrackerObserverCaptor.getValue());
+        verify(mCrossDevicePrefTracker).removeObserver(mPrefTrackerObserverCaptor.getValue());
     }
 
     @Test
@@ -854,11 +1217,11 @@ public class CrossDeviceSettingImporterUnitTest {
 
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
-        verify(mCrossDevicePrefTracker).addObserver(mTrackerObserverCaptor.capture());
+        verify(mCrossDevicePrefTracker).addObserver(mPrefTrackerObserverCaptor.capture());
 
         mCrossDeviceSettingImporter.destroy();
 
-        verify(mCrossDevicePrefTracker).removeObserver(mTrackerObserverCaptor.getValue());
+        verify(mCrossDevicePrefTracker).removeObserver(mPrefTrackerObserverCaptor.getValue());
     }
 
     private void doTestOnTabChange_TrackerNotReady_Waits(int status) {
@@ -878,7 +1241,7 @@ public class CrossDeviceSettingImporterUnitTest {
         // Simulate tab change.
         initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
 
-        verify(mCrossDevicePrefTracker).addObserver(mTrackerObserverCaptor.capture());
+        verify(mCrossDevicePrefTracker).addObserver(mPrefTrackerObserverCaptor.capture());
         // Haven't imported yet.
         assertTrue(
                 "The preference for having imported all settings should not be set yet.",
@@ -888,7 +1251,7 @@ public class CrossDeviceSettingImporterUnitTest {
 
         // Simulate tracker becoming ready.
         when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
-        mTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
+        mPrefTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
 
         verify(mSnackbarManager).showSnackbar(any());
         assertTrue(
@@ -897,5 +1260,995 @@ public class CrossDeviceSettingImporterUnitTest {
                 ChromeSharedPreferences.getInstance()
                         .readBoolean(
                                 ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_TrackerReady_SettingsImported() {
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false);
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, false);
+
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mCrossDevicePrefTracker.getNativePtr()).thenReturn(0L);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(ACTIVE);
+
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDeviceThemeTracker, never()).addObserver(any());
+        verify(mSnackbarManager).showSnackbar(any());
+        assertTrue(
+                "The preference for having imported all settings should be set to true.",
+                ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_ThemeTrackerInitializing_WaitsAndImports() {
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false);
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, false);
+
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mCrossDevicePrefTracker.getNativePtr()).thenReturn(0L);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(INITIALIZING);
+
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDeviceThemeTracker).addObserver(mThemeTrackerObserverCaptor.capture());
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        assertTrue(
+                "Settings should not be marked imported yet while theme tracker is initializing.",
+                !ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+
+        // Simulate theme tracker becoming active.
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(ACTIVE);
+        mThemeTrackerObserverCaptor.getValue().onStatusChanged(ACTIVE);
+
+        verify(mCrossDeviceThemeTracker).removeObserver(mThemeTrackerObserverCaptor.getValue());
+        verify(mSnackbarManager).showSnackbar(any());
+        assertTrue(
+                "Settings should be marked imported once theme tracker becomes active.",
+                ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_ThemeTrackerSyncDisabled_WaitsAndImports() {
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false);
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, false);
+
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mCrossDevicePrefTracker.getNativePtr()).thenReturn(0L);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(INITIALIZING);
+
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDeviceThemeTracker).addObserver(mThemeTrackerObserverCaptor.capture());
+
+        // Simulate theme tracker transitioning to SYNC_DISABLED.
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(SYNC_DISABLED);
+        mThemeTrackerObserverCaptor.getValue().onStatusChanged(SYNC_DISABLED);
+
+        verify(mCrossDeviceThemeTracker).removeObserver(mThemeTrackerObserverCaptor.getValue());
+        verify(mSnackbarManager).showSnackbar(any());
+        assertTrue(
+                "Settings should be marked imported when theme tracker is SYNC_DISABLED.",
+                ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_AllThreeNotReady_WaitsAndThenImports() {
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false);
+
+        LocalStatePrefs.setNativePrefsLoadedForTesting(false);
+        when(mCrossDevicePrefTracker.getServiceStatus())
+                .thenReturn(ServiceStatus.WAITING_FOR_INITIAL_SYNC);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(INITIALIZING);
+
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDevicePrefTracker).addObserver(mPrefTrackerObserverCaptor.capture());
+        verify(mCrossDeviceThemeTracker).addObserver(mThemeTrackerObserverCaptor.capture());
+
+        // Step 1: Pref tracker becomes available, but LocalState and ThemeTracker not ready.
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        mPrefTrackerObserverCaptor.getValue().onServiceStatusChanged(ServiceStatus.AVAILABLE);
+        verify(mSnackbarManager, never()).showSnackbar(any());
+
+        // Step 2: Theme tracker becomes active, but LocalState not ready.
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(ACTIVE);
+        mThemeTrackerObserverCaptor.getValue().onStatusChanged(ACTIVE);
+        verify(mSnackbarManager, never()).showSnackbar(any());
+
+        // Step 3: LocalState becomes ready.
+        LocalStatePrefs.setNativePrefsLoadedForTesting(true);
+
+        verify(mSnackbarManager).showSnackbar(any());
+        assertTrue(
+                "Settings should be marked imported once all three services are ready.",
+                ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_ThemeTrackerNotReady_TabBecomesNull_NoCrash() {
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(INITIALIZING);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDeviceThemeTracker).addObserver(mThemeTrackerObserverCaptor.capture());
+
+        // Tab becomes null before theme tracker is ready.
+        mActivityTabSupplier.set(null);
+
+        mThemeTrackerObserverCaptor.getValue().onStatusChanged(ACTIVE);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_ThemeTrackerNotReady_ProfileBecomesNull_NoCrash() {
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(INITIALIZING);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDeviceThemeTracker).addObserver(mThemeTrackerObserverCaptor.capture());
+
+        // Profile becomes null before theme tracker is ready.
+        when(mTab.getProfile()).thenReturn(null);
+
+        mThemeTrackerObserverCaptor.getValue().onStatusChanged(ACTIVE);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testDestroy_RemovesThemeTrackerObserver() {
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(INITIALIZING);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDeviceThemeTracker).addObserver(mThemeTrackerObserverCaptor.capture());
+
+        mCrossDeviceSettingImporter.destroy();
+
+        verify(mCrossDeviceThemeTracker).removeObserver(mThemeTrackerObserverCaptor.getValue());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_ThemeTrackerNull_NoAction() {
+        when(mCrossDeviceThemeTrackerNatives.getForProfile(mProfile)).thenReturn(null);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mCrossDeviceThemeTracker, never()).getServiceStatus();
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testGetThemeFromRemoteDevice_ThemesDisabled_ReturnsNull() {
+        assertNull(
+                initializeCrossDeviceSettingImporter()
+                        .getThemeFromRemoteDevice(mProfile, mCrossDevicePrefTracker));
+        verify(mCrossDeviceThemeTracker, never()).getThemeForDeviceGuid(any(), any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testGetThemeFromRemoteDevice_WithBestMatchGuid_QueriesSpecificGuid() {
+        SyncedSetUpUtilsBridge.setBestMatchDeviceGuidForTesting("device_guid_123");
+        NtpBackgroundDataColor theme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), eq("device_guid_123")))
+                .thenReturn(theme);
+
+        NtpBackgroundDataBase result =
+                initializeCrossDeviceSettingImporter()
+                        .getThemeFromRemoteDevice(mProfile, mCrossDevicePrefTracker);
+
+        assertEquals(theme, result);
+        verify(mCrossDeviceThemeTracker).getThemeForDeviceGuid(any(), eq("device_guid_123"));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testGetThemeFromRemoteDevice_NoBestMatchGuid_QueriesNullGuid() {
+        SyncedSetUpUtilsBridge.setBestMatchDeviceGuidForTesting("");
+        NtpBackgroundDataColor theme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), isNull())).thenReturn(theme);
+
+        NtpBackgroundDataBase result =
+                initializeCrossDeviceSettingImporter()
+                        .getThemeFromRemoteDevice(mProfile, mCrossDevicePrefTracker);
+
+        assertEquals(theme, result);
+        verify(mCrossDeviceThemeTracker).getThemeForDeviceGuid(any(), isNull());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testImportedSettingsHavePreferenceChange_ThemesEnabled_SameTheme_NoChange() {
+        NtpBackgroundDataColor theme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(theme);
+
+        SyncedSetupSettings settings = new SyncedSetupSettings(new HashMap<>(), theme);
+
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+        when(mPrefService.getBoolean(any(String.class))).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter()
+                .askToApplySettingImportIfNeeded(mProfile, settings, /* nonNtp= */ false);
+
+        verify(mSnackbarManager, never()).showSnackbar(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void
+            testImportedSettingsHavePreferenceChange_ThemesEnabled_DifferentTheme_ShowsSnackbar() {
+        NtpBackgroundDataColor remoteTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any())).thenReturn(remoteTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), eq(remoteTheme));
+        verify(mNtpCustomizationConfigManager)
+                .maybeSaveUserSelectedBackgroundTypeToSharedPreference(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testUndoSettingImport_AndroidTheme_WithThemeChange_DisablesThemesSync() {
+        NtpBackgroundDataColor remoteAndroidTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        NtpBackgroundDataColor localTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_GREEN, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(localTheme);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(remoteAndroidTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+
+        // Include a preference change so that synced set up triggers for same-platform.
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar appliedSnackbar = mSnackbarCaptor.getValue();
+
+        // Click Undo.
+        appliedSnackbar.getController().onAction(null);
+
+        // Previous theme restored.
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), eq(localTheme));
+        // Themes sync disabled because candidate was Android and theme actually changed.
+        verify(mSyncService).setSelectedType(UserSelectableType.THEMES, false);
+        assertEquals(1, mUserActionTester.getActionCount("Android.CrossDeviceSettingImport.Undo"));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testUndoSettingImport_AndroidTheme_NoThemeChange_DoesNotDisableThemesSync() {
+        NtpBackgroundDataColor theme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        // Remote and local themes are identical (no theme change).
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(theme);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any())).thenReturn(theme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+
+        // Include a preference change so that synced set up triggers.
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar appliedSnackbar = mSnackbarCaptor.getValue();
+
+        // Click Undo.
+        appliedSnackbar.getController().onAction(null);
+
+        // Themes sync is NOT disabled because no theme change occurred.
+        verify(mSyncService, never()).setSelectedType(UserSelectableType.THEMES, false);
+        assertEquals(1, mUserActionTester.getActionCount("Android.CrossDeviceSettingImport.Undo"));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testUndoSettingImport_DesktopTheme_DoesNotDisableThemesSync() {
+        NtpBackgroundDataColor remoteDesktopTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(remoteDesktopTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar appliedSnackbar = mSnackbarCaptor.getValue();
+
+        // Click Undo.
+        appliedSnackbar.getController().onAction(null);
+
+        // Previous theme restored (null for default).
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), isNull());
+        // Sync is NOT disabled for Desktop themes.
+        verify(mSyncService, never()).setSelectedType(UserSelectableType.THEMES, false);
+        assertEquals(1, mUserActionTester.getActionCount("Android.CrossDeviceSettingImport.Undo"));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testRedoSettingImport_AndroidTheme_ReenablesThemesSync() {
+        NtpBackgroundDataColor remoteAndroidTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(remoteAndroidTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+
+        // Include a preference change so that synced set up triggers for same-platform.
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        // 1. Initial applied snackbar shown.
+        verify(mSnackbarManager, times(1)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar undoSnackbar = mSnackbarCaptor.getValue();
+
+        // 2. Click Undo -> shows Redo snackbar.
+        undoSnackbar.getController().onAction(null);
+        verify(mSyncService).setSelectedType(UserSelectableType.THEMES, false);
+        verify(mSnackbarManager, times(2)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar redoSnackbar = mSnackbarCaptor.getValue();
+
+        // 3. Click Redo -> reenables sync and re-applies theme.
+        redoSnackbar.getController().onAction(null);
+        verify(mSyncService).setSelectedType(UserSelectableType.THEMES, true);
+        assertEquals(1, mUserActionTester.getActionCount("Android.CrossDeviceSettingImport.Redo"));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void
+            testImportedSettingsHavePreferenceChange_ThemesEnabled_SamePlatformThemeOnly_NoPreferenceChanges_NoSnackbar() {
+        NtpBackgroundDataColor remoteAndroidTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(remoteAndroidTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        // On same platform (Android), theme change alone does NOT trigger synced setup snackbar.
+        verify(mSnackbarManager, never()).showSnackbar(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnDependenciesReady_ThemeOnly_SyncDisabledForPrefs_ImportsTheme() {
+        NtpBackgroundDataColor remoteTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any())).thenReturn(remoteTheme);
+        // Pref tracker is SYNC_NOT_CONFIGURED, but theme tracker is ready with a theme.
+        when(mCrossDevicePrefTracker.getServiceStatus())
+                .thenReturn(ServiceStatus.SYNC_NOT_CONFIGURED);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager).showSnackbar(any());
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), eq(remoteTheme));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_NonNtpTab_CrossPlatformTheme_ImportsTheme() {
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        NtpBackgroundDataColor remoteTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any())).thenReturn(remoteTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+
+        // Omnibox setting is not changed.
+        when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(false);
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, false));
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        // Themes affect non-NTP pages via the omnibox, so cross-platform theme changes show
+        // snackbar.
+        verify(mSnackbarManager).showSnackbar(any());
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), eq(remoteTheme));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_NonNtpTab_SamePlatformThemeOnly_NoSnackbar() {
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        NtpBackgroundDataColor remoteTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any())).thenReturn(remoteTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+
+        // Omnibox setting is not changed.
+        when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(false);
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, false));
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        // Same-platform theme syncs automatically in background, so no snackbar.
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+    }
+
+    @Test
+    public void testSyncedSetupSettings_EqualsHashCodeToString() {
+        NtpBackgroundDataColor theme1 =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        NtpBackgroundDataColor theme2 =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        NtpBackgroundDataColor theme3 =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_GREEN, false);
+
+        SyncedSetupSettings settings1 = new SyncedSetupSettings(Map.of("pref1", true), theme1);
+        SyncedSetupSettings settings2 = new SyncedSetupSettings(Map.of("pref1", true), theme2);
+        SyncedSetupSettings settings3 = new SyncedSetupSettings(Map.of("pref1", false), theme1);
+        SyncedSetupSettings settings4 = new SyncedSetupSettings(Map.of("pref1", true), theme3);
+        SyncedSetupSettings settings5 = new SyncedSetupSettings(Map.of("pref1", true));
+        SyncedSetupSettings settings6 = new SyncedSetupSettings(Map.of("pref1", true), null);
+
+        assertEquals(settings1, settings2);
+        assertEquals(settings1.hashCode(), settings2.hashCode());
+        assertEquals(settings5, settings6);
+        assertEquals(settings5.hashCode(), settings6.hashCode());
+
+        assertNotEquals(settings1, settings3);
+        assertNotEquals(settings1, settings4);
+        assertNotEquals(settings1, settings5);
+        assertNotEquals(settings1, null);
+        assertNotEquals(settings1, new Object());
+
+        assertTrue(settings1.toString().contains("prefs={pref1=true}"));
+        assertTrue(settings1.toString().contains("theme="));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void
+            testOnTabChange_ThemesEnabled_PrefSyncDisabled_ThemeSyncActive_NoTheme_NoSettingsToImport() {
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        CrossDeviceSettingImporter.CROSS_DEVICE_SETTING_IMPORT_OUTCOME_HISTOGRAM,
+                        CrossDeviceSettingImportOutcome.NO_SETTINGS_TO_IMPORT);
+
+        when(mCrossDevicePrefTracker.getServiceStatus())
+                .thenReturn(ServiceStatus.SYNC_NOT_CONFIGURED);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(ACTIVE);
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any())).thenReturn(null);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemesEnabled_BothSyncTogglesDisabled_SyncNotConfigured() {
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        CrossDeviceSettingImporter.CROSS_DEVICE_SETTING_IMPORT_OUTCOME_HISTOGRAM,
+                        CrossDeviceSettingImportOutcome.SYNC_NOT_CONFIGURED);
+
+        when(mCrossDevicePrefTracker.getServiceStatus())
+                .thenReturn(ServiceStatus.SYNC_NOT_CONFIGURED);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(SYNC_DISABLED);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testIsThemeFeatureEnabled_RequiresBothFeatures() {
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        assertTrue(importer.isThemeFeatureEnabled());
+        assertTrue(importer.isThemeImportSnackbarEnabled());
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_THEME_SYNC)
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testIsThemeFeatureEnabled_ThemeSyncDisabled_ReturnsFalse() {
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        assertTrue(!importer.isThemeFeatureEnabled());
+        assertTrue(!importer.isThemeImportSnackbarEnabled());
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testIsThemeFeatureEnabled_XplatDisabled_ReturnsFalse() {
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        assertTrue(!importer.isThemeFeatureEnabled());
+        assertTrue(!importer.isThemeImportSnackbarEnabled());
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_THEME_SYNC)
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemeSyncDisabled_DoesNotStallNonThemeImports() {
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mCrossDevicePrefTracker.getNativePtr()).thenReturn(0L);
+        when(mCrossDeviceThemeTracker.getServiceStatus()).thenReturn(INITIALIZING);
+
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, false));
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        // Theme tracker should NOT be observed because theme sync is disabled.
+        verify(mCrossDeviceThemeTracker, never()).addObserver(any());
+        // Preference import must NOT be stalled.
+        verify(mSnackbarManager).showSnackbar(any());
+        assertTrue(
+                ChromeSharedPreferences.getInstance()
+                        .readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, false));
+    }
+
+    @Test
+    public void testObservationOnly_ThemeOnlyChange_NtpTab_EmitsMetric_DoesNotShowSnackbar() {
+        FeatureOverrides.newBuilder()
+                .enable(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+                .param(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES_OBSERVATION_ONLY, true)
+                .apply();
+
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        assertTrue(importer.isObservationOnly());
+        assertTrue(!importer.isThemeImportSnackbarEnabled());
+
+        NtpBackgroundDataColor remoteDesktopTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(remoteDesktopTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+
+        importer.onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+        assertEquals(
+                1,
+                mUserActionTester.getActionCount(
+                        "Android.CrossDeviceSettingImport.ObservationOnly"));
+        assertEquals(
+                0,
+                mUserActionTester.getActionCount(
+                        "Android.CrossDeviceSettingImport.NonNtp.ObservationOnly"));
+    }
+
+    @Test
+    public void testObservationOnly_ThemeOnlyChange_NonNtpTab_EmitsMetric_DoesNotShowSnackbar() {
+        FeatureOverrides.newBuilder()
+                .enable(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+                .param(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES_OBSERVATION_ONLY, true)
+                .apply();
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        assertTrue(importer.isObservationOnly());
+        assertTrue(!importer.isThemeImportSnackbarEnabled());
+
+        NtpBackgroundDataColor remoteDesktopTheme =
+                new NtpBackgroundDataColor(
+                        mActivity, PlatformType.DESKTOP, NtpThemeColorId.NTP_COLORS_BLUE, false);
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(remoteDesktopTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+
+        importer.onTabChangeOrGainFocus(mTab);
+
+        verify(mSnackbarManager, never()).showSnackbar(any());
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+        assertEquals(
+                0,
+                mUserActionTester.getActionCount(
+                        "Android.CrossDeviceSettingImport.ObservationOnly"));
+        assertEquals(
+                1,
+                mUserActionTester.getActionCount(
+                        "Android.CrossDeviceSettingImport.NonNtp.ObservationOnly"));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testOnTabChange_ThemeCollectionWithNullBitmap_DoesNotClobberBackground() {
+        CustomBackgroundInfo bgInfo =
+                new CustomBackgroundInfo(
+                        new GURL("https://example.com/theme.png"),
+                        "collection_1",
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false);
+        NtpBackgroundDataThemeCollection remoteTheme =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.DESKTOP, bgInfo, /* previewBitmap= */ null);
+
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any())).thenReturn(remoteTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+
+        initializeCrossDeviceSettingImporter().onTabChangeOrGainFocus(mTab);
+
+        // Snackbar is shown because a cross-platform theme change was detected.
+        verify(mSnackbarManager).showSnackbar(any());
+        // Crucially: onBackgroundDataChanged must NOT be called with a null bitmap!
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testPendingSnackbar_asyncActivityRecreateFromInFlightImageDownload() {
+        CustomBackgroundInfo bgInfo =
+                new CustomBackgroundInfo(
+                        new GURL("https://example.com/theme.png"),
+                        "collection_1",
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false);
+        NtpBackgroundDataThemeCollection inFlightRemoteTheme =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID, bgInfo, /* previewBitmap= */ null);
+
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(inFlightRemoteTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+        when(mPrefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED)).thenReturn(true);
+        when(mLocalPrefService.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION)).thenReturn(false);
+
+        Activity spyActivity = spy(mActivity);
+        SyncedSetUpUtilsBridge.setCrossDeviceSettingsForTesting(
+                Map.of(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION, true));
+        CrossDeviceSettingImporter importer =
+                spy(
+                        new CrossDeviceSettingImporter(
+                                mActivityLifecycleDispatcher,
+                                mActivityTabSupplier,
+                                spyActivity,
+                                mModalDialogManagerSupplier,
+                                mSnackbarManagerSupplier));
+        doReturn(123).when(importer).getTaskId();
+        doReturn(true).when(importer).matchesCurrentTask(123);
+
+        // 1. Trigger initial import on Activity 1 while theme image download is in flight.
+        importer.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(1)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar initialUndoSnackbar = mSnackbarCaptor.getValue();
+
+        // 2. Simulate NtpSyncedThemeManager finishing the image download in flight and
+        // NtpCustomizationConfigManager triggering an async Activity recreate.
+        Bitmap downloadedBitmap = mock(Bitmap.class);
+        NtpBackgroundDataThemeCollection downloadedTheme =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        bgInfo,
+                        /* backgroundImageInfo= */ null,
+                        downloadedBitmap,
+                        /* primaryColor= */ 0xFF112233,
+                        /* fileIdHash= */ "hash_1");
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(downloadedTheme);
+
+        doReturn(true).when(spyActivity).isChangingConfigurations();
+        initialUndoSnackbar.getController().onDismissNoAction(null);
+        importer.destroy();
+        doReturn(false).when(spyActivity).isChangingConfigurations();
+
+        // 3. Activity 2 starts up and restores the Undo snackbar.
+        CrossDeviceSettingImporter recreatedImporter =
+                spy(
+                        new CrossDeviceSettingImporter(
+                                mActivityLifecycleDispatcher,
+                                mActivityTabSupplier,
+                                spyActivity,
+                                mModalDialogManagerSupplier,
+                                mSnackbarManagerSupplier));
+        doReturn(123).when(recreatedImporter).getTaskId();
+        doReturn(true).when(recreatedImporter).matchesCurrentTask(123);
+
+        recreatedImporter.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(2)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar restoredUndoSnackbar = mSnackbarCaptor.getValue();
+
+        // 4. User clicks Undo on the restored snackbar.
+        restoredUndoSnackbar.getController().onAction(null);
+        // Continuous Android theme sync is disabled and theme is reverted to initial null state.
+        verify(mSyncService).setSelectedType(UserSelectableType.THEMES, false);
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), isNull());
+        verify(mSnackbarManager, times(3)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar redoSnackbar = mSnackbarCaptor.getValue();
+
+        // 5. Simulate Activity recreate caused by Undo reverting the theme (with destroy() called
+        // before onDismissNoAction() to verify order independence).
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+        doReturn(true).when(spyActivity).isChangingConfigurations();
+        recreatedImporter.destroy();
+        redoSnackbar.getController().onDismissNoAction(null);
+        doReturn(false).when(spyActivity).isChangingConfigurations();
+
+        // 6. Activity 3 starts up and restores the Redo snackbar.
+        CrossDeviceSettingImporter thirdImporter =
+                spy(
+                        new CrossDeviceSettingImporter(
+                                mActivityLifecycleDispatcher,
+                                mActivityTabSupplier,
+                                spyActivity,
+                                mModalDialogManagerSupplier,
+                                mSnackbarManagerSupplier));
+        doReturn(123).when(thirdImporter).getTaskId();
+        doReturn(true).when(thirdImporter).matchesCurrentTask(123);
+
+        thirdImporter.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(4)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar restoredRedoSnackbar = mSnackbarCaptor.getValue();
+
+        // 7. User clicks Redo on the restored snackbar.
+        // Because maybeUpdateSettingsWithDownloadedTheme enriched the theme with the downloaded
+        // bitmap, Redo re-applies the downloaded image theme and resets
+        // isBitmapSaved so the image file is re-saved to disk!
+        restoredRedoSnackbar.getController().onAction(null);
+        verify(mSyncService).setSelectedType(UserSelectableType.THEMES, true);
+        ArgumentCaptor<NtpBackgroundDataBase> appliedThemeCaptor =
+                ArgumentCaptor.forClass(NtpBackgroundDataBase.class);
+        verify(mNtpCustomizationConfigManager, times(2))
+                .onBackgroundDataChanged(any(), appliedThemeCaptor.capture());
+        NtpBackgroundDataThemeCollection appliedRedoTheme =
+                (NtpBackgroundDataThemeCollection) appliedThemeCaptor.getValue();
+        assertEquals(downloadedBitmap, appliedRedoTheme.getBitmap());
+        assertEquals(Integer.valueOf(0xFF112233), appliedRedoTheme.getPrimaryColor());
+        assertFalse(appliedRedoTheme.isBitmapSaved());
+        thirdImporter.destroy();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testPendingSnackbar_inFlightDownload_preservesCrossPlatformTypeAndPrimaryColor() {
+        CustomBackgroundInfo bgInfo =
+                new CustomBackgroundInfo(
+                        new GURL("https://example.com/desktop_theme.png"),
+                        "collection_desktop",
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false);
+        // Desktop theme arrives with null primaryColor and PlatformType.DESKTOP, with null bitmap
+        // while download is in flight.
+        NtpBackgroundDataThemeCollection desktopInFlightTheme =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.DESKTOP,
+                        bgInfo,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        /* primaryColor= */ null,
+                        /* fileIdHash= */ null);
+
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(desktopInFlightTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        importer.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(1)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar undoSnackbar = mSnackbarCaptor.getValue();
+
+        // Simulate Android NtpSyncedThemeManager finishing the download with PlatformType.ANDROID
+        // and a bitmap-extracted seed color (0xFF112233).
+        Bitmap downloadedBitmap = mock(Bitmap.class);
+        NtpBackgroundDataThemeCollection downloadedAndroidTheme =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        bgInfo,
+                        /* backgroundImageInfo= */ null,
+                        downloadedBitmap,
+                        /* primaryColor= */ 0xFF112233,
+                        /* fileIdHash= */ "hash_desktop");
+        when(mNtpCustomizationConfigManager.getSyncedNtpBackgroundData())
+                .thenReturn(downloadedAndroidTheme);
+
+        // User clicks Undo: because platformType is preserved as DESKTOP, THEMES sync toggle must
+        // NOT be disabled! And the original desktopInFlightTheme must not be mutated in place.
+        undoSnackbar.getController().onAction(null);
+        verify(mSyncService, never()).setSelectedType(eq(UserSelectableType.THEMES), anyBoolean());
+        assertNull(desktopInFlightTheme.getBitmap());
+        assertNull(desktopInFlightTheme.getPrimaryColor());
+
+        // User clicks Redo: because platformType is preserved as DESKTOP, Redo re-applies the
+        // enriched theme with the downloaded bitmap and extracted seed color (0xFF112233)!
+        verify(mSnackbarManager, times(2)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar redoSnackbar = mSnackbarCaptor.getValue();
+        redoSnackbar.getController().onAction(null);
+
+        ArgumentCaptor<NtpBackgroundDataBase> appliedThemeCaptor =
+                ArgumentCaptor.forClass(NtpBackgroundDataBase.class);
+        verify(mNtpCustomizationConfigManager, atLeastOnce())
+                .onBackgroundDataChanged(any(), appliedThemeCaptor.capture());
+        NtpBackgroundDataThemeCollection appliedRedoTheme =
+                (NtpBackgroundDataThemeCollection) appliedThemeCaptor.getValue();
+        assertEquals(PlatformType.DESKTOP, appliedRedoTheme.getPlatformType());
+        assertEquals(Integer.valueOf(0xFF112233), appliedRedoTheme.getPrimaryColor());
+        assertEquals(downloadedBitmap, appliedRedoTheme.getBitmap());
+        assertEquals("hash_desktop", appliedRedoTheme.getFileIdHash());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void testPendingSnackbar_inFlightDownload_differentPrimaryColor_doesNotMatch() {
+        CustomBackgroundInfo bgInfo =
+                new CustomBackgroundInfo(
+                        new GURL("https://example.com/desktop_theme.png"),
+                        "collection_desktop",
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false);
+        // Desktop theme with an explicit user-chosen primary color (0xFF998877).
+        NtpBackgroundDataThemeCollection desktopInFlightTheme =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.DESKTOP,
+                        bgInfo,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        /* primaryColor= */ 0xFF998877,
+                        /* fileIdHash= */ null);
+
+        when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(null);
+        when(mCrossDeviceThemeTracker.getThemeForDeviceGuid(any(), any()))
+                .thenReturn(desktopInFlightTheme);
+        when(mCrossDevicePrefTracker.getServiceStatus()).thenReturn(ServiceStatus.AVAILABLE);
+        when(mPrefService.isDefaultValuePreference(any(String.class))).thenReturn(true);
+
+        CrossDeviceSettingImporter importer = initializeCrossDeviceSettingImporter();
+        importer.onTabChangeOrGainFocus(mTab);
+        verify(mSnackbarManager, times(1)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar undoSnackbar = mSnackbarCaptor.getValue();
+
+        // Android download has a different non-null primaryColor (0xFF112233) -> must not match.
+        Bitmap downloadedBitmap = mock(Bitmap.class);
+        NtpBackgroundDataThemeCollection downloadedAndroidTheme =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        bgInfo,
+                        /* backgroundImageInfo= */ null,
+                        downloadedBitmap,
+                        /* primaryColor= */ 0xFF112233,
+                        /* fileIdHash= */ "hash_desktop");
+        when(mNtpCustomizationConfigManager.getSyncedNtpBackgroundData())
+                .thenReturn(downloadedAndroidTheme);
+
+        undoSnackbar.getController().onAction(null);
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any(), isNull());
+
+        verify(mSnackbarManager, times(2)).showSnackbar(mSnackbarCaptor.capture());
+        Snackbar redoSnackbar = mSnackbarCaptor.getValue();
+        redoSnackbar.getController().onAction(null);
+
+        // Because the two non-null primary colors differed, desktopInFlightTheme was not enriched
+        // with downloadedAndroidTheme's bitmap, so Redo does not call onBackgroundDataChanged a
+        // second time (only the 1 call from Undo resetting to null).
+        verify(mNtpCustomizationConfigManager, times(1)).onBackgroundDataChanged(any(), any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.XPLAT_SYNCED_SETUP_THEMES)
+    public void
+            testApplyThemeSettings_samePlatformNullBitmap_callsMaybeApplyBackgroundUpdateFromDeviceSync() {
+        CustomBackgroundInfo bgInfo =
+                new CustomBackgroundInfo(
+                        new GURL("https://example.com/android_theme.png"),
+                        "collection_1",
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false);
+        NtpBackgroundDataThemeCollection androidThemeWithNullBitmap =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID, bgInfo, /* previewBitmap= */ null);
+
+        initializeCrossDeviceSettingImporter().applyThemeSettings(androidThemeWithNullBitmap);
+
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+        verify(mNtpCustomizationConfigManager)
+                .maybeApplyBackgroundUpdateFromDeviceSync(eq(mActivity));
     }
 }

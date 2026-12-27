@@ -12,11 +12,13 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
 #include "build/build_config.h"
 #include "content/browser/loader/prefetch_browsertest_base.h"
+#include "content/browser/loader/prefetch_url_loader_service_context.h"
 #include "content/browser/loader/subresource_proxying_url_loader_service.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/storage_partition_impl.h"
@@ -29,7 +31,6 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test.h"
 #include "content/public/test/content_browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/test_frame_navigation_observer.h"
 #include "content/public/test/url_loader_monitor.h"
 #include "content/shell/browser/shell.h"
@@ -77,18 +78,23 @@ class PrefetchBrowserTest
         split_cache_test_case_(GetParam()),
         split_cache_experiment_feature_list_(GetParam(),
                                              kTestCaseToFeatureMapping) {
-    std::vector<base::test::FeatureRef> enabled_features;
+    std::vector<base::test::FeatureRefAndParams> enabled_features;
     std::vector<base::test::FeatureRef> disabled_features;
     if (IsSplitCacheEnabled()) {
       enabled_features.emplace_back(
-          net::features::kSplitCacheByNetworkIsolationKey);
+          net::features::kSplitCacheByNetworkIsolationKey,
+          base::FieldTrialParams());
     } else {
       disabled_features.emplace_back(
           net::features::kSplitCacheByNetworkIsolationKey);
     }
-    enabled_features.emplace_back(net::features::kHttpCacheNoVarySearch);
-    split_cache_enabled_feature_list_.InitWithFeatures(enabled_features,
-                                                       disabled_features);
+    enabled_features.emplace_back(net::features::kHttpCacheNoVarySearch,
+                                  base::FieldTrialParams());
+    enabled_features.emplace_back(
+        blink::features::kRestrictLinkHeaderOnSubresource,
+        base::FieldTrialParams{{"disable_resource_load", "false"}});
+    split_cache_enabled_feature_list_.InitWithFeaturesAndParameters(
+        enabled_features, disabled_features);
   }
 
   PrefetchBrowserTest(const PrefetchBrowserTest&) = delete;
@@ -1287,214 +1293,401 @@ IN_PROC_BROWSER_TEST_F(PrefetchLoadFlagsBrowserTest,
   EXPECT_EQ(1, request_counter->GetRequestCount());
 }
 
-class FencedFramePrefetchTest : public PrefetchBrowserTestBase {
+class PrefetchRecursiveBrowserTest : public PrefetchBrowserTestBase {
  public:
-  FencedFramePrefetchTest()
-      : cross_origin_server_(net::EmbeddedTestServer::TYPE_HTTPS) {}
+  PrefetchRecursiveBrowserTest() = default;
 
   void SetUpOnMainThread() override {
     PrefetchBrowserTestBase::SetUpOnMainThread();
     host_resolver()->AddRule("*", "127.0.0.1");
-
-    // Set up the embedded https test server for fenced frame which requires a
-    // secure context to load.
-    embedded_https_test_server().SetSSLConfig(
-        net::EmbeddedTestServer::CERT_TEST_NAMES);
-    SetupCrossSiteRedirector(&embedded_https_test_server());
-    net::test_server::RegisterDefaultHandlers(&embedded_https_test_server());
-
-    cross_origin_server()->SetSSLConfig(
-        net::EmbeddedTestServer::CERT_TEST_NAMES);
-    SetupCrossSiteRedirector(cross_origin_server());
-    net::test_server::RegisterDefaultHandlers(cross_origin_server());
   }
 
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_test_helper_;
+ protected:
+  mojo::Remote<network::mojom::URLLoaderFactory> BindFactoryForMainFrame() {
+    RenderFrameHostImpl* rfh = static_cast<RenderFrameHostImpl*>(
+        shell()->web_contents()->GetPrimaryMainFrame());
+    StoragePartitionImpl* partition =
+        static_cast<StoragePartitionImpl*>(rfh->GetStoragePartition());
+    mojo::Remote<network::mojom::URLLoaderFactory> remote;
+    bind_context_ =
+        partition->GetSubresourceProxyingURLLoaderService()->GetFactory(
+            remote.BindNewPipeAndPassReceiver(), rfh->GetFrameTreeNodeId(),
+            proxied_factory_.GetSafeWeakWrapper(), rfh->GetWeakPtr(),
+            /*prefetched_signed_exchange_cache=*/nullptr);
+    return remote;
   }
 
-  net::EmbeddedTestServer* cross_origin_server() {
-    return &cross_origin_server_;
+  // Registers a recursive-prefetch token on the current `BindContext` bound to
+  // the given origin, and points the context's cross-origin factory at
+  // `cross_origin_factory_` so forwarded requests can be observed.
+  base::UnguessableToken RegisterRecursivePrefetchToken(
+      const url::Origin& origin) {
+    CHECK(bind_context_);
+    bind_context_->cross_origin_factory =
+        cross_origin_factory_.GetSafeWeakWrapper();
+    base::UnguessableToken token = base::UnguessableToken::Create();
+    bind_context_->total_tokens_generated++;
+    bind_context_->prefetch_isolation_infos.Put(
+        token,
+        net::IsolationInfo::Create(net::IsolationInfo::RequestType::kOther,
+                                   origin, origin, net::SiteForCookies()));
+    return token;
   }
 
- private:
-  test::FencedFrameTestHelper fenced_frame_test_helper_;
-  net::EmbeddedTestServer cross_origin_server_;
+  network::TestURLLoaderFactory proxied_factory_;
+  network::TestURLLoaderFactory cross_origin_factory_;
+  base::WeakPtr<SubresourceProxyingURLLoaderService::BindContext> bind_context_;
 };
 
-// Verify that prefetch works in fenced frame.
-IN_PROC_BROWSER_TEST_F(FencedFramePrefetchTest, BasicPrefetch) {
-  base::RunLoop prefetch_waiter;
-  auto request_counter = RequestCounter::CreateAndMonitor(
-      &embedded_https_test_server(), "/image.jpg", &prefetch_waiter);
+// Verifies that a recursive prefetch whose request URL is cross-origin with
+// the initiating document is forwarded via the cross-origin factory using the
+// `IsolationInfo` associated with its `recursive_prefetch_token`.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       RecursivePrefetchAllowsCrossOriginTarget) {
+  base::HistogramTester histogram_tester;
+  const char* prefetch_path = "/prefetch.html";
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
 
-  RegisterRequestHandler(&embedded_https_test_server());
-  ASSERT_TRUE(embedded_https_test_server().Start());
-  EXPECT_EQ(0, request_counter->GetRequestCount());
-  EXPECT_EQ(0, GetPrefetchURLLoaderCallCount());
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
 
-  GURL prefetch_url =
-      embedded_https_test_server().GetURL("a.test", "/image.jpg");
-  URLLoaderMonitor monitor({prefetch_url});
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
 
-  const GURL main_url =
-      embedded_https_test_server().GetURL("a.test", "/title1.html");
-  EXPECT_TRUE(NavigateToURL(shell(), main_url));
+  const url::Origin token_origin =
+      url::Origin::Create(GURL("https://3p.example"));
+  base::UnguessableToken token = RegisterRecursivePrefetchToken(token_origin);
 
-  const GURL fenced_frame_url = embedded_https_test_server().GetURL(
-      "a.test", "/fenced_frames/title1.html");
-  RenderFrameHost* fenced_frame_rfh =
-      fenced_frame_test_helper().CreateFencedFrame(
-          shell()->web_contents()->GetPrimaryMainFrame(), fenced_frame_url);
+  const GURL target_url("https://3p.example/subresource.js");
+  network::ResourceRequest request;
+  request.url = target_url;
+  request.load_flags = net::LOAD_PREFETCH;
+  request.request_initiator = shell()
+                                  ->web_contents()
+                                  ->GetPrimaryMainFrame()
+                                  ->GetLastCommittedOrigin();
+  request.recursive_prefetch_token = token;
 
-  // Loading a page that prefetches the URL would increment the
-  // |request_counter|.
-  TestFrameNavigationObserver observer(fenced_frame_rfh);
-  EXPECT_TRUE(ExecJs(shell()->web_contents()->GetPrimaryMainFrame(),
-                     JsReplace(
-                         R"(document.querySelector('fencedframe').config
-                            = new FencedFrameConfig($1);)",
-                         embedded_https_test_server().GetURL(
-                             "a.test", "/link_rel_prefetch.html"))));
-  observer.WaitForCommit();
+  network::TestURLLoaderClient client;
+  mojo::Remote<network::mojom::URLLoader> loader;
+  factory->CreateLoaderAndStart(
+      loader.BindNewPipeAndPassReceiver(), /*request_id=*/0,
+      network::mojom::kURLLoadOptionNone, request, client.CreateRemote(),
+      net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS));
+  factory.FlushForTesting();
 
-  // Expect there is a prefetch request.
-  prefetch_waiter.Run();
-  monitor.WaitForUrls();
-  std::optional<network::ResourceRequest> request =
-      monitor.GetRequestInfo(prefetch_url);
-  EXPECT_TRUE(request->load_flags & net::LOAD_PREFETCH);
+  ASSERT_EQ(1, cross_origin_factory_.NumPending());
+  const network::ResourceRequest& forwarded =
+      cross_origin_factory_.GetPendingRequest(0)->request;
+  EXPECT_EQ(target_url, forwarded.url);
+  ASSERT_TRUE(forwarded.trusted_params);
+  EXPECT_EQ(token_origin,
+            forwarded.trusted_params->isolation_info.top_frame_origin());
+  EXPECT_EQ(token_origin,
+            forwarded.trusted_params->isolation_info.frame_origin());
 
-  EXPECT_EQ(1, request_counter->GetRequestCount());
-  EXPECT_EQ(1, GetPrefetchURLLoaderCallCount());
-
-  // Shutdown the server.
-  EXPECT_TRUE(embedded_https_test_server().ShutdownAndWaitUntilComplete());
+  histogram_tester.ExpectUniqueSample(
+      "Prefetch.RecursivePrefetch.TokenLookupResult",
+      RecursivePrefetchTokenLookupResult::kSuccess, 1);
 }
 
-// Similar to "PrefetchBrowserTest.CrossOriginWithPreloadCredentialled" but the
-// test procedure takes place within a fenced frame.
-// 1. Fenced frame navigates to `prefetch_path`.
-// 2. The response to navigation triggers a prefetch request to
-// `cross_origin_target_url`.
-// 3. The response to prefetch triggers a recursive prefetch request to
-// `preload_url`.
-IN_PROC_BROWSER_TEST_F(FencedFramePrefetchTest,
-                       CrossOriginWithPreloadCredentialled) {
-  ASSERT_TRUE(embedded_https_test_server().InitializeAndListen());
-  const auto port = embedded_https_test_server().port();
-  const char target_path[] = "/target.html";
-  const char preload_path[] = "/preload.js";
-
-  // Register the response to the recursive prefetch request.
-  RegisterResponse(preload_path,
-                   ResponseEntry(/*content=*/"document.title=\"done\";",
-                                 /*content_types=*/"text/javascript",
-                                 /*headers=*/
-                                 {{"cache-control", "public, max-age=600"},
-                                  {"Supports-Loading-Mode", "fenced-frame"}}));
-
-  // Set up request counters.
-  auto target_request_counter =
-      RequestCounter::CreateAndMonitor(cross_origin_server(), target_path);
-
-  base::RunLoop preload_waiter;
-  auto preload_request_counter = RequestCounter::CreateAndMonitor(
-      cross_origin_server(), preload_path, &preload_waiter);
-
-  // Start cross origin server.
-  RegisterRequestHandler(cross_origin_server());
-  ASSERT_TRUE(cross_origin_server()->Start());
-
-  // Register the response to the navigation request.
-  const GURL cross_origin_target_url =
-      cross_origin_server()->GetURL("b.test", target_path);
+// Verifies that a recursive prefetch whose request URL is same-origin with the
+// initiating document is rejected as a bad message and not forwarded to the
+// network.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       RecursivePrefetchRejectsInitiatorOriginTarget) {
+  base::HistogramTester histogram_tester;
   const char* prefetch_path = "/prefetch.html";
-  RegisterResponse(
-      prefetch_path,
-      ResponseEntry(/*content=*/JsReplace(
-                        R"(
-                        <body>
-                          <link rel='prefetch' href=$1 as='document'
-                            crossorigin='use-credentials'>
-                        </body>
-                      )",
-                        cross_origin_target_url),
-                    /*content_types=*/"text/html",
-                    /*headers=*/{{"Supports-Loading-Mode", "fenced-frame"}}));
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
 
-  RegisterRequestHandler(&embedded_https_test_server());
-  embedded_https_test_server().StartAcceptingConnections();
-  EXPECT_EQ(0, GetPrefetchURLLoaderCallCount());
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
 
-  // Register the response to the initial prefetch request.
-  const GURL preload_url =
-      cross_origin_server()->GetURL("c.test", preload_path);
-  RegisterResponse(
-      target_path,
-      ResponseEntry(
-          /*content=*/JsReplace(R"(
-                      <head>
-                        <title>
-                          Prefetch Target
-                        </title>
-                        <script src=$1></script>
-                      </head>
-                    )",
-                                preload_url),
-          /*content_types=*/"text/html",
-          /*headers=*/
-          {{
-               "link",
-               base::StringPrintf("<%s>;rel=\"preload\";as=\"script\"",
-                                  preload_url.spec().c_str()),
-           },
-           {
-               "Access-Control-Allow-Origin",
-               "https://a.test:" + base::NumberToString(port),
-           },
-           {
-               "Access-Control-Allow-Credentials",
-               "true",
-           },
-           {"Supports-Loading-Mode", "fenced-frame"}}));
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
 
-  // Create the fenced frame.
-  const GURL main_url =
-      embedded_https_test_server().GetURL("a.test", "/title1.html");
-  EXPECT_TRUE(NavigateToURL(shell(), main_url));
+  const url::Origin token_origin =
+      url::Origin::Create(GURL("https://3p.example"));
+  base::UnguessableToken token = RegisterRecursivePrefetchToken(token_origin);
 
-  const GURL fenced_frame_url = embedded_https_test_server().GetURL(
-      "a.test", "/fenced_frames/title1.html");
-  RenderFrameHost* fenced_frame_rfh =
-      fenced_frame_test_helper().CreateFencedFrame(
-          shell()->web_contents()->GetPrimaryMainFrame(), fenced_frame_url);
+  // Use a target URL that matches the initiating document's origin.
+  const GURL same_origin_target_url =
+      embedded_test_server()->GetURL("/subresource.js");
+  network::ResourceRequest request;
+  request.url = same_origin_target_url;
+  request.load_flags = net::LOAD_PREFETCH;
+  request.request_initiator = shell()
+                                  ->web_contents()
+                                  ->GetPrimaryMainFrame()
+                                  ->GetLastCommittedOrigin();
+  request.recursive_prefetch_token = token;
 
-  // Loading a page that prefetches the target URL would increment both
-  // |target_request_counter| and |preload_request_counter|.
-  TestFrameNavigationObserver observer(fenced_frame_rfh);
-  EXPECT_TRUE(ExecJs(
-      shell()->web_contents()->GetPrimaryMainFrame(),
-      JsReplace(
-          R"(document.querySelector('fencedframe').config
-                            = new FencedFrameConfig($1);)",
-          embedded_https_test_server().GetURL("a.test", prefetch_path))));
-  observer.WaitForCommit();
+  mojo::test::BadMessageObserver bad_message_observer;
+  network::TestURLLoaderClient client;
+  mojo::Remote<network::mojom::URLLoader> loader;
+  factory->CreateLoaderAndStart(
+      loader.BindNewPipeAndPassReceiver(), /*request_id=*/0,
+      network::mojom::kURLLoadOptionNone, request, client.CreateRemote(),
+      net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS));
 
-  // Expect there are two prefetch requests:
-  // 1. Navigation to `prefetch_path` which responses with a `link` element with
-  // `prefetch` attribute. This triggers a prefetch request.
-  // 2. The prefetch request from 1 to `cross_origin_target_url` gets a response
-  // with a `link` header with `preload` attribute. This is turned into a
-  // prefetch request because of the recursive prefetch token.
-  preload_waiter.Run();
-  EXPECT_EQ(1, target_request_counter->GetRequestCount());
-  EXPECT_EQ(1, preload_request_counter->GetRequestCount());
-  EXPECT_EQ(2, GetPrefetchURLLoaderCallCount());
+  client.RunUntilComplete();
+  EXPECT_EQ(net::ERR_INVALID_ARGUMENT, client.completion_status().error_code);
+  EXPECT_EQ("Prefetch/CreatePrefetchLoaderAndStart: initiator origin",
+            bad_message_observer.WaitForBadMessage());
+  EXPECT_EQ(0, cross_origin_factory_.NumPending());
 
-  // Shutdown the servers.
-  EXPECT_TRUE(embedded_https_test_server().ShutdownAndWaitUntilComplete());
-  EXPECT_TRUE(cross_origin_server()->ShutdownAndWaitUntilComplete());
+  histogram_tester.ExpectUniqueSample(
+      "Prefetch.RecursivePrefetch.TokenLookupResult",
+      RecursivePrefetchTokenLookupResult::kRejectedSameOrigin, 1);
+}
+
+// Verifies that presenting an invalid or evicted recursive prefetch token fails
+// gracefully with ERR_INVALID_ARGUMENT and logs kTokenNotFound without crashing
+// or reporting a bad message.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       RecursivePrefetchRejectsInvalidOrEvictedToken) {
+  base::HistogramTester histogram_tester;
+  const char* prefetch_path = "/prefetch.html";
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
+
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
+  bind_context_->cross_origin_factory =
+      cross_origin_factory_.GetSafeWeakWrapper();
+
+  const GURL target_url("https://3p.example/subresource.js");
+  network::ResourceRequest request;
+  request.url = target_url;
+  request.load_flags = net::LOAD_PREFETCH;
+  request.request_initiator = shell()
+                                  ->web_contents()
+                                  ->GetPrimaryMainFrame()
+                                  ->GetLastCommittedOrigin();
+  request.recursive_prefetch_token = base::UnguessableToken::Create();
+
+  network::TestURLLoaderClient client;
+  mojo::Remote<network::mojom::URLLoader> loader;
+  factory->CreateLoaderAndStart(
+      loader.BindNewPipeAndPassReceiver(), /*request_id=*/0,
+      network::mojom::kURLLoadOptionNone, request, client.CreateRemote(),
+      net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS));
+
+  client.RunUntilComplete();
+  EXPECT_EQ(net::ERR_INVALID_ARGUMENT, client.completion_status().error_code);
+  EXPECT_EQ(0, cross_origin_factory_.NumPending());
+
+  histogram_tester.ExpectUniqueSample(
+      "Prefetch.RecursivePrefetch.TokenLookupResult",
+      RecursivePrefetchTokenLookupResult::kTokenNotFound, 1);
+}
+
+// Verifies that stored isolation infos for recursive prefetch tokens are managed
+// by an LRU cache, evicting older tokens when the limit is exceeded.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       RecursivePrefetchTokenLRUEviction) {
+  const char* prefetch_path = "/prefetch.html";
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
+
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
+  ASSERT_TRUE(bind_context_);
+
+  std::vector<base::UnguessableToken> tokens;
+  constexpr size_t kNumTokens =
+      SubresourceProxyingURLLoaderService::BindContext::
+          kMaxPrefetchIsolationInfoEntries +
+      5;
+  for (size_t i = 0; i < kNumTokens; ++i) {
+    tokens.push_back(RegisterRecursivePrefetchToken(
+        url::Origin::Create(GURL(base::StringPrintf("https://%zu.example", i)))));
+  }
+
+  EXPECT_EQ(
+      SubresourceProxyingURLLoaderService::BindContext::
+          kMaxPrefetchIsolationInfoEntries,
+      bind_context_->prefetch_isolation_infos.size());
+
+  // The earliest 5 tokens should have been evicted.
+  for (size_t i = 0; i < 5; ++i) {
+    EXPECT_EQ(bind_context_->prefetch_isolation_infos.end(),
+              bind_context_->prefetch_isolation_infos.Peek(tokens[i]));
+  }
+
+  // The latest tokens should still be present.
+  for (size_t i = 5; i < kNumTokens; ++i) {
+    EXPECT_NE(bind_context_->prefetch_isolation_infos.end(),
+              bind_context_->prefetch_isolation_infos.Peek(tokens[i]));
+  }
+}
+
+// Verifies that a prefetch carrying both LOAD_RESTRICTED_PREFETCH_FOR_MAIN_FRAME
+// and a recursive_prefetch_token is rejected with a bad message.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       RejectsRestrictedMainFrameWithRecursiveToken) {
+  const char* prefetch_path = "/prefetch.html";
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
+
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
+
+  const url::Origin token_origin =
+      url::Origin::Create(GURL("https://3p.example"));
+  base::UnguessableToken token = RegisterRecursivePrefetchToken(token_origin);
+
+  network::ResourceRequest request;
+  request.url = GURL("https://3p.example/target.html");
+  request.load_flags =
+      net::LOAD_PREFETCH | net::LOAD_RESTRICTED_PREFETCH_FOR_MAIN_FRAME;
+  request.request_initiator = shell()
+                                  ->web_contents()
+                                  ->GetPrimaryMainFrame()
+                                  ->GetLastCommittedOrigin();
+  request.recursive_prefetch_token = token;
+
+  mojo::test::BadMessageObserver bad_message_observer;
+  network::TestURLLoaderClient client;
+  mojo::Remote<network::mojom::URLLoader> loader;
+  factory->CreateLoaderAndStart(
+      loader.BindNewPipeAndPassReceiver(), /*request_id=*/0,
+      network::mojom::kURLLoadOptionNone, request, client.CreateRemote(),
+      net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS));
+
+  client.RunUntilComplete();
+  EXPECT_EQ(net::ERR_INVALID_ARGUMENT, client.completion_status().error_code);
+  EXPECT_EQ("Prefetch/CreatePrefetchLoaderAndStart: recursive token with "
+            "restricted main frame prefetch",
+            bad_message_observer.WaitForBadMessage());
+  EXPECT_EQ(0, cross_origin_factory_.NumPending());
+}
+
+// Verifies that a recursive prefetch request missing request_initiator is
+// rejected with a bad message.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       RejectsRecursivePrefetchWithoutRequestInitiator) {
+  const char* prefetch_path = "/prefetch.html";
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
+
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
+
+  const url::Origin token_origin =
+      url::Origin::Create(GURL("https://3p.example"));
+  base::UnguessableToken token = RegisterRecursivePrefetchToken(token_origin);
+
+  network::ResourceRequest request;
+  request.url = GURL("https://3p.example/subresource.js");
+  request.load_flags = net::LOAD_PREFETCH;
+  request.request_initiator = std::nullopt;
+  request.recursive_prefetch_token = token;
+
+  mojo::test::BadMessageObserver bad_message_observer;
+  network::TestURLLoaderClient client;
+  mojo::Remote<network::mojom::URLLoader> loader;
+  factory->CreateLoaderAndStart(
+      loader.BindNewPipeAndPassReceiver(), /*request_id=*/0,
+      network::mojom::kURLLoadOptionNone, request, client.CreateRemote(),
+      net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS));
+
+  client.RunUntilComplete();
+  EXPECT_EQ(net::ERR_INVALID_ARGUMENT, client.completion_status().error_code);
+  EXPECT_EQ("Prefetch/CreatePrefetchLoaderAndStart: no request_initiator",
+            bad_message_observer.WaitForBadMessage());
+  EXPECT_EQ(0, cross_origin_factory_.NumPending());
+}
+
+// Verifies that a recursive prefetch request whose request_initiator does not
+// match the frame's committed origin is rejected with a bad message.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       RejectsRecursivePrefetchWithFrameOriginMismatch) {
+  const char* prefetch_path = "/prefetch.html";
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
+
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
+
+  const url::Origin token_origin =
+      url::Origin::Create(GURL("https://3p.example"));
+  base::UnguessableToken token = RegisterRecursivePrefetchToken(token_origin);
+
+  network::ResourceRequest request;
+  request.url = GURL("https://3p.example/subresource.js");
+  request.load_flags = net::LOAD_PREFETCH;
+  request.request_initiator =
+      url::Origin::Create(GURL("https://attacker.example"));
+  request.recursive_prefetch_token = token;
+
+  mojo::test::BadMessageObserver bad_message_observer;
+  network::TestURLLoaderClient client;
+  mojo::Remote<network::mojom::URLLoader> loader;
+  factory->CreateLoaderAndStart(
+      loader.BindNewPipeAndPassReceiver(), /*request_id=*/0,
+      network::mojom::kURLLoadOptionNone, request, client.CreateRemote(),
+      net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS));
+
+  client.RunUntilComplete();
+  EXPECT_EQ(net::ERR_INVALID_ARGUMENT, client.completion_status().error_code);
+  EXPECT_EQ("Prefetch/CreatePrefetchLoaderAndStart: frame origin mismatch",
+            bad_message_observer.WaitForBadMessage());
+  EXPECT_EQ(0, cross_origin_factory_.NumPending());
+}
+
+// Verifies that Prefetch.RecursivePrefetch.TokensPerDocument is recorded upon
+// document navigation when tokens were generated.
+IN_PROC_BROWSER_TEST_F(PrefetchRecursiveBrowserTest,
+                       TokensPerDocumentHistogramRecordedOnNavigation) {
+  base::HistogramTester histogram_tester;
+  const char* prefetch_path = "/prefetch.html";
+  RegisterResponse(prefetch_path, ResponseEntry("<body></body>"));
+  RegisterRequestHandler(embedded_test_server());
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL(prefetch_path)));
+
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      BindFactoryForMainFrame();
+  ASSERT_TRUE(bind_context_);
+
+  for (int i = 0; i < 3; ++i) {
+    RegisterRecursivePrefetchToken(
+        url::Origin::Create(GURL(base::StringPrintf("https://%d.example", i))));
+  }
+
+  factory.reset();
+  EXPECT_TRUE(NavigateToURL(shell(), GURL("about:blank")));
+
+  histogram_tester.ExpectUniqueSample(
+      "Prefetch.RecursivePrefetch.TokensPerDocument", /*sample=*/3,
+      /*expected_bucket_count=*/1);
 }
 
 INSTANTIATE_TEST_SUITE_P(

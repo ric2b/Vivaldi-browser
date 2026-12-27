@@ -542,6 +542,7 @@ TEST_P(BaseGridMediatorTest, TestToolbarsSelectionModeWithoutSelection) {
   EXPECT_EQ(0u, fake_toolbars_mediator_.configuration.selectedItemsCount);
 
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.closeAllButton);
+  EXPECT_FALSE(fake_toolbars_mediator_.configuration.exitTabGridButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.newTabButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.searchButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.selectTabsButton);
@@ -570,11 +571,20 @@ TEST_P(BaseGridMediatorTest, TestToolbarsSelectionModeWithSelection) {
   EXPECT_TRUE(fake_toolbars_mediator_.configuration.addToButton);
 
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.closeAllButton);
+  EXPECT_FALSE(fake_toolbars_mediator_.configuration.exitTabGridButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.newTabButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.searchButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.selectTabsButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.deselectAllButton);
   EXPECT_FALSE(fake_toolbars_mediator_.configuration.cancelSearchButton);
+}
+
+// Test that the Exit Tab Grid button is disabled when in search mode.
+TEST_P(BaseGridMediatorTest, TestToolbarsSearchModeWithWebstates) {
+  EXPECT_EQ(3UL, consumer_.items.size());
+  [mediator_ searchButtonTapped:nil];
+
+  EXPECT_FALSE(fake_toolbars_mediator_.configuration.exitTabGridButton);
 }
 
 // Tests that no updates to the toolbars happen when the mediator is not
@@ -727,7 +737,13 @@ TEST_P(BaseGridMediatorTest, CloseAllThenAddWebState) {
   TabGridToolbarsConfiguration* configuration =
       fake_toolbars_mediator_.configuration;
   EXPECT_TRUE(configuration.newTabButton);
-  EXPECT_TRUE(configuration.searchButton);
+  if (GetParam() == TEST_INCOGNITO_MEDIATOR) {
+    EXPECT_FALSE(configuration.searchButton);
+    EXPECT_TRUE(configuration.searchButtonHidden);
+  } else {
+    EXPECT_TRUE(configuration.searchButton);
+    EXPECT_FALSE(configuration.searchButtonHidden);
+  }
 
   EXPECT_FALSE(configuration.selectAllButton);
   EXPECT_FALSE(configuration.exitTabGridButton);
@@ -750,6 +766,7 @@ TEST_P(BaseGridMediatorTest, CloseAllThenAddWebState) {
   EXPECT_TRUE(configuration.exitTabGridButton);
   EXPECT_TRUE(configuration.newTabButton);
   EXPECT_TRUE(configuration.searchButton);
+  EXPECT_FALSE(configuration.searchButtonHidden);
   EXPECT_TRUE(configuration.selectTabsButton);
 
   EXPECT_FALSE(configuration.deselectAllButton);
@@ -790,6 +807,7 @@ TEST_P(BaseGridMediatorTest, SelectedTabAndGroupWithGroup) {
   EXPECT_FALSE(configuration.closeAllButton);
   EXPECT_FALSE(configuration.newTabButton);
   EXPECT_FALSE(configuration.searchButton);
+  EXPECT_TRUE(configuration.searchButtonHidden);
   EXPECT_FALSE(configuration.selectTabsButton);
   EXPECT_FALSE(configuration.deselectAllButton);
   EXPECT_FALSE(configuration.cancelSearchButton);

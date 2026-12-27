@@ -37,8 +37,8 @@
 #include "media/formats/mp4/box_definitions.h"
 #include "media/formats/mp4/box_reader.h"
 #include "media/formats/mp4/es_descriptor.h"
-#include "media/formats/mp4/hdr_metadata_track.h"
 #include "media/formats/mp4/rcheck.h"
+#include "media/formats/mp4/stream_parser_metadata_track.h"
 #include "media/formats/mpeg/adts_constants.h"
 
 namespace media::mp4 {
@@ -108,9 +108,9 @@ base::HeapArray<uint8_t> PrepareAACBuffer(
 }
 #endif  // BUILDFLAG(USE_PROPRIETARY_CODECS)
 
-// Create a HdrMetadataTrack for attaching metadata to track samples. Returns
-// nullptr on failure.
-std::unique_ptr<HdrMetadataTrack> MakeMetadataTrack(
+// Create a StreamParserMetadataTrack for attaching metadata to track samples.
+// Returns nullptr on failure.
+std::unique_ptr<StreamParserMetadataTrack> MakeMetadataTrack(
     StreamParser::TrackId metadata_track_id,
     const MetadataIT35SampleEntry& it35_sample_entry,
     const TrackReference& track_references) {
@@ -119,9 +119,9 @@ std::unique_ptr<HdrMetadataTrack> MakeMetadataTrack(
   }
 
   switch (it35_sample_entry.it35_prefix_type) {
-    case MetadataIT35SampleEntry::IT35PrefixType::kUnknown:
+    case MetadataTrack::IT35PrefixType::kUnknown:
       return nullptr;
-    case MetadataIT35SampleEntry::IT35PrefixType::kSmpteSt2094App5:
+    case MetadataTrack::IT35PrefixType::kSmpteSt2094App5:
       break;
   }
 
@@ -143,7 +143,7 @@ std::unique_ptr<HdrMetadataTrack> MakeMetadataTrack(
     return nullptr;
   }
 
-  return std::make_unique<HdrMetadataTrack>(
+  return std::make_unique<StreamParserMetadataTrack>(
       metadata_track_id, it35_sample_entry.it35_prefix_type, render_track_ids);
 }
 
@@ -512,9 +512,9 @@ bool MP4StreamParser::ParseMoov(BoxReader* reader) {
 #if BUILDFLAG(ENABLE_PLATFORM_MPEG_H_AUDIO)
           audio_format != FOURCC_MHM1 && audio_format != FOURCC_MHA1 &&
 #endif
-#if BUILDFLAG(ENABLE_IAMF_AUDIO)
+#if BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || BUILDFLAG(ENABLE_IAMF_TOOLS)
           audio_format != FOURCC_IAMF &&
-#endif  // BUILDFLAG(ENABLE_IAMF_AUDIO)
+#endif  // BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || ...
           audio_format != FOURCC_MP4A) {
         MEDIA_LOG(ERROR, media_log_)
             << "Unsupported audio format 0x" << std::hex << entry.format
@@ -529,9 +529,10 @@ bool MP4StreamParser::ParseMoov(BoxReader* reader) {
       base::TimeDelta seek_preroll;
       std::vector<uint8_t> extra_data;
 
-#if BUILDFLAG(USE_PROPRIETARY_CODECS) || BUILDFLAG(ENABLE_IAMF_AUDIO)
+#if BUILDFLAG(USE_PROPRIETARY_CODECS) || \
+    BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || BUILDFLAG(ENABLE_IAMF_TOOLS)
       AudioCodecProfile profile = AudioCodecProfile::kUnknown;
-#endif  // BUILDFLAG(USE_PROPRIETARY_CODECS) || BUILDFLAG(ENABLE_IAMF_AUDIO)
+#endif  // BUILDFLAG(USE_PROPRIETARY_CODECS) || ...
 
       if (audio_format == FOURCC_OPUS) {
         codec = AudioCodec::kOpus;
@@ -555,7 +556,7 @@ bool MP4StreamParser::ParseMoov(BoxReader* reader) {
         channel_layout_config = ChannelLayoutConfig::Guess(entry.channelcount);
         sample_per_second = entry.samplerate;
         extra_data = entry.dfla.stream_info;
-#if BUILDFLAG(ENABLE_IAMF_AUDIO)
+#if BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || BUILDFLAG(ENABLE_IAMF_TOOLS)
       } else if (audio_format == FOURCC_IAMF) {
         // ISOBMFF IAMF streams do not use object type indication.
         // |audio_format| is sufficient for identifying IAMF.
@@ -567,8 +568,7 @@ bool MP4StreamParser::ParseMoov(BoxReader* reader) {
         }
 
         codec = AudioCodec::kIAMF;
-        profile = entry.iacb.profile == 0 ? AudioCodecProfile::kIAMF_SIMPLE
-                                          : AudioCodecProfile::kIAMF_BASE;
+        profile = entry.iacb.profile;
         extra_data = entry.iacb.ia_descriptors;
 
         // The correct values for the channel layout and sample rate can
@@ -579,7 +579,7 @@ bool MP4StreamParser::ParseMoov(BoxReader* reader) {
         // values here.
         channel_layout_config = ChannelLayoutConfig::Stereo();
         sample_per_second = 48000;
-#endif  // BUILDFLAG(ENABLE_IAMF_AUDIO)
+#endif  // BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || ...
 #if BUILDFLAG(USE_PROPRIETARY_CODECS)
 #if BUILDFLAG(ENABLE_PLATFORM_MPEG_H_AUDIO)
       } else if (audio_format == FOURCC_MHM1 || audio_format == FOURCC_MHA1) {
@@ -737,11 +737,11 @@ bool MP4StreamParser::ParseMoov(BoxReader* reader) {
         audio_config.set_profile(profile);
       }
 #endif  // BUILDFLAG(USE_PROPRIETARY_CODECS)
-#if BUILDFLAG(ENABLE_IAMF_AUDIO)
+#if BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || BUILDFLAG(ENABLE_IAMF_TOOLS)
       if (codec == AudioCodec::kIAMF) {
         audio_config.set_profile(profile);
       }
-#endif  // BUILDFLAG(ENABLE_IAMF_AUDIO)
+#endif  // BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || ...
 
       DVLOG(1) << "audio_track_id=" << audio_track_id
                << " config=" << audio_config.AsHumanReadableString();
@@ -871,7 +871,7 @@ bool MP4StreamParser::ParseMoov(BoxReader* reader) {
         return false;
       }
 
-      std::unique_ptr<HdrMetadataTrack> metadata_track;
+      std::unique_ptr<StreamParserMetadataTrack> metadata_track;
       if (desc_idx < samp_descr.metadata_t35_entries.size()) {
         metadata_track = MakeMetadataTrack(
             track->header.track_id, samp_descr.metadata_t35_entries[desc_idx],

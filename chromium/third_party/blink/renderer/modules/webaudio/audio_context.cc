@@ -50,6 +50,7 @@
 #include "third_party/blink/renderer/modules/webaudio/media_element_audio_source_node.h"
 #include "third_party/blink/renderer/modules/webaudio/media_stream_audio_destination_node.h"
 #include "third_party/blink/renderer/modules/webaudio/media_stream_audio_source_node.h"
+#include "third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.h"
 #include "third_party/blink/renderer/modules/webaudio/realtime_audio_destination_node.h"
 #include "third_party/blink/renderer/platform/audio/audio_utilities.h"
 #include "third_party/blink/renderer/platform/audio/vector_math.h"
@@ -61,6 +62,7 @@
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/post_cross_thread_task.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 
@@ -141,15 +143,15 @@ String GetAudioContextLogString(const WebAudioLatencyHint& latency_hint,
   StringBuilder builder;
   builder.Append("({latency_hint=");
   builder.Append(LatencyCategoryToString(latency_hint.Category()));
-  builder.Append("}");
+  builder.Append('}');
   if (latency_hint.Category() == WebAudioLatencyHint::kCategoryExact) {
-    builder.AppendFormat(", {seconds=%.3f}", latency_hint.Seconds());
+    FormatTo(builder, ", {{seconds={:.3f}}}", latency_hint.Seconds());
   }
   if (sample_rate.has_value()) {
-    builder.AppendFormat(", {sample_rate=%.0f}", sample_rate.value());
+    FormatTo(builder, ", {{sample_rate={:.0f}}}", sample_rate.value());
   }
-  builder.Append(String(")"));
-  return builder.ToString();
+  builder.Append(')');
+  return builder.ReleaseString();
 }
 
 bool IsAudible(const AudioBus* rendered_data) {
@@ -157,10 +159,9 @@ bool IsAudible(const AudioBus* rendered_data) {
   // for the total energy.
   float energy = 0;
 
-  uint32_t data_size = rendered_data->length();
   for (uint32_t k = 0; k < rendered_data->NumberOfChannels(); ++k) {
     base::span<const float> data = rendered_data->Channel(k)->Span();
-    float channel_energy = vector_math::Vsvesq(data, data_size);
+    float channel_energy = vector_math::Vsvesq(data);
     energy += channel_energy;
   }
 
@@ -197,7 +198,7 @@ class AudioContext::StatsUpdateRestrictor {
 
   // Should only be called from the audio thread.
   bool CheckAndConsumeRateLimit() {
-    static const base::TimeDelta kMinTimeBetweenStatUpdates = base::Seconds(1);
+    constexpr base::TimeDelta kMinTimeBetweenStatUpdates = base::Seconds(1);
     base::TimeTicks now_time = clock_->NowTicks();
     if (now_time - last_update_time_ < kMinTimeBetweenStatUpdates) {
       return false;
@@ -238,6 +239,7 @@ AudioContext::SetSinkIdResolver::SetSinkIdResolver(
       resolver_(MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(
           script_state)) {
   DCHECK(IsMainThread());
+  resolver_->SuppressDetachCheck();
 
   // Currently the only available AudioSinkOptions is a type of a silent sink,
   // which can be specified by an empty descriptor constructor.
@@ -282,7 +284,7 @@ void AudioContext::SetSinkIdResolver::Start() {
     OnSetSinkIdComplete(
         media::OutputDeviceStatus::OUTPUT_DEVICE_STATUS_ERROR_NOT_FOUND);
   } else {
-    auto* audio_destination = audio_context_->destination();
+    auto* audio_destination = audio_context_->destinationNode();
     // A sanity check to make sure we have valid audio_destination node from
     // `audio_context_`.
     if (!audio_destination) {
@@ -323,6 +325,14 @@ void AudioContext::SetSinkIdResolver::Reject(v8::Local<v8::Value> value) {
   DCHECK(resolver_);
   resolver_->Reject(value);
   resolver_ = nullptr;
+}
+
+void AudioContext::SetSinkIdResolver::Detach() {
+  DCHECK(IsMainThread());
+  if (resolver_) {
+    resolver_->SuppressDetachCheck();
+    resolver_ = nullptr;
+  }
 }
 
 ScriptPromise<IDLUndefined> AudioContext::SetSinkIdResolver::GetPromise() {
@@ -585,7 +595,7 @@ AudioContext* AudioContext::Create(ExecutionContext* context,
 #endif
 
   base::UmaHistogramSparse("WebAudio.AudioContext.MaxChannelsAvailable",
-                           audio_context->destination()->maxChannelCount());
+                           audio_context->destinationNode()->maxChannelCount());
 
   probe::DidCreateAudioContext(&window);
 
@@ -669,18 +679,14 @@ AudioContext::AudioContext(LocalDOMWindow& window,
   // AudioContext caused by the rendering quantum size or the hardware buffer
   // size, whichever is greater.
   //
-  // TODO(crbug.com/512526279): Due to the incompatible constructor between
-  // AudioDestinationNode and RealtimeAudioDestinationNode, casting directly
-  // from `destination()` is impossible. This is a temporary workaround until
-  // the refactoring is completed.
   size_t base_latency_frames =
-      std::max(static_cast<size_t>(GetRealtimeAudioDestinationNode()
-                                       ->GetOwnHandler()
+      std::max(static_cast<size_t>(destinationNode()
+                                       ->GetAudioDestinationHandler()
                                        .GetFramesPerBuffer()),
                static_cast<size_t>(renderQuantumSize()));
   base_latency_ = base_latency_frames / static_cast<double>(sampleRate());
-  SendLogMessage(__func__, String::Format("=> (base latency=%.3f seconds))",
-                                          base_latency_));
+  SendLogMessage(__func__,
+                 Format("=> (base latency={:.3f} seconds))", base_latency_));
 
   // Perform the initial permission check for the output latency precision.
   auto microphone_permission_name = mojom::blink::PermissionName::AUDIO_CAPTURE;
@@ -690,7 +696,7 @@ AudioContext::AudioContext(LocalDOMWindow& window,
   permission_service_->HasPermission(
       CreatePermissionDescriptor(microphone_permission_name),
       blink::BindOnce(&AudioContext::DidInitialPermissionCheck,
-                      WrapPersistent(this),
+                      WrapWeakPersistent(this),
                       CreatePermissionDescriptor(microphone_permission_name)));
 
   // Initializes MediaDeviceService and `output_device_ids_` only for a valid
@@ -720,7 +726,6 @@ void AudioContext::Uninitialize() {
   StopRendering();
   DidClose();
   RecordAutoplayMetrics();
-  UninitializeMediaDeviceService();
   BaseAudioContext::Uninitialize();
   DCHECK_EQ(pending_resume_resolvers_.size(), 0u);
 }
@@ -769,7 +774,6 @@ void AudioContext::Trace(Visitor* visitor) const {
   visitor->Trace(media_player_receiver_);
   visitor->Trace(media_player_observer_);
   visitor->Trace(pending_resume_resolvers_);
-  visitor->Trace(pending_suspend_resolvers_);
   visitor->Trace(deferred_resume_resolvers_);
   BaseAudioContext::Trace(visitor);
   PageVisibilityObserver::Trace(visitor);
@@ -804,10 +808,7 @@ ScriptPromise<IDLUndefined> AudioContext::suspendContext(
         script_state, exception_state.GetContext());
     promise = resolver->Promise();
 
-    {
-      DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
-      pending_suspend_resolvers_.push_back(resolver);
-    }
+    AddPendingPromiseResolver(resolver);
 
     // Probe reports the user action to the inspector synchronously.
     probe::DidSuspendAudioContext(GetExecutionContext());
@@ -816,7 +817,7 @@ ScriptPromise<IDLUndefined> AudioContext::suspendContext(
                                WrapWeakPersistent(this));
   } else {
     // Stop rendering now.
-    if (destination()) {
+    if (destinationNode()) {
       SuspendRendering();
     }
 
@@ -861,6 +862,7 @@ ScriptPromise<IDLUndefined> AudioContext::resumeContext(
 
   auto* resolver = MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(
       script_state, exception_state.GetContext());
+  resolver->SuppressDetachCheck();
   auto promise = resolver->Promise();
 
   std::optional<ResumeError> error = ResumeInternal();
@@ -926,7 +928,7 @@ std::optional<AudioContext::ResumeError> AudioContext::ResumeInternal() {
   }
 
   // Restart the destination node to pull on the audio graph.
-  if (destination()) {
+  if (destinationNode()) {
     MaybeAllowAutoplayWithUnlockType(AutoplayUnlockType::kContextResume);
     if (IsAllowedToStart()) {
       // Do not set the state to running here.  We wait for the
@@ -975,14 +977,12 @@ void AudioContext::ProcessDeferredResume() {
 bool AudioContext::IsPullingAudioGraph() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
 
-  if (!destination()) {
+  if (!destinationNode()) {
     return false;
   }
 
-  // The realtime context is pulling on the audio graph if the realtime
-  // destination allows it.
-  return GetRealtimeAudioDestinationNode()
-      ->GetOwnHandler()
+  return destinationNode()
+      ->GetAudioDestinationHandler()
       .IsPullingAudioGraphAllowed();
 }
 
@@ -1041,6 +1041,10 @@ ScriptPromise<IDLUndefined> AudioContext::closeContext(
 }
 
 void AudioContext::DidClose() {
+  if (is_closed_) {
+    return;
+  }
+
   // Cancel any pending async transition to the "running" state.
   pending_initial_transition_to_running_ = false;
   // Clear the pending state transition to the "suspended" state.
@@ -1049,6 +1053,7 @@ void AudioContext::DidClose() {
   EnsureAudioContextManagerService();
   if (audio_context_manager_.is_bound()) {
     audio_context_manager_->AudioContextClosed(context_id_);
+    audio_context_manager_.reset();
   }
 
   SetContextState(V8AudioContextState::Enum::kClosed);
@@ -1066,16 +1071,8 @@ void AudioContext::DidClose() {
   }
   set_sink_id_resolvers_.clear();
 
-  // Reject all pending suspend promises.
-  {
-    DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
-    for (auto& resolver : pending_suspend_resolvers_) {
-      resolver->Reject(MakeGarbageCollected<DOMException>(
-          DOMExceptionCode::kInvalidStateError,
-          "AudioContext closed before a pending suspend() could complete."));
-    }
-    pending_suspend_resolvers_.clear();
-  }
+  RejectPendingPromiseResolversWithException(
+      "AudioContext closed before a pending suspend() could complete.");
 
   // Reject all resume() promises that are still deferred waiting for the
   // frame's visibility to become known. They can never settle now that the
@@ -1087,8 +1084,20 @@ void AudioContext::DidClose() {
   }
   deferred_resume_resolvers_.clear();
 
+  RejectPendingResumeResolversWithException(
+      "AudioContext closed before a pending resume() could complete.");
+
   if (auto* frame = GetLocalFrame()) {
     frame->RemoveVisibilityObserver(this);
+  }
+
+  SetPage(nullptr);
+
+  permission_service_.reset();
+  permission_receiver_.reset();
+  UninitializeMediaDeviceService();
+  if (media_player_host_.is_bound()) {
+    OnMediaPlayerDisconnect();
   }
 
   is_closed_ = true;
@@ -1096,6 +1105,30 @@ void AudioContext::DidClose() {
 
 bool AudioContext::IsContextCleared() const {
   return close_resolver_ || BaseAudioContext::IsContextCleared();
+}
+
+void AudioContext::DetachPendingResolvers() {
+  DCHECK(IsMainThread());
+
+  for (auto& resolver : set_sink_id_resolvers_) {
+    resolver->Detach();
+  }
+  set_sink_id_resolvers_.clear();
+
+  for (auto& resolver : deferred_resume_resolvers_) {
+    resolver->SuppressDetachCheck();
+  }
+  deferred_resume_resolvers_.clear();
+
+  {
+    DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
+    for (auto& resolver : pending_resume_resolvers_) {
+      resolver->SuppressDetachCheck();
+    }
+    pending_resume_resolvers_.clear();
+  }
+
+  BaseAudioContext::DetachPendingResolvers();
 }
 
 void AudioContext::ScheduleInitialTransitionToRunning() {
@@ -1159,30 +1192,19 @@ void AudioContext::PerformTransitionToSuspended() {
 
   pending_transition_to_suspend_ = false;
 
-  HeapVector<Member<ScriptPromiseResolver<IDLUndefined>>> resolvers;
-  {
-    DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
-    resolvers.swap(pending_suspend_resolvers_);
-  }
-
   // If the context has already been closed, reject pending suspend promises.
   if (ContextState() == V8AudioContextState::Enum::kClosed) {
-    for (auto& resolver : resolvers) {
-      resolver->Reject(MakeGarbageCollected<DOMException>(
-          DOMExceptionCode::kInvalidStateError,
-          "Cannot suspend a closed AudioContext."));
-    }
+    RejectPendingPromiseResolversWithException(
+        "Cannot suspend a closed AudioContext.");
     return;
   }
 
   // Stop rendering unless resume() was called after this task was scheduled.
-  if (suspended_by_user_ && destination()) {
+  if (suspended_by_user_ && destinationNode()) {
     SuspendRendering();
   }
 
-  for (auto& resolver : resolvers) {
-    resolver->Resolve();
-  }
+  ResolvePendingPromiseResolvers();
 }
 
 void AudioContext::StartRendering() {
@@ -1199,7 +1221,7 @@ void AudioContext::StartRendering() {
 }
 
 void AudioContext::StopRendering() {
-  DCHECK(destination());
+  DCHECK(destinationNode());
   SendLogMessage(__func__, "");
   TRACE_EVENT1("webaudio", __func__, "UUID", Uuid());
 
@@ -1207,10 +1229,9 @@ void AudioContext::StopRendering() {
   // this method gets called from ExecutionContext::ContextDestroyed() meaning
   // the AudioContext is already unreachable from the user code.
   if (ContextState() != V8AudioContextState::Enum::kClosed) {
-    destination()->GetAudioDestinationHandler().StopRendering();
+    destinationNode()->GetAudioDestinationHandler().StopRendering();
 
     ClearAudibilityState();
-
     SetContextState(V8AudioContextState::Enum::kClosed);
     GetDeferredTaskHandler().ClearHandlersToBeDeleted();
     keep_alive_.Clear();
@@ -1218,7 +1239,7 @@ void AudioContext::StopRendering() {
 }
 
 void AudioContext::SuspendRendering() {
-  DCHECK(destination());
+  DCHECK(destinationNode());
   SendLogMessage(__func__, "");
   TRACE_EVENT2("webaudio", __func__, "UUID", Uuid(), "state",
                static_cast<int>(ContextState()));
@@ -1229,7 +1250,7 @@ void AudioContext::SuspendRendering() {
   if (is_interrupted_while_suspended_) {
     should_transition_to_running_after_interruption_ = false;
   }
-  destination()->GetAudioDestinationHandler().StopRendering();
+  destinationNode()->GetAudioDestinationHandler().StopRendering();
 
   ClearAudibilityState();
 
@@ -1268,14 +1289,14 @@ V8AudioContextState AudioContext::state() const {
 
 double AudioContext::baseLatency() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
-  DCHECK(destination());
+  DCHECK(destinationNode());
 
   return base_latency_;
 }
 
 double AudioContext::outputLatency() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
-  DCHECK(destination());
+  DCHECK(destinationNode());
 
   DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
 
@@ -1401,6 +1422,8 @@ void AudioContext::NotifySourceNodeStart() {
       !suspended_by_user_ && IsAllowedToStart()) {
     StartRendering();
     SetContextState(V8AudioContextState::Enum::kRunning);
+
+    ResolvePendingResumeResolvers();
   }
 }
 
@@ -1549,18 +1572,20 @@ void AudioContext::ContextDestroyed() {
 }
 
 bool AudioContext::HasPendingActivity() const {
-  // There's activity if the context is is not closed.  Suspended contexts count
-  // as having activity even though they are basically idle with nothing going
-  // on.  However, they can be resumed at any time, so we don't want contexts
-  // going away prematurely.
-  return ((ContextState() != V8AudioContextState::Enum::kClosed) &&
-          BaseAudioContext::HasPendingActivity()) ||
+  // There's no pending activity if the context is closed.
+  if (ContextState() == V8AudioContextState::Enum::kClosed) {
+    return false;
+  }
+  // Suspended contexts count as having activity even though they are basically
+  // idle with nothing going on. However, they can be resumed at any time, so we
+  // don't want contexts going away prematurely.
+  return BaseAudioContext::HasPendingActivity() ||
          permission_receiver_.is_bound();
 }
 
-RealtimeAudioDestinationNode* AudioContext::GetRealtimeAudioDestinationNode()
-    const {
-  return static_cast<RealtimeAudioDestinationNode*>(destination());
+RealtimeAudioDestinationNode* AudioContext::destinationNode() const {
+  return static_cast<RealtimeAudioDestinationNode*>(
+      BaseAudioContext::destinationNode());
 }
 
 bool AudioContext::HandlePreRenderTasks(
@@ -1764,7 +1789,8 @@ void AudioContext::NotifyAudibleAudioStopped(unsigned sequence_id,
 }
 
 void AudioContext::EnsureAudioContextManagerService() {
-  if (audio_context_manager_.is_bound() || !GetWindow()) {
+  if (audio_context_manager_.is_bound() || !GetWindow() ||
+      !GetWindow()->GetFrame()) {
     return;
   }
 
@@ -1792,8 +1818,8 @@ AudioCallbackMetric AudioContext::GetCallbackMetric() const {
 }
 
 base::TimeDelta AudioContext::PlatformBufferDuration() const {
-  return GetRealtimeAudioDestinationNode()
-      ->GetOwnHandler()
+  return destinationNode()
+      ->GetAudioDestinationHandler()
       .GetPlatformBufferDuration();
 }
 
@@ -1820,6 +1846,10 @@ void AudioContext::OnPermissionStatusChange(
 void AudioContext::DidInitialPermissionCheck(
     mojom::blink::PermissionDescriptorPtr descriptor,
     mojom::blink::PermissionStatusWithDetailsPtr status_with_details) {
+  if (ContextState() == V8AudioContextState::Enum::kClosed) {
+    return;
+  }
+
   mojom::blink::PermissionStatus status = status_with_details->status;
   if (descriptor->name == mojom::blink::PermissionName::AUDIO_CAPTURE &&
       status == mojom::blink::PermissionStatus::GRANTED) {
@@ -1861,7 +1891,7 @@ void AudioContext::NotifySetSinkIdBegins() {
   // https://webaudio.github.io/web-audio-api/#dom-audiocontext-setsinkid-domstring-or-audiosinkoptions-sinkid
   sink_transition_flag_was_running_ =
       ContextState() == V8AudioContextState::Enum::kRunning;
-  destination()->GetAudioDestinationHandler().StopRendering();
+  destinationNode()->GetAudioDestinationHandler().StopRendering();
   if (sink_transition_flag_was_running_) {
     SetContextState(V8AudioContextState::Enum::kSuspended);
   }
@@ -1878,7 +1908,7 @@ void AudioContext::NotifySetSinkIdIsDone(
   sink_descriptor_ = pending_sink_descriptor;
 
   if (sink_transition_flag_was_running_) {
-    destination()->GetAudioDestinationHandler().StartRendering();
+    destinationNode()->GetAudioDestinationHandler().StartRendering();
   }
 
   // The sink ID was given and has been accepted; it will be used as an output
@@ -2025,7 +2055,7 @@ void AudioContext::OnDevicesChanged(mojom::blink::MediaDeviceType device_type,
       sink_descriptor_ = WebAudioSinkDescriptor(
           g_empty_string,
           To<LocalDOMWindow>(GetExecutionContext())->GetLocalFrameToken());
-      auto* destination_node = GetRealtimeAudioDestinationNode();
+      auto* destination_node = destinationNode();
       if (destination_node) {
         destination_node->SetSinkDescriptor(sink_descriptor_,
                                             base::DoNothing());
@@ -2175,7 +2205,7 @@ void AudioContext::StartContextInterruption() {
 
   if (context_state == V8AudioContextState::Enum::kRunning) {
     // The context is running, so we need to stop the rendering.
-    destination()->GetAudioDestinationHandler().StopRendering();
+    destinationNode()->GetAudioDestinationHandler().StopRendering();
     ClearAudibilityState();
     should_transition_to_running_after_interruption_ = true;
     SetContextState(V8AudioContextState::Enum::kInterrupted);
@@ -2198,7 +2228,7 @@ void AudioContext::EndContextInterruption() {
   }
 
   if (should_transition_to_running_after_interruption_) {
-    destination()->GetAudioDestinationHandler().StartRendering();
+    destinationNode()->GetAudioDestinationHandler().StartRendering();
     should_transition_to_running_after_interruption_ = false;
     SetContextState(V8AudioContextState::Enum::kRunning);
   }
@@ -2223,7 +2253,7 @@ void AudioContext::HandleRenderError() {
     case V8AudioContextState::Enum::kInterrupted:
       // TODO(https://crbug.com/353641602): starting or stopping the renderer
       // should happen on the render thread, but this is the current convention.
-      destination()->GetAudioDestinationHandler().StopRendering();
+      destinationNode()->GetAudioDestinationHandler().StopRendering();
       ClearAudibilityState();
 
       DispatchEvent(*Event::Create(event_type_names::kError));
@@ -2241,8 +2271,8 @@ void AudioContext::HandleRenderError() {
 }
 
 void AudioContext::invoke_onrendererror_from_platform_for_testing() {
-  GetRealtimeAudioDestinationNode()
-      ->GetOwnHandler()
+  destinationNode()
+      ->GetAudioDestinationHandler()
       .invoke_onrendererror_from_platform_for_testing();
 }
 

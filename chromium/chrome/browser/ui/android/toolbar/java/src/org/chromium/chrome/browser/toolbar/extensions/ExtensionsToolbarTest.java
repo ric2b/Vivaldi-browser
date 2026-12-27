@@ -8,6 +8,7 @@ import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
 import static androidx.test.espresso.assertion.PositionAssertions.isLeftOf;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.RootMatchers.isPlatformPopup;
 import static androidx.test.espresso.matcher.ViewMatchers.hasDescendant;
 import static androidx.test.espresso.matcher.ViewMatchers.hasSibling;
 import static androidx.test.espresso.matcher.ViewMatchers.isActivated;
@@ -19,6 +20,8 @@ import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
 import static org.hamcrest.CoreMatchers.allOf;
+import static org.hamcrest.CoreMatchers.containsString;
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.not;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -53,7 +56,6 @@ import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DisableIf;
-import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.ImportantFormFactors;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
@@ -67,11 +69,12 @@ import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
 import org.chromium.chrome.test.transit.page.WebPageStation;
+import org.chromium.components.embedder_support.util.UrlConstants;
+import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.NativeLibraryTestUtils;
 import org.chromium.content_public.browser.test.util.TestTouchUtils;
-import org.chromium.extensions.common.ExtensionFeatures;
 import org.chromium.net.test.EmbeddedTestServer;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.test.util.ViewUtils;
@@ -88,7 +91,6 @@ import java.util.concurrent.TimeoutException;
 @RunWith(ChromeJUnit4ClassRunner.class)
 @Batch(Batch.PER_CLASS)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE, ChromeSwitches.TEST_TYPE})
-@DisableFeatures(ExtensionFeatures.EXTENSION_DISABLE_UNSUPPORTED_DEVELOPER)
 // @ImportantFormFactors may look redundant, but is actually essential to make this test run on CQ
 // because android-desktop CQ builders run chrome_public_test_apk_desktop that only covers tests
 // specific to desktop.
@@ -179,6 +181,7 @@ public class ExtensionsToolbarTest {
      */
     @Test
     @LargeTest
+    @DisableIf.Device(DeviceFormFactor.DESKTOP) // https://crbug.com/562625134
     public void testClickingOnASecondActionClosesTheFirst() throws IOException {
         String alphaId =
                 loadPopupExtension(
@@ -493,6 +496,27 @@ public class ExtensionsToolbarTest {
         writeFile(
                 new File(dir, "popup.js"),
                 String.format("chrome.test.sendMessage('%s');", message));
+        return installTestExtension(dir);
+    }
+
+    private String loadNtpOverrideExtension(String dirName, String name) throws IOException {
+        File dir = mTempDir.newFolder(dirName);
+        writeFile(
+                new File(dir, "manifest.json"),
+                String.format(
+                        """
+                        {
+                          "name": "%s",
+                          "manifest_version": 3,
+                          "version": "0.1",
+                          "permissions": ["test"],
+                          "chrome_url_overrides": {
+                            "newtab": "newtab.html"
+                          }
+                        }
+                        """,
+                        name));
+        writeFile(new File(dir, "newtab.html"), "<html><body>Custom NTP</body></html>");
         return installTestExtension(dir);
     }
 
@@ -1003,6 +1027,7 @@ public class ExtensionsToolbarTest {
 
     @Test
     @LargeTest
+    @DisableIf.Device(DeviceFormFactor.DESKTOP) // https://crbug.com/562625134
     public void testExtensionCommandClosesPopupIfOpen() throws IOException {
         String extensionId =
                 loadCommandExtension(
@@ -1033,6 +1058,7 @@ public class ExtensionsToolbarTest {
 
     @Test
     @LargeTest
+    @DisableIf.Device(DeviceFormFactor.DESKTOP) // https://crbug.com/562625134
     public void testNonExtensionCommandIsSentToApplicationWindow() throws IOException {
         String extensionId = loadPopupExtension("extension", "Extension", "Action", "popup opened");
         ExtensionTestUtils.setExtensionActionVisible(mProfile, extensionId, true);
@@ -1244,5 +1270,55 @@ public class ExtensionsToolbarTest {
                     }
                 },
                 "IPH bubble was not displayed in a popup");
+    }
+
+    @Test
+    @LargeTest
+    public void testClickingInsidePopupDoesNotDismiss() throws IOException {
+        String extensionId = loadPopupExtension("extension", "Extension", "Action", "popup opened");
+        ExtensionTestUtils.setExtensionActionVisible(mProfile, extensionId, true);
+        ViewUtils.onViewWaiting(withContentDescription("Action")).check(matches(isDisplayed()));
+
+        // Click on the action button to open the popup.
+        try (ExtensionTestMessageListener listener =
+                new ExtensionTestMessageListener("popup opened")) {
+            clickViewWithContentDescription("Action");
+            assertTrue(listener.waitUntilSatisfied());
+        }
+
+        // Verify the popup is open.
+        CriteriaHelper.pollInstrumentationThread(
+                () -> ExtensionTestUtils.getRenderFrameHostCount(mProfile, extensionId) == 1,
+                "Popup did not open");
+
+        // Click in the middle of the popup's content view.
+        onView(instanceOf(ContentView.class)).inRoot(isPlatformPopup()).perform(click());
+
+        // Confirm that the popup is still open after being clicked.
+        assertEquals(1, ExtensionTestUtils.getRenderFrameHostCount(mProfile, extensionId));
+    }
+
+    @Test
+    @LargeTest
+    public void testNtpOverrideConfirmationDialog() throws IOException {
+        String extensionId = loadNtpOverrideExtension("ntp_ext", "NTP Override Extension");
+        assertTrue(ExtensionTestUtils.isExtensionEnabled(mProfile, extensionId));
+
+        // Load the new tab page in a new tab.
+        mActivityTestRule.loadUrlInNewTab(UrlConstants.NTP_NON_NATIVE_URL);
+
+        // Verify the NTP confirmation dialog appears with the extension message and buttons.
+        ViewUtils.onViewWaiting(withText(containsString("NTP Override Extension")))
+                .check(matches(isDisplayed()));
+        ViewUtils.onViewWaiting(withText("Keep it")).check(matches(isDisplayed()));
+        ViewUtils.onViewWaiting(withText("Change it back")).check(matches(isDisplayed()));
+
+        // Click "Change it back" to revert settings and disable the extension.
+        ViewUtils.onViewWaiting(withText("Change it back")).perform(click());
+
+        // Verify that the extension is disabled.
+        CriteriaHelper.pollInstrumentationThread(
+                () -> !ExtensionTestUtils.isExtensionEnabled(mProfile, extensionId),
+                "Extension should have been disabled after clicking 'Change it back'");
     }
 }

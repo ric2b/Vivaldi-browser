@@ -13,7 +13,7 @@
 #import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 
 // Vivaldi
-#import "ios/ui/ad_tracker_blocker/vivaldi_atb_setting_type.h"
+#import "ios/adblocker/vivaldi_atb_blocking_option.h"
 
 @protocol SharingPositioner;
 @protocol LocationBarSteadyViewConsumer;
@@ -24,6 +24,7 @@
 @protocol FakeboxButtonsSnapshotProvider;
 @protocol LocationBarAnimatee;
 @class LocationBarCoordinator;
+@protocol LocationBarContentSizeDelegate;
 @protocol OmniboxPopupPresenterDelegate;
 @protocol OmniboxFocusDelegate;
 @protocol ReaderModeChipCommands;
@@ -41,8 +42,18 @@
 @property(nonatomic, strong, readonly)
     UIViewController* locationBarViewController;
 
+// The layout guide constrained to the steady view. Only available when non-text
+// only.
+@property(nonatomic, readonly) UILayoutGuide* steadyViewLayoutGuide;
+
 // Handler for Reader Mode chip commands.
 @property(nonatomic, readonly) id<ReaderModeChipCommands> readerModeChipHandler;
+
+// Delegate notified when the content displayed by the location bar changed, as
+// this changes the width the location bar needs. Can be set before or after
+// `start`.
+@property(nonatomic, weak) id<LocationBarContentSizeDelegate>
+    contentSizeDelegate;
 
 // Delegate for this coordinator.
 // TODO(crbug.com/41363340): Change this.
@@ -51,9 +62,11 @@
 @property(nonatomic, weak) id<OmniboxPopupPresenterDelegate>
     popupPresenterDelegate;
 
-// Initializes this Coordinator with its `browser` and a nil base view
-// controller.
-- (instancetype)initWithBrowser:(Browser*)browser NS_DESIGNATED_INITIALIZER;
+// Initializes this Coordinator with its `browser` and whether it is text-only.
+- (instancetype)initWithBrowser:(Browser*)browser
+                       textOnly:(BOOL)textOnly NS_DESIGNATED_INITIALIZER;
+
+- (instancetype)initWithBrowser:(Browser*)browser;
 
 - (instancetype)initWithBaseViewController:(UIViewController*)viewController
                                    browser:(Browser*)browser NS_UNAVAILABLE;
@@ -107,8 +120,9 @@
 // Positioner for activity services attached to the location bar i.e. share page
 - (id<SharingPositioner>)vivaldiPositioner;
 @property(nonatomic, weak) id<LocationBarSteadyViewConsumer> steadyViewConsumer;
-// Ad and Tracker Blocker Setting for acurrent/active web state.
-- (void)setTrackerBlockerSettingForActiveWebState:(ATBSettingType)setting;
+// Ad and Tracker Blocker option for the current active web state.
+- (void)setTrackerBlockerOptionForActiveWebState:
+    (VivaldiATBBlockingOption*)option;
 // End Vivaldi
 
 @end

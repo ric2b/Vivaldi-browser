@@ -7,8 +7,9 @@
 
 namespace adblock_filter {
 
-RulesetFileParser::RulesetFileParser(ParseResult* parse_result,
-                                     RuleSourceSettings source_settings)
+RulesetFileParser::RulesetFileParser(
+    ParseResult* parse_result,
+    RuleParser::RuleSourceSettingsImpl source_settings)
     : parse_result_(parse_result), parser_(parse_result, source_settings) {
   DCHECK_NE(nullptr, parse_result);
 }

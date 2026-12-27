@@ -2,29 +2,58 @@
 
 import("//build/config/apple/swift_source_set.gni")
 
-source_set("site_tracker_prefs") {
+source_set("protocols") {
   sources = [
     "vivaldi_site_tracker_prefs_consumer.h",
+    "vivaldi_site_tracker_prefs_view_delegate.h",
+  ]
+  public_deps = [
+    "//ios/chrome/browser/page_info/ui",
+    "//vivaldi/ios/adblocker:blocking_option",
+  ]
+  frameworks = [ "UIKit.framework" ]
+}
+
+source_set("site_tracker_prefs") {
+  sources = [
     "vivaldi_site_tracker_prefs_coordinator.h",
     "vivaldi_site_tracker_prefs_coordinator.mm",
     "vivaldi_site_tracker_prefs_mediator.h",
     "vivaldi_site_tracker_prefs_mediator.mm",
-    "vivaldi_site_tracker_prefs_view_delegate.h",
   ]
+
+  public_deps = [ ":protocols" ]
 
   deps = [
     ":site_tracker_prefs_view_swift",
     "//base",
     "//base:i18n",
+    "//components/favicon/ios",
     "//components/search_engines",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/page_info/coordinator",
     "//ios/chrome/browser/page_info/ui",
     "//ios/chrome/browser/search_engines/model",
+    "//ios/chrome/browser/shared/coordinator/chrome_coordinator",
+    "//ios/chrome/browser/shared/model/browser",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/model/url:constants",
+    "//ios/chrome/browser/shared/model/web_state_list",
+    "//ios/chrome/browser/shared/public/commands",
+    "//ios/chrome/browser/shared/ui/table_view:utils",
+    "//ios/chrome/browser/url_loading/model",
+    "//ios/chrome/browser/web/model",
+    "//ios/chrome/common/ui/colors",
     "//ios/chrome/common/ui/util",
+    "//ios/web/public",
     "//ui/base",
-    "//vivaldi/ios/ui/ad_tracker_blocker/manager",
+    "//url",
+    "//vivaldi/components/ad_blocker/public/core",
+    "//vivaldi/ios/adblocker:manager",
+    "//vivaldi/ios/ui/ad_tracker_blocker:constants",
     "//vivaldi/ios/ui/ad_tracker_blocker/settings",
+    "//vivaldi/ios/ui/helpers",
+    "//vivaldi/ios/ui/ntp:vivaldi_start_page_common",
   ]
 
   frameworks = [ "UIKit.framework" ]
@@ -33,7 +62,6 @@ source_set("site_tracker_prefs") {
 swift_source_set("site_tracker_prefs_view_swift") {
   bridge_header = "vivaldi_site_tracker_prefs_view_swift_bridge.h"
   sources = [
-    "vivaldi_site_tracker_prefs_option_view.swift",
     "vivaldi_site_tracker_prefs_pulsating_view.swift",
     "vivaldi_site_tracker_prefs_view.swift",
     "vivaldi_site_tracker_prefs_view_constants.swift",
@@ -42,13 +70,21 @@ swift_source_set("site_tracker_prefs_view_swift") {
   ]
 
   deps = [
+    ":protocols",
+    "//ios/chrome/app/strings",
+    "//ios/chrome/common/ui/colors",
+    "//ui/base",
     "//vivaldi/app:vivaldi_ios_native_strings",
+    "//vivaldi/ios/adblocker:blocking_option",
+    "//vivaldi/ios/ui/ad_tracker_blocker:blocking_option_selector_swift",
+    "//vivaldi/ios/ui/ad_tracker_blocker:constants",
+    "//vivaldi/ios/ui/helpers",
     "//vivaldi/ios/ui/helpers:helpers_swift",
-    "//vivaldi/ios/ui/ntp:vivaldi_ntp",
+    "//vivaldi/ios/ui/ntp:vivaldi_start_page_common",
   ]
 
   frameworks = [
-    "UIKit.framework",
     "SwiftUI.framework",
+    "UIKit.framework",
   ]
 }

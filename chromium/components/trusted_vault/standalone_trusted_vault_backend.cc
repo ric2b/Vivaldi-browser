@@ -47,15 +47,6 @@ namespace trusted_vault {
 
 namespace {
 
-base::flat_set<GaiaId> GetGaiaIDs(
-    const std::vector<gaia::ListedAccount>& listed_accounts) {
-  base::flat_set<GaiaId> result;
-  for (const gaia::ListedAccount& listed_account : listed_accounts) {
-    result.insert(listed_account.gaia_id);
-  }
-  return result;
-}
-
 // Note that it returns false upon transition from kUnknown to
 // kNoPersistentAuthErrors.
 bool PersistentAuthErrorWasResolved(
@@ -90,6 +81,9 @@ TrustedVaultRecoveryFactorRegistrationOutcomeForUMA
 GetRecoveryFactorRegistrationOutcomeForUMAFromResponse(
     TrustedVaultRegistrationStatus response_status) {
   switch (response_status) {
+    case TrustedVaultRegistrationStatus::kRegistrationNotAttempted:
+    case TrustedVaultRegistrationStatus::kRegistrationCancelled:
+      NOTREACHED();
     case TrustedVaultRegistrationStatus::kSuccess:
       return TrustedVaultRecoveryFactorRegistrationOutcomeForUMA::kSuccess;
     case TrustedVaultRegistrationStatus::kAlreadyRegistered:
@@ -142,7 +136,8 @@ class LocalRecoveryFactorsFactoryImpl
     std::vector<std::unique_ptr<LocalRecoveryFactor>> local_recovery_factors;
     local_recovery_factors.emplace_back(
         std::make_unique<PhysicalDeviceRecoveryFactor>(
-            security_domain_id, storage, connection, primary_account));
+            /*storage=*/storage, /*registration_storage=*/storage,
+            /*key_storage=*/storage, connection, primary_account));
 #if BUILDFLAG(IS_MAC)
     // Note: The iCloud Keychain recovery factor needs to come after the
     // physical device recovery factor.
@@ -152,7 +147,8 @@ class LocalRecoveryFactorsFactoryImpl
     // first.
     local_recovery_factors.emplace_back(
         std::make_unique<ICloudKeychainRecoveryFactor>(
-            icloud_keychain_access_group_prefix_, security_domain_id, storage,
+            icloud_keychain_access_group_prefix_, security_domain_id,
+            /*registration_storage=*/storage, /*key_storage=*/storage,
             connection, primary_account));
 #endif
 
@@ -261,18 +257,9 @@ StandaloneTrustedVaultBackend::CreateForTesting(
       std::move(connection), std::move(local_recovery_factors_factory)));
 }
 
-void StandaloneTrustedVaultBackend::WriteDegradedRecoverabilityState(
-    const trusted_vault_pb::LocalTrustedVaultDegradedRecoverabilityState&
-        degraded_recoverability_state) {
-  DCHECK(primary_account_.has_value());
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(primary_account_->gaia);
-  *per_user_vault->mutable_degraded_recoverability_state() =
-      degraded_recoverability_state;
-  storage_->WriteDataToDisk();
-}
-
-void StandaloneTrustedVaultBackend::OnDegradedRecoverabilityChanged() {
+void StandaloneTrustedVaultBackend::OnDegradedRecoverabilityChanged(
+    SecurityDomainId security_domain) {
+  CHECK_EQ(security_domain, security_domain_id_);
   delegate_->NotifyRecoverabilityDegradedChanged();
 }
 
@@ -285,12 +272,9 @@ void StandaloneTrustedVaultBackend::FetchKeys(
     FetchKeysCallback callback) {
   DCHECK(!callback.is_null());
 
-  const trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(account_info.gaia);
-
-  if (per_user_vault &&
-      StandaloneTrustedVaultStorage::HasNonConstantKey(*per_user_vault) &&
-      !per_user_vault->keys_marked_as_stale_by_consumer()) {
+  if (storage_->HasNonConstantKey(account_info.gaia, security_domain_id_) &&
+      !storage_->GetKeysMarkedAsStaleByConsumer(account_info.gaia,
+                                                security_domain_id_)) {
     // There are locally available keys, which weren't marked as stale. Keys
     // download attempt is not needed.
     FulfillFetchKeys(account_info.gaia, std::move(callback),
@@ -321,7 +305,6 @@ void StandaloneTrustedVaultBackend::FetchKeys(
     ongoing_fetch_keys_->callbacks.emplace_back(std::move(callback));
     return;
   }
-  CHECK(per_user_vault);
 
   ongoing_fetch_keys_ = OngoingFetchKeys();
   ongoing_fetch_keys_->gaia_id = account_info.gaia;
@@ -338,38 +321,26 @@ void StandaloneTrustedVaultBackend::AttemptRecoveryFactor(
   CHECK(local_recovery_factor >= 0 &&
         local_recovery_factor < local_recovery_factors_.size());
   local_recovery_factors_[local_recovery_factor]->AttemptRecovery(
-      // |this| outlives |local_recovery_factors_|, and destroying
-      // |local_recovery_factors_| guarantees cancellation of all callbacks.
+      security_domain_id_,
       base::BindOnce(&StandaloneTrustedVaultBackend::OnKeysRecovered,
-                     base::Unretained(this), local_recovery_factor));
+                     weak_ptr_factory_.GetWeakPtr(), local_recovery_factor));
 }
 
 void StandaloneTrustedVaultBackend::StoreKeys(
     const GaiaId& gaia_id,
     const std::vector<std::vector<uint8_t>>& keys,
     int last_key_version) {
-  // Find or create user for |gaid_id|.
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(gaia_id);
-  if (!per_user_vault) {
-    per_user_vault = storage_->AddUserVault(gaia_id);
-  }
+  // Setters will create a user vault if it doesn't exist yet.
 
-  // Having retrieved (or downloaded) new keys indicates that information about
-  // past registration attempts (and probably failures) may no longer be
+  // Having retrieved (or downloaded) new keys indicates that information
+  // about past registration attempts (and probably failures) may no longer be
   // relevant.
-  per_user_vault->set_last_registration_returned_local_data_obsolete(false);
+  storage_->SetLastRegistrationReturnedLocalDataObsolete(
+      gaia_id, security_domain_id_, false);
 
-  // Replace all keys.
-  per_user_vault->set_last_vault_key_version(last_key_version);
-  per_user_vault->set_keys_marked_as_stale_by_consumer(false);
-  per_user_vault->clear_vault_key();
-  for (const std::vector<uint8_t>& key : keys) {
-    AssignBytesToProtoString(
-        key, per_user_vault->add_vault_key()->mutable_key_material());
-  }
+  // Replace all keys (this also clears the "marked as stale" flag).
+  storage_->SetVaultKeys(gaia_id, security_domain_id_, keys, last_key_version);
 
-  storage_->WriteDataToDisk();
   MaybeRegisterLocalRecoveryFactors();
 }
 
@@ -391,10 +362,11 @@ void StandaloneTrustedVaultBackend::SetPrimaryAccount(
       MaybeProcessPendingTrustedRecoveryMethod();
       MaybeRegisterLocalRecoveryFactors();
 
-      CHECK(degraded_recoverability_handler_);
-      degraded_recoverability_handler_->HintDegradedRecoverabilityChanged(
-          TrustedVaultHintDegradedRecoverabilityChangedReasonForUMA::
-              kPersistentAuthErrorResolved);
+      if (degraded_recoverability_handler_) {
+        degraded_recoverability_handler_->HintDegradedRecoverabilityChanged(
+            TrustedVaultHintDegradedRecoverabilityChangedReasonForUMA::
+                kPersistentAuthErrorResolved);
+      }
     }
 
     return;
@@ -405,6 +377,7 @@ void StandaloneTrustedVaultBackend::SetPrimaryAccount(
   ongoing_add_recovery_method_request_.reset();
   // This aborts all ongoing recoveries / registrations.
   local_recovery_factors_.clear();
+  ongoing_registration_attempts_.clear();
   RemoveNonPrimaryAccountKeysIfMarkedForDeletion();
   // Make sure to call pending callbacks, now that ongoing recoveries were
   // aborted.
@@ -414,12 +387,6 @@ void StandaloneTrustedVaultBackend::SetPrimaryAccount(
     return;
   }
 
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(primary_account->gaia);
-  if (!per_user_vault) {
-    per_user_vault = storage_->AddUserVault(primary_account->gaia);
-  }
-
   if (connection_) {
     // |storage_| and |connection_| outlive |local_recovery_factors_|, so
     // passing raw pointers is ok.
@@ -427,12 +394,13 @@ void StandaloneTrustedVaultBackend::SetPrimaryAccount(
         local_recovery_factors_factory_->CreateLocalRecoveryFactors(
             security_domain_id_, storage_.get(), connection_.get(),
             *primary_account_);
+
+    degraded_recoverability_handler_ =
+        std::make_unique<TrustedVaultDegradedRecoverabilityHandler>(
+            connection_.get(), /*observer=*/this, storage_.get(),
+            primary_account_.value(), security_domain_id_);
   }
 
-  degraded_recoverability_handler_ =
-      std::make_unique<TrustedVaultDegradedRecoverabilityHandler>(
-          connection_.get(), /*delegate=*/this, primary_account_.value(),
-          per_user_vault->degraded_recoverability_state());
   // Should process `pending_get_is_recoverability_degraded_` if it belongs to
   // the current primary account.
   // TODO(crbug.com/40255601): |pending_get_is_recoverability_degraded_| should
@@ -443,57 +411,44 @@ void StandaloneTrustedVaultBackend::SetPrimaryAccount(
   if (pending_get_is_recoverability_degraded_.has_value() &&
       pending_get_is_recoverability_degraded_->account_info ==
           primary_account_) {
-    degraded_recoverability_handler_->GetIsRecoverabilityDegraded(std::move(
-        pending_get_is_recoverability_degraded_->completion_callback));
+    if (degraded_recoverability_handler_) {
+      degraded_recoverability_handler_->GetIsRecoverabilityDegraded(std::move(
+          pending_get_is_recoverability_degraded_->completion_callback));
+    } else {
+      std::move(pending_get_is_recoverability_degraded_->completion_callback)
+          .Run(false);
+    }
   }
   pending_get_is_recoverability_degraded_.reset();
 
   MaybeRegisterLocalRecoveryFactors();
   MaybeProcessPendingTrustedRecoveryMethod();
+  NotifyIdleForTestingIfNecessary();
 }
 
 void StandaloneTrustedVaultBackend::UpdateAccountsInCookieJarInfo(
     const signin::AccountsInCookieJarInfo& accounts_in_cookie_jar_info) {
-  const base::flat_set<GaiaId> gaia_ids_in_cookie_jar =
-      GetGaiaIDs(accounts_in_cookie_jar_info.GetAllAccounts());
-
-  // Primary account data shouldn't be removed immediately, but it needs to be
-  // removed once account become non-primary if it was ever removed from cookie
-  // jar.
-  if (primary_account_.has_value() &&
-      !gaia_ids_in_cookie_jar.contains(primary_account_->gaia)) {
-    trusted_vault_pb::LocalTrustedVaultPerUser* primary_account_data_ =
-        storage_->FindUserVault(primary_account_->gaia);
-    primary_account_data_->set_should_delete_keys_when_non_primary(true);
+  base::flat_set<GaiaId> known_gaia_ids;
+  for (const gaia::ListedAccount& account :
+       accounts_in_cookie_jar_info.GetAllAccounts()) {
+    known_gaia_ids.insert(account.gaia_id);
   }
-
-  auto should_remove_user_data =
-      [&gaia_ids_in_cookie_jar, &primary_account = primary_account_](
-          const trusted_vault_pb::LocalTrustedVaultPerUser& per_user_data) {
-        const GaiaId gaia_id(per_user_data.gaia_id());
-        if (primary_account.has_value() && gaia_id == primary_account->gaia) {
-          // Don't delete primary account data.
-          return false;
-        }
-        // Delete data if account isn't in cookie jar.
-        return !gaia_ids_in_cookie_jar.contains(gaia_id);
-      };
-
-  storage_->RemoveUserVaults(should_remove_user_data);
-  storage_->WriteDataToDisk();
+  storage_->ClearDataForUnknownUsersOrMarkForDeletion(
+      known_gaia_ids,
+      primary_account_ ? std::optional(primary_account_->gaia) : std::nullopt);
 }
 
 bool StandaloneTrustedVaultBackend::MarkLocalKeysAsStale(
     const CoreAccountInfo& account_info) {
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(account_info.gaia);
-  if (!per_user_vault || per_user_vault->keys_marked_as_stale_by_consumer()) {
+  if (storage_->GetVaultKeys(account_info.gaia, security_domain_id_).empty() ||
+      storage_->GetKeysMarkedAsStaleByConsumer(account_info.gaia,
+                                               security_domain_id_)) {
     // No keys available for |account_info| or they are already marked as stale.
     return false;
   }
 
-  per_user_vault->set_keys_marked_as_stale_by_consumer(true);
-  storage_->WriteDataToDisk();
+  storage_->SetKeysMarkedAsStaleByConsumer(account_info.gaia,
+                                           security_domain_id_, true);
   return true;
 }
 
@@ -501,8 +456,12 @@ void StandaloneTrustedVaultBackend::GetIsRecoverabilityDegraded(
     const CoreAccountInfo& account_info,
     base::OnceCallback<void(bool)> cb) {
   if (account_info == primary_account_) {
-    degraded_recoverability_handler_->GetIsRecoverabilityDegraded(
-        std::move(cb));
+    if (degraded_recoverability_handler_) {
+      degraded_recoverability_handler_->GetIsRecoverabilityDegraded(
+          std::move(cb));
+    } else {
+      std::move(cb).Run(false);
+    }
     return;
   }
   pending_get_is_recoverability_degraded_ =
@@ -543,11 +502,12 @@ void StandaloneTrustedVaultBackend::AddTrustedRecoveryMethod(
     return;
   }
 
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(gaia_id);
-  DCHECK(per_user_vault);
+  const std::vector<std::vector<uint8_t>> vault_keys =
+      storage_->GetVaultKeys(gaia_id, security_domain_id_);
+  const int last_key_version =
+      storage_->GetLastKeyVersion(gaia_id, security_domain_id_);
 
-  if (per_user_vault->vault_key().empty()) {
+  if (vault_keys.empty()) {
     // Can't add recovery method while there are no local keys.
     std::move(cb).Run();
     return;
@@ -569,39 +529,27 @@ void StandaloneTrustedVaultBackend::AddTrustedRecoveryMethod(
     return;
   }
 
-  // |this| outlives |connection_| and
-  // |ongoing_add_recovery_method_request_|, so it's safe to use
-  // base::Unretained() here.
   ongoing_add_recovery_method_request_ =
       connection_->RegisterAuthenticationFactor(
-          *primary_account_,
-          GetTrustedVaultKeysWithVersions(
-              StandaloneTrustedVaultStorage::GetAllVaultKeys(*per_user_vault),
-              per_user_vault->last_vault_key_version()),
+          *primary_account_, security_domain_id_,
+          GetTrustedVaultKeysWithVersions(vault_keys, last_key_version),
           *imported_public_key,
           UnspecifiedAuthenticationFactorType(method_type_hint),
           base::IgnoreArgs<TrustedVaultRegistrationStatus, int>(base::BindOnce(
               &StandaloneTrustedVaultBackend::OnTrustedRecoveryMethodAdded,
-              base::Unretained(this), std::move(cb))));
+              weak_ptr_factory_.GetWeakPtr(), std::move(cb))));
 }
 
 void StandaloneTrustedVaultBackend::ClearLocalDataForAccount(
     const CoreAccountInfo& account_info) {
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(account_info.gaia);
-  if (!per_user_vault) {
-    return;
-  }
-
-  *per_user_vault = trusted_vault_pb::LocalTrustedVaultPerUser();
-  per_user_vault->set_gaia_id(account_info.gaia.ToString());
-  storage_->WriteDataToDisk();
+  storage_->ClearDataForUser(account_info.gaia);
 
   // This codepath invoked as part of sync reset. While sync reset can cause
   // resetting primary account, this is not the case for Chrome OS and Butter
   // mode. Trigger recovery factor registration attempt immediately as it can
   // succeed in these cases.
   MaybeRegisterLocalRecoveryFactors();
+  NotifyIdleForTestingIfNecessary();
 }
 
 std::optional<CoreAccountInfo>
@@ -609,15 +557,10 @@ StandaloneTrustedVaultBackend::GetPrimaryAccountForTesting() const {
   return primary_account_;
 }
 
-trusted_vault_pb::LocalDeviceRegistrationInfo
-StandaloneTrustedVaultBackend::GetDeviceRegistrationInfoForTesting(
+bool StandaloneTrustedVaultBackend::IsDeviceRegisteredForTesting(
     const GaiaId& gaia_id) {
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(gaia_id);
-  if (!per_user_vault) {
-    return trusted_vault_pb::LocalDeviceRegistrationInfo();
-  }
-  return per_user_vault->local_device_registration_info();
+  return storage_->IsRecoveryFactorRegistered(
+      gaia_id, security_domain_id_, LocalRecoveryFactorType::kPhysicalDevice);
 }
 
 std::vector<uint8_t>
@@ -628,12 +571,7 @@ StandaloneTrustedVaultBackend::GetLastAddedRecoveryMethodPublicKeyForTesting()
 
 int StandaloneTrustedVaultBackend::GetLastKeyVersionForTesting(
     const GaiaId& gaia_id) {
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(gaia_id);
-  if (!per_user_vault) {
-    return -1;
-  }
-  return per_user_vault->last_vault_key_version();
+  return storage_->GetLastKeyVersion(gaia_id, security_domain_id_);
 }
 
 bool StandaloneTrustedVaultBackend::HasPendingTrustedRecoveryMethodForTesting()
@@ -648,24 +586,24 @@ void StandaloneTrustedVaultBackend::MaybeRegisterLocalRecoveryFactors() {
   const bool should_record_metrics =
       !recovery_factor_registration_state_recorded_to_uma_;
   for (auto& factor : local_recovery_factors_) {
-    // Unretained because |this| outlives |local_recovery_factors_| (and
-    // destroying |local_recovery_factors_| cancels all callbacks).
+    const LocalRecoveryFactorType factor_type = factor->GetRecoveryFactorType();
+    ongoing_registration_attempts_[factor_type]++;
     const std::optional<TrustedVaultRecoveryFactorRegistrationStateForUMA>
-        registration_state = factor->MaybeRegister(base::BindOnce(
-            &StandaloneTrustedVaultBackend::OnRecoveryFactorRegistered,
-            base::Unretained(this), factor->GetRecoveryFactorType()));
+        registration_state = factor->MaybeRegister(
+            security_domain_id_,
+            base::BindOnce(
+                &StandaloneTrustedVaultBackend::OnRecoveryFactorRegistered,
+                weak_ptr_factory_.GetWeakPtr(), factor_type));
 
     if (registration_state.has_value() && should_record_metrics) {
       recovery_factor_registration_state_recorded_to_uma_ = true;
       base::UmaHistogramBoolean(
           base::StrCat({"TrustedVault.RecoveryFactorRegistered.",
-                        GetLocalRecoveryFactorNameForUma(
-                            factor->GetRecoveryFactorType()),
-                        ".", GetSecurityDomainNameForUma(security_domain_id_)}),
-          factor->IsRegistered());
+                        GetLocalRecoveryFactorNameForUma(factor_type), ".",
+                        GetSecurityDomainNameForUma(security_domain_id_)}),
+          factor->IsRegistered(security_domain_id_));
       RecordTrustedVaultRecoveryFactorRegistrationState(
-          factor->GetRecoveryFactorType(), security_domain_id_,
-          *registration_state);
+          factor_type, security_domain_id_, *registration_state);
     }
   }
 }
@@ -692,22 +630,36 @@ void StandaloneTrustedVaultBackend::MaybeProcessPendingTrustedRecoveryMethod() {
 
 void StandaloneTrustedVaultBackend::OnRecoveryFactorRegistered(
     LocalRecoveryFactorType local_recovery_factor_type,
+    SecurityDomainId security_domain_id,
     TrustedVaultRegistrationStatus status,
     int key_version,
     bool had_local_keys) {
+  // SetPrimaryAccount() cancels ongoing registration attempts and clears
+  // the map. However, there is a chance that a call for this callback is
+  // already scheduled at that time. Checking for <= 0 defensively covers this
+  // case.
+  if (--ongoing_registration_attempts_[local_recovery_factor_type] <= 0) {
+    ongoing_registration_attempts_.erase(local_recovery_factor_type);
+  }
+
+  if (status == TrustedVaultRegistrationStatus::kRegistrationNotAttempted ||
+      status == TrustedVaultRegistrationStatus::kRegistrationCancelled) {
+    NotifyIdleForTestingIfNecessary();
+    return;
+  }
+
   // If |primary_account_| was changed meanwhile, this callback must be
   // cancelled.
   DCHECK(primary_account_.has_value());
-
-  trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(primary_account_->gaia);
-  DCHECK(per_user_vault);
 
   RecordTrustedVaultRecoveryFactorRegistrationOutcome(
       local_recovery_factor_type, security_domain_id_,
       GetRecoveryFactorRegistrationOutcomeForUMAFromResponse(status));
 
   switch (status) {
+    case TrustedVaultRegistrationStatus::kRegistrationNotAttempted:
+    case TrustedVaultRegistrationStatus::kRegistrationCancelled:
+      NOTREACHED();
     case TrustedVaultRegistrationStatus::kSuccess:
     case TrustedVaultRegistrationStatus::kAlreadyRegistered:
       if (!had_local_keys) {
@@ -717,12 +669,10 @@ void StandaloneTrustedVaultBackend::OnRecoveryFactorRegistered(
         // e.g. previous response wasn't handled properly), but absence of
         // keys (non-constant or constant) still needs to be checked before that
         // - there might be StoreKeys() call during handling the request.
-        if (per_user_vault->vault_key_size() == 0) {
-          AssignBytesToProtoString(
-              GetConstantTrustedVaultKey(),
-              per_user_vault->add_vault_key()->mutable_key_material());
-          per_user_vault->set_last_vault_key_version(key_version);
-          storage_->WriteDataToDisk();
+        if (storage_->GetVaultKeys(primary_account_->gaia, security_domain_id_)
+                .empty()) {
+          storage_->SetVaultKeys(primary_account_->gaia, security_domain_id_,
+                                 {GetConstantTrustedVaultKey()}, key_version);
         }
       }
       break;
@@ -733,15 +683,18 @@ void StandaloneTrustedVaultBackend::OnRecoveryFactorRegistered(
         kPrimaryAccountChangeAccessTokenFetchError:
     case TrustedVaultRegistrationStatus::kNetworkError:
       // Request wasn't sent to the server, so there is no need for throttling.
-      return;
+      break;
     case TrustedVaultRegistrationStatus::kOtherError:
-      connection_->RecordFailedRequestForThrottling(*primary_account_);
-      return;
+      connection_->RecordFailedRequestForThrottling(*primary_account_,
+                                                    security_domain_id_);
+      break;
   }
+  NotifyIdleForTestingIfNecessary();
 }
 
 void StandaloneTrustedVaultBackend::OnKeysRecovered(
     size_t current_local_recovery_factor,
+    SecurityDomainId security_domain_id,
     LocalRecoveryFactor::RecoveryStatus recovery_status,
     const std::vector<std::vector<uint8_t>>& downloaded_vault_keys,
     int last_vault_key_version) {
@@ -801,9 +754,12 @@ void StandaloneTrustedVaultBackend::OnTrustedRecoveryMethodAdded(
 
   std::move(cb).Run();
 
-  degraded_recoverability_handler_->HintDegradedRecoverabilityChanged(
-      TrustedVaultHintDegradedRecoverabilityChangedReasonForUMA::
-          kRecoveryMethodAdded);
+  if (degraded_recoverability_handler_) {
+    degraded_recoverability_handler_->HintDegradedRecoverabilityChanged(
+        TrustedVaultHintDegradedRecoverabilityChangedReasonForUMA::
+            kRecoveryMethodAdded);
+  }
+  NotifyIdleForTestingIfNecessary();
 }
 
 void StandaloneTrustedVaultBackend::FulfillOngoingFetchKeys(
@@ -827,37 +783,50 @@ void StandaloneTrustedVaultBackend::FulfillFetchKeys(
     const GaiaId& gaia_id,
     FetchKeysCallback callback,
     std::optional<TrustedVaultRecoverKeysOutcomeForUMA> status_for_uma) {
-  const trusted_vault_pb::LocalTrustedVaultPerUser* per_user_vault =
-      storage_->FindUserVault(gaia_id);
-
   if (status_for_uma.has_value()) {
     RecordTrustedVaultRecoverKeysOutcome(security_domain_id_, *status_for_uma);
   }
 
-  std::vector<std::vector<uint8_t>> vault_keys;
-  if (per_user_vault) {
-    vault_keys =
-        StandaloneTrustedVaultStorage::GetAllVaultKeys(*per_user_vault);
-    std::erase_if(vault_keys, [](const std::vector<uint8_t>& key) {
-      return key == GetConstantTrustedVaultKey();
-    });
-  }
+  std::vector<std::vector<uint8_t>> vault_keys =
+      storage_->GetVaultKeys(gaia_id, security_domain_id_);
+  std::erase_if(vault_keys, [](const std::vector<uint8_t>& key) {
+    return key == GetConstantTrustedVaultKey();
+  });
 
   std::move(callback).Run(vault_keys);
+  NotifyIdleForTestingIfNecessary();
 }
 
 void StandaloneTrustedVaultBackend::
     RemoveNonPrimaryAccountKeysIfMarkedForDeletion() {
-  auto should_remove_user_data =
-      [&primary_account = primary_account_](
-          const trusted_vault_pb::LocalTrustedVaultPerUser& per_user_data) {
-        return per_user_data.should_delete_keys_when_non_primary() &&
-               (!primary_account.has_value() ||
-                primary_account->gaia != GaiaId(per_user_data.gaia_id()));
-      };
+  storage_->ClearDataForUsersMarkedForDeletion(
+      primary_account_ ? std::optional(primary_account_->gaia) : std::nullopt);
+}
 
-  storage_->RemoveUserVaults(should_remove_user_data);
-  storage_->WriteDataToDisk();
+void StandaloneTrustedVaultBackend::WaitForIdleForTesting(
+    base::OnceClosure cb) {
+  idle_callbacks_for_testing_.push_back(std::move(cb));
+  NotifyIdleForTestingIfNecessary();
+}
+
+void StandaloneTrustedVaultBackend::NotifyIdleForTestingIfNecessary() {
+  if (idle_callbacks_for_testing_.empty()) {
+    return;
+  }
+
+  if (ongoing_fetch_keys_.has_value() ||
+      !ongoing_registration_attempts_.empty() ||
+      ongoing_add_recovery_method_request_ != nullptr ||
+      pending_trusted_recovery_method_.has_value() ||
+      pending_get_is_recoverability_degraded_.has_value()) {
+    return;
+  }
+
+  std::vector<base::OnceClosure> callbacks =
+      std::exchange(idle_callbacks_for_testing_, {});
+  for (auto& cb : callbacks) {
+    std::move(cb).Run();
+  }
 }
 
 }  // namespace trusted_vault

@@ -103,8 +103,11 @@ source_set("host_main_headers") {
     "//remoting/host/webauthn:remote_webauthn_main_headers",
     "//remoting/host/win:remoting_console",
     "//remoting/host/win:remoting_core",
+    "//remoting/host/win:remoting_curtain",
     "//remoting/host/win:remoting_desktop",
     "//remoting/host/win:remoting_me2me_host",
+    "//remoting/host/win:remoting_network",
+    "//remoting/host/win:remoting_peer_connection",
   ]
   sources = [ "host_main.h" ]
   public_deps = [ "//remoting/base:remoting_export" ]
@@ -315,13 +318,6 @@ source_set("settings") {
   public_deps = [ "//remoting/base:settings" ]
 }
 
-source_set("host_extension") {
-  sources = [
-    "host_extension.h",
-    "host_extension_session.h",
-  ]
-}
-
 source_set("resources") {
   sources = [ "resources.h" ]
   deps = [
@@ -365,7 +361,6 @@ source_set("mojo_caller_security_checker") {
     ]
   }
   if (is_win) {
-    deps += [ "//remoting/host/win:trust_util" ]
     libs = [ "wtsapi32.lib" ]
   }
 }
@@ -444,6 +439,8 @@ static_library("common") {
     "delegating_desktop_display_info_monitor.cc",
     "desktop_and_cursor_conditional_composer.cc",
     "desktop_resizer_proxy.cc",
+    "disconnect_window_base.cc",
+    "disconnect_window_base.h",
     "evaluate_capability.cc",
     "ftl_echo_message_listener.cc",
     "ftl_echo_message_listener.h",
@@ -463,8 +460,6 @@ static_library("common") {
     "host_event_reporter.h",
     "host_experiment_session_plugin.cc",
     "host_experiment_session_plugin.h",
-    "host_extension_session_manager.cc",
-    "host_extension_session_manager.h",
     "host_power_save_blocker.cc",
     "host_power_save_blocker.h",
     "host_secret.cc",
@@ -514,10 +509,6 @@ static_library("common") {
     "terminal_session.h",
     "terminal_session_manager.cc",
     "terminal_session_manager.h",
-    "test_echo_extension.cc",
-    "test_echo_extension.h",
-    "test_echo_extension_session.cc",
-    "test_echo_extension_session.h",
     "video_memory_utils.cc",
     "video_memory_utils.h",
     "webrtc_mouse_cursor_monitor_adaptor.cc",
@@ -554,6 +545,8 @@ static_library("common") {
       "ipc_keyboard_layout_monitor.h",
       "ipc_mouse_cursor_monitor.cc",
       "ipc_mouse_cursor_monitor.h",
+      "ipc_peer_session.cc",
+      "ipc_peer_session.h",
       "ipc_screen_controls.cc",
       "ipc_screen_controls.h",
       "ipc_url_forwarder_configurator.cc",
@@ -635,7 +628,6 @@ static_library("common") {
   public_deps = [
     ":common_headers",
     ":enterprise_params",
-    ":host_extension",
     ":mojo_caller_security_checker",
     "//ipc",
     "//remoting/host/base",
@@ -671,6 +663,8 @@ static_library("common") {
       "daemon_process_linux.cc",
       "host_wtmpdb_logger.cc",
       "host_wtmpdb_logger.h",
+      "terminal_process_monitor_linux.cc",
+      "terminal_process_monitor_linux.h",
       "terminal_session_linux.cc",
     ]
 
@@ -712,7 +706,10 @@ static_library("common") {
 
   if (is_linux) {
     assert(use_glib)
-    deps += [ "//ui/base/glib" ]
+    deps += [
+      "//sandbox/linux:seccomp_bpf",
+      "//ui/base/glib",
+    ]
     sources += [
       "continue_window_linux.cc",
       "disconnect_window_linux.cc",
@@ -794,6 +791,8 @@ static_library("common") {
     sources += [
       "audio_capturer_win.cc",
       "audio_capturer_win.h",
+      "certificate_broker_impl.cc",
+      "certificate_broker_impl.h",
       "continue_window_win.cc",
       "curtain_mode_win.cc",
       "daemon_process_win.cc",
@@ -807,6 +806,10 @@ static_library("common") {
       "keyboard_layout_monitor_win.cc",
       "pairing_registry_delegate_win.cc",
       "pairing_registry_delegate_win.h",
+      "remote_client_cert_store.cc",
+      "remote_client_cert_store.h",
+      "remote_ssl_private_key.cc",
+      "remote_ssl_private_key.h",
       "sas_injector_win.cc",
       "touch_injector_win.cc",
       "touch_injector_win.h",
@@ -820,7 +823,6 @@ static_library("common") {
       "//remoting/host/win",
       "//remoting/host/win:messages",
       "//remoting/host/win:remoting_lib_idl",
-      "//remoting/host/win:trust_util",
     ]
     public_deps += [ "//remoting/host/win" ]
   }
@@ -839,8 +841,6 @@ static_library("test_support") {
     "fake_active_display_monitor.h",
     "fake_desktop_environment.cc",
     "fake_desktop_environment.h",
-    "fake_host_extension.cc",
-    "fake_host_extension.h",
     "fake_keyboard_layout_monitor.cc",
     "fake_keyboard_layout_monitor.h",
     "fake_mouse_cursor_monitor.cc",
@@ -895,10 +895,12 @@ source_set("unit_tests") {
     "chromoting_host_unittest.cc",
     "client_session_unittest.cc",
     "config_file_watcher_unittest.cc",
+    "continue_window_unittest.cc",
     "corp_host_status_logger_unittest.cc",
     "corp_signaling_connector_unittest.cc",
     "delegating_desktop_display_info_monitor_unittest.cc",
     "desktop_display_info_unittest.cc",
+    "disconnect_window_base_unittest.cc",
     "ftl_echo_message_listener_unittest.cc",
     "ftl_host_change_notification_listener_unittest.cc",
     "ftl_signaling_connector_unittest.cc",
@@ -906,7 +908,6 @@ source_set("unit_tests") {
     "host_attributes_unittest.cc",
     "host_config_unittest.cc",
     "host_experiment_session_plugin_unittest.cc",
-    "host_extension_session_manager_unittest.cc",
     "host_power_save_blocker_unittest.cc",
     "input_monitor/local_input_monitor_unittest.cc",
     "it2me/it2me_confirmation_dialog_proxy_unittest.cc",
@@ -939,6 +940,7 @@ source_set("unit_tests") {
       "desktop_process_unittest.cc",
       "desktop_session_agent_unittest.cc",
       "ipc_desktop_environment_unittest.cc",
+      "ipc_peer_session_unittest.cc",
       "mojo_video_capturer_list_unittest.cc",
       "mojom/remoting_mojom_traits_unittest.cc",
       "worker_process_launcher_unittest.cc",
@@ -1027,6 +1029,7 @@ source_set("unit_tests") {
 
   if (is_win) {
     sources += [ "setup/daemon_controller_delegate_win_unittest.cc" ]
+    deps += [ "//remoting/host/installer/win/setup:unit_tests" ]
   }
 
   if (is_linux) {
@@ -1037,8 +1040,15 @@ source_set("unit_tests") {
   }
 
   if (is_linux) {
-    sources += [ "pairing_registry_delegate_linux_unittest.cc" ]
-    deps += [ "//remoting/host/linux:unit_tests" ]
+    sources += [
+      "disconnect_window_linux_unittest.cc",
+      "pairing_registry_delegate_linux_unittest.cc",
+      "terminal_process_monitor_linux_unittest.cc",
+    ]
+    deps += [
+      "//remoting/host/installer/linux:unit_tests",
+      "//remoting/host/linux:unit_tests",
+    ]
   }
 
   if (is_mac) {
@@ -1046,7 +1056,14 @@ source_set("unit_tests") {
   }
 
   if (remoting_use_x11) {
-    deps += [ "//remoting/host/linux:platform_impls" ]
+    sources += [
+      "input_monitor/local_hotkey_input_monitor_x11_unittest.cc",
+      "input_monitor/local_mouse_input_monitor_x11_unittest.cc",
+    ]
+    deps += [
+      "//remoting/host/linux:platform_impls",
+      "//ui/gfx/x",
+    ]
   }
 
   if (is_chromeos) {
@@ -1054,6 +1071,8 @@ source_set("unit_tests") {
       "audio_capturer_chromeos_unittest.cc",
       "desktop_display_info_loader_chromeos_unittest.cc",
       "input_injector_chromeos_unittest.cc",
+      "input_monitor/local_hotkey_input_monitor_chromeos_unittest.cc",
+      "input_monitor/local_input_monitor_chromeos_unittest.cc",
       "it2me/it2me_confirmation_dialog_chromeos_unittest.cc",
     ]
     deps += [
@@ -1072,8 +1091,11 @@ source_set("unit_tests") {
 
   if (is_win) {
     sources += [
+      "certificate_broker_impl_unittest.cc",
       "clipboard_win_unittest.cc",
       "pairing_registry_delegate_win_unittest.cc",
+      "remote_client_cert_store_unittest.cc",
+      "remote_ssl_private_key_unittest.cc",
       "touch_injector_win_unittest.cc",
     ]
     deps += [ "//remoting/host/win:unit_tests" ]
@@ -1430,6 +1452,7 @@ if (enable_me2me_host) {
     group("remoting_me2me_host") {
       deps = [ "//remoting/host/win:remoting_me2me_host" ]
     }
+
     group("remoting_native_messaging_host") {
       deps = [ "//remoting/host/win:remoting_native_messaging_host" ]
     }
@@ -1437,6 +1460,7 @@ if (enable_me2me_host) {
     group("remoting_me2me_host") {
       deps = [ "//remoting/host/mac:remoting_me2me_host" ]
     }
+
     group("remoting_native_messaging_host") {
       deps = [ "//remoting/host/mac:remoting_native_messaging_host" ]
     }
@@ -1447,6 +1471,7 @@ if (enable_me2me_host) {
       # https://crbug.com/1198747
       assert_no_deps = [ "//ui/gtk" ]
     }
+
     group("remoting_native_messaging_host") {
       public_deps = [ "//remoting/host/linux:remoting_native_messaging_host" ]
     }

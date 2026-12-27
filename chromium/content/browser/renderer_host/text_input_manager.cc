@@ -12,8 +12,12 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
+#include "content/browser/renderer_host/frame_tree.h"
+#include "content/browser/renderer_host/frame_tree_node.h"
+#include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_view_base.h"
+#include "ui/base/ime/text_input_flags.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/range/range.h"
 
@@ -21,12 +25,28 @@ namespace content {
 
 namespace {
 
+#if defined(USE_AURA)
+bool ShouldUpdateForFlagChanges(int old_flags, int new_flags) {
+#if BUILDFLAG(IS_WIN)
+  if ((old_flags & ui::TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD) &&
+      (new_flags & ui::TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD)) {
+    // The custom password flag adds no new TSF semantics once a field has been
+    // a native password field. Refocusing TSF for this flag alone changes the
+    // virtual keyboard layout on older versions of Windows.
+    old_flags &= ~ui::TEXT_INPUT_FLAG_HAS_BEEN_CUSTOM_PASSWORD;
+    new_flags &= ~ui::TEXT_INPUT_FLAG_HAS_BEEN_CUSTOM_PASSWORD;
+  }
+#endif
+  return old_flags != new_flags;
+}
+#endif  // defined(USE_AURA)
+
 bool ShouldUpdateTextInputState(const ui::mojom::TextInputState& old_state,
                                 const ui::mojom::TextInputState& new_state) {
 #if defined(USE_AURA)
   return old_state.node_id != new_state.node_id ||
          old_state.type != new_state.type || old_state.mode != new_state.mode ||
-         old_state.flags != new_state.flags ||
+         ShouldUpdateForFlagChanges(old_state.flags, new_state.flags) ||
          old_state.can_compose_inline != new_state.can_compose_inline;
 #elif BUILDFLAG(IS_APPLE)
   return old_state.type != new_state.type ||
@@ -141,7 +161,9 @@ std::optional<ui::GrammarFragment> TextInputManager::GetGrammarFragment(
 
 const TextInputManager::SelectionRegion* TextInputManager::GetSelectionRegion(
     RenderWidgetHostViewBase* view) const {
-  CHECK(!view || IsRegistered(view), base::NotFatalUntil::M153);
+  // TODO(crbug.com/552952740): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(!view || IsRegistered(view));
   if (!view)
     view = active_view_;
   return view ? &selection_region_map_.at(view) : nullptr;
@@ -247,37 +269,54 @@ void TextInputManager::UpdateTextInputState(
                ? text_input_state.edit_context_control_bounds->ToString()
                : ""));
   text_input_state_map_[view] = text_input_state.Clone();
+  const gfx::Rect viewport_rect = GetRootOrFallbackViewportRect(view);
   for (const auto& ime_text_span_info :
        text_input_state_map_[view]->ime_text_spans_info) {
-    const gfx::Rect& bounds = ime_text_span_info->bounds;
-    ime_text_span_info->bounds = gfx::Rect(
-        view->TransformPointToRootCoordSpace(bounds.origin()), bounds.size());
+    if (!ime_text_span_info->bounds.IsEmpty()) {
+      ime_text_span_info->bounds = TransformAndClampBounds(
+          view, ime_text_span_info->bounds, viewport_rect);
+    }
   }
 
+  // Observers can run nested message loops (e.g. a third-party IME pumping
+  // messages inside InputMethod::OnTextInputTypeChanged()). Those can destroy
+  // the WebContents, and with it |this|, or unregister |view|. Re-validate
+  // both after every notification below before touching any state.
+  base::WeakPtr<TextInputManager> weak_this = weak_ptr_factory_.GetWeakPtr();
+  base::WeakPtr<RenderWidgetHostViewBase> weak_view = view->GetWeakPtr();
+
   // If |view| is different from |active_view| and its |TextInputState.type| is
-  // not NONE, |active_view_| should change to |view|.
+  // not NONE, |active_view_| should change to |view| only if |view| has focus.
   if (text_input_state.type != ui::TEXT_INPUT_TYPE_NONE &&
-      active_view_ != view) {
+      active_view_ != view && IsViewFocused(view)) {
     if (active_view_) {
       // Ideally, we should always receive an IPC from |active_view_|'s
       // RenderWidget to reset its |TextInputState.type| to NONE, before any
       // other RenderWidget updates its TextInputState. But there is no
-      // guarantee in the order of IPCs from different RenderWidgets and another
-      // RenderWidget's IPC might arrive sooner and we reach here. To make the
-      // IME behavior identical to the non-OOPIF case, we have to manually reset
-      // the state for |active_view_|.
+      // guarantee in the order of IPCs from different RenderWidgets and
+      // another RenderWidget's IPC might arrive sooner and we reach here. To
+      // make the IME behavior identical to the non-OOPIF case, we have to
+      // manually reset the state for |active_view_|.
       text_input_state_map_[active_view_]->type = ui::TEXT_INPUT_TYPE_NONE;
       RenderWidgetHostViewBase* active_view = active_view_;
       active_view_ = nullptr;
       NotifyObserversAboutInputStateUpdate(active_view, true);
+      // |view| may also have been unregistered without being destroyed (e.g.
+      // moved to another TextInputManager); it must not become |active_view_|.
+      if (!weak_this || !weak_view || !IsRegistered(view)) {
+        return;
+      }
     }
     active_view_ = view;
   }
 
-  // If the state for |active_view_| is none, then we no longer have an
-  // |active_view_|.
-  if (active_view_ == view && text_input_state.type == ui::TEXT_INPUT_TYPE_NONE)
+  // If the state for |active_view_| is none, or if |active_view_| is no longer
+  // focused, then we no longer have an |active_view_|.
+  if (active_view_ == view &&
+      (text_input_state.type == ui::TEXT_INPUT_TYPE_NONE ||
+       !IsViewFocused(view))) {
     active_view_ = nullptr;
+  }
 
   NotifyObserversAboutInputStateUpdate(view, changed);
 }
@@ -487,6 +526,49 @@ void TextInputManager::Unregister(RenderWidgetHostViewBase* view) {
 
 bool TextInputManager::IsRegistered(RenderWidgetHostViewBase* view) const {
   return text_input_state_map_.count(view) == 1;
+}
+
+bool TextInputManager::IsViewFocused(RenderWidgetHostViewBase* view) const {
+  if (!view || !view->host()) {
+    return false;
+  }
+  if (view->GetWidgetType() == WidgetType::kPopup) {
+    // Popups themselves do not hold frame focus directly. Instead, delegate the
+    // focus check to the frame that created the popup.
+    if (auto creator_id = view->host()->GetPopupCreatorFrameId()) {
+      RenderFrameHostImpl* creator_rfh =
+          RenderFrameHostImpl::FromID(*creator_id);
+      if (!creator_rfh) {
+        return false;
+      }
+      // When site isolation is disabled (such as for subframes on Android),
+      // child frames share the root RenderWidgetHostView with the main frame.
+      // Checking only whether the creator's view is focused would incorrectly
+      // return true even if the creator frame is not focused. Verify that the
+      // creator frame itself is the currently focused frame in the frame tree.
+      FrameTreeNode* focused_frame =
+          creator_rfh->frame_tree_node()->frame_tree().GetFocusedFrame();
+      RenderFrameHostImpl* focused_rfh =
+          focused_frame ? focused_frame->current_frame_host()
+                        : creator_rfh->GetMainFrame();
+      if (creator_rfh != focused_rfh) {
+        return false;
+      }
+      RenderWidgetHostViewBase* creator_view =
+          static_cast<RenderWidgetHostViewBase*>(creator_rfh->GetView());
+      return IsViewFocused(creator_view);
+    }
+    return false;
+  }
+  RenderWidgetHostViewBase* root_view = view->GetRootView();
+  if (!root_view) {
+    return false;
+  }
+  RenderWidgetHostImpl* focused_widget = root_view->GetFocusedWidget();
+  if (!focused_widget) {
+    return false;
+  }
+  return view->GetRenderWidgetHost() == focused_widget;
 }
 
 void TextInputManager::AddObserver(Observer* observer) {

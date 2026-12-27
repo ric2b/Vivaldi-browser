@@ -13,6 +13,7 @@
 #include "platform/api/time.h"
 #include "platform/impl/socket_handle_waiter.h"
 #include "util/osp_logging.h"
+#include "util/raw_ptr.h"
 #include "util/thread_annotations.h"
 
 namespace openscreen {
@@ -88,7 +89,7 @@ class TlsDataRouterPosix : public SocketHandleWaiter::Subscriber {
   bool disable_locking_for_testing_ = false;
 
  private:
-  SocketHandleWaiter* waiter_;
+  raw_ptr<SocketHandleWaiter> waiter_;
 
   // Mutex guarding connections_ vector.
   mutable std::mutex connections_mutex_;
@@ -101,11 +102,12 @@ class TlsDataRouterPosix : public SocketHandleWaiter::Subscriber {
 
   // Mapping from all sockets to the observer that should be called when the
   // socket recognizes an incoming connection.
-  std::unordered_map<StreamSocketPosix*, SocketObserver*>
+  std::unordered_map<raw_ptr<StreamSocketPosix>, raw_ptr<SocketObserver>>
       accept_socket_mappings_ OSP_GUARDED_BY(accept_socket_mutex_);
 
   // Set of all TlsConnectionPosix objects currently registered.
-  std::vector<TlsConnectionPosix*> connections_ OSP_GUARDED_BY(connections_mutex_);
+  std::vector<raw_ptr<TlsConnectionPosix>> connections_
+      OSP_GUARDED_BY(connections_mutex_);
 
   // StreamSockets currently owned by this object, being watched for
   std::vector<std::unique_ptr<StreamSocketPosix>> accept_stream_sockets_;

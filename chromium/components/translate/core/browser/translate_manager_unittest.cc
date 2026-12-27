@@ -7,11 +7,14 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/i18n/language_tag.h"
 #include "base/json/json_reader.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/metrics_hashes.h"
 #include "base/run_loop.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "build/build_config.h"
@@ -35,12 +38,16 @@
 #include "components/translate/core/browser/translate_prefs.h"
 #include "components/translate/core/browser/translate_step.h"
 #include "components/translate/core/browser/translate_url_fetcher.h"
+#include "components/translate/core/common/translate_constants.h"
+#include "components/translate/core/common/translate_features.h"
 #include "components/translate/core/common/translate_switches.h"
 #include "components/translate/core/common/translate_util.h"
 #include "components/variations/scoped_variations_ids_provider.h"
 #include "components/variations/variations_associated_data.h"
 #include "net/base/mock_network_change_notifier.h"
 #include "net/base/network_change_notifier.h"
+#include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
+#include "services/network/test/test_url_loader_factory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/metrics_proto/translate_event.pb.h"
@@ -52,6 +59,9 @@ using testing::SetArgPointee;
 
 namespace translate {
 namespace {
+
+using ::base::i18n::GetKnownLanguageTag;
+using ::base::i18n::LanguageTag;
 
 const char kMenuTranslationIsAvailableName[] =
     "Translate.MenuTranslation.IsAvailable";
@@ -361,7 +371,8 @@ TEST_F(TranslateManagerTest, GetTargetLanguageFromModel) {
 
   // Try with no supported languages and unsupported app locale, but accept
   // languages.
-  translate_prefs_.AddToLanguageList("de", /*force_blocked=*/false);
+  translate_prefs_.AddToLanguageList(base::i18n::GetKnownLanguageTag("de"),
+                                     /*force_blocked=*/false);
   // Should default to accept language.
   EXPECT_EQ("de", TranslateManager::GetTargetLanguage(&translate_prefs_,
                                                       &mock_language_model_));
@@ -617,9 +628,9 @@ TEST_F(TranslateManagerTest, LanguageAddedToAcceptLanguagesAfterTranslation) {
       .Times(1);
 
   // Accept languages shouldn't contain "hi" before translating to that language
-  std::vector<std::string> languages;
-  mock_translate_client_.GetTranslatePrefs()->GetLanguageList(&languages);
-  EXPECT_FALSE(std::ranges::contains(languages, "hi"));
+  EXPECT_FALSE(std::ranges::contains(
+      mock_translate_client_.GetTranslatePrefs()->GetLanguageList(),
+      base::i18n::GetKnownLanguageTag("hi")));
 
   prefs_.SetBoolean(prefs::kOfferTranslateEnabled, true);
   translate_manager_->GetLanguageState()->LanguageDetermined("zu", true);
@@ -630,8 +641,9 @@ TEST_F(TranslateManagerTest, LanguageAddedToAcceptLanguagesAfterTranslation) {
 
   // Accept languages should now contain "hi" because the user chose to
   // translate to it once.
-  mock_translate_client_.GetTranslatePrefs()->GetLanguageList(&languages);
-  EXPECT_TRUE(std::ranges::contains(languages, "hi"));
+  EXPECT_TRUE(std::ranges::contains(
+      mock_translate_client_.GetTranslatePrefs()->GetLanguageList(),
+      base::i18n::GetKnownLanguageTag("hi")));
 }
 
 TEST_F(TranslateManagerTest,
@@ -659,26 +671,29 @@ TEST_F(TranslateManagerTest,
       .Times(1);
 
   // Add a regional variant locale to the list of accepted languages.
-  mock_translate_client_.GetTranslatePrefs()->AddToLanguageList("en-US", false);
+  mock_translate_client_.GetTranslatePrefs()->AddToLanguageList(
+      base::i18n::GetKnownLanguageTag("en-US"), false);
 
   // Accept languages shouldn't contain "en" before translating to that language
-  std::vector<std::string> languages;
-  mock_translate_client_.GetTranslatePrefs()->GetLanguageList(&languages);
-  EXPECT_FALSE(std::ranges::contains(languages, "en"));
+  EXPECT_FALSE(std::ranges::contains(
+      mock_translate_client_.GetTranslatePrefs()->GetLanguageList(),
+      base::i18n::GetKnownLanguageTag("en")));
 
   prefs_.SetBoolean(prefs::kOfferTranslateEnabled, true);
   translate_manager_->GetLanguageState()->LanguageDetermined("en", true);
   network_notifier_.SimulateOnline();
   translate_manager_->InitiateTranslation("fr");
 
-  EXPECT_FALSE(std::ranges::contains(languages, "en"));
+  EXPECT_FALSE(std::ranges::contains(
+      mock_translate_client_.GetTranslatePrefs()->GetLanguageList(),
+      base::i18n::GetKnownLanguageTag("en")));
   translate_manager_->TranslatePage("fr", "en", false);
 
   // Accept languages should not contain "en" because it is redundant
   // with "en-US" already being present.
-  languages.clear();
-  mock_translate_client_.GetTranslatePrefs()->GetLanguageList(&languages);
-  EXPECT_FALSE(std::ranges::contains(languages, "en"));
+  EXPECT_FALSE(std::ranges::contains(
+      mock_translate_client_.GetTranslatePrefs()->GetLanguageList(),
+      base::i18n::GetKnownLanguageTag("en")));
 }
 
 TEST_F(TranslateManagerTest, DontTranslateOffline) {
@@ -1021,7 +1036,7 @@ TEST_F(TranslateManagerTest, PredefinedTargetLanguage) {
 
   network_notifier_.SimulateOnline();
 
-  translate_manager_->SetPredefinedTargetLanguage("ru");
+  translate_manager_->SetPredefinedTargetLanguage(GetKnownLanguageTag("ru"));
   EXPECT_EQ(
       "ru",
       translate_manager_->GetLanguageState()->GetPredefinedTargetLanguage());
@@ -1054,6 +1069,37 @@ TEST_F(TranslateManagerTest, CanManuallyTranslate_ImagePage) {
   EXPECT_FALSE(translate_manager_->CanManuallyTranslate(true));
 }
 
+TEST_F(TranslateManagerTest, CanManuallyTranslate_PdfTranslatabilityStatus) {
+  TranslateManager::SetIgnoreMissingKeyForTesting(true);
+  translate_manager_ = std::make_unique<TranslateManager>(
+      &mock_translate_client_, &mock_translate_ranker_, &mock_language_model_);
+
+  network_notifier_.SimulateOnline();
+  ON_CALL(mock_translate_client_, IsTranslatableURL(GURL()))
+      .WillByDefault(Return(true));
+
+  translate_manager_->GetLanguageState()->LanguageDetermined("de", true);
+  driver_.SetPageMimeType(kPdfMimeType);
+
+  // Untranslatable PDF should disable manual translation.
+  translate_manager_->GetLanguageState()->set_pdf_translatability_status(
+      LanguageState::PdfTranslatabilityStatus::kUntranslatable);
+  EXPECT_FALSE(translate_manager_->CanManuallyTranslate());
+  EXPECT_FALSE(translate_manager_->CanManuallyTranslate(true));
+
+  // Translatable PDF should allow manual translation.
+  translate_manager_->GetLanguageState()->set_pdf_translatability_status(
+      LanguageState::PdfTranslatabilityStatus::kTranslatable);
+  EXPECT_TRUE(translate_manager_->CanManuallyTranslate());
+  EXPECT_TRUE(translate_manager_->CanManuallyTranslate(true));
+
+  // NotChecked PDF should allow manual translation.
+  translate_manager_->GetLanguageState()->set_pdf_translatability_status(
+      LanguageState::PdfTranslatabilityStatus::kNotChecked);
+  EXPECT_TRUE(translate_manager_->CanManuallyTranslate());
+  EXPECT_TRUE(translate_manager_->CanManuallyTranslate(true));
+}
+
 TEST_F(TranslateManagerTest,
        PredefinedTargetLanguage_UserSpecifiedAutoTranslation) {
   PrepareTranslateManager();
@@ -1070,7 +1116,8 @@ TEST_F(TranslateManagerTest,
   translate_prefs_.AddLanguagePairToAlwaysTranslateList("fr", "de");
   network_notifier_.SimulateOnline();
 
-  translate_manager_->SetPredefinedTargetLanguage("ru", true);
+  translate_manager_->SetPredefinedTargetLanguage(GetKnownLanguageTag("ru"),
+                                                  true);
   EXPECT_EQ(
       "ru",
       translate_manager_->GetLanguageState()->GetPredefinedTargetLanguage());
@@ -1103,7 +1150,7 @@ TEST_F(TranslateManagerTest, PredefinedTargetLanguage_BlockedLanguage) {
   ASSERT_FALSE(translate_prefs_.CanTranslateLanguage("de"));
   network_notifier_.SimulateOnline();
 
-  translate_manager_->SetPredefinedTargetLanguage("ru");
+  translate_manager_->SetPredefinedTargetLanguage(GetKnownLanguageTag("ru"));
   EXPECT_EQ(
       "ru",
       translate_manager_->GetLanguageState()->GetPredefinedTargetLanguage());
@@ -1130,12 +1177,13 @@ TEST_F(TranslateManagerTest, PredefinedTargetLanguage_OverrideBlockedLanguage) {
   network_notifier_.SimulateOnline();
 
   translate_manager_->SetPredefinedTargetLanguage(
-      "ru", /*should_auto_translate=*/true);
+      GetKnownLanguageTag("ru"), /*should_auto_translate=*/true);
   EXPECT_EQ(
       "ru",
       translate_manager_->GetLanguageState()->GetPredefinedTargetLanguage());
   EXPECT_TRUE(translate_manager_->GetLanguageState()
-                  ->should_auto_translate_to_predefined_target_language());
+                  ->should_auto_translate_to_predefined_target_language()
+                  .has_value());
 
   translate_manager_->GetLanguageState()->LanguageDetermined("de", true);
 
@@ -1179,7 +1227,7 @@ TEST_F(TranslateManagerTest, PredefinedTargetLanguage_BlockedSite) {
 
   network_notifier_.SimulateOnline();
 
-  translate_manager_->SetPredefinedTargetLanguage("ru");
+  translate_manager_->SetPredefinedTargetLanguage(GetKnownLanguageTag("ru"));
   EXPECT_EQ(
       "ru",
       translate_manager_->GetLanguageState()->GetPredefinedTargetLanguage());
@@ -1205,12 +1253,13 @@ TEST_F(TranslateManagerTest, PredefinedTargetLanguage_AutoTranslate) {
   network_notifier_.SimulateOnline();
 
   translate_manager_->SetPredefinedTargetLanguage(
-      "ru", /*should_auto_translate=*/true);
+      GetKnownLanguageTag("ru"), /*should_auto_translate=*/true);
   EXPECT_EQ(
       "ru",
       translate_manager_->GetLanguageState()->GetPredefinedTargetLanguage());
   EXPECT_TRUE(translate_manager_->GetLanguageState()
-                  ->should_auto_translate_to_predefined_target_language());
+                  ->should_auto_translate_to_predefined_target_language()
+                  .has_value());
 
   translate_manager_->GetLanguageState()->LanguageDetermined("en", true);
 
@@ -1682,6 +1731,138 @@ TEST_F(TranslateManagerTest, SupportAutoTranslate) {
 
   // Trigger the auto translate functionality.
   translate_manager_->InitiateTranslation("fr");
+}
+
+TEST_F(TranslateManagerTest, DoTranslatePagePDF) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(translate::kEnableTranslatePdf);
+
+  PrepareTranslateManager();
+  driver_.SetPageMimeType(kPdfMimeType);
+
+  // Setup TestURLLoaderFactory to intercept script request and return success.
+  network::TestURLLoaderFactory test_url_loader_factory;
+  scoped_refptr<network::SharedURLLoaderFactory> test_shared_loader_factory =
+      base::MakeRefCounted<network::WeakWrapperSharedURLLoaderFactory>(
+          &test_url_loader_factory);
+  TranslateDownloadManager::GetInstance()->set_url_loader_factory(
+      test_shared_loader_factory);
+
+  test_url_loader_factory.SetInterceptor(
+      base::BindLambdaForTesting([&](const network::ResourceRequest& request) {
+        test_url_loader_factory.AddResponse(request.url.spec(),
+                                            "dummy_script_content");
+      }));
+
+  ON_CALL(mock_translate_client_, IsTranslatableURL(_))
+      .WillByDefault(::testing::Return(true));
+  ON_CALL(mock_translate_client_, ShowTranslateUI(_, _, _, _, _))
+      .WillByDefault(::testing::Return(true));
+  language::AcceptLanguagesService accept_languages(&prefs_,
+                                                    accept_languages_prefs);
+  ON_CALL(mock_translate_client_, GetAcceptLanguagesService())
+      .WillByDefault(::testing::Return(&accept_languages));
+
+  // Expect that TriggerPdfTranslation is called on the mock client.
+  EXPECT_CALL(mock_translate_client_, TriggerPdfTranslation()).Times(1);
+
+  // Calling TranslatePage should trigger the script request.
+  translate_manager_->GetLanguageState()->LanguageDetermined("fr", true);
+  translate_manager_->TranslatePage("fr", "en", false);
+
+  // Run loop to let URL loader finish fetching the script.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return translate_manager_->GetLanguageState()
+        ->pending_source_language()
+        .has_value();
+  }));
+
+  // Verify that the requested languages are cached as pending on LanguageState.
+  std::optional<LanguageTag> expected_source = GetKnownLanguageTag("fr");
+  std::optional<LanguageTag> expected_target = GetKnownLanguageTag("en");
+  EXPECT_EQ(translate_manager_->GetLanguageState()->pending_source_language(),
+            expected_source);
+  EXPECT_EQ(translate_manager_->GetLanguageState()->pending_target_language(),
+            expected_target);
+}
+
+TEST_F(TranslateManagerTest, RevertTranslationTriggersRevertPdfTranslation) {
+  PrepareTranslateManager();
+
+  ON_CALL(mock_translate_client_, IsTranslatableURL(_))
+      .WillByDefault(::testing::Return(true));
+  ON_CALL(mock_translate_client_, ShowTranslateUI(_, _, _, _, _))
+      .WillByDefault(::testing::Return(true));
+
+  translate_manager_->GetLanguageState()->LanguageDetermined("fr", true);
+  translate_manager_->GetLanguageState()->SetCurrentLanguage("en");
+
+  EXPECT_CALL(mock_translate_client_, RevertPdfTranslation()).Times(1);
+
+  translate_manager_->RevertTranslation();
+}
+
+TEST_F(TranslateManagerTest, DisableTranslateTriggerFlag) {
+  PrepareTranslateManager();
+  manager_->set_application_locale("en");
+
+  ON_CALL(mock_translate_client_, IsTranslatableURL(GURL()))
+      .WillByDefault(Return(true));
+  language::AcceptLanguagesService accept_languages(&prefs_,
+                                                    accept_languages_prefs);
+  ON_CALL(mock_translate_client_, GetAcceptLanguagesService())
+      .WillByDefault(Return(&accept_languages));
+
+  // Enable command line flag.
+  base::CommandLine::ForCurrentProcess()->AppendSwitch(
+      switches::kDisableTranslateTrigger);
+
+  mock_translate_metrics_logger_ =
+      std::make_unique<MockTranslateMetricsLogger>();
+  translate_manager_->RegisterTranslateMetricsLogger(
+      mock_translate_metrics_logger_->GetWeakPtr());
+
+  network_notifier_.SimulateOnline();
+  // Simulate a French page.
+  translate_manager_->GetLanguageState()->LanguageDetermined("fr", true);
+
+  // Expect 0 calls to show the UI and the metrics logger due to early exit.
+  EXPECT_CALL(mock_translate_client_, ShowTranslateUI(_, _, _, _, _)).Times(0);
+  EXPECT_CALL(*mock_translate_metrics_logger_, LogTriggerDecision(_)).Times(0);
+
+  translate_manager_->InitiateTranslation("fr");
+
+  // Disable command line flag for subsequent tests.
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+      switches::kDisableTranslateTrigger);
+}
+
+TEST_F(TranslateManagerTest, DisableTranslateTriggerFlag_ManualTranslation) {
+  PrepareTranslateManager();
+  manager_->set_application_locale("en");
+
+  ON_CALL(mock_translate_client_, IsTranslatableURL(GURL()))
+      .WillByDefault(Return(true));
+  language::AcceptLanguagesService accept_languages(&prefs_,
+                                                    accept_languages_prefs);
+  ON_CALL(mock_translate_client_, GetAcceptLanguagesService())
+      .WillByDefault(Return(&accept_languages));
+
+  // Enable command line flag.
+  base::CommandLine::ForCurrentProcess()->AppendSwitch(
+      switches::kDisableTranslateTrigger);
+
+  prefs_.SetBoolean(prefs::kOfferTranslateEnabled, true);
+  network_notifier_.SimulateOnline();
+  // Simulate a French page.
+  translate_manager_->GetLanguageState()->LanguageDetermined("fr", true);
+
+  // Manual translation should be possible with flag enabled.
+  EXPECT_TRUE(translate_manager_->CanManuallyTranslate());
+
+  // Disable command line flag for subsequent tests.
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+      switches::kDisableTranslateTrigger);
 }
 
 }  // namespace testing

@@ -11,7 +11,6 @@ import android.app.Activity;
 import org.chromium.base.supplier.NullableObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.offlinepages.OfflinePageUtils;
 import org.chromium.chrome.browser.price_tracking.PriceDropNotificationManager;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
@@ -24,11 +23,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 // Vivaldi
-import org.chromium.chrome.browser.app.ChromeActivity;
-import org.vivaldi.browser.speeddial.SpeedDialUtils;
+import org.vivaldi.browser.bookmarks.VivaldiBookmarksHost;
 
 /**
  * Helper class for managing the UI flow for bookmarking the active tab and kicking off the backend.
@@ -44,6 +43,7 @@ public class TabBookmarker {
     private final BookmarkManagerOpener mBookmarkManagerOpener;
     private final Supplier<PriceDropNotificationManager> mPriceDropNotificationManagerSupplier;
     private final Supplier<Boolean> mBookmarkBarVisibilitySupplier;
+    private final BiConsumer<BookmarkId, Tab> mSaveBookmarkOfflineCallback;
 
     /**
      * Constructor.
@@ -56,6 +56,8 @@ public class TabBookmarker {
      * @param bookmarkManagerOpener Helper to open bookmark activities.
      * @param priceDropNotificationManagerSupplier Supplies the {@link PriceDropNotificationManager}
      *     which manages price drop notifications.
+     * @param bookmarkBarVisibilitySupplier Supplies the visibility of the bookmarks bar.
+     * @param saveBookmarkOfflineCallback Callback to save a newly added bookmark offline.
      */
     public TabBookmarker(
             Activity activity,
@@ -64,7 +66,8 @@ public class TabBookmarker {
             Supplier<SnackbarManager> snackbarManagerSupplier,
             BookmarkManagerOpener bookmarkManagerOpener,
             Supplier<PriceDropNotificationManager> priceDropNotificationManagerSupplier,
-            Supplier<Boolean> bookmarkBarVisibilitySupplier) {
+            Supplier<Boolean> bookmarkBarVisibilitySupplier,
+            BiConsumer<BookmarkId, Tab> saveBookmarkOfflineCallback) {
         mActivity = activity;
         mBookmarkModelSupplier = bookmarkModelSupplier;
         mBottomSheetControllerSupplier = bottomSheetControllerSupplier;
@@ -72,6 +75,7 @@ public class TabBookmarker {
         mBookmarkManagerOpener = bookmarkManagerOpener;
         mPriceDropNotificationManagerSupplier = priceDropNotificationManagerSupplier;
         mBookmarkBarVisibilitySupplier = bookmarkBarVisibilitySupplier;
+        mSaveBookmarkOfflineCallback = saveBookmarkOfflineCallback;
     }
 
     /**
@@ -214,15 +218,15 @@ public class TabBookmarker {
                         // Add offline page for a new bookmark.
                         if (newBookmarkId != null
                                 && !Objects.equals(newBookmarkId, currentBookmarkId)) {
-                            OfflinePageUtils.saveBookmarkOffline(
+                            mSaveBookmarkOfflineCallback.accept(
                                     newBookmarkId, tabsToBookmark.get(i));
                         }
                         // Vivaldi
-                        if (SpeedDialUtils.thumbnailsEnabled() && newBookmarkId != null
+                        if (VivaldiBookmarksHost.get().thumbnailsEnabled() && newBookmarkId != null
                                 && bookmarkModel.isInsideSpeedDialFolder(newBookmarkId)) {
-                            ChromeActivity activity = (ChromeActivity) mActivity;
-                            activity.captureThumbnailForSpeedDial(tabsToBookmark.get(i),
-                                    bookmarkModel, bookmarkModel.getBookmarkById(newBookmarkId));
+                            VivaldiBookmarksHost.get().captureThumbnailForSpeedDial(
+                                    mActivity, tabsToBookmark.get(i), bookmarkModel,
+                                    bookmarkModel.getBookmarkById(newBookmarkId));
                         }
                         // End vivaldi
                     }

@@ -15,6 +15,13 @@ if (!defined(partition_alloc_remove_configs)) {
   partition_alloc_remove_configs = []
 }
 
+_can_unwind_with_frame_pointers =
+    defined(can_unwind_with_frame_pointers) && can_unwind_with_frame_pointers
+_dcheck_is_configurable =
+    defined(dcheck_is_configurable) && dcheck_is_configurable
+_enable_expensive_dchecks =
+    defined(enable_expensive_dchecks) && enable_expensive_dchecks
+
 record_alloc_info = false
 
 # GWP-ASan is tied to BRP's enablement.
@@ -151,11 +158,11 @@ pa_buildflag_header("buildflags") {
     "USER_SPACE_ZERO_SEGMENT_SIZE_MB=$user_space_zero_segment_size_mb",
     "BACKUP_REF_PTR_EXTRA_OOB_CHECKS=$backup_ref_ptr_extra_oob_checks",
     "BACKUP_REF_PTR_POISON_OOB_PTR=$backup_ref_ptr_poison_oob_ptr",
-    "CAN_UNWIND_WITH_FRAME_POINTERS=$can_unwind_with_frame_pointers",
+    "CAN_UNWIND_WITH_FRAME_POINTERS=$_can_unwind_with_frame_pointers",
     "CHECKED_SPAN=$use_checked_span",
     "CHECKED_SPAN_HAS_METADATA_SUPPORT=$checked_span_has_metadata_support",
     "DCHECKS_ARE_ON=$partition_alloc_dchecks_are_on",
-    "DCHECK_IS_CONFIGURABLE=$dcheck_is_configurable",
+    "DCHECK_IS_CONFIGURABLE=$_dcheck_is_configurable",
     "ENABLE_AUTO_PARTITIONING=$enable_auto_partitioning",
     "ENABLE_BACKUP_REF_PTR_FEATURE_FLAG=$enable_backup_ref_ptr_feature_flag",
     "ENABLE_BACKUP_REF_PTR_INSTANCE_TRACER=$enable_backup_ref_ptr_instance_tracer",
@@ -175,7 +182,7 @@ pa_buildflag_header("buildflags") {
     "MOVE_METADATA_OUT_OF_GIGACAGE_FOR_64_BITS_POINTERS=$move_metadata_outside_gigacage",
     "ENABLE_MOVE_METADATA_OUT_OF_GIGACAGE_TRIAL=$enable_move_metadata_outside_gigacage_trial",
     "ENABLE_THREAD_ISOLATION=$enable_pkeys",
-    "EXPENSIVE_DCHECKS_ARE_ON=$enable_expensive_dchecks",
+    "EXPENSIVE_DCHECKS_ARE_ON=$_enable_expensive_dchecks",
     "FORCE_DISABLE_BACKUP_REF_PTR_FEATURE=$force_disable_backup_ref_ptr_feature",
     "FORCE_ENABLE_RAW_PTR_EXCLUSION=$force_enable_raw_ptr_exclusion",
     "FORWARD_THROUGH_MALLOC=$forward_through_malloc",
@@ -251,8 +258,7 @@ component("raw_ptr") {
       "pointers/raw_ptr_backup_ref_impl.h",
     ]
 
-    # Depends on FreeAfterBRPQuarantine() and
-    # InSlotMetadataPointerFromSlotStartAndSize(). Is it possible to make
+    # Depends on FreeAfterBRPQuarantine(). Is it possible to make
     # FreeAfterBRPQuarantine() PA_NOINLINE like FreeNoInline?
     deps += [ ":internal_headers" ]
   } else if (use_raw_ptr_hookable_impl) {
@@ -283,6 +289,7 @@ component("raw_ptr") {
   configs -= partition_alloc_remove_configs
   configs += partition_alloc_add_configs
   configs += [ ":dependants_extra_warnings" ]
+  check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
 }
 
 if (is_clang_or_gcc) {
@@ -415,6 +422,7 @@ if (is_clang_or_gcc) {
       "internal/partition_page_internal.h",
       "internal/partition_root_exports.h",
       "internal/partition_root_internal.h",
+      "internal/partition_root_internal_forward.h",
       "internal/partition_superpage_extent_entry_internal.h",
       "internal/reservation_offset_table_internal.h",
       "internal/thread_cache_internal.h",
@@ -454,6 +462,7 @@ if (is_clang_or_gcc) {
       "compressed_pointer.h",
       "dangling_raw_ptr_checks.cc",
       "dangling_raw_ptr_checks.h",
+      "debug_data_on_stack.h",
       "extent_in_bounds.h",
       "flags.h",
       "fnv1a_consteval.h",
@@ -466,6 +475,7 @@ if (is_clang_or_gcc) {
       "internal_allocator.cc",
       "internal_allocator.h",
       "internal_allocator_forward.h",
+      "linux_name_region.h",
       "memory_reclaimer.cc",
       "memory_reclaimer.h",
       "oom.cc",
@@ -487,6 +497,7 @@ if (is_clang_or_gcc) {
       "partition_alloc_forward.h",
       "partition_alloc_hooks.cc",
       "partition_alloc_hooks.h",
+      "partition_alloc_public_constants.h",
       "partition_bucket.cc",
       "partition_bucket.h",
       "partition_cookie.cc",
@@ -513,10 +524,12 @@ if (is_clang_or_gcc) {
       "reservation_offset_table.cc",
       "reservation_offset_table.h",
       "reverse_bytes.h",
+      "safety_checks.h",
       "scheduler_loop_quarantine.cc",
       "scheduler_loop_quarantine.h",
       "scheduler_loop_quarantine_support.cc",
       "scheduler_loop_quarantine_support.h",
+      "simple_algorithms.h",
       "slot_address_and_size.cc",
       "slot_address_and_size.h",
       "slot_start.cc",
@@ -661,7 +674,6 @@ if (is_clang_or_gcc) {
 
     sources = [
       "partition_alloc_base/atomic_ref_count.h",
-      "partition_alloc_base/augmentations/compiler_specific.h",
       "partition_alloc_base/bit_cast.h",
       "partition_alloc_base/bits.h",
       "partition_alloc_base/check.cc",
@@ -1060,10 +1072,7 @@ if (build_with_chromium) {
   source_set("unittests") {
     testonly = true
 
-    sources = [
-      "partition_alloc_base/test/gtest_util.h",
-      "use_death_tests.h",
-    ]
+    sources = []
     deps = []
     deps += [ ":internal_headers" ]
 
@@ -1194,10 +1203,7 @@ if (build_with_chromium) {
   source_set("death_unittests") {
     testonly = true
 
-    sources = [
-      "partition_alloc_base/test/gtest_util.h",
-      "use_death_tests.h",
-    ]
+    sources = []
     deps = []
     deps += [ ":internal_headers" ]
 
@@ -1239,6 +1245,24 @@ if (build_with_chromium) {
     # enable the diagnostic by removing this line.
     configs += [ "//build/config/compiler:no_exit_time_destructors" ]
   }
+
+  source_set("perftests") {
+    testonly = true
+    sources = [
+      "partition_alloc_perftest.cc",
+      "partition_lock_perftest.cc",
+    ]
+
+    deps = [
+      ":partition_alloc",
+      ":test_support",
+      "//testing/gtest",
+      "//testing/perf",
+    ]
+
+    configs -= partition_alloc_remove_configs
+    configs += partition_alloc_add_configs
+  }
 }
 
 source_set("test_support") {
@@ -1247,11 +1271,15 @@ source_set("test_support") {
   sources = [
     "extended_api.cc",
     "extended_api.h",
+    "partition_alloc_base/test/gtest_util.h",
     "partition_alloc_base/test/move_only_int.h",
     "partition_alloc_base/threading/platform_thread_for_testing.h",
+    "partition_alloc_base/timer/lap_timer.cc",
+    "partition_alloc_base/timer/lap_timer.h",
     "partition_alloc_for_testing.h",
     "pointers/raw_ptr_counting_impl_for_test.cc",
     "pointers/raw_ptr_counting_impl_for_test.h",
+    "use_death_tests.h",
   ]
   if (is_posix) {
     sources += [
@@ -1272,6 +1300,10 @@ source_set("test_support") {
     sources += [
       "partition_alloc_base/threading/platform_thread_apple_for_testing.mm",
     ]
+    frameworks = [
+      "CoreFoundation.framework",
+      "Foundation.framework",
+    ]
   }
   if (is_linux || is_chromeos) {
     sources += [
@@ -1285,9 +1317,11 @@ source_set("test_support") {
   }
   public_deps = [
     ":arm_bti_testfunctions",
+    ":build_config",
     ":buildflags",
     ":partition_alloc",
     ":raw_ptr",
+    "//testing/gtest",
   ]
 
   # "extended_api.cc" depends on thread_cache_internal.h.

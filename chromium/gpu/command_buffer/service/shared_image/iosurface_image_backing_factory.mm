@@ -22,7 +22,6 @@
 #include "gpu/command_buffer/service/shared_image/shared_image_representation.h"
 #include "gpu/command_buffer/service/skia_utils.h"
 #include "gpu/command_buffer/service/texture_manager.h"
-#include "gpu/config/gpu_finch_features.h"
 #include "ui/gfx/buffer_types.h"
 #include "ui/gfx/gpu_memory_buffer_handle.h"
 #include "ui/gfx/mac/io_surface.h"
@@ -136,6 +135,12 @@ bool IsPixelDataValid(viz::SharedImageFormat format,
   if (pixel_data.empty()) {
     return true;
   }
+
+  if (format.is_multi_plane()) {
+    LOG(ERROR) << "Initial data is not supported for multiplanar formats.";
+    return false;
+  }
+
   // If we have initial data to upload, ensure it is sized appropriately
 
   auto estimated_size = format.MaybeEstimatedSizeInBytes(size);
@@ -296,11 +301,6 @@ bool IOSurfaceImageBackingFactory::IsSupported(
     if (format != viz::SinglePlaneFormat::kR_F16) {
       return false;
     }
-  }
-
-  if (thread_safe &&
-      !base::FeatureList::IsEnabled(features::kIOSurfaceMultiThreading)) {
-    return false;
   }
 
   // Never used with shared memory GMBs.

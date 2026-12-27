@@ -9,7 +9,9 @@
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/trace_event/trace_event.h"
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
@@ -17,9 +19,14 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
+#include "chrome/browser/ui/omnibox/omnibox_next_features.h"
+#include "chrome/browser/ui/omnibox/omnibox_popup_view.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
+#include "chrome/browser/ui/views/omnibox/full_webui_omnibox_frame.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_context_menu.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_aim_presenter.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_presenter_base.h"
@@ -37,14 +44,79 @@
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/content_accelerators/accelerator_util.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/focus/focus_manager.h"
+#include "ui/views/focus/focus_search.h"
 #include "ui/views/layout/layout_provider.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget.h"
+
+namespace {
+
+// Finds the next or previous focusable view in `widget` outside of
+// `starting_view` by traversing up and out of its subtree using
+// `TraversalDirection::kUp`.
+views::View* GetNextFocusableViewPast(views::View* starting_view,
+                                      views::Widget* widget,
+                                      bool reverse) {
+  if (!starting_view || !widget || !widget->GetFocusTraversable()) {
+    return nullptr;
+  }
+
+  views::FocusTraversable* focus_traversable = nullptr;
+  views::View* focus_traversable_view = nullptr;
+  views::View* next_view =
+      widget->GetFocusTraversable()->GetFocusSearch()->FindNextFocusableView(
+          starting_view,
+          reverse ? views::FocusSearch::SearchDirection::kBackwards
+                  : views::FocusSearch::SearchDirection::kForwards,
+          views::FocusSearch::TraversalDirection::kUp,
+          views::FocusSearch::StartingViewPolicy::kSkipStartingView,
+          views::FocusSearch::AnchoredDialogPolicy::kCanGoIntoAnchoredDialog,
+          &focus_traversable, &focus_traversable_view);
+
+  views::FocusManager* focus_manager = widget->GetFocusManager();
+  if (focus_traversable && focus_traversable_view && focus_manager) {
+    next_view = focus_manager->GetNextFocusableView(
+        focus_traversable_view, nullptr, reverse, /*dont_loop=*/false);
+  }
+
+  if (!next_view && focus_manager) {
+    next_view = focus_manager->GetNextFocusableView(nullptr, nullptr, reverse,
+                                                    /*dont_loop=*/false);
+  }
+
+  return next_view;
+}
+
+// Transfers focus to `target_view` within `widget` using focus traversal.
+void TransferFocusToView(views::View* target_view,
+                         views::FocusManager* focus_manager,
+                         views::Widget* widget,
+                         bool reverse) {
+  views::ViewTracker tracker(target_view);
+  views::View* view = tracker.view();
+  if (!view || !focus_manager) {
+    return;
+  }
+  focus_manager->SetStoredFocusView(view);
+  view->AboutToRequestFocusFromTabTraversal(reverse);
+  focus_manager->SetFocusedViewWithReason(
+      view, views::FocusManager::FocusChangeReason::kFocusTraversal);
+  if (widget) {
+    widget->Activate();
+  }
+}
+
+}  // namespace
 
 OmniboxPopupWebUIBaseContent::OmniboxPopupWebUIBaseContent(
     OmniboxPopupPresenterBase* presenter,
@@ -66,7 +138,12 @@ OmniboxPopupWebUIBaseContent::~OmniboxPopupWebUIBaseContent() {
 
 void OmniboxPopupWebUIBaseContent::AddedToWidget() {
   views::WebView::AddedToWidget();
-  holder()->SetNativeViewCornerRadii(GetRoundedCornerRadii());
+  // In shadow mode this view spans the shadow margin as well, so rounding it
+  // would round the margin box and clip the shadow's outer corners. The page
+  // draws the popup's corners itself.
+  holder()->SetNativeViewCornerRadii(ShouldDrawShadowInWebUI()
+                                         ? gfx::RoundedCornersF()
+                                         : GetRoundedCornerRadii());
 }
 
 gfx::RoundedCornersF OmniboxPopupWebUIBaseContent::GetRoundedCornerRadii()
@@ -93,10 +170,20 @@ void OmniboxPopupWebUIBaseContent::OnLocationBarBoundsChanged() {
 
   int width =
       location_bar_width +
-      RoundedOmniboxResultsFrame::GetLocationBarAlignmentInsets().width();
+      (is_full_webui_omnibox()
+           ? FullWebUIOmniboxFrame::GetLocationBarAlignmentInsets().width()
+           : RoundedOmniboxResultsFrame::GetLocationBarAlignmentInsets()
+                 .width());
 
   if (popup_presenter_) {
     width = std::max(width, popup_presenter_->get_minimum_size().width());
+    if (popup_presenter_->ShouldDrawShadowInWebUI()) {
+      // The WebView spans the whole widget, shadow margin included, and the
+      // page reserves that margin in its own layout. The renderer viewport
+      // must match the WebView or the content would be laid out narrower than
+      // the widget.
+      width += RoundedOmniboxResultsFrame::GetShadowInsets().width();
+    }
   }
 
   // Update the auto-resize limits for WebUI so that the WebUI updates
@@ -140,6 +227,7 @@ void OmniboxPopupWebUIBaseContent::CloseUI() {
   if (!is_shown_) {
     return;
   }
+  TRACE_EVENT("omnibox", "OmniboxPopupWebUIBaseContent::CloseUI");
 
   is_shown_ = false;
 
@@ -160,6 +248,9 @@ void OmniboxPopupWebUIBaseContent::ShowUI() {
   // the content URL and create a new renderer.
   if (contents_wrapper_->web_contents() &&
       contents_wrapper_->web_contents()->IsCrashed()) {
+    TRACE_EVENT1("omnibox",
+                 "OmniboxPopupWebUIBaseContent::ShowUI:RecoverFromCrash",
+                 "prefix", GetMetricPrefix());
     base::UmaHistogramBoolean(
         base::StrCat({GetMetricPrefix(), ".CrashRecovery"}), true);
     LoadContent();
@@ -168,6 +259,33 @@ void OmniboxPopupWebUIBaseContent::ShowUI() {
         base::StrCat({GetMetricPrefix(), ".CrashRecovery"}), false);
   }
   SetWebContents(contents_wrapper_->web_contents());
+
+  // Pre-initialize the presenter's content height and preferred size from
+  // RenderWidgetHostView when Full WebUI is enabled.
+  //
+  // When switching between WebUI popups (e.g. `kFull` <-> `kAim`), the incoming
+  // WebContents was already loaded and rendered, with no subsequent DOM
+  // changes. Because Blink's auto-resize mechanism suppresses emitting a new
+  // `ResizeDueToAutoResize` IPC when the content dimensions have not changed,
+  // the presenter's `content_height_` and `views::WebView` preferred size
+  // would otherwise remain uninitialized (0). This would leave the popup
+  // widget collapsed or cause it to close until a new DOM change occurs.
+  //
+  // Pre-populating the height directly from `GetViewBounds()` immediately
+  // restores the cached height to `views::WebView` and the presenter on show.
+  if (is_full_webui_omnibox()) {
+    if (auto* web_contents = GetWrappedWebContents()) {
+      if (auto* rwhv = web_contents->GetRenderWidgetHostView()) {
+        gfx::Size view_size = rwhv->GetViewBounds().size();
+        if (view_size.height() > 1) {
+          SetPreferredSize(view_size);
+          if (popup_presenter_) {
+            popup_presenter_->OnContentHeightChanged(view_size.height());
+          }
+        }
+      }
+    }
+  }
 
 #if BUILDFLAG(IS_MAC)
   UpdateAutoFill();
@@ -207,11 +325,11 @@ void OmniboxPopupWebUIBaseContent::ResizeDueToAutoResize(
   is_window_resizing_ = false;
 
   if (popup_presenter_->ShouldDeferUntilVisualStateReady().has_value() ||
-      is_resizing) {
+      is_resizing || !popup_presenter_->ShouldDebounceResize()) {
     debounce_resize_timer_.Stop();
     popup_presenter_->OnContentHeightChanged(new_size.height());
   } else {
-    // Debounce the resize event by 2 frame's time (assuming 60 Hz) to avoid
+        // Debounce the resize event by 2 frame's time (assuming 60 Hz) to avoid
     // flickering issues when the renderer sends a transient initial size.
     // The issue is manifested as the popup being clipped at the top.
     // This happens when:
@@ -238,17 +356,86 @@ void OmniboxPopupWebUIBaseContent::ResizeDueToAutoResize(
 bool OmniboxPopupWebUIBaseContent::HandleKeyboardEvent(
     content::WebContents* source,
     const input::NativeWebKeyboardEvent& event) {
-  if (event.GetType() == input::NativeWebKeyboardEvent::Type::kRawKeyDown &&
-      event.windows_key_code == ui::VKEY_ESCAPE) {
-    if (popup_presenter_) {
+  if (event.windows_key_code == ui::VKEY_ESCAPE) {
+    if (event.GetType() == input::NativeWebKeyboardEvent::Type::kRawKeyDown &&
+        popup_presenter_) {
       popup_presenter_->NotifyEscapeKeyPressed();
     }
     if (EscClosesUI()) {
       return controller_->edit_model()->OnEscapeKeyPressed();
     }
+    if (is_full_webui_omnibox()) {
+      return true;
+    }
   }
+
+  // When the full WebUI Omnibox popup is enabled and focused, the popup widget
+  // is active while the parent browser frame is inactive. Forward unhandled
+  // keyboard events (excluding Escape, which is handled above and must not
+  // trigger `IDC_STOP`) directly to the parent `BrowserView` so browser-level
+  // accelerators (e.g., Ctrl+N, Ctrl+T, Ctrl+W) are executed.
+  if (is_full_webui_omnibox() && popup_presenter_ &&
+      (event.GetType() == input::NativeWebKeyboardEvent::Type::kRawKeyDown ||
+       event.GetType() == input::NativeWebKeyboardEvent::Type::kKeyDown)) {
+    views::Widget* location_bar_widget =
+        popup_presenter_->delegate().GetLocationBarWidget();
+    BrowserView* browser_view =
+        location_bar_widget ? BrowserView::GetBrowserViewForNativeWindow(
+                                  location_bar_widget->GetNativeWindow())
+                            : nullptr;
+    if (browser_view &&
+        browser_view->AcceleratorPressed(
+            ui::GetAcceleratorFromNativeWebKeyboardEvent(event))) {
+      return true;
+    }
+  }
+
   return unhandled_keyboard_event_handler_.HandleKeyboardEvent(
       event, GetFocusManager());
+}
+
+void OmniboxPopupWebUIBaseContent::AdvanceFocus(bool reverse) {
+  if (!popup_presenter_) {
+    return;
+  }
+
+  views::Widget* browser_widget =
+      popup_presenter_->delegate().GetLocationBarWidget();
+  if (!browser_widget) {
+    return;
+  }
+
+  views::FocusManager* browser_focus_manager =
+      browser_widget->GetFocusManager();
+  if (!browser_focus_manager) {
+    return;
+  }
+
+  views::View* location_bar_view =
+      popup_presenter_->delegate().GetLocationBarFocusRestoreView();
+  if (!location_bar_view) {
+    return;
+  }
+
+  views::View* next_view =
+      GetNextFocusableViewPast(location_bar_view, browser_widget, reverse);
+  if (next_view && next_view != location_bar_view &&
+      !location_bar_view->Contains(next_view)) {
+    TransferFocusToView(next_view, browser_focus_manager, browser_widget,
+                        reverse);
+  }
+
+  const bool user_input_in_progress =
+      controller_->edit_model()->user_input_in_progress();
+  const std::u16string& user_text = controller_->edit_model()->user_text();
+  if (!user_input_in_progress || user_text.empty()) {
+    controller_->edit_model()->Revert();
+    CloseUI();
+  }
+  controller_->edit_model()->OnKillFocus();
+  if (location_bar_ && location_bar_->GetOmniboxPopupView()) {
+    location_bar_->GetOmniboxPopupView()->OnBlur();
+  }
 }
 
 void OmniboxPopupWebUIBaseContent::RequestMediaAccessPermission(
@@ -267,12 +454,23 @@ void OmniboxPopupWebUIBaseContent::SetContentURL(std::string_view url) {
 }
 
 void OmniboxPopupWebUIBaseContent::LoadContent() {
+  TRACE_EVENT1("omnibox",
+               perfetto::DynamicString(base::StrCat(
+                   {"OmniboxPopupWebUIBaseContent::LoadContent:",
+                    GetMetricPrefix()})),
+               "url", content_url_.spec());
   DCHECK(!content_url_.is_empty());
   contents_wrapper_ = std::make_unique<WebUIContentsWrapperT<OmniboxPopupUI>>(
       content_url_, location_bar_->GetProfile(), IDS_TASK_MANAGER_OMNIBOX,
       EscClosesUI());
   contents_wrapper_->SetHost(weak_factory_.GetWeakPtr());
   SetWebContents(contents_wrapper_->web_contents());
+  if (popup_presenter_->ShouldEvictOnHide()) {
+    if (auto* rwhv =
+            contents_wrapper_->web_contents()->GetRenderWidgetHostView()) {
+      rwhv->SetEvictOnHide(true);
+    }
+  }
   // LocationBarView can be instantiated in windows that do not have a
   // Browser object (i.e Captive Portal). In that case, features depending on
   // the browser are not supported and should be skipped.
@@ -281,12 +479,18 @@ void OmniboxPopupWebUIBaseContent::LoadContent() {
                                      browser);
     tab_selection_listener_ =
         std::make_unique<OmniboxPopupTabSelectionListener>(
-            weak_factory_.GetWeakPtr(), browser->tab_strip_model());
+            weak_factory_.GetWeakPtr(), browser->GetTabStripModel());
   }
-  // Make the OmniboxController available to the OmniboxPopupUI.
+  // Make the OmniboxController and AdvanceFocus available to the
+  // OmniboxPopupUI.
   OmniboxPopupWebContentsHelper::CreateForWebContents(GetWebContents());
-  OmniboxPopupWebContentsHelper::FromWebContents(GetWebContents())
-      ->set_omnibox_controller(controller_);
+  if (auto* helper =
+          OmniboxPopupWebContentsHelper::FromWebContents(GetWebContents())) {
+    helper->set_omnibox_controller(controller_);
+    helper->set_advance_focus_callback(
+        base::BindRepeating(&OmniboxPopupWebUIBaseContent::AdvanceFocus,
+                            weak_factory_.GetWeakPtr()));
+  }
 
   // Set ViewType::kComponent so `ChromeSpeechRecognitionManagerDelegate`
   // allows speech recognition in `CheckRenderFrameType()`.
@@ -316,11 +520,40 @@ void OmniboxPopupWebUIBaseContent::UpdateAutoFill() {
 #endif
 
 void OmniboxPopupWebUIBaseContent::Detach() {
+  if (base::FeatureList::IsEnabled(
+          omnibox::kOmniboxWebUIDeferShowUntilVisualStateReady)) {
+    if (auto* web_contents = GetWebContents()) {
+      if (auto* rwh =
+              web_contents->GetPrimaryMainFrame()->GetRenderWidgetHost()) {
+        // Forward a mouse leave event to clear any hover states when the popup
+        // is detached so suggestions do not stay visually hovered on restore.
+        blink::WebMouseEvent mouse_event(
+            blink::WebInputEvent::Type::kMouseLeave,
+            blink::WebInputEvent::kNoModifiers, base::TimeTicks::Now());
+        rwh->ForwardMouseEvent(mouse_event);
+      }
+      // For popups that don't receive focus (ex: Classic WebUI Omnibox Popup),
+      // clear any focused element so stale focus states are not retained.
+      if (popup_presenter_ && !popup_presenter_->ShouldReceiveFocus()) {
+        web_contents->ClearFocusedElement();
+      }
+    }
+  }
   if (!popup_presenter_->ShouldDetachWebContentsOnHide()) {
     return;
   }
   if (popup_presenter_->IsShown()) {
     return;
+  }
+
+  // Avoid color mode flicking.
+  // When a widget destroy-on-hide flag is enabled the widget is destroyed on
+  // hide, then the Webcontents will fall back to use system's
+  // color mode, which can be different from the browser's color mode.
+  views::Widget* location_bar_widget =
+      popup_presenter_->delegate().GetLocationBarWidget();
+  if (GetWebContents() && location_bar_widget) {
+    GetWebContents()->SetColorProviderSource(location_bar_widget);
   }
 
   // This removes the content from being considered for rendering by the
@@ -340,7 +573,10 @@ content::WebContents* OmniboxPopupWebUIBaseContent::GetWrappedWebContents() {
 }
 
 void OmniboxPopupWebUIBaseContent::OnMenuClosed() {
-  std::move(context_menu_).reset();
+  if (context_menu_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
+        FROM_HERE, std::move(context_menu_));
+  }
   OnContextMenuClosed();
   // Synthesize a mouse leave event from the context menu to trigger
   // re-rendering of the web ui pop up state. This is to ensure entrypoint
@@ -361,6 +597,12 @@ void OmniboxPopupWebUIBaseContent::PrimaryMainFrameRenderProcessGone(
   if (browser_shutdown::HasShutdownStarted()) {
     return;
   }
+
+  TRACE_EVENT_INSTANT2(
+      "omnibox",
+      "OmniboxPopupWebUIBaseContent::PrimaryMainFrameRenderProcessGone",
+      TRACE_EVENT_SCOPE_GLOBAL, "status", static_cast<int>(status),
+      "was_shown", is_shown_);
 
   base::UmaHistogramEnumeration(
       base::StrCat({GetMetricPrefix(), ".RendererProcessGoneStatus"}), status,
@@ -434,6 +676,24 @@ void OmniboxPopupWebUIBaseContent::OnFileChooserClosed() {
   }
   // Release the deactivation blocker since the file chooser has been closed.
   file_chooser_deactivation_blocker_.reset();
+}
+
+bool OmniboxPopupWebUIBaseContent::ShouldApplyHeightWorkarounds() const {
+  return !popup_presenter_ || popup_presenter_->ShouldApplyHeightWorkarounds();
+}
+
+bool OmniboxPopupWebUIBaseContent::ShouldSizeWebViewToPreferredHeight() const {
+  return popup_presenter_ &&
+         popup_presenter_->ShouldSizeWebViewToPreferredHeight();
+}
+
+bool OmniboxPopupWebUIBaseContent::ShouldDrawShadowInWebUI() const {
+  return popup_presenter_ && popup_presenter_->ShouldDrawShadowInWebUI();
+}
+
+bool OmniboxPopupWebUIBaseContent::is_full_webui_omnibox() const {
+  return popup_presenter_ &&
+         popup_presenter_->delegate().is_full_webui_omnibox();
 }
 
 BEGIN_METADATA(OmniboxPopupWebUIBaseContent)

@@ -15,14 +15,14 @@ _ROOT_DIR = os.path.abspath(os.path.join(_THIS_DIR, "..", ".."))
 # Add the repo's root directory for clearer imports.
 sys.path.insert(0, _ROOT_DIR)
 
-import metadata.fields.known as known_fields
-import metadata.fields.field_types as field_types
-import metadata.validation_result as vr
-import metadata.fields.custom.cpe_prefix as cpe_prefix_util
-import metadata.fields.custom.mitigated
-import metadata.fields.custom.update_mechanism
-import metadata.fields.custom.license
-import metadata.fields.custom.license_allowlist
+import metadata.fields.known as known_fields  # noqa: E402
+import metadata.fields.field_types as field_types  # noqa: E402
+import metadata.validation_result as vr  # noqa: E402
+import metadata.fields.custom.cpe_prefix as cpe_prefix_util  # noqa: E402
+import metadata.fields.custom.mitigated  # noqa: E402
+import metadata.fields.custom.update_mechanism  # noqa: E402
+import metadata.fields.custom.license  # noqa: E402
+import metadata.fields.custom.license_allowlist  # noqa: E402
 
 
 class FieldValidationTest(unittest.TestCase):
@@ -162,6 +162,22 @@ class FieldValidationTest(unittest.TestCase):
             ],
         )
 
+    def test_revision_validation(self):
+        self._run_field_validation(
+            field=known_fields.REVISION,
+            valid_values=[
+                "DEPS",  # Sentinel.
+                "a" * 64,
+            ],
+            error_values=[
+                "a" * 6,
+                "g" * 40,  # Right length, but not hex.
+            ],
+            warning_values=[
+                "unknown",  # "unknown" is a soft failure, not a hard error.
+            ],
+        )
+
     def test_license_validation(self):
         self._run_field_validation(
             field=known_fields.LICENSE,
@@ -170,6 +186,7 @@ class FieldValidationTest(unittest.TestCase):
                 "Apache-2.0",
                 "BSD-2-Clause",
                 "BSD-2-Clause-FreeBSD",
+                "Info-ZIP",
                 "MIT",
                 "Refer to additional_readme_paths.json",
                 "LicenseRef-MIT",
@@ -396,6 +413,18 @@ class FieldValidationTest(unittest.TestCase):
             test_license, source_file_dir=os.path.join(_THIS_DIR, "data")
         )
         self.assertIsNone(res_with)
+
+    def test_license_validation_with_rla_invalid_proto(self):
+        test_license = "LicenseRef-GUST-Font-License"
+
+        field = metadata.fields.custom.license.LicenseField()
+        with self.assertRaisesRegex(ValueError, "textproto is invalid"):
+            field.validate(
+                test_license,
+                source_file_dir=os.path.join(
+                    _THIS_DIR, "data", "invalid_restrictive_license_approval"
+                ),
+            )
 
     def test_get_license_validation_status(self):
         get_status = metadata.fields.custom.license_allowlist.get_license_validation_status

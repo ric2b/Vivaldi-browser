@@ -36,7 +36,6 @@
 #include "chrome/browser/preloading/scoped_prewarm_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/task_manager/task_manager_browsertest_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
@@ -57,6 +56,7 @@
 #include "components/no_state_prefetch/browser/no_state_prefetch_manager.h"
 #include "components/prefs/pref_service.h"
 #include "components/privacy_sandbox/privacy_sandbox_features.h"
+#include "components/safe_browsing/buildflags.h"
 #include "components/safe_browsing/core/common/features.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #include "components/ukm/test_ukm_recorder.h"
@@ -66,7 +66,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
-#include "content/public/browser/session_storage_namespace.h"
+#include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -79,7 +79,6 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/browsing_data_remover_test_util.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/no_renderer_crashes_assertion.h"
 #include "content/public/test/preloading_test_util.h"
 #include "content/public/test/prerender_test_util.h"
@@ -99,6 +98,7 @@
 #include "third_party/blink/public/common/chrome_debug_urls.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/navigation/preloading_headers.h"
+#include "ui/base/window_open_disposition.h"
 
 namespace {
 
@@ -428,7 +428,8 @@ class NoStatePrefetchBrowserTest
   }
 
   // Clears the specified data using BrowsingDataRemover.
-  void ClearBrowsingData(Browser* browser, uint64_t remove_mask) {
+  void ClearBrowsingData(BrowserWindowInterface* browser,
+                         uint64_t remove_mask) {
     content::BrowsingDataRemover* remover =
         browser->GetProfile()->GetBrowsingDataRemover();
     content::BrowsingDataRemoverCompletionObserver observer(remover);
@@ -1545,6 +1546,7 @@ IN_PROC_BROWSER_TEST_F(NoStatePrefetchBrowserTest, Jpeg) {
 }
 
 // If the main resource is unsafe, the whole prefetch is cancelled.
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 IN_PROC_BROWSER_TEST_F(NoStatePrefetchBrowserTest,
                        PrerenderSafeBrowsingTopLevel) {
   GURL url = src_server()->GetURL(kPrefetchPage);
@@ -1572,6 +1574,7 @@ IN_PROC_BROWSER_TEST_F(NoStatePrefetchBrowserTest, ServerRedirect) {
                       CreateServerRedirect("/prerender/prerender_page.html")),
                   FINAL_STATUS_SAFE_BROWSING, 0);
 }
+#endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 
 // Checks that prefetching a page does not add it to browsing history.
 IN_PROC_BROWSER_TEST_F(NoStatePrefetchBrowserTest, HistoryUntouchedByPrefetch) {
@@ -1709,8 +1712,11 @@ void NoStatePrefetchBrowserTest::RunServiceWorkerInterceptTest(
 #endif
 IN_PROC_BROWSER_TEST_F(NoStatePrefetchBrowserTest,
                        MAYBE_ServiceWorkerIntercept) {
-  bool expect_two_hosts = base::FeatureList::IsEnabled(
+  bool expect_two_hosts = false;
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+  expect_two_hosts = base::FeatureList::IsEnabled(
       safe_browsing::kMigrateToBlockV8OptimizerOnUnfamiliarSites);
+#endif
   RunServiceWorkerInterceptTest(expect_two_hosts);
 }
 
@@ -1827,10 +1833,10 @@ IN_PROC_BROWSER_TEST_F(NoStatePrefetchBrowserTest,
       prerender->contents()->no_state_prefetch_contents();
   ASSERT_TRUE(prefetch_web_contents);
 
-  content::SessionStorageNamespace* launcher_namespace =
+  content::SessionStorageNamespaceHandle* launcher_namespace =
       GetSessionStorageNamespace();
   ASSERT_TRUE(launcher_namespace);
-  content::SessionStorageNamespace* prefetch_namespace =
+  content::SessionStorageNamespaceHandle* prefetch_namespace =
       prefetch_web_contents->GetController()
           .GetDefaultSessionStorageNamespace();
   ASSERT_TRUE(prefetch_namespace);
@@ -2032,89 +2038,6 @@ IN_PROC_BROWSER_TEST_F(NoStatePrefetchPrerenderBrowserTest,
   recorded = GetNoStatePrefetchManager()->HasRecentlyBeenNavigatedTo(
       ORIGIN_NONE, prerender_url);
   EXPECT_TRUE(recorded);
-}
-
-class NoStatePrefetchFencedFrameBrowserTest
-    : public NoStatePrefetchMPArchBrowserTest {
- public:
-  NoStatePrefetchFencedFrameBrowserTest() = default;
-  ~NoStatePrefetchFencedFrameBrowserTest() override = default;
-  NoStatePrefetchFencedFrameBrowserTest(
-      const NoStatePrefetchFencedFrameBrowserTest&) = delete;
-
-  NoStatePrefetchFencedFrameBrowserTest& operator=(
-      const NoStatePrefetchFencedFrameBrowserTest&) = delete;
-
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_helper_;
-  }
-
- private:
-  content::test::FencedFrameTestHelper fenced_frame_helper_;
-};
-
-IN_PROC_BROWSER_TEST_F(NoStatePrefetchFencedFrameBrowserTest,
-                       ShouldNotRecordNavigation) {
-  const GURL initial_url = embedded_test_server()->GetURL("/empty.html");
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), initial_url));
-  bool recorded = GetNoStatePrefetchManager()->HasRecentlyBeenNavigatedTo(
-      ORIGIN_NONE, initial_url);
-  EXPECT_TRUE(recorded);
-
-  // Create a FencedFrame and navigate the given URL.
-  const GURL fenced_frame_url =
-      embedded_test_server()->GetURL("/fenced_frames/title1.html");
-  content::RenderFrameHost* fenced_frame_host =
-      fenced_frame_test_helper().CreateFencedFrame(browser()
-                                                       ->tab_strip_model()
-                                                       ->GetActiveWebContents()
-                                                       ->GetPrimaryMainFrame(),
-                                                   fenced_frame_url);
-  ASSERT_TRUE(fenced_frame_host);
-  // NoStatePrefetchManager should not record the navigation on fenced frame
-  // navigation.
-  recorded = GetNoStatePrefetchManager()->HasRecentlyBeenNavigatedTo(
-      ORIGIN_NONE, fenced_frame_url);
-  EXPECT_FALSE(recorded);
-}
-
-// <link rel=prerender> inside a fenced frame must not trigger NoStatePrefetch.
-IN_PROC_BROWSER_TEST_F(NoStatePrefetchFencedFrameBrowserTest,
-                       LinkRelPrerenderInFencedFrame) {
-  const GURL initial_url = embedded_test_server()->GetURL("/empty.html");
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), initial_url));
-
-  const GURL fenced_frame_url =
-      embedded_test_server()->GetURL("/fenced_frames/title1.html");
-  content::RenderFrameHost* fenced_frame_host =
-      fenced_frame_test_helper().CreateFencedFrame(
-          GetWebContents()->GetPrimaryMainFrame(), fenced_frame_url);
-  ASSERT_TRUE(fenced_frame_host);
-
-  const GURL target_url = embedded_test_server()->GetURL(kPrefetchPage);
-  ASSERT_TRUE(content::ExecJs(
-      fenced_frame_host,
-      content::JsReplace("const l = document.createElement('link');"
-                         "l.rel = 'prerender'; l.href = $1;"
-                         "document.head.appendChild(l);",
-                         target_url)));
-
-  // Trigger and wait for NoStatePrefetch from the primary main frame for a
-  // different URL. By the time this prefetch finishes, any prefetch issued for
-  // `target_url` would have already reached the test server.
-  std::unique_ptr<TestPrerender> control_prerender =
-      no_state_prefetch_contents_factory()->ExpectNoStatePrefetchContents(
-          FINAL_STATUS_NOSTATE_PREFETCH_FINISHED);
-  const GURL control_url = embedded_test_server()->GetURL(kPrefetchPage2);
-  ASSERT_TRUE(content::ExecJs(
-      GetWebContents()->GetPrimaryMainFrame(),
-      content::JsReplace("const l = document.createElement('link');"
-                         "l.rel = 'prerender'; l.href = $1;"
-                         "document.head.appendChild(l);",
-                         control_url)));
-  control_prerender->WaitForStop();
-
-  EXPECT_EQ(0u, GetRequestCount(target_url));
 }
 
 }  // namespace prerender

@@ -8,7 +8,6 @@ from __future__ import annotations
 import collections
 import datetime
 import functools
-import httplib2
 import json
 import logging
 import os
@@ -16,9 +15,6 @@ from typing import Optional
 from dataclasses import dataclass
 
 import subprocess2
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
 
 # This is what most GAE apps require for authentication.
 OAUTH_SCOPE_EMAIL = "https://www.googleapis.com/auth/userinfo.email"
@@ -233,6 +229,8 @@ class Authenticator(object):
         Returns:
             A modified instance of http that was passed in.
         """
+        import httplib2
+
         # Adapted from oauth2client.OAuth2Credentials.authorize.
         request_orig = http.request
 
@@ -378,7 +376,7 @@ class GerritAuthenticator(object):
         )
         return None
 
-    def _parse_creds_helper_out(self, out_bytes: str) -> Dict[str, str]:
+    def _parse_creds_helper_out(self, out_bytes: str) -> Dict[str, str]:  # noqa: F821
         """Parse credential helper's output to a dictionary.
 
         Note, this function doesn't handle arrays (e.g. key[]=value).

@@ -26,9 +26,11 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.omnibox.LocationBarEmbedder;
 import org.chromium.chrome.browser.omnibox.R;
@@ -41,7 +43,8 @@ import java.util.function.Supplier;
 /** Unit tests for {@link AutocompleteCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class AutocompleteCoordinatorUnitTest {
-    public @Rule MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     private AutocompleteCoordinator mAutocompleteCoordinator;
     private final MonotonicObservableSupplier<Profile> mProfileObservableSupplier =
@@ -53,6 +56,7 @@ public class AutocompleteCoordinatorUnitTest {
     @Mock private OmniboxSuggestionsContainer mSuggestionsContainer;
     @Mock private ViewGroup mParentView;
     @Mock private OmniboxResourceProvider mResourceProvider;
+    @Mock private Profile mProfile;
 
     @Before
     public void setUp() {
@@ -79,6 +83,9 @@ public class AutocompleteCoordinatorUnitTest {
     public void testHandleKeyEvent() {
         // Suggestions are shown.
         doReturn(true).when(mSuggestionsContainer).isShown();
+        doReturn(true)
+                .when(mSuggestionsContainer)
+                .onKeyDown(eq(KeyEvent.KEYCODE_TAB), any(KeyEvent.class));
 
         // Tab navigation is handled.
         assertTrue(sendKeyDownEvent(KeyEvent.KEYCODE_TAB, 0));
@@ -121,6 +128,23 @@ public class AutocompleteCoordinatorUnitTest {
         doReturn(false).when(mSuggestionsContainer).onKeyDown(eq(KeyEvent.KEYCODE_ENTER), any());
         assertFalse(sendKeyDownEvent(KeyEvent.KEYCODE_ENTER, KeyEvent.META_SHIFT_ON));
         verify(mSuggestionsContainer).onKeyDown(eq(KeyEvent.KEYCODE_ENTER), any());
+    }
+
+    @Test
+    public void testProfileObserver_synchronousBindingWhenNonNull() {
+        SettableMonotonicObservableSupplier<Profile> profileSupplier =
+                ObservableSuppliers.createMonotonic();
+        profileSupplier.set(mProfile);
+
+        new AutocompleteCoordinator(
+                mParentView,
+                mAutocompleteMediator,
+                profileSupplier,
+                mLocationBarEmbedder,
+                mModalDialogManagerSupplier,
+                mResourceProvider);
+
+        verify(mAutocompleteMediator).setAutocompleteProfile(mProfile);
     }
 
     private boolean sendKeyDownEvent(int keyCode, int metaState) {

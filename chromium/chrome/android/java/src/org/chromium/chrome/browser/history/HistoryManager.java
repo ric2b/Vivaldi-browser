@@ -107,6 +107,7 @@ public class HistoryManager
     private @Nullable HistoryContentManager mContentManager;
     private @Nullable SelectionDelegate<HistoryItem> mSelectionDelegate;
     private @Nullable HistoryManagerToolbar mToolbar;
+    private @Nullable HistoryDesktopNavigationCoordinator mDesktopNavigationCoordinator;
     private TextView mEmptyView;
     private final SnackbarManager mSnackbarManager;
     private final SettableMonotonicObservableSupplier<Boolean>
@@ -204,10 +205,22 @@ public class HistoryManager
 
         mRootView = new FrameLayout(mActivity);
 
+        final boolean isDesktopLayoutEnabled =
+                ChromeFeatureList.isEnabled(ChromeFeatureList.ANDROID_DESKTOP_HISTORY_LAYOUT);
+        int layoutId =
+                isDesktopLayoutEnabled ? R.layout.history_main_desktop : R.layout.history_main;
+
         // 1. Create selectable components.
+        ViewGroup mainView = (ViewGroup) LayoutInflater.from(activity).inflate(layoutId, null);
+        SelectableListLayout<HistoryItem> selectableListLayout =
+                mainView.findViewById(R.id.selectable_list);
+        // For the new desktop architecture, the selectable list is embedded in the layout, so it is
+        // found via findViewById. The fallback directly casts the mainView for the legacy mobile
+        // layout where the list acts as the root view.
         mSelectableListLayout =
-                (SelectableListLayout<HistoryItem>)
-                        LayoutInflater.from(activity).inflate(R.layout.history_main, null);
+                selectableListLayout != null
+                        ? selectableListLayout
+                        : (SelectableListLayout<HistoryItem>) mainView;
         mSelectionDelegate = new SelectionDelegate<>();
         mSelectionDelegate.addObserver(this);
 
@@ -244,8 +257,18 @@ public class HistoryManager
                 mContentManager.getRecyclerView(),
                 edgeToEdgePadAdjusterGenerator);
 
+        if (isDesktopLayoutEnabled) {
+            View navigationPane = mainView.findViewById(R.id.navigation_pane);
+            mDesktopNavigationCoordinator =
+                    new HistoryDesktopNavigationCoordinator(
+                            mActivity,
+                            navigationPane,
+                            this::showHistoryPane,
+                            this::showTabsFromOtherDevicesPane);
+        }
+
         mIsLargeFormFactorDevice = DeviceFormFactor.isNonMultiDisplayContextOnTablet(mActivity);
-        if (mContentManager.showAppFilter() || mIsLargeFormFactorDevice) {
+        if (mContentManager.showFilterChips() || mIsLargeFormFactorDevice) {
             // Now the search mode can have a header. Let the layout ignore it to
             // return the right item count.
             mSelectableListLayout.ignoreItemTypeForEmptyState(ItemViewType.STANDARD_HEADER);
@@ -332,7 +355,9 @@ public class HistoryManager
         mToolbar.setFocusable(true);
 
         // 4. Width constrain the SelectableListLayout.
-        mSelectableListLayout.configureWideDisplayStyle();
+        if (!isDesktopLayoutEnabled) {
+            mSelectableListLayout.configureWideDisplayStyle();
+        }
 
         // 5. Initialize empty view.
         initializeEmptyView();
@@ -358,11 +383,11 @@ public class HistoryManager
         // 6. Load items.
         mContentManager.startLoadingItems();
 
-        setContentView(mSelectableListLayout);
+        setContentView(mainView);
         mRootView.addView(mContentView);
         mSelectableListLayout
                 .getHandleBackPressChangedSupplier()
-                .addSyncObserverAndPostIfNonNull((x) -> onBackPressStateChanged());
+                .addSyncObserverAndPostIfNonNull(_ -> onBackPressStateChanged());
 
         onBackPressStateChanged(); // Initialize back press State.
         mContentManager.maybeQueryApps();
@@ -485,7 +510,7 @@ public class HistoryManager
         assumeNonNull(mToolbar);
         assumeNonNull(mSelectableListLayout);
 
-        mContentManager.maybeResetAppFilterChip();
+        mContentManager.maybeResetFilterChips();
         mContentManager.getAdapter().onSearchStart();
         mToolbar.showSearchView(showKeyboard);
         String searchEmptyString = getSearchEmptyString();
@@ -540,6 +565,14 @@ public class HistoryManager
         }
     }
 
+    private void showHistoryPane() {
+        // TODO(crbug.com/546215044): embed the history pane.
+    }
+
+    private void showTabsFromOtherDevicesPane() {
+        // TODO(crbug.com/546215044): embed the cross device pane.
+    }
+
     /**
      * @return The view that shows the main browsing history UI.
      */
@@ -565,7 +598,7 @@ public class HistoryManager
         ImageButton dismissButton =
                 placeholderView.findViewById(R.id.close_history_placeholder_button);
         if (mIsSeparateActivity) {
-            dismissButton.setOnClickListener(v -> mActivity.finish());
+            dismissButton.setOnClickListener(_ -> mActivity.finish());
         } else {
             dismissButton.setVisibility(View.GONE);
         }
@@ -584,6 +617,11 @@ public class HistoryManager
         if (mIsIncognito) {
             // If Incognito placeholder is shown no need to call any destroy method.
             return;
+        }
+
+        if (mDesktopNavigationCoordinator != null) {
+            mDesktopNavigationCoordinator.destroy();
+            mDesktopNavigationCoordinator = null;
         }
 
         if (mSelectableListLayout != null) {

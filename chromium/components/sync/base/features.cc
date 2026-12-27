@@ -11,8 +11,6 @@ namespace syncer {
 BASE_FEATURE(kDeferredSyncStartupCustomDelay,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kSyncSharedTabGroupAccountData, base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kSyncSharedComment, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSyncAIThread, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -32,6 +30,10 @@ BASE_FEATURE(kNewTabPageCustomizationThemeSync,
 BASE_FEATURE(kSyncLoyaltyCardMetadata, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSyncNotebook, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSyncJourney, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSyncAutofillEntitySuppression, base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if !BUILDFLAG(IS_CHROMEOS)
 BASE_FEATURE(kUnoPhase2FollowUp,
@@ -93,7 +95,15 @@ bool IsReplaceSyncPromosWithSignInPromosEnabled() {
 }
 
 // Like DECLARE_SYNC_AUTOFILL_AI_FEATURE but for the definition.
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+#if BUILDFLAG(IS_ANDROID)
+#define DEFINE_SYNC_AUTOFILL_AI_FEATURE(feature_name)                         \
+  BASE_FEATURE_WITH_COUNTRY_RESTRICTIONS(                                     \
+      feature_name, base::FEATURE_DISABLED_FOR_COUNTRIES, "ao", "at", "au",   \
+      "be", "bg", "br", "ca", "ch", "cy", "cz", "de", "dk", "dz", "ee", "es", \
+      "fi", "fr", "gb", "gr", "hr", "hu", "id", "ie", "in", "is", "it", "jp", \
+      "kr", "li", "lt", "lu", "lv", "md", "mk", "ml", "mt", "nl", "no", "om", \
+      "pl", "pt", "ro", "se", "si", "sk", "th")
+#elif BUILDFLAG(IS_IOS)
 #define DEFINE_SYNC_AUTOFILL_AI_FEATURE(feature_name) \
   BASE_FEATURE_WITH_COUNTRY_RESTRICTIONS(             \
       feature_name, base::FEATURE_ENABLED_FOR_COUNTRIES, "us")
@@ -137,10 +147,6 @@ bool IsReadingListAccountStorageEnabled() {
 #if BUILDFLAG(IS_IOS) || BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(IS_IOS) || BUILDFLAG(IS_ANDROID)
 
-// Enabled by default, intended as a kill switch.
-BASE_FEATURE(kSyncReadingListBatchUploadSelectedItems,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kSeparateLocalAndAccountThemes,
 #if BUILDFLAG(IS_CHROMEOS)
              base::FEATURE_DISABLED_BY_DEFAULT
@@ -153,13 +159,6 @@ BASE_FEATURE(kSyncIncreaseNudgeDelayForSingleClient,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
-BASE_FEATURE(kWebApkBackupAndRestoreBackend, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_ANDROID)
-
-#if BUILDFLAG(IS_ANDROID)
-BASE_FEATURE(kSyncEnablePasswordsSyncErrorMessageAlternative,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kSyncTrustedVaultErrorMessageDuration,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -174,23 +173,9 @@ BASE_FEATURE(kSyncPreferencesUseSelectedTypes,
 
 BASE_FEATURE(kSyncEnableNewSyncDashboardUrl, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kSyncRecordDeviceStatisticsMetrics,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE_PARAM(base::TimeDelta,
-                   kSyncRecordDeviceStatisticsMetricsDelay,
-                   &kSyncRecordDeviceStatisticsMetrics,
-                   "SyncRecordDeviceStatisticsMetricsDelay",
-                   base::Seconds(30));
-BASE_FEATURE_PARAM(int,
-                   kSyncRecordDeviceStatisticsMetricsPeriodDays,
-                   &kSyncRecordDeviceStatisticsMetrics,
-                   "SyncRecordDeviceStatisticsMetricsPeriodDays",
-                   1);
-
-BASE_FEATURE(kSyncDeviceInfoUseWallClockTimer,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kSyncValidateAccessToken, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSyncUsePropagatedAccessToken, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSyncInvalidationsBypassScheduler,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -198,7 +183,7 @@ BASE_FEATURE(kSyncInvalidationsBypassScheduler,
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kSyncSearchEnginesAndroidLFF, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAlwaysRegisterSessionsInvalidationsAndroid,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kSyncUploadAndroidBuildFingerprintPrefix,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -211,14 +196,21 @@ BASE_FEATURE(kEstimateNewSignInUsersWithFinchAvailablePopulation,
 BASE_FEATURE(kSyncFixWebSigninSessionDurationForShortLivedSessions,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kSyncSimplifyDeviceNaming, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kSyncSimplifyDeviceNaming, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSyncDisambiguateDeviceNamesWithChannel,
+             "SyncDisambiguateDeviceNamesWithChannel",
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSyncUseServerDeterminedDeviceName,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSyncCopyPreferencesToTransportModeOnServerForcedDisable,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSyncNigoriAuthenticateIV, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSyncMigrateFromImplicitPassphrase,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace syncer

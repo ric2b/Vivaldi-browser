@@ -1,4 +1,15 @@
 #!/usr/bin/env vpython3
+# /// script
+# requires-python = '>=3.11,<3.12'
+# dependencies = [
+#   'requests==2.32.5',
+#   'charset-normalizer==2.0.12',
+#   'idna==3.10',
+#   'urllib3==2.5.0',
+#   'certifi==2025.8.3'
+# ]
+# ///
+
 # Copyright 2025 The Dawn & Tint Authors
 #
 # Redistribution and use in source and binary forms, with or without
@@ -81,6 +92,7 @@ SYNCED_VARIABLES = {
     # TODO(crbug.com/528413044): Replace this with a SYNCED_CIPD_DEPS entry on
     # 'third_party/android_toolchain/ndk' instead to implicitly update this var.
     'android_ndk_version': None,
+    'cpython3_version': None,
 }
 
 # DEPS entries which have dep_type = cipd. In the Chromium DEPS file, these
@@ -144,14 +156,14 @@ SYNCED_REPOS = {
     # Dawn, but for different purposes and on non-overlapping platforms. Thus,
     # there is no need to sync their revisions.
     'third_party/google_benchmark/src': None,
-    'third_party/googletest': 'third_party/googletest/src',
-    'third_party/jsoncpp': 'third_party/jsoncpp/source',
+    'third_party/googletest/src': 'third_party/googletest/src',
     'third_party/libc++/src': None,
     'third_party/libc++abi/src': None,
     'third_party/libprotobuf-mutator/src': None,
     'third_party/llvm-libc/src': None,
     'third_party/libdrm/src': None,
     'third_party/libFuzzer/src': None,
+    'third_party/perfetto': None,
     # third_party/vulkan_memory_allocator is shared with Chromium, but is
     # manually rolled since it typically requires additional code changes in
     # the repo.
@@ -378,7 +390,7 @@ class GerritUtilHttpConnAdapter:
         self.req_host = host
         self.req_uri = uri
         self.req_headers = {}
-        self.proxy_info = None
+        self.proxy = None
 
     def has_header(self, header: str) -> bool:
         return header in self.req_headers
@@ -434,16 +446,12 @@ def _get_gitiles_session(host: str) -> requests.Session:
     session.headers.update(gerrit_adapter.req_headers)
 
     # Apply proxy if set for SSO.
-    if gerrit_adapter.proxy_info:
-        proxy_host = gerrit_adapter.proxy_info.proxy_host
-        if isinstance(proxy_host, bytes):
-            proxy_host = proxy_host.decode('utf-8')
-        proxy_url = f'http://{proxy_host}:{gerrit_adapter.proxy_info.proxy_port}'
+    if gerrit_adapter.proxy:
         session.proxies = {
-            'http': proxy_url,
-            'https': proxy_url,
+            'http': gerrit_adapter.proxy,
+            'https': gerrit_adapter.proxy,
         }
-        logging.debug('Using SSO proxy: %s', proxy_url)
+        logging.debug('Using SSO proxy: %s', gerrit_adapter.proxy)
 
     # Store the base URL (potentially rewritten by SSO).
     session.gitiles_base_url = gerrit_adapter.req_uri.rstrip('/')

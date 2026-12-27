@@ -25,6 +25,8 @@ TEST(FuseboxActionMojoUtilsTest, ConvertsAllProtoFieldsToMojo) {
       omnibox::SuggestTemplateInfo_FuseboxAction::QUERY_ACTION_PASTE);
   proto.set_searchbox_override(omnibox::SuggestTemplateInfo_FuseboxAction::
                                    SEARCHBOX_OVERRIDE_COMPOSEBOX);
+  proto.set_searchbox_tutorial(
+      omnibox::SearchboxTutorial::SEARCHBOX_TUTORIAL_GLOW_PLUS_BUTTON);
 
   mojom::FuseboxActionPtr mojo_action = SyncFuseboxActionProtoToMojo(proto);
   ASSERT_TRUE(mojo_action);
@@ -40,6 +42,8 @@ TEST(FuseboxActionMojoUtilsTest, ConvertsAllProtoFieldsToMojo) {
             mojom::QueryActionOverride::kPaste);
   EXPECT_EQ(mojo_action->searchbox_override,
             mojom::SearchboxOverride::kComposebox);
+  EXPECT_EQ(mojo_action->searchbox_tutorial,
+            mojom::SearchboxTutorial::kGlowPlusButton);
 }
 
 TEST(FuseboxActionMojoUtilsTest, MissingProtoFieldsStayNull) {
@@ -53,6 +57,7 @@ TEST(FuseboxActionMojoUtilsTest, MissingProtoFieldsStayNull) {
   EXPECT_FALSE(mojo_action->preselected_input_source);
   EXPECT_FALSE(mojo_action->query_action_override);
   EXPECT_FALSE(mojo_action->searchbox_override);
+  EXPECT_FALSE(mojo_action->searchbox_tutorial);
 }
 
 TEST(FuseboxActionMojoUtilsTest, MapsInputSourceValuesToMojo) {
@@ -69,6 +74,7 @@ TEST(FuseboxActionMojoUtilsTest, MapsInputSourceValuesToMojo) {
       {omnibox::INPUT_SOURCE_DRIVE, mojom::InputSource::kInputSourceDrive},
       {omnibox::INPUT_SOURCE_TAB_PICKER,
        mojom::InputSource::kInputSourceTabPicker},
+      {omnibox::INPUT_SOURCE_VOICE, mojom::InputSource::kInputSourceVoice},
   };
   for (const auto& test_case : kCases) {
     omnibox::SuggestTemplateInfo::FuseboxAction proto;
@@ -77,6 +83,73 @@ TEST(FuseboxActionMojoUtilsTest, MapsInputSourceValuesToMojo) {
     mojom::FuseboxActionPtr mojo_action = SyncFuseboxActionProtoToMojo(proto);
     ASSERT_TRUE(mojo_action);
     EXPECT_EQ(mojo_action->preselected_input_source, test_case.mojo_value);
+  }
+}
+
+TEST(FuseboxActionMojoUtilsTest, MapsSuggestInventoryValuesToMojo) {
+  struct {
+    omnibox::SuggestInventory proto_value;
+    omnibox::SuggestInventory mojo_value;
+  } kCases[] = {
+      {omnibox::SUGGEST_INVENTORY_DEFAULT, omnibox::SUGGEST_INVENTORY_DEFAULT},
+      {omnibox::SUGGEST_INVENTORY_TRAVEL, omnibox::SUGGEST_INVENTORY_TRAVEL},
+      {omnibox::SUGGEST_INVENTORY_AIM_IO_HP_TAKEOVER,
+       omnibox::SUGGEST_INVENTORY_AIM_IO_HP_TAKEOVER},
+      {omnibox::SUGGEST_INVENTORY_IMG_GEN_IO_HP_TAKEOVER,
+       omnibox::SUGGEST_INVENTORY_IMG_GEN_IO_HP_TAKEOVER},
+      {omnibox::SUGGEST_INVENTORY_AIM_CONVERSATION_STARTERS,
+       omnibox::SUGGEST_INVENTORY_AIM_CONVERSATION_STARTERS},
+      {omnibox::SUGGEST_INVENTORY_AI_HP_CREATE_CHIP,
+       omnibox::SUGGEST_INVENTORY_AI_HP_CREATE_CHIP},
+      {omnibox::SUGGEST_INVENTORY_AI_HP_GET_IT_DONE_CHIP,
+       omnibox::SUGGEST_INVENTORY_AI_HP_GET_IT_DONE_CHIP},
+      {omnibox::SUGGEST_INVENTORY_AI_HP_SIMPLIFY_CHIP,
+       omnibox::SUGGEST_INVENTORY_AI_HP_SIMPLIFY_CHIP},
+      {omnibox::SUGGEST_INVENTORY_AI_HP_IFL,
+       omnibox::SUGGEST_INVENTORY_AI_HP_IFL},
+      {omnibox::SUGGEST_INVENTORY_AI_HP_RESERVATIONS,
+       omnibox::SUGGEST_INVENTORY_AI_HP_RESERVATIONS},
+      {omnibox::SUGGEST_INVENTORY_BRAINSTORM,
+       omnibox::SUGGEST_INVENTORY_BRAINSTORM},
+      {omnibox::SUGGEST_INVENTORY_HELP_ME_LEARN,
+       omnibox::SUGGEST_INVENTORY_HELP_ME_LEARN},
+      {omnibox::SUGGEST_INVENTORY_WRITE_OR_EDIT,
+       omnibox::SUGGEST_INVENTORY_WRITE_OR_EDIT},
+      {omnibox::SUGGEST_INVENTORY_ADD_FILE,
+       omnibox::SUGGEST_INVENTORY_ADD_FILE},
+      {omnibox::SUGGEST_INVENTORY_ADD_TAB, omnibox::SUGGEST_INVENTORY_ADD_TAB},
+      {omnibox::SUGGEST_INVENTORY_AIM_IMAGES,
+       omnibox::SUGGEST_INVENTORY_AIM_IMAGES},
+  };
+  for (const auto& test_case : kCases) {
+    omnibox::SuggestTemplateInfo::FuseboxAction proto;
+    proto.set_preferred_inventory(test_case.proto_value);
+
+    mojom::FuseboxActionPtr mojo_action = SyncFuseboxActionProtoToMojo(proto);
+    ASSERT_TRUE(mojo_action);
+    EXPECT_EQ(mojo_action->preferred_inventory, test_case.mojo_value);
+  }
+}
+
+TEST(FuseboxActionMojoUtilsTest, MapsQueryActionOverrideValuesToMojo) {
+  struct {
+    omnibox::SuggestTemplateInfo_FuseboxAction_QueryActionOverride proto_value;
+    mojom::QueryActionOverride mojo_value;
+  } kCases[] = {
+      {omnibox::SuggestTemplateInfo_FuseboxAction::QUERY_ACTION_DEFAULT,
+       mojom::QueryActionOverride::kDefault},
+      {omnibox::SuggestTemplateInfo_FuseboxAction::QUERY_ACTION_PASTE,
+       mojom::QueryActionOverride::kPaste},
+      {omnibox::SuggestTemplateInfo_FuseboxAction::QUERY_ACTION_HINT,
+       mojom::QueryActionOverride::kHint},
+  };
+  for (const auto& test_case : kCases) {
+    omnibox::SuggestTemplateInfo::FuseboxAction proto;
+    proto.set_query_action_override(test_case.proto_value);
+
+    mojom::FuseboxActionPtr mojo_action = SyncFuseboxActionProtoToMojo(proto);
+    ASSERT_TRUE(mojo_action);
+    EXPECT_EQ(mojo_action->query_action_override, test_case.mojo_value);
   }
 }
 
@@ -104,6 +177,26 @@ TEST(FuseboxActionMojoUtilsTest, MapsSearchboxOverrideValuesToMojo) {
   }
 }
 
+TEST(FuseboxActionMojoUtilsTest, MapsSearchboxTutorialValuesToMojo) {
+  struct {
+    omnibox::SearchboxTutorial proto_value;
+    mojom::SearchboxTutorial mojo_value;
+  } kCases[] = {
+      {omnibox::SearchboxTutorial::SEARCHBOX_TUTORIAL_UNSPECIFIED,
+       mojom::SearchboxTutorial::kUnspecified},
+      {omnibox::SearchboxTutorial::SEARCHBOX_TUTORIAL_GLOW_PLUS_BUTTON,
+       mojom::SearchboxTutorial::kGlowPlusButton},
+  };
+  for (const auto& test_case : kCases) {
+    omnibox::SuggestTemplateInfo::FuseboxAction proto;
+    proto.set_searchbox_tutorial(test_case.proto_value);
+
+    mojom::FuseboxActionPtr mojo_action = SyncFuseboxActionProtoToMojo(proto);
+    ASSERT_TRUE(mojo_action);
+    EXPECT_EQ(mojo_action->searchbox_tutorial, test_case.mojo_value);
+  }
+}
+
 TEST(FuseboxActionMojoUtilsTest, DebugPrintFuseboxAction) {
   auto action = mojom::FuseboxAction::New();
   action->preselected_tool = omnibox::TOOL_MODE_CANVAS;
@@ -121,6 +214,7 @@ TEST(FuseboxActionMojoUtilsTest, DebugPrintFuseboxAction) {
             "  query_action_override: null,\n"
             "  preselected_input_source: null,\n"
             "  searchbox_override: 2,\n"
+            "  searchbox_tutorial: null,\n"
             "}");
 }
 

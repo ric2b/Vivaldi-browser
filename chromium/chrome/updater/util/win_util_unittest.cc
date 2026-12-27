@@ -12,6 +12,7 @@
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <stddef.h>
 
 #include <optional>
 #include <string>
@@ -308,6 +309,14 @@ TEST(WinUtil, CompareOSVersions_OldMajorWithHigherMinor) {
 
 TEST(WinUtil, IsCOMCallerAdmin) {
   EXPECT_THAT(IsCOMCallerAdmin(), base::test::ValueIs(::IsUserAnAdmin()));
+}
+
+TEST(WinUtil, GetCOMCallerSid) {
+  ASSERT_OK_AND_ASSIGN(const auto token,
+                       base::win::AccessToken::FromCurrentProcess(
+                           /*impersonation=*/false, TOKEN_QUERY));
+  ASSERT_OK_AND_ASSIGN(const auto expected_sddl, token.User().ToSddlString());
+  EXPECT_EQ(GetCOMCallerSid(), expected_sddl);
 }
 
 TEST(WinUtil, EnableSecureDllLoading) {
@@ -869,6 +878,27 @@ TEST(WinUtil, RegistryKeyHelpersSanitizeInvalidAppIds) {
   EXPECT_THAT(GetAppClientsKey(L"a\\b"), EndsWith(L"a_b"));
   EXPECT_THAT(GetAppClientStateKey(L"a\\b"), EndsWith(L"a_b"));
   EXPECT_THAT(GetAppClientStateMediumKey(L"a\\b"), EndsWith(L"a_b"));
+}
+
+TEST(WinUtil, DismissAppStartingCursor) {
+  if (!base::win::IsUser32AndGdi32Available()) {
+    return;
+  }
+
+  // The first call to DismissAppStartingCursor() invokes PeekMessage, which
+  // implicitly forces Windows to create the thread's message queue, making it
+  // safe to call PostThreadMessage next.
+  DismissAppStartingCursor();
+
+  // Also verify that pre-existing messages in the queue remain untouched.
+  constexpr UINT kTestMsg = WM_USER + 1;
+  EXPECT_TRUE(::PostThreadMessage(::GetCurrentThreadId(), kTestMsg, 42, 0));
+  DismissAppStartingCursor();
+
+  MSG msg = {};
+  EXPECT_TRUE(::PeekMessage(&msg, nullptr, kTestMsg, kTestMsg, PM_REMOVE));
+  EXPECT_EQ(msg.message, kTestMsg);
+  EXPECT_EQ(msg.wParam, static_cast<WPARAM>(42));
 }
 
 }  // namespace updater::test

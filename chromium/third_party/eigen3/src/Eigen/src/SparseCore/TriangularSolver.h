@@ -28,9 +28,9 @@ struct sparse_solve_triangular_selector;
 // forward substitution, row-major
 template <typename Lhs, typename Rhs, int Mode>
 struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Lower, RowMajor> {
-  typedef typename Rhs::Scalar Scalar;
-  typedef evaluator<Lhs> LhsEval;
-  typedef typename evaluator<Lhs>::InnerIterator LhsIterator;
+  using Scalar = typename Rhs::Scalar;
+  using LhsEval = evaluator<Lhs>;
+  using LhsIterator = typename evaluator<Lhs>::InnerIterator;
   static void run(const Lhs& lhs, Rhs& other) {
     LhsEval lhsEval(lhs);
     for (Index col = 0; col < other.cols(); ++col) {
@@ -58,9 +58,9 @@ struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Lower, RowMajor> {
 // backward substitution, row-major
 template <typename Lhs, typename Rhs, int Mode>
 struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Upper, RowMajor> {
-  typedef typename Rhs::Scalar Scalar;
-  typedef evaluator<Lhs> LhsEval;
-  typedef typename evaluator<Lhs>::InnerIterator LhsIterator;
+  using Scalar = typename Rhs::Scalar;
+  using LhsEval = evaluator<Lhs>;
+  using LhsIterator = typename evaluator<Lhs>::InnerIterator;
   static void run(const Lhs& lhs, Rhs& other) {
     LhsEval lhsEval(lhs);
     for (Index col = 0; col < other.cols(); ++col) {
@@ -91,9 +91,9 @@ struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Upper, RowMajor> {
 // forward substitution, col-major
 template <typename Lhs, typename Rhs, int Mode>
 struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Lower, ColMajor> {
-  typedef typename Rhs::Scalar Scalar;
-  typedef evaluator<Lhs> LhsEval;
-  typedef typename evaluator<Lhs>::InnerIterator LhsIterator;
+  using Scalar = typename Rhs::Scalar;
+  using LhsEval = evaluator<Lhs>;
+  using LhsIterator = typename evaluator<Lhs>::InnerIterator;
   static void run(const Lhs& lhs, Rhs& other) {
     LhsEval lhsEval(lhs);
     for (Index col = 0; col < other.cols(); ++col) {
@@ -120,9 +120,9 @@ struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Lower, ColMajor> {
 // backward substitution, col-major
 template <typename Lhs, typename Rhs, int Mode>
 struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Upper, ColMajor> {
-  typedef typename Rhs::Scalar Scalar;
-  typedef evaluator<Lhs> LhsEval;
-  typedef typename evaluator<Lhs>::InnerIterator LhsIterator;
+  using Scalar = typename Rhs::Scalar;
+  using LhsEval = evaluator<Lhs>;
+  using LhsIterator = typename evaluator<Lhs>::InnerIterator;
   static void run(const Lhs& lhs, Rhs& other) {
     LhsEval lhsEval(lhs);
     for (Index col = 0; col < other.cols(); ++col) {
@@ -160,8 +160,8 @@ void TriangularViewImpl<ExpressionType, Mode, Sparse>::solveInPlace(MatrixBase<O
 
   enum { copy = internal::traits<OtherDerived>::Flags & RowMajorBit };
 
-  typedef std::conditional_t<copy, typename internal::plain_matrix_type_column_major<OtherDerived>::type, OtherDerived&>
-      OtherCopy;
+  using OtherCopy =
+      std::conditional_t<copy, typename internal::plain_matrix_type_column_major<OtherDerived>::type, OtherDerived&>;
   OtherCopy otherCopy(other.derived());
 
   internal::sparse_solve_triangular_selector<ExpressionType, std::remove_reference_t<OtherCopy>, Mode>::run(
@@ -192,24 +192,20 @@ using rhs_matching_slice = std::integral_constant<
               std::is_same<typename traits<Rhs>::StorageIndex, typename traits<Lhs>::StorageIndex>::value>;
 
 // The reach for a column arrives in one of three compile-time-known orders, but the
-// output column must store ascending inner index. reach_reorder encapsulates the
-// per-order fix-up via partial specialization: an unordered reach (Ordered == false,
-// the pointer/DFS path -- Upper irrelevant) is sorted; the iterator reach is already
-// in solve order -- ascending for lower (no-op), descending for upper (reverse).
+// output column must store ascending inner index. An unordered reach (Ordered == false,
+// the pointer/DFS path -- Upper irrelevant) is sorted ascending here; the iterator reach
+// already arrives in solve order, ascending for lower and descending for upper, so it
+// needs no pass of its own -- the descending one is read back to front at insertion.
 template <bool Ordered, bool Upper, typename StorageIndex>
 struct reach_reorder {  // Ordered == false: unordered pointer/DFS reach
   static void run(StorageIndex* first, StorageIndex* last) { std::sort(first, last); }
 };
-template <typename StorageIndex>
-struct reach_reorder<true, false, StorageIndex> {  // iterator reach, lower: already ascending
+template <bool Upper, typename StorageIndex>
+struct reach_reorder<true, Upper, StorageIndex> {  // iterator reach: already in solve order
   static void run(StorageIndex* /*first*/, StorageIndex* /*last*/) {}
 };
-template <typename StorageIndex>
-struct reach_reorder<true, true, StorageIndex> {  // iterator reach, upper: descending
-  static void run(StorageIndex* first, StorageIndex* last) { std::reverse(first, last); }
-};
 
-// Common per-column finish: reorder the reach xi[top..n) to ascending inner index,
+// Common per-column finish: read the reach xi[top..n) in ascending inner index order,
 // insert reading values from xwork, and clear xwork and mark for the next column.
 // The reach is a structural bound, not a numeric one: a reached coefficient can be
 // exactly zero (a zero rhs entry, or numerical cancellation), so skip exact zeros at
@@ -218,8 +214,11 @@ struct reach_reorder<true, true, StorageIndex> {  // iterator reach, upper: desc
 template <bool Ordered, bool Upper, typename Res, typename StorageIndex, typename Scalar>
 void reach_insert_column(Res& res, Index col, StorageIndex* xi, Index top, Index n, Scalar* xwork, uint8_t* mark) {
   reach_reorder<Ordered, Upper, StorageIndex>::run(xi + top, xi + n);
+  // Only the iterator upper reach is descending; it is read back to front, so k walks
+  // up while the load walks down. Every other order is ascending by this point.
+  constexpr bool Descending = Ordered && Upper;
   for (Index k = top; k < n; ++k) {
-    StorageIndex j = xi[k];
+    StorageIndex j = xi[Descending ? top + n - 1 - k : k];
     if (!numext::is_exactly_zero(xwork[j])) res.insert(j, col) = xwork[j];
     xwork[j] = Scalar(0);
     mark[j] = 0;
@@ -232,7 +231,7 @@ void reach_insert_column(Res& res, Index col, StorageIndex* xi, Index top, Index
 template <bool Upper, bool UnitDiag, typename Lhs, typename Rhs, typename Res, typename Scalar,
           std::enable_if_t<rhs_matching_slice<Lhs, Rhs>::value, int> = 0>
 void reach_solve_columns(const Lhs& lhs, const Rhs& other, Res& res, uint8_t* mark, Scalar* xwork, Index n) {
-  typedef typename traits<Lhs>::StorageIndex StorageIndex;
+  using StorageIndex = typename traits<Lhs>::StorageIndex;
   Matrix<StorageIndex, Dynamic, 1> iwork(2 * n);  // xi | pstack
   StorageIndex* xi = iwork.data();
   for (Index col = 0; col < other.cols(); ++col) {
@@ -257,7 +256,7 @@ void reach_solve_columns(const Lhs& lhs, const Rhs& other, Res& res, uint8_t* ma
 template <bool Upper, bool UnitDiag, typename Lhs, typename Rhs, typename Res, typename Scalar,
           std::enable_if_t<!rhs_matching_slice<Lhs, Rhs>::value, int> = 0>
 void reach_solve_columns(const Lhs& lhs, const Rhs& other, Res& res, uint8_t* mark, Scalar* xwork, Index n) {
-  typedef typename traits<Lhs>::StorageIndex StorageIndex;
+  using StorageIndex = typename traits<Lhs>::StorageIndex;
   Matrix<StorageIndex, Dynamic, 1> iwork(3 * n);  // xi | pstack | bIdx
   StorageIndex* xi = iwork.data();
   StorageIndex* bIdx = iwork.data() + 2 * n;
@@ -286,7 +285,7 @@ void reach_solve_columns(const Lhs& lhs, const Rhs& other, Res& res, uint8_t* ma
 // xwork need zeroing -- iwork is entirely written before read.
 template <bool Upper, typename Lhs, typename Rhs, int Mode>
 void run_sparse_reach_triangular_solve(const Lhs& lhs, Rhs& other) {
-  typedef typename Rhs::Scalar Scalar;
+  using Scalar = typename Rhs::Scalar;
   Index n = lhs.rows();
   Matrix<uint8_t, Dynamic, 1> mark = Matrix<uint8_t, Dynamic, 1>::Zero(n);
   Matrix<Scalar, Dynamic, 1> xwork = Matrix<Scalar, Dynamic, 1>::Zero(n);

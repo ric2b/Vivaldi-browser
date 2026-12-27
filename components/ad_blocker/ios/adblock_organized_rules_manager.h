@@ -10,9 +10,10 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/threading/sequence_bound.h"
 #include "base/values.h"
+#include "components/ad_blocker/core/adblock_rule_manager_impl.h"
 #include "components/ad_blocker/ios/adblock_rules_organizer.h"
-#include "components/ad_blocker/public/core/adblock_rule_manager.h"
 #include "components/ad_blocker/public/core/adblock_types.h"
 #include "components/ad_blocker/public/ios/adblock_rule_service.h"
 
@@ -24,22 +25,24 @@ class ContentInjectionHandler;
 
 class OrganizedRulesManager : public RuleManager::Observer {
   using OrganizedRulesChangedCallback =
-      base::RepeatingCallback<void(RuleService::IndexBuildResult build_result)>;
+      base::RepeatingCallback<void(BlockingCategory category,
+                                   RuleService::RulesOrganizerResult result)>;
   using RulesReadFailCallback =
-      base::RepeatingCallback<void(RuleGroup rule_group, uint32_t source_id)>;
+      base::RepeatingCallback<void(uint32_t source_id)>;
 
  public:
+  static constexpr base::FilePath::StringType kOrganizedRulesFileName =
+      FILE_PATH_LITERAL("Organized");
   OrganizedRulesManager(
-      RuleManager* rule_manager,
+      RuleManagerImpl* rule_manager,
       std::unique_ptr<AdBlockerContentRuleListProvider>
           content_rule_list_provider,
       ContentInjectionHandler* content_injection_handler,
-      RuleGroup group,
       base::FilePath browser_state_path,
-      const std::string& organized_rules_checksum,
+      std::optional<std::string> organized_rules_checksum,
       OrganizedRulesChangedCallback organized_rules_changed_callback,
-      RulesReadFailCallback rule_read_fail_callback,
       base::RepeatingClosure on_start_applying_rules,
+      base::RepeatingClosure on_done_applying_rules,
       scoped_refptr<base::SequencedTaskRunner> file_task_runner);
   ~OrganizedRulesManager() override;
   OrganizedRulesManager(const OrganizedRulesManager&) = delete;
@@ -47,66 +50,109 @@ class OrganizedRulesManager : public RuleManager::Observer {
 
   void SetIncognitoBrowserState(web::BrowserState* browser_state);
 
-  RuleGroup group() const { return group_; }
-  std::string organized_rules_checksum() const {
-    return IsApplyingRules() ? "" : organized_rules_checksum_;
+  std::optional<std::string> organized_rules_checksum() const {
+    return IsApplyingRules() ? std::nullopt : organized_rules_checksum_;
   }
 
   bool IsApplyingRules() const;
 
-  const base::ListValue& partner_list_allowed_documents() {
+  const BlockingCategoryArray<base::ListValue>&
+  partner_list_allowed_documents() {
     return partner_list_allowed_documents_;
   }
 
-  RuleService::IndexBuildResult build_result() const { return build_result_; }
+  const BlockingCategoryArray<std::optional<RuleService::RulesOrganizerResult>>&
+  organizer_result() const {
+    return build_result_;
+  }
 
  private:
-  void OnRuleSourceUpdated(RuleGroup group,
-                           const ActiveRuleSource& rule_source) override;
-  void OnRuleSourceDeleted(uint32_t source_id, RuleGroup group) override;
-  void OnExceptionListStateChanged(RuleGroup group) override;
-  void OnExceptionListChanged(RuleGroup group,
-                              RuleManager::ExceptionsList list) override;
+  struct RuleSourceProperties {
+    BlockingCategories last_seen_categories;
+    std::string last_seen_checksum;
+    scoped_refptr<CompiledRules> compiled_rules;
+    base::CancelableOnceCallback<void(std::unique_ptr<base::Value>)>
+        on_read_callback;
+  };
 
-  void ReadCompiledRules(const ActiveRuleSource& rule_source);
+  class NonIosRulesAndMetadataWriter;
+
+  // Implementing RuleManager::Observer
+  void OnRuleSourceUpdated(const RuleSource& rule_source) override;
+  void OnRuleSourceRemoved(uint32_t source_id) override;
+  void OnGlobalBlockingCategoryChanged(CategoryGroup group,
+                                       SelectedCategory category) override;
+  void OnBlockingCategoryOverrideChanged(
+      CategoryGroup group,
+      const std::optional<std::string_view> domain,
+      std::optional<SelectedCategory> category) override;
+  void OnDocumentBlockingCategoriesChanged(
+      BlockingCategories categories) override;
+  void OnDocumentBlockingOverrideChanged(
+      const std::optional<std::string_view> domain,
+      std::optional<RuleManager::DocumentBlockingOverrideType> do_override)
+      override;
+  void OnFirstPartyBlockingCategoriesChanged(
+      BlockingCategories categories) override;
+  void OnFirstPartyBlockingOverrideChanged(
+      const std::optional<std::string_view> domain,
+      bool do_override) override;
+
+  void HandleRuleSourceChange(const RuleSourceImpl& rule_source);
+
   void OnRulesRead(uint32_t source_id,
                    const std::string& checksum,
                    std::unique_ptr<base::Value> compiled_rules);
 
-  void UpdateExceptions();
+  bool HasReadsInProgress();
+
+  void UpdateBlockingCategoriesOverrideRule();
+  void UpdateDocumentBlockingOverrideRule();
+  void UpdateFirstPartyBlockingOverrideRule();
+
   void ReorganizeRules();
 
   void OnOrganizedRulesLoaded(std::unique_ptr<base::Value> rules);
-  bool CheckOrganizedRules(base::Value* rules);
-  void OnAllRulesLoaded(bool should_reorganize_rules);
+  bool CheckOrganizedRules(BlockingCategory category,
+                           base::DictValue* rules_and_metadata_for_category);
+  void OnAllRulesLoaded();
 
-  void OnOrganizedRulesReady(base::Value rules);
-  void Disable();
+  void OnOrganizedRulesReady(BlockingCategory category,
+                             std::optional<base::DictValue> rules);
+  void OnOrganizedRulesWritten(BlockingCategory category,
+                               std::optional<std::string> checksum_and_rules);
+  void Disable(BlockingCategory category);
 
-  const raw_ptr<RuleManager> rule_manager_;
-  std::unique_ptr<AdBlockerContentRuleListProvider> content_rule_list_provider_;
-  ContentInjectionHandler* content_injection_handler_;
-  RuleGroup group_;
-
-  bool is_loaded_;
-  RuleService::IndexBuildResult build_result_ = RuleService::kBuildSuccess;
-
-  std::map<uint32_t, ActiveRuleSource> rule_sources_;
+  const raw_ptr<RuleManagerImpl> rule_manager_;
   base::FilePath rules_list_folder_;
 
-  base::CancelableOnceCallback<void(base::Value)>
-      organized_rules_ready_callback_;
+  std::map<uint32_t, RuleSourceProperties> rule_sources_properties_;
+  BlockingCategories modified_categories_;
 
-  std::map<uint32_t, scoped_refptr<CompiledRules>> compiled_rules_;
-  base::Value exception_rule_;
+  std::unique_ptr<AdBlockerContentRuleListProvider> content_rule_list_provider_;
+  ContentInjectionHandler* content_injection_handler_;
 
-  base::ListValue partner_list_allowed_documents_;
+  bool is_loaded_;
+  BlockingCategories is_reorgnanizing_;
 
-  std::string organized_rules_checksum_;
+  BlockingCategoryArray<std::optional<RuleService::RulesOrganizerResult>>
+      build_result_;
+
+  BlockingCategories last_enabled_categories_;
+  BlockingCategoryArray<base::Value> category_override_rules_;
+  BlockingCategoryArray<base::Value> document_blocking_override_rules_;
+  BlockingCategoryArray<base::Value> first_party_blocking_override_rules_;
+
+  BlockingCategoryArray<base::ListValue> partner_list_allowed_documents_;
+
+  std::optional<std::string> organized_rules_checksum_;
+  base::SequenceBound<NonIosRulesAndMetadataWriter>
+      non_ios_rules_and_metadata_writer_;
 
   OrganizedRulesChangedCallback organized_rules_changed_callback_;
   RulesReadFailCallback rule_read_fail_callback_;
   base::RepeatingClosure on_start_applying_rules_;
+  base::RepeatingClosure on_done_applying_rules_;
 
   scoped_refptr<base::SequencedTaskRunner> file_task_runner_;
 

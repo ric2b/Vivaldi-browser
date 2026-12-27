@@ -8,6 +8,7 @@ import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 
+import type {BigBuffer} from '//resources/mojo/mojo/public/mojom/base/big_buffer.mojom-webui.js';
 import type {PageContentNode} from './ai_overlay_dialog.mojom-webui.js';
 import {PageCallbackRouter, PageHandlerFactory, PageHandlerRemote} from './ai_overlay_dialog.mojom-webui.js';
 import {getCss} from './app.css.js';
@@ -18,7 +19,7 @@ import {AudioPlayer} from './audio_player.js';
 import {CaptionBlockManager, formatCaptions} from './caption_block_manager.js';
 import {LocalSpeechRecognition} from './local_speech_recognition.js';
 // <if expr="_google_chrome">
-import {Conversation, State} from './internal/conversation.js';
+import {Conversation, DEFAULT_TTC_BUNDLE_URL, State} from './internal/conversation.js';
 import type {ApiConfig, ConversationConfig, Persona} from './internal/conversation.js';
 export type ConversationMessage =|{
   type: 'inputTranscription',
@@ -43,17 +44,20 @@ enum State {
 class Conversation {
   connected: boolean = false;
   pageContext: any = null;
-  constructor(_config: any, _callbacks: {
-    sendToUI: (msg: any) => void,
-    onStateChange: (state: any, oldState: any) => void,
-    onResponse: (audioData: any) => void,
-  }, _tools?: any, _router?: any, _context?: any) {}
+  constructor(
+      _config: any, _callbacks: {
+        sendToUI: (msg: any) => void,
+        onStateChange: (state: any, oldState: any) => void,
+        onResponse: (audioData: any) => void,
+      },
+      _tools?: any, _router?: any, _context?: any, _pageHandler?: any) {}
   sendAudio(..._args: any[]): void {}
   sendText(..._args: any[]): void {}
   markMockAudioEndTime(..._args: any[]): void {}
   onTranscription(..._args: any[]): void {}
   onTurnComplete(): void {}
   interrupt(): void {}
+  recordOnDeviceSpeechTranscript(..._args: any[]): void {}
   start(): Promise<void> { return Promise.resolve(); }
   stop(): void {}
 }
@@ -66,6 +70,7 @@ type ConversationConfig = {
 };
 type ConversationMessage = any;
 type Persona = any;
+const DEFAULT_TTC_BUNDLE_URL = '';
 // </if>
 /* eslint-enable @typescript-eslint/no-explicit-any */
 import {errorLog, log} from './logging.js';
@@ -309,13 +314,87 @@ export class AppElement extends CrLitElement {
         this.pageHandler.$.bindNewPipeAndPassReceiver(),
         this.pageCallbackRouter.$.bindNewPipeAndPassRemote(),
         this.toolsRemote.$.bindNewPipeAndPassReceiver());
+
+    this.pageCallbackRouter.onStreamingSessionStateChanged.addListener(
+        (connected: boolean, sessionId: string, errorMessage: string) => {
+          log(FILE, `onStreamingSessionStateChanged: connected=${connected}, session=${sessionId}, err=${errorMessage}`);
+          if (connected) {
+            this.initializationState = InitializationState.INITIALIZED;
+            this.state = State.LISTENING;
+          } else if (errorMessage) {
+            this.initializationState = InitializationState.ERROR;
+          }
+          this.requestUpdate();
+        });
+
+    this.pageCallbackRouter.onTranscriptions.addListener(
+        (input: string, output: string) => {
+          if (input) {
+            this.inputTranscription = input;
+            this.activeType = 'input';
+          }
+          if (output) {
+            this.outputTranscription = output;
+            this.activeType = 'output';
+            if (this.state !== State.TALKING) {
+              this.state = State.TALKING;
+            }
+            this.captionBlockManager.updateBlocks(
+                output, this.usePersona, Boolean(this.audioPlayer?.isPlaying()),
+                this.audioPlaybackStartTime);
+          }
+          this.requestUpdate();
+        });
+
+    this.pageCallbackRouter.onAudioOutput.addListener(
+        (audioData: BigBuffer, sequenceNumber: bigint) => {
+          if (!this.audioPlayer) {
+            this.audioPlayer = this.createAudioPlayer();
+          }
+          let uint8: Uint8Array | null = null;
+          if (audioData.bytes !== undefined) {
+            uint8 = new Uint8Array(audioData.bytes);
+          } else if (audioData.sharedMemory?.bufferHandle) {
+            const buffer = audioData.sharedMemory.bufferHandle
+                .mapBuffer(0, audioData.sharedMemory.size)
+                .buffer;
+            uint8 = new Uint8Array(buffer, 0, audioData.sharedMemory.size);
+          }
+          if (uint8 && uint8.length > 0) {
+            this.audioPlayer.playPcmBytes(uint8);
+          }
+          this.pageHandler.reportPlaybackStatus(sequenceNumber);
+        });
+
+    this.pageCallbackRouter.onGenerationStateChanged.addListener(
+        (started: boolean, completed: boolean, interrupted: boolean) => {
+          if (interrupted) {
+            this.audioPlayer?.stop();
+            this.state = State.LISTENING;
+          } else if (started) {
+            this.state = State.TALKING;
+          } else if (completed) {
+            this.state = State.LISTENING;
+          }
+          this.requestUpdate();
+        });
+  }
+
+  private isAndroidBackend(): boolean {
+    return loadTimeData.valueExists('isAndroidBackend') &&
+        loadTimeData.getBoolean('isAndroidBackend');
+  }
+
+  private isMesEnabled(): boolean {
+    return loadTimeData.valueExists('useMes') &&
+        loadTimeData.getBoolean('useMes');
   }
 
   override connectedCallback() {
     super.connectedCallback();
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('focus', this.onWindowFocus);
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' || this.isAndroidBackend()) {
       this.startConversation();
     }
   }
@@ -350,6 +429,9 @@ export class AppElement extends CrLitElement {
   }
 
   private onVisibilityChange = () => {
+    if (this.isAndroidBackend()) {
+      return;
+    }
     if (document.visibilityState === 'visible') {
       this.startConversation();
     } else {
@@ -417,7 +499,8 @@ export class AppElement extends CrLitElement {
           onStateChange: (state) => this.onConversationStateChanged(state),
           onResponse: (audioData) => this.onAudioOutput(audioData),
         },
-        this.toolsRemote, this.pageCallbackRouter, this.initialPageContext);
+        this.toolsRemote, this.pageCallbackRouter, this.initialPageContext,
+        this.pageHandler);
 
     if (this.unregisterPageContextListeners) {
       this.unregisterPageContextListeners();
@@ -440,25 +523,47 @@ export class AppElement extends CrLitElement {
 
     this.pageHandler.updateAudioEnergy(energy);
 
-    this.energyAnimationId = requestAnimationFrame(this.energyAnimationLoop);
+    if (!this.isAndroidBackend()) {
+      this.energyAnimationId = requestAnimationFrame(this.energyAnimationLoop);
+    }
   };
 
   private startEnergyAnimation() {
     if (this.energyAnimationId === null) {
-      this.energyAnimationId = requestAnimationFrame(this.energyAnimationLoop);
+      // On Android, this runs in a background/offscreen WebContents without
+      // active rendering, so requestAnimationFrame does not tick. Fallback to
+      // setInterval to pump audio energy updates to the native toolbar.
+      this.energyAnimationId = this.isAndroidBackend() ?
+          window.setInterval(this.energyAnimationLoop, 50) :
+          requestAnimationFrame(this.energyAnimationLoop);
     }
   }
 
   private stopEnergyAnimation() {
     if (this.energyAnimationId !== null) {
-      cancelAnimationFrame(this.energyAnimationId);
+      if (this.isAndroidBackend()) {
+        window.clearInterval(this.energyAnimationId);
+      } else {
+        cancelAnimationFrame(this.energyAnimationId);
+      }
       this.energyAnimationId = null;
       this.pageHandler.updateAudioEnergy(0.0);
     }
   }
 
   private onAudioInput(sampleRate: number, data: string) {
-    this.conversation?.sendAudio(sampleRate, data);
+    if (this.isMesEnabled()) {
+      try {
+        const binaryString = atob(data);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+        this.pageHandler.sendAudioChunk({bytes: Array.from(bytes)});
+      } catch (_e) {}
+    } else {
+      this.conversation?.sendAudio(sampleRate, data);
+    }
   }
 
   private onAudioOutput(audioData: string) {
@@ -545,7 +650,11 @@ export class AppElement extends CrLitElement {
       if (text) {
         this.localSpeechRecognition.stop();
         log(FILE, `Injecting text: ${text}`);
-        this.conversation?.sendText(text);
+        if (this.isMesEnabled()) {
+          this.pageHandler.sendTextInput(text);
+        } else {
+          this.conversation?.sendText(text);
+        }
         input.value = '';
       }
     }
@@ -632,7 +741,21 @@ export class AppElement extends CrLitElement {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      // On Android, enabling echoCancellation activates the platform
+      // ECHO_CANCELLER effect, which puts Android into VoIP communication mode
+      // (MODE_IN_COMMUNICATION / AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION) and
+      // causes Android AudioPolicy to silence concurrent microphone streams
+      // (such as Screen Recorder). Disabling echoCancellation keeps Android in
+      // MODE_NORMAL while still allowing WebRTC software noiseSuppression and
+      // autoGainControl.
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: this.isAndroidBackend() ? {
+          echoCancellation: false,
+          noiseSuppression: true,
+          autoGainControl: true,
+        } :
+                                         true,
+      });
       return new MicrophoneAudioCapturer(stream);
     } catch (e) {
       log(FILE, 'No Microphone Found', e);
@@ -649,7 +772,11 @@ export class AppElement extends CrLitElement {
     this.initializationState = InitializationState.CONNECTING;
 
     try {
-      const ttcBundleUrl = loadTimeData.getString('ttcBundleUrl');
+      const ttcBundleUrl =
+          (loadTimeData.valueExists('ttcBundleUrl') ?
+               loadTimeData.getString('ttcBundleUrl') :
+               '') ||
+          DEFAULT_TTC_BUNDLE_URL;
       const bundle = await this.initializeResourceBundle(ttcBundleUrl);
 
       log(FILE, 'Bundle initialized');
@@ -675,11 +802,14 @@ export class AppElement extends CrLitElement {
         },
       };
 
-      if (!this.conversation) {
-        this.conversation = this.createConversation(config);
+      if (this.isMesEnabled()) {
+        this.pageHandler.startStreamingSession();
+      } else {
+        if (!this.conversation) {
+          this.conversation = this.createConversation(config);
+        }
+        await this.conversation.start();
       }
-
-      await this.conversation.start();
 
       this.audioPlayer = this.createAudioPlayer();
       this.audioCapturer = await this.createAudioCapturer();
@@ -689,14 +819,19 @@ export class AppElement extends CrLitElement {
       }
       this.startEnergyAnimation();
 
+      this.state = State.LISTENING;
       this.initializationState = InitializationState.INITIALIZED;
     } catch (e) {
       this.initializationState = InitializationState.ERROR;
       errorLog(FILE, 'startConversation failed: ', e);
+      this.stopConversation();
     }
   }
 
   private stopConversation() {
+    if (this.isMesEnabled()) {
+      this.pageHandler.stopStreamingSession();
+    }
     if (this.conversation?.connected) {
       log(FILE, 'Conversation connected, stopping it.');
       this.conversation.stop();
@@ -770,6 +905,10 @@ export class AppElement extends CrLitElement {
     this.inputTranscription = text;
     this.isLocalTranscription = true;
     this.activeType = 'input';
+
+    if (this.conversation) {
+      this.conversation.recordOnDeviceSpeechTranscript(text);
+    }
 
     clearTimeout(this.transcriptionTimeout);
     this.transcriptionTimeout = window.setTimeout(() => {

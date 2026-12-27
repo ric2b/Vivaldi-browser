@@ -15,13 +15,13 @@
 #include "base/lazy_instance.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
+#include "base/process/process.h"
 #include "base/task/single_thread_task_runner.h"
-#include "chrome/browser/browser_process.h"
 #include "chrome/browser/chromeos/app_mode/kiosk_browser_window_handler.h"
 #include "chrome/browser/chromeos/app_mode/kiosk_metrics_service.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #include "chromeos/dbus/power/power_manager_client.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -58,27 +58,32 @@ void RebootDevice() {
 
 // Sends a SIGFPE signal to plugin subprocesses that matches `child_ids`
 // to trigger a dump.
-void DumpPluginProcess(const std::set<int>& child_ids) {
+void DumpPluginProcess(const std::set<content::ChildProcessId>& child_ids) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
 
   bool dump_requested = false;
 
-  content::BrowserChildProcessHostIterator iter(
-      content::PROCESS_TYPE_PPAPI_PLUGIN_DEPRECATED);
-  while (!iter.Done()) {
+  for (content::BrowserChildProcessHostIterator iter(
+           content::PROCESS_TYPE_PPAPI_PLUGIN_DEPRECATED);
+       !iter.Done(); ++iter) {
     const content::ChildProcessData& data = iter.GetData();
-    if (child_ids.count(data.id) == 1) {
+    if (child_ids.contains(data.GetChildProcessId())) {
+      const base::Process& process = iter.GetProcess();
+      if (!process.IsValid()) {
+        LOG(WARNING) << "Plugin process is not valid, skipping dump for: "
+                     << data.name;
+        continue;
+      }
       // Send a signal to dump the plugin process.
-      if (kill(data.GetProcess().Handle(), SIGFPE) == 0) {
+      if (kill(process.Handle(), SIGFPE) == 0) {
         dump_requested = true;
       } else {
         PLOG(WARNING) << "Failed to send SIGFPE to plugin process"
-                      << ", pid=" << data.GetProcess().Pid()
+                      << ", pid=" << process.Pid()
                       << ", type=" << data.process_type
                       << ", name=" << data.name;
       }
     }
-    ++iter;
   }
 
   // Wait a bit to let dump finish (if requested) before rebooting the device.
@@ -154,7 +159,8 @@ class KioskBrowserSession::PluginHandlerDelegateImpl
     return false;
   }
 
-  void OnPluginHung(const std::set<int>& hung_plugins) override {
+  void OnPluginHung(
+      const std::set<content::ChildProcessId>& hung_plugins) override {
     if (owner_->is_shutting_down()) {
       return;
     }
@@ -170,14 +176,15 @@ class KioskBrowserSession::PluginHandlerDelegateImpl
 };
 #endif
 
-KioskBrowserSession::KioskBrowserSession(Profile* profile)
-    : KioskBrowserSession(profile,
-                          base::BindOnce(chrome::AttemptUserExit),
-                          g_browser_process->local_state()) {}
+KioskBrowserSession::KioskBrowserSession(PrefService* local_state,
+                                         Profile* profile)
+    : KioskBrowserSession(local_state,
+                          profile,
+                          base::BindOnce(chrome::AttemptUserExit)) {}
 
-KioskBrowserSession::KioskBrowserSession(Profile* profile,
-                                         base::OnceClosure attempt_user_exit,
-                                         PrefService* local_state)
+KioskBrowserSession::KioskBrowserSession(PrefService* local_state,
+                                         Profile* profile,
+                                         base::OnceClosure attempt_user_exit)
     : KioskBrowserSession(profile,
                           std::move(attempt_user_exit),
                           std::make_unique<KioskMetricsService>(local_state)) {}
@@ -190,9 +197,9 @@ KioskBrowserSession::~KioskBrowserSession() {
 
 // static
 std::unique_ptr<KioskBrowserSession> KioskBrowserSession::CreateForTesting(
+    PrefService* local_state,
     Profile* profile,
     base::OnceClosure attempt_user_exit,
-    PrefService* local_state,
     const std::vector<std::string>& crash_dirs) {
   return base::WrapUnique(new KioskBrowserSession(
       profile, std::move(attempt_user_exit),
@@ -231,15 +238,13 @@ void KioskBrowserSession::InitForChromeAppKiosk(const std::string& app_id) {
   metrics_service_->RecordKioskSessionStarted();
 }
 
-void KioskBrowserSession::InitForWebKiosk(
-    const std::optional<std::string>& web_app_name) {
-  CreateBrowserWindowHandler(web_app_name);
+void KioskBrowserSession::InitForWebKiosk(const webapps::AppId& web_app_id) {
+  CreateBrowserWindowHandler(web_app_id);
   metrics_service_->RecordKioskSessionWebStarted();
 }
 
-void KioskBrowserSession::InitForIwaKiosk(
-    const std::optional<std::string>& app_name) {
-  CreateBrowserWindowHandler(app_name);
+void KioskBrowserSession::InitForIwaKiosk(const webapps::AppId& app_id) {
+  CreateBrowserWindowHandler(app_id);
   metrics_service_->RecordKioskSessionIwaStarted();
 }
 
@@ -267,9 +272,9 @@ KioskBrowserSession::KioskBrowserSession(
 }
 
 void KioskBrowserSession::CreateBrowserWindowHandler(
-    const std::optional<std::string>& web_app_name) {
+    const std::optional<webapps::AppId>& web_app_id) {
   browser_window_handler_ = std::make_unique<KioskBrowserWindowHandler>(
-      profile(), web_app_name,
+      profile(), web_app_id,
       base::BindRepeating(&KioskBrowserSession::OnHandledNewBrowserWindow,
                           weak_ptr_factory_.GetWeakPtr()),
       base::BindOnce(&KioskBrowserSession::Shutdown,
@@ -322,11 +327,11 @@ void KioskBrowserSession::Shutdown() {
   std::move(attempt_user_exit_).Run();
 }
 
-Browser* KioskBrowserSession::GetSettingsBrowserForTesting() {
-  if (browser_window_handler_) {
-    return browser_window_handler_->GetSettingsBrowserForTesting();  // IN-TEST
-  }
-  return nullptr;
+ash::BrowserDelegate* KioskBrowserSession::GetSettingsBrowserForTesting() {
+  return browser_window_handler_
+             ? browser_window_handler_
+                   ->GetSettingsBrowserForTesting()  // IN-TEST
+             : nullptr;
 }
 
 }  // namespace chromeos

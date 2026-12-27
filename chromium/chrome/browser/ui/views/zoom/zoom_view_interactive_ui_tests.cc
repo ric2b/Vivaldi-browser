@@ -5,17 +5,18 @@
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.h"
 #include "chrome/browser/ui/views/location_bar/zoom_bubble_view.h"
-#include "chrome/browser/ui/views/page_action/page_action_icon_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
+#include "chrome/browser/ui/views/page_action/test_support/page_action_test_accessor.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
 #include "components/omnibox/common/omnibox_features.h"
@@ -35,9 +36,7 @@ namespace {
 
 class ZoomViewInteractiveUiTest : public InteractiveBrowserTest {
  public:
-  ZoomViewInteractiveUiTest() {
-    scoped_feature_list_.InitAndEnableFeature(features::kPageActionsMigration);
-  }
+  ZoomViewInteractiveUiTest() = default;
 
   ZoomViewInteractiveUiTest(const ZoomViewInteractiveUiTest&) = delete;
   ZoomViewInteractiveUiTest& operator=(const ZoomViewInteractiveUiTest&) =
@@ -48,7 +47,7 @@ class ZoomViewInteractiveUiTest : public InteractiveBrowserTest {
  protected:
   int GetZoomPercent() {
     content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
+        browser()->GetTabStripModel()->GetActiveWebContents();
 
     return ZoomController::FromWebContents(web_contents)->GetZoomPercent();
   }
@@ -89,6 +88,21 @@ class ZoomViewInteractiveUiTest : public InteractiveBrowserTest {
         StopObservingState(kZoomBubbleVisible));
   }
 
+  auto ZoomAccessor() {
+    return page_actions::PageActionTestAccessor(browser(),
+                                                kActionShowZoomBubble);
+  }
+
+  auto CheckZoomToolTip(std::u16string_view expected) {
+    return CheckResult([&]() { return ZoomAccessor().GetTooltipText(); },
+                       expected);
+  }
+
+  auto CheckZoomAccessibleName(std::u16string_view expected) {
+    return CheckResult([&]() { return ZoomAccessor().GetAccessibleName(); },
+                       expected);
+  }
+
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
@@ -98,60 +112,48 @@ IN_PROC_BROWSER_TEST_F(ZoomViewInteractiveUiTest, ZoomStateUpdates) {
   ui::ImageModel zoom_in_image;
   RunTestSequence(
       WaitForZoomBubbleHide(), DoZoomIn(),
-      WaitForShow(kActionItemZoomElementId),
-      CheckViewProperty(kActionItemZoomElementId,
-                        &page_actions::PageActionView::GetTooltipText,
-                        u"Zoom: 110%"),
-      CheckViewProperty(kActionItemZoomElementId,
-                        &page_actions::PageActionView::GetAccessibleName,
-                        u"Zoom: 110%"),
+      WaitForShow(kActionItemZoomElementId), CheckZoomToolTip(u"Zoom: 110%"),
+      CheckZoomAccessibleName(u"Zoom: 110%"),
       CheckResult([&]() { return GetZoomPercent(); }, testing::Eq(110)),
-      WithView(kActionItemZoomElementId,
-               [&](page_actions::PageActionView* page_action_view) {
-                 zoom_in_image =
-                     page_action_view
-                         ->GetImageModel(views::Button::STATE_NORMAL)
-                         .value();
-               }),
+      Do([&]() { zoom_in_image = ZoomAccessor().GetImage(); }),
       WaitForZoomBubbleShow(), DoZoomReset(), WaitForZoomBubbleShow(),
       CheckResult([&]() { return GetZoomPercent(); }, testing::Eq(100)),
       DoZoomOut(), WaitForShow(kActionItemZoomElementId),
-      CheckViewProperty(kActionItemZoomElementId,
-                        &page_actions::PageActionView::GetTooltipText,
-                        u"Zoom: 90%"),
-      CheckViewProperty(kActionItemZoomElementId,
-                        &page_actions::PageActionView::GetAccessibleName,
-                        u"Zoom: 90%"),
+      CheckZoomToolTip(u"Zoom: 90%"), CheckZoomAccessibleName(u"Zoom: 90%"),
       CheckResult([&]() { return GetZoomPercent(); }, testing::Eq(90)),
-      CheckView(kActionItemZoomElementId,
-                [&](page_actions::PageActionView* page_action_view) {
-                  return page_action_view
-                             ->GetImageModel(views::Button::STATE_NORMAL)
-                             .value() != zoom_in_image;
-                }),
+      Check([&]() { return ZoomAccessor().GetImage() != zoom_in_image; }),
       WaitForZoomBubbleShow());
 }
 
 IN_PROC_BROWSER_TEST_F(ZoomViewInteractiveUiTest,
                        ShowAndHideZoomBubbleByClickWithMouse) {
-  RunTestSequence(WaitForZoomBubbleHide(), DoZoomIn(),
-                  WaitForShow(kActionItemZoomElementId),
-                  MoveMouseTo(kActionItemZoomElementId), ClickMouse(),
-                  WaitForZoomBubbleShow(),
-                  MoveMouseTo(kActionItemZoomElementId), ClickMouse(),
-                  WaitForZoomBubbleHide(),
-                  MoveMouseTo(kActionItemZoomElementId), ClickMouse(),
-                  WaitForZoomBubbleShow());
+  RunTestSequence(
+      Do([&]() {
+        // Disable click suppression so this can be tested without sleeps.
+        ZoomAccessor().SetSuppressionThreshold(base::TimeDelta());
+      }),
+      WaitForZoomBubbleHide(), DoZoomIn(),
+      WaitForShow(kActionItemZoomElementId),
+      MoveMouseTo(kActionItemZoomElementId), ClickMouse(),
+      WaitForZoomBubbleShow(), MoveMouseTo(kActionItemZoomElementId),
+      ClickMouse(), WaitForZoomBubbleHide(),
+      CheckResult(
+          [&]() { return ZoomBubbleCoordinator::From(browser())->IsShowing(); },
+          false),
+      MoveMouseTo(kActionItemZoomElementId), ClickMouse(),
+      WaitForZoomBubbleShow());
 }
 
 IN_PROC_BROWSER_TEST_F(ZoomViewInteractiveUiTest,
                        ShowAndHideZoomBubbleByClickWithKeyboardPress) {
-  RunTestSequence(
-      WaitForZoomBubbleHide(), DoZoomIn(),
-      WaitForShow(kActionItemZoomElementId),
-      PressButton(kActionItemZoomElementId), WaitForZoomBubbleShow(),
-      PressButton(kActionItemZoomElementId), WaitForZoomBubbleHide(),
-      PressButton(kActionItemZoomElementId), WaitForZoomBubbleShow());
+  RunTestSequence(WaitForZoomBubbleHide(), DoZoomIn(),
+                  WaitForShow(kActionItemZoomElementId),
+                  PressButton(kActionItemZoomElementId, InputType::kKeyboard),
+                  WaitForZoomBubbleShow(),
+                  PressButton(kActionItemZoomElementId, InputType::kKeyboard),
+                  WaitForZoomBubbleHide(),
+                  PressButton(kActionItemZoomElementId, InputType::kKeyboard),
+                  WaitForZoomBubbleShow());
 }
 
 // Verifies that after a "Reset", and then after the closing of the
@@ -198,15 +200,10 @@ IN_PROC_BROWSER_TEST_F(ZoomViewInteractiveUiTest,
       WaitForZoomBubbleHide(), DoZoomIn(),
       WaitForShow(kActionItemZoomElementId),
       CheckResult([&]() { return GetZoomPercent(); }, testing::Eq(110)),
-      CheckViewProperty(kActionItemZoomElementId,
-                        &page_actions::PageActionView::GetAccessibleName,
-                        u"Zoom: 110%"),
+      CheckZoomAccessibleName(u"Zoom: 110%"),
       MoveMouseTo(kActionItemZoomElementId), ClickMouse(),
       WaitForZoomBubbleShow(), DoZoomIn(),
-      CheckViewProperty(kActionItemZoomElementId,
-                        &page_actions::PageActionView::GetAccessibleName,
-                        u"Zoom: 125%"),
-      WaitForZoomBubbleShow());
+      CheckZoomAccessibleName(u"Zoom: 125%"), WaitForZoomBubbleShow());
 }
 
 }  // namespace

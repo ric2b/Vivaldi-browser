@@ -4,24 +4,37 @@
 
 package org.chromium.chrome.browser.glic;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 
 import androidx.annotation.IntDef;
 
+import org.jni_zero.CalledByNative;
+import org.jni_zero.JNINamespace;
+import org.jni_zero.JniType;
+
+import org.chromium.base.Callback;
+import org.chromium.base.ContextUtils;
+import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.actor.ActorKeyedService;
 import org.chromium.chrome.browser.actor.ActorKeyedServiceFactory;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
+import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarController;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarManageable;
+import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.modaldialog.ModalDialogManager;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.WeakHashMap;
 
 /** Utility class for Glic-related UI actions. */
+@JNINamespace("glic")
 @NullMarked
 public class GlicHelper {
     @IntDef({Caller.SETTINGS_ACTIVITY, Caller.SNACKBAR_ACTIVITY, Caller.NEW_TAB_PAGE})
@@ -34,6 +47,72 @@ public class GlicHelper {
 
     private static final WeakHashMap<SnackbarManageable, Boolean> sShownSnackbars =
             new WeakHashMap<>();
+
+    /**
+     * Shows a snackbar indicating the microphone is disabled, with a settings action button.
+     *
+     * @param windowAndroid The window hosting the activity.
+     */
+    @CalledByNative
+    static void showMicDisabledSnackbar(WindowAndroid windowAndroid) {
+        if (windowAndroid.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            return;
+        }
+        Activity activity = windowAndroid.getActivity().get();
+        if (activity == null || !(activity instanceof SnackbarManageable)) {
+            return;
+        }
+        SnackbarManager snackbarManager = ((SnackbarManageable) activity).getSnackbarManager();
+        if (snackbarManager == null) {
+            return;
+        }
+
+        SnackbarController controller =
+                new SnackbarController() {
+                    @Override
+                    public void onAction(@Nullable Object actionData) {
+                        RecordUserAction.record(
+                                "Glic.Interaction.MicDisabledSnackbar.SettingsClicked");
+                        GlicUiUtils.openAppDetailsSettings(ContextUtils.getApplicationContext());
+                    }
+
+                    @Override
+                    public void onDismissNoAction(@Nullable Object actionData) {}
+                };
+        snackbarManager.showSnackbar(
+                Snackbar.make(
+                                activity.getString(R.string.glic_mic_disabled_snackbar),
+                                controller,
+                                Snackbar.TYPE_ACTION,
+                                Snackbar.UMA_GLIC_MIC_DISABLED)
+                        .setAction(activity.getString(R.string.settings), null));
+    }
+
+    /**
+     * Shows a Chrome-owned modal dialog asking the user for microphone permission for Gemini.
+     *
+     * <p>This is a pre-prompt shown before the Android OS permission dialog so that the user
+     * understands why Gemini needs the microphone.
+     *
+     * @param windowAndroid The window hosting the activity.
+     * @param callback Invoked exactly once with true if the user taps "Allow", or false if the
+     *     dialog is rejected or dismissed for any other reason. The dialog can outlive the object
+     *     that requested it, so the native callback must be bound to a weak pointer (see
+     *     glic_helper_android.h).
+     */
+    @CalledByNative
+    static void showMicPermissionDialog(
+            WindowAndroid windowAndroid,
+            @JniType("base::OnceCallback<void(bool)>&&") Callback<Boolean> callback) {
+        Activity activity = windowAndroid.getActivity().get();
+        ModalDialogManager modalDialogManager = windowAndroid.getModalDialogManager();
+        if (activity == null || modalDialogManager == null) {
+            callback.onResult(false);
+            return;
+        }
+
+        new GlicMicPermissionDialogCoordinator(activity, modalDialogManager).show(callback);
+    }
 
     /**
      * Shows a snackbar indicating Glic is not available in Incognito mode.
@@ -72,6 +151,50 @@ public class GlicHelper {
                                 Snackbar.UMA_GLIC));
             }
         }
+    }
+
+    /**
+     * Shows a snackbar indicating the Glic button was unpinned, with an undo action button.
+     *
+     * @param activity The Android {@link Activity}.
+     * @param profile The current {@link Profile}.
+     */
+    public static void showUnpinnedSnackbar(Activity activity, Profile profile) {
+        if (activity instanceof SnackbarManageable) {
+            SnackbarManager snackbarManager = ((SnackbarManageable) activity).getSnackbarManager();
+            if (snackbarManager != null) {
+                showUnpinnedSnackbar(snackbarManager, activity, profile);
+            }
+        }
+    }
+
+    /**
+     * Shows a snackbar indicating the Glic button was unpinned, with an undo action button.
+     *
+     * @param snackbarManager The {@link SnackbarManager} used to show the snackbar.
+     * @param context The Android {@link Context}.
+     * @param profile The current {@link Profile}.
+     */
+    public static void showUnpinnedSnackbar(
+            SnackbarManager snackbarManager, Context context, Profile profile) {
+        SnackbarController controller =
+                new SnackbarController() {
+                    @Override
+                    public void onAction(@Nullable Object actionData) {
+                        RecordUserAction.record("Glic.Interaction.TabStripButton.UndoUnpin");
+                        GlicUtils.setButtonPinnedToTabStrip(profile, true);
+                    }
+
+                    @Override
+                    public void onDismissNoAction(@Nullable Object actionData) {}
+                };
+        snackbarManager.showSnackbar(
+                Snackbar.make(
+                                context.getString(R.string.glic_button_unpinned),
+                                controller,
+                                Snackbar.TYPE_ACTION,
+                                Snackbar.UMA_GLIC_UNPIN_UNDO)
+                        .setAction(context.getString(R.string.undo), null));
     }
 
     /**

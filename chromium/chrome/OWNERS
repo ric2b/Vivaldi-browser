@@ -25,6 +25,7 @@ treib@chromium.org
 
 # Reviewers in EST (GMT-5)
 avi@chromium.org
+ckitagawa@chromium.org
 dfried@chromium.org
 thakis@chromium.org
 yfriedman@chromium.org
@@ -35,6 +36,7 @@ dpenning@chromium.org
 dtrainor@chromium.org
 erikchen@chromium.org
 estalin@chromium.org
+meiliang@chromium.org
 nyquist@chromium.org
 ssid@chromium.org
 sophiechang@chromium.org
@@ -48,7 +50,6 @@ wenyufu@chromium.org
 # Temporary reviewers for the purposes of work on the Ash //chrome refactor
 # (go/ash-chrome-refactor). Please only send mechanical changes for this project
 # to these reviewers; other CLs should be sent to the reviewers above.
-khorimoto@chromium.org
 neis@chromium.org
 
 # Reviews for code that is built only for chromeos-chrome as a part of OS

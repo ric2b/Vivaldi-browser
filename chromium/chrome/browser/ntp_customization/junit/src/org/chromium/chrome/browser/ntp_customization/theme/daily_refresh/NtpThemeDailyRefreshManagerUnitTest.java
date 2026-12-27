@@ -27,7 +27,6 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.FakeTimeTestRule;
 import org.chromium.base.TimeUtils;
@@ -46,7 +45,6 @@ import java.io.File;
 
 /** Unit tests for {@link NtpThemeDailyRefreshManager}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @Features.EnableFeatures({ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2})
 public class NtpThemeDailyRefreshManagerUnitTest {
     @Rule public MockitoRule mMockitoJUnit = MockitoJUnit.rule();
@@ -244,7 +242,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         NtpCustomizationUtils.setCustomBackgroundInfoToSharedPreference(customInfo);
 
         // Verify getters return regular info.
-        assertEquals(Color.RED, mManager.getNtpThemeColorForThemeCollection());
+        assertEquals(Integer.valueOf(Color.RED), mManager.getNtpThemeColorForThemeCollection());
         assertEquals(
                 imageInfo.getPortraitMatrix(),
                 mManager.getNtpBackgroundImageInfoForThemeCollection().getPortraitMatrix());
@@ -275,7 +273,7 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         mManager.setDailyUpdateStatusForThemeCollection(TimeUtils.currentTimeMillis());
 
         // Verify getters return daily refresh info.
-        assertEquals(Color.BLUE, mManager.getNtpThemeColorForThemeCollection());
+        assertEquals(Integer.valueOf(Color.BLUE), mManager.getNtpThemeColorForThemeCollection());
         assertEquals(
                 dailyRefreshImageInfo.getPortraitMatrix(),
                 mManager.getNtpBackgroundImageInfoForThemeCollection().getPortraitMatrix());
@@ -311,7 +309,8 @@ public class NtpThemeDailyRefreshManagerUnitTest {
         // 5. Verify results.
         assertEquals(timeStamp, NtpCustomizationUtils.getDailyRefreshTimestampToSharedPreference());
         assertEquals(
-                Color.BLUE, NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
+                Integer.valueOf(Color.BLUE),
+                NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
         // Verify file was moved.
         assertTrue(NtpCustomizationUtils.createBackgroundImageFile().exists());
         assertFalse(dailyRefreshFile.exists());

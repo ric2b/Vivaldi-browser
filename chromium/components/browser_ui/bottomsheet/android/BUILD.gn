@@ -6,17 +6,33 @@ import("//build/config/android/rules.gni")
 import("//chrome/android/features/android_library_factory_tmpl.gni")
 import("//third_party/jni_zero/jni_zero.gni")
 
+source_set("android") {
+  sources = [
+    "bottom_sheet_feature_map.cc",
+    "features.cc",
+    "features.h",
+  ]
+  deps = [
+    ":bottomsheet_jni_headers",
+    "//base",
+  ]
+}
+
 android_library("java") {
+  srcjar_deps = [ ":bottomsheet_jni_headers" ]
   sources = [
     "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetContent.java",
     "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetController.java",
     "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetControllerProvider.java",
+    "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetFeatureMap.java",
     "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetListViewBase.java",
     "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetObserver.java",
     "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetRecyclerScrollListener.java",
-    "java/src/org/chromium/components/browser_ui/bottomsheet/EmptyBottomSheetObserver.java",
+    "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetType.java",
+    "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetUtils.java",
     "java/src/org/chromium/components/browser_ui/bottomsheet/ExpandedSheetHelper.java",
     "java/src/org/chromium/components/browser_ui/bottomsheet/ItemDividerBase.java",
+    "java/src/org/chromium/components/browser_ui/bottomsheet/UserCriticalFeature.java",
   ]
 
   deps = [
@@ -30,6 +46,7 @@ android_library("java") {
     "//third_party/androidx:androidx_recyclerview_recyclerview_java",
     "//third_party/jni_zero:jni_zero_java",
     "//ui/accessibility:ax_base_java",
+    "//ui/android:ui_android_features_java",
     "//ui/android:ui_java",
   ]
   resources_package = "org.chromium.components.browser_ui.bottomsheet"
@@ -39,12 +56,15 @@ android_resources("java_resources") {
   sources = [
     "java/res/drawable/bottom_sheet_desktop_background.xml",
     "java/res/layout/bottom_sheet.xml",
-    "java/res/layout/bottom_sheet_handlebar.xml",
+    "java/res/layout/bottom_sheet_desktop.xml",
     "java/res/values/colors.xml",
     "java/res/values/dimens.xml",
   ]
 
-  deps = [ "//components/browser_ui/strings/android:browser_ui_strings_grd" ]
+  deps = [
+    "//components/browser_ui/strings/android:browser_ui_strings_grd",
+    "//components/browser_ui/widget/android:java_resources",
+  ]
 }
 
 # The only dependent on this code outside of this component should be glue.
@@ -73,6 +93,9 @@ android_library_factory("factory_java") {
   ]
 }
 
-generate_jni("jni") {
-  sources = [ "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetControllerProvider.java" ]
+generate_jni("bottomsheet_jni_headers") {
+  sources = [
+    "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetControllerProvider.java",
+    "java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetFeatureMap.java",
+  ]
 }

@@ -7,14 +7,21 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/rand_util.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "sql/sqlite_result_code.h"
+#include "sql/statement.h"
 #include "sql/test/scoped_error_expecter.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/sqlite/sqlite3.h"
 
 namespace critical_actions {
+
+using ::testing::HasSubstr;
+using ::testing::Not;
 
 class CriticalActionDatabaseTest : public testing::Test {
  public:
@@ -24,6 +31,17 @@ class CriticalActionDatabaseTest : public testing::Test {
   void SetUp() override {
     ASSERT_TRUE(temp_dir_.CreateUniqueTempDir());
     db_path_ = temp_dir_.GetPath().AppendASCII("TestCriticalActions.db");
+  }
+
+  // Returns an entry with valid default values and a unique random ID.
+  // Tests only need to override fields relevant to their specific scenario.
+  CriticalActionEntry CreateDefaultEntry() {
+    CriticalActionEntry entry;
+    entry.critical_action_id =
+        base::Uuid::GenerateRandomV4().AsLowercaseString();
+    entry.timestamp = base::Time::Now();
+    entry.action_type = ActionType::kFormFill;
+    return entry;
   }
 
   base::test::TaskEnvironment task_environment_;
@@ -42,34 +60,31 @@ TEST_F(CriticalActionDatabaseTest, AddAndGetEntry) {
   CriticalActionDatabase database(db_path_);
   ASSERT_TRUE(database.Init());
 
-  const std::string action_id =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry;
-  entry.critical_action_id = action_id;
-  entry.timestamp = base::Time::Now();
+  CriticalActionEntry entry = CreateDefaultEntry();
   entry.visit_id = base::RandIntInclusive(1, 1000000);
   entry.conversation_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   entry.actor_task_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-  entry.action_type = ActionType::kFormFill;
-  entry.url = GURL("https://example.com/login");
   entry.metadata = "{\"key\": \"val\"}";
 
   EXPECT_TRUE(database.AddCriticalAction(entry));
 
-  auto retrieved = database.GetCriticalAction(action_id);
+  auto retrieved = database.GetCriticalAction(entry.critical_action_id);
   ASSERT_TRUE(retrieved.has_value());
   EXPECT_EQ(*retrieved, entry);
+  EXPECT_EQ(retrieved->critical_action_id, entry.critical_action_id);
+  EXPECT_EQ(retrieved->actor_task_id, entry.actor_task_id);
+  EXPECT_EQ(retrieved->conversation_id, entry.conversation_id);
+  EXPECT_EQ(retrieved->metadata, entry.metadata);
 
   database.Close();
 }
 
 TEST_F(CriticalActionDatabaseTest, AddDuplicateEntryFails) {
+  base::HistogramTester histogram_tester;
   CriticalActionDatabase database(db_path_);
   ASSERT_TRUE(database.Init());
 
-  CriticalActionEntry entry;
-  entry.critical_action_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-  entry.timestamp = base::Time::Now();
+  CriticalActionEntry entry = CreateDefaultEntry();
   entry.action_type = ActionType::kDownload;
 
   EXPECT_TRUE(database.AddCriticalAction(entry));
@@ -80,6 +95,10 @@ TEST_F(CriticalActionDatabaseTest, AddDuplicateEntryFails) {
   // Primary key constraint should make duplicate insertion fail (return false).
   EXPECT_FALSE(database.AddCriticalAction(entry));
   EXPECT_TRUE(expecter.SawExpectedErrors());
+
+  histogram_tester.ExpectBucketCount(
+      "CriticalActions.Database.SqliteError",
+      sql::SqliteLoggedResultCode::kConstraintPrimaryKey, 1);
 
   database.Close();
 }
@@ -99,17 +118,13 @@ TEST_F(CriticalActionDatabaseTest, DeleteSingleEntry) {
   CriticalActionDatabase database(db_path_);
   ASSERT_TRUE(database.Init());
 
-  const std::string action_id =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry;
-  entry.critical_action_id = action_id;
-  entry.timestamp = base::Time::Now();
+  CriticalActionEntry entry = CreateDefaultEntry();
   entry.action_type = ActionType::kSettingChange;
 
   EXPECT_TRUE(database.AddCriticalAction(entry));
-  EXPECT_TRUE(database.DeleteCriticalAction(action_id));
+  EXPECT_TRUE(database.DeleteCriticalAction(entry.critical_action_id));
 
-  auto retrieved = database.GetCriticalAction(action_id);
+  auto retrieved = database.GetCriticalAction(entry.critical_action_id);
   EXPECT_FALSE(retrieved.has_value());
 
   database.Close();
@@ -121,28 +136,16 @@ TEST_F(CriticalActionDatabaseTest, DeleteInTimeRange) {
 
   base::Time base_time = base::Time::Now();
 
-  const std::string action_id_1 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry1;
-  entry1.critical_action_id = action_id_1;
+  CriticalActionEntry entry1 = CreateDefaultEntry();
   entry1.timestamp = base_time - base::Hours(2);
-  entry1.action_type = ActionType::kFormFill;
   ASSERT_TRUE(database.AddCriticalAction(entry1));
 
-  const std::string action_id_2 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry2;
-  entry2.critical_action_id = action_id_2;
+  CriticalActionEntry entry2 = CreateDefaultEntry();
   entry2.timestamp = base_time;
-  entry2.action_type = ActionType::kFormFill;
   ASSERT_TRUE(database.AddCriticalAction(entry2));
 
-  const std::string action_id_3 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry3;
-  entry3.critical_action_id = action_id_3;
+  CriticalActionEntry entry3 = CreateDefaultEntry();
   entry3.timestamp = base_time + base::Hours(2);
-  entry3.action_type = ActionType::kFormFill;
   ASSERT_TRUE(database.AddCriticalAction(entry3));
 
   // Delete everything around the middle entry (base_time).
@@ -152,11 +155,14 @@ TEST_F(CriticalActionDatabaseTest, DeleteInTimeRange) {
       base_time - base::Hours(1), base_time + base::Hours(1)));
 
   // entry1 should remain (2 hours ago)
-  EXPECT_TRUE(database.GetCriticalAction(action_id_1).has_value());
+  EXPECT_TRUE(
+      database.GetCriticalAction(entry1.critical_action_id).has_value());
   // entry2 should have been deleted (exactly base_time)
-  EXPECT_FALSE(database.GetCriticalAction(action_id_2).has_value());
+  EXPECT_FALSE(
+      database.GetCriticalAction(entry2.critical_action_id).has_value());
   // entry3 should remain (2 hours from now)
-  EXPECT_TRUE(database.GetCriticalAction(action_id_3).has_value());
+  EXPECT_TRUE(
+      database.GetCriticalAction(entry3.critical_action_id).has_value());
 
   database.Close();
 }
@@ -169,26 +175,16 @@ TEST_F(CriticalActionDatabaseTest, DeleteByVisitIds) {
   int64_t visit_id_2 = visit_id_1 + 1;
   int64_t visit_id_3 = visit_id_1 + 2;
 
-  const std::string action_id_1 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry1;
-  entry1.critical_action_id = action_id_1;
+  CriticalActionEntry entry1 = CreateDefaultEntry();
   entry1.visit_id = visit_id_1;
-  entry1.action_type = ActionType::kFormFill;
   ASSERT_TRUE(database.AddCriticalAction(entry1));
 
-  const std::string action_id_2 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry2;
-  entry2.critical_action_id = action_id_2;
+  CriticalActionEntry entry2 = CreateDefaultEntry();
   entry2.visit_id = visit_id_2;
   entry2.action_type = ActionType::kDownload;
   ASSERT_TRUE(database.AddCriticalAction(entry2));
 
-  const std::string action_id_3 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry3;
-  entry3.critical_action_id = action_id_3;
+  CriticalActionEntry entry3 = CreateDefaultEntry();
   entry3.visit_id = visit_id_3;
   entry3.action_type = ActionType::kSettingChange;
   ASSERT_TRUE(database.AddCriticalAction(entry3));
@@ -198,9 +194,12 @@ TEST_F(CriticalActionDatabaseTest, DeleteByVisitIds) {
       database.DeleteCriticalActionsByVisitIds({visit_id_1, visit_id_3}));
 
   // entry1 and entry3 should be deleted, entry2 should remain.
-  EXPECT_FALSE(database.GetCriticalAction(action_id_1).has_value());
-  EXPECT_TRUE(database.GetCriticalAction(action_id_2).has_value());
-  EXPECT_FALSE(database.GetCriticalAction(action_id_3).has_value());
+  EXPECT_FALSE(
+      database.GetCriticalAction(entry1.critical_action_id).has_value());
+  EXPECT_TRUE(
+      database.GetCriticalAction(entry2.critical_action_id).has_value());
+  EXPECT_FALSE(
+      database.GetCriticalAction(entry3.critical_action_id).has_value());
 
   database.Close();
 }
@@ -220,34 +219,28 @@ TEST_F(CriticalActionDatabaseTest, GetCriticalActionsWithOptions) {
   const std::string task_id_2 =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
 
-  const std::string action_id_1 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry1;
-  entry1.critical_action_id = action_id_1;
+  CriticalActionEntry entry1 = CreateDefaultEntry();
   entry1.timestamp = base_time - base::Hours(3);
   entry1.action_type = ActionType::kFormFill;
   entry1.conversation_id = conv_id_1;
   entry1.actor_task_id = task_id_1;
+  entry1.visit_id = 101;
   ASSERT_TRUE(database.AddCriticalAction(entry1));
 
-  const std::string action_id_2 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry2;
-  entry2.critical_action_id = action_id_2;
+  CriticalActionEntry entry2 = CreateDefaultEntry();
   entry2.timestamp = base_time - base::Hours(2);
   entry2.action_type = ActionType::kDownload;
   entry2.conversation_id = conv_id_2;
   entry2.actor_task_id = task_id_1;
+  entry2.visit_id = 102;
   ASSERT_TRUE(database.AddCriticalAction(entry2));
 
-  const std::string action_id_3 =
-      base::Uuid::GenerateRandomV4().AsLowercaseString();
-  CriticalActionEntry entry3;
-  entry3.critical_action_id = action_id_3;
+  CriticalActionEntry entry3 = CreateDefaultEntry();
   entry3.timestamp = base_time - base::Hours(1);
   entry3.action_type = ActionType::kSettingChange;
   entry3.conversation_id = conv_id_1;
   entry3.actor_task_id = task_id_2;
+  entry3.visit_id = 103;
   ASSERT_TRUE(database.AddCriticalAction(entry3));
 
   // Test 1: Query all, verify order (timestamp DESC: entry3 -> entry2 ->
@@ -256,28 +249,28 @@ TEST_F(CriticalActionDatabaseTest, GetCriticalActionsWithOptions) {
     CriticalActionQueryOptions options;
     auto results = database.GetCriticalActions(options);
     ASSERT_EQ(results.size(), 3u);
-    EXPECT_EQ(results[0].critical_action_id, action_id_3);
-    EXPECT_EQ(results[1].critical_action_id, action_id_2);
-    EXPECT_EQ(results[2].critical_action_id, action_id_1);
+    EXPECT_EQ(results[0].critical_action_id, entry3.critical_action_id);
+    EXPECT_EQ(results[1].critical_action_id, entry2.critical_action_id);
+    EXPECT_EQ(results[2].critical_action_id, entry1.critical_action_id);
   }
 
   // Test 2: Filter by begin_time.
   {
     CriticalActionQueryOptions options;
-    options.begin_time = base_time - base::Minutes(150);  // -2.5 hours
+    options.begin_time = base_time - base::Hours(2);
     auto results = database.GetCriticalActions(options);
     ASSERT_EQ(results.size(), 2u);
-    EXPECT_EQ(results[0].critical_action_id, action_id_3);
-    EXPECT_EQ(results[1].critical_action_id, action_id_2);
+    EXPECT_EQ(results[0].critical_action_id, entry3.critical_action_id);
+    EXPECT_EQ(results[1].critical_action_id, entry2.critical_action_id);
   }
 
   // Test 3: Filter by end_time.
   {
     CriticalActionQueryOptions options;
-    options.end_time = base_time - base::Minutes(150);  // -2.5 hours
+    options.end_time = base_time - base::Hours(2);
     auto results = database.GetCriticalActions(options);
     ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].critical_action_id, action_id_1);
+    EXPECT_EQ(results[0].critical_action_id, entry1.critical_action_id);
   }
 
   // Test 4: Filter by action_types.
@@ -286,8 +279,8 @@ TEST_F(CriticalActionDatabaseTest, GetCriticalActionsWithOptions) {
     options.action_types = {ActionType::kFormFill, ActionType::kSettingChange};
     auto results = database.GetCriticalActions(options);
     ASSERT_EQ(results.size(), 2u);
-    EXPECT_EQ(results[0].critical_action_id, action_id_3);
-    EXPECT_EQ(results[1].critical_action_id, action_id_1);
+    EXPECT_EQ(results[0].critical_action_id, entry3.critical_action_id);
+    EXPECT_EQ(results[1].critical_action_id, entry1.critical_action_id);
   }
 
   // Test 5: Filter by conversation_id.
@@ -296,8 +289,8 @@ TEST_F(CriticalActionDatabaseTest, GetCriticalActionsWithOptions) {
     options.conversation_id = conv_id_1;
     auto results = database.GetCriticalActions(options);
     ASSERT_EQ(results.size(), 2u);
-    EXPECT_EQ(results[0].critical_action_id, action_id_3);
-    EXPECT_EQ(results[1].critical_action_id, action_id_1);
+    EXPECT_EQ(results[0].critical_action_id, entry3.critical_action_id);
+    EXPECT_EQ(results[1].critical_action_id, entry1.critical_action_id);
   }
 
   // Test 6: Filter by actor_task_id.
@@ -306,8 +299,8 @@ TEST_F(CriticalActionDatabaseTest, GetCriticalActionsWithOptions) {
     options.actor_task_id = task_id_1;
     auto results = database.GetCriticalActions(options);
     ASSERT_EQ(results.size(), 2u);
-    EXPECT_EQ(results[0].critical_action_id, action_id_2);
-    EXPECT_EQ(results[1].critical_action_id, action_id_1);
+    EXPECT_EQ(results[0].critical_action_id, entry2.critical_action_id);
+    EXPECT_EQ(results[1].critical_action_id, entry1.critical_action_id);
   }
 
   // Test 7: Filter by max_count.
@@ -316,9 +309,361 @@ TEST_F(CriticalActionDatabaseTest, GetCriticalActionsWithOptions) {
     options.max_count = 2;
     auto results = database.GetCriticalActions(options);
     ASSERT_EQ(results.size(), 2u);
-    EXPECT_EQ(results[0].critical_action_id, action_id_3);
-    EXPECT_EQ(results[1].critical_action_id, action_id_2);
+    EXPECT_EQ(results[0].critical_action_id, entry3.critical_action_id);
+    EXPECT_EQ(results[1].critical_action_id, entry2.critical_action_id);
   }
+
+  // Test 8: Filter by visit_ids.
+  {
+    CriticalActionQueryOptions options;
+    options.visit_ids = {101, 103};
+    auto results = database.GetCriticalActions(options);
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].critical_action_id, entry3.critical_action_id);
+    EXPECT_EQ(results[1].critical_action_id, entry1.critical_action_id);
+  }
+
+  database.Close();
+}
+
+TEST_F(CriticalActionDatabaseTest, MigrationV1ToV2) {
+  // 1. Manually set up a V1 database using raw SQLite.
+  {
+    sql::Database raw_db(sql::Database::Tag("CriticalActions"));
+    ASSERT_TRUE(raw_db.Open(db_path_));
+
+    sql::MetaTable meta;
+    ASSERT_TRUE(meta.Init(&raw_db, /*version=*/1, /*compatible_version=*/1));
+
+    ASSERT_TRUE(
+        raw_db.Execute("CREATE TABLE CriticalActions ("
+                       "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                       "  timestamp INTEGER NOT NULL,"
+                       "  visit_id INTEGER,"
+                       "  conversation_id TEXT,"
+                       "  actor_task_id TEXT,"
+                       "  action_type INTEGER NOT NULL,"
+                       "  url TEXT,"
+                       "  metadata TEXT"
+                       ")"));
+
+    // Insert 3 records in V1 format:
+    ASSERT_TRUE(
+        raw_db.Execute("INSERT INTO CriticalActions VALUES ("
+                       "  'act_1', 1000000, 42, 'conv_1', 'task_1', 1, "
+                       "'https://test.com', 'meta1')"));
+    ASSERT_TRUE(
+        raw_db.Execute("INSERT INTO CriticalActions VALUES ("
+                       "  'act_2', 2000000, 43, NULL, 'task_2', 2, "
+                       "'https://test.org', 'meta2')"));
+    ASSERT_TRUE(
+        raw_db.Execute("INSERT INTO CriticalActions VALUES ("
+                       "  'act_3', 3000000, 44, 'conv_2', 'task_3', 3, "
+                       "'https://test.io', 'meta3')"));
+
+    raw_db.Close();
+  }
+
+  // 2. Open via CriticalActionDatabase, which must auto-migrate to V2.
+  {
+    CriticalActionDatabase database(db_path_);
+    ASSERT_TRUE(database.Init());
+
+    // Legacy table should be dropped.
+    EXPECT_FALSE(database.GetDBForTesting().DoesTableExist("CriticalActions"));
+
+    // New tables should exist.
+    EXPECT_TRUE(
+        database.GetDBForTesting().DoesTableExist("CriticalActionEntries"));
+    EXPECT_TRUE(
+        database.GetDBForTesting().DoesTableExist("CriticalActionVisits"));
+    EXPECT_TRUE(database.GetDBForTesting().DoesTableExist(
+        "CriticalActionConversations"));
+
+    // Verify record A
+    auto act_1 = database.GetCriticalAction("act_1");
+    ASSERT_TRUE(act_1.has_value());
+    EXPECT_EQ(act_1->visit_id, 42);
+    EXPECT_EQ(act_1->conversation_id, "conv_1");
+    EXPECT_EQ(act_1->actor_task_id, "task_1");
+    EXPECT_EQ(act_1->action_type, ActionType::kFormFill);
+    EXPECT_EQ(act_1->metadata, "meta1");
+
+    // Verify record B
+    auto act_2 = database.GetCriticalAction("act_2");
+    ASSERT_TRUE(act_2.has_value());
+    EXPECT_EQ(act_2->visit_id, 43);
+    EXPECT_TRUE(act_2->conversation_id.empty());
+    EXPECT_EQ(act_2->action_type, ActionType::kDownload);
+
+    // Verify record C
+    auto act_3 = database.GetCriticalAction("act_3");
+    ASSERT_TRUE(act_3.has_value());
+    EXPECT_EQ(act_3->visit_id, 44);
+    EXPECT_EQ(act_3->conversation_id, "conv_2");
+    EXPECT_EQ(act_3->action_type, ActionType::kSettingChange);
+
+    // Verify database version was updated to 3.
+    sql::MetaTable meta;
+    ASSERT_TRUE(meta.Init(&database.GetDBForTesting(), 3, 3));
+    EXPECT_EQ(meta.GetVersionNumber(), 3);
+    EXPECT_EQ(meta.GetCompatibleVersionNumber(), 3);
+    EXPECT_FALSE(database.GetDBForTesting().DoesColumnExist(
+        "CriticalActionEntries", "url"));
+    EXPECT_FALSE(database.GetDBForTesting().DoesIndexExist("idx_entries_url"));
+
+    // Verify GetCriticalActions retrieves all migrated records.
+    EXPECT_EQ(database.GetCriticalActions({}).size(), 3u);
+
+    database.Close();
+  }
+}
+
+TEST_F(CriticalActionDatabaseTest, MigrationV2ToV3) {
+  base::HistogramTester histograms;
+  {
+    sql::Database raw_db(sql::Database::Tag("CriticalActions"));
+    ASSERT_TRUE(raw_db.Open(db_path_));
+    sql::MetaTable meta;
+    ASSERT_TRUE(meta.Init(&raw_db, /*version=*/2, /*compatible_version=*/1));
+    // Frozen V2 schema snapshot -- do NOT call InitSchema(), it is V3 now.
+    ASSERT_TRUE(raw_db.Execute("CREATE TABLE CriticalActionEntries ("
+                               "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                               "  timestamp INTEGER NOT NULL,"
+                               "  actor_task_id TEXT,"
+                               "  action_type INTEGER NOT NULL,"
+                               "  url TEXT,"
+                               "  metadata TEXT)"));
+    ASSERT_TRUE(raw_db.Execute("CREATE INDEX idx_entries_url ON "
+                               "CriticalActionEntries(url)"));
+    ASSERT_TRUE(raw_db.Execute("CREATE TABLE CriticalActionVisits ("
+                               "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                               "  visit_id INTEGER NOT NULL)"));
+    ASSERT_TRUE(raw_db.Execute("CREATE TABLE CriticalActionConversations ("
+                               "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                               "  conversation_id TEXT NOT NULL)"));
+
+    ASSERT_TRUE(raw_db.Execute(
+        "INSERT INTO CriticalActionEntries VALUES ("
+        "  'act_1', 1000000, 'task_1', 1, 'https://test.com', 'meta1')"));
+    ASSERT_TRUE(raw_db.Execute(
+        "INSERT INTO CriticalActionEntries VALUES ("
+        "  'act_2', 2000000, 'task_2', 2, 'https://test.org', 'meta2')"));
+    ASSERT_TRUE(raw_db.Execute(
+        "INSERT INTO CriticalActionEntries VALUES ("
+        "  'act_3', 3000000, 'task_3', 3, 'https://test.io', 'meta3')"));
+    ASSERT_TRUE(raw_db.Execute(
+        "INSERT INTO CriticalActionVisits VALUES ('act_1', 42)"));
+    ASSERT_TRUE(raw_db.Execute(
+        "INSERT INTO CriticalActionVisits VALUES ('act_2', 43)"));
+    ASSERT_TRUE(raw_db.Execute(
+        "INSERT INTO CriticalActionVisits VALUES ('act_3', 44)"));
+    raw_db.Close();
+  }
+
+  CriticalActionDatabase database(db_path_);
+  ASSERT_TRUE(database.Init());
+  auto& db = database.GetDBForTesting();
+
+  EXPECT_FALSE(db.DoesColumnExist("CriticalActionEntries", "url"));
+  EXPECT_FALSE(db.DoesIndexExist("idx_entries_url"));
+
+  // Non-url data survived, field by field (this is also the ordinal guard).
+  auto act_1 = database.GetCriticalAction("act_1");
+  ASSERT_TRUE(act_1.has_value());
+  EXPECT_EQ(act_1->visit_id, 42);
+  EXPECT_EQ(act_1->actor_task_id, "task_1");
+  EXPECT_EQ(act_1->metadata, "meta1");
+  EXPECT_EQ(database.GetCriticalActions({}).size(), 3u);
+
+  sql::MetaTable meta;
+  ASSERT_TRUE(meta.Init(&db, 3, 3));
+  EXPECT_EQ(meta.GetVersionNumber(), 3);
+  EXPECT_EQ(meta.GetCompatibleVersionNumber(), 3);
+
+  // The one-shot VACUUM ran, succeeded, and left no free pages behind.
+  histograms.ExpectUniqueSample(
+      "CriticalActions.Database.MigrationVacuumResult", true, 1);
+  sql::Statement s(db.GetReadonlyStatement("PRAGMA freelist_count"));
+  ASSERT_TRUE(s.Step());
+  EXPECT_EQ(0, s.ColumnInt(0));
+}
+
+TEST_F(CriticalActionDatabaseTest, FreshDatabaseDoesNotVacuum) {
+  base::HistogramTester histograms;
+  {
+    CriticalActionDatabase database(db_path_);
+    ASSERT_TRUE(database.Init());
+    histograms.ExpectTotalCount(
+        "CriticalActions.Database.MigrationVacuumResult", 0);
+  }
+  {
+    CriticalActionDatabase database(db_path_);
+    ASSERT_TRUE(database.Init());
+    histograms.ExpectTotalCount(
+        "CriticalActions.Database.MigrationVacuumResult", 0);
+  }
+}
+
+TEST_F(CriticalActionDatabaseTest, SchemaHasNoUrlColumn) {
+  CriticalActionDatabase database(db_path_);
+  ASSERT_TRUE(database.Init());
+  auto& db = database.GetDBForTesting();
+  EXPECT_FALSE(db.DoesColumnExist("CriticalActionEntries", "url"));
+  EXPECT_FALSE(db.DoesIndexExist("idx_entries_url"));
+  static constexpr base::cstring_view kExpectedColumns[] = {
+      "critical_action_id", "timestamp", "actor_task_id", "action_type",
+      "metadata"};
+  for (base::cstring_view column : kExpectedColumns) {
+    EXPECT_TRUE(db.DoesColumnExist("CriticalActionEntries", column)) << column;
+  }
+}
+
+TEST(CriticalActionDatabaseHelpersTest, CreatePlaceholders) {
+  EXPECT_EQ(CriticalActionDatabase::CreatePlaceholders(0), "");
+  EXPECT_EQ(CriticalActionDatabase::CreatePlaceholders(1), "?");
+  EXPECT_EQ(CriticalActionDatabase::CreatePlaceholders(2), "?,?");
+}
+
+TEST(CriticalActionDatabaseHelpersTest, BuildInCondition) {
+  EXPECT_EQ(CriticalActionDatabase::BuildInCondition("visit_id", 0), "");
+  EXPECT_EQ(CriticalActionDatabase::BuildInCondition("visit_id", 1),
+            "visit_id IN (?)");
+  EXPECT_EQ(CriticalActionDatabase::BuildInCondition("e.action_type", 2),
+            "e.action_type IN (?,?)");
+  EXPECT_EQ(CriticalActionDatabase::BuildInCondition("v.visit_id", 3),
+            "v.visit_id IN (?,?,?)");
+}
+
+TEST(CriticalActionDatabaseHelpersTest, AddTimeRangeConditions) {
+  std::vector<std::string> conditions;
+  CriticalActionDatabase::AddTimeRangeConditions(conditions, "e.timestamp",
+                                                 std::nullopt, std::nullopt);
+  EXPECT_TRUE(conditions.empty());
+
+  base::Time t1 = base::Time::FromTimeT(1000);
+  base::Time t2 = base::Time::FromTimeT(2000);
+
+  CriticalActionDatabase::AddTimeRangeConditions(conditions, "e.timestamp", t1,
+                                                 std::nullopt);
+  ASSERT_EQ(conditions.size(), 1u);
+  EXPECT_EQ(conditions[0], "e.timestamp >= ?");
+
+  conditions.clear();
+  CriticalActionDatabase::AddTimeRangeConditions(conditions, "e.timestamp",
+                                                 std::nullopt, t2);
+  ASSERT_EQ(conditions.size(), 1u);
+  EXPECT_EQ(conditions[0], "e.timestamp < ?");
+
+  conditions.clear();
+  CriticalActionDatabase::AddTimeRangeConditions(conditions, "e.timestamp", t1,
+                                                 t2);
+  ASSERT_EQ(conditions.size(), 2u);
+  EXPECT_EQ(conditions[0], "e.timestamp >= ?");
+  EXPECT_EQ(conditions[1], "e.timestamp < ?");
+}
+
+TEST(CriticalActionDatabaseHelpersTest,
+     BuildGetCriticalActionsQuery_DefaultOptions) {
+  CriticalActionQueryOptions options;
+  std::string query =
+      CriticalActionDatabase::BuildGetCriticalActionsQuery(options);
+  EXPECT_THAT(query, HasSubstr("SELECT e.critical_action_id"));
+  EXPECT_THAT(query, Not(HasSubstr("e.url")));
+  EXPECT_THAT(query, Not(HasSubstr("WHERE")));
+  EXPECT_THAT(query, HasSubstr("ORDER BY e.timestamp DESC"));
+  EXPECT_THAT(query, Not(HasSubstr("LIMIT")));
+}
+
+TEST(CriticalActionDatabaseHelpersTest,
+     BuildGetCriticalActionsQuery_TimeRange) {
+  CriticalActionQueryOptions options;
+  options.begin_time = base::Time::FromTimeT(1000);
+  options.end_time = base::Time::FromTimeT(2000);
+  std::string query =
+      CriticalActionDatabase::BuildGetCriticalActionsQuery(options);
+  EXPECT_THAT(query, HasSubstr("WHERE e.timestamp >= ? AND e.timestamp < ?"));
+  EXPECT_THAT(query, HasSubstr("ORDER BY e.timestamp DESC"));
+  EXPECT_THAT(query, Not(HasSubstr("LIMIT")));
+}
+
+TEST(CriticalActionDatabaseHelpersTest,
+     BuildGetCriticalActionsQuery_WithFiltersAndLimit) {
+  CriticalActionQueryOptions options;
+  options.action_types = {ActionType::kFormFill, ActionType::kDownload};
+  options.visit_ids = {101, 102, 103};
+  options.conversation_id = "test_conversation";
+  options.actor_task_id = "test_task";
+  options.max_count = 50;
+
+  std::string query =
+      CriticalActionDatabase::BuildGetCriticalActionsQuery(options);
+  EXPECT_THAT(query, HasSubstr("WHERE e.action_type IN (?,?) AND "
+                               "v.visit_id IN (?,?,?) AND "
+                               "c.conversation_id = ? AND "
+                               "e.actor_task_id = ?"));
+  EXPECT_THAT(query, HasSubstr("ORDER BY e.timestamp DESC LIMIT ?"));
+}
+
+TEST_F(CriticalActionDatabaseTest, SetCriticalActionsConversationId) {
+  CriticalActionDatabase database(db_path_);
+  ASSERT_TRUE(database.Init());
+
+  const std::string action_id1 = "action_1";
+  const std::string action_id2 = "action_2";
+  const std::string conv_id = "conv_1";
+
+  CriticalActionEntry entry1 = CreateDefaultEntry();
+  entry1.critical_action_id = action_id1;
+  ASSERT_TRUE(database.AddCriticalAction(entry1));
+
+  CriticalActionEntry entry2 = CreateDefaultEntry();
+  entry2.critical_action_id = action_id2;
+  ASSERT_TRUE(database.AddCriticalAction(entry2));
+
+  // Before associating conversation ID, conversation_id is empty.
+  auto retrieved1 = database.GetCriticalAction(action_id1);
+  ASSERT_TRUE(retrieved1.has_value());
+  EXPECT_TRUE(retrieved1->conversation_id.empty());
+
+  // Associate conversation ID with action_id1.
+  EXPECT_TRUE(database.SetCriticalActionsConversationId({action_id1}, conv_id));
+
+  retrieved1 = database.GetCriticalAction(action_id1);
+  ASSERT_TRUE(retrieved1.has_value());
+  EXPECT_EQ(retrieved1->conversation_id, conv_id);
+
+  // action_id2 remains without conversation ID.
+  auto retrieved2 = database.GetCriticalAction(action_id2);
+  ASSERT_TRUE(retrieved2.has_value());
+  EXPECT_TRUE(retrieved2->conversation_id.empty());
+
+  database.Close();
+}
+
+TEST_F(CriticalActionDatabaseTest,
+       SetCriticalActionsConversationIdEmptyActionIds) {
+  CriticalActionDatabase database(db_path_);
+  ASSERT_TRUE(database.Init());
+
+  // Empty action IDs is a no-op that returns true.
+  EXPECT_TRUE(database.SetCriticalActionsConversationId({}, "conv_1"));
+
+  database.Close();
+}
+
+TEST_F(CriticalActionDatabaseTest,
+       SetCriticalActionsConversationIdEmptyConversationId) {
+  CriticalActionDatabase database(db_path_);
+  ASSERT_TRUE(database.Init());
+
+  const std::string action_id = "action_1";
+  CriticalActionEntry entry = CreateDefaultEntry();
+  entry.critical_action_id = action_id;
+  ASSERT_TRUE(database.AddCriticalAction(entry));
+
+  // Empty conversation ID returns false.
+  EXPECT_FALSE(database.SetCriticalActionsConversationId({action_id}, ""));
 
   database.Close();
 }

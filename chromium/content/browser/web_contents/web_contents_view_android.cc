@@ -13,8 +13,10 @@
 #include "base/check.h"
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
+#include "base/json/json_reader.h"
 #include "base/notimplemented.h"
 #include "base/rand_util.h"
+#include "base/values.h"
 #include "cc/layers/layer.h"
 #include "cc/slim/layer.h"
 #include "components/input/features.h"
@@ -39,6 +41,7 @@
 #include "content/public/common/drop_data.h"
 #include "net/base/mime_util.h"
 #include "ui/android/overscroll_refresh_handler.h"
+#include "ui/android/ui_android_features.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/clipboard_constants.h"
 #include "ui/base/clipboard/file_info.h"
@@ -105,11 +108,11 @@ bool IsDragEnabledForDropData(const DropData& drop_data) {
 void SynchronousCompositor::SetClientForWebContents(
     WebContents* contents,
     SynchronousCompositorClient* client) {
-  DCHECK(contents);
-  DCHECK(client);
+  CHECK(contents, base::NotFatalUntil::M158);
+  CHECK(client, base::NotFatalUntil::M158);
   WebContentsViewAndroid* wcva = static_cast<WebContentsViewAndroid*>(
       static_cast<WebContentsImpl*>(contents)->GetView());
-  DCHECK(!wcva->synchronous_compositor_client());
+  CHECK(!wcva->synchronous_compositor_client(), base::NotFatalUntil::M158);
   wcva->set_synchronous_compositor_client(client);
   RenderWidgetHostViewAndroid* rwhv = static_cast<RenderWidgetHostViewAndroid*>(
       contents->GetRenderWidgetHostView());
@@ -291,7 +294,7 @@ RenderWidgetHostViewBase* WebContentsViewAndroid::CreateViewForWidget(
     // this actually is happening (and somebody isn't accidentally creating the
     // view twice), we check for the RVH Factory, which will be set when we're
     // making special ones (which go along with the special views).
-    DCHECK(RenderViewHostFactory::has_factory());
+    CHECK(RenderViewHostFactory::has_factory(), base::NotFatalUntil::M158);
     return static_cast<RenderWidgetHostViewBase*>(
         render_widget_host->GetView());
   }
@@ -529,8 +532,7 @@ void WebContentsViewAndroid::StartDragging(
 void WebContentsViewAndroid::UpdateDragOperation(
     ui::mojom::DragOperation op,
     bool document_is_handling_drag) {
-  // Intentional not storing `op` because Android does not support drag and
-  // drop cursor yet.
+  drag_operation_ = op;
   document_is_handling_drag_ = document_is_handling_drag;
 }
 
@@ -551,13 +553,28 @@ bool WebContentsViewAndroid::OnDragEvent(const ui::DragEventAndroid& event) {
     case DragEventJni::ACTION_DRAG_ENTERED: {
       drag_metadata_.clear();
       for (const std::u16string& mime_type : event.mime_types()) {
-        if (mime_type == ui::kMimeTypePlainText16 ||
-            mime_type == ui::kMimeTypeHtml16 ||
-            mime_type == ui::kMimeTypeMozillaUrl16 ||
-            mime_type == kMimeTypeIntent || mime_type == kMimeTypeChromeLink) {
+        // The old Android ClipData API does not let you detect whether URIs
+        // (files) are included in drag-start event, only in drop event.  We
+        // guess that text, html, and some other types are not files.  New API
+        // ClipDescription.hasContentUri() provides this information.
+        bool should_guess = true;
+        if (base::FeatureList::IsEnabled(ui::kHasContentUri)) {
+          should_guess = !event.has_files();
+        }
+        if (should_guess && (mime_type == ui::kMimeTypePlainText16 ||
+                             mime_type == ui::kMimeTypeHtml16 ||
+                             mime_type == ui::kMimeTypeMozillaUrl16 ||
+                             mime_type == kMimeTypeIntent ||
+                             mime_type == kMimeTypeChromeLink)) {
           drag_metadata_.push_back(DropData::Metadata::CreateForMimeType(
               DropData::Kind::STRING, mime_type));
+        } else if (mime_type == ui::kMimeTypeDataTransferCustomData16) {
+          // Ignore, we will unpack custom data from the event.
+          continue;
         } else {
+          if (!drag_security_info_.IsImageAccessibleFromFrame()) {
+            continue;
+          }
           // Create a file extension from the mime type.
           std::string ext = base::UTF16ToUTF8(mime_type);
           if (!net::GetPreferredExtensionForMimeType(ext, &ext)) {
@@ -568,6 +585,16 @@ bool WebContentsViewAndroid::OnDragEvent(const ui::DragEventAndroid& event) {
               base::FilePath("file." + ext)));
         }
       }
+      std::optional<base::Value> custom_data = ParseCustomDataFromEvent(event);
+      if (custom_data) {
+        for (auto item : custom_data->GetDict()) {
+          if (!item.second.is_string()) {
+            continue;
+          }
+          drag_metadata_.push_back(DropData::Metadata::CreateForMimeType(
+              DropData::Kind::STRING, base::UTF8ToUTF16(item.first)));
+        }
+      }
       OnDragEntered(event.location(), event.screen_location());
       break;
     }
@@ -575,10 +602,11 @@ bool WebContentsViewAndroid::OnDragEvent(const ui::DragEventAndroid& event) {
       OnDragUpdated(event.location(), event.screen_location());
       break;
     case DragEventJni::ACTION_DROP: {
+      drag_dropped_ = true;
       drop_data_ = std::make_unique<DropData>();
       drop_data_->did_originate_from_renderer = false;
       drop_data_->document_is_handling_drag = document_is_handling_drag_;
-      PopulateDropDataFromEvent(event, drop_data_.get());
+      PopulateDropDataFromEvent(event, drag_security_info_, drop_data_.get());
 
       OnPerformDrop(event.location(), event.screen_location());
       break;
@@ -775,23 +803,33 @@ void WebContentsViewAndroid::ClearDragStateOnStartFailure(
   OnSystemDragEnded(source_rwh);
   current_source_rwh_for_drag_.reset();
   drag_security_info_.OnDragEnded();
+  drag_dropped_ = false;
+  drag_operation_ = ui::mojom::DragOperation::kNone;
 }
 
 void WebContentsViewAndroid::OnDragEnded() {
   if (current_source_rwh_for_drag_) {
-    web_contents_->DragSourceEndedAt(
-        drag_location_.x(), drag_location_.y(), drag_screen_location_.x(),
-        drag_screen_location_.y(), ui::mojom::DragOperation::kNone,
-        current_source_rwh_for_drag_.get());
+    ui::mojom::DragOperation operation =
+        drag_dropped_ ? drag_operation_ : ui::mojom::DragOperation::kNone;
+    web_contents_->DragSourceEndedAt(drag_location_.x(), drag_location_.y(),
+                                     drag_screen_location_.x(),
+                                     drag_screen_location_.y(), operation,
+                                     current_source_rwh_for_drag_.get());
     OnSystemDragEnded(current_source_rwh_for_drag_.get());
   }
   drag_security_info_.OnDragEnded();
 
+  // Note: `drop_data_` is intentionally NOT reset here. The OS can fire
+  // ACTION_DRAG_ENDED asynchronously before `PerformDropCallback` finishes
+  // executing. If we destroy `drop_data_` here, we risk a race condition where
+  // the callback attempts to dereference a null pointer or dropped payload.
   drag_metadata_.clear();
   current_source_rwh_for_drag_.reset();
   current_target_rwh_for_drag_.reset();
   is_active_drag_ = false;
   drag_exceeded_movement_threshold_ = false;
+  drag_dropped_ = false;
+  drag_operation_ = ui::mojom::DragOperation::kNone;
   drag_entered_location_ = gfx::PointF();
   drag_location_ = gfx::PointF();
   drag_screen_location_ = gfx::PointF();
@@ -919,8 +957,9 @@ void WebContentsViewAndroid::OnSizeChanged() {
   auto* rwhv = GetRenderWidgetHostViewAndroid();
   if (rwhv) {
     web_contents_->SendScreenRects();
-    rwhv->SynchronizeVisualProperties(cc::DeadlinePolicy::UseDefaultDeadline(),
-                                      std::nullopt);
+    auto deadline_policy = cc::DeadlinePolicy::UseSpecifiedDeadline(
+        ui::DelegatedFrameHostAndroid::ResizeTimeoutFrames());
+    rwhv->SynchronizeVisualProperties(deadline_policy, std::nullopt);
   }
 }
 

@@ -5,11 +5,14 @@
 import {assert} from 'chai';
 import sinon from 'sinon';
 
+import * as Platform from '../../core/platform/platform.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
 import {updateHostConfig} from '../../testing/EnvironmentHelpers.js';
 import {setupLocaleHooks} from '../../testing/LocaleHelpers.js';
 import {getMainFrame, navigate} from '../../testing/ResourceTreeHelpers.js';
+import {setupRuntimeHooks} from '../../testing/RuntimeHelpers.js';
+import {setupSettingsHooks} from '../../testing/SettingsHelpers.js';
 import {TestUniverse} from '../../testing/TestUniverse.js';
 import * as EmulationModel from '../emulation/emulation.js';
 
@@ -84,6 +87,8 @@ describe('Rect', () => {
 
 describe('DeviceModeModel', () => {
   setupLocaleHooks();
+  setupSettingsHooks();
+  setupRuntimeHooks();
 
   let target: SDK.Target.Target;
   let universe: TestUniverse;
@@ -181,7 +186,7 @@ describe('DeviceModeModel', () => {
         EmulationModel.EmulatedDevices.Capability.TOUCH,
         EmulationModel.EmulatedDevices.Capability.MOBILE,
       ];
-      mobileDevice.vertical = {width: 400, height: 800, outlineInsets: null, outlineImage: null, hinge: null};
+      mobileDevice.vertical = {width: 400, height: 800, hinge: null};
 
       // Custom desktop device with empty UA but non-null metadata (as
       // created through the DevTools UI when only filling in some CH fields).
@@ -197,13 +202,11 @@ describe('DeviceModeModel', () => {
         mobile: false,
       } as Protocol.Emulation.UserAgentMetadata;
       desktopDevice.capabilities = [];
-      desktopDevice.vertical = {width: 1920, height: 1080, outlineInsets: null, outlineImage: null, hinge: null};
+      desktopDevice.vertical = {width: 1920, height: 1080, hinge: null};
 
       const mode: EmulationModel.EmulatedDevices.Mode = {
         title: 'default',
         orientation: EmulationModel.EmulatedDevices.Vertical,
-        insets: new EmulationModel.DeviceModeModel.Insets(0, 0, 0, 0),
-        image: null,
       };
 
       deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Device, mobileDevice, mode);
@@ -227,26 +230,21 @@ describe('DeviceModeModel', () => {
         devToolsMobileSafeAreaEmulation: {enabled: true},
       });
     });
+
     function createSafeAreaDevice(): EmulationModel.EmulatedDevices.EmulatedDevice {
       const device = new EmulationModel.EmulatedDevices.EmulatedDevice();
       device.userAgent = 'test-ua';
-      device.vertical = {width: 430, height: 932, outlineInsets: null, outlineImage: null, hinge: null};
-      device.horizontal = {width: 932, height: 430, outlineInsets: null, outlineImage: null, hinge: null};
+      device.vertical = {width: 430, height: 932, hinge: null};
+      device.horizontal = {width: 932, height: 430, hinge: null};
       device.modes = [
         {
           title: 'default',
           orientation: EmulationModel.EmulatedDevices.Vertical,
-          insets: new EmulationModel.DeviceModeModel.Insets(0, 0, 0, 0),
-
-          image: null,
           safeAreaInsets: new EmulationModel.DeviceModeModel.Insets(0, 59, 0, 34),
         },
         {
           title: 'default',
           orientation: EmulationModel.EmulatedDevices.Horizontal,
-          insets: new EmulationModel.DeviceModeModel.Insets(0, 0, 0, 0),
-
-          image: null,
           safeAreaInsets: new EmulationModel.DeviceModeModel.Insets(59, 0, 59, 21),
         },
       ];
@@ -289,6 +287,7 @@ describe('DeviceModeModel', () => {
         deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
       }
     });
+
     it('sends the landscape safe-area insets when emulating the horizontal mode', () => {
       const em = target.model(SDK.EmulationModel.EmulationModel);
       assert.exists(em);
@@ -315,13 +314,11 @@ describe('DeviceModeModel', () => {
       try {
         const device = new EmulationModel.EmulatedDevices.EmulatedDevice();
         device.userAgent = 'test-ua';
-        device.vertical = {width: 400, height: 800, outlineInsets: null, outlineImage: null, hinge: null};
+        device.vertical = {width: 400, height: 800, hinge: null};
         const mode: EmulationModel.EmulatedDevices.Mode = {
           title: 'default',
           orientation: EmulationModel.EmulatedDevices.Vertical,
-          insets: new EmulationModel.DeviceModeModel.Insets(0, 0, 0, 0),
 
-          image: null,
         };
         deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Device, device, mode);
 
@@ -371,15 +368,13 @@ describe('DeviceModeModel', () => {
     function createCutoutDevice(): EmulationModel.EmulatedDevices.EmulatedDevice {
       const device = new EmulationModel.EmulatedDevices.EmulatedDevice();
       device.userAgent = 'test-ua';
-      device.vertical = {width: 430, height: 932, outlineInsets: null, outlineImage: null, hinge: null};
-      device.horizontal = {width: 932, height: 430, outlineInsets: null, outlineImage: null, hinge: null};
+      device.vertical = {width: 430, height: 932, hinge: null};
+      device.horizontal = {width: 932, height: 430, hinge: null};
       device.modes = [
         {
           title: 'default',
           orientation: EmulationModel.EmulatedDevices.Vertical,
-          insets: new EmulationModel.DeviceModeModel.Insets(0, 0, 0, 0),
 
-          image: null,
           cutout: {
             shape: EmulationModel.EmulatedDevices.CutoutShape.PILL,
             x: 153,
@@ -392,9 +387,7 @@ describe('DeviceModeModel', () => {
         {
           title: 'default',
           orientation: EmulationModel.EmulatedDevices.Horizontal,
-          insets: new EmulationModel.DeviceModeModel.Insets(0, 0, 0, 0),
 
-          image: null,
         },
       ];
       return device;
@@ -525,6 +518,7 @@ describe('DeviceModeModel', () => {
         deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
       }
     });
+
     it('shows display cutout overlay when hinge geometry is active', () => {
       const em = target.model(SDK.EmulationModel.EmulationModel);
       assert.exists(em);
@@ -828,28 +822,221 @@ describe('DeviceModeModel', () => {
     }
   });
 
-  it('returns whether device frame can be shown for current mode', () => {
+  it('behaves correctly when adjusting inputs in responsive mode', () => {
     try {
-      assert.isFalse(deviceModeModel.canShowDeviceFrame(), 'Should be false initially');
+      const viewportSize = new Platform.Size(320, 480);
+      deviceModeModel.setAvailableSize(viewportSize, viewportSize);
+      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Responsive, null, null);
 
-      const deviceWithFrame = new EmulationModel.EmulatedDevices.EmulatedDevice();
-      deviceWithFrame.vertical = {width: 400, height: 800, outlineInsets: null, outlineImage: 'test.png', hinge: null};
-      const mode: EmulationModel.EmulatedDevices.Mode = {
-        title: 'default',
-        orientation: EmulationModel.EmulatedDevices.Vertical,
-        insets: new EmulationModel.DeviceModeModel.Insets(0, 0, 0, 0),
+      function assertState(expectedScale: number, expectedAppliedDeviceSize: {width: number, height: number},
+                           expectedScreenRect: {left: number, top: number, width: number, height: number},
+                           expectedVisiblePageRect: {left: number, top: number, width: number, height: number}) {
+        assert.strictEqual(deviceModeModel.scale(), expectedScale);
+        assert.strictEqual(deviceModeModel.appliedDeviceSize().width, expectedAppliedDeviceSize.width);
+        assert.strictEqual(deviceModeModel.appliedDeviceSize().height, expectedAppliedDeviceSize.height);
+        assert.strictEqual(deviceModeModel.screenRect().left, expectedScreenRect.left);
+        assert.strictEqual(deviceModeModel.screenRect().top, expectedScreenRect.top);
+        assert.strictEqual(deviceModeModel.screenRect().width, expectedScreenRect.width);
+        assert.strictEqual(deviceModeModel.screenRect().height, expectedScreenRect.height);
+        assert.strictEqual(deviceModeModel.visiblePageRect().left, expectedVisiblePageRect.left);
+        assert.strictEqual(deviceModeModel.visiblePageRect().top, expectedVisiblePageRect.top);
+        assert.strictEqual(deviceModeModel.visiblePageRect().width, expectedVisiblePageRect.width);
+        assert.strictEqual(deviceModeModel.visiblePageRect().height, expectedVisiblePageRect.height);
+      }
 
-        image: null,
-      };
-      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Device, deviceWithFrame, mode);
-      assert.isTrue(deviceModeModel.canShowDeviceFrame(), 'Should be true when outlineImage is present');
+      assertState(1, {width: 320, height: 480}, {left: 0, top: 0, width: 320, height: 480},
+                  {left: 0, top: 0, width: 320, height: 480});
 
-      const deviceWithoutFrame = new EmulationModel.EmulatedDevices.EmulatedDevice();
-      deviceWithoutFrame.vertical = {width: 400, height: 800, outlineInsets: null, outlineImage: null, hinge: null};
-      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Device, deviceWithoutFrame, mode);
-      assert.isFalse(deviceModeModel.canShowDeviceFrame(), 'Should be false when outlineImage is null');
+      let width = viewportSize.width - 1;
+      deviceModeModel.setWidthAndScaleToFit(width);
+      assertState(1, {width: 319, height: 480}, {left: 0.5, top: 0, width: 319, height: 480},
+                  {left: 0, top: 0, width: 319, height: 480});
+
+      width = viewportSize.width + 1;
+      deviceModeModel.setWidthAndScaleToFit(width);
+      assertState(0.99, {width: 321, height: 484},
+                  {left: 1.1049999999999898, top: 0, width: 317.79, height: 479.15999999999997},
+                  {left: 0, top: 0, width: 317.79, height: 479.15999999999997});
+
+      deviceModeModel.setWidthAndScaleToFit(viewportSize.width);
+      assertState(1, {width: 320, height: 480}, {left: 0, top: 0, width: 320, height: 480},
+                  {left: 0, top: 0, width: 320, height: 480});
+
+      let height = viewportSize.height - 1;
+      deviceModeModel.setHeightAndScaleToFit(height);
+      assertState(1, {width: 320, height: 479}, {left: 0, top: 0, width: 320, height: 479},
+                  {left: 0, top: 0, width: 320, height: 479});
+
+      height = viewportSize.height + 1;
+      deviceModeModel.setHeightAndScaleToFit(height);
+      assertState(0.99, {width: 320, height: 481}, {left: 1.5999999999999943, top: 0, width: 316.8, height: 476.19},
+                  {left: 0, top: 0, width: 316.8, height: 476.19});
+
+      deviceModeModel.setHeightAndScaleToFit(viewportSize.height);
+      assertState(1, {width: 320, height: 480}, {left: 0, top: 0, width: 320, height: 480},
+                  {left: 0, top: 0, width: 320, height: 480});
+
+      deviceModeModel.scaleSetting().set(0.5);
+      assertState(0.5, {width: 320, height: 480}, {left: 80, top: 0, width: 160, height: 240},
+                  {left: 0, top: 0, width: 160, height: 240});
+
+      deviceModeModel.scaleSetting().set(1);
+      assertState(1, {width: 320, height: 480}, {left: 0, top: 0, width: 320, height: 480},
+                  {left: 0, top: 0, width: 320, height: 480});
+
+      deviceModeModel.scaleSetting().set(1.25);
+      assertState(1.25, {width: 256, height: 384}, {left: 0, top: 0, width: 320, height: 480},
+                  {left: 0, top: 0, width: 320, height: 480});
     } finally {
       deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
     }
+  });
+
+  it('updates scale to fit when setAvailableSize is called after emulate with undefined scale', () => {
+    const em = target.model(SDK.EmulationModel.EmulationModel);
+    assert.exists(em);
+    deviceModeModel.modelAdded(em);
+
+    try {
+      const device = new EmulationModel.EmulatedDevices.EmulatedDevice();
+      device.userAgent = 'test-ua';
+      device.vertical = {width: 1000, height: 1000, hinge: null};
+      const mode: EmulationModel.EmulatedDevices.Mode = {
+        title: 'default',
+        orientation: EmulationModel.EmulatedDevices.Vertical,
+
+      };
+
+      // Stale scale from previous session.
+      deviceModeModel.scaleSetting().set(0.42);
+
+      // Emulate before setAvailableSize is called (simulating DevTools startup).
+      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Device, device, mode, undefined);
+
+      // setAvailableSize is called on layout with preferred size 500x500.
+      deviceModeModel.setAvailableSize(new Platform.Size(500, 500), new Platform.Size(500, 500));
+
+      // Fit scale for 1000x1000 in 500x500 is 0.5.
+      assert.strictEqual(deviceModeModel.scaleSetting().get(), 0.5);
+      assert.strictEqual(deviceModeModel.scale(), 0.5);
+    } finally {
+      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
+    }
+  });
+
+  it('preserves explicitly specified scale when setAvailableSize is called after emulate', () => {
+    const em = target.model(SDK.EmulationModel.EmulationModel);
+    assert.exists(em);
+    deviceModeModel.modelAdded(em);
+
+    try {
+      const device = new EmulationModel.EmulatedDevices.EmulatedDevice();
+      device.userAgent = 'test-ua';
+      device.vertical = {width: 1000, height: 1000, hinge: null};
+      const mode: EmulationModel.EmulatedDevices.Mode = {
+        title: 'default',
+        orientation: EmulationModel.EmulatedDevices.Vertical,
+
+      };
+
+      // Emulate with an explicit scale of 0.75 before setAvailableSize.
+      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Device, device, mode, 0.75);
+
+      // setAvailableSize is called on layout with preferred size 500x500.
+      deviceModeModel.setAvailableSize(new Platform.Size(500, 500), new Platform.Size(500, 500));
+
+      // Explicit scale of 0.75 should be preserved, not overwritten with fit scale (0.5).
+      assert.strictEqual(deviceModeModel.scaleSetting().get(), 0.75);
+      assert.strictEqual(deviceModeModel.scale(), 0.75);
+    } finally {
+      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
+    }
+  });
+
+  it('updates scale to fit in responsive mode when setAvailableSize is called after emulate', () => {
+    const em = target.model(SDK.EmulationModel.EmulationModel);
+    assert.exists(em);
+    deviceModeModel.modelAdded(em);
+
+    universe.settings.createSetting('emulation.device-width', 400).set(1000);
+    universe.settings.createSetting('emulation.device-scale-map', {}).set({
+      Responsive: {scale: 1, autoAdjust: true},
+    });
+
+    // Emulate Responsive before setAvailableSize is called (simulating DevTools startup).
+    deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Responsive, null, null);
+
+    // Scale must not become 0 while waiting for setAvailableSize.
+    assert.isAbove(deviceModeModel.scaleSetting().get(), 0);
+    assert.isAbove(deviceModeModel.scale(), 0);
+
+    // setAvailableSize is called on layout with preferred size 500x500.
+    deviceModeModel.setAvailableSize(new Platform.Size(500, 500), new Platform.Size(500, 500));
+
+    // Fit scale for width 1000 in 500x500 is 0.5.
+    assert.strictEqual(deviceModeModel.scaleSetting().get(), 0.5);
+    assert.strictEqual(deviceModeModel.scale(), 0.5);
+  });
+
+  it('never calculates a fit scale of 0 even when preferredSize is 1x1', () => {
+    deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Responsive, null, null);
+    deviceModeModel.setWidthAndScaleToFit(400);
+
+    assert.strictEqual(deviceModeModel.scaleSetting().get(), 0.01);
+    assert.strictEqual(deviceModeModel.scale(), 0.01);
+  });
+
+  describe('saveScreenshot', () => {
+    const {urlString} = Platform.DevToolsPath;
+
+    it('triggers a download with the correct filename and revokes the previous blob URL on subsequent save or dispose',
+       async () => {
+         const url = urlString`https://example.test/path/to/page.html#section`;
+         sinon.stub(deviceModeModel, 'inspectedURL').returns(url);
+         sinon.stub(deviceModeModel, 'type').returns(EmulationModel.DeviceModeModel.Type.Device);
+         const device = new EmulationModel.EmulatedDevices.EmulatedDevice();
+         device.title = 'Pixel 10';
+         sinon.stub(deviceModeModel, 'device').returns(device);
+
+         const saveScreenshotStub = sinon.stub(Platform.HostRuntime.HOST_RUNTIME, 'saveScreenshot').resolves();
+         const revokeLastScreenshotUrlSpy = sinon.spy(Platform.HostRuntime.HOST_RUNTIME, 'revokeLastScreenshotUrl');
+
+         await deviceModeModel.saveScreenshot('fake-base64');
+
+         sinon.assert.calledOnce(saveScreenshotStub);
+         assert.strictEqual(saveScreenshotStub.firstCall.args[0].fileName, 'example.test/path/to/page.html(Pixel 10)');
+         assert.strictEqual(saveScreenshotStub.firstCall.args[0].base64Png, 'fake-base64');
+         sinon.assert.notCalled(revokeLastScreenshotUrlSpy);
+
+         // A second screenshot
+         await deviceModeModel.saveScreenshot('fake-base64-2');
+         sinon.assert.calledTwice(saveScreenshotStub);
+
+         // Disposing the model revokes the remaining blob URL.
+         deviceModeModel.dispose();
+         sinon.assert.calledOnce(revokeLastScreenshotUrlSpy);
+       });
+
+    it('revokes blob URL when turning off device mode', async () => {
+      sinon.stub(Platform.HostRuntime.HOST_RUNTIME, 'saveScreenshot').resolves();
+      const revokeLastScreenshotUrlSpy = sinon.spy(Platform.HostRuntime.HOST_RUNTIME, 'revokeLastScreenshotUrl');
+
+      await deviceModeModel.saveScreenshot('fake-base64');
+      sinon.assert.notCalled(revokeLastScreenshotUrlSpy);
+
+      deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
+      sinon.assert.calledOnce(revokeLastScreenshotUrlSpy);
+    });
+
+    it('revokes blob URL when the main frame navigates', async () => {
+      sinon.stub(Platform.HostRuntime.HOST_RUNTIME, 'saveScreenshot').resolves();
+      const revokeLastScreenshotUrlSpy = sinon.spy(Platform.HostRuntime.HOST_RUNTIME, 'revokeLastScreenshotUrl');
+
+      await deviceModeModel.saveScreenshot('fake-base64');
+      sinon.assert.notCalled(revokeLastScreenshotUrlSpy);
+
+      navigate(getMainFrame(target));
+      sinon.assert.calledOnce(revokeLastScreenshotUrlSpy);
+    });
   });
 });

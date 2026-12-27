@@ -11,36 +11,128 @@
 #import "components/autofill/core/browser/foundations/autofill_manager_test_api.h"
 #import "components/autofill/core/browser/foundations/browser_autofill_manager.h"
 #import "components/autofill/core/browser/foundations/test_autofill_manager_waiter.h"
+#import "components/autofill/core/browser/integrators/autofill_ai/mock_autofill_ai_manager.h"
 #import "components/autofill/core/browser/suggestions/payments/payments_suggestion_generator_util.h"
-#import "components/autofill/core/common/autofill_test_utils.h"
+#import "components/autofill/core/browser/test_utils/entity_data_test_util.h"
+#import "components/autofill/core/common/autofill_test_util.h"
 #import "components/autofill/ios/browser/autofill_agent.h"
 #import "components/autofill/ios/browser/autofill_driver_ios.h"
 #import "components/autofill/ios/browser/autofill_driver_ios_factory.h"
+#import "components/autofill/ios/browser/form_suggestion.h"
 #import "components/autofill/ios/browser/test_autofill_client_ios.h"
 #import "components/autofill/ios/common/features.h"
 #import "components/infobars/core/infobar.h"
 #import "components/infobars/core/infobar_manager.h"
 #import "components/password_manager/core/browser/features/password_features.h"
+#import "components/personal_context/first_run/personal_context_first_run_service.h"
 #import "ios/chrome/browser/autofill/model/bottom_sheet/autofill_bottom_sheet_java_script_feature.h"
+#import "ios/chrome/browser/autofill/model/features.h"
+#import "ios/chrome/browser/autofill/model/form_input_suggestions_provider.h"
+#import "ios/chrome/browser/autofill/model/form_suggestion_controller.h"
+#import "ios/chrome/browser/autofill/model/form_suggestion_tab_helper.h"
+#import "ios/chrome/browser/autofill/model/ios_autofill_entity_data_manager_factory.h"
 #import "ios/chrome/browser/autofill/model/personal_data_manager_factory.h"
+#import "ios/chrome/browser/autofill/model/strike_database_factory.h"
 #import "ios/chrome/browser/autofill/ui_bundled/chrome_autofill_client_ios.h"
+#import "ios/chrome/browser/history/model/history_service_factory.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
+#import "ios/chrome/browser/personal_context/model/ios_personal_context_first_run_service_factory.h"
 #import "ios/chrome/browser/shared/model/profile/profile_keyed_service_factory_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/autofill_commands.h"
 #import "ios/chrome/browser/web/model/chrome_web_client.h"
+#import "ios/chrome/browser/webdata_services/model/web_data_service_factory.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
+#import "ios/testing/scoped_block_swizzler.h"
 #import "ios/web/public/js_messaging/script_message.h"
+#import "ios/web/public/test/fakes/fake_navigation_context.h"
 #import "ios/web/public/test/js_test_util.h"
 #import "ios/web/public/test/scoped_testing_web_client.h"
 #import "ios/web/public/test/web_state_test_util.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/gtest/include/gtest/gtest.h"
+#import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/OCMock/OCMockMacros.h"
 #import "third_party/ocmock/gtest_support.h"
 #import "url/origin.h"
+
+namespace {
+
+using ::testing::NiceMock;
+using ::testing::Return;
+
+constexpr char kTestGuid[] = "00000000-0000-4000-8000-000000000000";
+
+// Fake implementation of PersonalContextFirstRunService to control the notice
+// state.
+class FakePersonalContextFirstRunService
+    : public personal_context::PersonalContextFirstRunService {
+ public:
+  FakePersonalContextFirstRunService() = default;
+  ~FakePersonalContextFirstRunService() override = default;
+
+  void MarkPersonalContextAmbientAutofillNoticeAsAcknowledged() override {
+    acknowledged_ = true;
+  }
+  bool ShouldShowPersonalContextAmbientAutofillNotice() const override {
+    return should_show_;
+  }
+  void RecordAmbientAutofillNoticeImpression(uint32_t session_id) override {}
+  void MarkPersonalContextInAtMemoryNoticeAsAcknowledged() override {}
+  bool ShouldShowPersonalContextAtMemoryNotice() const override {
+    return false;
+  }
+  void RecordAtMemoryNoticeImpression(uint32_t session_id) override {}
+
+  void set_should_show(bool should_show) { should_show_ = should_show; }
+  bool acknowledged() const { return acknowledged_; }
+
+ private:
+  bool should_show_ = false;
+  bool acknowledged_ = false;
+};
+
+class TestChromeAutofillClientIOS : public autofill::ChromeAutofillClientIOS {
+ public:
+  using ChromeAutofillClientIOS::ChromeAutofillClientIOS;
+
+  autofill::AutofillAiManager* GetAutofillAiManager() override {
+    return mock_ai_manager_ ? mock_ai_manager_.get()
+                            : ChromeAutofillClientIOS::GetAutofillAiManager();
+  }
+
+  void SetMockAiManager(autofill::AutofillAiManager* ai_manager) {
+    mock_ai_manager_ = ai_manager;
+  }
+
+ private:
+  raw_ptr<autofill::AutofillAiManager> mock_ai_manager_ = nullptr;
+};
+
+}  // namespace
+
+// Fake implementation of `AutofillCommands` to capture triggers in tests.
+@interface FakeAutofillCommandsForBottomSheet : NSObject
+@property(nonatomic, assign) BOOL showAmbientAutofillNoticeCalled;
+@property(nonatomic, assign) int dismissEditAddressBottomSheetCallCount;
+@property(nonatomic, assign) BOOL showPaymentsBottomSheetCalled;
+@end
+
+@implementation FakeAutofillCommandsForBottomSheet
+- (void)showAmbientAutofillNotice:(const autofill::FormActivityParams&)params {
+  _showAmbientAutofillNoticeCalled = YES;
+}
+
+- (void)dismissEditAddressBottomSheet {
+  _dismissEditAddressBottomSheetCallCount++;
+}
+
+- (void)showPaymentsBottomSheet:(const autofill::FormActivityParams&)params {
+  _showPaymentsBottomSheetCalled = YES;
+}
+@end
 
 // Test fixture to test AutofillBottomSheetTabHelper class.
 class AutofillBottomSheetTabHelperTest : public PlatformTest {
@@ -69,20 +161,114 @@ class AutofillBottomSheetTabHelperTest : public PlatformTest {
                               /*request_url=*/std::nullopt, url::Origin());
   }
 
+  // Helper to set up a page, form, and fake service, returning the main web
+  // frame and autofill manager.
+  void SetupAmbientNoticeForm(autofill::FieldRendererId renderer_id,
+                              web::WebFrame*& out_frame,
+                              autofill::AutofillManager*& out_manager,
+                              autofill::FormGlobalId& out_form_id,
+                              bool should_show_ambient_notice = true) {
+    web::test::LoadHtml(@"<html><body></body></html>", web_state_.get());
+    web::WebFrame* frame = AutofillBottomSheetJavaScriptFeature::GetInstance()
+                               ->GetWebFramesManager(web_state_.get())
+                               ->GetMainWebFrame();
+    ASSERT_NE(frame, nullptr);
+    out_frame = frame;
+
+    autofill::AutofillDriverIOS* driver =
+        autofill::AutofillDriverIOS::FromWebStateAndWebFrame(web_state_.get(),
+                                                             frame);
+    autofill::LocalFrameToken frame_token = driver->GetFrameToken();
+    out_manager = &driver->GetAutofillManager();
+
+    autofill::FormData form;
+    form.set_url(GURL("https://myform.com"));
+    form.set_action(GURL("https://myform.com/submit"));
+
+    autofill::FormFieldData field;
+    field.set_form_control_type(autofill::FormControlType::kInputText);
+    field.set_id_attribute(u"id1");
+    field.set_name(u"name1");
+    field.set_name_attribute(field.name());
+    field.set_renderer_id(renderer_id);
+    field.set_host_frame(frame_token);
+
+    form.set_fields({field});
+    out_form_id = form.global_id();
+
+    autofill::TestAutofillManagerWaiter waiter(
+        *out_manager, {autofill::AutofillManagerEvent::kFormsSeen});
+    out_manager->OnFormsSeen({form}, {},
+                             autofill::AutofillManagerTestApi::pass_key());
+    ASSERT_TRUE(waiter.Wait(1));
+
+    autofill::FormStructure* form_structure =
+        const_cast<autofill::FormStructure*>(
+            out_manager->FindCachedFormById(out_form_id));
+    ASSERT_NE(nullptr, form_structure);
+    form_structure->field(0)->SetTypeTo(
+        autofill::AutofillType(autofill::NAME_FULL),
+        autofill::AutofillPredictionSource::kHeuristics);
+
+    std::vector<autofill::Suggestion> suggestions;
+    if (should_show_ambient_notice) {
+      autofill::Suggestion suggestion(
+          autofill::SuggestionType::kAutofillAiPrivateInferenceNotice);
+      suggestion.payload = autofill::Suggestion::AutofillAiPayload(
+          autofill::EntityInstance::EntityId(kTestGuid));
+      suggestions.push_back(suggestion);
+
+      autofill::EntityDataManager* entity_manager =
+          IOSAutofillEntityDataManagerFactory::GetForProfile(profile_.get());
+      ASSERT_NE(entity_manager, nullptr);
+      autofill::test::PassportEntityOptions options;
+      options.guid = kTestGuid;
+      options.record_type =
+          autofill::EntityInstance::RecordType::kPersonalContext;
+      entity_manager->SetPersonalContextEntitiesForTesting(
+          {autofill::test::GetPassportEntityInstance(options)});
+    }
+    ON_CALL(*mock_ai_manager_, GetSuggestions)
+        .WillByDefault(Return(suggestions));
+
+    FakePersonalContextFirstRunService* first_run_service =
+        static_cast<FakePersonalContextFirstRunService*>(
+            IOSPersonalContextFirstRunServiceFactory::GetForProfile(
+                profile_.get()));
+    ASSERT_NE(first_run_service, nullptr);
+    first_run_service->set_should_show(should_show_ambient_notice);
+  }
+
  protected:
   AutofillBottomSheetTabHelperTest()
       : web_client_(std::make_unique<ChromeWebClient>()) {
     TestProfileIOS::Builder builder;
-    builder.AddTestingFactories({TestProfileIOS::TestingFactory{
-        (ProfileKeyedServiceFactoryIOS*)
-            autofill::PersonalDataManagerFactory::GetInstance(),
-        base::BindOnce(
-            [](ProfileIOS* profile) -> std::unique_ptr<KeyedService> {
-              std::unique_ptr<autofill::TestPersonalDataManager> service =
-                  std::make_unique<autofill::TestPersonalDataManager>();
-              service->SetPrefService(profile->GetPrefs());
-              return std::unique_ptr<KeyedService>(service.release());
-            })}});
+    builder.AddTestingFactories(
+        {TestProfileIOS::TestingFactory{
+             static_cast<ProfileKeyedServiceFactoryIOS*>(
+                 autofill::PersonalDataManagerFactory::GetInstance()),
+             base::BindOnce(
+                 [](ProfileIOS* profile) -> std::unique_ptr<KeyedService> {
+                   std::unique_ptr<autofill::TestPersonalDataManager> service =
+                       std::make_unique<autofill::TestPersonalDataManager>();
+                   service->SetPrefService(profile->GetPrefs());
+                   return std::unique_ptr<KeyedService>(service.release());
+                 })},
+         TestProfileIOS::TestingFactory{
+             static_cast<ProfileKeyedServiceFactoryIOS*>(
+                 IOSPersonalContextFirstRunServiceFactory::GetInstance()),
+             base::BindOnce([](ProfileIOS* profile)
+                                -> std::unique_ptr<KeyedService> {
+               return std::make_unique<FakePersonalContextFirstRunService>();
+             })},
+         TestProfileIOS::TestingFactory{
+             static_cast<ProfileKeyedServiceFactoryIOS*>(
+                 ios::HistoryServiceFactory::GetInstance()),
+             ios::HistoryServiceFactory::GetDefaultFactory()},
+         TestProfileIOS::TestingFactory{
+             static_cast<ProfileKeyedServiceFactoryIOS*>(
+                 ios::WebDataServiceFactory::GetInstance()),
+             ios::WebDataServiceFactory::GetDefaultFactory()}});
     profile_ = std::move(builder).Build();
 
     web::WebState::CreateParams params(profile_.get());
@@ -108,8 +294,22 @@ class AutofillBottomSheetTabHelperTest : public PlatformTest {
     // That's why we initialize it in the constructor but put it in the
     // declaration order above `web_state_`.
     autofill_client_ = std::make_unique<
-        autofill::WithFakedFromWebState<autofill::ChromeAutofillClientIOS>>(
+        autofill::WithFakedFromWebState<TestChromeAutofillClientIOS>>(
         profile_.get(), web_state_.get(), infobar_manager, autofill_agent_);
+    // Use NiceMock to ignore uninteresting lifecycle calls (e.g., OnFormSeen)
+    // that are triggered by form activities but not relevant to testing the
+    // bottom sheet trigger.
+    mock_ai_manager_ =
+        std::make_unique<NiceMock<autofill::MockAutofillAiManager>>(
+            autofill_client_.get(),
+            autofill::StrikeDatabaseFactory::GetForProfile(profile_.get()));
+    static_cast<TestChromeAutofillClientIOS*>(autofill_client_.get())
+        ->SetMockAiManager(mock_ai_manager_.get());
+  }
+
+  ~AutofillBottomSheetTabHelperTest() override {
+    static_cast<TestChromeAutofillClientIOS*>(autofill_client_.get())
+        ->SetMockAiManager(nullptr);
   }
 
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
@@ -120,6 +320,7 @@ class AutofillBottomSheetTabHelperTest : public PlatformTest {
   std::unique_ptr<TestProfileIOS> profile_;
   std::unique_ptr<web::WebState> web_state_;
   std::unique_ptr<autofill::AutofillClient> autofill_client_;
+  std::unique_ptr<autofill::MockAutofillAiManager> mock_ai_manager_;
   raw_ptr<AutofillBottomSheetTabHelper> helper_;
   AutofillAgent* autofill_agent_;
   base::test::ScopedFeatureList scoped_feature_list_;
@@ -327,4 +528,305 @@ TEST_F(
         }
         return false;
       }));
+}
+
+// Tests that we attach the listeners when the form has fields with Autofill AI
+// types.
+TEST_F(AutofillBottomSheetTabHelperTest,
+       UpdateListenersForAmbientAutofillFormAttachesListeners) {
+  web::WebFrame* frame = nullptr;
+  autofill::AutofillManager* manager = nullptr;
+  autofill::FormGlobalId form_id;
+  SetupAmbientNoticeForm(autofill::FieldRendererId(1), frame, manager, form_id);
+
+  // Inject a spy script to verify api calls to attach the listeners.
+  NSString* apiCallListenerScript =
+      @"window.attachListenersCallCount = 0;"
+      @"const originalAttach = "
+      @"__gCrWeb.registeredApis.bottomSheet.functions.attachListeners;"
+      @"__gCrWeb.registeredApis.bottomSheet.functions.attachListeners = "
+      @"function(...args) { "
+      @"    ++window.attachListenersCallCount;"
+      @"    return originalAttach.apply(this, args);};";
+  web::test::ExecuteJavaScriptForFeature(
+      web_state_.get(), apiCallListenerScript,
+      AutofillBottomSheetJavaScriptFeature::GetInstance());
+
+  // Register the listeners.
+  helper_->UpdateListenersForAmbientAutofillForm(*manager, form_id,
+                                                 /*only_new=*/false);
+
+  // Wait and verify that there was an api call to attach the listeners.
+  EXPECT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
+      base::Seconds(1), true, ^bool(void) {
+        id result = web::test::ExecuteJavaScriptForFeatureAndReturnResult(
+            web_state_.get(), @"window.attachListenersCallCount",
+            AutofillBottomSheetJavaScriptFeature::GetInstance());
+        if ([result isKindOfClass:[NSNumber class]] && [result intValue] == 1) {
+          return true;
+        }
+        return false;
+      }));
+}
+
+// Tests that we do not attach listeners when the first run service returns
+// false for showing the ambient notice.
+TEST_F(AutofillBottomSheetTabHelperTest,
+       UpdateListenersForAmbientAutofillFormDoesNotAttachIfShouldShowIsFalse) {
+  web::WebFrame* frame = nullptr;
+  autofill::AutofillManager* manager = nullptr;
+  autofill::FormGlobalId form_id;
+  SetupAmbientNoticeForm(autofill::FieldRendererId(1), frame, manager, form_id,
+                         /*should_show_ambient_notice=*/false);
+
+  // Inject a spy script to verify api calls.
+  NSString* apiCallListenerScript =
+      @"window.attachListenersCallCount = 0;"
+      @"const originalAttach = "
+      @"__gCrWeb.registeredApis.bottomSheet.functions.attachListeners;"
+      @"__gCrWeb.registeredApis.bottomSheet.functions.attachListeners = "
+      @"function(...args) { "
+      @"    ++window.attachListenersCallCount;"
+      @"    return originalAttach.apply(this, args);};";
+  web::test::ExecuteJavaScriptForFeature(
+      web_state_.get(), apiCallListenerScript,
+      AutofillBottomSheetJavaScriptFeature::GetInstance());
+
+  // Try to register the listeners.
+  helper_->UpdateListenersForAmbientAutofillForm(*manager, form_id,
+                                                 /*only_new=*/false);
+
+  // Wait a bit and check that count is still 0.
+  base::test::ios::SpinRunLoopWithMinDelay(base::Milliseconds(100));
+  id result = web::test::ExecuteJavaScriptForFeatureAndReturnResult(
+      web_state_.get(), @"window.attachListenersCallCount",
+      AutofillBottomSheetJavaScriptFeature::GetInstance());
+  EXPECT_NSEQ(result, @0);
+}
+
+// Tests that receiving a focused message for a registered ambient renderer ID
+// triggers the ambient notice sheet.
+TEST_F(AutofillBottomSheetTabHelperTest,
+       OnFormMessageReceivedTriggersAmbientNotice) {
+  web::WebFrame* frame = nullptr;
+  autofill::AutofillManager* manager = nullptr;
+  autofill::FormGlobalId form_id;
+  SetupAmbientNoticeForm(autofill::FieldRendererId(0), frame, manager, form_id);
+
+  // Register the listeners.
+  helper_->UpdateListenersForAmbientAutofillForm(*manager, form_id,
+                                                 /*only_new=*/false);
+
+  // Set up the fake command handler.
+  FakeAutofillCommandsForBottomSheet* commands_handler =
+      [[FakeAutofillCommandsForBottomSheet alloc] init];
+  helper_->SetAutofillBottomSheetHandler(
+      (id<AutofillCommands>)commands_handler);
+
+  // Simulate focus trigger event message.
+  web::ScriptMessage form_message =
+      ScriptMessageForForm(ValidFormMessageBody(frame->GetFrameId()));
+  helper_->OnFormMessageReceived(form_message);
+
+  // Verify that showAmbientAutofillNotice: is triggered.
+  EXPECT_TRUE(commands_handler.showAmbientAutofillNoticeCalled);
+}
+
+// Tests that setting the autofill bottom sheet handler to nil triggers
+// dismissal of the edit address bottom sheet.
+TEST_F(AutofillBottomSheetTabHelperTest,
+       DismissesEditAddressBottomSheetWhenHandlerResetToNil) {
+  FakeAutofillCommandsForBottomSheet* commands_handler =
+      [[FakeAutofillCommandsForBottomSheet alloc] init];
+  helper_->SetAutofillBottomSheetHandler(
+      (id<AutofillCommands>)commands_handler);
+  EXPECT_EQ(commands_handler.dismissEditAddressBottomSheetCallCount, 0);
+
+  // Reset handler to nil.
+  helper_->SetAutofillBottomSheetHandler(nil);
+  EXPECT_EQ(commands_handler.dismissEditAddressBottomSheetCallCount, 1);
+}
+
+// Test that DidFinishNavigation clears registered renderer IDs on
+// cross-document navigation but retains them on same-document navigation.
+TEST_F(AutofillBottomSheetTabHelperTest,
+       DidFinishNavigationClearsRegisteredRendererIds) {
+  web::WebFrame* frame = nullptr;
+  autofill::AutofillManager* manager = nullptr;
+  autofill::FormGlobalId form_id;
+  SetupAmbientNoticeForm(autofill::FieldRendererId(0), frame, manager, form_id);
+
+  // Register the listeners.
+  helper_->UpdateListenersForAmbientAutofillForm(*manager, form_id,
+                                                 /*only_new=*/false);
+
+  // Set up the fake command handler.
+  FakeAutofillCommandsForBottomSheet* commands_handler =
+      [[FakeAutofillCommandsForBottomSheet alloc] init];
+  helper_->SetAutofillBottomSheetHandler(
+      (id<AutofillCommands>)commands_handler);
+
+  // Simulate same-document navigation: registered IDs should be preserved.
+  web::FakeNavigationContext same_doc_context;
+  same_doc_context.SetIsSameDocument(true);
+  same_doc_context.SetHasCommitted(true);
+  helper_->DidFinishNavigation(web_state_.get(), &same_doc_context);
+
+  web::ScriptMessage form_message =
+      ScriptMessageForForm(ValidFormMessageBody(frame->GetFrameId()));
+  helper_->OnFormMessageReceived(form_message);
+  EXPECT_TRUE(commands_handler.showAmbientAutofillNoticeCalled);
+
+  // Reset handler state.
+  commands_handler.showAmbientAutofillNoticeCalled = NO;
+
+  // Simulate uncommitted cross-document navigation: registered IDs should be
+  // preserved.
+  web::FakeNavigationContext uncommitted_context;
+  uncommitted_context.SetIsSameDocument(false);
+  uncommitted_context.SetHasCommitted(false);
+  helper_->DidFinishNavigation(web_state_.get(), &uncommitted_context);
+
+  helper_->OnFormMessageReceived(form_message);
+  EXPECT_TRUE(commands_handler.showAmbientAutofillNoticeCalled);
+
+  // Reset handler state.
+  commands_handler.showAmbientAutofillNoticeCalled = NO;
+
+  // Simulate committed cross-document navigation: registered IDs should be
+  // cleared.
+  web::FakeNavigationContext cross_doc_context;
+  cross_doc_context.SetIsSameDocument(false);
+  cross_doc_context.SetHasCommitted(true);
+  helper_->DidFinishNavigation(web_state_.get(), &cross_doc_context);
+
+  helper_->OnFormMessageReceived(form_message);
+  EXPECT_FALSE(commands_handler.showAmbientAutofillNoticeCalled);
+}
+
+// Test that DidStartNavigation invalidates pending suggestion retrieval
+// callbacks, preventing bottom sheet presentation on cross-document
+// navigation, while same-document navigation preserves them.
+TEST_F(AutofillBottomSheetTabHelperTest,
+       DidStartNavigationCancelsPendingCallbacks) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {kStatelessFormSuggestionController, kAutofillPaymentsSheetV3Ios}, {});
+
+  FormSuggestionTabHelper::CreateForWebState(web_state_.get(), @[]);
+
+  __block FormSuggestionsReadyCompletion captured_completion = nil;
+  id swizzle_block =
+      ^(id self, const autofill::FormActivityParams& params,
+        web::WebState* webState, FormSuggestionsReadyCompletion completion) {
+        captured_completion = [completion copy];
+      };
+  ScopedBlockSwizzler swizzler(
+      [FormSuggestionController class],
+      @selector(retrieveSuggestionsForForm:webState:accessoryViewUpdateBlock:),
+      swizzle_block);
+
+  FakeAutofillCommandsForBottomSheet* commands_handler =
+      [[FakeAutofillCommandsForBottomSheet alloc] init];
+  helper_->SetAutofillBottomSheetHandler(
+      (id<AutofillCommands>)commands_handler);
+
+  autofill::FormActivityParams params;
+  params.form_name = "test_form";
+  params.field_identifier = "test_field";
+  params.frame_id = "test_frame";
+
+  FormSuggestion* test_suggestion = [FormSuggestion
+      suggestionWithValue:@"Visa **** 1234"
+       displayDescription:@"Card description"
+                     icon:nil
+                     type:autofill::SuggestionType::kCreditCardEntry
+                  payload:autofill::Suggestion::Payload()
+           requiresReauth:NO];
+
+  // Request bottom sheet for payments and verify completion is captured.
+  helper_->MaybeShowPaymentsBottomSheet(params);
+  ASSERT_TRUE(captured_completion != nil);
+
+  // Simulate cross-document navigation start: cancels weak pointers.
+  web::FakeNavigationContext cross_doc_context;
+  cross_doc_context.SetIsSameDocument(false);
+  helper_->DidStartNavigation(web_state_.get(), &cross_doc_context);
+
+  // Execute completion block: should be ignored due to weak pointer
+  // invalidation.
+  captured_completion(@[ test_suggestion ], nil);
+  EXPECT_FALSE(commands_handler.showPaymentsBottomSheetCalled);
+
+  // Request bottom sheet again.
+  captured_completion = nil;
+  helper_->MaybeShowPaymentsBottomSheet(params);
+  ASSERT_TRUE(captured_completion != nil);
+
+  // Simulate same-document navigation start: preserves callbacks.
+  web::FakeNavigationContext same_doc_context;
+  same_doc_context.SetIsSameDocument(true);
+  helper_->DidStartNavigation(web_state_.get(), &same_doc_context);
+
+  // Execute completion block: should present the payments bottom sheet.
+  captured_completion(@[ test_suggestion ], nil);
+  EXPECT_TRUE(commands_handler.showPaymentsBottomSheetCalled);
+}
+
+// Test that RenderProcessGone cancels pending suggestion retrieval callbacks
+// and clears registered renderer IDs.
+TEST_F(AutofillBottomSheetTabHelperTest, RenderProcessGoneClearsState) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {kStatelessFormSuggestionController, kAutofillPaymentsSheetV3Ios}, {});
+
+  FormSuggestionTabHelper::CreateForWebState(web_state_.get(), @[]);
+
+  web::WebFrame* frame = nullptr;
+  autofill::AutofillManager* manager = nullptr;
+  autofill::FormGlobalId form_id;
+  SetupAmbientNoticeForm(autofill::FieldRendererId(0), frame, manager, form_id);
+  helper_->UpdateListenersForAmbientAutofillForm(*manager, form_id,
+                                                 /*only_new=*/false);
+
+  __block FormSuggestionsReadyCompletion captured_completion = nil;
+  id swizzle_block =
+      ^(id self, const autofill::FormActivityParams& params,
+        web::WebState* webState, FormSuggestionsReadyCompletion completion) {
+        captured_completion = [completion copy];
+      };
+  ScopedBlockSwizzler swizzler(
+      [FormSuggestionController class],
+      @selector(retrieveSuggestionsForForm:webState:accessoryViewUpdateBlock:),
+      swizzle_block);
+
+  FakeAutofillCommandsForBottomSheet* commands_handler =
+      [[FakeAutofillCommandsForBottomSheet alloc] init];
+  helper_->SetAutofillBottomSheetHandler(
+      (id<AutofillCommands>)commands_handler);
+
+  autofill::FormActivityParams params;
+  params.form_name = "test_form";
+  params.field_identifier = "test_field";
+  params.frame_id = "test_frame";
+
+  helper_->MaybeShowPaymentsBottomSheet(params);
+  ASSERT_TRUE(captured_completion != nil);
+
+  helper_->RenderProcessGone(web_state_.get());
+
+  FormSuggestion* test_suggestion = [FormSuggestion
+      suggestionWithValue:@"Visa **** 1234"
+       displayDescription:@"Card description"
+                     icon:nil
+                     type:autofill::SuggestionType::kCreditCardEntry
+                  payload:autofill::Suggestion::Payload()
+           requiresReauth:NO];
+  captured_completion(@[ test_suggestion ], nil);
+  EXPECT_FALSE(commands_handler.showPaymentsBottomSheetCalled);
+
+  web::ScriptMessage form_message =
+      ScriptMessageForForm(ValidFormMessageBody(frame->GetFrameId()));
+  helper_->OnFormMessageReceived(form_message);
+  EXPECT_FALSE(commands_handler.showAmbientAutofillNoticeCalled);
 }

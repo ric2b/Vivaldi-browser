@@ -16,8 +16,10 @@
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/signin/signin_browser_test_base.h"
 #include "chrome/browser/signin/web_signin_interceptor.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/profiles/profile_colors_util.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
@@ -51,7 +53,7 @@ namespace {
 
 // Returns the avatar button, which is the anchor view for the interception
 // bubble.
-AvatarToolbarButtonInterface* GetAvatarButton(Browser* browser) {
+AvatarToolbarButtonInterface* GetAvatarButton(BrowserWindowInterface* browser) {
   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
   AvatarToolbarButtonInterface* avatar_button =
       browser_view->toolbar_button_provider()
@@ -89,7 +91,8 @@ class DiceWebSigninInterceptionBubbleBrowserTest
     return ::GetAvatarButton(browser());
   }
 
-  views::BubbleAnchor GetAvatarAnchor(Browser* browser_arg = nullptr) {
+  views::BubbleAnchor GetAvatarAnchor(
+      BrowserWindowInterface* browser_arg = nullptr) {
     if (!browser_arg) {
       browser_arg = browser();
     }
@@ -479,8 +482,10 @@ IN_PROC_BROWSER_TEST_F(DiceWebSigninInterceptionBubbleBrowserTest,
         run_loop.Quit();
       }));
   run_loop.Run();
-  Browser::CreateParams browser_params(new_profile, /*user_gesture=*/true);
-  Browser* new_browser = Browser::Create(browser_params);
+  BrowserWindowCreateParams browser_params(new_profile,
+                                           /*from_user_gesture=*/true);
+  BrowserWindowInterface* new_browser =
+      CreateBrowserWindow(std::move(browser_params));
   new_browser->GetWindow()->Show();
 
   // Create a bubble using the temporary profile, but not attached to its view
@@ -565,7 +570,7 @@ IN_PROC_BROWSER_TEST_F(DiceWebSigninInterceptionBubbleBrowserTest,
   new_tab_observer.Wait();
 
   content::WebContents* new_tab_web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   EXPECT_NE(new_tab_web_contents, bubble_web_contents);
   EXPECT_EQ(new_tab_web_contents->GetVisibleURL(), learn_more_url);
   EXPECT_FALSE(widget->IsClosed());
@@ -715,7 +720,7 @@ IN_PROC_BROWSER_TEST_F(DiceWebSigninInterceptionBubbleBrowserTest,
   EXPECT_FALSE(bubble->GetAccepted());
   // Remove account from Chrome.
   identity_manager()->GetAccountsMutator()->RemoveAccount(
-      account_info.account_id,
+      account_info.GetAccountId(),
       signin_metrics::SourceForRefreshTokenOperation::kUnknown);
 
   // Widget will close now.
@@ -801,7 +806,7 @@ IN_PROC_BROWSER_TEST_F(DiceWebSigninInterceptionBubbleBrowserTest,
   EXPECT_FALSE(bubble->GetAccepted());
   // Remove account from Chrome.
   identity_manager()->GetAccountsMutator()->RemoveAccount(
-      account_info.account_id,
+      account_info.GetAccountId(),
       signin_metrics::SourceForRefreshTokenOperation::kUnknown);
 
   // Widget will close now.
@@ -851,7 +856,7 @@ IN_PROC_BROWSER_TEST_F(DiceWebSigninInterceptionBubbleBrowserTest,
   EXPECT_FALSE(bubble->GetAccepted());
   // Make account primary.
   identity_manager()->GetPrimaryAccountMutator()->SetPrimaryAccount(
-      account_info.account_id, signin::ConsentLevel::kSignin,
+      account_info.GetAccountId(), signin::ConsentLevel::kSignin,
       signin_metrics::AccessPoint::kStartPage);
 
   // Widget will close now.
@@ -906,6 +911,7 @@ class DiceWebSigninInterceptionBubbleWithParamBrowserTest
 
 IN_PROC_BROWSER_TEST_P(DiceWebSigninInterceptionBubbleWithParamBrowserTest,
                        AvatarEffectWithInterceptType) {
+  AvatarToolbarButtonTestAccessor(browser()).WaitForAvatarButton();
   AvatarToolbarButtonInterface* avatar_button = GetAvatarButton();
   ASSERT_FALSE(avatar_button->HasExplicitButtonState());
   ASSERT_TRUE(AvatarToolbarButtonTestAccessor(browser()).GetText().empty());
@@ -928,8 +934,8 @@ IN_PROC_BROWSER_TEST_P(DiceWebSigninInterceptionBubbleWithParamBrowserTest,
   bubble->SetHeightAndShowWidget(/*height=*/500);
 
   EXPECT_TRUE(avatar_button->HasExplicitButtonState());
-  EXPECT_EQ(AvatarToolbarButtonTestAccessor(browser()).GetText(),
-            expected_avatar_text());
+  EXPECT_TRUE(AvatarToolbarButtonTestAccessor(browser()).WaitForText(
+      expected_avatar_text()));
 
   views::Widget* widget = bubble->GetWidget();
 
@@ -942,7 +948,7 @@ IN_PROC_BROWSER_TEST_P(DiceWebSigninInterceptionBubbleWithParamBrowserTest,
   closing_observer.Wait();
 
   EXPECT_FALSE(avatar_button->HasExplicitButtonState());
-  EXPECT_TRUE(AvatarToolbarButtonTestAccessor(browser()).GetText().empty());
+  EXPECT_TRUE(AvatarToolbarButtonTestAccessor(browser()).WaitForText(u""));
 }
 
 INSTANTIATE_TEST_SUITE_P(,

@@ -42,6 +42,7 @@
 #include "perfetto/ext/base/string_utils.h"
 #include "perfetto/protozero/scattered_heap_buffer.h"
 #include "perfetto/trace_processor/basic_types.h"
+#include "perfetto/trace_processor/io.h"
 #include "perfetto/trace_processor/iterator.h"
 #include "perfetto/trace_processor/summarizer.h"
 #include "perfetto/trace_processor/trace_blob.h"
@@ -88,6 +89,8 @@
 #include "src/trace_processor/perfetto_sql/stdlib/stdlib.h"
 #include "src/trace_processor/plugins/ancestor/ancestor.h"
 #include "src/trace_processor/plugins/android_framework_track_event/android_framework_track_event.h"
+#include "src/trace_processor/plugins/android_job_scheduler/android_job_scheduler.h"
+#include "src/trace_processor/plugins/android_process_state/android_process_state.h"
 #include "src/trace_processor/plugins/args/args.h"
 #include "src/trace_processor/plugins/art_heap_graph_functions/art_heap_graph_functions.h"
 #include "src/trace_processor/plugins/art_process_metadata_importer/art_process_metadata_importer.h"
@@ -110,6 +113,8 @@
 #include "src/trace_processor/plugins/experimental_flamegraph/experimental_flamegraph.h"
 #include "src/trace_processor/plugins/experimental_flat_slice/experimental_flat_slice.h"
 #include "src/trace_processor/plugins/experimental_slice_layout/experimental_slice_layout.h"
+#include "src/trace_processor/plugins/flamechart/flamechart_function.h"
+#include "src/trace_processor/plugins/flamegraph/flamegraph_function.h"
 #include "src/trace_processor/plugins/graph_scan/graph_scan.h"
 #include "src/trace_processor/plugins/graph_traversal/graph_traversal.h"
 #include "src/trace_processor/plugins/import/import.h"
@@ -129,6 +134,7 @@
 #include "src/trace_processor/plugins/stack_sample_importer/plugin.h"
 #include "src/trace_processor/plugins/stdlib_docs/stdlib_docs.h"
 #include "src/trace_processor/plugins/storage_tables/storage_tables.h"
+#include "src/trace_processor/plugins/strace/strace.h"
 #include "src/trace_processor/plugins/string_functions/string_functions.h"
 #include "src/trace_processor/plugins/structural_tree_partition/structural_tree_partition.h"
 #include "src/trace_processor/plugins/symbolize/symbolize.h"
@@ -147,6 +153,7 @@
 #include "src/trace_processor/sqlite/bindings/sqlite_function.h"
 #include "src/trace_processor/sqlite/bindings/sqlite_result.h"
 #include "src/trace_processor/sqlite/sql_source.h"
+#include "src/trace_processor/sqlite/sqlite_export.h"
 #include "src/trace_processor/sqlite_iterator_impl.h"
 #include "src/trace_processor/storage/trace_storage.h"
 #include "src/trace_processor/tp_metatrace.h"
@@ -324,8 +331,10 @@ std::string NormalizeExecuteQuerySql(const std::string& sql) {
 
 }  // namespace
 
-TraceProcessorImpl::TraceProcessorImpl(const Config& cfg)
-    : TraceProcessorStorageImpl(cfg), config_(cfg) {
+TraceProcessorImpl::TraceProcessorImpl(
+    const Config& cfg,
+    TraceProcessor::PlatformInterface* platform)
+    : TraceProcessorStorageImpl(cfg, platform), config_(cfg) {
   // TODO(lalitm): plugins should self-register via PERFETTO_TP_REGISTER_PLUGIN
   // (a global static initializer). That's currently disabled due to build-time
   // issues, so instead each plugin exposes an explicit Register* function that
@@ -333,6 +342,8 @@ TraceProcessorImpl::TraceProcessorImpl(const Config& cfg)
   // explicit calls once the static-init based registration is restored.
   ancestor::RegisterPlugin();
   android_framework_track_event::RegisterPlugin();
+  android_job_scheduler::RegisterPlugin();
+  android_process_state::RegisterPlugin();
   args::RegisterPlugin();
   art_heap_graph_functions::RegisterPlugin();
   art_process_metadata_importer::RegisterPlugin();
@@ -355,6 +366,8 @@ TraceProcessorImpl::TraceProcessorImpl(const Config& cfg)
   experimental_flamegraph::RegisterPlugin();
   experimental_flat_slice::RegisterPlugin();
   experimental_slice_layout::RegisterPlugin();
+  flamechart::RegisterPlugin();
+  flamegraph::RegisterPlugin();
   graph_scan::RegisterPlugin();
   graph_traversal::RegisterPlugin();
   import::RegisterPlugin();
@@ -374,6 +387,7 @@ TraceProcessorImpl::TraceProcessorImpl(const Config& cfg)
   stack_sample_importer::RegisterPlugin();
   stdlib_docs::RegisterPlugin();
   storage_tables::RegisterPlugin();
+  strace_importer::RegisterPlugin();
   string_functions::RegisterPlugin();
   trace_export::RegisterPlugin();
   structural_tree_partition::RegisterPlugin();
@@ -718,7 +732,8 @@ base::Status TraceProcessorImpl::RegisterSqlPackage(SqlPackage sql_package) {
 
   // Same-name gate. The engine holds both stdlib and previously-registered
   // user packages, so a single lookup covers both.
-  if (engine_->FindPackage(name) != nullptr && !sql_package.allow_override) {
+  const sql_modules::RegisteredPackage* existing = engine_->FindPackage(name);
+  if (existing != nullptr && !sql_package.allow_override) {
     return base::ErrStatus(
         "Package '%s' is already registered. Choose a different name.\n"
         "If you want to replace the existing package using trace processor "
@@ -726,11 +741,16 @@ base::Status TraceProcessorImpl::RegisterSqlPackage(SqlPackage sql_package) {
         "--override-sql-package to pass the module path.",
         name.c_str());
   }
+  // A package which stands in for one of the standard library's is still the
+  // standard library, so it may write what the standard library may write;
+  // this is how a module of it is edited without rebuilding the binary.
+  bool builtin = existing != nullptr && existing->builtin;
 
   // Validate module names. The returned string_views point into |sql_package|
   // and stay valid through the std::move below: std::vector's move ctor
   // preserves element addresses.
   ASSIGN_OR_RETURN(auto new_package, ToRegisteredPackage(sql_package));
+  new_package.builtin = builtin;
 
   auto it = std::find_if(registered_sql_packages_.begin(),
                          registered_sql_packages_.end(),
@@ -1113,6 +1133,7 @@ TraceProcessorImpl::InitPerfettoSqlConnection(
           flush(current_pkg, *std::move(rp));
         }
         rp = sql_modules::RegisteredPackage();
+        rp->builtin = true;
         current_pkg = std::move(pkg);
       }
       rp->modules.Insert(std::move(include_key), f.sql_view());
@@ -1205,6 +1226,25 @@ base::Status TraceProcessorImpl::CreateSummarizer(
 
 base::Status TraceProcessorImpl::Export(ExportFormat format,
                                         ExportOutput* output) {
+  if (!output) {
+    return base::ErrStatus("Export output is null");
+  }
+  if (format == ExportFormat::kSqlite) {
+    std::optional<std::string> path = output->GetFilePath();
+    if (!path) {
+      return base::ErrStatus("SQLite export requires a file path");
+    }
+    // SQLite export is an explicit API call (not reachable from SQL), so it is
+    // not gated behind Config::enable_sql_file_access. Embedders without a
+    // filesystem, such as the RPC server and Wasm, fail here cleanly.
+    // The filesystem is borrowed at construction and must outlive this
+    // instance.
+    io::FileSystem* file_system = context()->file_system;
+    if (!file_system) {
+      return base::ErrStatus("SQLite export requires a file system");
+    }
+    return ExportSqliteDatabase(this, file_system, *path);
+  }
   return trace_export::WriteExport(
       plugin_dataframes_, context()->storage->string_pool(), format, output);
 }

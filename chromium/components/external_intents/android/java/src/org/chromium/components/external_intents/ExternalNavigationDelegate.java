@@ -166,8 +166,6 @@ public interface ExternalNavigationDelegate {
      */
     void notifyCctPasswordSavingRecorderOfExternalNavigation();
 
-    void reportIntentToSafeBrowsing(Intent intent);
-
     /**
      * Returns an intent that targets the embedder application if opening the url in incognito
      * should be prevented. Returns null otherwise.
@@ -208,10 +206,23 @@ public interface ExternalNavigationDelegate {
     void setExternalNavigationHelper(ExternalNavigationHelper helper);
 
     /**
-     * Returns whether the external navigation should be blocked now because an app should be set
-     * for the current page to be opened by the user on demand at a later time.
+     * Returns whether the external navigation should be allowed for HTTP protocols. If this returns
+     * true, normal external navigation checks will continue. If this returns false, the navigation
+     * will be kept inside the browser to be opened by the user on demand at a later time.
      *
      * @param url The {@link GURL} of the current page.
      */
     boolean allowExternalNavigationForHttpProtocols(GURL url);
+
+    /**
+     * Returns whether the given URL is within the scope of the current PWA/TWA.
+     *
+     * @param url The {@link GURL} to check.
+     */
+    default boolean isUrlInPwaScope(GURL url) {
+        return false;
+    }
+
+    /** Reparents the tab associated with this delegate to a new instance of the same PWA. */
+    default void reparentTabToSamePwa() {}
 }

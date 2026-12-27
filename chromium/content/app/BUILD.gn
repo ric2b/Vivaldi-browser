@@ -20,6 +20,7 @@ content_app_deps = [
   "//content/public/common:common_sources",
   "//crypto",
   "//mojo/core/embedder",
+  "//mojo/core/embedder:features",
   "//mojo/public/cpp/platform",
   "//services/tracing/public/cpp",
   "//ui/base",
@@ -154,6 +155,7 @@ if (is_mac) {
   source_set("aperitif") {
     sources = [ "aperitif_mac.cc" ]
     deps = [
+      "//base:compiler_specific",
       "//base/allocator:early_zone_registration_apple",
       "//sandbox/mac:seatbelt",
     ]

@@ -9,9 +9,11 @@
 #import <memory>
 
 #import "base/apple/foundation_util.h"
+#import "base/ios/ios_util.h"
 #import "base/memory/ptr_util.h"
 #import "base/memory/raw_ptr.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/test/metrics/histogram_tester.h"
 #import "base/test/scoped_feature_list.h"
 #import "components/content_settings/core/common/features.h"
 #import "components/feature_engagement/public/event_constants.h"
@@ -27,8 +29,11 @@
 #import "components/sync_preferences/pref_service_mock_factory.h"
 #import "components/sync_preferences/pref_service_syncable.h"
 #import "components/sync_preferences/testing_pref_service_syncable.h"
+#import "components/universal_optout/features.h"
+#import "components/universal_optout/prefs.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/policy/model/policy_util.h"
+#import "ios/chrome/browser/settings/ui_bundled/settings_table_view_controller_constants.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/prefs/browser_prefs.h"
@@ -151,6 +156,23 @@ class PrivacyTableViewControllerTest
   bool SoftLockEnabled() { return std::get<1>(GetParam()); }
 
   bool PasswordLeakCheckMoveEnabled() { return std::get<2>(GetParam()); }
+
+  bool HasUniversalOptOutItem() {
+    TableViewModel* model = [controller() tableViewModel];
+    for (NSInteger section = 0; section < [model numberOfSections]; ++section) {
+      for (NSInteger item = 0; item < [model numberOfItemsInSection:section];
+           ++item) {
+        TableViewItem* table_item =
+            [model itemAtIndexPath:[NSIndexPath indexPathForItem:item
+                                                       inSection:section]];
+        if ([table_item.accessibilityIdentifier
+                isEqualToString:kSettingsUniversalOptOutCellId]) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   web::WebTaskEnvironment task_environment_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
@@ -308,6 +330,161 @@ TEST_P(PrivacyTableViewControllerTest,
   prefService->Set(prefs::kIosHandoffToOtherDevices, base::Value(true));
   GetApplicationContext()->GetLocalState()->Set(
       prefs::kBrowserLockdownModeEnabled, base::Value(true));
+}
+
+// Tests that Universal Opt Out setting is visible only when eligible and
+// feature flags are enabled.
+TEST_P(PrivacyTableViewControllerTest, TestUniversalOptOutVisibility) {
+  // Hidden when features are enabled but user is ineligible.
+  profile_->GetPrefs()->SetBoolean(
+      universal_optout::prefs::kUniversalOptOutEligible, false);
+  profile_->GetPrefs()->SetBoolean(
+      universal_optout::prefs::kUniversalOptOutEnabled, false);
+  {
+    base::HistogramTester histogram_tester;
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        /*enabled_features=*/
+        {universal_optout::features::kUniversalOptOut,
+         universal_optout::features::kUniversalOptOutExtension,
+         universal_optout::features::kUniversalOptOutSettings},
+        /*disabled_features=*/{});
+
+    CreateController();
+    CheckController();
+    EXPECT_FALSE(HasUniversalOptOutItem());
+    histogram_tester.ExpectUniqueSample(
+        "Privacy.UniversalOptOut.SettingsVisibility", false, 1);
+  }
+
+  // Hidden when user is eligible but features are disabled.
+  ResetController();
+  profile_->GetPrefs()->SetBoolean(
+      universal_optout::prefs::kUniversalOptOutEligible, true);
+  {
+    base::HistogramTester histogram_tester;
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        /*enabled_features=*/{},
+        /*disabled_features=*/{
+            universal_optout::features::kUniversalOptOut,
+            universal_optout::features::kUniversalOptOutExtension,
+            universal_optout::features::kUniversalOptOutSettings});
+
+    CreateController();
+    CheckController();
+    EXPECT_FALSE(HasUniversalOptOutItem());
+    histogram_tester.ExpectUniqueSample(
+        "Privacy.UniversalOptOut.SettingsVisibility", false, 1);
+  }
+
+  // When user is eligible and kUniversalOptOut is enabled, but
+  // kUniversalOptOutExtension is disabled.
+  ResetController();
+  {
+    base::HistogramTester histogram_tester;
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        /*enabled_features=*/{universal_optout::features::kUniversalOptOut,
+                              universal_optout::features::
+                                  kUniversalOptOutSettings},
+        /*disabled_features=*/{
+            universal_optout::features::kUniversalOptOutExtension});
+
+    CreateController();
+    CheckController();
+    if (base::ios::IsRunningOnIOS27OrLater()) {
+      EXPECT_TRUE(HasUniversalOptOutItem());
+    } else {
+      EXPECT_FALSE(HasUniversalOptOutItem());
+    }
+  }
+
+  // Visible when user is eligible and features are enabled (on iOS 18.4+).
+  ResetController();
+  {
+    base::HistogramTester histogram_tester;
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        /*enabled_features=*/
+        {universal_optout::features::kUniversalOptOut,
+         universal_optout::features::kUniversalOptOutExtension,
+         universal_optout::features::kUniversalOptOutSettings},
+        /*disabled_features=*/{});
+
+    CreateController();
+    CheckController();
+    if (base::ios::IsRunningOnOrLater(18, 4, 0)) {
+      EXPECT_TRUE(HasUniversalOptOutItem());
+      histogram_tester.ExpectUniqueSample(
+          "Privacy.UniversalOptOut.SettingsVisibility", true, 1);
+    } else {
+      EXPECT_FALSE(HasUniversalOptOutItem());
+      histogram_tester.ExpectUniqueSample(
+          "Privacy.UniversalOptOut.SettingsVisibility", false, 1);
+    }
+  }
+
+  // Hidden when eligible and features enabled, but eligibility is forced off.
+  ResetController();
+  {
+    [[NSUserDefaults standardUserDefaults]
+        setInteger:static_cast<NSInteger>(
+                       experimental_flags::UniversalOptOutEligibilityOverride::
+                           kForcedOff)
+            forKey:@"UniversalOptOutEligibilityOverride"];
+    base::HistogramTester histogram_tester;
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        /*enabled_features=*/
+        {universal_optout::features::kUniversalOptOut,
+         universal_optout::features::kUniversalOptOutExtension,
+         universal_optout::features::kUniversalOptOutSettings},
+        /*disabled_features=*/{});
+
+    CreateController();
+    CheckController();
+    EXPECT_FALSE(HasUniversalOptOutItem());
+    histogram_tester.ExpectUniqueSample(
+        "Privacy.UniversalOptOut.SettingsVisibility", false, 1);
+    [[NSUserDefaults standardUserDefaults]
+        removeObjectForKey:@"UniversalOptOutEligibilityOverride"];
+  }
+
+  // Visible when ineligible and features enabled, but eligibility is forced on
+  // (on iOS 18.4+).
+  ResetController();
+  profile_->GetPrefs()->SetBoolean(
+      universal_optout::prefs::kUniversalOptOutEligible, false);
+  {
+    [[NSUserDefaults standardUserDefaults]
+        setInteger:static_cast<NSInteger>(
+                       experimental_flags::UniversalOptOutEligibilityOverride::
+                           kForcedOn)
+            forKey:@"UniversalOptOutEligibilityOverride"];
+    base::HistogramTester histogram_tester;
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        /*enabled_features=*/
+        {universal_optout::features::kUniversalOptOut,
+         universal_optout::features::kUniversalOptOutExtension,
+         universal_optout::features::kUniversalOptOutSettings},
+        /*disabled_features=*/{});
+
+    CreateController();
+    CheckController();
+    if (base::ios::IsRunningOnOrLater(18, 4, 0)) {
+      EXPECT_TRUE(HasUniversalOptOutItem());
+      histogram_tester.ExpectUniqueSample(
+          "Privacy.UniversalOptOut.SettingsVisibility", true, 1);
+    } else {
+      EXPECT_FALSE(HasUniversalOptOutItem());
+      histogram_tester.ExpectUniqueSample(
+          "Privacy.UniversalOptOut.SettingsVisibility", false, 1);
+    }
+    [[NSUserDefaults standardUserDefaults]
+        removeObjectForKey:@"UniversalOptOutEligibilityOverride"];
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(

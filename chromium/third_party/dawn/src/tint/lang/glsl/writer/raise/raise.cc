@@ -27,6 +27,7 @@
 
 #include "src/tint/lang/glsl/writer/raise/raise.h"
 
+#include <algorithm>
 #include <unordered_map>
 
 #include "src/tint/lang/core/ir/module.h"
@@ -57,6 +58,7 @@
 #include "src/tint/lang/core/ir/transform/value_to_let.h"
 #include "src/tint/lang/core/ir/transform/vectorize_scalar_matrix_constructors.h"
 #include "src/tint/lang/core/ir/transform/zero_init_workgroup_memory.h"
+#include "src/tint/lang/core/type/array.h"
 #include "src/tint/lang/core/type/f32.h"
 #include "src/tint/lang/core/type/u32.h"
 #include "src/tint/lang/glsl/writer/common/option_helpers.h"
@@ -90,23 +92,39 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
 
     // PrepareImmediateData must come before any transform that needs internal immediate data.
     core::ir::transform::PrepareImmediateDataConfig immediate_data_config;
+    uint32_t buffer_sizes_array_elements_num = 0;
+    if (!options.array_length_from_immediate.bindpoint_to_size_index.empty() &&
+        !options.array_length_from_immediate.buffer_sizes_offset.has_value()) {
+        return Failure("array length from immediate requires a buffer sizes offset");
+    }
+    if (options.array_length_from_immediate.buffer_sizes_offset) {
+        for (auto& entry : options.array_length_from_immediate.bindpoint_to_size_index) {
+            buffer_sizes_array_elements_num =
+                std::max(buffer_sizes_array_elements_num, entry.second + 1);
+        }
+        TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
+            core::InternalImmediate::kStorageBufferSizes,
+            options.array_length_from_immediate.buffer_sizes_offset.value(),
+            module.symbols.New("tint_storage_buffer_sizes"),
+            module.Types().array(module.Types().u32(), buffer_sizes_array_elements_num)));
+    }
     if (options.first_instance_offset) {
         TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
-            options.first_instance_offset.value(), module.symbols.New("tint_first_instance"),
-            module.Types().u32()));
+            core::InternalImmediate::kFirstInstanceOffset, options.first_instance_offset.value(),
+            module.symbols.New("tint_first_instance"), module.Types().u32()));
     }
     if (options.first_vertex_offset) {
         TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
-            options.first_vertex_offset.value(), module.symbols.New("tint_first_vertex"),
-            module.Types().u32()));
+            core::InternalImmediate::kFirstVertexOffset, options.first_vertex_offset.value(),
+            module.symbols.New("tint_first_vertex"), module.Types().u32()));
     }
     if (options.depth_range_offsets) {
         TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
-            options.depth_range_offsets.value().min, module.symbols.New("tint_frag_depth_min"),
-            module.Types().f32()));
+            core::InternalImmediate::kFragDepthMin, options.depth_range_offsets.value().min,
+            module.symbols.New("tint_frag_depth_min"), module.Types().f32()));
         TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
-            options.depth_range_offsets.value().max, module.symbols.New("tint_frag_depth_max"),
-            module.Types().f32()));
+            core::InternalImmediate::kFragDepthMax, options.depth_range_offsets.value().max,
+            module.symbols.New("tint_frag_depth_max"), module.Types().f32()));
     }
     TINT_CHECK_RESULT_UNWRAP(immediate_data_layout, core::ir::transform::PrepareImmediateData(
                                                         module, immediate_data_config));
@@ -158,7 +176,7 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
         // This must come after `MultiplanarExternalTexture` as it will insert functions with
         // texture parameters, and also after `PreservePadding` which inserts functions with storage
         // buffer parameters.
-        core::ir::transform::DirectVariableAccessOptions dva_config{};
+        core::ir::transform::DirectVariableAccessConfig dva_config{};
         dva_config.transform_handle = core::ir::transform::HandleTransformLevel::kFull;
         TINT_CHECK_RESULT(core::ir::transform::DirectVariableAccess(module, dva_config));
     }
@@ -168,8 +186,8 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
     // uniform buffers passed as function parameters.
     // Uniform buffers are only unconditionally decomposed if the implementation does not support
     // uniform buffer standard layout. Otherwise, only buffer type variables are decomposed.
-    core::ir::transform::DecomposeAccessOptions decompose_config{.uniform =
-                                                                     !options.use_uniform_buffers};
+    core::ir::transform::DecomposeAccessConfig decompose_config{.uniform =
+                                                                    !options.use_uniform_buffers};
     TINT_CHECK_RESULT(core::ir::transform::DecomposeAccess(module, decompose_config));
     if (options.use_uniform_buffers) {
         TINT_CHECK_RESULT(core::ir::transform::Std140(module));
@@ -181,27 +199,20 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
     // This was moved after the remapper so we need to update the binding info since the options are
     // based on Dawn's _pre-remapping_ binding information. Since we have the remapping info, we
     // just remap it here.
-    if (options.use_array_length_from_uniform) {
-        // Update the binding for the length buffer.
-        BindingPoint length_binding = options.array_length_from_uniform.ubo_binding;
-        auto where = remapper_data.find(length_binding);
-        if (where != remapper_data.end()) {
-            length_binding = where->second;
-        }
-        // Update the index information for the binding that need a length.
+    if (options.array_length_from_immediate.buffer_sizes_offset) {
         std::unordered_map<BindingPoint, uint32_t> size_indices;
-        for (auto& pair : options.array_length_from_uniform.bindpoint_to_size_index) {
+        for (auto& pair : options.array_length_from_immediate.bindpoint_to_size_index) {
             auto& bp = pair.first;
             auto& index = pair.second;
-            where = remapper_data.find(bp);
+            auto where = remapper_data.find(bp);
             if (where != remapper_data.end()) {
                 size_indices[where->second] = index;
             } else {
                 size_indices[bp] = index;
             }
         }
-        TINT_CHECK_RESULT(
-            core::ir::transform::ArrayLengthFromUniform(module, length_binding, size_indices));
+        TINT_CHECK_RESULT(core::ir::transform::ArrayLengthFromImmediates(
+            module, immediate_data_layout, buffer_sizes_array_elements_num, size_indices));
     }
     TINT_CHECK_RESULT(core::ir::transform::BlockDecoratedStructs(module));
 
@@ -242,13 +253,12 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
     TINT_CHECK_RESULT(core::ir::transform::RemoveContinueInSwitch(module));
 
     TINT_CHECK_RESULT(raise::ShaderIO(
-        module, raise::ShaderIOConfig{immediate_data_layout, options.depth_range_offsets,
-                                      options.bgra_swizzle_locations}));
+        module, raise::ShaderIOConfig{immediate_data_layout, options.bgra_swizzle_locations}));
 
     // Must come after ShaderIO as it operates on module-scope `in` variables.
-    TINT_CHECK_RESULT(raise::OffsetFirstIndex(
-        module, raise::OffsetFirstIndexConfig{immediate_data_layout, options.first_vertex_offset,
-                                              options.first_instance_offset}));
+    TINT_CHECK_RESULT(raise::OffsetFirstIndex(module, raise::OffsetFirstIndexConfig{
+                                                          .immediate_data = immediate_data_layout,
+                                                      }));
 
     TINT_CHECK_RESULT(core::ir::transform::DecomposeAccess(
         module, {.immediate = true, .minimum_array_size = options.minimum_immediate_size}));

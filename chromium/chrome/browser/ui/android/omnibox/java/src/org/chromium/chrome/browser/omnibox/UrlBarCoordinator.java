@@ -7,25 +7,34 @@ package org.chromium.chrome.browser.omnibox;
 import android.content.Context;
 import android.view.ActionMode;
 import android.view.KeyEvent;
-import android.view.View;
 import android.view.View.OnKeyListener;
 import android.view.View.OnLongClickListener;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 
+import androidx.annotation.IntDef;
+
 import org.chromium.base.Callback;
-import org.chromium.base.ObserverList;
+import org.chromium.base.supplier.NonNullObservableSupplier;
+import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+import org.chromium.build.BuildConfig;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.omnibox.UrlBar.ScrollType;
 import org.chromium.chrome.browser.omnibox.UrlBar.UrlBarDelegate;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
-import org.chromium.components.omnibox.AutocompleteInput;
+import org.chromium.components.omnibox.OmniboxFeatures;
 import org.chromium.components.omnibox.TextSelection;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 import org.chromium.ui.widget.ViewRectProvider;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 
 // Vivaldi
 import org.chromium.build.BuildConfig;
@@ -37,7 +46,25 @@ public class UrlBarCoordinator
         implements UrlBarEditingTextStateProvider,
                 UrlFocusChangeListener,
                 KeyboardVisibilityDelegate.KeyboardVisibilityListener {
+
+    @IntDef({
+        KeyboardState.HIDDEN,
+        KeyboardState.HIDING,
+        KeyboardState.SHOWING,
+        KeyboardState.SHOWN
+    })
+    @Retention(RetentionPolicy.SOURCE)
+    @Target(ElementType.TYPE_USE)
+    @interface KeyboardState {
+        int HIDDEN = 0;
+        int HIDING = 1;
+        int SHOWING = 2;
+        int SHOWN = 3;
+    }
+
     private static final int KEYBOARD_HIDE_DELAY_MS = 150;
+    /* package */ static final long KEYBOARD_DEBOUNCE_DELAY_MS =
+            BuildConfig.IS_FOR_TEST ? 10L : 150L;
 
     private final UrlBar mUrlBar;
     private final UrlBarMediator mMediator;
@@ -45,19 +72,18 @@ public class UrlBarCoordinator
     private final KeyboardVisibilityDelegate mKeyboardVisibilityDelegate;
     private final Callback<UrlBarFocusChangeInfo> mFocusChangeCallback;
     private final Callback<Boolean> mTextWrappedCallback;
-    private final ObserverList<Callback<Boolean>> mTextWrapListeners = new ObserverList<>();
+    private final SettableNonNullObservableSupplier<Boolean> mTextWrappingSupplier =
+            ObservableSuppliers.createNonNull(false);
+    private final Runnable mKeyboardTransitionRunnable = this::resolveKeyboardTransition;
     private @Nullable Runnable mKeyboardHideTask;
-    private boolean mIsReparenting;
+    private @KeyboardState int mKeyboardState = KeyboardState.HIDDEN;
     private boolean mHasFocus;
-    private boolean mTextIsWrapped;
 
     /**
      * Constructs a coordinator for the given UrlBar view.
      *
      * @param context The current Android's context.
      * @param urlBar The {@link UrlBar} view this coordinator encapsulates.
-     * @param windowDelegate Delegate for accessing and mutating window properties, e.g. soft input
-     *     mode.
      * @param actionModeCallback Callback to handle changes in contextual action Modes.
      * @param focusChangeCallback The callback that will be notified when focus changes on the
      *     UrlBar.
@@ -65,8 +91,7 @@ public class UrlBarCoordinator
      * @param keyboardVisibilityDelegate Delegate that allows querying and changing the keyboard's
      *     visibility.
      * @param isIncognitoBranded Whether incognito mode is initially enabled. This can later be
-     *     changed using {@link #setIncognitoColorsEnabled(boolean)}. @{@link OnLongClickListener}
-     *     for the url bar.
+     *     changed using {@link #setIncognitoColorsEnabled(boolean)}.
      * @param onLongClickListener The listener for long clicks.
      * @param textChangeListener The listener for text changes. Invoked every time omnibox content
      *     changes and used for autocomplete.
@@ -94,9 +119,9 @@ public class UrlBarCoordinator
         mModel =
                 new PropertyModel.Builder(UrlBarProperties.ALL_KEYS)
                         .with(UrlBarProperties.ACTION_MODE_CALLBACK, actionModeCallback)
-                        .with(UrlBarProperties.ALLOW_MULTILINE_INPUT, false)
                         .with(UrlBarProperties.DELEGATE, delegate)
                         .with(UrlBarProperties.INCOGNITO_COLORS_ENABLED, isIncognitoBranded)
+                        .with(UrlBarProperties.KEY_DOWN_LISTENER, keyDownListener)
                         .with(UrlBarProperties.LONG_CLICK_LISTENER, onLongClickListener)
                         .with(UrlBarProperties.TEXT_WRAPPED_CALLBACK, mTextWrappedCallback)
                         .with(
@@ -105,13 +130,11 @@ public class UrlBarCoordinator
                         .build();
         PropertyModelChangeProcessor.create(mModel, urlBar, UrlBarViewBinder::bind);
 
-        mMediator =
-                new UrlBarMediator(
-                        context,
-                        mModel,
-                        textChangeListener,
-                        richTextChangeListener,
-                        keyDownListener);
+        mMediator = new UrlBarMediator(context, mModel, textChangeListener, richTextChangeListener);
+        mKeyboardState =
+                mKeyboardVisibilityDelegate.isKeyboardShowing(urlBar)
+                        ? KeyboardState.SHOWN
+                        : KeyboardState.HIDDEN;
         mKeyboardVisibilityDelegate.addKeyboardVisibilityListener(this);
     }
 
@@ -120,13 +143,16 @@ public class UrlBarCoordinator
         mKeyboardVisibilityDelegate.removeKeyboardVisibilityListener(this);
         if (mKeyboardHideTask != null) {
             mUrlBar.removeCallbacks(mKeyboardHideTask);
+            mKeyboardHideTask = null;
         }
+        mUrlBar.removeCallbacks(mKeyboardTransitionRunnable);
+        mKeyboardState = KeyboardState.HIDDEN;
         mUrlBar.destroy();
     }
 
     /** Signals that the Omnibox input session has begun. */
-    public void beginInput(AutocompleteInput input) {
-        mMediator.beginInput(input);
+    public void beginInput(FuseboxSessionState sessionState) {
+        mMediator.beginInput(sessionState);
     }
 
     /** Signals that the Omnibox input session has ended. */
@@ -136,32 +162,16 @@ public class UrlBarCoordinator
 
     /** Returns whether the url bar currently contains more than a single line of text. */
     public boolean isTextWrapped() {
-        return mTextIsWrapped;
+        return mTextWrappingSupplier.get();
     }
 
-    /**
-     * Adds a listener for text wrapping changes.
-     *
-     * @param listener The listener to be added.
-     */
-    public void addTextWrappingChangeListener(Callback<Boolean> listener) {
-        mTextWrapListeners.addObserver(listener);
-    }
-
-    /**
-     * Removes a listener for text wrapping changes.
-     *
-     * @param listener The listener to be removed.
-     */
-    public void removeTextWrappingChangeListener(Callback<Boolean> listener) {
-        mTextWrapListeners.removeObserver(listener);
+    /** Returns the supplier for whether the url bar text is wrapping across multiple lines. */
+    public NonNullObservableSupplier<Boolean> getUrlTextWrappingSupplier() {
+        return mTextWrappingSupplier;
     }
 
     private void onTextWrappingChanged(boolean isWrapped) {
-        mTextIsWrapped = isWrapped;
-        for (Callback<Boolean> listener : mTextWrapListeners) {
-            listener.onResult(isWrapped);
-        }
+        mTextWrappingSupplier.set(isWrapped);
     }
 
     /**
@@ -210,28 +220,10 @@ public class UrlBarCoordinator
     }
 
     /**
-     * @see UrlBarMediator#setAllowMultilineInput(boolean)
-     */
-    public void setAllowMultilineInput(boolean allowMultilineInput) {
-        mMediator.setAllowMultilineInput(allowMultilineInput);
-    }
-
-    /**
      * @see UrlBarMediator#setUrlDirectionListener(Callback<Integer>)
      */
     public void setUrlDirectionListener(Callback<Integer> listener) {
         mMediator.setUrlDirectionListener(listener);
-    }
-
-    /**
-     * @see UrlBarMediator#setIsInCct(boolean)
-     */
-    public void setIsInCct(boolean isInCct) {
-        // TODO(crbug.com/495455140): remove this entirely when the ALLOW_MULTILINE_INPUT is
-        // updated from the Fusebox. This is already redundant as-is, because text wrapping
-        // is only applied when the UrlBar has focus.
-        if (!isInCct) return;
-        setAllowMultilineInput(false);
     }
 
     /** Sets whether this {@link UrlBar} should enable bounds ellipsis. */
@@ -246,7 +238,7 @@ public class UrlBarCoordinator
 
     /** Set the state of "Always Show AI Mode" option. */
     public void setShowAiMode(boolean showAiMode) {
-        mModel.set(UrlBarProperties.IS_AI_MODE_PREF_ENABLED, showAiMode);
+        mModel.set(UrlBarProperties.AI_MODE_PREF_ENABLED, showAiMode);
     }
 
     /** Set the callback when "Always Show AI Mode" is toggled. */
@@ -260,6 +252,12 @@ public class UrlBarCoordinator
      */
     public void clearTextSelection() {
         mUrlBar.clearTextSelection();
+    }
+
+    /** Selects all text in the UrlBar and synchronizes selection state. */
+    public void selectAllText() {
+        mUrlBar.selectAll();
+        mMediator.setSelection(TextSelection.SELECT_ALL);
     }
 
     @Override
@@ -316,6 +314,20 @@ public class UrlBarCoordinator
     // KeyboardVisibilityDelegate.KeyboardVisibilityListener implementation.
     @Override
     public void keyboardVisibilityChanged(boolean isKeyboardShowing) {
+        if (OmniboxFeatures.isDebounceKeyboardVisibilityEnabled()) {
+            // When the OS notifies us that the keyboard visibility has changed (e.g. user
+            // dismissed via back gesture or IME completed showing), any pending debounce
+            // transition in the same direction is obsolete because the OS has reached a steady
+            // state. Do not cancel a pending transition in the opposite direction (e.g. when a
+            // late OS show callback arrives after a hide transition has already been queued).
+            boolean isOppositeTransitionPending =
+                    (isKeyboardShowing && mKeyboardState == KeyboardState.HIDING)
+                            || (!isKeyboardShowing && mKeyboardState == KeyboardState.SHOWING);
+            if (!isOppositeTransitionPending) {
+                mUrlBar.removeCallbacks(mKeyboardTransitionRunnable);
+                mKeyboardState = isKeyboardShowing ? KeyboardState.SHOWN : KeyboardState.HIDDEN;
+            }
+        }
         // The cursor visibility should follow soft keyboard visibility and should be hidden
         // when keyboard is dismissed for any reason (including scroll).
         mUrlBar.setCursorVisible(isKeyboardShowing);
@@ -344,7 +356,7 @@ public class UrlBarCoordinator
 
     /**
      * Toggle showing only the origin portion of the URL (as opposed to the default behavior of
-     * showing the max amount of the url, prioritizing the origin)
+     * showing the max amount of the url, prioritizing the origin).
      */
     public void setShowOriginOnly(boolean showOriginOnly) {
         mMediator.setShowOriginOnly(showOriginOnly);
@@ -363,6 +375,11 @@ public class UrlBarCoordinator
      *     improve the animation smoothness.
      */
     public void setKeyboardVisibility(boolean showKeyboard, boolean shouldDelayHiding) {
+        if (OmniboxFeatures.isDebounceKeyboardVisibilityEnabled()) {
+            setKeyboardVisibilityDebounced(showKeyboard);
+            return;
+        }
+
         // Cancel pending jobs to prevent any possibility of keyboard flicker.
         if (mKeyboardHideTask != null) {
             mUrlBar.removeCallbacks(mKeyboardHideTask);
@@ -388,6 +405,38 @@ public class UrlBarCoordinator
         }
     }
 
+    private void setKeyboardVisibilityDebounced(boolean showKeyboard) {
+        boolean isCurrentlyShowing =
+                mKeyboardState == KeyboardState.SHOWN || mKeyboardState == KeyboardState.SHOWING;
+        if (showKeyboard == isCurrentlyShowing) {
+            return;
+        }
+
+        // If we are currently in a transiting state (HIDING or SHOWING) and a request in the
+        // opposite direction arrives, the OS was never actually instructed to change visibility
+        // (the debounce timer hasn't fired yet). We can fast-cancel the pending task and
+        // immediately transition back to the corresponding steady state (SHOWN or HIDDEN)
+        // without calling into Android's InputMethodManager.
+        if (mKeyboardState == KeyboardState.HIDING || mKeyboardState == KeyboardState.SHOWING) {
+            mUrlBar.removeCallbacks(mKeyboardTransitionRunnable);
+            mKeyboardState = showKeyboard ? KeyboardState.SHOWN : KeyboardState.HIDDEN;
+            return;
+        }
+
+        mKeyboardState = showKeyboard ? KeyboardState.SHOWING : KeyboardState.HIDING;
+        mUrlBar.postDelayed(mKeyboardTransitionRunnable, KEYBOARD_DEBOUNCE_DELAY_MS);
+    }
+
+    private void resolveKeyboardTransition() {
+        if (mKeyboardState == KeyboardState.SHOWING) {
+            mKeyboardState = KeyboardState.SHOWN;
+            mKeyboardVisibilityDelegate.showKeyboard(mUrlBar);
+        } else if (mKeyboardState == KeyboardState.HIDING) {
+            mKeyboardState = KeyboardState.HIDDEN;
+            mKeyboardVisibilityDelegate.hideKeyboard(mUrlBar);
+        }
+    }
+
     /**
      * @param hasSuggestions Whether suggestions are showing in the URL bar.
      */
@@ -396,7 +445,7 @@ public class UrlBarCoordinator
     }
 
     private void onUrlFocusChangeInternal(UrlBarFocusChangeInfo info) {
-        if (mIsReparenting) return;
+        if (mMediator.isReparenting()) return;
         boolean hasFocus = info.hasFocus;
         InputMethodManager imm =
                 (InputMethodManager)
@@ -416,7 +465,9 @@ public class UrlBarCoordinator
             // directly from omnibox to web content's form field. Therefore, we hide keyboard on
             // focus blur indiscriminately here. Note that hiding keyboard may lower FPS of other
             // animation effects, but we found it tolerable in an experiment.
-            if (imm.isActive(mUrlBar)) setKeyboardVisibility(false, false);
+            if (imm.isActive(mUrlBar)) {
+                setKeyboardVisibility(/* showKeyboard= */ false, /* shouldDelayHiding= */ false);
+            }
             // Manually set that the URL bar is no longer showing suggestions when focus is lost as
             // this won't happen automatically.
             mMediator.onUrlBarSuggestionsChanged(false);
@@ -445,9 +496,9 @@ public class UrlBarCoordinator
     }
 
     /**
-     * @see UrlBarMediator#setUrlBarHintText(String)
+     * @see UrlBarMediator#setUrlBarHintText(CharSequence)
      */
-    public void setUrlBarHintText(String hintTextRes) {
+    public void setUrlBarHintText(CharSequence hintTextRes) {
         mMediator.setUrlBarHintText(hintTextRes);
     }
 
@@ -456,7 +507,9 @@ public class UrlBarCoordinator
      * dropped while this process is ongoing.
      */
     public void startReparenting() {
-        mIsReparenting = true;
+        mMediator.startReparenting(
+                new TextSelection(mUrlBar.getSelectionStart(), mUrlBar.getSelectionEnd()));
+        mUrlBar.setModelShouldIgnoreFocusChanges(true);
     }
 
     /**
@@ -466,17 +519,18 @@ public class UrlBarCoordinator
      *     process has completed.
      */
     public void finishReparenting(boolean postReparentingFocus) {
-        mIsReparenting = false;
         if (postReparentingFocus) {
             mUrlBar.requestFocus();
-            mMediator.pushCurrentInputToModel();
         } else {
             mUrlBar.clearFocus();
         }
-        // The above call may not actually trigger a focus change, e.g. if focus was lost during
-        // reparenting and the target post-reparenting focus is false, there is no apparent change
-        // from the View's point of view, but the mediator still needs to know.
-        onUrlFocusChangeInternal(new UrlBarFocusChangeInfo(postReparentingFocus, View.FOCUS_DOWN));
+        mMediator.finishReparenting(postReparentingFocus);
+        if (mHasFocus != postReparentingFocus) {
+            onUrlFocusChangeInternal(
+                    new UrlBarFocusChangeInfo(
+                            postReparentingFocus, UrlBarFocusChangeInfo.NO_FOCUS_DIRECTION));
+        }
+        mUrlBar.setModelShouldIgnoreFocusChanges(false);
     }
 
     public void maybeAcceptInlineSuggestion(KeyEvent event) {

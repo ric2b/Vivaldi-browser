@@ -67,6 +67,7 @@ source_set("unit_tests") {
   deps = [
     ":auxiliary_search",
     "//base/test:test_support",
+    "//chrome/common:constants",
     "//components/history/core/test",
     "//components/ntp_tiles",
     "//components/page_content_annotations/core:test_support",
@@ -93,6 +94,7 @@ source_set("browser_tests") {
     "//chrome/browser/ui/android/tab_model:enums_java",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui_android",
+    "//chrome/test/base:chrome_test_utils",
     "//content/test:test_support",
     "//net:test_support",
     "//net/android:net_java_test_support_enums_srcjar",
@@ -119,6 +121,7 @@ android_library("java") {
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchControllerImpl.java",
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchDataEntry.java",
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchDonationServiceBridge.java",
+    "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchDonationServiceUtils.java",
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchDonor.java",
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchHooks.java",
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchMetrics.java",
@@ -127,12 +130,6 @@ android_library("java") {
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchTopSiteProviderBridge.java",
     "java/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchUtils.java",
     "java/src/org/chromium/chrome/browser/auxiliary_search/FetchAndRankHelper.java",
-    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleBuilder.java",
-    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleCoordinator.java",
-    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleMediator.java",
-    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleProperties.java",
-    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleView.java",
-    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleViewBinder.java",
   ]
 
   deps = [
@@ -147,10 +144,10 @@ android_library("java") {
     "//base:stream_util_java",
     "//base:tasks_java",
     "//base:time_utils_java",
+    "//base:tristate_java",
     "//chrome/browser/android/lifecycle:java",
     "//chrome/browser/auxiliary_search/proto:proto_java",
     "//chrome/browser/flags:java",
-    "//chrome/browser/magic_stack/android:java",
     "//chrome/browser/preferences:java",
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/tab:java",
@@ -173,6 +170,31 @@ android_library("java") {
     "//third_party/jni_zero:jni_zero_java",
     "//ui/android:ui_java",
     "//url:url_java",
+  ]
+
+  resources_package = "org.chromium.chrome.browser.auxiliary_search"
+}
+
+android_library("module_java") {
+  sources = [
+    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleBuilder.java",
+    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleCoordinator.java",
+    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleMediator.java",
+    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleProperties.java",
+    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleView.java",
+    "java/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleViewBinder.java",
+  ]
+
+  deps = [
+    ":java",
+    ":java_resources",
+    "//base:base_java",
+    "//chrome/browser/flags:java",
+    "//chrome/browser/magic_stack/android:java",
+    "//components/browser_ui/widget/android:java",
+    "//components/segmentation_platform/public:public_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
+    "//ui/android:ui_java",
   ]
 
   resources_package = "org.chromium.chrome.browser.auxiliary_search"
@@ -218,6 +240,7 @@ robolectric_library("junit") {
     "junit/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchTopSiteProviderBridgeUnitTest.java",
     "junit/src/org/chromium/chrome/browser/auxiliary_search/AuxiliarySearchUtilsUnitTest.java",
     "junit/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleBuilderUnitTest.java",
+    "junit/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleCoordinatorUnitTest.java",
     "junit/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleMediatorUnitTest.java",
     "junit/src/org/chromium/chrome/browser/auxiliary_search/module/AuxiliarySearchModuleViewBinderUnitTest.java",
   ]
@@ -225,6 +248,7 @@ robolectric_library("junit") {
   deps = [
     ":java",
     ":java_resources",
+    ":module_java",
     "//base:base_java",
     "//base:base_java_test_support",
     "//base:base_java_test_support_uncommon",
@@ -233,6 +257,7 @@ robolectric_library("junit") {
     "//base:callback_java",
     "//base:service_loader_java",
     "//base:time_utils_java",
+    "//base:tristate_java",
     "//chrome/browser/android/lifecycle:java",
     "//chrome/browser/auxiliary_search/proto:proto_java",
     "//chrome/browser/flags:java",
@@ -256,7 +281,6 @@ robolectric_library("junit") {
     "//third_party/androidx:androidx_appsearch_appsearch_builtin_types_java",
     "//third_party/androidx:androidx_appsearch_appsearch_java",
     "//third_party/androidx:androidx_test_core_java",
-    "//third_party/androidx:androidx_test_runner_java",
     "//third_party/jni_zero:gendeps_java",
     "//third_party/junit",
     "//third_party/mockito:mockito_java",
@@ -278,6 +302,7 @@ android_library("javatests") {
     ":java_resources",
     "//base:base_java_test_support",
     "//base:callback_java",
+    "//base:service_loader_java",
     "//chrome/browser/auxiliary_search/proto:proto_java",
     "//chrome/test/android:chrome_java_unit_test_support",
     "//third_party/android_deps:protobuf_lite_runtime_java",

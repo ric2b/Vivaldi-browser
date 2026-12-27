@@ -25,33 +25,31 @@ const {ref, ifDefined, classMap} = Directives;
 
 const UIStrings = {
   /**
-   * @description Text in Linkifier
+   * @description Fallback text displayed for a link when the URL or text is unknown.
    */
   unknown: '(unknown)',
   /**
-   * @description Text short for automatic
+   * @description Option in the link handling dropdown to automatically select the handler.
    */
-  auto: 'auto',
+  auto: 'Auto',
   /**
-   * @description Text in Linkifier
+   * @description Context menu item to reveal an item in a specific destination panel or tool.
    * @example {Sources panel} PH1
    */
   revealInS: 'Reveal in {PH1}',
   /**
-   * @description Text for revealing an item in its destination
+   * @description Context menu item to reveal an item in its destination.
    */
   reveal: 'Reveal',
   /**
-   * @description A context menu item in the Linkifier
+   * @description Context menu item to open a link or resource using a registered extension.
    * @example {Extension} PH1
    */
   openUsingS: 'Open using {PH1}',
   /**
-   * @description The name of a setting which controls how links are handled in the UI. 'Handling'
-   * refers to the ability of extensions to DevTools to be able to intercept link clicks so that they
-   * can react to them.
+   * @description Label for the setting that controls how links are handled in the UI.
    */
-  linkHandling: 'Link handling:',
+  linkHandling: 'Link handling',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('ui/legacy/components/utils/Linkifier.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -595,8 +593,7 @@ export class Linkifier extends Common.ObjectWrapper.ObjectWrapper<EventTypes> im
     const lineNumber = options.lineNumber;
     const columnNumber = options.columnNumber;
     const showColumnNumber = options.showColumnNumber;
-    const isPrivileged = Common.ParsedURL.schemeIs(url, 'chrome:') || Common.ParsedURL.schemeIs(url, 'file:') ||
-        Common.ParsedURL.schemeIs(url, 'devtools:');
+    const isPrivileged = Common.ParsedURL.isPrivilegedScheme(url);
     const preventClick = options.preventClick;
     const maxLength = options.maxLength || UI.UIUtils.MaxLengthForDisplayedURLs;
     const bypassURLTrimming = options.bypassURLTrimming;
@@ -709,6 +706,7 @@ export class Linkifier extends Common.ObjectWrapper.ObjectWrapper<EventTypes> im
         if (text instanceof HTMLElement) {
           link.appendChild(text);
         } else if (bypassURLTrimming) {
+          link.removeChildren();
           link.classList.add('devtools-link-styled-trim');
           Linkifier.appendTextWithoutHashes(link, text);
         } else {
@@ -1286,7 +1284,7 @@ export interface EventTypes {
   [Events.LIVE_LOCATION_UPDATED]: Bindings.LiveLocation.LiveLocation;
 }
 
-interface ScriptLocationViewInput {
+export interface ScriptLocationViewInput {
   target?: SDK.Target.Target;
   scriptId?: Protocol.Runtime.ScriptId;
   sourceURL: Platform.DevToolsPath.UrlString;
@@ -1295,9 +1293,9 @@ interface ScriptLocationViewInput {
   linkifier: Linkifier;
 }
 
-type ScriptLocationView = (input: ScriptLocationViewInput, output: undefined, target: HTMLElement) => void;
+export type ScriptLocationView = (input: ScriptLocationViewInput, output: undefined, target: HTMLElement) => void;
 
-const DEFAULT_SCRIPT_LOCATION_VIEW: ScriptLocationView = (input, _output, target) => {
+export const DEFAULT_SCRIPT_LOCATION_VIEW: ScriptLocationView = (input, _output, target) => {
   render(
       html`${
           input.linkifier.linkifyScriptLocation(
@@ -1311,10 +1309,10 @@ export class ScriptLocationLink extends UI.Widget.Widget {
   sourceURL = '' as Platform.DevToolsPath.UrlString;
   lineNumber?: number;
   options?: LinkifyOptions;
-  linkifier = new Linkifier();
+  linkifier: Linkifier = new Linkifier();
   #view: ScriptLocationView;
 
-  constructor(element: HTMLElement, view = DEFAULT_SCRIPT_LOCATION_VIEW) {
+  constructor(element: HTMLElement, view: ScriptLocationView = DEFAULT_SCRIPT_LOCATION_VIEW) {
     super(element);
     this.#view = view;
   }

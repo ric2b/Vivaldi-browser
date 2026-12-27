@@ -31,12 +31,12 @@
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test.h"
 #include "content/public/test/content_browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/media_start_stop_observer.h"
 #include "content/shell/browser/shell.h"
 #include "content/shell/common/shell_switches.h"
@@ -1388,9 +1388,6 @@ class PageContentProtoProviderBrowserTestMultiProcess
     }
   }
 
- protected:
-  content::test::FencedFrameTestHelper fenced_frame_helper_;
-
  private:
   base::test::ScopedFeatureList feature_list_;
 };
@@ -1579,38 +1576,45 @@ INSTANTIATE_TEST_SUITE_P(All,
                          PageContentProtoProviderBrowserTestMultiProcess,
                          testing::Bool());
 
-class PageContentProtoProviderBrowserTestFencedFrame
-    : public PageContentProtoProviderBrowserTest {
- protected:
-  content::test::FencedFrameTestHelper fenced_frame_helper_;
-};
+IN_PROC_BROWSER_TEST_F(PageContentProtoProviderBrowserTest,
+                       AIPageContentInnerWebContents) {
+  LoadPage(https_server()->GetURL("a.com", "/iframe.html"), nullptr);
 
-IN_PROC_BROWSER_TEST_F(PageContentProtoProviderBrowserTestFencedFrame,
-                       AIPageContentFencedFrame) {
-  LoadPage(https_server()->GetURL("a.com", "/fenced_frame/basic.html"),
-           nullptr);
+  content::WebContents::CreateParams inner_params(
+      web_contents()->GetBrowserContext());
+  std::unique_ptr<content::WebContents> inner_wc =
+      content::WebContents::Create(inner_params);
 
-  const GURL fenced_frame_url =
-      https_server()->GetURL("b.com", "/fenced_frame/simple.html");
-  auto* fenced_frame_rfh = fenced_frame_helper_.CreateFencedFrame(
-      web_contents()->GetPrimaryMainFrame(), fenced_frame_url);
-  ASSERT_NE(nullptr, fenced_frame_rfh);
-  LoadData();
+  const GURL inner_url = https_server()->GetURL("b.com", "/simple.html");
+  content::NavigationController::LoadURLParams load_params(inner_url);
+  inner_wc->GetController().LoadURLWithParams(load_params);
+  EXPECT_TRUE(content::WaitForLoadStop(inner_wc.get()));
 
-  EXPECT_EQ(page_content().root_node().children_nodes().size(), 1);
+  content::WebContents* inner_wc_ptr = inner_wc.get();
 
-  const auto& b_frame = page_content().root_node().children_nodes()[0];
-  EXPECT_EQ(b_frame.content_attributes().attribute_type(),
-            optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME);
-  const auto& b_frame_data = b_frame.content_attributes().iframe_data();
-  AssertValidOrigin(b_frame_data.frame_data().security_origin(),
-                    fenced_frame_rfh->GetLastCommittedOrigin());
-  EXPECT_FALSE(b_frame.content_attributes().is_ad_related());
-  EXPECT_EQ(b_frame.children_nodes().size(), 1);
-  AssertHasText(b_frame.children_nodes()[0], "Non empty simple page\n\n");
-  const auto& b_geometry = b_frame.content_attributes().geometry();
-  AssertRectsEqual(b_geometry.outer_bounding_box(),
-                   b_geometry.visible_bounding_box());
+  content::RenderFrameHost* iframe_rfh =
+      content::ChildFrameAt(web_contents(), 0);
+  ASSERT_TRUE(iframe_rfh);
+
+  base::test::TestFuture<content::RenderFrameHost*> future;
+  iframe_rfh->PrepareForInnerWebContentsAttach(future.GetCallback());
+
+  content::RenderFrameHost* frame_to_attach_to = future.Get();
+  ASSERT_TRUE(frame_to_attach_to);
+
+  web_contents()->AttachInnerWebContents(std::move(inner_wc),
+                                         frame_to_attach_to,
+                                         /*is_full_page=*/false);
+
+  base::RunLoop run_loop2;
+  GetAIPageContent(
+      inner_wc_ptr, GetAIPageContentOptions(),
+      base::BindOnce(&PageContentProtoProviderBrowserTest::SetPageContent,
+                     base::Unretained(this), run_loop2.QuitClosure()));
+  run_loop2.Run();
+
+  EXPECT_TRUE(has_page_content());
+  AssertHasText(page_content().root_node(), "Non empty simple page\n\n");
 }
 
 IN_PROC_BROWSER_TEST_P(PageContentProtoProviderBrowserTestMultiProcess,
@@ -1646,20 +1650,14 @@ IN_PROC_BROWSER_TEST_P(PageContentProtoProviderBrowserTestMultiProcess,
 
 IN_PROC_BROWSER_TEST_P(PageContentProtoProviderBrowserTestMultiProcess,
                        AIPageContentFrameIdentifiersTheSame) {
-  LoadPage(https_server()->GetURL("a.com", "/fenced_frame/basic.html"),
-           nullptr);
+  LoadPage(https_server()->GetURL("a.com", "/iframe_same_site.html"), nullptr);
 
-  const GURL fenced_frame_url =
-      https_server()->GetURL("b.com", "/fenced_frame/simple.html");
-  auto* fenced_frame_rfh = fenced_frame_helper_.CreateFencedFrame(
-      web_contents()->GetPrimaryMainFrame(), fenced_frame_url);
-  ASSERT_NE(nullptr, fenced_frame_rfh);
   LoadData();
   auto document_identifiers_1 = document_identifiers();
   LoadData();
   auto document_identifiers_2 = document_identifiers();
-  EXPECT_EQ(2u, document_identifiers_1.size());
-  EXPECT_EQ(2u, document_identifiers_2.size());
+  EXPECT_EQ(3u, document_identifiers_1.size());
+  EXPECT_EQ(3u, document_identifiers_2.size());
   for (const auto& [document_identifier_key, doc_ptr] :
        document_identifiers_1) {
     EXPECT_NE(document_identifiers_2.end(),
@@ -2266,7 +2264,6 @@ IN_PROC_BROWSER_TEST_F(PageContentProtoProviderBrowserTest,
   EXPECT_EQ(form_node_relative.content_attributes().form_data().action_url(),
             https_server()->GetURL("/relative/next").spec());
 }
-
 
 IN_PROC_BROWSER_TEST_F(PageContentProtoProviderBrowserTest,
                        FragmentVisibleBoundingBoxes) {

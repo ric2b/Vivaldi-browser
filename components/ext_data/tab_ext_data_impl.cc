@@ -13,6 +13,11 @@
 #include "base/strings/stringprintf.h"
 #include "base/uuid.h"
 
+#include "extensions/buildflags/buildflags.h"
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "components/ext_data/stack_group_mapping_bridge.h"
+#endif
+
 namespace vivaldi {
 namespace {
 
@@ -178,13 +183,6 @@ ExtDataFlags GetKeyFlags(std::string_view s) {
   return it->second.flags;
 }
 
-std::optional<TabExtKey> GetExtKeyEnum(std::string_view s) {
-  auto it = kKeyParams.find(s);
-  if (it == kKeyParams.end())
-    return std::nullopt;
-  return it->second.key_enum;
-}
-
 class ExtDataNotifyGuard {
  public:
   ExtDataNotifyGuard(TabExtDataImpl* ext_data) : ext_data_(ext_data) {
@@ -227,6 +225,13 @@ bool MixSalt(base::Value& val, const std::string& salt) {
 }
 
 }  // namespace
+
+std::optional<TabExtKey> StringToTabExtKey(const std::string_view &s) {
+  auto it = kKeyParams.find(s);
+  if (it == kKeyParams.end())
+    return std::nullopt;
+  return it->second.key_enum;
+}
 
 TabExtDataImpl::TabExtDataImpl(content::WebContents* contents)
     : content::WebContentsUserData<TabExtDataImpl>(*contents),
@@ -429,7 +434,7 @@ TabExtDataImpl::Action TabExtDataImpl::SanitizeBeforeUpdate(
     // Allow averything if chrome.tabs.update() has migration=true key.
     return Action::kContinue;
   }
-  std::optional<TabExtKey> key_enum = GetExtKeyEnum(key);
+  std::optional<TabExtKey> key_enum = StringToTabExtKey(key);
 
   if (key_enum == TabExtKey::kWorkspaceId) {
     if (flags.Has(UpdateFlag::kWithoutWorkspace)) {
@@ -485,6 +490,11 @@ TabExtDataImpl::Action TabExtDataImpl::SanitizeBeforeUpdate(
 
   switch (*key_enum) {
     case TabExtKey::kWorkspaceId: {
+      if (is_merge && !is_restore) {
+        LOG(ERROR) << "can't update workspaceId directly";
+        return Action::kAbort;
+      }
+
       if (GetPanelId()) {
         // Can't put panel into the workspace.
         return Action::kAbort;
@@ -537,7 +547,7 @@ TabExtDataImpl::Action TabExtDataImpl::SanitizeBeforeUpdate(
 }
 
 void TabExtDataImpl::SanitizeAfterChange(std::string_view key) {
-  std::optional<TabExtKey> key_enum = GetExtKeyEnum(key);
+  std::optional<TabExtKey> key_enum = StringToTabExtKey(key);
   if (!key_enum) {
     return;
   }
@@ -578,6 +588,9 @@ TabExtData::Result TabExtDataImpl::UpdateValue(
   }
 
   if (!old_val || *old_val != new_val) {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+    NotifyStackGroupMapper(this, key, &new_val);
+#endif
     base::Value* value_set = value_.Set(key, std::move(new_val));
     OnKeyChange(key, value_set, flags.Has(UpdateFlag::kRestoreFlag));
     return kUpdated;
@@ -590,7 +603,9 @@ TabExtData::Result TabExtDataImpl::RemoveValue(std::string_view key) {
   if (!value_.Remove(key)) {
     return Result::kUnchanged;
   }
-
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  NotifyStackGroupMapper(this, key, nullptr);
+#endif
   OnKeyChange(key, nullptr, false /* no removing during restore */);
   return Result::kUpdated;
 }
@@ -783,6 +798,9 @@ void TabExtDataImpl::OnTabAdded() {
 
 void TabExtDataImpl::OnTabRemoved() {
   in_tab_strip_ = false;
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  NotifyStackGroupMapperExtDataDetached(this);
+#endif
 }
 
 void TabExtDataImpl::CopyFrom(TabExtData* orig) {

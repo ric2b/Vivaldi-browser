@@ -37,16 +37,14 @@
 <translation id="1589055389569595240">Rechtschreibung und Grammatik anzeigen</translation>
 <translation id="159359590073980872">Bilder-Cache</translation>
 <translation id="1601560923496285236">Übernehmen</translation>
-<translation id="1603914832182249871">(Privat)</translation>
 <translation id="1627276047960621195">Dateideskriptoren</translation>
 <translation id="166278006618318542">Algorithmus für öffentlichen Schlüssel des Antragstellers</translation>
 <translation id="1682548588986054654">Neues privates Fenster</translation>
 <translation id="1708338024780164500">(Inaktiv)</translation>
-<translation id="1723824996674794290">&amp;Neues Fenster</translation>
+<translation id="1723824996674794290">Neues &amp;Fenster</translation>
 <translation id="1729533290416704613">Die Erweiterung legt auch fest, welche Seite bei der Suche über die Adressleiste angezeigt wird.</translation>
 <translation id="174123615272205933">Eigene</translation>
 <translation id="1744108098763830590">Hintergrundseite</translation>
-<translation id="176587472219019965">&amp;Neues Fenster</translation>
 <translation id="1769104665586091481">Link in neuem &amp;Fenster öffnen</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Ansichten prüfen</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Papierformat</translation>
 <translation id="2322193970951063277">Kopf- und Fußzeilen</translation>
 <translation id="2326931316514688470">&amp;App neu laden</translation>
-<translation id="2327492829706409234">App aktivieren</translation>
 <translation id="2348176352564285430">App: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Diese Erweiterung wird möglicherweise bald nicht mehr unterstützt}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Text ersetzen</translation>
 <translation id="265390580714150011">Feldwert</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Wieder aktivieren</translation>
 <translation id="2719936478972253983">Die folgenden Cookies wurden blockiert</translation>
 <translation id="2721037002783622288">Mit <ph name="SEARCH_ENGINE" /> nach Bild &amp;suchen</translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Grammatik und Rechtschreibung überprüfen</translation>
 <translation id="2785873697295365461">Dateideskriptoren</translation>
 <translation id="2825758591930162672">Öffentlicher Schlüssel des Antragstellers</translation>
-<translation id="2850541429955027218">Design hinzufügen</translation>
 <translation id="2881076733170862447">Wenn die Erweiterung angeklickt wird</translation>
 <translation id="2889064240420137087">Link öffnen mit…</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> konnte nicht mit diesem Drucker kommunizieren. Vergewissern Sie sich, dass der Drucker angeschlossen ist, und versuchen Sie es dann erneut.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Wählen Sie das Stammverzeichnis der Erweiterung, die gepackt werden soll. Zur Aktualisierung einer Erweiterung wählen Sie eine private Schlüsseldatei zur Wiederverwendung.</translation>
 <translation id="3275778913554317645">In neuem Fenster öffnen</translation>
 <translation id="3280237271814976245">Speichern &amp;unter...</translation>
-<translation id="3285322247471302225">Neuer &amp;Tab</translation>
 <translation id="329838636886466101">Reparieren</translation>
 <translation id="33022249435934718">GDI-Handles</translation>
 <translation id="3303818374450886607">Kopien</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Zurück</translation>
 <translation id="3855441664322950881">Erweiterung packen</translation>
 <translation id="3858860766373142691">Name</translation>
+<translation id="3860292630623580294">(Privat)</translation>
 <translation id="3861977424605124250">Beim Start anzeigen</translation>
 <translation id="3867944738977021751">Zertifikatfelder</translation>
-<translation id="3905761538810670789">App reparieren</translation>
-<translation id="3908501907586732282">Erweiterung aktivieren</translation>
 <translation id="3909701002594999354">Alle &amp;Steuerelemente anzeigen</translation>
 <translation id="3909791450649380159">&amp;Ausschneiden</translation>
-<translation id="3927932062596804919">Ablehnen</translation>
 <translation id="3936390757709632190">&amp;Audio in neuem Tab öffnen</translation>
 <translation id="3943582379552582368">&amp;Zurück</translation>
 <translation id="3948116654032448504">Mit <ph name="SEARCH_ENGINE" /> nach Bild &amp;suchen</translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Apps und Erweiterungen können nur vom Administrator, <ph name="CUSTODIAN_NAME" />, geändert werden.</translation>
 <translation id="4613271546271159013">Die Seite, die beim Öffnen eines neuen Tabs angezeigt wird, wurde durch eine Erweiterung geändert.</translation>
 <translation id="4643612240819915418">&amp;Video in neuem Tab öffnen</translation>
-<translation id="4644205769234414680">Im privaten Modus zulassen</translation>
 <translation id="4654801841330730814">Alle</translation>
 <translation id="4677772697204437347">GPU-Speicher</translation>
 <translation id="4681930562518940301">Bild in neuem Tab öffnen</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Seiten</translation>
 <translation id="49896407730300355">&amp;Gegen den Uhrzeigersinn drehen</translation>
 <translation id="4989966318180235467">&amp;Hintergrundseite prüfen</translation>
-<translation id="5027562294707732951">Erweiterung hinzufügen</translation>
 <translation id="5039804452771397117">Erlauben</translation>
 <translation id="5057110919553308744">Wenn die Erweiterung angeklickt wird</translation>
 <translation id="5059526285558225588">Auswählen, was geteilt werden soll</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Keine</translation>
 <translation id="5370819323174483825">&amp;Neu laden</translation>
 <translation id="5398572795982417028">Der Seitenbereich ist zu groß. Die maximale Seitenanzahl liegt bei <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">&amp;Verknüpfung erstellen…</translation>
 <translation id="5425042808445046667">Download fortsetzen</translation>
 <translation id="5427459444770871191">Im &amp;Uhrzeigersinn drehen</translation>
 <translation id="5431318178759467895">Farbe</translation>
-<translation id="5485102783864353244">App hinzufügen</translation>
 <translation id="5486561344817861625">Browser-Neustart simulieren</translation>
 <translation id="5509693895992845810">Speichern &amp;unter...</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Mit <ph name="APP_NAME" /> öffnen</translation>
 <translation id="6686817083349815241">Passwort speichern</translation>
 <translation id="6691936601825168937">&amp;Vor</translation>
+<translation id="6777775718361680843">Im Privatmodus zulassen</translation>
 <translation id="6786747875388722282">Erweiterungen</translation>
 <translation id="6787839852456839824">Tastaturbefehle</translation>
 <translation id="6812841287760418429">Änderungen beibehalten</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Link in neuem &amp;Tab öffnen</translation>
 <translation id="6892812721183419409">Link als <ph name="USER" /> öffnen</translation>
 <translation id="6900284862687837908">Hintergrund-App: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Erweiterungen verwalten</translation>
 <translation id="6945221475159498467">Auswählen</translation>
 <translation id="6955446738988643816">Pop-up prüfen</translation>
-<translation id="6970856801391541997">Bestimmte Seiten drucken</translation>
 <translation id="6991665348624301627">Druckziel auswählen</translation>
 <translation id="7005848115657603926">Ungültiger Seitenbereich, verwenden Sie <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Unterer Rand</translation>
@@ -428,6 +415,7 @@ Speichern Sie Ihre Schlüsseldatei an einem sicheren Ort. Sie benötigen die Dat
         =1 {# Lesezeichen}
         other {# Lesezeichen}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" /> K</translation>
+<translation id="8137559199583651773">Erweiterungen verwalten</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD,plural,
  =1 {Download wird ausgeführt} other {Downloads werden ausgeführt}}</translation>
 <translation id="8230134520748321204">Passwort für <ph name="ORIGIN" /> speichern?</translation>
@@ -481,7 +469,6 @@ Speichern Sie Ihre Schlüsseldatei an einem sicheren Ort. Sie benötigen die Dat
 <translation id="9170848237812810038">&amp;Rückgängig</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" hinzugefügt</translation>
 <translation id="9218430445555521422">Als Standard festlegen</translation>
-<translation id="93766956588638423">Erweiterung reparieren</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Browserdaten löschen</translation>
 <translation id="994289308992179865">&amp;Schleife</translation>

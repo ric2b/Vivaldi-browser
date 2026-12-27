@@ -27,6 +27,7 @@
 
 #include "src/dawn/native/Instance.h"
 
+#include <mutex>
 #include <utility>
 
 #include "dawn/native/ValidationUtils_autogen.h"
@@ -66,6 +67,11 @@
 #if defined(DAWN_USE_X11)
 #include "src/dawn/native/X11Functions.h"
 #endif  // defined(DAWN_USE_X11)
+
+#if defined(DAWN_USE_PERFETTO)
+#include "perfetto/tracing/tracing.h"
+#include "src/dawn/platform/tracing/trace_categories.h"
+#endif
 
 namespace dawn::native {
 
@@ -127,7 +133,7 @@ static constexpr WGPULoggingCallbackInfo kEmptyLoggingCallbackInfo = {nullptr, n
 static constexpr WGPULoggingCallbackInfo kDefaultLoggingCallbackInfo = {
     nullptr,
     [](WGPULoggingType type, WGPUStringView message, void*, void*) {
-        std::string_view view = {message.data, message.length};
+        std::string_view view = FromAPI(message);
         switch (static_cast<wgpu::LoggingType>(type)) {
             case wgpu::LoggingType::Verbose:
                 dawn::DebugLog() << view;
@@ -293,15 +299,25 @@ void InstanceBase::DisconnectDawnPlatform() {
 
 // TODO(crbug.com/dawn/832): make the platform an initialization parameter of the instance.
 MaybeError InstanceBase::Initialize(const UnpackedPtr<InstanceDescriptor>& descriptor) {
+#if defined(DAWN_USE_PERFETTO)
+    // Dawn's track event categories must be registered with Perfetto. This can
+    // only be done after Perfetto itself has been initialized (typically by the
+    // embedder). If Perfetto is already initialized, register Dawn's categories
+    // now.
+    if (perfetto::Tracing::IsInitialized()) {
+        static std::once_flag flag;
+        std::call_once(flag, []() { dawn::TrackEvent::Register(); });
+    }
+#endif
+
     // Initialize the platform to the default for now.
     mDefaultPlatform = std::make_unique<dawn::platform::Platform>();
     SetPlatform(mDefaultPlatform.get());
 
     // Process DawnInstanceDescriptor
     if (const auto* dawnDesc = descriptor.Get<DawnInstanceDescriptor>()) {
-        for (uint32_t i = 0; i < dawnDesc->additionalRuntimeSearchPathsCount; ++i) {
-            mRuntimeSearchPaths.push_back(
-                DAWN_UNSAFE_TODO(dawnDesc->additionalRuntimeSearchPaths[i]));
+        for (std::string_view path : dawnDesc->additionalRuntimeSearchPaths) {
+            mRuntimeSearchPaths.push_back(std::string(path));
         }
         SetPlatform(dawnDesc->platform);
 
@@ -423,7 +439,7 @@ std::vector<Ref<AdapterBase>> InstanceBase::EnumerateAdapters(
         options = &kDefaultOptions;
     }
 
-    RequestAdapterOptions rawOptions = options->WithTrivialFrontendDefaults();
+    RequestAdapterOptions rawOptions = WithTrivialFrontendDefaults(*options);
     UnpackedPtr<RequestAdapterOptions> unpacked = Unpack(&rawOptions);
     if (unpacked.Has<RequestAdapterWebXROptions>()) {
         ConsumedErrorAndWarnOnce(DAWN_VALIDATION_ERROR("RequestAdapterWebXROptions unsupported."));
@@ -695,7 +711,7 @@ EventManager* InstanceBase::GetEventManager() {
     return &mEventManager;
 }
 
-void InstanceBase::ConsumeError(std::unique_ptr<ErrorData> error,
+void InstanceBase::ConsumeError(std::unique_ptr<InternalError> error,
                                 InternalErrorType additionalAllowedErrors) {
     // Note: `additionalAllowedErrors` is ignored. The instance considers every type of error to be
     // an error that is logged.

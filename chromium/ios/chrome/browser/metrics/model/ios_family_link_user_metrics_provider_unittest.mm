@@ -20,17 +20,15 @@
 #import "components/supervised_user/core/common/features.h"
 #import "components/supervised_user/core/common/pref_names.h"
 #import "components/supervised_user/core/common/supervised_user_constants.h"
-#import "components/sync/test/test_sync_service.h"
 #import "components/sync_preferences/testing_pref_service_syncable.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/signin/model/identity_test_environment_browser_state_adaptor.h"
+#import "ios/chrome/browser/supervised_user/model/child_account_service_factory.h"
 #import "ios/chrome/browser/supervised_user/model/family_link_settings_service_factory.h"
 #import "ios/chrome/browser/supervised_user/model/supervised_user_service_factory.h"
-#import "ios/chrome/browser/sync/model/sync_service_factory.h"
-#import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/platform_test.h"
@@ -61,6 +59,11 @@ class IOSFamilyLinkUserMetricsProviderTest : public PlatformTest {
               const std::string& email,
               bool is_subject_to_parental_controls,
               bool is_opted_in_to_parental_supervision) {
+    // Ensure that the Child stack is properly initialized.
+    CHECK(ChildAccountServiceFactory::GetForProfile(profile));
+    CHECK(
+        supervised_user::SupervisedUserServiceFactory::GetForProfile(profile));
+
     AccountInfo account = signin::MakePrimaryAccountAvailable(
         IdentityManagerFactory::GetForProfile(profile), email,
         signin::ConsentLevel::kSignin);
@@ -72,12 +75,12 @@ class IOSFamilyLinkUserMetricsProviderTest : public PlatformTest {
         is_opted_in_to_parental_supervision);
     signin::UpdateAccountInfoForAccount(
         IdentityManagerFactory::GetForProfile(profile), account);
-
-    if (is_subject_to_parental_controls) {
-      // This activates the settings service in its default state
-      // (WebFilterType::kTryToBlockMatureSites).
-      supervised_user::EnableParentalControls(*profile->GetPrefs());
-    }
+    account = AccountInfo::Builder(account)
+                  .SetIsChildAccount(
+                      signin::TriboolFromBool(is_subject_to_parental_controls))
+                  .Build();
+    signin::UpdateAccountInfoForAccount(
+        IdentityManagerFactory::GetForProfile(profile), account);
   }
 
   // Signs the user into `email` as the primary Chrome account and sets the
@@ -117,8 +120,8 @@ class IOSFamilyLinkUserMetricsProviderTest : public PlatformTest {
         IdentityManagerFactory::GetInstance(),
         base::BindRepeating(IdentityTestEnvironmentBrowserStateAdaptor::
                                 BuildIdentityManagerForTests));
-    builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
-                              base::BindRepeating(&CreateTestSyncService));
+    builder.AddTestingFactory(ChildAccountServiceFactory::GetInstance(),
+                              ChildAccountServiceFactory::GetDefaultFactory());
     if (!name.empty()) {
       builder.SetName(name);
     }
@@ -131,8 +134,6 @@ class IOSFamilyLinkUserMetricsProviderTest : public PlatformTest {
   raw_ptr<ProfileIOS> default_profile_;
 
   IOSFamilyLinkUserMetricsProvider metrics_provider_;
-  base::test::ScopedFeatureList scoped_feature_list_{
-      supervised_user::kSupervisedUserUseUrlFilteringService};
 };
 
 TEST_F(IOSFamilyLinkUserMetricsProviderTest,

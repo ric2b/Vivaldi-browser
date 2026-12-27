@@ -4,6 +4,7 @@
 #define COMPONENTS_AD_BLOCKER_CONTENT_SIMPLE_INDEX_BASE_QUERY_H_
 
 #include "components/ad_blocker/content/index/adblock_rules_index.h"
+#include "url/origin.h"
 
 namespace adblock_filter {
 

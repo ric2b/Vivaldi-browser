@@ -11,6 +11,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/safe_browsing/safe_browsing_navigation_observer_manager_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/mixin_based_in_process_browser_test.h"
 #include "chrome/test/base/test_browser_window.h"
@@ -18,6 +19,7 @@
 #include "components/download/public/common/mock_download_item.h"
 #include "components/enterprise/connectors/core/content_area_user_provider.h"
 #include "components/safe_browsing/content/browser/safe_browsing_navigation_observer_manager.h"
+#include "components/sessions/core/session_id.h"
 #include "components/signin/public/identity_manager/test_identity_manager_observer.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/download_item_utils.h"
@@ -508,12 +510,15 @@ IN_PROC_BROWSER_TEST_F(DownloadContentAreaUserProviderTest, FrameUrlChain) {
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
 
-  // Focus the iframe.
-  ASSERT_TRUE(content::ExecJs(web_contents,
-                              "document.getElementById('test').focus();"));
   GURL iframe_url = embedded_test_server()->GetURL("/title1.html");
+  content::RenderFrameHost* child_rfh =
+      content::ChildFrameAt(web_contents->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(child_rfh);
 
-  // Construct a mock DownloadItem.
+  // Focus the main frame, simulating focus shifting away from the iframe.
+  web_contents->Focus();
+
+  // Construct a mock DownloadItem originating from the child frame.
   GURL empty_url;
   std::vector<GURL> empty_url_chain;
   testing::NiceMock<download::MockDownloadItem> mock_download_item;
@@ -524,13 +529,15 @@ IN_PROC_BROWSER_TEST_F(DownloadContentAreaUserProviderTest, FrameUrlChain) {
   ON_CALL(mock_download_item, GetUrlChain())
       .WillByDefault(testing::ReturnRef(empty_url_chain));
 
-  content::DownloadItemUtils::AttachInfoForTesting(
-      &mock_download_item, browser()->GetProfile(), web_contents);
+  content::DownloadItemUtils::AttachInfo(&mock_download_item,
+                                         browser()->GetProfile(), web_contents,
+                                         child_rfh->GetGlobalId());
 
   // Initialize the provider, trigger iframe urls collection.
   DownloadContentAreaUserProvider provider(mock_download_item);
 
-  // Verify that the iframe url chain contains only the focused iframe.
+  // Verify that the iframe url chain contains the initiating iframe despite
+  // main frame focus.
   auto frame_url_chain = provider.frame_url_chain();
   ASSERT_EQ(1u, frame_url_chain.size());
   EXPECT_EQ(iframe_url.spec(), frame_url_chain[0]);

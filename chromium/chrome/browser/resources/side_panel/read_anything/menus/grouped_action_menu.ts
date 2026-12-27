@@ -82,7 +82,11 @@ export class GroupedActionMenuElement extends GroupedActionMenuElementBase {
     assert(group);
     const menuItem = group.items[itemIndex];
     assert(menuItem);
-    this.fire(group.eventName, {data: menuItem.data});
+    const eventName = menuItem.eventName || group.eventName;
+    assert(
+        eventName,
+        'At least one of menu item or menu group should have an event name');
+    this.fire(eventName, {data: menuItem.data});
     if (this.closeOnClick) {
       this.$.lazyMenu.get().close();
     }
@@ -95,49 +99,38 @@ export class GroupedActionMenuElement extends GroupedActionMenuElementBase {
         .join(' ');
   }
 
-  protected getItemClass_(item: MenuStateItem<unknown>): string {
-    return item.itemType === SettingsItemType.EXPAND ?
-        'dropdown-item expand-item' :
-        'dropdown-item';
-  }
-
   protected getItemRole_(item: MenuStateItem<unknown>): string {
-    return (item.itemType === SettingsItemType.EXPAND ||
-            item.itemType === SettingsItemType.ACTION) ?
-        'menuitem' :
-        'menuitemradio';
+    return item.itemType === SettingsItemType.ACTION ? 'menuitem' :
+                                                       'menuitemradio';
   }
 
   // Returns the aria-checked attribute for the menuitemradio role (radio item
-  // type). Returns nothing for menuitem roles (expand and action item types)
-  // since those don't require the attribute.
+  // type). Returns nothing for menuitem roles (action item) since those don't
+  // require the attribute.
   protected getItemAriaChecked_(item: MenuStateItem<unknown>): boolean|
       typeof nothing {
-    if (item.itemType === SettingsItemType.EXPAND ||
-        item.itemType === SettingsItemType.ACTION) {
+    if (item.itemType === SettingsItemType.ACTION) {
       return nothing;
     }
     return item.selected ?? false;
   }
 
-  protected getItemIcon_(item: MenuStateItem<unknown>): string|null {
-    if (item.itemType === SettingsItemType.EXPAND) {
-      return 'cr:expand-more';
-    }
+  // Returns the aria-haspopup attribute for items that open a dialog, so
+  // screen readers announce that this item opens another surface rather than
+  // acting immediately. Returns nothing for items without a dialog so the
+  // attribute isn't rendered at all.
+  protected getItemAriaHasPopup_(item: MenuStateItem<unknown>): string|
+      typeof nothing {
+    return item.opensDialog ? 'dialog' : nothing;
+  }
 
+  protected getItemIcon_(item: MenuStateItem<unknown>): string|null {
     if (item.itemType === SettingsItemType.ACTION) {
       return null;
     }
 
     return this.webuiRoundedIconsEnabled_ ? 'read-anything-20:check-small' :
                                             'read-anything-20:check-mark-old';
-  }
-
-  protected getItemIconClass_(item: MenuStateItem<unknown>): string {
-    if (item.itemType === SettingsItemType.EXPAND) {
-      return 'button-image expand-icon';
-    }
-    return `button-image check-mark check-mark-showing-${item.selected}`;
   }
 }
 

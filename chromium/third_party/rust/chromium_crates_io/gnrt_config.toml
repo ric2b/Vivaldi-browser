@@ -126,9 +126,9 @@ allow_first_party_usage = false
 extra_kv = { allow_unsafe = true }
 
 [crate.aho-corasick]
-group = 'test'
+group = 'safe'
 allow_first_party_usage = false
-extra_kv = { allow_unsafe = true }
+extra_kv = { allow_unsafe = false }
 
 [crate.android_system_properties]
 extra_kv = { allow_unsafe = true }
@@ -294,14 +294,30 @@ allow_unsafe = false
 [crate.derivre.extra_kv]
 allow_unsafe = false
 
+# TODO: Remove multiple versions of the `diplomat` crate:
+# diplomat@0.15.0, diplomat@0.16.0
+[crate.diplomat]
+group = 'safe'
+allow_first_party_usage = true
+
 [crate.diplomat.extra_kv]
 allow_unsafe = false
+multiversion_cleanup_bug = "https://crbug.com/482994758"
 
-[crate.diplomat-runtime.extra_kv]
-allow_unsafe = true
+[crate.diplomat-runtime]
+group = 'safe'
+allow_first_party_usage = true
+extra_kv = { allow_unsafe = true }
+
+# TODO: Remove multiple versions of the `diplomat_core` crate:
+# diplomat_core@0.15.0, diplomat_core@0.16.0
+[crate.diplomat_core]
+group = 'safe'
+allow_first_party_usage = true
 
 [crate.diplomat_core.extra_kv]
 allow_unsafe = false
+multiversion_cleanup_bug = "https://crbug.com/482994758"
 
 [crate.displaydoc.extra_kv]
 allow_unsafe = false
@@ -324,6 +340,9 @@ allow_unsafe = false
 group = 'test'
 allow_first_party_usage = false
 extra_kv = { allow_unsafe = true }
+
+[crate.extended]
+extra_kv = { allow_unsafe = false }
 
 [crate.fastbloom]
 extra_input_roots = ["../README.md"]
@@ -350,6 +369,7 @@ ban_features = [
     # audited).
     'any_zlib',
 ]
+extra_input_roots = ["../README.md"]
 [crate.flate2.extra_kv]
 # Web tests (aka WPT tests, also formerly known as Layout Tests) require fast
 # PNG encoding and decoding even in Debug builds.  See
@@ -432,6 +452,17 @@ allow_unsafe = true
 extra_input_roots = ['../data']
 extra_kv = { allow_unsafe = false }
 
+[crate.icu_capi]
+group = 'safe'
+allow_first_party_usage = true
+
+[crate.icu_capi.extra_kv]
+allow_unsafe = true
+testonly = false
+visibility = [
+  "//base/i18n/*",
+]
+
 [crate.icu_casemap.extra_kv]
 allow_unsafe = true
 
@@ -467,8 +498,14 @@ extra_input_roots = ['../data']
 [crate.icu_list_data.extra_kv]
 allow_unsafe = false
 
+[crate.icu_locale]
+group = 'safe'
+
 [crate.icu_locale.extra_kv]
 allow_unsafe = true
+
+[crate.icu_locale_core]
+group = 'safe'
 
 [crate.icu_locale_core.extra_kv]
 allow_unsafe = true
@@ -476,6 +513,9 @@ allow_unsafe = true
 [crate.icu_locale_data]
 extra_input_roots = ['../data']
 extra_kv = { allow_unsafe = false }
+
+[crate.icu_normalizer]
+group = 'safe'
 
 [crate.icu_normalizer.extra_kv]
 allow_unsafe = true
@@ -501,8 +541,16 @@ allow_unsafe = false
 extra_input_roots = ['../data']
 extra_kv = { allow_unsafe = false }
 
+[crate.icu_provider]
+group = 'safe'
+
 [crate.icu_provider.extra_kv]
 allow_unsafe = true
+
+[crate.icu_provider_adapters]
+group = 'safe'
+allow_first_party_usage = true
+extra_kv = { allow_unsafe = false }
 
 [crate.image]
 extra_input_roots = ['../README.md']
@@ -525,6 +573,9 @@ allow_unsafe = false
 
 [crate.jpeg-encoder]
 extra_kv = { allow_unsafe = true }
+
+[crate.jxl]
+extra_input_roots = ["util/dither_32x32.bin"]
 
 [crate.jxl.extra_kv]
 allow_unsafe = true
@@ -620,6 +671,8 @@ extra_kv = { allow_unsafe = false }
 [crate.minijinja]
 extra_kv = { allow_unsafe = true }
 
+# TODO: Remove multiple versions of the `miniz_oxide` crate:
+# miniz_oxide@0.8.9, miniz_oxide@0.9.1
 [crate.miniz_oxide.extra_kv]
 # Web tests (aka WPT tests, also formerly known as Layout Tests) require fast
 # PNG encoding and decoding even in Debug builds.  See
@@ -627,6 +680,7 @@ extra_kv = { allow_unsafe = true }
 allow_unsafe = false
 configs_to_remove = ['//build/config/compiler:default_optimization']
 configs_to_add = ['//build/config/compiler:optimize']
+multiversion_cleanup_bug = "https://crbug.com/556397749"
 
 [crate.moxcms]
 extra_kv = { allow_unsafe = true }
@@ -703,12 +757,6 @@ extra_kv = { allow_unsafe = true }
 allow_unsafe = true
 
 [crate.primal-check]
-extra_kv = { allow_unsafe = false }
-
-[crate.proc-macro-error-attr2]
-extra_kv = { allow_unsafe = false }
-
-[crate.proc-macro-error2]
 extra_kv = { allow_unsafe = false }
 
 [crate.proc-macro2.extra_kv]
@@ -894,11 +942,26 @@ extra_kv = { allow_unsafe = false }
 [crate.symphonia-core.extra_kv]
 allow_unsafe = false
 
+[crate.symphonia-format-isomp4]
+extra_kv = { allow_unsafe = false }
+
+[crate.symphonia-format-mkv]
+extra_kv = { allow_unsafe = false }
+
+[crate.symphonia-format-ogg]
+extra_kv = { allow_unsafe = false }
+
+[crate.symphonia-format-riff]
+extra_kv = { allow_unsafe = false }
+
 [crate.symphonia-metadata.extra_kv]
 allow_unsafe = false
 
+# TODO(https://crbug.com/540235303): Remove multiple versions of the `syn` crate:
+# syn@2.0.118, syn@3.0.3
 [crate.syn.extra_kv]
 allow_unsafe = true
+multiversion_cleanup_bug = "https://crbug.com/540235303"
 
 [crate.synstructure.extra_kv]
 allow_unsafe = false
@@ -976,6 +1039,15 @@ extra_kv = { allow_unsafe = false }
 allow_first_party_usage = false
 extra_kv = { allow_unsafe = true }
 
+[crate.utf16_iter]
+license_files = ["LICENSE-APACHE"]
+
+[crate.utf16_iter.extra_kv]
+allow_unsafe = true
+
+[crate.utf8_iter]
+license_files = ["LICENSE-APACHE"]
+
 [crate.utf8_iter.extra_kv]
 # Crate exists to encapsulate common UTF8 decoding code
 allow_unsafe = true
@@ -1033,6 +1105,10 @@ extra_kv = { allow_unsafe = false }
 extra_input_roots = ['../generated']
 extra_kv = { allow_unsafe = false }
 
+[crate.write16]
+license_files = ["LICENSE-APACHE"]
+extra_kv = { allow_unsafe = false }
+
 [crate.writeable.extra_kv]
 allow_unsafe = true
 
@@ -1065,6 +1141,7 @@ allow_unsafe = false
 allow_unsafe = false
 
 [crate.zeroize]
+extra_input_roots = ["../README.md"]
 extra_kv = { allow_unsafe = true }
 
 [crate.zeroize_derive]

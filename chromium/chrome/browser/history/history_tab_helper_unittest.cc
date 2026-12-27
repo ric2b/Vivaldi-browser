@@ -15,17 +15,24 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/test/bind.h"
+#include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
+#include "chrome/browser/actor/actor_keyed_service_factory.h"
+#include "chrome/browser/actor/actor_keyed_service_fake.h"
+#include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/history/history_service_factory.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "chrome/test/base/testing_profile.h"
-#include "components/history/core/browser/features.h"
 #include "components/history/core/browser/history_constants.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/history_types.h"
 #include "components/history/core/browser/url_row.h"
+#include "components/tabs/public/mock_tab_interface.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/mock_navigation_handle.h"
 #include "content/public/test/navigation_simulator.h"
@@ -35,6 +42,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/feed/feed_service_factory.h"
@@ -180,34 +188,7 @@ class HistoryTabHelperTest : public ChromeRenderViewHostTestHarness {
 #endif  // BUILDFLAG(IS_ANDROID)
 };
 
-class HistoryTabHelperVisitedFilteringTest
-    : public HistoryTabHelperTest,
-      public testing::WithParamInterface<bool> {
- public:
-  HistoryTabHelperVisitedFilteringTest() {
-    scoped_feature_list_.InitWithFeatureState(history::kVisitedLinksOn404,
-                                              GetParam());
-  }
-
-  void SetUp() override {
-    HistoryTabHelperTest::SetUp();
-    subscription_ =
-        history_tab_helper()->RegisterOnUpdatedHistoryForNavigationCallback(
-            base::BindRepeating(&MockObserver::OnUpdatedHistoryForNavigation,
-                                base::Unretained(&mock_observer_)));
-  }
-
- protected:
-  NiceMock<MockObserver> mock_observer_;
-  base::CallbackListSubscription subscription_;
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
-
-TEST_P(HistoryTabHelperVisitedFilteringTest, ShouldConsiderForNtpMostVisited) {
-  bool are_404s_eligible_for_history =
-      base::FeatureList::IsEnabled(history::kVisitedLinksOn404);
+TEST_F(HistoryTabHelperTest, ShouldConsiderForNtpMostVisited) {
   NiceMock<content::MockNavigationHandle> navigation_handle(web_contents());
   const GURL some_url = GURL("https://someurl.com");
   navigation_handle.set_redirect_chain({some_url});
@@ -237,13 +218,18 @@ TEST_P(HistoryTabHelperVisitedFilteringTest, ShouldConsiderForNtpMostVisited) {
   args = history_tab_helper()->CreateHistoryAddPageArgs(
       GURL("https://someurl.com"), base::Time(), 1, &navigation_handle);
 
-  // If 404 error navigations are recorded in history, we should filter them out
+  // 404 error navigations are recorded in history, so we should filter them out
   // when determining NTP most visited.
-  EXPECT_EQ(args.consider_for_ntp_most_visited, !are_404s_eligible_for_history);
+  EXPECT_FALSE(args.consider_for_ntp_most_visited);
 }
 
-TEST_P(HistoryTabHelperVisitedFilteringTest,
-       NoOnUpdatedHistoryForNavigationOn404) {
+TEST_F(HistoryTabHelperTest, NoOnUpdatedHistoryForNavigationOn404) {
+  testing::NiceMock<MockObserver> mock_observer;
+  base::CallbackListSubscription subscription =
+      history_tab_helper()->RegisterOnUpdatedHistoryForNavigationCallback(
+          base::BindRepeating(&MockObserver::OnUpdatedHistoryForNavigation,
+                              base::Unretained(&mock_observer)));
+
   // Navigate to a URL that returns a 404 with a body.
   auto navigation_simulator =
       content::NavigationSimulator::CreateBrowserInitiated(
@@ -268,21 +254,14 @@ TEST_P(HistoryTabHelperVisitedFilteringTest,
   EXPECT_EQ(actually_written_bytes, response_body.size());
 
   // When calling HistoryTabHelper::DidFinishNavigation for a 404 navigation,
-  // don't notify observers. When `history::kVisitedLinksOn404` is disabled,
-  // this happens because `ShouldUpdateHistory()` will return false for 404s.
-  // When `history::kVisitedLinksOn404` is enabled, `ShouldUpdateHistory()` will
-  // return true for 404s, and we should explicitly skip notifying observers
-  // for 404s, as 404 navigations aren't relevant for them.
-  EXPECT_CALL(mock_observer_,
+  // we should explicitly skip notifying observers for 404s, as 404 navigations
+  // aren't relevant for them.
+  EXPECT_CALL(mock_observer,
               OnUpdatedHistoryForNavigation(testing::_, testing::_, testing::_,
                                             testing::_))
       .Times(0);
   navigation_simulator->Commit();
 }
-
-INSTANTIATE_TEST_SUITE_P(All,
-                         HistoryTabHelperVisitedFilteringTest,
-                         ::testing::Bool());
 
 TEST_F(HistoryTabHelperTest, ShouldUpdateTitleInHistory) {
   web_contents_tester()->NavigateAndCommit(page_url_);
@@ -658,6 +637,56 @@ TEST_F(HistoryTabHelperTest,
   // other TabHelpers, etc). At least check the response code that was set up
   // above.
   EXPECT_EQ(args.context_annotations->response_code, 234);
+}
+
+TEST_F(HistoryTabHelperTest,
+       CreateAddPageArgsWithoutActorTaskSetsBrowsedSource) {
+  NiceMock<content::MockNavigationHandle> navigation_handle(web_contents());
+  navigation_handle.set_redirect_chain({GURL("https://someurl.com")});
+
+  history::HistoryAddPageArgs args =
+      history_tab_helper()->CreateHistoryAddPageArgs(
+          GURL("https://someurl.com"), base::Time(), 1, &navigation_handle);
+
+  EXPECT_EQ(args.visit_source, history::VisitSource::SOURCE_BROWSED);
+  EXPECT_FALSE(args.actor_task_id.has_value());
+}
+
+TEST_F(HistoryTabHelperTest,
+       CreateAddPageArgsPopulatesActorTaskIdFromServiceFallback) {
+  base::test::ScopedFeatureList scoped_feature_list(features::kGlicActor);
+
+  actor::ActorKeyedServiceFactory::GetInstance()->SetTestingFactory(
+      profile(), base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+        return std::make_unique<actor::ActorKeyedServiceFake>(
+            Profile::FromBrowserContext(context));
+      }));
+
+  tabs::MockTabInterface mock_tab;
+  ON_CALL(mock_tab, GetProfile).WillByDefault(testing::Return(profile()));
+  tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
+                                                       &mock_tab);
+
+  auto* actor_service = static_cast<actor::ActorKeyedServiceFake*>(
+      actor::ActorKeyedService::Get(profile()));
+  actor::TaskId task_id = actor_service->CreateTaskForTesting();
+  actor_service->GetTask(task_id)->AddTab(
+      mock_tab.GetHandle(), /*stop_task_on_detach=*/true, base::DoNothing());
+
+  // Mock navigation with no NavigationUIData (e.g. same-document navigation).
+  NiceMock<content::MockNavigationHandle> navigation_handle(web_contents());
+  navigation_handle.set_redirect_chain({GURL("https://someurl.com")});
+  ON_CALL(navigation_handle, GetNavigationUIData())
+      .WillByDefault(testing::Return(nullptr));
+
+  history::HistoryAddPageArgs args =
+      history_tab_helper()->CreateHistoryAddPageArgs(
+          GURL("https://someurl.com"), base::Time(), 1, &navigation_handle);
+
+  EXPECT_EQ(args.visit_source, history::VisitSource::SOURCE_ACTOR);
+  ASSERT_TRUE(args.actor_task_id.has_value());
+  EXPECT_EQ(args.actor_task_id.value(), task_id.value());
 }
 
 #if BUILDFLAG(IS_ANDROID)

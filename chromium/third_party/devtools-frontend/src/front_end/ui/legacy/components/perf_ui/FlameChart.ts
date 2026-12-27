@@ -12,7 +12,7 @@ import type * as NetworkTimeCalculator from '../../../../models/network_time_cal
 import * as Trace from '../../../../models/trace/trace.js';
 import * as VisualLogging from '../../../../ui/visual_logging/visual_logging.js';
 import * as Buttons from '../../../components/buttons/buttons.js';
-import {html, render, type TemplateResult} from '../../../lit/lit.js';
+import {html, nothing, render, type TemplateResult} from '../../../lit/lit.js';
 import * as UI from '../../legacy.js';
 import * as ThemeSupport from '../../theme_support/theme_support.js';
 
@@ -36,58 +36,57 @@ const SUBTITLE_FONT_SIZE_AND_STYLE = 'italic 10px';
 
 const UIStrings = {
   /**
-   * @description Aria alert used to notify the user when an event has been selected because they tabbed into a group.
+   * @description Accessible announcement when an event is selected by tabbing into a group in the flame chart.
    * @example {Paint} PH1
    * @example {Main thread} PH2
-   *
    */
-  eventSelectedFromGroup: 'Selected a {PH1} event within {PH2}. Press enter to focus this event.',
+  eventSelectedFromGroup: 'Selected a {PH1} event within {PH2}. Press Enter to focus this event.',
   /**
-   * @description Aria accessible name in Flame Chart of the Performance panel
+   * @description Accessible name for the flame chart canvas.
    */
-  flameChart: 'Flame Chart',
+  flameChart: 'Flame chart',
   /**
-   * @description Text for the screen reader to announce a hovered group
+   * @description Accessible announcement when hovering over a group in the flame chart.
    * @example {Network} PH1
    */
   sHovered: '{PH1} hovered',
   /**
-   * @description Text for screen reader to announce a selected group.
+   * @description Accessible announcement when selecting a group in the flame chart.
    * @example {Network} PH1
    */
   sSelected: '{PH1} selected',
   /**
-   * @description Text for screen reader to announce an expanded group
+   * @description Accessible announcement when expanding a group in the flame chart.
    * @example {Network} PH1
    */
   sExpanded: '{PH1} expanded',
   /**
-   * @description Text for screen reader to announce a collapsed group
+   * @description Accessible announcement when collapsing a group in the flame chart.
    * @example {Network} PH1
    */
   sCollapsed: '{PH1} collapsed',
   /**
-   * @description Text for an action that adds a label annotation to an entry in the Flame Chart
+   * @description Context menu option to add a label annotation to an entry in the flame chart.
    */
   labelEntry: 'Label entry',
   /**
-   * @description Text for an action that adds link annotation between entries in the Flame Chart
+   * @description Context menu option to add a link annotation between entries in the flame chart.
    */
   linkEntries: 'Link entries',
   /**
-   * @description Shown in the context menu when right clicking on a track header to enable the user to enter the track configuration mode.
+   * @description Context menu option to enter track configuration mode in the flame chart.
    */
   enterTrackConfigurationMode: 'Configure tracks',
   /**
-   * @description Shown in the context menu when right clicking on a track header to allow the user to exit track configuration mode.
+   * @description Context menu option to exit track configuration mode in the flame chart.
    */
   exitTrackConfigurationMode: 'Finish configuring tracks',
   /**
-   * @description Context menu option to copy the name of the track.
+   * @description Context menu option to copy the track name in the flame chart.
    */
   copyTrackName: 'Copy track name',
   /**
-   * @description Context menu option to copy the URL of the track.
+   * @description Context menu option to copy the track URL in the flame chart.
    */
   copyTrackUrl: 'Copy track URL',
 } as const;
@@ -246,8 +245,12 @@ export type DrawOverride =
     (context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number,
      timeToPosition: (time: number) => number, transformColor: (color: string) => string) => PositionOverride;
 
-export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Widget.VBox>(UI.Widget.VBox)
-    implements NetworkTimeCalculator.Calculator, ChartViewportDelegate {
+const FlameChartBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.VBox> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.VBox,
+    );
+
+export class FlameChart extends FlameChartBase implements NetworkTimeCalculator.Calculator, ChartViewportDelegate {
   private readonly flameChartDelegate: FlameChartDelegate;
   private chartViewport: ChartViewport;
   private dataProvider: FlameChartDataProvider;
@@ -492,10 +495,6 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
     }
   }
 
-  getBarHeight(): number {
-    return this.barHeight;
-  }
-
   setBarHeight(value: number): void {
     this.barHeight = value;
   }
@@ -584,6 +583,10 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
   }
 
   #transformColor(entryIndex: number, color: string): string {
+    if (!color) {
+      return '';
+    }
+
     if (this.#shouldDimEvent(entryIndex)) {
       let dimmed = this.colorDimmingCache.get(color);
       if (dimmed) {
@@ -621,7 +624,7 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
 
   hideHighlight(): void {
     if (this.#searchResultEntryIndex === null) {
-      this.popoverElement.removeChildren();
+      this.#renderPopover(nothing);
       this.lastPopoverState = {
         entryIndex: -1,
         groupIndex: -1,
@@ -794,7 +797,7 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
         this.viewportElement.style.cursor = 'pointer';
         const iconTooltipElement = this.#prepareIconInfo(groupIndex, hoverType);
         if (iconTooltipElement) {
-          this.popoverElement.appendChild(iconTooltipElement);
+          this.#renderPopover(iconTooltipElement);
           this.updatePopoverOffset();
         }
         return;
@@ -923,9 +926,13 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
     };
   }
 
-  updatePopoverContents(popoverElement: Element|TemplateResult): void {
+  #renderPopover(content: Element|TemplateResult|string|typeof nothing): void {
     // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
-    render(html`${popoverElement}`, this.popoverElement);
+    render(html`${content}`, this.popoverElement);
+  }
+
+  updatePopoverContents(popoverElement: Element|TemplateResult): void {
+    this.#renderPopover(popoverElement);
     // Must update the offset AFTER the new content has been added.
     this.updatePopoverOffset();
     this.lastPopoverState.entryIndex = -1;
@@ -941,13 +948,14 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
     if (groupIndex === this.lastPopoverState.groupIndex) {
       return this.updatePopoverOffset();
     }
-    this.popoverElement.removeChildren();
     const data = this.timelineData();
     if (!data) {
+      this.#renderPopover(nothing);
       return;
     }
     const group = data.groups.at(groupIndex);
     if (!group) {
+      this.#renderPopover(nothing);
       return;
     }
     // Only show a popover tooltip if the group has a pre-defined `fullTrackName`
@@ -956,8 +964,10 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
     const fullTrackName = group.fullTrackName;
 
     if (fullTrackName) {
-      this.popoverElement.innerText = fullTrackName;
+      this.#renderPopover(fullTrackName);
       this.updatePopoverOffset();
+    } else {
+      this.#renderPopover(nothing);
     }
     this.lastPopoverState = {
       groupIndex,
@@ -1642,60 +1652,6 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
 
   bindCanvasEvent(eventName: string, onEvent: (arg0: Event) => void): void {
     this.canvas.addEventListener(eventName, onEvent);
-  }
-
-  drawTrackOnCanvas(trackName: string, context: CanvasRenderingContext2D, minWidth: number):
-      {top: number, height: number, visibleEntries: Set<number>}|null {
-    const timelineData = this.timelineData();
-    if (!timelineData) {
-      return null;
-    }
-    const canvasWidth = this.offsetWidth;
-    const canvasHeight = this.offsetHeight;
-    context.save();
-    const ratio = window.devicePixelRatio;
-    context.scale(ratio, ratio);
-    context.fillStyle = 'rgba(0, 0, 0, 0)';
-    context.fillRect(0, 0, canvasWidth, canvasHeight);
-    context.font = this.#font;
-
-    const groups = this.rawTimelineData?.groups || [];
-    const groupOffsets = this.groupOffsets;
-    if (!groups.length || !groupOffsets) {
-      return null;
-    }
-    const trackIndex = groups.findIndex(g => g.name.includes(trackName));
-    if (trackIndex < 0) {
-      return null;
-    }
-    this.scrollGroupIntoView(trackIndex);
-    const group = groups[trackIndex];
-    const startLevel = group.startLevel;
-    const endLevel = groups[trackIndex + 1].startLevel;
-    const groupTop = groupOffsets[trackIndex];
-    const nextOffset = groupOffsets[trackIndex + 1];
-
-    const {drawBatches, titleIndices} = this.getDrawBatches(context, timelineData);
-
-    const entryIndexIsInTrack = (index: number): boolean => {
-      const barWidth = Math.min(this.#eventBarWidth(timelineData, index), canvasWidth);
-      return timelineData.entryLevels[index] >= startLevel && timelineData.entryLevels[index] < endLevel &&
-          barWidth > minWidth;
-    };
-    let allFilteredIndexes: number[] = [];
-    for (const [{color, outline}, {indexes}] of drawBatches) {
-      const filteredIndexes = indexes.filter(entryIndexIsInTrack);
-      allFilteredIndexes = [...allFilteredIndexes, ...filteredIndexes];
-      this.#drawBatchEvents(context, timelineData, color, filteredIndexes, outline);
-    }
-    const filteredTitleIndices = titleIndices.filter(entryIndexIsInTrack);
-    this.drawEventTitles(context, timelineData, filteredTitleIndices, canvasWidth);
-    context.restore();
-    return {
-      top: groupOffsets[trackIndex],
-      height: nextOffset - groupTop,
-      visibleEntries: new Set(allFilteredIndexes),
-    };
   }
 
   private handleKeyboardGroupNavigation(event: Event): boolean {
@@ -2585,14 +2541,6 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
     return barHeight;
   }
 
-  entryWidth(entryIndex: number): number {
-    const timelineData = this.timelineData();
-    if (!timelineData) {
-      return 0;
-    }
-    return this.#eventBarWidth(timelineData, entryIndex);
-  }
-
   #eventBarWidth(timelineData: FlameChartTimelineData, entryIndex: number): number {
     const {entryTotalTimes, entryStartTimes} = timelineData;
     const duration = entryTotalTimes[entryIndex];
@@ -3032,9 +2980,8 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
    * not fit into the viewport entirely, the max width we can draw is that
    * width, not the width of the event itself.
    */
-  private drawEventTitles(
-      context: CanvasRenderingContext2D, timelineData: FlameChartTimelineData, titleIndices: number[],
-      canvasWidth: number): void {
+  private drawEventTitles(context: CanvasRenderingContext2D, timelineData: FlameChartTimelineData,
+                          titleIndices: number[], canvasWidth: number): void {
     const timeToPixel = this.chartViewport.timeToPixel();
     const textPadding = this.textPadding;
     context.save();
@@ -3056,9 +3003,9 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
         context.font = this.#font;
         const hasArrowDecoration =
             this.entryHasDecoration(entryIndex, FlameChartDecorationType.HIDDEN_DESCENDANTS_ARROW);
-        // Set the max width to be the width of the bar plus some padding. If the bar has an arrow decoration and the bar is wide enough for the larger
-        // version of the decoration that is a square button, also subtract the width of the decoration.
-        // Because the decoration is square, it's width is equal to this.barHeight
+        // Set the max width to be the width of the bar plus some padding. If the bar has an arrow decoration and
+        // the bar is wide enough for the larger version of the decoration that is a square button, also subtract
+        // the width of the decoration. Because the decoration is square, its width is equal to this.barHeight.
         const maxBarWidth = (hasArrowDecoration && barWidth > barHeight * 2) ? barWidth - textPadding - this.barHeight :
                                                                                barWidth - 2 * textPadding;
         text = UI.UIUtils.trimTextMiddle(
@@ -3068,9 +3015,8 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
         );
       }
       const unclippedBarX = this.chartViewport.timeToPosition(entryStartTime);
-      if (this.dataProvider.decorateEntry(
-              entryIndex, context, text, barX, barY, barWidth, barHeight, unclippedBarX, timeToPixel,
-              color => this.#transformColor(entryIndex, color))) {
+      if (this.dataProvider.decorateEntry(entryIndex, context, text, barX, barY, barWidth, barHeight, unclippedBarX,
+                                          timeToPixel, color => this.#transformColor(entryIndex, color))) {
         continue;
       }
       if (!text?.length) {
@@ -3972,21 +3918,17 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
   }
 
   /**
-   * Update position of an Element. By default, the element is treated as a full entry and it's dimensions are set to the full entry width/length/height.
-   * If isDecoration parameter is set to true, the element will be positioned on the right side of the entry and have a square shape where width == height of the entry.
+   * Retrieves the bounding box coordinates and dimensions of an entry relative to the flame chart viewport canvas.
+   * Coordinates account for horizontal time-to-pixel mapping and vertical scroll offset.
+   * Returns null if entryIndex is invalid or if the entry lies entirely outside the visible viewport bounds.
    */
-  private updateElementPosition(element: HTMLElement|null, entryIndex: number, isDecoration?: boolean): void {
-    if (!element) {
-      return;
-    }
-    const elementMinWidthPx = 2;
-    element.classList.add('hidden');
-    if (entryIndex === -1) {
-      return;
+  getEntryDimensions(entryIndex: number): EntryDimensions|null {
+    if (entryIndex < 0) {
+      return null;
     }
     const timelineData = this.timelineData();
-    if (!timelineData) {
-      return;
+    if (!timelineData || entryIndex >= timelineData.entryStartTimes.length) {
+      return null;
     }
 
     const startTime = timelineData.entryStartTimes[entryIndex];
@@ -4013,30 +3955,61 @@ export class FlameChart extends Common.ObjectWrapper.eventMixin<EventTypes, type
       barWidth = duration * this.chartViewport.timeToPixel();
     }
     if (barX + barWidth <= 0 || barX >= this.offsetWidth) {
-      return;
+      return null;
     }
+    const elementMinWidthPx = 2;
     const barCenter = barX + barWidth / 2;
     barWidth = Math.max(barWidth, elementMinWidthPx);
     barX = barCenter - barWidth / 2;
     const entryLevel = timelineData.entryLevels[entryIndex];
     const barY = this.levelToOffset(entryLevel) - this.chartViewport.scrollOffset();
     const barHeight = this.levelHeight(entryLevel);
+    if (this.offsetHeight && (barY + barHeight <= 0 || barY >= this.offsetHeight)) {
+      return null;
+    }
+
+    return {
+      x: barX,
+      y: barY,
+      width: barWidth,
+      height: barHeight - 1,
+      visible,
+    };
+  }
+
+  /**
+   * Update position of an Element. By default, the element is treated as a full entry and it's dimensions are set to the full entry width/length/height.
+   * If isDecoration parameter is set to true, the element will be positioned on the right side of the entry and have a square shape where width == height of the entry.
+   */
+  private updateElementPosition(element: HTMLElement|null, entryIndex: number, isDecoration?: boolean): void {
+    if (!element) {
+      return;
+    }
+    element.classList.add('hidden');
+    if (entryIndex === -1) {
+      return;
+    }
+    const dimensions = this.getEntryDimensions(entryIndex);
+    if (!dimensions) {
+      return;
+    }
+
     const style = element.style;
+    style.top = dimensions.y + 'px';
+    const entryHeight = dimensions.height + 1;
 
     // TODO(paulirish): make these changes within a RenderCoordinator.write callback.
     // Currently these (plus the scrollOffset() right above) trigger layout thrashing.
     if (isDecoration) {
-      style.top = barY + 'px';
-      style.width = barHeight + 'px';
-      style.height = barHeight + 'px';
-      style.left = barX + barWidth - barHeight + 'px';
+      style.width = entryHeight + 'px';
+      style.height = entryHeight + 'px';
+      style.left = dimensions.x + dimensions.width - entryHeight + 'px';
     } else {
-      style.top = barY + 'px';
-      style.width = barWidth + 'px';
-      style.height = barHeight - 1 + 'px';
-      style.left = barX + 'px';
+      style.width = dimensions.width + 'px';
+      style.height = dimensions.height + 'px';
+      style.left = dimensions.x + 'px';
     }
-    element.classList.toggle('hidden', !visible);
+    element.classList.toggle('hidden', !dimensions.visible);
     this.viewportElement.appendChild(element);
   }
 
@@ -4491,6 +4464,19 @@ export const enum Events {
   LATEST_DRAW_DIMENSIONS = 'LatestDrawDimensions',
 
   MOUSE_MOVE = 'MouseMove',
+}
+
+export interface EntryDimensions {
+  /** X coordinate in pixels relative to the flame chart viewport canvas. */
+  x: number;
+  /** Y coordinate in pixels relative to the flame chart viewport canvas, adjusted for vertical scroll. */
+  y: number;
+  /** Rendered width in pixels (minimum 2px). */
+  width: number;
+  /** Rendered height in pixels excluding the 1px inter-level border gap. */
+  height: number;
+  /** Indicates whether the entry is currently visible within the timeline data. */
+  visible: boolean;
 }
 
 export interface EventTypes {

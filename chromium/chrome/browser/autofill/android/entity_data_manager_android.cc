@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <ranges>
 
 #include "base/android/callback_android.h"
 #include "base/android/jni_android.h"
@@ -14,8 +15,8 @@
 #include "base/check_deref.h"
 #include "base/containers/to_vector.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/types/zip.h"
 #include "chrome/browser/account_settings/account_setting_service_factory.h"
+#include "chrome/browser/autofill/android/details_for_upsert_pass_android.h"
 #include "chrome/browser/autofill/android/entity_instance_android.h"
 #include "chrome/browser/autofill/android/entity_instance_with_labels.h"
 #include "chrome/browser/autofill/android/entity_type_android.h"
@@ -33,14 +34,17 @@
 #include "components/autofill/core/browser/autofill_field.h"
 #include "components/autofill/core/browser/data_manager/autofill_ai/entity_data_manager.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
+#include "components/autofill/core/browser/data_model/autofill_ai/entity_type.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type_names.h"
+#include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_import_util.h"
 #include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_labels.h"
-#include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_wallet_utils.h"
-#include "components/autofill/core/browser/integrators/autofill_ai/management_utils.h"
+#include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_wallet_util.h"
+#include "components/autofill/core/browser/integrators/autofill_ai/management_util.h"
 #include "components/autofill/core/browser/integrators/autofill_ai/metrics/autofill_ai_metrics.h"
 #include "components/autofill/core/browser/integrators/personal_context/personal_context_autofill_util.h"
 #include "components/autofill/core/browser/network/autofill_ai/wallet_pass_access_manager.h"
-#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_utils.h"
+#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_util.h"
+#include "components/autofill/core/browser/permissions/autofill_policy_service.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/consent_auditor/consent_auditor.h"
@@ -50,6 +54,7 @@
 #include "components/personal_context/core/personal_context_prefs.h"
 #include "components/personal_context/core/personal_context_types.h"
 #include "components/personal_context/core/url_constants.h"
+#include "components/wallet/core/browser/network/wallet_http_client.h"
 #include "components/wallet/core/common/wallet_features.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -95,9 +100,7 @@ EntityDataManagerAndroid::~EntityDataManagerAndroid() = default;
 
 bool EntityDataManagerAndroid::IsPersonalContextPreferenceVisible(JNIEnv* env) {
   return autofill::ShouldShowPersonalContextAutofillSetting(
-#if !BUILDFLAG(IS_FUCHSIA)
       google_groups_manager_,
-#endif
       prefs_, &entity_data_manager(), identity_manager_, sync_service_,
       IsWalletPublicPassStorageEnabledHelper(), is_off_the_record_,
       entity_data_manager_->GetVariationCountryCode(),
@@ -204,8 +207,7 @@ bool EntityDataManagerAndroid::SetAutofillAiOptInStatus(
       google_groups_manager_, prefs_, &entity_data_manager(), identity_manager_,
       sync_service_, is_wallet_public_pass_storage_enabled, is_off_the_record_,
       entity_data_manager_->GetVariationCountryCode(),
-      subscription_eligibility_service_, personal_context_eligibility_state,
-      opt_in_status);
+      personal_context_eligibility_state, opt_in_status);
 }
 
 std::optional<EntityInstanceAndroid>
@@ -247,6 +249,7 @@ void EntityDataManagerAndroid::AddOrUpdateEntityInstance(
     const jni_zero::JavaRef<jobject>& jEntity,
     int32_t description_string_id,
     int32_t accept_button_string_id,
+    std::optional<std::string> context_token,
     base::OnceClosure on_local_save_fallback) {
   EntityInstanceAndroid entity_android =
       EntityInstanceAndroid::FromJavaEntityInstance(env, jEntity);
@@ -263,7 +266,21 @@ void EntityDataManagerAndroid::AddOrUpdateEntityInstance(
 
   AddOrUpdateEntityInstance(std::move(entity_instance), targeted_record_type,
                             description_string_id, accept_button_string_id,
+                            std::move(context_token),
                             std::move(on_local_save_fallback));
+}
+
+void EntityDataManagerAndroid::GetDetailsForUpsertPass(
+    int entity_type,
+    WalletPassAccessManager::GetDetailsForUpsertPassCallback callback) {
+  std::optional<EntityTypeName> type_name = ToSafeEntityTypeName(entity_type);
+  if (!type_name || !wallet_pass_access_manager_) {
+    std::move(callback).Run(base::unexpected(
+        wallet::WalletHttpClient::WalletRequestError::kGenericError));
+    return;
+  }
+  wallet_pass_access_manager_->GetDetailsForUpsertPass(EntityType(*type_name),
+                                                       std::move(callback));
 }
 
 void EntityDataManagerAndroid::AddOrUpdateEntityInstance(
@@ -271,6 +288,7 @@ void EntityDataManagerAndroid::AddOrUpdateEntityInstance(
     EntityInstance::RecordType targeted_record_type,
     int description_string_id,
     int accept_button_string_id,
+    std::optional<std::string> context_token,
     base::OnceClosure on_local_save_fallback) {
   const bool is_new_entity =
       !entity_data_manager().GetEntityInstance(entity_instance.guid());
@@ -313,10 +331,11 @@ void EntityDataManagerAndroid::AddOrUpdateEntityInstance(
         std::move(on_local_save_fallback).Run();
       }
       entity_data_manager().AddOrUpdateEntityInstance(
-          std::move(entity_instance));
+          std::move(entity_instance), std::move(context_token));
     }
   } else {
-    entity_data_manager().AddOrUpdateEntityInstance(std::move(entity_instance));
+    entity_data_manager().AddOrUpdateEntityInstance(std::move(entity_instance),
+                                                    std::move(context_token));
   }
 }
 
@@ -344,7 +363,8 @@ EntityDataManagerAndroid::GetEntitiesWithLabels(JNIEnv* env) {
                              g_browser_process->GetApplicationLocale());
     CHECK_EQ(entities_of_type.size(), labels.size());
 
-    for (const auto [entity, label] : base::zip(entities_of_type, labels)) {
+    for (const auto [entity, label] :
+         std::views::zip(entities_of_type, labels)) {
       const bool stored_in_wallet =
           entity->record_type() == EntityInstance::RecordType::kServerWallet;
       entities_with_labels.emplace_back(
@@ -409,6 +429,39 @@ bool EntityDataManagerAndroid::GetIsAutofillAiDisabledByEnterprisePolicy(
   return IsAutofillAiDisabledByEnterprisePolicy(prefs_);
 }
 
+bool EntityDataManagerAndroid::
+    GetIsAutofillAiEntityTypeDisabledByEnterprisePolicy(JNIEnv* env,
+                                                        int entity_type_name) {
+  if (IsAutofillAiDisabledByEnterprisePolicy(prefs_)) {
+    return true;
+  }
+  std::optional<EntityTypeName> type_name =
+      ToSafeEntityTypeName(entity_type_name);
+  if (!type_name) {
+    return false;
+  }
+  switch (*type_name) {
+    case EntityTypeName::kNationalIdCard:
+    case EntityTypeName::kPassport:
+    case EntityTypeName::kDriversLicense:
+      return AutofillPolicyService::IsAutofillTypeDisabledByEnterprisePolicy(
+          *prefs_, GURL(),
+          AutofillClient::AutofillPolicyDataCategory::kIdentityDocs);
+    case EntityTypeName::kVehicle:
+    case EntityTypeName::kFlightReservation:
+    case EntityTypeName::kRedressNumber:
+    case EntityTypeName::kKnownTravelerNumber:
+      return AutofillPolicyService::IsAutofillTypeDisabledByEnterprisePolicy(
+          *prefs_, GURL(), AutofillClient::AutofillPolicyDataCategory::kTravel);
+    case EntityTypeName::kOrder:
+    case EntityTypeName::kShipment:
+      return AutofillPolicyService::IsAutofillTypeDisabledByEnterprisePolicy(
+          *prefs_, GURL(),
+          AutofillClient::AutofillPolicyDataCategory::kShopping);
+  }
+  return false;
+}
+
 bool EntityDataManagerAndroid::GetIsAutofillAiAllowedByEnterprisePolicy(
     JNIEnv* env) {
   return IsAutofillAiAllowedByEnterprisePolicy(prefs_);
@@ -450,6 +503,19 @@ bool EntityDataManagerAndroid::IsWalletPublicPassStorageEnabled(JNIEnv* env) {
   return IsWalletPublicPassStorageEnabledHelper();
 }
 
+bool EntityDataManagerAndroid::IsEligibleForWalletNotice(
+    JNIEnv* env,
+    int entity_type,
+    int record_type) const {
+  std::optional<EntityTypeName> type_name = ToSafeEntityTypeName(entity_type);
+  if (!type_name) {
+    return false;
+  }
+  return autofill::IsEligibleForWalletNotice(
+      EntityType(*type_name),
+      static_cast<EntityInstance::RecordType>(record_type));
+}
+
 bool EntityDataManagerAndroid::RunMayPerformAutofillAiAction(
     AutofillAiAction action,
     std::optional<EntityType> entity_type) const {
@@ -464,8 +530,7 @@ bool EntityDataManagerAndroid::RunMayPerformAutofillAiAction(
       google_groups_manager_, prefs_, &entity_data_manager(), identity_manager_,
       sync_service_, IsWalletPublicPassStorageEnabledHelper(),
       is_off_the_record_, entity_data_manager_->GetVariationCountryCode(),
-      subscription_eligibility_service_, personal_context_eligibility_state,
-      action, entity_type);
+      personal_context_eligibility_state, action, entity_type);
 }
 
 // Returns true if the `entity_type` supports wallet storage.

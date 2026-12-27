@@ -11,7 +11,9 @@ import static org.chromium.components.browser_ui.widget.ListItemBuilder.buildSim
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Bundle;
 import android.text.TextUtils;
+import android.view.View;
 
 import androidx.annotation.DrawableRes;
 import androidx.annotation.StringRes;
@@ -26,6 +28,7 @@ import org.chromium.base.ObserverList;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
 import org.chromium.build.annotations.Initializer;
 import org.chromium.build.annotations.NullMarked;
@@ -41,6 +44,7 @@ import org.chromium.chrome.browser.bookmarks.ImprovedBookmarkRowProperties.Image
 import org.chromium.chrome.browser.bookmarks.bar.BookmarkBarUtils;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.partnerbookmarks.PartnerBookmarksReader;
 import org.chromium.chrome.browser.price_tracking.PriceDropNotificationManager;
 import org.chromium.chrome.browser.profiles.Profile;
@@ -59,6 +63,7 @@ import org.chromium.components.browser_ui.widget.dragreorder.DragStateDelegate;
 import org.chromium.components.browser_ui.widget.dragreorder.DragTouchHandler;
 import org.chromium.components.browser_ui.widget.dragreorder.DragTouchHandler.DragListener;
 import org.chromium.components.browser_ui.widget.dragreorder.DragTouchHandler.DraggabilityProvider;
+import org.chromium.components.browser_ui.widget.search.SearchBoxProperties;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectableListLayout;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate.SelectionObserver;
@@ -104,12 +109,10 @@ import java.util.Iterator;
 import java.util.Map;
 
 import org.chromium.build.BuildConfig;
-import org.chromium.chrome.browser.ChromeTabbedActivity;
-import org.chromium.chrome.browser.ChromeApplicationImpl;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.tab.Tab;
+import org.vivaldi.browser.bookmarks.VivaldiBookmarksHost;
 import org.vivaldi.browser.bookmarks.VivaldiBookmarksPageObserver;
-import org.vivaldi.browser.panels.PanelUtils;
 import org.vivaldi.browser.preferences.VivaldiPreferences;
 
 /** Responsible for BookmarkManager business logic. */
@@ -143,7 +146,7 @@ public class BookmarkManagerMediator // Vivaldi
         // DragStateDelegate implementation
         @Override
         public boolean getDragEnabled() {
-            if (ChromeApplicationImpl.isVivaldi()) {
+            if (BuildConfig.IS_VIVALDI) {
                 if (getSortOrder() != SortOrder.MANUAL) return false;
             } // End Vivaldi
 
@@ -154,11 +157,8 @@ public class BookmarkManagerMediator // Vivaldi
             // but drag-reorder must still be disabled during search because the
             // model list only contains filtered results, not the full folder
             // contents needed by setOrder() / reorderBookmarks().
-            boolean isTabletSearch =
-                    DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)
-                            && !TextUtils.isEmpty(getCurrentSearchText());
             return enabled
-                    && !isTabletSearch
+                    && !isTabletSearch()
                     && mBookmarkUiPrefs.getBookmarkRowSortOrder() == BookmarkRowSortOrder.MANUAL
                     && mCurrentPowerFilter.isEmpty();
         }
@@ -187,11 +187,7 @@ public class BookmarkManagerMediator // Vivaldi
                     clearHighlight();
 
                     BookmarkId id = node.getId();
-                    boolean isTabletSearch =
-                            DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)
-                                    && !TextUtils.isEmpty(getCurrentSearchText());
-
-                    if (getCurrentUiMode() == BookmarkUiMode.SEARCHING || isTabletSearch) {
+                    if (isSearching()) {
                         // We cannot rely on removing the specific list item that corresponds to the
                         // removed node because the node might be a parent with children also shown
                         // in the list.
@@ -287,6 +283,9 @@ public class BookmarkManagerMediator // Vivaldi
                     clearHighlight();
                     mDragReorderableRecyclerViewAdapter.enableDrag();
 
+                    setSearchTextAndUpdateButtonVisibility("");
+                    onBackPressStateChanged();
+
                     // Vivaldi
                     mCurrentFolder = folder;
                     if (getSearchBoxPropertyModel() != null) {
@@ -294,7 +293,7 @@ public class BookmarkManagerMediator // Vivaldi
                         updateSearchBoxHint(searchModel);
                     }
 
-                    if (ChromeApplicationImpl.isVivaldi()
+                    if (BuildConfig.IS_VIVALDI
                             && folder != null
                             && !folder.equals(mBookmarkModel.getRootFolderId())) {
                         if (folder.getType() == BookmarkType.READING_LIST) {
@@ -309,16 +308,14 @@ public class BookmarkManagerMediator // Vivaldi
                                             mCurrentFolder),
                                     getSortOrder(), getSortAscendingDescending()));
                         }
-                    } else {
+                    } else { // Vivaldi
                     BookmarkId currentId = assumeNonNull(getCurrentFolderId());
                     setBookmarks(
                             mBookmarkQueryHandler.buildBookmarkListForParent(
                                     currentId, mCurrentPowerFilter));
                     } // Vivaldi
-                    setSearchTextAndUpdateButtonVisibility("");
-                    clearSearchBoxFocus();
-                    if (!mIsExitingSearch) {
-                        maybeAutoFocusSearchBox();
+                    if (mIsExitingSearch || !maybeAutoFocusSearchBox()) {
+                        clearSearchBoxFocus();
                     }
                 }
             };
@@ -452,23 +449,26 @@ public class BookmarkManagerMediator // Vivaldi
                     TaskTraits.UI_DEFAULT, mCallbackController.makeCancelable(this::refresh));
     private final BookmarkManagerOpener mBookmarkManagerOpener;
     private final PriceDropNotificationManager mPriceDropNotificationManager;
-
     private final BatchUploadCardCoordinator mBatchUploadCardCoordinator;
-    // Whether this instance has been destroyed.
-    private boolean mIsDestroyed;
-    private boolean mIsExitingSearch;
+    private final Clipboard mClipboard;
     private @Nullable String mInitialUrl;
-    private boolean mFaviconsNeedRefresh;
     private @Nullable BasicNativePage mNativePage;
     // Keep track of the currently highlighted bookmark - used for "show in folder" action.
     private @Nullable BookmarkId mHighlightedBookmark;
+    private @Nullable PropertyModel mSearchBoxPropertyModel;
+    private RecyclerView.@Nullable OnChildAttachStateChangeListener mChildAttachListener;
+
+    // Whether this instance has been destroyed.
+    private boolean mIsDestroyed;
+    private boolean mIsExitingSearch;
+    private boolean mFaviconsNeedRefresh;
     // If selection is currently enabled in the bookmarks manager.
     private boolean mIsSelectionEnabled;
     // Track if we're the source of bookmark model reordering so the event can be ignored.
     private boolean mIsBookmarkModelReorderingInProgress;
     // Whether the shopping feature is available and there are price-tracked bookmarks.
     private boolean mShoppingFilterAvailable;
-    private final Clipboard mClipboard;
+    private boolean mSearchBoxInline;
 
     // Vivaldi
     private @Nullable BookmarkId mCurrentFolder;
@@ -575,12 +575,14 @@ public class BookmarkManagerMediator // Vivaldi
                         mBookmarkUiPrefs,
                         mShoppingService);
 
+        mSearchBoxInline = !BookmarkUtils.isDesktopBookmarksLayoutEnabled();
+
         initializeToLoadingState();
         if (!sPreventLoadingForTesting) {
             finishLoadingBookmarkModel();
         }
 
-        if (ChromeApplicationImpl.isVivaldi()) {
+        if (BuildConfig.IS_VIVALDI) {
             // Add bottom margin to the last item in the list
             mRecyclerView.addItemDecoration(new RecyclerView.ItemDecoration() {
                 @Override
@@ -613,7 +615,7 @@ public class BookmarkManagerMediator // Vivaldi
             setState(BookmarkUiState.createStateFromUrl(mInitialUrl, mBookmarkModel));
         }
 
-        if (ChromeApplicationImpl.isVivaldi()) {
+        if (BuildConfig.IS_VIVALDI) {
             mReadingListFolder = mBookmarkModel.getDefaultReadingListFolder();
         }
     }
@@ -629,6 +631,11 @@ public class BookmarkManagerMediator // Vivaldi
         mBookmarkQueryHandler.destroy();
         mCallbackController.destroy();
         mBatchUploadCardCoordinator.destroy();
+
+        if (mChildAttachListener != null) {
+            mRecyclerView.removeOnChildAttachStateChangeListener(mChildAttachListener);
+            mChildAttachListener = null;
+        }
 
         mBookmarkUiPrefs.removeObserver(mBookmarkUiPrefsObserver);
 
@@ -672,12 +679,9 @@ public class BookmarkManagerMediator // Vivaldi
         // TODO(crbug.com/444674420): Unify back press logic under SelectableListLayout.
         if (ChromeFeatureList.isEnabled(
                         ChromeFeatureList.ENABLE_ESCAPE_HANDLING_FOR_SECONDARY_ACTIVITIES)
-                && DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)) {
-            String searchText = getCurrentSearchText();
-            if (!TextUtils.isEmpty(searchText)) {
-                onClearSearchTextRunnable();
-                return true;
-            }
+                && isTabletSearch()) {
+            onClearSearchTextRunnable();
+            return true;
         }
 
         if (!mStateStack.isEmpty()) {
@@ -705,8 +709,7 @@ public class BookmarkManagerMediator // Vivaldi
 
         if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)) {
             // Escape ONLY clears the search filter. It does not navigate back.
-            String searchText = getCurrentSearchText();
-            if (!TextUtils.isEmpty(searchText)) {
+            if (isTabletSearch()) {
                 onClearSearchTextRunnable();
                 return true;
             }
@@ -768,6 +771,7 @@ public class BookmarkManagerMediator // Vivaldi
         assert currentId.getType() != BookmarkType.PARTNER : "Cannot reorder partner bookmarks!";
         assert getCurrentUiMode() == BookmarkUiMode.FOLDER
                 : "Can only reorder items from folder mode!";
+        assert !isSearching() : "Cannot reorder items while searching!";
 
         int startIndex = getBookmarkItemStartIndex();
         int endIndex = getBookmarkItemEndIndex();
@@ -787,7 +791,7 @@ public class BookmarkManagerMediator // Vivaldi
         }
 
         // Update ordered list to include hidden items if needed
-        if (ChromeApplicationImpl.isVivaldi()) {
+        if (BuildConfig.IS_VIVALDI) {
             List<BookmarkId> childIds =
                     mBookmarkModel.getChildIDsVivaldi(currentId,
                             true, true, true);
@@ -810,7 +814,7 @@ public class BookmarkManagerMediator // Vivaldi
 
 
     public boolean isReorderable(BookmarkListEntry entry) {
-        if (!mCurrentPowerFilter.isEmpty()) {
+        if (!mCurrentPowerFilter.isEmpty() || isSearching()) {
             return false;
         }
 
@@ -859,6 +863,14 @@ public class BookmarkManagerMediator // Vivaldi
     }
 
     @Override
+    public void replaceFolder(BookmarkId folder) {
+        if (!mStateStack.isEmpty()) {
+            mStateStack.removeLast();
+        }
+        setState(BookmarkUiState.createFolderState(folder, mBookmarkModel));
+    }
+
+    @Override
     public SelectionDelegate<BookmarkId> getSelectionDelegate() {
         return mSelectionDelegate;
     }
@@ -877,7 +889,7 @@ public class BookmarkManagerMediator // Vivaldi
                 break;
             case BookmarkUiMode.FOLDER:
                 observer.onFolderStateSet(getCurrentFolderId());
-                if (ChromeApplicationImpl.isVivaldi() && mBookmarksPageObserver != null)
+                if (BuildConfig.IS_VIVALDI && mBookmarksPageObserver != null)
                     mBookmarksPageObserver.onBookmarkFolderOpened();
                 break;
             case BookmarkUiMode.SEARCHING:
@@ -895,8 +907,8 @@ public class BookmarkManagerMediator // Vivaldi
     @Override
     public void openBookmark(BookmarkId bookmark) {
         // Vivaldi
-        if (BuildConfig.IS_VIVALDI && (mContext instanceof ChromeTabbedActivity tabbedActivity)) {
-            Tab currentTab = tabbedActivity.getActivityTab();
+        if (BuildConfig.IS_VIVALDI && VivaldiBookmarksHost.get().isTabbedActivity(mContext)) {
+            Tab currentTab = VivaldiBookmarksHost.get().getActivityTab(mContext);
             if (currentTab == null) return;
             if (!mBookmarkOpener.openBookmarkInCurrentTab(currentTab, bookmark)) return;
         } else
@@ -1020,7 +1032,13 @@ public class BookmarkManagerMediator // Vivaldi
 
         @BookmarkUiMode int currentUiMode = getCurrentUiMode();
         @Nullable BookmarkUiState currentState = getCurrentUiState();
-        if (Objects.equals(currentState, state)) return;
+        if (Objects.equals(currentState, state)) {
+            if ((mNativePage != null && !TextUtils.equals(mNativePage.getUrl(), state.mUrl))
+                    || isTabletSearch()) {
+                notifyUi(state, false);
+            }
+            return;
+        }
 
         // The loading state is not persisted in history stack and once we have a valid state it
         // shall be removed.
@@ -1046,7 +1064,7 @@ public class BookmarkManagerMediator // Vivaldi
         }
 
         // Search states should only be the top most state. Back button should not restore them.
-        if (!ChromeApplicationImpl.isVivaldi())
+        if (!BuildConfig.IS_VIVALDI)
         if (currentUiMode == BookmarkUiMode.SEARCHING && state.mUiMode == BookmarkUiMode.FOLDER) {
             mStateStack.removeLast();
         }
@@ -1067,9 +1085,9 @@ public class BookmarkManagerMediator // Vivaldi
         if (state.mUiMode == BookmarkUiMode.FOLDER) {
             // Loading and searching states may be pushed to the stack but should never be stored in
             // preferences.
-            if (!ChromeApplicationImpl.isVivaldi() ||
+            if (!BuildConfig.IS_VIVALDI ||
                     (mContext instanceof AppCompatActivity activity &&
-                    PanelUtils.isPanelOpen(activity)))
+                    VivaldiBookmarksHost.get().isPanelOpen(activity)))
             BookmarkUtils.setLastUsedUrl(state.mUrl);
             // If a loading state is replaced by another loading state, do not notify this change.
             if (mNativePage != null) {
@@ -1077,13 +1095,27 @@ public class BookmarkManagerMediator // Vivaldi
                         TextUtils.equals(mNativePage.getUrl(), getOriginalBookmarksUrl())
                                 || TextUtils.equals(
                                         mNativePage.getUrl(), getOriginalNativeBookmarksUrl());
-                mNativePage.onStateChange(state.mUrl, replaceLastUrl);
+                if (replaceLastUrl) {
+                    // When navigating to chrome://bookmarks, the initial entry commits
+                    // asynchronously in NavigationController. Post to UI_DEFAULT so the initial
+                    // navigation commits before replacing it on the backstack.
+                    PostTask.postTask(
+                            TaskTraits.UI_DEFAULT,
+                            mCallbackController.makeCancelable(
+                                    () -> {
+                                        if (mNativePage != null) {
+                                            mNativePage.onStateChange(state.mUrl, true);
+                                        }
+                                    }));
+                } else {
+                    mNativePage.onStateChange(state.mUrl, false);
+                }
             }
         } else if (state.mUiMode == BookmarkUiMode.SEARCHING) {
             String searchText = getCurrentSearchText();
             if (!preserveFolderBookmarksOnEmptySearch || !TextUtils.isEmpty(searchText)) {
                 String trimmedText = searchText == null ? "" : searchText.trim();
-                if (ChromeApplicationImpl.isVivaldi() && mCurrentFolder != null &&
+                if (BuildConfig.IS_VIVALDI && mCurrentFolder != null &&
                         mCurrentFolder.equals(mReadingListFolder)) {
                     setBookmarks(getItemsMatching(assumeNonNull(searchText)));
                 } else // End Vivaldi
@@ -1135,11 +1167,7 @@ public class BookmarkManagerMediator // Vivaldi
 
         // Condition 3: Are we on a tablet and actively searching?
         // TODO(crbug.com/444674420): Unify back press logic under SelectableListLayout.
-        boolean isSearchingOnTablet = false;
-        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)) {
-            String searchText = getCurrentSearchText();
-            isSearchingOnTablet = !TextUtils.isEmpty(searchText);
-        }
+        boolean isSearchingOnTablet = isTabletSearch();
 
         // The handler is enabled if ANY of these conditions are true.
         boolean isEnabled = selectionActive || canNavigateFolders || isSearchingOnTablet;
@@ -1167,7 +1195,9 @@ public class BookmarkManagerMediator // Vivaldi
         setSearchBoxFocusAndHideKeyboardIfNeeded(false);
     }
 
-    private @Nullable PropertyModel getSearchBoxPropertyModel() {
+    public @Nullable PropertyModel getSearchBoxPropertyModel() {
+        if (mSearchBoxPropertyModel != null) return mSearchBoxPropertyModel;
+
         int index = getCurrentSearchBoxIndex();
         return index < 0 ? null : mModelList.get(index).model;
     }
@@ -1175,7 +1205,7 @@ public class BookmarkManagerMediator // Vivaldi
     @SuppressWarnings("NotifyDataSetChanged")
     private void setBookmarks(List<BookmarkListEntry> bookmarkListEntryList) {
         clearHighlight();
-        if (!ChromeApplicationImpl.isVivaldi())
+        if (!BuildConfig.IS_VIVALDI)
         updateHeader();
 
         // This method is called due to unknown model changes, and we're basically rebuilding every
@@ -1185,13 +1215,17 @@ public class BookmarkManagerMediator // Vivaldi
         int index = 0;
 
         // Don't replace if it already exists. The text box is stateful.
-        if (getCurrentSearchBoxIndex() < 0) {
-            updateOrAdd(index, buildSearchBoxRow());
+        if (!isSearchBoxInline()) {
+            getOrCreateSearchBoxPropertyModel();
         } else {
-            // Update the filter visibility if the search box is already built.
-            updateSearchBoxShoppingFilterVisibility(assumeNonNull(getSearchBoxPropertyModel()));
+            if (getCurrentSearchBoxIndex() < 0) {
+                updateOrAdd(index, buildSearchBoxRow());
+            } else {
+                // Update the filter visibility if the search box is already built.
+                updateSearchBoxShoppingFilterVisibility(assumeNonNull(getSearchBoxPropertyModel()));
+            }
+            index++;
         }
-        index++;
 
         // Restore the header, if it exists, then update it.
         final @ViewType int targetPromoHeaderType = calculatePromoHeaderType();
@@ -1208,7 +1242,8 @@ public class BookmarkManagerMediator // Vivaldi
         }
 
         // Only show the empty state if there's only a searchbox.
-        boolean listIsEmpty = index == 1;
+        int emptyListThreshold = isSearchBoxInline() ? 1 : 0;
+        boolean listIsEmpty = index == emptyListThreshold;
         if (listIsEmpty) {
             updateOrAdd(index++, buildEmptyStateListItem());
         }
@@ -1272,10 +1307,9 @@ public class BookmarkManagerMediator // Vivaldi
 
     private void updateAllLocations() {
         Predicate<ListItem> locationPredicate =
-                (listItem) -> {
-                    return isBookmarkRowType(listItem.type)
-                            && isMovable(mBookmarkModel, listItem.model);
-                };
+                (ListItem listItem) ->
+                        isBookmarkRowType(listItem.type)
+                                && isMovable(mBookmarkModel, listItem.model);
         int startIndex = firstIndexWithPredicate(0, mModelList.size(), 1, locationPredicate);
         int lastIndex = firstIndexWithPredicate(mModelList.size() - 1, -1, -1, locationPredicate);
         if (startIndex < 0 || lastIndex < 0) {
@@ -1303,18 +1337,26 @@ public class BookmarkManagerMediator // Vivaldi
         if (mStateStack.isEmpty()) return;
 
         // On tablets, a refresh during a search should re-run the search.
-        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)) {
-            String searchText = getCurrentSearchText();
-            if (!TextUtils.isEmpty(searchText)) {
-                if (ChromeApplicationImpl.isVivaldi() && mCurrentFolder != null &&
-                        mCurrentFolder.equals(mReadingListFolder)) {
-                    setBookmarks(getItemsMatching(assumeNonNull(searchText)));
-                } else // End Vivaldi
-                setBookmarks(
-                        mBookmarkQueryHandler.buildBookmarkListForSearch(
-                                searchText, mCurrentPowerFilter));
-                return;
-            }
+        if (isTabletSearch()) {
+            if (BuildConfig.IS_VIVALDI && mCurrentFolder != null &&
+                    mCurrentFolder.equals(mReadingListFolder)) {
+                setBookmarks(getItemsMatching(assumeNonNull(getCurrentSearchText())));
+            } else // End Vivaldi
+            setBookmarks(
+                    mBookmarkQueryHandler.buildBookmarkListForSearch(
+                            assumeNonNull(getCurrentSearchText()), mCurrentPowerFilter));
+            return;
+        }
+
+        // Pop any invalid states from the top of the stack (e.g. if an account bookmark folder was
+        // removed upon sign out). If the stack is now empty, fall back to the default folder.
+        while (!mStateStack.isEmpty() && !mStateStack.peekLast().isValid(mBookmarkModel)) {
+            mStateStack.removeLast();
+        }
+        if (mStateStack.isEmpty()) {
+            BookmarkId defaultFolder = assumeNonNull(mBookmarkModel.getDefaultFolderViewLocation());
+            setState(BookmarkUiState.createFolderState(defaultFolder, mBookmarkModel));
+            return;
         }
 
         notifyUi(mStateStack.peekLast(), /* preserveFolderBookmarksOnEmptySearch= */ false);
@@ -1339,7 +1381,7 @@ public class BookmarkManagerMediator // Vivaldi
      * understands the order of the promo header and the search row.
      */
     private void updateHeader() {
-        if (ChromeApplicationImpl.isVivaldi()) return;
+        if (BuildConfig.IS_VIVALDI) return;
         final @ViewType int targetPromoHeaderType = calculatePromoHeaderType();
         int currentPromoIndex = getCurrentPromoHeaderIndex();
 
@@ -1433,12 +1475,7 @@ public class BookmarkManagerMediator // Vivaldi
 
     int getBookmarkItemStartIndex() {
         return firstIndexWithPredicate(
-                0,
-                mModelList.size(),
-                1,
-                (listItem) -> {
-                    return isBookmarkRowType(listItem.type);
-                });
+                0, mModelList.size(), 1, (ListItem listItem) -> isBookmarkRowType(listItem.type));
     }
 
     int getBookmarkItemEndIndex() {
@@ -1446,9 +1483,7 @@ public class BookmarkManagerMediator // Vivaldi
                 mModelList.size() - 1,
                 -1,
                 -1,
-                (listItem) -> {
-                    return isBookmarkRowType(listItem.type);
-                });
+                (ListItem listItem) -> isBookmarkRowType(listItem.type));
     }
 
     /**
@@ -1497,32 +1532,91 @@ public class BookmarkManagerMediator // Vivaldi
         return new ListItem(bookmarkListEntry.getViewType(), builder.build());
     }
 
+    public PropertyModel getOrCreateSearchBoxPropertyModel() {
+        if (mSearchBoxPropertyModel == null) {
+            mSearchBoxPropertyModel =
+                    new PropertyModel.Builder(BookmarkSearchBoxRowProperties.ALL_KEYS)
+                            .with(SearchBoxProperties.SEARCH_TEXT, "")
+                            .with(
+                                    SearchBoxProperties.TEXT_CHANGED_CALLBACK,
+                                    this::onSearchTextChangeCallback)
+                            .with(
+                                    SearchBoxProperties.CLEAR_SEARCH_TEXT_RUNNABLE,
+                                    this::onClearSearchTextRunnable)
+                            .with(
+                                    SearchBoxProperties.FOCUS_CHANGED_CALLBACK,
+                                    this::onSearchBoxFocusChange)
+                            .with(
+                                    SearchBoxProperties.SEARCH_LOUPE_VISIBILITY,
+                                    BookmarkUtils.isDesktopBookmarksLayoutEnabled()
+                                            ? View.VISIBLE
+                                            : View.GONE)
+                            .with(
+                                    SearchBoxProperties.HINT_TEXT,
+                                    mContext.getString(R.string.bookmark_toolbar_search))
+                            .with(
+                                    BookmarkSearchBoxRowProperties.SHOPPING_CHIP_START_ICON_RES,
+                                    R.drawable.notifications_active)
+                            .with(
+                                    BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TEXT_RES,
+                                    R.string.price_tracking_bookmarks_filter_title)
+                            .with(
+                                    BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK,
+                                    this::onShoppingFilterToggle)
+                            .build();
+            updateSearchBoxShoppingFilterVisibility(mSearchBoxPropertyModel);
+        } else {
+            updateSearchBoxShoppingFilterVisibility(mSearchBoxPropertyModel);
+        }
+        return mSearchBoxPropertyModel;
+    }
+
     private ListItem buildSearchBoxRow() {
-        PropertyModel propertyModel =
-                new PropertyModel.Builder(BookmarkSearchBoxRowProperties.ALL_KEYS)
-                        .with(
-                                BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK,
-                                this::onSearchTextChangeCallback)
-                        .with(
-                                BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_RUNNABLE,
-                                this::onClearSearchTextRunnable)
-                        .with(
-                                BookmarkSearchBoxRowProperties.FOCUS_CHANGE_CALLBACK,
-                                this::onSearchBoxFocusChange)
-                        .with(
-                                BookmarkSearchBoxRowProperties.SHOPPING_CHIP_START_ICON_RES,
-                                R.drawable.notifications_active)
-                        .with(
-                                BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TEXT_RES,
-                                R.string.price_tracking_bookmarks_filter_title)
-                        .with(
-                                BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK,
-                                this::onShoppingFilterToggle)
-                        .build();
-        updateSearchBoxShoppingFilterVisibility(propertyModel);
-        if (ChromeApplicationImpl.isVivaldi())
-            updateSearchBoxHint(propertyModel);
-        return new ListItem(ViewType.SEARCH_BOX, propertyModel);
+        if (BuildConfig.IS_VIVALDI)
+            updateSearchBoxHint(getOrCreateSearchBoxPropertyModel());
+
+        return new ListItem(ViewType.SEARCH_BOX, getOrCreateSearchBoxPropertyModel());
+    }
+
+    /**
+     * Sets whether the search box should be displayed inline in the bookmarks list. This is only
+     * applicable when desktop bookmarks layout is enabled.
+     *
+     * @param isInline Whether the search box is inline.
+     */
+    public void setSearchBoxInline(boolean isInline) {
+        if (!BookmarkUtils.isDesktopBookmarksLayoutEnabled()) {
+            return;
+        }
+        if (mSearchBoxInline == isInline) {
+            return;
+        }
+        mSearchBoxInline = isInline;
+
+        if (mStateStack.isEmpty() || !mBookmarkModel.isBookmarkModelLoaded()) {
+            return;
+        }
+
+        int searchBoxIndex = getCurrentSearchBoxIndex();
+        if (mSearchBoxInline) {
+            if (searchBoxIndex < 0) {
+                boolean isScrollPositionAtTop = !mRecyclerView.canScrollVertically(-1);
+                mModelList.add(0, buildSearchBoxRow());
+                updateSearchBoxShoppingFilterVisibility(assumeNonNull(getSearchBoxPropertyModel()));
+                if (isScrollPositionAtTop) {
+                    mRecyclerView.scrollToPosition(0);
+                }
+            }
+        } else {
+            if (searchBoxIndex >= 0) {
+                mModelList.removeAt(searchBoxIndex);
+            }
+        }
+    }
+
+    @VisibleForTesting
+    boolean isSearchBoxInline() {
+        return mSearchBoxInline;
     }
 
     private ListItem buildEmptyStateListItem() {
@@ -1532,7 +1626,7 @@ public class BookmarkManagerMediator // Vivaldi
         @StringRes int subtitleRes = R.string.bookmark_manager_back_to_page_by_adding_bookmark;
         @DrawableRes int imageRes = R.drawable.bookmark_empty_state_illustration;
 
-        if (ChromeApplicationImpl.isVivaldi()) {
+        if (BuildConfig.IS_VIVALDI) {
             imageRes = R.drawable.bookmarks_empty_state;
         } // End Vivaldi
 
@@ -1542,9 +1636,9 @@ public class BookmarkManagerMediator // Vivaldi
             titleRes = R.string.reading_list_manager_empty_state;
             subtitleRes = R.string.reading_list_manager_save_page_to_read_later;
             // Vivaldi
-            if (!ChromeApplicationImpl.isVivaldi()) // End Vivaldi
+            if (!BuildConfig.IS_VIVALDI) // End Vivaldi
             imageRes = R.drawable.reading_list_empty_state_illustration;
-        } else if (ChromeApplicationImpl.isVivaldi() && searchFromReadingList()) {
+        } else if (BuildConfig.IS_VIVALDI && searchFromReadingList()) {
             titleRes = R.string.reading_list_manager_empty_state;
             subtitleRes = R.string.reading_list_manager_save_page_to_read_later;
         }
@@ -1662,7 +1756,7 @@ public class BookmarkManagerMediator // Vivaldi
         listItems.add(buildSimpleMenuItem(R.string.bookmark_item_delete));
 
         boolean canReorder = isReorderable(entry);
-        if (getCurrentUiMode() == BookmarkUiMode.SEARCHING) {
+        if (isSearching()) {
             listItems.add(buildSimpleMenuItem(R.string.bookmark_show_in_folder));
         } else if (getCurrentUiMode() == BookmarkUiMode.FOLDER
                 && location != Location.SOLO
@@ -1720,15 +1814,26 @@ public class BookmarkManagerMediator // Vivaldi
         ListMenu.Delegate delegate =
                 (item, view) -> {
                     int textId = item.get(ListMenuItemProperties.TITLE_ID);
+                    Bundle extras = new Bundle();
+                    extras.putBoolean(BrowserIntentUtils.EXTRA_DISABLE_INITIALIZE_RENDERER, true);
+
                     if (textId == R.string.contextmenu_open_in_new_tab) {
                         mBookmarkOpener.openBookmarksInNewTabs(
-                                Collections.singletonList(bookmarkId), mProfile.isOffTheRecord());
+                                Collections.singletonList(bookmarkId),
+                                mProfile.isOffTheRecord(),
+                                /* tabLaunchType= */ null,
+                                extras);
                     } else if (textId == R.string.contextmenu_open_in_incognito_tab) {
                         mBookmarkOpener.openBookmarksInNewTabs(
-                                Collections.singletonList(bookmarkId), /* incognito= */ true);
+                                Collections.singletonList(bookmarkId),
+                                /* incognito= */ true,
+                                /* tabLaunchType= */ null,
+                                extras);
                     } else if (textId == R.string.contextmenu_open_in_new_window) {
                         mBookmarkOpener.openBookmarksInNewWindow(
-                                Collections.singletonList(bookmarkId), mProfile.isOffTheRecord());
+                                Collections.singletonList(bookmarkId),
+                                mProfile.isOffTheRecord(),
+                                extras);
                     } else if (textId == R.string.bookmark_item_select) {
                         mSelectionDelegate.toggleSelectionForItem(bookmarkId);
                         RecordUserAction.record("Android.BookmarkPage.SelectFromMenu");
@@ -1773,7 +1878,7 @@ public class BookmarkManagerMediator // Vivaldi
                         RecordUserAction.record("MobileBookmarkManagerMoveToFolder");
                     } else if (textId == R.string.bookmark_item_delete) {
                         if (mBookmarkModel != null) {
-                            mBookmarkModel.deleteBookmarks(bookmarkId);
+                            mBookmarkModel.deleteBookmarks(mBookmarkUndoController, bookmarkId);
                             RecordUserAction.record("Android.BookmarkPage.RemoveItem");
                             if (bookmarkId.getType() == BookmarkType.READING_LIST) {
                                 RecordUserAction.record(
@@ -1851,8 +1956,8 @@ public class BookmarkManagerMediator // Vivaldi
             openFolder(id);
         } else {
             openBookmark(id);
-            if (ChromeApplicationImpl.isVivaldi()) {
-                PanelUtils.closePanel(mContext);
+            if (BuildConfig.IS_VIVALDI) {
+                VivaldiBookmarksHost.get().closePanel(mContext);
             } // End Vivaldi
         }
     }
@@ -1877,11 +1982,14 @@ public class BookmarkManagerMediator // Vivaldi
     }
 
     private void setSearchTextAndUpdateButtonVisibility(String searchText) {
-        PropertyModel searchModel = assumeNonNull(getSearchBoxPropertyModel());
-        searchModel.set(BookmarkSearchBoxRowProperties.SEARCH_TEXT, searchText);
+        PropertyModel searchModel =
+                TextUtils.isEmpty(searchText)
+                        ? getSearchBoxPropertyModel()
+                        : getOrCreateSearchBoxPropertyModel();
+        if (searchModel == null) return;
+        searchModel.set(SearchBoxProperties.SEARCH_TEXT, searchText);
         boolean isVisible = !TextUtils.isEmpty(searchText);
-        searchModel.set(
-                BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_BUTTON_VISIBILITY, isVisible);
+        searchModel.set(SearchBoxProperties.CLEAR_BUTTON_VISIBILITY, isVisible);
     }
 
     private void onSearchBoxFocusChange(Boolean hasFocus) {
@@ -1891,7 +1999,7 @@ public class BookmarkManagerMediator // Vivaldi
 
     private void setSearchBoxFocusAndHideKeyboardIfNeeded(boolean hasFocus) {
         PropertyModel searchModel = assumeNonNull(getSearchBoxPropertyModel());
-        searchModel.set(BookmarkSearchBoxRowProperties.HAS_FOCUS, hasFocus);
+        searchModel.set(SearchBoxProperties.HAS_FOCUS, hasFocus);
         if (hasFocus) {
             // On phones, tapping the search box switches to a dedicated search UI. On tablets, the
             // search box is part of the folder view and doesn't switch modes.
@@ -1927,7 +2035,7 @@ public class BookmarkManagerMediator // Vivaldi
                 mSelectionDelegate.clearSelection();
                 refresh();
             } else {
-                if (ChromeApplicationImpl.isVivaldi() && mCurrentFolder != null &&
+                if (BuildConfig.IS_VIVALDI && mCurrentFolder != null &&
                         mCurrentFolder.equals(mReadingListFolder)) {
                     setBookmarks(getItemsMatching(assumeNonNull(searchText)));
                 } else // End Vivaldi
@@ -1945,16 +2053,18 @@ public class BookmarkManagerMediator // Vivaldi
     }
 
     /** The search box only focused on LFF device with a hardware keyboard attached. */
-    private void maybeAutoFocusSearchBox() {
+    private boolean maybeAutoFocusSearchBox() {
         if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)
                 && DeviceInput.supportsKeyboard(mContext)) {
             mRecyclerView.post(
                     () -> {
                         // The search box might not be in the model list yet, so guard this call.
-                        if (getCurrentSearchBoxIndex() < 0) return;
+                        if (getSearchBoxPropertyModel() == null) return;
                         setSearchBoxFocusAndHideKeyboardIfNeeded(true);
                     });
+            return true;
         }
+        return false;
     }
 
     private @Nullable String getCurrentSearchText() {
@@ -1963,42 +2073,119 @@ public class BookmarkManagerMediator // Vivaldi
         // the state stack.
         if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)) {
             PropertyModel searchModel = getSearchBoxPropertyModel();
-            return searchModel == null
-                    ? ""
-                    : searchModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT);
+            return searchModel == null ? "" : searchModel.get(SearchBoxProperties.SEARCH_TEXT);
         }
         BookmarkUiState state = mStateStack.peekLast();
         return state == null ? "" : state.mSearchText;
+    }
+
+    private boolean isTabletSearch() {
+        return DeviceFormFactor.isNonMultiDisplayContextOnTablet(mContext)
+                && !TextUtils.isEmpty(getCurrentSearchText());
+    }
+
+    private boolean isSearching() {
+        return getCurrentUiMode() == BookmarkUiMode.SEARCHING || isTabletSearch();
     }
 
     private @Nullable BookmarkUiState getCurrentUiState() {
         return mStateStack.peekLast();
     }
 
-    private @Nullable BookmarkId getCurrentFolderId() {
+    @Override
+    public @Nullable BookmarkId getCurrentFolderId() {
         BookmarkUiState state = mStateStack.peekLast();
         return state == null ? null : state.mFolder;
     }
 
     @VisibleForTesting
     void changeSelectionMode(boolean selectionEnabled) {
+        boolean wasSelectionEnabled = mIsSelectionEnabled;
         mIsSelectionEnabled = selectionEnabled;
+
+        if (!wasSelectionEnabled && selectionEnabled) {
+            int count = mSelectionDelegate.getSelectedItems().size();
+            String announcement =
+                    mContext.getString(
+                            R.string.accessibility_toolbar_screen_position,
+                            Integer.toString(count));
+            mSelectableListLayout.announceAccessibilityText(announcement);
+
+            List<BookmarkId> selectedList = mSelectionDelegate.getSelectedItemsAsList();
+            if (!selectedList.isEmpty()) {
+                BookmarkId primaryBookmarkId = selectedList.get(0);
+                mRecyclerView.post(
+                        mCallbackController.makeCancelable(
+                                () -> focusRowForBookmark(primaryBookmarkId)));
+            }
+        } else if (wasSelectionEnabled && !selectionEnabled) {
+            String announcement = mContext.getString(R.string.accessibility_toolbar_exit_select);
+            mSelectableListLayout.announceAccessibilityText(announcement);
+        }
 
         int startIndex = getBookmarkItemStartIndex();
         int endIndex = getBookmarkItemEndIndex();
         if (startIndex < 0 || endIndex < 0) return;
 
         for (int i = startIndex; i <= endIndex; i++) {
-            // Section headers may be embedded in the list for reading list.
+            // Section headers and other promo/divider rows may be embedded in the list.
             // TODO(crbug.com/40278854): Consider using RecyclerView decorations for section
             // headers.
-            if (mModelList.get(i).type == ViewType.SECTION_HEADER) continue;
+            if (!isBookmarkRowType(mModelList.get(i).type)) continue;
             PropertyModel model = mModelList.get(i).model;
 
             BookmarkId id = model.get(BookmarkManagerProperties.BOOKMARK_ID);
             model.set(
                     ImprovedBookmarkRowProperties.SELECTED, mSelectionDelegate.isItemSelected(id));
             model.set(ImprovedBookmarkRowProperties.SELECTION_ACTIVE, mIsSelectionEnabled);
+        }
+    }
+
+    @VisibleForTesting
+    void focusRowForBookmark(BookmarkId bookmarkId) {
+        if (!mIsSelectionEnabled || !mSelectionDelegate.isItemSelected(bookmarkId)) {
+            return;
+        }
+
+        int position = getPositionForBookmark(bookmarkId);
+        if (position < 0) return;
+
+        if (mChildAttachListener != null) {
+            mRecyclerView.removeOnChildAttachStateChangeListener(mChildAttachListener);
+            mChildAttachListener = null;
+        }
+
+        RecyclerView.ViewHolder holder = mRecyclerView.findViewHolderForAdapterPosition(position);
+        if (holder == null) {
+            mChildAttachListener =
+                    new RecyclerView.OnChildAttachStateChangeListener() {
+                        @Override
+                        public void onChildViewAttachedToWindow(View view) {
+                            int pos = mRecyclerView.getChildAdapterPosition(view);
+                            if (pos == position) {
+                                mRecyclerView.removeOnChildAttachStateChangeListener(this);
+                                mChildAttachListener = null;
+                                view.post(
+                                        mCallbackController.makeCancelable(
+                                                () -> {
+                                                    if (mIsSelectionEnabled
+                                                            && mSelectionDelegate.isItemSelected(
+                                                                    bookmarkId)) {
+                                                        view.requestFocus();
+                                                    }
+                                                }));
+                            }
+                        }
+
+                        @Override
+                        public void onChildViewDetachedFromWindow(View view) {}
+                    };
+            mRecyclerView.addOnChildAttachStateChangeListener(mChildAttachListener);
+            mRecyclerView.scrollToPosition(position);
+            return;
+        }
+        if (holder.itemView != null) {
+            holder.itemView.requestFocus();
         }
     }
 
@@ -2012,9 +2199,7 @@ public class BookmarkManagerMediator // Vivaldi
         }
 
         mShoppingService.getAllPriceTrackedBookmarks(
-                (bookmarks) -> {
-                    updateFilterAvailability(!bookmarks.isEmpty());
-                });
+                (List<BookmarkId> bookmarks) -> updateFilterAvailability(!bookmarks.isEmpty()));
     }
 
     private void updateFilterAvailability(boolean shoppingFilterAvailable) {

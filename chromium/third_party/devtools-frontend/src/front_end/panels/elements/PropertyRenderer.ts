@@ -17,12 +17,12 @@ import {unescapeCssString} from './StylesSidebarPane.js';
 
 const UIStrings = {
   /**
-   * @description Text that is announced by the screen reader when the user focuses on an input field for entering the name of a CSS property in the Styles panel
+   * @description Text that is announced by the screen reader when the user focuses on an input field for entering the name of a CSS property in the Styles tab of the Elements panel.
    * @example {margin} PH1
    */
   cssPropertyName: '`CSS` property name: {PH1}',
   /**
-   * @description Text that is announced by the screen reader when the user focuses on an input field for entering the value of a CSS property in the Styles panel
+   * @description Text that is announced by the screen reader when the user focuses on an input field for entering the value of a CSS property in the Styles tab of the Elements panel.
    * @example {10px} PH1
    */
   cssPropertyValue: '`CSS` property value: {PH1}',
@@ -39,22 +39,24 @@ function mergeWithSpacing(nodes: Node[], merge: Node[]): Node[] {
   return result;
 }
 
+export type RendererBase<MatchT extends SDK.CSSPropertyParser.Match> = abstract new () => MatchRenderer<MatchT>;
+
 export interface MatchRenderer<MatchT extends SDK.CSSPropertyParser.Match> {
   readonly matchType: Platform.Constructor.Constructor<MatchT>;
   render(match: MatchT, context: RenderingContext): Node[];
 }
 
 // A mixin to automatically expose the match type on specific renrerers
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+
 export function rendererBase<MatchT extends SDK.CSSPropertyParser.Match>(
-    matchT: Platform.Constructor.Constructor<MatchT>) {
-  abstract class RendererBase implements MatchRenderer<MatchT> {
+    matchT: Platform.Constructor.Constructor<MatchT>): RendererBase<MatchT> {
+  abstract class RendererBaseClass implements MatchRenderer<MatchT> {
     readonly matchType = matchT;
     render(_match: MatchT, _context: RenderingContext): Node[] {
       return [];
     }
   }
-  return RendererBase;
+  return RendererBaseClass;
 }
 
 /**
@@ -346,15 +348,16 @@ export class TracingContext {
   }
 }
 
+export const CSSControlMap: MapConstructor = Map;
+export type CSSControlMap = Map<string, HTMLElement[]>;
+
 export class RenderingContext {
-  constructor(
-      readonly ast: SDK.CSSPropertyParser.SyntaxTree, readonly property: SDK.CSSProperty.CSSProperty|null,
-      readonly renderers:
-          Map<Platform.Constructor.Constructor<SDK.CSSPropertyParser.Match>,
-              MatchRenderer<SDK.CSSPropertyParser.Match>>,
-      readonly matchedResult: SDK.CSSPropertyParser.BottomUpTreeMatching,
-      readonly cssControls?: SDK.CSSPropertyParser.CSSControlMap, readonly options: {readonly?: boolean} = {},
-      readonly tracing?: TracingContext, readonly signal?: AbortSignal) {
+  constructor(readonly ast: SDK.CSSPropertyParser.SyntaxTree, readonly property: SDK.CSSProperty.CSSProperty|null,
+              readonly renderers: Map<Platform.Constructor.Constructor<SDK.CSSPropertyParser.Match>,
+                                      MatchRenderer<SDK.CSSPropertyParser.Match>>,
+              readonly matchedResult: SDK.CSSPropertyParser.BottomUpTreeMatching,
+              readonly cssControls?: CSSControlMap|undefined, readonly options: {readonly?: boolean} = {},
+              readonly tracing?: TracingContext|undefined, readonly signal?: AbortSignal|undefined) {
   }
 
   addControl(cssType: string, control: HTMLElement): void {
@@ -405,11 +408,10 @@ export class Renderer extends SDK.CSSPropertyParser.TreeWalker {
   constructor(
       ast: SDK.CSSPropertyParser.SyntaxTree,
       property: SDK.CSSProperty.CSSProperty|null,
-      renderers:
-          Map<Platform.Constructor.Constructor<SDK.CSSPropertyParser.Match>,
-              MatchRenderer<SDK.CSSPropertyParser.Match>>,
+      renderers: Map<Platform.Constructor.Constructor<SDK.CSSPropertyParser.Match>,
+                     MatchRenderer<SDK.CSSPropertyParser.Match>>,
       matchedResult: SDK.CSSPropertyParser.BottomUpTreeMatching,
-      cssControls: SDK.CSSPropertyParser.CSSControlMap,
+      cssControls: CSSControlMap,
       options: {
         readonly?: boolean,
       },
@@ -422,12 +424,12 @@ export class Renderer extends SDK.CSSPropertyParser.TreeWalker {
         new RenderingContext(this.ast, property, renderers, this.#matchedResult, cssControls, options, tracing, signal);
   }
 
-  static render(nodeOrNodes: CodeMirror.SyntaxNode|CodeMirror.SyntaxNode[], context: RenderingContext):
-      {nodes: Node[], cssControls: SDK.CSSPropertyParser.CSSControlMap} {
+  static render(nodeOrNodes: CodeMirror.SyntaxNode|CodeMirror.SyntaxNode[],
+                context: RenderingContext): {nodes: Node[], cssControls: CSSControlMap} {
     if (!Array.isArray(nodeOrNodes)) {
       return this.render([nodeOrNodes], context);
     }
-    const cssControls = new SDK.CSSPropertyParser.CSSControlMap();
+    const cssControls = new CSSControlMap();
     const renderers = nodeOrNodes.map(
         node => this.walkExcludingSuccessors(
             context.ast.subtree(node), context.property, context.renderers, context.matchedResult, cssControls,
@@ -436,9 +438,8 @@ export class Renderer extends SDK.CSSPropertyParser.TreeWalker {
     return {nodes, cssControls};
   }
 
-  static renderInto(
-      nodeOrNodes: CodeMirror.SyntaxNode|CodeMirror.SyntaxNode[], context: RenderingContext,
-      parent: Node): {nodes: Node[], cssControls: SDK.CSSPropertyParser.CSSControlMap} {
+  static renderInto(nodeOrNodes: CodeMirror.SyntaxNode|CodeMirror.SyntaxNode[], context: RenderingContext,
+                    parent: Node): {nodes: Node[], cssControls: CSSControlMap} {
     const {nodes, cssControls} = this.render(nodeOrNodes, context);
     if (parent.lastChild && SDK.CSSPropertyParser.requiresSpace([parent.lastChild], nodes)) {
       parent.appendChild(document.createTextNode(' '));
@@ -455,8 +456,14 @@ export class Renderer extends SDK.CSSPropertyParser.TreeWalker {
     const renderer = match &&
         this.#context.renderers.get(match.constructor as Platform.Constructor.Constructor<SDK.CSSPropertyParser.Match>);
     if (renderer || match instanceof SDK.CSSPropertyParserMatchers.TextMatch) {
-      const output = renderer ? renderer.render(match, this.#context) :
-                                (match as SDK.CSSPropertyParserMatchers.TextMatch).render();
+      let output: Node[];
+      if (renderer) {
+        output = renderer.render(match, this.#context);
+      } else {
+        const span = document.createElement('span');
+        span.appendChild(document.createTextNode(match.text));
+        output = [span];
+      }
       this.#context.tracing?.highlighting.addMatch(match, output);
       this.renderedMatchForTest(output, match);
       this.#output = mergeWithSpacing(this.#output, output);
@@ -489,11 +496,10 @@ export class Renderer extends SDK.CSSPropertyParser.TreeWalker {
   //
   // More general, longer matches take precedence over shorter, more specific matches. Whitespaces are normalized, for
   // unmatched text and around rendered matching results.
-  static renderValueElement(
-      property: SDK.CSSProperty.CSSProperty|{name: string, value: string},
-      matchedResult: SDK.CSSPropertyParser.BottomUpTreeMatching|null,
-      renderers: Array<MatchRenderer<SDK.CSSPropertyParser.Match>>, tracing?: TracingContext,
-      signal?: AbortSignal): {valueElement: HTMLElement, cssControls: SDK.CSSPropertyParser.CSSControlMap} {
+  static renderValueElement(property: SDK.CSSProperty.CSSProperty|{name: string, value: string},
+                            matchedResult: SDK.CSSPropertyParser.BottomUpTreeMatching|null,
+                            renderers: Array<MatchRenderer<SDK.CSSPropertyParser.Match>>, tracing?: TracingContext,
+                            signal?: AbortSignal): {valueElement: HTMLElement, cssControls: CSSControlMap} {
     const valueElement = document.createElement('span');
     valueElement.setAttribute(
         'jslog', `${VisualLogging.value().track({
@@ -509,11 +515,10 @@ export class Renderer extends SDK.CSSPropertyParser.TreeWalker {
     return {valueElement, cssControls};
   }
 
-  static renderValueNodes(
-      property: SDK.CSSProperty.CSSProperty|{name: string, value: string},
-      matchedResult: SDK.CSSPropertyParser.BottomUpTreeMatching|null,
-      renderers: Array<MatchRenderer<SDK.CSSPropertyParser.Match>>, tracing?: TracingContext,
-      signal?: AbortSignal): {nodes: Node[], cssControls: SDK.CSSPropertyParser.CSSControlMap} {
+  static renderValueNodes(property: SDK.CSSProperty.CSSProperty|{name: string, value: string},
+                          matchedResult: SDK.CSSPropertyParser.BottomUpTreeMatching|null,
+                          renderers: Array<MatchRenderer<SDK.CSSPropertyParser.Match>>, tracing?: TracingContext,
+                          signal?: AbortSignal): {nodes: Node[], cssControls: CSSControlMap} {
     if (!matchedResult) {
       return {nodes: [document.createTextNode(property.value)], cssControls: new Map()};
     }
@@ -530,8 +535,10 @@ export class Renderer extends SDK.CSSPropertyParser.TreeWalker {
   }
 }
 
+const URLRendererBase: RendererBase<SDK.CSSPropertyParserMatchers.URLMatch> =
+    rendererBase(SDK.CSSPropertyParserMatchers.URLMatch);
 // clang-format off
-export class URLRenderer extends rendererBase(SDK.CSSPropertyParserMatchers.URLMatch) {
+export class URLRenderer extends URLRendererBase {
   // clang-format on
   constructor(private readonly rule: SDK.CSSRule.CSSRule|null, private readonly node: SDK.DOMModel.DOMNode|null) {
     super();
@@ -564,8 +571,10 @@ export class URLRenderer extends rendererBase(SDK.CSSPropertyParserMatchers.URLM
   }
 }
 
+const StringRendererBase: RendererBase<SDK.CSSPropertyParserMatchers.StringMatch> =
+    rendererBase(SDK.CSSPropertyParserMatchers.StringMatch);
 // clang-format off
-export class StringRenderer extends rendererBase(SDK.CSSPropertyParserMatchers.StringMatch) {
+export class StringRenderer extends StringRendererBase {
   // clang-format on
   override render(match: SDK.CSSPropertyParserMatchers.StringMatch): Node[] {
     const element = document.createElement('span');
@@ -575,8 +584,10 @@ export class StringRenderer extends rendererBase(SDK.CSSPropertyParserMatchers.S
   }
 }
 
+const BinOpRendererBase: RendererBase<SDK.CSSPropertyParserMatchers.BinOpMatch> =
+    rendererBase(SDK.CSSPropertyParserMatchers.BinOpMatch);
 // clang-format off
-export class BinOpRenderer extends rendererBase(SDK.CSSPropertyParserMatchers.BinOpMatch) {
+export class BinOpRenderer extends BinOpRendererBase {
   // clang-format on
   override render(match: SDK.CSSPropertyParserMatchers.BinOpMatch, context: RenderingContext): Node[] {
     const [lhs, binop, rhs] = SDK.CSSPropertyParser.ASTUtils.children(match.node).map(child => {

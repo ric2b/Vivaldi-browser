@@ -328,11 +328,11 @@ class PdfViewWebPlugin::PdfInkModuleClientImpl : public PdfInkModuleClient {
 
   void DrawText(int page_index,
                 InkTextId id,
-                base::span<const InkTextInfo> text_info,
+                base::span<const InkTextLine> text_lines,
                 float ascent,
                 double pdf_zoom,
                 const InkTextBoxAttributes& attributes) override {
-    plugin_->engine_->DrawText(page_index, id, text_info, ascent, pdf_zoom,
+    plugin_->engine_->DrawText(page_index, id, text_lines, ascent, pdf_zoom,
                                attributes);
   }
 
@@ -976,6 +976,11 @@ bool PdfViewWebPlugin::CanCopy() const {
   return engine_->HasPermission(DocumentPermission::kCopy);
 }
 
+std::optional<base::i18n::TextDirection>
+PdfViewWebPlugin::GetFocusedFormTextDirection() const {
+  return engine_->GetFocusedFormTextDirection();
+}
+
 bool PdfViewWebPlugin::ExecuteEditCommand(const blink::WebString& name,
                                           const blink::WebString& value) {
   if (name == "SelectAll") {
@@ -1005,6 +1010,20 @@ bool PdfViewWebPlugin::ExecuteEditCommand(const blink::WebString& name,
 
   if (name == "Redo") {
     return Redo();
+  }
+
+  if (name == "MakeTextWritingDirectionLeftToRight") {
+    return SetFocusedFormTextDirection(base::i18n::LEFT_TO_RIGHT);
+  }
+
+  if (name == "MakeTextWritingDirectionRightToLeft") {
+    return SetFocusedFormTextDirection(base::i18n::RIGHT_TO_LEFT);
+  }
+
+  if (name == "MakeTextWritingDirectionNatural") {
+    // Setting base::i18n::UNKNOWN_DIRECTION falls back to PDFium's
+    // auto-direction logic.
+    return SetFocusedFormTextDirection(base::i18n::UNKNOWN_DIRECTION);
   }
 
   return false;
@@ -1516,6 +1535,19 @@ void PdfViewWebPlugin::DocumentLoadComplete() {
   pdf_host_->UpdateContentRestrictions(GetContentRestrictions());
 }
 
+void PdfViewWebPlugin::OnFirstContentPainted() {
+  // Only a full-page PDF represents what the user navigated to; a PDF embedded
+  // in an HTML page is already covered by that page's own paint timing.
+  if (!full_frame_) {
+    return;
+  }
+
+  // The engine fires this at most once, so this is not re-entrant. Sampled
+  // here rather than in the engine so the timestamp is taken on the same clock
+  // the browser compares it against.
+  pdf_host_->OnPdfFirstContentPainted(base::TimeTicks::Now());
+}
+
 void PdfViewWebPlugin::DocumentLoadFailed() {
   DCHECK_EQ(DocumentLoadState::kLoading, document_load_state_);
   document_load_state_ = DocumentLoadState::kFailed;
@@ -1745,10 +1777,8 @@ void PdfViewWebPlugin::MoveRangeSelectionExtent(const gfx::PointF& extent) {
   engine_->MoveRangeSelectionExtent(FrameToPdfCoordinates(extent));
 }
 
-void PdfViewWebPlugin::SetSelectionBounds(const gfx::PointF& base,
-                                          const gfx::PointF& extent) {
-  engine_->SetSelectionBounds(FrameToPdfCoordinates(base),
-                              FrameToPdfCoordinates(extent));
+void PdfViewWebPlugin::SetSelectionBase(const gfx::PointF& base) {
+  engine_->SetSelectionBase(FrameToPdfCoordinates(base));
 }
 
 void PdfViewWebPlugin::GetPdfBytes(uint32_t size_limit,
@@ -1989,7 +2019,8 @@ void PdfViewWebPlugin::HandleGetSaveDataBlockMessage(
 void PdfViewWebPlugin::HandleGetSuggestedFileName(
     const base::DictValue& message) {
   client_->PostMessage(PrepareReplyMessage(message).Set(
-      "fileName", GetFileNameForSaveFromUrl(url_)));
+      "fileName", GetFileNameForSaveFromUrlAndSuggestion(
+                      url_, engine_->GetFileNameFromContentDisposition())));
 }
 
 void PdfViewWebPlugin::HandleGetThumbnailMessage(
@@ -2270,10 +2301,13 @@ void PdfViewWebPlugin::SaveToBuffer(pdf::mojom::SaveRequestType request_type,
   }
 #endif  // BUILDFLAG(ENABLE_PDF_INK2)
 
-  auto message = base::DictValue()
-                     .Set("type", "saveData")
-                     .Set("token", token)
-                     .Set("fileName", GetFileNameForSaveFromUrl(url_));
+  auto message =
+      base::DictValue()
+          .Set("type", "saveData")
+          .Set("token", token)
+          .Set("fileName",
+               GetFileNameForSaveFromUrlAndSuggestion(
+                   url_, engine_->GetFileNameFromContentDisposition()));
 
   // Expose `edit_mode_` state for integration testing.
   message.Set("editModeForTesting", edit_mode_);
@@ -2821,6 +2855,15 @@ bool PdfViewWebPlugin::Redo() {
   return true;
 }
 
+bool PdfViewWebPlugin::SetFocusedFormTextDirection(
+    base::i18n::TextDirection direction) {
+  if (!CanEditText()) {
+    return false;
+  }
+
+  return engine_->SetFocusedFormTextDirection(direction);
+}
+
 bool PdfViewWebPlugin::HandleWebInputEvent(const blink::WebInputEvent& event) {
   // Ignore user input in read-only mode.
   if (engine_->IsReadOnly()) {
@@ -2983,8 +3026,12 @@ void PdfViewWebPlugin::SendMetadata() {
 
   metadata.Set("linearized", document_metadata.linearized);
 
-  if (!document_metadata.title.empty()) {
-    metadata.Set("title", document_metadata.title);
+  std::string title = document_metadata.title;
+  if (title.empty()) {
+    title = engine_->GetFileNameFromContentDisposition();
+  }
+  if (!title.empty()) {
+    metadata.Set("title", std::move(title));
   }
 
   if (!document_metadata.author.empty()) {

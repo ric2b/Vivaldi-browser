@@ -481,6 +481,7 @@
   "chrome/installer/mac": {
     "label": "//chrome/installer/mac:mac",
     "type": "additional_compile_target",
+    "skip_usage_check": True,
   },
   "chrome/updater:all": {
     "label": "//chrome/updater:all",
@@ -1369,6 +1370,12 @@
     "module_scheme": "gtest",
     "skip_usage_check": True,
   },
+  "ios_web_content_unittests": {
+    "label": "//ios/web/content:ios_web_content_unittests",
+    "type": "generated_script",
+    "module_scheme": "gtest",
+    "skip_usage_check": True,
+  },
   "ios_web_inttests": {
     "label": "//ios/web:ios_web_inttests",
     "type": "generated_script",
@@ -1557,6 +1564,16 @@
     "module_scheme": "junit",
     "skip_usage_check": True,
   },
+  "mojo_legacy_unittests": {
+    "label": "//chromeos/ash/components/mojo_proxy/mojo_core:mojo_legacy_unittests",
+    "type": "console_test_launcher",
+    "module_scheme": "gtest",
+  },
+  "mojo_proxy_unittests": {
+    "label": "//chromeos/ash/components/mojo_proxy/service:mojo_proxy_unittests",
+    "type": "console_test_launcher",
+    "module_scheme": "gtest",
+  },
   "mojo_python_unittests": {
     "label": "//mojo/public/tools:mojo_python_unittests",
     "type": "script",
@@ -1624,7 +1641,6 @@
     "label": "//components/optimization_guide/internal/testing:ondevice_api_scrape_tests",
     "type": "generated_script",
     "module_scheme": "flat",
-    "skip_usage_check": True,
   },
   "ondevice_model_benchmark": {
     "label": "//components/optimization_guide/internal:ondevice_model_benchmark",
@@ -1651,11 +1667,6 @@
     "type": "console_test_launcher",
     "module_scheme": "gtest",
     "skip_usage_check": True,
-  },
-  "opt_target_coverage_test": {
-    "label": "//components/optimization_guide/internal/testing:opt_target_coverage_test",
-    "type": "generated_script",
-    "module_scheme": "flat",
   },
   "optimization_guide_gpu_unittests": {
     "label": "//components/optimization_guide/internal:optimization_guide_gpu_unittests",
@@ -1688,6 +1699,19 @@
     "module_scheme": "junit",
     "skip_usage_check": True,
   },
+  "partition_alloc_perftests": {
+    "label": "//base/allocator/partition_allocator/src/partition_alloc:partition_alloc_perftests",
+    "type": "script",
+    "script": "//testing/scripts/run_performance_tests.py",
+    "skip_usage_check": True,
+    "args": [
+      "partition_alloc_perftests",
+      "--non-telemetry=true",
+      "--test-launcher-print-test-stdio=always",
+      "--test-launcher-jobs=1",
+      "--test-launcher-retry-limit=0",
+    ],
+  },
   "password_manager_junit_tests": {
     "label": "//chrome/browser/password_manager/android:password_manager_junit_tests",
     "type": "generated_script",
@@ -1705,12 +1729,13 @@
     "module_scheme": "gtest",
   },
   "pdfium_test": {
-    "label": "//third_party/pdfium/testing:pdfium_test",
+    "label": "//third_party/pdfium/testing/pdfium_test",
     "type": "additional_compile_target",
   },
   "perfetto_diff_tests": {
     "label": "//base/tracing:perfetto_diff_tests",
     "type": "generated_script",
+    "module_scheme": "single",
     "skip_usage_check": True,
   },
   "perfetto_unittests": {
@@ -1741,13 +1766,8 @@
     "type": "generated_script",
     "module_scheme": "flat",
   },
-  "performance_test_suite_android_trichrome_chrome_google_64_32_bundle": {
-    "label": "//chrome/test:performance_test_suite_android_trichrome_chrome_google_64_32_bundle",
-    "type": "generated_script",
-    "module_scheme": "flat",
-  },
-  "performance_test_suite_android_trichrome_chrome_google_bundle": {
-    "label": "//chrome/test:performance_test_suite_android_trichrome_chrome_google_bundle",
+  "performance_test_suite_android_chrome_google_bundle": {
+    "label": "//chrome/test:performance_test_suite_android_chrome_google_bundle",
     "type": "generated_script",
     "module_scheme": "flat",
   },
@@ -1849,16 +1869,6 @@
     "type": "console_test_launcher",
     "module_scheme": "gtest",
     "skip_usage_check": True,
-  },
-  "rust_build_tests": {
-    "label": "//build/rust/tests",
-    "type": "additional_compile_target",
-    "skip_usage_check": True,
-  },
-  "rust_gtest_interop_unittests": {
-    "label": "//testing/rust_gtest_interop:rust_gtest_interop_unittests",
-    "type": "console_test_launcher",
-    "module_scheme": "gtest",
   },
   "sandbox_linux_unittests": {
     "label": "//sandbox/linux:sandbox_linux_unittests",
@@ -2052,12 +2062,6 @@
     "label": "//chrome/test:telemetry_unittests",
     "type": "generated_script",
     "module_scheme": "pyunit",
-  },
-  "test_cpp_including_rust_unittests": {
-    "label": "//build/rust/tests/test_cpp_including_rust:test_cpp_including_rust_unittests",
-    "type": "console_test_launcher",
-    "module_scheme": "gtest",
-    "skip_usage_check": True,
   },
   "test_env_py_unittests": {
     "label": "//testing:test_env_py_unittests",
@@ -2268,6 +2272,21 @@
       "views_perftests",
     ],
   },
+  "views_perftests_fuchsia": {
+    "label": "//ui/views:views_perftests_fuchsia",
+    "type": "script",
+    "module_scheme": "gtest",
+    "script": "//build/fuchsia/test/run_test.py",
+    "skip_usage_check": True,
+    "args": [
+      "perf_gtest",
+      "bin/run_views_perftests_fuchsia",
+      "--out-dir",
+      ".",
+      "--non-telemetry=true",
+      "--gtest-benchmark-name=views_perftests",
+    ],
+  },
   "views_unittests": {
     "label": "//ui/views:views_unittests",
     "type": "windowed_test_launcher",
@@ -2373,6 +2392,11 @@
     "label": "//chrome/android/webapk/shell_apk:webapk_shell_apk_junit_tests",
     "type": "generated_script",
     "module_scheme": "junit",
+    "skip_usage_check": True,
+  },
+  "webdriver_bidi_e2e_tests": {
+    "label": "//third_party/chromium-bidi:webdriver_bidi_e2e_tests",
+    "type": "generated_script",
     "skip_usage_check": True,
   },
   "webdriver_bidi_unittests": {

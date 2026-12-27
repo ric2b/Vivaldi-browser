@@ -28,7 +28,6 @@ import android.widget.TextView;
 
 import androidx.core.graphics.Insets;
 import androidx.test.core.app.ApplicationProvider;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -37,6 +36,7 @@ import org.junit.runner.RunWith;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
+import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 import org.chromium.url.JUnitTestGURLs;
@@ -92,7 +92,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIsShown() {
         mModel.set(DocumentPictureInPictureHeaderProperties.IS_SHOWN, true);
         assertEquals(View.VISIBLE, mHeaderView.getVisibility());
@@ -102,7 +101,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testBackgroundColor() {
         int color = Color.RED;
         mModel.set(DocumentPictureInPictureHeaderProperties.BACKGROUND_COLOR, color);
@@ -113,7 +111,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testTintColorList() {
         ColorStateList tint = ColorStateList.valueOf(Color.RED);
         mModel.set(DocumentPictureInPictureHeaderProperties.TINT_COLOR_LIST, tint);
@@ -123,7 +120,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHeaderHeight() {
         int height = 123;
         mModel.set(DocumentPictureInPictureHeaderProperties.HEADER_HEIGHT, height);
@@ -132,7 +128,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHeaderSpacing() {
         int left = 10;
         int top = 20;
@@ -148,7 +143,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testNonDraggableAreas() {
         List<Rect> rects = new ArrayList<>();
         rects.add(new Rect(0, 0, 10, 10));
@@ -158,16 +152,14 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testBackToTabClickListener() {
-        View.OnClickListener listener = v -> {};
+        View.OnClickListener listener = ViewUtils.emptyClickListener();
         mModel.set(
                 DocumentPictureInPictureHeaderProperties.ON_BACK_TO_TAB_CLICK_LISTENER, listener);
         verify(mBackToTabButton).setOnClickListener(listener);
     }
 
     @Test
-    @SmallTest
     public void testIsBackToTabShown() {
         mModel.set(DocumentPictureInPictureHeaderProperties.IS_BACK_TO_TAB_SHOWN, true);
         verify(mBackToTabButton).setVisibility(View.VISIBLE);
@@ -177,7 +169,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSecurityIcon() {
         int iconRes = 123;
         mModel.set(DocumentPictureInPictureHeaderProperties.SECURITY_ICON, iconRes);
@@ -185,16 +176,14 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSecurityIconClickListener() {
-        View.OnClickListener listener = v -> {};
+        View.OnClickListener listener = ViewUtils.emptyClickListener();
         mModel.set(
                 DocumentPictureInPictureHeaderProperties.ON_SECURITY_ICON_CLICK_LISTENER, listener);
         verify(mSecurityIcon).setOnClickListener(listener);
     }
 
     @Test
-    @SmallTest
     public void testUrlHost() {
         String host = JUnitTestGURLs.EXAMPLE_URL.getHost();
         mModel.set(DocumentPictureInPictureHeaderProperties.URL_STRING, host);
@@ -203,7 +192,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testBrandedColorScheme() {
         mModel.set(
                 DocumentPictureInPictureHeaderProperties.BRANDED_COLOR_SCHEME,
@@ -212,7 +200,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testUrlEllipsizeBehavior() {
         mModel.set(
                 DocumentPictureInPictureHeaderProperties.URL_ELLIPSIZE_BEHAVIOR,
@@ -226,7 +213,6 @@ public class DocumentPictureInPictureHeaderViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testComponentSize() {
         int size = 42;
         mModel.set(DocumentPictureInPictureHeaderProperties.COMPONENT_SIZE, size);

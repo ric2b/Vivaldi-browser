@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/barrier_closure.h"
 #include "base/check.h"
 #include "base/check_is_test.h"
 #include "base/check_op.h"
@@ -73,7 +74,6 @@
 #include "net/dns/system_dns_config_change_notifier.h"
 #include "net/dns/test_dns_config_service.h"
 #include "net/filter/filter_source_stream.h"
-#include "net/first_party_sets/global_first_party_sets.h"
 #include "net/http/http_auth_handler_factory.h"
 #include "net/log/file_net_log_observer.h"
 #include "net/log/net_log.h"
@@ -84,7 +84,6 @@
 #include "net/ssl/ssl_key_logger_impl.h"
 #include "net/url_request/url_request_context.h"
 #include "services/network/dns_config_change_manager.h"
-#include "services/network/first_party_sets/first_party_sets_manager.h"
 #include "services/network/http_auth_cache_proxy_copier.h"
 #include "services/network/net_log_exporter.h"
 #include "services/network/net_log_proxy_sink.h"
@@ -128,10 +127,6 @@
 #include "components/vrp_flags/vrp_flags.h"       // nogncheck
 #include "components/vrp_flags/vrp_flags_impl.h"  // nogncheck
 #endif                                            // BUILDFLAG(ENABLE_VRP_FLAGS)
-
-namespace net {
-class FirstPartySetEntry;
-}
 
 namespace network {
 
@@ -390,6 +385,7 @@ NetworkService::NetworkService(
     : net_log_(net::NetLog::Get()),
       registry_(std::move(registry)),
       time_to_first_context_timer_(base::ElapsedTimer()) {
+  TRACE_EVENT0("loading", "NetworkService::NetworkService");
   DCHECK(!g_network_service);
   g_network_service = this;
 
@@ -404,11 +400,8 @@ NetworkService::NetworkService(
   if (registry_) {
     mojo::SetDefaultProcessErrorHandler(base::BindRepeating(&HandleBadMessage));
 #if BUILDFLAG(IS_LINUX)
-    if (base::FeatureList::IsEnabled(
-            net::features::kAddressTrackerLinuxIsProxied)) {
-      net::NetworkChangeNotifier::SetFactory(
-          new network::NetworkChangeNotifierPassiveFactory());
-    }
+    net::NetworkChangeNotifier::SetFactory(
+        new network::NetworkChangeNotifierPassiveFactory());
 #endif
   }
 
@@ -459,8 +452,6 @@ void NetworkService::Initialize(mojom::NetworkServiceParamsPtr params,
     // The NetworkChangeNotifierPassive should only be included if it's
     // necessary to instantiate an AddressMapCacheLinux rather than an
     // AddressTrackerLinux.
-    DCHECK(base::FeatureList::IsEnabled(
-        net::features::kAddressTrackerLinuxIsProxied));
     // There should be a factory that creates NetworkChangeNotifierPassives.
     DCHECK(net::NetworkChangeNotifier::GetFactory());
     // Network service should be out of process or it's unsandboxed and can just
@@ -505,17 +496,12 @@ void NetworkService::Initialize(mojom::NetworkServiceParamsPtr params,
         std::move(params->default_observer));
   }
 
-  first_party_sets_manager_ =
-      std::make_unique<FirstPartySetsManager>(params->first_party_sets_enabled);
-
-
 #if BUILDFLAG(IS_CT_SUPPORTED)
   constexpr size_t kMaxSCTAuditingCacheEntries = 1024;
   sct_auditing_cache_ =
       std::make_unique<SCTAuditingCache>(kMaxSCTAuditingCacheEntries);
 #endif
 
-  metrics_updater_ = std::make_unique<RestrictedCookieManagerMetrics>();
 }
 
 NetworkService::~NetworkService() {
@@ -761,26 +747,16 @@ void NetworkService::CreateNetworkContext(
 }
 
 void NetworkService::ConfigureStubHostResolver(
-    bool insecure_dns_client_enabled,
+    net::InsecureDnsMode insecure_dns_mode,
     bool happy_eyeballs_v3_enabled,
     net::SecureDnsMode secure_dns_mode,
     const net::DnsOverHttpsConfig& dns_over_https_config,
     bool additional_dns_types_enabled,
-    const std::vector<net::IPEndPoint>& fallback_doh_nameservers,
-    bool insecure_dns_via_platform_apis_enabled) {
+    const std::vector<net::IPEndPoint>& fallback_doh_nameservers) {
   // Enable or disable the insecure part of DnsClient. "DnsClient" is the class
   // that implements the stub resolver.
-  net::InsecureDnsMode mode;
-  if (insecure_dns_client_enabled && insecure_dns_via_platform_apis_enabled) {
-    mode = net::InsecureDnsMode::kEnabledPlatform;
-  } else if (insecure_dns_client_enabled) {
-    mode = net::InsecureDnsMode::kEnabledBuiltIn;
-  } else {
-    mode = net::InsecureDnsMode::kDisabled;
-  }
-
   host_resolver_manager_->SetInsecureDnsClientEnabled(
-      mode, additional_dns_types_enabled);
+      insecure_dns_mode, additional_dns_types_enabled);
 
   // Configure DNS over HTTPS.
   DCHECK(dns_config_overrides_set_by_ == FunctionTag::None ||
@@ -1071,10 +1047,6 @@ void NetworkService::BindTestInterfaceForTesting(
   }
 }
 
-void NetworkService::SetFirstPartySets(net::GlobalFirstPartySets sets) {
-  first_party_sets_manager_->SetCompleteSets(std::move(sets));
-}
-
 void NetworkService::SetExplicitlyAllowedPorts(
     const std::vector<uint16_t>& ports) {
   net::SetExplicitlyAllowedPorts(ports);
@@ -1311,6 +1283,14 @@ NetworkService::GetDefaultURLLoaderNetworkServiceObserver() {
   return nullptr;
 }
 
+RestrictedCookieManager::UmaMetricsUpdater*
+NetworkService::GetMetricsUpdater() {
+  if (!metrics_updater_) {
+    metrics_updater_ = std::make_unique<RestrictedCookieManagerMetrics>();
+  }
+  return metrics_updater_.get();
+}
+
 void NetworkService::ResetMetricsUpdaterForTesting() {
   metrics_updater_.reset();
 }
@@ -1387,6 +1367,16 @@ NetworkService::MaybeCreateDurableMessageWriter(
   }
   return std::make_unique<MultipleDurableMessageWriterImpl>(
       std::move(messages));
+}
+
+void NetworkService::ProcessSharedCacheEligibleEntriesForTesting(
+    base::OnceClosure callback) {
+  auto barrier_closure =
+      base::BarrierClosure(network_contexts_.size(), std::move(callback));
+  for (NetworkContext* context : network_contexts_) {
+    context->ProcessSharedCacheEligibleEntriesForTesting(  // IN-TEST
+        barrier_closure);
+  }
 }
 
 }  // namespace network

@@ -47,7 +47,7 @@ inline void manage_multi_threading(Action action, int* v);
 
 // Public APIs.
 
-/** Must be called first when calling Eigen from multiple threads */
+/** \deprecated Does nothing. No initialization is required before calling Eigen from multiple threads. */
 EIGEN_DEPRECATED_WITH_REASON("Initialization is no longer needed.") inline void initParallel() {}
 
 /** \returns the max number of threads reserved for Eigen
@@ -62,6 +62,61 @@ inline int nbThreads() {
  * \sa nbThreads */
 inline void setNbThreads(int v) { internal::manage_multi_threading(SetAction, &v); }
 
+#ifdef EIGEN_VECTORIZE_SME
+namespace internal {
+// Apple silicon shares one SME unit per core cluster, so more threads than clusters only contend for the units; other
+// SME implementations may have one per core. The count comes from macOS's performance-cluster topology and is 0 (no
+// cap) everywhere else, where EIGEN_SME_UNITS or setNbSmeUnits() supply it.
+inline int detect_sme_units() {
+#if defined(EIGEN_SME_UNITS)
+  return EIGEN_SME_UNITS;
+#elif EIGEN_OS_MAC
+  // Performance clusters only (a cluster shares one L2): the work is split evenly over the threads,
+  // so a thread on the efficiency cluster's slower unit would set the finishing time.
+  int32_t cores = 0, per_l2 = 0;
+  size_t sz = sizeof(cores);
+  if (sysctlbyname("hw.perflevel0.physicalcpu", &cores, &sz, nullptr, 0) != 0 || cores <= 0) return 0;
+  sz = sizeof(per_l2);
+  if (sysctlbyname("hw.perflevel0.cpusperl2", &per_l2, &sz, nullptr, 0) != 0 || per_l2 <= 0) return 0;
+  return numext::maxi<int32_t>(1, cores / per_l2);
+#else
+  return 0;
+#endif
+}
+inline void manage_sme_units(Action action, int* v) {
+  static int m_units = detect_sme_units();
+  if (action == SetAction)
+    m_units = *v;
+  else
+    *v = m_units;
+}
+}  // namespace internal
+#endif
+
+/** \returns the number of ARM SME units a product on the SME GEMM kernel spreads over, or 0 when it is unknown or
+ * the SME backend is not in use (then \c nbThreads() applies). Detected once from the core topology.
+ * \sa setNbSmeUnits */
+inline int nbSmeUnits() {
+#ifdef EIGEN_VECTORIZE_SME
+  int ret;
+  internal::manage_sme_units(GetAction, &ret);
+  return ret;
+#else
+  return 0;
+#endif
+}
+/** Sets the number of SME units, which caps the threads a product on the SME GEMM kernel uses; 0 removes the cap.
+ * \c EIGEN_SME_UNITS sets it at compile time. Does nothing when the SME backend is not in use. Like setNbThreads(),
+ * it must not be called while a product runs on another thread.
+ * \sa nbSmeUnits */
+inline void setNbSmeUnits(int v) {
+#ifdef EIGEN_VECTORIZE_SME
+  internal::manage_sme_units(SetAction, &v);
+#else
+  EIGEN_UNUSED_VARIABLE(v);
+#endif
+}
+
 #ifdef EIGEN_GEMM_THREADPOOL
 // Sets the ThreadPool used by Eigen parallel Gemm.
 //
@@ -74,8 +129,10 @@ inline void setNbThreads(int v) { internal::manage_multi_threading(SetAction, &v
 inline ThreadPool* setGemmThreadPool(ThreadPool* new_pool) {
   static ThreadPool* pool = nullptr;
   if (new_pool != nullptr) {
-    // This will wait for work in all threads in *pool to finish,
-    // then destroy the old ThreadPool, and then replace it with new_pool.
+    // This only replaces the stored pointer: work already scheduled on the old
+    // ThreadPool is not waited for, and the old pool is not destroyed. Since
+    // this returns the new pool, the caller must keep its own pointer to the
+    // old one to dispose of it.
     pool = new_pool;
     // Reset the number of threads to the number of threads on the new pool.
     setNbThreads(pool->NumThreads());
@@ -90,6 +147,30 @@ inline ThreadPool* getGemmThreadPool() { return setGemmThreadPool(nullptr); }
 namespace internal {
 
 // Implementation.
+
+// Granularity of the column split. Aligning to Traits::nr instead would avoid a partial leading
+// rhs panel per thread, but nr is 8 on several backends and the coarser split balances worse: on a
+// 72-core Neoverse V2, nr-alignment cost 3.5-4.5% at high thread counts (8192x8192 float, 72
+// threads: 5132 vs 5315 GFLOP/s). gebp handles a partial panel, so prefer the finer balance.
+constexpr int kGemmColGrain = 4;
+
+/** \internal
+ * Splits [0, \a total) into \a parts contiguous ranges and returns the one belonging to \a part.
+ * Lengths are multiples of \a grain apart from the final partial one, and the remainder is spread
+ * over the leading parts rather than appended to the last: every thread waits on the slowest.
+ * The ranges tile [0, \a total) exactly, which the packed-lhs handoff in
+ * general_matrix_matrix_product relies on for its blockA offsets. */
+template <typename Index>
+EIGEN_ALWAYS_INLINE void balanced_gemm_range(Index total, Index parts, Index grain, Index part, Index& start,
+                                             Index& length) {
+  const Index chunks = numext::div_ceil(total, grain);
+  const Index base = chunks / parts;
+  const Index extra = chunks % parts;
+  const Index first_chunk = part * base + numext::mini(part, extra);
+  const Index chunk_count = base + (part < extra ? 1 : 0);
+  start = numext::mini(first_chunk * grain, total);
+  length = numext::mini(chunk_count * grain, total - start);
+}
 
 #if defined(EIGEN_USE_BLAS) || (!defined(EIGEN_HAS_OPENMP) && !defined(EIGEN_GEMM_THREADPOOL))
 
@@ -188,6 +269,14 @@ EIGEN_STRONG_INLINE void parallelize_gemm(const Functor& func, Index rows, Index
 
   // compute the number of threads we are going to use
   int threads = std::min<int>(nbThreads(), static_cast<int>(pb_max_threads));
+#ifdef EIGEN_VECTORIZE_SME
+  // The SME kernels share one unit per cluster; more threads than units only contend.
+  EIGEN_IF_CONSTEXPR ((sme_has_gebp_kernel<typename Functor::Traits::LhsScalar,
+                                           typename Functor::Traits::RhsScalar>::value)) {
+    const int units = nbSmeUnits();
+    if (units > 0) threads = std::min<int>(threads, units);
+  }
+#endif
 
   // if multi-threading is explicitly disabled, not useful, or if we already are
   // inside a parallel session, then abort multi-threading
@@ -220,15 +309,11 @@ EIGEN_STRONG_INLINE void parallelize_gemm(const Functor& func, Index rows, Index
     Index actual_threads = omp_get_num_threads();
     GemmParallelInfo<Index> info(static_cast<int>(i), static_cast<int>(actual_threads), task_info);
 
-    Index blockCols = (cols / actual_threads) & ~Index(0x3);
-    Index blockRows = (rows / actual_threads);
-    blockRows = (blockRows / Functor::Traits::mr) * Functor::Traits::mr;
+    Index r0, actualBlockRows;
+    balanced_gemm_range<Index>(rows, actual_threads, Index(Functor::Traits::mr), i, r0, actualBlockRows);
 
-    Index r0 = i * blockRows;
-    Index actualBlockRows = (i + 1 == actual_threads) ? rows - r0 : blockRows;
-
-    Index c0 = i * blockCols;
-    Index actualBlockCols = (i + 1 == actual_threads) ? cols - c0 : blockCols;
+    Index c0, actualBlockCols;
+    balanced_gemm_range<Index>(cols, actual_threads, Index(kGemmColGrain), i, c0, actualBlockCols);
 
     info.task_info[i].lhs_start = r0;
     info.task_info[i].lhs_length = actualBlockRows;
@@ -244,15 +329,11 @@ EIGEN_STRONG_INLINE void parallelize_gemm(const Functor& func, Index rows, Index
   auto task = [=, &func, &barrier, &task_info](int i) {
     Index actual_threads = threads;
     GemmParallelInfo<Index> info(i, static_cast<int>(actual_threads), task_info);
-    Index blockCols = (cols / actual_threads) & ~Index(0x3);
-    Index blockRows = (rows / actual_threads);
-    blockRows = (blockRows / Functor::Traits::mr) * Functor::Traits::mr;
+    Index r0, actualBlockRows;
+    balanced_gemm_range<Index>(rows, actual_threads, Index(Functor::Traits::mr), i, r0, actualBlockRows);
 
-    Index r0 = i * blockRows;
-    Index actualBlockRows = (i + 1 == actual_threads) ? rows - r0 : blockRows;
-
-    Index c0 = i * blockCols;
-    Index actualBlockCols = (i + 1 == actual_threads) ? cols - c0 : blockCols;
+    Index c0, actualBlockCols;
+    balanced_gemm_range<Index>(cols, actual_threads, Index(kGemmColGrain), i, c0, actualBlockCols);
 
     info.task_info[i].lhs_start = r0;
     info.task_info[i].lhs_length = actualBlockRows;

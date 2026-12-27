@@ -4,11 +4,9 @@
 
 #include "chrome/browser/actor/tools/tools_test_util.h"
 
-#include "base/base64.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/test/bind.h"
 #include "base/test/test_timeouts.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_metrics.h"
@@ -16,20 +14,14 @@
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/site_policy.h"
-#include "chrome/browser/actor/ui/event_dispatcher.h"
-#include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/optimization_guide/browser_test_util.h"
 #include "chrome/browser/password_manager/actor_login/chrome_actor_login_delegate_client.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/zoom/chrome_zoom_level_prefs.h"
-#include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_features.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/chrome_test_utils.h"
 #include "chrome/test/base/platform_browser_test.h"
-#include "components/actor/core/actor_features.h"
 #include "components/optimization_guide/core/filters/optimization_hints_component_update_listener.h"
+#include "components/password_manager/core/browser/actor_login/actor_login_quality_logger_interface.h"
 #include "components/password_manager/core/browser/actor_login/internal/actor_login_delegate_client.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
@@ -42,6 +34,9 @@
 #include "ui/gfx/geometry/rect_f.h"
 
 namespace actor {
+
+MockToolDelegate::MockToolDelegate() = default;
+MockToolDelegate::~MockToolDelegate() = default;
 
 actor_login::Credential MakeTestCredential(
     const std::u16string& username,
@@ -87,7 +82,7 @@ MockActorLoginService::~MockActorLoginService() = default;
 void MockActorLoginService::GetCredentials(
     actor_login::ActorLoginDelegateClient* client,
     bool has_sign_in_with_google_button,
-    base::WeakPtr<actor_login::ActorLoginQualityLoggerInterface> mqls_logger,
+    scoped_refptr<actor_login::ActorLoginQualityLoggerInterface> mqls_logger,
     actor_login::CredentialsOrErrorReply callback) {
   std::move(callback).Run(credentials_);
 }
@@ -96,7 +91,7 @@ void MockActorLoginService::AttemptLogin(
     actor_login::ActorLoginDelegateClient* client,
     const actor_login::Credential& credential,
     bool should_store_permission,
-    base::WeakPtr<actor_login::ActorLoginQualityLoggerInterface> mqls_logger,
+    scoped_refptr<actor_login::ActorLoginQualityLoggerInterface> mqls_logger,
     base::TimeTicks attempt_login_tool_start_time,
     actor_login::FrameFillingStartedCallback frame_filling_started_cb,
     actor_login::LoginStatusResultOrErrorReply callback,
@@ -207,7 +202,7 @@ ActorToolsTest::ActorToolsTest() {
   scoped_feature_list_.InitWithFeaturesAndParameters(
       /*enabled_features=*/
       {{features::kGlic, {}}},
-      /*disabled_features=*/{features::kGlicWarming, kGlicActionAllowlist});
+      /*disabled_features=*/{features::kGlicWarming});
 }
 
 ActorToolsTest::~ActorToolsTest() = default;
@@ -215,6 +210,9 @@ ActorToolsTest::~ActorToolsTest() = default;
 void ActorToolsTest::SetUpOnMainThread() {
   PlatformBrowserTest::SetUpOnMainThread();
   host_resolver()->AddRule("*", "127.0.0.1");
+  embedded_test_server()->ServeFilesFromSourceDirectory("components/test/data");
+  embedded_https_test_server().ServeFilesFromSourceDirectory(
+      "components/test/data");
 
   task_id_ =
       ActorKeyedService::Get(GetProfile())

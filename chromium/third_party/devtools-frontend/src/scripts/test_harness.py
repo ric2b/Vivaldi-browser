@@ -4,11 +4,13 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-import subprocess
-import re
+import argparse
 import contextlib
-import sys
 import json
+import os
+import re
+import subprocess
+import sys
 import unittest
 
 # The goal of this test is to verify e2e behavior of our test harness w.r.t how
@@ -16,11 +18,14 @@ import unittest
 
 
 class DevToolsTestHarness(unittest.TestCase):
+    target_name = 'Default'
+    build_dir = 'out/Default'
+    gen_dir = 'out/Default/gen'
+    debug_mode = False
 
     @contextlib.contextmanager
     def _expectations_file(self, content):
         import tempfile
-        import os
         with tempfile.NamedTemporaryFile(mode='w', delete=False) as f:
             f.write(content)
             expectations_file = f.name
@@ -78,9 +83,19 @@ class DevToolsTestHarness(unittest.TestCase):
 
         return results, process.returncode
 
+    def run_test_with_output(self, cmd_args):
+        cmd = ["vpython3", "third_party/node/node.py", "--output"] + cmd_args
+        process = subprocess.run(cmd,
+                                 stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE,
+                                 text=True)
+        if getattr(self, 'debug_mode', False):
+            sys.stdout.write(process.stdout)
+            sys.stdout.write(process.stderr)
+        return process.stdout, process.stderr, process.returncode
+
+
     def _resolve_test_file(self, test_file):
-        import os
-        import re
         if test_file.startswith("@"):
             rsp_path = test_file[1:]
             if os.path.isabs(rsp_path):
@@ -98,12 +113,12 @@ class DevToolsTestHarness(unittest.TestCase):
         if path_part.endswith(".ts"):
             path_part = path_part[:-3] + ".js"
 
-        if path_part.startswith("out/Default/"):
+        if path_part.startswith(f"{self.build_dir}/"):
             pass
         elif path_part.startswith("gen/"):
-            path_part = os.path.join("out/Default", path_part)
+            path_part = os.path.join(self.build_dir, path_part)
         else:
-            path_part = os.path.join("out/Default/gen", path_part)
+            path_part = os.path.join(self.gen_dir, path_part)
         return os.path.abspath(path_part) + suffix
 
     def run_unit_test(self, test_file):
@@ -115,14 +130,16 @@ class DevToolsTestHarness(unittest.TestCase):
         abs_test_files = [self._resolve_test_file(f) for f in test_files]
         cmd = [
             "node_modules/karma/bin/karma", "start",
-            "out/Default/gen/test/unit/karma.conf.js", "--"
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--"
         ] + abs_test_files
         return self.run_test_with_rdb(cmd)
 
     def run_e2e_test(self, test_file):
         abs_test_file = self._resolve_test_file(test_file)
-        return self.run_test_with_rdb(
-            ["out/Default/gen/test/harness/run-mocha.js", abs_test_file])
+        return self.run_test_with_rdb([
+            os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+            abs_test_file
+        ])
 
     def test_unit(self):
         results, exit_code = self.run_unit_test(
@@ -138,9 +155,39 @@ class DevToolsTestHarness(unittest.TestCase):
         self.assertEqual(results[0].get('status'), 'PASS')
         self.assertTrue(results[0].get('expected'))
 
+    def test_unit_artifacts(self):
+        results, exit_code = self.run_unit_test(
+            "test/harness/unit/multi_logs.test.ts")
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(
+            len(results), 2,
+            f"Expected exactly 2 test results, got {len(results)}")
+        results.sort(key=lambda r: r.get('testId'))
+
+        test_id_1 = results[0].get('testId')
+        safe_id_1 = re.sub(r'[^a-zA-Z0-9_.-]', '_', test_id_1)
+        log_path_1 = os.path.join(self.build_dir, 'artifacts', 'test-logs',
+                                  f"{safe_id_1}.log")
+        self.assertTrue(os.path.exists(log_path_1),
+                        f"Artifact file {log_path_1} does not exist")
+        with open(log_path_1, 'r') as f:
+            content_1 = f.read()
+        self.assertIn('HARNESS_UNIT_TEST_LOG_1', content_1)
+        self.assertNotIn('HARNESS_UNIT_TEST_LOG_2', content_1)
+
+        test_id_2 = results[1].get('testId')
+        safe_id_2 = re.sub(r'[^a-zA-Z0-9_.-]', '_', test_id_2)
+        log_path_2 = os.path.join(self.build_dir, 'artifacts', 'test-logs',
+                                  f"{safe_id_2}.log")
+        self.assertTrue(os.path.exists(log_path_2),
+                        f"Artifact file {log_path_2} does not exist")
+        with open(log_path_2, 'r') as f:
+            content_2 = f.read()
+        self.assertIn('HARNESS_UNIT_TEST_LOG_2', content_2)
+        self.assertNotIn('HARNESS_UNIT_TEST_LOG_1', content_2)
+
     def test_unit_response_file(self):
         import tempfile
-        import os
         abs_test_file_1 = self._resolve_test_file(
             "test/harness/unit/unit.test.ts")
         abs_test_file_2 = self._resolve_test_file(
@@ -274,6 +321,28 @@ class DevToolsTestHarness(unittest.TestCase):
             'test/harness/unit/before_each_hook_fail.test.ts:block:run')
         self.assertEqual(results[0].get('status'), 'FAIL')
 
+    def test_unit_bail(self):
+        abs_test_file = self._resolve_test_file(
+            "test/harness/unit/errors.test.ts")
+        results, exit_code = self.run_test_with_rdb([
+            "node_modules/karma/bin/karma", "start",
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+            abs_test_file, "--bail"
+        ])
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(
+            len(results), 3,
+            f"Expected exactly 3 test results with --bail, got {len(results)}")
+        self.assertEqual(results[0].get('testId'),
+                         'test/harness/unit/errors.test.ts:block_1:run_1')
+        self.assertEqual(results[0].get('status'), 'PASS')
+        self.assertEqual(results[1].get('testId'),
+                         'test/harness/unit/errors.test.ts:block_1:run_2')
+        self.assertEqual(results[1].get('status'), 'PASS')
+        self.assertEqual(results[2].get('testId'),
+                         'test/harness/unit/errors.test.ts:block_2:run_3')
+        self.assertEqual(results[2].get('status'), 'FAIL')
+
     def test_unit_ids(self):
         results, exit_code = self.run_unit_test(
             "test/harness/unit/hooks.test.ts:block_2:run_3")
@@ -293,8 +362,8 @@ class DevToolsTestHarness(unittest.TestCase):
                 "test/harness/unit/hooks.test.ts")
             results, exit_code = self.run_test_with_rdb([
                 "node_modules/karma/bin/karma", "start",
-                "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
-                f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+                abs_test_file, f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 1)
             self.assertEqual(len(results), 3)
@@ -309,8 +378,8 @@ class DevToolsTestHarness(unittest.TestCase):
                 "test/harness/unit/unit.test.ts")
             results, exit_code = self.run_test_with_rdb([
                 "node_modules/karma/bin/karma", "start",
-                "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
-                f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+                abs_test_file, f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 1)  # Unexpected pass means exit code 1
             self.assertEqual(len(results), 1)
@@ -326,8 +395,8 @@ class DevToolsTestHarness(unittest.TestCase):
                 "test/harness/unit/hooks.test.ts")
             results, exit_code = self.run_test_with_rdb([
                 "node_modules/karma/bin/karma", "start",
-                "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
-                f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+                abs_test_file, f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 1)  # run_2 fails and is unexpected
             self.assertEqual(len(results), 3)
@@ -350,7 +419,8 @@ class DevToolsTestHarness(unittest.TestCase):
                 "test/harness/unit/unit_2.test.ts")
             results, exit_code = self.run_test_with_rdb([
                 "node_modules/karma/bin/karma", "start",
-                "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
+                os.path.join(self.gen_dir,
+                             "test/unit/karma.conf.js"), "--", abs_test_file,
                 abs_test_file_2, f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 0)
@@ -369,7 +439,8 @@ class DevToolsTestHarness(unittest.TestCase):
                 "test/harness/unit/unit_2.test.ts")
             results, exit_code = self.run_test_with_rdb([
                 "node_modules/karma/bin/karma", "start",
-                "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
+                os.path.join(self.gen_dir,
+                             "test/unit/karma.conf.js"), "--", abs_test_file,
                 abs_test_file_2, f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 0)
@@ -409,11 +480,32 @@ class DevToolsTestHarness(unittest.TestCase):
                          'test/harness/e2e/errors.test.ts:block_2:run_4')
         self.assertEqual(results[3].get('status'), 'PASS')
 
+    def test_e2e_bail(self):
+        abs_test_file = self._resolve_test_file(
+            "test/harness/e2e/errors.test.ts")
+        results, exit_code = self.run_test_with_rdb([
+            os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+            abs_test_file, "--", "--bail"
+        ])
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(
+            len(results), 3,
+            f"Expected exactly 3 test results with --bail, got {len(results)}")
+        self.assertEqual(results[0].get('testId'),
+                         'test/harness/e2e/errors.test.ts:block_1:run_1')
+        self.assertEqual(results[0].get('status'), 'PASS')
+        self.assertEqual(results[1].get('testId'),
+                         'test/harness/e2e/errors.test.ts:block_1:run_2')
+        self.assertEqual(results[1].get('status'), 'PASS')
+        self.assertEqual(results[2].get('testId'),
+                         'test/harness/e2e/errors.test.ts:block_2:run_3')
+        self.assertEqual(results[2].get('status'), 'FAIL')
+
     def test_e2e_repeat(self):
         abs_test_file = self._resolve_test_file("test/harness/e2e/e2e.test.ts")
         results, exit_code = self.run_test_with_rdb([
-            "out/Default/gen/test/harness/run-mocha.js", abs_test_file, "--",
-            "--repeat=2"
+            os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+            abs_test_file, "--", "--repeat=2"
         ])
         self.assertEqual(exit_code, 0)
         self.assertEqual(
@@ -440,8 +532,8 @@ class DevToolsTestHarness(unittest.TestCase):
             abs_test_file = self._resolve_test_file(
                 "test/harness/e2e/errors.test.ts")
             results, exit_code = self.run_test_with_rdb([
-                "out/Default/gen/test/harness/run-mocha.js", abs_test_file,
-                "--", f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+                abs_test_file, "--", f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 0)
             self.assertEqual(len(results), 4)
@@ -455,8 +547,8 @@ class DevToolsTestHarness(unittest.TestCase):
             abs_test_file = self._resolve_test_file(
                 "test/harness/e2e/errors.test.ts")
             results, exit_code = self.run_test_with_rdb([
-                "out/Default/gen/test/harness/run-mocha.js", abs_test_file,
-                "--", f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+                abs_test_file, "--", f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 1)
             self.assertEqual(len(results), 4)
@@ -473,8 +565,8 @@ class DevToolsTestHarness(unittest.TestCase):
             abs_test_file = self._resolve_test_file(
                 "test/harness/e2e/errors.test.ts")
             results, exit_code = self.run_test_with_rdb([
-                "out/Default/gen/test/harness/run-mocha.js", abs_test_file,
-                "--", f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+                abs_test_file, "--", f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 1)
             self.assertEqual(len(results), 4)
@@ -496,8 +588,8 @@ class DevToolsTestHarness(unittest.TestCase):
             abs_test_file = self._resolve_test_file(
                 "test/harness/e2e/errors.test.ts")
             results, exit_code = self.run_test_with_rdb([
-                "out/Default/gen/test/harness/run-mocha.js", abs_test_file,
-                "--", f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+                abs_test_file, "--", f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 0)
             self.assertEqual(len(results), 4)
@@ -511,8 +603,8 @@ class DevToolsTestHarness(unittest.TestCase):
             abs_test_file = self._resolve_test_file(
                 "test/harness/e2e/errors.test.ts")
             results, exit_code = self.run_test_with_rdb([
-                "out/Default/gen/test/harness/run-mocha.js", abs_test_file,
-                "--", f"--expectations-file={expectations_file}"
+                os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+                abs_test_file, "--", f"--expectations-file={expectations_file}"
             ])
             self.assertEqual(exit_code, 1)
             self.assertEqual(len(results), 4)
@@ -535,8 +627,8 @@ class DevToolsTestHarness(unittest.TestCase):
             "test/harness/unit/screenshot_retry.test.ts")
         results, exit_code = self.run_test_with_rdb([
             "node_modules/karma/bin/karma", "start",
-            "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
-            "--retries=2"
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+            abs_test_file, "--retries=2"
         ])
         self.assertEqual(exit_code, 1)
         self.assertEqual(
@@ -556,13 +648,84 @@ class DevToolsTestHarness(unittest.TestCase):
         )
         self.assertEqual(results[1].get('status'), 'FAIL')
 
+    def test_unit_screenshot_diff(self):
+        import sys
+        if sys.platform != 'linux':
+            return
+        abs_test_file = self._resolve_test_file(
+            "test/harness/unit/screenshot_diff.test.ts")
+        results, exit_code = self.run_test_with_rdb([
+            "node_modules/karma/bin/karma", "start",
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+            abs_test_file
+        ])
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(
+            len(results), 1,
+            f"Expected exactly 1 test results, got {len(results)}")
+
+        self.assertEqual(
+            results[0].get('testId'),
+            'test/harness/unit/screenshot_diff.test.ts:screenshot_test_with_diff:should_fail_with_screenshot_diff'
+        )
+        self.assertEqual(results[0].get('status'), 'FAIL')
+
+        # Verify artifacts
+        list_artifacts_cmd = [
+            "rdb", "rpc", "luci.resultdb.v1.ResultDB", "ListArtifacts"
+        ]
+        query_process = subprocess.run(list_artifacts_cmd,
+                                       input=json.dumps(
+                                           {"parent": results[0].get('name')}),
+                                       capture_output=True,
+                                       text=True)
+        self.assertEqual(query_process.returncode, 0,
+                         f"rdb rpc failed: {query_process.stderr}")
+
+        # We need to extract JSON past the Terms of Service warning if present
+        stdout = query_process.stdout.strip()
+        if stdout.startswith('Use of LUCI'):
+            stdout = stdout.split('\n', 2)[-1]
+
+        artifacts_resp = json.loads(stdout)
+        artifacts = [
+            a['artifactId'] for a in artifacts_resp.get('artifacts', [])
+        ]
+        self.assertIn('actual_image', artifacts)
+        self.assertIn('expected_image', artifacts)
+        self.assertIn('image_diff', artifacts)
+
+    def test_unit_screenshot_diff_local(self):
+        import sys
+        if sys.platform != 'linux':
+            return
+        abs_test_file = self._resolve_test_file(
+            "test/harness/unit/screenshot_diff.test.ts")
+        cmd = [
+            "node_modules/karma/bin/karma", "start",
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+            abs_test_file
+        ]
+        process = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(process.returncode, 1)
+
+        errors_js_path = os.path.join(self.gen_dir,
+                                      "test/.generated/errors.js")
+        self.assertTrue(os.path.exists(errors_js_path),
+                        "errors.js should exist")
+        with open(errors_js_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("window.SCREENSHOT_ERRORS =", content)
+        self.assertNotIn('"filePath":""', content,
+                         "Screenshot error file paths should not be empty")
+
     def test_unit_repeat(self):
         abs_test_file = self._resolve_test_file(
             "test/harness/unit/unit.test.ts")
         results, exit_code = self.run_test_with_rdb([
             "node_modules/karma/bin/karma", "start",
-            "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
-            "--repeat=2"
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+            abs_test_file, "--repeat=2"
         ])
         self.assertEqual(exit_code, 0)
         self.assertEqual(
@@ -585,8 +748,8 @@ class DevToolsTestHarness(unittest.TestCase):
             "test/harness/unit/snapshot.test.ts")
         results, exit_code = self.run_test_with_rdb([
             "node_modules/karma/bin/karma", "start",
-            "out/Default/gen/test/unit/karma.conf.js", "--", abs_test_file,
-            "--repeat=2"
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+            abs_test_file, "--repeat=2"
         ])
         self.assertEqual(exit_code, 0)
         self.assertEqual(
@@ -604,8 +767,75 @@ class DevToolsTestHarness(unittest.TestCase):
         )
         self.assertEqual(results[1].get('status'), 'PASS')
 
+    def test_get_test_id(self):
+        cmd = [
+            "vpython3", "third_party/node/node.py", "--output",
+            "scripts/get_test_id.ts", "test/harness/unit/get_test_id.test.ts",
+            "8", "10"
+        ]
+        process = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(process.returncode, 0,
+                         f"get_test_id failed: {process.stderr}")
+        expected_id = "test/harness/unit/get_test_id.test.ts:gettestid_fixture:nested_suite:target_test_case"
+        self.assertEqual(process.stdout.strip(), expected_id)
+
+    def test_unit_failure_summary(self):
+        abs_test_file = self._resolve_test_file(
+            "test/harness/unit/errors.test.ts")
+        stdout, stderr, exit_code = self.run_test_with_output([
+            "node_modules/karma/bin/karma", "start",
+            os.path.join(self.gen_dir, "test/unit/karma.conf.js"), "--",
+            abs_test_file
+        ])
+        self.assertEqual(exit_code, 1)
+        self.assertIn("Failed tests (1):", stdout)
+        self.assertIn("test/harness/unit/errors.test.ts:block_2:run_3", stdout)
+        self.assertIn("To rerun:", stdout)
+        self.assertIn(
+            "npm run test -- test/harness/unit/errors.test.ts:block_2:run_3",
+            stdout)
+
+    def test_e2e_failure_summary(self):
+        abs_test_file = self._resolve_test_file(
+            "test/harness/e2e/errors.test.ts")
+        stdout, stderr, exit_code = self.run_test_with_output([
+            os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+            abs_test_file
+        ])
+        self.assertEqual(exit_code, 1)
+        self.assertIn("Failed tests (1):", stdout)
+        self.assertIn("test/harness/e2e/errors.test.ts:block_2:run_3", stdout)
+        self.assertIn("To rerun:", stdout)
+        self.assertIn(
+            "npm run test -- test/harness/e2e/errors.test.ts:block_2:run_3",
+            stdout)
+
+    def test_ai_evals_auth_helper(self):
+        abs_test_file = self._resolve_test_file(
+            "test/harness/e2e/auth-helper.test.ts")
+        stdout, stderr, exit_code = self.run_test_with_output([
+            os.path.join(self.gen_dir, "test/harness/run-mocha.js"),
+            abs_test_file
+        ])
+        self.assertEqual(exit_code, 0)
+        self.assertIn("passing", stdout)
+
+
 if __name__ == '__main__':
-    if '--debug' in sys.argv:
-        DevToolsTestHarness.debug_mode = True
-        sys.argv.remove('--debug')
-    unittest.main()
+    parser = argparse.ArgumentParser(description='DevTools Test Harness')
+    parser.add_argument('-t',
+                        '--target',
+                        default='Default',
+                        help='Target build directory (default: Default)')
+    parser.add_argument('--debug',
+                        action='store_true',
+                        help='Enable debug mode')
+    args, unittest_args = parser.parse_known_args()
+
+    DevToolsTestHarness.target_name = args.target
+    DevToolsTestHarness.build_dir = os.path.join('out', args.target)
+    DevToolsTestHarness.gen_dir = os.path.join(DevToolsTestHarness.build_dir,
+                                               'gen')
+    DevToolsTestHarness.debug_mode = args.debug
+
+    unittest.main(argv=[sys.argv[0]] + unittest_args)

@@ -30,7 +30,7 @@ namespace internal {
  *  \param precond   preconditioner used
  *  \param iters     on input: maximum number of iterations to perform
  *                   on output: number of iterations performed
- *  \param restart   number of iterations for a restart, capped by the problem size
+ *  \param restart_  number of iterations for a restart, clamped to [1, mat.rows()]
  *  \param tol_error on input: relative tolerance for the preconditioned residual, normalized by the preconditioned
  *                   right-hand side
  *                   on output: relative preconditioned residual achieved
@@ -63,10 +63,10 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
   using std::abs;
   using std::sqrt;
 
-  typedef typename Dest::RealScalar RealScalar;
-  typedef typename Dest::Scalar Scalar;
-  typedef Matrix<Scalar, Dynamic, 1> VectorType;
-  typedef Matrix<Scalar, Dynamic, Dynamic, ColMajor> FMatrixType;
+  using RealScalar = typename Dest::RealScalar;
+  using Scalar = typename Dest::Scalar;
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  using FMatrixType = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
 
   const RealScalar considerAsZero = (std::numeric_limits<RealScalar>::min)();
 
@@ -216,8 +216,8 @@ namespace internal {
 
 template <typename MatrixType_, typename Preconditioner_>
 struct traits<GMRES<MatrixType_, Preconditioner_> > {
-  typedef MatrixType_ MatrixType;
-  typedef Preconditioner_ Preconditioner;
+  using MatrixType = MatrixType_;
+  using Preconditioner = Preconditioner_;
 };
 
 }  // namespace internal
@@ -232,8 +232,8 @@ struct traits<GMRES<MatrixType_, Preconditioner_> > {
  * \tparam Preconditioner_ the type of the preconditioner. Default is DiagonalPreconditioner
  *
  * The maximal number of iterations and tolerance value can be controlled via the setMaxIterations()
- * and setTolerance() methods. The defaults are the size of the problem for the maximal number of iterations
- * and NumTraits<Scalar>::epsilon() for the tolerance.
+ * and setTolerance() methods. The defaults are twice the number of columns of the matrix for the maximal
+ * number of iterations and NumTraits<Scalar>::epsilon() for the tolerance.
  *
  * When a left preconditioner M is used, GMRES applies the stopping criterion to the preconditioned
  * system M^{-1} A x = M^{-1} b. The reported error is therefore
@@ -263,7 +263,7 @@ struct traits<GMRES<MatrixType_, Preconditioner_> > {
 template <typename MatrixType_, typename Preconditioner_>
 class GMRES : public IterativeSolverBase<GMRES<MatrixType_, Preconditioner_> > {
  protected:
-  typedef IterativeSolverBase<GMRES> Base;
+  using Base = IterativeSolverBase<GMRES>;
   using Base::m_error;
   using Base::m_info;
   using Base::m_isInitialized;
@@ -275,10 +275,10 @@ class GMRES : public IterativeSolverBase<GMRES<MatrixType_, Preconditioner_> > {
 
  public:
   using Base::_solve_impl;
-  typedef MatrixType_ MatrixType;
-  typedef typename MatrixType::Scalar Scalar;
-  typedef typename MatrixType::RealScalar RealScalar;
-  typedef Preconditioner_ Preconditioner;
+  using MatrixType = MatrixType_;
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  using Preconditioner = Preconditioner_;
 
  public:
   /** Default constructor. */

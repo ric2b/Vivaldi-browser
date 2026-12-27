@@ -13,6 +13,8 @@
 #import "base/test/task_environment.h"
 #import "base/test/test_future.h"
 #import "base/uuid.h"
+#import "ios/web/extension/extension_controller_impl.h"
+#import "ios/web/public/extension/extension_controller.h"
 #import "ios/web/public/js_messaging/content_world.h"
 #import "ios/web/public/js_messaging/java_script_feature.h"
 #import "ios/web/public/test/fakes/fake_browser_state.h"
@@ -33,7 +35,8 @@ namespace web {
 class WKWebViewConfigurationProviderTest : public PlatformTest {
  public:
   WKWebViewConfigurationProviderTest()
-      : web_client_(std::make_unique<FakeWebClient>()) {}
+      : web_client_(std::make_unique<FakeWebClient>()),
+        browser_state_(std::make_unique<FakeBrowserState>()) {}
 
  protected:
   // Helper to create a WKWebViewConfigurationProvider with a mock rule list
@@ -49,7 +52,7 @@ class WKWebViewConfigurationProviderTest : public PlatformTest {
 
   // Returns WKWebViewConfigurationProvider associated with `browser_state_`.
   WKWebViewConfigurationProvider& GetProvider() {
-    return GetProvider(&browser_state_);
+    return GetProvider(browser_state_.get());
   }
   // Returns WKWebViewConfigurationProvider for given `browser_state`.
   WKWebViewConfigurationProvider& GetProvider(
@@ -62,27 +65,69 @@ class WKWebViewConfigurationProviderTest : public PlatformTest {
   }
 
   web::ScopedTestingWebClient web_client_;
-  FakeBrowserState browser_state_;
   base::test::TaskEnvironment task_environment_;
+  std::unique_ptr<FakeBrowserState> browser_state_;
 };
 
 namespace {
 
 // Tests Non-OffTheRecord configuration.
 TEST_F(WKWebViewConfigurationProviderTest, NoneOffTheRecordConfiguration) {
-  browser_state_.SetOffTheRecord(false);
+  browser_state_->SetOffTheRecord(false);
   WKWebViewConfigurationProvider& provider = GetProvider();
   EXPECT_TRUE(provider.GetWebViewConfiguration().websiteDataStore.persistent);
 }
 
 // Tests OffTheRecord configuration.
 TEST_F(WKWebViewConfigurationProviderTest, OffTheRecordConfiguration) {
-  browser_state_.SetOffTheRecord(true);
-  WKWebViewConfigurationProvider& provider = GetProvider(&browser_state_);
+  browser_state_->SetOffTheRecord(true);
+  WKWebViewConfigurationProvider& provider = GetProvider(browser_state_.get());
   WKWebViewConfiguration* config = provider.GetWebViewConfiguration();
   ASSERT_TRUE(config);
   EXPECT_FALSE(config.websiteDataStore.persistent);
 }
+
+// Tests that SetUniversalOptOutEnabled updates defaultWebpagePreferences for
+// iOS 27+.
+#if defined(__IPHONE_27_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_27_0
+TEST_F(WKWebViewConfigurationProviderTest, UniversalOptOutConfiguration)
+API_AVAILABLE(ios(27)) {
+  if (@available(iOS 27, *)) {
+    WKWebViewConfigurationProvider& provider = GetProvider();
+    provider.SetUniversalOptOutEnabled(false);
+    EXPECT_FALSE(provider.GetWebViewConfiguration()
+                     .defaultWebpagePreferences.globalPrivacyControlEnabled);
+
+    provider.SetUniversalOptOutEnabled(true);
+    EXPECT_TRUE(provider.GetWebViewConfiguration()
+                    .defaultWebpagePreferences.globalPrivacyControlEnabled);
+  }
+}
+
+// Tests that ResetWithWebViewConfiguration updates defaultWebpagePreferences
+// based on GetUniversalOptOutState for iOS 27+.
+TEST_F(WKWebViewConfigurationProviderTest,
+       ResetWithWebViewConfigurationUniversalOptOut)
+API_AVAILABLE(ios(27)) {
+  if (@available(iOS 27, *)) {
+    GetWebClient()->SetUniversalOptOutState(UniversalOptOutState::kNotEligible);
+    WKWebViewConfigurationProvider& provider = GetProvider();
+    provider.ResetWithWebViewConfiguration(nil);
+    EXPECT_FALSE(provider.GetWebViewConfiguration()
+                     .defaultWebpagePreferences.globalPrivacyControlEnabled);
+
+    GetWebClient()->SetUniversalOptOutState(UniversalOptOutState::kEligible);
+    provider.ResetWithWebViewConfiguration(nil);
+    EXPECT_FALSE(provider.GetWebViewConfiguration()
+                     .defaultWebpagePreferences.globalPrivacyControlEnabled);
+
+    GetWebClient()->SetUniversalOptOutState(UniversalOptOutState::kEnabled);
+    provider.ResetWithWebViewConfiguration(nil);
+    EXPECT_TRUE(provider.GetWebViewConfiguration()
+                    .defaultWebpagePreferences.globalPrivacyControlEnabled);
+  }
+}
+#endif
 
 // Tests that internal configuration object can not be changed by clients.
 TEST_F(WKWebViewConfigurationProviderTest, ConfigurationProtection) {
@@ -145,7 +190,7 @@ class MockWKContentRuleListProvider : public WKContentRuleListProvider {
 TEST_F(WKWebViewConfigurationProviderTest, StaticContentRuleListsAreCreated) {
   auto rule_list_provider =
       std::make_unique<testing::StrictMock<MockWKContentRuleListProvider>>(
-          browser_state_.GetStatePath());
+          browser_state_->GetStatePath());
   EXPECT_CALL(
       *rule_list_provider,
       UpdateRuleList(kBlockLocalResourcesRuleListKey, testing::_, testing::_));
@@ -154,7 +199,7 @@ TEST_F(WKWebViewConfigurationProviderTest, StaticContentRuleListsAreCreated) {
       UpdateRuleList(kMixedContentUpgradeRuleListKey, testing::_, testing::_));
 
   auto provider = CreateProviderWithMockRuleListProvider(
-      &browser_state_, std::move(rule_list_provider));
+      browser_state_.get(), std::move(rule_list_provider));
 }
 
 // Tests that configuration's userContentController has additional scripts
@@ -331,7 +376,11 @@ TEST_F(WKWebViewConfigurationProviderTest, SameDataStoreForSameID) {
 // Tests `GetWebSiteDataStore()` for Non-OffTheRecord browser.
 TEST_F(WKWebViewConfigurationProviderTest,
        GetWebSiteDataStore_NoneOffTheRecord) {
-  browser_state_.SetOffTheRecord(false);
+  // Explicitly use default data store.
+  browser_state_ =
+      std::make_unique<FakeBrowserState>(/*use_unique_storage_uuid=*/false);
+
+  browser_state_->SetOffTheRecord(false);
   WKWebViewConfigurationProvider& provider = GetProvider();
   WKWebsiteDataStore* data_store = provider.GetWebsiteDataStore();
   EXPECT_TRUE(data_store.isPersistent);
@@ -341,7 +390,7 @@ TEST_F(WKWebViewConfigurationProviderTest,
 
 // Tests `GetWebSiteDataStore()` for OffTheRecord browser.
 TEST_F(WKWebViewConfigurationProviderTest, GetWebSiteDataStore_OffTheRecord) {
-  browser_state_.SetOffTheRecord(true);
+  browser_state_->SetOffTheRecord(true);
   WKWebViewConfigurationProvider& provider = GetProvider();
   WKWebsiteDataStore* data_store = provider.GetWebsiteDataStore();
   ASSERT_TRUE(data_store);
@@ -415,6 +464,10 @@ TEST_F(WKWebViewConfigurationProviderTest,
 // configuration used.
 TEST_F(WKWebViewConfigurationProviderTest,
        GetWebSiteDataStore_SameConfigurationDataStore) {
+  // Explicitly use default data store.
+  browser_state_ =
+      std::make_unique<FakeBrowserState>(/*use_unique_storage_uuid=*/false);
+
   WKWebViewConfigurationProvider& provider = GetProvider();
 
   WKWebsiteDataStore* data_store = provider.GetWebsiteDataStore();
@@ -429,6 +482,10 @@ TEST_F(WKWebViewConfigurationProviderTest,
 // Tests data store is reset correctly when configuration is reset.
 TEST_F(WKWebViewConfigurationProviderTest,
        GetWebSiteDataStore_ResetConfiguration) {
+  // Explicitly use default data store.
+  browser_state_ =
+      std::make_unique<FakeBrowserState>(/*use_unique_storage_uuid=*/false);
+
   WKWebViewConfigurationProvider& provider = GetProvider();
 
   WKWebsiteDataStore* data_store = provider.GetWebsiteDataStore();
@@ -470,8 +527,8 @@ TEST_F(WKWebViewConfigurationProviderTest,
 // OffTheRecord browser.
 TEST_F(WKWebViewConfigurationProviderTest,
        GetWebSiteDataStore_OffTheRecordResetConfiguration) {
-  browser_state_.SetOffTheRecord(true);
-  WKWebViewConfigurationProvider& provider = GetProvider(&browser_state_);
+  browser_state_->SetOffTheRecord(true);
+  WKWebViewConfigurationProvider& provider = GetProvider(browser_state_.get());
 
   WKWebsiteDataStore* data_store = provider.GetWebsiteDataStore();
   EXPECT_FALSE(data_store.isPersistent);
@@ -507,6 +564,35 @@ TEST_F(WKWebViewConfigurationProviderTest,
   EXPECT_NSNE(data_store, recorded_data_store);
   // Ensure data store is reset again for `//ios/web` managed browser.
   EXPECT_NSNE(config_data_store, recorded_data_store);
+}
+
+// Tests that webExtensionController is set when WebClient provides an
+// ExtensionController, and nil when it does not.
+TEST_F(WKWebViewConfigurationProviderTest, WebExtensionControllerConfigured)
+API_AVAILABLE(ios(18.4)) {
+  WKWebViewConfigurationProvider& provider = GetProvider();
+
+  // ExtensionController is not provided: webExtensionController is not
+  // configured.
+  GetWebClient()->SetExtensionController(nullptr);
+  provider.ResetWithWebViewConfiguration(nil);
+  EXPECT_NSEQ(nil, provider.GetWebViewConfiguration().webExtensionController);
+
+  std::unique_ptr<ExtensionController> controller =
+      ExtensionController::Create();
+  ASSERT_TRUE(controller);
+  auto* impl = static_cast<ExtensionControllerImpl*>(controller.get());
+  GetWebClient()->SetExtensionController(controller.get());
+
+  // ExtensionController is provided: webExtensionController is configured.
+  provider.ResetWithWebViewConfiguration(nil);
+  EXPECT_NSEQ(impl->GetWKWebExtensionController(),
+              provider.GetWebViewConfiguration().webExtensionController);
+
+  // ExtensionController is reset: webExtensionController is cleared.
+  GetWebClient()->SetExtensionController(nullptr);
+  provider.ResetWithWebViewConfiguration(nil);
+  EXPECT_NSEQ(nil, provider.GetWebViewConfiguration().webExtensionController);
 }
 
 }  // namespace

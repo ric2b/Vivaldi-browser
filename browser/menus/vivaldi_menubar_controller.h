@@ -13,7 +13,7 @@
 #include "ui/views/widget/widget_observer.h"
 #include "ui/vivaldi_context_menu.h"
 
-class Browser;
+class BrowserWindowInterface;
 class BookmarkMenuDelegate;
 class Profile;
 class VivaldiBrowserWindow;
@@ -125,7 +125,7 @@ class MenubarController : public views::MenuDelegate,
   bool IsItemPersistent(int id) const;
   bool GetUrl(int id, std::string* url) const;
 
-  Browser* browser() const { return browser_.get(); }
+  BrowserWindowInterface* browser() const { return browser_.get(); }
 
  private:
   typedef std::map<int, views::MenuItemView*> IdToMenuMap;
@@ -159,7 +159,7 @@ class MenubarController : public views::MenuDelegate,
   std::unique_ptr<views::MenuRunner> menu_runner_;
   raw_ptr<VivaldiBrowserWindow> browser_window_;
   const raw_ptr<content::WebContents> web_contents_;
-  const raw_ptr<Browser> browser_;
+  const raw_ptr<BrowserWindowInterface> browser_;
   std::optional<Params> params_;
   MenubarMenuParams state_;
   raw_ptr<favicon::FaviconService> favicon_service_ = nullptr;

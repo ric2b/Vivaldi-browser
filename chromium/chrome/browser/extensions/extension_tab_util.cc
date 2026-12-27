@@ -20,6 +20,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
+#include "build/build_config.h"
 #include "chrome/browser/extensions/browser_extension_window_controller.h"
 #include "chrome/browser/extensions/browser_window_util.h"
 #include "chrome/browser/extensions/chrome_extension_function_details.h"
@@ -38,6 +39,7 @@
 #include "components/data_sharing/public/features.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/tab_groups/tab_group_id.h"  // nogncheck
@@ -63,6 +65,7 @@
 #include "extensions/common/permissions/permissions_data.h"
 #include "third_party/blink/public/common/chrome_debug_urls.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
@@ -71,7 +74,7 @@
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #else
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
-#include "chrome/browser/ui/browser.h"                             // nogncheck
+// nogncheck
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"  // nogncheck
 #include "chrome/browser/ui/recently_audible_helper.h"             // nogncheck
 #include "chrome/browser/ui/tabs/tab_enums.h"                      // nogncheck
@@ -84,10 +87,19 @@
 #include "extensions/common/manifest_handlers/incognito_info.h"
 #endif
 
+#if BUILDFLAG(IS_CHROMEOS)
+#include "ash/webui/os_feedback_ui/url_constants.h"
+#endif
+
 #include "app/vivaldi_apptools.h"
 #include "app/vivaldi_constants.h"
 #include "components/ext_data/tab_ext_data.h"
 #include "content/browser/site_instance_impl.h"
+
+// NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "extensions/ext_data/stack_group_mapping.h"
+#endif
 
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
@@ -103,6 +115,8 @@ namespace {
 bool g_disable_tab_list_editing_for_testing = false;
 
 constexpr char kGroupNotFoundError[] = "No group with id: *.";
+constexpr char kSplitNotFoundError[] = "No split view with id: *.";
+constexpr char kInvalidSplitIdError[] = "Invalid split view id: *.";
 constexpr char kInvalidUrlError[] = "Invalid url: \"*\".";
 
 // This enum is used for counting schemes used via a navigation triggered by
@@ -162,19 +176,24 @@ ExtensionTabUtil::ScrubTabBehaviorType GetScrubTabBehaviorImpl(
   bool has_permission = false;
 
   if (extension) {
-    bool api_permission = false;
-    if (tab_id == api::tabs::TAB_ID_NONE) {
-      api_permission = extension->permissions_data()->HasAPIPermission(
-          APIPermissionID::kTab);
-    } else {
-      api_permission = extension->permissions_data()->HasAPIPermissionForTab(
-          tab_id, APIPermissionID::kTab);
+    const PermissionsData* permissions = extension->permissions_data();
+    if (extension->origin().IsSameOriginWith(url)) {
+      // Extensions always have permission to access their own origin URLs.
+      has_permission = true;
+    } else if (permissions->HasAPIPermission(APIPermissionID::kTab)) {
+      // Global "tabs" permission allows access to any URL.
+      has_permission = true;
+    } else if (tab_id != api::tabs::TAB_ID_NONE &&
+               permissions->HasAPIPermissionForTab(tab_id,
+                                                   APIPermissionID::kTab) &&
+               permissions->HasTabPermissionsForSecurityOrigin(tab_id, url)) {
+      // Tab-specific permission (e.g. activeTab) allowed, and the origin
+      // matches.
+      has_permission = true;
+    } else if (permissions->HasHostPermission(url)) {
+      // Explicit host permission allows access.
+      has_permission = true;
     }
-
-    bool host_permission = extension->permissions_data()
-                               ->active_permissions()
-                               .HasExplicitAccessToOrigin(url);
-    has_permission = api_permission || host_permission;
   }
 
   if (!has_permission) {
@@ -451,8 +470,12 @@ api::tabs::Tab ExtensionTabUtil::CreateTabObject(
         tab_list->GetOpenerForTab(tab_interface->GetHandle());
     if (opener) {
       content::WebContents* opener_contents = opener->GetContents();
+      // Vivaldi: on Android a tab can outlive its WebContents, and a restored
+      // tab may not have one yet, so the CHECK below would fire.
+      if (opener_contents) { // Vivaldi
       CHECK(opener_contents);
       tab_object.opener_tab_id = GetTabIdForExtensions(*opener_contents);
+      } // Vivaldi
     }
   }
 
@@ -518,9 +541,6 @@ void ExtensionTabUtil::ScrubTabForExtension(
       tab->title.reset();
       tab->fav_icon_url.reset();
       break;
-    case kScrubTabUrlToOrigin:
-      tab->url = GURL(*tab->url).DeprecatedGetOriginAsURL().spec();
-      break;
     case kDontScrubTab:
       break;
   }
@@ -530,10 +550,6 @@ void ExtensionTabUtil::ScrubTabForExtension(
     switch (scrub_tab_behavior.pending_info) {
       case kScrubTabFully:
         tab->pending_url.reset();
-        break;
-      case kScrubTabUrlToOrigin:
-        tab->pending_url =
-            GURL(*tab->pending_url).DeprecatedGetOriginAsURL().spec();
         break;
       case kDontScrubTab:
         break;
@@ -827,6 +843,73 @@ bool ExtensionTabUtil::GetGroupById(
 }
 
 // static
+bool ExtensionTabUtil::GetSplitById(int split_id,
+                                    content::BrowserContext* browser_context,
+                                    bool include_incognito,
+                                    WindowController** out_window,
+                                    split_tabs::SplitTabId* out_id,
+                                    std::string* error) {
+  // Zero output parameters for the error cases.
+  if (out_window) {
+    *out_window = nullptr;
+  }
+  if (out_id) {
+    *out_id = split_tabs::SplitTabId::CreateEmpty();
+  }
+
+  if (split_id == api::tabs::SPLIT_VIEW_ID_NONE) {
+    if (error) {
+      *error = ErrorUtils::FormatErrorMessage(kInvalidSplitIdError,
+                                              base::NumberToString(split_id));
+    }
+    return false;
+  }
+
+  // `browser_context` can be null during shutdown.
+  if (!browser_context) {
+    return false;
+  }
+
+  Profile* profile = Profile::FromBrowserContext(browser_context);
+  Profile* incognito_profile =
+      include_incognito && profile->HasPrimaryOTRProfile()
+          ? profile->GetPrimaryOTRProfile(/*create_if_needed=*/false)
+          : nullptr;
+  for (WindowController* target_window : *WindowControllerList::GetInstance()) {
+    if (target_window->profile() != profile &&
+        target_window->profile() != incognito_profile) {
+      continue;
+    }
+    BrowserWindowInterface* target_browser =
+        target_window->GetBrowserWindowInterface();
+    if (!target_browser || target_browser->IsDeleteScheduled()) {
+      continue;
+    }
+    TabListInterface* tab_list = TabListInterface::From(target_browser);
+    if (!tab_list) {
+      continue;
+    }
+    for (split_tabs::SplitTabId target_split : tab_list->ListSplits()) {
+      if (ExtensionTabUtil::GetSplitId(target_split) == split_id) {
+        if (out_window) {
+          *out_window = target_window;
+        }
+        if (out_id) {
+          *out_id = target_split;
+        }
+        return true;
+      }
+    }
+  }
+  if (error) {
+    *error = ErrorUtils::FormatErrorMessage(kSplitNotFoundError,
+                                            base::NumberToString(split_id));
+  }
+
+  return false;
+}
+
+// static
 api::tab_groups::TabGroup ExtensionTabUtil::CreateTabGroupObject(
     const tab_groups::TabGroupId& id,
     const tab_groups::TabGroupVisualData& visual_data) {
@@ -877,11 +960,35 @@ bool ExtensionTabUtil::GetSharedStateOfGroup(const tab_groups::TabGroupId& id) {
 // static
 std::optional<api::tab_groups::TabGroup> ExtensionTabUtil::CreateTabGroupObject(
     const tab_groups::TabGroupId& id) {
+  // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (::vivaldi::UseVivaldiStackMapping()) {
+    BrowserWindowInterface* browser = FindBrowserWithGroup(id);
+    if (!browser) {
+      return std::nullopt;
+    }
+    auto group_info = ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+                          browser->GetProfile())
+                          ->GetGroupInfo(id);
+    std::optional<tab_groups::TabGroupVisualData> visual_data;
+    if (group_info) {
+      visual_data = group_info->ToVisualData();
+    } else {
+      return std::nullopt;
+    }
+    return CreateTabGroupObject(id, *visual_data);
+  }
+#endif
+
   BrowserWindowInterface* browser = FindBrowserWithGroup(id);
   if (!browser) {
     return std::nullopt;
   }
-  CHECK(SupportsTabGroups(browser));
+  // Vivaldi VAB-13681: a window that cannot show tab groups has no group to
+  // report, so say so instead of crashing.
+  if (!SupportsTabGroups(browser)) {
+    return std::nullopt;
+  }
   TabListInterface* tab_list = TabListInterface::From(browser);
   if (!tab_list) {
     return std::nullopt;
@@ -980,24 +1087,6 @@ ExtensionTabUtil::GetAllActiveWebContentsForContext(
       });
 
   return active_contents;
-}
-
-// static
-bool ExtensionTabUtil::IsWebContentsInContext(
-    content::WebContents* web_contents,
-    content::BrowserContext* browser_context,
-    bool include_incognito) {
-  // Look at the WebContents BrowserContext and see if it is the same.
-  content::BrowserContext* web_contents_browser_context =
-      web_contents->GetBrowserContext();
-  if (web_contents_browser_context == browser_context)
-    return true;
-
-  // If not it might be to include the incognito mode, so we if the profiles
-  // are the same or the parent.
-  return include_incognito && Profile::FromBrowserContext(browser_context)
-                                  ->IsSameOrParent(Profile::FromBrowserContext(
-                                      web_contents_browser_context));
 }
 
 GURL ExtensionTabUtil::ResolvePossiblyRelativeURL(const std::string& url_string,
@@ -1117,11 +1206,27 @@ base::expected<GURL, std::string> ExtensionTabUtil::PrepareURLForNavigation(
     return base::unexpected(kCannotNavigateToChromeUntrusted);
   }
 
+  // Note: `extension` can be null if the call is made from non-extension
+  // contexts (e.g. WebUI pages). In that case, we allow the navigation as such
+  // contexts are trusted and do not have a concept of file access. Arguably,
+  // we should apply the same logic to the cases above, but it's been this way
+  // long enough that we can keep this as fail-closed until there's a reason to
+  // change it.
+
+  // Don't let the extension navigate directly to chrome://feedback. Feedback is
+  // more of a native surface that shouldn't be accessible to (or triggerable
+  // by) extensions.
+  if (extension && url.SchemeIs(content::kChromeUIScheme) &&
+      (url.host() == chrome::kChromeUIFeedbackHost
+#if BUILDFLAG(IS_CHROMEOS)
+       || url.host() == ash::kChromeUIOSFeedbackHost
+#endif
+       )) {
+    return base::unexpected(kCannotNavigateToInternalPage);
+  }
+
   // Don't let the extension navigate directly to file scheme pages, unless
-  // they have file access. `extension` can be null if the call is made from
-  // non-extension contexts (e.g. WebUI pages). In that case, we allow the
-  // navigation as such contexts are trusted and do not have a concept of file
-  // access.
+  // they have file access.
   if (extension && IsFileUrl(url) && !vivaldi::IsVivaldiApp(extension->id()) &&
       // PDF viewer extension can navigate to file URLs.
       extension->id() != extension_misc::kPdfExtensionId &&
@@ -1143,7 +1248,10 @@ base::expected<GURL, std::string> ExtensionTabUtil::PrepareURLForNavigation(
 void ExtensionTabUtil::ForEachTab(
     base::RepeatingCallback<void(WebContents*)> callback) {
   tabs::ForEachTabInterface([&callback](tabs::TabInterface* tab) {
-    callback.Run(tab->GetContents());
+    // Vivaldi VAB-12623: on Android, frozen/restored tabs may lack WebContents.
+    if (WebContents* contents = tab->GetContents()) {
+      callback.Run(contents);
+    }
     return true;
   });
 }
@@ -1258,12 +1366,17 @@ base::AutoReset<bool> ExtensionTabUtil::DisableTabListEditingForTesting() {
 // This is a Vivaldi addition.
 // static
 bool ExtensionTabUtil::IsDiscarded(content::WebContents* contents) {
+#if BUILDFLAG(IS_ANDROID)
+  // VAB-12623: TabLifecycleUnitExternal is desktop-only; use WebContents state.
+  return contents->WasDiscarded();
+#else
   // Not all contents has a TabLifecycleUnitExternal attached like in VB-85261.
   auto* tab_lifecycle_unit_external =
       resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents);
   return (tab_lifecycle_unit_external &&
           tab_lifecycle_unit_external->GetTabState() ==
               ::mojom::LifecycleUnitState::DISCARDED);
+#endif
 }
 // End Vivaldi
 

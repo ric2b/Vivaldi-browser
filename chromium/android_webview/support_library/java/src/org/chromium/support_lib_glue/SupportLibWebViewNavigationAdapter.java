@@ -17,6 +17,7 @@ import org.chromium.support_lib_callback_glue.SupportLibWebResourceError;
 import org.chromium.support_lib_glue.SupportLibWebViewChromiumFactory.ApiCall;
 
 import java.lang.reflect.InvocationHandler;
+import java.util.Map;
 import java.util.concurrent.Callable;
 
 /**
@@ -129,6 +130,20 @@ class SupportLibWebViewNavigationAdapter implements WebViewNavigationBoundaryInt
         }
     }
 
+    // TODO(crbug.com/385170155): This timestamp should stay aligned with the JS performance API.
+    // If that API changes to use actual_navigation_timestamp (or another metric), this should be
+    // updated to match.
+    @Override
+    public long getNavigationStartUptimeMillis() {
+        try (TraceEvent event =
+                TraceEvent.scoped(
+                        "WebView.APICall.AndroidX.NAVIGATION_GET_NAVIGATION_"
+                                + "START_UPTIME_MILLIS")) {
+            recordApiCall(ApiCall.NAVIGATION_GET_NAVIGATION_START_UPTIME_MILLIS);
+            return mNavigation.getNavigationStartUptimeMillis();
+        }
+    }
+
     @Override
     public /* WebViewPage */ @Nullable InvocationHandler getPage() {
         try (TraceEvent event = TraceEvent.scoped("WebView.APICall.AndroidX.NAVIGATION_GET_PAGE")) {
@@ -151,6 +166,15 @@ class SupportLibWebViewNavigationAdapter implements WebViewNavigationBoundaryInt
             }
             return BoundaryInterfaceReflectionUtil.createInvocationHandlerFor(
                     new SupportLibWebResourceError(mNavigation.getWebResourceError()));
+        }
+    }
+
+    @Override
+    public @Nullable Map<String, String> getResponseHeaders() {
+        try (TraceEvent event =
+                TraceEvent.scoped("WebView.APICall.AndroidX.NAVIGATION_GET_RESPONSE_HEADERS")) {
+            recordApiCall(ApiCall.NAVIGATION_GET_RESPONSE_HEADERS);
+            return mNavigation.getResponseHeaders();
         }
     }
 

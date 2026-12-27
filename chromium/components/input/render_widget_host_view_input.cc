@@ -361,8 +361,10 @@ bool RenderWidgetHostViewInput::TransformPointToTargetCoordSpace(
   // HitTestQuery requires |point_in_pixels| to be in the coordinate space of
   // the root surface. See crbug.com/41460959 for context.
   gfx::Transform transform_root_to_original;
-  query->GetTransformToTarget(original_view->GetFrameSinkId(),
-                              &transform_root_to_original);
+  if (!query->GetTransformToTarget(original_view->GetFrameSinkId(),
+                                   &transform_root_to_original)) {
+    return false;
+  }
   const std::optional<gfx::PointF> point_in_pixels =
       transform_root_to_original.InverseMapPoint(
           gfx::ConvertPointToPixels(point, device_scale_factor));
@@ -383,6 +385,23 @@ bool RenderWidgetHostViewInput::TransformPointToTargetCoordSpace(
 scoped_refptr<ui::FilteredGestureProvider>
 RenderWidgetHostViewInput::GetGestureProvider() {
   return nullptr;
+}
+
+ScopedInputDispatchPin::ScopedInputDispatchPin(RenderWidgetHostViewInput* view)
+    : view_(view) {
+  if (view_) {
+    view_->PinForInputDispatch();
+  }
+}
+
+ScopedInputDispatchPin::~ScopedInputDispatchPin() {
+  if (view_) {
+    // Extract the raw pointer as dangling because UnpinForInputDispatch()
+    // can result in the view being destroyed, which would cause the
+    // raw_ptr member view_ to trigger a dangling pointer check upon
+    // destruction.
+    view_.ExtractAsDangling()->UnpinForInputDispatch();
+  }
 }
 
 }  // namespace input

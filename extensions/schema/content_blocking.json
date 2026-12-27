@@ -8,35 +8,68 @@
     "description": "Provides control over the Adblocking service and other implemented content blocking measures",
     "types": [
       {
-        "id": "RuleGroup",
-        "description": "Used to specify whether a specific operation should apply to tracking blocking or adblocking.",
+        "id": "OverrideRemoved",
+        "description": "Single value used as an alternative value for onBlockingCategoriesOverrideChanged to indicate that the override was removed.",
         "type": "string",
         "enum": [
-          "tracking",
+          "override_removed"
+        ]
+      },
+      {
+        "id": "BlockingCategory",
+        "description": " BLocking categories represent either adblocking levels or separate features using the adblocker engine. Rule sources can be enabled or disabled for each blocking category and other features can be configured per category. Each domain can be assigned a set of blocking categories from wich rule sources apply. It's up to the UI to ensure that categories that represent blocking levels are not used at the same time for a given domain.",
+        "type": "string",
+        "enum": [
+          "security",
+          "internal",
+          "ad_blocking_1",
+          "ad_blocking_2",
+          "ad_blocking_3",
+          "ad_blocking_4",
+          "ad_blocking_5",
+          "ad_blocking_6",
+          "ad_blocking_7",
+          "ad_blocking_8",
+          "ad_blocking_9",
+          "ad_blocking_10",
+          "ad_blocking_11",
+          "ad_blocking_12",
+          "ad_blocking_13"
+        ]
+      },
+      {
+        "id": "CategoryGroup",
+        "description": "A group of blocking categories that is logically handled as one feature by the UI",
+        "type": "string",
+        "enum": [
+          "security",
+          "internal",
           "ad_blocking"
         ]
       },
       {
-        "id": "ExceptionList",
-        "description": "Used to inform whether the exception list used in a rule group is a list of exemptions or a list for which process is enabled",
-        "type": "string",
-        "enum": [
-          "process_list",
-          "exempt_list"
-        ]
-      },
-      {
-        "id": "PresetKind",
-        "description": "Which rough category a given preset list falls in",
+        "id": "Purpose",
+        "description": "Describes the kind of items a block list is designed to block. Mostly used as a mean of organizing rule sources and stats.",
         "type": "string",
         "enum": [
           "ads",
-          "trackers",
-          "partners",
           "annoyances",
-          "cookie_notices",
+          "cookies",
+          "mobile",
           "other",
-          "regional"
+          "partners",
+          "privacy",
+          "security",
+          "social_widgets"
+        ]
+      },
+      {
+        "id": "DocumentBlockingOverrideType",
+        "type": "string",
+        "enum": [
+          "no_override",
+          "permanent",
+          "temporary"
         ]
       },
       {
@@ -64,12 +97,12 @@
       },
       {
         "id": "ReadResult",
-        "description": "The result of a reading a downloaded or local rule source.",
+        "description": "The result of reading and parsing a downloaded or local rule source.",
         "type": "string",
         "enum": [
           {
             "name": "success",
-            "description": "Fetch completed successfully."
+            "description": "Parsing completed successfully."
           },
           {
             "name": "file_not_found",
@@ -88,25 +121,64 @@
             "description": "The rules were fetched and compiled properly, but the result couldn't be saved to the profile."
           },
           {
+            "name": "file_too_big",
+            "description": "The file exceeded the maximum size allowed for rule lists (50MB)."
+          },
+          {
             "name": "unknown",
             "description": "No reading has been attempted yet."
           }
         ]
       },
       {
+        "id": "ErrorLevel",
+        "description": "Summarizes DownloadResult and ReadResult into a single level of error indication.",
+        "type": "string",
+        "enum": [
+          {
+            "name": "no_error",
+            "description": "Everything is fine."
+          },
+          {
+            "name": "notice",
+            "description": "The rule source is not yet fully ready. This should sort itself out."
+          },
+          {
+            "name": "warning",
+            "description": "The rule source is there and in use, but something isn't fully working."
+          },
+          {
+            "name": "error",
+            "description": "The rule source is unavailable for one or another reason."
+          }
+        ]
+      },
+      {
+        "id": "SelectedCategory",
+        "description": "This represent a category selection among the categories of a group.",
+        "type": "object",
+        "properties": {
+          "blocking_category": {
+            "$ref": "BlockingCategory",
+            "optional": true,
+            "description": "Omitting this means no category is selected, which effectively disables the group."
+          }
+        }
+      },
+      {
         "id": "ParsedMetadata",
         "description": "Information extracted by the parser in addition to the rules themselves. These include information about the number of rules parsed and metadata from the adblock file comments.",
         "type": "object",
         "properties": {
+          "mirrored_from": {
+            "type": "string",
+            "optional": true,
+            "description": "For sources that we mirror (normally all preset sources), the URL from which it was mirrored."
+          },
           "homepage": {
             "type": "string",
             "optional": true,
             "description": "URL pointing to the original website for this list."
-          },
-          "title": {
-            "type": "string",
-            "optional": true,
-            "description": "List name."
           },
           "expires": {
             "type": "integer",
@@ -139,19 +211,73 @@
       },
       {
         "id": "RuleSourceSettings",
-        "description": "Parameters used when parsing the rules list. Can only be modified when the source is disabled",
+        "description": "This is a collection of tweaks used when parsing the rules froma given source. They should be customizable from the UI.",
         "type": "object",
         "properties": {
           "allow_abp_snippets": {
             "description": "If false, any present abp snippet rules will be ignored.",
+            "optional": true,
             "type": "boolean"
           },
           "naked_hostname_is_pure_host": {
             "description": "If true, any rule that looks like just a host name will be converted to match only the host part of the url.",
+            "optional": true,
+            "type": "boolean"
+          },
+          "pure_host_is_document_block": {
+            "description": "If true, rules that match on just the hostname of the url, including rules in hosts file format will block the whole document if strict blocking is enabled.",
+            "optional": true,
             "type": "boolean"
           },
           "use_whole_document_allow": {
-            "description": "If true, any allow rule using the document type will cause all resources loaded by matching documents to be allowed (ABP beahvior).",
+            "description": "If true, any allow rule using the document type will cause all resources loaded by matching documents to be allowed (ABP behavior).",
+            "optional": true,
+            "type": "boolean"
+          }
+        }
+      },
+      {
+        "id": "PresetDetails",
+        "description": "Extra details for preset rule sources.",
+        "type": "object",
+        "properties": {
+          "has_toggle_group": {
+            "description": "This preset is toggled for its whole category group, which means it can only be enabled or disabled for that whole group at once. See enableRuleSource.",
+            "type": "boolean"
+          },
+          "description": {
+            "description": "An explanation of what the rule source does.",
+            "optional": true,
+            "type": "string"
+          },
+          "other_purposes": {
+            "description": "A set of purposes that apply to this list aside its main purpose.",
+            "type": "array",
+            "items": {
+              "$ref": "Purpose"
+            }
+          },
+          "countries": {
+            "description": "A set of countries that this list is useful for.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "languages": {
+            "description": "A set of languages that this list is useful for.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "index": {
+            "description": "An index to use for ordering rule sources in the UI. Indices are neither contiguous, nor guaranteed to be stable from one build to the next.",
+            "type": "integer"
+          },
+          "matches_current_locale": {
+            "description": "Returns true if this preset is applicable for the locale/region that the user is currently using. This is not present if the list does not have any country or language associated with it.",
+            "optional": true,
             "type": "boolean"
           }
         }
@@ -161,8 +287,15 @@
         "description": "Information about a loaded rule source, including its fetching status and metadata retrieved when extracting rules from it",
         "type": "object",
         "properties": {
+          "enabled_for_categories": {
+            "type": "array",
+            "description": "Which set of BlockingCategory this source is enabled for.",
+            "items": {
+              "$ref": "BlockingCategory"
+            }
+          },
           "source_location": {
-            "description": "Either the url or the path to the file that was used to create this ource.",
+            "description": "Either the url or the path to the file that was used to create this source.",
             "type": "string"
           },
           "settings": {
@@ -170,47 +303,64 @@
             "$ref": "RuleSourceSettings"
           },
           "id": {
+            "description": "Identifier. Used throughout the API to refer through this rule source.",
             "type": "integer"
           },
-          "rules_list_checksum": {
-            "description": "Checksum of the compiled rule file derived from this source. This will be the empty string if the rule source has never been fetched succesfully.",
+          "title": {
+            "description": "Returns the fetched title of the list, possibly with annotations for localized or preset lists. If the title could not be fetched, a fallback is provided for presets. Otherwise, this is the same as source_location.",
             "type": "string"
           },
           "parsed_metadata": {
+            "description": "See ParsedMetadata. Unavailable if this is not a source was never successfully parsed.",
+            "optional": true,
             "$ref": "ParsedMetadata"
           },
           "last_update": {
             "description": "The last time the source was successfully fetched and the corresponding rules updated. Represented in milliseconds since the epoch.",
-            "type": "number"
-          },
-          "next_fetch": {
-            "description": "The next time a fetching and updating from the rule source will be attempted. Represented in milliseconds since the epoch.",
+            "optional": true,
             "type": "number"
           },
           "is_fetching": {
-            "description": "Whether fetching of the rule source is in progress",
+            "description": "Whether fetching of the rule source is in progress.",
             "type": "boolean"
           },
           "last_download_result": {
-            "description": "The result of the last fetch attempt",
+            "description": "The result of the last fetch attempt.",
             "$ref": "DownloadResult"
           },
           "last_read_result": {
-            "description": "The result of the last fetch attempt",
+            "description": "The result of the last parsing attempt, following a successful fetch.",
             "$ref": "ReadResult"
           },
-          "preset_id": {
-            "type": "string"
+          "error_level": {
+            "description": "Summarizes last_download_result and last_read_result. This can be used for an easy visual indicator. last_download_result and last_read_result should provide details about the actual issues.",
+            "$ref": "ErrorLevel"
           },
-          "preset_kind": {
+          "purpose": {
+            "description": "Which sort of things does this list block.",
+            "$ref": "Purpose"
+          },
+          "category_group": {
+            "desscription": "Which group of blocking categories this rule source should be shown for.",
+            "$ref": "CategoryGroup"
+          },
+          "preset_details": {
+            "description": "See PresetDetails. Unavailable if this is not a preset. (So can be used to test if this is a preset.)",
             "optional": true,
-            "$ref": "PresetKind"
+            "$ref": "PresetDetails"
+          }
+        }
+      },
+      {
+        "id": "CountForPurpose",
+        "description": "Amount of occurence of an event caused by rules on a list with a given purpose",
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "$ref": "Purpose"
           },
-          "removable": {
-            "type": "boolean"
-          },
-          "loaded": {
-            "type": "boolean"
+          "count": {
+            "type": "integer"
           }
         }
       },
@@ -220,78 +370,109 @@
         "type": "object",
         "properties": {
           "domain": {
+            "description": "Either the host that was blocked, or the host of the website under which the request was blocked.",
             "type": "string"
           },
-          "ads_blocked": {
+          "times_blocked": {
+            "description": "Total sumber of requests blocked for `host`",
             "type": "integer"
           },
-          "trackers_blocked": {
-            "type": "integer"
+          "times_blocked_per_purpose": {
+            "description": "Number of request blocked for `hosts`, separated by the purpose of the request.",
+            "type": "array",
+            "items": {
+              "$ref": "CountForPurpose"
+            }
           }
         }
       },
       {
         "id": "AdBlockingStatsData",
-        "description": "Statistics for trackers and ads blocked.",
+        "description": "Statistics for urls blocked.",
         "type": "object",
         "properties": {
           "reporting_start": {
             "type": "number",
-            "description": "The time at which the counters have been initialized or reset."
+            "description": "Returns the first point in time from which we have recorded data that we can report. This is the time at which the counters were first initialized, or the last time they were reset."
           },
-          "total_ads_blocked": {
-            "type": "integer",
-            "description": "Number of ads blocked."
-          },
-          "total_trackers_blocked": {
-            "type": "integer",
-            "description": "Number of trackers blocked."
+          "total_blocked_per_purpose": {
+            "description": "Grand total of how many requests were blocked, separated by the purpose of the blocked request.",
+            "type": "array",
+            "items": {
+              "$ref": "CountForPurpose"
+            }
           },
           "blocked_domains": {
             "type": "array",
             "items": {
               "$ref": "BlockedCounter"
             },
-            "description": "Counter with domains blocked."
+            "description": "Count of how many requests from a host domain were blocked."
           },
           "blocked_for_origin": {
             "type": "array",
             "items": {
               "$ref": "BlockedCounter"
             },
-            "description": "Counter with a domain that was an origin for blocking."
+            "description": "Counts of how many requests were blocked when loading a given website."
           }
         }
       },
       {
-        "id": "BlockedUrlsInfo",
+        "id": "BlockedUrlCount",
         "description": "Information about a blocked URL",
         "type": "object",
         "properties": {
           "url": {
+            "description": "Which url was blocked.",
             "type": "string"
           },
           "blocked_count": {
+            "description": "How many times the url was blocked.",
             "type": "integer"
           }
         }
       },
       {
+        "id": "BlockedUrlsPerPurpose",
+        "description": "Lists which urls were blocked for a given purpose",
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "$ref": "Purpose"
+          },
+          "urls_blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "BlockedUrlCount"
+            }
+          }
+        }
+      },
+      {
         "id": "TabBlockedUrlsInfo",
-        "description": "Information about urls that got blocked, per tab",
+        "description": "Information about urls that got blocked, for a given tab",
         "type": "object",
         "properties": {
           "tab_id": {
             "type": "integer"
           },
           "total_blocked_count": {
+            "description": "Total amount of requests blocked for the tab.",
             "type": "integer"
+          },
+          "total_blocked_per_purpose": {
+            "description": "Total amount of request blocked for the tab based on the purpose of the list which held the rule that caused the blocking.",
+            "type": "array",
+            "items": {
+              "$ref": "CountForPurpose"
+            }
           },
           "blocked_urls_info": {
             "type": "array",
-            "description": "blocked urls.",
+            "description": "Details of blocked urls for each purpose.",
             "items": {
-              "$ref": "BlockedUrlsInfo"
+              "$ref": "BlockedUrlsPerPurpose"
             }
           }
         }
@@ -305,10 +486,11 @@
             "type": "integer"
           },
           "domain": {
+            "description": "The website for which we currently allow trackers for ad attribution purposes for the given tab.",
             "type": "string"
           },
           "active": {
-            "description": "True if the tab is currently on the ad attribution domain, causing ad attribution to be enabled.",
+            "description": "Whether we believe this tab is on this. If it is, ad attribution trackers may be allowed.",
             "type": "boolean"
           }
         }
@@ -342,25 +524,133 @@
             "description": "Name of the partner, or empty if unknown (in which case a generic message should be used)"
           }
         }
+      },
+      {
+        "id": "BlockingCategoryDetails",
+        "description": "The UI specific informations attached to a blocking category.",
+        "type": "object",
+        "properties": {
+          "blocking_category": {
+            "description": "Which blocking category these details apply to.",
+            "$ref": "BlockingCategory"
+          },
+          "name": {
+            "description": "The name of the blocking category (localized for default ones)",
+            "type": "string"
+          },
+          "description": {
+            "description": "The description of the blocking category (localized)",
+            "type": "string"
+          },
+          "is_default": {
+            "description": "Whether this is a default, non-removable, non-renamable category.",
+            "type": "boolean"
+          }
+        }
       }
     ],
     "functions": [
       {
-        "name": "addKnownSourceFromURL",
+        "name": "setAdBlockingCategoryName",
         "type": "function",
-        "description": "Adds an online rule source. Newly added sources are automatically enabled.",
+        "description": "Gives a name to a specific ad blocking category. Omitting both parameters is a(n expensive) no-op. When setting the name for a removed category, it will be moved at the end of the list provided for the UI.",
         "parameters": [
           {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
+            "name": "blocking_category",
+            "description": "The category for which the name should be changed. Providing an empty blocking category is equivalent to using the first possible removed category.",
+            "optional": true,
+            "$ref": "BlockingCategory"
           },
           {
-            "name": "url",
+            "name": "name",
+            "description": "The new name for the category. Omitting this causes the category to be removed from the list available for the UI.",
+            "optional": true,
             "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "setAdBlockingCategoryDescription",
+        "type": "function",
+        "description": "Provides a description for the given ad blocker category.",
+        "parameters": [
+          {
+            "name": "blocking_category",
+            "description": "The category for which the description should be set. This should be an enabled custom categories.",
+            "$ref": "BlockingCategory"
+          },
+          {
+            "name": "description",
+            "description": "The new description for the category. Empty descriptions are allowed",
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "getBlockingCategoriesDetails",
+        "type": "function",
+        "description": "Obtains the UI details for each blocking category that are part of `group`. The categories are listed in the order in which they should appear in the UI.",
+        "parameters": [
+          {
+            "name": "group",
+            "$ref": "CategoryGroup"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "blocking_categories_details",
+              "type": "array",
+              "items": {
+                "$ref": "BlockingCategoryDetails"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "resetBlockingCategoryPresets",
+        "type": "function",
+        "description": "Bring the enabled/disabled state of preset rule sources back to its initial state (before customizations), for a given blocking category",
+        "parameters": [
+          {
+            "name": "blocking_category",
+            "$ref": "BlockingCategory"
+          },
+          {
+            "description": "If true, then non-preset sources will all be disabled also.",
+            "name": "disable_custom_sources",
+            "type": "boolean"
+          }
+        ]
+      },
+      {
+        "name": "addRuleSource",
+        "type": "function",
+        "description": "Adds a custom rule source, with the provided location, settings and purpose. It will be added to the AdBlocking preset group and enabled for the specified categories.",
+        "parameters": [
+          {
+            "name": "location",
+            "type": "string"
+          },
+          {
+            "name": "location_is_file",
+            "type": "boolean"
+          },
+          {
+            "name": "enable_for_category",
+            "$ref": "BlockingCategory",
+            "optional": true
           },
           {
             "name": "source_settings",
             "$ref": "RuleSourceSettings",
+            "optional": true
+          },
+          {
+            "name": "purpose",
+            "$ref": "Purpose",
             "optional": true
           }
         ],
@@ -375,43 +665,10 @@
         }
       },
       {
-        "name": "addKnownSourceFromFile",
+        "name": "setRuleSourceSettings",
         "type": "function",
-        "description": "Adds an local rule source. Newly added sources are automatically enabled.",
+        "description": "Changes the settings used when parsing the given rule source. This will cause the rule source to be re-parsed and recompiled.",
         "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "file",
-            "type": "string"
-          },
-          {
-            "name": "source_settings",
-            "$ref": "RuleSourceSettings",
-            "optional": true
-          }
-        ],
-        "returns_async": {
-          "name": "callback",
-          "parameters": [
-            {
-              "name": "source_id",
-              "type": "integer"
-            }
-          ]
-        }
-      },
-      {
-        "name": "setKnownSourceSettings",
-        "type": "function",
-        "description": "Changes the settings used when parsing the rules",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
           {
             "name": "source_id",
             "type": "integer"
@@ -420,26 +677,62 @@
             "name": "source_settings",
             "$ref": "RuleSourceSettings"
           }
-        ],
-        "returns_async": {
-          "name": "callback",
-          "parameters": [
-            {
-              "name": "success",
-              "type": "boolean"
-            }
-          ]
-        }
+        ]
       },
       {
-        "name": "enableSource",
+        "name": "setRuleSourcePurpose",
         "type": "function",
-        "description": "Enables and loads a known rule source",
+        "description": "Indicates the sort of things blocked by the given rule source, so that it can be reflected in stats. This won't do anything for preset lists.",
         "parameters": [
           {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
+            "name": "source_id",
+            "type": "integer"
           },
+          {
+            "name": "purpose",
+            "$ref": "Purpose"
+          }
+        ]
+      },
+      {
+        "name": "enableRuleSource",
+        "type": "function",
+        "description": "Ensures the rule source is active, either generally, or for the given category.",
+        "parameters": [
+          {
+            "name": "source_id",
+            "type": "integer"
+          },
+          {
+            "name": "for_category",
+            "description": "For sources where has_preset_toggle_group is true, this must be omitted. For other sources, this must be present and indicate which blocking category the source should be enabled for.",
+            "$ref": "BlockingCategory",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "disableRuleSource",
+        "type": "function",
+        "description": "Ensures the rule source is inactive, either generally, or for the given category.",
+        "parameters": [
+          {
+            "name": "source_id",
+            "type": "integer"
+          },
+          {
+            "name": "for_category",
+            "description": "For sources where has_preset_toggle_group is true, this must be omitted. For other sources, this must be present and indicate which blocking category the source should be disabled for.",
+            "$ref": "BlockingCategory",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "fetchRuleSourceNow",
+        "type": "function",
+        "description": "Trigger an immediate attempt to download an updated version of the list. If a download was already in progress, its result will be used and a new one won't be triggered.",
+        "parameters": [
           {
             "name": "source_id",
             "type": "integer"
@@ -447,70 +740,21 @@
         ]
       },
       {
-        "name": "disableSource",
+        "name": "deleteRuleSource",
         "type": "function",
-        "description": "Disables and unloads a known rule source",
+        "description": "Removes the custom rule source with the provided id. Preset rule sources cannot be removed.",
         "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
           {
             "name": "source_id",
             "type": "integer"
-          }
-        ]
-      },
-      {
-        "name": "fetchSourceNow",
-        "type": "function",
-        "description": "Forces fetching of a loaded rule source. Does nothing if a fetch is already in progress",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "source_id",
-            "type": "integer"
-          }
-        ]
-      },
-      {
-        "name": "deleteKnownSource",
-        "type": "function",
-        "description": "Remove a known rule source. The source will be disabled before removal.",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "source_id",
-            "type": "integer"
-          }
-        ]
-      },
-      {
-        "name": "resetPresetSources",
-        "type": "function",
-        "description": "Re-adds all preset sources that were removed by the user.",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
           }
         ]
       },
       {
         "name": "getRuleSource",
         "type": "function",
-        "description": "Gets detailed information about a known rule source",
+        "description": "Returns the rule source matching the given ID. Throws an error if no matching id is found",
         "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
           {
             "name": "source_id",
             "type": "integer"
@@ -529,13 +773,8 @@
       {
         "name": "getRuleSources",
         "type": "function",
-        "description": "Gets detailed information about all known rule sources. Loaded sources will have extra information.",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          }
-        ],
+        "description": "Returns a list of all known rule sources.",
+        "parameters": [],
         "returns_async": {
           "name": "callback",
           "parameters": [
@@ -550,164 +789,39 @@
         }
       },
       {
-        "name": "setActiveExceptionsList",
+        "name": "setGlobalBlockingCategory",
         "type": "function",
-        "description": "Sets whether a rule group should use a list of exempted domains or a list of domains to which it applies.",
+        "description": "Sets the selected `category` in a given `group`. This selection applies to all domains which have no override for the same group. The category must be part of that group unless it is an empty selection. The rule sources enabled for this blocking category will be used when filtering requests or hiding elements on those domains.",
         "parameters": [
           {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
+            "name": "group",
+            "$ref": "CategoryGroup"
           },
           {
-            "name": "state",
-            "$ref": "ExceptionList"
+            "name": "category",
+            "$ref": "SelectedCategory"
           }
         ]
       },
       {
-        "name": "getActiveExceptionsList",
+        "name": "getGlobalBlockingCategories",
         "type": "function",
-        "description": "Checks whether a rule group is using a list of exempted domains or a list of domains to which it applies",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          }
-        ],
-        "returns_async": {
-          "name": "callback",
-          "parameters": [
-            {
-              "name": "state",
-              "$ref": "ExceptionList"
-            }
-          ]
-        }
-      },
-      {
-        "name": "addExceptionForDomain",
-        "type": "function",
-        "description": "Adds an item to the exception list",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "exception_list",
-            "$ref": "ExceptionList"
-          },
-          {
-            "name": "domain",
-            "type": "string"
-          }
-        ]
-      },
-      {
-        "name": "removeExceptionForDomain",
-        "type": "function",
-        "description": "Removes an item from the exception list",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "exception_list",
-            "$ref": "ExceptionList"
-          },
-          {
-            "name": "domain",
-            "type": "string"
-          }
-        ]
-      },
-      {
-        "name": "removeAllExceptions",
-        "type": "function",
-        "description": "Removes all domains from the exception list",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "exception_list",
-            "$ref": "ExceptionList"
-          }
-        ]
-      },
-      {
-        "name": "getExceptions",
-        "type": "function",
-        "description": "Retrieves all domains from the exeption list",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "exception_list",
-            "$ref": "ExceptionList"
-          }
-        ],
-        "returns_async": {
-          "name": "callback",
-          "parameters": [
-            {
-              "name": "origins",
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          ]
-        }
-      },
-      {
-        "name": "getAllExceptionLists",
-        "type": "function",
-        "description": "Retrieves all the exception lists",
+        "description": "Obtains the list of blocking categories that apply by default to all domains, when no override is present.",
         "parameters": [],
         "returns_async": {
           "name": "callback",
           "parameters": [
             {
-              "name": "origins",
-              "type": "object",
-              "properties": {
-                "tracking": {
-                  "type": "object",
-                  "properties": {
-                    "process_list": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "exempt_list": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                },
-                "ad_blocking": {
-                  "type": "object",
-                  "properties": {
-                    "process_list": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "exempt_list": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
+              "name": "categories",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "$ref": "CategoryGroup"
+                  },
+                  "selected_category": {
+                    "$ref": "SelectedCategory"
                   }
                 }
               }
@@ -716,14 +830,335 @@
         }
       },
       {
-        "name": "getBlockedUrlsInfo",
+        "name": "overrideBlockingCategoryForDomain",
         "type": "function",
-        "description": "Retrieves information about which URLs have been blocked from loading in a given tab",
+        "description": "Select a different blocking `category` for a given `domain` and `group`. Omitting the category parameter removes the override for the group. The selected category must be valid for the group unless it is an empty selection.",
         "parameters": [
           {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
+            "name": "group",
+            "$ref": "CategoryGroup"
           },
+          {
+            "name": "domain",
+            "type": "string"
+          },
+          {
+            "name": "category",
+            "optional": true,
+            "$ref": "SelectedCategory"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "description": "This returns false if the domain was not valid.",
+              "name": "success",
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      {
+        "name": "getEffectiveBlockingCategories",
+        "type": "function",
+        "description": "Retrieves which blocking categories apply for a URL, for each group, based on the global ones and overrides.",
+        "parameters": [
+          {
+            "name": "url",
+            "type": "string"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "categories",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "$ref": "CategoryGroup"
+                  },
+                  "selected_category": {
+                    "$ref": "SelectedCategory"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "getAllBlockingCategoryOverrides",
+        "type": "function",
+        "description": "Obtains the list of all overrides set by overrideBlockingCategoriesForDomain for a given group.",
+        "parameters": [
+          {
+            "name": "group",
+            "$ref": "CategoryGroup"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "overrides",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "selected_category": {
+                    "$ref": "SelectedCategory"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "removeAllBlockingCategoryOverrides",
+        "type": "function",
+        "description": "Remove all overrides set by overrideBlockingCategoryForDomain within a given group.",
+        "parameters": [
+          {
+            "name": "group",
+            "$ref": "CategoryGroup"
+          }
+        ]
+      },
+      {
+        "name": "enableDocumentBlockingForCategory",
+        "type": "function",
+        "description": "Enable blocking of whole web pages for the specifid blocking category.",
+        "parameters": [
+          {
+            "name": "blocking_category",
+            "$ref": "BlockingCategory"
+          }
+        ]
+      },
+      {
+        "name": "disableDocumentBlockingForCategory",
+        "type": "function",
+        "description": "Disable blocking of whole web pages for the specifid blocking category.",
+        "parameters": [
+          {
+            "name": "blocking_category",
+            "$ref": "BlockingCategory"
+          }
+        ]
+      },
+      {
+        "name": "getDocumentBlockingCategories",
+        "description": "Get the list of categories for which whole web page will be blocked.",
+        "parameters": [],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "categories",
+              "type": "array",
+              "items": {
+                "$ref": "BlockingCategory"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "overrideDocumentBlockingForDomain",
+        "description": "Override blocking of whole web pages for a specific domain. An override means that pages from this domain will not be blocked. Note that this cannot set or remove temporary overrides.",
+        "parameters": [
+          {
+            "name": "domain",
+            "type": "string"
+          },
+          {
+            "name": "do_override",
+            "description": "If true, web page blocking will be disabled for this domain. False removes the override.",
+            "type": "boolean"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "description": "This returns false if the domain was not valid.",
+              "name": "success",
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      {
+        "name": "getAllDocumentBlockingOverrides",
+        "description": "Obtains the list of all overrides set by overrideDocumentBlockingForDomain. This does not retrieve temporary overrides.",
+        "parameters": [],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "overrides",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "removeAllDocumentBlockingOverrides",
+        "description": "Removes all overrides set by overrideDocumentBlockingForDomain. This does not remove temporary overrides.",
+        "parameters": []
+      },
+      {
+        "name": "getEffectiveDocumentBlockingOverride",
+        "type": "function",
+        "description": "Retrieves whether whole web page blocking is overriden for a given URL",
+        "parameters": [
+          {
+            "name": "url",
+            "type": "string"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "document_blocking_override",
+              "$ref": "DocumentBlockingOverrideType"
+            }
+          ]
+        }
+      },
+      {
+        "name": "enableFirstPartyBlockingForCategory",
+        "type": "function",
+        "description": "Enable blocking of first party requests for the specifid blocking category.",
+        "parameters": [
+          {
+            "name": "blocking_category",
+            "$ref": "BlockingCategory"
+          }
+        ]
+      },
+      {
+        "name": "disableFirstPartyBlockingForCategory",
+        "type": "function",
+        "description": "Disable blocking of first party requests for the specifid blocking category.",
+        "parameters": [
+          {
+            "name": "blocking_category",
+            "$ref": "BlockingCategory"
+          }
+        ]
+      },
+      {
+        "name": "getFirstPartyBlockingCategories",
+        "description": "Get the list of categories for which first party requests will be blocked.",
+        "parameters": [],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "categories",
+              "type": "array",
+              "items": {
+                "$ref": "BlockingCategory"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "overrideFirstPartyBlockingForDomain",
+        "description": "Override blocking of first party requests for a specific domain.",
+        "parameters": [
+          {
+            "name": "domain",
+            "type": "string"
+          },
+          {
+            "name": "do_override",
+            "description": "If true, first party requests will not be blocked on this domain.",
+            "type": "boolean"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "description": "This returns false if the domain was not valid.",
+              "name": "success",
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      {
+        "name": "getAllFirstPartyBlockingOverrides",
+        "description": "Obtains the list of all overrides set by overrideFirstPartyBlockingForDomain.",
+        "parameters": [],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "overrides",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "removeAllFirstPartyBlockingOverrides",
+        "description": "Removes all overrides set by overrideFirstPartyBlockingForDomain.",
+        "parameters": []
+      },
+      {
+        "name": "getEffectiveFirstPartyBlockingOverride",
+        "type": "function",
+        "description": "Retrieves whether blocking of first party requests is overriden for a given URL.",
+        "parameters": [
+          {
+            "name": "url",
+            "type": "string"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "first_party_blocking_override",
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      {
+        "name": "getBlockedUrlsInfo",
+        "type": "function",
+        "description": "Gets the list of urls that were blocked and how many times they were blocked on the currently loaded page for the given tabs.",
+        "parameters": [
           {
             "name": "tab_ids",
             "type": "array",
@@ -749,12 +1184,13 @@
       {
         "name": "getAdBlockingStats",
         "type": "function",
-        "description": "Retrieves the stats for ads and trackers blocked.",
+        "description": "Retrieves statistics data about blocked URLS.",
         "parameters": [
           {
             "name": "number_of_days",
             "type": "integer",
-            "description": "Number of days to return statistic data. 0 or less returns all data."
+            "optional": true,
+            "description": "Number of days to return statistic data. Must be a strictly positive integer. Omit to return all days."
           }
         ],
         "returns_async": {
@@ -772,30 +1208,6 @@
         "type": "function",
         "description": "Resets ad blocking stats.",
         "parameters": []
-      },
-      {
-        "name": "isExemptOfFiltering",
-        "type": "function",
-        "description": "Returns whether a page URL will be exempt from filtering by a given rule group, based on the active exception list.",
-        "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
-          {
-            "name": "url",
-            "type": "string"
-          }
-        ],
-        "returns_async": {
-          "name": "callback",
-          "parameters": [
-            {
-              "name": "exempt",
-              "type": "boolean"
-            }
-          ]
-        }
       },
       {
         "name": "isExemptByPartnerURL",
@@ -823,13 +1235,12 @@
       },
       {
         "name": "getAdAttributionDomain",
-        "description": "Gets the eTLD+1 for which ad attribution is currently active on the given tabs, if any.",
+        "description": "Gets the current website for which ad attribution is enabled on the given tabs. Trackers may be allowed through so long as the tab is on this domain.",
         "type": "function",
         "parameters": [
           {
             "name": "tab_ids",
             "type": "array",
-            "description": "A list of tabs for which to retrieve the ad attribution stats.",
             "items": {
               "type": "integer"
             }
@@ -850,7 +1261,7 @@
       },
       {
         "name": "getAdAttributionAllowedTrackers",
-        "description": "Gets the allowed ad attribution trackers for the given tabs, if any.",
+        "description": "Gets a list of tracker urls that were allowed to load as part of ad attribution on the given tabs.",
         "type": "function",
         "parameters": [
           {
@@ -874,119 +1285,208 @@
             }
           ]
         }
+      },
+      {
+        "name": "getPurposeNames",
+        "description": "Provides the localized name for each purpose.",
+        "type": "function",
+        "parameters": [],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "purpose_names",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "purpose": {
+                    "$ref": "Purpose"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     ],
     "events": [
       {
-        "name": "onRuleSourceAdded",
+        "name": "onBlockingCategoryNameChanged",
         "type": "function",
-        "description": "Fired when a known rule source has been added",
+        "description": "The name of a blocking category name did change.",
         "parameters": [
           {
-            "name": "rule_source",
-            "$ref": "RuleSource"
+            "name": "blocking_category",
+            "$ref": "BlockingCategory"
           },
           {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
+            "name": "was_added",
+            "description": "This parameter is true if the name was previously empty. In this case, the category was moved to the end of the available list, otherwise, its position is unchanged.",
+            "type": "boolean"
+          },
+          {
+            "name": "name",
+            "description": "This parameter is set to false if the category should be treated as removed (hidden from the user)",
+            "choices": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "onBlockingCategoryDescriptionChanged",
+        "type": "function",
+        "description": "The description of a blocking category name did change",
+        "parameters": [
+          {
+            "name": "blocking_category",
+            "$ref": "BlockingCategory"
+          },
+          {
+            "name": "name",
+            "type": "string"
           }
         ]
       },
       {
         "name": "onRuleSourceUpdated",
         "type": "function",
-        "description": "The properties of a rule source have been updated, either because a fetch started or completed.",
+        "description": "A rule source was added, or the properties of a rule source have been updated. Either because a fetch started or completed.",
         "parameters": [
           {
             "name": "rule_source",
             "$ref": "RuleSource"
-          },
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          }
-        ]
-      },
-      {
-        "name": "onRuleSourceEnabled",
-        "type": "function",
-        "description": "Fired when a known rule source has been enabled",
-        "parameters": [
-          {
-            "name": "source_id",
-            "type": "integer"
-          },
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          }
-        ]
-      },
-      {
-        "name": "onRuleSourceDisabled",
-        "type": "function",
-        "description": "Fired when a known rule source has been disabled",
-        "parameters": [
-          {
-            "name": "source_id",
-            "type": "integer"
-          },
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
           }
         ]
       },
       {
         "name": "onRuleSourceRemoved",
         "type": "function",
-        "description": "Fired when a known rule source has been removed",
+        "description": "The rule source with the given id was removed.",
         "parameters": [
           {
             "name": "source_id",
             "type": "integer"
-          },
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
           }
         ]
       },
       {
-        "name": "onStateChanged",
+        "name": "onGlobalBlockingCategoryChanged",
         "type": "function",
-        "description": "Fired when an exception state has changed.",
+        "description": "The blocking category applying to all domains without override has changed in the given group.",
         "parameters": [
           {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
+            "name": "group",
+            "$ref": "CategoryGroup"
+          },
+          {
+            "name": "category",
+            "$ref": "SelectedCategory"
           }
         ]
       },
       {
-        "name": "onExceptionsChanged",
+        "name": "onBlockingCategoryOverrideChanged",
         "type": "function",
-        "description": "Fired when the list of exceptions has changed.",
+        "description": "The blocking category applying to a domain has changed in a given group, or the override was removed.",
         "parameters": [
           {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
+            "name": "group",
+            "$ref": "CategoryGroup"
           },
           {
-            "name": "exception_list",
-            "$ref": "ExceptionList"
+            "name": "domain",
+            "description": "The domain for which the override changed. If all overrides in the group were removed, this will be the literal '*'",
+            "type": "string"
+          },
+          {
+            "name": "category",
+            "description": "The new blocking categories applied to this domain, or OverrideRemoved if the override was removed.",
+            "choices": [
+              {
+                "$ref": "SelectedCategory"
+              },
+              {
+                "$ref": "OverrideRemoved"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "onDocumentBlockingCategoriesChanged",
+        "type": "function",
+        "description": "Whole web page blocking was enabled or disabled for one or more blocking categories.",
+        "parameters": [
+          {
+            "name": "document_blocking_categories",
+            "type": "array",
+            "items": {
+              "$ref": "BlockingCategory"
+            }
+          }
+        ]
+      },
+      {
+        "name": "onDocumentBlockingOverrideChanged",
+        "type": "function",
+        "description": "Blocking of whole we page was overriden or ceased to be overriden for a domain.",
+        "parameters": [
+          {
+            "description": "The domain for which the override was applied, or the literal '*', if overrides were cleared for all domains",
+            "name": "domain",
+            "type": "string"
+          },
+          {
+            "name": "document_blocking_override",
+            "$ref": "DocumentBlockingOverrideType"
+          }
+        ]
+      },
+      {
+        "name": "onFirstPartyBlockingCategoriesChanged",
+        "type": "function",
+        "description": "Blocking of first party requests was enabled or disabled for one or more blocking categories.",
+        "parameters": [
+          {
+            "name": "first_party_blocking_categories",
+            "type": "array",
+            "items": {
+              "$ref": "BlockingCategory"
+            }
+          }
+        ]
+      },
+      {
+        "name": "onFirstPartyBlockingOverrideChanged",
+        "type": "function",
+        "description": "Blocking of first party requests was overriden or ceased to be overriden for a  domain.",
+        "parameters": [
+          {
+            "description": "The domain for which the override was applied, or the literal '*', if overrides were cleared for all domains",
+            "name": "domain",
+            "type": "string"
+          },
+          {
+            "name": "first_party_blocking_override",
+            "type": "boolean"
           }
         ]
       },
       {
         "name": "onUrlsBlocked",
         "type": "function",
-        "description": "Fired when urls have been blocked by either the ad-blocker or the tracker-blocker. This is fired at most once per second.",
+        "description": "Some requests have been blocked on the given tabs. Fired at most once per second.",
         "parameters": [
-          {
-            "name": "rule_group",
-            "$ref": "RuleGroup"
-          },
           {
             "name": "tab_ids",
             "type": "array",
@@ -999,7 +1499,7 @@
       {
         "name": "onAdAttributionDomainChanged",
         "type": "function",
-        "description": "Fires when the eTLD+s on which ad attribution is active changes or if the tab is navigated away from that domain.",
+        "description": "The website on which ad attribution is allowed has changed for a given tab. This also fires when ad attribution is enabled or disabled for this tab.",
         "parameters": [
           {
             "name": "tab_id",
@@ -1010,7 +1510,7 @@
       {
         "name": "onAdAttributionTrackersAllowed",
         "type": "function",
-        "description": "Fired when trackers have been allowed on some tabs, as a result of ad attribution.",
+        "description": "some trackers that are necessary for ad attribution have been let through on the given the given tabs.",
         "parameters": [
           {
             "name": "tab_ids",

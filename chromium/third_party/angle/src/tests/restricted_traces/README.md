@@ -17,7 +17,14 @@ Add the following to ANGLE's .gclient file:
       "checkout_angle_restricted_traces": True
     },
 ```
-
+The above will get you a selection of ~50 traces that are considered representative of the entire set, covering major engines, benchmarks, and some
+custom engines.  If you want the entire collection of 300+ traces, add an addition arg like below, but be ready to wait a while and dedicate 30+ GB of storage:
+```
+    "custom_vars": {
+      "checkout_angle_restricted_traces": True,
+      "checkout_extra_traces": True
+    },
+```
 Note: alternatively, you can checkout only a few specific traces using the following format (`angle_restricted_traces` in gn args below should be a matching list or a subset):
 ```
     "custom_vars": {
@@ -99,6 +106,12 @@ To do so, remove `angle_restricted_traces` from your GN args, then compile with:
 ```
 autoninja -C out/<config> angle_trace_perf_tests
 ```
+
+Tip: If you have `use_remoteexec = true` enabled in your GN args, you can pass `-config=remote-link` to Siso to link all trace libraries in parallel remotely on RBE workers, significantly speeding up the build:
+```
+autoninja -C out/<config> -config=remote-link angle_trace_perf_tests
+```
+
 and run with (including recommended options):
 ```
 out/<config>/angle_trace_tests --filter='*among_us*' --verbose --fixed-test-time-with-warmup 10
@@ -392,6 +405,13 @@ adb pull /sdcard/Android/data/$PACKAGE_NAME/angle_capture/. $LABEL/
 The list of traces is tracked in [restricted_traces.json](restricted_traces.json). Manually add your
 new trace to this list. Use version "1" for the trace version.
 
+New traces added to this list run on CQ (unconditional checkout) by default and require no extra
+tags (e.g., `"my_new_trace 1"`).
+
+We enforce a limit of 10 extra (non-representative) traces on CQ to keep CQ build/test times low. If
+the limit is exceeded when adding a new trace, you must add the `ci` tag to older traces to make
+them conditional (e.g., change `"old_trace 1"` to `"old_trace 1 ci"`).
+
 On Linux, you can also use a tool called `jq` to update the list. This ensures we get them in
 alphabetical order with no duplicates. It can also be done by hand if you are unable to install it,
 for some reason.
@@ -680,6 +700,17 @@ vpython3 restricted_trace_perf.py --fixedtime 10 --sleep 10 --memory --cpu-inst 
 Verify using a spreadsheet that the values are relatively the same.
 If you notice a marked difference, spend some time understanding it.
 For instance, you may see memory decrease due to fixed in the upgrade.
+
+## Measuring cold-start performance
+
+The numbers above are steady-state. To measure a cold cache run instead:
+
+```
+vpython3 restricted_trace_perf.py --cold-run --loop-count 5 --build-dir ../../../out/AndroidPerformance --renderer vulkan --filter ${TRACE_NAME}
+```
+
+Each iteration clears the shader/pipeline cache and runs one pass with no warmup, so
+`--loop-count N` gives N cold samples. Works with either renderer.
 
 ## Part 3: Test the upgraded traces under an experimental prefix
 

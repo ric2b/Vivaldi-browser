@@ -48,6 +48,7 @@
 #include "extensions/browser/api/web_request/web_request_api.h"
 #include "extensions/browser/api/web_request/web_request_api_helpers.h"
 #include "extensions/browser/bad_message.h"
+#include "extensions/browser/extension_config_map.h"
 #include "extensions/browser/extension_host.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_webkit_preferences.h"
@@ -85,13 +86,16 @@
 #include "ash/constants/ash_extension_constants.h"
 #include "chrome/browser/chromeos/extensions/vpn_provider/vpn_service_factory.h"
 #include "chrome/browser/media_galleries/fileapi/media_file_system_backend.h"
-#include "chromeos/constants/chromeos_features.h"
 #include "components/user_manager/user_manager_impl.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_PDF)
 #include "pdf/pdf_features.h"
 #endif  // BUILDFLAG(ENABLE_PDF)
+
+#if defined(VIVALDI_BUILD)
+#include "app/vivaldi_apptools.h"
+#endif  // VIVALDI_BUILD
 
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
@@ -717,8 +721,7 @@ bool ChromeContentBrowserClientExtensionsPart::IsBuiltinComponent(
 
 #if BUILDFLAG(IS_CHROMEOS)
   // Check if the component is the ODFS extension.
-  if (chromeos::features::IsUploadOfficeToCloudEnabled() &&
-      extension_id == extension_misc::kODFSExtensionId) {
+  if (extension_id == extension_misc::kODFSExtensionId) {
     // Check ODFS was loaded externally.
     const Extension* extension = ExtensionRegistry::Get(browser_context)
                                      ->GetInstalledExtension(extension_id);
@@ -843,6 +846,21 @@ bool ChromeContentBrowserClientExtensionsPart::
   const Extension* extension = registry->enabled_extensions().GetByID(
       ExtensionId(main_frame_site.GetSecurityPrincipal().GetHost()));
   extension_webkit_preferences::SetPreferences(extension, web_prefs);
+
+  // Vivaldi VAB-13582
+#if BUILDFLAG(IS_ANDROID)
+  if (vivaldi::IsVivaldiRunning() &&
+      GetViewType(web_contents) == mojom::ViewType::kExtensionPopup) {
+    web_prefs->viewport_enabled = false;
+    web_prefs->viewport_meta_enabled = false;
+    web_prefs->default_minimum_page_scale_factor = 1.f;
+    web_prefs->default_maximum_page_scale_factor = 1.f;
+    web_prefs->shrinks_viewport_contents_to_fit = false;
+    web_prefs->main_frame_resizes_are_orientation_changes = false;
+    web_prefs->text_size_adjust_enabled = false;
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+
   return true;
 }
 
@@ -861,6 +879,8 @@ void ChromeContentBrowserClientExtensionsPart::BrowserURLHandlerCreated(
   handler->AddHandlerPair(
       BrowserURLHandler::null_handler(),
       &ExtensionUrlOverrides::HandleChromeURLOverrideReverse);
+  handler->AddHandlerPair(&ExtensionConfigMap::HandleChromeURL,
+                          &ExtensionConfigMap::HandleChromeURLReverse);
 }
 
 void ChromeContentBrowserClientExtensionsPart::

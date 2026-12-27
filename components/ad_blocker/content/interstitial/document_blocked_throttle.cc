@@ -36,36 +36,30 @@ DocumentBlockedThrottle::WillFailRequest() {
   auto* service = RuleServiceFactory::GetForBrowserContext(
       web_contents->GetBrowserContext());
 
-  std::optional<std::pair<RuleGroup, RequestFilterRuleStub>>
-      blocking_rule_and_group = service->GetStateAndLogs()
-                                    ->GetNavigationTracker(*navigation_handle())
-                                    ->GetBlockedByRule();
-  if (!blocking_rule_and_group)
+  std::optional<RequestFilterRuleStub> blocking_rule =
+      service->GetStateAndLogs()
+          ->GetNavigationTracker(*navigation_handle())
+          ->GetBlockedByRule();
+  if (!blocking_rule)
     return content::NavigationThrottle::PROCEED;
 
-  auto [blocking_group, blocking_rule] = *blocking_rule_and_group;
-
-  std::optional<ActiveRuleSource> rule_source =
-      service->GetRuleManager()->GetRuleSource(blocking_group,
-                                               blocking_rule.rule_source_id);
+  const RuleSource* rule_source =
+      service->GetRuleManager()->GetRuleSource(blocking_rule->rule_source_id);
 
   std::string rule_source_name = "Unloaded rule source";
   GURL rule_source_link = GURL("#");
 
   if (rule_source) {
-    rule_source_name = rule_source->parsed_metadata.title.value_or(
-        rule_source->core.GetPrintableSourceLocation());
+    rule_source_name = rule_source->GetTitle();
 
-    rule_source_link =
-        rule_source->parsed_metadata.homepage.value_or(std::visit(
-            absl::Overload{
-                [](GURL url) { return url; },
-                [](base::FilePath path) {
-                  return GURL(
-                      std::string("file://") +
-                      path.NormalizePathSeparatorsTo('/').AsUTF8Unsafe());
-                }},
-            rule_source->core.source_location()));
+    rule_source_link = std::visit(
+        absl::Overload{
+            [](GURL url) { return url; },
+            [](base::FilePath path) {
+              return GURL(std::string("file://") +
+                          path.NormalizePathSeparatorsTo('/').AsUTF8Unsafe());
+            }},
+        rule_source->GetLocation());
   }  // namespace adblock_filter
 
   auto controller =
@@ -73,8 +67,9 @@ DocumentBlockedThrottle::WillFailRequest() {
 
   std::unique_ptr<DocumentBlockedInterstitial> blocking_page(
       new DocumentBlockedInterstitial(
-          web_contents, url, blocking_group, blocking_rule.original_rule_text,
-          rule_source_name, rule_source_link, std::move(controller)));
+          web_contents, url, blocking_rule->category,
+          blocking_rule->original_rule_text, rule_source_name, rule_source_link,
+          std::move(controller)));
 
   std::optional<std::string> error_page_contents =
       blocking_page->GetHTMLContents();

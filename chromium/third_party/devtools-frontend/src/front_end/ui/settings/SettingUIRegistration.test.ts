@@ -5,6 +5,7 @@
 import {assert} from 'chai';
 
 import * as Common from '../../core/common/common.js';
+import * as i18n from '../../core/i18n/i18n.js';
 
 import * as SettingsUI from './settings.js';
 
@@ -59,17 +60,29 @@ describe('SettingUIRegistration', () => {
     }, 'Duplicate setting name \'mock-setting\'');
   });
 
-  it('resolves a registered setting UI descriptor', () => {
+  it('resolves a registered setting UI descriptor to a SettingUI instance with accessors', () => {
     const uiDescriptor: SettingsUI.SettingUIRegistration.SettingUIDescriptor = {
       category: Common.SettingRegistration.SettingCategory.GLOBAL,
+      order: 10,
+      title: () => i18n.i18n.lockedString('Mock Setting Title'),
+      tags: [() => i18n.i18n.lockedString('tag1'), () => i18n.i18n.lockedString('tag2')],
+      options: [{value: 'val1', title: () => i18n.i18n.lockedString('Option 1')}],
+      reloadRequired: true,
     };
     SettingsUI.SettingUIRegistration.register(settingDescriptor, uiDescriptor);
 
     const resolved = SettingsUI.SettingUIRegistration.resolve(settingDescriptor);
-    assert.strictEqual(resolved, uiDescriptor);
+    assert.instanceOf(resolved, SettingsUI.SettingUIRegistration.SettingUI);
+    assert.strictEqual(resolved.category, Common.SettingRegistration.SettingCategory.GLOBAL);
+    assert.strictEqual(resolved.order, 10);
+    assert.strictEqual(resolved.title, 'Mock Setting Title');
+    assert.strictEqual(resolved.tags, 'tag1\0tag2');
+    assert.deepEqual(resolved.options,
+                     [{value: 'val1', title: i18n.i18n.lockedString('Option 1'), text: undefined, raw: undefined}]);
+    assert.isTrue(resolved.reloadRequired);
   });
 
-  it('resolves legacy setting registrations', () => {
+  it('resolves legacy setting registrations to SettingUI', () => {
     Common.SettingRegistration.registerSettingExtension({
       settingName: 'legacy-setting',
       settingType: Common.SettingRegistration.SettingType.BOOLEAN,
@@ -82,6 +95,7 @@ describe('SettingUIRegistration', () => {
       type: Common.Settings.SettingType.BOOLEAN,
       defaultValue: true,
     });
+    assert.instanceOf(resolved, SettingsUI.SettingUIRegistration.SettingUI);
     assert.strictEqual(resolved.category, Common.SettingRegistration.SettingCategory.CONSOLE);
   });
 
@@ -93,5 +107,86 @@ describe('SettingUIRegistration', () => {
 
   it('returns null when maybeResolve is called for an unregistered setting descriptor', () => {
     assert.isNull(SettingsUI.SettingUIRegistration.maybeResolve(settingDescriptor));
+  });
+
+  it('throws an error when trying to register a duplicate order value for the same category', () => {
+    SettingsUI.SettingUIRegistration.register(settingDescriptor, {
+      category: Common.SettingRegistration.SettingCategory.GLOBAL,
+      order: 1,
+    });
+
+    const otherDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+      name: 'other-setting',
+      type: Common.Settings.SettingType.BOOLEAN,
+      defaultValue: false,
+    };
+
+    assert.throws(() => {
+      SettingsUI.SettingUIRegistration.register(otherDescriptor, {
+        category: Common.SettingRegistration.SettingCategory.GLOBAL,
+        order: 1,
+      });
+    }, 'Duplicate order value \'1\' for settings category \'GLOBAL\'');
+  });
+
+  it('throws an error when registering a UI descriptor that clashes with a legacy setting category order', () => {
+    Common.SettingRegistration.registerSettingExtension({
+      settingName: 'legacy-setting',
+      settingType: Common.SettingRegistration.SettingType.BOOLEAN,
+      defaultValue: true,
+      category: Common.SettingRegistration.SettingCategory.CONSOLE,
+      order: 5,
+    });
+
+    assert.throws(() => {
+      SettingsUI.SettingUIRegistration.register(settingDescriptor, {
+        category: Common.SettingRegistration.SettingCategory.CONSOLE,
+        order: 5,
+      });
+    }, 'Duplicate order value \'5\' for settings category \'CONSOLE\'');
+  });
+
+  it('allows re-registering an order after SettingUIRegistration.resetSettings()', () => {
+    SettingsUI.SettingUIRegistration.register(settingDescriptor, {
+      category: Common.SettingRegistration.SettingCategory.GLOBAL,
+      order: 1,
+    });
+
+    SettingsUI.SettingUIRegistration.resetSettings();
+
+    const otherDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+      name: 'other-setting',
+      type: Common.Settings.SettingType.BOOLEAN,
+      defaultValue: false,
+    };
+
+    assert.doesNotThrow(() => {
+      SettingsUI.SettingUIRegistration.register(otherDescriptor, {
+        category: Common.SettingRegistration.SettingCategory.GLOBAL,
+        order: 1,
+      });
+    });
+  });
+
+  it('preserves UI category order validation when Common.SettingRegistration.resetSettings() is called', () => {
+    SettingsUI.SettingUIRegistration.register(settingDescriptor, {
+      category: Common.SettingRegistration.SettingCategory.GLOBAL,
+      order: 1,
+    });
+
+    Common.SettingRegistration.resetSettings();
+
+    const otherDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+      name: 'other-setting',
+      type: Common.Settings.SettingType.BOOLEAN,
+      defaultValue: false,
+    };
+
+    assert.throws(() => {
+      SettingsUI.SettingUIRegistration.register(otherDescriptor, {
+        category: Common.SettingRegistration.SettingCategory.GLOBAL,
+        order: 1,
+      });
+    }, 'Duplicate order value \'1\' for settings category \'GLOBAL\'');
   });
 });

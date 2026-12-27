@@ -62,7 +62,7 @@ class SharedResource : public ApiObjectBase {
     virtual bool HasAccess() const = 0;
     virtual bool IsDestroyed() const = 0;
     virtual void SetInitialized(bool initialized) = 0;
-    virtual bool IsInitialized() const = 0;
+    virtual bool IsResourceInitialized() const = 0;
 
   protected:
     // The shared contents the resource was created from. May be null.
@@ -108,7 +108,7 @@ class SharedResourceMemory : public ApiObjectBase, public WeakRefSupport<SharedR
     virtual Ref<SharedResourceMemoryContents> CreateContents();
 
     // Validate that the resource was created from this SharedResourceMemory.
-    MaybeError ValidateResourceCreatedFromSelf(SharedResource* resource);
+    MaybeValError ValidateResourceCreatedFromSelf(SharedResource* resource);
 
     template <typename Resource, typename BeginAccessDescriptor>
     MaybeError BeginAccess(Resource* resource, const BeginAccessDescriptor* rawDescriptor);

@@ -75,8 +75,7 @@ class VivaldiIOSTranslateClient
                        translate::TranslateErrors error_type,
                        bool triggered_from_menu) override;
   bool IsTranslatableURL(const GURL& url) override;
-  void CheckIfPdfIsTranslatable(
-      base::OnceCallback<void(bool)> callback) override;
+  bool IsReadingModeOpen() const override;
 
  private:
   friend class web::WebStateUserData<VivaldiIOSTranslateClient>;

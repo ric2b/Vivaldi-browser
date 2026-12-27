@@ -28,7 +28,7 @@ bool FormatJSON(std::string& json) {
 }  // namespace
 
 TEST(AdBlockIosRuleCompilerTest, SimpleRule) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RequestFilterRule rule;
   RuleParser rule_parser(&parse_result, {});
@@ -67,12 +67,11 @@ TEST(AdBlockIosRuleCompilerTest, SimpleRule) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, RuleWithResource) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("something$script");
@@ -112,12 +111,11 @@ TEST(AdBlockIosRuleCompilerTest, RuleWithResource) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, SubdocumentRule) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("something$subdocument");
@@ -144,12 +142,11 @@ TEST(AdBlockIosRuleCompilerTest, SubdocumentRule) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, RuleWithParty) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("something_from_self$script,~third-party");
@@ -194,12 +191,11 @@ TEST(AdBlockIosRuleCompilerTest, RuleWithParty) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, AllowRuleWithResource) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("@@something$script");
@@ -224,12 +220,11 @@ TEST(AdBlockIosRuleCompilerTest, AllowRuleWithResource) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, AnchoredRules) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("|https://example.com/$script");
@@ -281,12 +276,11 @@ TEST(AdBlockIosRuleCompilerTest, AnchoredRules) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, WildcardsAndSpecialCharsRules) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("part1*part2?part(3)$ping");
@@ -337,12 +331,11 @@ TEST(AdBlockIosRuleCompilerTest, WildcardsAndSpecialCharsRules) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, RulesWithHost) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("advert$host=example.com,image");
@@ -441,12 +434,11 @@ TEST(AdBlockIosRuleCompilerTest, RulesWithHost) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, RegexRules) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("/ad(vert)?[0-9]$/$image");
@@ -474,90 +466,11 @@ TEST(AdBlockIosRuleCompilerTest, RegexRules) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
-TEST(AdBlockIosRuleCompilerTest, DocumentRulesWithoutStrictBlocking) {
-  RuleSourceSettings settings;
-  ParseResult parse_result;
-  RuleParser rule_parser(&parse_result, {});
-  rule_parser.Parse("evil$document");
-  rule_parser.Parse("dangerous$script,document");
-  rule_parser.Parse("@@good$image,document");
-  std::string expected(R"===({
-    "network": {
-      "block": {
-        "generic": [
-          {
-            "trigger": {
-              "url-filter": "dangerous",
-              "resource-type": [
-                "script"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          }
-        ]
-      },
-      "allow" : [
-        {
-          "trigger": {
-            "url-filter": "good",
-
-            "resource-type": [
-              "image"
-            ]
-          },
-          "action": {
-            "type": "ignore-previous-rules"
-          }
-        },
-        {
-          "trigger": {
-            "url-filter": ".*",
-            "if-top-url": [ "good" ]
-          },
-          "action": {
-            "type": "ignore-previous-rules"
-          }
-        }
-      ]
-    },
-    "cosmetic": {
-      "allow": {
-        "generic" : [ {
-          "trigger": {
-            "url-filter": ".*",
-            "if-top-url": [ "good" ]
-          },
-          "action": {
-            "type": "ignore-previous-rules"
-          }
-        } ],
-        "specific" : [ {
-          "trigger": {
-            "url-filter": ".*",
-            "if-top-url": [ "good" ]
-          },
-          "action": {
-            "type": "ignore-previous-rules"
-          }
-        } ]
-      }
-    },
-    "scriptlets": [],
-    "version": 3
-  })===");
-  ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
-}
-
-TEST(AdBlockIosRuleCompilerTest, DocumentRulesWithStrictBlocking) {
-  RuleSourceSettings settings;
+TEST(AdBlockIosRuleCompilerTest, DocumentRules) {
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("evil$document");
@@ -642,12 +555,11 @@ TEST(AdBlockIosRuleCompilerTest, DocumentRulesWithStrictBlocking) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(true, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, OtherActivations) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("@@no.generic.blocks$genericblock");
@@ -717,12 +629,11 @@ TEST(AdBlockIosRuleCompilerTest, OtherActivations) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, RulesWithIncludedDomains) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("danger$domain=evil.com|bad.*,script");
@@ -772,12 +683,11 @@ TEST(AdBlockIosRuleCompilerTest, RulesWithIncludedDomains) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, RulesWithExcludedDomains) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("danger$domain=~nice.com,script");
@@ -827,12 +737,11 @@ TEST(AdBlockIosRuleCompilerTest, RulesWithExcludedDomains) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, BlockRuleWithInclusionsAndExclusions) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse(
@@ -883,12 +792,11 @@ TEST(AdBlockIosRuleCompilerTest, BlockRuleWithInclusionsAndExclusions) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, BlockRuleWithInclusionsCancelledByExclusions) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("something$domain=example.com|~example.com");
@@ -899,12 +807,11 @@ TEST(AdBlockIosRuleCompilerTest, BlockRuleWithInclusionsCancelledByExclusions) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, BlockRuleWithSuperfluousExclusions) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("something$domain=evil.com|~nice.com,script");
@@ -935,12 +842,11 @@ TEST(AdBlockIosRuleCompilerTest, BlockRuleWithSuperfluousExclusions) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, AllowRuleWithInclusionsAndExclusions) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse(
@@ -972,12 +878,11 @@ TEST(AdBlockIosRuleCompilerTest, AllowRuleWithInclusionsAndExclusions) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, GenericCosmeticHideRule) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("##.adfoo");
@@ -998,12 +903,11 @@ TEST(AdBlockIosRuleCompilerTest, GenericCosmeticHideRule) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, SpecificCosmeticHideRule) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("example.com##.ad");
@@ -1043,12 +947,11 @@ TEST(AdBlockIosRuleCompilerTest, SpecificCosmeticHideRule) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, CosmeticAllowRule) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
   ParseResult parse_result;
   RuleParser rule_parser(&parse_result, {});
   rule_parser.Parse("example.com#@#.show");
@@ -1075,14 +978,14 @@ TEST(AdBlockIosRuleCompilerTest, CosmeticAllowRule) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 
 TEST(AdBlockIosRuleCompilerTest, AbpSnippetRule) {
-  RuleSourceSettings settings;
+  RuleParser::RuleSourceSettingsImpl settings;
+  settings.public_settings.allow_abp_snippets = true;
   ParseResult parse_result;
-  RuleParser rule_parser(&parse_result, {.allow_abp_snippets = true});
+  RuleParser rule_parser(&parse_result, settings);
   rule_parser.Parse(
       "example.com#$#log 'Some log'; abort-on-property-write atob");
   std::string expected(R"===({
@@ -1106,7 +1009,6 @@ TEST(AdBlockIosRuleCompilerTest, AbpSnippetRule) {
     "version": 3
   })===");
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(CompileIosRulesToString(false, parse_result, settings, true),
-            expected);
+  EXPECT_EQ(CompileIosRulesToString(parse_result, settings, true), expected);
 }
 }  // namespace adblock_filter

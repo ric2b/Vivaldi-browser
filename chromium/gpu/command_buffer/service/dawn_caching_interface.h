@@ -14,8 +14,9 @@
 #include "base/containers/flat_set.h"
 #include "base/containers/linked_list.h"
 #include "base/functional/callback.h"
-#include "base/memory/memory_pressure_listener.h"
 #include "base/memory/ref_counted.h"
+#include "base/memory_coordinator/memory_limit.h"
+#include "base/memory_coordinator/utils.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
 #include "base/trace_event/memory_dump_provider.h"
@@ -108,7 +109,12 @@ class GPU_GLES2_EXPORT DawnCachingInterfaceFactory
   // released.
   void ReleaseHandle(const gpu::GpuDiskCacheHandle& handle);
 
-  void PurgeMemory(base::MemoryPressureLevel memory_pressure_level);
+  // Memory coordinator interface:
+  // Triggers immediate eviction of cache entries down to `memory_limit`.
+  void OnReleaseMemory(base::MemoryLimit memory_limit);
+  // Updates the target cache size limit non-destructively without forcing
+  // immediate eviction.
+  void OnUpdateMemoryLimit(base::MemoryLimit memory_limit);
 
   // base::trace_event::MemoryDumpProvider implementation.
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
@@ -126,6 +132,8 @@ class GPU_GLES2_EXPORT DawnCachingInterfaceFactory
 
   // Map that holds existing backends.
   base::flat_map<gpu::GpuDiskCacheHandle, scoped_refptr<MemoryCache>> backends_;
+
+  base::MemoryLimit current_memory_limit_ = base::kNoMemoryPressureThreshold;
 };
 
 }  // namespace gpu::webgpu

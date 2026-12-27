@@ -21,6 +21,7 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/affiliations/core/browser/affiliation_utils.h"
+#include "components/affiliations/core/browser/match_type.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/logging/log_manager.h"
@@ -40,16 +41,19 @@
 #include "components/password_manager/core/browser/password_store/password_store_interface.h"
 #include "components/password_manager/core/browser/password_store/password_store_util.h"
 #include "components/password_manager/core/browser/password_store/stored_credential.h"
+#include "components/password_manager/core/browser/password_sync_util.h"
+#include "components/password_manager/core/common/password_manager_constants.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
+#include "crypto/process_bound_string.h"
 #include "url/url_util.h"
-#include "components/password_manager/core/browser/password_sync_util.h"
 
 using autofill::password_generation::PasswordGenerationType;
 using password_manager::PasswordForm;
 using password_manager::StoredCredential;
+using password_manager::constants::kSpecialSymbols;
 
 namespace password_manager_util {
 namespace {
@@ -162,6 +166,14 @@ bool IsSavingBlockedByTrustedVaultError(
           client->GetSyncService())) {
     return false;
   }
+
+  // The updates of the locally stored passwords should not be blocked by
+  // trusted vault errors.
+  if (form_manager && form_manager->IsPasswordUpdate() &&
+      !form_manager->IsUpdateAffectingPasswordsStoredInTheGoogleAccount()) {
+    return false;
+  }
+
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
   const password_manager::PasswordStoreInterface* account_store =
       client->GetAccountPasswordStore();
@@ -171,16 +183,6 @@ bool IsSavingBlockedByTrustedVaultError(
          base::FeatureList::IsEnabled(
              password_manager::features::kPasswordSaveInContextErrorResolution);
 #else  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-  // The updates of the locally stored passwords should not be blocked by
-  // trusted vault errors.
-  // TODO(crbug.com/538573597): Allow updating locally saved passwords despite
-  // the trusted vault error on Android.
-  // TODO(crbug.com/538569490): Allow updating locally saved passwords despite
-  // the trusted vault error on iOS.
-  if (form_manager->IsPasswordUpdate() &&
-      !form_manager->IsUpdateAffectingPasswordsStoredInTheGoogleAccount()) {
-    return false;
-  }
   bool has_trusted_vault_error = false;
   bool has_other_blocking_errors = false;
   // It might be that the credential is updated in both stores. In this case
@@ -214,10 +216,17 @@ bool IsSavingBlockedByTrustedVaultError(
 }
 
 bool IsSavingBlockedByRecoverableError(
-    const password_manager::PasswordManagerClient* client) {
+    const password_manager::PasswordManagerClient* client,
+    const password_manager::PasswordFormManagerForUI* form_manager) {
 #if BUILDFLAG(IS_IOS)
   if (!password_manager::sync_util::HasChosenToSyncPasswords(
           client->GetSyncService())) {
+    return false;
+  }
+  // The updates of the locally stored passwords should not be blocked by
+  // recoverable errors.
+  if (form_manager && form_manager->IsPasswordUpdate() &&
+      !form_manager->IsUpdateAffectingPasswordsStoredInTheGoogleAccount()) {
     return false;
   }
   const password_manager::PasswordStoreInterface* account_store =
@@ -248,22 +257,22 @@ std::string_view GetSignonRealmWithProtocolExcluded(const PasswordForm& form) {
 
 GetLoginMatchType GetMatchType(const password_manager::PasswordForm& form) {
   CHECK(form.match_type.has_value());
-  if (form.match_type.value() == PasswordForm::MatchType::kExact) {
+  if (form.match_type.value() == affiliations::MatchType::kExact) {
     return GetLoginMatchType::kExact;
   }
 
   if (static_cast<int>(form.match_type.value() &
-                       PasswordForm::MatchType::kAffiliated)) {
+                       affiliations::MatchType::kAffiliated)) {
     return GetLoginMatchType::kAffiliated;
   }
 
   if (static_cast<int>(form.match_type.value() &
-                       PasswordForm::MatchType::kPSL)) {
+                       affiliations::MatchType::kPSL)) {
     return GetLoginMatchType::kPSL;
   }
 
   if (static_cast<int>(form.match_type.value() &
-                       PasswordForm::MatchType::kGrouped)) {
+                       affiliations::MatchType::kGrouped)) {
     return GetLoginMatchType::kGrouped;
   }
 
@@ -272,22 +281,22 @@ GetLoginMatchType GetMatchType(const password_manager::PasswordForm& form) {
 
 GetLoginMatchType GetMatchType(const password_manager::StoredCredential& form) {
   CHECK(form.match_type.has_value());
-  if (form.match_type.value() == PasswordForm::MatchType::kExact) {
+  if (form.match_type.value() == affiliations::MatchType::kExact) {
     return GetLoginMatchType::kExact;
   }
 
   if (static_cast<int>(form.match_type.value() &
-                       PasswordForm::MatchType::kAffiliated)) {
+                       affiliations::MatchType::kAffiliated)) {
     return GetLoginMatchType::kAffiliated;
   }
 
   if (static_cast<int>(form.match_type.value() &
-                       PasswordForm::MatchType::kPSL)) {
+                       affiliations::MatchType::kPSL)) {
     return GetLoginMatchType::kPSL;
   }
 
   if (static_cast<int>(form.match_type.value() &
-                       PasswordForm::MatchType::kGrouped)) {
+                       affiliations::MatchType::kGrouped)) {
     return GetLoginMatchType::kGrouped;
   }
 
@@ -420,11 +429,14 @@ const StoredCredential* GetMatchForUpdating(
     return nullptr;
   }
 
+  crypto::SecureU16String submitted_form_password_value =
+      submitted_form.password_value.secure_value();
+
   if (IsEligibleForEmptyUsernameMatching(submitted_form)) {
     // Prioritize matching by password value.
     const StoredCredential* best_match = nullptr;
     for (const StoredCredential* stored_match : credentials) {
-      if (stored_match->password_value == submitted_form.password_value &&
+      if (stored_match->password_value == submitted_form_password_value &&
           (!best_match || IsBetterMatchStored(*stored_match, *best_match))) {
         best_match = stored_match;
       }
@@ -441,7 +453,7 @@ const StoredCredential* GetMatchForUpdating(
     const bool password_change_should_update_match =
         submitted_form.type == PasswordForm::Type::kChangeSubmission &&
         // Password change should update all matches that are PSL or stronger.
-        username_match->match_type < PasswordForm::MatchType::kGrouped;
+        username_match->match_type < affiliations::MatchType::kGrouped;
     if (!IsCredentialWeakMatch(*username_match) ||
         password_change_should_update_match) {
       return username_match;

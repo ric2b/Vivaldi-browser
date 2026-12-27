@@ -9,7 +9,9 @@ import android.view.WindowManager;
 
 import androidx.annotation.VisibleForTesting;
 
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.Callback;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -18,8 +20,8 @@ import org.chromium.chrome.browser.lifecycle.StartStopWithNativeObserver;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
-import org.chromium.ui.base.DeviceFormFactor;
 
+import java.util.List;
 import java.util.Set;
 
 /** Helper class that keeps the screen on while an Actor task is active. */
@@ -91,7 +93,17 @@ public class ActorTaskHelper implements ActorKeyedService.Observer, StartStopWit
 
     @Override
     public void onStopWithNative() {
-        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(mActivity)) {
+        if (ActorUtils.isBackgroundActuationEnabled()) {
+            TabModelSelector selector = mTabModelSelectorSupplier.get();
+            assert selector != null;
+            ActorForegroundServiceController.get().transitionActiveTasksToBackground(selector);
+            if (!ApplicationStatus.hasVisibleActivities()) {
+                ActorForegroundServiceManager manager = ActorForegroundServiceManager.getInstance();
+                if (manager != null) {
+                    manager.resendWorkingNotifications();
+                }
+            }
+        } else if (DeviceInfo.isDesktop()) {
             // TODO(b/537362347): Update method to remove usage of getCurrentActingTab() when
             // refactoring for multi-task.
             mActingTab = getCurrentActingTab();
@@ -158,6 +170,9 @@ public class ActorTaskHelper implements ActorKeyedService.Observer, StartStopWit
 
     /** Stops any active Actor tasks that belong to this window when the activity is destroyed. */
     public void onDestroy() {
+        if (ActorUtils.isBackgroundActuationEnabled()) {
+            return;
+        }
         forEachActiveTask(
                 task -> {
                     if (isTaskInCurrentWindow(task) && mActorService != null) {
@@ -185,6 +200,9 @@ public class ActorTaskHelper implements ActorKeyedService.Observer, StartStopWit
     }
 
     private @Nullable Tab getCurrentActingTab() {
+        maybeGetActorService();
+        if (mActorService == null) return null;
+
         TabModelSelector selector = mTabModelSelectorSupplier.get();
         if (selector == null) return null;
 
@@ -206,5 +224,37 @@ public class ActorTaskHelper implements ActorKeyedService.Observer, StartStopWit
             return tabIds.iterator().next();
         }
         return Tab.INVALID_TAB_ID;
+    }
+
+    /**
+     * Helper to find the tab in a list that was most recently acted on by a task.
+     *
+     * @param tabs List of candidate tabs.
+     * @param taskId The ID of the task, or null.
+     * @return The tab matching the task's last acted tabs, or the last tab in the list.
+     */
+    public static @Nullable Tab getLastActiveTabForTask(List<Tab> tabs, @Nullable Integer taskId) {
+        if (tabs == null || tabs.isEmpty()) {
+            return null;
+        }
+        if (taskId != null) {
+            Profile profile = tabs.get(0).getProfile();
+            if (profile != null) {
+                ActorKeyedService service =
+                        ActorKeyedServiceFactory.getForProfile(profile.getOriginalProfile());
+                if (service != null) {
+                    ActorTask task = service.getTask(taskId);
+                    if (task != null) {
+                        Set<Integer> lastActedTabs = task.getLastActedTabs();
+                        for (Tab tab : tabs) {
+                            if (lastActedTabs.contains(tab.getId())) {
+                                return tab;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return tabs.get(tabs.size() - 1);
     }
 }

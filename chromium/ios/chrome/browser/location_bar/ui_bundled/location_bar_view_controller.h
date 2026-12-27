@@ -14,8 +14,8 @@
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 
 // Vivaldi
+#import "ios/adblocker/vivaldi_atb_blocking_option.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_steady_view.h"
-#import "ios/ui/ad_tracker_blocker/vivaldi_atb_setting_type.h"
 // End Vivaldi
 
 @protocol ActivityServiceCommands;
@@ -29,6 +29,7 @@
 @class LayoutGuideCenter;
 @protocol LensCommands;
 @protocol LensOverlayCommands;
+@protocol LocationBarContentSizeDelegate;
 @protocol LocationBarMutator;
 @protocol LocationBarOffsetProvider;
 @class LocationBarViewController;
@@ -178,6 +179,24 @@ enum class CustomLeadingViewType;
 // Whether Lens overlay is currently visible.
 @property(nonatomic, assign) BOOL lensOverlayVisible;
 
+// The layout guide constrained to the steady view. Only available when non-text
+// only.
+@property(nonatomic, readonly) UILayoutGuide* steadyViewLayoutGuide;
+
+// Delegate notified when the content displayed by this location bar changed, as
+// this changes the width the location bar needs.
+@property(nonatomic, weak) id<LocationBarContentSizeDelegate>
+    contentSizeDelegate;
+
+// Initializes the view controller, optionally configured as text-only with
+// icons.
+- (instancetype)initWithTextOnly:(BOOL)textOnly NS_DESIGNATED_INITIALIZER;
+
+- (instancetype)init;
+- (instancetype)initWithCoder:(NSCoder*)coder NS_UNAVAILABLE;
+- (instancetype)initWithNibName:(NSString*)nibNameOrNil
+                         bundle:(NSBundle*)nibBundleOrNil NS_UNAVAILABLE;
+
 // Sets the edit view to use in the editing state. This must be set before the
 // view of this view controller is initialized. This must only be called once.
 - (void)setEditView:(UIView<TextFieldViewContaining>*)editView;
@@ -263,8 +282,9 @@ enum class CustomLeadingViewType;
 
 // Vivaldi
 @property(nonatomic, strong) UIColor* locationBarContainerColor;
-// Ad and Tracker Blocker Setting for acurrent/active web state.
-@property(nonatomic, assign) ATBSettingType atbSettingForActiveWebState;
+// Ad and Tracker Blocker option for the current active web state.
+@property(nonatomic, strong)
+    VivaldiATBBlockingOption* atbOptionForActiveWebState;
 - (LocationBarSteadyView*)sharingSourceView;
 - (void)setLoadingState:(BOOL)loading;
 - (void)updateSteadyViewColorSchemeWithColor:(UIColor*)tintColor;
@@ -275,6 +295,8 @@ enum class CustomLeadingViewType;
                     domain:(NSString*)domain
                   showFull:(BOOL)showFull
                   clipTail:(BOOL)clipTail;
+// Updates the leading button for Vivaldi Reader Mode in the active tab.
+- (void)updateVivaldiReaderModeActive:(BOOL)active;
 // End Vivaldi
 
 @end

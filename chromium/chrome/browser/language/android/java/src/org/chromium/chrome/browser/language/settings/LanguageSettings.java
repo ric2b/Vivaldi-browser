@@ -88,18 +88,62 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
         mPageTitle.set(getString(R.string.language_settings));
         mPrefChangeRegistrar = PrefServiceUtil.createFor(getProfile());
 
+        // Create the correct version of language settings.
+        boolean detailed = shouldShowDetailedPreferences();
         // Vivaldi
         if (BuildConfig.IS_VIVALDI)
             createDetailedPreferences();
-        else
-        // Create the correct version of language settings.
-        if (shouldShowDetailedPreferences()) {
+        else // Vivaldi
+        if (detailed) {
             createDetailedPreferences();
         } else {
             createBasicPreferences();
         }
 
+        listenForSelectedLanguages(detailed);
+
         LanguagesManager.recordImpression(LanguagesManager.LanguageSettingsPageType.PAGE_MAIN);
+    }
+
+    /**
+     * Listens for each kind of language this page asks the picker for.
+     *
+     * <p>Listening here, rather than when the picker is opened, is what lets the selection arrive
+     * under Url navigation: the picker occupies this page's navigation entry, so by the time it has
+     * a selection this instance is gone and a new one has been created to receive it. Each picker
+     * has its own key, so a selection can only be applied as what it was asked for.
+     *
+     * @param detailed Whether the detailed preferences were created. Only they have an app language
+     *     and a translate target to apply a selection to.
+     */
+    private void listenForSelectedLanguages(boolean detailed) {
+        if (!SelectLanguageFragment.usesUrlNavigation(this)) return;
+
+        listenForSelectedLanguage(
+                SelectLanguageFragment.ContentLanguagePickerFragment.class,
+                REQUEST_CODE_ADD_ACCEPT_LANGUAGE);
+        if (!detailed) return;
+
+        listenForSelectedLanguage(
+                SelectLanguageFragment.AppLanguagePickerFragment.class,
+                REQUEST_CODE_CHANGE_APP_LANGUAGE);
+        listenForSelectedLanguage(
+                SelectLanguageFragment.TranslateTargetLanguagePickerFragment.class,
+                REQUEST_CODE_CHANGE_TARGET_LANGUAGE);
+    }
+
+    private void listenForSelectedLanguage(
+            Class<? extends SelectLanguageFragment> picker, int requestCode) {
+        getParentFragmentManager()
+                .setFragmentResultListener(
+                        SelectLanguageFragment.resultKey(picker),
+                        this,
+                        (String requestKey, Bundle result) -> {
+                            String code =
+                                    result.getString(SelectLanguageFragment.KEY_SELECTED_LANGUAGE);
+                            assumeNonNull(code);
+                            onSelectLanguageResult(requestCode, code);
+                        });
     }
 
     @Override
@@ -195,7 +239,7 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
         appLanguagePreference.useLanguageItemForTitle(true);
         setSelectLanguageLauncher(
                 appLanguagePreference,
-                LanguagesManager.LanguageListType.UI_LANGUAGES,
+                SelectLanguageFragment.AppLanguagePickerFragment.class,
                 REQUEST_CODE_CHANGE_APP_LANGUAGE,
                 LanguagesManager.LanguageSettingsPageType.CHANGE_CHROME_LANGUAGE);
 
@@ -242,7 +286,7 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
                 getProfile(), TranslateBridge.getTargetLanguageForChromium(getProfile()));
         setSelectLanguageLauncher(
                 targetLanguagePreference,
-                LanguagesManager.LanguageListType.TARGET_LANGUAGES,
+                SelectLanguageFragment.TranslateTargetLanguagePickerFragment.class,
                 REQUEST_CODE_CHANGE_TARGET_LANGUAGE,
                 LanguagesManager.LanguageSettingsPageType.CHANGE_TARGET_LANGUAGE);
         mPrefChangeRegistrar.addObserver(
@@ -388,7 +432,7 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
         LanguagesManager.recordImpression(
                 LanguagesManager.LanguageSettingsPageType.CONTENT_LANGUAGE_ADD_LANGUAGE);
         launchSelectLanguage(
-                LanguagesManager.LanguageListType.ACCEPT_LANGUAGES,
+                SelectLanguageFragment.ContentLanguagePickerFragment.class,
                 REQUEST_CODE_ADD_ACCEPT_LANGUAGE);
     }
 
@@ -407,13 +451,13 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
      * Set preference's OnPreferenceClickListener to launch the Select Language Fragment.
      *
      * @param preference The Preference to set listener on.
-     * @param languageListType The language options code to filter selectable languages.
+     * @param picker The picker to launch, which determines the selectable languages.
      * @param requestCode The code to return from the select language fragment with.
      * @param pageType The LanguageSettingsPageType to record impression for.
      */
     private void setSelectLanguageLauncher(
             Preference preference,
-            @LanguagesManager.LanguageListType int languageListType,
+            Class<? extends SelectLanguageFragment> picker,
             int requestCode,
             @LanguagesManager.LanguageSettingsPageType int pageType) {
         preference.setOnPreferenceClickListener(
@@ -421,29 +465,37 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
                     @Override
                     public boolean onPreferenceClick(Preference preference) {
                         LanguagesManager.recordImpression(pageType);
-                        launchSelectLanguage(languageListType, requestCode);
+                        launchSelectLanguage(picker, requestCode);
                         return true;
                     }
                 });
     }
 
     /**
-     * Launch the SelectLanguageFragment with launch and request codes to select a single language.
+     * Launch a SelectLanguageFragment with launch and request codes to select a single language.
      *
-     * @param languageListType The language options code to filter selectable languages.
+     * @param picker The picker to launch, which determines the selectable languages.
      * @param requestCode The code to return from the select language fragment with.
      */
     private void launchSelectLanguage(
-            @LanguagesManager.LanguageListType int languageListType, final int requestCode) {
-        Bundle args = new Bundle();
-        args.putShort(SelectLanguageFragment.KEY_POTENTIAL_LANGUAGES, (short) languageListType);
+            Class<? extends SelectLanguageFragment> picker, final int requestCode) {
+        if (SelectLanguageFragment.usesUrlNavigation(this)) {
+            // The selection comes back through the listener registered in onCreatePreferences(),
+            // so this page does not need to survive to receive it.
+            SettingsNavigationFactory.createSettingsNavigation(getContext())
+                    .startSettings(
+                            getActivity(),
+                            picker,
+                            /* fragmentArgs= */ null,
+                            /* addToBackStack= */ true);
+            return;
+        }
 
         if (!ChromeFeatureList.sSettingsSingleActivity.isEnabled()) {
             // Use an Intent with extra. Return value is received via onActivityResult.
             Intent intent =
                     SettingsNavigationFactory.createSettingsNavigation()
-                            .createSettingsIntent(
-                                    getActivity(), SelectLanguageFragment.class, args);
+                            .createSettingsIntent(getActivity(), picker, /* fragmentArgs= */ null);
             startActivityForResult(intent, requestCode);
             return;
         }
@@ -459,11 +511,14 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
                     assumeNonNull(code);
                     onSelectLanguageResult(requestCode, code);
                 });
+        // Deliberately uses the non-tab-scoped navigation. Language selection relies on the
+        // androidx Fragment Result API, which requires this fragment to stay alive on the fragment
+        // back stack until SelectLanguageFragment pops itself.
         SettingsNavigationFactory.createSettingsNavigation()
                 .startSettings(
                         getActivity(),
-                        SelectLanguageFragment.class,
-                        args,
+                        picker,
+                        /* fragmentArgs= */ null,
                         /* addToBackStack= */ true);
     }
 
@@ -475,6 +530,20 @@ public class LanguageSettings extends ChromeBaseSettingsFragment
     private void setLanguageListPreferenceClickListener(LanguageItemListPreference listPreference) {
         listPreference.setOnPreferenceClickListener(
                 preference -> {
+                    if (SelectLanguageFragment.usesUrlNavigation(this)) {
+                        SettingsNavigationFactory.createSettingsNavigation(getContext())
+                                .startSettings(
+                                        getActivity(),
+                                        listPreference.getFragmentClass(),
+                                        /* fragmentArgs= */ null,
+                                        /* addToBackStack= */ true);
+                        return true;
+                    }
+
+                    // Deliberately uses the non-tab-scoped navigation so the list page is pushed
+                    // onto the fragment back stack. SelectLanguageFragment, launched from that
+                    // page, returns its result by popping the back stack, so the list page must be
+                    // on it. See the comment in launchSelectLanguage().
                     SettingsNavigationFactory.createSettingsNavigation()
                             .startSettings(
                                     getActivity(),

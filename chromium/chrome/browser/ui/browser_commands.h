@@ -25,6 +25,11 @@
 #include "ui/actions/actions.h"
 #include "ui/base/window_open_disposition.h"
 
+// Vivaldi VB-130893, VB-130892
+namespace vivaldi {
+  struct TabDuplicateParams;
+}
+
 class BrowserWindowInterface;
 class CommandObserver;
 class GURL;
@@ -228,8 +233,10 @@ bool GroupAllUngroupedTabs(BrowserWindowInterface* browser);
 bool CanGroupAllUngroupedTabs(BrowserWindowInterface* browser);
 // Creates a new tab at the end of the group which last had the active tab.
 void AddNewTabToRecentGroup(BrowserWindowInterface* browser);
-// Unfocuses the currently focused tab group, if any.
-void UnfocusTabGroup(BrowserWindowInterface* browser);
+// Exits tab group focus mode in `browser` if a group is currently focused,
+// recording `exit_reason` in metrics.
+void ExitFocusMode(BrowserWindowInterface* browser,
+                   TabGroupFocusExitReason exit_reason);
 
 void MuteSiteForKeyboardFocusedTab(BrowserWindowInterface* browser);
 bool HasKeyboardFocusedTab(const BrowserWindowInterface* browser);
@@ -273,6 +280,7 @@ bool CanGenerateQrCode(BrowserWindowInterface* browser);
 void GenerateQRCode(BrowserWindowInterface* browser);
 void SharingHub(BrowserWindowInterface* browser);
 void ScreenshotCapture(BrowserWindowInterface* browser);
+void ShowTtcMenuItem(BrowserWindowInterface* browser);
 void SavePage(BrowserWindowInterface* browser);
 bool CanSavePage(const BrowserWindowInterface* browser);
 void Print(BrowserWindowInterface* browser);
@@ -293,6 +301,7 @@ void FindInPage(BrowserWindowInterface* browser, bool find_next, bool forward_di
 void ShowTabSearch(BrowserWindowInterface* browser);
 void CloseTabSearch(BrowserWindowInterface* browser);
 void ToggleTabSearchPin(BrowserWindowInterface* browser);
+void ToggleTabScrollButtonsPin(BrowserWindowInterface* browser);
 void ToggleContextualTasksSidePanel(BrowserWindowInterface* browser);
 void ToggleContextualTasksSidePanelZeroState(BrowserWindowInterface* browser);
 void ToggleVerticalTabs(BrowserWindowInterface* browser);
@@ -380,12 +389,13 @@ void ProcessInterceptedChromeURLNavigationInIncognito(BrowserWindowInterface* br
                                                       const GURL& url);
 void ExecLensOverlay(BrowserWindowInterface* browser);
 void ExecLensRegionSearch(BrowserWindowInterface* browser);
+void ExecAskGoogleAboutThisPage(BrowserWindowInterface* browser);
 
 // Added by Vivaldi.
 content::WebContents* VivaldiDuplicateTabAt(BrowserWindowInterface* browser,
                                             int index,
                                             int dst_index,
-                                            int add_types);
+                                            vivaldi::TabDuplicateParams *args);
 
 }  // namespace chrome
 

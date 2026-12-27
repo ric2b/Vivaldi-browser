@@ -7,10 +7,12 @@ import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import * as Platform from '../../core/platform/platform.js';
+import * as Root from '../../core/root/root.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Persistence from '../../models/persistence/persistence.js';
 import * as Workspace from '../../models/workspace/workspace.js';
 import * as NetworkForward from '../../panels/network/forward/forward.js';
+import * as Buttons from '../../ui/components/buttons/buttons.js';
 import * as Input from '../../ui/components/input/input.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import * as Lit from '../../ui/lit/lit.js';
@@ -18,6 +20,7 @@ import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 import * as Sources from '../sources/sources.js';
 
 import * as NetworkComponents from './components/components.js';
+import {NetworkPanel} from './NetworkPanel.js';
 import {ShowMoreDetailsWidget} from './ShowMoreDetailsWidget.js';
 
 const {render, html} = Lit;
@@ -59,19 +62,19 @@ const UIStrings = {
   /**
    * @description Text in Request Headers View of the Network panel
    */
-  referrerPolicy: 'Referrer Policy',
+  referrerPolicy: 'Referrer policy',
   /**
    * @description Text in Network Log View Columns of the Network panel
    */
-  remoteAddress: 'Remote Address',
+  remoteAddress: 'Remote address',
   /**
    * @description Text in Request Headers View of the Network panel
    */
-  requestHeaders: 'Request Headers',
+  requestHeaders: 'Request headers',
   /**
    * @description The HTTP method of a request
    */
-  requestMethod: 'Request Method',
+  requestMethod: 'Request method',
   /**
    * @description The URL of a request
    */
@@ -85,13 +88,23 @@ const UIStrings = {
    */
   earlyHintsHeaders: 'Early hints headers',
   /**
+   * @description Warning in the Early hints headers section when the Disable cache setting prevents Early Hints preloads.
+   */
+  earlyPreloadsIgnoredCacheDisabledWarning:
+      'Early Hints preloads were ignored because cache is disabled. Enable cache and reload the page to use them.',
+  /**
    * @description Title text for a link to the Sources panel to the file containing the header override definitions
    */
   revealHeaderOverrides: 'Reveal header override definitions',
   /**
    * @description HTTP response code
    */
-  statusCode: 'Status Code',
+  statusCode: 'Status code',
+  /**
+   * @description Text in Request Headers View of the Network panel for opening a backend link with a named service
+   * @example {Dashboard} PH1
+   */
+  openWith: 'Open with {PH1}',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/network/RequestHeadersView.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -99,11 +112,13 @@ const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 interface ViewInput {
   showRequestHeadersText: boolean;
   showResponseHeadersText: boolean;
+  cacheDisabled: boolean;
   request: SDK.NetworkRequest.NetworkRequest;
   toggleShowRawResponseHeaders: () => void;
   toggleShowRawRequestHeaders: () => void;
   revealHeadersFile?: () => void;
   toReveal?: {section: NetworkForward.UIRequestLocation.UIHeaderSection, header?: string};
+  backendLink: {label: string, url: URL}|null;
 }
 type View = (input: ViewInput, output: object, target: HTMLElement) => void;
 
@@ -184,7 +199,10 @@ export const DEFAULT_VIEW: View = (input, _output, target) => {
             additionalContent: undefined,
             forceOpen: input.toReveal?.section === NetworkForward.UIRequestLocation.UIHeaderSection.EARLY_HINTS,
             loggingContext: 'early-hints-headers',
-            contents: input.showResponseHeadersText ?
+            contents: html`
+              ${input.cacheDisabled && hasEarlyHintsPreload(input.request.earlyHintsHeaders) ?
+                renderEarlyHintsWarning() : Lit.nothing}
+              ${input.showResponseHeadersText ?
               renderRawHeaders(input.request.responseHeadersText) :
               html`
             <devtools-early-hints-header-section .data=${
@@ -193,6 +211,7 @@ export const DEFAULT_VIEW: View = (input, _output, target) => {
                 toReveal: input.toReveal,
               } as NetworkComponents.ResponseHeaderSection
               .ResponseHeaderSectionData}></devtools-early-hints-header-section>
+                `}
               `,
           })}
         ${renderCategory({
@@ -201,7 +220,7 @@ export const DEFAULT_VIEW: View = (input, _output, target) => {
           title: i18nString(UIStrings.responseHeaders),
           headerCount: input.request.sortedResponseHeaders.length,
           checked: input.request.responseHeadersText ? input.showResponseHeadersText : undefined,
-          additionalContent: renderHeaderOverridesLink(input),
+          additionalContent: html`<div>${renderHeaderOverridesLink(input)}${renderBackendLinkButton(input)}</div>`,
           forceOpen: input.toReveal?.section === NetworkForward.UIRequestLocation.UIHeaderSection.RESPONSE,
           loggingContext: 'response-headers',
           contents: input.showResponseHeadersText ?
@@ -268,7 +287,7 @@ export class RequestHeadersView extends UI.Widget.Widget {
     this.#addEventListeners();
   }
 
-  constructor(target?: HTMLElement, view = DEFAULT_VIEW) {
+  constructor(target?: HTMLElement, view: View = DEFAULT_VIEW) {
     super();
     this.#view = view;
   }
@@ -283,14 +302,14 @@ export class RequestHeadersView extends UI.Widget.Widget {
     this.#request?.addEventListener(SDK.NetworkRequest.Events.REMOTE_ADDRESS_CHANGED, this.#refreshHeadersView, this);
     this.#request?.addEventListener(SDK.NetworkRequest.Events.FINISHED_LOADING, this.#refreshHeadersView, this);
     this.#request?.addEventListener(SDK.NetworkRequest.Events.REQUEST_HEADERS_CHANGED, this.#refreshHeadersView, this);
-    this.#request?.addEventListener(
-        SDK.NetworkRequest.Events.RESPONSE_HEADERS_CHANGED, this.#resetAndRefreshHeadersView, this);
-    this.#workspace.addEventListener(
-        Workspace.Workspace.Events.UISourceCodeAdded, this.#uiSourceCodeAddedOrRemoved, this);
-    this.#workspace.addEventListener(
-        Workspace.Workspace.Events.UISourceCodeRemoved, this.#uiSourceCodeAddedOrRemoved, this);
+    this.#request?.addEventListener(SDK.NetworkRequest.Events.RESPONSE_HEADERS_CHANGED,
+                                    this.#resetAndRefreshHeadersView, this);
+    this.#workspace.addEventListener(Workspace.Workspace.Events.UISourceCodeAdded, this.#uiSourceCodeAddedOrRemoved,
+                                     this);
+    this.#workspace.addEventListener(Workspace.Workspace.Events.UISourceCodeRemoved, this.#uiSourceCodeAddedOrRemoved,
+                                     this);
     Common.Settings.Settings.instance()
-        .moduleSetting('persistence-network-overrides-enabled')
+        .resolve(Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor)
         .addChangeListener(this.requestUpdate, this);
   }
 
@@ -307,19 +326,19 @@ export class RequestHeadersView extends UI.Widget.Widget {
   }
 
   #removeEventListeners(): void {
-    this.#request?.removeEventListener(
-        SDK.NetworkRequest.Events.REMOTE_ADDRESS_CHANGED, this.#refreshHeadersView, this);
+    this.#request?.removeEventListener(SDK.NetworkRequest.Events.REMOTE_ADDRESS_CHANGED, this.#refreshHeadersView,
+                                       this);
     this.#request?.removeEventListener(SDK.NetworkRequest.Events.FINISHED_LOADING, this.#refreshHeadersView, this);
-    this.#request?.removeEventListener(
-        SDK.NetworkRequest.Events.REQUEST_HEADERS_CHANGED, this.#refreshHeadersView, this);
-    this.#request?.removeEventListener(
-        SDK.NetworkRequest.Events.RESPONSE_HEADERS_CHANGED, this.#resetAndRefreshHeadersView, this);
-    this.#workspace.removeEventListener(
-        Workspace.Workspace.Events.UISourceCodeAdded, this.#uiSourceCodeAddedOrRemoved, this);
-    this.#workspace.removeEventListener(
-        Workspace.Workspace.Events.UISourceCodeRemoved, this.#uiSourceCodeAddedOrRemoved, this);
+    this.#request?.removeEventListener(SDK.NetworkRequest.Events.REQUEST_HEADERS_CHANGED, this.#refreshHeadersView,
+                                       this);
+    this.#request?.removeEventListener(SDK.NetworkRequest.Events.RESPONSE_HEADERS_CHANGED,
+                                       this.#resetAndRefreshHeadersView, this);
+    this.#workspace.removeEventListener(Workspace.Workspace.Events.UISourceCodeAdded, this.#uiSourceCodeAddedOrRemoved,
+                                        this);
+    this.#workspace.removeEventListener(Workspace.Workspace.Events.UISourceCodeRemoved,
+                                        this.#uiSourceCodeAddedOrRemoved, this);
     Common.Settings.Settings.instance()
-        .moduleSetting('persistence-network-overrides-enabled')
+        .resolve(Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor)
         .removeChangeListener(this.requestUpdate, this);
   }
 
@@ -352,7 +371,7 @@ export class RequestHeadersView extends UI.Widget.Widget {
     const uiSourceCode = this.#workspace.uiSourceCodeForURL(this.#getHeaderOverridesFileUrl());
     if (uiSourceCode) {
       revealHeadersFile = (): void => {
-        Sources.SourcesPanel.SourcesPanel.instance().showUISourceCode(uiSourceCode);
+        void Sources.SourcesPanel.SourcesPanel.instance().showUISourceCode(uiSourceCode);
         void Sources.SourcesPanel.SourcesPanel.instance().revealInNavigator(uiSourceCode);
       };
     }
@@ -368,8 +387,12 @@ export class RequestHeadersView extends UI.Widget.Widget {
       revealHeadersFile,
       request: this.#request,
       toReveal: this.#toReveal,
+      cacheDisabled: this.#request.cacheDisabled(),
       showResponseHeadersText: this.#showResponseHeadersText,
       showRequestHeadersText: this.#showRequestHeadersText,
+      backendLink: Root.Runtime.hostConfig.devToolsNetworkBackendLinking?.enabled ?
+          NetworkPanel.instance().backendLinking?.getLink(this.#request) ?? null :
+          null,
     };
 
     this.#view(input, {}, this.contentElement);
@@ -386,6 +409,53 @@ export class RequestHeadersView extends UI.Widget.Widget {
   }
 }
 
+function hasEarlyHintsPreload(headers: SDK.NetworkRequest.NameValue[]): boolean {
+  const relationParameter = /(?:^|[,;])\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,;\s]+))/gi;
+  return headers.some(header => {
+    if (Platform.StringUtilities.toLowerCaseString(header.name) !== 'link') {
+      return false;
+    }
+    for (const match of header.value.matchAll(relationParameter)) {
+      const relations = (match[1] ?? match[2] ?? match[3] ?? '').toLowerCase().trim().split(/[ \t]+/);
+      if (relations.includes('preload') || relations.includes('modulepreload')) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+function renderEarlyHintsWarning(): Lit.LitTemplate {
+  return html`
+    <div class="early-hints-warning">
+      <devtools-icon class="medium" name="warning-filled"></devtools-icon>
+      <div>${i18nString(UIStrings.earlyPreloadsIgnoredCacheDisabledWarning)}</div>
+    </div>
+  `;
+}
+
+function renderBackendLinkButton({backendLink}: ViewInput): Lit.LitTemplate {
+  if (!backendLink) {
+    return Lit.nothing;
+  }
+  // clang-format off
+  return html`
+    <devtools-button
+      class="backend-link-button"
+      .variant=${Buttons.Button.Variant.PRIMARY}
+      .size=${Buttons.Button.Size.SMALL}
+      jslog=${VisualLogging.action('open-backend-link').track({click: true})}
+      title=${backendLink.url}
+      @click=${(event: Event) => {
+        event.consume(true);
+        Host.InspectorFrontendHost.InspectorFrontendHostInstance.openInNewTab(
+          Platform.DevToolsPath.urlString`${backendLink.url}`);
+      }}>
+        ${i18nString(UIStrings.openWith, {PH1: backendLink.label})}
+    </devtools-button>
+  `;
+  // clang-format on
+}
 function renderHeaderOverridesLink(input: ViewInput): Lit.LitTemplate {
   if (!input.revealHeadersFile) {
     return Lit.nothing;
@@ -395,8 +465,8 @@ function renderHeaderOverridesLink(input: ViewInput): Lit.LitTemplate {
     event.preventDefault();
     input.revealHeadersFile?.();
   };
-  const overridesSetting: Common.Settings.Setting<boolean> =
-      Common.Settings.Settings.instance().moduleSetting('persistence-network-overrides-enabled');
+  const overridesSetting: Common.Settings.Setting<boolean> = Common.Settings.Settings.instance().resolve(
+      Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor);
   // Disabled until https://crbug.com/1079231 is fixed.
   // clang-format off
     const fileIcon = html`
@@ -409,7 +479,7 @@ function renderHeaderOverridesLink(input: ViewInput): Lit.LitTemplate {
     return html`
       <devtools-link
           href="https://goo.gle/devtools-override"
-          class="link devtools-link"
+          class="link devtools-link hide-when-closed"
           jslogcontext="devtools-override"
       >
         <devtools-icon name="help" class="inline-icon">
@@ -417,7 +487,7 @@ function renderHeaderOverridesLink(input: ViewInput): Lit.LitTemplate {
       </devtools-link>
       <devtools-link
           @click=${revealHeadersFile}
-          class="link devtools-link"
+          class="link devtools-link hide-when-closed"
           title=${UIStrings.revealHeaderOverrides}
           jslogcontext="reveal-header-overrides"
       >
@@ -432,9 +502,8 @@ function renderRawHeaders(text: string): Lit.TemplateResult {
       ${widget(ShowMoreDetailsWidget, {text})}></devtools-widget></div>`;
 }
 
-function renderGeneralRow(
-    input: ViewInput, name: Common.UIString.LocalizedString, value: string, id: string,
-    classNames?: string[]): Lit.LitTemplate {
+function renderGeneralRow(input: ViewInput, name: Common.UIString.LocalizedString, value: string, id: string,
+                          classNames?: string[]): Lit.LitTemplate {
   const isHighlighted = input.toReveal?.section === NetworkForward.UIRequestLocation.UIHeaderSection.GENERAL &&
       name.toLowerCase() === input.toReveal?.header?.toLowerCase();
   return html`
@@ -487,7 +556,7 @@ export function renderCategory(data: {
                   ${i18nString(UIStrings.raw)}
               </devtools-checkbox>` : Lit.nothing}
             </div>
-            <div class="hide-when-closed">${data.additionalContent}</div>
+            ${data.additionalContent}
           </div>
         </summary>
         ${data.contents}

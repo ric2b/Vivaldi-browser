@@ -85,18 +85,6 @@ class OmniboxPrivateStartOmniboxFunction : public ExtensionFunction {
       vivaldi::omnibox_private::PageClassification name);
 };
 
-class OmniboxPrivateAddOrUpdateShortcutFunction : public ExtensionFunction {
- public:
-  DECLARE_EXTENSION_FUNCTION("omniboxPrivate.addOrUpdateShortcut",
-                             OMNIBOX_PRIVATE_ADD_OR_UDATE_SHORTCUT)
-
- private:
-  ~OmniboxPrivateAddOrUpdateShortcutFunction() override {}
-  ExtensionFunction::ResponseAction Run() override;
-  metrics::OmniboxEventProto::PageClassification GetPageClassification(
-      vivaldi::omnibox_private::PageClassification name);
-};
-
 class OmniboxPrivateDeleteShortcutFunction : public ExtensionFunction {
  public:
   DECLARE_EXTENSION_FUNCTION("omniboxPrivate.deleteShortcut",
@@ -104,6 +92,18 @@ class OmniboxPrivateDeleteShortcutFunction : public ExtensionFunction {
 
  private:
   ~OmniboxPrivateDeleteShortcutFunction() override {}
+  ExtensionFunction::ResponseAction Run() override;
+  metrics::OmniboxEventProto::PageClassification GetPageClassification(
+      vivaldi::omnibox_private::PageClassification name);
+};
+
+class OmniboxPrivateDeleteMatchFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("omniboxPrivate.deleteMatch",
+                             OMNIBOX_PRIVATE_DELETE_MATCH)
+
+ private:
+  ~OmniboxPrivateDeleteMatchFunction() override {}
   ExtensionFunction::ResponseAction Run() override;
   metrics::OmniboxEventProto::PageClassification GetPageClassification(
       vivaldi::omnibox_private::PageClassification name);

@@ -45,7 +45,6 @@ npm-debug.log
 !/third_party/i18n
 !/third_party/image_diff
 !/third_party/pyjson5
-!/third_party/typescript
 
 test/screenshots/.generated
 test/perf/.generated
@@ -62,13 +61,11 @@ test/perf/.generated
 # Linters caches
 .eslintcache
 .stylelintcache
+.litanalyzercache
 **/tsconfig.tsbuildinfo
 
 # test runner copies dumps into the source tree.
 artifacts/*
-
-# cipd rollup binaries synced from third_party/
-node_modules/@rollup/rollup*/
 
 # some siso file
 siso_result.json

@@ -1034,15 +1034,12 @@ Resource* ResourceFetcher::CreateResourceForStaticData(
   // Most off-main-thread resource fetches use Resource::kRaw and don't reach
   // this point, but off-main-thread module fetches might.
   if (IsMainThread()) {
-    if (Resource* old_resource =
-            MemoryCache::Get()->ResourceForURL(url, cache_identifier)) {
+    Resource* old_resource =
+        MemoryCache::Get()->ResourceForURL(url, cache_identifier);
+    if (old_resource) {
       // There's no reason to re-parse if we saved the data from the previous
       // parse.
       if (params.Options().data_buffering_policy != kDoNotBufferData) {
-        if (url.ProtocolIsData()) {
-          // Touch the strong reference to update LRU on cache hit.
-          MemoryCache::Get()->SaveDataURIStrongReference(old_resource);
-        }
         return old_resource;
       }
       MemoryCache::Get()->Remove(old_resource);
@@ -1141,13 +1138,6 @@ Resource* ResourceFetcher::CreateResourceForStaticData(
   }
 
   AddToMemoryCacheIfNeeded(params, resource);
-  if (url.ProtocolIsData()) {
-    // Keep a strong reference to data URI resources so they survive GC across
-    // navigations. Data URIs are immutable, so caching is always safe.
-    if (IsMainThread()) {
-      MemoryCache::Get()->SaveDataURIStrongReference(resource);
-    }
-  }
   return resource;
 }
 
@@ -1386,7 +1376,8 @@ Resource* ResourceFetcher::RequestResource(FetchParameters& params,
   resource_request.SetFromOriginDirtyStyleSheet(
       params.IsFromOriginDirtyStyleSheet());
   TRACE_EVENT_BEGIN(TRACE_DISABLED_BY_DEFAULT("network"), "ResourceLoad",
-                    perfetto::Track(identifier), "url", resource_request.Url());
+                    perfetto::NamedTrack("BlinkResourceID", identifier), "url",
+                    resource_request.Url());
   absl::Cleanup record_times = [start = base::TimeTicks::Now(), &params] {
     base::TimeDelta elapsed = base::TimeTicks::Now() - start;
     base::UmaHistogramMicrosecondsTimes("Blink.Fetch.RequestResourceTime2",
@@ -1658,7 +1649,8 @@ Resource* ResourceFetcher::RequestResource(FetchParameters& params,
   if (resource->InspectorId() != identifier ||
       (!resource->StillNeedsLoad() && !resource->IsLoading())) {
     TRACE_EVENT_END(TRACE_DISABLED_BY_DEFAULT("network"),
-                    perfetto::Track(identifier), "outcome", "Fail");
+                    perfetto::NamedTrack("BlinkResourceID", identifier),
+                    "outcome", "Fail");
   }
   return resource;
 }
@@ -1697,16 +1689,27 @@ void ResourceFetcher::InitializeRevalidation(
               revalidating_request.GetCacheMode());
     if (revalidating_request.GetCacheMode() ==
         mojom::blink::FetchCacheMode::kValidateCache) {
-      revalidating_request.SetHttpHeaderField(http_names::kCacheControl,
-                                              AtomicString("max-age=0"));
+      if (!base::FeatureList::IsEnabled(network::features::kSafeRevalidation)) {
+        revalidating_request.SetHttpHeaderField(http_names::kCacheControl,
+                                                AtomicString("max-age=0"));
+      }
     }
   }
-  if (!last_modified.empty()) {
-    revalidating_request.SetHttpHeaderField(http_names::kIfModifiedSince,
-                                            last_modified);
-  }
-  if (!e_tag.empty()) {
-    revalidating_request.SetHttpHeaderField(http_names::kIfNoneMatch, e_tag);
+  if (base::FeatureList::IsEnabled(network::features::kSafeRevalidation)) {
+    if (!last_modified.empty()) {
+      revalidating_request.SetRevalidationLastModified(last_modified);
+    }
+    if (!e_tag.empty()) {
+      revalidating_request.SetRevalidationEtag(e_tag);
+    }
+  } else {
+    if (!last_modified.empty()) {
+      revalidating_request.SetHttpHeaderField(http_names::kIfModifiedSince,
+                                              last_modified);
+    }
+    if (!e_tag.empty()) {
+      revalidating_request.SetHttpHeaderField(http_names::kIfNoneMatch, e_tag);
+    }
   }
 
   resource->SetRevalidatingRequest(revalidating_request);
@@ -1907,20 +1910,28 @@ Resource* ResourceFetcher::MatchPreload(
   }
 
   const Resource::MatchStatus match_status = resource->CanReuse(params);
-  if (match_status != Resource::MatchStatus::kOk) {
+  if (match_status != Resource::MatchStatus::kOk &&
+      match_status != Resource::MatchStatus::k304NotModified) {
     PrintPreloadMismatch(resource, match_status);
     return nullptr;
   }
 
   resource->MatchPreload(params);
   preloads_.erase(it);
-  matched_preloads_.push_back(resource);
 
-  auto record_it = preload_records_.find(resource->Url());
-  if (record_it != preload_records_.end()) {
-    record_it->value.used_time = base::TimeTicks::Now();
+  if (RuntimeEnabledFeatures::SpeculationMeasurementEnabled(
+          context_->GetFeatureContext())) {
+    auto record_it = preload_records_.find(resource->Url());
+    if (record_it != preload_records_.end()) {
+      record_it->value.used_time = base::TimeTicks::Now();
+    }
   }
 
+  if (match_status == Resource::MatchStatus::k304NotModified) {
+    return nullptr;
+  }
+
+  matched_preloads_.push_back(resource);
   return resource;
 }
 
@@ -1937,6 +1948,7 @@ void ResourceFetcher::PrintPreloadMismatch(Resource* resource,
 
   switch (status) {
     case Resource::MatchStatus::kOk:
+    case Resource::MatchStatus::k304NotModified:
       NOTREACHED();
     case Resource::MatchStatus::kUnknownFailure:
       builder.Append("due to an unknown reason.");
@@ -2459,7 +2471,7 @@ void ResourceFetcher::RecordPreconnect(const KURL& url,
   // Preconnects with distinct crossorigin values to the same origin are
   // reported separately.
   const String key =
-      origin + "|" + String::Number(static_cast<int>(crossorigin));
+      StrCat({origin, "|", String::Number(static_cast<int>(crossorigin))});
   auto it = preconnect_records_.find(key);
   if (it == preconnect_records_.end()) {
     PreconnectInfo info;
@@ -3025,10 +3037,10 @@ void ResourceFetcher::UpdateImagePrioritiesAndSpeculativeDecodes() {
               resource->GetResourceRequest().Priority());
     resource->DidChangePriority(computed_load_priority,
                                 resource_priority.intra_priority_value);
-    TRACE_EVENT_INSTANT(TRACE_DISABLED_BY_DEFAULT("network"),
-                        "ResourcePrioritySet",
-                        perfetto::Track(resource->InspectorId()), "data",
-                        CreateTracedValueWithPriority(computed_load_priority));
+    TRACE_EVENT_INSTANT(
+        TRACE_DISABLED_BY_DEFAULT("network"), "ResourcePrioritySet",
+        perfetto::NamedTrack("BlinkResourceID", resource->InspectorId()),
+        "data", CreateTracedValueWithPriority(computed_load_priority));
     DCHECK(!IsDetached());
     resource_load_observer_->DidChangePriority(
         resource->InspectorId(), computed_load_priority,
@@ -3216,10 +3228,9 @@ void ResourceFetcher::RevalidateStaleResource(Resource* stale_resource) {
   // requests.
   ResourceRequest request;
   request.CopyHeadFrom(stale_resource->GetResourceRequest());
-  // TODO(https://crbug.com/1405800): investigate whether it's correct to use a
-  // null `world` in the ResourceLoaderOptions below.
-  FetchParameters params(std::move(request),
-                         ResourceLoaderOptions(/*world=*/nullptr));
+  FetchParameters params(
+      std::move(request),
+      ResourceLoaderOptions(stale_resource->Options().world_for_csp.Get()));
   params.SetStaleRevalidation(true);
   params.MutableResourceRequest().SetSkipServiceWorker(true);
   // Stale revalidation resource requests should be very low regardless of
@@ -3743,10 +3754,10 @@ ResourceFetcher::ResourcePrepareHelper::ComputeLoadPriority(
 
 void ResourceFetcher::ResourcePrepareHelper::RecordTrace() {
   const ResourceRequest& resource_request = params_.GetResourceRequest();
-  TRACE_EVENT_INSTANT(TRACE_DISABLED_BY_DEFAULT("network"),
-                      "ResourcePrioritySet",
-                      perfetto::Track(resource_request.InspectorId()),
-                      "priority", resource_request.Priority());
+  TRACE_EVENT_INSTANT(
+      TRACE_DISABLED_BY_DEFAULT("network"), "ResourcePrioritySet",
+      perfetto::NamedTrack("BlinkResourceID", resource_request.InspectorId()),
+      "priority", resource_request.Priority());
 }
 
 }  // namespace blink

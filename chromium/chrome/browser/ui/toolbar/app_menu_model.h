@@ -22,7 +22,6 @@
 
 class AppMenuIconController;
 class BookmarkSubMenuModel;
-class Browser;
 class BrowserWindowInterface;
 
 // Values should correspond to 'WrenchMenuAction' enum in enums.xml.
@@ -123,6 +122,8 @@ enum AppMenuAction {
   MENU_ACTION_SHOW_TRAVEL = 100,
   MENU_ACTION_SHOW_CONTACT_INFO = 101,
   // MENU_ACTION_SHOW_CONTEXTUAL_TASKS_SIDE_PANEL = 102, // DEPRECATED
+  MENU_ACTION_NEW_ISOLATED_WINDOW = 103,
+  MENU_ACTION_TTC_APP_MENU = 104,
   LIMIT_MENU_ACTION
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/ui/enums.xml:WrenchMenuAction)
@@ -144,7 +145,8 @@ class ToolsMenuModel : public ui::SimpleMenuModel {
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kChromeLabsMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kReadingModeMenuItem);
 
-  ToolsMenuModel(ui::SimpleMenuModel::Delegate* delegate, Browser* browser);
+  ToolsMenuModel(ui::SimpleMenuModel::Delegate* delegate,
+                 BrowserWindowInterface* browser);
 
   ToolsMenuModel(const ToolsMenuModel&) = delete;
   ToolsMenuModel& operator=(const ToolsMenuModel&) = delete;
@@ -152,7 +154,7 @@ class ToolsMenuModel : public ui::SimpleMenuModel {
   ~ToolsMenuModel() override;
 
  private:
-  void Build(Browser* browser);
+  void Build(BrowserWindowInterface* browser);
 };
 
 class ExtensionsMenuModel : public ui::SimpleMenuModel {
@@ -161,7 +163,7 @@ class ExtensionsMenuModel : public ui::SimpleMenuModel {
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kVisitChromeWebStoreMenuItem);
 
   ExtensionsMenuModel(ui::SimpleMenuModel::Delegate* delegate,
-                      Browser* browser);
+                      BrowserWindowInterface* browser);
 
   ExtensionsMenuModel(const ExtensionsMenuModel&) = delete;
   ExtensionsMenuModel& operator=(const ExtensionsMenuModel&) = delete;
@@ -169,14 +171,15 @@ class ExtensionsMenuModel : public ui::SimpleMenuModel {
   ~ExtensionsMenuModel() override;
 
  private:
-  void Build(Browser* browser);
+  void Build(BrowserWindowInterface* browser);
 };
 
 class HelpMenuModel : public ui::SimpleMenuModel {
  public:
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kReportUnsafeSiteMenuItem);
 
-  HelpMenuModel(ui::SimpleMenuModel::Delegate* delegate, Browser* browser);
+  HelpMenuModel(ui::SimpleMenuModel::Delegate* delegate,
+                BrowserWindowInterface* browser);
 
   HelpMenuModel(const HelpMenuModel&) = delete;
   HelpMenuModel& operator=(const HelpMenuModel&) = delete;
@@ -184,7 +187,23 @@ class HelpMenuModel : public ui::SimpleMenuModel {
   ~HelpMenuModel() override;
 
  private:
-  void Build(Browser* browser);
+  void Build(BrowserWindowInterface* browser);
+};
+
+class SkillsMenuModel : public ui::SimpleMenuModel {
+ public:
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kManageSkillsMenuItem);
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kBrowseSkillsMenuItem);
+
+  SkillsMenuModel(ui::SimpleMenuModel::Delegate* delegate);
+
+  SkillsMenuModel(const SkillsMenuModel&) = delete;
+  SkillsMenuModel& operator=(const SkillsMenuModel&) = delete;
+
+  ~SkillsMenuModel() override;
+
+ private:
+  void Build();
 };
 
 // A menu model that builds the contents of the app menu.
@@ -199,6 +218,7 @@ class AppMenuModel : public ui::SimpleMenuModel,
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kDownloadsMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kHistoryMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kExtensionsMenuItem);
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSkillsMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kClearBrowsingDataMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kMoreToolsMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kIncognitoMenuItem);
@@ -216,21 +236,23 @@ class AppMenuModel : public ui::SimpleMenuModel,
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kHelpMenuItem);
 
   // Internal placeholder container command IDs.
-  static constexpr int kEditMenuPlaceholder = kEditMenuId;
-  static constexpr int kZoomMenuPlaceholder = kZoomMenuId;
+  static constexpr int kEditMenuPlaceholder = IDC_EDIT_MENU;
+  static constexpr int kZoomMenuPlaceholder = IDC_ZOOM_MENU;
   static constexpr int kPasswordsAndAutofillMenuPlaceholder =
-      kPasswordsAndAutofillMenuId;
-  static constexpr int kFindAndEditMenuPlaceholder = kFindAndEditMenuId;
-  static constexpr int kSaveAndShareMenuPlaceholder = kSaveAndShareMenuId;
-  static constexpr int kRecentTabsMenuPlaceholder = kRecentTabsMenuId;
-  static constexpr int kSharingHubMenuPlaceholder = kSharingHubMenuId;
-  static constexpr int kProfileMenuPlaceholder = kProfileMenuId;
-  static constexpr int kReadingListMenuPlaceholder = kReadingListMenuId;
-  static constexpr int kExtensionsSubmenuPlaceholder = kExtensionsSubMenuId;
-  static constexpr int kBookmarksMenuPlaceholder = kBookmarksMenuId;
-  static constexpr int kSavedTabGroupsMenuPlaceholder = kSavedTabGroupsMenuId;
-  static constexpr int kMoreToolsMenuPlaceholder = kMoreToolsMenuId;
-  static constexpr int kHelpMenuPlaceholder = kHelpMenuId;
+      IDC_PASSWORDS_AND_AUTOFILL_MENU;
+  static constexpr int kFindAndEditMenuPlaceholder = IDC_FIND_AND_EDIT_MENU;
+  static constexpr int kSaveAndShareMenuPlaceholder = IDC_SAVE_AND_SHARE_MENU;
+  static constexpr int kRecentTabsMenuPlaceholder = IDC_RECENT_TABS_MENU;
+  static constexpr int kSharingHubMenuPlaceholder = IDC_SHARING_HUB_MENU;
+  static constexpr int kProfileMenuPlaceholder = IDC_PROFILE_MENU_IN_APP_MENU;
+  static constexpr int kReadingListMenuPlaceholder = IDC_READING_LIST_MENU;
+  static constexpr int kExtensionsSubmenuPlaceholder = IDC_EXTENSIONS_SUBMENU;
+  static constexpr int kSkillsMenuPlaceholder = IDC_SKILLS_MENU;
+  static constexpr int kBookmarksMenuPlaceholder = IDC_BOOKMARKS_MENU;
+  static constexpr int kSavedTabGroupsMenuPlaceholder =
+      IDC_SAVED_TAB_GROUPS_MENU;
+  static constexpr int kMoreToolsMenuPlaceholder = IDC_MORE_TOOLS_MENU;
+  static constexpr int kHelpMenuPlaceholder = IDC_HELP_MENU;
 
   // Number of menus within the app menu with an arbitrarily high (variable)
   // number of menu items. For example, the number of bookmarks menu items
@@ -256,12 +278,20 @@ class AppMenuModel : public ui::SimpleMenuModel,
   static AlertMenuItem GetAlertItemForRunningTutorial(
       BrowserWindowInterface* browser);
 
+  // Conditionally return the update app menu item title based on upgrade
+  // detector state.
+  static std::u16string GetUpgradeDialogTitleText();
+
+  // Conditionally return the update app menu item substring text based on
+  // upgrade detector state.
+  static std::u16string GetUpgradeDialogSubstringText();
+
   // Creates an app menu model for the given browser. Init() must be called
   // before passing this to an AppMenu. |app_menu_icon_controller|, if provided,
   // is used to decide whether or not to include an item for opening the upgrade
   // dialog.
   AppMenuModel(ui::AcceleratorProvider* provider,
-               Browser* browser,
+               BrowserWindowInterface* browser,
                AppMenuIconController* app_menu_icon_controller = nullptr,
                AlertMenuItem alert_item = AlertMenuItem::kNone);
 
@@ -285,7 +315,7 @@ class AppMenuModel : public ui::SimpleMenuModel,
                                   ui::Accelerator* accelerator) const override;
 
   // Getters.
-  Browser* browser() const { return browser_; }
+  BrowserWindowInterface* browser() const { return browser_; }
 
   BookmarkSubMenuModel* bookmark_sub_menu_model() const {
     return bookmark_sub_menu_model_.get();
@@ -360,7 +390,7 @@ class AppMenuModel : public ui::SimpleMenuModel,
 
   raw_ptr<ui::AcceleratorProvider> provider_;  // weak
 
-  const raw_ptr<Browser> browser_;  // weak
+  const raw_ptr<BrowserWindowInterface> browser_;  // weak
   const raw_ptr<AppMenuIconController> app_menu_icon_controller_;
 
   PrefChangeRegistrar local_state_pref_change_registrar_;

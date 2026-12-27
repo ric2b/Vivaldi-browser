@@ -20,6 +20,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/one_shot_event.h"
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
@@ -45,8 +46,8 @@
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -91,6 +92,7 @@
 #include "extensions/test/test_extension_dir.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_switches.h"
@@ -185,14 +187,14 @@ std::unique_ptr<ExtensionInstallPrompt> MockPromptProxy::CreatePrompt() {
 }
 
 std::unique_ptr<MockPromptProxy> CreateMockPromptProxyForBrowserWithConfirmMode(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     ScopedTestDialogAutoConfirm::AutoConfirm confirm_mode) {
   return std::make_unique<MockPromptProxy>(
-      browser->tab_strip_model()->GetActiveWebContents(), confirm_mode);
+      browser->GetTabStripModel()->GetActiveWebContents(), confirm_mode);
 }
 
 std::unique_ptr<MockPromptProxy> CreateMockPromptProxyForBrowser(
-    Browser* browser) {
+    BrowserWindowInterface* browser) {
   return CreateMockPromptProxyForBrowserWithConfirmMode(
       browser, ScopedTestDialogAutoConfirm::ACCEPT);
 }
@@ -672,8 +674,8 @@ IN_PROC_BROWSER_TEST_F(ExtensionCrxInstallerTest,
 
 #if BUILDFLAG(FULL_SAFE_BROWSING)
 IN_PROC_BROWSER_TEST_F(ExtensionCrxInstallerTest, Blocklist) {
-  scoped_refptr<FakeSafeBrowsingDatabaseManager> blocklist_db(
-      new FakeSafeBrowsingDatabaseManager(true));
+  auto blocklist_db =
+      base::MakeRefCounted<FakeSafeBrowsingDatabaseManager>(true);
   ScopedDatabaseManagerForTest scoped_blocklist_db(blocklist_db);
 
   const extensions::ExtensionId extension_id =

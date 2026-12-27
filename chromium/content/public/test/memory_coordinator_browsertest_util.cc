@@ -18,24 +18,18 @@ ScopedMemoryLimitOverride::~ScopedMemoryLimitOverride() {
   ClearLimit();
 }
 
-void ScopedMemoryLimitOverride::SetLimit(int percentage) {
-  if (!limit_.has_value()) {
-    BrowserMemoryCoordinator::Get()
-        .policy_manager_for_testing()
-        .AddMemoryLimitOverrideForTesting(consumer_id_, percentage);
-  } else {
-    BrowserMemoryCoordinator::Get()
-        .policy_manager_for_testing()
-        .UpdateMemoryLimitOverrideForTesting(consumer_id_, percentage);
-  }
-  limit_ = percentage;
+void ScopedMemoryLimitOverride::SetLimit(base::MemoryLimit memory_limit) {
+  BrowserMemoryCoordinator::Get()
+      .policy_manager_for_testing()
+      .SetMemoryLimitOverride(consumer_id_, memory_limit);
+  limit_ = memory_limit;
 }
 
 void ScopedMemoryLimitOverride::ClearLimit() {
   if (limit_.has_value()) {
     BrowserMemoryCoordinator::Get()
         .policy_manager_for_testing()
-        .ClearMemoryLimitOverrideForTesting(consumer_id_);
+        .ClearMemoryLimitOverride(consumer_id_);
     limit_.reset();
   }
 }

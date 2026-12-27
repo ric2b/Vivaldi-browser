@@ -4,6 +4,7 @@
 
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
 
+#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 
 namespace {
@@ -14,14 +15,16 @@ const CGFloat kAppBarHeightLandscapeDefault = 69;
 const CGFloat kAppBarHeightFullscreen = 62;
 
 CGFloat AppBarHeightPortrait() {
-  if (IsAppBarLabelsHidden()) {
-    return kAppBarHeightFullscreen;
-  }
   return kAppBarHeightDefault;
 }
 
-CGFloat CurrentAppBarHeightPortrait(BOOL gemini_floaty_invoked) {
-  if (gemini_floaty_invoked && IsAppBarHiddenInFullscreen()) {
+CGFloat CurrentAppBarHeightPortrait(BOOL gemini_floaty_invoked,
+                                    BOOL app_bar_locked_in_fullscreen) {
+  if (IsIOSGeminiBottomSheetMigrationEnabled() &&
+      app_bar_locked_in_fullscreen) {
+    return kAppBarHeightFullscreen;
+  }
+  if (gemini_floaty_invoked) {
     return kAppBarHeightFullscreen;
   }
   return AppBarHeightPortrait();
@@ -42,3 +45,18 @@ const char kAppBarAssistantButtonTappedHistogram[] =
 
 const char kAppBarAssistantButtonStateOnLoadHistogram[] =
     "IOS.AppBar.AssistantButtonStateOnLoad";
+
+std::optional<AppBarAssistantButtonState>
+AssistantButtonStateFromPreferredState(
+    AppBarAssistantButtonPreferredState preferred_state) {
+  switch (preferred_state) {
+    case AppBarAssistantButtonPreferredState::kDefault:
+      return std::nullopt;
+    case AppBarAssistantButtonPreferredState::kLens:
+      return AppBarAssistantButtonState::kLens;
+    case AppBarAssistantButtonPreferredState::kAsk:
+      return AppBarAssistantButtonState::kAsk;
+    case AppBarAssistantButtonPreferredState::kAccount:
+      return AppBarAssistantButtonState::kAccount;
+  }
+}

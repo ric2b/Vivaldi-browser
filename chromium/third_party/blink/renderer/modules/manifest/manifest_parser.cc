@@ -90,7 +90,12 @@ bool IsValidMimeType(const String& mime_type) {
   if (mime_type.starts_with('.')) {
     return true;
   }
-  return net::ParseMimeTypeWithoutParameter(mime_type.Utf8(), nullptr, nullptr);
+  std::string top_level_mime_type;
+  std::string subtype;
+  return net::ParseMimeTypeWithoutParameter(mime_type.Utf8(),
+                                            &top_level_mime_type, &subtype) &&
+         ((top_level_mime_type == "*" && subtype == "*") ||
+          net::IsValidTopLevelMimeType(top_level_mime_type));
 }
 
 bool VerifyFiles(const Vector<mojom::blink::ManifestFileFilterPtr>& files) {
@@ -115,19 +120,20 @@ bool IsHostValidForScopeExtension(String host) {
     return true;
   }
 
-  const size_t registry_length =
-      net::registry_controlled_domains::PermissiveGetHostRegistryLength(
+  const std::optional<size_t> registry_length =
+      net::registry_controlled_domains::PermissiveGetHostRegistry(
           host.Utf8(),
           // Reject unknown registries (registries that don't have any matches
           // in effective TLD names).
           net::registry_controlled_domains::EXCLUDE_UNKNOWN_REGISTRIES,
           // Skip matching private registries that allow external users to
           // specify sub-domains, e.g. glitch.me, as this is allowed.
-          net::registry_controlled_domains::EXCLUDE_PRIVATE_REGISTRIES);
+          net::registry_controlled_domains::EXCLUDE_PRIVATE_REGISTRIES)
+          .transform(&std::string_view::size);
 
   // Host cannot be a TLD or invalid.
-  if (registry_length == 0 || registry_length == std::string::npos ||
-      registry_length >= host.length()) {
+  if (!registry_length || *registry_length == 0 ||
+      *registry_length >= host.length()) {
     return false;
   }
 
@@ -483,21 +489,18 @@ bool ManifestParser::Parse() {
     UseCounter::Count(execution_context_,
                       WebFeature::kWebAppManifestPrefer_Related_Applications);
   }
-  if (base::FeatureList::IsEnabled(blink::features::kWebAppMigrationApi)) {
-    manifest_->migrate_from = ParseMigrateFrom(root_object.get());
-    manifest_->migrate_to = ParseMigrateTo(root_object.get());
-    if (!manifest_->migrate_from.empty()) {
-      UseCounter::Count(execution_context_,
-                        WebFeature::kWebAppManifestMigrateFrom);
-    }
-    if (manifest_->migrate_to) {
-      UseCounter::Count(execution_context_,
-                        WebFeature::kWebAppManifestMigrateTo);
-    }
-    if (!manifest_->migrate_from.empty() || manifest_->migrate_to) {
-      UseCounter::CountWebDXFeature(execution_context_,
-                                    WebDXFeature::kAppMigration);
-    }
+  manifest_->migrate_from = ParseMigrateFrom(root_object.get());
+  manifest_->migrate_to = ParseMigrateTo(root_object.get());
+  if (!manifest_->migrate_from.empty()) {
+    UseCounter::Count(execution_context_,
+                      WebFeature::kWebAppManifestMigrateFrom);
+  }
+  if (manifest_->migrate_to) {
+    UseCounter::Count(execution_context_, WebFeature::kWebAppManifestMigrateTo);
+  }
+  if (!manifest_->migrate_from.empty() || manifest_->migrate_to) {
+    UseCounter::CountWebDXFeature(execution_context_,
+                                  WebDXFeature::kAppMigration);
   }
 
   manifest_->theme_color = ParseThemeColor(root_object.get());
@@ -1701,13 +1704,6 @@ ManifestParser::ParseFileHandler(const JSONObject* file_handler) {
   }
 
   entry->name = ParseString(file_handler, "name", Trim(true)).value_or("");
-  const bool feature_enabled =
-      base::FeatureList::IsEnabled(blink::features::kFileHandlingIcons) ||
-      RuntimeEnabledFeatures::FileHandlingIconsEnabled(execution_context_);
-  if (feature_enabled) {
-    entry->icons = ParseIcons(file_handler);
-  }
-
   entry->accept = ParseFileHandlerAccept(file_handler->GetJSONObject("accept"));
   if (entry->accept.empty()) {
     AddErrorInfo("FileHandler ignored. Property 'accept' is invalid.");
@@ -1811,9 +1807,10 @@ bool ManifestParser::ParseFileHandlerAcceptExtension(const JSONValue* extension,
     return false;
   }
 
-  if (!output->starts_with('.')) {
+  if (!output->starts_with('.') || output->length() <= 1) {
     AddErrorInfo(
-        "property 'accept' file extension ignored, must start with a '.'.");
+        "property 'accept' file extension ignored, must start with a '.' and "
+        "contain at least one extension character.");
     return false;
   }
 
@@ -1911,7 +1908,7 @@ ManifestParser::ParseProtocolHandler(const JSONObject* object) {
     const char kToken[] = "%s";
     String user_url = protocol_handler->url.GetString();
     String tokenless_url = protocol_handler->url.GetString();
-    string_size_t token_position = user_url.find(kToken);
+    wtf_size_t token_position = user_url.find(kToken);
     if (token_position != String::npos) {
       tokenless_url.erase(token_position, std::size(kToken) - 1);
     }
@@ -2385,8 +2382,9 @@ void ManifestParser::CheckIsolatedAppPermissions(const JSONObject* object) {
   JSONObject* permissions_dict = JSONObject::Cast(json_value);
   if (!permissions_dict) {
     AddErrorInfo(
-        "property 'permissions_policy' invalid: object expected, found: " +
-            json_value->ToJSONString(),
+        StrCat(
+            {"property 'permissions_policy' invalid: object expected, found: ",
+             json_value->ToJSONString()}),
         /*critical=*/true);
     failed_ = true;
     return;
@@ -2399,8 +2397,9 @@ void ManifestParser::CheckIsolatedAppPermissions(const JSONObject* object) {
     JSONArray* origin_allowlist = JSONArray::Cast(entry.second);
     if (!origin_allowlist) {
       AddErrorInfo(
-          "property 'permissions_policy' invalid: allowlist for '" + feature +
-              "': array expected, found: " + entry.second->ToJSONString(),
+          StrCat({"property 'permissions_policy' invalid: allowlist for '",
+                  feature,
+                  "': array expected, found: ", entry.second->ToJSONString()}),
           /*critical=*/true);
       failed_ = true;
       return;
@@ -2409,11 +2408,11 @@ void ManifestParser::CheckIsolatedAppPermissions(const JSONObject* object) {
     for (const JSONValue& origin_value : *origin_allowlist) {
       String origin_string;
       if (!origin_value.AsString(&origin_string)) {
-        AddErrorInfo("property 'permissions_policy' invalid: allowlist for '" +
-                         feature +
-                         "': invalid element: string expected, found: " +
-                         origin_value.ToJSONString(),
-                     /*critical=*/true);
+        AddErrorInfo(
+            StrCat({"property 'permissions_policy' invalid: allowlist for '",
+                    feature, "': invalid element: string expected, found: ",
+                    origin_value.ToJSONString()}),
+            /*critical=*/true);
         failed_ = true;
         return;
       }

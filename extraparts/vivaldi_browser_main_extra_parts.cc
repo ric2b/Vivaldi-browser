@@ -35,6 +35,7 @@
 #include "components/request_filter/request_filter_manager_factory.h"
 #include "components/request_filter/request_filter_proxying_url_loader_factory.h"
 #include "components/request_filter/request_filter_proxying_websocket.h"
+#include "components/request_filter/request_filter_proxying_webtransport_shutdown_notifier_factory.h"
 #include "components/translate/core/browser/translate_language_list.h"
 
 #include "components/user_agent/vivaldi_user_agent_config_service_factory.h"
@@ -73,6 +74,14 @@
 
 #include "components/direct_match/direct_match_service_factory.h"
 #include "vivaldi_status/vivaldi_status_factory.h"
+
+#if !BUILDFLAG(ENABLE_EXTENSIONS)
+// Vivaldi VAB-12623
+#include "extraparts/vivaldi_browser_component_wrapper_stub.h"
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "extensions/vivaldi_extensions_init.h"
+#endif
+#endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "browser/vivaldi_browser_component_wrapper_impl.h"
@@ -127,8 +136,16 @@
 #include "permissions/vivaldi_permission_handler_impl.h"
 #endif
 
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "extensions/ext_data/stack_group_mapping.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include "components/crash/core/app/crashpad.h"
+#endif
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "ui/ui_bindings/vivaldi_extension_bridge_factory.h"
 #endif
 
 namespace vivaldi {
@@ -156,6 +173,9 @@ void VivaldiBrowserMainExtraParts::PostEarlyInitialization() {
 
 void VivaldiBrowserMainExtraParts::
     EnsureBrowserContextKeyedServiceFactoriesBuilt() {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  vivaldi::StackGroupMapperFactory::GetInstance();
+#endif
   vivaldi_status::VivaldiStatusFactory::GetInstance();
 #if !BUILDFLAG(IS_ANDROID)
   vivaldi::NotesModelFactory::GetInstance();
@@ -175,6 +195,8 @@ void VivaldiBrowserMainExtraParts::
   adblock_filter::RuleServiceFactory::GetInstance();
   translate_history::TH_ServiceFactory::GetInstance();
   vivaldi::RequestFilterManagerFactory::GetInstance();
+  vivaldi::RequestFilterProxyingWebTransportShutdownNotifierFactory::
+      GetInstance();
   vivaldi::RequestFilterProxyingURLLoaderFactory::
       EnsureAssociatedFactoryBuilt();
   vivaldi::RequestFilterProxyingWebSocket::EnsureAssociatedFactoryBuilt();
@@ -233,6 +255,13 @@ void VivaldiBrowserMainExtraParts::
   // extension module via VivaldiBrowserComponentWrapper.
   VivaldiBrowserComponentWrapper::CreateImpl();
 
+#else
+  // Vivaldi VAB-12623: The real wrapper is part of the extension APIs. Give the
+  // callers a wrapper that does nothing instead of a null one.
+  vivaldi::CreateBrowserComponentWrapperStub();
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  extensions::VivaldiExtensionInit::GetFactoryInstance();
+#endif
 #endif  // ENABLE_EXTENSIONS
   VivaldiAdverseAdFilterListFactory::GetFactoryInstance();
 
@@ -247,6 +276,11 @@ void VivaldiBrowserMainExtraParts::
 
   VivaldiTranslateClient::LoadTranslationScript();
   SearchEnginesManagersFactory::GetInstance();
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  VivaldiExtensionBridgeFactory::GetInstance();
+#endif
+
 }
 
 void VivaldiBrowserMainExtraParts::PreProfileInit() {
@@ -395,6 +429,8 @@ void VivaldiBrowserMainExtraPartsSmall::
   debounce::DebounceServiceFactory::GetInstance();
   url_sanitizer::URLSanitizerServiceFactory::GetInstance();
   vivaldi::RequestFilterManagerFactory::GetInstance();
+  vivaldi::RequestFilterProxyingWebTransportShutdownNotifierFactory::
+      GetInstance();
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   // Create a browser-component side function wrapper that is accessed in the

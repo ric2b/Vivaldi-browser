@@ -33,28 +33,17 @@ export async function createTargetUniverse(
     import('../../front_end/core/sdk/sdk.js'),
     import('../../front_end/core/root/root.js'),
     import('../../front_end/foundation/foundation.js'),
-    import('../../front_end/core/sdk/sdk-meta.js'),
-    import('../../front_end/models/workspace/workspace-meta.js'),
-    import('../../front_end/models/persistence/persistence-meta.js'),
-    import('../../front_end/models/logs/logs-meta.js'),
-    import('../../front_end/models/badges/badges-meta.js'),
   ]);
 
   if (!registeredExtensions) {
     registeredExtensions = true;
     // Register experiments expected by models
-    RootModule.Runtime.experiments.registerHostExperiment({
+    RootModule.Runtime.experiments.register({
       name: RootModule.ExperimentNames.ExperimentName.INSTRUMENTATION_BREAKPOINTS,
       title: 'Instrumentation breakpoints',
       aboutFlag: 'devtools-instrumentation-breakpoints',
       isEnabled: RootModule.Runtime.hostConfig.devToolsInstrumentationBreakpoints?.enabled ?? false,
       requiresChromeRestart: false,
-    });
-    Common.Settings.registerSettingExtension({
-      category: Common.Settings.SettingCategory.PERFORMANCE,
-      settingName: 'timeline-enable-soft-navigations',
-      settingType: Common.Settings.SettingType.BOOLEAN,
-      defaultValue: true,
     });
   }
 
@@ -86,16 +75,17 @@ export async function createTargetUniverse(
     overrideAutoStartModels: options?.overrideAutoStartModels,
   });
 
+  const connection = new PuppeteerDevToolsConnection(session as unknown as
+                                                     ConstructorParameters<typeof PuppeteerDevToolsConnection>[0]);
+
   const cleanup = () => {
+    connection.dispose('Target universe cleanup');
     for (const key of Object.keys(RootModule.Runtime.hostConfig)) {
       delete (RootModule.Runtime.hostConfig as Record<string, unknown>)[key];
     }
     Object.assign(RootModule.Runtime.hostConfig, originalHostConfig);
     Host.InspectorFrontendHost.installInspectorFrontendHost(originalInspectorFrontendHost);
   };
-
-  const connection = new PuppeteerDevToolsConnection(session as unknown as
-                                                     ConstructorParameters<typeof PuppeteerDevToolsConnection>[0]);
   const targetManager = universe.context.get(SDKModule.TargetManager.TargetManager);
 
   const target = targetManager.createTarget(

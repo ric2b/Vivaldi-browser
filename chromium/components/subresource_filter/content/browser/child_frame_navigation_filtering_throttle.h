@@ -10,7 +10,6 @@
 
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "components/subresource_filter/core/browser/async_document_subresource_filter.h"
@@ -84,9 +83,15 @@ class ChildFrameNavigationFilteringThrottle
   content::NavigationThrottle::ThrottleCheckResult
   MaybeDeferToCalculateLoadPolicy();
 
+  bool matched_subdomain_disallow_rule() const {
+    return matched_subdomain_disallow_rule_;
+  }
+
   void OnCalculatedLoadPolicy(LoadPolicy policy);
-  void OnCalculatedLoadPolicyForUrl(LoadPolicy policy);
-  void OnCalculatedLoadPoliciesFromAliasUrls(std::vector<LoadPolicy> policies);
+  void OnCalculatedLoadPolicyForUrl(
+      AsyncDocumentSubresourceFilter::LoadPolicyResult result);
+  void OnCalculatedLoadPoliciesFromAliasUrls(
+      std::vector<AsyncDocumentSubresourceFilter::LoadPolicyResult> results);
   void HandleDisallowedLoad();
 
   void DeferStart(DeferStage stage);
@@ -95,9 +100,9 @@ class ChildFrameNavigationFilteringThrottle
   void CancelNavigation();
   void ResumeNavigation();
 
-  // Must outlive this class.
-  raw_ptr<AsyncDocumentSubresourceFilter, DanglingUntriaged>
-      parent_frame_filter_;
+  // The filter is owned by an ancestor frame, which can be deleted before this
+  // throttle. Navigations fail open if the filter is no longer available.
+  base::WeakPtr<AsyncDocumentSubresourceFilter> parent_frame_filter_;
 
   int pending_load_policy_calculations_ = 0;
   DeferStage defer_stage_ = DeferStage::kNotDeferring;
@@ -118,6 +123,12 @@ class ChildFrameNavigationFilteringThrottle
 
   // Set to the least restrictive load policy by default.
   LoadPolicy load_policy_ = LoadPolicy::EXPLICITLY_ALLOW;
+
+  // Set to true if the URL (or any of its DNS aliases) evaluated for the
+  // current navigation step matched a domain/subdomain anchored DISALLOW or
+  // WOULD_DISALLOW rule. Reset on each redirect to reflect the final URL at
+  // commit time.
+  bool matched_subdomain_disallow_rule_ = false;
 
   // Callback to construct a console message based on a disallowed resource URL
   // without storing a copy of the message string.

@@ -5,7 +5,7 @@
 
 #include <memory>
 
-#include "base/memory/singleton.h"
+#include "base/no_destructor.h"
 #include "components/keyed_service/content/browser_context_keyed_service_factory.h"
 
 namespace adblock_filter {
@@ -18,7 +18,7 @@ class RuleServiceFactory : public BrowserContextKeyedServiceFactory {
   static RuleServiceFactory* GetInstance();
 
  private:
-  friend base::DefaultSingletonTraits<RuleServiceFactory>;
+  friend base::NoDestructor<RuleServiceFactory>;
 
   RuleServiceFactory();
   ~RuleServiceFactory() override;

@@ -32,6 +32,7 @@
 #import "ios/chrome/browser/location_bar/ui_bundled/fakebox_buttons_snapshot_provider.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/highlight_utils.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_constants.h"
+#import "ios/chrome/browser/location_bar/ui_bundled/location_bar_content_size_delegate.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_metrics.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_mutator.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_placeholder_type.h"
@@ -65,6 +66,7 @@
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/common/ui/util/pointer_interaction_util.h"
+#import "ios/chrome/common/ui/util/ui_util.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/public/provider/chrome/browser/lens/lens_api.h"
 #import "ui/base/l10n/l10n_util.h"
@@ -75,6 +77,7 @@
 #import "ios/chrome/browser/ui/location_bar/location_bar_constants+vivaldi.h"
 #import "ios/ui/toolbar/vivaldi_toolbar_constants.h"
 #import "ios/ui/vivaldi_overflow_menu/vivaldi_oveflow_menu_constants.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 #import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 
 using vivaldi::IsVivaldiRunning;
@@ -137,7 +140,8 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 }
 @end
 
-@interface LocationBarViewController () <UIContextMenuInteractionDelegate,
+@interface LocationBarViewController () <LocationBarContentSizeDelegate,
+                                         UIContextMenuInteractionDelegate,
 
                                          // Vivaldi
                                          UIGestureRecognizerDelegate,
@@ -206,6 +210,8 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 @property(nonatomic, strong) UIPanGestureRecognizer* tabSwitcherSwipeGesture;
 // Whether current page is loading.
 @property(nonatomic, assign, getter=isLoading) BOOL loading;
+// Whether Vivaldi Reader Mode is active in the current tab.
+@property(nonatomic, assign) BOOL vivaldiReaderModeActive;
 // End Vivaldi
 
 @end
@@ -213,6 +219,7 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 @implementation LocationBarViewController {
   BOOL _isNTP;
   BOOL _active;
+  BOOL _textOnly;
   // Stores a snapshot of the fakebox buttons that is overlaid on the Location
   // Bar and anchored to the trailing edge during focus transitions (when it is
   // faded out) and defocus transitions (when it is faded in).
@@ -237,6 +244,9 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
   // The type of custom leading view to display.
   CustomLeadingViewType _customLeadingViewType;
 
+  // Cached share icon image with balanced vertical padding.
+  UIImage* _cachedPaddedShareImage;
+
   // Vivaldi
   // Property to track active swipe gesture
   BOOL _swipeGestureActive;
@@ -247,14 +257,24 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 
 #pragma mark - public
 
-- (instancetype)init {
-  self = [super init];
+- (instancetype)initWithTextOnly:(BOOL)textOnly {
+  self = [super initWithNibName:nil bundle:nil];
   if (self) {
-    _locationBarSteadyView = [[LocationBarSteadyView alloc] init];
+    _textOnly = textOnly;
+    _locationBarSteadyView =
+        [[LocationBarSteadyView alloc] initWithTextOnly:textOnly];
+    _locationBarSteadyView.contentSizeDelegate = self;
+    if (!_textOnly && IsGlassToolbarEnabled()) {
+      _steadyViewLayoutGuide = [[UILayoutGuide alloc] init];
+    }
     _fullscreenProgress = 1.0;
     _customLeadingViewType = CustomLeadingViewType::kNone;
   }
   return self;
+}
+
+- (instancetype)init {
+  return [self initWithTextOnly:NO];
 }
 
 - (void)setEditView:(UIView<TextFieldViewContaining>*)editView {
@@ -345,15 +365,21 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 }
 
 - (void)updateTrailingButtonState {
-  if (IsNextOldDesignEnabled()) {
+
+  if (IsVivaldiRunning()) {
     self.trailingButtonState = kShareButton;
+    return;
+  }  // End Vivaldi
+
+  if (IsChromeNextIaEnabled()) {
+    BOOL shouldShowVoiceSearch = self.traitCollection.verticalSizeClass ==
+                                 UIUserInterfaceSizeClassCompact;
+
+    self.trailingButtonState =
+        shouldShowVoiceSearch ? kVoiceSearchButton : kShareButton;
     return;
   }
 
-  // Vivaldi: We will show the share button only within the location bar.
-  if (IsVivaldiRunning())
-    self.trailingButtonState = kShareButton;
-  else { // Vivaldi
   BOOL shouldShowVoiceSearch =
       self.traitCollection.horizontalSizeClass ==
           UIUserInterfaceSizeClassRegular ||
@@ -361,7 +387,6 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 
   self.trailingButtonState =
       shouldShowVoiceSearch ? kVoiceSearchButton : kShareButton;
-  } // End Vivaldi
 }
 
 - (id<ContextualPanelEntrypointVisibilityDelegate>)
@@ -404,8 +429,10 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
     [self.locationBarSteadyView setIncognitoBadgeView:self.incognitoBadgeView];
   }
 
-  DCHECK(self.badgeView) << "The badge view must be set at this point";
-  [self.locationBarSteadyView setBadgeView:self.badgeView];
+  if (!_textOnly) {
+    DCHECK(self.badgeView) << "The badge view must be set at this point";
+    [self.locationBarSteadyView setBadgeView:self.badgeView];
+  }
   if (self.readerModeChipView) {
     [self.locationBarSteadyView setReaderModeChipView:self.readerModeChipView];
   }
@@ -442,17 +469,22 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
       [[UIIndirectScribbleInteraction alloc] initWithDelegate:self];
   [_locationBarSteadyView addInteraction:scribbleInteraction];
 
-  if (!IsComposeboxIOSEnabled()) {
+  if (IsVivaldiRunning()) {
+    // Vivaldi still uses the traditional omnibox editor in the location bar.
     DCHECK(self.editView) << "The edit view must be set at this point";
-
     [self.view addSubview:self.editView];
     self.editView.translatesAutoresizingMaskIntoConstraints = NO;
     AddSameConstraints(self.editView, self.view);
-  }
+  } // End Vivaldi
 
   [self.view addSubview:self.locationBarSteadyView];
   self.locationBarSteadyView.translatesAutoresizingMaskIntoConstraints = NO;
   AddSameConstraints(self.locationBarSteadyView, self.view);
+
+  if (self.steadyViewLayoutGuide) {
+    [self.view addLayoutGuide:self.steadyViewLayoutGuide];
+    AddSameConstraints(self.steadyViewLayoutGuide, self.locationBarSteadyView);
+  }
 
   if (IsGeminiLiveEnabled()) {
     // Use the Gemini Live symbol.
@@ -555,10 +587,6 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 - (void)updateForFullscreenProgress:(CGFloat)progress {
   _fullscreenProgress = progress;
   CGFloat alphaValue = fmax((progress - 0.85) / 0.15, 0);
-  CGFloat scaleValue =
-      IsChromeNextIaEnabled()
-          ? kFullscreenScaleFactor + (1 - kFullscreenScaleFactor) * progress
-          : 0.79 + 0.21 * progress;
   self.locationBarSteadyView.trailingButton.alpha = alphaValue;
   self.locationBarSteadyView.badgesContainerView.placeholderView.alpha =
       alphaValue;
@@ -577,10 +605,15 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
     [self.locationBarSteadyView
         fadeSteadyViewContentsWithAlpha:alphaValue];
   } else {
-  self.locationBarSteadyView.transform =
-      CGAffineTransformMakeScale(scaleValue, scaleValue);
+  if (!IsGlassToolbarEnabled()) {
+    CGFloat scaleValue =
+        IsChromeNextIaEnabled()
+            ? kFullscreenScaleFactor + (1 - kFullscreenScaleFactor) * progress
+            : (0.79 + 0.21 * progress);
+    self.locationBarSteadyView.transform =
+        CGAffineTransformMakeScale(scaleValue, scaleValue);
+  }
   } // End Vivaldi
-
   [self updateCustomLeadingViewVisibilityAnimated:YES];
 }
 
@@ -625,6 +658,14 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
   }
 }
 
+#pragma mark - LocationBarContentSizeDelegate
+
+- (void)locationBarContentSizeDidChange {
+  // Received from the steady view; re-publish it to the owner of this location
+  // bar, which is the only one able to react to a width change.
+  [self.contentSizeDelegate locationBarContentSizeDidChange];
+}
+
 #pragma mark - LocationBarSteadyViewConsumer
 
 - (void)updateLocationText:(NSString*)string clipTail:(BOOL)clipTail {
@@ -657,8 +698,9 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
   } else {
   if (self.trailingButtonState == kShareButton) {
     [self.locationBarSteadyView enableTrailingButton:enabled];
-
-    if (_shareButtonEnabled) {
+    if (IsChromeNextIaEnabled()) {
+      [self updateShareButtonGuide];
+    } else if (_shareButtonEnabled) {
       [self.layoutGuideCenter
           referenceView:self.locationBarSteadyView.trailingButton
               underName:kShareButtonGuide];
@@ -940,35 +982,15 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
                     action:@selector(shareButtonPressed)
           forControlEvents:UIControlEventTouchUpInside];
 
-      // The system share image has uneven vertical padding. Add a small bottom
-      // padding to balance it.
-      UIImage* shareImage =
-          SymbolWithPointSize(SymbolShare, kSymbolImagePointSize);
-
-      UIGraphicsImageRendererFormat* format =
-          [UIGraphicsImageRendererFormat preferredFormat];
-      format.scale = 0.0;
-      format.opaque = NO;
-      UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc]
-          initWithSize:CGSizeMake(shareImage.size.width,
-                                  shareImage.size.height +
-                                      kShareIconBalancingHeightPadding)
-                format:format];
-      UIImage* paddedShareImage = [renderer
-          imageWithActions:^(UIGraphicsImageRendererContext* context) {
-            [shareImage drawInRect:CGRectMake(0, 0, shareImage.size.width,
-                                              shareImage.size.height)];
-          }];
-
-      [self.locationBarSteadyView.trailingButton setImage:paddedShareImage
-                                                 forState:UIControlStateNormal];
+      [self.locationBarSteadyView.trailingButton
+          setImage:[self paddedShareImage]
+          forState:UIControlStateNormal];
       self.locationBarSteadyView.trailingButton.accessibilityLabel =
           l10n_util::GetNSString(IDS_IOS_TOOLS_MENU_SHARE);
       self.locationBarSteadyView.trailingButton.accessibilityIdentifier =
           kOmniboxShareButtonIdentifier;
       [self.locationBarSteadyView enableTrailingButton:self.shareButtonEnabled];
-
-      if (self.shareButtonEnabled) {
+      if (!IsChromeNextIaEnabled() && self.shareButtonEnabled) {
         [self.layoutGuideCenter
             referenceView:self.locationBarSteadyView.trailingButton
                 underName:kShareButtonGuide];
@@ -1002,21 +1024,43 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
       [self.locationBarSteadyView enableTrailingButton:self.voiceSearchEnabled];
     }
   }
+  if (IsChromeNextIaEnabled()) {
+    [self updateShareButtonGuide];
+  }
+}
+
+// Returns the share icon image with balanced vertical padding, caching the
+// rasterized image when `kLocationBarPerformanceImprovements` is enabled.
+- (UIImage*)paddedShareImage {
+  if (IsLocationBarPerformanceImprovementsEnabled() &&
+      _cachedPaddedShareImage) {
+    return _cachedPaddedShareImage;
+  }
+  // The system share image has uneven vertical padding. Add a small bottom
+  // padding to balance it.
+  UIImage* shareImage = SymbolWithPointSize(SymbolShare, kSymbolImagePointSize);
+
+  UIGraphicsImageRendererFormat* format =
+      [UIGraphicsImageRendererFormat preferredFormat];
+  format.scale = 0.0;
+  format.opaque = NO;
+  UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc]
+      initWithSize:CGSizeMake(shareImage.size.width,
+                              shareImage.size.height +
+                                  kShareIconBalancingHeightPadding)
+            format:format];
+  UIImage* paddedShareImage =
+      [renderer imageWithActions:^(UIGraphicsImageRendererContext* context) {
+        [shareImage drawInRect:CGRectMake(0, 0, shareImage.size.width,
+                                          shareImage.size.height)];
+      }];
+  if (IsLocationBarPerformanceImprovementsEnabled()) {
+    _cachedPaddedShareImage = paddedShareImage;
+  }
+  return paddedShareImage;
 }
 
 - (void)setTrailingButtonState:(TrailingButtonState)state {
-  // This is dirty, but this is experiment-only and will be removed in one
-  // milestone.
-  if (base::FeatureList::IsEnabled(kDisableShareButton) &&
-      state == kShareButton) {
-    state = kNoButton;
-  }
-
-  if (IsChromeNextIaEnabled() && !IsChromeNextIaShareIconVisible() &&
-      state == kShareButton) {
-    state = kNoButton;
-  }
-
   if (_trailingButtonState == state) {
     return;
   }
@@ -1079,12 +1123,38 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
         forControlEvents:UIControlEventTouchUpInside];
 }
 
-// Updates the layout guides to point to the entrypoints in this toolbar.
-- (void)updateLayoutGuides {
-  if (!self.isViewLoaded) {
+// Updates `kShareButtonGuide` to reference the trailing button when this
+// location bar is active and displaying an enabled Share button.
+- (void)updateShareButtonGuide {
+  if (!self.isViewLoaded || _textOnly) {
     return;
   }
-  if (_active) {
+  BOOL isActive = _active || !IsChromeNextIaEnabled();
+  BOOL isShareButtonActive =
+      isActive && self.trailingButtonState == kShareButton &&
+      !self.hideShareButtonWhileOnIncognitoNTP && self.shareButtonEnabled;
+  UIView* trailingButton = self.locationBarSteadyView.trailingButton;
+  if (isShareButtonActive) {
+    [self.layoutGuideCenter referenceView:trailingButton
+                                underName:kShareButtonGuide];
+  } else if ([self.layoutGuideCenter
+                 referencedViewUnderName:kShareButtonGuide] == trailingButton) {
+    [self.layoutGuideCenter referenceView:nil underName:kShareButtonGuide];
+  }
+}
+
+// Updates the layout guides to point to the entrypoints in this toolbar.
+- (void)updateLayoutGuides {
+  if (!self.isViewLoaded || _textOnly) {
+    return;
+  }
+  if (IsChromeNextIaEnabled()) {
+    [self updateShareButtonGuide];
+  }
+  // The _active flag is only used when NextIA is enabled. When it is disabled,
+  // the location bar should always be treated as active for layout guides.
+  BOOL isActive = _active || !IsChromeNextIaEnabled();
+  if (isActive) {
     if (self.readerModeChipView) {
       [self.layoutGuideCenter referenceView:self.readerModeChipView
                                   underName:kReaderModeOptionsEntrypointGuide];
@@ -1127,30 +1197,6 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 - (UIMenu*)contextMenuUIMenu:(NSArray<UIMenuElement*>*)suggestedActions {
   NSMutableArray<UIMenuElement*>* menuElements = [[NSMutableArray alloc] init];
   __weak __typeof__(self) weakSelf = self;
-
-  if ((base::FeatureList::IsEnabled(kShareInOmniboxLongPress) ||
-       (IsChromeNextIaEnabled() && !IsChromeNextIaShareIconVisible())) &&
-      self.shareButtonEnabled) {
-    base::UmaHistogramEnumeration("Mobile.ShareThisPage.Shown",
-                                  ShareThisPageLocation::kOmniboxLongPress);
-    UIImage* image = SymbolWithPointSize(SymbolShare, kSymbolImagePointSize);
-
-    UIAction* shareThisPageAction =
-        [UIAction actionWithTitle:l10n_util::GetNSString(
-                                      IDS_IOS_TOOLS_MENU_SHARE_THIS_PAGE)
-                            image:image
-                       identifier:nil
-                          handler:^(UIAction* action) {
-                            [weakSelf shareThisPage];
-                          }];
-
-    UIMenu* divider = [UIMenu menuWithTitle:@""
-                                      image:nil
-                                 identifier:nil
-                                    options:UIMenuOptionsDisplayInline
-                                   children:@[ shareThisPageAction ]];
-    [menuElements addObject:divider];
-  }
 
   UIImage* pasteImage = nil;
   if (IsBottomOmniboxAvailable()) {
@@ -1392,7 +1438,7 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 
     UIAction* hideAddressBarAction =
         [UIAction actionWithTitle:l10n_util::GetNSString(
-                                      IDS_IOS_OVERFLOW_MENU_HIDE_TOOLBARS)
+                                      IDS_IOS_TOOLBAR_MENU_HIDE_TOOLBAR)
                             image:image
                        identifier:nil
                           handler:^(UIAction* action) {
@@ -1550,12 +1596,6 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
       }));
 }
 
-/// Shows the Share this page sheet.
-- (void)shareThisPage {
-  base::UmaHistogramEnumeration("Mobile.ShareThisPage.Used",
-                                ShareThisPageLocation::kOmniboxLongPress);
-  [self.dispatcher showShareSheetFromShareButton:_locationBarSteadyView];
-}
 
 /// Set the preferred omnibox position to `toolbarType`.
 - (void)moveOmniboxToToolbarType:(ToolbarType)toolbarType {
@@ -1573,6 +1613,7 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
 }
 
 - (void)hideToolbars {
+  RecordAction(UserMetricsAction("Mobile.OmniboxContextMenu.HideToolbar"));
   [self.delegate locationBarHideToolbarTapped];
 }
 
@@ -1599,9 +1640,12 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
   }
   if (IsDirectBWGEntryPoint()) {
     [self.geminiHandler
-        startGeminiFlowWithStartupState:
+        startGeminiEntryFlowWithStartupState:
             [[GeminiStartupState alloc]
-                initWithEntryPoint:gemini::EntryPoint::DirectOmniboxBadge]];
+                initWithEntryPoint:gemini::EntryPoint::DirectOmniboxBadge]
+                          baseViewController:self
+                    showSnackbarOnCompletion:YES
+                                  completion:nil];
   } else {
     RecordAIHubIconTapped();
     [self.pageActionMenuHandler showPageActionMenu];
@@ -1747,6 +1791,9 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
                 action:@selector(showTrackerBlockerManager)
       forControlEvents:UIControlEventTouchUpInside];
 
+  [self.locationBarSteadyView
+      setVivaldiReaderModeActive:self.vivaldiReaderModeActive];
+
   UITapGestureRecognizer* tapGestureLocationBar =
       [[UITapGestureRecognizer alloc]
            initWithTarget:self
@@ -1802,11 +1849,22 @@ const CGFloat kVivaldiTabSwitcherMinVerticalMovement = 30.0;
                                         clipTail:clipTail];
 }
 
-- (void)setAtbSettingForActiveWebState:
-    (ATBSettingType)atbSettingForActiveWebState {
-  _atbSettingForActiveWebState = atbSettingForActiveWebState;
-  [self.locationBarSteadyView
-      setLeadingButtonIconFromATBSetting:atbSettingForActiveWebState];
+- (void)setAtbOptionForActiveWebState:
+    (VivaldiATBBlockingOption*)atbOptionForActiveWebState {
+  _atbOptionForActiveWebState = atbOptionForActiveWebState;
+  if (!self.vivaldiReaderModeActive) {
+    [self.locationBarSteadyView
+        setLeadingButtonIconFromATBOption:atbOptionForActiveWebState];
+  }
+}
+
+- (void)updateVivaldiReaderModeActive:(BOOL)active {
+  self.vivaldiReaderModeActive = active;
+  [self.locationBarSteadyView setVivaldiReaderModeActive:active];
+  if (!active) {
+    [self.locationBarSteadyView
+        setLeadingButtonIconFromATBOption:self.atbOptionForActiveWebState];
+  }
 }
 
 #pragma mark - Tab Switcher Swipe Gesture

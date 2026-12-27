@@ -23,8 +23,6 @@ static_library("app_list") {
     "app_list_model_updater_observer.h",
     "app_list_notifier_impl.cc",
     "app_list_notifier_impl.h",
-    "app_list_survey_handler.cc",
-    "app_list_survey_handler.h",
     "app_list_sync_model_sanitizer.cc",
     "app_list_sync_model_sanitizer.h",
     "app_list_syncable_service.cc",
@@ -59,7 +57,6 @@ static_library("app_list") {
     "//ash/public/cpp",
     "//base",
     "//chrome/browser:browser_public_dependencies",
-    "//chrome/browser/ash/hats",
     "//chrome/browser/profiles:profile",
     "//components/feature_engagement/public",
     "//components/search_engines",
@@ -82,16 +79,16 @@ static_library("app_list") {
     "//chrome/app/vector_icons",
     "//chrome/browser/ash/app_list/search/ranking",
     "//chrome/browser/ash/arc:arc_util",
-    "//chrome/browser/ash/browser_delegate",
-    "//chrome/browser/feature_engagement",
-    "//chrome/browser/search_engines",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/ash/app_icon_color_cache",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/web_applications",
     "//chrome/common",
     "//chromeos/ash/components/browser_context_helper",
+    "//chromeos/ash/components/browser_delegate",
+    "//chromeos/ash/components/feature_engagement:feature_engagement_tracker_provider",
     "//chromeos/ash/components/file_manager:constants",
+    "//chromeos/ash/components/search_engines",
     "//chromeos/ash/experiences/arc:arc_app_constants",
     "//chromeos/ash/experiences/settings_ui",
     "//chromeos/ash/services/assistant/public/cpp",
@@ -202,17 +199,13 @@ source_set("unit_tests") {
     "//chrome/browser/ash/app_list/search/common:unit_tests",
     "//chrome/browser/ash/app_list/search/essential_search:unit_tests",
     "//chrome/browser/ash/app_list/search/files:unit_tests",
-    "//chrome/browser/ash/app_list/search/games:unit_tests",
     "//chrome/browser/ash/app_list/search/local_image_search:unit_tests",
     "//chrome/browser/ash/app_list/search/omnibox:unit_tests",
     "//chrome/browser/ash/app_list/search/ranking:unit_tests",
     "//chrome/browser/ash/app_list/search/system_info:unit_tests",
     "//chrome/browser/ash/app_list/search/util:unit_tests",
+    "//chrome/browser/ui:settings_window_manager_chromeos",
   ]
-
-  # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-  # enable the diagnostic by removing this line.
-  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
 }
 
 source_set("browser_tests") {
@@ -253,7 +246,6 @@ source_set("browser_tests") {
     "//chrome/browser/ash/file_manager",
     "//chrome/browser/ash/file_suggest",
     "//chrome/browser/ash/file_suggest:test_support",
-    "//chrome/browser/ash/hats",
     "//chrome/browser/ash/login:test_support",
     "//chrome/browser/ash/login/demo_mode",
     "//chrome/browser/ash/login/demo_mode:test_support",
@@ -264,6 +256,8 @@ source_set("browser_tests") {
     "//chrome/browser/search_engines",
     "//chrome/browser/signin",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:settings_window_manager_chromeos",
     "//chrome/browser/ui/ash/assistant",
     "//chrome/browser/ui/ash/login",
     "//chrome/browser/ui/ash/shelf",
@@ -306,15 +300,10 @@ source_set("browser_tests") {
     "//ui/display:display_manager_test_api",
     "//ui/events:test_support",
     "//ui/gfx",
-    "//ui/message_center:test_support",
     "//ui/views",
     "//ui/views:test_support",
     "//ui/wm",
   ]
-
-  # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-  # enable the diagnostic by removing this line.
-  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
 }
 
 if (!is_chromeos_device) {

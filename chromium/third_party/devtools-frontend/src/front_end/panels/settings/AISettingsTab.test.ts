@@ -8,7 +8,6 @@ import sinon from 'sinon';
 import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import type * as Platform from '../../core/platform/platform.js';
-import type {LocalizedString} from '../../core/platform/UIString.js';
 import * as AiAssistanceModel from '../../models/ai_assistance/ai_assistance.js';
 import {renderElementIntoDOM} from '../../testing/DOMHelpers.js';
 import {describeWithEnvironment, updateHostConfig} from '../../testing/EnvironmentHelpers.js';
@@ -16,6 +15,8 @@ import {createViewFunctionStub, type ViewFunctionStub} from '../../testing/ViewF
 import * as Switch from '../../ui/components/switch/switch.js';
 
 import * as Settings from './settings.js';
+
+type LocalizedString = Platform.UIString.LocalizedString;
 
 describeWithEnvironment('AISettingsTab', () => {
   let deleteAiAssistanceHistoryStub:
@@ -27,6 +28,15 @@ describeWithEnvironment('AISettingsTab', () => {
         sinon.stub(AiAssistanceModel.AiHistoryStorage.AiHistoryStorage.prototype, 'deleteAll');
     AiAssistanceModel.AiHistoryStorage.AiHistoryStorage.instance({forceNew: true});
     updateHostConfig({
+      aidaAvailability: {
+        enabled: true,
+      },
+      devToolsConsoleInsights: {
+        enabled: true,
+      },
+      devToolsFreestyler: {
+        enabled: true,
+      },
       devToolsAiGeneratedTimelineLabels: {
         enabled: true,
       },
@@ -86,7 +96,7 @@ describeWithEnvironment('AISettingsTab', () => {
     const settingNames = settingParams.map(setting => setting.settingName);
     assert.deepEqual(settingNames, ['Console Insights', 'AI assistance', 'Auto annotations', 'Code suggestions']);
     assert.strictEqual(settingParams[0].settingDescription, 'Helps you understand and fix console warnings and errors');
-    assert.strictEqual(settingParams[1].settingDescription, 'Get help with understanding CSS styles');
+    assert.strictEqual(settingParams[1].settingDescription, 'Get context-aware help on the inspected page');
     assert.strictEqual(
         settingParams[2].settingDescription, 'Automatically generate titles for performance trace annotations');
     assert.strictEqual(settingParams[3].settingDescription, 'Write code faster with AI-powered suggestions');
@@ -132,9 +142,9 @@ describeWithEnvironment('AISettingsTab', () => {
     settingToParams.next();
     const explainThisResource = settingToParams.next();
     assert.exists(explainThisResource.value);
-    assert.isFalse(explainThisResource.value[0].disabled());
-    assert.strictEqual(explainThisResource.value[1].settingDescription,
-                       'Get help with understanding CSS styles and network requests');
+    assert.isFalse(explainThisResource.value[1].setting instanceof AiAssistanceModel.AiSetting.AiSetting &&
+                   explainThisResource.value[1].setting.disabled);
+    assert.strictEqual(explainThisResource.value[1].settingDescription, 'Get context-aware help on the inspected page');
   });
 
   it('can turn feature on, which automatically expands it', async () => {
@@ -188,7 +198,7 @@ describeWithEnvironment('AISettingsTab', () => {
   });
 
   it('disables switches if blocked by age', async () => {
-    const underAgeExplainer = 'This feature is only available to users 18 years or older.';
+    const underAgeExplainer = 'This feature is only available to users 18 years or older';
     updateHostConfig({
       aidaAvailability: {
         blockedByAge: true,
@@ -207,7 +217,7 @@ describeWithEnvironment('AISettingsTab', () => {
   });
 
   it('updates when the user logs in', async () => {
-    const notLoggedInExplainer = 'This feature is only available when you sign in to Chrome with your Google account.';
+    const notLoggedInExplainer = 'This feature is only available when you sign in to Chrome with your Google account';
     aidaAccessStub.returns(Promise.resolve(Host.AidaClient.AidaAccessPreconditions.NO_ACCOUNT_EMAIL));
 
     const {view} = await setupWidget();
@@ -222,7 +232,7 @@ describeWithEnvironment('AISettingsTab', () => {
   });
 
   it('disables switches if off the record (incognito)', async () => {
-    const incognitoExplainer = 'AI assistance isn’t available in Incognito mode or Guest mode.';
+    const incognitoExplainer = 'AI assistance isn’t available in Incognito mode or Guest mode';
     updateHostConfig({
       isOffTheRecord: true,
     });
@@ -233,7 +243,7 @@ describeWithEnvironment('AISettingsTab', () => {
   });
 
   it('disables switches if offline', async () => {
-    const offlineExplainer = 'This feature is only available with an active internet connection.';
+    const offlineExplainer = 'This feature is only available with an active internet connection';
     aidaAccessStub.returns(Promise.resolve(Host.AidaClient.AidaAccessPreconditions.NO_INTERNET));
 
     const {view} = await setupWidget();
@@ -242,7 +252,7 @@ describeWithEnvironment('AISettingsTab', () => {
   });
 
   it('disables switches if sync is paused', async () => {
-    const notLoggedInExplainer = 'This feature is only available when you sign in to Chrome with your Google account.';
+    const notLoggedInExplainer = 'This feature is only available when you sign in to Chrome with your Google account';
     aidaAccessStub.returns(Promise.resolve(Host.AidaClient.AidaAccessPreconditions.SYNC_IS_PAUSED));
 
     const {view} = await setupWidget();
@@ -251,26 +261,19 @@ describeWithEnvironment('AISettingsTab', () => {
   });
 
   it('updates disabled reason', async () => {
-    Common.Settings.Settings.instance().moduleSetting('console-insights-enabled').setRegistration({
-      settingName: 'console-insights-enabled',
-      settingType: Common.Settings.SettingType.BOOLEAN,
-      defaultValue: false,
-      disabledCondition: () => {
-        return {disabled: true, reasons: ['some reason' as Platform.UIString.LocalizedString]};
-      },
-    });
-    Common.Settings.Settings.instance().moduleSetting('ai-assistance-enabled').setRegistration({
-      settingName: 'ai-assistance-enabled',
-      settingType: Common.Settings.SettingType.BOOLEAN,
-      defaultValue: true,
-      disabledCondition: () => {
-        return {disabled: true, reasons: ['some reason' as Platform.UIString.LocalizedString]};
-      },
-    });
+    const isAvailableStub =
+        sinon.stub(AiAssistanceModel.AiUtils.aiAssistanceEnabledSettingDescriptor, 'isAvailable').returns({
+          status: Common.Settings.SettingAvailability.DISABLED,
+          reason: [AiAssistanceModel.AiUtils.DisabledReason.WRONG_LOCALE],
+        });
 
     const {view} = await setupWidget();
 
-    assert.deepEqual(view.input.disabledReasons, ['some reason']);
+    assert.deepEqual(view.input.disabledReasons, [
+      'To use this feature, set your language preference to English in DevTools settings' as
+          Platform.UIString.LocalizedString,
+    ]);
+    isAvailableStub.restore();
   });
 
   it('can turn feature off and clear history', async () => {
@@ -289,12 +292,7 @@ describeWithEnvironment('AISettingsTab', () => {
         deleteAiAssistanceHistoryStub.called, 'Expected AiHistoryStorage deleteAll to be called but it is not called');
   });
 
-  it('shows simplified strings when V2 is enabled', async () => {
-    updateHostConfig({
-      devToolsAiAssistanceV2: {
-        enabled: true,
-      },
-    });
+  it('shows AI assistance setting strings', async () => {
     Common.Settings.Settings.instance().moduleSetting('ai-assistance-enabled').set(true);
 
     const {view} = await setupWidget();
@@ -313,12 +311,10 @@ describeWithEnvironment('AISettingsTab', () => {
         'To generate explanations, chat messages, data accessible for this site via DevTools panels and Web APIs, and items you select such as network requests, files, and performance traces are sent to Google and may be seen by human reviewers to improve this feature. This is an experimental AI feature and won’t always get it right.');
   });
 
-  it('shows simplified strings when V2 is enabled and logging is disabled', async () => {
+  it('shows AI assistance setting strings when logging is disabled', async () => {
     updateHostConfig({
-      devToolsAiAssistanceV2: {
-        enabled: true,
-      },
       aidaAvailability: {
+        enabled: true,
         enterprisePolicyValue: 1,  // ALLOW_WITHOUT_LOGGING
       },
     });
@@ -334,32 +330,11 @@ describeWithEnvironment('AISettingsTab', () => {
         'To generate explanations, chat messages, data accessible for this site via DevTools panels and Web APIs, and items you select such as network requests, files, and performance traces are sent to Google. The content you submit and that is generated by this feature will not be used to improve Google’s AI models. This is an experimental AI feature and won’t always get it right.');
   });
 
-  it('shows original strings when V2 is disabled', async () => {
-    updateHostConfig({
-      devToolsAiAssistanceV2: {
-        enabled: false,
-      },
-    });
-    Common.Settings.Settings.instance().moduleSetting('ai-assistance-enabled').set(true);
-
-    const {view} = await setupWidget();
-
-    const settingToParams = Array.from(view.input.settingToParams.values());
-    const aiAssistanceParams = settingToParams.find(p => p.settingName === 'AI assistance');
-    assert.exists(aiAssistanceParams);
-    assert.strictEqual(aiAssistanceParams.settingDescription, 'Get help with understanding CSS styles');
-  });
-
-  it('marks the V2 opt-in dialog as seen when turning on AI assistance in V2', async () => {
-    updateHostConfig({
-      devToolsAiAssistanceV2: {
-        enabled: true,
-      },
-    });
+  it('marks the V2 opt-in dialog as seen when turning on AI assistance', async () => {
     const aiAssistanceEnabledSetting = Common.Settings.Settings.instance().moduleSetting('ai-assistance-enabled');
     aiAssistanceEnabledSetting.set(false);
-    const v2OptInSeenSetting =
-        Common.Settings.Settings.instance().moduleSetting('ai-assistance-v2-opt-in-change-dialog-seen');
+    const v2OptInSeenSetting = Common.Settings.Settings.instance().resolve(
+        AiAssistanceModel.AiUtils.aiAssistanceV2OptInChangeDialogSeenSettingDescriptor);
     v2OptInSeenSetting.set(false);
 
     const {view} = await setupWidget();
@@ -374,27 +349,11 @@ describeWithEnvironment('AISettingsTab', () => {
     assert.isTrue(v2OptInSeenSetting.get());
   });
 
-  it('does not mark the V2 opt-in dialog as seen when turning on AI assistance in V1', async () => {
-    updateHostConfig({
-      devToolsAiAssistanceV2: {
-        enabled: false,
-      },
-    });
-    const aiAssistanceEnabledSetting = Common.Settings.Settings.instance().moduleSetting('ai-assistance-enabled');
-    aiAssistanceEnabledSetting.set(false);
-    const v2OptInSeenSetting =
-        Common.Settings.Settings.instance().moduleSetting('ai-assistance-v2-opt-in-change-dialog-seen');
-    v2OptInSeenSetting.set(false);
-
+  it('registers setting entries with string settingName keys', async () => {
     const {view} = await setupWidget();
 
-    const settingToParams = Array.from(view.input.settingToParams.entries());
-    const aiAssistanceEntry = settingToParams.find(entry => entry[1].settingName === 'AI assistance');
-    assert.exists(aiAssistanceEntry);
-
-    view.input.toggleSetting(aiAssistanceEntry[0], new Switch.Switch.SwitchChangeEvent(true));
-
-    assert.isTrue(aiAssistanceEnabledSetting.get());
-    assert.isFalse(v2OptInSeenSetting.get());
+    const settingNames = Array.from(view.input.settingToParams.keys());
+    assert.include(settingNames, 'console-insights-enabled');
+    assert.include(settingNames, 'ai-assistance-enabled');
   });
 });

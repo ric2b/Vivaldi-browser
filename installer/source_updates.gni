@@ -1,6 +1,8 @@
 import("//vivaldi/gn/config/product.gni")
 import("//vivaldi/testing/testing.gni")
 
+import("//vivaldi/installer/enterprise/enterprise.gni")
+
 if (is_win) {
   update_target("//chrome/install_static:install_static_util") {
     sources -= [ "chromium_install_modes.h" ]
@@ -123,5 +125,21 @@ if (is_ios) {
       "//ios/chrome/push_notification_service_extension/appex:entitlements") {
     entitlements_templates -= [ "entitlements/external/push_notification_service_extension.appex.entitlements" ]
     entitlements_templates += [ "//vivaldi/ios/app/entitlements/push_notification_service_extension.appex.entitlements" ]
+  }
+}
+
+if (build_enterprise_policy_pack) {
+  import("//components/policy/resources/policy_templates.gni")
+
+  update_target("//components/policy:pack_policy_templates") {
+    inputs += policy_templates_linux_outputs + policy_templates_mac_outputs
+    args += [
+      "--add",
+      rebase_path(policy_templates_plist_path, root_build_dir),
+      "--add",
+      rebase_path(policy_templates_jamf_path, root_build_dir),
+      "--add",
+      rebase_path(policy_templates_json_path, root_build_dir),
+    ]
   }
 }

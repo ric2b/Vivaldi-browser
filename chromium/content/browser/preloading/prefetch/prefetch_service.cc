@@ -125,6 +125,7 @@ bool ShouldConsiderDecoyRequestForStatus(PreloadingEligibility eligibility) {
     case PreloadingEligibility::kRetryAfter:
     case PreloadingEligibility::kSameSiteCrossOriginPrefetchRequiredProxy:
     case PreloadingEligibility::kSchemeIsNotHttps:
+    case PreloadingEligibility::kCrossOrigin:
       // These statuses don't relate to any user state, so don't send a decoy
       // request.
       return false;
@@ -292,8 +293,7 @@ bool IsAllowedByConnectionAllowlist(const PrefetchRequest& request,
     return true;
   }
 
-  const RenderFrameHostImpl* rfh =
-      renderer_initiator_info->GetRenderFrameHost();
+  RenderFrameHostImpl* rfh = renderer_initiator_info->GetRenderFrameHost();
   // RenderFrameHost that triggers the prefetch has gone, or it does not have a
   // policy container host.
   if (!rfh || !rfh->HasPolicyContainerHost()) {
@@ -302,13 +302,22 @@ bool IsAllowedByConnectionAllowlist(const PrefetchRequest& request,
 
   const PolicyContainerPolicies& policies =
       rfh->policy_container_host()->policies();
-  if (!EnforcesConnectionAllowlist(policies)) {
+  if (!HasActiveConnectionAllowlists(policies)) {
     return true;
   }
 
+  network::mojom::NetworkContext* network_context =
+      rfh->GetProcess()->GetStoragePartition()->GetNetworkContext();
+  net::NetworkAnonymizationKey network_anonymization_key =
+      rfh->GetIsolationInfoForSubresources().network_anonymization_key();
+  std::optional<base::UnguessableToken> reporting_source =
+      rfh->GetReportingSource();
+
   // Perform functional checks only after confirming the feature is active for
   // this initiator.
-  if (is_redirect && !IsRedirectAllowedByConnectionAllowlist(policies)) {
+  if (is_redirect && !IsRedirectAllowedByConnectionAllowlist(
+                         policies, url, network_context,
+                         network_anonymization_key, reporting_source)) {
     return false;
   }
 
@@ -319,7 +328,9 @@ bool IsAllowedByConnectionAllowlist(const PrefetchRequest& request,
     return true;
   }
 
-  return ConnectionAllowlistAllowsUrlAndReportIfNeeded(policies, url);
+  return ConnectionAllowlistAllowsUrlAndReportIfNeeded(
+      policies, url, network_context, network_anonymization_key,
+      reporting_source);
 }
 
 }  // namespace
@@ -379,7 +390,7 @@ PrefetchService::~PrefetchService() {  // NOLINT(modernize-use-equals-default)
 
 void PrefetchService::SetPrefetchServiceDelegateForTesting(
     std::unique_ptr<PrefetchServiceDelegate> delegate) {
-  DCHECK(!delegate_);
+  CHECK(!delegate_, base::NotFatalUntil::M159);
   delegate_ = std::move(delegate);
 }
 
@@ -492,7 +503,7 @@ base::WeakPtr<PrefetchContainer> PrefetchService::AddPrefetchRequestInternal(
 base::WeakPtr<PrefetchContainer>
 PrefetchService::CreatePrefetchContainerFromPrePrefetchForTesting(  // IN-TEST
     std::unique_ptr<const PrefetchRequest> prefetch_request) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   CHECK(base::FeatureList::IsEnabled(
       features::kPrefetchOffTheMainThreadForceForTesting));
   CHECK(GetBrowserContext());
@@ -654,6 +665,7 @@ bool PrefetchService::IsPrefetchAttemptFailedOrDiscardedInternal(
     case PrefetchStatus::kPrefetchIneligiblePreloadingDisabled:
     case PrefetchStatus::kPrefetchIneligibleExistingProxy:
     case PrefetchStatus::kPrefetchIneligibleBlockedByConnectionAllowlist:
+    case PrefetchStatus::kPrefetchIneligibleCrossOrigin:
     case PrefetchStatus::kPrefetchIsStale:
     case PrefetchStatus::kPrefetchNotUsedProbeFailed:
     case PrefetchStatus::kPrefetchNotStarted:
@@ -679,10 +691,12 @@ bool PrefetchService::IsPrefetchAttemptFailedOrDiscardedInternal(
 // Parameter class used during eligibility check and `OnGotEligibility*` methods
 // (`callback`).
 struct PrefetchService::CheckEligibilityParams final {
-  void Finish(PreloadingEligibility eligibility) && {
+  [[nodiscard]] CheckEligibilityResult Finish(
+      PreloadingEligibility eligibility) && {
     // `callback_local` is needed to avoid use-after-move.
     auto callback_local = std::move(callback);
     std::move(callback_local).Run(std::move(*this), eligibility);
+    return CheckEligibilityResult::kFinishCalled;
   }
 
   // Methods accessing `prefetch_container_internal`. These should be used
@@ -810,12 +824,19 @@ void PrefetchService::PrefetchUrl(
            base::BindOnce(&PrefetchService::OnGotEligibilityForNonRedirect,
                           weak_method_factory_.GetWeakPtr())});
 
+  std::ignore = CheckInitialEligibilityOfPrefetch(std::move(params));
+}
+
+PrefetchService::CheckEligibilityResult
+PrefetchService::CheckInitialEligibilityOfPrefetch(
+    CheckEligibilityParams params) {
+  auto prefetch_container = params.prefetch_container_internal;
   if (delegate_) {
-    const auto eligibility_from_delegate = delegate_->IsSomePreloadingEnabled();
+    const auto eligibility_from_delegate = delegate_->IsSomePreloadingEnabled(
+        prefetch_container->request().should_ignore_saver_modes());
     // If pre* actions are disabled then don't prefetch.
     if (eligibility_from_delegate != PreloadingEligibility::kEligible) {
-      std::move(params).Finish(eligibility_from_delegate);
-      return;
+      return std::move(params).Finish(eligibility_from_delegate);
     }
 
     const auto& prefetch_type = prefetch_container->request().prefetch_type();
@@ -830,20 +851,7 @@ void PrefetchService::PrefetchUrl(
                                                       .referring_origin()
                                                       .value()
                                                       .GetURL())) {
-        DVLOG(1) << *prefetch_container
-                 << ": not prefetched (not in allow list)";
-        return;
-      }
-    }
-
-    // TODO(crbug.com/40946257): Current code doesn't support PageLoadMetrics
-    // when the prefetch is initiated by browser.
-    if (auto* renderer_initiator_info =
-            prefetch_container->request().GetRendererInitiatorInfo()) {
-      if (auto* rfh = renderer_initiator_info->GetRenderFrameHost()) {
-        if (auto* web_contents = WebContents::FromRenderFrameHost(rfh)) {
-          delegate_->OnPrefetchLikely(web_contents);
-        }
+        return std::move(params).Finish(PreloadingEligibility::kCrossOrigin);
       }
     }
   }
@@ -851,34 +859,35 @@ void PrefetchService::PrefetchUrl(
   if (GetInjectedEligibilityCheckForTesting()) {
     GetInjectedEligibilityCheckForTesting().Run(  // IN-TEST
         base::BindOnce(
-            &PrefetchService::InjectedEligibilityCheckCompletedForTesting,
+            base::IgnoreResult(
+                &PrefetchService::InjectedEligibilityCheckCompletedForTesting),
             weak_method_factory_.GetWeakPtr(), std::move(params)));
-    return;
+    return CheckEligibilityResult::kEligibilityNotYetGot;
   }
 
-  CheckEligibilityOfPrefetch(std::move(params));
+  return CheckEligibilityOfPrefetch(std::move(params));
 }
 
-void PrefetchService::InjectedEligibilityCheckCompletedForTesting(
+PrefetchService::CheckEligibilityResult
+PrefetchService::InjectedEligibilityCheckCompletedForTesting(
     CheckEligibilityParams params,
     PreloadingEligibility eligibility) {
   if (!params.IsAlive()) {
     // The eligibility check can be paused and resumed via
     // `GetInjectedEligibilityCheckForTesting()`, so `prefetch_container` might
     // be already gone.
-    std::move(params).Finish(PreloadingEligibility::kEligible);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kEligible);
   }
 
   if (eligibility != PreloadingEligibility::kEligible) {
-    std::move(params).Finish(eligibility);
-    return;
+    return std::move(params).Finish(eligibility);
   }
-  CheckEligibilityOfPrefetch(std::move(params));
+
+  return CheckEligibilityOfPrefetch(std::move(params));
 }
 
-void PrefetchService::CheckEligibilityOfPrefetch(
-    CheckEligibilityParams params) {
+PrefetchService::CheckEligibilityResult
+PrefetchService::CheckEligibilityOfPrefetch(CheckEligibilityParams params) {
   CHECK(params.IsAlive());
 
   TRACE_EVENT_END("loading",
@@ -893,9 +902,8 @@ void PrefetchService::CheckEligibilityOfPrefetch(
   // Prefetch to an URL not allowed by connection allowlist is not eligible.
   if (!IsAllowedByConnectionAllowlist(params.request(), params.url,
                                       params.is_redirect)) {
-    std::move(params).Finish(
+    return std::move(params).Finish(
         PreloadingEligibility::kBlockedByConnectionAllowlist);
-    return;
   }
 
   // While a registry-controlled domain could still resolve to a non-publicly
@@ -913,8 +921,7 @@ void PrefetchService::CheckEligibilityOfPrefetch(
             ? g_host_non_unique_filter(params.url.HostNoBrackets())
             : net::IsHostnameNonUnique(params.url.HostNoBrackets());
     if (is_host_non_unique) {
-      std::move(params).Finish(PreloadingEligibility::kHostIsNonUnique);
-      return;
+      return std::move(params).Finish(PreloadingEligibility::kHostIsNonUnique);
     }
   }
 
@@ -928,8 +935,7 @@ void PrefetchService::CheckEligibilityOfPrefetch(
           : (params.url.SchemeIsHTTPOrHTTPS() &&
              network::IsUrlPotentiallyTrustworthy(params.url));
   if (!is_secure_http) {
-    std::move(params).Finish(PreloadingEligibility::kSchemeIsNotHttps);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kSchemeIsNotHttps);
   }
 
   // Fail the prefetch (or more precisely, PrefetchContainer::SinglePrefetch)
@@ -938,8 +944,8 @@ void PrefetchService::CheckEligibilityOfPrefetch(
   if (params.IsProxyRequired() &&
       (!prefetch_proxy_configurator_ ||
        !prefetch_proxy_configurator_->IsPrefetchProxyAvailable())) {
-    std::move(params).Finish(PreloadingEligibility::kPrefetchProxyNotAvailable);
-    return;
+    return std::move(params).Finish(
+        PreloadingEligibility::kPrefetchProxyNotAvailable);
   }
 
   // Only the default storage partition is supported since that is where we
@@ -957,22 +963,21 @@ void PrefetchService::CheckEligibilityOfPrefetch(
       default_storage_partition !=
           browser_context_->GetStoragePartitionForUrl(params.url,
                                                       /*can_create=*/false)) {
-    std::move(params).Finish(
+    return std::move(params).Finish(
         PreloadingEligibility::kNonDefaultStoragePartition);
-    return;
   }
 
   // If we have recently received a "retry-after" for the origin, then don't
   // send new prefetches.
   if (delegate_ && !delegate_->IsOriginOutsideRetryAfterWindow(params.url)) {
-    std::move(params).Finish(PreloadingEligibility::kRetryAfter);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kRetryAfter);
   }
 
-  CheckHasServiceWorker(std::move(params));
+  return CheckHasServiceWorker(std::move(params));
 }
 
-void PrefetchService::CheckHasServiceWorker(CheckEligibilityParams params) {
+PrefetchService::CheckEligibilityResult PrefetchService::CheckHasServiceWorker(
+    CheckEligibilityParams params) {
   CHECK(params.IsAlive());
 
   TRACE_EVENT_END("loading",
@@ -992,9 +997,8 @@ void PrefetchService::CheckHasServiceWorker(CheckEligibilityParams params) {
       case PrefetchServiceWorkerState::kControlled:
         // Currently we disallow redirects from ServiceWorker-controlled
         // prefetches.
-        std::move(params).Finish(
+        return std::move(params).Finish(
             PreloadingEligibility::kRedirectFromServiceWorker);
-        return;
     }
   } else {
     switch (params.service_worker_state()) {
@@ -1005,9 +1009,9 @@ void PrefetchService::CheckHasServiceWorker(CheckEligibilityParams params) {
         // The controlling ServiceWorker will be checked by
         // `ServiceWorkerMainResourceLoaderInterceptor` from
         // `PrefetchStreamingURLLoader`, not here during eligibility check.
-        OnGotServiceWorkerResult(std::move(params), base::Time::Now(),
-                                 ServiceWorkerCapability::NO_SERVICE_WORKER);
-        return;
+        return OnGotServiceWorkerResult(
+            std::move(params), base::Time::Now(),
+            ServiceWorkerCapability::NO_SERVICE_WORKER);
 
       case PrefetchServiceWorkerState::kControlled:
         NOTREACHED();
@@ -1038,22 +1042,25 @@ void PrefetchService::CheckHasServiceWorker(CheckEligibilityParams params) {
             : PreloadingAttemptImpl::ServiceWorkerRegisteredCheck::kOriginOnly);
   }
   if (!has_registration_for_storage_key) {
-    OnGotServiceWorkerResult(std::move(params), base::Time::Now(),
-                             ServiceWorkerCapability::NO_SERVICE_WORKER);
-    return;
+    return OnGotServiceWorkerResult(std::move(params), base::Time::Now(),
+                                    ServiceWorkerCapability::NO_SERVICE_WORKER);
   }
+
   // Start recording here the start of the check for Service Worker registration
   // for url.
   // `url` is needed to avoid use-after-move.
   const GURL url = params.url;
   service_worker_context->CheckHasServiceWorker(
       url, key,
-      base::BindOnce(&PrefetchService::OnGotServiceWorkerResult,
-                     weak_method_factory_.GetWeakPtr(), std::move(params),
-                     base::Time::Now()));
+      base::BindOnce(
+          base::IgnoreResult(&PrefetchService::OnGotServiceWorkerResult),
+          weak_method_factory_.GetWeakPtr(), std::move(params),
+          base::Time::Now()));
+  return CheckEligibilityResult::kEligibilityNotYetGot;
 }
 
-void PrefetchService::OnGotServiceWorkerResult(
+PrefetchService::CheckEligibilityResult
+PrefetchService::OnGotServiceWorkerResult(
     CheckEligibilityParams params,
     base::Time check_has_service_worker_start_time,
     ServiceWorkerCapability service_worker_capability) {
@@ -1061,8 +1068,7 @@ void PrefetchService::OnGotServiceWorkerResult(
               "prefetch_url", params.PrefetchUrlForTrace());
 
   if (!params.IsAlive()) {
-    std::move(params).Finish(PreloadingEligibility::kEligible);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kEligible);
   }
 
   TRACE_EVENT_END("loading",
@@ -1091,14 +1097,12 @@ void PrefetchService::OnGotServiceWorkerResult(
       // is a controlling service worker at the time of navigation even if it
       // doesn't have fetch handlers. So we prevent prefetching here as well, to
       // avoid useless prefetches.
-      std::move(params).Finish(
+      return std::move(params).Finish(
           PreloadingEligibility::kUserHasServiceWorkerNoFetchHandler);
-      return;
     case ServiceWorkerCapability::SERVICE_WORKER_WITH_FETCH_HANDLER: {
-      std::move(params).Finish(
+      return std::move(params).Finish(
           params.is_redirect ? PreloadingEligibility::kRedirectToServiceWorker
                              : PreloadingEligibility::kUserHasServiceWorker);
-      return;
     }
   }
   // This blocks same-site cross-origin prefetches that require the prefetch
@@ -1109,15 +1113,13 @@ void PrefetchService::OnGotServiceWorkerResult(
   // that require the prefetch proxy to be made.
   if (params.IsProxyRequired() &&
       !params.is_isolated_network_context_required()) {
-    std::move(params).Finish(
+    return std::move(params).Finish(
         PreloadingEligibility::kSameSiteCrossOriginPrefetchRequiredProxy);
-    return;
   }
   // We do not need to check the cookies of prefetches that do not need an
   // isolated network context.
   if (!params.is_isolated_network_context_required()) {
-    std::move(params).Finish(PreloadingEligibility::kEligible);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kEligible);
   }
 
   StoragePartition* default_storage_partition =
@@ -1136,11 +1138,14 @@ void PrefetchService::OnGotServiceWorkerResult(
   const GURL url = params.url;
   default_storage_partition->GetCookieManagerForBrowserProcess()->GetCookieList(
       url, options, net::CookiePartitionKeyCollection(),
-      base::BindOnce(&PrefetchService::OnGotCookiesForEligibilityCheck,
-                     weak_method_factory_.GetWeakPtr(), std::move(params)));
+      base::BindOnce(
+          base::IgnoreResult(&PrefetchService::OnGotCookiesForEligibilityCheck),
+          weak_method_factory_.GetWeakPtr(), std::move(params)));
+  return CheckEligibilityResult::kEligibilityNotYetGot;
 }
 
-void PrefetchService::OnGotCookiesForEligibilityCheck(
+PrefetchService::CheckEligibilityResult
+PrefetchService::OnGotCookiesForEligibilityCheck(
     CheckEligibilityParams params,
     const net::CookieAccessResultList& cookie_list,
     const net::CookieAccessResultList& excluded_cookies) {
@@ -1148,8 +1153,7 @@ void PrefetchService::OnGotCookiesForEligibilityCheck(
               "prefetch_url", params.PrefetchUrlForTrace());
 
   if (!params.IsAlive()) {
-    std::move(params).Finish(PreloadingEligibility::kEligible);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kEligible);
   }
 
   TRACE_EVENT_END("loading",
@@ -1159,8 +1163,7 @@ void PrefetchService::OnGotCookiesForEligibilityCheck(
                     params.request().preload_pipeline_info().GetTrack());
 
   if (!cookie_list.empty()) {
-    std::move(params).Finish(PreloadingEligibility::kUserHasCookies);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kUserHasCookies);
   }
 
   if (base::FeatureList::IsEnabled(
@@ -1196,22 +1199,21 @@ void PrefetchService::OnGotCookiesForEligibilityCheck(
   }
 
   if (excluded_cookie_has_tld) {
-    std::move(params).Finish(PreloadingEligibility::kUserHasCookies);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kUserHasCookies);
   }
 
-  StartProxyLookupCheck(std::move(params));
+  return StartProxyLookupCheck(std::move(params));
 }
 
-void PrefetchService::StartProxyLookupCheck(CheckEligibilityParams params) {
+PrefetchService::CheckEligibilityResult PrefetchService::StartProxyLookupCheck(
+    CheckEligibilityParams params) {
   // Same origin prefetches (which use the default network context and cannot
   // use the prefetch proxy) can use the existing proxy settings.
   // TODO(crbug.com/40231580): Copy proxy settings over to the isolated
   // network context for the prefetch in order to allow non-private cross origin
   // prefetches to be made using the existing proxy settings.
   if (!params.is_isolated_network_context_required()) {
-    std::move(params).Finish(PreloadingEligibility::kEligible);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kEligible);
   }
 
   TRACE_EVENT_END("loading",
@@ -1226,22 +1228,24 @@ void PrefetchService::StartProxyLookupCheck(CheckEligibilityParams params) {
   ProxyLookupClientImpl::CreateAndStart(
       url,
       net::NetworkAnonymizationKey::CreateSameSite(net::SchemefulSite(url)),
-      base::BindOnce(&PrefetchService::OnGotProxyLookupResult,
-                     weak_method_factory_.GetWeakPtr(), std::move(params)),
+      base::BindOnce(
+          base::IgnoreResult(&PrefetchService::OnGotProxyLookupResult),
+          weak_method_factory_.GetWeakPtr(), std::move(params)),
       g_network_context_for_proxy_lookup_for_testing
           ? g_network_context_for_proxy_lookup_for_testing
           : browser_context_->GetDefaultStoragePartition()
                 ->GetNetworkContext());
+  return CheckEligibilityResult::kEligibilityNotYetGot;
 }
 
-void PrefetchService::OnGotProxyLookupResult(CheckEligibilityParams params,
-                                             bool has_proxy) {
+PrefetchService::CheckEligibilityResult PrefetchService::OnGotProxyLookupResult(
+    CheckEligibilityParams params,
+    bool has_proxy) {
   TRACE_EVENT("loading", "PrefetchService::OnGotProxyLookupResult",
               "prefetch_url", params.PrefetchUrlForTrace());
 
   if (!params.IsAlive()) {
-    std::move(params).Finish(PreloadingEligibility::kEligible);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kEligible);
   }
 
   TRACE_EVENT_END("loading",
@@ -1250,11 +1254,10 @@ void PrefetchService::OnGotProxyLookupResult(CheckEligibilityParams params,
                     params.request().preload_pipeline_info().GetTrack());
 
   if (has_proxy) {
-    std::move(params).Finish(PreloadingEligibility::kExistingProxy);
-    return;
+    return std::move(params).Finish(PreloadingEligibility::kExistingProxy);
   }
 
-  std::move(params).Finish(PreloadingEligibility::kEligible);
+  return std::move(params).Finish(PreloadingEligibility::kEligible);
 }
 
 void PrefetchService::OnGotEligibilityForNonRedirect(
@@ -1817,6 +1820,11 @@ void PrefetchService::OnPrefetchRedirect(
   }
 
   CHECK(scheduler_->IsInActiveSet(*prefetch_container));
+  CHECK(redirect_head);
+
+  if (!prefetch_container->IsDecoy()) {
+    prefetch_container->NotifyPrefetchRedirectResponseReceived(*redirect_head);
+  }
 
   std::optional<PrefetchRedirectResult> failure;
   if (redirect_info.new_method != "GET") {
@@ -1889,12 +1897,13 @@ void PrefetchService::OnPrefetchRedirect(
   if (GetInjectedEligibilityCheckForTesting()) {
     GetInjectedEligibilityCheckForTesting().Run(  // IN-TEST
         base::BindOnce(
-            &PrefetchService::InjectedEligibilityCheckCompletedForTesting,
+            base::IgnoreResult(
+                &PrefetchService::InjectedEligibilityCheckCompletedForTesting),
             weak_method_factory_.GetWeakPtr(), std::move(params)));
     return;
   }
 
-  CheckEligibilityOfPrefetch(std::move(params));
+  std::ignore = CheckEligibilityOfPrefetch(std::move(params));
 }
 
 void PrefetchService::OnWillBeDestroyed(
@@ -1941,6 +1950,9 @@ void PrefetchService::OnPrefetchCompletedOrFailed(
 
   RemoveFromSchedulerAndProgressAsync(prefetch_container);
 }
+
+void PrefetchService::OnPrefetchStale(
+    const PrefetchContainer& prefetch_container) {}
 
 void PrefetchService::DumpPrefetchesForDebug() const {
 #if DCHECK_IS_ON()

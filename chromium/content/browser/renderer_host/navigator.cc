@@ -48,6 +48,7 @@
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/restore_type.h"
+#include "content/public/browser/web_ui_controller.h"
 #include "content/public/common/bindings_policy.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_constants.h"
@@ -258,7 +259,7 @@ void RecordWebPlatformSecurityMetrics(RenderFrameHostImpl* rfh,
          other_tld->frame_tree_node()->frame_tree().Nodes()) {
       RenderFrameHostImpl* other_rfh = frame_tree_node->current_frame_host();
       if (other_rfh->lifecycle_state() ==
-              RenderFrameHostImpl::LifecycleStateImpl::kActive &&
+              RenderFrameHostLifecycleStateImpl::kActive &&
           rfh->GetLastCommittedOrigin().IsSameOriginWith(
               other_rfh->GetLastCommittedOrigin())) {
         // Always log the feature on the COOP same-origin-allow-popups page,
@@ -615,9 +616,7 @@ void Navigator::DidNavigate(
       navigation_request->browsing_context_group_swap()
           .ShouldClearProxiesOnCommit(),
       navigation_request->commit_params().frame_policy, allow_paint_holding,
-      view_transition_commit_info, navigation_request->GetURL(),
-      is_backward_navigation);
-
+      view_transition_commit_info, is_backward_navigation);
 
   // The main frame, same site, and cross-site navigation checks for user
   // activation mirror the checks in DocumentLoader::CommitNavigation() (note:
@@ -840,8 +839,9 @@ void Navigator::DidNavigate(
   delegate_->DidNavigateAnyFramePostCommit(render_frame_host, details);
 }
 
-void Navigator::Navigate(std::unique_ptr<NavigationRequest> request,
-                         ReloadType reload_type) {
+std::optional<NavigationNotStartedReason> Navigator::Navigate(
+    std::unique_ptr<NavigationRequest> request,
+    ReloadType reload_type) {
   TRACE_EVENT0("browser,navigation", "Navigator::Navigate");
   TRACE_EVENT_INSTANT_WITH_TIMESTAMP0(
       "navigation,rail", "NavigationTiming navigationStart",
@@ -857,7 +857,7 @@ void Navigator::Navigate(std::unique_ptr<NavigationRequest> request,
   if (controller_.GetBrowserContext()->ShutdownStarted()) {
     request->set_navigation_discard_reason(
         NavigationDiscardReason::kNeverStarted);
-    return;
+    return NavigationNotStartedReason::kContextShutdown;
   }
 
   // Ignore potentially duplicated navigations, where the new navigation has the
@@ -875,6 +875,7 @@ void Navigator::Navigate(std::unique_ptr<NavigationRequest> request,
       ongoing_navigation_request->IsRendererInitiated() ==
           request->IsRendererInitiated() &&
       request->GetURL() == ongoing_navigation_request->GetURL() &&
+      request->GetURL().SchemeIsHTTPOrHTTPS() &&
       request->common_params().method == "GET" &&
       ongoing_navigation_request->common_params().method == "GET" &&
       request->GetInitiatorFrameToken() ==
@@ -998,7 +999,7 @@ void Navigator::Navigate(std::unique_ptr<NavigationRequest> request,
                << request->common_params().url
                << " due to the short interval since the previous one.";
       ongoing_navigation_request->DidIgnoreDuplicateNavigation();
-      return;
+      return NavigationNotStartedReason::kDuplicateNavigationIgnored;
     } else {
       ongoing_navigation_request->set_navigation_discard_reason(
           NavigationDiscardReason::kNewDuplicateNavigation);
@@ -1065,6 +1066,8 @@ void Navigator::Navigate(std::unique_ptr<NavigationRequest> request,
   // Make sure no code called via RFH::Navigate clears the pending entry.
   if (is_pending_entry)
     CHECK_EQ(nav_entry_id, controller_.GetPendingEntry()->GetUniqueID());
+
+  return std::nullopt;
 }
 
 void Navigator::RequestOpenURL(
@@ -1118,12 +1121,13 @@ void Navigator::RequestOpenURL(
   // the correct frame tree for the navigation. Due to the above logic, that
   // means this function currently can't be called for prerendering main frames.
   DCHECK(render_frame_host->lifecycle_state() !=
-             RenderFrameHostImpl::LifecycleStateImpl::kPrerendering ||
+             RenderFrameHostLifecycleStateImpl::kPrerendering ||
          frame_tree_node_id);
 
-  OpenURLParams params(url, referrer, frame_tree_node_id, disposition,
-                       ui::PAGE_TRANSITION_LINK,
-                       true /* is_renderer_initiated */);
+  OpenURLParams params = OpenURLParams::CreateRendererInitiated(
+      url, disposition, ui::PAGE_TRANSITION_LINK, referrer,
+      initiator_navigation_state, /*started_from_context_menu=*/false,
+      frame_tree_node_id);
   params.post_data = post_body;
   params.extra_headers = extra_headers;
   if (redirect_chain.size() > 0)
@@ -1135,7 +1139,6 @@ void Navigator::RequestOpenURL(
   params.initiator_base_url = initiator_base_url;
   params.initiator_frame_token = base::OptionalFromPtr(initiator_frame_token);
   params.initiator_process_id = initiator_process_id;
-  params.initiator_navigation_state = initiator_navigation_state;
   params.started_by_ad = started_by_ad;
 
   // RequestOpenURL is used only for local frames, so we can get here only if
@@ -1148,15 +1151,19 @@ void Navigator::RequestOpenURL(
   params.source_render_process_id =
       render_frame_host->GetProcess()->GetDeprecatedID();
 
-  if (render_frame_host->web_ui()) {
+  if (WebUI* web_ui = render_frame_host->web_ui()) {
     // Note that we hide the referrer for Web UI pages. We don't really want
     // web sites to see a referrer of "chrome://blah" (and some chrome: URLs
     // might have search terms or other stuff we don't want to send to the
     // site), so we send no referrer.
     params.referrer = Referrer();
 
-    // Navigations in Web UI pages count as browser-initiated navigations.
-    params.is_renderer_initiated = false;
+    // Navigations in trusted Web UI pages count as browser-initiated
+    // navigations.
+    if (web_ui->GetController()->GetTrustPolicy() ==
+        WebUIController::TrustPolicy::kTrusted) {
+      params.is_renderer_initiated = false;
+    }
   }
 
   params.blob_url_loader_factory = std::move(blob_url_loader_factory);
@@ -1193,7 +1200,7 @@ void Navigator::NavigateFromFrameProxy(
     bool force_new_browsing_instance,
     bool is_container_initiated,
     bool has_rel_opener,
-    std::optional<std::u16string> embedder_shared_storage_context) {
+    network::mojom::CSPDisposition should_check_main_world_csp) {
   // |method != "POST"| should imply absence of |post_body|.
   if (method != "POST" && post_body) {
     NOTREACHED();
@@ -1203,22 +1210,31 @@ void Navigator::NavigateFromFrameProxy(
   // With MPArch there may be multiple main frames and so is_main_frame should
   // not be used to identify outermost main frames.
   if (!delegate_->ShouldAllowRendererInitiatedCrossProcessNavigation(
-          render_frame_host->IsOutermostMainFrame()))
+          render_frame_host, render_frame_host->IsOutermostMainFrame())) {
     return;
+  }
 
-  // TODO(creis): Determine if this transfer started as a browser-initiated
-  // navigation.  See https://crbug.com/495161.
+  RenderFrameHostImpl* initiator_rfh =
+      initiator_frame_token ? RenderFrameHostImpl::FromFrameToken(
+                                  initiator_process_id, *initiator_frame_token)
+                            : nullptr;
   bool is_renderer_initiated = true;
   Referrer referrer_to_use(referrer);
-  if (render_frame_host->web_ui()) {
-    // Note that we hide the referrer for Web UI pages. We don't really want
-    // web sites to see a referrer of "chrome://blah" (and some chrome: URLs
-    // might have search terms or other stuff we don't want to send to the
-    // site), so we send no referrer.
-    referrer_to_use = Referrer();
+  if (initiator_rfh) {
+    if (WebUI* web_ui = initiator_rfh->web_ui()) {
+      // Note that we hide the referrer for Web UI pages. We don't really want
+      // web sites to see a referrer of "chrome://blah" (and some chrome: URLs
+      // might have search terms or other stuff we don't want to send to the
+      // site), so we send no referrer.
+      referrer_to_use = Referrer();
 
-    // Navigations in Web UI pages count as browser-initiated navigations.
-    is_renderer_initiated = false;
+      // Navigations in trusted Web UI pages count as browser-initiated
+      // navigations.
+      if (web_ui->GetController()->GetTrustPolicy() ==
+          WebUIController::TrustPolicy::kTrusted) {
+        is_renderer_initiated = false;
+      }
+    }
   }
 
   if (is_renderer_initiated &&
@@ -1231,7 +1247,7 @@ void Navigator::NavigateFromFrameProxy(
   // Only active and prerendered documents are allowed to start navigation in
   // their frame.
   if (render_frame_host->lifecycle_state() !=
-      RenderFrameHostImpl::LifecycleStateImpl::kPrerendering) {
+      RenderFrameHostLifecycleStateImpl::kPrerendering) {
     // If this is reached in case the RenderFrameHost is in BackForwardCache
     // evict the document from BackForwardCache.
     if (render_frame_host->IsInactiveAndDisallowActivation(
@@ -1250,7 +1266,7 @@ void Navigator::NavigateFromFrameProxy(
       started_by_ad, actual_navigation_start_time, navigation_start_time,
       is_embedder_initiated_fenced_frame_navigation, is_unfenced_top_navigation,
       force_new_browsing_instance, is_container_initiated, has_rel_opener,
-      embedder_shared_storage_context);
+      should_check_main_world_csp);
 }
 
 void Navigator::BeforeUnloadCompleted(FrameTreeNode* frame_tree_node,

@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "base/check.h"
+#include "base/command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -12,6 +13,7 @@
 #include "chrome/test/base/web_ui_mocha_browser_test.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
+#include "ui/gfx/switches.h"
 
 class WebUiToolbarJsTest : public WebUIMochaBrowserTest {
  public:
@@ -29,15 +31,39 @@ class WebUiToolbarJsTest : public WebUIMochaBrowserTest {
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
+class WebUiToolbarNoReducedMotionJsTest : public WebUiToolbarJsTest {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    WebUiToolbarJsTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitch(switches::kForcePrefersNoReducedMotion);
+  }
+};
+
+class WebUiToolbarReducedMotionJsTest : public WebUiToolbarJsTest {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    WebUiToolbarJsTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitch(switches::kForcePrefersReducedMotion);
+  }
+};
+
 IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, AppMenuButton) {
   RunTest("webui_toolbar/app_menu_button_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, BackForwardButton) {
+  RunTest("webui_toolbar/back_forward_button_test.js", "mocha.run();");
 }
 
 IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ReadOnlyOmnibox) {
   RunTest("webui_toolbar/readonly_omnibox_test.js", "mocha.run();");
 }
 
-IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ContentSettingIcon) {
+IN_PROC_BROWSER_TEST_F(WebUiToolbarNoReducedMotionJsTest, ContentSettingIcon) {
+  RunTest("webui_toolbar/content_setting_icon_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarReducedMotionJsTest, ContentSettingIcon) {
   RunTest("webui_toolbar/content_setting_icon_test.js", "mocha.run();");
 }
 
@@ -51,6 +77,10 @@ IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, PinnedToolbarAction) {
 
 IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, PinnedToolbarActions) {
   RunTest("webui_toolbar/pinned_toolbar_actions_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, Extensions) {
+  RunTest("webui_toolbar/extensions_test.js", "mocha.run();");
 }
 
 IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, LocationBar) {
@@ -79,6 +109,25 @@ IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, PermissionDashboard) {
   RunTest("webui_toolbar/permission_dashboard_test.js", "mocha.run();");
 }
 
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ReloadButton) {
+  RunTest("webui_toolbar/reload_button_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest,
+                       OverflowableToolbarActionContainerMixin) {
+  RunTest("webui_toolbar/overflowable_toolbar_action_container_mixin_test.js",
+          "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ToolbarActionMixin) {
+  RunTest("webui_toolbar/toolbar_action_mixin_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ToolbarActionContainerMixin) {
+  RunTest("webui_toolbar/toolbar_action_container_mixin_test.js",
+          "mocha.run();");
+}
+
 IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ToolbarButton) {
   RunTest("webui_toolbar/toolbar_button_test.js", "mocha.run();");
 }
@@ -101,4 +150,9 @@ IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, BatterySaverButton) {
 
 IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, CrLazyIconset) {
   RunTest("webui_toolbar/cr_lazy_iconset_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, PerformanceInterventionButton) {
+  RunTest("webui_toolbar/performance_intervention_button_test.js",
+          "mocha.run();");
 }

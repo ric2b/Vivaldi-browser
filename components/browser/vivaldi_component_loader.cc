@@ -4,6 +4,7 @@
 
 #include "app/vivaldi_resources.h"
 #include "base/files/file_util.h"
+#include "build/build_config.h"
 #include "base/path_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "extensions/browser/extension_prefs.h"
@@ -15,6 +16,9 @@
 namespace extensions {
 
 void ComponentLoader::AddVivaldiApp(const base::FilePath* path) {
+  // Vivaldi VAB-12623: the Vivaldi JS GUI is desktop only, whether bundled or
+  // loaded from a path given on the command line.
+#if !BUILDFLAG(IS_ANDROID)
   base::VivaldiScopedAllowBlocking allow_blocking;
 
   if (path) {
@@ -54,6 +58,7 @@ void ComponentLoader::AddVivaldiApp(const base::FilePath* path) {
   } else {
     Add(VIVALDI_MANIFEST_JS, base::FilePath(FILE_PATH_LITERAL("vivaldi")));
   }
+#endif
 
   // Make sure that Vivaldi can access the extension preferences. See
   // <URL://https://developer.chrome.com/extensions/types#ChromeSetting>.
@@ -61,6 +66,9 @@ void ComponentLoader::AddVivaldiApp(const base::FilePath* path) {
 }
 
 void ComponentLoader::AddVivaldiPIP() {
+  // Vivaldi VAB-12623: desktop-only component extension (grit resource not
+  // built on Android).
+#if !BUILDFLAG(IS_ANDROID)
   PrefService* pref_service = profile_->GetPrefs();
 
   if (pref_service->GetBoolean(
@@ -68,11 +76,16 @@ void ComponentLoader::AddVivaldiPIP() {
     Add(VIVALDI_PIP_MANIFEST, base::FilePath(FILE_PATH_LITERAL(
                                   "vivaldi/components/picture-in-picture")));
   }
+#endif
 }
 
 void ComponentLoader::AddVivaldiThemeStore() {
+  // Vivaldi VAB-12623: desktop-only component extension (grit resource not
+  // built on Android).
+#if !BUILDFLAG(IS_ANDROID)
   Add(VIVALDI_THEMESTORE_MANIFEST,
       base::FilePath(FILE_PATH_LITERAL("vivaldi/components/theme-store")));
+#endif
 }
 
 }  // namespace extensions

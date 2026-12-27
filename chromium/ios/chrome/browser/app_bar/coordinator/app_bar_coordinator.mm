@@ -4,6 +4,8 @@
 
 #import "ios/chrome/browser/app_bar/coordinator/app_bar_coordinator.h"
 
+#import "base/metrics/user_metrics.h"
+#import "base/metrics/user_metrics_action.h"
 #import "components/signin/public/base/signin_metrics.h"
 #import "ios/chrome/browser/aim/model/ios_chrome_aim_eligibility_service_factory.h"
 #import "ios/chrome/browser/app_bar/coordinator/app_bar_container_mediator.h"
@@ -23,6 +25,7 @@
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/browser_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
@@ -35,12 +38,15 @@
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/show_signin_command.h"
+#import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
 #import "ios/chrome/browser/shared/public/commands/tab_grid_commands.h"
 #import "ios/chrome/browser/shared/public/commands/tab_groups_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
+#import "ios/chrome/grit/ios_strings.h"
+#import "ui/base/l10n/l10n_util.h"
 
 @interface AppBarCoordinator () <AccountMenuCoordinatorDelegate,
                                  AppBarCommands,
@@ -132,6 +138,7 @@
       incognitoFullscreenBrowserAgent:incognitoAgent
                  regularActionFactory:regularActionFactory
                incognitoActionFactory:incognitoActionFactory
+                              profile:profile
                           prefService:profile->GetPrefs()
                    templateURLService:ios::TemplateURLServiceFactory::
                                           GetForProfile(
@@ -152,6 +159,7 @@
                        incognitoState:sceneState.incognitoState
              lensOverlayStateNotifier:sceneState.lensOverlayStateNotifier];
   _mediator.layoutState = sceneState.layoutState;
+  _mediator.sceneState = sceneState;
   _mediator.sceneHandler = sceneHandler;
   _mediator.lensOverlayHandler =
       HandlerForProtocol(regularDispatcher, LensOverlayCommands);
@@ -177,7 +185,12 @@
 
   _containerViewController = [[AppBarContainerViewController alloc] init];
   [_containerViewController setAppBar:_viewController];
-  _containerViewController.layoutState =
+  _containerViewController.regularBrowserLayoutState =
+      _regularBrowser->GetBrowserLayoutState();
+  _containerViewController.incognitoBrowserLayoutState =
+      _incognitoBrowser ? _incognitoBrowser->GetBrowserLayoutState() : nil;
+  _containerViewController.incognitoState = sceneState.incognitoState;
+  _containerViewController.sceneLayoutState =
       _regularBrowser->GetSceneState().layoutState;
 
   _containerMediator = [[AppBarContainerMediator alloc]
@@ -203,7 +216,10 @@
   if (_incognitoBrowser) {
     [_incognitoBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
   }
-  _containerViewController.layoutState = nil;
+  _containerViewController.regularBrowserLayoutState = nil;
+  _containerViewController.incognitoBrowserLayoutState = nil;
+  _containerViewController.incognitoState = nil;
+  _containerViewController.sceneLayoutState = nil;
   _containerViewController = nil;
   _viewController.layoutState = nil;
   _viewController = nil;
@@ -216,7 +232,7 @@
   _signinCoordinator = nil;
 }
 
-#pragma mark AppBarMediatorDelegate
+#pragma mark - AppBarMediatorDelegate
 
 - (void)showAccountMenu:(UIView*)anchorView {
   if (_accountMenuCoordinator) {
@@ -259,6 +275,39 @@
   [_signinCoordinator start];
 }
 
+- (void)appBarMediatorDidTapAssistantInIncognito {
+  base::RecordAction(
+      base::UserMetricsAction("MobileToolbarAssistantIncognitoTapped"));
+  CommandDispatcher* incognitoDispatcher =
+      _incognitoBrowser ? _incognitoBrowser->GetCommandDispatcher() : nil;
+  id<SnackbarCommands> snackbarHandler =
+      HandlerForProtocol(incognitoDispatcher, SnackbarCommands);
+  CommandDispatcher* regularDispatcher =
+      _regularBrowser->GetCommandDispatcher();
+  id<SceneCommands> sceneHandler =
+      HandlerForProtocol(regularDispatcher, SceneCommands);
+  id<TabGridCommands> tabGridHandler =
+      HandlerForProtocol(regularDispatcher, TabGridCommands);
+  SceneState* sceneState = _regularBrowser->GetSceneState();
+  [snackbarHandler
+      showSnackbarWithMessage:
+          l10n_util::GetNSString(IDS_IOS_APP_BAR_GEMINI_NOT_AVAILABLE_INCOGNITO)
+                   buttonText:l10n_util::GetNSString(
+                                  IDS_IOS_APP_BAR_SWITCH_MODES)
+                messageAction:^{
+                  base::RecordAction(base::UserMetricsAction(
+                      "MobileToolbarAssistantIncognitoSwitchModesTapped"));
+                  if (sceneState.tabGridState.tabGridVisible) {
+                    [tabGridHandler showPage:TabGridPageRegularTabs
+                                    animated:YES];
+                  } else {
+                    [sceneHandler
+                        displayTabGridInMode:TabGridOpeningMode::kRegular];
+                  }
+                }
+             completionAction:nil];
+}
+
 #pragma mark - Properties
 
 - (UIViewController*)viewController {
@@ -267,6 +316,8 @@
 
 - (void)setIncognitoBrowser:(Browser*)incognitoBrowser {
   _incognitoBrowser = incognitoBrowser;
+  _containerViewController.incognitoBrowserLayoutState =
+      incognitoBrowser ? incognitoBrowser->GetBrowserLayoutState() : nil;
   [_mediator setIncognitoWebStateList:incognitoBrowser
                                           ? incognitoBrowser->GetWebStateList()
                                           : nullptr];
@@ -312,22 +363,18 @@
 #pragma mark - GuidedTourCommands
 
 - (void)highlightViewInStep:(GuidedTourStep)step {
-  if (step == GuidedTourStep::kNTP) {
-    [_viewController toggleSpotlightView:YES];
-  }
+  // No op?
 }
 
 - (void)stepCompleted:(GuidedTourStep)step {
-  if (step == GuidedTourStep::kNTP) {
-    [_viewController toggleSpotlightView:NO];
-  }
+  // No op?
 }
 
 #pragma mark - AccountMenuCoordinatorDelegate
 
 - (void)accountMenuCoordinatorWantsToBeStopped:
     (AccountMenuCoordinator*)coordinator {
-  CHECK_EQ(_accountMenuCoordinator, coordinator, base::NotFatalUntil::M140);
+  CHECK_EQ(_accountMenuCoordinator, coordinator);
   [_accountMenuCoordinator stop];
   _accountMenuCoordinator.delegate = nil;
   _accountMenuCoordinator = nil;

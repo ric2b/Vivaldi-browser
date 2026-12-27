@@ -68,6 +68,11 @@ class NET_EXPORT DedicatedWebTransportHttp3Client
   void CloseIfNonceMatches(base::UnguessableToken nonce) override;
 
   quic::WebTransportSession* session() override;
+  std::optional<quic::QuicByteCount> GetMaxDatagramSize() const override;
+  void RegisterSendStream(uint32_t stream_id) override;
+  void UnregisterSendStream(uint32_t stream_id) override;
+  std::optional<WebTransportSendStreamStats> GetSendStreamStats(
+      uint32_t stream_id) const override;
 
   handles::NetworkHandle target_network() const { return target_network_; }
 
@@ -78,6 +83,8 @@ class NET_EXPORT DedicatedWebTransportHttp3Client
   void OnConnectStreamDeleted();
   void OnCloseTimeout();
   void OnDatagramProcessed(std::optional<quic::DatagramStatus> status);
+
+  void OnSessionDraining();
 
   // QuicTransportClientSession::ClientVisitor methods.
   void OnSessionReady() override;
@@ -166,6 +173,7 @@ class NET_EXPORT DedicatedWebTransportHttp3Client
       anticipated_concurrent_incoming_unidirectional_streams_;
   const std::optional<uint16_t>
       anticipated_concurrent_incoming_bidirectional_streams_;
+  const std::vector<HttpRequestHeaders::HeaderKeyValuePair> additional_headers_;
   const raw_ptr<URLRequestContext> context_;          // Unowned.
   const raw_ptr<WebTransportClientVisitor> visitor_;  // Unowned.
 

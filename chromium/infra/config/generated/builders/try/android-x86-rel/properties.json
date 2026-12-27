@@ -14,7 +14,7 @@
             "builder_id": {
               "bucket": "ci",
               "builder": "android-10-x86-nofieldtrial-rel",
-              "project": "chromium-m152"
+              "project": "chromium-m156"
             },
             "builder_spec": {
               "builder_group": "chromium.android",
@@ -35,8 +35,7 @@
               "legacy_gclient_config": {
                 "apply_configs": [
                   "android",
-                  "chromium_with_telemetry_dependencies",
-                  "enable_wpr_tests"
+                  "chromium_with_telemetry_dependencies"
                 ],
                 "config": "chromium"
               }
@@ -48,7 +47,7 @@
         {
           "bucket": "ci",
           "builder": "android-10-x86-nofieldtrial-rel",
-          "project": "chromium-m152"
+          "project": "chromium-m156"
         }
       ],
       "targets_spec_directory": "infra/config/generated/builders/try/android-x86-rel/targets"

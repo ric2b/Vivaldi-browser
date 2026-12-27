@@ -156,3 +156,7 @@ base::FilePath SourceDir::Resolve(const base::FilePath& source_root,
   return ResolvePath(use_actual_path ? actual_path_.str() : value_.str(), false,
                      source_root);
 }
+
+std::string Pretty(const SourceDir& dir) {
+  return dir.value();
+}

@@ -1,15 +1,31 @@
 # Copyright (c) 2025 Vivaldi Technologies AS. All rights reserved
+if (is_android) {
+  import("//build/config/android/rules.gni")
+  import("//third_party/jni_zero/jni_zero.gni")
 
-group("ad_blocker") {
-  public_deps = [ ":factory" ]
+  generate_jni("adblock_factory_jni_headers") {
+    sources =
+        [ "java/src/org/vivaldi/browser/adblock/AdblockServiceFactory.java" ]
+  }
 
-  if (is_android) {
-    public_deps += [ ":android" ]
+  android_library("adblock_factory_java") {
+    srcjar_deps = [ ":adblock_factory_jni_headers" ]
+
+    sources =
+        [ "java/src/org/vivaldi/browser/adblock/AdblockServiceFactory.java" ]
+
+    deps = [
+      "//chrome/browser/profiles/android:java",
+      "//third_party/androidx:androidx_annotation_annotation_java",
+      "//third_party/jni_zero:jni_zero_java",
+      "//vivaldi/components/ad_blocker/public/content/android:adblock_java",
+    ]
   }
 }
 
-source_set("factory") {
+source_set("ad_blocker") {
   sources = [
+    "adblock_rule_service_client.cc",
     "adblock_rule_service_client.h",
     "adblock_rule_service_factory.cc",
     "adblock_rule_service_factory.h",
@@ -26,25 +42,14 @@ source_set("factory") {
   deps = [
     "//base",
     "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
     "//chrome/browser/profiles",
+    "//components/application_locale_storage",
     "//components/keyed_service/content",
     "//vivaldi/components/ad_blocker/content",
   ]
-}
 
-if (is_android) {
-  source_set("android") {
-    sources = [
-      "android/adblock_manager.cc",
-      "android/adblock_manager.h",
-    ]
-
-    deps = [
-      ":factory",
-      "//base",
-      "//content/public/browser",
-      "//vivaldi/prefs",
-    ]
-    deps += [ "//chrome/browser/ui/android/toolbar:jni_headers" ]
+  if (is_android) {
+    deps += [ ":adblock_factory_jni_headers" ]
   }
 }

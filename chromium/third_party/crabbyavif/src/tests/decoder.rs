@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 use crabby_avif::decoder::CompressionFormat;
 use crabby_avif::decoder::ImageContentType;
 use crabby_avif::image::*;
@@ -1077,9 +1079,11 @@ fn progressive_partial_data() -> AvifResult<()> {
     Ok(())
 }
 
-#[test]
-fn nth_image() {
+#[allow(clippy::zero_prefixed_literal)]
+#[test_matrix(1u32..=2)]
+fn nth_image(max_threads: u32) {
     let mut decoder = get_decoder("colors-animated-8bpc.avif");
+    decoder.settings.max_threads = max_threads;
     let res = decoder.parse();
     assert!(res.is_ok());
     assert_eq!(decoder.compression_format(), CompressionFormat::Avif);
@@ -1092,6 +1096,8 @@ fn nth_image() {
     assert!(decoder.next_image().is_err());
     assert!(decoder.nth_image(1).is_ok());
     assert!(decoder.nth_image(4).is_ok());
+    assert!(decoder.nth_image(1).is_ok());
+    assert!(decoder.nth_image(2).is_ok());
     assert!(decoder.nth_image(50).is_err());
 }
 
@@ -1250,6 +1256,61 @@ fn white_2x2_unknown_top_level_box_size0() -> AvifResult<()> {
     decoder.set_io_vec(file_bytes);
     assert!(decoder.parse().is_err());
     Ok(())
+}
+
+#[test]
+fn grpl_group_with_grouping_type_specific_data() {
+    // The 'pymd' EntityToGroupBox of this file carries the grouping type specific fields defined
+    // in Section 6.9.2 of ISO/IEC 23008-12 after the entity_id array. Section 8.15.3.2 of
+    // ISO/IEC 14496-12 allows that, so the file has to parse.
+    let mut decoder = get_decoder("pyramid_pymd.avif");
+    assert_eq!(decoder.parse(), Ok(()));
+}
+
+// The 'iref' box of color_grid_alpha_nogrid.avif holds three children: a 16 byte 'dimg' box
+// followed by two 'auxl' boxes. color_grid_alpha_no_grid() above is the control that the
+// unmodified file parses.
+#[test_case(15; "one_byte_too_small")]
+#[test_case(17; "one_byte_too_large")]
+fn iref_child_box_size_mismatch(declared_size: u8) {
+    let mut file_bytes = std::fs::read(get_test_file("color_grid_alpha_nogrid.avif")).unwrap();
+    let iref = *b"iref";
+    let iref_pos = file_bytes.windows(4).position(|w| w == iref).unwrap();
+    // 4 bytes of box type, then 4 bytes of version and flags, then the first child box header.
+    let child_size_pos = iref_pos + 8;
+    assert_eq!(
+        file_bytes[child_size_pos..child_size_pos + 8],
+        *b"\0\0\0\x10dimg"
+    );
+    file_bytes[child_size_pos + 3] = declared_size;
+
+    let mut decoder = decoder::Decoder::default();
+    decoder.set_io_vec(file_bytes);
+    // Without the box size bound, the first child is parsed as if its size field still said 16.
+    assert!(matches!(
+        decoder.parse(),
+        Err(AvifError::BmffParseFailed(_))
+    ));
+}
+
+// The 'auxl' item reference of circle_auxl_two_targets.avif lists two targets: the primary
+// color item 1 and the Exif item 3. Section 8.11.12.1 of ISO/IEC 14496-12 represents the items
+// linked to as an array of to_item_IDs. Keeping only the last one dropped item 1, and with it
+// the alpha channel.
+#[test]
+fn auxl_with_two_targets() {
+    let mut decoder = get_decoder("circle_auxl_two_targets.avif");
+    assert_eq!(decoder.parse(), Ok(()));
+    let image = decoder.image().expect("image was none");
+    assert!(image.alpha_present);
+    if !HAS_DECODER {
+        return;
+    }
+    assert!(decoder.next_image().is_ok());
+    let image = decoder.image().expect("image was none");
+    let alpha_plane = image.plane_data(Plane::A);
+    assert!(alpha_plane.is_some());
+    assert!(alpha_plane.unwrap().row_bytes > 0);
 }
 
 #[test]
@@ -1647,6 +1708,23 @@ fn sato_disabled() {
 }
 
 #[test]
+fn sato_16bit_decoder_reset() {
+    let mut decoder = get_decoder("weld_sato_12plus4bit.avif");
+    decoder.settings.allow_sample_transform = true;
+    assert_eq!(decoder.parse(), Ok(()));
+    if !HAS_NON_ANDROID_DECODER {
+        return;
+    }
+    assert_eq!(decoder.next_image(), Ok(()));
+    assert_eq!(16, decoder.image().unwrap().depth);
+
+    // Call parse again to reset the decoder.
+    assert_eq!(decoder.parse(), Ok(()));
+    assert_eq!(decoder.next_image(), Ok(()));
+    assert_eq!(16, decoder.image().unwrap().depth);
+}
+
+#[test]
 fn b_497926602() -> AvifResult<()> {
     // The file has two cells with the mdat payloads (offset, size) at (424, 36) and (460, 35).
     let data =
@@ -1703,22 +1781,30 @@ fn identity_derivation_invalid(filename: &str) -> AvifResult<()> {
     Ok(())
 }
 
-#[test]
-fn multiple_iloc_entries_for_same_item() {
-    let mut decoder = get_decoder("white_2x2_multiple_iloc_entries_for_same_item.avif");
+#[test_case(
+    "white_2x2_multiple_iloc_entries_for_same_item.avif",
+    decoder::StrictnessFlag::MultipleIlocEntriesForSameItemDisallowed
+)]
+#[test_case("white_2x2_invalid_exif.avif", decoder::StrictnessFlag::ExifValid)]
+#[test_case(
+    "heic/blue_hevc_brand_without_moov.heic",
+    decoder::StrictnessFlag::HevcBrandRequiresMoov
+)]
+fn strictness(filename: &str, strictness_flag: decoder::StrictnessFlag) {
+    if filename.contains("heic") && !cfg!(feature = "heic") {
+        return;
+    }
+    let mut decoder = get_decoder(filename);
     // By default, non-strict files are refused.
     assert!(matches!(
         decoder.settings.strictness,
         decoder::Strictness::All
     ));
-    let res = decoder.parse();
-    assert!(matches!(res, Err(AvifError::BmffParseFailed(_))));
+    assert!(decoder.parse().is_err());
     // Allow this kind of file specifically.
-    decoder.settings.strictness = decoder::Strictness::SpecificExclude(vec![
-        decoder::StrictnessFlag::MultipleIlocEntriesForSameItemDisallowed,
-    ]);
+    decoder.settings.strictness = decoder::Strictness::SpecificExclude(vec![strictness_flag]);
     assert!(decoder.parse().is_ok());
-    if !HAS_DECODER {
+    if !HAS_DECODER || decoder.compression_format() == CompressionFormat::Heic {
         return;
     }
     assert!(decoder.next_image().is_ok());

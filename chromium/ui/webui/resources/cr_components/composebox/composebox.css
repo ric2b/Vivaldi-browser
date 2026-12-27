@@ -142,11 +142,11 @@
   /* Energy Effect Box Shadow */
   --box-shadow-energy-effect-no-alpha: 0 4px 18px -2px rgba(60, 64, 67, 0);
   --box-shadow-animation-duration: 650ms;
+  --border-animation-delay: 0ms;
   position: relative;
 }
 
-:host([energy-effect-enabled])::after,
-:host([energy-effect-animation-enabled])::after {
+:host([energy-effect-enabled])::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -273,7 +273,8 @@ search-animated-glow {
 }
 
 :host([energy-effect-animation-enabled][animation-state='expanding'])::after {
-  animation: animateBorder var(--box-shadow-animation-duration) linear both;
+  animation: animateBorder var(--box-shadow-animation-duration) linear
+      var(--border-animation-delay, 0ms) both;
   opacity: 0;
 }
 
@@ -462,10 +463,6 @@ search-animated-glow {
   padding-top: 14px;
 }
 
-:host(:not([file-uploads-complete])) .upload-button {
-  cursor: not-allowed;
-}
-
 :host([upload-button-disabled]) .upload-button {
   color: var(--color-composebox-upload-button-disabled);
 }
@@ -492,6 +489,11 @@ search-animated-glow {
 
 :host([searchbox-next-enabled]) cr-composebox-submit::part(submit-icon) {
   --cr-icon-button-icon-size: 12px;
+}
+
+:host-context([webui-rounded-icons]):host([searchbox-next-enabled])
+    cr-composebox-submit::part(submit-icon) {
+  --cr-icon-button-icon-size: 24px;
 }
 
 :host([expanding_][show-dropdown][searchbox-next-enabled][searchbox-layout-mode='Compact']) cr-composebox-dropdown {
@@ -567,7 +569,7 @@ search-animated-glow {
   top: var(--cr-composebox-submit-container-top, 58px);
 }
 
-:host([submit-enabled][searchbox-layout-mode='TallBottomContext'][show-dropdown]:not([show-file-carousel])) .carousel-divider {
+:host([submit-enabled][searchbox-layout-mode='TallBottomContext'][show-dropdown]:not([show-file-carousel]):not([has-grid])) .carousel-divider {
   --contextual-entrypoint-and-carousel-carousel-divider-margin-top: 50px;
 }
 

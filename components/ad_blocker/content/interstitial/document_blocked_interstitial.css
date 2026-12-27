@@ -2,33 +2,99 @@
 
 .document-blocked .icon {
   background-image: image-set(
-      url(../../../../app/resources/components_resources/ad_blocker/blocker_shield_trackers_ads_errorpage_144_360.png) 1x,
-      url(../../../../app/resources/components_resources/ad_blocker/blocker_shield_trackers_ads_errorpage_72_360.png) 2x);
+      url(../../../../app/resources/components_resources/ad_blocker/blocker-warning-icon.png) 1x,
+      url(../../../../app/resources/components_resources/ad_blocker/blocker-warning-icon@2x.png) 2x);
 }
 
 .document-blocked button {
   background: #656565;
 }
 
-code {
-  background-color: var(--google-gray-300);
-  padding: 2px 4px;
+.code>code {
+  background-color: var(--google-gray-100);
+  padding: 0.6em 1em;
+  border-radius: 5px;
+  margin: 1em 0;
+  overflow-y: auto;
+  word-break: break-all;
+  display: block;
 }
 
-#request-url:has(#url-details.hidden) #show-url-details > span:first-of-type {
-  display:none;
+#request-url {
+  margin-bottom: 2em;
+
+  &>.code>code {
+    max-height: 3lh;
+  }
 }
 
-#request-url:not(:has(#url-details.hidden)) #show-url-details > span:last-of-type {
-  display:none;
+
+#request-url:has(#url-details.hidden) #show-url-details span:first-of-type {
+  display: none;
 }
 
-#url-details li > span {
-  font-weight: bold;
+#request-url:not(:has(#url-details.hidden)) #show-url-details span:last-of-type {
+  display: none;
 }
 
-#url-details li {
-  white-space: nowrap;
+#url-details {
+  border: 1px solid var(--google-gray-100);
+  overflow-x: auto;
+  margin-top: 5px;
+  border-radius: 5px;
+
+  & li {
+    white-space: nowrap;
+    font-size: .875em;
+    & li {
+      font-size: 1em;
+    }
+
+    &>span {
+      font-weight: bold;
+    }
+  }
+}
+
+#show-url-details {
+  margin: 10px 0;
+  &>a {
+    background: var(--seconday-button-fill-color);
+    border: 1px solid var(--secondary-button-border-color);
+    color: var(--secondary-button-text-color);
+    border-radius: 20px;
+    cursor: pointer;
+    padding: 8px 16px;
+    font-size: .875em;
+    text-decoration: none;
+
+    &:hover {
+      background: var(--secondary-button-hover-fill-color);
+      border-color: var(--secondary-button-hover-border-color);
+    }
+  }
+}
+
+#permanent-override {
+  padding-bottom: 2em;
+}
+
+#permanent-override label {
+  display: grid;
+  grid-template-columns: 1.8em 1fr;
+  position: relative;
+}
+
+#permanent-override .checkbox::after {
+  border-color: #696969;
+}
+
+#permanent-override .checkbox::before {
+  border-color: #696969;
+}
+
+#permanent-override-label {
+  user-select: none;
 }
 
 @media (prefers-color-scheme: dark) {

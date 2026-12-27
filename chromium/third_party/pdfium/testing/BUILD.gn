@@ -5,6 +5,7 @@
 import("//build/config/sanitizers/sanitizers.gni")
 import("//build_overrides/build.gni")
 import("../pdfium.gni")
+import("test.gni")
 
 source_set("test_support") {
   testonly = true
@@ -33,8 +34,6 @@ source_set("test_support") {
     "utils/file_util.h",
     "utils/hash.cpp",
     "utils/hash.h",
-    "utils/png_encode.cpp",
-    "utils/png_encode.h",
     "utils/scoped_time_overrides.cpp",
     "utils/scoped_time_overrides.h",
   ]
@@ -49,7 +48,7 @@ source_set("test_support") {
     "../core/fxcrt",
     "../core/fxge",
     "../fpdfsdk",
-    "image_diff",
+    "png_codec",
   ]
   configs += [
     "../:pdfium_strict_config",
@@ -101,7 +100,14 @@ source_set("pixel_diff_utils") {
     "utils/pixel_diff_util.cpp",
     "utils/pixel_diff_util.h",
   ]
+  public_deps = [ "../core/fxcrt" ]
   configs += [ "../:pdfium_strict_config" ]
+}
+
+pdfium_unittest_source_set("unittests") {
+  sources = [ "utils/pixel_diff_util_unittest.cpp" ]
+  deps = [ ":pixel_diff_utils" ]
+  pdfium_root_dir = "../"
 }
 
 source_set("path_service") {
@@ -218,7 +224,7 @@ source_set("embedder_test_support") {
     "../core/fdrm",
     "../core/fxge",
     "../fpdfsdk",
-    "image_diff",
+    "png_codec",
     "//testing/gmock",
     "//testing/gtest",
     "//third_party/simdutf",
@@ -285,61 +291,17 @@ config("pdfium_test_config") {
   }
 }
 
-executable("pdfium_test") {
+executable("pdfium_diff") {
   testonly = true
-  sources = [
-    "helpers/dump.cc",
-    "helpers/dump.h",
-    "helpers/event.cc",
-    "helpers/event.h",
-    "helpers/page_renderer.cc",
-    "helpers/page_renderer.h",
-    "helpers/write.cc",
-    "helpers/write.h",
-    "pdfium_test.cc",
-  ]
-
-  # Note: One should write programs that depend on ../:pdfium. Whereas this
-  # test program does not set a good example, and depends on PDFium internals,
-  # as well as test support code, for convenience.
+  sources = [ "image_diff.cpp" ]
   deps = [
-    ":test_support",
-    "../:pdfium_public_headers",
-    "../fpdfsdk",
-    "image_diff",
+    ":path_service",
+    ":pixel_diff_utils",
+    "../core/fxcrt",
+    "png_codec",
     "//build/win:default_exe_manifest",
   ]
-  configs += [
-    ":pdfium_in_chromium_config",
-    ":pdfium_test_config",
-    "../:pdfium_common_config",
-  ]
-
-  if (is_win) {
-    sources += [
-      "helpers/win32/com_factory.cc",
-      "helpers/win32/com_factory.h",
-    ]
-  }
-
-  if (pdf_enable_v8) {
-    deps += [
-      "//v8:v8_headers",
-      "//v8:v8_libplatform",
-    ]
-    include_dirs = [ "//v8" ]
-    configs += [ "//v8:external_startup_data" ]
-  }
-  if (pdf_use_skia) {
-    deps += [ "//skia" ]
-    if (build_with_chromium) {
-      deps += [ ":discardable_memory_allocator" ]
-    }
-  }
-
-  if (!build_with_chromium) {
-    assert_no_deps = [ "//testing/gtest/*" ]
-  }
+  configs += [ "../:pdfium_strict_config" ]
 }
 
 # Dummy group to keep satisfy references from //build.

@@ -155,7 +155,7 @@ void DuckDuckGoRulesParser::Parse(const base::Value& root) {
   }
 
   if (!parse_result_->request_filter_rules.empty()) {
-    parse_result_->metadata.title = kListTitle;
+    parse_result_->title = kListTitle;
     parse_result_->metadata.expires = base::Hours(kValidityHours);
   }
 }

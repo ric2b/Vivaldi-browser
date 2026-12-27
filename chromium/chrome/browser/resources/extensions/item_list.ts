@@ -4,6 +4,10 @@
 
 import 'chrome://resources/cr_components/managed_footnote/managed_footnote.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
+// <if expr="is_android">
+// Vivaldi VAB-13401
+import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
+// </if>
 import './item.js';
 import './mv2_deprecation_panel.js';
 import './review_panel.js';

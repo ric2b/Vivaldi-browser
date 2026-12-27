@@ -30,11 +30,11 @@ const UIStrings = {
   /**
    * @description Comment used in decoded X-Client-Data HTTP header output in Headers View of the Network panel
    */
-  activeClientExperimentVariation: 'Active `client experiment variation IDs`.',
+  activeClientExperimentVariation: 'Active `client experiment variation IDs`',
   /**
    * @description Comment used in decoded X-Client-Data HTTP header output in Headers View of the Network panel
    */
-  activeClientExperimentVariationIds: 'Active `client experiment variation IDs` that trigger server-side behavior.',
+  activeClientExperimentVariationIds: 'Active `client experiment variation IDs` that trigger server-side behavior',
   /**
    * @description Text in Headers View of the Network panel for X-Client-Data HTTP headers
    */
@@ -46,7 +46,7 @@ const UIStrings = {
   /**
    * @description Description of which letters the name of an HTTP header may contain (a-z, A-Z, 0-9, '-', or '_').
    */
-  headerNamesOnlyLetters: 'Header names should contain only letters, digits, hyphens or underscores',
+  headerNamesOnlyLetters: 'Header names should contain only letters, digits, hyphens, or underscores',
   /**
    * @description Text that is usually a hyperlink to more documentation
    */

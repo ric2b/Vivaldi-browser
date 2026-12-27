@@ -12,6 +12,7 @@ import static org.hamcrest.Matchers.hasItems;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyBoolean;
@@ -49,7 +50,6 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationState;
@@ -123,7 +123,6 @@ import org.chromium.content_public.browser.SelectionClient;
 import org.chromium.content_public.browser.SelectionPopupController;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.net.ConnectionType;
-import org.chromium.ui.accessibility.AccessibilityFeatures;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
@@ -135,12 +134,13 @@ import java.util.Locale;
 
 /** Unit tests for {@link ReadAloudController}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
-@DisableFeatures({ChromeFeatureList.READALOUD_AUDIO_OVERVIEWS, ChromeFeatureList.GLIC})
+@DisableFeatures({
+    ChromeFeatureList.READALOUD_AUDIO_OVERVIEWS,
+    ChromeFeatureList.GLIC,
+    ReadAloudFeatures.READ_ALOUD_NATIVE
+})
 public class ReadAloudControllerUnitTest {
     private static final GURL sTestGURL = JUnitTestGURLs.EXAMPLE_URL;
-    private static final GURL sTestRedirectGURL = JUnitTestGURLs.URL_1_WITH_PATH;
-    private static final Locale EN_US = new Locale("en", "US");
     private static final Locale FR_FR = new Locale("fr", "FR");
 
     private static final ReadAloudController.ReadabilityInfo ALL_SUPPORTED =
@@ -193,6 +193,7 @@ public class ReadAloudControllerUnitTest {
     @Mock private LayoutManager mLayoutManager;
     @Mock private ReadAloudPrefs.Natives mReadAloudPrefsNatives;
     @Mock private ReadAloudFeatures.Natives mReadAloudFeaturesNatives;
+    @Mock private ReadAloudNativeBridge.Natives mNativeBridgeNatives;
     @Mock private UserPrefsJni mUserPrefsNatives;
     @Mock private PrefService mPrefService;
     @Mock private ActorUiTabController mActorUiTabController;
@@ -273,6 +274,7 @@ public class ReadAloudControllerUnitTest {
         TranslateBridgeJni.setInstanceForTesting(mFakeTranslateBridge);
         ReadAloudPrefsJni.setInstanceForTesting(mReadAloudPrefsNatives);
         ReadAloudFeaturesJni.setInstanceForTesting(mReadAloudFeaturesNatives);
+        ReadAloudNativeBridgeJni.setInstanceForTesting(mNativeBridgeNatives);
         UserPrefsJni.setInstanceForTesting(mUserPrefsNatives);
         doReturn(mPrefService).when(mUserPrefsNatives).get(any());
         when(mPrefService.hasPrefPath("readaloud.playback_mode")).thenReturn(true);
@@ -378,6 +380,7 @@ public class ReadAloudControllerUnitTest {
     public void tearDown() {
         Locale.setDefault(mDefaultLocale);
         mUserActionTester.tearDown();
+        mController.setPlayback(null);
         mController.destroy();
         if (mController2 != null) {
             mController2.destroy();
@@ -462,15 +465,84 @@ public class ReadAloudControllerUnitTest {
     }
 
     @Test
-    @EnableFeatures(AccessibilityFeatures.READ_ALOUD_NATIVE)
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
     public void testReadAloudNativeEnabled() {
         assertTrue(ReadAloudFeatures.isNativeEnabled());
     }
 
     @Test
-    @DisableFeatures(AccessibilityFeatures.READ_ALOUD_NATIVE)
+    @DisableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
     public void testReadAloudNativeDisabled() {
         assertFalse(ReadAloudFeatures.isNativeEnabled());
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    public void testIsServerSynthesizerEnabled_nativeEnabled() {
+        assertTrue(ReadAloudFeatures.isServerSynthesizerEnabled());
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_SERVER_SYNTHESIZER)
+    public void testIsServerSynthesizerEnabled_synthesizerEnabled() {
+        assertTrue(ReadAloudFeatures.isServerSynthesizerEnabled());
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    @DisableFeatures(ReadAloudFeatures.READ_ALOUD_SERVER_SYNTHESIZER)
+    public void testIsServerSynthesizerEnabled_explicitlyDisabled() {
+        assertFalse(ReadAloudFeatures.isServerSynthesizerEnabled());
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    public void testCreatePlayback_nativeEnabled_createsNativePlayback() {
+        when(mNativeBridgeNatives.init(any(), any())).thenReturn(12345L);
+        mController.onProfileAvailable(mMockProfile);
+
+        mController.playTab(mTab, ReadAloudController.Entrypoint.MAGIC_TOOLBAR);
+        resolvePromises();
+
+        // Verify Java playback hooks are bypassed when native playback is active.
+        verify(mPlaybackHooks, never()).createPlayback(any(), any());
+        verify(mPlayerCoordinator)
+                .playbackReady(
+                        any(NativePlayback.class), eq(PlaybackListener.State.PLAYBACK_CREATION));
+        verify(mNativeBridgeNatives).play(eq(12345L), eq(mWebContents));
+    }
+
+    @Test
+    public void testOnTextChunked_forwardsToNativePlayback() {
+        NativePlayback nativePlayback = Mockito.mock(NativePlayback.class);
+        mController.setPlayback(nativePlayback);
+
+        String[] chunks = new String[] {"Paragraph 1", "Paragraph 2"};
+        mController.onTextChunked(chunks);
+
+        verify(nativePlayback).onTextChunked(chunks);
+    }
+
+    @Test
+    public void testOnTextChunked_withActiveTabAndMetadata_initializesHighlighter() {
+        NativePlayback nativePlayback = Mockito.mock(NativePlayback.class);
+        when(nativePlayback.getMetadata()).thenReturn(mMetadata);
+        when(mMetadata.playbackMode()).thenReturn(PlaybackArgs.PlaybackMode.CLASSIC);
+        mController.setTimepointsSupportedForTest(mTab.getUrl().getSpec(), true);
+        mController.setPlayback(nativePlayback);
+        mController.setActivePlaybackTab(mTab);
+
+        String[] chunks = new String[] {"Paragraph 1", "Paragraph 2"};
+        mController.onTextChunked(chunks);
+
+        verify(nativePlayback).onTextChunked(chunks);
+        verify(mHighlighter).initializeJs(eq(mTab), eq(mMetadata), any(Highlighter.Config.class));
+    }
+
+    @Test
+    public void testOnTextChunked_nullPlayback_safeNoOp() {
+        mController.setPlayback(null);
+        mController.onTextChunked(new String[] {"Paragraph"});
     }
 
     @Test
@@ -630,6 +702,7 @@ public class ReadAloudControllerUnitTest {
     }
 
     @Test
+    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testClosingTab() {
         // Close a tab before any playback starts - tests null checks
         mController.getTabModelTabObserverforTests().willCloseTab(mTab);
@@ -656,6 +729,37 @@ public class ReadAloudControllerUnitTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
+    public void testClosingTab_WillCloseTabs() {
+        // Close a tab before any playback starts - tests null checks
+        mController.getTabModelTabObserverforTests()
+                .willCloseTabs(List.of(mTab), /* isAllTabs= */ false, /* allowUndo= */ false);
+
+        verify(mPlayerCoordinator, never()).dismissPlayers();
+        verify(mPlayback, never()).release();
+
+        // now start playing a tab
+        requestAndStartPlayback();
+
+        // close some other tab, playback should keep going
+        MockTab newTab = mTabModelSelector.addMockTab();
+        newTab.setGurlOverrideForTesting(new GURL("https://en.wikipedia.org/wiki/Alphabet_Inc."));
+        mController.getTabModelTabObserverforTests()
+                .willCloseTabs(List.of(newTab), /* isAllTabs= */ false, /* allowUndo= */ false);
+
+        verify(mPlayerCoordinator, never()).dismissPlayers();
+        verify(mPlayback, never()).release();
+
+        // now close the playing tab
+        mController.getTabModelTabObserverforTests()
+                .willCloseTabs(List.of(mTab), /* isAllTabs= */ false, /* allowUndo= */ false);
+
+        verify(mPlayerCoordinator).dismissPlayers();
+        verify(mPlayback).release();
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testClosingTab_errorUiDismissed() {
         // start a playback with an error
         mController.playTab(mTab, ReadAloudController.Entrypoint.MAGIC_TOOLBAR);
@@ -667,6 +771,25 @@ public class ReadAloudControllerUnitTest {
 
         // Close this tab
         mController.getTabModelTabObserverforTests().willCloseTab(mTab);
+
+        // No playback but error UI should get dismissed
+        verify(mPlayerCoordinator).dismissPlayers();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
+    public void testClosingTab_errorUiDismissed_WillCloseTabs() {
+        // start a playback with an error
+        mController.playTab(mTab, ReadAloudController.Entrypoint.MAGIC_TOOLBAR);
+        resolvePromises();
+        verify(mPlaybackHooks, times(1))
+                .createPlayback(Mockito.any(), mPlaybackCallbackCaptor.capture());
+        mPlaybackCallbackCaptor.getValue().onFailure(new Exception("Very bad error"));
+        resolvePromises();
+
+        // Close this tab
+        mController.getTabModelTabObserverforTests()
+                .willCloseTabs(List.of(mTab), /* isAllTabs= */ false, /* allowUndo= */ false);
 
         // No playback but error UI should get dismissed
         verify(mPlayerCoordinator).dismissPlayers();
@@ -751,6 +874,67 @@ public class ReadAloudControllerUnitTest {
                                 new ReadAloudReadabilityHooks.ReadabilityResult(true, false)));
         UnifiedConsentServiceBridge.setUrlKeyedAnonymizedDataCollectionEnabled(false);
         assertFalse(mController.isReadable(mTab));
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    public void testCheckReadability_nativeEnabled() {
+        when(mNativeBridgeNatives.init(any(), any())).thenReturn(12345L);
+        mController.onProfileAvailable(mMockProfile);
+
+        mController.maybeCheckReadability(mTab);
+
+        verify(mNativeBridgeNatives).checkReadability(eq(12345L), eq(sTestGURL));
+        verify(mHooksImpl, never())
+                .isPageReadable(
+                        anyString(),
+                        any(ReadAloudReadabilityHooks.ReadabilityPerModeCallback.class));
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    public void testCheckReadability_nativeBridgeNotInitialized_doesNotQueuePendingRequest() {
+        when(mNativeBridgeNatives.init(any(), any())).thenReturn(0L);
+        mController.onProfileAvailable(mMockProfile);
+
+        // When the native bridge is uninitialized (pointer == 0), checkReadability should not be
+        // called and the URL hash should not be stuck in mPendingRequests.
+        mController.maybeCheckReadability(mTab);
+        verify(mNativeBridgeNatives, never()).checkReadability(anyLong(), any());
+
+        // Re-initializing with a valid native bridge pointer should now allow the request through.
+        when(mNativeBridgeNatives.init(any(), any())).thenReturn(12345L);
+        mController.onProfileAvailable(mMockProfile);
+        mController.maybeCheckReadability(mTab);
+        verify(mNativeBridgeNatives).checkReadability(eq(12345L), eq(sTestGURL));
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    public void testOnReadabilityResult_nativeEnabled() {
+        when(mNativeBridgeNatives.init(any(), any())).thenReturn(12345L);
+        mController.onProfileAvailable(mMockProfile);
+
+        assertFalse(mController.isReadable(mTab));
+
+        mController.onReadabilityResult(sTestGURL, true);
+
+        assertTrue(mController.isReadable(mTab));
+        assertEquals(PlaybackMode.CLASSIC, mController.getModeToPlay(mTab));
+    }
+
+    @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    public void testIsAllowed_nativeEnabled() {
+        UnifiedConsentServiceBridge.setUrlKeyedAnonymizedDataCollectionEnabled(false);
+        assertTrue(ReadAloudFeatures.isAllowed(mMockProfile));
+
+        when(mMockProfile.isOffTheRecord()).thenReturn(true);
+        assertFalse(ReadAloudFeatures.isAllowed(mMockProfile));
+
+        when(mMockProfile.isOffTheRecord()).thenReturn(false);
+        when(mPrefService.getBoolean(Pref.LISTEN_TO_THIS_PAGE_ENABLED)).thenReturn(false);
+        assertFalse(ReadAloudFeatures.isAllowed(mMockProfile));
     }
 
     @Test
@@ -2370,6 +2554,64 @@ public class ReadAloudControllerUnitTest {
     }
 
     @Test
+    @EnableFeatures(ReadAloudFeatures.READ_ALOUD_NATIVE)
+    public void testPreviewVoice_nativeEnabled() {
+        when(mNativeBridgeNatives.init(any(), any())).thenReturn(12345L);
+        mController.onProfileAvailable(mMockProfile);
+
+        var voice = new PlaybackVoice("en", "voice_ruby", "");
+        Promise<Playback> promise = mController.previewVoice(voice);
+        resolvePromises();
+
+        // Verify native bridge is used instead of legacy hooks.
+        verify(mPlaybackHooks, never()).createPlayback(any(), any());
+        verify(mNativeBridgeNatives).previewVoice(eq(12345L), eq("voice_ruby"));
+
+        assertTrue(promise.isFulfilled());
+        Playback previewPlayback = promise.getResult();
+        assertNotNull(previewPlayback);
+        assertTrue(previewPlayback instanceof NativeVoicePreviewPlayback);
+        assertEquals(
+                PlaybackListener.State.BUFFERING,
+                ((NativeVoicePreviewPlayback) previewPlayback).getState());
+
+        // Simulate native transition to PLAYING.
+        mController.onVoicePreviewPlaybackStateChanged(
+                "voice_ruby", PlaybackListener.State.PLAYING);
+        assertEquals(
+                PlaybackListener.State.PLAYING,
+                ((NativeVoicePreviewPlayback) previewPlayback).getState());
+
+        // Stale callback for another voice should be ignored.
+        mController.onVoicePreviewPlaybackStateChanged(
+                "other_voice", PlaybackListener.State.STOPPED);
+        assertEquals(
+                PlaybackListener.State.PLAYING,
+                ((NativeVoicePreviewPlayback) previewPlayback).getState());
+
+        // Simulate native transition to STOPPED (preview finished).
+        mController.onVoicePreviewPlaybackStateChanged("", PlaybackListener.State.STOPPED);
+        assertEquals(
+                PlaybackListener.State.STOPPED,
+                ((NativeVoicePreviewPlayback) previewPlayback).getState());
+    }
+
+    @Test
+    public void testOnPlaybackError_irrecoverable() {
+        mController.playTab(mTab, ReadAloudController.Entrypoint.MAGIC_TOOLBAR);
+        resolvePromises();
+        // Confirm tab is tracked for playback.
+        assertEquals(mTab, mController.getActivePlaybackTabSupplier().get());
+
+        mController.onPlaybackError("Distillation failed");
+
+        // Verify UI is transitioned to error state.
+        verify(mPlayerCoordinator).playbackFailed();
+        // Verify active playback tab state is cleared.
+        assertNull(mController.getActivePlaybackTabSupplier().get());
+    }
+
+    @Test
     public void testRestorePlaybackState_whileLoading() {
         // Request playback but don't succeed yet.
         mController.playTab(mTab, ReadAloudController.Entrypoint.MAGIC_TOOLBAR);
@@ -2587,7 +2829,6 @@ public class ReadAloudControllerUnitTest {
 
     @Test
     public void testIsPageTranslated() {
-
         mFakeTranslateBridge.setIsPageTranslated(true);
         assertTrue(mController.isTranslated(mTab));
     }

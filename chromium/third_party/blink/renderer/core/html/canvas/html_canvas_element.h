@@ -65,9 +65,11 @@ namespace blink {
 class CanvasContextCreationAttributesCore;
 class CanvasDrawListener;
 class CanvasHighDynamicRangeOptions;
+class CanvasPaintEventInit;
 class CanvasRenderingContextFactory;
 class DOMMatrix;
 class Element;
+class UpdateElementGeometryOptions;
 class ElementImage;
 class GraphicsContext;
 class HTMLCanvasAccessibilityManager;
@@ -120,10 +122,15 @@ class CORE_EXPORT HTMLCanvasElement final
   void setWidth(unsigned, ExceptionState&);
   void setHeight(unsigned, ExceptionState&);
 
+  bool IsContentDrawable() const { return is_content_drawable_; }
+  // TODO(crbug.com/561849343): Remove support for layoutsubtree.
   void setLayoutSubtree(bool);
+  // TODO(crbug.com/561849343): Remove support for layoutsubtree.
   bool layoutSubtree() const;
   DEFINE_ATTRIBUTE_EVENT_LISTENER(paint, kPaint)
+  DEFINE_ATTRIBUTE_EVENT_LISTENER(elementgeometryupdate, kElementgeometryupdate)
   void requestPaint();
+  void DispatchPaintEvent(CanvasPaintEventInit* init);
 
   void SetSize(gfx::Size new_size);
 
@@ -217,6 +224,7 @@ class CORE_EXPORT HTMLCanvasElement final
   InsertionNotificationRequest InsertedInto(ContainerNode&) override;
 
   bool IsDirty() { return !dirty_rect_.IsEmpty(); }
+  bool IsDispatchingPaintEvent() const { return is_dispatching_paint_event_; }
 
   // Pushes dirty rects onto the backing cc::TextureLayer for a composited
   // canvas. Returns `true` if any invalidations were actually applied,
@@ -260,6 +268,16 @@ class CORE_EXPORT HTMLCanvasElement final
   bool LowLatencyEnabled() const override;
   UkmParameters GetUkmParameters() override;
   void SetNeedsCompositingUpdate() override;
+  void UpdateDrawnElementGeometry(Element&,
+                                  const gfx::Transform*,
+                                  const FloatClipRect*,
+                                  bool update_hit_test_order) override;
+  void UpdateDrawnElementGeometry(ElementImage&,
+                                  const gfx::Transform*,
+                                  const FloatClipRect*,
+                                  bool update_hit_test_order) override;
+  void ClearDrawnElementGeometry(Element&) override;
+  void ClearDrawnElementGeometry(ElementImage&) override;
 
   // ImageBitmapSource implementation
   ScriptPromise<ImageBitmap> CreateImageBitmap(
@@ -372,6 +390,8 @@ class CORE_EXPORT HTMLCanvasElement final
                                  DOMMatrix* draw_transform,
                                  ExceptionState&);
 
+  DOMMatrix* getElementTransform(Element* element, ExceptionState&) const;
+
   bool VerifyDrawElementImageEligibility(Element* element,
                                          const String& func_name,
                                          ExceptionState& exception_state) const;
@@ -382,6 +402,18 @@ class CORE_EXPORT HTMLCanvasElement final
       ExceptionState& exception_state) const;
 
   ElementImage* captureElementImage(Element* element, ExceptionState&);
+  void updateElementGeometry(const V8UnionElementOrElementImage*,
+                             const UpdateElementGeometryOptions*,
+                             ExceptionState&);
+  void clearElementGeometry(const V8UnionElementOrElementImage*);
+
+  // Descendants of this canvas that have been drawn via `drawElementImage()` or
+  // added explicitly via a call to `canvas.updateElementGeometry(element)`, in
+  // the order they were added. If an element is added twice, the second
+  // invocation determines its ordering (i.e., it is moved to the back).
+  const HeapLinkedHashSet<WeakMember<Element>>& HitTestableDescendants() const {
+    return hit_testable_descendants_;
+  }
 
  protected:
   void DidMoveToNewDocument(Document& old_document) override;
@@ -448,6 +480,7 @@ class CORE_EXPORT HTMLCanvasElement final
 
   bool disposing_ = false;
   bool canvas_is_clear_ = true;
+  bool is_dispatching_paint_event_ = false;
 
   bool within_set_size_ = false;
   gfx::Rect dirty_rect_;
@@ -462,6 +495,7 @@ class CORE_EXPORT HTMLCanvasElement final
   bool origin_clean_;
   bool needs_unbuffered_input_ = false;
   bool style_is_visible_ = false;
+  bool is_content_drawable_ = false;
 
   Member<HTMLCanvasAccessibilityManager> accessibility_manager_;
 
@@ -484,6 +518,8 @@ class CORE_EXPORT HTMLCanvasElement final
   cc::PaintFlags::FilterQuality filter_quality_ =
       cc::PaintFlags::FilterQuality::kLow;
   cc::PaintFlags::DynamicRangeLimitMixture dynamic_range_limit_;
+
+  HeapLinkedHashSet<WeakMember<Element>> hit_testable_descendants_;
 };
 
 }  // namespace blink

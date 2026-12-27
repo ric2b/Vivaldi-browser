@@ -148,6 +148,12 @@ class ScopedDrawBuffer {
   GLenum new_draw_buffer_;
 };
 
+bool IsBackgroundBufferDiscardEnabled() {
+  return base::FeatureList::IsEnabled(features::kWebGLDiscardBackBuffer) ||
+         base::FeatureList::IsEnabled(
+             ::features::kWebGLDeleteBuffersInBackground);
+}
+
 }  // namespace
 
 // Increase cache to avoid reallocation on fuchsia, see
@@ -177,6 +183,7 @@ scoped_refptr<DrawingBuffer> DrawingBuffer::Create(
     PreserveDrawingBuffer preserve,
     Platform::WebGLContextType webgl_version,
     PredefinedColorSpace color_space,
+    gfx::HDRMetadata hdr_metadata,
     gl::GpuPreference gpu_preference) {
   if (g_should_fail_drawing_buffer_creation_for_testing) {
     g_should_fail_drawing_buffer_creation_for_testing = false;
@@ -233,7 +240,7 @@ scoped_refptr<DrawingBuffer> DrawingBuffer::Create(
           std::move(extensions_util), client, discard_framebuffer_supported,
           texture_storage_enabled, want_alpha_channel, premultiplied_alpha,
           preserve, webgl_version, want_depth_buffer, want_stencil_buffer,
-          color_space, gpu_preference));
+          color_space, hdr_metadata, gpu_preference));
   if (!drawing_buffer->Initialize(size, multisample_supported)) {
     drawing_buffer->BeginDestruction();
     return scoped_refptr<DrawingBuffer>();
@@ -256,6 +263,7 @@ DrawingBuffer::DrawingBuffer(
     bool want_depth,
     bool want_stencil,
     PredefinedColorSpace color_space,
+    gfx::HDRMetadata hdr_metadata,
     gl::GpuPreference gpu_preference)
     : client_(client),
       preserve_drawing_buffer_(preserve),
@@ -278,10 +286,10 @@ DrawingBuffer::DrawingBuffer(
       want_depth_(want_depth),
       want_stencil_(want_stencil),
       color_space_(PredefinedColorSpaceToGfxColorSpace(color_space)),
+      hdr_metadata_(hdr_metadata),
       opengl_flip_y_extension_(
           ContextProvider()->GetCapabilities().mesa_framebuffer_flip_y),
-      initial_gpu_(gpu_preference),
-      current_active_gpu_(gpu_preference),
+      requested_gpu_(gpu_preference),
       weak_factory_(this) {
   // Used by browser tests to detect the use of a DrawingBuffer.
   TRACE_EVENT_INSTANT0("test_gpu", "DrawingBufferCreation",
@@ -293,6 +301,7 @@ DrawingBuffer::DrawingBuffer(
 
 DrawingBuffer::~DrawingBuffer() {
   DCHECK(destruction_in_progress_);
+  color_buffer_pool_.reset();
   if (layer_) {
     layer_->ClearClient();
     layer_ = nullptr;
@@ -355,33 +364,34 @@ void DrawingBuffer::SetIsInHiddenPage(bool hidden) {
     return;
   is_hidden_ = hidden;
   if (is_hidden_) {
-    TRACE_EVENT("gpu", "ReleaseBuffers", "size",
-                recycled_color_buffer_queue_.size());
-    recycled_color_buffer_queue_.clear();
+    if (color_buffer_pool_) {
+      TRACE_EVENT0("gpu", "ReleaseBuffers");
+      color_buffer_pool_->Clear();
+    }
     recycled_software_resources_.clear();
   }
 
   // Make sure to interrupt pixel local storage.
   ScopedStateRestorer scoped_state_restorer(this);
 
-  const bool may_discard_back_buffer =
-      base::FeatureList::IsEnabled(blink::features::kWebGLDiscardBackBuffer);
-  if (may_discard_back_buffer) {
-    if (is_hidden_) {
-      bool nothing_to_preserve =
-          preserve_drawing_buffer_ == kDiscard && !contents_changed_;
-      if (back_color_buffer_ && nothing_to_preserve) {
-        TRACE_EVENT("gpu", "DiscardBackBuffer");
-        // Detach first, clear second.
-        gl_->BindFramebuffer(GL_FRAMEBUFFER, fbo_);
-        gl_->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                  GL_TEXTURE_2D, 0, 0);
-        back_color_buffer_ = nullptr;
-        back_buffer_discarded_ = true;
+  if (is_hidden_) {
+    bool nothing_to_preserve =
+        preserve_drawing_buffer_ == kDiscard && !contents_changed_;
+
+    if (nothing_to_preserve) {
+      if (base::FeatureList::IsEnabled(
+              blink::features::kWebGLDiscardBackBuffer)) {
+        DiscardBackBuffer();
       }
-    } else {
-      // Page became visible again, proactively allocate the back buffer.
-      EnsureBackColorBuffer();
+      if (base::FeatureList::IsEnabled(
+              ::features::kWebGLDeleteBuffersInBackground)) {
+        CHECK(contents_change_resolved_);
+        DiscardMSAADepthStencilBuffers();
+      }
+    }
+  } else {
+    if (IsBackgroundBufferDiscardEnabled()) {
+      EnsureBuffers();
     }
   }
 
@@ -392,10 +402,6 @@ void DrawingBuffer::SetIsInHiddenPage(bool hidden) {
 
   gl_->ContextVisibilityHintCHROMIUM(is_hidden_ ? GL_FALSE : GL_TRUE);
   gl_->Flush();
-}
-
-void DrawingBuffer::SetHdrMetadata(const gfx::HDRMetadata& hdr_metadata) {
-  hdr_metadata_ = hdr_metadata;
 }
 
 bool DrawingBuffer::RequiresAlphaChannelToBePreserved() {
@@ -555,8 +561,12 @@ DrawingBuffer::CheckForDestructionAndChangeAndResolveIfNeeded(
   // If the context is lost, we don't know if we should be producing GPU or
   // software frames, until we get a new context, since the compositor will
   // be trying to get a new context and may change modes.
-  if (gl_->GetGraphicsResetStatusKHR() != GL_NO_ERROR)
+  if (gl_->GetGraphicsResetStatusKHR() != GL_NO_ERROR) {
+    if (color_buffer_pool_) {
+      color_buffer_pool_->Clear();
+    }
     return kDestroyedOrLost;
+  }
 
   TRACE_EVENT0("blink,rail", "DrawingBuffer::prepareMailbox");
 
@@ -676,10 +686,9 @@ void DrawingBuffer::NotifyMailboxReleasedGpu(
 
   // Update the SyncToken to ensure that we will wait for it even if we
   // immediately destroy this buffer.
-  color_buffer->receive_sync_token = sync_token;
-  if (color_buffer->drawing_buffer) {
-    color_buffer->drawing_buffer->MailboxReleasedGpu(color_buffer,
-                                                     lost_resource);
+  color_buffer->SetReleaseSyncToken(sync_token);
+  if (auto drawing_buffer = color_buffer->drawing_buffer) {
+    drawing_buffer->MailboxReleasedGpu(std::move(color_buffer), lost_resource);
   }
 }
 
@@ -692,25 +701,15 @@ void DrawingBuffer::MailboxReleasedGpu(scoped_refptr<ColorBuffer> color_buffer,
   if (color_buffer == front_color_buffer_)
     front_color_buffer_ = nullptr;
 
-  if (destruction_in_progress_ || color_buffer->shared_image->size() != size_ ||
-      color_buffer->shared_image->format() != color_buffer_format_ ||
-      color_buffer->shared_image->color_space() != color_space_ ||
+  if (destruction_in_progress_ ||
       gl_->GetGraphicsResetStatusKHR() != GL_NO_ERROR || lost_resource ||
       is_hidden_) {
     return;
   }
 
-  // Creation of image backed mailboxes is very expensive, so be less
-  // aggressive about pruning them. Pruning is done in FIFO order.
-  size_t cache_limit = kDefaultColorBufferCacheLimit;
-  if (color_buffer->shared_image->usage().Has(
-          gpu::SHARED_IMAGE_USAGE_SCANOUT)) {
-    cache_limit = 4;
+  if (color_buffer_pool_) {
+    color_buffer_pool_->ReleaseImage(std::move(color_buffer));
   }
-  while (recycled_color_buffer_queue_.size() >= cache_limit)
-    recycled_color_buffer_queue_.TakeLast();
-
-  recycled_color_buffer_queue_.push_front(color_buffer);
 }
 
 void DrawingBuffer::MailboxReleasedSoftware(SoftwareResource resource,
@@ -800,15 +799,46 @@ scoped_refptr<StaticBitmapImage> DrawingBuffer::TransferToStaticBitmapImage() {
 scoped_refptr<DrawingBuffer::ColorBuffer>
 DrawingBuffer::CreateOrRecycleColorBuffer() {
   DCHECK(state_restorer_);
-  if (!recycled_color_buffer_queue_.empty()) {
-    scoped_refptr<ColorBuffer> recycled =
-        recycled_color_buffer_queue_.TakeLast();
-    DCHECK(recycled->shared_image->size() == size_);
-    DCHECK(recycled->shared_image->color_space() == color_space_);
-    recycled->BeginAccess(recycled->receive_sync_token, /*readonly=*/false);
-    return recycled;
+  auto color_buffer = color_buffer_pool_->GetImage();
+  if (!color_buffer) {
+    return nullptr;
   }
-  return CreateColorBuffer(size_);
+
+  DCHECK(color_buffer->HasOneRef());
+  if (color_buffer->IsInitialized()) {
+    color_buffer->BeginAccess(color_buffer->GetSyncToken(), /*readonly=*/false);
+  } else {
+    DCHECK(state_restorer_);
+    state_restorer_->SetFramebufferBindingDirty();
+    state_restorer_->SetTextureBindingDirty();
+    // Import the backbuffer of swap chain or allocated SharedImage into GL.
+    color_buffer->Initialize(weak_factory_.GetWeakPtr(), gl_);
+    GLenum si_texture_target = color_buffer->shared_image->GetTextureTarget();
+
+    color_buffer->BeginAccess(gpu::SyncToken(), /*readonly=*/false);
+    gl_->BindTexture(si_texture_target, color_buffer->texture_id());
+
+    // Clear the alpha channel if RGB emulation is required.
+    if (DefaultBufferRequiresAlphaChannelToBePreserved()) {
+      GLuint fbo = 0;
+
+      state_restorer_->SetClearStateDirty();
+      gl_->GenFramebuffers(1, &fbo);
+      gl_->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+      gl_->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                si_texture_target, color_buffer->texture_id(),
+                                0);
+      gl_->ClearColor(0, 0, 0, 1);
+      gl_->ColorMask(false, false, false, true);
+      gl_->Disable(GL_SCISSOR_TEST);
+      gl_->Clear(GL_COLOR_BUFFER_BIT);
+      gl_->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                si_texture_target, 0, 0);
+      gl_->DeleteFramebuffers(1, &fbo);
+    }
+  }
+
+  return color_buffer;
 }
 
 scoped_refptr<ExternalCanvasResource>
@@ -856,14 +886,20 @@ scoped_refptr<CanvasResource> DrawingBuffer::ExportCanvasResource() {
 }
 
 DrawingBuffer::ColorBuffer::ColorBuffer(
-    base::WeakPtr<DrawingBuffer> drawing_buffer,
-    scoped_refptr<gpu::ClientSharedImage> shared_image,
-    std::unique_ptr<gpu::SharedImageTexture> shared_image_texture)
-    : owning_thread_ref(base::PlatformThread::CurrentRef()),
-      drawing_buffer(std::move(drawing_buffer)),
-      shared_image(std::move(shared_image)),
-      shared_image_texture_(std::move(shared_image_texture)) {
+    scoped_refptr<gpu::ClientSharedImage> shared_image)
+    : gpu::ClientImage(shared_image),
+      owning_thread_ref(base::PlatformThread::CurrentRef()),
+      shared_image(shared_image) {
   CHECK(this->shared_image);
+}
+
+void DrawingBuffer::ColorBuffer::Initialize(base::WeakPtr<DrawingBuffer> owner,
+                                            gpu::gles2::GLES2Interface* gl) {
+  CHECK(!is_initialized_);
+  CHECK(base::PlatformThread::CurrentRef() == owning_thread_ref);
+  drawing_buffer = std::move(owner);
+  shared_image_texture_ = shared_image->CreateGLTexture(gl);
+  is_initialized_ = true;
 }
 
 DrawingBuffer::ColorBuffer::~ColorBuffer() {
@@ -902,7 +938,6 @@ DrawingBuffer::ColorBuffer::~ColorBuffer() {
     return;
   }
 
-  shared_image->UpdateDestructionSyncToken(receive_sync_token);
   shared_image_texture_.reset();
 }
 
@@ -1109,11 +1144,6 @@ std::optional<gpu::SyncToken> DrawingBuffer::CopyToPlatformInternal(
     produce_sync_token = back_color_buffer_->EndAccess();
   }
 
-  if (!produce_sync_token.HasData()) {
-    // This should only happen if the context has been lost.
-    return std::nullopt;
-  }
-
   std::optional<gpu::SyncToken> sync_token = copy_function(
       src_color_buffer->shared_image, produce_sync_token, src_alpha_type);
 
@@ -1242,8 +1272,8 @@ base::ByteSize DrawingBuffer::EstimatedSizeInBytes() const {
   if (back_color_buffer_) {
     result += back_color_buffer_->EstimatedSizeInBytes();
   }
-  for (const auto& buffer : recycled_color_buffer_queue_) {
-    result += buffer->EstimatedSizeInBytes();
+  if (color_buffer_pool_) {
+    result += color_buffer_pool_->EstimatedSizeInBytes();
   }
   for (const auto& buffer : exported_color_buffers_) {
     result += buffer->EstimatedSizeInBytes();
@@ -1288,14 +1318,11 @@ void DrawingBuffer::OnMemoryDump(
                       dump_base_name + "/back_color_buffer");
   }
 
-  int i = 0;
-  for (const auto& buffer : recycled_color_buffer_queue_) {
-    dump_color_buffer(*buffer,
-                      base::StringPrintf("%s/recycled_color_buffers/buffer_%d",
-                                         dump_base_name.c_str(), i++));
+  if (color_buffer_pool_) {
+    color_buffer_pool_->OnMemoryDump(pmd, dump_base_name);
   }
 
-  i = 0;
+  int i = 0;
   for (const auto& buffer : exported_color_buffers_) {
     dump_color_buffer(*buffer,
                       base::StringPrintf("%s/exported_color_buffers/buffer_%d",
@@ -1365,7 +1392,9 @@ void DrawingBuffer::BeginDestruction() {
   destruction_in_progress_ = true;
 
   ClearCcLayer();
-  recycled_color_buffer_queue_.clear();
+  if (color_buffer_pool_) {
+    color_buffer_pool_->Clear();
+  }
 
   // If the drawing buffer is being destroyed due to a real context loss these
   // calls will be ineffective, but won't be harmful.
@@ -1401,8 +1430,26 @@ void DrawingBuffer::BeginDestruction() {
 bool DrawingBuffer::ReallocateDefaultFramebuffer(const gfx::Size& size,
                                                  bool only_reallocate_color) {
   DCHECK(state_restorer_);
+
+  gpu::ImageInfo info = CreateImageInfo(size);
+  if (!color_buffer_pool_) {
+    gpu::SharedImageInterface* sii = ContextProvider()->SharedImageInterface();
+    uint8_t max_pool_size = kDefaultColorBufferCacheLimit;
+    if (info.usage.Has(gpu::SHARED_IMAGE_USAGE_SCANOUT)) {
+      max_pool_size = 4;
+    }
+    color_buffer_pool_ = gpu::SharedImagePool<ColorBuffer>::Create(
+        info, sii, "WebGLDrawingBuffer", max_pool_size);
+  } else {
+    color_buffer_pool_->Reconfigure(info);
+  }
+
   // Recreate back_color_buffer_.
-  back_color_buffer_ = CreateColorBuffer(size);
+  back_color_buffer_ = CreateOrRecycleColorBuffer();
+  if (!back_color_buffer_) {
+    return false;
+  }
+  back_buffer_discarded_ = false;
 
   if (staging_texture_) {
     state_restorer_->SetTextureBindingDirty();
@@ -1466,31 +1513,7 @@ bool DrawingBuffer::ReallocateDefaultFramebuffer(const gfx::Size& size,
   }
 
   if (WantDepthOrStencil() && !only_reallocate_color) {
-    state_restorer_->SetFramebufferBindingDirty();
-    state_restorer_->SetRenderbufferBindingDirty();
-    gl_->BindFramebuffer(GL_FRAMEBUFFER,
-                         multisample_fbo_ ? multisample_fbo_ : fbo_);
-    if (!depth_stencil_buffer_)
-      gl_->GenRenderbuffers(1, &depth_stencil_buffer_);
-    gl_->BindRenderbuffer(GL_RENDERBUFFER, depth_stencil_buffer_);
-    if (anti_aliasing_mode_ == kAntialiasingModeMSAAImplicitResolve) {
-      gl_->RenderbufferStorageMultisampleEXT(GL_RENDERBUFFER, sample_count_,
-                                             GL_DEPTH24_STENCIL8_OES,
-                                             size.width(), size.height());
-    } else if (anti_aliasing_mode_ == kAntialiasingModeMSAAExplicitResolve) {
-      gl_->RenderbufferStorageMultisampleCHROMIUM(
-          GL_RENDERBUFFER, sample_count_, GL_DEPTH24_STENCIL8_OES, size.width(),
-          size.height());
-    } else {
-      gl_->RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8_OES,
-                               size.width(), size.height());
-    }
-    // For ES 2.0 contexts DEPTH_STENCIL is not available natively, so we
-    // emulate
-    // it at the command buffer level for WebGL contexts.
-    gl_->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-                                 GL_RENDERBUFFER, depth_stencil_buffer_);
-    gl_->BindRenderbuffer(GL_RENDERBUFFER, 0);
+    ReallocateDepthStencilRenderbuffer(size);
   }
 
   if (WantExplicitResolve()) {
@@ -1513,6 +1536,7 @@ void DrawingBuffer::ClearFramebuffers(GLbitfield clear_mask) {
 void DrawingBuffer::ClearFramebuffersInternal(GLbitfield clear_mask,
                                               ClearOption clear_option) {
   DCHECK(state_restorer_);
+  EnsureBuffers();
   state_restorer_->SetFramebufferBindingDirty();
 
   GLenum prev_draw_buffer =
@@ -1606,6 +1630,12 @@ bool DrawingBuffer::ResizeFramebufferInternal(GLenum requested_format,
   }
   needs_reallocate |= adjusted_size != size_;
 
+  // If the back buffer was discarded while the page was hidden, reallocate it
+  // even if the size didn't change (e.g. no-op resize). This is a
+  // pessimization, since in this case we don't actually need to do anything,
+  // but this is done here to simplify the code and keep invariants.
+  needs_reallocate |= back_buffer_discarded_;
+
   // Initialize the alpha allocation settings based on the features and
   // workarounds in use.
   needs_reallocate |= requested_format_ != requested_format;
@@ -1657,9 +1687,6 @@ bool DrawingBuffer::ResizeFramebufferInternal(GLenum requested_format,
     } while (!adjusted_size.IsEmpty());
 
     size_ = adjusted_size;
-    // Free all mailboxes, because they are now of the wrong size. Only the
-    // first call in this loop has any effect.
-    recycled_color_buffer_queue_.clear();
     recycled_software_resources_.clear();
 
     if (adjusted_size.IsEmpty())
@@ -1678,17 +1705,26 @@ void DrawingBuffer::SetColorSpace(PredefinedColorSpace predefined_color_space) {
   color_space_ = color_space;
 
   ScopedStateRestorer scoped_state_restorer(this);
-
-  // Free all mailboxes, because they are now of the wrong color space.
-  recycled_color_buffer_queue_.clear();
   recycled_software_resources_.clear();
-
   if (!ReallocateDefaultFramebuffer(size_, /*only_reallocate_color=*/true)) {
     // TODO(https://crbug.com/1208480): What is the correct behavior is we fail
     // to re-allocate the buffer.
     DLOG(ERROR) << "Failed to allocate color buffer with new color space.";
   }
+  ClearNewlyAllocatedFramebuffers(kClearAllFBOs);
+}
 
+void DrawingBuffer::SetHdrMetadata(const gfx::HDRMetadata& hdr_metadata) {
+  if (hdr_metadata_ == hdr_metadata) {
+    return;
+  }
+  hdr_metadata_ = hdr_metadata;
+
+  ScopedStateRestorer scoped_state_restorer(this);
+  recycled_software_resources_.clear();
+  if (!ReallocateDefaultFramebuffer(size_, /*only_reallocate_color=*/true)) {
+    DLOG(ERROR) << "Failed to allocate color buffer with new HDR metadata.";
+  }
   ClearNewlyAllocatedFramebuffers(kClearAllFBOs);
 }
 
@@ -1714,6 +1750,10 @@ void DrawingBuffer::ResolveMultisampleFramebufferInternal() {
   DCHECK(state_restorer_);
   state_restorer_->SetFramebufferBindingDirty();
   if (WantExplicitResolve()) {
+    // The MSAA buffer should only have been discarded if there were no
+    // unresolved draw commands, and should have been recreated if something
+    // happens that will necessitate a resolve.
+    CHECK(multisample_renderbuffer_);
     state_restorer_->SetClearStateDirty();
     gl_->BindFramebuffer(GL_READ_FRAMEBUFFER_ANGLE, multisample_fbo_);
     gl_->BindFramebuffer(GL_DRAW_FRAMEBUFFER_ANGLE, fbo_);
@@ -1764,62 +1804,6 @@ void DrawingBuffer::ResolveIfNeeded(DiscardBehavior discardBehavior) {
     }
   }
   contents_change_resolved_ = true;
-
-  auto* gl = ContextProvider()->ContextGL();
-  gl::GpuPreference active_gpu = gl::GpuPreference::kDefault;
-  if (gl->DidGpuSwitch(&active_gpu) == GL_TRUE) {
-    // This code path is mainly taken on macOS (the only platform which, as of
-    // this writing, dispatches the GPU-switched notifications), and the
-    // comments below focus only on macOS.
-    //
-    // The code below attempts to deduce whether, if a GPU switch occurred,
-    // it's really necessary to lose the context because certain GPU resources
-    // are no longer accessible. Resources only become inaccessible if
-    // CGLSetVirtualScreen is explicitly called against a GL context to change
-    // its renderer ID. GPU switching notifications are highly asynchronous.
-    //
-    // The tests below, of the initial and currently active GPU, replicate
-    // some logic in GLContextCGL::ForceGpuSwitchIfNeeded. Basically, if a
-    // context requests the high-performance GPU, then CGLSetVirtualScreen
-    // will never be called to migrate that context to the low-power
-    // GPU. However, contexts that were allocated on the integrated GPU will
-    // be migrated to the discrete GPU, and back, when the discrete GPU is
-    // activated and deactivated. Also, if the high-performance GPU was
-    // requested, then that request took effect during context bringup, even
-    // though the GPU switching notification is generally dispatched a couple
-    // of seconds after that, so it's not necessary to either lose the context
-    // or reallocate the multisampled renderbuffers when that initial
-    // notification is received.
-    if (initial_gpu_ == gl::GpuPreference::kLowPower &&
-        current_active_gpu_ != active_gpu) {
-      if ((WantExplicitResolve() && preserve_drawing_buffer_ == kPreserve) ||
-          client_
-              ->DrawingBufferClientUserAllocatedMultisampledRenderbuffers()) {
-        // In these situations there are multisampled renderbuffers whose
-        // content the application expects to be preserved, but which can not
-        // be. Forcing a lost context is the only option to keep applications
-        // rendering correctly.
-        client_->DrawingBufferClientForceLostContextWithAutoRecovery(
-            "Losing WebGL context because multisampled renderbuffers were "
-            "allocated, to work around macOS OpenGL driver bugs");
-      } else if (WantExplicitResolve()) {
-        ReallocateMultisampleRenderbuffer(size_);
-
-        // This does a bit more work than desired - clearing any depth and
-        // stencil renderbuffers is unnecessary, since they weren't reallocated
-        // - but reusing this code reduces complexity. Note that we do not clear
-        // the non-multisampled framebuffer, as doing so can cause users'
-        // content to disappear unexpectedly.
-        //
-        // TODO(crbug.com/1046146): perform this clear at the beginning rather
-        // than at the end of a frame in order to eliminate rendering glitches.
-        // This should also simplify the code, allowing removal of the
-        // ClearOption.
-        ClearNewlyAllocatedFramebuffers(kClearOnlyMultisampledFBO);
-      }
-    }
-    current_active_gpu_ = active_gpu;
-  }
 }
 
 bool DrawingBuffer::ReallocateMultisampleRenderbuffer(const gfx::Size& size) {
@@ -1852,6 +1836,32 @@ bool DrawingBuffer::ReallocateMultisampleRenderbuffer(const gfx::Size& size) {
   gl_->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                GL_RENDERBUFFER, multisample_renderbuffer_);
   return true;
+}
+
+void DrawingBuffer::ReallocateDepthStencilRenderbuffer(const gfx::Size& size) {
+  if (!depth_stencil_buffer_) {
+    gl_->GenRenderbuffers(1, &depth_stencil_buffer_);
+  }
+  state_restorer_->SetFramebufferBindingDirty();
+  state_restorer_->SetRenderbufferBindingDirty();
+  gl_->BindRenderbuffer(GL_RENDERBUFFER, depth_stencil_buffer_);
+  if (anti_aliasing_mode_ == kAntialiasingModeMSAAImplicitResolve) {
+    gl_->RenderbufferStorageMultisampleEXT(GL_RENDERBUFFER, sample_count_,
+                                           GL_DEPTH24_STENCIL8_OES,
+                                           size.width(), size.height());
+  } else if (anti_aliasing_mode_ == kAntialiasingModeMSAAExplicitResolve) {
+    gl_->RenderbufferStorageMultisampleCHROMIUM(GL_RENDERBUFFER, sample_count_,
+                                                GL_DEPTH24_STENCIL8_OES,
+                                                size.width(), size.height());
+  } else {
+    gl_->RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8_OES,
+                             size.width(), size.height());
+  }
+  gl_->BindFramebuffer(GL_FRAMEBUFFER,
+                       multisample_fbo_ ? multisample_fbo_ : fbo_);
+  gl_->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                               GL_RENDERBUFFER, depth_stencil_buffer_);
+  gl_->BindRenderbuffer(GL_RENDERBUFFER, 0);
 }
 
 void DrawingBuffer::RestoreFramebufferBindings() {
@@ -1903,7 +1913,11 @@ bool DrawingBuffer::Multisample() const {
 }
 
 void DrawingBuffer::Bind(GLenum target) {
-  EnsureBackColorBuffer();
+  EnsureBuffers();
+  gl_->BindFramebuffer(target, WantExplicitResolve() ? multisample_fbo_ : fbo_);
+}
+
+void DrawingBuffer::RestoreDefaultFramebufferBinding(GLenum target) {
   gl_->BindFramebuffer(target, WantExplicitResolve() ? multisample_fbo_ : fbo_);
 }
 
@@ -2059,21 +2073,7 @@ void DrawingBuffer::ReadBackFramebuffer(
   }
 }
 
-scoped_refptr<DrawingBuffer::ColorBuffer> DrawingBuffer::CreateColorBuffer(
-    const gfx::Size& size) {
-  if (size.IsEmpty()) {
-    // Context is likely lost.
-    return nullptr;
-  }
-
-  DCHECK(state_restorer_);
-  state_restorer_->SetFramebufferBindingDirty();
-  state_restorer_->SetTextureBindingDirty();
-
-  gpu::SharedImageInterface* sii = ContextProvider()->SharedImageInterface();
-
-  scoped_refptr<gpu::ClientSharedImage> back_buffer_shared_image;
-
+gpu::ImageInfo DrawingBuffer::CreateImageInfo(const gfx::Size& size) {
   // The SharedImages created here are read to and written from by WebGL. They
   // may also be read via the raster interface for WebGL->video and/or
   // WebGL->canvas conversions.
@@ -2081,8 +2081,9 @@ scoped_refptr<DrawingBuffer::ColorBuffer> DrawingBuffer::CreateColorBuffer(
                                    gpu::SHARED_IMAGE_USAGE_GLES2_WRITE |
                                    gpu::SHARED_IMAGE_USAGE_DISPLAY_READ |
                                    gpu::SHARED_IMAGE_USAGE_RASTER_READ;
-  if (initial_gpu_ == gl::GpuPreference::kHighPerformance)
+  if (requested_gpu_ == gl::GpuPreference::kHighPerformance) {
     usage |= gpu::SHARED_IMAGE_USAGE_HIGH_PERFORMANCE_GPU;
+  }
   GrSurfaceOrigin origin = opengl_flip_y_extension_
                                ? kTopLeft_GrSurfaceOrigin
                                : kBottomLeft_GrSurfaceOrigin;
@@ -2160,11 +2161,6 @@ scoped_refptr<DrawingBuffer::ColorBuffer> DrawingBuffer::CreateColorBuffer(
     back_buffer_alpha_type = kUnpremul_SkAlphaType;
   }
 
-  back_buffer_shared_image = sii->CreateSharedImage(
-      {color_buffer_format_, size, color_space_, origin, back_buffer_alpha_type,
-       usage, "WebGLDrawingBuffer"},
-      gpu::kNullSurfaceHandle);
-
   staging_texture_needed_ = false;
   if (requested_alpha_type_ == kUnpremul_SkAlphaType &&
       requested_alpha_type_ != back_buffer_alpha_type) {
@@ -2180,36 +2176,8 @@ scoped_refptr<DrawingBuffer::ColorBuffer> DrawingBuffer::CreateColorBuffer(
     staging_texture_needed_ = true;
   }
 
-  // Import the backbuffer of swap chain or allocated SharedImage into GL.
-  std::unique_ptr<gpu::SharedImageTexture> si_texture =
-      back_buffer_shared_image->CreateGLTexture(gl_);
-  GLenum si_texture_target = back_buffer_shared_image->GetTextureTarget();
-  scoped_refptr<DrawingBuffer::ColorBuffer> color_buffer =
-      base::MakeRefCounted<ColorBuffer>(weak_factory_.GetWeakPtr(),
-                                        std::move(back_buffer_shared_image),
-                                        std::move(si_texture));
-  color_buffer->BeginAccess(gpu::SyncToken(), /*readonly=*/false);
-  gl_->BindTexture(si_texture_target, color_buffer->texture_id());
-
-  // Clear the alpha channel if RGB emulation is required.
-  if (DefaultBufferRequiresAlphaChannelToBePreserved()) {
-    GLuint fbo = 0;
-
-    state_restorer_->SetClearStateDirty();
-    gl_->GenFramebuffers(1, &fbo);
-    gl_->BindFramebuffer(GL_FRAMEBUFFER, fbo);
-    gl_->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                              si_texture_target, color_buffer->texture_id(), 0);
-    gl_->ClearColor(0, 0, 0, 1);
-    gl_->ColorMask(false, false, false, true);
-    gl_->Disable(GL_SCISSOR_TEST);
-    gl_->Clear(GL_COLOR_BUFFER_BIT);
-    gl_->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                              si_texture_target, 0, 0);
-    gl_->DeleteFramebuffers(1, &fbo);
-  }
-
-  return color_buffer;
+  return gpu::ImageInfo(size, color_buffer_format_, usage, color_space_, origin,
+                        back_buffer_alpha_type);
 }
 
 void DrawingBuffer::AttachColorBufferToReadFramebuffer() {
@@ -2245,6 +2213,57 @@ void DrawingBuffer::AttachColorBufferToReadFramebuffer() {
   }
 }
 
+void DrawingBuffer::DiscardBackBuffer() {
+  DCHECK(state_restorer_);
+  if (back_color_buffer_) {
+    TRACE_EVENT("gpu", "DiscardBackBuffer");
+    state_restorer_->SetFramebufferBindingDirty();
+    // Detach first, clear second.
+    gl_->BindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    gl_->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                              GL_TEXTURE_2D, 0, 0);
+    back_color_buffer_ = nullptr;
+    back_buffer_discarded_ = true;
+  }
+}
+
+void DrawingBuffer::DiscardMSAADepthStencilBuffers() {
+  TRACE_EVENT("gpu", __PRETTY_FUNCTION__);
+  DCHECK(state_restorer_);
+  state_restorer_->SetFramebufferBindingDirty();
+  state_restorer_->SetRenderbufferBindingDirty();
+  if (multisample_fbo_) {
+    gl_->BindFramebuffer(GL_FRAMEBUFFER, multisample_fbo_);
+    gl_->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                 GL_RENDERBUFFER, 0);
+    gl_->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                 GL_RENDERBUFFER, 0);
+  }
+  if (fbo_) {
+    gl_->BindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    gl_->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                 GL_RENDERBUFFER, 0);
+  }
+  gl_->BindRenderbuffer(GL_RENDERBUFFER, 0);
+  if (multisample_renderbuffer_) {
+    gl_->DeleteRenderbuffers(1, &multisample_renderbuffer_);
+    multisample_renderbuffer_ = 0;
+  }
+  if (depth_stencil_buffer_) {
+    gl_->DeleteRenderbuffers(1, &depth_stencil_buffer_);
+    depth_stencil_buffer_ = 0;
+  }
+  gl_->Flush();
+}
+
+void DrawingBuffer::EnsureBuffers() {
+  if (destruction_in_progress_) {
+    return;
+  }
+  EnsureBackColorBuffer();
+  EnsureMSAADepthStencilBuffers();
+}
+
 void DrawingBuffer::EnsureBackColorBuffer() {
   const bool may_discard_back_buffer =
       base::FeatureList::IsEnabled(blink::features::kWebGLDiscardBackBuffer);
@@ -2261,6 +2280,50 @@ void DrawingBuffer::EnsureBackColorBuffer() {
     AttachColorBufferToReadFramebuffer();
     back_buffer_discarded_ = false;
   }
+}
+
+void DrawingBuffer::EnsureMSAADepthStencilBuffers() {
+  if (!base::FeatureList::IsEnabled(
+          ::features::kWebGLDeleteBuffersInBackground)) {
+    return;
+  }
+  bool need_multisample = WantExplicitResolve() && !multisample_renderbuffer_;
+  bool need_depth_stencil = WantDepthOrStencil() && !depth_stencil_buffer_;
+  if (!need_multisample && !need_depth_stencil) {
+    return;
+  }
+
+  ScopedStateRestorer scoped_state_restorer(this);
+  scoped_state_restorer.SetFramebufferBindingDirty();
+  scoped_state_restorer.SetRenderbufferBindingDirty();
+  if (need_multisample) {
+    gl_->GenRenderbuffers(1, &multisample_renderbuffer_);
+    // We had a multisample renderbuffer before, we can't allocate one now.
+    // Crashing here simplifies state management elsewhere, avoiding having to
+    // handle incomplete framebuffers after foregrounding.
+    CHECK(ReallocateMultisampleRenderbuffer(size_));
+  }
+  if (need_depth_stencil) {
+    ReallocateDepthStencilRenderbuffer(size_);
+  }
+  // In ANGLE, modifying framebuffer attachments defers validation of
+  // framebuffer completeness and render target synchronization until
+  // CheckFramebufferStatus (or a draw call) is executed.
+  // Eagerly checking completeness here forces ANGLE to validate the
+  // framebuffers after reallocation. Note that `fbo_` must be checked even
+  // when WantExplicitResolve() is true, because its depth/stencil attachment
+  // state was mutated (detached) during background discard.
+  if (WantExplicitResolve()) {
+    gl_->BindFramebuffer(GL_FRAMEBUFFER, multisample_fbo_);
+    // If this CHECK() of the one below trigger in practice, consider reporting
+    // a context loss rather than crashing the page, as WebGL errors should be
+    // recoverable.
+    CHECK_EQ(gl_->CheckFramebufferStatus(GL_FRAMEBUFFER),
+             static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
+  }
+  gl_->BindFramebuffer(GL_FRAMEBUFFER, fbo_);
+  CHECK_EQ(gl_->CheckFramebufferStatus(GL_FRAMEBUFFER),
+           static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
 }
 
 bool DrawingBuffer::WantExplicitResolve() {
@@ -2301,10 +2364,12 @@ DrawingBuffer::ScopedStateRestorer::~ScopedStateRestorer() {
     client->DrawingBufferClientRestorePixelPackParameters();
   if (texture_binding_dirty_)
     client->DrawingBufferClientRestoreTexture2DBinding();
-  if (renderbuffer_binding_dirty_)
+  if (renderbuffer_binding_dirty_) {
     client->DrawingBufferClientRestoreRenderbufferBinding();
-  if (framebuffer_binding_dirty_)
+  }
+  if (framebuffer_binding_dirty_) {
     client->DrawingBufferClientRestoreFramebufferBinding();
+  }
   if (pixel_unpack_buffer_binding_dirty_)
     client->DrawingBufferClientRestorePixelUnpackBufferBinding();
   if (pixel_pack_buffer_binding_dirty_)

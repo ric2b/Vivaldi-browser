@@ -11,11 +11,9 @@
 #include <utility>
 #include <vector>
 
-#include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
 #include "ash/constants/web_app_id_constants.h"
 #include "ash/webui/file_manager/url_constants.h"
-#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -36,11 +34,9 @@
 #include "chrome/browser/ash/file_manager/path_util.h"
 #include "chrome/browser/ash/file_manager/virtual_file_tasks.h"
 #include "chrome/browser/ash/fusebox/fusebox_server.h"
-#include "chrome/browser/chromeos/upload_office_to_cloud/upload_office_to_cloud.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/webui/ash/cloud_upload/hats_office_trigger.h"
-#include "chrome/common/extensions/api/file_manager_private.h"
 #include "chromeos/ash/components/file_manager/app_id.h"
+#include "chromeos/ash/experiences/extensions/common/api/file_manager_private.h"
 #include "components/prefs/pref_service.h"
 #include "components/services/app_service/public/cpp/app_launch_util.h"
 #include "components/services/app_service/public/cpp/app_types.h"
@@ -53,6 +49,7 @@
 #include "extensions/browser/extension_util.h"
 #include "storage/browser/file_system/file_system_context.h"
 #include "storage/browser/file_system/file_system_url.h"
+#include "ui/display/types/display_constants.h"
 #include "url/gurl.h"
 
 namespace file_manager::file_tasks {
@@ -70,8 +67,7 @@ ConvertLaunchResultToTaskResult(apps::LaunchResult result, TaskType task_type) {
         return fmp::TaskResult::kMessageSent;
       }
     case apps::LaunchResult::kFailedDirectoryNotShared:
-      DCHECK(task_type == TASK_TYPE_PLUGIN_VM_APP);
-      return fmp::TaskResult::kFailedPluginVmDirectoryNotShared;
+      return fmp::TaskResult::kFailed;
     case apps::LaunchResult::kFailed:
       return fmp::TaskResult::kFailed;
   }
@@ -97,11 +93,10 @@ TaskType GetTaskType(apps::AppType app_type) {
       return TASK_TYPE_BRUSCHETTA_APP;
     case apps::AppType::kCrostini:
       return TASK_TYPE_CROSTINI_APP;
-    case apps::AppType::kPluginVm:
-      return TASK_TYPE_PLUGIN_VM_APP;
     case apps::AppType::kUnknown:
     case apps::AppType::kRemote:
     case apps::AppType::kBorealis:
+    case apps::AppType::kPluginVm:
       return TASK_TYPE_UNKNOWN;
   }
 }
@@ -246,7 +241,7 @@ void FindAppServiceTasks(Profile* profile,
       apps::AppType::kArc,       apps::AppType::kWeb,
       apps::AppType::kSystemWeb, apps::AppType::kChromeApp,
       apps::AppType::kExtension, apps::AppType::kBruschetta,
-      apps::AppType::kCrostini,  apps::AppType::kPluginVm,
+      apps::AppType::kCrostini,
   };
   for (auto& launch_entry : intent_launch_info) {
     auto app_type = proxy->AppRegistryCache().GetAppType(launch_entry.app_id);
@@ -263,8 +258,7 @@ void FindAppServiceTasks(Profile* profile,
     }
 
     if ((app_type == apps::AppType::kBruschetta ||
-         app_type == apps::AppType::kCrostini ||
-         app_type == apps::AppType::kPluginVm) &&
+         app_type == apps::AppType::kCrostini) &&
         !files_shareable_to_vm) {
       continue;
     }
@@ -345,23 +339,12 @@ void ExecuteAppServiceTask(
          task.task_type == TASK_TYPE_FILE_HANDLER ||
          task.task_type == TASK_TYPE_BRUSCHETTA_APP ||
          task.task_type == TASK_TYPE_CROSTINI_APP ||
-         task.task_type == TASK_TYPE_PLUGIN_VM_APP ||
          task.task_type == TASK_TYPE_ARC_APP);
 
   apps::IntentPtr intent = std::make_unique<apps::Intent>(
       apps_util::kIntentActionView, std::move(intent_files));
   intent->activity_name = task.action_id;
 
-  if (base::FeatureList::IsEnabled(ash::features::kHappinessTrackingOffice) &&
-      task.app_id == extension_misc::kQuickOfficeComponentExtensionId &&
-      task.action_id == kActionIdQuickOffice) {
-    auto survey_launching_app =
-        chromeos::IsEligibleAndEnabledUploadOfficeToCloud(profile)
-            ? ash::cloud_upload::HatsOfficeLaunchingApp::kQuickOffice
-            : ash::cloud_upload::HatsOfficeLaunchingApp::kQuickOfficeClippyOff;
-    ash::cloud_upload::HatsOfficeTrigger::Get().ShowSurveyAfterDelay(
-        survey_launching_app);
-  }
   // `window_info` as nullptr sets `display_id` to `display::kInvalidDisplayId`
   // later, which is the default value. `display::kDefaultDisplayId` is not. The
   // default value allows a window on any display to be reused, i.e. a wildcard.

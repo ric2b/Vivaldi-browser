@@ -2,20 +2,53 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/rust.gni")
 import("//build_overrides/build.gni")
 import("../gni/openscreen.gni")
-
-visibility = [ "../*" ]
 
 declare_args() {
   # Enables trace logging in build. This is true by default, but may be disabled
   # for a slight performance increase.
   enable_trace_logging = true
+
+  # Enables the Rust serde_json_lenient backend for JSON parsing and serialization.
+  use_json_serde = enable_rust
 }
+
+assert(!use_json_serde || enable_rust,
+       "use_json_serde requires enable_rust = true.")
+
+if (use_json_serde) {
+  import("//build/rust/rust_static_library.gni")
+}
+
+visibility = [ "../*" ]
 
 config("trace_logging_config") {
   if (enable_trace_logging) {
     defines = [ "ENABLE_TRACE_LOGGING" ]
+  }
+}
+
+config("json_serde_config") {
+  if (use_json_serde) {
+    defines = [ "USE_JSON_SERDE" ]
+  }
+}
+
+if (use_json_serde) {
+  rust_static_library("json_serde") {
+    crate_root = "json/serde_json.rs"
+    allow_unsafe = true
+    sources = [ "json/serde_json.rs" ]
+    cxx_bindings = [ "json/serde_json.rs" ]
+    deps = [
+      "//third_party/jsoncpp",
+      "//third_party/rust/serde/v1:lib",
+      "//third_party/rust/serde_json_lenient/v0_2:lib",
+    ]
+    configs += openscreen_add_public_configs
+    configs += [ ":json_serde_config" ]
   }
 }
 
@@ -51,7 +84,6 @@ openscreen_source_set("util") {
     "std_util.h",
     "string_parse.h",
     "string_util.h",
-    "stringprintf.h",
     "thread_annotations.h",
     "trace_logging.h",
     "uuid.h",
@@ -71,26 +103,14 @@ openscreen_source_set("util") {
     "crypto/rsa_private_key.cc",
     "crypto/secure_hash.cc",
     "crypto/sha2.cc",
-    "json/json_serialization.cc",
     "json/json_value.cc",
     "read_file.cc",
     "scoped_wake_lock.cc",
     "simple_fraction.cc",
-    "std_util.cc",
-    "string_util.cc",
-    "stringprintf.cc",
     "trace_logging/macro_support.h",
     "trace_logging/scoped_trace_operations.cc",
     "trace_logging/scoped_trace_operations.h",
     "uuid.cc",
-  ]
-
-  public_deps = [
-    "../platform:api",
-    "../platform:base",
-    "../platform:logging",
-    "../third_party/boringssl",
-    "../third_party/jsoncpp",
   ]
 
   deps = [
@@ -101,7 +121,28 @@ openscreen_source_set("util") {
     "//third_party/modp_b64",
   ]
 
-  public_configs = [ ":trace_logging_config" ]
+  if (use_json_serde) {
+    sources += [
+      "json/json_serialization_serde.cc",
+      "json/json_serialization_serde_internal.h",
+    ]
+    deps += [ ":json_serde" ]
+  } else {
+    sources += [ "json/json_serialization_jsoncpp.cc" ]
+  }
+
+  public_deps = [
+    "../platform:api",
+    "../platform:base",
+    "../platform:logging",
+    "../third_party/boringssl",
+    "../third_party/jsoncpp",
+  ]
+
+  public_configs = [
+    ":trace_logging_config",
+    ":json_serde_config",
+  ]
 
   if (is_mac) {
     frameworks = [
@@ -109,6 +150,10 @@ openscreen_source_set("util") {
       "IOKit.framework",
     ]
     sources += [ "scoped_wake_lock_mac.cc" ]
+  }
+
+  if (is_linux) {
+    sources += [ "scoped_wake_lock_linux.cc" ]
   }
 
   # When building with Chromium, we depend on base for its implementation of
@@ -144,7 +189,6 @@ openscreen_source_set("unittests") {
     "std_util_unittest.cc",
     "string_parse_unittest.cc",
     "string_util_unittest.cc",
-    "stringprintf_unittest.cc",
     "trace_logging/scoped_trace_operations_unittest.cc",
     "uuid_unittest.cc",
     "weak_ptr_unittest.cc",
@@ -164,4 +208,8 @@ openscreen_source_set("unittests") {
     "../third_party/googletest:gtest",
     "../third_party/jsoncpp",
   ]
+
+  if (is_linux) {
+    sources += [ "scoped_wake_lock_linux_unittest.cc" ]
+  }
 }

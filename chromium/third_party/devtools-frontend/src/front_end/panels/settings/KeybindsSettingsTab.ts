@@ -11,6 +11,7 @@ import * as Buttons from '../../ui/components/buttons/buttons.js';
 import {createIcon, type Icon, Link} from '../../ui/kit/kit.js';
 import * as SettingsUI from '../../ui/legacy/components/settings_ui/settings_ui.js';
 import * as UI from '../../ui/legacy/legacy.js';
+import * as Settings from '../../ui/settings/settings.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 
 import keybindsSettingsTabStyles from './keybindsSettingsTab.css.js';
@@ -64,13 +65,13 @@ const UIStrings = {
   /**
    * @description Message shown in Settings when the user inputs a modifier-only shortcut such as Ctrl+Shift.
    */
-  shortcutsCannotContainOnly: 'Shortcuts can’t contain only modifier keys.',
+  shortcutsCannotContainOnly: 'Shortcuts can’t contain only modifier keys',
   /**
    * @description Message shown in shortcuts settings when the user inputs a shortcut that is already in use.
    * @example {Performance} PH1
    * @example {Start/stop recording} PH2
    */
-  thisShortcutIsInUseByS: 'This shortcut is in use by {PH1}: {PH2}.',
+  thisShortcutIsInUseByS: 'This shortcut is in use by {PH1}: {PH2}',
   /**
    * @description Message shown in Settings when restoring default shortcuts.
    */
@@ -121,8 +122,10 @@ export class KeybindsSettingsTab extends UI.Widget.VBox implements UI.ListContro
         this.contentElement.createChild('div', 'settings-card-container-wrapper').createChild('div');
     settingsContent.classList.add('settings-card-container');
 
-    const keybindsSetSetting = Common.Settings.Settings.instance().moduleSetting('active-keybind-set');
-    const userShortcutsSetting = Common.Settings.Settings.instance().moduleSetting('user-shortcuts');
+    const keybindsSetSetting =
+        Common.Settings.Settings.instance().resolve(Settings.MainSettings.activeKeybindSetSettingDescriptor);
+    const userShortcutsSetting =
+        Common.Settings.Settings.instance().resolve(Settings.MainSettings.userShortcutsSettingDescriptor);
     keybindsSetSetting.addChangeListener(this.update, this);
     const keybindsSetSelect = SettingsUI.SettingsUI.createControlForSetting(
         keybindsSetSetting, i18nString(UIStrings.matchShortcutsFromPreset));

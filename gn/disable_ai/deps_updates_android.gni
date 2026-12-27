@@ -1,10 +1,27 @@
+import("//extensions/buildflags/buildflags.gni")
+
 deps_android_update_deps_list = [
-  "//chrome/browser:browser",
   "//chrome/browser/android:android",
   "//chrome/browser/android:tabs_impl",
-  "//chrome/browser/android/guest_view:guest_view",
+  "//chrome/browser/critical_actions:critical_actions",
+  "//chrome/browser/flags:flags_android_impl",
+  "//chrome/browser/file_system_access:impl",
+  "//chrome/browser/optimization_guide:impl",
+  "//chrome/browser/optimization_guide:optimization_guide",
   "//chrome/browser/ui/android/tab_model:impl",
+  "//chrome/browser/ui:tab_helpers_impl",
+  "//chrome/browser:browser",
+  "//components/optimization_guide/core:model_execution",
 ]
+
+# Vivaldi VAB-12623: //chrome/browser/android/guest_view:guest_view is built only
+# when extensions are disabled (its BUILD.gn asserts !enable_extensions_core).
+# With desktop-android extensions enabled it is not instantiated, so registering
+# a deps-filter update for it warns as unused. Only list it when it exists.
+if (!enable_extensions_core) {
+  deps_android_update_deps_list +=
+      [ "//chrome/browser/android/guest_view:guest_view" ]
+}
 
 deps_android_update_deps_templ_list = [
   "//chrome/android:chrome_java",
@@ -31,6 +48,12 @@ update_target("//chrome/browser/actor:tools_test_support") {
 
 update_target("//chrome/browser/actor:browser_tests") {
   deps = []
+}
+
+if (enable_desktop_android_extensions) {
+  update_target("//chrome/browser/extensions:browser_tests") {
+    deps = []
+  }
 }
 
 update_template_instance("//chrome/browser/ui/android/bottombar:java") {

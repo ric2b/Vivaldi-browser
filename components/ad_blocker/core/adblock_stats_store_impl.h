@@ -5,8 +5,8 @@
 
 #include "base/threading/sequence_bound.h"
 #include "components/ad_blocker/core/adblock_stats_db.h"
+#include "components/ad_blocker/public/core/adblock_rule_source.h"
 #include "components/ad_blocker/public/core/adblock_stats_store.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
 
 namespace base {
 class FilePath;
@@ -19,19 +19,16 @@ class StatsStoreImpl : public StatsStore {
   explicit StatsStoreImpl(const base::FilePath& profile_path);
   ~StatsStoreImpl() override;
 
-  // StatsStore:
   void AddEntry(const GURL& url,
                 const std::string& origin_host,
                 base::Time now,
-                RuleGroup group) override;
-  void ClearStatsData(base::Time begin_time, base::Time end_time) override;
+                RuleSource::Purpose purpose);
 
+  // Implementing StatsStore:
+  void ClearStatsData(base::Time begin_time, base::Time end_time) override;
   void GetStatsData(base::Time begin_time,
                     base::Time end_time,
                     GetStatsDataCallback callback) const override;
-
-  // Used only for migration.
-  void ImportData(StatsData data);
 
  private:
   scoped_refptr<base::SequencedTaskRunner> db_task_runner_;

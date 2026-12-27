@@ -34,7 +34,6 @@ import androidx.core.view.WindowInsetsCompat;
 
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackController;
-import org.chromium.base.TimeUtils;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.NonNullObservableSupplier;
@@ -90,10 +89,10 @@ import org.chromium.components.browser_ui.accessibility.PageZoomIndicatorCoordin
 import org.chromium.components.browser_ui.accessibility.PageZoomManager;
 import org.chromium.components.browser_ui.accessibility.PageZoomUtils;
 import org.chromium.components.feature_engagement.Tracker;
+import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
 import org.chromium.components.omnibox.AutocompleteInput;
 import org.chromium.components.omnibox.AutocompleteInput.AutocompleteState;
 import org.chromium.components.omnibox.AutocompleteMatch;
-import org.chromium.components.omnibox.OmniboxFeatures;
 import org.chromium.components.omnibox.OmniboxFocusReason;
 import org.chromium.components.omnibox.TextSelection;
 import org.chromium.components.search_engines.TemplateUrlService;
@@ -117,6 +116,9 @@ import java.util.function.Supplier;
  *   <li>Display Status.
  *   <li>Handle omnibox input.
  * </ul>
+ *
+ * /** The main coordinator for the location bar, responsible for creating and coordinating
+ * sub-components.
  *
  * <p>The coordinator creates and owns elements within this component.
  */
@@ -152,13 +154,13 @@ public class LocationBarCoordinator
     private StatusCoordinator mStatusCoordinator;
     private FuseboxCoordinator mFuseboxCoordinator;
     private final WindowAndroid mWindowAndroid;
-    private final Callback<Boolean> mTextWrappingListener;
     private final Callback<@FuseboxState Integer> mOnFuseboxStateChange =
             this::onFuseboxStateChange;
     private final Callback<@PopupState Integer> mOnPopupStateChange = this::onPopupStateChange;
     private final SettableMonotonicObservableSupplier<Tracker> mTrackerSupplier =
             ObservableSuppliers.createMonotonic();
     private final @Nullable UserEducationHelper mUserEducationHelper;
+    private @Nullable WindowFocusSupplier mWindowFocusSupplier;
     private LocationBarMediator mLocationBarMediator;
     private View mUrlBar;
     private View mZoomButton;
@@ -240,9 +242,9 @@ public class LocationBarCoordinator
      * @param pageZoomManager The {@link PageZoomManager} for managing the page zoom.
      * @param tabFaviconFunction Function to get tab favicon.
      * @param snackbarManager Manager for snackbars.
-     * @param scrimManager Manager for scrims.
      * @param bottomContainerView The bottom container view.
      * @param omniboxChipManager The {@link OmniboxChipManager} to show chips in the omnibox.
+     * @param scrimHandler Handler managing scrim visibility during location bar focus.
      * @param userEducationHelper The {@link UserEducationHelper} to show any user education events.
      */
     public LocationBarCoordinator(
@@ -316,11 +318,13 @@ public class LocationBarCoordinator
         final boolean isIncognito =
                 incognitoStateProvider != null && incognitoStateProvider.isIncognitoSelected();
         OmniboxResourceProvider.setTabFaviconFactory(tabFaviconFunction);
+        mWindowFocusSupplier = new WindowFocusSupplier(activityLifecycleDispatcher, windowAndroid);
         mFuseboxCoordinator =
                 new FuseboxCoordinator(
                         context,
                         windowAndroid,
                         mLocationBarLayout,
+                        mResourceProvider,
                         tabModelSelectorSupplier,
                         templateUrlServiceSupplier,
                         snackbarManager,
@@ -329,12 +333,6 @@ public class LocationBarCoordinator
                                         ? mAutocompleteCoordinator.getSuggestionsDropdown()
                                         : null,
                         backPressManager,
-                        () ->
-                                mAutocompleteCoordinator.loadTypedOmniboxText(
-                                        TimeUtils.uptimeMillis(),
-                                        AutocompleteCoordinator.NavigationTarget.CURRENT_TAB),
-                        this::clearEditingAndUserText,
-                        this::getUrlBarTextWithoutAutocomplete,
                         uiOverrides.isForcedPhoneStyleOmnibox());
         NonNullObservableSupplier<Integer> fuseboxStateSupplier =
                 mFuseboxCoordinator.getFuseboxStateSupplier();
@@ -349,11 +347,14 @@ public class LocationBarCoordinator
             mLocationBarHolder = (ViewGroup) tabletLayout.getParent();
             tabletLayout.setHolderAndContainer(
                     mLocationBarHolder, mLocationBarEmbedder.getContainerView());
+            tabletLayout.setIsFullWidthExpansionAllowedSupplier(
+                    uiOverrides::isFullWidthExpansionAllowed);
         }
 
         View alignmentView = mLocationBarLayout.getAlignmentView();
         mOmniboxDropdownEmbedderImpl =
                 new OmniboxSuggestionsDropdownEmbedderImpl(
+                        mResourceProvider,
                         mWindowAndroid,
                         autocompleteAnchorView,
                         alignmentView,
@@ -369,7 +370,8 @@ public class LocationBarCoordinator
                         bottomWindowPaddingSupplier,
                         fuseboxStateSupplier,
                         fuseboxLayoutModeSupplier,
-                        topInsetProvider);
+                        topInsetProvider,
+                        uiOverrides::isFullWidthExpansionAllowed);
 
         mPageZoomIndicatorCoordinator =
                 pageZoomManager != null
@@ -381,6 +383,15 @@ public class LocationBarCoordinator
         }
         // TODO(crbug.com/40733049): Inject LocaleManager instance to LocationBarCoordinator instead
         // of using the singleton.
+        LocationBarNavigator locationBarNavigator =
+                new LocationBarNavigator(
+                        locationBarDataProvider,
+                        profileObservableSupplier,
+                        templateUrlServiceSupplier,
+                        tabModelSelectorSupplier,
+                        overrideUrlLoadingDelegate,
+                        LocaleManager.getInstance(),
+                        omniboxUma);
         mLocationBarMediator =
                 new LocationBarMediator(
                         context,
@@ -389,24 +400,22 @@ public class LocationBarCoordinator
                         mResourceProvider,
                         uiOverrides,
                         profileObservableSupplier,
-                        overrideUrlLoadingDelegate,
-                        LocaleManager.getInstance(),
+                        locationBarNavigator,
                         templateUrlServiceSupplier,
                         backKeyBehavior,
                         windowAndroid,
                         isTabletWindow() && isTabletLayout(),
                         LensController.getInstance(),
-                        omniboxUma,
                         isToolbarMicEnabledSupplier,
                         mOmniboxDropdownEmbedderImpl,
-                        tabModelSelectorSupplier,
                         browserControlsStateProvider,
                         modalDialogManagerSupplier,
                         mPageZoomIndicatorCoordinator,
                         mFuseboxCoordinator,
                         locationBarEmbedder,
                         omniboxChipManager,
-                        scrimHandler);
+                        scrimHandler,
+                        mWindowFocusSupplier);
         mBackButton = mLocationBarLayout.findViewById(R.id.omnibox_back_button);
         if (mBackButton != null) {
             mBackButton.setOnClickListener(v -> mLocationBarMediator.onBackButtonClicked());
@@ -430,9 +439,8 @@ public class LocationBarCoordinator
 
         initializeBoundsEllipsis(locationBarDataProvider);
 
-        // Set up text wrapping listener for FuseboxCoordinator
-        mTextWrappingListener = this::onTextWrappingChanged;
-        mUrlCoordinator.addTextWrappingChangeListener(mTextWrappingListener);
+        mFuseboxCoordinator.setUrlTextWrappingSupplier(
+                mUrlCoordinator.getUrlTextWrappingSupplier());
 
         mAutocompleteCoordinator =
                 new AutocompleteCoordinator(
@@ -455,10 +463,12 @@ public class LocationBarCoordinator
                         uiOverrides,
                         windowAndroid,
                         mDeferredIMEWindowInsetApplicationCallback,
-                        mFuseboxCoordinator);
+                        mFuseboxCoordinator,
+                        mUrlCoordinator.getUrlTextWrappingSupplier());
         StatusView statusView = mLocationBarLayout.findViewById(R.id.location_bar_status);
         mStatusCoordinator =
                 new StatusCoordinator(
+                        mResourceProvider,
                         isTabletWindow(),
                         statusView,
                         locationBarDataProvider,
@@ -543,6 +553,7 @@ public class LocationBarCoordinator
 
     @VisibleForTesting
     void initializeBoundsEllipsis(LocationBarDataProvider dataProvider) {
+        @PageClassification
         int pageClassification = dataProvider.getPageClassification(/* prefetch= */ false);
         boolean enableBoundsEllipsis = OmniboxViewUtil.isRegularTabContext(pageClassification);
         mDefaultBoundsEllipsis = enableBoundsEllipsis;
@@ -637,11 +648,12 @@ public class LocationBarCoordinator
         }
 
         mLocationBarMediator.removeUrlFocusChangeListener(mUrlCoordinator);
-        mUrlCoordinator.removeTextWrappingChangeListener(mTextWrappingListener);
         mUrlCoordinator.destroy();
         mUrlCoordinator = null;
 
         mLocationBarLayout.getContext().unregisterComponentCallbacks(mLocationBarMediator);
+
+        mResourceProvider.destroy();
 
         mAutocompleteCoordinator.destroy();
         mAutocompleteCoordinator = null;
@@ -673,6 +685,10 @@ public class LocationBarCoordinator
             mPageZoomIndicatorCoordinator.setOnZoomLevelChangedCallback(null);
             mPageZoomIndicatorCoordinator.destroy();
             mPageZoomIndicatorCoordinator = null;
+        }
+        if (mWindowFocusSupplier != null) {
+            mWindowFocusSupplier.destroy();
+            mWindowFocusSupplier = null;
         }
 
         // Vivaldi
@@ -742,11 +758,6 @@ public class LocationBarCoordinator
     }
 
     @Override
-    public void requestUrlBarAccessibilityFocus() {
-        mUrlCoordinator.requestAccessibilityFocus();
-    }
-
-    @Override
     public void showUrlBarCursorWithoutFocusAnimations() {
         mLocationBarMediator.showUrlBarCursorWithoutFocusAnimations();
     }
@@ -763,11 +774,6 @@ public class LocationBarCoordinator
         }
 
         return mLocationBarLayout;
-    }
-
-    @Override
-    public View getSecurityIconView() {
-        return mLocationBarLayout.getSecurityIconView();
     }
 
     /** Returns the {@link VoiceRecognitionHandler} associated with this LocationBar. */
@@ -895,14 +901,6 @@ public class LocationBarCoordinator
         mLocationBarMediator.endInput();
     }
 
-    private void clearEditingAndUserText() {
-        if (mLocationBarMediator == null || mLocationBarMediator.getCurrentInput() == null) {
-            return;
-        }
-        setOmniboxEditingText("");
-        mLocationBarMediator.getCurrentInput().setUserText("");
-    }
-
     @Override
     public void setOmniboxEditingText(String text) {
         mUrlCoordinator.setUrlBarData(
@@ -1018,11 +1016,6 @@ public class LocationBarCoordinator
         return mUrlCoordinator;
     }
 
-    /** Returns the {@link FuseboxCoordinator} for the LocationBar. */
-    public FuseboxCoordinator getFuseboxCoordinator() {
-        return mFuseboxCoordinator;
-    }
-
     /**
      * @param focusable Whether the url bar should be focusable.
      */
@@ -1030,27 +1023,6 @@ public class LocationBarCoordinator
         // Vivaldi
         if (mUrlCoordinator != null)
         mUrlCoordinator.setAllowFocus(focusable);
-    }
-
-    private void onTextWrappingChanged(boolean isWrapping) {
-        if (mFuseboxCoordinator != null) {
-            mFuseboxCoordinator.onFuseboxTextWrappingChanged(isWrapping);
-        }
-        mLocationBarMediator.updateButtonVisibility();
-    }
-
-    /**
-     * Decide if the UrlBar should permit text wrapping.
-     *
-     * <p>This method instructs the UrlBar to permit text wrapping feature on or off. Not all input
-     * is wrapped. The state computed here only decides whether wrapping should be permitted, not
-     * whether it will be applied.
-     */
-    private void updateUrlBarForMultilineInput() {
-        boolean allowMultilineInput = OmniboxFeatures.sMultilineEditField.isEnabled();
-        // Disable multiline input on Tablets if Fusebox state is "off".
-        allowMultilineInput &= !(isTabletLayout() && mCurrentFuseboxState == FuseboxState.DISABLED);
-        mUrlCoordinator.setAllowMultilineInput(allowMultilineInput);
     }
 
     /* package */ void onFuseboxStateChange(@FuseboxState int newState) {
@@ -1067,7 +1039,6 @@ public class LocationBarCoordinator
                 getFuseboxLayoutModeSupplier().get() == FuseboxLayoutMode.SUGGESTIONS_POPOVER;
 
         mCurrentFuseboxState = newState;
-        updateUrlBarForMultilineInput();
 
         if (transitioningFromOrToDisabledState || isPopover) return;
 
@@ -1107,7 +1078,7 @@ public class LocationBarCoordinator
         // If the refactored animations are enabled, the ChangeBounds transition will instead be
         // kicked off with the other transitions in ToolbarPhone.
         if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
-            changeBounds.setResizeClip(/* resizeClip= */ true);
+            changeBounds.setResizeClip(true);
             mLocationBarEmbedder.beginEmbeddedDelayedTransition(mLocationBarLayout, transition);
         } else {
             TransitionManager.beginDelayedTransition(mLocationBarLayout, transition);
@@ -1167,15 +1138,6 @@ public class LocationBarCoordinator
                 shouldShowMicButtonWhenUnfocused);
     }
 
-    /**
-     * Toggles the lens button being shown when the location bar is not focused. By default the lens
-     * button is not shown.
-     */
-    public void setShouldShowLensButtonWhenUnfocused(boolean shouldShowLensButtonWhenUnfocused) {
-        mLocationBarMediator.setShouldShowLensButtonWhenUnfocusedForPhone(
-                shouldShowLensButtonWhenUnfocused);
-    }
-
     /** Updates the visibility of the buttons inside the location bar. */
     public void updateButtonVisibility() {
         mLocationBarMediator.updateButtonVisibility();
@@ -1193,6 +1155,7 @@ public class LocationBarCoordinator
      * bar. This should also be used to create animators for hiding toolbar buttons.
      *
      * @param button The {@link View} of the button to hide.
+     * @return Animator for hiding the button during tablet unfocus.
      */
     public ObjectAnimator createHideButtonAnimatorForTablet(View button) {
         assert isTabletWindow();
@@ -1204,6 +1167,7 @@ public class LocationBarCoordinator
      * bar. This should also be used to create animators for showing toolbar buttons.
      *
      * @param button The {@link View} of the button to show.
+     * @return Animator for showing the button during tablet unfocus.
      */
     public ObjectAnimator createShowButtonAnimatorForTablet(View button) {
         assert isTabletWindow();
@@ -1250,19 +1214,6 @@ public class LocationBarCoordinator
 
     // End tablet-specific methods.
 
-    public void setVoiceRecognitionHandlerForTesting(
-            VoiceRecognitionHandler voiceRecognitionHandler) {
-        mLocationBarMediator.setVoiceRecognitionHandlerForTesting(voiceRecognitionHandler);
-    }
-
-    public void onUrlChangedForTesting() {
-        mLocationBarMediator.onUrlChanged(false);
-    }
-
-    public void setLensControllerForTesting(LensController lensController) {
-        mLocationBarMediator.setLensControllerForTesting(lensController);
-    }
-
     private boolean isPhoneLayout() {
         return mLocationBarLayout instanceof LocationBarPhone;
     }
@@ -1275,14 +1226,11 @@ public class LocationBarCoordinator
         return DeviceFormFactor.isWindowOnTablet(mWindowAndroid);
     }
 
-    /* package */ LocationBarMediator getMediatorForTesting() {
-        return mLocationBarMediator;
-    }
-
     /**
      * @see LocationBarMediator#updateUrlBarHintTextColor(boolean)
      */
     public void updateUrlBarHintTextColor(boolean useDefaultUrlBarHintTextColor) {
+        if (mLocationBarMediator == null) return;
         mLocationBarMediator.updateUrlBarHintTextColor(useDefaultUrlBarHintTextColor);
     }
 
@@ -1290,12 +1238,9 @@ public class LocationBarCoordinator
      * @see LocationBarMediator#updateUrlActionContainerEndMargin(boolean)
      */
     public void updateUrlActionContainerEndMargin(boolean useDefaultUrlActionContainerEndMargin) {
+        if (mLocationBarMediator == null) return;
         mLocationBarMediator.updateUrlActionContainerEndMargin(
                 useDefaultUrlActionContainerEndMargin);
-    }
-
-    public int getUrlActionContainerEndMarginForTesting() {
-        return mLocationBarLayout.getUrlActionContainerEndMarginForTesting(); // IN-TEST
     }
 
     /**
@@ -1325,8 +1270,8 @@ public class LocationBarCoordinator
         return mFuseboxCoordinator.getFuseboxStateSupplier();
     }
 
-    @Override
-    public void onZoomLevelChanged(double zoomLevel) {
+    /** Callback invoked by PageZoomIndicatorCoordinator when the zoom level changes. */
+    private void onZoomLevelChanged(double zoomLevel) {
         long readableZoomLevel = PageZoomUtils.getReadableZoomLevel(zoomLevel);
         Context context = mLocationBarLayout.getContext();
         String zoomString =
@@ -1435,52 +1380,6 @@ public class LocationBarCoordinator
         }
     }
 
-    /** Set an instance of UrlBarCoordinator for testing. */
-    void setUrlCoordinatorForTesting(UrlBarCoordinator urlCoordinator) {
-        mUrlCoordinator = urlCoordinator;
-    }
-
-    void setFuseboxCoordinatorForTesting(FuseboxCoordinator fuseboxCoordinator) {
-        mFuseboxCoordinator = fuseboxCoordinator;
-    }
-
-    /** Set an instance of UrlBar for testing. */
-    void setUrlBarForTesting(View urlBar) {
-        mUrlBar = urlBar;
-    }
-
-    /** Set an instance of LocationBarLayout for testing. */
-    void setLocationBarLayoutForTesting(LocationBarLayout locationBarLayout) {
-        mLocationBarLayout = locationBarLayout;
-    }
-
-    /** Set an instance of LocationBarEmbedder for testing. */
-    void setLocationBarEmbedderForTesting(LocationBarEmbedder locationBarEmbedder) {
-        mLocationBarEmbedder = locationBarEmbedder;
-    }
-
-    /** Set an instance of OptionalButtonCoordinator for testing. */
-    void setOptionalButtonCoordinatorForTesting(
-            OptionalButtonCoordinator optionalButtonCoordinator) {
-        mOptionalButtonCoordinator = optionalButtonCoordinator;
-    }
-
-    /** Set an instance of LocationBarMediator for testing. */
-    void setLocationBarMediatorForTesting(LocationBarMediator mediator) {
-        mLocationBarMediator = mediator;
-    }
-
-    /** Set the value of mCurrentFuseboxState for testing. */
-    void setCurrentFuseboxStateForTesting(@FuseboxState int state) {
-        mCurrentFuseboxState = state;
-    }
-
-    /** Returns the value of mCurrentFuseboxState for testing. */
-    @FuseboxState
-    int getCurrentFuseboxStateForTesting() {
-        return mCurrentFuseboxState;
-    }
-
     /**
      * Updates the optional button with the given {@link ButtonData}.
      *
@@ -1495,13 +1394,13 @@ public class LocationBarCoordinator
             return;
         }
 
-        assert mUserEducationHelper != null;
         mOptionalButtonData = buttonData;
 
         View optionalButtonView = mLocationBarLayout.findViewById(R.id.optional_button);
         if (optionalButtonView == null) return;
 
         if (mOptionalButtonCoordinator == null) {
+            assert mUserEducationHelper != null;
             mOptionalButtonCoordinator =
                     new OptionalButtonCoordinator(
                             optionalButtonView,
@@ -1615,6 +1514,80 @@ public class LocationBarCoordinator
             // behavior.
             mUrlBar.setNextFocusForwardId(View.NO_ID);
         }
+    }
+
+    @Override
+    public @Nullable View getOptionalButtonViewForTesting() {
+        return mOptionalButtonCoordinator != null
+                ? mOptionalButtonCoordinator.getButtonView()
+                : null;
+    }
+
+    public void setVoiceRecognitionHandlerForTesting(
+            VoiceRecognitionHandler voiceRecognitionHandler) {
+        mLocationBarMediator.setVoiceRecognitionHandlerForTesting(voiceRecognitionHandler);
+    }
+
+    public void onUrlChangedForTesting() {
+        mLocationBarMediator.onUrlChanged(false);
+    }
+
+    public void setLensControllerForTesting(LensController lensController) {
+        mLocationBarMediator.setLensControllerForTesting(lensController);
+    }
+
+    public LocationBarMediator getMediatorForTesting() {
+        return mLocationBarMediator;
+    }
+
+    public int getUrlActionContainerEndMarginForTesting() {
+        return mLocationBarLayout.getUrlActionContainerEndMarginForTesting(); // IN-TEST
+    }
+
+    /** Set an instance of UrlBarCoordinator for testing. */
+    void setUrlCoordinatorForTesting(UrlBarCoordinator urlCoordinator) {
+        mUrlCoordinator = urlCoordinator;
+    }
+
+    void setFuseboxCoordinatorForTesting(FuseboxCoordinator fuseboxCoordinator) {
+        mFuseboxCoordinator = fuseboxCoordinator;
+    }
+
+    /** Set an instance of UrlBar for testing. */
+    void setUrlBarForTesting(View urlBar) {
+        mUrlBar = urlBar;
+    }
+
+    /** Set an instance of LocationBarLayout for testing. */
+    void setLocationBarLayoutForTesting(LocationBarLayout locationBarLayout) {
+        mLocationBarLayout = locationBarLayout;
+    }
+
+    /** Set an instance of LocationBarEmbedder for testing. */
+    void setLocationBarEmbedderForTesting(LocationBarEmbedder locationBarEmbedder) {
+        mLocationBarEmbedder = locationBarEmbedder;
+    }
+
+    /** Set an instance of OptionalButtonCoordinator for testing. */
+    void setOptionalButtonCoordinatorForTesting(
+            OptionalButtonCoordinator optionalButtonCoordinator) {
+        mOptionalButtonCoordinator = optionalButtonCoordinator;
+    }
+
+    /** Set an instance of LocationBarMediator for testing. */
+    void setLocationBarMediatorForTesting(LocationBarMediator mediator) {
+        mLocationBarMediator = mediator;
+    }
+
+    /** Set the value of mCurrentFuseboxState for testing. */
+    void setCurrentFuseboxStateForTesting(@FuseboxState int state) {
+        mCurrentFuseboxState = state;
+    }
+
+    /** Returns the value of mCurrentFuseboxState for testing. */
+    @FuseboxState
+    int getCurrentFuseboxStateForTesting() {
+        return mCurrentFuseboxState;
     }
 
     // Vivaldi VAB-12859: notify the mediator when the mini origin bar shows/hides.

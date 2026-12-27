@@ -7,8 +7,13 @@
 #include <memory>
 #include <optional>
 
+#include "base/command_line.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
+#include "base/test/scoped_command_line.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/enterprise_policy_checker.h"
@@ -21,8 +26,10 @@
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_switches.h"
 #include "components/actor/core/task_source_info.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
+#include "components/tabs/public/mock_tab_interface.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -58,7 +65,7 @@ class ActorKeyedServiceTest : public testing::Test {
     profile_ = testing_profile_manager()->CreateTestingProfile("profile");
     auto* actor_service = ActorKeyedService::Get(profile());
     ASSERT_TRUE(actor_service);
-    actor_service->SetActorUiStateManagerForTesting(BuildUiStateManagerMock());
+    ui_state_manager_ = BuildUiStateManagerMock();
   }
 
   TestingProfileManager* testing_profile_manager() {
@@ -67,6 +74,18 @@ class ActorKeyedServiceTest : public testing::Test {
 
   TestingProfile* profile() { return profile_.get(); }
 
+  ui::ActorUiStateManagerInterface* ui_state_manager() {
+    return ui_state_manager_.get();
+  }
+
+  std::unique_ptr<tabs::MockTabInterface> CreateMockTab() {
+    auto mock_tab = std::make_unique<tabs::MockTabInterface>();
+    ON_CALL(*mock_tab, GetProfile).WillByDefault(testing::Return(profile()));
+    return mock_tab;
+  }
+
+  void RunTasksUntilIdle() { task_environment_.RunUntilIdle(); }
+
  protected:
   base::CallbackListSubscription user_confirmation_dialog_subscription_;
   base::CallbackListSubscription confirm_navigation_subscription_;
@@ -74,6 +93,7 @@ class ActorKeyedServiceTest : public testing::Test {
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
   content::BrowserTaskEnvironment task_environment_;
+  std::unique_ptr<ui::ActorUiStateManagerInterface> ui_state_manager_;
   TestingProfileManager testing_profile_manager_;
   raw_ptr<TestingProfile> profile_;
 };
@@ -81,7 +101,9 @@ class ActorKeyedServiceTest : public testing::Test {
 // Adds a task to ActorKeyedService
 TEST_F(ActorKeyedServiceTest, AddActiveTask) {
   auto* actor_service = ActorKeyedService::Get(profile());
-  actor_service->CreateTask(TestTaskSourceInfo(), NoEnterprisePolicyChecker());
+  actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
   ASSERT_EQ(actor_service->GetActiveTasks().size(), 1u);
   EXPECT_EQ(actor_service->GetActiveTasks().begin()->second->GetState(),
             ActorTask::State::kCreated);
@@ -90,13 +112,16 @@ TEST_F(ActorKeyedServiceTest, AddActiveTask) {
 // Stops a task.
 TEST_F(ActorKeyedServiceTest, StopActiveTask) {
   auto* actor_service = ActorKeyedService::Get(profile());
-  TaskId id = actor_service->CreateTask(TestTaskSourceInfo(),
-                                        NoEnterprisePolicyChecker());
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
 
   // Add a tab to the task
+  auto mock_tab = CreateMockTab();
+  const tabs::TabHandle tab_handle = mock_tab->GetHandle();
   base::WeakPtr<ActorTask> task = actor_service->GetTask(id)->GetWeakPtr();
   base::RunLoop loop;
-  task->AddTab(tabs::TabHandle(123),
+  task->AddTab(tab_handle,
                /*stop_task_on_detach=*/true,
                base::BindLambdaForTesting([&](mojom::ActionResultPtr result) {
                  EXPECT_TRUE(IsOk(*result));
@@ -104,8 +129,8 @@ TEST_F(ActorKeyedServiceTest, StopActiveTask) {
                }));
   loop.Run();
 
-  EXPECT_TRUE(task->IsActingOnTab(tabs::TabHandle(123)));
-  EXPECT_TRUE(task->HasTab(tabs::TabHandle(123)));
+  EXPECT_TRUE(task->IsActingOnTab(tab_handle));
+  EXPECT_TRUE(task->HasTab(tab_handle));
   actor_service->StopTask(id, ActorTask::StoppedReason::kTaskComplete);
 
   // Tasks are deleted asynchronously.
@@ -120,9 +145,12 @@ TEST_F(ActorKeyedServiceTest, StopActiveTask) {
 
 TEST_F(ActorKeyedServiceTest, FindTaskIdsInActive_ReturnsSuccessfully) {
   auto* actor_service = ActorKeyedService::Get(profile());
-  actor_service->CreateTask(TestTaskSourceInfo(), NoEnterprisePolicyChecker());
-  const TaskId id2 = actor_service->CreateTask(TestTaskSourceInfo(),
-                                               NoEnterprisePolicyChecker());
+  actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
+  const TaskId id2 = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
   actor_service->GetTask(id2)->Pause(/*from_actor=*/true);
 
   // Find a single active task.
@@ -137,12 +165,14 @@ TEST_F(ActorKeyedServiceTest, FindTaskIdsInActive_ReturnsSuccessfully) {
 // Test that adding a tab to a paused or stopped task has no effect.
 TEST_F(ActorKeyedServiceTest, AddTabToPausedOrStoppedTask) {
   auto* actor_service = ActorKeyedService::Get(profile());
-  TaskId id = actor_service->CreateTask(TestTaskSourceInfo(),
-                                        NoEnterprisePolicyChecker());
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
 
   base::WeakPtr<ActorTask> task = actor_service->GetTask(id)->GetWeakPtr();
   ASSERT_TRUE(task);
-  const tabs::TabHandle tab_handle(123);
+  auto mock_tab = CreateMockTab();
+  const tabs::TabHandle tab_handle = mock_tab->GetHandle();
 
   // Pause the task and try to add a tab.
   task->Pause(/*from_actor=*/true);
@@ -171,12 +201,14 @@ TEST_F(ActorKeyedServiceTest, AddTabToPausedOrStoppedTask) {
 // Test tab association to a paused task.
 TEST_F(ActorKeyedServiceTest, PausedTaskTabs) {
   auto* actor_service = ActorKeyedService::Get(profile());
-  TaskId id = actor_service->CreateTask(TestTaskSourceInfo(),
-                                        NoEnterprisePolicyChecker());
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
 
   base::WeakPtr<ActorTask> task = actor_service->GetTask(id)->GetWeakPtr();
   ASSERT_TRUE(task);
-  const tabs::TabHandle tab_handle(123);
+  auto mock_tab = CreateMockTab();
+  const tabs::TabHandle tab_handle = mock_tab->GetHandle();
 
   {
     base::test::TestFuture<mojom::ActionResultPtr> future;
@@ -235,12 +267,14 @@ TEST_F(ActorKeyedServiceTest, SetsTaskSourceInfo) {
   const TaskSourceInfo::SourceDefinedId kId1 = "task1id";
   const TaskSourceInfo::SourceDefinedId kId2 = "task2id";
 
-  TaskId task1 = actor_service->CreateTask(
+  TaskId task1 = actor_service->CreateTaskWithOptions(
       TaskSourceInfo(TaskSourceInfo::Client::kTest, kId1),
-      NoEnterprisePolicyChecker());
-  TaskId task2 = actor_service->CreateTask(
+      NoEnterprisePolicyChecker(), /*options=*/nullptr, /*delegate=*/nullptr,
+      ui_state_manager());
+  TaskId task2 = actor_service->CreateTaskWithOptions(
       TaskSourceInfo(TaskSourceInfo::Client::kTest, kId2),
-      NoEnterprisePolicyChecker());
+      NoEnterprisePolicyChecker(), /*options=*/nullptr, /*delegate=*/nullptr,
+      ui_state_manager());
 
   EXPECT_EQ(actor_service->GetTask(task1)->source_info().id, kId1);
   EXPECT_EQ(actor_service->GetTask(task2)->source_info().id, kId2);
@@ -250,8 +284,9 @@ TEST_F(ActorKeyedServiceTest, SetsTaskSourceInfo) {
 // without crashing, even when a task is completing.
 TEST_F(ActorKeyedServiceTest, GetActiveTasksDuringStateChangeCallback) {
   auto* actor_service = ActorKeyedService::Get(profile());
-  TaskId id = actor_service->CreateTask(TestTaskSourceInfo(),
-                                        NoEnterprisePolicyChecker());
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
 
   bool callback_called = false;
   auto subscription = actor_service->AddTaskStateChangedCallback(
@@ -265,6 +300,179 @@ TEST_F(ActorKeyedServiceTest, GetActiveTasksDuringStateChangeCallback) {
 
   actor_service->StopTask(id, ActorTask::StoppedReason::kTaskComplete);
   EXPECT_TRUE(callback_called);
+}
+
+TEST_F(ActorKeyedServiceTest, InitialTabAssociationOnCreate) {
+  auto* actor_service = ActorKeyedService::Get(profile());
+  auto mock_tab = CreateMockTab();
+  const tabs::TabHandle tab_handle = mock_tab->GetHandle();
+  auto options = webui::mojom::TaskOptions::New();
+  options->actuation_tab_id = tab_handle.raw_value();
+
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), std::move(options),
+      /*delegate=*/nullptr, ui_state_manager());
+
+  ActorTask* task = actor_service->GetTask(id);
+  ASSERT_TRUE(task);
+  EXPECT_TRUE(task->HasTab(tab_handle));
+  EXPECT_TRUE(task->IsActingOnTab(tab_handle));
+  EXPECT_EQ(task->GetTabs().size(), 1u);
+  EXPECT_TRUE(task->GetTabs().contains(tab_handle));
+}
+
+TEST_F(ActorKeyedServiceTest, TraceRecordingToFile) {
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath trace_file = temp_dir.GetPath().AppendASCII("test_trace.pb");
+
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchPath(
+      switches::kActorTracePath, trace_file);
+
+  TestingProfile* test_profile =
+      testing_profile_manager()->CreateTestingProfile("trace_profile");
+  auto* actor_service = ActorKeyedService::Get(test_profile);
+  ASSERT_TRUE(actor_service);
+
+  RunTasksUntilIdle();
+
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
+  actor_service->StopTask(id, ActorTask::StoppedReason::kTaskComplete);
+  testing_profile_manager()->DeleteTestingProfile("trace_profile");
+
+  RunTasksUntilIdle();
+
+  std::optional<int64_t> file_size = base::GetFileSize(trace_file);
+  ASSERT_TRUE(file_size.has_value());
+  EXPECT_GT(*file_size, 0);
+}
+
+TEST_F(ActorKeyedServiceTest, TraceRecordingToDirectory) {
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchPath(
+      switches::kActorTracePath, temp_dir.GetPath());
+
+  TestingProfile* test_profile =
+      testing_profile_manager()->CreateTestingProfile("trace_profile_dir");
+  auto* actor_service = ActorKeyedService::Get(test_profile);
+  ASSERT_TRUE(actor_service);
+
+  RunTasksUntilIdle();
+
+  base::FilePath expected_trace_file =
+      temp_dir.GetPath().AppendASCII("actor_trace.pb");
+
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
+  actor_service->StopTask(id, ActorTask::StoppedReason::kTaskComplete);
+  testing_profile_manager()->DeleteTestingProfile("trace_profile_dir");
+
+  RunTasksUntilIdle();
+
+  std::optional<int64_t> file_size = base::GetFileSize(expected_trace_file);
+  ASSERT_TRUE(file_size.has_value());
+  EXPECT_GT(*file_size, 0);
+}
+
+TEST_F(ActorKeyedServiceTest, PendingTasksLifecycle) {
+  auto* actor_service = ActorKeyedService::Get(profile());
+  ASSERT_TRUE(actor_service);
+
+  EXPECT_EQ(0u, actor_service->GetPendingTasksCount());
+  EXPECT_FALSE(actor_service->HasPendingTask("msg-1"));
+
+  int notification_call_count = 0;
+  size_t last_notified_count = 999;
+  base::CallbackListSubscription subscription =
+      actor_service->AddPendingTaskCountChangedCallback(
+          base::BindLambdaForTesting([&](size_t count) {
+            notification_call_count++;
+            last_notified_count = count;
+          }));
+
+  // Adding a pending task fires notification.
+  actor_service->AddPendingTask("msg-1");
+  EXPECT_EQ(1, notification_call_count);
+  EXPECT_EQ(1u, actor_service->GetPendingTasksCount());
+  EXPECT_TRUE(actor_service->HasPendingTask("msg-1"));
+  EXPECT_EQ(1u, last_notified_count);
+
+  // Duplicate addition is ignored and does NOT fire notification.
+  actor_service->AddPendingTask("msg-1");
+  EXPECT_EQ(1, notification_call_count);
+  EXPECT_EQ(1u, actor_service->GetPendingTasksCount());
+
+  // Second pending task.
+  actor_service->AddPendingTask("msg-2");
+  EXPECT_EQ(2, notification_call_count);
+  EXPECT_EQ(2u, actor_service->GetPendingTasksCount());
+  EXPECT_EQ(2u, last_notified_count);
+
+  // Remove first pending task.
+  actor_service->RemovePendingTask("msg-1");
+  EXPECT_EQ(3, notification_call_count);
+  EXPECT_EQ(1u, actor_service->GetPendingTasksCount());
+  EXPECT_FALSE(actor_service->HasPendingTask("msg-1"));
+  EXPECT_TRUE(actor_service->HasPendingTask("msg-2"));
+  EXPECT_EQ(1u, last_notified_count);
+
+  // Remove second pending task.
+  actor_service->RemovePendingTask("msg-2");
+  EXPECT_EQ(4, notification_call_count);
+  EXPECT_EQ(0u, actor_service->GetPendingTasksCount());
+  EXPECT_EQ(0u, last_notified_count);
+}
+
+TEST_F(ActorKeyedServiceTest, PendingTaskRemovedOnFailureAndCancellation) {
+  auto* actor_service = ActorKeyedService::Get(profile());
+  ASSERT_TRUE(actor_service);
+
+  // 1. Verify NotifyBackgroundSetupFailed removes the pending task.
+  actor_service->AddPendingTask("fail-msg");
+  EXPECT_EQ(1u, actor_service->GetPendingTasksCount());
+  EXPECT_TRUE(actor_service->HasPendingTask("fail-msg"));
+
+  actor_service->NotifyBackgroundSetupFailed("fail-msg");
+  EXPECT_EQ(0u, actor_service->GetPendingTasksCount());
+  EXPECT_FALSE(actor_service->HasPendingTask("fail-msg"));
+
+  // 2. Verify OnMessageTriggerTaskStopped removes the pending task.
+  actor_service->AddPendingTask("cancel-msg");
+  EXPECT_EQ(1u, actor_service->GetPendingTasksCount());
+  EXPECT_TRUE(actor_service->HasPendingTask("cancel-msg"));
+
+  actor_service->OnMessageTriggerTaskStopped("cancel-msg");
+  EXPECT_EQ(0u, actor_service->GetPendingTasksCount());
+  EXPECT_FALSE(actor_service->HasPendingTask("cancel-msg"));
+}
+
+TEST_F(ActorKeyedServiceTest, PendingTaskResolvedOnCreateTask) {
+  auto* actor_service = ActorKeyedService::Get(profile());
+  ASSERT_TRUE(actor_service);
+
+  actor_service->AddPendingTask("trigger-123");
+  EXPECT_EQ(1u, actor_service->GetPendingTasksCount());
+  EXPECT_TRUE(actor_service->HasPendingTask("trigger-123"));
+
+  TaskSourceInfo source_info(TaskSourceInfo::Client::kExperimentalActor,
+                             "trigger-123");
+
+  TaskId id = actor_service->CreateTaskWithOptions(
+      source_info, NoEnterprisePolicyChecker(), /*options=*/nullptr,
+      /*delegate=*/nullptr, ui_state_manager());
+  EXPECT_FALSE(id.is_null());
+
+  // Task is now active and removed from pending.
+  EXPECT_EQ(1u, actor_service->GetActiveTasksCount());
+  EXPECT_EQ(0u, actor_service->GetPendingTasksCount());
+  EXPECT_FALSE(actor_service->HasPendingTask("trigger-123"));
 }
 
 }  // namespace

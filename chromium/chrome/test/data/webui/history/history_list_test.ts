@@ -4,6 +4,7 @@
 
 import type {CrA11yAnnouncerMessagesSentEvent, HistoryAppElement, HistoryEntry, HistoryItemElement, HistoryListElement, HistoryToolbarElement} from 'chrome://history/history.js';
 import {BrowserProxyImpl, CrRouter} from 'chrome://history/history.js';
+import {CriticalActionType, OpenConversationResult} from 'chrome://resources/cr_components/history/history.mojom-webui.js';
 import {webUIListenerCallback} from 'chrome://resources/js/cr.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {isMac} from 'chrome://resources/js/platform.js';
@@ -57,13 +58,11 @@ suite('HistoryListTest', function() {
   });
 
   /**
-   * @param queryResults The query results to initialize
-   *     the page with.
+   * @param queryResults The query results to initialize the page with.
    * @param query The query to use in the QueryInfo.
-   * @return Promise that resolves when initialization is complete
-   *     and the lazy loaded module has been loaded.
+   * @return Promise that resolves when initialization is complete.
    */
-  function finishSetup(
+  async function finishSetup(
       queryResults: HistoryEntry[], finished: boolean = true,
       query?: string): Promise<void> {
     testProxy.handler.setResultFor('queryHistory', Promise.resolve({
@@ -77,13 +76,11 @@ suite('HistoryListTest', function() {
     const queryManager = app.shadowRoot.querySelector('history-query-manager');
     assertTrue(!!queryManager);
     queryManager.queryState = {...queryManager.queryState, incremental: true};
-    return Promise
-        .all([
-          testProxy.handler.whenCalled('queryHistory'),
-          microtasksFinished(),
-          eventToPromise('viewport-filled', element.$.infiniteList),
-        ])
-        .then(() => {});
+    await Promise.all([
+      testProxy.handler.whenCalled('queryHistory'),
+      eventToPromise('viewport-filled', element.$.infiniteList),
+    ]);
+    await microtasksFinished();
   }
 
   function getHistoryData(): HistoryEntry[] {
@@ -99,8 +96,7 @@ suite('HistoryListTest', function() {
     testProxy.handler.setResultFor('queryHistoryContinuation', Promise.resolve({
       results: {info: createHistoryInfo(), value: ADDITIONAL_RESULTS},
     }));
-    element.dispatchEvent(new CustomEvent(
-        'query-history', {detail: true, bubbles: true, composed: true}));
+    element.fire('query-history', true);
     await testProxy.handler.whenCalled('queryHistoryContinuation');
     await microtasksFinished();
 
@@ -249,8 +245,7 @@ suite('HistoryListTest', function() {
     testProxy.handler.setResultFor('queryHistoryContinuation', Promise.resolve({
       results: {info: createHistoryInfo(), value: ADDITIONAL_RESULTS},
     }));
-    element.dispatchEvent(new CustomEvent(
-        'query-history', {detail: true, bubbles: true, composed: true}));
+    element.fire('query-history', true);
     await testProxy.handler.whenCalled('queryHistoryContinuation');
     return microtasksFinished();
   }
@@ -318,8 +313,7 @@ suite('HistoryListTest', function() {
     testProxy.handler.setResultFor('queryHistory', Promise.resolve({
       results: {info: createHistoryInfo(), value: TEST_HISTORY_RESULTS},
     }));
-    element.dispatchEvent(new CustomEvent(
-        'query-history', {bubbles: true, composed: true, detail: false}));
+    element.fire('query-history', false);
     await testProxy.handler.whenCalled('queryHistory');
     await microtasksFinished();
     assertTrue(element.$.noResults.hidden);
@@ -380,8 +374,7 @@ suite('HistoryListTest', function() {
         value: [createHistoryEntry('2016-06-9', 'https://www.example.com')],
       },
     }));
-    element.dispatchEvent(new CustomEvent(
-        'query-history', {bubbles: true, composed: true, detail: false}));
+    element.fire('query-history', false);
     await testProxy.handler.whenCalled('queryHistory');
     assertEquals(0, toolbar.count);
   });
@@ -499,6 +492,223 @@ suite('HistoryListTest', function() {
     assertDeepEquals(
         [false, false, false],
         Array.from(items).slice(0, 3).map(i => i.selected));
+  });
+
+  test('ReviewGeminiActivityViaMenuButton', async function() {
+    loadTimeData.overrideValues({
+      myActivityGeminiAppsUrl: 'https://myactivity.google.com/product/gemini',
+      isCriticalActionsEnabled: true,
+    });
+    const historyEntry =
+        createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+    historyEntry.isActorVisit = true;
+    await finishSetup([historyEntry]);
+
+    const item = element.shadowRoot.querySelector('history-item');
+    assertTrue(!!item);
+    item.$.menuButton.click();
+    await microtasksFinished();
+
+    element.$.sharedMenu.get();
+    const reviewButton = element.shadowRoot.querySelector<HTMLElement>(
+        '#menuReviewGeminiActivityButton');
+    assertTrue(!!reviewButton);
+    assertFalse(reviewButton.hidden);
+
+    const hr = element.shadowRoot.querySelector<HTMLElement>('#sharedMenu .hr');
+    assertTrue(!!hr);
+    assertFalse(hr.hidden);
+
+    reviewButton.click();
+    await microtasksFinished();
+
+    const url = await testProxy.whenCalled('navigateToUrl');
+    assertEquals('https://myactivity.google.com/product/gemini', url);
+  });
+
+  test(
+      'ReviewGeminiActivityHiddenWhenCriticalActionsDisabled',
+      async function() {
+        loadTimeData.overrideValues({
+          myActivityGeminiAppsUrl:
+              'https://myactivity.google.com/product/gemini',
+          isCriticalActionsEnabled: false,
+        });
+        const historyEntry =
+            createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+        historyEntry.isActorVisit = true;
+        await finishSetup([historyEntry]);
+
+        const item = element.shadowRoot.querySelector('history-item');
+        assertTrue(!!item);
+        item.$.menuButton.click();
+        await microtasksFinished();
+
+        element.$.sharedMenu.get();
+        const reviewButton = element.shadowRoot.querySelector<HTMLElement>(
+            '#menuReviewGeminiActivityButton');
+        assertTrue(!!reviewButton);
+        assertTrue(reviewButton.hidden);
+
+        const hr =
+            element.shadowRoot.querySelector<HTMLElement>('#sharedMenu .hr');
+        assertTrue(!!hr);
+        assertTrue(hr.hidden);
+      });
+
+  test('ReviewGeminiActivityHiddenForNonActorVisit', async function() {
+    loadTimeData.overrideValues({
+      myActivityGeminiAppsUrl: 'https://myactivity.google.com/product/gemini',
+      isCriticalActionsEnabled: true,
+    });
+    const historyEntry =
+        createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+    historyEntry.isActorVisit = false;
+    await finishSetup([historyEntry]);
+
+    const item = element.shadowRoot.querySelector('history-item');
+    assertTrue(!!item);
+    item.$.menuButton.click();
+    await microtasksFinished();
+
+    element.$.sharedMenu.get();
+    const reviewButton = element.shadowRoot.querySelector<HTMLElement>(
+        '#menuReviewGeminiActivityButton');
+    assertTrue(!!reviewButton);
+    assertTrue(reviewButton.hidden);
+
+    const hr = element.shadowRoot.querySelector<HTMLElement>('#sharedMenu .hr');
+    assertTrue(!!hr);
+    assertTrue(hr.hidden);
+  });
+
+  test('GoToGeminiChatViaMenuButton', async function() {
+    loadTimeData.overrideValues({
+      isCriticalActionsEnabled: true,
+      isCriticalActionsChatLinkoutsEnabled: true,
+    });
+    const historyEntry =
+        createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+    historyEntry.isActorVisit = true;
+    historyEntry.criticalActions = [
+      {
+        id: 'action-123',
+        label: 'Downloaded item',
+        tooltip: 'Downloads',
+        linkoutUrl: 'chrome://downloads',
+        actionType: CriticalActionType.kDownload,
+      },
+    ];
+    await finishSetup([historyEntry]);
+
+    const item = element.shadowRoot.querySelector('history-item');
+    assertTrue(!!item);
+    item.$.menuButton.click();
+    await microtasksFinished();
+
+    element.$.sharedMenu.get();
+    const goToGeminiChatButton = element.shadowRoot.querySelector<HTMLElement>(
+        '#menuGoToGeminiChatButton');
+    assertTrue(!!goToGeminiChatButton);
+    assertFalse(goToGeminiChatButton.hidden);
+
+    const reviewButton = element.shadowRoot.querySelector<HTMLElement>(
+        '#menuReviewGeminiActivityButton');
+    assertTrue(!!reviewButton);
+    assertTrue(reviewButton.hidden);
+
+    const hr = element.shadowRoot.querySelector<HTMLElement>('.hr');
+    assertTrue(!!hr);
+    assertFalse(hr.hidden);
+
+    goToGeminiChatButton.click();
+    await microtasksFinished();
+
+    const actionId =
+        await testProxy.handler.whenCalled('openCriticalActionConversation');
+    assertEquals('action-123', actionId);
+    assertFalse(element.$.errorToast.open);
+  });
+
+  test('GoToGeminiChatShowsErrorToastOnFailure', async function() {
+    loadTimeData.overrideValues({
+      isCriticalActionsEnabled: true,
+      isCriticalActionsChatLinkoutsEnabled: true,
+    });
+    testProxy.handler.setResultFor(
+        'openCriticalActionConversation', Promise.resolve({
+          result: OpenConversationResult.kErrorInternal,
+        }));
+    const historyEntry =
+        createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+    historyEntry.isActorVisit = true;
+    historyEntry.criticalActions = [
+      {
+        id: 'action-123',
+        label: 'Downloaded item',
+        tooltip: 'Downloads',
+        linkoutUrl: 'chrome://downloads',
+        actionType: CriticalActionType.kDownload,
+      },
+    ];
+    await finishSetup([historyEntry]);
+
+    const item = element.shadowRoot.querySelector('history-item');
+    assertTrue(!!item);
+    item.$.menuButton.click();
+    await microtasksFinished();
+
+    element.$.sharedMenu.get();
+    const goToGeminiChatButton = element.shadowRoot.querySelector<HTMLElement>(
+        '#menuGoToGeminiChatButton');
+    assertTrue(!!goToGeminiChatButton);
+    assertFalse(goToGeminiChatButton.hidden);
+
+    assertFalse(element.$.errorToast.open);
+    goToGeminiChatButton.click();
+    await microtasksFinished();
+
+    const actionId =
+        await testProxy.handler.whenCalled('openCriticalActionConversation');
+    assertEquals('action-123', actionId);
+    assertTrue(element.$.errorToast.open);
+  });
+
+  test('GoToGeminiChatHiddenWhenChatLinkoutsDisabled', async function() {
+    loadTimeData.overrideValues({
+      isCriticalActionsEnabled: true,
+      isCriticalActionsChatLinkoutsEnabled: false,
+      myActivityGeminiAppsUrl: 'https://myactivity.google.com/product/gemini',
+    });
+    const historyEntry =
+        createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+    historyEntry.isActorVisit = true;
+    historyEntry.criticalActions = [
+      {
+        id: 'action-123',
+        label: 'Downloaded item',
+        tooltip: 'Downloads',
+        linkoutUrl: 'chrome://downloads',
+        actionType: CriticalActionType.kDownload,
+      },
+    ];
+    await finishSetup([historyEntry]);
+
+    const item = element.shadowRoot.querySelector('history-item');
+    assertTrue(!!item);
+    item.$.menuButton.click();
+    await microtasksFinished();
+
+    element.$.sharedMenu.get();
+    const goToGeminiChatButton = element.shadowRoot.querySelector<HTMLElement>(
+        '#menuGoToGeminiChatButton');
+    assertTrue(!!goToGeminiChatButton);
+    assertTrue(goToGeminiChatButton.hidden);
+
+    const reviewButton = element.shadowRoot.querySelector<HTMLElement>(
+        '#menuReviewGeminiActivityButton');
+    assertTrue(!!reviewButton);
+    assertFalse(reviewButton.hidden);
   });
 
   test('DeleteDisabledWhilePending', async function() {
@@ -626,11 +836,7 @@ suite('HistoryListTest', function() {
 
     // Navigate from chrome://history/ to
     // chrome://history/?q=something else.
-    app.dispatchEvent(new CustomEvent('change-query', {
-      bubbles: true,
-      composed: true,
-      detail: {search: 'something else'},
-    }));
+    app.fire('change-query', {search: 'something else'});
     await testProxy.handler.whenCalled('queryHistory');
     testProxy.handler.resetResolver('queryHistory');
     testProxy.handler.setResultFor('queryHistoryContinuation', Promise.resolve({
@@ -639,8 +845,7 @@ suite('HistoryListTest', function() {
         value: ADDITIONAL_RESULTS,
       },
     }));
-    element.dispatchEvent(new CustomEvent(
-        'query-history', {bubbles: true, composed: true, detail: true}));
+    element.fire('query-history', true);
     await testProxy.handler.whenCalled('queryHistoryContinuation');
     await eventToPromise('items-rendered', element.$.infiniteList);
     const items = element.shadowRoot.querySelectorAll('history-item');
@@ -715,22 +920,23 @@ suite('HistoryListTest', function() {
 
     let singleResultMessage =
         await getMessagesForResults('some query', [TEST_HISTORY_RESULTS[0]!]);
-    assertEquals(`Found 1 search result for 'some query'`, singleResultMessage);
+    assertEquals(
+        'Found 1 search result for \'some query\'', singleResultMessage);
 
     let multipleResultsMessage =
         await getMessagesForResults('new query', TEST_HISTORY_RESULTS);
     assertEquals(
-        `Found 4 search results for 'new query'`, multipleResultsMessage);
+        'Found 4 search results for \'new query\'', multipleResultsMessage);
 
     loadTimeData.overrideValues({enableHistoryEmbeddings: true});
     singleResultMessage =
         await getMessagesForResults('some query', [TEST_HISTORY_RESULTS[0]!]);
-    assertEquals(`Found 1 exact match for 'some query'`, singleResultMessage);
+    assertEquals('Found 1 exact match for \'some query\'', singleResultMessage);
 
     multipleResultsMessage =
         await getMessagesForResults('new query', TEST_HISTORY_RESULTS);
     assertEquals(
-        `Found 4 exact matches for 'new query'`, multipleResultsMessage);
+        'Found 4 exact matches for \'new query\'', multipleResultsMessage);
   });
 
   test('ScrollingLoadsMore', async () => {
@@ -827,7 +1033,6 @@ suite('HistoryListTest', function() {
       },
     }));
 
-
     // Simulate resizing the window. More results should be loaded.
     document.body.style.maxHeight = '800px';
     document.body.style.height = '800px';
@@ -867,7 +1072,6 @@ suite('HistoryListTest', function() {
   });
 
   teardown(function() {
-    app.dispatchEvent(new CustomEvent(
-        'change-query', {bubbles: true, composed: true, detail: {search: ''}}));
+    app.fire('change-query', {search: ''});
   });
 });

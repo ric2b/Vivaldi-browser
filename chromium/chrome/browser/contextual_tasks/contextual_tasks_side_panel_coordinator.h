@@ -18,15 +18,23 @@
 #include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "extensions/buildflags/buildflags.h"
 #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/views/bubble/webui_bubble_reopen_suppressor.h"
+#include "ui/views/bubble/bubble_anchor.h"
 #endif
 
 class BrowserWindowInterface;
 class PrefService;
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+namespace contextual_tasks {
+class ContextualTasksExtensionsContainer;
+}  // namespace contextual_tasks
+#endif
 
 namespace base {
 class Uuid;
@@ -44,6 +52,7 @@ class NavigationHandle;
 namespace contextual_tasks {
 
 class ContextualTask;
+class ContextualTasksPermissionController;
 class ContextualTasksService;
 class ContextualTasksUiService;
 class ActiveTaskContextProvider;
@@ -65,9 +74,14 @@ class ContextualTasksSidePanelCoordinator
       public TabListInterfaceObserver,
       content::WebContentsObserver {
  public:
-  // A data structure to hold the cache and state of the panel per thread.
+  using PaintCallback = base::OnceCallback<void(content::WebContents*)>;
+
+  class SidePanelWebContentsObserver;
+
   struct WebContentsCacheItem {
-    WebContentsCacheItem(std::unique_ptr<content::WebContents> wc, bool open);
+    WebContentsCacheItem(std::unique_ptr<content::WebContents> wc,
+                         bool open,
+                         PaintCallback on_fcp_callback = base::NullCallback());
     ~WebContentsCacheItem();
     WebContentsCacheItem(const WebContentsCacheItem&) = delete;
     WebContentsCacheItem& operator=(const WebContentsCacheItem&) = delete;
@@ -87,6 +101,17 @@ class ContextualTasksSidePanelCoordinator
 
     // The time when this task's panel was opened.
     base::TimeTicks open_time_ticks;
+
+    // Whether the first contentful paint metric has been recorded for this
+    // open session.
+    bool first_contentful_paint_recorded = false;
+
+    // Whether the time to handshake complete metric has been recorded for this
+    // open session.
+    bool time_to_handshake_complete_recorded = false;
+
+    // Observer for the embedded WebContents in the side panel.
+    std::unique_ptr<SidePanelWebContentsObserver> web_contents_observer;
   };
 
   DECLARE_USER_DATA(ContextualTasksSidePanelCoordinator);
@@ -147,7 +172,23 @@ class ContextualTasksSidePanelCoordinator
   void MoveTaskUiToNewTab() override;
   void NotifyExpandToFullTabStateChanged() override;
   bool CanExpandToFullTab() const override;
-  void ShowPageInfoBubble() override;
+  void ShowPageInfoBubble(bool is_pointer_interaction) override;
+  void OnLogoPointerDown() override;
+  ContextualTasksPermissionController* permission_controller() {
+    return permission_controller_.get();
+  }
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+  ContextualTasksExtensionsContainer* GetExtensionsContainerForTesting() {
+    return extensions_container_.get();
+  }
+#endif
+  // Records the time to handshake complete metric for the given WebContents.
+  void RecordTimeToHandshakeComplete(
+      content::WebContents* web_contents) override;
+
+  // Records the time to first contentful paint (FCP) metric for the given
+  // WebContents.
+  void RecordTimeToFirstContentfulPaint(content::WebContents* web_contents);
 
   // ContextualTasksPanelHost::Observer:
   void OnSurfaceStateChanged(
@@ -193,7 +234,7 @@ class ContextualTasksSidePanelCoordinator
   void UpdatePanelVisibility();
 
   // Clean up unused WebContents.
-  void CleanUpUnusedWebContents();
+  void CleanUpUnusedWebContents() override;
 
   // Update the associated WebContents for active tab. Returns whether the web
   // contents was changed.
@@ -269,6 +310,9 @@ class ContextualTasksSidePanelCoordinator
   // Browser window of the current panel.
   const raw_ptr<BrowserWindowInterface> browser_window_ = nullptr;
 
+  // Single permission controller and location bar for the side panel.
+  std::unique_ptr<ContextualTasksPermissionController> permission_controller_;
+
   // WebContents cache for each task.
   // Must be declared before contextual_tasks_panel_host_ so that in automated
   // C++ reverse destruction order, the panel host is destroyed before cached
@@ -315,6 +359,23 @@ class ContextualTasksSidePanelCoordinator
 #if !BUILDFLAG(IS_ANDROID)
   // TODO(crbug.com/536100150): Support this on Android Desktop
   WebUIBubbleReopenSuppressor page_info_bubble_suppressor_;
+#endif
+
+#if !BUILDFLAG(IS_ANDROID)
+  // Returns an anchor for the side panel toolbar's super G button, or a null
+  // anchor if that element is not currently available. The underlying
+  // `ui::TrackedElement` is owned by the side panel WebUI document and dies
+  // with it, so callers must re-resolve the anchor on every use instead of
+  // caching it.
+  views::BubbleAnchor GetSuperGButtonAnchor();
+#endif
+
+  // Returns the browser window hosting this side panel.
+  BrowserWindowInterface* GetBrowserWindow() const;
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+  void OnSeeExtensionsClicked();
+  std::unique_ptr<ContextualTasksExtensionsContainer> extensions_container_;
 #endif
 
   base::WeakPtrFactory<ContextualTasksSidePanelCoordinator> weak_ptr_factory_{

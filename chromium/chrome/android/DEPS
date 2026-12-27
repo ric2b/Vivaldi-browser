@@ -42,6 +42,7 @@ include_rules = [
   "+components/externalauth/android",
   "+components/favicon/android",
   "+components/favicon_base",
+  "+components/fcm/android",
   "+components/find_in_page/android",
   "+components/infobars/android",
   "+components/installedapp/android",
@@ -52,7 +53,6 @@ include_rules = [
   "+components/metrics",
   "+components/page_info/android/java",
   "+components/permissions/android/nfc",
-  "+components/plus_addresses/android/java",
   "+components/policy",
   "+components/prefs/android",
   "+components/safe_browsing/android/java",
@@ -87,12 +87,6 @@ specific_include_rules = {
   "chrome/android/java/src/org/chromium/chrome/browser/AppHooks.java": [
     "+chrome/browser/xsurface/android",
   ],
-
-  # LINT.IfChange
-  "ChromeHttpAuthHandler.*\\.java": [
-    "+components/android_autofill",
-  ],
-  # LINT.ThenChange(//components/android_autofill/browser/android_autofill_features.cc)
 
   # Tests and test-oriented classes are allowed to rely on ChromeActivity for DEPS. When committing
   # a file that doesn't conform to these patterns, add an allow rule to the DEPS file to the

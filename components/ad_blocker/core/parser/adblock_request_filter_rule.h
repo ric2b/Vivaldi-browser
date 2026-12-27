@@ -45,7 +45,7 @@ struct RequestFilterRule {
   // Whether the rule modifies the blocked state of the request.
   bool modify_block = true;
   // Other modification (redirect, CSP rules).
-  ModifierType modifier = ModifierType::kNoModifier;
+  std::optional<ModifierType> modifier;
   std::set<std::string> modifier_values;
   // Affect whether some part of the filter run for given documents.
   ActivationTypes activation_types;
@@ -55,6 +55,10 @@ struct RequestFilterRule {
   std::set<std::string> ad_domains_and_query_triggers;
 
   bool is_case_sensitive = false;
+
+  // The rule should only apply while we are looking for an ad attribution query
+  // trigger
+  bool for_ad_query_trigger = false;
 
   RegularResourceTypes resource_types;
   // These are handled like resource types, but do not get enabled if a

@@ -16,12 +16,14 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "components/contextual_tasks/public/features.h"
+#include "components/contextual_tasks/public/host_override.h"
 #include "components/country_codes/country_codes.h"
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/search/search.h"
 #include "components/search_engines/search_engines_test_environment.h"
 #include "components/search_engines/template_url_service.h"
+#include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "components/variations/pref_names.h"
 #include "components/variations/scoped_variations_ids_provider.h"
 #include "net/base/url_util.h"
@@ -65,11 +67,12 @@ class MockAimEligibilityServiceForInterception : public AimEligibilityService {
       PrefService& pref_service,
       TemplateURLService* template_url_service,
       scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-      Configuration configuration = {})
+      Configuration configuration = {},
+      signin::IdentityManager* identity_manager = nullptr)
       : AimEligibilityService(pref_service,
                               template_url_service,
                               std::move(url_loader_factory),
-                              nullptr,
+                              identity_manager,
                               "en-US",
                               std::move(configuration)) {}
   ~MockAimEligibilityServiceForInterception() override = default;
@@ -107,12 +110,14 @@ class AimEligibilityServiceTest : public testing::Test {
   }
 
   void CreateService(
-      const AimEligibilityService::Configuration& configuration = {}) {
+      const AimEligibilityService::Configuration& configuration = {},
+      signin::IdentityManager* identity_manager = nullptr) {
     aim_eligibility_service_ =
         std::make_unique<MockAimEligibilityServiceForInterception>(
             search_engines_test_environment_.pref_service(),
             search_engines_test_environment_.template_url_service(),
-            test_url_loader_factory_.GetSafeWeakWrapper(), configuration);
+            test_url_loader_factory_.GetSafeWeakWrapper(), configuration,
+            identity_manager);
   }
 
   void TearDown() override { aim_eligibility_service_ = nullptr; }
@@ -124,6 +129,7 @@ class AimEligibilityServiceTest : public testing::Test {
       variations::VariationsIdsProvider::Mode::kUseSignedInState};
   search_engines::SearchEnginesTestEnvironment search_engines_test_environment_;
   network::TestURLLoaderFactory test_url_loader_factory_;
+  signin::IdentityTestEnvironment identity_test_env_{&test_url_loader_factory_};
   std::unique_ptr<MockAimEligibilityServiceForInterception>
       aim_eligibility_service_;
 };
@@ -240,9 +246,42 @@ TEST_F(AimEligibilityServiceTest, IsAimUrl) {
   EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
       GURL("https://google.com/feature?a=1&b=2"), std::nullopt));
 
-  // Check that the host override works correctly
+  // Check that the host override works correctly with and without ports
   EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
-      GURL("https://goo.gl/feature?a=1&b=2"), "goo.gl"));
+      GURL("https://goo.gl/feature?a=1&b=2"),
+      contextual_tasks::HostOverride::FromString("goo.gl")));
+  EXPECT_TRUE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://goo.gl/search?a=1&b=2"),
+      contextual_tasks::HostOverride::FromString("goo.gl")));
+  EXPECT_TRUE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://goo.gl:8888/search?a=1&b=2"),
+      contextual_tasks::HostOverride::FromString("goo.gl:8888")));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://goo.gl:9999/search?a=1&b=2"),
+      contextual_tasks::HostOverride::FromString("goo.gl:8888")));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://goo.gl/search?a=1&b=2"),
+      contextual_tasks::HostOverride::FromString("goo.gl:8888")));
+}
+
+TEST_F(AimEligibilityServiceTest, IsAimHost_HostOverrideWithPort) {
+  contextual_tasks::HostOverride override_with_port{"localhost.corp.google.com",
+                                                    8888};
+  EXPECT_TRUE(aim_eligibility_service_->IsAimHost(
+      GURL("https://localhost.corp.google.com:8888/search"),
+      override_with_port));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimHost(
+      GURL("https://localhost.corp.google.com:9999/search"),
+      override_with_port));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimHost(
+      GURL("https://localhost.corp.google.com/search"), override_with_port));
+
+  contextual_tasks::HostOverride override_no_port{"localhost.corp.google.com",
+                                                  std::nullopt};
+  EXPECT_TRUE(aim_eligibility_service_->IsAimHost(
+      GURL("https://localhost.corp.google.com/search"), override_no_port));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimHost(
+      GURL("https://localhost.corp.google.com:8888/search"), override_no_port));
 }
 
 TEST_F(AimEligibilityServiceTest, IsAimUrl_HostWildcard) {
@@ -253,13 +292,8 @@ TEST_F(AimEligibilityServiceTest, IsAimUrl_HostWildcard) {
   rule.mutable_required_params()->Add(CreateQueryParam("b", "2"));
   response.mutable_aim_detection_url_rule()->Add(std::move(rule));
 
-  // The example here does not represent what should be sent from the
-  // backend. If a zero-or-one subdomain needs to be accounted for two
-  // rules should be sent instead:
-  //  - google.com
-  //  - *.google.com
-  // This will avoid catching cases like fakegoogle.com.
-  response.mutable_interception_allowed_hosts()->Add(".*.?google.com");
+  response.mutable_interception_allowed_hosts()->Add("google.com");
+  response.mutable_interception_allowed_hosts()->Add("*.google.com");
 
   response.mutable_interception_allowed_paths()->Add("/search");
 
@@ -276,6 +310,47 @@ TEST_F(AimEligibilityServiceTest, IsAimUrl_HostWildcard) {
   // Invalid host
   EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
       GURL("https://google.example.com/search?a=1&b=2"), std::nullopt));
+}
+
+TEST_F(AimEligibilityServiceTest, IsAimUrl_SecurityNearDomains) {
+  omnibox::AimEligibilityResponse response;
+
+  omnibox::AimEligibilityResponse::AimDetectionUrlRule rule;
+  rule.mutable_required_params()->Add(CreateQueryParam("udm", "50"));
+  response.mutable_aim_detection_url_rule()->Add(std::move(rule));
+
+  response.mutable_interception_allowed_hosts()->Add("www.google.com");
+  response.mutable_interception_allowed_hosts()->Add("google.com");
+
+  response.mutable_interception_allowed_paths()->Add("/search");
+
+  aim_eligibility_service_->SetAimEligibilityResponse(std::move(response));
+
+  // Legitimate domains match.
+  EXPECT_TRUE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://www.google.com/search?udm=50"), std::nullopt));
+  EXPECT_TRUE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://google.com/search?udm=50"), std::nullopt));
+  EXPECT_TRUE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://WWW.GOOGLE.COM/search?udm=50"), std::nullopt));
+
+  // Attacker-controlled near-domains and similar strings MUST NOT match.
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://www0google.com/search?udm=50"), std::nullopt));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://wwwagoogle.com/search?udm=50"), std::nullopt));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://www-google.com/search?udm=50"), std::nullopt));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://google0com/search?udm=50"), std::nullopt));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://googleicom/search?udm=50"), std::nullopt));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://fakegoogle.com/search?udm=50"), std::nullopt));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://google.com.evil.com/search?udm=50"), std::nullopt));
+  EXPECT_FALSE(aim_eligibility_service_->IsAimUrl(
+      GURL("https://notgoogle.com/search?udm=50"), std::nullopt));
 }
 
 TEST_F(AimEligibilityServiceTest, HasNoCobrowseParams_ExactMatch) {
@@ -724,8 +799,8 @@ TEST_F(AimEligibilityServiceTest, CoBrowseUserAgentSuffix) {
   EXPECT_TRUE(ua_value.has_value());
   EXPECT_EQ(*ua_value, "UA with Suffix");
 
-  // 2. Trigger a request with another source (e.g. kUser). Header SHOULD NOT be
-  // present.
+  // 2. Trigger a request with another source (e.g. kUser). Header SHOULD also
+  // be present.
   test_url_loader_factory_.pending_requests()->clear();
   aim_eligibility_service_->StartServerEligibilityRequestForDebugging();
 
@@ -733,7 +808,98 @@ TEST_F(AimEligibilityServiceTest, CoBrowseUserAgentSuffix) {
   const network::ResourceRequest& request2 =
       test_url_loader_factory_.GetPendingRequest(0)->request;
 
-  EXPECT_FALSE(request2.headers.HasHeader("User-Agent"));
+  std::optional<std::string> ua_value2 =
+      request2.headers.GetHeader("User-Agent");
+  EXPECT_TRUE(ua_value2.has_value());
+  EXPECT_EQ(*ua_value2, "UA with Suffix");
+}
+
+TEST_F(AimEligibilityServiceTest, SearchCapabilitiesHeader) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      omnibox::kAimServerEligibilitySendSearchCapabilitiesHeaderEnabled);
+
+  AimEligibilityService::Configuration config;
+  config.search_capabilities_version = "1";
+  CreateService(config);
+
+  // Trigger a request.
+  test_url_loader_factory_.pending_requests()->clear();
+  aim_eligibility_service_->StartServerEligibilityRequestForDebugging();
+
+  ASSERT_EQ(test_url_loader_factory_.NumPending(), 1);
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+
+  std::optional<std::string> header_value = request.headers.GetHeader(
+      contextual_tasks::kContextualTasksSearchCapabilitiesHeaderName);
+  EXPECT_TRUE(header_value.has_value());
+  EXPECT_EQ(*header_value, "1");
+}
+
+TEST_F(AimEligibilityServiceTest, SearchCapabilitiesHeader_Disabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      omnibox::kAimServerEligibilitySendSearchCapabilitiesHeaderEnabled);
+
+  AimEligibilityService::Configuration config;
+  config.search_capabilities_version = "1";
+  CreateService(config);
+
+  // Trigger a request.
+  test_url_loader_factory_.pending_requests()->clear();
+  aim_eligibility_service_->StartServerEligibilityRequestForDebugging();
+
+  ASSERT_EQ(test_url_loader_factory_.NumPending(), 1);
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+
+  EXPECT_FALSE(request.headers.HasHeader(
+      contextual_tasks::kContextualTasksSearchCapabilitiesHeaderName));
+}
+
+TEST_F(AimEligibilityServiceTest, SearchCapabilitiesHeader_Empty) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      omnibox::kAimServerEligibilitySendSearchCapabilitiesHeaderEnabled);
+
+  AimEligibilityService::Configuration config;
+  config.search_capabilities_version = "";
+  CreateService(config);
+
+  // Trigger a request.
+  test_url_loader_factory_.pending_requests()->clear();
+  aim_eligibility_service_->StartServerEligibilityRequestForDebugging();
+
+  ASSERT_EQ(test_url_loader_factory_.NumPending(), 1);
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+
+  EXPECT_FALSE(request.headers.HasHeader(
+      contextual_tasks::kContextualTasksSearchCapabilitiesHeaderName));
+}
+
+TEST_F(AimEligibilityServiceTest, SearchCapabilitiesHeader_CustomVersion) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      omnibox::kAimServerEligibilitySendSearchCapabilitiesHeaderEnabled);
+
+  AimEligibilityService::Configuration config;
+  config.search_capabilities_version = "2.0";
+  CreateService(config);
+
+  // Trigger a request.
+  test_url_loader_factory_.pending_requests()->clear();
+  aim_eligibility_service_->StartServerEligibilityRequestForDebugging();
+
+  ASSERT_EQ(test_url_loader_factory_.NumPending(), 1);
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+
+  std::optional<std::string> header_value = request.headers.GetHeader(
+      contextual_tasks::kContextualTasksSearchCapabilitiesHeaderName);
+  EXPECT_TRUE(header_value.has_value());
+  EXPECT_EQ(*header_value, "2.0");
 }
 
 TEST_F(AimEligibilityServiceTest, IsFuseboxEligible_FeatureEnabled) {
@@ -767,6 +933,33 @@ TEST_F(AimEligibilityServiceTest, IsFuseboxEligible_FeatureDisabled) {
 
   // Should be true regardless of response if feature is disabled.
   EXPECT_TRUE(aim_eligibility_service_->IsFuseboxEligible());
+}
+
+TEST_F(AimEligibilityServiceTest, IsCsbEligible) {
+  omnibox::AimEligibilityResponse response;
+  response.set_is_eligible(true);
+  response.set_is_contextual_searchbox_eligible(true);
+  aim_eligibility_service_->SetAimEligibilityResponse(std::move(response));
+  EXPECT_TRUE(aim_eligibility_service_->IsCsbEligible());
+
+  omnibox::AimEligibilityResponse response2;
+  response2.set_is_eligible(true);
+  response2.set_is_contextual_searchbox_eligible(false);
+  aim_eligibility_service_->SetAimEligibilityResponse(std::move(response2));
+  EXPECT_FALSE(aim_eligibility_service_->IsCsbEligible());
+
+  // If field is not filled, fall back to IsFuseboxEligible().
+  omnibox::AimEligibilityResponse response3;
+  response3.set_is_eligible(true);
+  response3.set_is_fusebox_eligible(true);
+  aim_eligibility_service_->SetAimEligibilityResponse(std::move(response3));
+  EXPECT_TRUE(aim_eligibility_service_->IsCsbEligible());
+
+  omnibox::AimEligibilityResponse response4;
+  response4.set_is_eligible(true);
+  response4.set_is_fusebox_eligible(false);
+  aim_eligibility_service_->SetAimEligibilityResponse(std::move(response4));
+  EXPECT_FALSE(aim_eligibility_service_->IsCsbEligible());
 }
 
 TEST_F(AimEligibilityServiceTest, IsIetfBcp47) {
@@ -809,4 +1002,61 @@ TEST_F(AimEligibilityServiceTest, LogsFuseboxEligibilityHistogram) {
   histogram_tester.ExpectUniqueSample(
       "Omnibox.AimEligibility.EligibilityResponse.is_fusebox_eligible", true,
       1);
+}
+
+TEST_F(AimEligibilityServiceTest, FetchEligibilityWithLocaleChange) {
+  base::HistogramTester histogram_tester;
+  omnibox::AimEligibilityResponse response;
+  response.set_is_eligible(true);
+
+  test_url_loader_factory_.pending_requests()->clear();
+  aim_eligibility_service_->FetchEligibility(
+      AimEligibilityService::RequestSource::kLocaleChange);
+
+  ASSERT_EQ(test_url_loader_factory_.NumPending(), 1);
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+
+  std::string response_string;
+  response.SerializeToString(&response_string);
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      request.url.spec(), response_string, net::HTTP_OK);
+
+  histogram_tester.ExpectUniqueSample(
+      "Omnibox.AimEligibility.EligibilityResponse.LocaleChange.is_eligible",
+      true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Omnibox.AimEligibility.EligibilityResponse.is_eligible", true, 1);
+}
+
+TEST_F(AimEligibilityServiceTest,
+       RefreshesOnCookieChangeWhenOAuthDisabledAndPrimaryAccountValid) {
+  identity_test_env_.SetCookieAccounts({});
+  test_url_loader_factory_.pending_requests()->clear();
+
+  CreateService(AimEligibilityService::Configuration{},
+                identity_test_env_.identity_manager());
+  task_environment_.FastForwardBy(
+      omnibox::kAimEligibilityServiceDebounceDelay.Get());
+
+  ASSERT_EQ(test_url_loader_factory_.NumPending(), 1);
+  omnibox::AimEligibilityResponse startup_response;
+  startup_response.set_is_eligible(true);
+  std::string startup_response_str;
+  startup_response.SerializeToString(&startup_response_str);
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      test_url_loader_factory_.GetPendingRequest(0)->request.url.spec(),
+      startup_response_str, net::HTTP_OK);
+
+  AccountInfo account_info = identity_test_env_.MakePrimaryAccountAvailable(
+      "test@gmail.com", signin::ConsentLevel::kSignin);
+  task_environment_.FastForwardBy(
+      omnibox::kAimEligibilityServiceDebounceDelay.Get());
+  EXPECT_EQ(test_url_loader_factory_.NumPending(), 0);
+
+  identity_test_env_.SetCookieAccounts(
+      {{std::string(account_info.GetEmail()), account_info.GetGaiaId()}});
+  task_environment_.FastForwardBy(
+      omnibox::kAimEligibilityServiceDebounceDelay.Get());
+  EXPECT_EQ(test_url_loader_factory_.NumPending(), 1);
 }

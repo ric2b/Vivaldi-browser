@@ -54,18 +54,15 @@ inline void stable_norm_kernel(const ExpressionType& block, Accumulator& ssq, Ac
   Accumulator maxCoeff = block.realView().template cast<Accumulator>().cwiseAbs().template maxCoeff<PropagateNaN>();
 
   if (maxCoeff > scale) {
-    ssq = ssq * numext::abs2(scale / maxCoeff);
-    Accumulator tmp = Accumulator(1) / maxCoeff;
-    if (tmp > NumTraits<Accumulator>::highest()) {
-      invScale = NumTraits<Accumulator>::highest();
-      scale = Accumulator(1) / invScale;
-    } else if (maxCoeff > NumTraits<Accumulator>::highest())  // we got an INF
+    if (maxCoeff > NumTraits<Accumulator>::highest())  // we got an INF
     {
       invScale = Accumulator(1);
       scale = maxCoeff;
     } else {
-      scale = maxCoeff;
-      invScale = tmp;
+      const auto factors = safe_scaling<Accumulator>::compute_ceiling_factors_with_normal_reciprocal(maxCoeff);
+      if (scale > Accumulator(0)) ssq = ssq * numext::abs2(scale * factors.invScale);
+      scale = factors.scale;
+      invScale = factors.invScale;
     }
   } else if (maxCoeff != maxCoeff)  // we got a NaN
   {
@@ -151,16 +148,15 @@ struct stable_norm_matrix_dispatch<MatrixType, Accumulator, true> {
   }
 };
 
-template <typename VectorType>
-typename VectorType::RealScalar stable_norm_impl(const VectorType& vec,
-                                                 std::enable_if_t<VectorType::IsVectorAtCompileTime>* = 0) {
+template <typename VectorType, std::enable_if_t<VectorType::IsVectorAtCompileTime, int> = 0>
+typename VectorType::RealScalar stable_norm_impl(const VectorType& vec) {
   using std::sqrt;
 
   Index n = vec.size();
   if (EIGEN_PREDICT_FALSE(n == 1)) return numext::abs(vec.coeff(0));
 
-  typedef typename VectorType::RealScalar RealScalar;
-  typedef typename stable_norm_accumulator<RealScalar>::type Accumulator;
+  using RealScalar = typename VectorType::RealScalar;
+  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
   Accumulator scale(0);
   Accumulator invScale(1);
   Accumulator ssq(0);  // sum of squares
@@ -170,13 +166,12 @@ typename VectorType::RealScalar stable_norm_impl(const VectorType& vec,
   return RealScalar(scale * sqrt(ssq));
 }
 
-template <typename MatrixType>
-typename MatrixType::RealScalar stable_norm_impl(const MatrixType& mat,
-                                                 std::enable_if_t<!MatrixType::IsVectorAtCompileTime>* = 0) {
+template <typename MatrixType, std::enable_if_t<!MatrixType::IsVectorAtCompileTime, int> = 0>
+typename MatrixType::RealScalar stable_norm_impl(const MatrixType& mat) {
   using std::sqrt;
 
-  typedef typename MatrixType::RealScalar RealScalar;
-  typedef typename stable_norm_accumulator<RealScalar>::type Accumulator;
+  using RealScalar = typename MatrixType::RealScalar;
+  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
   Accumulator scale(0);
   Accumulator invScale(1);
   Accumulator ssq(0);  // sum of squares
@@ -227,9 +222,9 @@ struct blue_norm_accumulate_scalar<Scalar, Accumulator, true> {
 
 template <typename Derived>
 inline typename NumTraits<typename traits<Derived>::Scalar>::Real blueNorm_impl(const EigenBase<Derived>& _vec) {
-  typedef typename Derived::RealScalar RealScalar;
-  typedef typename stable_norm_accumulator<RealScalar>::type Accumulator;
-  typedef typename traits<Derived>::Scalar Scalar;
+  using RealScalar = typename Derived::RealScalar;
+  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Scalar = typename traits<Derived>::Scalar;
   using std::pow;
   using std::sqrt;
 
@@ -294,8 +289,9 @@ inline typename NumTraits<typename traits<Derived>::Scalar>::Real blueNorm_impl(
 }  // end namespace internal
 
 /** \returns the \em l2 norm of \c *this avoiding underflow and overflow.
- * This version use a blockwise two passes algorithm:
- *  1 - find the absolute largest coefficient \c s
+ * This version uses a blockwise two-pass algorithm:
+ *  1 - find the absolute largest coefficient and choose a scale \c s (a nearby normal power of two for supported
+ *      binary floating-point accumulators)
  *  2 - compute \f$ s \Vert \frac{*this}{s} \Vert \f$ in a standard way
  *
  * For architecture/scalar types supporting vectorization, this version
@@ -305,7 +301,7 @@ inline typename NumTraits<typename traits<Derived>::Scalar>::Real blueNorm_impl(
  */
 template <typename Derived>
 inline typename NumTraits<typename internal::traits<Derived>::Scalar>::Real MatrixBase<Derived>::stableNorm() const {
-  typedef typename internal::nested_eval<Derived, 2>::type Nested;
+  using Nested = typename internal::nested_eval<Derived, 2>::type;
   Nested nested(derived());
   return internal::stable_norm_impl(nested);
 }
@@ -332,7 +328,7 @@ inline typename NumTraits<typename internal::traits<Derived>::Scalar>::Real Matr
  */
 template <typename Derived>
 inline typename NumTraits<typename internal::traits<Derived>::Scalar>::Real MatrixBase<Derived>::hypotNorm() const {
-  typedef typename internal::stable_norm_accumulator<RealScalar>::type Accumulator;
+  using Accumulator = typename internal::stable_norm_accumulator<RealScalar>::type;
   if (size() == 0) return RealScalar(0);
   // Component reduction avoids rounded complex magnitudes and permits promoted accumulation.
   return RealScalar(

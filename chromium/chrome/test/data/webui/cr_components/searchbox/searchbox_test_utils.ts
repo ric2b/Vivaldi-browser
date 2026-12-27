@@ -71,6 +71,7 @@ export class MockInputState implements InputState {
       disableActiveModelSelection: false,
       aimUrlParams: [],
       menuTooltip: '',
+      icon: 0,
     },
     {
       tool: ComposeboxToolMode.kImageGen,
@@ -80,6 +81,7 @@ export class MockInputState implements InputState {
       disableActiveModelSelection: false,
       aimUrlParams: [],
       menuTooltip: '',
+      icon: 0,
     },
     {
       tool: ComposeboxToolMode.kCanvas,
@@ -89,6 +91,7 @@ export class MockInputState implements InputState {
       disableActiveModelSelection: false,
       aimUrlParams: [],
       menuTooltip: '',
+      icon: 0,
     },
   ];
   toolsSectionConfig: any|null = null;
@@ -122,7 +125,6 @@ export function createClipboardEvent(name: string): ClipboardEvent {
 export function createUrlMatch(modifiers: Partial<AutocompleteMatch> = {}):
     AutocompleteMatch {
   return createAutocompleteMatch({
-    swapContentsAndDescription: true,
     contents: 'helloworld.com',
     contentsClass: [{offset: 0, style: 1}],
     destinationUrl: 'https://helloworld.com/',

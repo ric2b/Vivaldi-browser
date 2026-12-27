@@ -8,7 +8,7 @@ import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import * as TextUtils from '../../core/text_utils/text_utils.js';
-import * as FormatterActions from '../../entrypoints/formatter_worker/FormatterActions.js';  // eslint-disable-line @devtools/es-modules-import
+import * as FormatterActions from '../../entrypoints/formatter_actions/formatter_actions.js';
 import * as AiCodeCompletion from '../../models/ai_code_completion/ai_code_completion.js';
 import * as Formatter from '../../models/formatter/formatter.js';
 import * as IssuesManager from '../../models/issues_manager/issues_manager.js';
@@ -22,7 +22,6 @@ import * as SourceFrame from '../../ui/legacy/components/source_frame/source_fra
 import * as UI from '../../ui/legacy/legacy.js';
 
 import {AiCodeCompletionPlugin} from './AiCodeCompletionPlugin.js';
-import {AiWarningInfobarPlugin} from './AiWarningInfobarPlugin.js';
 import {CoveragePlugin} from './CoveragePlugin.js';
 import {CSSPlugin} from './CSSPlugin.js';
 import {DebuggerPlugin} from './DebuggerPlugin.js';
@@ -41,9 +40,13 @@ const UIStrings = {
 const str_ = i18n.i18n.registerUIStrings('panels/sources/UISourceCodeFrame.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 
-export class UISourceCodeFrame extends Common.ObjectWrapper
-                                           .eventMixin<EventTypes, typeof SourceFrame.SourceFrame.SourceFrameImpl>(
-                                               SourceFrame.SourceFrame.SourceFrameImpl) {
+const UISourceCodeFrameBase:
+    Common.ObjectWrapper.EventMixin<EventTypes, typeof SourceFrame.SourceFrame.SourceFrameImpl> =
+    Common.ObjectWrapper.eventMixin(
+        SourceFrame.SourceFrame.SourceFrameImpl,
+    );
+
+export class UISourceCodeFrame extends UISourceCodeFrameBase {
   #uiSourceCode: Workspace.UISourceCode.UISourceCode;
   #muteSourceCodeEvents = false;
   #persistenceBinding: Persistence.Persistence.PersistenceBinding|null;
@@ -67,7 +70,7 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
     this.#boundOnBindingChanged = this.onBindingChanged.bind(this);
 
     Common.Settings.Settings.instance()
-        .moduleSetting('persistence-network-overrides-enabled')
+        .resolve(Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor)
         .addChangeListener(this.onNetworkPersistenceChanged, this);
 
     this.#errorPopoverHelper = new UI.PopoverHelper.PopoverHelper(
@@ -151,6 +154,7 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
   }
 
   private unloadUISourceCode(): void {
+    this.textEditor.removeAttribute('data-file-path');
     Common.EventTarget.removeEventListeners(this.#messageAndDecorationListeners);
     Common.EventTarget.removeEventListeners(this.#uiSourceCodeEventListeners);
     this.#uiSourceCode.removeWorkingCopyGetter();
@@ -159,6 +163,7 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
   }
 
   private initializeUISourceCode(): void {
+    this.textEditor.setAttribute('data-file-path', this.#uiSourceCode.url());
     this.#uiSourceCodeEventListeners = [
       this.#uiSourceCode.addEventListener(
           Workspace.UISourceCode.Events.WorkingCopyChanged, this.onWorkingCopyChanged, this),
@@ -172,9 +177,8 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
     this.installMessageAndDecorationListeners();
     this.updateStyle();
     // Show pretty-print toggle if file type is formattable.
-    // For editable JavaScript files, the toggle is hidden because live edit fails on
-    // large whitespace changes. For non-JS files (JSON, CSS), the toggle can be shown
-    // because they don't have this issue (fixes issue 378870233).
+    // For editable JavaScript files, the toggle is hidden. For non-JS files (JSON, CSS), the toggle can be shown
+    // (fixes issue 378870233).
     const isFormattable = FormatterActions.FORMATTABLE_MEDIA_TYPES.includes(this.contentType);
     const isEditable = Persistence.Persistence.PersistenceImpl.instance().hasEditableContent(this.#uiSourceCode);
     // Check if the MIME type is JavaScript (not the resource type, which can be wrong for file system files)
@@ -232,11 +236,7 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
         Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance().active()) {
       return true;
     }
-    // Because live edit fails on large whitespace changes, pretty printed scripts are not editable.
-    if (this.pretty && this.#uiSourceCode.contentType().hasScripts()) {
-      return false;
-    }
-    return this.#uiSourceCode.contentType() !== Common.ResourceType.resourceTypes.Document;
+    return this.#uiSourceCode.contentType().isStyleSheet();
   }
 
   private onNetworkPersistenceChanged(): void {
@@ -261,7 +261,8 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
       plugin.editorInitialized(this.textEditor);
     }
     this.#recordSourcesPanelOpenedMetrics();
-    Common.EventTarget.fireEvent('source-file-loaded', this.#uiSourceCode.displayName(true));
+    window.dispatchEvent(new CustomEvent(
+        'source-file-loaded', {bubbles: true, cancelable: true, detail: this.#uiSourceCode.displayName(true)}));
   }
 
   private createMessage(origin: Workspace.UISourceCode.Message): RowMessage {
@@ -330,6 +331,15 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
   private reloadPlugins(): void {
     this.disposePlugins();
     this.loadPlugins();
+    if (!this.loaded) {
+      // Until the content is loaded the editor still holds the placeholder
+      // state, which doesn't contain `pluginCompartment` at all. Reconfiguring
+      // a compartment that isn't part of the state is a no-op, so the plugins
+      // would end up initialized against a state that can never hold their
+      // `StateField`s. `setContent` re-creates and initializes the plugins once
+      // the content arrives, so there's nothing to do here.
+      return;
+    }
     const editor = this.textEditor;
     editor.dispatch({effects: pluginCompartment.reconfigure(this.plugins.map(plugin => plugin.editorExtension()))});
     for (const plugin of this.plugins) {
@@ -338,6 +348,7 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
   }
 
   private onTitleChanged(): void {
+    this.textEditor.setAttribute('data-file-path', this.#uiSourceCode.url());
     this.updateLanguageMode('').then(() => this.reloadPlugins(), console.error);
   }
 
@@ -351,7 +362,6 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
       ResourceOriginPlugin,
       CoveragePlugin,
       PerformanceProfilePlugin,
-      AiWarningInfobarPlugin,
     ];
 
     if (AiCodeCompletion.AiCodeCompletion.AiCodeCompletion.isAiCodeCompletionAvailable()) {
@@ -434,7 +444,7 @@ export class UISourceCodeFrame extends Common.ObjectWrapper
     this.textEditor.editor.destroy();
     this.detach();
     Common.Settings.Settings.instance()
-        .moduleSetting('persistence-network-overrides-enabled')
+        .resolve(Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor)
         .removeChangeListener(this.onNetworkPersistenceChanged, this);
   }
 

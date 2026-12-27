@@ -3,18 +3,43 @@
 // found in the LICENSE file.
 
 import '//resources/cr_elements/cr_button/cr_button.js';
+import '//resources/cr_elements/cr_checkbox/cr_checkbox.js';
 import '//resources/cr_elements/cr_tabs/cr_tabs.js';
 
+import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 
-import {ActuationEligibility, ActuationTarget, FormFactor, FreOverride, GlicExperimentalTriggeringState, InvocationSource, Platform} from '../glic.mojom-webui.js';
-import {FeatureMode} from '../glic_enums.mojom-webui.js';
-import {browserProxyFactory, FreCompletionWaitMode} from '../glic_internals.mojom-webui.js';
-import type {BrowserProxy, InternalsDataPayload, TriggerInvokeFromInternalsOptions} from '../glic_internals.mojom-webui.js';
+import {             //
+  ActuationTarget,   //
+  FeatureMode,       //
+  FormFactor,        //
+  FreOverride,       //
+  InvocationSource,  //
+  Platform,          //
+} from '../glic_enums.mojom-webui.js';
+import {                            //
+  ActuationEligibility,             //
+  browserProxyFactory,              //
+  FreCompletionWaitMode,            //
+  GlicExperimentalTriggeringState,  //
+} from '../glic_internals.mojom-webui.js';
+import type {                                   //
+             BrowserProxy,                      //
+             InternalsDataPayload,              //
+             TriggerInvokeFromInternalsOptions, //
+} from '../glic_internals.mojom-webui.js';
 
 import {getCss} from './glic_internals_app.css.js';
 import {getHtml} from './glic_internals_app.html.js';
 
+function getEnumEntries<E extends Record<string, unknown>>(enumObj: E):
+    Array<{name: string, value: number}> {
+  return Object.entries(enumObj)
+      .filter(
+          ([key]) =>
+              isNaN(Number(key)) && key !== 'MIN_VALUE' && key !== 'MAX_VALUE')
+      .map(([name, value]) => ({name, value: Number(value)}));
+}
 
 export class GlicInternalsAppElement extends CrLitElement {
   static get is() {
@@ -52,6 +77,7 @@ export class GlicInternalsAppElement extends CrLitElement {
       invokeFreCompletionWaitMode_: {type: Number},
       freCompletionWaitModeEnumValues_: {type: Array},
       invokeTakeScreenshot_: {type: Boolean},
+      invokeSupersedeIfInProgress_: {type: Boolean},
       invokePublicKey_: {type: String},
       invokeAuthSecret_: {type: String},
 
@@ -59,11 +85,16 @@ export class GlicInternalsAppElement extends CrLitElement {
       invokeConversationType_: {type: String},
       invokeConversationId_: {type: String},
       invokeSpecificTabIndex_: {type: Number},
+      invokeSpecificTabsToShareIndices_: {type: Array},
       availableTabs_: {type: Array},
       tabNames_: {type: Array},
       featureModeEnumValues_: {type: Array},
+      copyButtonText_: {type: String},
     };
   }
+
+  protected accessor copyButtonText_: string = 'Copy Diagnostics';
+  private copyResetTimeoutId_: number|null = null;
 
   protected accessor data_: InternalsDataPayload|undefined;
   protected accessor invokePrompt_: string = '';
@@ -87,6 +118,7 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected accessor invokeFreCompletionWaitMode_: FreCompletionWaitMode =
       FreCompletionWaitMode.kDefault;
   protected accessor invokeTakeScreenshot_: boolean = false;
+  protected accessor invokeSupersedeIfInProgress_: boolean = false;
   protected accessor invokePublicKey_: string =
       'BFlvj1VrkwP8pxa1zSiJZzZ7yeMEO1DOPS' +
       'bNw6XV8NK3Xo++7ql9NTcxNaciYM2eQ/G1ebnwrtRrHyMXEDhN5ck=';
@@ -94,25 +126,18 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected accessor invokeConversationType_: string = 'default';
   protected accessor invokeConversationId_: string = '';
   protected accessor invokeSpecificTabIndex_: number = 0;
+  protected accessor invokeSpecificTabsToShareIndices_: number[] = [];
   protected accessor availableTabs_: string[] = [];
 
   protected accessor selectedTabIndex_: number = 0;
   protected accessor tabNames_: string[] = ['General', 'Debug Controls'];
   protected accessor featureModeEnumValues_:
-      Array<{name: string, value: number}> =
-          Object.entries(FeatureMode)
-              .filter(([key]) => isNaN(Number(key)))
-              .map(([name, value]) => ({name, value: value as number}));
+      Array<{name: string, value: number}> = getEnumEntries(FeatureMode);
   protected accessor actuationTargetEnumValues_:
-      Array<{name: string, value: number}> =
-          Object.entries(ActuationTarget)
-              .filter(([key]) => isNaN(Number(key)))
-              .map(([name, value]) => ({name, value: value as number}));
+      Array<{name: string, value: number}> = getEnumEntries(ActuationTarget);
   protected accessor freCompletionWaitModeEnumValues_:
       Array<{name: string, value: number}> =
-          Object.entries(FreCompletionWaitMode)
-              .filter(([key]) => isNaN(Number(key)))
-              .map(([name, value]) => ({name, value: value as number}));
+          getEnumEntries(FreCompletionWaitMode);
 
 
 
@@ -120,6 +145,12 @@ export class GlicInternalsAppElement extends CrLitElement {
 
   override connectedCallback() {
     super.connectedCallback();
+    this.fetchInternalsData_();
+
+    this.refreshOpenTabs_();
+  }
+
+  private fetchInternalsData_() {
     this.browserProxy_.handler.getInternalsDataPayload().then(
         ({internalsData}: {internalsData: InternalsDataPayload}) => {
           this.data_ = internalsData;
@@ -134,6 +165,37 @@ export class GlicInternalsAppElement extends CrLitElement {
 
   protected onExperimentalOptInClick_() {
     this.browserProxy_.handler.showExperimentalOptIn();
+  }
+
+  protected isAllConsentMet_(): boolean {
+    if (!this.data_?.enablement) {
+      return false;
+    }
+    return this.data_.enablement.glicExperimentalTriggeringState ===
+        GlicExperimentalTriggeringState.kReady &&
+        this.data_.enablement.freIsConsented &&
+        this.data_.enablement.actuationIsConsented;
+  }
+
+  protected onGlicConsentChange_(e: CustomEvent<{value: boolean}>) {
+    if (!(e.target as HTMLInputElement).checked) {
+      this.browserProxy_.handler.revokeGlicConsent();
+      this.fetchInternalsData_();
+    }
+  }
+
+  protected onActuationConsentChange_(e: CustomEvent<{value: boolean}>) {
+    if (!(e.target as HTMLInputElement).checked) {
+      this.browserProxy_.handler.revokeActuationConsent();
+      this.fetchInternalsData_();
+    }
+  }
+
+  protected onExperimentalConsentChange_(e: CustomEvent<{value: boolean}>) {
+    if (!(e.target as HTMLInputElement).checked) {
+      this.browserProxy_.handler.revokeExperimentalTriggeringConsent();
+      this.fetchInternalsData_();
+    }
   }
 
   protected onAutopushInputChange(e: Event) {
@@ -220,6 +282,215 @@ export class GlicInternalsAppElement extends CrLitElement {
     return GlicExperimentalTriggeringState[state] || 'Unknown';
   }
 
+  protected isActuationEligible_(): boolean {
+    return this.data_?.enablement?.actuationEligibility ===
+        ActuationEligibility.kEligible;
+  }
+
+  protected isGlicApiActuationEligible_(): boolean {
+    return this.data_?.enablement?.glicApiActuationEligibility ===
+        ActuationEligibility.kEligible;
+  }
+
+  protected computeOverallStatus_(): {enabled: boolean, reason?: string} {
+    if (!this.data_ || !this.data_.enablement) {
+      return {enabled: false, reason: 'Loading or unavailable'};
+    }
+    const e = this.data_.enablement;
+    if (!e.featureEnabled) {
+      return {enabled: false, reason: 'Disabled by Chrome feature flag'};
+    }
+    if (!e.isRegularProfile) {
+      return {
+        enabled: false,
+        reason: 'Not a regular user profile (e.g. Incognito or Guest)',
+      };
+    }
+    if (!e.allowedByCountryFilter) {
+      return {enabled: false, reason: 'Blocked by country filter'};
+    }
+    if (!e.allowedByLocaleFilter) {
+      return {enabled: false, reason: 'Blocked by UI locale filter'};
+    }
+    if (!e.allowedByChromePolicy) {
+      return {enabled: false, reason: 'Disabled by enterprise Chrome policy'};
+    }
+    if (!e.allowedByRemoteAdmin) {
+      return {enabled: false, reason: 'Disabled by server-side admin policy'};
+    }
+    if (!e.allowedByRemoteOther) {
+      return {enabled: false, reason: 'Disabled by server-side configuration'};
+    }
+    if (!e.isRolledOut) {
+      return {enabled: false, reason: 'Profile not in rollout group'};
+    }
+    if (!e.primaryAccountIsCapable) {
+      return {
+        enabled: false,
+        reason: 'Primary account lacks Gemini capabilities',
+      };
+    }
+    if (!e.primaryAccountIsFullySignedIn) {
+      return {enabled: false, reason: 'Primary account not fully signed in'};
+    }
+    if (!e.freIsConsented) {
+      return {
+        enabled: false,
+        reason: 'First Run Experience (FRE) consent not completed',
+      };
+    }
+    return {enabled: true};
+  }
+
+  protected onRefreshClick_() {
+    this.fetchInternalsData_();
+    this.refreshOpenTabs_();
+  }
+
+  protected getChromeVersion_(): string {
+    if (loadTimeData.isInitialized()) {
+      try {
+        const browserVersion = loadTimeData.getString('browserVersion');
+        if (browserVersion) {
+          return browserVersion;
+        }
+      } catch {
+        // Fall back below if key is not found.
+      }
+      try {
+        const version = loadTimeData.getString('version');
+        if (version) {
+          const modifier = loadTimeData.getString('version_modifier');
+          const arch = loadTimeData.getString('version_processor_variation');
+          return [version, modifier, arch].filter(Boolean).join(' ');
+        }
+      } catch {
+        // Fall back below.
+      }
+    }
+    const match = navigator.userAgent.match(/Chrome\/([0-9.]+)/);
+    return match?.[1] ?? 'Unknown';
+  }
+
+  protected getDiagnosticsMarkdown_(): string {
+    if (!this.data_) {
+      return '# Glic Internals Diagnostics\n\nNo diagnostics data available.';
+    }
+
+    const lines: string[] = [];
+    const overall = this.computeOverallStatus_();
+
+    lines.push('# Glic Internals Diagnostics');
+    lines.push('');
+    lines.push(`- **Timestamp:** ${new Date().toISOString()}`);
+    lines.push(`- **Chrome Version:** ${this.getChromeVersion_()}`);
+    if (loadTimeData.isInitialized()) {
+      try {
+        const revision = loadTimeData.getString('cl');
+        if (revision) {
+          lines.push(`- **Revision:** ${revision}`);
+        }
+      } catch {
+        // Ignore if key is not present.
+      }
+    }
+    lines.push(`- **Overall Status:** ${
+        overall.enabled ? 'Eligible & Enabled' : 'Blocked / Ineligible'}`);
+    if (!overall.enabled && overall.reason) {
+      lines.push(`- **Blocking Reason:** ${overall.reason}`);
+    }
+    if (this.data_.debugInfo) {
+      lines.push(`- **Platform:** ${
+          this.getPlatformString_(this.data_.debugInfo.platform)}`);
+      lines.push(`- **Form Factor:** ${
+          this.getFormFactorString_(this.data_.debugInfo.formFactor)}`);
+    }
+    lines.push(`- **User Agent:** ${navigator.userAgent}`);
+    lines.push('');
+
+    const generalContents = this.shadowRoot?.querySelector('#general-contents');
+    if (generalContents) {
+      const cards = generalContents.querySelectorAll('.card');
+      for (const card of cards) {
+        const headerEl = card.querySelector('.card-header');
+        const headerText = headerEl?.textContent?.trim();
+        const table = card.querySelector('table');
+        if (!table) {
+          continue;
+        }
+        const tableMd = this.tableToMarkdown_(table);
+        if (!tableMd) {
+          continue;
+        }
+        if (headerText) {
+          lines.push(`## ${headerText}`);
+          lines.push('');
+        }
+        lines.push(tableMd);
+        lines.push('');
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  private cleanTableCellText_(text: string): string {
+    return text.replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
+  }
+
+  private tableToMarkdown_(table: HTMLTableElement): string {
+    const headerCells = Array.from(table.querySelectorAll('thead th'));
+    if (headerCells.length === 0) {
+      return '';
+    }
+
+    const headers =
+        headerCells.map(th => this.cleanTableCellText_(th.textContent ?? ''));
+    const lines: string[] = [
+      `| ${headers.join(' | ')} |`,
+      `| ${headers.map(() => ':---').join(' | ')} |`,
+    ];
+
+    const rowElements = Array.from(table.querySelectorAll('tbody tr'));
+    for (const row of rowElements) {
+      const cells =
+          Array.from(row.querySelectorAll('td'))
+              .map(td => this.cleanTableCellText_(td.textContent ?? ''));
+      if (cells.length === 0) {
+        continue;
+      }
+      while (cells.length < headers.length) {
+        cells.push('');
+      }
+      lines.push(`| ${cells.join(' | ')} |`);
+    }
+
+    return lines.join('\n');
+  }
+
+  protected async onCopyDiagnosticsClick_() {
+    await this.updateComplete;
+    const text = this.getDiagnosticsMarkdown_();
+    try {
+      await navigator.clipboard.writeText(text);
+      if (this.copyResetTimeoutId_ !== null) {
+        window.clearTimeout(this.copyResetTimeoutId_);
+      }
+      this.copyButtonText_ = 'Copied!';
+      this.copyResetTimeoutId_ = window.setTimeout(() => {
+        this.copyButtonText_ = 'Copy Diagnostics';
+        this.copyResetTimeoutId_ = null;
+      }, 2000);
+    } catch (err) {
+      console.error('Failed to copy diagnostics to clipboard:', err);
+    }
+  }
+
+  protected isExperimentalOptInConsentMet_(): boolean {
+    return this.data_?.enablement?.glicExperimentalTriggeringState ===
+        GlicExperimentalTriggeringState.kReady;
+  }
+
   protected getTableData_(): Array<{label: string, value: boolean}> {
     if (!this.data_ || !this.data_.enablement) {
       return [];
@@ -278,10 +549,9 @@ export class GlicInternalsAppElement extends CrLitElement {
     ];
   }
 
-  protected getInvocationSourceOptions_() {
-    return Object.entries(InvocationSource)
-        .filter(([_, value]) => typeof value === 'number')
-        .map(([key, value]) => ({name: key, value: value}));
+  protected getInvocationSourceOptions_():
+      Array<{name: string, value: number}> {
+    return getEnumEntries(InvocationSource);
   }
 
   protected onInvokePromptInput_(e: Event) {
@@ -349,6 +619,27 @@ export class GlicInternalsAppElement extends CrLitElement {
         Number((e.target as HTMLSelectElement).value);
   }
 
+  protected onInvokeSpecificTabsToShareIndexChange_(e: Event) {
+    const select = e.target as HTMLSelectElement;
+    const indexInArray = Number(select.dataset['index']);
+    const newIndices = [...this.invokeSpecificTabsToShareIndices_];
+    newIndices[indexInArray] = Number(select.value);
+    this.invokeSpecificTabsToShareIndices_ = newIndices;
+  }
+
+  protected onRemoveTabsToShareIndexClick_(e: Event) {
+    const button = e.target as HTMLElement;
+    const indexToRemove = Number(button.dataset['index']);
+    this.invokeSpecificTabsToShareIndices_ =
+        this.invokeSpecificTabsToShareIndices_.filter(
+            (_, index) => index !== indexToRemove);
+  }
+
+  protected onAddTabsToShareIndexClick_() {
+    this.invokeSpecificTabsToShareIndices_ =
+        [...this.invokeSpecificTabsToShareIndices_, 0];
+  }
+
   protected onInvokeZssOverrideChange_(e: Event) {
     this.invokeZssOverride_ = (e.target as HTMLInputElement).checked;
   }
@@ -375,6 +666,9 @@ export class GlicInternalsAppElement extends CrLitElement {
   protected onInvokeTakeScreenshotChange_(e: Event) {
     this.invokeTakeScreenshot_ = (e.target as HTMLInputElement).checked;
   }
+  protected onInvokeSupersedeIfInProgressChange_(e: Event) {
+    this.invokeSupersedeIfInProgress_ = (e.target as HTMLInputElement).checked;
+  }
   protected onInvokePublicKeyInput_(e: Event) {
     this.invokePublicKey_ = (e.target as HTMLInputElement).value;
   }
@@ -389,7 +683,7 @@ export class GlicInternalsAppElement extends CrLitElement {
       surface = {defaultSurface: {}};
     }
 
-    let payload = null;
+    let payload: TriggerInvokeFromInternalsOptions['payload'] = null;
     if (this.invokeInvocationSource_ === InvocationSource.kUniversalCart) {
       const bytes = this.invokePayloadUniversalCartMetadata_ ?
           Array.from(
@@ -416,12 +710,11 @@ export class GlicInternalsAppElement extends CrLitElement {
     const options: TriggerInvokeFromInternalsOptions = {
       invocationSource: this.invokeInvocationSource_,
       prompts: this.invokePrompt_ ? [this.invokePrompt_] : [],
-      additionalContext: null,
       conversation: conversationSelection,
       featureMode: this.invokeFeatureMode_,
       disableZss: false,
-      zssConfig: this.invokeZssOverride_ ?
-          {additionalContent: this.invokeZssAdditionalContent_ || null} :
+      zssAdditionalContent: this.invokeZssOverride_ ?
+          (this.invokeZssAdditionalContent_ || null) :
           null,
       skillId: null,
       errorMessage: null,
@@ -437,10 +730,15 @@ export class GlicInternalsAppElement extends CrLitElement {
       specificTabIndex: this.invokeSurfaceType_ === 'specificTab' ?
           this.invokeSpecificTabIndex_ :
           null,
+      specificTabsToShareIndices:
+          this.invokeSpecificTabsToShareIndices_.length > 0 ?
+          this.invokeSpecificTabsToShareIndices_ :
+          null,
       actuationTarget: this.invokeActuationTarget_,
       showPanel: this.invokeAutoSubmit_ ? this.invokeShowPanel_ : null,
       payload: payload,
       takeScreenshot: this.invokeTakeScreenshot_,
+      supersedeIfInProgress: this.invokeSupersedeIfInProgress_,
       keyConfig: (this.invokePublicKey_ || this.invokeAuthSecret_) ? {
         publicKey: this.invokePublicKey_,
         authSecret: this.invokeAuthSecret_,
@@ -588,6 +886,10 @@ export class GlicInternalsAppElement extends CrLitElement {
         value: debugInfo.glicTieredRolloutV2FeatureEnabled,
       },
       {
+        label: 'GlicSubscriptionBenefitsEligibility Feature Flag',
+        value: debugInfo.glicSubscriptionBenefitsEligibilityFeatureEnabled,
+      },
+      {
         label: 'Platform',
         value: this.getPlatformString_(debugInfo.platform),
       },
@@ -596,7 +898,7 @@ export class GlicInternalsAppElement extends CrLitElement {
         value: this.getFormFactorString_(debugInfo.formFactor),
       },
       {
-        label: 'OS Hotkey',
+        label: 'Launcher Hotkey',
         value: debugInfo.hotkey || 'None',
       },
       {

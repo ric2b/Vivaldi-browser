@@ -9,12 +9,12 @@ import android.view.LayoutInflater;
 import android.view.View;
 
 import androidx.annotation.ColorInt;
-import androidx.annotation.VisibleForTesting;
 
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JniType;
 
 import org.chromium.base.CallbackUtils;
+import org.chromium.base.ThreadUtils;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.NullableObservableSupplier;
@@ -24,12 +24,8 @@ import org.chromium.chrome.browser.bookmarks.BookmarkManagerOpener;
 import org.chromium.chrome.browser.bookmarks.BookmarkModel;
 import org.chromium.chrome.browser.bookmarks.BookmarkUtils;
 import org.chromium.chrome.browser.context_sharing.R;
-import org.chromium.chrome.browser.contextual_tasks.fusebox.ContextualTasksFusebox;
-import org.chromium.chrome.browser.contextual_tasks.fusebox.ContextualTasksFusebox.ContextualTasksFuseboxConfig;
-import org.chromium.chrome.browser.contextual_tasks.fusebox.ContextualTasksFuseboxManager;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinatorSupplier;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.price_tracking.PriceDropNotificationManager;
 import org.chromium.chrome.browser.profiles.Profile;
@@ -52,10 +48,8 @@ import org.chromium.url.Origin;
 public class CoBrowseViewFactory {
 
     private final Activity mActivity;
-    private final ContextualTasksFuseboxConfig mFuseboxConfig;
     private final WindowAndroid mWindowAndroid;
     private final NonNullObservableSupplier<Profile> mProfileSupplier;
-    private final ActivityLifecycleDispatcher mLifecycleDispatcher;
     private final SnackbarManager mSnackbarManager;
     private final ContextMenuPopulatorFactory mContextMenuPopulatorFactory;
     private final SelectionDropdownMenuDelegate mSelectionDropdownMenuDelegate;
@@ -68,7 +62,6 @@ public class CoBrowseViewFactory {
      * Factory responsible for creating co-browse content.
      *
      * @param activity The current {@link Activity} instance.
-     * @param fuseboxConfig The configuration for the fusebox.
      * @param profileSupplier A supplier for the current {@link Profile}.
      * @param windowAndroid The {@link WindowAndroid} for managing window-level operations.
      * @param lifecycleDispatcher The {@link ActivityLifecycleDispatcher} for managing activity
@@ -85,7 +78,6 @@ public class CoBrowseViewFactory {
      */
     public CoBrowseViewFactory(
             Activity activity,
-            ContextualTasksFuseboxConfig fuseboxConfig,
             NonNullObservableSupplier<Profile> profileSupplier,
             WindowAndroid windowAndroid,
             ActivityLifecycleDispatcher lifecycleDispatcher,
@@ -97,10 +89,8 @@ public class CoBrowseViewFactory {
             PriceDropNotificationManager priceDropNotificationManager,
             BookmarkManagerOpener bookmarkManagerOpener) {
         mActivity = activity;
-        mFuseboxConfig = fuseboxConfig;
         mProfileSupplier = profileSupplier;
         mWindowAndroid = windowAndroid;
-        mLifecycleDispatcher = lifecycleDispatcher;
         mSnackbarManager = snackbarManager;
         mContextMenuPopulatorFactory = contextMenuPopulatorFactory;
         mSelectionDropdownMenuDelegate = selectionDropdownMenuDelegate;
@@ -123,6 +113,7 @@ public class CoBrowseViewFactory {
      *
      * @param webContents The {@link WebContents} to be displayed in the thin web view.
      * @param backgroundColor The background color for the content.
+     * @param placeholderElemColor The element color for placeholder skeleton items.
      * @param clientType The client using coBrowseViews.
      * @param containerType The type of container hosting the views.
      * @param requestFocus Whether focus should be requested for the web contents.
@@ -131,6 +122,7 @@ public class CoBrowseViewFactory {
     CoBrowseViews buildCoBrowseViews(
             @Nullable WebContents webContents,
             @ColorInt int backgroundColor,
+            @ColorInt int placeholderElemColor,
             @TabBottomSheetClientType int clientType,
             @CoBrowseContainerType int containerType,
             boolean requestFocus,
@@ -139,9 +131,14 @@ public class CoBrowseViewFactory {
                 LayoutInflater.from(mActivity).inflate(R.layout.tab_bottom_sheet, null);
 
         TabBottomSheetWebUi webUi =
-                createWebUi(containerView, backgroundColor, clientType, containerType, webContents);
-        ContextualTasksFusebox fusebox = createFuseboxIfNeeded(clientType);
-
+                createWebUi(
+                        containerView,
+                        backgroundColor,
+                        placeholderElemColor,
+                        clientType,
+                        containerType,
+                        webContents,
+                        bottomSheetContentProvider);
         webUi.setWebContents(webContents, requestFocus);
 
         return new CoBrowseViews(
@@ -149,46 +146,71 @@ public class CoBrowseViewFactory {
                 clientType,
                 containerType,
                 webUi,
-                fusebox,
                 backgroundColor,
                 bottomSheetContentProvider,
                 () -> createPeekViewManagerIfNeeded(bottomSheetContentProvider));
     }
 
+    /**
+     * Builds {@link CoBrowseViews} from native JNI.
+     *
+     * @param windowAndroid The {@link WindowAndroid} hosting the views.
+     * @param webContents The {@link WebContents} to display, or null.
+     * @param backgroundColor The background color for the content.
+     * @param placeholderElemColor The element color for placeholder skeleton items.
+     * @param clientType The client using coBrowseViews.
+     * @param containerType The type of container hosting the views.
+     * @param requestFocus Whether focus should be requested for the web contents.
+     * @param bottomSheetContentProvider The provider for bottom sheet content, or null.
+     * @return The {@link CoBrowseViews} instance, or null if the factory is unavailable.
+     */
     @CalledByNative
-    @VisibleForTesting
     public static @Nullable CoBrowseViews buildCoBrowseViews(
             @JniType("ui::WindowAndroid*") WindowAndroid windowAndroid,
             @Nullable @JniType("content::WebContents*") WebContents webContents,
+            @ColorInt int backgroundColor,
+            @ColorInt int placeholderElemColor,
             @TabBottomSheetClientType int clientType,
             @CoBrowseContainerType int containerType,
             boolean requestFocus,
             @Nullable CoBrowseComponentProvider bottomSheetContentProvider) {
-        CoBrowseViewFactory factory = TabBottomSheetUtils.getFactoryFromWindow(windowAndroid);
+        ThreadUtils.assertOnUiThread();
+        @Nullable CoBrowseViewFactory factory =
+                TabBottomSheetUtils.getFactoryFromWindow(windowAndroid);
         if (factory == null) {
             return null;
         }
 
-        @ColorInt
-        int backgroundColor =
-                clientType == TabBottomSheetClientType.GLIC
-                        ? factory.mActivity.getColor(R.color.tab_bottom_sheet_glic_bg)
-                        : factory.mActivity.getColor(R.color.tab_bottom_sheet_base_bg);
         return factory.buildCoBrowseViews(
                 webContents,
                 backgroundColor,
+                placeholderElemColor,
                 clientType,
                 containerType,
                 requestFocus,
                 bottomSheetContentProvider);
     }
 
+    /**
+     * Creates a {@link TabBottomSheetWebUi} instance.
+     *
+     * @param containerView The container view.
+     * @param backgroundColor The background color of the sheet.
+     * @param placeholderElemColor The element color of placeholder skeleton items.
+     * @param clientType The client type for the tab bottom sheet.
+     * @param containerType The type of container hosting the sheet.
+     * @param webContents The web contents to display, or null.
+     * @param bottomSheetContentProvider The provider for bottom sheet content, or null.
+     * @return A new {@link TabBottomSheetWebUi} instance.
+     */
     private TabBottomSheetWebUi createWebUi(
             View containerView,
             @ColorInt int backgroundColor,
+            @ColorInt int placeholderElemColor,
             @TabBottomSheetClientType int clientType,
             @CoBrowseContainerType int containerType,
-            @Nullable WebContents webContents) {
+            @Nullable WebContents webContents,
+            @Nullable CoBrowseComponentProvider bottomSheetContentProvider) {
         return new TabBottomSheetWebUi(
                 mActivity,
                 containerView,
@@ -196,13 +218,15 @@ public class CoBrowseViewFactory {
                 mContextMenuPopulatorFactory,
                 mSelectionDropdownMenuDelegate,
                 backgroundColor,
+                placeholderElemColor,
                 clientType,
                 containerType,
                 // Passes a callback to the components layer to open ephemeral tabs,
                 // avoiding a circular dependency since the components layer cannot depend
                 // on chrome/ UI coordinators directly.
                 (GURL url, String title) -> openInEphemeralTab(url, title, webContents),
-                this::addToReadingList);
+                this::addToReadingList,
+                bottomSheetContentProvider);
     }
 
     private void openInEphemeralTab(GURL url, String title, @Nullable WebContents webContents) {
@@ -227,7 +251,8 @@ public class CoBrowseViewFactory {
                 /* canPromoteToNewTab= */ true,
                 /* shouldHaveContextMenu= */ true,
                 initiatorOrigin,
-                /* requestDeniedCallback= */ () -> {});
+                /* additionalNavigationParams= */ null,
+                /* requestDeniedCallback= */ CallbackUtils.emptyRunnable());
     }
 
     private void addToReadingList(GURL url, String title) {
@@ -252,38 +277,11 @@ public class CoBrowseViewFactory {
                 });
     }
 
-    private @Nullable ContextualTasksFusebox createFuseboxIfNeeded(
-            @TabBottomSheetClientType int clientType) {
-        if (clientType != TabBottomSheetClientType.CONTEXTUAL_TASKS
-                || !ChromeFeatureList.isEnabled(ChromeFeatureList.CONTEXTUAL_TASKS_JAVA_FUSEBOX)) {
-            return null;
-        }
-        // TaskState retrieval from Manager.
-        ContextualTasksFuseboxManager manager = ContextualTasksFuseboxManager.from(mWindowAndroid);
-        if (manager == null) {
-            return null;
-        }
-
-        // TODO(crbug.com/491504815): Get task ID from native and ensure the session is
-        // initialized for this task and WebContents.
-        return new ContextualTasksFusebox(
-                mActivity,
-                mFuseboxConfig.contentView,
-                mFuseboxConfig,
-                mProfileSupplier,
-                mWindowAndroid,
-                mLifecycleDispatcher,
-                /* loadUrlCallback= */ CallbackUtils.emptyCallback(),
-                mSnackbarManager,
-                manager.getFuseboxDataProvider());
-    }
-
     private @Nullable PeekViewManager createPeekViewManagerIfNeeded(
             @Nullable CoBrowseComponentProvider bottomSheetContentProvider) {
         TabBottomSheetManager manager = TabBottomSheetUtils.getManagerFromWindow(mWindowAndroid);
-        if (bottomSheetContentProvider == null || manager == null) {
-            return null;
-        }
+        assert bottomSheetContentProvider != null;
+        assert manager != null;
 
         return bottomSheetContentProvider.createPeekViewManager(
                 manager,

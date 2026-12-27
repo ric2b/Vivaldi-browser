@@ -5,7 +5,6 @@
 package org.chromium.chrome.browser.ui.extensions;
 
 import org.jni_zero.JNINamespace;
-import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
 import org.chromium.base.lifetime.Destroyable;
@@ -14,6 +13,9 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
+
+// Vivaldi
+import org.jni_zero.JniType;
 
 /** A JNI bridge to interact with extension actions for the toolbar. */
 @NullMarked
@@ -36,21 +38,20 @@ public class ExtensionActionsBridge implements Destroyable {
         LifetimeAssert.destroy(mLifetimeAssert);
     }
 
-    /**
-     * Returns whether the extensions are disabled on the profile for Desktop Android. This is
-     * temporary for until extensions are ready for dogfooding. TODO(crbug.com/422307625): Remove
-     * this check once extensions are ready for dogfooding.
-     */
-    public static boolean extensionsEnabled(Profile profile) {
-        return ExtensionActionsBridgeJni.get().extensionsEnabled(profile);
-    }
-
     @NativeMethods
     public interface Natives {
-        boolean extensionsEnabled(@JniType("Profile*") Profile profile);
 
         long init(ExtensionActionsBridge bridge, long browserWindowInterfacePtr);
 
         void destroy(long nativeExtensionActionsBridge);
+
+        // Vivaldi VAB-13631
+        @JniType("std::vector<std::string>")
+        String[] getExtensionIdsAllowedInPrivateTabs(@JniType("Profile*") Profile profile);
+    }
+
+    // Vivaldi VAB-13631
+    public static String[] getExtensionIdsAllowedInPrivateTabs(Profile profile) {
+        return ExtensionActionsBridgeJni.get().getExtensionIdsAllowedInPrivateTabs(profile);
     }
 }

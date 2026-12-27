@@ -4,6 +4,8 @@
 
 #include "components/signin/core/browser/signin_metrics_service.h"
 
+#include <string_view>
+
 #include "base/json/values_util.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
@@ -74,7 +76,7 @@ class SigninMetricsServiceTest : public ::testing::Test {
   void DestroySigninMetricsService() { signin_metrics_service_ = nullptr; }
 
   AccountInfo Signin(
-      const std::string& email,
+      std::string_view email,
       signin_metrics::AccessPoint access_point = kDefaultTestAccessPoint,
       const GaiaId& gaia_id = GaiaId()) {
     signin::AccountAvailabilityOptionsBuilder builder;
@@ -89,7 +91,7 @@ class SigninMetricsServiceTest : public ::testing::Test {
 
   void Signout() { identity_test_environment_.ClearPrimaryAccount(); }
 
-  void EnableSync(const std::string& email,
+  void EnableSync(std::string_view email,
                   signin_metrics::AccessPoint access_point =
                       signin_metrics::AccessPoint::kSettings) {
     identity_test_environment_.MakeAccountAvailable(
@@ -99,7 +101,7 @@ class SigninMetricsServiceTest : public ::testing::Test {
             .Build(email));
   }
 
-  AccountInfo WebSignin(const std::string& email) {
+  AccountInfo WebSignin(std::string_view email) {
     return signin::MakeAccountAvailable(
         identity_manager(),
         signin::AccountAvailabilityOptionsBuilder()
@@ -119,11 +121,12 @@ class SigninMetricsServiceTest : public ::testing::Test {
   }
 
   void TriggerErrorStateInSecondaryAccount(AccountInfo account) {
-    ASSERT_NE(account, identity_manager()->GetPrimaryAccountInfo(
-                           signin::ConsentLevel::kSignin));
+    ASSERT_NE(account.GetCoreAccountInfo(),
+              identity_manager()->GetPrimaryAccountInfo(
+                  signin::ConsentLevel::kSignin));
 
     identity_test_environment_.SetInvalidRefreshTokenForAccount(
-        account.account_id);
+        account.GetAccountId());
   }
 
   void ResolveAuthErrorState(Resolution resolution) {
@@ -138,10 +141,15 @@ class SigninMetricsServiceTest : public ::testing::Test {
         identity_test_environment_.SetRefreshTokenForPrimaryAccount();
         break;
       case Resolution::kWebSignin: {
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
         AccountInfo account_info =
-            identity_manager()->FindExtendedAccountInfo(core_account_info);
-        account_info.access_point = signin_metrics::AccessPoint::kWebSignin;
+            AccountInfo::Builder(
+                identity_manager()->FindExtendedAccountInfo(core_account_info))
+                .SetLastAuthenticationAccessPoint(
+                    signin_metrics::AccessPoint::kWebSignin)
+                .Build();
         identity_test_environment_.UpdateAccountInfoForAccount(account_info);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
         identity_test_environment_.SetRefreshTokenForPrimaryAccount();
         break;
       }
@@ -457,7 +465,7 @@ TEST_P(SigninMetricsServiceAccessPointParamTest, WebSigninToChromeSignin) {
 
   AccountInfo account = WebSignin("test@gmail.com");
 
-  Signin(account.email, GetParam().access_point);
+  Signin(account.GetEmail(), GetParam().access_point);
 
   if (!GetParam().histogram_time_name.empty()) {
     histogram_tester.ExpectTotalCount(GetParam().histogram_time_name, 1);
@@ -473,7 +481,7 @@ TEST_P(SigninMetricsServiceAccessPointParamTest, WebSigninToChromeSignin) {
 
   // No metrics should be recorded from Signin to Sync.
   base::HistogramTester histogram_tester_sync;
-  EnableSync(account.email);
+  EnableSync(account.GetEmail());
   EXPECT_EQ(
       0.,
       histogram_tester_sync.GetTotalCountsForPrefix("Signin.WebSignin").size());
@@ -494,7 +502,7 @@ TEST_F(SigninMetricsServiceTest, WebSigninToChromeSigninAfterRestart) {
   DestroySigninMetricsService();
   CreateSigninMetricsService();
 
-  Signin(account.email,
+  Signin(account.GetEmail(),
          signin_metrics::AccessPoint::kAvatarBubbleSignInWithSyncPromo);
 
   histogram_tester.ExpectTotalCount(
@@ -510,18 +518,18 @@ TEST_F(SigninMetricsServiceTest, WebSigninWithMultipleAccounts) {
   EXPECT_TRUE(
       pref_service().HasPrefPath(kWebSigninAccountStartTimesPrefForTesting));
   base::Time first_web_signin_start_time =
-      GetAccountWebSigninStartTime(first_account.account_id);
+      GetAccountWebSigninStartTime(first_account.GetAccountId());
 
   AccountInfo second_account = WebSignin("second_test@gmail.com");
-  ASSERT_NE(first_account.email, second_account.email);
+  ASSERT_NE(first_account.GetEmail(), second_account.GetEmail());
   base::Time second_web_signin_start_time =
-      GetAccountWebSigninStartTime(second_account.account_id);
+      GetAccountWebSigninStartTime(second_account.GetAccountId());
   EXPECT_NE(first_web_signin_start_time, second_web_signin_start_time);
 
   // Secondary accounts through the settings page, this is a real use case.
   signin_metrics::AccessPoint access_point =
       signin_metrics::AccessPoint::kSettings;
-  Signin(second_account.email, access_point);
+  Signin(second_account.GetEmail(), access_point);
 
   // Pref should be cleared and metrics should be measured even with the
   // secondary account signing in.
@@ -538,10 +546,10 @@ TEST_F(SigninMetricsServiceTest, WebSigninToSignout) {
   CreateSigninMetricsService();
 
   AccountInfo account = WebSignin("test@gmail.com");
-  EXPECT_TRUE(HasWebSigninStartTimePref(account.account_id));
+  EXPECT_TRUE(HasWebSigninStartTimePref(account.GetAccountId()));
 
-  RemoveAccount(account.account_id);
-  EXPECT_FALSE(HasWebSigninStartTimePref(account.account_id));
+  RemoveAccount(account.GetAccountId());
+  EXPECT_FALSE(HasWebSigninStartTimePref(account.GetAccountId()));
 
   histogram_tester.ExpectTotalCount("Signin.WebSignin.SourceToChromeSignin", 0);
   EXPECT_EQ(
@@ -582,7 +590,7 @@ TEST_F(SigninMetricsServiceTest, ChromeSigninSettingOnSignin) {
   // Repeat with an explicit user choice.
   ChromeSigninUserChoice user_choice1 = ChromeSigninUserChoice::kAlwaysAsk;
   SigninPrefs signin_prefs(pref_service());
-  signin_prefs.SetChromeSigninInterceptionUserChoice(account.gaia,
+  signin_prefs.SetChromeSigninInterceptionUserChoice(account.GetGaiaId(),
                                                      user_choice1);
   Signin("test@gmail.com", access_point);
 
@@ -593,7 +601,7 @@ TEST_F(SigninMetricsServiceTest, ChromeSigninSettingOnSignin) {
 
   // Repeat with choice `kDoNotSignin`.
   ChromeSigninUserChoice user_choice2 = ChromeSigninUserChoice::kDoNotSignin;
-  signin_prefs.SetChromeSigninInterceptionUserChoice(account.gaia,
+  signin_prefs.SetChromeSigninInterceptionUserChoice(account.GetGaiaId(),
                                                      user_choice2);
   Signin("test@gmail.com", access_point);
 
@@ -730,27 +738,6 @@ TEST_F(SigninMetricsServiceTest, ErrorNotificationEmptyAccount) {
               base::HistogramTester::CountsMap());
   EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix("Signin.SyncPaused"),
               base::HistogramTester::CountsMap());
-}
-
-TEST_F(SigninMetricsServiceTest, HistorySyncPromoMetricLogging) {
-  base::HistogramTester histogram_tester;
-  base::test::ScopedFeatureList scoped_feature_list{
-      switches::kAvatarButtonSyncPromoForTesting};
-
-  CreateSigninMetricsService();
-
-  const std::string email("test@gmail.com");
-  AccountInfo account = Signin(email);
-  SigninPrefs signin_prefs(pref_service());
-  signin_prefs.IncrementSyncPromoIdentityPillShownCount(account.gaia);
-  signin_prefs.IncrementSyncPromoIdentityPillShownCount(account.gaia);
-
-  EnableSync(
-      email,
-      signin_metrics::AccessPoint::kHistorySyncOptinExpansionPillOnStartup);
-  histogram_tester.ExpectBucketCount(
-      "Signin.SyncOptIn.IdentityPill.SyncAtShowCount",
-      signin_prefs.GetSyncPromoIdentityPillShownCount(account.gaia), 1);
 }
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)

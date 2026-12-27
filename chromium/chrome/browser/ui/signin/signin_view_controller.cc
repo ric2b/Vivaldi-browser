@@ -19,9 +19,9 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/signin/account_preview_data_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_ui_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
@@ -30,6 +30,7 @@
 #include "chrome/browser/ui/signin/signin_modal_dialog.h"
 #include "chrome/browser/ui/signin/signin_modal_dialog_impl.h"
 #include "chrome/browser/ui/signin/signin_view_controller_delegate.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/browser/ui/webui/signin/signin_url_utils.h"
 #include "chrome/browser/ui/webui/signin/signin_utils.h"
@@ -48,11 +49,14 @@
 #include "components/supervised_user/core/common/features.h"
 #include "components/sync/base/data_type_histogram.h"
 #include "components/sync/base/features.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/buildflags/buildflags.h"
 #include "google_apis/gaia/core_account_id.h"
 #include "google_apis/gaia/gaia_id.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -85,6 +89,7 @@
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "content/public/browser/navigation_handle.h"
+#include "device/bluetooth/bluetooth_adapter.h"
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "google_apis/gaia/gaia_urls.h"
 #include "google_apis/google_api_keys.h"
@@ -206,8 +211,7 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(SigninQRCodeInfoBarLoader);
 void ShowTabOverwritingNTP(BrowserWindowInterface* browser,
                            TabStripModel* tab_strip_model,
                            const GURL& url) {
-  NavigateParams params(browser->GetBrowserForMigrationOnly(), url,
-                        ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+  NavigateParams params(browser, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   params.user_gesture = false;
@@ -299,8 +303,8 @@ void HandleSignoutConfirmationChoice(
       if (!accounts_in_cookies.AreAccountsFresh() ||
           !accounts_in_cookies.GetPotentiallyInvalidSignedInAccounts()
                .empty()) {
-        browser->GetFeatures().signin_view_controller()->ShowGaiaLogoutTab(
-            token_signout_source);
+        SigninViewController::From(browser.get())
+            ->ShowGaiaLogoutTab(token_signout_source);
       }
 
       // In Uno, Gaia logout tab invalidating the account will lead to a sign
@@ -376,10 +380,19 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(SigninViewController,
 
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(SigninViewController, kSigninErrorViewId);
 
+DEFINE_USER_DATA(SigninViewController);
+
+// static
+SigninViewController* SigninViewController::From(
+    BrowserWindowInterface* browser) {
+  return Get(browser->GetUnownedUserDataHost());
+}
+
 SigninViewController::SigninViewController(BrowserWindowInterface* browser,
                                            Profile* profile,
                                            TabStripModel* tab_strip_model)
-    : browser_(CHECK_DEREF(browser)),
+    : scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this),
+      browser_(CHECK_DEREF(browser)),
       profile_(CHECK_DEREF(profile)),
       tab_strip_model_(CHECK_DEREF(tab_strip_model)) {}
 
@@ -425,7 +438,7 @@ void SigninViewController::ShowModalInterceptFirstRunExperienceDialog(
     bool is_forced_intercept) {
   CloseModalSignin();
   auto fre_dialog = std::make_unique<SigninInterceptFirstRunExperienceDialog>(
-      browser_->GetBrowserForMigrationOnly(), account_id, is_forced_intercept,
+      &browser_.get(), account_id, is_forced_intercept,
       GetOnModalDialogClosedCallback());
   SigninInterceptFirstRunExperienceDialog* raw_dialog = fre_dialog.get();
   // Casts pointer to a base class.
@@ -472,7 +485,8 @@ void SigninViewController::MaybeShowChromeSigninDialogForExtensions(
 
   AccountInfo account_info_for_promos =
       signin_ui_util::GetSingleAccountForPromos(
-          IdentityManagerFactory::GetForProfile(GetProfile()));
+          IdentityManagerFactory::GetForProfile(GetProfile()),
+          AccountPreviewDataServiceFactory::GetForProfile(GetProfile()));
   if (account_info_for_promos.IsEmpty()) {
     DVLOG(1) << "The user is not signed in on the web.";
     std::move(on_complete).Run();
@@ -507,8 +521,7 @@ void SigninViewController::MaybeShowChromeSigninDialogForExtensions(
   }
 
   // Create a new tab page and wait for the navigation to complete.
-  NavigateParams params(browser_->GetBrowserForMigrationOnly(),
-                        chrome::ChromeUINewTabURLAsGURL(),
+  NavigateParams params(&browser_.get(), chrome::ChromeUINewTabURLAsGURL(),
                         ui::PAGE_TRANSITION_AUTO_BOOKMARK);
   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
@@ -532,7 +545,7 @@ void SigninViewController::ShowModalProfileCustomizationDialog(
   CloseModalSignin();
   dialog_ = std::make_unique<SigninModalDialogImpl>(
       SigninViewControllerDelegate::CreateProfileCustomizationDelegate(
-          browser_->GetBrowserForMigrationOnly(), is_local_profile_creation,
+          &browser_.get(), is_local_profile_creation,
           /*show_profile_switch_iph=*/true, /*show_supervised_user_iph=*/true),
       GetOnModalDialogClosedCallback());
 }
@@ -554,10 +567,11 @@ void SigninViewController::ShowModalSigninEmailConfirmationDialog(
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 void SigninViewController::ShowCrossDeviceSigninQrBubble(
+    GURL qr_code_url,
     base::OnceClosure closing_callback) {
   CloseBubbleSignin();
   auto delegate = ::CreateCrossDeviceSigninQrBubble(
-      &*browser_, std::move(closing_callback));
+      &*browser_, std::move(qr_code_url), std::move(closing_callback));
   bubble_widget_ = views::BubbleDialogDelegate::CreateBubble(
       delegate.release(),
       base::BindOnce(&SigninViewController::OnBubbleClosed, AsWeakPtr()));
@@ -577,7 +591,7 @@ void SigninViewController::ShowModalSyncConfirmationDialog(
   CloseModalSignin();
   dialog_ = std::make_unique<SigninModalDialogImpl>(
       SigninViewControllerDelegate::CreateSyncConfirmationDelegate(
-          browser_->GetBrowserForMigrationOnly(),
+          &browser_.get(),
           is_signin_intercept ? SyncConfirmationStyle::kSigninInterceptModal
                               : SyncConfirmationStyle::kDefaultModal,
           is_sync_promo),
@@ -592,7 +606,7 @@ void SigninViewController::ShowModalHistorySyncOptInDialog(
   CloseModalSignin();
   dialog_ = std::make_unique<SigninModalDialogImpl>(
       SigninViewControllerDelegate::CreateSyncHistoryOptInDelegate(
-          browser_->GetBrowserForMigrationOnly(), should_close_modal_dialog,
+          &browser_.get(), should_close_modal_dialog,
           HistorySyncOptinLaunchContext::kModal, std::move(callback)),
       GetOnModalDialogClosedCallback());
 }
@@ -615,8 +629,7 @@ void SigninViewController::ShowModalManagedUserNoticeDialog(
 void SigninViewController::ShowModalSigninErrorDialog() {
   CloseModalSignin();
   dialog_ = std::make_unique<SigninModalDialogImpl>(
-      SigninViewControllerDelegate::CreateSigninErrorDelegate(
-          browser_->GetBrowserForMigrationOnly()),
+      SigninViewControllerDelegate::CreateSigninErrorDelegate(&browser_.get()),
       GetOnModalDialogClosedCallback());
 }
 
@@ -751,7 +764,8 @@ void SigninViewController::ShowDiceSigninTab(
   if (switches::IsMagiChromePasskeyBannerEnabled()) {
     SigninQRCodeInfoBarLoader::CreateForWebContents(active_contents);
     signin::IsHybridTransportSupportedForQrCodeSignin(base::BindOnce(
-        [](base::WeakPtr<content::WebContents> web_contents, bool can_start) {
+        [](base::WeakPtr<content::WebContents> web_contents, bool can_start,
+           scoped_refptr<device::BluetoothAdapter>) {
           if (!web_contents) {
             return;
           }
@@ -940,7 +954,7 @@ void SigninViewController::ShowChromeSigninDialogForExtensions(
               signin_metrics::AccessPoint::kExtensions);
         }
       },
-      profile_->GetWeakPtr(), account_info_for_promos.account_id);
+      profile_->GetWeakPtr(), account_info_for_promos.GetAccountId());
 
   std::u16string title =
       extension_name_for_display.empty()
@@ -970,6 +984,7 @@ void SigninViewController::ShowChromeSigninDialogForExtensions(
       .AddCancelButton(base::DoNothing(),
                        ui::DialogModel::Button::Params().SetLabel(
                            l10n_util::GetStringUTF16(IDS_CANCEL)))
+      .SetEnableInputProtection(true)
       .SetDialogDestroyingCallback(std::move(on_complete));
 
   chrome::ShowTabModal(dialog_builder.Build(), contents);
@@ -982,8 +997,8 @@ void SigninViewController::ShowSignoutConfirmationPrompt(
   CloseModalSignin();
   dialog_ = std::make_unique<SigninModalDialogImpl>(
       SigninViewControllerDelegate::CreateSignoutConfirmationDelegate(
-          browser_->GetBrowserForMigrationOnly(), prompt_variant,
-          unsynced_data_count, std::move(callback)),
+          &browser_.get(), prompt_variant, unsynced_data_count,
+          std::move(callback)),
       GetOnModalDialogClosedCallback());
 }
 

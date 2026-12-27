@@ -9,16 +9,19 @@
 <translation id="1016495303386450659">Закладку оновлено</translation>
 <translation id="1018804590490383958">Відсканувати й заповнити автоматично</translation>
 <translation id="1019990162050689579">Історія дій у додатках Gemini</translation>
+<translation id="102645702181682900">Завдання розпочато</translation>
 <translation id="102916930470544692">Ключ доступу</translation>
 <translation id="1030376737535466765">Відкрити Менеджер паролів</translation>
 <translation id="1035980983510608210">Буде закрито всі вкладки, зокрема закріплені.</translation>
 <translation id="1036348656032585052">Вимкнути</translation>
 <translation id="1036436692654972538">Зберігається на вашому пристрої</translation>
+<translation id="1038106730571050514">Показувати пропозиції</translation>
 <translation id="1041322626941363065">Попереджати, якщо паролі розкрито через порушення безпеки даних</translation>
 <translation id="1046742265332833834">Синя тема</translation>
 <translation id="1049743911850919806">Анонімний перегляд</translation>
 <translation id="1053651653201045802">Ви вийшли. Увійдіть в обліковий запис, щоб використовувати закладки, паролі тощо.</translation>
 <translation id="1054745118061919935">Продовжуючи, ви приймаєте <ph name="BEGIN_LINK" />Умови використання<ph name="END_LINK" />.</translation>
+<translation id="1056818261333183659">Що мені купити?</translation>
 <translation id="10614374240317010">Ніколи не зберігалося</translation>
 <translation id="1062138828266376352">Ваш PIN-код не змінено. Перевірте інтернет-з’єднання й повторіть спробу.</translation>
 <translation id="1063070031224282617">Виберіть, де зберегти файл <ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" /> (<ph name="FILE_SIZE" />)</translation>
@@ -28,15 +31,17 @@
 <translation id="1074827084851510304">Ви збираєтеся видалити паролі ({password_count}) та список сайтів і додатків, для яких вирішили не зберігати дані для входу. Облікові записи, створені для сайтів і додатків, не видалятимуться.</translation>
 <translation id="1076421457278169141">Код зіскановано</translation>
 <translation id="1081932398873105675">{count,plural, =1{{count} вкладка}one{{count} вкладка}few{{count} вкладки}many{{count} вкладок}other{{count} вкладки}}</translation>
+<translation id="1081948304372277788">Вимкнути функцію "Новий рівень"</translation>
 <translation id="1082554859195167538">Вибрані відгуки про товари</translation>
 <translation id="1084365883616172403">Опубліковано у Facebook</translation>
+<translation id="108485301461714610">Режим ШІ в Пошуку Google і підключені додатки</translation>
 <translation id="1085677983426914530">Не вдалося відкрити файл <ph name="FILENAME" /></translation>
 <translation id="1086486568852410168">Шукати через Об’єктив</translation>
+<translation id="1095093219235104018">Знайти й заповнити за допомогою Gemini</translation>
 <translation id="1096992026380844478">Налаштування синхронізації буде відновлено на основі даних останньої резервної копії. <ph name="BEGIN_LINK" />Дізнайтесь, які дані можна синхронізувати.<ph name="END_LINK" /></translation>
-<translation id="1097049112094133492">{count,plural, =1{Вам не довелося виконувати 1 пошук вручну}one{Вам не довелося виконувати # пошук вручну}few{Вам не довелося виконувати # пошуки вручну}many{Вам не довелося виконувати # пошуків вручну}other{Вам не довелося виконувати # пошуку вручну}}</translation>
-<translation id="1097807529207545420">{count,plural, =1{Ви миттєво підтвердили 1 пароль}one{Ви миттєво підтвердили # пароль}few{Ви миттєво підтвердили # паролі}many{Ви миттєво підтвердили # паролів}other{Ви миттєво підтвердили # пароля}}</translation>
 <translation id="1103523840287552314">Завжди перекладати з такої мови: <ph name="LANGUAGE" /></translation>
 <translation id="1110772719190051587">Розблокуйте за допомогою Face ID</translation>
+<translation id="1111776967764068277">Набридло копіювати посилання?</translation>
 <translation id="1112015203684611006">Не надруковано.</translation>
 <translation id="1118569444314402022">З поверненням, <ph name="USER_NAME" /></translation>
 <translation id="1121850836842642159">Фотографії і зображення</translation>
@@ -49,6 +54,8 @@
 <translation id="1147031633655575115">Ви ввійшли як <ph name="USER" /></translation>
 <translation id="1149401351239820326">Місяць закінчення терміну дії</translation>
 <translation id="1150989369772528668">Календар</translation>
+<translation id="1158134713295836892">Gemini у Chrome</translation>
+<translation id="1159484622358475170">{count,plural, =1{Ви перевірили 1 пароль}one{Ви перевірили # пароль}few{Ви перевірили # паролі}many{Ви перевірили # паролів}other{Ви перевірили # пароля}}</translation>
 <translation id="1161444134753003495">Увійти</translation>
 <translation id="1161663161838091892">Щоб продовжити, синхронізуйте вкладки й історію</translation>
 <translation id="1162834932051545794">{count,plural, =1{{count} кредитна картка}one{{count} кредитна картка}few{{count} кредитні картки}many{{count} кредитних карток}other{{count} кредитної картки}}</translation>
@@ -64,7 +71,6 @@
 <translation id="1201402288615127009">Далі</translation>
 <translation id="1204075260022434100">{count,plural, =1{Закладку збережено в папці "{title}" у вашому обліковому записі ({email})}one{{count} закладку збережено в папці "{title}" у вашому обліковому записі ({email}).}few{{count} закладки збережено в папці "{title}" у вашому обліковому записі ({email}).}many{{count} закладок збережено в папці "{title}" у вашому обліковому записі ({email}).}other{{count} закладки збережено в папці "{title}" у вашому обліковому записі ({email}).}}</translation>
 <translation id="1207493287814084192">17:30</translation>
-<translation id="1215414310909588335">{count,plural, =1{Ви заощадили 1 хвилину на введенні тексту}one{Ви заощадили # хвилину на введенні тексту}few{Ви заощадили # хвилини на введенні тексту}many{Ви заощадили # хвилин на введенні тексту}other{Ви заощадили # хвилини на введенні тексту}}</translation>
 <translation id="1217294226280635614">Режим розділеного екрана</translation>
 <translation id="1218730690561976633">Увімкнути або вимкнути підтвердження користувача для розширеного автозаповнення</translation>
 <translation id="1219674500290482172">Неможливо під’єднатися до Інтернету.</translation>
@@ -72,6 +78,7 @@
 <translation id="1227113644794103810">Неактивні вкладки</translation>
 <translation id="1231733316453485619">Увімкнути синхронізацію?</translation>
 <translation id="1238794841176717085">Поділитися сторінкою</translation>
+<translation id="1248901457873510750">Відкрийте розділ "Платежі"</translation>
 <translation id="1253032109800629289">Сховати пропозицію "Отримувати сповіщення про відстеження цін"</translation>
 <translation id="1254424942107648268">Знайти попереднє</translation>
 <translation id="1258491128795710625">Що нового</translation>
@@ -84,6 +91,7 @@
 <translation id="126737128831326059">Експортовано</translation>
 <translation id="1272079795634619415">Зупинити</translation>
 <translation id="1273416271143914096">{count,plural, =1{{count} пароль}one{{count} пароль}few{{count} паролі}many{{count} паролів}other{{count} пароля}}</translation>
+<translation id="1274721046703404848">Керуйте зв’язком між сервісами Пошуку й додатками Google Workspace, наприклад Google Диском</translation>
 <translation id="1275718070701477396">Вибрано</translation>
 <translation id="1279024913354609713">Не дозволяти</translation>
 <translation id="1285320974508926690">Ніколи не перекладати цей сайт</translation>
@@ -92,15 +100,20 @@
 <translation id="1293556467332435079">Файли</translation>
 <translation id="129553762522093515">Нещодавно закриті</translation>
 <translation id="1296581780163690620">Завантажити файл? (<ph name="FILE_SIZE" />)</translation>
+<translation id="1300812261204968311">Завдання "Шукайте в режимі ШІ" виконано.</translation>
 <translation id="1305822519689023679">Щоб завжди мати змогу використовувати паролі в обліковому записі Google, підтвердьте свою особу.</translation>
 <translation id="1310362642333088424">Щоб завантажити файли, фотографії тощо, потрібно більше місця в сховищі.</translation>
 <translation id="1312168552565502328">Файли cookie, дані сайтів</translation>
 <translation id="1312721752506309252">Покращений захист увімкнено</translation>
 <translation id="1321993286294231467">Не вдалося зберегти зображення.</translation>
+<translation id="1322683976135389755">Запит: "Підсумуй цю статтю", 1 із 3</translation>
 <translation id="1322735045095424339">Адміністратор організації вимагає використовувати режим анонімного перегляду</translation>
 <translation id="1323735185997015385">Видалити</translation>
 <translation id="132683371494960526">Двічі торкніться, щоб змінити батьківську папку.</translation>
+<translation id="1327794256477341646">Функції, яким потрібен доступ до геоданих, не працюватимуть</translation>
+<translation id="132969855425874290">Закрити функцію "Знайти й заповнити"</translation>
 <translation id="1333455942675373522">Клавіатура</translation>
+<translation id="1333669029961409292">Паролі перевірено.</translation>
 <translation id="1334485477792811969">Вебсервіси</translation>
 <translation id="1335767868357998043">Виберіть розташування адресного рядка</translation>
 <translation id="1347468774581902829">Керувати діями</translation>
@@ -130,7 +143,7 @@
 <translation id="1407135791313364759">Відкрити все</translation>
 <translation id="1408847409015257906">Натисніть "Конфіденційність і безпека".</translation>
 <translation id="1411386976162024013">Візуальний пошук за допомогою Об’єктива</translation>
-<translation id="1417474386970818917">Вийти й видалити</translation>
+<translation id="1414315029670184034">Заборонити сайтам доступ до камери</translation>
 <translation id="1426410128494586442">Так</translation>
 <translation id="1430915738399379752">Друк</translation>
 <translation id="1433478348197382180">Режим читання</translation>
@@ -151,7 +164,6 @@
 <translation id="1481450969185702334">Знайти й заповнити</translation>
 <translation id="1483493594462132177">Надіслати</translation>
 <translation id="1486096554574027028">Пошук паролів</translation>
-<translation id="1486593497476255523">Завдання щодо груп вкладок виконано.</translation>
 <translation id="1491277525950327607">Двічі торкніться, щоб змінити налаштування</translation>
 <translation id="1492417797159476138">Ви вже зберегли це ім'я користувача для цього сайту</translation>
 <translation id="1497590942294823549">Меню → Менеджер паролів</translation>
@@ -163,6 +175,7 @@
 <translation id="1506733063065214205">Клієнт RCS MLS</translation>
 <translation id="1508263560970797965">Продовжити в анонімному режимі</translation>
 <translation id="1509486075633541495">Увійдіть в обліковий запис на веб-сайті</translation>
+<translation id="1509922846321012406">Дізнайтесь, як іще можна посилити конфіденційність і безпеку</translation>
 <translation id="1513858653616922153">Видалити пароль</translation>
 <translation id="1517166097004694782">Сховати опцію "Продовжити на цій вкладці"</translation>
 <translation id="1520027731907768768">Отримуйте сповіщення про зниження цін на товари, які відстежуєте.</translation>
@@ -181,8 +194,8 @@
 <translation id="1554043146674176775">Вимкнути режим ШІ</translation>
 <translation id="1554477036522844996">Нове вікно</translation>
 <translation id="1558391695376153246">Закрити анонімні вкладки</translation>
-<translation id="1559263013367304065">відтоді, як ви почали використовувати Google Об’єктив</translation>
 <translation id="1560153516220021659">Згорнута кнопка на додатковій панелі інструментів</translation>
+<translation id="1562601408588733317">Керуйте пошуком і заповненням інформації за допомогою Gemini</translation>
 <translation id="1565371473877914088">Нова анонімна вкладка</translation>
 <translation id="1567960978791353852">Показувати режим читання</translation>
 <translation id="1571780780926010134">Анонімні вкладки</translation>
@@ -201,13 +214,16 @@
 <translation id="1612754831519568745">Безпечний перегляд вимкнено. Увімкніть його, щоб захиститися від небезпечних сайтів, завантажень і розширень.</translation>
 <translation id="1617300545081951343">Застосовуються <ph name="BEGIN_LINK" />Умови використання<ph name="END_LINK" /> Google, <ph name="BEGIN_LINK" />Примітка про конфіденційність<ph name="END_LINK" /> і <ph name="BEGIN_LINK" />Умови використання геоданих у Кореї<ph name="END_LINK" />. Gemini – це штучний інтелект, і він може припускатися помилок (зокрема щодо людей).</translation>
 <translation id="1620510694547887537">Камера</translation>
+<translation id="1621729191093924223">Функції, яким потрібен мікрофон, не працюватимуть</translation>
 <translation id="1622717322707146952">Виберіть "Додати до Google Календаря" або "Додати до Календаря Apple".</translation>
 <translation id="1629162218487290695">Підтвердити особу…</translation>
 <translation id="1634520742547161889">ММ/РР</translation>
 <translation id="1636234353664774105">Отримати покрокові інструкції щодо того, як дістатися пункту призначення, за допомогою функції навігації</translation>
 <translation id="1641113438599504367">Безпечний перегляд</translation>
+<translation id="1644229815617955289">Керуйте історією, файлами cookie тощо, щоб захистити свою конфіденційність</translation>
 <translation id="1644574205037202324">Історія</translation>
 <translation id="164673457281113247">{count,plural, =1{Закладку збережено}one{Закладки збережено}few{Закладки збережено}many{Закладки збережено}other{Закладки збережено}}</translation>
+<translation id="1650979352027263879">Налаштування зовнішнього вигляду вилучено</translation>
 <translation id="1651260071709244114">Додатки</translation>
 <translation id="1652051421944182562">Увімкнути сповіщення про перевірку безпеки…</translation>
 <translation id="1652333207707886577">Налаштуйте меню</translation>
@@ -219,9 +235,8 @@
 <translation id="1670861525135254448">Збережіть відомості про транспортний засіб</translation>
 <translation id="1671568970992212376">Зберігайте фотографії в Google Фото й будь-коли отримуйте до них доступ.</translation>
 <translation id="1674504678466460478"><ph name="SOURCE_LANGUAGE" /> – <ph name="TARGET_LANGUAGE" /></translation>
+<translation id="1676102443145105381">Щоб виконати пошук, обведіть, виділіть або натисніть об’єкт на екрані</translation>
 <translation id="1678855624321223424">Згідно з правилами вашої організації, цей файл може містити чутливу інформацію</translation>
-<translation id="1683276189281028863">Перевірка паролів</translation>
-<translation id="168389590065701766">Тепер ви можете відкривати Google Об’єктив в адресному рядку й шукати все, що бачите</translation>
 <translation id="1689333818294560261">Псевдонім</translation>
 <translation id="169048873465870056">Вилучити вкладку й видалити групу?</translation>
 <translation id="1692115862433274081">Інший обліковий запис</translation>
@@ -238,7 +253,6 @@
 <translation id="1740650426894359238">Увійти в інший профіль</translation>
 <translation id="1741219894094057085">Розумний годинник</translation>
 <translation id="1743244221910283364">Відхилити зміни</translation>
-<translation id="1744234754703485302">Завдання щодо керування способами оплати виконано.</translation>
 <translation id="1748975028205587434">Виберіть потрібний файл</translation>
 <translation id="1749733017156547309">Потрібно ввести пароль</translation>
 <translation id="174998178145075354">{count,plural, =1{Над клавіатурою показується {count} варіант адреси.}one{Над клавіатурою показується {count} варіант адреси.}few{Над клавіатурою показуються {count} варіанти адреси.}many{Над клавіатурою показуються {count} варіантів адреси.}other{Над клавіатурою показуються {count} варіанта адреси.}}</translation>
@@ -247,7 +261,6 @@
 <translation id="1752547299766512813">Зберігати паролі</translation>
 <translation id="1764070164487214210">Маршрути</translation>
 <translation id="1764511703783285459">Інший менеджер паролів не надав жодного пароля або ключа доступу</translation>
-<translation id="1765555082983153259">Chrome потрібен доступ до мікрофона</translation>
 <translation id="1767766085187034454">Google Перекладач</translation>
 <translation id="1771016937398045251">Меню інструментів</translation>
 <translation id="1772468122139624049">Не вдалося оновити вкладки</translation>
@@ -257,6 +270,7 @@
 <translation id="17906873777101817">Пропонувати зберігати паролі й ключі доступу</translation>
 <translation id="1794893174442046596">Група вкладок</translation>
 <translation id="1807893857950749072">Дозволити сповіщення про відстеження цін…</translation>
+<translation id="1808142805674973090">Змінити режим</translation>
 <translation id="1809929083618343438">Вибрану інформацію буде видалено з Chrome, але не з облікового запису Google.</translation>
 <translation id="1810976980198522421">Скасувати</translation>
 <translation id="1815941218935345331">Код доступу</translation>
@@ -271,7 +285,6 @@
 <translation id="1836891464494477513">{count,plural, =1{Закладку збережено у вашому обліковому записі Google ({email})}one{Закладки збережено у вашому обліковому записі Google ({email})}few{Закладки збережено у вашому обліковому записі Google ({email})}many{Закладки збережено у вашому обліковому записі Google ({email})}other{Закладки збережено у вашому обліковому записі Google ({email})}}</translation>
 <translation id="1838089197478136166">Відкрити в Гаманці?</translation>
 <translation id="183878838231635348">На цій картці відображаються всі проблеми з конфіденційністю чи захистом, які функція перевірки безпеки виявила автоматично.</translation>
-<translation id="1840320537320704887">Налаштування сторінки нової вкладки вилучено</translation>
 <translation id="1845230888742614096">Зберегти групу</translation>
 <translation id="1853558655412913122">Тепер ви можете змінити положення адресного рядка в розділі "Налаштування" &gt; "Адресний рядок"</translation>
 <translation id="1853692000353488670">Нова анонімна вкладка</translation>
@@ -290,6 +303,7 @@
 <translation id="188237709236611317">Панель меню розумного сортування</translation>
 <translation id="1883255238294161206">Згорнути список</translation>
 <translation id="1883898928879467646">Вкладку вилучено</translation>
+<translation id="188779312703122101">У процесі обробки</translation>
 <translation id="1888854257756214946">Вибрати пароль…</translation>
 <translation id="1890237935065108104">Це налаштування недоступне.</translation>
 <translation id="1894023287452300670">Відстежуйте ціну тут</translation>
@@ -301,8 +315,11 @@
 <translation id="1909201414196501151">Сайт додано й закріплено</translation>
 <translation id="1911619930368729126">Завантажити на Google Диск</translation>
 <translation id="1925706052394657380">Відкрийте налаштування <ph name="BEGIN_BOLD" />Default Apps (Додатки за умовчанням)<ph name="END_BOLD" /> на пристрої iOS</translation>
+<translation id="1929759944176590572">Завдання "Шукайте за допомогою камери через Google Об’єктив" виконано.</translation>
+<translation id="1938871630297275912">{count,plural, =1{Отримано посилання}one{Отримано {count} посилання}few{Отримано {count} посилання}many{Отримано {count} посилань}other{Отримано {count} посилання}}</translation>
 <translation id="1941314575388338491">Двічі торкніться, щоб скопіювати.</translation>
 <translation id="1943478190258551035">Меню → Налаштування</translation>
+<translation id="1944477975050820119">Отримуйте пропозиції в реальному часі, які допоможуть вам по-новому переглядати вебсторінки за допомогою ШІ. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="1952728750904661634">Увійти в керований обліковий запис</translation>
 <translation id="1955773397805078763">Додати спосіб оплати</translation>
 <translation id="1956138802718275401">Як знаходити паролі на головному екрані</translation>
@@ -329,6 +346,7 @@
 <translation id="1993126639825654370">Копіювати URL-адресу посилання</translation>
 <translation id="199425419756152024">Показати пароль</translation>
 <translation id="1996318269856535896">Ви можете й надалі використовувати наявні дані вебперегляду на цьому пристрої. Для цього вийдіть із керованого облікового запису.</translation>
+<translation id="2002971615187574739">Використовуйте ШІ, щоб устигати більше</translation>
 <translation id="2010008505735295285">Оновити</translation>
 <translation id="2012723204723845092">З поверненням!</translation>
 <translation id="2015722694326466240">Щоб переглядати паролі, спершу потрібно налаштувати код доступу на пристрої.</translation>
@@ -353,14 +371,16 @@
 <translation id="2089180529062519164">Увімкніть мікрофон</translation>
 <translation id="2096239473850415494">Не вдалося завантажити</translation>
 <translation id="2096716221239095980">Видалити всі дані</translation>
+<translation id="2102396546234652240">Заборонити сайтам доступ до мікрофона</translation>
 <translation id="2104436223719117661">Популярні запити</translation>
 <translation id="21133533946938348">Закріпити вкладку</translation>
 <translation id="2117650889962717098">Перейдіть в анонімний режим, щоб конфіденційно переглядати вебсторінки</translation>
 <translation id="2119636449201577317">Відкрити в…</translation>
 <translation id="2119962645034852864">Деякі сервіси недоступні для вашого облікового запису</translation>
 <translation id="2120553909046681540">Адміністратор вашої організації вимкнув режим анонімного перегляду.</translation>
-<translation id="2122754583996902531">Вашим веб-переглядачем керує адміністратор. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
+<translation id="2122754583996902531">Цим вебпереглядачем керує адміністратор. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">Шукати скопійований текст</translation>
+<translation id="2140913838150159519">Закріпіть вкладку</translation>
 <translation id="2147127444698817042">Доступно лише на iPhone</translation>
 <translation id="2148326276832455306">Ми переглядаємо чати й використовуємо їх для покращення ШІ від Google. Ви можете <ph name="BEGIN_LINK" />керувати історією дій<ph name="END_LINK" />, зокрема інформацією про своє місцезнаходження. <ph name="BEGIN_LINK" />Докладніше про доступні опції.<ph name="END_LINK" /></translation>
 <translation id="2148799636999124959">Швидко входьте в облікові записи на сайтах і в додатках за допомогою збережених паролів.</translation>
@@ -369,7 +389,6 @@
 <translation id="2155663190508912427">Видалити через 1 місяць</translation>
 <translation id="2161446265348023004">Перейти у відкрите вікно</translation>
 <translation id="2164946989711475905">Увійти…</translation>
-<translation id="2165110345209765380">Завдання щодо пошуку в режимі ШІ виконано.</translation>
 <translation id="2175927920773552910">QR-код</translation>
 <translation id="2180338296831857171">Видалити адреси</translation>
 <translation id="218350106843433823">Автозаповнення паролів і ключів доступу</translation>
@@ -384,8 +403,10 @@
 <translation id="2202084845446535117">Немає облік. записів</translation>
 <translation id="2214453882118345682">Здійснюйте покупки, перекладайте тексти й визначайте об’єкти навколо за допомогою камери.</translation>
 <translation id="2216366330550244277">Перейдіть на сторінку товару</translation>
+<translation id="2218389616572918761">Сайти можуть запитувати дозвіл на доступ до мікрофона</translation>
 <translation id="2219935992754556187">Chrome захищає ваші чутливі дані за допомогою функції Face ID.</translation>
 <translation id="2220529011494928058">Повідомити про проблему</translation>
+<translation id="2222149859067335623">Доступ до камери для сайту <ph name="SITE_DOMAIN" /> заблоковано</translation>
 <translation id="2223461067862937305">Створити QR-код</translation>
 <translation id="2230173723195178503">Веб-сторінку завантажено</translation>
 <translation id="2236949375853147973">Мої дії</translation>
@@ -393,10 +414,12 @@
 <translation id="2240256190924001613">Доступний профіль конфігурації</translation>
 <translation id="2244080985779413662">Цей вебсайт просить дозвіл завантажити файл і відкрити його в Гаманці.</translation>
 <translation id="2245007488813216650">Переклад…</translation>
+<translation id="2246445006133863463">Це дасть вам змогу спілкуватися з Gemini за допомогою голосу</translation>
 <translation id="2249119578464404734">Угорі екрана натисніть значок пошуку</translation>
 <translation id="2251686759395008410">Меню → Історія</translation>
 <translation id="2252378061043785266">Ніколи не показувати цей сайт</translation>
 <translation id="2252749852083403809">Зберігання на Диску для облікового запису <ph name="USER_EMAIL" />.</translation>
+<translation id="2253113628055975493">Ліміт буде скинуто <ph name="RESET_TIME" /></translation>
 <translation id="225614027745146050">Вітаємо!</translation>
 <translation id="2256933947031277845">Ваша організація дозволяє входити лише в певні облікові записи.</translation>
 <translation id="2257567812274161158">Синхронізація не працює.</translation>
@@ -407,9 +430,9 @@
 <translation id="2268044343513325586">Уточнити</translation>
 <translation id="2271452184061378400">Тут зберігаються групи вкладок</translation>
 <translation id="2273327106802955778">Більше опцій</translation>
+<translation id="2274179746480077483">Автоматично заповнюйте інформацію з таких додатків, як Gmail і Фото. Ця функція працює на основі персоналізованого інтелекту.</translation>
 <translation id="2287614783861766820">{count,plural, =1{Вибрану адресу буде видалено з цього пристрою.}one{Вибрані адреси буде видалено з цього пристрою.}few{Вибрані адреси буде видалено з цього пристрою.}many{Вибрані адреси буде видалено з цього пристрою.}other{Вибрані адреси буде видалено з цього пристрою.}}</translation>
 <translation id="2295236662082735391">Натисніть і втримуйте будь-яке зображення в Інтернеті, щоб редагувати його за допомогою Gemini</translation>
-<translation id="2296360194694387941">Завдання щодо використання Gemini у Chrome виконано.</translation>
 <translation id="2297989278479054870">Коли ви вийдете, закладки, паролі тощо у вашому обліковому записі Google буде вилучено з цього пристрою.</translation>
 <translation id="2299218006564889602">Ваші паролі шифруються на пристрої, перш ніж зберегтися в Менеджері паролів Google.</translation>
 <translation id="2306265833370324042">Показати інформацію про <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -421,6 +444,7 @@
 <translation id="2321086116217818302">Готуються паролі…</translation>
 <translation id="2323697864063408084">Отримуйте сповіщення на заблокованому екрані й у вигляді банерів, щоб не пропустити важливі новини</translation>
 <translation id="2326302612031521902">Засіб вибору одиниць</translation>
+<translation id="2326606747676847821">Відкрити в анонімному вікні</translation>
 <translation id="2327445548174191329">З пристрою "<ph name="DEVICE_NAME" />"</translation>
 <translation id="2330607597130465898">Захист вимкнено</translation>
 <translation id="233375395665273385">Видалити й вийти</translation>
@@ -441,14 +465,17 @@
 <translation id="2381405137052800939">Основні</translation>
 <translation id="2384692388811649784">Приховувати анонімні вкладки</translation>
 <translation id="2386793615875593361">Вибрано 1</translation>
+<translation id="2388949452472546050">Сайти, які ви відвідуєте (зокрема Google), реагують на цей запит на власний розсуд. Залежно від законів у вашому регіоні, сайти можуть у відповідь обмежити продаж і передавання ваших даних або їх використання для персоналізованої реклами. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="2390457533592708044">Приховати модуль "<ph name="MODULE_NAME" />"</translation>
 <translation id="2393230427496852974">Відгуки інших користувачів</translation>
 <translation id="2394659309569789395">Усе одно відкрити сайт</translation>
 <translation id="2403129868389095715">Не вдалося доставити посилку</translation>
+<translation id="2408318953009664750">Дозволити цього разу</translation>
 <translation id="2410754283952462441">Виберіть обліковий запис</translation>
 <translation id="2422174748424038845">Якщо видалити групу вкладок "<ph name="GROUP_NAME" />", усі користувачі відразу втратять доступ до неї, і її буде видалено з усіх пристроїв.</translation>
 <translation id="2424805048070062787">Продовжити на цій вкладці</translation>
 <translation id="2426805022920575512">Вибрати інший обліковий запис</translation>
+<translation id="2428543302546523788">Показувати посилання, коли ввімкнено режим читання</translation>
 <translation id="243275146591958220">Скасувати завантаження</translation>
 <translation id="2434405374328098816">Ви вже зберегли пароль для користувача <ph name="USERNAME" /> на веб-сайті <ph name="WEBSITE" /></translation>
 <translation id="2434918313224755415">Щоб переглядати вебсторінки в анонімному режимі, прокрутіть екран уліво.</translation>
@@ -463,6 +490,7 @@
 <translation id="2470654816840674524">Що можна робити за допомогою Gemini у Chrome?</translation>
 <translation id="2473876017985765807">Ви вже зберегли пароль для сайту <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Ви можете створити нагадування, щоб повернутися на цю сторінку пізніше</translation>
+<translation id="2476554421818031422">Ви допомагаєте вдосконалювати покращене автозаповнення</translation>
 <translation id="2479148705183875116">Перейти в налаштування</translation>
 <translation id="2482878487686419369">Сповіщення</translation>
 <translation id="2484459871750294497">Як увімкнути цю функцію?</translation>
@@ -471,6 +499,7 @@
 <translation id="2496180316473517155">Історія веб-перегляду</translation>
 <translation id="2496626742194544812">Перейти на першу вкладку</translation>
 <translation id="2499505845365628575">Щоб переглянути всю історію веб-перегляду, натисніть кнопку "<ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />".</translation>
+<translation id="251033673027346551">Перейдіть у Google Гаманець, щоб керувати <ph name="BEGIN_LINK" />даними й налаштуваннями конфіденційності<ph name="END_LINK" />.</translation>
 <translation id="2511117522375201202">У вас є зламані паролі (<ph name="NUMBER_OF_PASSWORDS" />), які можуть загрожувати вашій безпеці.</translation>
 <translation id="2512709994717613803">Рівень <ph name="LEVEL_NUMBER" /></translation>
 <translation id="2513103768503127042">Тут зберігатимуться групи вкладок</translation>
@@ -478,6 +507,7 @@
 <translation id="2520787026086861736">Щоб вимкнути, перейдіть у розділ <ph name="BEGIN_LINK" />Автозаповнення й паролі<ph name="END_LINK" /></translation>
 <translation id="2523295204312809179">Якщо закрити групу вкладок, вона автоматично збережеться тут</translation>
 <translation id="2524699375503213836">Імпортуйте дані із Safari</translation>
+<translation id="2526166285241366046">Збережіть пароль</translation>
 <translation id="2529021024822217800">Відкрити всі</translation>
 <translation id="2536991091671391962">Збережені паролі можна використовувати на будь-якому пристрої. Вони зберігаються в Google Менеджері паролів для облікового запису <ph name="EMAIL" />.</translation>
 <translation id="2538103551183528357">Прихований пароль</translation>
@@ -486,7 +516,9 @@
 <translation id="2540111494300686866">Заблокувати діалогові вікна</translation>
 <translation id="2542268842667970959">Приховати розділ "Перевірка безпеки"</translation>
 <translation id="2551153019974022505">Помилка облікового запису</translation>
+<translation id="2559785333866467778">Пропозиції Gemini</translation>
 <translation id="2559843230610279254">Група вкладок "<ph name="GROUP_TITLE" />", кількість: <ph name="TABS_NUMBER" />.</translation>
+<translation id="2568950541173263955">Завдання "Запитайте Gemini" виконано.</translation>
 <translation id="257088987046510401">Теми</translation>
 <translation id="2573117291489209663">Готово</translation>
 <translation id="2577522251608256362">Околиці</translation>
@@ -494,10 +526,12 @@
 <translation id="2580306219079937316">Відкрити налаштування перекладу</translation>
 <translation id="2583688836549072561">Група вкладок "<ph name="GROUP_TITLE" />" (кількість вкладок: <ph name="TABS_NUMBER" />), нові дії.</translation>
 <translation id="2584994295315085351">Відкривати нову вкладку, якщо ви повертаєтеся в Chrome через 4 години</translation>
+<translation id="2592917252160773942">Сайти можуть запитувати дозвіл на доступ до камери</translation>
 <translation id="2593272815202181319">Однакової ширини</translation>
 <translation id="2601778637777010194">Відстежуйте зниження цін на товари</translation>
 <translation id="2602372807870028932">Вибрану інформацію буде видалено із цього пристрою.</translation>
 <translation id="260378315836159338">Угорі екрана натисніть +</translation>
+<translation id="2612625650119459859">Завдання "Закріпіть вкладку" виконано.</translation>
 <translation id="2612676031748830579">Номер картки</translation>
 <translation id="261305050785128654">Укажіть мови, якими ви розмовляєте. За можливості контент на вебсайтах відображатиметься цими мовами.</translation>
 <translation id="2613747923081026172">Створити групу</translation>
@@ -520,10 +554,12 @@
 <translation id="2666092431469916601">Верх</translation>
 <translation id="2669454659051515572">Усі користувачі цього пристрою можуть бачити завантажені файли</translation>
 <translation id="2671423594960767771">Поділитися групою</translation>
+<translation id="2672512470874391563"><ph name="OWNER_NAME" /> • <ph name="DEVICE_NAME" /></translation>
 <translation id="2673183423393669407">Придбання з оплатою пізніше</translation>
 <translation id="2673508731173059946">Перейти за скопійованим посиланням</translation>
 <translation id="2679659833697380">Ваша інформація зберігається на пристрої</translation>
 <translation id="2681572445246787428">Підписання документів</translation>
+<translation id="2685514716378236873">Заборонено</translation>
 <translation id="2688535388040882469">Банери</translation>
 <translation id="2690858294534178585">Камера використовується</translation>
 <translation id="2691653761409724435">Недоступно в режимі офлайн</translation>
@@ -536,8 +572,10 @@
 <translation id="271033894570825754">Нова колекція</translation>
 <translation id="2712929214961145009">Sans Serif</translation>
 <translation id="2713106313042589954">Вимкнути камеру</translation>
+<translation id="2715440913764382254">Відразу переходьте за посиланнями</translation>
 <translation id="2718352093833049315">Лише у Wi-Fi</translation>
 <translation id="2721190673959776287">Приклад вбудованої довідки для контекстної панелі, яка має з’являтися кілька разів на день.</translation>
+<translation id="273318428051150387">Ви не отримуватимете сповіщення про свій прогрес у програмі Level Up</translation>
 <translation id="2739887572830526131">Збережіть цю групу, щоб додавати вкладки пізніше, або видаліть, якщо вона вам більше не потрібна.</translation>
 <translation id="2747003861858887689">Попереднє поле</translation>
 <translation id="2750583038402718064">Сайт <ph name="WEBSITE_TITLE" /> переміщено на позицію <ph name="POSITION" /></translation>
@@ -565,7 +603,6 @@
 <translation id="2816489851009559785">Меню → Налаштування → Вебпереглядач за умовчанням</translation>
 <translation id="2818821771744632548">Ви вийшли з облікового запису <ph name="USER_NAME" />, коли було скинуто налаштування iPhone. Щоб увійти знову, натисніть "Продовжити" нижче.</translation>
 <translation id="2819667972867209401">Коли цей параметр увімкнено, дані зберігаються в обліковому записі Google. Якщо його вимкнути, дані зберігатимуться лише на пристрої і видалятимуться, коли ви вийдете з облікового запису.</translation>
-<translation id="2825777862277359739">Увійдіть, щоб отримати доступ до своїх паролів, вкладок, закладок тощо.</translation>
 <translation id="2827760117436553203">Зберігати дані окремо?</translation>
 <translation id="2829172210806130158">Шукайте об’єкти на екрані</translation>
 <translation id="2831109159746537587">Щоб виконати пошук, обведіть або натисніть зображення</translation>
@@ -578,6 +615,7 @@
 <translation id="2858204748079866344">Щоб захистити вашу конфіденційність, Chrome не буде автоматично заповнювати пароль у цьому полі.</translation>
 <translation id="2858951819750638913">Gemini Live</translation>
 <translation id="286382692684806520">{COUNT,plural, =1{1 сайт (може бути більше на синхронізованих пристроях)}one{# сайт (може бути більше на синхронізованих пристроях)}few{# сайти (може бути більше на синхронізованих пристроях)}many{# сайтів (може бути більше на синхронізованих пристроях)}other{# сайту (може бути більше на синхронізованих пристроях)}}</translation>
+<translation id="286473047976978798">Застосувати налаштування зовнішнього вигляду?</translation>
 <translation id="2865392654629180917">Ставте будь-які запитання й отримуйте відповіді на основі ШІ</translation>
 <translation id="2870560284913253234">Сайт</translation>
 <translation id="2876369937070532032">Надсилає в Google URL-адреси деяких відвіданих сторінок, коли ваша безпека під загрозою</translation>
@@ -587,13 +625,17 @@
 <translation id="2893168226686371498">Веб-переглядач за умовчанням</translation>
 <translation id="2893791155497534382">Ви можете видаляти паролі й дані про інші дії у відповідних розділах налаштувань</translation>
 <translation id="2894757982205307093">Нова вкладка в групі</translation>
+<translation id="2897858638449756400">Дізнайтеся про інші способи пошуку</translation>
 <translation id="2902312830803030883">Додаткові дії</translation>
 <translation id="2904788871580817212">Зниження ціни на відкритій вкладці з <ph name="PREVIOUS_PRICE" /> до <ph name="PRICE" /> (<ph name="PRODUCT_NAME" />, <ph name="DOMAIN" />)</translation>
 <translation id="2905479111267140204">У вас є повторно використані паролі (<ph name="NUMBER_OF_PASSWORDS" />), які можуть загрожувати вашій безпеці.</translation>
+<translation id="2916433579958049718">Використовуйте інтелектуальні функції Gemini для кожного посилання</translation>
 <translation id="291754862089661335">Розмістіть QR-код або штрих-код у цій рамці</translation>
 <translation id="2918688092312652908">Позначити як непрочитане</translation>
 <translation id="2922210239002704889">Перейдіть на головну сторінку або клавіатуру</translation>
 <translation id="2924940770243654951">Відкрити в анонімній вкладці</translation>
+<translation id="2934607171563543600">після виконання завдання "Перевірте свої паролі"</translation>
+<translation id="2941680850471407949">Переглянути джерела</translation>
 <translation id="2952278131021475699">Пошук за допомогою Об’єктива</translation>
 <translation id="2953821385349876107">Виберіть інший обліковий запис Google</translation>
 <translation id="2962516096219646456">Переглянути всі дані автозаповнення</translation>
@@ -611,6 +653,7 @@
 <translation id="3016518775797983090">Неможливо поділитися</translation>
 <translation id="3020183492814296499">Ярлики</translation>
 <translation id="3021342271734507256">Щоб виконати пошук, обведіть, виділіть або натисніть об’єкт на екрані</translation>
+<translation id="3022709384337560248">Отримуйте ключову інформацію, пояснення, відповіді тощо</translation>
 <translation id="3023690182746510369">Зачекайте, доки ми доповнимо подію в календарі контекстом вебсторінки за допомогою ШІ.</translation>
 <translation id="3030138564564344289">Повторити завантаження</translation>
 <translation id="3032704072014531631">Ви відразу втратите доступ до групи вкладок "<ph name="GROUP_NAME" />", а <ph name="USER_NAME" /> (<ph name="USER_EMAIL" />) більше не зможе взаємодіяти з вами в сервісах Google</translation>
@@ -618,6 +661,7 @@
 <translation id="3037177537145227281">Ціна відстежується</translation>
 <translation id="3038136505713492417">Щоб використовувати ключі доступу на цьому пристрої, підтвердьте свою особу</translation>
 <translation id="3039671569659952257">Видалити папку</translation>
+<translation id="3041835740069544003">Завдяки розумному автозаповненню Chrome тепер може виявляти й заповнювати більше форм. Для цього контент і URL-адреси сторінок можуть оброблятися в приватному просторі в хмарі. Цією функцією можна керувати в налаштуваннях.</translation>
 <translation id="3050988301648974170">Відкрийте Перевірку паролів</translation>
 <translation id="3053332585453689122">Надсилає на перевірку в Безпечний перегляд Google URL-адреси веб-сайтів, які ви відвідуєте, і невеликі фрагменти контенту сторінок, завантажень, даних про дії розширень і інформації про систему.</translation>
 <translation id="3055102495753300780">Обсяг даних</translation>
@@ -662,7 +706,7 @@
 <translation id="3177338796769255211">Увійдіть в обліковий запис, щоб отримати доступ до закладок і інших даних на всіх пристроях</translation>
 <translation id="3181954750937456830">Безпечний перегляд (захищає вас і ваш пристрій від небезпечних сайтів)</translation>
 <translation id="3183362380688692618">Нова група вкладок…</translation>
-<translation id="3185760469172949183">Завдання щодо пошуку за допомогою камери виконано.</translation>
+<translation id="3185000827934321633">Навігація</translation>
 <translation id="3186796054637504691">Видалити історію і дані вебсайтів</translation>
 <translation id="3190558889382726167">Пароль збережено</translation>
 <translation id="3190736958609431397">Скасувати відстеження</translation>
@@ -685,8 +729,11 @@
 <translation id="325717987950204592">Натисніть "Конфіденційність і безпека"</translation>
 <translation id="3259451381796379533">Цей обліковий запис не працюватиме з Gemini. Увійдіть за допомогою іншого облікового запису Google.</translation>
 <translation id="3265736395246760288">Швидше входьте в обліковий запис на будь-якому синхронізованому пристрої.</translation>
+<translation id="3268166994745151153">Поточні зміни не буде збережено</translation>
 <translation id="3272527697863656322">Скасувати</translation>
+<translation id="3272955648592358996">Ваші дані використовуються, щоб покращувати ШІ від Google</translation>
 <translation id="3273510436356991673">Налаштуйте головний екран</translation>
+<translation id="327455571215090823">Розумніше автозаповнення й захист конфіденційності</translation>
 <translation id="3277021493514034324">Адресу сайту скопійовано</translation>
 <translation id="3280562213547448728">Голосовий пошук</translation>
 <translation id="3289505634533552500">Голосовий пошук</translation>
@@ -712,7 +759,6 @@
 <translation id="3377063233124932127">Тепер ваші збережені закладки, паролі тощо відображаються вгорі екрана.</translation>
 <translation id="3378214228000661758">Створити ключ доступу для додатка</translation>
 <translation id="3380352560400387991">Цей сайт намагається відкрити додаток. Ви вийдете з анонімного режиму.</translation>
-<translation id="3385742921291399323">Отримайте доступ до своїх збережених паролів, вкладок, закладок тощо.</translation>
 <translation id="3391765987934722383">Не пропустіть зниження ціни</translation>
 <translation id="3392923070107623576">Упорядковуйте вкладки за допомогою груп</translation>
 <translation id="3404232721752787413">Зберегти в Google Фото</translation>
@@ -720,7 +766,10 @@
 <translation id="340669334496430859">Останні змінені</translation>
 <translation id="3409785640040772790">Карти</translation>
 <translation id="3416023309465857378">25 жовтня 2023 року</translation>
-<translation id="3426715535827854458">Сховати дію "Сховати панель інструментів"</translation>
+<translation id="3416904994126232207">Завдання "Збережіть пароль" виконано.</translation>
+<translation id="3419787211763835342">Допоможіть удосконалити покращене автозаповнення</translation>
+<translation id="3422958112451181446">Утримуйте, щоб закріпити тут улюблений інструмент</translation>
+<translation id="3430407169377889553">Використовуйте Gemini обережно й за потреби контролюйте роботу сервісу. Ви несете відповідальність за дії Gemini під час виконання завдань.</translation>
 <translation id="3435738964857648380">Безпека</translation>
 <translation id="3441673211568148613">Захищайте конфіденційність вебперегляду</translation>
 <translation id="3443810440409579745">Вкладку отримано.</translation>
@@ -732,12 +781,12 @@
 <translation id="3459644598174926977">Почніть чат із Gemini у режимі Live, щоб ставити запитання про сторінку, обговорювати ідеї вголос і просто спілкуватися.</translation>
 <translation id="3462768334899086950">Незбережений файл і поточні вкладки буде втрачено</translation>
 <translation id="3464194322481586217">Не вдалося підписатися на відстеження ціни.</translation>
-<translation id="346831467152294287">Завдання щодо паролів і автозаповнення виконано.</translation>
 <translation id="3469117812148449995">Опції для зберігання паролів</translation>
 <translation id="3472469028191701821">Відкриється на новій вкладці</translation>
 <translation id="3474048842645761983">{COUNT,plural, =1{для {COUNT} сайту або додатка}one{для {COUNT} сайту й додатка}few{для {COUNT} сайтів і додатків}many{для {COUNT} сайтів і додатків}other{для {COUNT} сайту й додатка}}</translation>
 <translation id="3474624961160222204">Продовжити як <ph name="NAME" /></translation>
 <translation id="3476450923187944815">Отримуйте доступ до своїх паролів в інших додатках.</translation>
+<translation id="3479552764303398839">Не зараз</translation>
 <translation id="3485558910355485767">Нове анонімне вікно</translation>
 <translation id="3488501490964659223">Ви вийшли з облікового запису, вкладки було закрито, а дані веб-перегляду – видалено.</translation>
 <translation id="3490396108106323715">Поділитися поточною вкладкою</translation>
@@ -769,7 +818,6 @@
 <translation id="3565012355885596568">Не вдалося завантажити зображення</translation>
 <translation id="3565930036634619844">Вкладка. <ph name="TAB_INDEX" /> з <ph name="NUMBER_OF_TABS" />.</translation>
 <translation id="3567168891086460374">Зберегти в інший спосіб</translation>
-<translation id="3567446754270467567">Завдання щодо Безпечного перегляду з розширеним захистом виконано.</translation>
 <translation id="3572503683475187385">Коли ви починаєте новий чат, Gemini отримує доступ до поточної вкладки. Якщо поділитися вкладкою з Gemini, її URL-адреса й увесь контент надсилаються в Google. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="3572607909481582402">В обліковому записі Google</translation>
 <translation id="3575234738189584619">Шукати через Об’єктив</translation>
@@ -777,7 +825,9 @@
 <translation id="3578866308944526475">Обліковим записом <ph name="EMAIL" /> керує ваша організація.</translation>
 <translation id="3580448612293054698">Оновити такі дані: <ph name="ENTITY_TYPE" />?</translation>
 <translation id="3581564640715911333">Пропозиція перекладати сторінки іншими мовами</translation>
+<translation id="3585482760087850407">Доступ до камери для цього сайту</translation>
 <translation id="3587482841069643663">Все</translation>
+<translation id="3587558433833997099">Визначайте об’єкти, купуйте товари або перекладайте тексти за допомогою камери чи зображення</translation>
 <translation id="3587885837929752825">Ваша організація обмежила дані, які можна зберігати в обліковому записі Google.</translation>
 <translation id="3588820906588687999">Відкрити зображення в новій вкладці</translation>
 <translation id="3595252146048399851">Ви можете будь-коли вибрати дані для синхронізації в <ph name="BEGIN_LINK" />налаштуваннях<ph name="END_LINK" />. Google може персоналізувати Пошук та інші сервіси на основі вашої історії.</translation>
@@ -790,10 +840,12 @@
 <translation id="362709345066740529">Тут можна налаштувати картки, стрічку тощо</translation>
 <translation id="3630104167004786843">Не отримувати сповіщення</translation>
 <translation id="3631443864840848029">Переконайтеся, що зберігаєте для цього сайту поточний пароль.</translation>
+<translation id="3641456520301071208">Сайти можуть просити доступ до геоданих</translation>
 <translation id="3642060527569456384">Групи вкладок автоматично зберігаються й синхронізуються з усіма вашими пристроями.</translation>
 <translation id="3643338347976071250">{count,plural, =1{{count} пароль зберігається лише на поточному пристрої. Щоб використовувати цей пароль на інших пристроях, збережіть його у своєму обліковому записі Google ({email}).}one{{count} пароль зберігається лише на поточному пристрої. Щоб використовувати ці паролі на інших пристроях, збережіть їх в обліковому записі Google ({email}).}few{{count} паролі зберігаються лише на поточному пристрої. Щоб використовувати ці паролі на інших пристроях, збережіть їх в обліковому записі Google ({email}).}many{{count} паролів зберігаються лише на поточному пристрої. Щоб використовувати ці паролі на інших пристроях, збережіть їх в обліковому записі Google ({email}).}other{{count} пароля зберігаються лише на поточному пристрої. Щоб використовувати ці паролі на інших пристроях, збережіть їх в обліковому записі Google ({email}).}}</translation>
 <translation id="3659297405161482746">Способи оплати не знайдено</translation>
 <translation id="3662966164093827811">{count,plural, =1{Вибрано 1}one{Вибрано #}few{Вибрано #}many{Вибрано #}other{Вибрано #}}</translation>
+<translation id="3668035568083954765">Захищайте свою конфіденційність і безпеку</translation>
 <translation id="3668816008081204991">Список читання приховано</translation>
 <translation id="3670030362669914947">Номер</translation>
 <translation id="3672283986707092811">Вибрати все</translation>
@@ -823,6 +875,7 @@
 <translation id="3779810277399252432">Немає з’єднання з Інтернетом</translation>
 <translation id="3782614601387961027">Закрити попередження</translation>
 <translation id="3789841737615482174">Установити</translation>
+<translation id="3793603310364129123">Менше дій, щоб відкривати посилання</translation>
 <translation id="380329542618494757">Повне ім’я</translation>
 <translation id="3803696231112616155">Пропонувати переклад для цього сайту</translation>
 <translation id="3810973564298564668">Керувати</translation>
@@ -831,10 +884,10 @@
 <translation id="3813175908845379029">Корисні підказки, які полегшують і покращують вебперегляд</translation>
 <translation id="3818293389945649617">Знайти наступне</translation>
 <translation id="3819183753496523827">Ви не в мережі. Перевірте інтернет-з’єднання й повторіть спробу.</translation>
-<translation id="3826034723896327540">Завдання щодо закріплення вкладок виконано.</translation>
 <translation id="3828924571679282172">{COUNT,plural, =1{1 спосіб оплати}one{# спосіб оплати}few{# способи оплати}many{# способів оплати}other{# способу оплати}}</translation>
 <translation id="3831560640878483188">Закрити попередження?</translation>
 <translation id="3832419617903252251">Пароль збережено лише на цьому пристрої</translation>
+<translation id="3835016165506903031">Дозволити під час відвідування</translation>
 <translation id="3835964409414434850">Перейти на наступну вкладку</translation>
 <translation id="3838691874161539578">Перевірте збережені паролі, щоб посилити захист і подбати про свою безпеку в Інтернеті</translation>
 <translation id="3838985624086228724">Зниження ціни на відстежуваний товар із <ph name="PREVIOUS_PRICE" /> до <ph name="PRICE" /> (<ph name="PRODUCT_NAME" />, <ph name="DOMAIN" />)</translation>
@@ -842,17 +895,22 @@
 <translation id="3851938967634752633">Паролі для веб-сайтів <ph name="WEBSITE" />, <ph name="SECOND_WEBSITE" /> і ще кількох облікових записів (<ph name="NUMBER_OF_ACCOUNTS" />) буде видалено. Ваші облікові записи не буде видалено.</translation>
 <translation id="3853162385423733133">Продовжуйте використовувати й зберігати паролі в обліковому записі Google <ph name="EMAIL" /></translation>
 <translation id="3853873210696342070">Імпортувати</translation>
+<translation id="3854052088499589035">Ви отримуватимете сповіщення про свій прогрес у програмі Level Up</translation>
+<translation id="3854214753902617617">Безпечний перегляд із розширеним захистом</translation>
 <translation id="3857113360369572832">Перейдіть у <ph name="BEGIN_BOLD" />налаштування Safari<ph name="END_BOLD" /></translation>
 <translation id="3858860766373142691">Назва</translation>
 <translation id="386224966259596343">Ви зможете зберегти цю інформацію в Гаманці наступного разу, коли заповнюватимете відповідну форму.</translation>
 <translation id="3868495844258915202">Показати повну URL-адресу</translation>
 <translation id="3875783148670536197">Докладніше</translation>
+<translation id="3877211858413020188">Доступ до мікрофона для сайту <ph name="SITE_DOMAIN" /> заблоковано</translation>
 <translation id="3878657761594430423">Маркер панелі</translation>
+<translation id="3884810423191119660">Надійно зберігайте паролі, щоб легко входити в облікові записи на сайтах і в додатках</translation>
 <translation id="3885587018298784481">Приєднайтеся до сімейної групи</translation>
 <translation id="3888230626190453136">Як переглядати контент в анонімному режимі</translation>
 <translation id="3888863481921783344">Ці дані застосовуватимуться, щоб показувати вам користувачів, яких можна запросити на подію.</translation>
 <translation id="3891414008432200754">Ціна</translation>
 <translation id="3892144330757387737">Тут відображатиметься ваша історія</translation>
+<translation id="3892695492576181257">Якщо це налаштування ввімкнено, дані про ваші дії зберігаються в історії дій у додатках Gemini протягом 18 місяців. Цей період можна змінити на 3 або 36 місяців. Google використовує вашу історію дій, щоб розробляти й покращувати свої сервіси (зокрема моделі Gemini), а також захищати компанію Google, її користувачів і громадськість (з допомогою спеціалістів). Дані, які перевіряють постачальники послуг, не пов’язуються з вашим обліковим записом і зберігаються протягом трьох років.</translation>
 <translation id="3893858854379998374">Щоб зберегти закладки в обліковому записі, видаліть ті, які ви не використовуєте</translation>
 <translation id="3897092660631435901">Меню</translation>
 <translation id="3904270275864974753">Змінити карусель</translation>
@@ -899,6 +957,7 @@
 <translation id="4004204301268239848">Паролі зберігаються в обліковому записі Google, щоб ви могли користуватися ними на будь-якому пристрої.</translation>
 <translation id="4007463141047732631">Редагувати групу</translation>
 <translation id="4011489366247192265">Мова оригіналу</translation>
+<translation id="4014099645251211155">Ставте запитання про будь-який контент на сторінці за допомогою Gemini у Chrome</translation>
 <translation id="4017599800655151880">Зменшене зображення</translation>
 <translation id="4018440314314549819">Автоматично заповнюйте збережені паролі</translation>
 <translation id="4021447724486050609">Оновіть вебпереглядач</translation>
@@ -910,6 +969,7 @@
 <translation id="4047337302138771011">Діліться паролями</translation>
 <translation id="4049419681095579435">Відправлення вже відстежується</translation>
 <translation id="4049507953662678203">Переконайтеся, що з’єднання з мережею встановлено, і повторіть спробу.</translation>
+<translation id="4052951214266508382">Дозвольте Gemini використовувати мікрофон</translation>
 <translation id="4054290211988862686">Вибрати файл</translation>
 <translation id="4070132839822635162">Не входити</translation>
 <translation id="4072473499345702662">Перейти на сторінку "Новий рівень"</translation>
@@ -937,6 +997,7 @@
 <translation id="4161488339191275792">Упорядковуйте відкриті вкладки, створивши для них групи</translation>
 <translation id="4163699139741158298">{count,plural, =1{Закладку збережено в папці "{title}". Вона зберігається лише на поточному пристрої.}one{{count} закладку збережено в папці "{title}". Вони зберігаються лише на поточному пристрої.}few{{count} закладки збережено в папці "{title}". Вони зберігаються лише на поточному пристрої.}many{{count} закладок збережено в папці "{title}". Вони зберігаються лише на поточному пристрої.}other{{count} закладки збережено в папці "{title}". Вони зберігаються лише на поточному пристрої.}}</translation>
 <translation id="4164514562270305824">Автоматично видаляти завантаження</translation>
+<translation id="4165986682804962316">Налаштування сайтів</translation>
 <translation id="4168651806173792090"><ph name="NETWORK_NAME" /> (останні цифри номера: <ph name="LAST_FOUR_DIGITS" />)</translation>
 <translation id="4169535189173047238">Не дозволяти</translation>
 <translation id="417138788035229076">Керувати групою</translation>
@@ -954,7 +1015,6 @@
 <translation id="422474357428465195">У вас є кілька проблем із паролями, які можуть загрожувати вашій безпеці.</translation>
 <translation id="422477017457571619">Розумний захист за допомогою штучного інтелекту в реальному часі від небезпечних сайтів, завантажень і розширень на основі ваших даних вебперегляду, що надсилаються в Google</translation>
 <translation id="4231395118547300571">Сповіщення про перевірку безпеки ввімкнено</translation>
-<translation id="4232376164796433044">Паролі й автозаповнення</translation>
 <translation id="4232817129213135694">Налаштуйте ключі доступу для цього пристрою</translation>
 <translation id="4237377247299956313">Натисніть <ph name="BEGIN_BOLD" />Веб-переглядач за умовчанням<ph name="END_BOLD" /></translation>
 <translation id="424063167283213501">Збережіть номер надійного мандрівника</translation>
@@ -971,6 +1031,7 @@
 <translation id="4271575273430679392">Двічі торкніться й утримуйте, щоб відкрити історію</translation>
 <translation id="4272631900155121838">Щоб відсканувати QR-код, увімкніть камеру в налаштуваннях</translation>
 <translation id="4277990410970811858">Безпечний перегляд</translation>
+<translation id="4278390842282768270">Дозволено</translation>
 <translation id="4279431713294750185">Щоб перейти вперед, проведіть пальцем за край.</translation>
 <translation id="4282944936010261425">У вас немає проблем із безпекою.</translation>
 <translation id="4286718549648564014">Адресу перенесено в обліковий запис <ph name="USER_EMAIL" /></translation>
@@ -983,7 +1044,6 @@
 <translation id="4304713468139749426">Менеджер паролів</translation>
 <translation id="4309403553630140242">Двічі торкніться, щоб дізнатися більше</translation>
 <translation id="4310738531374808763">Налаштуйте домашню сторінку</translation>
-<translation id="4316794575239200608">Ані ваші розмови з Gemini, ані <ph name="BEGIN_LINK" />дані з Google Workspace<ph name="END_LINK" /> не будуть перевірятися спеціалістами Google або використовуватися для покращення моделей генеративного штучного інтелекту.</translation>
 <translation id="4320848494125124980">Нещодавні</translation>
 <translation id="4322394346347055525">Закрити інші вкладки</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -996,6 +1056,7 @@
 <translation id="4338258232580025606">Не вдається ввійти</translation>
 <translation id="4338650699862464074">Надсилає в Google URL-адреси відвіданих сторінок.</translation>
 <translation id="4342946437867096381">Ви вже зберегли пароль для цього сайту в обліковому записі Google. Зберегти лише останній пароль?</translation>
+<translation id="4355702523442402731">Легко переходьте між додатками</translation>
 <translation id="4365121137632832185">Група вкладок. Розгорнуто.</translation>
 <translation id="4365685757967464989">Щоб робити знімки, дозвольте Gemini використовувати вашу камеру</translation>
 <translation id="4367971618859387374">Відображувана назва</translation>
@@ -1003,7 +1064,9 @@
 <translation id="4378154925671717803">Телефон</translation>
 <translation id="4380677808580146413">Вибрати</translation>
 <translation id="4389019817280890563">Натисніть, щоб змінити мову.</translation>
+<translation id="4390649422783033958">Ви ввійшли як <ph name="USER_NAME" />. <ph name="USER_EMAIL" />, підписка Google. Відкрити меню облікового запису.</translation>
 <translation id="4393294364304621138">{COUNT,plural, =1{Через 1 день}one{Через {COUNT} день}few{Через {COUNT} дні}many{Через {COUNT} днів}other{Через {COUNT} дня}}</translation>
+<translation id="4398257142135160064">Запитайте Gemini</translation>
 <translation id="4402672425188312225">{COUNT,plural, =1{1 вкладка}one{# вкладка}few{# вкладки}many{# вкладок}other{# вкладки}}</translation>
 <translation id="4404790787924017676">Отримуйте сповіщення про зниження цін на товари, які відстежуєте</translation>
 <translation id="4405320213589929829">Використовуйте адреси на веб-сторінках, щоб отримувати місцеву інформацію і прокладати маршрути.</translation>
@@ -1016,13 +1079,18 @@
 <translation id="4430277756566635951">Зараз вибрано: <ph name="EMAIL" />. Виберіть обліковий запис.</translation>
 <translation id="4430505936695785931">Користуйтеся збереженими паролями в інших додатках</translation>
 <translation id="4431224949908513835">Виберіть спосіб оплати.</translation>
+<translation id="4431928532022419942">Вилучити з Chrome?</translation>
 <translation id="4432122368769493392">Налаштування…</translation>
+<translation id="443295142249850475">Назви і URL-адреси сторінок на відкритих вкладках використовуються, щоб надавати вам доречні пропозиції.</translation>
+<translation id="4439968635693513370">Плануйте вихідні з</translation>
 <translation id="4442550905108052454">Відкрийте <ph name="BEGIN_BOLD" />Налаштування<ph name="END_BOLD" /></translation>
+<translation id="4444574452810111637">{count,plural, =1{Доступний {count} результат.}one{Доступний {count} результат.}few{Доступні {count} результати.}many{Доступні {count} результатів.}other{Доступні {count} результату.}}</translation>
 <translation id="4445840280797509738">Інші опції для цього запису: <ph name="CELL_ACCESSIBILITY_LABEL" /></translation>
 <translation id="4455710003856931944">Щоб перейти назад або вперед, проведіть пальцем за край.</translation>
 <translation id="4460014764210899310">Розгрупувати</translation>
 <translation id="446314443268698477">Здійснюйте покупки, перекладайте тексти й визначайте об’єкти, які бачите у видошукачі камери або на фотографіях.</translation>
 <translation id="4469324811108161144">Нотатки можуть містити щонайбільше стільки символів: <ph name="CHARACTER_LIMIT" />.</translation>
+<translation id="4470766488397113689">Над чим ви хочете попрацювати?</translation>
 <translation id="4471472356135655769">Не вдається експортувати паролі</translation>
 <translation id="4472575034687746823">Початок роботи</translation>
 <translation id="4473565697543262065">Вибрану інформацію буде видалено із цього пристрою й облікового запису Google <ph name="USER_EMAIL" />.</translation>
@@ -1038,6 +1106,7 @@
 <translation id="4509345063551561634">:</translation>
 <translation id="4517684186578051919">Інформація з пристроїв</translation>
 <translation id="4520798012560649652">Докладніше про режим анонімного перегляду</translation>
+<translation id="4524737913322680818">Купуйте, плануйте й устигайте більше з Gemini у Chrome</translation>
 <translation id="452503091941773389">{count,plural, =1{{count} закладка}one{{count} закладка}few{{count} закладки}many{{count} закладок}other{{count} закладки}}</translation>
 <translation id="4525629404718770519">Увімкнути попередній перегляд посилань</translation>
 <translation id="452750746583162491">Переглянути синхронізовані дані</translation>
@@ -1055,15 +1124,16 @@
 <translation id="4578835633387306383">Увімкнути…</translation>
 <translation id="4580621046861724270">Деякі закладки не збережено</translation>
 <translation id="4580716718466706433">Перейдіть у Менеджер паролів.</translation>
-<translation id="4584778196791098089">Завдання щодо переходу в анонімний режим виконано.</translation>
 <translation id="4585751637295612750">Відкрийте нову вкладку, щоб додати її до запитання</translation>
 <translation id="4587589328781138893">Сайти</translation>
 <translation id="4592672037257622855">{count,plural, =1{Сторінку додано у ваш список читання}one{У ваш список читання додано {count} сторінку}few{У ваш список читання додано {count} сторінки}many{У ваш список читання додано {count} сторінок}other{У ваш список читання додано {count} сторінки}}</translation>
 <translation id="459644946100970322">Увімкнути сповіщення про змінення цін?</translation>
 <translation id="4597892826846980979">Отримуйте сповіщення про вкладки</translation>
+<translation id="459792494991530234">Введення тексту</translation>
 <translation id="4601095002996233687">Ретельна перевірка підозрілих завантажень.</translation>
-<translation id="4606247758155004938">Веб-переглядачем керує ваша організація.</translation>
+<translation id="4606247758155004938">Цим вебпереглядачем керує ваша організація.</translation>
 <translation id="4607887340472970274">Відстеження цін</translation>
+<translation id="4614482404958079763">Спробуйте тимчасову святкову тему з унікальними ілюстраціями й анімаціями</translation>
 <translation id="4619564267100705184">Підтвердити особу</translation>
 <translation id="4621768135601674446">Відкрити параметри режиму читання</translation>
 <translation id="4627107755957573804">Дозволити сайтам і додаткам переводити наявні облікові записи на ключі доступу</translation>
@@ -1072,7 +1142,6 @@
 <translation id="4631335160486397366">Повторно використаних паролів: <ph name="COUNT" /></translation>
 <translation id="4632655012900268062">Налаштувати картки</translation>
 <translation id="4634124774493850572">Прийняти пароль</translation>
-<translation id="4634633632339959267">Ми переглядаємо чати й використовуємо їх для покращення ШІ від Google. <ph name="BEGIN_LINK" />Дізнайтеся більше про доступні опції.<ph name="END_LINK" /> <ph name="BEGIN_LINK" />Відомості про ваше місцезнаходження<ph name="END_LINK" /> також зберігаються в історії дій.</translation>
 <translation id="4636930964841734540">Інформація</translation>
 <translation id="4641425577292284174">Перевірка надійності налаштувань і рекомендації щодо захисту пристрою</translation>
 <translation id="4642472735733036929">Відстеження ціни зупинено</translation>
@@ -1083,16 +1152,17 @@
 <translation id="4652817563047461855">Переконайтеся, що ваші паролі надійні й не були викрадені, а також отримайте пораду, як захистити себе в Інтернеті. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="4653053602672040238">Увімкніть спільний доступ до вкладок</translation>
 <translation id="4658335131052370646">Зберегти</translation>
+<translation id="465947902531722727">Змінити профіль</translation>
 <translation id="466307903888586355">Ваша організація заблокувала зберігання файлів</translation>
 <translation id="4668929960204016307">,</translation>
 <translation id="4669618761237477717">Адміністратор вашої організації вимагає, щоб ви переглядали вебсторінки конфіденційно. Групи вкладок не синхронізуються в анонімному режимі.
 <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
+<translation id="4670422040696550256">Упевнено здійснюйте покупки з</translation>
 <translation id="467189612236587057">Зв’язатися з компанією, зателефонувавши на її номер</translation>
 <translation id="4673565891421389203">Увійдіть у керований обліковий запис, щоб відокремити дані вебперегляду, пов’язані з вашою організацією (зокрема вкладки, історію і паролі), від особистих.
 
        Укажіть, що робити з наявними даними вебперегляду на цьому пристрої.</translation>
 <translation id="4675298276894277358">Цей сайт більше не показуватиметься</translation>
-<translation id="4676647168422678078">Застосувати налаштування сторінки нової вкладки?</translation>
 <translation id="4682496302933121474">Перекласти сторінку?</translation>
 <translation id="4682686630151240767">1. Відкрийте Параметри на iPhone</translation>
 <translation id="4697240968720007067">Установіть найкращі додатки Google одним дотиком</translation>
@@ -1108,6 +1178,7 @@
 <translation id="473775607612524610">Оновити</translation>
 <translation id="4738968082443868320">Google Диск</translation>
 <translation id="474209246745757965">Робіть покупки й перекладайте тексти за допомогою камери</translation>
+<translation id="4742142641516465928">Відкрийте розділ "Автозаповнення й паролі"</translation>
 <translation id="4742407542027196863">Керувати паролями…</translation>
 <translation id="4744428388659507035">Щоб мати доступ до закладок на всіх своїх пристроях, увімкніть опцію "Закладки" в налаштуваннях.</translation>
 <translation id="4746926359847517643">Їх завжди можна знайти в історії.</translation>
@@ -1124,9 +1195,9 @@
 <translation id="4792385443586519711">Назва компанії</translation>
 <translation id="479628432297359449">Зупинити завантаження?</translation>
 <translation id="4796496140132859135">Група вкладок. Згорнуто.</translation>
+<translation id="4800912004582762296">Натискання</translation>
 <translation id="4802185666270672526">Сховати опцію "Версія сайту для комп’ютера"</translation>
-<translation id="4802678077012980341">Завдання щодо перевірки паролів виконано.</translation>
-<translation id="4803185665210547709">Веб-переглядачем керує ваша організація.
+<translation id="4803185665210547709">Вебпереглядачем керує ваша організація.
 <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="4803728135431112209">Обведіть, виділіть або натисніть об’єкт на екрані, щоб виконати пошук, не залишаючи вкладку</translation>
 <translation id="4807098396393229769">Ім'я на картці</translation>
@@ -1143,6 +1214,7 @@
 <translation id="484280513275854557">Ви вийшли з облікового запису, а дані веб-перегляду було видалено</translation>
 <translation id="484462545196658690">Автоматично</translation>
 <translation id="4846662396507502151">Переглядайте вебсторінки швидше за допомогою нової панелі інструментів</translation>
+<translation id="4850669014075537160">Прокручування</translation>
 <translation id="4850886885716139402">Перегляд</translation>
 <translation id="4854068532375923088">Дозвольте Gemini використовувати камеру</translation>
 <translation id="4860895144060829044">Зателефонувати</translation>
@@ -1191,6 +1263,8 @@
 <translation id="4979397965658815378">Увійдіть в обліковий запис Google, щоб мати доступ до закладок, паролів, історії й інших налаштувань на всіх своїх пристроях</translation>
 <translation id="4985921635659180565">Якщо запланувати видалення файлу, цю дію не можна буде скасувати.</translation>
 <translation id="498624032394115435">Кожен, хто має посилання, може редагувати всі вкладки.</translation>
+<translation id="4986428648020277392">Запит: "Що вибрати?", 2 із 3.</translation>
+<translation id="498768198683310172">Почати роботу з Gemini</translation>
 <translation id="499122600724363620">Обліковим записом користувача <ph name="NAME" /> (<ph name="EMAIL" />) керує ваша організація.</translation>
 <translation id="4991383000638469704"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="AI_TIER" />.</translation>
 <translation id="4992255726304765516">Колір групи вкладок: <ph name="COLOR" /></translation>
@@ -1210,7 +1284,9 @@
 <translation id="5055551113846164633">Буде видалено адреси, збережені на цьому пристрої, а також у вашому обліковому записі Google <ph name="USER_EMAIL" />.</translation>
 <translation id="5056446788882570708">Проблеми виявлено <ph name="TIME" />.</translation>
 <translation id="5056587122125565772">Створення зображень</translation>
+<translation id="5058813911021873087">Дізнайтеся про інші способи впорядковувати роботу й заощаджувати час</translation>
 <translation id="5059136629401106827">OK</translation>
+<translation id="5061202435354361813">Ефективніше користуйтеся вебпереглядачем</translation>
 <translation id="5062321486222145940">Установити Google Диск</translation>
 <translation id="5067540696062462445">Завантаження</translation>
 <translation id="5070314445039955096">Коли ви залишите сайт <ph name="SITE_DOMAIN" />, усі дозволи для нього буде скинуто</translation>
@@ -1228,6 +1304,7 @@
 <translation id="5096619236864235">Ключі доступу зберігаються в Google Менеджері паролів для електронної адреси</translation>
 <translation id="510580293474170715">Нічого не імпортовано</translation>
 <translation id="5113960131843706315">Завантаження даних…</translation>
+<translation id="5116347248003317626">Заборонити сайтам використовувати ваші геодані</translation>
 <translation id="5118462200606189584">Додати обліковий запис…</translation>
 <translation id="5118764316110575523">Вимк.</translation>
 <translation id="5119329531859909472">Щоб відстежувати ціну на товар, натисніть "Відстежувати"</translation>
@@ -1241,7 +1318,6 @@
 <translation id="5148717509369231739">Імпорт даних із вебпереглядача Safari</translation>
 <translation id="5152483358138813104">Швидше входьте в обліковий запис на всіх пристроях.</translation>
 <translation id="515315847398512535">Пошук на екрані вимкнено для вашого облікового запису. Щоб дізнатися більше, зверніться до свого адміністратора.</translation>
-<translation id="5155502059906700593">Перемістіть адресний рядок угору або вниз.</translation>
 <translation id="5157638238828697074">Сталася помилка. Не вдалося відкрити додаток.</translation>
 <translation id="5163417375525818870">PDF-файли</translation>
 <translation id="5168414296986405587">Створено для iPadOS</translation>
@@ -1257,6 +1333,7 @@
 <translation id="519530786644929958">Помилка завантаження.</translation>
 <translation id="519620255540220054">Налаштувати головну сторінку</translation>
 <translation id="5197255632782567636">Інтернет</translation>
+<translation id="519726997675893421">Упорядковуйте вкладки за групами</translation>
 <translation id="5200894869889836319">Параметри дозволів</translation>
 <translation id="5203051773066903947">Ввести</translation>
 <translation id="5206453674369664567">Вийти й очистити дані</translation>
@@ -1273,15 +1350,16 @@
 <translation id="5233111790346066304">Зберігайте файли на Google Диску й будь-коли отримуйте до них доступ.</translation>
 <translation id="5233638681132016545">Нова вкладка</translation>
 <translation id="5234094073825090254">{count,plural, =1{Закладку збережено у вашому обліковому записі Google ({email}).}one{Закладки збережено у вашому обліковому записі Google ({email}).}few{Закладки збережено у вашому обліковому записі Google ({email}).}many{Закладки збережено у вашому обліковому записі Google ({email}).}other{Закладки збережено у вашому обліковому записі Google ({email}).}}</translation>
+<translation id="5234162151438379838">{COUNT,plural, =1{Можна поділитися лише 1 вкладкою.}one{Можна поділитися щонайбільше {COUNT} вкладкою.}few{Можна поділитися щонайбільше {COUNT} вкладками.}many{Можна поділитися щонайбільше {COUNT} вкладками.}other{Можна поділитися щонайбільше {COUNT} вкладки.}}</translation>
 <translation id="5234764350956374838">Закрити</translation>
 <translation id="5238596603078743134">Тепер <ph name="BEGIN_BOLD" /><ph name="USERNAME" /><ph name="END_BOLD" /> зможе використовувати ваші ім’я користувача й пароль, коли входитиме на сайт <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" /> за допомогою Google Менеджера паролів.</translation>
 <translation id="5241106044372754566">Зараз вибрано обліковий запис користувача <ph name="NAME" /> (<ph name="EMAIL" />), яким керує ваша організація. Виберіть обліковий запис.</translation>
 <translation id="5242899254250321823">Змінити пароль на вебсайті</translation>
+<translation id="524751727772074981">Ставте запитання, де б ви не були, завдяки Gemini у Chrome</translation>
 <translation id="5248640482715684545">Цей сайт намагається відкрити інший додаток.</translation>
 <translation id="5250371859659394278">З невідомого джерела</translation>
 <translation id="525510229763628836">Згорнуто</translation>
 <translation id="5260842098960755113">Ланцюжок закрито</translation>
-<translation id="5269913829202614649">Налаштувати головну сторінку</translation>
 <translation id="5271265092610673171">{count,plural, =1{Обов’язкове поле порожнє. Заповніть його, перш ніж зберегти.}one{Деякі обов’язкові поля порожні. Заповніть їх, перш ніж зберегти.}few{Деякі обов’язкові поля порожні. Заповніть їх, перш ніж зберегти.}many{Деякі обов’язкові поля порожні. Заповніть їх, перш ніж зберегти.}other{Деякі обов’язкові поля порожні. Заповніть їх, перш ніж зберегти.}}</translation>
 <translation id="5271549068863921519">Зберегти пароль</translation>
 <translation id="5275912569557792098"><ph name="USER_NAME" /> (<ph name="USER_EMAIL" />) запрошує вас приєднатися до групи вкладок. Редагувати можуть усі, хто має посилання, тому приєднуйтеся відповідально. Посилання діє 48 годин.</translation>
@@ -1293,6 +1371,7 @@
 <translation id="5300589172476337783">Показати</translation>
 <translation id="5311061401280561833">Доступ до камери й мікрофона надано</translation>
 <translation id="5313967007315987356">Додати сайт</translation>
+<translation id="5315029634103634221">Gemini – це штучний інтелект, і він може помилятися. <ph name="BEGIN_LINK" />Докладніше про відповідні дані, що надсилаються в Google<ph name="END_LINK" /></translation>
 <translation id="5315870524563628285">Нічого імпортувати</translation>
 <translation id="5316356981864168850"><ph name="INDEX" /> з <ph name="NUM_SUGGESTIONS" /></translation>
 <translation id="5317780077021120954">Зберегти</translation>
@@ -1305,6 +1384,7 @@
 <translation id="5351613737248079168">Щоб перейти на вищий рівень, потрібно ввійти в обліковий запис</translation>
 <translation id="5352128922772839949">Зберегти файл</translation>
 <translation id="5355191726083956201">Покращений захист увімкнено</translation>
+<translation id="5359436665022446585">Зручніше відкривайте посилання</translation>
 <translation id="536067926684072644">Показати закладки</translation>
 <translation id="5364647308446127983">{count,plural, =1{Не вдалось імпортувати {count} ключ доступу}one{Не вдалось імпортувати {count} ключ доступу}few{Не вдалось імпортувати {count} ключі доступу}many{Не вдалось імпортувати {count} ключів доступу}other{Не вдалось імпортувати {count} ключа доступу}}</translation>
 <translation id="5371112366564891538">Збільшити розмір тексту</translation>
@@ -1327,6 +1407,7 @@
 <translation id="5443636120437209490">Зручніший вебперегляд за умовчанням</translation>
 <translation id="5444892875087332195">Закладки</translation>
 <translation id="5447973833955560753">Пароль для відновлення</translation>
+<translation id="5448623529214315261">Збережено фотографію <ph name="INDEX" /></translation>
 <translation id="5452354193031718372">Використати надійний пароль:</translation>
 <translation id="5453088693079603292">Які дані про дії збираються</translation>
 <translation id="5454211924362324495">Щоб інші люди не використовували ваш пароль, <ph name="BEGIN_LINK" />змініть його на сайті <ph name="WEBSITE" /><ph name="END_LINK" /></translation>
@@ -1335,11 +1416,11 @@
 <translation id="5467163657366219870">Вимкнути Карти Бета</translation>
 <translation id="5474397204728336997">Сімейні паролі, нові налаштування й багато іншого. Натисніть, щоб дізнатися більше.</translation>
 <translation id="5475793109165786685">{count,plural, =0{Немає імпортованих паролів}=1{Імпортовано {count} пароль}one{Імпортовано {count} пароль}few{Імпортовано {count} паролі}many{Імпортовано {count} паролів}other{Імпортовано {count} пароля}}</translation>
+<translation id="5477188385487393357">Більше не потрібно копіювати й вставляти</translation>
 <translation id="5478327362747197944">Створюйте події в календарі, натиснувши дату на веб-сторінці.</translation>
 <translation id="5482922178977937393">Хочете отримувати сповіщення про новини, спортивні події тощо на основі ваших інтересів?</translation>
 <translation id="5483838506518938965">Готово</translation>
 <translation id="5487521232677179737">Видалити дані</translation>
-<translation id="5491208689472430746">Завдання щодо швидкого видалення виконано.</translation>
 <translation id="5494920125229734069">Вибрати все</translation>
 <translation id="5499648645977734083">Керувати способами оплати…</translation>
 <translation id="5501346139932663133">Додатки Google</translation>
@@ -1360,6 +1441,7 @@
 <translation id="5559567453458728487">Конвертувати одиниці вимірювання на веб-сторінках</translation>
 <translation id="5560088892362098740">Термін дії</translation>
 <translation id="556042886152191864">Кнопка</translation>
+<translation id="5563910365456880646">після завершення завдання "Використати фото, щоб шукати через Google Об’єктив"</translation>
 <translation id="5565871407246142825">Кредитні картки</translation>
 <translation id="5567439033041178034">ДОКЛАДНІШЕ</translation>
 <translation id="5578795271662203820">Шукати зображення в <ph name="SEARCH_ENGINE" /></translation>
@@ -1373,6 +1455,7 @@
 <translation id="5596627076506792578">Інші опції</translation>
 <translation id="560322036295180549">Вимкнено адміністратором організації</translation>
 <translation id="5611398002774823980">Зберегти в обліковому записі</translation>
+<translation id="5612225021788368236">Закрити пропозицію щодо вебпереглядача за умовчанням</translation>
 <translation id="561269594905823128">Натисніть <ph name="BEGIN_BOLD" />Вибрати файл<ph name="END_BOLD" /></translation>
 <translation id="5613297089029360427">Сортувати за категорією "Останні"</translation>
 <translation id="5614553682702429503">Зберегти пароль?</translation>
@@ -1386,8 +1469,8 @@
 <translation id="5632194969640946913">Дізнавайтеся більше, шукаючи інформацію про товари, місця й текст на будь-якій вебсторінці.</translation>
 <translation id="5632485077360054581">Докладніше</translation>
 <translation id="5633237939819267663">{count,plural, =1{Закладку збережено в папці "{title}"}one{{count} закладку збережено в папці "{title}"}few{{count} закладки збережено в папці "{title}"}many{{count} закладок збережено в папці "{title}"}other{{count} закладки збережено в папці "{title}"}}</translation>
-<translation id="564170563478022912">Вийти? Незбережені дані облікового запису буде видалено.</translation>
 <translation id="5642707040609478753">Позначити як непрочитане</translation>
+<translation id="5646376287012673985">Місцезнаходження</translation>
 <translation id="5647096944343801045">Основна точка входу</translation>
 <translation id="5647193778876139879">Натисніть і утримуйте адресу.</translation>
 <translation id="5647702255748985085">Вийти з групи?</translation>
@@ -1399,8 +1482,8 @@
 <translation id="5666313630530585305">Увійдіть в обліковий запис на потрібному вебсайті.</translation>
 <translation id="5669335982068190158">Ви вийшли з облікового запису, коли було скинуто налаштування iPhone. Щоб увійти, натисніть "Продовжити" нижче.</translation>
 <translation id="5669528293118408608">www</translation>
+<translation id="5676124785522323481">Керувати підключеними додатками</translation>
 <translation id="567881659373499783">Версія <ph name="PRODUCT_VERSION" /></translation>
-<translation id="5680012489335339762">Змінити обліковий запис? Незбережені дані облікового запису буде видалено.</translation>
 <translation id="5683499062697987550">Щоб використовувати й зберігати паролі в обліковому записі Google, підтвердьте свою особу.</translation>
 <translation id="5684761169742812828">Цей пароль розкрито через порушення безпеки даних в Інтернеті. Якщо у вас немає часу змінити його прямо зараз, радимо не закривати це попередження – воно слугуватиме для вас нагадуванням.</translation>
 <translation id="5694848685995373177">Збережено на Диску для облікового запису <ph name="USER_EMAIL" />.</translation>
@@ -1412,7 +1495,6 @@
 <translation id="5718049162805123412">Їх слід негайно змінити</translation>
 <translation id="5721040778297053709">Розмістіть кредитну картку в цій рамці</translation>
 <translation id="572328651809341494">Останні вкладки</translation>
-<translation id="5724590854763964497">За умовчанням Gemini отримуватиме доступ до поточної вкладки, коли ви починатимете новий чат. Якщо поділитися вкладками, їх URL-адреси й увесь контент надсилаються в Google, однак ці дані не використовуються для покращення моделей генеративного ШІ. Це налаштування можна будь-коли змінити.</translation>
 <translation id="5724941645893276623">Щоб переглядати веб-сторінки конфіденційно, додайте нову вкладку</translation>
 <translation id="5728072125198221967">Пов’язані сервіси Google</translation>
 <translation id="5728700505257787410">Під час входу в обліковий запис виникла проблема.</translation>
@@ -1427,6 +1509,7 @@
 <translation id="574762237186762643">Події</translation>
 <translation id="5749158352074143502">Продовжити на цій вкладці</translation>
 <translation id="5753021559215751319">Зберегти пароль</translation>
+<translation id="5756200167514420691">Відкривайте вкладки в анонімному режимі, щоб переглядати вебсторінки конфіденційно</translation>
 <translation id="5756525336488841345">Сховати опцію "Закладки"</translation>
 <translation id="5758631781033351321">Тут відображатиметься ваш список читання</translation>
 <translation id="57586589942790530">Недійсний номер картки</translation>
@@ -1443,13 +1526,14 @@
 <translation id="58081802114142635">Ваша історія дій покращує ШІ від Google</translation>
 <translation id="5817176759448082654">Перевірка паролів</translation>
 <translation id="5818161931099046557">Редагувати в обліковому записі Google</translation>
-<translation id="5819208479324046259">Веб-переглядачем керує <ph name="MANAGER" />. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
+<translation id="5819208479324046259">Вебпереглядачем керує <ph name="MANAGER" />. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="5827266244928330802">Safari</translation>
 <translation id="5829649908290113115">Синхронізація…</translation>
 <translation id="5831217499016131155">Google Wallet</translation>
 <translation id="583281660410589416">Невідомий</translation>
 <translation id="5838430324585198889">Спробуйте більше функцій iPad завдяки додаткам Google</translation>
 <translation id="583923961930319521">Використовуйте паролі на всіх пристроях</translation>
+<translation id="5841763734702350465">Запит: "Додай це в мій календар", 3 із 3</translation>
 <translation id="5843013299019689749">Чорний колір фону</translation>
 <translation id="5844284118433003733">Якщо ви ввійшли у свій обліковий запис Google, ці дані зв’язуються з ним. Завдяки цьому ми можемо захищати вас у всіх сервісах Google, наприклад підвищити захист у Gmail після інциденту безпеки.</translation>
 <translation id="5854790677617711513">Понад 30 днів тому</translation>
@@ -1466,6 +1550,7 @@
 <translation id="5898848375214731122">Маса</translation>
 <translation id="5899314093904173337">Щоб отримати доступ до контенту, люди поруч можуть зісканувати цей QR-код за допомогою камери або QR-сканера</translation>
 <translation id="5902752768726620872">{count,plural, =1{{count} нова вкладка}one{{count} нова вкладка}few{{count} нові вкладки}many{{count} нових вкладок}other{{count} нової вкладки}}</translation>
+<translation id="5906163261248594192">День народження Миколи</translation>
 <translation id="5911030830365207728">Google Перекладач</translation>
 <translation id="5912796581727968237">Відкрити Google Гаманець</translation>
 <translation id="5922999516621365983">Перетягніть вкладку сюди, щоб закріпити її.</translation>
@@ -1481,11 +1566,13 @@
 <translation id="5952641243319721872">Скасувати вибір?</translation>
 <translation id="5956112131836209882">Група вкладок "Вкладка". <ph name="TAB_INDEX_IN_GROUP" /> з <ph name="NUMBER_OF_TABS_IN_GROUP" />.</translation>
 <translation id="595769230373966252">Пошук через сервіс <ph name="SEARCH_PROVIDER" /></translation>
+<translation id="5963694076845073027">Наступного разу відкрийте посилання безпосередньо тут</translation>
 <translation id="5963939892571022323">Не вдається створити посилання на виділений текст.</translation>
 <translation id="5968400720580217226">Режим ШІ</translation>
 <translation id="5971459446352190251">Шукати за QR-кодом</translation>
 <translation id="5971872012779224351">{count,plural, =1{Видалено 1 закладку}one{Видалено {count} закладку}few{Видалено {count} закладки}many{Видалено {count} закладок}other{Видалено {count} закладки}}</translation>
 <translation id="5972844218283131174">Не вибирати нічого</translation>
+<translation id="597482816780655631">Gemini – це штучний інтелект, і він може помилятися (зокрема щодо людей). Деякий контент може бути прийнятним не для всіх. Ми переглядаємо чати й використовуємо їх для покращення ШІ від Google. <ph name="BEGIN_LINK" />Докладніше про доступні опції.<ph name="END_LINK" /> Застосовуються <ph name="BEGIN_LINK" />Умови використання<ph name="END_LINK" /> й <ph name="BEGIN_LINK" />Примітка про конфіденційність<ph name="END_LINK" /> Google.</translation>
 <translation id="5976160379964388480">Інші</translation>
 <translation id="5977976211062815271">На цьому пристрої</translation>
 <translation id="5986043348928676121">Далі</translation>
@@ -1493,10 +1580,12 @@
 <translation id="5988097621740394599">Переглядайте зниження цін на вкладках.</translation>
 <translation id="5988851877894965432">Відкривати URL-адреси в Chrome</translation>
 <translation id="599343768974649785">Точний текст</translation>
+<translation id="6000893618966378846">Дані вебперегляду видалено.</translation>
 <translation id="6004988584831654445">Готово! Отримуйте сповіщення про нові завдання.</translation>
 <translation id="6006672969046233841">Нова вкладка</translation>
 <translation id="6011308810877101166">Покращувати підказки в пошуку</translation>
 <translation id="6012140227487808125">Шифрування…</translation>
+<translation id="6014801569448771146">Перевірте свої паролі</translation>
 <translation id="6027619584715411062">Увійдіть в обліковий запис, щоб отримати доступ до закладок, паролів і інших даних на всіх пристроях.</translation>
 <translation id="6027945736510816438">Можливо, ви мали на увазі <ph name="WEBSITE" />?</translation>
 <translation id="6032845897905314562">нова функція</translation>
@@ -1558,7 +1647,6 @@
 <translation id="6193448654517602979">Виберіть вкладки</translation>
 <translation id="6196207969502475924">Голосовий пошук</translation>
 <translation id="6198252989419008588">Змінити PIN-код</translation>
-<translation id="6199783146233591178">Подбайте про себе завдяки Безпечному перегляду з розширеним захистом у реальному часі</translation>
 <translation id="6210079381482819663">Сюди переміщуються вкладки, які не використовуються принаймні <ph name="THRESHOLD" /> дн. Параметри функції можна будь-коли змінити в <ph name="BEGIN_LINK" />налаштуваннях<ph name="END_LINK" />.</translation>
 <translation id="6213281885682386884">Адреси не знайдено</translation>
 <translation id="6218508144653756827">Тема кольору фуксії</translation>
@@ -1571,9 +1659,11 @@
 <translation id="6232329973559504466">Пошук в анонімному режимі</translation>
 <translation id="6234310016144827337">Перевірте з’єднання й повторіть спробу</translation>
 <translation id="6236952928980352967">Відновити попередження</translation>
+<translation id="623755660902014047">Режим читання</translation>
 <translation id="6240553182907836376">Оновіть дані посвідчення особи</translation>
 <translation id="6240601837375010619">Збережіть паспортні дані</translation>
 <translation id="6241132809279377987">Спробуйте більше функцій iPhone завдяки додаткам Google</translation>
+<translation id="6244366663267187541">Виберіть додатки, до яких підключатиметься Gemini</translation>
 <translation id="6247557882553405851">Google Менеджер паролів</translation>
 <translation id="6251835855431997163">Автоматично заповнити значення "<ph name="VALUE" />"</translation>
 <translation id="6253686838150111720">Увійдіть в обліковий запис на вебсайті <ph name="URL" /></translation>
@@ -1581,6 +1671,7 @@
 <translation id="6259928806013786178">Не вдалося перейти в режим читання</translation>
 <translation id="626335165106398104">Gemini працює з іншими сервісами</translation>
 <translation id="6268773951964630964">Шукати скопійоване зображення</translation>
+<translation id="6270944267518310103">Очікування</translation>
 <translation id="6271462272606946663">Сховати опцію "Мобільна версія сайту"</translation>
 <translation id="6271824294945464304">Надсилання пароля</translation>
 <translation id="628251768213143684">Ви будь-коли можете керувати даними, які зберігаються в обліковому записі Google</translation>
@@ -1592,6 +1683,7 @@
 <translation id="6301104306974789820">Отримувати сповіщення про змінення ціни</translation>
 <translation id="6301767200000930965">Aa</translation>
 <translation id="630308129961693966">Виберіть, де буде адресний рядок</translation>
+<translation id="6305257382500066042">Спробувати</translation>
 <translation id="6307241780749477694">Підтвердьте свою особу, щоб отримати доступ до всіх паролів на цьому пристрої</translation>
 <translation id="6307792728709337290">Збережіть картку в обліковому записі Google, щоб автоматично заповнювати її дані під час цієї і майбутніх покупок у Chrome.</translation>
 <translation id="6316141353357700666">Виберіть потрібний пароль зі списку.</translation>
@@ -1614,6 +1706,7 @@
 <translation id="6350745006329795504">Керування пристроями</translation>
 <translation id="6351147166808964033">Відкрити перемикач вкладок</translation>
 <translation id="63519665078626091">Щоб скористатися додатком Web Inspector, підключіться до Safari на комп’ютері за допомогою кабелю й відкрийте пристрій iPad через меню "Розробка". Ви можете ввімкнути меню "Розробка" в розділі "Експертні" в налаштуваннях Safari на комп’ютері.</translation>
+<translation id="6354695695659930684">Введення пароля</translation>
 <translation id="6355820183143562453">Сховати картку "Відстеження цін"</translation>
 <translation id="6355820205320395730">Ненадійні паролі можна легко вгадати, тому переконайтеся, що ваші є безпечними. <ph name="BEGIN_LINK" />Перегляньте інші поради щодо безпеки.<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">Увійдіть, щоб отримати доступ до своїх паролів, закладок тощо.</translation>
@@ -1650,6 +1743,7 @@
 <translation id="6454311990702999318">Недійсні дані</translation>
 <translation id="6459411599807878608">Деталі приховано</translation>
 <translation id="646394917185284261">Files</translation>
+<translation id="6470721056280836221">Google пропонує завдання й відстежує ваш прогрес за допомогою даних про використання функцій. Функцію підвищення рівня можна вимкнути будь-коли.</translation>
 <translation id="6472069383518492189">Тут відображатимуться ваші завантаження</translation>
 <translation id="6476253015009698798">Відстеження цін недоступне для цієї сторінки.</translation>
 <translation id="6476284679642588870">Керувати способами оплати</translation>
@@ -1665,7 +1759,6 @@
 <translation id="6506996418997555004">Надати доступ до групи вкладок "<ph name="GROUP_NAME" />"</translation>
 <translation id="6507973708545996744">Увійдіть в обліковий запис, щоб мати доступ до списку читання на всіх своїх пристроях.</translation>
 <translation id="6518133107902771759">Підтвердити</translation>
-<translation id="6518861084553706202">Вкладки буде закрито, а незбережені дані, зокрема паролі, історію вебперегляду, файли cookie тощо, буде видалено.</translation>
 <translation id="6523575793810663688">Докладніше</translation>
 <translation id="6524082013156754186">Зберегти в обліковому записі</translation>
 <translation id="6524918542306337007">Анонімний режим недоступний</translation>
@@ -1690,6 +1783,7 @@
 <translation id="6585618849026997638">Щоб повернутися на важливу сторінку пізніше, додайте закладку</translation>
 <translation id="6589001036857939353">Об’єднати копії</translation>
 <translation id="659407965921887085">На цій картці показано, де в Інтернеті знизилися ціни на товари, які ви зараз відстежуєте</translation>
+<translation id="6596324345367949437">Сервіс Gemini недоступний в анонімному режимі</translation>
 <translation id="6596481460663245319">Шукати зображення в Google</translation>
 <translation id="6601302169302852717">Зображення збережено в Google Фото в обліковому записі <ph name="USER_EMAIL" /></translation>
 <translation id="6602173570135186741">Автозаповнення й паролі</translation>
@@ -1707,7 +1801,7 @@
 <translation id="6626281667717553020">URI CPS</translation>
 <translation id="6627583120233659107">Редагувати папку</translation>
 <translation id="6629759408545977279">Джерело: <ph name="ORIGINATING_HOST" /></translation>
-<translation id="66306952800092318">Додайте ще один рівень захисту від загроз в Інтернеті.</translation>
+<translation id="6634065271963947588">Щоб переглядати історію тощо, увійдіть в обліковий запис</translation>
 <translation id="6634432609054530164">Адміністратор вашої організації вимкнув режим анонімного перегляду</translation>
 <translation id="6637478299472506933">Помилка завантаження</translation>
 <translation id="6638511529934826365">Масштабувати текст…</translation>
@@ -1728,6 +1822,7 @@
 <translation id="667999046851023355">Документ</translation>
 <translation id="6681791404926413601">{count,plural, =1{Над клавіатурою показується {count} спосіб оплати.}one{Над клавіатурою показується {count} спосіб оплати.}few{Над клавіатурою показуються {count} способи оплати.}many{Над клавіатурою показуються {count} способів оплати.}other{Над клавіатурою показуються {count} способу оплати.}}</translation>
 <translation id="6682680306647339111">Нагадування вилучено</translation>
+<translation id="6683022854667115063">Навушники</translation>
 <translation id="6684262542644248484">Увійдіть в обліковий запис на потрібному вебсайті</translation>
 <translation id="6685259053455152195">Швидкі команди, за допомогою яких можна змінювати налаштування й використовувати функції з адресного рядка.</translation>
 <translation id="6689342293888598653">Білий колір фону</translation>
@@ -1735,7 +1830,7 @@
 <translation id="6705491067826837934">Елементи керування завжди напохваті</translation>
 <translation id="6708501134077648845">Параметри паролів</translation>
 <translation id="6709964700841491574">Режим блокування входу</translation>
-<translation id="6710079714193676716">Веб-переглядачем керує ваша організація. Деякі функції можуть бути недоступними. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
+<translation id="6710079714193676716">Вебпереглядачем керує ваша організація. Деякі функції можуть бути недоступними. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="6713676799463473249">Змінено <ph name="LAST_MODIFICATION_DATE" /></translation>
 <translation id="6722623263381062480">Отримані вкладки</translation>
 <translation id="6722638373100589752">Щоб автоматично заповнювати інформацію, увімкніть опцію "Використовувати картки й квитки в сервісах Google" у налаштуваннях Гаманця</translation>
@@ -1746,8 +1841,10 @@
 <translation id="6732087373923685049">камера</translation>
 <translation id="6736243959894955139">Адреса</translation>
 <translation id="6746338529702829275">Перегляньте дані свого облікового запису</translation>
+<translation id="6749473226660745022">Фото</translation>
 <translation id="6750456911389438250">{count,plural, =1{Імпортовано {count} запис історії}one{Імпортовано {count} запис історії}few{Імпортовано {count} записи історії}many{Імпортовано {count} записів історії}other{Імпортовано {count} запису історії}}</translation>
 <translation id="6751817018972413719">{count,plural, =1{Над клавіатурою показується {count} варіант облікових даних.}one{Над клавіатурою показується {count} варіант облікових даних.}few{Над клавіатурою показуються {count} варіанти облікових даних.}many{Над клавіатурою показуються {count} варіантів облікових даних.}other{Над клавіатурою показуються {count} варіанта облікових даних.}}</translation>
+<translation id="6753460329812070808">Пропозицію вилучено з Chrome</translation>
 <translation id="6755200887046212842">Керувати обліковими записами</translation>
 <translation id="6757899787818440812">Розгорнуто до середини екрана</translation>
 <translation id="6759709389246683070">Ви можете натиснути й утримувати цю вкладку, щоб налаштувати нагадування й повернутися на неї пізніше</translation>
@@ -1757,12 +1854,14 @@
 <translation id="6775952316617222141">Почати чат із Gemini у Chrome у режимі Live</translation>
 <translation id="6779455296366983087">Дані веб-перегляду буде видалено</translation>
 <translation id="6782531425936234573">Експортувати дані</translation>
+<translation id="6789665473250283877">Вилучити <ph name="TOOL_NAME" /></translation>
 <translation id="6791425686608802741">Натисніть "Додати вкладку в нову групу"</translation>
 <translation id="6794476726485507147">Виберіть дату й час, коли має надійти сповіщення з нагадуванням повернутися на цю сторінку</translation>
 <translation id="6797543908718012274">Увімкнути режим читання</translation>
 <translation id="6806550742467879742">Інструменти сторінки</translation>
 <translation id="6807287147325542056">Паролі в інших додатках</translation>
 <translation id="681368974849482173">Закладку творено</translation>
+<translation id="6815692190508268848">Налаштування зовнішнього вигляду застосовано</translation>
 <translation id="681631578600400068">Збережіть дані посвідчення водія</translation>
 <translation id="6825078212112407882">{count,plural, =1{Закладку збережено у вашому обліковому записі Google ({email})}one{{count} закладку збережено у вашому обліковому записі Google ({email}).}few{{count} закладки збережено у вашому обліковому записі Google ({email}).}many{{count} закладок збережено у вашому обліковому записі Google ({email}).}other{{count} закладки збережено у вашому обліковому записі Google ({email}).}}</translation>
 <translation id="6826004672264649705">Ви вже відстежуєте ціну на цей товар. Відкрийте, щоб переглянути історію цін.</translation>
@@ -1807,10 +1906,13 @@
 <translation id="6930162026494574854">Скинути налаштування</translation>
 <translation id="6930799952781667037">Натисніть, щоб змінити на цю мову.</translation>
 <translation id="6932739965694346873"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="MANAGED_STATUS" />.</translation>
+<translation id="6937083164784433305">{count,plural, =1{Ви виконали пошук за 1 фотографією}one{Ви виконали пошук за # фотографією}few{Ви виконали пошук за # фотографіями}many{Ви виконали пошук за # фотографіями}other{Ви виконали пошук за # фотографії}}</translation>
 <translation id="693761253105515415">Налаштуйте код доступу</translation>
+<translation id="6938212956536472404">Цією вкладкою не можна поділитися</translation>
 <translation id="6945221475159498467">Вибрати</translation>
 <translation id="6946722113367118030">Думає</translation>
 <translation id="6950522403736391608">Приховано</translation>
+<translation id="695965663642079255">Зберігайте платіжну інформацію і керуйте нею, щоб швидше оплачувати покупки</translation>
 <translation id="6962809930976936328">Отримуйте інформацію за допомогою Gemini</translation>
 <translation id="6964300328304469089">Зараз вибрано: <ph name="NAME" /> (<ph name="EMAIL" />). Виберіть обліковий запис.</translation>
 <translation id="6964760285928603117">Вилучити з групи</translation>
@@ -1823,11 +1925,13 @@
 <translation id="6987201788018524855">Дізнайтеся про корисні функції, які ви могли не помітити</translation>
 <translation id="6989636517316575338">Запитайте про будь-яку сторінку</translation>
 <translation id="6990519590575500580">FaceTime</translation>
+<translation id="6998236305642926573">Усі завдання</translation>
 <translation id="6998251471716094661">Відстежуйте ціни на товари й отримуйте сповіщення, коли на якомусь сайті знизиться ціна</translation>
 <translation id="7004032350256606903">Адміністратор вашої організації вимагає, щоб ви переглядали веб-сторінки конфіденційно.
 <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
 <translation id="7005768247344091502">Вибрати за умовчанням у налаштуваннях…</translation>
 <translation id="7007970306646738803">Укажіть, що робити з наявними даними вебперегляду на цьому пристрої, зокрема вкладками, історією і паролями.</translation>
+<translation id="701134422972919485">Доступ до мікрофона для цього сайту</translation>
 <translation id="7012978439516925343">Підтвердьте свою особу, щоб створити ключ доступу</translation>
 <translation id="7015418667643980944">Режим розділеного екрана</translation>
 <translation id="7016070607649558507">У вас 1 ненадійний пароль. Змініть його, щоб захистити свої дані.</translation>
@@ -1851,6 +1955,8 @@
 <translation id="7102005569666697658">Завантаження файлу… <ph name="FILE_SIZE" /></translation>
 <translation id="7104701424653979232">Меню → Налаштування → Способи оплати</translation>
 <translation id="7108338896283013870">Сховати</translation>
+<translation id="7116108700874517630">Завдання "Керуйте способами оплати" виконано.</translation>
+<translation id="7119533351103192286">Використовувати Gemini</translation>
 <translation id="7127922377013221748">Сховати панель інструментів</translation>
 <translation id="7128693485119315539">Адміністратор організації зможе бачити дані вебперегляду (зокрема історію і паролі) у вашому керованому обліковому записі й керувати ними.</translation>
 <translation id="713215255510512027"><ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
@@ -1876,6 +1982,7 @@
 <translation id="720399613139435155">Не вдалося перекласти</translation>
 <translation id="7204922488054642675">Персоналізовані новини</translation>
 <translation id="7206979415662233817">Умови використання</translation>
+<translation id="721218676460477064">Підсумуй цю статтю</translation>
 <translation id="7215621211572884440">Спливаючі вікна дозволено</translation>
 <translation id="7218491361283758048">Поштовий індекс</translation>
 <translation id="7221173315674413369">Дізнайтеся про нові функції та поради в розділі "Що нового"</translation>
@@ -1886,6 +1993,7 @@
 <translation id="7233006041370588369">Виберіть пароль.</translation>
 <translation id="723874023660911012">Змінити профіль</translation>
 <translation id="7241135764990439166">Анонімний режим недоступний</translation>
+<translation id="7245288034498365666">Організовуйте роботу й заощаджуйте час</translation>
 <translation id="7253951228444156601">Перевірка паролів…</translation>
 <translation id="7261217796641151584">Поділитися групою</translation>
 <translation id="7266578100016339897">Так ви зможете краще впорядкувати роботу. Це можна будь-коли змінити в налаштуваннях.</translation>
@@ -1895,14 +2003,19 @@
 <translation id="7280980607183752256">Не вдалось імпортувати цей файл</translation>
 <translation id="7282197670900591579">Лимонна тема</translation>
 <translation id="7293429513719260019">Вибрати мову</translation>
+<translation id="72961285530871072">Ваш прогрес у функції "Новий рівень" буде видалено назавжди, а дані про її використання у вашому профілі більше не надсилатимуться в Google.
+
+Ви можете будь-коли знову ввімкнути її.</translation>
 <translation id="7300448350764260141">Додайте ще один рівень захисту від загроз в Інтернеті.</translation>
 <translation id="7311244614769792472">Результатів не знайдено</translation>
 <translation id="7312823817809783355">Ваші завдання</translation>
 <translation id="7313347584264171202">Тут відображатимуться ваші анонімні вкладки</translation>
+<translation id="7318555235645532245">Перехід в анонімний режим виконано.</translation>
 <translation id="7322186060879266048">{count,plural, =1{Над клавіатурою показується {count} варіант автозаповнення.}one{Над клавіатурою показується {count} варіант автозаповнення.}few{Над клавіатурою показуються {count} варіанти автозаповнення.}many{Над клавіатурою показуються {count} варіантів автозаповнення.}other{Над клавіатурою показуються {count} варіанта автозаповнення.}}</translation>
 <translation id="7328162502911382168">(<ph name="COUNT" />)</translation>
 <translation id="7336264872878993241">Завантажено <ph name="PERCENT" />%</translation>
 <translation id="7345061034321640811">Імпорт заборонено</translation>
+<translation id="7346922058131593019">Над чим ви хочете попрацювати, <ph name="USER_FIRST_NAME" />?</translation>
 <translation id="7347998088283246662">Імпортуйте паролі, історію, закладки тощо</translation>
 <translation id="7352651011704765696">Виникли проблеми</translation>
 <translation id="7357999308187750900">Переглянути всі</translation>
@@ -1926,6 +2039,7 @@
 <translation id="7412027924265291969">Продовжити</translation>
 <translation id="741204030948306876">Увімкнути</translation>
 <translation id="7419565702166471774">Завжди використовувати надійні з’єднання</translation>
+<translation id="7423098979219808738">Спершу запитувати</translation>
 <translation id="7425053386765766120">Додати спосіб оплати…</translation>
 <translation id="7425346204213733349">Зміни в закладках, історії, паролях та інших налаштуваннях більше не синхронізуватимуться з вашим обліковим записом Google. Однак наявні дані залишаться у вашому обліковому записі.</translation>
 <translation id="742664698522525515">Не видаляти групу?</translation>
@@ -1948,15 +2062,17 @@
 <translation id="7464143666517313304">Буде видалено адреси, збережені на цьому пристрої.</translation>
 <translation id="7468373585447318060">Дізнавайтеся про зниження цін на всі товари, які відстежуєте.</translation>
 <translation id="746872191028309255">Купуйте товари, які бачите у видошукачі камери або фотогалереї.</translation>
-<translation id="7469215556134875318">відтоді, як почали використовувати функцію "Перевірка паролів"</translation>
 <translation id="7471557245617580330">Створити нову вкладку</translation>
 <translation id="7473555040328423550">Додати вкладку</translation>
+<translation id="7474043404939621342">Налаштування панелі інструментів</translation>
 <translation id="7476548258282096076">На цій картці відображаються сайти, які ви відвідуєте найчастіше.</translation>
+<translation id="7482823403440483089">Покращене автозаповнення</translation>
 <translation id="7484645889979462775">Ніколи для цього сайта</translation>
 <translation id="7486006552035434095">Синхронізуйте свої пристрої</translation>
 <translation id="7491131399623468277">Перейти до налаштувань…</translation>
 <translation id="7491161827858509164">Щоб переглянути завантажені раніше файли, відкрийте додаток <ph name="BEGIN_LINK" />Файли<ph name="END_LINK" /></translation>
 <translation id="7498234416455752244">Продовжити редагування</translation>
+<translation id="7498557042323380380">Налаштуйте сезонний вигляд сторінки нової вкладки</translation>
 <translation id="7500244509706269886">Заповнити форму автоматично</translation>
 <translation id="7504841985386528758">відтоді, як дізналися про групи вкладок</translation>
 <translation id="750493650310597496">Вибрано 0</translation>
@@ -1981,6 +2097,7 @@
 <translation id="7561982940498449837">Закрити меню</translation>
 <translation id="7566349809380613217">Відкрити спільну групу "<ph name="GROUP_TITLE" />" (<ph name="CREATION_TEXT" />), яка містить стільки вкладок: <ph name="NUMBER_OF_TABS" /></translation>
 <translation id="7567579665882069209">Закладки приховано</translation>
+<translation id="7575664680938145959">Відкривайте одним дотиком</translation>
 <translation id="7577900504646297215">Керувати інтересами</translation>
 <translation id="7582666837709186351">Перекладайте текст на фотографіях або навколишніх об’єктах за допомогою камери.</translation>
 <translation id="7582857256643797524">Це налаштування ввімкнено на вашому пристрої</translation>
@@ -1991,10 +2108,10 @@
 <translation id="7603308509262646847">Автоматично заповнити ім’я власника картки (<ph name="NAME" />)</translation>
 <translation id="7603852183842204213">Сплив.вікна блок. (<ph name="NUMBER_OF_BLOCKED_POPUPS" />)</translation>
 <translation id="7605594153474022051">Синхронізація не працює</translation>
-<translation id="7606639338662398635">Групи вкладок</translation>
 <translation id="760667371114328991">Вимкнути сповіщення для перевірки безпеки</translation>
 <translation id="7612619742409846846">Ви ввійшли в обліковий запис Google як</translation>
 <translation id="7612849887607288481">Відкрити меню прототипів ШІ</translation>
+<translation id="7618220760967055820">Виберіть, яку кнопку показувати на панелі інструментів</translation>
 <translation id="7620522820075868385">Скасувати</translation>
 <translation id="762078666799342162">Попередні завантаження можна переглянути в додатку <ph name="BEGIN_LINK" />Файли<ph name="END_LINK" /></translation>
 <translation id="7638584964844754484">Неправильна парольна фраза</translation>
@@ -2003,7 +2120,9 @@
 <translation id="7642277834834046856">Зниження цін на вкладках</translation>
 <translation id="7646263789464975852">Меню → Налаштування → Перевірка безпеки</translation>
 <translation id="7646772052135772216">Синхронізація паролів не працює</translation>
+<translation id="7647899850076995563">Шукайте за допомогою камери через Google Об’єктив</translation>
 <translation id="764827086632467055">Натисніть "Веб-переглядач за умовчанням"</translation>
+<translation id="7648666127045672239">Відкривайте посилання одним дотиком</translation>
 <translation id="7649070708921625228">Довідка</translation>
 <translation id="765555660695722850">Буде видалено адреси, збережені на цьому пристрої, а також деяку інформацію з вашого облікового запису Google, але не основні дані, такі як ім’я або домашня адреса.</translation>
 <translation id="765631330137769217">Натисніть "Зберегти", щоб легко отримати доступ до цього пароля під час наступного входу</translation>
@@ -2011,15 +2130,18 @@
 <translation id="7662316065255305764">Інформація про сайт</translation>
 <translation id="7665369617277396874">Додати обліковий запис</translation>
 <translation id="7666861622396822790">Ви можете змінити цей параметр у <ph name="BEGIN_LINK" />налаштуваннях контенту<ph name="END_LINK" />.</translation>
+<translation id="7669448795744969014">Ви ввійшли як <ph name="USER_EMAIL" />, підписка Google. Відкрити меню облікового запису.</translation>
 <translation id="7669493687462784703">Продовжити завантаження профілю конфігурації з веб-сайту <ph name="WEBSITE" />?</translation>
 <translation id="7673346542062368520">Щоб переглядати веб-сторінки в анонімному режимі, проведіть пальцем ліворуч по екрану.</translation>
 <translation id="7679915578945954324">Адреси сайтів скопійовано</translation>
+<translation id="76830702375944649">Завдання "Створіть групу вкладок" виконано.</translation>
 <translation id="7695953765525234038">Рядок пошуку</translation>
 <translation id="7696316012653762532">Опції перекладу сторінки</translation>
 <translation id="7700527812567437847">Шукати на екрані за допомогою Google Об’єктива</translation>
 <translation id="7701040980221191251">Немає</translation>
 <translation id="7702428539671224160">Автозаповнення платіжної інформації на сайті <ph name="URL" /></translation>
 <translation id="7708994397325774423">Отримайте доступ до всіх своїх паролів</translation>
+<translation id="7710096647785049958">Заощаджуйте час на кожному посиланні</translation>
 <translation id="7711440461521638739">Ви не використовуєте паролі повторно</translation>
 <translation id="7712361583414030698">Перегляд офлайн-версії</translation>
 <translation id="7719038820139380048">Увійдіть, щоб отримувати контент на основі ваших інтересів.</translation>
@@ -2032,6 +2154,7 @@
 <translation id="7738120385185846461">Повідомити про проблему</translation>
 <translation id="7744192722284567281">Знайдено в порушеннях безпеки даних</translation>
 <translation id="7749790401023484470">Ви не вибрали текст.</translation>
+<translation id="7753518506804173312">Закріплюйте улюблені сайти, щоб пізніше легко їх відкривати</translation>
 <translation id="7757015014239760147">Немає імені користувача ••••••••</translation>
 <translation id="775755486779745798">Автоматично заповнити місяць закінчення строку дії (<ph name="MONTH" />)</translation>
 <translation id="7758789811447313947">Фіолетова тема</translation>
@@ -2041,6 +2164,7 @@
 <translation id="7772948288262733182">З поверненням</translation>
 <translation id="777637629667389858">Якщо ви ввійшли в обліковий запис, ця функція захищає вас у всіх сервісах Google.</translation>
 <translation id="7776604279034196531">Відображати в адресному рядку опцію ввімкнути режим читання, коли він доступний</translation>
+<translation id="7780992949171378848">Надсилати сайтам запити на відмову від використання ваших даних</translation>
 <translation id="7781829728241885113">Учора</translation>
 <translation id="7788474973847076315">Зняти фото</translation>
 <translation id="7788868432173225918">Закрити розгорнуте вікно</translation>
@@ -2054,6 +2178,7 @@
 <translation id="78146569776629510">Завантаження</translation>
 <translation id="7815852444315004084">Сховати</translation>
 <translation id="7825973332242257878">Групи вкладок</translation>
+<translation id="7828344837949522075">Показати підказку</translation>
 <translation id="7839994177130598711">Тепер учасники сімейної групи зможуть використовувати ваші ім’я користувача й пароль, коли входитимуть на сайті <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" /> за допомогою Google Менеджера паролів.</translation>
 <translation id="7841180087127694526">Шукати скопійований текст</translation>
 <translation id="7841418003178675048">Виберіть картки, які відображатимуться на сторінці нової вкладки.</translation>
@@ -2069,6 +2194,7 @@
 <translation id="7857520352710212030">Сайт закріплено</translation>
 <translation id="7859988229622350291">Мови, з яких не потрібно перекладати</translation>
 <translation id="7863211248337747225">Завантажити додаток</translation>
+<translation id="7863990181930071932">Доступ до геоданих вимкнено</translation>
 <translation id="7865127013871431856">Параметри перекладу</translation>
 <translation id="7866872729285243843">Щоб мати доступ до списку читання на всіх своїх пристроях, увімкніть опцію "Список читання" в налаштуваннях.</translation>
 <translation id="7874107544081154809">Автоматично заповнити форму даними з клітинки "<ph name="CELL_ACCESSIBILITY_LABEL" />"</translation>
@@ -2103,6 +2229,7 @@
 <translation id="7972837668077967426">Canvas</translation>
 <translation id="7975036700432177008">Спробувати</translation>
 <translation id="797588153137233716">Меню → Історія → Видалити дані вебперегляду</translation>
+<translation id="7977029776654598145">Призначення</translation>
 <translation id="7977451675950311423">Попереджає, якщо ви використовуєте пароль, який було зламано через порушення безпеки даних.</translation>
 <translation id="797824194429476746">Вкладки залишатимуться відкритими на цьому пристрої, однак групу буде видалено назавжди.</translation>
 <translation id="7982789257301363584">Мережа</translation>
@@ -2110,6 +2237,7 @@
 <translation id="7987685713885608670">З міркувань додаткового захисту шифруйте паролі на пристрої, перш ніж вони збережуться в Менеджері паролів Google.</translation>
 <translation id="798991908416757345">Групи вкладок недоступні</translation>
 <translation id="7993170188789685695">Двічі торкніться, щоб закрити це сповіщення.</translation>
+<translation id="799539252161113331">Завдання "Шукайте об’єкти на екрані через Google Об’єктив" виконано.</translation>
 <translation id="7996239959906074962">Налаштування…</translation>
 <translation id="800361585186029508">Відкриває введені URL-адреси в Google Chrome.</translation>
 <translation id="8005666035647241369">У Менеджері паролів Google на цьому пристрої</translation>
@@ -2118,6 +2246,7 @@
 <translation id="8011489434346330032">Web Inspector</translation>
 <translation id="8014007212279733632">Підтверджувати особу під час автоматичного заповнення чутливої інформації</translation>
 <translation id="8015826420689927262">Видалити вкладений файл</translation>
+<translation id="8016869623424294549">Ви збираєтеся змінити профіль</translation>
 <translation id="8017015647846870183">З Google Менеджера паролів, зокрема паролі й ключі доступу</translation>
 <translation id="802154636333426148">Не вдалося завантажити</translation>
 <translation id="8023170444051056234">Ви відразу втратите доступ до групи вкладок "<ph name="GROUP_NAME" />", і її буде видалено з усіх ваших пристроїв</translation>
@@ -2129,13 +2258,14 @@
 <translation id="8035133914807600019">Нова папка…</translation>
 <translation id="8035412398498507358">Фото</translation>
 <translation id="8037713009824540257">Додати сайт</translation>
+<translation id="8038078082340255234">Звіт про ринок</translation>
 <translation id="8040407350301524547">Щоб переглянути варіанти маршруту, натисніть "Прокласти маршрут".</translation>
 <translation id="804427445359061970">Тут відображатимуться вкладки, які ви відкрили на інших пристроях</translation>
+<translation id="8051193500142930381">Функції, яким потрібна камера, не працюватимуть</translation>
 <translation id="8058655154417507695">Рік закінчення терміну дії</translation>
 <translation id="8059312861912872211">{count,plural, =1{{count} закладка}one{{count} закладка}few{{count} закладки}many{{count} закладок}other{{count} закладки}}</translation>
 <translation id="8059533439631660104">Згортає розділ.</translation>
 <translation id="8061584726507121204">Історія</translation>
-<translation id="8064946459644399612">Налаштування сторінки нової вкладки застосовано</translation>
 <translation id="8065136076319366194">Не рекомендується зберігати</translation>
 <translation id="8065556469005366939">Надайте доступ до вкладок, щоб отримувати доречніші відповіді</translation>
 <translation id="8069394452933076548">Укажіть, коли вкладки, якими ви давно не користувалися, мають переміщуватися в розділ "Неактивні вкладки".</translation>
@@ -2151,6 +2281,8 @@
 <translation id="8102130909719902723">Н</translation>
 <translation id="8105368624971345109">Вимкнути</translation>
 <translation id="8106442513853561174">Ділитися даними про точне місцезнаходження</translation>
+<translation id="8110348296858341492">Отримуйте відповіді в режимі ШІ в Пошуку Google</translation>
+<translation id="8110894698020598040">{count,plural, =1{1 пароль заповнено автоматично}one{# пароль заповнено автоматично}few{# паролі заповнено автоматично}many{# паролів заповнено автоматично}other{# пароля заповнено автоматично}}</translation>
 <translation id="8114753159095730575">Доступне завантаження файлу. Параметри можна знайти внизу екрана.</translation>
 <translation id="8123502380991596210">Сховати опцію "Що нового"</translation>
 <translation id="8123953306357309250">Скасувати синхронізацію? Ви можете будь-коли ввімкнути синхронізацію в налаштуваннях.</translation>
@@ -2170,6 +2302,7 @@
 <translation id="8184895727539791845">Щоб дозволити Gemini використовувати вашу камеру, увімкніть її в налаштуваннях iOS</translation>
 <translation id="8185076488803799132">Імпорт</translation>
 <translation id="8187200657863701733">Поточний рівень Chrome</translation>
+<translation id="8189484403434216074">Створіть групу вкладок</translation>
 <translation id="8189615296021678665">Натисніть "Зберегти", щоб легко отримати доступ до цього пароля під час наступного входу.</translation>
 <translation id="8193953846147532858"><ph name="BEGIN_LINK" />Ваші пристрої<ph name="END_LINK" /> · <ph name="EMAIL" /></translation>
 <translation id="8195191503358432289">Додати пароль</translation>
@@ -2187,20 +2320,23 @@
 <translation id="8232956427053453090">Зберігати дані</translation>
 <translation id="8233237502828137700">Закрити рекламний банер</translation>
 <translation id="823339794112333264">Увімкнути мікрофон</translation>
+<translation id="8240217649914883113">Додай це в мій календар</translation>
+<translation id="824379025871762038">Ніколи не дозволяти</translation>
+<translation id="8244387390464017490">Налаштувати нову вкладку</translation>
 <translation id="8250920743982581267">Документи</translation>
-<translation id="8252980988000695656">Завдання щодо Google Об’єктива виконано.</translation>
 <translation id="8258734532103758067">Дані експортовано</translation>
 <translation id="8258999165172757081">Додано</translation>
 <translation id="8261506727792406068">Видалити</translation>
 <translation id="82619448491672958">Переглянути інші вкладки</translation>
+<translation id="8262563499355483764">Chrome більше не пропонуватиме цю інформацію. Джерело не буде видалено.</translation>
 <translation id="8263228331881858381">Ключ доступу збережено</translation>
 <translation id="8263809106706527890">Можливо, параметри вебпереглядача за умовчанням змінилися. Ви можете перевірити їх у налаштуваннях.</translation>
 <translation id="8264966119170358612">Деякі ваші збережені паролі було розкрито через порушення безпеки даних стороннього сервісу. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
+<translation id="8265730590513812063">Відкрийте меню Chrome</translation>
 <translation id="826614135184049678">Ви вийшли з облікового запису <ph name="USER_NAME" />, коли було скинуто налаштування iPad. Щоб увійти знову, натисніть "Продовжити" нижче.</translation>
 <translation id="8270320981823560179">Диск</translation>
 <translation id="8274795744553482834">Ви збираєтеся змінити профіль</translation>
 <translation id="8275068909952022340">Більше…</translation>
-<translation id="8280797717392145626">Отримано посилання</translation>
 <translation id="8281781826761538115">За умовчанням – <ph name="DEFAULT_LOCALE" /></translation>
 <translation id="8281886186245836920">Пропустити</translation>
 <translation id="8282657446819506217">Відкрити в групі вкладок</translation>
@@ -2231,6 +2367,7 @@
 <translation id="8368198938968349418">Увімкнути автозаповнення…</translation>
 <translation id="8370406443343902172">Перейти до налаштувань…</translation>
 <translation id="8370929854657845191">Розгорнути до середини екрана</translation>
+<translation id="8371494817541821097">Ключ доступу створено <ph name="DATE" /></translation>
 <translation id="8372471489238799313">{count,plural, =1{Видалити адресу}one{Видалити адреси}few{Видалити адреси}many{Видалити адреси}other{Видалити адреси}}</translation>
 <translation id="8378714024927312812">Профілем керує ваша організація</translation>
 <translation id="8385363453480067273">Шукайте об’єкти за допомогою Google Об’єктива</translation>
@@ -2238,6 +2375,7 @@
 <translation id="8393700583063109961">Надіслати повідомлення</translation>
 <translation id="8393889347136007944">Вкладки, які не використовуються протягом <ph name="THRESHOLD" /> дн.</translation>
 <translation id="8395180897620197612">Припинити запис у журналі</translation>
+<translation id="8399253661151100858">Сайт <ph name="SITE_DOMAIN" /> може отримувати доступ до вашого мікрофона, коли ви відвідуєте його</translation>
 <translation id="8407669440184693619">Немає паролів для цього сайту</translation>
 <translation id="8407831512155324054">Ваші паролі надійні</translation>
 <translation id="8414283596511250978">Ніколи не забувайте свої паролі</translation>
@@ -2252,6 +2390,7 @@
 <translation id="8439758443371991593">Сховати опцію "Додати в список читання"</translation>
 <translation id="8443986842926457191">URL-адреса містить більше ніж 2048 символів</translation>
 <translation id="8449869326050867919">Пароль надіслано</translation>
+<translation id="8458009459729013424">Сайт <ph name="SITE_DOMAIN" /> може отримувати доступ до вашої камери, коли ви відвідуєте його</translation>
 <translation id="8461708300275916315">Якщо вам не виповнилося 18 років</translation>
 <translation id="8473815223723723001">Редагувати зображення за допомогою Gemini</translation>
 <translation id="8473863474539038330">Адреси й інше</translation>
@@ -2343,6 +2482,7 @@
 <translation id="8706806585855470492">Ви зможете ділитися групами вкладок, приєднуватися до них і працювати в них разом з іншими користувачами</translation>
 <translation id="8709409604518538305">Вкладки закрито</translation>
 <translation id="8712637175834984815">OK</translation>
+<translation id="8717519179050551968">Зручніший вебперегляд без вставки посилань</translation>
 <translation id="8717864919010420084">Скопіювати посилання</translation>
 <translation id="8722229818691036192">Облікові записи на цьому пристрої</translation>
 <translation id="8722649775263832315">Натисніть або виділіть об’єкт, щоб виконати пошук за допомогою Google Об’єктива</translation>
@@ -2370,9 +2510,11 @@
 <translation id="8786100550345425552">Змінити дозволи</translation>
 <translation id="878871978861915380">Сховати модуль "Відстеження цін"</translation>
 <translation id="8792626944327216835">мікрофон</translation>
+<translation id="8795809107245894196">Скористайтеся Перевіркою паролів, щоб переконатися, що ваші паролі надійні</translation>
 <translation id="8796634520835503150">Режим читання доступний</translation>
 <translation id="8803526663383843427">Коли функцію ввімкнено</translation>
 <translation id="8803639129939845298">Безпечно</translation>
+<translation id="8809212245338455710">Підписка <ph name="AI_TIER_NAME" /></translation>
 <translation id="8813277370772331957">Нагадати пізніше</translation>
 <translation id="8814308045751067027">Щоб використовувати функцію Live, надайте Chrome доступ до мікрофона в налаштуваннях</translation>
 <translation id="8814719628147284151">Продовжити</translation>
@@ -2384,6 +2526,7 @@
 <translation id="882557203579758546">Знайти на сторінці…</translation>
 <translation id="8829809207373502270">Цей ключ доступу більше не працює. Його видалено із сайту <ph name="WEBSITE" />. Невдовзі він зникне й звідси. <ph name="BEGIN_LINK" />Про ключі доступу<ph name="END_LINK" /></translation>
 <translation id="8831208860914609320">Закрити всі неактивні</translation>
+<translation id="8831871601813227635">Застосовуються <ph name="BEGIN_LINK" />Умови використання<ph name="END_LINK" /> Google, <ph name="BEGIN_LINK" />Примітка про конфіденційність<ph name="END_LINK" /> і <ph name="BEGIN_LINK" />Умови використання геоданих у Кореї<ph name="END_LINK" />. Ми переглядаємо чати й використовуємо їх для покращення ШІ від Google. Gemini – це штучний інтелект, і він може помилятися (зокрема щодо людей). Деякий контент може бути прийнятним не для всіх. Ви можете <ph name="BEGIN_LINK" />керувати історією дій<ph name="END_LINK" />, зокрема інформацією про своє місцезнаходження. <ph name="BEGIN_LINK" />Докладніше про доступні опції.<ph name="END_LINK" /></translation>
 <translation id="8837654851594567190">Сортувати за категорією "Видавець"</translation>
 <translation id="884351711508006491">Ваша інформація зберігається на пристрої.</translation>
 <translation id="8844136307393039959">Зниження ціни на відстежуваний товар</translation>
@@ -2400,6 +2543,7 @@
 <translation id="8879952635974818770">Персоналізований контент</translation>
 <translation id="8887595428614802520">Закрити всі вкладки й групи</translation>
 <translation id="8888595487174963247">Вилучити нагадування</translation>
+<translation id="8890516388109605451">Джерела</translation>
 <translation id="8893208530912252670">Відео</translation>
 <translation id="8898822736010347272">Надсилає в Google URL-адреси відвіданих сторінок, обмежену системну інформацію та вміст деяких сторінок, щоб виявляти нові загрози та захищати всіх користувачів в Інтернеті.</translation>
 <translation id="8900845556227858314">Вебпереглядач</translation>
@@ -2433,17 +2577,18 @@
 <translation id="8988107725234939347"><ph name="WEBSITE_TITLE" />, закріплений сайт</translation>
 <translation id="8990960056509724223">Цей файл не можна зберегти через правила вашої організації</translation>
 <translation id="8998289560386111590">Недоступно на вашому пристрої</translation>
-<translation id="9003263770394939629">Запропоновано Gemini. Ви можете керувати розширеним автозаповненням у налаштуваннях.</translation>
 <translation id="9003677638446136377">Перевірити ще раз</translation>
 <translation id="9006453925669499173">Меню → Нова анонімна вкладка</translation>
 <translation id="9008201768610948239">Ігнорувати</translation>
 <translation id="9012585441087414258">Захищає від відомих небезпечних веб-сайтів, завантажень і розширень. Якщо сторінка виконує підозрілі дії, URL-адреси й фрагменти контенту надсилаються в Безпечний перегляд Google.</translation>
 <translation id="9013605037177245304">Увімкнути сповіщення</translation>
 <translation id="9029650858822697271">Ви вийшли з облікового запису</translation>
+<translation id="9030785788945687215">Gmail</translation>
 <translation id="9032405509996909363">Підтвердити видалення даних вебперегляду</translation>
-<translation id="9035699147763101514">Працює на основі персоналізованого інтелекту в Gemini. Параметри можна змінити в налаштуваннях.</translation>
+<translation id="9038526468059454274">Підсумовуйте будь-що з</translation>
 <translation id="9039373489628511875">Трафік</translation>
 <translation id="9042893549633094279">Конфіденційність і безпека</translation>
+<translation id="9044703854323320868">Повідомлення Gmail <ph name="INDEX" /></translation>
 <translation id="9055291197094969722">Упорядковуйте відкриті вкладки в групи, щоб працювати ефективніше</translation>
 <translation id="9055580485132823283">Ви збираєтеся видалити паролі ({password_count}), ключі доступу ({passkey_count}) та список сайтів і додатків, для яких вирішили не зберігати дані для входу. Облікові записи, створені для сайтів і додатків, не видалятимуться.</translation>
 <translation id="9057030985451135243">Докладніше про спільні групи вкладок</translation>
@@ -2480,6 +2625,7 @@
 <translation id="9148126808321036104">Увійти знову</translation>
 <translation id="9149866541089851383">Редагувати...</translation>
 <translation id="9152637745605628097">Виберіть тему, колір або завантажте зображення</translation>
+<translation id="9153159728062222866">Більше не потрібно копіювати й вставляти</translation>
 <translation id="9159628751968616911">Надіслати вебсторінку</translation>
 <translation id="9162412286847966593">Дані й записи вашої організації не використовуватимуться для покращення моделей генеративного ШІ. <ph name="BEGIN_LINK" />Про вашу конфіденційність і Gemini<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">Увімкніть автозаповнення паролів</translation>
@@ -2494,6 +2640,7 @@
 <translation id="9203951165704618409">Щоб налаштувати веб-перегляд, ви можете перемістити адресний рядок згори вниз.</translation>
 <translation id="9205189991633470489">Блокування анонімних вкладок</translation>
 <translation id="9206887540681440657">Швидкість</translation>
+<translation id="9218430445555521422">Використовувати за умовчанням</translation>
 <translation id="9219103736887031265">Зображення</translation>
 <translation id="9219154867334666734">Шукати вкладки…</translation>
 <translation id="9223358826628549784">Звіт про аварійне завершення роботи надіслано.</translation>
@@ -2514,6 +2661,7 @@
 <translation id="954667170699278022">Список читання</translation>
 <translation id="956066588046842680">Згідно з правилами вашої організації імпортувати ці дані заборонено.</translation>
 <translation id="956218893102219091">Щоб отримувати найточніші відповіді від Gemini, використовуйте точне місцезнаходження замість приблизного, яке визначається на основі IP-адреси. <ph name="BEGIN_LINK" />Докладніше<ph name="END_LINK" /></translation>
+<translation id="960590623979248167">Показувати гіперпосилання</translation>
 <translation id="961856697154696964">Видалити дані вебперегляду</translation>
 <translation id="963102227019621224">Історія додатків і вебпошуку</translation>
 <translation id="965259330007686240">Створити зображення за допомогою Gemini</translation>

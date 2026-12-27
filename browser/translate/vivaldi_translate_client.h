@@ -92,6 +92,7 @@ class VivaldiTranslateClient
   PrefService* GetPrefs() override;
   std::unique_ptr<translate::TranslatePrefs> GetTranslatePrefs() override;
   language::AcceptLanguagesService* GetAcceptLanguagesService() override;
+  bool IsReadingModeOpen() const override;
 
   bool ShowTranslateUI(translate::TranslateStep step,
                        const std::string& source_language,
@@ -99,9 +100,6 @@ class VivaldiTranslateClient
                        translate::TranslateErrors error_type,
                        bool triggered_from_menu) override;
   bool IsTranslatableURL(const GURL& url) override;
-
-  void CheckIfPdfIsTranslatable(
-      base::OnceCallback<void(bool)> callback) override;
 
   // TranslateDriver::LanguageDetectionObserver implementation.
   void OnLanguageDetermined(
@@ -118,7 +116,8 @@ class VivaldiTranslateClient
   // language) is ready.
   void ManualTranslateWhenReady();
 #endif
-  void SetPredefinedTargetLanguage(const std::string& translate_language_code);
+  void SetPredefinedTargetLanguage(const base::i18n::LanguageTag& language,
+                                   bool should_auto_translate);
 
  private:
   explicit VivaldiTranslateClient(content::WebContents* web_contents);

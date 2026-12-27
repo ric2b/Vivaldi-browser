@@ -6,7 +6,7 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
-#include "chrome/browser/glic/public/glic_actuation_tracker.h"
+#include "chrome/browser/glic/public/glic_perf_traits_tracker.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 #include "components/performance_manager/public/features.h"
@@ -48,7 +48,7 @@ class ActiveTabTracker : public TabModelObserver {
   ActiveTabTracker& operator=(const ActiveTabTracker&) = delete;
   ~ActiveTabTracker() override = default;
 
-  void DidSelectTab(TabAndroid* tab, TabModel::TabSelectionType type) override {
+  void DidSelectTab(TabAndroid* tab) override {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (tab == active_tab_) {
       return;
@@ -284,13 +284,8 @@ PageLiveStateDecoratorHelper::PageLiveStateDecoratorHelper() {
   content::DevToolsAgentHost::AddObserver(this);
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  if (base::FeatureList::IsEnabled(features::kGlicActuationPriorityVoter)) {
-    actuating_changed_callback_subscription_ =
-        glic::GlicActuationTracker::GetInstance()->AddActuatingChangedCallback(
-            base::BindRepeating(
-                &PageLiveStateDecoratorHelper::OnGlicActuatingChanged,
-                base::Unretained(this)));
-  }
+  glic_perf_traits_observation_.Observe(
+      glic::GlicPerfTraitsTracker::GetInstance());
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }
 
@@ -388,11 +383,23 @@ void PageLiveStateDecoratorHelper::OnPageNodeCreatedForWebContents(
   new WebContentsObserver(web_contents, this);
 }
 
-void PageLiveStateDecoratorHelper::OnGlicActuatingChanged(
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+void PageLiveStateDecoratorHelper::OnGlicActuationStateChanged(
     content::WebContents* web_contents,
     GlicActuationState state) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  PageLiveStateDecorator::SetGlicActuationState(web_contents, state);
+  if (base::FeatureList::IsEnabled(features::kGlicActuationPriorityVoter)) {
+    PageLiveStateDecorator::SetGlicActuationState(web_contents, state);
+  }
 }
+
+void PageLiveStateDecoratorHelper::OnIsGlicPinnedToVisibleInstanceChanged(
+    content::WebContents* web_contents,
+    bool is_pinned_to_visible) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  PageLiveStateDecorator::SetIsGlicPinnedToVisibleInstance(
+      web_contents, is_pinned_to_visible);
+}
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
 }  // namespace performance_manager

@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="lv">
-<translation id="1035560095760914532">Novietojiet pārlūku Chrome apakšējā apgabalā, lai jebkurā laikā varētu tam piekļūt</translation>
 <translation id="1076643793026027628">Pārlūkā Chrome YouTube inkognito saites tiek automātiski atvērtas inkognito režīmā.</translation>
 <translation id="1081114897601629648">Tālāk norādītās paroles netika importētas Google paroļu pārvaldniekā, jo tās neatbilst prasībām.</translation>
 <translation id="1086486568852410168">Meklēt, izmantojot Google Lens</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">No pārlūka Chrome</translation>
 <translation id="124228879633599436">Jūsu pārlūka Chrome versija ir novecojusi. Atjauniniet to, lai gādātu par savu drošību.</translation>
 <translation id="1258531953614971819">Chrome padoms: pārvietojiet pārlūku Chrome uz sākuma ekrānu</translation>
+<translation id="1333577334443425318">Iestatiet pārlūku Chrome kā noklusējuma pārlūku, lai nevajadzētu kopēt saites no citām lietotnēm.</translation>
 <translation id="1333745675627230582">Spēlēt Chrome dinozaura spēli</translation>
 <translation id="1343830902827845050">Pierakstīšanās pārlūkā Chrome</translation>
 <translation id="1352919863522755794">Google paroļu pārvaldnieks nevarēja pārbaudīt paroles. Pārbaudiet interneta savienojumu.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Lai visās ierīcēs sinhronizētu savas cilnes, paroles un maksājumu informāciju, iestatiet pārlūku Chrome kā noklusējuma pārlūku</translation>
 <translation id="1504372625950710826">Pārlūkā Chrome nevarēja pārbaudīt atjauninājumu pieejamību. Pārbaudiet interneta savienojumu.</translation>
 <translation id="1516692594929310090">Pārlūkā Chrome atver ciļņu režģi.</translation>
-<translation id="152319127067424683">Varat ātrāk piekļūt pārlūkam Chrome no iPhone tālruņa lietotņu sadaļas.</translation>
 <translation id="1526327845902180576">Kad iestatījums ir ieslēgts
 <ph name="BEGIN_INDENT" /> • Palīdziet uzlabot pārlūku Chrome visiem lietotājiem, kuri to izmanto līdzīgi jums.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Svarīga informācija
 <translation id="1554731936187952550">Jūs izmantojat Chrome visaugstāko drošības līmeni pret kaitīgām vietnēm</translation>
 <translation id="155816064895200734">Pārlūka Chrome iestatīšana par noklusējuma pārlūku</translation>
 <translation id="1580570086594302477">Atver jaunu Chrome inkognito cilni.</translation>
+<translation id="1605168141396675642">Aizmirstiet par apgrūtinošo kopēšanu. Atveriet saites tieši pārlūkā Chrome.</translation>
 <translation id="1646463005043273333">Atver Chrome iestatījumu, ar kuru var iestatīt pārlūku Chrome par noklusējuma pārlūku.</translation>
+<translation id="1665695109862533986">Iestatiet Chrome kā noklusējuma pārlūku, lai atvērtu saites ar vienu pieskārienu.</translation>
+<translation id="1668930590094369898">Izmantot Chrome kā noklusējuma pārlūku</translation>
 <translation id="1670609221633730681">Chrome padoms: izvēlieties adreses joslas pozīciju</translation>
 <translation id="1683863426423719967">Lai saņemtu atgādinājumus par cilnēm no pārlūka Chrome, ieslēdziet paziņojumus iOS iestatījumos.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Paroļu saglabāšana pārlūkā Chrome</translation>
 <translation id="1790080846677398234">Ievadītie URL tiek pievienoti jūsu grāmatzīmēm pārlūkā Chrome.</translation>
 <translation id="1799920918471566157">Chrome padomi</translation>
+<translation id="1802420021606590788">Chrome apstrādā lapu nosaukumus un vietrāžus URL privātā telpā mākonī.</translation>
 <translation id="1830634592642484976">Šī adrese pašlaik ir saglabāta pārlūkā Chrome. Lai izmantotu šo adresi citos Google produktos, saglabājiet to savā Google kontā (<ph name="USER_EMAIL" />).</translation>
 <translation id="1891812034154776216">Paslēpiet atvērtās inkognito režīma cilnes, aizverot pārlūku Chrome</translation>
 <translation id="1894434821386148799">Šeit varat skatīt Chrome iestatījumus un citu informāciju.</translation>
@@ -56,6 +59,7 @@ Svarīga informācija
 <translation id="1973910962341002002">Sadaļas “<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />” iestatījumos ieslēdziet opciju “Chrome”.</translation>
 <translation id="1984705450038014246">Jūsu Chrome datu sinhronizācija</translation>
 <translation id="1987779152850321833">Pilnvērtīgai Chrome izmantošanai veiciet tālāk ieteiktās darbības.</translation>
+<translation id="2049569996960148258">Paslēpt vienumu “Izmantot Chrome kā noklusējuma pārlūku”</translation>
 <translation id="2055826352861631739">Pārlūka Chrome izmantošana iPad planšetdatorā pēc noklusējuma</translation>
 <translation id="2056123005618757196">Izmantojiet vairāk iespēju vienkāršajā un drošajā pārlūkā Google Chrome, kas tagad ir vēl ātrāks.</translation>
 <translation id="2120238739383482109">Tiek atvērtas Chrome grāmatzīmes.</translation>
@@ -64,7 +68,6 @@ Svarīga informācija
 <translation id="2212318912894837281">Ievadiet ieejas frāzi, lai saglabātu šo paroli un iegūtu Chrome datus visās savās ierīcēs</translation>
 <translation id="2213327331203157297">Lai pārlūkā Chrome atspējotu funkciju Lockdown Mode, izslēdziet to savā iPhone tālrunī.</translation>
 <translation id="2242467532204595597">Izmantojiet pārlūku Chrome ikreiz, kad pieskaraties saitēm ziņojumos, dokumentos un citās lietotnēs.</translation>
-<translation id="2256384876478573507">Varat ātrāk atvērt pārlūku Chrome, kad vēlaties pārlūkot saturu savā iPhone tālrunī.</translation>
 <translation id="2270691132923135296">Lai sāktu darbu, uzziniet noderīgu Chrome pamatinformāciju</translation>
 <translation id="2311240109311056604">Tiek atvērta Chrome dinozaura spēle.</translation>
 <translation id="2339201583852607431">Jūsu parole tiks saglabāta jūsu Google kontā (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Svarīga informācija
 <translation id="2423077901494354337">Tagad varēsiet pilnvērtīgi izmantot pārlūku Chrome savā ierīcē.</translation>
 <translation id="2427791862912929107">Pārlūkā Chrome ir funkcijas, ko varat izmantot, lai pārvaldītu savus interneta datus un tīmekļa lapu ielādes ātrumu.
 <ph name="BEGIN_LINK" />Uzziniet vairāk<ph name="END_LINK" />.</translation>
+<translation id="2450221499140985490">Atveriet saites no ziņojumiem un dokumentiem tieši pārlūkā Chrome.</translation>
+<translation id="2459400997522001951">Veiciet ātrus uzdevumus un atklājiet veidus, kā pilnvērtīgi izmantot pārlūku Chrome.</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūti. Var tikt dzēsta arī vēsture un automātiskās aizpildes dati.}zero{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūtes. Var tikt dzēsta arī vēsture un automātiskās aizpildes dati.}one{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūti. Var tikt dzēsta arī vēsture un automātiskās aizpildes dati.}other{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūtes. Var tikt dzēsta arī vēsture un automātiskās aizpildes dati.}}</translation>
-<translation id="2531823184391665648">Varat ātrāk atvērt pārlūku Chrome, kad vēlaties pārlūkot saturu savā iPad planšetdatorā.</translation>
 <translation id="2561231791489583059">Parūpējieties par aizsardzību no bīstamām vietnēm un savu paroļu drošību, izmantojot pārlūku Chrome kā savu noklusējuma pārlūku</translation>
 <translation id="2574249610672786438">Lai skatītu cilnes no ierīcēm, kurās lietojat pārlūku Chrome, pierakstieties visās savās ierīcēs.</translation>
 <translation id="2576431527583832481">Pārlūkprogramma Chrome ir uzlabota! Ir pieejama jauna versija.</translation>
@@ -89,7 +93,6 @@ Svarīga informācija
 <translation id="288992067439702510">Ir sasniegts Google Chrome grāmatzīmju skaita ierobežojums (<ph name="LIMIT" />), tāpēc noteiktas jūsu grāmatzīmes vēl nav saglabātas jūsu Google kontā.
 
 Jaunas grāmatzīmes nevarēs saglabāt jūsu kontā, kamēr neizdzēsīsiet dažas esošajām. Ja izrakstīsieties tūlīt, nesaglabātās grāmatzīmes tiks dzēstas.</translation>
-<translation id="2901621928549457170">Atveriet pārlūku Chrome uzreiz, kad izmantojat iPad planšetdatoru</translation>
 <translation id="2922914028977213693">Pieskarieties šeit, lai iPad planšetdatorā pilnvērtīgi izmantotu visas Chrome iespējas.</translation>
 <translation id="292371311537977079">Chrome iestatījumi</translation>
 <translation id="2923827943290349720">Bloķēt inkognito cilnes, aizverot pārlūku Chrome</translation>
@@ -107,10 +110,10 @@ Jaunas grāmatzīmes nevarēs saglabāt jūsu kontā, kamēr neizdzēsīsiet da�
 <translation id="3140589780564632473">Vizuālās meklēšanas sākšana pārlūkā Chrome</translation>
 <translation id="314782365035065913">Ātrāka piekļūšana pārlūkam Chrome no sākuma ekrāna lietotņu doka</translation>
 <translation id="3167189358072330585">Jūsu konts nedarbojas pārlūkā Google Chrome. Sazinieties ar savu domēna administratoru vai pierakstieties, izmantojot parastu Google kontu.</translation>
-<translation id="320747600144551583">Chrome padoms: gādājiet par savu drošību, izmantojot drošu pārlūkošanu ar papildu aizsardzību</translation>
 <translation id="322254490661677575">Lai izmantotu un saglabātu Chrome datus savā Google kontā, ievadiet ieejas frāzi.</translation>
 <translation id="3303503998967553377">Chrome darbību izmantošana iOS ierīcē</translation>
 <translation id="3348862487678490430">Lasīšanas saraksta vienuma pievienošana pārlūkam Chrome</translation>
+<translation id="3350281376951945723">Ātrāk atveriet saites, iestatot Chrome kā noklusējuma pārlūku.</translation>
 <translation id="3357827134511189025">Pierakstieties, izmantojot savas saglabātās paroles un piekļuves atslēgas no jebkuras lietotnes, izmantojot pārlūku Chrome automātiskajai aizpildei</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūti.}zero{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūtes.}one{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūti.}other{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūtes.}}</translation>
 <translation id="3367797402528056312">Chrome iestatīšanas pabeigšana</translation>
@@ -131,26 +134,29 @@ Jaunas grāmatzīmes nevarēs saglabāt jūsu kontā, kamēr neizdzēsīsiet da�
 <translation id="3827545470516145620">Jūs saņemat standarta drošības aizsardzību šajā ierīcē.</translation>
 <translation id="384394811301901750">Google Chrome pašlaik nevar izmantot kameru.</translation>
 <translation id="3863841106411295595">Ievadītie URL tiek pievienoti jūsu lasīšanas sarakstam pārlūkā Chrome.</translation>
+<translation id="3878515067127964393">Vairs nekādas kopēšanas. Iestatiet Chrome kā noklusējuma iOS pārlūku.</translation>
 <translation id="3901001113120561395">Izmantojiet pārlūku Chrome pilnvērtīgi</translation>
 <translation id="3913386780052199712">Pierakstījies pārlūkā Chrome</translation>
+<translation id="3913747277937572860">Iestatiet Chrome kā noklusējuma pārlūku un automātiski atveriet tīmekļa saturu.</translation>
 <translation id="3984746313391923992">Saskaņā ar jūsu organizācijas politiku ir atspējota pierakstīšanās pārlūkā Chrome.</translation>
 <translation id="3988789688219830639">Google Chrome nevar piekļūt jūsu fotoattēliem vai videoklipiem. Iespējojiet piekļuvi: iOS Settings &gt; Privacy &gt; Photos.</translation>
 <translation id="4064699917955374540">Lai izmantotu un saglabātu Chrome datus savā Google kontā, apstipriniet savu identitāti.</translation>
+<translation id="4093789416346364876">Iestatiet Chrome kā noklusējuma pārlūku, lai saņemtu Gemini ieskatus jebkurā vietnē, ko pārlūkojat.</translation>
 <translation id="411154422556990518">Sekojiet līdzi cenu izsekošanas jaunumiem un Chrome padomiem.</translation>
-<translation id="4167555379306984168">Skatiet jaunumus pārlūkā Chrome</translation>
 <translation id="417201473131094001">Netiek atbalstīta pārlūkā Chrome Canary.</translation>
 <translation id="424864128008805179">Vai izrakstīties no pārlūka Chrome?</translation>
+<translation id="4314240881330431451">Varat izmantot Google Lens pārlūkā Chrome, lai meklētu jebkādu redzamo saturu.</translation>
 <translation id="4409545895715116037">Tālāk norādītās piekļuves atslēgas netika importētas Google paroļu pārvaldniekā, jo tās neatbilst prasībām.</translation>
 <translation id="4430797724889237570">Atveriet saites no Gmail, Maps, YouTube un citām lietotnēm pārlūkā Chrome.</translation>
 <translation id="447252321002412580">Palīdzēt uzlabot Chrome funkcijas un veiktspēju</translation>
 <translation id="4523886039239821078">Daži papildinājumi var izraisīt pārlūka Chrome avarēšanu. Lūdzu, atinstalējiet šos papildinājumus:</translation>
 <translation id="4568024439284012497">Varat ātrāk piekļūt pārlūkam Chrome no iPhone tālruņa sākuma ekrāna.</translation>
 <translation id="4574806550936185355">Ieslēdziet iestatījumu “Bloķēt inkognito cilnes, aizverot pārlūku Chrome”.</translation>
+<translation id="457825396414281646">Iestatiet Chrome kā noklusējuma pārlūku, lai atvērtu saites ar vienu pieskārienu.</translation>
 <translation id="4633328489441962921">Pārlūkā Chrome nevar pārbaudīt atjauninājumu pieejamību.</translation>
 <translation id="4636900170638246267">Pierakstieties šajā vietnē un pārlūkā Chrome.</translation>
 <translation id="4647910807533196601">Atvērt manu pēdējo cilni pārlūkā Chrome</translation>
 <translation id="4693084815234024320">Jūs izmantojat Chrome inkognito režīmu</translation>
-<translation id="4708857722625759026">Varat ātrāk piekļūt pārlūkam Chrome no iPad planšetdatora lietotņu sadaļas.</translation>
 <translation id="4713740144985377441">Atgriezieties pārlūkā Chrome, lai augšupielādētu failu.</translation>
 <translation id="4724297637870447613">Chrome izmantošana visur</translation>
 <translation id="4738647308035481133">Pārlūka Google Chrome lapa</translation>
@@ -164,17 +170,15 @@ Jaunas grāmatzīmes nevarēs saglabāt jūsu kontā, kamēr neizdzēsīsiet da�
 <translation id="4903674399067644695">Šajā kartītē tiek rādīti ieteikumi par to, kā pilnvērtīgi izmantot pārlūku Chrome.</translation>
 <translation id="49200511069271369">Jūsu organizācija <ph name="DOMAIN" /> pārvalda kontu, kurā pašlaik pierakstāties, un pārlūka Chrome lietošanas iespējas. Administrators var iestatīt vai ierobežot noteiktas funkcijas.</translation>
 <translation id="4925322001044117929">Pēc noklusējuma iPad ierīcē izmantot Chrome</translation>
-<translation id="4934496192263958600">Lai piekļūtu savam saturam, pierakstieties pārlūkā Chrome</translation>
 <translation id="496747131578053942">Chrome padoms: meklējiet, ko redzat, izmantojot Google Lens</translation>
 <translation id="498985224078955265">Lai nosūtītu šo cilni uz citu ierīci, abās ierīcēs pierakstieties pārlūkā Chrome.</translation>
 <translation id="5030102366287574140">Chrome var palīdzēt aizsargāt jūs pret datu pārkāpumiem, nedrošām vietnēm un citiem apdraudējumiem.</translation>
 <translation id="5109169629909011627">Chrome grāmatzīmju skatīšana</translation>
 <translation id="5112925986883715005">Skatīt Chrome lasīšanas sarakstu</translation>
+<translation id="5116239826668864748">Varat izmantot Chrome ikreiz, kad pieskaraties saitēm ziņojumos, dokumentos un citās lietotnēs.</translation>
 <translation id="5119391094379141756">Atlasiet Chrome</translation>
 <translation id="5123188916260706415">Meklēšana ar balsi pārlūkā Chrome.</translation>
 <translation id="5162467219239570114">Pārlūka Chrome versija ir novecojusi. Ja veikalā <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" /> nav pieejami atjauninājumi, iespējams, jūsu ierīcē vairs netiek atbalstītas pārlūka Chrome jaunās versijas.</translation>
-<translation id="5172049865623113551">Atveriet pārlūku Chrome uzreiz, kad izmantojat iPhone tālruni</translation>
-<translation id="5179095426828744632">Ātrāk piekļūstiet pārlūkam Chrome no doka</translation>
 <translation id="5184329579814168207">Atvērt pārlūkā Chrome</translation>
 <translation id="5190139289262548459">Jūsu organizācija (<ph name="DOMAIN" />) pārvalda kontu, kurā esat pierakstījies, un to, kā tiek izmantots pārlūks Chrome.</translation>
 <translation id="5209238444239954363">Pārlūkā Chrome nevarēja pārbaudīt atjauninājumu pieejamību. Vēlāk mēģiniet vēlreiz.</translation>
@@ -238,10 +242,10 @@ Pirms kontu pārslēgšanas uzgaidiet dažas minūtes. Ja pārslēgsiet kontus t
 <translation id="6484712497741564393">Jūs esat pierakstījies kā <ph name="EMAIL" />.
 
 Jūsu dati ir šifrēti, izmantojot ieejas frāzi. Ievadiet ieejas frāzi, lai izmantotu un saglabātu Chrome datus savā Google kontā.</translation>
-<translation id="6511034852811155835">Izmantojiet pārlūku Chrome jebkur</translation>
 <translation id="6533470733797826516">Pierakstieties ātrāk, izmantojot automātisko aizpildi pārlūkā Chrome.</translation>
 <translation id="6536544321553662809">Iestatiet Chrome kā noklusējuma pārlūku, lai ērti kopīgotu un atvērtu saites.</translation>
 <translation id="6545449117344801102">Chrome nosaka adreses un izmanto pakalpojumu Google Maps, lai sniegtu jums norādes un vietējo informāciju.</translation>
+<translation id="660537754475262202">Iestatiet Chrome kā noklusējuma pārlūku, lai uzreiz atvērtu saites tur.</translation>
 <translation id="6611692150236062461">Lai ērti iegūtu savas saglabātās paroles citās lietotnēs, izvēlieties pārlūku Chrome automātiskajai aizpildei.</translation>
 <translation id="6636941099779251629">Saskaņā ar jūsu organizācijas prasībām, lai izmantotu pārlūku Chrome, jums ir jāpierakstās. <ph name="BEGIN_LINK" />Uzziniet vairāk<ph name="END_LINK" />.</translation>
 <translation id="6646696210740573446">Google serveriem tiek nosūtīta pieslēpta URL daļa, izmantojot konfidencialitātes serveri, kas slēpj jūsu IP adresi. Ja kādā vietnē tiek mēģināts nozagt jūsu paroli vai ja jūs lejupielādējat kaitīgu failu, pārlūks Chrome var arī nosūtīt Google serveriem attiecīgos URL, tostarp lapas satura fragmentus.</translation>
@@ -249,7 +253,6 @@ Jūsu dati ir šifrēti, izmantojot ieejas frāzi. Ievadiet ieejas frāzi, lai i
 <translation id="6684809838922667136">Uzlabojiet Chrome</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūti. Tiks dzēsti dati, kas tika saglabāti tikai šajā ierīcē, kamēr bijāt pierakstījies. Tie var ietvert vēsturi un paroles.}zero{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūtes. Tiks dzēsti dati, kas tika saglabāti tikai šajā ierīcē, kamēr bijāt pierakstījies. Tie var ietvert vēsturi un paroles.}one{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūti. Tiks dzēsti dati, kas tika saglabāti tikai šajā ierīcē, kamēr bijāt pierakstījies. Tie var ietvert vēsturi un paroles.}other{Tas notiek, ja pārlūks Chrome nav izmantots {THRESHOLD} minūtes. Tiks dzēsti dati, kas tika saglabāti tikai šajā ierīcē, kamēr bijāt pierakstījies. Tie var ietvert vēsturi un paroles.}}</translation>
 <translation id="6709398533399187136">Jūsu parole tika atklāta datu aizsardzības pārkāpuma dēļ. Google paroļu pārvaldnieks iesaka to tūlīt nomainīt.</translation>
-<translation id="6718973358446066955">Chrome iestatīšana ir gandrīz pabeigta</translation>
 <translation id="6820553595690137150">Ieejas frāzes šifrējumā nav iekļauti maksājumu veidi un adreses.
 
 Lai mainītu šo iestatījumu, <ph name="BEGIN_LINK" />izdzēsiet Chrome datus savā kontā<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Lai mainītu šo iestatījumu, <ph name="BEGIN_LINK" />izdzēsiet Chrome datus s
 Lai skatītu citus iestatījumus, kuros dati tiek izmantoti Chrome lietošanas iespēju uzlabošanai, pārejiet uz sadaļu <ph name="BEGIN_LINK" />Google pakalpojumi<ph name="END_LINK" />.</translation>
 <translation id="6922332667202044570">Pārlūkošanas datu dzēšana pārlūkā Chrome.</translation>
 <translation id="6924922227983877439">Atvērt saites pārlūkā Chrome pēc noklusējuma</translation>
+<translation id="6926395711547387358">Iestatīt Chrome kā noklusējuma pārlūku</translation>
 <translation id="6975725306479268850">Izvēlieties Chrome automātiskajai aizpildei</translation>
-<translation id="7001031184470316752">Pārvietojiet pārlūku Chrome uz lietotņu sadaļu</translation>
 <translation id="7038674195294813388">Atveriet noklusējuma lietotņu iestatījumus iOS ierīcē, pēc tam pieskarieties vienumam “Browser App” (Pārlūka lietotne) un atlasiet Chrome.</translation>
 <translation id="7056826488869329999">Tiek atvērta un veikta drošības pārbaude pārlūkā Chrome.</translation>
 <translation id="7061455974939528301">Nospiediet un turiet Chrome ikonu un noklikšķiniet uz vienuma “Rediģēt sākuma ekrānu”</translation>
 <translation id="7095110968493193530">Konta <ph name="EMAIL" /> Google paroļu pārvaldniekā</translation>
 <translation id="7124339256045485976">Jaunākās Chrome iespējas</translation>
+<translation id="7135936755418321901">Lai kopīgotu savu atrašanās vietu ar vietnēm, pieskarieties vienumam Iestatījumi un ļaujiet pārlūkam Chrome izmantot jūsu atrašanās vietu.</translation>
 <translation id="7145599899567697473">Saglabājiet un automātiski aizpildiet paroles pārlūkā Chrome</translation>
 <translation id="7161390184744336561">Pārlūka Google Chrome versija ir novecojusi.</translation>
 <translation id="7165736900384873061">Darba sākšana ar Google Chrome QR skeneri</translation>
@@ -277,9 +281,11 @@ Lai skatītu citus iestatījumus, kuros dati tiek izmantoti Chrome lietošanas i
 <translation id="722167379782941918">Chrome iesaka uzlabotu aizsardzību</translation>
 <translation id="723787869754590019">Pārlūka Chrome izmantošana automātiskajai aizpildei</translation>
 <translation id="7261678641327190792">Pārlūkprogrammā Chrome nevar pārbaudīt jūsu paroles.</translation>
+<translation id="7272091023280308138">Nākamreiz atveriet saites tieši pārlūkā Chrome, nevis vispirms kopējiet URL adreses.</translation>
 <translation id="7272930098487145294">Lai saglabātu attēlus, pieskarieties vienumam Iestatījumi un atļaujiet Chrome pievienot fotoattēlus.</translation>
 <translation id="7275945473750112644">Jūsu konts tiek pārvaldīts domēnā <ph name="HOSTED_DOMAIN" />, tāpēc jūsu Chrome dati no šīs ierīces tiks dzēsti</translation>
 <translation id="7284245284340063465">Ja aizmirstat ieejas frāzi vai vēlaties mainīt šo iestatījumu, <ph name="BEGIN_LINK" />izdzēsiet Chrome datus savā kontā<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Ja atlasīsiet vai ignorēsiet kādu ieteikumu, pārlūkā Chrome tiks veiktas izmaiņas, lai turpmāk jums tiktu rādīti atbilstošāki ieteikumi.</translation>
 <translation id="7296102444587051536">Chrome operētājsistēmai iOS</translation>
 <translation id="7299681342915173313">Tagad varat izmantot Chrome ikreiz, kad pieskaraties saitēm e-pasta ziņojumos, dokumentos un citās lietotnēs.</translation>
 <translation id="7334364820047587268">Jums jau ir šo kontu paroles Google paroļu pārvaldniekā. Ja izvēlēsieties importēt kādu no tālāk norādītajām parolēm, tā aizstās esošo paroli.</translation>
@@ -292,6 +298,7 @@ Lai skatītu citus iestatījumus, kuros dati tiek izmantoti Chrome lietošanas i
 <translation id="7466693328838535498">Lodziņā Search Widgets (Logrīku meklēšana) ievadiet “Chrome”.</translation>
 <translation id="7477056987201678345">Notiek Chrome datu dzēšana…</translation>
 <translation id="7492574581995589075">Jūsu organizācija ir izslēgusi iespēju izmantot un saglabāt Chrome datus jūsu Google kontā. Jaunas grāmatzīmes, paroles un citi dati tiks saglabāti tikai šajā ierīcē.</translation>
+<translation id="752120807649195785">Iestatiet Chrome kā noklusējuma pārlūku, lai atvērtu saites ar vienu pieskārienu, nevis tās kopētu.</translation>
 <translation id="7540272326042438331">Kopīgot pārlūku Chrome</translation>
 <translation id="7575971113404272499">Chrome padoms: pārlūka Chrome izmantošana pēc noklusējuma</translation>
 <translation id="7581063337314642333">Atvērt ciļņu režģi pārlūkā Chrome</translation>
@@ -331,13 +338,13 @@ Lai skatītu citus iestatījumus, kuros dati tiek izmantoti Chrome lietošanas i
 <translation id="8245080522851805544">Nodrošiniet pārlūkošanas konfidencialitāti, izmantojot ierīces autentifikāciju, kad aizverat pārlūku Chrome.</translation>
 <translation id="8248887045858762645">Chrome padoms</translation>
 <translation id="8265730590513812063">Atveriet Chrome izvēlni</translation>
+<translation id="8276803169904409881">Iestatiet Chrome kā noklusējuma pārlūku, lai uzreiz atvērtu saites no citām lietotnēm.</translation>
 <translation id="8284376267694582021">Lai iegūtu bērnu drošības funkcijas, varat izmantot Google kontu, kas ir iestatīts bērnam, vai izmantot pārlūku Chrome bez konta. <ph name="BEGIN_LINK" />Uzzināt vairāk<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Maksājumu veidi un adreses netiks šifrētas. Pārlūkā Chrome saglabātā pārlūkošanas vēsture netiks sinhronizēta.
 
 Jūsu šifrētos datus var lasīt tikai personas, kurām ir jūsu ieejas frāze. Ieejas frāze netiek sūtīta uzņēmumam Google, un uzņēmums Google to neuzglabā. Ja aizmirstat ieejas frāzi vai vēlaties mainīt šo iestatījumu, <ph name="BEGIN_LINK" />izdzēsiet Chrome datus savā kontā<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Autortiesības: <ph name="YEAR" /> Google LLC. Visas tiesības paturētas.</translation>
 <translation id="8371138994040262994">Atver iestatījumus pārlūkā Chrome</translation>
-<translation id="8375378038757507658">Varat ērti izmantot pārlūku Chrome ikreiz, kad pieskaraties saitēm ziņojumos vai citās lietotnēs.</translation>
 <translation id="8387459386171870978">Turpināt lietot Chrome</translation>
 <translation id="8392023217086447677">Atvērta Chrome inkognito režīmā</translation>
 <translation id="840168496893712993">Daži papildinājumi var izraisīt pārlūka Chrome avarēšanu. Lūdzu, atinstalējiet tos.</translation>
@@ -352,10 +359,12 @@ Jūsu dati tika šifrēti, izmantojot jūsu ieejas frāzi, šādā datumā: <ph 
 <translation id="8544583291890527417">Brīdinājumi par visām ar konfidencialitāti vai drošību saistītām problēmām, kas konstatētas pārlūkā Chrome.</translation>
 <translation id="855027533751209304">Chrome padoms: meklējiet redzamo saturu</translation>
 <translation id="8558480467877843976">Tagad varat izmantot Chrome ikreiz, kad pārlūkojat saturu vai pieskaraties saitēm ziņojumos, dokumentos un citās lietotnēs.</translation>
+<translation id="8589791109349384456">Ieteikumu izslēgšana neietekmē to, kā Chrome apstrādā lapu nosaukumus un vietrāžus URL citām funkcijām. Varat pārvaldīt piekļuvi šiem datiem savos <ph name="BEGIN_LINK" />sinhronizācijas iestatījumos<ph name="END_LINK" />.</translation>
 <translation id="8603022514504485810">Google paroļu pārvaldnieks nevarēja pārbaudīt visas paroles. Mēģiniet vēlreiz rīt vai <ph name="BEGIN_LINK" />pārbaudiet paroles savā Google kontā<ph name="END_LINK" />.</translation>
 <translation id="8610372330814566250">Izmantojiet savas Safari paroles, vēsturi, grāmatzīmes un kredītkartes pārlūkā Chrome.</translation>
 <translation id="8630122478628016441">Ieslēdziet iestatījumu “Bloķēt inkognito cilnes, kad pārlūks Chrome tiek aizvērts”.</translation>
 <translation id="8673726683583791503">Iepirkšanās, izmantojot Google Lens</translation>
+<translation id="869525545193934083">Pilnekrāna video par to, kā iestatīt Chrome par noklusējuma pārlūku: iOS ierīcē atveriet Chrome iestatījumus, pieskarieties iestatījumam “Default Browser App” (Noklusējuma pārlūka lietotne) un atlasiet pārlūku Chromium.</translation>
 <translation id="8765470054473112089">Kad rakstāt adreses joslā vai meklēšanas lodziņā, pārlūks Chrome nosūta ierakstīto tekstu jūsu noklusējuma meklētājprogrammai, lai iegūtu labākus ieteikumus. Inkognito režīmā šis iestatījums ir izslēgts.</translation>
 <translation id="8772179140489533211">Tiek rādīti aicinājumi pierakstīties pārlūkā Chrome.</translation>
 <translation id="8788269841521769222">Jums nebūs jāatceras šī parole. Tā tiks saglabāta konta <ph name="EMAIL" /> Google paroļu pārvaldniekā.</translation>
@@ -369,6 +378,7 @@ Jūsu dati tika šifrēti, izmantojot jūsu ieejas frāzi, šādā datumā: <ph 
 <translation id="8865415417596392024">Chrome dati jūsu kontā</translation>
 <translation id="8874688701962049679">Padomi par pilnvērtīgu Chrome izmantošanu.</translation>
 <translation id="8897749957032330183">Paroles tiek saglabātas Google paroļu pārvaldniekā šajā ierīcē.</translation>
+<translation id="898288749595466683">Pārtrauciet kopēt URL adreses — iestatiet Chrome kā noklusējuma pārlūku, lai lapas atvērtu tieši.</translation>
 <translation id="9004772704776174843">Esat izrakstījies no pārlūka Chrome</translation>
 <translation id="9068336935206019333">Atvērt Chrome inkognito režīmā</translation>
 <translation id="9082304295862405388">Gemini var izmantot precīzu jūsu atrašanās vietu atkarībā no atļaujas, ko jau piešķīrāt pārlūkam Chrome.</translation>

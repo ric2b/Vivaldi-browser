@@ -8,9 +8,9 @@
 
 #include <algorithm>
 #include <list>
-#include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -25,13 +25,13 @@
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
+#include "base/metrics/histogram_macros.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
-#include "base/types/zip.h"
 #include "components/autofill/core/browser/crowdsourcing/autofill_crowdsourcing_encoding.h"
 #include "components/autofill/core/browser/crowdsourcing/autofill_crowdsourcing_manager.h"
 #include "components/autofill/core/browser/crowdsourcing/determine_possible_field_types.h"
@@ -46,14 +46,13 @@
 #include "components/autofill/core/browser/form_import/form_data_importer.h"
 #include "components/autofill/core/browser/form_qualifiers.h"
 #include "components/autofill/core/browser/form_structure.h"
-#include "components/autofill/core/browser/form_types.h"
 #include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/foundations/autofill_driver.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
-#include "components/autofill/core/browser/metrics/field_filling_stats_and_score_metrics.h"
 #include "components/autofill/core/browser/metrics/form_interactions_ukm_logger.h"
 #include "components/autofill/core/browser/metrics/quality_metrics.h"
 #include "components/autofill/core/browser/proto/server.pb.h"
+#include "components/autofill/core/browser/studies/hats_surveys_util.h"
 #include "components/autofill/core/browser/suggestions/suggestion_util.h"
 #include "components/autofill/core/common/autofill_constants.h"
 #include "components/autofill/core/common/autofill_features.h"
@@ -76,48 +75,6 @@ struct VotesUploader::VoteData {
   std::vector<LoyaltyCard> loyalty_cards;
   std::vector<OneTimeToken> otps;
 };
-
-namespace {
-
-// The minimum required number of fields for an user perception survey to be
-// triggered. This makes sure that for example forms that only contain a single
-// email field do not prompt a survey. Such survey answer would likely taint
-// our analysis.
-constexpr size_t kMinNumberAddressFieldsToTriggerAddressUserPerceptionSurvey =
-    4;
-
-// Converts `filling_stats` to a key-value representation, where the key
-// is the "stats category" and the value is the number of fields that match
-// such category. This is used to show users a survey that will measure the
-// perception of Autofill.
-std::map<std::string, std::string> FormFillingStatsToSurveyStringData(
-    autofill_metrics::FormGroupFillingStats& filling_stats) {
-  return {
-      {"Accepted fields", base::NumberToString(filling_stats.num_accepted)},
-      {"Corrected to same type",
-       base::NumberToString(filling_stats.num_corrected_to_same_type)},
-      {"Corrected to a different type",
-       base::NumberToString(filling_stats.num_corrected_to_different_type)},
-      {"Corrected to an unknown type",
-       base::NumberToString(filling_stats.num_corrected_to_unknown_type)},
-      {"Corrected to empty",
-       base::NumberToString(filling_stats.num_corrected_to_empty)},
-      {"Manually filled to same type",
-       base::NumberToString(filling_stats.num_manually_filled_to_same_type)},
-      {"Manually filled to a different type",
-       base::NumberToString(
-           filling_stats.num_manually_filled_to_different_type)},
-      {"Manually filled to an unknown type",
-       base::NumberToString(filling_stats.num_manually_filled_to_unknown_type)},
-      {"Total corrected", base::NumberToString(filling_stats.TotalCorrected())},
-      {"Total filled", base::NumberToString(filling_stats.TotalFilled())},
-      {"Total unfilled", base::NumberToString(filling_stats.TotalUnfilled())},
-      {"Total manually filled",
-       base::NumberToString(filling_stats.TotalManuallyFilled())},
-      {"Total number of fields", base::NumberToString(filling_stats.Total())}};
-}
-
-}  // namespace
 
 struct VotesUploader::PendingVote {
   LocalFrameToken frame_of_form;
@@ -249,6 +206,8 @@ bool VotesUploader::MaybeStartVoteUploadProcess(
     base::TimeTicks initial_interaction_timestamp,
     const std::u16string& last_unlocked_credit_card_cvc,
     ukm::SourceId ukm_source_id) {
+  SCOPED_UMA_HISTOGRAM_TIMER("Autofill.Timing.MaybeStartVoteUploadProcess");
+
   std::vector<const AutofillProfile*> profiles =
       client_->GetPersonalDataManager().address_data_manager().GetProfiles();
   std::vector<CreditCard> credit_cards =
@@ -397,7 +356,8 @@ void VotesUploader::StartVoteUploadProcess(
                     fields_that_match_state, last_unlocked_credit_card_cvc,
                     vote_data.otps, app_locale, *form);
 
-            for (auto [field, pt] : base::zip(form->fields(), possible_types)) {
+            for (auto [field, pt] :
+                 std::views::zip(form->fields(), possible_types)) {
               field->set_possible_types(pt.types);
             }
 
@@ -411,7 +371,7 @@ void VotesUploader::StartVoteUploadProcess(
                 vote_data.loyalty_cards, last_unlocked_credit_card_cvc,
                 vote_data.otps, app_locale);
             for (auto [field, dates_and_formats] :
-                 base::zip(form->fields(), possible_types)) {
+                 std::views::zip(form->fields(), possible_types)) {
               options.fields[field->global_id()].format_strings =
                   std::move(dates_and_formats).formats;
             }
@@ -480,59 +440,25 @@ void VotesUploader::UploadVote(
     base::TimeTicks submission_timestamp,
     bool observed_submission,
     ukm::SourceId ukm_source_id) {
-  auto count_types = [&submitted_form](FormType type) {
-    return std::ranges::count_if(
-        submitted_form->fields(),
-        [=](const std::unique_ptr<AutofillField>& field) {
-          return field->Type().GetFormTypes().contains(type);
-        });
-  };
-
-  size_t address_fields_count = count_types(FormType::kAddressForm);
-  autofill_metrics::FormGroupFillingStats address_filling_stats =
-      autofill_metrics::GetFormFillingStatsForFormType(FormType::kAddressForm,
-                                                       *submitted_form);
-  const bool can_trigger_address_survey =
-      address_fields_count >=
-          kMinNumberAddressFieldsToTriggerAddressUserPerceptionSurvey &&
-      address_filling_stats.TotalFilled() > 0 &&
-      base::FeatureList::IsEnabled(
-          features::kAutofillAddressUserPerceptionSurvey);
-
-  size_t credit_card_fields_count = count_types(FormType::kCreditCardForm);
-  autofill_metrics::FormGroupFillingStats credit_card_filling_stats =
-      autofill_metrics::GetFormFillingStatsForFormType(
-          FormType::kCreditCardForm, *submitted_form);
-  const bool can_trigger_credit_card_survey =
-      credit_card_fields_count > 0 &&
-      credit_card_filling_stats.TotalFilled() > 0;
-
-  if (can_trigger_address_survey) {
-    client_->TriggerUserPerceptionOfAutofillSurvey(
-        FillingProduct::kAddress,
-        FormFillingStatsToSurveyStringData(address_filling_stats));
-  } else if (can_trigger_credit_card_survey &&
-             base::FeatureList::IsEnabled(
-                 features::kAutofillCreditCardUserPerceptionSurvey)) {
-    client_->TriggerUserPerceptionOfAutofillSurvey(
-        FillingProduct::kCreditCard,
-        FormFillingStatsToSurveyStringData(credit_card_filling_stats));
-  }
+  MaybeTriggerFormSubmissionHatsSurveys(*client_, *submitted_form);
 
   // If the form is submitted, we don't need to send pending votes from blur
   // (un-focus) events.
-  if (ShouldRunHeuristics(
+  const DenseSet<FormParsingPermission> parsing_permissions =
+      GetFormParsingPermissions(
           *submitted_form,
-          /*ignore_small_forms=*/!client_->IsTabInActorMode()) ||
-      ShouldRunHeuristicsForSingleFields(*submitted_form) ||
-      ShouldBeQueried(*submitted_form)) {
+          /*ignore_small_forms=*/!client_->IsTabInActorMode());
+  if (parsing_permissions.contains_any(
+          {FormParsingPermission::kHeuristics,
+           FormParsingPermission::kSingleFieldHeuristics,
+           FormParsingPermission::kServerQuery})) {
     autofill_metrics::LogQualityMetrics(
         *submitted_form, submitted_form->form_parsed_timestamp(),
         initial_interaction_timestamp, submission_timestamp,
         client_->GetFormInteractionsUkmLogger(), ukm_source_id,
         observed_submission, GetAcUnrecognizedBehavior(*client_));
   }
-  if (!ShouldBeUploaded(*submitted_form)) {
+  if (!parsing_permissions.contains(FormParsingPermission::kServerUpload)) {
     return;
   }
   if (autofill_metrics::ShouldRecordUkm() &&

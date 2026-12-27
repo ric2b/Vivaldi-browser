@@ -6,11 +6,13 @@
 <translation id="2885378588091291677">タスクマネージャー</translation>
 <translation id="3642991949832251880">かまわんとVivaldi閉じる？</translation>
 <translation id="4308441064174569580">Vivaldiで開く(&amp;O)</translation>
-<translation id="5167047459440711824">Vivaldi側では、拡張機能がブラウジング履歴を記録するのを止めることはできへんねん。プライベートモードでこの拡張機能無効にするんやったら、このオプション外しといて。</translation>
 <translation id="5288672417093782294">Vivaldi の通知設定に行く</translation>
 <translation id="5743878272102782872">タスクマネージャー - Vivaldi</translation>
 <translation id="6524604576097824284">オンにしたら、Vivaldiは使てへんタブからメモリ解放するねん。使うてるタブとか他のアプリに使えるリソース増えて、Vivaldiの速さキープできるねん。使てへんタブは、また行ったら使てる扱いに戻せるで。<ph name="BEGIN_LINK" /> 詳細 <ph name="END_LINK" /></translation>
 <translation id="7100573672995171864">Vivaldiカスタマイズしてコントロール</translation>
 <translation id="7642161109152167169">オンになってたら、Vivaldi省エネモードになるねん。バックグラウンドアクティビティと、スクロールとか動画の滑らかさみたいな視覚効果抑える代わりにな。<ph name="BEGIN_LINK" />詳細<ph name="END_LINK" /></translation>
 <translation id="8031581238030785388">Vivaldiアプリ</translation>
+<translation id="8532558197615073846">{NUM_EXTENSIONS, plural,
+    =1 {この拡張機能はChromiumでサポートされんようになったから無効になったで。一時的に再有効にできるけど、今後ほかされる可能性あるで。代わりの拡張機能、Chromeウェブストアで探してちょうだい。}
+    other {この拡張機能はChromiumでサポートされんようになったから無効になったで。一時的に再有効にできるけど、今後ほかされる可能性あるで。代わりの拡張機能、Chromeウェブストアで探してちょうだい。}}</translation>
 </translationbundle>

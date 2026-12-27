@@ -80,6 +80,7 @@
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
 #include "third_party/blink/renderer/platform/text/platform_locale.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_to_number.h"
 #include "ui/base/ui_base_features.h"
 
@@ -326,6 +327,14 @@ void HTMLSelectElement::SelectOptionByValue(const String& value,
 void HTMLSelectElement::SelectOptionByElement(HTMLOptionElement* option,
                                               bool send_events,
                                               WebAutofillState autofill_state) {
+  // Callers from outside of blink, such as autofill, may pass in an option
+  // which script has since removed from this select. Selecting it would
+  // corrupt this select's selection state, e.g. by marking a detached option
+  // as selected while SelectedOption() returns nullptr. See
+  // crbug.com/535975677.
+  if (option && option->OwnerSelectElement() != this) {
+    return;
+  }
   HTMLOptionElement* previous_selected_option = SelectedOption();
   SetSuggestedOption(nullptr);
   SelectOptionFlags flags = kDeselectOtherOptionsFlag | kMakeOptionDirtyFlag;
@@ -372,8 +381,11 @@ void HTMLSelectElement::SetSuggestedValue(const String& value) {
 }
 
 void HTMLSelectElement::SetSuggestedOption(HTMLOptionElement* option) {
-  if (RuntimeEnabledFeatures::CanvasDrawElementEnabled(GetExecutionContext()) &&
-      IsCanvasOrInCanvasSubtree()) {
+  // See the equivalent check in SelectOptionByElement().
+  if (option && option->OwnerSelectElement() != this) {
+    return;
+  }
+  if (IsCanvasOrInCanvasSubtree()) {
     // Hide suggested values when under canvas, to prevent leaking this
     // information to javascript.
     option = nullptr;
@@ -559,11 +571,10 @@ void HTMLSelectElement::SetOption(unsigned index,
   if (index > length() && (index >= kMaxListItems ||
                            GetListItems().size() + diff + 1 > kMaxListItems)) {
     GetDocument().AddConsoleMessage(MakeGarbageCollected<ConsoleMessage>(
-        mojom::ConsoleMessageSource::kJavaScript,
-        mojom::ConsoleMessageLevel::kWarning,
-        String::Format(
-            "Unable to expand the option list and set an option at index=%u. "
-            "The maximum allowed list length is %u.",
+        ConsoleMessage::Source::kJavaScript, ConsoleMessage::Level::kWarning,
+        Format(
+            "Unable to expand the option list and set an option at index={}. "
+            "The maximum allowed list length is {}.",
             index, kMaxListItems)));
     return;
   }
@@ -599,11 +610,10 @@ void HTMLSelectElement::setLength(unsigned new_len,
       (new_len > kMaxListItems ||
        GetListItems().size() + new_len - length() > kMaxListItems)) {
     GetDocument().AddConsoleMessage(MakeGarbageCollected<ConsoleMessage>(
-        mojom::ConsoleMessageSource::kJavaScript,
-        mojom::ConsoleMessageLevel::kWarning,
-        String::Format("Unable to expand the option list to length %u. "
-                       "The maximum allowed list length is %u.",
-                       new_len, kMaxListItems)));
+        ConsoleMessage::Source::kJavaScript, ConsoleMessage::Level::kWarning,
+        Format("Unable to expand the option list to length {}. "
+               "The maximum allowed list length is {}.",
+               new_len, kMaxListItems)));
     return;
   }
   int diff = length() - new_len;
@@ -889,8 +899,7 @@ int HTMLSelectElement::SelectedListIndex() const {
 
 void HTMLSelectElement::DidChangeIsInCanvasSubtree() {
   HTMLFormControlElementWithState::DidChangeIsInCanvasSubtree();
-  if (IsInCanvasSubtree() &&
-      RuntimeEnabledFeatures::CanvasDrawElementEnabled(GetExecutionContext())) {
+  if (IsInCanvasSubtree()) {
     // Hide suggested values when under canvas, to prevent leaking this
     // information to javascript.
     SetSuggestedOption(nullptr);
@@ -982,9 +991,7 @@ void HTMLSelectElement::OptionRemoved(HTMLOptionElement& option,
                                       Node* nearest_ancestor_select_child) {
   SetRecalcListItems();
 
-  if (option.Selected() &&
-      !descendant_selectedcontents_.IsEmpty() &&
-      RuntimeEnabledFeatures::SelectedcontentSpecEnabled()) {
+  if (option.Selected() && !descendant_selectedcontents_.IsEmpty()) {
     GetDocument().GetAgent().event_loop()->EnqueueMicrotask(
         BindOnce(&HTMLSelectElement::UpdateAllSelectedcontents,
                  WrapWeakPersistent(this)));
@@ -1000,7 +1007,11 @@ void HTMLSelectElement::OptionRemoved(HTMLOptionElement& option,
   if (last_on_change_option_ == &option)
     last_on_change_option_.Clear();
   select_type_->OptionRemoved(option);
-  if (suggested_option_ == &option)
+  // The autofill preview should be closed/ended and we should stop matching
+  // :autofill when any option is removed because only doing so when a specific
+  // option is removed could reveal to the page which option is being suggested
+  // to the user.
+  if (suggested_option_)
     SetSuggestedOption(nullptr);
   if (option.Selected())
     SetAutofillState(WebAutofillState::kNotFilled);
@@ -1063,8 +1074,7 @@ void HTMLSelectElement::SelectOption(HTMLOptionElement* element,
   if (flags & kDeselectOtherOptionsFlag)
     should_update_popup |= DeselectItemsWithoutValidation(element);
 
-  if (!RuntimeEnabledFeatures::SelectedcontentSpecEnabled() ||
-      !(flags & kDontUpdateSelectedcontentFlag)) {
+  if (!(flags & kDontUpdateSelectedcontentFlag)) {
     if (IsMultiple()) {
       UpdateAllSelectedcontentsMultiple();
     } else {
@@ -1369,14 +1379,9 @@ void HTMLSelectElement::DefaultEventHandler(Event& event) {
   if (!GetLayoutObject())
     return;
 
-  auto* keyboard_event = DynamicTo<KeyboardEvent>(event);
-  const bool is_repeat_keyboard_event =
-      keyboard_event && keyboard_event->repeat();
-
   if (event.type() == event_type_names::kClick ||
       event.type() == event_type_names::kChange ||
-      (event.type() == event_type_names::kKeydown &&
-       !is_repeat_keyboard_event)) {
+      event.type() == event_type_names::kKeydown) {
     SetUserHasEditedTheField();
   }
 
@@ -1385,21 +1390,18 @@ void HTMLSelectElement::DefaultEventHandler(Event& event) {
     return;
   }
 
-  if (!is_repeat_keyboard_event) {
-    if (select_type_->DefaultEventHandler(event)) {
+  if (select_type_->DefaultEventHandler(event)) {
+    event.SetDefaultHandled();
+    return;
+  }
+
+  if (auto* keyboard_event = DynamicTo<KeyboardEvent>(event)) {
+    if (TypeAhead::ShouldHandleKeyboardEvent(*keyboard_event)) {
+      TypeAheadFind(*keyboard_event);
       event.SetDefaultHandled();
       return;
     }
-
-    if (keyboard_event) {
-      if (TypeAhead::ShouldHandleKeyboardEvent(*keyboard_event)) {
-        TypeAheadFind(*keyboard_event);
-        event.SetDefaultHandled();
-        return;
-      }
-    }
   }
-
   HTMLFormControlElementWithState::DefaultEventHandler(event);
 }
 
@@ -1619,8 +1621,8 @@ String HTMLSelectElement::ItemText(const Element& element) const {
   else if (auto* option = DynamicTo<HTMLOptionElement>(element))
     item_string = option->TextIndentedToRespectGroupLabel();
 
-  if (GetLayoutObject() && GetLayoutObject()->Style()) {
-    return GetLayoutObject()->StyleRef().ApplyTextTransform(item_string);
+  if (const auto* layout_object = GetLayoutObject()) {
+    return layout_object->StyleRef().ApplyTextTransform(item_string);
   }
   return item_string;
 }
@@ -1827,7 +1829,7 @@ void HTMLSelectElement::showPicker(ExceptionState& exception_state) {
 
   if (!LocalFrame::HasTransientUserActivation(frame)) {
     exception_state.ThrowDOMException(DOMExceptionCode::kNotAllowedError,
-                                      "showPicker() requires a user gesture.");
+                                      "showPicker() requires user activation.");
     return;
   }
 
@@ -1840,9 +1842,13 @@ void HTMLSelectElement::showPicker(ExceptionState& exception_state) {
     return;
   }
 
-  LocalFrame::ConsumeTransientUserActivation(frame);
-
+  if (!RuntimeEnabledFeatures::PopupWidgetRequiresUserActivationEnabled()) {
+    LocalFrame::ConsumeTransientUserActivation(frame);
+  }
   select_type_->ShowPicker();
+  if (RuntimeEnabledFeatures::PopupWidgetRequiresUserActivationEnabled()) {
+    LocalFrame::ConsumeTransientUserActivation(frame);
+  }
 }
 
 bool HTMLSelectElement::IsValidBuiltinCommand(HTMLElement& invoker,
@@ -1855,10 +1861,11 @@ bool HTMLSelectElement::IsValidBuiltinCommand(HTMLElement& invoker,
 }
 
 bool HTMLSelectElement::HandleCommandInternal(HTMLElement& invoker,
-                                              CommandEventType command) {
+                                              CommandEventType command,
+                                              UIEvent* activate_event) {
   CHECK(IsValidBuiltinCommand(invoker, command));
 
-  if (HTMLElement::HandleCommandInternal(invoker, command)) {
+  if (HTMLElement::HandleCommandInternal(invoker, command, activate_event)) {
     return true;
   }
 
@@ -1958,36 +1965,13 @@ void HTMLSelectElement::SetIsAppearanceBasePickerForDisplayNone(bool value) {
 
 void HTMLSelectElement::SelectedContentElementInserted(
     HTMLSelectedContentElement* inserted_selectedcontent) {
-  CHECK(RuntimeEnabledFeatures::SelectedcontentSpecEnabled());
   DCHECK(!descendant_selectedcontents_.Contains(inserted_selectedcontent));
   descendant_selectedcontents_.Add(inserted_selectedcontent);
 }
 
-void HTMLSelectElement::SelectedContentElementInsertedLegacy(
-    HTMLSelectedContentElement* selectedcontent) {
-  CHECK(!RuntimeEnabledFeatures::SelectedcontentSpecEnabled());
-  descendant_selectedcontents_.Add(selectedcontent);
-  auto iter = descendant_selectedcontents_.begin();
-  if (*iter == selectedcontent) {
-    UpdateIndividualSelectedcontent(*selectedcontent);
-    if (++iter != descendant_selectedcontents_.end()) {
-      (*iter)->RemoveChildren();
-    }
-  }
-}
-
 void HTMLSelectElement::SelectedContentElementRemoved(
     HTMLSelectedContentElement* removed_selectedcontent) {
-  if (RuntimeEnabledFeatures::SelectedcontentSpecEnabled()) {
-    descendant_selectedcontents_.Remove(removed_selectedcontent);
-  } else {
-    bool was_first =
-        *descendant_selectedcontents_.begin() == removed_selectedcontent;
-    descendant_selectedcontents_.Remove(removed_selectedcontent);
-    if (was_first && !descendant_selectedcontents_.IsEmpty()) {
-      UpdateIndividualSelectedcontent(**descendant_selectedcontents_.begin());
-    }
-  }
+  descendant_selectedcontents_.Remove(removed_selectedcontent);
 }
 
 bool HTMLSelectElement::HasDescendantSelectedcontentElements() const {
@@ -2082,31 +2066,23 @@ void HTMLSelectElement::UpdateAllSelectedcontentsSingle(
   // we have a DCHECK() that they did so correctly.
   DCHECK_EQ(selected_option, SelectedOption());
 
-  if (RuntimeEnabledFeatures::SelectedcontentSpecEnabled()) {
-    // Selectedcontent elements should not be updated during insertion or
-    // removal steps for security reasons, and these script and event
-    // dispatching checks should correspond to those cases.
-    DCHECK(!ScriptForbiddenScope::IsScriptForbidden());
+  // Selectedcontent elements should not be updated during insertion or
+  // removal steps for security reasons, and these script and event
+  // dispatching checks should correspond to those cases.
+  DCHECK(!ScriptForbiddenScope::IsScriptForbidden());
 #if DCHECK_IS_ON()
-    DCHECK(!EventDispatchForbiddenScope::IsEventDispatchForbidden());
+  DCHECK(!EventDispatchForbiddenScope::IsEventDispatchForbidden());
 #endif
 
-    VectorOf<HTMLSelectedContentElement> enabled_selectedcontents;
-    for (HTMLSelectedContentElement* selectedcontent :
-         descendant_selectedcontents_) {
-      if (!selectedcontent->IsDisabled()) {
-        enabled_selectedcontents.push_back(selectedcontent);
-      }
+  VectorOf<HTMLSelectedContentElement> enabled_selectedcontents;
+  for (HTMLSelectedContentElement* selectedcontent :
+       descendant_selectedcontents_) {
+    if (!selectedcontent->IsDisabled()) {
+      enabled_selectedcontents.push_back(selectedcontent);
     }
-    for (HTMLSelectedContentElement* selectedcontent :
-         enabled_selectedcontents) {
-      selectedcontent->CloneContentsFromOptionElement(selected_option);
-    }
-  } else {
-    if (!descendant_selectedcontents_.IsEmpty()) {
-      (*descendant_selectedcontents_.begin())
-          ->CloneContentsFromOptionElement(selected_option);
-    }
+  }
+  for (HTMLSelectedContentElement* selectedcontent : enabled_selectedcontents) {
+    selectedcontent->CloneContentsFromOptionElement(selected_option);
   }
   if (RuntimeEnabledFeatures::SelectedcontentelementAttributeEnabled()) {
     if (auto* attr_selectedcontent = selectedContentElement()) {

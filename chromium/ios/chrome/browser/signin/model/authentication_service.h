@@ -26,7 +26,6 @@ namespace syncer {
 class SyncService;
 }
 
-class AuthenticationServiceDelegate;
 class AuthenticationServiceObserver;
 class FakeAuthenticationService;
 class PrefService;
@@ -76,7 +75,7 @@ class AuthenticationService : public KeyedService,
   bool initialized() const { return initialized_; }
 
   // Initializes the AuthenticationService.
-  void Initialize(std::unique_ptr<AuthenticationServiceDelegate> delegate);
+  void Initialize();
 
   // KeyedService implementation.
   void Shutdown() override;
@@ -135,12 +134,19 @@ class AuthenticationService : public KeyedService,
   virtual void SignOut(signin_metrics::ProfileSignout signout_source,
                        ProceduralBlock completion);
 
+  // Overload without completion callback. SignOut() always completes
+  // synchronously.
+  // Virtual for testing.
+  virtual void SignOut(signin_metrics::ProfileSignout signout_source);
+
   // Returns whether there is a cached associated MDM error for `identity`.
   bool HasCachedMDMErrorForIdentity(id<SystemIdentity> identity);
 
   // Shows the MDM Error dialog for `identity` if it has an associated MDM
   // error. Returns true if `identity` had an associated error, false otherwise.
-  bool ShowMDMErrorDialogForIdentity(id<SystemIdentity> identity);
+  bool ShowMDMErrorDialogForIdentity(
+      id<SystemIdentity> identity,
+      base::OnceCallback<void(bool)> callback = base::NullCallback());
 
   // Returns a weak pointer of this.
   base::WeakPtr<AuthenticationService> GetWeakPtr();
@@ -273,11 +279,6 @@ class AuthenticationService : public KeyedService,
   // Returns the active identities for MDM.
   NSArray<id<SystemIdentity>>* ActiveIdentities();
 
-  // The delegate for this AuthenticationService. It is invalid to call any
-  // method on this object except Initialize() or Shutdown() if this pointer
-  // is null.
-  std::unique_ptr<AuthenticationServiceDelegate> delegate_;
-
   // The profile associated to this service.
   raw_ptr<ProfileIOS> profile_;
   // Pointer to the KeyedServices used by AuthenticationService.
@@ -285,7 +286,12 @@ class AuthenticationService : public KeyedService,
   raw_ptr<ChromeAccountManagerService> account_manager_service_ = nullptr;
   raw_ptr<signin::IdentityManager> identity_manager_ = nullptr;
   raw_ptr<syncer::SyncService> sync_service_ = nullptr;
-  base::ObserverList<AuthenticationServiceObserver, true> observer_list_;
+  // TODO(crbug.com/484371187): Investigate if reentrancy can be removed.
+  base::ObserverList<
+      AuthenticationServiceObserver,
+      true,
+      base::ObserverListReentrancyPolicy::kAllowReentrancyUntriaged>
+      observer_list_;
   // Whether Initialize() has been called.
   bool initialized_ = false;
 

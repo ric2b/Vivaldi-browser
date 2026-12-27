@@ -11,6 +11,7 @@
 
 #import "base/check.h"
 #import "base/metrics/field_trial_params.h"
+#import "base/notreached.h"
 #import "base/strings/string_split.h"
 #import "base/strings/string_util.h"
 #import "base/time/time.h"
@@ -21,9 +22,11 @@
 #import "components/prefs/pref_service.h"
 #import "components/variations/service/variations_service.h"
 #import "components/variations/service/variations_service_utils.h"
+#import "ios/chrome/app/background_task/features.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/actor_tool_utils.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
+#import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/tabs/model/inactive_tabs/features.h"
 
 // Vivaldi
@@ -40,22 +43,33 @@ bool IsEnhancedCalendarEnabled() {
   return base::FeatureList::IsEnabled(kEnhancedCalendar);
 }
 
-// Launched in en-US, but remains disabled by default for other locales.
+// Launched for kDefaultEnabledCountries and kDefaultEnabledLocales, but
+// remains disabled by default for other locales and countries.
 BASE_FEATURE(kPageActionMenu, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGeminiKillSwitch, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Default enabled countries for PageActionMenu in Gemini for Chrome
-// Expansion V2.
-constexpr std::array<std::string_view, 53> kDefaultEnabledCountries = {
-    "as", "au", "bd", "bn", "bt", "ca", "cc", "ck", "cx", "fj", "fm",
-    "gu", "hk", "hm", "id", "in", "kh", "ki", "kr", "la", "lk", "mh",
-    "mm", "mn", "mo", "mp", "mv", "my", "nc", "nf", "np", "nr", "nu",
-    "nz", "pf", "pg", "ph", "pk", "pn", "pw", "sb", "sg", "th", "tk",
-    "tl", "to", "tv", "tw", "us", "vn", "vu", "wf", "ws"};
+// Expansion V3.
+constexpr std::array<std::string_view, 171> kDefaultEnabledCountries = {
+    "ae", "ag", "am", "ao", "aq", "ar", "as", "au", "az", "ba", "bb", "bd",
+    "bf", "bh", "bi", "bj", "bn", "bo", "br", "bs", "bt", "bw", "bz", "ca",
+    "cc", "cd", "cf", "cg", "ci", "ck", "cl", "cm", "co", "cr", "cv", "cx",
+    "dj", "dm", "do", "dz", "ec", "eg", "eh", "er", "et", "fj", "fm", "ga",
+    "gd", "ge", "gh", "gm", "gn", "gq", "gt", "gu", "gw", "gy", "hk", "hm",
+    "hn", "ht", "id", "il", "in", "iq", "jm", "jo", "ke", "kg", "kh", "ki",
+    "km", "kn", "kr", "kw", "kz", "la", "lb", "lc", "lk", "lr", "ls", "ly",
+    "ma", "md", "me", "mg", "mh", "mk", "ml", "mm", "mn", "mo", "mp", "mr",
+    "mu", "mv", "mw", "mx", "my", "mz", "na", "nc", "ne", "nf", "ng", "ni",
+    "np", "nr", "nu", "nz", "om", "pa", "pe", "pf", "pg", "ph", "pk", "pn",
+    "pr", "ps", "pw", "py", "qa", "rs", "rw", "sa", "sb", "sc", "sd", "sg",
+    "sl", "sn", "so", "sr", "ss", "st", "sv", "sz", "td", "tg", "th", "tj",
+    "tk", "tl", "tm", "tn", "to", "tt", "tv", "tw", "tz", "ua", "ug", "um",
+    "us", "uy", "uz", "vc", "ve", "vi", "vn", "vu", "wf", "ws", "xk", "ye",
+    "za", "zm", "zw"};
 
 // Default enabled locales for PageActionMenu. Locales are
-// matching Bluebird in chrome/browser/glic/public/glic_enabling.cc.
+// matching desktop in chrome/browser/glic/public/glic_enabling.cc.
 // All locales have been converted to lower case with '-' where it's
 // applicable.
 constexpr std::array<std::string_view, 51> kDefaultEnabledLocales = {
@@ -65,6 +79,11 @@ constexpr std::array<std::string_view, 51> kDefaultEnabledLocales = {
     "mr", "ms",     "nl",    "no",    "pl",    "pt-br", "pt-pt", "ro", "ru",
     "sk", "sl",     "sr",    "sv",    "sw",    "ta",    "te",    "th", "tr",
     "uk", "vi",     "zh-cn", "zh-tw", "en-gb", "en-us"};
+
+// Default enabled locales that are iOS-specific. These are not shared with the
+// desktop list as iOS locales have slight differences.
+constexpr std::array<std::string_view, 3> kDefaultEnabledLocalesiOSOnly = {
+    "es-mx", "pt", "nb"};
 
 const char kPageActionMenuDirectEntryPointParam[] =
     "PageActionMenuDirectEntryPoint";
@@ -92,7 +111,8 @@ bool IsPageActionMenuEnabled() {
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
   std::string locale =
-      locale_storage ? base::ToLowerASCII(locale_storage->Get()) : "";
+      locale_storage ? base::ToLowerASCII(locale_storage->GetTag().tag_string())
+                     : "";
 
   std::string normalized_locale;
   base::ReplaceChars(locale, "_", "-", &normalized_locale);
@@ -100,7 +120,8 @@ bool IsPageActionMenuEnabled() {
   bool is_launched_country =
       std::ranges::contains(kDefaultEnabledCountries, country);
   bool is_launched_locale =
-      std::ranges::contains(kDefaultEnabledLocales, normalized_locale);
+      std::ranges::contains(kDefaultEnabledLocales, normalized_locale) ||
+      std::ranges::contains(kDefaultEnabledLocalesiOSOnly, normalized_locale);
 
   if (is_launched_country && is_launched_locale) {
     return true;
@@ -318,13 +339,14 @@ bool IsZeroStateSuggestionsEnabled() {
       GetApplicationContext()->GetVariationsService();
   bool is_launched_country =
       variations_service &&
-      base::ToLowerASCII(variations_service->GetStoredPermanentCountry()) ==
-          "us";
+      base::EqualsCaseInsensitiveASCII(
+          variations_service->GetStoredPermanentCountry(), "us");
 
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
   bool is_launched_locale =
-      locale_storage && base::ToLowerASCII(locale_storage->Get()) == "en-us";
+      locale_storage && base::EqualsCaseInsensitiveASCII(
+                            locale_storage->GetTag().tag_string(), "en-us");
 
   if (is_launched_country && is_launched_locale) {
     return true;
@@ -340,13 +362,14 @@ bool IsZeroStateSuggestionsWCGDEnabled() {
       GetApplicationContext()->GetVariationsService();
   bool is_launched_country =
       variations_service &&
-      base::ToLowerASCII(variations_service->GetStoredPermanentCountry()) ==
-          "us";
+      base::EqualsCaseInsensitiveASCII(
+          variations_service->GetStoredPermanentCountry(), "us");
 
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
   bool is_launched_locale =
-      locale_storage && base::ToLowerASCII(locale_storage->Get()) == "en-us";
+      locale_storage && base::EqualsCaseInsensitiveASCII(
+                            locale_storage->GetTag().tag_string(), "en-us");
 
   if (is_launched_country && is_launched_locale) {
     return true;
@@ -368,70 +391,6 @@ bool IsPageContextExtractorRefactoredEnabled() {
   return base::FeatureList::IsEnabled(kPageContextExtractorRefactored);
 }
 
-BASE_FEATURE(kGeminiUpdatedEligibility, base::FEATURE_DISABLED_BY_DEFAULT);
-
-bool IsGeminiUpdatedEligibilityEnabled() {
-  if (!IsPageActionMenuEnabled()) {
-    return false;
-  }
-  return base::FeatureList::IsEnabled(kGeminiUpdatedEligibility);
-}
-
-BASE_FEATURE(kGeminiUpdatedConsent, base::FEATURE_DISABLED_BY_DEFAULT);
-
-bool IsGeminiUpdatedConsentEnabled() {
-  return base::FeatureList::IsEnabled(kGeminiUpdatedConsent);
-}
-
-BASE_FEATURE(kGeminiImageRemixTool, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsGeminiImageRemixToolEnabled() {
-  if (!IsPageActionMenuEnabled()) {
-    return false;
-  }
-  return base::FeatureList::IsEnabled(kGeminiImageRemixTool);
-}
-
-const char kGeminiImageRemixToolShowFRERow[] = "ShowFRERow";
-
-bool IsGeminiImageRemixToolShowFRERowEnabled() {
-  if (!IsGeminiImageRemixToolEnabled()) {
-    return false;
-  }
-  return base::GetFieldTrialParamByFeatureAsBool(
-      kGeminiImageRemixTool, kGeminiImageRemixToolShowFRERow, true);
-}
-
-const char kGeminiImageRemixToolShowAboveSearchImage[] = "ShowAboveSearchImage";
-
-bool IsGeminiImageRemixToolShowAboveSearchImageEnabled() {
-  if (!IsGeminiImageRemixToolEnabled()) {
-    return false;
-  }
-  return base::GetFieldTrialParamByFeatureAsBool(
-      kGeminiImageRemixTool, kGeminiImageRemixToolShowAboveSearchImage, true);
-}
-
-const char kGeminiImageRemixToolShowBelowSearchImage[] = "ShowBelowSearchImage";
-
-bool IsGeminiImageRemixToolShowBelowSearchImageEnabled() {
-  if (!IsGeminiImageRemixToolEnabled()) {
-    return false;
-  }
-  return base::GetFieldTrialParamByFeatureAsBool(
-      kGeminiImageRemixTool, kGeminiImageRemixToolShowBelowSearchImage, false);
-}
-
-const char kGeminiImageRemixToolRemovePageContext[] = "RemovePageContext";
-
-bool IsGeminiImageRemixToolRemovePageContextEnabled() {
-  if (!IsGeminiImageRemixToolEnabled()) {
-    return false;
-  }
-  return base::GetFieldTrialParamByFeatureAsBool(
-      kGeminiImageRemixTool, kGeminiImageRemixToolRemovePageContext, true);
-}
-
 BASE_FEATURE(kGeminiEligibilityAblation, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsGeminiEligibilityAblationEnabled() {
@@ -443,11 +402,37 @@ bool IsGeminiEligibilityAblationEnabled() {
 
 BASE_FEATURE(kGeminiLive, base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE_PARAM(bool,
+                   kGeminiLiveSkipIntro,
+                   &kGeminiLive,
+                   kGeminiLiveSkipIntroParam,
+                   false);
+
+BASE_FEATURE_PARAM(bool,
+                   kGeminiLiveDisableIPH,
+                   &kGeminiLive,
+                   kGeminiLiveDisableIPHParam,
+                   false);
+
 bool IsGeminiLiveEnabled() {
   if (!IsPageActionMenuEnabled()) {
     return false;
   }
   return base::FeatureList::IsEnabled(kGeminiLive);
+}
+
+bool ShouldSkipGeminiLiveIntro() {
+  if (!IsGeminiLiveEnabled()) {
+    return false;
+  }
+  return kGeminiLiveSkipIntro.Get();
+}
+
+bool IsGeminiLiveIPHDisabled() {
+  if (!IsGeminiLiveEnabled()) {
+    return false;
+  }
+  return kGeminiLiveDisableIPH.Get();
 }
 
 BASE_FEATURE(kGeminiLiveDormantReasons, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -457,15 +442,6 @@ bool IsGeminiLiveDormantReasonsEnabled() {
     return false;
   }
   return base::FeatureList::IsEnabled(kGeminiLiveDormantReasons);
-}
-
-BASE_FEATURE(kGeminiChatPersistence, base::FEATURE_DISABLED_BY_DEFAULT);
-
-bool IsGeminiChatPersistenceEnabled() {
-  if (!IsPageActionMenuEnabled()) {
-    return false;
-  }
-  return base::FeatureList::IsEnabled(kGeminiChatPersistence);
 }
 
 BASE_FEATURE(kGeminiConfigParams, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -487,7 +463,6 @@ base::TimeDelta GetGeminiSessionValidityDuration() {
       kGeminiConfigParams, kGeminiSessionValidityDuration,
       kGeminiSessionValidityDurationDefault));
 }
-
 
 BASE_FEATURE(kActorTools, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -523,12 +498,23 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    &kActorTools,
                    base::Seconds(1));
 
-BASE_FEATURE_PARAM(int, kActorPageStabilityMutationCap, &kActorTools, 250);
+BASE_FEATURE_PARAM(int, kActorPageStabilityMutationCap, &kActorTools, 10);
 
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kActorPageStabilityWindowDuration,
                    &kActorTools,
-                   base::Milliseconds(4000));
+                   base::Milliseconds(1000));
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kActorPageStabilityLcpDelay,
+                   &kActorTools,
+                   base::Seconds(1));
+// LINT.IfChange(kActorPageStabilityAutofillPredictionsTimeout)
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kActorPageStabilityAutofillPredictionsTimeout,
+                   &kActorTools,
+                   base::Seconds(1));
+// LINT.ThenChange(//components/actor/core/actor_features.cc:kActorObservationDelayAutofillPredictionsTimeout)
 
 bool IsActorEnabled() {
   return base::FeatureList::IsEnabled(kActorTools);
@@ -566,6 +552,16 @@ base::TimeDelta GetActorPageStabilityWindowDuration() {
   return kActorPageStabilityWindowDuration.Get();
 }
 
+base::TimeDelta GetActorPageStabilityLcpDelay() {
+  CHECK(IsPageStabilityEnabled());
+  return kActorPageStabilityLcpDelay.Get();
+}
+
+base::TimeDelta GetActorPageStabilityAutofillPredictionsTimeout() {
+  CHECK(IsPageStabilityEnabled());
+  return kActorPageStabilityAutofillPredictionsTimeout.Get();
+}
+
 bool IsToolDisabled(optimization_guide::proto::Action::ActionCase tool) {
   if (!IsActorEnabled()) {
     return true;
@@ -594,6 +590,33 @@ bool IsToolDisabled(optimization_guide::proto::Action::ActionCase tool) {
   return false;
 }
 
+BASE_FEATURE(kActorOriginGating, base::FEATURE_DISABLED_BY_DEFAULT);
+
+const char kActorOriginGatingExplicitParam[] = "gate_explicit_navigation";
+const char kActorOriginGatingImplicitParam[] = "gate_implicit_navigation";
+
+BASE_FEATURE_PARAM(bool,
+                   kActorOriginGatingExplicitFeatureParam,
+                   &kActorOriginGating,
+                   kActorOriginGatingExplicitParam,
+                   true);  // Default to true when kActorOriginGating is enabled
+
+BASE_FEATURE_PARAM(bool,
+                   kActorOriginGatingImplicitFeatureParam,
+                   &kActorOriginGating,
+                   kActorOriginGatingImplicitParam,
+                   true);  // Default to true when kActorOriginGating is enabled
+
+bool IsActorOriginGatingForExplicitNavigationEnabled() {
+  return base::FeatureList::IsEnabled(kActorOriginGating) &&
+         kActorOriginGatingExplicitFeatureParam.Get();
+}
+
+bool IsActorOriginGatingForImplicitNavigationEnabled() {
+  return base::FeatureList::IsEnabled(kActorOriginGating) &&
+         kActorOriginGatingImplicitFeatureParam.Get();
+}
+
 BASE_FEATURE(kModelBasedPageClassification, base::FEATURE_DISABLED_BY_DEFAULT);
 
 const char kModelBasedPageClassificationExecutionRateParam[] = "execution_rate";
@@ -611,13 +634,14 @@ bool IsModelBasedPageClassificationEnabled() {
       GetApplicationContext()->GetVariationsService();
   bool is_launched_country =
       variations_service &&
-      base::ToLowerASCII(variations_service->GetStoredPermanentCountry()) ==
-          "us";
+      base::EqualsCaseInsensitiveASCII(
+          variations_service->GetStoredPermanentCountry(), "us");
 
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
   bool is_launched_locale =
-      locale_storage && base::ToLowerASCII(locale_storage->Get()) == "en-us";
+      locale_storage && base::EqualsCaseInsensitiveASCII(
+                            locale_storage->GetTag().tag_string(), "en-us");
 
   if (!is_launched_country || !is_launched_locale) {
     return false;
@@ -644,16 +668,37 @@ PageActionMenuIconVariations GetPageActionMenuIcon() {
   }
 }
 
-BASE_FEATURE(kGeminiBackendMigration, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGeminiAureus, base::FEATURE_DISABLED_BY_DEFAULT);
 
-bool IsGeminiBackendMigrationEnabled() {
+BASE_FEATURE_PARAM(bool,
+                   kGeminiAureusForegroundQuotaRefresh,
+                   &kGeminiAureus,
+                   kGeminiAureusForegroundQuotaRefreshParam,
+                   false);
+
+bool IsGeminiAureusEnabled() {
   if (!IsPageActionMenuEnabled()) {
     return false;
   }
-  return base::FeatureList::IsEnabled(kGeminiBackendMigration);
+  return base::FeatureList::IsEnabled(kGeminiAureus);
+}
+
+bool IsGeminiAureusForegroundQuotaRefreshEnabled() {
+  if (!IsGeminiAureusEnabled()) {
+    return false;
+  }
+  return kGeminiAureusForegroundQuotaRefresh.Get();
 }
 
 BASE_FEATURE(kGeminiActor, base::FEATURE_DISABLED_BY_DEFAULT);
+
+const char kGeminiActorBackgroundingParam[] = "backgrounding_enabled";
+
+BASE_FEATURE_PARAM(bool,
+                   kGeminiActorBackgrounding,
+                   &kGeminiActor,
+                   kGeminiActorBackgroundingParam,
+                   true);
 
 bool IsGeminiActorEnabled() {
   if (!IsPageActionMenuEnabled() || !IsActorEnabled() ||
@@ -663,18 +708,14 @@ bool IsGeminiActorEnabled() {
   return base::FeatureList::IsEnabled(kGeminiActor);
 }
 
-BASE_FEATURE(kGeminiRichAPCExtraction, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsGeminiRichAPCExtractionEnabled() {
-  if (!IsPageActionMenuEnabled() ||
-      !IsPageContextExtractorRefactoredEnabled()) {
+bool IsGeminiActorBackgroundingEnabled() {
+  if (!IsGeminiActorEnabled() || !IsBackgroundContinuedProcessingEnabled()) {
     return false;
   }
-
-  return base::FeatureList::IsEnabled(kGeminiRichAPCExtraction);
+  return kGeminiActorBackgrounding.Get();
 }
 
-BASE_FEATURE(kGeminiUnaryMigration, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGeminiUnaryMigration, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsGeminiUnaryMigrationEnabled() {
   if (!IsPageActionMenuEnabled()) {
@@ -683,7 +724,7 @@ bool IsGeminiUnaryMigrationEnabled() {
   return base::FeatureList::IsEnabled(kGeminiUnaryMigration);
 }
 
-BASE_FEATURE(kGeminiBinaryMigration, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGeminiBinaryMigration, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsGeminiBinaryMigrationEnabled() {
   if (!IsPageActionMenuEnabled()) {
@@ -692,30 +733,11 @@ bool IsGeminiBinaryMigrationEnabled() {
   return base::FeatureList::IsEnabled(kGeminiBinaryMigration);
 }
 
-BASE_FEATURE(kPersistTabContextRichExtraction,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kPageContextActionableOptimization,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
-bool IsPersistTabContextRichExtractionEnabled() {
-  return base::FeatureList::IsEnabled(kPersistTabContextRichExtraction);
-}
-
-BASE_FEATURE(kPageContextIPCOptimization, base::FEATURE_ENABLED_BY_DEFAULT);
-
-const char kPageContextIPCOptimizationActionableParam[] = "enable_actionable";
-
-BASE_FEATURE_PARAM(bool,
-                   kPageContextIPCOptimizationActionable,
-                   &kPageContextIPCOptimization,
-                   kPageContextIPCOptimizationActionableParam,
-                   false);
-
-bool IsPageContextIPCOptimizationEnabled() {
-  return base::FeatureList::IsEnabled(kPageContextIPCOptimization);
-}
-
-bool IsPageContextIPCOptimizationActionableEnabled() {
-  return IsPageContextIPCOptimizationEnabled() &&
-         kPageContextIPCOptimizationActionable.Get();
+bool IsPageContextActionableOptimizationEnabled() {
+  return base::FeatureList::IsEnabled(kPageContextActionableOptimization);
 }
 
 BASE_FEATURE(kPageContextPdf, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -724,7 +746,7 @@ bool IsPageContextPDFEnabled() {
   return base::FeatureList::IsEnabled(kPageContextPdf);
 }
 
-BASE_FEATURE(kGeminiClientMigration, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGeminiClientMigration, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsGeminiClientMigrationEnabled() {
   if (!IsPageActionMenuEnabled()) {
@@ -733,29 +755,13 @@ bool IsGeminiClientMigrationEnabled() {
   return base::FeatureList::IsEnabled(kGeminiClientMigration);
 }
 
-BASE_FEATURE(kGeminiMultiTabContext, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGeminiMultiTabContext, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsGeminiMultiTabContextEnabled() {
-  if (!IsPageActionMenuEnabled() || !IsGeminiScreenContextMigrationEnabled()) {
-    return false;
-  }
-  return base::FeatureList::IsEnabled(kGeminiMultiTabContext);
-}
-
-BASE_FEATURE(kGeminiScreenContextMigration, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsGeminiScreenContextMigrationEnabled() {
   if (!IsPageActionMenuEnabled()) {
     return false;
   }
-  return base::FeatureList::IsEnabled(kGeminiScreenContextMigration);
-}
-
-BASE_FEATURE(kAppStoreInAppEvents, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsAppStoreInAppEventsEnabled() {
-  return IsPageActionMenuEnabled() &&
-         base::FeatureList::IsEnabled(kAppStoreInAppEvents);
+  return base::FeatureList::IsEnabled(kGeminiMultiTabContext);
 }
 
 BASE_FEATURE(kGeneralizedGeminiEntryFlow, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -785,14 +791,12 @@ bool IsAppSwitcherAISummarizationEnabled() {
   return base::FeatureList::IsEnabled(kAppSwitcherAISummarization);
 }
 
-BASE_FEATURE(kGeminiContextualSuggestionsCues,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-bool IsGeminiContextualSuggestionsCuesEnabled() {
-  if (!IsPageActionMenuEnabled()) {
+bool IsAppSwitcherAISummarizationTestingExternalURLEnabled() {
+  if (!IsAppSwitcherAISummarizationEnabled()) {
     return false;
   }
-  return base::FeatureList::IsEnabled(kGeminiContextualSuggestionsCues);
+  return experimental_flags::
+      IsAppSwitcherAISummarizationTestingExternalURLEnabled();
 }
 
 #pragma mark - Debugging Features
@@ -825,6 +829,9 @@ BWGPromoConsentVariations BWGPromoConsentVariationsParam() {
   if (param == 5) {
     return BWGPromoConsentVariations::kSkipNewUserDelay;
   }
+  if (param == 6) {
+    return BWGPromoConsentVariations::kForceLiveFRE;
+  }
   return BWGPromoConsentVariations::kDisabled;
 }
 
@@ -834,6 +841,11 @@ bool ShouldForceBWGPromo() {
   }
   return BWGPromoConsentVariationsParam() ==
          BWGPromoConsentVariations::kForceFRE;
+}
+
+bool ShouldForceGeminiLiveFRE() {
+  return BWGPromoConsentVariationsParam() ==
+         BWGPromoConsentVariations::kForceLiveFRE;
 }
 
 bool ShouldSkipBWGPromoNewUserDelay() {
@@ -861,6 +873,12 @@ bool IsGeminiQuizzesEnabled() {
   return base::FeatureList::IsEnabled(kGeminiQuizzes);
 }
 
+bool ShouldOpenGeminiQuizzesInNewTab() {
+  return IsGeminiQuizzesEnabled() &&
+         base::GetFieldTrialParamByFeatureAsBool(
+             kGeminiQuizzes, kGeminiQuizzesOpenInNewTabParam, false);
+}
+
 BASE_FEATURE(kGeminiFRERefactor, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsGeminiFRERefactorEnabled() {
@@ -871,6 +889,56 @@ BASE_FEATURE(kGeminiCoordinatorTeardownFix, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsGeminiCoordinatorTeardownFixEnabled() {
   return base::FeatureList::IsEnabled(kGeminiCoordinatorTeardownFix);
+}
+
+const char kGeminiFREExperimentParam[] = "variant";
+const char kGeminiFREExperimentParamVisualRich[] = "visual-rich";
+const char kGeminiFREExperimentParamLightweightConvenience[] =
+    "lightweight-convenience";
+const char kGeminiFREExperimentParamLightweightPageSharing[] =
+    "lightweight-page-sharing";
+const char kGeminiFREExperimentParamLightweightDiverse[] =
+    "lightweight-diverse";
+
+BASE_FEATURE(kGeminiFREExperiment, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsGeminiFREExperimentEnabled() {
+  return base::FeatureList::IsEnabled(kGeminiFREExperiment);
+}
+
+bool IsGeminiVisualRichFREEnabled() {
+  if (!base::FeatureList::IsEnabled(kGeminiFREExperiment)) {
+    return false;
+  }
+  std::string variant = base::GetFieldTrialParamValueByFeature(
+      kGeminiFREExperiment, kGeminiFREExperimentParam);
+  return variant.empty() || variant == kGeminiFREExperimentParamVisualRich;
+}
+
+bool IsGeminiLightweightFREEnabled() {
+  if (!base::FeatureList::IsEnabled(kGeminiFREExperiment)) {
+    return false;
+  }
+  std::string variant = base::GetFieldTrialParamValueByFeature(
+      kGeminiFREExperiment, kGeminiFREExperimentParam);
+  return variant == kGeminiFREExperimentParamLightweightConvenience ||
+         variant == kGeminiFREExperimentParamLightweightPageSharing ||
+         variant == kGeminiFREExperimentParamLightweightDiverse;
+}
+
+GeminiLightweightFREVariant GetGeminiLightweightFREVariant() {
+  std::string variant = base::GetFieldTrialParamValueByFeature(
+      kGeminiFREExperiment, kGeminiFREExperimentParam);
+  if (variant == kGeminiFREExperimentParamLightweightPageSharing) {
+    return GeminiLightweightFREVariant::kPageSharing;
+  }
+  if (variant == kGeminiFREExperimentParamLightweightDiverse) {
+    return GeminiLightweightFREVariant::kDiverse;
+  }
+  if (variant == kGeminiFREExperimentParamLightweightConvenience) {
+    return GeminiLightweightFREVariant::kConvenience;
+  }
+  NOTREACHED();
 }
 
 // Meant for experiments only.
@@ -898,4 +966,45 @@ bool ShouldForceGeminiExperimentalGuidedOnboarding() {
     return false;
   }
   return kGeminiExperimentalGuidedOnboardingForce.Get();
+}
+
+BASE_FEATURE(kPageContextScreenshotSensitivePaymentRedaction,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsPageContextScreenshotSensitivePaymentRedactionEnabled() {
+  return base::FeatureList::IsEnabled(
+      kPageContextScreenshotSensitivePaymentRedaction);
+}
+
+BASE_FEATURE(kPageContextAutofillCreditCardRedactions,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsPageContextAutofillCreditCardRedactionsEnabled() {
+  return base::FeatureList::IsEnabled(kPageContextAutofillCreditCardRedactions);
+}
+
+BASE_FEATURE(kPageContextAutofillOtpRedactions,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsPageContextAutofillOtpRedactionsEnabled() {
+  return base::FeatureList::IsEnabled(kPageContextAutofillOtpRedactions);
+}
+
+BASE_FEATURE(kPageContextScreenshotPasswordRedaction,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsPageContextScreenshotPasswordRedactionEnabled() {
+  return base::FeatureList::IsEnabled(kPageContextScreenshotPasswordRedaction);
+}
+
+BASE_FEATURE(kGeminiInsightsChipAblation, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsGeminiInsightsChipAblationEnabled() {
+  return base::FeatureList::IsEnabled(kGeminiInsightsChipAblation);
+}
+
+BASE_FEATURE(kGeminiHostExperimentIDs, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsGeminiHostExperimentIDsEnabled() {
+  return base::FeatureList::IsEnabled(kGeminiHostExperimentIDs);
 }

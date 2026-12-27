@@ -5,6 +5,7 @@
 #include "components/content_settings/core/common/content_settings_types.h"
 
 class Browser;
+class BrowserWindowInterface;
 
 namespace extensions {
 class DevtoolsConnectorItem;

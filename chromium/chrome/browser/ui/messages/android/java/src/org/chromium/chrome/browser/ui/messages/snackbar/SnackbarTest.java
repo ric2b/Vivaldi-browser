@@ -7,6 +7,8 @@ package org.chromium.chrome.browser.ui.messages.snackbar;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -23,6 +25,8 @@ import org.junit.ClassRule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import org.chromium.base.ActivityState;
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
@@ -37,10 +41,11 @@ import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.ParentOv
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarController;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.ui.KeyboardVisibilityDelegate;
-import org.chromium.ui.accessibility.AccessibilityState;
+import org.chromium.ui.accessibility.AccessibilityStateTestHelper;
 import org.chromium.ui.test.util.BlankUiTestActivity;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /** Tests for {@link SnackbarManager}. */
@@ -150,7 +155,7 @@ public class SnackbarTest {
                             .addSyncObserverAndPostIfNonNull(
                                     (showing) -> mShowingHelper.notifyCalled());
                     mManager.dismissAllSnackbars();
-                    AccessibilityState.setIsPerformGesturesEnabledForTesting(false);
+                    AccessibilityStateTestHelper.setIsPerformGesturesEnabledForTesting(false);
 
                     mKeyboardDelegate = new MockKeyboardVisibilityDelegate();
                     mKeyboardDelegate.setKeyboardHeight(SAMPLE_KEYBOARD_HEIGHT);
@@ -163,6 +168,7 @@ public class SnackbarTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mManager.destroy();
+                    AccessibilityStateTestHelper.uninitializeForTesting();
                 });
     }
 
@@ -411,7 +417,7 @@ public class SnackbarTest {
         PostTask.runOrPostTask(
                 TaskTraits.UI_DEFAULT,
                 () -> {
-                    AccessibilityState.setIsPerformGesturesEnabledForTesting(true);
+                    AccessibilityStateTestHelper.setIsPerformGesturesEnabledForTesting(true);
                     snackbar.setDuration(SnackbarManager.getDefaultA11yDurationForTesting() / 3);
                     Assert.assertEquals(
                             "Snackbar should use default a11y duration when set duration is less"
@@ -423,7 +429,7 @@ public class SnackbarTest {
         PostTask.runOrPostTask(
                 TaskTraits.UI_DEFAULT,
                 () -> {
-                    AccessibilityState.setIsPerformGesturesEnabledForTesting(true);
+                    AccessibilityStateTestHelper.setIsPerformGesturesEnabledForTesting(true);
                     snackbar.setDuration(SnackbarManager.getDefaultA11yDurationForTesting() * 3);
                     Assert.assertTrue(
                             "Snackbar should use the recommended duration if it is more than "
@@ -858,6 +864,147 @@ public class SnackbarTest {
 
     @Test
     @SmallTest
+    public void testSnackbarPersistsWithActivityPaused() throws Exception {
+        int timeout = 400;
+        SnackbarManager.setDurationForTesting(timeout);
+        final Snackbar snackbar =
+                Snackbar.make(
+                        "stack",
+                        mDismissController,
+                        Snackbar.TYPE_ACTION,
+                        Snackbar.UMA_TEST_SNACKBAR);
+        mDismissed = false;
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    mManager.showSnackbar(snackbar);
+                    // Simulate activity being paused (e.g. obscured by external/OS dialog).
+                    mManager.onActivityStateChange(sActivity, ActivityState.PAUSED);
+                });
+
+        // Wait for the duration of the timeout.
+        TimeUnit.MILLISECONDS.sleep(timeout + 100);
+
+        // Simulate activity being resumed.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mManager.onActivityStateChange(sActivity, ActivityState.RESUMED));
+
+        // Should not immediately time out.
+        Assert.assertFalse(
+                "Snackbar should not immediately time out after activity was resumed.", mDismissed);
+
+        // Now it should time out. This must be run from outside UI thread.
+        TimeUnit.MILLISECONDS.sleep(timeout + 200);
+
+        pollSnackbarCondition(
+                "Snackbar should eventually time out", () -> !mManager.isShowing() && mDismissed);
+    }
+
+    @Test
+    @SmallTest
+    public void testSnackbarShownDuringActivityPaused() throws Exception {
+        int timeout = 400;
+        SnackbarManager.setDurationForTesting(timeout);
+        final Snackbar snackbar =
+                Snackbar.make(
+                        "stack",
+                        mDismissController,
+                        Snackbar.TYPE_ACTION,
+                        Snackbar.UMA_TEST_SNACKBAR);
+        mDismissed = false;
+
+        // Simulate activity being paused before the snackbar is shown.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    mManager.onActivityStateChange(sActivity, ActivityState.PAUSED);
+                    mManager.showSnackbar(snackbar);
+                });
+
+        // Wait for the duration of the timeout.
+        TimeUnit.MILLISECONDS.sleep(timeout + 100);
+
+        // Simulate activity being resumed.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mManager.onActivityStateChange(sActivity, ActivityState.RESUMED));
+
+        // Should not immediately time out.
+        Assert.assertFalse(
+                "Snackbar should not immediately time out after activity was resumed.", mDismissed);
+
+        // Now it should time out. This must be run from outside UI thread.
+        TimeUnit.MILLISECONDS.sleep(timeout + 100);
+        pollSnackbarCondition(
+                "Snackbar should eventually time out", () -> !mManager.isShowing() && mDismissed);
+    }
+
+    @Test
+    @SmallTest
+    public void testSnackbarManagerInitializedWhilePaused() throws Exception {
+        int timeout = 400;
+        SnackbarManager.setDurationForTesting(timeout);
+        int originalState =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> ApplicationStatus.getStateForActivity(sActivity));
+        AtomicReference<SnackbarManager> managerHolder = new AtomicReference<>();
+        try {
+            final Snackbar snackbar =
+                    Snackbar.make(
+                            "stack",
+                            mDismissController,
+                            Snackbar.TYPE_ACTION,
+                            Snackbar.UMA_TEST_SNACKBAR);
+            mDismissed = false;
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        ApplicationStatus.onStateChangeForTesting(sActivity, ActivityState.PAUSED);
+                        managerHolder.set(
+                                new SnackbarManager(
+                                        sActivity,
+                                        sMainParent,
+                                        null,
+                                        null,
+                                        null,
+                                        ObservableSuppliers.createNonNull(false)));
+                        Assert.assertTrue(
+                                "Manager should be able to show snackbars when paused.",
+                                managerHolder.get().canShowSnackbar());
+                        managerHolder.get().showSnackbar(snackbar);
+                    });
+
+            // Wait for the duration of the timeout.
+            TimeUnit.MILLISECONDS.sleep(timeout + 100);
+
+            // Simulate activity being resumed.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        ApplicationStatus.onStateChangeForTesting(sActivity, ActivityState.RESUMED);
+                        Assert.assertTrue(
+                                "Manager should be able to show snackbars after resumed.",
+                                managerHolder.get().canShowSnackbar());
+                    });
+
+            // Should not immediately time out.
+            Assert.assertFalse(
+                    "Snackbar should not immediately time out after activity was resumed.",
+                    mDismissed);
+
+            // Now it should time out. This must be run from outside UI thread.
+            TimeUnit.MILLISECONDS.sleep(timeout + 100);
+            pollSnackbarCondition(
+                    "Snackbar should eventually time out",
+                    () -> !managerHolder.get().isShowing() && mDismissed);
+        } finally {
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        if (managerHolder.get() != null) {
+                            managerHolder.get().destroy();
+                        }
+                        ApplicationStatus.onStateChangeForTesting(sActivity, originalState);
+                    });
+        }
+    }
+
+    @Test
+    @SmallTest
     public void testSnackbarResizeOnParentOverrideResize() {
         final Snackbar snackbar =
                 Snackbar.make(
@@ -957,6 +1104,33 @@ public class SnackbarTest {
                 verifySnackbarBottomMarginEquals(baselineMargin));
     }
 
+    @Test
+    @SmallTest
+    public void testGenericMotionEventConsumed() {
+        final Snackbar snackbar =
+                Snackbar.make(
+                        "test snackbar text",
+                        mDismissController,
+                        Snackbar.TYPE_ACTION,
+                        Snackbar.UMA_TEST_SNACKBAR);
+        PostTask.runOrPostTask(TaskTraits.UI_DEFAULT, () -> mManager.showSnackbar(snackbar));
+        pollSnackbarCondition("Snackbar should be shown", () -> mManager.isShowing());
+
+        MotionEvent mouseEvent = createMouseEvent(MotionEvent.ACTION_BUTTON_PRESS);
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    SnackbarView view = mManager.getCurrentSnackbarViewForTesting();
+                    Assert.assertNotNull("SnackbarView should not be null", view);
+                    View containerView = view.getContainerViewForTesting();
+                    Assert.assertNotNull("Container view should not be null", containerView);
+                    assertTrue(
+                            "SnackbarView container view should consume mouse events",
+                            containerView.onGenericMotionEvent(mouseEvent)
+                                    || containerView.dispatchGenericMotionEvent(mouseEvent));
+                });
+    }
+
     private void pollSnackbarCondition(String message, Supplier<Boolean> condition) {
         CriteriaHelper.pollUiThread(condition::get, message);
     }
@@ -993,6 +1167,19 @@ public class SnackbarTest {
                                     view.getContainerViewForTesting().getLayoutParams())
                             .bottomMargin;
                 });
+    }
+
+    private MotionEvent createMouseEvent(int action) {
+        MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[1];
+        pp[0] = new MotionEvent.PointerProperties();
+        pp[0].id = 0;
+        pp[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+
+        MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[1];
+        pc[0] = new MotionEvent.PointerCoords();
+
+        return MotionEvent.obtain(
+                0, 0, action, 1, pp, pc, 0, 0, 1.0f, 1.0f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
     }
 
     private static class MockKeyboardVisibilityDelegate extends KeyboardVisibilityDelegate {

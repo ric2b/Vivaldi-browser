@@ -25,7 +25,7 @@ class SurfaceVk : public SurfaceImpl, public angle::ObserverInterface, public vk
   public:
     angle::Result getAttachmentRenderTarget(const gl::Context *context,
                                             GLenum binding,
-                                            const gl::OwnImageIndex &ownImageIndex,
+                                            const gl::ImageIndex &imageIndex,
                                             GLsizei samples,
                                             FramebufferAttachmentRenderTarget **rtOut) override;
 
@@ -80,7 +80,7 @@ class OffscreenSurfaceVk : public SurfaceVk
 
     angle::Result initializeContents(const gl::Context *context,
                                      GLenum binding,
-                                     const gl::OwnImageIndex &ownImageIndex) override;
+                                     const gl::ImageIndex &imageIndex) override;
 
     vk::ImageHelper *getColorAttachmentImage();
 
@@ -91,11 +91,6 @@ class OffscreenSurfaceVk : public SurfaceVk
                            EGLint *bufferPitchOut) override;
     egl::Error unlockSurface(const egl::Display *display, bool preservePixels) override;
     EGLint origin() const override;
-
-    egl::Error attachToFramebuffer(const gl::Context *context,
-                                   gl::Framebuffer *framebuffer) override;
-    egl::Error detachFromFramebuffer(const gl::Context *context,
-                                     gl::Framebuffer *framebuffer) override;
 
   protected:
     struct AttachmentImage final : angle::NonCopyable
@@ -296,7 +291,7 @@ class WindowSurfaceVk : public SurfaceVk
 
     angle::Result getAttachmentRenderTarget(const gl::Context *context,
                                             GLenum binding,
-                                            const gl::OwnImageIndex &ownImageIndex,
+                                            const gl::ImageIndex &imageIndex,
                                             GLsizei samples,
                                             FramebufferAttachmentRenderTarget **rtOut) override;
     egl::Error prepareSwap(const gl::Context *context) override;
@@ -332,7 +327,7 @@ class WindowSurfaceVk : public SurfaceVk
 
     angle::Result initializeContents(const gl::Context *context,
                                      GLenum binding,
-                                     const gl::OwnImageIndex &ownImageIndex) override;
+                                     const gl::ImageIndex &imageIndex) override;
 
     vk::Framebuffer &chooseFramebuffer();
 
@@ -373,10 +368,8 @@ class WindowSurfaceVk : public SurfaceVk
     egl::Error unlockSurface(const egl::Display *display, bool preservePixels) override;
     EGLint origin() const override;
 
-    egl::Error attachToFramebuffer(const gl::Context *context,
-                                   gl::Framebuffer *framebuffer) override;
-    egl::Error detachFromFramebuffer(const gl::Context *context,
-                                     gl::Framebuffer *framebuffer) override;
+    void attachToFramebuffer(const gl::Context *context, gl::Framebuffer *framebuffer) override;
+    void detachFromFramebuffer(gl::Framebuffer *framebuffer) override;
 
     angle::Result onSharedPresentContextFlush(ContextVk *contextVk);
 

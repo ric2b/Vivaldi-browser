@@ -34,8 +34,6 @@ class UpdaterClient {
   virtual const std::string& GetApplicationLocale() = 0;
 };
 
-extern bool g_bookmark_update_active;
-
 using UpdateCallback = base::OnceCallback<
     void(bool ok, bool no_version, const std::string& locale)>;
 void UpdatePartners(std::unique_ptr<UpdaterClient> client,
@@ -43,6 +41,14 @@ void UpdatePartners(std::unique_ptr<UpdaterClient> client,
 std::set<base::Uuid> ReadRemovedPartners(
     const base::ListValue& deleted_partners,
     bool& upgraded_old_id);
+
+std::set<base::Uuid> ReadRemovedPartnersFromModel(
+    bookmarks::BookmarkModel* model);
+void RemoveAllPartnerBookmarks(bookmarks::BookmarkModel* model);
+void SyncRemovedPartnersToModel(bookmarks::BookmarkModel* model,
+                                const std::set<base::Uuid>& removed_partners);
+// Reads the legacy synced deleted_partners pref.
+std::set<base::Uuid> ReadRemovedPartnersFromPref(PrefService* prefs);
 
 }  // namespace vivaldi_default_bookmarks
 

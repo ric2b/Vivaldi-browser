@@ -40,28 +40,101 @@ ci.defaults.set(
     siso_remote_jobs = siso.remote_jobs.DEFAULT,
 )
 
-_DEFAULT_CONSOLE_ORDERING = consoles.ordering(short_names = ["dbg", "rel"])
+_TYPE_ORDERING = [
+    "blackbox",
+    "coverage-guided",
+]
 
-_LIBFUZZER_CONSOLE_ORDERING = consoles.ordering(short_names = [
+_OS_ORDERING = [
     "linux",
-    "linux-dbg",
-    "linux high dbg",
-    "linux high end",
-    "linux32",
-    "linux-msan",
-    "linux-ubsan",
-    "chromeos-asan",
-    "mac-asan",
-    "mac-arm64-asan",
-    "win-asan",
-    "arm",
-    "arm-dbg",
-    "arm64",
-    "arm64-dbg",
+    "chromeos",
+    "win",
+    "mac",
+    "android",
     "ios",
-    "android-asan",
-    "android-arm64",
-])
+]
+
+_SANITIZER_ORDERING = [
+    "asan",
+    "msan",
+    "tsan",
+    "ubsan",
+    "hwasan",
+]
+
+_ENGINE_ORDERING = [
+    "libfuzzer",
+    "centipede",
+]
+
+_SHORT_NAME_ORDERING = consoles.ordering(
+    short_names = [
+        "rel",
+        "rel-tests",
+        "dbg",
+        "dbg-tests",
+        "media",
+        "brpv2",
+        "v8-arm",
+        "v8-arm-media",
+        "sbxtst",
+        "chained",
+        "no-origins",
+        "vptr",
+        "x86",
+        "x86-tests",
+        "x86-v8-arm",
+        "x86-v8-arm-dbg",
+        "v8-arm64",
+        "v8-arm64-dbg",
+        "arm64-rel",
+        "arm64",
+        "arm64-tests",
+        "desktop-x64",
+    ],
+)
+
+def _define_ordering():
+    # Level 0 (root): order by fuzzing type.
+    ordering = {
+        None: _TYPE_ORDERING,
+    }
+
+    # Level 1: order by target OS.
+    ordering.update({
+        t: _OS_ORDERING
+        for t in _TYPE_ORDERING
+    })
+
+    # Level 2: order by sanitizer.
+    ordering.update({
+        "{}|{}".format(t, o): _SANITIZER_ORDERING
+        for t in _TYPE_ORDERING
+        for o in _OS_ORDERING
+    })
+
+    # Level 3 (blackbox): leaf category ordered by builder short names.
+    ordering.update({
+        "blackbox|{}|{}".format(o, s): _SHORT_NAME_ORDERING
+        for o in _OS_ORDERING
+        for s in _SANITIZER_ORDERING
+    })
+
+    # Level 3 (coverage-guided): intermediate category ordered by fuzzing engine.
+    ordering.update({
+        "coverage-guided|{}|{}".format(o, s): _ENGINE_ORDERING
+        for o in _OS_ORDERING
+        for s in _SANITIZER_ORDERING
+    })
+
+    # Level 4 (coverage-guided): leaf category ordered by builder short names.
+    ordering.update({
+        "coverage-guided|{}|{}|{}".format(o, s, e): _SHORT_NAME_ORDERING
+        for o in _OS_ORDERING
+        for s in _SANITIZER_ORDERING
+        for e in _ENGINE_ORDERING
+    })
+    return ordering
 
 consoles.console_view(
     name = "chromium.fuzz",
@@ -69,26 +142,7 @@ consoles.console_view(
         branches.selector.LINUX_BRANCHES,
         branches.selector.WINDOWS_BRANCHES,
     ],
-    ordering = {
-        None: [
-            "linux asan",
-            "win asan",
-            "mac asan",
-            "cros asan",
-            "linux msan",
-            "linux tsan",
-            "libfuzzer",
-            "libfuzzer-tests",
-            "centipede",
-            "centipede-tests",
-        ],
-        "win asan": _DEFAULT_CONSOLE_ORDERING,
-        "mac asan": _DEFAULT_CONSOLE_ORDERING,
-        "linux asan": _DEFAULT_CONSOLE_ORDERING,
-        "linux asan|x64 v8-ARM": _DEFAULT_CONSOLE_ORDERING,
-        "libfuzzer": _LIBFUZZER_CONSOLE_ORDERING,
-        "libfuzzer-tests": _LIBFUZZER_CONSOLE_ORDERING,
-    },
+    ordering = _define_ordering(),
 )
 
 _PLATFORM_SHORT_NAMES = {
@@ -97,6 +151,7 @@ _PLATFORM_SHORT_NAMES = {
     builder_config.target_platform.MAC: "mac",
     builder_config.target_platform.WIN: "win",
     builder_config.target_platform.ANDROID: "android",
+    builder_config.target_platform.IOS: "ios",
 }
 
 _BUILD_CONFIG_SHORT_NAMES = {
@@ -155,6 +210,13 @@ def ci_builder(
     if platform_short_name:
         gn_configs.append(platform_short_name)
 
+    # android:debuggable="true" is needed when using ASan or HWASan.
+    # See https://developer.android.com/ndk/guides/wrap-script#packaging_wrapsh
+    if target_platform == builder_config.target_platform.ANDROID and (
+        "asan" in gn_configs or "hwasan" in gn_configs
+    ):
+        gn_configs.append("debuggable_apks")
+
     android_config = None
     if android_config_name:
         android_config = builder_config.android_config(
@@ -191,59 +253,17 @@ def ci_builder(
         **kwargs
     )
 
-def check_clusterfuzz_archive_path(
-        build_config = None,
-        os = None,
-        target_bits = None,
-        archive_prefix = None,
-        archive_subdir = None,
-        archive_path = None):
-    if build_config == None:
-        fail("missing build_config")
-
-    os = os.category.lower() if os != None else "linux"
-    if os == "windows":
-        os = "win32"
-        if target_bits != 32:
-            build_config += "_x64"
-    elif target_bits == 32:
-        os += "32"
-
-    base = "-".join([os, build_config.lower()])
-
-    dir = base
-    if archive_subdir != None:
-        dir += "-" + archive_subdir
-
-    file = base
-    if archive_prefix != None:
-        file = archive_prefix + "-" + file
-
-    path = dir + "/" + file
-
-    if archive_path != path:
-        fail("archive_path = " + str(archive_path) + ", path = " + path)
-
 def browser_builder(
         # Increasing this could overload the remote workers for build, so don't increase it much.
         max_concurrent_invocations = 3,
         build_config = None,
-        clusterfuzz_archive_name_prefix = None,
+        target_platform = builder_config.target_platform.LINUX,
         clusterfuzz_archive_schema_version = None,
-        clusterfuzz_archive_subdir = None,
         clusterfuzz_gs_bucket = None,
         clusterfuzz_archive_path = None,
-        clusterfuzz_use_archive_path = False,
         console_short_name = None,
+        sanitizer = None,
         **kwargs):
-    check_clusterfuzz_archive_path(
-        os = kwargs.get("os"),
-        build_config = build_config,
-        archive_path = clusterfuzz_archive_path,
-        archive_prefix = clusterfuzz_archive_name_prefix,
-        archive_subdir = clusterfuzz_archive_subdir,
-    )
-
     if build_config == builder_config.build_config.DEBUG:
         default_console_short_name = "dbg"
         use_component_build = True
@@ -251,23 +271,25 @@ def browser_builder(
         default_console_short_name = "rel"
         use_component_build = False
 
+    os_category = _PLATFORM_SHORT_NAMES[target_platform]
+    console_category = "blackbox|{}|{}".format(os_category, sanitizer)
+
     return ci_builder(
         max_concurrent_invocations = max_concurrent_invocations,
         build_config = build_config,
+        target_platform = target_platform,
         use_component_build = use_component_build,
         clusterfuzz_archive = builder_config.clusterfuzz_archive(
-            archive_name_prefix = clusterfuzz_archive_name_prefix,
             archive_path = clusterfuzz_archive_path,
             archive_schema_version = clusterfuzz_archive_schema_version,
-            archive_subdir = clusterfuzz_archive_subdir,
             gs_acl = "public-read",
             gs_bucket = clusterfuzz_gs_bucket,
-            use_archive_path = clusterfuzz_use_archive_path,
         ),
         targets = targets.bundle(
             additional_compile_targets = ["blackbox_fuzzing_targets"],
             mixins = ["chromium-tester-service-account"],
         ),
+        console_category = console_category,
         console_short_name = console_short_name or default_console_short_name,
         **kwargs
     )
@@ -275,9 +297,7 @@ def browser_builder(
 def browser_asan_builder(
         chromium_config_name = "chromium_asan",
         chromium_extra_apply_configs = [],
-        clusterfuzz_archive_name_prefix = "asan",
         gn_extra_configs = [],
-        console_category = "linux asan",
         **kwargs):
     return browser_builder(
         chromium_config_name = chromium_config_name,
@@ -285,38 +305,39 @@ def browser_asan_builder(
             "clobber",
         ] + chromium_extra_apply_configs,
         gn_extra_configs = ["asan"] + gn_extra_configs,
-        clusterfuzz_archive_name_prefix = clusterfuzz_archive_name_prefix,
         clusterfuzz_gs_bucket = "chromium-browser-asan",
-        console_category = console_category,
+        sanitizer = "asan",
         **kwargs
     )
 
 def fuzz_target_builder(
         name = None,
         test_builder_name = None,
+        console_short_name = None,
         build_config = None,
         target_bits = None,
         target_platform = None,
         target_arch = None,
         swarming_mixins = None,
         builderless = True,
-        use_ssd_for_test_builder = False,
+        use_ssd_for_test_builder = args.COMPUTE,
         free_space_for_test_builder = None,
         fuzzing_engine = None,
         sanitizer = None,
         branch_selector = None,
         max_concurrent_invocations = None,
         gn_extra_configs = [],
+        gn_extra_configs_for_ci = [],
+        gclient_apply_configs = [],
+        gclient_apply_configs_for_ci = [],
         use_component_build = True,
         chromium_extra_apply_configs = [],
-        clusterfuzz_archive_name_prefix = None,
         clusterfuzz_archive_schema_version = None,
-        clusterfuzz_archive_subdir = None,
         clusterfuzz_ios_targets_only = None,
         clusterfuzz_v8_targets_only = None,
         clusterfuzz_archive_path = None,
-        clusterfuzz_use_archive_path = None,
         contact_team_email = "chrome-fuzzing-core@google.com",
+        args_to_exclude_from_test_builder = [],
         **kwargs):
     if not name and not test_builder_name:
         fail("Must specify at least one of name or test_builder_name.")
@@ -324,20 +345,14 @@ def fuzz_target_builder(
     if name and not clusterfuzz_archive_path:
         fail("Must specify clusterfuzz_archive_path for CI builder.")
 
-    clusterfuzz_archive_subdir = clusterfuzz_archive_subdir or sanitizer
+    if build_config == builder_config.build_config.DEBUG:
+        default_console_short_name = "dbg"
+    elif build_config == builder_config.build_config.RELEASE:
+        default_console_short_name = "rel"
 
-    # If we use `archive_path`, no need to check it for equality against the
-    # path derived from builder properties. Otherwise, check it to catch errors
-    # as early as possible, at `lucicfg gen` time.
-    if not clusterfuzz_use_archive_path and clusterfuzz_archive_path:
-        check_clusterfuzz_archive_path(
-            os = kwargs.get("os"),  # Avoid messing with `os` in `kwargs`.
-            build_config = build_config,
-            target_bits = target_bits,
-            archive_path = clusterfuzz_archive_path,
-            archive_prefix = clusterfuzz_archive_name_prefix or "libfuzzer",
-            archive_subdir = clusterfuzz_archive_subdir,
-        )
+    console_short_name = console_short_name or default_console_short_name
+    if not console_short_name:
+        fail("Must specify console_short_name.")
 
     gn_configs = [
         fuzzing_engine,
@@ -346,11 +361,7 @@ def fuzz_target_builder(
 
     properties = {
         "upload_bucket": "chromium-browser-" + fuzzing_engine,
-        "upload_directory": clusterfuzz_archive_subdir,
     }
-
-    if clusterfuzz_archive_name_prefix != None:
-        properties["archive_prefix"] = clusterfuzz_archive_name_prefix
 
     if clusterfuzz_ios_targets_only != None:
         properties["ios_targets_only"] = clusterfuzz_ios_targets_only
@@ -364,9 +375,6 @@ def fuzz_target_builder(
     if clusterfuzz_archive_path:
         properties["archive_path"] = clusterfuzz_archive_path
 
-    if clusterfuzz_use_archive_path:
-        properties["use_archive_path"] = clusterfuzz_use_archive_path
-
     # Creating a dict in this manner will result in an error if a named
     # argument we provide collides with a value already specified in `kwargs`,
     # which is desirable.
@@ -379,11 +387,13 @@ def fuzz_target_builder(
         chromium_extra_apply_configs = [
             "clobber",
         ] + chromium_extra_apply_configs,
-        gn_extra_configs = gn_configs,
         use_component_build = use_component_build,
         contact_team_email = contact_team_email,
         **kwargs
     )
+
+    os_category = _PLATFORM_SHORT_NAMES[target_platform]
+    console_category = "coverage-guided|{}|{}|{}".format(os_category, sanitizer, fuzzing_engine)
 
     if name:
         ci_builder(
@@ -394,13 +404,18 @@ def fuzz_target_builder(
             # since the tests builder is not gardened.
             branch_selector = branch_selector,
             builderless = builderless,
-            console_category = fuzzing_engine,
+            console_category = console_category,
+            console_short_name = console_short_name,
             properties = properties,
+            gclient_apply_configs = gclient_apply_configs + gclient_apply_configs_for_ci,
+            gn_extra_configs = gn_configs + gn_extra_configs_for_ci,
             **kwargs
         )
 
     if not test_builder_name:
         return
+    for arg in args_to_exclude_from_test_builder:
+        kwargs.pop(arg, None)
 
     # Ensure that the test builder names follow a strict convention, but let
     # the caller specify the literal string for codesearchability.
@@ -419,16 +434,18 @@ def fuzz_target_builder(
     description = "Builds and runs fuzz target tests."
     if name:
         description += " Mirrors the build configuration of \"" + name + "\"."
+    kwargs["description_html"] = description
 
-    if "ssd" in kwargs:
+    if use_ssd_for_test_builder != args.COMPUTE:
         kwargs["ssd"] = use_ssd_for_test_builder
+    elif "ssd" in kwargs:
+        kwargs["ssd"] = False
 
     if free_space_for_test_builder != None:
         kwargs["free_space"] = free_space_for_test_builder
 
     ci_builder(
         name = test_builder_name,
-        description_html = description,
         # We have 1 machine per builder.
         max_concurrent_invocations = 1,
         # Use the builderless machine pool.
@@ -441,7 +458,10 @@ def fuzz_target_builder(
                 targets.mixin(args = ["--asan-detect-odr-violation=0"]),
             ] + swarming_mixins,
         ),
-        console_category = fuzzing_engine + "-tests",
+        console_category = console_category,
+        console_short_name = console_short_name + "-tests",
+        gclient_apply_configs = gclient_apply_configs,
+        gn_extra_configs = gn_configs,
         **kwargs
     )
 
@@ -479,6 +499,8 @@ def libfuzzer_linux_asan_builder(
 
 browser_asan_builder(
     name = "ASAN Debug",
+    description_html = "Produces a Linux x64 debug Chromium build with AddressSanitizer and LeakSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.DEBUG,
     target_bits = 64,
     target_platform = builder_config.target_platform.LINUX,
@@ -492,10 +514,13 @@ browser_asan_builder(
 
 browser_asan_builder(
     name = "ASAN Release",
+    description_html = "Produces a Linux x64 release Chromium build with AddressSanitizer and LeakSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     target_platform = builder_config.target_platform.LINUX,
     clusterfuzz_archive_path = "linux-release/asan-linux-release",
+    clusterfuzz_archive_schema_version = 1,
     contact_team_email = "chrome-sanitizer-builder-owners@google.com",
     gn_extra_configs = [
         "lsan",
@@ -508,13 +533,13 @@ browser_asan_builder(
 
 browser_asan_builder(
     name = "ASan Release (32-bit x86 with V8-ARM)",
+    description_html = "Produces a Linux x86 32-bit release Chromium build with V8 ARM simulator and AddressSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 32,
     target_platform = builder_config.target_platform.LINUX,
-    clusterfuzz_archive_name_prefix = "asan-v8-arm",
     clusterfuzz_archive_path = "linux-release-v8-arm/asan-v8-arm-linux-release",
-    clusterfuzz_archive_subdir = "v8-arm",
-    console_category = "linux asan|x64 v8-ARM",
+    console_short_name = "v8-arm",
     contact_team_email = "v8-infra@google.com",
     gn_extra_configs = [
         "fuzzer",
@@ -525,12 +550,13 @@ browser_asan_builder(
 
 browser_asan_builder(
     name = "ASAN Release Media",
+    description_html = "Produces a Linux x64 release Chromium build with ChromeOS media codecs and AddressSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     target_platform = builder_config.target_platform.LINUX,
     clusterfuzz_archive_path = "linux-release-media/asan-linux-release",
-    clusterfuzz_archive_subdir = "media",
-    console_short_name = "med",
+    console_short_name = "media",
     gn_extra_configs = [
         "lsan",
         "v8_heap",
@@ -544,41 +570,20 @@ browser_asan_builder(
 browser_asan_builder(
     name = "ASAN Release BrpV2",
     description_html = "This builder produces an ASAN Chromium build with AsanBackupRefPtrV2.",
+    ssd = None,
     # TODO(crbug.com/531402315): Add to gardener rotation after verifying
     gardener_rotations = args.ignore_default(None),
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     target_platform = builder_config.target_platform.LINUX,
-    clusterfuzz_archive_name_prefix = "asan-brp-v2",
     clusterfuzz_archive_path = "linux-release/asan-brp-v2-linux-release",
+    console_short_name = "brpv2",
     contact_team_email = "chrome-sanitizer-builder-owners@google.com",
     gn_extra_configs = [
         "lsan",
         "fuzzer",
         "v8_heap",
         "enable_asan_backup_ref_ptr_v2",
-    ],
-    max_concurrent_invocations = 1,
-    siso_remote_jobs = 250,
-)
-
-# TODO(516755846): Deprecate this builder once schema v1 archives generated
-# work as intended on ClusterFuzz.
-browser_asan_builder(
-    name = "ASAN Release Schema v1",
-    description_html = "This builder produces ASAN Chromium builds with archive schema v1",
-    gardener_rotations = args.ignore_default(None),
-    build_config = builder_config.build_config.RELEASE,
-    target_bits = 64,
-    target_platform = builder_config.target_platform.LINUX,
-    clusterfuzz_archive_path = "linux-release-schema-v1/asan-linux-release",
-    clusterfuzz_archive_schema_version = 1,
-    clusterfuzz_archive_subdir = "schema-v1",
-    contact_team_email = "chrome-sanitizer-builder-owners@google.com",
-    gn_extra_configs = [
-        "lsan",
-        "fuzzer",
-        "v8_heap",
     ],
     max_concurrent_invocations = 1,
     siso_remote_jobs = 250,
@@ -600,8 +605,7 @@ ci.builder(
             target_platform = builder_config.target_platform.LINUX,
         ),
         clusterfuzz_archive = builder_config.clusterfuzz_archive(
-            archive_name_prefix = "asan-v8-sandbox-testing",
-            archive_subdir = "v8-sandbox-testing",
+            archive_path = "linux-release-v8-sandbox-testing/asan-v8-sandbox-testing-linux-release",
             gs_acl = "public-read",
             gs_bucket = "chromium-browser-asan",
         ),
@@ -621,10 +625,11 @@ ci.builder(
         additional_compile_targets = ["blackbox_fuzzing_targets"],
         mixins = ["chromium-tester-service-account"],
     ),
+    ssd = None,
     # TODO(saelo): remove this once we've verified that the builder works.
     gardener_rotations = args.ignore_default(None),
     console_view_entry = consoles.console_view_entry(
-        category = "linux asan",
+        category = "blackbox|linux|asan",
         short_name = "sbxtst",
     ),
     contact_team_email = "v8-infra@google.com",
@@ -640,6 +645,7 @@ ci_builder(
             "chrome_public_apk",
         ],
     ),
+    ssd = None,
 
     # TODO(b/519161719): Enable gardening once green enough.
     gardener_rotations = args.ignore_default(None),
@@ -654,18 +660,12 @@ ci_builder(
     android_config_name = "base_config",
     chromium_config_name = "main_builder",
     clusterfuzz_archive = builder_config.clusterfuzz_archive(
-        # TODO(https://crbug.com/527836546): Remove `archive_name_prefix` once
-        # `builder_config.clusterfuzz_archive()` does not require its presence.
-        archive_name_prefix = "asan",
         archive_path = "android-release-desktop-x64/asan-android-release",
         gs_acl = "public-read",
         gs_bucket = "chromium-browser-asan",
-
-        # TODO(https://crbug.com/527836546): Flip default to true and remove.
-        use_archive_path = True,
     ),
-    console_category = "android",
-    console_short_name = "asan-x64",
+    console_category = "blackbox|android|asan",
+    console_short_name = "desktop-x64",
     contact_team_email = "chrome-fuzzing-core@google.com",
 
     # Same as chromium.android.desktop builders.
@@ -679,7 +679,7 @@ ci_builder(
         "asan",
         "minimal_symbols",
         "v8_heap",
-        "webview_trichrome",
+        "webview_debug_package_name",
         "webview_shell",
     ],
 )
@@ -705,10 +705,10 @@ def centipede_linux_asan_builder(
 centipede_linux_asan_builder(
     name = "Centipede Upload Linux ASan",
     branch_selector = branches.selector.LINUX_BRANCHES,
+    description_html = "Builds Centipede fuzz targets with AddressSanitizer on Linux x64 and uploads them to ClusterFuzz.",
+    ssd = None,
     free_space = builders.free_space.high,
-    clusterfuzz_archive_name_prefix = "centipede",
     clusterfuzz_archive_path = "linux-release-asan/centipede-linux-release",
-    console_short_name = "cent",
     execution_timeout = 6 * time.hour,
     free_space_for_test_builder = builders.free_space.standard,
     gn_extra_configs = [
@@ -720,89 +720,56 @@ centipede_linux_asan_builder(
     max_concurrent_invocations = 4 if settings.is_main else None,
     swarming_mixins = ["linux-jammy"],
     test_builder_name = "linux-x64-centipede-asan-rel-tests",
+    use_ssd_for_test_builder = None,
 )
 
-centipede_linux_asan_builder(
-    name = "Centipede High End Upload Linux ASan",
-    description_html = """This builder uploads centipede high end fuzzers.\
-Those fuzzers require more resources to run correctly.\
-""",
-    clusterfuzz_archive_name_prefix = "centipede-high-end",
-    clusterfuzz_archive_path = "linux-release-asan/centipede-high-end-linux-release",
-    console_short_name = "cent high",
-    gn_extra_configs = [
-        "chromeos_codecs",
-        "pdf_xfa",
-        "high_end_fuzzer_targets",
-        "mojo_fuzzer",
-    ],
-    max_concurrent_invocations = 4,
-)
-
-centipede_linux_asan_builder(
-    name = "Centipede High End Upload Linux ASan DCheck",
-    description_html = """This builder uploads centipede high end fuzzers \
-in release mode with dcheck_always_on.\
-""",
-    # TODO(crbug.com/399002817): add this to the gardener_rotations.
-    gardener_rotations = args.ignore_default(None),
-    clusterfuzz_archive_name_prefix = "centipede-high-end-dcheck",
-    clusterfuzz_archive_path = "linux-release-asan/centipede-high-end-dcheck-linux-release",
-    console_short_name = "cent high dc",
-    dcheck_always_on = True,
-    gn_extra_configs = [
-        "high_end_fuzzer_targets",
-        "sanitizer_coverage_skip_stdlib_and_absl",
-    ],
-)
-
-def libfuzzer_linux_asan_high_end_builder(
+def centipede_mac_asan_builder(
         gn_extra_configs = [],
+        swarming_mixins = ["mac_default_arm64"],
         **kwargs):
-    gn_configs = [
-        "high_end_fuzzer_targets",
-        "disable_seed_corpus",
-    ] + gn_extra_configs
-
-    return libfuzzer_linux_asan_builder(
-        description_html = """This builder uploads libfuzzer high end fuzzers.\
-Those fuzzers require more resources to run correctly.\
-""",
-        # TODO(crbug.com/399002817): add this to the gardener_rotations.
-        gardener_rotations = args.ignore_default(None),
+    return fuzz_target_builder(
+        build_config = builder_config.build_config.RELEASE,
+        fuzzing_engine = "centipede",
+        cores = None,
+        cpu = cpu.ARM64,
+        os = os.MAC_DEFAULT,
+        sanitizer = "asan",
+        swarming_mixins = swarming_mixins,
+        target_arch = builder_config.target_arch.ARM,
         target_bits = 64,
-        clusterfuzz_archive_name_prefix = "libfuzzer-high-end",
-        gn_extra_configs = gn_configs,
+        target_platform = builder_config.target_platform.MAC,
+        gn_extra_configs = [
+            "asan",
+            "chrome_with_codecs",
+            "disable_seed_corpus",
+            "mojo_fuzzer",
+            "optimize_for_fuzzing",
+            "pdf_xfa",
+        ] + gn_extra_configs,
         **kwargs
     )
 
-libfuzzer_linux_asan_high_end_builder(
-    name = "Libfuzzer High End Upload Linux ASan",
-    build_config = builder_config.build_config.RELEASE,
-    clusterfuzz_archive_path = "linux-release-asan/libfuzzer-high-end-linux-release",
-    console_short_name = "linux high end",
-    gn_extra_configs = ["mojo_fuzzer"],
-)
-
-libfuzzer_linux_asan_high_end_builder(
-    name = "Libfuzzer High End Upload Linux ASan Debug",
-    build_config = builder_config.build_config.DEBUG,
-    clusterfuzz_archive_path = "linux-debug-asan/libfuzzer-high-end-linux-debug",
-    console_short_name = "linux high dbg",
-    gn_extra_configs = ["sanitizer_coverage_skip_stdlib_and_absl"],
-    siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+centipede_mac_asan_builder(
+    name = "mac-arm64-centipede-asan-rel",
+    description_html = "This builder uploads Centipede Mac arm64 fuzzers.",
+    free_space = builders.free_space.standard,
+    # TODO(crbug.com/552017873): Update this once it is reliably green.
+    gardener_rotations = args.ignore_default(None),
+    clusterfuzz_archive_path = "mac-release-asan/centipede-mac-arm64-release",
+    execution_timeout = 6 * time.hour,
+    free_space_for_test_builder = builders.free_space.standard,
+    test_builder_name = "mac-arm64-centipede-asan-rel-tests",
 )
 
 browser_asan_builder(
     name = "ASan Release Media (32-bit x86 with V8-ARM)",
+    description_html = "Produces a Linux x86 32-bit release Chromium build with V8 ARM simulator, ChromeOS media codecs, and AddressSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 32,
     target_platform = builder_config.target_platform.LINUX,
-    clusterfuzz_archive_name_prefix = "asan-v8-arm",
     clusterfuzz_archive_path = "linux-release-v8-arm-media/asan-v8-arm-linux-release",
-    clusterfuzz_archive_subdir = "v8-arm-media",
-    console_category = "linux asan|x64 v8-ARM",
-    console_short_name = "med",
+    console_short_name = "v8-arm-media",
     contact_team_email = "v8-infra@google.com",
     gn_extra_configs = [
         "fuzzer",
@@ -814,12 +781,12 @@ browser_asan_builder(
 
 browser_asan_builder(
     name = "ChromiumOS ASAN Release",
+    description_html = "Produces a ChromeOS x64 release Chromium build with AddressSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     target_platform = builder_config.target_platform.CHROMEOS,
     clusterfuzz_archive_path = "linux-release-chromeos/asan-linux-release",
-    clusterfuzz_archive_subdir = "chromeos",
-    console_category = "cros asan",
     contact_team_email = "chrome-sanitizer-builder-owners@google.com",
     gclient_apply_configs = ["chromeos"],
     gn_extra_configs = [
@@ -835,24 +802,26 @@ def browser_msan_builder(**kwargs):
     return browser_builder(
         chromium_config_name = "chromium_clang",
         chromium_extra_apply_configs = ["clobber", "msan"],
+        gclient_apply_configs = ["checkout_instrumented_libraries"],
         build_config = builder_config.build_config.RELEASE,
         target_bits = 64,
         target_platform = builder_config.target_platform.LINUX,
         clusterfuzz_archive_schema_version = 1,
         clusterfuzz_gs_bucket = "chromium-browser-msan",
-        console_category = "linux msan",
         contact_team_email = "chrome-sanitizer-builder-owners@google.com",
         siso_remote_jobs = 250,
         # TODO(498605824): Add back to gardener rotation.
         gardener_rotations = args.ignore_default(None),
+        sanitizer = "msan",
         **kwargs
     )
 
 browser_msan_builder(
     name = "MSAN Release (chained origins)",
-    clusterfuzz_archive_name_prefix = "msan-chained-origins",
+    description_html = "Produces a Linux x64 release Chromium build with MemorySanitizer (chained origins) for ClusterFuzz.",
+    ssd = None,
     clusterfuzz_archive_path = "linux-release/msan-chained-origins-linux-release",
-    console_short_name = "org",
+    console_short_name = "chained",
     gn_extra_configs = [
         "msan",
     ],
@@ -860,8 +829,10 @@ browser_msan_builder(
 
 browser_msan_builder(
     name = "MSAN Release (no origins)",
-    clusterfuzz_archive_name_prefix = "msan-no-origins",
+    description_html = "Produces a Linux x64 release Chromium build with MemorySanitizer (no origin tracking) for ClusterFuzz.",
+    ssd = None,
     clusterfuzz_archive_path = "linux-release/msan-no-origins-linux-release",
+    console_short_name = "no-origins",
     gn_extra_configs = [
         "msan_no_origins",
     ],
@@ -871,6 +842,7 @@ def browser_asan_mac_builder(
         gn_extra_configs = [],
         max_concurrent_invocations = 2,
         **kwargs):
+    kwargs.setdefault("os", os.MAC_DEFAULT)
     return browser_asan_builder(
         max_concurrent_invocations = max_concurrent_invocations,
         build_config = builder_config.build_config.RELEASE,
@@ -880,13 +852,12 @@ def browser_asan_mac_builder(
             "fuzzer",
             "v8_heap",
         ] + gn_extra_configs,
-        os = os.MAC_DEFAULT,
-        console_category = "mac asan",
         **kwargs
     )
 
 browser_asan_mac_builder(
     name = "Mac ASAN Release",
+    description_html = "Produces a Mac x64 release Chromium build with AddressSanitizer for ClusterFuzz.",
     builderless = True,
     cpu = cpu.ARM64,
     clusterfuzz_archive_path = "mac-release/asan-mac-release",
@@ -900,11 +871,13 @@ browser_asan_mac_builder(
 
 browser_asan_mac_builder(
     name = "Mac ASAN Release Media",
+    description_html = "Produces a Mac x64 release Chromium build with media codecs and AddressSanitizer for ClusterFuzz.",
     builderless = False,
     cores = 12,
+    # TODO(crbug.com/543006750): Revert to MAC_DEFAULT after arm migration.
+    os = os.MAC_15,
     clusterfuzz_archive_path = "mac-release-media/asan-mac-release",
-    clusterfuzz_archive_subdir = "media",
-    console_short_name = "med",
+    console_short_name = "media",
     gn_extra_configs = [
         "chrome_with_codecs",
     ],
@@ -920,11 +893,25 @@ browser_asan_mac_builder(
     gardener_rotations = args.ignore_default(None),
     target_arch = builder_config.target_arch.ARM,
     clusterfuzz_archive_path = "mac-release-arm64/asan-mac-release",
-    # Full subdir: `mac-release-arm64`
-    clusterfuzz_archive_subdir = "arm64",
     console_short_name = "arm64-rel",
     contact_team_email = "chrome-sanitizer-builder-owners@google.com",
     # We requested a single machine in https://crbug.com/432473774.
+    max_concurrent_invocations = 1,
+)
+
+# TODO(516754681): Deprecate this builder once we confirm the builder is green
+# and works correctly on ClusterFuzz.
+browser_asan_mac_builder(
+    name = "Mac ASAN Release Schema v1",
+    description_html = "ASAN build of Chrome for Mac in archive schema v1",
+    builderless = True,
+    cores = None,
+    os = os.MAC_15,
+    gardener_rotations = args.ignore_default(None),
+    clusterfuzz_archive_path = "mac-release-schemav1/asan-mac-release",
+    clusterfuzz_archive_schema_version = 1,
+    console_short_name = "schemav1",
+    contact_team_email = "chrome-sanitizer-builder-owners@google.com",
     max_concurrent_invocations = 1,
 )
 
@@ -934,22 +921,25 @@ def browser_tsan_builder(**kwargs):
         chromium_extra_apply_configs = ["clobber", "tsan2"],
         target_bits = 64,
         target_platform = builder_config.target_platform.LINUX,
-        clusterfuzz_archive_name_prefix = "tsan",
         clusterfuzz_gs_bucket = "chromium-browser-tsan",
         gn_extra_configs = ["tsan"],
-        console_category = "linux tsan",
         contact_team_email = "chrome-sanitizer-builder-owners@google.com",
+        sanitizer = "tsan",
         **kwargs
     )
 
 browser_tsan_builder(
     name = "TSAN Debug",
+    description_html = "Produces a Linux x64 debug Chromium build with ThreadSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.DEBUG,
     clusterfuzz_archive_path = "linux-debug/tsan-linux-debug",
 )
 
 browser_tsan_builder(
     name = "TSAN Release",
+    description_html = "Produces a Linux x64 release Chromium build with ThreadSanitizer for ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     clusterfuzz_archive_path = "linux-release/tsan-linux-release",
     max_concurrent_invocations = 3,
@@ -960,17 +950,18 @@ def browser_ubsan_builder(**kwargs):
         build_config = builder_config.build_config.RELEASE,
         target_bits = 64,
         target_platform = builder_config.target_platform.LINUX,
-        console_category = "linux UBSan",
         clusterfuzz_gs_bucket = "chromium-browser-ubsan",
         contact_team_email = "chrome-sanitizer-builder-owners@google.com",
         siso_remote_jobs = 250,
+        sanitizer = "ubsan",
         **kwargs
     )
 
 browser_ubsan_builder(
     name = "UBSan Release",
+    description_html = "Produces a Linux x64 release Chromium build with UndefinedBehaviorSanitizer for ClusterFuzz.",
+    ssd = None,
     chromium_config_name = "chromium_linux_ubsan",
-    clusterfuzz_archive_name_prefix = "ubsan",
     clusterfuzz_archive_path = "linux-release/ubsan-linux-release",
     gn_extra_configs = [
         "ubsan",
@@ -979,11 +970,11 @@ browser_ubsan_builder(
 
 browser_ubsan_builder(
     name = "UBSan vptr Release",
+    description_html = "Produces a Linux x64 release Chromium build with UndefinedBehaviorSanitizer vptr checks for ClusterFuzz.",
+    ssd = None,
     chromium_config_name = "chromium_linux_ubsan_vptr",
-    clusterfuzz_archive_name_prefix = "ubsan-vptr",
     clusterfuzz_archive_path = "linux-release-vptr/ubsan-vptr-linux-release",
-    clusterfuzz_archive_subdir = "vptr",
-    console_short_name = "vpt",
+    console_short_name = "vptr",
     gn_extra_configs = [
         "ubsan_vptr",
         "ubsan_vptr_no_recover_hack",
@@ -992,6 +983,7 @@ browser_ubsan_builder(
 
 def browser_asan_win_builder(
         gn_extra_configs = [],
+        builderless = False,
         **kwargs):
     return browser_asan_builder(
         chromium_config_name = "chromium_win_clang_asan",
@@ -1004,9 +996,8 @@ def browser_asan_win_builder(
             "v8_heap",
             "minimal_symbols",
         ] + gn_extra_configs,
-        builderless = False,
+        builderless = builderless,
         os = os.WINDOWS_DEFAULT,
-        console_category = "win asan",
         contact_team_email = "chrome-sanitizer-builder-owners@google.com",
         siso_remote_jobs = siso.remote_jobs.LOW_JOBS_FOR_CI,
         **kwargs
@@ -1014,30 +1005,44 @@ def browser_asan_win_builder(
 
 browser_asan_win_builder(
     name = "Win ASan Release",
+    description_html = "Produces a Windows x64 release Chromium build with AddressSanitizer for ClusterFuzz.",
     clusterfuzz_archive_path = "win32-release_x64/asan-win32-release_x64",
     max_concurrent_invocations = 7,
 )
 
 browser_asan_win_builder(
     name = "Win ASan Release Media",
+    description_html = "Produces a Windows x64 release Chromium build with media codecs and AddressSanitizer for ClusterFuzz.",
     clusterfuzz_archive_path = "win32-release_x64-media/asan-win32-release_x64",
-    clusterfuzz_archive_subdir = "media",
-    console_short_name = "med",
+    console_short_name = "media",
     gn_extra_configs = [
         "chrome_with_codecs",
     ],
-    max_concurrent_invocations = 6,
+    max_concurrent_invocations = 5,
+)
+
+# TODO(516754681): Deprecate this builder once we confirm builds are green and
+# working correctly on ClusterFuzz.
+browser_asan_win_builder(
+    name = "Win ASan Release Schema v1",
+    description_html = "ASan build of Chrome for Windows in archive schema v1",
+    builderless = True,
+    ssd = None,
+    gardener_rotations = args.ignore_default(None),
+    clusterfuzz_archive_path = "win32-release_x64-schemav1/asan-win32-release_x64",
+    clusterfuzz_archive_schema_version = 1,
+    console_short_name = "schemav1",
+    max_concurrent_invocations = 1,
 )
 
 libfuzzer_linux_builder(
     name = "Libfuzzer Upload Chrome OS ASan",
+    description_html = "Builds libFuzzer targets with AddressSanitizer on ChromeOS x64 and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     target_platform = builder_config.target_platform.CHROMEOS,
-    clusterfuzz_archive_name_prefix = "libfuzzer-chromeos",
     clusterfuzz_archive_path = "linux-release-chromeos-asan/libfuzzer-chromeos-linux-release",
-    clusterfuzz_archive_subdir = "chromeos-asan",
-    console_short_name = "chromeos-asan",
     execution_timeout = 6 * time.hour,
     gclient_apply_configs = [
         "chromeos",
@@ -1051,10 +1056,12 @@ libfuzzer_linux_builder(
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     swarming_mixins = ["x86-64"],  # Avoid running on ARM bots.
     test_builder_name = "chromeos-x64-libfuzzer-asan-rel-tests",
+    use_ssd_for_test_builder = None,
 )
 
 libfuzzer_builder(
     name = "Libfuzzer Upload iOS Catalyst Debug",
+    description_html = "Builds libFuzzer targets in debug mode for iOS Catalyst x64 and uploads them to ClusterFuzz.",
     builderless = True,
     cores = None,
     os = os.MAC_DEFAULT,
@@ -1064,11 +1071,8 @@ libfuzzer_builder(
     target_bits = 64,
     target_platform = builder_config.target_platform.IOS,
     chromium_extra_apply_configs = ["mac_toolchain"],
-    clusterfuzz_archive_name_prefix = "libfuzzer-ios",
     clusterfuzz_archive_path = "mac-debug-ios-catalyst-debug/libfuzzer-ios-mac-debug",
-    clusterfuzz_archive_subdir = "ios-catalyst-debug",
     clusterfuzz_ios_targets_only = True,
-    console_short_name = "ios",
     execution_timeout = 4 * time.hour,
     gclient_apply_configs = ["ios"],
     gn_extra_configs = [
@@ -1078,6 +1082,7 @@ libfuzzer_builder(
         "no_dsyms",
         "no_remoting",
     ],
+    sanitizer = "asan",
     use_component_build = False,
     xcode = xcode.xcode_default,
 )
@@ -1085,35 +1090,51 @@ libfuzzer_builder(
 libfuzzer_linux_asan_builder(
     name = "Libfuzzer Upload Linux ASan",
     branch_selector = branches.selector.LINUX_BRANCHES,
+    description_html = "Builds libFuzzer targets with AddressSanitizer on Linux x64 release and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     clusterfuzz_archive_path = "linux-release-asan/libfuzzer-linux-release",
-    console_short_name = "linux",
+    clusterfuzz_archive_schema_version = 1,
     execution_timeout = 5 * time.hour,
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
     gn_extra_configs = [
         "mojo_fuzzer",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
     ],
     # Schedule more concurrent builds only on trunk to reduce blamelist sizes.
     max_concurrent_invocations = 5 if settings.is_main else None,
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     test_builder_name = "linux-x64-libfuzzer-asan-rel-tests",
+    use_ssd_for_test_builder = None,
 )
 
 libfuzzer_linux_asan_builder(
     name = "Libfuzzer Upload Linux ASan Debug",
+    description_html = "Builds libFuzzer targets with AddressSanitizer on Linux x64 debug and uploads them to ClusterFuzz.",
     ssd = True,
     free_space = builders.free_space.high,
     build_config = builder_config.build_config.DEBUG,
     target_bits = 64,
     clusterfuzz_archive_path = "linux-debug-asan/libfuzzer-linux-debug",
-    console_short_name = "linux-dbg",
     execution_timeout = 5 * time.hour,
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
     gn_extra_configs = [
         "disable_seed_corpus",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
     ],
     max_concurrent_invocations = 5,
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     test_builder_name = "linux-x64-libfuzzer-asan-dbg-tests",
+    use_ssd_for_test_builder = None,
 )
 
 # TODO(crbug.com/447520906): Compare between Libfuzzer Upload Linux Asan with
@@ -1123,52 +1144,39 @@ libfuzzer_linux_asan_builder(
 libfuzzer_linux_asan_builder(
     name = "Libfuzzer Upload Linux ASanBrpV2",
     description_html = "This builder uploads libfuzzer fuzzers, for x64 using ASan with AsanBackupRefPtrV2.",
+    ssd = None,
     # TODO(crbug.com/447520906): Add to gardening rotation once the build
     # is proven green.
     gardener_rotations = args.ignore_default(None),
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
-    clusterfuzz_archive_name_prefix = "libfuzzer-asan-brp-v2",
     clusterfuzz_archive_path = "linux-release-asan/libfuzzer-asan-brp-v2-linux-release",
-    console_short_name = "linux-asan-brp-v2",
-    execution_timeout = 4 * time.hour,
+    console_short_name = "brpv2",
+    execution_timeout = 6 * time.hour,
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
     gn_extra_configs = [
         "mojo_fuzzer",
         "enable_asan_backup_ref_ptr_v2",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
     ],
     max_concurrent_invocations = 4,
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
 )
 
-# TODO(496589592): Deprecate this builder once archives using schema v1 are
-# tested and confirmed to work as intended on ClusterFuzz.
-libfuzzer_linux_asan_builder(
-    name = "Libfuzzer Upload Linux ASan Schema v1",
-    description_html = "This builder uploads linux libfuzzer fuzzers with archive schema v1, for x64 using ASan",
-    free_space = builders.free_space.high,
-    gardener_rotations = args.ignore_default(None),
-    build_config = builder_config.build_config.RELEASE,
-    target_bits = 64,
-    clusterfuzz_archive_name_prefix = "libfuzzer-schema-v1",
-    clusterfuzz_archive_path = "linux-release-asan-schema-v1/libfuzzer-schema-v1-linux-release",
-    clusterfuzz_archive_schema_version = 1,
-    clusterfuzz_archive_subdir = "asan-schema-v1",
-    console_short_name = "linux-schema-v1",
-    execution_timeout = 4 * time.hour,
-    gn_extra_configs = [
-        "mojo_fuzzer",
-    ],
-    siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
-)
-
 libfuzzer_linux_builder(
     name = "Libfuzzer Upload Linux MSan",
+    description_html = "Builds libFuzzer targets with MemorySanitizer on Linux x64 and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     chromium_extra_apply_configs = ["msan"],
     clusterfuzz_archive_path = "linux-release-msan/libfuzzer-linux-release",
     clusterfuzz_archive_schema_version = 1,
-    console_short_name = "linux-msan",
+    gclient_apply_configs = ["checkout_instrumented_libraries"],
     gn_extra_configs = [
         "msan",
         "disable_seed_corpus",
@@ -1177,32 +1185,38 @@ libfuzzer_linux_builder(
     sanitizer = "msan",
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     test_builder_name = "linux-x64-libfuzzer-msan-rel-tests",
+    use_ssd_for_test_builder = None,
 )
 
 libfuzzer_linux_builder(
     name = "Libfuzzer Upload Linux UBSan",
+    description_html = "Builds libFuzzer targets with UndefinedBehaviorSanitizer on Linux x64 and uploads them to ClusterFuzz.",
     # Do not use builderless for this (crbug.com/980080).
     builderless = False,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     clusterfuzz_archive_path = "linux-release-ubsan/libfuzzer-linux-release",
-    console_short_name = "linux-ubsan",
     execution_timeout = 5 * time.hour,
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
     gn_extra_configs = [
         "ubsan_security_non_vptr",
         "disable_seed_corpus",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
     ],
     max_concurrent_invocations = 5,
     sanitizer = "ubsan",
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     test_builder_name = "linux-x64-libfuzzer-ubsan-rel-tests",
+    use_ssd_for_test_builder = None,
 )
 
 def libfuzzer_linux_v8_arm64_builder(**kwargs):
     return libfuzzer_linux_asan_builder(
         target_bits = 64,
-        clusterfuzz_archive_name_prefix = "libfuzzer-v8-arm64",
-        clusterfuzz_archive_subdir = "asan-arm64-sim",
         clusterfuzz_v8_targets_only = True,
         contact_team_email = "v8-infra@google.com",
         gn_extra_configs = [
@@ -1214,30 +1228,56 @@ def libfuzzer_linux_v8_arm64_builder(**kwargs):
 
 libfuzzer_linux_v8_arm64_builder(
     name = "Libfuzzer Upload Linux V8-ARM64 ASan",
+    description_html = "Builds libFuzzer targets with V8 ARM64 simulator and AddressSanitizer on Linux x64 release and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     clusterfuzz_archive_path = "linux-release-asan-arm64-sim/libfuzzer-v8-arm64-linux-release",
-    console_short_name = "arm64",
+    console_short_name = "v8-arm64",
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
+    ],
 )
 
 libfuzzer_linux_v8_arm64_builder(
     name = "Libfuzzer Upload Linux V8-ARM64 ASan Debug",
+    description_html = "Builds libFuzzer targets with V8 ARM64 simulator and AddressSanitizer on Linux x64 debug and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.DEBUG,
     clusterfuzz_archive_path = "linux-debug-asan-arm64-sim/libfuzzer-v8-arm64-linux-debug",
-    console_short_name = "arm64-dbg",
+    console_short_name = "v8-arm64-dbg",
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
+    ],
 )
 
 libfuzzer_linux_asan_builder(
     name = "Libfuzzer Upload Linux32 ASan",
+    description_html = "Builds libFuzzer targets with AddressSanitizer on Linux x86 32-bit release and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 32,
     clusterfuzz_archive_path = "linux32-release-asan/libfuzzer-linux32-release",
-    console_short_name = "linux32",
+    console_short_name = "x86",
+    execution_timeout = 5 * time.hour,
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
     gn_extra_configs = [
         "disable_seed_corpus",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
     ],
     max_concurrent_invocations = 3,
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     test_builder_name = "linux-x86-libfuzzer-asan-rel-tests",
+    use_ssd_for_test_builder = None,
 )
 
 def libfuzzer_linux32_v8_arm_builder(**kwargs):
@@ -1248,38 +1288,52 @@ def libfuzzer_linux32_v8_arm_builder(**kwargs):
             "disable_seed_corpus",
         ],
         contact_team_email = "v8-infra@google.com",
-        clusterfuzz_archive_name_prefix = "libfuzzer-v8-arm",
-        clusterfuzz_archive_subdir = "asan-arm-sim",
         clusterfuzz_v8_targets_only = True,
         **kwargs
     )
 
 libfuzzer_linux32_v8_arm_builder(
     name = "Libfuzzer Upload Linux32 V8-ARM ASan",
+    description_html = "Builds libFuzzer targets with V8 ARM simulator and AddressSanitizer on Linux x86 32-bit release and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.RELEASE,
     clusterfuzz_archive_path = "linux32-release-asan-arm-sim/libfuzzer-v8-arm-linux32-release",
-    console_short_name = "arm",
+    console_short_name = "x86-v8-arm",
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
+    ],
     siso_remote_jobs = siso.remote_jobs.DEFAULT,
 )
 
 libfuzzer_linux32_v8_arm_builder(
     name = "Libfuzzer Upload Linux32 V8-ARM ASan Debug",
+    description_html = "Builds libFuzzer targets with V8 ARM simulator and AddressSanitizer on Linux x86 32-bit debug and uploads them to ClusterFuzz.",
+    ssd = None,
     build_config = builder_config.build_config.DEBUG,
     clusterfuzz_archive_path = "linux32-debug-asan-arm-sim/libfuzzer-v8-arm-linux32-debug",
-    console_short_name = "arm-dbg",
+    console_short_name = "x86-v8-arm-dbg",
+    gclient_apply_configs_for_ci = [
+        "checkout_mesa",
+    ],
+    gn_extra_configs_for_ci = [
+        "tint_mesa_fuzz",
+    ],
 )
 
 libfuzzer_linux_asan_builder(
     name = "android-desktop-x64-libfuzzer-asan",
     description_html = "This builder uploads android desktop libfuzzer fuzzers, for x64 using ASan.",
+    ssd = None,
     # TODO(crbug.com/328559555): add this to the gardener_rotations
     gardener_rotations = args.ignore_default(None),
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     target_platform = builder_config.target_platform.ANDROID,
     clusterfuzz_archive_path = "linux-release-android-desktop-x64-asan/libfuzzer-linux-release",
-    clusterfuzz_archive_subdir = "android-desktop-x64-asan",
-    console_short_name = "android-desktop-x64",
+    console_short_name = "desktop-x64",
     execution_timeout = 6 * time.hour,
     gclient_apply_configs = ["android"],
     gn_extra_configs = [
@@ -1290,11 +1344,13 @@ libfuzzer_linux_asan_builder(
     ],
     max_concurrent_invocations = 2,
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    use_component_build = False,
 )
 
 libfuzzer_linux_builder(
     name = "android-arm64-libfuzzer-hwasan",
     description_html = "This builder uploads android libfuzzer fuzzers, for arm64 using HWASan.",
+    ssd = None,
     # TODO(crbug.com/328559555): add this to the gardener_rotations
     gardener_rotations = args.ignore_default(None),
     build_config = builder_config.build_config.RELEASE,
@@ -1302,8 +1358,7 @@ libfuzzer_linux_builder(
     target_bits = 64,
     target_platform = builder_config.target_platform.ANDROID,
     clusterfuzz_archive_path = "linux-release-android-arm64-hwasan/libfuzzer-linux-release",
-    clusterfuzz_archive_subdir = "android-arm64-hwasan",
-    console_short_name = "android-arm64",
+    console_short_name = "arm64",
     contact_team_email = "chrome-fuzzing-core@google.com",
     gclient_apply_configs = ["android"],
     gn_extra_configs = [
@@ -1314,11 +1369,12 @@ libfuzzer_linux_builder(
     max_concurrent_invocations = 2,
     sanitizer = "hwasan",
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    use_component_build = False,
 )
 
 def libfuzzer_mac_asan_builder(**kwargs):
+    kwargs.setdefault("os", os.MAC_DEFAULT)
     return libfuzzer_builder(
-        os = os.MAC_DEFAULT,
         build_config = builder_config.build_config.RELEASE,
         target_bits = 64,
         target_platform = builder_config.target_platform.MAC,
@@ -1335,38 +1391,60 @@ def libfuzzer_mac_asan_builder(**kwargs):
 
 libfuzzer_mac_asan_builder(
     name = "Libfuzzer Upload Mac ASan",
+    description_html = "Builds libFuzzer targets with AddressSanitizer on Mac x64 and uploads them to ClusterFuzz.",
     builderless = False,
     cores = 12,
+    # TODO(crbug.com/543006750): Revert to MAC_DEFAULT after arm migration.
+    os = os.MAC_15,
     clusterfuzz_archive_path = "mac-release-asan/libfuzzer-mac-release",
-    console_short_name = "mac-asan",
     execution_timeout = 4 * time.hour,
 )
 
 libfuzzer_mac_asan_builder(
-    # TODO(https://crbug.com/431089340): Stand up a builder that uploads fuzz
-    # targets to GCS for ClusterFuzz to fuzz with.
-    name = None,
+    name = "mac-arm64-libfuzzer-asan-rel",
+    description_html = "This builder uploads libfuzzer fuzzers for Mac ARM64 using ASan.",
+    # TODO(b/538747304): Add to scheduler by removing the next two lines.
+    schedule = "triggered",
+    triggered_by = [],
     builderless = True,
     cores = None,  # Use any bot in the builderless pool.
     cpu = cpu.ARM64,
+    # TODO(b/538747304): Enable gardening once green enough.
+    gardener_rotations = args.ignore_default(None),
     target_arch = builder_config.target_arch.ARM,
-    console_short_name = "mac-arm64-asan",
+    args_to_exclude_from_test_builder = ["schedule", "triggered_by", "gardener_rotations"],
+    clusterfuzz_archive_path = "mac-release-asan/libfuzzer-mac-arm64-release",
+    console_short_name = "arm64",
+    execution_timeout = 4 * time.hour,
     swarming_mixins = ["mac_default_arm64"],
-    # Even if we don't actively fuzz this build configuration yet, it is useful
-    # to test that things nominally work and do not regress.
     test_builder_name = "mac-arm64-libfuzzer-asan-rel-tests",
+)
+
+# TODO(516753903): Deprecate this builder once we confirm builds are green and
+# working correctly on ClusterFuzz.
+libfuzzer_mac_asan_builder(
+    name = "Libfuzzer Upload Mac ASan Schema v1",
+    description_html = "Libfuzzer ASan for Chrome on Mac in archive schema v1",
+    builderless = True,
+    cores = None,
+    os = os.MAC_15,
+    gardener_rotations = args.ignore_default(None),
+    clusterfuzz_archive_path = "mac-release-asan-schemav1/libfuzzer-mac-release",
+    clusterfuzz_archive_schema_version = 1,
+    console_short_name = "mac-v1",
+    execution_timeout = 4 * time.hour,
 )
 
 libfuzzer_builder(
     name = "Libfuzzer Upload Windows ASan",
     branch_selector = branches.selector.WINDOWS_BRANCHES,
+    description_html = "Builds libFuzzer targets with AddressSanitizer on Windows x64 and uploads them to ClusterFuzz.",
     builderless = False,
     os = os.WINDOWS_DEFAULT,
     build_config = builder_config.build_config.RELEASE,
     target_bits = 64,
     target_platform = builder_config.target_platform.WIN,
     clusterfuzz_archive_path = "win32-release_x64-asan/libfuzzer-win32-release_x64",
-    console_short_name = "win-asan",
     # crbug.com/1175182: Temporarily increase timeout
     # crbug.com/1372531: Increase timeout again
     execution_timeout = 8 * time.hour,
@@ -1385,5 +1463,37 @@ libfuzzer_builder(
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     swarming_mixins = ["win10-any"],
     test_builder_name = "win-x64-libfuzzer-asan-rel-tests",
+    use_component_build = False,
+    use_ssd_for_test_builder = None,
+)
+
+# TODO(516753903): Deprecate this builder once we confirm builds are green and
+# working correctly on ClusterFuzz.
+libfuzzer_builder(
+    name = "Libfuzzer Upload Windows ASan Schema v1",
+    description_html = "Libfuzzer ASan for Chrome on Windows in archive schema v1",
+    builderless = True,
+    os = os.WINDOWS_DEFAULT,
+    ssd = None,
+    free_space = builders.free_space.high,
+    gardener_rotations = args.ignore_default(None),
+    build_config = builder_config.build_config.RELEASE,
+    target_bits = 64,
+    target_platform = builder_config.target_platform.WIN,
+    clusterfuzz_archive_path = "win32-release_x64-asan-schemav1/libfuzzer-win32-release_x64",
+    clusterfuzz_archive_schema_version = 1,
+    console_short_name = "win-v1",
+    execution_timeout = 8 * time.hour,
+    # NOTE: optimize_for_fuzzing is used by the other libFuzzer build configs
+    # but it does not work on Windows.
+    gn_extra_configs = [
+        "asan",
+        "chrome_with_codecs",
+        "minimal_symbols",
+        "mojo_fuzzer",
+        "pdf_xfa",
+    ],
+    sanitizer = "asan",
+    siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
     use_component_build = False,
 )

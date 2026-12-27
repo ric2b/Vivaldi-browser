@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
+
 #include <optional>
 #include <string>
 
@@ -24,19 +26,19 @@
 #include "chrome/browser/extensions/extension_uninstall_dialog.h"
 #include "chrome/browser/extensions/extension_util.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/extensions/extension_install_ui.h"
 #include "chrome/browser/ui/extensions/extension_post_install_dialog.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/extensions/extensions_menu_coordinator.h"
 #include "chrome/browser/ui/views/extensions/extensions_request_access_button.h"
 #include "chrome/browser/ui/views/extensions/extensions_toolbar_button.h"
-#include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
 #include "chrome/browser/ui/views/extensions/extensions_toolbar_interactive_uitest.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
@@ -71,6 +73,7 @@
 #include "net/dns/mock_host_resolver.h"
 #include "ui/base/dragdrop/drag_drop_types.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/bubble/bubble_dialog_model_host.h"
 #include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/layout/animating_layout_manager_test_util.h"
@@ -573,7 +576,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionsToolbarDesktopUITest,
     ASSERT_TRUE(observer.WaitForExtensionLoaded());
   }
 
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
 
   views::test::WaitForAnimatingLayoutManager(GetExtensionsToolbarDesktop());
   views::test::WaitForAnimatingLayoutManager(
@@ -661,7 +664,8 @@ IN_PROC_BROWSER_TEST_F(IncognitoExtensionsToolbarDesktopUITest,
       LoadTestExtension("extensions/api_test/browser_action_with_icon",
                         /*allow_incognito=*/true);
   ASSERT_TRUE(extension);
-  Browser* second_browser = CreateBrowser(profile()->GetOriginalProfile());
+  BrowserWindowInterface* second_browser =
+      CreateBrowser(profile()->GetOriginalProfile());
   EXPECT_FALSE(second_browser->GetProfile()->IsOffTheRecord());
 
   CloseBrowserSynchronously(browser());
@@ -799,7 +803,7 @@ IN_PROC_BROWSER_TEST_P(ExtensionsToolbarRuntimeHostPermissionsBrowserTest,
   injection_listener.set_extension_id(extension()->id());
 
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   extensions::ExtensionActionRunner* runner =
       extensions::ExtensionActionRunner::GetForWebContents(web_contents);
   extensions::PermissionsManager* permissions_manager =
@@ -919,7 +923,7 @@ IN_PROC_BROWSER_TEST_P(ExtensionsToolbarRuntimeHostPermissionsBrowserTest,
 
   GURL url = embedded_test_server()->GetURL("example.com", "/title1.html");
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   extensions::ExtensionActionRunner* runner =
       extensions::ExtensionActionRunner::GetForWebContents(web_contents);
   extensions::BlockedActionWaiter blocked_action_waiter(runner);
@@ -977,7 +981,7 @@ class ExtensionsToolbarDesktopFeatureUITest
   void SetUpOnMainThread() override {
     ExtensionsToolbarDesktopUITest::SetUpOnMainThread();
     ASSERT_TRUE(embedded_test_server()->Start());
-    web_contents_ = browser()->tab_strip_model()->GetActiveWebContents();
+    web_contents_ = browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
   void NavigateToUrl(const GURL& url) {
@@ -1069,7 +1073,7 @@ IN_PROC_BROWSER_TEST_P(
   NavigateToUrl(url);
 
   // Add site access requests for extensions A and B.
-  auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
   AddHostAccessRequest(*extensionA, web_contents);
   AddHostAccessRequest(*extensionB, web_contents);
   WaitForAnimation();
@@ -1195,7 +1199,7 @@ IN_PROC_BROWSER_TEST_F(
   NavigateToUrl(url);
 
   // Add site access requests for extensions A and B.
-  auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
   AddHostAccessRequest(*extensionA, web_contents);
   AddHostAccessRequest(*extensionB, web_contents);
   WaitForAnimation();
@@ -1252,6 +1256,81 @@ IN_PROC_BROWSER_TEST_F(
             UserSiteAccess::kOnAllSites);
 }
 
+// Tests that the request access button does not grant site access if the
+// button's expected origin does not match the tab's current committed origin.
+IN_PROC_BROWSER_TEST_F(ExtensionsToolbarDesktopFeatureUITest,
+                       RequestAccessButton_DoesNotGrantIfOriginChanges) {
+  auto extension =
+      InstallExtensionWithHostPermissions("Test Extension", "<all_urls>");
+  extensions::ScriptingPermissionsModifier(profile(), extension)
+      .SetWithholdHostPermissions(true);
+
+  auto* permissions_manager = extensions::PermissionsManager::Get(profile());
+  auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+
+  const GURL site_a_url =
+      embedded_test_server()->GetURL("example.com", "/title1.html");
+  NavigateToUrl(site_a_url);
+  AddHostAccessRequest(*extension, web_contents);
+  WaitForAnimation();
+
+  EXPECT_TRUE(request_access_button()->GetVisible());
+  EXPECT_THAT(request_access_button()->GetExtensionIdsForTesting(),
+              testing::ElementsAre(extension->id()));
+  const auto site_a_params = GetExtensionsToolbarDesktop()
+                                 ->GetToolbarViewModel()
+                                 ->GetRequestAccessButtonParams(web_contents);
+  EXPECT_EQ(site_a_params.origin, url::Origin::Create(site_a_url));
+
+  const GURL site_b_url =
+      embedded_test_server()->GetURL("other.com", "/title1.html");
+  NavigateToUrl(site_b_url);
+  WaitForAnimation();
+
+  // Navigation to site B reset the request access button. Manually update the
+  // button with site A's info to simulate the race condition where the button
+  // was displaying requests for site A when the click action was dispatched.
+  request_access_button()->Update(site_a_params);
+
+  EXPECT_TRUE(request_access_button()->GetVisible());
+  EXPECT_THAT(request_access_button()->GetExtensionIdsForTesting(),
+              testing::ElementsAre(extension->id()));
+
+  // Don't show the timed confirmation overlay.
+  request_access_button()->remove_confirmation_for_testing(true);
+
+  EXPECT_FALSE(
+      permissions_manager->HasGrantedHostPermission(*extension, site_a_url));
+  EXPECT_FALSE(
+      permissions_manager->HasGrantedHostPermission(*extension, site_b_url));
+
+  // User action is processed when the button has site A details, but the tab
+  // has already navigated to site B.
+  ClickButton(request_access_button());
+  WaitForAnimation();
+
+  // Verify site access was not granted to either site and no confirmation was
+  // shown.
+  EXPECT_FALSE(request_access_button()->IsShowingConfirmation());
+  EXPECT_FALSE(
+      permissions_manager->HasGrantedHostPermission(*extension, site_b_url));
+  EXPECT_EQ(permissions_manager->GetUserSiteAccess(*extension, site_b_url),
+            UserSiteAccess::kOnClick);
+  EXPECT_FALSE(
+      permissions_manager->HasGrantedHostPermission(*extension, site_a_url));
+  EXPECT_EQ(permissions_manager->GetUserSiteAccess(*extension, site_a_url),
+            UserSiteAccess::kOnClick);
+
+  // Also verify that direct view model calls with a mismatched expected origin
+  // do not grant access.
+  GetExtensionsToolbarDesktop()->GetToolbarViewModel()->GrantSiteAccess(
+      web_contents, {extension->id()}, url::Origin::Create(site_a_url));
+  EXPECT_FALSE(
+      permissions_manager->HasGrantedHostPermission(*extension, site_b_url));
+  EXPECT_EQ(permissions_manager->GetUserSiteAccess(*extension, site_b_url),
+            UserSiteAccess::kOnClick);
+}
+
 // Tests that when the user clicks on the request access button and immediately
 // navigates to a different site, the confirmation text is collapsed and the
 // button displays the extensions requesting access to the new site (if any).
@@ -1269,7 +1348,7 @@ IN_PROC_BROWSER_TEST_F(
   GURL url = embedded_test_server()->GetURL("example.com", "/title1.html");
   NavigateToUrl(url);
   AddHostAccessRequest(*extension,
-                       browser()->tab_strip_model()->GetActiveWebContents());
+                       browser()->GetTabStripModel()->GetActiveWebContents());
   WaitForAnimation();
 
   // Verify request access button is visible because extension added a site
@@ -1313,7 +1392,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionsToolbarDesktopFeatureUITest,
 
   // Add site access request for extension A. This should make the request
   // access button visible.
-  auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
   AddHostAccessRequest(*extensionA, web_contents);
 
   // Verify order of visible items in container:
@@ -1550,8 +1629,8 @@ IN_PROC_BROWSER_TEST_P(ExtensionsToolbarDesktopFeatureRolloutInteractiveTest,
         extensions::TriggerPostInstallDialog(
             browser()->GetProfile(), extension, SkBitmap(),
             base::BindOnce(
-                [](Browser* b) {
-                  return b->tab_strip_model()->GetActiveWebContents();
+                [](BrowserWindowInterface* b) {
+                  return b->GetTabStripModel()->GetActiveWebContents();
                 },
                 browser()));
       }),
@@ -1683,7 +1762,7 @@ class ExtensionsToolbarDesktopFeatureInteractiveTest
   void AddHostAccessRequest(int tab_index,
                             const extensions::Extension& extension) {
     content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetWebContentsAt(tab_index);
+        browser()->GetTabStripModel()->GetWebContentsAt(tab_index);
     CHECK(web_contents);
     int tab_id = extensions::ExtensionTabUtil::GetTabId(web_contents);
     permissions_manager_->AddHostAccessRequest(web_contents, tab_id, extension);
@@ -1693,7 +1772,7 @@ class ExtensionsToolbarDesktopFeatureInteractiveTest
   void RemoveHostAccessRequest(int tab_index,
                                const extensions::Extension& extension) {
     content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetWebContentsAt(tab_index);
+        browser()->GetTabStripModel()->GetWebContentsAt(tab_index);
     CHECK(web_contents);
     int tab_id = extensions::ExtensionTabUtil::GetTabId(web_contents);
     permissions_manager_->RemoveHostAccessRequest(tab_id, extension.id());

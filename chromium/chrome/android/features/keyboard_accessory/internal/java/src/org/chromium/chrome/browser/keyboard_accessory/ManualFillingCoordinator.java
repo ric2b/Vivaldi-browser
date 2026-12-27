@@ -25,6 +25,7 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
 import org.chromium.components.autofill.AutofillDelegate;
 import org.chromium.components.autofill.AutofillSuggestion;
+import org.chromium.components.autofill.autofill_ai.AutofillAiSourceAttributionInfo;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.AsyncViewStub;
@@ -83,7 +84,6 @@ class ManualFillingCoordinator implements ManualFillingComponent {
                         edgeToEdgeControllerSupplier,
                         insetObserver,
                         barStub,
-                        mMediator::isLargeFormFactor,
                         this::dismiss);
         BrowserControlsManager browserControlsManager =
                 BrowserControlsManagerSupplier.getValueOrNullFrom(windowAndroid);
@@ -193,8 +193,21 @@ class ManualFillingCoordinator implements ManualFillingComponent {
     }
 
     @Override
-    public void show(boolean waitForKeyboard, boolean isCredentialFieldOrHasAutofillSuggestions) {
-        mMediator.show(waitForKeyboard, isCredentialFieldOrHasAutofillSuggestions);
+    public void setSelectedSuggestion(@Nullable Integer suggestionIndex) {
+        mMediator.setSelectedSuggestion(suggestionIndex);
+    }
+
+    @Override
+    public boolean navigateSuggestions(@NavigationDirection int direction) {
+        return mMediator.navigateSuggestions(direction);
+    }
+
+    @Override
+    public void show(
+            boolean waitForKeyboard,
+            boolean shouldShowOnLargeFormFactor,
+            boolean isContentEditable) {
+        mMediator.show(waitForKeyboard, shouldShowOnLargeFormFactor, isContentEditable);
     }
 
     @Override
@@ -234,18 +247,38 @@ class ManualFillingCoordinator implements ManualFillingComponent {
 
     @Override
     public boolean removeObserver(Observer observer) {
-        return mObserverList.addObserver(observer);
+        return mObserverList.removeObserver(observer);
     }
 
     @Override
     public void confirmDeletionOperation(
             String title,
-            CharSequence message,
+            String body,
+            String bodyLink,
             String confirmButtonText,
             Runnable confirmedCallback,
             Runnable declinedCallback) {
         mMediator.confirmDeletionOperation(
-                title, message, confirmButtonText, confirmedCallback, declinedCallback);
+                title, body, bodyLink, confirmButtonText, confirmedCallback, declinedCallback);
+    }
+
+    @Override
+    public void showAutofillAiSuggestionDetails(
+            String title,
+            String body,
+            String confirmButtonText,
+            String primaryButtonText,
+            List<AutofillAiSourceAttributionInfo> sources,
+            Runnable confirmedCallback,
+            Runnable declinedCallback) {
+        mMediator.showAutofillAiSuggestionDetails(
+                title,
+                body,
+                confirmButtonText,
+                primaryButtonText,
+                sources,
+                confirmedCallback,
+                declinedCallback);
     }
 
     ManualFillingMediator getMediatorForTesting() {
@@ -277,7 +310,9 @@ class ManualFillingCoordinator implements ManualFillingComponent {
     @Override
     public void forceShowForTesting() {
         mMediator.show(
-                /* waitForKeyboard= */ true, /* isCredentialFieldOrHasAutofillSuggestions= */ true);
+                /* waitForKeyboard= */ true,
+                /* shouldShowOnLargeFormFactor= */ true,
+                /* isContentEditable= */ false);
     }
 
     @Override

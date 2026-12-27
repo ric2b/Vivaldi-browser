@@ -7,45 +7,68 @@
 #include <memory>
 
 #include "base/feature_list.h"
+#include "base/location.h"
 #include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
-#include "chrome/browser/accessibility_annotator/content_annotator/content_annotator_service_factory.h"
-#include "chrome/browser/accessibility_annotator/content_annotator/content_annotator_tab_helper.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_tab_data.h"
 #include "chrome/browser/actor/ui/actor_ui_tab_controller.h"
+#include "chrome/browser/banners/app_banner_manager_desktop.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/commerce/in_stock_notification/in_stock_notification_manager.h"
 #include "chrome/browser/commerce/shopping_service_factory.h"
+#include "chrome/browser/complex_tasks/task_tab_helper.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/content_settings/sound_content_setting_observer.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_controller.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_service_factory.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_web_contents_observer.h"
 #include "chrome/browser/contextual_cueing/features.h"
 #include "chrome/browser/enterprise/data_protection/data_protection_navigation_controller.h"
+#include "chrome/browser/enterprise/net/enterprise_proxy_error_service_factory.h"
 #include "chrome/browser/enterprise/reporting/saas_usage/saas_usage_navigation_observer.h"
-//#include "chrome/browser/glic/host/context/glic_page_features_manager.h"
-//#include "chrome/browser/glic/suggestions/contextual_cueing_helper.h"
-//#include "chrome/browser/glic/suggestions/glic_cue_tab_state.h"
-//#include "chrome/browser/glic/suggestions/glic_cue_target.h"
+#include "chrome/browser/external_protocol/external_protocol_observer.h"
+#include "chrome/browser/glic/host/context/glic_page_features_manager.h"
+#include "chrome/browser/glic/suggestions/contextual_cueing_helper.h"
+#include "chrome/browser/glic/suggestions/glic_cue_tab_state.h"
+#include "chrome/browser/glic/suggestions/glic_cue_target.h"
+#include "chrome/browser/history_embeddings/history_embeddings_service_factory.h"
+#include "chrome/browser/history_embeddings/history_embeddings_tab_helper.h"
 #include "chrome/browser/image_fetcher/image_fetcher_service_factory.h"
+#include "chrome/browser/indigo/indigo_cue_target.h"
 #include "chrome/browser/indigo/indigo_page_action_controller.h"
 #include "chrome/browser/loader/from_gws_navigation_and_keep_alive_request_observer.h"
 #include "chrome/browser/multistep_filter/chrome_filter_navigation_observer.h"
 #include "chrome/browser/multistep_filter/ui/filter_ui_controller.h"
+#include "chrome/browser/navigation_predictor/navigation_predictor_preconnect_client.h"
 #include "chrome/browser/net/http_auth_cache_status.h"
 #include "chrome/browser/net/qwac_web_contents_observer.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
+#include "chrome/browser/page_info/about_this_site_tab_helper.h"
+#include "chrome/browser/page_info/page_info_features.h"
+#include "chrome/browser/payments/web_payments_observer.h"
 #include "chrome/browser/preloading/bookmarkbar_preload/bookmarkbar_preload_pipeline_manager.h"
 #include "chrome/browser/preloading/new_tab_page_preload/new_tab_page_preload_pipeline_manager.h"
+#include "chrome/browser/preloading/prefetch/no_state_prefetch/no_state_prefetch_tab_helper.h"
+#include "chrome/browser/preloading/prefetch/zero_suggest_prefetch/zero_suggest_prefetch_tab_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_key.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
+#include "chrome/browser/site_protection/site_protection_metrics_observer.h"
 #include "chrome/browser/ssl/ask_before_http_dialog_controller.h"
+#include "chrome/browser/ssl/connection_help_tab_helper.h"
+#include "chrome/browser/ssl/security_state_event_observer.h"
+#include "chrome/browser/storage_access_api/storage_access_api_service_factory.h"
+#include "chrome/browser/storage_access_api/storage_access_api_service_impl.h"
+#include "chrome/browser/storage_access_api/storage_access_api_tab_helper.h"
 #include "chrome/browser/sync/sessions/sync_sessions_router_tab_helper.h"
 #include "chrome/browser/sync/sessions/sync_sessions_web_contents_router_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/browser/sync_tab_context/tab_context_decryption_token_tab_helper.h"
+#include "chrome/browser/tab_contents/form_interaction_tab_helper.h"
+#include "chrome/browser/tab_contents/navigation_metrics_recorder.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/task_manager/web_contents_tags.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -55,11 +78,16 @@
 #include "chrome/browser/ui/autofill/payments/omnibox_autofill_page_action_controller.h"
 #include "chrome/browser/ui/autofill/payments/payments_churned_users_bubble_controller.h"
 #include "chrome/browser/ui/autofill/payments/payments_churned_users_page_action_controller.h"
+#include "chrome/browser/ui/autofill/payments/wallet_reminder_notice_bubble_controller.h"
+#include "chrome/browser/ui/autofill/payments/wallet_reminder_notice_page_action_controller.h"
+#include "chrome/browser/ui/blocked_content/framebust_block_tab_helper.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/commerce/commerce_ui_tab_helper.h"
 #include "chrome/browser/ui/context_highlight/context_highlight_tab_feature.h"
-#include "chrome/browser/ui/cookie_controls/roll_back_mode_b_infobar_controller.h"
+#include "chrome/browser/ui/extensions/extension_side_panel_manager.h"
+#include "chrome/browser/ui/focus_tab_after_navigation_helper.h"
+#include "chrome/browser/ui/intent_picker_tab_helper.h"
 #include "chrome/browser/ui/lens/lens_overlay_controller.h"
 #include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "chrome/browser/ui/page_action/action_ids.h"
@@ -70,8 +98,12 @@
 #include "chrome/browser/ui/performance_controls/memory_saver_chip_tab_helper.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
 #include "chrome/browser/ui/read_anything/read_anything_controller.h"
-#include "chrome/browser/ui/read_anything/read_anything_side_panel_controller.h"
+#include "chrome/browser/ui/sad_tab_helper.h"
+#include "chrome/browser/ui/safety_hub/revoked_permissions_service.h"
+#include "chrome/browser/ui/safety_hub/revoked_permissions_service_factory.h"
+#include "chrome/browser/ui/search_engine_choice/search_engine_choice_tab_helper.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
+#include "chrome/browser/ui/sync/browser_synced_tab_delegate.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "chrome/browser/ui/tabs/back_to_opener/back_to_opener_controller.h"
@@ -87,9 +119,11 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+#include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_translate_action_listener.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/uma_browsing_activity_observer.h"
 #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
 #include "chrome/browser/ui/views/commerce/discounts_page_action_view_controller.h"
 #include "chrome/browser/ui/views/commerce/price_insights_page_action_view_controller.h"
@@ -100,16 +134,26 @@
 #include "chrome/browser/ui/views/location_bar/lens_overlay_homework_page_action_controller.h"
 #include "chrome/browser/ui/views/passwords/manage_passwords_page_action_controller.h"
 #include "chrome/browser/ui/views/side_panel/customize_chrome/side_panel_controller_views.h"
-#include "chrome/browser/ui/views/side_panel/extensions/extension_side_panel_manager.h"
+#include "chrome/browser/ui/views/tab_sharing/tab_capture_contents_border_helper.h"
 #include "chrome/browser/ui/views/translate/translate_page_action_controller.h"
 #include "chrome/browser/ui/views/zoom/zoom_view_controller.h"
 #include "chrome/browser/ui/web_applications/pwa_install_page_action.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
+#include "chrome/browser/ui/webui_browser/webui_browser.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/contextual_tasks/public/features.h"
+#include "components/download/content/factory/navigation_monitor_factory.h"
+#include "components/download/content/public/download_navigation_observer.h"
 #include "components/enterprise/browser/reporting/reporting_features.h"
+#include "components/enterprise/net/content/enterprise_proxy_tab_helper.h"
 #include "components/multistep_filter/core/features.h"
+#include "components/payments/core/features.h"
 #include "components/skills/features.h"
+#include "content/public/browser/navigation_controller.h"
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/metrics/desktop_session_duration/desktop_session_duration_observer.h"
+#endif
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/contextual_tasks/contextual_tasks_tab_visit_tracker.h"
@@ -120,27 +164,32 @@
 #endif
 
 #if BUILDFLAG(IS_WIN)
+#include "chrome/browser/metrics/oom/commit_limit_oom_recovery_tracker.h"
 #include "chrome/browser/ui/search_promotion/search_promotion_navigation_observer.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #endif
-//#include "chrome/browser/glic/browser_ui/glic_tab_indicator_helper.h"
-//#include "chrome/browser/glic/glic_selection_observer.h"
-//#include "chrome/browser/glic/public/features.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
-//#include "chrome/browser/glic/public/widget/glic_side_panel_coordinator_impl.h"
-//#include "chrome/browser/glic/selection/selection_overlay_controller.h"
-//#include "chrome/browser/glic/service/glic_instance_helper.h"
+#include "chrome/browser/glic/browser_ui/glic_tab_indicator_helper.h"
+#include "chrome/browser/glic/glic_marketing_page_tab_helper.h"
+#include "chrome/browser/glic/glic_promotion_source_navigation_observer.h"
+#include "chrome/browser/glic/glic_selection_observer.h"
+#include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/widget/glic_side_panel_coordinator_impl.h"
+#include "chrome/browser/glic/selection/selection_overlay_controller.h"
+#include "chrome/browser/glic/service/glic_instance_helper.h"
+#include "chrome/browser/selection/suggestion_service.h"
 #include "chrome/browser/skills/skills_ui_tab_controller.h"
 #include "chrome/browser/skills/skills_update_observer.h"
 #include "chrome/browser/ui/contextual_search/tab_contextualization_controller.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_attachment_tracker.h"
+#include "chrome/browser/v8_compile_hints/v8_compile_hints_tab_helper.h"
+#include "chrome/browser/web_applications/isolated_web_apps/window_management/window_management_content_setting_observer.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/browser/web_applications/web_app_utils.h"
 #include "chrome/common/chrome_features.h"
 #include "components/autofill/core/common/autofill_features.h"
-#include "components/browsing_topics/browsing_topics_service.h"
 #include "components/commerce/core/commerce_feature_list.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/image_fetcher/core/image_fetcher_service.h"
@@ -156,7 +205,47 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"  // nogncheck
+#include "chrome/browser/ash/child_accounts/time_limits/web_time_navigation_observer.h"
+#include "chrome/browser/ash/growth/campaigns_manager_session_tab_helper.h"
+#include "chrome/browser/ash/mahi/web_contents/mahi_tab_helper.h"
+#include "chrome/browser/chromeos/gemini_app/gemini_app_tab_helper.h"
+#include "chrome/browser/ui/ash/google_one/google_one_offer_iph_tab_helper.h"
 #include "chrome/browser/ui/views/web_apps/protocol_handler_picker_coordinator.h"
+#include "chromeos/ash/experiences/isolated_web_app/cros_isolated_web_app_enabler.h"
+#endif
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/ui/hats/hats_helper.h"
+#include "chrome/browser/ui/performance_controls/performance_controls_hats_service_factory.h"
+#include "chrome/browser/ui/shared_highlighting/shared_highlighting_promo.h"
+#endif
+
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/font_prewarmer_tab_helper.h"
+#endif
+
+#if BUILDFLAG(ENABLE_RLZ)
+#include "chrome/browser/rlz/chrome_rlz_tracker_web_contents_observer.h"
+#endif
+
+#if BUILDFLAG(ENABLE_PLUGINS)
+#include "chrome/browser/plugins/plugin_observer.h"
+#endif
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+#include "chrome/browser/contextual_tasks/search_ai_mode_promo_tab_helper.h"
+#include "components/signin/public/base/signin_switches.h"
+#endif
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/extensions/navigation_extension_enabler.h"
+#endif
+
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+#include "chrome/browser/safe_browsing/tailored_security/tailored_security_service_factory.h"
+#include "chrome/browser/safe_browsing/tailored_security/tailored_security_url_observer.h"
+#include "components/safe_browsing/core/common/features.h"
 #endif
 
 namespace tabs {
@@ -196,6 +285,19 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
   side_panel_registry_ =
       GetUserDataFactory().CreateInstance<SidePanelRegistry>(tab, &tab);
 
+  // Created before the page-action controllers below:
+  // PwaInstallPageAction's constructor looks the manager up, and treats its
+  // absence as a surface that cannot install web apps.
+  if (web_app::AreWebAppsUserInstallable(profile)) {
+    app_banner_manager_ =
+        GetUserDataFactory()
+            .CreateInstanceWithFactoryMethod<webapps::AppBannerManagerDesktop,
+                                             tabs::TabInterface&,
+                                             content::WebContents*>(
+                tab, &webapps::AppBannerManagerDesktop::Create, tab,
+                tab.GetContents());
+  }
+
   // This block instantiate the page action controllers. They do not require any
   // pre-condition. Because some feature need them during their instantiation,
   // therefore this block should come before the feature controllers
@@ -222,8 +324,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
             *page_action_controller_);
   }
 
-  if (IsPageActionMigrated(PageActionIconType::kIntentPicker) &&
-      page_action_controller_->ActionExists(kActionShowIntentPicker)) {
+  if (page_action_controller_->ActionExists(kActionShowIntentPicker)) {
     intent_picker_view_page_action_controller_ =
         std::make_unique<IntentPickerViewPageActionController>(tab);
   }
@@ -233,7 +334,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
         std::make_unique<FileSystemAccessPageActionController>(tab);
   }
 
-  if (page_action_controller_->ActionExists(kActionZoomNormal)) {
+  if (page_action_controller_->ActionExists(kActionShowZoomBubble)) {
     zoom_view_controller_ = std::make_unique<zoom::ZoomViewController>(
         tab, *page_action_controller_);
   }
@@ -251,31 +352,27 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
                 tab, tab, *page_action_controller_);
   }
 
-  if (IsPageActionMigrated(PageActionIconType::kManagePasswords) &&
-      page_action_controller_->ActionExists(kActionShowPasswordsBubbleOrPage)) {
+  if (page_action_controller_->ActionExists(kActionShowPasswordsBubbleOrPage)) {
     manage_passwords_page_action_controller_ =
         std::make_unique<ManagePasswordsPageActionController>(
             *page_action_controller_);
   }
 
-  if (IsPageActionMigrated(PageActionIconType::kCookieControls) &&
-      page_action_controller_->ActionExists(kActionShowCookieControls)) {
+  if (page_action_controller_->ActionExists(kActionShowCookieControls)) {
     cookie_controls_page_action_controller_ =
         GetUserDataFactory().CreateInstance<CookieControlsPageActionController>(
             tab, tab, *profile, *page_action_controller_);
     cookie_controls_page_action_controller_->Init();
   }
 
-  if (IsPageActionMigrated(PageActionIconType::kLensOverlayHomework) &&
-      page_action_controller_->ActionExists(kActionLensOverlayHomework)) {
+  if (page_action_controller_->ActionExists(kActionLensOverlayHomework)) {
     lens_overlay_homework_page_action_controller_ =
         GetUserDataFactory()
             .CreateInstance<LensOverlayHomeworkPageActionController>(
                 tab, tab, *profile, *page_action_controller_);
   }
 
-  if (IsPageActionMigrated(PageActionIconType::kBookmarkStar) &&
-      tab.GetBrowserWindowInterface()->GetType() ==
+  if (tab.GetBrowserWindowInterface()->GetType() ==
           BrowserWindowInterface::TYPE_NORMAL &&
       page_action_controller_->ActionExists(kActionBookmarkThisTab)) {
     bookmark_page_action_controller_ =
@@ -297,6 +394,10 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
             tab, *page_action_controller_);
   }
 
+  page_context_eligibility_helper_ =
+      GetUserDataFactory().CreateInstance<tabs::PageContextEligibilityHelper>(
+          tab, tab);
+
   // Features that are only enabled for normal browser windows. By default most
   // features should be instantiated in this block.
   if (tab.IsInNormalWindow()) {
@@ -315,7 +416,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
     pinned_translate_action_listener_ =
         std::make_unique<PinnedTranslateActionListener>(&tab);
 
-    if (!profile->IsIncognitoProfile()) {
+    if (!profile->IsPrimaryOTRProfileWithRegularParent()) {
       // TODO(crbug.com/40863325): Consider using the in-memory cache instead.
       commerce_ui_tab_helper_ =
           GetUserDataFactory().CreateInstance<commerce::CommerceUiTabHelper>(
@@ -326,14 +427,11 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
                   ->GetImageFetcher(
                       image_fetcher::ImageFetcherConfig::kNetworkOnly),
               side_panel_registry_.get());
-
-      roll_back_mode_b_infobar_controller_ =
-          std::make_unique<RollBackModeBInfoBarController>(tab.GetContents());
     }
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-    glic::ContextualCueingHelper::MaybeCreateForWebContents(tab.GetContents());
-    glic::GlicCueTabState::CreateForWebContents(tab.GetContents());
+    contextual_cueing_helper_ = glic::ContextualCueingHelper::MaybeCreate(&tab);
+    glic_cue_tab_state_ = std::make_unique<glic::GlicCueTabState>(tab);
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
     if (tab_groups::TabGroupSyncService* tab_group_sync_service =
@@ -341,12 +439,6 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
       saved_tab_group_web_contents_listener_ =
           std::make_unique<tab_groups::SavedTabGroupWebContentsListener>(
               tab_group_sync_service, &tab);
-
-      if (features::IsTabGroupMenuMoreEntryPointsEnabled()) {
-        saved_tab_group_on_close_helper_ =
-            std::make_unique<tab_groups::SavedTabGroupOnCloseHelper>(
-                tab_group_sync_service, &tab);
-      }
     }
 
     if (tab_groups::SavedTabGroupUtils::SupportsSharedTabGroups()) {
@@ -367,7 +459,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
     }
 
     if (base::FeatureList::IsEnabled(commerce::kInStockNotification) &&
-        !profile->IsIncognitoProfile()) {
+        !profile->IsPrimaryOTRProfileWithRegularParent()) {
       in_stock_notification_manager_ =
           GetUserDataFactory()
               .CreateInstance<commerce::InStockNotificationManager>(tab, &tab);
@@ -381,11 +473,16 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
       glic_tab_indicator_helper_ =
           GetUserDataFactory().CreateInstance<glic::GlicTabIndicatorHelper>(
               tab, &tab);
+      selection_suggestion_service_ =
+          GetUserDataFactory()
+              .CreateInstance<selection::SuggestionService>(tab, &tab);
       glic_selection_overlay_controller_ =
           GetUserDataFactory().CreateInstance<glic::SelectionOverlayController>(
               tab, &tab, profile->GetPrefs());
+      glic_promotion_source_navigation_observer_ =
+          std::make_unique<glic::GlicPromotionSourceNavigationObserver>(&tab);
 
-      if (glic::GlicEnabling::IsSelectionPromptEnabledForProfile(profile)) {
+      if (glic::GlicEnabling::IsEnabledForProfile(profile)) {
         glic_selection_observer_ =
             std::make_unique<glic::GlicSelectionObserver>(tab.GetContents());
       }
@@ -418,15 +515,6 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
           GetUserDataFactory().CreateInstance<skills::SkillsUiTabController>(
               tab, tab);
     }
-
-    if (accessibility_annotator::
-            ContentAnnotatorService* content_annotator_service =
-                ContentAnnotatorServiceFactory::GetForProfile(profile)) {
-      content_annotator_tab_helper_ =
-          std::make_unique<accessibility_annotator::ContentAnnotatorTabHelper>(
-              tab, *content_annotator_service,
-              ChromeTranslateClient::FromWebContents(tab.GetContents()));
-    }
   }  // IsInNormalWindow() end.
 
   if (base::FeatureList::IsEnabled(features::kGlicActor)) {
@@ -444,10 +532,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
                 tab, tab, *page_action_controller_, *commerce_ui_tab_helper_);
   }
 
-  if (base::FeatureList::IsEnabled(
-          autofill::features::kAutofillShowBubblesBasedOnPriorities)) {
-    autofill_bubble_manager_ = autofill::BubbleManager::Create(&tab);
-  }
+  autofill_bubble_manager_ = autofill::BubbleManager::Create(&tab);
 
   if (base::FeatureList::IsEnabled(
           autofill::features::kAutofillEnableOmniboxAutofill) &&
@@ -472,6 +557,17 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
                 tab, tab, tab.GetContents());
   }
 
+  if (page_action_controller_->ActionExists(kActionWalletReminderNotice)) {
+    wallet_reminder_notice_page_action_controller_ =
+        GetUserDataFactory()
+            .CreateInstance<autofill::WalletReminderNoticePageActionController>(
+                tab, tab, *page_action_controller_);
+    wallet_reminder_notice_bubble_controller_ =
+        GetUserDataFactory()
+            .CreateInstance<autofill::WalletReminderNoticeBubbleController>(
+                tab, tab, tab.GetContents());
+  }
+
   customize_chrome_side_panel_controller_ =
       std::make_unique<customize_chrome::SidePanelControllerViews>(tab);
 
@@ -484,28 +580,29 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
   data_protection_tab_controller_ = std::make_unique<
       enterprise_data_protection::DataProtectionNavigationController>(&tab);
 
+  enterprise_proxy_tab_helper_ =
+      GetUserDataFactory()
+          .CreateInstance<enterprise_net::EnterpriseProxyTabHelper>(
+              tab, tab, tab.GetContents(),
+              EnterpriseProxyErrorServiceFactory::GetForProfile(profile));
+
   // Create the ReadAnythingController first to ensure it exists before
   // any potential consumers, like the side panel controller.
-  if (features::IsImmersiveReadAnythingEnabled()) {
-    read_anything_controller_ =
-        GetUserDataFactory().CreateInstance<ReadAnythingController>(
-            tab, &tab, side_panel_registry_.get());
-  } else {
-    // TODO(crbug.com/447418049): This will be removed in the future when
-    // ownership of this controller is migrated to ReadAnythingController.
-    read_anything_side_panel_controller_ =
-        std::make_unique<ReadAnythingSidePanelController>(
-            &tab, side_panel_registry_.get());
-  }
+  read_anything_controller_ =
+      GetUserDataFactory().CreateInstance<ReadAnythingController>(
+          tab, &tab, side_panel_registry_.get());
 
   // Create the HttpAuthCacheStatus to start observing resource load
   // completions.
-  HttpAuthCacheStatus::HttpAuthCacheStatus::CreateForWebContents(
-      tab.GetContents());
+  http_auth_cache_status_ =
+      std::make_unique<HttpAuthCacheStatus>(tab.GetContents());
 
   if (web_app::AreWebAppsEnabled(profile)) {
     web_app::WebAppTabHelper::Create(&tab, tab.GetContents());
   }
+
+  security_state_event_observer_ =
+      std::make_unique<SecurityStateEventObserver>(tab.GetContents());
 
   sync_sessions_router_ =
       std::make_unique<sync_sessions::SyncSessionsRouterTabHelper>(
@@ -515,8 +612,48 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
           ChromeTranslateClient::FromWebContents(tab.GetContents()),
           favicon::ContentFaviconDriver::FromWebContents(tab.GetContents()));
 
+  browser_synced_tab_delegate_ =
+      GetUserDataFactory().CreateInstance<BrowserSyncedTabDelegate>(
+          tab, tab, tab.GetContents());
+
+  focus_tab_after_navigation_helper_ =
+      std::make_unique<FocusTabAfterNavigationHelper>(tab.GetContents());
+
+  framebust_block_tab_helper_ =
+      GetUserDataFactory().CreateInstance<FramebustBlockTabHelper>(
+          tab, tab, tab.GetContents());
+
+  connection_help_tab_helper_ =
+      GetUserDataFactory().CreateInstance<ConnectionHelpTabHelper>(
+          tab, tab, tab.GetContents());
+
+  form_interaction_tab_helper_ =
+      GetUserDataFactory().CreateInstance<FormInteractionTabHelper>(tab, tab);
+
+  zero_suggest_prefetch_tab_helper_ =
+      std::make_unique<ZeroSuggestPrefetchTabHelper>(tab.GetContents());
+
+  if (SearchEngineChoiceTabHelper::IsHelperNeeded()) {
+    search_engine_choice_tab_helper_ =
+        std::make_unique<SearchEngineChoiceTabHelper>(tab.GetContents());
+  }
+
+  intent_picker_tab_helper_ =
+      std::make_unique<IntentPickerTabHelper>(tab, tab.GetContents());
+
+  if (base::FeatureList::IsEnabled(features::kTabHoverCardImages)) {
+    thumbnail_tab_helper_ =
+        GetUserDataFactory().CreateInstance<ThumbnailTabHelper>(
+            tab, tab, tab.GetContents());
+  }
+
+  if (!webui_browser::IsWebUIBrowserEnabled()) {
+    sad_tab_helper_ = GetUserDataFactory().CreateInstance<SadTabHelper>(
+        tab, tab, tab.GetContents());
+  }
+
   from_gws_navigation_and_keep_alive_request_observer_ =
-      FromGWSNavigationAndKeepAliveRequestObserver::MaybeCreateForWebContents(
+      FromGWSNavigationAndKeepAliveRequestObserver::MaybeCreate(
           tab.GetContents());
 
   resource_usage_helper_ =
@@ -533,6 +670,11 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
   tab_ui_helper_ = GetUserDataFactory().CreateInstance<TabUIHelper>(tab, tab);
 
   task_manager::WebContentsTags::CreateForTabContents(tab.GetContents());
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  desktop_session_duration_observer_ =
+      metrics::DesktopSessionDurationObserver::MaybeCreate(tab.GetContents());
+#endif
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
@@ -560,6 +702,11 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
         GetUserDataFactory().CreateInstance<SearchPromotionNavigationObserver>(
             tab, tab);
   }
+  commit_limit_oom_recovery_tracker_ =
+      GetUserDataFactory().CreateInstance<CommitLimitOOMRecoveryTracker>(tab,
+                                                                         tab);
+  font_prewarmer_tab_helper_ =
+      std::make_unique<FontPrewarmerTabHelper>(tab.GetContents());
 #endif
 
   if (base::FeatureList::IsEnabled(net::features::kVerifyQWACs)) {
@@ -619,6 +766,20 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
             .CreateInstance<web_app::ProtocolHandlerPickerCoordinator>(
                 tab, tab, apps::AppServiceProxyFactory::GetForProfile(profile));
   }
+  google_one_offer_iph_tab_helper_ =
+      std::make_unique<GoogleOneOfferIphTabHelper>(tab.GetContents());
+  // Do not create for Incognito mode.
+  if (!profile->IsOffTheRecord()) {
+    campaigns_manager_session_tab_helper_ =
+        std::make_unique<CampaignsManagerSessionTabHelper>(tab.GetContents());
+  }
+  cros_isolated_web_app_enabler_ =
+      std::make_unique<ash::CrosIsolatedWebAppEnabler>(tab.GetContents());
+  gemini_app_tab_helper_ = GeminiAppTabHelper::MaybeCreate(tab.GetContents());
+  mahi_tab_helper_ = mahi::MahiTabHelper::MaybeCreate(tab.GetContents());
+  web_time_navigation_observer_ =
+      ash::app_time::WebTimeNavigationObserver::MaybeCreate(tab,
+                                                            tab.GetContents());
 #endif
 
   // The controller is created for all tabs but only affects back button
@@ -628,10 +789,6 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
         std::make_unique<back_to_opener::BackToOpenerController>(tab);
   }
 
-  page_context_eligibility_helper_ =
-      GetUserDataFactory().CreateInstance<tabs::PageContextEligibilityHelper>(
-          tab, tab);
-
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
     BUILDFLAG(IS_CHROMEOS)
   if (base::FeatureList::IsEnabled(enterprise_reporting::kSaasUsageReporting)) {
@@ -639,6 +796,15 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
         std::make_unique<enterprise_reporting::SaasUsageNavigationObserver>(
             tab.GetContents());
   }
+  if (base::FeatureList::IsEnabled(
+          features::kHappinessTrackingSurveysForDesktopDemo) ||
+      base::FeatureList::IsEnabled(features::kTrustSafetySentimentSurvey) ||
+      base::FeatureList::IsEnabled(features::kTrustSafetySentimentSurveyV2) ||
+      PerformanceControlsHatsServiceFactory::IsAnySurveyFeatureEnabled()) {
+    hats_helper_ = std::make_unique<HatsHelper>(tab.GetContents());
+  }
+  shared_highlighting_promo_ =
+      std::make_unique<SharedHighlightingPromo>(tab.GetContents());
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || \
@@ -664,7 +830,132 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
     indigo_page_action_controller_ =
         std::make_unique<indigo::IndigoPageActionController>(
             tab, *page_action_controller_);
+    if (base::FeatureList::IsEnabled(contextual_cueing::kContextualCueingV2) &&
+        base::FeatureList::IsEnabled(features::kIndigoContextualCueingV2)) {
+      indigo::IndigoCueTarget::Register(tab);
+    }
   }
+
+  if (base::FeatureList::IsEnabled(
+          payments::features::kThreeDSecureTelemetry)) {
+    web_payments_observer_ =
+        std::make_unique<payments::WebPaymentsObserver>(tab.GetContents());
+  }
+
+  uma_browsing_activity_tab_helper_ =
+      std::make_unique<UMABrowsingActivityTabHelper>(tab.GetContents());
+
+  window_management_content_setting_observer_ =
+      std::make_unique<web_app::WindowManagementContentSettingObserver>(
+          tab.GetContents());
+
+#if BUILDFLAG(ENABLE_RLZ)
+  chrome_rlz_tracker_web_contents_observer_ =
+      ChromeRLZTrackerWebContentsObserver::MaybeCreate(tab.GetContents());
+#endif
+
+#if BUILDFLAG(ENABLE_PLUGINS)
+  plugin_observer_ = GetUserDataFactory().CreateInstance<PluginObserver>(
+      tab, tab, tab.GetContents());
+#endif
+
+  tab_capture_contents_border_helper_ =
+      GetUserDataFactory().CreateInstance<TabCaptureContentsBorderHelper>(tab,
+                                                                          tab);
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  if (base::FeatureList::IsEnabled(switches::kEnableSearchAIModeSigninPromo) &&
+      base::FeatureList::IsEnabled(contextual_tasks::kContextualTasks)) {
+    search_ai_mode_promo_tab_helper_ =
+        GetUserDataFactory()
+            .CreateInstance<contextual_tasks::SearchAiModePromoTabHelper>(
+                tab, tab, tab.GetContents());
+  }
+#endif
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  navigation_extension_enabler_ =
+      std::make_unique<extensions::NavigationExtensionEnabler>(
+          tab.GetContents());
+#endif
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  if (base::FeatureList::IsEnabled(features::kGlicMarketingAutoOpen)) {
+    glic_marketing_page_tab_helper_ =
+        std::make_unique<glic::GlicMarketingPageTabHelper>(tab.GetContents());
+  }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
+  tab_context_decryption_token_tab_helper_ =
+      TabContextDecryptionTokenTabHelper::MaybeCreate(tab.GetContents());
+
+  v8_compile_hints_tab_helper_ =
+      v8_compile_hints::V8CompileHintsTabHelper::MaybeCreate(tab.GetContents());
+
+  storage_access_api_tab_helper_ = std::make_unique<StorageAccessAPITabHelper>(
+      tab.GetContents(),
+      StorageAccessAPIServiceFactory::GetForBrowserContext(profile));
+
+  if (auto* service =
+          RevokedPermissionsServiceFactory::GetForProfile(profile)) {
+    revoked_permissions_tab_helper_ =
+        std::make_unique<RevokedPermissionsTabHelper>(tab.GetContents(),
+                                                      service);
+  }
+
+  external_protocol_observer_ =
+      std::make_unique<ExternalProtocolObserver>(tab.GetContents());
+
+  no_state_prefetch_tab_helper_ =
+      std::make_unique<prerender::NoStatePrefetchTabHelper>(tab.GetContents());
+
+  navigation_predictor_preconnect_client_ =
+      std::make_unique<NavigationPredictorPreconnectClient>(tab.GetContents());
+
+  navigation_metrics_recorder_ =
+      std::make_unique<NavigationMetricsRecorder>(tab.GetContents());
+
+  site_protection_metrics_observer_ =
+      std::make_unique<site_protection::SiteProtectionMetricsObserver>(
+          tab.GetContents());
+
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+  if (base::FeatureList::IsEnabled(
+          safe_browsing::kTailoredSecurityIntegration)) {
+    tailored_security_url_observer_ =
+        std::make_unique<safe_browsing::TailoredSecurityUrlObserver>(
+            tab.GetContents(),
+            safe_browsing::TailoredSecurityServiceFactory::GetForProfile(
+                profile));
+  }
+#endif
+
+  if (page_info::IsAboutThisSiteFeatureEnabled()) {
+    if (auto* optimization_guide_decider =
+            OptimizationGuideKeyedServiceFactory::GetForProfile(profile)) {
+      about_this_site_tab_helper_ =
+          GetUserDataFactory().CreateInstance<AboutThisSiteTabHelper>(
+              tab, tab, tab.GetContents(), optimization_guide_decider);
+    }
+  }
+
+  sound_content_setting_observer_ =
+      GetUserDataFactory().CreateInstance<SoundContentSettingObserver>(
+          tab, tab, tab.GetContents());
+
+  task_tab_helper_ = GetUserDataFactory().CreateInstance<tasks::TaskTabHelper>(
+      tab, tab, tab.GetContents());
+
+  if (!profile->IsOffTheRecord() &&
+      HistoryEmbeddingsServiceFactory::GetForProfile(profile)) {
+    history_embeddings_tab_helper_ =
+        std::make_unique<HistoryEmbeddingsTabHelper>(tab.GetContents());
+  }
+
+  download_navigation_observer_ =
+      std::make_unique<download::DownloadNavigationObserver>(
+          tab.GetContents(), download::NavigationMonitorFactory::GetForKey(
+                                 profile->GetProfileKey()));
 }
 
 TabUIHelper* TabFeatures::SetTabUIHelperForTesting(
@@ -707,6 +998,97 @@ void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
     web_app::WebAppTabHelper::Create(tab, new_contents);
   }
 
+  focus_tab_after_navigation_helper_ =
+      std::make_unique<FocusTabAfterNavigationHelper>(new_contents);
+
+  // The reset() must happen first so that the old instance deregisters
+  // itself from the UnownedUserDataHost before the new instance registers
+  // itself.
+  framebust_block_tab_helper_.reset();
+  framebust_block_tab_helper_ =
+      GetUserDataFactory().CreateInstance<FramebustBlockTabHelper>(
+          *tab, *tab, new_contents);
+
+  // The reset() must happen first so that the old instance deregisters
+  // itself from the UnownedUserDataHost before the new instance registers
+  // itself.
+  connection_help_tab_helper_.reset();
+  connection_help_tab_helper_ =
+      GetUserDataFactory().CreateInstance<ConnectionHelpTabHelper>(
+          *tab, *tab, new_contents);
+
+  // Recreated to reset its state: the swapped-in contents has not had any
+  // form interactions. The reset() must happen first so that the old
+  // instance deregisters itself from the UnownedUserDataHost before the new
+  // instance registers itself.
+  form_interaction_tab_helper_.reset();
+  form_interaction_tab_helper_ =
+      GetUserDataFactory().CreateInstance<FormInteractionTabHelper>(*tab, *tab);
+
+  if (app_banner_manager_) {
+    // Observers of the old manager (e.g. PwaInstallPageAction, the
+    // autotestPrivate waiter) detach in their own WillDiscardContents
+    // callbacks. Those run after this one: callbacks fire in registration
+    // order, and TabFeatures — the owner performing the swap — necessarily
+    // registers before anything it creates in Init(), while some observers
+    // register at arbitrary later times. Deregister the old manager from the
+    // tab now so the replacement can register (and later callbacks in this
+    // pass resolve the new instance), but destroy it asynchronously so it
+    // outlives every detach callback regardless of registration order.
+    // TODO(crbug.com/347770670): once tab discarding in its current
+    // contents-swapping form goes away, the deferred destruction (and
+    // DeregisterFromTabForDiscard) can be removed.
+    app_banner_manager_->DeregisterFromTabForDiscard();
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
+        FROM_HERE, std::move(app_banner_manager_));
+    app_banner_manager_ =
+        GetUserDataFactory()
+            .CreateInstanceWithFactoryMethod<webapps::AppBannerManagerDesktop,
+                                             tabs::TabInterface&,
+                                             content::WebContents*>(
+                *tab, &webapps::AppBannerManagerDesktop::Create, *tab,
+                new_contents);
+  }
+
+  zero_suggest_prefetch_tab_helper_ =
+      std::make_unique<ZeroSuggestPrefetchTabHelper>(new_contents);
+
+  security_state_event_observer_ =
+      std::make_unique<SecurityStateEventObserver>(new_contents);
+
+  if (search_engine_choice_tab_helper_) {
+    search_engine_choice_tab_helper_ =
+        std::make_unique<SearchEngineChoiceTabHelper>(new_contents);
+  }
+
+  // The reset() must happen first so that the old instance deregisters
+  // itself from the UnownedUserDataHost before the new instance registers
+  // itself.
+  intent_picker_tab_helper_.reset();
+  intent_picker_tab_helper_ =
+      std::make_unique<IntentPickerTabHelper>(*tab, new_contents);
+
+  if (thumbnail_tab_helper_) {
+    // The old helper stashed its thumbnail data on `new_contents` from
+    // AboutToBeDiscarded(); the new helper picks it up in its constructor.
+    // The reset() must happen first so that the old instance deregisters
+    // itself from the UnownedUserDataHost before the new instance registers
+    // itself.
+    thumbnail_tab_helper_.reset();
+    thumbnail_tab_helper_ =
+        GetUserDataFactory().CreateInstance<ThumbnailTabHelper>(*tab, *tab,
+                                                                new_contents);
+  }
+
+  if (sad_tab_helper_) {
+    // The reset() must happen first so that the old instance deregisters
+    // itself from the UnownedUserDataHost before the new instance registers
+    // itself.
+    sad_tab_helper_.reset();
+    sad_tab_helper_ = GetUserDataFactory().CreateInstance<SadTabHelper>(
+        *tab, *tab, new_contents);
+  }
+
   sync_sessions_router_.reset();
   sync_sessions_router_ =
       std::make_unique<sync_sessions::SyncSessionsRouterTabHelper>(
@@ -716,16 +1098,18 @@ void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
           ChromeTranslateClient::FromWebContents(new_contents),
           favicon::ContentFaviconDriver::FromWebContents(new_contents));
 
+  // The reset() must happen first so that the old instance deregisters
+  // itself from the UnownedUserDataHost before the new instance registers
+  // itself.
+  browser_synced_tab_delegate_.reset();
+  browser_synced_tab_delegate_ =
+      GetUserDataFactory().CreateInstance<BrowserSyncedTabDelegate>(
+          *tab, *tab, new_contents);
+
   if (permission_indicators_tab_data_) {
     permission_indicators_tab_data_ =
         std::make_unique<permissions::PermissionIndicatorsTabData>(
             new_contents);
-  }
-
-  if (roll_back_mode_b_infobar_controller_) {
-    roll_back_mode_b_infobar_controller_.reset();
-    roll_back_mode_b_infobar_controller_ =
-        std::make_unique<RollBackModeBInfoBarController>(new_contents);
   }
 
   if (bookmarkbar_preload_pipeline_manager_) {
@@ -742,6 +1126,7 @@ void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (glic_selection_observer_) {
+    glic_selection_observer_.reset();
     glic_selection_observer_ =
         std::make_unique<glic::GlicSelectionObserver>(new_contents);
   }
@@ -762,6 +1147,168 @@ void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
             .CreateInstance<autofill::PaymentsChurnedUsersBubbleController>(
                 *tab, *tab, new_contents);
   }
+
+  if (wallet_reminder_notice_bubble_controller_) {
+    wallet_reminder_notice_bubble_controller_.reset();
+    wallet_reminder_notice_bubble_controller_ =
+        GetUserDataFactory()
+            .CreateInstance<autofill::WalletReminderNoticeBubbleController>(
+                *tab, *tab, new_contents);
+  }
+
+  if (web_payments_observer_) {
+    web_payments_observer_ =
+        std::make_unique<payments::WebPaymentsObserver>(new_contents);
+  }
+
+  uma_browsing_activity_tab_helper_ =
+      std::make_unique<UMABrowsingActivityTabHelper>(new_contents);
+
+  window_management_content_setting_observer_ =
+      std::make_unique<web_app::WindowManagementContentSettingObserver>(
+          new_contents);
+
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
+    BUILDFLAG(IS_CHROMEOS)
+  if (hats_helper_) {
+    hats_helper_ = std::make_unique<HatsHelper>(new_contents);
+  }
+  shared_highlighting_promo_ =
+      std::make_unique<SharedHighlightingPromo>(new_contents);
+#endif
+
+#if BUILDFLAG(IS_WIN)
+  font_prewarmer_tab_helper_ =
+      std::make_unique<FontPrewarmerTabHelper>(new_contents);
+#endif
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  desktop_session_duration_observer_ =
+      metrics::DesktopSessionDurationObserver::MaybeCreate(new_contents);
+#endif
+
+#if BUILDFLAG(IS_CHROMEOS)
+  google_one_offer_iph_tab_helper_ =
+      std::make_unique<GoogleOneOfferIphTabHelper>(new_contents);
+  if (campaigns_manager_session_tab_helper_) {
+    campaigns_manager_session_tab_helper_ =
+        std::make_unique<CampaignsManagerSessionTabHelper>(new_contents);
+  }
+  cros_isolated_web_app_enabler_ =
+      std::make_unique<ash::CrosIsolatedWebAppEnabler>(new_contents);
+  gemini_app_tab_helper_ = GeminiAppTabHelper::MaybeCreate(new_contents);
+  mahi_tab_helper_ = mahi::MahiTabHelper::MaybeCreate(new_contents);
+  if (web_time_navigation_observer_) {
+    web_time_navigation_observer_->OnDiscardContents(new_contents);
+  }
+#endif
+
+#if BUILDFLAG(ENABLE_RLZ)
+  chrome_rlz_tracker_web_contents_observer_ =
+      ChromeRLZTrackerWebContentsObserver::MaybeCreate(new_contents);
+#endif
+
+#if BUILDFLAG(ENABLE_PLUGINS)
+  plugin_observer_.reset();
+  plugin_observer_ = GetUserDataFactory().CreateInstance<PluginObserver>(
+      *tab, *tab, new_contents);
+#endif
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  search_ai_mode_promo_tab_helper_.reset();
+  if (base::FeatureList::IsEnabled(switches::kEnableSearchAIModeSigninPromo) &&
+      base::FeatureList::IsEnabled(contextual_tasks::kContextualTasks)) {
+    search_ai_mode_promo_tab_helper_ =
+        GetUserDataFactory()
+            .CreateInstance<contextual_tasks::SearchAiModePromoTabHelper>(
+                *tab, *tab, new_contents);
+  }
+#endif
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  navigation_extension_enabler_ =
+      std::make_unique<extensions::NavigationExtensionEnabler>(new_contents);
+#endif
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  if (glic_marketing_page_tab_helper_) {
+    glic_marketing_page_tab_helper_ =
+        std::make_unique<glic::GlicMarketingPageTabHelper>(new_contents);
+  }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
+  tab_context_decryption_token_tab_helper_ =
+      TabContextDecryptionTokenTabHelper::MaybeCreate(new_contents);
+
+  v8_compile_hints_tab_helper_ =
+      v8_compile_hints::V8CompileHintsTabHelper::MaybeCreate(new_contents);
+
+  storage_access_api_tab_helper_ = std::make_unique<StorageAccessAPITabHelper>(
+      new_contents,
+      StorageAccessAPIServiceFactory::GetForBrowserContext(profile));
+
+  if (auto* service =
+          RevokedPermissionsServiceFactory::GetForProfile(profile)) {
+    revoked_permissions_tab_helper_ =
+        std::make_unique<RevokedPermissionsTabHelper>(new_contents, service);
+  }
+
+  external_protocol_observer_ =
+      std::make_unique<ExternalProtocolObserver>(new_contents);
+
+  no_state_prefetch_tab_helper_ =
+      std::make_unique<prerender::NoStatePrefetchTabHelper>(new_contents);
+
+  navigation_predictor_preconnect_client_.reset();
+  navigation_predictor_preconnect_client_ =
+      std::make_unique<NavigationPredictorPreconnectClient>(new_contents);
+
+  navigation_metrics_recorder_ =
+      std::make_unique<NavigationMetricsRecorder>(new_contents);
+
+  site_protection_metrics_observer_ =
+      std::make_unique<site_protection::SiteProtectionMetricsObserver>(
+          new_contents);
+
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+  if (tailored_security_url_observer_) {
+    tailored_security_url_observer_.reset();
+    tailored_security_url_observer_ =
+        std::make_unique<safe_browsing::TailoredSecurityUrlObserver>(
+            new_contents,
+            safe_browsing::TailoredSecurityServiceFactory::GetForProfile(
+                profile));
+  }
+#endif
+
+  if (about_this_site_tab_helper_) {
+    about_this_site_tab_helper_.reset();
+    if (auto* optimization_guide_decider =
+            OptimizationGuideKeyedServiceFactory::GetForProfile(profile)) {
+      about_this_site_tab_helper_ =
+          GetUserDataFactory().CreateInstance<AboutThisSiteTabHelper>(
+              *tab, *tab, new_contents, optimization_guide_decider);
+    }
+  }
+
+  sound_content_setting_observer_.reset();
+  sound_content_setting_observer_ =
+      GetUserDataFactory().CreateInstance<SoundContentSettingObserver>(
+          *tab, *tab, new_contents);
+
+  task_tab_helper_.reset();
+  task_tab_helper_ = GetUserDataFactory().CreateInstance<tasks::TaskTabHelper>(
+      *tab, *tab, new_contents);
+
+  if (history_embeddings_tab_helper_) {
+    history_embeddings_tab_helper_ =
+        std::make_unique<HistoryEmbeddingsTabHelper>(new_contents);
+  }
+
+  download_navigation_observer_ =
+      std::make_unique<download::DownloadNavigationObserver>(
+          new_contents, download::NavigationMonitorFactory::GetForKey(
+                            profile->GetProfileKey()));
 }
 
 customize_chrome::SidePanelController*

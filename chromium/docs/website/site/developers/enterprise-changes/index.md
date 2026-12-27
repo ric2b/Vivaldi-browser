@@ -30,6 +30,9 @@ certificates, network protocols, and common enterprise configurations
 - Changes to web technologies and implementation of specs, especially
 interventions ([example](https://www.chromestatus.com/feature/6172836527865856))
 and deprecations
+- Changes that introduces new network endpoints or alters traffic patterns
+  - Ensure you adhere to [chrome-enterprise-hosts](https://knowledge.workspace.google.com/admin/security/firewall-and-proxy-settings)
+    to prevent unexpected disruptions for enterprise users.
 
 Any change that's likely to affect enterprises should follow these guidelines,
 easing the burden for IT admins managing their fleets, and reducing the number
@@ -46,7 +49,7 @@ so no action is required from you yet.
 If your change does not have a Chrome launch bug with an enterprise review,
 describe your planned changes by joining and emailing the
 [chromium-enterprise](https://groups.google.com/a/chromium.org/forum/#!forum/chromium-enterprise)
-technical discussion group, at least 3 milestones (~3 months) prior to launch
+technical discussion group, at least 6 milestones (~3 months) prior to launch
 to stable, and sooner than that for highly disruptive changes.
 
 Include:

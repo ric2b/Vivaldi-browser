@@ -25,6 +25,7 @@
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/test_tab_strip_model_delegate.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips.mojom.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips_generator.h"
@@ -51,6 +52,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
@@ -252,11 +254,11 @@ class TabStripModelFixture {
     return ptr;
   }
 
-  std::unique_ptr<content::WebContents> DiscardWebContentsAt(
-      int index,
+  std::unique_ptr<content::WebContents> DiscardWebContents(
+      content::WebContents* contents,
       std::unique_ptr<content::WebContents> new_contents) {
-    return tab_strip_model_->DiscardWebContentsAt(index,
-                                                  std::move(new_contents));
+    return tab_strip_model_->DiscardWebContents(contents,
+                                                std::move(new_contents));
   }
 
   void Activate(int index) { tab_strip_model_->ActivateTabAt(index); }
@@ -646,9 +648,10 @@ TEST_F(ActionChipsHandlerTest, DiscardWebContentsDoesNotCrash) {
   // handled correctly, because the old_contents (which is the one handler is
   // watching) loses its UserData during discard.
   EXPECT_THAT(tab_strip_model_fixture_
-                  ->DiscardWebContentsAt(
-                      0, content::WebContentsTester::CreateTestWebContents(
-                             profile_.get(), nullptr))
+                  ->DiscardWebContents(
+                      web_ui_->GetWebContents(),
+                      content::WebContentsTester::CreateTestWebContents(
+                          profile_.get(), nullptr))
                   .get(),
               Eq(web_ui_->GetWebContents()));
 }
@@ -760,6 +763,39 @@ TEST_F(ActionChipsHandlerTest, NullBrowserWindowInterface) {
       std::move(mock_action_chips_generator));
 }
 
+TEST_F(ActionChipsHandlerTest,
+       SwitchBrowserWindowInterfaceTriggersRetrievalWithoutTab) {
+  TabStripModelFixture second_tab_strip_fixture(profile_.get());
+
+  EXPECT_CALL(*mock_action_chips_generator_, GenerateActionChips(_, _))
+      .WillOnce(
+          [](base::optional_ref<const tabs::TabInterface> tab,
+             base::OnceCallback<void(std::vector<ActionChipPtr>)> callback) {
+            EXPECT_FALSE(tab.has_value());
+            std::move(callback).Run({});
+          });
+
+  webui::SetBrowserWindowInterface(
+      web_contents(), second_tab_strip_fixture.browser_window_interface());
+
+  EXPECT_EQ(1, TabStripModelObserver::CountObservedModels(&handler()));
+  testing::Mock::VerifyAndClearExpectations(mock_action_chips_generator_);
+
+  EXPECT_CALL(*mock_action_chips_generator_, GenerateActionChips(_, _))
+      .WillOnce(
+          [](base::optional_ref<const tabs::TabInterface> tab,
+             base::OnceCallback<void(std::vector<ActionChipPtr>)> callback) {
+            ASSERT_TRUE(tab.has_value());
+            EXPECT_EQ(GURL("https://www.example.com"),
+                      tab->GetContents()->GetLastCommittedURL());
+            std::move(callback).Run({});
+          });
+  second_tab_strip_fixture.AddTab(GURL("https://www.example.com"), u"Example");
+  testing::Mock::VerifyAndClearExpectations(mock_action_chips_generator_);
+
+  webui::SetBrowserWindowInterface(web_contents(), nullptr);
+}
+
 TEST_F(ActionChipsHandlerTest, NavigateToAimOpensCorrectUrl) {
   TestWebContentsDelegate delegate;
   web_contents()->SetDelegate(&delegate);
@@ -789,6 +825,7 @@ TEST_F(ActionChipsHandlerTest, NavigateToAimOpensCorrectUrl) {
   EXPECT_THAT(opened_url.query(),
               testing::HasSubstr("source=chrome.crn.ntpac"));
   EXPECT_THAT(opened_url.query(), testing::HasSubstr("test+query"));
+  EXPECT_THAT(opened_url.query(), testing::HasSubstr("aep=198"));
 
   web_contents()->SetDelegate(nullptr);
 }

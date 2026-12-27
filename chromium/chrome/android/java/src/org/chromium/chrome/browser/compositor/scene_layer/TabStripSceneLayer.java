@@ -194,20 +194,12 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
             float topPaddingPx) {
         Resources res = layoutHelper.getContext().getResources();
         final int width = Math.round(layoutHelper.getWidth() * mDpToPx);
-        int height = Math.round(layoutHelper.getHeight() * mDpToPx);
-        boolean shouldShowDivider = trailingButtonsCoordinator.shouldShowDivider();
-        int dividerResId = R.drawable.bg_tabstrip_tab_divider;
-        int dividerTint =
-                TabUiThemeUtil.getDividerTint(
-                        layoutHelper.getContext(), layoutHelper.isIncognito());
-        float dividerY =
-                (StripLayoutTab.getTopMargin() + StripLayoutTab.getContentOffsetY()) * mDpToPx;
+        /*final disabled vivaldi */ int height = Math.round(layoutHelper.getHeight() * mDpToPx);
 
         // Note(david@vivaldi.com): This will fix the empty line which only occurs on certain
         // devices between the bottom tab strip bar and the navigation bar. Still not 100% sure why
         // that happens but by adding the offset it fixes it. See ref. VAB-4399.
         height += VivaldiUtils.isTopToolbarOn() ? 0 : 1;
-
         TabStripSceneLayerJni.get()
                 .updateTabStripLayer(
                         mNativePtr,
@@ -219,11 +211,7 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                         scrimOpacity,
                         leftPaddingPx,
                         rightPaddingPx,
-                        topPaddingPx,
-                        dividerY,
-                        shouldShowDivider,
-                        dividerResId,
-                        dividerTint);
+                        topPaddingPx);
 
         TintedCompositorButton newTabButton = layoutHelper.getNewTabButton();
         boolean newTabButtonVisible = newTabButton.isVisible();
@@ -264,7 +252,7 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                             glicButtonVisible,
                             glicButton.getShouldApplyHoverBackground(),
                             glicButton.getTint(),
-                            /* shouldTint= */ layoutHelper.isIncognito(),
+                            glicButton.isHighlighted() || layoutHelper.isIncognito(),
                             glicButton.getBackgroundTint(),
                             glicButton.getOpacity(),
                             glicButton.isKeyboardFocused(),
@@ -410,12 +398,12 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
             TintedCompositorButton closeButton = st.getCloseButton();
             @ColorInt int closeButtonTint = closeButton.getTint();
 
-            boolean shouldShowIndicator = st.shouldShowIndicator();
+            boolean shouldShowAlertIndicator = st.shouldShowAlertIndicator();
 
             boolean isPinned = st.getIsPinned();
-            float widthToHideTabTitle =
+            float desktopMinTabWidth =
                     (StyleUtils.shouldApplyDesktopDensity() || isPinned)
-                            ? StripLayoutUtils.MIN_TAB_WIDTH_DP
+                            ? StripLayoutUtils.MIN_TAB_WIDTH_DESKTOP_DP
                             : 0.f;
 
             TabStripSceneLayerJni.get()
@@ -438,17 +426,17 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                             st.isForegrounded(),
                             shouldShowOutline,
                             st.getClosePressed(),
-                            st.shouldHideFavicon(shouldShowIndicator),
-                            shouldShowIndicator,
-                            st.getIndicatorRes(),
-                            st.getIndicatorTint(),
-                            Math.round(st.getMediaIndicatorWidth() * mDpToPx),
-                            Math.round(st.getMediaIndicatorToCloseButtonSpacing() * mDpToPx),
-                            Math.round(st.getMediaIndicatorInternalPadding() * mDpToPx),
-                            Math.round(st.getTitleToMediaIndicatorSpacing() * mDpToPx),
-                            st.getIndicatorOverlayRes(),
-                            st.getTabIndicatorOverlayRotation(),
-                            Math.round(st.getTabIndicatorOverlayWidth() * mDpToPx),
+                            st.shouldHideFavicon(shouldShowAlertIndicator),
+                            shouldShowAlertIndicator,
+                            st.getAlertIndicatorRes(),
+                            st.getAlertIndicatorTint(),
+                            Math.round(st.getAlertIndicatorWidth() * mDpToPx),
+                            Math.round(st.getAlertIndicatorToCloseButtonSpacing() * mDpToPx),
+                            Math.round(st.getAlertIndicatorInternalPadding() * mDpToPx),
+                            Math.round(st.getTitleToAlertIndicatorSpacing() * mDpToPx),
+                            st.getAlertIndicatorOverlayRes(),
+                            st.getAlertIndicatorOverlayRotation(),
+                            Math.round(st.getAlertIndicatorOverlayWidth() * mDpToPx),
                             Math.round(layoutHelper.getWidth() * mDpToPx),
                             Math.round(st.getDrawX() * mDpToPx),
                             Math.round(st.getDrawY() * mDpToPx),
@@ -458,9 +446,11 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                             Math.round(st.getDividerOffsetX() * mDpToPx),
                             Math.round(st.getBottomMargin() * mDpToPx),
                             Math.round(StripLayoutTab.getTopMargin() * mDpToPx),
-                            Math.round(st.getCloseButtonPadding() * mDpToPx),
+                            Math.round(st.getContentPaddingX() * mDpToPx),
+                            Math.round(StripLayoutTab.getCloseButtonPadding() * mDpToPx),
+                            Math.round(StripLayoutTab.getCloseButtonExtraOffset() * mDpToPx),
                             closeButton.getOpacity(),
-                            Math.round(widthToHideTabTitle * mDpToPx),
+                            Math.round(desktopMinTabWidth * mDpToPx),
                             st.isStartDividerVisible(),
                             st.isEndDividerVisible(),
                             st.isLoading(),
@@ -473,7 +463,6 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                             st.getLineWidth(),
                             Math.round(FOLIO_FOOT_LENGTH_DP * mDpToPx),
                             isPinned,
-                            Math.round(st.getPinnedTabFaviconOffsetX() * mDpToPx),
                             st.getUnderlineOpacity(),
                             st.getUnderlineShimmerOffset(),
                             underlineStartColor,
@@ -601,11 +590,7 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                 float scrimOpacity,
                 float leftPaddingPx,
                 float rightPaddingPx,
-                float topPaddingPx,
-                float dividerY,
-                boolean shouldShowDivider,
-                int dividerResourceId,
-                int dividerTint);
+                float topPaddingPx);
 
         void updateNewTabButton(
                 long nativeTabStripSceneLayer,
@@ -735,16 +720,16 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                 boolean shouldShowTabOutline,
                 boolean closePressed,
                 boolean shouldHideFavicon,
-                boolean shouldShowMediaIndicator,
-                @DrawableRes int mediaIndicatorResourceId,
-                @ColorInt int mediaIndicatorTint,
-                float mediaIndicatorWidth,
-                float mediaIndicatorSpacing,
-                float mediaIndicatorInternalPadding,
-                float titleToMediaIndicatorSpacing,
-                @DrawableRes int tabIndicatorOverlayResourceId,
-                float tabIndicatorOverlayRotation,
-                float tabIndicatorOverlayWidth,
+                boolean shouldShowAlertIndicator,
+                @DrawableRes int alertIndicatorResourceId,
+                @ColorInt int alertIndicatorTint,
+                float alertIndicatorWidth,
+                float alertIndicatorSpacing,
+                float alertIndicatorInternalPadding,
+                float titleToAlertIndicatorSpacing,
+                @DrawableRes int alertIndicatorOverlayResourceId,
+                float alertIndicatorOverlayRotation,
+                float alertIndicatorOverlayWidth,
                 float toolbarWidth,
                 float x,
                 float y,
@@ -754,9 +739,11 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                 float dividerOffsetX,
                 float bottomMargin,
                 float topMargin,
+                float contentPaddingX,
                 float closeButtonPadding,
+                float closeButtonExtraOffset,
                 float closeButtonAlpha,
-                float widthToHideTabTitle,
+                float desktopMinTabWidth,
                 boolean isStartDividerVisible,
                 boolean isEndDividerVisible,
                 boolean isLoading,
@@ -769,7 +756,6 @@ public class TabStripSceneLayer extends SceneOverlayLayer {
                 int strokeWidth,
                 float folioFootLength,
                 boolean isPinned,
-                float pinnedIconOffsetX,
                 float underlineOpacity,
                 float underlineShimmerOffset,
                 @ColorInt int underlineStartColor,

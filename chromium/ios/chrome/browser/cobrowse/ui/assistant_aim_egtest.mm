@@ -8,6 +8,7 @@
 #import "base/functional/bind.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/test/ios/wait_util.h"
+#import "base/time/time.h"
 #import "components/omnibox/browser/aim_eligibility_service_features.h"
 #import "ios/chrome/browser/assistant/ui/assistant_container_constants.h"
 #import "ios/chrome/browser/assistant/ui/assistant_container_detent.h"
@@ -18,12 +19,16 @@
 #import "ios/chrome/browser/scene/ui/scene_ui_constants.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/snackbar/snackbar_constants.h"
+#import "ios/chrome/browser/start_surface/ui_bundled/home_surface_egtest_utils.h"
+#import "ios/chrome/browser/tab_picker/ui/tab_picker_ui_constants.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_grid_constants.h"
+#import "ios/chrome/browser/tab_switcher/ui_bundled/test/tabs_egtest_util.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/chrome/test/earl_grey/chrome_earl_grey.h"
 #import "ios/chrome/test/earl_grey/chrome_earl_grey_ui.h"
 #import "ios/chrome/test/earl_grey/chrome_matchers.h"
 #import "ios/chrome/test/earl_grey/chrome_test_case.h"
+#import "ios/chrome/test/scoped_eg_synchronization_disabler.h"
 #import "ios/testing/earl_grey/app_launch_manager.h"
 #import "ios/testing/earl_grey/earl_grey_test.h"
 #import "net/test/embedded_test_server/embedded_test_server.h"
@@ -36,6 +41,11 @@ using chrome_test_util::OmniboxText;
 
 namespace {
 
+constexpr char kPonyPagePath[] = "/pony.html";
+constexpr char kChromiumLogoPagePath[] = "/chromium_logo_page.html";
+NSString* const kPonyPageTitle = @"ponies";
+NSString* const kChromiumLogoPageTitle = @"chromium logo";
+
 // Handles simulated search requests to provide an AIM-eligible page with a
 // link.
 std::unique_ptr<net::test_server::HttpResponse> HandleSearchRequest(
@@ -46,11 +56,17 @@ std::unique_ptr<net::test_server::HttpResponse> HandleSearchRequest(
   auto response = std::make_unique<net::test_server::BasicHttpResponse>();
   response->set_code(net::HTTP_OK);
   response->set_content_type("text/html");
-  response->set_content("<html><body>"
-                        "<h1>Fake AIM Page</h1>"
-                        "<p>This is a simulated AIM search results page.</p>"
-                        "<a href=\"/pony.html\" id=\"my_link\" "
-                        "target=\"_blank\">link</a></body></html>");
+  response->set_content(
+      "<html><body>"
+      "<h1>Fake AIM Page</h1>"
+      "<p>This is a simulated AIM search results page.</p>"
+      "<script>"
+      "  "
+      "window.webkit.messageHandlers.AimCobrowseMessageHandler.postMessage({'"
+      "message': 'CgA='});"
+      "</script>"
+      "<a href=\"/pony.html\" id=\"my_link\" "
+      "target=\"_blank\">link</a></body></html>");
   return response;
 }
 
@@ -128,6 +144,138 @@ id<GREYMatcher> CloseButton() {
   return grey_accessibilityID(kAssistantAIMCloseButtonAccessibilityIdentifier);
 }
 
+// Verifies that the Shared Tabs sheet displays the expected tabs (by title)
+// and does not contain the absent tabs. Note that this helper requires
+// `kComposeboxPlusButtonBottomSheet` to be enabled to display the Shared Tabs
+// menu item under the plus button. If `dismissAfterVerification` is YES,
+// dismisses the Shared Tabs sheet and the plus menu.
+void VerifySharedTabs(NSArray<NSString*>* expectedTitles,
+                      NSArray<NSString*>* absentTitles,
+                      BOOL dismissAfterVerification) {
+  id<GREYMatcher> plusButton = grey_allOf(
+      grey_accessibilityID(kComposeboxPlusButtonAccessibilityIdentifier),
+      grey_sufficientlyVisible(), nil);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:plusButton];
+  [[EarlGrey selectElementWithMatcher:plusButton] performAction:grey_tap()];
+
+  id<GREYMatcher> sharedTabsMenuItem = grey_allOf(
+      grey_text(l10n_util::GetNSString(IDS_IOS_COMPOSEBOX_MENU_SHARED_TABS)),
+      grey_sufficientlyVisible(), nil);
+
+  if (expectedTitles.count == 0) {
+    [[EarlGrey selectElementWithMatcher:sharedTabsMenuItem]
+        assertWithMatcher:grey_nil()];
+    if (dismissAfterVerification) {
+      id<GREYMatcher> selectTabsMenuItem =
+          grey_allOf(grey_accessibilityID(
+                         kComposeboxSelectTabsActionAccessibilityIdentifier),
+                     grey_sufficientlyVisible(), nil);
+      [[EarlGrey selectElementWithMatcher:selectTabsMenuItem]
+          performAction:grey_swipeFastInDirection(kGREYDirectionDown)];
+      [ChromeEarlGrey
+          waitForUIElementToDisappearWithMatcher:selectTabsMenuItem];
+    }
+    return;
+  }
+
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:sharedTabsMenuItem];
+  [[EarlGrey selectElementWithMatcher:sharedTabsMenuItem]
+      performAction:grey_tap()];
+
+  auto cellMatcher = [](NSString* title) {
+    return grey_allOf(
+        grey_text(title),
+        grey_ancestor(grey_kindOfClassName(@"UICollectionViewListCell")), nil);
+  };
+
+  {
+    ScopedSynchronizationDisabler disabler;
+    for (NSString* title in expectedTitles) {
+      [[EarlGrey selectElementWithMatcher:cellMatcher(title)]
+          assertWithMatcher:grey_sufficientlyVisible()];
+    }
+    for (NSString* title in absentTitles) {
+      [[EarlGrey selectElementWithMatcher:cellMatcher(title)]
+          assertWithMatcher:grey_nil()];
+    }
+
+    if (dismissAfterVerification) {
+      id<GREYMatcher> sharedTabsCloseButton =
+          grey_allOf(grey_accessibilityLabel(@"Close"),
+                     grey_ancestor(grey_kindOfClassName(@"UINavigationBar")),
+                     grey_sufficientlyVisible(), nil);
+      [[EarlGrey selectElementWithMatcher:sharedTabsCloseButton]
+          performAction:grey_tap()];
+    }
+  }
+
+  if (dismissAfterVerification) {
+    id<GREYMatcher> selectTabsMenuItem =
+        grey_allOf(grey_accessibilityID(
+                       kComposeboxSelectTabsActionAccessibilityIdentifier),
+                   grey_sufficientlyVisible(), nil);
+    [[EarlGrey selectElementWithMatcher:selectTabsMenuItem]
+        performAction:grey_swipeFastInDirection(kGREYDirectionDown)];
+    [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:selectTabsMenuItem];
+  }
+}
+
+// Removes a shared tab with `title` from the Shared Tabs sheet and dismisses
+// the sheet.
+void RemoveSharedTab(NSString* title) {
+  id<GREYMatcher> plusButton = grey_allOf(
+      grey_accessibilityID(kComposeboxPlusButtonAccessibilityIdentifier),
+      grey_sufficientlyVisible(), nil);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:plusButton];
+  [[EarlGrey selectElementWithMatcher:plusButton] performAction:grey_tap()];
+
+  id<GREYMatcher> sharedTabsMenuItem = grey_allOf(
+      grey_text(l10n_util::GetNSString(IDS_IOS_COMPOSEBOX_MENU_SHARED_TABS)),
+      grey_sufficientlyVisible(), nil);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:sharedTabsMenuItem];
+  [[EarlGrey selectElementWithMatcher:sharedTabsMenuItem]
+      performAction:grey_tap()];
+
+  id<GREYMatcher> cellMatcher = grey_allOf(
+      grey_text(title),
+      grey_ancestor(grey_kindOfClassName(@"UICollectionViewListCell")), nil);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:cellMatcher];
+  [[EarlGrey selectElementWithMatcher:cellMatcher]
+      performAction:grey_longPress()];
+
+  id<GREYMatcher> removeActionMatcher = grey_allOf(
+      grey_text(l10n_util::GetNSString(IDS_IOS_COMPOSEBOX_MENU_REMOVE_TAB)),
+      grey_sufficientlyVisible(), nil);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:removeActionMatcher];
+  [[EarlGrey selectElementWithMatcher:removeActionMatcher]
+      performAction:grey_tap()];
+
+  {
+    ScopedSynchronizationDisabler disabler;
+    id<GREYMatcher> sharedTabsCloseButton =
+        grey_allOf(grey_accessibilityLabel(@"Close"),
+                   grey_ancestor(grey_kindOfClassName(@"UINavigationBar")),
+                   grey_sufficientlyVisible(), nil);
+    [[EarlGrey selectElementWithMatcher:sharedTabsCloseButton]
+        performAction:grey_tap()];
+  }
+
+  id<GREYMatcher> selectTabsMenuItem = grey_allOf(
+      grey_accessibilityID(kComposeboxSelectTabsActionAccessibilityIdentifier),
+      grey_sufficientlyVisible(), nil);
+  [[EarlGrey selectElementWithMatcher:selectTabsMenuItem]
+      performAction:grey_swipeFastInDirection(kGREYDirectionDown)];
+  [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:selectTabsMenuItem];
+
+  // Dismiss the "Tab removed" snackbar by tapping it so it doesn't obscure
+  // elements on the input plate.
+  id<GREYMatcher> snackbarMatcher = chrome_test_util::SnackbarViewMatcher();
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:snackbarMatcher];
+  [[EarlGrey selectElementWithMatcher:snackbarMatcher]
+      performAction:grey_tap()];
+  [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:snackbarMatcher];
+}
+
 }  // namespace
 
 @interface AssistantAIMTestCase : ChromeTestCase
@@ -137,20 +285,26 @@ id<GREYMatcher> CloseButton() {
   GURL _defaultURL;
 }
 
+- (GURL)simulatedAimURLForQuery:(const std::string&)query {
+  std::string relativeURL = "/search?udm=50&mtid=dummy_server_id&q=" + query;
+  return self.testServer->GetURL("localhost", relativeURL);
+}
+
 - (AppLaunchConfiguration)appConfigurationForTestCase {
   AppLaunchConfiguration config = [super appConfigurationForTestCase];
-  // Enable features needed for composebox.
-  config.features_enabled.push_back(kComposeboxIpad);
   config.features_enabled.push_back(kAimCobrowse);
   config.features_enabled.push_back(kAssistantContainer);
   config.features_enabled.push_back(kComposeboxPhysicalKeyboardReturnKeys);
-  config.features_disabled.push_back(kComposeboxAIMDisabled);
   config.features_disabled.push_back(omnibox::kAimServerEligibilityEnabled);
   config.features_disabled.push_back(kAssistantAimMinimizedState);
   config.features_disabled.push_back(kComposeboxServerSideState);
-  // TODO(crbug.com/536079613): Re-enable kAppBarHideInFullscreen once these
-  // tests are updated to support it.
-  config.features_disabled.push_back(kAppBarHideInFullscreen);
+
+  if ([self
+          isRunningTest:@selector(
+                            testNavigateInMainBrowserUpdatesCobrowseContext)] ||
+      [self isRunningTest:@selector(testAssistantPersistsOnColdStart)]) {
+    config.features_enabled.push_back(kEnableCobrowseOnAimSrpTap);
+  }
 
   // Enable omnibox debugging flags.
   config.additional_args.push_back("-EnableOmniboxDebugging");
@@ -165,28 +319,6 @@ id<GREYMatcher> CloseButton() {
   config.additional_args.push_back("--ignore-google-port-numbers");
 
   return config;
-}
-
-- (BOOL)backgroundApplication {
-  XCUIApplication* currentApplication = [[XCUIApplication alloc] init];
-  // Tell the system to background the app.
-  // TODO(crbug.com/540470551): pressButton:XCUIDeviceButtonHome is broken on
-  // < iOS 27 when Xcode 27 is installed. Use springboard activation workaround.
-  if (@available(iOS 27, *)) {
-    [[XCUIDevice sharedDevice] pressButton:XCUIDeviceButtonHome];
-  } else {
-    [[[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"]
-        activate];
-  }
-  BOOL (^conditionBlock)(void) = ^BOOL {
-    return currentApplication.state == XCUIApplicationStateRunningBackground ||
-           currentApplication.state ==
-               XCUIApplicationStateRunningBackgroundSuspended;
-  };
-  GREYCondition* condition =
-      [GREYCondition conditionWithName:@"check if backgrounded"
-                                 block:conditionBlock];
-  return [condition waitWithTimeout:20.0 pollInterval:0.5];
 }
 
 - (void)tearDownHelper {
@@ -207,11 +339,21 @@ id<GREYMatcher> CloseButton() {
       [[EarlGrey selectElementWithMatcher:CloseButton()]
           performAction:grey_tap()];
     }
+    // Also explicitly clear the session active map preference in case the
+    // UI tap failed or the async preference write didn't complete.
+    [ChromeEarlGrey clearUserPrefWithName:"ios.cobrowse.session_active_map"];
+    [ChromeEarlGrey commitPendingUserPrefsWrite];
     [ComposeboxAppInterface setAllToolsEnabled:NO];
     [ComposeboxAppInterface setFuseboxEligible:NO];
     [ComposeboxAppInterface setTabUploadAutoSucceed:NO];
   }];
   [super setUp];
+  // Clear the pref at the beginning of the test as well to ensure a clean
+  // slate, especially for tests that immediately relaunch the app.
+  [ChromeEarlGrey clearUserPrefWithName:"ios.cobrowse.session_active_map"];
+  [ChromeEarlGrey commitPendingUserPrefsWrite];
+
+  ResetMakeHomeSurfaceOpenImmediately();
   [ComposeboxAppInterface enableAllTools];
   self.testServer->ServeFilesFromSourceDirectory(
       base::FilePath("ios/testing/data/http_server_files"));
@@ -280,6 +422,49 @@ id<GREYMatcher> CloseButton() {
   [ChromeEarlGrey waitForUIElementToAppearWithMatcher:composeboxMatcher];
 }
 
+// Tests that allowing the undo snackbar to dismiss naturally does not crash the
+// app. This is a regression test for crbug.com/539891492.
+- (void)testCloseAssistantAndLetUndoSnackbarDismissDoesNotCrash {
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
+  OpenCoBrowse(_defaultURL);
+
+  // Wait for the assistant to appear.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+
+  // Tap the close button.
+  [[EarlGrey selectElementWithMatcher:CloseButton()] performAction:grey_tap()];
+
+  // Verify the assistant is dismissed.
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_nil()];
+
+  NSString* snackbarTitle =
+      l10n_util::GetNSString(IDS_IOS_AIM_CLOSE_SNACKBAR_TITLE);
+  id<GREYMatcher> snackbarMatcher =
+      grey_allOf(chrome_test_util::SnackbarViewMatcher(),
+                 grey_descendant(grey_accessibilityLabel(snackbarTitle)), nil);
+  // Verify the undo snackbar is shown.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:snackbarMatcher];
+
+  // Trigger a full dismissal of all snackbars by showing a new snackbar.
+  // We use the "Added to Bookmarks" snackbar to overwrite the current one.
+  // Without the fix, dismissing the Undo snackbar triggers `closeAssistant`,
+  // which transitively calls `dismissAllSnackbars` again, causing an infinite
+  // recursion stack overflow.
+  [ChromeEarlGreyUI openToolsMenu];
+  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
+                                          @"kToolsMenuAddToBookmarks")]
+      performAction:grey_tap()];
+
+  // The snackbar dismissal is animated, so the completion handler (and crash)
+  // occurs slightly after the UI action. Wait a moment to ensure the
+  // crash happens during the test execution, causing the test to fail.
+  base::test::ios::SpinRunLoopWithMinDelay(base::Seconds(2));
+}
+
 // Tests that opening an external URL from the launcher while the app is in the
 // background dismisses an active Co-browse session that is in minimized state.
 - (void)testOpenExternalURLWithActiveCoBrowse {
@@ -295,7 +480,7 @@ id<GREYMatcher> CloseButton() {
   [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
 
   // Background the app.
-  [self backgroundApplication];
+  [[AppLaunchManager sharedManager] backgroundApplication];
 
   // Trigger opening an external URL via user activity (e.g. Universal Link /
   // Handoff) while backgrounded.
@@ -337,7 +522,7 @@ id<GREYMatcher> CloseButton() {
   WaitForDetent(AssistantContainerDetent::kMinimized);
 
   // Background the app.
-  [self backgroundApplication];
+  [[AppLaunchManager sharedManager] backgroundApplication];
 
   // Trigger opening a WidgetKit URL scheme (e.g. Search Widget).
   [ChromeEarlGrey sceneOpenURL:GURL("chromewidgetkit://search-widget/search")];
@@ -451,8 +636,7 @@ id<GREYMatcher> CloseButton() {
   // 2. Navigate the main browser to a simulated AIM URL.
   // The assistant will hide because AIM URLs themselves cannot show the
   // assistant.
-  [ChromeEarlGrey loadURL:self.testServer->GetURL(
-                              "localhost", "/search?udm=50&q=HelloWorld")];
+  [ChromeEarlGrey loadURL:[self simulatedAimURLForQuery:"HelloWorld"]];
   [ChromeEarlGrey waitForPageToFinishLoading];
 
   [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:CloseButton()];
@@ -593,8 +777,7 @@ id<GREYMatcher> CloseButton() {
 
   // Edit full URL using the test server with localhost hostname to satisfy
   // the IsAimURL check and allow it to load locally.
-  GURL editedURL =
-      self.testServer->GetURL("localhost", "/search?udm=50&q=editedquery");
+  GURL editedURL = [self simulatedAimURLForQuery:"editedquery"];
   NSString* editedURLString = base::SysUTF8ToNSString(editedURL.spec());
   [[EarlGrey
       selectElementWithMatcher:
@@ -656,14 +839,12 @@ id<GREYMatcher> CloseButton() {
   }
 
   // 1. Navigate to fake aim page A.
-  [ChromeEarlGrey
-      loadURL:self.testServer->GetURL("localhost", "/search?udm=50&q=pageA")];
+  [ChromeEarlGrey loadURL:[self simulatedAimURLForQuery:"pageA"]];
   [ChromeEarlGrey waitForPageToFinishLoading];
 
   // 2. Open a new tab and navigate to a fake aim page B.
   [ChromeEarlGrey openNewTab];
-  [ChromeEarlGrey
-      loadURL:self.testServer->GetURL("localhost", "/search?udm=50&q=pageB")];
+  [ChromeEarlGrey loadURL:[self simulatedAimURLForQuery:"pageB"]];
   [ChromeEarlGrey waitForPageToFinishLoading];
 
   // 3. Open cobrowse by tapping on a link in fake aim page B.
@@ -682,8 +863,7 @@ id<GREYMatcher> CloseButton() {
   [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:CloseButton()];
 
   // 5. Query a new thing in this fake AIM webpage A.
-  [ChromeEarlGrey loadURL:self.testServer->GetURL(
-                              "localhost", "/search?udm=50&q=pageA_updated")];
+  [ChromeEarlGrey loadURL:[self simulatedAimURLForQuery:"pageA_updated"]];
   [ChromeEarlGrey waitForPageToFinishLoading];
 
   // 6. Go back to a tab that is not an AIM page.
@@ -775,16 +955,32 @@ id<GREYMatcher> CloseButton() {
       assertWithMatcher:grey_nil()];
 }
 
+// Tests that the Co-browse session (including its specific context and thread
+// ID) is persisted across cold starts.
 - (void)testAssistantPersistsOnColdStart {
-  OpenCoBrowse(_defaultURL);
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
 
-  // Wait for the assistant to appear.
+  // 1. Setup a specific context by navigating to a simulated AIM URL.
+  [ChromeEarlGrey loadURL:[self simulatedAimURLForQuery:"persisted_query"]];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  // 2. Open cobrowse by tapping on a link in the fake aim page.
+  // This opens a new non-AIM tab (pony.html), which will display the sheet.
+  [ChromeEarlGrey tapWebStateElementWithID:@"my_link"];
+  [ChromeEarlGrey waitForMainTabCount:2];
+
+  // Wait for cobrowse to appear and verify the specific query context.
   [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:grey_accessibilityLabel(
+                                                          @"persisted_query")];
 
-  // Ensure session is saved before clean shutdown so it can be restored.
+  // 3. Ensure session is saved before clean shutdown so it can be restored.
   [ChromeEarlGrey saveSessionImmediately];
 
-  // Relaunch the app.
+  // 4. Relaunch the app.
   AppLaunchConfiguration config = [self appConfigurationForTestCase];
   config.relaunch_policy = ForceRelaunchByKilling;
   [[AppLaunchManager sharedManager] ensureAppLaunchedWithConfiguration:config];
@@ -801,11 +997,96 @@ id<GREYMatcher> CloseButton() {
         performAction:grey_tap()];
   }
 
-  // Wait for the app to be ready and the page to be restored.
-  [ChromeEarlGrey waitForWebStateContainingText:"Echo"];
+  // 5. Verify the active non-AIM tab (pony.html) is properly restored.
+  [ChromeEarlGrey waitForWebStateContainingText:"pony jokes"];
 
-  // Verify the assistant is still visible.
+  // 6. Verify the assistant is still visible AND the context was successfully
+  // restored on the active non-AIM tab.
   [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:grey_accessibilityLabel(
+                                                          @"persisted_query")];
+}
+
+// Tests that the Co-browse assistant is closed when the Start Surface (NTP)
+// is opened after the app restarts with an active session.
+- (void)testAssistantHiddenOnNTPAfterColdStart {
+  if ([ChromeEarlGrey isIPadIdiom]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Start surface NTP on cold start is not supported on iPad.");
+  }
+
+  // 1. Open Co-browse on a normal URL.
+  OpenCoBrowse(_defaultURL);
+
+  // Wait for the assistant to appear.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+
+  MakeHomeSurfaceOpenImmediately();
+
+  // 2. Cold start the app. This simulates returning to the app after it was
+  // force-closed, which natively triggers the Start Surface NTP to open,
+  // terminating the cobrowse session.
+  AppLaunchConfiguration config = [self appConfigurationForTestCase];
+  config.relaunch_policy = ForceRelaunchByCleanShutdown;
+  [[AppLaunchManager sharedManager] ensureAppLaunchedWithConfiguration:config];
+
+  [ChromeTestCase removeAnyOpenMenusAndInfoBars];
+
+  // The app will automatically open a Start Surface NTP upon cold start.
+  // Wait for the fake omnibox to appear, indicating the NTP has loaded.
+  [ChromeEarlGrey
+      waitForUIElementToAppearWithMatcher:chrome_test_util::FakeOmnibox()];
+
+  // Verify the assistant is NOT visible on the Start Surface NTP.
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_nil()];
+
+  // Switch back to the previous tab to ensure the assistant does NOT reappear
+  // because the cobrowse session was terminated.
+  [ChromeEarlGrey selectTabAtIndex:0];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_nil()];
+
+  ResetMakeHomeSurfaceOpenImmediately();
+}
+
+// Tests that the Co-browse assistant is closed when the Start Surface (NTP)
+// is opened after the app is backgrounded and foregrounded after the inactivity
+// threshold.
+- (void)testAssistantClosedOnStartSurfaceAfterWarmStart {
+  if ([ChromeEarlGrey isIPadIdiom]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Start surface NTP on warm start is not supported on iPad.");
+  }
+
+  OpenCoBrowse(_defaultURL);
+
+  // Wait for the assistant to appear.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+
+  MakeHomeSurfaceOpenImmediately();
+
+  // Background and foreground the app. With MakeHomeSurfaceOpenImmediately(),
+  // the Start Surface NTP is opened and the cobrowse session is terminated.
+  [[AppLaunchManager sharedManager] backgroundAndForegroundApp];
+
+  // Wait for the fake omnibox to appear, indicating the NTP has loaded.
+  [ChromeEarlGrey
+      waitForUIElementToAppearWithMatcher:chrome_test_util::FakeOmnibox()];
+
+  // Verify the assistant is NOT visible on the Start Surface NTP.
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_nil()];
+
+  // Navigate to a normal URL to ensure the assistant does NOT reappear because
+  // the cobrowse session was terminated.
+  [ChromeEarlGrey loadURL:self.testServer->GetURL("/pony.html")];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_nil()];
+
+  ResetMakeHomeSurfaceOpenImmediately();
 }
 
 // Tests that the CoBrowse assistant is only shown in the window where it was
@@ -999,8 +1280,8 @@ id<GREYMatcher> CloseButton() {
                                                      nil)];
 }
 
-// Tests that pressing Return in the composebox text view sends the query,
-// and Shift+Return adds a newline.
+// Tests that pressing Return in the composebox text view does not send the
+// query and Shift+Return adds a newline.
 - (void)testComposeboxReturnKeys {
   if ([ComposeboxAppInterface isServerSideStateEnabled]) {
     EARL_GREY_TEST_SKIPPED(
@@ -1047,10 +1328,12 @@ id<GREYMatcher> CloseButton() {
   // Now press Return (without shift) to send the query.
   [ChromeEarlGrey simulatePhysicalKeyboardEvent:@"\r" flags:0];
 
-  // Verify that the query is sending (e.g. the text is cleared).
+  // Verify that the query is not sending (e.g. the text not is cleared).
   [ChromeEarlGrey
-      waitForUIElementToAppearWithMatcher:grey_allOf(composeboxInput,
-                                                     OmniboxText(""), nil)];
+      waitForUIElementToAppearWithMatcher:grey_allOf(
+                                              composeboxInput,
+                                              OmniboxText("line 1\nline 2\n"),
+                                              nil)];
 }
 
 // Tests that the cobrowse input plate is hidden when the plus menu bottom sheet
@@ -1144,6 +1427,343 @@ id<GREYMatcher> CloseButton() {
       nil);
 
   [ChromeEarlGrey waitForUIElementToAppearWithMatcher:cobrowseTabsAccordion];
+}
+
+- (void)testAssistantVisibleAfterOpeningLinkInNewTab {
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
+
+  OpenCoBrowse(_defaultURL);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+
+  // Inject a link with target="_blank" and tap it to bypass the popup blocker
+  // and trigger the New Tab + Navigation sequentially on the main thread,
+  // bypassing EarlGrey's manual openNewTab synchronization.
+  NSString* linkHTML =
+      [NSString stringWithFormat:
+                    @"<a id='test_link' href='%s' target='_blank'>Click Me</a>",
+                    self.testServer->GetURL("/pony.html").spec().c_str()];
+  NSString* injectScript = [NSString
+      stringWithFormat:@"document.body.innerHTML += \"%@\";", linkHTML];
+  [ChromeEarlGrey evaluateJavaScriptForSideEffect:injectScript];
+
+  // Tap the link to open the new tab.
+  [ChromeEarlGrey tapWebStateElementWithID:@"test_link"];
+
+  // Wait for the new tab to become active.
+  [ChromeEarlGrey waitForMainTabCount:2];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_sufficientlyVisible()];
+}
+
+// Tests that when a new tab is opened from an eligible AIM page while no
+// session is active, and the enable flag is disabled (default), the assistant
+// is NOT shown.
+- (void)testNewTabFromAimSRPDoesNotTriggerCobrowseWhenFlagDisabled {
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
+
+  // Navigate the main browser to a simulated AIM URL.
+  [ChromeEarlGrey loadURL:self.testServer->GetURL(
+                              "localhost", "/search?udm=50&q=HelloWorld")];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  // Tap a link on the simulated AIM page that opens in a new tab.
+  [ChromeEarlGrey tapWebStateElementWithID:@"my_link"];
+
+  // Wait for the new tab to open.
+  [ChromeEarlGrey waitForMainTabCount:2];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  // Verify the assistant is NOT visible.
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_nil()];
+}
+
+// Tests that Co-browse cannot be opened in incognito tabs.
+- (void)testIncognitoDoesNotOpenCobrowse {
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
+
+  [ChromeEarlGrey openNewIncognitoTab];
+
+  OpenCoBrowse(_defaultURL);
+
+  // Verify the assistant is NOT visible.
+  [[EarlGrey selectElementWithMatcher:CloseButton()]
+      assertWithMatcher:grey_nil()];
+
+  // Verify the tab navigated away from the current page.
+  [ChromeEarlGrey waitForPageToFinishLoading];
+  GREYAssertNotEqual(
+      [ChromeEarlGrey webStateVisibleURL], _defaultURL,
+      @"Tab should have navigated away instead of staying on the current page");
+}
+
+// Tests that focusing the Co-browse input plate auto-attaches the current tab,
+// and when navigating to a new URL while minimized, re-expanding and focusing
+// the input plate updates the auto-attached tab to the new page.
+- (void)testCobrowseAutoAttachesCurrentTabAfterNavigation {
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
+  AppLaunchConfiguration config = [self appConfigurationForTestCase];
+  config.features_enabled.push_back(kComposeboxPlusButtonBottomSheet);
+  config.relaunch_policy = ForceRelaunchByCleanShutdown;
+  [[AppLaunchManager sharedManager] ensureAppLaunchedWithConfiguration:config];
+
+  // 1. Open Co-browse on Tab A (/pony.html).
+  OpenCoBrowse(self.testServer->GetURL(kPonyPagePath));
+
+  // Wait for the assistant to appear in medium detent.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+  WaitForDetent(AssistantContainerDetent::kMedium);
+
+  // 2. Focus the input plate inside the Cobrowse assistant to expand to Large
+  // and trigger auto-attachment of the active tab.
+  id<GREYMatcher> cobrowseOmniboxMedium = grey_allOf(
+      chrome_test_util::Omnibox(),
+      grey_ancestor(
+          grey_accessibilityID(kAssistantContainerDetentMediumIdentifier)),
+      nil);
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxMedium]
+      performAction:grey_tap()];
+  WaitForDetent(AssistantContainerDetent::kLarge);
+
+  // Verify that pony.html is auto-attached.
+  VerifySharedTabs(@[ kPonyPageTitle ], @[],
+                   /*dismissAfterVerification=*/YES);
+
+  // 3. Minimize the assistant container.
+  [[EarlGrey
+      selectElementWithMatcher:grey_accessibilityID(
+                                   kAssistantContainerDetentLargeIdentifier)]
+      performAction:grey_swipeFastInDirection(kGREYDirectionDown)];
+  WaitForDetent(AssistantContainerDetent::kMinimized);
+
+  // 4. Navigate the main browser to Tab B (/chromium_logo_page.html).
+  [ChromeEarlGrey loadURL:self.testServer->GetURL(kChromiumLogoPagePath)];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  // 5. Re-expand the assistant container to Large.
+  [[EarlGrey
+      selectElementWithMatcher:
+          grey_accessibilityID(kAssistantContainerDetentMinimizedIdentifier)]
+      performAction:grey_swipeFastInDirection(kGREYDirectionUp)];
+  WaitForDetent(AssistantContainerDetent::kLarge);
+
+  // Focus the input plate in Large to ensure it's active and unhides the plus
+  // button.
+  id<GREYMatcher> cobrowseOmniboxLarge = grey_allOf(
+      chrome_test_util::Omnibox(),
+      grey_ancestor(
+          grey_accessibilityID(kAssistantContainerDetentLargeIdentifier)),
+      nil);
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxLarge]
+      performAction:grey_tap()];
+
+  // 6. Verify that only chromium_logo_page.html is shared and pony.html was
+  // replaced.
+  VerifySharedTabs(@[ kChromiumLogoPageTitle ], @[ kPonyPageTitle ],
+                   /*dismissAfterVerification=*/YES);
+}
+
+// Tests that focusing the Co-browse input plate auto-attaches the current tab,
+// and after sending a query (interacting with the page), navigating to a new
+// URL preserves the previously shared tab while auto-attaching the new page.
+- (void)testCobrowsePreservesAutoAttachedTabAfterSendingQueryAndNavigation {
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
+  AppLaunchConfiguration config = [self appConfigurationForTestCase];
+  config.features_enabled.push_back(kComposeboxPlusButtonBottomSheet);
+  config.relaunch_policy = ForceRelaunchByCleanShutdown;
+  [[AppLaunchManager sharedManager] ensureAppLaunchedWithConfiguration:config];
+
+  // 1. Open Co-browse on Tab A (/pony.html).
+  OpenCoBrowse(self.testServer->GetURL(kPonyPagePath));
+
+  // Wait for the assistant to appear in medium detent.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+  WaitForDetent(AssistantContainerDetent::kMedium);
+
+  // 2. Focus the input plate inside the Cobrowse assistant to expand to Large
+  // and trigger auto-attachment of the active tab.
+  id<GREYMatcher> cobrowseOmniboxMedium = grey_allOf(
+      chrome_test_util::Omnibox(),
+      grey_ancestor(
+          grey_accessibilityID(kAssistantContainerDetentMediumIdentifier)),
+      nil);
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxMedium]
+      performAction:grey_tap()];
+  WaitForDetent(AssistantContainerDetent::kLarge);
+
+  // Verify that pony.html is auto-attached.
+  VerifySharedTabs(@[ kPonyPageTitle ], @[],
+                   /*dismissAfterVerification=*/YES);
+
+  // 3. Send a followup query in Large detent to interact with Tab A.
+  id<GREYMatcher> cobrowseOmniboxLarge = grey_allOf(
+      chrome_test_util::Omnibox(),
+      grey_ancestor(
+          grey_accessibilityID(kAssistantContainerDetentLargeIdentifier)),
+      nil);
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxLarge]
+      performAction:grey_tap()];
+  [ChromeEarlGrey simulatePhysicalKeyboardEvent:@"Explain this page" flags:0];
+  base::test::ios::SpinRunLoopWithMinDelay(base::Seconds(1));
+
+  id<GREYMatcher> sendButton = grey_allOf(
+      grey_accessibilityID(kComposeboxSendButtonAccessibilityIdentifier),
+      grey_ancestor(
+          grey_accessibilityID(kAssistantContainerDetentLargeIdentifier)),
+      grey_sufficientlyVisible(), nil);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:sendButton];
+  [[EarlGrey selectElementWithMatcher:sendButton] performAction:grey_tap()];
+
+  // 4. Minimize the assistant container.
+  [[EarlGrey
+      selectElementWithMatcher:grey_accessibilityID(
+                                   kAssistantContainerDetentLargeIdentifier)]
+      performAction:grey_swipeFastInDirection(kGREYDirectionDown)];
+  WaitForDetent(AssistantContainerDetent::kMinimized);
+
+  // 5. Open a new tab (Tab B) and navigate to /chromium_logo_page.html.
+  [ChromeEarlGrey openNewTab];
+  [ChromeEarlGrey loadURL:self.testServer->GetURL(kChromiumLogoPagePath)];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  // 6. Re-expand the assistant container to Large.
+  [[EarlGrey
+      selectElementWithMatcher:
+          grey_accessibilityID(kAssistantContainerDetentMinimizedIdentifier)]
+      performAction:grey_swipeFastInDirection(kGREYDirectionUp)];
+  WaitForDetent(AssistantContainerDetent::kLarge);
+
+  // Focus the input plate in Large to ensure it's active and unhides the plus
+  // button.
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxLarge]
+      performAction:grey_tap()];
+
+  // 7. Verify that BOTH pony.html (preserved from previous turn) and
+  // chromium_logo_page.html (newly auto-attached) are shared.
+  VerifySharedTabs(@[ kPonyPageTitle, kChromiumLogoPageTitle ], @[],
+                   /*dismissAfterVerification=*/YES);
+}
+
+// Tests that removing an auto-attached tab prevents it from being automatically
+// re-added when refocusing the Co-browse omnibox, and that navigating to a new
+// URL allows the new page to be auto-attached.
+- (void)testCobrowseRemovedTabStaysRemovedAfterRefocusingOrQuery {
+  if ([ComposeboxAppInterface isServerSideStateEnabled]) {
+    EARL_GREY_TEST_SKIPPED(
+        @"Skipped when kComposeboxServerSideState is enabled.");
+  }
+  AppLaunchConfiguration config = [self appConfigurationForTestCase];
+  config.features_enabled.push_back(kComposeboxPlusButtonBottomSheet);
+  config.relaunch_policy = ForceRelaunchByCleanShutdown;
+  [[AppLaunchManager sharedManager] ensureAppLaunchedWithConfiguration:config];
+
+  // 1. Open Co-browse on Tab A (/pony.html).
+  OpenCoBrowse(self.testServer->GetURL(kPonyPagePath));
+
+  // Wait for the assistant to appear in medium detent.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:CloseButton()];
+  WaitForDetent(AssistantContainerDetent::kMedium);
+
+  // 2. Focus the input plate inside the Cobrowse assistant to expand to Large
+  // and trigger auto-attachment of the active tab.
+  id<GREYMatcher> cobrowseOmniboxMedium = grey_allOf(
+      chrome_test_util::Omnibox(),
+      grey_ancestor(
+          grey_accessibilityID(kAssistantContainerDetentMediumIdentifier)),
+      nil);
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxMedium]
+      performAction:grey_tap()];
+  WaitForDetent(AssistantContainerDetent::kLarge);
+
+  // 3. Verify that pony.html was auto-attached by removing it from the Shared
+  // Tabs sheet (which asserts its presence before removal).
+  RemoveSharedTab(kPonyPageTitle);
+
+  // 4. Focus the input plate again in Large detent.
+  id<GREYMatcher> cobrowseOmniboxLarge = grey_allOf(
+      chrome_test_util::Omnibox(),
+      grey_ancestor(
+          grey_accessibilityID(kAssistantContainerDetentLargeIdentifier)),
+      nil);
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxLarge]
+      performAction:grey_tap()];
+
+  // 5. Verify that pony.html was NOT automatically re-added.
+  VerifySharedTabs(@[], @[ kPonyPageTitle ],
+                   /*dismissAfterVerification=*/YES);
+
+  // 6. Explicitly re-add pony.html manually via the Tab Picker.
+  [[EarlGrey
+      selectElementWithMatcher:
+          grey_accessibilityID(kComposeboxPlusButtonAccessibilityIdentifier)]
+      performAction:grey_tap()];
+  id<GREYMatcher> selectTabsMatcher = grey_allOf(
+      grey_accessibilityID(kComposeboxSelectTabsActionAccessibilityIdentifier),
+      grey_sufficientlyVisible(), nil);
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:selectTabsMatcher];
+  [[EarlGrey selectElementWithMatcher:selectTabsMatcher]
+      performAction:grey_tap()];
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:
+                      grey_accessibilityID(
+                          kTabPickerCollectionViewAccessibilityIdentifier)];
+  [[EarlGrey selectElementWithMatcher:TabWithTitle(kPonyPageTitle)]
+      performAction:grey_tap()];
+  [[EarlGrey
+      selectElementWithMatcher:chrome_test_util::NavigationBarDoneButton()]
+      performAction:grey_tap()];
+  [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:
+                      grey_accessibilityID(
+                          kTabPickerCollectionViewAccessibilityIdentifier)];
+
+  // 7. Verify that pony.html IS attached now that it was manually selected.
+  VerifySharedTabs(@[ kPonyPageTitle ], @[],
+                   /*dismissAfterVerification=*/YES);
+
+  // 8. Remove pony.html again to verify navigation behavior.
+  RemoveSharedTab(kPonyPageTitle);
+
+  // 9. Minimize the assistant container.
+  [[EarlGrey
+      selectElementWithMatcher:grey_accessibilityID(
+                                   kAssistantContainerDetentLargeIdentifier)]
+      performAction:grey_swipeFastInDirection(kGREYDirectionDown)];
+  WaitForDetent(AssistantContainerDetent::kMinimized);
+
+  // 10. Navigate the main browser to Tab B (/chromium_logo_page.html).
+  [ChromeEarlGrey loadURL:self.testServer->GetURL(kChromiumLogoPagePath)];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  // 11. Re-expand the assistant container to Large and focus the input plate.
+  [[EarlGrey
+      selectElementWithMatcher:
+          grey_accessibilityID(kAssistantContainerDetentMinimizedIdentifier)]
+      performAction:grey_swipeFastInDirection(kGREYDirectionUp)];
+  WaitForDetent(AssistantContainerDetent::kLarge);
+
+  [[EarlGrey selectElementWithMatcher:cobrowseOmniboxLarge]
+      performAction:grey_tap()];
+
+  // 12. Verify that chromium_logo_page.html IS auto-attached and pony.html is
+  // still absent.
+  VerifySharedTabs(@[ kChromiumLogoPageTitle ], @[ kPonyPageTitle ],
+                   /*dismissAfterVerification=*/YES);
 }
 
 @end

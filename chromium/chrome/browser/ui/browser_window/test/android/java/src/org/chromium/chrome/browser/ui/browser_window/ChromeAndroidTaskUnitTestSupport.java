@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.ui.browser_window;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyBoolean;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.when;
@@ -25,7 +26,6 @@ import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
 import android.util.Pair;
 import android.view.View;
-import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -35,8 +35,6 @@ import android.view.WindowMetrics;
 import androidx.annotation.RequiresApi;
 import androidx.core.view.WindowInsetsControllerCompat;
 
-import org.chromium.base.AconfigFlaggedApiDelegate;
-import org.chromium.base.ContextUtils;
 import org.chromium.base.JniOnceCallback;
 import org.chromium.base.Promise;
 import org.chromium.base.ResettersForTesting;
@@ -60,7 +58,6 @@ import org.chromium.chrome.browser.util.AndroidTaskUtils;
 import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.display.DisplayAndroid;
-import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.mojom.WindowShowState;
 
 import java.lang.ref.WeakReference;
@@ -127,30 +124,30 @@ public final class ChromeAndroidTaskUnitTestSupport {
      * #createChromeAndroidTaskWithMockDeps}.
      */
     public static final class ChromeAndroidTaskWithMockDeps {
-        public final ChromeAndroidTask mChromeAndroidTask;
+        public final ChromeAndroidTaskImpl mChromeAndroidTask;
         public final ChromeAndroidTask.ActivityScopedObjects mActivityScopedObjects;
         public final ActivityWindowAndroidMocks mActivityWindowAndroidMocks;
         public final Profile mMockProfile;
         public final AppTask mMockAppTask;
-        public final AconfigFlaggedApiDelegate mMockAconfigFlaggedApiDelegate;
+        public final AndroidTaskUtils.MoveTaskDelegate mMockMoveTaskDelegate;
 
         /** Mock {@link AndroidBrowserWindow.Natives}. */
         final AndroidBrowserWindow.@Nullable Natives mMockAndroidBrowserWindowNatives;
 
         ChromeAndroidTaskWithMockDeps(
-                ChromeAndroidTask chromeAndroidTask,
+                ChromeAndroidTaskImpl chromeAndroidTask,
                 ChromeAndroidTask.ActivityScopedObjects activityScopedObjects,
                 ActivityWindowAndroidMocks activityWindowAndroidMocks,
                 Profile mockProfile,
                 AppTask appTask,
-                AconfigFlaggedApiDelegate aconfigFlaggedApiDelegate,
+                AndroidTaskUtils.MoveTaskDelegate moveTaskDelegate,
                 AndroidBrowserWindow.@Nullable Natives mockAndroidBrowserWindowNatives) {
             mChromeAndroidTask = chromeAndroidTask;
             mActivityScopedObjects = activityScopedObjects;
             mActivityWindowAndroidMocks = activityWindowAndroidMocks;
             mMockProfile = mockProfile;
             mMockAppTask = appTask;
-            mMockAconfigFlaggedApiDelegate = aconfigFlaggedApiDelegate;
+            mMockMoveTaskDelegate = moveTaskDelegate;
             mMockAndroidBrowserWindowNatives = mockAndroidBrowserWindowNatives;
         }
     }
@@ -162,20 +159,30 @@ public final class ChromeAndroidTaskUnitTestSupport {
         public final ActivityLifecycleDispatcher mMockActivityLifecycleDispatcher;
         public final DisplayAndroid mMockDisplayAndroid;
 
+        /** Mock decor {@link View} for {@link #mMockActivity}. */
+        public final View mMockDecorView;
+
         /** Mock {@link WindowManager} for {@link #mMockActivity}. */
         public final WindowManager mMockWindowManager;
+
+        /** Mock {@link Window} for {@link #mMockActivity}. */
+        public final Window mMockWindow;
 
         public ActivityWindowAndroidMocks(
                 ActivityWindowAndroid mockActivityWindowAndroid,
                 Activity mockActivity,
                 ActivityLifecycleDispatcher mockActivityLifecycleDispatcher,
                 DisplayAndroid mockDisplayAndroid,
-                WindowManager mockWindowManager) {
+                View mockDecorView,
+                WindowManager mockWindowManager,
+                Window mockWindow) {
             mMockActivityWindowAndroid = mockActivityWindowAndroid;
             mMockActivity = mockActivity;
             mMockActivityLifecycleDispatcher = mockActivityLifecycleDispatcher;
             mMockDisplayAndroid = mockDisplayAndroid;
+            mMockDecorView = mockDecorView;
             mMockWindowManager = mockWindowManager;
+            mMockWindow = mockWindow;
         }
     }
 
@@ -196,7 +203,7 @@ public final class ChromeAndroidTaskUnitTestSupport {
      * @param isPendingTask If true, the returned {@link ChromeAndroidTask} will be in the pending
      *     state. The returned mock dependencies will not be connected with the pending {@link
      *     ChromeAndroidTask}. To connect the mocks with the pending {@link ChromeAndroidTask}, pass
-     *     them to {@link ChromeAndroidTask#addActivityScopedObjects}.
+     *     them to {@link ChromeAndroidTaskImpl#addActivityScopedObjects}.
      * @param isDesktopMode if true, mock the activity in a desktop mode with proper insets and
      *     screen bounds.
      * @return A new instance of {@link ChromeAndroidTaskWithMockDeps}.
@@ -214,7 +221,7 @@ public final class ChromeAndroidTaskUnitTestSupport {
      * @param isPendingTask If true, the returned {@link ChromeAndroidTask} will be in the pending
      *     state. The returned mock dependencies will not be connected with the pending {@link
      *     ChromeAndroidTask}. To connect the mocks with the pending {@link ChromeAndroidTask}, pass
-     *     them to {@link ChromeAndroidTask#addActivityScopedObjects}.
+     *     them to {@link ChromeAndroidTaskImpl#addActivityScopedObjects}.
      * @param isDesktopMode if true, mock the activity in a desktop mode with proper insets and
      *     screen bounds.
      * @param profileType The {@link SupportedProfileType} for the task.
@@ -248,19 +255,20 @@ public final class ChromeAndroidTaskUnitTestSupport {
                                         WindowShowState.DEFAULT,
                                         profile),
                                 null)
-                        : chromeAndroidTaskTracker.obtainTask(
-                                BrowserWindowType.NORMAL,
-                                activityScopedObjects,
-                                /* pendingId= */ null);
+                        : (ChromeAndroidTaskImpl)
+                                chromeAndroidTaskTracker.obtainTask(
+                                        BrowserWindowType.NORMAL,
+                                        activityScopedObjects,
+                                        /* pendingId= */ null);
         assertNonNull(chromeAndroidTask);
         ResettersForTesting.register(chromeAndroidTaskTracker::removeAllForTesting);
 
         var mockAppTask = mock(AppTask.class);
         AndroidTaskUtils.setAppTaskForTesting(mockAppTask);
 
-        var mockApiDelegate = mock(AconfigFlaggedApiDelegate.class);
-        AconfigFlaggedApiDelegate.setInstanceForTesting(mockApiDelegate);
-        when(mockApiDelegate.moveTaskToWithPromise(any(), anyInt(), any()))
+        var mockMoveTaskDelegate = mock(AndroidTaskUtils.MoveTaskDelegate.class);
+        AndroidTaskUtils.setMoveTaskDelegateForTesting(mockMoveTaskDelegate);
+        when(mockMoveTaskDelegate.moveTaskToWithPromise(any(), anyInt(), any()))
                 .thenReturn(Promise.fulfilled(Pair.create(-1, new Rect())));
 
         return new ChromeAndroidTaskWithMockDeps(
@@ -269,7 +277,7 @@ public final class ChromeAndroidTaskUnitTestSupport {
                 activityWindowAndroidMocks,
                 profile,
                 mockAppTask,
-                mockApiDelegate,
+                mockMoveTaskDelegate,
                 mockAndroidBrowserWindowNatives);
     }
 
@@ -394,17 +402,11 @@ public final class ChromeAndroidTaskUnitTestSupport {
         var mockWindowManager = mock(WindowManager.class);
         var mockActivityManager = mock(ActivityManager.class);
         var mockDisplay = mock(DisplayAndroid.class);
-        var mockInsetObserver = mock(InsetObserver.class);
-        // ViewTreeObserver is a final class in Android so it can't be mocked in
-        // tests using the real Android framework.
-        View testRootView;
-        if (Build.FINGERPRINT == null || "robolectric".equals(Build.FINGERPRINT)) {
-            testRootView = mock(View.class);
-            var observer = mock(ViewTreeObserver.class);
-            when(testRootView.getViewTreeObserver()).thenReturn(observer);
-        } else {
-            testRootView = new View(ContextUtils.getApplicationContext());
-        }
+        var mockDecorView = mock(View.class);
+
+        var mockWindow = mock(Window.class);
+        when(mockWindow.getDecorView()).thenReturn(mockDecorView);
+        when(mockActivity.getWindow()).thenReturn(mockWindow);
 
         when(mockActivity.getTaskId()).thenReturn(taskId);
         when(mockActivity.getWindowManager()).thenReturn(mockWindowManager);
@@ -412,13 +414,11 @@ public final class ChromeAndroidTaskUnitTestSupport {
                 .thenReturn(mockActivityManager);
         when(((ActivityLifecycleDispatcherProvider) mockActivity).getLifecycleDispatcher())
                 .thenReturn(mockActivityLifecycleDispatcher);
-        when(mockActivity.findViewById(android.R.id.content)).thenReturn(testRootView);
 
         when(mockDisplay.getDipScale()).thenReturn(1.0f);
 
         when(mockActivityWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mockActivity));
         when(mockActivityWindowAndroid.getDisplay()).thenReturn(mockDisplay);
-        when(mockActivityWindowAndroid.getInsetObserver()).thenReturn(mockInsetObserver);
 
         var mocks =
                 new ActivityWindowAndroidMocks(
@@ -426,7 +426,9 @@ public final class ChromeAndroidTaskUnitTestSupport {
                         mockActivity,
                         mockActivityLifecycleDispatcher,
                         mockDisplay,
-                        mockWindowManager);
+                        mockDecorView,
+                        mockWindowManager,
+                        mockWindow);
         sActivityWindowAndroidMocks.put(taskId, mocks);
         return mocks;
     }
@@ -487,16 +489,14 @@ public final class ChromeAndroidTaskUnitTestSupport {
         return sMultiInstanceOrchestrator;
     }
 
-    static ChromeAndroidTask.PendingTaskInfo createPendingTaskInfo() {
+    static PendingTaskInfo createPendingTaskInfo() {
         return createPendingTaskInfo(createMockAndroidBrowserWindowCreateParams());
     }
 
-    static ChromeAndroidTask.PendingTaskInfo createPendingTaskInfo(
-            AndroidBrowserWindowCreateParams createParams) {
+    static PendingTaskInfo createPendingTaskInfo(AndroidBrowserWindowCreateParams createParams) {
         JniOnceCallback<Long> mockCallback = mock();
 
-        return new ChromeAndroidTask.PendingTaskInfo(
-                IdSequencer.next(), createParams, mockCallback);
+        return new PendingTaskInfo(IdSequencer.next(), createParams, mockCallback);
     }
 
     /**
@@ -546,7 +546,7 @@ public final class ChromeAndroidTaskUnitTestSupport {
         when(mockParams.getProfile()).thenReturn(profile);
         when(mockParams.getInitialBoundsInDp()).thenReturn(launchBounds);
         when(mockParams.getInitialShowState()).thenReturn(showState);
-        when(mockParams.getWebContents()).thenReturn(null);
+        when(mockParams.takeWebContents()).thenReturn(null);
         mockPopupCreator();
         mockMultiInstanceOrchestrator();
 
@@ -566,9 +566,6 @@ public final class ChromeAndroidTaskUnitTestSupport {
     /**
      * Configures the provided {@code ActivityWindowAndroidMocks} to meet the expectations of
      * desktop windowing mode.
-     *
-     * <p>Only use this in Robolectric tests. Native unit tests run on an emulator, and Mockito will
-     * fail to mock "final" framework classes like {@link WindowMetrics}.
      *
      * @param activityWindowAndroidMocks The mocks to configure.
      * @param currentWindowBoundsInPx Bounds (in pixels) intended for {@link
@@ -593,18 +590,58 @@ public final class ChromeAndroidTaskUnitTestSupport {
         AppHeaderUtils.setAppInDesktopWindowForTesting(true);
 
         // Config system bars behavior.
-        var mockWindow = mock(Window.class);
+        var mockWindow = activityWindowAndroidMocks.mMockWindow;
         var mockWindowInsetsController = mock(WindowInsetsController.class);
         when(mockWindowInsetsController.getSystemBarsBehavior())
                 .thenReturn(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT);
         when(mockWindow.getInsetsController()).thenReturn(mockWindowInsetsController);
-        when(mockActivity.getWindow()).thenReturn(mockWindow);
 
+        mockDecorViewBounds(activityWindowAndroidMocks, currentWindowBoundsInPx);
         mockCurrentWindowMetrics(mockWindowManager, currentWindowBoundsInPx);
         mockMaxWindowMetrics(mockWindowManager, fullScreenWindowBoundsInPx, maxTappableInsetsInPx);
 
         // Connect mock WindowManager to mock Activity.
         when(mockActivity.getWindowManager()).thenReturn(mockWindowManager);
+    }
+
+    /**
+     * Mocks the decor {@link View} bounds for the provided {@link ActivityWindowAndroidMocks},
+     * based on the given {@code windowBoundsInPx}.
+     *
+     * @return The mock decor {@link View}.
+     */
+    static View mockDecorViewBounds(
+            ActivityWindowAndroidMocks activityWindowAndroidMocks, Rect windowBoundsInPx) {
+        View mockDecorView = activityWindowAndroidMocks.mMockDecorView;
+
+        // A View's left/top/right/bottom properties are relative to its parent, not the screen.
+        // For a decor View, its left and top properties are 0.
+        //
+        // View#get{Left|Top|Right|Bottom|Width|Height}() are final methods so we can only mock them
+        // in Robolectric tests. This class is also used by native unit tests run on emulators, and
+        // for those tests, the decor View bounds won't be correctly mocked. If your emulator tests
+        // rely on decor View bounds, please create Java integration tests or C++ browser tests.
+        if (isRobolectricTest()) {
+            when(mockDecorView.getLeft()).thenReturn(0);
+            when(mockDecorView.getTop()).thenReturn(0);
+            when(mockDecorView.getRight()).thenReturn(windowBoundsInPx.width());
+            when(mockDecorView.getBottom()).thenReturn(windowBoundsInPx.height());
+            when(mockDecorView.getWidth()).thenReturn(windowBoundsInPx.width());
+            when(mockDecorView.getHeight()).thenReturn(windowBoundsInPx.height());
+        }
+
+        // View#getLocationOnScreen() gets the coordinates relative to the screen.
+        doAnswer(
+                        invocation -> {
+                            int[] location = invocation.getArgument(0);
+                            location[0] = windowBoundsInPx.left;
+                            location[1] = windowBoundsInPx.top;
+                            return null;
+                        })
+                .when(mockDecorView)
+                .getLocationOnScreen(any(int[].class));
+
+        return mockDecorView;
     }
 
     @RequiresApi(api = VERSION_CODES.R)
@@ -632,5 +669,9 @@ public final class ChromeAndroidTaskUnitTestSupport {
                         .build();
         var maxWindowMetrics = new WindowMetrics(fullScreenWindowBoundsInPx, maxWindowInsets);
         when(mockWindowManager.getMaximumWindowMetrics()).thenReturn(maxWindowMetrics);
+    }
+
+    private static boolean isRobolectricTest() {
+        return "robolectric".equals(Build.FINGERPRINT);
     }
 }

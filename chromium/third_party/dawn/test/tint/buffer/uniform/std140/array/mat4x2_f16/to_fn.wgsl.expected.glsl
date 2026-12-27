@@ -10,10 +10,10 @@ buffer s_block_1_ssbo {
   float16_t inner;
 } v_2;
 float16_t a(f16mat4x2 a_1[4]) {
-  return a_1[0u][0u].x;
+  return a_1[0][0].x;
 }
 float16_t b(f16mat4x2 m) {
-  return m[0u].x;
+  return m[0].x;
 }
 float16_t c(f16vec2 v) {
   return v.x;
@@ -56,5 +56,6 @@ void main() {
   float16_t v_13 = a(v_10(0u));
   float16_t v_14 = (v_13 + b(v_3(16u)));
   float16_t v_15 = (v_14 + c(tint_bitcast_to_16bit(v_1.inner[1u].x).yx));
-  v_2.inner = (v_15 + d(tint_bitcast_to_16bit(v_1.inner[1u].x).yx.x));
+  uvec4 v_16 = v_1.inner[1u];
+  v_2.inner = (v_15 + d(tint_bitcast_to_16bit(v_16.x).y));
 }

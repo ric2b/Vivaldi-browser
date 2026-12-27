@@ -28,41 +28,39 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-import type * as Common from '../../core/common/common.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import type * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
-import * as Bindings from '../../models/bindings/bindings.js';
 import * as SourceMapScopes from '../../models/source_map_scopes/source_map_scopes.js';
 import * as StackTrace from '../../models/stack_trace/stack_trace.js';
 import * as ObjectUI from '../../ui/legacy/components/object_ui/object_ui.js';
 import * as Components from '../../ui/legacy/components/utils/utils.js';
 import * as UI from '../../ui/legacy/legacy.js';
-import {html, nothing, render, type TemplateResult} from '../../ui/lit/lit.js';
+import {html, type LitTemplate, nothing, render, type TemplateResult} from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 
 import scopeChainSidebarPaneStyles from './scopeChainSidebarPane.css.js';
 
 const UIStrings = {
   /**
-   * @description Loading indicator in Scope Sidebar Pane of the Sources panel
+   * @description Loading indicator in the scope sidebar of the Sources panel.
    */
   loading: 'Loading…',
   /**
-   * @description Not paused message element text content in Call Stack Sidebar Pane of the Sources panel
+   * @description Not paused message element text content in the call stack sidebar of the Sources panel.
    */
   notPaused: 'Not paused',
   /**
-   * @description Empty placeholder in Scope Chain Sidebar Pane of the Sources panel
+   * @description Empty placeholder in the scope chain sidebar of the Sources panel.
    */
   noVariables: 'No variables',
   /**
-   * @description Text in the Sources panel Scope pane describing a closure scope.
+   * @description Text in the scope sidebar of the Sources panel describing a closure scope.
    * @example {func} PH1
    */
   closureS: 'Closure ({PH1})',
   /**
-   * @description Text that refers to closure as a programming term
+   * @description Text that refers to closure as a programming term.
    */
   closure: 'Closure',
 } as const;
@@ -89,9 +87,9 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
     scope: SDK.DebuggerModel.ScopeChainEntry,
     objectTree: ObjectUI.ObjectPropertiesSection.ObjectTree,
   }): TemplateResult => {
-    let emptyPlaceholder: Common.UIString.LocalizedString|null = null;
+    let emptyPlaceholder: LitTemplate|undefined;
     if (scope.type() === Protocol.Debugger.ScopeType.Local || scope.type() === Protocol.Debugger.ScopeType.Closure) {
-      emptyPlaceholder = i18nString(UIStrings.noVariables);
+      emptyPlaceholder = html`${i18nString(UIStrings.noVariables)}`;
     }
     const icon = scope.icon();
     const {title, subtitle} = scopeTitle(scope);
@@ -189,7 +187,7 @@ export class ScopeChainSidebarPane extends UI.Widget.VBox implements UI.ContextF
           null;
   #view: View;
 
-  constructor(target?: HTMLElement, view = DEFAULT_VIEW) {
+  constructor(target?: HTMLElement, view: View = DEFAULT_VIEW) {
     super(target, {
       jslog: `${VisualLogging.section('sources.scope-chain')}`,
       useShadowDom: true,
@@ -215,8 +213,9 @@ export class ScopeChainSidebarPane extends UI.Widget.VBox implements UI.ContextF
     this.#linkifier.reset();
 
     if (callFrame) {
+      // TODO(crbug.com/458180550): Receive the ScopeChainResolver via constructor.
       const scopeChainModel = new SourceMapScopes.ScopeChainModel.ScopeChainModel(
-          callFrame.sdkFrame, Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance());
+          callFrame.sdkFrame, SourceMapScopes.ScopeChainResolver.ScopeChainResolver.instance());
       this.#scopeChainModel = scopeChainModel;
       this.#scopeChainModel.addEventListener(SourceMapScopes.ScopeChainModel.Events.SCOPE_CHAIN_UPDATED, event => {
         if (this.#scopeChainModel === scopeChainModel) {
@@ -244,21 +243,23 @@ export class ScopeChainSidebarPane extends UI.Widget.VBox implements UI.ContextF
         ObjectUI.ObjectPropertiesSection.populateObjectTreeContextMenu(
             contextMenu,
             objectTree,
-            async () => {
-              await objectTree.expandRecursively(ObjectUI.ObjectPropertiesSection.EXPANDABLE_MAX_DEPTH);
-              this.requestUpdate();
-            },
-            () => {
-              objectTree.collapseRecursively();
-              this.requestUpdate();
-            },
-            () => {
-              objectTree.sortPropertiesAlphabetically = !objectTree.sortPropertiesAlphabetically;
-              this.requestUpdate();
-            },
-            () => {
-              objectTree.includeNullOrUndefinedValues = !objectTree.includeNullOrUndefinedValues;
-              this.requestUpdate();
+            {
+              expandRecursively: async () => {
+                await objectTree.expandRecursively(ObjectUI.ObjectPropertiesSection.EXPANDABLE_MAX_DEPTH);
+                this.requestUpdate();
+              },
+              collapseChildren: () => {
+                objectTree.collapseRecursively();
+                this.requestUpdate();
+              },
+              sortPropertiesAlphabetically: node => {
+                node.sortPropertiesAlphabetically = !node.sortPropertiesAlphabetically;
+                this.requestUpdate();
+              },
+              onShowAllToggled: node => {
+                node.includeNullOrUndefinedValues = !node.includeNullOrUndefinedValues;
+                this.requestUpdate();
+              },
             },
         );
       },

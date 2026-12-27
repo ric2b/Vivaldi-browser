@@ -2,6 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//components/safe_browsing/buildflags.gni")
 import("//extensions/buildflags/buildflags.gni")
 
 source_set("page_info") {
@@ -10,7 +11,6 @@ source_set("page_info") {
     "chosen_object_view.h",
     "chosen_object_view_observer.h",
     "merchant_trust_side_panel_coordinator.h",
-    "page_info_ad_personalization_content_view.h",
     "page_info_bubble_specification.h",
     "page_info_bubble_view.h",
     "page_info_bubble_view_base.h",
@@ -28,6 +28,7 @@ source_set("page_info") {
     "safety_tip_page_info_bubble_view.h",
     "security_information_view.h",
     "star_rating_view.h",
+    "suspicious_site_bubble_view.h",
     "web_view_side_panel_view.h",
   ]
 
@@ -60,7 +61,6 @@ source_set("impl") {
     "about_this_site_side_panel_coordinator.cc",
     "chosen_object_view.cc",
     "merchant_trust_side_panel_coordinator.cc",
-    "page_info_ad_personalization_content_view.cc",
     "page_info_bubble_specification.cc",
     "page_info_bubble_view.cc",
     "page_info_bubble_view_base.cc",
@@ -87,16 +87,21 @@ source_set("impl") {
     "//chrome/browser/file_system_access",
     "//chrome/browser/page_info",
     "//chrome/browser/safe_browsing",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_web_contents_delegate",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/page_info",
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
+    "//chrome/browser/ui/views:bubble_anchor_util_views",
     "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views:sub_apps_permission_explanation",
     "//chrome/browser/ui/views/accessibility",
     "//chrome/browser/ui/views/controls",
     "//chrome/browser/ui/views/file_system_access",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/vr",
     "//components/content_settings/browser/ui",
     "//components/dom_distiller/core",
@@ -114,35 +119,54 @@ source_set("impl") {
     "//ui/views",
   ]
 
-  if (enable_extensions) {
+  if (enable_extensions_core) {
     deps += [ "//chrome/browser/extensions" ]
+  }
+
+  if (safe_browsing_mode != 0) {
+    sources += [ "suspicious_site_bubble_view.cc" ]
+    deps += [
+      "//chrome/browser/safe_browsing/suspicious_site_warnings",
+      "//components/safe_browsing/core/browser:suspicious_site_warning_allowlist",
+    ]
   }
 }
 
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "page_info_bubble_specification_unittest.cc",
     "page_info_bubble_view_unittest.cc",
     "page_info_cookies_content_view_unittest.cc",
     "page_info_permission_content_view_unittest.cc",
+    "page_info_security_content_view_unittest.cc",
     "safety_tip_page_info_bubble_view_unittest.cc",
     "star_rating_view_unittest.cc",
   ]
   deps = [
     ":page_info",
     "//base/test:test_support",
+    "//chrome/browser/bluetooth",
     "//chrome/browser/content_settings",
     "//chrome/browser/privacy_sandbox:test_support",
     "//chrome/browser/ui/hats:test_support",
     "//chrome/browser/usb",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_browser_process",
     "//components/media_effects/test:test_support",
     "//components/omnibox/browser:vector_icons",
     "//content/test:test_support",
     "//testing/gtest",
+    "//third_party/blink/public/common",
     "//ui/views:test_support",
   ]
   configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+
+  if (safe_browsing_mode != 0) {
+    sources += [ "suspicious_site_bubble_view_unittest.cc" ]
+    deps += [ "//components/safe_browsing/core/browser:suspicious_site_warning_allowlist" ]
+  }
 }
 
 source_set("browser_tests") {
@@ -165,6 +189,8 @@ source_set("browser_tests") {
     "//chrome/browser/sync",
     "//chrome/browser/sync/test/integration:sync_integration_test_support",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui:view_ids",
     "//chrome/browser/ui/file_system_access",
@@ -172,6 +198,10 @@ source_set("browser_tests") {
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
     "//chrome/browser/ui/views:file_system_access_test_support",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:contents_container_outline",
+    "//chrome/browser/ui/views/frame:contents_container_view",
+    "//chrome/browser/ui/views/frame:multi_contents_view",
     "//chrome/browser/web_applications:web_applications_test_support",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
@@ -183,6 +213,11 @@ source_set("browser_tests") {
     "//ui/events:test_support",
   ]
   configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+
+  if (safe_browsing_mode != 0) {
+    sources += [ "suspicious_site_bubble_view_browsertest.cc" ]
+    deps += [ "//components/safe_browsing/core/browser:suspicious_site_warning_allowlist" ]
+  }
 }
 
 source_set("interactive_ui_tests") {
@@ -193,6 +228,7 @@ source_set("interactive_ui_tests") {
     ":page_info",
     "//base",
     "//chrome/browser/ui",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
     "//content/test:test_support",

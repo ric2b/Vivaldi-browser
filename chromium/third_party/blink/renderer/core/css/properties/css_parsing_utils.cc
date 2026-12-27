@@ -69,6 +69,7 @@
 #include "third_party/blink/renderer/core/css/css_shape_value.h"
 #include "third_party/blink/renderer/core/css/css_string_value.h"
 #include "third_party/blink/renderer/core/css/css_superellipse_value.h"
+#include "third_party/blink/renderer/core/css/css_symbols_value.h"
 #include "third_party/blink/renderer/core/css/css_timing_function_value.h"
 #include "third_party/blink/renderer/core/css/css_unparsed_declaration_value.h"
 #include "third_party/blink/renderer/core/css/css_unset_value.h"
@@ -114,9 +115,8 @@
 #include "third_party/blink/renderer/platform/loader/fetch/cross_origin_attribute_value.h"
 #include "third_party/blink/renderer/platform/loader/fetch/fetch_initiator_type_names.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
-#include "third_party/blink/renderer/platform/wtf/hash_set.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
-#include "third_party/blink/renderer/platform/wtf/text/ignoring_ascii_case_hash.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 #include "ui/gfx/animation/keyframe/timing_function.h"
@@ -1003,6 +1003,9 @@ CSSParamValuePair* ConsumeParam(CSSParserTokenStream& stream,
     if (!data) {
       return nullptr;
     }
+    if (data->NeedsVariableResolution()) {
+      return nullptr;
+    }
     value = MakeGarbageCollected<CSSUnparsedDeclarationValue>(data, &context);
 
     guard.Release();
@@ -1851,13 +1854,6 @@ bool ConsumeUrlRequestModifiers(CSSParserTokenStream& stream,
                                 const CSSParserContext& context,
                                 CSSUrlRequestModifiers& modifiers) {
   CSSUrlRequestModifiers result;
-  // Unknown modifiers are silently ignored, but the grammar still disallows
-  // duplicates, and that logic applies to unknown modifiers as well. Function
-  // and bare-ident forms are tracked separately, since they're syntactically
-  // distinct, e.g. `foobar foobar(42)` is not a duplicate.
-  HashSet<String, IgnoringAsciiCaseHashTraits<String>> unknown_function_names;
-  HashSet<String, IgnoringAsciiCaseHashTraits<String>> unknown_ident_names;
-
   while (!stream.AtEnd()) {
     CSSValueID function_id = stream.Peek().FunctionId();
     if (function_id == CSSValueID::kCrossOrigin) {
@@ -1938,20 +1934,8 @@ bool ConsumeUrlRequestModifiers(CSSParserTokenStream& stream,
       if (!guard.Release()) {
         return false;  // Trailing junk inside referrer-policy().
       }
-    } else if (stream.Peek().GetType() == kFunctionToken) {
-      if (!unknown_function_names.insert(stream.Peek().Value().ToString())
-               .is_new_entry) {
-        return false;  // Duplicate unknown function modifier.
-      }
-      CSSParserTokenStream::BlockGuard guard(stream);
-    } else if (stream.Peek().GetType() == kIdentToken) {
-      if (!unknown_ident_names.insert(stream.Peek().Value().ToString())
-               .is_new_entry) {
-        return false;  // Duplicate unknown ident modifier.
-      }
-      stream.ConsumeIncludingWhitespace();
     } else {
-      return false;  // Not a valid <url-modifier> shape.
+      return false;  // Unknown modifier.
     }
     stream.ConsumeWhitespace();
   }
@@ -2290,14 +2274,6 @@ CSSValue* ConsumeColorMixFunction(
       return nullptr;
     }
 
-    // If both values are literally zero (and not calc()) reject at parse time
-    if (p1 && p2 && p1->IsNumericLiteralValue() &&
-        To<CSSNumericLiteralValue>(p1)->ComputePercentage() == 0.0f &&
-        p2->IsNumericLiteralValue() &&
-        To<CSSNumericLiteralValue>(p2)->ComputePercentage() == 0.0) {
-      return nullptr;
-    }
-
     if (!stream.AtEnd()) {
       return nullptr;
     }
@@ -2330,7 +2306,6 @@ CSSValue* ConsumeContrastColorFunction(
     const CSSParserContext& context,
     CSSParserLocalContext& local_context,
     const ColorParserContext& color_parser_context) {
-  CHECK(RuntimeEnabledFeatures::CSSContrastColorEnabled());
   DCHECK_EQ(stream.Peek().FunctionId(), CSSValueID::kContrastColor);
 
   CSSParserTokenStream::RestoringBlockGuard guard(stream);
@@ -2373,7 +2348,7 @@ std::optional<Color> ParseQuirkyHexColor(CSSParserTokenStream& stream) {
       return std::nullopt;
     }
     if (token.GetType() == kNumberToken) {  // e.g. 112233
-      color = String::Format("%d", static_cast<int>(token.NumericValue()));
+      color = String::Number(static_cast<int>(token.NumericValue()));
     } else {  // e.g. 0001FF
       color = StrCat({String::Number(static_cast<int>(token.NumericValue())),
                       token.Value()});
@@ -2433,8 +2408,7 @@ CSSValue* ConsumeColor(CSSParserTokenStream& stream,
                                      color_parser_context);
   }
 
-  if (RuntimeEnabledFeatures::CSSContrastColorEnabled() &&
-      stream.Peek().FunctionId() == CSSValueID::kContrastColor) {
+  if (stream.Peek().FunctionId() == CSSValueID::kContrastColor) {
     return ConsumeContrastColorFunction(stream, context, local_context,
                                         color_parser_context);
   }
@@ -4194,8 +4168,7 @@ bool ConsumeShorthandVia2Longhands(
   DCHECK_EQ(longhands.size(), 2u);
 
   auto local_context = CSSParserLocalContext(
-      CSSPropertyName(longhands[0]->PropertyID()), shorthand.id(),
-      /*custom_function_name=*/g_null_atom);
+      CSSPropertyName(longhands[0]->PropertyID()), shorthand.id());
 
   const CSSValue* start =
       ParseLonghand(longhands[0]->PropertyID(), context, local_context, stream);
@@ -4234,8 +4207,7 @@ bool ConsumeShorthandVia4Longhands(
   DCHECK_EQ(longhands.size(), 4u);
 
   auto local_context = CSSParserLocalContext(
-      CSSPropertyName(longhands[0]->PropertyID()), shorthand.id(),
-      /*custom_function_name=*/g_null_atom);
+      CSSPropertyName(longhands[0]->PropertyID()), shorthand.id());
 
   const CSSValue* top =
       ParseLonghand(longhands[0]->PropertyID(), context, local_context, stream);
@@ -4301,8 +4273,7 @@ bool ConsumeShorthandGreedilyViaLonghands(
   bool found_any = false;
   bool found_longhand;
   auto local_context =
-      CSSParserLocalContext(CSSPropertyName(shorthand.id()), shorthand.id(),
-                            /*custom_function_name=*/g_null_atom);
+      CSSParserLocalContext(CSSPropertyName(shorthand.id()), shorthand.id());
   do {
     found_longhand = false;
     for (size_t i = 0; i < shorthand.length(); ++i) {
@@ -4362,11 +4333,21 @@ bool IsBaselineKeyword(CSSValueID id) {
                       CSSValueID::kBaseline>(id);
 }
 
+namespace {
+
+bool IsFlowAlignmentKeyword(CSSValueID id) {
+  return RuntimeEnabledFeatures::CSSFlowStartAndEndEnabled() &&
+         IdentMatches<CSSValueID::kFlowStart, CSSValueID::kFlowEnd>(id);
+}
+
+}  // namespace
+
 bool IsSelfAlignmentKeyword(CSSValueID id) {
   return IdentMatches<CSSValueID::kStart, CSSValueID::kEnd, CSSValueID::kCenter,
                       CSSValueID::kSelfStart, CSSValueID::kSelfEnd,
                       CSSValueID::kFlexStart, CSSValueID::kFlexEnd,
-                      CSSValueID::kAnchorCenter>(id);
+                      CSSValueID::kAnchorCenter>(id) ||
+         IsFlowAlignmentKeyword(id);
 }
 
 bool IsSelfAlignmentOrLeftOrRightKeyword(CSSValueID id) {
@@ -4376,7 +4357,8 @@ bool IsSelfAlignmentOrLeftOrRightKeyword(CSSValueID id) {
 bool IsDefaultAlignmentKeyword(CSSValueID id) {
   return IdentMatches<CSSValueID::kStart, CSSValueID::kEnd, CSSValueID::kCenter,
                       CSSValueID::kSelfStart, CSSValueID::kSelfEnd,
-                      CSSValueID::kFlexStart, CSSValueID::kFlexEnd>(id);
+                      CSSValueID::kFlexStart, CSSValueID::kFlexEnd>(id) ||
+         IsFlowAlignmentKeyword(id);
 }
 
 bool IsDefaultAlignmentOrLeftOrRightKeyword(CSSValueID id) {
@@ -4385,7 +4367,9 @@ bool IsDefaultAlignmentOrLeftOrRightKeyword(CSSValueID id) {
 
 bool IsContentPositionKeyword(CSSValueID id) {
   return IdentMatches<CSSValueID::kStart, CSSValueID::kEnd, CSSValueID::kCenter,
-                      CSSValueID::kFlexStart, CSSValueID::kFlexEnd>(id);
+                      CSSValueID::kFlowStart, CSSValueID::kFlowEnd,
+                      CSSValueID::kFlexStart, CSSValueID::kFlexEnd>(id) ||
+         IsFlowAlignmentKeyword(id);
 }
 
 bool IsContentPositionOrLeftOrRightKeyword(CSSValueID id) {
@@ -4426,7 +4410,7 @@ bool FontFamilyNeedsQuoting(const AtomicString& string) {
           ? IsCSSTokenizerIdentSequence(string)
           : IsCSSTokenizerIdentifier(string);
   return (IsCSSWideKeyword(string) || IsDefaultKeyword(string) ||
-          FontFamily::InferredTypeFor(string) ==
+          FontFamily::InferredTypeFor(string.ToAsciiLower()) ==
               FontFamily::Type::kGenericFamily ||
           !can_serialize_unquoted);
 }
@@ -5945,13 +5929,6 @@ CSSValue* ConsumeGapDecorationPropertyList(
     const CSSParserContext& context,
     CSSParserLocalContext& local_context,
     const CSSGapDecorationPropertyType property_type) {
-  // Consume single value if the Gap decoration feature flag is not
-  // enabled.
-  if (!RuntimeEnabledFeatures::CSSGapDecorationEnabled()) {
-    return ConsumeGapDecorationPropertyValue(stream, context, local_context,
-                                             property_type);
-  }
-
   if (stream.AtEnd()) {
     return nullptr;
   }
@@ -6332,14 +6309,6 @@ CSSValue* ConsumePaletteMixFunction(CSSParserTokenStream& stream,
     if (!palette1 || !palette2) {
       return nullptr;
     }
-    // If both values are literally zero (and not calc()) reject at parse time.
-    if (percentage1 && percentage2 && percentage1->IsNumericLiteralValue() &&
-        To<CSSNumericLiteralValue>(percentage1)->ComputePercentage() == 0.0f &&
-        percentage2->IsNumericLiteralValue() &&
-        To<CSSNumericLiteralValue>(percentage2)->ComputePercentage() == 0.0) {
-      return nullptr;
-    }
-
     if (!stream.AtEnd()) {
       return nullptr;
     }
@@ -8084,8 +8053,6 @@ bool ConsumeGapDecorationsRuleInsetCapJunctionShorthand(
     CSSParserTokenStream& stream,
     CSSValue*& rule_start_inset,
     CSSValue*& rule_end_inset) {
-  CHECK(RuntimeEnabledFeatures::CSSGapDecorationEnabled());
-
   rule_start_inset = nullptr;
   rule_end_inset = nullptr;
 
@@ -8115,8 +8082,6 @@ bool ConsumeGapDecorationsRuleInsetStartEndShorthand(
     CSSParserLocalContext& local_context,
     CSSParserTokenStream& stream,
     CSSValue*& rule_inset_value) {
-  CHECK(RuntimeEnabledFeatures::CSSGapDecorationEnabled());
-
   if (stream.Peek().Id() == CSSValueID::kOverlapJoin) {
     rule_inset_value = ConsumeIdent(stream);
     return true;
@@ -8140,8 +8105,6 @@ bool ConsumeGapDecorationsRuleInsetShorthand(
     CSSValue*& rule_inset_cap_end,
     CSSValue*& rule_inset_junction_start,
     CSSValue*& rule_inset_junction_end) {
-  CHECK(RuntimeEnabledFeatures::CSSGapDecorationEnabled());
-
   rule_inset_cap_start = nullptr;
   rule_inset_cap_end = nullptr;
   rule_inset_junction_start = nullptr;
@@ -8228,8 +8191,6 @@ bool ConsumeGapDecorationsRuleShorthand(bool important,
                                         CSSValueList*& rule_widths,
                                         CSSValueList*& rule_styles,
                                         CSSValueList*& rule_colors) {
-  CHECK(RuntimeEnabledFeatures::CSSGapDecorationEnabled());
-
   rule_widths = CSSValueList::CreateCommaSeparated();
   rule_styles = CSSValueList::CreateCommaSeparated();
   rule_colors = CSSValueList::CreateCommaSeparated();
@@ -9691,14 +9652,9 @@ CSSValue* ParseSpacing(CSSParserTokenStream& stream,
   if (stream.Peek().Id() == CSSValueID::kNormal) {
     return ConsumeIdent(stream);
   }
-  if (RuntimeEnabledFeatures::CSSLetterAndWordSpacingPercentageEnabled()) {
-    return ConsumeLengthOrPercent(stream, context, local_context,
-                                  CSSPrimitiveValue::ValueRange::kAll,
-                                  UnitlessQuirk::kAllow);
-  }
-  return ConsumeLength(stream, context, local_context,
-                       CSSPrimitiveValue::ValueRange::kAll,
-                       UnitlessQuirk::kAllow);
+  return ConsumeLengthOrPercent(stream, context, local_context,
+                                CSSPrimitiveValue::ValueRange::kAll,
+                                UnitlessQuirk::kAllow);
 }
 
 CSSValue* ConsumeSingleContainerName(CSSParserTokenStream& stream,
@@ -9854,6 +9810,61 @@ CSSCustomIdentValue* ConsumeCounterStyleName(CSSParserTokenStream& stream,
     name = name.ToAsciiLower();
   }
   return MakeGarbageCollected<CSSCustomIdentValue>(name);
+}
+
+CSSValue* ConsumeCounterStyleSymbolsFunction(CSSParserTokenStream& stream) {
+  if (!RuntimeEnabledFeatures::CSSCounterStyleSymbolsFunctionEnabled()) {
+    return nullptr;
+  }
+  if (stream.Peek().FunctionId() != CSSValueID::kSymbols) {
+    return nullptr;
+  }
+
+  CSSValueID system = CSSValueID::kSymbolic;
+  CSSValueList* symbols = CSSValueList::CreateSpaceSeparated();
+  {
+    CSSParserTokenStream::RestoringBlockGuard guard(stream);
+    stream.ConsumeWhitespace();
+
+    // Optional <symbols-type>. Unlike the @counter-style 'system' descriptor,
+    // 'additive' and 'extends' are rejected here, and 'fixed' does not take a
+    // first-symbol-value integer (it is always 1).
+    if (CSSIdentifierValue* system_value =
+            ConsumeIdent<CSSValueID::kCyclic, CSSValueID::kNumeric,
+                         CSSValueID::kAlphabetic, CSSValueID::kSymbolic,
+                         CSSValueID::kFixed>(stream)) {
+      system = system_value->GetValueID();
+    }
+
+    // [ <string> ]+. Unlike the @counter-style 'symbols' descriptor,
+    // <custom-ident> symbols are not allowed in the symbols() function.
+    // The spec also permits <image> symbols here, but those are not yet
+    // implemented and are rejected for now; only <string> is accepted.
+    // https://drafts.csswg.org/css-counter-styles-3/#funcdef-symbols
+    while (!stream.AtEnd()) {
+      CSSStringValue* symbol = ConsumeString(stream);
+      if (!symbol) {
+        return nullptr;
+      }
+      symbols->Append(*symbol);
+    }
+
+    // The 'alphabetic' and 'numeric' systems require at least two symbols;
+    // every system requires at least one.
+    wtf_size_t length = symbols->length();
+    if (length == 0u || ((system == CSSValueID::kAlphabetic ||
+                          system == CSSValueID::kNumeric) &&
+                         length < 2u)) {
+      return nullptr;
+    }
+
+    if (!guard.Release()) {
+      return nullptr;
+    }
+  }
+  stream.ConsumeWhitespace();
+
+  return MakeGarbageCollected<cssvalue::CSSSymbolsValue>(system, symbols);
 }
 
 AtomicString ConsumeCounterStyleNameInPrelude(CSSParserTokenStream& stream,

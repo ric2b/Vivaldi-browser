@@ -78,12 +78,14 @@ found in the LICENSE file.
             app:tint="@color/default_icon_color_tint_list"
             style="@style/ToolbarHoverableButton.AdaptiveDensity" />
 
+    <!-- Vivaldi VAB-13413 -->
     <FrameLayout
         android:id="@+id/location_bar_holder"
         android:layout_width="0dp"
         android:layout_height="@dimen/modern_toolbar_tablet_background_size"
         android:layout_weight="1"
         android:layout_gravity="center_vertical"
+        android:layout_marginEnd="@dimen/toolbar_buttons_offset_padding"
         >
         <!-- Vivaldi: Margin changes-->
         <org.chromium.chrome.browser.omnibox.LocationBarTablet
@@ -108,7 +110,6 @@ found in the LICENSE file.
             android:layout="@layout/optional_toolbar_button"
             style="@style/ToolbarHoverableButton.AdaptiveDensity"
             android:paddingStart="8dp"
-            android:layout_marginStart="@dimen/toolbar_buttons_offset_padding"
             android:visibility="gone" />
 
         <ViewStub
@@ -139,6 +140,7 @@ found in the LICENSE file.
             android:layout_width="@dimen/glic_divider_width"
             android:layout_height="@dimen/glic_divider_height"
             android:layout_marginVertical="@dimen/glic_divider_margin"
+            android:layout_marginEnd="4dp"
             android:background="@drawable/divider_line_bg"
             android:importantForAccessibility="no"
             android:visibility="gone" / Not needed in Vivaldi -->
@@ -146,19 +148,28 @@ found in the LICENSE file.
         <ViewStub
             android:id="@+id/glic_action_chip_stub"
             android:inflatedId="@+id/glic_action_chip"
-            android:layout="@layout/optional_toolbar_button"
+            android:layout="@layout/glic_action_chip"
             style="@style/ToolbarHoverableButton.AdaptiveDensity"
-            android:layout_width="@dimen/min_touch_target_size"
+            android:layout_width="wrap_content"
             android:layout_height="?attr/toolbarButtonHeight"
             android:visibility="gone" />
+
+        <org.chromium.chrome.browser.toolbar.top.AiOverlayMicrophoneButtonView
+            android:id="@+id/ai_overlay_microphone_button"
+            style="@style/ToolbarHoverableButton.AdaptiveDensity"
+            android:clickable="true"
+            android:focusable="true"
+            android:src="@drawable/ic_mic_white_24dp"
+            android:visibility="gone"
+            android:contentDescription="@string/accessibility_toolbar_btn_ai_overlay_mic"
+            android:tooltipText="@string/accessibility_toolbar_btn_ai_overlay_mic" />
 
         <org.chromium.chrome.browser.toolbar.top.ToggleTabStackButton
             android:id="@+id/tab_switcher_button"
             style="@style/ToolbarHoverableButton.AdaptiveDensity"
             android:visibility="visible"
             app:menuMaxWidth="@dimen/tab_switcher_menu_width"
-            app:menuVerticalOverlapAnchor="false"
-            android:layout_marginStart="@dimen/toolbar_buttons_offset_padding" />
+            app:menuVerticalOverlapAnchor="false" />
 
         <!-- Vivaldi -->
         <org.chromium.ui.widget.ChromeImageButton

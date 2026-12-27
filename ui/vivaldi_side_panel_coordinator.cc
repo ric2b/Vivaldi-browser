@@ -124,8 +124,6 @@ void SidePanelCoordinator::OnPanelOptionsChanged(
   options.tab_id = updated_options.tab_id;
 
   if (updated_options.path) {
-    options.resource_url =
-        extension->GetResourceURL(*updated_options.path).spec();
     options.path = updated_options.path;
   }
   options.enabled = updated_options.enabled;

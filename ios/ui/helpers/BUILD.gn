@@ -19,6 +19,7 @@ source_set("helpers") {
     "//ios/chrome/browser/shared/ui/util",
     "//ios/components/webui:url_constants",
     "//url",
+    "//vivaldi/ios/ui/vivaldi_colors",
   ]
 
   frameworks = [

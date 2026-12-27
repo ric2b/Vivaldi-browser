@@ -5,6 +5,7 @@
 package org.chromium.chrome.browser.webapps;
 
 import android.graphics.Color;
+import android.os.Build;
 import android.view.WindowManager;
 
 import androidx.test.filters.LargeTest;
@@ -20,7 +21,10 @@ import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Feature;
+import org.chromium.base.test.util.Features;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.MaxAndroidSdkLevel;
+import org.chromium.base.test.util.MinAndroidSdkLevel;
 import org.chromium.chrome.browser.browserservices.intents.WebappConstants;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
@@ -42,12 +46,18 @@ public class WebappThemeColorShortEdgesCutoutTest {
     private static final int PAGE_THEME_COLOR = Color.RED;
     private static final int UPDATED_PAGE_THEME_COLOR = Color.BLUE;
 
+    /** Opts standalone webapps into the short-edges cutout mode, which is off by default. */
+    private static final String SHORT_EDGES_CUTOUT_MODE_STANDALONE =
+            ChromeFeatureList.WEB_APP_SHORT_EDGES_CUTOUT_MODE + ":enable_standalone/true";
+
     @Rule public final WebappActivityTestRule mActivityTestRule = new WebappActivityTestRule();
 
     @Test
     @LargeTest
     @Feature({"Webapps"})
-    @EnableFeatures(ChromeFeatureList.WEB_APP_SHORT_EDGES_CUTOUT_MODE)
+    @MaxAndroidSdkLevel(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @Features.DisableFeatures({ChromeFeatureList.EDGE_TO_EDGE_EVERYWHERE})
+    @EnableFeatures(SHORT_EDGES_CUTOUT_MODE_STANDALONE)
     public void testThemeColorTransitionsWithViewportFitChanges() throws Exception {
         String pageWithThemeColorUrl =
                 mActivityTestRule
@@ -59,7 +69,7 @@ public class WebappThemeColorShortEdgesCutoutTest {
                         .putExtra(WebappConstants.EXTRA_URL, pageWithThemeColorUrl));
         WebappActivity activity = mActivityTestRule.getActivity();
 
-        // Themed state: status bar uses the page theme-color, content fits the window.
+        // Themed state: status bar uses the page theme-color.
         ThemeTestUtils.waitForThemeColor(activity, PAGE_THEME_COLOR);
         waitForStatusBarColor(activity, PAGE_THEME_COLOR);
         waitForContentFitsWindowInsets(activity, true);
@@ -93,6 +103,60 @@ public class WebappThemeColorShortEdgesCutoutTest {
         waitForLayoutInDisplayCutoutMode(
                 activity, WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT);
         waitForContentFitsWindowInsets(activity, true);
+        waitForStatusBarColor(activity, UPDATED_PAGE_THEME_COLOR);
+    }
+
+    @Test
+    @LargeTest
+    @Feature({"Webapps"})
+    @MinAndroidSdkLevel(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    @EnableFeatures({SHORT_EDGES_CUTOUT_MODE_STANDALONE, ChromeFeatureList.EDGE_TO_EDGE_EVERYWHERE})
+    public void testThemeColorTransitionsWithViewportFitChanges_EdgeToEdgeEverywhere()
+            throws Exception {
+        String pageWithThemeColorUrl =
+                mActivityTestRule
+                        .getTestServer()
+                        .getURL("/chrome/test/data/android/theme_color_test.html");
+        mActivityTestRule.startWebappActivity(
+                mActivityTestRule
+                        .createIntent()
+                        .putExtra(WebappConstants.EXTRA_URL, pageWithThemeColorUrl));
+        WebappActivity activity = mActivityTestRule.getActivity();
+
+        // Themed state: status bar uses the page theme-color.
+        ThemeTestUtils.waitForThemeColor(activity, PAGE_THEME_COLOR);
+        waitForStatusBarColor(activity, PAGE_THEME_COLOR);
+        waitForContentFitsWindowInsets(activity, false);
+        waitForLayoutInDisplayCutoutMode(
+                activity, WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT);
+
+        // Opting into viewport-fit=cover makes the window status bar transparent.
+        mActivityTestRule.runJavaScriptCodeInCurrentTab(
+                "var meta = document.createElement('meta');"
+                        + "meta.setAttribute('name', 'viewport');"
+                        + "meta.setAttribute('content', 'viewport-fit=cover');"
+                        + "document.head.appendChild(meta);"
+                        + "window.__viewportMeta = meta;");
+        waitForLayoutInDisplayCutoutMode(
+                activity, WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
+        waitForContentFitsWindowInsets(activity, false);
+        waitForWindowStatusBarColor(activity, Color.TRANSPARENT);
+
+        // Changing the theme-color while edge-to-edge keeps the window transparent; the tracked
+        // color follows the theme.
+        mActivityTestRule.runJavaScriptCodeInCurrentTab(
+                "document.querySelector('meta[name=theme-color]')"
+                        + ".setAttribute('content', '#0000ff');");
+        ThemeTestUtils.waitForThemeColor(activity, UPDATED_PAGE_THEME_COLOR);
+        waitForStatusBarColor(activity, UPDATED_PAGE_THEME_COLOR);
+        waitForWindowStatusBarColor(activity, Color.TRANSPARENT);
+
+        // Opting out restores the themed status bar with the updated color.
+        mActivityTestRule.runJavaScriptCodeInCurrentTab(
+                "window.__viewportMeta.setAttribute('content', 'viewport-fit=auto');");
+        waitForLayoutInDisplayCutoutMode(
+                activity, WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT);
+        waitForContentFitsWindowInsets(activity, false);
         waitForStatusBarColor(activity, UPDATED_PAGE_THEME_COLOR);
     }
 

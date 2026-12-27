@@ -15,7 +15,6 @@
 #include "base/memory/ref_counted.h"
 #include "base/task/task_traits.h"
 #include "content/common/content_export.h"
-#include "content/public/browser/tracing_delegate.h"
 
 namespace base {
 namespace trace_event {
@@ -79,7 +78,10 @@ class TracingController {
 
   // Return a descriptor for all available tracing categories as serialized
   // perfetto.protos.TrackEventDescriptor.
-  virtual std::vector<uint8_t> GetTrackEventDescriptor() = 0;
+  typedef base::OnceCallback<void(std::vector<uint8_t>)>
+      GetTrackEventDescriptorDoneCallback;
+  virtual bool GetTrackEventDescriptor(
+      GetTrackEventDescriptorDoneCallback callback) = 0;
 
   // Start tracing (recording traces) on all processes.
   //

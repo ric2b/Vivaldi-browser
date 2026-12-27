@@ -5,6 +5,8 @@
 #include "content/browser/android/app_web_message_port.h"
 
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
@@ -26,6 +28,7 @@
 #include "third_party/blink/public/common/messaging/web_message_port.h"
 #include "third_party/blink/public/mojom/blob/blob.mojom.h"
 #include "third_party/blink/public/mojom/messaging/transferable_message.mojom.h"
+#include "url/origin.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "content/public/android/content_jni_headers/AppWebMessagePort_jni.h"
@@ -34,7 +37,7 @@ namespace content::android {
 
 base::android::ScopedJavaLocalRef<jobjectArray> CreateJavaMessagePort(
     std::vector<blink::MessagePortDescriptor> descriptors) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   std::vector<base::android::ScopedJavaLocalRef<jobject>> j_descriptors;
   j_descriptors.reserve(descriptors.size());
   for (auto& descriptor : descriptors) {
@@ -64,7 +67,7 @@ base::android::ScopedJavaLocalRef<jobject> AppWebMessagePort::Create(
 std::vector<blink::MessagePortDescriptor> AppWebMessagePort::Release(
     JNIEnv* env,
     const base::android::JavaRef<jobjectArray>& jports) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   std::vector<blink::MessagePortDescriptor> ports;
   if (!jports.is_null()) {
     for (auto jport : jports.CreateView(env)) {
@@ -83,7 +86,7 @@ AppWebMessagePort::AppWebMessagePort(blink::MessagePortDescriptor&& descriptor)
     : runner_(base::SingleThreadTaskRunner::GetCurrentDefault()),
       descriptor_(std::move(descriptor)) {
   // AppWebMessagePort can only be created on main thread.
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
 
   connector_ = std::make_unique<mojo::Connector>(
       descriptor_.TakeHandleToEntangleWithEmbedder(),
@@ -93,7 +96,7 @@ AppWebMessagePort::AppWebMessagePort(blink::MessagePortDescriptor&& descriptor)
 }
 
 AppWebMessagePort::~AppWebMessagePort() {
-  DCHECK(runner_->BelongsToCurrentThread());
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
   GiveDisentangledHandleIfNeeded();
   JNIEnv* env = base::android::AttachCurrentThread();
   Java_AppWebMessagePort_nativeDestroyed(env, GetJavaObj(env));
@@ -104,9 +107,9 @@ void AppWebMessagePort::PostMessage(
     JNIEnv* env,
     const base::android::JavaRef<jobject>& j_message_payload,
     const base::android::JavaRef<jobjectArray>& j_ports) {
-  DCHECK(runner_->BelongsToCurrentThread());
-  DCHECK(descriptor_.IsValid());
-  DCHECK(connector_);
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
+  CHECK(descriptor_.IsValid(), base::NotFatalUntil::M159);
+  CHECK(connector_, base::NotFatalUntil::M159);
   if (connector_->encountered_error()) {
     LOG(ERROR)
         << "Failed to send message to renderer, connector encountered error.";
@@ -127,13 +130,13 @@ void AppWebMessagePort::PostMessage(
       blink::mojom::TransferableMessage::SerializeAsMessage(
           &transferable_message);
   bool send_result = connector_->Accept(&mojo_message);
-  DCHECK(send_result);
+  CHECK(send_result, base::NotFatalUntil::M159);
 }
 
 void AppWebMessagePort::SetShouldReceiveMessages(JNIEnv* env,
                                                  bool should_receive_message) {
-  DCHECK(runner_->BelongsToCurrentThread());
-  DCHECK(connector_);
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
+  CHECK(connector_, base::NotFatalUntil::M159);
   if (!should_receive_message) {
     connector_->set_incoming_receiver(nullptr);
     j_strong_obj_.Reset();
@@ -150,20 +153,22 @@ void AppWebMessagePort::SetShouldReceiveMessages(JNIEnv* env,
 }
 
 void AppWebMessagePort::CloseAndDestroy(JNIEnv* env) {
-  DCHECK(runner_->BelongsToCurrentThread());
-  DCHECK(connector_);
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
+  CHECK(connector_, base::NotFatalUntil::M159);
   delete this;
 }
 
 // mojo::MessageReceiver:
 bool AppWebMessagePort::Accept(mojo::Message* message) {
-  DCHECK(runner_->BelongsToCurrentThread());
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
   blink::TransferableMessage transferable_message;
   if (!blink::mojom::TransferableMessage::DeserializeFromMessage(
           std::move(*message), &transferable_message)) {
     // Decode mojo message failed.
     return false;
   }
+  std::optional<url::Origin> sender_origin =
+      std::move(transferable_message.sender_origin);
   auto ports = std::move(transferable_message.ports);
   auto optional_payload =
       blink::DecodeToWebMessagePayload(std::move(transferable_message));
@@ -177,14 +182,19 @@ bool AppWebMessagePort::Accept(mojo::Message* message) {
       CreateJavaMessagePort(blink::MessagePortChannel::ReleaseHandles(ports));
   base::android::ScopedJavaLocalRef<jobject> j_message =
       ConvertWebMessagePayloadToJava(payload);
-  DCHECK(j_message);
+  CHECK(j_message, base::NotFatalUntil::M159);
   JNIEnv* env = base::android::AttachCurrentThread();
-  Java_AppWebMessagePort_onMessage(env, GetJavaObj(env), j_message, j_ports);
+  std::optional<std::string> serialized_sender_origin;
+  if (sender_origin.has_value()) {
+    serialized_sender_origin = sender_origin->Serialize();
+  }
+  Java_AppWebMessagePort_onMessage(env, GetJavaObj(env), j_message, j_ports,
+                                   serialized_sender_origin);
   return true;
 }
 
 blink::MessagePortDescriptor AppWebMessagePort::PassPort() {
-  DCHECK(runner_->BelongsToCurrentThread());
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
   JNIEnv* env = base::android::AttachCurrentThread();
   Java_AppWebMessagePort_setTransferred(env, GetJavaObj(env));
   GiveDisentangledHandleIfNeeded();
@@ -192,13 +202,13 @@ blink::MessagePortDescriptor AppWebMessagePort::PassPort() {
 }
 
 void AppWebMessagePort::OnPipeError() {
-  DCHECK(runner_->BelongsToCurrentThread());
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
   connector_errored_ = true;
   j_strong_obj_.Reset();
 }
 
 void AppWebMessagePort::GiveDisentangledHandleIfNeeded() {
-  DCHECK(runner_->BelongsToCurrentThread());
+  CHECK(runner_->BelongsToCurrentThread(), base::NotFatalUntil::M159);
   if (!connector_ || !descriptor_.IsValid()) {
     return;
   }
@@ -213,7 +223,7 @@ void AppWebMessagePort::GiveDisentangledHandleIfNeeded() {
 
 static base::android::ScopedJavaLocalRef<jobjectArray>
 JNI_AppWebMessagePort_CreatePair(JNIEnv* env) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   blink::MessagePortDescriptorPair port_pair;
   std::vector<blink::MessagePortDescriptor> descriptors;
   descriptors.emplace_back(port_pair.TakePort0());

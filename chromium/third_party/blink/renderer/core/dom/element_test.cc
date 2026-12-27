@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "base/memory/raw_ptr.h"
 #include "base/test/scoped_feature_list.h"
 #include "components/viz/common/surfaces/tracked_element_rects.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -20,6 +21,7 @@
 #include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
 #include "third_party/blink/renderer/core/dom/focusgroup_flags.h"
+#include "third_party/blink/renderer/core/dom/scroll_marker_group_pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/editing/testing/editing_test_base.h"
 #include "third_party/blink/renderer/core/event_type_names.h"
@@ -49,6 +51,54 @@ class ElementTest : public EditingTestBase {
  private:
   ScopedFocusgroupForTest focusgroup_enabled{true};
 };
+
+TEST_F(ElementTest, BloomFilterRemovalScansNonElementChildren) {
+  SetBodyContent(R"HTML(
+    <div>
+      <span class="removed"></span>
+      text
+      <span class="remaining"></span>
+    </div>
+  )HTML");
+
+  Element* parent = GetDocument().body()->firstElementChild();
+  Element* removed = parent->firstElementChild();
+  const AtomicString removed_class("removed");
+  const AtomicString remaining_class("remaining");
+  ASSERT_NE(Element::FilterForString(removed_class) &
+                Element::FilterForString(remaining_class),
+            Element::FilterForString(removed_class));
+
+  parent->RemoveChild(removed);
+
+  EXPECT_FALSE(parent->CouldHaveClass(removed_class));
+  EXPECT_TRUE(parent->CouldHaveClass(remaining_class));
+}
+
+TEST_F(ElementTest, BloomFilterRemovalFindsMultipleElementChildren) {
+  SetBodyContent(R"HTML(
+    <div>
+      <span class="removed"></span>
+      text
+      <span class="first"></span>
+      text
+      <span class="second"></span>
+    </div>
+  )HTML");
+
+  Element* parent = GetDocument().body()->firstElementChild();
+  Element* removed = parent->firstElementChild();
+  const AtomicString first_class("first");
+  const AtomicString second_class("second");
+  ASSERT_NE(Element::FilterForString(first_class) &
+                Element::FilterForString(second_class),
+            Element::FilterForString(second_class));
+
+  parent->RemoveChild(removed);
+
+  EXPECT_TRUE(parent->CouldHaveClass(first_class));
+  EXPECT_TRUE(parent->CouldHaveClass(second_class));
+}
 
 TEST_F(ElementTest, FocusableDesignMode) {
   Document& document = GetDocument();
@@ -616,7 +666,7 @@ TEST_F(ElementTest, OptionElementDisplayNoneComputedStyle) {
                    ->GetComputedStyle());
 }
 
-// A fake plugin which will assert that script is allowed in Destroy.
+// A fake plugin which will assert that script is forbidden in Destroy.
 class ScriptOnDestroyPlugin : public GarbageCollected<ScriptOnDestroyPlugin>,
                               public WebPlugin {
  public:
@@ -626,7 +676,7 @@ class ScriptOnDestroyPlugin : public GarbageCollected<ScriptOnDestroyPlugin>,
   }
   void Destroy() override {
     destroy_called_ = true;
-    ASSERT_FALSE(ScriptForbiddenScope::IsScriptForbidden());
+    ASSERT_TRUE(ScriptForbiddenScope::IsScriptForbidden());
   }
   WebPluginContainer* Container() const override { return container_; }
 
@@ -652,11 +702,12 @@ class ScriptOnDestroyPlugin : public GarbageCollected<ScriptOnDestroyPlugin>,
   bool DestroyCalled() const { return destroy_called_; }
 
  private:
-  WebPluginContainer* container_;
+  raw_ptr<WebPluginContainer, UnprotectedInRelease | DanglingUntriaged>
+      container_;
   bool destroy_called_ = false;
 };
 
-TEST_F(ElementTest, CreateAndAttachShadowRootSuspendsPluginDisposal) {
+TEST_F(ElementTest, CreateAndAttachShadowRootForbidsScriptDuringPluginDispose) {
   Document& document = GetDocument();
   SetBodyContent(R"HTML(
     <div id=target>
@@ -922,6 +973,7 @@ TEST_F(ElementTest, ParseFocusgroupAttrWrapIgnoredInDescendantsWithoutOwnWrap) {
 }
 
 TEST_F(ElementTest, ParseFocusgroupAttrGrid) {
+  ScopedFocusgroupV2ForTest v2_enabled{true};
   Document& document = GetDocument();
   SetBodyContent(R"HTML(
     <!-- Not an error, since an author might provide the table structure in CSS. -->
@@ -1086,6 +1138,27 @@ TEST_F(ElementTest, ParseFocusgroupAttrNoMemoryToken) {
   EXPECT_TRUE(focusgroup::IsActualFocusgroup(b->GetFocusgroupData()));
 }
 
+TEST_F(ElementTest, ParseFocusgroupAttrFeed) {
+  ScopedFocusgroupV2ForTest v2_enabled{true};
+  Document& document = GetDocument();
+  SetBodyContent(R"HTML(
+    <div id=a focusgroup="feed"></div>
+    <div id=b focusgroup="feed noitemcontrols"></div>
+  )HTML");
+
+  auto* a = document.getElementById(AtomicString("a"));
+  auto* b = document.getElementById(AtomicString("b"));
+  ASSERT_TRUE(a);
+  ASSERT_TRUE(b);
+
+  EXPECT_EQ(
+      a->GetFocusgroupData(),
+      FocusgroupData(FocusgroupBehavior::kFeed,
+                     FocusgroupFlags::kBlock | FocusgroupFlags::kItemControls));
+  EXPECT_EQ(b->GetFocusgroupData(),
+            FocusgroupData(FocusgroupBehavior::kFeed, FocusgroupFlags::kBlock));
+}
+
 TEST_F(ElementTest, ParseFocusgroupAttrValueRecomputedAfterDOMStructureChange) {
   Document& document = GetDocument();
   SetBodyContent(R"HTML(
@@ -1233,6 +1306,12 @@ TEST_F(ElementTest, FocusgroupFlagsToString) {
   EXPECT_EQ(
       "toolbar:(block|nomemory)",
       focusgroup::FocusgroupDataToStringForTesting(toolbar_no_memory_data));
+
+  FocusgroupData feed_data{
+      FocusgroupBehavior::kFeed,
+      FocusgroupFlags::kBlock | FocusgroupFlags::kItemControls};
+  EXPECT_EQ("feed:(block|itemcontrols)",
+            focusgroup::FocusgroupDataToStringForTesting(feed_data));
 }
 
 TEST_F(ElementTest, FocusgroupMinimumAriaRole) {
@@ -1259,6 +1338,9 @@ TEST_F(ElementTest, FocusgroupMinimumAriaRole) {
   EXPECT_EQ(ax::mojom::blink::Role::kMenuBar,
             focusgroup::FocusgroupMinimumAriaRole(
                 {FocusgroupBehavior::kMenubar, FocusgroupFlags::kNone}));
+  EXPECT_EQ(ax::mojom::blink::Role::kFeed,
+            focusgroup::FocusgroupMinimumAriaRole(
+                {FocusgroupBehavior::kFeed, FocusgroupFlags::kNone}));
   EXPECT_EQ(ax::mojom::blink::Role::kGrid,
             focusgroup::FocusgroupMinimumAriaRole(
                 {FocusgroupBehavior::kGrid, FocusgroupFlags::kNone}));
@@ -1272,6 +1354,13 @@ TEST_F(ElementTest, FocusgroupMinimumAriaRole) {
   EXPECT_EQ(ax::mojom::blink::Role::kGrid,
             focusgroup::FocusgroupMinimumAriaRole(
                 {FocusgroupBehavior::kGrid, FocusgroupFlags::kWrapInline}));
+}
+
+TEST_F(ElementTest, FocusgroupFeedItemMinimumAriaRole) {
+  EXPECT_EQ(ax::mojom::blink::Role::kArticle,
+            focusgroup::FocusgroupItemMinimumAriaRole(
+                {FocusgroupBehavior::kFeed,
+                 FocusgroupFlags::kBlock | FocusgroupFlags::kItemControls}));
 }
 
 TEST_F(ElementTest, MixStyleAttributeAndCSSOMChanges) {
@@ -1508,6 +1597,111 @@ TEST_F(ElementTest, GenerateScrollMarkerGroup) {
   EXPECT_TRUE(scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore));
   EXPECT_FALSE(
       non_scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore));
+}
+
+TEST_F(ElementTest, ChangeScrollMarkerGroupPosition) {
+  SetBodyContent(R"HTML(
+    <style>
+      #scroller {
+        scroll-marker-group: before;
+        overflow: auto;
+      }
+      #item::scroll-marker {
+        content: 'a';
+      }
+    </style>
+    <div id="scroller"><div id="item"></div></div>
+  )HTML");
+
+  Element* scroller = GetElementById("scroller");
+  Element* item = GetElementById("item");
+  UpdateAllLifecyclePhasesForTest();
+
+  PseudoElement* group_before =
+      scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore);
+  PseudoElement* marker = item->GetPseudoElement(kPseudoIdScrollMarker);
+  ASSERT_TRUE(group_before);
+  ASSERT_TRUE(marker);
+  ASSERT_TRUE(group_before->GetLayoutObject());
+  ASSERT_TRUE(marker->GetLayoutObject());
+  EXPECT_TRUE(marker->GetLayoutObject()->IsDescendantOf(
+      group_before->GetLayoutObject()));
+
+  // Switch to 'after'.
+  scroller->SetInlineStyleProperty(CSSPropertyID::kScrollMarkerGroup,
+                                   CSSValueID::kAfter);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore));
+  PseudoElement* group_after =
+      scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupAfter);
+  ASSERT_TRUE(group_after);
+  ASSERT_TRUE(group_after->GetLayoutObject());
+  ASSERT_TRUE(marker->GetLayoutObject());
+  EXPECT_TRUE(marker->GetLayoutObject()->IsDescendantOf(
+      group_after->GetLayoutObject()));
+
+  // Switch back to 'before'.
+  scroller->SetInlineStyleProperty(CSSPropertyID::kScrollMarkerGroup,
+                                   CSSValueID::kBefore);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupAfter));
+  group_before = scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore);
+  ASSERT_TRUE(group_before);
+  ASSERT_TRUE(group_before->GetLayoutObject());
+  ASSERT_TRUE(marker->GetLayoutObject());
+  EXPECT_TRUE(marker->GetLayoutObject()->IsDescendantOf(
+      group_before->GetLayoutObject()));
+
+  // Switch to 'none'.
+  scroller->SetInlineStyleProperty(CSSPropertyID::kScrollMarkerGroup,
+                                   CSSValueID::kNone);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore));
+  EXPECT_FALSE(scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupAfter));
+  EXPECT_FALSE(item->GetPseudoElement(kPseudoIdScrollMarker));
+}
+
+TEST_F(ElementTest, ChangeScrollMarkerGroupMode) {
+  SetBodyContent(R"HTML(
+    <style>
+      #scroller {
+        scroll-marker-group: before tabs;
+        overflow: auto;
+      }
+      #item::scroll-marker {
+        content: 'a';
+      }
+    </style>
+    <div id="scroller"><div id="item"></div></div>
+  )HTML");
+
+  Element* scroller = GetElementById("scroller");
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* group = DynamicTo<ScrollMarkerGroupPseudoElement>(
+      scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore));
+  ASSERT_TRUE(group);
+  EXPECT_EQ(ScrollMarkerGroup::ScrollMarkerMode::kTabs,
+            group->ScrollMarkerGroupMode());
+  LayoutObject* old_layout_object = group->GetLayoutObject();
+  ASSERT_TRUE(old_layout_object);
+
+  scroller->SetInlineStyleProperty(CSSPropertyID::kScrollMarkerGroup,
+                                   "before links");
+  UpdateAllLifecyclePhasesForTest();
+
+  // Ensure a mode change keeps the same pseudo-element.
+  ASSERT_EQ(group,
+            scroller->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore));
+  EXPECT_EQ(ScrollMarkerGroup::ScrollMarkerMode::kLinks,
+            group->ScrollMarkerGroupMode());
+
+  // The layout tree is reattached, so the group gets a new layout object.
+  EXPECT_TRUE(group->GetLayoutObject());
+  EXPECT_NE(old_layout_object, group->GetLayoutObject());
 }
 
 TEST_F(ElementTest, NestedMarkerInheritsFromPseudoParent) {
@@ -1760,6 +1954,7 @@ TEST_F(ElementTest, OverscrollBackdropPseudoElement) {
       <div id="container" overscrollcontainer>
         <div id="menu" overscrollarea></div>
       </div>
+      <button command="toggle-overscroll" commandfor="menu"></button>
       )HTML");
 
     GetDocument().UpdateStyleAndLayoutTree();
@@ -1786,6 +1981,7 @@ TEST_F(ElementTest, OverscrollBackdropPseudoElement) {
       <div id="container" overscrollcontainer>
         <div id="menu" overscrollarea></div>
       </div>
+      <button command="toggle-overscroll" commandfor="menu"></button>
       )HTML");
 
     GetDocument().UpdateStyleAndLayoutTree();
@@ -1824,6 +2020,7 @@ TEST_F(ElementTest, OverscrollBackdropClickDisposeCrash) {
     <div id="container" overscrollcontainer>
       <div id="menu" overscrollarea></div>
     </div>
+    <button command="toggle-overscroll" commandfor="menu"></button>
   )HTML");
 
   GetDocument().UpdateStyleAndLayoutTree();

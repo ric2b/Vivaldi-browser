@@ -9,6 +9,7 @@
 #import "ios/chrome/browser/level_up/model/tasks/task_factories.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
+#import "ios/chrome/browser/shared/public/commands/tab_grid_commands.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ui/base/l10n/l10n_util.h"
@@ -20,30 +21,34 @@ class IncognitoTaskInfo : public TaskInfo {
 
   // TaskInfo implementation.
   TaskType GetTaskType() const override { return TaskType::kIncognito; }
-  std::string GetTitle() const override { return "Go Incognito"; }
+  std::string GetTitle() const override {
+    return l10n_util::GetStringUTF8(IDS_IOS_LEVEL_UP_FEATURE_INCOGNITO);
+  }
   std::string GetTaskDescription() const override {
-    return "Open incognito tabs to browse the web privately";
+    return l10n_util::GetStringUTF8(
+        IDS_IOS_LEVEL_UP_FEATURE_INCOGNITO_DESCRIPTION);
   }
-  std::string GetIconSymbolName() const override {
-    return base::SysNSStringToUTF8(kIncognitoSymbol);
-  }
-  bool IsCustomSymbol() const override { return true; }
+  Symbol GetIconSymbol() const override { return SymbolIncognito; }
   LevelUpTaskCategory GetCategory() const override {
     return LevelUpTaskCategory::kSafety;
   }
   std::string GetTriggerUserAction() const override {
-    return "IncognitoMode_Started";
+    return "MobileIncognitoBrowserShown";
   }
   std::string GetCompletionSnackbarMessage() const override {
     return l10n_util::GetStringUTF8(IDS_IOS_LEVEL_UP_TASK_COMPLETED_INCOGNITO);
   }
   TaskInfo::NavigationAction GetNavigationAction() const override {
-    return base::BindRepeating(^(CommandDispatcher* dispatcher) {
-      id<SceneCommands> handler = HandlerForProtocol(dispatcher, SceneCommands);
-      // TODO(crbug.com/532639936): Also trigger the IPH to swipe right to open
-      // incognito (kIPHiOSTabGridSwipeRightForIncognito) once wired up.
-      [handler displayTabGridInMode:TabGridOpeningMode::kRegular];
-    });
+    return base::BindRepeating(
+        ^(CommandDispatcher* dispatcher, Browser* browser) {
+          id<SceneCommands> sceneHandler =
+              HandlerForProtocol(dispatcher, SceneCommands);
+          [sceneHandler displayTabGridInMode:TabGridOpeningMode::kRegular];
+
+          id<TabGridCommands> tabGridHandler =
+              HandlerForProtocol(dispatcher, TabGridCommands);
+          [tabGridHandler showSwipeToIncognitoIPH];
+        });
   }
 };
 

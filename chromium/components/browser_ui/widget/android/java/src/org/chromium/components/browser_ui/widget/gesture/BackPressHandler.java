@@ -46,6 +46,7 @@ public interface BackPressHandler {
         Type.TAB_HISTORY,
         Type.BOTTOM_SHEET,
         Type.SHOW_READING_LIST,
+        Type.SEND_TAB_TO_SELF,
         Type.VIVALDI_DOUBLE_BACK_PRESS, // Vivaldi
         Type.MINIMIZE_APP_AND_CLOSE_TAB,
         Type.ARCHIVED_TABS_DIALOG,
@@ -82,13 +83,16 @@ public interface BackPressHandler {
         int TAB_HISTORY = 20;
         int NATIVE_PAGE = 21;
         int SHOW_READING_LIST = 22;
+        // Send tab to self must take precedence over minimize app and close tab
+        // to switch back to the parent tab instead of closing or minimizing.
+        int SEND_TAB_TO_SELF = 23;
 
         // Vivaldi VAB-13076: Handlers are dispatched in ascending value order, so this must run
         // before MINIMIZE_APP_AND_CLOSE_TAB (always enabled on Android 12 and earlier)
         // for double-tap-to-exit to consume the final back press.
-        int VIVALDI_DOUBLE_BACK_PRESS = 23;
+        int VIVALDI_DOUBLE_BACK_PRESS = 24;
 
-        int MINIMIZE_APP_AND_CLOSE_TAB = 24;
+        int MINIMIZE_APP_AND_CLOSE_TAB = 25;
         int NUM_TYPES = MINIMIZE_APP_AND_CLOSE_TAB + 1;
     }
 

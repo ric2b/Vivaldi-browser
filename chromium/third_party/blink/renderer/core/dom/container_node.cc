@@ -24,7 +24,7 @@
 #include "third_party/blink/renderer/core/dom/container_node.h"
 
 #include "third_party/blink/renderer/bindings/core/v8/v8_get_html_options.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedparseroptions.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedhtmlparseroptions.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver.h"
 #include "third_party/blink/renderer/core/css/selector_filter.h"
@@ -184,11 +184,18 @@ static inline bool CollectChildrenAndRemoveFromOldParent(
 }
 
 void ContainerNode::ParserTakeAllChildrenFrom(ContainerNode& old_parent) {
-  while (Node* child = old_parent.firstChild()) {
-    // Explicitly remove since appending can fail, but this loop shouldn't be
-    // infinite.
-    old_parent.ParserRemoveChild(*child);
-    ParserAppendChild(child);
+  HeapVector<Member<Node>> children;
+  for (Node* child = old_parent.firstChild(); child;
+       child = child->nextSibling()) {
+    children.push_back(child);
+  }
+  for (Node* child : children) {
+    if (child->parentNode() == &old_parent) {
+      old_parent.ParserRemoveChild(*child);
+      if (!child->ContainsIncludingHostElements(*this)) {
+        ParserAppendChild(child);
+      }
+    }
   }
 }
 
@@ -648,6 +655,13 @@ void ContainerNode::ParserInsertBefore(Node* new_child, Node& next_child) {
   while (ContainerNode* parent = new_child->parentNode())
     parent->ParserRemoveChild(*new_child);
 
+  // Since parser insertions skip dom pre-insertion checks for performance
+  // reasons, we make this particular check here in case removal steps had side
+  // effects.
+  if (new_child->ContainsIncludingHostElements(*this)) {
+    return;
+  }
+
   // This can happen if foster parenting moves nodes into a template
   // content document, but next_child is still a "direct" child of the
   // template.
@@ -1014,7 +1028,6 @@ Node* ContainerNode::RemoveChild(Node* old_child,
   }
 
   {
-    HTMLFrameOwnerElement::PluginDisposeSuspendScope suspend_plugin_dispose;
     TreeOrderedMap::RemoveScope tree_remove_scope;
     StyleEngine& engine = GetDocument().GetStyleEngine();
     StyleEngine::DetachLayoutTreeScope detach_scope(engine);
@@ -1084,7 +1097,6 @@ void ContainerNode::ParserRemoveChild(Node& old_child) {
 
   probe::WillRemoveDOMNode(&old_child);
 
-  HTMLFrameOwnerElement::PluginDisposeSuspendScope suspend_plugin_dispose;
   TreeOrderedMap::RemoveScope tree_remove_scope;
   StyleEngine& engine = GetDocument().GetStyleEngine();
   StyleEngine::DetachLayoutTreeScope detach_scope(engine);
@@ -1128,7 +1140,6 @@ void ContainerNode::RemoveChildren() {
   HeapVector<Member<Node>> removed_nodes;
   const bool children_changed = ChildrenChangedAllChildrenRemovedNeedsList();
   {
-    HTMLFrameOwnerElement::PluginDisposeSuspendScope suspend_plugin_dispose;
     TreeOrderedMap::RemoveScope tree_remove_scope;
     StyleEngine& engine = GetDocument().GetStyleEngine();
     StyleEngine::DetachLayoutTreeScope detach_scope(engine);
@@ -1248,6 +1259,13 @@ void ContainerNode::ParserAppendChild(Node* new_child) {
   // See: fast/parser/execute-script-during-adoption-agency-removal.html
   while (ContainerNode* parent = new_child->parentNode())
     parent->ParserRemoveChild(*new_child);
+
+  // Since parser insertions skip dom pre-insertion checks for performance
+  // reasons, we make this particular check here in case removal steps had side
+  // effects.
+  if (new_child->ContainsIncludingHostElements(*this)) {
+    return;
+  }
 
   if (GetDocument() != new_child->GetDocument())
     GetDocument().adoptNode(new_child, ASSERT_NO_EXCEPTION);
@@ -1866,7 +1884,7 @@ Element* ContainerNode::getElementById(const AtomicString& id) const {
 }
 
 NodeListsNodeData& ContainerNode::EnsureNodeLists() {
-  return UnpackAndRefresh(EnsureRareData().EnsureNodeLists());
+  return EnsureRareData().EnsureNodeLists().RefreshNodeAndUnwrap(*this);
 }
 
 // https://html.spec.whatwg.org/C/#autofocus-delegate
@@ -1955,86 +1973,93 @@ const AtomicString& TrustedTypesInterfaceName(ContainerNode* node) {
 
 WritableStream* ContainerNode::streamAppendHTMLUnsafe(
     ScriptState* script_state,
-    V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions* options,
+    V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions* options,
     ExceptionState& exception_state) {
   std::optional<FragmentParserOptions> resolved_options =
       TrustedTypesCheckForStreaming(
-          FragmentParserOptions::From(options),
-          ExecutionContext::From(script_state), TrustedTypesInterfaceName(this),
+          FragmentParserOptions::From(options), GetExecutionContext(),
+          TrustedTypesInterfaceName(this),
           trusted_types_names::kStreamAppendHTMLUnsafe, exception_state);
   if (!resolved_options) {
     return nullptr;
   }
-  return HTMLStream::Create(
-      script_state, this, nullptr, Sanitizer::Mode::kUnsafe, *resolved_options,
-      TrustedTypesInterfaceName(this),
-      trusted_types_names::kStreamAppendHTMLUnsafe, exception_state);
+
+  ContainerNode* target = TargetForHTMLInsertion();
+  return HTMLStream::Create(script_state, target, nullptr,
+                            Sanitizer::Mode::kUnsafe, *resolved_options,
+
+                            exception_state);
 }
 
 WritableStream* ContainerNode::streamAppendHTML(
     ScriptState* script_state,
     SetHTMLOptions* options,
     ExceptionState& exception_state) {
-  return HTMLStream::Create(
-      script_state, this, nullptr, Sanitizer::Mode::kSafe,
-      FragmentParserOptions(options), TrustedTypesInterfaceName(this),
-      trusted_types_names::kStreamAppendHTML, exception_state);
+  ContainerNode* target = TargetForHTMLInsertion();
+  ;
+  return HTMLStream::Create(script_state, target, nullptr,
+                            Sanitizer::Mode::kSafe,
+                            FragmentParserOptions(options), exception_state);
 }
 
 WritableStream* ContainerNode::streamPrependHTMLUnsafe(
     ScriptState* script_state,
-    V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions* options,
+    V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions* options,
     ExceptionState& exception_state) {
   std::optional<FragmentParserOptions> resolved_options =
       TrustedTypesCheckForStreaming(
-          FragmentParserOptions::From(options),
-          ExecutionContext::From(script_state), TrustedTypesInterfaceName(this),
+          FragmentParserOptions::From(options), GetExecutionContext(),
+          TrustedTypesInterfaceName(this),
           trusted_types_names::kStreamPrependHTMLUnsafe, exception_state);
   if (!resolved_options) {
     return nullptr;
   }
-  return HTMLStream::Create(
-      script_state, this, firstChild(), Sanitizer::Mode::kUnsafe,
-      *resolved_options, TrustedTypesInterfaceName(this),
-      trusted_types_names::kStreamPrependHTMLUnsafe, exception_state);
+
+  ContainerNode* target = TargetForHTMLInsertion();
+  return HTMLStream::Create(script_state, target, target->firstChild(),
+                            Sanitizer::Mode::kUnsafe, *resolved_options,
+                            exception_state);
 }
 
 WritableStream* ContainerNode::streamPrependHTML(
     ScriptState* script_state,
     SetHTMLOptions* options,
     ExceptionState& exception_state) {
-  return HTMLStream::Create(
-      script_state, this, firstChild(), Sanitizer::Mode::kSafe,
-      FragmentParserOptions(options), TrustedTypesInterfaceName(this),
-      trusted_types_names::kStreamPrependHTML, exception_state);
+  ContainerNode* target = TargetForHTMLInsertion();
+  return HTMLStream::Create(script_state, target, target->firstChild(),
+                            Sanitizer::Mode::kSafe,
+                            FragmentParserOptions(options), exception_state);
 }
 
 WritableStream* ContainerNode::streamHTMLUnsafe(
     ScriptState* script_state,
-    V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions* options,
+    V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions* options,
     ExceptionState& exception_state) {
   std::optional<FragmentParserOptions> resolved_options =
       TrustedTypesCheckForStreaming(
-          FragmentParserOptions::From(options),
-          ExecutionContext::From(script_state), TrustedTypesInterfaceName(this),
+          FragmentParserOptions::From(options), GetExecutionContext(),
+          TrustedTypesInterfaceName(this),
           trusted_types_names::kStreamHTMLUnsafe, exception_state);
   if (!resolved_options) {
     return nullptr;
   }
-  return HTMLStream::Create(
-      script_state, this, nullptr, Sanitizer::Mode::kUnsafe, *resolved_options,
-      TrustedTypesInterfaceName(this), trusted_types_names::kStreamHTMLUnsafe,
-      exception_state, [&] { RemoveChildren(); });
+
+  ContainerNode* target = TargetForHTMLInsertion();
+  return HTMLStream::Create(script_state, target, nullptr,
+                            Sanitizer::Mode::kUnsafe, *resolved_options,
+
+                            exception_state, [&] { target->RemoveChildren(); });
 }
 
 WritableStream* ContainerNode::streamHTML(ScriptState* script_state,
                                           SetHTMLOptions* options,
                                           ExceptionState& exception_state) {
-  return HTMLStream::Create(script_state, this, nullptr, Sanitizer::Mode::kSafe,
+  ContainerNode* target = TargetForHTMLInsertion();
+  return HTMLStream::Create(script_state, target, nullptr,
+                            Sanitizer::Mode::kSafe,
                             FragmentParserOptions(options),
-                            TrustedTypesInterfaceName(this),
-                            trusted_types_names::kStreamHTML, exception_state,
-                            [&] { RemoveChildren(); });
+
+                            exception_state, [&] { target->RemoveChildren(); });
 }
 
 void ContainerNode::appendHTML(const String& html,
@@ -2052,7 +2077,7 @@ void ContainerNode::appendHTML(const String& html,
 
 void ContainerNode::appendHTMLUnsafe(
     const V8UnionStringOrTrustedHTML* html,
-    V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions* options,
+    V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions* options,
     ExceptionState& exception_state) {
   const AtomicString& interface_name = IsElementNode()
                                            ? trusted_types_names::kElement
@@ -2092,7 +2117,7 @@ void ContainerNode::prependHTML(const String& html,
 
 void ContainerNode::prependHTMLUnsafe(
     const V8UnionStringOrTrustedHTML* html,
-    V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions* options,
+    V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions* options,
     ExceptionState& exception_state) {
   const AtomicString& interface_name = IsElementNode()
                                            ? trusted_types_names::kElement
@@ -2126,11 +2151,8 @@ void ContainerNode::InsertHTMLBefore(Node* ref_child,
   }
   if (DocumentFragment* fragment =
           ParseHTMLFragment(html, config, options, exception_state)) {
-    ContainerNode* container = this;
-    if (auto* template_element = DynamicTo<HTMLTemplateElement>(this)) {
-      container = template_element->content();
-    }
-    container->InsertBefore(fragment, ref_child, exception_state);
+    TargetForHTMLInsertion()->InsertBefore(fragment, ref_child,
+                                           exception_state);
   }
 }
 void ContainerNode::ReplaceChildWithHTML(Node* ref_child,
@@ -2143,12 +2165,17 @@ void ContainerNode::ReplaceChildWithHTML(Node* ref_child,
   }
   if (DocumentFragment* fragment =
           ParseHTMLFragment(html, config, options, exception_state)) {
-    ContainerNode* container = this;
-    if (auto* template_element = DynamicTo<HTMLTemplateElement>(this)) {
-      container = template_element->content();
-    }
-    container->ReplaceChild(fragment, ref_child, exception_state);
+    TargetForHTMLInsertion()->ReplaceChild(fragment, ref_child,
+                                           exception_state);
   }
+}
+
+ContainerNode* ContainerNode::TargetForHTMLInsertion() {
+  if (auto* template_element = DynamicTo<HTMLTemplateElement>(this)) {
+    return template_element->content();
+  }
+
+  return this;
 }
 
 }  // namespace blink

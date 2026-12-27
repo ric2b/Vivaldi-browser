@@ -20,6 +20,7 @@
 #include "ui/android/ui_android_export.h"
 #include "ui/android/ui_android_jni_headers/WindowAndroid_shared_jni.h"
 #include "ui/android/view_android.h"
+#include "ui/color/color_provider_source.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/vector2d_f.h"
 #include "ui/gfx/overlay_transform.h"
@@ -39,8 +40,18 @@ class WindowAndroidObserver;
 
 // Android implementation of the activity window.
 // WindowAndroid is also the root of a ViewAndroid tree.
-class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid {
+class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
+                                        public ColorProviderSource {
  public:
+  // ui::ColorProviderSource:
+  const ColorProvider* GetColorProvider() const override;
+  RendererColorMap GetRendererColorMap(
+      ColorProviderKey::ColorMode color_mode,
+      ColorProviderKey::ForcedColors forced_colors) const override;
+  ColorProviderKey GetColorProviderKey() const override;
+
+  base::android::ScopedJavaLocalRef<jobject> GetContext() const;
+  int64_t GetContextHash() const;
   // Intended for unittests only.
   class ScopedWindowAndroidForTesting {
    public:
@@ -162,6 +173,11 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid {
 
   static std::unique_ptr<ScopedWindowAndroidForTesting> CreateForTesting();
 
+  // Allows unit tests to simulate whether a ColorProviderBridge exists without
+  // registering real Java bridge singletons.
+  ColorProviderKey GetColorProviderKeyForTesting(
+      bool has_color_provider_bridge) const;
+
   // This should return the same Display as Screen::GetDisplayNearestWindow
   // except the color space depends on the status of this particular window
   // rather than the display itself.
@@ -210,6 +226,9 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid {
   // ViewAndroid overrides.
   WindowAndroid* GetWindowAndroid() const override;
 
+  ColorProviderKey GetColorProviderKeyImpl(
+      bool has_color_provider_bridge) const;
+
   // The ID of the display that this window belongs to.
   int display_id() const { return display_id_; }
 
@@ -247,7 +266,7 @@ inline ui::WindowAndroid* FromJniType<ui::WindowAndroid*>(
 template <>
 inline ScopedJavaLocalRef<jobject> ToJniType(JNIEnv* env,
                                              ui::WindowAndroid* obj) {
-  return obj->GetJavaObject();
+  return obj ? obj->GetJavaObject() : nullptr;
 }
 }  // namespace jni_zero
 

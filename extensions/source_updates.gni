@@ -9,15 +9,6 @@ if (vivaldi_build_tests) {
   }
 }
 
-if (!is_android) {
-  update_target("//chrome/common:common_lib") {
-    sources -= [ "initialize_extensions_client.cc" ]
-    sources +=
-        [ "//vivaldi/extensions/vivaldi_initialize_extensions_client.cc" ]
-    deps += [ "//vivaldi/extensions:extensions_client" ]
-  }
-}
-
 update_target("//extensions/renderer:renderer") {
   sources += [
     "//vivaldi/extensions/renderer/vivaldi_extension_frame_helper.cc",
@@ -50,7 +41,6 @@ update_template_instance("//chrome/common/extensions/api:manifest_features") {
 update_target("//extensions/browser:browser_sources") {
   sources += [
     "//vivaldi/extensions/api/events/vivaldi_ui_events.h",
-    "//vivaldi/extensions/api/events/vivaldi_ui_events_keys.cc",
     "//vivaldi/extensions/api/extension_action_utils/vivaldi_extension_host.cc",
     "//vivaldi/extensions/api/extension_action_utils/vivaldi_extension_host.h",
     "//vivaldi/extensions/api/web_view_private/parent_tab_user_data.cpp",
@@ -61,8 +51,18 @@ update_target("//extensions/browser:browser_sources") {
     "//vivaldi/extensions/vivaldi_extension_prefs.cc",
     "//vivaldi/extensions/vivaldi_extensions_guest_view.cc",
   ]
+  # VAB-13437: SendKeyboardShortcutEvent only feeds the Vivaldi UI; its sole
+  # Android-built caller is already guarded out.
+  if (!is_android) {
+    sources += [ "//vivaldi/extensions/api/events/vivaldi_ui_events_keys.cc" ]
+  }
+
+  # Vivaldi VAB-12623: tab_search mojo_bindings is desktop-only
+  # (asserts is_linux/chromeos/win/mac); not available on desktop-android.
+  if (!is_android) {
+    deps += [ "//chrome/browser/ui/webui/tab_search:mojo_bindings" ]
+  }
   deps += [
-    "//chrome/browser/ui/webui/tab_search:mojo_bindings",
     "//chrome/common:mojo_bindings",
     "//components/custom_handlers",
     "//components/language_detection/content/common",
@@ -71,14 +71,19 @@ update_target("//extensions/browser:browser_sources") {
     "//components/translate/content/browser",
     "//third_party/blink/public:blink_headers",
     "//vivaldi/browser:features",
-    "//vivaldi/extensions/helper",
 
     # #"//vivaldi/extensions/api:apis", !!!DO NOT!!! re-enable, causes link
     # errors for linux debug builds
-    "//vivaldi/extensions/schema",
     "//vivaldi/extensions/tools",
     "//vivaldi/prefs:prefs_files_generator",
   ]
+
+  if (!is_android) {
+    deps += [
+      "//vivaldi/extensions/helper",
+      "//vivaldi/extensions/schema",
+    ]
+  }
 }
 
 update_target("//extensions/common:common") {

@@ -45,10 +45,8 @@
 <translation id="2141974047387702305">Παρουσιάστηκε σφάλμα κατά τη λήψη αρχείων ενημέρωσης. Ελέγξτε τη σύνδεσή σας στο διαδίκτυο και δοκιμάστε ξανά αργότερα.</translation>
 <translation id="2142146492302700970">Δεν ήταν δυνατή η εύρεση της καταχώρησης 'encrypted_key' για το προφίλ προέλευσης</translation>
 <translation id="2209970441698102782">Δεν ήταν δυνατή η εύρεση του Local State για το προφίλ προέλευσης</translation>
-<translation id="2225863440766607138">Ιχνηλάτες</translation>
 <translation id="2226825946708954262">⚠ Συνεχίστε με Απώλεια Δεδομένων</translation>
 <translation id="2339641773402824483">Ελεγχος για ενημερώσεις...</translation>
-<translation id="2429571091666452569">Από τη λίστα:</translation>
 <translation id="2441056087170876076">Τέρας 2</translation>
 <translation id="2443880093901730341">Αποτυχία ερωτήματος στη βάση δεδομένων ιστορικού</translation>
 <translation id="2444387452209867610">Εισαγωγή Σημείωσης</translation>
@@ -84,7 +82,6 @@
 <translation id="3259769196742189631">Επικύρωση</translation>
 <translation id="3291915639428159043">Αποκλείστηκε η αυτόματη αναπαραγωγή</translation>
 <translation id="3302905971452834934">Τέρας 1</translation>
-<translation id="3308738399950580893">Διαφημίσεις</translation>
 <translation id="3334610655141903168">(χωρίς τίτλο)</translation>
 <translation id="3372505110412186107">Το Vivaldi <ph name="VERSION" /> είναι προς το παρόν η πιο πρόσφατη διαθέσιμη έκδοση.</translation>
 <translation id="3378346665180477942">Μη έγκυρο αρχείο σελιδοδεικτών</translation>
@@ -102,7 +99,6 @@
 <translation id="3588820906588687999">Άνοιγμα Εικόνας σε Νέα Καρτέλα</translation>
 <translation id="3601066750251199488">Τέρας 3</translation>
 <translation id="3620979700683094848">Οι ιστότοποι μπορούν να αναπαράγουν αυτόματα βίντεο</translation>
-<translation id="3650023731264842343">Κατά τη φόρτωση της ακόλουθης σελίδας:</translation>
 <translation id="3658651522139217005">Opera GX</translation>
 <translation id="3680031241659195730">Μια νέα έκδοση του Vivaldi είναι διαθέσιμη!</translation>
 <translation id="3694122362646626770">Ιστοσελίδες</translation>
@@ -116,7 +112,6 @@
 <translation id="3822431842304177896">Νέο Διαχωριστικό</translation>
 <translation id="3832132597516774400">Τοπίο 5</translation>
 <translation id="3861977424605124250">Εμφάνιση κατά την εκκίνηση</translation>
-<translation id="3894751534882749287">Αν θέλετε να προβάλετε τη σελίδα ούτως ή άλλως, μπορείτε να αλλάξετε το επίπεδο προστασίας παρακολούθησης στο αναδυόμενο παράθυρο Αποκλεισμού Παρακολούθησης ή κάνοντας κλικ στο κουμπί Επιτρέπεται</translation>
 <translation id="3914946330804881301">Εισαγωγή από Opera</translation>
 <translation id="3921292902397893431">Τέρας 8</translation>
 <translation id="3943857333388298514">Επικόλληση</translation>
@@ -152,7 +147,6 @@
 <translation id="4636708767492582204">Αποστολή μέσω Ηλεκτρονικού Ταχυδρομείου</translation>
 <translation id="4677434526832593569">Ζώο 8</translation>
 <translation id="4729666228450010210">Δεν ήταν δυνατή η ανάγνωση του αρχείου ταχείας κλήσης</translation>
-<translation id="4736016046474602958">Αποκλεισμός Παρακολούθησης</translation>
 <translation id="474217410105706308">Σίγαση Καρτέλας</translation>
 <translation id="4861715717329665002">Αυτόματα αποθηκευμένες περίοδοι σύνδεσης</translation>
 <translation id="4881695831933465202">Άνοιγμα</translation>
@@ -192,7 +186,6 @@
 <translation id="6234173136417926046">Χρήση Εικόνας ως Φόντο της Αρχικής Σελίδας</translation>
 <translation id="630690498669249215">Αρχείο Σελιδοδεικτών Opera</translation>
 <translation id="6339818817272922368">Τοπικός Λογαριασμός</translation>
-<translation id="6376435169746695498">Η φόρτωση αυτής της σελίδας εμποδίστηκε από ένα αντίστοιχο <ph name="BLOCKER_NAME" /></translation>
 <translation id="6398710281890660037">Ασφαλίστε το προφίλ μου</translation>
 <translation id="6438786710866753178">Τοπίο 4</translation>
 <translation id="6477028720702061455">Επιλέξτε το φάκελο προφίλ Opera για εισαγωγή</translation>
@@ -215,7 +208,6 @@
 <translation id="7086554968911045110">Τοπίο 7</translation>
 <translation id="7099506190679014195">Ασφαλής αναβάθμιση αποθήκευσης κλειδιών</translation>
 <translation id="7111492742514999492">Τοπίο 9</translation>
-<translation id="7113310725918019676">Επιτρέψτε <ph name="BLOCKED_TYPE" /> από <ph name="DOMAIN" /></translation>
 <translation id="7230790743794586907">Δεν ήταν δυνατή η πρόσβαση στο αρχείο της βάσης δεδομένων συνδέσεων</translation>
 <translation id="7277237102285741596">https://vivaldi.com/blog/manifest-v3-webrequest-and-ad-blockers/</translation>
 <translation id="7283555985781738399">Λειτουργία επισκέπτη</translation>
@@ -223,7 +215,6 @@
 <translation id="7321500017121629018">Ενεργό χθες</translation>
 <translation id="7337881442233988129">Chromium</translation>
 <translation id="7382439465323652245">Δεν ήταν δυνατή η εύρεση της καταχώρησης 'os_crypt' για το προφίλ προέλευσης</translation>
-<translation id="7421665776469827022">Δεδομένα που αποθηκεύτηκαν</translation>
 <translation id="7454640759045234067">Ιχνηλάτες που αποκλείστηκαν</translation>
 <translation id="7508642657131162635">Οι ρυθμίσεις του Brave σας δεν είναι διαθέσιμες όσο ο browser είναι σε λειτουργία. Για να εισαγάγετε αυτές τις ρυθμίσεις στο Vivaldi, αποθηκεύστε την εργασία σας και κλείστε όλα τα παράθυρα του Brave. Στη συνέχεια, κάντε κλικ στο Συνέχεια.</translation>
 <translation id="7515032462649518126">Επιλογή προσαρμοσμένης εικόνας avatar</translation>
@@ -244,7 +235,6 @@
 <translation id="8034402064393340023">Η δέσμευσή μας για την προστασία της ιδιωτικότητάς σας</translation>
 <translation id="8044382196220116469">Να μην επιτρέπεται στους ιστότοπους η αυτόματη αναπαραγωγή βίντεο</translation>
 <translation id="8099620695029051217">Αντιγραφή της Διεύθυνσης της Σελίδας</translation>
-<translation id="8119307142152921512">ιχνηλάτες και διαφημίσεις</translation>
 <translation id="8197810018650377191">Προσθήκη Σελίδας στους Σελιδοδείκτες</translation>
 <translation id="8248593573177859437">Έκθεση Απορρήτου</translation>
 <translation id="8261506727792406068">Διαγραφή</translation>
@@ -271,7 +261,6 @@
 <translation id="8894900864683381599">Προσθήκη Συνδέσμου σε Πίνακα Ιστού</translation>
 <translation id="8912720443398351457">Θέλετε πραγματικά να κλείσετε τον Vivaldi;</translation>
 <translation id="8924818205225323428">Το αρχείο ιστορικού δεν υπάρχει</translation>
-<translation id="8940028675168378100">Αποκλείστηκε από <ph name="BLOCKER_NAME" /></translation>
 <translation id="8947109330183116400">Επιλέξτε αρχείο σελιδοδεικτών HTML</translation>
 <translation id="9017566390391482291">Επιλέξτε το φάκελο προφίλ Vivaldi για εισαγωγή</translation>
 <translation id="9048058608784130603">Εκκρεμεί ενημέρωση <ph name="VERSION" /></translation>
@@ -285,7 +274,6 @@
 <translation id="9149866541089851383">Επεξεργασία...</translation>
 <translation id="9157539936604258187">Άνοιγμα Συνδέσμου</translation>
 <translation id="9169060351863393881">Opera 12.x</translation>
-<translation id="9180553614777056266">Αποκλεισμός Διαφημίσεων</translation>
 <translation id="9188210215803842004">Λεπτομέρειες Ιστοσελίδων και Ιχνηλατών</translation>
 <translation id="939305735877869636">Brave</translation>
 <translation id="970294721402795299">Τοπίο 16</translation>

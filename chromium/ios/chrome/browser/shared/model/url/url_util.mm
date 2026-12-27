@@ -166,10 +166,17 @@ NSSet<NSString*>* GetItmsSchemes() {
                        // There's no evidence that itms-bookss is actually
                        // supported, but over-inclusion costs less than
                        // under-inclusion.
+
+#if defined(VIVALDI_BUILD) // Skip changes (else block) from chromium that
+                           //triggers appstore rejection specially itms-services
+                       @"itms-books", @"itms-bookss", nil];
+#else
                        @"itms-books", @"itms-bookss", @"itms-services",
                        @"itms-beta", @"itms-betas", @"itms-watch",
                        @"itms-watchs", @"itms-podcasts", @"itms-podcastss",
                        nil];
+#endif // End Vivaldi
+
   });
   return schemes;
 }

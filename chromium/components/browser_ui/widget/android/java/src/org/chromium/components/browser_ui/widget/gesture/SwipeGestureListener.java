@@ -161,6 +161,12 @@ public class SwipeGestureListener extends SimpleOnGestureListener {
      * @return Whether the event has been consumed.
      */
     public boolean onTouchEvent(MotionEvent event) {
+        // Vivaldi VAB-13819
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && mDirection != ScrollDirection.UNKNOWN) {
+            if (mHandler != null) mHandler.onSwipeFinished();
+            mDirection = ScrollDirection.UNKNOWN;
+        }
         boolean consumed = mGestureDetector.onTouchEvent(event);
 
         if (mHandler != null) {

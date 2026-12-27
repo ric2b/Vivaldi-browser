@@ -34,18 +34,17 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(TabStateAndLogsImpl);
 
 class TabStateAndLogsImpl::PotentialPopupRecord {
  public:
-  PotentialPopupRecord(base::WeakPtr<StateAndLogsImpl> state_and_logs,
-                       RuleGroup group,
-                       GURL initial_url,
-                       bool disable_generic_rules_for_popup_check,
-                       bool disable_generic_rules_for_popunder_check,
-                       content::WebContents* opener,
-                       content::RenderFrameHost* opener_frame,
-                       content::WebContents* target,
-                       base::OnceClosure on_destruct,
-                       base::OnceClosure self_destruct)
+  PotentialPopupRecord(
+      base::WeakPtr<StateAndLogsImpl> state_and_logs,
+      GURL initial_url,
+      BlockingCategories disable_generic_rules_for_popup_check,
+      BlockingCategories disable_generic_rules_for_popunder_check,
+      content::WebContents* opener,
+      content::RenderFrameHost* opener_frame,
+      content::WebContents* target,
+      base::OnceClosure on_destruct,
+      base::OnceClosure self_destruct)
       : state_and_logs_(state_and_logs),
-        group_(group),
         target_url_(initial_url),
         opener_page_url_(opener->GetPrimaryMainFrame()->GetLastCommittedURL()),
         opener_page_origin_(
@@ -84,7 +83,7 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
   PotentialPopupRecord& operator=(const PotentialPopupRecord&) = delete;
 
   void UpdateTargetUrl(GURL url,
-                       const ActivationResults& activations,
+                       const ActivationStates& activations,
                        bool from_trusted_click) {
     if (close_opener_on_target_navigation_) {
       CloseOpener();
@@ -106,14 +105,15 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
 
     target_url_ = url;
 
-    is_potential_popup_ = !from_trusted_click &&
-                          !activations.IsDocumentDecision(RuleDecision::kPass);
+    if (!from_trusted_click) {
+      is_potential_popup_ = activations.GetActiveCategories();
+    }
 
     disable_generic_rules_for_popunder_check_ =
-        activations.by_type[ActivationType::kGenericBlock].IsDecision(
-            RuleDecision::kPass);
+        activations.HasActivationDecision(ActivationType::kGenericBlock,
+                                          RuleDecision::kPass);
 
-    if (!is_potential_popup_) {
+    if (is_potential_popup_.empty()) {
       return;
     }
 
@@ -122,7 +122,7 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
 
   void UpdateOpenerUrl(GURL url,
                        url::Origin origin,
-                       const ActivationResults& activations) {
+                       const ActivationStates& activations) {
     if (opener_page_url_ == url) {
       return;
     }
@@ -130,17 +130,16 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
     opener_page_url_ = url;
     opener_page_origin_ = origin;
 
-    is_potential_popunder_ =
-        !activations.IsDocumentDecision(RuleDecision::kPass);
+    is_potential_popunder_ = activations.GetActiveCategories();
 
-    if (!is_potential_popunder_.value_or(false)) {
+    if (is_potential_popunder_->empty()) {
       return;
     }
 
     if (!opener_frame_origin_) {
       disable_generic_rules_for_popup_check_ =
-          activations.by_type[ActivationType::kGenericBlock].IsDecision(
-              RuleDecision::kPass);
+          activations.HasActivationDecision(ActivationType::kGenericBlock,
+                                            RuleDecision::kPass);
     }
 
     DoPopupBlocking();
@@ -166,10 +165,11 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
       return;
     }
 
-    if (is_potential_popup_ && CanFilterUrl(target_url_, true) &&
+    if (CanFilterUrl(target_url_, true) &&
         state_and_logs_->IsPopup(
-            group_, opener_frame_origin_.value_or(opener_page_origin_),
-            target_url_, disable_generic_rules_for_popup_check_)) {
+            is_potential_popup_,
+            opener_frame_origin_.value_or(opener_page_origin_), target_url_,
+            disable_generic_rules_for_popup_check_)) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE,
           base::BindOnce(&content::WebContents::Close, target_->GetWeakPtr()));
@@ -183,7 +183,8 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
     if (opener_ && is_potential_popunder_ &&
         CanFilterUrl(opener_page_url_, true) &&
         state_and_logs_->IsPopunder(
-            group_, opener_page_url_, url::Origin::Create(target_url_),
+            *is_potential_popunder_, opener_page_url_,
+            url::Origin::Create(target_url_),
             disable_generic_rules_for_popunder_check_)) {
       if (seen_target_navigation_) {
         CloseOpener();
@@ -211,7 +212,6 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
   }
 
   base::WeakPtr<StateAndLogsImpl> state_and_logs_;
-  RuleGroup group_;
   GURL target_url_;
   GURL opener_page_url_;
   url::Origin opener_page_origin_;
@@ -221,12 +221,12 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
   bool seen_target_navigation_ = false;
   // Set to false initially as we want to wait until the navigation has started
   // to know if it's from a trusted link, before making any decision.
-  bool is_potential_popup_ = false;
+  BlockingCategories is_potential_popup_;
   // This gets set only once there is a url change for the opener. Until there
   // is, we assume this is not a popunder.
-  std::optional<bool> is_potential_popunder_;
-  bool disable_generic_rules_for_popup_check_;
-  bool disable_generic_rules_for_popunder_check_;
+  std::optional<BlockingCategories> is_potential_popunder_;
+  BlockingCategories disable_generic_rules_for_popup_check_;
+  BlockingCategories disable_generic_rules_for_popunder_check_;
   bool close_opener_on_target_navigation_ = false;
 
   base::OnceClosure self_destruct_;
@@ -236,13 +236,13 @@ class TabStateAndLogsImpl::PotentialPopupRecord {
 
 TabStateAndLogsImpl::~TabStateAndLogsImpl() = default;
 
-void TabStateAndLogsImpl::OnUrlBlocked(RuleGroup group, GURL url) {
-  TabBlockedUrlInfo& blocked_urls = !has_ongoing_navigation_
-                                        ? blocked_urls_[group]
-                                        : new_blocked_urls_[group];
+void TabStateAndLogsImpl::OnUrlBlocked(GURL url, RuleSource::Purpose purpose) {
+  TabBlockedUrlInfo& blocked_urls =
+      !has_ongoing_navigation_ ? blocked_urls_ : new_blocked_urls_;
 
   blocked_urls.total_count++;
-  blocked_urls.blocked_urls[url.spec()].blocked_count++;
+  blocked_urls.count_per_purpose[purpose]++;
+  blocked_urls.blocked_urls[purpose][url.spec()].blocked_count++;
 }
 
 void TabStateAndLogsImpl::SetAdQueryTriggers(
@@ -262,6 +262,14 @@ void TabStateAndLogsImpl::SetAdQueryTriggers(
   ad_attribution_enabled_ = false;
 }
 
+bool TabStateAndLogsImpl::IsAdAttributionEnabled() const {
+  return ad_attribution_enabled_;
+}
+
+bool TabStateAndLogsImpl::PreventDocumentBlockingForAdAttribution() const {
+  return !ad_query_triggers_.empty();
+}
+
 std::optional<RulesIndex::AdAttributionMatchParams>
 TabStateAndLogsImpl::GetAdAttributionMatchParams() const {
   if (current_ad_landing_domain_.empty() || !is_on_ad_landing_site_) {
@@ -269,8 +277,8 @@ TabStateAndLogsImpl::GetAdAttributionMatchParams() const {
   }
 
   return RulesIndex::AdAttributionMatchParams{
-      .ad_trigger_ = current_ad_trigger_,
-      .ad_click_domain_ = current_ad_click_domain_};
+      .ad_trigger = current_ad_trigger_,
+      .ad_click_domain = current_ad_click_domain_};
 }
 
 void TabStateAndLogsImpl::OnMatchedAttributionTracker(const GURL& url) {
@@ -282,42 +290,43 @@ void TabStateAndLogsImpl::OnMatchedAttributionTracker(const GURL& url) {
 }
 
 void TabStateAndLogsImpl::SetPotentialPopup(
-    RuleGroup group,
     GURL initial_url,
-    bool initial_disable_generic_rules_for_popup_check,
-    bool initial_disable_generic_rules_for_popunder_check,
+    BlockingCategories initial_disable_generic_rules_for_popup_check,
+    BlockingCategories initial_disable_generic_rules_for_popunder_check,
     content::WebContents* opener,
     content::RenderFrameHost* opener_frame,
     base::OnceClosure on_destruct) {
   // Unretained is OK, since we own the record and it owns the closure.
-  potential_popup_record_[group] = std::make_unique<PotentialPopupRecord>(
-      state_and_logs_, group, initial_url,
+  potential_popup_record_ = std::make_unique<PotentialPopupRecord>(
+      state_and_logs_, initial_url,
       initial_disable_generic_rules_for_popup_check,
       initial_disable_generic_rules_for_popunder_check, opener, opener_frame,
       web_contents(), std::move(on_destruct),
       base::BindOnce(
-          [](base::WeakPtr<content::WebContents> web_contents,
-             RuleGroup group) {
+          [](base::WeakPtr<content::WebContents> web_contents) {
             if (!web_contents) {
               return;
             }
             TabStateAndLogsImpl::FromWebContents(web_contents.get())
-                ->potential_popup_record_[group]
-                .reset();
+                ->potential_popup_record_.reset();
           },
-          web_contents()->GetWeakPtr(), group));
+          web_contents()->GetWeakPtr()));
 }
 
 void TabStateAndLogsImpl::UpdatePotentialPopup(
-    RuleGroup group,
     content::NavigationHandle* navigation_handle) {
   if (!navigation_handle->IsInMainFrame()) {
     return;
   }
 
-  const ActivationResults& activations =
+  if (!potential_popup_record_ && potential_popups_.empty()) {
+    // Avoid calculating activations if unnecessary.
+    return;
+  }
+
+  const ActivationStates& activations =
       NavigationTrackerImpl::GetForNavigationHandle(*navigation_handle)
-          ->GetActivations(group);
+          ->GetActivations();
 
   // NOTE: The way we determine whether a click is trusted is probably not fully
   // correct. Ideally, VivaldiIsFromTrustedEvent should tell us the whole
@@ -325,21 +334,21 @@ void TabStateAndLogsImpl::UpdatePotentialPopup(
   // details too early. The code paths related to using guest view seem to
   // contribute to this issue. Testing for HasUserGesture in addition should
   // mitigate those scenarios to an extent.
-  if (potential_popup_record_[group]) {
-    potential_popup_record_[group]->UpdateTargetUrl(
+  if (potential_popup_record_) {
+    potential_popup_record_->UpdateTargetUrl(
         navigation_handle->GetURL(), activations,
         navigation_handle->VivaldiIsFromTrustedEvent() &&
             navigation_handle->HasUserGesture());
   }
-  for (content::WebContents* potential_popup : potential_popups_[group]) {
+  for (content::WebContents* potential_popup : potential_popups_) {
     TabStateAndLogsImpl::FromWebContents(potential_popup)
-        ->potential_popup_record_[group]
-        ->UpdateOpenerUrl(navigation_handle->GetURL(),
-                          url::Origin::Resolve(
-                              navigation_handle->GetURL(),
-                              navigation_handle->GetInitiatorOrigin().value_or(
-                                  url::Origin())),
-                          activations);
+        ->potential_popup_record_->UpdateOpenerUrl(
+            navigation_handle->GetURL(),
+            url::Origin::Resolve(
+                navigation_handle->GetURL(),
+                navigation_handle->GetInitiatorOrigin().value_or(
+                    url::Origin())),
+            activations);
   }
 }
 
@@ -355,8 +364,8 @@ bool TabStateAndLogsImpl::IsOnAdLandingSite() const {
 }
 
 const TabStateAndLogs::TabBlockedUrlInfo&
-TabStateAndLogsImpl::GetBlockedUrlsInfo(RuleGroup group) const {
-  return blocked_urls_[group];
+TabStateAndLogsImpl::GetBlockedUrlsInfo() const {
+  return blocked_urls_;
 }
 
 void TabStateAndLogsImpl::MaybeAddNavigationThrottle(
@@ -385,10 +394,7 @@ void TabStateAndLogsImpl::DidStartNavigation(
   // No point in calculating this in bfcache navigation as it would just be
   // thrown away
   if (!navigation_handle->IsServedFromBackForwardCache()) {
-    for (auto group :
-         {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-      UpdatePotentialPopup(group, navigation_handle);
-    }
+    UpdatePotentialPopup(navigation_handle);
   }
 
   if (navigation_handle->IsSameDocument() ||
@@ -397,6 +403,14 @@ void TabStateAndLogsImpl::DidStartNavigation(
   }
 
   has_ongoing_navigation_ = true;
+
+  ad_attribution_enabled_ =
+      ad_attribution_enabled_ ||
+      !NavigationTrackerImpl::GetForNavigationHandle(*navigation_handle)
+           ->GetActivations()
+           .HasActivationDecision(ActivationType::kAttributeAds,
+                                  RuleDecision::kPass)
+           .empty();
 
   // Whether the navigation was initiated by the renderer process. Examples of
   // renderer-initiated navigations include:
@@ -410,6 +424,9 @@ void TabStateAndLogsImpl::DidStartNavigation(
   if ((navigation_handle->GetPageTransition() &
        ui::PAGE_TRANSITION_IS_REDIRECT_MASK) ||
       (is_renderer_initiated_load && !is_user_gesture)) {
+    if (enable_attribution_on_redirect_ && ad_query_triggers_.empty()) {
+      ad_attribution_enabled_ = true;
+    }
     DoQueryTriggerCheck(navigation_handle->GetURL());
     return;
   }
@@ -418,8 +435,9 @@ void TabStateAndLogsImpl::DidStartNavigation(
   // navigation. We might have cancelled ongoing navigations before starting
   // this one, so make sure we remove the records from any previous
   // navigation attempt.
-  new_blocked_urls_ = RuleGroupArray<TabBlockedUrlInfo>();
+  new_blocked_urls_ = TabBlockedUrlInfo();
   new_allowed_attribution_trackers_.clear();
+  enable_attribution_on_redirect_ = false;
   ad_query_triggers_.clear();
 }
 
@@ -428,9 +446,7 @@ void TabStateAndLogsImpl::DidRedirectNavigation(
   // It wouldn't make sense for a redirect to happen when a document is served
   // from the bf cache
   CHECK(!navigation_handle->IsServedFromBackForwardCache());
-  for (auto group : {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-    UpdatePotentialPopup(group, navigation_handle);
-  }
+  UpdatePotentialPopup(navigation_handle);
 
   if (navigation_handle->IsSameDocument() ||
       !navigation_handle->IsInPrimaryMainFrame()) {
@@ -444,17 +460,14 @@ void TabStateAndLogsImpl::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
   if (navigation_handle->HasCommitted() && !navigation_handle->IsErrorPage() &&
       !navigation_handle->IsServedFromBackForwardCache()) {
-    for (auto group :
-         {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-      // Run this one more time, in case this class was only instanciated very
-      // late during navigation.
-      UpdatePotentialPopup(group, navigation_handle);
-    }
+    // Run this one more time, in case this class was only instanciated very
+    // late during navigation.
+    UpdatePotentialPopup(navigation_handle);
   }
 
   if (navigation_handle->HasCommitted()) {
-    DocumentState::CreateForCurrentDocument(
-        navigation_handle->GetRenderFrameHost(), navigation_handle);
+    NavigationTrackerImpl::GetForNavigationHandle(*navigation_handle)
+        ->Finalize();
   }
 
   if (navigation_handle->IsSameDocument() ||
@@ -468,15 +481,12 @@ void TabStateAndLogsImpl::DidFinishNavigation(
     return;
   }
 
-  ad_attribution_enabled_ = false;
-  for (auto group : {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-    if (DocumentState::GetActivations(group,
-                                      navigation_handle->GetRenderFrameHost())
-            .by_type[ActivationType::kAttributeAds]
-            .IsDecision(RuleDecision::kPass)) {
-      ad_attribution_enabled_ = true;
-    }
-  }
+  enable_attribution_on_redirect_ = ad_attribution_enabled_;
+  ad_attribution_enabled_ =
+      !DocumentState::GetActivations(navigation_handle->GetRenderFrameHost())
+           .HasActivationDecision(ActivationType::kAttributeAds,
+                                  RuleDecision::kPass)
+           .empty();
 
   if (!current_ad_landing_domain_.empty()) {
     if (current_ad_landing_domain_ ==
@@ -494,7 +504,7 @@ void TabStateAndLogsImpl::DidFinishNavigation(
     }
   }
 
-  blocked_urls_.swap(new_blocked_urls_);
+  blocked_urls_ = std::move(new_blocked_urls_);
   allowed_attribution_trackers_.swap(new_allowed_attribution_trackers_);
 }
 
@@ -548,46 +558,51 @@ void TabStateAndLogsImpl::DidOpenRequestedURL(
       !renderer_initiated || started_from_context_menu) {
     return;
   }
-  for (auto group : {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-    const ActivationResults& opener_activations =
-        DocumentState::GetActivations(group, source_render_frame_host);
-    if (opener_activations.IsDocumentDecision(RuleDecision::kPass)) {
-      continue;
-    }
 
-    std::optional<ActivationResults> target_activations =
-        state_and_logs_->GetLocalActivations(group, url::Origin::Create(url),
-                                             url);
-    bool initial_disable_generic_rules_for_popunder_check = false;
-    if (target_activations) {
-      if (target_activations->IsDocumentDecision(RuleDecision::kPass)) {
-        continue;
+  std::optional<ActivationStatesImpl> target_activations;
+  BlockingCategories initial_disable_generic_rules_for_popup_check;
+  if (state_and_logs_) {
+    if (state_and_logs_->IsServiceLoaded()) {
+      const ActivationStates& opener_activations =
+          DocumentState::GetActivations(source_render_frame_host);
+      if (opener_activations.GetActiveCategories().empty()) {
+        return;
       }
-      initial_disable_generic_rules_for_popunder_check =
-          target_activations->by_type[ActivationType::kGenericBlock].IsDecision(
-              RuleDecision::kPass);
+      initial_disable_generic_rules_for_popup_check =
+          opener_activations.HasActivationDecision(
+              ActivationType::kGenericBlock, RuleDecision::kPass);
     }
 
-    potential_popups_[group].insert(new_contents);
-    new_tab_helper->SetPotentialPopup(
-        group, url,
-        opener_activations.by_type[ActivationType::kGenericBlock].IsDecision(
-            RuleDecision::kPass),
-        initial_disable_generic_rules_for_popunder_check, web_contents(),
-        source_render_frame_host,
-        base::BindOnce(
-            [](RuleGroup group,
-               base::WeakPtr<content::WebContents> web_contents,
-               content::WebContents* potential_popup) {
-              if (!web_contents) {
-                return;
-              }
-              TabStateAndLogsImpl::FromWebContents(web_contents.get())
-                  ->potential_popups_[group]
-                  .erase(potential_popup);
-            },
-            group, web_contents()->GetWeakPtr(), new_contents));
+    // If the service is already destroyed, then the popup will be closed by
+    // the popup detection logic anyway. Proceed as normal here.
+    target_activations = state_and_logs_->GetActivationStates(url, nullptr);
   }
+
+  BlockingCategories initial_disable_generic_rules_for_popunder_check;
+  if (target_activations) {
+    if (target_activations->GetActiveCategories().empty()) {
+      return;
+    }
+    initial_disable_generic_rules_for_popunder_check =
+        target_activations->HasActivationDecision(ActivationType::kGenericBlock,
+                                                  RuleDecision::kPass);
+  }
+
+  potential_popups_.insert(new_contents);
+  new_tab_helper->SetPotentialPopup(
+      url, initial_disable_generic_rules_for_popup_check,
+      initial_disable_generic_rules_for_popunder_check, web_contents(),
+      source_render_frame_host,
+      base::BindOnce(
+          [](base::WeakPtr<content::WebContents> web_contents,
+             content::WebContents* potential_popup) {
+            if (!web_contents) {
+              return;
+            }
+            TabStateAndLogsImpl::FromWebContents(web_contents.get())
+                ->potential_popups_.erase(potential_popup);
+          },
+          web_contents()->GetWeakPtr(), new_contents));
 }
 
 void TabStateAndLogsImpl::WebContentsDestroyed() {

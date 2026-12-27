@@ -48,6 +48,7 @@
 #include "src/dawn/native/d3d11/UtilsD3D11.h"
 #include "src/dawn/platform/tracing/TraceEvent.h"
 #include "src/utils/compiler.h"
+#include "src/utils/span.h"
 
 namespace dawn::native::d3d11 {
 namespace {
@@ -288,7 +289,7 @@ void RenderPipeline::ApplyNow(PipelineStateTracker* tracker,
 
 void RenderPipeline::ApplyBlendState(PipelineStateTracker* tracker,
                                      const std::array<float, 4>& blendColor) {
-    tracker->OMSetBlendState(mBlendState.Get(), blendColor.data(), GetSampleMask());
+    tracker->OMSetBlendState(mBlendState.Get(), blendColor, GetSampleMask());
 }
 
 void RenderPipeline::ApplyDepthStencilState(PipelineStateTracker* tracker,
@@ -333,7 +334,7 @@ MaybeError RenderPipeline::InitializeInputLayout(const Blob& vertexShader) {
         return {};
     }
 
-    std::array<D3D11_INPUT_ELEMENT_DESC, kMaxVertexAttributes> inputElementDescriptors;
+    std::array<D3D11_INPUT_ELEMENT_DESC, kMaxVertexAttributes> inputElementDescriptors{};
     UINT count = 0;
     for (VertexAttributeLocation loc : GetAttributeLocationsUsed()) {
         D3D11_INPUT_ELEMENT_DESC& inputElementDescriptor = inputElementDescriptors[count++];
@@ -349,7 +350,7 @@ MaybeError RenderPipeline::InitializeInputLayout(const Blob& vertexShader) {
 
         const VertexBufferInfo& input = GetVertexBuffer(attribute.vertexBufferSlot);
 
-        inputElementDescriptor.AlignedByteOffset = attribute.offset;
+        inputElementDescriptor.AlignedByteOffset = checked_cast<UINT>(attribute.offset);
         inputElementDescriptor.InputSlotClass = VertexStepModeFunction(input.stepMode);
         if (inputElementDescriptor.InputSlotClass == D3D11_INPUT_PER_VERTEX_DATA) {
             inputElementDescriptor.InstanceDataStepRate = 0;
@@ -375,10 +376,10 @@ MaybeError RenderPipeline::InitializeBlendState() {
     blendDesc.AlphaToCoverageEnable = IsAlphaToCoverageEnabled();
     blendDesc.IndependentBlendEnable = TRUE;
 
-    static_assert(kMaxColorAttachments == std::size(blendDesc.RenderTarget));
+    Span<D3D11_RENDER_TARGET_BLEND_DESC, kMaxColorAttachments> renderTargets(
+        blendDesc.RenderTarget);
     for (auto i : Range(kMaxColorAttachmentsTyped)) {
-        D3D11_RENDER_TARGET_BLEND_DESC& rtBlendDesc =
-            DAWN_UNSAFE_TODO(blendDesc.RenderTarget[static_cast<uint8_t>(i)]);
+        D3D11_RENDER_TARGET_BLEND_DESC& rtBlendDesc = renderTargets[static_cast<size_t>(i)];
         const ColorTargetState* descriptor = GetColorTargetState(i);
         rtBlendDesc.BlendEnable = descriptor->blend != nullptr;
         if (rtBlendDesc.BlendEnable) {
@@ -400,7 +401,8 @@ MaybeError RenderPipeline::InitializeBlendState() {
             rtBlendDesc.DestBlendAlpha = D3DBlendAlphaFactor(descriptor->blend->alpha.dstFactor);
             rtBlendDesc.BlendOpAlpha = D3DBlendOperation(descriptor->blend->alpha.operation);
         }
-        rtBlendDesc.RenderTargetWriteMask = D3DColorWriteMask(descriptor->writeMask);
+        rtBlendDesc.RenderTargetWriteMask =
+            dchecked_cast<UINT8>(D3DColorWriteMask(descriptor->writeMask));
     }
 
     DAWN_TRY(CheckHRESULT(device->GetD3D11Device()->CreateBlendState(&blendDesc, &mBlendState),
@@ -490,7 +492,7 @@ MaybeError RenderPipeline::InitializeShaders() {
                           usedInterstageVariables, {}, std::move(snorm10_10_10_2_locations)));
         const Blob& shaderBlob = compiledShader[SingleShaderStage::Vertex].shaderBlob;
         {
-            TRACE_EVENT0(device->GetPlatform(), General, "RenderPipelineD3D11::CreateVertexShader");
+            TRACE_EVENT(DAWN_TRACE_CATEGORY(), "RenderPipelineD3D11::CreateVertexShader");
             SCOPED_DAWN_HISTOGRAM_TIMER_MICROS(device->GetPlatform(), "D3D11.CreateVertexShaderUs");
 
             DAWN_TRY_ASSIGN(mVertexShader, device->GetOrCreateVertexShader(
@@ -517,7 +519,7 @@ MaybeError RenderPipeline::InitializeShaders() {
             // allocate register u60 to u63 for them.
             const uint32_t basePixelLocalAttachmentIndex =
                 uavEndIndex - static_cast<uint32_t>(storageAttachmentSlots.size());
-            for (size_t i = 0; i < storageAttachmentSlots.size(); i++) {
+            for (uint32_t i = 0; i < storageAttachmentSlots.size(); i++) {
                 auto& attachment = pixelLocalOptions->attachments[i];
                 attachment.index = basePixelLocalAttachmentIndex + i;
 
@@ -560,7 +562,7 @@ MaybeError RenderPipeline::InitializeShaders() {
                           compileFlags | additionalCompileFlags, GetImmediateMask(),
                           usedInterstageVariables, pixelLocalOptions));
         {
-            TRACE_EVENT0(device->GetPlatform(), General, "RenderPipelineD3D11::CreatePixelShader");
+            TRACE_EVENT(DAWN_TRACE_CATEGORY(), "RenderPipelineD3D11::CreatePixelShader");
             SCOPED_DAWN_HISTOGRAM_TIMER_MICROS(device->GetPlatform(), "D3D11.CreatePixelShaderUs");
             DAWN_TRY_ASSIGN(mPixelShader, device->GetOrCreatePixelShader(
                                               compiledShader[SingleShaderStage::Fragment]));

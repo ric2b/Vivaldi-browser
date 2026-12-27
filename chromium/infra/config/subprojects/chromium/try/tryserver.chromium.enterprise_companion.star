@@ -19,6 +19,7 @@ try_.defaults.set(
     execution_timeout = try_constants.DEFAULT_EXECUTION_TIMEOUT,
     experiments = {
         "chromium_tests.resultdb_module": 100,
+        "luci.buildbucket.run_in_turboci": 100,
     },
     service_account = try_constants.DEFAULT_SERVICE_ACCOUNT,
     siso_keep_going = siso.KEEP_GOING,
@@ -31,7 +32,9 @@ consoles.list_view(
 )
 
 def enterprise_companion_linux_builder(*, name, **kwargs):
+    kwargs.setdefault("cores", 8)
     kwargs.setdefault("os", os.LINUX_DEFAULT)
+    kwargs.setdefault("ssd", True)
     kwargs.setdefault("siso_project", siso.project.DEFAULT_UNTRUSTED)
     kwargs.setdefault("siso_remote_jobs", siso.remote_jobs.LOW_JOBS_FOR_CQ)
     return try_.builder(

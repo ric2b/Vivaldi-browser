@@ -5,18 +5,24 @@
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service_factory.h"
 
 #import "base/feature_list.h"
+#import "base/functional/bind.h"
+#import "base/memory/weak_ptr.h"
 #import "base/path_service.h"
 #import "components/application_locale_storage/application_locale_storage.h"
 #import "components/optimization_guide/core/delivery/prediction_manager.h"
+#import "components/optimization_guide/core/delivery/prediction_model_store.h"
 #import "components/optimization_guide/core/hints/optimization_guide_store.h"
-#import "components/optimization_guide/core/optimization_guide_constants.h"
 #import "components/optimization_guide/core/optimization_guide_features.h"
 #import "ios/chrome/browser/optimization_guide/model/ios_chrome_hints_manager.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service.h"
+
+#if !defined(VIVALDI_BUILD)
 #if BUILDFLAG(BUILD_WITH_MODEL_EXECUTION)
 #import "ios/chrome/browser/optimization_guide/model/ios_model_execution_manager_delegate.h"
 #import "ios/chrome/browser/private_ai/model/private_ai_service_factory.h"
 #endif
+#endif // End Vivaldi
+
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser_list_factory.h"
 #import "ios/chrome/browser/shared/model/paths/paths.h"
@@ -49,6 +55,8 @@ std::unique_ptr<KeyedService> BuildOptimizationGuideService(
 
   std::unique_ptr<optimization_guide::ModelExecutionManager::Delegate>
       delegate = nullptr;
+
+#if !defined(VIVALDI_BUILD)
 #if BUILDFLAG(BUILD_WITH_MODEL_EXECUTION)
   if (!profile->IsOffTheRecord()) {
     private_ai::PrivateAiService* private_ai_service =
@@ -57,13 +65,20 @@ std::unique_ptr<KeyedService> BuildOptimizationGuideService(
         std::make_unique<IOSModelExecutionManagerDelegate>(private_ai_service);
   }
 #endif
+#endif // End Vivaldi
 
   auto service = std::make_unique<OptimizationGuideService>(
       proto_db_provider, profile_path, profile->IsOffTheRecord(),
-      GetApplicationContext()->GetApplicationLocaleStorage()->Get(), hint_store,
-      profile->GetPrefs(), BrowserListFactory::GetForProfile(profile),
+      std::string(GetApplicationContext()
+                      ->GetApplicationLocaleStorage()
+                      ->GetTag()
+                      .tag_string()),
+      hint_store, profile->GetPrefs(),
+      BrowserListFactory::GetForProfile(profile),
       GetApplicationContext()->GetSharedURLLoaderFactory(),
-      IdentityManagerFactory::GetForProfile(profile), std::move(delegate));
+      IdentityManagerFactory::GetForProfile(profile), std::move(delegate),
+      base::BindRepeating(&ProfileIOS::GetNetworkContext,
+                          base::Unretained(profile)));
 
   service->DoFinalInit(
       BackgroundDownloadServiceFactory::GetForProfile(profile));
@@ -106,9 +121,13 @@ OptimizationGuideServiceFactory::OptimizationGuideServiceFactory()
   DependsOn(BackgroundDownloadServiceFactory::GetInstance());
   DependsOn(BrowserListFactory::GetInstance());
   DependsOn(IdentityManagerFactory::GetInstance());
+
+#if !defined(VIVALDI_BUILD)
 #if BUILDFLAG(BUILD_WITH_MODEL_EXECUTION)
   DependsOn(PrivateAiServiceFactory::GetInstance());
 #endif
+#endif // End Vivaldi
+
 }
 
 OptimizationGuideServiceFactory::~OptimizationGuideServiceFactory() = default;

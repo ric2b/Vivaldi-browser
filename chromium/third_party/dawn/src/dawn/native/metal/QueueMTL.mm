@@ -27,14 +27,18 @@
 
 #include "src/dawn/native/metal/QueueMTL.h"
 
+#include "absl/strings/str_format.h"
 #include "dawn/native/MetalBackend.h"
 #include "dawn/platform/DawnPlatform.h"
 #include "src/dawn/common/FutureUtils.h"
 #include "src/dawn/common/Math.h"
 #include "src/dawn/native/Buffer.h"
+#include "src/dawn/native/CallbackTaskManager.h"
 #include "src/dawn/native/CommandValidation.h"
 #include "src/dawn/native/Commands.h"
+#include "src/dawn/native/Device.h"
 #include "src/dawn/native/DynamicUploader.h"
+#include "src/dawn/native/ErrorInjector.h"
 #include "src/dawn/native/Instance.h"
 #include "src/dawn/native/PhysicalDevice.h"
 #include "src/dawn/native/metal/CommandBufferMTL.h"
@@ -200,12 +204,32 @@ CommandRecordingContext* Queue::GetPendingCommandContext(SubmitMode submitMode) 
     return &mCommandContext;
 }
 
+MaybeError Queue::CheckExecutionError() const {
+    return mExecutionError.Use([](auto executionError) -> MaybeError {
+        if (executionError->has_value()) {
+            return DAWN_INTERNAL_ERROR(executionError->value());
+        }
+        return {};
+    });
+}
+
+void Queue::SetExecutionError(std::string error) {
+    mExecutionError.Use([&](auto executionError) {
+        if (!executionError->has_value()) {
+            *executionError = std::move(error);
+        }
+    });
+}
+
 MaybeError Queue::SubmitPendingCommandBuffer() {
+    // Ensure that if there's been an error, we never try to submit anything. This is also where
+    // we propagate the device loss and error message from a Metal command buffer execution error
+    // (for example when this is called by Tick(), which happens even if nothing is pending).
+    DAWN_TRY(CheckExecutionError());
+
     if (!mCommandContext.NeedsSubmit()) {
         return {};
     }
-
-    auto platform = GetDevice()->GetPlatform();
 
     // Acquire the pending command buffer, which is retained. It must be released later.
     NSPRef<id<MTLCommandBuffer>> pendingCommands = mCommandContext.AcquireCommands();
@@ -232,16 +256,46 @@ MaybeError Queue::SubmitPendingCommandBuffer() {
         this->UpdateCommandsScheduledEvents(pendingSerial);
     }];
 
-    // This ObjC block runs on a different thread.
-    [*pendingCommands addCompletedHandler:^(id<MTLCommandBuffer>) {
-        TRACE_EVENT_ASYNC_END0(platform, GPUWork, "DeviceMTL::SubmitPendingCommandBuffer",
-                               uint64_t(pendingSerial));
+    // This ObjC block runs on a different thread. Note that `this` and thus `device` are guaranteed
+    // to be alive because we won't destroy them until execution has fully completed.
+    DeviceBase* device = GetDevice();  // Not thread-safe, so we call it ahead of time.
+    [*pendingCommands addCompletedHandler:^(id<MTLCommandBuffer> commandBuffer) {
+        TRACE_EVENT_END(DAWN_TRACE_CATEGORY("gpu_work"),
+                        perfetto::NamedTrack("DeviceMTL::CommandBuffer", uint64_t{pendingSerial}));
 
-        this->UpdateCompletedSerialTo(QueuePriority::Lowest, pendingSerial);
+        {
+            // Make sure we didn't disconnect the device before it finished executing.
+            // This is just a safety check to make sure we didn't mess up the state of the device
+            // somehow while it was still executing. It doesn't need to be in the same critical
+            // section with the SetDisconnectingIfAlive and UpdateCompletedSerialTo.
+            auto deviceState = device->GetState();  // Thread-safe.
+            DAWN_CHECK(deviceState == DeviceBase::State::Alive ||
+                       deviceState == DeviceBase::State::Disconnecting);
+        }
+
+        MTLCommandBufferStatus status =
+            INJECT_ERROR_OR_RUN(commandBuffer.status, MTLCommandBufferStatusError);
+        if (status == MTLCommandBufferStatusError) [[unlikely]] {
+            NSError* error = commandBuffer.error;
+            std::string message =
+                error ? absl::StrFormat("Metal command buffer failed: %s (domain=%s, code=%ld)",
+                                        [[error localizedDescription] UTF8String],
+                                        [[error domain] UTF8String], error.code)
+                      : "Metal command buffer failed (with unspecified error)";
+            this->SetExecutionError(message);  // Thread-safe.
+
+            // Since we're not holding any lock here, we need to set the device as lost immediately
+            // *before* updating the serial (as well as before any subsequent command buffers update
+            // the serial). Otherwise, Dawn may assume that since the serial was advanced, the
+            // command buffer actually completed doing its work.
+            device->SetDisconnectingIfAlive();  // Thread-safe.
+        }
+
+        this->UpdateCompletedSerialTo(QueuePriority::Lowest, pendingSerial);  // Thread-safe.
     }];
 
-    TRACE_EVENT_ASYNC_BEGIN0(platform, GPUWork, "DeviceMTL::SubmitPendingCommandBuffer",
-                             uint64_t(pendingSerial));
+    TRACE_EVENT_BEGIN(DAWN_TRACE_CATEGORY("gpu_work"), "DeviceMTL::SubmitPendingCommandBuffer",
+                      perfetto::NamedTrack("DeviceMTL::CommandBuffer", uint64_t{pendingSerial}));
 
     DAWN_ASSERT(mSharedFence);
     [*pendingCommands encodeSignalEvent:mSharedFence->GetMTLSharedEvent()
@@ -270,11 +324,12 @@ MaybeError Queue::SubmitImpl(Span<CommandBufferBase* const> commands) {
     @autoreleasepool {
         CommandRecordingContext* commandContext = GetPendingCommandContext();
 
-        TRACE_EVENT_BEGIN0(GetDevice()->GetPlatform(), Recording, "CommandBufferMTL::FillCommands");
-        for (CommandBufferBase* commandBuffer : commands) {
-            DAWN_TRY(ToBackend(commandBuffer)->FillCommands(commandContext));
+        {
+            TRACE_EVENT(DAWN_TRACE_CATEGORY("recording"), "CommandBufferMTL::FillCommands");
+            for (CommandBufferBase* commandBuffer : commands) {
+                DAWN_TRY(ToBackend(commandBuffer)->FillCommands(commandContext));
+            }
         }
-        TRACE_EVENT_END0(GetDevice()->GetPlatform(), Recording, "CommandBufferMTL::FillCommands");
 
         DAWN_TRY(SubmitPendingCommandBuffer());
 

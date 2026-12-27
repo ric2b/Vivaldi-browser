@@ -49,6 +49,11 @@ class CORE_EXPORT PaintTimingRecord
   Node* GetNode() const { return node_.Get(); }
   int NodeIdForTracing() const;
 
+  // Returns the `LayoutObject` this record was constructed with. This can
+  // differ from the record's node's `LayoutObject` if the node was removed from
+  // the DOM.
+  LayoutObject* GetLayoutObject() const { return layout_object_; }
+
   const gfx::RectF& RootVisualRect() const { return root_visual_rect_; }
 
   bool HasPaintTime() const { return !paint_time_.is_null(); }
@@ -61,9 +66,6 @@ class CORE_EXPORT PaintTimingRecord
   const DOMPaintTimingInfo& PaintTimingInfo() const {
     return paint_timing_info_;
   }
-
-  uint32_t FrameIndex() const { return frame_index_; }
-  void SetFrameIndex(uint32_t index) { frame_index_ = index; }
 
   SoftNavigationContext* GetSoftNavigationContext() const {
     return soft_navigation_context_;
@@ -84,6 +86,14 @@ class CORE_EXPORT PaintTimingRecord
     is_needed_for_lcp_ = value;
   }
 
+  // Returns true iff this record is needed for Element Timing.
+  virtual bool IsNeededForElementTiming() const { return false; }
+
+  bool IsNeededForPaintTiming() const {
+    return IsNeededForLargestContentfulPaint() || IsNeededForElementTiming() ||
+           IsNeededForInteractionContentfulPaint();
+  }
+
   // Returns whether or not the corresponding image or text was removed from the
   // DOM after the record was created. Used to ensure we get paint timing for
   // such records without reporting them as LCP candidates.
@@ -101,7 +111,6 @@ class CORE_EXPORT PaintTimingRecord
   const WeakMember<Node> node_;
   const WeakMember<LayoutObject> layout_object_;
   const gfx::RectF root_visual_rect_;
-  uint32_t frame_index_ = 0;
   bool is_needed_for_lcp_ = false;
   base::TimeTicks paint_time_;
   DOMPaintTimingInfo paint_timing_info_;
@@ -123,7 +132,7 @@ class CORE_EXPORT TextRecord final : public PaintTimingRecord {
     return effective_visual_size_;
   }
 
-  bool IsNeededForElementTiming() const {
+  bool IsNeededForElementTiming() const override {
     return is_needed_for_element_timing_;
   }
   void SetIsNeededForElementTiming(bool value) {
@@ -162,28 +171,36 @@ class CORE_EXPORT ImageRecord final : public PaintTimingRecord {
   // is no `media_timing`.
   std::optional<WebURLRequest::Priority> RequestPriority() const;
 
-  bool IsLoaded() const { return is_loaded_; }
-  void MarkLoaded() { is_loaded_ = true; }
+  // Returns or sets whether the image is sufficiently loaded to be considered
+  // for reporting. This is set for all media based on the `media_timing_`'s
+  // IsSufficientContentLoadedForPaint(), except for animated images with
+  // ReportFirstFrameTimeAsRenderTime enabled, in which case it's based on the
+  // `media_timing_`'s IsPaintedFirstFrame().
+  bool IsSufficientlyLoadedForReporting() const {
+    return is_sufficiently_loaded_for_reporting_;
+  }
+  void SetIsSufficientlyLoadedForReporting() {
+    is_sufficiently_loaded_for_reporting_ = true;
+  }
 
-  bool HasLoadTime() const { return !load_time_.is_null(); }
+  // Returns or sets the load time of the image. Note that in some cases there
+  // will not be a load time even when `IsSufficientlyLoadedForReporting()` is
+  // true, e.g. first video frame and when using first animated frame for
+  // images.
   base::TimeTicks LoadTime() const { return load_time_; }
   void SetLoadTime(base::TimeTicks value) { load_time_ = value; }
 
-  bool HasFirstAnimatedFrameTime() const {
-    return !first_animated_frame_time_.is_null();
-  }
+  // Returns or sets the first animated frame time. This is set for the first
+  // video or animated image frame, and it's used for metrics (independently of
+  // the `PaintTimingRecord`).
   base::TimeTicks FirstAnimatedFrameTime() const {
     return first_animated_frame_time_;
   }
   void SetFirstAnimatedFrameTime(base::TimeTicks value) {
     first_animated_frame_time_ = value;
   }
-
-  bool IsFirstAnimatedFramePaintTimingQueued() {
-    return is_first_animated_frame_paint_timing_queued_;
-  }
-  void SetIsFirstAnimatedFramePaintTimingQueued(bool value) {
-    is_first_animated_frame_paint_timing_queued_ = value;
+  bool HasFirstAnimatedFrameTime() const {
+    return !first_animated_frame_time_.is_null();
   }
 
   MediaRecordIdHash Hash() const { return hash_; }
@@ -193,13 +210,15 @@ class CORE_EXPORT ImageRecord final : public PaintTimingRecord {
     return effective_visual_size_result_;
   }
 
+  bool IsCorsSameOrigin() const { return is_cors_same_origin_; }
+
  private:
   const WeakMember<const MediaTiming> media_timing_;
   const MediaRecordIdHash hash_;
   base::TimeTicks load_time_;
   base::TimeTicks first_animated_frame_time_;
-  bool is_first_animated_frame_paint_timing_queued_ = false;
-  bool is_loaded_ = false;
+  bool is_sufficiently_loaded_for_reporting_ = false;
+  const bool is_cors_same_origin_;
   const EffectiveVisualSizeResult effective_visual_size_result_;
 };
 

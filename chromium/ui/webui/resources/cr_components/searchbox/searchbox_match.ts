@@ -92,6 +92,11 @@ export class SearchboxMatchElement extends CrLitElement {
         reflect: true,
       },
 
+      showContextualDescription: {
+        type: Boolean,
+        reflect: true,
+      },
+
       /**
        * Whether the match features an image (as opposed to an icon or favicon).
        */
@@ -117,7 +122,7 @@ export class SearchboxMatchElement extends CrLitElement {
        * Whether the match should be rendered in a two-row layout. Currently
        * limited to matches that feature an image, calculator, and answers.
        */
-      isRichSuggestion: {
+      isTwoRowSuggestion: {
         type: Boolean,
         reflect: true,
       },
@@ -141,6 +146,7 @@ export class SearchboxMatchElement extends CrLitElement {
       sideType: {type: Number},
 
       virtualFocusEnabled: {type: Boolean},
+      resultSequenceId: {type: Number},
 
       //========================================================================
       // Private properties
@@ -189,10 +195,11 @@ export class SearchboxMatchElement extends CrLitElement {
 
   override accessor ariaLabel: string = '';
   accessor hasAction: boolean = false;
+  accessor showContextualDescription: boolean = false;
   accessor hasImage: boolean = false;
   accessor hasKeywordChip: boolean = false;
   accessor isEntitySuggestion: boolean = false;
-  accessor isRichSuggestion: boolean = false;
+  accessor isTwoRowSuggestion: boolean = false;
   accessor match: AutocompleteMatch = createAutocompleteMatch();
   accessor selection: OmniboxPopupSelection = kDefaultSelection;
   accessor matchIndex: number = -1;
@@ -200,6 +207,7 @@ export class SearchboxMatchElement extends CrLitElement {
   accessor showThumbnail: boolean = false;
   accessor showEllipsis: boolean = false;
   accessor virtualFocusEnabled: boolean = false;
+  accessor resultSequenceId: number = 0;
   private accessor isContextualSuggestion_: boolean = false;
   private accessor isTopChromeSearchbox_: boolean =
       loadTimeData.getBoolean('isTopChromeSearchbox');
@@ -238,7 +246,7 @@ export class SearchboxMatchElement extends CrLitElement {
       this.hasImage = this.computeHasImage_();
       this.isContextualSuggestion_ = this.computeIsContextualSuggestion_();
       this.isEntitySuggestion = this.computeIsEntitySuggestion_();
-      this.isRichSuggestion = this.computeIsRichSuggestion_();
+      this.isTwoRowSuggestion = this.computeIsTwoRowSuggestion_();
       this.removeButtonAriaLabel_ = this.computeRemoveButtonAriaLabel_();
       this.separatorText_ = this.computeSeparatorText_();
       this.tailSuggestPrefix_ = this.computeTailSuggestPrefix_();
@@ -259,7 +267,8 @@ export class SearchboxMatchElement extends CrLitElement {
     this.addEventListener('click', (event) => this.onMatchClick_(event));
     this.addEventListener('auxclick', (event) => this.onMatchClick_(event));
     this.addEventListener('focusin', () => this.onMatchFocusin_());
-    this.addEventListener('mousedown', () => this.onMatchMouseDown_());
+    this.addEventListener(
+        'mousedown', (event) => this.onMatchMouseDown_(event));
   }
 
   override updated(changedProperties: PropertyValues<this>) {
@@ -267,6 +276,9 @@ export class SearchboxMatchElement extends CrLitElement {
     if (changedProperties.has('selection') || changedProperties.has('match')) {
       this.updateAriaLabel_();
     }
+    // Virtual focus selection changes are narrated by the hosting searchbox's
+    // input (see `SearchboxMixin.getSelectionA11yLabel()`), so this match must
+    // not announce them too.
   }
 
   private updateAriaLabel_() {
@@ -299,6 +311,8 @@ export class SearchboxMatchElement extends CrLitElement {
     // Keyboard activation isn't possible because when the keyword chip is
     // focused, focus is redirected to the omnibox view.
     const event = e.detail.event as PointerEvent;
+    this.fire(
+        'keyword-click', {match: this.match, matchIndex: this.matchIndex});
     this.pageHandler_.activateKeyword(
         this.matchIndex, this.match.destinationUrl, mojoTimeTicks(Date.now()),
         // Distinguish mouse and touch or pen events for logging purposes.
@@ -326,8 +340,17 @@ export class SearchboxMatchElement extends CrLitElement {
     e.preventDefault();   // Prevents default browser action (navigation).
     e.stopPropagation();  // Prevents <iron-selector> from selecting the match.
 
+    if (this.match.keywordModel?.type === KeywordType.kInstant) {
+      this.fire(
+          'keyword-click', {match: this.match, matchIndex: this.matchIndex});
+      this.pageHandler_.activateKeyword(
+          this.matchIndex, this.match.destinationUrl, mojoTimeTicks(Date.now()),
+          e.button === 0);
+      return;
+    }
+
     this.pageHandler_.openAutocompleteMatch(
-        this.matchIndex, this.match.destinationUrl,
+        this.resultSequenceId, this.matchIndex, this.match.destinationUrl,
         /*areMatchesShowing=*/ true,
         /*mouseButton=*/ e.button || 0, {
           altKey: e.altKey,
@@ -350,7 +373,11 @@ export class SearchboxMatchElement extends CrLitElement {
     this.fire('match-focusin', this.matchIndex);
   }
 
-  private onMatchMouseDown_() {
+  private onMatchMouseDown_(e: MouseEvent) {
+    if (this.virtualFocusEnabled ||
+        this.match.keywordModel?.type === KeywordType.kInstant) {
+      e.preventDefault();  // Prevents default browser action (focus loss).
+    }
     this.pageHandler_.onNavigationLikely(
         this.matchIndex, this.match.destinationUrl,
         NavigationPredictor.kMouseDown);
@@ -382,12 +409,10 @@ export class SearchboxMatchElement extends CrLitElement {
     if (!this.match) {
       return '';
     }
-    let label = this.match.a11yLabel;
-    const description = this.getMatchDescription_();
-    if (description) {
-      label = `${label}, ${description}`;
-    }
-    return label;
+    // `a11yLabel` is the complete label, computed in C++ with the same logic
+    // used by the omnibox edit model. It already includes the description
+    // for match types where it is relevant.
+    return this.match.a11yLabel;
   }
 
   /**
@@ -409,11 +434,6 @@ export class SearchboxMatchElement extends CrLitElement {
     if (!this.match) {
       return window.trustedTypes!.emptyHTML;
     }
-    // `match.answer.firstLine` is generated by appending an optional additional
-    // text from the answer's first line to `match.contents`, making the latter
-    // a prefix of the former. Thus `match.answer.firstLine` can be rendered
-    // using the markup in `match.contentsClass` which contains positions in
-    // `match.contents` and the markup to be applied to those positions.
     // See //chrome/browser/ui/webui/searchbox/searchbox_handler.cc
     return this.sanitizeInnerHtml_(
         this.renderTextWithClassifications_(
@@ -429,8 +449,7 @@ export class SearchboxMatchElement extends CrLitElement {
     return this.sanitizeInnerHtml_(
         this.renderTextWithClassifications_(
                 this.getMatchDescription_(),
-                this.match.answer ? [] :
-                                    this.getMatchDescriptionClassifications_())
+                this.getMatchDescriptionClassifications_())
             .innerHTML);
   }
 
@@ -454,11 +473,11 @@ export class SearchboxMatchElement extends CrLitElement {
     return this.match && this.match.type === ENTITY_MATCH_TYPE;
   }
 
-  private computeIsRichSuggestion_(): boolean {
+  private computeIsTwoRowSuggestion_(): boolean {
     // When the searchbox is embedded in the top-chrome (i.e. Omnibox), all
     // suggestions should be rendered using a one-line layout.
     return !this.isTopChromeSearchbox_ && this.match &&
-        this.match.isRichSuggestion;
+        this.match.isTwoRowSuggestion;
   }
 
   private computeRemoveButtonAriaLabel_(): string {
@@ -562,50 +581,22 @@ export class SearchboxMatchElement extends CrLitElement {
     return container;
   }
 
+  // `contents` and `description` are already swapped in the browser when
+  // needed, so `contents` is always the primary text.
   private getMatchContents_(): string {
-    if (!this.match) {
-      return '';
-    }
-
-    const match = this.match;
-    const matchContents =
-        match.answer ? match.answer.firstLine : match.contents;
-    const matchDescription =
-        match.answer ? match.answer.secondLine : match.description;
-
-    return match.swapContentsAndDescription ? matchDescription : matchContents;
+    return this.match ? this.match.contents : '';
   }
 
   private getMatchDescription_(): string {
-    if (!this.match) {
-      return '';
-    }
-
-    const match = this.match;
-    const matchContents =
-        match.answer ? match.answer.firstLine : match.contents;
-    const matchDescription =
-        match.answer ? match.answer.secondLine : match.description;
-
-    return match.swapContentsAndDescription ? matchContents : matchDescription;
+    return this.match ? this.match.description : '';
   }
 
   private getMatchContentsClassifications_(): ACMatchClassification[] {
-    if (!this.match) {
-      return [];
-    }
-    const match = this.match;
-    return match.swapContentsAndDescription ? match.descriptionClass :
-                                              match.contentsClass;
+    return this.match ? this.match.contentsClass : [];
   }
 
   private getMatchDescriptionClassifications_(): ACMatchClassification[] {
-    if (!this.match) {
-      return [];
-    }
-    const match = this.match;
-    return match.swapContentsAndDescription ? match.contentsClass :
-                                              match.descriptionClass;
+    return this.match ? this.match.descriptionClass : [];
   }
 
   protected getFocusIndicatorCssClass_(): string {

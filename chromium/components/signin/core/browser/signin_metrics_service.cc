@@ -23,7 +23,6 @@
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/base/signin_prefs.h"
-#include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/tribool.h"
 #include "google_apis/gaia/core_account_id.h"
@@ -175,6 +174,8 @@ void MaybeRecordWebSigninToChromeSigninTimes(
     case signin_metrics::AccessPoint::kCollaborationShareTabGroup:
     case signin_metrics::AccessPoint::kGlicLaunchButton:
     case signin_metrics::AccessPoint::kIndigo:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
     case signin_metrics::AccessPoint::kHistoryPage:
     case signin_metrics::AccessPoint::kCollaborationJoinTabGroup:
     case signin_metrics::AccessPoint::kHistorySyncOptinExpansionPillOnStartup:
@@ -207,6 +208,10 @@ void MaybeRecordWebSigninToChromeSigninTimes(
     case signin_metrics::AccessPoint::kOverflowMenu:
     case signin_metrics::AccessPoint::kLevelUp:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       return;
   }
 
@@ -322,27 +327,8 @@ void SigninMetricsService::OnPrimaryAccountChanged(
 
   switch (event_details.GetEventTypeFor(signin::ConsentLevel::kSync)) {
     case signin::PrimaryAccountChangeEvent::Type::kNone:
+    case signin::PrimaryAccountChangeEvent::Type::kSet:
       break;
-    case signin::PrimaryAccountChangeEvent::Type::kSet: {
-      std::optional<signin_metrics::AccessPoint> access_point =
-          event_details.GetSetPrimaryAccountAccessPoint();
-      CHECK(access_point.has_value());
-      if (access_point == signin_metrics::AccessPoint::
-                              kHistorySyncOptinExpansionPillOnStartup) {
-        CHECK(switches::IsAvatarSyncPromoFeatureEnabled());
-        SigninPrefs signin_prefs(pref_service_.get());
-        const CoreAccountInfo& account =
-            event_details.GetCurrentState().primary_account;
-        base::UmaHistogramExactLinear(
-            "Signin.SyncOptIn.IdentityPill.SyncAtShowCount",
-            signin_prefs.GetSyncPromoIdentityPillShownCount(account.gaia),
-            // Arbitrary number that is higher than the possible show count that
-            // the promo can reach
-            // (`user_education::features::GetNewBadgeShowCount()`: 10).
-            /*exclusive_max=*/30);
-      }
-      break;
-    }
     case signin::PrimaryAccountChangeEvent::Type::kCleared:
       if (pref_service_->HasPrefPath(kSyncPausedStartTimePref)) {
         RecordPendingResolutionTime(
@@ -437,35 +423,39 @@ void SigninMetricsService::HandleSigninErrors(
         profile_metrics_service_.get());
     pref_service_->ClearPref(kSigninPendingStartTimePref);
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
     AccountInfo account_info = identity_manager_->FindExtendedAccountInfo(
         identity_manager_->GetPrimaryAccountInfo(
             signin::ConsentLevel::kSignin));
-    if (account_info.access_point.has_value()) {
+    if (std::optional<signin_metrics::AccessPoint> access_point =
+            account_info.GetLastAuthenticationAccessPoint();
+        access_point.has_value()) {
       // Only record `Started` from WEB_SIGNIN, since there is no way to
       // know that a WebSignin resolution has started until it was
       // completed. Other access points are client access points which can
       // be tracked at the real started event.
-      if (account_info.access_point ==
-          signin_metrics::AccessPoint::kWebSignin) {
+      if (access_point == signin_metrics::AccessPoint::kWebSignin) {
         base::UmaHistogramEnumeration(
             "Signin.SigninPending.ResolutionSourceStarted",
-            account_info.access_point.value());
+            access_point.value());
       }
       base::UmaHistogramEnumeration(
           "Signin.SigninPending.ResolutionSourceCompleted",
-          account_info.access_point.value());
+          access_point.value());
     }
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
   }
 }
 
 void SigninMetricsService::OnExtendedAccountInfoUpdated(
     const AccountInfo& info) {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-  if (info.access_point == signin_metrics::AccessPoint::kWebSignin &&
+  if (info.GetLastAuthenticationAccessPoint() ==
+          signin_metrics::AccessPoint::kWebSignin &&
       !identity_manager_->HasPrimaryAccount(signin::ConsentLevel::kSignin)) {
     ScopedDictPrefUpdate update(&pref_service_.get(),
                                 kWebSigninAccountStartTimesPref);
-    update->Set(info.account_id.ToString(),
+    update->Set(info.GetAccountId().ToString(),
                 base::TimeToValue(base::Time::Now()));
   }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -473,7 +463,7 @@ void SigninMetricsService::OnExtendedAccountInfoUpdated(
   if (active_primary_accounts_metrics_recorder_ &&
       info.IsManaged() != signin::Tribool::kUnknown) {
     active_primary_accounts_metrics_recorder_->MarkAccountAsManaged(
-        info.gaia, signin::TriboolToBoolOrDie(info.IsManaged()));
+        info.GetGaiaId(), signin::TriboolToBoolOrDie(info.IsManaged()));
   }
 }
 
@@ -601,7 +591,7 @@ void SigninMetricsService::UpdateIsManagedForAllAccounts() {
   for (const AccountInfo& extended_info : accounts) {
     if (extended_info.IsManaged() != signin::Tribool::kUnknown) {
       active_primary_accounts_metrics_recorder_->MarkAccountAsManaged(
-          extended_info.gaia,
+          extended_info.GetGaiaId(),
           signin::TriboolToBoolOrDie(extended_info.IsManaged()));
     }
   }

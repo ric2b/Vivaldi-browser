@@ -5,12 +5,15 @@
 #include "chrome/browser/ui/webui/ai_overlay_dialog/ai_overlay_dialog_untrusted_ui.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/strings/strcat.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
+#include "build/branding_buildflags.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -20,6 +23,8 @@
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/webui_url_constants.h"
+#include "chrome/grit/generated_resources.h"
+#include "components/strings/grit/components_strings.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
@@ -47,43 +52,101 @@ bool AiOverlayDialogUntrustedUIConfig::IsWebUIEnabled(
 }
 
 AiOverlayDialogUntrustedUI::AiOverlayDialogUntrustedUI(content::WebUI* web_ui)
-    : UntrustedTopChromeWebUIController(web_ui,
-                                        /*enable_chrome_send=*/false,
-                                        /*enable_chrome_histograms=*/false) {
+    : AiOverlayDialogUntrustedUIBase(web_ui
+#if !BUILDFLAG(IS_ANDROID)
+                                     ,
+                                     /*enable_chrome_send=*/false,
+                                     /*enable_chrome_histograms=*/false
+#endif
+      ) {
   content::WebUIDataSource* html_source =
       content::WebUIDataSource::CreateAndAdd(
           web_ui->GetWebContents()->GetBrowserContext(),
           chrome::kChromeUIAiOverlayDialogUntrustedURL);
 
+  // TODO(crbug.com/543871096): Localize remaining Notes subpage strings.
+  static constexpr webui::LocalizedString kLocalizedStrings[] = {
+      {"add", IDS_ADD},
+#if !BUILDFLAG(IS_ANDROID)
+      {"delete", IDS_DELETE},
+#else
+      // TODO(crbug.com/543871096): Localize IDS_DELETE for Android, as
+      // IDS_REMOVE is a generic placeholder.
+      {"delete", IDS_REMOVE},
+#endif  // !BUILDFLAG(IS_ANDROID)
+  };
+  html_source->AddLocalizedStrings(kLocalizedStrings);
+
   webui::SetupWebUIDataSource(
       html_source, kAiOverlayDialogUntrustedResources,
       IDR_AI_OVERLAY_DIALOG_UNTRUSTED_AI_OVERLAY_DIALOG_HTML);
+  html_source->AddResourcePath(
+      "notes", IDR_AI_OVERLAY_DIALOG_UNTRUSTED_NOTES_NOTES_HTML);
 
+  html_source->AddBoolean("isAndroidBackend", BUILDFLAG(IS_ANDROID));
+  html_source->AddBoolean("enableTtcTestApi",
+                          base::CommandLine::ForCurrentProcess()->HasSwitch(
+                              switches::kAiOverlayDialogTestMode));
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  html_source->OverrideContentSecurityPolicy(
+      network::mojom::CSPDirectiveName::MediaSrc,
+      "media-src 'self' chrome-untrusted://resources data: blob: "
+      "https://*.google.com https://*.googleusercontent.com;");
+  html_source->OverrideContentSecurityPolicy(
+      network::mojom::CSPDirectiveName::ConnectSrc,
+      "connect-src 'self' wss://generativelanguage.googleapis.com "
+      "https://*.google.com;");
+#else
   html_source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::MediaSrc,
       "media-src 'self' chrome-untrusted://resources data: blob:;");
   html_source->OverrideContentSecurityPolicy(
       network::mojom::CSPDirectiveName::ConnectSrc,
       "connect-src 'self' wss://generativelanguage.googleapis.com;");
+#endif
 
   auto* command_line = base::CommandLine::ForCurrentProcess();
   GURL ttc_bundle_url =
       GURL(command_line->GetSwitchValueASCII(switches::kTtcBundleUrl));
   if (ttc_bundle_url.is_valid()) {
+    // Sources that are needed however the bundle is served.
+    static constexpr std::string_view kCommonMediaSrc =
+        "media-src 'self' chrome-untrusted://resources data: blob:";
+    static constexpr std::string_view kCommonConnectSrc =
+        "connect-src 'self' wss://generativelanguage.googleapis.com";
+
+    // Sources that depend on where the bundle is served from. In dev mode it
+    // may come from an arbitrary local web server, so allow any http(s)/ws(s)
+    // origin; otherwise only the bundle's own origin is added.
+    const std::string bundle_origin = ttc_bundle_url.GetWithEmptyPath().spec();
+    std::string_view extra_media_src;
+    std::string_view extra_connect_src;
+    if (base::FeatureList::IsEnabled(features::kAiOverlayDialogDev)) {
+      extra_media_src = "https: http:";
+      extra_connect_src = "wss: ws: https: http:";
+    } else {
+      extra_media_src = bundle_origin;
+      extra_connect_src = bundle_origin;
+    }
+
     html_source->OverrideContentSecurityPolicy(
         network::mojom::CSPDirectiveName::MediaSrc,
-        base::StrCat({"media-src 'self' chrome-untrusted://resources data: "
-                      "blob: ",
-                      ttc_bundle_url.GetWithEmptyPath().spec(), ";"}));
+        base::StrCat({kCommonMediaSrc, " ", extra_media_src, ";"}));
     html_source->OverrideContentSecurityPolicy(
         network::mojom::CSPDirectiveName::ConnectSrc,
-        base::StrCat({"connect-src 'self' ",
-                      "wss://generativelanguage.googleapis.com ",
-                      ttc_bundle_url.GetWithEmptyPath().spec(), ";"}));
-    html_source->AddString("ttcBundleUrl", ttc_bundle_url.spec());
+        base::StrCat({kCommonConnectSrc, " ", extra_connect_src, ";"}));
   }
+  html_source->AddString(
+      "ttcBundleUrl", ttc_bundle_url.is_valid() ? ttc_bundle_url.spec() : "");
 
   html_source->AddString("apiKey", features::kAiOverlayDialogApiKey.Get());
+  html_source->AddBoolean(
+      "useMes", base::FeatureList::IsEnabled(features::kAiOverlayDialog) &&
+                    features::kAiOverlayDialogUseMes.Get());
+  html_source->AddBoolean("aiOverlayDisableNavigationContext",
+                          base::FeatureList::IsEnabled(
+                              features::kAiOverlayDisableNavigationContext));
 }
 
 AiOverlayDialogUntrustedUI::~AiOverlayDialogUntrustedUI() = default;
@@ -93,6 +156,13 @@ void AiOverlayDialogUntrustedUI::BindInterface(
         receiver) {
   page_handler_factory_receiver_.reset();
   page_handler_factory_receiver_.Bind(std::move(receiver));
+}
+
+void AiOverlayDialogUntrustedUI::BindInterface(
+    mojo::PendingReceiver<ai_overlay_dialog::mojom::PageHandler> receiver) {
+  mojo::PendingRemote<ai_overlay_dialog::mojom::Page> dummy_remote;
+  page_handler_ = std::make_unique<AiOverlayDialogPageHandler>(
+      std::move(receiver), std::move(dummy_remote), nullptr);
 }
 
 WEB_UI_CONTROLLER_TYPE_IMPL(AiOverlayDialogUntrustedUI)
@@ -106,7 +176,7 @@ void AiOverlayDialogUntrustedUI::CreatePageHandler(
   CHECK(bwi);
 
   page_handler_ = std::make_unique<AiOverlayDialogPageHandler>(
-      std::move(receiver), std::move(remote), bwi);
+      std::move(receiver), std::move(remote), bwi, this);
 
   page_context_monitor_ =
       std::make_unique<PageContextMonitor>(*bwi, *page_handler_);

@@ -2,12 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_HOST_GLIC_UI_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_HOST_GLIC_UI_H_
 #define CHROME_BROWSER_GLIC_HOST_GLIC_UI_H_
 
 #include "base/memory/raw_ptr.h"
-#include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/host/glic.mojom-forward.h"
 #include "chrome/browser/glic/host/glic_internals.mojom.h"
+#include "chrome/browser/glic/host/glic_webui.mojom.h"
 #include "content/public/browser/web_ui_controller.h"
 #include "content/public/browser/webui_config.h"
 #include "content/public/common/url_constants.h"
@@ -76,6 +77,10 @@ class GlicUI : public ui::MojoWebUIController,
   // Associates the WebUI with a given Host. This must be called exactly once.
   void AttachToHost(Host* host);
 
+  // Returns the host. This is null before the host is attached.
+  Host* host() const { return host_; }
+
+
  private:
 #if !BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   using SlimWebViewPageHandlerFactory::CreatePageHandler;
@@ -95,7 +100,6 @@ class GlicUI : public ui::MojoWebUIController,
   void CreatePreloadHandler(
       mojo::PendingReceiver<glic::mojom::GlicPreloadHandler> receiver,
       mojo::PendingRemote<glic::mojom::PreloadPage> page) override;
-
 
   std::unique_ptr<GlicPreloadHandler> preload_handler_;
   std::unique_ptr<GlicPageHandler> page_handler_;

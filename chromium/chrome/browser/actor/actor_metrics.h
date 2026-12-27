@@ -10,7 +10,7 @@
 
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/execution_engine.h"
-//#include "chrome/browser/glic/host/glic.mojom.h"
+//#include "chrome/browser/glic/host/glic.mojom-shared.h"
 #include "chrome/common/actor.mojom.h"
 #include "components/actor/public/mojom/actor_types.mojom-forward.h"
 
@@ -110,6 +110,7 @@ void RecordObservationOutcomeHistogram(
 inline constexpr std::string_view kActorPageContextObservationOutcome =
     "Actor.PageContext.ObservationOutcome";
 
+// LINT.IfChange(ActorObservationOutcome)
 enum class ActorObservationOutcome {
   kSuccess,
   kSuccessAfterRetry,
@@ -117,6 +118,7 @@ enum class ActorObservationOutcome {
   kFailureAfterRetry,
   kMaxValue = kFailureAfterRetry,
 };
+// LINT.ThenChange(//tools/metrics/histograms/metadata/actor/enums.xml:ActorObservationOutcome)
 
 // Records the outcome of an post-performActions observation fetch.
 void RecordTabObservationResultHistogram(
@@ -127,6 +129,7 @@ void RecordTabObservationResultHistogram(
 inline constexpr std::string_view kActorPageContextTabObservationResult =
     "Actor.PageContext.TabObservationResult";
 
+// LINT.IfChange(ActorTabObservationResult)
 enum class ActorTabObservationResult {
   kSuccess,
   kTabWentAway,
@@ -141,6 +144,7 @@ enum class ActorTabObservationResult {
   kApcAndScreenshotNotOk,
   kMaxValue = kApcAndScreenshotNotOk,
 };
+// LINT.ThenChange(//tools/metrics/histograms/metadata/actor/enums.xml:ActorTabObservationResult)
 
 // LINT.IfChange(SplitModeTimeOfUseFrameStatus)
 enum class SplitModeTimeOfUseFrameStatus {

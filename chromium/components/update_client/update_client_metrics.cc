@@ -4,8 +4,6 @@
 
 #include "components/update_client/update_client_metrics.h"
 
-#include <cstddef>
-
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
 #include "base/time/time.h"
@@ -30,11 +28,6 @@ void RecordCupValidationResult(bool valid) {
 
 void RecordCupValidationTime(base::TimeDelta time) {
   base::UmaHistogramTimes("UpdateClient.CupValidationTime", time);
-}
-
-void RecordCupFallbackToEtag2(bool fallback_occurred) {
-  base::UmaHistogramBoolean("UpdateClient.CupFallbackToEtag2",
-                            fallback_occurred);
 }
 
 }  // namespace update_client::metrics

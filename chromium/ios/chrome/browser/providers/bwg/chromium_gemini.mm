@@ -31,13 +31,12 @@ void UpdatePageAttachmentState(
     GeminiPageContextAttachmentState gemini_attachment_state) {}
 
 void UpdatePromptAction(gemini::EntryPoint entry_point,
-                        NSString* prepopulated_prompt) {}
+                        NSString* prepopulated_prompt,
+                        bool should_auto_submit) {}
 
 bool IsProtectedUrl(std::string url) {
   return false;
 }
-
-void UpdatePageContext(GeminiPageContext* gemini_page_context) {}
 
 void UpdateActivePageContext(GeminiPageContext* gemini_page_context,
                              NSArray<GeminiPageContext*>* shared_tabs) {}
@@ -97,11 +96,25 @@ int GetLiveCaptionsNumberOfLines() {
 
 void SetShouldShowSuggestionChips(bool should_show) {}
 
+void SetBlockQuerySubmissionWhileLoading(bool block_submission) {}
+
+void SetShowPageLoadingSnackbarOnOpeningInvocation(bool show_snackbar) {}
+
 void ShowAccountSnackbar() {}
 
 UIViewController* GetFloatyViewControllerWithConfiguration(
     GeminiConfiguration* gemini_configuration) {
   return nil;
 }
+
+bool IsFeatureModeDisabledByQuota(GeminiFeatureMode feature_mode) {
+  return false;
+}
+
+NSDate* GetRefillDateForFeatureMode(GeminiFeatureMode feature_mode) {
+  return nil;
+}
+
+void ForceRefreshQuotaInfo() {}
 
 }  // namespace ios::provider

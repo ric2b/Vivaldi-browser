@@ -12,6 +12,7 @@ source_set("default_browser_prompt") {
     ":impl",
     ":interactive_ui_tests",
     ":unit_tests",
+    ":browser_tests",
     "//chrome/browser/ui/webui/default_browser:default_browser_modal",
   ]
 
@@ -34,6 +35,7 @@ source_set("default_browser_prompt") {
     "//base",
     "//chrome/browser:browser_process",
     "//chrome/browser:shell_integration",
+    "//chrome/browser/infobars",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui:browser_tab_strip",
     "//chrome/browser/ui/browser_window",
@@ -45,6 +47,7 @@ source_set("default_browser_prompt") {
   ]
 
   deps = [ "//chrome/browser/default_browser" ]
+  check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
 }
 
 source_set("impl") {
@@ -73,8 +76,10 @@ source_set("impl") {
     "//chrome/browser/default_browser",
     "//chrome/browser/infobars",
     "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/ui:browser_actions",
     "//chrome/browser/ui:browser_tab_strip_tracker",
     "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/actions:actions_headers",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/frame:toolbar_button_provider",
@@ -88,6 +93,7 @@ source_set("impl") {
     "//components/vector_icons",
     "//components/version_info",
     "//content/public/common",
+    "//ui/actions",
     "//ui/base",
   ]
 
@@ -97,12 +103,19 @@ source_set("impl") {
       "//chrome/installer/util:with_no_strings",
     ]
   }
+
+  if (!is_android) {
+    deps += [ "//chrome/browser/ui/views/frame:browser_view_header" ]
+  }
 }
 
 source_set("unit_tests") {
   testonly = true
 
-  sources = [ "default_browser_prompt_manager_unittest.cc" ]
+  sources = [
+    "default_browser_prompt_manager_unittest.cc",
+    "default_browser_surface_manager_unittest.cc",
+  ]
 
   deps = [
     ":default_browser_prompt",
@@ -111,6 +124,7 @@ source_set("unit_tests") {
     "//chrome/browser/default_browser",
     "//chrome/common:constants",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//components/infobars/content",
     "//components/prefs",
     "//components/prefs:test_support",
@@ -120,9 +134,32 @@ source_set("unit_tests") {
   ]
 }
 
+source_set("browser_tests") {
+  testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  sources = [ "default_browser_infobar_manager_browsertest.cc" ]
+  deps = [
+    ":default_browser_prompt",
+    "//base/test:test_support",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/infobars",
+    "//chrome/browser/ui:browser_tab_strip",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/common:constants",
+    "//chrome/test:test_support",
+    "//components/infobars/content",
+    "//components/infobars/core",
+    "//components/prefs",
+    "//content/test:test_support",
+    "//testing/gtest",
+    "//url",
+  ]
+}
+
 source_set("interactive_ui_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+
   sources = [ "default_browser_prompt_interactive_uitest.cc" ]
 
   if (is_win) {
@@ -131,6 +168,7 @@ source_set("interactive_ui_tests") {
       "default_browser_modal_dialog_manager_interactive_uitest.cc",
     ]
   }
+
   deps = [
     ":default_browser_prompt",
     "//base/test:test_support",
@@ -140,9 +178,12 @@ source_set("interactive_ui_tests") {
     "//chrome/browser:shell_integration",
     "//chrome/browser/default_browser",
     "//chrome/browser/default_browser:test_support",
+    "//chrome/browser/infobars",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui:browser_element_identifiers",
     "//chrome/browser/ui:chrome_pages",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/startup",
     "//chrome/browser/ui/toolbar",
     "//chrome/browser/ui/views/infobars",
@@ -163,4 +204,16 @@ source_set("interactive_ui_tests") {
     "//ui/gfx:gfx_switches",
     "//ui/gfx:test_support",
   ]
+
+  if (is_win || is_mac) {
+    sources += [ "pin_infobar/pin_infobar_interactive_uitest.cc" ]
+    deps += [
+      "//chrome/browser/ui/startup/default_browser_prompt/pin_infobar",
+      "//chrome/browser/ui/startup/default_browser_prompt/pin_infobar:impl",
+    ]
+  }
+
+  if (!is_android) {
+    deps += [ "//chrome/browser/ui/views/frame:browser_view_header" ]
+  }
 }

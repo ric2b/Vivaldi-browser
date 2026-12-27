@@ -108,7 +108,7 @@ std::optional<std::string> GetRegexFromRule(const RequestFilterRule& rule) {
         result.append(ios_rule_utils::kSubdomainRegex);
         ios_rule_utils::AppendFromPattern(pattern, result);
       }
-      result.append(ios_rule_utils::kDelimRegex);
+      result.append(ios_rule_utils::kEndDomainRegex);
       return result;
     }
 
@@ -125,7 +125,20 @@ std::optional<std::string> GetRegexFromRule(const RequestFilterRule& rule) {
     result.append(ios_rule_utils::kSubdomainRegex);
   }
 
-  bool ends_with_delim = pattern.back() == ios_rule_utils::kDelim;
+  if (rule.host &&
+      rule.anchor_type.test(RequestFilterRule::AnchorType::kAnchorHost) &&
+      pattern.starts_with(*rule.host)) {
+    pattern.remove_prefix(rule.host->size());
+    ios_rule_utils::AppendFromPattern(*rule.host, result);
+    if (pattern.starts_with(ios_rule_utils::kDelim)) {
+      // This makes sure we use a simpler regex for this very common "||host^"
+      // pattern
+      result.append(ios_rule_utils::kEndDomainRegex);
+      pattern.remove_prefix(1);
+    }
+  }
+
+  bool ends_with_delim = pattern.ends_with(ios_rule_utils::kDelim);
   if (ends_with_delim) {
     pattern.remove_suffix(1);
   }
@@ -147,16 +160,20 @@ std::optional<std::string> GetRegexFromRule(const RequestFilterRule& rule) {
 
 base::ListValue* GetTarget(base::DictValue& compiled_rules,
                            RuleDecision decision,
-                           bool is_generic) {
+                           bool is_document_blocking) {
   switch (decision) {
     case RuleDecision::kModify:
       return compiled_rules.EnsureDict(ios_rule_utils::kBlockRules)
-          ->EnsureList(is_generic ? ios_rule_utils::kGeneric
-                                  : ios_rule_utils::kSpecific);
+          ->EnsureList(is_document_blocking
+                           ? ios_rule_utils::kDocumentBlockingRules
+                           : ios_rule_utils::kResourceBlockingRules);
     case RuleDecision::kPass:
       return compiled_rules.EnsureList(ios_rule_utils::kAllowRules);
     case RuleDecision::kModifyImportant:
-      return compiled_rules.EnsureList(ios_rule_utils::kBlockImportantRules);
+      return compiled_rules.EnsureDict(ios_rule_utils::kBlockImportantRules)
+          ->EnsureList(is_document_blocking
+                           ? ios_rule_utils::kDocumentBlockingRules
+                           : ios_rule_utils::kResourceBlockingRules);
   }
 }
 
@@ -200,15 +217,15 @@ void ExtractConstraints(bool had_inclusions,
 
 void CompilePlainRequestFilter(const RequestFilterRule& rule,
                                base::DictValue& compiled_rules,
+                               bool is_document_blocking,
                                ios_rule_utils::Trigger trigger) {
-  if (rule.modifier != ModifierType::kNoModifier ||
-      rule.request_methods != RequestMethods::All()) {
+  if (rule.modifier || rule.request_methods != RequestMethods::All()) {
     // TODO(julien): Implement
     return;
   }
 
   // iOS cannot handle exception on specific request allow rules.
-  bool handle_exceptions = rule.decision == RuleDecision::kModify ||
+  bool handle_exceptions = rule.decision != RuleDecision::kPass ||
                            rule.from_domain_constraints.IsGeneric();
   std::vector<std::string> included;
   std::vector<std::string> excluded;
@@ -245,9 +262,9 @@ void CompilePlainRequestFilter(const RequestFilterRule& rule,
   }
 
   if (!needs_block_allow_pair) {
-    base::ListValue* target =
-        GetTarget(compiled_rules, rule.decision,
-                  rule.from_domain_constraints.IsGeneric());
+    base::ListValue* target = GetTarget(
+        compiled_rules, rule.decision,
+        is_document_blocking);
     CHECK(target);
 
     ios_rule_utils::Action action =
@@ -260,8 +277,18 @@ void CompilePlainRequestFilter(const RequestFilterRule& rule,
     return;
   }
 
+  // Block-allow pairs cannot wor for allow rules The above logic should ensure
+  // we do not get here.
+  CHECK(rule.decision != RuleDecision::kPass);
+
+  // Ignore document blocking in this case. It should be exceedingly rare
+  // anyway.
   base::ListValue* target =
-      compiled_rules.EnsureList(ios_rule_utils::kBlockAllowPairs);
+      rule.decision == RuleDecision::kModifyImportant
+          ? compiled_rules.EnsureDict(ios_rule_utils::kBlockImportantRules)
+                ->EnsureList(ios_rule_utils::kBlockAllowPairs)
+          : compiled_rules.EnsureDict(ios_rule_utils::kBlockRules)
+                ->EnsureList(ios_rule_utils::kBlockAllowPairs);
 
   CHECK_NE(rule.decision, RuleDecision::kPass);
   ios_rule_utils::Trigger trigger2 = trigger.Clone();
@@ -274,12 +301,12 @@ void CompilePlainRequestFilter(const RequestFilterRule& rule,
   target->Append(std::move(pair));
 }
 
-void CompileRequestFilterRule(bool allow_strict_blocking,
-                              const RequestFilterRule& rule,
-                              const RuleSourceSettings& source_settings,
-                              base::DictValue& compiled_request_filter_rules,
-                              base::DictValue& compiled_cosmetic_filter_rules,
-                              base::ListValue& partner_list_allowed_documents) {
+void CompileRequestFilterRule(
+    const RequestFilterRule& rule,
+    const RuleParser::RuleSourceSettingsImpl& source_settings,
+    base::DictValue& compiled_request_filter_rules,
+    base::DictValue& compiled_cosmetic_filter_rules,
+    base::ListValue& partner_list_allowed_documents) {
   if (!rule.ad_domains_and_query_triggers.empty()) {
     // No possibility to support this on iOS.
     return;
@@ -307,29 +334,32 @@ void CompileRequestFilterRule(bool allow_strict_blocking,
     ios_rule_utils::Trigger trigger(*url_filter, rule.is_case_sensitive);
     trigger.set_load_type(rule.party);
 
+    bool is_document_blocking_rule =
+        explicit_types.Has(ResourceType::kDocument) &&
+        rule.decision != RuleDecision::kPass;
+    bool valid = true;
+
     ResourceTypes ios_resource_types;
-    for (auto resource_type : resource_types) {
-      // Unsupported on iOS
-      if (resource_type == ResourceType::kWebTransport ||
-          resource_type == ResourceType::kWebBundle ||
-          resource_type == ResourceType::kWebRTC) {
-        continue;
+    if (!resource_types.HasAll(RegularResourceTypes::All())) {
+      if (is_document_blocking_rule) {
+        ios_resource_types.Put(ResourceType::kDocument);
       }
-
-      ios_resource_types.Put(resource_type);
-    }
-
-    if (explicit_types.Has(ResourceType::kDocument) &&
-        rule.decision != RuleDecision::kPass && allow_strict_blocking) {
-      ios_resource_types.Put(ResourceType::kDocument);
-    }
-
-    // If no resource type remains after removing the unsupported ones, we don't
-    // have a rule
-    if (!ios_resource_types.empty()) {
+      for (auto resource_type : resource_types) {
+        if (ios_rule_utils::Trigger::SupportsResourceType(resource_type)) {
+          ios_resource_types.Put(resource_type);
+        }
+      }
+      if (ios_resource_types.empty()) {
+        // If no resource type remains after removing the unsupported ones, we
+        // don't have a rule
+        valid = false;
+      }
       trigger.set_resource_type(ios_resource_types);
+    }
+
+    if (valid) {
       CompilePlainRequestFilter(rule, compiled_request_filter_rules,
-                                std::move(trigger));
+                                is_document_blocking_rule, std::move(trigger));
     }
   }
 
@@ -342,13 +372,6 @@ void CompileRequestFilterRule(bool allow_strict_blocking,
         partner_list_allowed_documents.Append(*rule.host);
       }
       compiled_request_filter_rules.EnsureList(ios_rule_utils::kAllowRules)
-          ->Append(ios_rule_utils::MakeRule(
-              trigger, ios_rule_utils::Action::IgnorePreviousAction()));
-    }
-
-    if (activations.Has(ActivationType::kGenericBlock)) {
-      compiled_request_filter_rules
-          .EnsureList(ios_rule_utils::kGenericAllowRules)
           ->Append(ios_rule_utils::MakeRule(
               trigger, ios_rule_utils::Action::IgnorePreviousAction()));
     }
@@ -454,26 +477,25 @@ base::DictValue CompileScriptletInjectionRule(
 }
 }  // namespace
 
-std::string CompileIosRulesToString(bool allow_strict_blocking,
-                                    const ParseResult& parse_result,
-                                    const RuleSourceSettings& source_settings,
-                                    bool pretty_print) {
+std::string CompileIosRulesToString(
+    const ParseResult& parse_result,
+    const RuleParser::RuleSourceSettingsImpl& source_settings,
+    bool pretty_print) {
   base::DictValue compiled_request_filter_rules;
   base::DictValue compiled_cosmetic_filter_rules;
   base::ListValue compiled_scriptlet_injection_rules;
   base::ListValue partner_list_allowed_documents;
   for (const auto& request_filter_rule : parse_result.request_filter_rules) {
-    CompileRequestFilterRule(allow_strict_blocking, request_filter_rule,
-                             source_settings, compiled_request_filter_rules,
-                             compiled_cosmetic_filter_rules,
-                             partner_list_allowed_documents);
+    CompileRequestFilterRule(
+        request_filter_rule, source_settings, compiled_request_filter_rules,
+        compiled_cosmetic_filter_rules, partner_list_allowed_documents);
   }
-  /*for (const auto& cosmetic_rule : parse_result.cosmetic_rules) {
-      compiled_cosmetic_filter_rules.EnsureDict(ios_rule_utils::kSelector)
-          ->EnsureList(cosmetic_rule.selector)
-          ->Append(CompileDomainConstraintsTree(
-              cosmetic_rule.core.domain_constraints));
-  }*/
+  for (const auto& cosmetic_rule : parse_result.cosmetic_rules) {
+    compiled_cosmetic_filter_rules.EnsureDict(ios_rule_utils::kSelector)
+        ->EnsureList(cosmetic_rule.selector)
+        ->Append(CompileDomainConstraintsTree(
+            cosmetic_rule.core.domain_constraints));
+  }
   for (const auto& scriptlet_injection_rule :
        parse_result.scriptlet_injection_rules) {
     compiled_scriptlet_injection_rules.Append(
@@ -499,31 +521,54 @@ std::string CompileIosRulesToString(bool allow_strict_blocking,
   return output;
 }
 
-bool CompileIosRules(bool allow_strict_blocking,
-                     const ParseResult& parse_result,
-                     const RuleSourceSettings& source_settings,
-                     const base::FilePath& output_path,
-                     std::string& checksum) {
-  if (!base::CreateDirectory(output_path.DirName()))
-    return false;
-  std::string ios_rules = CompileIosRulesToString(
-      allow_strict_blocking, parse_result, source_settings, false);
-  checksum = CalculateBufferChecksum(ios_rules);
-  return base::WriteFile(output_path, ios_rules);
+std::optional<std::string> CompileIosRules(
+    const ParseResult& parse_result,
+    const RuleParser::RuleSourceSettingsImpl& source_settings,
+    const base::FilePath& output_path) {
+  if (!base::CreateDirectory(output_path.DirName())) {
+    return std::nullopt;
+  }
+  std::string ios_rules =
+      CompileIosRulesToString(parse_result, source_settings, false);
+  if (!base::WriteFile(output_path, ios_rules)) {
+    return std::nullopt;
+  }
+
+  return CalculateBufferChecksum(ios_rules);
 }
 
-base::Value CompileExceptionsRule(const std::set<std::string>& exceptions,
-                                  bool process_list) {
-  std::vector<std::string> if_urls;
-  std::transform(exceptions.cbegin(), exceptions.cend(),
-                 std::back_inserter(if_urls), [](std::string domain) {
-                   return ios_rule_utils::DomainToIfURL(domain, true, false);
-                 });
-
+base::Value CompileOverrideRule(const absl::flat_hash_set<std::string>* domains,
+                                OverrideRuleType override_type) {
   ios_rule_utils::Trigger trigger(ios_rule_utils::kWildcardRegex, false);
-  trigger.set_top_url_filter(if_urls, process_list, true);
+
+  bool exclude_top_urls = false;
+  switch (override_type) {
+    case OverrideRuleType::kIncludeCategory:
+      exclude_top_urls = true;
+      [[fallthrough]];
+    case OverrideRuleType::kExcludeCategory:
+      CHECK(domains);
+      break;
+    case OverrideRuleType::kDocumentBlocking:
+      trigger.set_resource_type({ResourceType::kDocument});
+      break;
+    case OverrideRuleType::kFirstPartyBlocking:
+      trigger.set_load_type(Party::kFirst);
+      break;
+  }
+
+  if (domains) {
+    CHECK(!domains->empty());
+    std::vector<std::string> if_urls;
+    std::transform(domains->cbegin(), domains->cend(),
+                   std::back_inserter(if_urls), [](std::string domain) {
+                     return ios_rule_utils::DomainToIfURL(domain, true, false);
+                   });
+    trigger.set_top_url_filter(if_urls, exclude_top_urls, true);
+  }
 
   return base::Value(ios_rule_utils::MakeRule(
       trigger, ios_rule_utils::Action::IgnorePreviousAction()));
 }
+
 }  // namespace adblock_filter

@@ -37,16 +37,14 @@
 <translation id="1589055389569595240">Yazım ve Dilbilgisi'ni Göster</translation>
 <translation id="159359590073980872">Resim Önbelleği</translation>
 <translation id="1601560923496285236">Uygula</translation>
-<translation id="1603914832182249871">(Gizli Mod)</translation>
 <translation id="1627276047960621195">Dosya Açıklayıcıları</translation>
 <translation id="166278006618318542">Konu Ortak Anahtar Algoritması</translation>
 <translation id="1682548588986054654">Yeni Gizli Pencere</translation>
 <translation id="1708338024780164500">(Pasif)</translation>
-<translation id="1723824996674794290">&amp;Yeni pencere</translation>
+<translation id="1723824996674794290">Ye&amp;ni pencere</translation>
 <translation id="1729533290416704613">Ayrıca, Çok Amaçlı Adres Çubuğu'ndan arama yaptığınızda gösterilecek sayfayı da denetler.</translation>
 <translation id="174123615272205933">Özel</translation>
 <translation id="1744108098763830590">arka plan sayfası</translation>
-<translation id="176587472219019965">&amp;Yeni Pencere</translation>
 <translation id="1769104665586091481">Bağlantıyı Yeni &amp;Pencerede Aç</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Görünümleri İncele</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Kağıt boyutu</translation>
 <translation id="2322193970951063277">Üstbilgiler ve altbilgiler</translation>
 <translation id="2326931316514688470">Uygulamayı yeniden &amp;yükle</translation>
-<translation id="2327492829706409234">Uygulamayı etkinleştir</translation>
 <translation id="2348176352564285430">Uygulama: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Bu eklenti yakında desteklenmeyebilir}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Metin Değiştirme</translation>
 <translation id="265390580714150011">Alan Değeri</translation>
 <translation id="2662876636500006917">Chrome Web Mağazası</translation>
-<translation id="2678063897982469759">Tekrar etkinleştir</translation>
 <translation id="2719936478972253983">Belirtilen çerezler engellendi</translation>
 <translation id="2721037002783622288"><ph name="SEARCH_ENGINE" /> içinde resim &amp;ara</translation>
 <translation id="2722547199758472013">Kimlik: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Dilbilgisini ve Yazımı Denetle</translation>
 <translation id="2785873697295365461">Dosya açıklayıcıları</translation>
 <translation id="2825758591930162672">Konunun Ortak Anahtarı</translation>
-<translation id="2850541429955027218">Tema ekle</translation>
 <translation id="2881076733170862447">Eklentiye Tıkladığınızda</translation>
 <translation id="2889064240420137087">Bağlantıyı şununla aç...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> bu yazıcıyla iletişim kuramadı. Yazıcının fişinin takılı olduğundan emin olun ve tekrar deneyin.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Paketlenecek eklentinin kök dizinini seçin. Bir eklentiyi güncellemek için tekrar kullanılacak özel anahtar dosyasını da seçin.</translation>
 <translation id="3275778913554317645">Pencere olarak aç</translation>
 <translation id="3280237271814976245">Farklı &amp;kaydet...</translation>
-<translation id="3285322247471302225">Yeni &amp;Sekme</translation>
 <translation id="329838636886466101">Onar</translation>
 <translation id="33022249435934718">GDI İşleyicileri</translation>
 <translation id="3303818374450886607">Kopya</translation>
@@ -182,11 +176,8 @@
 <translation id="3858860766373142691">Ad</translation>
 <translation id="3861977424605124250">Başlangıçta göster</translation>
 <translation id="3867944738977021751">Sertifika Alanları</translation>
-<translation id="3905761538810670789">Uygulamayı onar</translation>
-<translation id="3908501907586732282">Eklentiyi etkinleştir</translation>
 <translation id="3909701002594999354">Tüm &amp;Kontrolleri Göster</translation>
 <translation id="3909791450649380159">&amp;Kes</translation>
-<translation id="3927932062596804919">Reddet</translation>
 <translation id="3936390757709632190">Sesi yeni sekmede &amp;aç</translation>
 <translation id="3943582379552582368">&amp;Geri</translation>
 <translation id="3948116654032448504"><ph name="SEARCH_ENGINE" /> içinde Resim &amp;ara</translation>
@@ -207,7 +198,7 @@
 <translation id="4131410914670010031">Siyah beyaz</translation>
 <translation id="4165986682804962316">Site ayarları</translation>
 <translation id="4170314459383239649">Çıkışta Temizle</translation>
-<translation id="4200983522494130825">Yeni &amp;sekme</translation>
+<translation id="4200983522494130825">Y&amp;eni sekme</translation>
 <translation id="4225397296022057997">Tüm sitelerde</translation>
 <translation id="4242245038391716252">Eklenti tarafından indirildi: &lt;a href="<ph name="URL" />"&gt;<ph name="EXTENSION" />&lt;/a&gt;</translation>
 <translation id="4256316378292851214">Videoyu Farklı Ka&amp;ydet...</translation>
@@ -230,7 +221,6 @@
 <translation id="4595560905247879544">Uygulamalar ve eklentiler sadece yönetici (<ph name="CUSTODIAN_NAME" />) tarafından değiştirilebilir.</translation>
 <translation id="4613271546271159013">Bir eklenti, yeni sekme açtığınızda hangi sayfanın görüntüleneceğini değiştirdi.</translation>
 <translation id="4643612240819915418">Videoyu Yeni Sekmede &amp;Aç</translation>
-<translation id="4644205769234414680">Gizli Modda İzin Ver</translation>
 <translation id="4654801841330730814">Tümü</translation>
 <translation id="4677772697204437347">GPU belleği</translation>
 <translation id="4681930562518940301">Orijinal &amp;resmi yeni sekmede aç</translation>
@@ -244,7 +234,6 @@
 <translation id="4840096453115567876">Yine de Gizli mod kapatılsın mı?</translation>
 <translation id="4885692421645694729">Bu eklentinin ek site erişimi yoktur</translation>
 <translation id="488785315393301722">Ayrıntıları Göster</translation>
-<translation id="4895799941222633551">&amp;Kısayol oluştur...</translation>
 <translation id="4912643508233590958">Boşta Kalma Uyanmaları</translation>
 <translation id="49265687513387605">Ekran yayınlanamıyor. Ekranınızı paylaşmaya başlama istemini onaylayıp onaylamadığınızı kontrol edin.</translation>
 <translation id="4927753642311223124">Burada bir şey yok, devam edin.</translation>
@@ -253,7 +242,6 @@
 <translation id="4988526792673242964">Sayfalar</translation>
 <translation id="49896407730300355">&amp;Saat yönünün tersine döndür</translation>
 <translation id="4989966318180235467">&amp;Arka plan sayfasını incele</translation>
-<translation id="5027562294707732951">Eklenti ekle</translation>
 <translation id="5039804452771397117">İzin ver</translation>
 <translation id="5057110919553308744">Eklentiye tıkladığınızda</translation>
 <translation id="5059526285558225588">Neler paylaşacağınızı seçin</translation>
@@ -277,11 +265,9 @@
 <translation id="536638840841140142">Yok</translation>
 <translation id="5370819323174483825">&amp;Yeniden Yükle</translation>
 <translation id="5398572795982417028">Sınırların dışında sayfa gönderimi. Sınır <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">&amp;Kısayol Oluştur...</translation>
 <translation id="5425042808445046667">İndirmeye devam et</translation>
 <translation id="5427459444770871191">&amp;Saat Yönünde Döndür</translation>
 <translation id="5431318178759467895">Renk</translation>
-<translation id="5485102783864353244">Uygulama ekle</translation>
 <translation id="5486561344817861625">Tarayıcı Yeniden Başlatmayı Canlandır</translation>
 <translation id="5509693895992845810">Farklı &amp;Kaydet...</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -360,10 +346,8 @@
 <translation id="6886871292305414135">Bağlantıyı yeni &amp;sekmede aç</translation>
 <translation id="6892812721183419409">Bağlantıyı <ph name="USER" /> Olarak Aç</translation>
 <translation id="6900284862687837908">Arka Plan Uygulaması: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Uzantıları yönet</translation>
 <translation id="6945221475159498467">Seç</translation>
 <translation id="6955446738988643816">Açılır Pencereyi İncele</translation>
-<translation id="6970856801391541997">Belirli Sayfaları Yazdır</translation>
 <translation id="6991665348624301627">Bir hedef seç</translation>
 <translation id="7005848115657603926">Geçersiz sayfa aralığı, şunu kullanın: <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Alt kenar boşluğu</translation>
@@ -371,7 +355,6 @@
 <translation id="7070484045139057854">Bu Eklenti, Site Verilerini Okuyabilir ve Değiştirebilir</translation>
 <translation id="708060913198414444">Ses adresini k&amp;opyala</translation>
 <translation id="7121728544325372695">Akıllı Kısa Çizgiler</translation>
-<translation id="7144856456372460176"><ph name="APP" /> uygulamasını yükle...</translation>
 <translation id="7175353351958621980">Yüklendiği yer:</translation>
 <translation id="7186088072322679094">Araç Çubuğunda Tut</translation>
 <translation id="7234025455364623479">Kaydedilmiş şifreleri herhangi bir cihazda kullanabilirsiniz. Bu şifreler <ph name="VIVALDI_PASSWORD_MANAGER" /> bünyesinde <ph name="EMAIL" /> için kaydedilir.</translation>
@@ -481,7 +464,6 @@ Anahtar dosyanızı güvenli bir yerde saklayın. Eklentinizin yeni sürümlerin
 <translation id="9170848237812810038">&amp;Geri al</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" eklendi</translation>
 <translation id="9218430445555521422">Varsayılan olarak ayarla</translation>
-<translation id="93766956588638423">Eklentiyi onar</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Tarama verilerini sil</translation>
 <translation id="994289308992179865">&amp;Döngü</translation>

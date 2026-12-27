@@ -4,6 +4,7 @@
 
 package org.chromium.chrome.browser.display_cutout;
 
+import static androidx.core.view.WindowInsetsCompat.Type.ime;
 import static androidx.core.view.WindowInsetsCompat.Type.navigationBars;
 import static androidx.core.view.WindowInsetsCompat.Type.statusBars;
 
@@ -25,7 +26,6 @@ import android.view.WindowManager.LayoutParams;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -37,7 +37,6 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.UserDataHost;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -57,12 +56,12 @@ import org.chromium.content_public.browser.WebContentsObserver;
 import org.chromium.content_public.browser.test.mock.MockWebContents;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.insets.InsetObserver;
+import org.chromium.ui.mojom.VirtualKeyboardMode;
 
 import java.lang.ref.WeakReference;
 
 /** Tests for {@link DisplayCutoutController} class. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class DisplayCutoutControllerTest {
     private static final Insets INITIAL_STATUS_BAR_INSETS = Insets.of(0, 80, 0, 0);
     private static final Insets INITIAL_NAV_BAR_INSETS = Insets.of(0, 0, 0, 24);
@@ -128,7 +127,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testViewportFitUpdate() {
         verify(mController, never()).maybeUpdateLayout();
 
@@ -137,7 +135,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testViewportFitUpdateOnFullscreen() {
         // Re-adding observers; otherwise, the internal observers are bound to un-mocked
         // mController.
@@ -156,7 +153,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testViewportFitAutoUpdateNotChanged() {
         verify(mController, never()).maybeUpdateLayout();
 
@@ -165,7 +161,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testViewportFitCoverUpdateWhenValueNotChanged() {
         mDisplayCutoutTabHelper.setViewportFit(ViewportFit.COVER);
         mDisplayCutoutTabHelper.setViewportFit(ViewportFit.COVER);
@@ -174,7 +169,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenAutoAndInteractable() {
         when(mTab.isUserInteractable()).thenReturn(true);
 
@@ -185,7 +179,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenCoverAndInteractable() {
         when(mTab.isUserInteractable()).thenReturn(true);
 
@@ -196,7 +189,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenCoverForcedAndInteractable() {
         when(mTab.isUserInteractable()).thenReturn(true);
 
@@ -207,7 +199,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenContainAndInteractable() {
         when(mTab.isUserInteractable()).thenReturn(true);
 
@@ -218,7 +209,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenCoverInBrowserFullscreenAndNotWebFullscreen() {
         when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.FULLSCREEN);
         when(mWebContents.isFullscreenForCurrentTab()).thenReturn(false);
@@ -232,7 +222,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.WEB_APP_SHORT_EDGES_CUTOUT_MODE)
     public void testCutoutModeWhenCoverInStandaloneAndFeatureDisabled() {
         DisplayCutoutController controller = setUpFeatureDisabledWebApp(DisplayMode.STANDALONE);
@@ -244,7 +233,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.WEB_APP_SHORT_EDGES_CUTOUT_MODE)
     public void testCutoutModeWhenCoverInFullscreenAndFeatureDisabled() {
         DisplayCutoutController controller = setUpFeatureDisabledWebApp(DisplayMode.FULLSCREEN);
@@ -256,7 +244,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testStandaloneForcedCoverRequestsEdgeToEdge() {
         when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.STANDALONE);
         when(mDelegate.isShortEdgesCutoutModeEnabled()).thenReturn(true);
@@ -271,7 +258,27 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
+    public void testStandaloneCoverReleasesEdgeToEdgeWhileNotInteractable() {
+        when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.STANDALONE);
+        when(mDelegate.isShortEdgesCutoutModeEnabled()).thenReturn(true);
+
+        DisplayCutoutController controller = new DisplayCutoutController(mDelegate);
+        controller.setViewportFit(ViewportFit.COVER);
+        verify(mDelegate).setEdgeToEdgeState(true);
+
+        // The tab is hidden, e.g. behind a child tab; the edge-to-edge claim is released.
+        when(mDelegate.isInteractable()).thenReturn(false);
+        controller.maybeUpdateLayout();
+        verify(mDelegate).setEdgeToEdgeState(false);
+
+        // The tab becomes interactable again; edge-to-edge is re-applied.
+        clearInvocations(mDelegate);
+        when(mDelegate.isInteractable()).thenReturn(true);
+        controller.maybeUpdateLayout();
+        verify(mDelegate).setEdgeToEdgeState(true);
+    }
+
+    @Test
     public void testBrowserFullscreenExplicitCoverRequestsEdgeToEdge() {
         when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.FULLSCREEN);
         when(mDelegate.isShortEdgesCutoutModeEnabled()).thenReturn(true);
@@ -287,7 +294,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testStandaloneCoverMergesSafeAreaWithSystemBars() {
         WindowInsetsCompat initialInsets = mock(WindowInsetsCompat.class);
         WindowInsetsCompat updatedInsets = mock(WindowInsetsCompat.class);
@@ -305,6 +311,9 @@ public class DisplayCutoutControllerTest {
 
         when(zeroInsets.getInsetsIgnoringVisibility(statusBars())).thenReturn(Insets.NONE);
         when(zeroInsets.getInsetsIgnoringVisibility(navigationBars())).thenReturn(Insets.NONE);
+
+        // A real soft keyboard is far taller than the navigation bar.
+        when(updatedInsets.getInsets(ime())).thenReturn(Insets.of(0, 0, 0, 392));
 
         when(mDelegate.getAttachedActivity()).thenReturn(mChromeActivity);
         when(mDelegate.getInsetObserver()).thenReturn(mInsetObserver);
@@ -344,6 +353,30 @@ public class DisplayCutoutControllerTest {
         Assert.assertEquals(UPDATED_EXPECTED_SAFE_AREA, safeAreaCaptor.getValue());
 
         clearInvocations(mWebContents);
+        when(updatedInsets.isVisible(ime())).thenReturn(true);
+        when(mWebContents.getVirtualKeyboardMode()).thenReturn(VirtualKeyboardMode.RESIZES_VISUAL);
+        controller.onInsetChanged();
+
+        verify(mWebContents).setDisplayCutoutSafeArea(safeAreaCaptor.capture());
+        Assert.assertEquals(UPDATED_EXPECTED_SAFE_AREA, safeAreaCaptor.getValue());
+
+        clearInvocations(mWebContents);
+        when(mWebContents.getVirtualKeyboardMode()).thenReturn(VirtualKeyboardMode.RESIZES_CONTENT);
+        controller.onInsetChanged();
+
+        verify(mWebContents).setDisplayCutoutSafeArea(safeAreaCaptor.capture());
+        Assert.assertEquals(
+                new Rect(0, UPDATED_STATUS_BAR_INSETS.top, 0, 0), safeAreaCaptor.getValue());
+
+        clearInvocations(mWebContents);
+        when(mWebContents.getVirtualKeyboardMode())
+                .thenReturn(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        controller.onInsetChanged();
+
+        verify(mWebContents).setDisplayCutoutSafeArea(safeAreaCaptor.capture());
+        Assert.assertEquals(UPDATED_EXPECTED_SAFE_AREA, safeAreaCaptor.getValue());
+
+        clearInvocations(mWebContents);
         when(mInsetObserver.getLastRawWindowInsets()).thenReturn(zeroInsets);
         controller.setViewportFit(ViewportFit.COVER);
 
@@ -351,8 +384,76 @@ public class DisplayCutoutControllerTest {
         Assert.assertEquals(UPDATED_EXPECTED_SAFE_AREA, safeAreaCaptor.getValue());
     }
 
+    /**
+     * Builds a controller whose window insets report the given navigation bar and IME bottoms with
+     * a visible, resizes-content keyboard.
+     */
+    private DisplayCutoutController createControllerForImeTest(int navBarBottom, int imeBottom) {
+        WindowInsetsCompat insets = mock(WindowInsetsCompat.class);
+        when(insets.getInsetsIgnoringVisibility(statusBars()))
+                .thenReturn(UPDATED_STATUS_BAR_INSETS);
+        when(insets.getInsetsIgnoringVisibility(navigationBars()))
+                .thenReturn(Insets.of(0, 0, 0, navBarBottom));
+        when(insets.getInsets(ime())).thenReturn(Insets.of(0, 0, 0, imeBottom));
+        when(insets.isVisible(ime())).thenReturn(true);
+
+        when(mDelegate.getAttachedActivity()).thenReturn(mChromeActivity);
+        when(mDelegate.getInsetObserver()).thenReturn(mInsetObserver);
+        when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.STANDALONE);
+        when(mDelegate.isShortEdgesCutoutModeEnabled()).thenReturn(true);
+        when(mWebContents.isFullscreenForCurrentTab()).thenReturn(false);
+        when(mWebContents.getTopLevelNativeWindow()).thenReturn(mWindowAndroid);
+        when(mWebContents.getVirtualKeyboardMode()).thenReturn(VirtualKeyboardMode.RESIZES_CONTENT);
+        when(mInsetObserver.getCurrentSafeArea()).thenReturn(new Rect());
+        when(mInsetObserver.getLastRawWindowInsets()).thenReturn(insets);
+
+        DisplayCutoutController controller =
+                new DisplayCutoutController(mDelegate) {
+                    @Override
+                    protected float getDipScale() {
+                        return 1f;
+                    }
+                };
+        // Browser edge-to-edge, and therefore the browser safe area merge, only applies to a
+        // page that asked for viewport-fit=cover.
+        controller.setViewportFit(ViewportFit.COVER);
+        return controller;
+    }
+
     @Test
-    @SmallTest
+    public void testResizesContentImeTallerThanNavBarClearsBottom() {
+        // The common case: the keyboard fully covers the navigation bar, so the resized content
+        // no longer has anything obstructing its bottom edge.
+        DisplayCutoutController controller =
+                createControllerForImeTest(/* navBarBottom= */ 16, /* imeBottom= */ 392);
+
+        clearInvocations(mWebContents);
+        controller.onInsetChanged();
+
+        ArgumentCaptor<Rect> safeAreaCaptor = ArgumentCaptor.forClass(Rect.class);
+        verify(mWebContents).setDisplayCutoutSafeArea(safeAreaCaptor.capture());
+        Assert.assertEquals(
+                new Rect(0, UPDATED_STATUS_BAR_INSETS.top, 0, 0), safeAreaCaptor.getValue());
+    }
+
+    @Test
+    public void testResizesContentShortImeKeepsUncoveredNavigationBar() {
+        // Defensive case, e.g. a floating or split keyboard, or a hardware keyboard showing only
+        // a suggestion strip: the IME is shorter than the navigation bar, so the part of the bar
+        // it does not cover must stay in the safe area.
+        DisplayCutoutController controller =
+                createControllerForImeTest(/* navBarBottom= */ 16, /* imeBottom= */ 4);
+
+        clearInvocations(mWebContents);
+        controller.onInsetChanged();
+
+        ArgumentCaptor<Rect> safeAreaCaptor = ArgumentCaptor.forClass(Rect.class);
+        verify(mWebContents).setDisplayCutoutSafeArea(safeAreaCaptor.capture());
+        Assert.assertEquals(
+                new Rect(0, UPDATED_STATUS_BAR_INSETS.top, 0, 12), safeAreaCaptor.getValue());
+    }
+
+    @Test
     public void testBrowserFullscreenCoverAcquiresAndReleasesEdgeToEdge() {
         when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.FULLSCREEN);
         when(mDelegate.isShortEdgesCutoutModeEnabled()).thenReturn(true);
@@ -368,7 +469,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenAutoAndNotInteractable() {
         mDisplayCutoutTabHelper.setViewportFit(ViewportFit.AUTO);
         Assert.assertEquals(
@@ -377,7 +477,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenCoverAndNotInteractable() {
         mDisplayCutoutTabHelper.setViewportFit(ViewportFit.COVER);
         Assert.assertEquals(
@@ -386,7 +485,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenCoverForcedAndNotInteractable() {
         mDisplayCutoutTabHelper.setViewportFit(ViewportFit.COVER_FORCED_BY_USER_AGENT);
         Assert.assertEquals(
@@ -395,7 +493,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testCutoutModeWhenContainAndNotInteractable() {
         mDisplayCutoutTabHelper.setViewportFit(ViewportFit.CONTAIN);
         Assert.assertEquals(
@@ -404,7 +501,62 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
+    public void testCutoutModeChangeRedispatchesInsets() {
+        // The cutout mode feeds WindowInsetsUtils#shouldPadDisplayCutout, which decides whether the
+        // edge-to-edge layout pads content away from the cutout. Changing the mode has to re-run
+        // the inset pass, otherwise the layout keeps the decision made under the previous mode and
+        // a page that switched from viewport-fit=cover to a fitted value keeps rendering
+        // underneath the cutout.
+        when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.STANDALONE);
+        when(mDelegate.isShortEdgesCutoutModeEnabled()).thenReturn(true);
+        when(mDelegate.getInsetObserver()).thenReturn(mInsetObserver);
+        when(mDelegate.getAttachedActivity()).thenReturn(mChromeActivity);
+
+        LayoutParams attributes = new LayoutParams();
+        when(mWindow.getAttributes()).thenReturn(attributes);
+
+        DisplayCutoutController controller = new DisplayCutoutController(mDelegate);
+        controller.onActivityAttachmentChanged(mWindowAndroid);
+
+        // A cover page draws under the cutout via short edges mode.
+        controller.setViewportFit(ViewportFit.COVER);
+        Assert.assertEquals(
+                LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+                attributes.layoutInDisplayCutoutMode);
+        clearInvocations(mInsetObserver);
+
+        // Switching to a fitted value demotes the window out of short edges mode.
+        controller.setViewportFit(ViewportFit.AUTO);
+
+        Assert.assertEquals(
+                "Fitted page should leave short edges mode.",
+                LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT,
+                attributes.layoutInDisplayCutoutMode);
+        verify(mInsetObserver).retriggerOnApplyWindowInsets();
+    }
+
+    @Test
+    public void testCutoutModeUnchangedDoesNotRedispatchInsets() {
+        when(mDelegate.getDisplayMode()).thenReturn(DisplayMode.STANDALONE);
+        when(mDelegate.isShortEdgesCutoutModeEnabled()).thenReturn(true);
+        when(mDelegate.getInsetObserver()).thenReturn(mInsetObserver);
+        when(mDelegate.getAttachedActivity()).thenReturn(mChromeActivity);
+
+        LayoutParams attributes = new LayoutParams();
+        when(mWindow.getAttributes()).thenReturn(attributes);
+
+        DisplayCutoutController controller = new DisplayCutoutController(mDelegate);
+        controller.onActivityAttachmentChanged(mWindowAndroid);
+        controller.setViewportFit(ViewportFit.COVER);
+        clearInvocations(mInsetObserver);
+
+        // Already in short edges mode for cover, so nothing changes and no work is needed.
+        controller.maybeUpdateLayout();
+
+        verify(mInsetObserver, never()).retriggerOnApplyWindowInsets();
+    }
+
+    @Test
     public void testLayoutOnInteractability_True() {
         // In this test we are checking for a side effect of maybeUpdateLayout.
         // This is because the tab observer holds a reference to the original
@@ -417,7 +569,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testLayoutOnInteractability_False() {
         // In this test we are checking for a side effect of maybeUpdateLayout.
         // This is because the tab observer holds a reference to the original
@@ -430,7 +581,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testLayout_NoWindow() {
         // Verify there's no crash when the tab's interactability changes after activity detachment.
         verify(mTab).addObserver(mTabObserverCaptor.capture());
@@ -442,7 +592,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     public void testLayoutOnShown() {
         // In this test we are checking for a side effect of maybeUpdateLayout.
         // This is because the tab observer holds a reference to the original
@@ -455,7 +604,6 @@ public class DisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     @SuppressWarnings("DirectInvocationOnMock")
     public void testGetIsViewportFitCover() {
         // Go through the live creation of DisplayCutoutTabHelper.from(Tab) with our mock Tab.

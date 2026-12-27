@@ -64,6 +64,7 @@
 #include "third_party/blink/renderer/platform/text/text_break_iterator.h"
 #include "third_party/blink/renderer/platform/wtf/deque.h"
 #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/text/unicode.h"
 
@@ -120,7 +121,7 @@ class PooledHarfBuzzBuffer {
   explicit operator bool() const { return Get(); }
 
  private:
-  static constexpr wtf_size_t kInlineCapacity = 2;
+  static constexpr wtf_size_t kInlineCapacity = 8;
   using Pool = Vector<hb::unique_ptr<hb_buffer_t>, kInlineCapacity>;
 
   static Pool& GetPool() {
@@ -155,7 +156,7 @@ void CheckShapeResultRange(const ShapeResult* result,
   log.Append("Font='");
   const FontDescription& font_description = font->GetFontDescription();
   log.Append(font_description.Family().ToString());
-  log.AppendFormat("', %f", font_description.ComputedSize());
+  FormatTo(log, "', {:f}", font_description.ComputedSize());
 
   // Log the primary font with its family name in the font file.
   const SimpleFontData* font_data = font->PrimaryFont();
@@ -168,10 +169,10 @@ void CheckShapeResultRange(const ShapeResult* result,
   }
 
   // Log the text to shape.
-  log.AppendFormat(": %u-%u -> %u-%u:", start, end, result->StartIndex(),
-                   result->EndIndex());
+  FormatTo(log, ": {}-{} -> {}-{}:", start, end, result->StartIndex(),
+           result->EndIndex());
   for (unsigned i = start; i < end; ++i) {
-    log.AppendFormat(" %02X", text[i]);
+    FormatTo(log, " {:02X}", text[i]);
   }
 
   log.Append(", result=");
@@ -804,13 +805,13 @@ class CapsFeatureSettingsScopedOverlay final {
   void OverlayCapsFeatures(FontDescription::FontVariantCaps);
   void PrependCounting(const FontFeatureRange&);
   FontFeatureRanges* features_;
-  wtf_size_t count_features_;
+  wtf_size_t count_features_ = 0;
 };
 
 CapsFeatureSettingsScopedOverlay::CapsFeatureSettingsScopedOverlay(
     FontFeatureRanges* features,
     FontDescription::FontVariantCaps variant_caps)
-    : features_(features), count_features_(0) {
+    : features_(features) {
   OverlayCapsFeatures(variant_caps);
 }
 
@@ -874,6 +875,13 @@ inline hb_language_t GetLanguageFromFontDescription(
   return font_description.LocaleOrDefault().HarfbuzzLanguage();
 }
 
+bool IftRequireSubset(const SimpleFontData* font_data, const StringView& text) {
+  if (const auto* custom_font_data = font_data->GetCustomFontData()) {
+    return custom_font_data->IftRequireSubset(text);
+  }
+  return true;
+}
+
 }  // namespace
 
 void HarfBuzzShaper::ShapeSegment(
@@ -917,6 +925,8 @@ void HarfBuzzShaper::ShapeSegment(
   VariationSelectorMode variation_selector_mode =
       GetVariationSelectorModeFromFontVariantEmoji(
           font_description.VariantEmoji());
+  bool incremental_font_transfer_enabled =
+      RuntimeEnabledFeatures::IncrementalFontTransferEnabled();
   while (!range_data->reshape_queue.empty()) {
     ReshapeQueueItem current_queue_item = range_data->reshape_queue.TakeFirst();
 
@@ -992,6 +1002,21 @@ void HarfBuzzShaper::ShapeSegment(
                                       current_queue_item.num_characters_);
     DCHECK_GT(shape_end, shape_start);
     CheckTextEnd(shape_start, shape_end);
+
+    if (incremental_font_transfer_enabled) {
+      // TODO(wmedrano): Filter codepoints against
+      // `current_font_data_for_range_set->Ranges()` so we do not request
+      // patches for codepoints excluded by a @font-face's `unicode-range`.
+      bool is_ready = IftRequireSubset(
+          font_data, text_.subview(shape_start, shape_end - shape_start));
+      // Skip the IFT font if we are going to patch it anyways.
+      if (!is_ready && !IsLastFontToShape(fallback_stage)) {
+        QueueCharacters(range_data, font_data, font_cycle_queued,
+                        BufferSlice{shape_start, shape_end - shape_start, 0, 0},
+                        fallback_stage);
+        continue;
+      }
+    }
 
     CaseMapIntend case_map_intend = CaseMapIntend::kKeepSameCase;
     if (needs_caps_handling) {

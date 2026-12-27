@@ -26,6 +26,7 @@ devtools_ui_module("ai_assistance") {
   sources = [
     "AiAssistancePanel.ts",
     "ExportConversation.ts",
+    "ExternalHandler.ts",
     "components/AIv2MarkdownRenderer.ts",
     "components/AccessibilityAgentMarkdownRenderer.ts",
     "components/ChatInput.ts",
@@ -43,8 +44,9 @@ devtools_ui_module("ai_assistance") {
     "components/WalkthroughView.ts",
   ]
 
-  deps = [
-    ":css_files",
+  deps = [ ":css_files" ]
+
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/i18n:bundle",
@@ -57,14 +59,12 @@ devtools_ui_module("ai_assistance") {
     "../../models/badges:bundle",
     "../../models/computed_style:bundle",
     "../../models/formatter:bundle",
-    "../../models/geometry:bundle",
     "../../models/lighthouse:bundle",
     "../../models/logs:bundle",
-    "../../models/persistence:bundle",
+    "../../models/network_time_calculator:bundle",
     "../../models/trace:bundle",
     "../../models/workspace:bundle",
-    "../../models/workspace_diff:bundle",
-    "../../panels/changes:bundle",
+    "../../panels/application:bundle",
     "../../panels/common:bundle",
     "../../panels/elements:bundle",
     "../../panels/lighthouse:bundle",
@@ -84,6 +84,7 @@ devtools_ui_module("ai_assistance") {
     "../../ui/i18n:bundle",
     "../../ui/kit:bundle",
     "../../ui/legacy:bundle",
+    "../../ui/legacy/components/perf_ui:bundle",
     "../../ui/lit:bundle",
     "../../ui/visual_logging:bundle",
     "../timeline/components:bundle",
@@ -95,12 +96,13 @@ devtools_ui_module("ai_assistance") {
 devtools_entrypoint("bundle") {
   entrypoint = "ai_assistance.ts"
 
-  deps = [ ":ai_assistance" ]
+  ts_deps = [ ":ai_assistance" ]
 
   visibility = [
     ":*",
+    "../../../test/ai_evals/*",
     "../../entrypoints/*",
-    "../../testing",
+    "../../testing/*",
     "../../ui/components/docs/ai_assistance/*",
     "../console/*",
     "../explain",
@@ -112,7 +114,15 @@ devtools_entrypoint("bundle") {
 devtools_entrypoint("meta") {
   entrypoint = "ai_assistance-meta.ts"
 
-  deps = [ ":bundle" ]
+  ts_deps = [
+    ":bundle",
+    "../../core/common:bundle",
+    "../../core/i18n:bundle",
+    "../../core/root:bundle",
+    "../../models/ai_assistance:bundle",
+    "../../ui/legacy:bundle",
+    "../../ui/settings:bundle",
+  ]
 
   visibility = [ "../../entrypoints/*" ]
 }
@@ -123,6 +133,7 @@ devtools_ui_module("unittests") {
   sources = [
     "AiAssistancePanel.test.ts",
     "ExportConversation.test.ts",
+    "ExternalHandler.test.ts",
     "components/AIv2MarkdownRenderer.test.ts",
     "components/AccessibilityAgentMarkdownRenderer.test.ts",
     "components/ChatInput.test.ts",
@@ -138,7 +149,7 @@ devtools_ui_module("unittests") {
     "components/WalkthroughView.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/host:bundle",
@@ -150,13 +161,12 @@ devtools_ui_module("unittests") {
     "../../generated",
     "../../models/ai_assistance:bundle",
     "../../models/badges:bundle",
+    "../../models/bindings:bundle",
     "../../models/logs:bundle",
     "../../models/network_time_calculator:bundle",
-    "../../models/persistence:bundle",
     "../../models/trace:bundle",
     "../../models/workspace:bundle",
-    "../../models/workspace_diff:bundle",
-    "../../panels/network:bundle",
+    "../../panels/lighthouse:bundle",
     "../../testing",
     "../../third_party/marked:bundle",
     "../../ui/components/buttons:bundle",

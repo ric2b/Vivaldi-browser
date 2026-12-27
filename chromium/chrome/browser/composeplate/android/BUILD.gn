@@ -19,14 +19,19 @@ android_library("java") {
   deps = [
     ":java_resources",
     "//base:base_java",
+    "//chrome/android:new_tab_page_utils_java",
     "//chrome/browser/flags:java",
     "//chrome/browser/incognito:java",
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/ui/android/theme:java",
     "//chrome/browser/ui/android/toolbar:java_resources",
     "//chrome/browser/util:java",
+    "//components/browser_ui/styles/android:java",
+    "//components/browser_ui/widget/android:java_resources",
+    "//components/search_engines/android:java",
     "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/androidx:androidx_appcompat_appcompat_resources_java",
+    "//third_party/androidx:androidx_core_core_java",
     "//third_party/jni_zero:gendeps_java",
     "//third_party/jni_zero:jni_zero_java",
     "//ui/android:ui_no_recycler_view_java",
@@ -44,12 +49,20 @@ generate_jni("jni_headers") {
 
 android_resources("java_resources") {
   sources = [
+    "java/res/drawable/composeplate_button_background.xml",
     "java/res/drawable/composeplate_button_foreground.xml",
     "java/res/layout/composeplate_view_layout.xml",
+    "java/res/values-land/dimens.xml",
+    "java/res/values-sw600dp/dimens.xml",
     "java/res/values/dimens.xml",
     "java/res/values/styles.xml",
   ]
-  deps = [ "//components/browser_ui/strings/android:browser_ui_strings_grd" ]
+  deps = [
+    "//chrome/browser/ui/android/toolbar:java_resources",
+    "//components/browser_ui/strings/android:browser_ui_strings_grd",
+    "//components/browser_ui/styles/android:java_resources",
+    "//components/browser_ui/widget/android:java_resources",
+  ]
 }
 
 robolectric_library("junit") {
@@ -69,6 +82,7 @@ robolectric_library("junit") {
     "//base:base_java",
     "//base:base_java_test_support",
     "//base:base_junit_test_support",
+    "//chrome/android:new_tab_page_utils_java",
     "//chrome/browser/flags:java",
     "//chrome/browser/incognito:java",
     "//chrome/browser/profiles/android:java",
@@ -77,12 +91,14 @@ robolectric_library("junit") {
     "//chrome/browser/util:java",
     "//components/browser_ui/theme/android:java_resources",
     "//components/cached_flags:java",
+    "//components/search_engines/android:java",
     "//third_party/android_deps:org_mockito_mockito_core_java",
     "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/androidx:androidx_appcompat_appcompat_resources_java",
     "//third_party/androidx:androidx_test_core_java",
     "//third_party/junit",
     "//ui/android:ui_no_recycler_view_java",
+    "//url:gurl_junit_test_support",
     "//url:url_java",
   ]
 }

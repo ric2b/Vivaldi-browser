@@ -9,6 +9,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -21,7 +22,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
@@ -31,22 +31,27 @@ import org.chromium.chrome.browser.ntp_customization.theme.upload_image.Backgrou
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
+import java.util.List;
+
 /** Tests for {@link NtpBackgroundDataThemeCollection}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class NtpBackgroundDataThemeCollectionUnitTest {
+    private static final String TEST_COLLECTION_ID = "id";
+    private static final String TEST_ATTRIBUTION = "attribution";
+    private static final String TEST_FILE_ID_HASH = "file_id_hash";
+
     @Test
     public void testEquals() {
         CustomBackgroundInfo info1 =
                 new CustomBackgroundInfo(
                         GURL.emptyGURL(),
-                        "id",
+                        TEST_COLLECTION_ID,
                         /* isUploadedImage= */ false,
                         /* isDailyRefreshEnabled= */ false);
         CustomBackgroundInfo info2 =
                 new CustomBackgroundInfo(
                         GURL.emptyGURL(),
-                        "id",
+                        TEST_COLLECTION_ID,
                         /* isUploadedImage= */ false,
                         /* isDailyRefreshEnabled= */ false);
         NtpBackgroundDataThemeCollection data1 =
@@ -73,20 +78,65 @@ public class NtpBackgroundDataThemeCollectionUnitTest {
                         /* bitmap= */ null,
                         Color.BLUE,
                         /* fileIdHash= */ null);
+        CustomBackgroundInfo info4 =
+                new CustomBackgroundInfo(
+                        GURL.emptyGURL(),
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        TEST_ATTRIBUTION);
+        NtpBackgroundDataThemeCollection data4 =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        info4,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        Color.RED,
+                        /* fileIdHash= */ null);
 
+        NtpBackgroundDataThemeCollection dataNullColor =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        info1,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        /* primaryColor= */ null,
+                        /* fileIdHash= */ null);
+
+        // equals() and hashCode() compare theme identity and ignore primaryColor.
         assertEquals(data1, data2);
-        assertNotEquals(data1, data3);
+        assertEquals(data1, data3);
+        assertEquals(data1, dataNullColor);
+        assertNotEquals(data1, data4);
+        assertEquals(data1.hashCode(), data2.hashCode());
+        assertEquals(data1.hashCode(), data3.hashCode());
+        assertEquals(data1.hashCode(), dataNullColor.hashCode());
+
+        // hasSameThemeAndColor() additionally requires primaryColor to match.
+        assertTrue(data1.hasSameThemeAndColor(data2));
+        assertFalse(data1.hasSameThemeAndColor(data3));
+        assertFalse(data1.hasSameThemeAndColor(dataNullColor));
+        assertFalse(data1.hasSameThemeAndColor(data4));
+
+        // isBitmapSaved should not affect equality.
+        data1.setIsBitmapSaved(/* isBitmapSaved= */ true);
+        assertEquals(data1, data2);
         assertEquals(data1.hashCode(), data2.hashCode());
     }
 
     @Test
     public void testToJsonAndFromJson() throws JSONException {
-        testToJsonAndFromJsonImpl(/* fileIdHash= */ null);
+        testToJsonAndFromJsonImpl(/* fileIdHash= */ null, /* attribution= */ null);
     }
 
     @Test
     public void testToJsonAndFromJson_withFileIdHash() throws JSONException {
-        testToJsonAndFromJsonImpl("test_hash");
+        testToJsonAndFromJsonImpl("test_hash", /* attribution= */ null);
+    }
+
+    @Test
+    public void testToJsonAndFromJson_withAttribution() throws JSONException {
+        testToJsonAndFromJsonImpl(/* fileIdHash= */ null, TEST_ATTRIBUTION);
     }
 
     @Test
@@ -94,7 +144,7 @@ public class NtpBackgroundDataThemeCollectionUnitTest {
         CustomBackgroundInfo info =
                 new CustomBackgroundInfo(
                         GURL.emptyGURL(),
-                        "id",
+                        TEST_COLLECTION_ID,
                         /* isUploadedImage= */ false,
                         /* isDailyRefreshEnabled= */ false);
         NtpBackgroundDataThemeCollection data =
@@ -117,7 +167,7 @@ public class NtpBackgroundDataThemeCollectionUnitTest {
         CustomBackgroundInfo info =
                 new CustomBackgroundInfo(
                         GURL.emptyGURL(),
-                        "id",
+                        TEST_COLLECTION_ID,
                         /* isUploadedImage= */ false,
                         /* isDailyRefreshEnabled= */ false);
         NtpBackgroundDataThemeCollection data =
@@ -138,7 +188,7 @@ public class NtpBackgroundDataThemeCollectionUnitTest {
         @NtpBackgroundType int backgroundType = NtpBackgroundType.THEME_COLLECTION;
         @ColorInt Integer primaryColor = Color.BLUE;
         GURL url = JUnitTestGURLs.URL_1;
-        String collectionId = "collection";
+        String collectionId = TEST_COLLECTION_ID;
         boolean isDailyRefreshEnabled = true;
 
         CustomBackgroundInfo info =
@@ -159,17 +209,22 @@ public class NtpBackgroundDataThemeCollectionUnitTest {
         assertNull(restored.getBackgroundImageInfo());
     }
 
-    private void testToJsonAndFromJsonImpl(@Nullable String fileIdHash) throws JSONException {
+    private void testToJsonAndFromJsonImpl(
+            @Nullable String fileIdHash, @Nullable String attribution) throws JSONException {
         @PlatformType int platformType = PlatformType.ANDROID;
         @NtpBackgroundType int backgroundType = NtpBackgroundType.THEME_COLLECTION;
         @ColorInt Integer primaryColor = Color.BLUE;
         GURL url = JUnitTestGURLs.URL_1;
-        String collectionId = "collection";
+        String collectionId = TEST_COLLECTION_ID;
         boolean isDailyRefreshEnabled = true;
 
         CustomBackgroundInfo info =
                 new CustomBackgroundInfo(
-                        url, collectionId, /* isUploadedImage= */ false, isDailyRefreshEnabled);
+                        url,
+                        collectionId,
+                        /* isUploadedImage= */ false,
+                        isDailyRefreshEnabled,
+                        attribution);
         Matrix portraitMatrix = new Matrix();
         portraitMatrix.setValues(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1});
         portraitMatrix.setTranslate(10f, 20f);
@@ -200,6 +255,9 @@ public class NtpBackgroundDataThemeCollectionUnitTest {
         assertEquals(
                 isDailyRefreshEnabled, restored.getCustomBackgroundInfo().isDailyRefreshEnabled);
         assertEquals(primaryColor, restored.getPrimaryColor());
+        assertEquals(data.isBitmapSaved(), restored.isBitmapSaved());
+        assertEquals(attribution, restored.getCustomBackgroundInfo().attribution);
+        assertEquals(attribution, restored.getContentDescription());
 
         assertNotNull(restored.getBackgroundImageInfo());
         assertEquals(
@@ -216,5 +274,125 @@ public class NtpBackgroundDataThemeCollectionUnitTest {
         } else {
             assertNull(restored.getLastUploadImageFilePath());
         }
+    }
+
+    @Test
+    public void testIsBitmapSaved() throws JSONException {
+        CustomBackgroundInfo info =
+                new CustomBackgroundInfo(
+                        GURL.emptyGURL(),
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false);
+        NtpBackgroundDataThemeCollection data =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        info,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        Color.RED,
+                        /* fileIdHash= */ null);
+
+        // Should default to false.
+        assertFalse(data.isBitmapSaved());
+
+        data.setIsBitmapSaved(/* isBitmapSaved= */ true);
+        assertTrue(data.isBitmapSaved());
+
+        JSONObject json = data.toJson();
+        NtpBackgroundDataThemeCollection restored = NtpBackgroundDataThemeCollection.fromJson(json);
+        assertTrue(restored.isBitmapSaved());
+    }
+
+    @Test
+    public void testContentDescription_withAttribution() {
+        testContentDescriptionImpl(TEST_ATTRIBUTION);
+    }
+
+    @Test
+    public void testContentDescription_withoutAttribution() {
+        testContentDescriptionImpl(null);
+    }
+
+    private void testContentDescriptionImpl(@Nullable String attribution) {
+        CustomBackgroundInfo info =
+                new CustomBackgroundInfo(
+                        JUnitTestGURLs.URL_1,
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        attribution);
+        NtpBackgroundDataThemeCollection data =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        info,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        Color.RED,
+                        /* fileIdHash= */ null);
+
+        assertEquals(attribution, data.getContentDescription());
+
+        String customDescription = "Custom Description";
+        data.setContentDescription(customDescription);
+        assertEquals(customDescription, data.getContentDescription());
+    }
+
+    @Test
+    public void testCustomBackgroundInfo_createWithAttributions() {
+        CustomBackgroundInfo info =
+                CustomBackgroundInfo.createCustomBackgroundInfo(
+                        JUnitTestGURLs.URL_1,
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        List.of("Attribution1", "Attribution2"));
+        assertEquals("Attribution1, Attribution2", info.attribution);
+
+        CustomBackgroundInfo infoNull =
+                new CustomBackgroundInfo(
+                        JUnitTestGURLs.URL_1,
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        /* attribution= */ null);
+        assertNull(infoNull.attribution);
+    }
+
+    @Test
+    public void testCustomBackgroundInfo_equalsAndHashCode() {
+        CustomBackgroundInfo info1 =
+                new CustomBackgroundInfo(
+                        JUnitTestGURLs.URL_1,
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        TEST_ATTRIBUTION);
+        CustomBackgroundInfo info2 =
+                new CustomBackgroundInfo(
+                        JUnitTestGURLs.URL_1,
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        TEST_ATTRIBUTION);
+        CustomBackgroundInfo infoNullAttribution =
+                new CustomBackgroundInfo(
+                        JUnitTestGURLs.URL_1,
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        /* attribution= */ null);
+        CustomBackgroundInfo infoDifferentAttribution =
+                new CustomBackgroundInfo(
+                        JUnitTestGURLs.URL_1,
+                        TEST_COLLECTION_ID,
+                        /* isUploadedImage= */ false,
+                        /* isDailyRefreshEnabled= */ false,
+                        "Different Attribution");
+
+        assertEquals(info1, info2);
+        assertEquals(info1.hashCode(), info2.hashCode());
+        assertNotEquals(info1, infoNullAttribution);
+        assertNotEquals(info1, infoDifferentAttribution);
     }
 }

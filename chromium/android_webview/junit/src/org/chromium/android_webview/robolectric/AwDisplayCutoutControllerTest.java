@@ -23,7 +23,6 @@ import android.view.WindowInsets;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -33,7 +32,6 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.android_webview.AwDisplayCutoutController;
 import org.chromium.base.Log;
@@ -42,7 +40,6 @@ import org.chromium.base.test.util.Feature;
 
 /** JUnit tests for AwDisplayCutoutController. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class AwDisplayCutoutControllerTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -153,7 +150,6 @@ public class AwDisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testOnApplyWindowInsets() {
         mController.onApplyWindowInsets(mWindowInsets);
@@ -164,7 +160,6 @@ public class AwDisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testOnSizeChanged() {
         mController.onSizeChanged();
@@ -177,7 +172,6 @@ public class AwDisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testOnAttachedToWindow() {
         mController.onAttachedToWindow();
@@ -190,7 +184,6 @@ public class AwDisplayCutoutControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testChangeContainerView_doesNotTriggerOriginalView() {
         // Switching to another container view.

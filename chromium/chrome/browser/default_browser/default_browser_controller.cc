@@ -7,11 +7,13 @@
 #include <string>
 #include <utility>
 
+#include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/default_browser/default_browser_features.h"
 #include "chrome/browser/default_browser/default_browser_manager.h"
 #include "chrome/browser/default_browser/default_browser_setter.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -23,7 +25,6 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/url_constants.h"
-#include "default_browser_setter.h"
 
 namespace default_browser {
 
@@ -53,9 +54,8 @@ std::string SetterTypeToString(DefaultBrowserSetterType setter_type) {
       return "ShellIntegration";
     case DefaultBrowserSetterType::kVisualGuide:
       return "VisualGuide";
-    default:
-      NOTREACHED();
   }
+  NOTREACHED();
 }
 
 std::string UiEntrypointTypeToString(
@@ -73,9 +73,14 @@ std::string UiEntrypointTypeToString(
       return "ModalDialogWithSettingsIllustration";
     case DefaultBrowserEntrypointType::kModalDialogWithoutSettingsIllustration:
       return "ModalDialogWithoutSettingsIllustration";
-    default:
-      NOTREACHED();
+    case DefaultBrowserEntrypointType::
+        kStickyModalDialogWithSettingsIllustration:
+      return "StickyModalDialogWithSettingsIllustration";
+    case DefaultBrowserEntrypointType::
+        kStickyModalDialogWithoutSettingsIllustration:
+      return "StickyModalDialogWithoutSettingsIllustration";
   }
+  NOTREACHED();
 }
 
 DefaultBrowserController::DefaultBrowserController(
@@ -113,6 +118,18 @@ void DefaultBrowserController::OnDismissed() {
   RecordInteractionMetric(DefaultBrowserInteractionType::kDismissed);
 }
 
+// static
+void DefaultBrowserController::RecordRetryCount(
+    DefaultBrowserEntrypointType ui_entrypoint,
+    int retry_count) {
+  CHECK_GE(retry_count, 0);
+  CHECK_LE(retry_count, kMaxRecordedRetryCount);
+  base::UmaHistogramExactLinear(
+      GetEntrypointHistogramName(ui_entrypoint, GetDefaultBrowserSetterType(),
+                                 "RetryCount"),
+      retry_count, /*exclusive_max=*/kMaxRecordedRetryCount + 1);
+}
+
 void DefaultBrowserController::OnSetterExecutionComplete(
     DefaultBrowserControllerCompletionCallback completion_callback,
     base::TimeTicks setter_execution_start_time,
@@ -130,26 +147,10 @@ void DefaultBrowserController::OnSetterExecutionComplete(
     BrowserWindowInterface* browser =
         GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
     if (browser) {
-      ToastController* toast_controller =
-          browser->GetFeatures().toast_controller();
+      ToastController* toast_controller = ToastController::From(browser);
       if (toast_controller) {
         toast_controller->MaybeShowToast(
             ToastParams(ToastId::kDefaultBrowserUpdateSuccess));
-      }
-
-      tabs::TabInterface* active_tab = browser->GetActiveTabInterface();
-      if (active_tab && active_tab->GetContents()) {
-        bool is_default_browser_page = false;
-#if BUILDFLAG(IS_WIN)
-        const GURL& url = active_tab->GetContents()->GetVisibleURL();
-        is_default_browser_page =
-            url.SchemeIs(content::kChromeUIScheme) &&
-            url.host() == chrome::kChromeUIDefaultBrowserVisualGuidedSetterHost;
-#endif
-        if (is_default_browser_page) {
-          CHECK(GetSetterType() == DefaultBrowserSetterType::kVisualGuide);
-          active_tab->Close();
-        }
       }
     }
 
@@ -176,6 +177,9 @@ void DefaultBrowserController::RecordInteractionMetric(
 void DefaultBrowserController::RecordResultMetric(bool success) {
   base::UmaHistogramBoolean(GetSetterHistogramName(GetSetterType(), "Result"),
                             success);
+  base::UmaHistogramBoolean(
+      GetEntrypointHistogramName(ui_entrypoint_, GetSetterType(), "OutcomeV2"),
+      success);
 }
 
 }  // namespace default_browser

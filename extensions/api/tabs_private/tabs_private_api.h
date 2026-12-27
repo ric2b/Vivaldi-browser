@@ -5,6 +5,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,7 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/common/drop_data.h"
 #include "content/public/renderer/render_frame_observer.h"
+#include "extensions/api/tabs_private/tabs_motion_helper.h"
 #include "extensions/browser/browser_context_keyed_api_factory.h"
 #include "extensions/browser/extension_event_histogram_value.h"
 #include "extensions/browser/extension_function.h"
@@ -47,8 +49,14 @@ using JSElementInfoCallback = base::OnceCallback<
 
 class Browser;
 
-namespace extensions {
+namespace vivaldi {
+bool ToLocalParams(
+    const extensions::vivaldi::tabs_private::Move::Params& params,
+    ::vivaldi::TabsMotionHelper::LocalParams* local,
+    std::string* error);
+}
 
+namespace extensions {
 class TabMutingHandler;
 
 class TabsPrivateAPI : public BrowserContextKeyedAPI {
@@ -605,6 +613,21 @@ class TabsPrivateNotifyActiveWorkspaceFunction : public ExtensionFunction {
  private:
   ResponseAction Run() override;
 };
+
+class TabsPrivateGetGroupExtIdFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("tabsPrivate.getGroupExtId",
+                             TABSPRIVATE_GET_GROUP_EXT_ID)
+
+  TabsPrivateGetGroupExtIdFunction() = default;
+
+ protected:
+  ~TabsPrivateGetGroupExtIdFunction() override = default;
+
+ private:
+  ResponseAction Run() override;
+};
+
 }  // namespace extensions
 
 #endif  // EXTENSIONS_API_TABS_TABS_PRIVATE_API_H_

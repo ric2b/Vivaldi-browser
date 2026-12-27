@@ -18,6 +18,7 @@
 #include "base/memory/memory_pressure_level.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/memory_coordinator/memory_limit.h"
 #include "base/observer_list_types.h"
 #include "base/sequence_checker.h"
 #include "base/threading/thread_checker.h"
@@ -87,7 +88,7 @@ enum class MemoryPressureListenerTag {
   kUniqueFontSelector = 54,
   kParkableStringManager = 55,
   kPlainTextPainter = 56,
-  kMemoryCache = 57,
+  // kMemoryCache = 57,
   kResource = 58,
   // kResourceFetcher = 59,
   kGlicProfileManager = 60,
@@ -177,10 +178,7 @@ class BASE_EXPORT MemoryPressureListener : public CheckedObserver {
   // See base/memory_coordinator/memory_consumer.h for more details on the
   // memory limit. This is a helper function to facilitate the migration to
   // MemoryConsumer.
-  int GetMemoryLimit() const;
-
-  // Same as `GetMemoryLimit()`, but expressed as a ratio.
-  double GetMemoryLimitRatio() const;
+  MemoryLimit GetMemoryLimit() const;
 
  protected:
   virtual void OnMemoryPressure(MemoryPressureLevel memory_pressure_level) = 0;

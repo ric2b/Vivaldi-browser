@@ -19,6 +19,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/i18n/char_iterator.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/default_clock.h"
@@ -323,6 +324,9 @@ void InputMethodAsh::OnCaretBoundsChanged(const TextInputClient* client) {
     Bounds bounds;
     bounds.caret = caret_rect;
     bounds.autocorrect = client->GetAutocorrectCharacterBounds();
+    if (bounds.autocorrect.IsEmpty()) {
+      bounds.autocorrect = caret_rect;
+    }
     assistive_window->SetBounds(bounds);
   }
 
@@ -549,7 +553,8 @@ bool InputMethodAsh::AddGrammarFragments(
 }
 
 void InputMethodAsh::ConfirmComposition(bool reset_engine) {
-  TextInputClient* client = GetTextInputClient();
+  base::WeakPtr<TextInputClient> client =
+      GetTextInputClient() ? GetTextInputClient()->AsWeakPtr() : nullptr;
   // TODO(b/223075193): Quick fix for the case where we have a pending commit.
   // Without this, then we would lose the pending commit after confirming the
   // composition text.
@@ -562,10 +567,12 @@ void InputMethodAsh::ConfirmComposition(bool reset_engine) {
   // solve the autocorrect issue outlined in the linked bug. This is due to the
   // pending composition being reset before it could be applied to the current
   // text. Again we need to fix this properly by removing the pending mechanism.
-  if (pending_composition_ && !pending_commit_ && !pending_composition_range_) {
-    GetTextInputClient()->SetCompositionText(*pending_composition_);
+  if (client && pending_composition_ && !pending_commit_ &&
+      !pending_composition_range_) {
+    ui::CompositionText composition = std::move(*pending_composition_);
     pending_composition_ = std::nullopt;
     composition_changed_ = false;
+    client->SetCompositionText(composition);
   }
   if (client && (client->HasCompositionText() ||
                  client->SupportsAlwaysConfirmComposition())) {
@@ -868,9 +875,14 @@ void InputMethodAsh::CommitText(
   // If we are not handling key event, do not bother sending text result if the
   // focused text input client does not support text input.
   if (!handling_key_event_ && !IsTextInputTypeNone()) {
+    const base::WeakPtr<TextInputClient> prev_client =
+        GetTextInputClient() ? GetTextInputClient()->AsWeakPtr() : nullptr;
     if (!SendFakeProcessKeyEvent(true)) {
-      GetTextInputClient()->InsertText(text, cursor_behavior);
-      typing_session_manager_.CommitCharacters(text.length());
+      TextInputClient* const client = GetTextInputClient();
+      if (client && client == prev_client.get()) {
+        client->InsertText(text, cursor_behavior);
+        typing_session_manager_.CommitCharacters(text.length());
+      }
     }
     SendFakeProcessKeyEvent(false);
     pending_commit_ = std::nullopt;
@@ -915,8 +927,13 @@ void InputMethodAsh::UpdateCompositionText(const CompositionText& text,
   if (!handling_key_event_) {
     // If we receive a composition text without pending key event, then we need
     // to send it to the focused text input client directly.
+    const base::WeakPtr<TextInputClient> prev_client =
+        GetTextInputClient() ? GetTextInputClient()->AsWeakPtr() : nullptr;
     if (!SendFakeProcessKeyEvent(true)) {
-      GetTextInputClient()->SetCompositionText(*pending_composition_);
+      TextInputClient* const client = GetTextInputClient();
+      if (client && client == prev_client.get() && pending_composition_) {
+        client->SetCompositionText(*pending_composition_);
+      }
     }
     SendFakeProcessKeyEvent(false);
     composition_changed_ = false;
@@ -934,10 +951,14 @@ void InputMethodAsh::HidePreeditText() {
   pending_composition_ = std::nullopt;
 
   if (!handling_key_event_) {
-    TextInputClient* client = GetTextInputClient();
-    if (client && client->HasCompositionText()) {
+    const base::WeakPtr<TextInputClient> prev_client =
+        GetTextInputClient() ? GetTextInputClient()->AsWeakPtr() : nullptr;
+    if (prev_client && prev_client->HasCompositionText()) {
       if (!SendFakeProcessKeyEvent(true)) {
-        client->ClearCompositionText();
+        TextInputClient* const client = GetTextInputClient();
+        if (client && client == prev_client.get()) {
+          client->ClearCompositionText();
+        }
       }
       SendFakeProcessKeyEvent(false);
     }
@@ -985,6 +1006,10 @@ void InputMethodAsh::SendKeyEvent(ui::KeyEvent* event) {
 }
 
 SurroundingTextInfo InputMethodAsh::GetSurroundingTextInfo() {
+  if (IsPasswordOrNoneInputFieldFocused()) {
+    return SurroundingTextInfo();
+  }
+
   gfx::Range text_range;
   SurroundingTextInfo info;
   TextInputClient* client = GetTextInputClient();

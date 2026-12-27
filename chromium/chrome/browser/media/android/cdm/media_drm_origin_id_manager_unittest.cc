@@ -42,10 +42,8 @@ using MediaDrmOriginId = MediaDrmOriginIdManager::MediaDrmOriginId;
 // These values must match the values specified for the implementation
 // in media_drm_origin_id_manager.cc.
 const char kMediaDrmOriginIds[] = "media.media_drm_origin_ids";
-const char kExpirableToken[] = "expirable_token";
 const char kAvailableOriginIds[] = "origin_ids";
 constexpr size_t kExpectedPreferenceListSize = 2;
-constexpr base::TimeDelta kExpirationDelta = base::Hours(24);
 constexpr size_t kConnectionAttempts = 5;
 constexpr base::TimeDelta kStartupDelay = base::Minutes(1);
 
@@ -55,8 +53,7 @@ class MediaDrmOriginIdManagerTest : public testing::Test {
  public:
   // By default MediaDrmOriginIdManager will attempt to pre-provision origin
   // IDs at startup. For most tests this should be disabled.
-  void Initialize(bool enable_preprovision_at_startup = false,
-                  bool enable_backoff = false) {
+  void Initialize(bool enable_preprovision_at_startup = false) {
     std::vector<base::test::FeatureRef> enabled_features;
     std::vector<base::test::FeatureRef> disabled_features;
 
@@ -64,12 +61,6 @@ class MediaDrmOriginIdManagerTest : public testing::Test {
       enabled_features.push_back(media::kMediaDrmPreprovisioningAtStartup);
     } else {
       disabled_features.push_back(media::kMediaDrmPreprovisioningAtStartup);
-    }
-
-    if (enable_backoff) {
-      enabled_features.push_back(media::kMediaDrmPreprovisioningBackoff);
-    } else {
-      disabled_features.push_back(media::kMediaDrmPreprovisioningBackoff);
     }
 
     scoped_feature_list_.InitWithFeatures(enabled_features, disabled_features);
@@ -141,19 +132,10 @@ class MediaDrmOriginIdManagerTest : public testing::Test {
     DVLOG(1) << DisplayPref(dict);
 
     const auto* list = dict.FindList(kAvailableOriginIds);
-    if (media::MediaDrmBridge::IsPerApplicationProvisioningSupported()) {
-      // PreProvision() should have pre-provisioned
-      // |kExpectedPreferenceListSize| origin IDs.
-      DVLOG(1) << "Per-application provisioning is supported.";
-      EXPECT_TRUE(list);
-      EXPECT_EQ(list->size(), kExpectedPreferenceListSize);
-    } else {
-      // No pre-provisioned origin IDs should exist. In fact, the dictionary
-      // should not have any entries.
-      DVLOG(1) << "Per-application provisioning is NOT supported.";
-      EXPECT_FALSE(list);
-      EXPECT_EQ(dict.size(), 0u);
-    }
+    // PreProvision() should have pre-provisioned
+    // |kExpectedPreferenceListSize| origin IDs.
+    EXPECT_TRUE(list);
+    EXPECT_EQ(list->size(), kExpectedPreferenceListSize);
   }
 
  protected:
@@ -235,13 +217,7 @@ TEST_F(MediaDrmOriginIdManagerTest, PreProvisionAtStartup) {
 TEST_F(MediaDrmOriginIdManagerTest, PreProvisionFailAtStartup) {
   // Initialize without disabling kMediaDrmPreprovisioningAtStartup. Have
   // provisioning fail at startup, if it is attempted.
-  if (media::MediaDrmBridge::IsPerApplicationProvisioningSupported()) {
-    EXPECT_CALL(*this, GetProvisioningResult()).WillOnce(Return(std::nullopt));
-  } else {
-    // If per-application provisioning is NOT supported, no attempt will be made
-    // to pre-provision any origin IDs at startup.
-    EXPECT_CALL(*this, GetProvisioningResult()).Times(0);
-  }
+  EXPECT_CALL(*this, GetProvisioningResult()).WillOnce(Return(std::nullopt));
 
   Initialize(true);
 
@@ -254,26 +230,17 @@ TEST_F(MediaDrmOriginIdManagerTest, PreProvisionFailAtStartup) {
   auto& dict = GetDict(kMediaDrmOriginIds);
   DVLOG(1) << DisplayPref(dict);
 
-  // After failure the preference should not contain |kExpireableToken| as that
-  // should only be set if the user requested an origin ID on devices that
-  // support per-application provisioning.
-  EXPECT_FALSE(dict.Find(kExpirableToken));
-
   // There should be no pre-provisioned origin IDs.
   EXPECT_FALSE(dict.Find(kAvailableOriginIds));
 
   // Now let provisioning succeed.
-  if (media::MediaDrmBridge::IsPerApplicationProvisioningSupported()) {
-    // If per-application provisioning is NOT supported, no attempt will be made
-    // to pre-provision any origin IDs. So only expect calls if per-application
-    // provisioning is supported.
-    EXPECT_CALL(*this, GetProvisioningResult())
-        .WillRepeatedly(InvokeWithoutArgs(&base::UnguessableToken::Create));
-  }
+  EXPECT_CALL(*this, GetProvisioningResult())
+      .WillRepeatedly(InvokeWithoutArgs(&base::UnguessableToken::Create));
 
   // Trigger a network connection to force pre-provisioning to run again.
   network::TestNetworkConnectionTracker::GetInstance()->SetConnectionType(
       net::NetworkChangeNotifier::ConnectionType::CONNECTION_ETHERNET);
+  task_environment_.FastForwardBy(base::Seconds(30));
   task_environment_.RunUntilIdle();
 
   // Pre-provisioning should have run again. Should return the same result as if
@@ -324,19 +291,12 @@ TEST_F(MediaDrmOriginIdManagerTest, ProvisioningFail) {
 
   task_environment_.RunUntilIdle();
 
-  // After failure the preference should contain |kExpireableToken| only if
-  // per-application provisioning is NOT supported.
+  // After failure, the preference should not contain any available origin IDs.
   DVLOG(1) << "Checking preference " << kMediaDrmOriginIds;
   auto& dict = GetDict(kMediaDrmOriginIds);
   DVLOG(1) << DisplayPref(dict);
 
-  if (media::MediaDrmBridge::IsPerApplicationProvisioningSupported()) {
-    DVLOG(1) << "Per-application provisioning is supported.";
-    EXPECT_FALSE(dict.Find(kExpirableToken));
-  } else {
-    DVLOG(1) << "Per-application provisioning is NOT supported.";
-    EXPECT_TRUE(dict.Find(kExpirableToken));
-  }
+  EXPECT_FALSE(dict.Find(kAvailableOriginIds));
 }
 
 TEST_F(MediaDrmOriginIdManagerTest, ProvisioningSuccessAfterFail) {
@@ -352,70 +312,8 @@ TEST_F(MediaDrmOriginIdManagerTest, ProvisioningSuccessAfterFail) {
   // Let pre-provisioning of other origin IDs finish.
   task_environment_.RunUntilIdle();
 
-  // After success the preference should not contain |kExpireableToken|.
-  DVLOG(1) << "Checking preference " << kMediaDrmOriginIds;
-  auto& dict = GetDict(kMediaDrmOriginIds);
-  DVLOG(1) << DisplayPref(dict);
-  EXPECT_FALSE(dict.Find(kExpirableToken));
-
   // As well, the list of available pre-provisioned origin IDs should be full.
   VerifyListSize();
-}
-
-TEST_F(MediaDrmOriginIdManagerTest, ProvisioningAfterExpiration) {
-  // Provisioning fails, so GetOriginId() returns an empty origin ID.
-  DVLOG(1) << "Current time: " << base::Time::Now();
-  EXPECT_CALL(*this, GetProvisioningResult())
-      .WillOnce(Return(std::nullopt))
-      .WillRepeatedly(InvokeWithoutArgs(&base::UnguessableToken::Create));
-  Initialize();
-
-  EXPECT_FALSE(GetOriginId());
-  task_environment_.RunUntilIdle();
-
-  {
-    // Check that |kAvailableOriginIds| in the preference is empty.
-    DVLOG(1) << "Checking preference " << kMediaDrmOriginIds;
-    auto& dict = GetDict(kMediaDrmOriginIds);
-    DVLOG(1) << DisplayPref(dict);
-    EXPECT_FALSE(dict.Find(kAvailableOriginIds));
-
-    // Check that |kExpirableToken| is only set if per-application provisioning
-    // is not supported.
-    EXPECT_TRUE(
-        media::MediaDrmBridge::IsPerApplicationProvisioningSupported() ||
-        dict.Find(kExpirableToken));
-  }
-
-  // Advance clock by |kExpirationDelta| (plus one minute) and attempt to
-  // pre-provision more origin Ids.
-  DVLOG(1) << "Advancing Time";
-  task_environment_.FastForwardBy(kExpirationDelta);
-  task_environment_.FastForwardBy(base::Minutes(1));
-  DVLOG(1) << "Adjusted time: " << base::Time::Now();
-  PreProvision();
-  task_environment_.RunUntilIdle();
-
-  // Look at the preference again.
-  DVLOG(1) << "Checking preference " << kMediaDrmOriginIds << " again";
-  auto& dict = GetDict(kMediaDrmOriginIds);
-  DVLOG(1) << DisplayPref(dict);
-  auto* list = dict.FindList(kAvailableOriginIds);
-
-  if (media::MediaDrmBridge::IsPerApplicationProvisioningSupported()) {
-    // If per-application provisioning is supported, it's OK to attempt
-    // to pre-provision origin IDs any time.
-    DVLOG(1) << "Per-application provisioning is supported.";
-    ASSERT_TRUE(list);
-    EXPECT_EQ(list->size(), kExpectedPreferenceListSize);
-  } else {
-    // Per-application provisioning is not supported, so attempting to
-    // pre-provision origin IDs after |kExpirationDelta| should not do anything.
-    // As well, |kExpirableToken| should be removed.
-    DVLOG(1) << "Per-application provisioning is NOT supported.";
-    EXPECT_FALSE(list);
-  }
-  EXPECT_FALSE(dict.Find(kExpirableToken));
 }
 
 TEST_F(MediaDrmOriginIdManagerTest, Incognito) {
@@ -465,6 +363,7 @@ TEST_F(MediaDrmOriginIdManagerTest, NetworkChange) {
   // Now trigger a network change to connected.
   network::TestNetworkConnectionTracker::GetInstance()->SetConnectionType(
       net::NetworkChangeNotifier::ConnectionType::CONNECTION_ETHERNET);
+  task_environment_.FastForwardBy(base::Seconds(30));
   task_environment_.RunUntilIdle();
 
   // Pre-provisioning should have run and filled up the list.
@@ -501,8 +400,12 @@ TEST_F(MediaDrmOriginIdManagerTest, NetworkChangeFails) {
   // after several failed attempts.
   for (size_t i = 0; i < kConnectionAttempts + 3; ++i) {
     network::TestNetworkConnectionTracker::GetInstance()->SetConnectionType(
+        net::NetworkChangeNotifier::ConnectionType::CONNECTION_NONE);
+    task_environment_.FastForwardBy(base::Hours(2));
+
+    network::TestNetworkConnectionTracker::GetInstance()->SetConnectionType(
         net::NetworkChangeNotifier::ConnectionType::CONNECTION_ETHERNET);
-    task_environment_.RunUntilIdle();
+    task_environment_.FastForwardBy(base::Hours(2));
   }
 
   // Check that |kAvailableOriginIds| is still empty.
@@ -559,8 +462,7 @@ TEST_F(MediaDrmOriginIdManagerTest, NetworkChangeBackoff) {
       .WillOnce(Return(std::nullopt))
       .WillRepeatedly(InvokeWithoutArgs(&base::UnguessableToken::Create));
 
-  Initialize(/*enable_preprovision_at_startup=*/false,
-             /*enable_backoff=*/true);
+  Initialize();
 
   // This will trigger the first provisioning attempt, which fails.
   // This instantiates the NetworkObserver and sets up the backoff delay (10s).

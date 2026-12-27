@@ -20,8 +20,8 @@
 #include "chrome/browser/glic/public/glic_instance.h"
 #include "chrome/browser/glic/public/glic_invoke_options.h"
 #include "chrome/browser/glic/public/glic_passkeys.h"
+#include "chrome/browser/glic/service/metrics/glic_invoke_metrics.h"
 #include "components/tabs/public/tab_interface.h"
-#include "content/public/browser/web_contents_observer.h"
 
 class Profile;
 
@@ -30,6 +30,7 @@ namespace glic {
 class GlicInstanceImpl;
 
 class SequentialTaskGroup;
+enum class GlicTaskType;
 
 // Handles an invocation of Glic, parsing options and communicating with the
 // instance's host.
@@ -45,6 +46,13 @@ class GlicInvokeHandler {
 
   using ResolvedTarget = std::variant<TabSurface, Floating>;
 
+  // Returns whether the invocation described by `options` will send an invoke
+  // message to the web client, as opposed to only showing the UI. Two
+  // invocations that both require a client invoke cannot run simultaneously on
+  // the same instance.
+  static bool RequiresClientInvoke(const GlicInvokeOptions& options,
+                                   bool has_auto_submit_passkey);
+
   // Resolves the target surface to a specific tab.
   static ResolvedTarget ResolveTargetSurface(Profile* profile,
                                              const Target& target);
@@ -58,6 +66,7 @@ class GlicInvokeHandler {
       GlicInvokeOptions options,
       GlicInvokeWithAutoSubmitOptions auto_submit_options,
       std::optional<InvokeWithAutoSubmitPasskey> auto_submit_passkey,
+      std::unique_ptr<GlicInvokeMetrics> invoke_metrics,
       CompletionCallback completion_callback);
   ~GlicInvokeHandler();
 
@@ -69,6 +78,19 @@ class GlicInvokeHandler {
 
   // Cancels the invocation, generating an error callback.
   void Cancel(GlicInvokeError error);
+
+  void set_completion_callback(CompletionCallback completion_callback) {
+    completion_callback_ = std::move(completion_callback);
+  }
+
+  // Returns the task type of the last active task, if the invocation sequence
+  // is currently running or failed. Returns std::nullopt if no tasks have been
+  // started or if the `main_task_` is not present.
+  std::optional<GlicTaskType> GetLastActiveTaskType() const;
+
+  // Whether this invocation will send an invoke message to the web client.
+  // See RequiresClientInvoke().
+  bool requires_client_invoke() const { return requires_client_invoke_; }
 
  private:
   bool IsFloatingTarget() const;
@@ -93,6 +115,7 @@ class GlicInvokeHandler {
   // Calling this synchronously destroys `this`.
   GlicInvokeWithAutoSubmitOptions auto_submit_options_;
   CompletionCallback completion_callback_;
+  const bool requires_client_invoke_;
 
   bool should_wait_for_load_ = false;
   base::CallbackListSubscription instance_destruction_subscription_;
@@ -102,6 +125,7 @@ class GlicInvokeHandler {
   base::OneShotTimer timeout_timer_;
 
   std::unique_ptr<SequentialTaskGroup> main_task_;
+  std::unique_ptr<GlicInvokeMetrics> metrics_;
 
   base::WeakPtrFactory<GlicInvokeHandler> weak_ptr_factory_{this};
 };

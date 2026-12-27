@@ -33,8 +33,11 @@ import java.util.function.Supplier;
 
 // Vivaldi
 import androidx.appcompat.app.AppCompatActivity;
+import org.chromium.build.BuildConfig;
+import org.chromium.components.dom_distiller.core.DomDistillerUrlUtils;
 import org.chromium.components.page_info.PageInfoContainer;
 import org.vivaldi.browser.adblock.VivaldiTrackerBlockerPopup;
+import org.vivaldi.browser.reader_view.ReaderViewPageInfoDialog;
 
 /** Helper class showing page info dialog for Clank. */
 @NullMarked
@@ -97,6 +100,14 @@ public class ChromePageInfo {
             Tab tab, ChromePageInfoHighlight pageInfoHighlight, @Nullable String packageName) {
         WebContents webContents = tab.getWebContents();
         if (webContents == null || !ProfileManager.isInitialized()) return;
+
+        // Vivaldi VAB-13280
+        if (BuildConfig.IS_VIVALDI
+                && DomDistillerUrlUtils.isDistilledPage(tab.getUrl())) {
+            ReaderViewPageInfoDialog.show(
+                    TabUtils.getActivity(tab), mModalDialogManagerSupplier.get());
+            return;
+        }
 
         BrowserControlsStateProvider stateProvider =
                 BrowserControlsManagerSupplier.getValueOrNullFrom(

@@ -42,16 +42,6 @@ class CORE_EXPORT WebRemoteFrameImpl final
       mojo::PendingAssociatedReceiver<mojom::blink::RemoteFrame> receiver,
       mojom::blink::FrameReplicationStatePtr replicated_state);
 
-  static WebRemoteFrameImpl* CreateForFencedFrame(
-      mojom::blink::TreeScopeType,
-      const RemoteFrameToken& frame_token,
-      const base::UnguessableToken& devtools_frame_token,
-      HTMLFrameOwnerElement* frame_owner,
-      mojo::PendingAssociatedRemote<mojom::blink::RemoteFrameHost>
-          remote_frame_host,
-      mojo::PendingAssociatedReceiver<mojom::blink::RemoteFrame> receiver,
-      mojom::blink::FrameReplicationStatePtr replicated_state);
-
   WebRemoteFrameImpl(mojom::blink::TreeScopeType,
                      const RemoteFrameToken& frame_token);
   ~WebRemoteFrameImpl() override;
@@ -72,6 +62,7 @@ class CORE_EXPORT WebRemoteFrameImpl final
       const LocalFrameToken& frame_token,
       WebFrame* opener,
       const DocumentToken& document_token,
+      const InitiatorStateToken& initiator_state_token,
       CrossVariantMojoRemote<mojom::BrowserInterfaceBrokerInterfaceBase>,
       std::unique_ptr<blink::WebPolicyContainer> policy_container) override;
   void SetReplicatedOrigin(
@@ -144,7 +135,7 @@ class CORE_EXPORT WebRemoteFrameImpl final
   // Oilpan: WebRemoteFrameImpl must remain alive until close() is called.
   // Accomplish that by keeping a self-referential Persistent<>. It is
   // cleared upon close().
-  SelfKeepAlive<WebRemoteFrameImpl> self_keep_alive_{this};
+  SelfKeepAlive<WebRemoteFrameImpl> self_keep_alive_{{}, this};
 };
 
 template <>

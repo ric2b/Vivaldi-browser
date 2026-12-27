@@ -39,13 +39,6 @@ NewChromeLensViewFinderController(LensConfiguration* config) {
 UIViewController<ChromeLensOverlay>* NewChromeLensOverlay(
     LensImageSource* imageSource,
     LensConfiguration* config,
-    NSArray<UIAction*>* additionalMenuItems) {
-  return [[TestLensOverlayController alloc] init];
-}
-
-UIViewController<ChromeLensOverlay>* NewChromeLensOverlay(
-    LensImageSource* imageSource,
-    LensConfiguration* config,
     NSArray<UIAction*>* precedingMenuItems,
     NSArray<UIAction*>* additionalMenuItems) {
   return [[TestLensOverlayController alloc] init];
@@ -54,6 +47,15 @@ UIViewController<ChromeLensOverlay>* NewChromeLensOverlay(
 bool IsLensSupported() {
   // Lens is not supported for tests.
   return false;
+}
+
+std::optional<std::string> GenerateLensSapisidHash(
+    const std::string& email,
+    const std::string& sapisid_cookie,
+    const std::string& origin,
+    base::Time timestamp) {
+  // Lens identity delegation is not supported for tests.
+  return std::nullopt;
 }
 
 }  // namespace provider

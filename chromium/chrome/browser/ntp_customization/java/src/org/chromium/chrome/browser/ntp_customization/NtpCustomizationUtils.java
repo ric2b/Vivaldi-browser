@@ -57,6 +57,7 @@ import android.provider.Browser;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 
@@ -85,7 +86,9 @@ import org.chromium.base.task.AsyncTask;
 import org.chromium.base.task.BackgroundOnlyAsyncTask;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.composeplate.ComposeplateUtils;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.ntp.NewTabPageUtils;
 import org.chromium.chrome.browser.ntp_customization.policy.NtpCustomizationPolicyManager;
 import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorFromHexInfo;
 import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo;
@@ -95,7 +98,7 @@ import org.chromium.chrome.browser.ntp_customization.theme.daily_refresh.NtpThem
 import org.chromium.chrome.browser.ntp_customization.theme.theme_collections.CustomBackgroundInfo;
 import org.chromium.chrome.browser.ntp_customization.theme.upload_image.BackgroundImageInfo;
 import org.chromium.chrome.browser.ntp_customization.theme.upload_image.CropImageUtils;
-import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataBase;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataImageBase;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataUtils;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
@@ -368,7 +371,9 @@ public class NtpCustomizationUtils {
 
         NtpThemeDailyRefreshManager ntpThemeDailyRefreshManager =
                 NtpThemeDailyRefreshManager.getInstance();
-        @ColorInt int color;
+        @Nullable
+        @ColorInt
+        Integer color;
         if (imageType == NtpBackgroundType.CHROME_COLOR) {
             @NtpThemeColorId
             int colorId = ntpThemeDailyRefreshManager.getNtpThemeColorIdForChromeColorTheme();
@@ -394,7 +399,7 @@ public class NtpCustomizationUtils {
             color = getCustomizedPrimaryColorFromSharedPreference();
         }
 
-        return (color != NtpThemeColorInfo.COLOR_NOT_SET) ? color : null;
+        return color;
     }
 
     /**
@@ -429,13 +434,14 @@ public class NtpCustomizationUtils {
         }
 
         // For other types, a color value is saved in the SharedPreference.
-        @ColorInt int primaryColor = getCustomizedPrimaryColorFromSharedPreference();
-        if (primaryColor == NtpThemeColorInfo.COLOR_NOT_SET) return null;
+        @Nullable
+        @ColorInt
+        Integer primaryColor = getCustomizedPrimaryColorFromSharedPreference();
+        if (primaryColor == null) return null;
 
-        @ColorInt int backgroundColor = NtpThemeColorInfo.COLOR_NOT_SET;
+        @ColorInt int backgroundColor = NtpThemeColorUtils.getDefaultBackgroundColor(context);
         if (imageType == NtpBackgroundType.COLOR_FROM_HEX) {
-            backgroundColor =
-                    getBackgroundColorFromSharedPreference(NtpThemeColorInfo.COLOR_NOT_SET);
+            backgroundColor = getBackgroundColorFromSharedPreference(backgroundColor);
         }
         return new NtpThemeColorFromHexInfo(context, backgroundColor, primaryColor);
     }
@@ -516,12 +522,15 @@ public class NtpCustomizationUtils {
     /**
      * Saves the background image.
      *
+     * @param imageData The instance of the {@link NtpBackgroundDataImageBase}.
      * @param backgroundImageBitmap The bitmap of the theme collection or uploaded image.
      */
     public static void saveBackgroundImageFile(
-            @Nullable String filePath, @Nullable Bitmap backgroundImageBitmap) {
+            NtpBackgroundDataImageBase imageData, @Nullable Bitmap backgroundImageBitmap) {
+        String filePath = imageData.getLastUploadImageFilePath();
         File file = getBackgroundImageFileFromPath(filePath);
         saveBitmapImageToFile(backgroundImageBitmap, file);
+        imageData.setIsBitmapSaved(backgroundImageBitmap != null);
     }
 
     /**
@@ -594,17 +603,25 @@ public class NtpCustomizationUtils {
 
     /** Returns whether a white background should be applied on fake search box. */
     public static boolean shouldApplyWhiteBackgroundOnSearchBox() {
-        if (!NtpCustomizationUtils.isNtpThemeCustomizationEnabled()) return false;
+        return shouldApplyWhiteBackgroundOnComposeplate();
+    }
 
-        return shouldApplyWhiteBackgroundOnSearchBox(
+    /** Returns whether a white background should be applied on the composeplate. */
+    public static boolean shouldApplyWhiteBackgroundOnComposeplate() {
+        if (!NtpCustomizationUtils.isNtpThemeCustomizationEnabled()) {
+            return false;
+        }
+
+        return shouldApplyWhiteBackgroundForNtpBackgroundType(
                 NtpCustomizationConfigManager.getInstance().getBackgroundType());
     }
 
     /**
-     * Returns whether a white background should be applied on fake search box based on the provided
-     * background image type.
+     * Returns whether a white background should be applied based on the provided background image
+     * type.
      */
-    public static boolean shouldApplyWhiteBackgroundOnSearchBox(@NtpBackgroundType int type) {
+    @VisibleForTesting
+    static boolean shouldApplyWhiteBackgroundForNtpBackgroundType(@NtpBackgroundType int type) {
         return type == NtpBackgroundType.IMAGE_FROM_DISK
                 || type == NtpBackgroundType.THEME_COLLECTION;
     }
@@ -653,6 +670,24 @@ public class NtpCustomizationUtils {
         }
 
         return new File(themeImageDir, fileName);
+    }
+
+    /** Returns a unique file name from the path. */
+    public static @Nullable String getFileName(@Nullable String path) {
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
+
+        // Find the position of the last File.separator ("/").
+        int lastFileSeparatorIndex = path.lastIndexOf(File.separator);
+
+        // If lastFileSeparatorIndex is -1, it means file separator wasn't found in the string.
+        if (lastFileSeparatorIndex == -1) {
+            return path;
+        }
+
+        // Extract everything after the last file separator.
+        return path.substring(lastFileSeparatorIndex + 1);
     }
 
     /**
@@ -943,18 +978,21 @@ public class NtpCustomizationUtils {
         prefsManager.writeInt(NTP_CUSTOMIZATION_PRIMARY_COLOR, color);
     }
 
-    /** Gets the customized primary color from the SharedPreference. */
-    public static @ColorInt int getCustomizedPrimaryColorFromSharedPreference() {
+    private static @Nullable @ColorInt Integer readNullableColorInt(String key) {
         SharedPreferencesManager prefsManager = ChromeSharedPreferences.getInstance();
-        return prefsManager.readInt(
-                NTP_CUSTOMIZATION_PRIMARY_COLOR, NtpThemeColorInfo.COLOR_NOT_SET);
+        return prefsManager.contains(key) ? prefsManager.readInt(key) : null;
     }
 
-    /** Gets the customized primary color in dark mode from the SharedPreference. */
-    public static @ColorInt int getCustomizedPrimaryColorDarkFromSharedPreference() {
-        SharedPreferencesManager prefsManager = ChromeSharedPreferences.getInstance();
-        return prefsManager.readInt(
-                NTP_CUSTOMIZATION_PRIMARY_COLOR_DARK, NtpThemeColorInfo.COLOR_NOT_SET);
+    /** Gets the customized primary color from the SharedPreference, or null if not set. */
+    public static @Nullable @ColorInt Integer getCustomizedPrimaryColorFromSharedPreference() {
+        return readNullableColorInt(NTP_CUSTOMIZATION_PRIMARY_COLOR);
+    }
+
+    /**
+     * Gets the customized primary color in dark mode from the SharedPreference, or null if not set.
+     */
+    public static @Nullable @ColorInt Integer getCustomizedPrimaryColorDarkFromSharedPreference() {
+        return readNullableColorInt(NTP_CUSTOMIZATION_PRIMARY_COLOR_DARK);
     }
 
     /**
@@ -968,11 +1006,13 @@ public class NtpCustomizationUtils {
         prefsManager.writeInt(NTP_CUSTOMIZATION_PRIMARY_COLOR_FOR_DAILY_REFRESH, color);
     }
 
-    /** Gets the customized primary color for daily refresh from SharedPreferences. */
-    public static @ColorInt int getDailyRefreshCustomizedPrimaryColorFromSharedPreference() {
-        SharedPreferencesManager prefsManager = ChromeSharedPreferences.getInstance();
-        return prefsManager.readInt(
-                NTP_CUSTOMIZATION_PRIMARY_COLOR_FOR_DAILY_REFRESH, NtpThemeColorInfo.COLOR_NOT_SET);
+    /**
+     * Gets the customized primary color for daily refresh from SharedPreferences, or null if not
+     * set.
+     */
+    public static @Nullable @ColorInt Integer
+            getDailyRefreshCustomizedPrimaryColorFromSharedPreference() {
+        return readNullableColorInt(NTP_CUSTOMIZATION_PRIMARY_COLOR_FOR_DAILY_REFRESH);
     }
 
     /** Removes the customized primary color from the SharedPreference. */
@@ -1496,42 +1536,40 @@ public class NtpCustomizationUtils {
      * Updates the necessary preferences and files for theme collection image or user uploaded
      * image.
      *
-     * @param customBackgroundInfo The {@link CustomBackgroundInfo} containing the theme collection
-     *     info if passed in a theme collection image.
+     * @param imageData The instance of the {@link NtpBackgroundDataImageBase}.
      * @param bitmap The bitmap of the theme collection or uploaded image.
      * @param backgroundImageInfo The {@link BackgroundImageInfo} containing the portrait and
      *     landscape transformation matrices of the image.
-     * @param skipSavingPrimaryColor True if color selection and saving are deferred until the
-     *     bottom sheet is dismissed.
-     * @param primaryColor The previously picked primary color if not null.
-     * @param filePath The instance of the {@link NtpBackgroundDataBase}.
      */
-    public static @Nullable @ColorInt Integer saveBackgroundInfo(
-            @Nullable CustomBackgroundInfo customBackgroundInfo,
+    public static void saveBackgroundInfo(
+            NtpBackgroundDataImageBase imageData,
             @Nullable Bitmap bitmap,
-            BackgroundImageInfo backgroundImageInfo,
-            boolean skipSavingPrimaryColor,
-            @Nullable @ColorInt Integer primaryColor,
-            @Nullable String filePath) {
+            BackgroundImageInfo backgroundImageInfo) {
         if (bitmap != null) {
-            saveBackgroundImageFile(filePath, bitmap);
+            saveBackgroundImageFile(imageData, bitmap);
         }
 
+        CustomBackgroundInfo customBackgroundInfo = imageData.getCustomBackgroundInfo();
         if (customBackgroundInfo != null) {
             setCustomBackgroundInfoToSharedPreference(customBackgroundInfo);
         } else {
             removeCustomBackgroundInfoFromSharedPreference();
         }
 
-        @ColorInt Integer primaryColorPicked = null;
-        if (!skipSavingPrimaryColor && bitmap != null) {
-            primaryColorPicked = pickAndSavePrimaryColor(bitmap);
-        } else if (primaryColor != null) {
+        @ColorInt Integer primaryColor = imageData.getPrimaryColor();
+        if (primaryColor != null) {
             setCustomizedPrimaryColorToSharedPreference(primaryColor);
+        } else if (bitmap != null) {
+            // Keeps the extracted color on the data object: the outbound sync payload is built
+            // from it, so discarding it here would re-sync this background without a color.
+            imageData.setPrimaryColor(pickAndSavePrimaryColor(bitmap));
+        } else {
+            // There is no color and no bitmap to extract one from, so the preference must stop
+            // describing the previous background.
+            removeCustomizedPrimaryColorFromSharedPreference();
         }
 
         updateBackgroundImageInfo(backgroundImageInfo);
-        return primaryColorPicked;
     }
 
     /**
@@ -1573,8 +1611,15 @@ public class NtpCustomizationUtils {
         if (dailyRefreshNtpBackgroundImageInfo != null) {
             updateBackgroundImageInfo(dailyRefreshNtpBackgroundImageInfo);
         }
-        setCustomizedPrimaryColorToSharedPreference(
-                getDailyRefreshCustomizedPrimaryColorFromSharedPreference());
+        @Nullable
+        @ColorInt
+        Integer dailyRefreshPrimaryColor =
+                getDailyRefreshCustomizedPrimaryColorFromSharedPreference();
+        if (dailyRefreshPrimaryColor != null) {
+            setCustomizedPrimaryColorToSharedPreference(dailyRefreshPrimaryColor);
+        } else {
+            removeCustomizedPrimaryColorFromSharedPreference();
+        }
         CustomBackgroundInfo dailyRefreshCustomBackgroundInfo =
                 getDailyRefreshCustomBackgroundInfoFromSharedPreference();
         if (dailyRefreshCustomBackgroundInfo != null) {
@@ -1680,8 +1725,10 @@ public class NtpCustomizationUtils {
      * @param showSearchBoxTall Whether to show a tall search box.
      */
     public static int getSearchBoxHeight(Resources resources, boolean showSearchBoxTall) {
+        // TODO(https://crbug.com/534357676): sets the height in the layout file after the feature
+        // flag is fully launched.
         int searchBoxHeight =
-                showSearchBoxTall
+                showSearchBoxTall || ChromeFeatureList.isEnabled(ChromeFeatureList.NTP_AURORA)
                         ? resources.getDimensionPixelSize(R.dimen.ntp_search_box_height_tall)
                         : resources.getDimensionPixelSize(R.dimen.ntp_search_box_height);
         return searchBoxHeight;
@@ -1873,5 +1920,89 @@ public class NtpCustomizationUtils {
     @NativeMethods
     public interface Natives {
         void decodeImage(@JniType("std::vector<uint8_t>") byte[] data, Callback<Bitmap> callback);
+    }
+
+    /**
+     * Applies the drop shadow to the search box view if Aurora is enabled, and configures container
+     * clipping.
+     *
+     * @param context Context used to retrieve color and dimension resources.
+     * @param container The outer search box container view group.
+     * @param searchBox The inner search box view.
+     * @param isNtpAuroraEnabled Whether the drop shadow should be applied.
+     */
+    @VisibleForTesting
+    static void applyShadow(
+            Context context, ViewGroup container, View searchBox, boolean isNtpAuroraEnabled) {
+        if (isNtpAuroraEnabled) {
+            applyShadowImpl(context, searchBox);
+        }
+
+        container.setClipToPadding(!isNtpAuroraEnabled);
+        container.setClipChildren(!isNtpAuroraEnabled);
+    }
+
+    /**
+     * Applies a drop shadow on the given view by setting elevation and tinting the shadow with the
+     * primary theme color at 30% opacity.
+     *
+     * @param context Context used to retrieve color and dimension resources.
+     * @param view The target view to apply the shadow to.
+     */
+    @VisibleForTesting
+    static void applyShadowImpl(Context context, View view) {
+        float elevation =
+                context.getResources().getDimensionPixelSize(R.dimen.fake_search_box_elevation);
+        view.setElevation(elevation);
+        int shadowColor = context.getColor(R.color.search_box_shadow_color);
+        view.setOutlineAmbientShadowColor(shadowColor);
+        view.setOutlineSpotShadowColor(shadowColor);
+    }
+
+    /**
+     * Updates the lateral padding on the search box container view to accommodate the drop shadow.
+     *
+     * @param context Context used to retrieve dimension resources.
+     * @param container The search box container view group to update.
+     * @param applyShadow Whether the drop shadow is applied.
+     */
+    @VisibleForTesting
+    static void updateSearchBoxPaddingAndMarginForShadow(
+            Context context, ViewGroup container, boolean applyShadow) {
+        ViewGroup.MarginLayoutParams layoutParams =
+                (ViewGroup.MarginLayoutParams) container.getLayoutParams();
+        if (layoutParams == null) return;
+
+        if (applyShadow) {
+            int lateralPadding =
+                    context.getResources()
+                            .getDimensionPixelSize(R.dimen.search_box_padding_for_shadow_lateral);
+            container.setPadding(
+                    lateralPadding,
+                    container.getPaddingTop(),
+                    lateralPadding,
+                    container.getPaddingBottom());
+        } else {
+            container.setPadding(0, container.getPaddingTop(), 0, container.getPaddingBottom());
+        }
+
+        container.setLayoutParams(layoutParams);
+    }
+
+    /**
+     * Applies or cleans up the white background, elevation shadow, and lateral buffer padding for
+     * the fake search box.
+     *
+     * @param context Context used to retrieve color and dimension resources.
+     * @param container The outer search box container view group.
+     * @param searchBox The inner search box view.
+     * @param applyWhiteBackground Whether to apply the white background.
+     */
+    public static void applyWhiteBackgroundAndShadow(
+            Context context, ViewGroup container, View searchBox, boolean applyWhiteBackground) {
+        boolean isNtpAuroraEnabled = NewTabPageUtils.isNtpAuroraEnabled();
+        ComposeplateUtils.applySearchBoxBackground(context, searchBox, applyWhiteBackground);
+        applyShadow(context, container, searchBox, isNtpAuroraEnabled);
+        updateSearchBoxPaddingAndMarginForShadow(context, container, isNtpAuroraEnabled);
     }
 }

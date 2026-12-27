@@ -7,13 +7,14 @@
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/frame/window_frame_util.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/sad_tab.h"
 #include "chrome/browser/ui/sad_tab_controller.h"
 #include "chrome/browser/ui/sad_tab_helper.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_frame_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
@@ -23,6 +24,7 @@
 #include "chrome/test/base/interactive_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/common/result_codes.h"
@@ -65,7 +67,7 @@ class SadTabViewInteractiveUITest : public InProcessBrowserTest {
  protected:
   void KillRendererForActiveWebContentsSync() {
     content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
+        browser()->GetTabStripModel()->GetActiveWebContents();
     content::RenderProcessHost* process =
         web_contents->GetPrimaryMainFrame()->GetProcess();
     content::RenderProcessHostWatcher crash_observer(
@@ -127,7 +129,7 @@ class SadTabViewInteractiveUITest : public InProcessBrowserTest {
   }
 
   void ClickOnActionButtonInSadTab() {
-    TabStripModel* tab_strip_model = browser()->tab_strip_model();
+    TabStripModel* tab_strip_model = browser()->GetTabStripModel();
     content::WebContents* web_contents =
         tab_strip_model->GetActiveWebContents();
     while (!IsFocusedViewOnActionButtonInSadTab()) {
@@ -136,7 +138,8 @@ class SadTabViewInteractiveUITest : public InProcessBrowserTest {
 
     // SadTab has a DCHECK that it's been painted at least once
     // before the action button can be pressed, bypass that.
-    SadTabHelper* sad_tab_helper = SadTabHelper::FromWebContents(web_contents);
+    SadTabHelper* sad_tab_helper =
+        SadTabHelper::From(tabs::TabInterface::GetFromContents(web_contents));
     SadTabController* sad_tab_controller =
         static_cast<SadTabController*>(sad_tab_helper->sad_tab());
     sad_tab_controller->RecordFirstPaint();
@@ -211,7 +214,7 @@ IN_PROC_BROWSER_TEST_F(SadTabViewInteractiveUITest,
   KillRendererForActiveWebContentsSync();
 
   // Switch back to the first tab.
-  TabStripModel* tab_strip_model = browser()->tab_strip_model();
+  TabStripModel* tab_strip_model = browser()->GetTabStripModel();
   EXPECT_EQ(1, tab_strip_model->active_index());
   tab_strip_model->ActivateTabAt(
       0, TabStripUserGestureDetails(

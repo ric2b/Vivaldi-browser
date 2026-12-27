@@ -18,10 +18,10 @@ if (is_android) {
   import("//build/config/android/rules.gni")
 }
 
-if (is_posix && !is_mac) {
+if (is_posix) {
   # Header-only target so non-:browser targets can include this header
-  # without depending on //chrome/browser:browser. The .cc file remains
-  # in //chrome/browser:browser.
+  # without depending on the target that compiles it (//chrome/browser:browser
+  # on non-Mac, //chrome:chrome_dll on Mac).
   source_set("chrome_crash_reporter_client") {
     public = [ "chrome_crash_reporter_client.h" ]
     public_deps = [
@@ -112,9 +112,11 @@ if (is_android) {
   java_strings_grd_prebuilt("branded_resources_grd") {
     generating_target = ":branded_strings"
   }
+
   java_strings_grd_prebuilt("generated_resources_grd") {
     generating_target = ":generated_resources"
   }
+
   java_group("java_strings_grd") {
     public_deps = [
       ":branded_resources_grd",
@@ -138,6 +140,7 @@ static_library("test_support") {
   testonly = true
   visibility = [
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_test_suite",
     "//chrome/test/base/chromeos/crosier:test_support",
   ]
 
@@ -195,18 +198,22 @@ static_library("test_support") {
   }
 
   if (is_mac) {
-    sources += [ "chrome_main_mac.mm" ]
+    sources += [
+      "chrome_main_mac.h",
+      "chrome_main_mac.mm",
+    ]
 
     deps += [
-      "//chrome:chrome_framework",
       "//chrome/browser:chrome_browser_application_mac",
       "//chrome/browser/mac",
     ]
+
+    data_deps = [ "//chrome:chrome_framework" ]
   }
 
   if (is_win) {
     deps += [
-      "//chrome/browser/win:isolated_browser_support",
+      "//chrome/browser/win/isolated_browser:isolated_browser_support",
       "//chrome/chrome_elf:test_stubs",
       "//chrome/install_static:install_static_util",
       "//sandbox/win:sandbox",
@@ -226,7 +233,7 @@ static_library("test_support") {
     ]
   }
 
-  if (is_posix && !is_mac) {
+  if (is_posix) {
     deps += [ ":chrome_crash_reporter_client" ]
   }
 

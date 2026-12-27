@@ -66,7 +66,7 @@ void UpdateRefreshTokenForAccount(
     const TokenBindingInfo& token_binding_info,
     signin_metrics::SourceForRefreshTokenOperation source =
         signin_metrics::SourceForRefreshTokenOperation::kUnknown) {
-  DCHECK_EQ(account_tracker_service->GetAccountInfo(account_id).account_id,
+  DCHECK_EQ(account_tracker_service->GetAccountInfo(account_id).GetAccountId(),
             account_id)
       << "To set the refresh token for an unknown account, use "
          "MakeAccountAvailable()";
@@ -86,8 +86,8 @@ void UpdateRefreshTokenForAccount(
   const AccountInfo& account_info =
       account_tracker_service->GetAccountInfo(account_id);
   account_manager::Account account{
-      account_manager::AccountKey::FromGaiaId(account_info.gaia),
-      account_info.email};
+      account_manager::AccountKey::FromGaiaId(account_info.GetGaiaId()),
+      std::string(account_info.GetEmail())};
   GetAccountManagerFacade(identity_manager)
       ->UpsertAccountForTesting(account, new_token);
 #else
@@ -257,13 +257,14 @@ std::optional<signin::ConsentLevel> GetPrimaryAccountConsentLevel(
 }
 
 CoreAccountInfo SetPrimaryAccount(IdentityManager* identity_manager,
-                                  const std::string& email,
+                                  std::string_view email,
                                   ConsentLevel consent_level) {
   return MakeAccountAvailable(identity_manager,
                               AccountAvailabilityOptionsBuilder()
                                   .AsPrimary(consent_level)
                                   .WithoutRefreshToken()
-                                  .Build(email));
+                                  .Build(email))
+      .GetCoreAccountInfo();
 }
 
 void SetAutomaticIssueOfAccessTokens(IdentityManager* identity_manager,
@@ -307,12 +308,13 @@ void RemoveRefreshTokenForPrimaryAccount(IdentityManager* identity_manager) {
 }
 
 AccountInfo MakePrimaryAccountAvailable(IdentityManager* identity_manager,
-                                        const std::string& email,
+                                        std::string_view email,
                                         ConsentLevel consent_level) {
   CoreAccountInfo account_info =
       MakeAccountAvailable(identity_manager, AccountAvailabilityOptionsBuilder()
                                                  .AsPrimary(consent_level)
-                                                 .Build(email));
+                                                 .Build(email))
+          .GetCoreAccountInfo();
   AccountInfo primary_account_info =
       identity_manager->FindExtendedAccountInfo(account_info);
   // Ensure that extended information for the account is available after setting
@@ -426,30 +428,32 @@ AccountInfo MakeAccountAvailable(IdentityManager* identity_manager,
 
   AccountInfo account_info =
       account_tracker_service->FindAccountInfoByEmail(options.email);
-  CHECK(!account_info.account_id.empty());
-  CHECK(options.gaia_id.empty() || account_info.gaia == options.gaia_id)
+  CHECK(!account_info.GetAccountId().empty());
+  CHECK(options.gaia_id.empty() || account_info.GetGaiaId() == options.gaia_id)
       << "The already available account does not match the requested gaia: '"
-      << account_info.gaia << "' instead of '" << options.gaia_id << "'.";
+      << account_info.GetGaiaId() << "' instead of '" << options.gaia_id
+      << "'.";
 
   if (options.consent_level.has_value()) {
     auto consent_level = options.consent_level.value();
     PrimaryAccountManager* primary_account_manager =
         identity_manager->GetPrimaryAccountManager();
-    primary_account_manager->SetPrimaryAccountInfo(account_info, consent_level,
-                                                   options.access_point);
-    CHECK_EQ(account_info.gaia,
+    primary_account_manager->SetPrimaryAccountInfo(
+        account_info.GetCoreAccountInfo(), consent_level, options.access_point);
+    CHECK_EQ(account_info.GetGaiaId(),
              identity_manager->GetPrimaryAccountInfo(consent_level).gaia);
   }
 
   if (options.refresh_token.has_value()) {
-    SetRefreshTokenForAccount(identity_manager, account_info.account_id,
+    SetRefreshTokenForAccount(identity_manager, account_info.GetAccountId(),
                               options.refresh_token.value(),
                               options.token_binding_info);
   }
 
   if (options.url_loader_factory_for_cookies) {
-    AddCookieAccount(identity_manager, options.url_loader_factory_for_cookies,
-                     {account_info.email, account_info.gaia});
+    AddCookieAccount(
+        identity_manager, options.url_loader_factory_for_cookies,
+        {std::string(account_info.GetEmail()), account_info.GetGaiaId()});
   }
 
   return account_info;
@@ -503,7 +507,7 @@ void RemoveRefreshTokenForAccount(IdentityManager* identity_manager,
       identity_manager->GetAccountTrackerService()->GetAccountInfo(account_id);
   GetAccountManagerFacade(identity_manager)
       ->RemoveAccountForTesting(
-          account_manager::AccountKey::FromGaiaId(account_info.gaia));
+          account_manager::AccountKey::FromGaiaId(account_info.GetGaiaId()));
 #else
   identity_manager->GetTokenService()->RevokeCredentials(account_id);
 #endif  // BUILDFLAG(IS_CHROMEOS)
@@ -614,8 +618,9 @@ void UpdateAccountInfoForAccount(IdentityManager* identity_manager,
       identity_manager->GetAccountTrackerService();
 
   DCHECK(account_tracker_service);
-  DCHECK(!account_tracker_service->GetAccountInfo(account_info.account_id)
-              .account_id.empty());
+  DCHECK(!account_tracker_service->GetAccountInfo(account_info.GetAccountId())
+              .GetAccountId()
+              .empty());
 
   account_tracker_service->SeedAccountInfo(account_info);
 }
@@ -692,13 +697,13 @@ void CancelAllOngoingGaiaCookieOperations(IdentityManager* identity_manager) {
 
 void SimulateSuccessfulFetchOfAccountInfo(IdentityManager* identity_manager,
                                           const CoreAccountId& account_id,
-                                          const std::string& email,
+                                          std::string_view email,
                                           const GaiaId& gaia,
-                                          const std::string& hosted_domain,
-                                          const std::string& full_name,
-                                          const std::string& given_name,
-                                          const std::string& locale,
-                                          const std::string& picture_url) {
+                                          std::string_view hosted_domain,
+                                          std::string_view full_name,
+                                          std::string_view given_name,
+                                          std::string_view locale,
+                                          std::string_view picture_url) {
   base::DictValue user_info;
   user_info.Set("id", gaia.ToString());
   user_info.Set("email", email);

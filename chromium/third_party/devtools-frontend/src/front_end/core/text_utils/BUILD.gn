@@ -12,6 +12,7 @@ devtools_foundation_module("text_utils") {
     "CodeMirrorUtils.ts",
     "ContentData.ts",
     "ContentProvider.ts",
+    "Markdown.ts",
     "StaticContentProvider.ts",
     "StreamingContentData.ts",
     "Text.ts",
@@ -21,17 +22,18 @@ devtools_foundation_module("text_utils") {
     "WasmDisassembly.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/platform:bundle",
     "../../third_party/codemirror.next:bundle",
+    "../../third_party/marked:bundle",
   ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "text_utils.ts"
 
-  deps = [ ":text_utils" ]
+  ts_deps = [ ":text_utils" ]
 
   visibility = [
     ":*",
@@ -53,11 +55,12 @@ devtools_entrypoint("bundle") {
   visibility += devtools_visibility
 }
 
-devtools_foundation_module("unittests") {
+devtools_foundation_module("foundation_unittests") {
   testonly = true
 
   sources = [
     "ContentData.test.ts",
+    "Markdown.test.ts",
     "StaticContentProvider.test.ts",
     "StreamingContentData.test.ts",
     "Text.test.ts",
@@ -67,7 +70,7 @@ devtools_foundation_module("unittests") {
     "WasmDisassembly.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/platform:bundle",

@@ -17,9 +17,9 @@ const char kGnVersion_Help[] =
     R"(gn_version: [number] The version of gn.
 
   Corresponds to the number printed by `gn --version`. This variable is
-  only variable available in the dotfile (all the rest are missing
-  because the dotfile has to be parsed before args.gn or anything else
-  is processed).
+  one of the few variables available in the dotfile (along with `host_cpu`
+  and `host_os`, all the rest are missing because the dotfile has to be
+  parsed before args.gn or anything else is processed).
 
 Example
 
@@ -33,7 +33,7 @@ const char kHostCpu_Help[] =
     R"(host_cpu: The processor architecture that GN is running on.
 
   This is value is exposed so that cross-compile toolchains can access the host
-  architecture when needed.
+  architecture when needed. It is also available in the dotfile.
 
   The value should generally be considered read-only, but it can be overridden
   in order to handle unusual cases where there might be multiple plausible
@@ -53,7 +53,7 @@ const char kHostOs_Help[] =
     R"(host_os: [string] The operating system that GN is running on.
 
   This value is exposed so that cross-compiles can access the host build
-  system's settings.
+  system's settings. It is also available in the dotfile.
 
   This value should generally be treated as read-only. It, however, is not used
   internally by GN for any purpose.
@@ -563,6 +563,12 @@ Example
   group("a_b_shared_deps") {
     public_deps = [ ":c" ]
   }
+
+Allowlist
+
+  The use of allow_circular_includes_from can be restricted to a specific list
+  of target labels by setting allow_circular_includes_from_allowlist in the .gn
+  file. See "gn help dotfile".
 )";
 
 const char kGenDeps[] = "gen_deps";
@@ -901,6 +907,43 @@ Example
   source_set("busted_includes") {
     # This target's includes are messed up, exclude it from checking.
     check_includes = false
+    ...
+  }
+)";
+
+const char kCheckIncludesStrict[] = "check_includes_strict";
+const char kCheckIncludesStrict_HelpShort[] =
+    "check_includes_strict: [boolean] Controls whether strict include checking "
+    "is enforced.";
+const char kCheckIncludesStrict_Help[] =
+    R"(check_includes_strict: [boolean] Enforce strict include checking.
+
+  When true, the "gn check" command (as well as "gn gen" with the --check flag)
+  will enforce strict header checking rules on this target:
+
+  1. Public headers of this target cannot include headers from its private
+     "deps".
+  2. Public headers of this target cannot include its own private headers
+     (headers in "sources" when "public" is explicitly specified).
+  3. Dependents of this target cannot transitively include headers from this
+     target's "public_deps" (they must depend on those targets directly).
+
+  Note that targets listed in "allow_circular_includes_from" act as an escape
+  hatch and bypass these strict checks.
+
+  This enforces strict API boundary separation. Under this strict model:
+  * "public_deps" act as interface dependencies (dependencies required to
+    compile this target's public headers), but they are not transitively
+    forwarded to dependents.
+  * "deps" act as private implementation dependencies (dependencies required to
+    compile this target's sources).
+
+  When false (the default), the default loose include checking rules apply.
+
+Example
+
+  source_set("strict_target") {
+    check_includes_strict = true
     ...
   }
 )";
@@ -1409,7 +1452,9 @@ const char kPublicInputs_Help[] =
   propagate to any targets depending on B.
 
   This is particularly useful for actions that generate source code which
-  contain implicit imports/includes of the files declared in public_inputs.
+  contain implicit imports/includes of the files declared in public_inputs,
+  or for groups that aggregate and export generated files as public inputs
+  to downstream consumers.
   Dependent targets will automatically inherit these dependencies and trigger
   rebuilds when the public inputs change.
 
@@ -1431,6 +1476,11 @@ const char kPublicInputs_Help[] =
       ...
       public_deps = [ ":A" ]  # C inherits "a.in", and propagates it to
                               # C's dependents.
+    }
+
+    group("my_module") {
+      public_deps = [ ":generate_dts" ]
+      public_inputs = [ "$target_gen_dir/foo.d.ts" ]
     }
 )";
 
@@ -2553,6 +2603,7 @@ const VariableInfoMap& GetTargetVariables() {
     INSERT_VARIABLE(CflagsObjC)
     INSERT_VARIABLE(CflagsObjCC)
     INSERT_VARIABLE(CheckIncludes)
+    INSERT_VARIABLE(CheckIncludesStrict)
     INSERT_VARIABLE(CompleteStaticLib)
     INSERT_VARIABLE(Configs)
     INSERT_VARIABLE(Data)

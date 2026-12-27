@@ -7,6 +7,7 @@
 #include "base/base_switches.h"
 #include "base/strings/string_util.h"
 #include "base/test/test_future.h"
+#include "build/android_buildflags.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/flags/android/chrome_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
@@ -17,6 +18,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/test/android/browser_window_android_browsertest_base.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/android/android_browser_test.h"
 #include "components/feed/feed_feature_list.h"
@@ -29,6 +31,8 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/base_window.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 namespace {
 
@@ -1090,8 +1094,16 @@ IN_PROC_BROWSER_TEST_F(NavigateAndroidBrowserTest,
             tab_list2->GetActiveTab()->GetContents()->GetLastCommittedURL());
 }
 
+// TODO(crbug.com/559246531): Consistently failing on Android Desktop.
+#if BUILDFLAG(IS_DESKTOP_ANDROID)
+#define MAYBE_Disposition_SwitchToTab_SameWindow_ClosesNtp \
+  DISABLED_Disposition_SwitchToTab_SameWindow_ClosesNtp
+#else
+#define MAYBE_Disposition_SwitchToTab_SameWindow_ClosesNtp \
+  Disposition_SwitchToTab_SameWindow_ClosesNtp
+#endif
 IN_PROC_BROWSER_TEST_F(NavigateAndroidBrowserTest,
-                       Disposition_SwitchToTab_SameWindow_ClosesNtp) {
+                       MAYBE_Disposition_SwitchToTab_SameWindow_ClosesNtp) {
   SetTabToNewTabPageWithNoHistory();
   const GURL url2 = embedded_test_server()->GetURL("/title2.html");
   NavigateParams open_params(browser_window_, url2, ui::PAGE_TRANSITION_LINK);
@@ -1162,8 +1174,17 @@ IN_PROC_BROWSER_TEST_F(
             tab_list_->GetActiveTab()->GetContents()->GetLastCommittedURL());
 }
 
-IN_PROC_BROWSER_TEST_F(NavigateAndroidBrowserTest,
-                       Disposition_SwitchToTab_DifferentWindow_ClosesNtp) {
+// TODO(crbug.com/559228399): Consistently failing on android-desktop-x64-rel.
+#if BUILDFLAG(IS_DESKTOP_ANDROID)
+#define MAYBE_Disposition_SwitchToTab_DifferentWindow_ClosesNtp \
+  DISABLED_Disposition_SwitchToTab_DifferentWindow_ClosesNtp
+#else
+#define MAYBE_Disposition_SwitchToTab_DifferentWindow_ClosesNtp \
+  Disposition_SwitchToTab_DifferentWindow_ClosesNtp
+#endif
+IN_PROC_BROWSER_TEST_F(
+    NavigateAndroidBrowserTest,
+    MAYBE_Disposition_SwitchToTab_DifferentWindow_ClosesNtp) {
   // Set up initial window with an NTP.
   SetTabToNewTabPageWithNoHistory();
   ASSERT_EQ(1, tab_list_->GetTabCount());
@@ -1303,8 +1324,10 @@ IN_PROC_BROWSER_TEST_F(NavigateAndroidBrowserTest,
             tab_list_->GetActiveTab()->GetContents()->GetLastCommittedURL());
 }
 
-IN_PROC_BROWSER_TEST_F(NavigateAndroidBrowserTest,
-                       Disposition_SwitchToTab_NavigatesCurrentTabNtp) {
+// TODO(crbug.com/565635841): Times out waiting for navigation.
+IN_PROC_BROWSER_TEST_F(
+    NavigateAndroidBrowserTest,
+    DISABLED_Disposition_SwitchToTab_NavigatesCurrentTabNtp) {
   SetTabToNewTabPageWithNoHistory();
   ASSERT_EQ(1, tab_list_->GetTabCount());
   ASSERT_EQ(0, tab_list_->GetActiveIndex());

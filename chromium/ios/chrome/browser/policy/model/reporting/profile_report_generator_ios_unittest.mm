@@ -47,7 +47,6 @@
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -138,8 +137,7 @@ class ProfileReportGeneratorIOSTest
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(
         enterprise::ProfileIdServiceFactoryIOS::GetInstance(),
         base::BindRepeating(&CreateProfileIdService));
@@ -259,9 +257,9 @@ class ProfileReportGeneratorIOSTest
     AccountInfo account_info = signin::MakePrimaryAccountAvailable(
         identity_manager, kFakeEmail, signin::ConsentLevel::kSignin);
     signin::SimulateSuccessfulFetchOfAccountInfo(
-        identity_manager, account_info.account_id, account_info.email,
-        account_info.gaia, kFakeHostedDomain, kFakeFullName, kFakeGivenName,
-        kFakeLocale, "");
+        identity_manager, account_info.GetAccountId(), account_info.GetEmail(),
+        account_info.GetGaiaId(), kFakeHostedDomain, kFakeFullName,
+        kFakeGivenName, kFakeLocale, "");
     return account_info;
   }
 
@@ -333,8 +331,8 @@ TEST_P(ProfileReportGeneratorIOSTest, SignedInProfile) {
   auto report = GenerateReport();
   ASSERT_TRUE(report);
   EXPECT_TRUE(report->has_chrome_signed_in_user());
-  EXPECT_EQ(fake_identity.email, report->chrome_signed_in_user().email());
-  EXPECT_EQ(fake_identity.gaia.ToString(),
+  EXPECT_EQ(fake_identity.GetEmail(), report->chrome_signed_in_user().email());
+  EXPECT_EQ(fake_identity.GetGaiaId().ToString(),
             report->chrome_signed_in_user().obfuscated_gaia_id());
   EXPECT_EQ(GetProfileName(), report->name());
   EXPECT_NE(std::string(), report->name());

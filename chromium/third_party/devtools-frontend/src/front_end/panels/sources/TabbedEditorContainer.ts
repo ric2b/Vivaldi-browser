@@ -2,36 +2,60 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import '../../ui/components/tooltips/tooltips.js';
+import '../../ui/kit/kit.js';
+
 import * as Common from '../../core/common/common.js';
+import * as Host from '../../core/host/host.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import * as Platform from '../../core/platform/platform.js';
 import * as TextUtils from '../../core/text_utils/text_utils.js';
 import * as Persistence from '../../models/persistence/persistence.js';
 import * as Workspace from '../../models/workspace/workspace.js';
 import type * as CodeMirror from '../../third_party/codemirror.next/codemirror.next.js';
-import * as Tooltips from '../../ui/components/tooltips/tooltips.js';
 import * as uiI18n from '../../ui/i18n/i18n.js';
-import {Icon, Link} from '../../ui/kit/kit.js';
 import * as SourceFrame from '../../ui/legacy/components/source_frame/source_frame.js';
 import * as UI from '../../ui/legacy/legacy.js';
-import {html} from '../../ui/lit/lit.js';
+import {Directives, html, type LitTemplate, nothing, render} from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 import * as PanelCommon from '../common/common.js';
 import * as Snippets from '../snippets/snippets.js';
 
+import * as Components from './components/components.js';
+import type {EditingLocationHistoryManager} from './EditingLocationHistoryManager.js';
 import {SourcesView} from './SourcesView.js';
 import {UISourceCodeFrame} from './UISourceCodeFrame.js';
 
 const UIStrings = {
   /**
-   * @description Text in Tabbed Editor Container of the Sources panel
-   * @example {example.file} PH1
+   * @description Text to open a file.
+   */
+  openFile: 'Open file',
+  /**
+   * @description Text to run commands.
+   */
+  runCommand: 'Run command',
+  /**
+   * @description Text in Sources view of the Sources panel.
+   */
+  workspaceDropInAFolderToSyncSources: 'To sync edits to the workspace, drop a folder with your sources here or',
+  /**
+   * @description Text in Sources view of the Sources panel.
+   */
+  selectFolder: 'Select folder',
+  /**
+   * @description Accessible label for Sources placeholder view actions list.
+   */
+  sourceViewActions: 'Source View Actions',
+  /**
+   * @description Text in Tabbed editor container of the Sources panel.
+   * @example {file.js} PH1
    */
   areYouSureYouWantToCloseUnsaved: 'Are you sure you want to close unsaved file: {PH1}?',
   /**
-   * @description Error message for tooltip showing that a file in Sources could not be loaded
+   * @description Error message for tooltip showing that a file in the Sources panel could not be loaded.
    */
-  unableToLoadThisContent: 'Unable to load this content.',
+  unableToLoadThisContent: 'Unable to load this content',
   /**
    * @description Tooltip shown for the warning icon on an editor tab in the Sources panel
    *              when the developer saved changes via Ctrl+S/Cmd+S, while there was an
@@ -52,63 +76,423 @@ const UIStrings = {
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/sources/TabbedEditorContainer.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
-export interface TabbedEditorContainerDelegate {
-  viewForFile(uiSourceCode: Workspace.UISourceCode.UISourceCode): UI.Widget.Widget;
+const {repeat} = Directives;
+const {widget} = UI.Widget;
 
-  recycleUISourceCodeFrame(sourceFrame: UISourceCodeFrame, uiSourceCode: Workspace.UISourceCode.UISourceCode): void;
+const enum SourceViewType {
+  IMAGE_VIEW = 'ImageView',
+  FONT_VIEW = 'FontView',
+  HEADERS_VIEW = 'HeadersView',
+  SOURCE_VIEW = 'SourceView',
+}
+const HEADER_OVERRIDES_FILENAME = '.headers';
+
+interface TabInfo {
+  tabId: string;
+  title: string;
+  tooltip: string;
+  uiSourceCode: Workspace.UISourceCode.UISourceCode;
+  isCloseable: boolean;
+  widget?: UI.Widget.Widget;
+  hasLoadError: boolean;
+  hasUnsavedCommittedChanges: boolean;
+  disconnectedAutomaticFileSystemRoot?: string;
+  icon?: LitTemplate;
 }
 
+export interface TabbedEditorViewInput {
+  openTabs: TabInfo[];
+  activeTabId?: string;
+  leftToolbarItems: LitTemplate[];
+  rightToolbarItems: LitTemplate[];
+  tabDelegate: UI.TabbedPane.TabbedPaneTabDelegate;
+  shortcuts: Array<{
+    description: Platform.UIString.LocalizedString,
+    onClick: () => void,
+    keys: string[],
+  }>;
+  onAddFileSystemClicked: () => void;
+  onConnectAutomaticFileSystem: (e: Event) => void;
+  onClose: (e: Event) => void;
+  onTabOrderChanged: (e: Event) => void;
+  onSelect: (e: Event) => void;
+}
+
+export type View = (input: TabbedEditorViewInput, output: undefined, target: HTMLElement) => void;
+
+const UI_SOURCE_CODE_WIDGET_MAP = new WeakMap<Workspace.UISourceCode.UISourceCode, UI.Widget.Widget>();
+
+function getOrCreateSourceView(uiSourceCode: Workspace.UISourceCode.UISourceCode,
+                               onCreate: (view: UI.Widget.Widget) => void): UI.Widget.Widget {
+  const existing = UI_SOURCE_CODE_WIDGET_MAP.get(uiSourceCode);
+  if (existing) {
+    return existing;
+  }
+
+  let sourceView: UI.Widget.Widget;
+  const contentType = uiSourceCode.contentType();
+  if (contentType === Common.ResourceType.resourceTypes.Image || uiSourceCode.mimeType().startsWith('image/')) {
+    sourceView = new SourceFrame.ImageView.ImageView(uiSourceCode.mimeType(), uiSourceCode);
+  } else if (contentType === Common.ResourceType.resourceTypes.Font || uiSourceCode.mimeType().includes('font')) {
+    sourceView = new SourceFrame.FontView.FontView(uiSourceCode.mimeType(), uiSourceCode);
+  } else if (uiSourceCode.name() === Persistence.NetworkPersistenceManager.HEADERS_FILENAME) {
+    sourceView = new Components.HeadersView.HeadersView(uiSourceCode);
+  } else {
+    sourceView = new UISourceCodeFrame(uiSourceCode);
+  }
+
+  UI_SOURCE_CODE_WIDGET_MAP.set(uiSourceCode, sourceView);
+  onCreate(sourceView);
+  return sourceView;
+}
+
+function recycleUISourceCodeFrame(sourceFrame: UISourceCodeFrame,
+                                  uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
+  UI_SOURCE_CODE_WIDGET_MAP.delete(sourceFrame.uiSourceCode());
+  sourceFrame.setUISourceCode(uiSourceCode);
+  UI_SOURCE_CODE_WIDGET_MAP.set(uiSourceCode, sourceFrame);
+}
+
+function getViewByUISourceCode(uiSourceCode: Workspace.UISourceCode.UISourceCode): UI.Widget.Widget|undefined {
+  return UI_SOURCE_CODE_WIDGET_MAP.get(uiSourceCode);
+}
+
+function removeSourceViewCache(uiSourceCode: Workspace.UISourceCode.UISourceCode): UI.Widget.Widget|undefined {
+  const view = UI_SOURCE_CODE_WIDGET_MAP.get(uiSourceCode);
+  if (view) {
+    UI_SOURCE_CODE_WIDGET_MAP.delete(uiSourceCode);
+  }
+  return view;
+}
+function renderPlaceholder(input: TabbedEditorViewInput): LitTemplate {
+  // clang-format off
+  return html`
+    <div class="sources-placeholder">
+      <div class="tabbed-pane-placeholder-row workspace">
+        <span class="icon-container">
+          <devtools-icon name="sync" class="sync-icon"></devtools-icon>
+        </span>
+        <span>
+          ${i18nString(UIStrings.workspaceDropInAFolderToSyncSources)}
+          <button @click=${input.onAddFileSystemClicked}>${i18nString(UIStrings.selectFolder)}</button>
+        </span>
+      </div>
+      <div class="shortcuts-list tabbed-pane-placeholder-row" role="list"
+            aria-label=${i18nString(UIStrings.sourceViewActions)}>
+        ${input.shortcuts.map(shortcut => !shortcut.keys.length
+            ? html`<div class="shortcut-line" role="listitem"></div>`
+            : html`<div class="shortcut-line" role="listitem">
+              <button @click=${shortcut.onClick}>${shortcut.description}</button>
+              <span class="shortcuts">
+                ${shortcut.keys.map(key => html`
+                  <span class="keybinds-key"><span>${key}</span></span>
+                `)}
+              </span>
+            </div>`)}
+      </div>
+    </div>`;
+  // clang-format on
+}
+
+function renderTabIcon(tab: TabInfo): LitTemplate {
+  if (tab.hasLoadError) {
+    // clang-format off
+    return html`
+      <span slot="icon">
+        <devtools-icon class="small" name="cross-circle-filled"
+                        title=${i18nString(UIStrings.unableToLoadThisContent)}>
+        </devtools-icon>
+      </span>`;
+    // clang-format on
+  }
+  if (tab.icon) {
+    return html`<span slot="icon">${tab.icon}</span>`;
+  }
+  return nothing;
+}
+
+function renderTabSuffix(tab: TabInfo, input: TabbedEditorViewInput): LitTemplate {
+  if (!tab.hasUnsavedCommittedChanges) {
+    return nothing;
+  }
+  const tooltipId = `tab-tooltip-${tab.tabId}`;
+  // clang-format off
+  return html`
+    <span slot="suffix">
+      <div>
+        <devtools-icon name="warning-filled" class="small" aria-describedby=${tooltipId}></devtools-icon>
+        <devtools-tooltip id=${tooltipId} variant="rich">
+          ${tab.disconnectedAutomaticFileSystemRoot !== undefined
+              ? uiI18n.getFormatLocalizedStringTemplate(
+                    str_, UIStrings.changesWereNotSavedToFileSystemToSaveAddFolderToWorkspace, {
+                      PH1: html`<devtools-link class="devtools-link" @click=${input.onConnectAutomaticFileSystem}>${
+                          tab.disconnectedAutomaticFileSystemRoot}</devtools-link>`,
+                    })
+              : uiI18n.getFormatLocalizedStringTemplate(
+                    str_, UIStrings.changesWereNotSavedToFileSystemToSaveSetUpYourWorkspace, {
+                      PH1: html`<devtools-link href="https://developer.chrome.com/docs/devtools/workspaces/">Workspace</devtools-link>`,
+                    })}
+        </devtools-tooltip>
+      </div>
+    </span>`;
+  // clang-format on
+}
+
+export const DEFAULT_VIEW: View = (input, _output, target) => {
+  // clang-format off
+  render(html`
+    <devtools-tabbed-pane
+      class="flex-auto vbox"
+      .closeableTabs=${true}
+      .allowTabReorder=${true}
+      .automaticReorder=${true}
+      .tabDelegate=${input.tabDelegate}
+      .headerJslog=${`${VisualLogging.toolbar('top').track({keydown: 'ArrowUp|ArrowLeft|ArrowDown|ArrowRight|Enter|Space'})}`}
+      .placeholder=${renderPlaceholder(input)}
+      @close=${input.onClose}
+      @taborderchanged=${input.onTabOrderChanged}
+      @select=${input.onSelect}
+    >
+      <devtools-toolbar class="tabbed-pane-left-toolbar" slot="left">
+        ${input.leftToolbarItems}
+      </devtools-toolbar>
+      <devtools-toolbar class="tabbed-pane-right-toolbar" slot="right">
+        ${input.rightToolbarItems}
+      </devtools-toolbar>
+      ${repeat(input.openTabs, tab => tab.tabId, tab => html`
+        <div id=${tab.tabId}
+             class="vbox flex-auto"
+             title=${tab.title}
+             ?closeable=${tab.isCloseable}
+             ?selected=${input.activeTabId === tab.tabId}>
+             ${renderTabIcon(tab)}
+             ${renderTabSuffix(tab, input)}
+             ${tab.widget ? html`${widget(UI.Widget.WrapperWidget, {widget: tab.widget})}` : nothing}
+        </div>`)}
+    </devtools-tabbed-pane>`, target);
+  // clang-format on
+};
 let tabId = 0;
 
-export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<EventTypes> {
-  private readonly delegate: TabbedEditorContainerDelegate;
-  private readonly tabbedPane: UI.TabbedPane.TabbedPane;
+const TabbedEditorContainerBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.VBox> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.VBox,
+    );
+
+export class TabbedEditorContainer extends TabbedEditorContainerBase {
+  override focus(): void {
+    if (this.visibleView) {
+      this.visibleView.focus();
+    }
+  }
+
+  #scheduleUpdate(): void {
+    this.performUpdate();
+  }
+
+  override performUpdate(): void {
+    const shortcuts = [
+      {actionId: 'quick-open.show', description: i18nString(UIStrings.openFile)},
+      {actionId: 'quick-open.show-command-menu', description: i18nString(UIStrings.runCommand)},
+    ];
+    const separator = Host.Platform.isMac() ? '\u2004' : ' + ';
+    const shortcutElements = shortcuts.map(shortcut => {
+      const shortcutKeys = UI.ShortcutRegistry.ShortcutRegistry.instance().shortcutsForAction(shortcut.actionId);
+      if (!shortcutKeys?.[0]) {
+        return {
+          description: shortcut.description,
+          onClick: () => {},
+          keys: [],
+        };
+      }
+      const action = UI.ActionRegistry.ActionRegistry.instance().getAction(shortcut.actionId);
+      const keys = shortcutKeys[0].descriptors.flatMap(descriptor => descriptor.name.split(separator));
+      return {
+        description: shortcut.description,
+        onClick: () => {
+          void action.execute();
+        },
+        keys,
+      };
+    });
+
+    const input: TabbedEditorViewInput = {
+      openTabs: [...this.files.entries()].map(([tabId, uiSourceCode]) => {
+        const hasLoadError = Boolean(uiSourceCode.loadError()) || this.#loadErrorFiles.has(uiSourceCode);
+        const hasUnsavedCommittedChanges = !hasLoadError &&
+            Persistence.Persistence.PersistenceImpl.instance().hasUnsavedCommittedChanges(uiSourceCode);
+        let disconnectedAutomaticFileSystemRoot: string|undefined;
+        if (hasUnsavedCommittedChanges) {
+          const {automaticFileSystem} = Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager.instance();
+          if (automaticFileSystem?.state === 'disconnected') {
+            disconnectedAutomaticFileSystemRoot = Common.ParsedURL.ParsedURL.extractName(automaticFileSystem.root);
+          }
+        }
+        const icon = !hasLoadError ?
+            (PanelCommon.PersistenceUtils.PersistenceUtils.iconForUISourceCode(uiSourceCode) ?? undefined) :
+            undefined;
+        return {
+          tabId,
+          title: this.titleForFile(uiSourceCode),
+          tooltip: this.tooltipForFile(uiSourceCode),
+          uiSourceCode,
+          isCloseable: true,
+          hasLoadError,
+          hasUnsavedCommittedChanges,
+          disconnectedAutomaticFileSystemRoot,
+          icon,
+          widget: (this.#currentFile === uiSourceCode) ? this.getOrCreateSourceView(uiSourceCode) :
+                                                         this.getCreatedSourceView(uiSourceCode),
+        };
+      }),
+      activeTabId: this.#currentFile ? this.tabIds.get(this.#currentFile) : undefined,
+      leftToolbarItems: this.#leftToolbarItems,
+      rightToolbarItems: this.#rightToolbarItems,
+      tabDelegate: this.#tabDelegate,
+      shortcuts: shortcutElements,
+      onAddFileSystemClicked: () => {
+        void this.#addFileSystemClicked();
+      },
+      onConnectAutomaticFileSystem: async (event: Event) => {
+        event.consume();
+        await UI.ViewManager.ViewManager.instance().showView('navigator-files');
+        await Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager.instance().connectAutomaticFileSystem(
+            /* addIfMissing= */ true);
+      },
+      onClose: (e: Event) => {
+        this.tabClosed((e as CustomEvent<{tabId: string}>).detail.tabId,
+                       (e as CustomEvent<{isUserGesture?: boolean}>).detail.isUserGesture);
+        this.#scheduleUpdate();
+      },
+      onTabOrderChanged: (e: Event) => {
+        const tabIds = (e as CustomEvent<{tabIds: string[]}>).detail.tabIds;
+        const newFiles = new Map<string, Workspace.UISourceCode.UISourceCode>();
+        for (const id of tabIds) {
+          if (this.files.has(id)) {
+            const file = this.files.get(id);
+            if (file) {
+              newFiles.set(id, file);
+            }
+          }
+        }
+        this.files = newFiles;
+        this.#scheduleUpdate();
+      },
+      onSelect: (e: Event) => {
+        this.tabSelected((e as CustomEvent<{tabId: string}>).detail.tabId,
+                         (e as CustomEvent<{isUserGesture?: boolean}>).detail.isUserGesture);
+        this.#scheduleUpdate();
+      },
+    };
+    this.#view(input, undefined, this.contentElement);
+  }
+  #historyManager!: EditingLocationHistoryManager;
+  set historyManager(historyManager: EditingLocationHistoryManager) {
+    this.#historyManager = historyManager;
+  }
+
+  #leftToolbarItems: LitTemplate[] = [];
+  set leftToolbarItems(items: LitTemplate[]) {
+    if (this.#leftToolbarItems === items) {
+      return;
+    }
+    this.#leftToolbarItems = items;
+    this.#scheduleUpdate();
+  }
+
+  #rightToolbarItems: LitTemplate[] = [];
+  set rightToolbarItems(items: LitTemplate[]) {
+    if (this.#rightToolbarItems === items) {
+      return;
+    }
+    this.#rightToolbarItems = items;
+    this.#scheduleUpdate();
+  }
+
+  readonly #syncedUISourceCodes = new Set<Workspace.UISourceCode.UISourceCode>();
+  set uiSourceCodes(uiSourceCodes: ReadonlySet<Workspace.UISourceCode.UISourceCode>) {
+    const removed: Workspace.UISourceCode.UISourceCode[] = [];
+    for (const existing of this.#syncedUISourceCodes) {
+      if (!uiSourceCodes.has(existing)) {
+        removed.push(existing);
+        this.#syncedUISourceCodes.delete(existing);
+      }
+    }
+    if (removed.length > 0) {
+      this.removeUISourceCodes(removed);
+    }
+    UI.UIUtils.startBatchUpdate();
+    for (const uiSourceCode of uiSourceCodes) {
+      if (!this.#syncedUISourceCodes.has(uiSourceCode)) {
+        this.#syncedUISourceCodes.add(uiSourceCode);
+        this.addUISourceCode(uiSourceCode);
+      }
+    }
+    UI.UIUtils.endBatchUpdate();
+  }
+
+  onEditorSelected?: (event: EditorSelectedEvent) => void;
+  onEditorClosed?: (uiSourceCode: Workspace.UISourceCode.UISourceCode) => void;
+
+  readonly #view: View;
+  readonly #tabDelegate: EditorContainerTabDelegate;
   private tabIds: Map<Workspace.UISourceCode.UISourceCode, string>;
-  private readonly files: Map<string, Workspace.UISourceCode.UISourceCode>;
-  private readonly previouslyViewedFilesSetting: Common.Settings.Setting<SerializedHistoryItem[]>;
-  private readonly history: History;
+  private files: Map<string, Workspace.UISourceCode.UISourceCode>;
+  readonly #loadErrorFiles = new Set<Workspace.UISourceCode.UISourceCode>();
+  #previouslyViewedFilesSetting!: Common.Settings.Setting<SerializedHistoryItem[]>;
+  history!: History;
+  set previouslyViewedFilesSetting(setting: Common.Settings.Setting<SerializedHistoryItem[]>) {
+    if (this.#previouslyViewedFilesSetting === setting) {
+      return;
+    }
+    this.#previouslyViewedFilesSetting = setting;
+    this.history = History.fromObject(this.#previouslyViewedFilesSetting.get());
+  }
+  get previouslyViewedFilesSetting(): Common.Settings.Setting<SerializedHistoryItem[]> {
+    return this.#previouslyViewedFilesSetting;
+  }
   private readonly uriToUISourceCode: Map<Platform.DevToolsPath.UrlString, Workspace.UISourceCode.UISourceCode>;
   private readonly idToUISourceCode: Map<string, Workspace.UISourceCode.UISourceCode>;
   #currentFile!: Workspace.UISourceCode.UISourceCode|null;
   private currentView!: UI.Widget.Widget|null;
   private scrollTimer?: number;
   private reentrantShow: boolean;
-  constructor(
-      delegate: TabbedEditorContainerDelegate, setting: Common.Settings.Setting<SerializedHistoryItem[]>,
-      placeholderElement: Element, focusedPlaceholderElement?: Element) {
-    super();
-    this.delegate = delegate;
-
-    this.tabbedPane = new UI.TabbedPane.TabbedPane();
-    this.tabbedPane.setPlaceholderElement(placeholderElement, focusedPlaceholderElement);
-    this.tabbedPane.setTabDelegate(new EditorContainerTabDelegate(this));
-
-    this.tabbedPane.setCloseableTabs(true);
-    this.tabbedPane.setAllowTabReorder(true, true);
-
-    this.tabbedPane.addEventListener(UI.TabbedPane.Events.TabClosed, this.tabClosed, this);
-    this.tabbedPane.addEventListener(UI.TabbedPane.Events.TabSelected, this.tabSelected, this);
-
-    this.tabbedPane.headerElement().setAttribute(
-        'jslog',
-        `${VisualLogging.toolbar('top').track({keydown: 'ArrowUp|ArrowLeft|ArrowDown|ArrowRight|Enter|Space'})}`);
-
-    Persistence.Persistence.PersistenceImpl.instance().addEventListener(
-        Persistence.Persistence.Events.BindingCreated, this.onBindingCreated, this);
-    Persistence.Persistence.PersistenceImpl.instance().addEventListener(
-        Persistence.Persistence.Events.BindingRemoved, this.onBindingRemoved, this);
-    Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance().addEventListener(
-        Persistence.NetworkPersistenceManager.Events.REQUEST_FOR_HEADER_OVERRIDES_FILE_CHANGED,
-        this.#onRequestsForHeaderOverridesFileChanged, this);
+  constructor(element?: HTMLElement, view: View = DEFAULT_VIEW) {
+    super(element);
+    this.#view = view;
+    this.#tabDelegate = new EditorContainerTabDelegate(this);
 
     this.tabIds = new Map();
     this.files = new Map();
-
-    this.previouslyViewedFilesSetting = setting;
-    this.history = History.fromObject(this.previouslyViewedFilesSetting.get());
     this.uriToUISourceCode = new Map();
     this.idToUISourceCode = new Map();
     this.reentrantShow = false;
+
+    this.performUpdate();
+
+    Persistence.Persistence.PersistenceImpl.instance().addEventListener(Persistence.Persistence.Events.BindingCreated,
+                                                                        this.onBindingCreated, this);
+    Persistence.Persistence.PersistenceImpl.instance().addEventListener(Persistence.Persistence.Events.BindingRemoved,
+                                                                        this.onBindingRemoved, this);
+    Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance().addEventListener(
+        Persistence.NetworkPersistenceManager.Events.REQUEST_FOR_HEADER_OVERRIDES_FILE_CHANGED,
+        this.#onRequestsForHeaderOverridesFileChanged, this);
+  }
+  #tabsHistory: string[] = [];
+  #appendHistory(tabId: string): void {
+    this.#tabsHistory.unshift(tabId);
+  }
+
+  get #tabbedPane(): UI.TabbedPane.TabbedPaneElement|null {
+    return this.contentElement.querySelector('devtools-tabbed-pane');
+  }
+
+  get tabbedPane(): UI.TabbedPane.TabbedPaneElement {
+    return this.#tabbedPane as UI.TabbedPane.TabbedPaneElement;
+  }
+
+  get tabbedPaneForTesting(): UI.TabbedPane.TabbedPaneElement {
+    return this.#tabbedPane as UI.TabbedPane.TabbedPaneElement;
   }
 
   private onBindingCreated(event: Common.EventTarget.EventTargetEvent<Persistence.Persistence.PersistenceBinding>):
@@ -130,21 +514,24 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     }
 
     if (!fileSystemTabId) {
-      const networkView = this.tabbedPane.tabView(networkTabId);
-      const tabIndex = this.tabbedPane.tabIndex(networkTabId);
+      const networkView: UI.Widget.Widget|null = this.viewForFile(binding.network);
+      const tabIndex = Array.from(this.files.keys()).indexOf(networkTabId);
       if (networkView instanceof UISourceCodeFrame) {
-        this.delegate.recycleUISourceCodeFrame(networkView, binding.fileSystem);
-        fileSystemTabId = this.appendFileTab(binding.fileSystem, false, tabIndex, networkView);
+        this.recycleUISourceCodeFrame(networkView, binding.fileSystem);
+        fileSystemTabId = this.appendFileTab(binding.fileSystem, tabIndex, true);
       } else {
-        fileSystemTabId = this.appendFileTab(binding.fileSystem, false, tabIndex);
-        const fileSystemTabView = (this.tabbedPane.tabView(fileSystemTabId) as UI.Widget.Widget);
-        this.restoreEditorProperties(fileSystemTabView, currentSelectionRange, currentScrollLineNumber);
+        fileSystemTabId = this.appendFileTab(binding.fileSystem, tabIndex);
+        const fileSystemTabView = this.viewForFile(binding.fileSystem);
+        if (fileSystemTabView) {
+          this.restoreEditorProperties(fileSystemTabView, currentSelectionRange, currentScrollLineNumber);
+        }
       }
     }
 
     this.closeTabs([networkTabId], true);
     if (wasSelectedInNetwork) {
-      this.tabbedPane.selectTab(fileSystemTabId, false);
+      this.#currentFile = this.files.get(fileSystemTabId) || null;
+      this.#scheduleUpdate();
     }
 
     this.updateHistory();
@@ -161,28 +548,12 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     this.updateFileTitle(binding.fileSystem);
   }
 
-  get view(): UI.Widget.Widget {
-    return this.tabbedPane;
-  }
-
   get visibleView(): UI.Widget.Widget|null {
-    return this.tabbedPane.visibleView as UI.Widget.Widget | null;
+    return this.#currentFile ? getViewByUISourceCode(this.#currentFile) || null : null;
   }
 
   fileViews(): UI.Widget.Widget[] {
-    return this.tabbedPane.tabViews() as UI.Widget.Widget[];
-  }
-
-  leftToolbar(): UI.Toolbar.Toolbar {
-    return this.tabbedPane.leftToolbar();
-  }
-
-  rightToolbar(): UI.Toolbar.Toolbar {
-    return this.tabbedPane.rightToolbar();
-  }
-
-  show(parentElement: Element): void {
-    this.tabbedPane.show(parentElement);
+    return Array.from(this.files.values()).map(getViewByUISourceCode).filter(Boolean) as UI.Widget.Widget[];
   }
 
   showFile(uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
@@ -195,7 +566,8 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     // Otherwise, this event will fire as soon as the content has been set.
     if (frame?.currentSourceFrame()?.contentSet && this.#currentFile === uiSourceCode &&
         frame?.currentUISourceCode() === uiSourceCode) {
-      Common.EventTarget.fireEvent('source-file-loaded', uiSourceCode.displayName(true));
+      window.dispatchEvent(new CustomEvent('source-file-loaded',
+                                           {bubbles: true, cancelable: true, detail: uiSourceCode.displayName(true)}));
     } else {
       this.#showFile(uiSourceCode, true);
     }
@@ -210,7 +582,13 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
   }
 
   closeAllFiles(): void {
-    this.closeTabs(this.tabbedPane.tabIds());
+    this.closeTabs(Array.from(this.files.keys()));
+  }
+
+  detachEditors(): void {
+    for (const view of this.fileViews()) {
+      view.detach();
+    }
   }
 
   historyUISourceCodes(): Workspace.UISourceCode.UISourceCode[] {
@@ -225,11 +603,37 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
   }
 
   selectNextTab(): void {
-    this.tabbedPane.selectNextTab();
+    const tabIds = Array.from(this.files.keys());
+    if (tabIds.length === 0 || !this.#currentFile) {
+      return;
+    }
+    const currentTabId = this.tabIds.get(this.#currentFile);
+    if (!currentTabId) {
+      return;
+    }
+    const index = tabIds.indexOf(currentTabId);
+    const nextIndex = (index + 1) % tabIds.length;
+    const nextFile = this.files.get(tabIds[nextIndex]);
+    if (nextFile) {
+      this.#showFile(nextFile, false);
+    }
   }
 
   selectPrevTab(): void {
-    this.tabbedPane.selectPrevTab();
+    const tabIds = Array.from(this.files.keys());
+    if (tabIds.length === 0 || !this.#currentFile) {
+      return;
+    }
+    const currentTabId = this.tabIds.get(this.#currentFile);
+    if (!currentTabId) {
+      return;
+    }
+    const index = tabIds.indexOf(currentTabId);
+    const prevIndex = (index - 1 + tabIds.length) % tabIds.length;
+    const prevFile = this.files.get(tabIds[prevIndex]);
+    if (prevFile) {
+      this.#showFile(prevFile, false);
+    }
   }
 
   private addViewListeners(): void {
@@ -267,8 +671,8 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     if (update.docChanged || update.selectionSet) {
       const {main} = update.state.selection;
       const lineFrom = update.state.doc.lineAt(main.from), lineTo = update.state.doc.lineAt(main.to);
-      const range = new TextUtils.TextRange.TextRange(
-          lineFrom.number - 1, main.from - lineFrom.from, lineTo.number - 1, main.to - lineTo.from);
+      const range = new TextUtils.TextRange.TextRange(lineFrom.number - 1, main.from - lineFrom.from, lineTo.number - 1,
+                                                      main.to - lineTo.from);
       if (this.#currentFile) {
         this.history.updateSelectionRange(historyItemKey(this.#currentFile), range);
       }
@@ -298,9 +702,12 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
       // Selecting the tab may cause showFile to be called again, but with the canonical source code,
       // which is not what we want, so we prevent reentrant calls.
       this.reentrantShow = true;
-      const tabId = this.tabIds.get(canonicalSourceCode) || this.appendFileTab(canonicalSourceCode, userGesture);
+      const tabId = this.tabIds.get(canonicalSourceCode) || this.appendFileTab(canonicalSourceCode);
+      this.#appendHistory(tabId);
 
-      this.tabbedPane.selectTab(tabId, userGesture);
+      this.#scheduleUpdate();
+      // Force TabbedPaneElement to sync its tabs synchronously to avoid layout races in E2E tests.
+      this.#tabbedPane?.tabs;
     } finally {
       this.reentrantShow = false;
     }
@@ -310,6 +717,9 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     }
 
     const previousView = this.currentView;
+    if (uiSourceCode) {
+      this.getOrCreateSourceView(uiSourceCode);
+    }
     this.currentView = this.visibleView;
     this.addViewListeners();
 
@@ -317,7 +727,7 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
       // We are showing a different UISourceCode in the same tab (because it has the same URL). This
       // commonly happens when switching between workers or iframes containing the same code, and while the
       // contents are usually identical they may not be and it is important to show users when they aren't.
-      this.delegate.recycleUISourceCodeFrame(this.currentView, uiSourceCode);
+      this.recycleUISourceCodeFrame(this.currentView, uiSourceCode);
       if (uiSourceCode.project().type() !== Workspace.Workspace.projectTypes.FileSystem) {
         // Disable editing, because it may confuse users that only one of the copies of this code changes.
         uiSourceCode.disableEdit();
@@ -331,6 +741,7 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
       userGesture,
     };
     this.dispatchEventToListeners(Events.EDITOR_SELECTED, eventData);
+    this.onEditorSelected?.(eventData);
   }
 
   private titleForFile(uiSourceCode: Workspace.UISourceCode.UISourceCode): string {
@@ -352,9 +763,13 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     if (!shouldPrompt || confirm(i18nString(UIStrings.areYouSureYouWantToCloseUnsaved, {PH1: uiSourceCode.name()}))) {
       uiSourceCode.resetWorkingCopy();
       if (nextTabId) {
-        this.tabbedPane.selectTab(nextTabId, true);
+        const nextFile = this.files.get(nextTabId);
+        if (nextFile) {
+          this.#showFile(nextFile, false);
+        }
       }
-      this.tabbedPane.closeTab(id, true);
+      this.tabClosed(id, true);
+      this.#scheduleUpdate();
       return true;
     }
     return false;
@@ -375,9 +790,13 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
       }
     }
     if (dirtyTabs.length) {
-      this.tabbedPane.selectTab(dirtyTabs[0], true);
+      const dirtyFile = this.files.get(dirtyTabs[0]);
+      if (dirtyFile) {
+        this.#showFile(dirtyFile, false);
+      }
     }
-    this.tabbedPane.closeTabs(cleanTabs, true);
+    cleanTabs.forEach(id => this.tabClosed(id, true));
+    this.#scheduleUpdate();
     for (let i = 0; i < dirtyTabs.length; ++i) {
       const nextTabId = i + 1 < dirtyTabs.length ? dirtyTabs[i + 1] : null;
       if (!this.maybeCloseTab(dirtyTabs[i], nextTabId)) {
@@ -426,7 +845,7 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     }
 
     if (!this.tabIds.has(uiSourceCode)) {
-      this.appendFileTab(uiSourceCode, false);
+      this.appendFileTab(uiSourceCode);
     }
 
     // Select tab if this file was the last to be shown.
@@ -456,15 +875,22 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
       const tabId = this.tabIds.get(uiSourceCode);
       if (tabId) {
         tabIds.push(tabId);
+      } else {
+        this.removeSourceFrame(uiSourceCode);
       }
-      if (this.uriToUISourceCode.get(uiSourceCode.url()) === uiSourceCode) {
-        this.uriToUISourceCode.delete(uiSourceCode.url());
+      for (const [k, v] of this.uriToUISourceCode) {
+        if (v === uiSourceCode) {
+          this.uriToUISourceCode.delete(k);
+        }
       }
-      if (this.idToUISourceCode.get(uiSourceCode.canonicalScriptId()) === uiSourceCode) {
-        this.idToUISourceCode.delete(uiSourceCode.canonicalScriptId());
+      for (const [k, v] of this.idToUISourceCode) {
+        if (v === uiSourceCode) {
+          this.idToUISourceCode.delete(k);
+        }
       }
     }
-    this.tabbedPane.closeTabs(tabIds);
+    tabIds.forEach(id => this.tabClosed(id, false));
+    this.#scheduleUpdate();
   }
 
   private editorClosedByUserAction(uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
@@ -478,7 +904,7 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
 
   private updateHistory(): void {
     const historyItemKeys = [];
-    for (const tabId of this.tabbedPane.lastOpenedTabIds(MAX_PREVIOUSLY_VIEWED_FILES_COUNT)) {
+    for (const tabId of this.#tabsHistory.slice(0, MAX_PREVIOUSLY_VIEWED_FILES_COUNT)) {
       const uiSourceCode = this.files.get(tabId);
       if (uiSourceCode !== undefined) {
         historyItemKeys.push(historyItemKey(uiSourceCode));
@@ -493,24 +919,27 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     return uiSourceCode.url();
   }
 
-  private appendFileTab(
-      uiSourceCode: Workspace.UISourceCode.UISourceCode, userGesture?: boolean, index?: number,
-      replaceView?: UI.Widget.Widget): string {
-    const view = replaceView || this.delegate.viewForFile(uiSourceCode);
-    const title = this.titleForFile(uiSourceCode);
-    const tooltip = this.tooltipForFile(uiSourceCode);
-
+  private appendFileTab(uiSourceCode: Workspace.UISourceCode.UISourceCode, index?: number,
+                        ignoreHistory?: boolean): string {
     const tabId = this.generateTabId();
     this.tabIds.set(uiSourceCode, tabId);
-    this.files.set(tabId, uiSourceCode);
 
-    if (!replaceView) {
-      const savedSelectionRange = this.history.selectionRange(historyItemKey(uiSourceCode));
-      const savedScrollLineNumber = this.history.scrollLineNumber(historyItemKey(uiSourceCode));
+    if (index !== undefined) {
+      const entries = Array.from(this.files.entries());
+      entries.splice(index, 0, [tabId, uiSourceCode]);
+      this.files = new Map(entries);
+    } else {
+      this.files.set(tabId, uiSourceCode);
+    }
+
+    const savedSelectionRange = this.history.selectionRange(historyItemKey(uiSourceCode));
+    const savedScrollLineNumber = this.history.scrollLineNumber(historyItemKey(uiSourceCode));
+    const view = this.viewForFile(uiSourceCode);
+    if (view && !ignoreHistory) {
       this.restoreEditorProperties(view, savedSelectionRange, savedScrollLineNumber);
     }
 
-    this.tabbedPane.appendTab(tabId, title, view, tooltip, userGesture, undefined, undefined, index, 'editor');
+    this.#scheduleUpdate();
 
     this.updateFileTitle(uiSourceCode);
     this.addUISourceCodeListeners(uiSourceCode);
@@ -523,22 +952,23 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
         }
       });
     }
+
+    if (!this.#currentFile) {
+      this.#showFile(uiSourceCode, false);
+    }
     return tabId;
   }
 
   private addLoadErrorIcon(tabId: string): void {
-    // clang-format off
-    const icon = html`<devtools-icon class="small" name="cross-circle-filled"
-                                     title=${i18nString(UIStrings.unableToLoadThisContent)}>
-                      </devtools-icon>`;
-    // clang-format on
-    if (this.tabbedPane.tabView(tabId)) {
-      this.tabbedPane.setTrailingTabIcon(tabId, icon);
+    const uiSourceCode = this.files.get(tabId);
+    if (uiSourceCode) {
+      this.#loadErrorFiles.add(uiSourceCode);
+      this.#scheduleUpdate();
     }
   }
 
-  private restoreEditorProperties(
-      editorView: UI.Widget.Widget, selection?: TextUtils.TextRange.TextRange, firstLineNumber?: number): void {
+  private restoreEditorProperties(editorView: UI.Widget.Widget, selection?: TextUtils.TextRange.TextRange,
+                                  firstLineNumber?: number): void {
     const sourceFrame = editorView instanceof SourceFrame.SourceFrame.SourceFrameImpl ? editorView : null;
     if (!sourceFrame) {
       return;
@@ -551,8 +981,7 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     }
   }
 
-  private tabClosed(event: Common.EventTarget.EventTargetEvent<UI.TabbedPane.EventData>): void {
-    const {tabId, isUserGesture} = event.data;
+  private tabClosed(tabId: string, isUserGesture?: boolean): void {
     const uiSourceCode = this.files.get(tabId);
     if (this.#currentFile && this.#currentFile.canonicalScriptId() === uiSourceCode?.canonicalScriptId()) {
       this.removeViewListeners();
@@ -561,13 +990,16 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     }
     if (uiSourceCode) {
       this.tabIds.delete(uiSourceCode);
+      this.#loadErrorFiles.delete(uiSourceCode);
     }
     this.files.delete(tabId);
 
     if (uiSourceCode) {
       this.removeUISourceCodeListeners(uiSourceCode);
+      this.removeSourceFrame(uiSourceCode);
 
       this.dispatchEventToListeners(Events.EDITOR_CLOSED, uiSourceCode);
+      this.onEditorClosed?.(uiSourceCode);
 
       if (isUserGesture) {
         this.editorClosedByUserAction(uiSourceCode);
@@ -575,9 +1007,7 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     }
   }
 
-  private tabSelected(event: Common.EventTarget.EventTargetEvent<UI.TabbedPane.EventData>): void {
-    const {tabId, isUserGesture} = event.data;
-
+  private tabSelected(tabId: string, isUserGesture?: boolean): void {
     const uiSourceCode = this.files.get(tabId);
     if (uiSourceCode) {
       this.#showFile(uiSourceCode, isUserGesture);
@@ -586,76 +1016,44 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
 
   private addUISourceCodeListeners(uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
     uiSourceCode.addEventListener(Workspace.UISourceCode.Events.TitleChanged, this.uiSourceCodeTitleChanged, this);
-    uiSourceCode.addEventListener(
-        Workspace.UISourceCode.Events.WorkingCopyChanged, this.uiSourceCodeWorkingCopyChanged, this);
-    uiSourceCode.addEventListener(
-        Workspace.UISourceCode.Events.WorkingCopyCommitted, this.uiSourceCodeWorkingCopyCommitted, this);
+    uiSourceCode.addEventListener(Workspace.UISourceCode.Events.WorkingCopyChanged, this.uiSourceCodeWorkingCopyChanged,
+                                  this);
+    uiSourceCode.addEventListener(Workspace.UISourceCode.Events.WorkingCopyCommitted,
+                                  this.uiSourceCodeWorkingCopyCommitted, this);
   }
 
   private removeUISourceCodeListeners(uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
     uiSourceCode.removeEventListener(Workspace.UISourceCode.Events.TitleChanged, this.uiSourceCodeTitleChanged, this);
-    uiSourceCode.removeEventListener(
-        Workspace.UISourceCode.Events.WorkingCopyChanged, this.uiSourceCodeWorkingCopyChanged, this);
-    uiSourceCode.removeEventListener(
-        Workspace.UISourceCode.Events.WorkingCopyCommitted, this.uiSourceCodeWorkingCopyCommitted, this);
+    uiSourceCode.removeEventListener(Workspace.UISourceCode.Events.WorkingCopyChanged,
+                                     this.uiSourceCodeWorkingCopyChanged, this);
+    uiSourceCode.removeEventListener(Workspace.UISourceCode.Events.WorkingCopyCommitted,
+                                     this.uiSourceCodeWorkingCopyCommitted, this);
   }
 
   private updateFileTitle(uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
-    const tabId = this.tabIds.get(uiSourceCode);
-    if (tabId) {
-      const title = this.titleForFile(uiSourceCode);
-      const tooltip = this.tooltipForFile(uiSourceCode);
-      this.tabbedPane.changeTabTitle(tabId, title, tooltip);
-      if (uiSourceCode.loadError()) {
-        // clang-format off
-        const icon = html`<devtools-icon class="small" name="cross-circle-filled"
-                                         title=${i18nString(UIStrings.unableToLoadThisContent)}>
-                          </devtools-icon>`;
-        // clang-format on
-        this.tabbedPane.setTrailingTabIcon(tabId, icon);
-      } else if (Persistence.Persistence.PersistenceImpl.instance().hasUnsavedCommittedChanges(uiSourceCode)) {
-        /* eslint-disable @devtools/no-imperative-dom-api --
-         * This is a temporary solution using the <devtools-tooltip>
-         * and we will use a toast instead once available.
-         **/
-        const suffixElement = document.createElement('div');
-        const icon = new Icon();
-        icon.name = 'warning-filled';
-        icon.classList.add('small');
-        const id = `tab-tooltip-${nextTooltipId++}`;
-        icon.setAttribute('aria-describedby', id);
-        const tooltip = new Tooltips.Tooltip.Tooltip({id, anchor: icon, variant: 'rich'});
-        const automaticFileSystemManager = Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager.instance();
-        const {automaticFileSystem} = automaticFileSystemManager;
-        if (automaticFileSystem?.state === 'disconnected') {
-          const link = document.createElement('a');
-          link.className = 'devtools-link';
-          link.textContent = Common.ParsedURL.ParsedURL.extractName(automaticFileSystem.root);
-          link.addEventListener('click', async event => {
-            event.consume();
-            await UI.ViewManager.ViewManager.instance().showView('navigator-files');
-            await automaticFileSystemManager.connectAutomaticFileSystem(/* addIfMissing= */ true);
-          });
-          tooltip.append(uiI18n.getFormatLocalizedString(
-              str_, UIStrings.changesWereNotSavedToFileSystemToSaveAddFolderToWorkspace, {PH1: link}));
-        } else {
-          const link = Link.create('https://developer.chrome.com/docs/devtools/workspaces/', 'Workspace');
-          tooltip.append(uiI18n.getFormatLocalizedString(
-              str_, UIStrings.changesWereNotSavedToFileSystemToSaveSetUpYourWorkspace, {PH1: link}));
-        }
-        suffixElement.append(icon, tooltip);
-        /* eslint-enable @devtools/no-imperative-dom-api */
-        this.tabbedPane.setSuffixElement(tabId, suffixElement);
-      } else {
-        const icon = PanelCommon.PersistenceUtils.PersistenceUtils.iconForUISourceCode(uiSourceCode);
-        this.tabbedPane.setTrailingTabIcon(tabId, icon);
+    if (this.tabIds.has(uiSourceCode)) {
+      if (!uiSourceCode.loadError()) {
+        this.#loadErrorFiles.delete(uiSourceCode);
       }
+      this.#scheduleUpdate();
     }
   }
 
   private uiSourceCodeTitleChanged(event: Common.EventTarget.EventTargetEvent<Workspace.UISourceCode.UISourceCode>):
       void {
     const uiSourceCode = event.data;
+
+    const widget = getViewByUISourceCode(uiSourceCode);
+    if (widget) {
+      if (this.#sourceViewTypeForWidget(widget) !== this.#sourceViewTypeForUISourceCode(uiSourceCode)) {
+        // Remove the existing editor tab and create a new one of the correct type.
+        this.removeUISourceCodes([uiSourceCode]);
+        this.addUISourceCode(uiSourceCode);
+        this.showFile(uiSourceCode);
+        return;
+      }
+    }
+
     this.updateFileTitle(uiSourceCode);
     this.updateHistory();
 
@@ -691,12 +1089,85 @@ export class TabbedEditorContainer extends Common.ObjectWrapper.ObjectWrapper<Ev
     return 'tab-' + (tabId++) as Lowercase<string>;
   }
 
+  async #addFileSystemClicked(): Promise<void> {
+    const result = await Persistence.IsolatedFileSystemManager.IsolatedFileSystemManager.instance().addFileSystem();
+    if (!result) {
+      return;
+    }
+    Host.userMetrics.actionTaken(Host.UserMetrics.Action.WorkspaceSelectFolder);
+    void UI.ViewManager.ViewManager.instance().showView('navigator-files');
+  }
+
+  getCreatedSourceView(uiSourceCode: Workspace.UISourceCode.UISourceCode): UI.Widget.Widget|undefined {
+    return getViewByUISourceCode(uiSourceCode);
+  }
+
+  private getOrCreateSourceView(uiSourceCode: Workspace.UISourceCode.UISourceCode): UI.Widget.Widget {
+    const view = getViewByUISourceCode(uiSourceCode);
+    if (view) {
+      return view;
+    }
+    return getOrCreateSourceView(uiSourceCode, sourceView => {
+      if (sourceView instanceof UISourceCodeFrame) {
+        this.#historyManager.trackSourceFrameCursorJumps(sourceView);
+      }
+      uiSourceCode.addEventListener(Workspace.UISourceCode.Events.TitleChanged, this.uiSourceCodeTitleChanged, this);
+    });
+  }
+
+  viewForFile(uiSourceCode: Workspace.UISourceCode.UISourceCode): UI.Widget.Widget {
+    return this.getOrCreateSourceView(uiSourceCode);
+  }
+
+  recycleUISourceCodeFrame(sourceFrame: UISourceCodeFrame, uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
+    sourceFrame.uiSourceCode().removeEventListener(Workspace.UISourceCode.Events.TitleChanged,
+                                                   this.uiSourceCodeTitleChanged, this);
+    recycleUISourceCodeFrame(sourceFrame, uiSourceCode);
+    uiSourceCode.addEventListener(Workspace.UISourceCode.Events.TitleChanged, this.uiSourceCodeTitleChanged, this);
+  }
+
+  private removeSourceFrame(uiSourceCode: Workspace.UISourceCode.UISourceCode): void {
+    const sourceView = removeSourceViewCache(uiSourceCode);
+    if (sourceView) {
+      uiSourceCode.removeEventListener(Workspace.UISourceCode.Events.TitleChanged, this.uiSourceCodeTitleChanged, this);
+    }
+    if (sourceView && sourceView instanceof UISourceCodeFrame) {
+      (sourceView).dispose();
+    }
+  }
+
+  #sourceViewTypeForWidget(widget: UI.Widget.Widget): SourceViewType {
+    if (widget instanceof SourceFrame.ImageView.ImageView) {
+      return SourceViewType.IMAGE_VIEW;
+    }
+    if (widget instanceof SourceFrame.FontView.FontView) {
+      return SourceViewType.FONT_VIEW;
+    }
+    if (widget instanceof Components.HeadersView.HeadersView) {
+      return SourceViewType.HEADERS_VIEW;
+    }
+    return SourceViewType.SOURCE_VIEW;
+  }
+
+  #sourceViewTypeForUISourceCode(uiSourceCode: Workspace.UISourceCode.UISourceCode): SourceViewType {
+    if (uiSourceCode.name() === HEADER_OVERRIDES_FILENAME) {
+      return SourceViewType.HEADERS_VIEW;
+    }
+    const contentType = uiSourceCode.contentType();
+    switch (contentType) {
+      case Common.ResourceType.resourceTypes.Image:
+        return SourceViewType.IMAGE_VIEW;
+      case Common.ResourceType.resourceTypes.Font:
+        return SourceViewType.FONT_VIEW;
+      default:
+        return SourceViewType.SOURCE_VIEW;
+    }
+  }
+
   currentFile(): Workspace.UISourceCode.UISourceCode|null {
     return this.#currentFile || null;
   }
 }
-
-let nextTooltipId = 1;
 
 export const enum Events {
   EDITOR_SELECTED = 'EditorSelected',
@@ -740,9 +1211,8 @@ export class HistoryItem implements HistoryItemKey {
   selectionRange: TextUtils.TextRange.TextRange|undefined;
   scrollLineNumber: number|undefined;
 
-  constructor(
-      url: Platform.DevToolsPath.UrlString, resourceType: Common.ResourceType.ResourceType,
-      selectionRange?: TextUtils.TextRange.TextRange, scrollLineNumber?: number) {
+  constructor(url: Platform.DevToolsPath.UrlString, resourceType: Common.ResourceType.ResourceType,
+              selectionRange?: TextUtils.TextRange.TextRange, scrollLineNumber?: number) {
     this.url = url;
     this.resourceType = resourceType;
     this.selectionRange = selectionRange;

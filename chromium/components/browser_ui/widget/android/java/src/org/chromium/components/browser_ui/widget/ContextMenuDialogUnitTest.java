@@ -34,19 +34,17 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.Shadows;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowPhoneWindow;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
-import org.chromium.ui.accessibility.AccessibilityState;
+import org.chromium.ui.accessibility.AccessibilityStateTestHelper;
 import org.chromium.ui.dragdrop.DragEventDispatchHelper.DragEventDispatchDestination;
 import org.chromium.ui.widget.ChromePopupWindow;
 import org.chromium.ui.widget.UiWidgetFactory;
 
 /** Unit test for {@link ContextMenuDialog}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ContextMenuDialogUnitTest {
     private static final int DIALOG_SIZE_DIP = 50;
 
@@ -90,7 +88,7 @@ public class ContextMenuDialogUnitTest {
 
     @After
     public void tearDown() {
-        AccessibilityState.setIsKnownScreenReaderEnabledForTesting(false);
+        AccessibilityStateTestHelper.setIsKnownScreenReaderEnabledForTesting(false);
         UiWidgetFactory.setInstance(null);
         mActivity.finish();
     }
@@ -191,7 +189,7 @@ public class ContextMenuDialogUnitTest {
 
     @Test
     public void testShowPopupWindow_NotFocusableInA11y() throws Exception {
-        AccessibilityState.setIsKnownScreenReaderEnabledForTesting(true);
+        AccessibilityStateTestHelper.setIsKnownScreenReaderEnabledForTesting(true);
 
         mDialog = createContextMenuDialog(/* isPopup= */ true, /* shouldRemoveScrim= */ false);
         mDialog.show();
@@ -278,7 +276,6 @@ public class ContextMenuDialogUnitTest {
                 /* isFlyout= */ false,
                 shouldRemoveScrim,
                 /* popupMargin= */ 0,
-                /* desiredPopupContentWidth= */ 0,
                 mSpyDragDispatchingDestinationView,
                 new Rect(0, 0, 0, 0),
                 /* shouldPadForWindowInsets= */ true,

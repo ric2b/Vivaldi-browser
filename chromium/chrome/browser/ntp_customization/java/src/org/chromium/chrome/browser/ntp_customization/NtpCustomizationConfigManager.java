@@ -6,10 +6,10 @@ package org.chromium.chrome.browser.ntp_customization;
 
 import static org.chromium.build.NullUtil.assumeNonNull;
 import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType.CHROME_COLOR;
+import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType.COLOR_FROM_HEX;
 import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType.IMAGE_FROM_DISK;
 import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType.THEME_COLLECTION;
 
-import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 
@@ -44,6 +44,7 @@ import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformTyp
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 
+import java.util.Objects;
 import java.util.concurrent.Executor;
 
 /** Manages the NTP's background configuration and notifies listeners of changes. */
@@ -116,6 +117,19 @@ public class NtpCustomizationConfigManager {
         default void onBackgroundReset(@NtpBackgroundType int oldType) {}
     }
 
+    // TODO(crbug.com/488439751): NtpSyncedThemeManager is created per-window by the root UI
+    // coordinator, but only one instance is needed per process. Once it is a singleton, replace
+    // this observer with a direct call and delete ThemeSyncObserver.
+    /** Observer for committed NTP theme changes for outbound synchronization. */
+    public interface ThemeSyncObserver {
+        /**
+         * Dispatched when an NTP theme change is committed locally.
+         *
+         * @param backgroundData The newly chosen background data, or null for default reset.
+         */
+        void onThemeCommitted(@Nullable NtpBackgroundDataBase backgroundData);
+    }
+
     private static @Nullable NtpCustomizationConfigManager sInstanceForTesting;
 
     /** Static class that implements the initialization-on-demand holder idiom. */
@@ -124,6 +138,8 @@ public class NtpCustomizationConfigManager {
     }
 
     private final ObserverList<HomepageStateListener> mHomepageStateListeners;
+    private final ObserverList<ThemeSyncObserver> mThemeSyncObservers;
+    private @Nullable NtpBackgroundDataBase mSyncedNtpBackgroundData;
 
     /** Returns the singleton instance of NtpCustomizationConfigManager. */
     public static NtpCustomizationConfigManager getInstance() {
@@ -133,9 +149,41 @@ public class NtpCustomizationConfigManager {
         return NtpCustomizationConfigManager.LazyHolder.sInstance;
     }
 
+    /**
+     * Adds the given observer to receive theme sync commit events.
+     *
+     * @param observer The observer to add.
+     */
+    public void addThemeSyncObserver(ThemeSyncObserver observer) {
+        mThemeSyncObservers.addObserver(observer);
+    }
+
+    /**
+     * Removes the given observer from receiving theme sync commit events.
+     *
+     * @param observer The observer to remove.
+     */
+    public void removeThemeSyncObserver(ThemeSyncObserver observer) {
+        mThemeSyncObservers.removeObserver(observer);
+    }
+
+    /**
+     * Clears the pending synced background data and cleans up any unused image files from disk.
+     *
+     * @param context The context for managing synced background image files.
+     */
+    @VisibleForTesting
+    void clearSyncedNtpBackgroundData(Context context) {
+        if (mSyncedNtpBackgroundData instanceof NtpBackgroundDataImageBase imageBaseData) {
+            getNtpBackgroundDataManager(context).maybeCleanUpUnusedSyncedImageData(imageBaseData);
+        }
+        mSyncedNtpBackgroundData = null;
+    }
+
     @VisibleForTesting
     public NtpCustomizationConfigManager() {
         mHomepageStateListeners = new ObserverList<>();
+        mThemeSyncObservers = new ObserverList<>();
 
         mBackgroundType = NtpCustomizationUtils.getNtpBackgroundType();
         mIsNtpCustomizationSyncEnabled = NtpCustomizationUtils.isNTPCustomizationSyncEnabled();
@@ -145,8 +193,9 @@ public class NtpCustomizationConfigManager {
         if (mBackgroundType == NtpBackgroundType.IMAGE_FROM_DISK) {
             mIsInitialized = true;
             BackgroundImageInfo imageInfo = NtpCustomizationUtils.readNtpBackgroundImageInfo();
+            @Nullable
             @ColorInt
-            int primaryColor =
+            Integer primaryColor =
                     NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference();
             mNtpBackgroundData =
                     new NtpBackgroundDataUploadImage(
@@ -157,7 +206,7 @@ public class NtpCustomizationConfigManager {
                             fileIdHash);
             NtpCustomizationUtils.readNtpBackgroundImage(
                     (bitmap) -> {
-                        onBackgroundImageAvailable(bitmap, imageInfo);
+                        onBackgroundImageLoadedFromDisk(bitmap, imageInfo);
                     },
                     EXECUTOR,
                     filePath);
@@ -167,11 +216,12 @@ public class NtpCustomizationConfigManager {
                     NtpThemeDailyRefreshManager.getInstance();
             BackgroundImageInfo imageInfo =
                     ntpThemeDailyRefreshManager.getNtpBackgroundImageInfoForThemeCollection();
+            @Nullable
             @ColorInt
-            int primaryColor = ntpThemeDailyRefreshManager.getNtpThemeColorForThemeCollection();
+            Integer primaryColor = ntpThemeDailyRefreshManager.getNtpThemeColorForThemeCollection();
             ntpThemeDailyRefreshManager.readNtpBackgroundImageForThemeCollection(
                     (bitmap) -> {
-                        onBackgroundImageAvailable(bitmap, imageInfo);
+                        onBackgroundImageLoadedFromDisk(bitmap, imageInfo);
                     },
                     EXECUTOR,
                     filePath);
@@ -193,7 +243,7 @@ public class NtpCustomizationConfigManager {
     }
 
     @VisibleForTesting
-    void onBackgroundImageAvailable(
+    void onBackgroundImageLoadedFromDisk(
             @Nullable Bitmap bitmap, @Nullable BackgroundImageInfo imageInfo) {
         if (bitmap == null) {
             // TODO(crbug.com/423579377): need to update the trailing icons in the NTP appearance
@@ -213,8 +263,13 @@ public class NtpCustomizationConfigManager {
                 bitmap, imageInfo, NtpBackgroundType.DEFAULT, /* fromInitialization= */ true);
     }
 
-    @VisibleForTesting
-    void maybeInitializeColorTheme(Context context) {
+    /**
+     * Ensures color themes ({@link NtpBackgroundType#CHROME_COLOR} and {@link
+     * NtpBackgroundType#COLOR_FROM_HEX}) are initialized if not already initialized.
+     *
+     * @param context The context used to resolve theme color resources.
+     */
+    public void ensureInitialized(Context context) {
         if (mIsInitialized) return;
 
         mIsInitialized = true;
@@ -236,13 +291,19 @@ public class NtpCustomizationConfigManager {
                     /* oldType= */ NtpBackgroundType.DEFAULT);
 
         } else if (mBackgroundType == NtpBackgroundType.COLOR_FROM_HEX) {
+            @Nullable
+            @ColorInt
+            Integer primaryColor =
+                    NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference();
+            if (primaryColor == null) {
+                onBackgroundReset();
+                return;
+            }
+
             @ColorInt
             int backgroundColor =
                     NtpCustomizationUtils.getBackgroundColorFromSharedPreference(
                             NtpThemeColorUtils.getDefaultBackgroundColor(context));
-            @ColorInt
-            int primaryColor =
-                    NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference();
             mNtpBackgroundData =
                     new NtpBackgroundDataCustomizedColor(
                             PlatformType.ANDROID,
@@ -264,7 +325,7 @@ public class NtpCustomizationConfigManager {
         if (skipNotify) return;
 
         if (!mIsInitialized) {
-            maybeInitializeColorTheme(context);
+            ensureInitialized(context);
             return;
         }
 
@@ -335,14 +396,34 @@ public class NtpCustomizationConfigManager {
      */
     public void onBackgroundDataChanged(
             Context context, @Nullable NtpBackgroundDataBase backgroundData) {
-        boolean saveUserSelectedBackgroundType = true;
-        if (backgroundData == null) {
+        onBackgroundDataChanged(context, backgroundData, /* shouldNotifyThemeSyncObserver= */ true);
+    }
+
+    /**
+     * Called when users selected a new NTP background theme, or when an incoming sync update is
+     * applied.
+     *
+     * @param context The application context.
+     * @param backgroundData The selected NTP background theme data.
+     * @param shouldNotifyThemeSyncObserver True if the change should notify ThemeSyncObservers
+     *     (e.g. for local user selection), false if it is from incoming sync.
+     */
+    public void onBackgroundDataChanged(
+            Context context,
+            @Nullable NtpBackgroundDataBase backgroundData,
+            boolean shouldNotifyThemeSyncObserver) {
+        if (!Objects.equals(mSyncedNtpBackgroundData, backgroundData)) {
+            clearSyncedNtpBackgroundData(context);
+        } else {
+            mSyncedNtpBackgroundData = null;
+        }
+
+        if (backgroundData == null
+                || backgroundData.getBackgroundType() == NtpBackgroundType.DEFAULT) {
             onBackgroundReset();
-            saveUserSelectedBackgroundType = false;
         } else if (backgroundData instanceof NtpBackgroundDataColor ntpBackgroundDataColor) {
             if (ntpBackgroundDataColor.getThemeColorId() == NtpThemeColorId.DEFAULT) {
                 onBackgroundReset();
-                saveUserSelectedBackgroundType = false;
             } else {
                 onBackgroundColorChanged(context, backgroundData);
             }
@@ -351,15 +432,13 @@ public class NtpCustomizationConfigManager {
         } else if (backgroundData instanceof NtpBackgroundDataUploadImage uploadImageData) {
             onUploadedImageSelected(uploadImageData);
         } else if (backgroundData instanceof NtpBackgroundDataThemeCollection themeCollectionData) {
-            // If the primary color of the NtpBackgroundDataThemeCollection data hasn't been set
-            // yet, this data will be saved to the history after the bottom sheet is closed and the
-            // primary color is picked.
-            saveUserSelectedBackgroundType = themeCollectionData.getPrimaryColor() != null;
             onThemeCollectionImageSelected(themeCollectionData);
         }
 
-        if (saveUserSelectedBackgroundType) {
-            maybeSaveUserSelectedBackgroundTypeToSharedPreference(context, backgroundData);
+        if (shouldNotifyThemeSyncObserver) {
+            for (ThemeSyncObserver observer : mThemeSyncObservers) {
+                observer.onThemeCommitted(backgroundData);
+            }
         }
     }
 
@@ -394,18 +473,8 @@ public class NtpCustomizationConfigManager {
         // bitmap have been saved to disk before. Thus, we don't need to pick the primary color or
         // save the bitmap again, but only update the current primary color to the Shared
         // Preference.
-        @ColorInt
-        Integer primaryColor =
-                NtpCustomizationUtils.saveBackgroundInfo(
-                        /* customBackgroundInfo= */ null,
-                        fromHistoryData ? null : bitmap,
-                        backgroundImageInfo,
-                        fromHistoryData,
-                        uploadImageData.getPrimaryColor(),
-                        uploadImageData.getLastUploadImageFilePath());
-        if (!fromHistoryData) {
-            uploadImageData.setPrimaryColor(primaryColor);
-        }
+        NtpCustomizationUtils.saveBackgroundInfo(
+                uploadImageData, fromHistoryData ? null : bitmap, backgroundImageInfo);
 
         onBackgroundImageChanged(bitmap, backgroundImageInfo, oldType);
     }
@@ -436,19 +505,87 @@ public class NtpCustomizationConfigManager {
         NtpCustomizationUtils.maybeUpdateDailyRefreshTimestamp(
                 TimeUtils.currentTimeMillis(), mBackgroundType, mCustomBackgroundInfo);
 
-        // This method can be called from 1) the user chooses a theme collection image, or 2) the
-        // user chooses a previously selected theme collection image from history. For case 1), we
-        // defer the saving of the primary color until the bottom sheet is closed. It will be
-        // handled by NtpCustomizationMediator. For case 2), the primary color has been calculated
-        // before, save it to the Shared Preference now.
-        boolean fromHistoryData = themeCollectionData.getPrimaryColor() != null;
+        // Saves the background info, matrices, and primary color to SharedPreferences, and saves
+        // the bitmap to disk if not already saved on this device (e.g. when newly selected or from
+        // remote history).
         NtpCustomizationUtils.saveBackgroundInfo(
-                mCustomBackgroundInfo,
-                fromHistoryData ? null : themeCollectionData.getBitmap(),
-                assumeNonNull(themeCollectionData.getBackgroundImageInfo()),
-                /* skipSavingPrimaryColor= */ true,
-                themeCollectionData.getPrimaryColor(),
-                themeCollectionData.getLastUploadImageFilePath());
+                themeCollectionData,
+                themeCollectionData.isBitmapSaved() ? null : themeCollectionData.getBitmap(),
+                assumeNonNull(themeCollectionData.getBackgroundImageInfo()));
+    }
+
+    /**
+     * Called when a new theme collection image has been received from Chrome Sync. Saves the synced
+     * background info and bitmap asynchronously and caches the synced theme data.
+     *
+     * <p>Note: We only persist the synced image file path, background type, and background metadata
+     * (CustomBackgroundInfo, matrices, and primary color) to SharedPreferences and disk, and cache
+     * the synced theme data in {@code mSyncedNtpBackgroundData} here without modifying the active
+     * in-memory state ({@code mNtpBackgroundData}). This cached {@code mSyncedNtpBackgroundData} is
+     * used later by {@link #maybeApplyBackgroundUpdateFromDeviceSync(Context)} to check for
+     * mismatches against {@code mNtpBackgroundData} before applying changes when the NTP becomes
+     * active.
+     *
+     * @param context The context for managing synced background image files.
+     * @param themeCollectionData The synced background theme collection data.
+     */
+    public void onSyncedThemeCollectionImageChanged(
+            Context context, NtpBackgroundDataThemeCollection themeCollectionData) {
+        if (themeCollectionData.getLastUploadImageFilePath() != null) {
+            String filePath =
+                    NtpCustomizationUtils.getBackgroundImageFileFromPath(
+                                    themeCollectionData.getLastUploadImageFilePath())
+                            .getAbsolutePath();
+            NtpCustomizationUtils.setBackgroundImageFilePathToSharedPreference(filePath);
+        }
+        NtpCustomizationUtils.setNtpBackgroundTypeToSharedPreference(
+                NtpBackgroundType.THEME_COLLECTION);
+        cleanupChromeColors();
+
+        // Persists the synced bitmap file (asynchronously via BackgroundOnlyAsyncTask),
+        // CustomBackgroundInfo metadata, transformation matrices, and primary color.
+        NtpCustomizationUtils.saveBackgroundInfo(
+                themeCollectionData,
+                themeCollectionData.getBitmap(),
+                assumeNonNull(themeCollectionData.getBackgroundImageInfo()));
+
+        // Cleans up any previously pending synced background image file
+        // that is being replaced by the newly received synced theme.
+        if (!Objects.equals(mSyncedNtpBackgroundData, themeCollectionData)) {
+            clearSyncedNtpBackgroundData(context);
+        }
+        // Caches the synced theme data for mismatch comparison in
+        // maybeApplyBackgroundUpdateFromDeviceSync().
+        mSyncedNtpBackgroundData = themeCollectionData;
+    }
+
+    /**
+     * Called when a new Chrome color theme has been received from Chrome Sync.
+     *
+     * @param context The context for managing background theme resources.
+     * @param colorData The synced Chrome color data.
+     */
+    public void onSyncedChromeColorChanged(Context context, NtpBackgroundDataColor colorData) {
+        clearSyncedNtpBackgroundData(context);
+
+        NtpCustomizationUtils.setNtpBackgroundTypeToSharedPreference(
+                NtpBackgroundType.CHROME_COLOR);
+        NtpCustomizationUtils.setNtpThemeColorIdToSharedPreference(colorData.getThemeColorId());
+        resetCustomizedImage(!mIsNtpCustomizationSyncEnabled);
+
+        mSyncedNtpBackgroundData = colorData;
+    }
+
+    /**
+     * Called when a theme reset to default has been received from Chrome Sync.
+     *
+     * @param context The context for managing background theme resources.
+     */
+    public void onSyncedDefaultThemeReset(Context context) {
+        clearSyncedNtpBackgroundData(context);
+        NtpCustomizationUtils.removeNtpBackgroundTypeFromSharedPreference();
+        cleanupChromeColors();
+        resetCustomizedImage(!mIsNtpCustomizationSyncEnabled);
     }
 
     /**
@@ -505,13 +642,6 @@ public class NtpCustomizationConfigManager {
                         ? NtpBackgroundType.COLOR_FROM_HEX
                         : NtpBackgroundType.CHROME_COLOR;
 
-        // Applies the primary theme color to the activity before calculating the background color
-        // which is a themed color depending on the activity's theme.
-        if (context instanceof Activity activity) {
-            NtpCustomizationUtils.applyDynamicColorToActivity(
-                    activity, NtpThemeColorUtils.getPrimaryColorFromColorInfo(context, colorInfo));
-        }
-
         @NtpBackgroundType int oldType = mBackgroundType;
         mBackgroundType = backgroundType;
         NtpCustomizationUtils.setNtpBackgroundTypeToSharedPreference(mBackgroundType);
@@ -537,17 +667,28 @@ public class NtpCustomizationConfigManager {
     }
 
     /**
-     * Maybe save the NtpBackgroundDataBase instance to the user selection history list in the
-     * SharedPreference.
+     * Maybe save the NtpBackgroundDataBase instance to the user selection local history list in the
+     * SharedPreference. This will be called when the NTP customization bottom sheet is closed with
+     * a new customized NTP theme is selected, or when a synced background theme is applied.
      */
-    public void maybeSaveUserSelectedBackgroundTypeToSharedPreference(
-            Context context, @Nullable NtpBackgroundDataBase backgroundData) {
-        if (!mIsNtpCustomizationSyncEnabled || backgroundData == null) return;
+    public void maybeSaveUserSelectedBackgroundTypeToSharedPreference(Context context) {
+        if (!mIsNtpCustomizationSyncEnabled || mNtpBackgroundData == null) return;
 
+        getNtpBackgroundDataManager(context)
+                .saveUserSelectedBackgroundTypeToSharedPreference(mNtpBackgroundData);
+    }
+
+    /**
+     * Returns the {@link NtpBackgroundDataManager} instance, creating one lazily if necessary.
+     *
+     * @param context The context used to instantiate the manager if not already created.
+     * @return The {@link NtpBackgroundDataManager} instance.
+     */
+    private NtpBackgroundDataManager getNtpBackgroundDataManager(Context context) {
         if (mNtpBackgroundDataManager == null) {
             mNtpBackgroundDataManager = new NtpBackgroundDataManager(context);
         }
-        mNtpBackgroundDataManager.saveUserSelectedBackgroundTypeToSharedPreference(backgroundData);
+        return mNtpBackgroundDataManager;
     }
 
     private void cleanupImageInfoAndNotifyBackgroundColorChangeImpl(
@@ -733,6 +874,11 @@ public class NtpCustomizationConfigManager {
     private void cleanupBackgroundImage(boolean deleteImageFile) {
         mBackgroundImageInfo = null;
         mOriginalBitmap = null;
+        mCustomBackgroundInfo = null;
+        resetCustomizedImage(deleteImageFile);
+    }
+
+    private void resetCustomizedImage(boolean deleteImageFile) {
         NtpCustomizationUtils.resetCustomizedImage(deleteImageFile);
     }
 
@@ -744,7 +890,7 @@ public class NtpCustomizationConfigManager {
         if (oldType == mBackgroundType) return;
 
         switch (oldType) {
-            case CHROME_COLOR -> cleanupChromeColors();
+            case CHROME_COLOR, COLOR_FROM_HEX -> cleanupChromeColors();
             case IMAGE_FROM_DISK, THEME_COLLECTION ->
                     cleanupBackgroundImage(!mIsNtpCustomizationSyncEnabled);
         }
@@ -766,11 +912,46 @@ public class NtpCustomizationConfigManager {
 
     public void resetForTesting() {
         mHomepageStateListeners.clear();
+        mThemeSyncObservers.clear();
         mIsInitialized = false;
         mBackgroundType = NtpBackgroundType.DEFAULT;
         mNtpBackgroundData = null;
         cleanupBackgroundImage(/* deleteImageFile= */ true);
         mIsMvtToggleOn = false;
+    }
+
+    /**
+     * Called when the NTP comes to the foreground to compare standard SharedPreferences with our
+     * active in-memory cached state.
+     *
+     * @param context The context used for applying background data and saving history.
+     */
+    public void maybeApplyBackgroundUpdateFromDeviceSync(Context context) {
+        if (!mIsInitialized) {
+            return;
+        }
+
+        // Check to ensure memory reflects disk state for synced backgrounds
+        boolean isThemeMismatch =
+                (mSyncedNtpBackgroundData != null
+                                && !mSyncedNtpBackgroundData.hasSameThemeAndColor(
+                                        mNtpBackgroundData))
+                        || (mBackgroundType != NtpBackgroundType.DEFAULT
+                                && NtpCustomizationUtils.getNtpBackgroundTypeFromSharedPreference()
+                                        == NtpBackgroundType.DEFAULT);
+
+        if (isThemeMismatch) {
+            onBackgroundDataChanged(
+                    context, mSyncedNtpBackgroundData, /* shouldNotifyThemeSyncObserver= */ false);
+            maybeSaveUserSelectedBackgroundTypeToSharedPreference(context);
+            // Recreate the Activity to safely apply the new image AND the new OS-level dynamic
+            // theme colors together.
+            if (mNtpThemeStateProvider != null) {
+                mNtpThemeStateProvider.notifyApplyThemeChanges();
+            }
+        }
+
+        mSyncedNtpBackgroundData = null;
     }
 
     void setCustomBackgroundInfoForTesting(CustomBackgroundInfo customBackgroundInfo) {
@@ -783,5 +964,9 @@ public class NtpCustomizationConfigManager {
 
     public void setNtpBackgroundDataManagerForTesting(NtpBackgroundDataManager manager) {
         mNtpBackgroundDataManager = manager;
+    }
+
+    public @Nullable NtpBackgroundDataBase getSyncedNtpBackgroundData() {
+        return mSyncedNtpBackgroundData;
     }
 }

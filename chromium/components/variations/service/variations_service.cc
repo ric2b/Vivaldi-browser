@@ -8,7 +8,9 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <optional>
+#include <ranges>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -16,6 +18,7 @@
 
 #include "base/base64.h"
 #include "base/command_line.h"
+#include "base/containers/fixed_flat_set.h"
 #include "base/containers/flat_set.h"
 #include "base/debug/crash_logging.h"
 #include "base/debug/dump_without_crashing.h"
@@ -30,6 +33,8 @@
 #include "base/metrics/runtime_field_trial_overrides.h"
 #include "base/observer_list.h"
 #include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
+#include "base/timer/elapsed_timer.h"
 #include "base/trace_event/trace_event.h"
 #include "base/types/pass_key.h"
 #include "base/values.h"
@@ -39,20 +44,24 @@
 #include "build/build_config.h"
 #include "components/encrypted_messages/encrypted_message.pb.h"
 #include "components/encrypted_messages/message_encrypter.h"
+#include "components/metrics/metrics_service.h"
 #include "components/metrics/metrics_state_manager.h"
 #include "components/metrics/startup_visibility.h"
 #include "components/network_time/network_time_tracker.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
+#include "components/variations/experiment_group_ids.h"
 #include "components/variations/field_trial_internals_utils.h"
+#include "components/variations/hashing.h"
 #include "components/variations/pref_names.h"
 #include "components/variations/proto/study.pb.h"
 #include "components/variations/proto/variations_seed.pb.h"
 #include "components/variations/seed_response.h"
 #include "components/variations/sticky_activation_manager.h"
 #include "components/variations/study_filtering.h"
-#include "components/variations/variations_safe_seed_store_local_state.h"
+#include "components/variations/variations_associated_data.h"
+#include "components/variations/variations_safe_seed_store.h"
 #include "components/variations/variations_seed_processor.h"
 #include "components/variations/variations_seed_simulator.h"
 #include "components/variations/variations_switches.h"
@@ -72,6 +81,21 @@
 
 namespace variations {
 namespace {
+
+// Returns true if the trial specified by `trial_name` has any Google web
+// experiment IDs.
+// Note: This iterates through all values of `IDCollectionKey`, which includes
+// `GOOGLE_APP`. Although `GOOGLE_APP` is not technically a Google web ID, for
+// simplicity, trials specifying `GOOGLE_APP` variation IDs are also excluded
+// from runtime mutability.
+bool TrialHasGoogleWebExperimentId(std::string_view trial_name) {
+  for (int i = 0; i < ID_COLLECTION_COUNT; ++i) {
+    if (HasGoogleVariationID(static_cast<IDCollectionKey>(i), trial_name)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // Constants used for encrypting the if-none-match header if we are retrieving a
 // seed over http.
@@ -99,6 +123,20 @@ bool g_should_fetch_for_testing = false;
 // Returns a string that will be used for the value of the 'osname' URL param
 // to the variations server.
 std::string GetPlatformString() {
+  const std::string forced_platform =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kFakeVariationsPlatform);
+  if (!forced_platform.empty()) {
+    static constexpr auto kPlatforms = base::MakeFixedFlatSet<std::string_view>(
+        {"android", "android_webview", "chromeos", "fuchsia", "ios", "linux",
+         "mac", "win"});
+    if (kPlatforms.contains(forced_platform)) {
+      return forced_platform;
+    } else {
+      DVLOG(1) << "Invalid platform provided: " << forced_platform;
+    }
+  }
+
 #if BUILDFLAG(IS_WIN)
   return "win";
 #elif BUILDFLAG(IS_IOS)
@@ -278,12 +316,12 @@ bool RuntimeMutableExperimentAlreadyApplied(
     const Study::Experiment& experiment) {
   auto* runtime_field_trial_overrides =
       base::RuntimeFieldTrialOverrides::GetInstance();
-  auto runtime_override_info =
+  auto* runtime_override_info =
       runtime_field_trial_overrides->GetRuntimeOverride(study.name());
   base::FieldTrial* existing_trial = base::FieldTrialList::Find(study.name());
   return
       // Check if the override has been applied.
-      (runtime_override_info.has_value() &&
+      (runtime_override_info &&
        runtime_override_info->group_name == experiment.name()) ||
       // It's possible it wasn't applied as a runtime override but simply as
       // a regular FieldTrial at startup.
@@ -292,9 +330,29 @@ bool RuntimeMutableExperimentAlreadyApplied(
        !runtime_field_trial_overrides->IsFieldTrialOverridden(*existing_trial));
 }
 
+// Encrypts the serial number and encodes it in base64. Returns std::nullopt
+// on failure.
+std::optional<std::string> EncryptAndEncodeSerialNumber(
+    const std::string& serial_number) {
+  std::string encrypted;
+  encrypted_messages::EncryptedMessage encrypted_message;
+  if (!encrypted_messages::EncryptSerializedMessage(
+          kServerPublicKey, kServerPublicKeyVersion, kEncryptedMessageLabel,
+          serial_number, &encrypted_message) ||
+      !encrypted_message.SerializeToString(&encrypted)) {
+    return std::nullopt;
+  }
+  return base::Base64Encode(encrypted);
+}
+
 }  // namespace
 
 BASE_FEATURE(kVariationsRuntimeMutability, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(bool,
+                   kVariationsRuntimeMutabilityRotateUmaLog,
+                   &kVariationsRuntimeMutability,
+                   "rotate_uma_log",
+                   false);
 
 #if BUILDFLAG(IS_CHROMEOS)
 // This is a utility which syncs the policy-managed value of
@@ -396,8 +454,10 @@ VariationsService::VariationsService(
           std::make_unique<VariationsSeedStore>(
               local_state,
               MaybeImportFirstRunSeed(client_.get(), local_state),
-              /*signature_verification_enabled=*/true,
-              std::make_unique<VariationsSafeSeedStoreLocalState>(
+              /*signature_verification_enabled_on_load=*/
+              client_->EnableSignatureVerificationOnLoad(),
+              /*signature_verification_enabled_on_receive=*/true,
+              std::make_unique<VariationsSafeSeedStore>(
                   local_state,
                   client_.get()->GetVariationsSeedFileDir(),
                   client_.get()->GetChannelForVariations(),
@@ -415,7 +475,11 @@ VariationsService::VariationsService(
 #endif
 }
 
-VariationsService::~VariationsService() = default;
+VariationsService::~VariationsService() {
+  for (auto& observer : observer_list_) {
+    observer.OnVariationsServiceDestroyed();
+  }
+}
 
 void VariationsService::PerformPreMainMessageLoopStartup() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -433,18 +497,6 @@ void VariationsService::PerformPreMainMessageLoopStartup() {
 
   StartRepeatedVariationsSeedFetch();
 #endif  // !BUILDFLAG(IS_ANDROID)
-}
-
-bool VariationsService::EncryptString(const std::string& plaintext,
-                                      std::string* encrypted) {
-  encrypted_messages::EncryptedMessage encrypted_message;
-  if (!encrypted_messages::EncryptSerializedMessage(
-          kServerPublicKey, kServerPublicKeyVersion, kEncryptedMessageLabel,
-          plaintext, &encrypted_message) ||
-      !encrypted_message.SerializeToString(encrypted)) {
-    return false;
-  }
-  return true;
 }
 
 void VariationsService::AddObserver(Observer* observer) {
@@ -655,30 +707,54 @@ void VariationsService::EnableFetchForTesting() {
 }
 
 void VariationsService::DoActualFetch() {
-  DoFetchFromURL(variations_server_url_, false);
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Normally, there shouldn't be a fetch in progress when this fires.
+  // However it's not impossible - for example if Chrome was paused (e.g. in a
+  // debugger or if the machine was suspended) and the previous request hasn't
+  // completed yet. In this case, don't start a new request and just let the
+  // previous one finish.
+  if (is_fetching_seed_) {
+    return;
+  }
+  is_fetching_seed_ = true;
+  last_request_was_http_retry_ = false;
+  FetchSeedOverHTTPS();
+}
+
+void VariationsService::FetchSeedOverHTTPS() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  DoFetchFromURL(variations_server_url_, GetLatestSerialNumber());
+}
+
+void VariationsService::FetchSeedOverHTTP() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::string serial_number = GetLatestSerialNumber();
+  if (!serial_number.empty()) {
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&EncryptAndEncodeSerialNumber, std::move(serial_number)),
+        base::BindOnce(&VariationsService::ContinueRetryOverHTTP,
+                       weak_ptr_factory_.GetWeakPtr(),
+                       insecure_variations_server_url_));
+    return;
+  }
+  // If no serial number, just fetch without header.
+  DoFetchFromURL(insecure_variations_server_url_, std::string());
 }
 
 const std::string& VariationsService::GetLatestSerialNumber() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return field_trial_creator_.seed_store()->GetLatestSerialNumber();
 }
 
-bool VariationsService::DoFetchFromURL(const GURL& url, bool is_http_retry) {
+void VariationsService::DoFetchFromURL(const GURL& url,
+                                       std::string header_serial_number) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DCHECK(IsFetchingEnabled());
+  DCHECK(!pending_seed_request_);
 
   CHECK(state_manager_);
   safe_seed_manager_.RecordFetchStarted(state_manager_->startup_visibility());
-
-  // Normally, there shouldn't be a |pending_seed_request_| when this fires.
-  // However it's not impossible - for example if Chrome was paused (e.g. in a
-  // debugger or if the machine was suspended) and OnURLFetchComplete() hasn't
-  // had a chance to run yet from the previous request. In this case, don't
-  // start a new request and just let the previous one finish.
-  if (pending_seed_request_) {
-    return false;
-  }
-
-  last_request_was_http_retry_ = is_http_retry;
 
   net::NetworkTrafficAnnotationTag traffic_annotation =
       net::DefineNetworkTrafficAnnotation("chrome_variations_service", R"(
@@ -704,20 +780,14 @@ bool VariationsService::DoFetchFromURL(const GURL& url, bool is_http_retry) {
   auto resource_request = std::make_unique<network::ResourceRequest>();
   resource_request->url = url;
   resource_request->credentials_mode = network::mojom::CredentialsMode::kOmit;
-  std::string serial_number = GetLatestSerialNumber();
-  if (!serial_number.empty()) {
-    // Get the seed only if its serial number doesn't match what we have.
-    // If the fetch is an HTTP retry, encrypt the If-None-Match header.
-    if (is_http_retry) {
-      if (!EncryptString(serial_number, &serial_number)) {
-        return false;
-      }
-      serial_number = base::Base64Encode(serial_number);
-    }
-    resource_request->headers.SetHeader("If-None-Match", serial_number);
-  }
+
   const bool enable_deltas =
-      !serial_number.empty() && !delta_error_since_last_success_;
+      !header_serial_number.empty() && !delta_error_since_last_success_;
+
+  if (!header_serial_number.empty()) {
+    resource_request->headers.SetHeader("If-None-Match",
+                                        std::move(header_serial_number));
+  }
   // Tell the server that delta-compressed and gzipped seeds are supported.
   const char* supported_im = enable_deltas ? "x-bm,gzip" : "gzip";
   resource_request->headers.SetHeader("A-IM", supported_im);
@@ -744,14 +814,28 @@ bool VariationsService::DoFetchFromURL(const GURL& url, bool is_http_retry) {
   ++request_count_;
   last_request_started_time_ = now;
   delta_error_since_last_success_ = false;
-  return true;
+}
+
+void VariationsService::ContinueRetryOverHTTP(
+    const GURL& url,
+    std::optional<std::string> encrypted_serial_number) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  if (!encrypted_serial_number.has_value()) {
+    // Encryption failed. Abort retry.
+    DVLOG(1) << "Failed to encrypt serial number for HTTP retry.";
+    is_fetching_seed_ = false;
+    return;
+  }
+
+  DoFetchFromURL(url, std::move(encrypted_serial_number).value());
 }
 
 void VariationsService::StoreSeed(std::string seed_data,
                                   std::string seed_signature,
                                   std::string country_code,
                                   std::string geo_level1,
-                                  base::Time date_fetched,
+                                  base::Time seed_date,
                                   bool is_delta_compressed,
                                   bool is_gzip_compressed) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -761,7 +845,7 @@ void VariationsService::StoreSeed(std::string seed_data,
                      weak_ptr_factory_.GetWeakPtr(), is_delta_compressed);
   field_trial_creator_.seed_store()->StoreSeedData(
       std::move(done_callback), std::move(seed_data), std::move(seed_signature),
-      std::move(country_code), std::move(geo_level1), date_fetched,
+      std::move(country_code), std::move(geo_level1), seed_date,
       is_delta_compressed, is_gzip_compressed,
       /*require_synchronous=*/false);
 }
@@ -796,12 +880,17 @@ void VariationsService::OnSeedStoreResult(bool is_delta_compressed,
     if (base::FeatureList::IsEnabled(kVariationsRuntimeMutability)) {
       SimulateAndApplyRuntimeMutableChanges(seed);
     }
+
+    NotifySeedFetched();
   }
 }
 
 void VariationsService::SimulateAndApplyRuntimeMutableChanges(
     const VariationsSeed& seed) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  base::ScopedUmaHistogramTimer scoped_timer(
+      "Variations.SimulateAndApplyRuntimeMutableChanges.Time");
 
   // TODO(crbug.com/482450632): Consider doing the heavy work in the
   // background.
@@ -826,20 +915,140 @@ void VariationsService::SimulateAndApplyRuntimeMutableChanges(
   DVLOG(1) << "VariationsService: SimulateAndApplyRuntimeMutableChanges "
            << "found " << filtered_studies.size() << " mutable studies.";
 
+  // Get all runtime mutable changes to apply.
+  std::vector<RuntimeMutableChanges> prepared_changes;
   for (const ProcessedStudy& study : filtered_studies) {
-    DVLOG(1) << "VariationsService: Simulating / applying runtime mutable "
+    DVLOG(1) << "VariationsService: Simulating / preparing runtime mutable "
              << "changes for study: " << study.study()->name();
-    // Simulate group assignment for the study, and apply it if necessary.
+    // Simulate group assignment for the study, and prepare changes if eligible.
     scoped_refptr<base::FieldTrial> simulated_trial =
         VariationsSeedProcessor(field_trial_creator_.sticky_activation_manager(
                                     base::PassKey<VariationsService>()))
             .CreateTrialFromStudy(
                 base::PassKey<VariationsService>(), study, *entropy_providers_,
                 layers, base::FeatureList::GetInstance(), /*simulated=*/true);
-    ApplyRuntimeMutableChangesResult result =
-        ApplyRuntimeMutableChanges(simulated_trial.get(), study);
+    auto changes = PrepareRuntimeMutableChanges(simulated_trial.get(), study);
     base::UmaHistogramEnumeration(
-        "Variations.ApplyRuntimeMutableChanges.Result", result);
+        "Variations.PrepareRuntimeMutableChanges.Result",
+        changes.has_value() ? PrepareRuntimeMutableChangesResult::kSuccess
+                            : changes.error());
+    if (!changes.has_value()) {
+      continue;
+    }
+    prepared_changes.push_back(std::move(*changes));
+  }
+
+  if (prepared_changes.empty()) {
+    return;
+  }
+
+  // The prepared changes have already checked that they do not conflict with
+  // the existing variations state. However, it would technically be possible
+  // for two prepared changes to conflict with each other. (Although, we have
+  // server-side checks to prevent this from ever happening, e.g. overlapping
+  // study names, different studies with overlapping features, etc.). In any
+  // case, check for conflicts between the prepared changes and abort the batch
+  // if any are found.
+  bool has_conflicting_changes =
+      HasConflictingRuntimeMutableChanges(prepared_changes);
+  base::UmaHistogramBoolean(
+      "Variations.ApplyRuntimeMutableChanges.HasConflictingChanges",
+      has_conflicting_changes);
+  if (has_conflicting_changes) {
+    return;
+  }
+
+  // 1. Run all pre-mutation callbacks.
+  for (auto& changes : prepared_changes) {
+    for (auto& update : changes.feature_updates) {
+      update.RunPreMutationCallback();
+    }
+  }
+
+  // Right before runtime mutable mutations are applied, rotate the UMA log
+  // (close and reopen) so that metrics recorded before the mutation are
+  // attributed to the pre-mutation state, and subsequent metrics are recorded
+  // in a fresh log.
+  if (kVariationsRuntimeMutabilityRotateUmaLog.Get()) {
+    base::ElapsedTimer rotate_uma_log_timer;
+    metrics::MetricsService::RotateUmaLogResult result =
+        client_->RotateUmaLogForRuntimeMutability(
+            base::PassKey<VariationsService>());
+    base::UmaHistogramEnumeration(
+        "Variations.SimulateAndApplyRuntimeMutableChanges.RotateUmaLogResult",
+        result);
+    if (result == metrics::MetricsService::RotateUmaLogResult::kSuccess) {
+      base::UmaHistogramTimes(
+          "Variations.SimulateAndApplyRuntimeMutableChanges.RotateUmaLogTime",
+          rotate_uma_log_timer.Elapsed());
+    }
+  }
+
+  // 2. Apply all mutations (field trial overrides and feature states).
+  auto* runtime_field_trial_overrides =
+      base::RuntimeFieldTrialOverrides::GetInstance();
+  for (auto& changes : prepared_changes) {
+    // Update the feature states before applying the field trial override, so
+    // that `RuntimeFieldTrialOverrides::Observer`s, which are notified
+    // synchronously by `ApplyRuntimeOverride()`, observe the new feature state
+    // (e.g. via `FeatureList::IsEnabled()`).
+    for (auto& update : changes.feature_updates) {
+      update.UpdateState();
+    }
+    // This must succeed: the feature states above have already been updated to
+    // point at `changes.study_name`, so a failure here would permanently
+    // desynchronize `FeatureList` and `RuntimeFieldTrialOverrides`. Crashing is
+    // preferable to running the rest of the session in a corrupted state, and
+    // gradual seed rollout will catch any seed-triggered crash.
+    CHECK(runtime_field_trial_overrides->ApplyRuntimeOverride(
+        base::PassKey<VariationsService>(), std::move(changes.override_info),
+        changes.previous_override_to_replace));
+    // TODO(crbug.com/482450632): Clean up overridden trial's variation IDs, and
+    // register any new ones from the new trial.
+  }
+
+  // 3. Run all post-mutation callbacks.
+  for (auto& changes : prepared_changes) {
+    for (auto& update : changes.feature_updates) {
+      update.RunPostMutationCallback();
+    }
+  }
+
+  // As a sanity check, do some validation to ensure that the state is valid.
+  auto* feature_list = base::FeatureList::GetInstance();
+  for (const auto& changes : prepared_changes) {
+    bool validation_failed = false;
+    for (const std::string& feature_name : changes.feature_names) {
+      auto override_info =
+          feature_list->GetAssociatedRuntimeFieldTrialOverrideInfoByFeatureName(
+              feature_name);
+      // The features were validated as runtime-mutable before the batch was
+      // applied, and runtime mutability registrations are never removed, so
+      // the entry must still exist. A missing entry is an internal
+      // inconsistency rather than a seed-triggered validation failure.
+      CHECK(override_info.has_value());
+      if (!override_info.value() ||
+          override_info.value()->trial_name != changes.study_name) {
+        validation_failed = true;
+        break;
+      }
+    }
+    if (!validation_failed) {
+      auto* runtime_override_info =
+          runtime_field_trial_overrides->GetRuntimeOverride(changes.study_name);
+      if (!runtime_override_info ||
+          runtime_override_info->trial_name != changes.study_name ||
+          runtime_override_info->group_name != changes.group_name ||
+          runtime_override_info->overridden_trial.get() !=
+              changes.trial_to_override) {
+        validation_failed = true;
+      }
+    }
+    if (validation_failed) {
+      base::UmaHistogramSparse(
+          "Variations.ApplyRuntimeMutableChanges.ValidationFailedStudyName",
+          static_cast<int>(variations::HashName(changes.study_name)));
+    }
   }
 }
 
@@ -887,7 +1096,8 @@ void VariationsService::FetchVariationsSeed() {
   DoActualFetch();
 }
 
-void VariationsService::NotifyObservers(const SeedSimulationResult& result) {
+void VariationsService::NotifyExperimentChangesDetected(
+    const SeedSimulationResult& result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
   if (result.kill_critical_group_change_count > 0) {
@@ -898,6 +1108,14 @@ void VariationsService::NotifyObservers(const SeedSimulationResult& result) {
     for (auto& observer : observer_list_) {
       observer.OnExperimentChangesDetected(Observer::BEST_EFFORT);
     }
+  }
+}
+
+void VariationsService::NotifySeedFetched() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  for (auto& observer : observer_list_) {
+    observer.OnSeedFetched();
   }
 }
 
@@ -940,6 +1158,7 @@ void VariationsService::OnSimpleLoaderComplete(
     // waiting the full time interval.
     // |request_scheduler_| will be null during unit tests.
     if (is_first_request && request_scheduler_) {
+      is_fetching_seed_ = false;
       request_scheduler_->ScheduleFetchShortly();
       return;
     }
@@ -951,6 +1170,9 @@ void VariationsService::OnSimpleLoaderComplete(
       return;
     }
   }
+
+  // We are sure we won't retry. Mark to false right here.
+  is_fetching_seed_ = false;
 
   // Return if there was a failure. Note that we check both |is_success| which
   // is set above and the response code. There could be a case where there's a
@@ -967,10 +1189,16 @@ void VariationsService::OnSimpleLoaderComplete(
   DCHECK(headers);
   DCHECK(response_body);
 
-  std::optional<base::Time> response_date = headers->GetDateValue();
+  // Ignore the Date header value from HTTP as it cannot be trusted.
+  const std::optional<base::Time> response_date =
+      last_request_was_http_retry_ ? std::nullopt : headers->GetDateValue();
+  if (!last_request_was_http_retry_) {
+    base::UmaHistogramBoolean("Variations.SeedDateMissing",
+                              !response_date.has_value());
+  }
   // If the seed was fetched securely, opportunistically update the network time
   // tracker with the headers time.
-  if (response_date && !last_request_was_http_retry_) {
+  if (response_date) {
     DCHECK(!response_date->is_null());
 
     const base::TimeDelta latency = now - last_request_started_time_;
@@ -981,7 +1209,7 @@ void VariationsService::OnSimpleLoaderComplete(
 
   if (response_code == net::HTTP_NOT_MODIFIED) {
     // TODO(crbug.com/420652919): Reject responses without a date.
-    RecordSuccessfulFetchSeedNotModified(response_date.value_or(base::Time()));
+    RecordSuccessfulFetchSeedNotModified(response_date);
     return;
   }
 
@@ -1024,7 +1252,9 @@ bool VariationsService::MaybeRetryOverHTTP() {
   if (!last_request_was_http_retry_ &&
       !insecure_variations_server_url_.is_empty() &&
       insecure_variations_server_url_.SchemeIs(url::kHttpScheme)) {
-    return DoFetchFromURL(insecure_variations_server_url_, true);
+    last_request_was_http_retry_ = true;
+    FetchSeedOverHTTP();
+    return true;
   }
   return false;
 }
@@ -1061,18 +1291,59 @@ void VariationsService::PerformSimulationWithVersion(
       field_trial_creator_.GetClientFilterableStateForVersion(version);
   auto result = SimulateSeedStudies(seed, *client_state, *entropy_providers_);
 
-  NotifyObservers(result);
+  NotifyExperimentChangesDetected(result);
 }
 
-ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
+VariationsService::RuntimeMutableChanges::RuntimeMutableChanges() = default;
+VariationsService::RuntimeMutableChanges::RuntimeMutableChanges(
+    RuntimeMutableChanges&&) = default;
+VariationsService::RuntimeMutableChanges&
+VariationsService::RuntimeMutableChanges::operator=(RuntimeMutableChanges&&) =
+    default;
+VariationsService::RuntimeMutableChanges::~RuntimeMutableChanges() = default;
+
+// static
+bool VariationsService::HasConflictingRuntimeMutableChanges(
+    base::span<const RuntimeMutableChanges> prepared_changes) {
+  base::flat_set<std::string_view> seen_study_names;
+  base::flat_set<std::string_view> seen_feature_names;
+  base::flat_set<const base::FieldTrial*> seen_trials_to_override;
+  base::flat_set<std::string_view> seen_previous_overrides;
+
+  for (const auto& changes : prepared_changes) {
+    if (!seen_study_names.insert(changes.study_name).second) {
+      return true;
+    }
+    for (const std::string& feature_name : changes.feature_names) {
+      if (!seen_feature_names.insert(feature_name).second) {
+        return true;
+      }
+    }
+    if (changes.trial_to_override &&
+        !seen_trials_to_override.insert(changes.trial_to_override.get())
+             .second) {
+      return true;
+    }
+    if (!changes.previous_override_to_replace.empty() &&
+        !seen_previous_overrides.insert(changes.previous_override_to_replace)
+             .second) {
+      return true;
+    }
+  }
+  return false;
+}
+
+base::expected<VariationsService::RuntimeMutableChanges,
+               PrepareRuntimeMutableChangesResult>
+VariationsService::PrepareRuntimeMutableChanges(
     base::FieldTrial* simulated_trial,
     const ProcessedStudy& processed_study) {
-  using enum ApplyRuntimeMutableChangesResult;
+  using enum PrepareRuntimeMutableChangesResult;
 
   if (!simulated_trial) {
     // The simulated trial may be null, e.g. if the study had no randomized
     // experiments at all.
-    return kSimulatedGroupIsNull;
+    return base::unexpected(kSimulatedGroupIsNull);
   }
 
   // The selected group may not actually exist in the given seed (e.g. if the
@@ -1083,33 +1354,46 @@ ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
            << " into group: " << group_name;
   int experiment_index = processed_study.GetExperimentIndexByName(group_name);
   if (experiment_index == -1) {
-    return kSimulatedGroupNotFound;
+    return base::unexpected(kSimulatedGroupNotFound);
   }
 
   const Study& study = *processed_study.study();
   const Study::Experiment& experiment = study.experiment(experiment_index);
 
-  // For now, only allow killswitches.
-  if (experiment.feature_association().enable_feature_size() > 0 ||
-      experiment.feature_association().disable_feature_size() == 0) {
-    return kNotStrictKillswitch;
+  // For now, only allow killswitches (disabling features) or groups specifying
+  // no features.
+  if (experiment.feature_association().enable_feature_size() > 0) {
+    return base::unexpected(kNotStrictKillswitch);
   }
 
   // For now, only allow ACTIVATE_ON_STARTUP studies.
   if (study.activation_type() != Study::ACTIVATE_ON_STARTUP) {
-    return kNotStartsActive;
+    return base::unexpected(kNotStartsActive);
   }
 
   // Only allow permanent consistency. Otherwise, the user may get constantly
   // bounced between different groups every time a new seed is fetched.
   if (study.consistency() != Study::PERMANENT) {
-    return kNotPermanentConsistency;
+    return base::unexpected(kNotPermanentConsistency);
+  }
+
+  // TODO(crbug.com/482450020): Support runtime mutability for Google web
+  // studies. For now, disallow applying a runtime experiment if it has a
+  // Google web experiment ID.
+  if (HasGoogleWebExperimentId(experiment)) {
+    return base::unexpected(kRuntimeExperimentHasGoogleWebId);
+  }
+
+  // TODO(crbug.com/536852160): Support params for runtime mutable experiments.
+  // For now, disallow applying a runtime experiment if it has params.
+  if (experiment.param_size() > 0) {
+    return base::unexpected(kRuntimeExperimentHasParams);
   }
 
   // If the runtime mutable experiment has already been applied, don't need to
   // apply it again.
   if (RuntimeMutableExperimentAlreadyApplied(study, experiment)) {
-    return kAlreadyApplied;
+    return base::unexpected(kAlreadyApplied);
   }
 
   // At this point, the runtime mutable experiment is eligible to be applied.
@@ -1118,15 +1402,22 @@ ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
 
   // First, ensure that all features referenced have runtime mutability enabled
   // and are eligible (not overridden from command line).
-  base::flat_set<std::string> feature_names(
-      experiment.feature_association().disable_feature().begin(),
-      experiment.feature_association().disable_feature().end());
+  std::vector<std::string> feature_names_list;
+  feature_names_list.reserve(
+      experiment.feature_association().disable_feature_size() +
+      experiment.feature_association().enable_feature_size());
+  std::ranges::copy(experiment.feature_association().disable_feature(),
+                    std::back_inserter(feature_names_list));
+  std::ranges::copy(experiment.feature_association().enable_feature(),
+                    std::back_inserter(feature_names_list));
+  base::flat_set<std::string> feature_names(std::move(feature_names_list));
+
   for (const std::string& feature_name : feature_names) {
     if (!feature_list->HasRuntimeMutabilityEnabledByFeatureName(feature_name)) {
-      return kNonRuntimeMutableFeature;
+      return base::unexpected(kNonRuntimeMutableFeature);
     }
     if (feature_list->IsFeatureOverriddenFromCommandLine(feature_name)) {
-      return kFeatureOverriddenFromCommandLine;
+      return base::unexpected(kFeatureOverriddenFromCommandLine);
     }
   }
 
@@ -1138,14 +1429,37 @@ ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
   // TODO(crbug.com/482450632): Technically the outlined scenario is safe and
   // could be supported as it results in a valid state that is fully contained
   // in the killswitch seed. But for now, prevent these cases for simplicity.
-  base::flat_set<base::FeatureList::ControllingTrialInfo>
-      controlling_trial_infos;
-  for (const std::string& feature_name : feature_names) {
-    controlling_trial_infos.insert(
-        feature_list->GetControllingTrialInfoByFeatureName(feature_name));
-  }
-  if (controlling_trial_infos.size() != 1) {
-    return kFeaturesNotControlledBySameTrial;
+  auto* runtime_field_trial_overrides =
+      base::RuntimeFieldTrialOverrides::GetInstance();
+  base::FeatureList::ControllingTrialInfo controlling_trial_info;
+  if (!feature_names.empty()) {
+    base::flat_set<base::FeatureList::ControllingTrialInfo>
+        controlling_trial_infos;
+    for (const std::string& feature_name : feature_names) {
+      controlling_trial_infos.insert(
+          feature_list->GetControllingTrialInfoByFeatureName(feature_name));
+    }
+    if (controlling_trial_infos.size() != 1) {
+      return base::unexpected(kFeaturesNotControlledBySameTrial);
+    }
+    controlling_trial_info = *controlling_trial_infos.begin();
+  } else {
+    // For runtime experiments that do not specify any feature, we consider the
+    // "controlling trial" (the trial that this experiment will ultimately be
+    // overriding) to be the trial with the same name. It's possible there are
+    // no such trial (i.e. this won't be overriding any trial) -- this is
+    // handled later on below.
+    if (runtime_field_trial_overrides->GetRuntimeOverride(study.name())) {
+      controlling_trial_info = {
+          .trial_name = study.name(),
+          .is_runtime_override = true,
+      };
+    } else if (base::FieldTrialList::Find(study.name())) {
+      controlling_trial_info = {
+          .trial_name = study.name(),
+          .is_runtime_override = false,
+      };
+    }
   }
 
   // Third, the trial that controls the features (if any) does not specify any
@@ -1153,8 +1467,6 @@ ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
   // but the new runtime mutable experiment only killswitches FeatureA, this
   // would create an invalid state that does not exist in any individual seed
   // (FeatureA disabled, FeatureB enabled).
-  const base::FeatureList::ControllingTrialInfo& controlling_trial_info =
-      *controlling_trial_infos.begin();
   const std::string& controlling_trial_name = controlling_trial_info.trial_name;
   bool controlling_trial_is_runtime_override =
       controlling_trial_info.is_runtime_override;
@@ -1171,7 +1483,14 @@ ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
         feature_list->GetFeaturesAssociatedWithTrial(controlling_trial_info);
 
     if (feature_names != associated_features) {
-      return kControllingTrialHasOtherFeatures;
+      return base::unexpected(kControllingTrialHasOtherFeatures);
+    }
+
+    // TODO(crbug.com/482450020): Support runtime mutability for Google web
+    // studies. For now, disallow overriding a trial that has Google web
+    // experiment IDs.
+    if (TrialHasGoogleWebExperimentId(controlling_trial_name)) {
+      return base::unexpected(kOverriddenTrialHasGoogleWebId);
     }
   }
 
@@ -1195,27 +1514,25 @@ ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
   //
   // First step is to find the trial that this will be overriding (if any), and
   // any previous overrides that this is replacing (if any).
-  auto* runtime_field_trial_overrides =
-      base::RuntimeFieldTrialOverrides::GetInstance();
   const base::FieldTrial* trial_to_override;
   std::string previous_override_to_replace;
   if (controlling_trial_is_runtime_override) {
-    DCHECK(!controlling_trial_name.empty());
-    const auto& runtime_override_info =
+    CHECK(!controlling_trial_name.empty());
+    const auto* runtime_override_info =
         runtime_field_trial_overrides->GetRuntimeOverride(
             controlling_trial_name);
-    if (!runtime_override_info.has_value()) {
+    if (!runtime_override_info) {
       // This should never happen.
-      return kControllingTrialNotFound;
+      return base::unexpected(kControllingTrialNotFound);
     }
     trial_to_override = runtime_override_info->overridden_trial.get();
     previous_override_to_replace = runtime_override_info->trial_name;
-    DCHECK_EQ(previous_override_to_replace, controlling_trial_name);
+    CHECK_EQ(previous_override_to_replace, controlling_trial_name);
   } else if (!controlling_trial_name.empty()) {
     trial_to_override = base::FieldTrialList::Find(controlling_trial_name);
     if (!trial_to_override) {
       // This should never happen.
-      return kControllingTrialNotFound;
+      return base::unexpected(kControllingTrialNotFound);
     }
   } else {
     trial_to_override = nullptr;
@@ -1224,73 +1541,38 @@ ApplyRuntimeMutableChangesResult VariationsService::ApplyRuntimeMutableChanges(
   // not overriding it, then we have a collision.
   if (base::FieldTrialList::Find(study.name())) {
     if (!trial_to_override || trial_to_override->trial_name() != study.name()) {
-      return kTrialNameCollision;
+      return base::unexpected(kTrialNameCollision);
     }
   }
   // If there exists a runtime override with this runtime mutable experiment's
   // name, but we're not replacing it, then we have a collision.
   if (runtime_field_trial_overrides->GetRuntimeOverride(study.name()) &&
       previous_override_to_replace != study.name()) {
-    return kTrialNameCollision;
+    return base::unexpected(kTrialNameCollision);
   }
 
-  // Apply the runtime mutable experiment! Note that we apply the runtime
-  // FieldTrial override first, then update the features' runtime state. Because
-  // histograms can be emitted from any threads, it's technically possible (but
-  // very unlikely) that there's a race where a histogram is emitted after the
-  // trial was overridden, but before the features' state was updated. By doing
-  // the mutation in this order, in those extreme edge cases, we ensure we
-  // pollute the runtime mutable study (rather than the original study). This
-  // should be OK because we currently only support killswitches, and those are
-  // not meant to be analyzed as they generally don't have a control group.
-  // (We could try creating logs in between the steps to try and really properly
-  // associate the histograms with the actual trials they were associated with,
-  // but the race condition would still exist regardless).
-  bool trial_override_result =
-      runtime_field_trial_overrides->ApplyRuntimeOverride(
-          base::PassKey<VariationsService>(), study.name(), group_name,
-          trial_to_override, previous_override_to_replace);
-  DCHECK(trial_override_result);
-  if (!trial_override_result) {
-    // This should never happen.
-    return kApplyRuntimeFieldTrialOverrideFailed;
-  }
+  RuntimeMutableChanges changes;
+  // TODO(crbug.com/536852160): clean up redundant members (study_name,
+  // group_name) as they are already stored in changes.override_info.
+  changes.study_name = study.name();
+  changes.group_name = group_name;
+  changes.trial_to_override = trial_to_override;
+  changes.previous_override_to_replace = previous_override_to_replace;
+  changes.feature_names.assign(feature_names.begin(), feature_names.end());
+  changes.override_info = std::make_unique<base::RuntimeFieldTrialInfo>(
+      study.name(), group_name, base::FieldTrialParams(), trial_to_override);
+
   for (const auto& feature_name : feature_names) {
-    DVLOG(1) << "VariationsService: Applying runtime override to disable "
+    DVLOG(1) << "VariationsService: Preparing runtime override to disable "
              << "feature: " << feature_name;
-    bool result = feature_list->UpdateRuntimeMutableFeatureState(
-        base::PassKey<VariationsService>(), study.name(), group_name,
+    auto update = feature_list->PrepareRuntimeMutableFeatureStateUpdate(
+        base::PassKey<VariationsService>(), changes.override_info.get(),
         feature_name, base::FeatureList::OVERRIDE_DISABLE_FEATURE);
-    DCHECK(result);
-    if (!result) {
-      // This should never happen, but if it does, we're in a bad state
-      // where only a subset features may have been runtime overridden.
-      return kUpdateFeatureStateFailed;
-    }
-  }
-  // TODO(crbug.com/482450632): Clean up overridden trial's variation IDs, and
-  // register any new ones from the new trial.
-
-  // As a sanity check, do some validation to ensure that the state is valid.
-  // All the features' runtime state should be updated to reflect the new
-  // override.
-  for (const std::string& feature_name : feature_names) {
-    if (feature_list->GetAssociatedRuntimeFieldTrialOverrideByFeatureName(
-            feature_name) != study.name()) {
-      return kValidationFailed;
-    }
-  }
-  // The runtime override info should match our parameters.
-  auto runtime_override_info =
-      runtime_field_trial_overrides->GetRuntimeOverride(study.name());
-  if (!runtime_override_info.has_value() ||
-      runtime_override_info->trial_name != study.name() ||
-      runtime_override_info->group_name != group_name ||
-      runtime_override_info->overridden_trial.get() != trial_to_override) {
-    return kValidationFailed;
+    CHECK(update.has_value());
+    changes.feature_updates.push_back(std::move(*update));
   }
 
-  return kSuccess;
+  return base::ok(std::move(changes));
 }
 
 bool VariationsService::CallMaybeRetryOverHTTPForTesting() {
@@ -1302,18 +1584,19 @@ void VariationsService::RecordSuccessfulFetchNewSeed() {
 }
 
 void VariationsService::RecordSuccessfulFetchSeedNotModified(
-    base::Time response_date) {
+    std::optional<base::Time> response_date) {
   // Update the client-side fetch time to the current time.
   field_trial_creator_.seed_store()->RecordLastFetchTime(base::Time::Now());
   safe_seed_manager_.RecordSuccessfulFetch(field_trial_creator_.seed_store());
 
-  // Update the seed date value in local state (used for expiry check on
-  // next start up), since 304 is a successful response. Note that the
-  // serial number included in the request is always that of the latest
-  // seed, even when running in safe mode, so it's appropriate to always
-  // modify the latest seed's date.
-  field_trial_creator_.seed_store()->UpdateSeedDateAndLogDayChange(
-      response_date);
+  // Only treat a 304 as confirmation that the stored seed is current when it
+  // was received over HTTPS. Callers set `response_date` to std::nullopt for
+  // insecure HTTP retries because unauthenticated Date headers cannot be
+  // trusted.
+  if (response_date) {
+    field_trial_creator_.seed_store()->UpdateSeedDateAndLogDayChange(
+        response_date.value());
+  }
 }
 
 VariationsSeedStore* VariationsService::GetSeedStoreForTesting() {
@@ -1343,6 +1626,10 @@ std::string VariationsService::GetLatestCountry() const {
   return field_trial_creator_.GetLatestCountry();
 }
 
+std::string VariationsService::GetLatestGeoLevel1() const {
+  return field_trial_creator_.GetLatestGeoLevel1();
+}
+
 bool VariationsService::SetUpFieldTrials(
     const std::vector<std::string>& variation_ids,
     const std::vector<base::FeatureList::FeatureOverrideInfo>& extra_overrides,
@@ -1353,7 +1640,7 @@ bool VariationsService::SetUpFieldTrials(
   return field_trial_creator_.SetUpFieldTrials(
       variation_ids, extra_overrides, std::move(feature_list), state_manager_,
       platform_field_trials, &safe_seed_manager_,
-      /*add_entropy_source_to_variations_ids=*/true, *entropy_providers_);
+      /*add_entropy_source_to_variations_ids=*/false, *entropy_providers_);
 }
 
 void VariationsService::GetStudiesAvailableToForce(
@@ -1393,6 +1680,9 @@ VariationsSource VariationsService::GetVariationsSource() const {
 
 void VariationsService::CancelCurrentRequestForTesting() {
   pending_seed_request_.reset();
+  is_fetching_seed_ = false;
+  // Cancel any pending replies (like ContinueRetryOverHTTP) or callbacks.
+  weak_ptr_factory_.InvalidateWeakPtrs();
 }
 
 void VariationsService::StartRepeatedVariationsSeedFetchForTesting() {

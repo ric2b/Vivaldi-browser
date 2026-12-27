@@ -37,7 +37,7 @@ const void* const kPreloadActivationReportManagerKey =
 PreloadActivationReportManager*
 PreloadActivationReportManager::GetOrCreateForBrowserContext(
     BrowserContext* browser_context) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   CHECK(browser_context);
 
   auto* manager = static_cast<PreloadActivationReportManager*>(
@@ -65,7 +65,7 @@ PreloadActivationReportManager::~PreloadActivationReportManager() = default;
 
 void PreloadActivationReportManager::ReportActivation(const GURL& endpoint,
                                                       RenderFrameHost* rfh) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   CHECK(rfh);
 
   url::Origin original_origin = url::Origin::Create(endpoint);
@@ -75,7 +75,7 @@ void PreloadActivationReportManager::ReportActivation(const GURL& endpoint,
   // TODO(crbug.com/499814382): Audit if the other parameters of the request.
   auto request = std::make_unique<network::ResourceRequest>();
   request->url = endpoint;
-  request->method = net::HttpRequestHeaders::kHeadMethod;
+  request->method = net::HttpRequestHeaders::kGetMethod;
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   request->devtools_request_id = devtools_request_id;
   request->resource_type = static_cast<int>(blink::mojom::ResourceType::kPing);
@@ -181,10 +181,10 @@ void PreloadActivationReportManager::OnRedirect(
     const GURL& url_before_redirect,
     const net::RedirectInfo& redirect_info,
     const network::mojom::URLResponseHead& response_head) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
 
-  // Enforce that the HTTP method must remain HEAD.
-  if (redirect_info.new_method != net::HttpRequestHeaders::kHeadMethod) {
+  // Enforce that the HTTP method must remain GET.
+  if (redirect_info.new_method != net::HttpRequestHeaders::kGetMethod) {
     devtools_instrumentation::OnPrefetchActivationBeaconRequestComplete(
         it->frame_tree_node_id, it->devtools_request_id,
         network::URLLoaderCompletionStatus(net::ERR_ABORTED));
@@ -221,7 +221,7 @@ void PreloadActivationReportManager::OnRedirect(
 void PreloadActivationReportManager::OnComplete(
     UrlLoaderList::iterator it,
     scoped_refptr<net::HttpResponseHeaders> headers) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
 
   if (it->loader->ResponseInfo()) {
     devtools_instrumentation::OnPrefetchActivationBeaconResponseReceived(
@@ -237,7 +237,7 @@ void PreloadActivationReportManager::OnComplete(
 }
 
 void PreloadActivationReportManager::RemoveLoader(UrlLoaderList::iterator it) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   loaders_.erase(it);
 }
 

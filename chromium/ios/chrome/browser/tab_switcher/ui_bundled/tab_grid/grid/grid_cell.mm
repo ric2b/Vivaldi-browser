@@ -24,7 +24,6 @@
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ui/base/l10n/l10n_util.h"
-#import "ui/gfx/ios/uikit_util.h"
 
 // Vivaldi
 #import "app/vivaldi_apptools.h"
@@ -847,7 +846,7 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
 // If window is not nil, register for updates to its interface style updates and
 // set the user interface style to be the same as the window.
 - (void)updateInterfaceStyleForWindow:(UIWindow*)window {
-  if (self.traitRegistration && self.registeredWindowScene) {
+  if (self.traitRegistration) {
     [self.registeredWindowScene
         unregisterForTraitChanges:self.traitRegistration];
     self.traitRegistration = nil;

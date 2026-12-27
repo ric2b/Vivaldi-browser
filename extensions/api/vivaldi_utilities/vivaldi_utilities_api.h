@@ -726,17 +726,6 @@ class UtilitiesOpenTaskManagerFunction : public ExtensionFunction {
   ResponseAction Run() override;
 };
 
-class UtilitiesCreateQRCodeFunction : public ExtensionFunction {
- public:
-  DECLARE_EXTENSION_FUNCTION("utilities.createQRCode", UTILITIES_CREATE_QR_CODE)
-  UtilitiesCreateQRCodeFunction() = default;
-
- private:
-  ~UtilitiesCreateQRCodeFunction() override = default;
-  // ExtensionFunction:
-  ResponseAction Run() override;
-};
-
 class UtilitiesGetStartupActionFunction : public ExtensionFunction {
  public:
   DECLARE_EXTENSION_FUNCTION("utilities.getStartupAction",

@@ -31,6 +31,7 @@
 #include "chrome/browser/bitmap_fetcher/bitmap_fetcher_service_factory.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/history/top_sites_factory.h"
@@ -51,7 +52,6 @@
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
-#include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_pedal_implementations.h"
@@ -62,6 +62,7 @@
 #include "chrome/common/webui_url_constants.h"
 #include "components/application_locale_storage/application_locale_storage.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/contextual_tasks/public/features.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/top_sites.h"
 #include "components/history/core/common/pref_names.h"
@@ -103,6 +104,7 @@
 #include "extensions/buildflags/buildflags.h"
 #include "net/base/url_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
 #include "url/origin.h"
@@ -123,9 +125,7 @@
 #include "base/android/jni_android.h"
 #include "chrome/browser/lens/jni_headers/LensSupportStatusHelper_jni.h"
 #else  // BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/contextual_search/contextual_search_web_contents_helper.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/sharing_hub/sharing_hub_features.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -139,6 +139,7 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/side_panel/history_clusters/history_clusters_side_panel_coordinator.h"
 #include "chrome/browser/upgrade_detector/upgrade_detector.h"
+#include "components/contextual_search/contextual_search_service.h"
 #include "components/lens/lens_overlay_invocation_source.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -150,6 +151,10 @@
 #include "components/direct_match/direct_match_service.h"
 #include "components/direct_match/direct_match_service_factory.h"
 #include "vivaldi/prefs/vivaldi_gen_prefs.h"
+// Vivaldi VAB-13495
+#if BUILDFLAG(IS_ANDROID)
+#include "browser/android/prefs/vivaldi_preferences_bridge.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 
 namespace {
 
@@ -157,9 +162,9 @@ namespace {
 // This list should be kept in sync with chrome/common/webui_url_constants.h.
 // Only include useful sub-pages, confirmation alerts are not useful.
 constexpr auto kChromeSettingsSubPages = std::to_array<base::cstring_view>({
-    chrome::kAddressesSubPage,
     chrome::kAutofillSubPage,
     chrome::kClearBrowserDataSubPage,
+    chrome::kContactInfoSubPage,
     chrome::kContentSettingsSubPage,
     chrome::kLanguageOptionsSubPage,
     chrome::kPasswordManagerSubPage,
@@ -254,14 +259,30 @@ ChromeAutocompleteProviderClient::ChromeAutocompleteProviderClient(
           unified_consent::UrlKeyedDataCollectionConsentHelper::
               NewPersonalizedDataCollectionConsentHelper(
                   SyncServiceFactory::GetForProfile(profile_))),
+#if BUILDFLAG(IS_ANDROID)
+      tab_matcher_(GetTemplateURLService(), profile_, web_contents_getter_),
+#else
       tab_matcher_(GetTemplateURLService(), profile_),
+#endif
       storage_partition_(nullptr),
       omnibox_triggered_feature_service_(
           std::make_unique<OmniboxTriggeredFeatureService>()) {
+  OmniboxPedalProfileType profile_type = OmniboxPedalProfileType::kRegular;
+  if (profile_->IsGuestSession()) {
+    profile_type = OmniboxPedalProfileType::kGuest;
+  } else if (profile_->IsPrimaryOTRProfileWithRegularParent()) {
+    profile_type = OmniboxPedalProfileType::kOtrWithRegularParent;
+  }
+
+  const OmniboxPedalOtrType otr_type =
+      IncognitoModePrefs::GetIncognitoModeType(profile_) ==
+              IncognitoModePrefs::IncognitoModeType::kEnterprise
+          ? OmniboxPedalOtrType::kIsolated
+          : OmniboxPedalOtrType::kIncognito;
+
   pedal_provider_ = std::make_unique<OmniboxPedalProvider>(
       *this,
-      GetPedalImplementations(profile_->IsIncognitoProfile(),
-                              profile_->IsGuestSession(), /*testing=*/false));
+      GetPedalImplementations(profile_type, otr_type, /*testing=*/false));
 }
 
 ChromeAutocompleteProviderClient::~ChromeAutocompleteProviderClient() = default;
@@ -535,6 +556,11 @@ bool ChromeAutocompleteProviderClient::IsOffTheRecord() const {
   return profile_->IsOffTheRecord();
 }
 
+bool ChromeAutocompleteProviderClient::IsPrimaryOTRProfileWithRegularParent()
+    const {
+  return profile_->IsPrimaryOTRProfileWithRegularParent();
+}
+
 bool ChromeAutocompleteProviderClient::IsIncognitoProfile() const {
   return profile_->IsIncognitoProfile();
 }
@@ -672,7 +698,8 @@ bool ChromeAutocompleteProviderClient::IsLensEnabled() const {
   if (base::FeatureList::IsEnabled(lens::features::kLensOverlayAndroid)) {
     JNIEnv* env = base::android::AttachCurrentThread();
     return Java_LensSupportStatusHelper_isLensSearchSupported(
-        env, profile_->GetJavaObject(), profile_->IsIncognitoProfile());
+        env, profile_->GetJavaObject(),
+        profile_->IsPrimaryOTRProfileWithRegularParent());
   }
 
 #else
@@ -729,10 +756,9 @@ bool ChromeAutocompleteProviderClient::ShouldSendPageTitleSuggestParam() const {
       GetAimEligibilityService());
 }
 
-bool ChromeAutocompleteProviderClient::IsOmniboxNextLensSearchChipEnabled()
-    const {
+bool ChromeAutocompleteProviderClient::IsAskGShowChipEnabled() const {
 #if !BUILDFLAG(IS_ANDROID)
-  return IsOmniboxNextAimPopupEnabled() && omnibox::kShowLensSearchChip.Get();
+  return IsOmniboxNextAimPopupEnabled() && omnibox::kAskGShowChip.Get();
 #else
   return false;
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -802,7 +828,7 @@ void ChromeAutocompleteProviderClient::OpenIncognitoClearBrowsingDataDialog() {
 
 void ChromeAutocompleteProviderClient::CloseIncognitoWindows() {
 #if !BUILDFLAG(IS_ANDROID)
-  if (profile_->IsIncognitoProfile()) {
+  if (profile_->IsPrimaryOTRProfileWithRegularParent()) {
     chrome::CloseAllBrowsersWithIncognitoProfile(profile_);
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -817,7 +843,7 @@ bool ChromeAutocompleteProviderClient::OpenJourneys(const std::string& query) {
   }
 
   auto* const history_clusters_side_panel_coordinator =
-      bwi->GetFeatures().history_clusters_side_panel_coordinator();
+      HistoryClustersSidePanelCoordinator::From(bwi);
   if (history_clusters_side_panel_coordinator &&
       history_clusters_side_panel_coordinator->Show(query)) {
     return true;
@@ -830,8 +856,12 @@ bool ChromeAutocompleteProviderClient::OpenJourneys(const std::string& query) {
 
 bool ChromeAutocompleteProviderClient::ShouldOpenCoBrowsePanel() const {
 #if !BUILDFLAG(IS_ANDROID)
-  return omnibox::kAskGCoBrowse.Get()
-      || omnibox::kAskGCoBrowseWithVisualSelection.Get();
+  if (!omnibox::AreContextualTasksEligible(profile_)) {
+    return false;
+  }
+
+  return omnibox::kAskGCoBrowse.Get() ||
+         omnibox::kAskGCoBrowseWithVisualSelection.Get();
 #else
   return false;
 #endif
@@ -843,32 +873,28 @@ void ChromeAutocompleteProviderClient::OpenCoBrowsePanel() {
   auto* tab = web_contents
                   ? tabs::TabInterface::MaybeGetFromContents(web_contents)
                   : nullptr;
-  BrowserWindowInterface* bwi =
-      tab ? tab->GetBrowserWindowInterface() : nullptr;
-  auto* ui_service = bwi ? contextual_tasks::ContextualTasksUiServiceFactory::
-                               GetForBrowserContext(bwi->GetProfile())
-                         : nullptr;
+  if (auto* lens_controller = LensSearchController::From(tab)) {
+    lens_controller->StartZeroStateSessionInSidePanel(
+        omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_OMNIBOX_ACTION,
+        lens::LensOverlayInvocationSource::kOmniboxPageAction,
+        /*open_lens_overlay=*/omnibox::kAskGCoBrowseWithVisualSelection.Get());
 
-  if (ui_service) {
-    if (auto* lens_controller = LensSearchController::From(tab)) {
-      lens_controller->SetInvocationSource(
-          lens::LensOverlayInvocationSource::kOmniboxPageAction);
+    // Focus the side panel so that focus is not left on the omnibox.
+    BrowserWindowInterface* bwi =
+        tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (auto* controller =
+            contextual_tasks::ContextualTasksPanelController::From(bwi)) {
+      if (auto* side_panel_contents = controller->GetActiveWebContents()) {
+        side_panel_contents->Focus();
+      }
     }
-
-    GURL creation_url = ui_service->GetDefaultAiPageUrl();
-    auto* tab_helper =
-        ContextualSearchWebContentsHelper::GetOrCreateForWebContents(
-            web_contents);
-    std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
-        session_handle = tab_helper->TakeSessionHandle();
-
-    ui_service->StartTaskUiInSidePanel(bwi, tab, creation_url,
-                                       std::move(session_handle));
   }
 #endif
 }
 
-void ChromeAutocompleteProviderClient::OpenLensOverlay(bool show) {
+void ChromeAutocompleteProviderClient::OpenLensOverlay(
+    bool show,
+    lens::LensOverlayInvocationSource invocation_source) {
 #if !BUILDFLAG(IS_ANDROID)
   if (auto* lens_search_controller =
           GetLensSearchController(GetWebContents(web_contents_getter_))) {
@@ -876,8 +902,7 @@ void ChromeAutocompleteProviderClient::OpenLensOverlay(bool show) {
       // Force showing the contextual search box in the Lens Overlay, unless
       // kAskGLensChipRoute is enabled.
       bool show_csb = !omnibox::kAskGLensChipRoute.Get();
-      lens_search_controller->OpenLensOverlay(
-          lens::LensOverlayInvocationSource::kOmniboxPageAction, show_csb);
+      lens_search_controller->OpenLensOverlay(invocation_source, show_csb);
     } else {
       // TODO(crbug.com/402497756): For prototyping, reusing the existing
       // omnibox entry point. However, for production, create a new invocation
@@ -891,15 +916,20 @@ void ChromeAutocompleteProviderClient::OpenLensOverlay(bool show) {
 
 void ChromeAutocompleteProviderClient::IssueContextualSearchRequest(
     const GURL& destination_url,
-    AutocompleteMatchType::Type match_type,
+    omnibox::AutocompleteMatchType match_type,
     bool is_zero_prefix_suggestion) {
 #if !BUILDFLAG(IS_ANDROID)
   if (auto* web_contents = GetWebContents(web_contents_getter_)) {
     web_contents->Focus();
     if (auto* lens_search_controller = GetLensSearchController(web_contents)) {
+      bool grant_session_permission =
+          base::FeatureList::IsEnabled(
+              omnibox::kWebUIOmniboxAskGAboutThisPage) &&
+          omnibox::kAskGBypassPrivacyNotice.Get();
       lens_search_controller->IssueContextualSearchRequest(
           lens::LensOverlayInvocationSource::kOmniboxContextualSuggestion,
-          destination_url, match_type, is_zero_prefix_suggestion);
+          destination_url, match_type, is_zero_prefix_suggestion,
+          grant_session_permission);
     }
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -927,6 +957,10 @@ void ChromeAutocompleteProviderClient::PromptPageTranslation() {
 
 bool ChromeAutocompleteProviderClient::ShouldOpenComposeboxForAskG() const {
 #if !BUILDFLAG(IS_ANDROID)
+  if (!omnibox::AreContextualTasksEligible(profile_)) {
+    return false;
+  }
+
   return omnibox::IsAimPopupFeatureEnabled() && omnibox::kAskGComposeBox.Get();
 #else
   return false;
@@ -962,5 +996,15 @@ bool ChromeAutocompleteProviderClient::IsAddressBarAutocompleteEnabled() {
 
 bool ChromeAutocompleteProviderClient::AddressBarOmniboxShowBrowserHistory() {
   return profile_->GetPrefs()->GetBoolean(vivaldiprefs::kAddressBarOmniboxShowBrowserHistory);
+}
+
+// Vivaldi VAB-13495
+bool ChromeAutocompleteProviderClient::AddressBarShowCalculator() {
+#if BUILDFLAG(IS_ANDROID)
+  return vivaldi::IsAddressBarCalculatorEnabled();
+#else
+  return profile_->GetPrefs()->GetBoolean(
+      vivaldiprefs::kAddressBarOmniboxShowVivaldiCalculator);
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 // End Vivaldi

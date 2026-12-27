@@ -48,7 +48,9 @@
 #include "chrome/browser/ui/autofill/update_address_bubble_controller.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -69,7 +71,6 @@
 #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
 #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
 #include "chrome/browser/ui/views/eye_dropper/eye_dropper.h"
-#include "chrome/browser/ui/views/page_action/page_action_icon_view.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_specification.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
 #include "chrome/browser/ui/views/passwords/password_bubble_view_base.h"
@@ -513,6 +514,22 @@ class VivaldiBrowserWindow::InterfaceHelper final
         web_contents, controller, is_user_gesture);
   }
 
+  autofill::AutofillBubbleBase* ShowPaymentsChurnedUsersConfirmationBubble(
+      content::WebContents* web_contents,
+      autofill::PaymentsChurnedUsersBubbleController* controller) override {
+    return GetAutofillBubbleHandler()
+        ->ShowPaymentsChurnedUsersConfirmationBubble(
+        web_contents, controller);
+  }
+
+  autofill::AutofillBubbleBase* ShowWalletReminderNoticeBubble(
+      content::WebContents* web_contents,
+      autofill::WalletReminderNoticeBubbleController* controller,
+      bool is_user_gesture) override {
+    return GetAutofillBubbleHandler()->ShowWalletReminderNoticeBubble(
+        web_contents, controller, is_user_gesture);
+  }
+
   // ExtensionFunctionDispatcher::Delegate overrides
 
   extensions::WindowController* GetExtensionWindowController() override {
@@ -684,7 +701,7 @@ std::unique_ptr<content::WebContents> CreateBrowserWebContents(
   }
   LOG(INFO) << "VivaldiWindow WebContents will be created in the process "
             << extension_process_id
-            << ", window_id=" << browser->session_id().id();
+            << ", window_id=" << browser->GetSessionID().id();
 
   std::unique_ptr<content::WebContents> web_contents =
       content::WebContents::Create(create_params);
@@ -787,6 +804,13 @@ VivaldiBrowserWindow::~VivaldiBrowserWindow() {
   browser_->GetFeatures().TearDownPreBrowserWindowDestruction();
 
   widget_->RemoveObserver(this);
+
+#if BUILDFLAG(IS_WIN)
+  // Make sure any asynchronous calls into
+  // VivaldiDesktopNativeWidgetWin::OnHostWorkspaceChanged reference a deleted
+  // VivaldiBrowserWindow. VB-129877.
+  SetVivaldiBrowserWindow(widget_->native_widget(), nullptr);
+#endif  // IS_WIN
   widget_.reset();
 }
 
@@ -797,7 +821,7 @@ base::TimeTicks VivaldiBrowserWindow::GetFirstWindowCreationTime() {
 
 // static
 VivaldiBrowserWindow* VivaldiBrowserWindow::FromBrowser(
-    const Browser* browser) {
+    const BrowserWindowInterface* browser) {
   if (!browser || !browser->is_vivaldi())
     return nullptr;
 
@@ -812,8 +836,15 @@ VivaldiBrowserWindow* VivaldiBrowserWindow::VivaldiWindowCast() const {
   return const_cast<VivaldiBrowserWindow*>(this);
 }
 
+// static
+web_modal::WebContentsModalDialogManagerDelegate*
+VivaldiBrowserWindow::ModalDialogDelegateFor(const Browser* browser) {
+  VivaldiBrowserWindow* window = FromBrowser(browser);
+  return window ? window->interface_helper_.get() : nullptr;
+}
+
 VivaldiBrowserWindow* VivaldiBrowserWindow::FromId(int32_t window_id) {
-  Browser* browser = vivaldi::FindBrowserByWindowId(window_id);
+  BrowserWindowInterface* browser = vivaldi::FindBrowserByWindowId(window_id);
   VivaldiBrowserWindow* window = VivaldiBrowserWindow::FromBrowser(browser);
   if (window && !window->web_contents()) {
     // Window is about to be destroyed, do not return it.
@@ -829,7 +860,8 @@ VivaldiBrowserWindow::CreateVivaldiBrowserWindow(Browser* browser) {
 
   VivaldiBrowserWindow* named_window =
       vivaldi::WindowRegistryService::Get(browser->GetProfile())
-          ->GetNamedWindow(browser->create_params().window_name);
+          ->GetNamedWindow(
+              BrowserInitState::From(browser)->create_params().window_name);
 
   if (named_window) {
     named_window->Activate();
@@ -851,7 +883,7 @@ VivaldiBrowserWindow::CreateVivaldiBrowserWindow(Browser* browser) {
   // minimum size here controls how small a window can be when opened.
   params.minimum_size = gfx::Size(std::min(500, display_size.width()),
                                   std::min(300, display_size.height()));
-  params.native_decorations = browser->is_type_devtools() ||
+  params.native_decorations = browser->GetType() == BrowserWindowInterface::TYPE_DEVTOOLS ||
                               browser->GetProfile()->GetPrefs()->GetBoolean(
                                   vivaldiprefs::kWindowsUseNativeDecoration);
 
@@ -867,7 +899,7 @@ VivaldiBrowserWindow::CreateVivaldiBrowserWindow(Browser* browser) {
   window->SetWindowKey(
       BrowserInitState::From(browser)->create_params().window_name);
 
-  if (browser->is_type_devtools()) {
+  if (browser->GetType() == BrowserWindowInterface::TYPE_DEVTOOLS) {
     window->SetWindowURL(VIVALDI_DEVTOOLS_WINDOW_DOCUMENT);
   } else {
     window->SetWindowURL(VIVALDI_WINDOW_DOCUMENT);
@@ -899,7 +931,7 @@ void VivaldiBrowserWindow::CreateWebContents(
 
   // |window_type_| defaults to NORMAL for BrowserType Browser::TYPE_NORMAL,
   // and defaults to popup for Browser::TYPE_POPUP.
-  if (browser_->is_type_popup()) {
+  if (browser_->GetType() == BrowserWindowInterface::TYPE_POPUP) {
     window_type_ = POPUP;
   }
 
@@ -1023,7 +1055,8 @@ void VivaldiBrowserWindow::CreateWebContents(
 void VivaldiBrowserWindow::InitWidget(
     const VivaldiBrowserWindowParams& create_params) {
   widget_delegate_ = std::make_unique<VivaldiWindowWidgetDelegate>(this);
-  widget_delegate_->SetCanResize(browser_->create_params().can_resize);
+  widget_delegate_->SetCanResize(
+      BrowserInitState::From(browser_)->create_params().can_resize);
 
   // widget_ is owned by this VivaldiBrowserWindow.
   widget_ = std::make_unique<views::Widget>();
@@ -1199,7 +1232,7 @@ void VivaldiBrowserWindow::Show() {
   // explicitly set it here.
   // A similar block also appears in BrowserWindowCocoa::Show().
   if (browser()) {
-    browser()->DidBecomeActive();
+    BrowserActiveStateManager::From(browser())->DidBecomeActive();
   }
 #endif
 
@@ -1345,7 +1378,7 @@ std::vector<int> VivaldiBrowserWindow::GetPersistentTabIds() {
 }
 
 void VivaldiBrowserWindow::MovePersistentTabsToOtherWindowIfNeeded() {
-  Browser* candidate =
+  BrowserWindowInterface* candidate =
       ::vivaldi::ui_tools::FindBrowserForPersistentTabs(browser_);
   if (!candidate) {
     return;
@@ -1542,7 +1575,7 @@ bool VivaldiBrowserWindow::ConfirmWindowClose() {
     VivaldiImageStore::ScheduleRemovalOfUnusedUrlData(GetProfile(), 0);
   }
 
-  int id = browser()->session_id().id();
+  int id = browser()->GetSessionID().id();
   ::vivaldi::BroadcastEvent(
       extensions::vivaldi::window_private::OnWindowClosed::kEventName,
       extensions::vivaldi::window_private::OnWindowClosed::Create(id),
@@ -1603,7 +1636,7 @@ VivaldiBrowserWindow::QuitAction VivaldiBrowserWindow::GetQuitAction() {
       extensions::VivaldiWindowsAPI::IsWindowClosingBecauseProfileClose(
           browser());
   if (!closed_due_to_profile && !quit_dialog_shown_ &&
-      browser()->type() == Browser::TYPE_NORMAL &&
+      browser()->GetType() == Browser::TYPE_NORMAL &&
       !GetProfile()->IsGuestSession()) {
     PrefService* prefs = GetProfile()->GetPrefs();
     return prefs->GetBoolean(vivaldiprefs::kSystemShowExitConfirmationDialog)
@@ -1625,7 +1658,7 @@ bool VivaldiBrowserWindow::ShouldShowDialogOnCloseWindow() {
          !close_dialog_shown_ &&
          // Can happen if all tabs have been moved (eg, if all are pinned)
          !browser()->tab_strip_model()->empty() &&
-         browser()->type() == Browser::TYPE_NORMAL &&
+         browser()->GetType() == Browser::TYPE_NORMAL &&
          !GetProfile()->IsGuestSession();
 }
 
@@ -1710,7 +1743,7 @@ VivaldiBrowserWindow::GetDownloadBubbleUIController() {
 
 void VivaldiBrowserWindow::ConfirmBrowserCloseWithPendingDownloads(
     int download_count,
-    UnloadController::DownloadCloseType dialog_type,
+    DownloadCloseType dialog_type,
     base::OnceCallback<void(bool)> callback) {
 #if BUILDFLAG(IS_MAC)
   // We allow closing the window here since the real quit decision on Mac is
@@ -1935,6 +1968,10 @@ bool VivaldiBrowserWindow::HandleKeyboardEvent(
 
 ui::AcceleratorProvider* VivaldiBrowserWindow::GetAcceleratorProvider() {
   return interface_helper_.get();
+}
+
+PinnedToolbarActions* VivaldiBrowserWindow::GetPinnedToolbarActions() {
+  return nullptr;
 }
 
 bool VivaldiBrowserWindow::IsTabStripEditable() const {
@@ -2409,18 +2446,6 @@ bool VivaldiBrowserWindow::IsVisibleOnScreen() const {
   return widget_->IsVisibleOnScreen();
 }
 
-void VivaldiBrowserWindow::UpdatePageActionIcon(PageActionIconType type) {
-  if (type == PageActionIconType::kManagePasswords) {
-    // contents can be null when we recover after UI process crash.
-    content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
-    if (web_contents) {
-      // ManagePasswordsUIController::FromWebContents(web_contents)
-      //     ->UpdateIconAndBubbleState(interface_helper_.get());
-    }
-  }
-}
-
 autofill::AutofillBubbleHandler*
 VivaldiBrowserWindow::GetAutofillBubbleHandler() {
   return interface_helper_.get();
@@ -2565,8 +2590,37 @@ void VivaldiBrowserWindow::ReportMousePosition(const gfx::Point& point,
     window_rect = widget_->GetWindowBoundsInScreen();
   }
 
-  window_rect.set_x(0);
-  window_rect.set_y(0);
+  const bool point_is_in_screen = window_rect.Contains(point);
+  // Using 200 because the difference between 2 mouse positions never reach
+  // this value.
+  constexpr int MAX_POINTER_JUMP = 200;
+  constexpr int WINDOW_EDGE_THRESHOLD = 20;
+  gfx::Rect rect = window_rect;
+  rect.Inset(WINDOW_EDGE_THRESHOLD);
+  const bool mouse_on_window_edges =
+      point_is_in_screen && !rect.Contains(point);
+
+  // With no position seen yet (very first event) there is nothing to compare
+  // against: use the point itself, which is never a jump and makes the segment
+  // below degenerate to a plain Contains().
+  const gfx::Point previous_pos = last_seen_mouse_pos_.value_or(point);
+  const gfx::Vector2d delta = point - previous_pos;
+  // Will be true if the mouse goes insanely fast, but that's fine,
+  // it most certainly means the user isn't going to interact with the browser.
+  const bool is_spurious_jump =
+      delta.LengthSquared() > MAX_POINTER_JUMP * MAX_POINTER_JUMP;
+
+  // VB-130424: It can happen that mouse position is wrong
+  // (depending on display, mouse, hardware, platform).
+  // Check if this position makes sense regarding last known position.
+  // If not, then don't report anything (we can't tell where the pointer came
+  // from), but do re-anchor on it: keeping the old anchor would make every
+  // later move look like a jump too, so nothing would ever be reported again
+  // and visible wrappers would never hide.
+  if (is_spurious_jump && !mouse_on_window_edges) {
+    last_seen_mouse_pos_ = point;
+    return;
+  }
 
   constexpr int DEAD_CORNER_SIZE_IN_PX = 34;
 
@@ -2584,7 +2638,6 @@ void VivaldiBrowserWindow::ReportMousePosition(const gfx::Point& point,
           gfx::Vector2d(DEAD_CORNER_SIZE_IN_PX, DEAD_CORNER_SIZE_IN_PX),
       dead_corner_size);
 
-  const bool point_is_in_screen = window_rect.Contains(point);
   const auto dispatch_hit_test = [&point_is_in_screen](const gfx::Point& p0,
                                                        const gfx::Point& p1,
                                                        const gfx::Rect& rect) {
@@ -2595,30 +2648,29 @@ void VivaldiBrowserWindow::ReportMousePosition(const gfx::Point& point,
   };
 
   // Do not emit if point is inside a 'dead' corner left, right, bottom, top.
-  if (dispatch_hit_test(last_seen_mouse_pos_, point, dead_corner_top_right) ||
-      dispatch_hit_test(last_seen_mouse_pos_, point, dead_corner_top_left) ||
-      dispatch_hit_test(last_seen_mouse_pos_, point, dead_corner_bottom_left) ||
-      dispatch_hit_test(last_seen_mouse_pos_, point,
-                        dead_corner_bottom_right)) {
+  if (dispatch_hit_test(previous_pos, point, dead_corner_top_right) ||
+      dispatch_hit_test(previous_pos, point, dead_corner_top_left) ||
+      dispatch_hit_test(previous_pos, point, dead_corner_bottom_left) ||
+      dispatch_hit_test(previous_pos, point, dead_corner_bottom_right)) {
     last_seen_mouse_pos_ = point;
     return;
   }
 
-  const auto get_mouse_edge_type_location = [this, &dispatch_hit_test](
-                                                const auto& top_border,
-                                                const auto& bottom_border,
-                                                const auto& left_border,
-                                                const auto& right_border,
-                                                const auto& point) {
+  const auto get_mouse_edge_type_location =
+      [&dispatch_hit_test, &previous_pos](const auto& top_border,
+                                          const auto& bottom_border,
+                                          const auto& left_border,
+                                          const auto& right_border,
+                                          const auto& point) {
     extensions::vivaldi::window_private::MouseEdgeType location =
         extensions::vivaldi::window_private::MouseEdgeType::kNone;
-    if (dispatch_hit_test(last_seen_mouse_pos_, point, top_border)) {
+    if (dispatch_hit_test(previous_pos, point, top_border)) {
       location = extensions::vivaldi::window_private::MouseEdgeType::kTop;
-    } else if (dispatch_hit_test(last_seen_mouse_pos_, point, left_border)) {
+    } else if (dispatch_hit_test(previous_pos, point, left_border)) {
       location = extensions::vivaldi::window_private::MouseEdgeType::kLeft;
-    } else if (dispatch_hit_test(last_seen_mouse_pos_, point, right_border)) {
+    } else if (dispatch_hit_test(previous_pos, point, right_border)) {
       location = extensions::vivaldi::window_private::MouseEdgeType::kRight;
-    } else if (dispatch_hit_test(last_seen_mouse_pos_, point, bottom_border)) {
+    } else if (dispatch_hit_test(previous_pos, point, bottom_border)) {
       location = extensions::vivaldi::window_private::MouseEdgeType::kBottom;
     }
     return location;
@@ -2665,7 +2717,8 @@ void VivaldiBrowserWindow::ReportMousePosition(const gfx::Point& point,
       // Similar to kTop, but we need to start at different Y
       hot_rect =
           gfx::Rect(window_rect.x() + GetHotSpotReach(),
-                    window_rect.height() - hot_spot_.height - GetHotSpotReach(),
+                    window_rect.bottom() - hot_spot_.height -
+                        GetHotSpotReach(),
                     window_rect.width() - (2 * GetHotSpotReach()),
                     hot_spot_.height + GetHotSpotReach());
     }
@@ -2679,7 +2732,7 @@ void VivaldiBrowserWindow::ReportMousePosition(const gfx::Point& point,
                                 window_rect.width(), GetHotSpotReach());
   const gfx::Rect left_border(window_rect.x(), window_rect.y(),
                               GetHotSpotReach(), window_rect.height());
-  const gfx::Rect right_border(window_rect.width() - GetHotSpotReach(),
+  const gfx::Rect right_border(window_rect.right() - GetHotSpotReach(),
                                window_rect.y(), GetHotSpotReach(),
                                window_rect.height());
 
@@ -2703,7 +2756,7 @@ void VivaldiBrowserWindow::ReportMousePosition(const gfx::Point& point,
   extensions::vivaldi::window_private::HotSpotStatus hot_location =
       extensions::vivaldi::window_private::HotSpotStatus::kAway;
   const gfx::Rect hot_rect = get_hot_location_rect();
-  if (dispatch_hit_test(last_seen_mouse_pos_, point, hot_rect)) {
+  if (dispatch_hit_test(previous_pos, point, hot_rect)) {
     hot_location = extensions::vivaldi::window_private::HotSpotStatus::kAbove;
   }
 
@@ -2803,10 +2856,10 @@ void VivaldiBrowserWindow::OnWidgetActivationChanged(views::Widget* widget,
   OnNativeWindowActivationChanged(active);
 
   // Only normal and popup browsers get extension_keybinding_registry set.
-  if (browser_->is_type_normal() || browser_->is_type_popup()) {
-    browser_->GetFeatures()
-        .extension_keybinding_registry()
-        ->OnHostActivationChanged(active);
+  if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL ||
+      browser_->GetType() == BrowserWindowInterface::TYPE_POPUP) {
+    ExtensionKeybindingRegistryViews::From(browser_)->OnHostActivationChanged(
+        active);
   }
 }
 
@@ -2823,9 +2876,9 @@ void VivaldiBrowserWindow::PaintAsActiveChanged() {
   // BrowserWindowInterface clients. The latter is more accurate definition
   // where the top level window or any of its child widgets can have focus.
   if (is_active) {
-    browser_->DidBecomeActive();
+    BrowserActiveStateManager::From(browser_)->DidBecomeActive();
   } else {
-    browser_->DidBecomeInactive();
+    BrowserActiveStateManager::From(browser_)->DidBecomeInactive();
   }
 }
 
@@ -2846,7 +2899,7 @@ VivaldiPageActionModelObserver::VivaldiPageActionModelObserver(
   actions::ActionItem* passwords_action_item =
       actions::ActionManager::Get().FindAction(
           kActionShowPasswordsBubbleOrPage,
-          window_->browser()->GetActions()->root_action_item());
+          BrowserActions::From(window_->browser())->root_action_item());
 
   action_show_passwords_item_ = passwords_action_item->GetAsWeakPtr();
 }
@@ -2919,11 +2972,6 @@ gfx::Size VivaldiToolbarButtonProvider::GetToolbarButtonSize() const {
 views::BubbleAnchor
 VivaldiToolbarButtonProvider::GetDefaultExtensionDialogAnchor() {
   return views::BubbleAnchor(window_->GetBubbleDialogAnchor());
-}
-
-PageActionIconView* VivaldiToolbarButtonProvider::GetPageActionIconView(
-    PageActionIconType type) {
-  return static_cast<PageActionIconView*>(window_->GetWebView());
 }
 
 page_actions::PageActionViewInterface*

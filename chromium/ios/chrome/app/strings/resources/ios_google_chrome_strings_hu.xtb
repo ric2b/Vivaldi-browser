@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="hu">
-<translation id="1035560095760914532">Helyezze a Chrome-ot az alsó területre, hogy bármikor hozzáférhessen</translation>
 <translation id="1076643793026027628">A Chrome automatikusan inkognitó módban nyitja meg a YouTube inkognitó linkjeit.</translation>
 <translation id="1081114897601629648">A következő jelszavakat nem importálta a rendszer a Google Jelszókezelőbe, mert nem felelnek meg a követelményeknek.</translation>
 <translation id="1086486568852410168">Keresés a Google Lens segítségével</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">A Chrome-ból</translation>
 <translation id="124228879633599436">A Chrome elavult. A biztonság megőrzése érdekében frissítse.</translation>
 <translation id="1258531953614971819">Chrome-tipp: Áthelyezheti a Chrome-ot a főképernyőre</translation>
+<translation id="1333577334443425318">Állítsa be a Chrome-ot alapértelmezettként, hogy ne kelljen más alkalmazásokból linkeket másolnia.</translation>
 <translation id="1333745675627230582">A Chrome-dinó játék elindítása</translation>
 <translation id="1343830902827845050">Bejelentkezés a Chrome-ba</translation>
 <translation id="1352919863522755794">A Google Jelszókezelő nem tudta ellenőrizni az Ön jelszavait. Ellenőrizze az internetkapcsolatot.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">A Chrome-ot alapértelmezett böngészőként beállítva az összes eszközén szinkronizálhatja a lapfüleket, jelszavakat és fizetési adatokat</translation>
 <translation id="1504372625950710826">A Chrome nem tudott frissítéseket keresni. Ellenőrizze az internetkapcsolatot.</translation>
 <translation id="1516692594929310090">Megnyitja a Chrome laprácsát.</translation>
-<translation id="152319127067424683">Gyorsabban hozzáférhet a Chrome-hoz az iPhone Dockjáról.</translation>
 <translation id="1526327845902180576">Amikor be van kapcsolva:
 <ph name="BEGIN_INDENT" /> • Segít, hogy továbbfejleszthessük a Chrome-ot azok számára, akik Önhöz hasonló módon használják.<ph name="END_INDENT" /> 
 
@@ -39,13 +38,17 @@ Megjegyzések:
 <translation id="1554731936187952550">A Chrome a legerősebb védelmet biztosítja a kártékony webhelyek ellen</translation>
 <translation id="155816064895200734">A Chrome beállítása alapértelmezett böngészőként</translation>
 <translation id="1580570086594302477">Megnyitja a Chrome egy új inkognitó lapját.</translation>
+<translation id="1605168141396675642">Nem kell a másolással foglalkoznia. A linkeket közvetlenül a Chrome-ban nyithatja meg.</translation>
 <translation id="1646463005043273333">Megnyitja a Chrome beállításait a Chrome alapértelmezett böngészőként való beállításához.</translation>
+<translation id="1665695109862533986">Állítsa be a Chrome-ot alapértelmezett böngészőként, hogy egyetlen koppintással nyithassa meg a linkeket</translation>
+<translation id="1668930590094369898">A Chrome használata alapértelmezettként</translation>
 <translation id="1670609221633730681">Chrome-tipp: Válassza ki a címsáv helyét</translation>
 <translation id="1683863426423719967">Ha lapokra vonatkozó emlékeztetőket szeretne kapni a Chrome-tól, kapcsolja be az értesítéseket az iOS beállításaiban.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Jelszavak mentése a Chrome-ban</translation>
 <translation id="1790080846677398234">A bevitt URL-eket felveszi a könyvjelzők közé a Chrome-ban.</translation>
 <translation id="1799920918471566157">Chrome-tippek</translation>
+<translation id="1802420021606590788">A Chrome a felhőben lévő privát területen dolgozza fel az oldalcímeket és az URL-eket</translation>
 <translation id="1830634592642484976">A címet jelenleg a Chrome-ba menti a rendszer. Ha szeretné más Google-termékekben is használni, mentse saját Google-fiókjába (<ph name="USER_EMAIL" />).</translation>
 <translation id="1891812034154776216">Nyitott inkognitó lapok elrejtése a Chrome elhagyásakor</translation>
 <translation id="1894434821386148799">Itt találja a Chrome beállításait stb.</translation>
@@ -56,6 +59,7 @@ Megjegyzések:
 <translation id="1973910962341002002">A(z) „<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />” beállításai között kapcsolja be a „Chrome” beállítást.</translation>
 <translation id="1984705450038014246">Chrome-adatok szinkronizálása</translation>
 <translation id="1987779152850321833">Hajtsa végre az alábbi javasolt műveleteket, hogy a lehető legtöbbet ki tudja hozni a Chrome-ból.</translation>
+<translation id="2049569996960148258">A Chrome alapértelmezettként való használatának elrejtése</translation>
 <translation id="2055826352861631739">A Chrome használata iPaden alapértelmezés szerint</translation>
 <translation id="2056123005618757196">Még több mindent elvégezhet az egyszerű, biztonságos és minden eddiginél gyorsabb Google Chrome segítségével.</translation>
 <translation id="2120238739383482109">Megnyitja a Chrome-könyvjelzőket.</translation>
@@ -64,7 +68,6 @@ Megjegyzések:
 <translation id="2212318912894837281">Adja meg az összetett jelszót, hogy menthesse a jelszót, és az összes eszközén hozzáférhessen a Chrome-adatokhoz</translation>
 <translation id="2213327331203157297">Ha le szeretné tiltani a Lezárás módot a Chrome-ban, kapcsolja ki iPhone eszközén</translation>
 <translation id="2242467532204595597">Bármikor használhatja a Chrome-ot, amikor üzenetekben, dokumentumokban és más alkalmazásokban linkekre kattint.</translation>
-<translation id="2256384876478573507">Gyorsabban megnyithatja a Chrome-ot, amikor iPhone eszközén szeretne böngészni.</translation>
 <translation id="2270691132923135296">Kezdő lépésként ismerkedjen meg a Chrome hasznos alapfunkcióival</translation>
 <translation id="2311240109311056604">Megnyitja a Chrome dinós játékát.</translation>
 <translation id="2339201583852607431">Jelszavát a rendszer a Google-fiókjába (<ph name="EMAIL" />) menti.</translation>
@@ -73,8 +76,9 @@ Megjegyzések:
 <translation id="2423077901494354337">Mostantól a legtöbbet hozhatja ki a Chrome-ból az eszközén.</translation>
 <translation id="2427791862912929107">A Chrome számos olyan funkciót biztosít, amelyek segítik internetes adatainak kezelésében, illetve a weboldalak betöltési gyorsaságának beállításában.
 <ph name="BEGIN_LINK" />További információ<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Az üzenetekben és dokumentumokban található linkeket közvetlenül a Chrome-ban nyithatja meg.</translation>
+<translation id="2459400997522001951">Gyorsan elvégezheti a feladatokat, és felfedezheti, hogyan hozhatja ki a legtöbbet a Chrome-ból:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Erre akkor kerül sor, ha a Chrome {THRESHOLD} percig nincs használatban. Ide tartozhatnak az előzmények és az automatikus kitöltés adatai is.}other{Erre akkor kerül sor, ha a Chrome {THRESHOLD} percig nincs használatban. Ide tartozhatnak az előzmények és az automatikus kitöltés adatai is.}}</translation>
-<translation id="2531823184391665648">Gyorsabban megnyithatja a Chrome-ot, amikor iPad eszközén szeretne böngészni.</translation>
 <translation id="2561231791489583059">A Chrome-ot alapértelmezett böngészőként beállítva biztosíthatja a veszélyes webhelyekkel szembeni védelmét, és gondoskodhat jelszavai biztonságáról is.</translation>
 <translation id="2574249610672786438">Jelentkezzen be minden eszközén, hogy bárhol hozzáférhessen a lapjaihoz, ahol a Chrome-ot használja.</translation>
 <translation id="2576431527583832481">A Chrome most még jobb lett! Új verzió áll rendelkezésre.</translation>
@@ -89,7 +93,6 @@ Megjegyzések:
 <translation id="288992067439702510">Elérte a Google Chrome <ph name="LIMIT" /> könyvjelzőkorlátját, ezért egyes könyvjelzőit még nem mentette a rendszer a Google-fiókjába.
 
 Új könyvjelzőket nem lehet menteni a fiókjába, amíg nem töröl néhányat. Ha most kijelentkezik, a nem mentett könyvjelzők törlődnek.</translation>
-<translation id="2901621928549457170">A Chrome azonnali megnyitása iPad eszközön</translation>
 <translation id="2922914028977213693">Koppintson ide, hogy a legtöbbet hozhassa ki a Chrome-ból iPad eszközén.</translation>
 <translation id="292371311537977079">Chrome-beállítások</translation>
 <translation id="2923827943290349720">Inkognitó lapok zárolása a Chrome bezárásakor</translation>
@@ -107,10 +110,10 @@ Megjegyzések:
 <translation id="3140589780564632473">Képi elemek keresése a Chrome-ban</translation>
 <translation id="314782365035065913">Gyorsabb hozzáférés a Chrome-hoz a főképernyő Dockjáról</translation>
 <translation id="3167189358072330585">Fiókja nem működik a Google Chrome-on. Lépjen kapcsolatba domainrendszergazdájával, vagy használjon normál Google-fiókot a bejelentkezéshez.</translation>
-<translation id="320747600144551583">Chrome-tipp: A Biztonságos Böngészés fokozott védelemmel funkció sokat segíthet</translation>
 <translation id="322254490661677575">Ha Chrome-adatokat szeretne használni és tárolni Google-fiókjában, adja meg az összetett jelszavát.</translation>
 <translation id="3303503998967553377">Chrome-műveletek használata iOS rendszeren</translation>
 <translation id="3348862487678490430">Olvasólista-elem felvétele a Chrome-ba</translation>
+<translation id="3350281376951945723">Gyorsabban megnyithat linkeket, ha a Chrome-ot állítja be alapértelmezettként</translation>
 <translation id="3357827134511189025">Bejelentkezhet mentett jelszavaival és azonosítókulcsaival bármely alkalmazásból a Chrome automatikus kitöltési funkciójának használatával</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Erre akkor kerül sor, ha a Chrome {THRESHOLD} percig nincs használatban.}other{Erre akkor kerül sor, ha a Chrome {THRESHOLD} percig nincs használatban.}}</translation>
 <translation id="3367797402528056312">Fejezze be a Chrome beállítását</translation>
@@ -131,26 +134,29 @@ Megjegyzések:
 <translation id="3827545470516145620">Normál biztonsági védelemben részesül ezen az eszközön</translation>
 <translation id="384394811301901750">A Google Chrome jelenleg nem tudja használni a kamerát</translation>
 <translation id="3863841106411295595">A bevitt URL-eket felveszi a Chrome-ban használt olvasólistájára.</translation>
+<translation id="3878515067127964393">Kerülje el a másolást. Állítsa be a Chrome-ot alapértelmezett iOS-es böngészőként.</translation>
 <translation id="3901001113120561395">Hozza ki a legtöbbet a Chrome-ból.</translation>
 <translation id="3913386780052199712">Bejelentkezve: Chrome</translation>
+<translation id="3913747277937572860">Állítsa be a Chrome-ot alapértelmezett böngészőként, és nyissa meg automatikusan a webes tartalmakat.</translation>
 <translation id="3984746313391923992">Szervezete nem engedélyezi, hogy bejelentkezzen a Chrome-ba.</translation>
 <translation id="3988789688219830639">A Google Chrome nem fér hozzá az Ön képeihez és videóihoz. Engedélyezés iOS-en: Beállítások &gt; Adatvédelem &gt; Fényképek.</translation>
 <translation id="4064699917955374540">Ha Chrome-adatokat szeretne használni és tárolni Google-fiókjában, igazolja személyazonosságát.</translation>
+<translation id="4093789416346364876">Állítsa be a Chrome-ot alapértelmezettként, hogy hozzáférhessen a Gemini statisztikáihoz, bárhol is böngésszen</translation>
 <translation id="411154422556990518">Kövesse az árfigyeléssel kapcsolatos friss információkat és a Chrome-tippeket.</translation>
-<translation id="4167555379306984168">A Chrome újdonságai</translation>
 <translation id="417201473131094001">A Chrome Canary nem támogatja</translation>
 <translation id="424864128008805179">Kijelentkezés a Chrome-ból</translation>
+<translation id="4314240881330431451">A Google Lens a Chrome-ban funkció segítségével bármire rákereshet, amit lát</translation>
 <translation id="4409545895715116037">A következő azonosítókuécsokat nem importálta a rendszer a Google Jelszókezelőbe, mert nem felelnek meg a követelményeknek.</translation>
 <translation id="4430797724889237570">A Gmailből, a Térképből, a YouTube-ról és más alkalmazásokból származó linkek megnyitása a Chrome-ban</translation>
 <translation id="447252321002412580">Hozzájárulás a Chrome funkcióinak és teljesítményének javításához</translation>
 <translation id="4523886039239821078">Bizonyos bővítmények a Chrome összeomlását eredményezik. Távolítsa el a következő(ke)t:</translation>
 <translation id="4568024439284012497">Gyorsabban hozzáférhet a Chrome-hoz az iPhone főképernyőjéről.</translation>
 <translation id="4574806550936185355">Kapcsolja be az „Inkognitó lapok zárolása a Chrome bezárásakor” beállítást.</translation>
+<translation id="457825396414281646">Tegye a Chrome-ot alapértelmezett böngészővé, hogy egyetlen koppintással nyithassa meg a linkeket.</translation>
 <translation id="4633328489441962921">A Chrome nem tud frissítéseket keresni</translation>
 <translation id="4636900170638246267">Jelentkezzen be erre a webhelyre és a Chrome-ba.</translation>
 <translation id="4647910807533196601">A legutóbbi lap megnyitása a Chrome-ban.</translation>
 <translation id="4693084815234024320">A Chrome inkognitó módjában van</translation>
-<translation id="4708857722625759026">Gyorsabban hozzáférhet a Chrome-hoz az iPad Dockjáról.</translation>
 <translation id="4713740144985377441">A fájl feltöltéséhez térjen vissza a Chrome-hoz</translation>
 <translation id="4724297637870447613">A Chrome mindenhol használható</translation>
 <translation id="4738647308035481133">A Google Chrome oldala</translation>
@@ -164,17 +170,15 @@ Megjegyzések:
 <translation id="4903674399067644695">Ez a kártya javaslatokat ad arra, hogy miként hozhatja ki a legtöbbet a Chrome-ból.</translation>
 <translation id="49200511069271369">Szervezete (<ph name="DOMAIN" />) kezeli azt a fiókot, amelybe bejelentkezik, valamint azt is, hogy miként használhatja a Chrome-ot. A rendszergazda beállíthat, illetve korlátozhat bizonyos funkciókat.</translation>
 <translation id="4925322001044117929">A Chrome használata iPaden alapértelmezés szerint</translation>
-<translation id="4934496192263958600">Jelentkezzen be a Chrome-ba, hogy hozzáférhessen a dolgaihoz</translation>
 <translation id="496747131578053942">Chrome-tipp: A Google Lens segítségével bármire rákereshet, amit csak meglát</translation>
 <translation id="498985224078955265">A lap másik eszközre való elküldéséhez jelentkezzen be a Chrome-ba mindkét eszközön.</translation>
 <translation id="5030102366287574140">A Chrome segíthet az adatvédelmi incidensek, a nem biztonságos webhelyek és egyebek elleni védekezésben.</translation>
 <translation id="5109169629909011627">Chrome-könyvjelzők megtekintése</translation>
 <translation id="5112925986883715005">Chrome-olvasólista megtekintése</translation>
+<translation id="5116239826668864748">Bármikor használhatja a Chrome-ot, amikor üzenetekben, dokumentumokban és más alkalmazásokban linkekre kattint</translation>
 <translation id="5119391094379141756">Válassza ki a Chrome böngészőt.</translation>
 <translation id="5123188916260706415">Hangalapú keresés a Chrome-ban</translation>
 <translation id="5162467219239570114">A Chrome elavult. Ha nem áll rendelkezésre frissítés az <ph name="BEGIN_LINK" />App Store-ban<ph name="END_LINK" />, akkor lehet, hogy az eszköz már nem támogatja a Chrome újabb verzióit.</translation>
-<translation id="5172049865623113551">A Chrome azonnali megnyitása iPhone eszközön</translation>
-<translation id="5179095426828744632">Gyorsabb hozzáférés a Chrome-hoz a Dockról</translation>
 <translation id="5184329579814168207">Megnyitás Chrome-ban</translation>
 <translation id="5190139289262548459">Szervezete (<ph name="DOMAIN" />) kezeli azt a fiókot, amelybe be van jelentkezve, és a Chrome használatának módját is.</translation>
 <translation id="5209238444239954363">A Chrome nem tudott frissítéseket keresni. Próbálja újra később.</translation>
@@ -238,10 +242,10 @@ A fiókváltás előtt várjon néhány percet. Ha most vált fiókot, akkor eze
 <translation id="6484712497741564393">Bejelentkezve a következőként: <ph name="EMAIL" />.
 
 Adatai az összetett jelszavával vannak titkosítva. Adja meg, ha Google-fiókjában Chrome-adatokat szeretne használni és menteni.</translation>
-<translation id="6511034852811155835">Vigye magával a Chrome-ot</translation>
 <translation id="6533470733797826516">Gyorsabban bejelentkezhet a Chrome automatikus kitöltésével</translation>
 <translation id="6536544321553662809">Állítsa be a Chrome-ot alapértelmezett böngészőként, hogy könnyedén oszthassa meg és nyithassa meg a linkeket</translation>
 <translation id="6545449117344801102">A Chrome észleli a címeket, és a Google Térkép használatával útvonalterveket és helyi információkat jelenít meg.</translation>
+<translation id="660537754475262202">Állítsa be a Chrome-ot alapértelmezett böngészőként, hogy azonnal megnyithassa benne a linkeket.</translation>
 <translation id="6611692150236062461">Válassza a Chrome automatikus kitöltési funkcióját, hogy egyszerűen hozzáférhessen mentett jelszavaihoz más alkalmazásokban is.</translation>
 <translation id="6636941099779251629">Szervezete megköveteli a bejelentkezést a Chrome használatához. <ph name="BEGIN_LINK" />További információ<ph name="END_LINK" />.</translation>
 <translation id="6646696210740573446">Elküldi az URL obfuszkált részét a Google-nak egy adatvédelmi szerveren keresztül, amely elrejti az Ön IP-címét. Ha egy webhely megpróbálja ellopni az Ön jelszavát, illetve ha Ön ártalmas fájlt tölt le, akkor a Chrome elküldheti az URL-eket is (az oldaltartalmak részleteivel együtt) a Google-nak.</translation>
@@ -249,7 +253,6 @@ Adatai az összetett jelszavával vannak titkosítva. Adja meg, ha Google-fiókj
 <translation id="6684809838922667136">A Chrome fejlesztése</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Erre akkor kerül sor, ha a Chrome {THRESHOLD} percig nincs használatban. Törlődni fognak azok az adatok, amelyek csak erre az eszközre lettek mentve, miközben be volt jelentkezve. Ezek közé tartozhatnak az előzmények és a jelszavak is.}other{Erre akkor kerül sor, ha a Chrome {THRESHOLD} percig nincs használatban. Törlődni fognak azok az adatok, amelyek csak erre az eszközre lettek mentve, miközben be volt jelentkezve. Ezek közé tartozhatnak az előzmények és a jelszavak is.}}</translation>
 <translation id="6709398533399187136">Jelszava adatvédelmi incidens során nyilvánosságra került. A Google Jelszókezelő a jelszó haladéktalan módosítását javasolja.</translation>
-<translation id="6718973358446066955">Már majdnem befejezte a Chrome beállítását!</translation>
 <translation id="6820553595690137150">Az összetett jelszavas titkosítás nem tartalmazza a fizetési módokat és a címeket.
 
 A beállítás módosításához <ph name="BEGIN_LINK" />törölje a fiókjában lévő Chrome-adatokat<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ A beállítás módosításához <ph name="BEGIN_LINK" />törölje a fiókjában
 Az adatokat a Chrome-élmény javítására használó további beállításokért keresse fel a <ph name="BEGIN_LINK" />Google-szolgáltatások<ph name="END_LINK" /> oldalát.</translation>
 <translation id="6922332667202044570">A Chrome-ban tárolt böngészési adatok törlése.</translation>
 <translation id="6924922227983877439">A linkek megnyitása a Chrome-ban alapértelmezés szerint</translation>
+<translation id="6926395711547387358">A Chrome beállítása alapértelmezettként</translation>
 <translation id="6975725306479268850">A Chrome kiválasztása az automatikus kitöltéshez</translation>
-<translation id="7001031184470316752">A Chrome áthelyezése a Dockra</translation>
 <translation id="7038674195294813388">Nyissa meg az Alapértelmezett alkalmazások beállításait iOS rendszeren, majd koppintson a „Böngészőalkalmazás” elemre, és válassza ki a Chrome-ot.</translation>
 <translation id="7056826488869329999">Megnyitja és futtatja a biztonsági ellenőrzést a Chrome-ban.</translation>
 <translation id="7061455974939528301">Tartsa nyomva a Chrome ikont, majd kattintson a „Főképernyő szerkesztése” lehetőségre</translation>
 <translation id="7095110968493193530">A Google Jelszókezelőbe a következő fióknál: <ph name="EMAIL" /></translation>
 <translation id="7124339256045485976">Chrome böngészője legyen mindig naprakész</translation>
+<translation id="7135936755418321901">Ha meg szeretné osztani tartózkodási helyét a webhelyekkel, koppintson a Beállítások lehetőségre, és engedélyezze a Chrome számára a tartózkodási hely használatát.</translation>
 <translation id="7145599899567697473">Jelszavak mentése és automatikus kitöltése a Chrome-ban</translation>
 <translation id="7161390184744336561">A Google Chrome elavult</translation>
 <translation id="7165736900384873061">A Google Chrome QR-olvasójának használata</translation>
@@ -277,9 +281,11 @@ Az adatokat a Chrome-élmény javítására használó további beállításoké
 <translation id="722167379782941918">A Chrome speciális védelmet javasol</translation>
 <translation id="723787869754590019">A Chrome használata automatikus kitöltéshez</translation>
 <translation id="7261678641327190792">A Chrome nem tudja ellenőrizni a jelszavakat</translation>
+<translation id="7272091023280308138">Legközelebb közvetlenül a Chrome-ban nyithatja meg a linkeket anélkül, hogy először másolnia kellene az URL-eket.</translation>
 <translation id="7272930098487145294">A képek mentéséhez koppintson a Beállítások lehetőségre, hogy a Chrome hozzáadhassa őket a fotóihoz.</translation>
 <translation id="7275945473750112644">Fiókját a(z) <ph name="HOSTED_DOMAIN" /> kezeli, ezért Chrome-adatai törölve lesznek erről az eszközről</translation>
 <translation id="7284245284340063465">Ha elfelejtette az összetett jelszavát, vagy módosítani szeretné ezt a beállítást, <ph name="BEGIN_LINK" />törölje a fiókjában lévő Chrome-adatokat<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Ha kiválaszt egy javaslatot, vagy ha figyelmen kívül hagyja azt, a Chrome igazodik hozzá, hogy a jövőben relevánsabb javaslatokat jelenítsen meg Önnek.</translation>
 <translation id="7296102444587051536">Chrome iOS rendszerhez</translation>
 <translation id="7299681342915173313">Mostantól bármikor használhatja a Chrome-ot, amikor e-mailekben, dokumentumokban és más alkalmazásokban linkekre kattint.</translation>
 <translation id="7334364820047587268">Ezekhez a fiókokhoz már vannak jelszavai a Google Jelszókezelőben. Ha az alábbi jelszavak egyikének importálása mellett dönt, azzal lecseréli a meglévőt.</translation>
@@ -292,6 +298,7 @@ Az adatokat a Chrome-élmény javítására használó további beállításoké
 <translation id="7466693328838535498">Írja be a Modulok keresése mezőbe a Chrome-ot.</translation>
 <translation id="7477056987201678345">Chrome-adatok törlése…</translation>
 <translation id="7492574581995589075">Szervezete kikapcsolta a Chrome-adatok Google-fiókban való használatát és mentését. Az új könyvjelzők, jelszavak és egyebek csak erre az eszközre lesznek mentve.</translation>
+<translation id="752120807649195785">Állítsa be a Chrome-ot alapértelmezettként, hogy a linkek másolás helyett egyetlen koppintással megnyíljanak.</translation>
 <translation id="7540272326042438331">A Chrome megosztása</translation>
 <translation id="7575971113404272499">Chrome-tipp: Használja a Chrome-ot alapértelmezett böngészőként</translation>
 <translation id="7581063337314642333">A laprács megnyitása a Chrome-ban</translation>
@@ -331,13 +338,13 @@ Az adatokat a Chrome-élmény javítására használó további beállításoké
 <translation id="8245080522851805544">Az eszközhitelesítéssel megőrizheti böngészése privát jellegét, amikor bezárja a Chrome-ot.</translation>
 <translation id="8248887045858762645">Chrome-tipp</translation>
 <translation id="8265730590513812063">Chrome-menü megnyitása</translation>
+<translation id="8276803169904409881">Állítsa be a Chrome-ot alapértelmezettként, hogy azonnal megnyithassa a más alkalmazásokból származó linkeket.</translation>
 <translation id="8284376267694582021">A gyermekbiztonsági funkciók igénybevételéhez használhat gyermek számára beállított Google-fiókot, vagy használhatja a Chrome-ot fiók nélkül. <ph name="BEGIN_LINK" />További információ<ph name="END_LINK" />.</translation>
 <translation id="8317674518145175158">A fizetési módok és a címek nem lesznek titkosítva. A Chrome böngészési előzményei nem lesznek szinkronizálva.
 
 Csak az Ön összetett jelszava ismeretében tudja bárki is megtekinteni a titkosított adatait. Az összetett jelszót nem kapja meg, és nem is tárolja a Google. Ha elfelejti az összetett jelszavát, vagy módosítani szeretné ezt a beállítást, <ph name="BEGIN_LINK" />törölje a fiókjában lévő Chrome-adatokat<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Copyright <ph name="YEAR" /> Google LLC. Minden jog fenntartva.</translation>
 <translation id="8371138994040262994">Megnyitja a Chrome beállításait.</translation>
-<translation id="8375378038757507658">Használhatja a Chrome-ot, amikor üzenetekben vagy más alkalmazásokban linkekre kattint.</translation>
 <translation id="8387459386171870978">A Chrome használatának folytatása</translation>
 <translation id="8392023217086447677">Megnyitva a Chrome inkognitó módjában</translation>
 <translation id="840168496893712993">Bizonyos bővítmények a Chrome összeomlását eredményezik. Próbálja meg eltávolítani őket.</translation>
@@ -352,10 +359,12 @@ Adatai titkosítva lettek összetett jelszavával a következő időpontban: <ph
 <translation id="8544583291890527417">Értesítéseket kap a Chrome által észlelt adatvédelmi és biztonsági problémákról.</translation>
 <translation id="855027533751209304">Chrome-tipp: Rákereshet arra, amit lát</translation>
 <translation id="8558480467877843976">Mostantól mindig a Chrome-ot használhatja, amikor üzenetekben, dokumentumokban és más alkalmazásokban linkekre kattint (illetve böngészik köztük).</translation>
+<translation id="8589791109349384456">A javaslatok kikapcsolása nem befolyásolja azt, hogy a Chrome hogyan dolgozza fel az oldalcímeket és az URL-eket más funkciókhoz. Az ezekhez az adatokhoz való hozzáférést a <ph name="BEGIN_LINK" />szinkronizálási beállításokban<ph name="END_LINK" /> kezelheti.</translation>
 <translation id="8603022514504485810">A Google Jelszókezelő nem tudta ellenőrizni az összes jelszót. Próbálja újra holnap, vagy <ph name="BEGIN_LINK" />ellenőrizze jelszavait a Google-fiókjában<ph name="END_LINK" />.</translation>
 <translation id="8610372330814566250">Használhatja a Safari jelszavait, előzményeit, könyvjelzőit és bankkártyáit a Chrome-ban</translation>
 <translation id="8630122478628016441">Kapcsolja be az „Inkognitó lapok zárolása a Chrome bezárásakor” beállítást.</translation>
 <translation id="8673726683583791503">Vásárlás a Google Lens segítségével</translation>
+<translation id="869525545193934083">Teljes képernyős videó arról, hogyan állítható be a Chrome alapértelmezettként: Nyissa meg a Chrome beállításait iOS rendszeren, koppintson az „Alapértelmezett böngésző” elemre, és válassza ki a Chrome-ot.</translation>
 <translation id="8765470054473112089">Amikor Ön beír valamit a címsávba vagy a keresőmezőbe, a Chrome a beírt szöveget elküldi az alapértelmezett keresőmotornak, hogy jobb javaslatokat biztosítson. Inkognitóban ki van kapcsolva ez a funkció.</translation>
 <translation id="8772179140489533211">Értesítéseket jelenít meg a Chrome-ba való bejelentkezéshez</translation>
 <translation id="8788269841521769222">Nem kell emlékeznie erre a jelszóra. Elmenti a rendszer a fiókhoz (<ph name="EMAIL" />) kapcsolt Google Jelszókezelőbe.</translation>
@@ -369,6 +378,7 @@ Adatai titkosítva lettek összetett jelszavával a következő időpontban: <ph
 <translation id="8865415417596392024">A fiókjában található Chrome-adatok</translation>
 <translation id="8874688701962049679">Tippek arra vonatkozóan, hogy miként hozhatja ki a legtöbbet a Chrome-ból.</translation>
 <translation id="8897749957032330183">A jelszavakat ezen az eszközön menti a rendszer a Google Jelszókezelőbe.</translation>
+<translation id="898288749595466683">Elfelejtheti az URL-ek másolgatását. Állítsa be a Chrome-ot alapértelmezettként az oldalak közvetlen betöltéséhez.</translation>
 <translation id="9004772704776174843">Kijelentkezve a Chrome-ból</translation>
 <translation id="9068336935206019333">Megnyitás a Chrome inkognitó módjában</translation>
 <translation id="9082304295862405388">A Gemini használhatja az Ön pontos helyadatait a Chrome-nak már megadott engedélytől függően</translation>

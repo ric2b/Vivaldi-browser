@@ -4,6 +4,7 @@
 
 #include "components/enterprise/data_controls/core/browser/rules_service_base.h"
 
+#include "base/metrics/histogram_functions.h"
 #include "components/enterprise/data_controls/core/browser/prefs.h"
 #include "components/policy/core/common/policy_types.h"
 #include "components/prefs/pref_service.h"
@@ -43,12 +44,22 @@ Verdict RulesServiceBase::GetCopyRestrictedBySourceVerdict(
 
 Verdict RulesServiceBase::GetCopyToOSClipboardVerdict(
     const GURL& source) const {
+  // TODO(b/547920440): Replace this 1-param fallback with the
+  // 2-param version across all call sites (including iOS) to pipe the actual
+  // content size, and remove this helper.
+  return GetCopyToOSClipboardVerdict(source, std::nullopt);
+}
+
+Verdict RulesServiceBase::GetCopyToOSClipboardVerdict(
+    const GURL& source,
+    std::optional<size_t> content_size) const {
   return GetVerdict(Rule::Restriction::kClipboard,
                     {
                         .source =
                             {
                                 .url = source,
                                 .incognito = incognito_profile(),
+                                .content_size = content_size,
                             },
                         .destination =
                             {
@@ -64,7 +75,9 @@ Verdict RulesServiceBase::GetPasteFromGeminiInChromeVerdict(
                         .source =
                             {
                                 .incognito = incognito_profile(),
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
                                 .gemini_in_chrome = true,
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
                             },
                         .destination =
                             {
@@ -86,6 +99,8 @@ Verdict RulesServiceBase::GetDownloadVerdict(const GURL& download_url) const {
 }
 
 bool RulesServiceBase::BlockScreenshots(const GURL& url) const {
+  base::ScopedUmaHistogramTimer timer(
+      "Enterprise.DataControls.Screenshot.EvaluationLatency");
   return GetVerdict(Rule::Restriction::kScreenshot,
                     {
                         .source =

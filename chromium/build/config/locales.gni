@@ -222,8 +222,12 @@ if (is_chromeos) {
 }
 
 # Vivaldi removals
-extended_locales -= filter_include(extended_locales, vivaldi_platform_remove_locales)
-platform_pak_locales -= filter_include(platform_pak_locales, vivaldi_platform_remove_locales)
+if (!is_ios) {
+  extended_locales -=
+      filter_include(extended_locales, vivaldi_platform_remove_locales)
+}
+platform_pak_locales -=
+    filter_include(platform_pak_locales, vivaldi_platform_remove_locales)
 
 # List for Android locale names in .xml exports. Note: needs to stay in sync
 # with |ToAndroidLocaleName| in build/android/gyp/util/resource_utils.py.
@@ -257,6 +261,27 @@ if (is_android) {
 
 locales_without_pseudolocales = platform_pak_locales - pseudolocales
 locales_with_pseudolocales = platform_pak_locales
+
+# locales used for typical .xtb files.
+xtb_locales = all_chrome_locales - pseudolocales - [
+                "en-US",
+                "he",
+                "nb",
+              ] +
+              [
+                "iw",
+                "no",
+              ]
+if (is_ios) {
+  xtb_locales -= [
+    "es-MX",
+    "pt",
+  ]
+  xtb_locales += [
+    "es-419",
+    "pt-BR",
+  ]
+}
 
 declare_args() {
   # We want to give pseudolocales to everyone except end-users (devs & QA). Note

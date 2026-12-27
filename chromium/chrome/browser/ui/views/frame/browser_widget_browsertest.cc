@@ -4,15 +4,20 @@
 
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 
+#include <string_view>
+
+#include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/test/bind.h"
+#include "base/test/gmock_callback_support.h"
 #include "build/build_config.h"
 #include "chrome/browser/devtools/devtools_window_testing.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/themes/custom_theme_supplier.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/chrome_views_delegate.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
@@ -20,6 +25,7 @@
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/browser/web_applications/web_app_install_info.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/grit/theme_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
@@ -40,6 +46,16 @@
 #include "ui/views/views_delegate.h"
 
 namespace {
+
+class MockCustomThemeSupplier : public CustomThemeSupplier {
+ public:
+  MockCustomThemeSupplier() : CustomThemeSupplier(ThemeType::kExtension) {}
+  std::string_view extension_id() const override { return "mock_extension_id"; }
+  bool HasCustomImage(int id) const override { return id == IDR_THEME_TOOLBAR; }
+
+ protected:
+  ~MockCustomThemeSupplier() override = default;
+};
 
 ui::mojom::BrowserColorVariant GetColorVariant(
     std::optional<ui::ColorProviderKey::SchemeVariant> scheme_variant) {
@@ -97,9 +113,9 @@ IN_PROC_BROWSER_TEST_F(BrowserWidgetTest, WebAppsHasBoundsOnOpen) {
   webapps::AppId app_id = web_app::test::InstallWebApp(browser()->GetProfile(),
                                                        std::move(web_app_info));
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       web_app::LaunchWebAppBrowser(browser()->GetProfile(), app_id);
-  ASSERT_TRUE(app_browser->is_type_app());
+  ASSERT_EQ(app_browser->GetType(), BrowserWindowInterface::Type::TYPE_APP);
   app_browser->GetWindow()->Close();
 }
 
@@ -143,9 +159,12 @@ IN_PROC_BROWSER_TEST_F(BrowserWidgetTest, ChildWidgetsReceiveThemeUpdates) {
   // Propagate a browser theme change notification to the root BrowserWidget
   // widget and ensure the child widget is forwarded the theme change
   // notification.
-  EXPECT_CALL(widget_child_observer, OnWidgetThemeChanged(testing::_)).Times(1);
+  base::RunLoop run_loop;
+  EXPECT_CALL(widget_child_observer, OnWidgetThemeChanged(testing::_))
+      .WillOnce(base::test::RunClosure(run_loop.QuitClosure()));
   static_cast<BrowserWidget*>(browser_view->GetWidget())
       ->UserChangedTheme(BrowserThemeChangeType::kBrowserTheme);
+  run_loop.Run();
 }
 
 // Regression test for crbug.com/40070763. Ensures that browser theme change
@@ -182,7 +201,8 @@ class BrowserWidgetColorProviderTest : public BrowserWidgetTest {
   }
 
  protected:
-  ui::ColorProviderKey GetColorProviderKey(Browser* browser) {
+  ui::ColorProviderKey GetColorProviderKey(
+      const BrowserWindowInterface* browser) {
     return GetBrowserWidget(browser)->GetColorProviderKeyForTesting();
   }
 
@@ -195,6 +215,11 @@ class BrowserWidgetColorProviderTest : public BrowserWidgetTest {
   // Sets the `kUserColor` pref for the `profile`.
   void SetUserColor(Profile* profile, std::optional<SkColor> user_color) {
     GetThemeService(profile)->SetUserColor(user_color);
+  }
+
+  void SwapThemeSupplier(Profile* profile,
+                         scoped_refptr<CustomThemeSupplier> theme_supplier) {
+    GetThemeService(profile)->SwapThemeSupplier(theme_supplier);
   }
 
   // Sets the `kGrayscaleThemeEnabled` pref for the `profile`.
@@ -213,7 +238,7 @@ class BrowserWidgetColorProviderTest : public BrowserWidgetTest {
     GetThemeService(profile)->SetBrowserColorVariant(color_variant);
   }
 
-  BrowserWidget* GetBrowserWidget(Browser* browser) {
+  BrowserWidget* GetBrowserWidget(const BrowserWindowInterface* browser) {
     return static_cast<BrowserWidget*>(
         BrowserView::GetBrowserViewForBrowser(browser)->GetWidget());
   }
@@ -264,7 +289,7 @@ IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
 IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
                        IncognitoAlwaysDarkMode) {
   // Create an incognito browser.
-  Browser* incognito_browser = CreateIncognitoBrowser(profile());
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser(profile());
 
   // The incognito browser should reflect the dark color mode irrespective of
   // the current BrowserColorScheme.
@@ -355,7 +380,7 @@ IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
 IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
                        IncognitoAlwaysIgnoresUserColor) {
   // Create an incognito browser.
-  Browser* incognito_browser = CreateIncognitoBrowser(profile());
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser(profile());
   views::Widget* incognito_browser_frame = GetBrowserWidget(incognito_browser);
 
   // Set the user color in both the OS and the profile pref.
@@ -402,7 +427,7 @@ IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
 IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
                        IncognitoIsAlwaysGrayscale) {
   // Create an incognito browser.
-  Browser* incognito_browser = CreateIncognitoBrowser(profile());
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser(profile());
 
   // Set the is_grayscale pref to false. The incognito browser should force the
   // is_grayscale setting to true.
@@ -513,4 +538,46 @@ IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
 
   EXPECT_EQ(ui::ColorProviderKey::UserColorSource::kBaseline,
             GetColorProviderKey(browser()).user_color_source);
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
+                       UserColorOverrideStripsCustomTheme) {
+  // Install an autogenerated theme so custom_theme is set.
+  ThemeService* theme_service = ThemeServiceFactory::GetForProfile(profile());
+  constexpr SkColor kAutogeneratedColor = SkColorSetRGB(100, 100, 100);
+  theme_service->BuildAutogeneratedThemeFromColor(kAutogeneratedColor);
+
+  auto key = GetColorProviderKey(browser());
+  EXPECT_NE(nullptr, key.custom_theme);
+
+  // Set user_color_override on the BrowserWidget.
+  constexpr SkColor kOverrideColor = SkColorSetRGB(50, 50, 50);
+  GetBrowserWidget(browser())->SetUserColorOverride(kOverrideColor);
+
+  key = GetColorProviderKey(browser());
+  EXPECT_EQ(nullptr, key.custom_theme);
+  EXPECT_EQ(ui::ColorProviderKey::UserColorSource::kAccent,
+            key.user_color_source);
+  EXPECT_EQ(kOverrideColor, key.user_color);
+
+  // Clear the override and verify custom_theme is restored.
+  GetBrowserWidget(browser())->SetUserColorOverride(std::nullopt);
+  key = GetColorProviderKey(browser());
+  EXPECT_NE(nullptr, key.custom_theme);
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserWidgetColorProviderTest,
+                       FocusModeThemeProviderSuppressesCustomImage) {
+  SwapThemeSupplier(profile(), base::MakeRefCounted<MockCustomThemeSupplier>());
+
+  EXPECT_TRUE(GetBrowserWidget(browser())->GetThemeProvider()->HasCustomImage(
+      IDR_THEME_TOOLBAR));
+
+  GetBrowserWidget(browser())->SetUserColorOverride(SK_ColorBLUE);
+  EXPECT_FALSE(GetBrowserWidget(browser())->GetThemeProvider()->HasCustomImage(
+      IDR_THEME_TOOLBAR));
+
+  GetBrowserWidget(browser())->SetUserColorOverride(std::nullopt);
+  EXPECT_TRUE(GetBrowserWidget(browser())->GetThemeProvider()->HasCustomImage(
+      IDR_THEME_TOOLBAR));
 }

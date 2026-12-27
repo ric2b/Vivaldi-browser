@@ -16,7 +16,7 @@ source_set("system_web_apps") {
 
   deps = [
     "//base",
-    "//chrome/browser/ash/browser_delegate",
+    "//chromeos/ash/components/browser_delegate",
     "//chromeos/ash/components/system_web_apps:system_web_app_type",
     "//components/services/app_service",
     "//components/webapps/common",
@@ -89,6 +89,7 @@ source_set("impl") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui",
     "//chrome/browser/ui/ash/multi_user",
+    "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/ui/web_applications",
     "//chrome/browser/ui/web_applications:launch_utils",
     "//chrome/browser/ui/webui:theme_source",

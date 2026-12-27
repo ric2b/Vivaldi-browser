@@ -407,7 +407,7 @@ bool TlsServerHandshaker::ValidateAddressToken(absl::string_view token) const {
   auto cached_network_params = std::make_unique<CachedNetworkParameters>();
   reason = crypto_config_->ValidateSourceAddressTokens(
       tokens, session()->connection()->effective_peer_address().host(),
-      session()->connection()->clock()->WallNow(), cached_network_params.get());
+      session()->connection()->clock()->WallNow(), *cached_network_params);
   if (reason != HANDSHAKE_OK) {
     QUIC_DLOG(WARNING) << "Failed to validate source address token: "
                        << CryptoUtils::HandshakeFailureReasonToString(reason);
@@ -636,6 +636,10 @@ void TlsServerHandshaker::SetWriteSecret(
     }
     crypto_negotiated_params_->key_exchange_group = SSL_get_curve_id(ssl());
     crypto_negotiated_params_->encrypted_client_hello = SSL_ech_accepted(ssl());
+#if BORINGSSL_API_VERSION >= 41
+    crypto_negotiated_params_->signature_algorithm_used =
+        SSL_get_signature_algorithm_used(ssl());
+#endif
   }
   TlsHandshaker::SetWriteSecret(level, cipher, write_secret);
 }

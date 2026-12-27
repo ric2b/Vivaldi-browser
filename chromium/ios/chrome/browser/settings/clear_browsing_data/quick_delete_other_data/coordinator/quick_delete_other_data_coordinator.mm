@@ -39,10 +39,17 @@
 #pragma mark - ChromeCoordinator
 
 - (void)start {
+
+#if defined(VIVALDI_BUILD)
+  // Like the parent browsing data page, use the original profile when opened
+  // from a private browser.
+  ProfileIOS* profile = self.profile->GetOriginalProfile();
+#else
   ProfileIOS* profile = self.profile;
   // The "Quick Delete Other Data" page is only available on the regular
   // browser.
   CHECK(!profile->IsOffTheRecord());
+#endif  // End Vivaldi
 
   _mediator = [[QuickDeleteOtherDataMediator alloc]
       initWithAuthenticationService:AuthenticationServiceFactory::GetForProfile(

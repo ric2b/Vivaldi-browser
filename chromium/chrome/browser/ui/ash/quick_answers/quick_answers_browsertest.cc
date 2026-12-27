@@ -48,6 +48,7 @@
 #include "components/omnibox/browser/vector_icons.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #include "services/network/test/test_url_loader_factory.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -76,7 +77,7 @@ namespace {
 
 constexpr char kTestQuery[] = "test";
 constexpr int kCursorXToOverlapWithANotification = 630;
-constexpr int kCursorYToOverlapWithANotification = 400;
+constexpr int kCursorYToOverlapWithANotification = 350;
 
 constexpr char kTestNotificationId[] = "id";
 constexpr char16_t kTestNotificationTitle[] = u"title";

@@ -230,6 +230,15 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
         assert.exists(colorSwatches.find(colorSwatch => colorSwatch.nextElementSibling?.textContent === 'blue'));
       });
 
+      it('should show color mix swatch without an interpolation method', () => {
+        const stylePropertyTreeElement = getTreeElement('color', 'color-mix(red, blue)');
+        stylePropertyTreeElement.updateTitle();
+
+        const colorMixSwatch = stylePropertyTreeElement.valueElement?.querySelector('devtools-color-mix-swatch');
+        assert.exists(colorMixSwatch);
+        assert.strictEqual(colorMixSwatch.getText(), 'color-mix(red, blue)');
+      });
+
       it('should show color mix swatch when color-mix is used with a known variable as color', () => {
         const stylePropertyTreeElement = getTreeElement('color', 'color-mix(in srgb, var(--a), var(--b))');
         stylePropertyTreeElement.updateTitle();
@@ -1981,6 +1990,75 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
     });
   });
 
+  describe('PositionAreaRenderer', () => {
+    it('renders a trigger button for position-area property', () => {
+      const stylePropertyTreeElement = getTreeElement('position-area', 'bottom right');
+      stylePropertyTreeElement.updateTitle();
+      assert.exists(stylePropertyTreeElement.valueElement);
+      const icon = stylePropertyTreeElement.valueElement.querySelector('devtools-icon.position-area-swatch-icon');
+      assert.exists(icon);
+    });
+
+    it('does not render trigger button for invalid position-area values', () => {
+      const stylePropertyTreeElement = getTreeElement('position-area', 'foo bar');
+      stylePropertyTreeElement.updateTitle();
+      assert.exists(stylePropertyTreeElement.valueElement);
+      const icon = stylePropertyTreeElement.valueElement.querySelector('devtools-icon.position-area-swatch-icon');
+      assert.isNull(icon);
+    });
+
+    it('opens PositionAreaEditor popover when button is clicked', async () => {
+      const stylePropertyTreeElement = getTreeElement('position-area', 'bottom right');
+      stylePropertyTreeElement.updateTitle();
+      assert.exists(stylePropertyTreeElement.valueElement);
+      const icon = stylePropertyTreeElement.valueElement.querySelector('devtools-icon.position-area-swatch-icon');
+      assert.exists(icon);
+      const popoverHelper = stylePropertyTreeElement.stylesContainer().swatchPopoverHelper();
+      const showSpy = sinon.spy(popoverHelper, 'show');
+      icon.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      sinon.assert.calledOnce(showSpy);
+      const editor = showSpy.firstCall.args[0];
+      assert.instanceOf(editor, InlineEditor.PositionAreaEditor.PositionAreaEditor);
+      assert.isTrue(popoverHelper.isShowing());
+      assert.isAbove(editor.contentElement.childElementCount, 0);
+
+      icon.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      assert.isFalse(popoverHelper.isShowing());
+    });
+
+    it('consumes mousedown event on the trigger button', () => {
+      const stylePropertyTreeElement = getTreeElement('position-area', 'bottom right');
+      stylePropertyTreeElement.updateTitle();
+      assert.exists(stylePropertyTreeElement.valueElement);
+      const icon = stylePropertyTreeElement.valueElement.querySelector('devtools-icon.position-area-swatch-icon');
+      assert.exists(icon);
+      const mousedownEvent = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+      const consumeSpy = sinon.spy(mousedownEvent, 'consume');
+      icon.dispatchEvent(mousedownEvent);
+      sinon.assert.calledOnce(consumeSpy);
+    });
+
+    it('updates style when position area changes', async () => {
+      const stylePropertyTreeElement = getTreeElement('position-area', 'bottom right');
+      renderElementIntoDOM(stylePropertyTreeElement.listItemElement, {allowMultipleChildren: true});
+      stylePropertyTreeElement.updateTitle();
+      assert.exists(stylePropertyTreeElement.valueElement);
+      const icon = stylePropertyTreeElement.valueElement.querySelector('devtools-icon.position-area-swatch-icon');
+      assert.exists(icon);
+      const popoverHelper = stylePropertyTreeElement.stylesContainer().swatchPopoverHelper();
+      const showSpy = sinon.spy(popoverHelper, 'show');
+      icon.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      sinon.assert.calledOnce(showSpy);
+      const editor = showSpy.firstCall.args[0];
+      assert.instanceOf(editor, InlineEditor.PositionAreaEditor.PositionAreaEditor);
+      const applyStyleTextSpy = sinon.spy(stylePropertyTreeElement, 'applyStyleText');
+      const newArea = InlineEditor.PositionAreaEditor.parsePositionArea('top left');
+      assert.exists(newArea);
+      editor.dispatchEventToListeners(InlineEditor.PositionAreaEditor.Events.POSITION_AREA_CHANGED, newArea);
+      sinon.assert.calledOnceWithExactly(applyStyleTextSpy, 'position-area: top left', false);
+    });
+  });
+
   describe('PositionTryRenderer', () => {
     it('renders the position-try fallback values with correct styles', () => {
       sinon.stub(matchedStyles, 'activePositionFallbackIndex').returns(1);
@@ -2333,7 +2411,6 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
         'row-name',
         'row-name-2',
         'auto',
-        'none',
         'inherit',
         'initial',
         'revert',
@@ -2354,7 +2431,6 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
         'col-name',
         'col-name-2',
         'auto',
-        'none',
         'inherit',
         'initial',
         'revert',
@@ -2376,7 +2452,6 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
         'area-name-b',
         'area-name-c',
         'auto',
-        'none',
         'inherit',
         'initial',
         'revert',
@@ -2421,7 +2496,7 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
       stylePropertyTreeElement.startEditingValue();
       const autocompletions = await suggestions();
       assert.includeMembers(autocompletions.map(({text}) => text), [
-        'fill',
+        'fill 10%',
       ]);
     });
 
@@ -2433,8 +2508,7 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
       stylePropertyTreeElement.startEditingValue();
       const autocompletions = await suggestions();
       assert.includeMembers(autocompletions.map(({text}) => text), [
-        'auto',
-        'fill',
+        'fill 10%',
         'image-set(url("") 1x, url("") 2x)',
         'cross-fade(url("") 50%, url("") 50%)',
       ]);
@@ -2773,6 +2847,31 @@ describeWithEnvironment('StylePropertyTreeElement', () => {
     section.propertiesTreeOutline.appendChild(stylePropertyTreeElement);
 
     sinon.assert.calledOnce(trackForLazyRenderingSpy);
+  });
+
+  it('untracks and eagerly renders when starting editing on a lazily rendered property', () => {
+    sinon.stub(stylesSidebarPane, 'shouldRenderLazily').returns(true);
+    const untrackForLazyRenderingSpy = sinon.spy(stylesSidebarPane, 'untrackForLazyRendering');
+
+    const property = addProperty('color', 'red');
+    const section = new Elements.StylePropertiesSection.StylePropertiesSection(
+        stylesSidebarPane, matchedStyles, property.ownerStyle, 0, null, null, null);
+    const stylePropertyTreeElement = new Elements.StylePropertyTreeElement.StylePropertyTreeElement({
+      stylesContainer: stylesSidebarPane,
+      section,
+      matchedStyles,
+      property,
+      isShorthand: false,
+      inherited: false,
+      overloaded: false,
+      newProperty: false,
+    });
+    section.propertiesTreeOutline.appendChild(stylePropertyTreeElement);
+    renderElementIntoDOM(section.element);
+
+    stylePropertyTreeElement.startEditingName();
+
+    sinon.assert.calledOnce(untrackForLazyRenderingSpy);
   });
 
   it('applies overflow-wrap: break-word to tree outline list items for long values', () => {

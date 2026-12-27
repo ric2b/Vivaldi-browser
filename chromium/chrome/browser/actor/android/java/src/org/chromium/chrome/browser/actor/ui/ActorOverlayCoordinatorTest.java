@@ -11,7 +11,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.transition.Transition;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -19,6 +23,7 @@ import android.view.PointerIcon;
 import android.view.View;
 import android.view.View.OnClickListener;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewStub;
 import android.widget.FrameLayout;
 
@@ -34,11 +39,12 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 
 import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
+import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -50,6 +56,7 @@ import org.chromium.chrome.browser.actor.ui.ActorUiTabController.ActorOverlaySta
 import org.chromium.chrome.browser.actor.ui.ActorUiTabController.HandoffButtonState;
 import org.chromium.chrome.browser.actor.ui.ActorUiTabController.UiTabState;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
+import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsVisibilityManager;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicEnabling;
@@ -70,10 +77,10 @@ import org.chromium.ui.modelutil.PropertyModel;
 
 /** Tests for {@link ActorOverlayCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @EnableFeatures(ChromeFeatureList.GLIC)
 public class ActorOverlayCoordinatorTest {
     @Mock private ViewStub mViewStub;
+    @Mock private ViewStub mHandoffButtonStub;
     @Mock private TabModelSelector mTabModelSelector;
     @Mock private BrowserControlsVisibilityManager mBrowserControlsVisibilityManager;
     @Mock private Tab mTab;
@@ -87,7 +94,10 @@ public class ActorOverlayCoordinatorTest {
     @Captor private ArgumentCaptor<TabObserver> mTabObserverCaptor;
     @Captor private ArgumentCaptor<ActorKeyedService.Observer> mActorObserverCaptor;
 
+    private FrameLayout mContainer;
     private ActorOverlayView mView;
+    private ActorHandoffButtonView mHandoffButtonView;
+    private Activity mActivity;
     private static final int TAB_ID = 123;
 
     private ActorUiTabController mTabController;
@@ -96,6 +106,8 @@ public class ActorOverlayCoordinatorTest {
     private SettableNullableObservableSupplier<Tab> mCurrentTabSupplier;
     private UserDataHost mUserDataHost;
     private SettableMonotonicObservableSupplier<LayoutManager> mLayoutManagerSupplier;
+    private final SettableNonNullObservableSupplier<Boolean> mOmniboxFocusStateSupplier =
+            ObservableSuppliers.createNonNull(false);
     private SettableMonotonicObservableSupplier<Profile> mProfileSupplier;
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
@@ -103,17 +115,45 @@ public class ActorOverlayCoordinatorTest {
     @Before
     public void setUp() {
         GlicEnabling.setEnabledForTesting(true);
-        Activity activity = Robolectric.buildActivity(Activity.class).get();
-        activity.setTheme(R.style.Theme_BrowserUI_DayNight);
-        ActorOverlayView realView =
-                (ActorOverlayView)
-                        LayoutInflater.from(activity).inflate(R.layout.actor_overlay, null);
-        realView.setLayoutParams(
+        mActivity = Robolectric.buildActivity(Activity.class).get();
+        mActivity.setTheme(R.style.Theme_BrowserUI_DayNight);
+        FrameLayout realContainer =
+                (FrameLayout) LayoutInflater.from(mActivity).inflate(R.layout.actor_overlay, null);
+        realContainer.setLayoutParams(
                 new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mContainer = Mockito.spy(realContainer);
+
+        ActorOverlayView realView = mContainer.findViewById(R.id.actor_overlay_scrim);
         mView = Mockito.spy(realView);
-        Mockito.when(mViewStub.getContext()).thenReturn(activity);
-        Mockito.when(mViewStub.inflate()).thenReturn(mView);
+        Mockito.doReturn(mView).when(mContainer).findViewById(R.id.actor_overlay_scrim);
+
+        ActorHandoffButtonView realButtonView =
+                (ActorHandoffButtonView)
+                        LayoutInflater.from(mActivity).inflate(R.layout.actor_handoff_button, null);
+        FrameLayout.LayoutParams buttonLp =
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        realButtonView.setLayoutParams(buttonLp);
+        mHandoffButtonView = Mockito.spy(realButtonView);
+
+        Mockito.doReturn(mHandoffButtonStub)
+                .when(mContainer)
+                .findViewById(R.id.actor_handoff_button_stub);
+        Mockito.when(mHandoffButtonStub.getContext()).thenReturn(mActivity);
+        Mockito.when(mHandoffButtonStub.inflate())
+                .thenAnswer(
+                        inv -> {
+                            if (mHandoffButtonView.getParent() == null) {
+                                mContainer.addView(mHandoffButtonView);
+                            }
+                            return mHandoffButtonView;
+                        });
+
+        Mockito.when(mViewStub.getContext()).thenReturn(mActivity);
+        Mockito.when(mViewStub.inflate()).thenReturn(mContainer);
 
         mTabObscuringHandler = new TabObscuringHandler();
         mUserDataHost = new UserDataHost();
@@ -148,6 +188,7 @@ public class ActorOverlayCoordinatorTest {
                         mBackPressHandlerRegistry,
                         mLayoutManagerSupplier,
                         mProfileSupplier,
+                        mOmniboxFocusStateSupplier,
                         mSideUiStateProvider);
         mLayoutManagerSupplier.set(mLayoutManager);
     }
@@ -442,6 +483,47 @@ public class ActorOverlayCoordinatorTest {
     }
 
     @Test
+    public void testUpdateCanShowOverlayOnContentChanged() {
+        verify(mTab).addObserver(mTabObserverCaptor.capture());
+
+        ActorUiTabController tabController = ActorUiTabController.from(mTab);
+        tabController.onUiTabStateChange(
+                new UiTabState(
+                        /* tabId= */ TAB_ID,
+                        /* actorOverlay= */ new ActorOverlayState(
+                                /* isActive= */ true,
+                                /* borderGlowVisible= */ false,
+                                /* mouseDown= */ false),
+                        /* handoffButton= */ new HandoffButtonState(
+                                /* isActive= */ true, /* controller= */ 0),
+                        /* tabIndicator= */ 0,
+                        /* borderGlowVisible= */ false));
+
+        // Tab starts on a native page (e.g. NTP). Overlay and handoff button should be hidden.
+        Mockito.when(mTab.isNativePage()).thenReturn(true);
+        clearInvocations(mView);
+        mTabObserverCaptor.getValue().onContentChanged(mTab);
+        verify(mView).setVisibility(View.GONE);
+        Assert.assertFalse(mCoordinator.getModelForTesting().get(ActorOverlayProperties.VISIBLE));
+        Assert.assertFalse(
+                mCoordinator
+                        .getModelForTesting()
+                        .get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
+
+        // Tab navigates away from the native page to a web page. Overlay and handoff button should
+        // become visible immediately on content change.
+        Mockito.when(mTab.isNativePage()).thenReturn(false);
+        clearInvocations(mView);
+        mTabObserverCaptor.getValue().onContentChanged(mTab);
+        verify(mView).setVisibility(View.VISIBLE);
+        Assert.assertTrue(mCoordinator.getModelForTesting().get(ActorOverlayProperties.VISIBLE));
+        Assert.assertTrue(
+                mCoordinator
+                        .getModelForTesting()
+                        .get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
+    }
+
+    @Test
     public void testTabSwitchToNullHidesOverlay() {
         mCurrentTabSupplier.set(mTab);
 
@@ -659,14 +741,21 @@ public class ActorOverlayCoordinatorTest {
 
         observerCaptor.getValue().onTopControlsHeightChanged(100, 0);
         observerCaptor.getValue().onBottomControlsHeightChanged(50, 0);
+        observerCaptor.getValue().onControlsPositionChanged(ControlsPosition.BOTTOM);
 
         Assert.assertEquals(
                 100, mCoordinator.getModelForTesting().get(ActorOverlayProperties.TOP_MARGIN));
         Assert.assertEquals(
                 50, mCoordinator.getModelForTesting().get(ActorOverlayProperties.BOTTOM_MARGIN));
+        Assert.assertEquals(
+                ControlsPosition.BOTTOM,
+                mCoordinator.getModelForTesting().get(ActorOverlayProperties.CONTROLS_POSITION));
 
         mCoordinator.showOverlayForTesting(true);
-        verify(mView, Mockito.atLeastOnce()).setMargins(0, 100, 0, 50);
+        verify(mView, Mockito.atLeastOnce()).setMargins(0, 100, 0, 0);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mContainer.getLayoutParams();
+        Assert.assertEquals(50, lp.bottomMargin);
+        Assert.assertEquals(0, lp.topMargin);
     }
 
     @Test
@@ -686,9 +775,9 @@ public class ActorOverlayCoordinatorTest {
 
     @Test
     public void testTakeOverTaskButtonVisibility() {
-        View button = mView.findViewById(R.id.take_over_task_button);
+        View button = mHandoffButtonView.findViewById(R.id.take_over_task_button);
         Assert.assertNotNull(button);
-        Assert.assertEquals(View.GONE, button.getVisibility());
+        Assert.assertEquals(View.GONE, mHandoffButtonView.getVisibility());
 
         mCurrentTabSupplier.set(mTab);
 
@@ -707,7 +796,7 @@ public class ActorOverlayCoordinatorTest {
                 mCoordinator
                         .getModelForTesting()
                         .get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
-        Assert.assertEquals(View.VISIBLE, button.getVisibility());
+        Assert.assertEquals(View.VISIBLE, mHandoffButtonView.getVisibility());
 
         // State 2: handoff button becomes inactive
         UiTabState stateWithInactiveHandoff =
@@ -724,7 +813,80 @@ public class ActorOverlayCoordinatorTest {
                 mCoordinator
                         .getModelForTesting()
                         .get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
-        Assert.assertEquals(View.GONE, button.getVisibility());
+        Assert.assertEquals(View.GONE, mHandoffButtonView.getVisibility());
+    }
+
+    @Test
+    public void testOmniboxFocusHidesOverlayAndTakeOverButton() {
+        mCurrentTabSupplier.set(mTab);
+        Mockito.when(mLayoutManager.getActiveLayoutType()).thenReturn(LayoutType.BROWSING);
+
+        UiTabState activeState =
+                new UiTabState(
+                        TAB_ID,
+                        new ActorOverlayState(true, false, false),
+                        new HandoffButtonState(true, 0),
+                        0,
+                        false);
+        mTabController.onUiTabStateChange(activeState);
+
+        PropertyModel model = mCoordinator.getModelForTesting();
+        Assert.assertTrue(model.get(ActorOverlayProperties.VISIBLE));
+        Assert.assertTrue(model.get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
+
+        // Focusing the omnibox draws the suggestions list above the overlay, so the overlay glow
+        // and the handoff button must be suppressed.
+        mOmniboxFocusStateSupplier.set(true);
+
+        Assert.assertFalse(model.get(ActorOverlayProperties.VISIBLE));
+        Assert.assertFalse(model.get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
+
+        // Unfocusing restores both.
+        mOmniboxFocusStateSupplier.set(false);
+
+        Assert.assertTrue(model.get(ActorOverlayProperties.VISIBLE));
+        Assert.assertTrue(model.get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
+    }
+
+    @Test
+    public void testButtonDrawnFirstThenOverlayDrawn() {
+        mCurrentTabSupplier.set(mTab);
+
+        // State 1: handoff button is active while overlay is inactive.
+        UiTabState stateWithButtonOnly =
+                new UiTabState(
+                        TAB_ID,
+                        new ActorOverlayState(/* isActive= */ false, false, false),
+                        new HandoffButtonState(/* isActive= */ true, 0),
+                        0,
+                        false);
+        mTabController.onUiTabStateChange(stateWithButtonOnly);
+
+        // Overlay and button should not be inflated yet.
+        Assert.assertFalse(mCoordinator.isViewInflatedForTesting());
+        verify(mViewStub, Mockito.never()).inflate();
+        verify(mHandoffButtonStub, Mockito.never()).inflate();
+        Assert.assertTrue(
+                mCoordinator
+                        .getModelForTesting()
+                        .get(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE));
+
+        // State 2: overlay also becomes active.
+        UiTabState stateWithBothActive =
+                new UiTabState(
+                        TAB_ID,
+                        new ActorOverlayState(/* isActive= */ true, false, false),
+                        new HandoffButtonState(/* isActive= */ true, 0),
+                        0,
+                        false);
+        mTabController.onUiTabStateChange(stateWithBothActive);
+
+        // Both overlay view and handoff button view should now be inflated and visible.
+        Assert.assertTrue(mCoordinator.isViewInflatedForTesting());
+        verify(mViewStub, Mockito.times(1)).inflate();
+        verify(mHandoffButtonStub, Mockito.times(1)).inflate();
+        Assert.assertNull(mCoordinator.getHandoffButtonStubForTesting());
+        Assert.assertEquals(View.VISIBLE, mHandoffButtonView.getVisibility());
     }
 
     @Test
@@ -746,10 +908,13 @@ public class ActorOverlayCoordinatorTest {
     }
 
     @Test
-    public void testHoverStateWithTakeOverTaskButton() {
-        View button = mView.getTakeOverButton();
+    public void testHoverStateWithHandoffButton() {
+        if (mHandoffButtonView.getParent() == null) {
+            mView.addView(mHandoffButtonView);
+        }
+        View button = mHandoffButtonView.getButton();
         Assert.assertNotNull(button);
-        button.setVisibility(View.VISIBLE);
+        mHandoffButtonView.setVisibility(View.VISIBLE);
 
         // Measure and layout so children have bounds.
         mView.measure(
@@ -768,16 +933,20 @@ public class ActorOverlayCoordinatorTest {
         mView.refreshDrawableState();
         Assert.assertTrue(hasStateHovered(mView.getDrawableState()));
 
-        // Hovering over the take over button (ActorOverlayView itself is no longer hovered).
+        // Hovering over the take over button inside the overlay view.
         mView.setHovered(false);
-        float buttonX = button.getX() + button.getWidth() / 2f;
-        float buttonY = button.getY() + button.getHeight() / 2f;
+        float buttonX = mHandoffButtonView.getX() + button.getX() + button.getWidth() / 2f;
+        float buttonY = mHandoffButtonView.getY() + button.getY() + button.getHeight() / 2f;
         dispatchHover(mView, MotionEvent.ACTION_HOVER_ENTER, buttonX, buttonY);
         Assert.assertTrue(hasStateHovered(mView.getDrawableState()));
 
         // Exiting hover completely.
         dispatchHover(mView, MotionEvent.ACTION_HOVER_EXIT, -1f, -1f);
         Assert.assertFalse(hasStateHovered(mView.getDrawableState()));
+
+        // Touch event outside the button should not be consumed.
+        MotionEvent touchEvent = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 2f, 2f, 0);
+        Assert.assertFalse(mHandoffButtonView.onTouchEvent(touchEvent));
     }
 
     @Test
@@ -877,7 +1046,7 @@ public class ActorOverlayCoordinatorTest {
 
         PointerIcon expectedButtonIcon =
                 PointerIcon.getSystemIcon(mView.getContext(), PointerIcon.TYPE_HAND);
-        Assert.assertEquals(expectedButtonIcon, mView.getTakeOverButton().getPointerIcon());
+        Assert.assertEquals(expectedButtonIcon, mHandoffButtonView.getButton().getPointerIcon());
     }
 
     @Test
@@ -889,20 +1058,23 @@ public class ActorOverlayCoordinatorTest {
         Assert.assertNotNull(observer);
 
         SideUiCoordinator.SideUiSpecs specs = new SideUiCoordinator.SideUiSpecs(120, 80);
+        SideUiCoordinator.UiUpdateRequest request =
+                SideUiCoordinator.UiUpdateRequest.getRequestForTesting(
+                        /* suppressAnimations= */ true);
 
         // Test onSideUiSpecsChanged updates margins in model
-        observer.onSideUiSpecsChanged(specs);
+        observer.onSideUiSpecsChanged(specs, request);
 
         PropertyModel model = mCoordinator.getModelForTesting();
         Assert.assertEquals(120, model.get(ActorOverlayProperties.LEFT_MARGIN));
         Assert.assertEquals(80, model.get(ActorOverlayProperties.RIGHT_MARGIN));
 
         // Test onPreSideUiSpecsChange returns null when view is not visible / not inflated
-        Assert.assertNull(observer.onPreSideUiSpecsChange(specs));
+        Assert.assertNull(observer.onPreSideUiSpecsChange(specs, request));
 
         // Test onPreSideUiSpecsChange returns transition when visible
         mCoordinator.showOverlayForTesting(true);
-        Transition transition = observer.onPreSideUiSpecsChange(specs);
+        Transition transition = observer.onPreSideUiSpecsChange(specs, request);
         Assert.assertNotNull(transition);
     }
 
@@ -918,6 +1090,7 @@ public class ActorOverlayCoordinatorTest {
                         mBackPressHandlerRegistry,
                         mLayoutManagerSupplier,
                         mProfileSupplier,
+                        mOmniboxFocusStateSupplier,
                         /* sideUiStateProvider= */ null);
 
         PropertyModel model = coordinator.getModelForTesting();
@@ -954,13 +1127,175 @@ public class ActorOverlayCoordinatorTest {
         // Verify view is now inflated and all buffered properties are bound.
         Assert.assertTrue(mCoordinator.isViewInflatedForTesting());
         verify(mViewStub, Mockito.times(1)).inflate();
-        verify(mView, Mockito.atLeastOnce()).setMargins(20, 30, 40, 50);
-        View takeOverButton = mView.findViewById(R.id.take_over_task_button);
-        Assert.assertEquals(View.VISIBLE, takeOverButton.getVisibility());
+        verify(mView, Mockito.atLeastOnce()).setMargins(0, 30, 0, 0);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mContainer.getLayoutParams();
+        Assert.assertEquals(20, lp.leftMargin);
+        Assert.assertEquals(0, lp.topMargin);
+        Assert.assertEquals(40, lp.rightMargin);
+        Assert.assertEquals(50, lp.bottomMargin);
+        verify(mHandoffButtonStub, Mockito.times(1)).inflate();
+        Assert.assertNull(mCoordinator.getHandoffButtonStubForTesting());
+        Assert.assertEquals(View.VISIBLE, mHandoffButtonView.getVisibility());
 
         // Verify subsequent updates while inflated propagate directly to the view.
         model.set(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE, false);
-        Assert.assertEquals(View.GONE, takeOverButton.getVisibility());
+        Assert.assertEquals(View.GONE, mHandoffButtonView.getVisibility());
+    }
+
+    @Test
+    public void testHandoffButtonLayout_ControlsPositionTop() {
+        mCoordinator.showOverlayForTesting(true);
+        PropertyModel model = mCoordinator.getModelForTesting();
+        model.set(ActorOverlayProperties.TOP_MARGIN, 100);
+        model.set(ActorOverlayProperties.CONTROLS_POSITION, ControlsPosition.TOP);
+        model.set(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE, true);
+
+        int buttonContainerHeight =
+                mActivity.getResources().getDimensionPixelSize(R.dimen.actor_overlay_button_height)
+                        + 2
+                                * mActivity
+                                        .getResources()
+                                        .getDimensionPixelSize(
+                                                R.dimen.actor_overlay_button_glow_padding);
+        int expectedTopMargin = 100 - buttonContainerHeight / 2;
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(expectedTopMargin, lp.topMargin);
+    }
+
+    @Test
+    public void testHandoffButtonLayout_ControlsPositionBottom() {
+        mCoordinator.showOverlayForTesting(true);
+        PropertyModel model = mCoordinator.getModelForTesting();
+        model.set(ActorOverlayProperties.CONTROLS_POSITION, ControlsPosition.BOTTOM);
+        model.set(ActorOverlayProperties.TOP_MARGIN, 0);
+        model.set(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE, true);
+
+        int glowPadding =
+                mActivity
+                        .getResources()
+                        .getDimensionPixelSize(R.dimen.actor_overlay_button_glow_padding);
+        int marginTop =
+                mActivity
+                        .getResources()
+                        .getDimensionPixelSize(R.dimen.actor_overlay_button_margin_top);
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(marginTop - glowPadding, lp.topMargin);
+    }
+
+    @Test
+    public void testHandoffButtonLayout_ControlsPositionChanged() {
+        mCoordinator.showOverlayForTesting(true);
+        PropertyModel model = mCoordinator.getModelForTesting();
+        model.set(ActorOverlayProperties.TOP_MARGIN, 100);
+        model.set(ActorOverlayProperties.CONTROLS_POSITION, ControlsPosition.TOP);
+        model.set(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE, true);
+
+        int buttonContainerHeight =
+                mActivity.getResources().getDimensionPixelSize(R.dimen.actor_overlay_button_height)
+                        + 2
+                                * mActivity
+                                        .getResources()
+                                        .getDimensionPixelSize(
+                                                R.dimen.actor_overlay_button_glow_padding);
+        int expectedTopMargin = 100 - buttonContainerHeight / 2;
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(expectedTopMargin, lp.topMargin);
+
+        // Switch to bottom controls.
+        model.set(ActorOverlayProperties.CONTROLS_POSITION, ControlsPosition.BOTTOM);
+        model.set(ActorOverlayProperties.TOP_MARGIN, 0);
+
+        int glowPadding =
+                mActivity
+                        .getResources()
+                        .getDimensionPixelSize(R.dimen.actor_overlay_button_glow_padding);
+        int marginTop =
+                mActivity
+                        .getResources()
+                        .getDimensionPixelSize(R.dimen.actor_overlay_button_margin_top);
+        lp = (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(marginTop - glowPadding, lp.topMargin);
+
+        // Update top controls height while in bottom controls.
+        model.set(ActorOverlayProperties.TOP_MARGIN, 50);
+        lp = (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(50 + marginTop - glowPadding, lp.topMargin);
+
+        // Switch back to top controls.
+        model.set(ActorOverlayProperties.CONTROLS_POSITION, ControlsPosition.TOP);
+        expectedTopMargin = 50 - buttonContainerHeight / 2;
+        lp = (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(expectedTopMargin, lp.topMargin);
+    }
+
+    @Test
+    public void testHandoffButtonLayout_MarginUpdated() {
+        mCoordinator.showOverlayForTesting(true);
+        PropertyModel model = mCoordinator.getModelForTesting();
+        model.set(ActorOverlayProperties.TOP_MARGIN, 100);
+        model.set(ActorOverlayProperties.CONTROLS_POSITION, ControlsPosition.TOP);
+        model.set(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE, true);
+
+        int buttonContainerHeight =
+                mActivity.getResources().getDimensionPixelSize(R.dimen.actor_overlay_button_height)
+                        + 2
+                                * mActivity
+                                        .getResources()
+                                        .getDimensionPixelSize(
+                                                R.dimen.actor_overlay_button_glow_padding);
+        int expectedTopMargin = 100 - buttonContainerHeight / 2;
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(expectedTopMargin, lp.topMargin);
+
+        // Mutate margins while button is visible.
+        model.set(ActorOverlayProperties.TOP_MARGIN, 200);
+        expectedTopMargin = 200 - buttonContainerHeight / 2;
+        lp = (FrameLayout.LayoutParams) mHandoffButtonView.getLayoutParams();
+        Assert.assertEquals(expectedTopMargin, lp.topMargin);
+    }
+
+    @Test
+    public void testOverlayViewClipsToOutline() {
+        mCoordinator.showOverlayForTesting(true);
+        ActorOverlayView overlayView = mCoordinator.getOverlayViewForTesting();
+        Assert.assertNotNull(overlayView);
+        Assert.assertEquals(ViewOutlineProvider.BOUNDS, overlayView.getOutlineProvider());
+        Assert.assertTrue(overlayView.getClipToOutline());
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void testOverlayContainerDoesNotBleedIntoTopControls() {
+        int width = 800;
+        int height = 500;
+        int topControlsHeight = 112;
+
+        mCoordinator.showOverlayForTesting(true);
+        PropertyModel model = mCoordinator.getModelForTesting();
+        model.set(ActorOverlayProperties.TOP_MARGIN, topControlsHeight);
+        model.set(ActorOverlayProperties.CONTROLS_POSITION, ControlsPosition.TOP);
+        model.set(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE, true);
+
+        mContainer.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        mContainer.layout(0, 0, width, height);
+
+        Bitmap rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        mContainer.draw(new Canvas(rendered));
+
+        // Outside the centered handoff button (e.g. x = 40), the top controls region (y < 112)
+        // must remain completely transparent.
+        for (int y = 0; y < topControlsHeight; y++) {
+            Assert.assertEquals(
+                    "Unexpected glow bleed in top controls at y=" + y,
+                    Color.TRANSPARENT,
+                    rendered.getPixel(40, y));
+        }
     }
 
     @Test
@@ -971,5 +1306,14 @@ public class ActorOverlayCoordinatorTest {
         verify(mBrowserControlsVisibilityManager).removeObserver(any());
         verify(mSideUiStateProvider).removeObserver(any());
         Assert.assertFalse(mCurrentTabSupplier.hasObservers());
+
+        // Verify model observer was removed.
+        mCoordinator
+                .getModelForTesting()
+                .set(ActorOverlayProperties.TAKE_OVER_TASK_BUTTON_VISIBLE, true);
+        verify(mHandoffButtonStub, Mockito.never()).inflate();
+        Assert.assertFalse(mCoordinator.isViewInflatedForTesting());
+        Assert.assertNull(mCoordinator.getHandoffButtonViewForTesting());
+        Assert.assertNull(mCoordinator.getHandoffButtonStubForTesting());
     }
 }

@@ -19,6 +19,7 @@ generate_css("css_files") {
 
 devtools_ui_module("object_ui") {
   sources = [
+    "CSSStyleSanitizer.ts",
     "CustomPreviewComponent.ts",
     "JavaScriptREPL.ts",
     "ObjectPopoverHelper.ts",
@@ -26,7 +27,7 @@ devtools_ui_module("object_ui") {
     "RemoteObjectPreviewFormatter.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../../../core/common:bundle",
     "../../../../core/host:bundle",
     "../../../../core/i18n:bundle",
@@ -34,10 +35,9 @@ devtools_ui_module("object_ui") {
     "../../../../core/sdk:bundle",
     "../../../../core/text_utils:bundle",
     "../../../../generated",
+    "../../../../models/bindings:bundle",
     "../../../../models/formatter:bundle",
-    "../../../../models/geometry:bundle",
     "../../../../models/source_map_scopes:bundle",
-    "../../../../third_party/acorn",
     "../../../../third_party/acorn:bundle",
     "../../../../ui/components/text_editor:bundle",
     "../../../../ui/i18n:bundle",
@@ -45,18 +45,17 @@ devtools_ui_module("object_ui") {
     "../../../../ui/legacy:bundle",
     "../../../../ui/legacy/components/utils:bundle",
     "../../../components/highlighting:bundle",
+    "../../../geometry:bundle",
     "../../../lit:bundle",
     "../../../visual_logging:bundle",
   ]
+  deps = [ ":css_files" ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "object_ui.ts"
 
-  deps = [
-    ":css_files",
-    ":object_ui",
-  ]
+  ts_deps = [ ":object_ui" ]
 
   visibility = [
     # IMPORTANT: Be careful when extending visibility of front_end/ui/legacy/*,
@@ -64,6 +63,7 @@ devtools_entrypoint("bundle") {
     # and the business logic should never depend on the UI modules.
     ":*",
     "../../../../panels/application/*",
+    "../../../../panels/common/*",
     "../../../../panels/console/*",
     "../../../../panels/elements/*",
     "../../../../panels/event_listeners/*",
@@ -77,22 +77,11 @@ devtools_entrypoint("bundle") {
   visibility += devtools_ui_legacy_visibility
 }
 
-devtools_entrypoint("meta") {
-  entrypoint = "object_ui-meta.ts"
-
-  deps = [
-    ":bundle",
-    "../../../../core/sdk:bundle",
-    "../../../../ui/legacy:bundle",
-  ]
-
-  visibility = [ "../../../../entrypoints/*" ]
-}
-
 devtools_ui_module("unittests") {
   testonly = true
 
   sources = [
+    "CSSStyleSanitizer.test.ts",
     "CustomPreviewComponent.test.ts",
     "JavaScriptREPL.test.ts",
     "ObjectPopoverHelper.test.ts",
@@ -100,7 +89,7 @@ devtools_ui_module("unittests") {
     "RemoteObjectPreviewFormatter.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../../../core/common:bundle",
     "../../../../core/host:bundle",
@@ -108,5 +97,6 @@ devtools_ui_module("unittests") {
     "../../../../generated",
     "../../../../testing",
     "../../../legacy:bundle",
+    "../../../lit:bundle",
   ]
 }

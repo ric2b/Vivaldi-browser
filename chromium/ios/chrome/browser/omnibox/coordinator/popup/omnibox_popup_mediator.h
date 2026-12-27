@@ -47,6 +47,11 @@ class Tracker;
 /// Returns command handler for SnackbarCommands;
 - (id<SnackbarCommands>)snackbarCommandsHandler;
 
+// Vivaldi
+/// Returns the height of the keyboard overlapping the omnibox popup.
+- (CGFloat)omniboxPopupVisibleKeyboardHeight;
+// End Vivaldi
+
 @end
 
 /// Delegate for share purposes, such as sharing URLs from the popup.

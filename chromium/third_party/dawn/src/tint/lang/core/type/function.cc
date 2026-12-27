@@ -34,13 +34,16 @@ TINT_INSTANTIATE_TYPEINFO(tint::core::type::Function);
 namespace tint::core::type {
 
 Function::Function()
-    : Base(static_cast<size_t>(tint::TypeCode::Of<Function>().bits),
-           core::type::Flags{Flag::kCore}) {}
+    : Base(static_cast<size_t>(tint::TypeCode::Of<Function>().bits), core::type::Flags{}) {}
 
 Function::~Function() = default;
 
 std::string Function::FriendlyName() const {
     return "<function>";
+}
+
+std::string Function::IdentifierName() const {
+    return "function";
 }
 
 bool Function::Equals(const UniqueNode& other) const {

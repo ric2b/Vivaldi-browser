@@ -22,6 +22,7 @@
 #include "quiche/quic/moqt/moqt_names.h"
 #include "quiche/quic/moqt/moqt_object.h"
 #include "quiche/quic/moqt/moqt_priority.h"
+#include "quiche/quic/moqt/moqt_session_callbacks.h"
 #include "quiche/quic/moqt/moqt_types.h"
 #include "quiche/common/platform/api/quiche_export.h"
 
@@ -36,12 +37,14 @@ inline constexpr quic::ParsedQuicVersionVector GetMoqtSupportedQuicVersions() {
 // are not buffered by the parser).
 inline constexpr size_t kMaxMessageHeaderSize = 2048;
 
+inline constexpr uint64_t kPaddingStreamType = 0x132B3E28;
+inline constexpr uint64_t kPaddingDatagramType = 0x132B3E29;
+
 class QUICHE_EXPORT MoqtDataStreamType {
  public:
   static constexpr uint64_t kFetch = 0x05;
-  static constexpr uint64_t kPadding = 0x26d3;
   static constexpr uint64_t kSubgroup = 0x10;
-  static constexpr uint64_t kExtensions = 0x01;
+  static constexpr uint64_t kProperties = 0x01;
   static constexpr uint64_t kEndOfGroup = 0x08;
   static constexpr uint64_t kDefaultPriority = 0x20;
   static constexpr uint64_t kHasFirstObject = 0x40;
@@ -53,13 +56,13 @@ class QUICHE_EXPORT MoqtDataStreamType {
   // Factory functions.
   static std::optional<MoqtDataStreamType> FromValue(uint64_t value) {
     MoqtDataStreamType stream_type(value);
-    if (stream_type.IsFetch() || stream_type.IsPadding()) {
+    if (stream_type.IsFetch()) {
       return stream_type;
     }
     if (!(value & kSubgroup)) {
       return std::nullopt;
     }
-    if (value > (kSubgroup | kExtensions | kEndOfGroup | kDefaultPriority |
+    if (value > (kSubgroup | kProperties | kEndOfGroup | kDefaultPriority |
                  kFirstObjectId | kSubgroupId | kHasFirstObject)) {
       // Reserved bits.
       return std::nullopt;
@@ -70,13 +73,14 @@ class QUICHE_EXPORT MoqtDataStreamType {
     return stream_type;
   }
   static MoqtDataStreamType Fetch() { return MoqtDataStreamType(kFetch); }
-  static MoqtDataStreamType Padding() { return MoqtDataStreamType(kPadding); }
-  static MoqtDataStreamType Subgroup(
-      uint64_t subgroup_id, uint64_t first_object_id, bool no_extension_headers,
-      bool default_priority, bool has_first_object, bool end_of_group = false) {
+  static MoqtDataStreamType Subgroup(uint64_t subgroup_id,
+                                     uint64_t first_object_id,
+                                     bool no_properties, bool default_priority,
+                                     bool has_first_object,
+                                     bool end_of_group = false) {
     uint64_t value = kSubgroup;
-    if (!no_extension_headers) {
-      value |= kExtensions;
+    if (!no_properties) {
+      value |= kProperties;
     }
     if (end_of_group) {
       value |= kEndOfGroup;
@@ -99,7 +103,6 @@ class QUICHE_EXPORT MoqtDataStreamType {
   }
   MoqtDataStreamType(const MoqtDataStreamType& other) = default;
   bool IsFetch() const { return value_ == kFetch; }
-  bool IsPadding() const { return value_ == kPadding; }
   bool IsSubgroup() const { return value_ & kSubgroup; }
   bool IsSubgroupPresent() const {
     return IsSubgroup() && (value_ & kSubgroupId);
@@ -110,8 +113,8 @@ class QUICHE_EXPORT MoqtDataStreamType {
   bool SubgroupIsFirstObjectId() const {
     return IsSubgroup() && (value_ & kFirstObjectId);
   }
-  bool AreExtensionHeadersPresent() const {
-    return IsSubgroup() && (value_ & kExtensions);
+  bool ArePropertiesPresent() const {
+    return IsSubgroup() && (value_ & kProperties);
   }
   bool EndOfGroupInStream() const {
     return IsSubgroup() && (value_ & kEndOfGroup);
@@ -134,14 +137,14 @@ class QUICHE_EXPORT MoqtDataStreamType {
 
 class QUICHE_EXPORT MoqtDatagramType {
  public:
-  static constexpr uint64_t kExtensions = 0x01;
+  static constexpr uint64_t kProperties = 0x01;
   static constexpr uint64_t kEndOfGroup = 0x02;
   static constexpr uint64_t kZeroObjectId = 0x04;
   static constexpr uint64_t kDefaultPriority = 0x08;
   static constexpr uint64_t kStatus = 0x20;
   // The arguments here are properties of the object. The constructor creates
   // the appropriate type given those properties and the spec restrictions.
-  MoqtDatagramType(bool payload, bool extension, bool end_of_group,
+  MoqtDatagramType(bool payload, bool properties, bool end_of_group,
                    bool default_priority, bool zero_object_id)
       : value_(0) {
     // Avoid illegal types. Status cannot coexist with the zero-object-id flag
@@ -158,8 +161,8 @@ class QUICHE_EXPORT MoqtDatagramType {
       // it's more readable.
       end_of_group = false;
     }
-    if (extension) {
-      value_ |= kExtensions;
+    if (properties) {
+      value_ |= kProperties;
     }
     if (end_of_group) {
       value_ |= kEndOfGroup;
@@ -175,7 +178,7 @@ class QUICHE_EXPORT MoqtDatagramType {
     }
   }
   static std::optional<MoqtDatagramType> FromValue(uint64_t value) {
-    if (value > (kExtensions | kEndOfGroup | kZeroObjectId | kDefaultPriority |
+    if (value > (kProperties | kEndOfGroup | kZeroObjectId | kDefaultPriority |
                  kStatus)) {
       return std::nullopt;
     }
@@ -188,7 +191,7 @@ class QUICHE_EXPORT MoqtDatagramType {
   bool has_default_priority() const { return value_ & kDefaultPriority; }
   bool has_object_id() const { return !(value_ & kZeroObjectId); }
   bool end_of_group() const { return value_ & kEndOfGroup; }
-  bool has_extension() const { return value_ & kExtensions; }
+  bool has_properties() const { return value_ & kProperties; }
   uint64_t value() const { return value_; }
 
   bool operator==(const MoqtDatagramType& other) const = default;
@@ -206,20 +209,15 @@ enum class QUICHE_EXPORT MoqtMessageType : uint64_t {
   kPublishNamespace = 0x06,
   kRequestOk = 0x07,
   kNamespace = 0x08,
-  kPublishNamespaceDone = 0x09,
-  kUnsubscribe = 0x0a,
   kPublishDone = 0x0b,
-  kPublishNamespaceCancel = 0x0c,
   kTrackStatus = 0x0d,
   kNamespaceDone = 0x0e,
   kGoAway = 0x10,
-  kSubscribeNamespace = 0x11,
-  kMaxRequestId = 0x15,
   kFetch = 0x16,
-  kFetchCancel = 0x17,
   kFetchOk = 0x18,
-  kRequestsBlocked = 0x1a,
   kPublish = 0x1d,
+  kSubscribeNamespace = 0x50,
+  kSubscribeTracks = 0x51,
   kSetup = 0x2f00,
 
   // QUICHE-specific extensions.
@@ -237,7 +235,7 @@ struct SubgroupPriority {
 };
 
 struct QUICHE_EXPORT MoqtSetup {
-  SetupParameters parameters;
+  SetupOptions options;
 };
 
 // These codes do not appear on the wire.
@@ -255,7 +253,7 @@ struct QUICHE_EXPORT MoqtObject {
   uint64_t group_id;
   uint64_t object_id;
   MoqtPriority publisher_priority;
-  std::string extension_headers;  // Raw, unparsed extension headers.
+  std::string properties;  // Raw, unparsed properties.
   MoqtObjectStatus object_status;
   std::optional<uint64_t> subgroup_id;           // Only for subgroup objects.
   std::optional<bool> first_object_in_subgroup;  // Only for subgroup objects.
@@ -272,11 +270,11 @@ class QUICHE_EXPORT MoqtFetchSerialization {
   static constexpr uint64_t kHasObjectId = 0x04;
   static constexpr uint64_t kHasGroupId = 0x08;
   static constexpr uint64_t kHasPriority = 0x10;
-  static constexpr uint64_t kHasExtensions = 0x20;
+  static constexpr uint64_t kHasProperties = 0x20;
   static constexpr uint64_t kIsDatagram = 0x40;
 
   static constexpr uint64_t kMaxFetchSerialization =
-      kIsDatagram | kHasExtensions | kHasPriority | kHasGroupId | kHasObjectId |
+      kIsDatagram | kHasProperties | kHasPriority | kHasGroupId | kHasObjectId |
       kSubgroupIdMask;
 
   static constexpr uint64_t kEndOfNonExistentRange = 0x8c;
@@ -295,8 +293,8 @@ class QUICHE_EXPORT MoqtFetchSerialization {
       }
     }
     value_ |= (kHasGroupId | kHasObjectId | kHasPriority);
-    if (!object.extension_headers.empty()) {
-      value_ |= kHasExtensions;
+    if (!object.properties.empty()) {
+      value_ |= kHasProperties;
     }
   }
   // Serialization for a subsequent object in a stream.
@@ -325,8 +323,8 @@ class QUICHE_EXPORT MoqtFetchSerialization {
     if (object.publisher_priority != previous_object.publisher_priority) {
       value |= kHasPriority;
     }
-    if (!object.extension_headers.empty()) {
-      value |= kHasExtensions;
+    if (!object.properties.empty()) {
+      value |= kHasProperties;
     }
     value_ = value;
   }
@@ -353,7 +351,7 @@ class QUICHE_EXPORT MoqtFetchSerialization {
   bool has_object_id() const { return value_ & kHasObjectId; }
   bool has_group_id() const { return value_ & kHasGroupId; }
   bool has_priority() const { return value_ & kHasPriority; }
-  bool has_extensions() const { return value_ & kHasExtensions; }
+  bool has_properties() const { return value_ & kHasProperties; }
   bool is_datagram() const { return value_ & kIsDatagram; }
   bool end_of_non_existent_range() const {
     return value_ == kEndOfNonExistentRange;
@@ -366,12 +364,7 @@ class QUICHE_EXPORT MoqtFetchSerialization {
   uint64_t value_ = 0;
 };
 
-struct QUICHE_EXPORT MoqtRequestError {
-  uint64_t request_id;
-  RequestErrorCode error_code;
-  std::optional<quic::QuicTimeDelta> retry_interval;
-  std::string reason_phrase;
-};
+using MoqtRequestError = MoqtRequestErrorInfo;
 
 struct QUICHE_EXPORT MoqtSubscribe {
   uint64_t request_id;
@@ -380,14 +373,9 @@ struct QUICHE_EXPORT MoqtSubscribe {
 };
 
 struct QUICHE_EXPORT MoqtSubscribeOk {
-  uint64_t request_id;
   uint64_t track_alias;
   MessageParameters parameters;
-  TrackExtensions extensions;
-};
-
-struct QUICHE_EXPORT MoqtUnsubscribe {
-  uint64_t request_id;
+  TrackProperties properties;
 };
 
 struct QUICHE_EXPORT MoqtPublishDone {
@@ -409,20 +397,7 @@ struct QUICHE_EXPORT MoqtPublishNamespace {
   MessageParameters parameters;
 };
 
-struct QUICHE_EXPORT MoqtRequestOk {
-  uint64_t request_id;
-  MessageParameters parameters;
-};
-
-struct QUICHE_EXPORT MoqtPublishNamespaceDone {
-  uint64_t request_id;
-};
-
-struct QUICHE_EXPORT MoqtPublishNamespaceCancel {
-  uint64_t request_id;
-  RequestErrorCode error_code;
-  std::string error_reason;
-};
+using MoqtRequestOk = TrackStatusOkData;
 
 struct QUICHE_EXPORT MoqtTrackStatus : public MoqtSubscribe {
   MoqtTrackStatus() = default;
@@ -436,7 +411,12 @@ struct QUICHE_EXPORT MoqtGoAway {
 struct QUICHE_EXPORT MoqtSubscribeNamespace {
   uint64_t request_id;
   TrackNamespace track_namespace_prefix;
-  SubscribeNamespaceOption subscribe_options;
+  MessageParameters parameters;
+};
+
+struct QUICHE_EXPORT MoqtSubscribeTracks {
+  uint64_t request_id;
+  TrackNamespace track_namespace_prefix;
   MessageParameters parameters;
 };
 
@@ -446,10 +426,6 @@ struct QUICHE_EXPORT MoqtNamespace {
 
 struct QUICHE_EXPORT MoqtNamespaceDone {
   TrackNamespace track_namespace_suffix;
-};
-
-struct QUICHE_EXPORT MoqtMaxRequestId {
-  uint64_t max_request_id;
 };
 
 enum class QUICHE_EXPORT FetchType : uint64_t {
@@ -502,35 +478,20 @@ struct QUICHE_EXPORT MoqtFetch {
   MessageParameters parameters;
 };
 
-struct QUICHE_EXPORT MoqtFetchOk {
-  uint64_t request_id;
-  bool end_of_track;
-  Location end_location;
-  MessageParameters parameters;
-  TrackExtensions extensions;
-};
-
-struct QUICHE_EXPORT MoqtFetchCancel {
-  uint64_t request_id;
-};
-
-struct QUICHE_EXPORT MoqtRequestsBlocked {
-  uint64_t max_request_id;
-};
+using MoqtFetchOk = FetchOkData;
 
 struct QUICHE_EXPORT MoqtPublish {
   uint64_t request_id;
   FullTrackName full_track_name;
   uint64_t track_alias;
   MessageParameters parameters;
-  TrackExtensions extensions;
+  TrackProperties properties;
 };
 
-// All of the four values in this message are encoded as varints.
+// All of the three values in this message are encoded as varints.
 // `delta_from_deadline` is encoded as an absolute value, with the lowest bit
 // indicating the sign (0 if positive).
 struct QUICHE_EXPORT MoqtObjectAck {
-  uint64_t subscribe_id;
   uint64_t group_id;
   uint64_t object_id;
   // Positive if the object has been received before the deadline.
@@ -538,9 +499,9 @@ struct QUICHE_EXPORT MoqtObjectAck {
 };
 
 // Returns false if the parameters cannot be in |message type|.
-MoqtError SetupParametersAllowedByMessage(const SetupParameters& parameters,
-                                          quic::Perspective sender_perspective,
-                                          bool webtrans);
+MoqtError SetupOptionsAllowedByMessage(const SetupOptions& options,
+                                       quic::Perspective sender_perspective,
+                                       bool webtrans);
 
 std::string MoqtMessageTypeToString(MoqtMessageType message_type);
 std::string MoqtDataStreamTypeToString(MoqtDataStreamType type);

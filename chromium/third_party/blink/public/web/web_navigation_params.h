@@ -14,7 +14,6 @@
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
 #include "base/uuid.h"
-#include "mojo/public/cpp/bindings/receiver.h"
 #include "net/storage_access_api/status.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy_declaration.h"
@@ -134,6 +133,16 @@ struct BLINK_EXPORT WebNavigationInfo {
   // navigation with the tool that caused it.
   std::optional<base::UnguessableToken> script_tool_invocation_id;
 
+  // The host of the entity that injected the script initiating this
+  // navigation. This is only populated when the initiator document's
+  // ScriptInjectionPolicy is kNavigationProtection.
+  WebString script_injector_host;
+
+  // Used to retrieve data related to the initiator of the navigation stored in
+  // the browser process.
+  InitiatorStateToken initiator_state_token;
+  DocumentToken initiator_document_token;
+
   // Whether the navigation initiator frame has the
   // |network::mojom::blink::WebSandboxFlags::kDownloads| bit set in its sandbox
   // flags set.
@@ -143,7 +152,10 @@ struct BLINK_EXPORT WebNavigationInfo {
   bool initiator_frame_is_ad = false;
 
   // Whether there is ad script in stack when the navigation is initiated. Note
-  // that will also be true if the initiator frame is ad.
+  // that will also be true when any script is executing if the initiator frame
+  // is an ad, even if the script itself isn't recognized as an ad script.
+  // However it will be false if the navigation was initiated from an ad frame,
+  // but not by a script.
   bool is_ad_script_in_stack = false;
 
   // Whether this is a navigation in the opener frame initiated
@@ -257,10 +269,12 @@ struct BLINK_EXPORT WebNavigationParams {
   ~WebNavigationParams();
 
   // Construct with a specific `document_token`, `devtools_navigation_token`,
-  // and `base_auction_nonce` rather than randomly creating new ones.
+  // `initiator_state_token` and `base_auction_nonce` rather than randomly
+  // creating new ones.
   explicit WebNavigationParams(
-      const blink::DocumentToken& document_token,
+      const DocumentToken& document_token,
       const base::UnguessableToken& devtools_navigation_token,
+      const InitiatorStateToken& initiator_state_token,
       const base::Uuid& base_auction_nonce);
 
   // Shortcut for navigating based on WebNavigationInfo parameters.
@@ -412,10 +426,15 @@ struct BLINK_EXPORT WebNavigationParams {
   // taking into account the origin computed by the renderer.
   StorageKey storage_key;
 
-  blink::DocumentToken document_token;
+  DocumentToken document_token;
   // The devtools token for this navigation. See DocumentLoader
   // for details.
   base::UnguessableToken devtools_navigation_token;
+
+  // An unguessable token used to retrieve the complete set of policies to pass
+  // to navigations initiated from the document resulting in this navigation
+  // commit.
+  InitiatorStateToken initiator_state_token;
 
   // Token used to derive a consistent opaque origin for the initial empty
   // document of a newly created sandboxed frame (e.g., `<iframe sandbox>`) or
@@ -448,6 +467,9 @@ struct BLINK_EXPORT WebNavigationParams {
   // This is based on a user activation but is different from the above bit as
   // it can be propagated across redirects and is consumed on use.
   bool has_text_fragment_token = false;
+  // Whether the navigation that produced the text fragment token was initiated
+  // from the same-origin as the document or was browser-initiated.
+  bool text_fragment_token_had_trusted_initiator = false;
   // Whether this navigation was browser initiated.
   bool is_browser_initiated = false;
   // Whether the document should be able to access local file:// resources.
@@ -654,6 +676,11 @@ struct BLINK_EXPORT WebNavigationParams {
   // CommitNavigationParams. Same-process descendants'
   // HasInsecureContextInAncestors() stops at frames with this bit set.
   bool is_secure_context_root = false;
+
+  // Policy controlling script injection tracking and protections for this
+  // document.
+  mojom::ScriptInjectionPolicy script_injection_policy =
+      mojom::ScriptInjectionPolicy::kNone;
 };
 
 }  // namespace blink

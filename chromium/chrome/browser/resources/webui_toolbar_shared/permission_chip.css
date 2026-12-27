@@ -4,8 +4,11 @@
 
 /* #css_wrapper_metadata_start
  * #type=style-lit
+ * #import=chrome://resources/cr_elements/cr_shared_vars.css.js
  * #import=./webui_toolbar_shared_vars.css.js
+ * #import=./help_bubble_anchor.css.js
  * #scheme=relative
+ * #include=help-bubble-anchor
  * #css_wrapper_metadata_end */
 
 :host {
@@ -57,9 +60,8 @@
 }
 
 #chip:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--cr-focus-outline-color),
-              var(--chip-box-shadow, none);
-  outline: none;
+  outline: 2px solid var(--cr-focus-outline-color);
+  outline-offset: 2px;
 }
 
 @media (forced-colors: active) {
@@ -115,14 +117,12 @@
 }
 
 #icon {
-  background-color: currentColor;
-  display: inline-block;
+  --iron-icon-height: var(--location-bar-chip-icon-size);
+  --iron-icon-width: var(--location-bar-chip-icon-size);
+  display: inline-flex;
   flex-shrink: 0;
   height: var(--location-bar-chip-icon-size);
   margin-inline-end: 0;
-  mask-position: center;
-  mask-repeat: no-repeat;
-  mask-size: contain;
   width: var(--location-bar-chip-icon-size);
   transition: margin-inline-end var(--chip-expand-duration)
       var(--ease-out-cubic-bezier);
@@ -141,7 +141,16 @@
 #message {
   display: inline-block;
   interpolate-size: allow-keywords;
-  overflow: hidden;
+  /* text-box: trim-both removes half-leading to properly center the text with
+   * the icon due to how CSS lays out text with font-metric leading. Trimming
+   * the box down to cap height and baseline causes glyph ascenders and
+   * descenders to extend outside it. We clip horizontally (overflow-x: clip) to
+   * contain text during width collapse animations, while keeping vertical
+   * overflow visible (overflow-y: visible) so those glyphs are not clipped. */
+  overflow-x: clip;
+  overflow-y: visible;
+  text-box: trim-both cap alphabetic;
+
   /* TODO(crbug.com/502598627): Native Views uses
    * SetElideBehavior(gfx::ElideBehavior::FADE_TAIL). We currently use
    * ellipsis. Probably implement a CSS linear-gradient mask if we want to
@@ -220,26 +229,13 @@
       black calc(var(--mask-radius) + 0.5px));
 }
 
-:host(.help-anchor-highlight) #chip {
-  background-color: transparent;
-}
-
-:host(.help-anchor-highlight) #chip::before {
-  animation: pulse 1600ms infinite;
-  background-color: var(--color-button-feature-attention-highlight);
-  opacity: 1;
-}
-
-@keyframes pulse {
-  0% {
-    inset: 0;
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  50% {
-    inset: 3px;
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  100% {
-    inset: 0;
+@media (prefers-reduced-motion: reduce) {
+  #chip,
+  #icon,
+  #message,
+  #chip::before,
+  #chip::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

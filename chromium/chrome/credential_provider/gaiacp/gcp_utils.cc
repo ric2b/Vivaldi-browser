@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <winsock2.h>
 
+#include <accctrl.h>
 #include <iphlpapi.h>
 #include <malloc.h>
 #include <memory.h>
@@ -15,10 +16,12 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <array>
 #include <iomanip>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/base64.h"
 #include "base/command_line.h"
@@ -28,6 +31,7 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/i18n/win/embedded_i18n/language_selector.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
@@ -41,9 +45,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
-#include "base/win/atl.h"
 #include "base/win/current_module.h"
-#include "base/win/embedded_i18n/language_selector.h"
 #include "base/win/ntsecapi_shim.h"
 #include "base/win/security_descriptor.h"
 #include "base/win/sid.h"
@@ -140,10 +142,9 @@ constexpr int kHoursToDisableGCPW = 10;
 // L$ prefix means this secret can only be accessed locally.
 constexpr wchar_t kLsaKeyDMTokenPrefix[] = L"L$GCPW-DM-Token-";
 
-constexpr base::win::i18n::LanguageSelector::LangToOffset
-    kLanguageOffsetPairs[] = {
+constexpr base::i18n::LanguageSelector::LangToOffset kLanguageOffsetPairs[] = {
 #define HANDLE_LANGUAGE(l_, o_) {L## #l_, o_},
-        DO_LANGUAGES
+    DO_LANGUAGES
 #undef HANDLE_LANGUAGE
 };
 
@@ -156,8 +157,8 @@ base::FilePath GetStartupSentinelLocation(const std::wstring& version) {
   return sentinel_path.Append(version).AppendASCII(kSentinelFilename);
 }
 
-const base::win::i18n::LanguageSelector& GetLanguageSelector() {
-  static base::NoDestructor<base::win::i18n::LanguageSelector> instance(
+const base::i18n::LanguageSelector& GetLanguageSelector() {
+  static base::NoDestructor<base::i18n::LanguageSelector> instance(
       std::wstring(), kLanguageOffsetPairs);
   return *instance;
 }
@@ -451,8 +452,8 @@ HRESULT WaitForProcess(base::win::ScopedHandle::Handle process_handle,
   HANDLE output_handle = parent_handles.hstdout_read.get();
 
   for (bool is_done = false; !is_done;) {
-    char buffer[80];
-    DWORD length = std::size(buffer) - 1;
+    std::array<char, 80> buffer;
+    DWORD length = buffer.size() - 1;
     HRESULT hr = S_OK;
 
     const DWORD kThreeMinutesInMs = 3 * 60 * 1000;
@@ -462,13 +463,14 @@ HRESULT WaitForProcess(base::win::ScopedHandle::Handle process_handle,
       case WAIT_OBJECT_0: {
         int index = ret - WAIT_OBJECT_0;
         LOGFN(VERBOSE) << "WAIT_OBJECT_" << index;
-        if (!::ReadFile(output_handle, buffer, length, &length, nullptr)) {
+        if (!::ReadFile(output_handle, buffer.data(), length, &length,
+                        nullptr)) {
           hr = HRESULT_FROM_WIN32(::GetLastError());
           if (hr != HRESULT_FROM_WIN32(ERROR_BROKEN_PIPE))
             LOGFN(ERROR) << "ReadFile(" << index << ") hr=" << putHR(hr);
         } else {
           LOGFN(VERBOSE) << "ReadFile(" << index << ") length=" << length;
-          UNSAFE_TODO(buffer[length]) = 0;
+          buffer[length] = 0;
         }
         break;
       }
@@ -498,7 +500,7 @@ HRESULT WaitForProcess(base::win::ScopedHandle::Handle process_handle,
       LOGFN(VERBOSE) << "Stop waiting for output buffer";
       break;
     } else {
-      UNSAFE_TODO(strcat_s(output_buffer, buffer_size, buffer));
+      UNSAFE_TODO(strcat_s(output_buffer, buffer_size, buffer.data()));
     }
   }
 
@@ -1084,10 +1086,15 @@ std::wstring GetStringResource(UINT base_message_id) {
 
   UINT message_id =
       static_cast<UINT>(base_message_id + GetLanguageSelector().offset());
-  const ATLSTRINGRESOURCEIMAGE* image =
-      AtlGetStringResourceImage(_AtlBaseModule.GetModuleInstance(), message_id);
-  if (image) {
-    localized_string = std::wstring(image->achString, image->nLength);
+  wchar_t* str_ptr;
+  // reinterpret_cast<wchar_t*> is needed as 0 tells LoadString to provide
+  // a pointer to the string instead of filling the buffer.
+  // The 'W' version is explicitly called as it's semantically different from
+  // LoadStringA for 0 length buffers.
+  const int str_len = ::LoadStringW(CURRENT_MODULE(), message_id,
+                                    reinterpret_cast<wchar_t*>(&str_ptr), 0);
+  if (str_len > 0 && str_ptr) {
+    localized_string = std::wstring(str_ptr, static_cast<size_t>(str_len));
   } else {
     NOTREACHED() << "Unable to find resource id " << message_id;
   }
@@ -1105,7 +1112,8 @@ std::wstring GetStringResource(UINT base_message_id,
 }
 
 std::wstring GetSelectedLanguage() {
-  return GetLanguageSelector().matched_candidate();
+  return base::ASCIIToWide(
+      GetLanguageSelector().matched_candidate().tag_string());
 }
 
 void SecurelyClearDictionaryValue(base::optional_ref<base::DictValue> dict) {

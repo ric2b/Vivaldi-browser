@@ -151,6 +151,13 @@ if (!is_ios) {
       },
     ],
     [
+      "//chrome/app/theme:webui_theme_resources",
+      "//vivaldi/app/resources/theme/webui_vivaldi_theme.grd",
+      {
+        have_strings_flag = false
+      },
+    ],
+    [
       "//chrome/browser:resources",
       "//vivaldi/app/resources/browser_resources/vivaldi_browser_resources.grd",
       {

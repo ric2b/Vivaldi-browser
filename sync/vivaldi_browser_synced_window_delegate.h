@@ -19,7 +19,7 @@ class SyncedTabDelegate;
 class VivaldiBrowserSyncedWindowDelegate : public BrowserSyncedWindowDelegate {
  public:
   explicit VivaldiBrowserSyncedWindowDelegate(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       TabStripModel* tab_strip_model,
       SessionID session_id,
       BrowserWindowInterface::Type type);
@@ -34,7 +34,7 @@ class VivaldiBrowserSyncedWindowDelegate : public BrowserSyncedWindowDelegate {
   SessionID GetTabIdAt(int index) const override;
 
  private:
-  const raw_ptr<Browser> browser_copy_ =
+  const raw_ptr<BrowserWindowInterface> browser_copy_ =
       nullptr;  // Already private member in base
 };
 

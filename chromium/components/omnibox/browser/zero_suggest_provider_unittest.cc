@@ -109,7 +109,7 @@ class FakeAutocompleteProviderClient : public MockAutocompleteProviderClient {
       AutocompleteMatch* match,
       GURL* alternate_nav_url) override {
     // Populate enough of |match| to keep the ZeroSuggestProvider happy.
-    match->type = AutocompleteMatchType::URL_WHAT_YOU_TYPED;
+    match->type = omnibox::AutocompleteMatchType::kUrlWhatYouTyped;
     match->destination_url = GURL(text);
   }
 
@@ -378,6 +378,25 @@ TEST_F(ZeroSuggestProviderTest, AllowZeroPrefixSuggestionsOnSearchActivity) {
       .WillRepeatedly(testing::Return(true));
 
   // Offer ZPS when the user focus the omnibox.
+  EXPECT_EQ(
+      std::make_pair(ZeroSuggestProvider::ResultType::kRemoteNoURL, true),
+      ZeroSuggestProvider::GetResultTypeAndEligibility(client_.get(), input));
+
+  // Don't offer ZPS when the user is typing.
+  input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_DEFAULT);
+  EXPECT_EQ(
+      std::make_pair(ZeroSuggestProvider::ResultType::kNone, false),
+      ZeroSuggestProvider::GetResultTypeAndEligibility(client_.get(), input));
+}
+
+TEST_F(ZeroSuggestProviderTest, AllowZeroPrefixSuggestionsOnOmniboxEverywhere) {
+  AutocompleteInput input(u"", metrics::OmniboxEventProto::OMNIBOX_EVERYWHERE,
+                          TestSchemeClassifier());
+  input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_FOCUS);
+  EXPECT_CALL(*client_, IsAuthenticated())
+      .WillRepeatedly(testing::Return(true));
+
+  // Offer ZPS when the user focuses the omnibox.
   EXPECT_EQ(
       std::make_pair(ZeroSuggestProvider::ResultType::kRemoteNoURL, true),
       ZeroSuggestProvider::GetResultTypeAndEligibility(client_.get(), input));
@@ -767,7 +786,7 @@ TEST_F(ZeroSuggestProviderTest, FallbackMatchesOnEmptyResponse) {
   EXPECT_EQ(omnibox::kDefaultFallbackNumSuggestions,
             provider_->matches().size());
   for (const auto& match : provider_->matches()) {
-    EXPECT_EQ(AutocompleteMatchType::SEARCH_SUGGEST, match.type);
+    EXPECT_EQ(omnibox::AutocompleteMatchType::kSearchSuggest, match.type);
     EXPECT_EQ(omnibox::GROUP_AI_MODE_ZERO_SUGGEST_CANNED,
               match.suggestion_group_id);
   }
@@ -795,7 +814,7 @@ TEST_F(ZeroSuggestProviderTest, FallbackMatchesOnNetworkError) {
   EXPECT_EQ(omnibox::kDefaultFallbackNumSuggestions,
             provider_->matches().size());
   for (const auto& match : provider_->matches()) {
-    EXPECT_EQ(AutocompleteMatchType::SEARCH_SUGGEST, match.type);
+    EXPECT_EQ(omnibox::AutocompleteMatchType::kSearchSuggest, match.type);
     EXPECT_EQ(omnibox::GROUP_AI_MODE_ZERO_SUGGEST_CANNED,
               match.suggestion_group_id);
   }
@@ -824,7 +843,7 @@ TEST_F(ZeroSuggestProviderTest, FallbackMatchesOnParseFailure) {
   EXPECT_EQ(omnibox::kDefaultFallbackNumSuggestions,
             provider_->matches().size());
   for (const auto& match : provider_->matches()) {
-    EXPECT_EQ(AutocompleteMatchType::SEARCH_SUGGEST, match.type);
+    EXPECT_EQ(omnibox::AutocompleteMatchType::kSearchSuggest, match.type);
     EXPECT_EQ(omnibox::GROUP_AI_MODE_ZERO_SUGGEST_CANNED,
               match.suggestion_group_id);
   }
@@ -2556,7 +2575,7 @@ TEST_F(ZeroSuggestProviderTest,
   EXPECT_EQ(provider_->matches().size(),
             omnibox::kDefaultFallbackNumSuggestions);
   for (const auto& match : provider_->matches()) {
-    EXPECT_EQ(match.type, AutocompleteMatchType::SEARCH_SUGGEST);
+    EXPECT_EQ(match.type, omnibox::AutocompleteMatchType::kSearchSuggest);
     EXPECT_FALSE(match.contents.empty());
   }
 }

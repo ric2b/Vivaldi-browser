@@ -34,9 +34,11 @@
 #                       Do not modify this file directly
 ################################################################################
 
+if(TINT_BUILD_HLSL_WRITER)
 ################################################################################
 # Target:    tint_lang_hlsl_writer_raise
 # Kind:      lib
+# Condition: TINT_BUILD_HLSL_WRITER
 ################################################################################
 tint_add_target(tint_lang_hlsl_writer_raise lib
   lang/hlsl/writer/raise/array_offset_from_immediate.cc
@@ -71,6 +73,8 @@ tint_add_target(tint_lang_hlsl_writer_raise lib
   lang/hlsl/writer/raise/resource_table_helper.h
   lang/hlsl/writer/raise/shader_io.cc
   lang/hlsl/writer/raise/shader_io.h
+  lang/hlsl/writer/raise/split_workgroup_atomics.cc
+  lang/hlsl/writer/raise/split_workgroup_atomics.h
 )
 
 tint_target_add_dependencies(tint_lang_hlsl_writer_raise lib
@@ -80,6 +84,7 @@ tint_target_add_dependencies(tint_lang_hlsl_writer_raise lib
   tint_lang_core_intrinsic
   tint_lang_core_ir
   tint_lang_core_ir_transform
+  tint_lang_core_ir_validator
   tint_lang_core_type
   tint_lang_hlsl
   tint_lang_hlsl_intrinsic
@@ -103,9 +108,12 @@ tint_target_add_external_dependencies(tint_lang_hlsl_writer_raise lib
   "src_utils"
 )
 
+endif(TINT_BUILD_HLSL_WRITER)
+if(TINT_BUILD_HLSL_WRITER)
 ################################################################################
 # Target:    tint_lang_hlsl_writer_raise_test
 # Kind:      test
+# Condition: TINT_BUILD_HLSL_WRITER
 ################################################################################
 tint_add_target(tint_lang_hlsl_writer_raise_test test
   lang/hlsl/writer/raise/array_offset_from_immediate_test.cc
@@ -122,6 +130,7 @@ tint_add_target(tint_lang_hlsl_writer_raise_test test
   lang/hlsl/writer/raise/replace_non_indexable_mat_vec_stores_test.cc
   lang/hlsl/writer/raise/replace_subgroup_matrix_init_test.cc
   lang/hlsl/writer/raise/shader_io_test.cc
+  lang/hlsl/writer/raise/split_workgroup_atomics_test.cc
 )
 
 tint_target_add_dependencies(tint_lang_hlsl_writer_raise_test test
@@ -132,6 +141,7 @@ tint_target_add_dependencies(tint_lang_hlsl_writer_raise_test test
   tint_lang_core_ir
   tint_lang_core_ir_transform
   tint_lang_core_ir_transform_test
+  tint_lang_core_ir_validator
   tint_lang_core_type
   tint_lang_hlsl
   tint_lang_hlsl_intrinsic
@@ -157,9 +167,12 @@ tint_target_add_external_dependencies(tint_lang_hlsl_writer_raise_test test
   "src_utils"
 )
 
+endif(TINT_BUILD_HLSL_WRITER)
+if(TINT_BUILD_FUZZERS AND TINT_BUILD_HLSL_WRITER)
 ################################################################################
 # Target:    tint_lang_hlsl_writer_raise_fuzz
 # Kind:      fuzz
+# Condition: TINT_BUILD_FUZZERS AND TINT_BUILD_HLSL_WRITER
 ################################################################################
 tint_add_target(tint_lang_hlsl_writer_raise_fuzz fuzz
   lang/hlsl/writer/raise/promote_initializers_fuzz.cc
@@ -171,10 +184,10 @@ tint_target_add_dependencies(tint_lang_hlsl_writer_raise_fuzz fuzz
   tint_lang_core
   tint_lang_core_constant
   tint_lang_core_ir
+  tint_lang_core_ir_validator
   tint_lang_core_type
   tint_lang_hlsl_writer_raise
   tint_utils
-  tint_utils_bytes
   tint_utils_containers
   tint_utils_diagnostic
   tint_utils_ice
@@ -190,3 +203,5 @@ tint_target_add_dependencies(tint_lang_hlsl_writer_raise_fuzz fuzz
 tint_target_add_external_dependencies(tint_lang_hlsl_writer_raise_fuzz fuzz
   "src_utils"
 )
+
+endif(TINT_BUILD_FUZZERS AND TINT_BUILD_HLSL_WRITER)

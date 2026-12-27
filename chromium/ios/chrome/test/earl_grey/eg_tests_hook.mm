@@ -7,6 +7,7 @@
 // clang-format on
 
 #import <algorithm>
+#import <optional>
 #import <string_view>
 
 #import "base/apple/foundation_util.h"
@@ -17,6 +18,8 @@
 #import "base/strings/string_number_conversions.h"
 #import "base/strings/string_split.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/task/sequenced_task_runner.h"
+#import "base/task/thread_pool.h"
 #import "base/test/allow_check_is_test_for_testing.h"
 #import "base/time/time.h"
 #import "components/commerce/core/mock_shopping_service.h"
@@ -24,6 +27,8 @@
 #import "components/data_sharing/public/data_sharing_service.h"
 #import "components/data_sharing/test_support/mock_preview_server_proxy.h"
 #import "components/feature_engagement/public/feature_activation.h"
+#import "components/gcm_driver/gcm_profile_service.h"
+#import "components/gcm_driver/instance_id/fake_gcm_driver_for_instance_id.h"
 #import "components/password_manager/core/browser/sharing/fake_recipients_fetcher.h"
 #import "components/password_manager/ios/fake_bulk_leak_check_service.h"
 #import "components/saved_tab_groups/delegate/tab_group_sync_delegate.h"
@@ -36,6 +41,7 @@
 #import "components/signin/internal/identity_manager/fake_profile_oauth2_token_service.h"
 #import "components/signin/internal/identity_manager/profile_oauth2_token_service.h"
 #import "components/signin/internal/identity_manager/profile_oauth2_token_service_delegate.h"
+#import "components/sync/test/fake_server_sync_invalidation_sender.h"
 #import "components/sync_device_info/device_info_sync_service.h"
 #import "ios/chrome/browser/aim/model/mock_ios_chrome_aim_eligibility_service.h"
 #import "ios/chrome/browser/composebox/model/mock_ios_contextual_search_service.h"
@@ -58,6 +64,8 @@
 #import "ios/chrome/browser/signin/model/signin_util.h"
 #import "ios/chrome/browser/sync/model/data_type_store_service_factory.h"
 #import "ios/chrome/browser/sync/model/device_info_sync_service_factory.h"
+#import "ios/chrome/browser/web_extension/model/extension_service.h"
+#import "ios/chrome/browser/web_extension/model/fake_extension_service.h"
 #import "ios/chrome/common/ui/reauthentication/mock_reauthentication_module.h"
 #import "ios/chrome/test/app/chrome_test_util.h"
 #import "ios/chrome/test/app/signin_test_util.h"
@@ -66,10 +74,25 @@
 #import "testing/gmock/include/gmock/gmock.h"
 #import "ui/base/test/ios/ui_image_test_utils.h"
 
+namespace {
+
+class FakeGCMProfileService : public gcm::GCMProfileService {
+ public:
+  explicit FakeGCMProfileService(std::unique_ptr<gcm::GCMDriver> driver)
+      : gcm::GCMProfileService(std::move(driver)) {}
+  ~FakeGCMProfileService() override = default;
+};
+
+}  // namespace
+
 namespace tests_hook {
 
 bool DisableGeminiEligibilityCheck() {
   return true;
+}
+
+bool EnablePassageEmbedderGpuExecution() {
+  return false;
 }
 
 bool DisableAppGroupAccess() {
@@ -295,6 +318,29 @@ std::unique_ptr<commerce::ShoppingService> CreateShoppingService(
   return service;
 }
 
+std::unique_ptr<gcm::GCMProfileService> CreateGCMProfileService(
+    ProfileIOS* profile) {
+  scoped_refptr<base::SequencedTaskRunner> blocking_task_runner(
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+           base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
+  auto fake_gcm_driver =
+      std::make_unique<instance_id::FakeGCMDriverForInstanceID>(
+          profile->GetStatePath().Append(FILE_PATH_LITERAL("gcm_test_store")),
+          blocking_task_runner);
+  fake_gcm_driver->WaitForAppIdBeforeConnection(
+      fake_server::FakeServerSyncInvalidationSender::kSyncInvalidationsAppId);
+  return std::make_unique<FakeGCMProfileService>(std::move(fake_gcm_driver));
+}
+
+std::unique_ptr<ExtensionService> CreateExtensionService(ProfileIOS* profile) {
+  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+  if (!command_line->HasSwitch(test_switches::kEnableFakeExtensionService)) {
+    return nullptr;
+  }
+  return std::make_unique<FakeExtensionService>();
+}
+
 void DataSharingServiceHooks(
     data_sharing::DataSharingService* data_sharing_service) {
   auto preview_server_proxy =
@@ -456,6 +502,27 @@ void InjectFakeTabsInBrowser(Browser* browser) {
 
 id<ReauthenticationProtocol> GetFakeReauthenticationModule() {
   return [[MockReauthenticationModule alloc] init];
+}
+
+namespace {
+
+std::optional<bool> g_pause_startup_at_background_stage;
+
+}  // namespace
+
+bool ShouldPauseStartupAtBackgroundStage() {
+  if (!g_pause_startup_at_background_stage.has_value()) {
+    NSString* switch_string = [NSString
+        stringWithFormat:@"--%s",
+                         test_switches::kPauseStartupAtBackgroundStage];
+    g_pause_startup_at_background_stage =
+        [NSProcessInfo.processInfo.arguments containsObject:switch_string];
+  }
+  return *g_pause_startup_at_background_stage;
+}
+
+void UnpauseStartupAtBackgroundStage() {
+  g_pause_startup_at_background_stage = false;
 }
 
 }  // namespace tests_hook

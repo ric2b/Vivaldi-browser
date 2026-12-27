@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
-import {KeywordType} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 
 import type {SearchboxInputElement} from './searchbox_input.js';
 
@@ -13,11 +12,15 @@ export function getHtml(this: SearchboxInputElement) {
 <div id="inputInnerContainer" part="input-inner-container">
     <slot name="contextual-entrypoint"></slot>
     <cr-searchbox-icon id="icon" .match="${this.selectedMatch}"
-        default-icon="${this.searchboxIcon}" in-searchbox part="icon">
+        page-url="${this.pageUrl}"
+        default-icon="${this.computeDefaultIcon_()}"
+        ?in-keyword-mode="${this.inKeywordMode_()}"
+        in-searchbox part="icon" aria-hidden="true">
     </cr-searchbox-icon>
     <slot name="thumbnail"></slot>
-    ${this.inputKeywordModel?.type === KeywordType.kInKeyword ?
-      html`<span>${this.inputKeywordModel.displayText}</span>` : ''}
+    ${this.inKeywordMode_() ?
+      html`<span id="keyword">${
+          this.inputKeywordModel!.displayText}</span>` : ''}
     ${this.multiLineEnabled ? html`
       <textarea id="input" autocomplete="off"
           part="searchbox-input"
@@ -25,6 +28,8 @@ export function getHtml(this: SearchboxInputElement) {
           aria-expanded="${this.dropdownIsVisible}" aria-controls="matches"
           aria-description="${this.searchboxAriaDescription}"
           placeholder="${this.computePlaceholderText_()}"
+          @blur="${this.onInputBlur_}"
+          @focus="${this.onInputFocus_}"
           @copy="${this.onInputCopy_}"
           @cut="${this.onInputCut_}"
           @input="${this.onInputInput_}"
@@ -39,6 +44,8 @@ export function getHtml(this: SearchboxInputElement) {
           aria-expanded="${this.dropdownIsVisible}" aria-controls="matches"
           aria-description="${this.searchboxAriaDescription}"
           placeholder="${this.computePlaceholderText_()}"
+          @blur="${this.onInputBlur_}"
+          @focus="${this.onInputFocus_}"
           @copy="${this.onInputCopy_}"
           @cut="${this.onInputCut_}"
           @input="${this.onInputInput_}"
@@ -47,6 +54,13 @@ export function getHtml(this: SearchboxInputElement) {
           @mousedown="${this.onInputMousedown_}"
           @paste="${this.onInputPaste_}">
     `}
+    <span id="ellipsisIndicator" aria-hidden="true">...</span>
+    <!-- Target of the input's aria-activedescendant while a selection is
+         active. It distracts screen readers from the input's value, which
+         previews the selection, so the notification of the selection's label
+         wins over the value change. Must share the input's shadow root for
+         element reflection to work. -->
+    <div id="selectionAnnouncement"></div>
     <slot name="action-buttons"></slot>
     <slot name="compose-button"></slot>
 </div>

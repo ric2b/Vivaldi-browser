@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="as">
-<translation id="1035560095760914532">যিকোনো সময়তে এক্সেছ কৰিবলৈ Chromeক একেবাৰে তলৰ অংশত ৰাখক</translation>
 <translation id="1076643793026027628">Chromeএ স্বয়ংক্ৰিয়ভাৱে Youtubeৰ ইনক’গনিট’ লিংকসমূহ ইনক’গনিট’ত খোলে।</translation>
 <translation id="1081114897601629648">তলত উল্লেখিত পাছৱৰ্ডসমূহ Google Password Managerলৈ আমদানি কৰা হোৱা নাছিল, কাৰণ সেইসমূহে প্ৰয়োজনীয়তা পূৰণ কৰা নাই।</translation>
 <translation id="1086486568852410168">Google Lensৰে সন্ধান কৰক</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chromeৰ পৰা</translation>
 <translation id="124228879633599436">আপোনাৰ Chromeৰ ম্যাদ উকলিছে। সুৰক্ষিত হৈ থাকিবলৈ ইয়াক আপডে'ট কৰক।</translation>
 <translation id="1258531953614971819">Chromeৰ কিটিপ: Chromeক আপোনাৰ গৃহ স্ক্ৰীনলৈ স্থানান্তৰ কৰক</translation>
+<translation id="1333577334443425318">অন্য এপৰ পৰা লিংক প্ৰতিলিপি কৰাটো বন্ধ কৰিবলৈ Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰক।</translation>
 <translation id="1333745675627230582">Chrome Dino গে’মটো খেলক</translation>
 <translation id="1343830902827845050">Chromeত ছাইন-ইন কৰক</translation>
 <translation id="1352919863522755794">Google Password Managerএ আপোনাৰ পাছৱৰ্ড পৰীক্ষা কৰিব নোৱাৰিলে। আপোনাৰ ইণ্টাৰনেট সংযোগ পৰীক্ষা কৰি চাওক।</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">আপোনাৰ আটাইবোৰ ডিভাইচত আপোনাৰ টেব, পাছৱৰ্ড আৰু পৰিশোধ বিষয়ক তথ্য ছিংক কৰিবলৈ Chromeক ডিফ’ল্ট হিচাপে ছেট কৰক</translation>
 <translation id="1504372625950710826">Chromeএ আপডে’টৰ বাবে পৰীক্ষা কৰিব নোৱাৰিলে। আপোনাৰ ইণ্টাৰনেট সংযোগ পৰীক্ষা কৰি চাওক।</translation>
 <translation id="1516692594929310090">Chromeৰ টেব গ্ৰিড খোলে।</translation>
-<translation id="152319127067424683">আপোনাৰ iPhoneৰ ড’কৰ পৰা দ্ৰুততাৰে Chrome এক্সেছ কৰক।</translation>
 <translation id="1526327845902180576">অন হৈ থাকিলে:
 <ph name="BEGIN_INDENT" />  • আপোনাৰ দৰে একেধৰণে Chrome ব্যৱহাৰ কৰা লোকসকলৰ বাবে ইয়াক উন্নত কৰাত সহায় কৰক।<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@
 <translation id="1554731936187952550">আপোনাৰ ওচৰত ক্ষতিকাৰক ৱেবছাইটৰ বিৰুদ্ধে Chromeৰ আটাইতকৈ শক্তিশালী সুৰক্ষা ব্যৱস্থা আছে</translation>
 <translation id="155816064895200734">Chromeক ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰক</translation>
 <translation id="1580570086594302477">এটা নতুন Chrome ইনক’গনিট’ টেব খোলে।</translation>
+<translation id="1605168141396675642">প্ৰতিলিপি কৰাৰ অসুবিধাৰ পৰা হাত সাৰক। লিংকসমূহ পোনপটীয়াকৈ Chromeত লঞ্চ কৰক।</translation>
 <translation id="1646463005043273333">Chromeক ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰিবলৈ Chromeৰ ছেটিং খোলে।</translation>
+<translation id="1665695109862533986">এবাৰ টিপিয়েই লিংকসমূহ খুলিবলৈ Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰক</translation>
+<translation id="1668930590094369898">Chromeক ডিফ’ল্ট হিচাপে ব্যৱহাৰ কৰক</translation>
 <translation id="1670609221633730681">Chromeৰ কিটিপ: আপোনাৰ ঠিকনাৰ বাৰৰ স্থান বাছনি কৰক</translation>
 <translation id="1683863426423719967">Chromeৰ পৰা টেবৰ ৰিমাইণ্ডাৰ লাভ কৰিবলৈ, আপোনাৰ iOS ছেটিঙত জাননী অন কৰক।</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Chromeত আপোনাৰ পাছৱৰ্ডসমূহ ছেভ কৰক</translation>
 <translation id="1790080846677398234">Chromeত আপোনাৰ বুকমাৰ্কত ইনপুট কৰা URL যোগ দিয়ে।</translation>
 <translation id="1799920918471566157">Chromeৰ কিটিপ</translation>
+<translation id="1802420021606590788">Chromeএ ক্লাউডত এক প্ৰাইভেট স্পে’চত পৃষ্ঠাৰ শিৰোনাম আৰু URL প্ৰক্ৰিয়াকৰণ কৰে</translation>
 <translation id="1830634592642484976">এই ঠিকনাটো বৰ্তমান Chromeত ছেভ কৰা হয়। এইটো সমগ্ৰ Google প্ৰ’ডাক্টসমূহত ব্যৱহাৰ কৰিবলৈ, ইয়াক আপোনাৰ Google একাউণ্ট <ph name="USER_EMAIL" />ত ছেভ কৰক।</translation>
 <translation id="1891812034154776216">আপুনি Chromeৰ পৰা বাহিৰ ওলালে, খুলি থোৱা ইনক’গ্নিট’ টেবসমূহ লুকুৱাওক</translation>
 <translation id="1894434821386148799">আপুনি ইয়াত Chromeৰ ছেটিং আৰু অধিক পাব পাৰে</translation>
@@ -56,6 +59,7 @@
 <translation id="1973910962341002002">"<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />" ছেটিঙৰ পৰা, "Chrome" অনলৈ ট’গল কৰক</translation>
 <translation id="1984705450038014246">আপোনাৰ Chrome ডেটা ছিংক কৰক</translation>
 <translation id="1987779152850321833">Chromeৰ পৰা পাৰ্যমানে উপকৃত হ’বলৈ তলত পৰামৰ্শ দিয়া কাৰ্যসমূহ সম্পূৰ্ণ কৰক।</translation>
+<translation id="2049569996960148258">Chromeক ডিফ’ল্ট হিচাপে ব্যৱহাৰ কৰাৰ সুবিধাটো লুকুৱাওক</translation>
 <translation id="2055826352861631739">ডিফ’ল্ট হিচাপে iPadৰ বাবে Chrome ব্যৱহাৰ কৰক</translation>
 <translation id="2056123005618757196">সৰল, সুৰক্ষিত আৰু পূৰ্বতকৈ ক্ষিপ্ৰ Google Chromeৰ জৰিয়তে অধিক কাম কৰক।</translation>
 <translation id="2120238739383482109">Chromeৰ বুকমাৰ্কসমূহ খোলে।</translation>
@@ -64,7 +68,6 @@
 <translation id="2212318912894837281">এই পাছৱৰ্ডটো ছেভ কৰিবলৈ আৰু আপোনাৰ আটাইবোৰ ডিভাইচত Chromeৰ ডেটা পাবলৈ পাছফ্ৰে’জ দিয়ক</translation>
 <translation id="2213327331203157297">Chromeত লকডাউন ম’ড অক্ষম কৰিবলৈ আপোনাৰ iPhoneত এইটো অফ কৰক।</translation>
 <translation id="2242467532204595597">আপুনি বাৰ্তা, নথি আৰু অন্য এপ্‌সমূহত থকা কোনো লিংকত টিপি যিকোনো সময়তে Chrome ব্যৱহাৰ কৰক।</translation>
-<translation id="2256384876478573507">আপুনি আপোনাৰ iPhoneত ব্ৰাউজ কৰিবলৈ সাজু হ’লে Chrome দ্ৰুততাৰে খোলক।</translation>
 <translation id="2270691132923135296">আপুনি আৰম্ভ কৰিবলৈ Chromeৰ সহায়ক প্ৰাথমিক কথাবোৰ জানক</translation>
 <translation id="2311240109311056604">Chrome Dino গে’মটো খোলে।</translation>
 <translation id="2339201583852607431">আপোনাৰ পাছৱৰ্ডটো আপোনাৰ Google একাউণ্ট (<ph name="EMAIL" />)ত ছেভ কৰা হ’ব।</translation>
@@ -73,8 +76,9 @@
 <translation id="2423077901494354337">আপুনি এতিয়া আপোনাৰ ডিভাইচত Chromeৰ পৰা পাৰ্যমানে উপকৃত হ’ব।</translation>
 <translation id="2427791862912929107">আপোনাক Chromeত থকা সুবিধাসমূহে নিজৰ ইণ্টাৰনেট ডেটা আৰু কিমান ক্ষিপ্ৰতাৰে আপুনি ৱেবপৃষ্ঠাসমূহ ল’ড কৰিব পাৰে সেয়া পৰিচালনা কৰাত সহায় কৰিব।
 <ph name="BEGIN_LINK" />অধিক জানক<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">বাৰ্তা আৰু নথিৰ পৰা লিংকসমূহ পোনপটীয়াকৈ Chromeত খোলক।</translation>
+<translation id="2459400997522001951">দ্ৰুত কাৰ্যসমূহ সম্পূৰ্ণ কৰক আৰু Chromeৰ পৰা পাৰ্যমানে উপকৃত হোৱাৰ উপায় বিচাৰি পাওক:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়। ইয়াত ইতিহাস আৰু স্বয়ংক্ৰিয়ভাৱে পূৰ হোৱাৰ সুবিধা অন্তৰ্ভুক্ত হ’ব পাৰে।}one{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়। ইয়াত ইতিহাস আৰু স্বয়ংক্ৰিয়ভাৱে পূৰ হোৱাৰ সুবিধা অন্তৰ্ভুক্ত হ’ব পাৰে।}other{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়। ইয়াত ইতিহাস আৰু স্বয়ংক্ৰিয়ভাৱে পূৰ হোৱাৰ সুবিধা অন্তৰ্ভুক্ত হ’ব পাৰে।}}</translation>
-<translation id="2531823184391665648">আপুনি আপোনাৰ iPadত ব্ৰাউজ কৰিবলৈ সাজু হ’লে Chrome দ্ৰুততাৰে খোলক।</translation>
 <translation id="2561231791489583059">বিপজ্জনক ছাইটৰ পৰা সুৰক্ষিত হৈ থাকিবলৈ আৰু আপোনাৰ পাছৱৰ্ডসমূহ নিৰাপদে ৰাখিবলৈ Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ব্যৱহাৰ কৰক</translation>
 <translation id="2574249610672786438">আপুনি Chrome ব্যৱহাৰ কৰা সকলো ডিভাইচৰ পৰা নিজৰ টেবসমূহ চাবলৈ আপোনাৰ সকলো ডিভাইচত ছাইন ইন কৰক</translation>
 <translation id="2576431527583832481">Chrome অধিক উৎকৃষ্ট হ'ল! এটা নতুন সংস্কৰণ আছে।</translation>
@@ -89,7 +93,6 @@
 <translation id="288992067439702510">আপুনি Google Chromeৰ বুকমাৰ্কৰ সীমা <ph name="LIMIT" />ত উপনীত হৈছে, সেয়েহে আপোনাৰ কিছুমান বুকমাৰ্ক এতিয়াও আপোনাৰ Google একাউণ্টত ছেভ কৰা হোৱা নাই।
 
 আপুনি কিছুমান বুকমাৰ্ক মচি নেপেলোৱালৈকে আপোনাৰ একাউণ্টত নতুন বুকমাৰ্ক ছেভ কৰিব নোৱাৰি। যদি আপুনি এতিয়াই ছাইন আউট কৰে, ছেভ নকৰা বুকমাৰ্কসমূহ মচি পেলোৱা হ’ব।</translation>
-<translation id="2901621928549457170">আপুনি আপোনাৰ iPadত থাকিলে তাৎক্ষণিকভাৱে Chrome খোলক</translation>
 <translation id="2922914028977213693">আপোনাৰ iPadত Chromeৰ পৰা পাৰ্যমানে উপকৃত হ’বলৈ ইয়াত টিপক।</translation>
 <translation id="292371311537977079">Chromeৰ ছেটিং</translation>
 <translation id="2923827943290349720">আপুনি Chrome বন্ধ কৰিলে ইনক’গনিট’ টেবসমূহ লক কৰক</translation>
@@ -107,10 +110,10 @@
 <translation id="3140589780564632473">Chromeত ভিজুৱেল সন্ধান কৰক</translation>
 <translation id="314782365035065913">আপোনাৰ গৃহ স্ক্ৰীনৰ ড’কৰ পৰা অধিক দ্ৰুতভাৱে Chrome এক্সেছ কৰক</translation>
 <translation id="3167189358072330585">আপোনাৰ একাউণ্টে Google Chromeত কাম নকৰে। ছাইন ইন কৰিবলৈ অনুগ্ৰহ কৰি আপোনাৰ ড'মেইনৰ প্ৰশাসকৰ সৈতে যোগাযোগ কৰক বা সচাৰচৰ ব্যৱহাৰ কৰা এটা Google Account ব্যৱহাৰ কৰক।</translation>
-<translation id="320747600144551583">Chromeৰ কিটিপ: বৰ্ধিত সুৰক্ষিত ব্ৰাউজিঙে আপোনাৰ দিনটো বচাব</translation>
 <translation id="322254490661677575">আপোনাৰ Google একাউণ্টত Chromeৰ ডেটা ব্যৱহাৰ আৰু ছেভ কৰিবলৈ আপোনাৰ পাছফ্ৰে’জ দিয়ক।</translation>
 <translation id="3303503998967553377">iOSত Chromeৰ কাৰ্য ব্যৱহাৰ কৰক</translation>
 <translation id="3348862487678490430">Chromeত পঢ়াৰ সূচীৰ বস্তু যোগ দিয়ক</translation>
+<translation id="3350281376951945723">আপুনি Chromeক ডিফ’ল্ট হিচাপে ছেট কৰি লিংকসমূহ দ্ৰুততাৰে খোলক</translation>
 <translation id="3357827134511189025">স্বয়ংক্ৰিয়ভাৱে পূৰ হোৱাৰ সুবিধাটোৰ বাবে Chrome ব্যৱহাৰ কৰি যিকোনো এপৰ পৰা আপোনাৰ ছেভ কৰি থোৱা পাছৱৰ্ড আৰু পাছকীসমূহৰ জৰিয়তে ছাইন ইন কৰক</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়}one{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়}other{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়}}</translation>
 <translation id="3367797402528056312">Chrome ছেট আপ কৰা সম্পূৰ্ণ কৰক</translation>
@@ -131,26 +134,29 @@
 <translation id="3827545470516145620">আপুনি এই ডিভাইচটোত মান্য সুৰক্ষা লাভ কৰি আছে</translation>
 <translation id="384394811301901750">Google Chromeএ বর্তমান আপোনাৰ কেমেৰা ব্যৱহাৰ কৰিব নোৱাৰে</translation>
 <translation id="3863841106411295595">Chromeত আপোনাৰ পঢ়াৰ সূচীত ইনপুট কৰা URL যোগ দিয়ে।</translation>
+<translation id="3878515067127964393">প্ৰতিলিপি কৰাটো এৰাই চলক। Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰক।</translation>
 <translation id="3901001113120561395">Chromeৰ পৰা পাৰ্যমানে উপকৃত হওক।</translation>
 <translation id="3913386780052199712">Chromeত ছাইন ইন কৰা হ’ল</translation>
+<translation id="3913747277937572860">Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰক আৰু ৱেবৰ সমল স্বয়ংক্ৰিয়ভাৱে খোলক।</translation>
 <translation id="3984746313391923992">আপোনাৰ প্ৰতিষ্ঠানৰ বাবে আপুনি Chromeৰ পৰা ছাইন আউট হৈ থকাৰ আৱশ্যক।</translation>
 <translation id="3988789688219830639">আপোনাৰ ফট’ বা ভিডিঅ’সমূহত Google Chromeৰ এক্সেছ নাই৷ iOS ছেটিং &gt; গোপনীয়তা &gt; ফট’-ত এক্সেছ সক্ষম কৰক।</translation>
 <translation id="4064699917955374540">আপোনাৰ Google একাউণ্টত Chromeৰ ডেটা ব্যৱহাৰ আৰু ছেভ কৰিবলৈ এয়া আপুনিয়েই বুলি সত্যাপন কৰক।</translation>
+<translation id="4093789416346364876">আপুনি য’তেই ব্ৰাউজ কৰে তাতেই Geminiৰ অন্তৰ্দৃষ্টি লাভ কৰিবলৈ Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ কৰক</translation>
 <translation id="411154422556990518">মূল্য ট্ৰেকিঙৰ আপডে’ট আৰু Chromeৰ কিটিপৰ সৈতে আগবাঢ়ক।</translation>
-<translation id="4167555379306984168">Chromeত কি নতুন আছে চাওক</translation>
 <translation id="417201473131094001">Chrome Canaryত সমৰ্থিত নহয়</translation>
 <translation id="424864128008805179">Chromeৰ পৰা ছাইন আউট কৰিবনে?</translation>
+<translation id="4314240881330431451">আপুনি যি দেখে সেয়া সন্ধান কৰিবলৈ আপুনি Chromeত Google Lens ব্যৱহাৰ কৰিব পাৰে</translation>
 <translation id="4409545895715116037">তলত দিয়া পাছকীসমূহ Google Password Managerলৈ আমদানি কৰা হোৱা নাছিল, কাৰণ সেইসমূহে প্ৰয়োজনীয়তা পূৰণ কৰা নাই।</translation>
 <translation id="4430797724889237570">Chromeত Gmail, Maps, YouTube আৰু অন্য এপ্‌সমূহৰ পৰা লিংকসমূহ খোলক</translation>
 <translation id="447252321002412580">Chromeৰ সুবিধা আৰু প্ৰদৰ্শন উন্নত কৰাত সহায় কৰক</translation>
 <translation id="4523886039239821078">কিছুমান এড-অনৰ কাৰণে Chrome ক্ৰেশ্ব হয়। অনুগ্ৰহ কৰি ইয়াক আনইনষ্টল কৰক:</translation>
 <translation id="4568024439284012497">আপোনাৰ iPhoneৰ গৃহ স্ক্ৰীনৰ পৰা দ্ৰুততাৰে Chrome এক্সেছ কৰক।</translation>
 <translation id="4574806550936185355">“আপুনি Chrome বন্ধ কৰিলে ইনক’গনিট’ টেব লক কৰক” সুবিধাটো অন কৰক</translation>
+<translation id="457825396414281646">এবাৰ টিপিয়েই লিংকসমূহ খুলিবলৈ Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ কৰি লওক</translation>
 <translation id="4633328489441962921">Chromeএ আপডে’ট আছেনে নাই পৰীক্ষা কৰিব নোৱাৰে</translation>
 <translation id="4636900170638246267">এই ছাইটটো আৰু Chromeত ছাইন ইন কৰক।</translation>
 <translation id="4647910807533196601">Chromeত মোৰ শেহতীয়া টেব খোলক।</translation>
 <translation id="4693084815234024320">আপুনি Chromeৰ ইনক’গনিট’ত আছে</translation>
-<translation id="4708857722625759026">আপোনাৰ iPadৰ ড’কৰ পৰা দ্ৰুততাৰে Chrome এক্সেছ কৰক।</translation>
 <translation id="4713740144985377441">আপোনাৰ ফাইল আপল’ড কৰিবলৈ Chromeলৈ উভতি যাওক</translation>
 <translation id="4724297637870447613">সকলোতে Chrome ব্যৱহাৰ কৰক</translation>
 <translation id="4738647308035481133">Google Chrome পৃষ্ঠা</translation>
@@ -164,17 +170,15 @@
 <translation id="4903674399067644695">এই কাৰ্ডখনে আপোনাক Chromeৰ পৰা কেনেকৈ পাৰ্যমানে উপকৃত হ’ব পাৰি তাৰ পৰামৰ্শ দেখুৱায়।</translation>
 <translation id="49200511069271369">আপোনাৰ প্ৰতিষ্ঠান, <ph name="DOMAIN" />এ আপুনি ছাইন ইন কৰি থকা একাউণ্টটো আৰু Chrome কেনেকৈ ব্যৱহাৰ কৰিব পাৰি সেয়া পৰিচালনা কৰে। আপোনাৰ প্ৰশাসকে নিৰ্দিষ্ট কিছুমান সুবিধা ছেট আপ কৰিব অথবা প্ৰতিবন্ধিত কৰিব পাৰে।</translation>
 <translation id="4925322001044117929">ডিফ’ল্ট হিচাপে iPadত Chrome ব্যৱহাৰ কৰক</translation>
-<translation id="4934496192263958600">আপোনাৰ বস্তু পাবলৈ Chromeত ছাইন ইন কৰক</translation>
 <translation id="496747131578053942">Chromeৰ কিটিপ: Google Lensৰ জৰিয়তে আপুনি যি দেখে সেয়া সন্ধান কৰক</translation>
 <translation id="498985224078955265">অন্য এটা ডিভাইচলৈ এই টেবটো পঠিয়াবলৈ, দুয়োটা ডিভাইচতে Chromeত ছাইন ইন কৰক।</translation>
 <translation id="5030102366287574140">Chromeএ আপোনাক ডেটা উলংঘন, অসুৰক্ষিত ৱেবছাইট তথা আন বহুতৰ পৰা সুৰক্ষিত হৈ থকাত সহায় কৰিব পাৰে।</translation>
 <translation id="5109169629909011627">Chromeৰ বুকমাৰ্কসমূহ চাওক</translation>
 <translation id="5112925986883715005">Chromeৰ পঢ়াৰ সূচী চাওক</translation>
+<translation id="5116239826668864748">আপুনি বাৰ্তা, নথি আৰু অন্য এপ্‌সমূহত থকা কোনো লিংকত টিপিলে যিকোনো সময়তে Chrome ব্যৱহাৰ কৰিব পাৰে</translation>
 <translation id="5119391094379141756">Chrome বাছনি কৰক</translation>
 <translation id="5123188916260706415">Chromeত ভইচৰ দ্বাৰা সন্ধান কৰক</translation>
 <translation id="5162467219239570114">Chrome পুৰণি হৈছে। <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" />ত কোনো আপডে’ট নাথাকিলে এয়া সম্ভৱ যে আপোনাৰ ডিভাইচটোৱে Chromeৰ নতুন সংস্কৰণসমূহ আৰু সমৰ্থন নকৰে।</translation>
-<translation id="5172049865623113551">আপুনি আপোনাৰ iPhoneত থাকিলে তাৎক্ষণিকভাৱে Chrome খোলক</translation>
-<translation id="5179095426828744632">আপোনাৰ ড’কৰ পৰা দ্ৰুততাৰে Chrome এক্সেছ কৰক</translation>
 <translation id="5184329579814168207">Chromeত খোলক</translation>
 <translation id="5190139289262548459">আপোনাৰ প্ৰতিষ্ঠানে, <ph name="DOMAIN" />, আপুনি ছাইন ইন কৰা একাউণ্টটো আৰু Chrome কেনেকৈ ব্যৱহাৰ কৰা হয় পৰিচালনা কৰে।</translation>
 <translation id="5209238444239954363">Chromeএ আপডে’ট আছেনে নাই পৰীক্ষা কৰিব নোৱাৰিলে। পাছত পুনৰ চেষ্টা কৰক।</translation>
@@ -238,10 +242,10 @@
 <translation id="6484712497741564393"><ph name="EMAIL" /> হিচাপে ছাইন ইন কৰিছে।
 
 আপোনাৰ ডেটা নিজৰ পাছফ্ৰে’জৰ জৰিয়তে এনক্ৰিপ্ট কৰা হৈছে। আপোনাৰ Google একাউণ্টত Chromeৰ ডেটা ব্যৱহাৰ আৰু ছেভ কৰিবলৈ এইটো দিয়ক।</translation>
-<translation id="6511034852811155835">আপোনাৰ Chrome আপোনাৰ লগত লৈ যাওক</translation>
 <translation id="6533470733797826516">Chromeৰ স্বয়ংক্ৰিয়ভাৱে পূৰ হোৱাৰ সুবিধাটোৰ জৰিয়তে অধিক ক্ষিপ্ৰতাৰে ছাইন ইন কৰক</translation>
 <translation id="6536544321553662809">লিংকসমূহ সহজে শ্বেয়াৰ কৰিবলৈ আৰু খুলিবলৈ Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰক</translation>
 <translation id="6545449117344801102">আপোনাক দিক্-নিৰ্দেশনা আৰু স্থানীয় তথ্য দিবলৈ Chromeএ ঠিকনাসমূহ চিনাক্ত কৰে আৰু Google Maps ব্যৱহাৰ কৰে।</translation>
+<translation id="660537754475262202">ইয়াত লিংকসমূহ তাৎক্ষণিকভাৱে লঞ্চ কৰিবলৈ Chromeক আপোনাৰ ডিফ’ল্ট ব্ৰাউজাৰ হিচাপে ছেট কৰক।</translation>
 <translation id="6611692150236062461">অন্য এপত আপোনাৰ ছেভ হৈ থকা পাছৱৰ্ডসমূহ সহজে পাবলৈ, স্বয়ংক্ৰিয়ভাৱে পূৰ কৰাৰ বাবে Chrome বাছনি কৰক।</translation>
 <translation id="6636941099779251629">Chrome ব্যৱহাৰ কৰিবলৈ আপোনাৰ প্ৰতিষ্ঠানে আপুনি ছাইন ইন কৰাটো বাধ্যতামূলক কৰিছে। <ph name="BEGIN_LINK" />অধিক জানক<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">আপোনাৰ IP ঠিকনা লুকুৱাই ৰখা এটা গোপনীয়তা সম্পৰ্কীয় ছাৰ্ভাৰৰ জৰিয়তে Googleলৈ সেই URLটোৰ এটা অস্পষ্ট অংশ পঠিওৱা হয়। যদি কোনোবা ছাইটে আপোনাৰ পাছৱৰ্ড চুৰি কৰিবলৈ চেষ্টা কৰে অথবা আপুনি কোনো ক্ষতিকাৰক ফাইল ডাউনল’ড কৰাৰ সময়ত Chromeএ পৃষ্ঠাৰ কিছুমান সমলকে ধৰি URLসমূহ Googleলৈ পঠিয়াব পাৰে।</translation>
@@ -249,7 +253,6 @@
 <translation id="6684809838922667136">Chromeক উন্নত কৰক</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়। আপুনি ছাইন ইন হৈ থকাৰ সময়ত কেৱল এই ডিভাইচটোত ছেভ কৰা ডেটা মচি পেলোৱা হ’ব। ইয়াত ইতিহাস আৰু পাছৱৰ্ড অন্তৰ্ভুক্ত হ’ব পাৰে।}one{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়। আপুনি ছাইন ইন হৈ থকাৰ সময়ত কেৱল এই ডিভাইচটোত ছেভ কৰা ডেটা মচি পেলোৱা হ’ব। ইয়াত ইতিহাস আৰু পাছৱৰ্ড অন্তৰ্ভুক্ত হ’ব পাৰে।}other{Chrome {THRESHOLD} মিনিটলৈকে ব্যৱহাৰ কৰা নহ’লে এনে হয়। আপুনি ছাইন ইন হৈ থকাৰ সময়ত কেৱল এই ডিভাইচটোত ছেভ কৰা ডেটা মচি পেলোৱা হ’ব। ইয়াত ইতিহাস আৰু পাছৱৰ্ড অন্তৰ্ভুক্ত হ’ব পাৰে।}}</translation>
 <translation id="6709398533399187136">কোনো ডেটা উলংঘনৰ ফলত আপোনাৰ পাছৱৰ্ডটো ফাদিল হৈছে। Google পাছৱৰ্ড পৰিচালকে এইটো এতিয়াই সলনি কৰিবলৈ চুপাৰিছ কৰে।</translation>
-<translation id="6718973358446066955">আপুনি Chrome ছেট আপ কৰা প্ৰায় সম্পূৰ্ণ কৰিছে!</translation>
 <translation id="6820553595690137150">পাছফ্ৰে’জ এনক্ৰিপশ্বনত পৰিশোধ পদ্ধতি আৰু ঠিকনা অন্তৰ্ভুক্ত নহয়।
 
 এই ছেটিংটো সলনি কৰিবলৈ, <ph name="BEGIN_LINK" />আপোনাৰ একাউণ্টত থকা Chromeৰ ডেটা মচক<ph name="END_LINK" />।</translation>
@@ -260,13 +263,14 @@
 আপোনাৰ Chromeৰ অভিজ্ঞতা উন্নত কৰিবলৈ আপোনাৰ ডেটা ব্যৱহাৰ কৰা অধিক ছেটিং পাবলৈ <ph name="BEGIN_LINK" />Google সেৱাসমূহ<ph name="END_LINK" />লৈ যাওক।</translation>
 <translation id="6922332667202044570">Chromeত ব্ৰাউজিঙৰ ডেটা মচক।</translation>
 <translation id="6924922227983877439">ডিফ’ল্ট হিচাপে Chromeত লিংকসমূহ খোলক</translation>
+<translation id="6926395711547387358">Chromeক ডিফ’ল্ট হিচাপে ছেট কৰক</translation>
 <translation id="6975725306479268850">স্বয়ংক্ৰিয়ভাৱে পূৰ হোৱাৰ সুবিধাটোৰ বাবে Chrome বাছনি কৰক</translation>
-<translation id="7001031184470316752">আপোনাৰ ড’কলৈ Chrome স্থানান্তৰ কৰক</translation>
 <translation id="7038674195294813388">iOSত ডিফ’ল্ট এপৰ ছেটিং খোলক আৰু তাৰ পাছত "ব্ৰাউজাৰৰ এপ"ত টিপক আৰু Chrome বাছনি কৰক।</translation>
 <translation id="7056826488869329999">Chromeত সুৰক্ষা পৰীক্ষা খোলে আৰু চলায়।</translation>
 <translation id="7061455974939528301">Chromeৰ চিহ্নটো টিপি হেঁচি ৰাখক আৰু "গৃহ স্ক্ৰীন সম্পাদনা কৰক"ত ক্লিক কৰক</translation>
 <translation id="7095110968493193530"><ph name="EMAIL" />ৰ বাবে Google Password Managerত</translation>
 <translation id="7124339256045485976">Chrome আপ টু ডে’ট কৰি ৰাখক</translation>
+<translation id="7135936755418321901">ৱেবছাইটসমূহৰ সৈতে আপোনাৰ অৱস্থান শ্বেয়াৰ কৰিবলৈ, Chromeক আপোনাৰ অৱস্থান ব্যৱহাৰ কৰিবলৈ দিয়াৰ বাবে ছেটিঙত টিপক।</translation>
 <translation id="7145599899567697473">Chromeত পাছৱৰ্ডসমূহ ছেভ আৰু স্বয়ংক্ৰিয়ভাৱে পূৰ কৰক</translation>
 <translation id="7161390184744336561">Google Chrome পুৰণি হৈছে</translation>
 <translation id="7165736900384873061">Google Chrome QR স্কেনাৰ ব্যৱহাৰ কৰিবলৈ আৰম্ভ কৰক</translation>
@@ -277,9 +281,11 @@
 <translation id="722167379782941918">Chromeএ বৰ্ধিত সুৰক্ষা চুপাৰিছ কৰে</translation>
 <translation id="723787869754590019">স্বয়ংক্ৰিয়ভাৱে পূৰ হোৱাৰ সুবিধাৰ বাবে Chrome ব্যৱহাৰ কৰক</translation>
 <translation id="7261678641327190792">Chromeএ আপোনাৰ পাছৱর্ডসমূহ পৰীক্ষা কৰিব নোৱাৰে</translation>
+<translation id="7272091023280308138">প্ৰথমে URLসমূহ প্ৰতিলিপি নকৰাকৈয়ে পৰৱৰ্তী সময়ত লিংকসমূহ পোনপটীয়াকৈ Chromeত খোলক।</translation>
 <translation id="7272930098487145294">প্ৰতিচ্ছবিসমূহ ছেভ কৰিবলৈ Chromeক আপোনাৰ ফট’সমূহত যোগ দিয়াৰ অনুমতি দিবলৈ ছেটিংসমূহত টিপক</translation>
 <translation id="7275945473750112644">আপোনাৰ একাউণ্টটো <ph name="HOSTED_DOMAIN" />এ পৰিচালনা কৰে, গতিকে আপোনাৰ Chromeৰ ডেটাখিনি এই ডিভাইচটোৰ পৰা মচা হ’ব</translation>
 <translation id="7284245284340063465">আপুনি যদি নিজৰ পাছফ্ৰে’জটো পাহৰিছে অথবা এই ছেটিংটো সলাব বিচাৰে, <ph name="BEGIN_LINK" />আপোনাৰ একাউণ্টৰ Chromeৰ ডেটা মচক<ph name="END_LINK" />।</translation>
+<translation id="7287957555760192025">যদি আপুনি কোনো পৰামৰ্শ বাছনি কৰে বা উপেক্ষা কৰে, Chromeএ আপোনাক ভৱিষ্যতে অধিক প্ৰাসংগিক পৰামৰ্শ দেখুওৱাত সহায় কৰিবলৈ নিজকে খাপ খুৱাই ল’ব।</translation>
 <translation id="7296102444587051536">iOSৰ বাবে Chrome</translation>
 <translation id="7299681342915173313">এতিয়া আপুনি যিকোনো সময়তে ইমেইল, নথি আৰু অন্য এপত থকা লিংকসমূহত টিপিলে Chrome ব্যৱহাৰ কৰিব পাৰে।</translation>
 <translation id="7334364820047587268">আপোনাৰ Google Password Managerত এই একাউণ্টসমূহৰ বাবে ইতিমধ্যে পাছৱৰ্ড আছে। যদি আপুনি তলৰ পাছৱৰ্ডসমূহৰ এটা আমদানি কৰাটো বাছনি কৰে, তেন্তে ই ইতিমধ্যে থকাটো সলনি কৰিব।</translation>
@@ -292,6 +298,7 @@
 <translation id="7466693328838535498">সন্ধান ৱিজেট বাকচটোত Chrome বুলি লিখক</translation>
 <translation id="7477056987201678345">Chromeৰ ডেটা মচি থকা হৈছে…</translation>
 <translation id="7492574581995589075">আপোনাৰ প্ৰতিষ্ঠানে আপোনাৰ Google একাউণ্টত Chrome ডেটা ব্যৱহাৰ আৰু ছেভ কৰাৰ ক্ষমতা বন্ধ কৰিছে। নতুন বুকমাৰ্ক, পাছৱৰ্ড আৰু অধিক কেৱল এই ডিভাইচত ছেভ কৰা হ'ব।</translation>
+<translation id="752120807649195785">লিংকসমূহ প্ৰতিলিপি কৰাৰ পৰিৱৰ্তে সেইসমূহৰ এটাত টিপিয়েই খুলিবলৈ Chromeক ডিফ’ল্ট হিচাপে ছেট কৰক।</translation>
 <translation id="7540272326042438331">Chrome শ্বেয়াৰ কৰক</translation>
 <translation id="7575971113404272499">Chrome ব্যৱহাৰ সম্পৰ্কীয় কিটিপ: ডিফ’ল্ট হিচাপে Chrome ব্যৱহাৰ কৰক</translation>
 <translation id="7581063337314642333">Chromeত টেব গ্ৰিডলৈ যাওক</translation>
@@ -331,13 +338,13 @@
 <translation id="8245080522851805544">আপুনি Chrome বন্ধ কৰিলে ডিভাইচত বিশ্বাসযোগ্যতাৰ প্ৰমাণীকৰণৰ জৰিয়তে আপোনাৰ ব্ৰাউজিং ব্যক্তিগত কৰি ৰাখক</translation>
 <translation id="8248887045858762645">Chrome সম্পর্কীয় পৰামৰ্শ</translation>
 <translation id="8265730590513812063">Chromeৰ মেনুখন খোলক</translation>
+<translation id="8276803169904409881">অন্য এপ্‌সমূহৰ পৰা তাৎক্ষণিকভাৱে লিংকসমূহ খুলিবলৈ Chromeক ডিফ’ল্ট হিচাপে ছেট কৰক।</translation>
 <translation id="8284376267694582021">শিশুৰ সুৰক্ষা সম্পৰ্কীয় সুবিধাসমূহ পাবলৈ, আপুনি হয় শিশুৰ বাবে ছেট আপ কৰা এটা Google একাউণ্ট ব্যৱহাৰ কৰিব পাৰে, নহয় একাউণ্ট অবিহনে Chrome ব্যৱহাৰ কৰিব পাৰে। <ph name="BEGIN_LINK" />অধিক জানক<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">পৰিশোধ পদ্ধতি আৰু ঠিকনা এনক্ৰিপ্ট কৰা নহ’ব। Chromeৰ পৰা ব্ৰাউজিঙৰ ইতিহাস ছিংক কৰা নহ’ব।
 
 আপোনাৰ পাছফ্ৰে’জ থকা লোকেহে আপোনাৰ এনক্ৰিপ্ট কৰা ডেটা পঢ়িব পাৰে। পাছফ্ৰে’জটো Googleলৈ পঠিওৱা নহয় অথবা Googleএ সেয়া ষ্ট’ৰ নকৰে। আপুনি যদি নিজৰ পাছফ্ৰে’জটো পাহৰে অথবা এই ছেটিংটো সলাব বিচাৰে, <ph name="BEGIN_LINK" />আপোনাৰ একাউণ্টৰ Chromeৰ ডেটা মচক<ph name="END_LINK" />।</translation>
 <translation id="8370517070665726704">স্বত্বাধিকাৰ <ph name="YEAR" /> Google LLC। সর্বস্বত্ব সংৰক্ষিত।</translation>
 <translation id="8371138994040262994">Chromeত ছেটিং খোলে।</translation>
-<translation id="8375378038757507658">আপুনি যিকোনো সময়তে বাৰ্তা আৰু অন্য এপত থকা কোনো লিংকত টিপিলে সেইবোৰ খুলিবলৈ Chrome সহজে ব্যৱহাৰ কৰক।</translation>
 <translation id="8387459386171870978">Chrome ব্যৱহাৰ কৰাটো অব্যাহত ৰাখক</translation>
 <translation id="8392023217086447677">Chrome ইনক’গনিট’ত খোলা হৈছে</translation>
 <translation id="840168496893712993">কিছুমান এড-অনৰ কাৰণে Chrome ক্ৰেশ্ব হয়। অনুগ্ৰহ কৰি সেইবোৰ আনইনষ্টল কৰি চাওক।</translation>
@@ -352,10 +359,12 @@
 <translation id="8544583291890527417">Chromeএ আপোনাৰ বাবে চিনাক্ত কৰা যিকোনো গোপনীয়তা বা সুৰক্ষা সম্পৰ্কীয় সমস্যাৰ ওপৰত সতৰ্কবার্তা।</translation>
 <translation id="855027533751209304">Chromeৰ কিটিপ: আপুনি যি দেখে সেয়া সন্ধান কৰক</translation>
 <translation id="8558480467877843976">এতিয়া আপুনি বাৰ্তা, নথি আৰু অন্য এপ্‌সমূহত থকা কোনো লিংক ব্ৰাউজ কৰিলে অথবা টিপিলে যিকোনো সময়তে Chrome ব্যৱহাৰ কৰিব পাৰে।</translation>
+<translation id="8589791109349384456">পৰামৰ্শ অফ কৰাটোৱে Chromeৰ পৃষ্ঠাৰ শিৰোনাম আৰু URLসমূহৰ প্ৰক্ৰিয়াকৰণ নিয়ন্ত্ৰণ নকৰে। আপুনি আপোনাৰ <ph name="BEGIN_LINK" />ছিংকৰ ছেটিঙ<ph name="END_LINK" />ত এই ডেটাৰ এক্সেছ পৰিচালনা কৰিব পাৰে।</translation>
 <translation id="8603022514504485810">Google Password Managerএ আটাইবোৰ পাছৱৰ্ড পৰীক্ষা কৰিব নোৱাৰিলে। কাইলৈ পুনৰ চেষ্টা কৰক অথবা <ph name="BEGIN_LINK" />আপোনাৰ Google একাউণ্টত পাছৱৰ্ডসমূহ পৰীক্ষা কৰক।<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">আপোনাৰ Safari পাছৱৰ্ড, ইতিহাস, বুকমাৰ্ক আৰু ক্ৰেডিট কাৰ্ড Chromeত ব্যৱহাৰ কৰক</translation>
 <translation id="8630122478628016441">“আপুনি Chrome বন্ধ কৰিলে ইনক’গনিট’ টেব লক কৰক” অন কৰক।</translation>
 <translation id="8673726683583791503">Google Lensৰ জৰিয়তে কিনক</translation>
+<translation id="869525545193934083">Chromeক ডিফ’ল্ট হিচাপে কেনেকৈ ছেট কৰিব লাগে তাৰ পূৰ্ণ স্ক্ৰীনৰ ভিডিঅ’: iOSত Chromeৰ ছেটিং খোলক, "ডিফ’ল্ট ব্ৰাউজাৰ এপ"ত টিপক আৰু Chrome বাছনি কৰক।</translation>
 <translation id="8765470054473112089">যেতিয়া আপুনি ঠিকনাৰ বাৰ অথবা সন্ধান বাকচত টাইপ কৰে, তেতিয়া উন্নত পৰামৰ্শ লাভ কৰিবলৈ Chromeএ আপুনি যি টাইপ কৰে সেয়া আপোনাৰ ডিফ’ল্ট সন্ধান ইঞ্জিনলৈ পঠিয়ায়। এয়া ইনক’গনিট’ত অফ কৰা থাকে।</translation>
 <translation id="8772179140489533211">Chromeত ছাইন ইন কৰিবলৈ প্ৰম্প্‌ট প্ৰদৰ্শন কৰে।</translation>
 <translation id="8788269841521769222">আপুনি এই পাছৱৰ্ডটো মনত ৰখাৰ প্ৰয়োজন নাই। এইটো <ph name="EMAIL" />ৰ Google পাছৱৰ্ড পৰিচালকত ছেভ কৰা হ’ব</translation>
@@ -369,6 +378,7 @@
 <translation id="8865415417596392024">আপোনাৰ একাউণ্টত থকা Chromeৰ ডেটা</translation>
 <translation id="8874688701962049679">Chromeৰ পৰা পাৰ্যমানে উপকৃত হোৱাৰ কিটিপ।</translation>
 <translation id="8897749957032330183">পাছৱৰ্ডসমূহ এই ডিভাইচটোত থকা Google Password Managerত ছেভ কৰা হয়</translation>
+<translation id="898288749595466683">URLসমূহ প্ৰতিলিপি কৰা বন্ধ কৰক। পৃষ্ঠাসমূহ পোনপটীয়াকৈ ল’ড কৰিবলৈ Chromeক ডিফ’ল্ট হিচাপে ছেট কৰক।</translation>
 <translation id="9004772704776174843">Chrome ছাইন আউট কৰা আছে</translation>
 <translation id="9068336935206019333">Chromeৰ ইনক’গনিট’ ম’ডত খোলক</translation>
 <translation id="9082304295862405388">আপুনি ইতিমধ্যে Chromeক দিয়া অনুমতিৰ আধাৰত Geminiএ আপোনাৰ সঠিক অৱস্থান ব্যৱহাৰ কৰিব পাৰে</translation>

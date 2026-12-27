@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html class="reftest-wait">
-  <title>WebGPU copyElementImageToTexture with scaling</title>
+  <title>WebGPU drawElementImageToTexture with scaling</title>
   <meta charset="utf-8" />
   <meta name="fuzzy" content="maxDifference=0-100; totalPixels=0-2000" />
   <link rel="help" href="https://github.com/WICG/html-in-canvas" />
@@ -25,31 +25,31 @@
     }
   </style>
 
-  <canvas layoutsubtree>
+  <canvas content=drawable>
     <div class="draw-element-wrapper">
       <div class="css-is-awesome"></div>
     </div>
   </canvas>
 
-  <canvas layoutsubtree>
+  <canvas content=drawable>
     <div class="draw-element-wrapper">
       <color-grid></color-grid>
     </div>
   </canvas>
 
-  <canvas layoutsubtree>
+  <canvas content=drawable>
     <div class="draw-element-wrapper" xscale="0.5" yscale="0.5">
       <color-grid></color-grid>
     </div>
   </canvas>
 
-  <canvas layoutsubtree>
+  <canvas content=drawable>
     <div class="draw-element-wrapper" xscale="2" yscale="2">
       <color-grid></color-grid>
     </div>
   </canvas>
 
-  <canvas layoutsubtree>
+  <canvas content=drawable>
     <div class="draw-element-wrapper" xscale="2" yscale="0.5">
       <color-grid></color-grid>
     </div>

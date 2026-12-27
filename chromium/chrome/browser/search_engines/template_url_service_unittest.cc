@@ -49,6 +49,7 @@
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/page_transition_types.h"
 
 using base::ASCIIToUTF16;
 using base::Time;
@@ -3016,6 +3017,7 @@ TEST_P(TemplateURLServiceEnterpriseSearchTest, EnterpriseSearchPolicyUpdates) {
   std::unique_ptr<TemplateURLData> updated_engine_3 =
       CreateEnterpriseSearchEntry(kKeyword3);
   updated_engine_3->SetURL("https://name.com/q={searchTerms}");
+  updated_engine_3->favicon_url = GURL("https://name.com/favicon.ico");
   updated_enterprise_search_engines.push_back(std::move(updated_engine_3));
   updated_enterprise_search_engines.push_back(
       CreateEnterpriseSearchEntry(kKeyword5));
@@ -3769,6 +3771,144 @@ TEST_P(TemplateURLServiceEnterpriseSearchForSiteSearch,
         engine->enforced_by_policy ? TemplateURLData::ActiveStatus::kTrue
                                    : TemplateURLData::ActiveStatus::kFalse;
     EXPECT_EQ(expected_status, actual_turl->is_active());
+  }
+}
+
+TEST_F(TemplateURLServiceTest, ResetOverriddenPolicySiteSearchEngines) {
+  test_util()->ResetModel(/*verify_load=*/true);
+
+  EnterpriseSearchManager::OwnedTemplateURLDataVector enterprise_search_engines;
+  auto data = std::make_unique<TemplateURLData>();
+  data->SetShortName(u"workname");
+  data->SetKeyword(u"work");
+  data->SetURL("https://work.com/q={searchTerms}");
+  data->policy_origin = TemplateURLData::PolicyOrigin::kSiteSearch;
+  data->enforced_by_policy = false;
+  data->is_active = TemplateURLData::ActiveStatus::kTrue;
+  data->favicon_url = GURL("https://work.com/favicon.ico");
+  data->safe_for_autoreplace = false;
+  enterprise_search_engines.push_back(std::move(data));
+
+  SetManagedSearchSettingsPreference(enterprise_search_engines,
+                                     test_util()->profile());
+
+  TemplateURL* turl = model()->GetTemplateURLForKeyword(u"work");
+  ASSERT_TRUE(turl);
+  EXPECT_TRUE(turl->CanPolicyBeOverridden());
+
+  // Remove the engine, which should mark its keyword as overridden.
+  model()->Remove(turl);
+  EXPECT_FALSE(model()->GetTemplateURLForKeyword(u"work"));
+
+  auto* prefs = test_util()->profile()->GetTestingPrefService();
+  ASSERT_TRUE(prefs);
+  const base::ListValue& overridden_keywords = prefs->GetList(
+      EnterpriseSearchManager::kSiteSearchSettingsOverriddenKeywordsPrefName);
+  EXPECT_EQ(1u, overridden_keywords.size());
+  EXPECT_EQ("work", overridden_keywords[0].GetString());
+
+  // Clearing the overridden keywords preference should reactively restore the
+  // removed engine directly from the policy ground truth.
+  prefs->ClearPref(
+      EnterpriseSearchManager::kSiteSearchSettingsOverriddenKeywordsPrefName);
+
+  EXPECT_TRUE(prefs
+                  ->GetList(EnterpriseSearchManager::
+                                kSiteSearchSettingsOverriddenKeywordsPrefName)
+                  .empty());
+  EXPECT_TRUE(model()->GetTemplateURLForKeyword(u"work"));
+}
+
+TEST_F(TemplateURLServiceTest, ResetOverriddenEditedPolicySiteSearchEngines) {
+  test_util()->ResetModel(/*verify_load=*/true);
+
+  EnterpriseSearchManager::OwnedTemplateURLDataVector enterprise_search_engines;
+  auto data = std::make_unique<TemplateURLData>();
+  data->SetShortName(u"workname");
+  data->SetKeyword(u"work");
+  data->SetURL("https://work.com/q={searchTerms}");
+  data->policy_origin = TemplateURLData::PolicyOrigin::kSiteSearch;
+  data->enforced_by_policy = false;
+  data->is_active = TemplateURLData::ActiveStatus::kTrue;
+  data->favicon_url = GURL("https://work.com/favicon.ico");
+  data->safe_for_autoreplace = false;
+  enterprise_search_engines.push_back(std::move(data));
+
+  SetManagedSearchSettingsPreference(enterprise_search_engines,
+                                     test_util()->profile());
+
+  TemplateURL* turl = model()->GetTemplateURLForKeyword(u"work");
+  ASSERT_TRUE(turl);
+  EXPECT_TRUE(turl->CanPolicyBeOverridden());
+
+  // Edit the engine instead of removing it, which should decouple it from
+  // policy and mark the original keyword as overridden.
+  model()->ResetTemplateURL(turl, u"Custom Work", u"custom_work",
+                            "https://custom.com/q={searchTerms}");
+  EXPECT_FALSE(model()->GetTemplateURLForKeyword(u"work"));
+  TemplateURL* edited_turl = model()->GetTemplateURLForKeyword(u"custom_work");
+  ASSERT_TRUE(edited_turl);
+  EXPECT_EQ(TemplateURLData::PolicyOrigin::kNoPolicy,
+            edited_turl->policy_origin());
+
+  auto* prefs = test_util()->profile()->GetTestingPrefService();
+  ASSERT_TRUE(prefs);
+  const base::ListValue& overridden_keywords = prefs->GetList(
+      EnterpriseSearchManager::kSiteSearchSettingsOverriddenKeywordsPrefName);
+  EXPECT_EQ(1u, overridden_keywords.size());
+  EXPECT_EQ("work", overridden_keywords[0].GetString());
+
+  // Clearing the preference should reactively restore the original policy
+  // engine while preserving the user's custom edited engine.
+  prefs->ClearPref(
+      EnterpriseSearchManager::kSiteSearchSettingsOverriddenKeywordsPrefName);
+
+  EXPECT_TRUE(prefs
+                  ->GetList(EnterpriseSearchManager::
+                                kSiteSearchSettingsOverriddenKeywordsPrefName)
+                  .empty());
+  EXPECT_TRUE(model()->GetTemplateURLForKeyword(u"work"));
+  EXPECT_TRUE(model()->GetTemplateURLForKeyword(u"custom_work"));
+}
+
+TEST_F(TemplateURLServiceTest,
+       RemoveMultipleOverridablePolicySiteSearchEnginesAtOnce) {
+  test_util()->ResetModel(/*verify_load=*/true);
+
+  const std::vector<std::u16string> keywords = {u"work1", u"work2", u"work3"};
+  EnterpriseSearchManager::OwnedTemplateURLDataVector enterprise_search_engines;
+  for (const std::u16string& keyword : keywords) {
+    auto data = std::make_unique<TemplateURLData>();
+    data->SetShortName(keyword);
+    data->SetKeyword(keyword);
+    data->SetURL("https://" + base::UTF16ToUTF8(keyword) +
+                 ".com/q={searchTerms}");
+    data->policy_origin = TemplateURLData::PolicyOrigin::kSiteSearch;
+    data->enforced_by_policy = false;
+    data->is_active = TemplateURLData::ActiveStatus::kTrue;
+    data->safe_for_autoreplace = false;
+    enterprise_search_engines.push_back(std::move(data));
+  }
+  SetManagedSearchSettingsPreference(enterprise_search_engines,
+                                     test_util()->profile());
+
+  for (const std::u16string& keyword : keywords) {
+    const TemplateURL* turl = model()->GetTemplateURLForKeyword(keyword);
+    ASSERT_TRUE(turl);
+    EXPECT_TRUE(turl->CanPolicyBeOverridden());
+  }
+
+  // Drop every engine from the policy at once. Removing the first engine
+  // records its keyword as overridden, which synchronously re-enters
+  // `ApplyEnterpriseSearchChanges()` via the overridden keywords pref observer
+  // and removes the remaining engines before the outer removal loop reaches
+  // them. This must not crash.
+  SetManagedSearchSettingsPreference(
+      EnterpriseSearchManager::OwnedTemplateURLDataVector(),
+      test_util()->profile());
+
+  for (const std::u16string& keyword : keywords) {
+    EXPECT_FALSE(model()->GetTemplateURLForKeyword(keyword));
   }
 }
 

@@ -13,7 +13,7 @@
 #include "extensions/common/extension_id.h"
 #include "ui/gfx/native_ui_types.h"
 
-class Browser;
+class BrowserWindowInterface;
 
 namespace gfx {
 class Image;
@@ -25,7 +25,8 @@ class Size;
 // the platform-abstract ExtensionsContainer class.
 class ExtensionActionTestHelper {
  public:
-  static std::unique_ptr<ExtensionActionTestHelper> Create(Browser* browser);
+  static std::unique_ptr<ExtensionActionTestHelper> Create(
+      BrowserWindowInterface* browser);
 
   ExtensionActionTestHelper(const ExtensionActionTestHelper&) = delete;
   ExtensionActionTestHelper& operator=(const ExtensionActionTestHelper&) =
@@ -51,7 +52,7 @@ class ExtensionActionTestHelper {
   virtual gfx::NativeView GetPopupNativeView() = 0;
 
   // Spins a RunLoop until the NativeWindow hosting
-  // |GetPopupNativeViewForTesting()| is reported as active by the OS. This
+  // |GetPopupNativeView()| is reported as active by the OS. This
   // method is strange: it's not overridden by subclasses, and instead the
   // implementation is selected at compile-time depending on the windowing
   // system in use.

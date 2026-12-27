@@ -7,41 +7,54 @@ import sinon from 'sinon';
 import * as Common from '../core/common/common.js';
 
 function createSettingValue(category: Common.Settings.SettingCategory, settingName: string, defaultValue: unknown,
-                            settingType = Common.Settings.SettingType.BOOLEAN,
-                            title?: string|
-                            (() => Common.UIString.LocalizedString)): Common.Settings.SettingRegistration {
+                            settingType: Common.SettingRegistration.SettingType = Common.Settings.SettingType.BOOLEAN,
+                            title?: string|(() => Common.UIString.LocalizedString),
+                            options?: Common.SettingRegistration.SettingRegistration['options']):
+    Common.SettingRegistration.SettingRegistration {
   return {
     category,
     settingName,
     defaultValue,
     settingType,
     title: typeof title === 'string' ? () => title as Common.UIString.LocalizedString : title,
+    options,
   };
 }
 
-export function stubNoopSettings() {
-  const createDummySetting = (name: string) => ({
-    name,
-    get: () => [],
-    set: () => {},
-    addChangeListener: () => {},
-    removeChangeListener: () => {},
-    setDisabled: () => {},
-    title: () => {},
-    asRegExp: () => {},
-    type: () => Common.Settings.SettingType.BOOLEAN,
-    getAsArray: () => [],
-    descriptor: () => ({
-      name,
-      settingType: Common.Settings.SettingType.BOOLEAN,
-      defaultValue: false,
-    }),
-  });
+const rawOption = (value: string, title: string) => ({
+  value,
+  title: () => title as Common.UIString.LocalizedString,
+  text: title,
+  raw: true as const,
+});
+
+export function stubNoopSettings(): void {
+  const createDummySetting = (name: string|{name: string}) => {
+    const settingName = typeof name === 'string' ? name : name.name;
+    return {
+      name: settingName,
+      get: () => [],
+      set: () => {},
+      addChangeListener: () => {},
+      removeChangeListener: () => {},
+      title: () => {},
+      asRegExp: () => {},
+      type: () => Common.Settings.SettingType.BOOLEAN,
+      getAsArray: () => [],
+      descriptor: () => ({
+        name: settingName,
+        settingType: Common.Settings.SettingType.BOOLEAN,
+        defaultValue: false,
+      }),
+    };
+  };
 
   sinon.stub(Common.Settings.Settings, 'instance').returns({
     createSetting: createDummySetting,
     moduleSetting: createDummySetting,
     createLocalSetting: createDummySetting,
+    resolve: createDummySetting,
+    maybeResolve: createDummySetting,
   } as unknown as Common.Settings.Settings);
 }
 
@@ -74,6 +87,7 @@ export const DEFAULT_SETTING_REGISTRATIONS_FOR_TEST: ReadonlyArray<ReturnType<ty
   createSettingValue(Common.Settings.SettingCategory.ELEMENTS, 'show-ua-shadow-dom', false),
   createSettingValue(Common.Settings.SettingCategory.ELEMENTS, 'css-animations-only-when-animations-tab-open', true),
   createSettingValue(Common.Settings.SettingCategory.ELEMENTS, 'collapse-non-contributing-css-rules', false),
+  createSettingValue(Common.Settings.SettingCategory.ELEMENTS, 'show-inactive-css-rules', false),
   createSettingValue(Common.Settings.SettingCategory.ELEMENTS, 'show-metrics-rulers', false),
   createSettingValue(Common.Settings.SettingCategory.ELEMENTS, 'apca', false),
   createSettingValue(Common.Settings.SettingCategory.ELEMENTS, 'show-frameowkr-listeners', true),
@@ -121,6 +135,9 @@ export const DEFAULT_SETTING_REGISTRATIONS_FOR_TEST: ReadonlyArray<ReturnType<ty
   createSettingValue(Common.Settings.SettingCategory.NETWORK, 'cache-disabled', false),
   createSettingValue(Common.Settings.SettingCategory.NETWORK, 'network-blocked-patterns', [],
                      Common.Settings.SettingType.ARRAY),
+  createSettingValue(Common.Settings.SettingCategory.NETWORK, 'network-color-code-resource-types', false),
+  createSettingValue(Common.Settings.SettingCategory.NETWORK, 'network.group-by-frame', false),
+  createSettingValue(Common.Settings.SettingCategory.NETWORK, 'network-record-film-strip-setting', false),
   createSettingValue(Common.Settings.SettingCategory.RENDERING, 'avif-format-disabled', false),
   createSettingValue(Common.Settings.SettingCategory.RENDERING, 'jpeg-xl-format-disabled', false),
   createSettingValue(Common.Settings.SettingCategory.RENDERING, 'emulated-css-media', '',
@@ -174,15 +191,25 @@ export const DEFAULT_SETTING_REGISTRATIONS_FOR_TEST: ReadonlyArray<ReturnType<ty
                      Common.Settings.SettingType.ENUM),
   createSettingValue(Common.Settings.SettingCategory.EMULATION, 'emulation.cpu-pressure', '',
                      Common.Settings.SettingType.ENUM),
+  createSettingValue(Common.Settings.SettingCategory.EMULATION, 'emulation.cpu-performance', 'no-override',
+                     Common.Settings.SettingType.ENUM, undefined, [
+                       rawOption('no-override', 'No override'),
+                       rawOption('unknown', 'Tier 0: UNKNOWN'),
+                       rawOption('low', 'Tier 1: LOW'),
+                       rawOption('mid', 'Tier 2: MID'),
+                       rawOption('high', 'Tier 3: HIGH'),
+                       rawOption('ultra', 'Tier 4: ULTRA'),
+                     ]),
   createSettingValue(Common.Settings.SettingCategory.EMULATION, 'emulation.locations', [],
                      Common.Settings.SettingType.ARRAY),
   createSettingValue(Common.Settings.SettingCategory.MOBILE, 'emulation.show-rulers', false),
   createSettingValue(Common.Settings.SettingCategory.MOBILE, 'show-media-query-inspector', false),
   createSettingValue(Common.Settings.SettingCategory.GRID, 'show-grid-line-labels', 'none',
-                     Common.Settings.SettingType.ENUM),
+                     Common.Settings.SettingType.ENUM, 'Enum setting title'),
   createSettingValue(Common.Settings.SettingCategory.GRID, 'extend-grid-lines', true),
   createSettingValue(Common.Settings.SettingCategory.GRID, 'show-grid-areas', true),
-  createSettingValue(Common.Settings.SettingCategory.GRID, 'show-grid-track-sizes', true),
+  createSettingValue(Common.Settings.SettingCategory.GRID, 'show-grid-track-sizes', true,
+                     Common.Settings.SettingType.BOOLEAN, 'Boolean setting title'),
   createSettingValue(Common.Settings.SettingCategory.NONE, 'active-keybind-set', '', Common.Settings.SettingType.ENUM),
   createSettingValue(Common.Settings.SettingCategory.NONE, 'user-shortcuts', [], Common.Settings.SettingType.ARRAY),
   createSettingValue(Common.Settings.SettingCategory.APPEARANCE, 'help.show-release-note', true,
@@ -251,8 +278,6 @@ export const DEFAULT_SETTING_REGISTRATIONS_FOR_TEST: ReadonlyArray<ReturnType<ty
                      Common.Settings.SettingType.BOOLEAN),
   createSettingValue(Common.Settings.SettingCategory.AI, 'ai-assistance-v2-opt-in-change-dialog-seen', false,
                      Common.Settings.SettingType.BOOLEAN),
-  createSettingValue(Common.Settings.SettingCategory.MOBILE, 'emulation.show-device-outline', false,
-                     Common.Settings.SettingType.BOOLEAN),
   createSettingValue(Common.Settings.SettingCategory.APPEARANCE, 'chrome-theme-colors', true,
                      Common.Settings.SettingType.BOOLEAN),
   createSettingValue(Common.Settings.SettingCategory.PERFORMANCE, 'timeline.user-had-shortcuts-dialog-opened-once',
@@ -270,7 +295,7 @@ export const DEFAULT_SETTING_REGISTRATIONS_FOR_TEST: ReadonlyArray<ReturnType<ty
                      Common.Settings.SettingType.BOOLEAN),
 ];
 
-export function setupSettings(reset: boolean) {
+export function setupSettings(reset: boolean): void {
   // Create the appropriate settings needed to boot.
   Common.Settings.registerSettingsForTest(DEFAULT_SETTING_REGISTRATIONS_FOR_TEST.slice(0), reset);
   // Instantiate the storage.
@@ -285,16 +310,16 @@ export function setupSettings(reset: boolean) {
   });
 }
 
-export function cleanupSettings() {
+export function cleanupSettings(): void {
   Common.Settings.resetSettings();
 }
 
-export function setupSettingsHooks() {
+export function setupSettingsHooks(): void {
   beforeEach(() => setupSettings(true));
   afterEach(cleanupSettings);
 }
 
-export function createSettingsForTest(settingRegistrations = DEFAULT_SETTING_REGISTRATIONS_FOR_TEST.slice(0)) {
+export function createSettingsForTest(settingRegistrations: Common.SettingRegistration.SettingRegistration[] = DEFAULT_SETTING_REGISTRATIONS_FOR_TEST.slice(0)): Common.Settings.Settings {
   const storage = new Common.Settings.SettingsStorage({});
   return new Common.Settings.Settings({
     syncedStorage: storage,

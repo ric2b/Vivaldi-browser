@@ -24,7 +24,7 @@ class VivaldiAppObserver : public extensions::BrowserContextKeyedAPI {
   // content::BrowserContext.
   static VivaldiAppObserver* Get(content::BrowserContext* browser_context);
 
-  void SetCommand(int tag, Browser* browser);
+  void SetCommand(int tag, BrowserWindowInterface* browser);
   void SetUrlsToOpen(const std::vector<GURL>& urls);
 
   // Called by VivaldiBrowserWindowCocoa when the window has been shown.
@@ -41,7 +41,7 @@ class VivaldiAppObserver : public extensions::BrowserContextKeyedAPI {
   static const bool kServiceRedirectedInIncognito = true;
 
   int tag_ = 0;
-  Browser* browser_ = nullptr;
+  BrowserWindowInterface* browser_ = nullptr;
   std::vector<GURL> urls_;
   content::BrowserContext* browser_context_;
   bool vivaldi_startup_complete_ = false;

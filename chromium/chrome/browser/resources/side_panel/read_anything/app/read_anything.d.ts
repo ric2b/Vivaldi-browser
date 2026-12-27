@@ -4,9 +4,16 @@
 
 /** @fileoverview Definitions for chrome.readingMode API */
 
+// Sanitizer API definitions for Element.prototype.setHTML.
+// Note: SanitizerConfig and related types are already declared in lib.dom.d.ts.
+interface SetHtmlOptions {
+  sanitizer?: SanitizerConfig;
+}
+
 // Add non-standard function to element for TS to compile correctly.
 interface Element {
   scrollIntoViewIfNeeded: () => void;
+  setHTML(html: string, options?: SetHtmlOptions): void;
 }
 
 interface AxTreeAnchorMetadata {
@@ -17,6 +24,13 @@ interface AxTreeAnchorMetadata {
   name?: string;
   textBefore?: string;
   textAfter?: string;
+}
+
+// Information about content on the original page, used for capturing
+// differences in types of content on the original page and on the distilled
+// page in metrics.
+interface OriginalPageMetrics {
+  maybeHasKeyPoints: boolean;
 }
 
 declare namespace chrome {
@@ -48,7 +62,6 @@ declare namespace chrome {
     let fontSize: number;
     let linksEnabled: boolean;
     let imagesEnabled: boolean;
-    let imagesFeatureEnabled: boolean;
     // The numerical enum value of these styles, not the actual value used to
     // style the app.
     let lineSpacing: number;
@@ -105,9 +118,6 @@ declare namespace chrome {
     let lineFocusStaticLine: number;
     let lineFocusCursorLine: number;
 
-    // Whether the Immersive Read Anything feature flag is enabled.
-    let isImmersiveEnabled: boolean;
-
     // Whether the Improved Read Aloud feature flag is enabled.
     let isImprovedReadAloudEnabled: boolean;
 
@@ -116,6 +126,10 @@ declare namespace chrome {
 
     // Whether the Read Anything Translate Entry Point feature flag is enabled.
     let isReadAnythingTranslateEntryPointEnabled: boolean;
+
+    // Whether the Read Anything Read Aloud Experimental Playback UI flag is
+    // enabled.
+    let isReadAnythingReadAloudExperimentalPlaybackUiEnabled: boolean;
 
     // Whether Read Anything is pinned to the toolbar.
     let isReadAnythingPinned: boolean;
@@ -150,9 +164,6 @@ declare namespace chrome {
     // The fallback language, corresponding to the browser language, that
     // should only be used when baseLanguageForSpeech is unavailable.
     let defaultLanguageForSpeech: string;
-
-    // If the current platform is ChromeOS Ash.
-    let isChromeOsAsh: boolean;
 
     // If distillations have been queued up.
     let requiresDistillation: boolean;
@@ -213,10 +224,6 @@ declare namespace chrome {
     // contained within the selection.
     function getChildren(nodeId: number): number[];
 
-    // Returns content of "data-font-css" html attribute. This is needed for
-    // rendering content from annotated canvas in Google Docs.
-    function getDataFontCss(nodeId: number): string;
-
     // Returns the HTML tag of the AXNode for the provided AXNodeID.
     function getHtmlTag(nodeId: number): string;
 
@@ -252,8 +259,10 @@ declare namespace chrome {
     // Returns true if the element is a leaf node.
     function isLeafNode(nodeId: number): boolean;
 
-    // Returns true if the original page has a section with key points.
-    function maybeHasKeyPointsSection(): boolean;
+
+    // Traverses the original page's accessibility tree to calculate metrics
+    // (e.g. key points section) in a single pass.
+    function getOriginalPageMetrics(): OriginalPageMetrics;
 
     // Returns a regex string of keywords used to identify a key points section.
     function getKeyPointsRegex(): string;
@@ -375,45 +384,9 @@ declare namespace chrome {
     // Called when the number of words heard by a read aloud user changes.
     function updateWordsHeard(wordsHeard: number): void;
 
-    // Set the content. Used by tests only.
-    // SnapshotLite is a data structure which resembles an AXTreeUpdate. E.g.:
-    //   const axTree = {
-    //     rootId: 1,
-    //     nodes: [
-    //       {
-    //         id: 1,
-    //         role: 'rootWebArea',
-    //         childIds: [2],
-    //       },
-    //       {
-    //         id: 2,
-    //         role: 'staticText',
-    //         name: 'Some text.',
-    //       },
-    //     ],
-    //   };
-    function setContentForTesting(
-        snapshotLite: Object, contentNodeIds: number[]): void;
-    // Sets the same structure as setContentForTesting but forces
-    // the processing of the AX Tree Anchors.
-    function setAnchorsForTesting(
-        snapshotLite: Object, contentNodeIds: number[]): void;
-
-    // Set the theme. Used by tests only.
-    function setThemeForTesting(
-        fontName: string, fontSize: number, linksEnabled: boolean,
-        foregroundColor: number, backgroundColor: number, lineSpacing: number,
-        letterSpacing: number): void;
-
-    // Sets the page language. Used by tests only.
-    function setLanguageForTesting(code: string): void;
-
     // Called when the side panel has finished loading and it's safe to call
     // SidePanelWebUIView::ShowUI
     function shouldShowUi(): boolean;
-
-    // Called when the Read Anything panel is scrolled all the way down.
-    function onScrolledToBottom(): void;
 
     // Called by the Read Anything app to request the presentation state.
     function sendGetPresentationStateRequest(): void;
@@ -435,9 +408,6 @@ declare namespace chrome {
 
     // Called by the Read Anything app to toggle between presentation modes.
     function togglePresentation(): void;
-
-    // Whether the Google Docs load more button is visible.
-    let isDocsLoadMoreButtonVisible: boolean;
 
     ////////////////////////////////////////////////////////////////
     // Implemented in read_anything/app.ts and called by native c++.
@@ -613,9 +583,9 @@ declare namespace chrome {
 
     // Called when the main frame undergoes a same document navigation (such as
     // a fragment navigation).
-    let onMainFrameSameDocumentNavigation: (url: string) => void;
+    function onMainFrameSameDocumentNavigation(url: string): void;
 
     // Called to inform the web ui to play read aloud on open.
-    let setPlayOnOpen: (playOnOpen: boolean) => void;
+    function setPlayOnOpen(playOnOpen: boolean): void;
   }
 }

@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.tabmodel;
 
+import android.util.ArrayMap;
+
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
@@ -17,7 +19,6 @@ import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,8 +52,7 @@ class TabModelObserverJniBridge implements TabModelObserver {
     public final void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
         assert mNativeTabModelObserverJniBridge != 0;
         assert tab.isInitialized();
-        TabModelObserverJniBridgeJni.get()
-                .didSelectTab(mNativeTabModelObserverJniBridge, tab, type, lastId);
+        TabModelObserverJniBridgeJni.get().didSelectTab(mNativeTabModelObserverJniBridge, tab);
     }
 
     @Override
@@ -60,6 +60,17 @@ class TabModelObserverJniBridge implements TabModelObserver {
         assert mNativeTabModelObserverJniBridge != 0;
         assert tab.isInitialized();
         TabModelObserverJniBridgeJni.get().willCloseTab(mNativeTabModelObserverJniBridge, tab);
+    }
+
+    @Override
+    public void willCloseTabs(List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
+        assert mNativeTabModelObserverJniBridge != 0;
+        TabModelObserverJniBridgeJni.get()
+                .willCloseTabs(
+                        mNativeTabModelObserverJniBridge,
+                        tabs,
+                        isAllTabs,
+                        allowUndo);
     }
 
     @Override
@@ -81,15 +92,23 @@ class TabModelObserverJniBridge implements TabModelObserver {
     public final void onFinishingMultipleTabClosure(List<Tab> tabs, boolean canRestore) {
         assert mNativeTabModelObserverJniBridge != 0;
         TabModelObserverJniBridgeJni.get()
-                .onFinishingMultipleTabClosure(
-                        mNativeTabModelObserverJniBridge, tabs.toArray(new Tab[0]), canRestore);
+                .onFinishingMultipleTabClosure(mNativeTabModelObserverJniBridge, tabs, canRestore);
     }
 
     @Override
-    public final void willAddTab(Tab tab, @TabLaunchType int type) {
+    public void onTabCloseCommitted(
+            List<Tab> tabs,
+            boolean isAllTabs,
+            boolean canRestore,
+            @TabClosingSource int closingSource) {
         assert mNativeTabModelObserverJniBridge != 0;
-        assert tab.isInitialized();
-        TabModelObserverJniBridgeJni.get().willAddTab(mNativeTabModelObserverJniBridge, tab, type);
+        TabModelObserverJniBridgeJni.get()
+                .onTabCloseCommitted(
+                        mNativeTabModelObserverJniBridge,
+                        tabs,
+                        isAllTabs,
+                        canRestore,
+                        closingSource);
     }
 
     @Override
@@ -133,8 +152,6 @@ class TabModelObserverJniBridge implements TabModelObserver {
     @Override
     public final void onTabClosePending(
             List<Tab> tabs, boolean isAllTabs, @TabClosingSource int closingSource) {
-        // Convert the List to an array of objects. This makes the corresponding C++ code much
-        // easier.
         assert mNativeTabModelObserverJniBridge != 0;
         TabModelObserverJniBridgeJni.get()
                 .onTabClosePending(mNativeTabModelObserverJniBridge, tabs, closingSource);
@@ -146,7 +163,7 @@ class TabModelObserverJniBridge implements TabModelObserver {
         int[] indices = new int[tabs.size()];
         Arrays.fill(indices, TabList.INVALID_TAB_INDEX);
 
-        Map<Tab, Integer> tabToTargetIndex = new HashMap<>();
+        Map<Tab, Integer> tabToTargetIndex = new ArrayMap<>(tabs.size());
         for (int i = 0; i < tabs.size(); i++) {
             tabToTargetIndex.put(tabs.get(i), i);
         }
@@ -164,14 +181,27 @@ class TabModelObserverJniBridge implements TabModelObserver {
         }
 
         TabModelObserverJniBridgeJni.get()
-                .onTabCloseUndone(
-                        mNativeTabModelObserverJniBridge, tabs.toArray(new Tab[0]), indices);
+                .onTabCloseUndone(mNativeTabModelObserverJniBridge, tabs, indices);
     }
 
     @Override
     public void onTabsSelectionChanged() {
         assert mNativeTabModelObserverJniBridge != 0;
         TabModelObserverJniBridgeJni.get().onTabsSelectionChanged(mNativeTabModelObserverJniBridge);
+    }
+
+    @Override
+    public void onWillActiveStateChange(TabModel tabModel, boolean active) {
+        assert mNativeTabModelObserverJniBridge != 0;
+        TabModelObserverJniBridgeJni.get()
+                .onWillActiveStateChange(mNativeTabModelObserverJniBridge, tabModel, active);
+    }
+
+    @Override
+    public void onDidActiveStateChange(TabModel tabModel, boolean active) {
+        assert mNativeTabModelObserverJniBridge != 0;
+        TabModelObserverJniBridgeJni.get()
+                .onDidActiveStateChange(mNativeTabModelObserverJniBridge, tabModel, active);
     }
 
     @Override
@@ -209,10 +239,10 @@ class TabModelObserverJniBridge implements TabModelObserver {
     }
 
     @Override
-    public final void onTabGroupMoved(Token groupId, int oldIndex) {
+    public final void onTabGroupMoved(Token groupId) {
         assert mNativeTabModelObserverJniBridge != 0;
         TabModelObserverJniBridgeJni.get()
-                .onTabGroupMoved(mNativeTabModelObserverJniBridge, groupId, oldIndex);
+                .onTabGroupMoved(mNativeTabModelObserverJniBridge, groupId);
     }
 
     @Override
@@ -261,11 +291,13 @@ class TabModelObserverJniBridge implements TabModelObserver {
     // browser/ui/android/tab_model/tab_model_observer_jni_bridge.*.
     @NativeMethods
     interface Natives {
-        void didSelectTab(
+        void didSelectTab(long nativeTabModelObserverJniBridge, @JniType("TabAndroid*") Tab tab);
+
+        void willCloseTabs(
                 long nativeTabModelObserverJniBridge,
-                @JniType("TabAndroid*") Tab tab,
-                int type,
-                int lastId);
+                @JniType("std::vector<TabAndroid*>") List<Tab> tabs,
+                boolean isAllTabs,
+                boolean allowUndo);
 
         void willCloseTab(long nativeTabModelObserverJniBridge, @JniType("TabAndroid*") Tab tab);
 
@@ -279,11 +311,15 @@ class TabModelObserverJniBridge implements TabModelObserver {
 
         void onFinishingMultipleTabClosure(
                 long nativeTabModelObserverJniBridge,
-                @JniType("std::vector<TabAndroid*>") Tab[] tabs,
+                @JniType("std::vector<TabAndroid*>") List<Tab> tabs,
                 boolean canRestore);
 
-        void willAddTab(
-                long nativeTabModelObserverJniBridge, @JniType("TabAndroid*") Tab tab, int type);
+        void onTabCloseCommitted(
+                long nativeTabModelObserverJniBridge,
+                @JniType("std::vector<TabAndroid*>") List<Tab> tabs,
+                boolean isAllTabs,
+                boolean canRestore,
+                @TabClosingSource int closingSource);
 
         void didAddTab(
                 long nativeTabModelObserverJniBridge,
@@ -302,7 +338,7 @@ class TabModelObserverJniBridge implements TabModelObserver {
 
         void onTabCloseUndone(
                 long nativeTabModelObserverJniBridge,
-                @JniType("std::vector<TabAndroid*>") Tab[] tab,
+                @JniType("std::vector<TabAndroid*>") List<Tab> tabs,
                 @JniType("std::vector<int32_t>") int[] indices);
 
         void onTabsSelectionChanged(long nativeTabModelObserverJniBridge);
@@ -328,11 +364,19 @@ class TabModelObserverJniBridge implements TabModelObserver {
                 long nativeTabModelObserverJniBridge, @JniType("base::Token") Token groupId);
 
         void onTabGroupMoved(
-                long nativeTabModelObserverJniBridge,
-                @JniType("base::Token") Token groupId,
-                int oldIndex);
+                long nativeTabModelObserverJniBridge, @JniType("base::Token") Token groupId);
 
         void onTabGroupVisualsChanged(
                 long nativeTabModelObserverJniBridge, @JniType("base::Token") Token groupId);
+
+        void onWillActiveStateChange(
+                long nativeTabModelObserverJniBridge,
+                @JniType("TabModel*") TabModel tabModel,
+                boolean active);
+
+        void onDidActiveStateChange(
+                long nativeTabModelObserverJniBridge,
+                @JniType("TabModel*") TabModel tabModel,
+                boolean active);
     }
 }

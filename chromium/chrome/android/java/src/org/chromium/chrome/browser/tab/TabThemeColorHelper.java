@@ -24,7 +24,7 @@ import org.vivaldi.browser.preferences.VivaldiPreferences;
 
 /** Monitor changes that indicate a theme color change may be needed from tab contents. */
 @NullMarked
-public class TabThemeColorHelper extends EmptyTabObserver {
+public class TabThemeColorHelper implements TabObserver {
     private final Callback<Integer> mUpdateCallback;
     // Vivaldi VAB-11771
     private final SharedPreferences.OnSharedPreferenceChangeListener mPrefsListener;

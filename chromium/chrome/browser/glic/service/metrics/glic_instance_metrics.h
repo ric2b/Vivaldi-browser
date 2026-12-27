@@ -13,7 +13,9 @@
 #include "base/containers/flat_set.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/host/glic_webui.mojom.h"
 #include "chrome/browser/glic/public/glic_instance_metrics_backwards_compatibility.h"
 #include "chrome/browser/glic/public/glic_window_invocation_tracker.h"
 #include "chrome/browser/glic/service/glic_state_tracker.h"
@@ -27,10 +29,6 @@ class Profile;
 namespace metrics {
 
 class ProfileMetricsService;
-}
-
-namespace content {
-class WebContents;
 }
 
 namespace tabs {
@@ -51,19 +49,11 @@ namespace glic {
 class GlicSharingManagerInternal;
 struct ShowOptions;
 
-using SafeEmbedderKey =
-    std::variant<tabs::TabHandle, FloatingEmbedderKey, TabEmbedderKey>;
+using SafeEmbedderKey = std::variant<tabs::TabHandle, FloatingEmbedderKey>;
 
 // Tracks and logs lifecycle events for a single GlicInstance.
 class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
  public:
-  enum class EmbedderType {
-    kUnknown,
-    kSidePanel,
-    kFloaty,
-    kTab,
-  };
-
   explicit GlicInstanceMetrics(
       const metrics::ProfileMetricsService* profile_metrics_service,
       Profile* profile = nullptr);
@@ -79,10 +69,13 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   GlicInstanceMetrics& operator=(const GlicInstanceMetrics&) = delete;
 
   // `GlicInstanceMetricsBackwardsCompatibility`:
-  void OnUserInputSubmitted(mojom::WebClientMode mode) override;
-  void DidRequestContextFromTab(tabs::TabInterface& tab) override;
+  void OnUserInputSubmitted(mojom::WebClientMode mode,
+                            mojom::PromptType prompt_type) override;
   void OnResponseStarted() override;
   void OnResponseStopped(mojom::ResponseStopCause cause) override;
+
+  void DidRequestContextFromFocusedTab();
+  void DidRequestContextFromTab();
   void OnTurnCompleted(mojom::WebClientModel model, base::TimeDelta duration);
   void OnReaction(mojom::MetricUserInputReactionType reaction_type);
   void OnGlicScrollAttempt();
@@ -90,6 +83,14 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
 
   // Called when the opt-in CTA is shown.
   void OnOptinImpression();
+
+  // TODO(crbug.com/545714879): Remove OptInShownCallback once
+  // OnFreOptInShown is logged directly or via direct profile helpers instead of
+  // bubbling up to GlicOnboardingTracker.
+  using OptInShownCallback = base::RepeatingCallback<void(ukm::SourceId)>;
+  void SetOptInShownCallback(OptInShownCallback callback) {
+    opt_in_shown_callback_ = std::move(callback);
+  }
 
   // Called when GlicInstanceImpl is destroyed.
   void OnInstanceDestroyed();
@@ -161,7 +162,7 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
 
   // Called when Toggle is called on the instance.
   void OnToggle(glic::mojom::InvocationSource source,
-                const ShowOptions& options,
+                const EmbedderKey& embedder_key,
                 bool is_showing,
                 std::unique_ptr<GlicWindowInvocationTracker>
                     invocation_tracker = nullptr);
@@ -204,8 +205,13 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // Called when GlicInstanceImpl::WebUiStateChanged is called.
   void OnWebUiStateChanged(mojom::WebUiState state);
 
+  // Called when the client failed to become usable. Records the
+  // Glic.ClientError structured metrics event, joined to the in-flight
+  // invocation if there is one.
+  void OnClientLoadError(ClientLoadErrorReason reason);
+
   // Called when the client is ready to show.
-  void OnClientReady(EmbedderType type);
+  void OnClientReady();
 
   void OnUserResizeStarted(const gfx::Size& start_size);
   void OnUserResizeEnded(const gfx::Size& end_size);
@@ -237,6 +243,8 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   }
 
   GlicMetricsSessionManager& session_manager() { return session_manager_; }
+
+  void SetActiveInvocationId(std::optional<uint64_t> invocation_id);
 
   std::optional<mojom::InvocationSource> initial_invocation_source() const {
     return initial_invocation_source_;
@@ -282,6 +290,15 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
 
   void RecordSkillsInvokeFunnelStep(SkillsInvokeFunnel invoke_funnel);
   void RecordAndResetAutoOpenPdfMetric();
+  void MaybeRecordOptInImpression();
+
+  // Records the duration and prompt count for the first time the side panel is
+  // closed or the tab is switched.
+  void MaybeRecordFirstSidePanelOpenMetrics(base::TimeDelta duration);
+
+  // Records the duration the user waited before closing/dismissing the panel
+  // while the client was still loading.
+  void MaybeRecordTimeToDismissWhileLoading();
 
   base::flat_map<GlicInstanceEvent, int> event_counts_;
   EmbedderType current_ui_mode_ = EmbedderType::kUnknown;
@@ -297,16 +314,26 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   mojom::WebClientMode input_mode_ = mojom::WebClientMode::kUnknown;
   base::EnumSet<mojom::WebClientMode> inputs_modes_used_;
 
+  // Stores info scoped to the current invocation loading phase.
+  struct InvocationLoadState {
+    base::TimeTicks start_time;
+    EmbedderType embedder_type = EmbedderType::kUnknown;
+    bool has_logged_dismiss_while_loading = false;
+  };
+
   // The last web ui state received.
   mojom::WebUiState last_web_ui_state_ = mojom::WebUiState::kUninitialized;
   // The last invocation source that was used to show the panel.
   mojom::InvocationSource last_invocation_source_ =
       mojom::InvocationSource::kUnsupported;
+  std::optional<uint64_t> active_invocation_id_ = std::nullopt;
+  // When `active_invocation_id_` was set. Null when there is no invocation in
+  // flight. Used to report how far into an invocation a failure happened.
+  base::TimeTicks active_invocation_start_time_;
   std::optional<mojom::InvocationSource> initial_invocation_source_ =
       std::nullopt;
   bool did_open_ = false;
-  // Timestamp of last show start.
-  base::TimeTicks invocation_start_time_;
+  InvocationLoadState invocation_load_state_;
   base::TimeTicks web_ui_load_start_time_;
 
   base::TimeTicks last_active_time_;
@@ -331,8 +358,7 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   bool is_client_ready_ = false;
   bool is_opt_in_pending_ = false;
   bool has_consented_ = false;
-
-  void MaybeRecordOptInImpression();
+  OptInShownCallback opt_in_shown_callback_;
 
   base::CallbackListSubscription pinned_tabs_changed_subscription_;
   base::CallbackListSubscription tab_pinning_status_subscription_;
@@ -360,6 +386,11 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   base::flat_set<SafeEmbedderKey> seen_embedders_;
 
   std::vector<std::unique_ptr<GlicCuiTracker>> cui_trackers_;
+
+  // Number of user prompts submitted while the instance is in side panel mode.
+  // Incremented on user input when current_ui_mode_ is kSidePanel, and logged
+  // when the side panel is closed or tab is switched for the first time.
+  size_t side_panel_prompt_count_ = 0;
 };
 
 }  // namespace glic

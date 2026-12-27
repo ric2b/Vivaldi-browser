@@ -11,13 +11,20 @@ config("include_config") {
     "src/",
     "//",
   ]
+}
+
+config("private_config") {
+  cflags = [ "-Wno-shadow" ]
   cflags_cc = [ "-Wno-exit-time-destructors" ]
 }
 
 source_set("libprotobuf-mutator") {
   testonly = true
 
-  configs += [ ":include_config" ]
+  configs += [
+    ":include_config",
+    ":private_config",
+  ]
   public_configs = [ ":include_config" ]
   sources = [
     "src/src/binary_format.cc",
@@ -44,7 +51,7 @@ if (use_libfuzzer) {
     sources = [ "test_fuzzer/test_fuzzer.cc" ]
     deps = [
       ":libprotobuf-mutator",
-      ":lpm_test_fuzzer_proto",
+      ":lpm_test_fuzzer_proto_fuzzable",
     ]
   }
 }
@@ -67,4 +74,9 @@ if (use_libfuzzer) {
     public_deps = [ "//third_party/protobuf:protobuf_full" ]
     sources = [ "dummy.cc" ]
   }
+}
+
+group("protobuf_full_for_fuzzing") {
+  testonly = true
+  public_deps = [ "//third_party/protobuf:protobuf_full" ]
 }

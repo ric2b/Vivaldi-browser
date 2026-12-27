@@ -307,6 +307,11 @@ static constexpr auto kFeatureInfo = std::to_array<FeatureEnumAndInfo>({
       "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/"
       "buffer_map_extended_usages.md",
       FeatureInfo::FeatureState::Experimental}},
+    {Feature::BufferMapWriteExtendedUsages,
+     {"Support creating buffers with MapWrite and any other usage except MapRead.",
+      "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/"
+      "buffer_map_write_extended_usages.md",
+      FeatureInfo::FeatureState::Experimental}},
     {Feature::AdapterPropertiesMemoryHeaps,
      {"Support querying memory heap info from the adapter.",
       "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/"
@@ -431,11 +436,18 @@ static constexpr auto kFeatureInfo = std::to_array<FeatureEnumAndInfo>({
       FeatureInfo::FeatureState::Experimental}},
     {Feature::SharedBufferMemoryFromWindowsHandle,
      {"Supports importing a shared memory file mapping handle as shared buffer memory.",
-      "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/shared_buffer.md",
+      "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/"
+      "shared_buffer_memory.md",
+      FeatureInfo::FeatureState::Experimental}},
+    {Feature::SharedBufferMemoryHostPointer,
+     {"Supports importing a host-allocated memory pointer as shared buffer memory.",
+      "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/"
+      "shared_buffer_memory.md",
       FeatureInfo::FeatureState::Experimental}},
     {Feature::SharedTextureMemoryD3D12Resource,
      {"Support importing ID3D12Resource as shared texture memory.",
-      "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/shared_texture.md",
+      "https://dawn.googlesource.com/dawn/+/refs/heads/main/docs/dawn/features/"
+      "shared_texture_memory.md",
       FeatureInfo::FeatureState::Experimental}},
     {Feature::ChromiumExperimentalSamplingResourceTable,
      {"Experimental support for the bindless sampling resource table",
@@ -476,8 +488,8 @@ static constexpr auto kFeatureInfo = std::to_array<FeatureEnumAndInfo>({
       FeatureInfo::FeatureState::Experimental}},
     {Feature::TextureCompressionUnaligned,
      {"Supports creating compressed texture with partial blocks in level 0",
-      // TODO(https://crbug.com/528245806): point at the WebGPU spec once landed.
-      "https://crbug.com/528245806", FeatureInfo::FeatureState::Experimental}},
+      "https://gpuweb.github.io/gpuweb/#dom-gpufeaturename-texture-compression-unaligned",
+      FeatureInfo::FeatureState::Stable}},
     {Feature::DawnAllowUndefinedLoadStoreOp,
      {"Allow wgpu::LoadOp::Undefined and wgpu::StoreOp::Undefined to be used for render pass "
       "attachments.",
@@ -496,7 +508,7 @@ void FeaturesSet::EnableFeature(Feature feature) {
 }
 
 void FeaturesSet::EnableFeature(wgpu::FeatureName feature) {
-    EnableFeature(FromAPI(feature));
+    EnableFeature(FromCppAPI(feature));
 }
 
 bool FeaturesSet::IsEnabled(Feature feature) const {
@@ -505,7 +517,7 @@ bool FeaturesSet::IsEnabled(Feature feature) const {
 }
 
 bool FeaturesSet::IsEnabled(wgpu::FeatureName feature) const {
-    Feature f = FromAPI(feature);
+    Feature f = FromCppAPI(feature);
     return f != Feature::InvalidEnum && IsEnabled(f);
 }
 
@@ -525,7 +537,7 @@ void FeaturesSet::ToSupportedFeatures(SupportedFeatures* supportedFeatures) cons
     auto features = HeapArray<wgpu::FeatureName>(count);
     uint32_t index = 0;
     for (Feature f : featuresBitSet) {
-        features[index++] = ToAPI(f);
+        features[index++] = ToCppAPI(f);
     }
     DAWN_ASSERT(index == count);
 

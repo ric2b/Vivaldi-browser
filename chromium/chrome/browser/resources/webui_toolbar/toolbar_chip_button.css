@@ -5,14 +5,18 @@
 /* #css_wrapper_metadata_start
  * #type=style-lit
  * #import=//resources/cr_elements/cr_shared_vars.css.js
+ * #import=/shared/help_bubble_anchor.css.js
+ * #import=/shared/webui_toolbar_shared_vars.css.js
  * #scheme=relative
+ * #include=help-bubble-anchor
  * #css_wrapper_metadata_end */
 
 :host {
   color: var(--toolbar-chip-fg-color, var(--color-toolbar-button-icon));
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
   font-family: var(--toolbar-chip-font-family);
-  vertical-align: middle;
   width: auto;
   min-width: max-content;
 
@@ -40,10 +44,11 @@
   padding-inline-start: var(--toolbar-chip-leading-margin, 0);
 
   /* Animation durations matching Native Views parity. */
-  /* (see views::kHighlightFadeOutOnHoverChangeDuration in views/animation/ink_drop_host.cc) */
+  /* (see views::kHighlightFadeOutOnHoverChangeDuration in
+   * views/animation/ink_drop_host.cc) */
   --toolbar-chip-highlight-fade-duration: 250ms;
   /* (see views::FloodFillInkDropRipple::ACTION_TRIGGERED_FADE_OUT in
-   *  views/animation/flood_fill_ink_drop_ripple.cc) */
+   * views/animation/flood_fill_ink_drop_ripple.cc) */
   --toolbar-chip-pressed-fade-duration: 300ms;
 }
 
@@ -53,14 +58,14 @@
   align-items: center;
   background-color: var(--toolbar-chip-bg-color, transparent);
   border: none;
-  border-radius: 50%; /* Default for icon-only chips */
+  border-radius: var(--toolbar-chip-border-radius);
   color: inherit;
   cursor: default;
   display: flex;
   font-family: inherit;
   font-size: inherit;
   font-weight: inherit;
-  gap: var(--toolbar-chip-icon-label-gap);
+  gap: 0;
   height: var(--toolbar-chip-height);
   justify-content: center;
   min-width: var(--toolbar-chip-height);
@@ -77,7 +82,8 @@
 
 /* --- HIGHLIGHT ENGINE ---
  * Mimics views::InkDrop highlight and pressed states for 1:1 parity.
- * We use ::before for the hover highlight and ::after for the pressed highlight.
+ * We use ::before for the hover highlight and ::after for the pressed
+ * highlight.
  * Slotted elements are positioned (position: relative; z-index: 1) to paint
  * cleanly on top of these absolute background highlights. */
 
@@ -104,35 +110,59 @@
 }
 
 /* HOVER STATE: Highlight layer fade-in.
- * SHOW_ON_RIPPLE compositing: Hover layer stays visible during active/menu states. */
+ * SHOW_ON_RIPPLE compositing: Hover layer stays visible during active/menu
+ * states. */
 :host(:hover) #button::before,
 :host([is-menu-open]) #button::before {
   opacity: 1;
 }
 
 /* --- PRESSED/MENU STATE ---
- * Pressed highlight layer fade-in. This layer composites on top of the hover layer. */
+ * Pressed highlight layer fade-in. This layer composites on top of the hover
+ * layer. */
 :host(:active) #button::after,
 :host([is-menu-open]) #button::after {
   opacity: 1;
   transition-duration: 0s; /* Instant for pressed state */
 }
 
-#button:focus-visible {
+/* INSET FOCUS RING: Used by default mapping to native C++ ToolbarButton, which
+ * natively creates an inset focus ring. Note that some subclasses manually
+ * re-enable outset rings dynamically (e.g., App Menu, Avatar Button) when their
+ * labels expand. */
+#button:focus-visible,
+:host([force-focus-ring]) #button {
   box-shadow: inset 0 0 0 2px var(--cr-focus-outline-color);
 }
 
 @media (forced-colors: active) {
-  #button:focus-visible {
-    outline: var(--cr-focus-outline-hcm, 2px solid transparent);
+  #button:focus-visible,
+  :host([force-focus-ring]) #button {
+    /* Use outline instead of box-shadow (which does not work) in Windows
+       HCM. */
+    outline: var(--cr-focus-outline-hcm);
   }
+}
+
+/* OUTSET FOCUS RING: Used for components mapping to native IconLabelBubbleView,
+ * which always draws an outer boundary focus ring regardless of whether the
+ * label is currently expanded (e.g., Page Actions, Content Settings).
+ *
+ * It is also used dynamically by some buttons (e.g., Avatar Button and App Menu
+ * when they expand. */
+:host([outset-focus-ring]) #button:focus-visible,
+:host([outset-focus-ring][force-focus-ring]) #button {
+  box-shadow: none;
+  outline: 2px solid var(--cr-focus-outline-color);
+  outline-offset: 2px;
 }
 
 #button ::slotted(*) {
   flex-shrink: 0;
   font-size: var(--toolbar-chip-font-size);
   font-weight: var(--toolbar-chip-font-weight);
-  position: relative; /* Stacks above absolute background pseudo-element highlights */
+  /* Stacks above absolute background pseudo-element highlights */
+  position: relative;
   white-space: nowrap;
   z-index: 1;
 }
@@ -140,8 +170,9 @@
 #button ::slotted(cr-icon),
 #button ::slotted([slot='prefix-icon']),
 #button ::slotted([slot='suffix-icon']) {
-  height: var(--toolbar-chip-icon-size);
-  width: var(--toolbar-chip-icon-size);
+  --icon-size: var(--toolbar-chip-icon-size);
+  --iron-icon-width: var(--toolbar-chip-icon-size);
+  --iron-icon-height: var(--toolbar-chip-icon-size);
 }
 
 :host([has-label]) {
@@ -152,11 +183,17 @@
 :host([has-label]) #button {
   background-color: var(--toolbar-chip-bg-color,
                         var(--color-toolbar-background-subtle-emphasis));
-  border-radius: var(--toolbar-chip-border-radius);
   color: inherit;
+  gap: var(--toolbar-chip-icon-label-gap);
 
-  /* Add extra padding to move button text away from rounded corners */
+  /* TODO(crbug.com/526660612): Remove --label-side-spacing.
+   * This implicitly adds a generic rounding cushion (H/4) to the chip. However,
+   * native views use different values for different chips, and none of them
+   * uses H/4. To keep 1:1 pixel parity with native views, each chip still needs
+   * to set its own cushion. Then this is no longer needed, and also causes
+   * double-counting the cushion if the WebUI chips set their own cushion. */
   --label-side-spacing: calc(round(down, var(--toolbar-chip-height) / 4, 1px));
+
   padding-inline-start: calc(var(--toolbar-chip-padding-start)
                              + var(--label-side-spacing));
   padding-inline-end: calc(var(--toolbar-chip-padding-end)
@@ -175,31 +212,71 @@
   padding-inline-end: var(--toolbar-chip-padding-end);
 }
 
+/* --- SLIDING LABEL ANIMATION ---
+ * Natively handles sliding expansion/collapse animations for the slotted label
+ * text when the [has-label] attribute is toggled.
+ *
+ * When to use [animates-label]:
+ * - Provide this attribute on chips that should slide open/closed (e.g.,
+ *   page_action_icon, permission_chip).
+ * - Omit this attribute on chips with static labels, or chips that should
+ *   instantly appear/disappear without sliding.
+ */
+:host([animates-label]) {
+  interpolate-size: allow-keywords;
+}
+
+/* Attach transition properties to the base button so they are always active.
+ * This ensures properties animate smoothly in both directions (expanding and
+ * collapsing) whenever the [has-label] state is toggled. */
+:host([animates-label]) #button {
+  transition:
+      gap var(--toolbar-chip-expand-duration, 600ms)
+          var(--ease-out-cubic-bezier),
+      padding-inline-start var(--toolbar-chip-expand-duration, 600ms)
+          var(--ease-out-cubic-bezier),
+      padding-inline-end var(--toolbar-chip-expand-duration, 600ms)
+          var(--ease-out-cubic-bezier),
+      background-color var(--toolbar-chip-expand-duration, 600ms)
+          var(--ease-out-cubic-bezier);
+}
+
+/* Target the label text (the slotted element that does not have a specific
+ * "slot" attribute). When the chip expands, this transitions the text from 0
+ * width up to its intrinsic max-content width. */
+:host([animates-label]) ::slotted(:not([slot])) {
+  max-width: max-content;
+  overflow: hidden;
+  transition:
+      max-width var(--toolbar-chip-expand-duration, 600ms)
+          var(--ease-out-cubic-bezier);
+}
+
+/* When the label is hidden, crush its width to 0 (Native parity clips text,
+ * no cross-fade). */
+:host(:not([has-label])) ::slotted(:not([slot])) {
+  max-width: 0;
+  overflow: hidden;
+}
+
 #button:disabled {
   opacity: var(--cr-disabled-opacity, 0.38);
   pointer-events: none;
 }
 
-:host-context(.help-anchor-highlight) #button {
-  background-color: transparent;
+/* Use !important to unconditionally suppress transitions regardless of selector
+ * specificity or rule ordering (matching prefers-reduced-motion below). */
+:host([disable-transitions]) #button,
+:host([disable-transitions]) ::slotted(*) {
+  transition: none !important;
 }
 
-:host-context(.help-anchor-highlight) #button::before {
-  animation: pulse 1600ms infinite;
-  background-color: var(--color-button-feature-attention-highlight);
-  opacity: 1;
-}
-
-@keyframes pulse {
-  0% {
-    inset: 0;
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  50% {
-    inset: 3px;
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  100% {
-    inset: 0;
+@media (prefers-reduced-motion: reduce) {
+  #button,
+  #button::before,
+  #button::after,
+  ::slotted(*) {
+    animation: none;
+    transition: none !important;
   }
 }

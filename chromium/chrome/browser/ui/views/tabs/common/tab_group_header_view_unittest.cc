@@ -11,12 +11,12 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
 #include "chrome/browser/ui/tabs/tab_group_data.h"
-#include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_style.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/mock_tab_group.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -33,6 +33,9 @@ namespace {
 
 class MockDelegate : public TabGroupHeaderView::Delegate {
  public:
+  MockDelegate() {
+    ON_CALL(*this, GetTabClosingHelper).WillByDefault(testing::Return(nullptr));
+  }
   MOCK_METHOD(void,
               ToggleCollapsedState,
               (ToggleTabGroupCollapsedStateOrigin),
@@ -41,7 +44,6 @@ class MockDelegate : public TabGroupHeaderView::Delegate {
               ShowGroupEditorBubble,
               (bool),
               (override));
-  MOCK_METHOD(std::u16string, GetGroupContentString, (), (const, override));
   MOCK_METHOD(bool, IsValid, (), (const, override));
   MOCK_METHOD(void, InitHeaderDrag, (const ui::LocatedEvent&), (override));
   MOCK_METHOD(bool, ContinueHeaderDrag, (const ui::LocatedEvent&), (override));
@@ -60,6 +62,11 @@ class MockDelegate : public TabGroupHeaderView::Delegate {
               (override));
   MOCK_METHOD(void, ShiftGroupUp, (), (override));
   MOCK_METHOD(void, ShiftGroupDown, (), (override));
+  MOCK_METHOD(bool, IsGroupFocused, (), (const, override));
+  MOCK_METHOD(HorizontalTabClosingHelper*,
+              GetTabClosingHelper,
+              (),
+              (const, override));
 };
 
 int GetPlatformDependentAccelerator() {
@@ -72,32 +79,30 @@ int GetPlatformDependentAccelerator() {
 
 }  // namespace
 
-class TabGroupHeaderViewTest : public views::ViewsTestBase,
-                               public testing::WithParamInterface<bool> {
+class TabGroupHeaderViewTest : public views::ViewsTestBase {
  public:
-  TabGroupHeaderViewTest() {
-    if (UseGroupHeaderHoverCards()) {
-      feature_list_.InitWithFeatures({features::kTabGroupHoverCards}, {});
+  TabGroupHeaderViewTest() = default;
+
+  void MoveMouseTo(ui::test::EventGenerator& generator,
+                   const views::View* view,
+                   bool inside_view) {
+    if (inside_view) {
+      generator.MoveMouseTo(view->GetBoundsInScreen().CenterPoint());
     } else {
-      feature_list_.InitWithFeatures({}, {features::kTabGroupHoverCards});
+      generator.MoveMouseTo(view->GetBoundsInScreen().bottom_right() +
+                            gfx::Vector2d(10, 10));
     }
   }
 
-  bool UseGroupHeaderHoverCards() { return GetParam(); }
-
   ~TabGroupHeaderViewTest() override = default;
-
- private:
-  base::test::ScopedFeatureList feature_list_;
 };
 
-TEST_P(TabGroupHeaderViewTest, TooltipText) {
+// Tooltip text for tab group header view is empty because
+// hover cards are shown instead.
+TEST_F(TabGroupHeaderViewTest, HeaderViewTooltipTextIsEmpty) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
-
-  EXPECT_CALL(delegate, GetGroupContentString())
-      .WillRepeatedly(testing::Return(u"3 tabs"));
 
   auto header = std::make_unique<TabGroupHeaderView>(
       delegate, TabStripOrientation::kVertical, nullptr, &visual_data);
@@ -115,14 +120,7 @@ TEST_P(TabGroupHeaderViewTest, TooltipText) {
       .WillRepeatedly(testing::ReturnRef(data));
   header->OnDataChanged(data);
 
-  // Empty tool tip if hover cards are enabled.
-  std::u16string expected_tooltip =
-      UseGroupHeaderHoverCards()
-          ? u""
-          : l10n_util::GetStringFUTF16(IDS_TAB_GROUPS_NAMED_GROUP_TOOLTIP,
-                                       u"Group Title", u"3 tabs");
-
-  EXPECT_EQ(header->GetTooltipText(), expected_tooltip);
+  EXPECT_EQ(header->GetTooltipText(), u"");
 
   // Test unnamed group
   tab_groups::TabGroupVisualData unnamed_visual_data(
@@ -130,16 +128,10 @@ TEST_P(TabGroupHeaderViewTest, TooltipText) {
   data.visual_data = unnamed_visual_data;
   header->OnDataChanged(data);
 
-  // Empty tool tip if hover cards are enabled.
-  expected_tooltip = UseGroupHeaderHoverCards()
-                         ? u""
-                         : l10n_util::GetStringFUTF16(
-                               IDS_TAB_GROUPS_UNNAMED_GROUP_TOOLTIP, u"3 tabs");
-
-  EXPECT_EQ(header->GetTooltipText(), expected_tooltip);
+  EXPECT_EQ(header->GetTooltipText(), u"");
 }
 
-TEST_P(TabGroupHeaderViewTest, TitleLabelHeightWhenConstrained) {
+TEST_F(TabGroupHeaderViewTest, TitleLabelHeightWhenConstrained) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -155,8 +147,6 @@ TEST_P(TabGroupHeaderViewTest, TitleLabelHeightWhenConstrained) {
 
   EXPECT_CALL(delegate, GetTabGroupData())
       .WillRepeatedly(testing::ReturnRef(data));
-  EXPECT_CALL(delegate, GetGroupContentString())
-      .WillRepeatedly(testing::Return(u"1 tab"));
 
   std::unique_ptr<views::Widget> widget =
       CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
@@ -176,7 +166,7 @@ TEST_P(TabGroupHeaderViewTest, TitleLabelHeightWhenConstrained) {
             constrained_height);
 }
 
-TEST_P(TabGroupHeaderViewTest, ShowHoverCardOnMouseEnter) {
+TEST_F(TabGroupHeaderViewTest, ShowHoverCardOnMouseEnter) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -187,17 +177,13 @@ TEST_P(TabGroupHeaderViewTest, ShowHoverCardOnMouseEnter) {
       delegate, TabStripOrientation::kVertical, nullptr, &visual_data));
   widget->Show();
 
-  if (UseGroupHeaderHoverCards()) {
-    EXPECT_CALL(delegate, UpdateHoverCard(testing::_));
-  } else {
-    EXPECT_CALL(delegate, UpdateHoverCard(testing::_)).Times(0);
-  }
+  EXPECT_CALL(delegate, UpdateHoverCard(testing::_));
 
   ui::test::EventGenerator generator(GetContext(), widget->GetNativeWindow());
-  generator.MoveMouseTo(header->GetBoundsInScreen().CenterPoint());
+  MoveMouseTo(generator, header, true);
 }
 
-TEST_P(TabGroupHeaderViewTest, EditorBubbleButtonVisibilityOnHover) {
+TEST_F(TabGroupHeaderViewTest, EditorBubbleButtonVisibilityOnHover) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -209,15 +195,6 @@ TEST_P(TabGroupHeaderViewTest, EditorBubbleButtonVisibilityOnHover) {
   widget->Show();
 
   ui::test::EventGenerator generator(GetContext(), widget->GetNativeWindow());
-
-  auto move_mouse_to = [&](bool inside_view) {
-    if (inside_view) {
-      generator.MoveMouseTo(header->GetBoundsInScreen().CenterPoint());
-    } else {
-      generator.MoveMouseTo(header->GetBoundsInScreen().bottom_right() +
-                            gfx::Vector2d(10, 10));
-    }
-  };
 
   auto check_editor_bubble_button_visible = [&](bool expected_visibility) {
     EXPECT_EQ(expected_visibility,
@@ -225,19 +202,70 @@ TEST_P(TabGroupHeaderViewTest, EditorBubbleButtonVisibilityOnHover) {
   };
 
   // Move mouse outside the header.
-  move_mouse_to(false);
+  MoveMouseTo(generator, header, false);
   check_editor_bubble_button_visible(false);
 
   // Move mouse over the header.
-  move_mouse_to(true);
+  MoveMouseTo(generator, header, true);
   check_editor_bubble_button_visible(true);
 
   // Move mouse outside the header again.
-  move_mouse_to(false);
+  MoveMouseTo(generator, header, false);
   check_editor_bubble_button_visible(false);
 }
 
-TEST_P(TabGroupHeaderViewTest, OnKeyPress_ShiftUp) {
+TEST_F(TabGroupHeaderViewTest, FocusModeVisibility) {
+  MockDelegate delegate;
+  ON_CALL(delegate, IsGroupFocused()).WillByDefault(testing::Return(true));
+
+  tab_groups::TabGroupVisualData visual_data(
+      u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* header = widget->SetContentsView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kVertical, nullptr, &visual_data));
+  widget->Show();
+
+  // In focus mode, the 3-dot menu should always be visible and collapse button
+  // hidden.
+  EXPECT_TRUE(header->editor_bubble_button()->GetVisible());
+  EXPECT_FALSE(header->collapse_icon_for_testing()->GetVisible());
+
+  ui::test::EventGenerator generator(GetContext(), widget->GetNativeWindow());
+
+  // Even when hovering over the header, 3-dot button is visible and collapse
+  // button is hidden.
+  MoveMouseTo(generator, header, true);
+  EXPECT_TRUE(header->editor_bubble_button()->GetVisible());
+  EXPECT_FALSE(header->collapse_icon_for_testing()->GetVisible());
+
+  // Move mouse outside the header.
+  MoveMouseTo(generator, header, false);
+  EXPECT_TRUE(header->editor_bubble_button()->GetVisible());
+  EXPECT_FALSE(header->collapse_icon_for_testing()->GetVisible());
+}
+
+TEST_F(TabGroupHeaderViewTest, LeftClickInFocusModeDoesNotToggleCollapse) {
+  MockDelegate delegate;
+  ON_CALL(delegate, IsGroupFocused()).WillByDefault(testing::Return(true));
+  EXPECT_CALL(delegate, ToggleCollapsedState(testing::_)).Times(0);
+
+  tab_groups::TabGroupVisualData visual_data(
+      u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* header = widget->SetContentsView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kVertical, nullptr, &visual_data));
+  widget->Show();
+
+  ui::test::EventGenerator generator(GetContext(), widget->GetNativeWindow());
+  MoveMouseTo(generator, header, true);
+  generator.ClickLeftButton();
+}
+
+TEST_F(TabGroupHeaderViewTest, OnKeyPress_ShiftUp) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -253,7 +281,7 @@ TEST_P(TabGroupHeaderViewTest, OnKeyPress_ShiftUp) {
   EXPECT_TRUE(header->OnKeyPressed(event));
 }
 
-TEST_P(TabGroupHeaderViewTest, OnKeyPress_ShiftDown) {
+TEST_F(TabGroupHeaderViewTest, OnKeyPress_ShiftDown) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -269,11 +297,7 @@ TEST_P(TabGroupHeaderViewTest, OnKeyPress_ShiftDown) {
   EXPECT_TRUE(header->OnKeyPressed(event));
 }
 
-TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_OneTab) {
-  if (!UseGroupHeaderHoverCards()) {
-    GTEST_SKIP();
-  }
-
+TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_OneTab) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -311,11 +335,7 @@ TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_OneTab) {
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
 }
 
-TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_FiveTabs) {
-  if (!UseGroupHeaderHoverCards()) {
-    GTEST_SKIP();
-  }
-
+TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_FiveTabs) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -359,11 +379,7 @@ TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_FiveTabs) {
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
 }
 
-TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_ExcessTabs) {
-  if (!UseGroupHeaderHoverCards()) {
-    GTEST_SKIP();
-  }
-
+TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_ExcessTabs) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -407,11 +423,7 @@ TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_ExcessTabs) {
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
 }
 
-TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_UnnamedGroup) {
-  if (!UseGroupHeaderHoverCards()) {
-    GTEST_SKIP();
-  }
-
+TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_UnnamedGroup) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -457,11 +469,7 @@ TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_UnnamedGroup) {
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
 }
 
-TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_LongTabTitleElided) {
-  if (!UseGroupHeaderHoverCards()) {
-    GTEST_SKIP();
-  }
-
+TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_LongTabTitleElided) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -505,11 +513,7 @@ TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_LongTabTitleElided) {
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
 }
 
-TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_SharedGroup) {
-  if (!UseGroupHeaderHoverCards()) {
-    GTEST_SKIP();
-  }
-
+TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_SharedGroup) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
@@ -548,11 +552,7 @@ TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_SharedGroup) {
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
 }
 
-TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_CollapsedGroup) {
-  if (!UseGroupHeaderHoverCards()) {
-    GTEST_SKIP();
-  }
-
+TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_CollapsedGroup) {
   MockDelegate delegate;
   tab_groups::TabGroupVisualData visual_data(
       u"Group Title", tab_groups::TabGroupColorId::kBlue, true);
@@ -590,10 +590,60 @@ TEST_P(TabGroupHeaderViewTest, HoverCardAccessibilityText_CollapsedGroup) {
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
 }
 
-INSTANTIATE_TEST_SUITE_P(All,
-                         TabGroupHeaderViewTest,
-                         testing::Bool(),
-                         [](const testing::TestParamInfo<bool>& info) {
-                           return info.param ? "HoverCardEnabled"
-                                             : "HoverCardDisabled";
-                         });
+TEST_F(TabGroupHeaderViewTest, HorizontalPreferredSize_NamedGroup) {
+  MockDelegate delegate;
+  tab_groups::TabGroupVisualData visual_data(
+      u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
+
+  tab_groups::TabGroupId group_id = tab_groups::TabGroupId::GenerateNew();
+  tabs::MockTabGroup mock_tab_group(nullptr, group_id, visual_data);
+
+  EXPECT_CALL(delegate, GetTabGroup())
+      .WillRepeatedly(testing::ReturnRef(mock_tab_group));
+
+  tabs::TabGroupData data;
+  data.visual_data = visual_data;
+
+  EXPECT_CALL(delegate, GetTabGroupData())
+      .WillRepeatedly(testing::ReturnRef(data));
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* header = widget->SetContentsView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data));
+  header->OnDataChanged(data);
+
+  const gfx::Size preferred_size = header->CalculatePreferredSize({});
+  EXPECT_EQ(preferred_size.height(), TabGroupStyle::GetEmptyChipSize());
+  EXPECT_GE(preferred_size.width(), TabGroupStyle::GetEmptyChipSize());
+}
+
+TEST_F(TabGroupHeaderViewTest, HorizontalPreferredSize_UnnamedGroup) {
+  MockDelegate delegate;
+  tab_groups::TabGroupVisualData visual_data(
+      u"", tab_groups::TabGroupColorId::kBlue, false);
+
+  tab_groups::TabGroupId group_id = tab_groups::TabGroupId::GenerateNew();
+  tabs::MockTabGroup mock_tab_group(nullptr, group_id, visual_data);
+
+  EXPECT_CALL(delegate, GetTabGroup())
+      .WillRepeatedly(testing::ReturnRef(mock_tab_group));
+
+  tabs::TabGroupData data;
+  data.visual_data = visual_data;
+
+  EXPECT_CALL(delegate, GetTabGroupData())
+      .WillRepeatedly(testing::ReturnRef(data));
+
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* header = widget->SetContentsView(std::make_unique<TabGroupHeaderView>(
+      delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data));
+  header->OnDataChanged(data);
+
+  const gfx::Size preferred_size = header->CalculatePreferredSize({});
+  // An unnamed group header should match legacy tab strip empty chip size
+  // (20x20).
+  EXPECT_EQ(preferred_size, gfx::Size(TabGroupStyle::GetEmptyChipSize(),
+                                      TabGroupStyle::GetEmptyChipSize()));
+}

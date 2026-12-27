@@ -79,16 +79,6 @@ enum class SyncMetadataReadError {
   kMaxValue = kReadSuccessButClearedDueToUndecryptablePasswords,
 };
 
-std::string ComputeClientTag(
-    const sync_pb::PasswordSpecificsData& password_data) {
-  GURL origin(password_data.origin());
-
-  return base::EscapePath(origin.is_valid() ? origin.spec() : "") + "|" +
-         base::EscapePath(password_data.username_element()) + "|" +
-         base::EscapePath(password_data.username_value()) + "|" +
-         base::EscapePath(password_data.password_element()) + "|" +
-         base::EscapePath(password_data.signon_realm());
-}
 
 sync_pb::PasswordSpecificsData PasswordFromEntityChange(
     const syncer::EntityChange& entity_change) {
@@ -883,7 +873,7 @@ std::string PasswordSyncBridge::GetClientTag(
   DCHECK(entity_data.specifics.has_password())
       << "EntityData does not have password specifics.";
 
-  return ComputeClientTag(
+  return password_manager::GetClientTag(
       entity_data.specifics.password().client_only_encrypted_data());
 }
 
@@ -917,11 +907,12 @@ void PasswordSyncBridge::ApplyDisableSyncChanges(
   switch (wipe_model_upon_sync_disabled_behavior_) {
     case syncer::WipeModelUponSyncDisabledBehavior::kNever:
 #if !(BUILDFLAG(IS_ANDROID) && defined(VIVALDI_BUILD))
+      // Vivaldi VAB-13484: the account store uses kNever on Android.
       CHECK(!password_store_sync_->IsAccountStore());
+#endif // IS_ANDROID && !VIVALDI_BUILD
       // The actual model data should NOT be wiped. Only wipe the metadata.
       password_store_sync_->GetMetadataStore()->DeleteAllSyncMetadata(
           syncer::PASSWORDS);
-#endif // IS_ANDROID && !VIVALDI_BUILD
       sync_enabled_or_disabled_cb_.Run();
       return;
     case syncer::WipeModelUponSyncDisabledBehavior::kAlways:

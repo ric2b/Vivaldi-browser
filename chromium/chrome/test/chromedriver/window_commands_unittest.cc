@@ -227,6 +227,46 @@ TEST(WindowCommandsTest, ProcessInputActionSequencePointerTouch) {
   ASSERT_EQ("pointerUp", base::OptionalFromPtr(action3.FindString("subtype")));
 }
 
+// Builds a wheel input source sequence with a single scroll action using the
+// given origin string.
+static base::DictValue MakeWheelScrollSequence(const std::string& origin) {
+  base::DictValue action_sequence;
+  action_sequence.Set("type", "wheel");
+  action_sequence.Set("id", "foo");
+  base::ListValue actions;
+  base::DictValue action;
+  action.Set("type", "scroll");
+  action.Set("x", 0);
+  action.Set("y", 0);
+  action.Set("deltaX", 0);
+  action.Set("deltaY", 0);
+  action.Set("origin", origin);
+  actions.Append(std::move(action));
+  action_sequence.Set("actions", std::move(actions));
+  return action_sequence;
+}
+
+TEST(WindowCommandsTest, ProcessInputActionSequenceWheelScrollOriginPointer) {
+  Session session("1");
+  std::vector<base::DictValue> action_list;
+  base::DictValue action_sequence = MakeWheelScrollSequence("pointer");
+  Status status =
+      ProcessInputActionSequence(&session, action_sequence, &action_list);
+  ASSERT_EQ(kInvalidArgument, status.code());
+}
+
+TEST(WindowCommandsTest, ProcessInputActionSequenceWheelScrollOriginViewport) {
+  Session session("1");
+  std::vector<base::DictValue> action_list;
+  base::DictValue action_sequence = MakeWheelScrollSequence("viewport");
+  Status status =
+      ProcessInputActionSequence(&session, action_sequence, &action_list);
+  ASSERT_TRUE(status.IsOk());
+  ASSERT_EQ(1U, action_list.size());
+  ASSERT_EQ("viewport",
+            base::OptionalFromPtr(action_list[0].FindString("origin")));
+}
+
 TEST(WindowCommandsTest, ExecuteSetRPHRegistrationMode_NoParams) {
   base::DictValue params;
   Status status = CallWindowCommand(ExecuteSetRPHRegistrationMode, params);
@@ -1139,6 +1179,36 @@ TEST(WindowCommandsTest, ExecuteAsyncScript_ArgsNotAList) {
   ASSERT_EQ(kInvalidArgument, status.code()) << status.message();
   ASSERT_NE(status.message().find("'args' must be a list"), std::string::npos)
       << status.message();
+}
+
+namespace {
+
+class AsyncTimeoutWebView : public StubWebView {
+ public:
+  AsyncTimeoutWebView() : StubWebView("1") {}
+  ~AsyncTimeoutWebView() override = default;
+
+  Status CallUserAsyncFunction(const std::string& frame,
+                               const std::string& function,
+                               const base::ListValue& args,
+                               const base::TimeDelta& timeout,
+                               std::unique_ptr<base::Value>* result) override {
+    // Simulate a driver-level timeout for async script execution.
+    return Status(kTimeout);
+  }
+};
+
+}  // namespace
+
+TEST(WindowCommandsTest, ExecuteAsyncScript_TimeoutMapsToScriptTimeout) {
+  AsyncTimeoutWebView webview;
+  base::DictValue params;
+  params.Set("script", "irrelevant");
+  params.Set("args", base::ListValue());
+  std::unique_ptr<base::Value> result;
+  Status status =
+      CallWindowCommand(ExecuteExecuteAsyncScript, &webview, params, &result);
+  ASSERT_EQ(kScriptTimeout, status.code()) << status.message();
 }
 
 TEST(WindowCommandsTest, SendKeysToActiveElement_NoValue) {

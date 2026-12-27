@@ -33,7 +33,7 @@ struct ClientFilterableState;
 class VariationsSeed;
 
 // A seed that has passed validation.
-struct ValidatedSeed {
+struct COMPONENT_EXPORT(VARIATIONS) ValidatedSeed {
   ValidatedSeed();
   ~ValidatedSeed();
 
@@ -69,8 +69,10 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
   // |initial_seed|, if not null, is stored in this seed store. It is used (A)
   // by Android Chrome and iOS to supply a first-run seed and (B) by Android
   // WebView to supply a seed on every run.
-  // |signature_verification_enabled| can be used in unit tests to disable
-  // signature checks on the seed.
+  // |signature_verification_enabled_on_load| and
+  // |signature_verification_enabled_on_receive| can be used to disable
+  // signature checks on the seed when loading the seed from disk or receiving
+  // the seed from the server, respectively.
   // |safe_seed_store| controls loading and storing safe seed data.
   // |channel| describes the release channel of the browser.
   // |seed_file_dir| is the file path to the seed file directory. If empty, the
@@ -82,7 +84,8 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
   // SharedPreferences are not accessed.
   VariationsSeedStore(PrefService* local_state,
                       std::unique_ptr<SeedResponse> initial_seed,
-                      bool signature_verification_enabled,
+                      bool signature_verification_enabled_on_load,
+                      bool signature_verification_enabled_on_receive,
                       std::unique_ptr<VariationsSafeSeedStore> safe_seed_store,
                       version_info::Channel channel,
                       const base::FilePath& seed_file_dir,
@@ -117,9 +120,10 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
                                           std::string* base64_seed_signature);
 
   // Stores the given seed |data| (serialized protobuf) to local state, along
-  // with a base64-encoded digital signature for seed and the date when it was
-  // fetched. If |is_gzip_compressed| is true, treats |data| as being gzip
-  // compressed and decompresses it before any other processing.
+  // with a base64-encoded digital signature for seed and the
+  // variations-server-provided seed date. If |is_gzip_compressed| is true,
+  // treats |data| as being gzip compressed and decompresses it before any other
+  // processing.
   // If |is_delta_compressed| is true, treats |data| as being delta
   // compressed and attempts to decode it first using the store's seed data.
   // The actual seed data will be base64 encoded for storage. If the string
@@ -136,7 +140,7 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
       std::string base64_seed_signature,
       std::string country_code,
       std::string geo_level1,
-      base::Time date_fetched,
+      base::Time seed_date,
       bool is_delta_compressed,
       bool is_gzip_compressed,
       bool require_synchronous);
@@ -220,10 +224,10 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
 
   // Updates |kVariationsSeedDate| and logs when previous date was from a
   // different day.
-  void UpdateSeedDateAndLogDayChange(base::Time server_date_fetched);
+  void UpdateSeedDateAndLogDayChange(base::Time seed_date);
 
   // Creates a histogram for the result of the update of the seed date.
-  void LogSeedDayChange(base::Time server_date_fetched);
+  void LogSeedDayChange(base::Time seed_date);
 
   // Returns the serial number of the most recently received seed, or an empty
   // string if there is no seed (or if it could not be read).
@@ -235,6 +239,10 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
 
   // Returns the latest country code that was received from the server.
   std::string GetLatestCountry();
+
+  // Returns the latest administrative area code that was received from the
+  // server.
+  std::string GetLatestGeoLevel1();
 
   // Returns the first country code returned by the variations server after the
   // client upgraded to the version returned by
@@ -301,14 +309,18 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
  private:
   FRIEND_TEST_ALL_PREFIXES(VariationsSeedStoreTest, VerifySeedSignature);
   FRIEND_TEST_ALL_PREFIXES(VariationsSeedStoreTest, ApplyDeltaPatch);
+  FRIEND_TEST_ALL_PREFIXES(VariationsSeedStoreTest,
+                           DumpWithoutCrashingOnlyOnValidLargeSeed);
 
   // Move-only struct containing params related to the received variations seed.
-  struct SeedData {
+  struct COMPONENT_EXPORT(VARIATIONS) SeedData {
     std::string data;
     std::string base64_seed_signature;
     std::string country_code;
     std::string geo_level1;
-    base::Time date_fetched;
+    // The variations-server-provided timestamp of when the response was sent.
+    // From the HTTP "Date" header.
+    base::Time seed_date;
     bool is_gzip_compressed = false;
     bool is_delta_compressed = false;
     // Only set if `is_delta_compressed` is true.
@@ -323,7 +335,7 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
   };
 
   // The result of processing a SeedData struct.
-  struct SeedProcessingResult {
+  struct COMPONENT_EXPORT(VARIATIONS) SeedProcessingResult {
     SeedData seed_data;
     StoreSeedResult result;
     // The below are only set if `result` is StoreSeedResult::kSuccess.
@@ -412,7 +424,7 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
       ValidatedSeed seed,
       std::string country_code,
       std::string geo_level1,
-      base::Time date_fetched,
+      base::Time seed_date,
       bool require_synchronous,
       SeedReaderWriter::ReadSeedDataResult read_result);
 
@@ -488,8 +500,12 @@ class COMPONENT_EXPORT(VARIATIONS) VariationsSeedStore {
   // Setters and getters for safe seed state.
   std::unique_ptr<VariationsSafeSeedStore> safe_seed_store_;
 
-  // Whether to validate signatures on the seed. Always on except in unit tests.
-  const bool signature_verification_enabled_;
+  // Whether to validate signatures on the seed when loading the seed from disk.
+  const bool signature_verification_enabled_on_load_;
+
+  // Whether to validate signatures on the seed when receiving the seed from the
+  // server. Always on except in unit tests.
+  const bool signature_verification_enabled_on_receive_;
 
   // Whether this may read or write to Java "first run" SharedPreferences.
   const bool use_first_run_prefs_;

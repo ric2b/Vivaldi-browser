@@ -79,6 +79,8 @@ source_set("impl") {
         "//chromeos/components/kiosk",
         "//chromeos/components/mgs",
       ]
+    } else {
+      deps += [ "//chrome/browser/ui/views/profiles:profile_customization_bubble_sync_controller" ]
     }
 
     if (is_chrome_for_testing) {
@@ -112,6 +114,7 @@ if (!is_android) {
         "//chrome/browser/profiles/keep_alive",
         "//chrome/browser/search_engines",
         "//chrome/browser/ui",
+        "//chrome/browser/ui:browser_commands",
         "//chrome/browser/ui/browser_window",
         "//chrome/browser/ui/signin",
         "//chrome/browser/web_applications",
@@ -155,6 +158,7 @@ if (!is_android) {
           "//base",
           "//base/test:test_support",
           "//chrome/app:command_ids",
+          "//chrome/browser/preloading",
           "//chrome/browser/profiles:profile",
           "//chrome/browser/search_engines",
           "//chrome/browser/ui",
@@ -187,6 +191,8 @@ if (!is_android) {
       "//chrome/browser/search_engine_choice",
       "//chrome/browser/search_engines",
       "//chrome/test:test_support",
+      "//chrome/test/base:browser_test_waiters",
+      "//chrome/test/base:testing_browser_process",
       "//components/country_codes",
       "//components/metrics",
       "//components/regional_capabilities",

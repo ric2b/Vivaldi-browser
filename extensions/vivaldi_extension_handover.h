@@ -39,8 +39,13 @@ inline void NotifyExtensionIconLoaded(content::BrowserContext* browser_context,
                                       const gfx::Image& image)
 
 {
-  VivaldiExtensionHandover::GetInstance()->ExtensionActionUtil_SendIconLoaded(
-      browser_context, extension_id, image);
+  // Vivaldi VAB-12623: The handover is only set up when the extension APIs are
+  // built, which they are not on Android.
+  VivaldiExtensionHandover* handover = VivaldiExtensionHandover::GetInstance();
+  if (!handover) return;
+
+  handover->ExtensionActionUtil_SendIconLoaded(browser_context, extension_id,
+                                               image);
 }
 
 }  // namespace vivaldi

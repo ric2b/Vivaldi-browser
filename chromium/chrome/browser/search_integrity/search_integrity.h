@@ -6,6 +6,8 @@
 #define CHROME_BROWSER_SEARCH_INTEGRITY_SEARCH_INTEGRITY_H_
 
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
@@ -13,6 +15,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "components/keyed_service/core/keyed_service.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 
 class Profile;
 class TemplateURLService;
@@ -55,6 +58,16 @@ struct SiteSearchIntegrityReport {
   bool has_extension_url_search = false;
 };
 
+// A struct to hold the results of the duplicate keyword check.
+struct DuplicateKeywordDetailedReport {
+  int distinct_duplicated_keywords_count = 0;
+  std::vector<int> entries_per_duplicated_keyword;
+  bool has_trivial_duplicates = false;
+  bool has_mixed_extension_duplicate = false;
+  bool has_extension_only_duplicate = false;
+  bool has_starter_pack_duplicate = false;
+};
+
 // A struct to hold the results of the search integrity check.
 struct SearchIntegrityReport {
   bool has_custom_option = false;
@@ -74,10 +87,8 @@ struct SearchIntegrityReport {
 class SearchIntegrity : public KeyedService {
  public:
   // Constructs a SearchIntegrity service instance.
-  // `template_url_service`: The service for accessing the
-  // engines.
-  // `profile_path`: The path to the profile directory, used for storing
-  // the bloom filter.
+  // `template_url_service`: The service for accessing search engines.
+  // `profile`: The profile to check for management status.
   SearchIntegrity(TemplateURLService* template_url_service, Profile* profile);
   ~SearchIntegrity() override;
 
@@ -94,7 +105,7 @@ class SearchIntegrity : public KeyedService {
 
   // Callback executed after the allowlist has been initialized. This method
   // proceeds with checking and recording metrics.
-  void OnAllowlistInitialized(const std::string& bloom_filter_data);
+  void OnAllowlistInitialized(absl::flat_hash_set<std::string> allowed_urls);
 
   // Callback executed after the TemplateURLService has finished loading.
   void OnTemplateURLServiceLoaded();
@@ -105,10 +116,13 @@ class SearchIntegrity : public KeyedService {
 
   SiteSearchIntegrityReport CheckSiteSearchReport();
 
+  DuplicateKeywordDetailedReport CheckDuplicateKeywordReport();
+
+  void LogDuplicateKeywordMetrics(const DuplicateKeywordDetailedReport& report);
+
   // The template URL service, used to access se list.
   raw_ptr<TemplateURLService> template_url_service_;
-  // The profile, used to check management status and locate the bloom filter
-  // file.
+  // The profile, used to check management status.
   raw_ptr<Profile> profile_;
 
   // Subscription for the TemplateURLService loaded callback.

@@ -12,6 +12,7 @@
 #include "base/check_is_test.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/metrics/field_trial.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
@@ -23,8 +24,10 @@
 #include "chrome/browser/contextual_search/contextual_search_web_contents_helper.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/contextual_tasks/contextual_search_session_finder.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_auto_suggestion_manager.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_permission_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_interface.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
@@ -40,16 +43,22 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "components/sessions/core/session_id.h"
+#include "extensions/buildflags/buildflags.h"
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_specification.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
+#include "extensions/buildflags/buildflags.h"
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/contextual_tasks/contextual_tasks_extensions_container.h"
+#endif
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/views/bubble/bubble_anchor.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/webui/tracked_element/tracked_element_handler.h"
 #include "ui/webui/tracked_element/tracked_element_handler_document_singleton.h"
 #endif
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.h"
@@ -91,6 +100,10 @@
 #include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "ui/actions/actions.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/extensions/tab_helper.h"
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "extensions/browser/view_type_utils.h"
@@ -146,16 +159,45 @@ std::unique_ptr<content::WebContents> CreateWebContents(
       browser_window->GetProfile());
   std::unique_ptr<content::WebContents> web_contents =
       content::WebContents::Create(create_params);
+  webui::SetBrowserWindowInterface(web_contents.get(), browser_window);
+
+  // Apply required side panel URL changes to the url being loaded into the
+  // WebContents. This is important since loading begins before the WebContents
+  // is attached to a side panel and therefore the navigation handler won't
+  // trigger.
+  if (contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()) {
+    url = contextual_tasks::ContextualTasksUiService::
+        AddRequiredSidePanelUrlChanges(url, web_contents.get());
+  }
   web_contents->GetController().LoadURL(url, content::Referrer(),
                                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
                                         std::string());
-  webui::SetBrowserWindowInterface(web_contents.get(), browser_window);
 
   // Create PermissionRequestManager explicitly for this WebContents.
   // The permission bubble will anchor to the browser window via
   // BrowserWindowInterface.
   permissions::PermissionRequestManager::CreateForWebContents(
       web_contents.get());
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // WebContents created here never go through TabHelpers::AttachTabHelpers(),
+  // unlike the ones the panel adopts from a real tab via
+  // TransferWebContentsFromTab(). The extensions menu, which can be opened
+  // from the side panel's page info bubble, reads extension state for the
+  // active WebContents through extensions::TabHelper and dereferences it
+  // without a null check, so attach it explicitly.
+  extensions::TabHelper::CreateForWebContents(web_contents.get());
+
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
+  // Register the task `WebContents` with the side panel's single location bar.
+  if (auto* coordinator =
+          contextual_tasks::ContextualTasksSidePanelCoordinator::Get(
+              browser_window->GetUnownedUserDataHost());
+      coordinator && coordinator->permission_controller()) {
+    coordinator->permission_controller()->RegisterWebContents(
+        web_contents.get());
+  }
 
   return web_contents;
 }
@@ -187,13 +229,40 @@ void RecordUserActionAndHistogram(const std::string& metric_name) {
 
 namespace contextual_tasks {
 
+class ContextualTasksSidePanelCoordinator::SidePanelWebContentsObserver
+    : public content::WebContentsObserver {
+ public:
+  SidePanelWebContentsObserver(content::WebContents* web_contents,
+                               PaintCallback on_fcp_callback)
+      : content::WebContentsObserver(web_contents),
+        on_fcp_callback_(std::move(on_fcp_callback)) {}
+  ~SidePanelWebContentsObserver() override = default;
+
+  // content::WebContentsObserver:
+  void DidFirstVisuallyNonEmptyPaint() override {
+    if (on_fcp_callback_ && web_contents()) {
+      std::move(on_fcp_callback_).Run(web_contents());
+    }
+  }
+
+ private:
+  PaintCallback on_fcp_callback_;
+};
+
 ContextualTasksSidePanelCoordinator::WebContentsCacheItem::WebContentsCacheItem(
     std::unique_ptr<content::WebContents> wc,
-    bool open)
+    bool open,
+    PaintCallback on_fcp_callback)
     : web_contents(std::move(wc)),
       is_open(open),
       last_active_time_ticks(base::TimeTicks::Now()),
-      open_time_ticks(base::TimeTicks::Now()) {}
+      open_time_ticks(base::TimeTicks::Now()),
+      web_contents_observer(
+          web_contents && on_fcp_callback
+              ? std::make_unique<SidePanelWebContentsObserver>(
+                    web_contents.get(),
+                    std::move(on_fcp_callback))
+              : nullptr) {}
 ContextualTasksSidePanelCoordinator::WebContentsCacheItem::
     ~WebContentsCacheItem() = default;
 
@@ -215,6 +284,9 @@ ContextualTasksSidePanelCoordinator::ContextualTasksSidePanelCoordinator(
     ActiveTaskContextProvider* active_task_context_provider,
     EntryPointEligibilityManager* eligibility_manager)
     : browser_window_(browser_window),
+      permission_controller_(
+          std::make_unique<ContextualTasksPermissionController>(
+              browser_window)),
       contextual_tasks_panel_host_(std::move(contextual_tasks_panel_host)),
       contextual_tasks_service_(ContextualTasksServiceFactory::GetForProfile(
           browser_window->GetProfile())),
@@ -259,6 +331,63 @@ ContextualTasksPanelController* ContextualTasksPanelController::From(
     BrowserWindowInterface* window) {
   return ContextualTasksSidePanelCoordinator::Get(
       window->GetUnownedUserDataHost());
+}
+
+// static
+bool ContextualTasksPanelController::IsWebContentsInPanel(
+    content::WebContents* web_contents) {
+  if (!web_contents) {
+    return false;
+  }
+  BrowserWindowInterface* browser =
+      webui::GetBrowserWindowInterface(web_contents);
+  if (!browser) {
+    return false;
+  }
+  auto* controller = From(browser);
+  if (!controller) {
+    return false;
+  }
+  for (auto* wc : controller->GetPanelWebContentsList()) {
+    if (wc == web_contents) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void ContextualTasksSidePanelCoordinator::RecordTimeToFirstContentfulPaint(
+    content::WebContents* web_contents) {
+  if (!web_contents) {
+    return;
+  }
+  WebContentsCacheItem* cache_item =
+      GetWebContentsCacheItemForWebContents(web_contents);
+  if (cache_item && !cache_item->first_contentful_paint_recorded &&
+      !cache_item->open_time_ticks.is_null()) {
+    base::TimeDelta elapsed =
+        base::TimeTicks::Now() - cache_item->open_time_ticks;
+    base::UmaHistogramMediumTimes(
+        "ContextualTasks.SidePanel.TimeToFirstContentfulPaint", elapsed);
+    cache_item->first_contentful_paint_recorded = true;
+  }
+}
+
+void ContextualTasksSidePanelCoordinator::RecordTimeToHandshakeComplete(
+    content::WebContents* web_contents) {
+  if (!web_contents) {
+    return;
+  }
+  WebContentsCacheItem* cache_item =
+      GetWebContentsCacheItemForWebContents(web_contents);
+  if (cache_item && !cache_item->time_to_handshake_complete_recorded &&
+      !cache_item->open_time_ticks.is_null()) {
+    base::TimeDelta elapsed =
+        base::TimeTicks::Now() - cache_item->open_time_ticks;
+    base::UmaHistogramMediumTimes(
+        "ContextualTasks.SidePanel.TimeToHandshakeComplete", elapsed);
+    cache_item->time_to_handshake_complete_recorded = true;
+  }
 }
 
 void ContextualTasksSidePanelCoordinator::Show(
@@ -332,6 +461,8 @@ void ContextualTasksSidePanelCoordinator::Show(
       it->second->entry_source = entry_source;
       it->second->open_time_ticks =
           open_time_ticks.value_or(base::TimeTicks::Now());
+      it->second->first_contentful_paint_recorded = false;
+      it->second->time_to_handshake_complete_recorded = false;
     }
   }
   UpdateWebContentsForActiveTab();
@@ -349,13 +480,18 @@ void ContextualTasksSidePanelCoordinator::Show(
 
   UpdateOpenState(/*is_open=*/true);
   UpdateContextualTaskUI();
+  if (content::WebContents* active_web_contents = GetActiveWebContents()) {
+    if (auto* web_ui_interface = GetWebUiInterface(active_web_contents)) {
+      web_ui_interface->FocusComposebox();
+    }
+  }
   ObserveWebContentsOnActiveTab();
   NotifyActiveTaskContextProvider();
 
 #if !BUILDFLAG(IS_ANDROID) &&BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   // Hide the GLIC nudge when the panel is opened.
   if (auto* glic_nudge_controller =
-          browser_window_->GetFeatures().glic_nudge_controller()) {
+          glic::GlicNudgeController::From(browser_window_)) {
     glic_nudge_controller->UpdateNudgeLabel(
         active_tab_interface->GetContents(), "", std::nullopt,
         glic::GlicNudgeActivity::kNudgeIgnoredOpenedContextualTasksSidePanel,
@@ -396,6 +532,10 @@ void ContextualTasksSidePanelCoordinator::Close() {
       ContextualTasksPanelHost::AnimationStyle::kStandard);
   Observe(nullptr);
 
+  if (active_task_context_provider_) {
+    active_task_context_provider_->ClearAllLocalTabUnderlines();
+  }
+
   NotifyActiveTaskContextProvider();
 
   RecordSessionEndMetrics();
@@ -421,7 +561,16 @@ void ContextualTasksSidePanelCoordinator::Close() {
 }
 
 void ContextualTasksSidePanelCoordinator::OpenInZeroState() {
-  DisassociateAllTabsFromCurrentTask();
+  // Disassociate only the active tab from its current task so that Show()
+  // creates a fresh zero-state task for this tab, without affecting any
+  // background tabs that may still be associated with the previous task.
+  TabListInterface* tab_list = TabListInterface::From(browser_window_);
+  if (tab_list) {
+    tabs::TabInterface* active_tab_interface = tab_list->GetActiveTab();
+    if (active_tab_interface && active_tab_interface->GetContents()) {
+      DisassociateTabFromTask(active_tab_interface->GetContents());
+    }
+  }
 
   if (content::WebContents* active_contents = GetActiveWebContents()) {
     MaybeDetachWebContents(active_contents);
@@ -476,14 +625,30 @@ void ContextualTasksSidePanelCoordinator::TransferWebContentsFromTab(
   }
 #endif  // !BUILDFLAG(IS_ANDROID) Vivaldi
   SetBrowserWindowInterface(web_contents.get(), browser_window_);
+
+  // Unlike `CreateWebContents()`, no `PermissionRequestManager` needs to be
+  // created here: this `WebContents` comes from a tab, so it already has one
+  // attached via `TabHelpers::AttachTabHelpers()`.
+
+  // Register the transferred `WebContents` with the side panel's single
+  // location bar.
+  if (permission_controller_) {
+    permission_controller_->RegisterWebContents(web_contents.get());
+  }
   auto it = task_id_to_web_contents_cache_.find(task_id);
+  // WebContents transferred from a tab has already completed its initial paint
+  // as a tab. Do not attach an FCP observer and mark FCP as already recorded
+  // to avoid skewing side panel opening latency metrics.
   if (it == task_id_to_web_contents_cache_.end()) {
-    task_id_to_web_contents_cache_[task_id] =
-        std::make_unique<WebContentsCacheItem>(std::move(web_contents),
-                                               /*is_open=*/true);
+    auto cache_item = std::make_unique<WebContentsCacheItem>(
+        std::move(web_contents), /*is_open=*/true);
+    cache_item->first_contentful_paint_recorded = true;
+    task_id_to_web_contents_cache_[task_id] = std::move(cache_item);
   } else {
     MaybeDetachWebContents(it->second->web_contents.get());
     it->second->web_contents = std::move(web_contents);
+    it->second->web_contents_observer.reset();
+    it->second->first_contentful_paint_recorded = true;
   }
   UpdateOpenState(/*is_open=*/true);
   UpdateWebContentsForActiveTab();
@@ -563,6 +728,9 @@ ContextualTasksSidePanelCoordinator::DetachWebContentsForTask(
     // soon be associated with a tab.
     webui::SetBrowserWindowInterface(web_contents.get(),
                                      /*browser_window_interface=*/nullptr);
+    if (permission_controller_) {
+      permission_controller_->UnregisterWebContents(web_contents.get());
+    }
     MaybeDetachWebContents(web_contents.get());
 #if BUILDFLAG(ENABLE_EXTENSIONS)
     // Set ViewType to kTabContents so `ChromeSpeechRecognitionManagerDelegate`
@@ -679,7 +847,15 @@ ContextualTasksSidePanelCoordinator::GetWebContentsCacheItemForWebContents(
 void ContextualTasksSidePanelCoordinator::OnTabAdded(TabListInterface& tab_list,
                                                      tabs::TabInterface* tab,
                                                      int index) {
+  // Do not inherit task association from the opener tab if the side panel is
+  // not open (e.g. when the panel was closed and only the ephemeral button
+  // remains, or when viewing a full-tab Contextual Tasks page).
+  if (!IsPanelOpenForContextualTask()) {
+    return;
+  }
+
   content::WebContents* content = tab->GetContents();
+
   // If the new tab is already associated with a task, do nothing.
   if (contextual_tasks_service_->GetContextualTaskForTab(
           sessions::SessionTabHelper::IdForTab(content))) {
@@ -866,12 +1042,20 @@ bool ContextualTasksSidePanelCoordinator::UpdateWebContentsForActiveTab() {
   }
 
   content::WebContents* web_contents = GetPanelWebContentsForActiveTab();
-  if (web_contents) {
-    contextual_tasks_panel_host_->SetWebContents(web_contents);
-  }
 
   bool contents_changed = prev_web_contents != web_contents;
   if (contents_changed) {
+    // The toolbar UI itself and location bar class are shared across tasks.
+    // Update the single location bar and permission controller to point to
+    // `web_contents` (OR clear the toolbar if `web_contents` is null) and push
+    // the updated state to the WebUI. This must run before `SetWebContents()`
+    // to have the correct web contents, as `SetWebContents()`
+    // synchronously marks `web_contents` visible and may trigger
+    // `PermissionRequestManager` to query `location_bar_->GetWebContents()`.
+    if (permission_controller_) {
+      permission_controller_->Update(web_contents);
+    }
+    contextual_tasks_panel_host_->SetWebContents(web_contents);
     NotifyExpandToFullTabStateChanged();
   }
 
@@ -975,8 +1159,14 @@ void ContextualTasksSidePanelCoordinator::MaybeCreateCachedWebContents(
     ui_service->SetInitialEntryPointForTask(task_id, entry_point);
     GURL url;
     if (IsContextualTasksSidePanelRearchitectureEnabled()) {
-      url = ui_service->GetInitialUrlForTask(task_id).value_or(
-          GURL("about:blank"));
+      if (std::optional<GURL> initial_url =
+              ui_service->GetInitialUrlForTask(task_id)) {
+        url = *initial_url;
+      } else if (ui_service->IsTaskWaitingForUrl(task_id)) {
+        url = GURL("about:blank");
+      } else {
+        url = ui_service->GetDefaultAiPageUrlForTask(task_id);
+      }
     } else {
       url = ui_service->GetContextualTaskUrlForTask(task_id);
     }
@@ -988,7 +1178,11 @@ void ContextualTasksSidePanelCoordinator::MaybeCreateCachedWebContents(
           contextual_tasks_service_, this, wc.get(), task_id);
     }
     task_id_to_web_contents_cache_[task_id] =
-        std::make_unique<WebContentsCacheItem>(std::move(wc), /*is_open=*/true);
+        std::make_unique<WebContentsCacheItem>(
+            std::move(wc), /*is_open=*/true,
+            base::BindOnce(&ContextualTasksSidePanelCoordinator::
+                               RecordTimeToFirstContentfulPaint,
+                           weak_ptr_factory_.GetWeakPtr()));
   }
 }
 
@@ -1003,7 +1197,10 @@ void ContextualTasksSidePanelCoordinator::CreateCachedWebContentsForTesting(
         std::make_unique<WebContentsCacheItem>(
             CreateWebContents(browser_window_,
                               ui_service->GetContextualTaskUrlForTask(task_id)),
-            is_open);
+            is_open,
+            base::BindOnce(&ContextualTasksSidePanelCoordinator::
+                               RecordTimeToFirstContentfulPaint,
+                           weak_ptr_factory_.GetWeakPtr()));
   }
 }
 
@@ -1065,6 +1262,9 @@ void ContextualTasksSidePanelCoordinator::MaybeDetachWebContents(
     content::WebContents* web_contents) {
   if (web_contents == GetActiveWebContents()) {
     contextual_tasks_panel_host_->SetWebContents(nullptr);
+    if (permission_controller_) {
+      permission_controller_->Update(nullptr);
+    }
   }
 }
 
@@ -1089,8 +1289,7 @@ void ContextualTasksSidePanelCoordinator::DisassociateAllTabsFromCurrentTask() {
   std::optional<ContextualTask> current_task = GetCurrentTask();
   if (current_task) {
     if (contextual_tasks::kShowEntryPoint.Get() ==
-            contextual_tasks::EntryPointOption::kToolbarEphemeralBranded &&
-        current_task->GetThread().has_value()) {
+        contextual_tasks::EntryPointOption::kToolbarEphemeralBranded) {
       return;
     }
 
@@ -1289,6 +1488,15 @@ ContextualTasksSidePanelCoordinator::GetAutoSuggestedTabHandle() {
     return std::nullopt;
   }
 
+  if (auto* manager = web_ui_interface->GetAutoSuggestionManager()) {
+    if (const auto* suggestion = manager->GetCurrentSuggestion()) {
+      tabs::TabHandle handle(suggestion->tab_id);
+      if (handle.Get()) {
+        return handle;
+      }
+    }
+  }
+
   tabs::TabInterface* active_tab_interface =
       TabListInterface::From(browser_window_)->GetActiveTab();
   return active_tab_interface
@@ -1325,11 +1533,13 @@ void ContextualTasksSidePanelCoordinator::OnEligibilityChange(
     task_id_to_web_contents_cache_.clear();
   }
 #if !BUILDFLAG(IS_ANDROID)
-  if (browser_window_ && browser_window_->GetActions()) {
+  if (browser_window_ && BrowserActions::From(browser_window_)) {
     if (auto* action_item = actions::ActionManager::Get().FindAction(
             kActionSidePanelShowContextualTasks,
-            browser_window_->GetActions()->root_action_item())) {
-      action_item->SetVisible(is_eligible);
+            BrowserActions::From(browser_window_)->root_action_item())) {
+      action_item->SetVisible(
+          EntryPointEligibilityManager::IsPinningEligible(
+              browser_window_->GetProfile()));
     }
   }
 #endif
@@ -1360,9 +1570,15 @@ bool ContextualTasksSidePanelCoordinator::CanExpandToFullTab() const {
   return web_ui_interface ? web_ui_interface->CanExpandToFullTab() : false;
 }
 
-void ContextualTasksSidePanelCoordinator::ShowPageInfoBubble() {
+void ContextualTasksSidePanelCoordinator::ShowPageInfoBubble(
+    bool is_pointer_interaction) {
 #if !BUILDFLAG(IS_ANDROID)
-  if (page_info_bubble_suppressor_.ShouldSuppress()) {
+  if (!IsContextualTasksSidePanelRearchitectureEnabled()) {
+    return;
+  }
+
+  if (page_info_bubble_suppressor_.ShouldSuppressBubbleShow(
+          is_pointer_interaction)) {
     return;
   }
 
@@ -1371,43 +1587,44 @@ void ContextualTasksSidePanelCoordinator::ShowPageInfoBubble() {
     return;
   }
 
-  content::WebContents* webui_contents =
-      contextual_tasks_panel_host_
-          ? contextual_tasks_panel_host_->GetToolbarWebContents()
-          : nullptr;
-  if (!webui_contents || !webui_contents->GetWebUI()) {
-    // TODO(crbug.com/534863502): Remove temporary workaround once toolbar WebUI
-    // is setup.
-    webui_contents = contents;
-  }
-
   BrowserView* browser_view =
       BrowserView::GetBrowserViewForBrowser(browser_window_);
   if (!browser_view) {
     return;
   }
 
-  auto handler = ui::TrackedElementHandlerDocumentSingleton::GetOrCreate(
-      webui_contents->GetPrimaryMainFrame());
-  if (!handler) {
+  views::BubbleAnchor specification_anchor = GetSuperGButtonAnchor();
+  if (specification_anchor.IsNull()) {
     return;
   }
 
-  ui::TrackedElement* anchor_element =
-      ui::ElementTracker::GetElementTracker()->GetFirstMatchingElement(
-          kContextualTasksSuperGButtonElementId, handler->context());
-  if (!anchor_element) {
-    return;
-  }
-
-  views::BubbleAnchor specification_anchor =
-      views::BubbleAnchor(anchor_element);
-
-  std::unique_ptr<PageInfoBubbleSpecification> specification =
-      PageInfoBubbleSpecification::Builder(
-          specification_anchor, browser_view->GetWidget()->GetNativeWindow(),
-          contents, contents->GetVisibleURL())
-          .Build();
+  PageInfoBubbleSpecification::Builder builder(
+      specification_anchor, browser_view->GetWidget()->GetNativeWindow(),
+      contents, contents->GetVisibleURL());
+  // The panel's WebContents is not a tab, so page info's default lookup
+  // (BrowserCollection::FindBrowserWithTab()) cannot resolve a browser for it.
+  // Supply the hosting browser window instead; without it, actions such as
+  // "Site settings" dereference a null BrowserWindowInterface.
+  builder.AddGetBrowserCallback(base::BindRepeating(
+      [](base::WeakPtr<ContextualTasksSidePanelCoordinator> coordinator,
+         content::WebContents*) -> BrowserWindowInterface* {
+        // Page info is owned by the browser window, so it should never outlive
+        // the coordinator. Returning null here would only move the crash into
+        // chrome::ShowSiteSettings().
+        CHECK(coordinator);
+        return coordinator->GetBrowserWindow();
+      },
+      weak_ptr_factory_.GetWeakPtr()));
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // Deliberately does not bind `specification_anchor`: this callback outlives
+  // the anchored bubble, and the anchor holds a raw pointer to a WebUI
+  // `ui::TrackedElement` owned by the side panel document. The anchor is
+  // re-resolved when the menu is actually shown instead.
+  builder.SetOnExtensionsClickedCallback(base::BindRepeating(
+      &ContextualTasksSidePanelCoordinator::OnSeeExtensionsClicked,
+      weak_ptr_factory_.GetWeakPtr()));
+#endif
+  std::unique_ptr<PageInfoBubbleSpecification> specification = builder.Build();
 
   views::BubbleDialogDelegateView* const bubble =
       PageInfoBubbleView::CreatePageInfoBubble(std::move(specification));
@@ -1418,6 +1635,71 @@ void ContextualTasksSidePanelCoordinator::ShowPageInfoBubble() {
 #else
   // TODO(crbug.com/536100150): Add support to trigger this menu on Android
   // Desktop
+#endif
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+views::BubbleAnchor
+ContextualTasksSidePanelCoordinator::GetSuperGButtonAnchor() {
+  content::WebContents* webui_contents =
+      contextual_tasks_panel_host_
+          ? contextual_tasks_panel_host_->GetToolbarWebContents()
+          : nullptr;
+  if (!webui_contents) {
+    return views::BubbleAnchor();
+  }
+
+  auto handler = ui::TrackedElementHandlerDocumentSingleton::GetOrCreate(
+      webui_contents->GetPrimaryMainFrame());
+  if (!handler) {
+    return views::BubbleAnchor();
+  }
+
+  ui::TrackedElement* anchor_element =
+      ui::ElementTracker::GetElementTracker()->GetFirstMatchingElement(
+          kContextualTasksSuperGButtonElementId, handler->context());
+  if (!anchor_element) {
+    return views::BubbleAnchor();
+  }
+
+  return views::BubbleAnchor(anchor_element);
+}
+#endif
+
+BrowserWindowInterface* ContextualTasksSidePanelCoordinator::GetBrowserWindow()
+    const {
+  return browser_window_;
+}
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+void ContextualTasksSidePanelCoordinator::OnSeeExtensionsClicked() {
+  content::WebContents* contents = GetActiveWebContents();
+  if (!contents) {
+    return;
+  }
+  if (!extensions_container_) {
+    // `base::Unretained` is safe: `extensions_container_` is owned by `this`
+    // and therefore cannot outlive it.
+    extensions_container_ =
+        std::make_unique<ContextualTasksExtensionsContainer>(
+            browser_window_, contents,
+            base::BindRepeating(
+                &ContextualTasksSidePanelCoordinator::GetSuperGButtonAnchor,
+                base::Unretained(this)));
+  } else {
+    extensions_container_->SetWebContents(contents);
+  }
+  extensions_container_->ShowExtensionsMenu();
+}
+#endif
+
+void ContextualTasksSidePanelCoordinator::OnLogoPointerDown() {
+#if !BUILDFLAG(IS_ANDROID)
+  if (!IsContextualTasksSidePanelRearchitectureEnabled()) {
+    return;
+  }
+
+  page_info_bubble_suppressor_.OnMousePressed();
 #endif
 }
 

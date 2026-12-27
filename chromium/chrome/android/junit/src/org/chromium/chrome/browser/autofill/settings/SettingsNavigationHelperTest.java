@@ -15,8 +15,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import android.content.Context;
 import android.os.Bundle;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -30,7 +28,6 @@ import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.CommandLineFlags;
-import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.UserActionTester;
@@ -45,7 +42,6 @@ import org.chromium.components.browser_ui.settings.SettingsNavigation;
 /** Test for {@link SettingsNavigationHelper}. */
 @RunWith(BaseRobolectricTestRunner.class)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
-@DoNotBatch(reason = "Uses static launcher.")
 public class SettingsNavigationHelperTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -66,7 +62,6 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testRecordsActionThenLaunchesHomeOfTransactionsSettings() {
         assertTrue(SettingsNavigationHelper.showAutofillAndPasswordsSettings(mMockContext));
@@ -82,7 +77,6 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testDoesntLaunchOrRecordHomeOfTransactionsSettingsWithoutFlag() {
         assertFalse(SettingsNavigationHelper.showAutofillAndPasswordsSettings(mMockContext));
@@ -91,7 +85,6 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     public void testRecordsActionThenLaunchesPaymentsSettings() {
         assertTrue(SettingsNavigationHelper.showAutofillCreditCardSettings(mMockContext));
         assertTrue(mActionTester.getActions().contains("AutofillCreditCardsViewed"));
@@ -100,7 +93,6 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     public void testRecordsActionThenLaunchesAddressesSettings() {
         assertTrue(SettingsNavigationHelper.showAutofillProfileSettings(mMockContext));
         assertTrue(mActionTester.getActions().contains("AutofillAddressesViewed"));
@@ -109,7 +101,6 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testDoesntLaunchOrRecordHomeOfTransactionsSettingsWithoutContext() {
         assertFalse(SettingsNavigationHelper.showAutofillAndPasswordsSettings(null));
@@ -118,7 +109,6 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     public void testDoesntLaunchOrRecordPaymentsSettingsWithoutContext() {
         assertFalse(SettingsNavigationHelper.showAutofillCreditCardSettings(null));
         assertFalse(mActionTester.getActions().contains("AutofillCreditCardsViewed"));
@@ -126,15 +116,13 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     public void testDoesntLaunchOrRecordAddressesSettingsWithoutContext() {
-        assertFalse(SettingsNavigationHelper.showAutofillCreditCardSettings(null));
+        assertFalse(SettingsNavigationHelper.showAutofillProfileSettings(null));
         assertFalse(mActionTester.getActions().contains("AutofillAddressesViewed"));
         verifyNoInteractions(mMockLauncher);
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testShowAutofillPersonalContextSettingsLaunchesPersonalContextWhenHoTOn() {
         assertTrue(
@@ -149,7 +137,6 @@ public class SettingsNavigationHelperTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testShowAutofillPersonalContextSettingsLaunchesAutofillSettingsWhenHoTOff() {
         assertTrue(

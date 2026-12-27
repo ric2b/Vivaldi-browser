@@ -45,6 +45,10 @@ using vivaldi::IsVivaldiRunning;
 
 // Vivaldi
 @property(nonatomic, assign) BOOL isNTP;
+/// Whether the omnibox was moved above the keyboard while it was focused.
+/// This is tracked separately because focus is cleared before the keyboard-hide
+/// notification can be delivered.
+@property(nonatomic, assign) BOOL omniboxAttachedToKeyboard;
 // End Vivaldi
 
 @end
@@ -203,7 +207,7 @@ using vivaldi::IsVivaldiRunning;
       self.traitCollection.preferredContentSizeCategory);
 
   if (IsVivaldiRunning()) {
-    return AlignValueToPixel(
+    return AlignValueToLowerPixel(
         (vBottomAdaptiveLocationBarTopMargin * progress +
          kBottomAdaptiveLocationBarVerticalMarginFullscreen * (1 - progress)) *
             clampedFontSizeMultiplier +
@@ -215,11 +219,11 @@ using vivaldi::IsVivaldiRunning;
       hasBottomSafeArea ? kBottomAdaptiveLocationBarVerticalMarginFullscreen
                         : 0;
 
-  return AlignValueToPixel((kBottomAdaptiveLocationBarTopMargin * progress +
-                            fullscreenMargin * (1 - progress)) *
-                               clampedFontSizeMultiplier +
-                           (clampedFontSizeMultiplier - 1) *
-                               kLocationBarVerticalMarginDynamicType);
+  return AlignValueToLowerPixel(
+      (kBottomAdaptiveLocationBarTopMargin * progress +
+       fullscreenMargin * (1 - progress)) *
+          clampedFontSizeMultiplier +
+      (clampedFontSizeMultiplier - 1) * kLocationBarVerticalMarginDynamicType);
 }
 
 /// Updates keyboard constraints with `notification`. When
@@ -501,7 +505,8 @@ using vivaldi::IsVivaldiRunning;
 - (void)resetKeyboardDrivenToolbarState {
   BOOL keyboardActiveForWebContent =
       [self.keyboardStateProvider keyboardIsActiveForWebContent];
-  if (!self.locationIndicatorActive && !keyboardActiveForWebContent) {
+  if (!self.locationIndicatorActive && !keyboardActiveForWebContent &&
+      !self.omniboxAttachedToKeyboard) {
     return;
   }
 
@@ -517,6 +522,7 @@ using vivaldi::IsVivaldiRunning;
     [self showControlButtons];
   }
 
+  self.omniboxAttachedToKeyboard = NO;
   [self.toolbarHeightDelegate
       adjustSecondaryToolbarForKeyboardHeight:0
                                   isCollapsed:NO
@@ -568,9 +574,9 @@ using vivaldi::IsVivaldiRunning;
       !hideLocationIndicator;
   BOOL omniboxAttachedInEditState =
       self.locationBarFocused && !keyboardActiveForWebContent;
-  BOOL shouldAnimateOmniboxMovement = showLocationIndicator ||
-                                      hideLocationIndicator ||
-                                      omniboxAttachedInEditState;
+  BOOL shouldAnimateOmniboxMovement =
+      showLocationIndicator || hideLocationIndicator ||
+      omniboxAttachedInEditState || self.omniboxAttachedToKeyboard;
 
   if (!shouldAnimateOmniboxMovement) {
     return;
@@ -600,6 +606,12 @@ using vivaldi::IsVivaldiRunning;
     } else if (!shouldConstraintToKeyboard && IsSplitToolbarMode(self)) {
       [self showControlButtons];
     }
+  }
+
+  if (omniboxAttachedInEditState) {
+    self.omniboxAttachedToKeyboard = YES;
+  } else if (!shouldConstraintToKeyboard) {
+    self.omniboxAttachedToKeyboard = NO;
   }
 
   [self.toolbarHeightDelegate

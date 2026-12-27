@@ -40,8 +40,9 @@
 #include "src/dawn/native/Instance.h"
 #include "src/dawn/native/PhysicalDevice.h"
 #include "src/dawn/native/ResourceTable.h"
-#include "src/dawn/native/utils/WGPUHelpers.h"
+#include "src/dawn/native/utils/NativeHelpers.h"
 #include "src/utils/compiler.h"
+#include "src/utils/numeric.h"
 
 namespace dawn::native {
 
@@ -70,7 +71,7 @@ bool ProgrammableEncoder::NeedsIndirectGPUValidation() const {
     return mNeedsIndirectGPUValidation;
 }
 
-MaybeError ProgrammableEncoder::ValidateProgrammableEncoderEnd() const {
+MaybeValError ProgrammableEncoder::ValidateProgrammableEncoderEnd() const {
     DAWN_INVALID_IF(mDebugGroupStackSize != 0,
                     "PushDebugGroup called %u time(s) without a corresponding PopDebugGroup.",
                     mDebugGroupStackSize);
@@ -94,7 +95,7 @@ void ProgrammableEncoder::APIInsertDebugMarker(StringView markerIn) {
 void ProgrammableEncoder::APIPopDebugGroup() {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_INVALID_IF(mDebugGroupStackSize == 0,
                                 "PopDebugGroup called when no debug groups are currently pushed.");
@@ -126,11 +127,7 @@ void ProgrammableEncoder::APIPushDebugGroup(StringView groupLabelIn) {
         "encoding %s.PushDebugGroup(%s).", this, groupLabel);
 }
 
-MaybeError ProgrammableEncoder::ValidateSetImmediates(uint32_t offset, size_t size) const {
-    DAWN_INVALID_IF(!GetDevice()->GetInstance()->HasFeature(
-                        wgpu::WGSLLanguageFeatureName::ImmediateAddressSpace),
-                    "ImmediateAddressSpace feature is not enabled");
-
+MaybeValError ProgrammableEncoder::ValidateSetImmediates(uint32_t offset, size_t size) const {
     // Validate offset and size are aligned to 4 bytes.
     DAWN_INVALID_IF(offset % 4 != 0, "offset (%u) is not a multiple of 4", offset);
     DAWN_INVALID_IF(size % 4 != 0, "size (%u) is not a multiple of 4", size);
@@ -146,7 +143,7 @@ MaybeError ProgrammableEncoder::ValidateSetImmediates(uint32_t offset, size_t si
     return {};
 }
 
-MaybeError ProgrammableEncoder::ValidateSetBindGroup(
+MaybeValError ProgrammableEncoder::ValidateSetBindGroup(
     BindGroupIndex index,
     BindGroupBase* group,
     ityp::span<BindingIndex, const uint32_t> dynamicOffsets) const {
@@ -193,7 +190,7 @@ MaybeError ProgrammableEncoder::ValidateSetBindGroup(
                 DAWN_UNREACHABLE();
         }
 
-        DAWN_INVALID_IF(!IsAligned(dynamicOffsets[i], requiredAlignment),
+        DAWN_INVALID_IF(!IsAligned(dynamicOffsets[i], checked_cast<size_t>(requiredAlignment)),
                         "Dynamic Offset[%u] (%u) is not %u byte aligned.", i, dynamicOffsets[i],
                         requiredAlignment);
 
@@ -255,30 +252,10 @@ void ProgrammableEncoder::RecordSetImmediates(CommandAllocator* allocator,
 
     SetImmediatesCmd* cmd = allocator->Allocate<SetImmediatesCmd>(Command::SetImmediates);
     cmd->offset = offset;
-    cmd->size = uint32_t(data.size());
+    cmd->size = checked_cast<uint32_t>(data.size());
     Span<std::byte> immediateDatas = allocator->AllocateData<std::byte>(data.size());
     // TODO(https://crbug.com/524406299): Use Span::CopyFrom.
     std::ranges::copy(data, immediateDatas.begin());
-}
-
-MaybeError ProgrammableEncoder::SetResourceTable(ResourceTableBase* table,
-                                                 CommandAllocator* allocator) {
-    DAWN_ASSERT(allocator);
-
-    if (GetDevice()->IsValidationEnabled()) {
-        if (table) {
-            DAWN_TRY(GetDevice()->ValidateObject(table));
-        }
-        DAWN_INVALID_IF(
-            !GetDevice()->HasFeature(Feature::ChromiumExperimentalSamplingResourceTable),
-            "setResourceTable requires the %s feature enabled.",
-            wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable);
-    }
-
-    SetResourceTableCmd* cmd = allocator->Allocate<SetResourceTableCmd>(Command::SetResourceTable);
-    cmd->table = table;
-
-    return {};
 }
 
 }  // namespace dawn::native

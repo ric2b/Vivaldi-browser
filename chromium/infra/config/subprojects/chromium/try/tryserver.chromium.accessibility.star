@@ -16,10 +16,12 @@ try_.defaults.set(
     pool = try_constants.DEFAULT_POOL,
     cores = 8,
     os = os.LINUX_DEFAULT,
+    ssd = True,
     compilator_cores = 16,
     execution_timeout = try_constants.DEFAULT_EXECUTION_TIMEOUT,
     experiments = {
         "chromium_tests.resultdb_module": 100,
+        "luci.buildbucket.run_in_turboci": 100,
     },
     service_account = try_constants.DEFAULT_SERVICE_ACCOUNT,
     siso_keep_going = siso.KEEP_GOING,
@@ -47,9 +49,6 @@ try_.builder(
             "ui/accessibility/.+",
         ],
     ),
-    experiments = {
-        "luci.buildbucket.run_in_turboci": 100,
-    },
 )
 
 try_.builder(
@@ -71,7 +70,4 @@ try_.builder(
             "ui/views/accessibility/.+",
         ],
     ),
-    experiments = {
-        "luci.buildbucket.run_in_turboci": 100,
-    },
 )

@@ -72,6 +72,8 @@
 #import "ios/ui/notes/note_utils_ios.h"
 #import "ios/ui/notes/vivaldi_notes_pref.h"
 #import "ios/ui/vivaldi_symbols/vivaldi_symbol_names.h"
+#import "ios/chrome/browser/shared/public/commands/scene_sign_in_commands.h"
+#import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/web/public/navigation/navigation_manager.h"
 #import "ios/web/public/navigation/referrer.h"
 #import "ui/base/l10n/l10n_util.h"
@@ -563,8 +565,9 @@ std::vector<GURL> GetValidNoteURLsToOpen(
 }
 
 - (void)showSignin:(ShowSigninCommand*)command {
-  [self.applicationCommandsHandler showSignin:command
-                           baseViewController:self.navigationController];
+  [HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneSignInCommands)
+      showSignin:command
+      baseViewController:self.navigationController];
 }
 
 #pragma mark - Action sheet callbacks
@@ -2908,9 +2911,7 @@ std::vector<GURL> GetValidNoteURLsToOpen(
   BOOL isEditingWithoutActiveSearch =
       self.sharedState.currentlyInEditMode &&
       !self.sharedState.currentlyShowingSearchResults;
-  BOOL shouldUseDoneButtonStyle =
-      isEditingWithoutActiveSearch || [self isDisplayingNoteRoot];
-  UIBarButtonSystemItem buttonItem = shouldUseDoneButtonStyle
+  UIBarButtonSystemItem buttonItem = isEditingWithoutActiveSearch
                                          ? UIBarButtonSystemItemDone
                                          : UIBarButtonSystemItemClose;
 

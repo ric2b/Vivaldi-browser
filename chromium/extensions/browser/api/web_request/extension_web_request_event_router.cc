@@ -19,6 +19,7 @@
 #include "base/metrics/user_metrics.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/trace_event/trace_event.h"
@@ -45,9 +46,11 @@
 #include "extensions/browser/api/web_request/web_request_permissions.h"
 #include "extensions/browser/api/web_request/web_request_time_tracker.h"
 #include "extensions/browser/api_activity_monitor.h"
+#include "extensions/browser/bad_message.h"
 #include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_navigation_registry.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_util.h"
 #include "extensions/browser/extensions_browser_client.h"
 #include "extensions/browser/process_map.h"
 #include "extensions/browser/rules_registry_ids.h"
@@ -96,9 +99,6 @@ enum class RequestAction {
 };
 
 constexpr char kEventMessage[] = "webViewInternal.onMessage";
-
-constexpr char kWebRequestEventPrefix[] = "webRequest.";
-constexpr char kWebViewEventPrefix[] = "webViewInternal.";
 
 constexpr size_t kWebRequestEventPrefixLen =
     std::char_traits<char>::length(kWebRequestEventPrefix);
@@ -186,6 +186,12 @@ const char* GetRequestStageAsString(WebRequestEventRouter::EventTypes type) {
       return keys::kOnCompleted;
   }
   NOTREACHED();
+}
+
+// Returns the webRequest event name for `type`.
+std::string GetEventNameForBlockedRequestStage(
+    WebRequestEventRouter::EventTypes type) {
+  return base::StrCat({kWebRequestEventPrefix, GetRequestStageAsString(type)});
 }
 
 void LogRequestAction(RequestAction action) {
@@ -422,10 +428,11 @@ void OnDNRActionMatched(content::BrowserContext* browser_context,
 // The `use_dynamic_url` feature for web accessible resources requires that the
 // requested url be a dynamic url. A dynamic url is one where a session GUID is
 // used for the host instead of the static extension id.
-GURL GetNewUrl(const GURL& redirect_url,
+GURL GetNewUrl(const ExtensionId& extension_id,
+               const GURL& redirect_url,
                content::BrowserContext* browser_context) {
-  auto dynamic_url =
-      TransformToDynamicURLIfNecessary(redirect_url, browser_context);
+  auto dynamic_url = TransformToDynamicURLIfNecessary(
+      extension_id, redirect_url, browser_context);
   return dynamic_url.value_or(redirect_url);
 }
 
@@ -534,6 +541,61 @@ WebRequestEventRouter* WebRequestEventRouter::Get(
 }
 
 // static
+void WebRequestEventRouter::BindForRenderer(
+    content::ChildProcessId render_process_id,
+    mojo::PendingAssociatedReceiver<mojom::WebRequestHost> receiver) {
+  auto* host = content::RenderProcessHost::FromID(render_process_id);
+  if (!host) {
+    return;
+  }
+  // The router might be null for some irregular profile, e.g. the System
+  // Profile.
+  WebRequestEventRouter* router = Get(host->GetBrowserContext());
+  if (!router) {
+    return;
+  }
+
+  router->receivers_.Add(router, std::move(receiver), render_process_id);
+}
+
+void WebRequestEventRouter::EventHandlingDone(
+    const std::optional<ExtensionId>& extension_id,
+    const std::string& event_name,
+    uint64_t request_id,
+    int32_t web_view_instance_id,
+    int32_t worker_thread_id,
+    int64_t service_worker_version_id) {
+  auto* process =
+      content::RenderProcessHost::FromID(receivers_.current_context());
+  if (!process) {
+    return;
+  }
+  // The browser starts per-context webRequest event dispatches only when the
+  // feature is enabled, and only for parent event names, so a well-behaved
+  // renderer never sends anything else.
+  if (!base::FeatureList::IsEnabled(
+          extensions_features::kWebRequestPerContextEventDispatch) ||
+      EventRouter::IsSubEventName(event_name)) {
+    bad_message::ReceivedBadMessage(
+        process, bad_message::WER_UNEXPECTED_EVENT_HANDLING_DONE);
+    return;
+  }
+  content::BrowserContext* browser_context = process->GetBrowserContext();
+  // A null id is valid solely for WebUI/ControlledFrame webview embedders.
+  if (extension_id ? !ProcessMap::Get(browser_context)
+                          ->Contains(*extension_id, process->GetID())
+                   : web_view_instance_id == 0) {
+    bad_message::ReceivedBadMessage(process,
+                                    bad_message::WER_INVALID_EXTENSION_ID);
+    return;
+  }
+  OnEventHandlingDone(browser_context,
+                      extension_id.value_or(base::EmptyString()), event_name,
+                      request_id, process->GetID(), web_view_instance_id,
+                      worker_thread_id, service_worker_version_id);
+}
+
+// static
 std::vector<std::string> WebRequestEventRouter::GetEventNames() {
   std::vector<std::string> result;
   result.reserve(std::size(kWebRequestEvents) * 2);
@@ -563,6 +625,9 @@ WebRequestEventRouter::EventListener::~EventListener() = default;
 // an extension.
 struct WebRequestEventRouter::BlockedRequest {
   BlockedRequest() = default;
+
+  // The BrowserContext that the blocked request belongs to.
+  raw_ptr<content::BrowserContext> browser_context = nullptr;
 
   // Information about the request that is being blocked. Not owned.
   raw_ptr<const WebRequestInfo> request = nullptr;
@@ -632,7 +697,6 @@ struct WebRequestEventRouter::BlockedRequest {
 namespace {
 
 helpers::EventResponseDelta CalculateDelta(
-    content::BrowserContext* browser_context,
     WebRequestEventRouter::BlockedRequest* blocked_request,
     WebRequestEventRouter::EventResponse* response,
     int extra_info_spec) {
@@ -645,7 +709,7 @@ helpers::EventResponseDelta CalculateDelta(
       net::HttpRequestHeaders* old_headers = blocked_request->request_headers;
       net::HttpRequestHeaders* new_headers = response->request_headers.get();
       return helpers::CalculateOnBeforeSendHeadersDelta(
-          browser_context, response->extension_id,
+          blocked_request->browser_context, response->extension_id,
           response->extension_install_time, response->cancel, old_headers,
           new_headers, extra_info_spec);
     }
@@ -986,12 +1050,12 @@ int WebRequestEventRouter::OnBeforeRequest(
       const DNRRequestAction& action = actions[0];
       switch (action.type) {
         case DNRRequestAction::Type::BLOCK:
-          ClearPendingCallbacks(browser_context, *request);
+          ClearPendingCallbacks(*request);
           DCHECK_EQ(1u, actions.size());
           OnDNRActionMatched(browser_context, *request, action);
           return net::ERR_BLOCKED_BY_CLIENT;
         case DNRRequestAction::Type::COLLAPSE:
-          ClearPendingCallbacks(browser_context, *request);
+          ClearPendingCallbacks(*request);
           DCHECK_EQ(1u, actions.size());
           OnDNRActionMatched(browser_context, *request, action);
           *should_collapse_initiator = true;
@@ -1003,11 +1067,12 @@ int WebRequestEventRouter::OnBeforeRequest(
           break;
         case DNRRequestAction::Type::REDIRECT:
         case DNRRequestAction::Type::UPGRADE:
-          ClearPendingCallbacks(browser_context, *request);
+          ClearPendingCallbacks(*request);
           DCHECK_EQ(1u, actions.size());
           DCHECK(action.redirect_url);
           OnDNRActionMatched(browser_context, *request, action);
-          *new_url = GetNewUrl(action.redirect_url.value(), browser_context);
+          *new_url = GetNewUrl(action.extension_id, action.redirect_url.value(),
+                               browser_context);
           // Collect redirect action data for the Extension Telemetry Service.
           if (action.type == DNRRequestAction::Type::REDIRECT) {
             ExtensionsBrowserClient::Get()
@@ -1203,12 +1268,12 @@ int WebRequestEventRouter::OnHeadersReceived(
 
       switch (action.type) {
         case DNRRequestAction::Type::BLOCK:
-          ClearPendingCallbacks(browser_context, *request);
+          ClearPendingCallbacks(*request);
           DCHECK_EQ(1u, actions.size());
           OnDNRActionMatched(browser_context, *request, action);
           return net::ERR_BLOCKED_BY_CLIENT;
         case DNRRequestAction::Type::COLLAPSE:
-          ClearPendingCallbacks(browser_context, *request);
+          ClearPendingCallbacks(*request);
           DCHECK_EQ(1u, actions.size());
           OnDNRActionMatched(browser_context, *request, action);
           *should_collapse_initiator = true;
@@ -1228,7 +1293,7 @@ int WebRequestEventRouter::OnHeadersReceived(
           break;
         case DNRRequestAction::Type::REDIRECT:
         case DNRRequestAction::Type::UPGRADE:
-          ClearPendingCallbacks(browser_context, *request);
+          ClearPendingCallbacks(*request);
           DCHECK_EQ(1u, actions.size());
           DCHECK(action.redirect_url);
           OnDNRActionMatched(browser_context, *request, action);
@@ -1241,7 +1306,8 @@ int WebRequestEventRouter::OnHeadersReceived(
 
           extension_web_request_api_helpers::
               RedirectRequestAfterHeadersReceived(
-                  GetNewUrl(action.redirect_url.value(), browser_context),
+                  GetNewUrl(action.extension_id, action.redirect_url.value(),
+                            browser_context),
                   **override_response_headers,
                   preserve_fragment_on_redirect_url);
           return net::OK;
@@ -1449,7 +1515,7 @@ void WebRequestEventRouter::OnCompleted(
   DCHECK(!GetAndSetSignaled(browser_context, request->id,
                             EventTypes::kOnCompleted));
 
-  ClearPendingCallbacks(browser_context, *request);
+  ClearPendingCallbacks(*request);
 
   int extra_info_spec = 0;
   RawListeners listeners = GetMatchingListeners(
@@ -1504,7 +1570,7 @@ void WebRequestEventRouter::OnErrorOccurred(
   DCHECK(!GetAndSetSignaled(browser_context, request->id,
                             EventTypes::kOnErrorOccurred));
 
-  ClearPendingCallbacks(browser_context, *request);
+  ClearPendingCallbacks(*request);
 
   int extra_info_spec = 0;
   RawListeners listeners = GetMatchingListeners(
@@ -1529,16 +1595,15 @@ void WebRequestEventRouter::OnErrorOccurred(
 void WebRequestEventRouter::OnRequestWillBeDestroyed(
     content::BrowserContext* browser_context,
     const WebRequestInfo* request) {
-  ClearPendingCallbacks(browser_context, *request);
+  ClearPendingCallbacks(*request);
   GetSignaledRequestIDTracker(browser_context).ClearRequest(request->id);
   GetExtensionWebRequestTimeTracker().LogRequestEndTime(request->id,
                                                         base::TimeTicks::Now());
 }
 
 void WebRequestEventRouter::ClearPendingCallbacks(
-    content::BrowserContext* browser_context,
     const WebRequestInfo& request) {
-  ClearBlockedRequest(browser_context, request.id);
+  ClearBlockedRequest(request.id);
 }
 
 bool WebRequestEventRouter::DispatchEvent(
@@ -1657,9 +1722,9 @@ void WebRequestEventRouter::DispatchEventToListeners(
     }
 
     // Filter out the optional keys that this listener didn't request.
-    base::ListValue args_filtered;
+    scoped_refptr<EventArgs> args_filtered = base::MakeRefCounted<EventArgs>();
 
-    args_filtered.Append(event_details->GetFilteredDict(
+    args_filtered->data.Append(event_details->GetFilteredDict(
         listener->extra_info_spec, PermissionHelper::Get(browser_context),
         listener->id.extension_id, crosses_incognito));
 
@@ -1716,10 +1781,35 @@ WebRequestEventRouter::GroupListenersByDispatchTarget(
   for (EventListener* listener : listeners) {
     targets[DispatchTargetKey::ForListener(*listener)].push_back(listener);
   }
-  // TODO(andreaorru): fold each lazy group into the corresponding concrete
-  // group to support receiving events while listeners are in the process of
-  // being registered (e.g. while a service worker top level is in the process
-  // of being run).
+
+  // Fold each lazy group into the concrete group of its started worker, if one
+  // exists. When a service worker starts, it re-registers listeners one by one;
+  // without folding, events would dispatch twice and cause the request to hang
+  // waiting for a second completion signal.
+  std::vector<std::pair<DispatchTargetKey, DispatchTargetKey>> fold_pairs;
+  for (const auto& [lazy_key, lazy_group] : targets) {
+    if (!lazy_key.IsLazy()) {
+      continue;
+    }
+    for (const auto& [candidate_key, candidate_group] : targets) {
+      if (!candidate_key.IsLazy() && candidate_key.web_view_instance_id == 0 &&
+          candidate_key.listener_context_id == lazy_key.listener_context_id &&
+          candidate_key.extension_id == lazy_key.extension_id &&
+          candidate_key.service_worker_version_id !=
+              blink::mojom::kInvalidServiceWorkerVersionId) {
+        fold_pairs.emplace_back(lazy_key, candidate_key);
+        break;
+      }
+    }
+  }
+  for (const auto& [lazy_key, concrete_key] : fold_pairs) {
+    RawListeners& lazy_listeners = targets[lazy_key];
+    RawListeners& concrete_listeners = targets[concrete_key];
+    concrete_listeners.insert(concrete_listeners.end(), lazy_listeners.begin(),
+                              lazy_listeners.end());
+    targets.erase(lazy_key);
+  }
+
   return targets;
 }
 
@@ -1786,8 +1876,8 @@ int WebRequestEventRouter::DispatchEventToTargets(
     // The renderer matches its listeners itself and filters the details per
     // listener, so the dispatched details carry the union of the group's
     // options.
-    base::ListValue args;
-    args.Append(event_details.GetFilteredDict(
+    scoped_refptr<EventArgs> args = base::MakeRefCounted<EventArgs>();
+    args->data.Append(event_details.GetFilteredDict(
         union_spec_all, PermissionHelper::Get(browser_context),
         key.extension_id, crosses_incognito));
     // An additional payload provides what the renderer needs to do the
@@ -1796,13 +1886,28 @@ int WebRequestEventRouter::DispatchEventToTargets(
     payload.Set(kContextDispatchWindowIdKey, request->frame_data.window_id);
     payload.Set(kContextDispatchInstanceIdKey, key.web_view_instance_id);
     payload.Set(kContextDispatchAwaitResponseKey, await_response);
-    args.Append(std::move(payload));
+    args->data.Append(std::move(payload));
 
     if (await_response) {
       BlockedRequest& blocked_request =
           GetOrAddBlockedRequest(browser_context, request->id);
       blocked_request.pending_targets[key] |= union_spec_blocking;
       ++num_blocking_targets;
+      // Observe the target's teardown sources, so the router can resolve the
+      // target if its context goes away.
+      ObserveProcessManager(group_browser_context);
+      if (!key.IsLazy()) {
+        content::RenderProcessHost* target_process =
+            is_web_view_target
+                ? web_view_render_process
+                : content::RenderProcessHost::FromID(key.render_process_id);
+        if (target_process) {
+          // TODO(andreaorru): Can target_process be null? There shouldn't be
+          // any registered non-lazy listeners for dead processes in
+          // EventRouter. Verify and CHECK.
+          ObserveRenderProcessHost(target_process);
+        }
+      }
     }
 
     if (is_web_view_target) {
@@ -1830,8 +1935,8 @@ int WebRequestEventRouter::DispatchEventToTargets(
         // that the request does not block indefinitely.
         event->cannot_dispatch_callback = base::BindRepeating(
             &WebRequestEventRouter::OnTargetCannotDispatch,
-            weak_ptr_factory_.GetWeakPtr(), group_browser_context, event_name,
-            request->id, /*dispatch_key=*/key);
+            weak_ptr_factory_.GetWeakPtr(), event_name, request->id,
+            /*dispatch_key=*/key);
       }
       EventRouter::Get(group_browser_context)
           ->DispatchEventToExtension(key.extension_id, std::move(event));
@@ -1852,8 +1957,13 @@ void WebRequestEventRouter::OnEventHandled(
     int worker_thread_id,
     int64_t service_worker_version_id,
     std::unique_ptr<EventResponse> response) {
-  BrowserContextData& context_data =
-      data_[GetBrowserContextID(browser_context)];
+  auto data_it = data_.find(GetBrowserContextID(browser_context));
+  if (data_it == data_.end()) {
+    // The listener's context has already been shut down, and a late response
+    // should not reinstantiate its data.
+    return;
+  }
+  BrowserContextData& context_data = data_it->second;
   // TODO(crbug.com/379869738): Remove FromUnsafeValue.
   EventListener::ID id(
       browser_context, extension_id, sub_event_name,
@@ -1888,7 +1998,7 @@ void WebRequestEventRouter::OnEventHandled(
   // blocking listeners have responded. See crbug.com/412695438.
   if (listener->IsBlocking() &&
       listener->blocked_requests.erase(request_id) > 0) {
-    DecrementBlockCount(browser_context, extension_id, event_name, request_id,
+    DecrementBlockCount(extension_id, event_name, request_id,
                         std::move(response), listener->extra_info_spec);
   }
 }
@@ -1920,8 +2030,8 @@ void WebRequestEventRouter::OnEventHandledForTarget(
   }
 
   if (response) {
-    AppendResponseDelta(browser_context, *responding_target->blocked_request,
-                        extension_id, event_name, *response, extra_info_spec);
+    AppendResponseDelta(*responding_target->blocked_request, extension_id,
+                        event_name, *response, extra_info_spec);
   }
   // Do not resolve the target here; `OnEventHandlingDone()` will resolve it
   // once all matching listeners in the target context have handled the event.
@@ -1956,8 +2066,7 @@ void WebRequestEventRouter::OnEventHandlingDone(
   // pipe, all responses from `OnEventHandledForTarget()` have already been
   // appended. Resolve the target to apply the collected responses and unblock
   // the request if no other blocking sources remain.
-  ResolvePendingTarget(browser_context, blocked_request, target_key, event_name,
-                       request_id);
+  ResolvePendingTarget(blocked_request, target_key, event_name, request_id);
 }
 
 // static
@@ -2033,7 +2142,7 @@ WebRequestEventRouter::FindTargetForResponse(
     int worker_thread_id,
     int64_t service_worker_version_id) {
   BlockedRequest* blocked_request =
-      GetBlockedRequestForEvent(&browser_context, request_id, event_name);
+      GetBlockedRequestForEvent(request_id, event_name);
   if (!blocked_request) {
     return std::nullopt;
   }
@@ -2045,30 +2154,21 @@ WebRequestEventRouter::FindTargetForResponse(
 }
 
 void WebRequestEventRouter::OnTargetCannotDispatch(
-    content::BrowserContext* browser_context,
     const std::string& event_name,
     uint64_t request_id,
     const DispatchTargetKey& dispatch_key) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
-  // Because this callback can run from a posted task, `browser_context` may
-  // have been destroyed. Verify its liveness by identity before dereferencing.
-  if (!ExtensionsBrowserClient::Get()->IsValidContext(browser_context)) {
-    return;
-  }
-
   BlockedRequest* blocked_request =
-      GetBlockedRequestForEvent(browser_context, request_id, event_name);
+      GetBlockedRequestForEvent(request_id, event_name);
   if (!blocked_request) {
     return;
   }
 
-  ResolvePendingTarget(browser_context, *blocked_request, dispatch_key,
-                       event_name, request_id);
+  ResolvePendingTarget(*blocked_request, dispatch_key, event_name, request_id);
 }
 
 void WebRequestEventRouter::ResolvePendingTarget(
-    content::BrowserContext* browser_context,
     BlockedRequest& blocked_request,
     const DispatchTargetKey& target_key,
     const std::string& event_name,
@@ -2091,27 +2191,127 @@ void WebRequestEventRouter::ResolvePendingTarget(
     // require some additional tracking on the browser side.
     return;
   }
-  DecrementBlockCount(browser_context, extension_id, event_name, request_id,
+  DecrementBlockCount(extension_id, event_name, request_id,
                       /*response=*/nullptr,
                       /*extra_info_spec=*/0);
 }
 
 void WebRequestEventRouter::AppendResponseDelta(
-    content::BrowserContext* browser_context,
     BlockedRequest& blocked_request,
     const ExtensionId& extension_id,
     const std::string& event_name,
     EventResponse& response,
     int extra_info_spec) {
-  helpers::EventResponseDelta delta = CalculateDelta(
-      browser_context, &blocked_request, &response, extra_info_spec);
+  // Extensions may not redirect to a file:// URL without explicit local file
+  // access.
+  if (response.new_url.SchemeIsFile() &&
+      !util::AllowFileAccess(extension_id, blocked_request.browser_context)) {
+    response.new_url = GURL();
+  }
+
+  helpers::EventResponseDelta delta =
+      CalculateDelta(&blocked_request, &response, extra_info_spec);
 
   activity_monitor::OnWebRequestApiUsed(
-      browser_context, extension_id, blocked_request.request->url,
-      blocked_request.is_incognito, event_name,
+      blocked_request.browser_context, extension_id,
+      blocked_request.request->url, blocked_request.is_incognito, event_name,
       SummarizeResponseDelta(event_name, delta));
 
   blocked_request.response_deltas.push_back(std::move(delta));
+}
+
+void WebRequestEventRouter::OnStoppedTrackingServiceWorkerInstance(
+    content::BrowserContext& browser_context,
+    const WorkerId& worker_id) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  const BrowserContextID worker_context_id =
+      GetBrowserContextID(&browser_context);
+  ResolvePendingTargetsForTeardown([&](const DispatchTargetKey& key) {
+    // Concrete key.
+    if (key.render_process_id == worker_id.render_process_id &&
+        key.worker_thread_id == worker_id.thread_id &&
+        key.service_worker_version_id == worker_id.version_id) {
+      return true;
+    }
+    // Lazy key.
+    return key.IsLazy() && key.extension_id == worker_id.extension_id &&
+           key.web_view_instance_id == 0 &&
+           key.listener_context_id == worker_context_id;
+  });
+}
+
+void WebRequestEventRouter::OnProcessManagerShutdown(ProcessManager* manager) {
+  process_manager_observations_.RemoveObservation(manager);
+}
+
+void WebRequestEventRouter::RenderProcessExited(
+    content::RenderProcessHost* host,
+    const content::ChildProcessTerminationInfo& info) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  const content::ChildProcessId process_id = host->GetID();
+  ResolvePendingTargetsForTeardown([&](const DispatchTargetKey& key) {
+    return key.render_process_id == process_id;
+  });
+}
+
+void WebRequestEventRouter::RenderProcessHostDestroyed(
+    content::RenderProcessHost* host) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  const content::ChildProcessId process_id = host->GetID();
+  ResolvePendingTargetsForTeardown([&](const DispatchTargetKey& key) {
+    return key.render_process_id == process_id;
+  });
+  render_process_host_observations_.RemoveObservation(host);
+}
+
+void WebRequestEventRouter::ObserveProcessManager(
+    content::BrowserContext* browser_context) {
+  CHECK(base::FeatureList::IsEnabled(
+      extensions_features::kWebRequestPerContextEventDispatch));
+  ProcessManager* process_manager = ProcessManager::Get(browser_context);
+  if (process_manager &&
+      !process_manager_observations_.IsObservingSource(process_manager)) {
+    process_manager_observations_.AddObservation(process_manager);
+  }
+}
+
+void WebRequestEventRouter::ObserveRenderProcessHost(
+    content::RenderProcessHost* host) {
+  CHECK(base::FeatureList::IsEnabled(
+      extensions_features::kWebRequestPerContextEventDispatch));
+  if (!render_process_host_observations_.IsObservingSource(host)) {
+    render_process_host_observations_.AddObservation(host);
+  }
+}
+
+void WebRequestEventRouter::ResolvePendingTargetsForTeardown(
+    base::FunctionRef<bool(const DispatchTargetKey&)> matches) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK(base::FeatureList::IsEnabled(
+      extensions_features::kWebRequestPerContextEventDispatch));
+  // Collect the matches first: resolution mutates `pending_targets` and
+  // `blocked_requests_`. Scan every entry: a target and the request that it
+  // blocks can belong to different contexts (spanning-mode incognito).
+  struct DeadTarget {
+    uint64_t request_id;
+    DispatchTargetKey key;
+    std::string event_name;
+  };
+  std::vector<DeadTarget> dead_targets;
+  for (auto& [request_id, blocked_request] : blocked_requests_) {
+    for (const auto& [key, blocking_union_spec] :
+         blocked_request.pending_targets) {
+      if (matches(key)) {
+        dead_targets.push_back(
+            {request_id, key,
+             GetEventNameForBlockedRequestStage(blocked_request.event)});
+      }
+    }
+  }
+
+  for (const DeadTarget& target : dead_targets) {
+    OnTargetCannotDispatch(target.event_name, target.request_id, target.key);
+  }
 }
 
 bool WebRequestEventRouter::AddEventListener(
@@ -2477,9 +2677,8 @@ void WebRequestEventRouter::CleanUpForListener(EventListener& listener,
   // TODO(crbug.com/40107353): This likely won't be sufficient, since it
   // means requests can leak through.
   for (uint64_t blocked_request_id : listener.blocked_requests) {
-    DecrementBlockCount(listener.id.browser_context, listener.id.extension_id,
-                        event_name, blocked_request_id, nullptr,
-                        0 /* extra_info_spec */);
+    DecrementBlockCount(listener.id.extension_id, event_name,
+                        blocked_request_id, nullptr, 0 /* extra_info_spec */);
   }
   listener.blocked_requests.clear();
 
@@ -2521,6 +2720,17 @@ void WebRequestEventRouter::RemoveWebViewEventListeners(
       iter = listeners.erase(iter);
     }
   }
+
+  if (!base::FeatureList::IsEnabled(
+          extensions_features::kWebRequestPerContextEventDispatch)) {
+    return;
+  }
+
+  // The <webview> goes away; nothing else can resolve its pending targets.
+  ResolvePendingTargetsForTeardown([&](const DispatchTargetKey& key) {
+    return key.render_process_id == render_process_id &&
+           key.web_view_instance_id == web_view_instance_id;
+  });
 }
 
 // static
@@ -2668,6 +2878,10 @@ void WebRequestEventRouter::DecrementSecurityInfoListenerCount(
 void WebRequestEventRouter::OnBrowserContextShutdown(
     content::BrowserContext* browser_context) {
   data_.erase(GetBrowserContextID(browser_context));
+  // Drop the blocked requests that `browser_context` owns.
+  std::erase_if(blocked_requests_, [browser_context](const auto& entry) {
+    return entry.second.browser_context == browser_context;
+  });
 }
 
 size_t WebRequestEventRouter::GetListenerCountForTesting(
@@ -2676,6 +2890,14 @@ size_t WebRequestEventRouter::GetListenerCountForTesting(
   return data_[GetBrowserContextID(browser_context)]
       .active_listeners[event_name]
       .size();
+}
+
+size_t WebRequestEventRouter::GetBlockedRequestCountForTesting(  // IN-TEST
+    content::BrowserContext* browser_context) const {
+  return std::ranges::count_if(
+      blocked_requests_, [browser_context](const auto& entry) {
+        return entry.second.browser_context == browser_context;
+      });
 }
 
 size_t WebRequestEventRouter::GetInactiveListenerCount(
@@ -2725,47 +2947,37 @@ bool WebRequestEventRouter::HasAnySecurityInfoListenerImpl(
   return iter != data_.end() && iter->second.security_info_listeners_count > 0;
 }
 
-WebRequestEventRouter::BlockedRequestMap&
-WebRequestEventRouter::GetBlockedRequestMap(
-    content::BrowserContext* browser_context) {
-  // Blocked requests are stored in the data for the regular context.
-  // TODO(crbug.com/40279375): Blocked requests should be isolated to
-  // a particular BrowserContext and not shared between the main and
-  // OTR contexts.
-  if (browser_context->IsOffTheRecord()) {
-    browser_context = GetCrossBrowserContext(browser_context);
-  }
-  return data_[GetBrowserContextID(browser_context)].blocked_requests;
-}
-
-void WebRequestEventRouter::ClearBlockedRequest(
-    content::BrowserContext* browser_context,
-    uint64_t id) {
-  GetBlockedRequestMap(browser_context).erase(id);
+void WebRequestEventRouter::ClearBlockedRequest(uint64_t id) {
+  blocked_requests_.erase(id);
 }
 
 WebRequestEventRouter::BlockedRequest&
 WebRequestEventRouter::GetOrAddBlockedRequest(
     content::BrowserContext* browser_context,
     uint64_t id) {
-  return GetBlockedRequestMap(browser_context)[id];
+  CHECK(browser_context);
+  auto [it, inserted] = blocked_requests_.try_emplace(id);
+  if (inserted) {
+    it->second.browser_context = browser_context;
+  } else {
+    // Request IDs are unique across the BrowserContexts that share this
+    // router, so an existing entry must belong to the same BrowserContext.
+    CHECK_EQ(it->second.browser_context, browser_context);
+  }
+  return it->second;
 }
 
 WebRequestEventRouter::BlockedRequest* WebRequestEventRouter::GetBlockedRequest(
-    content::BrowserContext* browser_context,
     uint64_t id) {
-  BlockedRequestMap& blocked_requests = GetBlockedRequestMap(browser_context);
-  auto it = blocked_requests.find(id);
-  return it == blocked_requests.end() ? nullptr : &it->second;
+  auto it = blocked_requests_.find(id);
+  return it == blocked_requests_.end() ? nullptr : &it->second;
 }
 
 WebRequestEventRouter::BlockedRequest*
 WebRequestEventRouter::GetBlockedRequestForEvent(
-    content::BrowserContext* browser_context,
     uint64_t request_id,
     const std::string& event_name) {
-  BlockedRequest* blocked_request =
-      GetBlockedRequest(browser_context, request_id);
+  BlockedRequest* blocked_request = GetBlockedRequest(request_id);
   if (!blocked_request ||
       blocked_request->event != GetEventTypeFromEventName(event_name)) {
     // A response may address a request that is:
@@ -2959,7 +3171,6 @@ void WebRequestEventRouter::GetMatchingListenersForRequest(
 }
 
 void WebRequestEventRouter::DecrementBlockCount(
-    content::BrowserContext* browser_context,
     const ExtensionId& extension_id,
     const std::string& event_name,
     uint64_t request_id,
@@ -2968,8 +3179,7 @@ void WebRequestEventRouter::DecrementBlockCount(
   // It's possible that this request was deleted, or cancelled by a previous
   // event handler or handled by Declarative Net Request API. If so, ignore this
   // response.
-  BlockedRequest* blocked_request =
-      GetBlockedRequest(browser_context, request_id);
+  BlockedRequest* blocked_request = GetBlockedRequest(request_id);
   if (!blocked_request) {
     return;
   }
@@ -2981,8 +3191,8 @@ void WebRequestEventRouter::DecrementBlockCount(
   CHECK_GE(num_blocking_sources, 0);
 
   if (response) {
-    AppendResponseDelta(browser_context, *blocked_request, extension_id,
-                        event_name, *response, extra_info_spec);
+    AppendResponseDelta(*blocked_request, extension_id, event_name, *response,
+                        extra_info_spec);
   }
 
   if (num_blocking_sources == 0) {
@@ -2990,7 +3200,8 @@ void WebRequestEventRouter::DecrementBlockCount(
     // source is decremented: each pending target holds exactly one blocking
     // source until it is resolved.
     DCHECK(blocked_request->pending_targets.empty());
-    ExecuteDeltas(browser_context, blocked_request->request, true);
+    ExecuteDeltas(blocked_request->browser_context, blocked_request->request,
+                  true);
     // Note: `blocked_request` can be deleted here, depending on the outcome
     // of ExecuteDeltas(). Use the cached `request_event` and `request_id`
     // instead of using `blocked_request`.
@@ -3021,8 +3232,10 @@ int WebRequestEventRouter::ExecuteDeltas(
     content::BrowserContext* browser_context,
     const WebRequestInfo* request,
     bool call_callback) {
-  BlockedRequest& blocked_request =
-      GetOrAddBlockedRequest(browser_context, request->id);
+  BlockedRequest* blocked_request_ptr = GetBlockedRequest(request->id);
+  CHECK(blocked_request_ptr);
+  BlockedRequest& blocked_request = *blocked_request_ptr;
+  CHECK_EQ(blocked_request.browser_context, browser_context);
   CHECK_EQ(0, blocked_request.num_blocking_sources);
   helpers::EventResponseDeltas& deltas = blocked_request.response_deltas;
   base::TimeDelta block_time =
@@ -3049,7 +3262,7 @@ int WebRequestEventRouter::ExecuteDeltas(
   if (blocked_request.event == EventTypes::kOnBeforeRequest) {
     CHECK(!blocked_request.callback.is_null());
     helpers::MergeOnBeforeRequestResponses(
-        request->url, blocked_request.response_deltas, blocked_request.new_url,
+        *request, blocked_request.response_deltas, blocked_request.new_url,
         &extension_id, &ignored_actions);
   } else if (blocked_request.event == EventTypes::kOnBeforeSendHeaders) {
     CHECK(!blocked_request.before_send_headers_callback.is_null());
@@ -3132,7 +3345,7 @@ int WebRequestEventRouter::ExecuteDeltas(
     net::CompletionOnceCallback callback = std::move(blocked_request.callback);
     // Ensure that request is removed before callback because the callback
     // might trigger the next event.
-    ClearBlockedRequest(browser_context, request->id);
+    ClearBlockedRequest(request->id);
     if (call_callback) {
       std::move(callback).Run(rv);
     }
@@ -3140,7 +3353,7 @@ int WebRequestEventRouter::ExecuteDeltas(
     auto callback = std::move(blocked_request.before_send_headers_callback);
     // Ensure that request is removed before callback because the callback
     // might trigger the next event.
-    ClearBlockedRequest(browser_context, request->id);
+    ClearBlockedRequest(request->id);
     if (call_callback) {
       std::move(callback).Run(request_headers_removed, request_headers_set, rv);
     }
@@ -3155,12 +3368,12 @@ int WebRequestEventRouter::ExecuteDeltas(
     }
 
     AuthCallback callback = std::move(blocked_request.auth_callback);
-    ClearBlockedRequest(browser_context, request->id);
+    ClearBlockedRequest(request->id);
     if (call_callback) {
       std::move(callback).Run(response);
     }
   } else {
-    ClearBlockedRequest(browser_context, request->id);
+    ClearBlockedRequest(request->id);
   }
   return rv;
 }
@@ -3269,8 +3482,7 @@ void WebRequestEventRouter::OnRulesRegistryReady(void* browser_context_id,
 
   // It's possible that this request was deleted, or cancelled by a previous
   // event handler. If so, ignore this response.
-  BlockedRequest* blocked_request =
-      GetBlockedRequest(browser_context, request_id);
+  BlockedRequest* blocked_request = GetBlockedRequest(request_id);
   if (!blocked_request) {
     return;
   }
@@ -3278,8 +3490,8 @@ void WebRequestEventRouter::OnRulesRegistryReady(void* browser_context_id,
   ProcessDeclarativeRules(browser_context, event_name, blocked_request->request,
                           request_stage,
                           blocked_request->original_response_headers.get());
-  DecrementBlockCount(browser_context, std::string(), event_name, request_id,
-                      nullptr, 0 /* extra_info_spec */);
+  DecrementBlockCount(std::string(), event_name, request_id, nullptr,
+                      0 /* extra_info_spec */);
 }
 
 bool WebRequestEventRouter::GetAndSetSignaled(

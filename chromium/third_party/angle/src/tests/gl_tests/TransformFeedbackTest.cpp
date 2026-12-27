@@ -8,6 +8,8 @@
 #    pragma allow_unsafe_buffers
 #endif
 
+#include <array>
+
 #include "test_utils/ANGLETest.h"
 #include "test_utils/gl_raii.h"
 #include "util/EGLWindow.h"
@@ -156,7 +158,7 @@ void main()
         glMapBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, sizeof(float) * 24, GL_MAP_READ_BIT);
     ASSERT_NE(nullptr, mappedBuffer);
 
-    const GLfloat expect[] = {
+    static constexpr std::array<GLfloat, 24> expect = {
         -1.0f, 1.0f, 0.5f, 1.0f, -1.0f, -1.0f, 0.5f, 1.0f, 1.0f, -1.0f, 0.5f, 1.0f,
         -1.0f, 1.0f, 0.5f, 1.0f, 1.0f,  -1.0f, 0.5f, 1.0f, 1.0f, 1.0f,  0.5f, 1.0f,
     };
@@ -364,7 +366,7 @@ void main() {
     ASSERT_NE(0u, program2);
 
     // XFB buffers
-    GLBuffer xfbBuffers[4];
+    std::array<GLBuffer, 4> xfbBuffers;
     constexpr GLsizei kInitSize = 4 * 1024;
     for (int i = 0; i < 4; ++i)
     {
@@ -476,7 +478,7 @@ void main() {
     ASSERT_NE(0u, program2);
 
     // XFB buffers
-    GLBuffer xfbBuffers[4];
+    std::array<GLBuffer, 4> xfbBuffers;
     constexpr GLsizei kInitSize = 4 * 1024;
     for (int i = 0; i < 4; ++i)
     {
@@ -1388,11 +1390,11 @@ void main(void)
     glEnable(GL_DEPTH_TEST);
     ASSERT_GL_NO_ERROR();
 
-    GLuint transformFeedbacks[transformFeedbackCount];
-    glGenTransformFeedbacks(transformFeedbackCount, transformFeedbacks);
+    std::array<GLuint, transformFeedbackCount> transformFeedbacks;
+    glGenTransformFeedbacks(transformFeedbackCount, transformFeedbacks.data());
 
-    GLuint buffers[transformFeedbackCount];
-    glGenBuffers(transformFeedbackCount, buffers);
+    std::array<GLuint, transformFeedbackCount> buffers;
+    glGenBuffers(transformFeedbackCount, buffers.data());
 
     for (size_t i = 0; i < transformFeedbackCount; i++)
     {
@@ -1456,7 +1458,7 @@ TEST_P(TransformFeedbackTest, MultiContext)
         GLuint program;
         GLuint query;
         GLuint buffer;
-        size_t primitiveCounts[passCount];
+        std::array<size_t, passCount> primitiveCounts;
     };
     static constexpr uint32_t kContextCount = 32;
     ContextInfo contexts[kContextCount];
@@ -3484,8 +3486,8 @@ TEST_P(TransformFeedbackTestES32, PrimitivesWrittenAndGenerated)
     // begins or ends, as well as testing render pass restarts with the queries active and begin and
     // end of queries outside or mid render pass.
     constexpr size_t kQueryCount = 3;
-    GLQuery primitivesWrittenQueries[kQueryCount];
-    GLQuery primitivesGeneratedQueries[kQueryCount];
+    std::array<GLQuery, kQueryCount> primitivesWrittenQueries;
+    std::array<GLQuery, kQueryCount> primitivesGeneratedQueries;
 
     GLTexture texture;
     glBindTexture(GL_TEXTURE_2D, texture);
@@ -3533,12 +3535,12 @@ TEST_P(TransformFeedbackTestES32, PrimitivesWrittenAndGenerated)
     }
     EXPECT_GL_NO_ERROR();
 
-    constexpr GLuint kPrimitivesWrittenExpected[kQueryCount] = {
+    static constexpr std::array<GLuint, kQueryCount> kPrimitivesWrittenExpected = {
         3 + 4,
         7 + 8 + 9,
         11 + 12,
     };
-    constexpr GLuint kPrimitivesGeneratedExpected[kQueryCount] = {
+    static constexpr std::array<GLuint, kQueryCount> kPrimitivesGeneratedExpected = {
         4 + 5 + 6 + 7 + 8,
         9 + 10,
         11 + 12,
@@ -4065,11 +4067,11 @@ void main()
     std::vector<std::string> tfVaryings     = {"VSBlock1.b", "d", "looseVarying"};
     constexpr size_t kCapturedVaryingsCount = 3;
     constexpr std::array<size_t, kCapturedVaryingsCount> kCaptureSizes = {8, 9, 4};
-    const std::vector<float> kExpected[kCapturedVaryingsCount]         = {
+    const std::array<std::vector<float>, kCapturedVaryingsCount> kExpected = {{
         {0.27, 0.30, 0.33, 0.36, 0.39, 0.42, 0.45, 0.48},
         {0.63, 0.66, 0.69, 0.72, 0.75, 0.78, 0.81, 0.84, 0.87},
         {0.25, 0.5, 0.75, 1.0},
-    };
+    }};
 
     ANGLE_GL_PROGRAM_TRANSFORM_FEEDBACK(program, kVS, kFS, tfVaryings, GL_INTERLEAVED_ATTRIBS);
     EXPECT_GL_NO_ERROR();
@@ -4164,11 +4166,11 @@ void main()
     std::vector<std::string> tfVaryings                                = {"a", "b", "c"};
     constexpr size_t kCapturedVaryingsCount                            = 3;
     constexpr std::array<size_t, kCapturedVaryingsCount> kCaptureSizes = {1, 2, 1};
-    const std::vector<float> kExpected[kCapturedVaryingsCount]         = {
+    const std::array<std::vector<float>, kCapturedVaryingsCount> kExpected = {{
         {0.25},
         {0.5, 0.75},
         {1.0},
-    };
+    }};
 
     ANGLE_GL_PROGRAM_TRANSFORM_FEEDBACK(program, kVS, kFS, tfVaryings, GL_SEPARATE_ATTRIBS);
     EXPECT_GL_NO_ERROR();
@@ -4419,13 +4421,13 @@ void main (void)
     void *resultBuffer =
         glMapBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, maxResults * 4, GL_MAP_READ_BIT);
     const float *actual        = reinterpret_cast<const float *>(resultBuffer);
-    constexpr float expected[] = {
+    static constexpr std::array<float, 10> expected = {
         22,  24, 26, 28, 30, 32,  // from first draw, 2 triangles
         36,  38, 40,              // from second draw, 1 triangle
         100,                      // initial value
     };
 
-    for (size_t i = 0; i < ArraySize(expected); ++i)
+    for (size_t i = 0; i < expected.size(); ++i)
     {
         EXPECT_EQ(actual[i], expected[i]) << "i:" << i;
     }
@@ -5469,6 +5471,72 @@ TEST_P(TransformFeedbackTest, InstancedOverflowIncompletePrimitive)
     glGetQueryObjectuiv(primitivesWrittenQuery, GL_QUERY_RESULT_EXT, &primitivesWritten);
     // 3 triangles from instance 0 + 3 triangles from instance 1 = 6 triangles.
     EXPECT_EQ(6u, primitivesWritten);
+}
+
+// Test that an instanced attribute with a non-zero divisor produces the expected value across
+// all vertices of an instance, even after an intervening draw where the attribute was disabled.
+TEST_P(TransformFeedbackTest, InstancedAttributeAfterDisabledAttribDraw)
+{
+    constexpr char kVS[] = R"(#version 300 es
+layout(location=0) in vec4 value;
+out vec4 captured;
+void main() {
+  captured = value;
+  gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
+  gl_PointSize = 1.0;
+})";
+
+    constexpr char kFS[] = R"(#version 300 es
+precision highp float;
+out vec4 color;
+void main() {
+  color = vec4(0.0);
+})";
+
+    std::vector<std::string> tfVaryings = {"captured"};
+    ANGLE_GL_PROGRAM_TRANSFORM_FEEDBACK(program, kVS, kFS, tfVaryings, GL_INTERLEAVED_ATTRIBS);
+    glUseProgram(program);
+
+    constexpr std::array<float, 4> kMarker = {11.25f, 22.5f, 33.75f, 44.125f};
+    GLBuffer source;
+    glBindBuffer(GL_ARRAY_BUFFER, source);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kMarker), kMarker.data(), GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 16, nullptr);
+    glVertexAttribDivisor(0, 0xffffffffu);
+
+    // Initial draw with attribute 0 disabled.
+    glDisableVertexAttribArray(0);
+    glVertexAttrib4fv(0, kMarker.data());
+    glDrawArraysInstanced(GL_POINTS, 0, 1, 1);
+    glFinish();
+
+    // Re-enable attribute 0 and capture vertices via transform feedback in an instanced draw.
+    glEnableVertexAttribArray(0);
+    constexpr GLsizei kCount = 64;
+    GLBuffer destination;
+    glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, destination);
+    glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, kCount * sizeof(kMarker), nullptr, GL_DYNAMIC_READ);
+    glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, destination);
+
+    glEnable(GL_RASTERIZER_DISCARD);
+    glBeginTransformFeedback(GL_POINTS);
+    glDrawArraysInstanced(GL_POINTS, 0, kCount, 1);
+    glEndTransformFeedback();
+    glDisable(GL_RASTERIZER_DISCARD);
+    glFinish();
+    ASSERT_GL_NO_ERROR();
+
+    const float *captured = static_cast<const float *>(glMapBufferRange(
+        GL_TRANSFORM_FEEDBACK_BUFFER, 0, kCount * sizeof(kMarker), GL_MAP_READ_BIT));
+    ASSERT_NE(nullptr, captured);
+    for (GLsizei vertex = 0; vertex < kCount; ++vertex)
+    {
+        EXPECT_EQ(kMarker[0], captured[vertex * 4 + 0]) << "vertex " << vertex;
+        EXPECT_EQ(kMarker[1], captured[vertex * 4 + 1]) << "vertex " << vertex;
+        EXPECT_EQ(kMarker[2], captured[vertex * 4 + 2]) << "vertex " << vertex;
+        EXPECT_EQ(kMarker[3], captured[vertex * 4 + 3]) << "vertex " << vertex;
+    }
+    glUnmapBuffer(GL_TRANSFORM_FEEDBACK_BUFFER);
 }
 
 class HardenedTransformFeedbackTest : public TransformFeedbackTest

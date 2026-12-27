@@ -14,6 +14,8 @@ source_set("index") {
     "flat_rules_compiler.h",
     "index_utils.cc",
     "index_utils.h",
+    "rule_buffer_holder.cc",
+    "rule_buffer_holder.h",
     "stylesheet_builder.cc",
     "stylesheet_builder.h",
   ]

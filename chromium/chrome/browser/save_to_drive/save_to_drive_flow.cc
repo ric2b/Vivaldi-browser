@@ -49,7 +49,7 @@ using extensions::api::pdf_viewer_private::SaveToDriveProgress;
 using extensions::api::pdf_viewer_private::SaveToDriveStatus;
 
 constexpr base::TimeDelta kHatsSurveyTimeout = base::Seconds(4);
-constexpr base::ByteSize kMultipartUploadThreshold = base::MiBU(5);
+constexpr base::ByteSize kMultipartUploadThreshold = base::MiB(5);
 
 WebContents* GetTabWebContents(RenderFrameHost* render_frame_host) {
   auto stream = GetStreamWeakPtr(render_frame_host);
@@ -142,7 +142,7 @@ void SaveToDriveFlow::OnAccountChosen(std::optional<AccountInfo> account_info) {
     return;
   }
   if (!signin::IsUsernameAllowedByPattern(
-          account_info->email,
+          account_info->GetEmail(),
           g_browser_process->local_state()->GetString(
               prefs::kRestrictPdfSaveToGoogleDriveAccountsToPattern))) {
     progress.status = SaveToDriveStatus::kUploadFailed;
@@ -153,7 +153,7 @@ void SaveToDriveFlow::OnAccountChosen(std::optional<AccountInfo> account_info) {
     return;
   }
   save_to_drive_account_info_ = {
-      .email = account_info->email,
+      .email = std::string(account_info->GetEmail()),
       .is_managed = account_info->IsManaged() == signin::Tribool::kTrue,
   };
   progress.status = SaveToDriveStatus::kAccountSelected;

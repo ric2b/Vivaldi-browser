@@ -1,5 +1,7 @@
 # Copyright 2025 Google LLC
 #
+# Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+#
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 #
@@ -12,10 +14,10 @@ module(
 )
 
 # Bazel rule definitions
-bazel_dep(name = "rules_cc", version = "0.2.17")
+bazel_dep(name = "rules_cc", version = "0.2.22")
 bazel_dep(name = "rules_license", version = "1.0.0")
 bazel_dep(name = "rules_python", version = "1.7.0")
-bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "rules_shell", version = "0.8.0")
 
 pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
 pip.parse(
@@ -49,9 +51,9 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 bazel_dep(name = "googletest", version = "1.17.0.bcr.2", repo_name = "com_google_googletest")
 archive_override(
     module_name = "googletest",
-    sha256 = "a4cb11930215b071168811982dfbebc82a2bb0f90db0e8713245931eb742ea46",
-    strip_prefix = "googletest-d72f9c8aea6817cdf1ca0ac10887f328de7f3da2",
-    urls = ["https://github.com/google/googletest/archive/d72f9c8aea6817cdf1ca0ac10887f328de7f3da2.zip"],
+    sha256 = "6e8db0498a4fdcaa0b03bc4d554d7af8d0a84f49e8d8ba3e5509a6419fa066a5",
+    strip_prefix = "googletest-8eff9e336692fc95961e096564f1044c600b881d",
+    urls = ["https://github.com/google/googletest/archive/8eff9e336692fc95961e096564f1044c600b881d.zip"],
 )
 # LINT.ThenChange(cmake/DownloadGoogleTest.cmake)
 
@@ -77,9 +79,9 @@ http_archive(
 # pthreadpool library, used for parallelization
 http_archive(
     name = "pthreadpool",
-    sha256 = "5ab4e8f63e3dcf62048360c216532bdf62f00dc204883a52d91230402f0feb6a",
-    strip_prefix = "pthreadpool-02460584c6092e527c8b89f7df4de143d70e801f",
-    urls = ["https://github.com/google/pthreadpool/archive/02460584c6092e527c8b89f7df4de143d70e801f.zip"],
+    sha256 = "9b9fb1179b71021c0c048504eab636424c58e9c8374404754ece6d7cd90f26d4",
+    strip_prefix = "pthreadpool-15a6644ba1c45f1acc16ac1e883efc3e56c6bed2",
+    urls = ["https://github.com/google/pthreadpool/archive/15a6644ba1c45f1acc16ac1e883efc3e56c6bed2.zip"],
 )
 # LINT.ThenChange(cmake/DownloadPThreadPool.cmake)
 
@@ -89,10 +91,10 @@ http_archive(
     name = "cpuinfo",
     patch_args = ["-p1"],
     patches = ["//:cpuinfo_windows_arm64_msvc.patch"],
-    sha256 = "dcb29a31da2c90c17d922d0db24edeec106742599cbeddc9046060d911ac47a0",
-    strip_prefix = "cpuinfo-6882af581bbbdd073c946eae4fd21bc037ff39cf",
+    sha256 = "fe2aa43254838a2eb5658d1742696473a1d834a57f2a0b38d533346bcd212482",
+    strip_prefix = "cpuinfo-8ce83db858065145192c97af90cb668ad72a12e9",
     urls = [
-        "https://github.com/pytorch/cpuinfo/archive/6882af581bbbdd073c946eae4fd21bc037ff39cf.zip",
+        "https://github.com/pytorch/cpuinfo/archive/8ce83db858065145192c97af90cb668ad72a12e9.zip",
     ],
 )
 # LINT.ThenChange(cmake/DownloadCpuinfo.cmake)
@@ -101,10 +103,10 @@ http_archive(
 # KleidiAI library, used for ARM microkernels.
 http_archive(
     name = "KleidiAI",
-    sha256 = "b147799b94c51f5e57492930bfd9e5294fb7ffe44fee1dbcd3f8048adeedd5e3",
-    strip_prefix = "kleidiai-b87ef9c94f45f11c81a6b1fdaed1b2b45ea58c0c",
+    sha256 = "3117a65dcef36c9bcb0ff22e63be88da01471ad1ea6bdb2a46c3ec967c09a049",
+    strip_prefix = "kleidiai-c1c9e8767b9a345f447e5608253a7597de84aef1",
     urls = [
-        "https://gitlab.arm.com/kleidi/kleidiai/-/archive/b87ef9c94f45f11c81a6b1fdaed1b2b45ea58c0c/kleidiai-b87ef9c94f45f11c81a6b1fdaed1b2b45ea58c0c.zip",
+        "https://gitlab.arm.com/kleidi/kleidiai/-/archive/c1c9e8767b9a345f447e5608253a7597de84aef1/kleidiai-c1c9e8767b9a345f447e5608253a7597de84aef1.zip",
     ],
 )
 # LINT.ThenChange(cmake/DownloadKleidiAI.cmake)
@@ -121,9 +123,9 @@ http_archive(
 
 http_archive(
     name = "slinky",
-    sha256 = "eee999088e6105043663abf22a00268b22013151166109fafb15635da81f2de6",
-    strip_prefix = "slinky-8eda4a050105a7148d3d6cb77960077790d69b01",
+    sha256 = "e6125bb88be445bb3ccbaf609accdaf5ae4f0563b93775f1824fd4388609b402",
+    strip_prefix = "slinky-97c346749bf0f7fbdc2b0b8e6ff0c380806a32e2",
     urls = [
-        "https://github.com/dsharlet/slinky/archive/8eda4a050105a7148d3d6cb77960077790d69b01.zip",
+        "https://github.com/dsharlet/slinky/archive/97c346749bf0f7fbdc2b0b8e6ff0c380806a32e2.zip",
     ],
 )

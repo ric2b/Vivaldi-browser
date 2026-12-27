@@ -1,8 +1,13 @@
 // Copyright (c) 2025 Vivaldi Technologies AS. All rights reserved
 
 #include "extensions/helper/vivaldi_tab_utils.h"
+#include "build/build_config.h"
+// Vivaldi VAB-12623: browser.h / tab_strip_model.h are desktop-only and unused
+// in this file.
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#endif
 #include "components/ext_data/tab_ext_data.h"
 #include "extensions/api/web_view_private/parent_tab_user_data.h"
 

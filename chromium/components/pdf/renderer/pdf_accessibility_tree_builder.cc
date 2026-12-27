@@ -4,6 +4,7 @@
 
 #include "components/pdf/renderer/pdf_accessibility_tree_builder.h"
 
+#include <cmath>
 #include <optional>
 #include <string>
 
@@ -18,6 +19,7 @@
 #include "pdf/page_character_index.h"
 #include "services/strings/grit/services_strings.h"
 #include "third_party/blink/public/web/web_ax_object.h"
+#include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/ax_enums.mojom-shared.h"
 #include "ui/accessibility/ax_node_data.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -26,41 +28,77 @@
 
 namespace {
 
-ax::mojom::Role GetRoleForButtonType(chrome_pdf::ButtonType button_type) {
-  switch (button_type) {
-    case chrome_pdf::ButtonType::kRadioButton:
-      return ax::mojom::Role::kRadioButton;
-    case chrome_pdf::ButtonType::kCheckBox:
-      return ax::mojom::Role::kCheckBox;
-    case chrome_pdf::ButtonType::kPushButton:
-      return ax::mojom::Role::kButton;
-  }
+// The upper (exclusive) bound for valid 7-bit ASCII code points [0, 127].
+constexpr uint32_t kMaxAsciiCodePoint = 128;
+
+bool IsAsciiWhitespace(uint32_t char_code) {
+  return char_code < kMaxAsciiCodePoint &&
+         base::IsAsciiWhitespace(static_cast<char>(char_code));
 }
 
-std::string GetTextRunCharsAsUTF8(
-    const chrome_pdf::AccessibilityTextRunInfo& text_run,
-    const std::vector<chrome_pdf::AccessibilityCharInfo>& chars,
-    int char_index) {
+// Holds sanitized text and corresponding character offsets for a text run.
+struct ProcessedTextRun {
   std::string chars_utf8;
-  for (uint32_t i = 0; i < text_run.len; ++i) {
-    base::WriteUnicodeCharacter(
-        static_cast<base_icu::UChar32>(chars[char_index + i].unicode_character),
-        &chars_utf8);
-  }
-  return chars_utf8;
-}
+  std::vector<int32_t> char_offsets;
+};
 
-std::vector<int32_t> GetTextRunCharOffsets(
+ProcessedTextRun ProcessTextRunChars(
     const chrome_pdf::AccessibilityTextRunInfo& text_run,
     const std::vector<chrome_pdf::AccessibilityCharInfo>& chars,
-    int char_index) {
-  std::vector<int32_t> char_offsets(text_run.len);
+    uint32_t char_index) {
+  CHECK_LE(char_index + text_run.len, chars.size());
+  ProcessedTextRun result;
+  const bool is_pdf_enhancements_enabled =
+      features::IsPdfAccessibilityHeuristicEnhancementsEnabled();
+
+  // Find the start index of any trailing whitespace in the text run.
+  uint32_t trailing_whitespace_start = text_run.len;
+  if (is_pdf_enhancements_enabled) {
+    while (trailing_whitespace_start > 0) {
+      uint32_t char_code =
+          chars[char_index + trailing_whitespace_start - 1].unicode_character;
+      if (!IsAsciiWhitespace(char_code)) {
+        break;
+      }
+      --trailing_whitespace_start;
+    }
+  }
+
   double offset = 0.0;
   for (uint32_t i = 0; i < text_run.len; ++i) {
+    uint32_t char_code = chars[char_index + i].unicode_character;
+    bool is_ascii_space = IsAsciiWhitespace(char_code);
+
+    // Ignore non-whitespace control characters (e.g. for words split across a
+    // visual line in the PDF).
+    if (is_pdf_enhancements_enabled && base::IsUnicodeControl(char_code) &&
+        !is_ascii_space) {
+      continue;
+    }
+
+    // Replace trailing non-space whitespace (such as '\r' or '\n') with a space
+    // ' '. Collapse consecutive converted spaces (e.g. '\r\n') so extra spaces
+    // are not introduced between lines.
+    bool should_collapse = is_pdf_enhancements_enabled && is_ascii_space &&
+                           char_code != ' ' && i >= trailing_whitespace_start;
+    if (should_collapse) {
+      if (!result.chars_utf8.empty() && result.chars_utf8.back() == ' ') {
+        // Accumulate width for skipped characters so character bounds stay
+        // aligned.
+        offset += chars[char_index + i].char_width;
+        continue;
+      }
+      char_code = ' ';
+    }
+
+    // Convert character code to UTF-8 string representation.
+    base::WriteUnicodeCharacter(static_cast<base_icu::UChar32>(char_code),
+                                &result.chars_utf8);
+    // Accumulate total character offset width and store rounded pixel position.
     offset += chars[char_index + i].char_width;
-    char_offsets[i] = floor(offset);
+    result.char_offsets.push_back(std::floor(offset));
   }
-  return char_offsets;
+  return result;
 }
 
 bool IsTextRenderModeFill(const chrome_pdf::AccessibilityTextRenderMode& mode) {
@@ -88,6 +126,15 @@ bool IsTextRenderModeStroke(
   }
 }
 
+constexpr int kStandardBoldValue = 700;
+constexpr int kMaxValidBoldValue = 900;
+bool IsValidFontWeight(float font_weight) {
+  if (!features::IsPdfAccessibilityHeuristicEnhancementsEnabled()) {
+    return true;
+  }
+  return font_weight <= kMaxValidBoldValue && font_weight >= 0;
+}
+
 }  // namespace
 
 namespace pdf {
@@ -113,9 +160,6 @@ PdfAccessibilityTreeBuilder::PdfAccessibilityTreeBuilder(
       links_(page_objects.links),
       images_(page_objects.images),
       highlights_(page_objects.highlights),
-      text_fields_(page_objects.form_fields.text_fields),
-      buttons_(page_objects.form_fields.buttons),
-      choice_fields_(page_objects.form_fields.choice_fields),
       page_structure_tree_(page_structure_tree),
       page_index_(page_index),
       root_node_(root_node),
@@ -227,8 +271,31 @@ ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateStaticTextNode(
 bool PdfAccessibilityTreeBuilder::AreStylesEquivalent(
     const chrome_pdf::AccessibilityTextStyleInfo& style1,
     const chrome_pdf::AccessibilityTextStyleInfo& style2) {
-  return style1.is_bold == style2.is_bold &&
-         style1.is_italic == style2.is_italic;
+  return style1.is_italic == style2.is_italic &&
+         style1.font_weight == style2.font_weight;
+}
+
+// static
+bool PdfAccessibilityTreeBuilder::IsBoldStyle(
+    const chrome_pdf::AccessibilityTextStyleInfo& style) {
+  return IsValidFontWeight(style.font_weight) &&
+         style.font_weight >= kStandardBoldValue;
+}
+
+// static
+float PdfAccessibilityTreeBuilder::GetFontWeight(
+    const chrome_pdf::AccessibilityTextStyleInfo& style) {
+  return IsValidFontWeight(style.font_weight) ? style.font_weight : 0.0f;
+}
+
+void PdfAccessibilityTreeBuilder::AddFontWeightAttributes(
+    const chrome_pdf::AccessibilityTextStyleInfo& style,
+    ui::AXNodeData* ax_node_data) {
+  if (IsBoldStyle(style)) {
+    ax_node_data->AddTextStyle(ax::mojom::TextStyle::kBold);
+  }
+  ax_node_data->AddFloatAttribute(ax::mojom::FloatAttribute::kFontWeight,
+                                  GetFontWeight(style));
 }
 
 ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateStaticTextNodeWithStyle(
@@ -238,9 +305,7 @@ ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateStaticTextNodeWithStyle(
   if (style.is_italic) {
     static_text_node->AddTextStyle(ax::mojom::TextStyle::kItalic);
   }
-  if (style.is_bold) {
-    static_text_node->AddTextStyle(ax::mojom::TextStyle::kBold);
-  }
+  AddFontWeightAttributes(style, static_text_node);
 
   return static_text_node;
 }
@@ -252,10 +317,10 @@ ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateInlineTextBoxNode(
       ax::mojom::Role::kInlineTextBox, ax::mojom::Restriction::kReadOnly);
   inline_text_box_node->SetNameFrom(ax::mojom::NameFrom::kContents);
 
-  std::string chars__utf8 =
-      GetTextRunCharsAsUTF8(text_run, *chars_, page_char_index.char_index);
+  ProcessedTextRun processed_text =
+      ProcessTextRunChars(text_run, *chars_, page_char_index.char_index);
   inline_text_box_node->AddStringAttribute(ax::mojom::StringAttribute::kName,
-                                           chars__utf8);
+                                           processed_text.chars_utf8);
   inline_text_box_node->AddIntAttribute(
       ax::mojom::IntAttribute::kTextDirection,
       static_cast<uint32_t>(text_run.direction));
@@ -263,13 +328,9 @@ ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateInlineTextBoxNode(
       ax::mojom::StringAttribute::kFontFamily, text_run.style.font_name);
   inline_text_box_node->AddFloatAttribute(ax::mojom::FloatAttribute::kFontSize,
                                           text_run.style.font_size);
-  inline_text_box_node->AddFloatAttribute(
-      ax::mojom::FloatAttribute::kFontWeight, text_run.style.font_weight);
+  AddFontWeightAttributes(text_run.style, inline_text_box_node);
   if (text_run.style.is_italic) {
     inline_text_box_node->AddTextStyle(ax::mojom::TextStyle::kItalic);
-  }
-  if (text_run.style.is_bold) {
-    inline_text_box_node->AddTextStyle(ax::mojom::TextStyle::kBold);
   }
   if (IsTextRenderModeFill(text_run.style.render_mode)) {
     inline_text_box_node->AddIntAttribute(ax::mojom::IntAttribute::kColor,
@@ -281,10 +342,9 @@ ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateInlineTextBoxNode(
 
   inline_text_box_node->relative_bounds.bounds =
       text_run.bounds + page_node_->relative_bounds.bounds.OffsetFromOrigin();
-  std::vector<int32_t> char_offsets =
-      GetTextRunCharOffsets(text_run, *chars_, page_char_index.char_index);
   inline_text_box_node->AddIntListAttribute(
-      ax::mojom::IntListAttribute::kCharacterOffsets, char_offsets);
+      ax::mojom::IntListAttribute::kCharacterOffsets,
+      processed_text.char_offsets);
   AddWordStartsAndEnds(inline_text_box_node);
   node_id_to_page_char_index_->emplace(inline_text_box_node->id,
                                        page_char_index);
@@ -364,178 +424,6 @@ ui::AXNodeData* PdfAccessibilityTreeBuilder::CreatePopupNoteNode(
   popup_note_node->child_ids.push_back(static_popup_note_text_node->id);
 
   return popup_note_node;
-}
-
-ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateTextFieldNode(
-    const chrome_pdf::AccessibilityTextFieldInfo& text_field) {
-  ax::mojom::Restriction restriction = text_field.is_read_only
-                                           ? ax::mojom::Restriction::kReadOnly
-                                           : ax::mojom::Restriction::kNone;
-  ui::AXNodeData* text_field_node =
-      CreateAndAppendNode(ax::mojom::Role::kTextField, restriction);
-
-  text_field_node->AddStringAttribute(ax::mojom::StringAttribute::kName,
-                                      text_field.name);
-  text_field_node->AddStringAttribute(ax::mojom::StringAttribute::kValue,
-                                      text_field.value);
-  text_field_node->AddState(ax::mojom::State::kFocusable);
-  if (text_field.is_required) {
-    text_field_node->AddState(ax::mojom::State::kRequired);
-  }
-  if (text_field.is_password) {
-    text_field_node->AddState(ax::mojom::State::kProtected);
-  }
-  text_field_node->relative_bounds.bounds = text_field.bounds;
-  return text_field_node;
-}
-
-ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateButtonNode(
-    const chrome_pdf::AccessibilityButtonInfo& button) {
-  ax::mojom::Restriction restriction = button.is_read_only
-                                           ? ax::mojom::Restriction::kReadOnly
-                                           : ax::mojom::Restriction::kNone;
-  ui::AXNodeData* button_node =
-      CreateAndAppendNode(GetRoleForButtonType(button.type), restriction);
-  button_node->AddStringAttribute(ax::mojom::StringAttribute::kName,
-                                  button.name);
-  button_node->AddState(ax::mojom::State::kFocusable);
-
-  if (button.type == chrome_pdf::ButtonType::kRadioButton ||
-      button.type == chrome_pdf::ButtonType::kCheckBox) {
-    ax::mojom::CheckedState checkedState = button.is_checked
-                                               ? ax::mojom::CheckedState::kTrue
-                                               : ax::mojom::CheckedState::kNone;
-    button_node->SetCheckedState(checkedState);
-    button_node->AddStringAttribute(ax::mojom::StringAttribute::kValue,
-                                    button.value);
-    button_node->AddIntAttribute(ax::mojom::IntAttribute::kSetSize,
-                                 button.control_count);
-    button_node->AddIntAttribute(ax::mojom::IntAttribute::kPosInSet,
-                                 button.control_index + 1);
-    button_node->SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kCheck);
-  } else {
-    button_node->SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
-  }
-
-  button_node->relative_bounds.bounds = button.bounds;
-  return button_node;
-}
-
-ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateListboxOptionNode(
-    const chrome_pdf::AccessibilityChoiceFieldOptionInfo& choice_field_option,
-    ax::mojom::Restriction restriction) {
-  ui::AXNodeData* listbox_option_node =
-      CreateAndAppendNode(ax::mojom::Role::kListBoxOption, restriction);
-
-  listbox_option_node->AddStringAttribute(ax::mojom::StringAttribute::kName,
-                                          choice_field_option.name);
-  listbox_option_node->AddBoolAttribute(ax::mojom::BoolAttribute::kSelected,
-                                        choice_field_option.is_selected);
-  listbox_option_node->AddState(ax::mojom::State::kFocusable);
-  listbox_option_node->SetDefaultActionVerb(
-      ax::mojom::DefaultActionVerb::kSelect);
-
-  return listbox_option_node;
-}
-
-ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateListboxNode(
-    const chrome_pdf::AccessibilityChoiceFieldInfo& choice_field,
-    ui::AXNodeData* control_node) {
-  ax::mojom::Restriction restriction = choice_field.is_read_only
-                                           ? ax::mojom::Restriction::kReadOnly
-                                           : ax::mojom::Restriction::kNone;
-  ui::AXNodeData* listbox_node =
-      CreateAndAppendNode(ax::mojom::Role::kListBox, restriction);
-
-  if (choice_field.type != chrome_pdf::ChoiceFieldType::kComboBox) {
-    listbox_node->AddStringAttribute(ax::mojom::StringAttribute::kName,
-                                     choice_field.name);
-  }
-
-  ui::AXNodeData* first_selected_option = nullptr;
-  for (const chrome_pdf::AccessibilityChoiceFieldOptionInfo& option :
-       choice_field.options) {
-    ui::AXNodeData* listbox_option_node =
-        CreateListboxOptionNode(option, restriction);
-    if (!first_selected_option && listbox_option_node->GetBoolAttribute(
-                                      ax::mojom::BoolAttribute::kSelected)) {
-      first_selected_option = listbox_option_node;
-    }
-    // TODO(crbug.com/40661774): Add `listbox_option_node` specific bounds
-    // here.
-    listbox_option_node->relative_bounds.bounds = choice_field.bounds;
-    listbox_node->child_ids.push_back(listbox_option_node->id);
-  }
-
-  if (control_node && first_selected_option) {
-    control_node->AddIntAttribute(ax::mojom::IntAttribute::kActivedescendantId,
-                                  first_selected_option->id);
-  }
-
-  if (choice_field.is_multi_select) {
-    listbox_node->AddState(ax::mojom::State::kMultiselectable);
-  }
-  listbox_node->AddState(ax::mojom::State::kFocusable);
-  listbox_node->relative_bounds.bounds = choice_field.bounds;
-  return listbox_node;
-}
-
-ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateComboboxInputNode(
-    const chrome_pdf::AccessibilityChoiceFieldInfo& choice_field,
-    ax::mojom::Restriction restriction) {
-  ax::mojom::Role input_role = choice_field.has_editable_text_box
-                                   ? ax::mojom::Role::kTextFieldWithComboBox
-                                   : ax::mojom::Role::kComboBoxMenuButton;
-  ui::AXNodeData* combobox_input_node =
-      CreateAndAppendNode(input_role, restriction);
-  combobox_input_node->AddStringAttribute(ax::mojom::StringAttribute::kName,
-                                          choice_field.name);
-  for (const chrome_pdf::AccessibilityChoiceFieldOptionInfo& option :
-       choice_field.options) {
-    if (option.is_selected) {
-      combobox_input_node->AddStringAttribute(
-          ax::mojom::StringAttribute::kValue, option.name);
-      break;
-    }
-  }
-
-  combobox_input_node->AddState(ax::mojom::State::kFocusable);
-  combobox_input_node->relative_bounds.bounds = choice_field.bounds;
-  if (input_role == ax::mojom::Role::kComboBoxMenuButton) {
-    combobox_input_node->SetDefaultActionVerb(
-        ax::mojom::DefaultActionVerb::kOpen);
-  }
-
-  return combobox_input_node;
-}
-
-ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateComboboxNode(
-    const chrome_pdf::AccessibilityChoiceFieldInfo& choice_field) {
-  ax::mojom::Restriction restriction = choice_field.is_read_only
-                                           ? ax::mojom::Restriction::kReadOnly
-                                           : ax::mojom::Restriction::kNone;
-  ui::AXNodeData* combobox_node =
-      CreateAndAppendNode(ax::mojom::Role::kComboBoxGrouping, restriction);
-  ui::AXNodeData* input_element =
-      CreateComboboxInputNode(choice_field, restriction);
-  ui::AXNodeData* list_element = CreateListboxNode(choice_field, input_element);
-  input_element->AddIntListAttribute(ax::mojom::IntListAttribute::kControlsIds,
-                                     std::vector<int32_t>{list_element->id});
-  combobox_node->child_ids.push_back(input_element->id);
-  combobox_node->child_ids.push_back(list_element->id);
-  combobox_node->AddState(ax::mojom::State::kFocusable);
-  combobox_node->relative_bounds.bounds = choice_field.bounds;
-  return combobox_node;
-}
-
-ui::AXNodeData* PdfAccessibilityTreeBuilder::CreateChoiceFieldNode(
-    const chrome_pdf::AccessibilityChoiceFieldInfo& choice_field) {
-  switch (choice_field.type) {
-    case chrome_pdf::ChoiceFieldType::kListBox:
-      return CreateListboxNode(choice_field, /*control_node=*/nullptr);
-    case chrome_pdf::ChoiceFieldType::kComboBox:
-      return CreateComboboxNode(choice_field);
-  }
 }
 
 #if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)

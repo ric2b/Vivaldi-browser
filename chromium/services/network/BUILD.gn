@@ -123,13 +123,6 @@ component("network_service") {
     "oblivious_http_request_handler.cc",
     "oblivious_http_request_handler.h",
     "observer_wrapper.h",
-    "orb/orb_api.cc",
-    "orb/orb_impl.cc",
-    "orb/orb_impl.h",
-    "orb/orb_mimetypes.cc",
-    "orb/orb_mimetypes.h",
-    "orb/orb_sniffers.cc",
-    "orb/orb_sniffers.h",
     "partial_decoder.cc",
     "partial_decoder.h",
     "pending_callback_chain.cc",
@@ -295,6 +288,13 @@ component("network_service") {
     ]
   }
 
+  if (enable_disk_cache_sql_backend) {
+    sources += [
+      "disk_cache/mojo_shared_http_cache_client_remote.cc",
+      "disk_cache/mojo_shared_http_cache_client_remote.h",
+    ]
+  }
+
   if (enable_mdns) {
     sources += [
       "mdns_responder.cc",
@@ -367,7 +367,7 @@ component("network_service") {
     "//components/enterprise/buildflags",
     "//components/network_session_configurator/browser",
     "//components/network_session_configurator/common",
-    "//components/os_crypt/async/common",
+    "//components/os_crypt/common",
     "//components/prefs",
     "//components/unexportable_keys/mojom:mojo_service",
     "//components/url_matcher",
@@ -384,13 +384,11 @@ component("network_service") {
     "//mojo/public/cpp/system",
     "//net",
     "//net:extras",
-    "//services/network/first_party_sets:first_party_sets_manager",
     "//services/network/public/cpp",
     "//services/network/public/cpp:crash_keys",
     "//services/network/public/cpp/cert_verifier:mojo_cert_verifier",
     "//services/network/public/mojom",
     "//services/network/public/proto",
-    "//services/network/shared_storage",
     "//services/network/trust_tokens",
     "//services/service_manager/public/cpp",
     "//services/service_manager/public/mojom",
@@ -473,7 +471,6 @@ source_set("tests") {
     "accept_ch_frame_interceptor_unittest.cc",
     "chunked_data_pipe_upload_data_stream_unittest.cc",
     "connection_change_observer_unittest.cc",
-    "cookie_access_delegate_impl_unittest.cc",
     "cookie_manager_unittest.cc",
     "cookie_settings_unittest.cc",
     "cors/cors_url_loader_factory_unittest.cc",
@@ -512,9 +509,6 @@ source_set("tests") {
     "network_service_proxy_delegate_unittest.cc",
     "network_service_unittest.cc",
     "oblivious_http_request_handler_unittest.cc",
-    "orb/orb_impl_unittest.cc",
-    "orb/orb_mimetypes_unittest.cc",
-    "orb/orb_sniffers_unittest.cc",
     "partial_decoder_unittest.cc",
     "pending_callback_chain_unittest.cc",
     "prefetch_cache_unittest.cc",
@@ -565,6 +559,10 @@ source_set("tests") {
       "p2p/socket_test_utils.h",
       "p2p/socket_udp_unittest.cc",
     ]
+  }
+
+  if (enable_disk_cache_sql_backend) {
+    sources += [ "disk_cache/mojo_shared_http_cache_client_remote_unittest.cc" ]
   }
 
   if (enable_mdns) {
@@ -620,7 +618,7 @@ source_set("tests") {
     "//base/test:test_support",
     "//components/enterprise/buildflags",
     "//components/network_session_configurator/browser",
-    "//components/os_crypt/async/browser:test_support",
+    "//components/os_crypt/browser:test_support",
     "//components/prefs:test_support",
     "//components/variations:test_support",
     "//components/variations/net",
@@ -638,15 +636,10 @@ source_set("tests") {
     "//net:quic_test_tools",
     "//net:simple_quic_tools",
     "//net:test_support",
-    "//services/network/first_party_sets:first_party_sets_manager",
-    "//services/network/first_party_sets:tests",
     "//services/network/public/cpp",
     "//services/network/public/cpp:buildflags",
     "//services/network/public/mojom",
     "//services/network/public/proto",
-    "//services/network/shared_storage",
-    "//services/network/shared_storage:test_support",
-    "//services/network/shared_storage:tests",
     "//services/network/trust_tokens",
     "//services/network/trust_tokens:tests",
     "//services/service_manager/public/cpp",
@@ -654,6 +647,7 @@ source_set("tests") {
     "//sql:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//third_party/abseil-cpp:absl",
   ]
 
   if (is_ct_supported) {

@@ -21,6 +21,9 @@
 #include "components/strings/grit/components_strings.h"
 #include "ui/base/l10n/l10n_util.h"
 
+#include "app/vivaldi_apptools.h"
+#include "components/bookmarks/vivaldi_bookmark_kit.h"
+
 namespace bookmarks {
 
 namespace {
@@ -49,6 +52,10 @@ void BookmarkNode::SetTitle(const std::u16string& title) {
 }
 
 bool BookmarkNode::IsVisible() const {
+  if (meta_info_map_ && vivaldi::IsVivaldiRunning() &&
+      vivaldi_bookmark_kit::IsRemovedPartnerListNode(this)) {
+    return false;
+  }
   return true;
 }
 

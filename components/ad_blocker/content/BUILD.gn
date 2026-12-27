@@ -1,7 +1,11 @@
 # Copyright (c) 2019 Vivaldi Technologies AS. All rights reserved
 
+import("//build/config/chrome_build.gni")
+
 static_library("content") {
   sources = [
+    "adblock_activation_states_impl.cc",
+    "adblock_activation_states_impl.h",
     "adblock_content_injection_provider.cc",
     "adblock_content_injection_provider.h",
     "adblock_cosmetic_filter.cc",
@@ -27,6 +31,7 @@ static_library("content") {
   public_deps = [
     "//vivaldi/components/ad_blocker/content/index",
     "//vivaldi/components/ad_blocker/public/content",
+    "//ui/base",
   ]
 
   deps = [
@@ -34,16 +39,23 @@ static_library("content") {
     "//base",
     "//base:i18n",
     "//components/keyed_service/content",
+    "//components/prefs",
     "//content/public/browser",
     "//third_party/blink/public/common",
     "//url",
+    "//vivaldi/app:vivaldi_native_strings",
     "//vivaldi/components/ad_blocker/content/interstitial",
     "//vivaldi/components/ad_blocker/core",
     "//vivaldi/components/ad_blocker/core/parser",
     "//vivaldi/components/ad_blocker/public/content/mojom",
     "//vivaldi/components/content_injection",
     "//vivaldi/components/request_filter:request_filter_registry",
+    "//vivaldi/prefs:prefs_files_generator",
   ]
+
+  if (is_android) {
+    deps += [ "//vivaldi/components/ad_blocker/public/content/android" ]
+  }
 }
 
 source_set("utils") {

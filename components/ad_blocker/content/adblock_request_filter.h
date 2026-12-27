@@ -5,7 +5,6 @@
 
 #include "base/functional/callback.h"
 #include "components/ad_blocker/public/content/adblock_rule_service.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/request_filter/request_filter.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
@@ -21,7 +20,6 @@ class AdBlockRequestFilter : public vivaldi::RequestFilter,
                              RuleService::Observer {
  public:
   AdBlockRequestFilter(base::WeakPtr<RuleServiceImpl> rule_service,
-                       RuleGroup group,
                        PrefService* prefs);
   ~AdBlockRequestFilter() override;
   AdBlockRequestFilter(const AdBlockRequestFilter&) = delete;
@@ -67,12 +65,11 @@ class AdBlockRequestFilter : public vivaldi::RequestFilter,
   void OnPingBlockingChanged();
 
   // Implementing RuleService::Observer
-  void OnRulesIndexLoaded(RuleGroup group) override;
+  void OnRulesIndexLoaded() override;
 
   base::WeakPtr<RuleServiceImpl> rule_service_;
 
   PrefChangeRegistrar pref_change_registrar_;
-  RuleGroup group_;
   bool allow_blocking_documents_ = false;
   bool block_pings_ = false;
 

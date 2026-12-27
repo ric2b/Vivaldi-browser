@@ -56,7 +56,7 @@ import java.util.Collections;
 @RunWith(BaseRobolectricTestRunner.class)
 // TODO(crbug.com/503422619): Update to 37 once its available, and remove the delegate in
 //  HandoffController.java.
-@Config(manifest = Config.NONE, sdk = 35)
+@Config(sdk = 35)
 public class HandoffControllerUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -218,6 +218,21 @@ public class HandoffControllerUnitTest {
     @Test
     public void testUpdateHandoffState_ContentUrl_Disabled() {
         when(mTab.getUrl()).thenReturn(new GURL("content://com.example.provider/file"));
+        mController =
+                new HandoffController(
+                        mActivity, mTabModelSelector, mActivityTabProvider, mDelegate);
+        ShadowLooper.idleMainLooper();
+
+        verify(mDelegate, atLeastOnce()).setHandoffEnabled(eq(mActivity), eq(false));
+    }
+
+    @Test
+    public void testUpdateHandoffState_PdfUrl_Disabled() {
+        when(mTab.getUrl())
+                .thenReturn(
+                        new GURL(
+                                "chrome-native://pdf/"
+                                    + "link?url=content%3A%2F%2Fcom.example.provider%2Ffile.pdf"));
         mController =
                 new HandoffController(
                         mActivity, mTabModelSelector, mActivityTabProvider, mDelegate);

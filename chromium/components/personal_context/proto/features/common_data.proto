@@ -21,6 +21,7 @@ enum EntityType {
   VEHICLE = 7;
   KNOWN_TRAVELER_NUMBER = 8;
   SENSITIVE_PII_PRESENCE = 9;
+  ENCRYPTED_ENTITY = 10;
 }
 
 // This is a mirror of google.protobuf.Duration.
@@ -36,6 +37,21 @@ message Duration {
   // of one second or more, a non-zero value for the `nanos` field must be
   // of the same sign as the `seconds` field. Must be from -999,999,999
   // to +999,999,999 inclusive.
+  int32 nanos = 2;
+}
+
+// This is a mirror of google.protobuf.Timestamp.
+message Timestamp {
+  // Represents seconds of UTC time since Unix epoch 1970-01-01T00:00:00Z. Must
+  // be between -62135596800 and 253402300799 inclusive (which corresponds to
+  // 0001-01-01T00:00:00Z to 9999-12-31T23:59:59Z).
+  int64 seconds = 1;
+
+  // Non-negative fractions of a second at nanosecond resolution. This field is
+  // the nanosecond portion of the duration, not an alternative to seconds.
+  // Negative second values with fractions must still have non-negative nanos
+  // values that count forward in time. Must be between 0 and 999,999,999
+  // inclusive.
   int32 nanos = 2;
 }
 
@@ -102,6 +118,15 @@ message Entity {
     Vehicle vehicle = 7;
     SensitivePiiPresence sensitive_pii_presence = 11;
     KnownTravelerNumber known_traveler_number = 12;
+    // The bytes of an encrypted entity.
+    //
+    // This should be decrypted by the client using the private key stored in
+    // kPersonalContextPrivateKey in
+    // components/personal_context/core/personal_context_prefs.h.
+    //
+    // The decrypted payload is a DecryptedEntity, which may contain a
+    // DecryptedPassport or DecryptedDriversLicense as the containing entity.
+    bytes encrypted_entity = 13;
   }
 
   // The source references for the entity.
@@ -115,19 +140,56 @@ message SourceReference {
   oneof source_reference {
     GmailReference gmail = 1;
     PhotosReference photos = 2;
+    DriveFile drive = 3;
   }
+}
+
+// Surface-specific URL formats for accessing a Gmail message
+// across desktop and mobile browser/webview environments.
+message MessageUrls {
+  // Desktop web URL linking to the email message in Gmail.
+  string desktop_web_url = 1;
+
+  // Mobile web URL linking to the email message in Gmail.
+  string mobile_web_url = 2;
 }
 
 // Represents a reference to a Gmail message.
 message GmailReference {
-  // URL to the email message.
+  // URL to the email message. Prefer using message_urls if populated.
   string message_url = 1;
+
+  // Subject of the email message.
+  string subject = 2;
+
+  // Timestamp of the email message.
+  DateTime timestamp = 3;
+
+  // URLs for desktop and mobile web environments.
+  MessageUrls message_urls = 4;
+
+  // Gmail storage id.
+  int64 message_id = 5;
+
+  // Gmail thread id.
+  int64 thread_id = 6;
 }
 
 // Represents a reference to a Photos item.
 message PhotosReference {
   // The deeplink URL of the photo, album or video in Photos.
   string photos_url = 1;
+
+  // Timestamp of the photo, album or video in Photos.
+  DateTime timestamp = 2;
+}
+
+// Represents a reference to a Drive file.
+message DriveFile {
+  // Name of the Drive file.
+  string name = 1;
+  // Drive URL of the file.
+  string url = 2;
 }
 
 // Represents a completed purchase transaction from a retail merchant.
@@ -321,6 +383,137 @@ message SensitivePiiPresence {
   Type type = 1;
 }
 
+message DecryptedEntity {
+  reserved 2, 5 to 16;
+
+  repeated DecryptedReference references = 1;
+
+  oneof entity {
+    DecryptedPassport passport = 3;
+    DecryptedDriversLicense drivers_license = 4;
+  }
+}
+
+message DecryptedReference {
+  reserved 1 to 8, 13 to 17, 19 to 47;
+
+  oneof reference {
+    DecryptedPhotosPhoto photo = 9;
+    DecryptedPhotosVideo video = 10;
+    DecryptedPhotosAlbum photos_album = 11;
+    DecryptedGmailMessage gmail_message = 12;
+    DecryptedDriveFile drive_file = 18;
+  }
+}
+
+message DecryptedGmailMessage {
+  reserved 2 to 9, 13 to 38;
+
+  // Subject of the message.
+  string subject = 1;
+
+  // Timestamp of the message.
+  Timestamp timestamp = 10;
+
+  // Gmail storage id.
+  int64 message_id = 11;
+
+  // Gmail thread id.
+  int64 thread_id = 12;
+
+  message MessageUrls {
+    // Desktop web URL linking to the email message in Gmail UI in Web in
+    // contrast to Gmail App deeplink UI.
+    string desktop_web_url = 1;
+
+    // Mobile web URL linking to the email message in Gmail UI in Web in
+    // contrast to Gmail App deeplink UI.
+    string mobile_web_url = 2;
+  }
+
+  // URLs for desktop and mobile web environments.
+  MessageUrls message_urls = 39;
+}
+
+message DecryptedPhotosPhoto {
+  reserved 1, 2, 3, 5, 6, 7, 8, 9, 11;
+
+  // Timestamp of the photo.
+  Timestamp timestamp = 4;
+
+  // The deeplink url of the photo.
+  string deeplink_url = 10;
+}
+
+message DecryptedPhotosVideo {
+  reserved 1 to 3, 5 to 9;
+
+  // Timestamp of the video.
+  Timestamp timestamp = 4;
+
+  // The deeplink url of the video.
+  string deeplink_url = 10;
+}
+
+message DecryptedPhotosAlbum {
+  reserved 1 to 4, 6, 7 to 11;
+
+  // Start timestamp of the album.
+  Timestamp start_time = 5;
+
+  // The deeplink url of the album.
+  string deeplink_url = 12;
+}
+
+message DecryptedDriveFile {
+  reserved 1, 3, 4;
+
+  // Drive file title.
+  string name = 2;
+
+  // Drive URL of the file.
+  string url = 5;
+}
+
+message DecryptedPassport {
+  reserved 2 to 4, 9, 10;
+
+  // The name of the user as it appears on the passport.
+  string full_name = 1;
+
+  // The unique identifier number for the passport.
+  string number = 5;
+
+  // The issue date of the passport.
+  Date issue_date = 6;
+
+  // The expiration date of the passport.
+  Date expiration_date = 7;
+
+  // The country that issued the passport, normalized as a two-letter country
+  // code (ISO 3166-1 alpha-2).
+  string issuing_country = 8;
+}
+
+message DecryptedDriversLicense {
+  reserved 2 to 4;
+
+  // The name of the user as it appears on the driver's license.
+  string full_name = 1;
+
+  // The unique identifier number for the driver's license.
+  string number = 5;
+
+  // The state or province that issued the driver's license.
+  string issuing_region = 6;
+
+  // The issue date of the driver's license.
+  Date issue_date = 7;
+
+  // The expiration date of the driver's license.
+  Date expiration_date = 8;
+}
+
 // Represents the memory data types supported by the Chrome client. This
 // includes both local Autofill data types and remote data types (e.g. Gmail,
 // Photos, etc.).
@@ -369,6 +562,7 @@ enum MemoryDataType {
   MEMORY_DATA_TYPE_SHIPMENT_CARRIER_NAME = 41;
   MEMORY_DATA_TYPE_SHIPMENT_CARRIER_DOMAIN = 42;
   MEMORY_DATA_TYPE_SHIPMENT_ESTIMATED_DELIVERY_DATE = 43;
+  MEMORY_DATA_TYPE_SHIPMENT_SHIP_DATE = 76;
   MEMORY_DATA_TYPE_NATIONAL_ID_CARD_FULL = 44;
   MEMORY_DATA_TYPE_NATIONAL_ID_CARD_NAME = 45;
   MEMORY_DATA_TYPE_NATIONAL_ID_CARD_COUNTRY = 46;

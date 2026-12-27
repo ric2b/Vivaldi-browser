@@ -62,19 +62,18 @@ class RequestAdapterEvent : public TrackedEvent {
     EventType GetType() override { return kType; }
 
     WireResult ReadyHook(FutureID futureID,
-                         WGPURequestAdapterStatus status,
-                         WGPUStringView message,
-                         const WGPUAdapterInfo* info,
-                         const WGPULimits* limits,
-                         uint32_t featuresCount,
-                         const WGPUFeatureName* features) {
+                         wgpu::RequestAdapterStatus status,
+                         StringView message,
+                         const AdapterInfo* info,
+                         const Limits* limits,
+                         Span<const wgpu::FeatureName> features) {
         DAWN_ASSERT(mAdapter != nullptr);
         mStatus = status;
-        mMessage = ToString(message);
-        if (status == WGPURequestAdapterStatus_Success) {
+        mMessage = message;
+        if (status == wgpu::RequestAdapterStatus::Success) {
             mAdapter->SetInfo(info);
             mAdapter->SetLimits(limits);
-            mAdapter->SetFeatures(features, featuresCount);
+            mAdapter->SetFeatures(features);
         }
         return WireResult::Success;
     }
@@ -82,16 +81,17 @@ class RequestAdapterEvent : public TrackedEvent {
   private:
     void CompleteImpl(FutureID futureID, EventCompletionType completionType) override {
         if (completionType == EventCompletionType::Shutdown) {
-            mStatus = WGPURequestAdapterStatus_CallbackCancelled;
+            mStatus = wgpu::RequestAdapterStatus::CallbackCancelled;
             mMessage = "A valid external Instance reference no longer exists.";
         }
 
         void* userdata1 = mUserdata1.ExtractAsDangling();
         void* userdata2 = mUserdata2.ExtractAsDangling();
         if (mCallback) {
-            mCallback(mStatus,
-                      mStatus == WGPURequestAdapterStatus_Success ? ReturnToAPI(std::move(mAdapter))
-                                                                  : nullptr,
+            mCallback(ToAPI(mStatus),
+                      mStatus == wgpu::RequestAdapterStatus::Success
+                          ? ReturnToAPI(std::move(mAdapter))
+                          : nullptr,
                       ToOutputStringView(mMessage), userdata1, userdata2);
         }
     }
@@ -102,7 +102,7 @@ class RequestAdapterEvent : public TrackedEvent {
 
     // Note that the message is optional because we want to return nullptr when it wasn't set
     // instead of a pointer to an empty string.
-    WGPURequestAdapterStatus mStatus;
+    wgpu::RequestAdapterStatus mStatus = wgpu::RequestAdapterStatus::Success;
     std::string mMessage;
 
     // The adapter is created when we call RequestAdapter(F). It is guaranteed to be alive
@@ -112,11 +112,11 @@ class RequestAdapterEvent : public TrackedEvent {
     Ref<Adapter> mAdapter;
 };
 
-WGPUWGSLLanguageFeatureName ToWGPUWGSLLanguageFeature(tint::wgsl::LanguageFeature f) {
+wgpu::WGSLLanguageFeatureName ToWGPUWGSLLanguageFeature(tint::wgsl::LanguageFeature f) {
     switch (f) {
 #define CASE(WgslName, WgpuName)                \
     case tint::wgsl::LanguageFeature::WgslName: \
-        return WGPUWGSLLanguageFeatureName_##WgpuName;
+        return wgpu::WGSLLanguageFeatureName::WgpuName;
         DAWN_FOREACH_WGSL_FEATURE(CASE)
 #undef CASE
         case tint::wgsl::LanguageFeature::kUndefined:
@@ -127,7 +127,7 @@ WGPUWGSLLanguageFeatureName ToWGPUWGSLLanguageFeature(tint::wgsl::LanguageFeatur
 }  // anonymous namespace
 
 static constexpr auto kSupportedFeatures =
-    std::array<WGPUInstanceFeatureName, 1>{WGPUInstanceFeatureName_TimedWaitAny};
+    std::array<wgpu::InstanceFeatureName, 1>{wgpu::InstanceFeatureName::TimedWaitAny};
 
 // Instance
 
@@ -143,19 +143,18 @@ EventManager& Instance::GetEventManager() const {
     return *mEventManager;
 }
 
-WireResult Instance::Initialize(const WGPUInstanceDescriptor* descriptor) {
+WireResult Instance::Initialize(const InstanceDescriptor* descriptor) {
     size_t timedWaitAnyMaxCount = 0;
     if (descriptor != nullptr) {
         bool enabledTimedWaitAny = false;
-        for (auto feature :
-             std::span(descriptor->requiredFeatures, descriptor->requiredFeatureCount)) {
+        for (auto feature : descriptor->requiredFeatures) {
             if (std::find(kSupportedFeatures.begin(), kSupportedFeatures.end(), feature) ==
                 kSupportedFeatures.end()) {
                 dawn::ErrorLog() << "Wire client doesn't support WGPUInstanceFeatureName("
-                                 << feature << ")";
+                                 << ToAPI(feature) << ")";
                 return WireResult::FatalError;
             }
-            if (feature == WGPUInstanceFeatureName_TimedWaitAny) {
+            if (feature == wgpu::InstanceFeatureName::TimedWaitAny) {
                 enabledTimedWaitAny = true;
             }
         }
@@ -179,21 +178,22 @@ WireResult Instance::Initialize(const WGPUInstanceDescriptor* descriptor) {
             }
         }
 
-        const WGPUDawnWireWGSLControl* wgslControl = nullptr;
-        const WGPUDawnWGSLBlocklist* wgslBlocklist = nullptr;
-        for (const WGPUChainedStruct* chain = descriptor->nextInChain; chain != nullptr;
-             chain = chain->next) {
+        const DawnWireWGSLControl* wgslControl = nullptr;
+        const DawnWGSLBlocklist* wgslBlocklist = nullptr;
+        for (const auto* chain = descriptor->nextInChain; chain; chain = chain->nextInChain) {
             switch (chain->sType) {
-                case WGPUSType_DawnWireWGSLControl:
-                    wgslControl = reinterpret_cast<const WGPUDawnWireWGSLControl*>(chain);
+                case wgpu::SType::DawnWireWGSLControl:
+                    wgslControl = reinterpret_cast<const DawnWireWGSLControl*>(chain);
                     break;
-                case WGPUSType_DawnWGSLBlocklist:
-                    wgslBlocklist = reinterpret_cast<const WGPUDawnWGSLBlocklist*>(chain);
+                case wgpu::SType::DawnWGSLBlocklist:
+                    wgslBlocklist = reinterpret_cast<const DawnWGSLBlocklist*>(chain);
                     break;
                 default:
+                    // TODO(https://crbug.com/526537254): Use the cpp_print helpers once we
+                    // deduplicate some of the autogen code w.r.t native.
                     dawn::ErrorLog() << "Wire client instance doesn't support InstanceDescriptor "
                                         "extension structure with sType ("
-                                     << chain->sType << ")";
+                                     << static_cast<uint32_t>(chain->sType) << ")";
                     return WireResult::FatalError;
             }
         }
@@ -220,35 +220,34 @@ Future Instance::APIRequestAdapter(const RequestAdapterOptions* options,
     cmd.instanceId = GetWireHandle(client).id;
     cmd.future = {futureIDInternal};
     cmd.adapterObjectHandle = adapter->GetWireHandle(client);
-    cmd.options = ToAPI(options);
+    cmd.options = ToWireCmd(options);
 
-    client->SerializeCommand(cmd);
+    client->SerializeCommand(std::move(cmd));
     return {futureIDInternal};
 }
 
 WireResult Client::DoInstanceRequestAdapterCallback(ObjectId instanceId,
-                                                    WGPUFuture future,
-                                                    WGPURequestAdapterStatus status,
-                                                    WGPUStringView message,
-                                                    const WGPUAdapterInfo* info,
-                                                    const WGPULimits* limits,
-                                                    uint32_t featuresCount,
-                                                    const WGPUFeatureName* features) {
+                                                    Future future,
+                                                    wgpu::RequestAdapterStatus status,
+                                                    StringView message,
+                                                    const AdapterInfo* info,
+                                                    const Limits* limits,
+                                                    Span<const wgpu::FeatureName> features) {
     return SetFutureReady<RequestAdapterEvent>(instanceId, future.id, status, message, info, limits,
-                                               featuresCount, features);
+                                               features);
 }
 
 void Instance::APIProcessEvents() {
     GetEventManager().ProcessPollEvents();
 }
 
-WGPUWaitStatus Instance::APIWaitAny(size_t count, WGPUFutureWaitInfo* infos, uint64_t timeoutNS) {
-    return GetEventManager().WaitAny(count, infos, timeoutNS);
+wgpu::WaitStatus Instance::APIWaitAny(Span<FutureWaitInfo> infos, uint64_t timeoutNS) {
+    return GetEventManager().WaitAny(infos, timeoutNS);
 }
 
-void Instance::GatherWGSLFeatures(const WGPUDawnWireWGSLControl* wgslControl,
-                                  const WGPUDawnWGSLBlocklist* wgslBlocklist) {
-    WGPUDawnWireWGSLControl defaultWgslControl{};
+void Instance::GatherWGSLFeatures(const DawnWireWGSLControl* wgslControl,
+                                  const DawnWGSLBlocklist* wgslBlocklist) {
+    DawnWireWGSLControl defaultWgslControl{};
     if (wgslControl == nullptr) {
         wgslControl = &defaultWgslControl;
     }
@@ -296,8 +295,7 @@ void Instance::GatherWGSLFeatures(const WGPUDawnWireWGSLControl* wgslControl,
 
     // Remove blocklisted features.
     if (wgslBlocklist != nullptr) {
-        for (size_t i = 0; i < wgslBlocklist->blocklistedFeatureCount; i++) {
-            const char* name = DAWN_UNSAFE_TODO(wgslBlocklist->blocklistedFeatures[i]);
+        for (const char* name : wgslBlocklist->blocklistedFeatures) {
             tint::wgsl::LanguageFeature tintFeature = tint::wgsl::ParseLanguageFeature(name);
             if (tintFeature == tint::wgsl::LanguageFeature::kUndefined) {
                 // Ignore unknown features in the blocklist.
@@ -311,22 +309,13 @@ void Instance::GatherWGSLFeatures(const WGPUDawnWireWGSLControl* wgslControl,
     }
 }
 
-bool Instance::APIHasWGSLLanguageFeature(WGPUWGSLLanguageFeatureName feature) const {
+bool Instance::APIHasWGSLLanguageFeature(wgpu::WGSLLanguageFeatureName feature) const {
     return mWGSLFeatures.contains(feature);
 }
 
-void Instance::APIGetWGSLLanguageFeatures(WGPUSupportedWGSLLanguageFeatures* features) const {
+void Instance::APIGetWGSLLanguageFeatures(SupportedWGSLLanguageFeatures* features) const {
     DAWN_ASSERT(features != nullptr);
-    size_t featureCount = mWGSLFeatures.size();
-    WGPUWGSLLanguageFeatureName* wgslFeatures = new WGPUWGSLLanguageFeatureName[featureCount];
-    uint32_t index = 0;
-    for (WGPUWGSLLanguageFeatureName feature : mWGSLFeatures) {
-        DAWN_UNSAFE_TODO(wgslFeatures[index++]) = feature;
-    }
-    DAWN_ASSERT(index == featureCount);
-
-    features->featureCount = featureCount;
-    features->features = wgslFeatures;
+    features->features = HeapArrayFrom(mWGSLFeatures).MoveToSpan();
 }
 
 Surface* Instance::APICreateSurface(const SurfaceDescriptor* desc) const {
@@ -335,11 +324,12 @@ Surface* Instance::APICreateSurface(const SurfaceDescriptor* desc) const {
     return nullptr;
 }
 
-void APIFreeMembers(WGPUSupportedWGSLLanguageFeatures supportedFeatures) {
+void APISupportedWGSLLanguageFeaturesFreeMembers(
+    WGPUSupportedWGSLLanguageFeatures supportedFeatures) {
     delete[] supportedFeatures.features;
 }
 
-void APIFreeMembers(WGPUSupportedInstanceFeatures supportedFeatures) {
+void APISupportedInstanceFeaturesFreeMembers(WGPUSupportedInstanceFeatures supportedFeatures) {
     // Nothing to do, supportedFeatures.features is statically allocated.
 }
 
@@ -361,15 +351,15 @@ DAWN_WIRE_EXPORT WGPUStatus wgpuDawnWireClientGetInstanceLimits(WGPUInstanceLimi
 DAWN_WIRE_EXPORT WGPUBool wgpuDawnWireClientHasInstanceFeature(WGPUInstanceFeatureName feature) {
     return std::find(dawn::wire::client::kSupportedFeatures.begin(),
                      dawn::wire::client::kSupportedFeatures.end(),
-                     feature) != dawn::wire::client::kSupportedFeatures.end();
+                     dawn::wire::client::FromAPI(feature)) !=
+           dawn::wire::client::kSupportedFeatures.end();
 }
 
 DAWN_WIRE_EXPORT void wgpuDawnWireClientGetInstanceFeatures(
     WGPUSupportedInstanceFeatures* features) {
     DAWN_ASSERT(features != nullptr);
 
-    features->featureCount = dawn::wire::client::kSupportedFeatures.size();
-    features->features = dawn::wire::client::kSupportedFeatures.data();
+    dawn::wire::client::FromAPI(features)->features = dawn::wire::client::kSupportedFeatures;
 }
 
 DAWN_WIRE_EXPORT WGPUInstance

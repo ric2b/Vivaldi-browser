@@ -2,14 +2,24 @@ ai_filter_list_base_ = [
   "//chrome/browser/background/glic",
   "//chrome/browser/extensions/api/experimental_actor",
   "//chrome/browser/extensions/api/glic_private",
+  "//chrome/browser/geic",
   "//chrome/browser/glic",
+  "//chrome/browser/private_ai",
   "//chrome/browser/resources/glic/experimental_opt_in",
+  "//chrome/browser/sharing/browser_actuator",
   "//chrome/browser/sharing/glic_experimental_triggering",
+  "//chrome/browser/ui/webui/ai_overlay_dialog",
   "//chrome/browser/ui/feature_first_run",
 
   #"//chrome/browser/ui/tabs:glic*",
   "//chrome/browser/ui/views/glic",
   "//chrome/browser/ui/views/tabs/glic",
+
+  "//components/private_ai",
+  "//chrome/browser/ui/webui/private_ai_internals",
+
+  "//ios/chrome/browser/private_ai",
+  "//ios/chrome/browser/webui/ui_bundled/private_ai_internals",
 ]
 
 ai_filter_list = []
@@ -31,8 +41,6 @@ ai_filter_list += [
   "//chrome/browser/actor/ui:browser_tests",
   "//chrome/browser/actor/ui:interactive_ui_tests",
   "//chrome/browser/actor/ui:unit_tests",
-  "//chrome/browser/actor/ui/task_list_bubble:interactive_ui_tests",
-  "//chrome/browser/actor/ui/task_list_bubble:unit_tests",
   "//chrome/browser/ai:unit_tests",
   "//chrome/browser/contextual_cueing:browser_tests",
   "//chrome/browser/contextual_tasks:interactive_ui_tests",
@@ -47,11 +55,15 @@ ai_filter_list += [
   "//chrome/browser/ui/android/bottombar:metrics_java",
   "//chrome/browser/ui/omnibox:interactive_ui_tests",
   "//chrome/browser/ui/tabs/alert:interactive_ui_tests",
-  "//chrome/browser/ui/tabs/organizer:interactive_ui_tests",
   "//chrome/browser/ui/tabs/organizer:unit_tests",
   "//chrome/browser/ui/views/tabs/organizer:interactive_ui_tests",
   "//chrome/browser/ui/views/tabs/organizer:unit_tests",
+  "//chrome/browser/ui/views/profiles:profile_picker_glic_flow_controller",
+  "//chrome/browser/ui/views/profiles:profile_picker_omnibox_everywhere_flow_controller",
   "//chrome/browser/ui/views/toolbar:browser_tests",
+  "//chrome/browser/ui/webui/feature_showcase:unit_tests",
+  "//chrome/browser/ui/webui/skills:interactive_ui_tests",
   "//chrome/browser/ui/webui/skills:unit_tests",
   "//chrome/browser/ui/webui/webui_toolbar:browser_tests",
+  "//components/optimization_guide/core:unit_tests",
 ]

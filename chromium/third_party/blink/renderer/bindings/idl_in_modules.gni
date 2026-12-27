@@ -8,6 +8,10 @@ import("//third_party/blink/renderer/config.gni")
 # Statically-defined (not build-time-generated) IDL files in 'modules' component
 # for production.
 static_idl_files_in_modules = [
+  "//third_party/blink/renderer/modules/peerconnection/dedicated_worker_global_scope_rtc_rtp_sender_encoded_source.idl",
+  "//third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender_encoded_source_event.idl",
+  "//third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender_encoded_source.idl",
+
   "//third_party/blink/renderer/modules/ad_auction/ad_auction_data_config.idl",
   "//third_party/blink/renderer/modules/ad_auction/ad_request_config.idl",
   "//third_party/blink/renderer/modules/ad_auction/ads.idl",
@@ -111,6 +115,7 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/canvas/canvas2d/canvas_pattern.idl",
   "//third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.idl",
   "//third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d_settings.idl",
+  "//third_party/blink/renderer/modules/canvas/canvas2d/draw_element_image_options.idl",
   "//third_party/blink/renderer/modules/canvas/canvas2d/mesh_2d_index_buffer.idl",
   "//third_party/blink/renderer/modules/canvas/canvas2d/mesh_2d_uv_buffer.idl",
   "//third_party/blink/renderer/modules/canvas/canvas2d/mesh_2d_vertex_buffer.idl",
@@ -355,6 +360,7 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/handwriting/handwriting_segment.idl",
   "//third_party/blink/renderer/modules/handwriting/handwriting_stroke.idl",
   "//third_party/blink/renderer/modules/handwriting/navigator_handwriting_recognition_service.idl",
+  "//third_party/blink/renderer/modules/haptics/navigator_haptics.idl",
   "//third_party/blink/renderer/modules/hid/hid.idl",
   "//third_party/blink/renderer/modules/hid/hid_collection_info.idl",
   "//third_party/blink/renderer/modules/hid/hid_connection_event.idl",
@@ -467,11 +473,13 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/mediastream/constrain_long_range.idl",
   "//third_party/blink/renderer/modules/mediastream/crop_target.idl",
   "//third_party/blink/renderer/modules/mediastream/double_range.idl",
+  "//third_party/blink/renderer/modules/mediastream/html_media_track_element_media_track.idl",
   "//third_party/blink/renderer/modules/mediastream/html_user_media_element_media_stream.idl",
   "//third_party/blink/renderer/modules/mediastream/input_device_info.idl",
   "//third_party/blink/renderer/modules/mediastream/long_range.idl",
   "//third_party/blink/renderer/modules/mediastream/media_device_info.idl",
   "//third_party/blink/renderer/modules/mediastream/media_devices.idl",
+  "//third_party/blink/renderer/modules/mediastream/media_track_element_constraints.idl",
   "//third_party/blink/renderer/modules/mediastream/media_stream.idl",
   "//third_party/blink/renderer/modules/mediastream/media_stream_constraints.idl",
   "//third_party/blink/renderer/modules/mediastream/media_stream_event.idl",
@@ -567,6 +575,7 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/payments/payment_validation_errors.idl",
   "//third_party/blink/renderer/modules/payments/secure_payment_confirmation_request.idl",
   "//third_party/blink/renderer/modules/peerconnection/dedicated_worker_global_scope_rtc_transform.idl",
+  "//third_party/blink/renderer/modules/peerconnection/diagnostic_logging/rtc_diagnostic_logging.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_answer_options.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_certificate.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_codec_specifics.idl",
@@ -585,6 +594,7 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/peerconnection/rtc_encoded_audio_frame_options.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_encoded_audio_frame_metadata.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame.idl",
+  "//third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame_init.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame_options.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_encoded_frame_metadata.idl",
   "//third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame_metadata.idl",
@@ -1078,6 +1088,7 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/webgpu/gpu_device.idl",
   "//third_party/blink/renderer/modules/webgpu/gpu_device_descriptor.idl",
   "//third_party/blink/renderer/modules/webgpu/gpu_device_lost_info.idl",
+  "//third_party/blink/renderer/modules/webgpu/gpu_draw_element_image_source.idl",
   "//third_party/blink/renderer/modules/webgpu/gpu_error.idl",
   "//third_party/blink/renderer/modules/webgpu/gpu_extent_3d_dict.idl",
   "//third_party/blink/renderer/modules/webgpu/gpu_external_texture.idl",
@@ -1173,6 +1184,7 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/websockets/websocket.idl",
   "//third_party/blink/renderer/modules/websockets/websocket_close_info.idl",
   "//third_party/blink/renderer/modules/websockets/websocket_error.idl",
+  "//third_party/blink/renderer/modules/websockets/websocket_init.idl",
   "//third_party/blink/renderer/modules/websockets/websocket_open_info.idl",
   "//third_party/blink/renderer/modules/websockets/websocket_stream.idl",
   "//third_party/blink/renderer/modules/websockets/websocket_stream_options.idl",
@@ -1183,12 +1195,14 @@ static_idl_files_in_modules = [
   "//third_party/blink/renderer/modules/webtransport/web_transport_close_info.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_congestion_control.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_datagram_duplex_stream.idl",
+  "//third_party/blink/renderer/modules/webtransport/web_transport_datagrams_writable.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_error.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_error_init.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_hash.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_options.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_receive_stream.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_receive_stream_stats.idl",
+  "//third_party/blink/renderer/modules/webtransport/web_transport_reliability_mode.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_send_group.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_send_options.idl",
   "//third_party/blink/renderer/modules/webtransport/web_transport_send_stream.idl",
@@ -1360,6 +1374,12 @@ if (!target_os_is_android) {
 # we need to compile in the same way as would happen when current_os="android".
 if (!target_os_is_android && !is_ios) {
   static_idl_files_in_modules += [ "//third_party/blink/renderer/modules/awc/additional_windowing_controls.idl" ]
+}
+
+# Window setShape API for allowlisted Isolated Web Apps (ChromeOS only).
+if (is_chromeos) {
+  static_idl_files_in_modules +=
+      [ "//third_party/blink/renderer/modules/set_shape/set_shape.idl" ]
 }
 
 # Installed App (getInstalledRelatedApps) is excluded on iOS because the

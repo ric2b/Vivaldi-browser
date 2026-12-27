@@ -4,6 +4,7 @@
 
 package org.chromium.chrome.browser.actor;
 
+import android.app.Activity;
 import android.app.Notification;
 import android.app.Service;
 import android.content.Context;
@@ -24,15 +25,25 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.actor.ActorForegroundServiceUmaHelper.ForegroundLifecycle;
 import org.chromium.chrome.browser.actor.ActorForegroundServiceUmaHelper.StopReason;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.init.AsyncInitializationActivity;
 import org.chromium.chrome.browser.init.ChromeBrowserInitializer;
+import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tabmodel.TabCreator;
+import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.tabmodel.TabModelSelectorSupplier;
 import org.chromium.components.browser_ui.notifications.ForegroundServiceUtils;
 import org.chromium.components.browser_ui.notifications.NotificationWrapper;
+import org.chromium.components.embedder_support.util.UrlUtilities;
+import org.chromium.content_public.browser.LoadUrlParams;
 
 /** Implementation of ActorForegroundService. */
 @NullMarked
 public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
+    private static final String TAG = "ActorFGS";
     private static final String START_ACTOR_FOREGROUND_SERVICE =
             "org.chromium.chrome.browser.actor.START_ACTOR_FOREGROUND_SERVICE";
     private static final String EXTRA_GLIC_TRIGGER_MESSAGE_ID =
@@ -42,9 +53,6 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
     private long mStartTime;
     private boolean mIsForeground;
     private boolean mStopReasonRecorded;
-    private @Nullable ActorBackgroundActuationManager mBackgroundManager;
-
-    private static final String TAG = "Actor";
 
     /**
      * Start the foreground service with this given context.
@@ -95,7 +103,7 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
         if (!mIsForeground) {
             ActorForegroundServiceUmaHelper.recordLifecycleHistogram(ForegroundLifecycle.STARTED);
             mIsForeground = true;
-            if (ChromeFeatureList.isEnabled(ChromeFeatureList.GLIC_BACKGROUND_TRIGGERING)) {
+            if (ChromeFeatureList.sGlicBackgroundTriggering.isEnabled()) {
                 ChromeBrowserInitializer.getInstance().handleSynchronousStartup();
             }
         } else {
@@ -122,13 +130,20 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
 
     @Override
     public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
-        Log.d(TAG, "GlicTrigger: ActorForegroundService onStartCommand");
+        boolean isGlicBackgroundTriggerEnabled =
+                ChromeFeatureList.sGlicBackgroundTriggering.isEnabled();
+        Log.d(
+                TAG,
+                "ActorForegroundService onStartCommand. mIsForeground: %b, featureEnabled: %b",
+                mIsForeground,
+                isGlicBackgroundTriggerEnabled);
         if (mStartTime == 0) {
             mStartTime = SystemClock.elapsedRealtime();
         }
 
         if (!mIsForeground
-                && ChromeFeatureList.isEnabled(ChromeFeatureList.GLIC_BACKGROUND_TRIGGERING)) {
+                && isGlicBackgroundTriggerEnabled
+                && intent != null && START_ACTOR_FOREGROUND_SERVICE.equals(intent.getAction())) {
             Log.d(TAG, "GlicTrigger: Promoting to foreground");
             NotificationWrapper taskStartsSoonNotificationWrapper =
                     ActorNotificationFactory.buildTaskStartsSoonNotification();
@@ -144,7 +159,7 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
         }
 
         if (intent != null && START_ACTOR_FOREGROUND_SERVICE.equals(intent.getAction())) {
-            if (!ChromeFeatureList.isEnabled(ChromeFeatureList.GLIC_BACKGROUND_TRIGGERING)) {
+            if (!isGlicBackgroundTriggerEnabled) {
                 Log.w(TAG, "Background triggering disabled, ignoring start intent.");
                 return Service.START_NOT_STICKY;
             }
@@ -152,24 +167,38 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
                 Log.w(TAG, "START_ACTOR_FOREGROUND_SERVICE intent was not trusted.");
                 return Service.START_NOT_STICKY;
             }
-            if (ActorForegroundServiceController.get().isTabbedActivityVisible()) {
-                Log.d(TAG, "Tabbed activity is visible, not starting background actuation.");
-                return Service.START_NOT_STICKY;
-            }
 
             String glicTriggerMessageId = intent.getStringExtra(EXTRA_GLIC_TRIGGER_MESSAGE_ID);
-            Log.d(TAG, "Received start Intent for glicTriggerMessageId=" + glicTriggerMessageId);
+            Log.d(TAG, "Received start Intent for glicTriggerMessageId=%s", glicTriggerMessageId);
 
             if (glicTriggerMessageId != null && !glicTriggerMessageId.isEmpty()) {
-                if (mBackgroundManager == null) {
-                    mBackgroundManager = new ActorBackgroundActuationManager();
-                }
-                Log.d(
-                        TAG,
-                        "Triggering background actuation flow for glicTriggerMessageId="
-                                + glicTriggerMessageId);
                 Profile profile = ProfileManager.getLastUsedRegularProfile();
-                mBackgroundManager.startBackgroundActuation(profile, glicTriggerMessageId);
+                ActorKeyedService actorService = ActorKeyedServiceFactory.getForProfile(profile);
+
+                if (ActorForegroundServiceController.get().isTabbedActivityVisible()) {
+                    // TODO(b/547386277) :This flow is similar to desktop, see if we use merge this.
+                    Log.d(
+                            TAG,
+                            "Tabbed activity is visible, explicitly appending a tab for"
+                                    + " actuation.");
+                    if (actorService != null) {
+                        Tab appendedTab = generateForegroundTabForTask();
+                        if (appendedTab != null) {
+                            actorService.setTabReady(appendedTab, glicTriggerMessageId);
+                        } else {
+                            actorService.notifyBackgroundSetupFailed(glicTriggerMessageId);
+                        }
+                    }
+                } else {
+                    Log.d(
+                            TAG,
+                            "Triggering background actuation flow for glicTriggerMessageId=%s",
+                            glicTriggerMessageId);
+                    ActorBackgroundActuationManager backgroundManager =
+                            getBackgroundActuationManager();
+                    assert backgroundManager != null;
+                    backgroundManager.startBackgroundActuation(profile, glicTriggerMessageId);
+                }
             } else {
                 Log.w(TAG, "Start intent was ignored as there was no glic trigger message id.");
             }
@@ -178,6 +207,14 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
         // Return START_NOT_STICKY so the system doesn't attempt to recreate the service if it is
         // killed.
         return Service.START_NOT_STICKY;
+    }
+
+    private static @Nullable ActorBackgroundActuationManager getBackgroundActuationManager() {
+        ActorForegroundServiceController controller = ActorForegroundServiceController.get();
+        if (controller instanceof ActorForegroundServiceControllerImpl impl) {
+            return impl.getBackgroundActuationManager();
+        }
+        return null;
     }
 
     @Override
@@ -200,10 +237,7 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
             recordStopReason(StopReason.DESTROYED);
         }
 
-        if (mBackgroundManager != null) {
-            mBackgroundManager.destroy();
-            mBackgroundManager = null;
-        }
+        ActorForegroundServiceController.get().destroyBackgroundActuationManager();
 
         // TODO(ritkagup) : Notify observers so they can perform cleanup or pause active tasks.
         super.onDestroy();
@@ -232,10 +266,6 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
         setService(service);
     }
 
-    void setBackgroundManagerForTesting(ActorBackgroundActuationManager backgroundManager) {
-        mBackgroundManager = backgroundManager;
-    }
-
     @VisibleForTesting
     void startForegroundInternal(int notificationId, Notification notification) {
         ForegroundServiceUtils.getInstance()
@@ -244,10 +274,35 @@ public class ActorForegroundServiceImpl extends SplitCompatService.Impl {
                         notificationId,
                         notification,
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        Log.d(TAG, "Successfully promoted to foreground");
     }
 
     @VisibleForTesting
     void stopForegroundInternal(int flags) {
         ForegroundServiceUtils.getInstance().stopForeground(getService(), flags);
+    }
+
+    private static @Nullable Tab generateForegroundTabForTask() {
+        int windowId = MultiWindowUtils.getInstanceIdForViewIntent();
+        Activity activity = MultiWindowUtils.getActivityById(windowId);
+        if (activity instanceof AsyncInitializationActivity) {
+            TabModelSelector selector =
+                    TabModelSelectorSupplier.getValueOrNullFrom(
+                            ((AsyncInitializationActivity) activity).getWindowAndroid());
+            if (selector != null) {
+                Tab lastActiveTab = selector.getCurrentTab();
+                if (lastActiveTab != null
+                        && !lastActiveTab.isIncognito()
+                        && UrlUtilities.isNtpUrl(lastActiveTab.getUrl())) {
+                    return lastActiveTab;
+                }
+                TabCreator tabCreator = selector.getModel(false).getTabCreator();
+                return tabCreator.createNewTab(
+                        new LoadUrlParams("about:blank"),
+                        TabLaunchType.FROM_TAB_LIST_INTERFACE_BACKGROUND,
+                        null);
+            }
+        }
+        return null;
     }
 }

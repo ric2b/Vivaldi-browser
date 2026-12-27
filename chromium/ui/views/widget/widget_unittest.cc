@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
@@ -17,10 +18,13 @@
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
+#include "base/test/bind.h"
 #include "base/test/gtest_util.h"
+#include "base/test/mock_callback.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
+#include "cc/paint/display_item_list.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/accessibility/accessibility_features.h"
@@ -32,6 +36,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
+#include "ui/base/ui_base_features.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
@@ -66,6 +71,7 @@
 #include "ui/views/test/test_views.h"
 #include "ui/views/test/test_widget_observer.h"
 #include "ui/views/test/views_test_utils.h"
+#include "ui/views/test/widget_activation_waiter.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/view_test_api.h"
 #include "ui/views/views_features.h"
@@ -3813,6 +3819,164 @@ TEST_F(DesktopWidgetTest, LockPaintAsActiveAndCloseParent) {
   ASSERT_TRUE(child && child->IsClosed());
 }
 
+// Regression tests for https://crbug.com/558945747
+class WidgetDestroyedDuringPaintAsActiveChangeTest : public WidgetTest {
+ public:
+  WidgetDestroyedDuringPaintAsActiveChangeTest() = default;
+  ~WidgetDestroyedDuringPaintAsActiveChangeTest() override = default;
+
+  void SetUp() override {
+    WidgetTest::SetUp();
+    ResetCallbackBehavior();
+
+    parent1_ = CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                Widget::InitParams::TYPE_WINDOW);
+    parent1_->MakeCloseSynchronous(base::BindLambdaForTesting(
+        [this](Widget::ClosedReason) { parent1_.reset(); }));
+    parent1_->Show();
+    subscriptions_.emplace_back(parent1_->RegisterPaintAsActiveChangedCallback(
+        parent1_callback_.Get()));
+    parent2_ = CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                Widget::InitParams::TYPE_WINDOW);
+    parent2_->MakeCloseSynchronous(base::BindLambdaForTesting(
+        [this](Widget::ClosedReason) { parent2_.reset(); }));
+    parent2_->ShowInactive();
+    subscriptions_.emplace_back(parent2_->RegisterPaintAsActiveChangedCallback(
+        parent2_callback_.Get()));
+    WaitForWidgetActive(parent1_.get(), true);
+
+    Widget::InitParams params(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                              Widget::InitParams::TYPE_BUBBLE);
+    params.parent = parent1_->GetNativeView();
+    widget_ = CreateTestWidget(std::move(params));
+    widget_->MakeCloseSynchronous(base::BindLambdaForTesting(
+        [this](Widget::ClosedReason) { widget_.reset(); }));
+    widget_->Show();
+    CHECK_EQ(parent1_.get(), widget_->parent());
+    WaitForWidgetActive(widget_.get(), true);
+    subscriptions_.emplace_back(
+        widget_->RegisterPaintAsActiveChangedCallback(widget_callback_.Get()));
+
+    CHECK(widget_->ShouldPaintAsActive());
+    CHECK(parent1_->ShouldPaintAsActive());
+    CHECK(!parent2_->ShouldPaintAsActive());
+  }
+
+  void TearDown() override {
+    subscriptions_.clear();
+    if (widget_) {
+      widget_->Close();
+    }
+    if (parent1_) {
+      parent1_->Close();
+    }
+    if (parent2_) {
+      parent2_->Close();
+    }
+    WidgetTest::TearDown();
+  }
+
+ protected:
+  void ResetCallbackBehavior() {
+    EXPECT_CALL(widget_callback_, Run).Times(testing::AnyNumber());
+    EXPECT_CALL(parent1_callback_, Run).Times(testing::AnyNumber());
+    EXPECT_CALL(parent2_callback_, Run).Times(testing::AnyNumber());
+  }
+
+  base::MockCallback<Widget::PaintAsActiveCallbackList::CallbackType>
+      widget_callback_;
+  base::MockCallback<Widget::PaintAsActiveCallbackList::CallbackType>
+      parent1_callback_;
+  base::MockCallback<Widget::PaintAsActiveCallbackList::CallbackType>
+      parent2_callback_;
+  std::unique_ptr<Widget> widget_;
+  std::unique_ptr<Widget> parent1_;
+  std::unique_ptr<Widget> parent2_;
+
+ private:
+  std::vector<base::CallbackListSubscription> subscriptions_;
+};
+
+TEST_F(WidgetDestroyedDuringPaintAsActiveChangeTest,
+       ChecksOnDestructionDuringPaintAsActiveFalse) {
+  auto lock = widget_->LockPaintAsActive();
+  parent2_->Activate();
+  WaitForWidgetActive(parent2_.get(), true);
+  WaitForWidgetActive(parent1_.get(), false);
+  WaitForWidgetActive(widget_.get(), false);
+  EXPECT_CALL(widget_callback_, Run).WillRepeatedly([this]() {
+    if (widget_ && !widget_->ShouldPaintAsActive()) {
+      EXPECT_CHECK_DEATH_WITH(widget_->Close(), "Check failed: !iterating_.");
+    }
+  });
+  lock.reset();
+}
+
+TEST_F(WidgetDestroyedDuringPaintAsActiveChangeTest,
+       ChecksOnDestructionDuringPaintAsActiveTrue) {
+  parent2_->Activate();
+  WaitForWidgetActive(parent2_.get(), true);
+  WaitForWidgetActive(parent1_.get(), false);
+  WaitForWidgetActive(widget_.get(), false);
+  EXPECT_CALL(widget_callback_, Run).WillRepeatedly([this]() {
+    if (widget_ && widget_->ShouldPaintAsActive()) {
+      EXPECT_CHECK_DEATH_WITH(widget_->Close(), "Check failed: !iterating_.");
+    }
+  });
+  auto lock = widget_->LockPaintAsActive();
+}
+
+TEST_F(WidgetDestroyedDuringPaintAsActiveChangeTest,
+       DestroysOnParentPaintAsActiveFalse) {
+  auto lock = widget_->LockPaintAsActive();
+  parent2_->Activate();
+  WaitForWidgetActive(parent2_.get(), true);
+  WaitForWidgetActive(parent1_.get(), false);
+  WaitForWidgetActive(widget_.get(), false);
+  EXPECT_CALL(parent1_callback_, Run).WillOnce([this]() {
+    if (!parent1_->ShouldPaintAsActive()) {
+      widget_->Close();
+    }
+  });
+  lock.reset();
+}
+
+TEST_F(WidgetDestroyedDuringPaintAsActiveChangeTest,
+       DestroysOnParentPaintAsActiveTrue) {
+  parent2_->Activate();
+  WaitForWidgetActive(parent2_.get(), true);
+  WaitForWidgetActive(parent1_.get(), false);
+  WaitForWidgetActive(widget_.get(), false);
+  EXPECT_CALL(parent1_callback_, Run).WillRepeatedly([this]() {
+    if (widget_ && parent1_->ShouldPaintAsActive()) {
+      widget_->Close();
+    }
+  });
+  auto lock = widget_->LockPaintAsActive();
+}
+
+TEST_F(WidgetDestroyedDuringPaintAsActiveChangeTest,
+       DestroysOnReparentWhenOriginalParentLosesPaintAsActive) {
+  widget_->LockPaintAsActive();
+  EXPECT_CALL(parent1_callback_, Run).WillOnce([this]() {
+    if (!parent1_->ShouldPaintAsActive()) {
+      widget_->Close();
+    }
+  });
+  widget_->Reparent(parent2_.get());
+}
+
+TEST_F(WidgetDestroyedDuringPaintAsActiveChangeTest,
+       DestroysOnReparentWhenNewParentGainsPaintAsActive) {
+  widget_->LockPaintAsActive();
+  EXPECT_CALL(parent2_callback_, Run).WillRepeatedly([this]() {
+    if (widget_ && parent2_->ShouldPaintAsActive()) {
+      widget_->Close();
+    }
+  });
+  widget_->Reparent(parent2_.get());
+}
+
 // Widget used to destroy itself when OnNativeWidgetDestroyed is called.
 class TestNativeWidgetDestroyedWidget : public Widget {
  public:
@@ -6785,12 +6949,14 @@ TEST_F(WidgetTest, InputProtectionDisabledByDefault) {
   std::unique_ptr<Widget> widget =
       CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
   EXPECT_FALSE(widget->IsInputEventActivationProtectionEnabled());
-  EXPECT_EQ(widget->input_protector_for_testing(), nullptr);
+  EXPECT_EQ(widget->GetInputEventActivationProtector(), nullptr);
+  EXPECT_EQ(widget->input_protection_event_handler_for_testing(), nullptr);
 
   // Attempting to enable it when feature is disabled should be a no-op.
   widget->EnableInputEventActivationProtection();
   EXPECT_FALSE(widget->IsInputEventActivationProtectionEnabled());
-  EXPECT_EQ(widget->input_protector_for_testing(), nullptr);
+  EXPECT_EQ(widget->GetInputEventActivationProtector(), nullptr);
+  EXPECT_EQ(widget->input_protection_event_handler_for_testing(), nullptr);
 }
 
 TEST_F(WidgetTest, InputProtectionForwardsToProtector) {
@@ -6806,7 +6972,7 @@ TEST_F(WidgetTest, InputProtectionForwardsToProtector) {
 
   widget->EnableInputEventActivationProtection(std::move(mock_protector));
   EXPECT_TRUE(widget->IsInputEventActivationProtectionEnabled());
-  ASSERT_NE(widget->input_protector_for_testing(), nullptr);
+  ASSERT_NE(widget->GetInputEventActivationProtector(), nullptr);
 
   ui::MouseEvent dummy_event(ui::EventType::kMousePressed, gfx::Point(),
                              gfx::Point(), ui::EventTimeForNow(), 0, 0);
@@ -6816,18 +6982,264 @@ TEST_F(WidgetTest, InputProtectionForwardsToProtector) {
                                        testing::_, testing::_, testing::_))
       .WillOnce(testing::Return(true));
 
-  EXPECT_TRUE(
-      widget->input_protector_for_testing()->IsPossiblyUnintendedInteraction(
-          dummy_event, /*allow_key_events=*/false, widget->GetRootView()));
+  EXPECT_TRUE(widget->GetInputEventActivationProtector()
+                  ->IsPossiblyUnintendedInteraction(dummy_event,
+                                                    /*allow_key_events=*/false,
+                                                    widget->GetRootView()));
 
   // Expect that the mock protector is called and returns false.
   EXPECT_CALL(*mock_protector_ptr, IsPossiblyUnintendedInteraction(
                                        testing::_, testing::_, testing::_))
       .WillOnce(testing::Return(false));
 
-  EXPECT_FALSE(
-      widget->input_protector_for_testing()->IsPossiblyUnintendedInteraction(
-          dummy_event, /*allow_key_events=*/false, widget->GetRootView()));
+  EXPECT_FALSE(widget->GetInputEventActivationProtector()
+                   ->IsPossiblyUnintendedInteraction(dummy_event,
+                                                     /*allow_key_events=*/false,
+                                                     widget->GetRootView()));
+}
+
+TEST_F(WidgetTest, InputProtectionEventHandlerInterceptsEvents) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(features::kEnableInputProtection);
+
+  std::unique_ptr<Widget> widget =
+      CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
+  widget->SetBounds(gfx::Rect(0, 0, 400, 400));
+  EXPECT_NE(widget->input_protection_event_handler_for_testing(), nullptr);
+
+  auto* contents = widget->SetContentsView(std::make_unique<View>());
+  int click_count = 0;
+  auto button = std::make_unique<LabelButton>(
+      base::BindRepeating([](int* count) { (*count)++; }, &click_count),
+      u"Button");
+  button->SetBounds(10, 10, 100, 40);
+  auto* button_ptr = contents->AddChildView(std::move(button));
+  widget->Show();
+
+  auto mock_protector =
+      std::make_unique<testing::NiceMock<MockInputEventActivationProtector>>();
+  auto* mock_protector_ptr = mock_protector.get();
+  widget->EnableInputEventActivationProtection(std::move(mock_protector));
+
+  // When the protector blocks the event, mouse click is intercepted and
+  // dropped.
+  EXPECT_CALL(*mock_protector_ptr, IsPossiblyUnintendedInteraction(
+                                       testing::_, testing::_, testing::_))
+      .WillRepeatedly(testing::Return(true));
+
+  ui::test::EventGenerator generator(GetContext(), widget->GetNativeWindow());
+  generator.MoveMouseTo(button_ptr->GetBoundsInScreen().CenterPoint());
+  generator.PressLeftButton();
+  generator.ReleaseLeftButton();
+  EXPECT_EQ(click_count, 0);
+
+  // When the protector allows the event, mouse click goes through to the
+  // button.
+  EXPECT_CALL(*mock_protector_ptr, IsPossiblyUnintendedInteraction(
+                                       testing::_, testing::_, testing::_))
+      .WillRepeatedly(testing::Return(false));
+
+  generator.PressLeftButton();
+  generator.ReleaseLeftButton();
+  EXPECT_EQ(click_count, 1);
+}
+
+namespace {
+
+class ThemeChangeTrackingView : public View {
+  METADATA_HEADER(ThemeChangeTrackingView, View)
+
+ public:
+  void OnThemeChanged() override {
+    View::OnThemeChanged();
+    ++theme_changed_count_;
+  }
+  int theme_changed_count() const { return theme_changed_count_; }
+
+ private:
+  int theme_changed_count_ = 0;
+};
+
+BEGIN_METADATA(ThemeChangeTrackingView)
+END_METADATA
+
+}  // namespace
+
+// TODO(crbug.com/555907780): Re-enable this test on Mac.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_ThemeChangedShortCircuitRedundantUpdates \
+  DISABLED_ThemeChangedShortCircuitRedundantUpdates
+#else
+#define MAYBE_ThemeChangedShortCircuitRedundantUpdates \
+  ThemeChangedShortCircuitRedundantUpdates
+#endif
+TEST_F(WidgetTest, MAYBE_ThemeChangedShortCircuitRedundantUpdates) {
+  base::test::ScopedFeatureList feature_list(
+      ::features::kThemeChangeOptimization);
+
+  std::unique_ptr<Widget> widget =
+      CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* tracking_view =
+      widget->SetContentsView(std::make_unique<ThemeChangeTrackingView>());
+
+  // Initial ThemeChanged() should propagate to the view tree.
+  widget->ThemeChanged();
+  const int initial_count = tracking_view->theme_changed_count();
+  EXPECT_GT(initial_count, 0);
+
+  // Calling ThemeChanged() again with an identical ColorProviderKey should
+  // short-circuit.
+  widget->ThemeChanged();
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count);
+
+  // Modifying the key (e.g. via color mode override) should trigger
+  // propagation.
+  widget->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return tracking_view->theme_changed_count() == initial_count + 1;
+  }));
+
+  // Calling ThemeChanged() again with the same override should short-circuit.
+  widget->ThemeChanged();
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count + 1);
+
+  // Modifying user color override should trigger propagation again.
+  widget->SetUserColorOverride(SK_ColorRED);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return tracking_view->theme_changed_count() == initial_count + 2;
+  }));
+
+  // Redundant call should short-circuit.
+  widget->ThemeChanged();
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count + 2);
+}
+
+TEST_F(WidgetTest, ThemeChangedDoesNotShortCircuitWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(::features::kThemeChangeOptimization);
+
+  std::unique_ptr<Widget> widget =
+      CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* tracking_view =
+      widget->SetContentsView(std::make_unique<ThemeChangeTrackingView>());
+
+  widget->ThemeChanged();
+  const int initial_count = tracking_view->theme_changed_count();
+  EXPECT_GT(initial_count, 0);
+
+  // Calling ThemeChanged() again should not short-circuit when disabled.
+  widget->ThemeChanged();
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count + 1);
+}
+
+// TODO(crbug.com/555468642): Re-enable this test on Mac.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_ChildWidgetObservesParentThemeChanges \
+  DISABLED_ChildWidgetObservesParentThemeChanges
+#else
+#define MAYBE_ChildWidgetObservesParentThemeChanges \
+  ChildWidgetObservesParentThemeChanges
+#endif
+TEST_F(WidgetTest, MAYBE_ChildWidgetObservesParentThemeChanges) {
+  base::test::ScopedFeatureList feature_list(
+      ::features::kThemeChangeOptimization);
+
+  std::unique_ptr<Widget> parent_widget =
+      CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
+
+  Widget::InitParams child_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_POPUP);
+  child_params.parent = parent_widget->GetNativeView();
+  child_params.child = true;
+  std::unique_ptr<Widget> child_widget =
+      CreateTestWidget(std::move(child_params));
+
+  auto* child_tracking_view = child_widget->SetContentsView(
+      std::make_unique<ThemeChangeTrackingView>());
+
+  // Initial ThemeChanged() on child.
+  child_widget->ThemeChanged();
+  const int child_initial_count = child_tracking_view->theme_changed_count();
+  EXPECT_GT(child_initial_count, 0);
+
+  // Changing parent widget's color mode should automatically propagate to child
+  // widget.
+  parent_widget->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return child_tracking_view->theme_changed_count() ==
+           child_initial_count + 1;
+  }));
+
+  // Changing parent widget's user color should also propagate to child widget.
+  parent_widget->SetUserColorOverride(SK_ColorBLUE);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return child_tracking_view->theme_changed_count() ==
+           child_initial_count + 2;
+  }));
+}
+
+// TODO(crbug.com/555304813) Re-enable.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_ScheduleThemeChangedCoalescesUpdates \
+  DISABLED_ScheduleThemeChangedCoalescesUpdates
+#else
+#define MAYBE_ScheduleThemeChangedCoalescesUpdates \
+  ScheduleThemeChangedCoalescesUpdates
+#endif
+TEST_F(WidgetTest, MAYBE_ScheduleThemeChangedCoalescesUpdates) {
+  base::test::ScopedFeatureList feature_list(
+      ::features::kThemeChangeOptimization);
+
+  std::unique_ptr<Widget> widget =
+      CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* tracking_view =
+      widget->SetContentsView(std::make_unique<ThemeChangeTrackingView>());
+
+  widget->ThemeChanged();
+  const int initial_count = tracking_view->theme_changed_count();
+  EXPECT_GT(initial_count, 0);
+
+  // Reset cached key and schedule multiple updates asynchronously.
+  widget->ResetLastColorProviderKey();
+  widget->ScheduleThemeChanged();
+  widget->ScheduleThemeChanged();
+  widget->ScheduleThemeChanged();
+
+  // Asynchronous update has not run yet.
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count);
+
+  // Wait for the scheduled tasks to process.
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return tracking_view->theme_changed_count() == initial_count + 1;
+  }));
+
+  // Scheduling an update then calling ThemeChanged() synchronously should run
+  // immediately and prevent the posted task from executing again.
+  widget->ResetLastColorProviderKey();
+  widget->ScheduleThemeChanged();
+  widget->ThemeChanged();
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count + 2);
+
+  // Ensure no duplicate deferred execution occurs.
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count + 2);
+}
+
+TEST_F(WidgetTest, ScheduleThemeChangedRunsSynchronouslyWhenDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(::features::kThemeChangeOptimization);
+
+  std::unique_ptr<Widget> widget =
+      CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
+  auto* tracking_view =
+      widget->SetContentsView(std::make_unique<ThemeChangeTrackingView>());
+
+  widget->ThemeChanged();
+  const int initial_count = tracking_view->theme_changed_count();
+  EXPECT_GT(initial_count, 0);
+
+  widget->ScheduleThemeChanged();
+  // When feature is disabled, ScheduleThemeChanged runs synchronously.
+  EXPECT_EQ(tracking_view->theme_changed_count(), initial_count + 1);
 }
 
 }  // namespace views::test

@@ -3,32 +3,33 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/ui/actions/chrome_action_id.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/passwords/manage_passwords_test.h"
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/page_action/page_action_icon_view.h"
-#include "chrome/browser/ui/views/page_action/test_support/page_action_test_support.h"
+#include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
+#include "chrome/browser/ui/views/page_action/test_support/page_action_test_accessor.h"
 #include "chrome/browser/ui/views/passwords/password_bubble_view_base.h"
 #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "components/password_manager/core/common/password_manager_ui.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/interaction/interaction_test_util_views.h"
 
 class ManagePasswordsIconViewTest : public ManagePasswordsTest {
  public:
-  ManagePasswordsIconViewTest() {
-    scoped_feature_list_.InitAndEnableFeature(features::kPageActionsMigration);
-  }
+  ManagePasswordsIconViewTest() = default;
 
   ManagePasswordsIconViewTest(const ManagePasswordsIconViewTest&) = delete;
   ManagePasswordsIconViewTest& operator=(const ManagePasswordsIconViewTest&) =
@@ -40,13 +41,16 @@ class ManagePasswordsIconViewTest : public ManagePasswordsTest {
     return GetController()->GetState();
   }
 
-  IconLabelBubbleView* GetIcon() {
+  page_actions::PageActionTestAccessor GetIconAccessor() {
+    return page_actions::PageActionTestAccessor(
+        browser(), kActionShowPasswordsBubbleOrPage);
+  }
+
+  page_actions::PageActionViewInterface* GetIcon() {
     auto* provider = BrowserView::GetBrowserViewForBrowser(browser())
                          ->toolbar_button_provider();
-    auto* view = page_actions::GetIconLabelBubbleViewForTesting(
-        provider->GetPageActionViewInterface(kActionShowPasswordsBubbleOrPage),
+    return provider->GetPageActionViewInterface(
         kActionShowPasswordsBubbleOrPage);
-    return view;
   }
 
   std::u16string GetTooltipText() { return GetIcon()->GetTooltipText(); }
@@ -59,7 +63,7 @@ class ManagePasswordsIconViewTestToolbarPinningOnly
     : public ManagePasswordsIconViewTest {
  protected:
   raw_ptr<content::WebContents> GetActiveWebContents() const {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
   bool IsBubbleShowing() const {
     return PasswordBubbleViewBase::manage_password_bubble() &&
@@ -71,13 +75,13 @@ class ManagePasswordsIconViewTestToolbarPinningOnly
 
 IN_PROC_BROWSER_TEST_F(ManagePasswordsIconViewTest, DefaultStateIsInactive) {
   EXPECT_EQ(password_manager::ui::INACTIVE_STATE, ViewState());
-  EXPECT_FALSE(GetIcon()->GetVisible());
+  EXPECT_FALSE(GetIconAccessor().GetVisible());
 }
 
 IN_PROC_BROWSER_TEST_F(ManagePasswordsIconViewTest, PendingState) {
   SetupPendingPassword();
   EXPECT_EQ(password_manager::ui::PENDING_PASSWORD_STATE, ViewState());
-  EXPECT_TRUE(GetIcon()->GetVisible());
+  EXPECT_TRUE(GetIconAccessor().GetVisible());
   // No tooltip because the bubble is showing.
   EXPECT_EQ(std::u16string(), GetTooltipText());
 }
@@ -85,17 +89,15 @@ IN_PROC_BROWSER_TEST_F(ManagePasswordsIconViewTest, PendingState) {
 IN_PROC_BROWSER_TEST_F(ManagePasswordsIconViewTest, ManageState) {
   SetupManagingPasswords();
   EXPECT_EQ(password_manager::ui::MANAGE_STATE, ViewState());
-  EXPECT_TRUE(GetIcon()->GetVisible());
+  EXPECT_TRUE(GetIconAccessor().GetVisible());
   EXPECT_EQ(l10n_util::GetStringUTF16(IDS_PASSWORD_MANAGER_TOOLTIP_MANAGE),
             GetTooltipText());
 }
 
 IN_PROC_BROWSER_TEST_F(ManagePasswordsIconViewTest, CloseOnClick) {
   SetupPendingPassword();
-  EXPECT_TRUE(GetIcon()->GetVisible());
-  views::test::InteractionTestUtilSimulatorViews::PressButton(
-      static_cast<views::Button*>(GetIcon()),
-      ui::test::InteractionTestUtil::InputType::kDontCare);
+  EXPECT_TRUE(GetIconAccessor().GetVisible());
+  GetIconAccessor().Click();
   // Wait for the command execution to close the bubble.
   content::RunAllPendingInMessageLoop();
 }
@@ -131,7 +133,7 @@ IN_PROC_BROWSER_TEST_F(ManagePasswordsIconViewTestToolbarPinningOnly,
   EXPECT_TRUE(button->GetStatusIndicatorForTesting()->GetVisible());
 
   // Switch back to Tab 0.
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
 
   // Underline should NOT be visible on Tab 0.
   EXPECT_FALSE(button->GetStatusIndicatorForTesting()->GetVisible());

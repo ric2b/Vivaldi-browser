@@ -22,6 +22,7 @@ source_set("ui_bundled") {
   deps = [
     ":badges",
     ":constants",
+    ":content_size_delegate",
     ":fakebox_buttons_snapshot",
     ":location_bar_model_delegate",
     ":metrics",
@@ -74,7 +75,6 @@ source_set("ui_bundled") {
     "//ios/chrome/browser/location_bar/badge/coordinator",
     "//ios/chrome/browser/location_bar/badge/ui",
     "//ios/chrome/browser/location_bar/model",
-    "//ios/chrome/browser/main/model",
     "//ios/chrome/browser/main/ui_bundled:default_browser_scene_agent",
     "//ios/chrome/browser/menu/ui_bundled",
     "//ios/chrome/browser/ntp/model",
@@ -101,11 +101,13 @@ source_set("ui_bundled") {
     "//ios/chrome/browser/reader_mode/ui:chip",
     "//ios/chrome/browser/search_engines/model",
     "//ios/chrome/browser/search_engines/model:search_engines_util",
+    "//ios/chrome/browser/send_tab_to_self/model",
     "//ios/chrome/browser/shared/coordinator/chrome_coordinator",
     "//ios/chrome/browser/shared/coordinator/layout_guide",
     "//ios/chrome/browser/shared/coordinator/scene:scene_state_header",
     "//ios/chrome/browser/shared/coordinator/scene/state",
     "//ios/chrome/browser/shared/model/application_context",
+    "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/url",
@@ -153,6 +155,7 @@ source_set("badges") {
   ]
   deps = [
     ":constants",
+    ":content_size_delegate",
     ":metrics",
     ":utils",
     "//ios/chrome/app/strings",
@@ -192,6 +195,10 @@ source_set("metrics") {
     "//base",
     "//ios/chrome/browser/location_bar/badge/model",
   ]
+}
+
+source_set("content_size_delegate") {
+  sources = [ "location_bar_content_size_delegate.h" ]
 }
 
 source_set("protocols") {
@@ -252,6 +259,7 @@ source_set("unit_tests") {
     "location_bar_mediator_unittest.mm",
     "location_bar_model_delegate_ios_unittest.mm",
     "location_bar_steady_view_mediator_unittest.mm",
+    "location_bar_steady_view_unittest.mm",
   ]
   deps = [
     ":location_bar_model_delegate",
@@ -291,6 +299,7 @@ source_set("unit_tests") {
     "//ios/chrome/browser/shared/model/profile/test",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/public/commands",
+    "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/sync/model",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled:coordinator",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled/fullscreen",

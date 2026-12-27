@@ -67,63 +67,67 @@ import type {StylesContainer} from './StylesContainer.js';
 
 const UIStrings = {
   /**
-   * @description Tooltip text that appears when hovering over the largeicon add button in the Styles Sidebar Pane of the Elements panel
+   * @description Tooltip text that appears when hovering over the add button in the Styles tab of the Elements panel.
    */
   insertStyleRuleBelow: 'Insert style rule below',
   /**
-   * @description Text in Styles Sidebar Pane of the Elements panel
+   * @description Text in the Styles tab of the Elements panel.
    */
   constructedStylesheet: 'constructed stylesheet',
   /**
-   * @description Text in Styles Sidebar Pane of the Elements panel
+   * @description Text in the Styles tab of the Elements panel.
    */
   userAgentStylesheet: 'user agent stylesheet',
   /**
-   * @description Text in Styles Sidebar Pane of the Elements panel
+   * @description Text in the Styles tab of the Elements panel.
    */
   injectedStylesheet: 'injected stylesheet',
   /**
-   * @description Text in Styles Sidebar Pane of the Elements panel
+   * @description Text in the Styles tab of the Elements panel.
    */
   viaInspector: 'via inspector',
   /**
-   * @description Text in Styles Sidebar Pane of the Elements panel
+   * @description Text in the Styles tab of the Elements panel.
    */
   styleAttribute: '`style` attribute',
   /**
-   * @description Text in Styles Sidebar Pane of the Elements panel
+   * @description Text in the Styles tab of the Elements panel.
    * @example {html} PH1
    */
   sattributesStyle: '{PH1}[Attributes Style]',
   /**
-   * @description Show all button text content in Styles Sidebar Pane of the Elements panel
+   * @description Show all button text content in the Styles tab of the Elements panel.
    * @example {3} PH1
    */
   showAllPropertiesSMore: 'Show all properties ({PH1} more)',
   /**
-   * @description Text in Elements Tree Element of the Elements panel, copy should be used as a verb
+   * @description Text in the DOM tree of the Elements panel, copy should be used as a verb.
    */
   copySelector: 'Copy `selector`',
   /**
-   * @description A context menu item in Styles panel to copy CSS rule
+   * @description A context menu item in the Styles tab of the Elements panel to copy CSS rule.
    */
   copyRule: 'Copy rule',
   /**
-   * @description A context menu item in Styles panel to copy all CSS declarations
+   * @description A context menu item in the Styles tab of the Elements panel to copy all CSS declarations.
    */
   copyAllDeclarations: 'Copy all declarations',
   /**
-   * @description Text that is announced by the screen reader when the user focuses on an input field for editing the name of a CSS selector in the Styles panel
+   * @description Text that is announced by the screen reader when the user focuses on an input field for editing the name of a CSS selector in the Styles tab of the Elements panel.
    */
   cssSelector: '`CSS` selector',
   /**
-   * @description Accessibility label for the button that expands a collapsed CSS rule in the Styles pane.
+   * @description Accessibility label for the button that expands a collapsed CSS rule in the Styles tab.
    */
   expandCollapsedRule: 'Expand collapsed rule',
   /**
-   * @description Accessibility label for the button that collapses an expanded CSS rule in the Styles pane.
+   * @description Accessibility label for the button that collapses an expanded CSS rule in the Styles tab.
    */
   collapseExpandedRule: 'Collapse expanded rule',
+  /**
+   * @description Text displayed next to a CSS rule that was previously matched but no longer is.
+   */
+  notMatching: 'This rule doesn’t currently match the selected element',
 } as const;
 
 const str_ = i18n.i18n.registerUIStrings('panels/elements/StylePropertiesSection.ts', UIStrings);
@@ -149,7 +153,7 @@ export interface ActiveAiSuggestion {
 export class StylePropertiesSection {
   protected stylesContainer: StylesContainer;
   styleInternal: SDK.CSSStyleDeclaration.CSSStyleDeclaration;
-  readonly matchedStyles: SDK.CSSMatchedStyles.CSSMatchedStyles;
+  matchedStyles: SDK.CSSMatchedStyles.CSSMatchedStyles;
   private computedStyles: Map<string, string>|null;
   private parentsComputedStyles: Map<string, string>|null;
   private computedStyleExtraFields: Protocol.CSS.ComputedStyleExtraFields|null;
@@ -187,21 +191,25 @@ export class StylePropertiesSection {
   readonly #specificityTooltips: HTMLSpanElement;
   static #nextSpecificityTooltipId = 0;
   static #nextSectionTooltipIdPrefix = 0;
-  readonly sectionTooltipIdPrefix = StylePropertiesSection.#nextSectionTooltipIdPrefix++;
+  readonly sectionTooltipIdPrefix: number = StylePropertiesSection.#nextSectionTooltipIdPrefix++;
 
   private ghostStyleTreeElements: GhostStylePropertyTreeElement[] = [];
   #activeAiSuggestion?: ActiveAiSuggestion;
+  #isInactive = false;
+  #manuallyCollapsed = false;
+  #statusElement: Icon|undefined;
+  #lastInheritedNode: SDK.DOMModel.DOMNode|null = null;
 
-  constructor(
-      stylesContainer: StylesContainer, matchedStyles: SDK.CSSMatchedStyles.CSSMatchedStyles,
-      style: SDK.CSSStyleDeclaration.CSSStyleDeclaration, sectionIdx: number, computedStyles: Map<string, string>|null,
-      parentsComputedStyles: Map<string, string>|null,
-      computedStyleExtraFields: Protocol.CSS.ComputedStyleExtraFields|null, customHeaderText?: string) {
+  constructor(stylesContainer: StylesContainer, matchedStyles: SDK.CSSMatchedStyles.CSSMatchedStyles,
+              style: SDK.CSSStyleDeclaration.CSSStyleDeclaration, sectionIdx: number,
+              computedStyles: Map<string, string>|null, parentsComputedStyles: Map<string, string>|null,
+              computedStyleExtraFields: Protocol.CSS.ComputedStyleExtraFields|null, customHeaderText?: string) {
     this.#customHeaderText = customHeaderText;
     this.stylesContainer = stylesContainer;
     this.sectionIdx = sectionIdx;
     this.styleInternal = style;
     this.matchedStyles = matchedStyles;
+    this.#lastInheritedNode = matchedStyles.isInherited(style) ? matchedStyles.nodeForStyle(style) : null;
     this.computedStyles = computedStyles;
     this.parentsComputedStyles = parentsComputedStyles;
     this.computedStyleExtraFields = computedStyleExtraFields;
@@ -283,6 +291,9 @@ export class StylePropertiesSection {
     this.selectorElement.addEventListener('mouseleave', this.onMouseOutSelector.bind(this), false);
     this.#specificityTooltips = selectorContainer.createChild('span');
 
+    this.#statusElement = createIcon('warning', 'styles-section-status hidden medium');
+    selectorContainer.appendChild(this.#statusElement);
+
     // We only add braces for style rules with selectors and non-style rules, which create their own sections.
     if (headerText.length > 0 || !(rule instanceof SDK.CSSRule.CSSStyleRule)) {
       const openBrace = selectorContainer.createChild('span', 'sidebar-pane-open-brace');
@@ -293,6 +304,7 @@ export class StylePropertiesSection {
       closeBrace.createChild('span').textContent = '}';
     } else {
       this.titleElement.classList.add('hidden');
+      this.updateAncestorRuleList();
     }
 
     if (rule) {
@@ -382,6 +394,43 @@ export class StylePropertiesSection {
 
   getSectionIdx(): number {
     return this.sectionIdx;
+  }
+
+  setInactive(inactive: boolean): void {
+    const wasInactive = this.#isInactive;
+    this.#isInactive = inactive;
+    this.element.classList.toggle('styles-section-inactive', inactive);
+    this.propertiesTreeOutline.element.classList.toggle('styles-section-inactive', inactive);
+    if (this.#statusElement) {
+      this.#statusElement.classList.toggle('hidden', !inactive);
+      this.#statusElement.title = inactive ? i18nString(UIStrings.notMatching) : '';
+    }
+    this.markSelectorMatches();
+    if (wasInactive !== inactive) {
+      this.updateCollapsedState();
+    }
+  }
+
+  isInactive(): boolean {
+    return this.#isInactive;
+  }
+
+  rebuildWithPayload(matchedStyles: SDK.CSSMatchedStyles.CSSMatchedStyles,
+                     style: SDK.CSSStyleDeclaration.CSSStyleDeclaration, computedStyles: Map<string, string>|null,
+                     parentsComputedStyles: Map<string, string>|null,
+                     computedStyleExtraFields: Protocol.CSS.ComputedStyleExtraFields|null): void {
+    this.matchedStyles = matchedStyles;
+    this.styleInternal = style;
+    this.computedStyles = computedStyles;
+    this.parentsComputedStyles = parentsComputedStyles;
+    this.computedStyleExtraFields = computedStyleExtraFields;
+    this.#lastInheritedNode = matchedStyles.isInherited(style) ? matchedStyles.nodeForStyle(style) : null;
+    this.update(true);
+    this.updateCollapsedState();
+  }
+
+  inheritedNode(): SDK.DOMModel.DOMNode|null {
+    return this.#lastInheritedNode;
   }
 
   treeScopeDistance(): number {
@@ -687,7 +736,7 @@ export class StylePropertiesSection {
     if (this.hoverTimer) {
       clearTimeout(this.hoverTimer);
     }
-    const selectorList = constructResolvedSelector(rule, nestingIndex);
+    const selectorList = rule.constructResolvedSelector(nestingIndex);
     if (!selectorList) {
       return;
     }
@@ -1203,6 +1252,14 @@ export class StylePropertiesSection {
     this.#ancestorClosingBracesElement.removeChildren();
     this.maybeCreateAncestorRules(this.styleInternal);
     this.#styleRuleElement.style.paddingLeft = `${this.nestingLevel}ch`;
+    if (this.headerText().length === 0 && (this.styleInternal.parentRule instanceof SDK.CSSRule.CSSStyleRule)) {
+      const lastAncestor = this.#ancestorRuleListElement.lastElementChild;
+      if (lastAncestor && this.#collapseIcon && this.#statusElement) {
+        this.#collapseIcon.slot = 'indent';
+        lastAncestor.append(this.#collapseIcon, this.#statusElement);
+      }
+      this.#ancestorClosingBracesElement.firstElementChild?.classList.add('sidebar-pane-closing-brace');
+    }
   }
 
   isPropertyInherited(propertyName: string): boolean {
@@ -1380,6 +1437,10 @@ export class StylePropertiesSection {
       return false;
     }
 
+    if (this.#isInactive) {
+      return true;
+    }
+
     const style = this.styleInternal;
     const properties = style.leadingProperties();
 
@@ -1407,10 +1468,15 @@ export class StylePropertiesSection {
   }
 
   updateCollapsedState(): void {
+    if (this.#manuallyCollapsed) {
+      // Preserve user action if they have manually toggled the collapse state.
+      return;
+    }
     const shouldCollapse = this.#shouldCollapse();
     // Mark as collapsible so the toggle icon is always shown for
     // sections that can be collapsed, even after manual expansion.
-    this.element.classList.toggle('collapsible', shouldCollapse);
+    // Always make it an option to collapse inactive styles.
+    this.element.classList.toggle('collapsible', shouldCollapse || this.#isInactive);
     this.#setCollapsed(shouldCollapse);
   }
 
@@ -1428,6 +1494,7 @@ export class StylePropertiesSection {
   }
 
   #toggleCollapsed(): void {
+    this.#manuallyCollapsed = true;
     this.#setCollapsed(!this.#isCollapsed);
   }
 
@@ -2272,37 +2339,4 @@ export class HighlightPseudoStylePropertiesSection extends StylePropertiesSectio
 
 interface TreeElementParent {
   appendChild(child: UI.TreeOutline.TreeElement): void;
-}
-
-export function constructResolvedSelector(rule: SDK.CSSRule.CSSRule|null, nestingIndex?: number): string|undefined {
-  if (!(rule instanceof SDK.CSSRule.CSSStyleRule)) {
-    return undefined;
-  }
-
-  const nestingSelectors = rule.nestingSelectors;
-  if (!nestingSelectors) {
-    return nestingIndex === undefined ? rule.selectorText() : undefined;
-  }
-
-  if (nestingIndex !== undefined && (nestingIndex < 0 || nestingIndex >= nestingSelectors.length)) {
-    return undefined;
-  }
-
-  const selectorText = nestingIndex !== undefined ? nestingSelectors[nestingIndex] : rule.selectorText();
-
-  const parentIndex = nestingIndex !== undefined ? nestingIndex + 1 : 0;
-  const parentSelector = constructResolvedSelector(rule, parentIndex);
-
-  if (!parentSelector) {
-    return selectorText;
-  }
-
-  // Strip pseudo-elements (e.g. ::before) because pseudo-elements are invalid inside CSS :is(...).
-  const sanitizedParent = parentSelector.replace(/::[a-zA-Z-]+/g, '').trim();
-
-  if (selectorText.includes('&')) {
-    return selectorText.replaceAll('&', `:is(${sanitizedParent})`);
-  }
-
-  return `:is(${sanitizedParent}) ${selectorText.trim()}`;
 }

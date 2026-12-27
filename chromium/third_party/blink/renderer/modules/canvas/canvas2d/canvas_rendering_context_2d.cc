@@ -97,6 +97,7 @@
 #include "third_party/blink/renderer/modules/canvas/canvas2d/path_2d.h"
 #include "third_party/blink/renderer/modules/canvas/htmlcanvas/canvas_context_creation_attributes_helpers.h"
 #include "third_party/blink/renderer/platform/fonts/font.h"
+#include "third_party/blink/renderer/platform/fonts/font_orientation.h"
 #include "third_party/blink/renderer/platform/geometry/layout_unit.h"
 #include "third_party/blink/renderer/platform/geometry/path.h"
 #include "third_party/blink/renderer/platform/geometry/path_builder.h"
@@ -120,6 +121,7 @@
 #include "third_party/blink/renderer/platform/graphics/web_graphics_context_3d_provider_util.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/timer.h"
 #include "third_party/blink/renderer/platform/transforms/affine_transform.h"
 #include "third_party/blink/renderer/platform/wtf/hash_table.h"
@@ -300,10 +302,10 @@ void CanvasRenderingContext2D::LoseContext(LostContextMode lost_mode) {
     return;
   context_lost_mode_ = lost_mode;
   ResetInternal();
+  ResetRecorder();
   HTMLCanvasElement* const element = canvas();
   if (element != nullptr) [[likely]] {
-    shared_image_provider_ = nullptr;
-    bitmap_provider_ = nullptr;
+    ResetResourceProvider();
     element->DiscardResources();
     element->DiscardResourceDispatcher();
 
@@ -378,21 +380,20 @@ bool CanvasRenderingContext2D::WritePixels(const SkImageInfo& orig_info,
     }
   }
 
-  // WritePixels content is not saved in the recording. Calling WritePixels
-  // therefore invalidates the last recording because it's now
-  // missing that information.
   bool result = false;
   if (shared_image_provider_) {
     result =
         shared_image_provider_->WritePixels(orig_info, pixels, row_bytes, x, y);
-    if (result) {
-      shared_image_provider_->ClearLastRecording();
-    }
   } else {
     result = bitmap_provider_->WritePixels(orig_info, pixels, row_bytes, x, y);
-    if (result) {
-      bitmap_provider_->ClearLastRecording();
-    }
+  }
+  if (result) {
+    // WritePixels content is not saved in the recording. Thus, WritePixels()
+    // must invalidate the last recording and ensure that any subsequent
+    // recording is not treated as a full-frame recording, as it would be
+    // missing this pixel data.
+    last_recording_ = std::nullopt;
+    set_clear_frame(false);
   }
   return result;
 }
@@ -437,8 +438,8 @@ void CanvasRenderingContext2D::ScrollPathIntoViewInternal(const Path& path) {
   PhysicalRect path_rect = PhysicalRect::EnclosingRect(bounding_rect);
   PhysicalRect canvas_rect = layout_box->PhysicalContentBoxRect();
   // TODO(fserb): Is this kIgnoreTransforms correct?
-  canvas_rect.Move(
-      layout_box->LocalToAbsolutePoint(PhysicalOffset(), kIgnoreTransforms));
+  canvas_rect.Move(layout_box->LocalToAbsolutePoint(
+      PhysicalOffset(), {MapCoordinatesMode::kIgnoreTransforms}));
   path_rect.SetX(
       (canvas_rect.X() + path_rect.X() * canvas_rect.Width() / width));
   path_rect.SetY(
@@ -501,42 +502,11 @@ MemoryManagedPaintCanvas* CanvasRenderingContext2D::GetOrCreatePaintCanvas() {
   return &Recorder()->getRecordingCanvas();
 }
 
-const MemoryManagedPaintCanvas* CanvasRenderingContext2D::GetPaintCanvas()
-    const {
-  if (isContextLost()) [[unlikely]] {
-    return nullptr;
-  }
-  const MemoryManagedPaintRecorder* recorder = Recorder();
-  if (!recorder) [[unlikely]] {
-    return nullptr;
-  }
-  return &recorder->getRecordingCanvas();
-}
-
-const MemoryManagedPaintRecorder* CanvasRenderingContext2D::Recorder() const {
-  if (!canvas()) {
-    return nullptr;
-  }
+void CanvasRenderingContext2D::RecordingCleared() {
+  BaseRenderingContext2D::RecordingCleared();
   if (shared_image_provider_) {
-    return &shared_image_provider_->Recorder();
+    shared_image_provider_->RecordingCleared();
   }
-  if (bitmap_provider_) {
-    return &bitmap_provider_->Recorder();
-  }
-  return nullptr;
-}
-
-MemoryManagedPaintRecorder* CanvasRenderingContext2D::Recorder() {
-  if (!canvas()) {
-    return nullptr;
-  }
-  if (shared_image_provider_) {
-    return &shared_image_provider_->Recorder();
-  }
-  if (bitmap_provider_) {
-    return &bitmap_provider_->Recorder();
-  }
-  return nullptr;
 }
 
 void CanvasRenderingContext2D::WillDraw(
@@ -562,34 +532,6 @@ void CanvasRenderingContext2D::WillDraw(
   }
 }
 
-void CanvasRenderingContext2D::FlushIfRecordingLimitExceeded() {
-  if (shared_image_provider_) {
-    if (Host()->IsPrinting() && shared_image_provider_->clear_frame()) {
-      return;
-    }
-    const MemoryManagedPaintRecorder* recorder = Recorder();
-    CHECK(recorder);
-    if (recorder->ReleasableOpBytesUsed() >
-            shared_image_provider_->max_recorded_op_bytes() ||
-        recorder->ReleasableImageBytesUsed() >
-            shared_image_provider_->max_pinned_image_bytes()) [[unlikely]] {
-      FlushCanvas(FlushReason::kOther);
-    }
-  } else if (bitmap_provider_) {
-    if (Host()->IsPrinting() && bitmap_provider_->clear_frame()) {
-      return;
-    }
-    const MemoryManagedPaintRecorder* recorder = Recorder();
-    CHECK(recorder);
-    if (recorder->ReleasableOpBytesUsed() >
-            bitmap_provider_->max_recorded_op_bytes() ||
-        recorder->ReleasableImageBytesUsed() >
-            bitmap_provider_->max_pinned_image_bytes()) [[unlikely]] {
-      FlushCanvas(FlushReason::kOther);
-    }
-  }
-}
-
 std::optional<cc::PaintRecord> CanvasRenderingContext2D::FlushCanvas(
     FlushReason reason) {
   if (!canvas()) {
@@ -599,11 +541,24 @@ std::optional<cc::PaintRecord> CanvasRenderingContext2D::FlushCanvas(
                              bitmap_provider_.get(), reason);
 }
 
+void CanvasRenderingContext2D::DidFlushRecording(
+    const cc::PaintRecord& recording,
+    bool clear_frame,
+    FlushReason reason) {
+  bool want_to_print = (Host() && Host()->IsPrinting()) ||
+                       reason == FlushReason::kPrinting ||
+                       reason == FlushReason::kCanvasPushFrameWhilePrinting;
+  if (want_to_print && clear_frame) {
+    last_recording_ = recording;
+  } else {
+    last_recording_ = std::nullopt;
+  }
+}
+
 void CanvasRenderingContext2D::OnFlushForImage(
     cc::PaintImage::ContentId content_id) {
   if (shared_image_provider_ && !shared_image_provider_->IsSoftware()) {
-    if (shared_image_provider_->Recorder().getRecordingCanvas().IsCachingImage(
-            content_id)) {
+    if (Recorder()->getRecordingCanvas().IsCachingImage(content_id)) {
       FlushCanvas(FlushReason::kOther);
     }
     shared_image_provider_->OnFlushForImage(content_id);
@@ -681,6 +636,9 @@ bool CanvasRenderingContext2D::ResolveFont(const String& new_font) {
           element_font_description.SpecifiedSize());
       element_font_description.SetAdjustedSize(
           element_font_description.SpecifiedSize());
+      // Reset the orientation to avoid inheriting the vertical
+      // writing-mode/text-orientation from the <canvas> element.
+      element_font_description.SetOrientation(FontOrientation::kHorizontal);
 
       font_style_builder.SetFontDescription(element_font_description);
       const ComputedStyle* font_style = font_style_builder.TakeStyle();
@@ -754,9 +712,7 @@ void CanvasRenderingContext2D::PruneLocalFontCache(size_t target_size) {
 void CanvasRenderingContext2D::StyleDidChange(const ComputedStyle* old_style,
                                               const ComputedStyle& new_style) {
   if (old_style &&
-      (base::FeatureList::IsEnabled(blink::features::kCSSFontComparisonFix)
-           ? base::ValuesEquivalent(old_style->GetFont(), new_style.GetFont())
-           : old_style->GetFont() == new_style.GetFont())) {
+      base::ValuesEquivalent(old_style->GetFont(), new_style.GetFont())) {
     return;
   }
   PruneLocalFontCache(0);
@@ -838,16 +794,7 @@ CanvasRenderingContext2D::PaintRenderingResultsToSnapshot(
 
 const std::optional<cc::PaintRecord>&
 CanvasRenderingContext2D::GetLastRecording() {
-  if (!canvas()) {
-    return empty_recording_;
-  }
-  if (shared_image_provider_) {
-    return shared_image_provider_->LastRecording();
-  }
-  if (bitmap_provider_) {
-    return bitmap_provider_->LastRecording();
-  }
-  return empty_recording_;
+  return last_recording_;
 }
 
 bool CanvasRenderingContext2D::CanCreateResourceProvider() {
@@ -896,15 +843,6 @@ void CanvasRenderingContext2D::EnableAccelerationIfPossible() {
   }
 }
 
-void CanvasRenderingContext2D::PreFinalizeFrame() {
-  // Low-latency 2d canvases produce their frames after the resource gets single
-  // buffered.
-  // TODO(crbug.com/40280152): Analyze whether this call is redundant (i.e.,
-  // whether the CRP is guaranteed to always be present).
-  if (canvas() && canvas()->LowLatencyEnabled() && canvas()->IsDirty()) {
-    InitializeResourceProvider();
-  }
-}
 
 void CanvasRenderingContext2D::FinalizeFrame(FlushReason reason) {
   TRACE_EVENT0("blink", "CanvasRenderingContext2D::FinalizeFrame");
@@ -915,7 +853,12 @@ void CanvasRenderingContext2D::FinalizeFrame(FlushReason reason) {
   HTMLCanvasElement* host = canvas();
   CHECK(host);
 
-  FlushCanvas(reason);
+  if (RuntimeEnabledFeatures::Canvas2dDeferredFlushEnabled() &&
+      IsComposited() && reason == FlushReason::kCanvasPushFrame) {
+    // Flush is deferred to PrepareTransferableResource when composited.
+  } else {
+    FlushCanvas(reason);
+  }
   if (reason == FlushReason::kCanvasPushFrame) {
     if (host->IsDisplayed()) {
       // Make sure the GPU is never more than two animation frames behind.
@@ -1169,8 +1112,8 @@ UniqueFontSelector* CanvasRenderingContext2D::GetFontSelector() const {
 }
 
 void CanvasRenderingContext2D::SizeChanged() {
-  shared_image_provider_ = nullptr;
-  bitmap_provider_ = nullptr;
+  ResetResourceProvider();
+  ResetRecorder();
   did_fail_to_create_resource_provider_ = false;
 }
 
@@ -1182,8 +1125,8 @@ CanvasHibernationHandler* CanvasRenderingContext2D::GetHibernationHandler()
 void CanvasRenderingContext2D::Dispose() {
   FlushForImageListener::Get()->RemoveObserver(this);
   hibernation_handler_ = nullptr;
-  shared_image_provider_ = nullptr;
-  bitmap_provider_ = nullptr;
+  ResetResourceProvider();
+  ResetRecorder();
   CanvasRenderingContext::Dispose();
 }
 
@@ -1205,21 +1148,23 @@ void CanvasRenderingContext2D::CreateProvider() {
   // If using GPU compositing, try to create a SharedImage-backed provider if
   // either (a) using GPU raster or (b) using CPU raster and want to use
   // mappable SharedImage for Canvas2D.
-  // The layoutsubtree check is so that html-in-canvas uses the shared image
+  // The content=drawable check is so that html-in-canvas uses the shared image
   // codepath to enable same-frame updates. This could be changed in the future.
   if (is_gpu_compositing_enabled &&
       (use_gpu_raster || UseMappableSharedImagesForCanvas2D() ||
-       canvas()->layoutSubtree())) {
+       canvas()->IsContentDrawable())) {
     RasterMode raster_mode =
         use_gpu_raster ? RasterMode::kGPU : RasterMode::kCPU;
     gpu::SharedImageUsageSet shared_image_usage_flags =
         gpu::SHARED_IMAGE_USAGE_DISPLAY_READ;
 
     // Configure this SharedImage for scanout and concurrent read/write as
-    // appropriate.
-    bool low_latency_supported =
-        canvas()->LowLatencyEnabled() &&
-        LowLatencyUsageSupportedForCanvas2D(raster_mode);
+    // appropriate. Concurrent read/write only makes sense if raster writes are
+    // happening via the GPU.
+
+    bool low_latency_supported = canvas()->LowLatencyEnabled() &&
+                                 raster_mode == RasterMode::kGPU &&
+                                 LowLatencyUsageSupportedForCanvas2D();
     if (low_latency_supported || UseOverlaysForCanvas2D()) {
       shared_image_usage_flags |= gpu::SHARED_IMAGE_USAGE_SCANOUT;
       if (low_latency_supported) {
@@ -1249,6 +1194,11 @@ void CanvasRenderingContext2D::CreateProvider() {
         canvas()->Size(), format, alpha_type, color_space, hdr_metadata,
         canvas());
   }
+  if (shared_image_provider_ || bitmap_provider_) {
+    ConfigureRecorder(
+        canvas()->Size(),
+        shared_image_provider_ && shared_image_provider_->IsGraphite());
+  }
 }
 
 base::ByteSize CanvasRenderingContext2D::AllocatedBufferSize() const {
@@ -1257,6 +1207,9 @@ base::ByteSize CanvasRenderingContext2D::AllocatedBufferSize() const {
   }
   if (bitmap_provider_) {
     return bitmap_provider_->EstimatedSizeInBytes();
+  }
+  if (hibernation_handler_ && hibernation_handler_->IsHibernating()) {
+    return base::ByteSize(hibernation_handler_->memory_size());
   }
   return base::ByteSize();
 }
@@ -1320,11 +1273,13 @@ bool CanvasRenderingContext2D::InitializeResourceProvider() {
   }
 
   if (did_fail_to_create_resource_provider_) {
+    ResetRecorder();
     return false;
   }
 
   if (!canvas()->IsValidImageSize()) {
     did_fail_to_create_resource_provider_ = true;
+    ResetRecorder();
     if (!canvas()->Size().IsEmpty()) {
       LoseContext(CanvasRenderingContext::kInvalidCanvasSize);
     }
@@ -1349,6 +1304,7 @@ bool CanvasRenderingContext2D::InitializeResourceProvider() {
 void CanvasRenderingContext2D::ResetResourceProvider() {
   auto old_shared = std::move(shared_image_provider_);
   auto old_bitmap = std::move(bitmap_provider_);
+  last_recording_ = std::nullopt;
   if (canvas()) {
     canvas()->UpdateMemoryUsage();
   }
@@ -1372,17 +1328,12 @@ void CanvasRenderingContext2D::DropAndRecreateExistingResourceProvider() {
   if (!image) {
     return;
   }
-  std::unique_ptr<MemoryManagedPaintRecorder> recorder;
-  if (shared_image_provider_) {
-    recorder = shared_image_provider_->ReleaseRecorder();
-  } else {
-    recorder = bitmap_provider_->ReleaseRecorder();
-  }
   canvas()->ResetLayer();
   ResetResourceProvider();
 
   // Bail out if the context is lost.
   if (isContextLost() && !IsContextBeingRestored()) {
+    ResetRecorder();
     return;
   }
 
@@ -1395,10 +1346,9 @@ void CanvasRenderingContext2D::DropAndRecreateExistingResourceProvider() {
   if (shared_image_provider_) {
     shared_image_provider_->RestoreBackBuffer(
         image->PaintImageForCurrentFrame());
-    shared_image_provider_->SetRecorder(std::move(recorder));
+
   } else {
     bitmap_provider_->RestoreBackBuffer(image->PaintImageForCurrentFrame());
-    bitmap_provider_->SetRecorder(std::move(recorder));
   }
 
   canvas()->UpdateMemoryUsage();
@@ -1409,6 +1359,7 @@ void CanvasRenderingContext2D::RecreateResourceProvider() {
   CHECK(!shared_image_provider_ && !bitmap_provider_);
 
   if (did_fail_to_create_resource_provider_) {
+    ResetRecorder();
     return;
   }
 
@@ -1429,6 +1380,7 @@ void CanvasRenderingContext2D::RecreateResourceProvider() {
                                   CanvasResourceProviderType::kBitmap);
   } else {
     did_fail_to_create_resource_provider_ = true;
+    ResetRecorder();
     return;
   }
 
@@ -1465,10 +1417,9 @@ void CanvasRenderingContext2D::WakeUpFromHibernation() {
   builder.set_id(PaintImage::GetNextId());
   if (shared_image_provider_) {
     shared_image_provider_->RestoreBackBuffer(builder.TakePaintImage());
-    shared_image_provider_->SetRecorder(hibernation_handler->ReleaseRecorder());
+
   } else if (bitmap_provider_) {
     bitmap_provider_->RestoreBackBuffer(builder.TakePaintImage());
-    bitmap_provider_->SetRecorder(hibernation_handler->ReleaseRecorder());
   }
   // The hibernation image is no longer valid, clear it.
   hibernation_handler->Clear();
@@ -1485,7 +1436,11 @@ void CanvasRenderingContext2D::SetCanvas2DResourceProviderForTesting(
   canvas()->SetSize(size);
   hibernation_handler_ = std::make_unique<CanvasHibernationHandler>(*this);
   ResetResourceProvider();
+  ResetRecorder();
   shared_image_provider_ = std::move(provider);
+  if (shared_image_provider_) {
+    ConfigureRecorder(size, shared_image_provider_->IsGraphite());
+  }
 }
 
 void CanvasRenderingContext2D::SetBitmapProviderForTesting(
@@ -1495,7 +1450,11 @@ void CanvasRenderingContext2D::SetBitmapProviderForTesting(
   canvas()->SetSize(size);
   hibernation_handler_ = std::make_unique<CanvasHibernationHandler>(*this);
   ResetResourceProvider();
+  ResetRecorder();
   bitmap_provider_ = std::move(provider);
+  if (bitmap_provider_) {
+    ConfigureRecorder(size, /*is_graphite=*/false);
+  }
 }
 
 void CanvasRenderingContext2D::SetCanvas2DResourceProviderForTesting(
@@ -1505,6 +1464,7 @@ void CanvasRenderingContext2D::SetCanvas2DResourceProviderForTesting(
   canvas()->SetSize(size);
   hibernation_handler_ = std::make_unique<CanvasHibernationHandler>(*this);
   ResetResourceProvider();
+  ResetRecorder();
 }
 
 }  // namespace blink

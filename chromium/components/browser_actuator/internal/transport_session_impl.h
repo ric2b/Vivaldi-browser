@@ -6,21 +6,41 @@
 #define COMPONENTS_BROWSER_ACTUATOR_INTERNAL_TRANSPORT_SESSION_IMPL_H_
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "base/containers/flat_map.h"
+#include "base/functional/function_ref.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
+#include "base/thread_annotations.h"
+#include "base/time/time.h"
+#include "base/types/expected.h"
+#include "components/browser_actuator/public/common.h"
 #include "components/browser_actuator/public/transport_session.h"
 
 namespace browser_actuator {
 
+class ActuatorDownstreamMessage;
+class ActuatorDownstreamTypedPayload;
 class TransportChannel;
+class TransportHandler;
 
 // Implements TransportSession. Represents an active session instance between
 // the server and Chrome instance.
 class TransportSessionImpl : public TransportSession {
  public:
+  // Errors returned from the ProcessPayload method below.
+  enum class ProcessPayloadError {
+    kChannelDisconnected,
+    kNoFactoriesRegistered,
+    kHandlerInstantiationFailed,
+    kSessionNotFound,
+  };
+
   TransportSessionImpl(std::string_view session_id,
                        base::WeakPtr<TransportChannel> channel);
   ~TransportSessionImpl() override;
@@ -30,35 +50,99 @@ class TransportSessionImpl : public TransportSession {
 
   // TransportSession implementation.
   std::string_view GetSessionId() const override;
-  base::expected<void, SendMessageError> SendMessage(
+
+  base::expected<void, SendUpstreamMessageError> SendUpstreamMessage(
       PayloadType payload_type,
-      std::string_view payload) override;
+      const google::protobuf::MessageLite& message) override;
+
+  void OnMessage(PayloadType payload_type,
+                 const google::protobuf::MessageLite& message) override;
+
+  base::TimeTicks start_time() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return start_time_;
+  }
+
+  int64_t client_sequence_number() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return client_sequence_number_;
+  }
+
+  // Routes the serialized bytes of a downstream payload of a given
+  // `payload_type` to all active handlers registered to receive it. Handlers
+  // are lazily instantiated from the registry on the first message receipt for
+  // their payload_type, and each parses `serialized_payload` into its own
+  // concrete message type. See TransportHandler for why parsing belongs to the
+  // handler rather than to this layer.
+  base::expected<void, ProcessPayloadError> ProcessPayload(
+      PayloadType payload_type,
+      std::string_view serialized_payload);
+
+  // Processes a downstream message from the server by checking sequence numbers
+  // and routing payloads to registered handlers.
+  void ProcessDownstreamMessage(const ActuatorDownstreamMessage& message);
 
   // Last sequence number for the session received from the server, used for
   // message ordering
-  int64_t last_seen_sequence_number() const;
-  bool has_last_seen_sequence_number() const;
+  int64_t last_seen_sequence_number() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return last_seen_sequence_number_;
+  }
+  bool has_last_seen_sequence_number() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return last_seen_sequence_number_ > 0;
+  }
 
-  // Updates the last seen sequence number if the new sequence number is
-  // positive and strictly greater than the current sequence number.
-  void RecordServerSequenceNumber(int64_t seq);
+  // Returns true if the sequence number is positive and strictly greater than
+  // the current sequence number and was recorded.
+  [[nodiscard]] bool RecordServerSequenceNumber(int64_t seq);
 
-  int64_t client_sequence_number() const;
   // Increments the sequence number for the next outgoing message.
-  int64_t IncrementClientSequenceNumber();
+  int64_t IncrementClientSequenceNumber() {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return ++client_sequence_number_;
+  }
 
-  base::WeakPtr<TransportSessionImpl> GetWeakPtr();
-
-  // TODO(crbug.com/525542155): Add downstream capabilities and support setting
-  // server sequence numbers.
+  base::WeakPtr<TransportSessionImpl> GetWeakPtr() {
+    return weak_ptr_factory_.GetWeakPtr();
+  }
 
  private:
+  // Processes a single downstream typed payload.
+  // WARNING: may delete `this`, because a handler may destroy the session.
+  void ProcessTypedPayload(const ActuatorDownstreamTypedPayload& typed_payload);
+
+  // Resolves and instantiates the handlers registered for a given
+  // `payload_type`. If the factories for this payload type have not been
+  // instantiated yet for this session, they are resolved from the registry,
+  // instantiated, and added to the `routing_table_`.
+  base::expected<void, ProcessPayloadError> ResolveHandlersForType(
+      PayloadType payload_type);
+
+  // Helper to resolve handlers for `payload_type` and safely dispatch to them
+  // using a callback function.
+  base::expected<void, ProcessPayloadError> DispatchToHandlers(
+      PayloadType payload_type,
+      base::FunctionRef<void(TransportHandler*)> dispatch_fn);
+
   SEQUENCE_CHECKER(sequence_checker_);
   const std::string session_id_;
   base::WeakPtr<TransportChannel> channel_;
 
-  int64_t last_seen_sequence_number_ = 0;
-  int64_t client_sequence_number_ = 0;
+  const base::TimeTicks start_time_;
+  int64_t last_seen_sequence_number_ GUARDED_BY_CONTEXT(sequence_checker_) = 0;
+  int64_t client_sequence_number_ GUARDED_BY_CONTEXT(sequence_checker_) = 0;
+
+  // Map that holds ownership of all active `TransportHandler` instances for
+  // this session, keyed by their instantiating factory ID to guarantee a
+  // maximum of one handler per FactoryId is created.
+  base::flat_map<FactoryId, std::unique_ptr<TransportHandler>>
+      factory_handler_map_ GUARDED_BY_CONTEXT(sequence_checker_);
+
+  // Routing table mapping each incoming `PayloadType` to the pointers of the
+  // active handler instances that support it.
+  base::flat_map<PayloadType, std::vector<raw_ptr<TransportHandler>>>
+      routing_table_ GUARDED_BY_CONTEXT(sequence_checker_);
 
   base::WeakPtrFactory<TransportSessionImpl> weak_ptr_factory_{this};
 };

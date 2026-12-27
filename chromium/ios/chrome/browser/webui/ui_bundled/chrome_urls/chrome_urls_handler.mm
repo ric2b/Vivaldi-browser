@@ -11,7 +11,11 @@
 #import "components/commerce/core/commerce_constants.h"
 #import "components/optimization_guide/optimization_guide_internals/webui/url_constants.h"
 #import "components/prefs/pref_service.h"
+
+#if !defined(VIVALDI_BUILD)
 #import "components/private_ai/private_ai_internals/webui/url_constants.h"
+#endif // End Vivaldi
+
 #import "components/webui/chrome_urls/pref_names.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
@@ -27,7 +31,11 @@ bool IsWebUIInternal(std::string_view host) {
   return host == commerce::kChromeUICommerceInternalsHost ||
          host == optimization_guide_internals::
                      kChromeUIOptimizationGuideInternalsHost ||
+
+#if !defined(VIVALDI_BUILD)
          host == private_ai_internals::kChromeUIPrivateAiInternalsHost ||
+#endif // End Vivaldi
+
          host == kChromeUIDownloadInternalsHost ||
          host == kChromeUIInterstitialsHost ||
          host == kChromeUILocalStateHost || host == kChromeUIActorInternalsHost;

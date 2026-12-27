@@ -347,7 +347,8 @@ inline LayoutUnit ComputeInlineSizeForFragment(
       return MinMaxSizesResult(*override_min_max_sizes_for_test,
                                /* depends_on_block_constraints */ false);
     }
-    return node.ComputeMinMaxSizes(space.GetWritingMode(), type, space);
+    return node.ComputeMinMaxSizes(space.GetWritingMode(), type, space,
+                                   MinMaxSizesInput::Unconstrained());
   };
 
   return ComputeInlineSizeForFragment(space, node, border_padding,
@@ -714,14 +715,15 @@ MinMaxSizesResult ComputeMinAndMaxContentContribution(
     const ComputedStyle& parent_style,
     const BlockNode& child,
     const ConstraintSpace& space,
-    const MinMaxSizesFloatInput float_input = MinMaxSizesFloatInput());
+    const MinMaxSizesInput& input);
 
 // Similar to `ComputeMinAndMaxContentContribution` but ignores the writing mode
 // of the parent, and instead computes the contribution relative to the child's
 // own writing mode.
 MinMaxSizesResult ComputeMinAndMaxContentContributionForSelf(
     const BlockNode& child,
-    const ConstraintSpace& space);
+    const ConstraintSpace& space,
+    const MinMaxSizesInput& input);
 
 // Same as above, but allows a custom function to compute min/max sizes.
 MinMaxSizesResult ComputeMinAndMaxContentContributionForSelf(
@@ -763,6 +765,15 @@ void AddScrollbarFreeze(const BoxStrut& scrollbars_before,
                         WritingDirectionMode,
                         bool* freeze_horizontal,
                         bool* freeze_vertical);
+
+// Returns the offset that reflects a fragment across its container in one axis.
+LayoutUnit CalculateReverseChildOffset(
+    LayoutUnit offset,
+    LayoutUnit fragment_size,
+    LayoutUnit container_size,
+    LayoutUnit border_scrollbar_padding_start,
+    LayoutUnit margin_start,
+    LayoutUnit margin_end);
 
 }  // namespace blink
 

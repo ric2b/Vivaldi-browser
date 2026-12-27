@@ -12,6 +12,7 @@
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/views/autofill/autofill_bubble_utils.h"
 #include "chrome/browser/ui/views/autofill/payments/dialog_view_ids.h"
 #include "chrome/browser/ui/views/chrome_layout_provider.h"
 #include "chrome/browser/ui/views/chrome_typography.h"
@@ -195,40 +196,61 @@ views::Textfield& LabeledTextfieldWithErrorMessage::GetInputTextField() const {
   return *input;
 }
 
-void LabeledTextfieldWithErrorMessage::SetErrorState(bool is_valid) {
+void LabeledTextfieldWithErrorMessage::MaybeShowError() {
   CHECK(input);
-  is_valid_input = is_valid;
-  input->SetInvalid(!is_valid);
+  const bool show_error = !input->GetText().empty() && !is_valid_input;
+  input->SetInvalid(show_error);
   if (error_label) {
-    error_label->SetVisible(!is_valid);
+    error_label->SetVisible(show_error);
+    if (show_error) {
+      error_label->GetViewAccessibility().AnnouncePolitely(
+          error_label->GetText());
+    }
   }
   if (error_label_placeholder) {
-    error_label_placeholder->SetVisible(is_valid);
+    error_label_placeholder->SetVisible(!show_error);
   }
 }
 
-void LabeledTextfieldWithErrorMessage::MaybeAnnounceError() {
-  if (!GetInputTextField().GetText().empty() && !is_valid_input) {
-    error_label->GetViewAccessibility().AnnouncePolitely(
-        error_label->GetText());
+void LabeledTextfieldWithErrorMessage::HideError() {
+  CHECK(input);
+  input->SetInvalid(false);
+  if (error_label) {
+    error_label->SetVisible(false);
+  }
+  if (error_label_placeholder) {
+    error_label_placeholder->SetVisible(true);
   }
 }
 
 ui::ImageModel GetProfileAvatar(const AccountInfo& account_info) {
-  // Get the user avatar icon.
-  gfx::Image account_avatar = account_info.account_image;
-
-  // Check if the avatar is empty, and if so, replace it with a placeholder.
-  if (account_avatar.IsEmpty()) {
-    account_avatar = ui::ResourceBundle::GetSharedInstance().GetImageNamed(
-        profiles::GetPlaceholderAvatarIconResourceID());
-  }
+  // Get the user avatar icon. If the avatar is empty, replace it with a
+  // placeholder.
+  gfx::Image account_avatar = account_info.GetAvatarImage().value_or(
+      ui::ResourceBundle::GetSharedInstance().GetImageNamed(
+          profiles::GetPlaceholderAvatarIconResourceID()));
 
   int avatar_size = views::TypographyProvider::Get().GetLineHeight(
       views::style::CONTEXT_DIALOG_BODY_TEXT, views::style::STYLE_SECONDARY);
 
   return ui::ImageModel::FromImage(profiles::GetSizedAvatarIcon(
       account_avatar, avatar_size, avatar_size, profiles::SHAPE_CIRCLE));
+}
+
+std::unique_ptr<views::BoxLayoutView> CreateUserAvatarAndEmailView(
+    const std::u16string& user_email,
+    const ui::ImageModel& user_avatar) {
+  return views::Builder<views::BoxLayoutView>()
+      .SetOrientation(views::BoxLayout::Orientation::kHorizontal)
+      .SetBetweenChildSpacing(ChromeLayoutProvider::Get()->GetDistanceMetric(
+          DISTANCE_RELATED_CONTROL_HORIZONTAL_SMALL))
+      .SetID(DialogViewId::USER_INFORMATION_VIEW)
+      .AddChildren(views::Builder<views::ImageView>().SetImage(user_avatar),
+                   views::Builder<views::Label>()
+                       .SetText(user_email)
+                       .SetTextContext(CONTEXT_DIALOG_BODY_TEXT_SMALL)
+                       .SetTextStyle(views::style::STYLE_SECONDARY))
+      .Build();
 }
 
 TitleWithIconAfterLabelView::TitleWithIconAfterLabelView(
@@ -315,45 +337,15 @@ std::unique_ptr<views::View> CreateLegalMessageView(
     const std::u16string& user_email,
     const ui::ImageModel& user_avatar,
     base::RepeatingCallback<void(const GURL&)> callback) {
-  auto result = views::Builder<views::BoxLayoutView>()
-                    .SetOrientation(views::BoxLayout::Orientation::kVertical)
-                    .SetBetweenChildSpacing(
-                        ChromeLayoutProvider::Get()->GetDistanceMetric(
-                            DISTANCE_RELATED_CONTROL_VERTICAL_SMALL))
-                    .Build();
-  for (const LegalMessageLine& line : legal_message_lines) {
-    auto label = views::Builder<views::StyledLabel>()
-                     .SetText(line.text())
-                     .SetTextContext(CONTEXT_DIALOG_BODY_TEXT_SMALL)
-                     .SetDefaultTextStyle(views::style::STYLE_SECONDARY)
-                     .Build();
-    for (const LegalMessageLine::Link& link : line.links()) {
-      label->AddStyleRange(link.range,
-                           views::StyledLabel::RangeStyleInfo::CreateForLink(
-                               base::BindRepeating(callback, link.url)));
-    }
-    result->AddChildView(std::move(label));
-  }
-
+  auto result =
+      CreateLegalMessageView(legal_message_lines, std::move(callback));
   if (user_email.empty() || user_avatar.IsEmpty()) {
     return result;
   }
 
   // Extra child view for user identity information including the avatar and
   // the email.
-  result->AddChildView(
-      views::Builder<views::BoxLayoutView>()
-          .SetOrientation(views::BoxLayout::Orientation::kHorizontal)
-          .SetBetweenChildSpacing(
-              ChromeLayoutProvider::Get()->GetDistanceMetric(
-                  DISTANCE_RELATED_CONTROL_HORIZONTAL_SMALL))
-          .SetID(DialogViewId::USER_INFORMATION_VIEW)
-          .AddChildren(views::Builder<views::ImageView>().SetImage(user_avatar),
-                       views::Builder<views::Label>()
-                           .SetText(user_email)
-                           .SetTextContext(CONTEXT_DIALOG_BODY_TEXT_SMALL)
-                           .SetTextStyle(views::style::STYLE_SECONDARY))
-          .Build());
+  result->AddChildView(CreateUserAvatarAndEmailView(user_email, user_avatar));
   return result;
 }
 

@@ -35,18 +35,16 @@ import("../../scripts/dawn_overrides_with_defaults.gni")
 import("//build_overrides/build.gni")
 import("${dawn_root}/scripts/dawn_nocompile.gni")
 
-# Use Chromium's dcheck_always_on when available so that we respect it when
-# running tests on the GPU builders
-if (build_with_chromium) {
-  import("//build/config/dcheck_always_on.gni")
-} else {
-  dcheck_always_on = false
-}
+import("//build/config/dcheck_always_on.gni")
+import("//build/config/sanitizers/sanitizers.gni")
 
-if (build_with_chromium) {
-  import("//build/config/sanitizers/sanitizers.gni")
-} else {
-  use_fuzzing_engine = false
+# When embedded by Chrome, partition_alloc and the dangling pointer detector
+# are already initialized. Dawn shouldn't attempt to initialize them again. This
+# variable is useful to avoid double initialization of the library.
+dawn_enable_partition_alloc = false
+if (dawn_standalone && defined(dawn_partition_alloc_dir)) {
+  import("//build_overrides/partition_alloc.gni")
+  dawn_enable_partition_alloc = enable_dangling_raw_ptr_checks_default
 }
 
 # Centralized config for -Weverything and its suppressions.
@@ -69,8 +67,14 @@ config("dawn_warnings") {
            "dawn_weverything requires clang in a standalone build.")
   }
 
+  # TODO(https://crbug.com/404297941): Disable warning-suppression-mappings
+  # configuration because the ICECC build doesn't distribute the
+  # warning_suppression.txt file to other ICECC nodes. As a result, the nodes
+  # cannot locate the file during target compilation. Therefore, we are
+  # disabling the warning-suppression-mappings configuration for ICECC builds
+  # for now.
   # If we're not using Clang, then we don't touch any warning config.
-  if (is_clang) {
+  if (is_clang && cc_wrapper != "icecc") {
     ### In dawn_standalone, first, enable the base set of warnings.
     if (dawn_standalone) {
       if (dawn_weverything) {
@@ -187,13 +191,6 @@ config("dawn_warnings") {
 
     # TODO(https://crbug.com/523358231): Enable more warnings.
 
-    # P0. Most likely to help with hardening.
-    cflags += [
-      # Arithmetic
-      "-Wno-implicit-float-conversion",
-      "-Wno-implicit-int-conversion",
-    ]
-
     # P1. Likely to help with hardening.
     cflags += [
       # Thread safety (https://crbug.com/529895490)
@@ -207,7 +204,6 @@ config("dawn_warnings") {
     # P2. Might help with hardening.
     cflags += [
       "-Wno-float-equal",
-      "-Wno-non-virtual-dtor",
       "-Wno-undefined-func-template",
       "-Wno-unused-parameter",
 
@@ -216,10 +212,7 @@ config("dawn_warnings") {
       # -Wlifetime-safety-lifetimebound-violation) are not yet mapped to
       # toggleable warning flags, so we suppress the entire group and disable
       # the analysis pass.
-      "-Wno-lifetime-safety",
       "-Wno-lifetime-safety-all",
-      "-Xclang=-fno-lifetime-safety-inference",
-      "-Xclang=-fno-experimental-lifetime-safety-tu-analysis",
     ]
 
     # P3. Checks that could be nice but probably don't help with hardening.
@@ -317,8 +310,13 @@ config("internal_config") {
     configs += [ ":raw_ptr_check" ]
   }
 
-  if (dawn_always_assert || dcheck_always_on || is_debug ||
-      use_fuzzing_engine) {
+  # Use Chromium's dcheck_always_on when available so that we respect it when
+  # running tests on the GPU builders. If we are not building with Chromium, we
+  # ignore dcheck_always_on and rely on either dawn_always_assert or the build
+  # type (is_debug) to enable asserts.
+  if (dawn_always_assert ||
+      (build_with_chromium && (dcheck_always_on || use_fuzzing_engine)) ||
+      is_debug) {
     defines += [ "DAWN_ENABLE_ASSERTS" ]
   }
 
@@ -365,6 +363,7 @@ static_library("utils") {
   }
 
   public_configs = [ ":internal_config" ]
+  public_deps = [ "${dawn_root}/src/dawn/partition_alloc:raw_ptr" ]
 }
 
 source_set("crash_handler") {
@@ -376,6 +375,7 @@ source_set("crash_handler") {
   public_deps = [ "${dawn_abseil_dir}:absl" ]
 }
 
+# Negative compile tests. See dawn_nocompile_source_set for how to write these.
 dawn_nocompile_source_set("nocompile_sources") {
   deps = [ ":utils" ]
   sources = [
@@ -397,6 +397,7 @@ source_set("unittests") {
     ":gmock_and_gtest",
     ":nocompile_sources",
     ":utils",
+    "${dawn_abseil_dir}:absl",
     "${dawn_root}/src/dawn/partition_alloc:raw_ptr",
   ]
 
@@ -408,11 +409,26 @@ source_set("unittests") {
     "typed_integer_tests.cc",
     "underlying_type_tests.cc",
   ]
+
+  if (dawn_enable_partition_alloc) {
+    sources += [ "raw_span_tests.cc" ]
+  }
 }
 
 ###############################################################################
 # Gtest Gmock - Handle building inside and outside of Chromium.
 ###############################################################################
+config("gtest_warnings_config") {
+  if (is_clang) {
+    cflags_cc = [
+      "-Wno-deprecated-copy-with-dtor",
+      "-Wno-sign-conversion",
+      "-Wno-ms-bitfield-padding",
+      "-Wno-zero-as-null-pointer-constant",
+    ]
+    cflags_objcc = cflags_cc
+  }
+}
 
 # When building outside of Chromium we need to define our own targets for GTest
 # and GMock. However when compiling inside of Chromium we need to reuse the
@@ -432,56 +448,23 @@ if (build_with_chromium) {
     ]
   }
 } else {
-  # When we aren't in Chromium we define out own targets based on the location
-  # of the googletest repo.
-  googletest_dir = dawn_googletest_dir
-
-  config("gtest_config") {
-    include_dirs = [
-      "${googletest_dir}/googletest",
-      "${googletest_dir}/googletest/include",
-    ]
-  }
-
-  static_library("gtest") {
-    testonly = true
-    sources = [ "${googletest_dir}/googletest/src/gtest-all.cc" ]
-    public_configs = [ ":gtest_config" ]
-  }
-
-  config("gmock_config") {
-    include_dirs = [
-      "${googletest_dir}/googlemock",
-      "${googletest_dir}/googlemock/include",
-      "${googletest_dir}/googletest/include",
-    ]
-    if (dawn_standalone && is_clang) {
-      cflags = [
-        # gmock emits deprecated-copy-dtor warnings when using
-        # ::testing::Combine
-        "-Wno-deprecated-copy-dtor",
-      ]
-    }
-  }
-
-  static_library("gmock") {
-    testonly = true
-    sources = [ "${googletest_dir}/googlemock/src/gmock-all.cc" ]
-    public_configs = [ ":gmock_config" ]
-  }
-
+  # When we aren't in Chromium we use the targets defined in
+  # //third_party/googletest
   group("gmock_and_gtest_only") {
     testonly = true
     public_deps = [
-      ":gmock",
-      ":gtest",
+      "//third_party/googletest:gmock",
+      "//third_party/googletest:gtest",
     ]
   }
 
-  static_library("gmock_main") {
+  group("gmock_main") {
     testonly = true
-    sources = [ "${googletest_dir}/googlemock/src/gmock_main.cc" ]
-    public_deps = [ ":gmock_and_gtest_only" ]
+    public_deps = [
+      "//third_party/googletest:gmock",
+      "//third_party/googletest:gmock_main",
+    ]
+    public_configs = [ ":gtest_warnings_config" ]
   }
 }
 
@@ -492,6 +475,8 @@ source_set("gmock_and_gtest") {
 
   # Dawn's gtest utils.
   sources = [ "gtest.h" ]
+
+  public_configs = [ ":gtest_warnings_config" ]
 }
 
 ###############################################################################
@@ -505,15 +490,20 @@ source_set("gmock_and_gtest") {
 #   plugin_arguments: List of arguments to pass to the plugin.
 template("clang_plugin") {
   config(target_name) {
+    # -Xclang=arg is mishandled by clang-tidy, so have to use the two-arg style.
     cflags = [
-      "-Xclang=-add-plugin",
-      "-Xclang=${invoker.plugin}",
+      "-Xclang",
+      "-add-plugin",
+      "-Xclang",
+      "${invoker.plugin}",
     ]
 
     foreach(flag, invoker.plugin_arguments) {
       cflags += [
-        "-Xclang=-plugin-arg-${invoker.plugin}",
-        "-Xclang=${flag}",
+        "-Xclang",
+        "-plugin-arg-${invoker.plugin}",
+        "-Xclang",
+        "${flag}",
       ]
     }
   }

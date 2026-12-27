@@ -6,6 +6,7 @@
 
 #import "base/time/time.h"
 #import "ios/chrome/browser/omnibox/public/omnibox_ui_features.h"
+#import "ios/chrome/browser/omnibox/ui/popup/omnibox_popup_util.h"
 #import "ios/chrome/browser/omnibox/ui/popup/omnibox_popup_view_controller.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
@@ -15,11 +16,10 @@
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
-#import "ui/base/device_form_factor.h"
-#import "ui/gfx/ios/uikit_util.h"
 
 // Vivaldi
 #import "app/vivaldi_apptools.h"
+#import "ui/base/device_form_factor.h"
 
 using vivaldi::IsVivaldiRunning;
 // End Vivaldi
@@ -126,15 +126,13 @@ const CGFloat vPopupContainerCornerRadius = 8;
     _popupContainerView.overrideUserInterfaceStyle = userInterfaceStyle;
     viewController.overrideUserInterfaceStyle = userInterfaceStyle;
 
-    if (IsComposeboxIOSEnabled()) {
-      if ([self.delegate
-              respondsToSelector:@selector(popupDidInitializePresenter:)]) {
-        [self.delegate popupDidInitializePresenter:self];
-      }
+    if ([self.delegate
+            respondsToSelector:@selector(popupDidInitializePresenter:)]) {
+      [self.delegate popupDidInitializePresenter:self];
     }
-    if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
-        _popupContainerView.backgroundColor =
-            [UIColor colorNamed:kPrimaryBackgroundColor];
+    if (ShouldApplyOmniboxPopoutLayout(_popupContainerView.traitCollection)) {
+      _popupContainerView.backgroundColor =
+          [UIColor colorNamed:kPrimaryBackgroundColor];
     } else {
       _popupContainerView.backgroundColor =
           [self.delegate popupBackgroundColorForPresenter:self];
@@ -143,14 +141,14 @@ const CGFloat vPopupContainerCornerRadius = 8;
     _popupContainerView.translatesAutoresizingMaskIntoConstraints = NO;
     viewController.view.translatesAutoresizingMaskIntoConstraints = NO;
 
-    if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
+    if (ShouldApplyOmniboxPopoutLayout(_popupContainerView.traitCollection)) {
       self.viewController.view.layer.masksToBounds = YES;
 
       AddSameConstraints(viewController.view, _popupContainerView);
     } else {
-      AddSameConstraintsToSides(viewController.view, _popupContainerView,
-                                LayoutSides::kLeading | LayoutSides::kTrailing |
-                                    LayoutSides::kBottom);
+      AddSameConstraintsToSides(
+          viewController.view, _popupContainerView,
+          LayoutSides::kBottom | LayoutSides::kHorizontal);
       _popupTopConstraint = [viewController.view.topAnchor
           constraintEqualToAnchor:_popupContainerView.topAnchor];
       _popupTopConstraint.active = YES;
@@ -165,7 +163,8 @@ const CGFloat vPopupContainerCornerRadius = 8;
   if (!popupHasContent && popupIsOnscreen) {
     // If intrinsic size is 0 and popup is onscreen, we want to remove the
     // popup view.
-    if (ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_TABLET) {
+    if (!ShouldApplyOmniboxPopoutLayout(
+            self.popupContainerView.traitCollection)) {
       self.bottomConstraintPhone.active = NO;
     }
 
@@ -231,20 +230,19 @@ const CGFloat vPopupContainerCornerRadius = 8;
 }
 
 - (void)updatePopupConstraints {
-    BOOL showRegularLayout =
-        IsRegularXRegularSizeClass(self.popupContainerView.traitCollection);
-    if (IsComposeboxIpadEnabled() &&
-        _presentationContext == OmniboxPresentationContext::kComposebox) {
-      self.bottomConstraintComposeboxRegular.active = showRegularLayout;
+  BOOL showRegularLayout =
+      ShouldApplyOmniboxPopoutLayout(self.popupContainerView.traitCollection);
+  if (_presentationContext == OmniboxPresentationContext::kComposebox) {
+    self.bottomConstraintComposeboxRegular.active = showRegularLayout;
+    self.bottomConstraintPhone.active = !showRegularLayout;
+  } else {
+    if (showRegularLayout) {
       self.bottomConstraintPhone.active = !showRegularLayout;
+      self.heightConstraintTablet.active = showRegularLayout;
     } else {
-      if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
-        self.bottomConstraintPhone.active = !showRegularLayout;
-        self.heightConstraintTablet.active = showRegularLayout;
-      } else {
-        self.bottomConstraintPhone.active = YES;
-      }
+      self.bottomConstraintPhone.active = YES;
     }
+  }
 }
 
 // Sets the additional vertical content inset for the suggestion list.
@@ -305,21 +303,28 @@ const CGFloat vPopupContainerCornerRadius = 8;
 
 // Updates the popup's view layer.
 - (void)updatePopupLayer {
-  if (ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_TABLET) {
-    return;
-  }
-
-  _popupContainerView.layer.masksToBounds = NO;
-
   BOOL showRegularLayout =
-      IsRegularXRegularSizeClass(self.popupContainerView.traitCollection);
+      ShouldApplyOmniboxPopoutLayout(self.popupContainerView.traitCollection);
 
+  _popupContainerView.layer.masksToBounds = !showRegularLayout;
   _popupContainerView.layer.cornerRadius = showRegularLayout ? 16 : 0;
-  _popupContainerView.layer.shadowColor = UIColor.blackColor.CGColor;
-  _popupContainerView.layer.shadowRadius = 60;
-  _popupContainerView.layer.shadowOffset = CGSizeMake(0, 10);
-  _popupContainerView.layer.shadowOpacity = 0.2;
   self.viewController.view.layer.cornerRadius = showRegularLayout ? 16 : 0;
+
+  if (showRegularLayout) {
+    _popupContainerView.layer.shadowColor = UIColor.blackColor.CGColor;
+    _popupContainerView.layer.shadowRadius = 60;
+    _popupContainerView.layer.shadowOffset = CGSizeMake(0, 10);
+    _popupContainerView.layer.shadowOpacity = 0.2;
+    _popupContainerView.backgroundColor =
+        [UIColor colorNamed:kPrimaryBackgroundColor];
+  } else {
+    _popupContainerView.layer.shadowColor = nil;
+    _popupContainerView.layer.shadowRadius = 0;
+    _popupContainerView.layer.shadowOffset = CGSizeZero;
+    _popupContainerView.layer.shadowOpacity = 0;
+    _popupContainerView.backgroundColor =
+        [self.delegate popupBackgroundColorForPresenter:self];
+  }
 }
 
 // Updates and activates the constraints based on the popup's current view state
@@ -331,7 +336,7 @@ const CGFloat vPopupContainerCornerRadius = 8;
   // to defocus the omnibox.
   self.heightConstraintTablet = [popup.heightAnchor
       constraintLessThanOrEqualToAnchor:popup.superview.heightAnchor
-                             multiplier:IsComposeboxIpadEnabled() ? 1 : 0.7];
+                             multiplier:1];
 
   // Vivaldi: We would prefer not to take full height for phone form factor.
   // This means only height based on suggested contents will be covered by
@@ -350,8 +355,7 @@ const CGFloat vPopupContainerCornerRadius = 8;
     self.popupContainerView.layer.maskedCorners =
         kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
   } else { // Vivaldi
-  if (IsComposeboxIpadEnabled() &&
-      _presentationContext == OmniboxPresentationContext::kComposebox) {
+  if (_presentationContext == OmniboxPresentationContext::kComposebox) {
     // Constraints the popup bottom to its container superview so composebox for
     // large size class is a completely containerized popup. Otherwise, the
     // iphone fullscreen layout will be used.
@@ -365,11 +369,11 @@ const CGFloat vPopupContainerCornerRadius = 8;
         [popup.bottomAnchor constraintEqualToAnchor:popup.superview.bottomAnchor
                                            constant:-offset];
   } else {
-    BOOL tabletFormFactor =
-        ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET;
+    BOOL showPopoutLayout =
+        ShouldApplyOmniboxPopoutLayout(self.popupContainerView.traitCollection);
 
     // Bottom constraints.
-    if (tabletFormFactor) {
+    if (showPopoutLayout) {
       BOOL paddingAmmount =
           _presentationContext == OmniboxPresentationContext::kLensOverlay
               ? 0
@@ -414,9 +418,9 @@ const CGFloat vPopupContainerCornerRadius = 8;
   NSMutableArray<NSLayoutConstraint*>* constraintsToActivate =
       [NSMutableArray arrayWithObject:_popupContainerTopConstraint];
 
-  BOOL regularXRegularSizeClass =
-      IsRegularXRegularSizeClass(self.popupContainerView.traitCollection);
-  if (regularXRegularSizeClass && self.topOmniboxGuide) {
+  BOOL showPopoutLayout =
+      ShouldApplyOmniboxPopoutLayout(self.popupContainerView.traitCollection);
+  if (showPopoutLayout && self.topOmniboxGuide) {
     NSLayoutConstraint* leadingConstraint = [popup.leadingAnchor
         constraintEqualToAnchor:self.topOmniboxGuide.leadingAnchor
                        constant:-16];

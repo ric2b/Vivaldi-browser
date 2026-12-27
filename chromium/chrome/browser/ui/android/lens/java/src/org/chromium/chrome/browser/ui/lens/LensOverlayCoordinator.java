@@ -63,6 +63,8 @@ public class LensOverlayCoordinator implements UserData {
 
     private static final String LENS_OVERLAY_JS_BRIDGE_NAME = "lensOverlay";
 
+    private static final String LENS_OVERLAY_URL = "chrome-untrusted://lens-overlay/";
+
     /**
      * Returns whether the WebUI implementation of the Lens Overlay is enabled via feature params.
      */
@@ -73,30 +75,6 @@ public class LensOverlayCoordinator implements UserData {
                         LensSupportStatusHelper.LENS_OVERLAY_IMPL_TYPE);
         return LensSupportStatusHelper.LENS_OVERLAY_IMPL_WEBUI.equals(implType);
     }
-
-    private static final String LENS_OVERLAY_DEFAULT_HTML =
-            """
-            <!DOCTYPE html>
-            <html>
-            <head>
-            <style>
-              html, body {
-                align-items: center;
-                display: flex;
-                font-family: sans-serif;
-                height: 100vh;
-                justify-content: center;
-                margin: 0;
-                padding: 0;
-                width: 100vw;
-              }
-            </style>
-            </head>
-            <body onclick="lensOverlay.close()" role="dialog" aria-label="Lens Overlay Placeholder">
-              <h1>Lens Overlay Placeholder: Click to dismiss.</h1>
-            </body>
-            </html>
-            """;
 
     private final Tab mTab;
     private long mNativeLensOverlayControllerAndroid;
@@ -154,7 +132,10 @@ public class LensOverlayCoordinator implements UserData {
         // - If capture fails to start, start() returns failure immediately.
         // - If capture fails asynchronously (e.g., GPU crash), onCaptureError() is called.
         if (!LensOverlayCoordinatorJni.get()
-                .showUI(mNativeLensOverlayControllerAndroid, invocationSource)) {
+                .showUI(
+                        mNativeLensOverlayControllerAndroid,
+                        invocationSource,
+                        isWebUiImplementationEnabled())) {
             Log.e(TAG, "Failed to show Lens Overlay UI");
             setShowing(false);
             return false;
@@ -299,12 +280,7 @@ public class LensOverlayCoordinator implements UserData {
                 new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        mOverlayWebContents
-                .getNavigationController()
-                .loadUrl(
-                        new LoadUrlParams(
-                                "data:text/html;charset=utf-8,"
-                                        + Uri.encode(LENS_OVERLAY_DEFAULT_HTML)));
+        mOverlayWebContents.getNavigationController().loadUrl(new LoadUrlParams(LENS_OVERLAY_URL));
         return true;
     }
 
@@ -406,6 +382,33 @@ public class LensOverlayCoordinator implements UserData {
         return window.getIntentRequestTracker();
     }
 
+    void addWebUiDebugString(String s) {
+        if (mOverlayWebContents != null) {
+            String jsFormat =
+                    """
+                    const el = document.getElementById('div-debug');
+                    const div = document.createElement('div');
+                    div.textContent = '%s';
+                    el.appendChild(div);
+                    """;
+            // TODO(crbug.com/538670163): Move this to a proper file. Note that the text replacement
+            // below is for convenience, but not robust (e.g., it does not escape "</script>"
+            // literal, which on a browser would premature end a "<script>" block.
+            String js = String.format(jsFormat, s.replace("\\", "\\\\").replace("'", "\\'"));
+            mOverlayWebContents.evaluateJavaScript(js, null);
+        }
+    }
+
+    /**
+     * Called by the C++ controller when the backend responds with the processed objects. This is a
+     * temporary tracer bullet to verify the data pipeline.
+     */
+    @CalledByNative
+    void onObjectsReceived(int objectCount) {
+        ThreadUtils.assertOnUiThread();
+        addWebUiDebugString("Received Backend Objects: " + objectCount);
+    }
+
     @NativeMethods
     interface Natives {
         long init(
@@ -414,7 +417,8 @@ public class LensOverlayCoordinator implements UserData {
 
         boolean showUI(
                 long nativeLensOverlayControllerAndroid,
-                @LensOverlayInvocationSource int invocationSource);
+                @LensOverlayInvocationSource int invocationSource,
+                boolean useWebUi);
 
         void destroy(long nativeLensOverlayControllerAndroid);
     }

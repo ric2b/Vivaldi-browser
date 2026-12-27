@@ -3,48 +3,22 @@
 // found in the LICENSE file.
 
 import {assert} from 'chai';
+import sinon from 'sinon';
 
-import {describeWithEnvironment} from '../../testing/EnvironmentHelpers.js';
-import {createSettingsForTest} from '../../testing/SettingsHelpers.js';
+import * as Platform from '../../core/platform/platform.js';
+import {createSettingsForTest, setupSettingsHooks} from '../../testing/SettingsHelpers.js';
 import * as EmulationModel from '../emulation/emulation.js';
 
-const BASE_URL = new URL('../../../front_end/emulated_devices/', import.meta.url).toString();
+describe('emulatedDevices', () => {
+  setupSettingsHooks();
 
-describe('EmulatedDevices can compute CSS image URLs', () => {
-  it('as regular string', () => {
-    const regularString = 'no url here';
-    assert.strictEqual(regularString, EmulationModel.EmulatedDevices.computeRelativeImageURL(regularString));
+  beforeEach(() => {
+    sinon.stub(Platform.HostRuntime.HOST_RUNTIME, 'getUserAgent').returns('Mozilla/5.0 HeadlessChrome/120.0.0.0');
   });
 
-  it('with empty @url', () => {
-    assert.strictEqual(BASE_URL, EmulationModel.EmulatedDevices.computeRelativeImageURL('@url()'));
+  afterEach(() => {
+    sinon.restore();
   });
-
-  it('with single file', () => {
-    assert.strictEqual(`${BASE_URL}file.js`, EmulationModel.EmulatedDevices.computeRelativeImageURL('@url(file.js)'));
-  });
-
-  it('with surrounding text', () => {
-    assert.strictEqual(
-        `before ${BASE_URL}long/path/to/the/file.png after`,
-        EmulationModel.EmulatedDevices.computeRelativeImageURL('before @url(long/path/to/the/file.png) after'));
-  });
-
-  it('with multiple URLs', () => {
-    assert.strictEqual(
-        `${BASE_URL}first.png ${BASE_URL}second.gif`,
-        EmulationModel.EmulatedDevices.computeRelativeImageURL('@url(first.png) @url(second.gif)'));
-  });
-
-  it('with multiple URLs with text around', () => {
-    assert.strictEqual(
-        `a lot of ${BASE_URL}stuff in a ${BASE_URL}singleline and more url() @@url (not/a/resource.gif)`,
-        EmulationModel.EmulatedDevices.computeRelativeImageURL(
-            'a lot of @url(stuff) in a @url(single)line and more url() @@url (not/a/resource.gif)'));
-  });
-});
-
-describeWithEnvironment('emulatedDevices', () => {
   it('before parsing, all Chrome UAs all have %s placeholder for major version patching', () => {
     const devices = EmulationModel.EmulatedDevices.EmulatedDevicesList.rawEmulatedDevicesForTest();
     const chromeRawDevices = devices.filter(d => d['user-agent'].includes(' Chrome/'));
@@ -88,7 +62,6 @@ describeWithEnvironment('emulatedDevices', () => {
     rawDevice['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
       'safe-area-insets': {left: 0, top: 59, right: 0, bottom: 34},
     }];
 
@@ -108,7 +81,6 @@ describeWithEnvironment('emulatedDevices', () => {
     rawDevice['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
     }];
 
     const device = EmulationModel.EmulatedDevices.EmulatedDevice.fromJSONV1(rawDevice);
@@ -122,7 +94,6 @@ describeWithEnvironment('emulatedDevices', () => {
     withSafeArea['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
       'safe-area-insets': {left: 1, top: 2, right: 3, bottom: 4},
     }];
     const parsed = EmulationModel.EmulatedDevices.EmulatedDevice.fromJSONV1(withSafeArea);
@@ -135,7 +106,6 @@ describeWithEnvironment('emulatedDevices', () => {
     withoutSafeArea['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
     }];
     const parsedPlain = EmulationModel.EmulatedDevices.EmulatedDevice.fromJSONV1(withoutSafeArea);
     assert.exists(parsedPlain);
@@ -148,7 +118,6 @@ describeWithEnvironment('emulatedDevices', () => {
     rawDevice['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
       'safe-area-insets': {left: 0, top: 59, right: 0, bottom: 34, topMax: 59, bottomMax: 34},
     }];
 
@@ -163,7 +132,6 @@ describeWithEnvironment('emulatedDevices', () => {
     rawDevice['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
       cutout: {shape: 'pill', x: 153, y: 11, width: 125, height: 37, 'border-radius': 19},
     }];
 
@@ -188,7 +156,6 @@ describeWithEnvironment('emulatedDevices', () => {
     rawDevice['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
       cutout: {shape: 'notch', x: 114, y: 0, width: 162, height: 34, 'upper-radius': 5, 'lower-radius': 22},
     }];
 
@@ -215,7 +182,6 @@ describeWithEnvironment('emulatedDevices', () => {
     rawDevice['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
       cutout: {shape: 'circle', x: 162, y: 0, width: 37, height: 58, cx: 180, cy: 29, radius: 14},
     }];
 
@@ -243,7 +209,6 @@ describeWithEnvironment('emulatedDevices', () => {
     rawDevice['modes'] = [{
       title: 'default',
       orientation: 'vertical',
-      insets: {left: 0, top: 0, right: 0, bottom: 0},
       cutout: {shape: 'rectangle', x: 126, y: 0, width: 141, height: 45},
     }];
 
@@ -261,4 +226,29 @@ describeWithEnvironment('emulatedDevices', () => {
     assert.deepEqual(json.modes[0].cutout, {shape: 'rectangle', x: 126, y: 0, width: 141, height: 45});
   });
 
+  it('correctly categorizes devices into form factors', () => {
+    const phoneDevice = new EmulationModel.EmulatedDevices.EmulatedDevice();
+    phoneDevice.title = 'iPhone 16';
+    phoneDevice.type = EmulationModel.EmulatedDevices.Type.Phone;
+    assert.strictEqual(EmulationModel.EmulatedDevices.deviceCategory(phoneDevice),
+                       EmulationModel.EmulatedDevices.Category.MOBILE);
+
+    const foldableDevice = new EmulationModel.EmulatedDevices.EmulatedDevice();
+    foldableDevice.title = 'Pixel Fold';
+    foldableDevice.isFoldableScreen = true;
+    assert.strictEqual(EmulationModel.EmulatedDevices.deviceCategory(foldableDevice),
+                       EmulationModel.EmulatedDevices.Category.FOLDABLE);
+
+    const tabletDevice = new EmulationModel.EmulatedDevices.EmulatedDevice();
+    tabletDevice.title = 'iPad Pro 13';
+    tabletDevice.type = EmulationModel.EmulatedDevices.Type.Tablet;
+    assert.strictEqual(EmulationModel.EmulatedDevices.deviceCategory(tabletDevice),
+                       EmulationModel.EmulatedDevices.Category.TABLET_DESKTOP);
+
+    const smartDisplayDevice = new EmulationModel.EmulatedDevices.EmulatedDevice();
+    smartDisplayDevice.title = 'Nest Hub Max';
+    smartDisplayDevice.type = EmulationModel.EmulatedDevices.Type.SmartDisplay;
+    assert.strictEqual(EmulationModel.EmulatedDevices.deviceCategory(smartDisplayDevice),
+                       EmulationModel.EmulatedDevices.Category.SMART_DISPLAY);
+  });
 });

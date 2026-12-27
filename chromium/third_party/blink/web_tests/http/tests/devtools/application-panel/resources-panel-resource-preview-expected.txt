@@ -5,11 +5,12 @@ Application
   Manifest (selected)
     Identity
     Presentation
-    Protocol Handlers
+    Protocol handlers
     Icons
     Window Controls Overlay
   Service workers
   Storage
+  WebMCPNEW
 Storage
   Local storage
     http://127.0.0.1:8000
@@ -20,8 +21,6 @@ Storage
   Cookies
     http://127.0.0.1:8000
   Private state tokens
-  Shared storage
-    http://127.0.0.1:8000
   Cache storage
   Storage buckets
 Background services
@@ -37,7 +36,7 @@ Background services
     Speculations
   Push messaging
   Reporting API
-    Crash Report Context
+    Crash report context
 Frames
   top
     Image
@@ -51,11 +50,12 @@ Application
   Manifest
     Identity
     Presentation
-    Protocol Handlers
+    Protocol handlers
     Icons
     Window Controls Overlay
   Service workers
   Storage
+  WebMCPNEW
 Storage
   Local storage
     http://127.0.0.1:8000
@@ -66,8 +66,6 @@ Storage
   Cookies
     http://127.0.0.1:8000
   Private state tokens
-  Shared storage
-    http://127.0.0.1:8000
   Cache storage
   Storage buckets
 Background services
@@ -83,7 +81,7 @@ Background services
     Speculations
   Push messaging
   Reporting API
-    Crash Report Context
+    Crash report context
 Frames
   top
     Image
@@ -97,11 +95,12 @@ Application
   Manifest
     Identity
     Presentation
-    Protocol Handlers
+    Protocol handlers
     Icons
     Window Controls Overlay
   Service workers
   Storage
+  WebMCPNEW
 Storage
   Local storage
     http://127.0.0.1:8000
@@ -112,8 +111,6 @@ Storage
   Cookies
     http://127.0.0.1:8000
   Private state tokens
-  Shared storage
-    http://127.0.0.1:8000
   Cache storage
   Storage buckets
 Background services
@@ -129,7 +126,7 @@ Background services
     Speculations
   Push messaging
   Reporting API
-    Crash Report Context
+    Crash report context
 Frames
   top
     Image
@@ -143,11 +140,12 @@ Application
   Manifest
     Identity
     Presentation
-    Protocol Handlers
+    Protocol handlers
     Icons
     Window Controls Overlay
   Service workers
   Storage
+  WebMCPNEW
 Storage
   Local storage
     http://127.0.0.1:8000
@@ -158,8 +156,6 @@ Storage
   Cookies
     http://127.0.0.1:8000
   Private state tokens
-  Shared storage
-    http://127.0.0.1:8000
   Cache storage
   Storage buckets
 Background services
@@ -175,7 +171,7 @@ Background services
     Speculations
   Push messaging
   Reporting API
-    Crash Report Context
+    Crash report context
 Frames
   top
     Image

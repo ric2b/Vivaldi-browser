@@ -45,7 +45,7 @@
 #include "src/dawn/native/RenderPipeline.h"
 #include "src/dawn/native/Sampler.h"
 #include "src/dawn/native/Texture.h"
-#include "src/dawn/native/utils/WGPUHelpers.h"
+#include "src/dawn/native/utils/NativeHelpers.h"
 #include "src/utils/compiler.h"
 
 namespace dawn::native {
@@ -250,7 +250,7 @@ struct TextureInfo {
 
 // TODO(crbug.com/dawn/856): Expand copyTextureForBrowser to support any
 // non-depth, non-stencil, non-compressed texture format pair copy.
-MaybeError ValidateCopyTextureSourceFormat(const wgpu::TextureFormat srcFormat) {
+MaybeValError ValidateCopyTextureSourceFormat(const wgpu::TextureFormat srcFormat) {
     switch (srcFormat) {
         case wgpu::TextureFormat::BGRA8Unorm:
         case wgpu::TextureFormat::RGBA8Unorm:
@@ -399,8 +399,9 @@ MaybeError DoCopyForBrowser(DeviceBase* device,
     // this flip when converting positions to texcoords.
     // https://www.w3.org/TR/webgpu/#coordinate-systems
     if (!options->flipY) {
-        uniformData.scaleY *= -1.0;
-        uniformData.offsetY += copySize->height / static_cast<float>(sourceInfo->size.height);
+        uniformData.scaleY *= -1.0f;
+        uniformData.offsetY +=
+            static_cast<float>(copySize->height) / static_cast<float>(sourceInfo->size.height);
     }
 
     uint32_t stepsMask = 0u;
@@ -439,19 +440,14 @@ MaybeError DoCopyForBrowser(DeviceBase* device,
 
     if (options->needsColorSpaceConversion) {
         stepsMask |= kDecodeToLinearStep;
-        Span<const float> decodingParams =
-            // TODO(https://crbug.com/524405497): Spanify the input API with fixed extent spans once
-            // they are supported.
-            DAWN_UNSAFE_TODO({options->srcTransferFunctionParameters, 7});
+        auto decodingParams = options->srcTransferFunctionParameters;
 
         uniformData.gammaDecodingParams = {decodingParams[0], decodingParams[1], decodingParams[2],
                                            decodingParams[3], decodingParams[4], decodingParams[5],
                                            decodingParams[6]};
 
         stepsMask |= kConvertToDstGamutStep;
-        // TODO(https://crbug.com/524405497): Spanify the input API with fixed extent spans once
-        // they are supported.
-        Span<const float> matrix = DAWN_UNSAFE_TODO({options->conversionMatrix, 9});
+        auto matrix = options->conversionMatrix;
         uniformData.conversionMatrix = {{
             matrix[0],
             matrix[1],
@@ -468,10 +464,7 @@ MaybeError DoCopyForBrowser(DeviceBase* device,
         }};
 
         stepsMask |= kEncodeToGammaStep;
-        Span<const float> encodingParams =
-            // TODO(https://crbug.com/524405497): Spanify the input API with fixed extent spans once
-            // they are supported.
-            DAWN_UNSAFE_TODO({options->dstTransferFunctionParameters, 7});
+        auto encodingParams = options->dstTransferFunctionParameters;
 
         uniformData.gammaEncodingParams = {encodingParams[0], encodingParams[1], encodingParams[2],
                                            encodingParams[3], encodingParams[4], encodingParams[5],
@@ -581,10 +574,10 @@ MaybeError DoCopyForBrowser(DeviceBase* device,
     return {};
 }
 
-MaybeError ValidateCopyForBrowserDestination(DeviceBase* device,
-                                             const TexelCopyTextureInfo& destination,
-                                             const Extent3D& copySize,
-                                             const CopyTextureForBrowserOptions& options) {
+MaybeValError ValidateCopyForBrowserDestination(DeviceBase* device,
+                                                const TexelCopyTextureInfo& destination,
+                                                const Extent3D& copySize,
+                                                const CopyTextureForBrowserOptions& options) {
     DAWN_TRY(device->ValidateObject(destination.texture));
     DAWN_TRY(destination.texture->ValidateCanUseInSubmitNow());
     DAWN_TRY_CONTEXT(ValidateTexelCopyTextureInfo(device, destination, copySize),
@@ -614,29 +607,29 @@ MaybeError ValidateCopyForBrowserDestination(DeviceBase* device,
     return {};
 }
 
-MaybeError ValidateCopyForBrowserOptions(const CopyTextureForBrowserOptions& options) {
+MaybeValError ValidateCopyForBrowserOptions(const CopyTextureForBrowserOptions& options) {
     DAWN_INVALID_IF(options.nextInChain != nullptr, "nextInChain must be nullptr");
 
     DAWN_TRY(ValidateAlphaMode(options.srcAlphaMode));
     DAWN_TRY(ValidateAlphaMode(options.dstAlphaMode));
 
     if (options.needsColorSpaceConversion) {
-        DAWN_INVALID_IF(options.srcTransferFunctionParameters == nullptr,
+        DAWN_INVALID_IF(options.srcTransferFunctionParameters.empty(),
                         "srcTransferFunctionParameters is nullptr when doing color conversion");
-        DAWN_INVALID_IF(options.conversionMatrix == nullptr,
+        DAWN_INVALID_IF(options.conversionMatrix.empty(),
                         "conversionMatrix is nullptr when doing color conversion");
-        DAWN_INVALID_IF(options.dstTransferFunctionParameters == nullptr,
+        DAWN_INVALID_IF(options.dstTransferFunctionParameters.empty(),
                         "dstTransferFunctionParameters is nullptr when doing color conversion");
     }
     return {};
 }
 }  // anonymous namespace
 
-MaybeError ValidateCopyTextureForBrowser(DeviceBase* device,
-                                         const TexelCopyTextureInfo* source,
-                                         const TexelCopyTextureInfo* destination,
-                                         const Extent3D* copySize,
-                                         const CopyTextureForBrowserOptions* options) {
+MaybeValError ValidateCopyTextureForBrowser(DeviceBase* device,
+                                            const TexelCopyTextureInfo* source,
+                                            const TexelCopyTextureInfo* destination,
+                                            const Extent3D* copySize,
+                                            const CopyTextureForBrowserOptions* options) {
     // Validate source
     DAWN_TRY(device->ValidateObject(source->texture));
     DAWN_TRY(source->texture->ValidateCanUseInSubmitNow());
@@ -672,11 +665,11 @@ MaybeError ValidateCopyTextureForBrowser(DeviceBase* device,
     return {};
 }
 
-MaybeError ValidateCopyExternalTextureForBrowser(DeviceBase* device,
-                                                 const ImageCopyExternalTexture* source,
-                                                 const TexelCopyTextureInfo* destination,
-                                                 const Extent3D* copySize,
-                                                 const CopyTextureForBrowserOptions* options) {
+MaybeValError ValidateCopyExternalTextureForBrowser(DeviceBase* device,
+                                                    const ImageCopyExternalTexture* source,
+                                                    const TexelCopyTextureInfo* destination,
+                                                    const Extent3D* copySize,
+                                                    const CopyTextureForBrowserOptions* options) {
     // Validate source
     DAWN_TRY(device->ValidateObject(source->externalTexture));
     DAWN_TRY(source->externalTexture->ValidateCanUseInSubmitNow());

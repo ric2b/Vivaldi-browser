@@ -36,6 +36,7 @@
 #include "chrome/common/chrome_features.h"
 #include "components/enterprise/browser/reporting/saas_usage/saas_usage_reporting_controller.h"
 #include "components/metrics/profile_metrics_service.h"
+#include "components/metrics/structured/buildflags/buildflags.h"
 #include "components/prefs/pref_service.h"
 #include "components/skills/public/skills_metrics.h"
 #include "components/tabs/public/tab_interface.h"
@@ -45,6 +46,11 @@
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
+
+#if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
+#include "components/metrics/structured/structured_events.h"
+#include "components/metrics/structured/structured_metrics_client.h"
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/glic/selection/selection_overlay_controller.h"
@@ -56,10 +62,7 @@ namespace {
 
 SafeEmbedderKey ToSafeKey(const EmbedderKey& key) {
   return std::visit(
-      absl::Overload{[](const TabEmbedderKey& key) -> SafeEmbedderKey {
-                       return SafeEmbedderKey(key);
-                     },
-                     [](const SidePanelEmbedderKey& key) -> SafeEmbedderKey {
+      absl::Overload{[](const SidePanelEmbedderKey& key) -> SafeEmbedderKey {
                        return SafeEmbedderKey(key.tab->GetHandle());
                      },
                      [](const FloatingEmbedderKey& key) -> SafeEmbedderKey {
@@ -77,6 +80,16 @@ std::string_view GetInputModeString(mojom::WebClientMode input_mode) {
     case mojom::WebClientMode::kUnknown:
       return "Unknown";
   }
+}
+
+EmbedderType GetEmbedderTypeFromShowOptions(const ShowOptions& options) {
+  if (std::holds_alternative<SidePanelShowOptions>(options.embedder_options)) {
+    return EmbedderType::kSidePanel;
+  }
+  if (std::holds_alternative<FloatingShowOptions>(options.embedder_options)) {
+    return EmbedderType::kFloaty;
+  }
+  return EmbedderType::kUnknown;
 }
 
 // These values are persisted to logs. Entries should not be renumbered and
@@ -125,6 +138,46 @@ void RecordSelectionOverlayMetrics(
   }
 #endif
 }
+
+#if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
+// Translates the browser-side enum into the structured metrics enum generated
+// from structured.xml. Written as an exhaustive switch with no default so that
+// adding a ClientLoadErrorReason without adding the matching structured.xml
+// variant is a compile error rather than a silently mislabelled metric.
+metrics::structured::events::v2::glic::GlicClientLoadErrorReason
+ToStructuredReason(ClientLoadErrorReason reason) {
+  using Reason =
+      metrics::structured::events::v2::glic::GlicClientLoadErrorReason;
+  switch (reason) {
+    case ClientLoadErrorReason::kUnknown:
+      return Reason::UNKNOWN;
+    case ClientLoadErrorReason::kUnavailable:
+      return Reason::UNAVAILABLE;
+    case ClientLoadErrorReason::kIneligibleAccount:
+      return Reason::INELIGIBLE_ACCOUNT;
+    case ClientLoadErrorReason::kLocationMismatch:
+      return Reason::LOCATION_MISMATCH;
+    case ClientLoadErrorReason::kDisabledByAdmin:
+      return Reason::DISABLED_BY_ADMIN;
+    case ClientLoadErrorReason::kOffline:
+      return Reason::OFFLINE;
+    case ClientLoadErrorReason::kSignIn:
+      return Reason::SIGN_IN;
+    case ClientLoadErrorReason::kCookieSyncFailed:
+      return Reason::COOKIE_SYNC_FAILED;
+    case ClientLoadErrorReason::kGuestLoadFailed:
+      return Reason::GUEST_LOAD_FAILED;
+    case ClientLoadErrorReason::kGuestProcessGone:
+      return Reason::GUEST_PROCESS_GONE;
+    case ClientLoadErrorReason::kClientError:
+      return Reason::CLIENT_ERROR;
+    case ClientLoadErrorReason::kClientLoadTimeout:
+      return Reason::CLIENT_LOAD_TIMEOUT;
+    case ClientLoadErrorReason::kWarmedTimeout:
+      return Reason::WARMED_TIMEOUT;
+  }
+}
+#endif
 
 }  // namespace
 
@@ -200,6 +253,12 @@ void GlicInstanceMetrics::MaybeRecordOptInImpression() {
       base::UserMetricsAction("Glic.Onboarding.OptInImpression"));
   base::UmaHistogramEnumeration("Glic.Onboarding.OptInImpression.FlowSource",
                                 OptInFlow::kGlicFre);
+  if (opt_in_shown_callback_) {
+    tabs::TabInterface* tab =
+        sharing_manager_ ? sharing_manager_->GetFocusedTabData().focus()
+                         : nullptr;
+    opt_in_shown_callback_.Run(GetUkmSourceIdForTab(tab));
+  }
   is_opt_in_pending_ = false;
 }
 
@@ -538,16 +597,7 @@ void GlicInstanceMetrics::OnSidePanelClosed(
                                 duration, base::Milliseconds(1), base::Hours(1),
                                 50);
 
-  if (!first_side_panel_close_recorded_) {
-    first_side_panel_close_recorded_ = true;
-    mojom::InvocationSource source = initial_invocation_source_.value_or(
-        mojom::InvocationSource::kUnsupported);
-    base::UmaHistogramCustomTimes(
-        base::StrCat({"Glic.InvocationSource.",
-                      GetInvocationSourceString(source),
-                      ".SidePanelFirstOpenDuration"}),
-        duration, base::Milliseconds(1), base::Hours(1), 50);
-  }
+  MaybeRecordFirstSidePanelOpenMetrics(duration);
 
   if (reason != CloseReason::kTabSwitched) {
     std::erase(tabs_with_side_panel_, tab->GetHandle());
@@ -558,6 +608,34 @@ void GlicInstanceMetrics::OnSidePanelClosed(
     }
   }
   side_panel_open_times_.erase(it);
+}
+
+void GlicInstanceMetrics::MaybeRecordFirstSidePanelOpenMetrics(
+    base::TimeDelta duration) {
+  if (first_side_panel_close_recorded_) {
+    return;
+  }
+  first_side_panel_close_recorded_ = true;
+  mojom::InvocationSource source = initial_invocation_source_.value_or(
+      mojom::InvocationSource::kUnsupported);
+  const std::string source_str = GetInvocationSourceString(source);
+
+  base::UmaHistogramCustomTimes(
+      base::StrCat({"Glic.InvocationSource.", source_str,
+                    ".SidePanelFirstOpenDuration"}),
+      duration, base::Milliseconds(1), base::Hours(1), 50);
+
+  const char* variant =
+      (side_panel_prompt_count_ >= 1) ? "WithPrompts" : "NoPrompts";
+  base::UmaHistogramCustomTimes(
+      base::StrCat({"Glic.InvocationSource.", source_str,
+                    ".SidePanelFirstOpenDuration.", variant}),
+      duration, base::Milliseconds(1), base::Hours(1), 50);
+
+  base::UmaHistogramCounts100(
+      base::StrCat({"Glic.InvocationSource.", source_str,
+                    ".SidePanelFirstOpenPromptCount"}),
+      side_panel_prompt_count_);
 }
 
 void GlicInstanceMetrics::OnDetach() {
@@ -581,16 +659,7 @@ void GlicInstanceMetrics::OnUnbindEmbedder(EmbedderKey key) {
       base::UmaHistogramCustomTimes("Glic.Instance.SidePanel.OpenDuration",
                                     duration, base::Milliseconds(1),
                                     base::Hours(1), 50);
-      if (!first_side_panel_close_recorded_) {
-        first_side_panel_close_recorded_ = true;
-        mojom::InvocationSource source = initial_invocation_source_.value_or(
-            mojom::InvocationSource::kUnsupported);
-        base::UmaHistogramCustomTimes(
-            base::StrCat({"Glic.InvocationSource.",
-                          GetInvocationSourceString(source),
-                          ".SidePanelFirstOpenDuration"}),
-            duration, base::Milliseconds(1), base::Hours(1), 50);
-      }
+      MaybeRecordFirstSidePanelOpenMetrics(duration);
       side_panel_open_times_.erase(it);
     } else {
       base::UmaHistogramEnumeration(
@@ -673,9 +742,32 @@ void GlicInstanceMetrics::OnRegisterConversation(
   LogEvent(GlicInstanceEvent::kRegisterConversation);
 }
 
+void GlicInstanceMetrics::MaybeRecordTimeToDismissWhileLoading() {
+  // If the client has not yet signaled ready, record the duration the user
+  // waited from invocation until they dismissed (hid or closed) the panel.
+  // We gate on `!has_logged_dismiss_while_loading` to ensure we only record
+  // once per dismissal (e.g., avoiding duplicate logging if OnInstanceHidden
+  // is followed by OnClose).
+  if (invocation_load_state_.start_time.is_null() || is_client_ready_ ||
+      invocation_load_state_.has_logged_dismiss_while_loading) {
+    return;
+  }
+  base::TimeDelta wait_time =
+      base::TimeTicks::Now() - invocation_load_state_.start_time;
+  if (invocation_load_state_.embedder_type != EmbedderType::kUnknown) {
+    base::UmaHistogramCustomTimes(
+        base::StrCat(
+            {"Glic.Instance.TimeToDismissWhileLoading.",
+             GetEmbedderTypeString(invocation_load_state_.embedder_type)}),
+        wait_time, base::Milliseconds(1), base::Seconds(60), 50);
+  }
+  invocation_load_state_.has_logged_dismiss_while_loading = true;
+}
+
 void GlicInstanceMetrics::OnInstanceHidden() {
   base::RecordAction(base::UserMetricsAction("Glic.Instance.Hide"));
   LogEvent(GlicInstanceEvent::kInstanceHidden);
+  MaybeRecordTimeToDismissWhileLoading();
 }
 
 void GlicInstanceMetrics::OnClose() {
@@ -687,6 +779,8 @@ void GlicInstanceMetrics::OnClose() {
     base::UmaHistogramEnumeration("Glic.Fre.PanelWebUiState.FinishState",
                                   last_web_ui_state_);
   }
+  MaybeRecordTimeToDismissWhileLoading();
+  invocation_load_state_ = {};
 }
 
 bool GlicInstanceMetrics::MarkShownAndCheckIfFirstTime(EmbedderKey key) {
@@ -701,7 +795,13 @@ void GlicInstanceMetrics::ResetShownState(EmbedderKey key) {
 
 void GlicInstanceMetrics::OnOpen(glic::mojom::InvocationSource source,
                                  const ShowOptions& options) {
-  invocation_start_time_ = base::TimeTicks::Now();
+  if (!is_client_ready_) {
+    invocation_load_state_ = {
+        .start_time = base::TimeTicks::Now(),
+        .embedder_type = GetEmbedderTypeFromShowOptions(options),
+        .has_logged_dismiss_while_loading = false,
+    };
+  }
   last_invocation_source_ = source;
 
   // 1. Log Events
@@ -745,14 +845,14 @@ void GlicInstanceMetrics::OnOpen(glic::mojom::InvocationSource source,
 
 void GlicInstanceMetrics::OnToggle(
     glic::mojom::InvocationSource source,
-    const ShowOptions& options,
+    const EmbedderKey& embedder_key,
     bool is_showing,
     std::unique_ptr<GlicWindowInvocationTracker> invocation_tracker) {
   if (invocation_tracker) {
     cui_trackers_.push_back(std::move(invocation_tracker));
   }
   base::RecordAction(base::UserMetricsAction("Glic.Instance.Toggle"));
-  if (std::holds_alternative<FloatingShowOptions>(options.embedder_options)) {
+  if (std::holds_alternative<FloatingEmbedderKey>(embedder_key)) {
     base::UmaHistogramEnumeration("Glic.Instance.Floaty.ToggleSource", source);
   } else {
     base::UmaHistogramEnumeration("Glic.Instance.SidePanel.ToggleSource",
@@ -809,7 +909,36 @@ void GlicInstanceMetrics::UninterruptActorTask() {
   LogEvent(GlicInstanceEvent::kUninterruptActorTask);
 }
 
+void GlicInstanceMetrics::SetActiveInvocationId(
+    std::optional<uint64_t> invocation_id) {
+  active_invocation_id_ = invocation_id;
+  active_invocation_start_time_ =
+      invocation_id ? base::TimeTicks::Now() : base::TimeTicks();
+}
+
+void GlicInstanceMetrics::OnClientLoadError(ClientLoadErrorReason reason) {
+#if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
+  metrics::structured::events::v2::glic::ClientLoadError event;
+  event.SetReason(ToStructuredReason(reason));
+  if (active_invocation_id_.has_value()) {
+    event.SetInvocationId(*active_invocation_id_);
+    event.SetElapsedMs((base::TimeTicks::Now() - active_invocation_start_time_)
+                           .InMilliseconds());
+  }
+  metrics::structured::StructuredMetricsClient::Record(std::move(event));
+#endif
+}
+
 void GlicInstanceMetrics::OnWebUiStateChanged(mojom::WebUiState state) {
+#if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
+  if (active_invocation_id_.has_value()) {
+    metrics::structured::StructuredMetricsClient::Record(
+        metrics::structured::events::v2::glic::InvokeWebUiStateReached()
+            .SetInvocationId(*active_invocation_id_)
+            .SetWebUiState(static_cast<int>(state)));
+  }
+#endif
+
   last_web_ui_state_ = state;
   switch (state) {
     case mojom::WebUiState::kUninitialized:
@@ -928,22 +1057,27 @@ void GlicInstanceMetrics::OnWebUiStateChanged(mojom::WebUiState state) {
   }
 }
 
-void GlicInstanceMetrics::OnClientReady(EmbedderType type) {
+void GlicInstanceMetrics::OnClientReady() {
   is_client_ready_ = true;
   MaybeRecordOptInImpression();
   LogEvent(GlicInstanceEvent::kClientReady);
 
-  if (invocation_start_time_.is_null()) {
+  if (invocation_load_state_.start_time.is_null()) {
     return;
   }
   base::TimeDelta presentation_time =
-      base::TimeTicks::Now() - invocation_start_time_;
-  const char* suffix =
-      (type == EmbedderType::kSidePanel) ? "SidePanel" : "Floaty";
-  base::UmaHistogramCustomTimes(
-      base::StrCat({"Glic.Instance.PanelPresentationTime.", suffix}),
-      presentation_time, base::Milliseconds(1), base::Seconds(60), 50);
-  invocation_start_time_ = base::TimeTicks();
+      base::TimeTicks::Now() - invocation_load_state_.start_time;
+  if (invocation_load_state_.embedder_type != EmbedderType::kUnknown) {
+    bool is_visible =
+        visibility_tracker_ ? visibility_tracker_->state() : false;
+    std::string_view inactive_str = is_visible ? "" : "Inactive.";
+    std::string histogram_name = base::StrCat(
+        {"Glic.Instance.PanelPresentationTime.", inactive_str,
+         GetEmbedderTypeString(invocation_load_state_.embedder_type)});
+    base::UmaHistogramCustomTimes(histogram_name, presentation_time,
+                                  base::Milliseconds(1), base::Seconds(60), 50);
+  }
+  invocation_load_state_ = {};
 }
 
 void GlicInstanceMetrics::LogEvent(GlicInstanceEvent event) {
@@ -986,13 +1120,18 @@ int GlicInstanceMetrics::GetEventCount(GlicInstanceEvent event) {
   return it == event_counts_.end() ? 0 : it->second;
 }
 
-void GlicInstanceMetrics::OnUserInputSubmitted(mojom::WebClientMode mode) {
-  // Try to attribute the input submission to the currently focused tab for
-  // daisy chain metrics.
-  if (current_ui_mode_ == EmbedderType::kSidePanel && sharing_manager_) {
-    if (auto* tab = sharing_manager_->GetFocusedTabData().focus()) {
-      if (auto* helper = GlicInstanceHelper::From(tab)) {
-        helper->OnDaisyChainAction(DaisyChainFirstAction::kInputSubmitted);
+void GlicInstanceMetrics::OnUserInputSubmitted(mojom::WebClientMode mode,
+                                               mojom::PromptType prompt_type) {
+  if (current_ui_mode_ == EmbedderType::kSidePanel) {
+    side_panel_prompt_count_++;
+
+    // Try to attribute the input submission to the currently focused tab for
+    // daisy chain metrics.
+    if (sharing_manager_) {
+      if (auto* tab = sharing_manager_->GetFocusedTabData().focus()) {
+        if (auto* helper = GlicInstanceHelper::From(tab)) {
+          helper->OnDaisyChainAction(DaisyChainFirstAction::kInputSubmitted);
+        }
       }
     }
   }
@@ -1014,6 +1153,7 @@ void GlicInstanceMetrics::OnUserInputSubmitted(mojom::WebClientMode mode) {
   cui_trackers_.push_back(std::make_unique<GlicSubmitQueryCuiTracker>());
 
   base::RecordAction(base::UserMetricsAction("GlicResponseInputSubmit"));
+  base::UmaHistogramEnumeration("Glic.Turn.PromptType", prompt_type);
 
   if (sharing_manager_) {
     RecordSelectionOverlayMetrics(sharing_manager_->GetPinnedTabs());
@@ -1025,10 +1165,8 @@ void GlicInstanceMetrics::OnUserInputSubmitted(mojom::WebClientMode mode) {
   if (sharing_manager_) {
     // Use the focused tab for UKM source if available. If no tab is focused,
     // leave turn_.chosen_source_id_ as its default of NoURLSourceId.
-    if (auto* focused = sharing_manager_->GetFocusedTabData().focus()) {
-      turn_.chosen_source_id_ =
-          focused->GetContents()->GetPrimaryMainFrame()->GetPageUkmSourceId();
-    }
+    turn_.chosen_source_id_ =
+        GetUkmSourceIdForTab(sharing_manager_->GetFocusedTabData().focus());
   }
 
   turn_.ui_mode_ = current_ui_mode_;
@@ -1037,8 +1175,13 @@ void GlicInstanceMetrics::OnUserInputSubmitted(mojom::WebClientMode mode) {
   inputs_modes_used_.Put(mode);
 }
 
-void GlicInstanceMetrics::DidRequestContextFromTab(tabs::TabInterface& tab) {
-  LogEvent(GlicInstanceEvent::kContextRequested);
+void GlicInstanceMetrics::DidRequestContextFromFocusedTab() {
+  LogEvent(GlicInstanceEvent::kFocusedTabContextRequested);
+  DidRequestContextFromTab();
+}
+
+void GlicInstanceMetrics::DidRequestContextFromTab() {
+  LogEvent(GlicInstanceEvent::kTabContextRequested);
   turn_.did_request_context_ = true;
 }
 

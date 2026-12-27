@@ -11,8 +11,6 @@ import static org.mockito.Mockito.when;
 import android.content.Context;
 import android.view.View;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -21,7 +19,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.ui.R;
@@ -29,7 +26,6 @@ import org.chromium.ui.modelutil.PropertyModel;
 
 /** Tests for {@link ListSectionDividerViewBinder}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ListSectionDividerViewBinderUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -46,7 +42,6 @@ public class ListSectionDividerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testColor() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListSectionDividerProperties.ALL_KEYS)
@@ -60,7 +55,6 @@ public class ListSectionDividerViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testColor_DefaultOrZero() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListSectionDividerProperties.ALL_KEYS).build();

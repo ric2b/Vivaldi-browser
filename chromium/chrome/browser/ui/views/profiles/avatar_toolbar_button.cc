@@ -4,77 +4,33 @@
 
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 
-#include <vector>
-
-#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/check_is_test.h"
-#include "base/compiler_specific.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/notreached.h"
-#include "base/observer_list.h"
-#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
-#include "chrome/app/chrome_command_ids.h"
-#include "chrome/browser/browser_process.h"
-#include "chrome/browser/profiles/avatar_menu.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/profiles/profile_attributes_entry.h"
-#include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
-#include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/sync/sync_ui_util.h"
-#include "chrome/browser/themes/theme_properties.h"
-#include "chrome/browser/themes/theme_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
-#include "chrome/browser/ui/browser_window.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/profiles/profile_colors_util.h"
-#include "chrome/browser/ui/signin/dice_migration_service.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/view_ids.h"
-#include "chrome/browser/ui/views/chrome_layout_provider.h"
-#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_state_manager.h"
-#include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
-#include "chrome/browser/ui/web_applications/app_browser_controller.h"
-#include "chrome/browser/user_education/user_education_service.h"
-#include "chrome/browser/user_education/user_education_service_factory.h"
-#include "chrome/browser/webauthn/passkey_unlock_manager.h"
-#include "chrome/browser/webauthn/passkey_unlock_manager_factory.h"
-#include "components/feature_engagement/public/feature_constants.h"
-#include "components/feature_engagement/public/tracker.h"
-#include "components/password_manager/content/common/web_ui_constants.h"
-#include "components/signin/public/base/signin_pref_names.h"
-#include "components/signin/public/base/signin_prefs.h"
-#include "components/signin/public/base/signin_switches.h"
-#include "components/signin/public/identity_manager/tribool.h"
-#include "components/sync/base/features.h"
 #include "components/user_education/common/user_education_class_properties.h"
-#include "content/public/common/url_utils.h"
-#include "google_apis/gaia/gaia_id.h"
 #include "third_party/skia/include/core/SkColor.h"
-#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/image_model_utils.h"
-#include "ui/base/models/menu_model.h"
-#include "ui/base/theme_provider.h"
-#include "ui/base/ui_base_features.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/compositor/layer.h"
-#include "ui/gfx/color_palette.h"
 #include "ui/gfx/image/image.h"
-#include "ui/gfx/paint_vector_icon.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/native_theme/native_theme.h"
@@ -82,8 +38,9 @@
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/animation/ink_drop_host.h"
 #include "ui/views/controls/button/button_controller.h"
-#include "ui/views/controls/button/label_button_border.h"
+#include "ui/views/controls/image_view.h"
 #include "ui/views/view_class_properties.h"
+#include "ui/views/view_utils.h"
 
 namespace {
 
@@ -94,18 +51,18 @@ constexpr int kAvatarIconEnlargement = 1;
 
 }  // namespace
 
-AvatarToolbarButton::AvatarToolbarButton(BrowserView* browser_view)
+AvatarToolbarButton::AvatarToolbarButton(BrowserWindowInterface* browser)
     : ToolbarButton(base::BindRepeating(&AvatarToolbarButton::ButtonPressed,
                                         base::Unretained(this),
                                         /*is_source_accelerator=*/false)),
-      state_manager_(*this, browser_view->browser()),
+      state_manager_(*this, browser),
       slide_animation_(this) {
   state_manager_.InitializeStates();
 #if BUILDFLAG(IS_CHROMEOS)
   // On CrOS this button should only show as badging for Incognito, Guest and
   // captivie portal signin. It's only enabled for non captive portal Incognito
   // where a menu is available for closing all Incognito windows.
-  Profile* profile = browser_view->browser()->GetProfile();
+  Profile* profile = browser->GetProfile();
   CHECK(profile);
   SetEnabled(profile->IsOffTheRecord() && !profile->IsGuestSession() &&
              !profile->GetOTRProfileID().IsCaptivePortal());
@@ -413,9 +370,6 @@ std::optional<SkColor> AvatarToolbarButton::GetHighlightBorderColor() const {
 void AvatarToolbarButton::UpdateInkdrop() {
   StateProvider* state_provider = state_manager_.GetActiveStateProvider();
   auto [hover_color_id, ripple_color_id] = state_provider->GetInkdropColors();
-  // TODO(crbug.com/516795763): When `kEnableAiSubscriptionAvatarRing` is
-  // enabled this method results in blurring the avatar ring. Consider if we
-  // need separate handling when the ring is visible.
   ConfigureToolbarInkdropForRefresh2023(this, hover_color_id, ripple_color_id);
 }
 
@@ -601,11 +555,6 @@ void AvatarToolbarButton::ClearActiveStateForTesting() {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 void AvatarToolbarButton::ForceShowingPromoForTesting() {
   state_manager_.ForceShowingPromoForTesting();
-}
-
-bool AvatarToolbarButton::
-    GetStateAndFireSignedOutTriggerDelayTimerForTesting() {
-  return state_manager_.GetStateAndFireSignedOutTriggerDelayTimerForTesting();
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 

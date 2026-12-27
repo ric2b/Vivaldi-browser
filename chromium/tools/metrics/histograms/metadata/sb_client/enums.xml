@@ -114,7 +114,7 @@ chromium-metrics-reviews@google.com.
   <int value="13" label="Warning shown"/>
 </enum>
 
-<!-- LINT.ThenChange(//components/safe_browsing/content/browser/client_side_detection_host.h:ClientSideDetectionEvent)-->
+<!-- LINT.ThenChange(//components/safe_browsing/core/common/client_side_detection_enums.h:ClientSideDetectionEvent)-->
 
 <!-- LINT.IfChange(ClientSideDetectionType) -->
 
@@ -258,6 +258,8 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="DidFirstVisuallyNonEmptyPaint"/>
 </enum>
 
+<!-- LINT.IfChange(IntelligentScanVerdict) -->
+
 <enum name="IntelligentScanVerdict">
   <int value="0" label="Unspecified"/>
   <int value="1" label="Intelligent scan verdict safe"/>
@@ -265,16 +267,12 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Scam experiment verdict 2"/>
   <int value="4" label="Scam experiment verdict 3"/>
   <int value="5" label="Scam experiment verdict 4"/>
+  <int value="6" label="Scam experiment verdict billing"/>
   <int value="999" label="Scam experiment verdict catch all enforcement"/>
   <int value="1000" label="Scam experiment verdict catch all telemetry"/>
 </enum>
 
-<enum name="OptimizationGuideOnDeviceModelUnavailableReason">
-  <int value="0" label="Unknown"/>
-  <int value="2" label="NotSupported"/>
-  <int value="3" label="PendingAssets"/>
-  <int value="4" label="PendingUsage"/>
-</enum>
+<!-- LINT.ThenChange(//components/safe_browsing/core/common/proto/csd.proto:IntelligentScanVerdict) -->
 
 <!-- LINT.IfChange(SafeBrowsingAndroidGetReferringAppInfoResult) -->
 
@@ -457,6 +455,28 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="MODEL_PARSE_ERROR"/>
   <int value="5" label="MODEL_MISSING_FIELDS"/>
 </enum>
+
+<!-- LINT.IfChange(SBClientPhishingVisualClassificationEarlyReturnReason) -->
+
+<enum name="SBClientPhishingVisualClassificationEarlyReturnReason">
+  <int value="0" label="Scorer is missing before snapshot"/>
+  <int value="1" label="Snapshot tab helper is missing"/>
+  <int value="2" label="Snapshot generation failed or returned empty image"/>
+  <int value="3" label="Scorer is missing after snapshot"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/safe_browsing/model/client_side_detection/client_side_detection_host_ios.h:VisualClassificationEarlyReturnReason) -->
+
+<!-- LINT.IfChange(SBClientPhishingVisualExtractionFrameState) -->
+
+<enum name="SBClientPhishingVisualExtractionFrameState">
+  <int value="0" label="Ready (Safe to capture)"/>
+  <int value="1" label="Missing View (Tearing down)"/>
+  <int value="2" label="Missing Widget (Tearing down)"/>
+  <int value="3" label="Provisional Widget (Incoming/Not Attached)"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/safe_browsing/content/renderer/phishing_classifier/phishing_visual_feature_extractor.cc:FrameCaptureState) -->
 
 <enum name="SBDeepScanEvent">
   <int value="0" label="Prompt shown"/>

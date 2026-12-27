@@ -37,16 +37,14 @@
 <translation id="1589055389569595240">Õigekirja ja grammatika näitamine</translation>
 <translation id="159359590073980872">Piltide vahemälu</translation>
 <translation id="1601560923496285236">Rakenda</translation>
-<translation id="1603914832182249871">(privaatne)</translation>
 <translation id="1627276047960621195">Failideskriptorid</translation>
 <translation id="166278006618318542">Subjekti avaliku võtme algoritm</translation>
 <translation id="1682548588986054654">Uus privaatne aken</translation>
 <translation id="1708338024780164500">(mitteaktiivne)</translation>
-<translation id="1723824996674794290">Uus &amp;aken</translation>
+<translation id="1723824996674794290">&amp;Uus aken</translation>
 <translation id="1729533290416704613">Lisaks juhib omnikastikeses otsingu tegemise lehte.</translation>
 <translation id="174123615272205933">Kohandatud</translation>
 <translation id="1744108098763830590">taustaleht</translation>
-<translation id="176587472219019965">Uus &amp;aken</translation>
 <translation id="1769104665586091481">Ava link uues aknas</translation>
 <translation id="1779468444204342338">Minimaalsed</translation>
 <translation id="1805822111539868586">Inspekteerimisvaade:</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Paberi suurus</translation>
 <translation id="2322193970951063277">Päis ja jalus</translation>
 <translation id="2326931316514688470">&amp;Laadi rakendus uuesti</translation>
-<translation id="2327492829706409234">Luba rakendus</translation>
 <translation id="2348176352564285430">Rakendus: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Seda laiendust ei pruugita peagi enam toetada}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Tekstiasendus</translation>
 <translation id="265390580714150011">Välja väärtus</translation>
 <translation id="2662876636500006917">Chrome’i veebipood</translation>
-<translation id="2678063897982469759">Luba uuesti</translation>
 <translation id="2719936478972253983">Blokeeriti järgmised küpsised</translation>
 <translation id="2721037002783622288">&amp;Otsi pilti <ph name="SEARCH_ENGINE" />’ist</translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Lisaks õigekirjale grammatika kontrollimine</translation>
 <translation id="2785873697295365461">Failideskriptorid</translation>
 <translation id="2825758591930162672">Subjekti avalik võti</translation>
-<translation id="2850541429955027218">Lisa teema</translation>
 <translation id="2881076733170862447">Laiendusel klõpsamisel</translation>
 <translation id="2889064240420137087">Ava link rakendusega...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> ei saanud printeriga ühendust. Vaata, et printer oleks sisse lülitatud, ning proovi siis uuesti.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Vali pakitava laienduse juurkaust. Laienduse uuendamiseks vali ka taaskasutatava privaatvõtme fail.</translation>
 <translation id="3275778913554317645">Ava eraldi aknas</translation>
 <translation id="3280237271814976245">Salvesta nimega...</translation>
-<translation id="3285322247471302225">Uus kaart</translation>
 <translation id="329838636886466101">Paranda</translation>
 <translation id="33022249435934718">GDI pidemed</translation>
 <translation id="3303818374450886607">Koopiate arv</translation>
@@ -182,11 +176,8 @@
 <translation id="3858860766373142691">Nimi</translation>
 <translation id="3861977424605124250">Näidatakse käivitamisel</translation>
 <translation id="3867944738977021751">Sertifikaadi väljad</translation>
-<translation id="3905761538810670789">Paranda rakendus</translation>
-<translation id="3908501907586732282">Luba laiendus</translation>
 <translation id="3909701002594999354">Kõik &amp;juhtelemendid nähtaval</translation>
 <translation id="3909791450649380159">&amp;Lõika</translation>
-<translation id="3927932062596804919">Keela</translation>
 <translation id="3936390757709632190">&amp;Ava heli uuel kaardil</translation>
 <translation id="3943582379552582368">&amp;Tagasi</translation>
 <translation id="3948116654032448504">&amp;Otsi pilti <ph name="SEARCH_ENGINE" />’ist</translation>
@@ -207,7 +198,7 @@
 <translation id="4131410914670010031">Mustvalge</translation>
 <translation id="4165986682804962316">Saidi seaded</translation>
 <translation id="4170314459383239649">Kustuta sulgemisel</translation>
-<translation id="4200983522494130825">Uus kaart</translation>
+<translation id="4200983522494130825">Uus &amp;kaart</translation>
 <translation id="4225397296022057997">Kõigil saitidel</translation>
 <translation id="4242245038391716252">Allalaadimise algatas laiendus: &lt;a href="<ph name="URL" />"&gt;<ph name="EXTENSION" />&lt;/a&gt;</translation>
 <translation id="4256316378292851214">Sa&amp;lvesta video nimega...</translation>
@@ -230,7 +221,6 @@
 <translation id="4595560905247879544">Rakendusi ja laiendusi saab muuta ainult haldur (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Laiendus muutis lehte, mida näidatakse uue kaardi avamisel.</translation>
 <translation id="4643612240819915418">&amp;Ava video uuel kaardil</translation>
-<translation id="4644205769234414680">Lubatud privaatses aknas</translation>
 <translation id="4654801841330730814">Kõik</translation>
 <translation id="4677772697204437347">GPU mälu</translation>
 <translation id="4681930562518940301">Ava algne &amp;pilt uuel kaardil</translation>
@@ -244,7 +234,6 @@
 <translation id="4840096453115567876">Kas soovid privaatsest režiimist siiski väljuda?</translation>
 <translation id="4885692421645694729">Sellel laiendusel pole täiendavat ligipääsu ühelegi saidile</translation>
 <translation id="488785315393301722">Näita üksikasju</translation>
-<translation id="4895799941222633551">Lisa otsetee...</translation>
 <translation id="4912643508233590958">Jõudeolekust ärkamised</translation>
 <translation id="49265687513387605">Ekraani ei õnnestu üle kanda. Vaata, kas vastasid ekraani jagamise alustamise kinnitusdialoogile.</translation>
 <translation id="4927753642311223124">Siin pole midagi vaadata, liigu aga edasi.</translation>
@@ -253,7 +242,6 @@
 <translation id="4988526792673242964">Lk-d</translation>
 <translation id="49896407730300355">Pööra &amp;vastupäeva</translation>
 <translation id="4989966318180235467">Inspekteeri &amp;taustalehte</translation>
-<translation id="5027562294707732951">Lisa laiendus</translation>
 <translation id="5039804452771397117">Luba</translation>
 <translation id="5057110919553308744">Laiendusel klõpsamisel</translation>
 <translation id="5059526285558225588">Jagatava sisu valimine</translation>
@@ -277,11 +265,9 @@
 <translation id="536638840841140142">Puuduvad</translation>
 <translation id="5370819323174483825">&amp;Laadi uuesti</translation>
 <translation id="5398572795982417028">Piiridest väljas olev leheviide, maksimum on <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Lisa otsetee...</translation>
 <translation id="5425042808445046667">Jätka allalaadimist</translation>
 <translation id="5427459444770871191">Pööra &amp;päripäeva</translation>
 <translation id="5431318178759467895">Värviline</translation>
-<translation id="5485102783864353244">Lisa rakendus</translation>
 <translation id="5486561344817861625">Simuleeri brauseri taaskäivitust</translation>
 <translation id="5509693895992845810">Salvesta nimega...</translation>
 <translation id="5542132724887566711">Profiil</translation>
@@ -360,10 +346,8 @@
 <translation id="6886871292305414135">Ava link uuel kaardil</translation>
 <translation id="6892812721183419409">Ava link kasutajana <ph name="USER" /></translation>
 <translation id="6900284862687837908">Taustarakendus: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Halda laiendusi...</translation>
 <translation id="6945221475159498467">Vali</translation>
 <translation id="6955446738988643816">Inspekteeri hüpikakent</translation>
-<translation id="6970856801391541997">Prindi ainult teatud leheküljed</translation>
 <translation id="6991665348624301627">Printeri valimine</translation>
 <translation id="7005848115657603926">Kehtetu lehevahemik, kasuta nt <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Allveeris</translation>
@@ -374,6 +358,7 @@
 <translation id="7144856456372460176">Paigalda <ph name="APP" />...</translation>
 <translation id="7175353351958621980">Laaditud asukohast:</translation>
 <translation id="7186088072322679094">Hoia tööriistaribal</translation>
+<translation id="7234025455364623479">Salvestatud paroole saad kasutada kõigis oma seadmetes. Paroolid salvestatakse <ph name="VIVALDI_PASSWORD_MANAGER" />is (kontoga <ph name="EMAIL" />).</translation>
 <translation id="7288676996127329262"><ph name="HORIZONTAL_DPI" />×<ph name="VERTICAL_DPI" /> dpi</translation>
 <translation id="7339785458027436441">Õigekirja kontrollimine kirjutamisel</translation>
 <translation id="7359680654975233185">Kaarti ei õnnestu üle kanda</translation>
@@ -480,7 +465,6 @@ Hoia oma võtmefaili kindlas kohas. Seda läheb vaja laienduse uute versioonide 
 <translation id="9170848237812810038">&amp;Võta tagasi</translation>
 <translation id="9215293857209265904">Lisati „<ph name="EXTENSION_NAME" />”</translation>
 <translation id="9218430445555521422">Määra vaikekäitlejaks</translation>
-<translation id="93766956588638423">Paranda laiendus</translation>
 <translation id="961012016278832836">Microsoft Edge’i pärandversioon</translation>
 <translation id="961856697154696964">Sirvimisandmete kustutamine</translation>
 <translation id="994289308992179865">&amp;Korratakse</translation>

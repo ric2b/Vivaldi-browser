@@ -56,6 +56,7 @@
           "--recover-devices"
         ],
         "description": "Run with android_36_google_apis_x64",
+        "enable_rts_filtering": true,
         "merge": {
           "args": [
             "--bucket",
@@ -88,8 +89,15 @@
             }
           ],
           "optional_dimensions": {
-            "60": {
+            "120": {
               "caches": "android_36_google_apis_x64"
+            },
+            "30": {
+              "caches": "android_36_google_apis_x64",
+              "cpu": "x86-64-n4"
+            },
+            "60": {
+              "cpu": "x86-64-n4"
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
@@ -242,13 +250,15 @@
               "caches": "android_36_google_apis_x64"
             }
           },
-          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com"
+          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
+          "shards": 4
         },
         "test": "android_webview_unittests",
         "test_id_prefix": "ninja://android_webview/test:android_webview_unittests/"
       },
       {
         "args": [
+          "-v",
           "-v",
           "--avd-config=../../tools/android/avd/proto/android_36_google_apis_x64.textpb"
         ],
@@ -978,10 +988,12 @@
           "--git-revision=${got_revision}",
           "--avd-config=../../tools/android/avd/proto/android_36_google_apis_x64.textpb",
           "--emulator-debug-tags=all",
+          "--enable-leak-checks",
           "--gs-results-bucket=chromium-result-details",
           "--recover-devices"
         ],
         "description": "Run with android_36_google_apis_x64",
+        "enable_rts_filtering": true,
         "merge": {
           "args": [
             "--bucket",
@@ -1019,8 +1031,15 @@
             }
           ],
           "optional_dimensions": {
-            "60": {
+            "120": {
               "caches": "android_36_google_apis_x64"
+            },
+            "30": {
+              "caches": "android_36_google_apis_x64",
+              "cpu": "x86-64-n4"
+            },
+            "60": {
+              "cpu": "x86-64-n4"
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
@@ -1223,8 +1242,15 @@
             }
           ],
           "optional_dimensions": {
-            "60": {
+            "120": {
               "caches": "android_36_google_apis_x64"
+            },
+            "30": {
+              "caches": "android_36_google_apis_x64",
+              "cpu": "x86-64-n4"
+            },
+            "60": {
+              "cpu": "x86-64-n4"
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
@@ -3870,6 +3896,7 @@
           "always",
           "--test-type",
           "wdspec",
+          "--timeout-multiplier=4",
           "--avd-config=../../tools/android/avd/proto/android_36_google_apis_x64.textpb"
         ],
         "ci_only": true,

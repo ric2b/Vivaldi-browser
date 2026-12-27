@@ -75,7 +75,6 @@ class AccessibilityPanel;
 class ActiveSessionAuthControllerImpl;
 class AmbientWidgetDelegate;
 class AppListView;
-class AppsCollectionsDismissDialog;
 class AssistantWebContainerView;
 class AuthDialogContentsViewPixelTest;
 class AuthDialogContentsViewTest;
@@ -92,7 +91,6 @@ class DropTargetView;
 class ExitWarningWidgetDelegateView;
 class FrameCaptionButtonContainerViewTest;
 class FrameSizeButtonTestWidgetDelegate;
-class GuestSessionConfirmationDialog;
 class HotseatWidgetDelegateView;
 class IdleAppNameNotificationDelegateView;
 class InSessionAuthDialog;
@@ -197,9 +195,6 @@ namespace native_app_window {
 class NativeAppWindowViews;
 }
 
-namespace plus_addresses {
-class PlusAddressCreationDialogDelegate;
-}
 
 namespace remoting {
 class MessageBoxCore;
@@ -407,7 +402,6 @@ class VIEWS_EXPORT WidgetDelegate {
     friend class ::ash::CaptureModeSessionFocusCycler;
     friend class ::ash::DeferredUpdateDialog;
     friend class ::ash::DisclaimerView;
-    friend class ::ash::GuestSessionConfirmationDialog;
     friend class ::ash::InSessionAuthDialog;
     friend class ::ash::InSessionAuthDialogControllerImpl;
     friend class ::ash::LocalAuthenticationWithPinControllerImpl;
@@ -471,7 +465,6 @@ class VIEWS_EXPORT WidgetDelegate {
     friend class ::SigninViewControllerDelegateViews;
     friend class ::ash::InformedRestoreController;
     friend class ::native_app_window::NativeAppWindowViews;
-    friend class ::plus_addresses::PlusAddressCreationDialogDelegate;
     friend class ::remoting::MessageBoxCore;
     friend class DefaultWidgetDelegate;
     friend class TableViewFocusTest;
@@ -927,7 +920,6 @@ class VIEWS_EXPORT WidgetDelegateView : public WidgetDelegate, public View {
   FRIEND_TEST_ALL_PREFIXES(::AcceleratorCommandsFullscreenBrowserTest,
                            ToggleFullscreen);
   friend class ::ash::AppListView;
-  friend class ::ash::AppsCollectionsDismissDialog;
   friend class ::ash::AssistantWebContainerView;
   friend class ::ash::ClientControlledStateTestWidgetDelegate;
   friend class ::ash::ConnectionErrorDialogDelegateView;

@@ -37,11 +37,11 @@
 #include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/renderer/bindings/core/v8/binding_security.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_css_pseudo_element.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_file.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_html_document.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_node.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_observable_array_css_style_sheet.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_css_pseudo_element.h"
 #include "third_party/blink/renderer/core/css/css_computed_style_declaration.h"
 #include "third_party/blink/renderer/core/css/css_container_rule.h"
 #include "third_party/blink/renderer/core/css/css_property_name.h"
@@ -50,6 +50,7 @@
 #include "third_party/blink/renderer/core/dom/character_data.h"
 #include "third_party/blink/renderer/core/dom/column_pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/container_node.h"
+#include "third_party/blink/renderer/core/dom/css_pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/document_fragment.h"
 #include "third_party/blink/renderer/core/dom/document_type.h"
@@ -63,22 +64,24 @@
 #include "third_party/blink/renderer/core/dom/node_lists_node_data.h"
 #include "third_party/blink/renderer/core/dom/processing_instruction.h"
 #include "third_party/blink/renderer/core/dom/pseudo_element.h"
-#include "third_party/blink/renderer/core/dom/css_pseudo_element.h"
+#include "third_party/blink/renderer/core/dom/range.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/dom/xml_document.h"
+#include "third_party/blink/renderer/core/editing/ephemeral_range.h"
+#include "third_party/blink/renderer/core/editing/markers/document_marker_controller.h"
+#include "third_party/blink/renderer/core/editing/plain_text_range.h"
 #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
 #include "third_party/blink/renderer/core/fileapi/file.h"
 #include "third_party/blink/renderer/core/frame/frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/location.h"
 #include "third_party/blink/renderer/core/frame/remote_frame.h"
-#include "third_party/blink/renderer/core/html/fenced_frame/document_fenced_frames.h"
-#include "third_party/blink/renderer/core/html/fenced_frame/html_fenced_frame_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_button_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+#include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 #include "third_party/blink/renderer/core/html/html_collection.h"
 #include "third_party/blink/renderer/core/html/html_document.h"
 #include "third_party/blink/renderer/core/html/html_element.h"
@@ -754,6 +757,8 @@ protocol::Response InspectorDOMAgent::disable() {
   if (!enabled_.Get())
     return protocol::Response::ServerError("DOM agent hasn't been enabled");
   ReleaseForcedPopovers();
+  ReleaseForcedInterestInvokers();
+  ReleaseForcedTextMarkers();
   include_whitespace_.Clear();
   enabled_.Clear();
   instrumenting_agents_->RemoveInspectorDOMAgent(this);
@@ -914,6 +919,7 @@ void InspectorDOMAgent::PushChildNodesToFrontend(int node_id,
 
 void InspectorDOMAgent::DiscardFrontendBindings() {
   ReleaseForcedPopovers();
+  ReleaseForcedInterestInvokers();
   if (history_)
     history_->Reset();
   search_results_.clear();
@@ -1998,14 +2004,11 @@ protocol::Response InspectorDOMAgent::getContainerForNode(
   element->GetDocument().UpdateStyleAndLayoutTreeForElement(
       element, DocumentUpdateReason::kInspector);
   StyleResolver& style_resolver = element->GetDocument().GetStyleResolver();
-  // Container rule origin no longer known at this point, match name from all
-  // scopes.
   Element* container = style_resolver.FindContainerForElement(
       element,
       ContainerSelector(AtomicString(container_name.value_or(g_null_atom)),
                         physical, logical, queries_scroll_state.value_or(false),
-                        queries_anchored.value_or(false)),
-      nullptr /* selector_tree_scope */);
+                        queries_anchored.value_or(false)));
   if (container)
     *container_node_id = PushNodePathToFrontend(container);
   return protocol::Response::Success();
@@ -2086,28 +2089,13 @@ protocol::Response InspectorDOMAgent::getAnchorElement(
         "The box or the container of the box does not exist");
   }
 
-  const LayoutObject* target_object;
+  const LayoutObject* target_object = nullptr;
   if (anchor_specifier.has_value()) {
     target_object = box->FindTargetAnchor(*MakeGarbageCollected<ScopedCSSName>(
         AtomicString(anchor_specifier.value()),
         &querying_object->GetDocument()));
-  } else {
-    const DefaultAnchorData default_anchor_data =
-        box->StyleRef().GetDefaultAnchorData();
-    using Type = StylePositionAnchor::Type;
-    switch (default_anchor_data.GetType()) {
-      case Type::kNone:
-        target_object = nullptr;
-        break;
-      case Type::kAuto:
-        target_object = box->AcceptableImplicitAnchor();
-        break;
-      case Type::kName:
-        target_object = box->FindTargetAnchor(default_anchor_data.GetName());
-        break;
-      case Type::kNormal:
-        NOTREACHED();
-    }
+  } else if (box->IsOutOfFlowPositioned()) {
+    target_object = box->FindDefaultAnchor();
   }
 
   if (target_object) {
@@ -2117,6 +2105,31 @@ protocol::Response InspectorDOMAgent::getAnchorElement(
     }
   }
   return protocol::Response::Success();
+}
+
+template <typename Callback>
+static void ForEachPopoverInvoker(HTMLElement* popover, Callback callback) {
+  for (TreeScope* scope = &popover->GetTreeScope(); scope;
+       scope = scope->ParentTreeScope()) {
+    ContainerNode& root_node = scope->RootNode();
+    for (auto* item : *root_node.PopoverInvokers()) {
+      auto* invoker = DynamicTo<HTMLFormControlElement>(item);
+      if (invoker && invoker->popoverTargetElement().popover == popover) {
+        if (!callback(invoker)) {
+          return;
+        }
+      }
+    }
+
+    for (auto* item : *root_node.CommandInvokers()) {
+      auto* invoker = DynamicTo<HTMLElement>(item);
+      if (invoker && invoker->commandForElement() == popover) {
+        if (!callback(invoker)) {
+          return;
+        }
+      }
+    }
+  }
 }
 
 static Element* FindEstimatedPopoverInvoker(
@@ -2130,27 +2143,12 @@ static Element* FindEstimatedPopoverInvoker(
     return DynamicTo<Element>(invoker_node);
   }
 
-  HTMLCollection* invokers =
-      element->GetTreeScope().RootNode().PopoverInvokers();
-  for (unsigned i = 0; i < invokers->length(); ++i) {
-    auto* potential_invoker =
-        DynamicTo<HTMLFormControlElement>(invokers->item(i));
-    if (potential_invoker &&
-        potential_invoker->popoverTargetElement().popover == element) {
-      return potential_invoker;
-    }
-  }
-
-  HTMLCollection* command_invokers =
-      element->GetTreeScope().RootNode().CommandInvokers();
-  for (unsigned i = 0; i < command_invokers->length(); ++i) {
-    auto* potential_invoker = To<HTMLElement>(command_invokers->item(i));
-    if (potential_invoker->commandForElement() == element) {
-      return potential_invoker;
-    }
-  }
-
-  return nullptr;
+  Element* found_invoker = nullptr;
+  ForEachPopoverInvoker(element, [&](Element* invoker) {
+    found_invoker = invoker;
+    return false;
+  });
+  return found_invoker;
 }
 
 static void HidePopover(Node* node) {
@@ -2176,10 +2174,6 @@ protocol::Response InspectorDOMAgent::forceShowPopover(
     bool enable,
     std::optional<int> invoker_node_id,
     std::unique_ptr<protocol::Array<int>>* out_node_ids) {
-  if (!base::FeatureList::IsEnabled(features::kDevToolsAllowPopoverForcing)) {
-    return protocol::Response::ServerError("Feature is not enabled");
-  }
-
   Node* node = nullptr;
   protocol::Response response = AssertNode(node_id, node);
   if (!response.IsSuccess()) {
@@ -2215,10 +2209,195 @@ protocol::Response InspectorDOMAgent::forceShowPopover(
 
 void InspectorDOMAgent::WillHidePopover(HTMLElement* element,
                                         bool* force_open) {
-  if (base::FeatureList::IsEnabled(features::kDevToolsAllowPopoverForcing) &&
-      force_open && forced_popovers_.Contains(element)) {
+  if (force_open && forced_popovers_.Contains(element)) {
     *force_open = true;
   }
+}
+
+protocol::Response InspectorDOMAgent::getImplicitAnchorCandidates(
+    int node_id,
+    std::unique_ptr<protocol::Array<int>>* out_backendNodeIds) {
+  Node* node = nullptr;
+  protocol::Response response = AssertNode(node_id, node);
+  if (!response.IsSuccess()) {
+    return response;
+  }
+
+  auto* element = DynamicTo<HTMLElement>(node);
+  if (!element || !element->IsPopover()) {
+    return protocol::Response::ServerError("Node is not a popover");
+  }
+
+  *out_backendNodeIds = std::make_unique<protocol::Array<int>>();
+
+  constexpr size_t kMaxCandidateCount = 50;
+
+  ForEachPopoverInvoker(element, [&](Element* invoker) {
+    int id = IdentifiersFactory::IntIdForNode(invoker);
+    if (id &&
+        std::find((*out_backendNodeIds)->begin(), (*out_backendNodeIds)->end(),
+                  id) == (*out_backendNodeIds)->end()) {
+      (*out_backendNodeIds)->push_back(id);
+      if ((*out_backendNodeIds)->size() >= kMaxCandidateCount) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  return protocol::Response::Success();
+}
+
+void InspectorDOMAgent::ReleaseForcedInterestInvokers() {
+  HeapHashSet<WeakMember<Node>> forced_interest_invokers;
+  forced_interest_invokers_.swap(forced_interest_invokers);
+  for (auto& node : forced_interest_invokers) {
+    if (auto* element = DynamicTo<Element>(node.Get())) {
+      if (auto* target = element->InterestForElement()) {
+        element->InterestLost(target);
+      }
+    }
+  }
+}
+
+protocol::Response InspectorDOMAgent::forceShowInterest(int node_id,
+                                                        bool enable) {
+  if (!base::FeatureList::IsEnabled(features::kDevToolsAllowInterestForcing)) {
+    return protocol::Response::ServerError("Feature is not enabled");
+  }
+
+  Node* node = nullptr;
+  protocol::Response response = AssertNode(node_id, node);
+  if (!response.IsSuccess()) {
+    return response;
+  }
+
+  auto* element = DynamicTo<Element>(node);
+  if (!element) {
+    return protocol::Response::ServerError("node is not an Element");
+  }
+
+  if (enable) {
+    if (!element->InterestForElement()) {
+      return protocol::Response::ServerError("node is not an interest invoker");
+    }
+    bool is_new = forced_interest_invokers_.insert(element).is_new_entry;
+    if (is_new) {
+      element->ShowInterestNow();
+    }
+  } else {
+    if (forced_interest_invokers_.Contains(element)) {
+      forced_interest_invokers_.erase(element);
+      if (auto* target = element->InterestForElement()) {
+        element->InterestLost(target);
+      }
+    }
+  }
+  return protocol::Response::Success();
+}
+
+void InspectorDOMAgent::WillLoseInterest(Element* element,
+                                         bool* force_interest) {
+  if (base::FeatureList::IsEnabled(features::kDevToolsAllowInterestForcing) &&
+      force_interest && forced_interest_invokers_.Contains(element)) {
+    *force_interest = true;
+  }
+}
+
+protocol::Response InspectorDOMAgent::setTextMarker(
+    std::optional<int> node_id,
+    std::optional<int> backend_node_id,
+    std::optional<String> object_id,
+    const String& type,
+    int start,
+    int end) {
+  PruneInactiveForcedTextMarkers();
+
+  Node* node = nullptr;
+  protocol::Response response =
+      AssertNode(node_id, backend_node_id, object_id, node);
+
+  if (!response.IsSuccess()) {
+    return response;
+  }
+
+  node->GetDocument().UpdateStyleAndLayoutForNode(
+      node, DocumentUpdateReason::kInspector);
+
+  if (!node->isConnected()) {
+    return protocol::Response::ServerError("Node is detached from document");
+  }
+
+  auto* element = DynamicTo<Element>(node);
+
+  if (!element) {
+    return protocol::Response::InvalidParams("Node is not an element");
+  }
+
+  if (start < 0 || end <= start) {
+    return protocol::Response::InvalidParams(
+        "Start must be non-negative and less than end");
+  }
+
+  ContainerNode* scope = element;
+  if (IsTextControl(*element)) {
+    scope = ToTextControl(element)->InnerEditorElement();
+    if (!scope) {
+      return protocol::Response::ServerError(
+          "Text control has no inner editor");
+    }
+  }
+
+  EphemeralRange range = PlainTextRange(start, end).CreateRange(*scope);
+  if (range.IsNull()) {
+    return protocol::Response::InvalidParams(
+        "Start is beyond the element's text");
+  }
+
+  if (PlainTextRange::Create(*scope, range).End() !=
+      static_cast<wtf_size_t>(end)) {
+    return protocol::Response::InvalidParams(
+        "End is beyond the element's text");
+  }
+
+  DocumentMarker::MarkerTypes types;
+  if (type == protocol::DOM::SetTextMarker::TypeEnum::Spelling) {
+    types = DocumentMarker::MarkerTypes::Spelling();
+    node->GetDocument().Markers().AddSpellingMarker(range);
+  } else if (type == protocol::DOM::SetTextMarker::TypeEnum::Grammar) {
+    types = DocumentMarker::MarkerTypes::Grammar();
+    node->GetDocument().Markers().AddGrammarMarker(range);
+  } else {
+    return protocol::Response::InvalidParams("Unknown marker type");
+  }
+  forced_text_markers_.emplace_back(CreateRange(range), types);
+
+  return protocol::Response::Success();
+}
+
+protocol::Response InspectorDOMAgent::clearTextMarkers() {
+  ReleaseForcedTextMarkers();
+  return protocol::Response::Success();
+}
+
+void InspectorDOMAgent::PruneInactiveForcedTextMarkers() {
+  EraseIf(forced_text_markers_, [](const auto& entry) {
+    return !entry.first->OwnerDocument().IsActive();
+  });
+}
+
+void InspectorDOMAgent::ReleaseForcedTextMarkers() {
+  for (const auto& [range, types] : forced_text_markers_) {
+    Document& document = range->OwnerDocument();
+    // Skip documents that have already shut down (Dispose can run during frame
+    // teardown) and ranges on nodes that were removed.
+    if (!document.IsActive() || !range->IsConnected()) {
+      continue;
+    }
+    document.UpdateStyleAndLayout(DocumentUpdateReason::kInspector);
+    document.Markers().RemoveMarkersInRange(EphemeralRange(range), types);
+  }
+  forced_text_markers_.clear();
 }
 
 // static
@@ -2257,11 +2436,8 @@ bool InspectorDOMAgent::ContainerQueriedByElement(Element* container,
     while (parent_rule) {
       auto* container_rule = DynamicTo<CSSContainerRule>(parent_rule);
       if (container_rule) {
-        // Container rule origin no longer known at this point, match name from
-        // all scopes.
         if (container == style_resolver.FindContainerForElement(
-                             element, container_rule->SelectorForInspector(),
-                             nullptr /* selector_tree_scope */)) {
+                             element, container_rule->SelectorForInspector())) {
           return true;
         }
       }
@@ -2722,6 +2898,8 @@ void InspectorDOMAgent::DidCommitLoad(LocalFrame*, DocumentLoader* loader) {
   Document* document = loader->GetFrame()->GetDocument();
   NotifyDidAddDocument(document);
 
+  PruneInactiveForcedTextMarkers();
+
   LocalFrame* inspected_frame = inspected_frames_->Root();
   if (loader->GetFrame() != inspected_frame) {
     InvalidateFrameOwnerElement(
@@ -2909,10 +3087,7 @@ void InspectorDOMAgent::DidInvalidateStyleAttr(Element* element) {
 }
 
 bool InspectorDOMAgent::isNodeScrollable(Node* node) {
-  if (auto* box = DynamicTo<LayoutBox>(node->GetLayoutObject())) {
-    if (!box->Style()) {
-      return false;
-    }
+  if (const auto* box = DynamicTo<LayoutBox>(node->GetLayoutObject())) {
     return box->IsUserScrollable();
   }
   return false;
@@ -3260,7 +3435,7 @@ protocol::Response InspectorDOMAgent::scrollIntoViewIfNeeded(
       AssertNode(node_id, backend_node_id, object_id, node);
   if (!response.IsSuccess())
     return response;
-  node->GetDocument().EnsurePaintLocationDataValidForNode(
+  node->GetDocument().UpdateStyleAndLayoutForNode(
       node, DocumentUpdateReason::kInspector);
   if (!node->isConnected())
     return protocol::Response::ServerError("Node is detached from document");
@@ -3305,18 +3480,6 @@ protocol::Response InspectorDOMAgent::getFrameOwner(
       break;
     }
 
-    if (IsA<LocalFrame>(frame)) {
-      if (auto* fenced_frames = DocumentFencedFrames::Get(
-              *To<LocalFrame>(frame)->GetDocument())) {
-        for (HTMLFencedFrameElement* ff : fenced_frames->GetFencedFrames()) {
-          Frame* ff_frame = ff->ContentFrame();
-          if (ff_frame && IdentifiersFactory::FrameId(ff_frame) == frame_id) {
-            found_frame = ff_frame;
-            break;
-          }
-        }
-      }
-    }
   }
 
   if (!found_frame) {
@@ -3436,10 +3599,13 @@ void InspectorDOMAgent::Trace(Visitor* visitor) const {
   visitor->Trace(dom_editor_);
   visitor->Trace(node_to_creation_source_location_map_);
   visitor->Trace(forced_popovers_);
+  visitor->Trace(forced_interest_invokers_);
+  visitor->Trace(forced_text_markers_);
   InspectorBaseAgent::Trace(visitor);
 }
 
 void InspectorDOMAgent::Dispose() {
+  ReleaseForcedTextMarkers();
   InspectorBaseAgent<protocol::DOM::Metainfo>::Dispose();
   isolate_ = nullptr;
 }

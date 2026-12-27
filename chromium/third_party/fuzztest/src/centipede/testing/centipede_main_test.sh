@@ -18,10 +18,13 @@
 
 set -eu
 
-source "$(dirname "$0")/../test_fuzzing_util.sh"
-source "$(dirname "$0")/../test_util.sh"
-
+if ! [[ -e "${TEST_UTIL_SH:=$(dirname "$0")/../test_util.sh}" ]]; then
+  echo "TEST_UTIL_SH must be set to the location of :test_util_sh" >&2
+  exit 1
+fi
+source "${TEST_UTIL_SH}"
 CENTIPEDE_TEST_SRCDIR="$(fuzztest::internal::get_centipede_test_srcdir)"
+source "${CENTIPEDE_TEST_SRCDIR}/test_fuzzing_util.sh"
 
 # The following variables can be overridden externally by passing --test_env to
 # the build command, e.g. --test_env=EXAMPLE_TARGET_BINARY="/some/path".
@@ -71,7 +74,7 @@ test_debug_symbols() {
     --symbolizer_path="${LLVM_SYMBOLIZER}" | tee "${LOG}"
   fuzztest::internal::assert_regex_in_file 'Custom mutator detected; will use it' "${LOG}"
   # Note: the test assumes LLVMFuzzerTestOneInput is defined on a specific line.
-  fuzztest::internal::assert_regex_in_file "FUNC: LLVMFuzzerTestOneInput .*testing/test_fuzz_target.cc:73" "${LOG}"
+  fuzztest::internal::assert_regex_in_file "FUNC: LLVMFuzzerTestOneInput .*testing/test_fuzz_target.cc:84" "${LOG}"
   fuzztest::internal::assert_regex_in_file "EDGE: LLVMFuzzerTestOneInput .*testing/test_fuzz_target.cc" "${LOG}"
 
   echo "============ ${FUNC}: add func1/func2-A inputs to the corpus."

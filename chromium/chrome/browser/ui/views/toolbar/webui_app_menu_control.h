@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "base/memory/raw_ref.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "chrome/browser/ui/toolbar/app_menu_icon_controller.h"
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
@@ -17,9 +18,9 @@
 
 namespace views {
 class AccessiblePaneView;
-class MenuRunner;
 }  // namespace views
 
+class AppMenu;
 class AppMenuButtonObserver;
 class AppMenuModel;
 class WebUIToolbarControlDelegate;
@@ -39,13 +40,16 @@ class WebUIAppMenuControl : public AppMenuControl {
   views::DialogDelegate* GetDialogDelegate() override;
   void CloseMenu() override;
   void ShowMenu() override;
+  void ShowMenuWithFlags(int run_types) override;
+  AppMenu* GetAppMenu() override;
+  AppMenuModel* GetAppMenuModel() override;
   void AddObserver(AppMenuButtonObserver* observer) override;
   void RemoveObserver(AppMenuButtonObserver* observer) override;
   bool HasFocus() const override;
   void Focus(views::AccessiblePaneView* pane) override;
   void SetTypeAndSeverity(
       AppMenuIconController::TypeAndSeverity type_and_severity) override;
-  void SetTrailingMargin(int margin) override;
+  void SetIsMaximizedOrFullscreen(bool maximized_or_fullscreen) override;
   views::View* GetFocusablePaneView() override;
 
   // Returns the current state of the app menu control.
@@ -59,6 +63,10 @@ class WebUIAppMenuControl : public AppMenuControl {
                          ui::mojom::MenuSourceType source);
 
  private:
+  void RunMenu(const gfx::Rect& anchor_bounds,
+               ui::mojom::MenuSourceType source,
+               int run_flags);
+
   // Updates the open state of the app menu control and notifies the delegate.
   void UpdateOpenState();
 
@@ -66,13 +74,14 @@ class WebUIAppMenuControl : public AppMenuControl {
   AppMenuIconController::TypeAndSeverity type_and_severity_{
       AppMenuIconController::IconType::kNone,
       AppMenuIconController::Severity::kNone};
-  int trailing_margin_ = 0;
+  bool window_is_maximized_or_fullscreen_ = false;
   // Caches the focus state of the button within the WebUI.
   bool focused_ = false;
-  std::unique_ptr<AppMenuModel> menu_model_;
-  std::unique_ptr<views::MenuRunner> menu_runner_;
-
   base::ObserverList<AppMenuButtonObserver>::Unchecked observer_list_;
+  std::unique_ptr<AppMenuModel> menu_model_;
+  std::unique_ptr<AppMenu> menu_;
+
+  base::WeakPtrFactory<WebUIAppMenuControl> weak_ptr_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TOOLBAR_WEBUI_APP_MENU_CONTROL_H_

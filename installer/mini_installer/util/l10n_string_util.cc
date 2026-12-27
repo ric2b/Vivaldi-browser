@@ -27,6 +27,7 @@
 #include "base/containers/span.h"
 #include "base/debug/alias.h"
 #include "base/functional/bind.h"
+#include "base/i18n/win/embedded_i18n/language_selector.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/numerics/checked_math.h"
@@ -36,7 +37,6 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/win/current_module.h"
-#include "base/win/embedded_i18n/language_selector.h"
 #include "base/win/shlwapi.h"
 #include "chrome/install_static/install_details.h"
 #include "chrome/install_static/install_modes.h"
@@ -47,17 +47,17 @@
 
 namespace {
 
-const base::win::i18n::LanguageSelector& GetLanguageSelector() {
-  const base::win::i18n::LanguageSelector* selector =
+const base::i18n::LanguageSelector& GetLanguageSelector() {
+  const base::i18n::LanguageSelector* selector =
       vivaldi::GetInstallerLanguageSelector();
   if (selector)
     return *selector;
 
   // This happens during tests - feed them the offset for the English.
-  constexpr base::win::i18n::LanguageSelector::LangToOffset pairs[] = {
+  constexpr base::i18n::LanguageSelector::LangToOffset pairs[] = {
       {L"en-us", IDS_L10N_OFFSET_EN_US}};
-  static base::NoDestructor<base::win::i18n::LanguageSelector> english_selector(
-      std::vector<std::wstring>({L"en-us"}), pairs);
+  static base::NoDestructor<base::i18n::LanguageSelector> english_selector(
+      L"en-us", pairs);
   return *english_selector;
 }
 
@@ -133,9 +133,10 @@ std::wstring GetLocalizedString(int base_message_id) {
   base::debug::Alias(&bundle_data_handle);
   base::debug::Alias(&bundle_data);
   base::debug::Alias(&bundle_size);
+  std::wstring selected_translation_wide =
+      base::ASCIIToWide(language_selector.selected_translation().tag_string());
   DEBUG_ALIAS_FOR_WCHARCSTR(selected_translation,
-                            language_selector.selected_translation().c_str(),
-                            16);
+                            selected_translation_wide.c_str(), 16);
   NOTREACHED() << "Unable to find resource id " << message_id;
 }
 
@@ -174,7 +175,8 @@ std::wstring GetLocalizedEulaResource() {
 }
 
 std::wstring GetCurrentTranslation() {
-  return GetLanguageSelector().selected_translation();
+  return base::ASCIIToWide(
+      GetLanguageSelector().selected_translation().tag_string());
 }
 
 int GetBaseMessageIdForMode(int base_message_id) {

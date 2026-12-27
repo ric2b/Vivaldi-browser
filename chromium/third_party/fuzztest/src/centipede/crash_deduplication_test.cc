@@ -14,6 +14,7 @@
 
 #include "./centipede/crash_deduplication.h"
 
+#include <cstdlib>
 #include <filesystem>  // NOLINT
 #include <string>
 #include <string_view>
@@ -23,19 +24,26 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/log/log_entry.h"
+#include "absl/log/log_sink.h"
+#include "absl/log/log_sink_registry.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_format.h"
+#include "absl/strings/str_join.h"
 #include "absl/time/clock.h"
 #include "absl/time/clock_interface.h"
 #include "absl/time/simulated_clock.h"
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "./centipede/centipede_callbacks.h"
 #include "./centipede/crash_deduplication_test_util.h"
 #include "./centipede/crash_summary.h"
 #include "./centipede/environment.h"
+#include "./centipede/runner_result.h"
 #include "./centipede/stop.h"
 #include "./centipede/util.h"
 #include "./centipede/workdir.h"
+#include "./common/defs.h"
 #include "./common/temp_dir.h"
 
 namespace fuzztest::internal {
@@ -51,6 +59,21 @@ using ::testing::IsEmpty;
 using ::testing::MatchesRegex;
 using ::testing::Pair;
 using ::testing::UnorderedElementsAre;
+
+class LogCapture : public absl::LogSink {
+ public:
+  LogCapture() { absl::AddLogSink(this); }
+  ~LogCapture() override { absl::RemoveLogSink(this); }
+
+  void Send(const absl::LogEntry& entry) override {
+    captured_log_.emplace_back(entry.text_message());
+  }
+
+  std::string FullLog() const { return absl::StrJoin(captured_log_, "\n"); }
+
+ private:
+  std::vector<std::string> captured_log_;
+};
 
 std::string SetContentsAndGetPath(const std::filesystem::path& dir,
                                   std::string_view file_name,
@@ -902,6 +925,269 @@ TEST_F(OrganizeCrashingInputsTest, ReplacesInputWithWinnerAlreadyOnDisk) {
               UnorderedElementsAre(FieldsAre("bug1-sig1-isig1", "input1")));
   EXPECT_THAT(ReadFiles(incubating_dir()),
               UnorderedElementsAre(FieldsAre("isig2", "input2")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionDeleteForMalformedCrash) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(crashing_dir(), "isig", "input");
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{
+                                       {"input", {"csig", "desc"}},
+                                   });
+  NonOwningCallbacksFactory factory(callbacks);
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, /*new_crashes_by_signature=*/{},
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(
+      log_capture.FullLog(),
+      AllOf(HasSubstr("Action: Delete for existing crash"),
+            HasSubstr("Reason: Crash was malformed (empty signature)")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionTouchForReproducingCrash) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(crashing_dir(), "bug-csig-isig", "input");
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{
+                                       {"input", {"csig", "desc"}},
+                                   });
+  NonOwningCallbacksFactory factory(callbacks);
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, /*new_crashes_by_signature=*/{},
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(
+      log_capture.FullLog(),
+      AllOf(
+          HasSubstr("Action: Touch for existing crash"),
+          HasSubstr("Reason: Crash reproduced with the same signature: csig")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionKeepForIrreproducibleCrash) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(crashing_dir(), "bug-csig-isig", "input");
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{});
+  NonOwningCallbacksFactory factory(callbacks);
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, /*new_crashes_by_signature=*/{},
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(
+      log_capture.FullLog(),
+      AllOf(HasSubstr("Action: Keep for existing crash"),
+            HasSubstr("Reason: Crash did not reproduce during replay, and no "
+                      "active input reproduces signature 'csig'; keeping on "
+                      "disk subject to TTL")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionTouchForFlakyCrash) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(crashing_dir(), "bug-csig-isig", "input");
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{});
+  NonOwningCallbacksFactory factory(callbacks);
+
+  absl::flat_hash_map<std::string, CrashDetails> new_crashes_by_signature;
+  const auto new_input_path =
+      SetContentsAndGetPath(new_crashes_dir(), "isig", "input");
+  new_crashes_by_signature["csig"] = {"isig", "desc", new_input_path};
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, new_crashes_by_signature,
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(
+      log_capture.FullLog(),
+      AllOf(HasSubstr("Action: Touch for existing crash"),
+            HasSubstr("Reason: Crash did not reproduce during replay, but "
+                      "active input for signature 'csig' is identical, "
+                      "indicating a flaky crash")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionIncubateAndReplaceInput) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(crashing_dir(), "bug-csig-isig1", "input1");
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{});
+  NonOwningCallbacksFactory factory(callbacks);
+
+  absl::flat_hash_map<std::string, CrashDetails> new_crashes_by_signature;
+  const auto new_input_path =
+      SetContentsAndGetPath(new_crashes_dir(), "isig2", "input2");
+  new_crashes_by_signature["csig"] = {"isig2", "desc", new_input_path};
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, new_crashes_by_signature,
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(
+      log_capture.FullLog(),
+      AllOf(HasSubstr("Action: IncubateAndReplaceInput for existing crash"),
+            HasSubstr("Reason: Crash did not reproduce during replay; moving "
+                      "old input to incubating and replacing with new input "
+                      "for signature 'csig'")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionReplaceInput) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(crashing_dir(), "bug-csig-isig1", "input1");
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{
+                                       {"input1", {"csig_diff", "desc"}},
+                                   });
+  NonOwningCallbacksFactory factory(callbacks);
+
+  absl::flat_hash_map<std::string, CrashDetails> new_crashes_by_signature;
+  const auto new_input_path =
+      SetContentsAndGetPath(new_crashes_dir(), "isig2", "input2");
+  new_crashes_by_signature["csig"] = {"isig2", "desc", new_input_path};
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, new_crashes_by_signature,
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(
+      log_capture.FullLog(),
+      AllOf(HasSubstr("Action: ReplaceInput for existing crash"),
+            HasSubstr("Reason: Crash reproduced with a different signature "
+                      "('csig_diff' != 'csig'); replacing with new input for "
+                      "signature 'csig'")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionStoreNewCrash) {
+  LogCapture log_capture;
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{});
+  NonOwningCallbacksFactory factory(callbacks);
+
+  absl::flat_hash_map<std::string, CrashDetails> new_crashes_by_signature;
+  const auto new_input_path =
+      SetContentsAndGetPath(new_crashes_dir(), "isig", "input");
+  new_crashes_by_signature["csig"] = {"isig", "desc", new_input_path};
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, new_crashes_by_signature,
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(log_capture.FullLog(),
+              AllOf(HasSubstr("Action: StoreNewCrash for signature 'csig'"),
+                    HasSubstr("Reason: New crash signature discovered")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionCleanUpIncubating) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(incubating_dir(), "isig1", "input1");
+
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{
+                                       {"input1", {"csig", "desc"}},
+                                   });
+  NonOwningCallbacksFactory factory(callbacks);
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, /*new_crashes_by_signature=*/{},
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_THAT(
+      log_capture.FullLog(),
+      AllOf(HasSubstr("Action: CleanUpIncubating for"),
+            HasSubstr("Reason: Input reproduced with signature 'csig' and "
+                      "graduated from incubation")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, LogsActionMoveToRegression) {
+  LogCapture log_capture;
+  absl::SimulatedClock clock(absl::Now());
+  SetContentsAndGetPath(crashing_dir(), "bug-csig-isig", "input");
+  clock.AdvanceTime(absl::Hours(25));
+
+  FakeCentipedeCallbacks callbacks(env(), /*crashing_inputs=*/{});
+  NonOwningCallbacksFactory factory(callbacks);
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), env(),
+                                     factory, /*new_crashes_by_signature=*/{},
+                                     crash_summary(),
+                                     /*regression_ttl=*/absl::Hours(24), clock)
+                  .ok());
+
+  EXPECT_THAT(log_capture.FullLog(),
+              AllOf(HasSubstr("Action: MoveToRegression for"),
+                    HasSubstr("Reason: Crash expired (not reproduced for")));
+}
+
+class FlakyCrashCallbacks : public CentipedeCallbacks {
+ public:
+  FlakyCrashCallbacks(const Environment& env, int crash_on_attempt)
+      : CentipedeCallbacks(env, internal_stop_condition_),
+        crash_on_attempt_(crash_on_attempt) {}
+
+  bool Execute(std::string_view binary, absl::Span<const ByteSpan> inputs,
+               BatchResult& batch_result) override {
+    ++execution_count_;
+    batch_result.ClearAndResize(inputs.size());
+    if (execution_count_ == crash_on_attempt_) {
+      batch_result.exit_code() = EXIT_FAILURE;
+      batch_result.failure_signature() = "csig";
+      batch_result.failure_description() = "flaky crash";
+      return false;
+    }
+    return true;
+  }
+
+  int execution_count() const { return execution_count_; }
+
+ private:
+  int crash_on_attempt_;
+  int execution_count_ = 0;
+  StopCondition internal_stop_condition_;
+};
+
+TEST_F(OrganizeCrashingInputsTest, ReplaysCrashMultipleTimesUntilSuccess) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(incubating_dir(), "isig1", "input1");
+
+  Environment test_env = env();
+  test_env.replay_crash_attempts = 3;
+
+  FlakyCrashCallbacks callbacks(test_env, /*crash_on_attempt=*/2);
+  NonOwningCallbacksFactory factory(callbacks);
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), test_env,
+                                     factory, /*new_crashes_by_signature=*/{},
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_EQ(callbacks.execution_count(), 2);
+  EXPECT_THAT(log_capture.FullLog(),
+              AllOf(HasSubstr("Crash reproduced on attempt 2 of 3 for "),
+                    HasSubstr("Action: CleanUpIncubating for"),
+                    HasSubstr("Reason: Input reproduced with signature 'csig' "
+                              "and graduated from incubation")));
+}
+
+TEST_F(OrganizeCrashingInputsTest, ReplaysCrashUpToMaxAttemptsOnFailure) {
+  LogCapture log_capture;
+  SetContentsAndGetPath(incubating_dir(), "isig1", "input1");
+
+  Environment test_env = env();
+  test_env.replay_crash_attempts = 3;
+
+  FlakyCrashCallbacks callbacks(test_env, /*crash_on_attempt=*/5);
+  NonOwningCallbacksFactory factory(callbacks);
+
+  ASSERT_TRUE(OrganizeCrashingInputs(regression_dir(), crashing_dir(), test_env,
+                                     factory, /*new_crashes_by_signature=*/{},
+                                     crash_summary())
+                  .ok());
+
+  EXPECT_EQ(callbacks.execution_count(), 3);
+  EXPECT_THAT(log_capture.FullLog(),
+              HasSubstr("Crash failed to reproduce after 3 attempts for "));
 }
 
 }  // namespace

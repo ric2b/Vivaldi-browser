@@ -312,8 +312,15 @@ static enum xnn_status setup_packing_params_qs8(
 
     context->packing_params_.qs8 = (struct xnn_qs8_packing_params){
         .input_zero_point = context->input_zero_point};
-    const size_t scale_params_size =
-        sizeof(float) * context->batch_size_b * context->n;
+    size_t scale_params_count;
+    size_t scale_params_size;
+    if (!xnn_safe_mul(context->batch_size_b, context->n, &scale_params_count) ||
+        !xnn_safe_mul(scale_params_count, sizeof(float), &scale_params_size)) {
+      xnn_log_error(
+          "failed to create %s operator: scale params size overflows size_t",
+          xnn_operator_type_to_string(context->operator_type));
+      return xnn_status_invalid_parameter;
+    }
     float* scale_params = xnn_allocate_zero_memory(scale_params_size);
     context->scales_params_to_cleanup = scale_params;
     if (scale_params == NULL) {
@@ -322,7 +329,7 @@ static enum xnn_status setup_packing_params_qs8(
                     xnn_operator_type_to_string(context->operator_type));
       return xnn_status_out_of_memory;
     }
-    for (size_t i = 0; i < context->batch_size_b * context->n; ++i) {
+    for (size_t i = 0; i < scale_params_count; ++i) {
       scale_params[i] = context->requantization_scale;
     }
     context->packing_params = &context->packing_params_;
@@ -439,7 +446,14 @@ XNN_NO_SANITIZE_FUNCTION enum xnn_status create_batch_matrix_multiply_nc_const_w
     const uint32_t nr =
         batch_matrix_multiply_op->ukernel.gemm_ukernels->gemm.nr;
     const size_t n_stride = round_up(n, nr);
-    const size_t packed_size = batch_size_b * n_stride * weights_stride;
+    size_t packed_size;
+    if (!xnn_safe_mul(batch_size_b, n_stride, &packed_size) ||
+        !xnn_safe_mul(packed_size, weights_stride, &packed_size)) {
+      xnn_log_error(
+          "failed to create %s operator: packed weights size overflows size_t",
+          xnn_operator_type_to_string_v2(batch_matrix_multiply_op));
+      return xnn_status_out_of_memory;
+    }
     const size_t aligned_size =
         round_up_po2(packed_size, XNN_ALLOCATION_ALIGNMENT);
 
@@ -974,14 +988,25 @@ reshape_batch_matrix_multiply_nc(
                   extra_weights_bytes)
             : (k_stride << log2_input_b_element_size) + bias_element_size +
                 extra_weights_bytes;
-    const size_t input_b_batch_stride = n_stride * weights_stride;
+    size_t input_b_batch_stride = 0;
+    if (!xnn_safe_mul(n_stride, weights_stride, &input_b_batch_stride)) {
+      xnn_log_error(
+          "failed to reshape %s operator: batch stride overflows size_t",
+          xnn_operator_type_to_string_v2(batch_matrix_multiply_op));
+      return xnn_status_out_of_memory;
+    }
 
     // Store the computed weights stride in the op for later use.
     batch_matrix_multiply_op->weights_stride = weights_stride;
 
     // Compute the required workspace size.
     if (workspace_size != NULL) {
-      *workspace_size = batch_size_b * input_b_batch_stride;
+      if (!xnn_safe_mul(batch_size_b, input_b_batch_stride, workspace_size)) {
+        xnn_log_error(
+            "failed to reshape %s operator: workspace size overflows size_t",
+            xnn_operator_type_to_string_v2(batch_matrix_multiply_op));
+        return xnn_status_out_of_memory;
+      }
     }
     xnn_log_debug("Requesting workspace of size %zu for packed weights.",
                   *workspace_size);

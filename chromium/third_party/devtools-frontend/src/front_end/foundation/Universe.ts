@@ -11,6 +11,8 @@ import * as AutofillManager from '../models/autofill_manager/autofill_manager.js
 import * as Badges from '../models/badges/badges.js';
 import * as Bindings from '../models/bindings/bindings.js';
 import * as Breakpoints from '../models/breakpoints/breakpoints.js';
+import * as ChangeTracker from '../models/change_tracker/change_tracker.js';
+import * as CommentManager from '../models/comment_manager/comment_manager.js';
 import * as CrUXManager from '../models/crux-manager/crux-manager.js';
 import * as Emulation from '../models/emulation/emulation.js';
 import * as IssuesManager from '../models/issues_manager/issues_manager.js';
@@ -19,6 +21,7 @@ import * as LiveMetrics from '../models/live-metrics/live-metrics.js';
 import * as Logs from '../models/logs/logs.js';
 import * as Persistence from '../models/persistence/persistence.js';
 import * as ProjectSettings from '../models/project_settings/project_settings.js';
+import * as SourceMapScopes from '../models/source_map_scopes/source_map_scopes.js';
 import * as Workspace from '../models/workspace/workspace.js';
 import * as WorkspaceDiff from '../models/workspace_diff/workspace_diff.js';
 
@@ -28,6 +31,7 @@ export interface CreationOptions {
   hostConfig: Root.Runtime.HostConfig;
   inspectorFrontendHost: Host.InspectorFrontendHostAPI.InspectorFrontendHostAPI;
   supportsEmulation: boolean;
+  initAutomaticFilesystem?: boolean;
 }
 
 export class Universe {
@@ -36,7 +40,9 @@ export class Universe {
   //                            directly on the `Universe`.
   readonly context: Root.DevToolsContext.DevToolsContext;
   readonly autofillManager: AutofillManager.AutofillManager.AutofillManager;
+  readonly cd4aBridge: CommentManager.CD4ABridge.CD4ABridge|null = null;
   readonly supportsEmulation: boolean;
+  readonly initAutomaticFilesystem: boolean;
   readonly fileSystemWorkspaceBinding: Persistence.FileSystemWorkspaceBinding.FileSystemWorkspaceBinding;
 
   constructor(options: CreationOptions) {
@@ -90,16 +96,20 @@ export class Universe {
         new SDK.PageResourceLoader.PageResourceLoader(targetManager, settings, multitargetNetworkManager, null);
     context.set(SDK.PageResourceLoader.PageResourceLoader, pageResourceLoader);
 
-    const projectSettingsModel = new ProjectSettings.ProjectSettingsModel.ProjectSettingsModel(
-        options.hostConfig,
-        pageResourceLoader,
-        targetManager,
-    );
-    context.set(ProjectSettings.ProjectSettingsModel.ProjectSettingsModel, projectSettingsModel);
+    this.initAutomaticFilesystem = options.initAutomaticFilesystem ?? false;
+    let automaticFileSystemManager = null;
+    let projectSettingsModel = null;
+    if (this.initAutomaticFilesystem) {
+      projectSettingsModel = new ProjectSettings.ProjectSettingsModel.ProjectSettingsModel(
+          pageResourceLoader,
+          targetManager,
+      );
+      context.set(ProjectSettings.ProjectSettingsModel.ProjectSettingsModel, projectSettingsModel);
 
-    const automaticFileSystemManager = new Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager(
-        options.inspectorFrontendHost, projectSettingsModel);
-    context.set(Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager, automaticFileSystemManager);
+      automaticFileSystemManager = new Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager(
+          options.inspectorFrontendHost, projectSettingsModel);
+      context.set(Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager, automaticFileSystemManager);
+    }
 
     const cpuThrottlingManager = new SDK.CPUThrottlingManager.CPUThrottlingManager(settings, targetManager);
     context.set(SDK.CPUThrottlingManager.CPUThrottlingManager, cpuThrottlingManager);
@@ -117,23 +127,24 @@ export class Universe {
 
     const domModelUndoStack = new SDK.DOMModel.DOMModelUndoStack();
     context.set(SDK.DOMModel.DOMModelUndoStack, domModelUndoStack);
-
     const workspace = new Workspace.Workspace.WorkspaceImpl();
     context.set(Workspace.Workspace.WorkspaceImpl, workspace);
 
     const fileManager = new Workspace.FileManager.FileManager();
     context.set(Workspace.FileManager.FileManager, fileManager);
 
-    const automaticFileSystemWorkspaceBinding =
-        new Persistence.AutomaticFileSystemWorkspaceBinding.AutomaticFileSystemWorkspaceBinding(
-            automaticFileSystemManager,
-            isolatedFileSystemManager,
-            workspace,
-        );
-    context.set(
-        Persistence.AutomaticFileSystemWorkspaceBinding.AutomaticFileSystemWorkspaceBinding,
-        automaticFileSystemWorkspaceBinding,
-    );
+    if (automaticFileSystemManager) {
+      const automaticFileSystemWorkspaceBinding =
+          new Persistence.AutomaticFileSystemWorkspaceBinding.AutomaticFileSystemWorkspaceBinding(
+              automaticFileSystemManager,
+              isolatedFileSystemManager,
+              workspace,
+          );
+      context.set(
+          Persistence.AutomaticFileSystemWorkspaceBinding.AutomaticFileSystemWorkspaceBinding,
+          automaticFileSystemWorkspaceBinding,
+      );
+    }
 
     this.fileSystemWorkspaceBinding =
         new Persistence.FileSystemWorkspaceBinding.FileSystemWorkspaceBinding(isolatedFileSystemManager, workspace);
@@ -149,6 +160,10 @@ export class Universe {
     const debuggerWorkspaceBinding = new Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding(
         resourceMapping, targetManager, ignoreListManager, workspace);
     context.set(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, debuggerWorkspaceBinding);
+
+    const scopeChainResolver =
+        new SourceMapScopes.ScopeChainResolver.ScopeChainResolver(targetManager, debuggerWorkspaceBinding);
+    context.set(SourceMapScopes.ScopeChainResolver.ScopeChainResolver, scopeChainResolver);
 
     const presentationConsoleMessageManager =
         new Bindings.PresentationConsoleMessageHelper.PresentationConsoleMessageManager(
@@ -204,10 +219,12 @@ export class Universe {
     );
     context.set(IssuesManager.IssuesManager.IssuesManager, issuesManager);
 
+    const domIssuesManager = new IssuesManager.DOMIssuesManager.DOMIssuesManager(issuesManager, targetManager);
+    context.set(IssuesManager.DOMIssuesManager.DOMIssuesManager, domIssuesManager);
     const javaScriptMetadata = new JavaScriptMetadata.JavaScriptMetadata.JavaScriptMetadataImpl();
     context.set(JavaScriptMetadata.JavaScriptMetadata.JavaScriptMetadataImpl, javaScriptMetadata);
 
-    const liveMetrics = new LiveMetrics.LiveMetrics(targetManager, deviceModeModel);
+    const liveMetrics = new LiveMetrics.LiveMetrics(targetManager, settings, deviceModeModel);
     context.set(LiveMetrics.LiveMetrics, liveMetrics);
 
     const userBadges = new Badges.UserBadges(settings, gdpClient, options.inspectorFrontendHost);
@@ -219,8 +236,31 @@ export class Universe {
     const builtInAi = new AiAssistance.BuiltInAi.BuiltInAi();
     context.set(AiAssistance.BuiltInAi.BuiltInAi, builtInAi);
 
+    const commentManager = new CommentManager.CommentManager.CommentManager();
+    context.set(CommentManager.CommentManager.CommentManager, commentManager);
+
+    if (options.hostConfig.devToolsComments?.enabled ?? Root.Runtime.hostConfig.devToolsComments?.enabled) {
+      this.cd4aBridge = new CommentManager.CD4ABridge.CD4ABridge(commentManager, targetManager, networkLog);
+      context.set(CommentManager.CD4ABridge.CD4ABridge, this.cd4aBridge);
+    }
+
+    const changeTracker = new ChangeTracker.ChangeTracker.ChangeTracker(commentManager);
+    context.set(ChangeTracker.ChangeTracker.ChangeTracker, changeTracker);
+
     this.autofillManager = new AutofillManager.AutofillManager.AutofillManager(targetManager, frameManager);
     context.set(AutofillManager.AutofillManager.AutofillManager, this.autofillManager);
+  }
+
+  // TODO(crbug.com/542394587): Should be `Symbol.dispose`
+  dispose(): void {
+    // TODO(crbug.com/542394587): Track these in a DisposableStack.
+    this.cd4aBridge?.dispose();
+    this.context.get(Persistence.IsolatedFileSystemManager.IsolatedFileSystemManager).dispose();
+    if (this.initAutomaticFilesystem) {
+      this.context.get(Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager).dispose();
+    }
+    this.context.get(Workspace.FileManager.FileManager).dispose();
+    this.context.get(SDK.TargetManager.TargetManager).dispose();
   }
 
   get automaticFileSystemManager(): Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager {
@@ -244,6 +284,13 @@ export class Universe {
     return this.context.get(Breakpoints.BreakpointManager.BreakpointManager);
   }
 
+  get changeTracker(): ChangeTracker.ChangeTracker.ChangeTracker {
+    return this.context.get(ChangeTracker.ChangeTracker.ChangeTracker);
+  }
+
+  get commentManager(): CommentManager.CommentManager.CommentManager {
+    return this.context.get(CommentManager.CommentManager.CommentManager);
+  }
   get cpuThrottlingManager(): SDK.CPUThrottlingManager.CPUThrottlingManager {
     return this.context.get(SDK.CPUThrottlingManager.CPUThrottlingManager);
   }
@@ -269,6 +316,9 @@ export class Universe {
     return this.context.get(SDK.DOMDebuggerModel.DOMDebuggerManager);
   }
 
+  get domIssuesManager(): IssuesManager.DOMIssuesManager.DOMIssuesManager {
+    return this.context.get(IssuesManager.DOMIssuesManager.DOMIssuesManager);
+  }
   get domModelUndoStack(): SDK.DOMModel.DOMModelUndoStack {
     return this.context.get(SDK.DOMModel.DOMModelUndoStack);
   }
@@ -333,8 +383,13 @@ export class Universe {
     return this.context.get(Bindings.PresentationConsoleMessageHelper.PresentationConsoleMessageManager);
   }
 
-  get projectSettingsModel(): ProjectSettings.ProjectSettingsModel.ProjectSettingsModel {
-    return this.context.get(ProjectSettings.ProjectSettingsModel.ProjectSettingsModel);
+  get projectSettingsModel(): ProjectSettings.ProjectSettingsModel.ProjectSettingsModel|null {
+    return this.initAutomaticFilesystem ? this.context.get(ProjectSettings.ProjectSettingsModel.ProjectSettingsModel) :
+                                          null;
+  }
+
+  get scopeChainResolver(): SourceMapScopes.ScopeChainResolver.ScopeChainResolver {
+    return this.context.get(SourceMapScopes.ScopeChainResolver.ScopeChainResolver);
   }
 
   get settings(): Common.Settings.Settings {

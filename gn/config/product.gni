@@ -33,6 +33,9 @@ if (is_vivaldi_polestar) {
   android_vivaldi_manifest_package = "com.polestar.vivaldi.dev.android"
 } else {
   android_vivaldi_manifest_package = "com.vivaldi.browser.sopranos"
+  if (is_sopranos2) {
+    android_vivaldi_manifest_package += "2"
+  }
 }
 
 is_final_build = false

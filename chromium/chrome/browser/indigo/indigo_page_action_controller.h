@@ -13,6 +13,8 @@
 #include "base/scoped_observation.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/indigo/api_client.h"
+#include "chrome/browser/indigo/indigo_metadata_classifier.h"
+#include "chrome/browser/indigo/indigo_metrics.h"
 #include "chrome/browser/indigo/indigo_service.h"
 #include "chrome/browser/ui/page_action/page_action_observer.h"
 #include "chrome/browser/ui/tabs/contents_observing_tab_feature.h"
@@ -20,8 +22,6 @@
 #include "components/optimization_guide/core/hints/optimization_guide_decision.h"
 #include "components/viz/common/surfaces/tracked_element_rects.h"
 #include "content/public/browser/tracked_element_observer.h"
-#include "mojo/public/cpp/bindings/remote.h"
-#include "third_party/blink/public/mojom/document_metadata/document_metadata.mojom.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 #include "ui/gfx/geometry/rect.h"
@@ -43,62 +43,7 @@ class IndigoOnboardingDialog;
 struct OnboardingResult;
 class IndigoService;
 
-// LINT.IfChange(IndigoTransformationResult)
-
-// Results of Indigo action invocation.
-// These values are persisted to logs. Entries should not be renumbered and
-// numeric values should never be reused.
-enum class IndigoTransformationResult {
-  kUnknown = 0,
-  kSuccess = 1,
-  kNotSignedIn = 2,
-  kMissingCapabilities = 3,
-  kDisabledByPolicy = 4,
-  kMissingScript = 5,
-  kRemoteStatusMissing = 6,
-  kServiceNotSupported = 7,
-  kMissingUserImage = 8,
-  kNotOnboarded = 9,
-  kGenerateImageError = 10,
-  kRefreshTokenInPersistentErrorState = 11,
-  kManagedDomain = 12,
-  kGlicDisabledForProfile = 13,
-  kEnterpriseDisallowed = 14,
-  kPrimaryImageDisconnected = 15,
-  kEmptyPrimaryImageSize = 16,
-  kPrimaryImageTooSmall = 17,
-  kNoPrimaryImageFound = 18,
-  kPrimaryImageReplacementCreationFailed = 19,
-  kMaxValue = kPrimaryImageReplacementCreationFailed,
-};
-
-// LINT.ThenChange(//tools/metrics/histograms/metadata/indigo/enums.xml:IndigoTransformationResult)
-
-// Trigger sources for the Indigo page action.
-// These values are persisted to logs. Entries should not be renumbered and
-// numeric values should never be reused.
-// LINT.IfChange(IndigoTriggerSource)
-enum class IndigoTriggerSource {
-  kUnknown = 0,
-  kForced = 1,
-  kOptimizationGuide = 2,
-  kLocalProductKeywordHeuristic = 3,
-  kMaxValue = kLocalProductKeywordHeuristic,
-};
-// LINT.ThenChange(//tools/metrics/histograms/metadata/indigo/enums.xml:IndigoTriggerSource)
-
-// Entry points / presentation styles for the Indigo page action metrics.
-// These values are persisted to logs. Entries should not be renumbered and
-// numeric values should never be reused.
-// LINT.IfChange(IndigoPageActionEntryPoint)
-enum class IndigoPageActionEntryPoint {
-  kSuggestionChip = 0,
-  kProactiveAnchoredMessage = 1,
-  kReactiveAnchoredMessage = 2,
-  kErrorToast = 3,
-  kMaxValue = kErrorToast,
-};
-// LINT.ThenChange(//tools/metrics/histograms/metadata/indigo/enums.xml:IndigoPageActionEntryPoint)
+extern const char kForceIndigoSwitch[];
 
 enum class ResetType {
   kResetReplacementsAndContentScript,
@@ -110,12 +55,6 @@ enum class OnboardingDisposition {
   kDefault,
   // Triggered to replace the existing image.
   kReplacePhoto,
-};
-
-enum class EntryPoint {
-  kSuggestionChip = 0,
-  kAnchoredMessage = 1,
-  kErrorToast = 2,
 };
 
 // Manages the Indigo page action and its various entry points, ensuring they
@@ -170,9 +109,31 @@ class IndigoPageActionController : public tabs::ContentsObservingTabFeature,
   // Opens the settings page for Indigo.
   virtual void OpenSettings();
 
+  // Refreshes 1P discovery skills for the tab's profile.
+  virtual void RefreshDiscoverySkills();
+
+  // Records the trigger source to UMA.
+  void RecordTriggerSource();
+
+  using EligibilityCallback = base::OnceCallback<void(bool)>;
+
+  // Evaluates page-level eligibility for this tab. If the decision is already
+  // known for the current navigation, resolves immediately. Otherwise, stores
+  // the callback and waits until the decision arrives, page navigates, or a
+  // time out occurs.
+  //
+  // This should only be called by `IndigoCueTarget`.
+  void CheckEligibilityForCueing(EligibilityCallback callback);
+
+  void set_last_anchored_message_priority(
+      std::optional<page_actions::PageActionPriorityCategory> priority) {
+    last_anchored_message_priority_ = priority;
+  }
+
   // content::WebContentsObserver:
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
+  void DOMContentLoaded(content::RenderFrameHost* render_frame_host) override;
   void DocumentOnLoadCompletedInPrimaryMainFrame() override;
   void RenderViewHostChanged(content::RenderViewHost* old_host,
                              content::RenderViewHost* new_host) override;
@@ -205,9 +166,11 @@ class IndigoPageActionController : public tabs::ContentsObservingTabFeature,
     explicit TestApi(IndigoPageActionController* controller)
         : controller_(controller) {}
 
-    void CheckEligibilityForOnboarding(bool skip_glic_invoke,
+    void CheckEligibilityForOnboarding(base::TimeTicks start_time,
+                                       bool skip_glic_invoke,
                                        const CombinedEligibility& eligibility) {
-      controller_->CheckEligibilityForOnboarding(skip_glic_invoke, eligibility);
+      controller_->CheckEligibilityForOnboarding(start_time, skip_glic_invoke,
+                                                 eligibility);
     }
 
     void CheckOnboardingResult(OnboardingDisposition disposition,
@@ -226,6 +189,14 @@ class IndigoPageActionController : public tabs::ContentsObservingTabFeature,
       controller_->last_anchored_message_priority_ = priority;
     }
 
+    void SetOptimizationGuideDecisionForTesting(
+        optimization_guide::OptimizationGuideDecision decision) {
+      controller_->optimization_guide_decision_ = decision;
+      if (decision == optimization_guide::OptimizationGuideDecision::kTrue) {
+        controller_->metadata_classifier_.CancelPendingClassification();
+      }
+    }
+
    private:
     raw_ptr<IndigoPageActionController> controller_;
   };
@@ -237,16 +208,22 @@ class IndigoPageActionController : public tabs::ContentsObservingTabFeature,
   // Updates the visibility and states of all entry points.
   void UpdateEntryPointsState();
 
-  // Determines the source that triggered the Indigo page action, if it should
-  // be shown. Returns std::nullopt if the page action should not be shown.
-  std::optional<IndigoTriggerSource> DetermineTriggerSource() const;
+  struct TriggerEvaluation {
+    bool is_pending = false;
+    std::optional<IndigoTriggerSource> source;
+    bool holds_regardless_of_url = false;
+  };
+
+  // Evaluates the current trigger state.
+  TriggerEvaluation EvaluateTriggerState() const;
 
   // Shows the onboarding dialog with the appropriate URL based on disposition.
   void ShowOnboardingDialog(OnboardingDisposition disposition,
                             bool skip_glic_invoke);
 
   // Called when the eligibility has been fetched.
-  void CheckEligibilityForOnboarding(bool skip_glic_invoke,
+  void CheckEligibilityForOnboarding(base::TimeTicks start_time,
+                                     bool skip_glic_invoke,
                                      const CombinedEligibility& eligibility);
 
   // Called when eligibility is known and onboarding is completed (if needed).
@@ -258,9 +235,13 @@ class IndigoPageActionController : public tabs::ContentsObservingTabFeature,
   bool MaybeInvokeGlic();
 
   // Helper to invoke IndigoAgent.
-  void TriggerIndigoAgent();
+  void TriggerIndigoAgent(IndigoTransformationTriggerSource source);
+
   // Same as above, but introduces a delay before invoking.
-  void TriggerIndigoAgentWithDelay();
+  void TriggerIndigoAgentWithDelay(IndigoTransformationTriggerSource source);
+
+  // Handles executing the regenerate logic with a specified trigger source.
+  void TriggerRegeneration(IndigoTransformationTriggerSource source);
 
   // Updates state and handles preference changes when the dialog closes.
   void OnOnboardingDialogClosed(OnboardingDisposition disposition,
@@ -348,20 +329,23 @@ class IndigoPageActionController : public tabs::ContentsObservingTabFeature,
   void RegisterObserverWithHost(content::RenderWidgetHost* host);
   void UnregisterObserverFromHost(content::RenderWidgetHost* host);
   void ClearTrackedBoundsAndHideToolbar();
-  void TriggerMetadataClassification();
-  void OnProductClassified(blink::mojom::ProductClassificationResultPtr result);
+  void ResolvePendingEligibilityCallbacks(bool eligible);
+  void OnEligibilityTimeout();
 
   raw_ptr<content::RenderWidgetHost> current_host_ = nullptr;
 
-  // True if the metadata heuristic determined this page has an allowed
-  // category.
-  bool page_has_allowed_category_by_heuristic_ = false;
+  IndigoMetadataClassifier metadata_classifier_;
 
-  // Remote to the Blink-side metadata extraction service.
-  mojo::Remote<blink::mojom::DocumentMetadata> metadata_remote_;
+  // Pending callback for CheckEligibilityForCueing.
+  EligibilityCallback pending_eligibility_callback_;
+  base::OneShotTimer eligibility_timeout_timer_;
+  GURL last_evaluated_url_;
 
   // True if a delete original photo request is currently in flight.
   bool delete_photo_in_flight_ = false;
+
+  // The trigger source that was evaluated when eligibility was determined.
+  std::optional<IndigoTriggerSource> last_trigger_source_;
 
   // Weak pointer factory used for the invocation flow. This is invalidated on
   // navigation to ensure that if a user starts an action (like onboarding) and

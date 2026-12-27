@@ -5,16 +5,17 @@
 #include "ui/ozone/platform/x11/x11_window.h"
 
 #include <algorithm>
+#include <vector>
 
 #include "base/compiler_specific.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/nix/xdg_util.h"
 #include "base/no_destructor.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
-#include "base/nix/xdg_util.h"
 #include "net/base/network_interfaces.h"
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkRegion.h"
@@ -280,7 +281,7 @@ void X11Window::Initialize(PlatformWindowInitProperties properties) {
   }
   if (!startup_id.empty()) {
     connection_->SetStringProperty(xwindow_, x11::GetAtom("_NET_STARTUP_ID"),
-                                   x11::Atom::STRING, startup_id);
+                                   x11::GetAtom("UTF8_STRING"), startup_id);
   }
 
   // It can be a status icon window.  If it fails to initialize, don't provide
@@ -520,6 +521,7 @@ void X11Window::Hide() {
 
   connection_->WithdrawWindow(xwindow_);
   window_mapped_in_client_ = false;
+  map_pending_ = false;
 }
 
 void X11Window::Close() {
@@ -835,7 +837,7 @@ void X11Window::Activate() {
 
   if (auto token = base::nix::TakeXdgActivationToken()) {
     connection_->SetStringProperty(xwindow_, x11::GetAtom("_NET_STARTUP_ID"),
-                                   x11::Atom::STRING, token.value());
+                                   x11::GetAtom("UTF8_STRING"), token.value());
   }
 
   BeforeActivationStateChanged();
@@ -1144,11 +1146,14 @@ void X11Window::SetOpacity(float opacity) {
 }
 
 bool X11Window::CanSetDecorationInsets() const {
-  // Xfwm handles _GTK_FRAME_EXTENTS a bit unexpected way.  That is a known bug
-  // that will be eventually fixed, but for now we have to disable the function
-  // for Xfce.  The block below should be removed when Xfwm is updated with the
-  // fix and is known to work properly.
-  // See https://crbug.com/1260821.
+  // Xfwm4 releases before 4.17.0 do not handle removal of _GTK_FRAME_EXTENTS
+  // (fixed by xfwm4 commit 488288f6), so maximized windows end up larger than
+  // the screen. See https://crbug.com/40201996 and https://crbug.com/378898637.
+  // Xfwm4 does not publish its version, but releases since 4.17.0 no longer
+  // advertise _NET_SYSTEM_TRAY_OPCODE in _NET_SUPPORTED (xfwm4 commit
+  // c26c9394), while all older releases do, so use that to detect a buggy
+  // Xfwm4. The block below should be removed once Xfwm4 4.16 and older are no
+  // longer supported. See https://crbug.com/40804717.
   {
     static WindowManagerName wm_name = WM_OTHER;
     static bool checked_for_wm = false;
@@ -1156,7 +1161,8 @@ bool X11Window::CanSetDecorationInsets() const {
       wm_name = GuessWindowManager();
       checked_for_wm = true;
     }
-    if (wm_name == WM_XFWM4) {
+    if (wm_name == WM_XFWM4 &&
+        connection_->WmSupportsHint(x11::GetAtom("_NET_SYSTEM_TRAY_OPCODE"))) {
       return false;
     }
   }
@@ -1239,7 +1245,6 @@ void X11Window::NotifyStartupComplete(const std::string& startup_id) {
     event.type = net_startup_info;
   }
 
-  geometry_cache_.reset();
   connection_->DestroyWindow(window);
   connection_->Flush();
 }
@@ -1971,9 +1976,7 @@ void X11Window::CloseXWindow() {
   UnconfineCursor();
   // Unregister from the global security surface list if necessary.
   if (is_security_surface_) {
-    auto& security_surfaces = GetSecuritySurfaces();
-    security_surfaces.erase(std::ranges::find(security_surfaces, xwindow_),
-                            security_surfaces.end());
+    std::erase(GetSecuritySurfaces(), xwindow_);
   }
 
   geometry_cache_.reset();
@@ -2025,6 +2028,7 @@ void X11Window::Map(bool inactive) {
 
   connection_->MapWindow({xwindow_});
   window_mapped_in_client_ = true;
+  OnMapPending();
 
   // TODO(thomasanderson): Find out why this flush is necessary.
   connection_->Flush();
@@ -2368,6 +2372,7 @@ void X11Window::HandleEvent(const x11::Event& xev) {
     OnWindowMapped();
   } else if (xev.As<x11::UnmapNotifyEvent>()) {
     window_mapped_in_server_ = false;
+    map_pending_ = false;
     has_pointer_ = false;
     has_pointer_grab_ = false;
     has_pointer_focus_ = false;
@@ -2429,8 +2434,19 @@ void X11Window::UpdateWMUserTime(Event* event) {
   }
 }
 
+void X11Window::OnMapPending() {
+  map_pending_ = true;
+  // If no pointer events are being delivered, any cached pointer location may
+  // be arbitrarily old.  Drop it so that the first query made while the map is
+  // pending fetches a fresh location; see X11ScreenOzone::GetCursorScreenPoint.
+  if (!X11WindowManager::GetInstance()->IsTrackingPointer()) {
+    X11EventSource::GetInstance()->ClearLastCursorLocation();
+  }
+}
+
 void X11Window::OnWindowMapped() {
   window_mapped_in_server_ = true;
+  map_pending_ = false;
   // Some WMs only respect maximize hints after the window has been mapped.
   // Check whether we need to re-do a maximization.
   if (should_maximize_after_map_) {
@@ -2503,7 +2519,16 @@ void X11Window::UpdateWindowProperties(
     return;
   }
 
+  const bool was_minimized = IsMinimized();
   window_properties_ = new_window_properties;
+
+  // A window manager restoring a minimized window clears _NET_WM_STATE_HIDDEN
+  // and maps it.  Until the resulting MapNotify arrives we are in the same
+  // situation as after Map(): the server has not yet been able to tell us
+  // whether the pointer is inside the window.
+  if (was_minimized && !IsMinimized() && !window_mapped_in_server_) {
+    OnMapPending();
+  }
 
   // Ignore requests by the window manager to enter or exit fullscreen (e.g. as
   // a result of pressing a window manager accelerator key). Chrome does not

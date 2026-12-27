@@ -14,17 +14,28 @@
 :host {
   --composebox-cancel-button-top: var(--cr-composebox-cancel-button-top, 10px);
   --contextual-entrypoint-and-carousel-context-menu-container-padding-inline-start: 0px;
+  --cr-composebox-grid-min-item-width: 110px;
+  --cr-composebox-grid-padding-bottom: 6px;
+  --cr-composebox-grid-row-gap: 16px;
+  --cr-composebox-header-color: var(--color-composebox-font-light);
+  --cr-composebox-header-font-size: 14px;
+  --cr-composebox-header-font-weight: 500;
+  --cr-composebox-header-line-height: 20px;
+  --cr-composebox-image-card-aspect-ratio: 5 / 3;
+  --cr-composebox-image-card-border-radius: 24px;
+  --cr-composebox-image-card-text-color: var(--color-composebox-font-light);
 
   --text-input-top-spacing: 10px;
   --text-input-inline-end-spacing: 80px;
   --text-input-max-height: 190px;
+  --cr-composebox-entrypoint-icon-animation-delay: 250ms;
   --cr-composebox-font-size: var(--cr-composebox-custom-font-size, 16px);
   --input-bottom-spacing: 12px;
   --ntp-composebox-carousel-padding-block-end: 2px;
   --ntp-composebox-carousel-inner-margin-block-end: 2px;
   --ntp-composebox-tool-chip-padding-block-end: 0px;
   --text-input-inline-start-spacing: var(--cr-composebox-text-input-inline-start, 18px);
-  --expanded-border-radius: var(--cr-composebox-expanded-border-radius, 30px);
+  --expanded-border-radius: var(--cr-composebox-expanded-border-radius, 28px);
   border-radius: var(--expanded-border-radius);
   box-shadow: var(--cr-searchbox-shadow);
   font-size: var(--cr-composebox-font-size);
@@ -44,16 +55,31 @@
 }
 
 :host(:not([is-collapsible])[should-remain-folded_]) #composebox {
-  max-height: 56px;
+  max-height: var(--cr-searchbox-height);
 }
 
 #inputContainer {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  min-height: 0;
   padding-bottom: 0;
   overflow: hidden;
   width: 100%;
+}
+
+#composeboxInput {
+  flex-shrink: 0;
+}
+
+#context {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#fileInputs {
+  flex-shrink: 0;
 }
 
 cr-composebox-input::part(cancel),
@@ -73,29 +99,26 @@ cr-composebox-submit::part(submit) {
 
 #contextEntrypoint {
   color: var(--color-searchbox-results-foreground);
-  padding-inline-start: var(--contextual-entrypoint-and-carousel-context-entrypoint-padding-inline-start, 8px);
-  padding-inline-end: var(--contextual-entrypoint-and-carousel-context-entrypoint-padding-inline-end, 8px);
+  inset-inline-start: 0;
+  position: absolute;
+  top: 0;
 }
 
 #contextEntrypoint::part(context-menu-entrypoint-icon) {
-  inset-inline-start: var(--contextual-entrypoint-and-carousel-context-entrypoint-padding-inline-start, 8px);
-  position: absolute;
-  top: 10px;
   --cr-icon-button-icon-size: 24px;
   --cr-icon-button-margin-start: 2px;
   --cr-icon-button-size: 36px;
 }
 
-#inputContainer:has(.has-tabs)
+:host([glif-animation-state]:not([glif-animation-state='ineligible']))
     #contextEntrypoint::part(context-menu-entrypoint-icon) {
+  --cr-icon-button-margin-start: 0;
+}
+
+#inputContainer:has(.has-tabs) #contextEntrypoint {
   inset-inline-start: unset;
   position: relative;
   top: unset;
-}
-
-:host-context([energy-effect-enabled_]) #contextEntrypoint::part(context-menu-entrypoint-icon) {
-  inset-inline-start: calc(var(--contextual-entrypoint-and-carousel-context-entrypoint-padding-inline-start, 8px) + 1px);
-  top: 11px;
 }
 
 #voiceSearchButton {
@@ -132,7 +155,8 @@ cr-composebox-submit::part(submit) {
 
 :host([show-file-carousel]) #carouselContainer,
 :host([submit-enabled]) #carouselContainer {
-  --contextual-entrypoint-and-carousel-context-menu-container-padding-inline-start: 8px;
+  --contextual-entrypoint-and-carousel-context-menu-container-padding-inline-start:
+      8px;
   padding-block-end: var(--ntp-composebox-carousel-padding-block-end);
 }
 
@@ -166,6 +190,26 @@ cr-composebox-submit::part(submit) {
   padding-block-start: 6px;
 }
 
+ /* When there are tabs, both of these variables
+  * are used to control the padding of the plus button.
+  */
+:host([context-management-in-composebox-enabled]) #inputContainer:has(.has-tabs)
+    .carousel-container-inner {
+  /* Modifies padding in 'contextMenuContainer' (composebox shared styles),
+   * which wraps the 'cr-composebox-contextual-entrypoint-and-menu'.
+   */
+  --contextual-entrypoint-and-carousel-context-menu-container-padding-inline-start:
+      12px;
+  /* Modifies padding in 'cr-composebox-contextual-entrypoint-and-menu',
+   * which wraps the plus button. This is the only variable for margin
+   * for the plus button when there are no tabs. Set it to 0 to keep
+   * the above variable as the sole source of truth when there are
+   * tabs.
+   */
+  --contextual-entrypoint-and-carousel-context-entrypoint-padding-inline-start:
+      0px;
+}
+
 :host([submit-enabled][searchbox-next-enabled]) cr-composebox-submit::part(submit) {
   inset-inline-end: 0;
   margin-block: 12px 2px;
@@ -195,10 +239,6 @@ cr-composebox-submit::part(submit) {
   --color-composebox-input-plate-outline: #CCCFD9;
 }
 
-:host([is-dark]):host-context([energy-effect-enabled_][energy-effect-variant_='pre-energy-effect-with-border']) {
-  --color-composebox-input-plate-outline: #4D5263;
-}
-
 :host-context([energy-effect-enabled_][energy-effect-variant_='energy-effect-fusebox']) {
   --box-shadow-energy-effect: 0 2px 6px 0 rgba(60, 64, 67, 0.16);
 }
@@ -207,15 +247,15 @@ cr-composebox-submit::part(submit) {
   --color-composebox-input-plate-outline: #DADCE0;
 }
 
-:host([is-dark]):host-context([energy-effect-enabled_]:not([energy-effect-variant_='pre-energy-effect-with-border'])) {
-  --color-composebox-input-plate-outline: #4E5059;
+:host([energy-effect-animation-enabled]) {
+  --border-animation-delay: 150ms;
 }
 
 :host-context([energy-effect-enabled_]) search-animated-glow {
-  inset: 1px;
+  inset: 0;
   z-index: -1;
 }
 
 :host-context([energy-effect-enabled_]) search-animated-glow::part(composebox-background) {
-  inset: 1px;
+  inset: 0;
 }

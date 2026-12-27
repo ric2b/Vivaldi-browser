@@ -3,10 +3,14 @@
 // found in the LICENSE file.
 
 #include <memory>
+#include <optional>
 #include <tuple>
 
+#include "base/i18n/rtl.h"
+#include "base/i18n/test/scoped_rtl_for_testing.h"
 #include "base/strings/string_util.h"
 #include "base/test/bind.h"
+#include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
 #include "build/build_config.h"
@@ -14,6 +18,7 @@
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/passwords/manage_passwords_test.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
@@ -21,12 +26,14 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
+#include "chrome/browser/ui/views/location_bar/location_bar_bubble_delegate_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
-#include "chrome/browser/ui/views/page_action/test_support/page_action_test_support.h"
+#include "chrome/browser/ui/views/page_action/test_support/page_action_test_accessor.h"
 #include "chrome/browser/ui/views/passwords/password_auto_sign_in_view.h"
 #include "chrome/browser/ui/views/passwords/password_bubble_view_base.h"
 #include "components/password_manager/core/browser/features/password_features.h"
 #include "content/public/test/browser_test.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/views/test/ax_event_counter.h"
 
 using base::StartsWith;
@@ -118,7 +125,7 @@ class PasswordBubbleBrowserTest
   void ShowUi(const std::string& name) override {
     const auto& [sync_config, is_rtl, experiment_feature] = GetParam();
     ConfigurePasswordSync(sync_config);
-    base::i18n::SetRTLForTesting(is_rtl);
+    scoped_rtl_.emplace(is_rtl);
     if (StartsWith(name, "PendingPasswordBubble",
                    base::CompareCase::SENSITIVE)) {
       SetupPendingPassword();
@@ -157,7 +164,7 @@ class PasswordBubbleBrowserTest
           std::make_unique<password_manager::PasswordForm>(*test_form()));
 
       ChromePasswordManagerClient::FromWebContents(
-          browser()->tab_strip_model()->GetActiveWebContents())
+          browser()->GetTabStripModel()->GetActiveWebContents())
           ->PromptUserToChooseCredentials(std::move(local_credentials),
                                           url::Origin::Create(test_form()->url),
                                           base::DoNothing());
@@ -174,6 +181,7 @@ class PasswordBubbleBrowserTest
 
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
+  std::optional<base::i18n::ScopedRTLForTesting> scoped_rtl_;
 };
 
 IN_PROC_BROWSER_TEST_P(PasswordBubbleBrowserTest,
@@ -247,26 +255,17 @@ class PasswordAutoSignInToastTest : public base::test::WithFeatureOverride,
             password_manager::features::kCredentialManagementUnifiedUi) {}
 
   ToastController* GetToastController() {
-    return browser()->browser_window_features()->toast_controller();
+    return ToastController::From(browser());
   }
 
-  IconLabelBubbleView* GetIconView() {
-    auto* provider = BrowserView::GetBrowserViewForBrowser(browser())
-                         ->toolbar_button_provider();
-    return page_actions::GetIconLabelBubbleViewForTesting(
-        provider->GetPageActionViewInterface(kActionShowPasswordsBubbleOrPage),
-        kActionShowPasswordsBubbleOrPage);
+  page_actions::PageActionTestAccessor GetIconAccessor() {
+    return page_actions::PageActionTestAccessor(
+        browser(), kActionShowPasswordsBubbleOrPage);
   }
 
-  void WaitForIconVisibility(IconLabelBubbleView* icon, bool visible) {
-    if (icon->GetVisible() == visible) {
-      return;
-    }
-    base::test::TestFuture<void> future;
-    auto subscription =
-        icon->AddVisibleChangedCallback(future.GetRepeatingCallback());
-    EXPECT_TRUE(future.Wait());
-    EXPECT_EQ(icon->GetVisible(), visible);
+  void WaitForIconVisibility(bool visible) {
+    EXPECT_TRUE(base::test::RunUntil(
+        [&]() { return GetIconAccessor().GetVisible() == visible; }));
   }
 };
 
@@ -303,12 +302,9 @@ IN_PROC_BROWSER_TEST_P(PasswordAutoSignInToastTest, CheckIconVisibility) {
 
   SetupAutoSignin(std::move(local_credentials));
 
-  IconLabelBubbleView* icon = GetIconView();
-  ASSERT_TRUE(icon);
-
   if (IsParamFeatureEnabled()) {
     // With Unified UI enabled, the icon should be HIDDEN while toast is shown.
-    EXPECT_FALSE(icon->GetVisible());
+    EXPECT_FALSE(GetIconAccessor().GetVisible());
 
     // Wait for the toast to be destroyed.
     base::test::TestFuture<void> toast_destroyed;
@@ -322,10 +318,10 @@ IN_PROC_BROWSER_TEST_P(PasswordAutoSignInToastTest, CheckIconVisibility) {
     EXPECT_TRUE(toast_destroyed.Wait());
 
     // The icon should reappear.
-    WaitForIconVisibility(icon, true);
+    WaitForIconVisibility(true);
   } else {
     // With Legacy UI, the icon should be VISIBLE.
-    EXPECT_TRUE(icon->GetVisible());
+    EXPECT_TRUE(GetIconAccessor().GetVisible());
   }
 }
 
@@ -345,9 +341,8 @@ IN_PROC_BROWSER_TEST_P(PasswordAutoSignInToastTest, TabSwitch) {
 
   SetupAutoSignin(std::move(local_credentials));
 
-  IconLabelBubbleView* icon = GetIconView();
   // Icon should be hidden initially when toast is shown.
-  EXPECT_FALSE(icon->GetVisible());
+  EXPECT_FALSE(GetIconAccessor().GetVisible());
 
   // Open a new tab (Tab 1) and switch to it.
   ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
@@ -361,20 +356,20 @@ IN_PROC_BROWSER_TEST_P(PasswordAutoSignInToastTest, TabSwitch) {
         }
       }));
 
-  browser()->tab_strip_model()->ActivateTabAt(1);
+  browser()->GetTabStripModel()->ActivateTabAt(1);
   if (GetToastController()->GetToastCloseTimerForTesting()->IsRunning()) {
     GetToastController()->GetToastCloseTimerForTesting()->FireNow();
     EXPECT_TRUE(toast_destroyed.Wait());
   }
 
   // The icon should still be hidden, as the tab is not visible.
-  EXPECT_FALSE(icon->GetVisible());
+  EXPECT_FALSE(GetIconAccessor().GetVisible());
 
   // Switch back to Tab 0.
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
 
   // Verify Icon is now VISIBLE on Tab 0.
-  WaitForIconVisibility(icon, true);
+  WaitForIconVisibility(true);
 }
 
 INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(PasswordAutoSignInToastTest);

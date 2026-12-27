@@ -14,29 +14,46 @@
 #import "base/test/values_test_util.h"
 #import "base/time/time.h"
 #import "base/values.h"
+#import "components/affiliations/core/browser/fake_affiliation_service.h"
+#import "components/autofill/core/browser/data_manager/autofill_ai/entity_suppression_manager.h"
 #import "components/autofill/core/browser/foundations/autofill_manager_test_api.h"
 #import "components/autofill/core/browser/foundations/browser_autofill_manager.h"
 #import "components/autofill/core/browser/foundations/test_autofill_manager_waiter.h"
 #import "components/autofill/core/browser/integrators/password_form_classification.h"
+#import "components/autofill/core/browser/suggestions/suggestion.h"
+#import "components/autofill/core/browser/suggestions/suggestion_type.h"
+#import "components/autofill/core/browser/ui/mock_autofill_suggestion_delegate.h"
+#import "components/autofill/core/common/autofill_debug_features.h"
 #import "components/autofill/core/common/autofill_features.h"
 #import "components/autofill/core/common/autofill_prefs.h"
-#import "components/autofill/core/common/autofill_test_utils.h"
+#import "components/autofill/core/common/autofill_test_util.h"
 #import "components/autofill/core/common/form_data.h"
 #import "components/autofill/core/common/form_field_data.h"
 #import "components/autofill/ios/browser/autofill_agent.h"
 #import "components/autofill/ios/browser/autofill_driver_ios.h"
 #import "components/autofill/ios/browser/autofill_driver_ios_factory.h"
+#import "components/autofill/ios/browser/form_suggestion.h"
 #import "components/autofill/ios/browser/test_autofill_client_ios.h"
 #import "components/autofill/ios/browser/test_autofill_manager_injector.h"
 #import "components/infobars/core/infobar.h"
 #import "components/infobars/core/infobar_delegate.h"
 #import "components/infobars/core/infobar_manager.h"
+#import "components/personal_context/core/mock_personal_context_eligibility_service.h"
+#import "ios/chrome/browser/affiliations/model/ios_chrome_affiliation_service_factory.h"
+#import "ios/chrome/browser/autofill/atmemory/public/at_memory_commands.h"
 #import "ios/chrome/browser/autofill/model/autofill_agent_delegate.h"
 #import "ios/chrome/browser/autofill/model/autofill_policy_service_factory.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/bwg/model/fake_gemini_service.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_prefs.h"
+#import "ios/chrome/browser/intelligence/features/features.h"
+#import "ios/chrome/browser/personal_context/model/ios_personal_context_eligibility_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
+#import "ios/chrome/browser/shared/public/commands/autofill_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
 #import "ios/chrome/browser/web/model/chrome_web_client.h"
@@ -52,6 +69,9 @@
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
+
+using personal_context::MockPersonalContextEligibilityService;
+using personal_context::PersonalContextEligibilityState;
 
 namespace autofill {
 
@@ -84,6 +104,26 @@ class ChromeAutofillClientIOSTest : public PlatformTest {
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(ios::WebDataServiceFactory::GetInstance(),
                               ios::WebDataServiceFactory::GetDefaultFactory());
+    builder.AddTestingFactory(
+        IOSChromeAffiliationServiceFactory::GetInstance(),
+        base::BindOnce([](ProfileIOS*) -> std::unique_ptr<KeyedService> {
+          return std::make_unique<affiliations::FakeAffiliationService>();
+        }));
+    builder.AddTestingFactory(
+        GeminiServiceFactory::GetInstance(),
+        base::BindRepeating([](ProfileIOS*) -> std::unique_ptr<KeyedService> {
+          return std::make_unique<FakeGeminiService>();
+        }));
+    builder.AddTestingFactory(
+        IOSPersonalContextEligibilityServiceFactory::GetInstance(),
+        base::BindRepeating([](ProfileIOS*) -> std::unique_ptr<KeyedService> {
+          auto service = std::make_unique<
+              testing::NiceMock<MockPersonalContextEligibilityService>>();
+          ON_CALL(*service, GetEligibilityState())
+              .WillByDefault(
+                  testing::Return(PersonalContextEligibilityState::kEligible));
+          return service;
+        }));
     profile_ = std::move(builder).Build();
 
     browser_ = std::make_unique<TestBrowser>(profile_.get(), scene_state_);
@@ -111,6 +151,7 @@ class ChromeAutofillClientIOSTest : public PlatformTest {
                                           webState:web_state_.get()];
 
     autofill_agent.delegate = autofill_agent_delegate_;
+    ActorTabHelper::CreateForWebState(web_state_.get());
     InfoBarManagerImpl::CreateForWebState(web_state_.get());
     autofill_client_ =
         std::make_unique<WithFakedFromWebState<ChromeAutofillClientIOS>>(
@@ -119,6 +160,7 @@ class ChromeAutofillClientIOSTest : public PlatformTest {
     autofill_manager_injector_ =
         std::make_unique<TestAutofillManagerInjector<TestAutofillManager>>(
             web_state_.get());
+    autofill_agent_ = autofill_agent;
   }
 
   void TearDown() override {
@@ -143,6 +185,25 @@ class ChromeAutofillClientIOSTest : public PlatformTest {
 
   web::WebState* web_state() { return web_state_.get(); }
 
+  // Returns the suggestions the agent last pushed to the keyboard accessory.
+  // `-retrieveSuggestionsForForm:webState:completionHandler:` runs its
+  // completion synchronously, so the result is available upon return.
+  NSArray<FormSuggestion*>* LastSuggestionsSentToKeyboard() {
+    __block BOOL completion_called = NO;
+    __block NSArray<FormSuggestion*>* suggestions = nil;
+    [autofill_agent_
+        retrieveSuggestionsForForm:nil
+                          webState:web_state()
+                 completionHandler:^(NSArray<FormSuggestion*>* form_suggestions,
+                                     id<FormSuggestionProvider> provider) {
+                   completion_called = YES;
+                   suggestions = form_suggestions;
+                 }];
+    // Guards against the completion becoming asynchronous.
+    EXPECT_TRUE(completion_called);
+    return suggestions;
+  }
+
   id autofill_agent_delegate_;
   id mock_snackbar_handler_;
 
@@ -156,13 +217,32 @@ class ChromeAutofillClientIOSTest : public PlatformTest {
 
   web::ScopedTestingWebClient web_client_;
   std::unique_ptr<TestProfileIOS> profile_;
-  std::unique_ptr<ChromeAutofillClientIOS> autofill_client_;
   std::unique_ptr<web::WebState> web_state_;
+  // Declared after `web_state_` so that the agent, which holds a raw_ptr to the
+  // profile's `PrefService`, is released before the profile goes away.
+  AutofillAgent* autofill_agent_;
+  std::unique_ptr<ChromeAutofillClientIOS> autofill_client_;
   std::unique_ptr<TestAutofillManagerInjector<TestAutofillManager>>
       autofill_manager_injector_;
   std::unique_ptr<TestBrowser> browser_;
   SceneState* scene_state_;
 };
+
+TEST_F(ChromeAutofillClientIOSTest, GetAffiliationService) {
+  EXPECT_NE(nullptr, client().GetAffiliationService());
+}
+
+// Tests that GetAutofillManagerForPrimaryMainFrame() returns the main frame's
+// AutofillManager.
+TEST_F(ChromeAutofillClientIOSTest, GetAutofillManagerForPrimaryMainFrame) {
+  ASSERT_TRUE(LoadHtmlAndWaitForFormsSeen(
+      @"<form>"
+       "<input name='username' autocomplete='username'>"
+       "</form>",
+      1));
+  EXPECT_EQ(client().GetAutofillManagerForPrimaryMainFrame(),
+            main_frame_manager());
+}
 
 // Tests that ClassifyAsPasswordForm correctly classifies a login form.
 TEST_F(ChromeAutofillClientIOSTest, ClassifyAsPasswordForm) {
@@ -285,117 +365,19 @@ TEST_F(ChromeAutofillClientIOSTest, ShowAutofillAiPreFetchFailureNotification) {
   EXPECT_EQ(infobar_manager->infobars().size(), 1u);
 }
 
-// Tests that `ShowAutofillAiPrivateInferenceNotice()` successfully adds
-// the private inference notice infobar to the InfoBarManager and sets the
-// first shown timestamp pref.
+// Tests that `ShowAutofillAiPrivateInferenceNotice()` dispatches the command to
+// show the Autofill AI Private Inference notice bottom sheet.
 TEST_F(ChromeAutofillClientIOSTest, ShowAutofillAiPrivateInferenceNotice) {
-  infobars::InfoBarManager* infobar_manager =
-      InfoBarManagerImpl::FromWebState(web_state());
-  ASSERT_EQ(infobar_manager->infobars().size(), 0u);
+  id mock_autofill_commands_handler =
+      OCMStrictProtocolMock(@protocol(AutofillCommands));
+  client().set_commands_handler(mock_autofill_commands_handler);
 
-  PrefService* prefs = profile()->GetPrefs();
-  EXPECT_TRUE(
-      prefs
-          ->GetTime(prefs::kAutofillAiPrivateInferenceNoticeFirstShownTimestamp)
-          .is_null());
+  OCMExpect(
+      [mock_autofill_commands_handler showAutofillAIPrivateInferenceNotice]);
 
   client().ShowAutofillAiPrivateInferenceNotice();
 
-  ASSERT_EQ(infobar_manager->infobars().size(), 1u);
-  infobars::InfoBar* infobar = infobar_manager->infobars()[0];
-  EXPECT_EQ(infobar->delegate()->GetIdentifier(),
-            infobars::InfoBarDelegate::
-                FORMS_AI_PRIVATE_INFERENCE_INFOBAR_DELEGATE_IOS);
-
-  EXPECT_FALSE(
-      prefs
-          ->GetTime(prefs::kAutofillAiPrivateInferenceNoticeFirstShownTimestamp)
-          .is_null());
-
-  // Calling it again should replace the existing one, so count remains 1.
-  client().ShowAutofillAiPrivateInferenceNotice();
-  ASSERT_EQ(infobar_manager->infobars().size(), 1u);
-}
-
-// Tests that ShowAutofillSuggestions() triggers the Private Inference notice
-// infobar when Autofill AI suggestions are displayed and the notice is not
-// acknowledged.
-TEST_F(ChromeAutofillClientIOSTest,
-       ShowAutofillSuggestionsTriggersPrivateInferenceNotice) {
-  base::test::ScopedFeatureList feature_list(features::kAutofillAiUsePrivateAi);
-  infobars::InfoBarManager* infobar_manager =
-      InfoBarManagerImpl::FromWebState(web_state());
-  ASSERT_EQ(infobar_manager->infobars().size(), 0u);
-
-  PrefService* prefs = profile()->GetPrefs();
-  ASSERT_TRUE(
-      prefs
-          ->GetTime(
-              prefs::kAutofillAiPrivateInferenceNoticeAcknowledgedTimestamp)
-          .is_null());
-
-  // Trigger suggestions with an Autofill AI suggestion.
-  AutofillClient::PopupOpenArgs open_args;
-  open_args.suggestions.push_back(Suggestion(SuggestionType::kFillAutofillAi));
-
-  client().ShowAutofillSuggestions(open_args, nullptr);
-
-  // Infobar should be shown.
-  ASSERT_EQ(infobar_manager->infobars().size(), 1u);
-  infobars::InfoBar* infobar = infobar_manager->infobars()[0];
-  EXPECT_EQ(infobar->delegate()->GetIdentifier(),
-            infobars::InfoBarDelegate::
-                FORMS_AI_PRIVATE_INFERENCE_INFOBAR_DELEGATE_IOS);
-}
-
-// Tests that ShowAutofillSuggestions() does not trigger the Private Inference
-// notice infobar if Autofill AI suggestions are displayed but the notice has
-// already been acknowledged.
-TEST_F(ChromeAutofillClientIOSTest,
-       ShowAutofillSuggestionsNoNoticeIfAlreadyAcknowledged) {
-  base::test::ScopedFeatureList feature_list(features::kAutofillAiUsePrivateAi);
-  infobars::InfoBarManager* infobar_manager =
-      InfoBarManagerImpl::FromWebState(web_state());
-  ASSERT_EQ(infobar_manager->infobars().size(), 0u);
-
-  PrefService* prefs = profile()->GetPrefs();
-  prefs->SetTime(prefs::kAutofillAiPrivateInferenceNoticeAcknowledgedTimestamp,
-                 base::Time::Now());
-
-  // Trigger suggestions with an Autofill AI suggestion.
-  AutofillClient::PopupOpenArgs open_args;
-  open_args.suggestions.push_back(Suggestion(SuggestionType::kFillAutofillAi));
-
-  client().ShowAutofillSuggestions(open_args, nullptr);
-
-  // Infobar should not be shown.
-  ASSERT_EQ(infobar_manager->infobars().size(), 0u);
-}
-
-// Tests that ShowAutofillSuggestions() does not trigger the Private Inference
-// notice infobar if there are no Autofill AI suggestions.
-TEST_F(ChromeAutofillClientIOSTest,
-       ShowAutofillSuggestionsNoNoticeIfNoAiSuggestions) {
-  base::test::ScopedFeatureList feature_list(features::kAutofillAiUsePrivateAi);
-  infobars::InfoBarManager* infobar_manager =
-      InfoBarManagerImpl::FromWebState(web_state());
-  ASSERT_EQ(infobar_manager->infobars().size(), 0u);
-
-  PrefService* prefs = profile()->GetPrefs();
-  ASSERT_TRUE(
-      prefs
-          ->GetTime(
-              prefs::kAutofillAiPrivateInferenceNoticeAcknowledgedTimestamp)
-          .is_null());
-
-  // Trigger suggestions with standard address suggestions only.
-  AutofillClient::PopupOpenArgs open_args;
-  open_args.suggestions.push_back(Suggestion(SuggestionType::kAddressEntry));
-
-  client().ShowAutofillSuggestions(open_args, nullptr);
-
-  // Infobar should not be shown.
-  ASSERT_EQ(infobar_manager->infobars().size(), 0u);
+  EXPECT_OCMOCK_VERIFY(mock_autofill_commands_handler);
 }
 
 // Tests that IsAutofillTypeBlockedByPolicy returns true when a domain
@@ -574,6 +556,142 @@ TEST_F(ChromeAutofillClientIOSTest,
                                     true);
 
   EXPECT_FALSE(client().IsAutofillEnabled());
+}
+
+// Test that `IsTabInActorMode` returns true when `kAutofillForceActorMode` is
+// enabled.
+TEST_F(ChromeAutofillClientIOSTest, IsTabInActorMode_ForceActorMode) {
+  base::test::ScopedFeatureList feature_list(
+      features::debug::kAutofillForceActorMode);
+  EXPECT_TRUE(client().IsTabInActorMode());
+}
+
+// Test that `IsTabInActorMode` gets the actuation state from `ActorTabHelper`.
+TEST_F(ChromeAutofillClientIOSTest, IsTabInActorMode_ActorTabHelper) {
+  ActorTabHelper* actor_tab_helper = ActorTabHelper::FromWebState(web_state());
+  ASSERT_TRUE(actor_tab_helper);
+
+  EXPECT_FALSE(client().IsTabInActorMode());
+
+  actor_tab_helper->SetActuating(true);
+  EXPECT_TRUE(client().IsTabInActorMode());
+
+  actor_tab_helper->SetActuating(false);
+  EXPECT_FALSE(client().IsTabInActorMode());
+}
+
+// Test that `IsTabInActorMode` returns false when `ActorTabHelper` is not
+// attached.
+TEST_F(ChromeAutofillClientIOSTest, IsTabInActorMode_NoActorTabHelper) {
+  web_state()->RemoveUserData(ActorTabHelper::UserDataKey());
+  EXPECT_FALSE(client().IsTabInActorMode());
+}
+
+// Test that `OnActorTaskStateChange` reparses known forms when actuating.
+TEST_F(ChromeAutofillClientIOSTest, OnActorTaskStateChange_ReparsesForms) {
+  ActorTabHelper* actor_tab_helper = ActorTabHelper::FromWebState(web_state());
+  ASSERT_TRUE(actor_tab_helper);
+
+  NSString* html = @"<form><input name='name'><input name='address'></form>";
+  ASSERT_TRUE(LoadHtmlAndWaitForFormsSeen(html, 1));
+
+  actor_tab_helper->SetActuating(true);
+  ASSERT_TRUE(main_frame_manager()->waiter().Wait(1));
+  EXPECT_TRUE(client().IsTabInActorMode());
+}
+
+// Test that `GetEntitySuppressionManager` returns the manager for the profile.
+TEST_F(ChromeAutofillClientIOSTest, GetEntitySuppressionManager) {
+  base::test::ScopedFeatureList feature_list(
+      features::kAutofillAmbientAutofillSuppression);
+  EntitySuppressionManager* manager = client().GetEntitySuppressionManager();
+  ASSERT_NE(manager, nullptr);
+  EXPECT_NE(manager->GetSyncControllerDelegate(), nullptr);
+}
+
+// Test that `HideSuggestions` dismisses AtMemory when product is `kAtMemory`,
+// but not when product is `std::nullopt` or other products.
+TEST_F(ChromeAutofillClientIOSTest, HideSuggestionsDismissesAtMemory) {
+  id mock_at_memory_handler =
+      OCMStrictProtocolMock(@protocol(AtMemoryCommands));
+  client().set_at_memory_handler(mock_at_memory_handler);
+
+  // When product is kAtMemory, dismissAtMemory should be called.
+  OCMExpect([mock_at_memory_handler dismissAtMemory]);
+  client().HideSuggestions(SuggestionHidingReason::kUserAborted,
+                           FillingProduct::kAtMemory);
+  EXPECT_OCMOCK_VERIFY(mock_at_memory_handler);
+
+  // When product is nullopt, dismissAtMemory should not be called.
+  [[mock_at_memory_handler reject] dismissAtMemory];
+  client().HideSuggestions(SuggestionHidingReason::kTabGone, std::nullopt);
+  EXPECT_OCMOCK_VERIFY(mock_at_memory_handler);
+
+  // When product is a different product, dismissAtMemory should not be called.
+  [[mock_at_memory_handler reject] dismissAtMemory];
+  client().HideSuggestions(SuggestionHidingReason::kUserAborted,
+                           FillingProduct::kAddress);
+  EXPECT_OCMOCK_VERIFY(mock_at_memory_handler);
+
+  client().set_at_memory_handler(nil);
+}
+
+// Test that suggestion updates are attributed to the form and field the popup
+// was opened for. `UpdateAutofillSuggestions()` carries no `PopupOpenArgs`, so
+// the client has to reuse the IDs captured by `ShowAutofillSuggestions()`.
+TEST_F(ChromeAutofillClientIOSTest, UpdateSuggestionsKeepsFormAndFieldId) {
+  const FormGlobalId form_id = test::MakeFormGlobalId();
+  const FieldGlobalId field_id = test::MakeFieldGlobalId();
+
+  AutofillClient::PopupOpenArgs open_args;
+  open_args.form_id = form_id;
+  open_args.field_id = field_id;
+  open_args.suggestions = {
+      Suggestion(u"", SuggestionType::kFetchingAmbientData)};
+
+  testing::NiceMock<MockAutofillSuggestionDelegate> delegate;
+  client().ShowAutofillSuggestions(open_args, delegate.GetWeakPtr());
+
+  client().UpdateAutofillSuggestions(
+      {Suggestion(u"John Doe", SuggestionType::kAddressEntry)},
+      FillingProduct::kAddress,
+      AutofillSuggestionTriggerSource::kFormControlElementClicked,
+      AutofillSuggestionsIgnoreFocusLoss(false));
+
+  NSArray<FormSuggestion*>* suggestions = LastSuggestionsSentToKeyboard();
+  ASSERT_EQ(1U, suggestions.count);
+  EXPECT_EQ(SuggestionType::kAddressEntry, suggestions[0].type);
+  EXPECT_EQ(form_id, suggestions[0].metadata.form_id);
+  EXPECT_EQ(field_id, suggestions[0].metadata.field_id);
+}
+
+// Test that `IsGlicEnabled` reflects Gemini eligibility for the profile.
+TEST_F(ChromeAutofillClientIOSTest, IsGlicEnabled) {
+  base::test::ScopedFeatureList feature_list(kPageActionMenu);
+  FakeGeminiService* fake_gemini_service = static_cast<FakeGeminiService*>(
+      GeminiServiceFactory::GetForProfile(profile()));
+  ASSERT_TRUE(fake_gemini_service);
+
+  fake_gemini_service->SetIsEligible(false);
+  EXPECT_FALSE(client().IsGlicEnabled());
+
+  fake_gemini_service->SetIsEligible(true);
+  EXPECT_TRUE(client().IsGlicEnabled());
+}
+
+// Test that `GetPersonalContextEligibilityState` requires Gemini consent.
+TEST_F(ChromeAutofillClientIOSTest,
+       GetPersonalContextEligibilityStateRequiresConsent) {
+  EXPECT_EQ(client().GetPersonalContextEligibilityState(),
+            PersonalContextEligibilityState::kDisabledNotEligible);
+
+  gemini::UpdateUserConsentPrefs(true, profile()->GetPrefs());
+  EXPECT_EQ(client().GetPersonalContextEligibilityState(),
+            PersonalContextEligibilityState::kEligible);
+
+  gemini::UpdateUserConsentPrefs(false, profile()->GetPrefs());
+  EXPECT_EQ(client().GetPersonalContextEligibilityState(),
+            PersonalContextEligibilityState::kDisabledNotEligible);
 }
 
 }  // namespace autofill

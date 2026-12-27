@@ -14,7 +14,6 @@ group("all") {
     ":system_api-anomaly_detector-protos",
     ":system_api-arc-goprotos",
     ":system_api-arc-protos",
-    ":system_api-arcvm_data_migrator-protos",
     ":system_api-attestation-goprotos",
     ":system_api-attestation-protos",
     ":system_api-biod-goprotos",
@@ -71,8 +70,6 @@ group("all") {
     ":system_api-runtime_probe-protos",
     ":system_api-seneschal-goprotos",
     ":system_api-seneschal-protos",
-    ":system_api-shadercached-goprotos",
-    ":system_api-shadercached-protos",
     ":system_api-smbprovider-protos",
     ":system_api-spaced-protos",
     ":system_api-stack_sampled_metrics_status-goprotos",
@@ -138,7 +135,6 @@ install_dbus_client_headers("install_dbus_headers") {
     "power_manager",
     "rgbkbd",
     "rmad",
-    "shadercached",
     "shill",
     "smbprovider",
     "tpm_manager",
@@ -825,20 +821,6 @@ goproto_library("system_api-ml-goprotos") {
   sources = [ "${proto_in_dir}/ranker_example.proto" ]
 }
 
-proto_library("system_api-shadercached-protos") {
-  proto_in_dir = "dbus/shadercached"
-  proto_out_dir = "include/shadercached/proto_bindings"
-  sources = [ "${proto_in_dir}/shadercached.proto" ]
-  standalone = true
-  install_package = true
-}
-
-goproto_library("system_api-shadercached-goprotos") {
-  proto_in_dir = "dbus/shadercached"
-  proto_out_dir = "go/src/"
-  sources = [ "${proto_in_dir}/shadercached.proto" ]
-}
-
 proto_library("system_api-arc-protos") {
   proto_in_dir = "dbus"
   proto_out_dir = "include"
@@ -857,14 +839,6 @@ proto_library("system_api-private_computing-protos") {
   proto_in_dir = "dbus/private_computing"
   proto_out_dir = "include/private_computing/proto_bindings"
   sources = [ "${proto_in_dir}/private_computing_service.proto" ]
-  standalone = true
-  install_package = true
-}
-
-proto_library("system_api-arcvm_data_migrator-protos") {
-  proto_in_dir = "dbus/arcvm_data_migrator"
-  proto_out_dir = "include/arcvm_data_migrator/proto_bindings"
-  sources = [ "${proto_in_dir}/arcvm_data_migrator.proto" ]
   standalone = true
   install_package = true
 }

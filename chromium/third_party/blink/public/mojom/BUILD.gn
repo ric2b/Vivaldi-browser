@@ -13,6 +13,36 @@ if (is_android) {
   import("//build/config/android/config.gni")
 }
 
+mojom("dom_node_id") {
+  generate_blink = true
+  generate_java = true
+  generate_legacy_js_bindings = true
+  sources = [ "dom/dom_node_id.mojom" ]
+  webui_module_path = "/"
+
+  cpp_typemaps = [
+    {
+      types = [
+        {
+          mojom = "blink.mojom.DOMNodeId"
+          cpp = "::blink::DOMNodeIdType"
+        },
+      ]
+      traits_headers =
+          [ "//third_party/blink/public/common/dom/dom_node_id_mojom_traits.h" ]
+      traits_public_deps = [ "//third_party/blink/public/common:headers" ]
+    },
+  ]
+
+  export_class_attribute = "BLINK_COMMON_EXPORT"
+  export_define = "BLINK_COMMON_IMPLEMENTATION=1"
+  export_header = "third_party/blink/public/common/common_export.h"
+
+  export_class_attribute_blink = "PLATFORM_EXPORT"
+  export_define_blink = "BLINK_PLATFORM_IMPLEMENTATION=1"
+  export_header_blink = "third_party/blink/renderer/platform/platform_export.h"
+}
+
 # This target includes all mojom interfaces which can be used from
 # renderer/platform. In particular these mojom interfaces can't use types that
 # are typemapped to a type in renderer/core.
@@ -23,10 +53,10 @@ if (is_android) {
 # mojom_platform C++ bindings is linked into the //content component and
 # //content/public/common has private dependencies there.
 mojom("mojom_platform") {
+  generate_blink = true
   generate_java = true
   sources = [
     "ad_tagging/ad_evidence.mojom",
-    "aggregation_service/aggregatable_report.mojom",
     "ai/ai_common.mojom",
     "ai/ai_language_model.mojom",
     "ai/ai_manager.mojom",
@@ -45,14 +75,12 @@ mojom("mojom_platform") {
     "background_sync/background_sync.mojom",
     "badging/badging.mojom",
     "browser_interface_broker.mojom",
-    "browsing_topics/browsing_topics.mojom",
     "cache_storage/cache_storage.mojom",
     "call_stack_generator/call_stack_generator.mojom",
     "choosers/color_chooser.mojom",
     "choosers/date_time_chooser.mojom",
     "choosers/file_chooser.mojom",
     "choosers/popup_menu.mojom",
-    "chromeos/isolated_web_app_api_bridge.mojom",
     "clipboard/clipboard.mojom",
     "close_watcher/close_listener.mojom",
     "commit_result/commit_result.mojom",
@@ -79,7 +107,6 @@ mojom("mojom_platform") {
     "devtools/devtools_frontend.mojom",
     "devtools/inspector_issue.mojom",
     "disk_allocator.mojom",
-    "dom/dom_node_id.mojom",
     "dom_storage/dom_storage.mojom",
     "dom_storage/session_storage_namespace.mojom",
     "dom_storage/storage_area.mojom",
@@ -109,6 +136,7 @@ mojom("mojom_platform") {
     "forms/form_control_type.mojom",
     "frame/policy_container.mojom",
     "geolocation/geolocation_service.mojom",
+    "haptics/haptics.mojom",
     "hid/hid.mojom",
     "hyphenation/hyphenation.mojom",
     "idle/idle_manager.mojom",
@@ -197,7 +225,6 @@ mojom("mojom_platform") {
     "preloading/anchor_element_interaction_host.mojom",
     "prerender/prerender.mojom",
     "presentation/presentation.mojom",
-    "private_aggregation/private_aggregation_host.mojom",
     "push_messaging/push_messaging.mojom",
     "push_messaging/push_messaging_status.mojom",
     "render_accessibility.mojom",
@@ -286,6 +313,10 @@ mojom("mojom_platform") {
     sources += [ "input/text_input_host.mojom" ]
   }
 
+  if (is_chromeos) {
+    sources += [ "set_shape/set_shape.mojom" ]
+  }
+
   if (use_blink_extensions_webview) {
     sources += [ "webview/webview_media_integrity.mojom" ]
   }
@@ -295,6 +326,7 @@ mojom("mojom_platform") {
     ":authenticator_mojo_bindings",
     ":color_scheme_mojo_bindings",
     ":credentialmanagement_mojo_bindings",
+    ":dom_node_id",
     ":mojom_mhtml_load_result",
     ":script_type_mojo_bindings",
     ":web_feature_mojo_bindings",
@@ -310,7 +342,9 @@ mojom("mojom_platform") {
     "//services/device/public/mojom",
     "//services/device/public/mojom:generic_sensor",
     "//services/network/public/mojom",
+    "//services/network/public/mojom:mojom_cache_storage_side_data_writer",
     "//services/network/public/mojom:mojom_connection_allowlist",
+    "//services/network/public/mojom:mojom_http_request_headers",
     "//services/network/public/mojom:mojom_integrity_policy",
     "//services/network/public/mojom:mojom_ip_address",
     "//services/network/public/mojom:mojom_permissions_policy",
@@ -355,6 +389,7 @@ mojom("mojom_platform") {
       "//cc/mojom:mojom_browser_controls",
       "//services/media_session/public/mojom",
       "//services/network/public/mojom:cookies_mojom",
+      "//services/network/public/mojom:mojom_cache_storage_side_data_writer",
       "//services/network/public/mojom:mojom_connection_allowlist",
       "//services/network/public/mojom:mojom_content_security_policy",
       "//services/network/public/mojom:mojom_cors_origin_pattern",
@@ -884,18 +919,6 @@ mojom("mojom_platform") {
         "//third_party/blink/public/common/webrtc/rtc_logging_mojom_traits.h",
       ]
     },
-    {
-      types = [
-        {
-          mojom = "blink.mojom.DOMNodeId"
-          cpp = "::blink::DOMNodeIdType"
-        },
-      ]
-      traits_headers =
-          [ "//third_party/blink/public/common/dom/dom_node_id_mojom_traits.h" ]
-      traits_sources =
-          [ "//third_party/blink/common/dom/dom_node_id_mojom_traits.cc" ]
-    },
   ]
   if (is_chromeos && use_cups) {
     cpp_typemaps += [
@@ -1021,6 +1044,7 @@ mojom("mojom_platform") {
 # needed by Android's implementation (in chrome/android or in android_webview)
 # for following mojom files.
 mojom("android_mojo_bindings") {
+  generate_blink = true
   generate_java = true
   sources = [
     "android_font_lookup/android_font_lookup.mojom",
@@ -1076,9 +1100,11 @@ mojom("android_mojo_bindings") {
 
     # Direct deps (instead of transitive deps) are necessary for java targets.
     public_deps += [
+      "//services/network/public/mojom:mojom_cache_storage_side_data_writer",
       "//services/network/public/mojom:mojom_connection_allowlist",
       "//services/network/public/mojom:mojom_content_security_policy",
       "//services/network/public/mojom:mojom_cors_origin_pattern",
+      "//services/network/public/mojom:mojom_http_request_headers",
       "//services/network/public/mojom:mojom_integrity_algorithm",
       "//services/network/public/mojom:mojom_integrity_policy",
       "//services/network/public/mojom:mojom_source_location",
@@ -1126,6 +1152,7 @@ mojom("android_mojo_bindings") {
 # modules dependencies if it looks necessary, at that time we can put all of
 # those high-level service worker mojom files there.
 mojom("mojom_core") {
+  generate_blink = true
   generate_java = true
   sources = [
     "array_buffer/array_buffer_contents.mojom",
@@ -1179,7 +1206,6 @@ mojom("mojom_core") {
     "broadcastchannel/broadcast_channel.mojom",
 
     # Depends on frame_policy.mojom.
-    "fenced_frame/fenced_frame.mojom",
     "navigation/navigation_params.mojom",
 
     # Note that service_worker_object.mojom and service_worker.mojom depend on
@@ -1209,6 +1235,7 @@ mojom("mojom_core") {
   public_deps = [
     ":android_mojo_bindings",
     ":color_scheme_mojo_bindings",
+    ":dom_node_id",
     ":mojom_platform",
     ":script_type_mojo_bindings",
     ":web_feature_mojo_bindings",
@@ -1242,9 +1269,11 @@ mojom("mojom_core") {
     public_deps += [
       "//cc/mojom:mojom_browser_controls",
       "//services/network/public/mojom:cookies_mojom",
+      "//services/network/public/mojom:mojom_cache_storage_side_data_writer",
       "//services/network/public/mojom:mojom_connection_allowlist",
       "//services/network/public/mojom:mojom_content_security_policy",
       "//services/network/public/mojom:mojom_cors_origin_pattern",
+      "//services/network/public/mojom:mojom_http_request_headers",
       "//services/network/public/mojom:mojom_integrity_algorithm",
       "//services/network/public/mojom:mojom_integrity_policy",
       "//services/network/public/mojom:mojom_source_location",
@@ -1444,6 +1473,7 @@ mojom("mojom_core") {
 
   overridden_deps_blink = [
     ":android_mojo_bindings",
+    ":dom_node_id",
     ":mojom_platform",
     "//cc/mojom",
     "//services/network/public/mojom",
@@ -1470,6 +1500,7 @@ mojom("mojom_core") {
 # to a type in renderer/modules. This also means these interfaces are not
 # available from renderer/platform or renderer/core.
 mojom("mojom_modules") {
+  generate_blink = true
   sources = [
     "buckets/bucket_manager_host.mojom",
     "indexeddb/indexeddb.mojom",
@@ -1481,7 +1512,6 @@ mojom("mojom_modules") {
     ":mojom_core",
     "//mojo/public/mojom/base",
     "//services/network/public/mojom:mojom_permissions_policy",
-    "//services/network/public/mojom:mojom_shared_storage",
     "//url/mojom:url_mojom_gurl",
     "//url/mojom:url_mojom_origin",
   ]
@@ -1489,7 +1519,6 @@ mojom("mojom_modules") {
   overridden_deps_blink = [
     ":android_mojo_bindings",
     ":mojom_core",
-    "//services/network/public/mojom:mojom_shared_storage",
   ]
   component_deps_blink = [ "//third_party/blink/renderer/core" ]
 
@@ -1606,6 +1635,7 @@ mojom("mojom_modules") {
 }
 
 mojom("web_bluetooth_mojo_bindings") {
+  generate_blink = true
   visibility = [
     "//third_party/blink/common",
     "//third_party/blink/public/common",
@@ -1657,6 +1687,7 @@ mojom("web_bluetooth_mojo_bindings") {
 }
 
 mojom("mojom_mhtml_load_result") {
+  generate_blink = true
   generate_java = true
   sources = [ "loader/mhtml_load_result.mojom" ]
 
@@ -1666,6 +1697,7 @@ mojom("mojom_mhtml_load_result") {
 }
 
 mojom_component("script_type_mojo_bindings") {
+  generate_blink = true
   generate_java = true
   sources = [
     "script/script_evaluation_params.mojom",
@@ -1684,6 +1716,7 @@ mojom_component("script_type_mojo_bindings") {
 # because the chromium typemap for blink mojo_bindings has private content
 # dependencies.
 mojom_component("web_feature_mojo_bindings") {
+  generate_blink = true
   generate_java = true
   sources = [
     "use_counter/metrics/css_property_id.mojom",
@@ -1699,6 +1732,7 @@ mojom_component("web_feature_mojo_bindings") {
 # files because its deps contain too many files in Chromium that would pollute
 # the include paths in generated mojom-blink files for other services.
 mojom("embedded_frame_sink_mojo_bindings") {
+  generate_blink = true
   visibility = [ "//content/*" ]
   visibility_blink = [ "//third_party/blink/renderer/platform" ]
   sources = [ "frame_sinks/embedded_frame_sink.mojom" ]
@@ -1717,6 +1751,7 @@ mojom("embedded_frame_sink_mojo_bindings") {
 }
 
 mojom("memory_usage_monitor_linux_mojo_bindings") {
+  generate_blink = true
   visibility = [
     "//content/browser",
     "//third_party/blink/renderer/controller",
@@ -1733,6 +1768,7 @@ mojom("memory_usage_monitor_linux_mojo_bindings") {
 }
 
 mojom("color_scheme_mojo_bindings") {
+  generate_blink = true
   generate_java = true
   visibility_blink = [
     "//third_party/blink/public/mojom:mojom_core_blink",
@@ -1750,6 +1786,7 @@ mojom("color_scheme_mojo_bindings") {
 }
 
 mojom_component("credentialmanagement_mojo_bindings") {
+  generate_blink = true
   generate_java = true
 
   sources = [
@@ -1801,6 +1838,7 @@ mojom_component("credentialmanagement_mojo_bindings") {
 }
 
 mojom_component("authenticator_mojo_bindings") {
+  generate_blink = true
   generate_java = true
 
   sources = [ "webauthn/authenticator.mojom" ]

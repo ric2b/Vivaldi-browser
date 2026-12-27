@@ -14,6 +14,7 @@
 #include "content/browser/preloading/prerender/prerender_features.h"
 #include "content/browser/preloading/prerender/prerender_host.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
+#include "content/browser/renderer_host/navigation_request.h"
 #include "content/browser/renderer_host/page_delegate.h"
 #include "content/browser/renderer_host/render_frame_host_delegate.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
@@ -27,7 +28,6 @@
 #include "services/viz/public/mojom/compositing/offset_tag.mojom.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/loader/loader_constants.h"
-#include "third_party/blink/public/common/shared_storage/shared_storage_utils.h"
 #include "third_party/blink/public/mojom/manifest/manifest.mojom.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom.h"
 #include "third_party/perfetto/include/perfetto/tracing/traced_value.h"
@@ -109,6 +109,10 @@ void PageImpl::WriteIntoTrace(perfetto::TracedValue context) {
 
 base::WeakPtr<Page> PageImpl::GetWeakPtr() {
   return weak_factory_.GetWeakPtr();
+}
+
+base::SafeRef<Page> PageImpl::GetSafeRef() {
+  return weak_factory_.GetSafeRef();
 }
 
 base::WeakPtr<PageImpl> PageImpl::GetWeakPtrImpl() {

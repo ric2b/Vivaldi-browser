@@ -92,7 +92,10 @@ PrefService* AutocompleteProviderClientImpl::GetLocalState() {
 }
 
 std::string AutocompleteProviderClientImpl::GetApplicationLocale() const {
-  return GetApplicationContext()->GetApplicationLocaleStorage()->Get();
+  return std::string(GetApplicationContext()
+                         ->GetApplicationLocaleStorage()
+                         ->GetTag()
+                         .tag_string());
 }
 
 const AutocompleteSchemeClassifier&
@@ -259,6 +262,11 @@ signin::IdentityManager* AutocompleteProviderClientImpl::GetIdentityManager()
 }
 
 bool AutocompleteProviderClientImpl::IsOffTheRecord() const {
+  return profile_->IsOffTheRecord();
+}
+
+bool AutocompleteProviderClientImpl::IsPrimaryOTRProfileWithRegularParent()
+    const {
   return profile_->IsOffTheRecord();
 }
 

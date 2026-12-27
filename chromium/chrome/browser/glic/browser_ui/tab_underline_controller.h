@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_BROWSER_UI_TAB_UNDERLINE_CONTROLLER_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_BROWSER_UI_TAB_UNDERLINE_CONTROLLER_H_
 #define CHROME_BROWSER_GLIC_BROWSER_UI_TAB_UNDERLINE_CONTROLLER_H_
 
 #include <list>
@@ -29,8 +29,7 @@ class WebContents;
 namespace glic {
 
 class TabUnderlineController
-    : public GlicInstanceCoordinator::StateObserver,
-      public contextual_tasks::ActiveTaskContextProvider::Observer {
+    : public contextual_tasks::ActiveTaskContextProvider::Observer {
  public:
   class UiDelegate {
    public:
@@ -67,10 +66,12 @@ class TabUnderlineController
   // Called when the glic set of pinned tabs changes.
   void OnPinnedTabsChanged(const std::vector<tabs::TabInterface*>& pinned_tabs);
 
-  // GlicInstanceCoordinator::StateObserver:
-  void PanelStateChanged(const glic::mojom::PanelState& panel_state) override;
+  void PanelStateChanged(const glic::mojom::PanelState& panel_state);
 
   void OnUserInputSubmitted();
+
+  // Called when the tab displaying the dictation session UI changes.
+  void OnDictationTabChanged(tabs::TabInterface* active_dictation_tab);
 
   // Types of updates to the tab underline UI effect given changes in relevant
   // triggering signals, including tab focus, glic sharing controls, pinned tabs
@@ -102,6 +103,10 @@ class TabUnderlineController
     kContextualTask_TabInContext,
     kContextualTask_TabNotInContext,
 
+    // Dictation target tab changes.
+    kDictation_TabActive,
+    kDictation_TabInactive,
+
     kUserInputSubmitted,
   };
 
@@ -111,6 +116,7 @@ class TabUnderlineController
     kNone = 0,
     kGlic = 1 << 0,
     kContextualTasks = 1 << 1,
+    kDictation = 1 << 2,
   };
 
   void AddSource(UnderlineSource source);
@@ -134,16 +140,19 @@ class TabUnderlineController
   // Helper to observe contextual tasks if enabled and not already observing.
   void MaybeObserveContextualTasks();
 
+  // Helper to observe dictation if enabled and not already observing.
+  void MaybeObserveDictation();
+
   // Off to On. Throw away everything we have and start the animation from
   // the beginning.
-  void ShowAndAnimateUnderline(bool triggered_by_glic);
+  void ShowAndAnimateUnderline(UnderlineSource source);
 
-  void HideUnderline(bool triggered_by_glic);
+  void HideUnderline(UnderlineSource source);
 
   // Replay the animation without hiding and re-showing the view.
   void AnimateUnderline();
 
-  void ShowOrAnimatePinnedUnderline(bool triggered_by_glic);
+  void ShowOrAnimatePinnedUnderline();
 
   bool IsAnyGlicPanelShowing() const;
 
@@ -175,6 +184,7 @@ class TabUnderlineController
   base::CallbackListSubscription indicator_change_subscription_;
   base::CallbackListSubscription pinned_tabs_change_subscription_;
   base::CallbackListSubscription user_input_submitted_subscription_;
+  base::CallbackListSubscription dictation_tab_changed_subscription_;
 
   // Subscription for contextual tasks backend.
   base::ScopedObservation<contextual_tasks::ActiveTaskContextProvider,

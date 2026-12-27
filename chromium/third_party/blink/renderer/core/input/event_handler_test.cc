@@ -692,6 +692,44 @@ TEST_F(EventHandlerTest, EditableAnchorTextCanStartSelection) {
       ui::mojom::blink::CursorType::kIBeam);  // An I-beam signals editability.
 }
 
+// A default-styled <area> has no box of its own, but hit testing resolves
+// image map hits to it, so the cursor comes from the <area>'s own style.
+TEST_F(EventHandlerTest, CursorForLayoutlessArea) {
+  SetHtmlInnerHTML(R"HTML(
+    <style>area { cursor: help }</style>
+    <img usemap="#m" width="100" height="100" style="cursor:auto">
+    <map name="m"><area id="area" shape="rect" coords="0,0,100,100"></map>
+  )HTML");
+
+  HitTestLocation location((gfx::Point(50, 50)));
+  HitTestResult result =
+      GetDocument().GetFrame()->GetEventHandler().HitTestResultAtLocation(
+          location);
+  ASSERT_EQ(GetDocument().getElementById(AtomicString("area")),
+            result.InnerPossiblyPseudoNode());
+  EXPECT_EQ(ui::mojom::blink::CursorType::kHelp,
+            GetDocument()
+                .GetFrame()
+                ->GetEventHandler()
+                .SelectCursor(location, result)
+                .value()
+                .type());
+
+  // Script may dirty style between the hit test and the cursor update. The
+  // <area> keeps its ComputedStyle, which is then as up-to-date as the style
+  // of any LayoutObject we would have used instead.
+  GetDocument().body()->AppendChild(
+      GetDocument().CreateRawElement(html_names::kStyleTag));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+  EXPECT_EQ(ui::mojom::blink::CursorType::kHelp,
+            GetDocument()
+                .GetFrame()
+                ->GetEventHandler()
+                .SelectCursor(location, result)
+                .value()
+                .type());
+}
+
 TEST_F(EventHandlerTest, CursorForVerticalResizableTextArea) {
   SetHtmlInnerHTML("<textarea style='resize:vertical'>vertical</textarea>");
   Node* const element = GetDocument().body()->firstChild();
@@ -2506,7 +2544,7 @@ TEST_F(EventHandlerSimTest, SmallCustomCursorIntersectsViewport) {
 
   Compositor().BeginFrame();
 
-  // Move the cursor so no part of it intersects the viewport.
+  // Move the cursor so no part of it intersects the viewport boundary.
   {
     WebMouseEvent mouse_move_event(
         WebMouseEvent::Type::kMouseMove, gfx::PointF(25, 25),
@@ -2520,9 +2558,23 @@ TEST_F(EventHandlerSimTest, SmallCustomCursorIntersectsViewport) {
     EXPECT_EQ(ui::mojom::blink::CursorType::kCustom, cursor.type());
   }
 
-  // Now, move the cursor so that it intersects the visual viewport. The cursor
-  // should not be removed because it is below
-  // kMaximumCursorSizeWithoutFallback.
+  // Move the cursor exactly on the boundary so it is still contained within
+  // the visual viewport.
+  {
+    WebMouseEvent mouse_move_event(
+        WebMouseEvent::Type::kMouseMove, gfx::PointF(24, 24),
+        gfx::PointF(24, 24), WebPointerProperties::Button::kNoButton, 0, 0,
+        WebInputEvent::GetStaticTimeStampForTests());
+    GetDocument().GetFrame()->GetEventHandler().HandleMouseMoveEvent(
+        mouse_move_event, Vector<WebMouseEvent>(), Vector<WebMouseEvent>());
+
+    const ui::Cursor& cursor =
+        GetDocument().GetFrame()->GetChromeClient().LastSetCursorForTesting();
+    EXPECT_EQ(ui::mojom::blink::CursorType::kCustom, cursor.type());
+  }
+
+  // Now, move the cursor so that it intersects the visual viewport boundary.
+  // The cursor should be removed and fall back to the default pointer.
   {
     WebMouseEvent mouse_move_event(
         WebMouseEvent::Type::kMouseMove, gfx::PointF(23, 23),
@@ -2533,7 +2585,82 @@ TEST_F(EventHandlerSimTest, SmallCustomCursorIntersectsViewport) {
 
     const ui::Cursor& cursor =
         GetDocument().GetFrame()->GetChromeClient().LastSetCursorForTesting();
+    EXPECT_EQ(ui::mojom::blink::CursorType::kPointer, cursor.type());
+  }
+}
+
+TEST_F(EventHandlerSimTest, CustomCursor32x32IntersectsViewport) {
+  WebView().MainFrameViewWidget()->Resize(gfx::Size(800, 600));
+  SimRequest request("https://example.com/test.html", "text/html");
+  SimSubresourceRequest cursor_request("https://example.com/32x32.svg",
+                                       "image/svg+xml");
+  LoadURL("https://example.com/test.html");
+  request.Complete(
+      R"HTML(
+        <!DOCTYPE html>
+        <style>
+        div {
+          width: 300px;
+          height: 100px;
+          cursor: url('32x32.svg') 32 32, auto;
+        }
+        </style>
+        <div>foo</div>
+      )HTML");
+
+  GetDocument().UpdateStyleAndLayoutTree();
+
+  cursor_request.Complete(R"SVG(
+    <svg xmlns="http://www.w3.org/2000/svg" width="32px" height="32px">
+      <rect width="32" height="32" fill="red"/>
+    </svg>
+  )SVG");
+
+  Compositor().BeginFrame();
+
+  // Move the cursor so it is fully contained within the visual viewport.
+  {
+    WebMouseEvent mouse_move_event(
+        WebMouseEvent::Type::kMouseMove, gfx::PointF(32, 32),
+        gfx::PointF(32, 32), WebPointerProperties::Button::kNoButton, 0, 0,
+        WebInputEvent::GetStaticTimeStampForTests());
+    GetDocument().GetFrame()->GetEventHandler().HandleMouseMoveEvent(
+        mouse_move_event, Vector<WebMouseEvent>(), Vector<WebMouseEvent>());
+
+    const ui::Cursor& cursor =
+        GetDocument().GetFrame()->GetChromeClient().LastSetCursorForTesting();
     EXPECT_EQ(ui::mojom::blink::CursorType::kCustom, cursor.type());
+  }
+
+  // Move the cursor so that its top-left corner is at (0, 0) in the visual
+  // viewport. Hotspot 32 32 is clamped to (31, 31), so at Point(31, 31),
+  // the cursor rect starts at (0, 0) and is fully contained.
+  {
+    WebMouseEvent mouse_move_event(
+        WebMouseEvent::Type::kMouseMove, gfx::PointF(31, 31),
+        gfx::PointF(31, 31), WebPointerProperties::Button::kNoButton, 0, 0,
+        WebInputEvent::GetStaticTimeStampForTests());
+    GetDocument().GetFrame()->GetEventHandler().HandleMouseMoveEvent(
+        mouse_move_event, Vector<WebMouseEvent>(), Vector<WebMouseEvent>());
+
+    const ui::Cursor& cursor =
+        GetDocument().GetFrame()->GetChromeClient().LastSetCursorForTesting();
+    EXPECT_EQ(ui::mojom::blink::CursorType::kCustom, cursor.type());
+  }
+
+  // Move the cursor so that it extends beyond the visual viewport boundary.
+  // The cursor should be removed and fall back to the default pointer.
+  {
+    WebMouseEvent mouse_move_event(
+        WebMouseEvent::Type::kMouseMove, gfx::PointF(30, 30),
+        gfx::PointF(30, 30), WebPointerProperties::Button::kNoButton, 0, 0,
+        WebInputEvent::GetStaticTimeStampForTests());
+    GetDocument().GetFrame()->GetEventHandler().HandleMouseMoveEvent(
+        mouse_move_event, Vector<WebMouseEvent>(), Vector<WebMouseEvent>());
+
+    const ui::Cursor& cursor =
+        GetDocument().GetFrame()->GetChromeClient().LastSetCursorForTesting();
+    EXPECT_EQ(ui::mojom::blink::CursorType::kPointer, cursor.type());
   }
 }
 
@@ -2729,7 +2856,7 @@ TEST_F(EventHandlerSimTest, NotExposeKeyboardEvent) {
   // Arrow key caused scroll down in post event dispatch process. Ensure page
   // scrolled.
   ScrollableArea* scrollable_area = GetDocument().View()->LayoutViewport();
-  EXPECT_GT(scrollable_area->ScrollOffsetInt().y(), 0);
+  EXPECT_GT(scrollable_area->PixelSnappedScrollOffset().y(), 0);
 }
 
 TEST_F(EventHandlerSimTest, DoNotScrollWithTouchpadIfOverflowIsHidden) {
@@ -2857,7 +2984,7 @@ TEST_F(EventHandlerSimTest, ElementTargetedGestureScroll) {
   DispatchElementTargetedGestureScroll(gesture_scroll_end);
 
   Compositor().BeginFrame();
-  ASSERT_EQ(scrollable_area->ScrollOffsetInt().y(), delta_y);
+  ASSERT_EQ(scrollable_area->PixelSnappedScrollOffset().y(), delta_y);
   ASSERT_EQ(frame_view->LayoutViewport()->GetScrollOffset().y(), delta_y);
 
   // Remove the scroller, update layout, and ensure the same gestures
@@ -2927,7 +3054,7 @@ TEST_F(EventHandlerSimTest, ElementTargetedGestureScrollIFrame) {
   Compositor().BeginFrame();
   LocalFrameView* frame_view = GetDocument().View();
   ASSERT_EQ(frame_view->LayoutViewport()->GetScrollOffset().y(), 0);
-  ASSERT_EQ(scrollable_area->ScrollOffsetInt().y(), delta_y);
+  ASSERT_EQ(scrollable_area->PixelSnappedScrollOffset().y(), delta_y);
 }
 
 TEST_F(EventHandlerSimTest, ElementTargetedGestureScrollViewport) {
@@ -3699,6 +3826,82 @@ TEST_F(EventHandlerSimTest, DiscardEventsToRecentlyMovedIframe) {
               WebFeature::kInputEventToRecentlyMovedIframeMistakenlyDiscarded));
 }
 
+TEST_F(EventHandlerSimTest,
+       DiscardEventsToRecentlyMovedNestedSameOriginIframe) {
+  base::FieldTrialParams field_trial_params;
+  field_trial_params["time_ms"] = "500";
+  field_trial_params["distance_factor"] = "0.5";
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      features::kDiscardInputEventsToRecentlyMovedFrames, field_trial_params);
+  // To make the new `time_ms` and `distance_factor` affect the test,
+  // reset the cached values inside FrameVisualProperties.
+  FrameVisualProperties::ResetForTesting();
+
+  WebView().MainFrameViewWidget()->Resize(gfx::Size(800, 600));
+  SimRequest main_resource("https://example.com/test.html", "text/html");
+  SimRequest intermediate_resource("https://cross-origin.com/intermediate.html",
+                                   "text/html");
+  SimRequest inner_resource("https://example.com/inner.html", "text/html");
+  LoadURL("https://example.com/test.html");
+  main_resource.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>body { margin: 0 } iframe { border: none }</style>
+    <iframe id='outer' src='https://cross-origin.com/intermediate.html'
+            style='position:absolute;top:0;left:0;width:500px;height:300px'>
+    </iframe>
+  )HTML");
+  intermediate_resource.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>body { margin: 0 } iframe { border: none }</style>
+    <iframe id='inner' src='https://example.com/inner.html'
+            style='position:absolute;top:0;left:0;width:200px;height:100px'>
+    </iframe>
+  )HTML");
+  inner_resource.Complete(R"HTML(
+    <!DOCTYPE html>
+    <div>Hello, world!</div>
+  )HTML");
+
+  // The first BeginFrame() sets the last known position of each iframe. The
+  // second BeginFrame(), after a delay with no layout changes, will mark the
+  // iframes as having a stable position.
+  Compositor().BeginFrame();
+  GetDocument().GetFrame()->View()->ScheduleAnimation();
+  Compositor().BeginFrame(0.5);
+
+  auto* outer = To<HTMLIFrameElement>(
+      GetDocument().getElementById(AtomicString("outer")));
+  ASSERT_TRUE(outer);
+  Document* intermediate_document = outer->contentDocument();
+  ASSERT_TRUE(intermediate_document);
+  Element* inner = intermediate_document->getElementById(AtomicString("inner"));
+  ASSERT_TRUE(inner);
+
+  // The inner iframe is same-origin with the main frame, but its parent is
+  // cross-origin. Moving the inner iframe past the threshold should cause
+  // events to be discarded.
+  inner->SetInlineStyleProperty(CSSPropertyID::kLeft, "200px");
+  Compositor().BeginFrame();
+  base::TimeTicks event_time =
+      Compositor().LastFrameTime() + base::Milliseconds(400);
+
+  WebInputEventResult event_result =
+      GetDocument().GetFrame()->GetEventHandler().HandleMousePressEvent(
+          WebMouseEvent(WebInputEvent::Type::kMouseDown, gfx::PointF(250, 50),
+                        gfx::PointF(250, 50),
+                        WebPointerProperties::Button::kLeft, 1,
+                        WebInputEvent::Modifiers::kLeftButtonDown, event_time));
+  EXPECT_EQ(event_result, WebInputEventResult::kHandledSuppressed);
+  event_result =
+      GetDocument().GetFrame()->GetEventHandler().HandleMouseReleaseEvent(
+          WebMouseEvent(WebInputEvent::Type::kMouseUp, gfx::PointF(250, 50),
+                        gfx::PointF(250, 50),
+                        WebPointerProperties::Button::kLeft, 1,
+                        WebInputEvent::kNoModifiers, event_time));
+  EXPECT_EQ(event_result, WebInputEventResult::kHandledSuppressed);
+}
+
 // Tests that click.pointerId is valid for a gesture tap for which no low-level
 // pointer events (pointerdown, pointermove, pointerup etc) are sent from the
 // browser to the renderer because of absence of relevant event listeners.
@@ -3894,5 +4097,295 @@ TEST_F(EventHandlerSimTest, KeyboardScrollHomeEndWithCtrlAltOnAndroid) {
   EXPECT_EQ(0, GetDocument().View()->LayoutViewport()->GetScrollOffset().y());
 }
 #endif
+
+// Tests that when LightDismissFromClick is enabled,
+// GestureManager::HandleGestureTap gracefully fakes pointer_up_target if
+// pointerup was not fired, allowing light dismiss to complete without crashing.
+// Regression test for crbug.com/545643615.
+TEST_F(EventHandlerTest, HandleGestureTapWithMissingPointerUp) {
+  ScopedLightDismissFromClickForTest enable_light_dismiss(true);
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      #target, #popover {
+        width: 100px;
+        height: 100px;
+      }
+      #popover {
+        top: 0;
+        left: 0;
+        margin: 0;
+      }
+      #target {
+        top: 200px;
+        left: 0;
+        position: absolute;
+      }
+    </style>
+    <div id=popover popover=auto>popover content</div>
+    <button id=target>target</button>
+  )HTML");
+
+  auto* popover =
+      To<HTMLElement>(GetDocument().getElementById(AtomicString("popover")));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(popover->popoverOpen());
+
+  gfx::PointF tap_point(50, 250);
+  uint32_t touch_id = 100;
+
+  WebPointerEvent pointer_down = CreateMinimalTouchPointerEvent(
+      WebInputEvent::Type::kPointerDown, tap_point);
+  pointer_down.unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandlePointerEvent(
+      pointer_down, Vector<WebPointerEvent>(), Vector<WebPointerEvent>());
+
+  TapEventBuilder tap(tap_point, 1);
+  tap.primary_unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandleGestureEvent(tap);
+
+  // Popover should have been light dismissed and no crash should occur.
+  EXPECT_FALSE(popover->popoverOpen());
+}
+
+// Tests that when LightDismissFromClick is enabled,
+// GestureManager::HandleGestureTap gracefully fakes pointer_down_target if
+// pointerdown was not fired, allowing light dismiss to complete without
+// crashing. Regression test for crbug.com/545643615.
+TEST_F(EventHandlerTest, HandleGestureTapWithMissingPointerDown) {
+  ScopedLightDismissFromClickForTest enable_light_dismiss(true);
+  SetHtmlInnerHTML(R"HTML(
+    <div id='popover' popover='auto' style='top: 0; left: 0; margin: 0; width: 100px; height: 100px;'>popover content</div>
+    <button id='target' style='position: absolute; top: 200px; left: 0; width: 100px; height: 100px;'>target</button>
+  )HTML");
+
+  auto* popover =
+      To<HTMLElement>(GetDocument().getElementById(AtomicString("popover")));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(popover->popoverOpen());
+
+  gfx::PointF tap_point(50, 250);
+  uint32_t touch_id = 100;
+
+  WebPointerEvent pointer_up = CreateMinimalTouchPointerEvent(
+      WebInputEvent::Type::kPointerUp, tap_point);
+  pointer_up.unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandlePointerEvent(
+      pointer_up, Vector<WebPointerEvent>(), Vector<WebPointerEvent>());
+
+  TapEventBuilder tap(tap_point, 1);
+  tap.primary_unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandleGestureEvent(tap);
+
+  // Popover should have been light dismissed and no crash should occur.
+  EXPECT_FALSE(popover->popoverOpen());
+}
+
+// Tests that when both pointerdown and pointerup are fired, their recorded
+// targets are preserved and used for light dismiss.
+TEST_F(EventHandlerTest, HandleGestureTapWithBothPointerEvents) {
+  ScopedLightDismissFromClickForTest enable_light_dismiss(true);
+  SetHtmlInnerHTML(R"HTML(
+    <div id='popover' popover='auto' style='top: 0; left: 0; margin: 0; width: 200px; height: 200px;'>
+      <button id='inside' style='width: 100px; height: 100px;'>inside</button>
+    </div>
+  )HTML");
+
+  auto* popover =
+      To<HTMLElement>(GetDocument().getElementById(AtomicString("popover")));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(popover->popoverOpen());
+
+  gfx::PointF tap_point(50, 50);
+  uint32_t touch_id = 100;
+
+  WebPointerEvent pointer_down = CreateMinimalTouchPointerEvent(
+      WebInputEvent::Type::kPointerDown, tap_point);
+  pointer_down.unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandlePointerEvent(
+      pointer_down, Vector<WebPointerEvent>(), Vector<WebPointerEvent>());
+
+  WebPointerEvent pointer_up = CreateMinimalTouchPointerEvent(
+      WebInputEvent::Type::kPointerUp, tap_point);
+  pointer_up.unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandlePointerEvent(
+      pointer_up, Vector<WebPointerEvent>(), Vector<WebPointerEvent>());
+
+  TapEventBuilder tap(tap_point, 1);
+  tap.primary_unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandleGestureEvent(tap);
+
+  // Tapping inside should not dismiss the popover.
+  EXPECT_TRUE(popover->popoverOpen());
+}
+
+// Tests that when pointerdown is recorded outside a popover but pointerup is
+// missing, the real pointer_down_target is preserved (not faked to the tap
+// location). Because pointerdown was outside and the faked pointerup is inside,
+// pointer_down_popover != pointer_up_popover, so light dismiss correctly does
+// not dismiss the popover (consistent with drag-into-popover behavior).
+TEST_F(EventHandlerTest,
+       HandleGestureTapPreservesRealPointerDownTargetWhenPointerUpMissing) {
+  ScopedLightDismissFromClickForTest enable_light_dismiss(true);
+  SetHtmlInnerHTML(R"HTML(
+    <div id='popover' popover='auto' style='top: 0; left: 0; margin: 0; width: 200px; height: 200px;'>
+      <button id='inside' style='width: 100px; height: 100px;'>inside</button>
+    </div>
+    <button id='outside' style='position: absolute; top: 300px; left: 0; width: 100px; height: 100px;'>outside</button>
+  )HTML");
+
+  auto* popover =
+      To<HTMLElement>(GetDocument().getElementById(AtomicString("popover")));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(popover->popoverOpen());
+
+  gfx::PointF outside_point(50, 350);
+  gfx::PointF inside_point(50, 50);
+  uint32_t touch_id = 100;
+
+  // pointerdown fires on |outside|.
+  WebPointerEvent pointer_down = CreateMinimalTouchPointerEvent(
+      WebInputEvent::Type::kPointerDown, outside_point);
+  pointer_down.unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandlePointerEvent(
+      pointer_down, Vector<WebPointerEvent>(), Vector<WebPointerEvent>());
+
+  // GestureTap is delivered on |inside| without a pointerup.
+  TapEventBuilder tap(inside_point, 1);
+  tap.primary_unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandleGestureEvent(tap);
+
+  // Popover remains open because pointer_down_target was preserved on
+  // |outside|, so pointer_down_popover != pointer_up_popover.
+  EXPECT_TRUE(popover->popoverOpen());
+}
+
+// Tests that when pointerdown is recorded inside a popover but pointerup is
+// missing, the real pointer_down_target is preserved (not faked). When
+// GestureTap is on |outside|, pointerdown was inside and faked pointerup is
+// outside, so pointer_down_popover != pointer_up_popover, and light dismiss
+// does not dismiss the popover (consistent with drag-out-of-popover behavior).
+TEST_F(EventHandlerTest,
+       HandleGestureTapPreservesRealPointerDownTargetInsideWhenTappedOutside) {
+  ScopedLightDismissFromClickForTest enable_light_dismiss(true);
+  SetHtmlInnerHTML(R"HTML(
+    <div id='popover' popover='auto' style='top: 0; left: 0; margin: 0; width: 200px; height: 200px;'>
+      <button id='inside' style='width: 100px; height: 100px;'>inside</button>
+    </div>
+    <button id='outside' style='position: absolute; top: 300px; left: 0; width: 100px; height: 100px;'>outside</button>
+  )HTML");
+
+  auto* popover =
+      To<HTMLElement>(GetDocument().getElementById(AtomicString("popover")));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(popover->popoverOpen());
+
+  gfx::PointF outside_point(50, 350);
+  gfx::PointF inside_point(50, 50);
+  uint32_t touch_id = 100;
+
+  // pointerdown fires on |inside|.
+  WebPointerEvent pointer_down = CreateMinimalTouchPointerEvent(
+      WebInputEvent::Type::kPointerDown, inside_point);
+  pointer_down.unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandlePointerEvent(
+      pointer_down, Vector<WebPointerEvent>(), Vector<WebPointerEvent>());
+
+  // GestureTap is delivered on |outside| without a pointerup.
+  TapEventBuilder tap(outside_point, 1);
+  tap.primary_unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandleGestureEvent(tap);
+
+  // Popover remains open because pointer_down_target was preserved on |inside|,
+  // so pointer_down_popover != pointer_up_popover.
+  EXPECT_TRUE(popover->popoverOpen());
+}
+
+// Tests that when pointerdown is recorded inside a popover and pointerup is
+// missing, the real pointer_down_target is preserved (not faked) and
+// pointer_up_target is faked to the tap target, keeping the popover open when
+// tapping inside.
+TEST_F(
+    EventHandlerTest,
+    HandleGestureTapPreservesRealPointerDownTargetInsidePopoverWhenPointerUpMissing) {
+  ScopedLightDismissFromClickForTest enable_light_dismiss(true);
+  SetHtmlInnerHTML(R"HTML(
+    <div id='popover' popover='auto' style='top: 0; left: 0; margin: 0; width: 200px; height: 200px;'>
+      <button id='inside' style='width: 100px; height: 100px;'>inside</button>
+    </div>
+  )HTML");
+
+  auto* popover =
+      To<HTMLElement>(GetDocument().getElementById(AtomicString("popover")));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(popover->popoverOpen());
+
+  gfx::PointF inside_point(50, 50);
+  uint32_t touch_id = 100;
+
+  // pointerdown fires on |inside|.
+  WebPointerEvent pointer_down = CreateMinimalTouchPointerEvent(
+      WebInputEvent::Type::kPointerDown, inside_point);
+  pointer_down.unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandlePointerEvent(
+      pointer_down, Vector<WebPointerEvent>(), Vector<WebPointerEvent>());
+
+  // GestureTap is delivered on |inside| without a pointerup.
+  TapEventBuilder tap(inside_point, 1);
+  tap.primary_unique_touch_event_id = touch_id;
+  GetDocument().GetFrame()->GetEventHandler().HandleGestureEvent(tap);
+
+  // Popover should remain open because both the real pointer_down_target and
+  // faked pointer_up_target are inside the popover.
+  EXPECT_TRUE(popover->popoverOpen());
+}
+
+// https://crbug.com/572893186
+TEST_F(EventHandlerSimTest,
+       LongPressRemovingOverlayDoesNotSelectCrossFrameContent) {
+  WebView().MainFrameViewWidget()->Resize(gfx::Size(800, 600));
+
+  SimRequest main_resource("https://example.com/test.html", "text/html");
+  SimRequest frame_resource("https://cross-origin.com/iframe.html",
+                            "text/html");
+  LoadURL("https://example.com/test.html");
+  main_resource.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      body { margin: 0; }
+      #iframe, #overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 200px;
+        height: 200px;
+        border: none;
+      }
+    </style>
+    <iframe id="iframe" src="https://cross-origin.com/iframe.html"></iframe>
+    <div id="overlay">overlay</div>
+    <script>
+      const overlay = document.getElementById('overlay');
+      overlay.addEventListener('gesturelongpress', () => {
+        overlay.remove();
+      });
+    </script>
+  )HTML");
+  frame_resource.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>body { margin: 0; font-size: 20px; }</style>
+    <div id="victim">SELECTABLE</div>
+  )HTML");
+  Compositor().BeginFrame();
+
+  LongPressEventBuilder long_press(gfx::PointF(20, 10));
+  GetDocument().GetFrame()->GetEventHandler().HandleGestureEvent(long_press);
+
+  EXPECT_FALSE(GetDocument().getElementById(AtomicString("overlay")));
+  const SelectionInDomTree& main_selection =
+      GetDocument().GetFrame()->Selection().GetSelectionInDomTree();
+  EXPECT_TRUE(main_selection.Anchor().IsValidFor(GetDocument()));
+  EXPECT_TRUE(main_selection.Focus().IsValidFor(GetDocument()));
+  EXPECT_EQ("", GetDocument().GetFrame()->Selection().SelectedText());
+}
 
 }  // namespace blink

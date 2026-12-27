@@ -116,8 +116,6 @@ if (!is_ios) {
 
 source_set("core") {
   sources = [
-    "adblock_known_sources_handler_impl.cc",
-    "adblock_known_sources_handler_impl.h",
     "adblock_resources.cc",
     "adblock_resources.h",
     "adblock_rule_manager_impl.cc",
@@ -126,17 +124,23 @@ source_set("core") {
     "adblock_rule_service_storage.h",
     "adblock_rule_service_storage_delegate.cc",
     "adblock_rule_service_storage_delegate.h",
-    "adblock_rule_source_handler.cc",
-    "adblock_rule_source_handler.h",
+    "adblock_rule_source_impl.cc",
+    "adblock_rule_source_impl.h",
+    "adblock_stats_data_impl.cc",
+    "adblock_stats_data_impl.h",
     "adblock_stats_db.cc",
     "adblock_stats_db.h",
     "adblock_stats_store_impl.cc",
     "adblock_stats_store_impl.h",
+    "types.cc",
+    "types.h",
     "utils.cc",
     "utils.h",
   ]
 
   public_deps = [
+    "//components/country_codes",
+    "//ui/base",
     "//vivaldi/components/ad_blocker/core/parser",
     "//vivaldi/components/ad_blocker/public/core",
   ]
@@ -149,5 +153,19 @@ source_set("core") {
     "//services/network/public/cpp",
     "//third_party/widevine/cdm:buildflags",
     "//url",
+    "//vivaldi/app:vivaldi_native_strings",
+  ]
+}
+
+source_set("interstitial_strings") {
+  sources = [
+    "document_blocked_interstitial_strings.cc",
+    "document_blocked_interstitial_strings.h",
+  ]
+  deps = [
+    "//base",
+    "//ui/base",
+    "//url",
+    "//vivaldi/app:vivaldi_native_strings",
   ]
 }

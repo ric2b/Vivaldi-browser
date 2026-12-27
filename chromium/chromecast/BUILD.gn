@@ -101,6 +101,7 @@ cast_test_group("cast_tests") {
 
   if (!is_fuchsia) {
     tests += [
+      "//chromecast/renderer:cast_renderer_unittests",
       "//chromecast/ui/display_settings:cast_display_settings_unittests",
       "//content/test:content_unittests",
     ]
@@ -119,6 +120,7 @@ cast_test_group("cast_tests") {
   if (is_linux) {
     tests += [
       "//chromecast/crash:cast_crash_unittests",
+      "//chromecast/tracing:cast_tracing_unittests",
       "//sandbox/linux:sandbox_linux_unittests",
     ]
 
@@ -658,7 +660,7 @@ if (is_android) {
     product_config_java_packages = [ "org.chromium.chromecast.shell" ]
   }
 
-  generate_jni_registration("cast_browser_jni_registration") {
+  generate_final_jni("cast_browser_jni_registration") {
     java_targets = [ "//chromecast:cast_browser_apk" ]
 
     # This flags allows '*ForTest* JNI APIs to be included in the GEN_JNI

@@ -683,12 +683,28 @@ YNN_ALWAYS_INLINE T horizontal_max(vec<T, N> x) {
   return horizontal_max(max(lo(x), hi(x)));
 }
 
+template <typename T, size_t N>
+YNN_ALWAYS_INLINE bool any(vec<T, N> x) {
+  for (size_t i = 0; i < N; ++i) {
+    if (x.v_[i] != 0) return true;
+  }
+  return false;
+}
+
+template <typename T, size_t N>
+YNN_ALWAYS_INLINE bool all(vec<T, N> x) {
+  for (size_t i = 0; i < N; ++i) {
+    if (x.v_[i] == 0) return false;
+  }
+  return true;
+}
+
 }  // namespace simd
 }  // namespace ynn
 
 // 5. Include target independent math functions (must be outside namespace
 // ynn::simd)
 #define YNN_HAVE_FMA
-#include "ynnpack/base/simd/target_independent.inc"
+#include "ynnpack/base/simd/target_independent.inc"  // IWYU pragma: export
 
 #endif  // XNNPACK_YNNPACK_BASE_SIMD_GNU_VECTOR_H_

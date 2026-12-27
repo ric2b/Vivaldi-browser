@@ -50,11 +50,6 @@ public class ExtensionActionPopupContents implements Destroyable {
         mWebContents = webContents;
     }
 
-    /** Creates an {@link ExtensionActionPopupContents} instance. */
-    public static ExtensionActionPopupContents create(long extensionViewHostPtr) {
-        return ExtensionActionPopupContentsJni.get().create(extensionViewHostPtr);
-    }
-
     /**
      * Cleans up the resources associated with this popup.
      *
@@ -102,6 +97,12 @@ public class ExtensionActionPopupContents implements Destroyable {
         }
     }
 
+    // Vivaldi VAB-13582
+    @CalledByNative
+    private int getMaxPopupWidthDip() {
+        return mDelegate != null ? mDelegate.getMaxPopupWidthDip() : 0;
+    }
+
     @CalledByNative
     private void onLoaded() {
         if (mDelegate != null) {
@@ -117,9 +118,12 @@ public class ExtensionActionPopupContents implements Destroyable {
     }
 
     @CalledByNative
-    private boolean handleKeyboardEvent(WebContents webContents, KeyEvent event) {
+    private boolean handleKeyboardEvent(@Nullable KeyEvent event) {
+        if (event == null) {
+            return false;
+        }
         if (mDelegate != null) {
-            return mDelegate.handleKeyboardEvent(webContents, event);
+            return mDelegate.handleKeyboardEvent(event);
         }
         return false;
     }
@@ -138,10 +142,18 @@ public class ExtensionActionPopupContents implements Destroyable {
          *
          * @return True if the event was handled, otherwise false.
          */
-        boolean handleKeyboardEvent(WebContents webContents, KeyEvent event);
+        boolean handleKeyboardEvent(@Nullable KeyEvent event);
 
         /** Called when it finished loading the initial page. */
         void onLoaded();
+
+        /**
+         * Vivaldi VAB-13582: the width, in dip, that the popup window can
+         * occupy. Returns 0 when it is not known.
+         */
+        default int getMaxPopupWidthDip() {
+            return 0;
+        }
 
         /**
          * Called when the popup is requested to close programmatically (e.g. by window.close()).
@@ -151,14 +163,6 @@ public class ExtensionActionPopupContents implements Destroyable {
 
     @NativeMethods
     public interface Natives {
-        /**
-         * Creates the native ExtensionActionPopupContents object and returns its Java peer.
-         *
-         * @param extensionViewHostPtr The address of a native {@code ExtensionViewHost}.
-         * @return The Java {@link ExtensionActionPopupContents} object, or {@code null} on failure.
-         */
-        ExtensionActionPopupContents create(long extensionViewHostPtr);
-
         /**
          * Destroys the native ExtensionActionPopupContents object.
          *

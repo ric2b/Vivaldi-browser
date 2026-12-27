@@ -18,6 +18,7 @@
 #import "app/vivaldi_apptools.h"
 #import "ios/ui/settings/vivaldi_settings_constants.h"
 #import "ios/ui/vivaldi_colors/vivaldi_colors_constants.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 // End Vivaldi
 
 @interface SyncErrorInfobarBannerOverlayMediator ()

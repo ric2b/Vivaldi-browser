@@ -88,6 +88,7 @@
 #include "net/base/backoff_entry.h"
 #include "net/base/load_flags.h"
 #include "net/http/http_request_headers.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
@@ -314,7 +315,7 @@ class TestDownloaderFactory {
     return identity_test_env_.get();
   }
 
-  const CoreAccountId& account_id() { return account_info_.account_id; }
+  const CoreAccountId& account_id() { return account_info_.GetAccountId(); }
 
   ExtensionDownloader::Factory GetDownloaderFactory() {
     return base::BindRepeating(
@@ -1616,9 +1617,7 @@ class ExtensionUpdaterTest : public testing::Test {
     TestingProfile profile;
     // TODO(crbug.com/396722906): Delete this when CrxInstaller no longer has
     // dependencies on ExtensionService.
-    static_cast<TestExtensionSystem*>(ExtensionSystem::Get(&profile))
-        ->CreateExtensionService(base::CommandLine::ForCurrentProcess(),
-                                 base::FilePath(), false);
+    static_cast<TestExtensionSystem*>(ExtensionSystem::Get(&profile))->Init();
     scoped_refptr<MockCrxInstaller> mock_installer =
         base::MakeRefCounted<MockCrxInstaller>(&profile);
 
@@ -2842,6 +2841,47 @@ TEST_F(ExtensionUpdaterTest, TestCheckSoon) {
   EXPECT_TRUE(updater.WillCheckSoon());
   updater.Stop();
   EXPECT_FALSE(updater.WillCheckSoon());
+}
+
+// Verifies that HasFullCheckInProgress() distinguishes full update checks from
+// targeted single-extension update checks, remaining false during targeted
+// checks and transitioning to true during full checks.
+TEST_F(ExtensionUpdaterTest, TestHasFullCheckInProgress) {
+  ExtensionDownloaderTestHelper helper;
+  TestDownloaderFactory factory(helper.url_loader_factory());
+  TestCrxInstallerFactory crx_installer_factory;
+  ExtensionList tmp;
+  CreateTestExtensions(2, 2, &tmp, nullptr, ManifestLocation::kInternal);
+  SetExtensions(tmp, ExtensionList());
+
+  ASSERT_EQ(2u, tmp.size());
+  ExtensionId id1 = tmp[0]->id();
+  ExtensionId id2 = tmp[1]->id();
+  ExtensionRegistry* registry = ExtensionRegistry::Get(profile());
+  ASSERT_TRUE(registry->enabled_extensions().GetByID(id1));
+  ASSERT_TRUE(registry->enabled_extensions().GetByID(id2));
+
+  ExtensionUpdater updater(profile());
+  updater.InitAndEnable(extension_prefs(), pref_service(), kUpdateFrequency,
+                        nullptr, factory.GetDownloaderFactory());
+  updater.set_crx_installer_factory_for_test(&crx_installer_factory);
+
+  updater.Start();
+  EXPECT_FALSE(updater.HasFullCheckInProgress());
+
+  // A targeted check must not report as a full check.
+  ExtensionUpdater::CheckParams params;
+  params.ids = {id1};
+  updater.CheckNow(std::move(params));
+  EXPECT_FALSE(updater.HasFullCheckInProgress());
+
+  // A parameterless check covers all extensions and must report as a full
+  // check.
+  updater.CheckNow(ExtensionUpdater::CheckParams());
+  EXPECT_TRUE(updater.HasFullCheckInProgress());
+
+  updater.Stop();
+  EXPECT_FALSE(updater.HasFullCheckInProgress());
 }
 
 TEST_F(ExtensionUpdaterTest, TestUninstallWhileUpdateCheck) {

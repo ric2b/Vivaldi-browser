@@ -12,7 +12,7 @@
 # and run ci-fairy generate-template. For details, see
 # https://freedesktop.pages.freedesktop.org/ci-templates/ci-fairy.html#templating-gitlab-ci-yml
 
-.templates_sha: &template_sha baa94a8f673dd1f11f81377106310752936d3672
+.templates_sha: &template_sha 208764ef4d97de775cee10f1c206635e2964b257
 
 include:
   {% for distro in distributions|sort(attribute="name")|unique(attribute="name") if distro.name != "msys2" %}
@@ -30,7 +30,6 @@ include:
 stages:
   - sanity check
   - prep
-  - build
   - test
   - distro
   - deploy
@@ -89,6 +88,62 @@ check-ci-script:
         " and run ci-fairy generate-template. For details, see " \
         "https://freedesktop.pages.freedesktop.org/ci-templates/ci-fairy.html#templating-gitlab-ci-yml"
     - exit 1
+
+lint-changelog-trailer:
+  stage: sanity check
+  image: alpine:latest
+  variables:
+    GIT_DEPTH: 0
+  before_script:
+    - apk add --no-cache git
+  script:
+    # Use the GitLab-provided merge base so the range is correct even for
+    # fork pipelines and regardless of how the source branch is named.
+    - BASE_SHA=$CI_MERGE_REQUEST_DIFF_BASE_SHA
+    # With GIT_DEPTH:0 the base is already present; fetch is a best-effort
+    # fallback and must not fail the job if the server rejects a SHA fetch.
+    - git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch origin $BASE_SHA || true
+    - COMMIT_SHAs=$(git log $BASE_SHA..HEAD --format="%H")
+    - |
+      if [ -z "$COMMIT_SHAs" ]; then
+        echo "❌ ERROR: Empty commit range ($BASE_SHA..HEAD)."
+        echo "The changelog trailer check could not inspect any commit."
+        echo "This usually means the merge base could not be resolved; please report it."
+        exit 1
+      fi
+    - ALL_SKIPPED=true
+    - TRAILER_FOUND=false
+    - |
+      for sha in $COMMIT_SHAs; do
+        COMMIT_SUMMARY=$(git log -n 1 --format="%s" $sha)
+        COMMIT_BODY=$(git log -n 1 --format="%B" $sha)
+        if echo "$COMMIT_SUMMARY" | grep -Eiq "^ci:"; then
+          echo "ℹ️ Skipping ci commit: '$COMMIT_SUMMARY'"
+          continue
+        fi
+        ALL_SKIPPED=false
+        if echo "$COMMIT_BODY" | git interpret-trailers --parse | grep -Eiq "^Changelog\s*:"; then
+          TRAILER_FOUND=true
+          break
+        fi
+      done
+    - |
+      if [ "$ALL_SKIPPED" = true ]; then
+        echo "✅ All commits are ci-only, skipping trailer enforcement."
+      elif [ "$TRAILER_FOUND" = false ]; then
+        echo "❌ ERROR: No 'Changelog:' trailer found in your MR commits!"
+        echo "Please add a trailer to your commit message (e.g., 'Changelog: fixed')."
+        echo "See https://docs.gitlab.com/user/project/changelogs/"
+        echo "If it is not worth advertising, set skip-changelog label"
+        exit 1
+      else
+        echo "✅ Changelog trailer found."
+      fi
+  rules:
+    - if: $CI_MERGE_REQUEST_IID && $CI_MERGE_REQUEST_LABELS =~ /(^|,)skip-changelog(,|$)/
+      when: never
+    - if: $CI_MERGE_REQUEST_IID
+      when: on_success
 
 #######################################
 #                                     #
@@ -211,6 +266,7 @@ check-ci-script:
       buildopt+=(-t $FC_BUILD_TYPE)
       buildopt+=(-X $FC_XML_BACKEND)
       buildopt+=(-O g)
+      buildopt+=(-e test-hooks)
       export buildopt
     - "scp -r $(pwd) vm:"
     - echo "CI_JOB_ID=\"$CI_JOB_ID\"" > fcenv
@@ -218,7 +274,7 @@ check-ci-script:
     - echo "BUILD_ID=\"$BUILD_ID\"" >> fcenv
     - echo "MAKEFLAGS=\"$MAKEFLAGS\"" >> fcenv
     - "scp fcenv vm:~/$CI_PROJECT_NAME/.gitlab-ci/fcenv"
-    - /app/vmctl exec "cd $CI_PROJECT_NAME ; python3 .gitlab-ci/build.py ${buildopt[@]}" && touch .success || true
+    - /app/vmctl exec "cd $CI_PROJECT_NAME ; python3 .gitlab-ci/build.py -E ${buildopt[@]}" && touch .success || true
     - scp -r vm:$CI_PROJECT_NAME/build $BUILDDIR
 
     - *check_tainted
@@ -229,7 +285,7 @@ check-ci-script:
         exit 1 ;
       fi
   variables:
-    FC_BUILDSYS: autotools
+    FC_BUILDSYS: meson
     FC_XML_BACKEND: expat
     FC_BUILD_TYPE: both
     FC_BUILD_DISTCHECK: 0
@@ -263,6 +319,7 @@ check-ci-script:
       buildopt+=(-t $FC_BUILD_TYPE)
       buildopt+=(-X $FC_XML_BACKEND)
       buildopt+=(-O g)
+      buildopt+=(-e test-hooks)
       export buildopt
     - echo "CI_JOB_ID=\"$CI_JOB_ID\"" > fcenv
     - echo "CI_JOB_NAME=\"$CI_JOB_NAME\"" >> fcenv
@@ -278,17 +335,22 @@ check-ci-script:
         # Expects the target is MSYS2 so far.
         mkdir -p ~/.wine/drive_c/msys64/$fc_parent_builddir
         CWD=$(pwd)
+        cd /
         mv $CI_PROJECT_DIR ~/.wine/drive_c/msys64/$fc_parent_builddir/
-        echo "${FC_BUILD_SH[@]} 'cd \$1; shift; python3 .gitlab-ci/build.py \"\$@\"' -- \"$CWD\" \"${buildopt[@]}\""
-        ${FC_BUILD_SH[@]} 'cd $1; shift; python3 .gitlab-ci/build.py "$@"' -- "$CWD" "${buildopt[@]}"
+        echo "${FC_BUILD_SH[@]} 'cd \$1; shift; python3 .gitlab-ci/build.py -E \"\$@\"' -- \"$CWD\" \"${buildopt[@]}\""
+        ${FC_BUILD_SH[@]} 'cd $1; shift; python3 .gitlab-ci/build.py -E "$@"' -- "$CWD" "${buildopt[@]}"
         mv ~/.wine/drive_c/msys64/$CI_PROJECT_DIR $fc_parent_builddir/
         cd $CWD
       else
-        echo python3 .gitlab-ci/build.py ${buildopt[@]}
-        python3 .gitlab-ci/build.py ${buildopt[@]}
+        echo python3 .gitlab-ci/build.py -E ${buildopt[@]}
+        python3 .gitlab-ci/build.py -E ${buildopt[@]}
+      fi
+    - |
+      if [ -n "$FC_TEST_EXEC" ] && [ -f ".gitlab-ci/test-${FC_TEST_EXEC}.sh" ]; then
+        sh ".gitlab-ci/test-${FC_TEST_EXEC}.sh"
       fi
   variables:
-    FC_BUILDSYS: autotools
+    FC_BUILDSYS: meson
     FC_XML_BACKEND: expat
     FC_BUILD_TYPE: both
     FC_BUILD_DISTCHECK: 0
@@ -315,6 +377,7 @@ check-ci-script:
       - build*/fontconfig/fontconfig.h
       - build*/libfontconfig.so*
       - build*/src/.libs/libfontconfig.so*
+      - build*/fc-*/fc-*
       - prefix*
     reports:
       junit: build*/meson-logs/testlog.junit.xml
@@ -332,13 +395,13 @@ check-ci-script:
 
 #######################################
 #                                     #
-#             build stage             #
+#             test stage              #
 #                                     #
 #######################################
 
 {% for build in build_patterns %}
 build-{{build.name}}:
-  stage: build
+  stage: test
   extends:
     - .build@template
     - .fdo.distribution-image@fedora
@@ -357,11 +420,6 @@ build-{{build.name}}:
     - fedora:rawhide@container-prep
 {% endfor %}
 
-#######################################
-#                                     #
-#                 test                #
-#                                     #
-#######################################
 
 .test_hook@template:
   script:
@@ -501,8 +559,6 @@ t_{{distro.name}}:{{version}}:{{build.name}}:
     {{key}}: {{value}}
     {% endfor %}
     {% endif %}
-  needs:
-    - '{{distro.name}}:{{version}}@container-prep'
 {% endif %}
 
 {% endfor %}

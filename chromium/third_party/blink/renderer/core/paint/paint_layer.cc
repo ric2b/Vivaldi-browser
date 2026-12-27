@@ -291,13 +291,31 @@ const PaintLayer* PaintLayer::ContainingScrollContainerLayer(
 }
 
 void PaintLayer::UpdateTransform() {
-  if (gfx::Transform* transform = Transform()) {
-    const LayoutBox* box = GetLayoutBox();
-    DCHECK(box);
-    transform->MakeIdentity();
+  if (!GetLayoutObject().HasTransform()) {
+    transform_.reset();
+    return;
+  }
+
+  if (!transform_) {
+    transform_ = std::make_unique<gfx::Transform>();
+  } else {
+    transform_->MakeIdentity();
+  }
+  const auto& box_model = To<LayoutBoxModelObject>(GetLayoutObject());
+  if (const auto* element = DynamicTo<Element>(box_model.GetNode())) {
+    if (const auto* canvas_transform = element->GetUsedCanvasTransform()) {
+      gfx::Transform transform = *canvas_transform;
+      float zoom = GetLayoutObject().StyleRef().EffectiveZoom();
+      if (zoom != 1.f) {
+        transform.Zoom(zoom);
+      }
+      transform_->PreConcat(transform);
+    }
+  }
+  if (const auto* box = DynamicTo<LayoutBox>(&box_model)) {
     const PhysicalRect reference_box = ComputeReferenceBox(*box);
     box->StyleRef().ApplyTransform(
-        *transform, box, reference_box,
+        *transform_, box, reference_box,
         ComputedStyle::kIncludeTransformOperations,
         ComputedStyle::kIncludeTransformOrigin,
         ComputedStyle::kIncludeMotionPath,
@@ -319,13 +337,6 @@ void PaintLayer::UpdateTransformAfterStyleChange(
     return;
   }
   bool had_3d_transform = Has3DTransform();
-
-  if (has_transform != had_transform) {
-    if (has_transform)
-      transform_ = std::make_unique<gfx::Transform>();
-    else
-      transform_.reset();
-  }
 
   UpdateTransform();
 
@@ -998,8 +1009,7 @@ void PaintLayer::CollectFragments(
 
     ClipRectsContext clip_rects_context(
         root_layer, root_fragment_data,
-        kExcludeOverlayScrollbarSizeForHitTesting, respect_overflow_clip,
-        PhysicalOffset());
+        kExcludeOverlayScrollbarSizeForHitTesting, respect_overflow_clip);
 
     Clipper().CalculateRects(clip_rects_context, *fragment_data,
                              fragment.layer_offset, fragment.background_rect,
@@ -1243,7 +1253,7 @@ static bool IsHitCandidateForDepthOrder(
           child_z_offset = pt3.z();
         }
       }
-      if (child_z_offset < 0) {
+      if (child_z_offset < *z_offset) {
         return false;
       }
     } else {
@@ -1385,8 +1395,9 @@ PaintLayer* PaintLayer::HitTestLayer(
     if (const auto* properties =
             layout_object.FirstFragment().PaintProperties()) {
       if (properties->HasCSSTransformPropertyNode() ||
-          properties->Perspective())
+          properties->Perspective() || properties->ElementCanvasTransform()) {
         use_transform = true;
+      }
     }
   }
 
@@ -1925,16 +1936,30 @@ PaintLayer* PaintLayer::HitTestChildren(
             GetLayoutObject().GetDocument().GetExecutionContext())) {
       return nullptr;
     }
-    if (!To<HTMLCanvasElement>(GetLayoutObject().GetNode())->layoutSubtree()) {
+    if (!To<HTMLCanvasElement>(GetLayoutObject().GetNode())
+             ->IsContentDrawable()) {
+      return nullptr;
+    }
+    if (children_to_visit != kNormalFlowChildren) {
       return nullptr;
     }
   }
 
   const LayoutObject* stop_node = result.GetHitTestRequest().GetStopNode();
-  PaintLayer* stop_layer = stop_node ? stop_node->PaintingLayer() : nullptr;
+  const PaintLayer* stop_layer = result.GetHitTestRequest().GetStopLayer();
 
   PaintLayer* result_layer = nullptr;
-  PaintLayerPaintOrderReverseIterator iterator(this, children_to_visit);
+  PaintLayerPaintOrderIteratorBase* iterator = nullptr;
+  std::optional<PaintLayerPaintOrderReverseIterator> normal_iter;
+  std::optional<CanvasDrawnElementPaintOrderReverseIterator> canvas_iter;
+  if (auto* canvas =
+          DynamicTo<HTMLCanvasElement>(GetLayoutObject().GetNode())) {
+    canvas_iter.emplace(*canvas);
+    iterator = &canvas_iter.value();
+  } else {
+    normal_iter.emplace(this, children_to_visit);
+    iterator = &normal_iter.value();
+  }
 
   // Returns true if the caller should break the loop.
   auto hit_test_child =
@@ -1976,7 +2001,11 @@ PaintLayer* PaintLayer::HitTestChildren(
     }
 
     if (IsHitCandidateForDepthOrder(
-            hit_layer, depth_sort_descendants, z_offset, local_transform_state,
+            hit_layer, depth_sort_descendants, z_offset,
+            RuntimeEnabledFeatures::
+                    HitTestContainerTransformStateForPreserve3dEnabled()
+                ? container_transform_state
+                : local_transform_state,
             result.GetHitTestRequest().IsHitTestVisualOverflow())) {
       result_layer = hit_layer;
       if (!result.GetHitTestRequest().ListBased())
@@ -1988,7 +2017,7 @@ PaintLayer* PaintLayer::HitTestChildren(
     return false;
   };
 
-  while (PaintLayer* child_layer = iterator.Next()) {
+  while (PaintLayer* child_layer = iterator->Next()) {
     if (stacking_node_) {
       if (const auto* layers_painting_overlay_overflow_controls_after =
               stacking_node_->LayersPaintingOverlayOverflowControlsAfter(
@@ -2216,7 +2245,8 @@ void PaintLayer::ExpandRectForSelfPaintingDescendants(
     }
 
     PhysicalOffset delta = child_layer->GetLayoutObject().LocalToAncestorPoint(
-        PhysicalOffset(), &GetLayoutObject(), kIgnoreTransforms);
+        PhysicalOffset(), &GetLayoutObject(),
+        {MapCoordinatesMode::kIgnoreTransforms});
     added_rect.Move(delta);
 
     result.Unite(added_rect);
@@ -2524,9 +2554,7 @@ FilterOperations PaintLayer::FilterOperationsIncludingReflection() const {
   if (GetLayoutObject().HasReflection() && GetLayoutObject().IsBox()) {
     BoxReflection reflection = BoxReflectionForPaintLayer(*this, style);
 
-    if (RuntimeEnabledFeatures::CanvasDrawElementEnabled(
-            GetLayoutObject().GetDocument().GetExecutionContext()) &&
-        GetLayoutObject().IsInCanvasSubtree()) {
+    if (GetLayoutObject().IsInCanvasSubtree()) {
       if (const auto* reflect_style = style.BoxReflect()) {
         if (auto* style_image = reflect_style->Mask().GetImage()) {
           // Strip the mask image if it is being rendered into a canvas and it

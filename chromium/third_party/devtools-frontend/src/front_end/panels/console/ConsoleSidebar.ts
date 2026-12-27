@@ -117,7 +117,11 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
 };
 
 export class ConsoleFilterGroup {
-  readonly urlGroups = new Map<string|null, {filter: ConsoleFilter, url: string|null, count: number}>();
+  readonly urlGroups: Map<string|null, {
+    filter: ConsoleFilter,
+    url: string|null,
+    count: number,
+  }> = new Map<string|null, {filter: ConsoleFilter, url: string|null, count: number}>();
   messageCount = 0;
   readonly name: GroupName;
   readonly filter: ConsoleFilter;
@@ -171,8 +175,12 @@ const CONSOLE_API_PARSED_FILTERS = [{
   regex: undefined,
 }];
 
-export class ConsoleSidebar extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Widget.VBox<ShadowRoot>>(
-    UI.Widget.VBox) {
+const ConsoleSidebarBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.VBox<ShadowRoot>> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.VBox,
+    );
+
+export class ConsoleSidebar extends ConsoleSidebarBase {
   #view: View;
   readonly #groups = [
     new ConsoleFilterGroup(GroupName.ALL, [], ConsoleFilter.allLevelsFilterValue()),
@@ -186,7 +194,7 @@ export class ConsoleSidebar extends Common.ObjectWrapper.eventMixin<EventTypes, 
       Common.Settings.Settings.instance().createSetting<string|null>('console.sidebar-selected-filter', null);
   #selectedFilter = this.#groups.find(group => group.name === this.#selectedFilterSetting.get())?.filter;
 
-  constructor(element?: HTMLElement, view = DEFAULT_VIEW) {
+  constructor(element?: HTMLElement, view: View = DEFAULT_VIEW) {
     super(element, {
       useShadowDom: 'pure',
     });

@@ -42,12 +42,14 @@ source_set("impl") {
     "//chrome/browser/gcm",
     "//chrome/browser/glic",
     "//chrome/browser/optimization_guide",
+    "//chrome/browser/sharing/browser_actuator",
     "//chrome/browser/sharing/glic_experimental_triggering",
     "//chrome/browser/sharing/one_time_tokens",
     "//chrome/browser/sharing/optimization_guide",
     "//chrome/browser/sharing/shared_clipboard",
     "//chrome/browser/sync",
     "//chrome/common:channel_info",
+    "//components/browser_actuator/public",
     "//components/gcm_driver/crypto",
     "//components/optimization_guide/core:features",
     "//components/send_tab_to_self",
@@ -65,6 +67,8 @@ source_set("impl") {
     deps += [
       "//chrome/browser/sync:factories",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui:singleton_tabs",
       "//chrome/browser/ui/views/sharing",
       "//components/send_tab_to_self:features",
       "//components/sharing_message/proto",
@@ -80,21 +84,28 @@ source_set("impl") {
 source_set("unit_tests") {
   testonly = true
 
-  sources = [ "sharing_device_registration_impl_unittest.cc" ]
+  sources = [
+    "sharing_device_registration_impl_unittest.cc",
+    "sharing_handler_registry_impl_unittest.cc",
+  ]
 
   deps = [
     ":impl",
     ":sharing",
     "//base",
     "//base/test:test_support",
+    "//chrome/browser/sharing/browser_actuator:unit_tests",
     "//chrome/common:chrome_features",
+    "//components/browser_actuator/public",
     "//components/gcm_driver/instance_id",
     "//components/prefs",
     "//components/sharing_message",
+    "//components/sharing_message:unit_tests",
     "//components/sync:test_support",
     "//components/sync_device_info",
     "//components/sync_device_info:test_support",
     "//components/sync_preferences:test_support",
+    "//content/test:test_support",
     "//google_apis/gcm",
     "//testing/gmock",
     "//testing/gtest",

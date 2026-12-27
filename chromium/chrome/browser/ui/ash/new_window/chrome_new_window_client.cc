@@ -29,8 +29,6 @@
 #include "chrome/browser/apps/app_service/metrics/app_service_metrics.h"
 #include "chrome/browser/ash/apps/apk_web_app_service.h"
 #include "chrome/browser/ash/arc/arc_util.h"
-#include "chrome/browser/ash/browser_delegate/browser_controller.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
 #include "chrome/browser/ash/file_manager/fileapi_util.h"
 #include "chrome/browser/ash/file_manager/path_util.h"
 #include "chrome/browser/ash/file_manager/url_util.h"
@@ -53,7 +51,7 @@
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_utils.h"
 #include "chrome/browser/ui/browser_commands.h"
-#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
@@ -64,6 +62,8 @@
 #include "chrome/browser/ui/webui/chrome_web_contents_handler.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
+#include "chromeos/ash/components/browser_delegate/browser_controller.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #include "chromeos/ash/components/file_manager/app_id.h"
 #include "chromeos/ash/experiences/arc/intent_helper/arc_intent_helper_bridge.h"
 #include "chromeos/ash/experiences/settings_ui/settings_app_manager.h"
@@ -245,7 +245,7 @@ void ChromeNewWindowClient::NewTab() {
     Profile* profile = ProfileManager::GetActiveUserProfile();
     bool is_otr_forced =
         IncognitoModePrefs::ShouldOpenSubsequentBrowsersInIncognito(
-            *base::CommandLine::ForCurrentProcess(), profile->GetPrefs());
+            *base::CommandLine::ForCurrentProcess(), profile);
 
     if (is_otr_forced) {
       profile = profile->GetPrimaryOTRProfile(/*create_if_needed=*/true);
@@ -255,7 +255,7 @@ void ChromeNewWindowClient::NewTab() {
     chrome::NewTab(browser, NewTabTypes::kNewTabCommand);
   }
 
-  browser->GetBrowserForMigrationOnly()->SetFocusToLocationBar();
+  BrowserWebContentsDelegate::From(browser)->SetFocusToLocationBar();
 }
 
 void ChromeNewWindowClient::NewWindow(bool is_incognito,

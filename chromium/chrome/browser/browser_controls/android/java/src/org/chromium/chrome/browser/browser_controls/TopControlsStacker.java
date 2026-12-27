@@ -41,6 +41,7 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
 
     private static boolean sDumpStatusLogs;
 
+    // LINT.IfChange(TopControlType)
     /** Enums that defines the types of top controls. */
     @Target(ElementType.TYPE_USE)
     @Retention(RetentionPolicy.SOURCE)
@@ -51,7 +52,8 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
         TopControlType.BOOKMARK_BAR,
         TopControlType.HAIRLINE,
         TopControlType.PROGRESS_BAR,
-        TopControlType.STACK_STRIP // Vivaldi
+        TopControlType.TAB_SHARING_TOOLBAR,
+        TopControlType.STACK_STRIP, // Vivaldi
     })
     public @interface TopControlType {
         int STATUS_INDICATOR = 0;
@@ -60,8 +62,11 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
         int BOOKMARK_BAR = 3;
         int HAIRLINE = 4;
         int PROGRESS_BAR = 5;
+        int TAB_SHARING_TOOLBAR = 6;
         int STACK_STRIP = 1001; // Vivaldi
     }
+
+    // LINT.ThenChange(:TopControlTypeName)
 
     /** Enum that defines the possible visibilities of a top control. */
     @Retention(RetentionPolicy.SOURCE)
@@ -122,6 +127,7 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
                 TopControlType.TOOLBAR,
                 TopControlType.BOOKMARK_BAR,
                 TopControlType.HAIRLINE,
+                TopControlType.TAB_SHARING_TOOLBAR,
                 TopControlType.PROGRESS_BAR,
             };
 
@@ -220,6 +226,11 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
         return true;
     }
 
+    /** Returns whether scrolling is disabled for top controls. */
+    public boolean isScrollingDisabled() {
+        return mScrollingDisabled;
+    }
+
     /**
      * Returns the total height of all currently visible {@link TopControlLayer} controls of this
      * instance that also contribute to the total height of the controls.
@@ -277,8 +288,11 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
         updateTopControlsHeight(animate);
 
         // When reposition happening when browser controls is overriding offsets, we need to
-        // reposition immediately.
-        if (shouldUpdateOffsets) {
+        // reposition immediately. Also reposition immediately when not animating so all layers
+        // assume their resting offsets without waiting for animation frames.
+        // TODO(crbug.com/559323059): Avoid repositioning immediately in favor of allowing
+        // animations for VT->HT transitions.
+        if (shouldUpdateOffsets || !animate) {
             repositionLayers(
                     mBrowserControlsSizer.getTopControlOffset(),
                     mBrowserControlsSizer.getTopControlsMinHeightOffset(),
@@ -700,6 +714,23 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
         return INVALID_HEIGHT;
     }
 
+    /**
+     * See {@link #getHeightFromLayerToTop(int)}. This method also includes the height of the {@code
+     * stopLayer} if it's visible.
+     */
+    public int getHeightFromLayerBottomToTop(@TopControlType int stopLayer) {
+        int height = getHeightFromLayerToTop(stopLayer);
+        if (height != INVALID_HEIGHT) {
+            TopControlLayer layer = mControls.get(stopLayer);
+            if (!isLayerHidden(layer) && layer.contributesToTotalHeight()) {
+                height += layer.getTopControlHeight();
+            }
+            return height;
+        }
+
+        return INVALID_HEIGHT;
+    }
+
     // BrowserControlsStateProvider.Observer implementation:
 
     @Override
@@ -785,12 +816,16 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
                         + layer.getTopControlVisibility());
     }
 
+    // LINT.IfChange(TopControlTypeName)
     private static String getName(@TopControlType int type) {
         switch (type) {
             case TopControlType.STATUS_INDICATOR:
                 return "STATUS_INDICATOR";
             case TopControlType.TABSTRIP:
                 return "TAB_STRIP";
+            // Vivaldi VAB-13717
+            case TopControlType.STACK_STRIP:
+                return "STACK_STRIP";
             case TopControlType.TOOLBAR:
                 return "TOOLBAR";
             case TopControlType.BOOKMARK_BAR:
@@ -799,8 +834,11 @@ public class TopControlsStacker implements BrowserControlsStateProvider.Observer
                 return "HAIRLINE";
             case TopControlType.PROGRESS_BAR:
                 return "PROGRESS_BAR";
+            case TopControlType.TAB_SHARING_TOOLBAR:
+                return "TAB_SHARING_TOOLBAR";
         }
         assert false : "Unknown TopControlType: " + type;
         return "";
     }
+    // LINT.ThenChange(:TopControlType)
 }

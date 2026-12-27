@@ -91,6 +91,7 @@ def coverage_webview_builder(**kwargs):
 
 coverage_builder(
     name = "android-code-coverage",
+    description_html = "Builder for creating Android ARM64 Java code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -228,7 +229,6 @@ coverage_builder(
                 # This is necessary due to this builder running the
                 # telemetry_perf_unittests suite.
                 "chromium_with_telemetry_dependencies",
-                "enable_wpr_tests",
             ],
         ),
         chromium_config = builder_config.chromium_config(
@@ -252,7 +252,7 @@ coverage_builder(
             "x86",
             "strip_debug_info",
             "android_fastbuild",
-            "webview_trichrome",
+            "webview_debug_package_name",
             "webview_shell",
             "use_java_coverage",
         ],
@@ -428,6 +428,7 @@ coverage_builder(
 
 coverage_builder(
     name = "android-code-coverage-native",
+    description_html = "Builder for creating Android ARM64 Clang native code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -766,6 +767,7 @@ coverage_builder(
 # fuschia runs outside of chromium, so we do not enable zoss for it.
 coverage_builder(
     name = "fuchsia-code-coverage",
+    description_html = "Builder for creating Fuchsia x64 Clang code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -922,6 +924,7 @@ coverage_builder(
 
 coverage_builder(
     name = "ios-simulator-code-coverage",
+    description_html = "Builder for creating iOS ARM64 simulator Clang code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "ios",
@@ -961,7 +964,7 @@ coverage_builder(
             "mac_default_arm64",
             "mac_toolchain",
             "out_dir_arg",
-            "xcode_26_main",
+            "xcode_27_main",
             "xctest",
         ],
     ),
@@ -984,6 +987,7 @@ coverage_builder(
 
 coverage_builder(
     name = "linux-chromeos-code-coverage",
+    description_html = "Builder for creating Ash Chrome (linux-chromeos) x64 Clang code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -1061,6 +1065,7 @@ coverage_builder(
 
 coverage_builder(
     name = "linux-js-code-coverage",
+    description_html = "Builder for creating Linux x64 JavaScript code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -1111,6 +1116,7 @@ coverage_builder(
 
 coverage_builder(
     name = "chromeos-js-code-coverage",
+    description_html = "Builder for creating Ash Chrome (linux-chromeos) x64 JavaScript code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -1163,6 +1169,7 @@ coverage_builder(
 # Experimental builder. Does not export_coverage_to_zoss.
 coverage_builder(
     name = "linux-fuzz-coverage",
+    description_html = "Experimental builder for creating Linux x64 libFuzzer Clang code coverage builds.",
     executable = "recipe:chromium/fuzz",
     triggered_by = ["chromium-gitiles-trigger"],
     triggering_policy = scheduler.greedy_batching(
@@ -1333,6 +1340,7 @@ coverage_builder(
 
 coverage_builder(
     name = "linux-code-coverage",
+    description_html = "Builder for creating Linux x64 Clang code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -1485,6 +1493,7 @@ coverage_builder(
 
 coverage_builder(
     name = "mac-code-coverage",
+    description_html = "Builder for creating Mac ARM64 Clang code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -1559,8 +1568,68 @@ coverage_builder(
     use_clang_coverage = True,
 )
 
+# Experimental builder. Does not export_coverage_to_zoss.
+coverage_builder(
+    name = "mac-libfuzzer-coverage",
+    description_html = "This builder collects code coverage for fuzz targets on Mac.",
+    executable = "recipe:chromium/fuzz",
+    # TODO(crbug.com/537414135): Add triggering policy once builder is stable
+    triggered_by = [],
+    triggering_policy = None,
+    builder_spec = builder_config.builder_spec(
+        gclient_config = builder_config.gclient_config(
+            config = "chromium",
+            apply_configs = ["use_clang_coverage"],
+        ),
+        chromium_config = builder_config.chromium_config(
+            config = "chromium_clang",
+            apply_configs = [
+                "clobber",
+                "mb",
+            ],
+            build_config = builder_config.build_config.RELEASE,
+            target_arch = builder_config.target_arch.INTEL,
+            target_bits = 64,
+            target_platform = builder_config.target_platform.MAC,
+        ),
+    ),
+    gn_args = gn_args.config(
+        configs = [
+            "use_clang_coverage",
+            "static",
+            "mojo_fuzzer",
+            "libfuzzer",
+            "dcheck_off",
+            "remoteexec",
+            "chrome_with_codecs",
+            "pdf_xfa",
+            "release",
+            "mac",
+            "x64",
+        ],
+    ),
+    builderless = True,
+    cores = None,
+    # TODO(crbug.com/543006750): Revert to MAC_DEFAULT after arm migration.
+    os = os.MAC_15,
+    console_view_entry = [
+        consoles.console_view_entry(
+            category = "mac-fuzz",
+            short_name = "mac-libfuzz",
+        ),
+    ],
+    contact_team_email = "chrome-fuzzing-core@google.com",
+    execution_timeout = 48 * time.hour,
+    notifies = ["chrome-fuzzing-core"],
+    properties = {
+        "collect_fuzz_coverage": True,
+        "fuzz_engine": "libfuzzer",
+    },
+)
+
 coverage_builder(
     name = "win10-code-coverage",
+    description_html = "Builder for creating Windows 10 x64 Clang code coverage builds.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -1695,4 +1764,61 @@ coverage_builder(
     coverage_test_types = ["overall", "unit"],
     export_coverage_to_zoss = True,
     use_clang_coverage = True,
+)
+
+# Experimental builder. Does not export_coverage_to_zoss.
+coverage_builder(
+    name = "win-libfuzzer-coverage",
+    description_html = "This builder collects code coverage for fuzz targets on Windows.",
+    executable = "recipe:chromium/fuzz",
+    # TODO(crbug.com/537414135): Add triggering policy once builder is stable
+    triggered_by = [],
+    triggering_policy = None,
+    builder_spec = builder_config.builder_spec(
+        gclient_config = builder_config.gclient_config(
+            config = "chromium",
+            apply_configs = ["use_clang_coverage"],
+        ),
+        chromium_config = builder_config.chromium_config(
+            config = "chromium_clang",
+            apply_configs = [
+                "clobber",
+                "mb",
+            ],
+            build_config = builder_config.build_config.RELEASE,
+            target_bits = 64,
+            target_platform = builder_config.target_platform.WIN,
+        ),
+    ),
+    gn_args = gn_args.config(
+        configs = [
+            "asan",
+            "use_clang_coverage",
+            "static",
+            "mojo_fuzzer",
+            "libfuzzer",
+            "dcheck_off",
+            "remoteexec",
+            "chrome_with_codecs",
+            "pdf_xfa",
+            "release",
+            "win",
+            "x64",
+        ],
+    ),
+    builderless = True,
+    os = os.WINDOWS_10,
+    console_view_entry = [
+        consoles.console_view_entry(
+            category = "win-fuzz",
+            short_name = "win-libfuzz",
+        ),
+    ],
+    contact_team_email = "chrome-fuzzing-core@google.com",
+    execution_timeout = 48 * time.hour,
+    notifies = ["chrome-fuzzing-core"],
+    properties = {
+        "collect_fuzz_coverage": True,
+        "fuzz_engine": "libfuzzer",
+    },
 )

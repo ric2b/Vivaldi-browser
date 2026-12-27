@@ -1151,12 +1151,17 @@ void HalfMergeUVRow_SVE2(const uint8_t* src_u,
       "incb     %[src_u1]                               \n"
       "incb     %[src_v]                                \n"
       "incb     %[src_v1]                               \n"
-      "urhadd   z1.b, p0/m, z1.b, z2.b                  \n"
-      "urhadd   z3.b, p0/m, z3.b, z4.b                  \n"
-      "mov      z2.b, p0/m, z3.b                        \n"
+      "uaddlb   z5.h, z1.b, z2.b                        \n"
+      "uaddlb   z6.h, z3.b, z4.b                        \n"
+      "uaddlt   z1.h, z1.b, z2.b                        \n"
+      "uaddlt   z3.h, z3.b, z4.b                        \n"
+      "add      z1.h, z1.h, z5.h                        \n"
+      "add      z3.h, z3.h, z6.h                        \n"
+      "rshrnb   z1.b, z1.h, #2                          \n"
+      "rshrnt   z1.b, z3.h, #2                          \n"
       "subs     %w[width], %w[width], %w[vl]            \n"
-      "st2b     {z1.b, z2.b}, p0, [%[dst_uv]]           \n"
-      "incb     %[dst_uv], all, mul #2                  \n"
+      "st1b     {z1.b}, p0, [%[dst_uv]]                 \n"
+      "incb     %[dst_uv]                               \n"
       "b.ge     1b                                      \n"
 
       "2:                                               \n"
@@ -1168,21 +1173,26 @@ void HalfMergeUVRow_SVE2(const uint8_t* src_u,
       "ld1b     {z2.b}, p0/z, [%[src_u1]]               \n"
       "ld1b     {z3.b}, p0/z, [%[src_v]]                \n"
       "ld1b     {z4.b}, p0/z, [%[src_v1]]               \n"
-      "urhadd   z1.b, p0/m, z1.b, z2.b                  \n"
-      "urhadd   z3.b, p0/m, z3.b, z4.b                  \n"
-      "mov      z2.b, p0/m, z3.b                        \n"
-      "st2b     {z1.b, z2.b}, p0, [%[dst_uv]]           \n"
+      "uaddlb   z5.h, z1.b, z2.b                        \n"
+      "uaddlb   z6.h, z3.b, z4.b                        \n"
+      "uaddlt   z1.h, z1.b, z2.b                        \n"
+      "uaddlt   z3.h, z3.b, z4.b                        \n"
+      "add      z1.h, z1.h, z5.h                        \n"
+      "add      z3.h, z3.h, z6.h                        \n"
+      "rshrnb   z1.b, z1.h, #2                          \n"
+      "rshrnt   z1.b, z3.h, #2                          \n"
+      "st1b     {z1.b}, p0, [%[dst_uv]]                 \n"
 
       "99:                                              \n"
-      : [src_u] "+r"(src_u),      // %[src_u]
-        [src_u1] "+r"(src_u1),    // %[src_u1]
-        [src_v] "+r"(src_v),      // %[src_v]
-        [src_v1] "+r"(src_v1),    // %[src_v1]
-        [dst_uv] "+r"(dst_uv),    // %[dst_uv]
-        [width] "+r"(width),      // %[width]
-        [vl] "=&r"(vl)            // %[vl]
+      : [src_u] "+r"(src_u),    // %[src_u]
+        [src_u1] "+r"(src_u1),  // %[src_u1]
+        [src_v] "+r"(src_v),    // %[src_v]
+        [src_v1] "+r"(src_v1),  // %[src_v1]
+        [dst_uv] "+r"(dst_uv),  // %[dst_uv]
+        [width] "+r"(width),    // %[width]
+        [vl] "=&r"(vl)          // %[vl]
       :
-      : "cc", "memory", "z1", "z2", "z3", "z4", "p0");
+      : "cc", "memory", "z1", "z2", "z3", "z4", "z5", "z6", "p0");
 }
 
 void CopyRow_SVE2(const uint8_t* src, uint8_t* dst, int width) {
@@ -1219,10 +1229,7 @@ void CopyRow_SVE2(const uint8_t* src, uint8_t* dst, int width) {
       "b.gt     3b                                      \n"
 
       "99:                                              \n"
-      : [src] "+r"(src),
-        [dst] "+r"(dst),
-        [width] "+r"(width),
-        [vl] "=&r"(vl),
+      : [src] "+r"(src), [dst] "+r"(dst), [width] "+r"(width), [vl] "=&r"(vl),
         [vl2] "=&r"(vl2)
       :
       : "cc", "memory", "z0", "z1", "p0");
@@ -1275,11 +1282,8 @@ void InterpolateRow_SVE2(uint8_t* dst_ptr,
         "st1b     {z2.b}, p0, [%[dst_ptr]]                \n"
 
         "99:                                              \n"
-        : [src_ptr] "+r"(src_ptr),
-          [src_ptr1] "+r"(src_ptr1),
-          [dst_ptr] "+r"(dst_ptr),
-          [width] "+r"(width),
-          [vl] "=&r"(vl)
+        : [src_ptr] "+r"(src_ptr), [src_ptr1] "+r"(src_ptr1),
+          [dst_ptr] "+r"(dst_ptr), [width] "+r"(width), [vl] "=&r"(vl)
         :
         : "cc", "memory", "z2", "z3", "p0");
     return;
@@ -1433,8 +1437,8 @@ void YUY2ToUVRow_SVE2(const uint8_t* src_yuy2,
       "subs     %w[width], %w[width], %w[vl]            \n"
       "st1b     {z0.b}, p1, [%[dst_u]]                  \n"
       "st1b     {z2.b}, p1, [%[dst_v]]                  \n"
-      "incp     %[dst_u], p1.b                          \n"
-      "incp     %[dst_v], p1.b                          \n"
+      "add      %[dst_u], %[dst_u], %x[vl_half]         \n"
+      "add      %[dst_v], %[dst_v], %x[vl_half]         \n"
       "b.ge     1b                                      \n"
 
       "2:                                               \n"
@@ -1497,8 +1501,8 @@ void UYVYToUVRow_SVE2(const uint8_t* src_uyvy,
       "subs     %w[width], %w[width], %w[vl]            \n"
       "st1b     {z1.b}, p1, [%[dst_u]]                  \n"
       "st1b     {z2.b}, p1, [%[dst_v]]                  \n"
-      "incp     %[dst_u], p1.b                          \n"
-      "incp     %[dst_v], p1.b                          \n"
+      "add      %[dst_u], %[dst_u], %x[vl_half]         \n"
+      "add      %[dst_v], %[dst_v], %x[vl_half]         \n"
       "b.ge     1b                                      \n"
 
       "2:                                               \n"
@@ -1701,13 +1705,13 @@ void HalfWidthRow_16To8_SVE2(const uint16_t* src_uv,
       "st1b     {z0.h}, p2, [%[dst_ptr]]                \n"
 
       "99:                                              \n"
-      : [src_ptr] "+r"(src_uv),        // %[src_ptr]
-        [src_ptr1] "+r"(src_uv1),      // %[src_ptr1]
-        [dst_ptr] "+r"(dst_uv),        // %[dst_ptr]
-        [width] "+r"(width),           // %[width]
-        [vl] "=&r"(vl),                // %[vl]
-        [vl_input] "=&r"(vl_input)     // %[vl_input]
-      : [shift] "r"(shift)             // %[shift]
+      : [src_ptr] "+r"(src_uv),     // %[src_ptr]
+        [src_ptr1] "+r"(src_uv1),   // %[src_ptr1]
+        [dst_ptr] "+r"(dst_uv),     // %[dst_ptr]
+        [width] "+r"(width),        // %[width]
+        [vl] "=&r"(vl),             // %[vl]
+        [vl_input] "=&r"(vl_input)  // %[vl_input]
+      : [shift] "r"(shift)          // %[shift]
       : "cc", "memory", "z0", "z1", "z2", "z3", "z4", "z5", "z6", "z7", "z31",
         "p0", "p1", "p2");
 }

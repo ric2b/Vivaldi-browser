@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/containers/flat_map.h"
@@ -16,6 +17,7 @@
 #include "base/scoped_observation.h"
 #include "base/sequence_checker.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "base/time/tick_clock.h"
 #include "base/time/time.h"
 #include "components/autofill/core/browser/foundations/autofill_manager.h"
 #include "components/history/core/browser/history_service_observer.h"
@@ -23,7 +25,10 @@
 #include "components/safe_browsing/core/browser/credit_card_form_event.h"
 #include "components/safe_browsing/core/browser/intelligent_scan_delegate.h"
 #include "components/safe_browsing/core/browser/safe_browsing_token_fetcher.h"
+#include "components/safe_browsing/core/common/client_side_detection_enums.h"
+#include "components/safe_browsing/core/common/phishing_classifier/phishing_image_embedder.h"
 #include "components/safe_browsing/core/common/proto/csd.pb.h"
+#include "components/safe_browsing/core/common/threat_enums.h"
 #include "net/http/http_status_code.h"
 #include "url/gurl.h"
 
@@ -37,25 +42,18 @@ namespace safe_browsing {
 
 using HostInnerTextCallback = base::OnceCallback<void(std::string)>;
 
-// These values are persisted to logs. Entries should not be renumbered and
-// numeric values should never be reused.
-enum class ClientSideDetectionEvent {
-  kTriggerStartsPreClassification = 0,
-  kPreClassificationCheckComplete = 1,
-  kImageClassificationBegin = 2,
-  kImageClassificationComplete = 3,
-  kVerdictProtoParseComplete = 4,
-  kLocalModelResultComplete = 5,
-  kImageEmbeddingBegin = 6,
-  kImageEmbeddingComplete = 7,
-  kIntelligentScanBegin = 8,
-  kIntelligentScanComplete = 9,
-  kMiscellaneousFieldsAdded = 10,
-  kNetworkRequestSent = 11,
-  kNetworkResponseReceived = 12,
-  kWarningShown = 13,
-  kMaxValue = kWarningShown,
-};
+std::string_view GetRequestTypeName(
+    ClientSideDetectionType client_side_detection_type);
+
+// Probability value used to sample pings on CSD allowlist match. For other safe
+// browsing countermeasures, we sample at 1 in 100 rate, but in this, we hit the
+// allowlist 1000 times more than the rate at which we send a ping due to local
+// model verdict. Therefore, we sample at 1 in 100,000 rate instead.
+inline constexpr float kProbabilityForSendingSampleRequest = 0.000001f;
+// Probability value used to accept the high confidence allowlist match for
+// trigger and force request types. More information on why this value was
+// chosen can be found at go/crca-cspp-expand-allowlist.
+inline constexpr float kProbabilityForAcceptingHCAllowlistTrigger = 0.9999f;
 
 class ClientSideDetectionFeatureCacheBase;
 class ClientSideDetectionServiceBase;
@@ -64,6 +62,32 @@ class VerdictCacheManager;
 class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
                                     public history::HistoryServiceObserver {
  public:
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused.
+  //
+  // LINT.IfChange(ImageEmbeddingResult)
+  enum class ImageEmbeddingResult {
+    kSuccess = 0,
+    kImageEmbedderNotReady = 1,
+    kCancelled = 2,
+    kForwardBackTransition = 3,
+    kFailed = 4,
+    kInvalidURLFormatRequest = 5,
+    kInvalidDocumentLoader = 6,
+    kMaxValue = kInvalidDocumentLoader,
+  };
+  // LINT.ThenChange(//components/safe_browsing/content/common/safe_browsing.mojom:PhishingImageEmbeddingResult)
+
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused.
+  enum class AsyncCheckTriggerForceRequestResult {
+    kTriggered = 0,
+    kSkippedTriggerModelsPingNotSkipped = 1,  // DEPRECATED
+    kSkippedNotForced = 2,
+    kSkippedTriggerModelsPingSentAsForceRequest = 3,
+    kMaxValue = kSkippedTriggerModelsPingSentAsForceRequest,
+  };
+
   ClientSideDetectionHostBase(
       base::WeakPtr<ClientSideDetectionServiceBase> csd_service,
       VerdictCacheManager* cache_manager,
@@ -87,6 +111,11 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
   virtual bool IsAccountSignedIn() = 0;
   virtual bool IsErrorDocument() = 0;
 
+  // Returns the site engagement score for `url`. Returns std::nullopt if the
+  // score is not available (e.g., for off-the-record profiles, if WebContents
+  // is null, or if SiteEngagementService is unavailable).
+  virtual std::optional<double> GetSiteEngagementScore(const GURL& url) const;
+
   // Returns the inner text from the tab. The callback is used to retrieve a
   // string back when the inner text function is completed. This string is then
   // used to provide the intelligent scan delegate the information about the
@@ -96,18 +125,25 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
   // Calls the CSD service to classify phishing through thresholds presented in
   // `verdict`.
   virtual void ClassifyPhishingThroughThresholds(
-      ClientPhishingRequest* verdict) = 0;
+      ClientPhishingRequest* verdict);
 
   // Called by `MaybeSendClientPhishingRequest` to determine whether to perform
   // image embedding as part of the client-side phishing detection flow.
   //
-  // Because image embedding relies on Blink/content-specific APIs (such as
-  // RenderFrameHost and Mojo interfaces), the implementation is delegated to
-  // the derived class.
+  // Because image embedding relies on platform/renderer-specific APIs (such as
+  // RenderFrameHost/Mojo on desktop/Android, or SnapshotTabHelper on iOS), the
+  // implementation is delegated to the derived class.
   //
-  // If the derived class decides to perform image embedding, it will start the
-  // asynchronous process and eventually send the report. If not, it must
-  // forward the request to the next step in the pipeline (Intelligent Scan).
+  // Derived classes implementing this method MUST:
+  // 1. Determine whether visual features can be extracted (e.g. by checking
+  //    user opt-ins, incognito status, and viewport size limits using
+  //    `visual_utils::CanExtractVisualFeatures`).
+  // 2. Clear the visual features image from the verdict
+  //    (`verdict->mutable_visual_features()->clear_image()`) if the check
+  //    determines that extraction is not allowed.
+  // 3. Initiate the image embedding process (if allowed), forwarding the result
+  //    to `MaybeStartIntelligentScanForScamDetection` upon completion (or
+  //    immediately, if image embedding is skipped).
   //
   // TODO: Remove the parameter is_invalid_ip once the feature flag,
   // kClientSideDetectionVibrationApi and kClientSideDetectionKeyboardLock are
@@ -131,6 +167,9 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
   // met.
   virtual void MaybeStartPreClassification(
       ClientSideDetectionType request_type) = 0;
+
+  // Called when an asynchronous Safe Browsing URL check completes.
+  void OnAsyncSafeBrowsingCheckCompleted();
 
   // history::HistoryServiceObserver method:
   void HistoryServiceBeingDeleted(
@@ -164,8 +203,26 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
     intelligent_scan_delegate_ = intelligent_scan_delegate;
   }
 
+  bool is_off_the_record() const { return is_off_the_record_; }
+
   void set_is_off_the_record_for_testing(bool is_off_the_record) {
     is_off_the_record_ = is_off_the_record;
+  }
+
+  // Sets a test tick clock only for testing.
+  void set_tick_clock_for_testing(const base::TickClock* tick_clock) {
+    tick_clock_ = tick_clock;
+  }
+
+  // Overrides the high-confidence allowlist acceptance rate for testing.
+  void set_high_confidence_allowlist_acceptance_rate_for_testing(
+      float acceptance_rate) {
+    probability_for_accepting_hc_allowlist_trigger_ = acceptance_rate;
+  }
+
+  // Overrides the sample ping rate for testing.
+  void set_sample_ping_rate_for_testing(float sample_ping_rate) {
+    probability_for_sending_sample_request_ = sample_ping_rate;
   }
 
  protected:
@@ -176,6 +233,9 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
 
   std::optional<base::UnguessableToken> GetIntelligentScanId() const;
   bool IsEnhancedProtectionEnabled() const;
+
+  static safe_browsing::ThreatSubtype GetThreatSubtype(
+      IntelligentScanVerdict intelligent_scan_verdict);
 
   // Cancels any pending asynchronous requests bound to this host.
   // Intended to handle the case where the primary page changes while there is
@@ -219,6 +279,19 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
       std::optional<bool> did_match_high_confidence_allowlist,
       bool is_invalid_ip,
       PhishingDetectorResult result);
+
+  // |verdict| is an encoded ClientPhishingRequest protocol message, |result| is
+  // the outcome of the image embedding. The verdict is passed into
+  // this function after the renderer classification is finished.
+  // TODO: Remove the parameter is_invalid_ip once the feature flag,
+  // kClientSideDetectionLocalResourceCheckFix, is removed.
+  void PhishingImageEmbeddingDone(
+      std::unique_ptr<ClientPhishingRequest> verdict,
+      std::optional<bool> did_match_high_confidence_allowlist,
+      bool is_invalid_ip,
+      ImageEmbeddingResult result,
+      std::optional<ImageFeatureEmbedding> image_feature_embedding,
+      std::optional<VisualFeatures> visual_features);
 
   // `verdict` is an encoded ClientPhishingRequest protocol message, which will
   // contain the intelligent scan result if the execution is successful.
@@ -293,22 +366,26 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
       GURL phishing_url,
       bool is_phishing,
       std::optional<net::HttpStatusCode> response_code,
-      std::optional<IntelligentScanVerdict> intelligent_scan_verdict) = 0;
+      std::optional<IntelligentScanVerdict> intelligent_scan_verdict);
+
+  // Displays the platform-specific blocking page or interstitial.
+  virtual void ShowBlockingPage(
+      GURL phishing_url,
+      ClientSideDetectionType request_type,
+      std::optional<IntelligentScanVerdict> intelligent_scan_verdict,
+      bool should_show_scam_warning) = 0;
+
+  // Subclasses override this to update local feature caches with network
+  // status.
+  virtual void UpdateDebuggingMetadataWithNetworkResult(
+      GURL phishing_url,
+      net::HttpStatusCode response_code) {}
 
   virtual void AddReferrerChain(ClientPhishingRequest* verdict) = 0;
 
   // Fills in the screenshot data for the given `request`. Only fill if the
   // report type is USER_REPORT.
   virtual void MaybeFillScreenshotData(ClientPhishingRequest* verdict) {}
-
-  // Extracts suspicious tokens from a copied clipboard payload into a
-  // structured object.
-  //
-  // See https://crbug.com/454952204 for the security review around clipboard
-  // data extraction. UTF16 to UTF8 conversion is already done in the renderer,
-  // and the payload parsing does not involve complex grammar.
-  virtual ClipboardExtractedData ExtractClipboardData(
-      const std::u16string& payload) = 0;
 
   // Add miscellaneous metadata to ClientPhishingRequest prior to sending the
   // ping.
@@ -327,6 +404,14 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
   // Logs the ClientSideDetectionEvent event.
   void LogClientSideDetectionEvent(ClientSideDetectionEvent event,
                                    ClientSideDetectionType request_type);
+
+  // Extracts suspicious tokens from a copied clipboard payload into a
+  // structured object.
+  //
+  // See https://crbug.com/454952204 for the security review around clipboard
+  // data extraction. UTF16 to UTF8 conversion is already done in the renderer,
+  // and the payload parsing does not involve complex grammar.
+  ClipboardExtractedData ExtractClipboardData(const std::u16string& payload);
 
   // Called when text is copied to the clipboard. Checks if the copied text
   // meets the criteria for CSD analysis and potentially starts
@@ -353,6 +438,13 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
 
   // Returns the tier value for the given request type.
   int GetTierValue(ClientSideDetectionType request_type);
+
+  // Returns whether a sample ping should be sent for allowlist-matching URLs.
+  bool CanSendSamplePing(ClientSideDetectionType request_type) const;
+
+  // Returns whether the High-Confidence allowlist match should be accepted.
+  bool ShouldAcceptHCAllowlist(ClientSideDetectionType request_type,
+                               bool url_on_high_confidence_allowlist) const;
 
   const GURL& current_url() const { return current_url_; }
   void set_current_url(const GURL& url) { current_url_ = url; }
@@ -390,7 +482,18 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
     last_request_type_ = type;
   }
 
+  base::TimeTicks image_embedding_start_time() const {
+    return image_embedding_start_time_;
+  }
+  void set_image_embedding_start_time(base::TimeTicks time) {
+    image_embedding_start_time_ = time;
+  }
+
+  const base::TickClock* tick_clock() const { return tick_clock_; }
+
  private:
+  friend class ClientSideDetectionTabHelperTest;
+
   int GetTriggerModelVersion() const;
   bool IsModelAvailable() const;
 
@@ -461,6 +564,16 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
   std::u16string last_copied_text_;
   std::unique_ptr<ClipboardExtractedData> clipboard_extracted_data_;
 
+  // Modified through tests only. Initial value is set to the const
+  // kProbabilityForAcceptingHCAllowlistTrigger.
+  float probability_for_accepting_hc_allowlist_trigger_ =
+      kProbabilityForAcceptingHCAllowlistTrigger;
+
+  // Modified through tests only. Initial value is set to the const
+  // kProbabilityForSendingSampleRequest.
+  float probability_for_sending_sample_request_ =
+      kProbabilityForSendingSampleRequest;
+
   // Track the states of the processes running and the currently running
   // ClientSideDetectionType. This begins at the CLASSIFY bucket in
   // PreClassificationCheck until just prior to the network request being sent.
@@ -468,6 +581,10 @@ class ClientSideDetectionHostBase : public autofill::AutofillManager::Observer,
   bool is_classifying_ = false;
   ClientSideDetectionType last_request_type_ =
       ClientSideDetectionType::CLIENT_SIDE_DETECTION_TYPE_UNSPECIFIED;
+
+  // Records the start time of when image embedding started.
+  base::TimeTicks image_embedding_start_time_;
+  raw_ptr<const base::TickClock> tick_clock_ = nullptr;
 
   base::CancelableTaskTracker task_tracker_;
 

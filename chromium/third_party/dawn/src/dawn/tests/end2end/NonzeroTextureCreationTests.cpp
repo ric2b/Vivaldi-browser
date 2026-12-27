@@ -35,6 +35,7 @@
 #include "src/dawn/utils/TestUtils.h"
 #include "src/dawn/utils/WGPUHelpers.h"
 #include "src/utils/compiler.h"
+#include "src/utils/span.h"
 
 namespace dawn {
 namespace {
@@ -95,7 +96,7 @@ class NonzeroTextureCreationTests : public DawnTestWithParams<Params> {
         return {};
     }
 
-    void Run() {
+    void DoRun() {
         DAWN_TEST_UNSUPPORTED_IF(GetParam().mFormat == wgpu::TextureFormat::BC1RGBAUnorm &&
                                  !SupportsFeatures({wgpu::FeatureName::TextureCompressionBC}));
 
@@ -119,6 +120,12 @@ class NonzeroTextureCreationTests : public DawnTestWithParams<Params> {
 
         // TODO(dawn:1844): Work around this by clearing layers one by one on Intel.
         DAWN_SUPPRESS_TEST_IF(IsD3D11() && IsIntel() && GetParam().mDepthOrArrayLayers > 6);
+
+        // TODO(crbug.com/556959073): BlitTextureToBuffer cube sampling fails on Pixel 10 OpenGLES
+        // for RG8Unorm small mips.
+        DAWN_SUPPRESS_TEST_IF(IsImgTec() && IsOpenGLES() &&
+                              GetParam().mFormat == wgpu::TextureFormat::RG8Unorm &&
+                              GetParam().mDepthOrArrayLayers == 6 && GetParam().mMip >= 2);
 
         wgpu::TextureDescriptor descriptor;
         descriptor.dimension = GetParam().mDimension;
@@ -254,11 +261,11 @@ class NonzeroTextureCreationTests : public DawnTestWithParams<Params> {
 
                 uint32_t copiedWidthInBytes = utils::GetTexelBlockSizeInBytes(GetParam().mFormat) *
                                               copySize.width / blockWidth;
-                uint8_t* d = data.data();
+                dawn::Span<uint8_t> d = data;
                 for (uint32_t z = 0; z < depthOrArrayLayers; ++z) {
                     for (uint32_t row = 0; row < copySize.height / blockHeight; ++row) {
-                        std::fill_n(d, copiedWidthInBytes, 1);
-                        DAWN_UNSAFE_TODO(d += bytesPerRow);
+                        size_t offset = (z * rowsPerImage + row) * bytesPerRow;
+                        std::ranges::fill(d.subspan(offset, copiedWidthInBytes), 1);
                     }
                 }
                 EXPECT_BUFFER_U8_RANGE_EQ(data.data(), bufferDst, 0, bufferSize);
@@ -279,17 +286,17 @@ class NonzeroMultisampledTextureCreationTests : public NonzeroTextureCreationTes
 
 // Test that texture clears to a non-zero value because toggle is enabled.
 TEST_P(NonzeroTextureCreationTests, TextureCreationClears) {
-    Run();
+    DoRun();
 }
 
 // Test that texture clears to a non-zero value because toggle is enabled.
 TEST_P(NonzeroNonrenderableTextureCreationTests, TextureCreationClears) {
-    Run();
+    DoRun();
 }
 
 // Test that texture clears to a non-zero value because toggle is enabled.
 TEST_P(NonzeroCompressedTextureCreationTests, TextureCreationClears) {
-    Run();
+    DoRun();
 }
 
 // Test that texture clears to a non-zero value because toggle is enabled.
@@ -300,7 +307,7 @@ TEST_P(NonzeroDepthTextureCreationTests, TextureCreationClears) {
     // TODO(crbug.com/474396043): [Capture] error value on Mac Intel.
     DAWN_SUPPRESS_TEST_IF(IsCaptureReplayCheckingEnabled() && IsMetal() && IsIntel());
 
-    Run();
+    DoRun();
 }
 
 // Test that texture clears to a non-zero value because toggle is enabled.
@@ -308,7 +315,7 @@ TEST_P(NonzeroDepthStencilTextureCreationTests, TextureCreationClears) {
     // TODO(crbug.com/473870505): [Capture] support depth/stencil and multi-planar textures.
     DAWN_SUPPRESS_TEST_IF(IsCaptureReplayCheckingEnabled());
 
-    Run();
+    DoRun();
 }
 
 // Test that texture clears to a non-zero value because toggle is enabled.
@@ -316,12 +323,12 @@ TEST_P(NonzeroStencilTextureCreationTests, TextureCreationClears) {
     // TODO(crbug.com/dawn/2295): diagnose this failure on Pixel 4 OpenGLES
     DAWN_SUPPRESS_TEST_IF(IsOpenGLES() && IsAndroid() && IsQualcomm());
 
-    Run();
+    DoRun();
 }
 
 // Test that texture clears to a non-zero value because toggle is enabled.
 TEST_P(NonzeroMultisampledTextureCreationTests, TextureCreationClears) {
-    Run();
+    DoRun();
 }
 
 DAWN_INSTANTIATE_TEST_P(

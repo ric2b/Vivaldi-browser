@@ -60,7 +60,6 @@
 #include "chrome/browser/resource_coordinator/lifecycle_unit_observer.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_source.h"
 #include "chrome/browser/resource_coordinator/utils.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"  // nogncheck
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"  // nogncheck
@@ -244,89 +243,6 @@ void TabStatsTracker::TabStripInterface::ForEach(
 }
 
 #endif  // !BUILDFLAG(IS_ANDROID)
-
-// static
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kNumberOfTabsOnResumeHistogramName[] = "Tabs.NumberOfTabsOnResume";
-const char
-    TabStatsTracker::UmaStatsReportingDelegate::kMaxTabsInADayHistogramName[] =
-        "Tabs.MaxTabsInADay";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kMaxTabsPerWindowInADayHistogramName[] = "Tabs.MaxTabsPerWindowInADay";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kMaxWindowsInADayHistogramName[] = "Tabs.MaxWindowsInADay";
-const char
-    TabStatsTracker::UmaStatsReportingDelegate::kTabCountHistogramName[] =
-        "Tabs.TabCount";
-const char
-    TabStatsTracker::UmaStatsReportingDelegate::kWindowCountHistogramName[] =
-        "Tabs.WindowCount";
-const char
-    TabStatsTracker::UmaStatsReportingDelegate::kWindowWidthHistogramName[] =
-        "Tabs.WindowWidth";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kVerticalTabStripCollapseStateHistogramName[] =
-        "Tabs.VerticalTabs.CollapseState";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kKeyboardTabSwitchModeHistogramName[] =
-        "TabStrip.Tab.KeyboardTabSwitchMode";
-const char
-    TabStatsTracker::UmaStatsReportingDelegate::kPinnedTabCountHistogramName[] =
-        "Tabs.PinnedTabCount";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabSearchIsPinnedHistogramName[] = "Tabs.TabSearch.IsPinned";
-
-// Daily discard/reload histograms.
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyDiscardsExternalHistogramName[] = "Discarding.DailyDiscards.External";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyDiscardsUrgentHistogramName[] = "Discarding.DailyDiscards.Urgent";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyDiscardsProactiveHistogramName[] =
-        "Discarding.DailyDiscards.Proactive";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyDiscardsSuggestedHistogramName[] =
-        "Discarding.DailyDiscards.Suggested";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyDiscardsFrozenWithGrowingMemoryHistogramName[] =
-        "Discarding.DailyDiscards.FrozenWithGrowingMemory";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyReloadsExternalHistogramName[] = "Discarding.DailyReloads.External";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyReloadsUrgentHistogramName[] = "Discarding.DailyReloads.Urgent";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyReloadsProactiveHistogramName[] = "Discarding.DailyReloads.Proactive";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyReloadsSuggestedHistogramName[] = "Discarding.DailyReloads.Suggested";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kDailyReloadsFrozenWithGrowingMemoryHistogramName[] =
-        "Discarding.DailyReloads.FrozenWithGrowingMemory";
-
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicateCountSingleWindowHistogramName[] =
-        "Tabs.Duplicates.Count.SingleWindow";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicateCountAllProfileWindowsHistogramName[] =
-        "Tabs.Duplicates.Count.AllProfileWindows";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicatePercentageSingleWindowHistogramName[] =
-        "Tabs.Duplicates.Percentage.SingleWindow";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicatePercentageAllProfileWindowsHistogramName[] =
-        "Tabs.Duplicates.Percentage.AllProfileWindows";
-
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicateExcludingFragmentsCountSingleWindowHistogramName[] =
-        "Tabs.DuplicatesExcludingFragments.Count.SingleWindow";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicateExcludingFragmentsCountAllProfileWindowsHistogramName[] =
-        "Tabs.DuplicatesExcludingFragments.Count.AllProfileWindows";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicateExcludingFragmentsPercentageSingleWindowHistogramName[] =
-        "Tabs.DuplicatesExcludingFragments.Percentage.SingleWindow";
-const char TabStatsTracker::UmaStatsReportingDelegate::
-    kTabDuplicateExcludingFragmentsPercentageAllProfileWindowsHistogramName[] =
-        "Tabs.DuplicatesExcludingFragments.Percentage.AllProfileWindows";
 
 // When initialized, TabWatcher gets the list of existing windows/tabs. There
 // shouldn't be any if it's initialized at startup but this will ensure that the
@@ -965,6 +881,13 @@ void TabStatsTracker::UmaStatsReportingDelegate::ReportHeartbeatMetrics(
         kTabCountHistogramName, tab_strip, tab_strip.GetTabCount());
     UmaHistogramCounts10000WithTabStripModeVariant(
         kPinnedTabCountHistogramName, tab_strip, tab_strip.GetPinnedTabCount());
+
+    const TabStripModel* tab_strip_model =
+        tab_strip.browser_window_interface()->GetTabStripModel();
+    const bool is_in_focus_mode =
+        tab_strip_model && tab_strip_model->GetFocusedGroup().has_value();
+    base::UmaHistogramBoolean(kFocusModeIsActiveHistogramName,
+                              is_in_focus_mode);
 
     auto* controller = tabs::VerticalTabStripStateController::From(
         tab_strip.browser_window_interface());

@@ -27,6 +27,7 @@
 #include "third_party/blink/renderer/platform/graphics/paint/drawing_recorder.h"
 #include "third_party/blink/renderer/platform/graphics/paint/foreign_layer_display_item.h"
 #include "third_party/blink/renderer/platform/graphics/paint/scoped_paint_chunk_properties.h"
+#include "ui/gfx/geometry/point.h"
 
 namespace blink {
 
@@ -69,14 +70,27 @@ void EmbeddedContentPainter::PaintReplaced(const PaintInfo& paint_info,
   // frozen then |ReplacedContentTransform| is used instead.
   gfx::Point paint_location;
   if (!layout_embedded_content_.FrozenFrameSize().has_value()) {
+    // LINT.IfChange(FramePixelSnapping)
     paint_location = ToRoundedPoint(
         paint_offset + layout_embedded_content_.ReplacedContentRect().offset);
+    // LINT.ThenChange(../layout/layout_embedded_content.cc:FramePixelSnapping)
   }
 
-  gfx::Vector2d view_paint_offset =
-      paint_location - embedded_content_view->FrameRect().origin();
-  CullRect adjusted_cull_rect = paint_info.GetCullRect();
-  adjusted_cull_rect.Move(-view_paint_offset);
+  gfx::Vector2d view_paint_offset = paint_location.OffsetFromOrigin();
+  CullRect adjusted_cull_rect;
+  if (RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    if (!paint_info.IntersectsCullRect(
+            PhysicalRect(gfx::Rect(embedded_content_view->Size())),
+            PhysicalOffset(view_paint_offset))) {
+      return;
+    }
+    // `adjusted_cull_rect` won't be used in Paint().
+  } else {
+    view_paint_offset -=
+        embedded_content_view->DeprecatedLocation().OffsetFromOrigin();
+    adjusted_cull_rect = paint_info.GetCullRect();
+    adjusted_cull_rect.Move(-view_paint_offset);
+  }
   embedded_content_view->Paint(paint_info, adjusted_cull_rect,
                                view_paint_offset);
 
@@ -95,7 +109,7 @@ void EmbeddedContentPainter::PaintReplaced(const PaintInfo& paint_info,
   if (auto layer =
           GetSubframeSnapshotLayer(*embedded_content_view, paint_info.phase)) {
     GraphicsContext& context = paint_info.context;
-    layer->SetBounds(embedded_content_view->FrameRect().size());
+    layer->SetBounds(embedded_content_view->Size());
     layer->SetIsDrawable(true);
     RecordForeignLayer(context, layout_embedded_content_,
                        DisplayItem::kForeignLayerViewTransitionContent,
@@ -123,11 +137,18 @@ EmbeddedContentPainter::RemoveSvgFilterPaint(
                .IsCrossOriginToParentOrOuterDocument()) {
         return std::nullopt;
       }
-      // We cannot remove the filter here as that must be done during pre-paint
-      // in PaintPropertyTreeBuilder::SetupContextForFrame, but we still want to
-      // call CountDeprecation below, so we keep kUninitializedType as the type.
+      // For in-process cross-origin frames (`LocalFrameView`), each descendant
+      // LayoutObject paints using its own `LocalBorderBoxProperties()`, so the
+      // filter cannot be removed via `ScopedPaintChunkProperties` here and was
+      // already stripped during PrePaint in
+      // `PaintPropertyTreeBuilder::SetupContextForFrame`. However, we still
+      // fall through with `kUninitializedType` to record `CountDeprecation`
+      // below when the frame is actually painted.
       break;
     case mojom::blink::WebFeature::kSvgFilterPaintedOnRemoteFrame:
+      // Out-of-process frames (`RemoteFrameView`) are not walked by PrePaint
+      // and instead emit a single `kForeignLayerRemoteFrame` display item using
+      // the parent's current paint chunk properties, which we override below.
       display_item_type = DisplayItem::kForeignLayerRemoteFrame;
       break;
     case mojom::blink::WebFeature::kSvgFilterPaintedOnWebPlugin:

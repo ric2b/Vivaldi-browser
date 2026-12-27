@@ -59,7 +59,7 @@ class WTF_EXPORT StringView {
   DISALLOW_NEW();
 
  public:
-  using size_type = string_size_t;
+  using size_type = wtf_size_t;
   static constexpr size_type npos = kNotFound;
 
   // A buffer that allows for short strings to be held on the stack during a
@@ -169,8 +169,12 @@ class WTF_EXPORT StringView {
       : impl_(StringImpl::empty16_bit_),
         bytes_(chars.data()),
         length_(base::checked_cast<size_type>(chars.size())) {}
+  template <size_t kLength>
   // NOLINTNEXTLINE(google-explicit-constructor)
-  StringView(const UChar* chars);
+  StringView(const UChar (&chars)[kLength])
+      : StringView(base::span(chars).template first<kLength - 1>()) {
+    DCHECK_EQ(chars[kLength - 1], 0);
+  }
 
   // StringView(const T*, size_type) are deleted explicitly because `const T*`
   // is converted to a StringView implicitly and StringView(const StringView&,
@@ -193,7 +197,7 @@ class WTF_EXPORT StringView {
   // If you'd like to iterate code units, just use [] and length().
   //
   // * Iterate code units
-  //    for (string_size_t i = 0; i < view.length(); ++i) {
+  //    for (wtf_size_t i = 0; i < view.length(); ++i) {
   //      UChar code_unit = view[i];
   //      ...
   // * Iterate code points
@@ -293,7 +297,7 @@ class WTF_EXPORT StringView {
     if (Is8Bit()) {
       return Span8();
     }
-    return base::as_byte_span(Span16());
+    return base::as_bytes(Span16());
   }
 
   // This is not named impl() like String because it has different semantics.
@@ -406,7 +410,7 @@ class WTF_EXPORT StringView {
   bool SubstringContainsOnlyWhitespaceOrEmpty(size_type from,
                                               size_type to) const;
 
-  template <bool isSpecialCharacter(UChar)>
+  template <bool is_special_character(UChar)>
   bool IsAllSpecialCharacters() const;
 
   // Functions creating new string(s) from `this` string ------------
@@ -609,13 +613,19 @@ inline StringView::size_type StringView::ReverseFind(
                   : blink::ReverseFind(Span16(), match_function, start);
 }
 
-template <bool isSpecialCharacter(UChar)>
+template <bool is_special_character(UChar)>
 inline bool StringView::IsAllSpecialCharacters() const {
   if (empty()) {
     return true;
   }
-  return Is8Bit() ? std::ranges::all_of(Span8(), isSpecialCharacter)
-                  : std::ranges::all_of(Span16(), isSpecialCharacter);
+  // Not `std::ranges::all_of()`: checking its constraints is expensive at
+  // compile time.
+  if (Is8Bit()) {
+    auto span = Span8();
+    return std::all_of(span.begin(), span.end(), is_special_character);
+  }
+  auto span = Span16();
+  return std::all_of(span.begin(), span.end(), is_special_character);
 }
 
 WTF_EXPORT std::ostream& operator<<(std::ostream&, const StringView&);

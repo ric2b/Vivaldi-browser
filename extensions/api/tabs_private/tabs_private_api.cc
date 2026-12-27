@@ -9,13 +9,16 @@
 
 #include "app/vivaldi_apptools.h"
 #include "app/vivaldi_constants.h"
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_string_value_serializer.h"
 #include "base/json/json_writer.h"
+#include "base/json/string_escape.h"
 #include "base/numerics/clamped_math.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/vivaldi_switches.h"
 #include "browser/menus/vivaldi_device_menu_controller.h"
 #include "browser/related_tab_strip_helper.h"
 #include "browser/startup_vivaldi_browser.h"
@@ -101,8 +104,62 @@ using content::WebContents;
 
 #include "browser/related_tab_strip_helper.h"
 #include "browser/tab_probe.h"
+#include "extensions/ext_data/stack_group_mapping.h"
 
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+
+namespace vivaldi {
+bool ToLocalParams(
+    const extensions::vivaldi::tabs_private::Move::Params& params,
+    ::vivaldi::TabsMotionHelper::LocalParams* local,
+    std::string *error) {
+  using extensions::vivaldi::tabs_private::SpecialWorkspace;
+  CHECK(local);
+  CHECK(error);
+  const auto& move_properties = params.move_properties;
+  if (move_properties.target.as_string) {
+    local->target = *move_properties.target.as_string;
+  } else if (move_properties.target.as_integer) {
+    local->target = *move_properties.target.as_integer;
+  } else {
+    *error = "unknown target";
+    return false;
+  }
+
+  if (move_properties.tab_ids) {
+    if (move_properties.tab_ids->as_integers) {
+      local->tab_ids = *move_properties.tab_ids->as_integers;
+    } else {
+      local->tab_ids.push_back(*move_properties.tab_ids->as_integer);
+    }
+  }
+
+  if (move_properties.ext_ids) {
+    if (move_properties.ext_ids->as_strings) {
+      local->tab_ext_ids = *move_properties.ext_ids->as_strings;
+    } else {
+      local->tab_ext_ids.push_back(*move_properties.ext_ids->as_string);
+    }
+  }
+
+  if (move_properties.tweaks) {
+    local->tweaks = *move_properties.tweaks;
+  }
+
+  local->debug = move_properties.debug;
+  if (move_properties.workspace_id) {
+    if (move_properties.workspace_id->as_number) {
+      local->workspace_id = move_properties.workspace_id->as_number;
+    } else if (move_properties.workspace_id->as_special_workspace ==
+               SpecialWorkspace::kWindow) {
+      local->workspace_id = 0;
+    }
+  }
+  local->window_id = move_properties.window_id;
+  return true;
+}
+}  // namespace vivaldi
+
 namespace extensions {
 
 namespace {
@@ -149,12 +206,12 @@ class JSDialogObserver : public javascript_dialogs::AppModalDialogObserver {
     // We notify the UI which tab opened a beforeunload dialog so
     // it can make the tab active.
     int id = sessions::SessionTabHelper::IdForTab(dialog->web_contents()).id();
-    Browser* browser =
+    BrowserWindowInterface* browser =
         VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
             dialog->web_contents());
     int window_id = 0;
     if (browser) {
-      window_id = browser->session_id().id();
+      window_id = browser->GetSessionID().id();
     }
     ::vivaldi::BroadcastEvent(
         vivaldi::window_private::OnBeforeUnloadDialogOpened::kEventName,
@@ -226,6 +283,10 @@ static const std::vector<tabs_private::TabAlertState> ConvertTabAlertState(
         types.push_back(tabs_private::TabAlertState::kCapturing);
         break;
 #endif
+      case tabs::TabAlert::kNone:
+        types.push_back(tabs_private::TabAlertState::kNone);
+        break;
+
     }
   }
 
@@ -561,10 +622,10 @@ void VivaldiPrivateTabObserver::DetermineTextLanguageDone(
 void VivaldiPrivateTabObserver::BeforeUnloadFired(bool proceed) {
   int tab_id =
       VivaldiBrowserComponentWrapper::GetInstance()->GetTabId(web_contents());
-  Browser* browser =
+  BrowserWindowInterface* browser =
       VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
           web_contents());
-  int window_id = browser->session_id().id();
+  int window_id = browser->GetSessionID().id();
 
   ::vivaldi::BroadcastEvent(
       tabs_private::OnBeforeUnloadDialogClosed::kEventName,
@@ -604,7 +665,7 @@ void VivaldiPrivateTabObserver::ActivateTab(
     content::WebContents* web_contents) {
   VivaldiBrowserComponentWrapper::GetInstance()->ActivateWebContentsInTabStrip(
       web_contents);
-  Browser* browser =
+  BrowserWindowInterface* browser =
       VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
           web_contents);
   if (!browser) {
@@ -634,7 +695,6 @@ void VivaldiPrivateTabObserver::MediaPictureInPictureChanged(
 ///////////////////////////////////////////////////////////////////////////////
 
 namespace {
-
 ::vivaldi::mojom::VivaldiFrameService* GetPrimaryFrameService(
     ExtensionFunction* function,
     int tab_id,
@@ -650,16 +710,39 @@ namespace {
   return primary_frame->GetVivaldiFrameService().get();
 }
 
+std::optional<std::string> ChooseParent(TabExtData* before, TabExtData* after) {
+  if (!before) {
+    return std::nullopt;
+  }
+
+  if (!after || before == after) {
+    return before->GetParentExtId();
+  }
+
+  if (after->GetParentExtId() == before->GetExtId()) {
+    // Between parend and child follows the parent.
+    return before->GetExtId();
+  }
+
+  return after->GetParentExtId();
+}
+
+TabExtData* GetExtDataSafe(const std::optional<::vivaldi::TabProbe>& probe) {
+  if (!probe || !TabExtData::Has(probe->contents))
+    return nullptr;
+  return TabExtData::Get(probe->contents);
+}
 }  // namespace
 
 ExtensionFunction::ResponseAction TabsPrivateCloneFunction::Run() {
   using tabs_private::Clone::Params;
+  using ::vivaldi::TabProbe;
   namespace Results = tabs_private::Clone::Results;
 
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
 
-  Browser* target_browser =
+  BrowserWindowInterface* target_browser =
       VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
           params->window_id);
   if (!target_browser) {
@@ -668,6 +751,26 @@ ExtensionFunction::ResponseAction TabsPrivateCloneFunction::Run() {
   std::string error;
   std::vector<api::tabs::Tab> tabs;
   int target_index = params->index;
+  const std::optional<TabProbe> probe =
+      tab_probe::TabLookup(target_index, target_browser->tab_strip_model());
+  using ::vivaldi::TabExtData;
+  TabExtData* target_ext = GetExtDataSafe(probe);
+  TabExtData* after_target_ext = nullptr;
+
+  if (params->after) {
+    if (probe) {
+      std::optional<TabProbe> after_probe = tab_probe::GetNext(*probe);
+      if (after_probe) {
+        target_index = after_probe->index;
+        after_target_ext = GetExtDataSafe(after_probe);
+      } else {
+        target_index++;
+      }
+    } else {
+      target_index++;
+    }
+  }
+
   for (const auto& id : params->ids) {
     int src_tab_index = -1;
     int new_tab_index = -1;
@@ -694,7 +797,7 @@ ExtensionFunction::ResponseAction TabsPrivateCloneFunction::Run() {
       return RespondNow(Error("Tab strip is not editable"));
     }
 
-    Browser* source_browser =
+    BrowserWindowInterface* source_browser =
         VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
             src_window_controller->GetWindowId());
     if (!source_browser) {
@@ -706,6 +809,20 @@ ExtensionFunction::ResponseAction TabsPrivateCloneFunction::Run() {
                                                  add_types, &error);
     if (!new_contents) {
       return RespondNow(Error(std::move(error)));
+    }
+
+    if (target_ext) {
+      // Set parent for the new tab.
+      TabExtData *new_ext = TabExtData::Get(new_contents);
+      if (tab_probe::GetGroupId(*probe)) {
+        new_ext->JoinGroup(*target_ext);
+      }
+      std::optional<std::string> parent =
+          ChooseParent(target_ext, after_target_ext);
+      if (parent) {
+        new_ext->Set(TabExtKey::kParentExtId, *parent);
+      }
+      new_ext->Set(TabExtKey::kWorkspaceId, params->workspace_id);
     }
 
     if (!ExtensionTabUtil::GetTabListInterface(*new_contents, &new_tab_list,
@@ -817,7 +934,7 @@ ExtensionFunction::ResponseAction TabsPrivateStartDragFunction::Run() {
   EXTENSION_FUNCTION_VALIDATE(params);
 
   SessionID::id_type window_id = params->drag_data.window_id;
-  Browser* browser =
+  BrowserWindowInterface* browser =
       VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
           window_id);
   VivaldiBrowserWindow* window = static_cast<VivaldiBrowserWindow*>(
@@ -917,7 +1034,7 @@ void TabsPrivateStartDragFunction::OnCaptureDone(
     if (!success)
       break;
 
-    Browser* browser =
+    BrowserWindowInterface* browser =
         VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserByWindowId(
             window_id);
     VivaldiBrowserWindow* window = static_cast<VivaldiBrowserWindow*>(
@@ -1125,6 +1242,51 @@ std::unique_ptr<translate::TranslateUIDelegate> GetTranslateUIDelegate(
   }
   return nullptr;
 }
+
+bool IsReaderPageURL(const GURL& url) {
+  return url.SchemeIs(content::kChromeUIScheme) &&
+         url.host() == ::vivaldi::kVivaldiReaderHost;
+}
+
+std::string GetReaderTranslateServerUrl() {
+  const std::string server =
+      base::CommandLine::ForCurrentProcess()
+          ->GetSwitchValueASCII(switches::kTranslateServerUrl);
+  return server.empty() ? "https://mimir2.vivaldi.com/api/translate" : server;
+}
+
+void ExecuteInReaderPage(content::WebContents* web_contents,
+                         const std::u16string& script) {
+  if (!web_contents) {
+    return;
+  }
+  content::RenderFrameHost* main_frame = web_contents->GetPrimaryMainFrame();
+  if (!main_frame) {
+    return;
+  }
+  main_frame->ExecuteJavaScript(script, base::NullCallback());
+}
+
+void TriggerReaderPageTranslate(content::WebContents* web_contents,
+                                const std::string& source,
+                                const std::string& dest) {
+  std::string src = source;
+  if (src == "auto") {
+    src.clear();
+  }
+  const std::string script =
+      "window.__readerTranslate && "
+      "window.__readerTranslate.start(" + base::GetQuotedJSONString(src) + ","
+      + base::GetQuotedJSONString(dest) + ","
+      + base::GetQuotedJSONString(GetReaderTranslateServerUrl()) + ")";
+  ExecuteInReaderPage(web_contents, base::ASCIIToUTF16(script));
+}
+
+void TriggerReaderPageRevert(content::WebContents* web_contents) {
+  ExecuteInReaderPage(web_contents,
+                      u"window.__readerTranslate && "
+                      u"window.__readerTranslate.revert()");
+}
 }  // namespace
 
 ExtensionFunction::ResponseAction TabsPrivateTranslatePageFunction::Run() {
@@ -1139,6 +1301,14 @@ ExtensionFunction::ResponseAction TabsPrivateTranslatePageFunction::Run() {
 
   if (dest.empty()) {
     return RespondNow(Error("Missing destination language"));
+  }
+
+  content::WebContents* reader_contents =
+      VivaldiBrowserComponentWrapper::GetInstance()->GetWebContentsFromTabStrip(
+          browser_context(), params->tab_id, nullptr);
+  if (reader_contents && IsReaderPageURL(reader_contents->GetVisibleURL())) {
+    TriggerReaderPageTranslate(reader_contents, source, dest);
+    return RespondNow(ArgumentList(Results::Create(true)));
   }
 
   std::unique_ptr<translate::TranslateUIDelegate> ui_delegate(
@@ -1160,6 +1330,11 @@ TabsPrivateRevertTranslatePageFunction::Run() {
   content::WebContents* web_contents =
       VivaldiBrowserComponentWrapper::GetInstance()->GetWebContentsFromTabStrip(
           browser_context(), params->tab_id, nullptr);
+
+  if (web_contents && IsReaderPageURL(web_contents->GetVisibleURL())) {
+    TriggerReaderPageRevert(web_contents);
+    return RespondNow(ArgumentList(Results::Create(true)));
+  }
 
   VivaldiBrowserComponentWrapper::GetInstance()->RevertTranslation(
       web_contents);
@@ -1843,7 +2018,7 @@ bool TabsPrivateMoveFunction::MoveTab(int tab_id,
       return false;
     }
 
-    Browser* target_browser = target_controller->GetBrowser();
+    BrowserWindowInterface* target_browser = target_controller->GetBrowser();
 
     int inserted_index = extensions::VivaldiMoveTabToWindow(
         this, tab_id, target_browser, new_index, kAllowOtherWindowTypes, error);
@@ -1891,7 +2066,13 @@ ExtensionFunction::ResponseAction TabsPrivateMoveFunction::Run() {
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
 
-  auto helper_or_error = TabsMotionHelper::Create(std::move(*params), verbose);
+  TabsMotionHelper::LocalParams local;
+  std::string error_message;
+  if (!ToLocalParams(*params, &local, &error_message)) {
+    return ErrorMoveResponse(error_message);
+  }
+
+  auto helper_or_error = TabsMotionHelper::Create(local, verbose);
   if (!helper_or_error.has_value()) {
     const auto& error = helper_or_error.error();
     if (verbose) {
@@ -2025,7 +2206,6 @@ ExtensionFunction::ResponseAction TabsPrivateMoveFunction::Run() {
   VivaldiTabsMoveResult result;
   result.success = true;
   result.group = helper.GetNewGroupId();
-  result.existing_group = false;
 
   return RespondNow(ArgumentList(Results::Create(result)));
 }
@@ -2048,6 +2228,39 @@ ExtensionFunction::ResponseAction TabsPrivateSetGroupPropertiesFunction::Run() {
   }
 
   return RespondNow(ArgumentList(Results::Create("ok")));
+}
+
+ExtensionFunction::ResponseAction TabsPrivateGetGroupExtIdFunction::Run() {
+  namespace Results = tabs_private::GetGroupExtId::Results;
+  using tabs_private::GetGroupExtId::Params;
+  std::optional<Params> params = Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  std::optional<int> group_id;
+  std::optional<std::string> ext_id;
+  auto* mapper = ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+      browser_context());
+
+  if (params->group_id.as_integer) {
+    group_id = *params->group_id.as_integer;
+    ext_id = mapper->GetStackId(*group_id);
+  }
+
+  if (params->group_id.as_string) {
+    ext_id = *params->group_id.as_string;
+    group_id = mapper->StackIdToGroupId(*ext_id);
+  }
+
+  if (!ext_id || !group_id) {
+    return RespondNow(Error("Not found"));
+  }
+
+  tabs_private::GroupDescriptor descr;
+
+  descr.ext_id = *ext_id;
+  descr.group_id = *group_id;
+
+  return RespondNow(ArgumentList(Results::Create(descr)));
 }
 
 }  // namespace extensions

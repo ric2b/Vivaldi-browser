@@ -17,14 +17,17 @@
 #import "base/strings/string_number_conversions.h"
 #import "base/time/time.h"
 #import "components/feature_engagement/public/event_constants.h"
+#import "components/feature_engagement/public/feature_constants.h"
 #import "components/feature_engagement/public/tracker.h"
 #import "components/prefs/pref_service.h"
 #import "ios/chrome/browser/default_browser/model/features.h"
+#import "ios/chrome/browser/default_browser/promo/contextual/public/contextual_default_browser_promo_constants.h"
 #import "ios/chrome/browser/default_browser/promo/public/features.h"
 #import "ios/chrome/browser/picture_in_picture/public/picture_in_picture_configuration.h"
 #import "ios/chrome/browser/picture_in_picture/public/picture_in_picture_constants.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
+#import "ios/chrome/browser/shared/public/commands/contextual_default_browser_promo_commands.h"
 #import "ios/chrome/browser/shared/public/commands/picture_in_picture_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/signin_util.h"
@@ -47,6 +50,10 @@ NSString* kAppSpecificSettingsInstructionsVideo =
 // instructions for the default apps destination.
 NSString* kDefaultAppsSettingsInstructionsVideo =
     @"default_apps_settings_instructions_video";
+
+// The video file to use for the picture-in-picture default browser video
+// instructions with text.
+NSString* kTextInstructionsVideo = @"text_instructions_video";
 
 // Time threshold for the last URL open before no URL opens likely indicates
 // Chrome is no longer the default browser.
@@ -142,6 +149,9 @@ void showDefaultBrowserPictureInPictureInstructions(
       pip_param == kDefaultBrowserPictureInPictureParamEnabledDefaultApps
           ? kDefaultAppsSettingsInstructionsVideo
           : kAppSpecificSettingsInstructionsVideo;
+  if (IsDefaultBrowserPipTextVideoEnabled()) {
+    view_source = kTextInstructionsVideo;
+  }
   config.videoURL = [[NSBundle mainBundle] URLForResource:view_source
                                             withExtension:@"mp4"];
   config.title = l10n_util::GetNSString(
@@ -191,6 +201,18 @@ void LogToFETDefaultBrowserPromoShown(feature_engagement::Tracker* tracker) {
     return;
   }
   tracker->NotifyEvent(feature_engagement::events::kDefaultBrowserPromoShown);
+}
+
+void LogDefaultBrowserPromoOpportunityForGemini(
+    feature_engagement::Tracker* tracker) {
+  if (!tracker) {
+    return;
+  }
+  tracker->NotifyEvent(feature_engagement::events::kGeminiSessionTerminated);
+  bool would_trigger = tracker->WouldTriggerHelpUI(
+      feature_engagement::kIPHiOSPromoContextualDefaultBrowserGeminiFeature);
+  base::UmaHistogramBoolean(
+      "IOS.DefaultBrowserContextualPromo.Gemini.Opportunity", would_trigger);
 }
 
 bool HasDefaultBrowserBlueDotDisplayTimestamp() {
@@ -252,6 +274,110 @@ bool ShouldTriggerDefaultBrowserHighlightFeature(
   }
 
   return false;
+}
+
+// Struct used to count active overflow menu default browser promos across
+// windows (as the FET does not support showing multiple promos for the same
+// FET feature at the same time in a multi-window setup).
+struct DefaultBrowserPromoOverflowMenuActiveData
+    : public base::SupportsUserData::Data {
+  // The number of active menus across all windows.
+  int active_menus = 0;
+
+  // Key to use for this type in SupportsUserData.
+  static constexpr char key[] = "DefaultBrowserPromoOverflowMenuActiveData";
+};
+
+bool ShouldShowDefaultBrowserPromoOverflowMenu(
+    DefaultBrowserPromoOverflowMenuType type,
+    feature_engagement::Tracker* tracker) {
+  if (!tracker) {
+    return false;
+  }
+
+  if (IsChromeLikelyDefaultBrowser()) {
+    return false;
+  }
+
+  if (!IsDefaultBrowserPromoOverflowMenuEnabled() ||
+      CurrentDefaultBrowserPromoOverflowMenuType() != type) {
+    return false;
+  }
+
+  DefaultBrowserPromoOverflowMenuActiveData* data =
+      static_cast<DefaultBrowserPromoOverflowMenuActiveData*>(
+          tracker->GetUserData(DefaultBrowserPromoOverflowMenuActiveData::key));
+
+  // If the promo is already active in another window, increment the refcount
+  // without re-querying the FET.
+  if (data && data->active_menus > 0) {
+    data->active_menus++;
+    return true;
+  }
+
+  const base::Feature* feature = nullptr;
+  switch (type) {
+    case DefaultBrowserPromoOverflowMenuType::kDestination:
+      feature = &feature_engagement::
+                    kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature;
+      break;
+    case DefaultBrowserPromoOverflowMenuType::kShortcuts:
+      feature = &feature_engagement::
+                    kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature;
+      break;
+  }
+
+  if (!tracker->ShouldTriggerHelpUI(*feature)) {
+    return false;
+  }
+
+  // Create user data struct on first trigger.
+  if (!data) {
+    auto new_data =
+        std::make_unique<DefaultBrowserPromoOverflowMenuActiveData>();
+    data = new_data.get();
+    tracker->SetUserData(DefaultBrowserPromoOverflowMenuActiveData::key,
+                         std::move(new_data));
+  }
+
+  data->active_menus++;
+  return true;
+}
+
+void DismissDefaultBrowserPromoOverflowMenu(
+    feature_engagement::Tracker* tracker) {
+  if (!tracker) {
+    return;
+  }
+
+  DefaultBrowserPromoOverflowMenuActiveData* data =
+      static_cast<DefaultBrowserPromoOverflowMenuActiveData*>(
+          tracker->GetUserData(DefaultBrowserPromoOverflowMenuActiveData::key));
+
+  CHECK(IsDefaultBrowserPromoOverflowMenuEnabled());
+  const base::Feature* feature = nullptr;
+  switch (CurrentDefaultBrowserPromoOverflowMenuType()) {
+    case DefaultBrowserPromoOverflowMenuType::kDestination:
+      feature = &feature_engagement::
+                    kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature;
+      break;
+    case DefaultBrowserPromoOverflowMenuType::kShortcuts:
+      feature = &feature_engagement::
+                    kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature;
+      break;
+  }
+
+  if (data) {
+    data->active_menus--;
+    if (data->active_menus <= 0) {
+      if (feature) {
+        tracker->Dismissed(*feature);
+      }
+      tracker->RemoveUserData(DefaultBrowserPromoOverflowMenuActiveData::key);
+    }
+  } else if (feature) {
+    tracker->Dismissed(*feature);
+  }
 }
 
 NSInteger UserInteractionWithNonModalPromoCount() {
@@ -425,4 +551,27 @@ void OpenIOSDefaultBrowserSettingsPage(
     ui_application_to_use = [UIApplication sharedApplication];
   }
   [ui_application_to_use openURL:url options:{} completionHandler:nil];
+}
+
+void MaybeShowContextualDefaultBrowserPromo(
+    feature_engagement::Tracker* tracker,
+    id<ContextualDefaultBrowserPromoCommands> promo_handler) {
+  if (!tracker || !promo_handler) {
+    return;
+  }
+
+  if (IsChromeLikelyDefaultBrowser()) {
+    return;
+  }
+
+  if (!IsIOSDefaultBrowserContextualPromoEnabled()) {
+    return;
+  }
+
+  if (tracker->ShouldTriggerHelpUI(
+          feature_engagement::
+              kIPHiOSPromoContextualDefaultBrowserGeminiFeature)) {
+    [promo_handler showContextualDefaultBrowserPromoWithType:
+                       ContextualDefaultBrowserPromoType::kGemini];
+  }
 }

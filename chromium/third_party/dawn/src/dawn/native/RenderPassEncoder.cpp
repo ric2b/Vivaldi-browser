@@ -44,6 +44,7 @@
 #include "src/dawn/native/QuerySet.h"
 #include "src/dawn/native/RenderBundle.h"
 #include "src/dawn/native/RenderPipeline.h"
+#include "src/dawn/native/ResourceTable.h"
 #include "src/dawn/native/ValidationUtils.h"
 #include "src/utils/compiler.h"
 
@@ -51,9 +52,9 @@ namespace dawn::native {
 namespace {
 
 // Check the query at queryIndex is unavailable, otherwise it cannot be written.
-MaybeError ValidateQueryIndexOverwrite(QuerySetBase* querySet,
-                                       QueryIndex queryIndex,
-                                       const QueryAvailabilityMap& queryAvailabilityMap) {
+MaybeValError ValidateQueryIndexOverwrite(QuerySetBase* querySet,
+                                          QueryIndex queryIndex,
+                                          const QueryAvailabilityMap& queryAvailabilityMap) {
     auto it = queryAvailabilityMap.find(querySet);
     DAWN_INVALID_IF(it != queryAvailabilityMap.end() && it->second[queryIndex],
                     "Query index %u of %s is written to twice in a render pass.", queryIndex,
@@ -134,13 +135,12 @@ RenderPassEncoder::~RenderPassEncoder() {
 }
 
 void RenderPassEncoder::DestroyImpl(DestroyReason reason) {
-    mIndirectDrawMetadata.ClearIndexedIndirectBufferValidationInfo();
     mCommandBufferState.End();
-
-    RenderEncoderBase::DestroyImpl(reason);
+    mIndirectDrawMetadata.ClearIndexedIndirectBufferValidationInfo();
     // Ensure that the pass has exited. This is done for passes only since validation requires
     // they exit before destruction while bundles do not.
     mEncodingContext->EnsurePassExited(this);
+    RenderEncoderBase::DestroyImpl(reason);
 }
 
 ObjectType RenderPassEncoder::GetType() const {
@@ -166,7 +166,7 @@ void RenderPassEncoder::End() {
 
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_TRY(ValidateProgrammableEncoderEnd());
 
@@ -231,7 +231,7 @@ void RenderPassEncoder::APISetViewport(float x,
                                        float maxDepth) {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_TRY(ValidateFloat("x", x));
                 DAWN_TRY(ValidateFloat("y", y));
@@ -242,7 +242,8 @@ void RenderPassEncoder::APISetViewport(float x,
 
                 const CombinedLimits& limits = GetDevice()->GetLimits();
                 uint32_t maxViewportSize = limits.v1.maxTextureDimension2D;
-                float maxViewportBounds = maxViewportSize * 2.0f;
+                float maxViewportSizeFloat = static_cast<float>(maxViewportSize);
+                float maxViewportBounds = static_cast<float>(maxViewportSize) * 2.0f;
 
                 DAWN_INVALID_IF(
                     width < 0 || height < 0,
@@ -250,17 +251,17 @@ void RenderPassEncoder::APISetViewport(float x,
                     height);
 
                 DAWN_INVALID_IF(
-                    width > maxViewportSize, "Viewport width (%f) exceeds the maximum (%u).%s",
+                    width > maxViewportSizeFloat, "Viewport width (%f) exceeds the maximum (%u).%s",
                     width, maxViewportSize,
                     DAWN_INCREASE_LIMIT_MESSAGE(GetDevice()->GetAdapter()->GetLimits().v1,
-                                                maxTextureDimension2D, width));
+                                                maxTextureDimension2D, static_cast<double>(width)));
 
-                DAWN_INVALID_IF(
-                    height > maxViewportSize,
-                    "Viewport size height (%f) exceeds the maximum (%u).%s", height,
-                    maxViewportSize,
-                    DAWN_INCREASE_LIMIT_MESSAGE(GetDevice()->GetAdapter()->GetLimits().v1,
-                                                maxTextureDimension2D, height));
+                DAWN_INVALID_IF(height > maxViewportSizeFloat,
+                                "Viewport size height (%f) exceeds the maximum (%u).%s", height,
+                                maxViewportSize,
+                                DAWN_INCREASE_LIMIT_MESSAGE(
+                                    GetDevice()->GetAdapter()->GetLimits().v1,
+                                    maxTextureDimension2D, static_cast<double>(height)));
 
                 DAWN_INVALID_IF(x < -maxViewportBounds || y < -maxViewportBounds,
                                 "Viewport offset (x: %f, y: %f) is less than the minimum "
@@ -298,7 +299,7 @@ void RenderPassEncoder::APISetViewport(float x,
 void RenderPassEncoder::APISetScissorRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_INVALID_IF(
                     x < mRenderArea.x ||
@@ -324,14 +325,46 @@ void RenderPassEncoder::APISetScissorRect(uint32_t x, uint32_t y, uint32_t width
         "encoding %s.SetScissorRect(%u, %u, %u, %u).", this, x, y, width, height);
 }
 
+void RenderPassEncoder::APISetResourceTable(ResourceTableBase* table) {
+    DAWN_ASSERT(table != nullptr);
+
+    mEncodingContext->TryEncode(
+        this,
+        [&](CommandAllocator* allocator) -> MaybeValError {
+            if (GetDevice()->IsValidationEnabled()) {
+                DAWN_INVALID_IF(
+                    !GetDevice()->HasFeature(Feature::ChromiumExperimentalSamplingResourceTable),
+                    "setResourceTable requires the %s feature enabled.",
+                    wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable);
+                DAWN_TRY(GetDevice()->ValidateObject(table));
+
+                ResourceTableBase* currentTable = mCommandBufferState.GetResourceTable();
+                DAWN_INVALID_IF(currentTable != nullptr && table != currentTable,
+                                "Changing from %s to %s is not allowed in a RenderPassEncoder (in "
+                                "the future the table will be set in BeginRenderPass).",
+                                currentTable, table);
+            }
+
+            mCommandBufferState.SetResourceTable(table);
+            mUsageTracker.SetUsedResourceTable(table);
+
+            SetResourceTableCmd* cmd =
+                allocator->Allocate<SetResourceTableCmd>(Command::SetResourceTable);
+            cmd->table = table;
+            return {};
+        },
+        "encoding %s.SetResourceTable(%s).", this, table);
+}
+
 void RenderPassEncoder::APIExecuteBundles(Span<RenderBundleBase* const> renderBundles) {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 const AttachmentState* attachmentState = GetAttachmentState();
                 bool depthReadOnlyInPass = IsDepthReadOnly();
                 bool stencilReadOnlyInPass = IsStencilReadOnly();
+                bool hasResourceTable = mCommandBufferState.HasResourceTable();
                 for (auto [i, renderBundle] : Enumerate(renderBundles)) {
                     DAWN_TRY(GetDevice()->ValidateObject(renderBundle));
 
@@ -356,11 +389,18 @@ void RenderPassEncoder::APIExecuteBundles(Span<RenderBundleBase* const> renderBu
                                     "compatible with StencilReadOnly (%u) of %s.",
                                     stencilReadOnlyInBundle, i, renderBundle, stencilReadOnlyInPass,
                                     this);
+
+                    DAWN_INVALID_IF(
+                        renderBundle->UsesResourceTable() && !hasResourceTable,
+                        "renderBundles[%i] (%s) uses a ResourceTable but none is set on %s.", i,
+                        renderBundle, this);
                 }
             }
 
-            // Always reset state
+            // Always reset state but the ResourceTable.
+            ResourceTableBase* table = mCommandBufferState.GetResourceTable();
             mCommandBufferState = CommandBufferStateTracker{};
+            mCommandBufferState.SetResourceTable(table);
 
             // Only encode an ExecuteBundles command if count > 0
             if (renderBundles.empty()) {
@@ -398,7 +438,7 @@ void RenderPassEncoder::APIBeginOcclusionQuery(uint32_t queryIndexUntyped) {
 
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_INVALID_IF(mOcclusionQuerySet.Get() == nullptr,
                                 "The occlusionQuerySet in RenderPassDescriptor is not set.");
@@ -438,7 +478,7 @@ void RenderPassEncoder::APIBeginOcclusionQuery(uint32_t queryIndexUntyped) {
 void RenderPassEncoder::APIEndOcclusionQuery() {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_INVALID_IF(!mOcclusionQueryActive, "No occlusion queries are active.");
             }
@@ -497,7 +537,7 @@ void RenderPassEncoder::APIWriteTimestamp(QuerySetBase* querySet, uint32_t query
 void RenderPassEncoder::APIPixelLocalStorageBarrier() {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_INVALID_IF(!GetAttachmentState()->HasPixelLocalStorage(),
                                 "%s does not define any pixel local storage.", this);

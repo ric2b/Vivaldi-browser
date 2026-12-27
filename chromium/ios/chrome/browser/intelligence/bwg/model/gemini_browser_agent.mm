@@ -41,8 +41,11 @@
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_actuation_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_camera_handler.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_capabilities_manager.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_capabilities_manager_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_configuration.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_consent_provider_handler.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_gateway_manager.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_link_opening_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_page_context.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_page_state_change_handler.h"
@@ -51,16 +54,17 @@
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_session_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_session_handler.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_shared_tabs_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_startup_configuration.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_suggestion_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_suggestion_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_helper.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_picker_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_utils.h"
-#import "ios/chrome/browser/intelligence/bwg/model/gemini_view_state_change_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_availability.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_feature_availability.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_live_utils.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_prefs.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/intelligence/proto_wrappers/page_context_utils.h"
@@ -69,7 +73,7 @@
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state_observer.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/incognito_state.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state_observer_bridge.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
@@ -82,11 +86,8 @@
 #import "ios/chrome/browser/shared/model/web_state_list/tab_utils.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
-#import "ios/chrome/browser/shared/public/commands/custom_leading_view_type.h"
 #import "ios/chrome/browser/shared/public/commands/fullscreen_commands.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
-#import "ios/chrome/browser/shared/public/commands/location_bar_badge_commands.h"
-#import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
 #import "ios/chrome/browser/shared/public/commands/tab_picker_commands.h"
@@ -102,7 +103,6 @@
 #import "ios/chrome/browser/snapshots/model/snapshot_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/grit/ios_strings.h"
-#import "ios/public/provider/chrome/browser/bwg/bwg_gateway_protocol.h"
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
 #import "ios/web/public/favicon/favicon_status.h"
 #import "ios/web/public/ui/crw_web_view_proxy.h"
@@ -125,8 +125,8 @@ const CGFloat kFloatingBottomMargin = 10;
 // TODO(crbug.com/512576285): Confirm offset value with UI.
 // TODO(crbug.com/513881624): Get the actual floaty height separately, if
 // possible, so these constants can just represent the offset.
-const CGFloat kDormantSnackbarOffsetFromFloatyLegacy = 135.0;
-const CGFloat kDormantSnackbarOffsetFromFloatyNext = 117.0;
+const CGFloat kDormantSnackbarOffsetFromFloatyLegacy = 105.0;
+const CGFloat kDormantSnackbarOffsetFromFloatyNext = 97.0;
 
 // Used for forcing fullscreen progress value.
 const CGFloat kFullscreenEnabled = 0.0;
@@ -146,6 +146,12 @@ const CGFloat kFloatyHiddenOpacity = 0.0;
 // Used to check if floaty visibility updates are part of a UIView dismissal or
 // presentation.
 const double kViewTransitionTime = 0.8;
+
+// Maximum time to wait for the active page context before presenting a floaty
+// that auto-submits a prompt. A loaded page typically generates its context
+// well within this bound; otherwise the floaty is presented with the partial
+// page context, as for any other entry point.
+constexpr base::TimeDelta kAutoSubmitPageContextTimeout = base::Seconds(2);
 
 // Block accepted by -startGeminiFirstRunWithCompletion:
 using BlockWithSuccess = void (^)(BOOL success);
@@ -270,18 +276,24 @@ void ShowGeminiMicrophonePermissionAlert(UIViewController* base_view_controller,
 }
 
 // Returns true if the page context is eligible to be listed in the tab picker.
-// A context is eligible if it is explicitly attached and its computation state
-// is either success or pending (meaning it is not blocked or protected).
+// A context is eligible if its computation state is either success or pending
+// (meaning it is not blocked or protected).
 bool IsPageContextEligibleForTabPicker(GeminiPageContext* context) {
-  if (context.geminiPageContextAttachmentState !=
-      ios::provider::GeminiPageContextAttachmentState::kAttached) {
-    return false;
-  }
   auto computation_state = context.geminiPageContextComputationState;
   return computation_state ==
              ios::provider::GeminiPageContextComputationState::kSuccess ||
          computation_state ==
              ios::provider::GeminiPageContextComputationState::kPending;
+}
+
+// Records the latency of presenting Gemini for `startup_state`, from
+// `start_time` until now.
+void RecordStartupTime(GeminiStartupState* startup_state,
+                       base::TimeTicks start_time) {
+  base::UmaHistogramLongTimes(startup_state.isFirstSession
+                                  ? kStartupTimeWithFirstRunHistogram
+                                  : kStartupTimeNoFirstRunHistogram,
+                              base::TimeTicks::Now() - start_time);
 }
 
 }  // namespace
@@ -338,6 +350,54 @@ bool IsPageContextEligibleForTabPicker(GeminiPageContext* context) {
 
 @end
 
+@interface GeminiSharedTabsDelegateBridge : NSObject <GeminiSharedTabsDelegate>
+
+- (instancetype)initWithBrowserAgent:(GeminiBrowserAgent*)browserAgent;
+
+- (void)disconnect;
+
+@end
+
+@implementation GeminiSharedTabsDelegateBridge {
+  raw_ptr<GeminiBrowserAgent> _browserAgent;
+}
+
+- (instancetype)initWithBrowserAgent:(GeminiBrowserAgent*)browserAgent {
+  self = [super init];
+  if (self) {
+    _browserAgent = browserAgent;
+  }
+  return self;
+}
+
+- (void)disconnect {
+  _browserAgent = nullptr;
+}
+
+#pragma mark - GeminiSharedTabsDelegate
+
+- (NSArray<GeminiPageContext*>*)inactiveSharedTabs {
+  if (_browserAgent) {
+    return _browserAgent->GetInactiveSharedTabs();
+  }
+  return @[];
+}
+
+- (void)saveActivePageContextToSharedTabs:
+    (GeminiPageContext*)activePageContext {
+  if (_browserAgent) {
+    _browserAgent->SaveActivePageContextToSharedTabs(activePageContext);
+  }
+}
+
+- (void)updateSharedTabsForActiveWebState:(web::WebState*)activeWebState {
+  if (_browserAgent) {
+    _browserAgent->UpdateSharedTabsForActiveWebState(activeWebState);
+  }
+}
+
+@end
+
 GeminiBrowserAgent::GeminiBrowserAgent(Browser* browser)
     : BrowserUserData(browser) {
   browser_->AddObserver(this);
@@ -352,125 +412,6 @@ GeminiBrowserAgent::GeminiBrowserAgent(Browser* browser)
       prefs::kIOSGeminiLiveMicrophoneSetting,
       base::BindRepeating(&GeminiBrowserAgent::OnMicrophonePrefChanged,
                           base::Unretained(this)));
-
-  bwg_gateway_ = ios::provider::CreateGeminiGateway();
-
-  if (bwg_gateway_) {
-    gemini_link_opening_handler_ = [[GeminiLinkOpeningHandler alloc]
-        initWithURLLoader:UrlLoadingBrowserAgent::FromBrowser(browser_)
-               dispatcher:browser_->GetCommandDispatcher()];
-    gemini_page_state_change_handler_ = [[GeminiPageStateChangeHandler alloc]
-        initWithPrefService:browser_->GetProfile()->GetPrefs()];
-    bwg_gateway_.pageStateChangeHandler = gemini_page_state_change_handler_;
-
-    bwg_session_handler_ = [[GeminiSessionHandler alloc]
-        initWithWebStateList:browser_->GetWebStateList()
-                     tracker:feature_engagement::TrackerFactory::GetForProfile(
-                                 browser_->GetProfile())
-                 prefService:browser_->GetProfile()->GetPrefs()];
-
-    base::WeakPtr<GeminiBrowserAgent> weak_this = weak_factory_.GetWeakPtr();
-    bwg_session_handler_.tabDetachRequestCallback = ^(NSString* tab_id) {
-      if (weak_this) {
-        weak_this->DetachTabWithID(tab_id);
-      }
-    };
-    bwg_session_handler_.tabAttachedCallback = ^(NSString* tab_id) {
-      if (weak_this) {
-        weak_this->UpdateLocalTabAttachmentState(
-            tab_id, ios::provider::GeminiPageContextAttachmentState::kAttached);
-      }
-    };
-    bwg_session_handler_.tabDetachedCallback = ^(NSString* tab_id) {
-      if (weak_this) {
-        weak_this->UpdateLocalTabAttachmentState(
-            tab_id, ios::provider::GeminiPageContextAttachmentState::kDetached);
-      }
-    };
-    bwg_session_handler_.attachedTabsCountProvider = ^{
-      if (weak_this) {
-        return weak_this->AttachedTabsCount();
-      }
-      return (NSUInteger)0;
-    };
-    bwg_session_handler_.isMultiTabUsedProvider = ^{
-      if (weak_this) {
-        return weak_this->GetSharedTabs().count > 0;
-      }
-      return NO;
-    };
-
-    gemini_view_state_handler_ =
-        [[GeminiViewStateChangeHandler alloc] initWithTarget:this];
-    bwg_session_handler_.geminiViewStateDelegate = gemini_view_state_handler_;
-    gemini_link_opening_handler_.geminiViewStateDelegate =
-        gemini_view_state_handler_;
-    bwg_gateway_.sessionHandler = bwg_session_handler_;
-    bwg_gateway_.linkOpeningHandler = gemini_link_opening_handler_;
-
-    gemini_suggestion_handler_ = [[GeminiSuggestionHandler alloc]
-        initWithWebStateList:browser_->GetWebStateList()];
-    bwg_gateway_.suggestionHandler = gemini_suggestion_handler_;
-
-    gemini_consent_provider_handler_ = [[GeminiConsentProviderHandler alloc]
-        initWithPrefService:browser_->GetProfile()->GetPrefs()];
-    bwg_gateway_.consentProviderHandler = gemini_consent_provider_handler_;
-
-    if (gemini::IsFeatureAvailable(gemini::Feature::kImageRemix,
-                                   browser_->GetProfile())) {
-      gemini_camera_handler_ = [[GeminiCameraHandler alloc]
-          initWithPrefService:browser_->GetProfile()->GetPrefs()];
-      bwg_gateway_.cameraHandler = gemini_camera_handler_;
-    }
-
-    if (IsGeminiMultiTabContextEnabled()) {
-      gemini_tab_picker_handler_ = [[GeminiTabPickerHandler alloc] init];
-
-      CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-      gemini_tab_picker_handler_.tabPickerHandler =
-          static_cast<id<TabPickerCommands>>(dispatcher);
-      gemini_tab_picker_handler_.snackbarHandler =
-          static_cast<id<SnackbarCommands>>(dispatcher);
-
-      gemini_tab_picker_handler_.selectionCallback =
-          ^(std::set<web::WebStateID> selected_tabs) {
-            if (weak_this) {
-              weak_this->OnTabPickerSelectionChanged(selected_tabs);
-            }
-          };
-      gemini_tab_picker_handler_.selectedTabsProvider = ^{
-        if (weak_this) {
-          std::set<web::WebStateID> eligible_tabs;
-          for (const auto& [tab_id, context] : weak_this->attached_tabs_) {
-            if (IsPageContextEligibleForTabPicker(context)) {
-              eligible_tabs.insert(tab_id);
-            }
-          }
-          return eligible_tabs;
-        }
-        return std::set<web::WebStateID>();
-      };
-
-      bwg_gateway_.tabPickerHandler = gemini_tab_picker_handler_;
-    }
-
-    if (IsGeminiActorEnabled()) {
-      gemini_actuation_handler_ = [[GeminiActuationHandler alloc]
-          initWithActorService:actor::ActorServiceFactory::GetForProfile(
-                                   browser_->GetProfile())
-                  webStateList:browser_->GetWebStateList()];
-      bwg_gateway_.actuationHandler = gemini_actuation_handler_;
-    }
-
-    ConfigureGemini();
-  }
-
-  if (!IsIOSGeminiBottomSheetMigrationEnabled()) {
-    gemini_container_mediator_ = [[GeminiContainerMediator alloc]
-        initWithWebStateList:browser_->GetWebStateList()
-                     profile:browser_->GetProfile()
-                     gateway:bwg_gateway_];
-  }
 
   // Sets up observation of fullscreen state.
   if (IsFullscreenRefactoringEnabled()) {
@@ -503,6 +444,14 @@ GeminiBrowserAgent::GeminiBrowserAgent(Browser* browser)
                              weak_factory_.GetWeakPtr(),
                              /*is_visible=*/false))];
 
+  application_foregrounding_observer_ = [[NSNotificationCenter defaultCenter]
+      addObserverForName:UIApplicationWillEnterForegroundNotification
+                  object:nil
+                   queue:nil
+              usingBlock:ClosureToNotificationCenterBlock(base::BindRepeating(
+                             &GeminiBrowserAgent::OnAppWillEnterForeground,
+                             weak_factory_.GetWeakPtr()))];
+
   SceneState* scene_state = browser_->GetSceneState();
   if (scene_state) {
     scene_state_observer_ =
@@ -526,10 +475,107 @@ GeminiBrowserAgent::GeminiBrowserAgent(Browser* browser)
     identity_manager_->AddObserver(this);
   }
   last_known_gemini_availability_ = IsGeminiAvailableForActiveWebState();
+
+  if (IsAppSwitcherAISummarizationEnabled()) {
+    GeminiCapabilitiesManager* capabilities_manager =
+        GeminiCapabilitiesManagerFactory::GetForProfile(browser_->GetProfile());
+    if (capabilities_manager) {
+      capabilities_manager->UpdateCapabilities();
+    }
+  }
+
+  link_opening_handler_ = [[GeminiLinkOpeningHandler alloc]
+      initWithURLLoader:UrlLoadingBrowserAgent::FromBrowser(browser_)
+             dispatcher:browser_->GetCommandDispatcher()];
+  ConfigureGemini();
+
+  if (IsIOSGeminiBottomSheetMigrationEnabled()) {
+    return;
+  }
+
+  gemini_container_mediator_ = [[GeminiContainerMediator alloc]
+            initWithBrowser:browser_
+               actorService:nullptr
+      authenticationService:AuthenticationServiceFactory::GetForProfile(
+                                browser_->GetProfile())
+               eventHandler:this];
+  shared_tabs_delegate_bridge_ =
+      [[GeminiSharedTabsDelegateBridge alloc] initWithBrowserAgent:this];
+  gemini_container_mediator_.sharedTabsDelegate = shared_tabs_delegate_bridge_;
+
+  // TODO(crbug.com/537761575): Move tab managment related work to into a
+  // dedicated helper/service class GeminiTabSessionManager.
+  if (gemini_container_mediator_.gateway) {
+    base::WeakPtr<GeminiBrowserAgent> weak_this = weak_factory_.GetWeakPtr();
+    GeminiSessionHandler* session_handler =
+        gemini_container_mediator_.gatewayManager.sessionHandler;
+    if (session_handler) {
+      session_handler.tabDetachRequestCallback = ^(NSString* tabID) {
+        if (weak_this) {
+          weak_this->DetachTabWithID(tabID);
+        }
+      };
+      session_handler.tabAttachedCallback = ^(NSString* tab_id) {
+        if (weak_this) {
+          weak_this->UpdateLocalTabAttachmentState(
+              tab_id,
+              ios::provider::GeminiPageContextAttachmentState::kAttached);
+        }
+      };
+      session_handler.tabDetachedCallback = ^(NSString* tab_id) {
+        if (weak_this) {
+          weak_this->UpdateLocalTabAttachmentState(
+              tab_id,
+              ios::provider::GeminiPageContextAttachmentState::kDetached);
+        }
+      };
+      session_handler.attachedTabsCountProvider = ^{
+        if (weak_this) {
+          return weak_this->SharedTabsCount();
+        }
+        return (NSUInteger)0;
+      };
+      session_handler.isMultiTabUsedProvider = ^{
+        if (weak_this) {
+          return weak_this->GetInactiveSharedTabs().count > 0;
+        }
+        return NO;
+      };
+    }
+
+    GeminiTabPickerHandler* tab_picker_handler =
+        gemini_container_mediator_.gatewayManager.tabPickerHandler;
+    if (tab_picker_handler) {
+      tab_picker_handler.selectionCallback =
+          ^(std::set<web::WebStateID> selected_tabs) {
+            if (weak_this) {
+              weak_this->OnTabPickerSelectionChanged(selected_tabs);
+            }
+          };
+      tab_picker_handler.selectedTabsProvider = ^{
+        if (weak_this) {
+          std::set<web::WebStateID> eligible_tabs;
+          for (const auto& [tab_id, context] : weak_this->shared_tabs_) {
+            if (IsPageContextEligibleForTabPicker(context) &&
+                context.geminiPageContextAttachmentState ==
+                    ios::provider::GeminiPageContextAttachmentState::
+                        kAttached) {
+              eligible_tabs.insert(tab_id);
+            }
+          }
+          return eligible_tabs;
+        }
+        return std::set<web::WebStateID>();
+      };
+    }
+  }
 }
 
 GeminiBrowserAgent::~GeminiBrowserAgent() {
   LogLiveSessionMetrics(/*floaty_dismissed=*/true);
+  [link_opening_handler_ disconnect];
+  link_opening_handler_ = nil;
+
   if (identity_manager_) {
     identity_manager_->RemoveObserver(this);
     identity_manager_ = nullptr;
@@ -539,21 +585,12 @@ GeminiBrowserAgent::~GeminiBrowserAgent() {
     browser_->RemoveObserver(this);
   }
 
-  [gemini_link_opening_handler_ disconnect];
-  gemini_link_opening_handler_ = nil;
-
-  [gemini_view_state_handler_ disconnect];
-  gemini_view_state_handler_ = nil;
-
-  gemini_actuation_handler_ = nil;
-
   if (!IsIOSGeminiBottomSheetMigrationEnabled()) {
+    [shared_tabs_delegate_bridge_ disconnect];
+    shared_tabs_delegate_bridge_ = nil;
     [gemini_container_mediator_ disconnect];
     gemini_container_mediator_ = nil;
   }
-
-  [gemini_consent_provider_handler_ disconnect];
-  gemini_consent_provider_handler_ = nil;
 
   if (keyboard_show_observer_) {
     [[NSNotificationCenter defaultCenter]
@@ -564,6 +601,11 @@ GeminiBrowserAgent::~GeminiBrowserAgent() {
     [[NSNotificationCenter defaultCenter]
         removeObserver:keyboard_hide_observer_];
     keyboard_hide_observer_ = nil;
+  }
+  if (application_foregrounding_observer_) {
+    [[NSNotificationCenter defaultCenter]
+        removeObserver:application_foregrounding_observer_];
+    application_foregrounding_observer_ = nil;
   }
   [scene_state_observer_ disconnect];
   scene_state_observer_ = nil;
@@ -591,19 +633,17 @@ GeminiBrowserAgent::~GeminiBrowserAgent() {
 }
 
 void GeminiBrowserAgent::BrowserDestroyed(Browser* browser) {
-  [gemini_link_opening_handler_ disconnect];
-  gemini_link_opening_handler_ = nil;
+  CancelPendingPresentation();
 
-  gemini_actuation_handler_ = nil;
-  gemini_tab_picker_handler_ = nil;
+  [link_opening_handler_ disconnect];
+  link_opening_handler_ = nil;
 
   if (!IsIOSGeminiBottomSheetMigrationEnabled()) {
+    [shared_tabs_delegate_bridge_ disconnect];
+    shared_tabs_delegate_bridge_ = nil;
     [gemini_container_mediator_ disconnect];
     gemini_container_mediator_ = nil;
   }
-
-  [gemini_consent_provider_handler_ disconnect];
-  gemini_consent_provider_handler_ = nil;
 
   if (identity_manager_) {
     identity_manager_->RemoveObserver(this);
@@ -622,9 +662,7 @@ void GeminiBrowserAgent::RemoveObserver(Observer* observer) {
 }
 
 bool GeminiBrowserAgent::IsGeminiAvailableForActiveWebState() const {
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
+  GeminiTabHelper* tab_helper = GetActiveTabHelper();
   return tab_helper && tab_helper->IsGeminiAvailableForWebState();
 }
 
@@ -662,6 +700,29 @@ gemini::EntryPoint GeminiBrowserAgent::GetEntryPoint() const {
   return entry_point_;
 }
 
+void GeminiBrowserAgent::ConfigureGemini() {
+  ProfileIOS* profile = browser_->GetProfile();
+  if (!profile) {
+    return;
+  }
+  AuthenticationService* auth_service =
+      AuthenticationServiceFactory::GetForProfile(profile);
+  if (!auth_service || !auth_service->HasPrimaryIdentity()) {
+    return;
+  }
+
+  GeminiStartupConfiguration* config =
+      [[GeminiStartupConfiguration alloc] init];
+  config.authService = auth_service;
+  config.linkOpeningHandler = link_opening_handler_;
+  config.imageRemixEnabled =
+      gemini::IsFeatureAvailable(gemini::Feature::kImageRemix, profile);
+  config.geminiLiveEnabled =
+      gemini::IsFeatureAvailable(gemini::Feature::kLive, profile);
+
+  ios::provider::ConfigureWithStartupConfiguration(config);
+}
+
 void GeminiBrowserAgent::UpdateGeminiAvailability() {
   bool available = IsGeminiAvailableForActiveWebState();
   if (available != last_known_gemini_availability_) {
@@ -684,29 +745,8 @@ void GeminiBrowserAgent::OnPrimaryAccountChanged(
   if (event_type != signin::PrimaryAccountChangeEvent::Type::kNone) {
     browser_->GetProfile()->GetPrefs()->ClearPref(prefs::kGeminiConversationId);
 
-    if (is_floaty_invoked_) {
-      ForceDismissFloaty();
-    }
+    ForceDismissFloaty();
   }
-}
-
-void GeminiBrowserAgent::ConfigureGemini() {
-  AuthenticationService* auth_service =
-      AuthenticationServiceFactory::GetForProfile(browser_->GetProfile());
-  if (!auth_service || !auth_service->HasPrimaryIdentity()) {
-    return;
-  }
-
-  GeminiStartupConfiguration* config =
-      [[GeminiStartupConfiguration alloc] init];
-  config.authService = auth_service;
-  config.gateway = bwg_gateway_;
-  config.imageRemixEnabled = gemini::IsFeatureAvailable(
-      gemini::Feature::kImageRemix, browser_->GetProfile());
-  config.geminiLiveEnabled = gemini::IsFeatureAvailable(gemini::Feature::kLive,
-                                                        browser_->GetProfile());
-
-  ios::provider::ConfigureWithStartupConfiguration(config);
 }
 
 void GeminiBrowserAgent::OnIdentityManagerShutdown(
@@ -714,9 +754,7 @@ void GeminiBrowserAgent::OnIdentityManagerShutdown(
   if (identity_manager_) {
     identity_manager_->RemoveObserver(this);
     identity_manager_ = nullptr;
-    if (is_floaty_invoked_) {
-      ForceDismissFloaty();
-    }
+    ForceDismissFloaty();
   }
 }
 
@@ -726,7 +764,7 @@ void GeminiBrowserAgent::OnIdentityManagerShutdown(
 void GeminiBrowserAgent::OnExtendedAccountInfoUpdated(
     const AccountInfo& account_info) {
   if (identity_manager_->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin)
-          .account_id == account_info.account_id) {
+          .account_id == account_info.GetAccountId()) {
     ConfigureGemini();
     UpdateGeminiAvailability();
     UpdateGeminiLiveIconVisibility();
@@ -768,6 +806,15 @@ void GeminiBrowserAgent::OnKeyboardStateChanged(bool is_visible) {
     ShowFloatyIfInvoked(/*animated=*/false,
                         gemini::FloatyUpdateSource::Keyboard);
     is_hidden_by_keyboard_ = false;
+  }
+}
+
+void GeminiBrowserAgent::OnAppWillEnterForeground() {
+  if (IsGeminiAureusForegroundQuotaRefreshEnabled()) {
+    // Refresh quota info to ensure that if the user exhausts their quota in
+    // another app and returns to Chrome, Chrome will have the updated info so
+    // it can disable relevant features accordingly.
+    ios::provider::ForceRefreshQuotaInfo();
   }
 }
 
@@ -841,15 +888,16 @@ void GeminiBrowserAgent::SetIsShowingLiveSessionDormantSnackbar(bool showing) {
 
 void GeminiBrowserAgent::StartGeminiFlow(UIViewController* base_view_controller,
                                          GeminiStartupState* startup_state) {
+  // A new flow supersedes a presentation still waiting for page context.
+  CancelPendingPresentation();
+
   gemini::EntryPoint entry_point = startup_state.entryPoint;
-  entry_point_ = entry_point;
   bool will_show_first_run = !HasCompletedFirstRun();
   RecordGeminiEntryPointClick(entry_point, will_show_first_run);
   RecordInvocationPageType();
 
   // TODO(crbug.com/507509815): Link to Gemini sign in flow.
-  if (IsAppStoreInAppEventsEnabled() &&
-      entry_point == gemini::EntryPoint::ExternalAppStoreEvent) {
+  if (entry_point == gemini::EntryPoint::ExternalAppStoreEvent) {
     AuthenticationService* auth_service =
         AuthenticationServiceFactory::GetForProfile(browser_->GetProfile());
     if (!auth_service || !auth_service->HasPrimaryIdentity()) {
@@ -952,23 +1000,11 @@ bool GeminiBrowserAgent::HasCompletedFirstRun() {
 }
 
 void GeminiBrowserAgent::UpdateGeminiLiveIconVisibility(bool animated) {
-  if (!IsGeminiLiveEnabled()) {
+  if (IsIOSGeminiBottomSheetMigrationEnabled()) {
     return;
   }
-
-  CustomLeadingViewType type = IsInGeminiLiveMode()
-                                   ? CustomLeadingViewType::kGeminiLive
-                                   : CustomLeadingViewType::kNone;
-  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-  if (IsChromeNextIaEnabled()) {
-    id<LocationBarBadgeCommands> location_bar_badge_handler =
-        HandlerForProtocol(dispatcher, LocationBarBadgeCommands);
-    [location_bar_badge_handler setBadgeCustomLeadingViewType:type];
-  } else {
-    id<OmniboxCommands> omnibox_handler =
-        HandlerForProtocol(dispatcher, OmniboxCommands);
-    [omnibox_handler setCustomLeadingViewType:type];
-  }
+  gemini::UpdateGeminiLiveIconVisibility(browser_->GetProfile(),
+                                         IsInGeminiLiveMode());
 }
 
 CGFloat GeminiBrowserAgent::GetFloatyOffset() {
@@ -1001,9 +1037,7 @@ CGFloat GeminiBrowserAgent::GetFloatyOffset() {
     if (app_bar_view &&
         scene_state.layoutState.appBarPosition == AppBarPosition::kBottom) {
       CGFloat portrait_height =
-          (is_floaty_invoked_ && IsAppBarHiddenInFullscreen())
-              ? kAppBarHeightFullscreen
-              : AppBarHeightPortrait();
+          is_floaty_invoked_ ? kAppBarHeightFullscreen : AppBarHeightPortrait();
       max_bottom_inset += portrait_height;
     }
   }
@@ -1047,9 +1081,7 @@ CGFloat GeminiBrowserAgent::GetFullyExpandedFloatyOffset() {
     if (app_bar_view &&
         scene_state.layoutState.appBarPosition == AppBarPosition::kBottom) {
       CGFloat portrait_height =
-          (is_floaty_invoked_ && IsAppBarHiddenInFullscreen())
-              ? kAppBarHeightFullscreen
-              : AppBarHeightPortrait();
+          is_floaty_invoked_ ? kAppBarHeightFullscreen : AppBarHeightPortrait();
       max_bottom_inset += portrait_height;
     }
   }
@@ -1082,6 +1114,8 @@ void GeminiBrowserAgent::InvokeFloaty(GeminiConfiguration* config) {
   last_shown_view_state_ = ios::provider::GetCurrentGeminiViewState();
   is_floaty_invoked_ = true;
   floaty_tab_switch_count_ = 0;
+  CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+  [gemini_container_mediator_ onFloatyInvoked];
   if (IsChromeNextIaEnabled()) {
     ios::provider::UpdateOverlayOffsetWithOpacity(GetFloatyOffset(),
                                                   GetFloatyProgress());
@@ -1118,8 +1152,7 @@ void GeminiBrowserAgent::UpdateActiveTabHelperWithPresentedSource(
   if (ShouldIgnoreUpdateForDormantSnackbar(source)) {
     return;
   }
-  web::WebState* web_state = browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* gemini_tab_helper = GetActiveTabHelper(web_state);
+  GeminiTabHelper* gemini_tab_helper = GetActiveTabHelper();
   if (!gemini_tab_helper) {
     return;
   }
@@ -1146,22 +1179,17 @@ void GeminiBrowserAgent::PresentFloaty(UIViewController* base_view_controller,
     return;
   }
 
-  UpdateAttachedTabsForActiveWebState(web_state);
+  UpdateSharedTabsForActiveWebState(web_state);
 
-  GeminiTabHelper* gemini_tab_helper = GetActiveTabHelper(web_state);
+  GeminiTabHelper* gemini_tab_helper = GetActiveTabHelper();
   if (!gemini_tab_helper) {
     return;
   }
 
   // Fetch zero-state suggestions while the floaty is being presented.
   if (IsZeroStateSuggestionsEnabled()) {
-    gemini_tab_helper->ExecuteZeroStateSuggestions(base::DoNothing());
+    gemini_tab_helper->FetchZeroStateSuggestions(base::DoNothing());
   }
-
-  // Get partial page context, which is synchronously available to allow for the
-  // floaty to be presented immediately.
-  GeminiPageContext* initial_page_context =
-      gemini_tab_helper->GetPartialPageContext();
 
   // Set up the presentation, depending on whether the floaty is already
   // invoked.
@@ -1170,17 +1198,27 @@ void GeminiBrowserAgent::PresentFloaty(UIViewController* base_view_controller,
   NSString* prepopulated_prompt = startup_state.prepopulatedPrompt;
 
   if (is_floaty_invoked_) {
+    entry_point_ = entry_point;
     if (image_attachment) {
       ios::provider::AttachImage(image_attachment);
     }
-    PropagatePageContextToProvider(initial_page_context);
+    [gemini_container_mediator_ updateFloatyWithPartialPageContext];
     if (prepopulated_prompt) {
-      ios::provider::UpdatePromptAction(entry_point, prepopulated_prompt);
+      ios::provider::UpdatePromptAction(entry_point, prepopulated_prompt,
+                                        startup_state.shouldAutoSubmit);
     }
     CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
     bool should_show_suggestion_chips = [gemini_container_mediator_
         shouldShowSuggestionChipsForEntryPoint:entry_point];
     ios::provider::SetShouldShowSuggestionChips(should_show_suggestion_chips);
+    bool block_query_submission = [gemini_container_mediator_
+        shouldBlockQuerySubmissionWhileLoadingForEntryPoint:entry_point];
+    ios::provider::SetBlockQuerySubmissionWhileLoading(block_query_submission);
+    bool show_page_loading_snackbar = [gemini_container_mediator_
+        shouldShowPageLoadingSnackbarOnOpeningInvocationForEntryPoint:
+            entry_point];
+    ios::provider::SetShowPageLoadingSnackbarOnOpeningInvocation(
+        show_page_loading_snackbar);
     if (IsChromeNextIaEnabled() && IsFullscreenRefactoringEnabled()) {
       [HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands)
           exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
@@ -1190,74 +1228,98 @@ void GeminiBrowserAgent::PresentFloaty(UIViewController* base_view_controller,
     ForceShowFloatyIfInvoked();
     ios::provider::UpdateGeminiViewState(
         ios::provider::GeminiViewState::kExpanded, /*animated=*/true);
+    if (IsAppSwitcherAISummarizationEnabled() &&
+        startup_state.isMismatchedAccount) {
+      ios::provider::ShowAccountSnackbar();
+    }
+    RecordStartupTime(startup_state, start_time);
+
+    // Request full page context generation, which will update the floaty once
+    // it's available.
+    [gemini_container_mediator_ requestActivePageContextGeneration];
+    // TODO(crbug.com/571506045): Migrate the delayed presentation for
+    // autosubmit prompts.
+  } else if (startup_state.shouldAutoSubmit) {
+    // The SDK sends an auto-submitted prompt as soon as the floaty appears,
+    // with the page context the floaty was configured with. Defer the
+    // invocation until the full page context is generated so the prompt is
+    // answered with the page content rather than only its URL and title. An
+    // invoked floaty does not need to wait: prompts are only auto-submitted
+    // from contextual cues, which are not shown while the floaty is invoked,
+    // even when it is collapsed.
+    pending_presentation_ = base::BindOnce(
+        &GeminiBrowserAgent::InvokeNewFloaty, weak_factory_.GetWeakPtr(),
+        base_view_controller, startup_state, start_time);
+    pending_presentation_timer_.Start(
+        FROM_HERE, kAutoSubmitPageContextTimeout,
+        base::BindOnce(&GeminiBrowserAgent::OnPendingPresentationTimeout,
+                       weak_factory_.GetWeakPtr()));
+    gemini_tab_helper->GeneratePageContext(
+        base::BindRepeating(&GeminiBrowserAgent::RunPendingPresentation,
+                            pending_presentation_weak_factory_.GetWeakPtr()));
   } else {
-    SetSessionCommandHandlers();
-    [gemini_page_state_change_handler_
-        setBaseViewController:base_view_controller];
-
-    CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
-    GeminiConfiguration* config = [gemini_container_mediator_
-        createGeminiConfigurationForActiveWebState:startup_state];
-    config.baseViewController = base_view_controller;
-    config.initialBottomOffset = GetFloatyOffset();
-    config.hostWindowScene = browser_->GetSceneState().scene;
-
-    DismissGeminiFromOtherWindows(base::BindOnce(
-        &GeminiBrowserAgent::InvokeFloaty, weak_factory_.GetWeakPtr(), config));
+    InvokeNewFloaty(base_view_controller, startup_state, start_time,
+                    /*page_context=*/nil);
   }
-
-  base::UmaHistogramLongTimes(startup_state.isFirstSession
-                                  ? kStartupTimeWithFirstRunHistogram
-                                  : kStartupTimeNoFirstRunHistogram,
-                              base::TimeTicks::Now() - start_time);
-
-  // Request full page context generation, which will update the floaty once
-  // it's available.
-  gemini_tab_helper->GeneratePageContext(base::BindRepeating(
-      &GeminiBrowserAgent::OnPageContextGenerated, weak_factory_.GetWeakPtr()));
 }
 
-void GeminiBrowserAgent::OnProcessingStatusChanged(
-    ios::provider::GeminiClientMode processing_status,
-    ios::provider::GeminiDormantReason dormant_reason) {
-  UpdateGeminiLiveIconVisibility();
-  if (!IsInGeminiLiveMode()) {
+void GeminiBrowserAgent::InvokeNewFloaty(UIViewController* base_view_controller,
+                                         GeminiStartupState* startup_state,
+                                         base::TimeTicks start_time,
+                                         GeminiPageContext* page_context) {
+  // Set on invocation rather than when the flow starts so that a deferred
+  // invocation that is cancelled, e.g. by a tab switch, leaves no stale entry
+  // point behind.
+  entry_point_ = startup_state.entryPoint;
+  SetSessionCommandHandlers();
+
+  CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+  GeminiConfiguration* config = [gemini_container_mediator_
+      createGeminiConfigurationForActiveWebState:startup_state
+                              baseViewController:base_view_controller
+                                     pageContext:page_context];
+  config.initialBottomOffset = GetFloatyOffset();
+  config.hostWindowScene = browser_->GetSceneState().scene;
+
+  // The floaty reports its expansion as soon as it appears. When it is invoked
+  // with a freshly generated `page_context`, skip the regeneration this
+  // normally triggers: pushing a new page context would cancel the SDK's
+  // preparation of `page_context`, which the auto-submitted prompt waits for.
+  skip_page_context_generation_on_expansion_ = page_context != nil;
+
+  DismissGeminiFromOtherWindows(base::BindOnce(
+      &GeminiBrowserAgent::InvokeFloaty, weak_factory_.GetWeakPtr(), config));
+
+  RecordStartupTime(startup_state, start_time);
+
+  // Request full page context generation, which will update the floaty once
+  // it's available. Skipped when the floaty is invoked with an already
+  // generated `page_context`, since a regeneration right after the invocation
+  // would race the auto-submitted prompt.
+  if (!page_context) {
+    [gemini_container_mediator_ requestActivePageContextGeneration];
+  }
+}
+
+void GeminiBrowserAgent::RunPendingPresentation(
+    GeminiPageContext* page_context) {
+  pending_presentation_timer_.Stop();
+  // Generation can call back again after the presentation (e.g. when a page
+  // that was still loading finishes), in which case there is nothing to do.
+  if (!pending_presentation_) {
     return;
   }
+  std::move(pending_presentation_).Run(page_context);
+}
 
-  LogLiveStatusTransition(processing_status_, processing_status);
+void GeminiBrowserAgent::OnPendingPresentationTimeout() {
+  RunPendingPresentation(/*page_context=*/nil);
+}
 
-  processing_status_ = processing_status;
-  switch (processing_status) {
-    case ios::provider::GeminiClientMode::kTranscribing:
-      RequestPageContextGeneration();
-      break;
-    case ios::provider::GeminiClientMode::kThinking:
-      live_thinking_start_time_ = base::TimeTicks::Now();
-      break;
-    case ios::provider::GeminiClientMode::kResponding: {
-      live_turn_count_++;
-      live_response_start_time_ = base::TimeTicks::Now();
-      if (!live_thinking_start_time_.is_null()) {
-        base::TimeDelta latency =
-            live_response_start_time_ - live_thinking_start_time_;
-        RecordGeminiLiveResponseLatency(latency);
-        live_thinking_start_time_ = base::TimeTicks();
-      }
-      // Update partial page context (i.e., live sharing context label) when
-      // transitioning out of the transcribing (i.e., speaking) state.
-      UpdateFloatyWithPartialPageContext();
-      break;
-    }
-    case ios::provider::GeminiClientMode::kDormant:
-      RecordGeminiLiveDormantReason(dormant_reason);
-      HandleDormantStatus(dormant_reason);
-      LogLiveSessionMetrics();
-      break;
-    default:
-      // No-op.
-      break;
-  }
+void GeminiBrowserAgent::CancelPendingPresentation() {
+  pending_presentation_timer_.Stop();
+  pending_presentation_.Reset();
+  pending_presentation_weak_factory_.InvalidateWeakPtrs();
 }
 
 void GeminiBrowserAgent::HandleDormantStatus(
@@ -1307,6 +1369,13 @@ void GeminiBrowserAgent::HandleDormantStatus(
 void GeminiBrowserAgent::LogLiveStatusTransition(
     ios::provider::GeminiClientMode old_status,
     ios::provider::GeminiClientMode new_status) {
+  if (gemini::IsGeminiLivePromptSubmitted(old_status, new_status)) {
+    bool has_attached_context =
+        ios::provider::GetCurrentPageContextAttachmentState() ==
+        ios::provider::GeminiPageContextAttachmentState::kAttached;
+    RecordGeminiLivePromptSent(has_attached_context);
+  }
+
   if (old_status == ios::provider::GeminiClientMode::kResponding &&
       new_status != ios::provider::GeminiClientMode::kResponding) {
     if (!live_response_start_time_.is_null()) {
@@ -1344,6 +1413,84 @@ void GeminiBrowserAgent::LogLiveSessionMetrics(bool floaty_dismissed) {
   }
 }
 
+#pragma mark - GeminiContainerMediatorEventHandler
+
+void GeminiBrowserAgent::OnViewStateChanged(
+    ios::provider::GeminiViewState view_state) {
+  UpdateLiveModeUI();
+
+  if (view_state == ios::provider::GeminiViewState::kExpanded) {
+    if (last_shown_view_state_ != ios::provider::GeminiViewState::kExpanded) {
+      PrepareFloatyToBeShown();
+    }
+    if (is_floaty_temporarily_hidden_) {
+      ForceShowFloatyIfInvoked();
+      is_hidden_by_keyboard_ = false;
+    }
+    if (skip_page_context_generation_on_expansion_) {
+      skip_page_context_generation_on_expansion_ = false;
+    } else {
+      [gemini_container_mediator_ requestActivePageContextGeneration];
+    }
+  } else if (view_state == ios::provider::GeminiViewState::kCollapsed) {
+    ResetFullscreenDisabler();
+  } else if (view_state == ios::provider::GeminiViewState::kHidden) {
+    ResetFullscreenDisabler();
+
+    // TODO(crbug.com/517583120): Remove when the temporary actuation prototype
+    // is cleaned up.
+    if (IsGeminiActorEnabled()) {
+      if (actor::ActorService* actor_service =
+              actor::ActorServiceFactory::GetForProfile(
+                  browser_->GetProfile())) {
+        actor_service->StopAllTasks();
+      }
+    }
+  }
+}
+
+void GeminiBrowserAgent::OnProcessingStatusChanged(
+    ios::provider::GeminiClientMode processing_status,
+    ios::provider::GeminiDormantReason dormant_reason) {
+  UpdateGeminiLiveIconVisibility();
+  if (!IsInGeminiLiveMode()) {
+    return;
+  }
+
+  // The page context updates are now migrated to GeminiContainerMediator.
+  // TODO(crbug.com/562532278): Migrate the metrics recording as well.
+  LogLiveStatusTransition(processing_status_, processing_status);
+
+  processing_status_ = processing_status;
+  switch (processing_status) {
+    case ios::provider::GeminiClientMode::kListening:
+      LogLiveSessionStartedMetrics();
+      break;
+    case ios::provider::GeminiClientMode::kThinking:
+      live_thinking_start_time_ = base::TimeTicks::Now();
+      break;
+    case ios::provider::GeminiClientMode::kResponding: {
+      live_turn_count_++;
+      live_response_start_time_ = base::TimeTicks::Now();
+      if (!live_thinking_start_time_.is_null()) {
+        base::TimeDelta latency =
+            live_response_start_time_ - live_thinking_start_time_;
+        RecordGeminiLiveResponseLatency(latency);
+        live_thinking_start_time_ = base::TimeTicks();
+      }
+      break;
+    }
+    case ios::provider::GeminiClientMode::kDormant:
+      RecordGeminiLiveDormantReason(dormant_reason);
+      HandleDormantStatus(dormant_reason);
+      LogLiveSessionMetrics();
+      break;
+    default:
+      // No-op.
+      break;
+  }
+}
+
 void GeminiBrowserAgent::CollapseFloatyIfInvoked() {
   if (!is_floaty_invoked_) {
     return;
@@ -1351,11 +1498,6 @@ void GeminiBrowserAgent::CollapseFloatyIfInvoked() {
 
   ios::provider::UpdateGeminiViewState(
       ios::provider::GeminiViewState::kCollapsed, /*animated=*/true);
-}
-
-void GeminiBrowserAgent::OnGeminiLiveUserDidBargeIn() {
-  processing_status_ = ios::provider::GeminiClientMode::kTranscribing;
-  RequestPageContextGeneration();
 }
 
 void GeminiBrowserAgent::SetLastShownViewState(
@@ -1390,6 +1532,11 @@ void GeminiBrowserAgent::OnGeminiLiveUserDidPressStopButton() {
   // stop button.
 }
 
+void GeminiBrowserAgent::OnGeminiLiveUserDidBargeIn() {
+  processing_status_ = ios::provider::GeminiClientMode::kTranscribing;
+  [gemini_container_mediator_ requestActivePageContextGeneration];
+}
+
 void GeminiBrowserAgent::OnModeChanged(ios::provider::GeminiViewMode mode) {
   if (IsFullscreenInitialized()) {
     if (IsFullscreenRefactoringEnabled()) {
@@ -1403,10 +1550,12 @@ void GeminiBrowserAgent::OnModeChanged(ios::provider::GeminiViewMode mode) {
   }
 
   if (mode == ios::provider::GeminiViewMode::kLive) {
-    RecordLiveSessionStarted();
-    if (live_session_start_time_.is_null()) {
-      live_session_start_time_ = base::TimeTicks::Now();
-      live_turn_count_ = 0;
+    // We make sure the user already granted all Live preferences and native
+    // microphone permission, as the Live FRE causes a mode switch, and if the
+    // user dismisses it, metrics will be recorded without the user having ever
+    // used Live.
+    if (HasGivenAllLivePermissions()) {
+      LogLiveSessionStartedMetrics();
     }
     if (last_shown_view_state_ == ios::provider::GeminiViewState::kExpanded) {
       ResetFullscreenDisabler();
@@ -1414,7 +1563,10 @@ void GeminiBrowserAgent::OnModeChanged(ios::provider::GeminiViewMode mode) {
   } else {
     LogLiveSessionMetrics();
   }
-  UpdateGeminiLiveIconVisibility();
+}
+
+void GeminiBrowserAgent::OnGeminiUIDidAppear() {
+  ResetFullscreenDisabler();
 }
 
 void GeminiBrowserAgent::DismissGeminiFromOtherWindows(
@@ -1458,6 +1610,12 @@ void GeminiBrowserAgent::DismissGeminiFromOtherWindows(
 }
 
 void GeminiBrowserAgent::DismissFloaty() {
+  // No-op if the floaty is not currently invoked. This can happen when
+  // `SceneCoordinator` attempts to dismiss all active modals.
+  if (!is_floaty_invoked_) {
+    return;
+  }
+
   // If the floaty is temporarily hidden i.e. as part of a view controller being
   // shown underneath the Gemini floaty, don't clean up and reset internal
   // Gemini properties. Clean up should occur if a user taps the floaty to
@@ -1469,7 +1627,7 @@ void GeminiBrowserAgent::DismissFloaty() {
   LogLiveSessionMetrics(/*force=*/true);
 
   CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
-  [gemini_container_mediator_ disconnect];
+  [gemini_container_mediator_ onFloatyDismiss];
 
   // TODO(crbug.com/517583120): Remove when the temporary actuation prototype is
   // cleaned up.
@@ -1480,20 +1638,11 @@ void GeminiBrowserAgent::DismissFloaty() {
     }
   }
 
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
-  if (tab_helper) {
-    tab_helper->CancelPageContextGeneration();
-  }
-
   RecordFloatyDismissedState(last_shown_view_state_);
 
   // Record and reset tab switch metrics for the ending Floaty session.
-  if (is_floaty_invoked_) {
-    RecordSessionTabSwitchCount(floaty_tab_switch_count_);
-    floaty_tab_switch_count_ = 0;
-  }
+  RecordSessionTabSwitchCount(floaty_tab_switch_count_);
+  floaty_tab_switch_count_ = 0;
 
   is_floaty_invoked_ = false;
   for (auto& observer : observers_) {
@@ -1503,19 +1652,20 @@ void GeminiBrowserAgent::DismissFloaty() {
   processing_status_ = ios::provider::GeminiClientMode::kUnknown;
   elapsed_minimized_floaty_time_ = base::TimeTicks();
   entry_point_ = gemini::EntryPoint::Unknown;
-  UpdateGeminiLiveIconVisibility();
-  ios::provider::ResetGemini();
   ResetFullscreenDisabler();
 }
 
 void GeminiBrowserAgent::ForceDismissFloaty() {
+  if (!is_floaty_invoked_) {
+    return;
+  }
   is_floaty_temporarily_hidden_ = false;
   DismissFloaty();
 }
 
-NSUInteger GeminiBrowserAgent::AttachedTabsCount() const {
+NSUInteger GeminiBrowserAgent::SharedTabsCount() const {
   NSUInteger count = 0;
-  for (const auto& [tab_id, context] : attached_tabs_) {
+  for (const auto& [tab_id, context] : shared_tabs_) {
     if (context.geminiPageContextAttachmentState ==
         ios::provider::GeminiPageContextAttachmentState::kAttached) {
       count++;
@@ -1528,13 +1678,13 @@ void GeminiBrowserAgent::OnTabPickerSelectionChanged(
     std::set<web::WebStateID> selected_tabs) {
   web::WebStateID active_web_state_id = GetActiveWebStateID();
 
-  // Create `new_attached_tabs` which will replace `attached_tabs_`.
-  AttachedTabsList new_attached_tabs;
+  // Create `new_attached_tabs` which will replace `shared_tabs_`.
+  SharedTabsList new_attached_tabs;
   std::vector<web::WebStateID> tabs_to_fetch;
 
   // Add existing attached tabs to `new_attached_tabs` in insertion order,
   // ensuring their attachment state reflects whether they were selected.
-  for (const auto& [tab_id, context] : attached_tabs_) {
+  for (const auto& [tab_id, context] : shared_tabs_) {
     if (tab_id == active_web_state_id) {
       if (IsPageContextEligibleForTabPicker(context)) {
         // Update the active tab's selection state if it was shown in the Tab
@@ -1558,24 +1708,25 @@ void GeminiBrowserAgent::OnTabPickerSelectionChanged(
       // We already processed the active tab above, so we can ignore it here.
       continue;
     }
-    if (!GetAttachedPageContext(selected_tab)) {
+    if (!GetSharedPageContext(selected_tab)) {
       // Tab is newly selected and we will need to fetch its page context.
       tabs_to_fetch.push_back(selected_tab);
     }
   }
 
-  attached_tabs_ = std::move(new_attached_tabs);
+  shared_tabs_ = std::move(new_attached_tabs);
 
-  UpdateAttachedTabContexts(tabs_to_fetch);
+  UpdateSharedTabContexts(tabs_to_fetch);
 
   GeminiPageContext* active_page_context =
-      GetAttachedPageContext(active_web_state_id);
+      GetSharedPageContext(active_web_state_id);
   CHECK(active_page_context);
 
-  ios::provider::UpdateActivePageContext(active_page_context, GetSharedTabs());
+  ios::provider::UpdateActivePageContext(active_page_context,
+                                         GetInactiveSharedTabs());
 }
 
-void GeminiBrowserAgent::UpdateAttachedTabContexts(
+void GeminiBrowserAgent::UpdateSharedTabContexts(
     const std::vector<web::WebStateID>& tabs_to_fetch) {
   if (tabs_to_fetch.empty()) {
     return;
@@ -1597,7 +1748,7 @@ void GeminiBrowserAgent::UpdateAttachedTabContexts(
 
     partial_context.geminiPageContextAttachmentState =
         ios::provider::GeminiPageContextAttachmentState::kAttached;
-    SetAttachedPageContext(tab_to_fetch, partial_context);
+    SetSharedPageContext(tab_to_fetch, partial_context);
 
     tabs_to_fetch_str.push_back(
         base::NumberToString(tab_to_fetch.identifier()));
@@ -1618,9 +1769,7 @@ void GeminiBrowserAgent::UpdateAttachedTabContexts(
 void GeminiBrowserAgent::SwitchToChatModeOrDismiss(
     bool animated,
     ios::provider::GeminiViewState target_state) {
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
+  GeminiTabHelper* tab_helper = GetActiveTabHelper();
   if (tab_helper && !tab_helper->IsGeminiChatAvailableForWebState()) {
     DismissFloaty();
   } else {
@@ -1687,9 +1836,23 @@ void GeminiBrowserAgent::ShowFloatyIfInvoked(
     return;
   }
 
+  // `HideFloatyIfInvoked()` may be called when a view controller
+  // dismisses. If a view controller dismisses as part of presenting another
+  // view controller, the floaty should not show.
+  base::TimeDelta time_since_last_hidden =
+      base::TimeTicks::Now() - floaty_hidden_timestamp_;
+  bool triggered_during_transition =
+      time_since_last_hidden <= base::Seconds(kViewTransitionTime);
+
   if (IsInGeminiLiveMode()) {
     UpdateLiveModeUIAndMaybeContext();
     if (source == gemini::FloatyUpdateSource::WebNavigation) {
+      return;
+    }
+    // The persistent Live overlay must stay hidden while another view
+    // controller (e.g. Settings) is being presented.
+    if (source == gemini::FloatyUpdateSource::ViewTransition &&
+        triggered_during_transition) {
       return;
     }
     ForceShowFloatyIfInvoked();
@@ -1700,24 +1863,17 @@ void GeminiBrowserAgent::ShowFloatyIfInvoked(
     return;
   }
 
-  // `HideFloatyIfInvoked()` may be called when a view controller
-  // dismisses. If a view controller dismisses as part of presenting another
-  // view controller, the floaty should not show.
-  base::TimeDelta time_since_last_hidden =
-      base::TimeTicks::Now() - floaty_hidden_timestamp_;
-  bool triggered_during_transition =
-      time_since_last_hidden <= base::Seconds(kViewTransitionTime);
-
   // Web navigations should not be seen as a transition as an old WebState can
   // be hidden quickly followed by a new WebState being shown where
   // hiding/showing the floaty are valid invocations.
   bool is_web_navigation = source == gemini::FloatyUpdateSource::WebNavigation;
+  bool is_context_menu = source == gemini::FloatyUpdateSource::ContextMenu;
 
-  web::WebState* web_state = browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* gemini_tab_helper = GetActiveTabHelper(web_state);
+  GeminiTabHelper* gemini_tab_helper = GetActiveTabHelper();
   bool should_block =
       gemini_tab_helper && gemini_tab_helper->ShouldBlockFloatyFromShowing();
-  if ((!is_web_navigation && triggered_during_transition) || should_block) {
+  if ((!is_web_navigation && !is_context_menu && triggered_during_transition) ||
+      should_block) {
     return;
   }
 
@@ -1753,19 +1909,30 @@ void GeminiBrowserAgent::OnWebStateRemoved(web::WebState* web_state) {
     return;
   }
   web::WebStateID removed_web_state_id = web_state->GetUniqueIdentifier();
-  RemoveAttachedPageContext(removed_web_state_id);
+  RemoveSharedPageContext(removed_web_state_id);
 }
 
 void GeminiBrowserAgent::OnWebStateDeleted(web::WebState* web_state) {
+  // A pending presentation was requested for the active tab, which is still
+  // active while it is being closed. Closing a background tab, e.g. from the
+  // tab strip, keeps it.
+  if (web_state == browser_->GetWebStateList()->GetActiveWebState()) {
+    CancelPendingPresentation();
+  }
+
   if (!IsGeminiMultiTabContextEnabled()) {
     return;
   }
   web::WebStateID deleted_web_state_id = web_state->GetUniqueIdentifier();
-  RemoveAttachedPageContext(deleted_web_state_id);
+  RemoveSharedPageContext(deleted_web_state_id);
 }
 
 void GeminiBrowserAgent::OnActiveWebStateChanged(web::WebState* old_active,
                                                  web::WebState* new_active) {
+  // A pending presentation was requested for `old_active` and must not present
+  // its prompt on `new_active`.
+  CancelPendingPresentation();
+
   // Track tab switches during an active Floaty session for session metrics and
   // user actions.
   if (is_floaty_invoked_ && old_active && new_active &&
@@ -1784,38 +1951,27 @@ void GeminiBrowserAgent::OnActiveWebStateChanged(web::WebState* old_active,
         removeObserver:scroll_observer_];
 
     web::WebStateID old_active_id = old_active->GetUniqueIdentifier();
-    if (GeminiPageContext* old_context =
-            GetAttachedPageContext(old_active_id)) {
+    if (GeminiPageContext* old_context = GetSharedPageContext(old_active_id)) {
       if (old_context.geminiPageContextAttachmentState !=
           ios::provider::GeminiPageContextAttachmentState::kAttached) {
-        RemoveAttachedPageContext(old_active_id);
-      } else if (HasSharedTabs()) {
+        RemoveSharedPageContext(old_active_id);
+      } else if (HasInactiveSharedTabs()) {
         // We are switching tabs and there is more than one tab attached to the
         // conversation. Refetch the old active tab's page context to ensure it
         // reflects its most recent state (instead of the state when the Floaty
         // was last invoked).
-        UpdateAttachedTabContexts({old_active_id});
+        UpdateSharedTabContexts({old_active_id});
       }
     }
   }
 
   if (new_active) {
-    if (is_floaty_invoked_) {
-      UpdateAttachedTabsForActiveWebState(new_active);
-    }
-    GeminiTabHelper* new_tab_helper = GetActiveTabHelper(new_active);
+    GeminiTabHelper* new_tab_helper = GeminiTabHelper::FromWebState(new_active);
     if (new_tab_helper) {
       new_tab_helper->AddObserver(this);
-      // Propagate the context of the new active tab.
-      OnPageContextUpdated(new_active);
     }
     [new_active->GetWebViewProxy().scrollViewProxy
         addObserver:scroll_observer_];
-
-    if (IsGeminiChatPersistenceEnabled() && is_floaty_invoked_) {
-      ios::provider::RequestUIChange(
-          ios::provider::GeminiUIElementType::kZeroState);
-    }
   }
 
   UpdateLiveModeUI();
@@ -1848,26 +2004,11 @@ void GeminiBrowserAgent::OnScrollEvent() {
 
 void GeminiBrowserAgent::OnPageContextUpdated(web::WebState* web_state) {
   UpdateGeminiAvailability();
-
-  if (IsInGeminiLiveMode()) {
-    // Update page context for Gemini Live only when the user is not speaking,
-    // as when they start wording their query, the page context should be locked
-    // in.
-    if (processing_status_ == ios::provider::GeminiClientMode::kTranscribing) {
-      return;
-    }
-    if (UpdateLiveModeUIAndMaybeContext()) {
-      return;
-    }
-  }
-
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(web_state);
-  if (!tab_helper || !is_floaty_invoked_) {
+  if (IsInGeminiLiveMode() &&
+      processing_status_ == ios::provider::GeminiClientMode::kTranscribing) {
     return;
   }
-
-  GeminiPageContext* gemini_page_context = tab_helper->GetPartialPageContext();
-  PropagatePageContextToProvider(gemini_page_context);
+  UpdateLiveModeUI();
 }
 
 void GeminiBrowserAgent::OnGeminiTabHelperDestroyed(
@@ -1938,9 +2079,7 @@ void GeminiBrowserAgent::UpdateLiveModeUI() {
   if (!IsInGeminiLiveMode()) {
     return;
   }
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
+  GeminiTabHelper* tab_helper = GetActiveTabHelper();
   bool is_eligible =
       tab_helper && tab_helper->IsGeminiChatAvailableForWebState();
   ios::provider::SetLiveStopButtonHidden(!is_eligible);
@@ -1948,9 +2087,7 @@ void GeminiBrowserAgent::UpdateLiveModeUI() {
 
 bool GeminiBrowserAgent::UpdateLiveModeUIAndMaybeContext() {
   UpdateLiveModeUI();
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
+  GeminiTabHelper* tab_helper = GetActiveTabHelper();
   if (tab_helper && tab_helper->IsGeminiChatAvailableForWebState()) {
     // If the user is speaking (i.e., transcribing), we block page context
     // updates, to maintain the full context of the page that the user was on
@@ -1958,8 +2095,8 @@ bool GeminiBrowserAgent::UpdateLiveModeUIAndMaybeContext() {
     if (processing_status_ == ios::provider::GeminiClientMode::kTranscribing) {
       return true;
     }
-    UpdateFloatyWithPartialPageContext();
-    RequestPageContextGeneration();
+    [gemini_container_mediator_ updateFloatyWithPartialPageContext];
+
     return true;
   }
   return false;
@@ -2030,120 +2167,71 @@ void GeminiBrowserAgent::WillExitTabGrid() {
 
 #pragma mark - Private
 
-void GeminiBrowserAgent::RequestPageContextGeneration() {
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
-
-  if (tab_helper) {
-    tab_helper->GeneratePageContext(
-        base::BindRepeating(&GeminiBrowserAgent::OnPageContextGenerated,
-                            weak_factory_.GetWeakPtr()));
-  }
-
-  // Show page attachment UI chip every time the floaty is expanded.
-  ios::provider::RequestUIChange(
-      ios::provider::GeminiUIElementType::kContextAttachment);
-}
-
-void GeminiBrowserAgent::UpdateAttachedTabsForActiveWebState(
+void GeminiBrowserAgent::UpdateSharedTabsForActiveWebState(
     web::WebState* active_web_state) {
   if (!IsGeminiMultiTabContextEnabled()) {
     return;
   }
 
   if (!active_web_state) {
-    attached_tabs_.clear();
+    shared_tabs_.clear();
     return;
   }
 
   web::WebStateID new_active_id = active_web_state->GetUniqueIdentifier();
-  GeminiPageContext* active_context = GetAttachedPageContext(new_active_id);
+  GeminiPageContext* active_context = GetSharedPageContext(new_active_id);
   if (!active_context ||
       active_context.geminiPageContextAttachmentState !=
           ios::provider::GeminiPageContextAttachmentState::kAttached) {
-    attached_tabs_.clear();
+    shared_tabs_.clear();
   }
 }
 
-void GeminiBrowserAgent::PropagatePageContextToProvider(
+void GeminiBrowserAgent::SaveActivePageContextToSharedTabs(
     GeminiPageContext* active_page_context) {
-  if (!is_floaty_invoked_) {
+  if (!IsGeminiMultiTabContextEnabled()) {
+    return;
+  }
+
+  // Save the active page context to `shared_tabs_`. If we are on the tab
+  // grid, the active page context will be saved as `kBlocked` unless we have
+  // other tabs attached. This prevents the current tab from being erroneously
+  // showed as `kBlocked` when we open the Floaty on a different attached tab.
+  bool should_save_active_context =
+      !IsTabGridVisible() || !HasInactiveSharedTabs();
+  if (!should_save_active_context) {
     return;
   }
 
   web::WebState* active_web_state =
       browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
-  bool is_eligible =
-      tab_helper && tab_helper->IsGeminiChatAvailableForWebState();
-
-  // Handle programmatic blocking/detachment for ineligible or hidden pages.
-  if (!is_eligible) {
-    active_page_context.geminiPageContextComputationState =
-        ios::provider::GeminiPageContextComputationState::kBlocked;
-    active_page_context.geminiPageContextAttachmentState =
-        ios::provider::GetCurrentPageContextAttachmentState();
-    active_page_context.uniquePageContext = nullptr;
-  } else {
-    // Apply user settings.
-    ApplyUserPrefsToPageContext(active_page_context);
-
-    // Persists manual detachment across navigations. If the user explicitly
-    // detached the context via the paperclip UI, respect that choice over the
-    // default attached state.
-    if (active_page_context.geminiPageContextAttachmentState ==
-            ios::provider::GeminiPageContextAttachmentState::kAttached &&
-        ios::provider::GetCurrentPageContextAttachmentState() ==
-            ios::provider::GeminiPageContextAttachmentState::kDetached) {
-      active_page_context.geminiPageContextAttachmentState =
-          ios::provider::GeminiPageContextAttachmentState::kDetached;
-    }
+  if (!active_web_state) {
+    return;
   }
 
-  // Save the active page context to `attached_tabs`. If we are on the tab
-  // grid, the active page context will be saved as `kBlocked` unless we have
-  // other tabs attached. This prevents the current tab from being erroneously
-  // showed as `kBlocked` when we open the Floaty on a different attached tab.
-  bool should_save_active_context = !IsTabGridVisible() || !HasSharedTabs();
-  if (IsGeminiMultiTabContextEnabled() && active_web_state &&
-      should_save_active_context) {
-    SetAttachedPageContext(active_web_state->GetUniqueIdentifier(),
-                           active_page_context);
-  }
-
-  ios::provider::UpdateActivePageContext(active_page_context, GetSharedTabs());
+  SetSharedPageContext(active_web_state->GetUniqueIdentifier(),
+                       active_page_context);
 }
 
-NSArray<GeminiPageContext*>* GeminiBrowserAgent::GetSharedTabs() const {
-  NSMutableArray<GeminiPageContext*>* shared_tabs = [NSMutableArray array];
+NSArray<GeminiPageContext*>* GeminiBrowserAgent::GetInactiveSharedTabs() const {
+  NSMutableArray<GeminiPageContext*>* inactive_shared_tabs =
+      [NSMutableArray array];
   web::WebStateID active_web_state_id = GetActiveWebStateID();
 
-  for (const auto& [tab_id, context] : attached_tabs_) {
+  for (const auto& [tab_id, context] : shared_tabs_) {
     if (tab_id != active_web_state_id) {
-      [shared_tabs addObject:context];
+      [inactive_shared_tabs addObject:context];
     }
   }
-  return shared_tabs;
+  return inactive_shared_tabs;
 }
 
-bool GeminiBrowserAgent::HasSharedTabs() const {
-  if (attached_tabs_.size() > 1) {
+bool GeminiBrowserAgent::HasInactiveSharedTabs() const {
+  if (shared_tabs_.size() > 1) {
     return true;
   }
-  return !attached_tabs_.empty() &&
-         attached_tabs_.begin()->first != GetActiveWebStateID();
-}
-
-void GeminiBrowserAgent::UpdateFloatyWithPartialPageContext() {
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
-  if (tab_helper) {
-    GeminiPageContext* gemini_page_context =
-        tab_helper->GetPartialPageContext();
-    PropagatePageContextToProvider(gemini_page_context);
-  }
+  return !shared_tabs_.empty() &&
+         shared_tabs_.begin()->first != GetActiveWebStateID();
 }
 
 void GeminiBrowserAgent::PrepareFloatyToBeShown() {
@@ -2201,36 +2289,10 @@ GeminiPageContext* GeminiBrowserAgent::CreatePartialPageContext(
                                                      /*is_eligible=*/true);
 }
 
-void GeminiBrowserAgent::ApplyUserPrefsToPageContext(
-    GeminiPageContext* gemini_page_context) {
-  PrefService* pref_service = browser_->GetProfile()->GetPrefs();
-  if (!pref_service->GetBoolean(prefs::kIOSBWGPageContentSetting)) {
-    gemini_page_context.geminiPageContextAttachmentState =
-        ios::provider::GeminiPageContextAttachmentState::kUserDisabled;
-  } else {
-    // If page context is not disabled by the user, page context is always
-    // available and should be attached. Note page context is only partially
-    // available (e.g. title, url, favicon) while
-    // `GeminiPageContextComputationState` is pending.
-    gemini_page_context.geminiPageContextAttachmentState =
-        ios::provider::GeminiPageContextAttachmentState::kAttached;
-  }
-}
-
-void GeminiBrowserAgent::SetSessionCommandHandlers() {
-  id<SettingsCommands> settings_handler =
-      HandlerForProtocol(browser_->GetCommandDispatcher(), SettingsCommands);
-  id<GeminiCommands> gemini_handler =
-      HandlerForProtocol(browser_->GetCommandDispatcher(), GeminiCommands);
-
-  bwg_session_handler_.settingsHandler = settings_handler;
-  bwg_session_handler_.geminiHandler = gemini_handler;
-}
-
 void GeminiBrowserAgent::OnPageContentPrefChanged() {
   if (!browser_->GetProfile()->GetPrefs()->GetBoolean(
           prefs::kIOSBWGPageContentSetting)) {
-    attached_tabs_.clear();
+    shared_tabs_.clear();
   }
 
   if (IsInGeminiLiveMode() &&
@@ -2238,15 +2300,9 @@ void GeminiBrowserAgent::OnPageContentPrefChanged() {
     return;
   }
 
-  web::WebState* active_web_state =
-      browser_->GetWebStateList()->GetActiveWebState();
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(active_web_state);
-  if (!tab_helper) {
-    return;
+  if (is_floaty_invoked_) {
+    [gemini_container_mediator_ updateFloatyWithPartialPageContext];
   }
-
-  GeminiPageContext* gemini_page_context = tab_helper->GetPartialPageContext();
-  PropagatePageContextToProvider(gemini_page_context);
 
   // Trigger UI update for the attachment chip.
   ios::provider::RequestUIChange(
@@ -2261,43 +2317,39 @@ void GeminiBrowserAgent::OnMicrophonePrefChanged() {
   }
 }
 
-void GeminiBrowserAgent::OnPageContextGenerated(
-    GeminiPageContext* gemini_page_context) {
-  PropagatePageContextToProvider(gemini_page_context);
-}
-
-void GeminiBrowserAgent::OnViewStateChanged(
-    ios::provider::GeminiViewState view_state) {
-  UpdateLiveModeUI();
-
-  if (view_state == ios::provider::GeminiViewState::kExpanded) {
-    if (last_shown_view_state_ != ios::provider::GeminiViewState::kExpanded) {
-      PrepareFloatyToBeShown();
-    }
-    if (is_floaty_temporarily_hidden_) {
-      ForceShowFloatyIfInvoked();
-      is_hidden_by_keyboard_ = false;
-    }
-    RequestPageContextGeneration();
-  } else if (view_state == ios::provider::GeminiViewState::kCollapsed) {
-    ResetFullscreenDisabler();
-  } else if (view_state == ios::provider::GeminiViewState::kHidden) {
-    ResetFullscreenDisabler();
-
-    // TODO(crbug.com/517583120): Remove when the temporary actuation prototype
-    // is cleaned up.
-    if (IsGeminiActorEnabled()) {
-      if (actor::ActorService* actor_service =
-              actor::ActorServiceFactory::GetForProfile(
-                  browser_->GetProfile())) {
-        actor_service->StopAllTasks();
-      }
-    }
+bool GeminiBrowserAgent::HasGivenAllLivePermissions() const {
+  PrefService* prefs = browser_->GetProfile()->GetPrefs();
+  if (!prefs) {
+    return false;
   }
+
+  if (!gemini::DidUserConsentToGeminiLive(prefs) ||
+      (!gemini::DidGeminiLiveIntroPlay(prefs) &&
+       !ShouldSkipGeminiLiveIntro()) ||
+      !prefs->GetBoolean(prefs::kIOSGeminiLiveMicrophoneSetting)) {
+    return false;
+  }
+
+  return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] ==
+         AVAuthorizationStatusAuthorized;
 }
 
-void GeminiBrowserAgent::OnGeminiUIDidAppear() {
-  ResetFullscreenDisabler();
+void GeminiBrowserAgent::LogLiveSessionStartedMetrics() {
+  if (!live_session_start_time_.is_null()) {
+    return;
+  }
+  RecordLiveSessionStarted();
+  live_session_start_time_ = base::TimeTicks::Now();
+  live_turn_count_ = 0;
+}
+
+void GeminiBrowserAgent::SetSessionCommandHandlers() {
+  CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
+  gemini_container_mediator_.gatewayManager.sessionHandler.settingsHandler =
+      HandlerForProtocol(dispatcher, SettingsCommands);
+  gemini_container_mediator_.gatewayManager.sessionHandler.geminiHandler =
+      HandlerForProtocol(dispatcher, GeminiCommands);
 }
 
 web::WebStateID GeminiBrowserAgent::GetActiveWebStateID() const {
@@ -2307,24 +2359,17 @@ web::WebStateID GeminiBrowserAgent::GetActiveWebStateID() const {
                           : web::WebStateID();
 }
 
-GeminiTabHelper* GeminiBrowserAgent::GetActiveTabHelper(
-    web::WebState* web_state) const {
+GeminiTabHelper* GeminiBrowserAgent::GetActiveTabHelper() const {
   web::WebState* active_web_state =
       browser_->GetWebStateList()->GetActiveWebState();
-  if (active_web_state && active_web_state == web_state) {
-    GeminiTabHelper* tab_helper = GeminiTabHelper::FromWebState(web_state);
-    if (tab_helper) {
-      return tab_helper;
-    }
-  }
-  return nullptr;
+  return active_web_state ? GeminiTabHelper::FromWebState(active_web_state)
+                          : nullptr;
 }
 
 void GeminiBrowserAgent::RecordInvocationPageType() {
-  web::WebState* web_state = browser_->GetWebStateList()->GetActiveWebState();
   IOSGeminiInvocationPageType page_type =
       IOSGeminiInvocationPageType::kNoWebState;
-  GeminiTabHelper* tab_helper = GetActiveTabHelper(web_state);
+  GeminiTabHelper* tab_helper = GetActiveTabHelper();
   if (tab_helper) {
     page_type = tab_helper->GetCurrentPageType();
   }
@@ -2353,7 +2398,7 @@ void GeminiBrowserAgent::OnPersistTabContextLookupComplete(
 void GeminiBrowserAgent::RetrieveCachedPageContextForTab(
     web::WebStateID selected_tab,
     std::unique_ptr<optimization_guide::proto::PageContext> proto_context) {
-  GeminiPageContext* partial_context = GetAttachedPageContext(selected_tab);
+  GeminiPageContext* partial_context = GetSharedPageContext(selected_tab);
   if (!partial_context) {
     return;
   }
@@ -2452,7 +2497,7 @@ void GeminiBrowserAgent::GenerateFullPageContextForTab(
 void GeminiBrowserAgent::OnFullPageContextAvailableForSharedTab(
     web::WebStateID web_state_id,
     GeminiPageContext* full_page_context) {
-  GeminiPageContext* existing_context = GetAttachedPageContext(web_state_id);
+  GeminiPageContext* existing_context = GetSharedPageContext(web_state_id);
   // The tab was un-shared or closed before full page context became available.
   if (!existing_context) {
     return;
@@ -2461,16 +2506,24 @@ void GeminiBrowserAgent::OnFullPageContextAvailableForSharedTab(
   full_page_context.geminiPageContextAttachmentState =
       existing_context.geminiPageContextAttachmentState;
 
-  SetAttachedPageContext(web_state_id, full_page_context);
+  SetSharedPageContext(web_state_id, full_page_context);
+
+  // The fetch is asynchronous and can complete after the floaty was dismissed,
+  // e.g. when it was started by a tab switch. The provider is reset on
+  // dismissal and only accepts page context while the floaty is invoked, so
+  // only keep the refreshed context for the next invocation.
+  if (!is_floaty_invoked_) {
+    return;
+  }
 
   // Re-evaluate and push the updated state to the provider.
   web::WebState* active_web_state =
       browser_->GetWebStateList()->GetActiveWebState();
   if (active_web_state) {
     GeminiPageContext* active_page_context =
-        GetAttachedPageContext(active_web_state->GetUniqueIdentifier());
+        GetSharedPageContext(active_web_state->GetUniqueIdentifier());
     ios::provider::UpdateActivePageContext(active_page_context,
-                                           GetSharedTabs());
+                                           GetInactiveSharedTabs());
   }
 }
 
@@ -2490,12 +2543,13 @@ void GeminiBrowserAgent::DetachTabWithID(NSString* tab_id) {
   web::WebStateID active_web_state_id = GetActiveWebStateID();
   CHECK(detached_tab_id != active_web_state_id);
 
-  RemoveAttachedPageContext(detached_tab_id);
+  RemoveSharedPageContext(detached_tab_id);
   RecordGeminiTabDetached();
 
   GeminiPageContext* active_page_context =
-      GetAttachedPageContext(active_web_state_id);
-  ios::provider::UpdateActivePageContext(active_page_context, GetSharedTabs());
+      GetSharedPageContext(active_web_state_id);
+  ios::provider::UpdateActivePageContext(active_page_context,
+                                         GetInactiveSharedTabs());
 }
 
 void GeminiBrowserAgent::UpdateLocalTabAttachmentState(
@@ -2509,8 +2563,7 @@ void GeminiBrowserAgent::UpdateLocalTabAttachmentState(
   web::WebStateID attached_tab_id =
       web::WebStateID::FromSerializedValue(identifier_value);
 
-  if (GeminiPageContext* page_context =
-          GetAttachedPageContext(attached_tab_id)) {
+  if (GeminiPageContext* page_context = GetSharedPageContext(attached_tab_id)) {
     page_context.geminiPageContextAttachmentState = new_state;
     if (new_state ==
         ios::provider::GeminiPageContextAttachmentState::kAttached) {
@@ -2522,9 +2575,9 @@ void GeminiBrowserAgent::UpdateLocalTabAttachmentState(
   }
 }
 
-GeminiPageContext* GeminiBrowserAgent::GetAttachedPageContext(
+GeminiPageContext* GeminiBrowserAgent::GetSharedPageContext(
     web::WebStateID tab_id) const {
-  for (const auto& [id, context] : attached_tabs_) {
+  for (const auto& [id, context] : shared_tabs_) {
     if (id == tab_id) {
       return context;
     }
@@ -2532,19 +2585,18 @@ GeminiPageContext* GeminiBrowserAgent::GetAttachedPageContext(
   return nil;
 }
 
-void GeminiBrowserAgent::SetAttachedPageContext(
-    web::WebStateID tab_id,
-    GeminiPageContext* page_context) {
-  for (auto& [id, existing_context] : attached_tabs_) {
+void GeminiBrowserAgent::SetSharedPageContext(web::WebStateID tab_id,
+                                              GeminiPageContext* page_context) {
+  for (auto& [id, existing_context] : shared_tabs_) {
     if (id == tab_id) {
       existing_context = page_context;
       return;
     }
   }
-  attached_tabs_.emplace_back(tab_id, page_context);
+  shared_tabs_.emplace_back(tab_id, page_context);
 }
 
-void GeminiBrowserAgent::RemoveAttachedPageContext(web::WebStateID tab_id) {
-  std::erase_if(attached_tabs_,
+void GeminiBrowserAgent::RemoveSharedPageContext(web::WebStateID tab_id) {
+  std::erase_if(shared_tabs_,
                 [tab_id](const auto& pair) { return pair.first == tab_id; });
 }

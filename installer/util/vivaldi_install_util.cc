@@ -17,7 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/win/registry.h"
-#include "chrome/installer/util/util_constants.h"
+#include "installer/mini_installer/util/util_constants.h"
 
 #include "app/vivaldi_constants.h"
 #include "base/vivaldi_switches.h"

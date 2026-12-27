@@ -27,6 +27,9 @@
 #include "ui/message_center/public/cpp/notification.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/enterprise/reporting/extension_request/extension_request_notification_handler_android.h"
+#endif
 #include "chrome/browser/extensions/api/notifications/extension_notification_handler.h"
 #endif
 
@@ -41,6 +44,7 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/notifications/glic_actor_task_notification_handler.h"
 #include "chrome/browser/notifications/muted_notification_handler.h"
 #include "chrome/browser/notifications/screen_capture_notification_blocker.h"
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -90,6 +94,12 @@ NotificationDisplayServiceImpl::NotificationDisplayServiceImpl(Profile* profile)
     AddNotificationHandler(
         NotificationHandler::Type::EXTENSION,
         std::make_unique<extensions::ExtensionNotificationHandler>());
+#if BUILDFLAG(IS_ANDROID)
+    AddNotificationHandler(
+        NotificationHandler::Type::EXTENSION_REQUEST,
+        std::make_unique<
+            enterprise_reporting::ExtensionRequestNotificationHandler>());
+#endif
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -97,6 +107,11 @@ NotificationDisplayServiceImpl::NotificationDisplayServiceImpl(Profile* profile)
                            std::make_unique<SharingNotificationHandler>());
     AddNotificationHandler(NotificationHandler::Type::ANNOUNCEMENT,
                            std::make_unique<AnnouncementNotificationHandler>());
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+    AddNotificationHandler(
+        NotificationHandler::Type::GLIC_ACTOR_TASK,
+        std::make_unique<GlicActorTaskNotificationHandler>());
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
     auto screen_capture_blocker =
         std::make_unique<ScreenCaptureNotificationBlocker>(this);

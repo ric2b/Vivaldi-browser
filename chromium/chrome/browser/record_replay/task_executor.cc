@@ -8,8 +8,8 @@
 #include <string>
 
 #include "base/strings/stringprintf.h"
-//#include "chrome/browser/glic/public/glic_invoke_options.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_invoke_options.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/record_replay/core/browser/task_definition.pb.h"
 #include "components/tabs/public/tab_interface.h"

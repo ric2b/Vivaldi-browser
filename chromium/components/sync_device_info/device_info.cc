@@ -88,8 +88,10 @@ DeviceInfo::DeviceInfo(
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     GlicExperimentalTriggeringState glic_experimental_triggering_state,
     std::optional<int> glic_experimental_triggering_version,
+    base::flat_set<std::string> glic_experimental_triggering_capabilities,
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-    std::optional<std::string> android_os_build_fingerprint_prefix)
+    std::optional<std::string> android_os_build_fingerprint_prefix,
+    std::optional<PersonalContextInfo> personal_context_info)
     : guid_(guid),
       client_name_(client_name),
       chrome_version_(chrome_version),
@@ -116,13 +118,15 @@ DeviceInfo::DeviceInfo(
       desktop_to_ios_promo_receiving_enabled_(
           desktop_to_ios_promo_receiving_enabled),
       desktop_to_ios_promo_receiving_types_(
-          desktop_to_ios_promo_receiving_types) //,
+          desktop_to_ios_promo_receiving_types),
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
       glic_experimental_triggering_state_(glic_experimental_triggering_state),
       glic_experimental_triggering_version_(
-          glic_experimental_triggering_version) {}
+          glic_experimental_triggering_version),
+      glic_experimental_triggering_capabilities_(
+          std::move(glic_experimental_triggering_capabilities)),
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-      {}
+      personal_context_info_(std::move(personal_context_info)) {}
 
 DeviceInfo::DeviceInfo(const DeviceInfo& other) = default;
 
@@ -222,6 +226,11 @@ std::optional<int> DeviceInfo::glic_experimental_triggering_version() const {
 }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
+const base::flat_set<std::string>&
+DeviceInfo::glic_experimental_triggering_capabilities() const {
+  return glic_experimental_triggering_capabilities_;
+}
+
 const std::optional<std::string>& DeviceInfo::server_determined_model_name()
     const {
   return server_determined_model_name_;
@@ -234,6 +243,11 @@ const std::optional<DeviceInfo::SharingInfo>& DeviceInfo::sharing_info() const {
 const std::optional<DeviceInfo::PhoneAsASecurityKeyInfo>&
 DeviceInfo::paask_info() const {
   return paask_info_;
+}
+
+const std::optional<DeviceInfo::PersonalContextInfo>&
+DeviceInfo::personal_context_info() const {
+  return personal_context_info_;
 }
 
 const std::string& DeviceInfo::fcm_registration_token() const {
@@ -288,6 +302,11 @@ void DeviceInfo::set_glic_experimental_triggering_version(
 }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
+void DeviceInfo::set_glic_experimental_triggering_capabilities(
+    const base::flat_set<std::string>& capabilities) {
+  glic_experimental_triggering_capabilities_ = capabilities;
+}
+
 void DeviceInfo::set_sharing_info(
     const std::optional<SharingInfo>& sharing_info) {
   sharing_info_ = sharing_info;
@@ -296,6 +315,11 @@ void DeviceInfo::set_sharing_info(
 void DeviceInfo::set_paask_info(
     std::optional<PhoneAsASecurityKeyInfo>&& paask_info) {
   paask_info_ = std::move(paask_info);
+}
+
+void DeviceInfo::set_personal_context_info(
+    std::optional<PersonalContextInfo> personal_context_info) {
+  personal_context_info_ = std::move(personal_context_info);
 }
 
 void DeviceInfo::set_client_name(const std::string& client_name) {

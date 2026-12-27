@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/gmock_move_support.h"
@@ -115,19 +116,28 @@ FormFillingRequest CreateFormFillingRequest(
   return request;
 }
 
+// Creates an AttemptFormFillingToolRequest for testing.
+// `enqueued_click` defaults to true so that most tests can bypass the
+// pre-click enqueuing logic and test the core form filling behavior directly.
+// Tests that specifically verify the pre-click behavior (e.g. enqueuing click
+// and follow-up fill) should pass `false` explicitly.
 std::unique_ptr<ToolRequest> MakeAttemptFormFillingRequest(
     const tabs::TabInterface& tab,
-    std::vector<FormFillingRequest> requests) {
-  return std::make_unique<AttemptFormFillingToolRequest>(tab.GetHandle(),
-                                                         std::move(requests));
+    std::vector<FormFillingRequest> requests,
+    bool enqueued_click = true) {
+  return std::make_unique<AttemptFormFillingToolRequest>(
+      tab.GetHandle(), std::move(requests), enqueued_click);
 }
 
 std::unique_ptr<ToolRequest> MakeAttemptFormFillingRequest(
     const tabs::TabInterface& tab,
-    std::vector<PageTarget> trigger_fields) {
+    std::vector<PageTarget> trigger_fields,
+    bool enqueued_click = true) {
   return MakeAttemptFormFillingRequest(
-      tab, {CreateFormFillingRequest(RequestedData::kUnknown,
-                                     std::move(trigger_fields))});
+      tab,
+      {CreateFormFillingRequest(RequestedData::kUnknown,
+                                std::move(trigger_fields))},
+      enqueued_click);
 }
 
 // Gets the dom node or returns nullopt when the node id or document token
@@ -214,8 +224,6 @@ class AttemptFormFillingToolTest : public ActorToolsTest {
 
   void SetUpOnMainThread() override {
     ActorToolsTest::SetUpOnMainThread();
-    embedded_https_test_server().ServeFilesFromSourceDirectory(
-        "chrome/test/data");
     ASSERT_TRUE(embedded_https_test_server().Start());
 
     ON_CALL(mock_execution_engine(), GetActorFormFillingService())
@@ -314,66 +322,11 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest, GetSuggestionsAndFill) {
       FillSuggestions(
           _,
           ElementsAre(MakeActorFormFillingSelection(request.suggestions[0].id)),
-          _, _))
-      .WillOnce(RunOnceCallback<3>(""));
+          _))
+      .WillOnce(RunOnceCallback<2>(""));
 
   std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
       *active_tab(), {PageTarget(*address_home_line1)});
-  ActResultFuture result;
-  actor_task().Act(ToRequestList(action), result.GetCallback());
-  ExpectOkResult(result);
-}
-
-// Test that trigger_field_map_ is populated from tool requests and passed to
-// FillSuggestions.
-IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest, PopulatesTriggerFieldMap) {
-  const GURL url = embedded_https_test_server().GetURL(
-      "example.com", "/autofill/autofill_test_form.html");
-  ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
-  WaitForTabObservation();
-  std::optional<DomNode> address_home_line1 =
-      GetDomNodeOnPage(*main_frame(), "#ADDRESS_HOME_LINE1");
-  ASSERT_TRUE(address_home_line1);
-  std::optional<DomNode> phone_number =
-      GetDomNodeOnPage(*main_frame(), "#PHONE_HOME_WHOLE_NUMBER");
-  ASSERT_TRUE(phone_number);
-
-  autofill::FieldGlobalId field_id1(
-      autofill::LocalFrameToken(main_frame()->GetFrameToken().value()),
-      autofill::FieldRendererId(address_home_line1->node_id));
-  autofill::FieldGlobalId field_id2(
-      autofill::LocalFrameToken(main_frame()->GetFrameToken().value()),
-      autofill::FieldRendererId(phone_number->node_id));
-
-  PageTarget target1(*address_home_line1);
-  PageTarget target2(*phone_number);
-
-  base::flat_map<autofill::FieldGlobalId, PageTarget>
-      expected_trigger_field_map = {{field_id1, target1}, {field_id2, target2}};
-
-  autofill::ActorFormFillingRequest request;
-  autofill::ActorSuggestion suggestion;
-  suggestion.id = autofill::ActorSuggestionId(123);
-  suggestion.title = "My Address";
-  request.suggestions.push_back(suggestion);
-  std::vector<autofill::ActorFormFillingRequest> requests = {request};
-
-  EXPECT_CALL(mock_form_filling_service(), GetSuggestions)
-      .WillOnce(RunOnceCallback<2>(requests));
-
-  EXPECT_CALL(
-      mock_form_filling_service(),
-      FillSuggestions(
-          _,
-          ElementsAre(MakeActorFormFillingSelection(request.suggestions[0].id)),
-          Eq(expected_trigger_field_map), _))
-      .WillOnce(RunOnceCallback<3>(""));
-
-  std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
-      *active_tab(),
-      {CreateFormFillingRequest(RequestedData::kHomeAddress, {target1}),
-       CreateFormFillingRequest(RequestedData::kContactInformation,
-                                {target2})});
   ActResultFuture result;
   actor_task().Act(ToRequestList(action), result.GetCallback());
   ExpectOkResult(result);
@@ -417,8 +370,8 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest,
       FillSuggestions(
           _,
           ElementsAre(MakeActorFormFillingSelection(request.suggestions[0].id)),
-          _, _))
-      .WillOnce(RunOnceCallback<3>(expected_info));
+          _))
+      .WillOnce(RunOnceCallback<2>(expected_info));
 
   std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
       *active_tab(),
@@ -436,7 +389,6 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest,
 
   EXPECT_EQ(action_result.result->message, expected_info);
 }
-
 // Test that dialog events are forwarded to the form filling service.
 IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest, DialogEventsForwarding) {
   base::HistogramTester histogram_tester;
@@ -750,7 +702,7 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest, FillFails) {
       .WillOnce(RunOnceCallback<2>(requests));
 
   EXPECT_CALL(mock_form_filling_service(), FillSuggestions)
-      .WillOnce(RunOnceCallback<3>(
+      .WillOnce(RunOnceCallback<2>(
           base::unexpected(autofill::ActorFormFillingError::kOther)));
 
   std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
@@ -795,8 +747,8 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest, MultipleSuggestions) {
       FillSuggestions(
           _,
           ElementsAre(MakeActorFormFillingSelection(request.suggestions[1].id)),
-          _, _))
-      .WillOnce(RunOnceCallback<3>(""));
+          _))
+      .WillOnce(RunOnceCallback<2>(""));
 
   std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
       *active_tab(), {PageTarget(*address_home_line1)});
@@ -925,7 +877,8 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest,
 }
 
 // Test that when switches::kAttemptFormFillingToolSkipsUI is enabled, the
-// user is not asked to select a suggestion.
+// user is not asked to select a suggestion, and each form section is filled
+// before notifying suggestions selected.
 IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest, TestSkippingSelection) {
   base::test::ScopedCommandLine scoped_command_line;
   scoped_command_line.GetProcessCommandLine()->AppendSwitch(
@@ -939,32 +892,51 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolTest, TestSkippingSelection) {
       GetDomNodeOnPage(*main_frame(), "#ADDRESS_HOME_LINE1");
   ASSERT_TRUE(address_home_line1);
 
-  autofill::ActorFormFillingRequest request;
+  autofill::ActorFormFillingRequest request1;
   autofill::ActorSuggestion suggestion1;
   suggestion1.id = autofill::ActorSuggestionId(123);
   suggestion1.title = "My Address";
-  request.suggestions.push_back(suggestion1);
+  request1.suggestions.push_back(suggestion1);
+
+  autofill::ActorFormFillingRequest request2;
   autofill::ActorSuggestion suggestion2;
   suggestion2.id = autofill::ActorSuggestionId(456);
-  suggestion2.title = "Work Address";
-  request.suggestions.push_back(suggestion2);
-  std::vector<autofill::ActorFormFillingRequest> requests = {request};
+  suggestion2.title = "My Contact";
+  request2.suggestions.push_back(suggestion2);
+  autofill::ActorSuggestion suggestion3;
+  suggestion3.id = autofill::ActorSuggestionId(789);
+  suggestion3.title = "Work Contact";
+  request2.suggestions.push_back(suggestion3);
+
+  std::vector<autofill::ActorFormFillingRequest> requests = {request1,
+                                                             request2};
 
   EXPECT_CALL(mock_form_filling_service(), GetSuggestions)
       .WillOnce(RunOnceCallback<2>(requests));
 
   // RequestToShowAutofillSuggestions should not be shown but instead the
-  // first address is automatically selected.
+  // first suggestion is automatically selected for each section.
   EXPECT_CALL(mock_execution_engine(), RequestToShowAutofillSuggestions)
       .Times(0);
 
   EXPECT_CALL(
       mock_form_filling_service(),
+      FillForm(Ref(autofill_client()), 0,
+               MakeActorFormFillingSelection(request1.suggestions[0].id)));
+  EXPECT_CALL(
+      mock_form_filling_service(),
+      FillForm(Ref(autofill_client()), 1,
+               MakeActorFormFillingSelection(request2.suggestions[0].id)));
+
+  EXPECT_CALL(
+      mock_form_filling_service(),
       FillSuggestions(
           _,
-          ElementsAre(MakeActorFormFillingSelection(request.suggestions[0].id)),
-          _, _))
-      .WillOnce(RunOnceCallback<3>(""));
+          ElementsAre(
+              MakeActorFormFillingSelection(request1.suggestions[0].id),
+              MakeActorFormFillingSelection(request2.suggestions[0].id)),
+          _))
+      .WillOnce(RunOnceCallback<2>(""));
 
   std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
       *active_tab(), {PageTarget(*address_home_line1)});
@@ -1161,7 +1133,8 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolPreClickTest,
       .WillOnce(MoveArg<0>(&enqueued_click));
 
   std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
-      *active_tab(), {PageTarget(*address_home_line1)});
+      *active_tab(), {PageTarget(*address_home_line1)},
+      /*enqueued_click=*/false);
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(action)), result.GetCallback());
   ExpectOkResult(result);
@@ -1207,7 +1180,8 @@ IN_PROC_BROWSER_TEST_F(AttemptFormFillingToolNoPreClickTest,
           base::unexpected(autofill::ActorFormFillingError::kNoSuggestions)));
 
   std::unique_ptr<ToolRequest> action = MakeAttemptFormFillingRequest(
-      *active_tab(), {PageTarget(*address_home_line1)});
+      *active_tab(), {PageTarget(*address_home_line1)},
+      /*enqueued_click=*/false);
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(action)), result.GetCallback());
   ExpectErrorResult(

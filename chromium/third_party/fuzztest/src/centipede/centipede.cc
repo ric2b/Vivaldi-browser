@@ -111,6 +111,37 @@ std::vector<MutantRef> InputsToMutantRefs(const std::vector<ByteSpan>& inputs) {
   return mutants;
 }
 
+void SaveReproducer(const WorkDir& wd, std::string_view log_prefix,
+                    size_t input_idx, ByteSpan reproducer,
+                    const BatchResult& result) {
+  auto hash = Hash(reproducer);
+  auto crash_dir = wd.CrashReproducerDirPaths().MyShard();
+  FUZZTEST_CHECK_OK(RemoteMkdir(crash_dir));
+  std::string input_file_path = std::filesystem::path(crash_dir) / hash;
+  auto crash_metadata_dir = wd.CrashMetadataDirPaths().MyShard();
+  FUZZTEST_CHECK_OK(RemoteMkdir(crash_metadata_dir));
+  std::string crash_metadata_path_prefix =
+      std::filesystem::path(crash_metadata_dir) / hash;
+  FUZZTEST_LOG(INFO)
+      << log_prefix << "Detected crash-reproducing input:"
+      << "\nInput index    : " << input_idx
+      << "\nInput bytes    : " << AsPrintableString(reproducer, /*max_len=*/32)
+      << "\nExit code      : " << result.exit_code()
+      << "\nFailure        : " << result.failure_description()
+      << "\nSignature      : "
+      << AsPrintableString(AsByteSpan(result.failure_signature()),
+                           /*max_len=*/32)
+      << "\nSaving input to: " << input_file_path << "\nSaving crash"  //
+      << "\nmetadata to    : " << crash_metadata_path_prefix << ".*";
+  FUZZTEST_CHECK_OK(RemoteFileSetContents(input_file_path, reproducer));
+  FUZZTEST_CHECK_OK(
+      RemoteFileSetContents(absl::StrCat(crash_metadata_path_prefix, ".desc"),
+                            result.failure_description()));
+  FUZZTEST_CHECK_OK(
+      RemoteFileSetContents(absl::StrCat(crash_metadata_path_prefix, ".sig"),
+                            result.failure_signature()));
+}
+
 }  // namespace
 
 Centipede::Centipede(const Environment& env, CentipedeCallbacks& user_callbacks,
@@ -396,7 +427,11 @@ bool Centipede::ExecuteAndReportCrash(std::string_view binary,
                        << batch_result.failure_description();
     return true;
   }
-  if (stop_condition_.ShouldStop()) {
+  const bool can_report_without_reexecution =
+      input_vec.size() == 1 && !env_.persistent_mode &&
+      batch_result.IsInputFailure() && !stop_condition_.StopRequested() &&
+      batch_result.failure_description() != kExecutionFailurePerBatchTimeout;
+  if (stop_condition_.ShouldStop() && !can_report_without_reexecution) {
     FUZZTEST_LOG_FIRST_N(WARNING, 1)
         << "Crash found but the stop condition is met - not reporting further "
            "possibly related crashes.";
@@ -467,10 +502,12 @@ bool Centipede::RunBatch(
     success = ExecuteAndReportCrash(extra_binary, inputs, extra_batch_result) &&
               success;
   }
-  if (stop_condition_.EarlyStopRequested()) return false;
+  if (stop_condition_.StopRequested()) return false;
   if (!success && env_.exit_on_crash) {
     FUZZTEST_LOG(INFO) << "--exit_on_crash is enabled; exiting soon";
-    stop_condition_.RequestEarlyStop(EXIT_FAILURE);
+    stop_condition_.RequestStop(EXIT_FAILURE,
+                                "A crash was found in the test with "
+                                "--exit_on_crash set for the engine");
     return false;
   }
   bool batch_gained_new_coverage = false;
@@ -625,19 +662,25 @@ void Centipede::Rerun(std::vector<ByteArray> &to_rerun) {
   auto features_file = DefaultBlobFileWriterFactory(env_.riegeli);
   FUZZTEST_CHECK_OK(features_file->Open(features_file_path, "a"));
 
-  FUZZTEST_LOG(INFO) << to_rerun.size() << " inputs to rerun";
+  const int num_attempts = std::max(1, env_.replay_coverage_attempts);
+  FUZZTEST_LOG(INFO) << to_rerun.size() << " inputs to rerun across "
+                     << num_attempts << " attempt(s)";
   // Re-run all inputs for which we don't know their features.
   // Run in batches of at most env_.batch_size inputs each.
-  while (!to_rerun.empty()) {
+  for (int attempt = 0; attempt < num_attempts; ++attempt) {
     if (stop_condition_.ShouldStop()) break;
-    size_t batch_size = std::min(to_rerun.size(), env_.batch_size);
-    if (RunBatch(
-            InputsToMutantRefs({to_rerun.end() - batch_size, to_rerun.end()}),
-            nullptr, nullptr, features_file.get())) {
-      UpdateAndMaybeLogStats("rerun-old", 1);
+    BlobFileWriter* writer = (attempt == 0) ? features_file.get() : nullptr;
+    for (size_t i = 0; i < to_rerun.size(); i += env_.batch_size) {
+      if (stop_condition_.ShouldStop()) break;
+      const size_t batch_size = std::min(to_rerun.size() - i, env_.batch_size);
+      if (RunBatch(InputsToMutantRefs({to_rerun.begin() + i,
+                                       to_rerun.begin() + i + batch_size}),
+                   nullptr, nullptr, writer)) {
+        UpdateAndMaybeLogStats("rerun-old", 1);
+      }
     }
-    to_rerun.resize(to_rerun.size() - batch_size);
   }
+  to_rerun.clear();
 }
 
 void Centipede::GenerateCoverageReport(std::string_view filename_annotation,
@@ -1017,7 +1060,7 @@ void Centipede::ReportCrash(std::string_view binary,
   if (batch_result.IsSkippedTest()) {
     log_execution_failure("Skipped Test: ");
     FUZZTEST_LOG(INFO) << "Requesting early stop due to skipped test.";
-    stop_condition_.RequestEarlyStop(EXIT_SUCCESS);
+    stop_condition_.RequestStop(EXIT_SUCCESS, "The test was skipped");
     return;
   }
 
@@ -1025,13 +1068,13 @@ void Centipede::ReportCrash(std::string_view binary,
     log_execution_failure("Test Setup Failure: ");
     FUZZTEST_LOG(INFO)
         << "Requesting early stop due to setup failure in the test.";
-    stop_condition_.RequestEarlyStop(EXIT_FAILURE);
+    stop_condition_.RequestStop(EXIT_FAILURE, "Setup failed in the test");
     return;
   }
 
-  // Skip reporting only if RequestEarlyStop is called - still reporting if time
+  // Skip reporting only if RequestStop is called - still reporting if time
   // limit is reached.
-  if (stop_condition_.EarlyStopRequested()) return;
+  if (stop_condition_.StopRequested()) return;
 
   if (++num_crashes_ > env_.max_num_crash_reports) return;
 
@@ -1048,6 +1091,17 @@ void Centipede::ReportCrash(std::string_view binary,
         << log_prefix
         << "Failure applies to entire batch: not executing inputs "
            "one-by-one, trying to find the reproducer";
+    return;
+  }
+
+  if (input_vec.size() == 1 && !env_.persistent_mode &&
+      batch_result.IsInputFailure()) {
+    FUZZTEST_LOG(INFO)
+        << log_prefix
+        << "Single-input batch in non-persistent mode; skipping re-execution "
+           "and saving the reproducer directly.";
+    SaveReproducer(wd_, log_prefix, /*input_idx=*/0, input_vec[0],
+                   batch_result);
     return;
   }
 
@@ -1074,44 +1128,23 @@ void Centipede::ReportCrash(std::string_view binary,
   FUZZTEST_LOG(INFO)
       << log_prefix
       << "Executing inputs one-by-one, trying to find the reproducer";
+  const size_t max_attempts = std::max<size_t>(1, env_.replay_crash_attempts);
   for (auto input_idx : input_idxs_to_try) {
     if (stop_condition_.ShouldStop()) break;
     const auto one_input = input_vec[input_idx];
-    BatchResult one_input_batch_result;
-    if (!user_callbacks_.Execute(binary, {one_input}, one_input_batch_result) &&
-        one_input_batch_result.IsInputFailure() &&
-        one_input_batch_result.failure_signature() ==
-            batch_result.failure_signature() &&
-        !stop_condition_.ShouldStop()) {
-      auto hash = Hash(one_input);
-      auto crash_dir = wd_.CrashReproducerDirPaths().MyShard();
-      FUZZTEST_CHECK_OK(RemoteMkdir(crash_dir));
-      std::string input_file_path = std::filesystem::path(crash_dir) / hash;
-      auto crash_metadata_dir = wd_.CrashMetadataDirPaths().MyShard();
-      FUZZTEST_CHECK_OK(RemoteMkdir(crash_metadata_dir));
-      std::string crash_metadata_path_prefix =
-          std::filesystem::path(crash_metadata_dir) / hash;
-      FUZZTEST_LOG(INFO)
-          << log_prefix << "Detected crash-reproducing input:"
-          << "\nInput index    : " << input_idx << "\nInput bytes    : "
-          << AsPrintableString(one_input, /*max_len=*/32)
-          << "\nExit code      : " << one_input_batch_result.exit_code()
-          << "\nFailure        : "
-          << one_input_batch_result.failure_description()
-          << "\nSignature      : "
-          << AsPrintableString(
-                 AsByteSpan(one_input_batch_result.failure_signature()),
-                 /*max_len=*/32)
-          << "\nSaving input to: " << input_file_path << "\nSaving crash"  //
-          << "\nmetadata to    : " << crash_metadata_path_prefix << ".*";
-      FUZZTEST_CHECK_OK(RemoteFileSetContents(input_file_path, one_input));
-      FUZZTEST_CHECK_OK(RemoteFileSetContents(
-          absl::StrCat(crash_metadata_path_prefix, ".desc"),
-          one_input_batch_result.failure_description()));
-      FUZZTEST_CHECK_OK(RemoteFileSetContents(
-          absl::StrCat(crash_metadata_path_prefix, ".sig"),
-          one_input_batch_result.failure_signature()));
-      return;
+    for (size_t attempt = 0; attempt < max_attempts; ++attempt) {
+      if (stop_condition_.ShouldStop()) break;
+      BatchResult one_input_batch_result;
+      if (!user_callbacks_.Execute(binary, {one_input},
+                                   one_input_batch_result) &&
+          one_input_batch_result.IsInputFailure() &&
+          one_input_batch_result.failure_signature() ==
+              batch_result.failure_signature() &&
+          !stop_condition_.ShouldStop()) {
+        SaveReproducer(wd_, log_prefix, input_idx, one_input,
+                       one_input_batch_result);
+        return;
+      }
     }
   }
 

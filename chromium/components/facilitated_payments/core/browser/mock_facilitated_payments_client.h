@@ -74,7 +74,7 @@ class MockFacilitatedPaymentsClient : public FacilitatedPaymentsClient {
                std::unique_ptr<FacilitatedPaymentsAppInfoList> app_suggestions,
                base::OnceCallback<void(SelectedFopData)>),
               (override));
-  MOCK_METHOD(void, ShowProgressScreen, (), (override));
+  MOCK_METHOD(void, ShowProgressScreen, (ProgressScreenType), (override));
   MOCK_METHOD(void, ShowErrorScreen, (), (override));
   MOCK_METHOD(void, DismissPrompt, (), (override));
   MOCK_METHOD(void,
@@ -97,13 +97,16 @@ class MockFacilitatedPaymentsClient : public FacilitatedPaymentsClient {
                base::OnceCallback<void()> on_declined),
               (override));
   MOCK_METHOD(void, ShowPixAccountLinkingSuccessScreen, (), (override));
-
   MOCK_METHOD(void,
               ShowAccountLinkingPrompt,
               (const AccountLinkingParams& params,
                base::OnceCallback<void()> on_accepted,
                base::OnceCallback<void()> on_declined,
                base::OnceCallback<void()> on_dismissed),
+              (override));
+  MOCK_METHOD(void,
+              ShowAccountLinkingFailureNotification,
+              (FacilitatedPaymentsType),
               (override));
   MOCK_METHOD(bool, HasScreenlockOrBiometricSetup, (), (override));
   MOCK_METHOD(bool, IsInChromeCustomTabMode, (), (override));

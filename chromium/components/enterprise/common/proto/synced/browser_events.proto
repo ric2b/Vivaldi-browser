@@ -10,6 +10,7 @@ package chrome.cros.reporting.proto;
 // ${COPYBARA_DATAPOL_IMPORT}
 
 import "components/safe_browsing/core/common/proto/csd.proto";
+import "third_party/metrics_proto/histogram_event.proto";
 
 option optimize_for = LITE_RUNTIME;
 
@@ -62,6 +63,15 @@ message CrowdstrikeAgent {
 message SecurityAgent {
   oneof agent {
     CrowdstrikeAgent crowdstrike = 100;
+  }
+}
+
+// Represents the entity that initiated the event.
+message EventInitiatorInfo {
+  oneof initiator {
+    // Populated when the event was driven by a Chrome extension.
+    safe_browsing.ExtensionTelemetryReportRequest.ExtensionInfo
+        chrome_extension = 1;
   }
 }
 
@@ -210,7 +220,8 @@ message TriggeredRuleInfo {
     WARN = 2;
     BLOCK = 3;
     FORCE_SAVE_TO_CLOUD = 4;
-    KEEP_IN_MANAGED_CHROME = 5;
+    JUSTIFICATION_REQUIRED = 5;
+    KEEP_IN_MANAGED_CHROME = 6;
   }
 
   Action action = 5;
@@ -610,7 +621,7 @@ enum DataTransferEventTrigger {
   MOUSE_ACTION = 10;
 }
 
-// Next ID: 22.
+// Next ID: 23.
 message SafeBrowsingInterstitialEvent {
   reserved 2, 6, 8, 9, 10, 11, 12, 13, 15;
 
@@ -679,6 +690,15 @@ message SafeBrowsingInterstitialEvent {
   // The referrers of the webpage that sent the user to the url that triggered
   // the event.
   repeated UrlInfo referrers = 21;
+
+  // The title of the tab when the interstitial event is logged.
+  string tab_title = 22
+      // copybara:datapol_begin
+      // [
+      //   (datapol.semantic_type) = ST_USER_CONTENT
+      // ]
+      // copybara:datapol_end
+      ;
 }
 
 // A DLP (Data Loss Prevention) event where sensitive data may have leaked.
@@ -1280,7 +1300,7 @@ message BrowserCrashEvent {
   repeated SecurityAgent security_agents = 7;
 }
 
-// Next ID: 15.
+// Next ID: 16.
 message UrlFilteringInterstitialEvent {
   // Top level URL that triggers this interstitial.
   string url = 1;
@@ -1351,6 +1371,13 @@ message UrlFilteringInterstitialEvent {
   // The total scan time in milliseconds on the server side before reporting
   // this event.
   int64 server_scan_latency_millis = 14;
+
+  // The title of the tab when the interstitial event is logged.
+  string tab_title = 15
+      // copybara:datapol_begin
+      // [(datapol.semantic_type) = ST_USER_CONTENT]
+      // copybara:datapol_end
+      ;
 }
 
 // Next ID: 5
@@ -1386,6 +1413,8 @@ message ExtensionTelemetryEvent {
 // Event sent when a user navigates to a URL.
 // Next ID: 7
 message UrlNavigationEvent {
+  reserved 5;
+
   // Tab URL of the navigation.
   UrlInfo url_info = 1;
 
@@ -1412,13 +1441,12 @@ message UrlNavigationEvent {
       // ]
       // copybara:datapol_end
       ;
-
-  // Security agent installed on the device
-  repeated SecurityAgent security_agents = 5;
 }
 
 // Event for suspicious site visits.
 message SuspiciousURLEvent {
+  reserved 5;
+
   // Tab URL of the navigation.
   UrlInfo url_info = 1;
 
@@ -1439,9 +1467,6 @@ message SuspiciousURLEvent {
       // ]
       // copybara:datapol_end
       ;
-
-  // Security agent installed on the device
-  repeated SecurityAgent security_agents = 5;
 }
 
 message TelomereEvent {
@@ -1469,4 +1494,9 @@ message BrowserLaunchEvent {
 
   // List of CLI switch keys used to launch the browser.
   repeated string command_line_switch_keys = 2;
+}
+
+message BrowserHistogramEvent {
+  // List of Histogram events in the exact same format as UMA.
+  repeated metrics.HistogramEventProto histograms = 1;
 }

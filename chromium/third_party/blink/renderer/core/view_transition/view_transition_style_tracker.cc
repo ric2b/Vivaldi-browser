@@ -545,6 +545,7 @@ ViewTransitionStyleTracker::ViewTransitionStyleTracker(
     InvalidateHitTestingCache();
     InvalidateStyleAndCompositing();
     view_transition_names_.clear();
+    scope_tag_ = g_null_atom;
   }
 }
 
@@ -1167,8 +1168,10 @@ void ViewTransitionStyleTracker::CaptureResolved() {
 
 VectorOf<Element> ViewTransitionStyleTracker::GetTransitioningElements() const {
   // In stable states, we don't have transitioning elements.
-  if (state_ == State::kIdle || state_ == State::kCaptured)
+  if (state_ == State::kIdle || state_ == State::kCaptured ||
+      state_ == State::kFinished) {
     return {};
+  }
 
   VectorOf<Element> result;
   for (auto& entry : element_data_map_) {
@@ -1368,6 +1371,7 @@ void ViewTransitionStyleTracker::EndTransition() {
   pending_transition_element_names_.clear();
   set_element_sequence_id_ = 0;
   view_transition_names_.clear();
+  scope_tag_ = g_null_atom;
   is_root_transitioning_ = false;
 }
 
@@ -1482,15 +1486,26 @@ PseudoElement* ViewTransitionStyleTracker::CreatePseudoElement(
 bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
   DCHECK_GE(document_->Lifecycle().GetState(),
             DocumentLifecycle::kPrePaintClean);
+  CHECK_NE(state_, State::kFinished);
+
   // Abort if the originating element is not there.
   Element* scope = OriginatingElement();
   if (!scope) {
     return false;
   }
 
-  if (!DynamicTo<LayoutBox>(scope->GetLayoutObject())) {
-    // If we have any view transition elements, while not having a layout box
-    // for the scoped element, we should abort. Target elements are only set
+  const LayoutObject* layout_object = scope->GetLayoutObject();
+  bool is_element_scoped = element_ && element_ != document_->documentElement();
+  bool has_valid_layout =
+      is_element_scoped
+          ? (layout_object && layout_object->ShouldApplyLayoutContainment())
+          : IsA<LayoutBox>(layout_object);
+  if (!has_valid_layout) {
+    if (is_element_scoped) {
+      return false;
+    }
+    // If we have any view transition elements, while not having a valid layout
+    // for the document element, we should abort. Target elements are only set
     // on the current phase of the animation, so it means that the scope's
     // layout object changed in this phase.
     for (auto& entry : element_data_map_) {

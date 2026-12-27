@@ -13,12 +13,12 @@
 #include "content/public/test/test_content_client.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/webui/resource_path.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(LOAD_WEBUI_FROM_DISK)
 #include "base/command_line.h"
 #include "content/public/common/content_switches.h"
-#include "ui/base/webui/resource_path.h"
 #endif
 
 namespace content {
@@ -44,16 +44,17 @@ class TestClient : public TestContentClient {
     return std::u16string();
   }
 
-  base::RefCountedMemory* GetDataResourceBytes(int resource_id) override {
-    base::RefCountedStaticMemory* bytes = nullptr;
+  scoped_refptr<base::RefCountedMemory> GetDataResourceBytes(
+      int resource_id) override {
+    scoped_refptr<base::RefCountedMemory> bytes;
     if (resource_id == kDummyDefaultResourceId) {
-      bytes = new base::RefCountedStaticMemory(
+      bytes = base::MakeRefCounted<base::RefCountedStaticMemory>(
           base::byte_span_with_nul_from_cstring(kDummyDefaultResource));
     } else if (resource_id == kDummyResourceId) {
-      bytes = new base::RefCountedStaticMemory(
+      bytes = base::MakeRefCounted<base::RefCountedStaticMemory>(
           base::byte_span_with_nul_from_cstring(kDummyResource));
     } else if (resource_id == kDummyJSResourceId) {
-      bytes = new base::RefCountedStaticMemory(
+      bytes = base::MakeRefCounted<base::RefCountedStaticMemory>(
           base::byte_span_with_nul_from_cstring(kDummyJSResource));
     }
     return bytes;
@@ -178,6 +179,30 @@ TEST_F(WebUIDataSourceTest, NamedResource) {
   source()->AddResourcePath("foobar", kDummyResourceId);
   StartDataRequest("foobar", base::BindOnce(&NamedResourceFoobarCallback));
   StartDataRequest("strings.js", base::BindOnce(&NullCallback));
+}
+
+TEST_F(WebUIDataSourceTest, AddResourcePathsPreservesOverwriteSemantics) {
+  constexpr webui::ResourcePath kInitialResources[] = {
+      {"same-batch.js", kDummyResourceId},
+      {"a.js", kDummyResourceId},
+      {"same-batch.js", kDummyJSResourceId},
+      {"across-batches.js", kDummyResourceId},
+  };
+  constexpr webui::ResourcePath kOverridingResources[] = {
+      {"across-batches.js", kDummyJSResourceId},
+      {"existing.js", kDummyJSResourceId},
+  };
+  source()->AddResourcePath("existing.js", kDummyResourceId);
+
+  source()->AddResourcePaths(kInitialResources);
+  source()->AddResourcePaths(kOverridingResources);
+
+  const auto& resource_map = source()->path_to_idr_map();
+  EXPECT_EQ(4u, resource_map.size());
+  EXPECT_EQ(kDummyResourceId, resource_map.at("a.js"));
+  EXPECT_EQ(kDummyJSResourceId, resource_map.at("across-batches.js"));
+  EXPECT_EQ(kDummyJSResourceId, resource_map.at("existing.js"));
+  EXPECT_EQ(kDummyJSResourceId, resource_map.at("same-batch.js"));
 }
 
 void NamedResourceWithQueryStringCallback(
@@ -461,12 +486,73 @@ TEST_F(WebUIDataSourceTest, SetCrossOriginPolicyValues) {
   EXPECT_EQ("same-origin", url_data_source->GetCrossOriginResourcePolicy());
 }
 
+TEST_F(WebUIDataSourceTest, AccessControlAllowOrigin) {
+  URLDataSource* url_data_source = source()->source();
+
+  // Default is empty.
+  EXPECT_EQ("", url_data_source->GetAccessControlAllowOriginForOrigin(
+                    "chrome-untrusted://foo"));
+
+  // Add specific origin.
+  source()->AddAccessControlAllowOrigin(
+      url::Origin::Create(GURL("chrome-untrusted://foo")));
+  EXPECT_EQ("chrome-untrusted://foo",
+            url_data_source->GetAccessControlAllowOriginForOrigin(
+                "chrome-untrusted://foo"));
+  EXPECT_EQ("", url_data_source->GetAccessControlAllowOriginForOrigin(
+                    "chrome-untrusted://bar"));
+
+  // Set allow all origins.
+  source()->SetAllowAllOrigins(true);
+  EXPECT_EQ("*", url_data_source->GetAccessControlAllowOriginForOrigin(
+                     "chrome-untrusted://foo"));
+  EXPECT_EQ("*", url_data_source->GetAccessControlAllowOriginForOrigin(
+                     "chrome-untrusted://bar"));
+
+  // Disabling allow all origins falls back to explicitly added origins.
+  source()->SetAllowAllOrigins(false);
+  EXPECT_EQ("chrome-untrusted://foo",
+            url_data_source->GetAccessControlAllowOriginForOrigin(
+                "chrome-untrusted://foo"));
+  EXPECT_EQ("", url_data_source->GetAccessControlAllowOriginForOrigin(
+                    "chrome-untrusted://bar"));
+}
+
 TEST_F(WebUIDataSourceTest, GetOrigin) {
   CreateDataSource("host");
   EXPECT_EQ(source()->GetOrigin(), url::Origin::Create(GURL("chrome://host")));
   CreateDataSource("chrome-untrusted://host/");
   EXPECT_EQ(source()->GetOrigin(),
             url::Origin::Create(GURL("chrome-untrusted://host")));
+}
+
+TEST_F(WebUIDataSourceTest, ShouldServiceRequest) {
+  CreateDataSource("host");
+  URLDataSource* chrome_source = source()->source();
+  EXPECT_TRUE(
+      chrome_source->ShouldServiceRequest(GURL("chrome://host/"), nullptr, -1));
+  EXPECT_FALSE(chrome_source->ShouldServiceRequest(GURL("devtools://host/"),
+                                                   nullptr, -1));
+  // TODO(https://crbug.com/562108905): URLDataSource currently allows both
+  // chrome: and chrome-untrusted: requests by default. We should tighten this
+  // to only allow the matching scheme.
+  EXPECT_TRUE(chrome_source->ShouldServiceRequest(
+      GURL("chrome-untrusted://host/"), nullptr, -1));
+  EXPECT_FALSE(
+      chrome_source->ShouldServiceRequest(GURL("https://host/"), nullptr, -1));
+
+  CreateDataSource("chrome-untrusted://host/");
+  URLDataSource* untrusted_source = source()->source();
+  EXPECT_TRUE(untrusted_source->ShouldServiceRequest(
+      GURL("chrome-untrusted://host/"), nullptr, -1));
+  // TODO(https://crbug.com/562108905): Tighten this to only allow the matching
+  // scheme.
+  EXPECT_TRUE(untrusted_source->ShouldServiceRequest(GURL("chrome://host/"),
+                                                     nullptr, -1));
+  EXPECT_FALSE(untrusted_source->ShouldServiceRequest(GURL("devtools://host/"),
+                                                      nullptr, -1));
+  EXPECT_FALSE(untrusted_source->ShouldServiceRequest(GURL("https://host/"),
+                                                      nullptr, -1));
 }
 
 #if BUILDFLAG(LOAD_WEBUI_FROM_DISK)

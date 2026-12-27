@@ -21,3 +21,10 @@
 
 # VB-125617
 - FeedbackSurveysEnabled
+
+# Chromium UpgradeDetector not used by Vivaldi updater
+- RelaunchFastIfOutdated
+- RelaunchNotification
+- RelaunchNotificationPeriod
+- RelaunchWindow
+- UpdateOnZeroWindowEnabled

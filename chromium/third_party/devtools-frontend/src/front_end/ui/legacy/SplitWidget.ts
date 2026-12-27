@@ -6,7 +6,7 @@
 
 import * as Common from '../../core/common/common.js';
 import * as Platform from '../../core/platform/platform.js';
-import * as Geometry from '../../models/geometry/geometry.js';
+import * as Geometry from '../geometry/geometry.js';
 import * as VisualLogging from '../visual_logging/visual_logging.js';
 
 import * as ARIAUtils from './ARIAUtils.js';
@@ -16,7 +16,11 @@ import {ToolbarButton} from './Toolbar.js';
 import {type AnyWidget, registerWidgetConfig, Widget, widgetConfig, WidgetElement} from './Widget.js';
 import {Events as ZoomManagerEvents, ZoomManager} from './ZoomManager.js';
 
-export class SplitWidget extends Common.ObjectWrapper.eventMixin<EventTypes, typeof Widget>(Widget) {
+const SplitWidgetBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof Widget> = Common.ObjectWrapper.eventMixin(
+    Widget,
+);
+
+export class SplitWidget extends SplitWidgetBase {
   #sidebarElement: HTMLElement;
   #mainElement: HTMLElement;
   #resizerElement: HTMLElement;
@@ -77,7 +81,14 @@ export class SplitWidget extends Common.ObjectWrapper.eventMixin<EventTypes, typ
     const mainSlot = this.#mainElement.createChild('slot');
     mainSlot.name = 'main';
     mainSlot.addEventListener('slotchange', (_: Event) => {
-      const assignedNode = mainSlot.assignedNodes()[0];
+      const assignedNode = mainSlot.assignedNodes().find(node => {
+        const widget = node instanceof HTMLElement ? Widget.get(node) : null;
+        if (widget) {
+          return widget === this.#mainWidget || widget.isShowing();
+        }
+        return node instanceof HTMLElement && !node.classList.contains('hidden');
+      }) ??
+          mainSlot.assignedNodes()[0];
       const widget = assignedNode instanceof HTMLElement ? Widget.getOrCreateWidget(assignedNode) : null;
       if (widget && widget !== this.#mainWidget) {
         this.setMainWidget(widget);
@@ -86,7 +97,14 @@ export class SplitWidget extends Common.ObjectWrapper.eventMixin<EventTypes, typ
     const sidebarSlot = this.#sidebarElement.createChild('slot');
     sidebarSlot.name = 'sidebar';
     sidebarSlot.addEventListener('slotchange', (_: Event) => {
-      const assignedNode = sidebarSlot.assignedNodes()[0];
+      const assignedNode = sidebarSlot.assignedNodes().find(node => {
+        const widget = node instanceof HTMLElement ? Widget.get(node) : null;
+        if (widget) {
+          return widget === this.#sidebarWidget || widget.isShowing();
+        }
+        return node instanceof HTMLElement && !node.classList.contains('hidden');
+      }) ??
+          sidebarSlot.assignedNodes()[0];
       const widget = assignedNode instanceof HTMLElement ? Widget.getOrCreateWidget(assignedNode) : null;
       if (widget && widget !== this.#sidebarWidget) {
         this.setSidebarWidget(widget);
@@ -884,7 +902,8 @@ export class SplitWidget extends Common.ObjectWrapper.eventMixin<EventTypes, typ
 }
 
 export class SplitWidgetElement extends WidgetElement<SplitWidget> {
-  static readonly observedAttributes = ['direction', 'sidebar-position', 'sidebar-initial-size', 'sidebar-visibility'];
+  static readonly observedAttributes: string[] =
+      ['direction', 'sidebar-position', 'sidebar-initial-size', 'sidebar-visibility'];
 
   constructor() {
     super();

@@ -63,7 +63,7 @@ const wchar_t kUpdateNotifierOldAutorunName[] = L"Vivaldi Update Notifier";
 bool g_start_browser_after_install = false;
 bool g_silent_install = false;
 
-constexpr base::win::i18n::LanguageSelector::LangToOffset
+constexpr base::i18n::LanguageSelector::LangToOffset
     kLanguageOffsetPairs[] = {
 #define HANDLE_LANGUAGE(l_, o_) {L## #l_, o_},
         DO_LANGUAGES

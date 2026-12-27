@@ -43,17 +43,18 @@ UIViewController<ChromeLensOverlay>* NewChromeLensOverlay(
   return nil;
 }
 
-UIViewController<ChromeLensOverlay>* NewChromeLensOverlay(
-    LensImageSource* imageSource,
-    LensConfiguration* config,
-    NSArray<UIAction*>* additionalMenuItems) {
-  // Lens is not supported in Chromium.
-  return nil;
-}
-
 bool IsLensSupported() {
   // Lens is not supported in Chromium.
   return false;
+}
+
+std::optional<std::string> GenerateLensSapisidHash(
+    const std::string& email,
+    const std::string& sapisid_cookie,
+    const std::string& origin,
+    base::Time timestamp) {
+  // Lens identity delegation is not supported in Chromium.
+  return std::nullopt;
 }
 
 }  // namespace provider

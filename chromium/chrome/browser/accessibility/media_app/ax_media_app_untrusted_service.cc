@@ -25,7 +25,7 @@
 #include "chrome/browser/ash/accessibility/accessibility_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/screen_ai/public/optical_character_recognizer.h"
-#include "chrome/browser/ui/browser.h"         // nogncheck crbug.com/40147906
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"  // nogncheck crbug.com/40147906
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/strings/grit/components_strings.h"
@@ -1312,7 +1312,13 @@ void AXMediaAppUntrustedService::OnPageOcred(
           // TODO(b/319536234): Validate tree ID.
           // !tree_update.has_tree_data ||
           // ui::AXTreeIDUnknown() == tree_update.tree_data.tree_id ||
-          ui::kInvalidAXNodeID == tree_update.root_id)) {
+          ui::kInvalidAXNodeID == tree_update.root_id) &&
+      mojo::IsInMessageDispatch()) {
+    mojo::ReportBadMessage("OnPageOcred() bad tree update from Screen AI.");
+    return;
+  }
+  if (!tree_update.HasValidAXNodeIDsFromRenderer() &&
+      mojo::IsInMessageDispatch()) {
     mojo::ReportBadMessage("OnPageOcred() bad tree update from Screen AI.");
     return;
   }

@@ -19,6 +19,7 @@
 #include "app/vivaldi_apptools.h"
 #include "app/vivaldi_version_info.h"
 #include "browser/ad_blocker/adblock_rule_service_factory.h"
+#include "browser/chrome_webstore/chrome_webstore_injection_provider.h"
 #include "browser/kagi_token/kagi_token_cookie_listener.h"
 #include "browser/removed_partners_tracker.h"
 #include "calendar/calendar_model_loaded_observer.h"
@@ -165,6 +166,7 @@ void VivaldiInitProfile(Profile* profile) {
     adblock_filter::RuleServiceFactory::GetForBrowserContext(profile);
     content_injection::ServiceFactory::GetForBrowserContext(profile);
     page_actions::ServiceFactory::GetForBrowserContext(profile);
+    vivaldi::ChromeWebStoreInjectionProvider::CreateForBrowserContext(profile);
 
     vivaldi::NotesModel* notes_model =
         vivaldi::NotesModelFactory::GetForBrowserContext(profile);

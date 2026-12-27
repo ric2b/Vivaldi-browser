@@ -10,7 +10,7 @@ const UIStrings = {
   /**
    * @description Text to display to user while a calibration process is running.
    */
-  runningCalibration: 'Running CPU calibration, please do not leave this tab or close DevTools.',
+  runningCalibration: 'Running CPU calibration, don’t leave this tab or close DevTools',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/mobile_throttling/CalibrationController.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -223,6 +223,7 @@ export class CalibrationController {
           this.#result = {
             low: PanelsCommon.CPUThrottlingOption.CalibrationError.DEVICE_TOO_WEAK,
             mid: PanelsCommon.CPUThrottlingOption.CalibrationError.DEVICE_TOO_WEAK,
+            actualScore,
           };
           return;
         }
@@ -249,6 +250,8 @@ export class CalibrationController {
       const mid = yield* find(midScore, r - r / 4, r + r / 4);
       this.#result.mid = mid;
     }
+
+    this.#result.actualScore = actualScore;
 
     yield {progress: 1};
   }

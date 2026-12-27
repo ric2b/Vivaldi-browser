@@ -46,21 +46,19 @@ import * as TextUtils from '../../core/text_utils/text_utils.js';
 import * as Protocol from '../../generated/protocol.js';
 import * as AiAssistanceModel from '../../models/ai_assistance/ai_assistance.js';
 import * as Badges from '../../models/badges/badges.js';
-import * as CrUXManager from '../../models/crux-manager/crux-manager.js';
 import * as Trace from '../../models/trace/trace.js';
 import * as SourceMapsResolver from '../../models/trace_source_maps_resolver/trace_source_maps_resolver.js';
 import * as Workspace from '../../models/workspace/workspace.js';
 import * as TraceBounds from '../../services/trace_bounds/trace_bounds.js';
 import * as Tracing from '../../services/tracing/tracing.js';
-import * as Adorners from '../../ui/components/adorners/adorners.js';
 import * as Dialogs from '../../ui/components/dialogs/dialogs.js';
 import {Link} from '../../ui/kit/kit.js';
 import * as PerfUI from '../../ui/legacy/components/perf_ui/perf_ui.js';
 import * as SettingsUI from '../../ui/legacy/components/settings_ui/settings_ui.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import * as ThemeSupport from '../../ui/legacy/theme_support/theme_support.js';
+import * as SettingUIRegistration from '../../ui/settings/settings.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
-import * as PanelsCommon from '../common/common.js';
 import * as MobileThrottling from '../mobile_throttling/mobile_throttling.js';
 
 import {ActiveFilters} from './ActiveFilters.js';
@@ -96,164 +94,151 @@ import type * as Utils from './utils/utils.js';
 
 const UIStrings = {
   /**
-   * @description Text that appears when user drag and drop something (for example, a file) in Timeline Panel of the Performance panel
+   * @description Text shown on the drag-and-drop overlay in the Performance panel.
    */
   dropTimelineFileOrUrlHere: 'Drop trace file or URL here',
   /**
-   * @description Dropdown option in the performance panel for the default screenshot capture preset (500 x 500 pixels,
-   * up to 450 frames).
+   * @description Dropdown option in the Performance panel for the default screenshot capture preset (500 x 500 pixels, up to 450 frames).
    */
   screenshotPresetDefault: '500 x 500 px, up to 450 frames',
   /**
-   * @description Dropdown option in the performance panel for a screenshot capture preset that uses smaller frames so
-   * more of them fit in the per-session memory budget (250 x 250 pixels, up to 1800 frames).
+   * @description Dropdown option in the Performance panel for a screenshot capture preset that uses smaller frames so more fit in memory (250 x 250 pixels, up to 1800 frames).
    */
   screenshotPresetMedium: '250 x 250 px, up to 1800 frames',
   /**
-   * @description Dropdown option in the performance panel for a screenshot capture preset that uses higher-resolution
-   * frames at the cost of capturing fewer of them (1000 x 1000 pixels, up to 100 frames).
+   * @description Dropdown option in the Performance panel for a screenshot capture preset that uses higher-resolution frames (1000 x 1000 pixels, up to 100 frames).
    */
   screenshotPresetLarge: '1000 x 1000 px, up to 100 frames',
   /**
-   * @description Dropdown option in the performance panel for a screenshot capture preset that uses very small frames
-   * so many of them fit in the per-session memory budget (100 x 100 pixels, up to 11250 frames).
+   * @description Dropdown option in the Performance panel for a screenshot capture preset that uses very small frames (100 x 100 pixels, up to 11250 frames).
    */
   screenshotPresetTiny: '100 x 100 px, up to 11250 frames',
   /**
-   * @description Text to clear content
+   * @description Tooltip for the clear button in the Performance panel toolbar.
    */
   clear: 'Clear',
   /**
-   * @description A label for a button that fixes something.
-   */
-  fixMe: 'Fix me',
-  /**
-   * @description Tooltip text that appears when hovering over the largeicon load button
+   * @description Tooltip for the load trace button in the Performance panel toolbar.
    */
   loadTrace: 'Load trace…',
   /**
-   * @description Text to take screenshots
+   * @description Label for the capture screenshots checkbox in the Performance panel settings.
    */
   captureScreenshots: 'Capture screenshots',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Label for the show memory timeline checkbox in the Performance panel toolbar.
    */
   showMemoryTimeline: 'Show memory timeline',
   /**
-   * @description Tooltip text that appears when hovering over the largeicon settings gear in show settings pane setting in timeline panel of the performance panel
+   * @description Tooltip for the capture settings button in the Performance panel toolbar.
    */
   captureSettings: 'Capture settings',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Tooltip for the checkbox that disables JavaScript sampling in the capture settings of the Performance panel.
    */
   disablesJavascriptSampling: 'Disables JavaScript sampling, reduces overhead when running against mobile devices',
   /**
-   *@description Text in Timeline Panel of the Performance panel
+   * @description Tooltip for the checkbox that captures advanced paint instrumentation in the capture settings of the Performance panel.
    */
   capturesAdvancedPaint: 'Captures advanced paint instrumentation, introduces significant performance overhead',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Tooltip for the checkbox that captures CSS selector statistics in the capture settings of the Performance panel.
    */
   capturesSelectorStats: 'Captures CSS selector statistics',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Label for the network throttling setting in the capture settings of the Performance panel.
    */
   network: 'Network:',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Label for the CPU throttling setting in the capture settings of the Performance panel.
    */
   cpu: 'CPU:',
   /**
-   * @description Title of the 'Network conditions' tool in the bottom drawer
-   */
-  networkConditions: 'Network conditions',
-  /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status message indicating that CPU throttling is enabled in the Performance panel.
    */
   CpuThrottlingIsEnabled: '- CPU throttling is enabled',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status message indicating that network throttling is enabled in the Performance panel.
    */
   NetworkThrottlingIsEnabled: '- Network throttling is enabled',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status message indicating that advanced paint instrumentation is active in the Performance panel.
    */
   SignificantOverheadDueToPaint: '- Significant overhead due to paint instrumentation',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status message indicating that CSS selector statistics capture is enabled in the Performance panel.
    */
   SelectorStatsEnabled: '- Selector stats is enabled',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status message indicating that JavaScript sampling is disabled in the Performance panel.
    */
   JavascriptSamplingIsDisabled: '- JavaScript sampling is disabled',
   /**
-   *@description Text in Timeline Panel of the Performance panel
+   * @description Status text shown while stopping a timeline recording in the Performance panel.
    */
   stoppingTimeline: 'Stopping timeline…',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status label for received data during trace recording in the Performance panel.
    */
   received: 'Received',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status label for processed data during trace recording in the Performance panel.
    */
   processed: 'Processed',
   /**
-   * @description Text to close something
+   * @description Button label to close the status dialog in the Performance panel.
    */
   close: 'Close',
   /**
-   * @description Status text to indicate the recording has failed in the Performance panel
+   * @description Status text indicating that trace recording failed in the Performance panel.
    */
   recordingFailed: 'Recording failed',
   /**
-   * @description Status text to indicate that exporting the trace has failed
+   * @description Status text indicating that exporting the trace failed in the Performance panel.
    */
   exportingFailed: 'Exporting the trace failed',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status text shown while initializing trace recording in the Performance panel.
    */
   initializingTracing: 'Initializing tracing…',
   /**
-   * @description Text to indicate the progress of a trace. Informs the user that we are currently
-   * creating a performance trace.
+   * @description Status text shown while recording a trace in the Performance panel.
    */
   tracing: 'Tracing…',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Label for trace buffer usage progress in the status dialog of the Performance panel.
    */
   bufferUsage: 'Buffer usage',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status text shown while loading a trace file in the Performance panel.
    */
   loadingTrace: 'Loading trace…',
   /**
-   * @description Text in Timeline Panel of the Performance panel
+   * @description Status text shown while processing a trace in the Performance panel.
    */
   processingTrace: 'Processing trace…',
   /**
-   * @description Text in Timeline Panel of the Performance panel. Shown to the user after they request to download the trace.
+   * @description Status text shown while preparing a trace for download in the Performance panel.
    */
   preparingTraceForDownload: 'Preparing…',
   /**
-   * @description Text in Timeline Panel of the Performance panel. Shown to the user after they request to download the trace.
+   * @description Status text shown while compressing a trace for download in the Performance panel.
    */
   compressingTraceForDownload: 'Compressing…',
   /**
-   * @description Text in Timeline Panel of the Performance panel. Shown to the user after they request to download the trace.
+   * @description Status text shown while encoding a trace for download in the Performance panel.
    */
   encodingTraceForDownload: 'Encoding…',
   /**
-   * @description Tooltip description for a checkbox that toggles the visibility of data added by extensions of this panel (Performance).
+   * @description Label for the checkbox to show data added by extensions in the Performance panel.
    */
   showDataAddedByExtensions: 'Show data added by extensions of the Performance panel',
   /**
-   * @description Tooltip for the the sidebar toggle in the Performance panel. Command to open/show the sidebar.
+   * @description Tooltip for the button to show the sidebar in the Performance panel.
    */
   showSidebar: 'Show sidebar',
   /**
-   * @description Tooltip for the the sidebar toggle in the Performance panel. Command to close the sidebar.
+   * @description Tooltip for the button to hide the sidebar in the Performance panel.
    */
   hideSidebar: 'Hide sidebar',
   /**
@@ -265,42 +250,51 @@ const UIStrings = {
    */
   sidebarHidden: 'Performance sidebar hidden',
   /**
-   * @description Screen reader announcement when the user clears their selection
+   * @description Screen reader announcement when the selection is cleared in the Performance panel.
    */
   selectionCleared: 'Selection cleared',
   /**
-   * @description Screen reader announcement when the user selects a frame.
+   * @description Screen reader announcement when a frame is selected in the Performance panel.
    */
   frameSelected: 'Frame selected',
   /**
-   * @description Screen reader announcement when the user selects a trace event.
+   * @description Screen reader announcement when a trace event is selected in the Performance panel.
    * @example {Paint} PH1
    */
   eventSelected: 'Event {PH1} selected',
   /**
-   * @description Text of a hyperlink to documentation.
+   * @description Link text to open documentation in the Performance panel.
    */
   learnMore: 'Learn more',
   /**
-   * @description Tooltip text for a button that takes the user back to the default view which shows performance metrics that are live.
+   * @description Tooltip for the button to return to the live metrics page in the Performance panel.
    */
   backToLiveMetrics: 'Go back to the live metrics page',
   /**
-   * @description Description of the Timeline zoom keyboard instructions that appear in the shortcuts dialog
+   * @description Label for zoom keyboard shortcuts in the shortcuts dialog of the Performance panel.
    */
   timelineZoom: 'Zoom',
   /**
-   * @description Description of the Timeline scrolling & panning instructions that appear in the shortcuts dialog.
+   * @description Label for scroll and pan keyboard shortcuts in the shortcuts dialog of the Performance panel.
    */
-  timelineScrollPan: 'Scroll & Pan',
+  timelineScrollPan: 'Scroll & pan',
   /**
-   * @description Description for the Dim 3rd Parties checkbox tooltip describing how 3rd parties are classified.
+   * @description Tooltip describing that third-party entities are classified by the third-party-web database.
    */
   thirdPartiesByThirdPartyWeb: '3rd parties classified by third-party-web',
   /**
-   * @description Title of the shortcuts dialog shown to the user that lists keyboard shortcuts.
+   * @description Title of the shortcuts dialog listing keyboard shortcuts for the timeline flame chart.
    */
-  shortcutsDialogTitle: 'Keyboard shortcuts for flamechart',
+  shortcutsDialogTitle: 'Keyboard shortcuts for flame chart',
+  /**
+   * @description Header for the confirmation dialog asking whether to load a CPU profile in the Performance panel.
+   */
+  loadCpuProfileHeader: 'Load CPU profile?',
+  /**
+   * @description Confirmation message asking whether to load a recorded CPU profile into the Performance panel.
+   * @example {Profile 1} PH1
+   */
+  loadCpuProfileConfirmation: 'Do you want to load the recorded CPU profile "{PH1}" into the Performance panel?',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/timeline/TimelinePanel.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -367,8 +361,12 @@ type ViewMode = {
   mode: 'STATUS_PANE_OVERLAY',
 };
 
-export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Panel.Panel>(UI.Panel.Panel)
-    implements Client, TimelineModeViewDelegate {
+const TimelinePanelBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Panel.Panel> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Panel.Panel,
+    );
+
+export class TimelinePanel extends TimelinePanelBase implements Client, TimelineModeViewDelegate {
   private readonly dropTarget: UI.DropTarget.DropTarget;
   private readonly recordingOptionUIControls: UI.Toolbar.ToolbarItem[];
   private state: State;
@@ -429,8 +427,7 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
   private loader?: TimelineLoader;
   private showScreenshotsToolbarCheckbox?: UI.Toolbar.ToolbarItem;
   private showMemoryToolbarCheckbox?: UI.Toolbar.ToolbarItem;
-  private networkThrottlingSelect?: MobileThrottling.NetworkThrottlingSelector.NetworkThrottlingSelect;
-  private cpuThrottlingSelect?: MobileThrottling.ThrottlingManager.CPUThrottlingSelectorWrapper;
+  private cpuThrottlingSelect?: MobileThrottling.CPUThrottlingSelector.CPUThrottlingSelector;
   private fileSelectorElement?: HTMLInputElement;
   private selection: TimelineSelection|null = null;
   private traceLoadStart!: Trace.Types.Timing.Milli|null;
@@ -494,18 +491,6 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
     this.#targetManager = targetManager;
     this.#isolateManager = isolateManager;
     this.registerRequiredCSS(timelinePanelStyles);
-    const adornerContent = document.createElement('span');
-    adornerContent.innerHTML = `<div style="
-      font-size: 12px;
-      transform: scale(1.25);
-      color: transparent;
-      background: linear-gradient(90deg,CLICK255 0 0 / 100%) 0%, rgb(255 154 0 / 100%) 10%, rgb(208 222 33 / 100%) 20%, rgb(79 220 74 / 100%) 30%, rgb(63 218 216 / 100%) 40%, rgb(47 201 226 / 100%) 50%, rgb(28 127 238 / 100%) 60%, rgb(95 21 242 / 100%) 70%, rgb(186 12 248 / 100%) 80%, rgb(251 7 217 / 100%) 90%, rgb(255 0 0 / 100%) 100%);
-      -webkit-background-clip: text;
-      ">💫</div>`;
-    const adorner = new Adorners.Adorner.Adorner();
-    adorner.classList.add('fix-perf-icon');
-    adorner.name = i18nString(UIStrings.fixMe);
-    adorner.append(adornerContent);
     this.#traceEngineModel = traceModel || this.#instantiateNewModel();
 
     this.element.addEventListener('contextmenu', this.contextMenu.bind(this), false);
@@ -543,6 +528,9 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
 
     this.#thirdPartyTracksSetting = TimelinePanel.extensionDataVisibilitySetting();
     this.#thirdPartyTracksSetting.addChangeListener(this.#extensionDataVisibilityChanged, this);
+    Common.Settings.Settings.instance()
+        .moduleSetting('timeline-enable-soft-navigations')
+        .addChangeListener(this.#onModelConfigurationChanged, this);
 
     const timelineToolbarContainer = this.element.createChild('div', 'timeline-toolbar-container');
     timelineToolbarContainer.setAttribute('jslog', `${VisualLogging.toolbar()}`);
@@ -753,12 +741,21 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
     timelinePanelInstance = undefined;
   }
 
-  #instantiateNewModel(): Trace.TraceModel.Model {
+  #getModelConfig(): Trace.Types.Configuration.Configuration {
     const config = Trace.Types.Configuration.defaults();
     config.showAllEvents = Common.Settings.Settings.instance().moduleSetting('timeline-show-all-events').get();
     config.debugMode = Common.Settings.Settings.instance().moduleSetting('timeline-debug-mode').get() as boolean;
+    config.enableSoftNavigation =
+        Common.Settings.Settings.instance().moduleSetting('timeline-enable-soft-navigations').get() as boolean;
+    return config;
+  }
 
-    const traceEngineModel = Trace.TraceModel.Model.createWithAllHandlers(config);
+  #onModelConfigurationChanged(): void {
+    this.#traceEngineModel.updateConfiguration(this.#getModelConfig());
+  }
+
+  #instantiateNewModel(): Trace.TraceModel.Model {
+    const traceEngineModel = Trace.TraceModel.Model.createWithAllHandlers(this.#getModelConfig());
 
     traceEngineModel.addEventListener(Trace.TraceModel.ModelUpdateEvent.eventName, e => {
       const updateEvent = e as Trace.TraceModel.ModelUpdateEvent;
@@ -794,26 +791,12 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
     // Record the performance tool load time.
     UI.UIUserMetrics.UIUserMetrics.instance().panelLoaded('timeline', 'DevTools.Launch.Timeline');
 
-    const cruxManager = CrUXManager.CrUXManager.instance();
-    cruxManager.addEventListener(CrUXManager.Events.FIELD_DATA_CHANGED, this.#onFieldDataChanged, this);
-    this.#onFieldDataChanged();
   }
 
   override willHide(): void {
     super.willHide();
     UI.Context.Context.instance().setFlavor(TimelinePanel, null);
     this.#historyManager.cancelIfShowing();
-
-    const cruxManager = CrUXManager.CrUXManager.instance();
-    cruxManager.removeEventListener(CrUXManager.Events.FIELD_DATA_CHANGED, this.#onFieldDataChanged, this);
-  }
-
-  #onFieldDataChanged(): void {
-    const recs = PanelsCommon.ThrottlingUtils.getThrottlingRecommendations();
-    this.cpuThrottlingSelect?.updateRecommendedOption(recs.cpuOption);
-    if (this.networkThrottlingSelect) {
-      this.networkThrottlingSelect.recommendedConditions = recs.networkConditions;
-    }
   }
 
   loadFromEvents(events: Trace.Types.Events.Event[]): void {
@@ -1036,12 +1019,12 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
     this.#minimapComponent.highlightBounds(bounds, /* withBracket */ false);
   }
 
-  loadFromCpuProfile(profile: Protocol.Profiler.Profile|null): void {
+  loadFromCpuProfile(profile: Protocol.Profiler.Profile|null, title?: string): void {
     if (this.state !== State.IDLE || profile === null) {
       return;
     }
     this.prepareToLoadTimeline();
-    this.loader = TimelineLoader.loadFromCpuProfile(profile, this);
+    this.loader = TimelineLoader.loadFromCpuProfile(profile, this, title);
   }
 
   private setState(state: State): void {
@@ -1321,29 +1304,33 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
 
     const cpuThrottlingPane = this.settingsPane.createChild('div');
     cpuThrottlingPane.append(i18nString(UIStrings.cpu));
-    this.cpuThrottlingSelect = MobileThrottling.ThrottlingManager.throttlingManager().createCPUThrottlingSelector();
-    cpuThrottlingPane.append(this.cpuThrottlingSelect.control.element);
+    this.cpuThrottlingSelect =
+        MobileThrottling.CPUThrottlingSelector.CPUThrottlingSelector.createForGlobalConditions(cpuThrottlingPane);
 
     this.settingsPane.append(SettingsUI.SettingsUI.createSettingCheckbox(
-        this.captureSelectorStatsSetting.title(), this.captureSelectorStatsSetting,
-        i18nString(UIStrings.capturesSelectorStats)));
+        SettingUIRegistration.SettingUIRegistration.resolve(this.captureSelectorStatsSetting.descriptor()).title,
+        this.captureSelectorStatsSetting, i18nString(UIStrings.capturesSelectorStats)));
 
     const networkThrottlingPane = this.settingsPane.createChild('div');
     networkThrottlingPane.append(i18nString(UIStrings.network));
-    networkThrottlingPane.append(this.createNetworkConditionsSelectToolbarItem().element);
+    MobileThrottling.NetworkThrottlingSelector.NetworkThrottlingSelect.createForGlobalConditions(
+        networkThrottlingPane,
+        i18nString(UIStrings.network),
+    );
 
     this.settingsPane.append(SettingsUI.SettingsUI.createSettingCheckbox(
-        this.captureLayersAndPicturesSetting.title(), this.captureLayersAndPicturesSetting,
-        i18nString(UIStrings.capturesAdvancedPaint)));
+        SettingUIRegistration.SettingUIRegistration.resolve(this.captureLayersAndPicturesSetting.descriptor()).title,
+        this.captureLayersAndPicturesSetting, i18nString(UIStrings.capturesAdvancedPaint)));
 
     this.settingsPane.append(SettingsUI.SettingsUI.createSettingCheckbox(
-        this.disableCaptureJSProfileSetting.title(), this.disableCaptureJSProfileSetting,
-        i18nString(UIStrings.disablesJavascriptSampling)));
+        SettingUIRegistration.SettingUIRegistration.resolve(this.disableCaptureJSProfileSetting.descriptor()).title,
+        this.disableCaptureJSProfileSetting, i18nString(UIStrings.disablesJavascriptSampling)));
 
     const screenshotPresetSelect = new UI.Toolbar.ToolbarComboBox(
         () =>
             this.screenshotCaptureModeSetting.set((screenshotPresetSelect.selectedOption() as HTMLOptionElement).value),
-        this.screenshotCaptureModeSetting.title(), '', 'screenshot-capture-mode');
+        SettingUIRegistration.SettingUIRegistration.resolve(this.screenshotCaptureModeSetting.descriptor()).title, '',
+        'screenshot-capture-mode');
     let selectedScreenshotPresetIndex = 0;
     for (let i = 0; i < SCREENSHOT_CAPTURE_PRESETS.length; ++i) {
       const preset = SCREENSHOT_CAPTURE_PRESETS[i];
@@ -1355,7 +1342,8 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
     }
     screenshotPresetSelect.setSelectedIndex(selectedScreenshotPresetIndex);
     const screenshotPresetPane = this.settingsPane.createChild('div');
-    screenshotPresetPane.append(this.screenshotCaptureModeSetting.title());
+    screenshotPresetPane.append(
+        SettingUIRegistration.SettingUIRegistration.resolve(this.screenshotCaptureModeSetting.descriptor()).title);
     screenshotPresetPane.append(screenshotPresetSelect.element);
     // Surface the dropdown only when the "Screenshots" checkbox is on, since the
     // preset only affects the screenshots captured during the recording.
@@ -1379,14 +1367,6 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
 
     this.showSettingsPaneSetting.addChangeListener(this.updateSettingsPaneVisibility.bind(this));
     this.updateSettingsPaneVisibility();
-  }
-
-  private createNetworkConditionsSelectToolbarItem(): UI.Toolbar.ToolbarItem {
-    const toolbarItem = new UI.Toolbar.ToolbarItem(document.createElement('div'));
-    this.networkThrottlingSelect =
-        MobileThrottling.NetworkThrottlingSelector.NetworkThrottlingSelect.createForGlobalConditions(
-            toolbarItem.element, i18nString(UIStrings.networkConditions));
-    return toolbarItem;
   }
 
   private prepareToLoadTimeline(): void {
@@ -2563,9 +2543,9 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
    * run when the user switches to an existing trace, please @see
    * #setModelForActiveTrace and put your code in there.
    **/
-  async loadingComplete(
-      collectedEvents: Trace.Types.Events.Event[], exclusiveFilter: Trace.Extras.TraceFilter.TraceFilter|null = null,
-      metadata: Trace.Types.File.MetaData|null): Promise<void> {
+  async loadingComplete(collectedEvents: Trace.Types.Events.Event[],
+                        exclusiveFilter: Trace.Extras.TraceFilter.TraceFilter|null|undefined = null,
+                        metadata: Trace.Types.File.MetaData|null): Promise<void> {
     this.#traceEngineModel.resetProcessor();
 
     delete this.loader;
@@ -2896,6 +2876,7 @@ export class TimelinePanel extends Common.ObjectWrapper.eventMixin<EventTypes, t
       };
     }
 
+    this.#traceEngineModel.updateConfiguration(this.#getModelConfig());
     await this.#traceEngineModel.parse(collectedEvents, config);
 
     // Store all source maps on the trace metadata.
@@ -3243,9 +3224,24 @@ export class BottomUpProfileRevealer implements Common.Revealer.Revealer<Utils.H
 }
 
 export class ProfileFinishedRevealer implements Common.Revealer.Revealer<SDK.CPUProfilerModel.ProfileFinishedData> {
+  static #consoleProfilePromiseChain: Promise<void> = Promise.resolve();
+
   async reveal(data: SDK.CPUProfilerModel.ProfileFinishedData): Promise<void> {
-    await UI.ViewManager.ViewManager.instance().showView('timeline');
-    TimelinePanel.instance().loadFromCpuProfile(data.cpuProfile);
+    const taskPromise = ProfileFinishedRevealer.#consoleProfilePromiseChain.then(async () => {
+      const title = data.title || 'Untitled';
+      const confirmed = await UI.UIUtils.ConfirmDialog.show(
+          i18nString(UIStrings.loadCpuProfileConfirmation, {PH1: title}),
+          i18nString(UIStrings.loadCpuProfileHeader),
+          undefined,
+          {jslogContext: 'load-cpu-profile-confirmation'},
+      );
+      if (confirmed) {
+        await UI.ViewManager.ViewManager.instance().showView('timeline');
+        TimelinePanel.instance().loadFromCpuProfile(data.cpuProfile, title);
+      }
+    });
+    ProfileFinishedRevealer.#consoleProfilePromiseChain = taskPromise.catch(() => {});
+    return await taskPromise;
   }
 }
 

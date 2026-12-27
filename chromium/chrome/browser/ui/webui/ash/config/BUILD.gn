@@ -8,10 +8,8 @@ assert(is_chromeos)
 
 static_library("config") {
   sources = [
-    "chrome_untrusted_web_ui_configs_chromeos.cc",
-    "chrome_untrusted_web_ui_configs_chromeos.h",
-    "chrome_web_ui_configs_chromeos.cc",
-    "chrome_web_ui_configs_chromeos.h",
+    "ash_web_ui_config_manager.cc",
+    "ash_web_ui_config_manager.h",
   ]
 
   deps = [
@@ -30,7 +28,6 @@ static_library("config") {
     "//ash/webui/mall",
     "//ash/webui/os_feedback_ui",
     "//ash/webui/print_management",
-    "//ash/webui/print_preview_cros",
     "//ash/webui/sanitize_ui",
     "//ash/webui/scanner_feedback_ui",
     "//ash/webui/scanning",
@@ -38,6 +35,9 @@ static_library("config") {
     "//ash/webui/shortcut_customization_ui",
     "//ash/webui/status_area_internals",
     "//ash/webui/vc_background_ui",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//chrome/browser/app_mode",
     "//chrome/browser/ash/annotator",
     "//chrome/browser/ash/app_mode",
     "//chrome/browser/ash/boca/receiver",
@@ -91,7 +91,6 @@ static_library("config") {
     "//chrome/browser/ui/webui/ash/lock_screen_reauth",
     "//chrome/browser/ui/webui/ash/login",
     "//chrome/browser/ui/webui/ash/mako",
-    "//chrome/browser/ui/webui/ash/manage_mirrorsync",
     "//chrome/browser/ui/webui/ash/multidevice_internals",
     "//chrome/browser/ui/webui/ash/multidevice_setup",
     "//chrome/browser/ui/webui/ash/network_ui",
@@ -110,7 +109,11 @@ static_library("config") {
     "//chrome/browser/ui/webui/nearby_internals",
     "//chrome/browser/ui/webui/nearby_share",
     "//chromeos/ash/components/boca/receiver",
+    "//chromeos/ash/components/browser_context_helper",
+    "//chromeos/ash/components/consent_auditor:consent_auditor_provider",
+    "//chromeos/ash/components/signin:identity_manager_provider",
     "//chromeos/ash/experiences/guest_os/borealis/motd",
+    "//components/application_locale_storage",
     "//components/cross_device/logging",
     "//ui/webui",
   ]
@@ -118,4 +121,22 @@ static_library("config") {
   if (!is_official_build) {
     deps += [ "//ash/webui/sample_system_web_app_ui" ]
   }
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [ "ash_web_ui_config_manager_unittest.cc" ]
+
+  deps = [
+    ":config",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser:global_features",
+    "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
+    "//content/test:test_support",
+    "//testing/gtest",
+    "//url",
+  ]
 }

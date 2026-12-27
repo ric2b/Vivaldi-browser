@@ -4,7 +4,9 @@
 
 #include "components/winhttp/network_fetcher.h"
 
-#include <cstdint>
+#include <stddef.h>
+#include <stdint.h>
+
 #include <limits>
 #include <optional>
 #include <string>
@@ -315,7 +317,7 @@ ScopedHInternet NetworkFetcher::OpenRequest() {
     flags |= WINHTTP_FLAG_SECURE;
   }
   return ScopedHInternet(::WinHttpOpenRequest(
-      connect_handle_.get(), verb_.data(),
+      connect_handle_.get(), verb_.c_str(),
       base::SysUTF8ToWide(path_for_request_).c_str(), nullptr,
       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
 }
@@ -331,8 +333,8 @@ HRESULT NetworkFetcher::SendRequest(const std::string& data) {
 
   const uint32_t bytes_to_send =
       base::saturated_cast<uint32_t>(request_data_.size());
-  void* request_body = bytes_to_send ? const_cast<char*>(request_data_.c_str())
-                                     : WINHTTP_NO_REQUEST_DATA;
+  void* request_body =
+      bytes_to_send ? request_data_.data() : WINHTTP_NO_REQUEST_DATA;
   if (!::WinHttpSendRequest(request_handle_.get(),
                             WINHTTP_NO_ADDITIONAL_HEADERS, 0, request_body,
                             bytes_to_send, bytes_to_send, context())) {
@@ -413,7 +415,7 @@ HRESULT NetworkFetcher::ReadData() {
   static constexpr size_t kNumBytesToRead = 0x4000;  // 16KiB.
   read_buffer_.resize(kNumBytesToRead);
 
-  if (!::WinHttpReadData(request_handle_.get(), &read_buffer_.front(),
+  if (!::WinHttpReadData(request_handle_.get(), read_buffer_.data(),
                          read_buffer_.size(), nullptr)) {
     return HRESULTFromLastError();
   }
@@ -607,7 +609,7 @@ void __stdcall NetworkFetcher::WinHttpStatusCallback(HINTERNET handle,
 
   std::string msg;
   if (!status_string.empty()) {
-    absl::StrAppendFormat(&msg, "status=%s", status_string.data());
+    absl::StrAppendFormat(&msg, "status=%s", status_string);
   } else {
     absl::StrAppendFormat(&msg, "status=%#lx", status);
   }
@@ -632,7 +634,7 @@ void __stdcall NetworkFetcher::WinHttpStatusCallback(HINTERNET handle,
           base::BindOnce(&NetworkFetcher::HeadersAvailable, network_fetcher);
       break;
     case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
-      CHECK_EQ(info, &network_fetcher->read_buffer_.front());
+      CHECK_EQ(info, network_fetcher->read_buffer_.data());
       callback = base::BindOnce(&NetworkFetcher::ReadDataComplete,
                                 network_fetcher, size_t{info_len});
       break;

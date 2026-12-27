@@ -4,116 +4,30 @@
 
 import 'chrome://webui-toolbar.top-chrome/app.js';
 
-import {assertEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {BrowserProxyImpl, PageActionId, PageActionTrigger} from 'chrome://webui-toolbar.top-chrome/app.js';
-import type {LhsChipIdentifier, PageActionIconElement, PageActionState} from 'chrome://webui-toolbar.top-chrome/app.js';
-import type {BrowserProxy} from 'chrome://webui-toolbar.top-chrome/browser_proxy.js';
-import type {ToolbarUIServiceInterface} from 'chrome://webui-toolbar.top-chrome/shared/toolbar_ui_api.mojom-webui.js';
+import type {HelpBubbleOptions} from '//resources/cr_components/help_bubble/help_bubble_controller.js';
+import {hexColorToSkColor} from '//resources/js/color_utils.js';
+import type {CrIconElement} from 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
+import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
+import {BrowserProxyImpl, IconTable, IconType, PageActionAnimationStyle, PageActionId, PageActionTrigger, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/app.js';
+import type {PageActionIconElement, PageActionState} from 'chrome://webui-toolbar.top-chrome/app.js';
 
-class TestToolbarUiHandler extends TestBrowserProxy implements
-    ToolbarUIServiceInterface {
-  constructor() {
-    super([
-      'onPageActionClick',
-    ]);
-  }
+import {TestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
+import type {TestToolbarUiHandler} from './test_toolbar_browser_proxy.js';
 
-  bind() {
-    return new Promise<never>(() => {});
-  }
-  showContextMenu() {}
-  onOmniboxAction() {
-    return new Promise<never>(() => {});
-  }
-  onPageInitialized() {}
-  showContentSettingsBubble() {
-    return new Promise<never>(() => {});
-  }
-  invokePinnedToolbarAction() {}
-  onHomeButtonDropUrl() {}
-  onHomeButtonDropFile() {}
-  onToolbarDropFile() {}
-  showAvatarMenu() {
-    return new Promise<never>(() => {});
-  }
-  setAvatarButtonHovered(_hovered: boolean) {
-    return Promise.resolve({result: {}});
-  }
-  setAvatarButtonFocused(_focused: boolean) {
-    return Promise.resolve({result: {}});
-  }
-  setAvatarButtonIphPromoShowing(_showing: boolean) {
-    return Promise.resolve({result: {}});
-  }
-  onAppMenuFocusChanged(_focused: boolean) {}
-  onLocationBarFocusWithinChanged(_focusInside: boolean) {}
-  onLhsChipMousePressed() {}
-  onLhsChipClicked() {}
-  onLhsChipCollapseAnimationEnded() {}
-  onLhsChipExpandAnimationEnded() {}
-  onLhsChipPointerEntered() {}
-  onLhsChipPointerExited() {}
-  onLhsChipDrag() {}
-  movePinnedToolbarAction(_actionId: any, _targetIndex: any) {}
-  movePinnedToolbarActionBy(_actionId: any, _delta: any) {}
-  moveExtensionAction(_extensionId: string, _targetIndex: number) {}
-  moveExtensionActionBy(_extensionId: string, _delta: number) {}
-
-  onPageActionClick(actionId: PageActionId, trigger: PageActionTrigger) {
-    this.methodCalled('onPageActionClick', [actionId, trigger]);
-    return Promise.resolve({result: {}});
-  }
-
-  onPageActionChipShowingChanged(_actionId: PageActionId) {
-    return Promise.resolve({result: {}});
-  }
-
-  executeExtensionAction(_extensionId: string) {}
-
-  showExtensionContextMenu(_extensionId: string, _source: any) {}
-
-  adjustOmniboxTextForCopy(text: string, _selectionStart: number) {
-    return Promise.resolve({
-      adjustedText: text,
-      adjustedUrl: null,
-      pageTitle: null,
-    });
-  }
-}
-
-class TestToolbarBrowserProxy extends TestBrowserProxy implements BrowserProxy {
-  toolbarUIHandler: TestToolbarUiHandler;
-  browserControlsHandler: any;  // Not used in this test
-
-  constructor() {
-    super([]);
-    this.toolbarUIHandler = new TestToolbarUiHandler();
-  }
-
-  recordInHistogram() {}
-  addNavigationStateListener() {
-    return 0;
-  }
-  addFocusRequestListener() {
-    return 0;
-  }
-  removeNavigationStateListener() {}
-  removeFocusRequestListener() {}
-
-  onChipClicked(_chip: LhsChipIdentifier, _isPointerClick: boolean) {}
-  onChipPointerEntered(_chip: LhsChipIdentifier) {}
-  onChipPointerExited(_chip: LhsChipIdentifier) {}
-  onChipMousePressed(_chip: LhsChipIdentifier) {}
-  onChipExpandAnimationEnded(_chip: LhsChipIdentifier) {}
-  onChipCollapseAnimationEnded(_chip: LhsChipIdentifier) {}
+interface StartTrackingCall {
+  element: HTMLElement;
+  nativeId: string;
+  options?: HelpBubbleOptions;
 }
 
 suite('PageActionIconTest', function() {
   let icon: PageActionIconElement;
   let toolbarUiHandler: TestToolbarUiHandler;
   let browserProxy: TestToolbarBrowserProxy;
+  let startTrackingCalls: StartTrackingCall[] = [];
+  let stopTrackingCalls: HTMLElement[] = [];
 
   function createBaseState(): PageActionState {
     return {
@@ -121,11 +35,74 @@ suite('PageActionIconTest', function() {
       accessibleName: 'Translate',
       tooltipText: 'Translate this page',
       icon: {handleId: 0n},
+      text: '',
+      shouldShowChip: false,
+      shouldAnimateChipIn: false,
+      shouldAnimateChipOut: false,
+      backgroundColorOverride: null,
+      identifier: {
+        nativeIdentifier: '',
+        secondaryIdentifier: '',
+      },
+      isActive: false,
+      tabSwitchToken: 0,
+      animationStyle: PageActionAnimationStyle.kStandard,
+      trailingIcon: null,
+      showTrailingIcon: false,
     };
+  }
+
+  /**
+   * Helper that yields execution to the browser for two animation frames.
+   * This is used to ensure that any requestAnimationFrame callbacks scheduled
+   * by the implementation (such as triggering SVG SMIL icon animations) have
+   * completed and the browser has initialized the icon animation state before
+   * the test code queries or interacts with it.
+   */
+  function nextFrame(): Promise<void> {
+    return new Promise(resolve => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+  }
+
+  /**
+   * Helper that finds the SMIL animate element in the given icon, dispatches
+   * the 'endEvent' to simulate the icon animation finishing, and asserts that
+   * the element resets back to the static icon.
+   */
+  async function triggerAnimationEndAndVerify(animatedIcon: CrIconElement) {
+    const animate =
+        animatedIcon.shadowRoot?.querySelector('animate, animateTransform');
+    assertTrue(!!animate, 'animate element should be found');
+    animate.dispatchEvent(new Event('endEvent'));
+
+    await icon.updateComplete;
+
+    assertTrue(!!icon.shadowRoot.querySelector('icon-from-table'));
+    assertTrue(!icon.shadowRoot.querySelector('#animatedIcon'));
   }
 
   setup(async function() {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    startTrackingCalls = [];
+    stopTrackingCalls = [];
+
+    const mockManager: Partial<TrackedElementManager> = {
+      startTracking:
+          (element: HTMLElement, nativeId: string,
+           options?: HelpBubbleOptions) => {
+            startTrackingCalls.push({element, nativeId, options});
+          },
+      stopTracking: (element: HTMLElement) => {
+        stopTrackingCalls.push(element);
+      },
+    };
+    TrackedElementManager.setInstance(mockManager as TrackedElementManager);
+
     browserProxy = new TestToolbarBrowserProxy();
     toolbarUiHandler = browserProxy.toolbarUIHandler;
     BrowserProxyImpl.setInstance(browserProxy);
@@ -137,10 +114,60 @@ suite('PageActionIconTest', function() {
   });
 
   test('Render', function() {
-    const button = icon.shadowRoot.querySelector('cr-icon-button');
-    assertTrue(!!button);
-    assertEquals('Translate this page', button.getAttribute('title'));
-    assertEquals('Translate', button.getAttribute('aria-label'));
+    const button = icon.$.button;
+    assertEquals('Translate this page', button.tooltip);
+    assertEquals('Translate', button.ariaLabel);
+  });
+
+  test('Background color', async function() {
+    const button = icon.$.button;
+    const actualButton = button.$.button;
+    icon.style.setProperty(
+        '--color-omnibox-icon-background-tonal', 'rgb(255, 0, 0)');
+
+    // Default: transparent.
+    const style = actualButton.computedStyleMap();
+    assertEquals('rgba(0, 0, 0, 0)', style.get('background-color')?.toString());
+
+    // Show a text chip, should now use --color-omnibox-icon-background-tonal
+    icon.state = {
+      ...createBaseState(),
+      text: 'Inexplicably expanded bookmark chip',
+      shouldShowChip: true,
+    };
+    await microtasksFinished();
+
+    assertEquals('rgb(255, 0, 0)', style.get('background-color')?.toString());
+
+    // Custom color, no chip.
+    icon.state = {
+      ...createBaseState(),
+      backgroundColorOverride: hexColorToSkColor('#00ff00'),
+    };
+    await microtasksFinished();
+
+    assertEquals('rgb(0, 255, 0)', style.get('background-color')?.toString());
+
+    // Custom color, with chip -- still using custom color.
+    icon.state = {
+      ...createBaseState(),
+      text: 'Inexplicably expanded bookmark chip',
+      shouldShowChip: true,
+      backgroundColorOverride: hexColorToSkColor('#0000ff'),
+    };
+    await microtasksFinished();
+
+    assertEquals('rgb(0, 0, 255)', style.get('background-color')?.toString());
+
+    // And back to no custom color again.
+    icon.state = {
+      ...createBaseState(),
+      text: 'Inexplicably expanded bookmark chip',
+      shouldShowChip: true,
+    };
+    await microtasksFinished();
+
+    assertEquals('rgb(255, 0, 0)', style.get('background-color')?.toString());
   });
 
   test('Render without accessible name', async function() {
@@ -149,15 +176,13 @@ suite('PageActionIconTest', function() {
       accessibleName: '',
     };
     await microtasksFinished();
-    const button = icon.shadowRoot.querySelector('cr-icon-button');
-    assertTrue(!!button);
+    const button = icon.$.button;
     // Should NOT fallback to tooltipText
-    assertEquals('', button.getAttribute('aria-label') || '');
+    assertEquals('', button.ariaLabel || '');
   });
 
   test('Mouse click triggers Action with kMouse', async function() {
-    const button = icon.shadowRoot.querySelector('cr-icon-button');
-    assertTrue(!!button);
+    const button = icon.$.button;
     button.dispatchEvent(new MouseEvent('click', {
       bubbles: true,
       composed: true,
@@ -171,8 +196,7 @@ suite('PageActionIconTest', function() {
   });
 
   test('Keyboard click triggers Action with kKeyboard', async function() {
-    const button = icon.shadowRoot.querySelector('cr-icon-button');
-    assertTrue(!!button);
+    const button = icon.$.button;
     // button.click() triggers click with detail: 0, simulating keyboard.
     button.click();
 
@@ -183,8 +207,7 @@ suite('PageActionIconTest', function() {
   });
 
   test('Touch tap triggers Action with kGesture', async function() {
-    const button = icon.shadowRoot.querySelector('cr-icon-button');
-    assertTrue(!!button);
+    const button = icon.$.button;
     button.dispatchEvent(new PointerEvent('click', {
       bubbles: true,
       composed: true,
@@ -198,8 +221,7 @@ suite('PageActionIconTest', function() {
   });
 
   test('Pen click triggers Action with kGesture', async function() {
-    const button = icon.shadowRoot.querySelector('cr-icon-button');
-    assertTrue(!!button);
+    const button = icon.$.button;
     button.dispatchEvent(new PointerEvent('click', {
       bubbles: true,
       composed: true,
@@ -213,8 +235,7 @@ suite('PageActionIconTest', function() {
   });
 
   test('Pointer events fired', function() {
-    const button = icon.shadowRoot.querySelector('cr-icon-button');
-    assertTrue(!!button);
+    const button = icon.$.button;
 
     let enterFired = false;
     icon.addEventListener('chip-pointerenter', () => {
@@ -237,4 +258,632 @@ suite('PageActionIconTest', function() {
     button.dispatchEvent(new PointerEvent('pointercancel'));
     assertTrue(cancelFired);
   });
+
+  test('Does not animate label without text', async function() {
+    icon.state = {
+      ...createBaseState(),
+      text: '',
+      shouldShowChip: false,
+      shouldAnimateChipOut: true,
+    };
+    await microtasksFinished();
+    assertFalse(icon.$.button.hasAttribute('animates-label'));
+    assertFalse(icon.$.button.hasAttribute('has-label'));
+  });
+
+  test(
+      'Does not animate label on initial mount in collapsed state',
+      async function() {
+        const newIcon = document.createElement('page-action-icon');
+        newIcon.state = {
+          ...createBaseState(),
+          text: 'Chip text',
+          shouldShowChip: false,
+          shouldAnimateChipOut: true,
+        };
+        document.body.appendChild(newIcon);
+        await microtasksFinished();
+        assertFalse(newIcon.$.button.hasAttribute('animates-label'));
+        assertFalse(newIcon.$.button.hasAttribute('has-label'));
+      });
+
+  test('Animates label when expanding chip', async function() {
+    icon.state = {
+      ...createBaseState(),
+      text: 'Chip text',
+      shouldShowChip: true,
+      shouldAnimateChipIn: true,
+    };
+    await microtasksFinished();
+    assertTrue(icon.$.button.hasAttribute('animates-label'));
+    assertTrue(icon.$.button.hasAttribute('has-label'));
+  });
+
+  test('Animates label when collapsing from active chip', async function() {
+    icon.state = {
+      ...createBaseState(),
+      text: 'Chip text',
+      shouldShowChip: true,
+      shouldAnimateChipIn: true,
+    };
+    await microtasksFinished();
+    assertTrue(icon.$.button.hasAttribute('animates-label'));
+    assertTrue(icon.$.button.hasAttribute('has-label'));
+
+    // Collapse chip
+    icon.state = {
+      ...icon.state,
+      shouldShowChip: false,
+      shouldAnimateChipOut: true,
+    };
+    await microtasksFinished();
+    assertTrue(icon.$.button.hasAttribute('animates-label'));
+    assertFalse(icon.$.button.hasAttribute('has-label'));
+  });
+
+  test(
+      'Does not animate label when switching to different action id',
+      async function() {
+        icon.state = {
+          ...createBaseState(),
+          pageActionId: PageActionId.kActionAiMode,
+          text: 'AI Mode',
+          shouldShowChip: true,
+          shouldAnimateChipIn: true,
+        };
+        await microtasksFinished();
+        assertTrue(icon.$.button.hasAttribute('animates-label'));
+        assertTrue(icon.$.button.hasAttribute('has-label'));
+
+        // Update state to a different action ID that is collapsed (e.g.
+        // Bookmark)
+        icon.state = {
+          ...createBaseState(),
+          pageActionId: PageActionId.kActionBookmarkThisTab,
+          text: 'Bookmark this tab',
+          shouldShowChip: false,
+          shouldAnimateChipOut: true,
+        };
+        await microtasksFinished();
+        assertFalse(icon.$.button.hasAttribute('animates-label'));
+        assertFalse(icon.$.button.hasAttribute('has-label'));
+      });
+
+  test('Pointer down triggers onPageActionPointerDown', async function() {
+    const button = icon.$.button;
+    button.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true,
+      composed: true,
+    }));
+
+    const actionId =
+        await toolbarUiHandler.whenCalled('onPageActionPointerDown');
+    assertEquals(PageActionId.kActionShowTranslate, actionId);
+  });
+
+  test('Start tracking when identifier is set', async () => {
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: 'test-id',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+
+    assertEquals(1, startTrackingCalls.length);
+    assertEquals(icon.$.button, startTrackingCalls[0]!.element);
+    assertEquals('test-id', startTrackingCalls[0]!.nativeId);
+    assertEquals(0, stopTrackingCalls.length);
+  });
+
+  test('Stop tracking when identifier is cleared', async () => {
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: 'test-id',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+    assertEquals(1, startTrackingCalls.length);
+
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: '',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+
+    assertEquals(1, startTrackingCalls.length);
+    assertEquals(1, stopTrackingCalls.length);
+    assertEquals(icon.$.button, stopTrackingCalls[0]!);
+  });
+
+  test('Stop tracking and start tracking when identifier changes', async () => {
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: 'test-id-1',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+    assertEquals(1, startTrackingCalls.length);
+
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: 'test-id-2',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+
+    assertEquals(1, stopTrackingCalls.length);
+    assertEquals(icon.$.button, stopTrackingCalls[0]!);
+    assertEquals(2, startTrackingCalls.length);
+    assertEquals(icon.$.button, startTrackingCalls[1]!.element);
+    assertEquals('test-id-2', startTrackingCalls[1]!.nativeId);
+  });
+
+  test('Stop tracking on disconnected', async () => {
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: 'test-id',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+    assertEquals(1, startTrackingCalls.length);
+
+    icon.remove();
+    assertEquals(1, stopTrackingCalls.length);
+    assertEquals(icon.$.button, stopTrackingCalls[0]!);
+  });
+
+  test('Highlight changed callback updates is-menu-open', async () => {
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: 'test-id',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+    assertEquals(1, startTrackingCalls.length);
+    const options = startTrackingCalls[0]!.options;
+    assertTrue(!!options?.onHighlightChanged);
+
+    assertFalse(icon.$.button.hasAttribute('is-menu-open'));
+
+    options.onHighlightChanged(true);
+    await microtasksFinished();
+    assertTrue(icon.$.button.hasAttribute('is-menu-open'));
+
+    options.onHighlightChanged(false);
+    await microtasksFinished();
+    assertFalse(icon.$.button.hasAttribute('is-menu-open'));
+  });
+
+  test('Help bubble callbacks update hasHelpBubble and tooltip', async () => {
+    icon.state = {
+      ...icon.state,
+      identifier: {
+        nativeIdentifier: 'test-id',
+        secondaryIdentifier: '',
+      },
+    };
+    await microtasksFinished();
+    assertEquals(1, startTrackingCalls.length);
+    const options = startTrackingCalls[0]!.options;
+    assertTrue(!!options?.onHelpBubbleShown);
+    assertTrue(!!options?.onHelpBubbleHidden);
+
+    assertFalse(icon.hasHelpBubble);
+    assertEquals(
+        'Translate this page',
+        icon.adjustTooltipForHelpBubble('Translate this page'));
+
+    options.onHelpBubbleShown();
+    await microtasksFinished();
+    assertTrue(icon.hasHelpBubble);
+    assertEquals('', icon.adjustTooltipForHelpBubble('Translate this page'));
+
+    options.onHelpBubbleHidden();
+    await microtasksFinished();
+    assertFalse(icon.hasHelpBubble);
+    assertEquals(
+        'Translate this page',
+        icon.adjustTooltipForHelpBubble('Translate this page'));
+  });
+
+  test('isActive in state updates is-menu-open', async () => {
+    assertFalse(icon.$.button.hasAttribute('is-menu-open'));
+
+    icon.state = {
+      ...icon.state,
+      isActive: true,
+    };
+    await microtasksFinished();
+    assertTrue(icon.$.button.hasAttribute('is-menu-open'));
+
+    icon.state = {
+      ...icon.state,
+      isActive: false,
+    };
+    await microtasksFinished();
+    assertFalse(icon.$.button.hasAttribute('is-menu-open'));
+  });
+
+  test('Glow up icon animation on bookmark star', async function() {
+    icon.glowUpEnabled = true;
+
+    const iconTable = IconTable.getInstance();
+    iconTable.applyUpdates([
+      {
+        handleId: 1n,
+        iconUrlOrName: 'webui-toolbar:star',
+        iconType: IconType.kIconSet,
+        color: null,
+      },
+      {
+        handleId: 2n,
+        iconUrlOrName: 'webui-toolbar:star_filled',
+        iconType: IconType.kIconSet,
+        color: null,
+      },
+    ]);
+
+    icon.state = {
+      ...createBaseState(),
+      pageActionId: PageActionId.kActionBookmarkThisTab,
+      icon: {handleId: 1n},
+    };
+    await microtasksFinished();
+
+    assertTrue(!!icon.shadowRoot.querySelector('icon-from-table'));
+    assertTrue(!icon.shadowRoot.querySelector('#animatedIcon'));
+
+    // Transition to starred
+    icon.state = {
+      ...icon.state,
+      icon: {handleId: 2n},
+    };
+    await icon.updateComplete;
+
+    const animatedIcon =
+        icon.shadowRoot.querySelector<CrIconElement>('#animatedIcon');
+    assertTrue(!!animatedIcon);
+    await animatedIcon.updateComplete;
+
+    // Wait for the requestAnimationFrame in playIconAnimation_ to run and
+    // attach the listener.
+    await nextFrame();
+
+    assertEquals('webui-toolbar:star_glow_up', animatedIcon.icon);
+    assertTrue(
+        !icon.shadowRoot.querySelector('icon-from-table'),
+        'icon-from-table should not be present');
+
+    await triggerAnimationEndAndVerify(animatedIcon);
+  });
+
+  test('Glow up icon animation on bookmark unstar', async function() {
+    icon.glowUpEnabled = true;
+
+    const iconTable = IconTable.getInstance();
+    iconTable.applyUpdates([
+      {
+        handleId: 1n,
+        iconUrlOrName: 'webui-toolbar:star',
+        iconType: IconType.kIconSet,
+        color: null,
+      },
+      {
+        handleId: 2n,
+        iconUrlOrName: 'webui-toolbar:star_filled',
+        iconType: IconType.kIconSet,
+        color: null,
+      },
+    ]);
+
+    // Initial state: starred
+    icon.state = {
+      ...createBaseState(),
+      pageActionId: PageActionId.kActionBookmarkThisTab,
+      icon: {handleId: 2n},
+    };
+    await microtasksFinished();
+
+    assertTrue(!!icon.shadowRoot.querySelector('icon-from-table'));
+    assertTrue(!icon.shadowRoot.querySelector('#animatedIcon'));
+
+    // Transition to unstarred
+    icon.state = {
+      ...icon.state,
+      icon: {handleId: 1n},
+    };
+    await icon.updateComplete;
+
+    const animatedIcon =
+        icon.shadowRoot.querySelector<CrIconElement>('#animatedIcon');
+    assertTrue(!!animatedIcon);
+    await animatedIcon.updateComplete;
+
+    // Wait for the requestAnimationFrame in playIconAnimation_ to run and
+    // attach the listener.
+    await nextFrame();
+
+    assertEquals('webui-toolbar:star_filled_glow_up', animatedIcon.icon);
+    assertTrue(
+        !icon.shadowRoot.querySelector('icon-from-table'),
+        'icon-from-table should not be present');
+
+    await triggerAnimationEndAndVerify(animatedIcon);
+  });
+
+  test(
+      'No glow up icon animation on tab switch or navigation',
+      async function() {
+        icon.glowUpEnabled = true;
+
+        const iconTable = IconTable.getInstance();
+        iconTable.applyUpdates([
+          {
+            handleId: 1n,
+            iconUrlOrName: 'webui-toolbar:star',
+            iconType: IconType.kIconSet,
+            color: null,
+          },
+          {
+            handleId: 2n,
+            iconUrlOrName: 'webui-toolbar:star_filled',
+            iconType: IconType.kIconSet,
+            color: null,
+          },
+        ]);
+
+        // Initial state: not bookmarked, token 1
+        icon.state = {
+          ...createBaseState(),
+          pageActionId: PageActionId.kActionBookmarkThisTab,
+          icon: {handleId: 1n},
+          tabSwitchToken: 1,
+        };
+        await microtasksFinished();
+
+        assertTrue(!!icon.shadowRoot.querySelector('icon-from-table'));
+        assertTrue(!icon.shadowRoot.querySelector('#animatedIcon'));
+
+        // Transition to starred, but with a different tab switch token (tab
+        // switch/navigation)
+        icon.state = {
+          ...icon.state,
+          icon: {handleId: 2n},
+          tabSwitchToken: 2,
+        };
+        await icon.updateComplete;
+
+        // Wait a couple of frames to ensure no animation was deferred and
+        // triggered
+        await nextFrame();
+
+        // Verify it remains on static icon and no animated icon is rendered
+        assertTrue(!!icon.shadowRoot.querySelector('icon-from-table'));
+        assertTrue(!icon.shadowRoot.querySelector('#animatedIcon'));
+      });
+
+  test(
+      'SlideAndCrossfade animation attributes and trailing icon',
+      async function() {
+        icon.state = {
+          ...createBaseState(),
+          pageActionId: PageActionId.kActionAiMode,
+          text: 'AI Mode',
+          shouldShowChip: true,
+          animationStyle: PageActionAnimationStyle.kSlideAndCrossfade,
+          trailingIcon: {handleId: 123n},
+          showTrailingIcon: false,
+        };
+        await microtasksFinished();
+
+        assertTrue(icon.hasAttribute('is-aim'));
+        assertTrue(icon.hasAttribute('slide-and-crossfade'));
+        assertFalse(icon.hasAttribute('show-trailing-icon'));
+        const trailingIcon = icon.shadowRoot.querySelector('#trailing-icon')!;
+        assertTrue(trailingIcon !== null);
+        const iconElInitial =
+            icon.shadowRoot.querySelector<HTMLElement>('#icon')!;
+        assertEquals('1', window.getComputedStyle(iconElInitial).opacity);
+        assertEquals('0', window.getComputedStyle(trailingIcon).opacity);
+
+        const textEl = icon.shadowRoot.querySelector<HTMLElement>('#text')!;
+        const textStartLeft = textEl.getBoundingClientRect().left;
+
+        // Test expand animation (false -> true).
+        const whenExpanded = Promise.all([
+          eventToPromise('transitionend', textEl),
+          eventToPromise('transitionend', trailingIcon),
+        ]);
+        icon.state = {
+          ...icon.state,
+          showTrailingIcon: true,
+        };
+        await whenExpanded;
+
+        assertTrue(icon.hasAttribute('slide-and-crossfade'));
+        assertTrue(icon.hasAttribute('show-trailing-icon'));
+        assertEquals('1', window.getComputedStyle(trailingIcon).opacity);
+        assertEquals('0', window.getComputedStyle(iconElInitial).opacity);
+        assertTrue(textEl.getBoundingClientRect().left < textStartLeft);
+
+        // Test collapse animation (true -> false).
+        const textExpandedLeft = textEl.getBoundingClientRect().left;
+        const whenCollapsed = Promise.all([
+          eventToPromise('transitionend', textEl),
+          eventToPromise('transitionend', iconElInitial),
+        ]);
+        icon.state = {
+          ...icon.state,
+          showTrailingIcon: false,
+        };
+        await whenCollapsed;
+
+        assertTrue(icon.hasAttribute('slide-and-crossfade'));
+        assertFalse(icon.hasAttribute('show-trailing-icon'));
+        assertEquals('0', window.getComputedStyle(trailingIcon).opacity);
+        assertEquals('1', window.getComputedStyle(iconElInitial).opacity);
+        assertTrue(textEl.getBoundingClientRect().left > textExpandedLeft);
+        assertEquals(textStartLeft, textEl.getBoundingClientRect().left);
+      });
+
+  test(
+      'Standard animation style does not render trailing icon',
+      async function() {
+        icon.state = {
+          ...createBaseState(),
+          pageActionId: PageActionId.kActionAiMode,
+          text: 'AI Mode',
+          shouldShowChip: true,
+          animationStyle: PageActionAnimationStyle.kStandard,
+          trailingIcon: {handleId: 123n},
+          showTrailingIcon: true,
+        };
+        await microtasksFinished();
+
+        assertFalse(icon.hasAttribute('slide-and-crossfade'));
+        assertFalse(icon.hasAttribute('show-trailing-icon'));
+        const trailingIcon = icon.shadowRoot.querySelector('#trailing-icon');
+        assertEquals(null, trailingIcon);
+      });
+
+  test(
+      'SlideAndCrossfade with missing trailing icon does not set show-trailing-icon',
+      async function() {
+        icon.state = {
+          ...createBaseState(),
+          pageActionId: PageActionId.kActionAiMode,
+          text: 'AI Mode',
+          shouldShowChip: true,
+          animationStyle: PageActionAnimationStyle.kSlideAndCrossfade,
+          trailingIcon: null,
+          showTrailingIcon: true,
+        };
+        await microtasksFinished();
+
+        assertTrue(icon.hasAttribute('slide-and-crossfade'));
+        assertFalse(icon.hasAttribute('show-trailing-icon'));
+        const trailingIcon = icon.shadowRoot.querySelector('#trailing-icon');
+        assertEquals(null, trailingIcon);
+        const iconEl = icon.shadowRoot.querySelector<HTMLElement>('#icon')!;
+        assertEquals('16px', window.getComputedStyle(iconEl).width);
+      });
+
+  test(
+      'onPageActionChipShowingChanged reports chip showing state',
+      async function() {
+        toolbarUiHandler.resetResolver('onPageActionChipShowingChanged');
+
+        // Show chip with text (no animation)
+        icon.state = {
+          ...createBaseState(),
+          text: 'Chip text',
+          shouldShowChip: true,
+          shouldAnimateChipIn: false,
+        };
+        await microtasksFinished();
+
+        let [actionId, isShowing] =
+            await toolbarUiHandler.whenCalled('onPageActionChipShowingChanged');
+        assertEquals(PageActionId.kActionShowTranslate, actionId);
+        assertTrue(isShowing);
+
+        toolbarUiHandler.resetResolver('onPageActionChipShowingChanged');
+
+        // Hide chip
+        icon.state = {
+          ...icon.state,
+          shouldShowChip: false,
+          shouldAnimateChipOut: false,
+        };
+        await microtasksFinished();
+
+        [actionId, isShowing] =
+            await toolbarUiHandler.whenCalled('onPageActionChipShowingChanged');
+        assertEquals(PageActionId.kActionShowTranslate, actionId);
+        assertFalse(isShowing);
+      });
+});
+
+suite('PageActionIconsTest', function() {
+  function createState(id: PageActionId): PageActionState {
+    return {
+      pageActionId: id,
+      accessibleName: 'Action',
+      tooltipText: 'Tooltip',
+      icon: {handleId: 0n},
+      text: '',
+      shouldShowChip: false,
+      shouldAnimateChipIn: false,
+      shouldAnimateChipOut: false,
+      backgroundColorOverride: null,
+      identifier: {
+        nativeIdentifier: '',
+        secondaryIdentifier: '',
+      },
+      isActive: false,
+      tabSwitchToken: 0,
+      animationStyle: PageActionAnimationStyle.kStandard,
+      trailingIcon: null,
+      showTrailingIcon: false,
+    };
+  }
+
+  test(
+      'is-capsule attribute reflects when pageActionStates has more than 1 ' +
+          'item and elevated toolbar is enabled',
+      async () => {
+        loadTimeData.overrideValues({enablePageActionsElevatedToolbar: false});
+        const container = document.createElement('page-action-icons');
+        document.body.appendChild(container);
+
+        assertEquals(0, container.pageActionStates.length);
+        assertFalse(container.isCapsule);
+        assertFalse(container.hasAttribute('is-capsule'));
+
+        // Flag is disabled, so isCapsule remains false even with > 1 items.
+        container.pageActionStates = [
+          createState(PageActionId.kActionAiMode),
+          createState(PageActionId.kActionShowTranslate),
+        ];
+        await microtasksFinished();
+        assertFalse(container.isCapsule);
+        assertFalse(container.hasAttribute('is-capsule'));
+
+        // When flag is enabled, isCapsule reflects when > 1 items.
+        loadTimeData.overrideValues({enablePageActionsElevatedToolbar: true});
+        container.pageActionStates = [createState(PageActionId.kActionAiMode)];
+        await microtasksFinished();
+        assertFalse(container.isCapsule);
+        assertFalse(container.hasAttribute('is-capsule'));
+
+        container.pageActionStates = [
+          createState(PageActionId.kActionAiMode),
+          createState(PageActionId.kActionShowTranslate),
+        ];
+        await microtasksFinished();
+        assertTrue(container.isCapsule);
+        assertTrue(container.hasAttribute('is-capsule'));
+
+        container.pageActionStates = [createState(PageActionId.kActionAiMode)];
+        await microtasksFinished();
+        assertFalse(container.isCapsule);
+        assertFalse(container.hasAttribute('is-capsule'));
+
+        container.remove();
+      });
 });

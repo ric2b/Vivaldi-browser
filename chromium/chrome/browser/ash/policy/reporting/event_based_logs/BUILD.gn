@@ -39,7 +39,6 @@ static_library("event_based_logs") {
   allow_circular_includes_from = [
     "//chrome/browser/ash/policy/core",
     "//chrome/browser/ash/policy/reporting/event_based_logs/event_observers",
-    "//chrome/browser/ash/policy/reporting/os_updates",
   ]
 }
 
@@ -67,6 +66,7 @@ source_set("unit_tests") {
     "//chrome/browser/prefs",
     "//chrome/browser/support_tool:support_tool_proto",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//components/prefs",
     "//components/prefs:test_support",
     "//testing/gmock",

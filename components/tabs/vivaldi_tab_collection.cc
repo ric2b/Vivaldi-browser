@@ -25,7 +25,7 @@ size_t TabCollection::VivaldiTabCountRecursive() const {
   // Same as TabCountRecursive(), but skips the panels.
   size_t real_count = 0;
   for (const auto& child : GetChildren()) {
-    if (std::holds_alternative<std::unique_ptr<tabs::TabInterface>>(child)) {
+    if (std::holds_alternative<tabs::ScopedTab>(child)) {
       real_count++;
     } else if (std::holds_alternative<std::unique_ptr<tabs::TabCollection>>(
                    child)) {

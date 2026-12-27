@@ -14,13 +14,13 @@ import * as Platform from '../../../../core/platform/platform.js';
 import * as Root from '../../../../core/root/root.js';
 import * as AiAssistanceModels from '../../../../models/ai_assistance/ai_assistance.js';
 import * as Buttons from '../../../../ui/components/buttons/buttons.js';
+import * as Dialogs from '../../../../ui/components/dialogs/dialogs.js';
 import * as ComponentHelpers from '../../../../ui/components/helpers/helpers.js';
 import * as UIHelpers from '../../../../ui/helpers/helpers.js';
 import * as UI from '../../../../ui/legacy/legacy.js';
 import * as ThemeSupport from '../../../../ui/legacy/theme_support/theme_support.js';
 import * as Lit from '../../../../ui/lit/lit.js';
 import * as VisualLogging from '../../../../ui/visual_logging/visual_logging.js';
-import * as PanelCommon from '../../../common/common.js';
 
 import entryLabelOverlayStyles from './entryLabelOverlay.css.js';
 
@@ -28,27 +28,27 @@ const {html, Directives} = Lit;
 
 const UIStrings = {
   /**
-   * @description Accessible label used to explain to a user that they are viewing an entry label.
+   * @description Accessible label for the entry label overlay in the Performance panel.
    */
   entryLabel: 'Entry label',
   /**
-   * @description Accessible label used to prompt the user to input text into the field.
+   * @description Accessible label prompting the user to enter text in an empty entry label field in the Performance panel.
    */
   inputTextPrompt: 'Enter an annotation label',
   /**
-   * @description Text displayed on a button that generates an AI label.
+   * @description Button label for generating an AI-powered entry label in the Performance panel.
    */
   generateLabelButton: 'Generate label',
   /**
-   * @description Label used for screenreaders on the FRE dialog
+   * @description Accessible label for the first-run consent dialog for AI annotation suggestions in the Performance panel.
    */
   freDialog: 'Get AI-powered annotation suggestions dialog',
   /**
-   * @description Screen-reader text for a tooltip link for navigating to "AI innovations" settings where the user can learn more about auto-annotations.
+   * @description Accessible label for the tooltip link that opens AI settings in the Performance panel.
    */
   learnMoreAriaLabel: 'Learn more about auto annotations in settings',
   /**
-   * @description Screen-reader text for a tooltip icon.
+   * @description Tooltip text and accessible label for the information button of the AI entry label feature in the Performance panel.
    */
   moreInfoAriaLabel: 'More information about this feature',
 } as const;
@@ -74,11 +74,12 @@ const UIStringsNotTranslate = {
   /**
    * @description The `Generate AI label button` tooltip disclaimer for when the feature is not available and the reason can be checked in settings.
    */
+  // eslint-disable-next-line @devtools/l10n-uistrings-sentence-punctuation -- Concatenated with learnMore in the UI to form a multi-sentence message.
   autoAnnotationNotAvailableDisclaimer: 'Auto annotations are not available.',
   /**
    * @description The `Generate AI label button` tooltip disclaimer for when the feature is not available because the user is offline.
    */
-  autoAnnotationNotAvailableOfflineDisclaimer: 'Auto annotations are not available because you are offline.',
+  autoAnnotationNotAvailableOfflineDisclaimer: 'Auto annotations are not available because you are offline',
   /**
    * @description Header text for the AI-powered annotations suggestions disclaimer dialog.
    */
@@ -568,7 +569,7 @@ export class EntryLabelOverlay extends HTMLElement {
    */
   async #showUserAiFirstRunDialog(): Promise<boolean> {
     this.dispatchEvent(new LabelAnnotationsConsentDialogVisibilityChange(true));
-    const userConsented = await PanelCommon.FreDialog.show({
+    const userConsented = await Dialogs.FreDialog.FreDialog.show({
       ariaLabel: i18nString(UIStrings.freDialog),
       header: {iconName: 'pen-spark', text: lockedString(UIStringsNotTranslate.freDisclaimerHeader)},
       reminderItems: [

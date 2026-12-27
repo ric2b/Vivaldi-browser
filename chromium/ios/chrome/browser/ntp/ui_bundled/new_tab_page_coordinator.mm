@@ -19,6 +19,9 @@
 #import "components/feed/core/v2/public/ios/pref_names.h"
 #import "components/feed/feed_feature_list.h"
 #import "components/image_fetcher/ios/ios_image_data_fetcher_wrapper.h"
+#import "components/keyed_service/core/service_access_type.h"
+#import "components/ntp_tiles/features.h"
+#import "components/ntp_tiles/most_visited_sites.h"
 #import "components/ntp_tiles/pref_names.h"
 #import "components/omnibox/browser/aim_eligibility_service.h"
 #import "components/omnibox/common/omnibox_features.h"
@@ -51,21 +54,31 @@
 #import "ios/chrome/browser/content_suggestions/coordinator/content_suggestions_delegate.h"
 #import "ios/chrome/browser/content_suggestions/coordinator/content_suggestions_mediator.h"
 #import "ios/chrome/browser/content_suggestions/magic_stack/ui/magic_stack_collection_view.h"
-#import "ios/chrome/browser/content_suggestions/magic_stack/ui/magic_stack_smart_stack_layout.h"
+#import "ios/chrome/browser/content_suggestions/most_visited_tiles/coordinator/most_visited_tiles_mediator.h"
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_collection_utils.h"
+#import "ios/chrome/browser/content_suggestions/ui/content_suggestions_commands.h"
+#import "ios/chrome/browser/content_suggestions/ui/content_suggestions_consumer.h"
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_view_controller.h"
 #import "ios/chrome/browser/context_menu/ui_bundled/link_preview/link_preview_coordinator.h"
+#import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_observer_bridge.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_service.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_service_factory.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_visibility_observer.h"
 #import "ios/chrome/browser/discover_feed/model/feed_constants.h"
+#import "ios/chrome/browser/favicon/model/ios_chrome_large_icon_cache_factory.h"
+#import "ios/chrome/browser/favicon/model/ios_chrome_large_icon_service_factory.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/google/model/google_logo_service_factory.h"
+#import "ios/chrome/browser/history/model/history_service_factory.h"
 #import "ios/chrome/browser/home_customization/coordinator/home_customization_coordinator.h"
 #import "ios/chrome/browser/home_customization/coordinator/home_customization_delegate.h"
+#import "ios/chrome/browser/home_customization/model/home_background_customization_service.h"
+#import "ios/chrome/browser/home_customization/model/home_background_customization_service_factory.h"
 #import "ios/chrome/browser/home_customization/utils/home_customization_constants.h"
 #import "ios/chrome/browser/lens/ui_bundled/lens_entrypoint.h"
+#import "ios/chrome/browser/menu/ui_bundled/browser_action_factory.h"
+#import "ios/chrome/browser/menu/ui_bundled/menu_histograms.h"
 #import "ios/chrome/browser/metrics/model/activity_reporter.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_util.h"
@@ -87,6 +100,7 @@
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_actions_delegate.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_component_factory_protocol.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_constants.h"
+#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_consumer.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_content_delegate.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_controller_delegate.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_coordinator+Testing.h"
@@ -100,6 +114,7 @@
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_url_loader_delegate.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_utils.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_view_controller.h"
+#import "ios/chrome/browser/ntp_tiles/model/ios_most_visited_sites_factory.h"
 #import "ios/chrome/browser/omnibox/model/placeholder_service/placeholder_service.h"
 #import "ios/chrome/browser/omnibox/model/placeholder_service/placeholder_service_factory.h"
 #import "ios/chrome/browser/overscroll_actions/ui_bundled/overscroll_actions_controller.h"
@@ -119,6 +134,7 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
+#import "ios/chrome/browser/shared/public/commands/contextual_default_browser_promo_commands.h"
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/lens_commands.h"
 #import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
@@ -302,6 +318,8 @@ using vivaldi::IsVivaldiRunning;
 @implementation NewTabPageCoordinator {
   // IdentityManager for the primary account info.
   raw_ptr<signin::IdentityManager> _identityManager;
+  // Mediator for the Most Visited Tiles.
+  MostVisitedTilesMediator* _mostVisitedTilesMediator;
   // Coordinator in charge of handling sharing use cases.
   SharingCoordinator* _sharingCoordinator;
   // Coordinator for presenting the Home customization menu.
@@ -348,8 +366,8 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (void)dealloc {
-  CHECK(!self.started, base::NotFatalUntil::M145);
-  CHECK(!_authServiceObserverBridge, base::NotFatalUntil::M145);
+  CHECK(!self.started);
+  CHECK(!_authServiceObserverBridge);
 }
 
 - (void)start {
@@ -440,6 +458,11 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (void)stop {
+  if (IsNTPRedesignEnabled()) {
+    [_mostVisitedTilesMediator disconnect];
+    _mostVisitedTilesMediator = nil;
+  }
+
   if (!self.started) {
     return;
   }
@@ -484,8 +507,8 @@ using vivaldi::IsVivaldiRunning;
   self.NTPRedesignViewController = nil;
   self.feedHeaderViewController.NTPDelegate = nil;
   self.feedHeaderViewController = nil;
-  [self.feedTopSectionCoordinator stop];
-  self.feedTopSectionCoordinator = nil;
+  [_feedTopSectionCoordinator stop];
+  _feedTopSectionCoordinator = nil;
   [self stopAccountMenuCoordinator];
   [self stopSigninCoordinator];
 
@@ -556,6 +579,9 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (BOOL)isScrolledToTop {
+  if (IsNTPRedesignEnabled()) {
+    return [self.NTPRedesignViewController isScrolledToTop];
+  }
   if (!self.webState) {
     return YES;
   }
@@ -565,9 +591,11 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (void)scrollToTop {
-  if (!IsNTPRedesignEnabled()) {
-    [self.NTPViewController setContentOffsetToTop];
+  if (IsNTPRedesignEnabled()) {
+    [self.NTPRedesignViewController scrollToTopAnimated:YES];
+    return;
   }
+  [self.NTPViewController setContentOffsetToTop];
 }
 
 - (void)willUpdateSnapshot {
@@ -587,7 +615,7 @@ using vivaldi::IsVivaldiRunning;
   if (!IsNTPRedesignEnabled()) {
     [self.NTPViewController focusOmnibox];
   } else if (self.NTPRedesignViewController) {
-    [self.NTPRedesignViewController focusOmnibox];
+    [self focusOmnibox];
   }
 }
 
@@ -607,25 +635,19 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (void)locationBarDidBecomeFirstResponder {
-  if (IsNTPRedesignEnabled()) {
-    [self.NTPRedesignViewController omniboxDidBecomeFirstResponder];
-  } else {
+  if (!IsNTPRedesignEnabled()) {
     [self.NTPViewController omniboxDidBecomeFirstResponder];
   }
 }
 
 - (void)locationBarWillResignFirstResponder {
-  if (IsNTPRedesignEnabled()) {
-    [self.NTPRedesignViewController omniboxWillResignFirstResponder];
-  } else {
+  if (!IsNTPRedesignEnabled()) {
     [self.NTPViewController omniboxWillResignFirstResponder];
   }
 }
 
 - (void)locationBarDidResignFirstResponder {
-  if (IsNTPRedesignEnabled()) {
-    [self.NTPRedesignViewController omniboxDidEndEditing];
-  } else {
+  if (!IsNTPRedesignEnabled()) {
     [self.NTPViewController omniboxDidEndEditing];
   }
 }
@@ -645,6 +667,7 @@ using vivaldi::IsVivaldiRunning;
   [self restoreNTPScrollPosition];
   [self updateNTPIsVisible:YES];
   [self updateStartForVisibilityChange:YES];
+  [self maybeShowContextualDefaultBrowserPromo];
 }
 
 - (void)didNavigateAwayFromNTP {
@@ -826,12 +849,6 @@ using vivaldi::IsVivaldiRunning;
              discoverFeedForBrowser:self.browser
         viewControllerConfiguration:[self feedViewControllerConfiguration]];
   }
-
-  // Feed top section visibility is based on feed visibility, so this should
-  // always be below the block that sets `feedViewController`.
-  if ([self isFeedVisible]) {
-    self.feedTopSectionCoordinator = [self createFeedTopSectionCoordinator];
-  }
 }
 
 // Configures `self.headerView`.
@@ -875,6 +892,53 @@ using vivaldi::IsVivaldiRunning;
   self.contentSuggestionsCoordinator.NTPActionsDelegate = self;
   self.contentSuggestionsCoordinator.homeStartDataSource = self;
   self.contentSuggestionsCoordinator.customizationDelegate = self;
+  if (IsNTPRedesignEnabled()) {
+    ProfileIOS* profile = self.profile;
+    favicon::LargeIconService* largeIconService =
+        IOSChromeLargeIconServiceFactory::GetForProfile(profile);
+    LargeIconCache* cache =
+        IOSChromeLargeIconCacheFactory::GetForProfile(profile);
+    std::unique_ptr<ntp_tiles::MostVisitedSites> mostVisitedFactory =
+        IOSMostVisitedSitesFactory::NewForBrowserState(profile);
+    history::HistoryService* historyService =
+        ios::HistoryServiceFactory::GetForProfile(
+            profile, ServiceAccessType::EXPLICIT_ACCESS);
+    feature_engagement::Tracker* engagementTracker =
+        feature_engagement::TrackerFactory::GetForProfile(profile);
+    ChromeAccountManagerService* accountManagerService =
+        ChromeAccountManagerServiceFactory::GetForProfile(profile);
+
+    AimEligibilityService* aimEligibilityService =
+        ntp_tiles::GetAimButtonRefactorArm() ==
+                ntp_tiles::AimButtonRefactorArm::kAimAsMvt
+            ? _aimEligibilityService
+            : nil;
+
+    _mostVisitedTilesMediator = [[MostVisitedTilesMediator alloc]
+        initWithMostVisitedSite:std::move(mostVisitedFactory)
+                 historyService:historyService
+                    prefService:profile->GetPrefs()
+               largeIconService:largeIconService
+                 largeIconCache:cache
+         URLLoadingBrowserAgent:UrlLoadingBrowserAgent::FromBrowser(
+                                    self.browser)
+          accountManagerService:accountManagerService
+              engagementTracker:engagementTracker
+              layoutGuideCenter:LayoutGuideCenterForBrowser(self.browser)
+          aimEligibilityService:aimEligibilityService];
+    _mostVisitedTilesMediator.contentSuggestionsDelegate =
+        self.contentSuggestionsCoordinator.delegate;
+    _mostVisitedTilesMediator.actionFactory = [[BrowserActionFactory alloc]
+        initWithBrowser:self.browser
+               scenario:kMenuScenarioHistogramMostVisitedEntry];
+    _mostVisitedTilesMediator.snackbarHandler = HandlerForProtocol(
+        self.browser->GetCommandDispatcher(), SnackbarCommands);
+    _mostVisitedTilesMediator.helpHandler =
+        HandlerForProtocol(self.browser->GetCommandDispatcher(), HelpCommands);
+    _mostVisitedTilesMediator.NTPActionsDelegate = self;
+    _mostVisitedTilesMediator.consumer = self.NTPRedesignViewController;
+  }
+
   [self.contentSuggestionsCoordinator start];
 }
 
@@ -892,6 +956,7 @@ using vivaldi::IsVivaldiRunning;
   } else {
     NTPMediator.headerConsumer = self.headerView;
     NTPMediator.consumer = self.NTPViewController;
+    NTPMediator.scrollConsumer = self.NTPViewController;
   }
   PlaceholderService* placeholderService =
       ios::PlaceholderServiceFactory::GetForProfile(self.profile);
@@ -923,8 +988,7 @@ using vivaldi::IsVivaldiRunning;
   NTPViewController.NTPShortcutsHandler = self;
   NTPViewController.feedVisible = [self isFeedVisible];
   NTPViewController.feedTopSectionViewController =
-      [self isFeedVisible] ? self.feedTopSectionCoordinator.viewController
-                           : nil;
+      self.feedTopSectionCoordinator.viewController;
   NTPViewController.feedWrapperViewController = self.feedWrapperViewController;
   NTPViewController.overscrollDelegate = self;
   NTPViewController.NTPContentDelegate = self;
@@ -940,14 +1004,10 @@ using vivaldi::IsVivaldiRunning;
     self.NTPRedesignViewController.NTPContentDelegate = self;
     self.NTPRedesignViewController.headerCommandsHandler = self;
     self.NTPRedesignViewController.feedViewController = self.feedViewController;
-    self.NTPRedesignViewController.mostVisitedViewController =
-        self.contentSuggestionsCoordinator.viewController;
+    self.NTPRedesignViewController.feedTopSectionViewController =
+        self.feedTopSectionCoordinator.viewController;
     self.NTPRedesignViewController.magicStackViewController =
         self.contentSuggestionsCoordinator.magicStackCollectionView;
-    MagicStackSmartStackLayout* customLayout =
-        [[MagicStackSmartStackLayout alloc] init];
-    [self.contentSuggestionsCoordinator.magicStackCollectionView
-        updateCollectionViewLayout:customLayout];
     self.NTPRedesignViewController.NTPShortcutsHandler = self;
     feature_engagement::Tracker* tracker =
         feature_engagement::TrackerFactory::GetForProfile(self.profile);
@@ -955,6 +1015,14 @@ using vivaldi::IsVivaldiRunning;
         tracker && tracker->ShouldTriggerHelpUI(
                        feature_engagement::kIPHiOSHomepageLensNewBadge);
     self.NTPRedesignViewController.useNewBadgeForLensButton = showLensBadge;
+    BOOL showCustomizationBadge =
+        tracker &&
+        tracker->ShouldTriggerHelpUI(
+            feature_engagement::kIPHiOSHomepageCustomizationNewBadge);
+    self.NTPRedesignViewController.useNewBadgeForCustomizationMenu =
+        showCustomizationBadge;
+    self.NTPRedesignViewController.layoutGuideCenter =
+        LayoutGuideCenterForBrowser(self.browser);
     [self configureMainViewControllerUsing:self.NTPRedesignViewController];
     return;
   }
@@ -1019,6 +1087,20 @@ using vivaldi::IsVivaldiRunning;
     return self.incognitoViewController;
   }
   return self.containerViewController;
+}
+
+- (FeedTopSectionCoordinator*)feedTopSectionCoordinator {
+  if (![self isFeedVisible]) {
+    if (_feedTopSectionCoordinator) {
+      [_feedTopSectionCoordinator stop];
+      _feedTopSectionCoordinator = nil;
+    }
+    return nil;
+  }
+  if (!_feedTopSectionCoordinator) {
+    _feedTopSectionCoordinator = [self createFeedTopSectionCoordinator];
+  }
+  return _feedTopSectionCoordinator;
 }
 
 #pragma mark - NewTabPageHeaderCommands
@@ -1162,7 +1244,7 @@ using vivaldi::IsVivaldiRunning;
     _signinCoordinator.signinCompletion(
         _signinCoordinator, SigninCoordinatorResultInterrupted, nil);
     // The signin-completion should have unset the sign-in coordinator.
-    CHECK(!_signinCoordinator, base::NotFatalUntil::M146);
+    CHECK(!_signinCoordinator);
   }
   __weak __typeof(self) weakSelf = self;
   [command addSigninCompletion:^(SigninCoordinator* coordinator,
@@ -1355,8 +1437,7 @@ using vivaldi::IsVivaldiRunning;
                                                DoNothingContinuationProvider()];
   } else {
     Browser* browser = self.browser;
-    CHECK_EQ(browser->type(), Browser::Type::kRegular,
-             base::NotFatalUntil::M145);
+    CHECK_EQ(browser->type(), Browser::Type::kRegular);
     _signinCoordinator = [SigninCoordinator
         instantSigninCoordinatorWithBaseViewController:baseVC
                                                browser:browser
@@ -1456,15 +1537,19 @@ using vivaldi::IsVivaldiRunning;
   // relayout.
   [self.containedViewController.view setNeedsLayout];
   [self.containedViewController.view layoutIfNeeded];
-  if (!IsNTPRedesignEnabled()) {
+  if (IsNTPRedesignEnabled()) {
+    [self.NTPRedesignViewController updateFeedLayout];
+  } else {
     [self.NTPViewController updateNTPLayout];
   }
 }
 
 - (void)setContentOffsetToTop {
-  if (!IsNTPRedesignEnabled()) {
-    [self.NTPViewController setContentOffsetToTop];
+  if (IsNTPRedesignEnabled()) {
+    [self.NTPRedesignViewController scrollToTopAnimated:NO];
+    return;
   }
+  [self.NTPViewController setContentOffsetToTop];
 }
 
 - (BOOL)isGoogleDefaultSearchEngine {
@@ -1483,7 +1568,9 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (void)handleFeedTopSectionClosed {
-  if (!IsNTPRedesignEnabled()) {
+  if (IsNTPRedesignEnabled()) {
+    [self.NTPRedesignViewController handleFeedTopSectionClosed];
+  } else {
     [self.NTPViewController updateScrollPositionForFeedTopSectionClosed];
   }
 }
@@ -1531,6 +1618,21 @@ using vivaldi::IsVivaldiRunning;
 
 - (void)mostVisitedTileOpened {
   RecordHomeAction(IOSHomeActionType::kMostVisitedTile, [self isStartSurface]);
+}
+
+- (void)aimInMostVisitedOpened {
+  if (ntp_tiles::GetAimButtonRefactorArm() ==
+      ntp_tiles::AimButtonRefactorArm::kAimAsMvt) {
+    RecordHomeAction(IOSHomeActionType::kAimInMostVisited,
+                     [self isStartSurface]);
+    [self.NTPMetricsRecorder recordAIMButtonTapped];
+  }
+}
+
+- (void)standaloneAIMModuleOpened {
+  RecordHomeAction(IOSHomeActionType::kStandaloneAIMModule,
+                   [self isStartSurface]);
+  [self.NTPMetricsRecorder recordAIMButtonTapped];
 }
 
 - (void)shortcutTileOpened {
@@ -1743,11 +1845,27 @@ using vivaldi::IsVivaldiRunning;
 // stopped.
 - (void)accountMenuCoordinatorWantsToBeStopped:
     (AccountMenuCoordinator*)coordinator {
-  CHECK_EQ(_accountMenuCoordinator, coordinator, base::NotFatalUntil::M140);
+  CHECK_EQ(_accountMenuCoordinator, coordinator);
   [self stopAccountMenuCoordinator];
 }
 
 #pragma mark - Private
+
+// Evaluates and triggers a contextual default browser promo if eligible.
+- (void)maybeShowContextualDefaultBrowserPromo {
+  CommandDispatcher* dispatcher = self.browser->GetCommandDispatcher();
+  if (![dispatcher
+          dispatchingForProtocol:@protocol(
+                                     ContextualDefaultBrowserPromoCommands)]) {
+    return;
+  }
+
+  id<ContextualDefaultBrowserPromoCommands> promoHandler =
+      HandlerForProtocol(dispatcher, ContextualDefaultBrowserPromoCommands);
+  feature_engagement::Tracker* tracker =
+      feature_engagement::TrackerFactory::GetForProfile(self.profile);
+  MaybeShowContextualDefaultBrowserPromo(tracker, promoHandler);
+}
 
 // Opens the AIM web page.
 - (void)openAIMWeb {
@@ -1838,11 +1956,18 @@ using vivaldi::IsVivaldiRunning;
       self.discoverFeedService->RemoveFeedViewController(
           self.feedViewController);
     }
+    [_feedTopSectionCoordinator stop];
+    _feedTopSectionCoordinator = nil;
     self.feedViewController = nil;
     if ([self.NTPMediator isFeedHeaderVisible]) {
       [self configureFeedAndHeader];
+    } else {
+      self.feedHeaderViewController = nil;
     }
     self.NTPRedesignViewController.feedViewController = self.feedViewController;
+    self.NTPRedesignViewController.feedTopSectionViewController =
+        self.feedTopSectionCoordinator.viewController;
+    [self updateFeedLayout];
     return;
   }
   DCHECK(self.NTPViewController);
@@ -1853,11 +1978,11 @@ using vivaldi::IsVivaldiRunning;
     self.discoverFeedService->RemoveFeedViewController(self.feedViewController);
   }
 
-  [self.feedTopSectionCoordinator stop];
+  [_feedTopSectionCoordinator stop];
+  _feedTopSectionCoordinator = nil;
 
   self.feedWrapperViewController = nil;
   self.feedViewController = nil;
-  self.feedTopSectionCoordinator = nil;
 
   // Fetches feed header and conditionally fetches feed. Feed can only be
   // visible if feed header is visible.
@@ -2009,7 +2134,7 @@ using vivaldi::IsVivaldiRunning;
 // if necessary.
 - (void)restoreNTPScrollPosition {
   if ([self isStartSurface]) {
-    [self.NTPMediator.consumer restoreScrollPosition:-CGFLOAT_MAX];
+    [self.NTPMediator.scrollConsumer restoreScrollPosition:-CGFLOAT_MAX];
   } else {
     [self.NTPMediator restoreNTPScrollPositionForWebState:self.webState];
   }
@@ -2032,6 +2157,23 @@ using vivaldi::IsVivaldiRunning;
   if (page == CustomizationMenuPage::kMain) {
     tracker->NotifyEvent(
         feature_engagement::events::kHomeBackgroundCustomizationMenuUsed);
+    if (IsNTPEphemeralThemeEnabled()) {
+      tracker->NotifyEvent(
+          feature_engagement::events::kEphemeralThemePromoUsed);
+    }
+  }
+}
+
+// Applies and stores the cached ephemeral theme if no custom background or
+// color theme is currently set (or if an ephemeral theme is already active).
+- (void)maybeApplyEphemeralTheme {
+  if (!self.profile || !IsNTPEphemeralThemeEnabled()) {
+    return;
+  }
+  HomeBackgroundCustomizationService* backgroundCustomizationService =
+      HomeBackgroundCustomizationServiceFactory::GetForProfile(self.profile);
+  if (backgroundCustomizationService) {
+    backgroundCustomizationService->MaybeApplyEphemeralTheme();
   }
 }
 
@@ -2132,6 +2274,20 @@ using vivaldi::IsVivaldiRunning;
   _aimBubblePresenter = presenter;
 }
 
+// Returns `YES` if conditions to focus on Composebox are met.
+- (BOOL)canFocusComposebox {
+  if (!_aimEligibilityService->IsFuseboxEligible()) {
+    return NO;
+  }
+
+  if (ntp_tiles::GetAimButtonRefactorArm() !=
+      ntp_tiles::AimButtonRefactorArm::kFocusComposeboxAimQuickAction) {
+    return NO;
+  }
+
+  return YES;
+}
+
 #pragma mark - HomeCustomizationDelegate
 
 - (void)dismissCustomizationMenu {
@@ -2179,13 +2335,27 @@ using vivaldi::IsVivaldiRunning;
 - (void)openAIM {
   RecordHomeAction(IOSHomeActionType::kQuickActionAIM, [self isStartSurface]);
   [self.NTPMetricsRecorder recordAIMButtonTapped];
-  if (!IsDisableComposeboxFromAIMNTPEnabled() && !IsComposeboxAIMDisabled() &&
-      _aimEligibilityService->IsFuseboxEligible() &&
+
+  if ([self canFocusComposebox] &&
       MaybeShowComposebox(self.browser, ComposeboxEntrypoint::kNTPAIMButton)) {
     return;
   }
 
   [self openAIMWeb];
+}
+
+- (void)openAIMImageGeneration {
+  CHECK_EQ(ntp_tiles::GetAimButtonRefactorArm(),
+           ntp_tiles::AimButtonRefactorArm::kImageGenerationQuickAction);
+  // TODO(crbug.com/549020046): Implement this method and add metrics recording
+  // hooks.
+}
+
+- (void)openAIMAttachImage {
+  CHECK_EQ(ntp_tiles::GetAimButtonRefactorArm(),
+           ntp_tiles::AimButtonRefactorArm::kAttachImageQuickAction);
+  // TODO(crbug.com/549020046): Implement this method and add metrics recording
+  // hooks.
 }
 
 - (void)preloadVoiceSearch {
@@ -2229,8 +2399,7 @@ using vivaldi::IsVivaldiRunning;
 
   // Fallback to opening AIM if eligibility changed in the meantime and the NTP
   // was not reloaded since.
-  if (IsComposeboxAIMDisabled() ||
-      !_aimEligibilityService->IsFuseboxEligible()) {
+  if (!_aimEligibilityService->IsFuseboxEligible()) {
     [self openAIMWeb];
   }
   [HandlerForProtocol(self.browser->GetCommandDispatcher(),
@@ -2261,7 +2430,9 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (void)showHomeBackgroundCustomizationPromoWithUIHandler:
-    (id<PromosManagerUIHandler>)uiHandler {
+            (id<PromosManagerUIHandler>)uiHandler
+                                shouldAlertFETOfDismissal:
+                                    (BOOL)shouldAlertFETOfDismissal {
   // The promo includes an in-product help bubble for the menu button itself.
   if (self.browser) {
     [HandlerForProtocol(self.browser->GetCommandDispatcher(), HelpCommands)
@@ -2270,9 +2441,10 @@ using vivaldi::IsVivaldiRunning;
   }
 
   if (_customizationCoordinator) {
-    // Make sure to alert the coordinator that user education is active, so it
+    // Make sure to alert the coordinator if user education is active, so it
     // can alert the Feature Engagement Tracker on dismissal.
-    _customizationCoordinator.openedForUserEducation = YES;
+    _customizationCoordinator.openedForUserEducation =
+        shouldAlertFETOfDismissal;
     _customizationCoordinator.promosManagerUIHandler = uiHandler;
     return;
   }
@@ -2283,10 +2455,14 @@ using vivaldi::IsVivaldiRunning;
   [self.NTPMetricsRecorder recordHomeCustomizationMenuOpenedFromEntrypoint:
                                HomeCustomizationEntrypoint::kPromo];
 
+  // Apply and store the cached ephemeral theme if no custom background or
+  // color theme is currently set.
+  [self maybeApplyEphemeralTheme];
+
   [self openCustomizationMenuAtPage:CustomizationMenuPage::kMain animated:YES];
-  // Make sure to alert the coordinator that user education is active, so it can
+  // Make sure to alert the coordinator if user education is active, so it can
   // alert the Feature Engagement Tracker on dismissal.
-  _customizationCoordinator.openedForUserEducation = YES;
+  _customizationCoordinator.openedForUserEducation = shouldAlertFETOfDismissal;
   _customizationCoordinator.promosManagerUIHandler = uiHandler;
 }
 

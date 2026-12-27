@@ -35,9 +35,9 @@
 #include "chrome/browser/pdf/pdf_extension_test_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/renderer_context_menu/render_view_context_menu_browsertest_util.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/pref_names.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/metrics/content/subprocess_metrics_provider.h"
 #include "components/prefs/pref_service.h"
@@ -217,6 +217,29 @@ class PDFExtensionAccessibilityTest : public PDFExtensionTestBase {
   ~PDFExtensionAccessibilityTest() override = default;
 
  protected:
+  // TODO(crbug.com/467180032): Remove once
+  // `kPdfAccessibilityHeuristicEnhancements` is enabled by default.
+  virtual bool UseHeuristicEnhancements() const { return false; }
+
+  std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
+      const override {
+    std::vector<base::test::FeatureRefAndParams> enabled =
+        PDFExtensionTestBase::GetEnabledFeatures();
+    if (UseHeuristicEnhancements()) {
+      enabled.push_back({features::kPdfAccessibilityHeuristicEnhancements, {}});
+    }
+    return enabled;
+  }
+
+  std::vector<base::test::FeatureRef> GetDisabledFeatures() const override {
+    std::vector<base::test::FeatureRef> disabled =
+        PDFExtensionTestBase::GetDisabledFeatures();
+    if (!UseHeuristicEnhancements()) {
+      disabled.push_back(features::kPdfAccessibilityHeuristicEnhancements);
+    }
+    return disabled;
+  }
+
   ui::AXTreeUpdate GetAccessibilityTreeSnapshotForPdf(
       content::WebContents* web_contents) {
     content::FindAccessibilityNodeCriteria find_criteria;
@@ -551,15 +574,6 @@ class PDFExtensionAccessibilityTextExtractionTest
     RunTest(pdf_path, "pdf/accessibility", expected_subtext);
   }
 
- protected:
-  std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
-      const override {
-    std::vector<base::test::FeatureRefAndParams> enabled =
-        PDFExtensionAccessibilityTestWithOopifOverride::GetEnabledFeatures();
-    enabled.push_back({chrome_pdf::features::kAccessiblePDFForm, {}});
-    return enabled;
-  }
-
  private:
   // The test waits until the tree dump includes `expected_subtext`.
   void RunTest(const base::FilePath& test_file_path,
@@ -739,13 +753,6 @@ IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityTextExtractionTest,
                         /*expected_subtext=*/"Page 1");
 }
 
-// Test data of inline text boxes for PDF with text fields.
-IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityTextExtractionTest,
-                       TextFields) {
-  RunTextExtractionTest(FILE_PATH_LITERAL("text_fields.pdf"),
-                        /*expected_subtext=*/"Page 1");
-}
-
 // Test data of inline text boxes for PDF with multi-line and various font-sized
 // text.
 IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityTextExtractionTest,
@@ -790,14 +797,6 @@ class PDFExtensionAccessibilityTreeDumpTest
   }
 
   bool UseOopif() const override { return std::get<1>(GetParam()); }
-
-  std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
-      const override {
-    std::vector<base::test::FeatureRefAndParams> enabled =
-        PDFExtensionAccessibilityTest::GetEnabledFeatures();
-    enabled.push_back({chrome_pdf::features::kAccessiblePDFForm, {}});
-    return enabled;
-  }
 
  protected:
   void RunPDFTest(const base::FilePath::CharType* pdf_file,
@@ -1052,11 +1051,6 @@ IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityTreeDumpTest, Highlights) {
              /*expected_subtext=*/"Page 1");
 }
 
-IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityTreeDumpTest, TextFields) {
-  RunPDFTest(FILE_PATH_LITERAL("text_fields.pdf"),
-             /*expected_subtext=*/"Page 1");
-}
-
 IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityTreeDumpTest, Images) {
   RunPDFTest(FILE_PATH_LITERAL("image_alt_text.pdf"),
              /*expected_subtext=*/"Page 1");
@@ -1129,6 +1123,52 @@ IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityNavigationTest,
   EXPECT_EQ("https://bing.com/", expected_url.spec());
 }
 
+class PDFExtensionAccessibilityHeuristicsTreeDumpTest
+    : public PDFExtensionAccessibilityTreeDumpTest {
+ public:
+  PDFExtensionAccessibilityHeuristicsTreeDumpTest() = default;
+  ~PDFExtensionAccessibilityHeuristicsTreeDumpTest() override = default;
+
+ protected:
+  bool UseHeuristicEnhancements() const override { return true; }
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         PDFExtensionAccessibilityHeuristicsTreeDumpTest,
+                         testing::Combine(testing::ValuesIn(GetAXTestValues()),
+                                          testing::Bool()),
+                         PDFExtensionAccessibilityTreeDumpTestPassToString());
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityHeuristicsTreeDumpTest,
+                       HeadingHeuristics) {
+  RunPDFTest(FILE_PATH_LITERAL("heading-heuristics.pdf"),
+             /*expected_subtext=*/"Page 1");
+}
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityHeuristicsTreeDumpTest,
+                       HeadingHeuristicsVariableSize) {
+  RunPDFTest(FILE_PATH_LITERAL("heading-heuristics-variable-size.pdf"),
+             /*expected_subtext=*/"Page 1");
+}
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityHeuristicsTreeDumpTest,
+                       HeadingHeuristicsTextColor) {
+  RunPDFTest(FILE_PATH_LITERAL("heading-heuristics-text-color.pdf"),
+             /*expected_subtext=*/"Page 1");
+}
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityHeuristicsTreeDumpTest,
+                       HeadingHeuristicsSparseCoverPage) {
+  RunPDFTest(FILE_PATH_LITERAL("heading-heuristics-sparse-cover-page.pdf"),
+             /*expected_subtext=*/"Page 1");
+}
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionAccessibilityHeuristicsTreeDumpTest,
+                       HeadingHeuristicsDenseTableAndBody) {
+  RunPDFTest(FILE_PATH_LITERAL("heading-heuristics-dense-table-and-body.pdf"),
+             /*expected_subtext=*/"Page 1");
+}
+
 // This test suite contains simple tests for the PDF OCR feature.
 class PdfOcrUmaTest : public PDFExtensionAccessibilityTest,
                       public ::testing::WithParamInterface<bool> {
@@ -1151,7 +1191,8 @@ class PdfOcrUmaTest : public PDFExtensionAccessibilityTest,
   }
 
   std::vector<base::test::FeatureRef> GetDisabledFeatures() const override {
-    std::vector<base::test::FeatureRef> disabled;
+    std::vector<base::test::FeatureRef> disabled =
+        PDFExtensionAccessibilityTest::GetDisabledFeatures();
     if (!UseOopif()) {
       disabled.push_back(chrome_pdf::features::kPdfOopif);
     }
@@ -1351,7 +1392,8 @@ class PdfSearchifyIntegrationTest
   }
 
   std::vector<base::test::FeatureRef> GetDisabledFeatures() const override {
-    std::vector<base::test::FeatureRef> disabled;
+    std::vector<base::test::FeatureRef> disabled =
+        PDFExtensionAccessibilityTest::GetDisabledFeatures();
     if (!IsOcrServiceEnabled()) {
       disabled.push_back(ax::mojom::features::kScreenAIOCREnabled);
     }

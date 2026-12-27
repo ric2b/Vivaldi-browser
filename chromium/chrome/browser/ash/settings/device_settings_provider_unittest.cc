@@ -308,13 +308,6 @@ class DeviceSettingsProviderTest : public DeviceSettingsTestBase {
     BuildAndInstallDevicePolicy();
   }
 
-  void SetPluginVmAllowedSetting(bool plugin_vm_allowed) {
-    em::PluginVmAllowedProto* proto =
-        device_policy_->payload().mutable_plugin_vm_allowed();
-    proto->set_plugin_vm_allowed(plugin_vm_allowed);
-    BuildAndInstallDevicePolicy();
-  }
-
   void SetDeviceRebootOnUserSignout(
       em::DeviceRebootOnUserSignoutProto::RebootOnSignoutMode value) {
     EXPECT_CALL(*this, SettingChanged(_)).Times(AtLeast(1));
@@ -909,6 +902,17 @@ TEST_F(DeviceSettingsProviderTest, DecodeDomainAutoComplete) {
   VerifyDomainAutoComplete(&domain_value);
 }
 
+TEST_F(DeviceSettingsProviderTest, DecodeDeviceMaxUserProfiles) {
+  // By default DeviceMaxUserProfiles policy should not be set.
+  VerifyPolicyValue(kAccountsPrefDeviceMaxUserProfiles, nullptr);
+
+  // Check some meaningful value. Policy should be set.
+  device_policy_->payload().mutable_devicemaxuserprofiles()->set_value(5);
+  BuildAndInstallDevicePolicy();
+  base::Value expected_value(5);
+  VerifyPolicyValue(kAccountsPrefDeviceMaxUserProfiles, &expected_value);
+}
+
 TEST_F(DeviceSettingsProviderTest, EmptyAllowedConnectionTypesForUpdate) {
   // By default AllowedConnectionTypesForUpdate policy should not be set.
   VerifyPolicyValue(kAllowedConnectionTypesForUpdate, nullptr);
@@ -1007,14 +1011,6 @@ TEST_F(DeviceSettingsProviderTest, DeviceScheduledUpdateCheckTests) {
   base::Value expected_value(std::move(expected_dict));
   SetDeviceScheduledUpdateCheck(json_string);
   VerifyPolicyValue(kDeviceScheduledUpdateCheck, &expected_value);
-}
-
-TEST_F(DeviceSettingsProviderTest, DecodePluginVmAllowedSetting) {
-  SetPluginVmAllowedSetting(true);
-  EXPECT_EQ(base::Value(true), *provider_->Get(kPluginVmAllowed));
-
-  SetPluginVmAllowedSetting(false);
-  EXPECT_EQ(base::Value(false), *provider_->Get(kPluginVmAllowed));
 }
 
 TEST_F(DeviceSettingsProviderTest, DeviceRebootAfterUserSignout) {

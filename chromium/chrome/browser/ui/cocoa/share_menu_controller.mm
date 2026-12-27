@@ -16,18 +16,18 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
 #include "chrome/browser/platform_util.h"
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_commands.h"
-#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #import "chrome/browser/ui/cocoa/accelerators_cocoa.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/omnibox/browser/location_bar_model.h"
 #include "net/base/apple/url_conversions.h"
 #include "ui/base/accelerators/platform_accelerator_cocoa.h"
+#include "ui/base/base_window.h"
+#import "ui/base/cocoa/macos27_sdk.h"
 #include "ui/base/l10n/l10n_util_mac.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/image/image.h"
@@ -62,8 +62,7 @@ bool CanShare() {
     // Exclude vivaldi, chrome, chrome-extension URLs from sharing
     const std::optional<GURL> last_commited_url =
         last_active_browser &&
-                last_active_browser->GetFeatures()
-                    .location_bar_model()->ShouldDisplayURL() &&
+                LocationBarModel::From(last_active_browser)->ShouldDisplayURL() &&
                 last_active_browser->GetTabStripModel()->GetActiveWebContents()
             ? last_active_browser->GetTabStripModel()
                   ->GetActiveWebContents()
@@ -76,9 +75,7 @@ bool CanShare() {
   } // End Vivaldi
 
   return last_active_browser &&
-         last_active_browser->GetFeatures()
-             .location_bar_model()
-             ->ShouldDisplayURL() &&
+         LocationBarModel::From(last_active_browser)->ShouldDisplayURL() &&
          last_active_browser->GetTabStripModel()->GetActiveWebContents() &&
          last_active_browser->GetTabStripModel()
              ->GetActiveWebContents()
@@ -193,6 +190,9 @@ bool CanShare() {
       keyEquivalent:@""];
   moreItem.target = self;
   moreItem.image = [self moreImage];
+  if (@available(macOS 27, *)) {
+    moreItem.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+  }
   [menu addItem:moreItem];
 }
 
@@ -374,6 +374,9 @@ bool CanShare() {
                                          keyEquivalent:@""];
   item.target = self;
   item.image = service.image;
+  if (@available(macOS 27, *)) {
+    item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+  }
   item.representedObject = service;
   return item;
 }

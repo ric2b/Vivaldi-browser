@@ -30,9 +30,9 @@
 #include "third_party/blink/renderer/core/layout/pagination_utils.h"
 #include "third_party/blink/renderer/core/layout/relative_utils.h"
 #include "third_party/blink/renderer/core/layout/table/layout_table_cell.h"
-#include "third_party/blink/renderer/core/overscroll/overscroll_area_tracker.h"
 #include "third_party/blink/renderer/core/paint/border_shape_painter.h"
 #include "third_party/blink/renderer/core/paint/border_shape_utils.h"
+#include "third_party/blink/renderer/core/paint/box_fragment_painter.h"
 #include "third_party/blink/renderer/core/paint/inline_paint_context.h"
 #include "third_party/blink/renderer/core/paint/outline_painter.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
@@ -59,11 +59,6 @@ struct SameSizeAsPhysicalBoxFragment : PhysicalFragment {
 };
 
 ASSERT_SIZE(PhysicalBoxFragment, SameSizeAsPhysicalBoxFragment);
-
-bool HasControlClip(const PhysicalBoxFragment& self) {
-  const LayoutBox* box = DynamicTo<LayoutBox>(self.GetLayoutObject());
-  return box && box->HasControlClip();
-}
 
 bool IsFlexibleBoxWithSingleChildElement(const LayoutObject& layout_object) {
   if (!RuntimeEnabledFeatures::
@@ -122,7 +117,7 @@ void ApplyOverflowClip(OverflowClipAxes overflow_clip_axes,
 }
 
 int MaxGapDecorationsWidth(const GapDataList<int>& width_value) {
-  const auto widths = width_value.GetGapDataList();
+  const auto& widths = width_value.GetGapDataList();
   CHECK(!widths.empty());
 
   const auto& first_width = widths[0];
@@ -277,9 +272,12 @@ const PhysicalBoxFragment* PhysicalBoxFragment::Clone(
 
 // static
 const PhysicalBoxFragment* PhysicalBoxFragment::CloneWithPostLayoutFragments(
-    const PhysicalBoxFragment& other) {
-  PhysicalRect scrollable_overflow = other.ScrollableOverflow();
-  bool has_scrollable_overflow = other.HasScrollableOverflow();
+    const PhysicalBoxFragment& other,
+    const std::optional<PhysicalRect> new_scrollable_overflow) {
+  const PhysicalRect scrollable_overflow =
+      new_scrollable_overflow.value_or(other.ScrollableOverflow());
+  const bool has_scrollable_overflow =
+      scrollable_overflow != PhysicalRect({}, other.Size());
 
   // The size of the new fragment shouldn't differ from the old one.
   size_t byte_size = AdditionalByteSize(other.HasItems());
@@ -379,7 +377,9 @@ PhysicalBoxFragment::PhysicalBoxFragment(
                  IsMonolithicOverflowPropagationDisabledFlag::encode(
                      builder->GetConstraintSpace()
                          .IsMonolithicOverflowPropagationDisabled()) |
-                 HasMovedChildrenFlag::encode(builder->has_moved_children_)) {
+                 HasMovedChildrenFlag::encode(builder->has_moved_children_) |
+                 IsLineClampClippedFloatFlag::encode(
+                     builder->is_line_clamp_clipped_float_)) {
   DCHECK(layout_object_);
   DCHECK(layout_object_->IsBoxModelObject());
   DCHECK(!builder->break_token_ || builder->break_token_->IsBlockType());
@@ -483,6 +483,12 @@ PhysicalBoxFragment::PhysicalBoxFragment(
     rare_data_ =
         MakeGarbageCollected<PhysicalFragmentRareData>(*other.rare_data_);
   }
+  if (has_scrollable_overflow) {
+    EnsureRareField(FieldId::kScrollableOverflow).scrollable_overflow =
+        scrollable_overflow;
+  } else if (GetRareField(FieldId::kScrollableOverflow)) {
+    rare_data_->RemoveField(FieldId::kScrollableOverflow);
+  }
 }
 
 PhysicalBoxFragment::~PhysicalBoxFragment() {
@@ -518,7 +524,8 @@ const LayoutBox* PhysicalBoxFragment::OwnerLayoutBox() const {
     }
   } else {
     // Check |this| and the |LayoutBox| that produced it are in sync.
-    DCHECK(owner_box->PhysicalFragments().Contains(*this));
+    DCHECK(std::ranges::contains(owner_box->PhysicalFragments(), this,
+                                 [](const auto& f) { return &f; }));
     DCHECK_EQ(IsFirstForNode(), this == owner_box->GetPhysicalFragment(0));
   }
 #endif
@@ -539,7 +546,8 @@ PhysicalOffset PhysicalBoxFragment::OffsetFromOwnerLayoutBox() const {
 
   const LayoutBox* owner_box = OwnerLayoutBox();
   DCHECK(owner_box);
-  DCHECK(owner_box->PhysicalFragments().Contains(*this));
+  DCHECK(std::ranges::contains(owner_box->PhysicalFragments(), this,
+                               [](const auto& f) { return &f; }));
   if (owner_box->PhysicalFragmentCount() <= 1)
     return PhysicalOffset();
 
@@ -785,35 +793,6 @@ bool PhysicalBoxFragment::MayIntersect(
   return true;
 }
 
-gfx::Vector2d PhysicalBoxFragment::PixelSnappedOverscrollContentOffset() const {
-  DCHECK(GetLayoutObject());
-  if (!IsNonOverlayOverscrollScrollContainer()) {
-    // This intentionally skips the ::-internal-overscroll-area-parents as they
-    // are self painting layers so we rely on the layer position to account
-    // for their overscroll offset.
-    return gfx::Vector2d();
-  }
-  gfx::Vector2d offset;
-  if (auto* tracker = To<Element>(GetLayoutObject()->GetNode())
-                          ->GetOverscrollAreaTracker()) {
-    for (const Element* element : tracker->DOMSortedElements()) {
-      PseudoElement* pseudo =
-          element->GetPseudoElement(kPseudoIdOverscrollAreaParent);
-      if (LayoutBox* layout_box = pseudo->GetLayoutBox()) {
-        offset += layout_box->PixelSnappedScrolledContentOffset();
-      }
-    }
-  }
-  return offset;
-}
-
-gfx::Vector2d PhysicalBoxFragment::PixelSnappedScrolledContentOffset() const {
-  DCHECK(GetLayoutObject());
-  return IsScrollContainer() ? To<LayoutBox>(*GetLayoutObject())
-                                   .PixelSnappedScrolledContentOffset()
-                             : gfx::Vector2d();
-}
-
 PhysicalSize PhysicalBoxFragment::ScrollSize() const {
   DCHECK(GetLayoutObject());
   const LayoutBox* box = To<LayoutBox>(GetLayoutObject());
@@ -1036,7 +1015,8 @@ void PhysicalBoxFragment::RecalcInkOverflow() {
   DCHECK_EQ(MutableOwnerLayoutBox(), GetMutableLayoutObject());
   LayoutBox* owner_box = To<LayoutBox>(GetMutableLayoutObject());
   DCHECK(owner_box);
-  DCHECK(owner_box->PhysicalFragments().Contains(*this));
+  DCHECK(std::ranges::contains(owner_box->PhysicalFragments(), this,
+                               [](const auto& f) { return &f; }));
   owner_box->CopyVisualOverflowFromFragments();
 }
 
@@ -1265,8 +1245,7 @@ void PhysicalBoxFragment::AddOutlineRects(
     }
   }
 
-  if (ShouldIncludeBlockInkOverflow(outline_type) && !HasNonVisibleOverflow() &&
-      !HasControlClip(*this)) {
+  if (ShouldIncludeBlockInkOverflow(outline_type) && !HasNonVisibleOverflow()) {
     // Tricky code ahead: we pass a 0,0 additional_offset to
     // AddOutlineRectsForNormalChildren, and add it in after the call.
     // This is necessary because AddOutlineRectsForNormalChildren expects
@@ -1364,7 +1343,7 @@ void PhysicalBoxFragment::AddOutlineRectsForInlineBox(
   collector.Combine(cursor_collector.get(), additional_offset);
 
   if (ShouldIncludeBlockInkOverflowForAnchorOnly(outline_type) &&
-      !HasNonVisibleOverflow() && !HasControlClip(*this)) {
+      !HasNonVisibleOverflow()) {
     for (const auto& child : container->PostLayoutChildren()) {
       if (!child->IsOutOfFlowPositioned() ||
           child->GetLayoutObject()->ContainerForAbsolutePosition() !=
@@ -1524,6 +1503,34 @@ void PhysicalBoxFragment::AddOutlineRectsForDescendant(
   }
 }
 
+namespace {
+
+// True if |position| sits in a non-editable container directly beside an
+// editable atomic inline.
+bool IsNextToNestedEditableAtomicInline(const Position& position) {
+  if (!RuntimeEnabledFeatures::CaretOutsideEditableAtomicInlineEnabled()) {
+    return false;
+  }
+  const Node* container = position.ComputeContainerNode();
+  if (!container || IsEditable(*container)) {
+    return false;
+  }
+  // The box is the node on either side of |position|.
+  for (const Node* child : {position.ComputeNodeBeforePosition(),
+                            position.ComputeNodeAfterPosition()}) {
+    if (!child || !IsEditable(*child)) {
+      continue;
+    }
+    const LayoutObject* layout_object = child->GetLayoutObject();
+    if (layout_object && layout_object->IsAtomicInline()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
 PositionWithAffinity PhysicalBoxFragment::PositionForPoint(
     PhysicalOffset point) const {
   if (layout_object_->IsLayoutReplaced()) {
@@ -1531,17 +1538,21 @@ PositionWithAffinity PhysicalBoxFragment::PositionForPoint(
     return layout_object_->PositionForPoint(point);
   }
   const PhysicalOffset point_in_contents =
-      IsScrollContainer()
-          ? point + PhysicalOffset(PixelSnappedScrolledContentOffset())
-          : point;
+      point +
+      PhysicalOffset(BoxFragmentPainter(*this).PixelSnappedScrollOffset());
 
   if (!layout_object_->ChildPaintBlockedByDisplayLock()) {
     if (const FragmentItems* items = Items()) {
       InlineCursor cursor(*this, *items);
       if (const PositionWithAffinity position =
               cursor.PositionForPointInInlineFormattingContext(
-                  point_in_contents, *this))
+                  point_in_contents, *this)) {
+        // Adjusting would snap a deliberately-outside position back in.
+        if (IsNextToNestedEditableAtomicInline(position.GetPosition())) {
+          return position;
+        }
         return AdjustForEditingBoundary(position);
+      }
       return layout_object_->CreatePositionWithAffinity(0);
     }
   }

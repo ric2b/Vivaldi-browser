@@ -39,6 +39,7 @@
 #include "third_party/blink/renderer/core/css/css_keyframes_rule.h"
 #include "third_party/blink/renderer/core/css/css_layer_block_rule.h"
 #include "third_party/blink/renderer/core/css/css_layer_statement_rule.h"
+#include "third_party/blink/renderer/core/css/css_location_rule.h"
 #include "third_party/blink/renderer/core/css/css_margin_rule.h"
 #include "third_party/blink/renderer/core/css/css_markup.h"
 #include "third_party/blink/renderer/core/css/css_media_rule.h"
@@ -48,9 +49,9 @@
 #include "third_party/blink/renderer/core/css/css_nested_declarations_rule.h"
 #include "third_party/blink/renderer/core/css/css_page_rule.h"
 #include "third_party/blink/renderer/core/css/css_position_try_rule.h"
+#include "third_party/blink/renderer/core/css/css_private_rule.h"
 #include "third_party/blink/renderer/core/css/css_property_rule.h"
 #include "third_party/blink/renderer/core/css/css_result_rule.h"
-#include "third_party/blink/renderer/core/css/css_route_rule.h"
 #include "third_party/blink/renderer/core/css/css_scope_rule.h"
 #include "third_party/blink/renderer/core/css/css_starting_style_rule.h"
 #include "third_party/blink/renderer/core/css/css_style_rule.h"
@@ -75,9 +76,9 @@
 #include "third_party/blink/renderer/core/css/style_rule_function_declarations.h"
 #include "third_party/blink/renderer/core/css/style_rule_import.h"
 #include "third_party/blink/renderer/core/css/style_rule_keyframe.h"
+#include "third_party/blink/renderer/core/css/style_rule_location.h"
 #include "third_party/blink/renderer/core/css/style_rule_namespace.h"
 #include "third_party/blink/renderer/core/css/style_rule_nested_declarations.h"
-#include "third_party/blink/renderer/core/css/style_rule_route.h"
 #include "third_party/blink/renderer/core/css/style_rule_view_transition.h"
 #include "third_party/blink/renderer/core/css/style_sheet_contents.h"
 #include "third_party/blink/renderer/core/dom/document.h"
@@ -128,8 +129,8 @@ void StyleRuleBase::Trace(Visitor* visitor) const {
     case kProperty:
       To<StyleRuleProperty>(this)->TraceAfterDispatch(visitor);
       return;
-    case kRoute:
-      To<StyleRuleRoute>(this)->TraceAfterDispatch(visitor);
+    case kLocation:
+      To<StyleRuleLocation>(this)->TraceAfterDispatch(visitor);
       return;
     case kNavigation:
       To<StyleRuleNavigation>(this)->TraceAfterDispatch(visitor);
@@ -212,6 +213,9 @@ void StyleRuleBase::Trace(Visitor* visitor) const {
     case kCustomMedia:
       To<StyleRuleCustomMedia>(this)->TraceAfterDispatch(visitor);
       return;
+    case kPrivate:
+      To<StyleRulePrivate>(this)->TraceAfterDispatch(visitor);
+      return;
   }
   DUMP_WILL_BE_NOTREACHED();
 }
@@ -233,8 +237,8 @@ void StyleRuleBase::FinalizeGarbageCollectedObject() {
     case kProperty:
       To<StyleRuleProperty>(this)->~StyleRuleProperty();
       return;
-    case kRoute:
-      To<StyleRuleRoute>(this)->~StyleRuleRoute();
+    case kLocation:
+      To<StyleRuleLocation>(this)->~StyleRuleLocation();
       return;
     case kNavigation:
       To<StyleRuleNavigation>(this)->~StyleRuleNavigation();
@@ -317,6 +321,9 @@ void StyleRuleBase::FinalizeGarbageCollectedObject() {
     case kCustomMedia:
       To<StyleRuleCustomMedia>(this)->~StyleRuleCustomMedia();
       return;
+    case kPrivate:
+      To<StyleRulePrivate>(this)->~StyleRulePrivate();
+      return;
   }
   NOTREACHED();
 }
@@ -344,9 +351,9 @@ CSSRule* StyleRuleBase::CreateCSSOMWrapper(wtf_size_t position_hint,
       rule = MakeGarbageCollected<CSSMarginRule>(To<StyleRulePageMargin>(self),
                                                  parent_sheet);
       break;
-    case kRoute:
-      rule = MakeGarbageCollected<CSSRouteRule>(To<StyleRuleRoute>(self),
-                                                parent_sheet);
+    case kLocation:
+      rule = MakeGarbageCollected<CSSLocationRule>(To<StyleRuleLocation>(self),
+                                                   parent_sheet);
       break;
     case kNavigation:
       rule = MakeGarbageCollected<CSSNavigationRule>(
@@ -444,6 +451,10 @@ CSSRule* StyleRuleBase::CreateCSSOMWrapper(wtf_size_t position_hint,
       rule = MakeGarbageCollected<CSSResultRule>(To<StyleRuleResult>(self),
                                                  parent_sheet);
       break;
+    case kPrivate:
+      rule = MakeGarbageCollected<CSSPrivateRule>(To<StyleRulePrivate>(self),
+                                                  parent_sheet);
+      break;
     case kApplyMixin:
       rule = MakeGarbageCollected<CSSApplyMixinRule>(
           To<StyleRuleApplyMixin>(self), parent_sheet);
@@ -480,8 +491,12 @@ StyleRule::StyleRule(base::PassKey<StyleRule>,
 
 StyleRule::StyleRule(base::PassKey<StyleRule>,
                      base::span<CSSSelector> selector_vector,
-                     CSSLazyPropertyParser* lazy_property_parser)
-    : StyleRuleBase(kStyle), lazy_property_parser_(lazy_property_parser) {
+                     CSSLazyParsingState* lazy_state,
+                     wtf_size_t lazy_offset)
+    : StyleRuleBase(kStyle),
+      lazy_state_(lazy_state),
+      lazy_offset_(lazy_offset) {
+  DCHECK(lazy_state);
   CSSSelectorList::AdoptSelectorVector(selector_vector, SelectorArray());
 }
 
@@ -496,15 +511,17 @@ StyleRule::StyleRule(base::PassKey<StyleRule>,
                      StyleRule&& other)
     : StyleRuleBase(kStyle),
       properties_(other.properties_),
-      lazy_property_parser_(other.lazy_property_parser_),
-      child_rules_(std::move(other.child_rules_)) {
+      lazy_state_(other.lazy_state_),
+      child_rules_(std::move(other.child_rules_)),
+      lazy_offset_(other.lazy_offset_) {
   CSSSelectorList::AdoptSelectorVector(selector_vector, SelectorArray());
 }
 
 const CSSPropertyValueSet& StyleRule::Properties() const {
   if (!properties_) {
-    properties_ = lazy_property_parser_->ParseProperties();
-    lazy_property_parser_.Clear();
+    properties_ = CSSParserImpl::ParseDeclarationListForLazyStyle(
+        lazy_state_->SheetText(), lazy_offset_, lazy_state_->Context());
+    lazy_state_.Clear();
   }
   return *properties_;
 }
@@ -557,20 +574,21 @@ void StyleRule::WrapperRemoveRule(CSSStyleSheet* parent_sheet, unsigned index) {
   child_rules_->erase(UNSAFE_BUFFERS(child_rules_->begin() + index));
 }
 
-bool StyleRule::PropertiesHaveFailedOrCanceledSubresources() const {
-  return properties_ && properties_->HasFailedOrCanceledSubresources();
+bool StyleRule::PropertiesHaveFailedOrCanceledSubresources(
+    ResourceFetcher* fetcher) const {
+  return properties_ && properties_->HasFailedOrCanceledSubresources(fetcher);
 }
 
 bool StyleRule::HasParsedProperties() const {
-  // StyleRule should only have one of {lazy_property_parser_, properties_} set.
-  DCHECK(lazy_property_parser_ || properties_);
-  DCHECK(!lazy_property_parser_ || !properties_);
-  return !lazy_property_parser_;
+  // StyleRule should only have one of {lazy_state_, properties_} set.
+  DCHECK(lazy_state_ || properties_);
+  DCHECK(!lazy_state_ || !properties_);
+  return !lazy_state_;
 }
 
 void StyleRule::TraceAfterDispatch(blink::Visitor* visitor) const {
   visitor->Trace(properties_);
-  visitor->Trace(lazy_property_parser_);
+  visitor->Trace(lazy_state_);
   visitor->Trace(child_rules_);
   visitor->Trace(mixin_parameter_bindings_);
 
@@ -665,8 +683,9 @@ StyleRuleBase* StyleRuleBase::Clone(
     case kMedia:
       return CloneGroupRule(To<StyleRuleMedia>(this), new_parent,
                             mixin_parameter_bindings);
-    case kRoute:
-      return MakeGarbageCollected<StyleRuleRoute>(To<StyleRuleRoute>(*this));
+    case kLocation:
+      return MakeGarbageCollected<StyleRuleLocation>(
+          To<StyleRuleLocation>(*this));
     case kNavigation:
       return CloneGroupRule(To<StyleRuleNavigation>(this), new_parent,
                             mixin_parameter_bindings);
@@ -796,6 +815,9 @@ StyleRuleBase* StyleRuleBase::Clone(
     case kCustomMedia:
       return MakeGarbageCollected<StyleRuleCustomMedia>(
           To<StyleRuleCustomMedia>(*this));
+    case kPrivate:
+      return MakeGarbageCollected<StyleRulePrivate>(
+          To<StyleRulePrivate>(*this));
   }
 }
 
@@ -1191,6 +1213,26 @@ void StyleRuleResult::TraceAfterDispatch(blink::Visitor* visitor) const {
   StyleRuleGroup::TraceAfterDispatch(visitor);
 }
 
+StyleRulePrivate::StyleRulePrivate(
+    HeapVector<Member<const CSSPrivateVariable>> private_variables)
+    : StyleRuleBase(kPrivate),
+      private_variables_(std::move(private_variables)) {}
+
+StyleRulePrivate::StyleRulePrivate(const StyleRulePrivate& other)
+    : StyleRuleBase(other) {
+  private_variables_.ReserveInitialCapacity(other.private_variables_.size());
+  // Deep copy each private variable.
+  for (const CSSPrivateVariable* variable : other.private_variables_) {
+    private_variables_.push_back(
+        MakeGarbageCollected<CSSPrivateVariable>(*variable));
+  }
+}
+
+void StyleRulePrivate::TraceAfterDispatch(blink::Visitor* visitor) const {
+  visitor->Trace(private_variables_);
+  StyleRuleBase::TraceAfterDispatch(visitor);
+}
+
 StyleRuleApplyMixin::StyleRuleApplyMixin(
     const StyleRuleApplyMixin& other,
     HeapVector<Member<StyleRuleBase>> child_rules)
@@ -1232,8 +1274,8 @@ void StyleRuleCustomMedia::TraceAfterDispatch(blink::Visitor* visitor) const {
   visitor->Trace(media_query_value_);
 }
 
-unsigned MixinParameterBindings::ComputeHash() const {
-  unsigned hash = parent_mixin_ ? parent_mixin_->GetHash() : 1234;
+uint32_t MixinParameterBindings::ComputeHash() const {
+  uint32_t hash = parent_mixin_ ? parent_mixin_->GetHash() : 1234;
   for (const auto& [key, value] : bindings_) {
     hash = HashInts(hash, HashInts(key.Impl()->GetHash(),
                                    value.value ? value.value->Hash() : 5678));

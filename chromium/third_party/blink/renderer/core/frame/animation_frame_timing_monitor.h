@@ -5,16 +5,18 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_FRAME_ANIMATION_FRAME_TIMING_MONITOR_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_FRAME_ANIMATION_FRAME_TIMING_MONITOR_H_
 
+#include <optional>
 #include <variant>
 
+#include "base/memory/raw_ref.h"
 #include "base/task/sequence_manager/task_time_observer.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/timing/animation_frame_timing_info.h"
-#include "third_party/blink/renderer/core/timing/performance_entry.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
+#include "third_party/blink/renderer/platform/wtf/hash_map.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
 
@@ -79,8 +81,13 @@ class CORE_EXPORT AnimationFrameTimingMonitor final
   // TaskTimeObserver
   void WillProcessTask(base::TimeTicks start_time) override;
 
+  // `desired_execution_time` is when the task was meant to run (see
+  // TaskMetadata::GetDesiredExecutionTime()); congested-moment detection uses
+  // it to measure queuing delay. It is null when the sequence manager does not
+  // stamp these times.
   void DidProcessTask(base::TimeTicks start_time,
-                      base::TimeTicks end_time) override;
+                      base::TimeTicks end_time,
+                      base::TimeTicks desired_execution_time) override;
 
   // probes
   void WillHandlePromise(ScriptState*,
@@ -94,10 +101,9 @@ class CORE_EXPORT AnimationFrameTimingMonitor final
   }
   void Will(const probe::ExecuteScript&);
   void Did(const probe::ExecuteScript& probe_data) {
-    v8::Isolate* isolate = probe_data.context->GetIsolate();
-    ScriptState* script_state =
-        ScriptState::From(isolate, probe_data.v8_context);
-    PopScriptEntryPoint(script_state, &probe_data);
+    PopScriptEntryPoint(
+        ScriptState::ForCurrentRealm(probe_data.context->GetIsolate()),
+        &probe_data);
   }
   void Will(const probe::RecalculateStyle&);
   void Did(const probe::RecalculateStyle&);
@@ -119,11 +125,17 @@ class CORE_EXPORT AnimationFrameTimingMonitor final
   void WillHandleInput(LocalFrame*);
 
   void MarkConditional(const AtomicString& name, base::TimeTicks start_time);
+  void MeasureConditional(const AtomicString& name,
+                          const AtomicString& start_mark,
+                          const AtomicString& end_mark,
+                          base::TimeTicks end_time);
 
  private:
   Member<AnimationFrameTimingInfo> current_frame_timing_info_;
   HeapVector<Member<ScriptTimingInfo>> current_scripts_;
   Vector<ConditionalMarkInfo> conditional_marks_;
+  Vector<ConditionalMeasureInfo> conditional_measures_;
+  HashMap<AtomicString, base::TimeTicks> conditional_mark_names_to_timestamps_;
   viz::BeginFrameId current_begin_frame_id_;
   struct PendingScriptInfo {
     ScriptTimingInfo::InvokerType invoker_type;
@@ -155,7 +167,20 @@ class CORE_EXPORT AnimationFrameTimingMonitor final
   bool PushScriptEntryPoint(ScriptState*);
 
   void OnWorkerTaskCompleted(base::TimeTicks start_time,
-                             base::TimeTicks end_time);
+                             base::TimeTicks end_time,
+                             base::TimeTicks desired_execution_time);
+  // Accumulates the just-completed task's script attribution (scriptCount and
+  // long scripts) into the open congested moment.
+  void AccumulateCurrentTaskScripts();
+  // Closes the open congested moment, reporting it as an entry only if it
+  // stayed saturated for at least the congestion threshold and folded at least
+  // one script entry point; then resets the run state. Also called when the
+  // queue drains and at Shutdown, so shorter or attribution-less moments are
+  // simply discarded.
+  // TODO(crbug.com/534893134): also track internal browser tasks (e.g. GC, IPC)
+  // that carry no JS attribution, so congestion dominated by native work is not
+  // dropped by the scriptCount > 0 guard.
+  void FinalizeCongestedMoment();
 
   void RecordLongAnimationFrameUKMAndTrace(const AnimationFrameTimingInfo&,
                                            LocalDOMWindow& window);
@@ -169,7 +194,7 @@ class CORE_EXPORT AnimationFrameTimingMonitor final
 
   std::optional<PendingScriptInfo> pending_script_info_;
   HashMap<size_t, PendingScriptInfo> user_entry_points_;
-  Client& client_;
+  const raw_ref<Client, UnprotectedInRelease | DanglingUntriaged> client_;
 
   enum class State {
     // No task running, no pending frames.
@@ -212,6 +237,25 @@ class CORE_EXPORT AnimationFrameTimingMonitor final
   // Top-level script entry points in the current reporting interval, counted
   // regardless of duration (so it can exceed current_scripts_.size()).
   uint32_t script_count_ = 0;
+
+  // Actual start and scheduled start of the previous task, used to decide
+  // whether this task was already queued before the previous one began
+  // (backlog depth >= 2 => congestion).
+  base::TimeTicks prev_task_start_;
+  base::TimeTicks prev_scheduled_start_;
+
+  // Open congested moment: the interval during which the task queue stayed
+  // congested — a task was scheduled but not yet handled (queued while an
+  // earlier task was still running). Such moments bind the tasks together into
+  // one potential long animation frame.
+  base::TimeTicks congestion_run_start_;
+  // End of the most recent task folded into the congested moment. Null when no
+  // moment is open.
+  base::TimeTicks congestion_run_end_;
+  // Top-level script entry points accumulated across the congested moment.
+  uint32_t congestion_script_count_ = 0;
+  // Long scripts accumulated across the congested moment.
+  HeapVector<Member<ScriptTimingInfo>> congestion_scripts_;
 
   bool enabled_ = false;
 };

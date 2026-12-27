@@ -19,7 +19,7 @@
 
 VivaldiCalculatorProvider::VivaldiCalculatorProvider(
     AutocompleteProviderClient* client)
-    : AutocompleteProvider(AutocompleteProvider::TYPE_VIVALDI_CALCULATOR),
+    : AutocompleteProvider(AutocompleteProvider::Type::kVivaldiCalculator),
       client_(client) {}
 
 VivaldiCalculatorProvider::~VivaldiCalculatorProvider() = default;
@@ -27,6 +27,9 @@ VivaldiCalculatorProvider::~VivaldiCalculatorProvider() = default;
 void VivaldiCalculatorProvider::Start(const AutocompleteInput& input,
                                       bool minimal_changes) {
   matches_.clear();
+
+  if (!client_->AddressBarShowCalculator())
+    return;
 
   if (input.text().empty())
     return;
@@ -54,7 +57,7 @@ void VivaldiCalculatorProvider::Start(const AutocompleteInput& input,
   }
 
   AutocompleteMatch match(this, 3105, false,
-                          AutocompleteMatchType::VIVALDI_CALCULATOR);
+                          AutocompleteMatch::Type::kVivaldiCalculator);
 
   match.contents_class.push_back(
       {0, AutocompleteMatch::ACMatchClassification::DIM});
@@ -73,8 +76,10 @@ void VivaldiCalculatorProvider::Start(const AutocompleteInput& input,
 
   match.contents = base::StrCat({trimmed_input, u" = ", result_formatted});
 
+#if !BUILDFLAG(IS_IOS)
   match.description_class.push_back(
       {0, AutocompleteMatch::ACMatchClassification::NONE});
+#endif // IS_IOS
 
   match.allowed_to_be_default_match = true;
 

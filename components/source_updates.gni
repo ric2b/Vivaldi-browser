@@ -1,4 +1,6 @@
 import("//vivaldi/testing/testing.gni")
+# Vivaldi VAB-12623: for is_desktop_android (a declare_arg, not a global var).
+import("//build/config/chrome_build.gni")
 
 if (!is_ios) {
   update_target("//content/public/browser:browser_sources") {
@@ -41,6 +43,7 @@ if (!is_ios) {
       "//vivaldi/components/content/vivaldi_render_frame_host_impl.cc",
       "//vivaldi/components/content/vivaldi_render_view_host_impl.cc",
       "//vivaldi/components/content/vivaldi_web_contents.cc",
+      "//vivaldi/components/webstore/vivaldi_webstore_urls.h",
       "//vivaldi/content/browser/renderer_host/vivaldi_overscroll_controller.cc",
       "//vivaldi/content/browser/renderer_host/vivaldi_overscroll_controller.h",
       "//vivaldi/content/browser/renderer_host/vivaldi_render_widget_host_view_child_frame.cc",
@@ -75,6 +78,12 @@ if (vivaldi_build_tests) {
       "//testing/gtest",
       "//vivaldi/components:adverse_adblocking",
     ]
+  }
+
+  update_target("//components/omnibox/browser:unit_tests") {
+    sources +=
+        [ "//vivaldi/components/omnibox/vivaldi_calculator_provider_unittest.cc" ]
+    deps += [ "//vivaldi/browser:features" ]
   }
 
   update_target("//chrome/test:unit_tests") {
@@ -122,6 +131,15 @@ update_target("//chrome/browser:browser") {
     "//vivaldi/components/theme/vivaldi_theme_download.h",
   ]
 
+  # Vivaldi VAB-12623: VivaldiWebSource is referenced by upstream
+  # off_the_record_profile_impl on desktop-android.
+  if (is_desktop_android) {
+    sources += [
+      "//vivaldi/components/datasource/vivaldi_web_source.cc",
+      "//vivaldi/components/datasource/vivaldi_web_source.h",
+    ]
+  }
+
   if (!is_android) {
     sources += [
       "//vivaldi/components/datasource/css_mods_data_source.cc",
@@ -146,7 +164,10 @@ update_target("//components/sessions:shared") {
   deps += [ "//vivaldi/components:panel" ]
 }
 
-if (!is_ios && !is_android) {
+# Vivaldi VAB-12623: these Vivaldi component sources define helpers that upstream
+# extension/guest_view files reference; also inject them on desktop-android so
+# libchrome links (extensions enabled there).
+if (!is_ios && (!is_android || is_desktop_android)) {
   update_target("//chrome/browser/extensions:extensions") {
     sources += [
       "//vivaldi/components/browser/vivaldi_component_loader.cc",
@@ -171,19 +192,23 @@ if (!is_ios && !is_android) {
     ]
   }
 
-  update_target("//components/renderer_context_menu:renderer_context_menu") {
-    sources += [ "//vivaldi/components/menu/vivaldi_toolkit_delegate_views.cc" ]
-    deps += [
-      "//chrome/common:mojo_bindings",
-      "//chrome/common/compose:mojo_bindings",
+  # Vivaldi VAB-12623: views-based toolkit delegate is desktop-only
+  # (toolkit_views is false on Android).
+  if (!is_android) {
+    update_target("//components/renderer_context_menu:renderer_context_menu") {
+      sources += [ "//vivaldi/components/menu/vivaldi_toolkit_delegate_views.cc" ]
+      deps += [
+        "//chrome/common:mojo_bindings",
+        "//chrome/common/compose:mojo_bindings",
 
-      #"//chrome/browser:compose_optimization_guide_proto",
-      "//components/autofill/content/common/mojom",
-      "//components/lens:buildflags",
-      "//components/supervised_user/core/browser/proto",
-      "//extensions/common:mojom",
-      "//vivaldi/extensions/schema",
-    ]
+        #"//chrome/browser:compose_optimization_guide_proto",
+        "//components/autofill/content/common/mojom",
+        "//components/lens:buildflags",
+        "//components/supervised_user/core/browser/proto",
+        "//extensions/common:mojom",
+        "//vivaldi/extensions/schema",
+      ]
+    }
   }
 
   update_target("//extensions/browser:browser_sources") {

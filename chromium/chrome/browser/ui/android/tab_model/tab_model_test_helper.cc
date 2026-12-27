@@ -8,12 +8,15 @@
 
 #include <cstddef>
 #include <memory>
+#include <numeric>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
 #include "base/android/scoped_java_ref.h"
 #include "base/check_op.h"
+#include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
@@ -21,12 +24,15 @@
 #include "base/sequence_checker.h"
 #include "build/android_buildflags.h"
 #include "chrome/browser/android/tab_android.h"
+#include "chrome/browser/flags/android/chrome_feature_list.h"
 #include "chrome/browser/flags/android/chrome_session_state.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/android/tab_model/tab_model.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_jni_bridge.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_observer.h"
+#include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test_utils.h"
@@ -258,6 +264,11 @@ std::vector<tab_groups::TabGroupId> TestTabModel::ListTabGroups() {
   return {};
 }
 
+std::set<split_tabs::SplitTabId> TestTabModel::ListSplits() {
+  NOTIMPLEMENTED();
+  return {};
+}
+
 std::optional<tab_groups::TabGroupVisualData>
 TestTabModel::GetTabGroupVisualData(tab_groups::TabGroupId group_id) {
   NOTIMPLEMENTED();
@@ -271,6 +282,12 @@ gfx::Range TestTabModel::GetTabGroupTabIndices(
 }
 
 std::optional<tab_groups::TabGroupId> TestTabModel::CreateTabGroup(
+    const std::vector<tabs::TabHandle>& tabs) {
+  NOTIMPLEMENTED();
+  return std::nullopt;
+}
+
+std::optional<split_tabs::SplitTabId> TestTabModel::CreateSplit(
     const std::vector<tabs::TabHandle>& tabs) {
   NOTIMPLEMENTED();
   return std::nullopt;
@@ -290,6 +307,10 @@ std::optional<tab_groups::TabGroupId> TestTabModel::AddTabsToGroup(
 }
 
 void TestTabModel::Ungroup(const std::set<tabs::TabHandle>& tabs) {
+  NOTIMPLEMENTED();
+}
+
+void TestTabModel::Unsplit(split_tabs::SplitTabId split_id) {
   NOTIMPLEMENTED();
 }
 
@@ -404,42 +425,97 @@ bool OwningTestTabModel::HasTab(TabAndroid* tab) const {
 
 void OwningTestTabModel::SetActiveIndex(int index) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  SelectTab(GetTabAt(index), TabModel::TabSelectionType::FROM_USER);
+  SelectTab(GetTabAt(index));
 }
 
 void OwningTestTabModel::ForceCloseAllTabs() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  while (GetTabCount() > 0) {
-    CloseTabAt(GetTabCount() - 1);
-  }
+  std::vector<int> indices(GetTabCount());
+  std::iota(indices.begin(), indices.end(), 0);
+  CloseTabsAt(indices);
 }
 
 void OwningTestTabModel::CloseTabAt(int index) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  CHECK_GE(index, 0);
-  CHECK_LT(static_cast<size_t>(index), owned_tabs_.size());
-  auto tab_it = owned_tabs_.begin() + index;
-  observer_list_.Notify(&TabModelObserver::WillCloseTab, tab_it->get());
+  CloseTabsAt({index});
+}
 
-  if (active_tab_.get() == tab_it->get()) {
-    // Deselect the tab before removing it. If it was the last tab, the tab to
-    // its left (the new last tab) will become active, otherwise the tab to its
-    // right will.
-    TabAndroid* new_active_tab = nullptr;
-    if (static_cast<size_t>(index) + 1 < owned_tabs_.size()) {
-      new_active_tab = GetTabAt(index + 1);
-    } else if (index > 0) {
-      new_active_tab = GetTabAt(index - 1);
-    }
-    SelectTab(new_active_tab, TabModel::TabSelectionType::FROM_CLOSE);
+void OwningTestTabModel::CloseTabsAt(const std::vector<int>& indices) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (indices.empty()) {
+    return;
   }
 
-  // Remove the tab from the list. Its WebContents will be deleted when it goes
-  // out of scope.
-  std::unique_ptr<TabAndroid> tab = std::move(*tab_it);
-  owned_tabs_.erase(tab_it);
+  std::set<int> index_set(indices.begin(), indices.end());
+  std::vector<TabAndroid*> tabs_to_close;
+  tabs_to_close.reserve(index_set.size());
+  for (int index : index_set) {
+    CHECK_GE(index, 0);
+    CHECK_LT(static_cast<size_t>(index), owned_tabs_.size());
+    tabs_to_close.push_back(owned_tabs_[index].get());
+  }
 
-  observer_list_.Notify(&TabModelObserver::TabRemoved, tab.get());
+  bool is_all_tabs = (tabs_to_close.size() == owned_tabs_.size());
+
+  if (base::FeatureList::IsEnabled(
+          chrome::android::kTabClosureMethodRefactor)) {
+    observer_list_.Notify(&TabModelObserver::WillCloseTabs, tabs_to_close,
+                          is_all_tabs, /*allow_undo=*/false);
+  } else {
+    for (auto* tab : tabs_to_close) {
+      observer_list_.Notify(&TabModelObserver::WillCloseTab, tab);
+    }
+    if (is_all_tabs) {
+      observer_list_.Notify(&TabModelObserver::AllTabsAreClosing);
+    }
+  }
+
+  int active_index = GetActiveIndex();
+  bool active_tab_is_closing =
+      active_index != -1 && index_set.contains(active_index);
+
+  if (active_tab_is_closing) {
+    TabAndroid* new_active_tab = nullptr;
+    if (!is_all_tabs) {
+      // 1. Try to find the nearest non-closing tab to the right.
+      for (int i = active_index + 1; i < GetTabCount(); ++i) {
+        if (!index_set.contains(i)) {
+          new_active_tab = owned_tabs_[i].get();
+          break;
+        }
+      }
+      // 2. If no non-closing tab to the right, find the nearest non-closing tab
+      // to the left.
+      if (!new_active_tab) {
+        for (int i = active_index - 1; i >= 0; --i) {
+          if (!index_set.contains(i)) {
+            new_active_tab = owned_tabs_[i].get();
+            break;
+          }
+        }
+      }
+    }
+    SelectTab(new_active_tab);
+  }
+
+  std::vector<std::unique_ptr<TabAndroid>> removed_tabs;
+  removed_tabs.reserve(index_set.size());
+
+  auto keep_it = owned_tabs_.begin();
+  for (size_t i = 0; i < owned_tabs_.size(); ++i) {
+    if (index_set.contains(static_cast<int>(i))) {
+      removed_tabs.push_back(std::move(owned_tabs_[i]));
+    } else {
+      // Shift remaining items to the front of the existing vector
+      *keep_it++ = std::move(owned_tabs_[i]);
+    }
+  }
+  // Erase the leftover moved-from elements at the tail end
+  owned_tabs_.erase(keep_it, owned_tabs_.end());
+
+  for (const auto& tab : removed_tabs) {
+    observer_list_.Notify(&TabModelObserver::TabRemoved, tab.get());
+  }
 }
 
 std::unique_ptr<content::WebContents> OwningTestTabModel::DetachWebContents(
@@ -615,7 +691,18 @@ std::optional<tab_groups::TabGroupId> OwningTestTabModel::CreateTabGroup(
   return std::nullopt;
 }
 
+std::optional<split_tabs::SplitTabId> OwningTestTabModel::CreateSplit(
+    const std::vector<tabs::TabHandle>& tabs) {
+  NOTIMPLEMENTED();
+  return std::nullopt;
+}
+
 std::vector<tab_groups::TabGroupId> OwningTestTabModel::ListTabGroups() {
+  NOTIMPLEMENTED();
+  return {};
+}
+
+std::set<split_tabs::SplitTabId> OwningTestTabModel::ListSplits() {
   NOTIMPLEMENTED();
   return {};
 }
@@ -646,6 +733,10 @@ std::optional<tab_groups::TabGroupId> OwningTestTabModel::AddTabsToGroup(
 }
 
 void OwningTestTabModel::Ungroup(const std::set<tabs::TabHandle>& tabs) {
+  NOTIMPLEMENTED();
+}
+
+void OwningTestTabModel::Unsplit(split_tabs::SplitTabId split_id) {
   NOTIMPLEMENTED();
 }
 
@@ -699,14 +790,12 @@ TabAndroid* OwningTestTabModel::AddTabFromWebContents(
   std::unique_ptr<TabAndroid> tab = TabAndroid::CreateForTesting(
       GetProfile(), next_tab_id_++, std::move(web_contents));
   TabAndroid* raw_tab = tab.get();
-
-  observer_list_.Notify(&TabModelObserver::WillAddTab, raw_tab, launch_type);
   owned_tabs_.insert(owned_tabs_.begin() + index, std::move(tab));
   observer_list_.Notify(&TabModelObserver::DidAddTab, raw_tab, launch_type);
 
   // The first tab will always be selected.
   if (select || owned_tabs_.size() == 1) {
-    SelectTab(raw_tab, TabModel::TabSelectionType::FROM_NEW);
+    SelectTab(raw_tab);
   }
 
   return raw_tab;
@@ -717,8 +806,7 @@ void OwningTestTabModel::SetIsActiveModel(bool is_active) {
   is_active_model_ = is_active;
 }
 
-void OwningTestTabModel::SelectTab(TabAndroid* tab,
-                                   TabModel::TabSelectionType selection_type) {
+void OwningTestTabModel::SelectTab(TabAndroid* tab) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (active_tab_) {
     active_tab_->web_contents()->UpdateWebContentsVisibility(
@@ -729,8 +817,7 @@ void OwningTestTabModel::SelectTab(TabAndroid* tab,
     active_tab_->web_contents()->UpdateWebContentsVisibility(
         content::Visibility::VISIBLE);
   }
-  observer_list_.Notify(&TabModelObserver::DidSelectTab, active_tab_.get(),
-                        selection_type);
+  observer_list_.Notify(&TabModelObserver::DidSelectTab, active_tab_.get());
 }
 
 TabAndroidLoadedWaiter::TabAndroidLoadedWaiter(TabAndroid* tab) {

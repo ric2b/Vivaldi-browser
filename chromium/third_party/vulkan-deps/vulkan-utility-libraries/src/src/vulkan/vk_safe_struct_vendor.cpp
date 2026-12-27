@@ -26407,6 +26407,289 @@ void safe_VkPhysicalDeviceCooperativeMatrixDecodeVectorFeaturesNV::initialize(
     pNext = SafePnextCopy(copy_src->pNext);
 }
 
+safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV::safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV(
+    const VkPhysicalDevicePrivateDataBaseHandleFeaturesNV* in_struct, [[maybe_unused]] PNextCopyState* copy_state, bool copy_pnext)
+    : sType(in_struct->sType), privateDataBaseHandle(in_struct->privateDataBaseHandle) {
+    if (copy_pnext) {
+        pNext = SafePnextCopy(in_struct->pNext, copy_state);
+    }
+}
+
+safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV::safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV()
+    : sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_BASE_HANDLE_FEATURES_NV), pNext(nullptr), privateDataBaseHandle() {}
+
+safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV::safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV(
+    const safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV& copy_src) {
+    sType = copy_src.sType;
+    privateDataBaseHandle = copy_src.privateDataBaseHandle;
+    pNext = SafePnextCopy(copy_src.pNext);
+}
+
+safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV& safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV::operator=(
+    const safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV& copy_src) {
+    if (&copy_src == this) return *this;
+
+    FreePnextChain(pNext);
+
+    sType = copy_src.sType;
+    privateDataBaseHandle = copy_src.privateDataBaseHandle;
+    pNext = SafePnextCopy(copy_src.pNext);
+
+    return *this;
+}
+
+safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV::~safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV() {
+    FreePnextChain(pNext);
+}
+
+void safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV::initialize(
+    const VkPhysicalDevicePrivateDataBaseHandleFeaturesNV* in_struct, [[maybe_unused]] PNextCopyState* copy_state) {
+    FreePnextChain(pNext);
+    sType = in_struct->sType;
+    privateDataBaseHandle = in_struct->privateDataBaseHandle;
+    pNext = SafePnextCopy(in_struct->pNext, copy_state);
+}
+
+void safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV::initialize(
+    const safe_VkPhysicalDevicePrivateDataBaseHandleFeaturesNV* copy_src, [[maybe_unused]] PNextCopyState* copy_state) {
+    sType = copy_src->sType;
+    privateDataBaseHandle = copy_src->privateDataBaseHandle;
+    pNext = SafePnextCopy(copy_src->pNext);
+}
+
+safe_VkPhysicalDeviceInfoPropertiesINTEL::safe_VkPhysicalDeviceInfoPropertiesINTEL(
+    const VkPhysicalDeviceInfoPropertiesINTEL* in_struct, [[maybe_unused]] PNextCopyState* copy_state, bool copy_pnext)
+    : sType(in_struct->sType),
+      deviceIpVersionArch(in_struct->deviceIpVersionArch),
+      deviceIpVersionRelease(in_struct->deviceIpVersionRelease),
+      deviceIpVersionRevision(in_struct->deviceIpVersionRevision) {
+    if (copy_pnext) {
+        pNext = SafePnextCopy(in_struct->pNext, copy_state);
+    }
+}
+
+safe_VkPhysicalDeviceInfoPropertiesINTEL::safe_VkPhysicalDeviceInfoPropertiesINTEL()
+    : sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INFO_PROPERTIES_INTEL),
+      pNext(nullptr),
+      deviceIpVersionArch(),
+      deviceIpVersionRelease(),
+      deviceIpVersionRevision() {}
+
+safe_VkPhysicalDeviceInfoPropertiesINTEL::safe_VkPhysicalDeviceInfoPropertiesINTEL(
+    const safe_VkPhysicalDeviceInfoPropertiesINTEL& copy_src) {
+    sType = copy_src.sType;
+    deviceIpVersionArch = copy_src.deviceIpVersionArch;
+    deviceIpVersionRelease = copy_src.deviceIpVersionRelease;
+    deviceIpVersionRevision = copy_src.deviceIpVersionRevision;
+    pNext = SafePnextCopy(copy_src.pNext);
+}
+
+safe_VkPhysicalDeviceInfoPropertiesINTEL& safe_VkPhysicalDeviceInfoPropertiesINTEL::operator=(
+    const safe_VkPhysicalDeviceInfoPropertiesINTEL& copy_src) {
+    if (&copy_src == this) return *this;
+
+    FreePnextChain(pNext);
+
+    sType = copy_src.sType;
+    deviceIpVersionArch = copy_src.deviceIpVersionArch;
+    deviceIpVersionRelease = copy_src.deviceIpVersionRelease;
+    deviceIpVersionRevision = copy_src.deviceIpVersionRevision;
+    pNext = SafePnextCopy(copy_src.pNext);
+
+    return *this;
+}
+
+safe_VkPhysicalDeviceInfoPropertiesINTEL::~safe_VkPhysicalDeviceInfoPropertiesINTEL() { FreePnextChain(pNext); }
+
+void safe_VkPhysicalDeviceInfoPropertiesINTEL::initialize(const VkPhysicalDeviceInfoPropertiesINTEL* in_struct,
+                                                          [[maybe_unused]] PNextCopyState* copy_state) {
+    FreePnextChain(pNext);
+    sType = in_struct->sType;
+    deviceIpVersionArch = in_struct->deviceIpVersionArch;
+    deviceIpVersionRelease = in_struct->deviceIpVersionRelease;
+    deviceIpVersionRevision = in_struct->deviceIpVersionRevision;
+    pNext = SafePnextCopy(in_struct->pNext, copy_state);
+}
+
+void safe_VkPhysicalDeviceInfoPropertiesINTEL::initialize(const safe_VkPhysicalDeviceInfoPropertiesINTEL* copy_src,
+                                                          [[maybe_unused]] PNextCopyState* copy_state) {
+    sType = copy_src->sType;
+    deviceIpVersionArch = copy_src->deviceIpVersionArch;
+    deviceIpVersionRelease = copy_src->deviceIpVersionRelease;
+    deviceIpVersionRevision = copy_src->deviceIpVersionRevision;
+    pNext = SafePnextCopy(copy_src->pNext);
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE::
+    safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE(
+        const VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE* in_struct,
+        [[maybe_unused]] PNextCopyState* copy_state, bool copy_pnext)
+    : sType(in_struct->sType), bufferDeviceAddressAllocationAlignment(in_struct->bufferDeviceAddressAllocationAlignment) {
+    if (copy_pnext) {
+        pNext = SafePnextCopy(in_struct->pNext, copy_state);
+    }
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE::
+    safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE()
+    : sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_ALLOCATION_ALIGNMENT_FEATURES_VALVE),
+      pNext(nullptr),
+      bufferDeviceAddressAllocationAlignment() {}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE::
+    safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE(
+        const safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE& copy_src) {
+    sType = copy_src.sType;
+    bufferDeviceAddressAllocationAlignment = copy_src.bufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(copy_src.pNext);
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE&
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE::operator=(
+    const safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE& copy_src) {
+    if (&copy_src == this) return *this;
+
+    FreePnextChain(pNext);
+
+    sType = copy_src.sType;
+    bufferDeviceAddressAllocationAlignment = copy_src.bufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(copy_src.pNext);
+
+    return *this;
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE::
+    ~safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE() {
+    FreePnextChain(pNext);
+}
+
+void safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE::initialize(
+    const VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE* in_struct,
+    [[maybe_unused]] PNextCopyState* copy_state) {
+    FreePnextChain(pNext);
+    sType = in_struct->sType;
+    bufferDeviceAddressAllocationAlignment = in_struct->bufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(in_struct->pNext, copy_state);
+}
+
+void safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE::initialize(
+    const safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentFeaturesVALVE* copy_src,
+    [[maybe_unused]] PNextCopyState* copy_state) {
+    sType = copy_src->sType;
+    bufferDeviceAddressAllocationAlignment = copy_src->bufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(copy_src->pNext);
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE::
+    safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE(
+        const VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE* in_struct,
+        [[maybe_unused]] PNextCopyState* copy_state, bool copy_pnext)
+    : sType(in_struct->sType), maxBufferDeviceAddressAllocationAlignment(in_struct->maxBufferDeviceAddressAllocationAlignment) {
+    if (copy_pnext) {
+        pNext = SafePnextCopy(in_struct->pNext, copy_state);
+    }
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE::
+    safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE()
+    : sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_ALLOCATION_ALIGNMENT_PROPERTIES_VALVE),
+      pNext(nullptr),
+      maxBufferDeviceAddressAllocationAlignment() {}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE::
+    safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE(
+        const safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE& copy_src) {
+    sType = copy_src.sType;
+    maxBufferDeviceAddressAllocationAlignment = copy_src.maxBufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(copy_src.pNext);
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE&
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE::operator=(
+    const safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE& copy_src) {
+    if (&copy_src == this) return *this;
+
+    FreePnextChain(pNext);
+
+    sType = copy_src.sType;
+    maxBufferDeviceAddressAllocationAlignment = copy_src.maxBufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(copy_src.pNext);
+
+    return *this;
+}
+
+safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE::
+    ~safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE() {
+    FreePnextChain(pNext);
+}
+
+void safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE::initialize(
+    const VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE* in_struct,
+    [[maybe_unused]] PNextCopyState* copy_state) {
+    FreePnextChain(pNext);
+    sType = in_struct->sType;
+    maxBufferDeviceAddressAllocationAlignment = in_struct->maxBufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(in_struct->pNext, copy_state);
+}
+
+void safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE::initialize(
+    const safe_VkPhysicalDeviceBufferDeviceAddressAllocationAlignmentPropertiesVALVE* copy_src,
+    [[maybe_unused]] PNextCopyState* copy_state) {
+    sType = copy_src->sType;
+    maxBufferDeviceAddressAllocationAlignment = copy_src->maxBufferDeviceAddressAllocationAlignment;
+    pNext = SafePnextCopy(copy_src->pNext);
+}
+
+safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE::safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE(
+    const VkBufferDeviceAddressAlignmentAllocateInfoVALVE* in_struct, [[maybe_unused]] PNextCopyState* copy_state, bool copy_pnext)
+    : sType(in_struct->sType), alignment(in_struct->alignment) {
+    if (copy_pnext) {
+        pNext = SafePnextCopy(in_struct->pNext, copy_state);
+    }
+}
+
+safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE::safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE()
+    : sType(VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_ALIGNMENT_ALLOCATE_INFO_VALVE), pNext(nullptr), alignment() {}
+
+safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE::safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE(
+    const safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE& copy_src) {
+    sType = copy_src.sType;
+    alignment = copy_src.alignment;
+    pNext = SafePnextCopy(copy_src.pNext);
+}
+
+safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE& safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE::operator=(
+    const safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE& copy_src) {
+    if (&copy_src == this) return *this;
+
+    FreePnextChain(pNext);
+
+    sType = copy_src.sType;
+    alignment = copy_src.alignment;
+    pNext = SafePnextCopy(copy_src.pNext);
+
+    return *this;
+}
+
+safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE::~safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE() {
+    FreePnextChain(pNext);
+}
+
+void safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE::initialize(
+    const VkBufferDeviceAddressAlignmentAllocateInfoVALVE* in_struct, [[maybe_unused]] PNextCopyState* copy_state) {
+    FreePnextChain(pNext);
+    sType = in_struct->sType;
+    alignment = in_struct->alignment;
+    pNext = SafePnextCopy(in_struct->pNext, copy_state);
+}
+
+void safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE::initialize(
+    const safe_VkBufferDeviceAddressAlignmentAllocateInfoVALVE* copy_src, [[maybe_unused]] PNextCopyState* copy_state) {
+    sType = copy_src->sType;
+    alignment = copy_src->alignment;
+    pNext = SafePnextCopy(copy_src->pNext);
+}
+
 }  // namespace vku
 
 // NOLINTEND

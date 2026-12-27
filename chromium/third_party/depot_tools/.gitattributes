@@ -11,14 +11,19 @@
 
 # vpython specs
 /.vpython*       recipes
-/gsutil.py.vpython3 recipes
+/*.py.vpython3   recipes
+/*.toml          recipes
+/*.uv.lock       recipes
 
 # Extensionless tools we want and support scripts.
 /autoninja*                   recipes
+/bootstrap/**                 recipes
+/bootstrap_python3*           recipes
 /clang*                       recipes
 /cipd*                         recipes
 /dirmd                        recipes
 /download_from_google_storage recipes
+/ensure_bootstrap*            recipes
 /fetch                        recipes
 /gclient                      recipes
 /git*                         recipes
@@ -27,9 +32,11 @@
 /jj/*.py                      recipes
 /ninja*                       recipes
 /pylint*                      recipes
+/python-bin/**                recipes
 /repo                         recipes
 /repo_launcher                recipes
 /roll-dep*                    recipes
+/ruff_chromium*               recipes
 /yapf*                        recipes
 
 # Ensure depot_tools/.cipd_bin in a recipe step.

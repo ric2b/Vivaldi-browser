@@ -18,10 +18,9 @@
 #include "base/process/process.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
-#include "chrome/browser/extensions/extension_tab_util.h"
-#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/task_manager/task_manager_interface.h"
 #include "chrome/common/extensions/api/processes.h"
+#include "components/sessions/core/session_id.h"
 #include "content/public/browser/browser_child_process_host.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -31,6 +30,8 @@
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/result_codes.h"
+#include "extensions/browser/api/constants.h"
+#include "extensions/browser/extensions_browser_client.h"
 #include "extensions/common/error_utils.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 
@@ -96,7 +97,6 @@ api::processes::ProcessType GetProcessType(
     case task_manager::Task::UNKNOWN:
     case task_manager::Task::ARC:
     case task_manager::Task::CROSTINI:
-    case task_manager::Task::PLUGIN_VM:
     case task_manager::Task::SANDBOX_HELPER:
     case task_manager::Task::ZYGOTE:
       return api::processes::ProcessType::kOther;
@@ -116,7 +116,8 @@ void FillProcessData(
     api::processes::Process* out_process) {
   DCHECK(out_process);
 
-  out_process->id = task_manager->GetChildProcessUniqueId(id);
+  // TODO(crbug.com/379869738): Remove GetUnsafeValue.
+  out_process->id = task_manager->GetChildProcessUniqueId(id).GetUnsafeValue();
   out_process->os_process_id = task_manager->GetProcessId(id);
   out_process->type = GetProcessType(task_manager->GetType(id));
   out_process->profile = base::UTF16ToUTF8(task_manager->GetProfileName(id));
@@ -269,11 +270,12 @@ void ProcessesEventRouter::OnTasksRefreshedWithBackgroundCalculations(
       continue;
     }
 
-    const int child_process_host_id =
+    const content::ChildProcessId child_process_host_id =
         observed_task_manager()->GetChildProcessUniqueId(task_id);
     // Ignore tasks that don't have a valid child process host ID like ARC
     // processes. We report the browser process info here though.
-    if (child_process_host_id == content::ChildProcessHost::kInvalidUniqueID) {
+    if (!child_process_host_id && observed_task_manager()->GetType(task_id) !=
+                                      task_manager::Task::BROWSER) {
       continue;
     }
 
@@ -294,8 +296,8 @@ void ProcessesEventRouter::OnTasksRefreshedWithBackgroundCalculations(
 
     // Store each process indexed by the string version of its ChildProcessHost
     // ID.
-    processes_dictionary.Set(base::NumberToString(child_process_host_id),
-                             process.ToValue());
+    processes_dictionary.Set(
+        base::NumberToString(child_process_host_id.value()), process.ToValue());
   }
 
   // Done with data collection. Now dispatch the appropriate events according to
@@ -364,8 +366,9 @@ bool ProcessesEventRouter::ShouldReportOnCreatedOrOnExited(
   // Ignore tasks that don't have a valid child process host ID like ARC
   // processes, as well as the browser process (neither onCreated() nor
   // onExited() shouldn't report the browser process).
+  // TODO(crbug.com/379869738): Remove GetUnsafeValue.
   *out_child_process_host_id =
-      observed_task_manager()->GetChildProcessUniqueId(id);
+      observed_task_manager()->GetChildProcessUniqueId(id).GetUnsafeValue();
   if (*out_child_process_host_id ==
           content::ChildProcessHost::kInvalidUniqueID ||
       *out_child_process_host_id == 0) {
@@ -461,11 +464,10 @@ ExtensionFunction::ResponseAction ProcessesGetProcessIdForTabFunction::Run() {
 
   const int tab_id = params->tab_id;
   content::WebContents* contents = nullptr;
-  if (!ExtensionTabUtil::GetTabById(tab_id, browser_context(),
-                                    include_incognito_information(),
-                                    &contents)) {
-    return RespondNow(Error(ExtensionTabUtil::kTabNotFoundError,
-                            base::NumberToString(tab_id)));
+  if (!ExtensionsBrowserClient::Get()->IsValidTabId(
+          browser_context(), tab_id, include_incognito_information(),
+          &contents)) {
+    return RespondNow(Error(kTabNotFoundError, base::NumberToString(tab_id)));
   }
 
   // TODO(crbug.com/41345944): chrome.processes.getProcessIdForTab API
@@ -501,39 +503,21 @@ ExtensionFunction::ResponseAction ProcessesTerminateFunction::Run() {
   // Check if it's a renderer.
   auto* render_process_host =
       content::RenderProcessHost::FromID(child_process_host_id_);
-  if (render_process_host)
+  if (render_process_host) {
     return RespondNow(
         TerminateIfAllowed(render_process_host->GetProcess().Handle()));
-
-  // This could be a non-renderer child process like a plugin.
-  // Try to get its handle from the BrowserChildProcessHost on the IO thread.
-  content::GetIOThreadTaskRunner({})->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce(&ProcessesTerminateFunction::GetProcessHandleOnIO, this,
-                     child_process_host_id_),
-      base::BindOnce(&ProcessesTerminateFunction::OnProcessHandleOnUI, this));
-
-  // Promise to respond later.
-  return RespondLater();
-}
-
-base::ProcessHandle ProcessesTerminateFunction::GetProcessHandleOnIO(
-    int child_process_host_id) const {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::IO);
-
-  auto* host = content::BrowserChildProcessHost::FromID(child_process_host_id);
-  if (host) {
-    return host->GetData().GetProcess().Handle();
   }
 
-  return base::kNullProcessHandle;
-}
+  // Check if it's a non-renderer child process (e.g. utility, GPU).
+  auto* browser_child_process_host =
+      content::BrowserChildProcessHost::FromID(child_process_host_id_);
+  if (browser_child_process_host) {
+    return RespondNow(
+        TerminateIfAllowed(browser_child_process_host->GetProcess().Handle()));
+  }
 
-void ProcessesTerminateFunction::OnProcessHandleOnUI(
-    base::ProcessHandle handle) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-
-  Respond(TerminateIfAllowed(handle));
+  return RespondNow(Error(errors::kProcessNotFound,
+                          base::NumberToString(child_process_host_id_)));
 }
 
 ExtensionFunction::ResponseValue
@@ -636,18 +620,20 @@ void ProcessesGetProcessInfoFunction::GatherDataAndRespond(
       continue;
     }
 
-    const int child_process_host_id =
+    const content::ChildProcessId child_process_host_id =
         observed_task_manager()->GetChildProcessUniqueId(task_id);
     // Ignore tasks that don't have a valid child process host ID like ARC
     // processes. We report the browser process info here though.
-    if (child_process_host_id == content::ChildProcessHost::kInvalidUniqueID) {
+    if (!child_process_host_id && observed_task_manager()->GetType(task_id) !=
+                                      task_manager::Task::BROWSER) {
       continue;
     }
 
     if (specific_processes_requested) {
       // Note: we can't use |!process_host_ids_.empty()| directly in the above
       // condition as we will erase from |process_host_ids_| below.
-      auto itr = std::ranges::find(process_host_ids_, child_process_host_id);
+      auto itr =
+          std::ranges::find(process_host_ids_, child_process_host_id.value());
       if (itr == process_host_ids_.end()) {
         continue;
       }
@@ -677,7 +663,7 @@ void ProcessesGetProcessInfoFunction::GatherDataAndRespond(
     // Store each process indexed by the string version of its
     // ChildProcessHost ID.
     processes.additional_properties.Set(
-        base::NumberToString(child_process_host_id), process.ToValue());
+        base::NumberToString(child_process_host_id.value()), process.ToValue());
   }
 
   // Report the invalid host ids sent in the arguments.

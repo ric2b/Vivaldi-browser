@@ -15,15 +15,17 @@
 
 #include "base/check.h"
 #include "base/check_deref.h"
-#include "base/check_is_test.h"
+#include "base/command_line.h"
+#include "base/containers/fixed_flat_set.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
-#include "base/notimplemented.h"
 #include "base/state_transitions.h"
 #include "base/strings/string_split.h"
 #include "base/task/sequenced_task_runner.h"
@@ -34,6 +36,7 @@
 #include "base/types/optional_ref.h"
 #include "base/types/pass_key.h"
 #include "chrome/browser/actor/action_tracker_for_metrics.h"
+#include "chrome/browser/actor/actor_critical_action_logger.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_proto_conversion.h"
@@ -48,18 +51,18 @@
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service.h"
 #include "chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service_impl.h"
-#include "chrome/browser/browser_process.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/lookalikes/lookalike_url_service.h"
 #include "chrome/browser/lookalikes/lookalike_url_service_factory.h"
+#include "chrome/browser/origin_gating/origin_gating_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_io_data.h"
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "chrome/common/chrome_features.h"
 #include "components/actor/core/actor_features.h"
-#include "components/actor/core/actor_logging.h"
 #include "components/actor/core/actor_metrics.h"
+#include "components/actor/core/actor_switches.h"
 #include "components/actor/core/actor_util.h"
 #include "components/actor/core/aggregated_journal.h"
 #include "components/actor/core/journal_details_builder.h"
@@ -72,9 +75,8 @@
 #include "components/lookalikes/core/lookalike_url_util.h"
 #include "components/optimization_guide/content/browser/page_content_proto_provider.h"
 #include "components/optimization_guide/proto/features/actions_data.pb.h"
-#include "components/origin_gating/core/actor_container_config.h"
-#include "components/origin_gating/core/actor_container_config_slot.h"
 #include "components/origin_gating/core/origin_gating_cache.h"
+#include "components/origin_gating/core/origin_gating_service.h"
 #include "components/origin_gating/core/types.h"
 #include "components/password_manager/core/browser/actor_login/actor_login_service.h"
 #include "components/password_manager/core/browser/actor_login/actor_login_service_impl.h"
@@ -82,18 +84,19 @@
 #include "components/password_manager/core/browser/features/password_features.h"
 #include "components/safe_browsing/buildflags.h"
 #include "components/tabs/public/tab_interface.h"
-#include "components/variations/service/variations_service.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/base/proto_wrapper.h"
-#include "net/base/url_util.h"
+#include "net/base/schemeful_site.h"
+#include "net/http/http_response_headers.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
+#include "third_party/blink/public/common/mime_util/mime_util.h"
 #include "ui/event_dispatcher.h"
 #include "url/origin.h"
 
@@ -117,82 +120,136 @@ using tabs::TabInterface;
 
 namespace actor {
 
+// Individual custom predicates that the actor framework supports in addition to
+// those provided by the origin_gating framework.
+enum class ActorCustomPredicate {
+  kSafetyList,
+  kSensitiveUrl,
+  kLookalikeUrl,
+  kSafeBrowsing,
+  kSafetyChecksDisabled,
+  kTabErrorDocument,
+  kTabSafeBrowsingObserver,
+  kDangerousMimeType,
+};
+
+}  // namespace actor
+
+template <>
+const origin_gating::CustomPredicateDomain origin_gating::
+    CustomPredicateDomain::kInstance<actor::ActorCustomPredicate>{};
+
+namespace actor {
 namespace {
 
-constexpr char kSafetyListPredicateName[] = "actor_safety_list_check";
-constexpr char kSensitiveUrlPredicateName[] = "actor_sensitive_url_check";
-constexpr char kLookalikeUrlPredicateName[] = "actor_lookalike_url_check";
-constexpr char kActionAllowlistPredicateName[] = "actor_action_allowlist_check";
-constexpr char kSafeBrowsingPredicateName[] =
-    "actor_safe_browsing_enabled_check";
-constexpr char kSafetyChecksDisabledPredicateName[] =
-    "actor_safety_checks_disabled";
-constexpr char kTabErrorDocumentPredicateName[] =
-    "actor_tab_error_document_check";
-constexpr char kTabSafeBrowsingObserverPredicateName[] =
-    "actor_tab_safe_browsing_observer_check";
+constexpr std::string_view ActorCustomPredicateToString(
+    ActorCustomPredicate predicate) {
+  switch (predicate) {
+    case ActorCustomPredicate::kSafetyList:
+      return "actor_safety_list_check";
+    case ActorCustomPredicate::kSensitiveUrl:
+      return "actor_sensitive_url_check";
+    case ActorCustomPredicate::kLookalikeUrl:
+      return "actor_lookalike_url_check";
+    case ActorCustomPredicate::kSafeBrowsing:
+      return "actor_safe_browsing_enabled_check";
+    case ActorCustomPredicate::kSafetyChecksDisabled:
+      return "actor_safety_checks_disabled";
+    case ActorCustomPredicate::kTabErrorDocument:
+      return "actor_tab_error_document_check";
+    case ActorCustomPredicate::kTabSafeBrowsingObserver:
+      return "actor_tab_safe_browsing_observer_check";
+    case ActorCustomPredicate::kDangerousMimeType:
+      return "actor_dangerous_mime_type_check";
+  }
+  NOTREACHED();
+}
+
+std::string DecisionAttributionToString(
+    const origin_gating::DecisionAttribution& decision_attribution) {
+  switch (decision_attribution.type()) {
+    case origin_gating::DecisionAttribution::Type::kDecisionSource:
+      return origin_gating::DecisionSourceToString(
+          decision_attribution.Source());
+    case origin_gating::DecisionAttribution::Type::kCustomPredicate:
+      return std::string(ActorCustomPredicateToString(
+          decision_attribution.CustomPredicateId<ActorCustomPredicate>()));
+  }
+  NOTREACHED();
+}
 
 constexpr GateableEventSet kRequestsAndPageActions = {
     GateableEvent::kNavigationRequest, GateableEvent::kPageAction};
 
-class DecisionWrapper {
- public:
-  DecisionWrapper(AggregatedJournal& journal,
-                  const GURL& url,
-                  TaskId task_id,
-                  std::string_view event_name,
-                  DecisionCallbackWithReason callback)
-      : callback_(std::move(callback)),
-        journal_entry_(
-            journal.CreatePendingAsyncEntry(url,
-                                            task_id,
-                                            MakeBrowserTrackUUID(task_id),
-                                            event_name,
-                                            {})) {}
+// Splits a navigation gating callback, storing one split in
+// `pending_cancellations` (to invoke with `block_reason_if_dropped` when
+// pending navigations are cancelled) and another in a ScopedClosureRunner (to
+// invoke with `block_reason_if_dropped` if the callback is dropped before
+// execution).  Returns a wrapped callback that disarms both upon normal
+// invocation.
+ExecutionEngine::NavigationDecisionCallback TrackPendingNavigation(
+    base::OnceCallbackList<void()>& pending_cancellations,
+    ExecutionEngine::NavigationDecisionCallback callback,
+    MayActOnUrlBlockReason block_reason_if_dropped) {
+  auto [cancel_1, temp] = base::SplitOnceCallback(std::move(callback));
+  auto [cancel_2, wrapped] = base::SplitOnceCallback(std::move(temp));
 
-  void Reject(std::string_view reason, MayActOnUrlBlockReason block_reason) {
-    journal_entry_->EndEntry(JournalDetailsBuilder().AddError(reason).Build());
+  auto runner =
+      base::MakeRefCounted<base::RefCountedData<base::ScopedClosureRunner>>(
+          base::ScopedClosureRunner(
+              base::BindOnce(std::move(cancel_2), block_reason_if_dropped)));
 
-    // Some decisions are made asynchronously, so always invoke the callback
-    // asynchronously for consistency.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(std::move(callback_), block_reason));
-  }
+  base::CallbackListSubscription subscription =
+      pending_cancellations.Add(base::BindOnce(
+          [](scoped_refptr<base::RefCountedData<base::ScopedClosureRunner>>
+                 runner,
+             ExecutionEngine::NavigationDecisionCallback cancel_cb,
+             MayActOnUrlBlockReason arg) {
+            runner->data.ReplaceClosure(base::DoNothing());
+            std::move(cancel_cb).Run(arg);
+          },
+          runner, std::move(cancel_1), block_reason_if_dropped));
 
-  void Accept() {
-    journal_entry_->EndEntry(
-        JournalDetailsBuilder().Add("result", "Allow").Build());
+  return base::BindOnce(
+             [](scoped_refptr<base::RefCountedData<base::ScopedClosureRunner>>
+                    runner,
+                base::CallbackListSubscription sub,
+                MayActOnUrlBlockReason arg) {
+               runner->data.ReplaceClosure(base::DoNothing());
+               return arg;
+             },
+             std::move(runner), std::move(subscription))
+      .Then(std::move(wrapped));
+}
 
-    // Some decisions are made asynchronously, so always invoke the callback
-    // asynchronously for consistency.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(std::move(callback_), MayActOnUrlBlockReason::kAllowed));
-  }
-
- private:
-  DecisionCallbackWithReason callback_;
-  std::unique_ptr<AggregatedJournal::PendingAsyncEntry> journal_entry_;
+struct OriginGatingDecisionContext
+    : public origin_gating::GatingDecisionContext {
+  // Whether the destination origin is considered sensitive. Nullopt until
+  // optimization guide has been queried.
+  std::optional<bool> destination_is_sensitive;
 };
 
-struct ActorGatingContext : public origin_gating::GatingDecisionContext {
-  ActorGatingContext(ukm::SourceId ukm_id,
-                     bool skip,
-                     base::ScopedUmaHistogramTimer gating_timer)
+struct NavigationResponseContext : public OriginGatingDecisionContext {
+  NavigationResponseContext(ukm::SourceId ukm_id,
+                            bool skip,
+                            base::ScopedUmaHistogramTimer gating_timer,
+                            std::optional<std::string> response_mime_type)
       : ukm_source_id(ukm_id),
         skip_prompt(skip),
-        timer(std::move(gating_timer)) {}
-  ~ActorGatingContext() override = default;
+        timer(std::move(gating_timer)),
+        response_mime_type(std::move(response_mime_type)) {}
+  ~NavigationResponseContext() override = default;
 
   ukm::SourceId ukm_source_id;
   bool skip_prompt;
   base::ScopedUmaHistogramTimer timer;
+  std::optional<std::string> response_mime_type;
 };
 
 // Context for page-action gating. Carries the tab's WebContents so that the
 // tab-specific predicates (error document, SafeBrowsing observer) can inspect
 // it.
-struct PageActionGatingContext : public origin_gating::GatingDecisionContext {
+struct PageActionGatingContext : public OriginGatingDecisionContext {
   explicit PageActionGatingContext(
       base::WeakPtr<content::WebContents> web_contents)
       : web_contents(std::move(web_contents)) {}
@@ -202,10 +259,9 @@ struct PageActionGatingContext : public origin_gating::GatingDecisionContext {
 };
 
 // Blocks acting on a tab whose primary main frame is showing an error document.
-origin_gating::Decision EvaluateTabErrorDocument(
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination) {
+origin_gating::Decision BlockTabErrorDocument(
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event) {
   content::WebContents* web_contents =
       static_cast<const PageActionGatingContext*>(context)->web_contents.get();
   if (web_contents && web_contents->GetPrimaryMainFrame()->IsErrorDocument()) {
@@ -217,10 +273,9 @@ origin_gating::Decision EvaluateTabErrorDocument(
 // Blocks acting on a tab that has a pending SafeBrowsing delayed warning. The
 // SafeBrowsing Delayed Warnings experiment can delay some SafeBrowsing warnings
 // until user interaction; such a page has a user interaction observer attached.
-origin_gating::Decision EvaluateTabSafeBrowsingObserver(
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination) {
+origin_gating::Decision BlockSafeBrowsingWarningIfSafetyChecksEnabled(
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event) {
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
   content::WebContents* web_contents =
       static_cast<const PageActionGatingContext*>(context)->web_contents.get();
@@ -234,13 +289,59 @@ origin_gating::Decision EvaluateTabSafeBrowsingObserver(
   return origin_gating::Decision::kNoDecision;
 }
 
+bool IsDangerousMimeType(std::string_view mime_type) {
+  static constexpr auto kBlockedTabularTypes =
+      base::MakeFixedFlatSet<std::string_view>({
+          "text/csv",
+          "text/comma-separated-values",
+          "text/tsv",
+          "text/tab-separated-values",
+      });
+  return kBlockedTabularTypes.contains(mime_type) ||
+         blink::IsJSONMimeType(mime_type) || blink::IsXMLMimeType(mime_type) ||
+         blink::IsSupportedJavascriptMimeType(mime_type);
+}
+
+// Blocks navigation responses that have dangerous MIME types (e.g. JSON, XML,
+// JavaScript, CSV).
+origin_gating::Decision BlockDangerousMimeType(
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event) {
+  if (!base::FeatureList::IsEnabled(
+          kGlicBlockNavigationToDangerousContentTypes) ||
+      !context) {
+    return origin_gating::Decision::kNoDecision;
+  }
+  const auto* response_context =
+      static_cast<const NavigationResponseContext*>(context);
+  return response_context->response_mime_type.transform(&IsDangerousMimeType)
+                 .value_or(false)
+             ? origin_gating::Decision::kBlocked
+             : origin_gating::Decision::kNoDecision;
+}
+
+// Extracts the MIME type from a navigation response payload.
+std::optional<std::string> ExtractMimeType(
+    content::NavigationHandle& navigation_handle) {
+  const net::HttpResponseHeaders* response_headers =
+      navigation_handle.GetResponseHeaders();
+  if (!response_headers) {
+    return std::nullopt;
+  }
+  std::string mime_type;
+  return response_headers->GetMimeType(&mime_type)
+             ? std::make_optional(mime_type)
+             : std::nullopt;
+}
+
 CustomPredicate CreateSafetyListPredicate() {
   return CustomPredicate(
-      base::BindRepeating([](const origin_gating::GatingDecisionContext*,
-                             const GURL& source_url,
-                             const GURL& destination_url) {
+      base::BindRepeating([](origin_gating::GatingDecisionContext*,
+                             const GateableEvent& event) {
+        const GURL& destination_url = event.destination();
         const GURL& effective_source =
-            source_url.is_empty() ? destination_url : source_url;
+            event.source() && !event.source()->is_empty() ? *event.source()
+                                                          : destination_url;
         switch (SafetyListManager::GetInstance()->Find(effective_source,
                                                        destination_url)) {
           case SafetyListManager::Decision::kNone:
@@ -251,52 +352,108 @@ CustomPredicate CreateSafetyListPredicate() {
             return origin_gating::Decision::kBlocked;
         }
       }),
-      kSafetyListPredicateName);
+      ActorCustomPredicate::kSafetyList);
 }
 
-void BlockSensitiveUrl(
-    Profile* profile,
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination,
-    base::OnceCallback<void(origin_gating::Decision)> callback) {
+bool IsUrlSensitiveFromCommandLine(const GURL& url) {
+  const base::CommandLine* command_line =
+      base::CommandLine::ForCurrentProcess();
+  if (!command_line->HasSwitch(switches::kActorSensitiveSites)) {
+    return false;
+  }
+
+  net::SchemefulSite target_site(url);
+  if (target_site.opaque()) {
+    return false;
+  }
+
+  return std::ranges::any_of(
+      base::SplitStringPiece(
+          command_line->GetSwitchValueASCII(switches::kActorSensitiveSites),
+          ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY),
+      [&](std::string_view entry) {
+        return target_site == net::SchemefulSite(GURL(entry));
+      });
+}
+
+// Returns whether the given `url` is considered non-sensitive. Caches the
+// result in `context`, for future queries.
+void IsNonSensitiveUrl(Profile* profile,
+                       origin_gating::GatingDecisionContext* context,
+                       const GURL& url,
+                       base::OnceCallback<void(bool)> callback) {
+  CHECK_NE(context, nullptr);
+  auto* decision_context = static_cast<OriginGatingDecisionContext*>(context);
+
+  const bool is_sensitive_localhost =
+      base::FeatureList::IsEnabled(kGlicActorLocalhostIsSensitive) &&
+      net::IsLocalhost(url);
+  if (is_sensitive_localhost || IsUrlSensitiveFromCommandLine(url)) {
+    decision_context->destination_is_sensitive = true;
+    std::move(callback).Run(/*not_sensitive=*/false);
+    return;
+  }
+
+  if (decision_context->destination_is_sensitive.has_value()) {
+    std::move(callback).Run(
+        !decision_context->destination_is_sensitive.value());
+    return;
+  }
+
   base::expected<void, base::OnceCallback<void(bool)>> sensitive_check_result =
       MaybeCheckOptimizationGuideForSensitiveUrl(
-          destination, profile,
-          base::BindOnce([](bool not_sensitive) {
-            return not_sensitive ? origin_gating::Decision::kNoDecision
-                                 : origin_gating::Decision::kBlocked;
-          }).Then(std::move(callback)));
+          url, profile,
+          base::BindOnce(
+              [](OriginGatingDecisionContext* decision_context,
+                 bool not_sensitive) {
+                decision_context->destination_is_sensitive = !not_sensitive;
+                return not_sensitive;
+              },
+              // Passing `decision_context` as a raw pointer is safe here
+              // because the pointee is owned by `callback`, and won't be freed
+              // until after `callback` executes.
+              decision_context)
+              .Then(std::move(callback)));
   if (!sensitive_check_result.has_value()) {
-    // Optimization guide is unavailable; fail open by deferring to the
-    // no-verdict handler.
+    // Optimization guide is unavailable; assume the URL is non-sensitive.
     std::move(sensitive_check_result).error().Run(/*not_sensitive=*/true);
   }
 }
 
+void BlockSensitiveUrl(
+    Profile* profile,
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event,
+    base::OnceCallback<void(origin_gating::Decision)> callback) {
+  IsNonSensitiveUrl(profile, context, event.destination(),
+                    base::BindOnce([](bool not_sensitive) {
+                      return not_sensitive
+                                 ? origin_gating::Decision::kNoDecision
+                                 : origin_gating::Decision::kBlocked;
+                    }).Then(std::move(callback)));
+}
+
 void BlockSensitiveUrlWhenNavigationGatingDisabled(
     Profile* profile,
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination,
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event,
     base::OnceCallback<void(origin_gating::Decision)> callback) {
   if (IsNavigationGatingEnabled()) {
     std::move(callback).Run(origin_gating::Decision::kNoDecision);
     return;
   }
 
-  BlockSensitiveUrl(profile, context, source, destination, std::move(callback));
+  BlockSensitiveUrl(profile, context, event, std::move(callback));
 }
 
-origin_gating::Decision EvaluateLookalikeUrl(
+origin_gating::Decision BlockLookalikeUrl(
     Profile* profile,
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination) {
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event) {
   auto* lookalike_service = LookalikeUrlServiceFactory::GetForProfile(profile);
   LookalikeUrlService::LookalikeUrlCheckResult lookalike_result =
       lookalike_service->CheckUrlForLookalikes(
-          destination, lookalike_service->GetLatestEngagedSites(),
+          event.destination(), lookalike_service->GetLatestEngagedSites(),
           /*stop_checking_on_allowlist_or_ignore=*/true);
   // Out of caution, do not act on lookalike domains.
   // For now, we just accept the possibility of false positives.
@@ -313,11 +470,10 @@ origin_gating::Decision EvaluateLookalikeUrl(
   return origin_gating::Decision::kNoDecision;
 }
 
-origin_gating::Decision EvaluateSafeBrowsingEnabled(
+origin_gating::Decision BlockIfSafeBrowsingDisabled(
     Profile* profile,
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination) {
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event) {
   bool is_safe_browsing_enabled = false;
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
   is_safe_browsing_enabled =
@@ -329,75 +485,11 @@ origin_gating::Decision EvaluateSafeBrowsingEnabled(
                                   : origin_gating::Decision::kBlocked;
 }
 
-origin_gating::Decision EvaluateSafetyChecksDisabled(
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination) {
+origin_gating::Decision AllowIfSafetyChecksDisabled(
+    origin_gating::GatingDecisionContext* context,
+    const GateableEvent& event) {
   return IsActorSafetyCheckDisabled() ? origin_gating::Decision::kAllowed
                                       : origin_gating::Decision::kNoDecision;
-}
-
-// Returns true if `url`'s host is in the `allowlist`. If `include_subdomains`
-// is true, subdomains also match if the parent domain is in the list.
-bool IsHostInAllowList(const std::vector<std::string_view>& allowlist,
-                       const GURL& url,
-                       bool include_subdomains) {
-  if (!include_subdomains) {
-    return std::ranges::contains(allowlist, url.host());
-  }
-
-  std::string host = url.GetHost();
-  while (!host.empty()) {
-    if (std::ranges::contains(allowlist, host)) {
-      return true;
-    }
-    host = net::GetSuperdomain(host);
-  }
-  return false;
-}
-
-origin_gating::Decision EvaluateActionAllowlist(
-    const origin_gating::GatingDecisionContext* context,
-    const GURL& source,
-    const GURL& destination) {
-  if (!base::FeatureList::IsEnabled(kGlicActionAllowlist)) {
-    return origin_gating::Decision::kNoDecision;
-  }
-
-  const std::string allowlist_joined = kAllowlist.Get();
-  const std::vector<std::string_view> allowlist = base::SplitStringPiece(
-      allowlist_joined, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-  if (IsHostInAllowList(allowlist, destination, /*include_subdomains=*/true)) {
-    return origin_gating::Decision::kAllowed;
-  }
-
-  const std::string allowlist_exact_joined = kAllowlistExact.Get();
-  const std::vector<std::string_view> allowlist_exact =
-      base::SplitStringPiece(allowlist_exact_joined, ",", base::TRIM_WHITESPACE,
-                             base::SPLIT_WANT_NONEMPTY);
-  if (IsHostInAllowList(allowlist_exact, destination,
-                        /*include_subdomains=*/false)) {
-    return origin_gating::Decision::kAllowed;
-  }
-
-  if (kAllowlistOnly.Get()) {
-    if (allowlist.empty() && allowlist_exact.empty()) {
-      if (variations::VariationsService* variations_service =
-              g_browser_process->variations_service()) {
-        if (!variations_service->IsLikelyDogfoodClient()) {
-          ACTOR_LOG() << __func__ << ": Non-dogfood client";
-        }
-        if (variations_service->GetClientFilterableStateForVersion()
-                ->GoogleGroups()
-                .empty()) {
-          ACTOR_LOG() << __func__ << ": No Google groups";
-        }
-      }
-    }
-    return origin_gating::Decision::kBlocked;
-  }
-
-  return origin_gating::Decision::kNoDecision;
 }
 
 static constexpr std::string_view kPermissionGrantedHistogram =
@@ -436,6 +528,27 @@ url::Origin OriginOrPrecursorIfOpaque(const url::Origin& origin) {
       origin.GetTupleOrPrecursorTupleIfOpaque().GetURL());
 }
 
+// Returns `url_to_commit` if its origin/precursor already matches
+// `origin_to_commit`'s tuple or precursor (preserving path/query for URL-level
+// policy checks), or if `origin_to_commit` has no tuple/precursor (e.g.
+// browser-initiated about:blank).  Otherwise (e.g. renderer-initiated
+// about:blank or about:srcdoc that inherited a tuple/precursor origin), returns
+// the precursor/tuple origin's GURL so gating evaluates the true security
+// principal rather than "about:blank".
+GURL GetEffectiveUrlForGating(const GURL& url_to_commit,
+                              const url::Origin& origin_to_commit) {
+  const url::Origin effective_origin =
+      OriginOrPrecursorIfOpaque(origin_to_commit);
+  if (effective_origin.opaque()) {
+    return url_to_commit;
+  }
+  if (OriginOrPrecursorIfOpaque(url::Origin::Create(url_to_commit)) ==
+      effective_origin) {
+    return url_to_commit;
+  }
+  return effective_origin.GetURL();
+}
+
 ExecutionEngine::GatingDecision MapGatingDecisionToEngineDecision(
     const origin_gating::GatingDecision& decision) {
   switch (decision.attribution.type()) {
@@ -443,10 +556,10 @@ ExecutionEngine::GatingDecision MapGatingDecisionToEngineDecision(
       switch (decision.attribution.Source()) {
         case DecisionSource::kAllowSameOrigin:
           return ExecutionEngine::GatingDecision::kAllowSameOrigin;
-        case DecisionSource::kActorContainerConfig:
-          return decision.is_allowed
-                     ? ExecutionEngine::GatingDecision::kAllowByContainerConfig
-                     : ExecutionEngine::GatingDecision::kBlockByContainerConfig;
+        case DecisionSource::kBlockByTaskPolicyConfig:
+          return ExecutionEngine::GatingDecision::kBlockByContainerConfig;
+        case DecisionSource::kAllowByTaskPolicyConfig:
+          return ExecutionEngine::GatingDecision::kAllowByContainerConfig;
         case DecisionSource::kEnterprisePolicy:
           return decision.is_allowed
                      ? ExecutionEngine::GatingDecision::kAllowByStaticList
@@ -457,112 +570,113 @@ ExecutionEngine::GatingDecision MapGatingDecisionToEngineDecision(
           return ExecutionEngine::GatingDecision::kNeedsAsyncCheck;
         case DecisionSource::kAllowHttpLocalhost:
         case DecisionSource::kAllowAboutBlank:
-        case DecisionSource::kForbidIpAddress:
-        case DecisionSource::kRequireHttps:
+        case DecisionSource::kForbidNonLocalhostIpAddress:
+        case DecisionSource::kRequireHttpsOrLocalhost:
         case DecisionSource::kRequireHttpsOrHttp:
           NOTREACHED();
       }
     case origin_gating::DecisionAttribution::Type::kCustomPredicate:
-      if (decision.attribution == kSafetyListPredicateName) {
-        return decision.is_allowed
-                   ? ExecutionEngine::GatingDecision::kAllowByStaticList
-                   : ExecutionEngine::GatingDecision::kBlockByStaticList;
+      switch (decision.attribution.CustomPredicateId<ActorCustomPredicate>()) {
+        case ActorCustomPredicate::kSafetyList:
+          return decision.is_allowed
+                     ? ExecutionEngine::GatingDecision::kAllowByStaticList
+                     : ExecutionEngine::GatingDecision::kBlockByStaticList;
+        case ActorCustomPredicate::kDangerousMimeType:
+          return ExecutionEngine::GatingDecision::kBlockByDangerousMimeType;
+        case ActorCustomPredicate::kSensitiveUrl:
+          return ExecutionEngine::GatingDecision::kNeedsAsyncCheck;
+        case ActorCustomPredicate::kLookalikeUrl:
+          return ExecutionEngine::GatingDecision::kBlockByLookalikeUrl;
+        case ActorCustomPredicate::kSafeBrowsing:
+          return ExecutionEngine::GatingDecision::kBlockBySafeBrowsing;
+        case ActorCustomPredicate::kSafetyChecksDisabled:
+          return ExecutionEngine::GatingDecision::kAllowBySafetyChecksDisabled;
+        case ActorCustomPredicate::kTabErrorDocument:
+          return ExecutionEngine::GatingDecision::kBlockByTabErrorDocument;
+        case ActorCustomPredicate::kTabSafeBrowsingObserver:
+          return ExecutionEngine::GatingDecision::
+              kBlockByTabSafeBrowsingObserver;
       }
-      NOTREACHED() << "Unrecognized custom predicate attribution: "
-                   << decision.attribution.CustomPredicateName();
+      NOTREACHED();
   }
 }
 
-// The block reason and human-readable description produced when a gating
-// decision denies an action or navigation.
-struct MayActOnUrlBlockResult {
-  std::string reason;
-  MayActOnUrlBlockReason reason_code;
-};
-
-MayActOnUrlBlockResult MapGatingDecisionToBlockResult(
+MayActOnUrlBlockReason MapGatingDecisionToBlockReason(
     const origin_gating::GatingDecision& decision,
     const GURL& url) {
+  if (decision.is_allowed) {
+    return MayActOnUrlBlockReason::kAllowed;
+  }
   switch (decision.attribution.type()) {
     case origin_gating::DecisionAttribution::Type::kDecisionSource:
       switch (decision.attribution.Source()) {
         case DecisionSource::kEnterprisePolicy:
-          return {"Enterprise policy block",
-                  MayActOnUrlBlockReason::kEnterprisePolicy};
-        case DecisionSource::kForbidIpAddress:
-          return {"IP address", MayActOnUrlBlockReason::kIpAddress};
-        case DecisionSource::kRequireHttps:
+          return MayActOnUrlBlockReason::kEnterprisePolicy;
+        case DecisionSource::kForbidNonLocalhostIpAddress:
+          return MayActOnUrlBlockReason::kIpAddress;
+        case DecisionSource::kRequireHttpsOrLocalhost:
         case DecisionSource::kRequireHttpsOrHttp:
-          return {"Wrong scheme",
-                  ProfileIOData::IsHandledURL(url)
-                      ? MayActOnUrlBlockReason::kWrongScheme
-                      : MayActOnUrlBlockReason::kExternalProtocol};
-        case DecisionSource::kActorContainerConfig:
-          return {"Blocked by actor container config",
-                  MayActOnUrlBlockReason::kBlockedByContainerConfig};
-        default:
-          NOTREACHED() << "Unexpected decision source: "
-                       << static_cast<int>(decision.attribution.Source());
+          return ProfileIOData::IsHandledURL(url)
+                     ? MayActOnUrlBlockReason::kWrongScheme
+                     : MayActOnUrlBlockReason::kExternalProtocol;
+        case DecisionSource::kBlockByTaskPolicyConfig:
+          return MayActOnUrlBlockReason::kBlockedByContainerConfig;
+        case DecisionSource::kNoVerdict:
+          // `OnNoVerdict` allows navigation requests to proceed, and only
+          // blocks actions if the URL was sensitive and the user refused the
+          // prompt.
+          return MayActOnUrlBlockReason::kOptimizationGuideBlock;
+        case origin_gating::DecisionSource::kAllowSameOrigin:
+        case origin_gating::DecisionSource::kAllowHttpLocalhost:
+        case origin_gating::DecisionSource::kAllowAboutBlank:
+        case origin_gating::DecisionSource::kCacheWithUserConfirmation:
+        case origin_gating::DecisionSource::kCacheWithoutUserConfirmation:
+        case origin_gating::DecisionSource::kAllowByTaskPolicyConfig:
+          // Unreachable since these predicates allow the event, but
+          // `decision.is_allowed` is false.
+          NOTREACHED();
       }
     case origin_gating::DecisionAttribution::Type::kCustomPredicate:
-      if (decision.attribution == kSafetyListPredicateName) {
-        return {"Blocked by static safety list",
-                MayActOnUrlBlockReason::kBlockedByStaticList};
+      switch (decision.attribution.CustomPredicateId<ActorCustomPredicate>()) {
+        case ActorCustomPredicate::kSafetyList:
+          return MayActOnUrlBlockReason::kBlockedByStaticList;
+        case ActorCustomPredicate::kDangerousMimeType:
+          return MayActOnUrlBlockReason::kDangerousMimeType;
+        case ActorCustomPredicate::kSensitiveUrl:
+          return MayActOnUrlBlockReason::kOptimizationGuideBlock;
+        case ActorCustomPredicate::kLookalikeUrl:
+          return MayActOnUrlBlockReason::kLookalikeDomain;
+        case ActorCustomPredicate::kSafeBrowsing:
+          return MayActOnUrlBlockReason::kSafeBrowsing;
+        case ActorCustomPredicate::kTabErrorDocument:
+          return MayActOnUrlBlockReason::kTabIsErrorDocument;
+        case ActorCustomPredicate::kTabSafeBrowsingObserver:
+          return MayActOnUrlBlockReason::kSafeBrowsing;
+        case ActorCustomPredicate::kSafetyChecksDisabled:
+          // Unreachable since this predicate allows the event, but
+          // `decision.is_allowed` is false.
+          NOTREACHED();
       }
-      if (decision.attribution == kSensitiveUrlPredicateName) {
-        return {kSensitiveUrlPredicateName,
-                MayActOnUrlBlockReason::kOptimizationGuideBlock};
-      }
-      if (decision.attribution == kLookalikeUrlPredicateName) {
-        return {kLookalikeUrlPredicateName,
-                MayActOnUrlBlockReason::kLookalikeDomain};
-      }
-      if (decision.attribution == kActionAllowlistPredicateName) {
-        return {kActionAllowlistPredicateName,
-                MayActOnUrlBlockReason::kUrlNotInAllowlist};
-      }
-      if (decision.attribution == kSafeBrowsingPredicateName) {
-        return {"Safebrowsing unavailable",
-                MayActOnUrlBlockReason::kSafeBrowsing};
-      }
-      if (decision.attribution == kTabErrorDocumentPredicateName) {
-        return {"Tab is an error document",
-                MayActOnUrlBlockReason::kTabIsErrorDocument};
-      }
-      if (decision.attribution == kTabSafeBrowsingObserverPredicateName) {
-        return {"Blocked by safebrowsing",
-                MayActOnUrlBlockReason::kSafeBrowsing};
-      }
-      NOTREACHED() << "Unrecognized custom predicate attribution: "
-                   << decision.attribution.CustomPredicateName();
+      NOTREACHED();
   }
 }
 
-// Resolves the pending `decision_wrapper` from the gating checker's `decision`.
-void ResolveGatingDecision(
-    std::unique_ptr<DecisionWrapper> decision_wrapper,
+// Resolves the gating decision and logs it to the journal.
+MayActOnUrlBlockReason ResolveGatingDecision(
+    std::unique_ptr<AggregatedJournal::PendingAsyncEntry> journal_entry,
     const GURL& url,
-    AggregatedJournal* journal,
-    TaskId task_id,
-    GateableEvent event,
+    GateableEvent::Type event_type,
     std::unique_ptr<origin_gating::GatingDecisionContext> context,
     origin_gating::GatingDecision decision) {
-  journal->Log(url, task_id, "OriginGatingDecision",
-               JournalDetailsBuilder()
-                   .Add("origin", url::Origin::Create(url).Serialize())
-                   .Add("event", origin_gating::GateableEventToString(event))
-                   .Add("decision", decision.is_allowed ? "allowed" : "blocked")
-                   .Add("attribution", decision.attribution.ToString())
-                   .Build());
+  journal_entry->EndEntry(
+      JournalDetailsBuilder()
+          .Add("origin", url::Origin::Create(url).Serialize())
+          .Add("event", origin_gating::GateableEventTypeToString(event_type))
+          .Add("decision", decision.is_allowed ? "allowed" : "blocked")
+          .Add("attribution", DecisionAttributionToString(decision.attribution))
+          .Build());
 
-  if (decision.is_allowed) {
-    decision_wrapper->Accept();
-    return;
-  }
-
-  MayActOnUrlBlockResult block_info =
-      MapGatingDecisionToBlockResult(decision, url);
-  decision_wrapper->Reject(block_info.reason, block_info.reason_code);
+  return MapGatingDecisionToBlockReason(decision, url);
 }
 
 void OnNavigationConfirmationDecisionInBackground(
@@ -617,22 +731,12 @@ ExecutionEngine::GetFactoryFunctionForTesting() {
   return *callback;
 }
 
-ExecutionEngine::ExecutionEngine(base::PassKey<ExecutionEngine> pass_key,
-                                 ActorTask& owner_task)
-    : ExecutionEngine(
-          pass_key,
-          owner_task,
-          ui::NewUiEventDispatcher(
-              owner_task.actor_keyed_service().GetActorUiStateManager())) {}
-
 // Protected constructor without pass key to allow subclassing.
 ExecutionEngine::ExecutionEngine(ActorTask& owner_task)
     : ExecutionEngine(base::PassKey<ExecutionEngine>(), owner_task) {}
 
-ExecutionEngine::ExecutionEngine(
-    base::PassKey<ExecutionEngine>,
-    ActorTask& owner_task,
-    std::unique_ptr<ui::UiEventDispatcher> ui_event_dispatcher)
+ExecutionEngine::ExecutionEngine(base::PassKey<ExecutionEngine>,
+                                 ActorTask& owner_task)
     : task_(owner_task),
       journal_(task_->actor_keyed_service().GetJournal().GetSafeRef()),
       tool_controller_(std::make_unique<ToolController>(*task_, *this)),
@@ -643,25 +747,31 @@ ExecutionEngine::ExecutionEngine(
                                                                   task_->id())),
       actor_one_time_token_filling_service_(
           std::make_unique<autofill::ActorOneTimeTokenFillingServiceImpl>(
-              task_->GetProfile())),
-      ui_event_dispatcher_(std::move(ui_event_dispatcher)),
-      origin_gating_checker_(
-          *this,
+              task_->GetProfile(),
+              journal_,
+              task_->id())),
+      dark_launch_origin_gating_cache_(
+          kGlicNavigationGatingUseSiteNotOrigin.Get()) {
+  TRACE_EVENT0("actor", "ExecutionEngine::ExecutionEngine");
+  origin_gating_registration_ =
+      GetOriginGatingService().CreateAndRegisterChecker(
+          weak_ptr_factory_.GetWeakPtr(),
           origin_gating::OriginGatingConfiguration(
               {
-                  {DecisionSource::kActorContainerConfig,
-                   {GateableEvent::kPageAction}},
-                  {CreateSafetyListPredicate(), {GateableEvent::kPageAction}},
-                  {CustomPredicate(
-                       base::BindRepeating(&EvaluateTabErrorDocument),
-                       kTabErrorDocumentPredicateName),
+                  {CustomPredicate(base::BindRepeating(&BlockTabErrorDocument),
+                                   ActorCustomPredicate::kTabErrorDocument),
                    {GateableEvent::kPageAction}},
                   {CustomPredicate(
-                       base::BindRepeating(&EvaluateTabSafeBrowsingObserver),
-                       kTabSafeBrowsingObserverPredicateName),
+                       base::BindRepeating(
+                           &BlockSafeBrowsingWarningIfSafetyChecksEnabled),
+                       ActorCustomPredicate::kTabSafeBrowsingObserver),
                    {GateableEvent::kPageAction}},
+                  // If localhost should be treated as sensitive, only
+                  // auto-allow for navigation requests.
                   {DecisionSource::kAllowHttpLocalhost,
-                   kRequestsAndPageActions},
+                   base::FeatureList::IsEnabled(kGlicActorLocalhostIsSensitive)
+                       ? GateableEventSet{GateableEvent::kNavigationRequest}
+                       : kRequestsAndPageActions},
                   {DecisionSource::kAllowAboutBlank, kRequestsAndPageActions},
                   // Allow insecure HTTP for navigation requests, as in
                   // practice sites may have HTTP links that will get upgraded.
@@ -669,30 +779,35 @@ ExecutionEngine::ExecutionEngine(
                   // serious of an impediment.
                   {DecisionSource::kRequireHttpsOrHttp,
                    {GateableEvent::kNavigationRequest}},
-                  {DecisionSource::kRequireHttps, {GateableEvent::kPageAction}},
-                  {DecisionSource::kForbidIpAddress, kRequestsAndPageActions},
-                  {CustomPredicate(
-                       base::BindRepeating(&EvaluateSafetyChecksDisabled),
-                       kSafetyChecksDisabledPredicateName),
+                  {DecisionSource::kRequireHttpsOrLocalhost,
+                   {GateableEvent::kPageAction}},
+                  {DecisionSource::kForbidNonLocalhostIpAddress,
                    kRequestsAndPageActions},
                   {CustomPredicate(
-                       base::BindRepeating(&EvaluateSafeBrowsingEnabled,
+                       base::BindRepeating(&AllowIfSafetyChecksDisabled),
+                       ActorCustomPredicate::kSafetyChecksDisabled),
+                   origin_gating::GateableEventSet::All()},
+                  {CustomPredicate(
+                       base::BindRepeating(&BlockIfSafeBrowsingDisabled,
                                            task_->GetProfile()),
-                       kSafeBrowsingPredicateName),
+                       ActorCustomPredicate::kSafeBrowsing),
                    kRequestsAndPageActions},
-                  {CustomPredicate(
-                       base::BindRepeating(&EvaluateActionAllowlist),
-                       kActionAllowlistPredicateName),
-                   kRequestsAndPageActions},
-                  {DecisionSource::kEnterprisePolicy, GateableEventSet::All()},
-                  {CustomPredicate(base::BindRepeating(&EvaluateLookalikeUrl,
+                  {CustomPredicate(base::BindRepeating(&BlockDangerousMimeType),
+                                   ActorCustomPredicate::kDangerousMimeType),
+                   {GateableEvent::kNavigationResponse}},
+                  {DecisionSource::kEnterprisePolicy,
+                   {GateableEvent::kNavigationResponse,
+                    GateableEvent::kPageAction}},
+                  {CustomPredicate(base::BindRepeating(&BlockLookalikeUrl,
                                                        task_->GetProfile()),
-                                   kLookalikeUrlPredicateName),
+                                   ActorCustomPredicate::kLookalikeUrl),
                    kRequestsAndPageActions},
-                  {DecisionSource::kActorContainerConfig,
-                   {GateableEvent::kNavigationResponse}},
+                  {DecisionSource::kBlockByTaskPolicyConfig,
+                   {GateableEvent::kNavigationResponse,
+                    GateableEvent::kPageAction}},
                   {CreateSafetyListPredicate(),
-                   {GateableEvent::kNavigationResponse}},
+                   {GateableEvent::kNavigationResponse,
+                    GateableEvent::kPageAction}},
                   {DecisionSource::kCacheWithUserConfirmation,
                    GateableEventSet::All()},
                   {DecisionSource::kAllowSameOrigin,
@@ -701,19 +816,15 @@ ExecutionEngine::ExecutionEngine(
                        base::BindRepeating(
                            &BlockSensitiveUrlWhenNavigationGatingDisabled,
                            task_->GetProfile()),
-                       kSensitiveUrlPredicateName),
+                       ActorCustomPredicate::kSensitiveUrl),
                    {GateableEvent::kNavigationRequest}},
-                  {CustomPredicate(base::BindRepeating(&BlockSensitiveUrl,
-                                                       task_->GetProfile()),
-                                   kSensitiveUrlPredicateName),
-                   {GateableEvent::kPageAction}},
+                  {DecisionSource::kAllowByTaskPolicyConfig,
+                   {GateableEvent::kNavigationResponse,
+                    GateableEvent::kPageAction}},
                   {DecisionSource::kCacheWithoutUserConfirmation,
                    {GateableEvent::kNavigationResponse}},
               },
-              kGlicNavigationGatingUseSiteNotOrigin.Get())),
-      dark_launch_origin_gating_cache_(
-          kGlicNavigationGatingUseSiteNotOrigin.Get()) {
-  TRACE_EVENT0("actor", "ExecutionEngine::ExecutionEngine");
+              kGlicNavigationGatingUseSiteNotOrigin.Get()));
 }
 
 // static
@@ -727,22 +838,15 @@ std::unique_ptr<ExecutionEngine> ExecutionEngine::Create(
                                            owner_task);
 }
 
-std::unique_ptr<ExecutionEngine> ExecutionEngine::CreateForTesting(
-    ActorTask& owner_task,
-    std::unique_ptr<ui::UiEventDispatcher> ui_event_dispatcher) {
-  return std::make_unique<ExecutionEngine>(base::PassKey<ExecutionEngine>(),
-                                           owner_task,
-                                           std::move(ui_event_dispatcher));
-}
-
 ExecutionEngine::~ExecutionEngine() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   origin_gating::OriginGatingCache::SizeMetrics metrics =
-      origin_gating_cache().GetSizeMetrics();
+      GetOriginGatingCache().GetSizeMetrics();
   RecordActorNavigationGatingListSize(metrics.allow_list_size,
                                       metrics.confirmed_list_size);
 
   RunUserTakeoverCallbackIfExists(/*should_cancel=*/true);
+  CancelPendingNavigations();
 }
 
 void ExecutionEngine::SetState(State state) {
@@ -791,12 +895,14 @@ std::string ExecutionEngine::StateToString(State state) {
   }
 }
 
-content::NavigationThrottle::ThrottleAction
-ExecutionEngine::ShouldDeferNavigation(
+void ExecutionEngine::ShouldNavigationCommit(
     content::NavigationHandle& navigation_handle,
     ExecutionEngine::NavigationDecisionCallback callback) {
   if (!IsNavigationGatingEnabled()) {
-    return content::NavigationThrottle::PROCEED;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(std::move(callback), MayActOnUrlBlockReason::kAllowed));
+    return;
   }
 
   CHECK(navigation_handle.GetNavigatingFrameType() ==
@@ -810,60 +916,83 @@ ExecutionEngine::ShouldDeferNavigation(
 
   const url::Origin source_origin = OriginOrPrecursorIfOpaque(
       GetPrimaryMainFrame(navigation_handle)->GetLastCommittedOrigin());
-  auto context = std::make_unique<ActorGatingContext>(
-      GetPrimaryMainFrame(navigation_handle)->GetPageUkmSourceId(),
-      navigation_handle.IsInPrerenderedMainFrame(), std::move(timer));
-  auto event = GateableEvent::kNavigationResponse;
-  origin_gating_checker_.ComputeGatingDecision(
-      std::move(context), event, source_origin.GetURL(),
+  const GURL destination_url = GetEffectiveUrlForGating(
       navigation_handle.GetURL(),
-      base::BindOnce(&ExecutionEngine::OnComputedGatingDecision, GetWeakPtr(),
-                     std::move(callback), source_origin,
-                     url::Origin::Create(navigation_handle.GetURL()), state_,
-                     navigation_handle.GetInitiatorOrigin(), event));
-  return content::NavigationThrottle::DEFER;
+      url::Origin::Resolve(
+          navigation_handle.GetURL(),
+          navigation_handle.GetInitiatorOrigin().value_or(url::Origin())));
+  const url::Origin destination_origin = url::Origin::Create(destination_url);
+  GateableEvent event(origin_gating::NavigationResponseEvent{
+      .source = source_origin.GetURL(), .destination = destination_url});
+  auto wrapped_callback = TrackPendingNavigation(
+      pending_navigation_cancellations_, std::move(callback),
+      /*block_reason_if_dropped=*/MayActOnUrlBlockReason::kTaskCancelled);
+  GateableEvent::Type event_type = event.type();
+  GetOriginGatingChecker().ComputeGatingDecision(
+      std::make_unique<NavigationResponseContext>(
+          GetPrimaryMainFrame(navigation_handle)->GetPageUkmSourceId(),
+          navigation_handle.IsInPrerenderedMainFrame(), std::move(timer),
+          ExtractMimeType(navigation_handle)),
+      std::move(event),
+      base::BindOnce(
+          &ExecutionEngine::OnComputedGatingDecision, GetWeakPtr(),
+          std::move(wrapped_callback),
+          journal_->CreatePendingAsyncEntry(destination_url, task_->id(),
+                                            MakeBrowserTrackUUID(task_->id()),
+                                            "OriginGatingDecision", {}),
+          source_origin, destination_origin, state_,
+          navigation_handle.GetInitiatorOrigin(), event_type));
+}
+
+void ExecutionEngine::CancelPendingNavigations() {
+  TRACE_EVENT0("actor", "ExecutionEngine::CancelPendingNavigations");
+  pending_navigation_cancellations_.Notify();
 }
 
 void ExecutionEngine::OnComputedGatingDecision(
     NavigationDecisionCallback callback,
+    std::unique_ptr<AggregatedJournal::PendingAsyncEntry> journal_entry,
     const url::Origin& source_origin,
     const url::Origin& destination_origin,
     State initial_state,
     std::optional<url::Origin> initiator,
-    GateableEvent event,
+    GateableEvent::Type event_type,
     std::unique_ptr<origin_gating::GatingDecisionContext> context,
     origin_gating::GatingDecision decision) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  auto* actor_context = static_cast<ActorGatingContext*>(context.get());
-  bool is_no_verdict = decision.attribution == DecisionSource::kNoVerdict;
   LogNavigationGating(source_origin, initiator, destination_origin,
-                      /*applied_gate=*/!decision.is_allowed || is_no_verdict);
+                      /*applied_gate=*/!decision.is_allowed ||
+                          decision.attribution == DecisionSource::kNoVerdict);
 
   RecordNavigationGatingDecision(MapGatingDecisionToEngineDecision(decision));
 
+  const auto* response_context =
+      static_cast<NavigationResponseContext*>(context.get());
+  CHECK(response_context);
   if (decision.attribution == DecisionSource::kCacheWithoutUserConfirmation ||
       decision.attribution == DecisionSource::kCacheWithUserConfirmation) {
-    ukm::builders::Actor_OriginGating builder(actor_context->ukm_source_id);
-    builder
+    ukm::builders::Actor_OriginGating(response_context->ukm_source_id)
         .SetServerConfirmationResult(static_cast<int64_t>(
             ExecutionEngine::ActorServerConfirmationResult::kNotRequired))
-        .SetEngineState(static_cast<int64_t>(initial_state));
-    builder.Record(ukm::UkmRecorder::Get());
+        .SetEngineState(static_cast<int64_t>(initial_state))
+        .Record(ukm::UkmRecorder::Get());
   }
 
-  journal_->Log(
-      destination_origin.GetURL(), task_->id(), "OriginGatingDecision",
+  journal_entry->EndEntry(
       JournalDetailsBuilder()
           .Add("source_origin", source_origin.Serialize())
           .Add("destination_origin", destination_origin.Serialize())
           .Add("initiator_origin",
-               initiator.has_value() ? initiator->Serialize() : "none")
-          .Add("event", origin_gating::GateableEventToString(event))
+               initiator.transform(&url::Origin::Serialize).value_or("none"))
+          .Add("event", origin_gating::GateableEventTypeToString(event_type))
           .Add("decision", decision.is_allowed ? "allowed" : "blocked")
-          .Add("attribution", decision.attribution.ToString())
+          .Add("attribution", DecisionAttributionToString(decision.attribution))
+          .Add("mime_type",
+               response_context->response_mime_type.value_or("null"))
           .Build());
 
-  std::move(callback).Run(decision.is_allowed);
+  std::move(callback).Run(
+      MapGatingDecisionToBlockReason(decision, destination_origin.GetURL()));
 }
 
 void ExecutionEngine::LogNavigationGating(
@@ -889,26 +1018,18 @@ void ExecutionEngine::LogNavigationGating(
 
 void ExecutionEngine::DoesOriginRequireUserConfirmation(
     origin_gating::GatingDecisionContext* context,
-    GateableEvent event,
-    const GURL& source,
-    const GURL& destination,
+    const GateableEvent& event,
     DoesOriginRequireUserConfirmationCallback callback) const {
-  // The navigation-request and page-action paths never prompt the user.
-  if (event == GateableEvent::kNavigationRequest ||
-      event == GateableEvent::kPageAction) {
+  // Navigation requests never prompt the user.
+  if (event.is_navigation_request()) {
     std::move(callback).Run(/*requires_user_confirmation=*/false);
     return;
   }
 
-  base::expected<void, base::OnceCallback<void(bool)>> sensitive_check_result =
-      MaybeCheckOptimizationGuideForSensitiveUrl(
-          destination, task_->GetProfile(),
-          base::BindOnce([](bool not_sensitive) {
-            return !not_sensitive;
-          }).Then(std::move(callback)));
-  if (!sensitive_check_result.has_value()) {
-    std::move(sensitive_check_result).error().Run(/*not_sensitive=*/true);
-  }
+  IsNonSensitiveUrl(task_->GetProfile(), context, event.destination(),
+                    base::BindOnce([](bool not_sensitive) {
+                      return !not_sensitive;
+                    }).Then(std::move(callback)));
 }
 
 void ExecutionEngine::EvaluateEnterprisePolicy(
@@ -931,44 +1052,47 @@ void ExecutionEngine::EvaluateEnterprisePolicy(
 
 void ExecutionEngine::OnNoVerdict(
     origin_gating::GatingDecisionContext* context,
-    GateableEvent event,
-    const GURL& source,
-    const GURL& destination,
+    const GateableEvent& event,
     bool requires_user_confirmation,
     base::OnceCallback<void(NoVerdictResult)> callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
-  // Fails open for navigation requests and page actions.
-  if (event == GateableEvent::kNavigationRequest ||
-      event == GateableEvent::kPageAction) {
+  // Navigation requests fail open.
+  if (event.is_navigation_request()) {
     std::move(callback).Run(
         {.is_allowed = true, .did_prompt_user = false, .bypass_cache = true});
     return;
   }
 
-  auto* actor_context = static_cast<ActorGatingContext*>(context);
-  url::Origin destination_origin = url::Origin::Create(destination);
-  if (actor_context->skip_prompt) {
+  NavigationResponseContext* navigation_response_context =
+      event.is_navigation_response()
+          ? static_cast<NavigationResponseContext*>(context)
+          : nullptr;
+  url::Origin destination_origin = url::Origin::Create(event.destination());
+  if (navigation_response_context && navigation_response_context->skip_prompt) {
     std::move(callback).Run({.is_allowed = false, .did_prompt_user = false});
     return;
   }
 
   if (!requires_user_confirmation) {
+    if (event.is_page_action()) {
+      std::move(callback).Run({.is_allowed = true, .did_prompt_user = false});
+      return;
+    }
+    CHECK(navigation_response_context);
     HandleNavigationToNewOrigin(
-        destination_origin, actor_context->ukm_source_id,
-        std::move(actor_context->timer), std::move(callback));
+        destination_origin, navigation_response_context->ukm_source_id,
+        std::move(navigation_response_context->timer), std::move(callback));
     return;
   }
 
-  if (!kGlicPromptUserForSensitiveNavigations.Get()) {
-    std::move(callback).Run({.is_allowed = false, .did_prompt_user = false});
-    return;
-  }
-
-  SendUserConfirmationDialogRequest(destination_origin,
-                                    /*for_sensitive_origin=*/true,
-                                    std::move(actor_context->timer),
-                                    std::move(callback));
+  SendUserConfirmationDialogRequest(
+      destination_origin,
+      /*for_sensitive_origin=*/true,
+      navigation_response_context
+          ? std::optional(std::move(navigation_response_context->timer))
+          : std::nullopt,
+      std::move(callback));
 }
 
 void ExecutionEngine::HandleNavigationToNewOrigin(
@@ -1035,7 +1159,7 @@ void ExecutionEngine::OnNavigationConfirmationDecision(
     ukm::SourceId ukm_source_id,
     base::ScopedUmaHistogramTimer timer,
     State engine_state,
-    ExecutionEngine::NavigationDecisionCallback callback,
+    base::OnceCallback<void(bool)> callback,
     webui::mojom::NavigationConfirmationResponsePtr response) {
   switch (response->result->which()) {
     case webui::mojom::ConfirmationRequestResult::Tag::kPermissionGranted: {
@@ -1091,7 +1215,7 @@ void ExecutionEngine::SendUserConfirmationDialogRequest(
 
 void ExecutionEngine::OnPromptUserToConfirmNavigationDecision(
     const url::Origin& destination,
-    ExecutionEngine::NavigationDecisionCallback callback,
+    base::OnceCallback<void(bool)> callback,
     webui::mojom::UserConfirmationDialogResponsePtr response) {
   switch (response->result->which()) {
     case webui::mojom::ConfirmationRequestResult::Tag::kPermissionGranted: {
@@ -1236,8 +1360,8 @@ void ExecutionEngine::Act(std::vector<std::unique_ptr<ToolRequest>>&& actions,
       if (std::optional<url::Origin> maybe_origin =
               action->AssociatedOriginGrant();
           maybe_origin) {
-        origin_gating_checker_.AllowNavigationTo(maybe_origin.value(),
-                                                 /*is_user_confirmed=*/false);
+        GetOriginGatingChecker().AllowNavigationTo(maybe_origin.value(),
+                                                   /*is_user_confirmed=*/false);
       }
     }
   }
@@ -1301,74 +1425,30 @@ void ExecutionEngine::SafetyChecksForNextAction() {
     return;
   }
 
-  // Asynchronously check if we can act on the tab. NOTE that the check uses
-  // `GetLastCommittedURL()` from the tab. For opaque origins, this means that
-  // we'll get the precursor URL. For this reason, we previously added the
-  // precursor to `origin_gating_cache()` to ensure the optimization guide
-  // sensitive origin check would be skipped as expected.
-
   // TODO(mcnee): Add UMA for the outcomes.
   content::WebContents& web_contents = *(tab->GetContents());
-  const GURL& url = web_contents.GetPrimaryMainFrame()->GetLastCommittedURL();
-  auto event = GateableEvent::kPageAction;
-  origin_gating_checker_.ComputeGatingDecision(
+  content::RenderFrameHost* main_frame = web_contents.GetPrimaryMainFrame();
+  const GURL url = GetEffectiveUrlForGating(
+      main_frame->GetLastCommittedURL(), main_frame->GetLastCommittedOrigin());
+  GetOriginGatingChecker().ComputeGatingDecision(
       std::make_unique<PageActionGatingContext>(web_contents.GetWeakPtr()),
-      event, /*source=*/GURL(), url,
+      GateableEvent(origin_gating::PageActionEvent{.destination = url}),
       base::BindOnce(&ResolveGatingDecision,
-                     std::make_unique<DecisionWrapper>(
-                         *journal_, url, task_->id(), "MayActOnTab",
-                         base::BindOnce(&ExecutionEngine::OnMayActOnTabDecision,
-                                        GetActionSequenceWeakPtr(),
-                                        tab->GetContents()
-                                            ->GetPrimaryMainFrame()
-                                            ->GetLastCommittedOrigin())),
-                     url, &*journal_, task_->id(), event));
-}
-
-void ExecutionEngine::OnMayActOnTabDecision(
-    const url::Origin& evaluated_origin,
-    MayActOnUrlBlockReason block_reason) {
-  if (block_reason == MayActOnUrlBlockReason::kOptimizationGuideBlock &&
-      IsNavigationGatingEnabled() &&
-      kGlicPromptUserForSensitiveNavigations.Get()) {
-    auto response_to_result_code = base::BindOnce(
-        [](MayActOnUrlBlockReason block_reason, bool may_continue) {
-          return may_continue
-                     ? mojom::ActionResultCode::kOk
-                     : BlockReasonToResultCode(block_reason,
-                                               /*for_navigation=*/false);
-        },
-        block_reason);
-    SendUserConfirmationDialogRequest(
-        evaluated_origin,
-        /*for_sensitive_origin=*/true,
-        /*timer=*/std::nullopt,
-        // TODO: Integrate MayActOnTab with the origin_gating_checker_ so that
-        // we don't have to intercept and cache here.
-        base::BindOnce(
-            [](base::WeakPtr<ExecutionEngine> engine, const url::Origin& origin,
-               NoVerdictResult result) {
-              if (engine && result.is_allowed) {
-                engine->origin_gating_checker_.AllowNavigationTo(
-                    OriginOrPrecursorIfOpaque(origin), result.did_prompt_user);
-              }
-              return result.is_allowed;
-            },
-            GetActionSequenceWeakPtr(), evaluated_origin)
-            .Then(std::move(response_to_result_code)
-                      .Then(base::BindOnce(
-                          &ExecutionEngine::DidFinishAsyncSafetyChecks,
-                          GetActionSequenceWeakPtr(), evaluated_origin))));
-    return;
-  }
-
-  DidFinishAsyncSafetyChecks(
-      evaluated_origin,
-      BlockReasonToResultCode(block_reason, /*for_navigation=*/false));
+                     journal_->CreatePendingAsyncEntry(
+                         url, task_->id(), MakeBrowserTrackUUID(task_->id()),
+                         "OriginGatingDecision", {}),
+                     url, GateableEvent::kPageAction)
+          .Then(base::BindOnce([](MayActOnUrlBlockReason block_reason) {
+            return BlockReasonToResultCode(block_reason,
+                                           /*for_navigation=*/false);
+          }))
+          .Then(base::BindOnce(&ExecutionEngine::DidFinishAsyncSafetyChecks,
+                               GetActionSequenceWeakPtr(),
+                               main_frame->GetLastCommittedOrigin())));
 }
 
 void ExecutionEngine::DidFinishAsyncSafetyChecks(
-    const url::Origin& evaluated_origin,
+    const url::Origin& committed_origin,
     mojom::ActionResultCode result_code) {
   TRACE_EVENT0("actor", "ExecutionEngine::DidFinishAsyncSafetyChecks");
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1389,7 +1469,7 @@ void ExecutionEngine::DidFinishAsyncSafetyChecks(
   }
 
   TaskId task_id = task_->id();
-  if (!evaluated_origin.IsSameOriginWith(tab->GetContents()
+  if (!committed_origin.IsSameOriginWith(tab->GetContents()
                                              ->GetPrimaryMainFrame()
                                              ->GetLastCommittedOrigin())) {
     // A cross-origin navigation occurred before we got permission. The result
@@ -1457,7 +1537,7 @@ void ExecutionEngine::PostToolCreate(mojom::ActionResultPtr result) {
     return;
   }
   SetState(State::kUiPreInvoke);
-  ui_event_dispatcher_->OnPreTool(
+  GetUiEventDispatcher().OnPreTool(
       GetInProgressAction(),
       base::BindOnce(&ExecutionEngine::FinishedUiPreInvoke,
                      GetActionSequenceWeakPtr()));
@@ -1469,6 +1549,16 @@ void ExecutionEngine::FinishedUiPreInvoke(mojom::ActionResultPtr result) {
   if (!IsOk(*result)) {
     CompleteActions(std::move(result), InProgressActionIndex());
     return;
+  }
+
+  // Cache the navigation ID before invoking the tool to ensure we log the
+  // critical action under the correct pre-navigation page context.
+  pre_invoke_navigation_id_ = 0;
+  const ToolRequest& current_action = GetInProgressAction();
+  tabs::TabInterface* tab = current_action.GetTabForValidation().Get();
+  if (tab && tab->GetContents() && tab->GetContents()->GetPrimaryMainFrame()) {
+    pre_invoke_navigation_id_ =
+        tab->GetContents()->GetPrimaryMainFrame()->GetNavigationId();
   }
 
   SetState(State::kToolInvoke);
@@ -1510,6 +1600,13 @@ void ExecutionEngine::FinishedToolInvoke(mojom::ActionResultPtr result) {
     return;
   }
 
+  const ToolRequest& current_action = GetInProgressAction();
+
+  ActorCriticalActionLogger::MaybeLogAction(*task_, &GetProfile(),
+                                            current_action, *result,
+                                            pre_invoke_navigation_id_);
+  pre_invoke_navigation_id_ = 0;
+
   // TODO(bokan): If tool completion is deferred due to interruption (e.g.
   // waiting on a user to confirm an action) the recorded tool metrics will look
   // inflated. This is a problem even if we record the metrics at the start of
@@ -1542,7 +1639,7 @@ void ExecutionEngine::FinishedToolInvoke(mojom::ActionResultPtr result) {
   }
 
   SetState(State::kUiPostInvoke);
-  ui_event_dispatcher_->OnPostTool(
+  GetUiEventDispatcher().OnPostTool(
       GetInProgressAction(),
       base::BindOnce(&ExecutionEngine::FinishedUiPostInvoke,
                      GetActionSequenceWeakPtr()));
@@ -1643,13 +1740,16 @@ const EnterprisePolicyChecker& ExecutionEngine::GetEnterprisePolicyChecker()
 void ExecutionEngine::IsAcceptableNavigationDestination(
     const GURL& url,
     DecisionCallbackWithReason callback) {
-  auto decision_wrapper = std::make_unique<DecisionWrapper>(
-      *journal_, url, task_->id(), "MayActOnUrl", std::move(callback));
-  auto event = GateableEvent::kNavigationRequest;
-  origin_gating_checker_.ComputeGatingDecision(
-      /*context=*/nullptr, event, /*source=*/GURL(), url,
-      base::BindOnce(&ResolveGatingDecision, std::move(decision_wrapper), url,
-                     &*journal_, task_->id(), event));
+  GetOriginGatingChecker().ComputeGatingDecision(
+      std::make_unique<OriginGatingDecisionContext>(),
+      GateableEvent(origin_gating::NavigationRequestEvent{.source = GURL(),
+                                                          .destination = url}),
+      base::BindOnce(&ResolveGatingDecision,
+                     journal_->CreatePendingAsyncEntry(
+                         url, task_->id(), MakeBrowserTrackUUID(task_->id()),
+                         "OriginGatingDecision", {}),
+                     url, GateableEvent::kNavigationRequest)
+          .Then(std::move(callback)));
 }
 
 Profile& ExecutionEngine::GetProfile() {
@@ -1869,7 +1969,7 @@ void ExecutionEngine::AddWritableMainframeOrigins(
   if (!IsNavigationGatingEnabled()) {
     return;
   }
-  origin_gating_checker_.AllowNavigationTo(added_writable_mainframe_origins);
+  GetOriginGatingChecker().AllowNavigationTo(added_writable_mainframe_origins);
 }
 
 void ExecutionEngine::SetActorLoginService(
@@ -1906,6 +2006,38 @@ size_t ExecutionEngine::GetResultIndexForAction(size_t action_index) const {
   CHECK_GT(original_count, 0ul);
 
   return original_count - 1;
+}
+
+ui::UiEventDispatcher& ExecutionEngine::GetUiEventDispatcher() {
+  return task_->ui_event_dispatcher();
+}
+
+origin_gating::OriginGatingService& ExecutionEngine::GetOriginGatingService()
+    const {
+  return CHECK_DEREF(
+      origin_gating::OriginGatingServiceFactory::GetForBrowserContext(
+          task_->GetProfile()));
+}
+
+origin_gating::OriginGatingChecker&
+ExecutionEngine::GetOriginGatingCheckerInternal() const {
+  CHECK(origin_gating_registration_);
+  return CHECK_DEREF(origin_gating_registration_->service().GetChecker(
+      origin_gating_registration_->id()));
+}
+
+const origin_gating::OriginGatingCache& ExecutionEngine::GetOriginGatingCache()
+    const {
+  return GetOriginGatingChecker().cache();
+}
+
+const origin_gating::OriginGatingChecker&
+ExecutionEngine::GetOriginGatingChecker() const {
+  return GetOriginGatingCheckerInternal();
+}
+
+origin_gating::OriginGatingChecker& ExecutionEngine::GetOriginGatingChecker() {
+  return GetOriginGatingCheckerInternal();
 }
 
 std::ostream& operator<<(std::ostream& o, const ExecutionEngine::State& s) {

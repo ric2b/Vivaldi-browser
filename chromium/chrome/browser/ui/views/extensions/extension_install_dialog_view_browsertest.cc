@@ -32,9 +32,9 @@
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
@@ -65,10 +65,13 @@
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/events/event.h"
 #include "ui/events/event_utils.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/metrics.h"
 #include "ui/views/test/button_test_api.h"
@@ -77,6 +80,7 @@
 #include "ui/views/widget/any_widget_observer.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
+#include "ui/views/window/dialog_delegate.h"
 
 using extensions::InstallPromptData;
 using extensions::PermissionIDSet;
@@ -185,7 +189,7 @@ void ExtensionInstallDialogViewTestBase::SetUpOnMainThread() {
   extension_ = LoadExtension(test_data_dir_.AppendASCII(
       "install_prompt/permissions_scrollbar_regression"));
 
-  web_contents_ = browser()->tab_strip_model()->GetWebContentsAt(0);
+  web_contents_ = browser()->GetTabStripModel()->GetWebContentsAt(0);
 }
 
 std::unique_ptr<InstallPromptData>
@@ -335,7 +339,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionInstallDialogViewTest, NotifyDelegate) {
 // user switches the tab after starting the installation.
 IN_PROC_BROWSER_TEST_F(ExtensionInstallDialogViewTest,
                        ActivateWebContentsOnTabChange) {
-  TabStripModel* tab_strip_model = browser()->tab_strip_model();
+  TabStripModel* tab_strip_model = browser()->GetTabStripModel();
   content::WebContents* originating_web_contents =
       tab_strip_model->GetActiveWebContents();
 
@@ -414,7 +418,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionInstallDialogViewTest,
                        TabClosureClearsWebContentsFromDialogView) {
   ExtensionInstallPromptTestHelper helper;
   ExtensionInstallDialogView* delegate_view = CreateAndShowPrompt(&helper);
-  TabStripModel* tab_strip_model = browser()->tab_strip_model();
+  TabStripModel* tab_strip_model = browser()->GetTabStripModel();
   content::WebContents* originator_contents =
       tab_strip_model->GetActiveWebContents();
   ASSERT_TRUE(delegate_view->GetShowParamsForTesting());
@@ -426,11 +430,11 @@ IN_PROC_BROWSER_TEST_F(ExtensionInstallDialogViewTest,
   {
     // Close the first tab that results in install dialog moving to the second
     // tab.
-    int tab1_idx = tab_strip_model->GetIndexOfWebContents(originator_contents);
     content::WebContentsDestroyedWatcher tab_destroyed_watcher(
-        tab_strip_model->GetWebContentsAt(tab1_idx));
+        originator_contents);
     int previous_tab_count = tab_strip_model->count();
-    tab_strip_model->CloseWebContentsAt(tab1_idx, TabCloseTypes::CLOSE_NONE);
+    tab_strip_model->CloseWebContents(originator_contents,
+                                      TabCloseTypes::CLOSE_NONE);
     EXPECT_EQ(previous_tab_count - 1, tab_strip_model->count());
     tab_destroyed_watcher.Wait();
   }
@@ -528,7 +532,7 @@ class ExtensionInstallDialogViewInteractiveBrowserTest
     }
 
     ExtensionInstallDialogView::SetInstallButtonDelayForTesting(0);
-    auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+    auto* web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
     auto install_prompt = std::make_unique<ExtensionInstallPrompt>(
         web_contents, std::move(prompt));
     install_prompt->ShowDialog(base::DoNothing(), extension.get(), &icon,

@@ -9,7 +9,7 @@ import type {CrCollapseElement, CrExpandButtonElement} from 'chrome://settings/l
 import {AiEnterpriseFeaturePrefName, EntityDataManagerProxyImpl} from 'chrome://settings/lazy_load.js';
 import type {CollapsibleCardElement} from 'chrome://settings/settings.js';
 import {CrSettingsPrefs, loadTimeData, ModelExecutionEnterprisePolicyValue} from 'chrome://settings/settings.js';
-import type {CrPolicyPrefIndicatorElement, SettingsAiLoggingInfoBullet, SettingsPrefsElement, SettingsToggleButtonElement} from 'chrome://settings/settings.js';
+import type {CrPolicyPrefIndicatorElement, SettingsAiLoggingInfoBulletElement, SettingsPrefsElement, SettingsToggleButtonElement} from 'chrome://settings/settings.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {flushTasks} from 'chrome://webui-test/polymer_test_util.js';
 import {isVisible} from 'chrome://webui-test/test_util.js';
@@ -56,15 +56,12 @@ suite('CollapsibleAutofillSettingsCard', function() {
   async function createCollapsibleAutofillSettingsCard(
       eligibleUser: boolean = true,
       autofillSettingsEnterprisePolicyEnabled: boolean = false,
-      optInStatusResponse: boolean = true,
-      autofillAiAvailableByDefault: boolean =
-          false): Promise<CollapsibleCardElement> {
+      optInStatusResponse: boolean = true): Promise<CollapsibleCardElement> {
     entityDataManager.setGetOptInStatusResponse(optInStatusResponse);
     loadTimeData.overrideValues({
       userEligibleForAutofillAi: eligibleUser,
       AutofillSettingsEnterprisePolicyEnabled:
           autofillSettingsEnterprisePolicyEnabled,
-      autofillAiAvailableByDefault: autofillAiAvailableByDefault,
     });
 
     const card: CollapsibleCardElement =
@@ -126,45 +123,8 @@ suite('CollapsibleAutofillSettingsCard', function() {
     });
   });
 
-  test('AutofillAiAvailableByDefaultFalseRendersExpectedUI', async function() {
-    const card = await createCollapsibleAutofillSettingsCard(
-        /*eligibleUser=*/ true,
-        /*autofillSettingsEnterprisePolicyEnabled=*/ false,
-        /*optInStatusResponse=*/ true,
-        /*autofillAiAvailableByDefault=*/ false);
-
-    const firstColumn = card.shadowRoot!.querySelector('.column');
-    assertTrue(!!firstColumn);
-    const bulletsInFirstColumn = firstColumn.querySelectorAll('li');
-    assertEquals(2, bulletsInFirstColumn.length);
-
-    const firstBullet = bulletsInFirstColumn.item(0);
-    assertTrue(firstBullet !== null);
-    const firstBulletIcon = firstBullet.querySelector('cr-icon');
-    assertTrue(!!firstBulletIcon);
-    assertEquals('settings20:sync-saved-locally', firstBulletIcon.icon);
-    const firstBulletText =
-        firstBullet.querySelector('.cr-secondary-text')!.textContent.trim();
-    assertEquals(
-        loadTimeData.getString('autofillAiWhenOnSavedInfo'), firstBulletText);
-
-    const secondBullet = bulletsInFirstColumn.item(1);
-    assertTrue(secondBullet !== null);
-    const secondBulletIcon = secondBullet.querySelector('cr-icon');
-    assertTrue(!!secondBulletIcon);
-    assertEquals('settings20:text-analysis', secondBulletIcon.icon);
-    const secondBulletText =
-        secondBullet.querySelector('.cr-secondary-text')!.textContent.trim();
-    assertEquals(
-        loadTimeData.getString('autofillAiWhenOnUseToFill'), secondBulletText);
-  });
-
-  test('AutofillAiAvailableByDefaultTrueRendersExpectedUI', async function() {
-    const card = await createCollapsibleAutofillSettingsCard(
-        /*eligibleUser=*/ true,
-        /*autofillSettingsEnterprisePolicyEnabled=*/ false,
-        /*optInStatusResponse=*/ true,
-        /*autofillAiAvailableByDefault=*/ true);
+  test('RendersExpectedUI', async function() {
+    const card = await createCollapsibleAutofillSettingsCard();
 
     const firstColumn = card.shadowRoot!.querySelector('.column');
     assertTrue(!!firstColumn);
@@ -275,7 +235,7 @@ suite('CollapsibleAutofillSettingsCard', function() {
         const card = await createCollapsibleAutofillSettingsCard();
 
         const enterpriseLogginInfoBullet =
-            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBullet>(
+            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBulletElement>(
                 '#enterpriseInfoBullet');
         assertFalse(!!enterpriseLogginInfoBullet);
       });
@@ -289,7 +249,7 @@ suite('CollapsibleAutofillSettingsCard', function() {
         const card = await createCollapsibleAutofillSettingsCard();
 
         const enterpriseLogginInfoBullet =
-            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBullet>(
+            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBulletElement>(
                 '#enterpriseInfoBullet');
         assertTrue(!!enterpriseLogginInfoBullet);
         assertEquals(
@@ -306,7 +266,7 @@ suite('CollapsibleAutofillSettingsCard', function() {
         const card = await createCollapsibleAutofillSettingsCard();
 
         const enterpriseLogginInfoBullet =
-            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBullet>(
+            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBulletElement>(
                 '#enterpriseInfoBullet');
         assertTrue(!!enterpriseLogginInfoBullet);
         assertEquals(
@@ -393,7 +353,7 @@ suite('CollapsibleAutofillSettingsCard', function() {
         await flushTasks();
 
         const getLoggingBullet = () =>
-            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBullet>(
+            card.shadowRoot!.querySelector<SettingsAiLoggingInfoBulletElement>(
                 '#enterpriseInfoBullet');
 
         // Initial state: Policy `ALLOW`.

@@ -11,9 +11,11 @@
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/run_until.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/page_action/page_action_controller.h"
@@ -304,6 +306,29 @@ TEST_F(PageActionViewWithControllerTest, NoActiveController) {
   EXPECT_FALSE(view->GetVisible());
 }
 
+// Verifies that if an animation ends after the active controller has
+// been reset to nullptr, the deferred task does not crash.
+TEST_F(PageActionViewTest, AnimationEndedAfterControllerResetDoesNotCrash) {
+  EXPECT_CALL(*model(), GetVisible()).WillRepeatedly(Return(true));
+  EXPECT_CALL(*model(), ShouldShowSuggestionChip())
+      .WillRepeatedly(Return(true));
+  EXPECT_CALL(*model(), GetText()).WillRepeatedly(ReturnRef(kTestText));
+  page_action_view()->OnPageActionModelChanged(*model());
+  EXPECT_TRUE(page_action_view()->GetVisible());
+  EXPECT_TRUE(page_action_view()->IsChipVisible());
+
+  page_action_view()->OnNewActiveController(nullptr);
+  EXPECT_FALSE(page_action_view()->GetVisible());
+
+  page_action_view()->AnimationEnded(nullptr);
+
+  // Post a callback to the same sequence.
+  base::test::TestFuture<void> future;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, future.GetCallback());
+  EXPECT_TRUE(future.Wait());
+}
+
 TEST_F(PageActionViewTest, Visibility) {
   // Ensure view defaults to invisible.
   EXPECT_FALSE(page_action_view()->GetVisible());
@@ -437,6 +462,57 @@ TEST_F(PageActionViewTest, Highlight) {
 
   EXPECT_CALL(*model(), GetActionActive()).WillRepeatedly(Return(false));
   page_action_view()->OnPageActionModelChanged(*model());
+  EXPECT_FALSE(ink_drop->GetHighlighted());
+}
+
+TEST_F(PageActionViewTest, AnchoredMessageUpdatesBackground) {
+  auto scoped_mode = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED);
+
+  views::InkDropHost* const ink_drop =
+      views::InkDrop::Get(page_action_view()->ink_drop_view());
+
+  EXPECT_CALL(*model(), GetVisible()).WillRepeatedly(Return(true));
+  EXPECT_CALL(*model(), ShouldShowSuggestionChip())
+      .WillRepeatedly(Return(false));
+  EXPECT_CALL(*model(), ShouldShowAnchoredMessage())
+      .WillRepeatedly(Return(true));
+  std::u16string test_message = u"Message";
+  EXPECT_CALL(*model(), GetAnchoredMessageText())
+      .WillRepeatedly(ReturnRef(test_message));
+
+  std::optional<ui::ImageModel> mock_icon;
+  EXPECT_CALL(*model(), GetAnchoredMessageIcon())
+      .WillRepeatedly(ReturnRef(mock_icon));
+
+  std::optional<AnchoredMessageExpandableContent> mock_content;
+  EXPECT_CALL(*model(), GetAnchoredMessageExpandableContent())
+      .WillRepeatedly(ReturnRef(mock_content));
+
+  EXPECT_CALL(*model(), GetAnchoredMessageActionIconType())
+      .WillRepeatedly(Return(AnchoredMessageActionIconType::kNone));
+
+  page_action_view()->OnPageActionModelChanged(*model());
+
+  ASSERT_TRUE(page_action_view()->IsAnchoredMessageVisible());
+  ASSERT_NE(page_action_view()->GetBackground(), nullptr);
+  EXPECT_EQ(page_action_view()->GetBackground()->color().ResolveToSkColor(
+                page_action_view()->GetColorProvider()),
+            page_action_view()->GetColorProvider()->GetColor(
+                kColorOmniboxIconBackgroundTonal));
+  EXPECT_EQ(page_action_view()->GetForegroundColorForTesting(),
+            page_action_view()->GetColorProvider()->GetColor(
+                kColorOmniboxIconForegroundTonal));
+  EXPECT_FALSE(ink_drop->GetHighlighted());
+
+  // Close the anchored message.
+  page_action_view()->GetAnchoredMessageForTesting()->GetWidget()->Close();
+
+  ASSERT_FALSE(page_action_view()->IsAnchoredMessageVisible());
+  EXPECT_EQ(page_action_view()->GetBackground(), nullptr);
+  EXPECT_NE(page_action_view()->GetForegroundColorForTesting(),
+            page_action_view()->GetColorProvider()->GetColor(
+                kColorOmniboxIconForegroundTonal));
   EXPECT_FALSE(ink_drop->GetHighlighted());
 }
 

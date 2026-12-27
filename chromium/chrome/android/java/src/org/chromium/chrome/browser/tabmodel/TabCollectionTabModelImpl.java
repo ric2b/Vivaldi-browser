@@ -14,6 +14,9 @@ import static org.chromium.chrome.browser.tabmodel.TabGroupUtils.areAnyTabsPartO
 
 import android.app.Activity;
 import android.text.TextUtils;
+import android.util.ArrayMap;
+import android.util.ArraySet;
+import android.util.SparseArray;
 
 import androidx.annotation.VisibleForTesting;
 
@@ -37,7 +40,6 @@ import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.build.annotations.EnsuresNonNullIf;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.crash.ChromePureJavaExceptionReporter;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.CustomTabProfileType;
@@ -53,6 +55,7 @@ import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabDestroyStatus;
 import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tab.TabLaunchTypeUtils;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncFeatures;
@@ -60,7 +63,6 @@ import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tabmodel.NextTabPolicy.NextTabPolicySupplier;
 import org.chromium.chrome.browser.tabmodel.PendingTabClosureManager.PendingTabClosureDelegate;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver.DidRemoveTabGroupReason;
-import org.chromium.chrome.browser.tabmodel.TabModel.RecentlyClosedEntryType;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tabs.DetachReason;
 import org.chromium.components.tabs.TabStripCollection;
@@ -69,8 +71,6 @@ import org.chromium.content_public.browser.WebContents;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -206,7 +206,6 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
 
             Token tabGroupId = tab.getTabGroupId();
             boolean restoredTabGroup = tabGroupId != null && !tabGroupExists(tabGroupId);
-            dumpIfHasTabInterfaceAndroid(tab);
             int finalIndex =
                     TabCollectionTabModelImplJni.get()
                             .addTabRecursive(
@@ -248,11 +247,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             observers.rewind();
             while (observers.hasNext()) {
                 TabModelObserver obs = observers.next();
-                if (ChromeFeatureList.sTabClosureMethodRefactor.isEnabled()) {
-                    obs.onTabCloseUndone(Collections.singletonList(tab), /* isAllTabs= */ false);
-                } else {
-                    obs.tabClosureUndone(tab);
-                }
+                obs.tabClosureUndone(tab);
             }
 
             // If there is no selected tab, then trigger a proper selected tab update and
@@ -316,12 +311,12 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     private final SettableNonNullObservableSupplier<Integer> mTabCountSupplier =
             ObservableSuppliers.createNonNull(0);
     private final Set<Integer> mMultiSelectedTabs = new LinkedHashSet<>();
-    private final Set<Token> mHidingTabGroups = new HashSet<>();
+    private final Set<Token> mHidingTabGroups = new ArraySet<>();
 
     // Efficient lookup of tabs by id rather than index (stored in C++). Also ensures the Java Tab
     // objects are not GC'd as the C++ TabAndroid objects only hold weak references to their Java
     // counterparts.
-    private final Map<Integer, Tab> mTabIdToTabs = new HashMap<>();
+    private final SparseArray<Tab> mTabIdToTabs = new SparseArray<>();
 
     // Actively-maintained cache of all active tabs in their correct order.
     // If null, the cache is dirty/invalid and must be re-populated from native on the next read.
@@ -341,6 +336,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     private final TabUngrouper mTabUngrouper;
     private final Supplier<ScopedStorageBatch> mBatchFactory;
     private @Nullable PendingTabClosureManager mPendingTabClosureManager;
+    private final @Nullable TabOpenerTrackerHelper mTabOpenerTrackerHelper;
 
     private long mNativeTabCollectionTabModelImplPtr;
     // Only ever true for the regular tab model. Called after tab state is initialized, before
@@ -403,6 +399,10 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             mPendingTabClosureManager =
                     new PendingTabClosureManager(this, new PendingTabClosureDelegateImpl());
         }
+        mTabOpenerTrackerHelper = TabOpenerTrackerHelper.create();
+        if (mTabOpenerTrackerHelper != null) {
+            mTabModelObservers.addObserver(mTabOpenerTrackerHelper);
+        }
 
         initializeNative(activityType, customTabProfileType, tabModelType);
     }
@@ -449,6 +449,9 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             } else {
                 mPendingTabClosureManager.destroy();
             }
+        }
+        if (mTabOpenerTrackerHelper != null) {
+            removeObserver(mTabOpenerTrackerHelper);
         }
 
         mTabIdToTabs.clear();
@@ -542,6 +545,15 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     }
 
     @Override
+    public @Nullable Tab getHierarchicalNextTab(Tab closingTab, List<Tab> closingTabs) {
+        assert mNextTabPolicySupplier.get() == NextTabPolicy.HIERARCHICAL;
+        return mTabOpenerTrackerHelper != null
+                ? mTabOpenerTrackerHelper.findHierarchicalNextTab(
+                        /* tabModel= */ this, closingTab, closingTabs)
+                : null;
+    }
+
+    @Override
     @EnsuresNonNullIf("mPendingTabClosureManager")
     public boolean supportsPendingClosures() {
         assertOnUiThread();
@@ -612,15 +624,12 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             }
             RecentlyClosedEntry entry = entries.get(0);
 
-            if (entry instanceof RecentlyClosedTab) {
-                return RecentlyClosedEntryType.TAB;
-            } else if (entry instanceof RecentlyClosedBulkEvent) {
-                return RecentlyClosedEntryType.TABS;
-            } else if (entry instanceof RecentlyClosedGroup) {
-                return RecentlyClosedEntryType.GROUP;
-            } else {
-                return RecentlyClosedEntryType.NONE;
-            }
+            return switch (entry) {
+                case RecentlyClosedTab _ -> RecentlyClosedEntryType.TAB;
+                case RecentlyClosedBulkEvent _ -> RecentlyClosedEntryType.TABS;
+                case RecentlyClosedGroup _ -> RecentlyClosedEntryType.GROUP;
+                case null, default -> RecentlyClosedEntryType.NONE;
+            };
         } finally {
             bridge.destroy();
         }
@@ -836,7 +845,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
                 .getTabStripCollection(mNativeTabCollectionTabModelImplPtr);
     }
 
-    // TabCloser overrides.
+    // TabModelInternal overrides.
 
     @Override
     public boolean closeTabs(TabClosureParams params) {
@@ -845,8 +854,6 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             return closeTabsInternal(params);
         }
     }
-
-    // TabModelInternal overrides.
 
     @Override
     public void completeInitialization() {
@@ -884,7 +891,30 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
 
     @Override
     public void setActive(boolean active) {
+        if (mActive == active) return;
         mActive = active;
+    }
+
+    @Override
+    public void notifyWillActiveStateChange(boolean active) {
+        for (TabModelObserver obs : mTabModelObservers) {
+            obs.onWillActiveStateChange(/* tabModel= */ this, active);
+        }
+    }
+
+    @Override
+    public void notifyDidActiveStateChange(boolean active) {
+        for (TabModelObserver obs : mTabModelObservers) {
+            obs.onDidActiveStateChange(/* tabModel= */ this, active);
+        }
+    }
+
+    @Override
+    public void notifyWillRemoveTabGroup(Token tabGroupId) {
+        assertOnUiThread();
+        for (TabGroupObserver observer : mTabGroupObservers) {
+            observer.willRemoveTabGroup(tabGroupId);
+        }
     }
 
     // TabModelJniBridge overrides.
@@ -926,20 +956,19 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         if (tabs.isEmpty()) return;
 
         Tab firstTab = tabs.get(0);
-        int curIndex = indexOf(firstTab);
-        int oldIndex = curIndex;
+        int oldIndex = indexOf(firstTab);
 
         ObserverList.RewindableIterator<TabGroupObserver> groupObservers =
                 mTabGroupObservers.rewindableIterator();
         while (groupObservers.hasNext()) {
-            groupObservers.next().willMoveTabGroup(tabGroupId, curIndex);
+            groupObservers.next().willMoveTabGroup(tabGroupId);
         }
 
         int finalIndex =
                 TabCollectionTabModelImplJni.get()
                         .moveTabGroupTo(mNativeTabCollectionTabModelImplPtr, tabGroupId, newIndex);
 
-        if (finalIndex == curIndex) return;
+        if (finalIndex == oldIndex) return;
 
         invalidateCache();
 
@@ -949,21 +978,17 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             Tab tab = tabs.get(i);
             modelObservers.rewind();
             while (modelObservers.hasNext()) {
-                modelObservers.next().didMoveTab(tab, finalIndex + i, curIndex + i);
+                modelObservers.next().didMoveTab(tab, finalIndex + i, oldIndex + i);
             }
         }
 
-        int offset = tabs.size() - 1;
-        Tab lastTab = tabs.get(offset);
-        curIndex += offset;
-        finalIndex += offset;
         groupObservers.rewind();
         while (groupObservers.hasNext()) {
-            groupObservers.next().didMoveTabGroup(lastTab, curIndex, finalIndex);
+            groupObservers.next().didMoveTabGroup(tabGroupId, oldIndex, finalIndex);
         }
         modelObservers.rewind();
         while (modelObservers.hasNext()) {
-            modelObservers.next().onTabGroupMoved(tabGroupId, oldIndex);
+            modelObservers.next().onTabGroupMoved(tabGroupId);
         }
     }
 
@@ -994,19 +1019,13 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     private void updateCacheOnAddTab(Tab tab, int finalIndex) {
         assertOnUiThread();
         if (mTabsList != null) {
-            List<Tab> updatedList = new ArrayList<>(mTabsList);
-            int safeIndex = MathUtils.clamp(finalIndex, 0, updatedList.size());
+            int currentSize = mTabsList.size();
+            List<Tab> updatedList = new ArrayList<>(currentSize + 1);
+            updatedList.addAll(mTabsList);
+            int safeIndex = MathUtils.clamp(finalIndex, 0, currentSize);
             updatedList.add(safeIndex, tab);
             mTabsList = Collections.unmodifiableList(updatedList);
         }
-    }
-
-    @Override
-    protected boolean containsTabGroup(Token tabGroupId) {
-        assertOnUiThread();
-        if (mNativeTabCollectionTabModelImplPtr == 0) return false;
-        return TabCollectionTabModelImplJni.get()
-                .tabGroupExists(mNativeTabCollectionTabModelImplPtr, tabGroupId);
     }
 
     @Override
@@ -1353,8 +1372,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     }
 
     @Override
-    public void mergeTabsToGroup(
-            @TabId int sourceTabId, @TabId int destinationTabId, boolean skipUpdateTabModel) {
+    public void mergeTabsToGroup(@TabId int sourceTabId, @TabId int destinationTabId) {
         Tab sourceTab = getTabById(sourceTabId);
         if (sourceTab == null) return;
 
@@ -1368,14 +1386,8 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         } else {
             tabsToMerge = getTabsInGroup(sourceTabGroupId);
         }
-        // TODO(crbug.com/441933200): skipUpdateTabModel should be renamed to "notify" to match the
-        // signature of mergeListOfTabsToGroupInternal(). It is no longer used to skip updating the
-        // tab model as that often left the tab model in an invalid intermediate state.
         try (ScopedStorageBatch ignored = mBatchFactory.get()) {
-            mergeListOfTabsToGroup(
-                    tabsToMerge,
-                    destinationTab,
-                    skipUpdateTabModel ? DONT_NOTIFY : NOTIFY_IF_NOT_NEW_GROUP);
+            mergeListOfTabsToGroup(tabsToMerge, destinationTab, NOTIFY_IF_NOT_NEW_GROUP);
         }
     }
 
@@ -1424,7 +1436,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     public Set<Token> getAllTabGroupIds() {
         assertOnUiThread();
         if (mNativeTabCollectionTabModelImplPtr == 0) return Collections.emptySet();
-        return new HashSet<>(
+        return new ArraySet<>(
                 TabCollectionTabModelImplJni.get()
                         .getAllTabGroupIds(mNativeTabCollectionTabModelImplPtr));
     }
@@ -1467,7 +1479,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         // would likely perform better as the tabs could be iterated over only a single time.
         Supplier<Set<Token>> supplier =
                 () -> {
-                    Set<Token> tabGroupIds = new HashSet<>();
+                    Set<Token> tabGroupIds = new ArraySet<>();
                     TabList tabList = includePendingClosures ? getComprehensiveModel() : this;
                     for (Tab tab : tabList) {
                         if (tabsToExclude.contains(tab)) continue;
@@ -1492,13 +1504,6 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         }
         return TabCollectionTabModelImplJni.get()
                 .getTabGroupTitle(mNativeTabCollectionTabModelImplPtr, tabGroupId);
-    }
-
-    @Override
-    public String getTabGroupTitle(Tab groupedTab) {
-        Token tabGroupId = groupedTab.getTabGroupId();
-        assert tabGroupId != null;
-        return getTabGroupTitle(tabGroupId);
     }
 
     @Override
@@ -1530,13 +1535,6 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     public @TabGroupColorId int getTabGroupColorWithFallback(Token tabGroupId) {
         int color = getTabGroupColor(tabGroupId);
         return color == TabGroupColorUtils.INVALID_COLOR_ID ? TabGroupColorId.GREY : color;
-    }
-
-    @Override
-    public @TabGroupColorId int getTabGroupColorWithFallback(Tab groupedTab) {
-        Token tabGroupId = groupedTab.getTabGroupId();
-        assert tabGroupId != null;
-        return getTabGroupColorWithFallback(tabGroupId);
     }
 
     @Override
@@ -1597,25 +1595,22 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             assert tab.getWebContents() != null
                     : "WebContents must be created before adding to a standard tab model if load"
                             + " all tabs at startup is enabled.";
-        }
-    }
-
-    private void dumpIfHasTabInterfaceAndroid(Tab tab) {
-        // There appear to be cases where a native TabAndroid has multiple TabInterfaceAndroid
-        // objects. This should not be possible. The C++ state is unhelpful to know how this is
-        // triggered so instead we dump the Java stack to be able to debug this issue.
-        if (tab.hasTabInterfaceAndroid()) {
-            Throwable throwable =
-                    new Throwable(
-                            "This is not a crash. See https://crbug.com/488398095 for details.");
-            ChromePureJavaExceptionReporter.reportJavaException(throwable);
+        } else if (TabModel.isDormantTabModel(mTabModelType)) {
+            assert tab.getWebContents() == null
+                    : "Dormant tab models (archived or headless) must never have WebContents"
+                            + " attached.";
+            assert tab.getTabModelType() == mTabModelType
+                    : "Tab model type mismatch: tab="
+                            + tab.getTabModelType()
+                            + ", model="
+                            + mTabModelType;
         }
     }
 
     private void addTabInternal(
             Tab tab, int index, @TabLaunchType int type, @TabCreationState int creationState) {
         commitAllTabClosures();
-        assert !mTabIdToTabs.containsKey(tab.getId())
+        assert mTabIdToTabs.indexOfKey(tab.getId()) < 0
                 : "Attempting to add a duplicate tab id=" + tab.getId();
         if (tab.isOffTheRecord() != isOffTheRecord()) {
             throw new IllegalStateException("Attempting to open a tab in the wrong model.");
@@ -1681,7 +1676,6 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         // group id.
         tab.setRootId(tab.getId());
 
-        dumpIfHasTabInterfaceAndroid(tab);
         int finalIndex =
                 TabCollectionTabModelImplJni.get()
                         .addTabRecursive(
@@ -1716,19 +1710,9 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             observers.next().didAddTab(tab, type, creationState, selectTab);
         }
         if (groupWithParent) {
-            // TODO(crbug.com/434015906): The sequencing here is incorrect as the tab is
-            // already
-            // grouped at this point; however, current clients don't care and we may be
-            // able to
-            // remove `willMergeTabToGroup` from the observer interface entirely one tab
-            // collections
-            // is fully launched.
-
-            // Wait until after didAddTab before notifying observers so the tabs are
-            // present in the
+            // Wait until after didAddTab before notifying observers so the tabs are present in the
             // collection.
             for (TabGroupObserver observer : mTabGroupObservers) {
-                observer.willMergeTabToGroup(tab, Tab.INVALID_TAB_ID, tabGroupId);
                 observer.didMergeTabToGroup(tab, /* isDestinationTab= */ false);
             }
         }
@@ -1740,6 +1724,10 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         if (mNativeTabCollectionTabModelImplPtr == 0) return;
 
         Token tabGroupId = undoGroupMetadata.getTabGroupId();
+        // Suppress interim layout updates while tabs are moved out of the dissolving group.
+        if (undoGroupMetadata.didCreateNewGroup) {
+            notifyWillRemoveTabGroup(tabGroupId);
+        }
 
         // Move each of the merged tabs back to their original state in reverse order. If the
         // destination tab was moved it will be moved last.
@@ -1854,7 +1842,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         } else {
             tabsToClose = new ArrayList<>(assumeNonNull(params.tabs));
             if (canHideTabGroups) {
-                Set<Tab> closingTabIds = new HashSet<>(tabsToClose);
+                Set<Tab> closingTabIds = new ArraySet<>(tabsToClose);
                 for (Token tabGroupId : getAllTabGroupIds()) {
                     if (closingTabIds.containsAll(getTabsInGroup(tabGroupId))) {
                         mHidingTabGroups.add(tabGroupId);
@@ -1865,7 +1853,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
 
         tabsToClose.removeIf(
                 tab -> {
-                    if (!mTabIdToTabs.containsKey(tab.getId())) {
+                    if (mTabIdToTabs.indexOfKey(tab.getId()) < 0) {
                         assert false : "Attempting to close a tab that is not in the TabModel.";
                         return true;
                     } else if (tab.isClosing()) {
@@ -1893,30 +1881,43 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
                 maybeSendCloseTabGroupEvent(tabsToClose, /* committing= */ false);
         ObserverList.RewindableIterator<TabModelObserver> observers =
                 mTabModelObservers.rewindableIterator();
-        if (params.tabCloseType == TabCloseType.MULTIPLE) {
-            while (observers.hasNext()) {
-                observers.next().willCloseMultipleTabs(allowUndo, tabsToClose);
-            }
-        } else if (params.tabCloseType == TabCloseType.ALL) {
-            while (observers.hasNext()) {
-                observers.next().willCloseAllTabs(isIncognito());
-            }
-        }
 
-        Set<Integer> tabsToCloseIds = new HashSet<>();
-        boolean didCloseAlone = params.tabCloseType == TabCloseType.SINGLE;
+        Set<Integer> tabsToCloseIds = new ArraySet<>(tabsToClose.size());
         for (Tab tab : tabsToClose) {
             tabsToCloseIds.add(tab.getId());
-            observers.rewind();
-            while (observers.hasNext()) {
-                observers.next().willCloseTab(tab, didCloseAlone);
-            }
         }
+        boolean isClosingAllTabs = tabsToClose.size() == getCount();
 
-        if (tabsToCloseIds.size() == getCount()) {
+        if (ChromeFeatureList.sTabClosureMethodRefactor.isEnabled()) {
             observers.rewind();
             while (observers.hasNext()) {
-                observers.next().allTabsAreClosing();
+                observers.next().willCloseTabs(tabsToClose, isClosingAllTabs, allowUndo);
+            }
+        } else {
+            observers.rewind();
+            if (params.tabCloseType == TabCloseType.MULTIPLE) {
+                while (observers.hasNext()) {
+                    observers.next().willCloseMultipleTabs(allowUndo, tabsToClose);
+                }
+            } else if (params.tabCloseType == TabCloseType.ALL) {
+                while (observers.hasNext()) {
+                    observers.next().willCloseAllTabs(isIncognito());
+                }
+            }
+
+            boolean didCloseAlone = params.tabCloseType == TabCloseType.SINGLE;
+            for (Tab tab : tabsToClose) {
+                observers.rewind();
+                while (observers.hasNext()) {
+                    observers.next().willCloseTab(tab, didCloseAlone);
+                }
+            }
+
+            if (isClosingAllTabs) {
+                observers.rewind();
+                while (observers.hasNext()) {
+                    observers.next().allTabsAreClosing();
+                }
             }
         }
 
@@ -1960,8 +1961,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
 
         for (Token tabGroupId : closingTabGroupIds) {
             for (TabGroupObserver obs : mTabGroupObservers) {
-                obs.didRemoveTabGroup(
-                        Tab.INVALID_TAB_ID, tabGroupId, DidRemoveTabGroupReason.CLOSE);
+                obs.didRemoveTabGroup(tabGroupId, DidRemoveTabGroupReason.CLOSE);
             }
         }
 
@@ -2088,19 +2088,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
                         && parentTab.getTabGroupId() != null;
 
         return mModelDelegate.isTabModelRestored()
-                && (tabLaunchType == TabLaunchType.FROM_TAB_GROUP_UI
-                        || tabLaunchType == TabLaunchType.FROM_LONGPRESS_FOREGROUND_IN_GROUP
-                        // Vivaldi
-                        || (tabLaunchType == TabLaunchType.FROM_LONGPRESS_FOREGROUND
-                                // Ref. VAB-8839 Checks if a new tab has been triggered and sets
-                                // parentId accordingly if new_tab_position is set to
-                                // AS_TAB_STACK_WITH_RELATED_TAB
-                                && ChromeSharedPreferences.getInstance().readInt(
-                                           "new_tab_position", 2)
-                                        == 3)
-                        // End Vivaldi
-                        || tabLaunchType == TabLaunchType.FROM_LONGPRESS_BACKGROUND_IN_GROUP
-                        || tabLaunchType == TabLaunchType.FROM_COLLABORATION_BACKGROUND_IN_GROUP
+                && (TabLaunchTypeUtils.shouldLaunchAsGroupedTab(tabLaunchType)
                         || shouldGroupWithParentForTabListInterface);
     }
 
@@ -2178,9 +2166,9 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             mCurrentTabSupplier.willSet(nearbyTab);
         }
 
-        Map<Token, @Nullable Tab> tabGroupShownTabs = new HashMap<>();
+        Map<Token, @Nullable Tab> tabGroupShownTabs = new ArrayMap<>();
         for (Tab tab : tabsToRemove) {
-            assert mTabIdToTabs.containsKey(tab.getId()) : "Tab not found in tab model.";
+            assert mTabIdToTabs.indexOfKey(tab.getId()) >= 0 : "Tab not found in tab model.";
             if (pauseMedia) TabUtils.pauseMedia(tab);
 
             Token tabGroupId = tab.getTabGroupId();
@@ -2311,8 +2299,11 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         assert tabGroupIdForNewGroup == null
                         || willCreateNewGroup
                         || tabGroupIdForNewGroup.equals(maybeDestinationTabGroupId)
+                        || (!candidateTabGroupIds.isEmpty()
+                                && tabGroupIdForNewGroup.equals(candidateTabGroupIds.get(0)))
                 : "A new tab group ID should not be provided if the merge contains a tab group"
-                        + " unless it matches the destination tab's group ID.";
+                        + " unless it matches the destination tab's group ID or the candidate"
+                        + " group ID.";
 
         // Find a destination tab group ID.
         final Token destinationTabGroupId;
@@ -2427,6 +2418,10 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
                         adoptedGroupTitle,
                         wasDestinationTabGroupCollapsed);
 
+        for (Token tabGroupId : candidateTabGroupIds) {
+            notifyWillRemoveTabGroup(tabGroupId);
+        }
+
         // Move all tabs into the destination group.
         for (Tab tab : tabs) {
             int currentIndex = indexOf(tab);
@@ -2478,12 +2473,11 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         while (groupObservers.hasNext()) {
             TabGroupObserver observer = groupObservers.next();
             if (willCreateNewGroup) {
-                observer.didCreateNewGroup(destinationTab, this);
+                observer.didCreateNewGroup(destinationTab);
             }
 
             for (Token tabGroupId : candidateTabGroupIds) {
-                observer.didRemoveTabGroup(
-                        Tab.INVALID_TAB_ID, tabGroupId, DidRemoveTabGroupReason.MERGE);
+                observer.didRemoveTabGroup(tabGroupId, DidRemoveTabGroupReason.MERGE);
             }
         }
 
@@ -2542,18 +2536,10 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         boolean isMergingIntoGroup = !isMovingWithinGroup && newTabGroupId != null;
         boolean isChangingPinState = tab.getIsPinned() != isPinned;
 
-        ObserverList.RewindableIterator<TabModelObserver> modelObservers = null;
         boolean notifyGroupObservers =
                 isMovingOutOfGroup || isMergingIntoGroup || isMovingWithinGroup;
         ObserverList.RewindableIterator<TabGroupObserver> groupObservers =
                 notifyGroupObservers ? mTabGroupObservers.rewindableIterator() : null;
-
-        if (isChangingPinState) {
-            modelObservers = mTabModelObservers.rewindableIterator();
-            while (modelObservers.hasNext()) {
-                modelObservers.next().willChangePinState(tab);
-            }
-        }
 
         if (isMovingOutOfGroup) {
             assumeNonNull(oldTabGroupId);
@@ -2570,11 +2556,6 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
 
         if (isMergingIntoGroup) {
             assumeNonNull(newTabGroupId);
-            assumeNonNull(groupObservers);
-            groupObservers.rewind();
-            while (groupObservers.hasNext()) {
-                groupObservers.next().willMergeTabToGroup(tab, Tab.INVALID_TAB_ID, newTabGroupId);
-            }
             if (getLastShownTabForGroup(newTabGroupId) == null) {
                 setLastShownTabForGroup(newTabGroupId, tab);
             }
@@ -2604,13 +2585,8 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         }
 
         if (index != finalIndex) {
-            if (modelObservers == null) {
-                modelObservers = mTabModelObservers.rewindableIterator();
-            } else {
-                modelObservers.rewind();
-            }
-            while (modelObservers.hasNext()) {
-                modelObservers.next().didMoveTab(tab, finalIndex, index);
+            for (TabModelObserver obs : mTabModelObservers) {
+                obs.didMoveTab(tab, finalIndex, index);
             }
         }
 
@@ -2627,20 +2603,13 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
             boolean wasLastTabInGroup =
                     wasLastTabInGroupAndNotifyDidMoveTabOutOfGroup(tab, oldTabGroupId);
             if (wasLastTabInGroup && newTabGroupId == null) {
-                final @DidRemoveTabGroupReason int reason;
-                if (isPinned) {
-                    reason = DidRemoveTabGroupReason.PIN;
-                } else if (isMergingIntoGroup) {
-                    reason = DidRemoveTabGroupReason.MERGE;
-                } else {
-                    reason = DidRemoveTabGroupReason.UNGROUP;
-                }
+                @DidRemoveTabGroupReason
+                int reason =
+                        isPinned ? DidRemoveTabGroupReason.PIN : DidRemoveTabGroupReason.UNGROUP;
                 assumeNonNull(groupObservers);
                 groupObservers.rewind();
                 while (groupObservers.hasNext()) {
-                    groupObservers
-                            .next()
-                            .didRemoveTabGroup(Tab.INVALID_TAB_ID, oldTabGroupId, reason);
+                    groupObservers.next().didRemoveTabGroup(oldTabGroupId, reason);
                 }
             }
         }
@@ -2654,16 +2623,14 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
         }
 
         if (isChangingPinState) {
-            assumeNonNull(modelObservers);
-            modelObservers.rewind();
-            while (modelObservers.hasNext()) {
-                modelObservers.next().didChangePinState(tab);
+            for (TabModelObserver obs : mTabModelObservers) {
+                obs.didChangePinState(tab);
             }
         }
     }
 
     private List<Token> getCandidateTabGroupIdsForMerge(List<Tab> tabsToMerge) {
-        HashSet<Token> processedTabGroups = new HashSet<>();
+        Set<Token> processedTabGroups = new ArraySet<>();
         List<Token> candidateTabGroupIds = new ArrayList<>();
         for (Tab tab : tabsToMerge) {
             Token tabGroupId = tab.getTabGroupId();
@@ -2704,13 +2671,9 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
      * tab in the group.
      */
     private boolean wasLastTabInGroupAndNotifyDidMoveTabOutOfGroup(Tab tab, Token oldTabGroupId) {
-        int prevFilterIndex = representativeIndexOf(getLastShownTabForGroup(oldTabGroupId));
-        boolean isLastTabInGroup = prevFilterIndex == TabList.INVALID_TAB_INDEX;
-        if (isLastTabInGroup) {
-            prevFilterIndex = representativeIndexOf(tab);
-        }
+        boolean isLastTabInGroup = !tabGroupExists(oldTabGroupId);
         for (TabGroupObserver observer : mTabGroupObservers) {
-            observer.didMoveTabOutOfGroup(tab, prevFilterIndex);
+            observer.didMoveTabOutOfGroup(tab, oldTabGroupId);
         }
         return isLastTabInGroup;
     }
@@ -2757,7 +2720,7 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     private List<Token> maybeSendCloseTabGroupEvent(List<Tab> tabs, boolean committing) {
         LazyOneshotSupplier<Set<Token>> tabGroupIdsInComprehensiveModel =
                 getLazyAllTabGroupIds(tabs, /* includePendingClosures= */ committing);
-        Set<Token> processedTabGroups = new HashSet<>();
+        Set<Token> processedTabGroups = new ArraySet<>();
         List<Token> closingTabGroupIds = new ArrayList<>();
         for (Tab tab : tabs) {
             @Nullable Token tabGroupId = tab.getTabGroupId();
@@ -2772,19 +2735,16 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
 
             closingTabGroupIds.add(tabGroupId);
 
-            boolean hiding;
             if (committing) {
-                hiding = mHidingTabGroups.remove(tabGroupId);
+                mHidingTabGroups.remove(tabGroupId);
                 if (detachedTabGroupExists(tabGroupId)) {
                     closeDetachedTabGroup(tabGroupId);
                 }
-                for (TabGroupObserver observer : mTabGroupObservers) {
-                    observer.committedTabGroupClosure(tabGroupId, hiding);
-                }
             } else {
-                hiding = mHidingTabGroups.contains(tabGroupId);
+                boolean hiding = mHidingTabGroups.contains(tabGroupId);
                 for (TabGroupObserver observer : mTabGroupObservers) {
                     observer.willCloseTabGroup(tabGroupId, hiding);
+                    observer.willRemoveTabGroup(tabGroupId);
                 }
                 for (TabModelObserver obs : mTabModelObservers) {
                     obs.onTabGroupRemoving(tabGroupId);

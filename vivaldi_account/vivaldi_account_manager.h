@@ -85,7 +85,9 @@ class VivaldiAccountManager : public KeyedService,
       PrefService* local_state,
       os_crypt_async::OSCryptAsync* os_crypt_async,
       scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-      scoped_refptr<password_manager::PasswordStoreInterface> password_store);
+      scoped_refptr<password_manager::PasswordStoreInterface> password_store,
+      scoped_refptr<password_manager::PasswordStoreInterface>
+          account_password_store);
   ~VivaldiAccountManager() override;
   VivaldiAccountManager(const VivaldiAccountManager&) = delete;
   VivaldiAccountManager& operator=(const VivaldiAccountManager&) = delete;
@@ -184,6 +186,10 @@ class VivaldiAccountManager : public KeyedService,
   // save_password set to true
   std::string password_for_saving_;
   VivaldiAccountPasswordHandler password_handler_;
+
+  // VAB-13484
+  scoped_refptr<password_manager::PasswordStoreInterface>
+      account_password_store_;
 
   std::unique_ptr<VivaldiAccountManagerRequestHandler>
       access_token_request_handler_;

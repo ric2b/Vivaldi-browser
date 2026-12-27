@@ -16,13 +16,13 @@
 #include "components/omnibox/browser/autocomplete_match.h"
 #include "components/omnibox/browser/omnibox_field_trial.h"
 #include "components/omnibox/browser/omnibox_popup_selection.h"
-#include "components/omnibox/browser/suggestion_answer.h"
 #include "components/omnibox/common/omnibox_feature_configs.h"
 #include "components/strings/grit/components_strings.h"
 #include "ui/base/l10n/l10n_util.h"
 
-// static
-std::string AutocompleteMatchType::ToString(AutocompleteMatchType::Type type) {
+namespace omnibox {
+
+std::string AutocompleteMatchTypeToString(AutocompleteMatchType type) {
   // clang-format off
   static constexpr auto strings = std::to_array<const char*>({
     "url-what-you-typed",
@@ -74,20 +74,21 @@ std::string AutocompleteMatchType::ToString(AutocompleteMatchType::Type type) {
     "vivaldi-calculator",
   });
   // clang-format on
-  static_assert(strings.size() == AutocompleteMatchType::NUM_TYPES,
-                "strings array must have NUM_TYPES elements");
-  return strings[type];
+  static_assert(strings.size() ==
+                    static_cast<size_t>(AutocompleteMatchType::kMaxValue) + 1,
+                "strings array must have all AutocompleteMatchType elements");
+  return strings[static_cast<size_t>(type)];
 }
 
-// static
-bool AutocompleteMatchType::FromInteger(int value, Type* result) {
+bool AutocompleteMatchTypeFromInteger(int value,
+                                      AutocompleteMatchType* result) {
   DCHECK(result);
 
-  if (value < Type::URL_WHAT_YOU_TYPED || value >= Type::NUM_TYPES) {
+  if (value < 0 || value > static_cast<int>(AutocompleteMatchType::kMaxValue)) {
     return false;
   }
 
-  *result = static_cast<Type>(value);
+  *result = static_cast<AutocompleteMatchType>(value);
   return true;
 }
 
@@ -164,11 +165,11 @@ std::u16string GetAccessibilityBaseLabel(const AutocompleteMatch& match,
       0,                                     // STARTER_PACK
       0,                                     // TILE_MOST_VISITED_SITE
       0,                                     // TILE_REPEATABLE_QUERY
-      IDS_ACC_AUTOCOMPLETE_HISTORY,          // HISTORY_EMBEDDINGS
-      0,                                     // FEATURED_ENTERPRISE_SEARCH
-      0,                                     // HISTORY_EMBEDDINGS_ANSWER
-      0,                                     // TAB_GROUP
-      0,                                     // CROSS_DEVICE_TAB
+      IDS_ACC_AUTOCOMPLETE_HISTORY_EMBEDDINGS,  // HISTORY_EMBEDDINGS
+      0,                                        // FEATURED_ENTERPRISE_SEARCH
+      0,                                        // HISTORY_EMBEDDINGS_ANSWER
+      0,                                        // TAB_GROUP
+      0,                                        // CROSS_DEVICE_TAB
 
       // Vivaldi
       0,                                     // bookmark-nickname
@@ -176,26 +177,27 @@ std::u16string GetAccessibilityBaseLabel(const AutocompleteMatch& match,
       0,                                     // recent-typed-history
       0,                                     // vivaldi-calculator
   });
-  static_assert(std::size(message_ids) == AutocompleteMatchType::NUM_TYPES,
-                "message_ids must have NUM_TYPES elements");
+  static_assert(std::size(message_ids) ==
+                    static_cast<size_t>(AutocompleteMatchType::kMaxValue) + 1,
+                "message_ids must have all AutocompleteMatchType elements");
 
   // Document provider should use its full display text; description has
   // already been constructed via IDS_DRIVE_SUGGESTION_DESCRIPTION_TEMPLATE.
   // TODO(skare) http://crbug.com/951109: format as string in grd so this isn't
   // special-cased.
-  if (match.type == AutocompleteMatchType::DOCUMENT_SUGGESTION) {
+  if (match.type == AutocompleteMatchType::kDocumentSuggestion) {
     std::u16string doc_string =
         match.contents + u", " + match.description + u", " + match_text;
     return doc_string;
   }
 
   // Standalone action suggestions must use the associated accessibility hint.
-  if (match.type == AutocompleteMatchType::PEDAL) {
+  if (match.type == AutocompleteMatchType::kPedal) {
     DCHECK(match.takeover_action);
     return match.takeover_action->GetLabelStrings().accessibility_hint;
   }
 
-  int message = message_ids[match.type];
+  int message = message_ids[static_cast<size_t>(match.type)];
   if (!message || match.IsThreadsHistorySuggestion()) {
     return match_text;
   }
@@ -207,15 +209,6 @@ std::u16string GetAccessibilityBaseLabel(const AutocompleteMatch& match,
     case IDS_ACC_AUTOCOMPLETE_SEARCH:
     case IDS_ACC_AUTOCOMPLETE_SUGGESTED_SEARCH:
       // Search match.
-      // If additional descriptive text exists with a search, treat as search
-      // with immediate answer, such as Weather in Boston: 53 degrees.
-      if (match.answer_template.has_value()) {
-        omnibox::FormattedString subhead =
-            match.answer_template->answers(0).subhead();
-        description = base::UTF8ToUTF16(
-            subhead.has_a11y_text() ? subhead.a11y_text() : subhead.text());
-        message = IDS_ACC_AUTOCOMPLETE_QUICK_ANSWER;
-      }
       break;
     case IDS_ACC_AUTOCOMPLETE_SUGGESTED_SEARCH_ENTITY:
       if (match.description.empty()) {
@@ -227,6 +220,7 @@ std::u16string GetAccessibilityBaseLabel(const AutocompleteMatch& match,
       }
       break;
     case IDS_ACC_AUTOCOMPLETE_HISTORY:
+    case IDS_ACC_AUTOCOMPLETE_HISTORY_EMBEDDINGS:
     case IDS_ACC_AUTOCOMPLETE_BOOKMARK:
       // History match.
       // May have descriptive text for the title of the page.
@@ -266,8 +260,7 @@ std::u16string GetAccessibilityBaseLabel(const AutocompleteMatch& match,
   return l10n_util::GetStringFUTF16(message, *description);
 }
 
-// static
-std::u16string AutocompleteMatchType::ToAccessibilityLabel(
+std::u16string AutocompleteMatchToAccessibilityLabel(
     const AutocompleteMatch& match,
     const std::u16string& header_text,
     const std::u16string& match_text,
@@ -304,3 +297,5 @@ std::u16string AutocompleteMatchType::ToAccessibilityLabel(
 
   return result;
 }
+
+}  // namespace omnibox

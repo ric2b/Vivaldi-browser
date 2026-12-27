@@ -110,13 +110,13 @@
           "chromeos/tast_control_flaky_tests.txt"
         ],
         "dut_pool": "vmlab",
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -192,13 +192,13 @@
           "chromeos/tast_control_flaky_tests.txt"
         ],
         "dut_pool": "vmlab",
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -384,13 +384,13 @@
           "chromeos/tast_control_flaky_tests.txt"
         ],
         "dut_pool": "vmlab",
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -703,23 +703,6 @@
         },
         "test": "rlz_unittests",
         "test_id_prefix": "ninja://rlz:rlz_unittests/",
-        "timeout_sec": 5400,
-        "use_lkgm": true,
-        "variant_id": "LKGM"
-      },
-      {
-        "autotest_name": "chromium",
-        "cros_board": "betty",
-        "dut_pool": "vmlab",
-        "module_name": "//testing/rust_gtest_interop:rust_gtest_interop_unittests",
-        "module_scheme": "gtest",
-        "name": "rust_gtest_interop_unittests LKGM",
-        "resultdb": {
-          "result_format": "gtest"
-        },
-        "shard_level_retries_on_ctp": 1,
-        "test": "rust_gtest_interop_unittests",
-        "test_id_prefix": "ninja://testing/rust_gtest_interop:rust_gtest_interop_unittests/",
         "timeout_sec": 5400,
         "use_lkgm": true,
         "variant_id": "LKGM"
@@ -1258,23 +1241,6 @@
         "autotest_name": "chromium",
         "cros_board": "betty",
         "dut_pool": "vmlab",
-        "module_name": "//testing/rust_gtest_interop:rust_gtest_interop_unittests",
-        "module_scheme": "gtest",
-        "name": "rust_gtest_interop_unittests LKGM",
-        "resultdb": {
-          "result_format": "gtest"
-        },
-        "shard_level_retries_on_ctp": 1,
-        "test": "rust_gtest_interop_unittests",
-        "test_id_prefix": "ninja://testing/rust_gtest_interop:rust_gtest_interop_unittests/",
-        "timeout_sec": 5400,
-        "use_lkgm": true,
-        "variant_id": "LKGM"
-      },
-      {
-        "autotest_name": "chromium",
-        "cros_board": "betty",
-        "dut_pool": "vmlab",
         "module_name": "//sql:sql_unittests",
         "module_scheme": "gtest",
         "name": "sql_unittests LKGM",
@@ -1513,13 +1479,13 @@
           "chromeos/tast_control_flaky_tests.txt"
         ],
         "dut_pool": "vmlab",
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -1706,13 +1672,13 @@
         "cros_test_names_from_file": [
           "chromeos/tast_control_flaky_tests.txt"
         ],
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -1975,22 +1941,6 @@
         "shard_level_retries_on_ctp": 1,
         "test": "profile_provider_unittest",
         "test_id_prefix": "ninja://chrome/browser/metrics/perf:profile_provider_unittest/",
-        "use_lkgm": true,
-        "variant_id": "LKGM"
-      },
-      {
-        "autotest_name": "chromium",
-        "cros_board": "brya",
-        "cros_model": "kano",
-        "module_name": "//testing/rust_gtest_interop:rust_gtest_interop_unittests",
-        "module_scheme": "gtest",
-        "name": "rust_gtest_interop_unittests LKGM",
-        "resultdb": {
-          "result_format": "gtest"
-        },
-        "shard_level_retries_on_ctp": 1,
-        "test": "rust_gtest_interop_unittests",
-        "test_id_prefix": "ninja://testing/rust_gtest_interop:rust_gtest_interop_unittests/",
         "use_lkgm": true,
         "variant_id": "LKGM"
       },
@@ -2299,13 +2249,13 @@
         "cros_test_names_from_file": [
           "chromeos/tast_control_flaky_tests.txt"
         ],
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -2575,22 +2525,6 @@
         "autotest_name": "chromium",
         "cros_board": "brya",
         "cros_model": "kano",
-        "module_name": "//testing/rust_gtest_interop:rust_gtest_interop_unittests",
-        "module_scheme": "gtest",
-        "name": "rust_gtest_interop_unittests LKGM",
-        "resultdb": {
-          "result_format": "gtest"
-        },
-        "shard_level_retries_on_ctp": 1,
-        "test": "rust_gtest_interop_unittests",
-        "test_id_prefix": "ninja://testing/rust_gtest_interop:rust_gtest_interop_unittests/",
-        "use_lkgm": true,
-        "variant_id": "LKGM"
-      },
-      {
-        "autotest_name": "chromium",
-        "cros_board": "brya",
-        "cros_model": "kano",
         "module_name": "//sql:sql_unittests",
         "module_scheme": "gtest",
         "name": "sql_unittests LKGM",
@@ -2837,13 +2771,13 @@
         "cros_test_names_from_file": [
           "chromeos/tast_control_flaky_tests.txt"
         ],
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -2916,6 +2850,52 @@
         "test": "chrome_all_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_all_tast_tests/",
         "timeout_sec": 14400,
+        "use_lkgm": true,
+        "variant_id": "LKGM"
+      },
+      {
+        "args": [
+          "-retries=0"
+        ],
+        "ci_only": true,
+        "cros_board": "octopus",
+        "cros_test_max_in_shard": 20,
+        "cros_test_names_from_file": [
+          "chromeos/tast_control_disabled_tests.txt"
+        ],
+        "experiment_percentage": 100,
+        "module_name": "//chromeos:chrome_disabled_tast_tests",
+        "module_scheme": "tast",
+        "name": "chrome_disabled_tast_tests LKGM",
+        "resultdb": {
+          "result_format": "tast"
+        },
+        "test": "chrome_disabled_tast_tests",
+        "test_id_prefix": "ninja://chromeos:chrome_disabled_tast_tests/",
+        "timeout_sec": 14400,
+        "use_lkgm": true,
+        "variant_id": "LKGM"
+      },
+      {
+        "args": [
+          "-retries=2"
+        ],
+        "ci_only": true,
+        "cros_board": "octopus",
+        "cros_test_max_in_shard": 20,
+        "cros_test_names_from_file": [
+          "chromeos/tast_control_flaky_tests.txt"
+        ],
+        "module_name": "//chromeos:chrome_flaky_tast_tests",
+        "module_scheme": "tast",
+        "name": "chrome_flaky_tast_tests LKGM",
+        "resultdb": {
+          "result_format": "tast"
+        },
+        "shard_level_retries_on_ctp": 2,
+        "test": "chrome_flaky_tast_tests",
+        "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
+        "timeout_sec": 7200,
         "use_lkgm": true,
         "variant_id": "LKGM"
       }
@@ -3025,13 +3005,13 @@
           "chromeos/tast_control_flaky_tests.txt"
         ],
         "dut_pool": "vmlab",
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -3175,13 +3155,13 @@
         "cros_test_names_from_file": [
           "chromeos/tast_control_flaky_tests.txt"
         ],
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -3324,13 +3304,13 @@
         "cros_test_names_from_file": [
           "chromeos/tast_control_flaky_tests.txt"
         ],
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -3465,13 +3445,13 @@
         "cros_test_names_from_file": [
           "chromeos/tast_control_flaky_tests.txt"
         ],
-        "experiment_percentage": 100,
         "module_name": "//chromeos:chrome_flaky_tast_tests",
         "module_scheme": "tast",
         "name": "chrome_flaky_tast_tests LKGM",
         "resultdb": {
           "result_format": "tast"
         },
+        "shard_level_retries_on_ctp": 2,
         "test": "chrome_flaky_tast_tests",
         "test_id_prefix": "ninja://chromeos:chrome_flaky_tast_tests/",
         "timeout_sec": 7200,
@@ -4639,6 +4619,42 @@
         "merge": {
           "script": "//testing/merge_scripts/standard_gtest_merge.py"
         },
+        "module_name": "//chromeos/ash/components/mojo_proxy/mojo_core:mojo_legacy_unittests",
+        "module_scheme": "gtest",
+        "name": "mojo_legacy_unittests",
+        "swarming": {
+          "dimensions": {
+            "os": "Ubuntu-22.04",
+            "pool": "chrome.tests",
+            "ssd": "0"
+          },
+          "service_account": "chrome-tester@chops-service-accounts.iam.gserviceaccount.com"
+        },
+        "test": "mojo_legacy_unittests",
+        "test_id_prefix": "ninja://chromeos/ash/components/mojo_proxy/mojo_core:mojo_legacy_unittests/"
+      },
+      {
+        "merge": {
+          "script": "//testing/merge_scripts/standard_gtest_merge.py"
+        },
+        "module_name": "//chromeos/ash/components/mojo_proxy/service:mojo_proxy_unittests",
+        "module_scheme": "gtest",
+        "name": "mojo_proxy_unittests",
+        "swarming": {
+          "dimensions": {
+            "os": "Ubuntu-22.04",
+            "pool": "chrome.tests",
+            "ssd": "0"
+          },
+          "service_account": "chrome-tester@chops-service-accounts.iam.gserviceaccount.com"
+        },
+        "test": "mojo_proxy_unittests",
+        "test_id_prefix": "ninja://chromeos/ash/components/mojo_proxy/service:mojo_proxy_unittests/"
+      },
+      {
+        "merge": {
+          "script": "//testing/merge_scripts/standard_gtest_merge.py"
+        },
         "module_name": "//mojo:mojo_unittests",
         "module_scheme": "gtest",
         "name": "mojo_unittests",
@@ -5358,69 +5374,6 @@
         },
         "test": "blink_web_tests",
         "test_id_prefix": "ninja://:blink_web_tests/"
-      }
-    ]
-  },
-  "mac-chrome": {
-    "additional_compile_targets": [
-      "chrome",
-      "chrome/installer/mac"
-    ],
-    "isolated_scripts": [
-      {
-        "merge": {
-          "args": [
-            "--upload-skia-json"
-          ],
-          "script": "//tools/perf/process_perf_results.py"
-        },
-        "module_name": "//chrome/test:chrome_sizes",
-        "module_scheme": "single",
-        "name": "chrome_sizes",
-        "resultdb": {
-          "enable": true,
-          "has_native_resultdb_integration": true
-        },
-        "swarming": {
-          "dimensions": {
-            "cpu": "x86-64",
-            "os": "Mac-14",
-            "pool": "chrome.tests"
-          },
-          "service_account": "chrome-tester@chops-service-accounts.iam.gserviceaccount.com"
-        },
-        "test": "chrome_sizes",
-        "test_id_prefix": "ninja://chrome/test:chrome_sizes/"
-      },
-      {
-        "args": [
-          "--git-revision=${got_revision}"
-        ],
-        "merge": {
-          "script": "//testing/merge_scripts/standard_isolated_script_merge.py"
-        },
-        "module_name": "//chrome/test:variations_smoke_tests",
-        "module_scheme": "single",
-        "name": "variations_smoke_tests",
-        "precommit_args": [
-          "--gerrit-issue=${patch_issue}",
-          "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
-        ],
-        "resultdb": {
-          "enable": true,
-          "result_format": "single"
-        },
-        "swarming": {
-          "dimensions": {
-            "cpu": "x86-64",
-            "os": "Mac-14",
-            "pool": "chrome.tests"
-          },
-          "service_account": "chrome-tester@chops-service-accounts.iam.gserviceaccount.com"
-        },
-        "test": "variations_smoke_tests",
-        "test_id_prefix": "ninja://chrome/test:variations_smoke_tests/"
       }
     ]
   },

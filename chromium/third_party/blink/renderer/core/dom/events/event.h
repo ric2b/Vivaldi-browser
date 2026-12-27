@@ -45,7 +45,6 @@ class EventInit;
 class EventPath;
 class EventTarget;
 class Node;
-class Element;
 class PseudoElement;
 class CSSPseudoElement;
 class ScriptState;
@@ -287,6 +286,12 @@ class CORE_EXPORT Event : public ScriptWrappable, public DOMOriginUtils {
 
   // Events that must not leak across isolated world, similar to how
   // ErrorEvent behaves, can override this method.
+  //
+  // Every path that surfaces an `Event` to script must consult this. Ordinary
+  // event listeners do so in `JSBasedEventListener::Invoke()`, but
+  // `EventTarget::FireEventListeners()` itself does not, so a
+  // `NativeEventListener` that forwards the raw `Event` on to script (e.g. the
+  // one backing `EventTarget#when()`) is responsible for checking it directly.
   virtual bool CanBeDispatchedInWorld(const DOMWrapperWorld&) const {
     return true;
   }
@@ -355,13 +360,12 @@ class CORE_EXPORT Event : public ScriptWrappable, public DOMOriginUtils {
 
   PassiveMode HandlingPassive() const { return handling_passive_; }
 
-  // Retargets the provided `element` to prevent it from being leaked when this
+  // Retargets the provided `node` to prevent it from being leaked when this
   // event is fired on a node inside a ShadowRoot. If this is called during
-  // event dispatching, where currentTarget() has a value, `element` is
-  // retargeted against currentTarget(). Otherwise, it is retargeted against
-  // target().  target() may be null after event dispatch to prevent leaking,
-  // and in that case, this method will return null as well.
-  Element* Retarget(Element* element) const;
+  // event dispatching, where currentTarget() has a value, `node` is retargeted
+  // against currentTarget(). Otherwise, it is retargeted against the node's
+  // document.
+  Node* Retarget(Node* node) const;
 
  private:
   AtomicString type_;

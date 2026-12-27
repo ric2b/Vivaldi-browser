@@ -34,6 +34,7 @@ const kForbiddenSchemes = [
   'chrome-error:',
   'chrome-search:',
   'devtools:',
+  'isolated-app:',
 ];
 
 declare global {
@@ -43,6 +44,18 @@ declare global {
 }
 
 let extensionServerInstance: ExtensionServer|null;
+
+function parseCanonicalURL(url: Platform.DevToolsPath.UrlString): URL|null {
+  try {
+    let parsedURL = new URL(url);
+    while (parsedURL.protocol === 'blob:' || parsedURL.protocol === 'filesystem:') {
+      parsedURL = new URL(parsedURL.href.slice(parsedURL.protocol.length));
+    }
+    return parsedURL;
+  } catch {
+    return null;
+  }
+}
 
 export class HostsPolicy {
   static create(policy?: Host.InspectorFrontendHostAPI.ExtensionHostsPolicy): HostsPolicy|null {
@@ -98,12 +111,11 @@ class RegisteredExtension {
       return false;
     }
 
-    let parsedURL;
-    try {
-      parsedURL = new URL(inspectedURL);
-    } catch {
+    const parsedURL = parseCanonicalURL(inspectedURL);
+    if (!parsedURL) {
       return false;
     }
+    inspectedURL = parsedURL.href as Platform.DevToolsPath.UrlString;
 
     if (parsedURL.protocol === 'chrome-extension:') {
       if (parsedURL.origin !== this.origin) {
@@ -444,8 +456,12 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
       return this.status.E_BADARG(
           'command', `expected ${Extensions.ExtensionAPI.PrivateAPI.Commands.RegisterRecorderExtensionPlugin}`);
     }
-    const {pluginName, mediaType, port, capabilities} = message;
     const extensionOrigin = this.getExtensionOrigin(_shared_port);
+    const extension = this.registeredExtensions.get(extensionOrigin);
+    if (!extension || extension.hostsPolicy.runtimeBlockedHosts.length > 0) {
+      return this.status.E_FAILED('Permission denied');
+    }
+    const {pluginName, mediaType, port, capabilities} = message;
     const recorderPluginManager = Extensions.RecorderPluginManager.RecorderPluginManager.instance();
     recorderPluginManager.addPlugin(new Extensions.RecorderExtensionEndpoint.RecorderExtensionEndpoint(
         pluginName, port, capabilities, extensionOrigin, recorderPluginManager, mediaType));
@@ -537,6 +553,10 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     }
 
     const extensionOrigin = this.getExtensionOrigin(port);
+    const extension = this.registeredExtensions.get(extensionOrigin);
+    if (!extension || extension.hostsPolicy.runtimeBlockedHosts.length > 0) {
+      return this.status.E_FAILED('Permission denied');
+    }
     const pagePath = ExtensionServer.expandResourcePath(extensionOrigin, message.pagePath);
     if (pagePath === undefined) {
       return this.status.E_BADARG('pagePath', 'Resources paths cannot point to non-extension resources');
@@ -576,7 +596,8 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     return this.subscribers.has(type);
   }
 
-  private postNotification(type: string, args: unknown[], filter?: (extension: RegisteredExtension) => boolean): void {
+  private postNotification(type: string, args: unknown[], filter?: (extension: RegisteredExtension) => boolean,
+                           argsForExtension?: (extension: RegisteredExtension) => unknown[]): void {
     if (!this.extensionsEnabled) {
       return;
     }
@@ -584,18 +605,22 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     if (!subscribers) {
       return;
     }
-    const message = {command: 'notify-' + type, arguments: args};
     for (const subscriber of subscribers) {
       if (!this.extensionEnabled(subscriber)) {
         continue;
       }
-      if (filter) {
+      let extension: RegisteredExtension|undefined;
+      if (filter || argsForExtension) {
         const origin = extensionOrigins.get(subscriber);
-        const extension = origin && this.registeredExtensions.get(origin);
-        if (!extension || !filter(extension)) {
+        extension = origin && this.registeredExtensions.get(origin);
+        if (!extension || (filter && !filter(extension))) {
           continue;
         }
       }
+      const message = {
+        command: 'notify-' + type,
+        arguments: extension && argsForExtension ? argsForExtension(extension) : args,
+      };
       subscriber.postMessage(message);
     }
   }
@@ -951,10 +976,22 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
   /**
    * Slightly more permissive as {@link extensionAllowedOnURL}: This method also permits
    * UISourceCodes that originate from a {@link SDK.Script.Script} with a sourceURL magic comment as
-   * long as the corresponding target is permitted.
+   * long as the corresponding target and the embedder name (if it is a URL) are permitted.
    */
   private extensionAllowedOnContentProvider(
       contentProvider: TextUtils.ContentProvider.ContentProvider, port: MessagePort): boolean {
+    if (contentProvider instanceof Workspace.UISourceCode.UISourceCode) {
+      const debuggerSourceMapURLs =
+          Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance().sourceMapURLsForUISourceCode(
+              contentProvider);
+      const cssSourceMapURLs =
+          Bindings.CSSWorkspaceBinding.CSSWorkspaceBinding.instance().sourceMapURLsForUISourceCode(contentProvider);
+      const sourceMapURLs = [...debuggerSourceMapURLs, ...cssSourceMapURLs];
+      if (sourceMapURLs.some(url => !this.extensionAllowedOnURL(url, port))) {
+        return false;
+      }
+    }
+
     // 1. Exception for Scripts with sourceURL
     if (contentProvider instanceof Workspace.UISourceCode.UISourceCode &&
         contentProvider.contentType() === Common.ResourceType.resourceTypes.Script) {
@@ -968,6 +1005,12 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
         }
         return scripts.every(script => {
           if (script.hasSourceURL) {
+            // TODO(542925220): embedderName is a terrible proxy, but currently V8 stores the original URL only in there.
+            // We'll add a proper field in the future and will replace it then.
+            const embedderName = script.embedderName();
+            if (embedderName && URL.canParse(embedderName) && !this.extensionAllowedOnURL(embedderName, port)) {
+              return false;
+            }
             return this.extensionAllowedOnTarget(script.target(), port);
           }
           return this.extensionAllowedOnURL(script.contentURL(), port) &&
@@ -1078,10 +1121,9 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     return this.evaluate(expression, true, true, evaluateOptions, this.getExtensionOrigin(port), callback.bind(this));
   }
 
-  private harEntryReferencesBlockedURL(entry: HAR.Log.EntryDTO, extension: RegisteredExtension): boolean {
+  private sanitizeHarEntry(entry: HAR.Log.EntryDTO, extension: RegisteredExtension): HAR.Log.EntryDTO {
     const baseURL = entry.request.url;
 
-    // Helper to cleanly resolve and check permission
     const isBlocked = (url: string|undefined): boolean => {
       if (!url) {
         return false;
@@ -1090,44 +1132,49 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
         const absoluteURL = new URL(url, baseURL).toString() as Platform.DevToolsPath.UrlString;
         return !extension.isAllowedOnTarget(absoluteURL);
       } catch {
-        return true;  // Fallback safely: treat unparsable URLs as blocked
+        return true;
       }
     };
 
-    if (isBlocked(entry.response.redirectURL)) {
-      return true;
-    }
+    let initiator = entry._initiator;
     if (entry._initiator) {
       if (isBlocked(entry._initiator.url)) {
-        return true;
-      }
-      let stack = entry._initiator.stack;
-      while (stack) {
-        if (stack.callFrames.some(f => isBlocked(f.url))) {
-          return true;
+        initiator = null;
+      } else {
+        let stack = entry._initiator.stack;
+        while (stack) {
+          if (stack.callFrames.some(f => isBlocked(f.url))) {
+            initiator = null;
+            break;
+          }
+          stack = stack.parent;
         }
-        stack = stack.parent;
       }
     }
-    for (const header of entry.response.headers) {
+
+    const headerReferencesBlockedURL = (header: {name: string, value: string}): boolean => {
       const name = header.name.toLowerCase();
       if (name === 'location' || name === 'content-location') {
-        if (isBlocked(header.value)) {
-          return true;
-        }
-      } else if (name === 'refresh') {
-        const match = header.value.match(/;\s*url\s*=\s*(.+)$/i);
-        if (isBlocked(match?.[1]?.trim())) {
-          return true;
-        }
-      } else if (name === 'link') {
-        const urls = [...header.value.matchAll(/<([^>]+)>/g)].map(m => m[1]);
-        if (urls.some(url => isBlocked(url))) {
-          return true;
-        }
+        return isBlocked(header.value);
       }
+      if (name === 'refresh') {
+        const match = header.value.match(/;\s*url\s*=\s*(.+)$/i);
+        return isBlocked(match?.[1]?.trim());
+      }
+      if (name === 'link') {
+        const urls = [...header.value.matchAll(/<([^>]+)>/g)].map(m => m[1]);
+        return urls.some(url => isBlocked(url));
+      }
+      return false;
+    };
+
+    const headers = entry.response.headers.filter(header => !headerReferencesBlockedURL(header));
+    const redirectURL = isBlocked(entry.response.redirectURL) ? '' : entry.response.redirectURL;
+    if (initiator === entry._initiator && headers.length === entry.response.headers.length &&
+        redirectURL === entry.response.redirectURL) {
+      return entry;
     }
-    return false;
+    return {...entry, _initiator: initiator, response: {...entry.response, headers, redirectURL}};
   }
 
   private async onGetHAR(message: Extensions.ExtensionAPI.PrivateAPI.ExtensionServerRequestMessage, port: MessagePort):
@@ -1147,7 +1194,7 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
       // @ts-expect-error
       harLog.entries[i]._requestId = this.requestId(requests[i]);
     }
-    harLog.entries = harLog.entries.filter(entry => !this.harEntryReferencesBlockedURL(entry, extension));
+    harLog.entries = harLog.entries.map(entry => this.sanitizeHarEntry(entry, extension));
     return harLog;
   }
 
@@ -1261,7 +1308,8 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     if (scriptFiles.length > 0) {
       for (const script of scriptFiles) {
         const resourceFile = debuggerBindingsInstance.scriptFile(resource.uiSourceCode, script.debuggerModel);
-        resourceFile?.addSourceMapURL(message.sourceMapURL as Platform.DevToolsPath.UrlString);
+        resourceFile?.addSourceMapURL(message.sourceMapURL as Platform.DevToolsPath.UrlString,
+                                      SDK.SourceMap.SourceMapProvenance.EXTENSION);
       }
     }
 
@@ -1323,15 +1371,76 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
       return this.status.E_BADARG(
           'command', `expected ${Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent}`);
     }
-    message.entries.forEach(handleEventEntry);
+    if (!Array.isArray(message.entries)) {
+      return this.status.E_BADARG('entries', 'expected array');
+    }
 
-    function handleEventEntry(entry: KeyboardEventInit&{eventType: string}): void {
-      // Fool around closure compiler -- it has its own notion of both KeyboardEvent constructor
-      // and initKeyboardEvent methods and overriding these in externs.js does not have effect.
+    const globalShortcutKeys = new Set(UI.ShortcutRegistry.ShortcutRegistry.instance().globalShortcutKeys());
+    const validEvents: Array<{event: KeyboardEvent, keyCode: number}> = [];
+
+    for (const entry of message.entries) {
+      if (!entry || typeof entry !== 'object') {
+        return this.status.E_BADARG('entries', 'expected object');
+      }
+      if (entry.eventType !== 'keydown') {
+        return this.status.E_BADARG('eventType', 'expected "keydown"');
+      }
+      if (typeof entry.key !== 'string') {
+        return this.status.E_BADARGTYPE('key', typeof entry.key, 'string');
+      }
+      if (typeof entry.code !== 'string') {
+        return this.status.E_BADARGTYPE('code', typeof entry.code, 'string');
+      }
+      if (typeof entry.keyCode !== 'number' || !Number.isFinite(entry.keyCode)) {
+        return this.status.E_BADARGTYPE('keyCode', typeof entry.keyCode, 'number');
+      }
+      if (typeof entry.location !== 'number' || !Number.isFinite(entry.location)) {
+        return this.status.E_BADARGTYPE('location', typeof entry.location, 'number');
+      }
+      if (typeof entry.ctrlKey !== 'boolean') {
+        return this.status.E_BADARGTYPE('ctrlKey', typeof entry.ctrlKey, 'boolean');
+      }
+      if (typeof entry.altKey !== 'boolean') {
+        return this.status.E_BADARGTYPE('altKey', typeof entry.altKey, 'boolean');
+      }
+      if (typeof entry.shiftKey !== 'boolean') {
+        return this.status.E_BADARGTYPE('shiftKey', typeof entry.shiftKey, 'boolean');
+      }
+      if (typeof entry.metaKey !== 'boolean') {
+        return this.status.E_BADARGTYPE('metaKey', typeof entry.metaKey, 'boolean');
+      }
+
+      let keyCode = entry.keyCode;
+      if (!keyCode && entry.key === Platform.KeyboardUtilities.ESCAPE_KEY) {
+        keyCode = 27;
+      }
+      if (!Number.isInteger(keyCode) || keyCode < 0 || keyCode > 255) {
+        return this.status.E_BADARG('keyCode', 'invalid keyCode');
+      }
+
+      let modifiers = 0;
+      if (entry.shiftKey) {
+        modifiers |= UI.KeyboardShortcut.Modifiers.Shift.value;
+      }
+      if (entry.ctrlKey) {
+        modifiers |= UI.KeyboardShortcut.Modifiers.Ctrl.value;
+      }
+      if (entry.altKey) {
+        modifiers |= UI.KeyboardShortcut.Modifiers.Alt.value;
+      }
+      if (entry.metaKey) {
+        modifiers |= UI.KeyboardShortcut.Modifiers.Meta.value;
+      }
+
+      const keyCombination = (keyCode & 255) | (modifiers << 8);
+      if (!globalShortcutKeys.has(keyCombination)) {
+        return this.status.E_BADARG('entries', 'unexpected shortcut key');
+      }
+
       const event = new window.KeyboardEvent(entry.eventType, {
         key: entry.key,
         code: entry.code,
-        keyCode: entry.keyCode,
+        keyCode,
         location: entry.location,
         ctrlKey: entry.ctrlKey,
         altKey: entry.altKey,
@@ -1339,22 +1448,21 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
         metaKey: entry.metaKey,
       });
 
+      validEvents.push({event, keyCode});
+    }
+
+    for (const {event, keyCode} of validEvents) {
       // @ts-expect-error
-      event.__keyCode = keyCodeForEntry(entry);
+      event.__keyCode = keyCode;
       document.dispatchEvent(event);
     }
 
-    function keyCodeForEntry(entry: KeyboardEventInit): unknown {
-      let keyCode = entry.keyCode;
-      if (!keyCode) {
-        // This is required only for synthetic events (e.g. dispatched in tests).
-        if (entry.key === Platform.KeyboardUtilities.ESCAPE_KEY) {
-          keyCode = 27;
-        }
-      }
-      return keyCode || 0;
-    }
     return undefined;
+  }
+
+  onForwardKeyboardEventForTest(message: Extensions.ExtensionAPI.PrivateAPI.ExtensionServerRequestMessage): Record
+      |undefined {
+    return this.onForwardKeyboardEvent(message);
   }
 
   private dispatchCallback(requestId: unknown, port: MessagePort, result: unknown): void {
@@ -1426,8 +1534,8 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     this.postNotification(
         Extensions.ExtensionAPI.PrivateAPI.Events.NetworkRequestFinished, [this.requestId(request), entry],
         extension => extension.isAllowedOnTarget(entry.request.url as Platform.DevToolsPath.UrlString) &&
-            (!targetUrl || extension.isAllowedOnTarget(targetUrl)) &&
-            !this.harEntryReferencesBlockedURL(entry, extension));
+            (!targetUrl || extension.isAllowedOnTarget(targetUrl)),
+        extension => [this.requestId(request), this.sanitizeHarEntry(entry, extension)]);
   }
 
   private notifyElementsSelectionChanged(): void {
@@ -1709,16 +1817,15 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     }
 
     void context
-        .evaluate(
-            {
-              expression,
-              objectGroup: 'extension',
-              includeCommandLineAPI: exposeCommandLineAPI,
-              silent: true,
-              returnByValue,
-              generatePreview: false,
-            },
-            /* userGesture */ false, /* awaitPromise */ false)
+        .evaluate({
+          expression,
+          objectGroup: 'extension',
+          includeCommandLineAPI: exposeCommandLineAPI,
+          silent: true,
+          returnByValue,
+          generatePreview: false,
+        },
+                  /* userGesture */ false, /* awaitPromise */ false)
         .then(onEvaluate);
 
     function onEvaluate(result: SDK.RuntimeModel.EvaluationResult): void {
@@ -1732,12 +1839,10 @@ export class ExtensionServer extends Common.ObjectWrapper.ObjectWrapper<EventTyp
   }
 
   static canInspectURL(url: Platform.DevToolsPath.UrlString): boolean {
-    let parsedURL;
     // This is only to work around invalid URLs we're occasionally getting from some tests.
     // TODO(caseq): make sure tests supply valid URLs or we specifically handle invalid ones.
-    try {
-      parsedURL = new URL(url);
-    } catch {
+    const parsedURL = parseCanonicalURL(url);
+    if (!parsedURL) {
       return false;
     }
 

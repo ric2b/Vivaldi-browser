@@ -22,6 +22,7 @@
 #include "chrome/browser/extensions/extension_management_internal.h"
 #include "chrome/browser/extensions/extension_management_test_util.h"
 #include "chrome/browser/extensions/external_policy_loader.h"
+#include "chrome/browser/extensions/low_trust_policy_install_block_manager.h"
 #include "chrome/browser/extensions/standard_management_policy_provider.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_profile.h"
@@ -35,7 +36,6 @@
 #include "extensions/browser/managed_installation_mode.h"
 #include "extensions/browser/pref_names.h"
 #include "extensions/buildflags/buildflags.h"
-#include "extensions/common/extension_features.h"
 #include "extensions/common/extension_urls.h"
 #include "extensions/common/manifest.h"
 #include "extensions/common/manifest_constants.h"
@@ -1399,8 +1399,6 @@ TEST_F(ExtensionManagementServiceTest, ToolbarPinModeParsingFailsForInvalid) {
 }
 
 TEST_F(ExtensionManagementServiceTest, IsAllowedByUnpackedDeveloperModePolicy) {
-  base::test::ScopedFeatureList feature_list(
-      extensions_features::kExtensionDisableUnsupportedDeveloper);
   scoped_refptr<const Extension> unpacked_extension =
       CreateOffstoreExtension(kNonExistingExtension);
 
@@ -1574,6 +1572,55 @@ TEST_F(ExtensionManagementServiceTest,
         extension_management_->ShouldBlockForceInstalledOffstoreExtension(
             *forced_extension));
   }
+}
+
+TEST_F(ExtensionManagementServiceTest, IsExtensionBlockedByLowTrust) {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kBlockPolicyDseNtpOverridesInLowTrust);
+#endif
+
+  const std::string extension_id = "abcdefghijklmnopabcdefghijklmnop";
+
+  // 1. Simulate low trust (unmanaged).
+  policy::ScopedManagementServiceOverrideForTesting platform_management(
+      policy::ManagementServiceFactory::GetForPlatform(),
+      policy::EnterpriseManagementAuthority::NONE);
+  policy::ScopedManagementServiceOverrideForTesting profile_management(
+      policy::ManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::EnterpriseManagementAuthority::NONE);
+
+  // Initially false before marking blocked on all platforms.
+  EXPECT_FALSE(
+      extension_management_->IsExtensionBlockedByLowTrust(extension_id));
+
+  // Mark as blocked in LowTrustPolicyInstallBlockManager.
+  extension_management_->low_trust_block_manager()->MarkBlocked(
+      extension_id,
+      BlockedExtensionInfo{.override_type = util::DseNtpOverrideType::kDse,
+                           .update_url = "http://example.com",
+                           .timestamp = base::Time::Now()});
+
+  bool expect_blocked =
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+      true;
+#else
+      false;
+#endif
+
+  // Returns true on Win/Mac when marked in low trust, false on other platforms.
+  EXPECT_EQ(extension_management_->IsExtensionBlockedByLowTrust(extension_id),
+            expect_blocked);
+
+  // 2. Simulate high trust (managed enterprise).
+  policy::ScopedManagementServiceOverrideForTesting trusted_management(
+      policy::ManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::EnterpriseManagementAuthority::CLOUD);
+
+  // Returns false in trusted environments on all platforms even if cached in
+  // prefs.
+  EXPECT_FALSE(
+      extension_management_->IsExtensionBlockedByLowTrust(extension_id));
 }
 
 // Tests the flag value indicating that extensions are blocklisted by default.
@@ -1757,74 +1804,169 @@ TEST_F(ExtensionAdminPolicyTest, MustRemainEnabled) {
   EXPECT_TRUE(error.empty());
 }
 
-#if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
-class ExtensionManagementDesktopAndroidTest : public testing::Test {
- public:
-  ExtensionManagementDesktopAndroidTest() = default;
-  ExtensionManagementDesktopAndroidTest(
-      const ExtensionManagementDesktopAndroidTest&) = delete;
-  ExtensionManagementDesktopAndroidTest& operator=(
-      const ExtensionManagementDesktopAndroidTest&) = delete;
-  ~ExtensionManagementDesktopAndroidTest() override = default;
-
- private:
-  content::BrowserTaskEnvironment task_environment_;
-};
-
-// Tests that kEnableExtensionsForCorpDesktopAndroid enables extensions for corp
-// accounts.
-TEST_F(ExtensionManagementDesktopAndroidTest, FeatureFlagOn) {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+TEST_F(ExtensionManagementServiceTest, GetConfiguredInstallationMode) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(
-      extensions_features::kEnableExtensionsForCorpDesktopAndroid);
+  feature_list.InitAndEnableFeature(kBlockPolicyDseNtpOverridesInLowTrust);
 
-  // Build a profile for a corp dogfood user.
-  TestingProfile::Builder builder;
-  builder.SetProfileName("sundar@google.com");
-  std::unique_ptr<TestingProfile> profile = builder.Build();
+  policy::ScopedManagementServiceOverrideForTesting profile_management(
+      policy::ManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::EnterpriseManagementAuthority::NONE);
 
-  // Use that profile to initialize an ExtensionManagement instance.
-  ExtensionManagement management(profile.get());
+  const std::string extension_id = "abcdefghijklmnopabcdefghijklmnop";
+  const std::string blocked_id = "bcdefghijklmnopabcdefghijklmnopa";
+  const std::string update_url = extension_urls::kChromeWebstoreUpdateURL;
 
-  // Extensions should be allowed because this is a corp dogfood user and the
-  // feature flag is on.
-  EXPECT_TRUE(management.ExtensionsEnabledForDesktopAndroid());
+  const std::string pref_json = base::StringPrintf(
+      R"({
+        "%s": {
+          "installation_mode": "force_installed",
+          "update_url": "%s"
+        },
+        "%s": {
+          "installation_mode": "blocked"
+        }
+      })",
+      extension_id.c_str(), update_url.c_str(), blocked_id.c_str());
+  SetExampleDictPref(pref_json.c_str());
 
-  // Extensions should be allowed for non-corp managed profiles.
-  TestingProfile::Builder noncorp_builder;
-  noncorp_builder.SetProfileName("testuser@beyondcorp.org");
-  std::unique_ptr<TestingProfile> noncorp_profile = noncorp_builder.Build();
-  ExtensionManagement noncorp_management(noncorp_profile.get());
-  EXPECT_TRUE(noncorp_management.ExtensionsEnabledForDesktopAndroid());
+  scoped_refptr<const Extension> extension =
+      CreateExtension(ManifestLocation::kExternalPolicyDownload, "0.1",
+                      extension_id, update_url);
+
+  // Before the extension is blocked in low-trust mode, both the runtime and
+  // configured values for the installation mode report kForced.
+  EXPECT_EQ(ManagedInstallationMode::kForced,
+            extension_management_->GetInstallationMode(extension.get()));
+  EXPECT_EQ(ManagedInstallationMode::kForced,
+            extension_management_->GetConfiguredInstallationMode(*extension));
+
+  // Mark the extension as blocked in low trust.
+  extension_management_->low_trust_block_manager()->MarkBlocked(
+      extension_id,
+      BlockedExtensionInfo{.override_type = util::DseNtpOverrideType::kDse,
+                           .update_url = update_url,
+                           .timestamp = base::Time::Now()});
+
+  // After blocking the extension in low-trust mode, the configured policy
+  // still reports kForced (as specified in the raw policy), but the effective
+  // runtime mode is overridden to kAllowed so the user can manage it.
+  EXPECT_EQ(ManagedInstallationMode::kAllowed,
+            extension_management_->GetInstallationMode(extension.get()));
+  EXPECT_EQ(ManagedInstallationMode::kForced,
+            extension_management_->GetConfiguredInstallationMode(*extension));
+
+  // Test the ID + update_url overload too.
+  EXPECT_EQ(
+      ManagedInstallationMode::kAllowed,
+      extension_management_->GetInstallationMode(extension_id, update_url));
+  EXPECT_EQ(ManagedInstallationMode::kForced,
+            extension_management_->GetConfiguredInstallationMode(extension_id,
+                                                                 update_url));
+
+  // An explicitly blocked extension remains blocked even if it is present
+  // in the low-trust blocked manager (the override applies only to forced or
+  // recommended policy installs).
+  extension_management_->low_trust_block_manager()->MarkBlocked(
+      blocked_id,
+      BlockedExtensionInfo{.override_type = util::DseNtpOverrideType::kDse,
+                           .update_url = "",
+                           .timestamp = base::Time::Now()});
+  EXPECT_EQ(ManagedInstallationMode::kBlocked,
+            extension_management_->GetInstallationMode(blocked_id, ""));
+  EXPECT_EQ(
+      ManagedInstallationMode::kBlocked,
+      extension_management_->GetConfiguredInstallationMode(blocked_id, ""));
 }
+#endif
 
-// Tests that with kEnableExtensionsForCorpDesktopAndroid off, extensions are
-// still disabled for corp accounts.
-TEST_F(ExtensionManagementDesktopAndroidTest, FeatureFlagOff) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(
-      extensions_features::kEnableExtensionsForCorpDesktopAndroid);
+TEST_F(ExtensionManagementServiceTest, IsForcedOrRecommendedInstallConfigured) {
+  policy::ScopedManagementServiceOverrideForTesting profile_management(
+      policy::ManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::EnterpriseManagementAuthority::NONE);
 
-  // Build a profile for a corp dogfood user.
-  TestingProfile::Builder builder;
-  builder.SetProfileName("sundar@google.com");
-  std::unique_ptr<TestingProfile> profile = builder.Build();
+  const std::string forced_id = "abcdefghijklmnopabcdefghijklmnop";
+  const std::string recommended_id = "bcdefghijklmnopabcdefghijklmnopa";
+  const std::string allowed_id = "cdefghijklmnopabcdefghijklmnopab";
+  const std::string update_url = extension_urls::kChromeWebstoreUpdateURL;
 
-  // Use that profile to initialize an ExtensionManagement instance.
-  ExtensionManagement management(profile.get());
+  const std::string pref_json = base::StringPrintf(
+      R"({
+        "%s": {
+          "installation_mode": "force_installed",
+          "update_url": "%s"
+        },
+        "%s": {
+          "installation_mode": "normal_installed",
+          "update_url": "%s"
+        },
+        "%s": {
+          "installation_mode": "allowed"
+        }
+      })",
+      forced_id.c_str(), update_url.c_str(), recommended_id.c_str(),
+      update_url.c_str(), allowed_id.c_str());
+  SetExampleDictPref(pref_json.c_str());
 
-  // Extensions are blocked because this is a corp dogfood user and the feature
-  // flag is off.
-  EXPECT_FALSE(management.ExtensionsEnabledForDesktopAndroid());
+  scoped_refptr<const Extension> forced_extension = CreateExtension(
+      ManifestLocation::kExternalPolicyDownload, "0.1", forced_id, update_url);
+  scoped_refptr<const Extension> recommended_extension =
+      CreateExtension(ManifestLocation::kExternalPrefDownload, "0.1",
+                      recommended_id, update_url);
+  scoped_refptr<const Extension> allowed_extension = CreateExtension(
+      ManifestLocation::kExternalPrefDownload, "0.1", allowed_id, update_url);
 
-    // Extensions should be allowed for non-corp managed profiles.
-  TestingProfile::Builder noncorp_builder;
-  noncorp_builder.SetProfileName("testuser@beyondcorp.org");
-  std::unique_ptr<TestingProfile> noncorp_profile = noncorp_builder.Build();
-  ExtensionManagement noncorp_management(noncorp_profile.get());
-  EXPECT_TRUE(noncorp_management.ExtensionsEnabledForDesktopAndroid());
+  // 1. Verify forced and recommended extensions return true, while allowed
+  // extensions return false.
+  EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      *forced_extension));
+  EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      *recommended_extension));
+  EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      *allowed_extension));
+
+  // 2. Test best-effort lookup by extension ID.
+  EXPECT_TRUE(
+      extension_management_->IsForcedOrRecommendedInstallConfigured(forced_id));
+  EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      recommended_id));
+  EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      allowed_id));
+
+  // 3. Test lookup by extension ID and update URL.
+  EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      forced_id, update_url));
+  EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      recommended_id, update_url));
+  EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      allowed_id, update_url));
+
+  // 4. Update URL policies apply to all extensions sharing an update URL.
+  // They can be configured with 'blocked' or 'allowed' modes, but not
+  // 'force_installed' or 'normal_installed' (which require individual
+  // extension IDs).
+  // A non-webstore update URL is used here to simulate a custom enterprise
+  // update server for URL-scoped policy matching, avoiding a blanket policy
+  // that would affect Web Store extensions across the test fixture.
+  const char kUpdateUrlPref[] = R"({
+    "update_url:http://example.com/update": {
+      "installation_mode": "blocked"
+    }
+  })";
+  SetExampleDictPref(kUpdateUrlPref);
+
+  const std::string update_url_id = "ddefghijklmnopabcdefghijklmnopab";
+  const std::string other_update_url = "http://example.com/update";
+  scoped_refptr<const Extension> extension_with_update_url =
+      CreateExtension(ManifestLocation::kExternalPolicyDownload, "0.1",
+                      update_url_id, other_update_url);
+
+  // Since it is configured as blocked (not forced or recommended),
+  // IsForcedOrRecommendedInstallConfigured returns false.
+  EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      *extension_with_update_url));
+  EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
+      update_url_id, other_update_url));
 }
-
-#endif  // BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
 
 }  // namespace extensions

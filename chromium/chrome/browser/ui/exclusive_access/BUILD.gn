@@ -73,7 +73,9 @@ source_set("exclusive_access") {
     public_deps += [ "//chrome/browser:browser_public_dependencies" ]
     deps += [
       "//chrome/browser:browser_process",
+      "//chrome/browser/ui:browser_command_controller",
       "//chrome/browser/ui/blocked_content",
+      "//chrome/browser/ui/bookmarks",
     ]
   }
 }
@@ -91,11 +93,17 @@ if (!is_android) {
     public_deps = [
       ":exclusive_access",
       "//chrome/browser/ui/browser_window",
-      "//chrome/test:test_support",
-      "//chrome/test:test_support_ui",
+      "//chrome/test/base:in_process_browser_test",
+      "//chrome/test/base:ui_test_utils",
       "//content/test:test_support",
     ]
-    deps = [ "//chrome/browser/ui/views/exclusive_access" ]
+    deps = [
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui/browser_web_contents_delegate",
+      "//chrome/browser/ui/views/exclusive_access",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+    ]
     if (!is_chromeos) {
       public_deps += [ "//chrome/browser:fullscreen" ]
     }
@@ -111,6 +119,7 @@ if (!is_android) {
     ]
     deps = [
       ":test_support",
+      "//chrome/test/base:chrome_render_view_host_test_harness",
       "//components/fullscreen_control",
     ]
   }
@@ -127,8 +136,13 @@ if (!is_android) {
     deps = [
       ":test_support",
       "//chrome/browser/content_settings:content_settings_factory",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/test/base:chrome_test_path_utils",
       "//components/content_settings/core/browser",
+      "//net:test_support",
       "//ui/base:ozone_buildflags",
     ]
     if (use_ozone) {
@@ -149,13 +163,23 @@ if (!is_android) {
         ":test_support",
         "//chrome/browser/content_settings:content_settings_factory",
         "//chrome/browser/preloading:test_support",
+        "//chrome/browser/ui:browser_commands",
+        "//chrome/browser/ui:browser_window_header",
         "//chrome/browser/ui:test_support",
+        "//chrome/browser/ui/browser_web_contents_delegate",
+        "//chrome/browser/ui/browser_window",
+        "//chrome/browser/ui/browser_window:create_browser_window",
         "//chrome/browser/ui/fullscreen",
         "//chrome/browser/ui/test:test_support",
+        "//chrome/browser/ui/web_applications/test:test_support_ui",
         "//chrome/browser/ui/web_modal:browser_window_modal_dialog_delegate",
         "//chrome/browser/web_applications:web_applications_test_support",
+        "//chrome/test/base:chrome_test_path_utils",
+        "//chrome/test/base:interactive_test_utils",
         "//components/blocked_content",
         "//components/metrics:content",
+        "//components/permissions:test_support",
+        "//net:test_support",
         "//ui/display:test_support",
       ]
       if (use_ozone) {

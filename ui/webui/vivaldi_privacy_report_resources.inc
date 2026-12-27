@@ -7,11 +7,13 @@ void CreatePrivacyReportUIAssets(content::WebUIDataSource* html_source) {
   html_source->AddResourcePath("img/bandwidth_saved.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_BANDWIDTH_SAVED);
   html_source->AddResourcePath("img/bandwidth_saved_darkmode.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_BANDWIDTH_SAVED_DARKMODE);
   html_source->AddResourcePath("img/chevron-down.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_DOWN);
+  html_source->AddResourcePath("img/chevron-down-darkmode.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_DOWN_DARKMODE);
   html_source->AddResourcePath("img/chevron-left.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_LEFT);
   html_source->AddResourcePath("img/chevron-left-darkmode.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_LEFT_DARKMODE);
   html_source->AddResourcePath("img/close.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CLOSE);
   html_source->AddResourcePath("img/close-darkmode.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CLOSE_DARKMODE);
   html_source->AddResourcePath("img/chevron-up.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_UP);
+  html_source->AddResourcePath("img/chevron-up-darkmode.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_UP_DARKMODE);
   html_source->AddResourcePath("img/report_icon_disabled.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_REPORT_ICON_DISABLED);
   html_source->AddResourcePath("img/report_icon_full.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_REPORT_ICON_FULL);
   html_source->AddResourcePath("img/report_icon_half.svg", IDR_VIVALDI_PRIVACY_REPORT_IMG_REPORT_ICON_HALF);

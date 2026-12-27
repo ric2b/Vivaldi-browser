@@ -18,14 +18,12 @@
 <translation id="1588438908519853928">Uobičajeno</translation>
 <translation id="159359590073980872">Predmemorija slike</translation>
 <translation id="1601560923496285236">Primijeni</translation>
-<translation id="1603914832182249871">(Privatno)</translation>
 <translation id="1627276047960621195">Deskriptori datoteke</translation>
 <translation id="1708338024780164500">(Neaktivno)</translation>
 <translation id="1723824996674794290">&amp;Novi prozor</translation>
 <translation id="1729533290416704613">Upravlja i time koja se stranica prikazuje prilikom pretraživanja putem višenamjenskog okvira.</translation>
 <translation id="174123615272205933">Prilagođeno</translation>
 <translation id="1744108098763830590">Pozadinska stranica</translation>
-<translation id="176587472219019965">&amp;Novi prozor</translation>
 <translation id="1886996562706621347">Dopusti web-lokacijama traženje dopuštenja da postanu zadani rukovatelji za protokole (preporučeno)</translation>
 <translation id="1921584744613111023"><ph name="DPI" /> dpi</translation>
 <translation id="2019718679933488176">&amp;Otvori zvučni zapis na novoj kartici</translation>
@@ -38,17 +36,14 @@
 <translation id="2301382460326681002">Korijenski direktorij proširenja nije važeći.</translation>
 <translation id="2322193970951063277">Zaglavlja i podnožja</translation>
 <translation id="2326931316514688470">&amp;Ponovo učitaj aplikaciju</translation>
-<translation id="2327492829706409234">Omogući aplikaciju</translation>
 <translation id="2348176352564285430">Aplikacija: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Odaberi direktorij proširenja.</translation>
 <translation id="2439110203301358333">Drugi program na vašem računalu dodao je proširenje koje može promijeniti način na koji radi Vivaldi.</translation>
 <translation id="2445081178310039857">Obavezan je korijenski direktorij proširenja.</translation>
 <translation id="2553440850688409052">Sakrij ovaj dodatak</translation>
 <translation id="26224892172169984">Ne dopusti nijednoj web-lokaciji rukovanje protokolima</translation>
-<translation id="2678063897982469759">Ponovo omogući</translation>
 <translation id="2721037002783622288">&amp;Traži sliku uz <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2785873697295365461">Deskriptori datoteke</translation>
-<translation id="2850541429955027218">Dodaj temu</translation>
 <translation id="2902127500170292085">Proširenje <ph name="EXTENSION_NAME" /> nije uspostavilo komunikaciju s tim pisačem. Provjerite je li pisač priključen i pokušajte ponovo.</translation>
 <translation id="2931157624143513983">Prilagodi području ispisa</translation>
 <translation id="2932883381142163287">Prijavi zloupotrebu</translation>
@@ -73,9 +68,6 @@
 <translation id="3683524264665795342">Zahtjev aplikacije <ph name="APP_NAME" /> za dijeljenje zaslona</translation>
 <translation id="3838085852053358637">Učitavanje proširenja nije uspjelo</translation>
 <translation id="385051799172605136">Natrag</translation>
-<translation id="3905761538810670789">Popravi aplikaciju</translation>
-<translation id="3908501907586732282">Omogući proširenje</translation>
-<translation id="3927932062596804919">Odbij</translation>
 <translation id="3936390757709632190">&amp;Otvori audio na novoj kartici</translation>
 <translation id="3948116654032448504">&amp;Traži sliku uz <ph name="SEARCH_ENGINE" /></translation>
 <translation id="3979395879372752341">Dodan je novi nastavak (<ph name="EXTENSION_NAME" />)</translation>
@@ -87,6 +79,7 @@
 <translation id="4100839878934973028">Drugi program na vašem računalu dodao je aplikaciju koja može promijeniti način na koji radi Vivaldi.</translation>
 <translation id="4109898769411476438">Prije uvoza zatvorite preglednik</translation>
 <translation id="4131410914670010031">Crno-bijelo</translation>
+<translation id="4200983522494130825">Nova &amp;kartica</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" /> K (<ph name="NUM_KILOBYTES_LIVE" /> K izravno)</translation>
 <translation id="4345587454538109430">Konfiguracija...</translation>
 <translation id="4348766275249686434">Prikupite pogreške</translation>
@@ -94,12 +87,10 @@
 <translation id="4595560905247879544">Aplikacije i proširenja može mijenjati samo voditelj (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Proširenje je promijenilo stranicu koja se prikazuje kada otvorite novu karticu.</translation>
 <translation id="4643612240819915418">&amp;Otvori videozapis na novoj kartici</translation>
-<translation id="4644205769234414680">Dopusti u anonimnom</translation>
 <translation id="4654801841330730814">Sve</translation>
 <translation id="4677772697204437347">Memorija grafičkog procesora</translation>
 <translation id="488785315393301722">Pokaži pojedinosti</translation>
 <translation id="4912643508233590958">Buđenja iz stanja mirovanja</translation>
-<translation id="5027562294707732951">Dodaj proširenje</translation>
 <translation id="5039804452771397117">Dopusti</translation>
 <translation id="5154108062446123722">Napredne postavke za <ph name="PRINTING_DESTINATION" /></translation>
 <translation id="5233231016133573565">ID procesa</translation>
@@ -109,7 +100,6 @@
 <translation id="5362741141255528695">Odaberite datoteku s osobnim ključem.</translation>
 <translation id="5425042808445046667">Nastavi preuzimanje</translation>
 <translation id="5431318178759467895">Boja</translation>
-<translation id="5485102783864353244">Dodaj aplikaciju</translation>
 <translation id="5542132724887566711">Profil</translation>
 <translation id="5556459405103347317">Ponovno učitaj</translation>
 <translation id="5575473780076478375">Anonimno proširenje: <ph name="EXTENSION_NAME" /></translation>
@@ -190,6 +180,5 @@ Ključnu datoteku čuvajte na sigurnom mjestu. Trebat će vam za stvaranje novih
 <translation id="8973557916016709913">Onemogući kontrolu povećanja</translation>
 <translation id="9003647077635673607">Dopusti na svim web mjestima</translation>
 <translation id="9215293857209265904">Dodano je proširenje "<ph name="EXTENSION_NAME" />"</translation>
-<translation id="93766956588638423">Popravi proširenje</translation>
 <translation id="998747458861718449">P&amp;rovjeri</translation>
 </translationbundle>

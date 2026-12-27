@@ -4,21 +4,20 @@
 #define EXTRAPARTS_VIVALDI_SILENT_EXTENSION_INSTALLER_H
 
 #include "chrome/browser/extensions/extension_service.h"
-#include "chrome/browser/extensions/webstore_install_with_prompt.h"
+#include "chrome/browser/extensions/webstore_standalone_installer.h"
+#include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_system.h"
+#include "extensions/browser/webstore_installer.h"
 
 namespace vivaldi {
 
-class SilentWebstoreInstaller : public extensions::WebstoreInstallWithPrompt {
+class SilentWebstoreInstaller : public extensions::WebstoreStandaloneInstaller {
  public:
-  using WebstoreInstallWithPrompt::WebstoreInstallWithPrompt;
-
   static void Install(const std::string& id,
                       Profile* profile,
                       Callback callback) {
     scoped_refptr<SilentWebstoreInstaller> installer =
-        new SilentWebstoreInstaller(id, profile, gfx::NativeWindow(),
-                                    std::move(callback));
+        new SilentWebstoreInstaller(id, profile, std::move(callback));
     installer->BeginInstall();
   }
 
@@ -47,8 +46,21 @@ class SilentWebstoreInstaller : public extensions::WebstoreInstallWithPrompt {
   }
 
  private:
+  SilentWebstoreInstaller(const std::string& id,
+                          Profile* profile,
+                          Callback callback)
+      : WebstoreStandaloneInstaller(id, profile, std::move(callback)),
+        dummy_web_contents_(content::WebContents::Create(
+            content::WebContents::CreateParams(profile))) {
+    dummy_web_contents_->SetOwnerLocationForDebug(FROM_HERE);
+    set_install_source(extensions::WebstoreInstaller::INSTALL_SOURCE_OTHER);
+  }
   ~SilentWebstoreInstaller() override = default;
 
+  bool CheckRequestorAlive() const override { return true; }
+  content::WebContents* GetWebContents() const override {
+    return dummy_web_contents_.get();
+  }
   std::unique_ptr<extensions::InstallPromptData> CreateInstallPrompt()
       const override {
     return nullptr;
@@ -61,7 +73,7 @@ class SilentWebstoreInstaller : public extensions::WebstoreInstallWithPrompt {
       extensions::ExtensionSystem* system =
           extensions::ExtensionSystem::Get(profile());
       if (!system || !system->extension_service()) {
-        extensions::WebstoreInstallWithPrompt::CompleteInstall(result, error);
+        extensions::WebstoreStandaloneInstaller::CompleteInstall(result, error);
         return;
       }
 
@@ -69,8 +81,10 @@ class SilentWebstoreInstaller : public extensions::WebstoreInstallWithPrompt {
       SetExtensionEnabled(id(), false /* disable */, profile());
     }
 
-    extensions::WebstoreInstallWithPrompt::CompleteInstall(result, error);
+    extensions::WebstoreStandaloneInstaller::CompleteInstall(result, error);
   }
+
+  std::unique_ptr<content::WebContents> dummy_web_contents_;
 };
 
 }  // namespace vivaldi

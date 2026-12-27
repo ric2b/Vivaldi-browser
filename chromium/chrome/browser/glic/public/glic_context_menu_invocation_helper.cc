@@ -12,14 +12,16 @@
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/glic_passkeys.h"
 #include "chrome/browser/profiles/profile.h"
-#if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
-#endif
 #include "chrome/grit/generated_resources.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "ui/base/l10n/l10n_util.h"
+
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/glic/glic_selection_observer.h"
+#include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
+#endif
 
 namespace glic {
 
@@ -76,9 +78,29 @@ void GlicContextMenuInvocationHelper::HandleContextualMenuClick(
 
       options.additional_context = glic::AdditionalTabContext(
           std::move(context), rfh_id, glic::PolicyCheck::kClipboard);
-      options.fre_override = glic::mojom::FreOverride::kTrustFirstClick;
+      options.fre_override =
+          features::kGlicTextSelectionContextMenuMessageFirstFre.Get()
+              ? glic::mojom::FreOverride::kTrustFirstInline
+              : glic::mojom::FreOverride::kTrustFirstClick;
 
-      glic_service->Invoke(std::move(options));
+#if !BUILDFLAG(IS_ANDROID)
+      if (auto* observer = GlicSelectionObserver::From(tab)) {
+        observer->UpdateSelectionStateFromContextMenu(
+            std::u16string(trimmed_selection));
+      }
+#endif
+
+      if (features::kGlicTextSelectionContextMenuAutoSubmit.Get()) {
+        // The selection itself is sent as additional context, so the prompt
+        // only provides the accompanying user message.
+        options.prompts.push_back(l10n_util::GetStringUTF8(
+            IDS_GLIC_SELECTION_AUTO_SEND_PROMPT_TELL_ME));
+        glic_service->InvokeWithAutoSubmit(
+            glic::InvokeWithAutoSubmitPasskeyProvider::GetPassKey(),
+            std::move(options));
+      } else {
+        glic_service->Invoke(std::move(options));
+      }
       return;
     }
 

@@ -145,6 +145,11 @@ class StartupTracingTest(unittest.TestCase):
     if not self.possible_browser:
       raise Exception('No browser found, cannot continue test.')
     self.browser_options = finder_options.browser_options
+    # TODO(crbug.com/452061489): Fix tests that fail when the WebUI
+    # Omnibox is enabled and then remove this.
+    self.browser_options.AppendExtraBrowserArgs([
+        '--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup',
+    ])
     self.config = tracing_config.TracingConfig()
     self.config.enable_chrome_trace = True
 
@@ -189,7 +194,17 @@ class StartupTracingTest(unittest.TestCase):
   @decorators.Isolated
   @decorators.Disabled('chromeos')  # https://crbug.com/920454
   @decorators.Disabled('win')  # https://crbug.com/957831
+  @decorators.Disabled('linux')  # https://crbug.com/540795572
+  @decorators.Disabled('mac')  # https://crbug.com/553908488
   def testRestartBrowserWhileTracing(self):
+    # Increase trace buffer capacity to prevent overrun across 4 browser
+    # restarts. On macOS, each startup with default categories ('*') emits
+    # ~50-65 MB of trace events due to CoreAnimation/GPU compositing, Mach IPC,
+    # and native UI overheads (compared to ~35-45 MB on Linux). Across 4
+    # consecutive restarts, macOS trace volume reaches ~200-260 MB, exceeding
+    # the default 200 MiB ring buffer limit. Allocating 400 MB (100 MB per
+    # instance) provides ample headroom across all 4 restarts.
+    self.config.chrome_trace_config.SetTraceBufferSizeInKb(400000)
     expected_markers = ['trace-event-%i' % i for i in range(4)]
     self.tracing_controller.StartTracing(self.config)
     try:

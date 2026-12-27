@@ -1,5 +1,7 @@
 # Copyright (c) 2015-2017 Vivaldi Technologies AS. All rights reserved
 
+import("//components/guest_view/buildflags/buildflags.gni")
+import("//extensions/buildflags/buildflags.gni")
 import("//vivaldi/testing/testing.gni")
 
 if (!is_ios) {
@@ -66,6 +68,12 @@ if (!is_ios) {
   update_template_instance(
       "//third_party/blink/renderer/bindings/modules/v8:v8") {
     deps += [ "//services/webnn/public/cpp:buildflags" ]
+  }
+
+  if (enable_guest_view && enable_extensions) {
+    update_target("//extensions/browser:browser_sources") {
+      deps += [ "//vivaldi/components/ext_data" ]
+    }
   }
 }
 

@@ -186,18 +186,6 @@ group("make_platform_generated") {
   ]
 }
 
-rust_static_library("font_format_check") {
-  allow_unsafe = true  # Needed for FFI that underpins the `cxx` crate.
-  crate_root = "fonts/opentype/format_check.rs"
-  sources = [ crate_root ]
-  cxx_bindings = [ crate_root ]
-  deps = [
-    "//third_party/rust/font_types/v0_12:lib",
-    "//third_party/rust/read_fonts/v0_41:lib",
-    "//third_party/rust/skrifa/v0_44:lib",
-  ]
-}
-
 rust_static_library("rustfft_ffi") {
   allow_unsafe = true  # Needed for FFI that underpins the `cxx` crate.
   crate_root = "audio/rustfft_ffi.rs"
@@ -265,6 +253,7 @@ group("blink_platform_public_deps") {
     "//third_party/boringssl",
     "//third_party/libwebp",
     "//third_party/ots",
+    "//third_party/woff2:woff2_dec",
     "//ui/gfx/animation/keyframe",
     "//url",
     "//v8",
@@ -446,7 +435,6 @@ component("platform") {
     "audio/media_multi_channel_resampler.h",
     "audio/panner.cc",
     "audio/panner.h",
-    "audio/pffft/fft_frame_pffft.cc",
     "audio/push_pull_fifo.cc",
     "audio/push_pull_fifo.h",
     "audio/reverb.cc",
@@ -457,12 +445,8 @@ component("platform") {
     "audio/reverb_convolver.h",
     "audio/reverb_convolver_stage.cc",
     "audio/reverb_convolver_stage.h",
-    "audio/reverb_input_buffer.cc",
-    "audio/reverb_input_buffer.h",
     "audio/simple_fft_convolver.cc",
     "audio/simple_fft_convolver.h",
-    "audio/sinc_resampler.cc",
-    "audio/sinc_resampler.h",
     "audio/stereo_panner.cc",
     "audio/stereo_panner.h",
     "audio/up_sampler.cc",
@@ -729,6 +713,8 @@ component("platform") {
     "fonts/generic_font_family_settings.cc",
     "fonts/generic_font_family_settings.h",
     "fonts/glyph_metrics_map.h",
+    "fonts/ift/ift_patcher.cc",
+    "fonts/ift/ift_patcher.h",
     "fonts/opentype/color_table_lookup.cc",
     "fonts/opentype/color_table_lookup.h",
     "fonts/opentype/font_format_check.cc",
@@ -988,6 +974,7 @@ component("platform") {
     "graphics/deferred_image_decoder.cc",
     "graphics/deferred_image_decoder.h",
     "graphics/dom_node_id.h",
+    "graphics/dom_node_id_traits.h",
     "graphics/draw_looper_builder.cc",
     "graphics/draw_looper_builder.h",
     "graphics/exported_canvas_resource.cc",
@@ -1077,10 +1064,8 @@ component("platform") {
     "graphics/gpu/webgpu_mailbox_buffer.h",
     "graphics/gpu/webgpu_mailbox_texture.cc",
     "graphics/gpu/webgpu_mailbox_texture.h",
-    "graphics/gpu/webgpu_shared_image_wrapper.cc",
-    "graphics/gpu/webgpu_shared_image_wrapper.h",
-    "graphics/gpu/webgpu_shared_image_wrapper_cache.cc",
-    "graphics/gpu/webgpu_shared_image_wrapper_cache.h",
+    "graphics/gpu/webgpu_shared_image_cache.cc",
+    "graphics/gpu/webgpu_shared_image_cache.h",
     "graphics/gpu/webgpu_swap_buffer_provider.cc",
     "graphics/gpu/webgpu_swap_buffer_provider.h",
     "graphics/gpu/webgpu_texture_alpha_clearer.cc",
@@ -1456,7 +1441,6 @@ component("platform") {
     "peerconnection/rtc_rtp_source.h",
     "peerconnection/rtc_rtp_transceiver_platform.cc",
     "peerconnection/rtc_rtp_transceiver_platform.h",
-    "peerconnection/rtc_scoped_refptr_cross_thread_copier.h",
     "peerconnection/rtc_session_description_platform.cc",
     "peerconnection/rtc_session_description_platform.h",
     "peerconnection/rtc_session_description_request.h",
@@ -1505,6 +1489,8 @@ component("platform") {
     "region_capture_crop_id.h",
     "resolution_units.h",
     "restriction_target_id.h",
+    "runtime_enabled_feature_checks.cc",
+    "runtime_enabled_feature_checks.h",
     "search_engine_utils.cc",
     "search_engine_utils.h",
     "sparse_vector.h",
@@ -1569,10 +1555,7 @@ component("platform") {
     "text/text_encoding_detector.h",
     "text/text_justify.h",
     "text/text_run.h",
-    "text/truncation.h",
     "text/unicode_bidi.h",
-    "text/unicode_range.cc",
-    "text/unicode_range.h",
     "text/unicode_utilities.cc",
     "text/unicode_utilities.h",
     "text/web_entities.cc",
@@ -1584,6 +1567,8 @@ component("platform") {
     "text/writing_mode_utils.h",
     "theme/web_theme_engine_conversions.cc",
     "theme/web_theme_engine_conversions.h",
+    "theme/web_theme_engine_default.cc",
+    "theme/web_theme_engine_default.h",
     "theme/web_theme_engine_helper.cc",
     "theme/web_theme_engine_helper.h",
     "timer.cc",
@@ -1741,7 +1726,6 @@ component("platform") {
 
   if (is_mac) {
     sources += [
-      "audio/mac/fft_frame_mac.cc",
       "audio/mac/vector_math_mac.h",
       "fonts/mac/attributed_string_type_converter.h",
       "fonts/mac/attributed_string_type_converter.mm",
@@ -1811,6 +1795,8 @@ component("platform") {
     ":allow_discouraged_type",
     ":blink_platform_public_deps",
     ":platform_export",
+    "//build/rust/crubit",
+    "//components/language_detection/core",
     "//gpu/command_buffer/client:raster_interface",
     "//media/capture:capture_lib",
     "//mojo/public/cpp/base",
@@ -1828,7 +1814,6 @@ component("platform") {
     "//third_party/blink/renderer/platform/scheduler",
     "//third_party/dawn/include/dawn:cpp_headers",
     "//third_party/fdlibm",
-    "//third_party/pffft",
     "//ui/base",
     "//ui/base:ui_data_pack",
     "//ui/base/cursor",
@@ -1837,8 +1822,9 @@ component("platform") {
     "//ui/native_theme/features",
   ]
   deps = [
-    ":font_format_check",
     ":rustfft_ffi",
+    "fonts:font_format_bindings",
+    "fonts:ift_patcher_bindings",
     "//base:base_static",
     "//base/allocator:buildflags",
     "//build:chromecast_buildflags",
@@ -1848,7 +1834,6 @@ component("platform") {
     "//components/language_detection/content/common",
     "//components/language_detection/content/common:common_blink",
     "//components/language_detection/content/renderer",
-    "//components/language_detection/core",
     "//components/paint_preview/common",
     "//components/search_engines:search_engine_utils",
     "//components/translate/core/language_detection",
@@ -1883,6 +1868,7 @@ component("platform") {
     "//third_party/highway:libhwy",
     "//third_party/icu",
     "//third_party/libgav1:libgav1_parser",
+    "//third_party/libgav1:libgav1_utils_constants",
     "//third_party/libyuv",
     "//third_party/one_euro_filter",
     "//third_party/webrtc_overrides:webrtc_component",
@@ -1918,11 +1904,6 @@ component("platform") {
     sources += [
       "theme/web_theme_engine_android.cc",
       "theme/web_theme_engine_android.h",
-    ]
-  } else {
-    sources += [
-      "theme/web_theme_engine_default.cc",
-      "theme/web_theme_engine_default.h",
     ]
   }
 
@@ -2007,11 +1988,6 @@ component("platform") {
   if (current_cpu == "arm64" || current_cpu == "arm64e" ||
       current_cpu == "arm") {
     sources += [ "audio/cpu/arm/delay_neon.cc" ]
-  }
-
-  if (!is_mac) {
-    include_dirs += [ "//third_party/pffft/src" ]
-    deps += [ "//third_party/pffft" ]
   }
 
   if (rtc_use_h265) {
@@ -2233,6 +2209,7 @@ source_set("blink_platform_unittests_sources") {
     "audio/audio_destination_test.cc",
     "audio/audio_destination_uma_reporter_test.cc",
     "audio/audio_frame_stats_accumulator_test.cc",
+    "audio/audio_utilities_test.cc",
     "audio/biquad_test.cc",
     "audio/denormal_disabler_test.cc",
     "audio/direct_convolver_test.cc",
@@ -2240,6 +2217,8 @@ source_set("blink_platform_unittests_sources") {
     "audio/fft_frame_test.cc",
     "audio/push_pull_fifo_multithread_test.cc",
     "audio/push_pull_fifo_test.cc",
+    "audio/reverb_convolver_test.cc",
+    "audio/stereo_panner_test.cc",
     "audio/up_sampler_test.cc",
     "audio/vector_math_test.cc",
     "bindings/parkable_string_test.cc",
@@ -2266,6 +2245,7 @@ source_set("blink_platform_unittests_sources") {
     "fonts/font_test.cc",
     "fonts/font_test_utilities.cc",
     "fonts/generic_font_family_settings_test.cc",
+    "fonts/ift/ift_patcher_test.cc",
     "fonts/opentype/color_table_lookup_test.cc",
     "fonts/opentype/font_format_check_test.cc",
     "fonts/opentype/font_settings_test.cc",
@@ -2326,6 +2306,7 @@ source_set("blink_platform_unittests_sources") {
     "graphics/dark_mode_lab_color_space_test.cc",
     "graphics/decoding_image_generator_test.cc",
     "graphics/deferred_image_decoder_test_wo_platform.cc",
+    "graphics/dom_node_id_traits_test.cc",
     "graphics/filters/fe_composite_test.cc",
     "graphics/filters/fe_turbulence_test.cc",
     "graphics/filters/image_filter_builder_test.cc",
@@ -2334,7 +2315,7 @@ source_set("blink_platform_unittests_sources") {
     "graphics/gpu/webgl_image_conversion_test.cc",
     "graphics/gpu/webgpu_native_test_support.cc",
     "graphics/gpu/webgpu_native_test_support.h",
-    "graphics/gpu/webgpu_shared_image_wrapper_cache_test.cc",
+    "graphics/gpu/webgpu_shared_image_cache_test.cc",
     "graphics/graphics_context_test.cc",
     "graphics/paint/cull_rect_test.cc",
     "graphics/paint/display_item_raster_invalidator_test.cc",
@@ -2806,7 +2787,7 @@ source_set("blink_image_decoder_fuzzer_test_support") {
   ]
   deps = [ ":platform" ]
   if (enable_jxl_decoder) {
-    deps += [ "//third_party/rust/jxl/v0_4/wrapper:jxl_rs" ]
+    deps += [ "//third_party/rust/jxl/v0_7/wrapper:jxl_rs" ]
   }
 }
 
@@ -2914,12 +2895,6 @@ if (enable_dav1d_decoder) {
       ":platform",
     ]
     seed_corpuses = [ "//third_party/blink/web_tests/images/resources/avif" ]
-    libfuzzer_options = [
-      # Large AVIF images can take a while to decode under ASAN (especially when
-      # they are fuzzer generated). The default timeout is 25 seconds.
-      "timeout_per_input=50",
-    ]
-    centipede_options = libfuzzer_options
     additional_configs = [ "//third_party/blink/renderer:inside_blink" ]
   }
 }
@@ -2931,15 +2906,10 @@ if (enable_jxl_decoder) {
     deps = [
       ":blink_image_decoder_fuzzer_test_support",
       ":platform",
-      "//third_party/rust/jxl/v0_4/wrapper:jxl_rs",
+      "//third_party/rust/jxl/v0_7/wrapper:jxl_rs",
     ]
     seed_corpuses =
         [ "//third_party/blink/web_tests/external/wpt/jpegxl/resources" ]
-    libfuzzer_options = [
-      # Large JXL images can take a while to decode under ASAN (especially when
-      # they are fuzzer generated). The default timeout is 25 seconds.
-      "timeout_per_input=50",
-    ]
     additional_configs = [ "//third_party/blink/renderer:inside_blink" ]
   }
 }
@@ -2997,17 +2967,6 @@ blink_fuzzer_test("blink_jpeg_decoder_fuzzer") {
 
 blink_fuzzer_test("blink_bmp_decoder_fuzzer") {
   sources = [ "image-decoders/bmp/bmp_image_decoder_fuzzer.cc" ]
-  deps = [
-    ":blink_image_decoder_fuzzer_test_support",
-    ":platform",
-  ]
-  seed_corpuses = [ "//third_party/blink/web_tests/images/bmp-suite/good" ]
-
-  additional_configs = [ "//third_party/blink/renderer:inside_blink" ]
-}
-
-blink_fuzzer_test("blink_bmp_rust_decoder_fuzzer") {
-  sources = [ "image-decoders/bmp/bmp_rust_image_decoder_fuzzer.cc" ]
   deps = [
     ":blink_image_decoder_fuzzer_test_support",
     ":platform",
@@ -3090,10 +3049,12 @@ blink_fuzzer_test("blink_storage_key_fuzzer") {
 # Fuzzer template for blink::TextCodec.
 template("blink_text_codec_fuzzer") {
   forward_variables_from(invoker, "*")
+
   config(target_name + "_config") {
     defines = [ "$target_name" ]
   }
   name = target_name
+
   blink_fuzzer_test("blink_text_codec_" + name + "_fuzzer") {
     sources = [ "text_codec_fuzzer.cc" ]
     deps = [ ":platform" ]
@@ -3130,6 +3091,7 @@ source_set("unit_tests") {
     "graphics/gpu/drawing_buffer_software_rendering_test.cc",
     "graphics/image_decoding_store_test.cc",
     "graphics/image_frame_generator_test.cc",
+    "graphics/memory_managed_paint_recorder_test.cc",
     "graphics/offscreen_canvas_placeholder_test.cc",
     "graphics/paint_worklet_paint_dispatcher_test.cc",
     "graphics/scoped_raster_timer_test.cc",

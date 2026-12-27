@@ -101,12 +101,35 @@ void ToolbarUIService::OnFocusRequested(mojom::FocusRequestTarget target) {
   }
 }
 
+void ToolbarUIService::ShowSplitTabsContextMenu() {
+  for (const auto& observer : observers_) {
+    observer->ShowSplitTabsContextMenu();
+  }
+}
+
 void ToolbarUIService::ShowContextMenu(
     toolbar_ui_api::mojom::ContextMenuType menu_type,
     const gfx::RectF& bounds_in_css_pixels,
-    ui::mojom::MenuSourceType source) {
+    ui::mojom::MenuSourceType source,
+    std::optional<uint32_t> show_menu_token) {
   if (delegate_) {
-    delegate_->HandleContextMenu(menu_type, bounds_in_css_pixels, source);
+    delegate_->HandleContextMenu(menu_type, bounds_in_css_pixels, source,
+                                 show_menu_token);
+  }
+}
+
+void ToolbarUIService::ShowOverflowMenu(
+    std::vector<toolbar_ui_api::mojom::OverflowMenuItemPtr> controls,
+    const gfx::RectF& bounds_in_css_pixels,
+    ui::mojom::MenuSourceType source,
+    ShowOverflowMenuCallback callback) {
+  if (delegate_) {
+    delegate_->ShowOverflowMenu(std::move(controls), bounds_in_css_pixels,
+                                source, std::move(callback));
+  } else {
+    std::move(callback).Run(base::unexpected(mojo_base::mojom::Error::New(
+        mojo_base::mojom::Code::kFailedPrecondition,
+        "ToolbarUIService: null delegate_ for ShowOverflowMenu")));
   }
 }
 
@@ -130,15 +153,31 @@ void ToolbarUIService::OnPageInitialized() {
 
 void ToolbarUIService::ShowContentSettingsBubble(
     ::toolbar_ui_api::mojom::ContentSettingImageType type,
+    bool is_pointer_interaction,
     ShowContentSettingsBubbleCallback callback) {
   if (delegate_) {
-    delegate_->ShowContentSettingsBubble(type, std::move(callback));
+    delegate_->ShowContentSettingsBubble(type, is_pointer_interaction,
+                                         std::move(callback));
   } else {
     std::move(callback).Run(base::unexpected(
         Error::New(Code::kFailedPrecondition,
                    base::StringPrintf("ToolbarUIService: cannot create bubble "
                                       "without delegate_ for type: %d",
                                       static_cast<int32_t>(type)))));
+  }
+}
+
+void ToolbarUIService::OnContentSettingImagePointerDown(
+    ::toolbar_ui_api::mojom::ContentSettingImageType type) {
+  if (delegate_) {
+    delegate_->OnContentSettingImagePointerDown(type);
+  }
+}
+
+void ToolbarUIService::OnPageActionPointerDown(
+    ::toolbar_ui_api::mojom::PageActionId action_id) {
+  if (delegate_) {
+    delegate_->OnPageActionPointerDown(action_id);
   }
 }
 
@@ -160,9 +199,11 @@ void ToolbarUIService::OnPageActionClick(
 
 void ToolbarUIService::OnPageActionChipShowingChanged(
     ::toolbar_ui_api::mojom::PageActionId action_id,
+    bool is_showing,
     OnPageActionChipShowingChangedCallback callback) {
   if (delegate_) {
-    delegate_->OnPageActionChipShowingChanged(action_id, std::move(callback));
+    delegate_->OnPageActionChipShowingChanged(action_id, is_showing,
+                                              std::move(callback));
   } else {
     std::move(callback).Run(base::unexpected(Error::New(
         Code::kFailedPrecondition,
@@ -216,17 +257,19 @@ void ToolbarUIService::MoveExtensionActionBy(const std::string& extension_id,
 }
 
 void ToolbarUIService::OnLhsChipMousePressed(
-    toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
+    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
+    bool is_middle_click) {
   if (delegate_) {
-    delegate_->OnLhsChipMousePressed(identifier);
+    delegate_->OnLhsChipMousePressed(identifier, is_middle_click);
   }
 }
 
 void ToolbarUIService::OnLhsChipClicked(
     toolbar_ui_api::mojom::LhsChipIdentifier identifier,
-    bool is_mouse_interaction) {
+    bool is_mouse_interaction,
+    uint32_t state_token) {
   if (delegate_) {
-    delegate_->OnLhsChipClicked(identifier, is_mouse_interaction);
+    delegate_->OnLhsChipClicked(identifier, is_mouse_interaction, state_token);
   }
 }
 
@@ -278,20 +321,33 @@ void ToolbarUIService::OnHomeButtonDropFile(const gfx::PointF& drop_position) {
   }
 }
 
+void ToolbarUIService::OnHomeButtonDropText(const std::string& text) {
+  if (delegate_) {
+    delegate_->OnHomeButtonDropText(text);
+  }
+}
+
 void ToolbarUIService::OnToolbarDropFile(const gfx::PointF& drop_position) {
   if (delegate_) {
     delegate_->OnToolbarDropFile(drop_position);
   }
 }
 
-void ToolbarUIService::ShowAvatarMenu(ShowAvatarMenuCallback callback) {
+void ToolbarUIService::ShowAvatarMenu(bool is_pointer_interaction,
+                                      ShowAvatarMenuCallback callback) {
   if (delegate_) {
-    delegate_->ShowAvatarMenu();
+    delegate_->ShowAvatarMenu(is_pointer_interaction);
     std::move(callback).Run({});
   } else {
     std::move(callback).Run(base::unexpected(Error::New(
         Code::kFailedPrecondition,
         "ToolbarUIService: cannot show avatar menu without delegate_")));
+  }
+}
+
+void ToolbarUIService::OnAvatarButtonMousePressed() {
+  if (delegate_) {
+    delegate_->OnAvatarButtonMousePressed();
   }
 }
 
@@ -341,9 +397,17 @@ void ToolbarUIService::OnAppMenuFocusChanged(bool focused) {
   }
 }
 
-void ToolbarUIService::ExecuteExtensionAction(const std::string& extension_id) {
+void ToolbarUIService::ExecuteExtensionAction(const std::string& extension_id,
+                                              bool is_pointer_interaction) {
   if (delegate_) {
-    delegate_->ExecuteExtensionAction(extension_id);
+    delegate_->ExecuteExtensionAction(extension_id, is_pointer_interaction);
+  }
+}
+
+void ToolbarUIService::OnExtensionActionPointerDown(
+    const std::string& extension_id) {
+  if (delegate_) {
+    delegate_->OnExtensionActionPointerDown(extension_id);
   }
 }
 
@@ -366,6 +430,37 @@ void ToolbarUIService::AdjustOmniboxTextForCopy(
     std::move(callback).Run(base::unexpected(Error::New(
         Code::kFailedPrecondition,
         "ToolbarUIService: null delegate_ for AdjustOmniboxTextForCopy")));
+  }
+}
+
+void ToolbarUIService::OnPerformanceInterventionButtonClicked(
+    bool is_mouse_interaction) {
+  if (delegate_) {
+    delegate_->OnPerformanceInterventionButtonClicked(is_mouse_interaction);
+  }
+}
+
+void ToolbarUIService::OnPerformanceInterventionButtonMousePressed() {
+  if (delegate_) {
+    delegate_->OnPerformanceInterventionButtonMousePressed();
+  }
+}
+
+void ToolbarUIService::OnMediaButtonClicked(bool is_mouse_interaction) {
+  if (delegate_) {
+    delegate_->OnMediaButtonClicked(is_mouse_interaction);
+  }
+}
+
+void ToolbarUIService::OnMediaButtonMousePressed() {
+  if (delegate_) {
+    delegate_->OnMediaButtonMousePressed();
+  }
+}
+
+void ToolbarUIService::OnGlicButtonClicked() {
+  if (delegate_) {
+    delegate_->OnGlicButtonClicked();
   }
 }
 }  // namespace toolbar_ui_api

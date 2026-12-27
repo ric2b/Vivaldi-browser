@@ -4,6 +4,7 @@
 #define UI_VIVALDI_BROWSER_WINDOW_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,10 @@ namespace extensions {
 class Extension;
 class VivaldiRootDocumentHandler;
 }  // namespace extensions
+
+namespace web_modal {
+class WebContentsModalDialogManagerDelegate;
+}  // namespace web_modal
 
 namespace vivaldi {
 class InfoBarContainerWebProxy;
@@ -125,7 +130,6 @@ class VivaldiToolbarButtonProvider : public ToolbarButtonProvider {
   PinnedToolbarActions* GetPinnedToolbarActions() override;
   gfx::Size GetToolbarButtonSize() const override;
   views::BubbleAnchor GetDefaultExtensionDialogAnchor() override;
-  PageActionIconView* GetPageActionIconView(PageActionIconType type) override;
   page_actions::PageActionViewInterface* GetPageActionViewInterface(
       actions::ActionId action_id) override;
   AppMenuControl* GetAppMenuControl() override;
@@ -249,7 +253,11 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
 
   // Return the Vivaldi Window that shows the given Browser. Return null when
   // browser is null or is not held by a Vivaldi Window.
-  static VivaldiBrowserWindow* FromBrowser(const Browser* browser);
+  static VivaldiBrowserWindow* FromBrowser(
+      const BrowserWindowInterface* browser);
+
+  static web_modal::WebContentsModalDialogManagerDelegate*
+  ModalDialogDelegateFor(const Browser* browser);
 
   // Get the Vivaldi Window with the given id or null if such windows does not
   // exist or was closed.
@@ -266,7 +274,7 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
 
   // Use the id together with FromId() to store long-term references to the
   // window.
-  SessionID::id_type id() const { return browser()->session_id().id(); }
+  SessionID::id_type id() const { return browser()->GetSessionID().id(); }
 
   bool is_hidden() { return is_hidden_; }
 
@@ -291,13 +299,6 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
 
   // TODO(pettern): fix
   bool requested_alpha_enabled() { return false; }
-
-  void SetWindowState(ui::mojom::WindowShowState show_state) {
-    window_state_data_.state = show_state;
-  }
-  ui::mojom::WindowShowState GetWindowState() {
-    return window_state_data_.state;
-  }
 
   // Takes ownership of |browser|.
   void CreateWebContents(Browser* browser,
@@ -334,7 +335,9 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
 
   gfx::NativeView GetNativeView();
 
-  ui::AcceleratorProvider* GetAcceleratorProvider();
+  ui::AcceleratorProvider* GetAcceleratorProvider() override;
+
+  PinnedToolbarActions* GetPinnedToolbarActions() override;
 
   // View to pass to BubbleDialogDelegateView and its sublasses.
   views::View* GetBubbleDialogAnchor() const;
@@ -425,9 +428,7 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
   bool HandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) override;
   gfx::Size GetContentsSize() const override;
   void SetContentsSize(const gfx::Size& size) override {}
-  void UpdatePageActionIcon(PageActionIconType type) override;
   autofill::AutofillBubbleHandler* GetAutofillBubbleHandler() override;
-  void ExecutePageActionIconForTesting(PageActionIconType type) override {}
   void ShowEmojiPanel() override;
   bool IsTabStripEditable() const override;
   void DisableTabStripEditingForTesting() override {}
@@ -445,7 +446,7 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
   DownloadBubbleUIController* GetDownloadBubbleUIController() override;
   void ConfirmBrowserCloseWithPendingDownloads(
       int download_count,
-      UnloadController::DownloadCloseType dialog_type,
+      DownloadCloseType dialog_type,
       base::OnceCallback<void(bool)> callback) override;
   void VivaldiShowWebsiteSettingsAt(Profile* profile,
                                     content::WebContents* web_contents,
@@ -542,12 +543,14 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
   void UninstallExtensionViaDialog(const extensions::Extension* extension);
 
   // Called for mouse position updates, also in non-client areas, like titlebar
-  // and window borders. We avoid events from the outer corner areas to not
-  // conflict with window buttons.
+  // and window borders. |screen_point| is in screen coordinates, the same
+  // space as the window bounds in screen.
+  // We avoid events from the outer corner areas to not conflict with window
+  // buttons.
   // We avoid events when mouse drag turns into mouse movement - for drag
   // events the function does not report mouse in watched locations to
   // JS, but caches them.
-  void ReportMousePosition(const gfx::Point& local_point,
+  void ReportMousePosition(const gfx::Point& screen_point,
                            const bool is_dragging = false);
 
   // Returns current size in pixels of hot spot area based on window state.
@@ -752,7 +755,10 @@ class VivaldiBrowserWindow final : public views::WidgetObserver,
   extensions::vivaldi::window_private::MouseEdgeType
       last_reported_thin_edge_location_{
           extensions::vivaldi::window_private::MouseEdgeType::kNone};
-  gfx::Point last_seen_mouse_pos_;
+  // Last mouse position reported to ReportMousePosition(), in screen
+  // coordinates so that moving or resizing the window (e.g. leaving HTML5
+  // fullscreen) doesn't invalidate it. Empty until a first position arrives.
+  std::optional<gfx::Point> last_seen_mouse_pos_;
 
   // The icon family for the task bar and elsewhere.
   gfx::ImageFamily icon_family_;

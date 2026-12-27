@@ -45,6 +45,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include <android/multinetwork.h>
 
+#include "base/android/android_info.h"
 #include "net/dns/dns_platform_attempt_factory_android.h"
 #include "net/dns/mock_dns_platform_android_attempt_delegate.h"
 #endif
@@ -97,7 +98,7 @@ class MockHostResolverDnsTaskDelegate : public HostResolverDnsTask::Delegate {
                    single_transaction_results),
               (override));
   MOCK_METHOD(RequestPriority, priority, (), (const, override));
-  MOCK_METHOD(bool, IsHappyEyeballsV3Enabled, (), (const, override));
+  MOCK_METHOD(bool, ShouldSortTransactionsIndividually, (), (const, override));
   MOCK_METHOD(void,
               AddTransactionTimeQueued,
               (base::TimeDelta time_queued),
@@ -131,13 +132,9 @@ class HostResolverDnsTaskTest : public WithTaskEnvironment,
     resolve_context_ = std::make_unique<ResolveContext>(
         request_context_.get(), /*enable_caching=*/false);
     dns_client_ = DnsClient::CreateClient(/*net_log=*/nullptr);
-    DnsConfig config;
-    // The IP address doesn't matter; it's only necessary for SetSystemConfig to
-    // have an effect.
-    config.nameservers.emplace_back(IPAddress(192, 168, 1, 5), 53);
-    CHECK(dns_client_->SetSystemConfig(config));
+    dns_client_->SetSystemConfig(DnsConfig());
     // Allow non-DnsTransactionFactory::AttemptMode::kHttp attempts to be made.
-    dns_client_->SetInsecureEnabled(InsecureDnsMode::kEnabledBuiltIn,
+    dns_client_->SetInsecureEnabled(InsecureDnsMode::kEnabledPlatform,
                                     /*additional_types_enabled=*/true);
   }
 
@@ -547,6 +544,75 @@ TEST_F(HostResolverDnsTaskTest, HandlesIndividualTransactionSort) {
   constexpr static std::string_view kHost = "foo.test";
 
   base::test::ScopedFeatureList feature_list(features::kUseHostResolverCache);
+
+  // Configure a mock DnsClient to respond to "foo.test" with 2 addresses per
+  // address family.
+  DnsResponse a_response = BuildTestDnsResponse(
+      std::string(kHost), dns_protocol::kTypeA,
+      {BuildTestAddressRecord(std::string(kHost), IPAddress(192, 0, 2, 31)),
+       BuildTestAddressRecord(std::string(kHost), IPAddress(192, 0, 2, 36))});
+  DnsResponse aaaa_response = BuildTestDnsResponse(
+      std::string(kHost), dns_protocol::kTypeAAAA,
+      {BuildTestAddressRecord(std::string(kHost),
+                              *IPAddress::FromIPLiteral("3fff:14::31")),
+       BuildTestAddressRecord(std::string(kHost),
+                              *IPAddress::FromIPLiteral("3fff:14::36"))});
+  MockDnsClientRuleList rules;
+  rules.emplace_back(std::string(kHost), dns_protocol::kTypeA,
+                     /*secure=*/false,
+                     MockDnsClientRule::Result(std::move(a_response)),
+                     /*delay=*/false);
+  rules.emplace_back(std::string(kHost), dns_protocol::kTypeAAAA,
+                     /*secure=*/false,
+                     MockDnsClientRule::Result(std::move(aaaa_response)),
+                     /*delay=*/false);
+  MockDnsClient mock_dns_client(CreateValidDnsConfig(), std::move(rules));
+  mock_dns_client.SetInsecureEnabled(InsecureDnsMode::kEnabledBuiltIn,
+                                     /*additional_types_enabled=*/true);
+
+  auto test_sorter = std::make_unique<DelayingAddressSorter>();
+  DelayingAddressSorter* test_sorter_ptr = test_sorter.get();
+  mock_dns_client.SetAddressSorterForTesting(std::move(test_sorter));
+
+  // Task should wait on sorting before completion.
+  EXPECT_CALL(mock_dns_task_delegate_, OnDnsTaskComplete(_, _, _, _)).Times(0);
+
+  base::SimpleTestTickClock clock;
+  HostResolverDnsTask task(
+      &mock_dns_client,
+      HostResolver::Host(url::SchemeHostPort("http", "foo.test", 80)),
+      NetworkAnonymizationKey(), {DnsQueryType::A, DnsQueryType::AAAA},
+      resolve_context_.get(), DnsTransactionFactory::AttemptMode::kClassic,
+      SecureDnsMode::kAutomatic, handles::kInvalidNetworkHandle,
+      &mock_dns_task_delegate_, NetLogWithSource(), &clock,
+      /*fallback_available=*/false, HostResolver::HttpsSvcbOptions());
+  ASSERT_EQ(task.num_additional_transactions_needed(), 2);
+
+  // Expect sort to be called immediately on completion of first transaction.
+  task.StartNextTransaction();
+  test_sorter_ptr->WaitForSortCall();
+  ASSERT_EQ(task.num_additional_transactions_needed(), 1);
+  ASSERT_EQ(task.num_transactions_in_progress(), 1);
+  ASSERT_EQ(test_sorter_ptr->NumInProgress(), 1);
+
+  // Expect sort to be called immediately on completion of second transaction.
+  task.StartNextTransaction();
+  test_sorter_ptr->WaitForSortCall();
+  ASSERT_EQ(task.num_additional_transactions_needed(), 0);
+  ASSERT_EQ(task.num_transactions_in_progress(), 2);
+  ASSERT_EQ(test_sorter_ptr->NumInProgress(), 2);
+
+  Mock::VerifyAndClearExpectations(&mock_dns_task_delegate_);
+  EXPECT_CALL(mock_dns_task_delegate_, OnDnsTaskComplete(_, _, _, _));
+  test_sorter_ptr->FinishSorts();
+  EXPECT_EQ(task.num_transactions_in_progress(), 0);
+}
+
+TEST_F(HostResolverDnsTaskTest, HandlesIndividualTransactionSortViaDelegate) {
+  constexpr static std::string_view kHost = "foo.test";
+
+  ON_CALL(mock_dns_task_delegate_, ShouldSortTransactionsIndividually())
+      .WillByDefault(Return(true));
 
   // Configure a mock DnsClient to respond to "foo.test" with 2 addresses per
   // address family.
@@ -1033,6 +1099,109 @@ TEST_F(HostResolverDnsTaskWithSSLConfigTest,
     task.StartNextTransaction();
   }
   run_loop.Run();
+}
+
+#if BUILDFLAG(IS_ANDROID)
+// Tests that under Strict ECH, HTTPS queries are still issued even if insecure
+// DNS is disabled on the client (because EchMode::kStrict overrides it).
+TEST_F(HostResolverDnsTaskWithSSLConfigTest,
+       StrictEch_QueriesHttpsEvenIfInsecureDnsDisabled) {
+  if (base::android::android_info::sdk_int() <
+      base::android::android_info::SDK_VERSION_Q) {
+    GTEST_SKIP() << "Platform DNS APIs are only available from Q.";
+  }
+
+  const char kName[] = "name.test";
+  SetEchMode(EchMode::kStrict, kName);
+
+  MockDnsClientRuleList rules;
+  rules.emplace_back(
+      kName, dns_protocol::kTypeHttps, /*secure=*/false,
+      MockDnsClientRule::Result(
+          MockDnsClientRule::ResultType::kOk,
+          BuildTestDnsResponse(kName, dns_protocol::kTypeHttps,
+                               {BuildTestHttpsServiceRecord(
+                                   kName, /*priority=*/1, /*service_name=*/".",
+                                   /*params=*/{})})),
+      /*delay=*/false);
+  rules.emplace_back(
+      kName, dns_protocol::kTypeA, /*secure=*/false,
+      MockDnsClientRule::Result(MockDnsClientRule::ResultType::kOk),
+      /*delay=*/false);
+  rules.emplace_back(
+      kName, dns_protocol::kTypeAAAA, /*secure=*/false,
+      MockDnsClientRule::Result(MockDnsClientRule::ResultType::kOk),
+      /*delay=*/false);
+
+  auto client =
+      std::make_unique<MockDnsClient>(CreateValidDnsConfig(), std::move(rules));
+  client->SetInsecureEnabled(InsecureDnsMode::kDisabled,
+                             /*additional_types_enabled=*/false);
+
+  base::SimpleTestTickClock clock;
+  DnsQueryTypeSet types = {DnsQueryType::A, DnsQueryType::AAAA,
+                           DnsQueryType::HTTPS};
+  HostResolverDnsTask task(
+      client.get(),
+      HostResolver::Host(url::SchemeHostPort("https", "name.test", 443)),
+      NetworkAnonymizationKey(), types, resolve_context_.get(),
+      DnsTransactionFactory::AttemptMode::kClassic, SecureDnsMode::kAutomatic,
+      handles::kInvalidNetworkHandle, &mock_dns_task_delegate_,
+      NetLogWithSource(), &clock, /*fallback_available=*/false,
+      HostResolver::HttpsSvcbOptions());
+
+  // EchMode::kStrict ensures HTTPS query is NOT stripped from
+  // transactions_needed_.
+  EXPECT_FALSE(task.https_disabled());
+  EXPECT_EQ(task.num_additional_transactions_needed(), 3u);
+
+  base::RunLoop run_loop;
+  EXPECT_CALL(mock_dns_task_delegate_, OnDnsTaskComplete(_, _, _, _))
+      .WillOnce([&](base::TimeTicks, bool, HostResolverDnsTask::Results results,
+                    DnsTransactionFactory::AttemptMode) {
+        EXPECT_FALSE(results.empty());
+        run_loop.Quit();
+      });
+
+  while (task.num_additional_transactions_needed() > 0) {
+    task.StartNextTransaction();
+  }
+  run_loop.Run();
+}
+#endif  // BUILDFLAG(IS_ANDROID)
+
+// Tests that without Strict ECH, HTTPS queries are dropped when insecure DNS
+// does not allow additional types.
+TEST_F(HostResolverDnsTaskWithSSLConfigTest,
+       NonStrictEch_DropsHttpsWhenInsecureDnsDisabled) {
+  const char kName[] = "name.test";
+  SetEchMode(EchMode::kDisabled, kName);
+
+  MockDnsClientRuleList rules;
+  rules.emplace_back(
+      kName, dns_protocol::kTypeA, /*secure=*/false,
+      MockDnsClientRule::Result(MockDnsClientRule::ResultType::kOk),
+      /*delay=*/false);
+
+  auto client =
+      std::make_unique<MockDnsClient>(CreateValidDnsConfig(), std::move(rules));
+  client->SetInsecureEnabled(InsecureDnsMode::kEnabledBuiltIn,
+                             /*additional_types_enabled=*/false);
+
+  base::SimpleTestTickClock clock;
+  DnsQueryTypeSet types = {DnsQueryType::A, DnsQueryType::HTTPS};
+  HostResolverDnsTask task(
+      client.get(),
+      HostResolver::Host(url::SchemeHostPort("https", "name.test", 443)),
+      NetworkAnonymizationKey(), types, resolve_context_.get(),
+      DnsTransactionFactory::AttemptMode::kClassic, SecureDnsMode::kOff,
+      handles::kInvalidNetworkHandle, &mock_dns_task_delegate_,
+      NetLogWithSource(), &clock, /*fallback_available=*/false,
+      HostResolver::HttpsSvcbOptions());
+
+  // Non-strict ECH drops HTTPS transaction when additional types are disabled.
+  EXPECT_TRUE(task.https_disabled());
+  EXPECT_EQ(task.num_additional_transactions_needed(), 1u);
 }
 
 // Tests that under Opportunistic ECH, a delayed HTTPS transaction triggers a

@@ -18,7 +18,7 @@
 #include "build/branding_buildflags.h"
 #include "build/buildflag.h"
 #include "chrome/app/vector_icons/vector_icons.h"
-//#include "chrome/browser/glic/browser_ui/glic_vector_icon_manager.h"
+#include "chrome/browser/glic/browser_ui/glic_vector_icon_manager.h"
 //#include "chrome/browser/glic/resources/grit/glic_browser_resources.h"
 #include "chrome/browser/ui/webui/util/image_util.h"
 #include "chrome/browser/ui/webui/webui_toolbar/adapters/icon_table_fetcher.h"
@@ -83,9 +83,9 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
           {{&kDownloadToolbarButtonChromeRefreshOldIcon},
            {"webui-toolbar:download", IconType::kIconSet}},
           {{&kEditIcon}, {"webui-toolbar:edit", IconType::kIconSet}},
-          {{&kFileSaveIcon}, {"webui-toolbar:file_save", IconType::kIconSet}},
           {{&kFileSaveChromeRefreshOldIcon},
            {"webui-toolbar:file_save", IconType::kIconSet}},
+          {{&kFileSaveIcon}, {"webui-toolbar:file_save", IconType::kIconSet}},
           {{&kGTranslateIcon},
            {"webui-toolbar:g_translate", IconType::kIconSet}},
           {{&kHotelClassIcon},
@@ -94,13 +94,9 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
           {{&kIncognitoRefreshMenuOldIcon},
            {"webui-toolbar:incognito", IconType::kIconSet}},
           {{&kInfoIcon}, {"webui-toolbar:info", IconType::kIconSet}},
-          {{&vector_icons::kInstallDesktopIcon},
-           {"webui-toolbar:install_desktop", IconType::kIconSet}},
           {{&kInstallDesktopChromeRefreshOldIcon},
            {"webui-toolbar:install_desktop", IconType::kIconSet}},
           {{&kLinkChromeRefreshOldIcon},
-           {"webui-toolbar:link", IconType::kIconSet}},
-          {{&vector_icons::kLinkIcon},
            {"webui-toolbar:link", IconType::kIconSet}},
           {{&kListAltIcon}, {"webui-toolbar:list_alt", IconType::kIconSet}},
           {{&kManageSearchIcon},
@@ -108,10 +104,16 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
           {{&kMenuBookChromeRefreshOldIcon},
            {"webui-toolbar:menu_book", IconType::kIconSet}},
           {{&kMenuBookIcon}, {"webui-toolbar:menu_book", IconType::kIconSet}},
-          {{&kOpenInNewIcon},
-           {"webui-toolbar:open_in_new", IconType::kIconSet}},
           {{&kOpenInNewChromeRefreshOldIcon},
            {"webui-toolbar:open_in_new", IconType::kIconSet}},
+          {{&kOpenInNewIcon},
+           {"webui-toolbar:open_in_new", IconType::kIconSet}},
+          {{&kPerformanceSpeedometerOldIcon},
+           {"webui-toolbar:speed", IconType::kIconSet}},
+          {{&kPersonFilledIcon},
+           {"webui-toolbar:person_filled", IconType::kIconSet}},
+          {{&kPersonFilledPaddedSmallOldIcon},
+           {"webui-toolbar:person_filled", IconType::kIconSet}},
           {{&kPrintIcon}, {"webui-toolbar:print", IconType::kIconSet}},
           {{&kPrintMenuOldIcon}, {"webui-toolbar:print", IconType::kIconSet}},
           {{&kQrCodeChromeRefreshOldIcon},
@@ -119,25 +121,12 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
           {{&kQrCodeIcon}, {"webui-toolbar:qr_code", IconType::kIconSet}},
           {{&kReadingListOldIcon},
            {"webui-toolbar:list_alt", IconType::kIconSet}},
-          {{&vector_icons::kShoppingmodeIcon},
-           {"webui-toolbar:shoppingmode", IconType::kIconSet}},
-          {{&kLocalOfferFlippedRefreshOldIcon},
-           {"webui-toolbar:shoppingmode", IconType::kIconSet}},
           {{&kSpeedIcon}, {"webui-toolbar:speed", IconType::kIconSet}},
-          {{&kPerformanceSpeedometerOldIcon},
-           {"webui-toolbar:speed", IconType::kIconSet}},
-          {{&kPersonFilledIcon},
-           {"webui-toolbar:person_filled", IconType::kIconSet}},
-          {{&kPersonFilledPaddedSmallOldIcon},
-           {"webui-toolbar:person_filled", IconType::kIconSet}},
           {{&kTabSearchTabStripOldIcon},
            {"webui-toolbar:manage_search", IconType::kIconSet}},
-          {{&kTableChartIcon},
-           {"webui-toolbar:table_chart", IconType::kIconSet}},
-          {{&kTaskManagerOldIcon},
-           {"webui-toolbar:table_chart", IconType::kIconSet}},
           {{&kTrashCanRefreshOldIcon},
            {"webui-toolbar:delete", IconType::kIconSet}},
+          {{&kWalletIcon}, {"webui-toolbar:wallet", IconType::kIconSet}},
           {{&kZoomInIcon}, {"webui-toolbar:zoom_in", IconType::kIconSet}},
           {{&kZoomInOldIcon}, {"webui-toolbar:zoom_in", IconType::kIconSet}},
           {{&kZoomMinusChromeRefreshOldIcon},
@@ -155,11 +144,17 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
            {"webui-toolbar:star", IconType::kIconSet}},
           {{&omnibox::kChromeProductIcon},
            {"webui-toolbar:chrome_product", IconType::kIconSet}},
-          {{&omnibox::kFindInPageIcon},
-           {"webui-toolbar:find_in_page", IconType::kIconSet}},
+          {{&omnibox::kExtensionAppOldIcon},
+           {"webui-toolbar:extension_filled", IconType::kIconSet}},
+          {{&omnibox::kExtensionFilledIcon},
+           {"webui-toolbar:extension_filled", IconType::kIconSet}},
           {{&omnibox::kFindInPageChromeRefreshOldIcon},
            {"webui-toolbar:find_in_page", IconType::kIconSet}},
+          {{&omnibox::kFindInPageIcon},
+           {"webui-toolbar:find_in_page", IconType::kIconSet}},
           {{&omnibox::kHttpChromeRefreshOldIcon},
+           {"webui-toolbar:info", IconType::kIconSet}},
+          {{&omnibox::kHttpOldIcon},
            {"webui-toolbar:info", IconType::kIconSet}},
           {{&omnibox::kInfoIcon}, {"webui-toolbar:info", IconType::kIconSet}},
           {{&omnibox::kPageChromeRefreshOldIcon},
@@ -174,6 +169,8 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
            {"webui-toolbar:search_spark", IconType::kIconSet}},
           {{&omnibox::kSearchSparkOldIcon},
            {"webui-toolbar:search_spark", IconType::kIconSet}},
+          {{&omnibox::kSparkIcon},
+           {"webui-toolbar:search_spark", IconType::kIconSet}},
           {{&omnibox::kSecurePageInfoChromeRefreshOldIcon},
            {"webui-toolbar:page_info_custom", IconType::kIconSet}},
           {{&omnibox::kStarActiveChromeRefreshOldIcon},
@@ -183,6 +180,8 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
           {{&omnibox::kStarFilledIcon},
            {"webui-toolbar:star_filled", IconType::kIconSet}},
           {{&omnibox::kStarIcon}, {"webui-toolbar:star", IconType::kIconSet}},
+          {{&vector_icons::kArrowForwardIcon},
+           {"webui-toolbar:arrow_forward", IconType::kIconSet}},
           {{&vector_icons::kBusinessChromeRefreshOldIcon},
            {"webui-toolbar:domain", IconType::kIconSet}},
           {{&vector_icons::kCastConnectedIcon},
@@ -198,11 +197,11 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
           {{&vector_icons::kChatOldIcon},
            {"webui-toolbar:chat", IconType::kIconSet}},
           {{&vector_icons::kChromeExtensionCheckIcon},
-           {"webui-toolbar:extension_check", IconType::kIconSet}},
+           {"webui-toolbar:chrome_extension_check", IconType::kIconSet}},
           {{&vector_icons::kChromeExtensionIcon},
-           {"webui-toolbar:extension", IconType::kIconSet}},
+           {"webui-toolbar:chrome_extension", IconType::kIconSet}},
           {{&vector_icons::kChromeExtensionOffIcon},
-           {"webui-toolbar:extension_off", IconType::kIconSet}},
+           {"webui-toolbar:chrome_extension_off", IconType::kIconSet}},
           {{&vector_icons::kCodeIcon},
            {"webui-toolbar:code", IconType::kIconSet}},
           {{&vector_icons::kCodeOldIcon},
@@ -213,16 +212,22 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
            {"webui-toolbar:dangerous_filled", IconType::kIconSet}},
           {{&vector_icons::kDomainIcon},
            {"webui-toolbar:domain", IconType::kIconSet}},
+          {{&vector_icons::kDraftIcon},
+           {"webui-toolbar:draft", IconType::kIconSet}},
           {{&vector_icons::kEditChromeRefreshOldIcon},
            {"webui-toolbar:edit", IconType::kIconSet}},
           {{&vector_icons::kEditIcon},
            {"webui-toolbar:edit", IconType::kIconSet}},
           {{&vector_icons::kExtensionChromeRefreshOldIcon},
-           {"webui-toolbar:extension", IconType::kIconSet}},
+           {"webui-toolbar:chrome_extension", IconType::kIconSet}},
+          {{&vector_icons::kExtensionFilledIcon},
+           {"webui-toolbar:extension_filled", IconType::kIconSet}},
           {{&vector_icons::kExtensionOffOldIcon},
-           {"webui-toolbar:extension_off", IconType::kIconSet}},
+           {"webui-toolbar:chrome_extension_off", IconType::kIconSet}},
+          {{&vector_icons::kExtensionOldIcon},
+           {"webui-toolbar:extension_filled", IconType::kIconSet}},
           {{&vector_icons::kExtensionOnOldIcon},
-           {"webui-toolbar:extension_check", IconType::kIconSet}},
+           {"webui-toolbar:chrome_extension_check", IconType::kIconSet}},
           {{&vector_icons::kFeedbackIcon},
            {"webui-toolbar:feedback", IconType::kIconSet}},
           {{&vector_icons::kFeedbackOldIcon},
@@ -239,6 +244,12 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
            {"webui-toolbar:image_search", IconType::kIconSet}},
           {{&vector_icons::kImageSearchOldIcon},
            {"webui-toolbar:image_search", IconType::kIconSet}},
+          {{&vector_icons::kInsertDriveFileOutlineOldIcon},
+           {"webui-toolbar:draft", IconType::kIconSet}},
+          {{&vector_icons::kInstallDesktopIcon},
+           {"webui-toolbar:install_desktop", IconType::kIconSet}},
+          {{&vector_icons::kLinkIcon},
+           {"webui-toolbar:link", IconType::kIconSet}},
           {{&vector_icons::kLocationOnChromeRefreshOldIcon},
            {"webui-toolbar:location_on", IconType::kIconSet}},
           {{&vector_icons::kLocationOnIcon},
@@ -257,13 +268,19 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
            {"webui-toolbar:no_encryption", IconType::kIconSet}},
           {{&vector_icons::kNotSecureWarningChromeRefreshOldIcon},
            {"webui-toolbar:warning", IconType::kIconSet}},
+          {{&vector_icons::kPasskeyIcon},
+           {"webui-toolbar:passkey", IconType::kIconSet}},
           {{&vector_icons::kPasswordManagerIcon},
            {"webui-toolbar:password_manager", IconType::kIconSet}},
           {{&vector_icons::kPasswordManagerOldIcon},
            {"webui-toolbar:password_manager", IconType::kIconSet}},
+          {{&vector_icons::kPlayArrowChromeRefreshOldIcon},
+           {"webui-toolbar:play_arrow", IconType::kIconSet}},
+          {{&vector_icons::kPlayArrowFilledFlippableIcon},
+           {"webui-toolbar:play_arrow", IconType::kIconSet}},
           {{&vector_icons::kPlayArrowIcon},
            {"webui-toolbar:play_arrow", IconType::kIconSet}},
-          {{&vector_icons::kPlayArrowChromeRefreshOldIcon},
+          {{&vector_icons::kPlayArrowOldIcon},
            {"webui-toolbar:play_arrow", IconType::kIconSet}},
           {{&vector_icons::kScreenRecordIcon},
            {"webui-toolbar:screen_record", IconType::kIconSet}},
@@ -277,6 +294,8 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
            {"webui-toolbar:search_old", IconType::kIconSet}},
           {{&vector_icons::kShieldIcon},
            {"webui-toolbar:shield", IconType::kIconSet}},
+          {{&vector_icons::kShieldQuestionIcon},
+           {"webui-toolbar:shield_question", IconType::kIconSet}},
           {{&vector_icons::kShoppingBagIcon},
            {"webui-toolbar:shopping_bag", IconType::kIconSet}},
           {{&vector_icons::kShoppingBagOldIcon},
@@ -287,19 +306,29 @@ const base::flat_map<const gfx::VectorIcon*, IconInfo>& KnownIcons() {
            {"webui-toolbar:shoppingmode", IconType::kIconSet}},
           {{&vector_icons::kShoppingmodeOldIcon},
            {"webui-toolbar:shoppingmode", IconType::kIconSet}},
+          {{&vector_icons::kStopCircleIcon},
+           {"webui-toolbar:stop_circle", IconType::kIconSet}},
+          {{&vector_icons::kStopCircleOldIcon},
+           {"webui-toolbar:stop_circle", IconType::kIconSet}},
           {{&vector_icons::kStorefrontIcon},
            {"webui-toolbar:storefront", IconType::kIconSet}},
           {{&vector_icons::kStorefrontOldIcon},
            {"webui-toolbar:storefront", IconType::kIconSet}},
+          {{&vector_icons::kTableChartIcon},
+           {"webui-toolbar:table_chart", IconType::kIconSet}},
           {{&vector_icons::kWarningIcon},
            {"webui-toolbar:warning", IconType::kIconSet}},
+          {{&views::kEyeCrossedRefreshOldIcon},
+           {"webui-toolbar:visibility_off", IconType::kIconSet}},
+          {{&views::kEyeRefreshOldIcon},
+           {"webui-toolbar:visibility", IconType::kIconSet}},
           {{&views::kInfoChromeRefreshOldIcon},
            {"webui-toolbar:info", IconType::kIconSet}},
           {{&views::kInfoIcon}, {"webui-toolbar:info", IconType::kIconSet}},
           {{&views::kVisibilityIcon},
            {"webui-toolbar:visibility", IconType::kIconSet}},
-          {{&views::kEyeRefreshOldIcon},
-           {"webui-toolbar:visibility", IconType::kIconSet}}//,
+          {{&views::kVisibilityOffIcon},
+           {"webui-toolbar:visibility_off", IconType::kIconSet}},
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
           {{&vector_icons::kFastForwardCircleSparkIcon},
@@ -399,6 +428,7 @@ class IconTable::ProviderImpl : public toolbar_ui_api::IconHandle::Provider {
         name_or_url_ = webui::EncodePNGAndMakeDataURI(
             image_model_->Rasterize(icon_table_->delegate_->GetColorProvider()),
             scale_factor);
+        rasterized_scale_ = scale_factor;
       }
     } else if (image_model_ && image_model_->IsVectorIcon()) {
       ui::ColorVariant color_variant = image_model_->GetVectorIcon().color();
@@ -412,6 +442,8 @@ class IconTable::ProviderImpl : public toolbar_ui_api::IconHandle::Provider {
   const std::optional<ui::ImageModel>& MaybeImageModel() {
     return image_model_;
   }
+
+  void ForceRerasterize() { rasterized_scale_.reset(); }
 
  private:
   ~ProviderImpl() override {
@@ -586,6 +618,15 @@ IconTable::TakePendingUpdates() {
 
   pending_updates_.clear();
   return updates;
+}
+
+void IconTable::OnThemeChanged() {
+  // In the rare event of a theme change, update all icons as their colors
+  // likely changed.
+  for (auto& kv : registered_icons_) {
+    kv.second->ForceRerasterize();
+    pending_updates_.insert(kv.first);
+  }
 }
 
 toolbar_ui_api::IconHandle IconTable::AddRegistration(

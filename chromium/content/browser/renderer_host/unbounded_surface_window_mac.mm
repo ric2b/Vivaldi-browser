@@ -6,6 +6,7 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include "base/apple/foundation_util.h"
 #include "base/apple/owned_objc.h"
 #include "base/command_line.h"
 #include "base/feature_list.h"
@@ -26,7 +27,10 @@
 #include "content/public/browser/context_factory.h"
 #include "content/public/common/content_switches.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/accelerated_widget_mac/display_ca_layer_tree.h"
+#import "ui/base/cocoa/base_view.h"
 #include "ui/base/cocoa/remote_layer_api.h"
 #include "ui/compositor/recyclable_compositor_mac.h"
 #include "ui/display/display.h"
@@ -37,27 +41,23 @@
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/latency/latency_info.h"
 
-@interface UnboundedNSWindow : NSWindow {
+// UnboundedNSView inherits from BaseView, which installs a CrTrackingArea in
+// its constructor. On macOS, floating and non-key windows do not receive mouse
+// moved events unless an active tracking area is installed on a view within the
+// window. BaseView funnels mouse and key events to -mouseEvent: and -keyEvent:,
+// which route events to the owner.
+@interface UnboundedNSView : BaseView {
   raw_ptr<content::UnboundedSurfaceWindowMac> _owner;
 }
-- (instancetype)initWithContentRect:(NSRect)contentRect
-                          styleMask:(NSWindowStyleMask)style
-                            backing:(NSBackingStoreType)backingStoreType
-                              defer:(BOOL)flag
-                              owner:(content::UnboundedSurfaceWindowMac*)owner;
+- (instancetype)initWithFrame:(NSRect)frame
+                        owner:(content::UnboundedSurfaceWindowMac*)owner;
 - (void)clearOwner;
 @end
 
-@implementation UnboundedNSWindow
-- (instancetype)initWithContentRect:(NSRect)contentRect
-                          styleMask:(NSWindowStyleMask)style
-                            backing:(NSBackingStoreType)backingStoreType
-                              defer:(BOOL)flag
-                              owner:(content::UnboundedSurfaceWindowMac*)owner {
-  if (self = [super initWithContentRect:contentRect
-                              styleMask:style
-                                backing:backingStoreType
-                                  defer:flag]) {
+@implementation UnboundedNSView
+- (instancetype)initWithFrame:(NSRect)frame
+                        owner:(content::UnboundedSurfaceWindowMac*)owner {
+  if (self = [super initWithFrame:frame tracking:YES]) {
     _owner = owner;
   }
   return self;
@@ -67,28 +67,41 @@
   _owner = nullptr;
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent*)theEvent {
+  return YES;
+}
+
+- (void)mouseEvent:(NSEvent*)theEvent {
+  if (_owner) {
+    _owner->RouteMouseEvent(theEvent);
+  }
+}
+
+- (void)scrollWheel:(NSEvent*)theEvent {
+  if (_owner) {
+    _owner->RouteWheelEvent(theEvent);
+  }
+}
+
+- (EventHandled)keyEvent:(NSEvent*)theEvent {
+  if (_owner) {
+    _owner->RouteKeyboardEvent(theEvent);
+    return kEventHandled;
+  }
+  return kEventNotHandled;
+}
+@end
+
+@interface UnboundedNSWindow : NSWindow
+@end
+
+@implementation UnboundedNSWindow
 - (BOOL)canBecomeKeyWindow {
   return NO;
 }
 
 - (BOOL)canBecomeMainWindow {
   return NO;
-}
-
-- (void)sendEvent:(NSEvent*)event {
-  if (_owner) {
-    NSEventMask eventMask = NSEventMaskFromType(event.type);
-    if (eventMask & (NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
-                     NSEventMaskRightMouseDown | NSEventMaskRightMouseUp |
-                     NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
-                     NSEventMaskRightMouseDragged)) {
-      _owner->RouteMouseEvent(event);
-    } else if (eventMask & (NSEventMaskKeyDown | NSEventMaskKeyUp |
-                            NSEventMaskFlagsChanged)) {
-      _owner->RouteKeyboardEvent(event);
-    }
-  }
-  [super sendEvent:event];
 }
 @end
 
@@ -100,8 +113,8 @@ UnboundedSurfaceWindowMac::UnboundedSurfaceWindowMac(
     mojo::PendingAssociatedRemote<blink::mojom::UnboundedSurfaceClient> client,
     const gfx::Rect& bounds_in_screen,
     base::WeakPtr<RenderWidgetHostViewBase> subframe_view)
-    : parent_view_(parent_view),
-      subframe_view_(std::move(subframe_view)),
+    : UnboundedSurfaceWindow(parent_view ? parent_view->GetWeakPtr() : nullptr,
+                             std::move(subframe_view)),
       frame_sink_id_(content::AllocateFrameSinkId()) {
   CHECK(base::FeatureList::IsEnabled(blink::features::kUnboundedElement),
         base::NotFatalUntil::M152);
@@ -116,7 +129,7 @@ UnboundedSurfaceWindowMac::UnboundedSurfaceWindowMac(
   InitWindow(bounds_in_screen);
 }
 
-bool UnboundedSurfaceWindowMac::is_valid() const {
+bool UnboundedSurfaceWindowMac::IsValid() const {
   return window_ != nil;
 }
 
@@ -125,6 +138,10 @@ gfx::NativeWindow UnboundedSurfaceWindowMac::GetNativeWindow() const {
 }
 
 UnboundedSurfaceWindowMac::~UnboundedSurfaceWindowMac() {
+  if (parent_view_ && parent_view_->host()) {
+    GetHostFrameSinkManager()->UnregisterFrameSinkHierarchy(
+        parent_view_->host()->GetFrameSinkId(), frame_sink_id_);
+  }
   if (recyclable_compositor_) {
     GetHostFrameSinkManager()->UnregisterFrameSinkHierarchy(
         recyclable_compositor_->compositor()->frame_sink_id(), frame_sink_id_);
@@ -136,7 +153,9 @@ UnboundedSurfaceWindowMac::~UnboundedSurfaceWindowMac() {
   root_layer_.reset();
 
   if (window_) {
-    [(UnboundedNSWindow*)window_ clearOwner];
+    UnboundedNSView* view =
+        base::apple::ObjCCast<UnboundedNSView>([window_ contentView]);
+    [view clearOwner];
     if (NSWindow* parent = [window_ parentWindow]) {
       [parent removeChildWindow:window_];
     }
@@ -159,11 +178,13 @@ UnboundedSurfaceWindowMac::GetDisplayInfo() const {
     info.scale_factor = screen_info.device_scale_factor;
     info.display_color_spaces = screen_info.display_color_spaces;
     info.display_id = screen_info.display_id;
+    info.display_frequency = screen_info.display_frequency;
   } else {
     display::Display display = display::Screen::Get()->GetPrimaryDisplay();
     info.scale_factor = display.device_scale_factor();
     info.display_color_spaces = display.GetColorSpaces();
     info.display_id = display.id();
+    info.display_frequency = display.display_frequency();
   }
   return info;
 }
@@ -175,16 +196,17 @@ void UnboundedSurfaceWindowMac::InitWindow(const gfx::Rect& bounds_in_screen) {
       [[UnboundedNSWindow alloc] initWithContentRect:ns_rect
                                            styleMask:NSWindowStyleMaskBorderless
                                              backing:NSBackingStoreBuffered
-                                               defer:NO
-                                               owner:this];
+                                               defer:NO];
   [window_ setReleasedWhenClosed:NO];
   [window_ setBackgroundColor:[NSColor clearColor]];
   [window_ setOpaque:NO];
   [window_ setLevel:NSFloatingWindowLevel];
+  [window_ setAcceptsMouseMovedEvents:YES];
 
   NSRect client_rect =
       NSMakeRect(0, 0, ns_rect.size.width, ns_rect.size.height);
-  NSView* content_view = [[NSView alloc] initWithFrame:client_rect];
+  UnboundedNSView* content_view =
+      [[UnboundedNSView alloc] initWithFrame:client_rect owner:this];
   [content_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
 
   CALayer* background_layer = [CALayer layer];
@@ -213,8 +235,10 @@ void UnboundedSurfaceWindowMac::InitWindow(const gfx::Rect& bounds_in_screen) {
   recyclable_compositor_ = std::make_unique<ui::RecyclableCompositorMac>(
       content::GetContextFactory());
 
-  root_layer_ = std::make_unique<ui::LayerSolidColor>();
-  root_layer_->SetColor(SkColors::kTransparent);
+  root_layer_ = std::make_unique<ui::LayerSurface>();
+  root_layer_->SetName("UnboundedSurfaceWindowMac:Root");
+  root_layer_->SetFallbackBackgroundColor(SkColors::kTransparent);
+  root_layer_->SetFillsBoundsOpaquely(false);
   root_layer_->SetBounds(gfx::Rect(bounds_in_screen.size()));
 
   DisplayInfo display_info = GetDisplayInfo();
@@ -222,9 +246,9 @@ void UnboundedSurfaceWindowMac::InitWindow(const gfx::Rect& bounds_in_screen) {
   gfx::Size size_pixels = gfx::ToRoundedSize(gfx::ConvertSizeToPixels(
       bounds_in_screen.size(), display_info.scale_factor));
 
-  recyclable_compositor_->UpdateSurface(size_pixels, display_info.scale_factor,
-                                        display_info.display_color_spaces,
-                                        display_info.display_id);
+  recyclable_compositor_->UpdateSurface(
+      size_pixels, display_info.scale_factor, display_info.display_color_spaces,
+      display_info.display_id, display_info.display_frequency);
 
   recyclable_compositor_->compositor()->SetRootLayer(root_layer_.get());
   recyclable_compositor_->compositor()->SetBackgroundColor(SK_ColorTRANSPARENT);
@@ -233,16 +257,23 @@ void UnboundedSurfaceWindowMac::InitWindow(const gfx::Rect& bounds_in_screen) {
 
   GetHostFrameSinkManager()->RegisterFrameSinkHierarchy(
       recyclable_compositor_->compositor()->frame_sink_id(), frame_sink_id_);
+  if (parent_view_ && parent_view_->host()) {
+    GetHostFrameSinkManager()->RegisterFrameSinkHierarchy(
+        parent_view_->host()->GetFrameSinkId(), frame_sink_id_);
+  }
 
   root_layer_->SetShowSurface(
       viz::SurfaceId(frame_sink_id_, GetLocalSurfaceId()),
-      bounds_in_screen.size(), SkColors::kTransparent,
-      cc::DeadlinePolicy::UseDefaultDeadline(),
+      bounds_in_screen.size(), cc::DeadlinePolicy::UseDefaultDeadline(),
       /*stretch_content_to_fill_bounds=*/false);
 
-  if (parent_view_ && parent_view_->GetInProcessNSView()) {
-    if (NSWindow* parent_window = [parent_view_->GetInProcessNSView() window]) {
+  auto* parent_view_mac =
+      static_cast<RenderWidgetHostViewMac*>(parent_view_.get());
+  if (parent_view_mac && parent_view_mac->GetInProcessNSView()) {
+    if (NSWindow* parent_window =
+            [parent_view_mac->GetInProcessNSView() window]) {
       [parent_window addChildWindow:window_ ordered:NSWindowAbove];
+      [window_ setLevel:[parent_window level] + 1];
     }
   }
   [window_ orderFront:nil];
@@ -272,14 +303,14 @@ void UnboundedSurfaceWindowMac::SetBounds(const gfx::Rect& bounds_in_screen) {
 
       recyclable_compositor_->UpdateSurface(
           size_pixels, display_info.scale_factor,
-          display_info.display_color_spaces, display_info.display_id);
+          display_info.display_color_spaces, display_info.display_id,
+          display_info.display_frequency);
     }
 
     if (root_layer_) {
       root_layer_->SetShowSurface(
           viz::SurfaceId(frame_sink_id_, GetLocalSurfaceId()),
-          bounds_in_screen.size(), SkColors::kTransparent,
-          cc::DeadlinePolicy::UseDefaultDeadline(),
+          bounds_in_screen.size(), cc::DeadlinePolicy::UseDefaultDeadline(),
           /*stretch_content_to_fill_bounds=*/false);
     }
   }
@@ -342,8 +373,7 @@ void UnboundedSurfaceWindowMac::EnsureSurfaceSynchronizedForWebTest() {
   if (root_layer_) {
     root_layer_->SetShowSurface(
         viz::SurfaceId(frame_sink_id_, GetLocalSurfaceId()),
-        root_layer_->bounds().size(), SkColors::kTransparent,
-        cc::DeadlinePolicy::UseDefaultDeadline(),
+        root_layer_->bounds().size(), cc::DeadlinePolicy::UseDefaultDeadline(),
         /*stretch_content_to_fill_bounds=*/false);
   }
   if (recyclable_compositor_ && recyclable_compositor_->compositor()) {
@@ -352,39 +382,35 @@ void UnboundedSurfaceWindowMac::EnsureSurfaceSynchronizedForWebTest() {
         root_layer_->bounds().size(), display_info.scale_factor));
     recyclable_compositor_->UpdateSurface(
         size_pixels, display_info.scale_factor,
-        display_info.display_color_spaces, display_info.display_id);
+        display_info.display_color_spaces, display_info.display_id,
+        display_info.display_frequency);
   }
 }
 
 void UnboundedSurfaceWindowMac::RouteMouseEvent(NSEvent* ns_event) {
-  RouteMouseEvent(
-      input::WebMouseEventBuilder::Build(ns_event, window_.contentView));
+  blink::WebMouseEvent web_event =
+      input::WebMouseEventBuilder::Build(ns_event, window_.contentView);
+  RenderWidgetHostViewBase* target_view = GetTargetView();
+  if (!target_view || !target_view->host()) {
+    return;
+  }
+  if (!TransformEventCoordinatesToView(target_view, web_event)) {
+    return;
+  }
+  target_view->ProcessMouseEvent(web_event, ui::LatencyInfo());
 }
 
-void UnboundedSurfaceWindowMac::RouteMouseEvent(
-    const blink::WebMouseEvent& event) {
-  if (!parent_view_ || !parent_view_->host() ||
-      !parent_view_->host()->delegate() ||
-      !parent_view_->host()->delegate()->GetInputEventRouter()) {
+void UnboundedSurfaceWindowMac::RouteWheelEvent(NSEvent* ns_event) {
+  blink::WebMouseWheelEvent web_event =
+      input::WebMouseWheelEventBuilder::Build(ns_event, window_.contentView);
+  RenderWidgetHostViewBase* target_view = GetTargetView();
+  if (!target_view || !target_view->host()) {
     return;
   }
-  RenderWidgetHostViewBase* root_view =
-      static_cast<RenderWidgetHostViewBase*>(parent_view_->GetRootView());
-  if (!root_view) {
+  if (!TransformEventCoordinatesToView(target_view, web_event)) {
     return;
   }
-
-  blink::WebMouseEvent web_event = event;
-  gfx::PointF screen_point(web_event.PositionInScreen());
-  gfx::Point root_origin = root_view->GetViewBounds().origin();
-  gfx::PointF root_point =
-      screen_point - gfx::Vector2dF(root_origin.x(), root_origin.y());
-  gfx::PointF parent_local_point =
-      parent_view_->TransformRootPointToViewCoordSpace(root_point);
-  web_event.SetPositionInWidget(parent_local_point.x(), parent_local_point.y());
-
-  parent_view_->host()->delegate()->GetInputEventRouter()->RouteMouseEvent(
-      parent_view_, &web_event, ui::LatencyInfo());
+  target_view->ProcessMouseWheelEvent(web_event, ui::LatencyInfo());
 }
 
 void UnboundedSurfaceWindowMac::RouteKeyboardEvent(NSEvent* ns_event) {
@@ -397,11 +423,11 @@ void UnboundedSurfaceWindowMac::RouteKeyboardEvent(NSEvent* ns_event) {
     return;
   }
 
-  if (parent_view_ && parent_view_->host()) {
-    parent_view_->host()->ForwardKeyboardEvent(web_event);
+  RenderWidgetHostViewBase* target_view = GetTargetView();
+  if (target_view && target_view->host()) {
+    target_view->host()->ForwardKeyboardEvent(web_event);
   }
 }
-
 
 void UnboundedSurfaceWindowMac::UpdateBounds(const gfx::Rect& bounds) {
   if (!parent_view_) {
@@ -414,21 +440,15 @@ void UnboundedSurfaceWindowMac::UpdateBounds(const gfx::Rect& bounds) {
   }
 }
 
-void UnboundedSurfaceWindowMac::Dismiss() {
-  if (client_remote_.is_bound()) {
-    client_remote_->OnDismissed();
-    client_remote_.reset();
-  }
+void UnboundedSurfaceWindowMac::TeardownAndDestroy() {
   if (parent_view_) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(&RenderWidgetHostViewBase::DestroyUnboundedSurface,
-                       parent_view_->GetWeakPtr(), GetWeakPtr()));
+    parent_view_->DestroyUnboundedSurface(GetWeakPtr());
   }
 }
 
 void UnboundedSurfaceWindowMac::OnConnectionError() {
-  Dismiss();
+  dismiss_pending_ = true;
+  ScheduleDeferredDestroy();
 }
 
 void UnboundedSurfaceWindowMac::AcceleratedWidgetCALayerParamsUpdated(

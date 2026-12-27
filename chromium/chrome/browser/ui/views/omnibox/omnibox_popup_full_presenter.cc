@@ -4,13 +4,17 @@
 
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_full_presenter.h"
 
+#include <algorithm>
 #include <memory>
 
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
-#include "base/task/single_thread_task_runner.h"
+#include "base/task/bind_post_task.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
+#include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
@@ -18,7 +22,9 @@
 #include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
 #include "chrome/browser/ui/omnibox/omnibox_popup_view.h"
 #include "chrome/browser/ui/omnibox/omnibox_view.h"
+#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/frame/top_container_view.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/omnibox/full_webui_omnibox_frame.h"
@@ -28,6 +34,7 @@
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_base_content.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.h"
+#include "chrome/browser/ui/views/toolbar/app_menu_control.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_handler.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
 #include "chrome/browser/ui/webui/searchbox/webui_omnibox_handler.h"
@@ -44,13 +51,87 @@
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 
+#if BUILDFLAG(IS_LINUX)
+#include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
+#include "ui/views/widget/desktop_aura/desktop_window_tree_host_platform.h"
+#endif  // BUILDFLAG(IS_LINUX)
+
+#if BUILDFLAG(IS_CHROMEOS)
+#include "ui/aura/window.h"
+#include "ui/wm/core/window_util.h"
+#include "ui/wm/public/activation_client.h"
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+
+#include "ui/views/win/hwnd_util.h"
+#endif  // BUILDFLAG(IS_WIN)
+
+namespace {
+
+// Returns whether the browser window, including child widgets such as the
+// popup and bubbles, is active. On Aura, the popup can keep Aura activation,
+// and the browser's paint-as-active state, even after the browser window
+// deactivates, so ask the platform or window manager directly. If that lookup
+// fails, the window is being torn down or is not fully set up, so treat it as
+// inactive rather than trusting paint-as-active.
+bool IsBrowserWindowActive(views::Widget* browser_widget) {
+  if (!browser_widget) {
+    return false;
+  }
+#if BUILDFLAG(IS_LINUX)
+  if (aura::Window* native_window = browser_widget->GetNativeWindow();
+      native_window && native_window->GetHost()) {
+    if (auto* host = views::DesktopWindowTreeHostPlatform::GetHostForWidget(
+            native_window->GetHost()->GetAcceleratedWidget())) {
+      return host->IsActive();
+    }
+  }
+  return false;
+#elif BUILDFLAG(IS_WIN)
+  if (HWND hwnd = views::HWNDForWidget(browser_widget)) {
+    // Windows owned by the browser window (e.g. bubbles) count as active.
+    HWND active_hwnd = ::GetActiveWindow();
+    return active_hwnd && (active_hwnd == hwnd ||
+                           ::GetAncestor(active_hwnd, GA_ROOTOWNER) == hwnd);
+  }
+  return false;
+#elif BUILDFLAG(IS_CHROMEOS)
+  // On Ash, every window shares one activation client, and activation moves
+  // between windows in a single step, so ask it directly. Paint-as-active
+  // briefly reports inactive during activation handoffs within the browser
+  // window (e.g. from the popup to the tab strip). The popup and bubbles are
+  // transient children of the browser window, so they count as active.
+  if (aura::Window* native_window = browser_widget->GetNativeWindow()) {
+    if (wm::ActivationClient* activation_client =
+            wm::GetActivationClient(native_window->GetRootWindow())) {
+      aura::Window* active_window = activation_client->GetActiveWindow();
+      return active_window &&
+             native_window->Contains(wm::GetTransientRoot(active_window));
+    }
+  }
+  return false;
+#else
+  // Mac (and any other platform) has no Aura activation mismatch, so
+  // paint-as-active tracks the browser window's activation.
+  return browser_widget->ShouldPaintAsActive();
+#endif
+}
+
+}  // namespace
+
 OmniboxPopupFullPresenter::OmniboxPopupFullPresenter(
     LocationBar* location_bar,
     OmniboxPopupPresenterDelegate& presenter_delegate,
     OmniboxController* controller)
     : OmniboxPopupPresenterBase(location_bar, presenter_delegate, controller) {
-  SetWebUIContent(std::make_unique<OmniboxFullPopupWebUIContent>(
-      this, this->location_bar(), controller));
+  // `location_bar` may be null in unit tests.
+  if (location_bar) {
+    SetWebUIContent(std::make_unique<OmniboxFullPopupWebUIContent>(
+        this, this->location_bar(), controller));
+  }
 }
 
 OmniboxPopupFullPresenter::~OmniboxPopupFullPresenter() = default;
@@ -81,14 +162,14 @@ void OmniboxPopupFullPresenter::Show() {
     // omnibox can still be captured.
     if (GetWidget() && base::FeatureList::IsEnabled(
                            omnibox::kWebUIOmniboxFullPopupDoubleClick)) {
-      auto* results_frame =
-          views::AsViewClass<FullWebUIOmniboxFrame>(GetResultsFrame());
-      CHECK(results_frame);
-      results_frame->SetForwardMouseEvents(true);
-      forward_events_timer_.Start(
-          FROM_HERE, base::Milliseconds(500),
-          base::BindOnce(&OmniboxPopupFullPresenter::StopForwardingEvents,
-                         base::Unretained(this)));
+      if (auto* results_frame =
+              views::AsViewClass<FullWebUIOmniboxFrame>(GetResultsFrame())) {
+        results_frame->SetForwardMouseEvents(true);
+        forward_events_timer_.Start(
+            FROM_HERE, base::Milliseconds(500),
+            base::BindOnce(&OmniboxPopupFullPresenter::StopForwardingEvents,
+                           base::Unretained(this)));
+      }
     }
   }
 
@@ -100,44 +181,134 @@ void OmniboxPopupFullPresenter::Show() {
     handler->SetAimButtonVisible(omnibox_view->AimButtonVisible());
   }
 
-  views::Widget* parent_widget = delegate().GetLocationBarWidget();
-  if (parent_widget && !parent_widget_observation_.IsObserving()) {
-    parent_widget_observation_.Observe(parent_widget);
+  views::Widget* browser_widget = GetBrowserWidget();
+  if (browser_widget && !browser_widget_observation_.IsObserving()) {
+    browser_widget_observation_.Observe(browser_widget);
+  }
+  if (browser_widget && !browser_paint_as_active_subscription_) {
+    // Catches the user leaving the browser window while neither the browser
+    // nor the popup widget is active (e.g. while a bubble is active). Posted
+    // because the popup releasing its paint-as-active lock on the browser and
+    // the browser widget becoming active are separate notifications, so a
+    // handoff between them can briefly report inactive.
+    //
+    // This only triggers the check. `IsBrowserWindowActive()` decides, and
+    // outside Mac it asks the platform instead of paint-as-active.
+    browser_paint_as_active_subscription_ =
+        browser_widget->RegisterPaintAsActiveChangedCallback(
+            base::BindPostTaskToCurrentDefault(base::BindRepeating(
+                &OmniboxPopupFullPresenter::BlurIfBrowserWindowInactive,
+                weak_factory_.GetWeakPtr())));
   }
 
   if (GetWidget() && !popup_widget_observation_.IsObserving()) {
     popup_widget_observation_.Observe(GetWidget());
   }
 
-  if (parent_widget && !event_monitor_) {
-    event_monitor_ = views::EventMonitor::CreateApplicationMonitor(
-        this, parent_widget->GetNativeWindow(), {ui::EventType::kMousePressed});
+  if (browser_widget && !event_monitor_) {
+    event_monitor_ = views::EventMonitor::CreateWindowMonitor(
+        this, browser_widget->GetNativeWindow(),
+        {ui::EventType::kMousePressed});
+  }
+
+  if (browser_widget) {
+    if (auto* browser_view = BrowserView::GetBrowserViewForNativeWindow(
+            browser_widget->GetNativeWindow())) {
+      if (browser_view->toolbar_button_provider() &&
+          browser_view->toolbar_button_provider()->GetAppMenuControl() &&
+          !app_menu_control_observation_.IsObserving()) {
+        app_menu_control_observation_.Observe(
+            browser_view->toolbar_button_provider()->GetAppMenuControl());
+      }
+    }
   }
 }
 
 void OmniboxPopupFullPresenter::Hide() {
-  parent_widget_observation_.Reset();
+  pending_focus_task_.Cancel();
+  browser_widget_observation_.Reset();
+  browser_paint_as_active_subscription_ = {};
+  app_menu_control_observation_.Reset();
   event_monitor_.reset();
   forward_events_timer_.Stop();
+  StopForwardingEvents();
   popup_widget_observation_.Reset();
+  if (auto* focus_manager = GetBrowserFocusManager()) {
+    views::View* restore_view = delegate().GetLocationBarFocusRestoreView();
+    views::View* stored_view = focus_manager->GetStoredFocusView();
+    if (stored_view == restore_view) {
+      focus_manager->SetStoredFocusView(nullptr);
+    }
+  }
   OmniboxPopupPresenterBase::Hide();
+  if (ShouldApplyHeightWorkarounds()) {
+    // Reset the cached height to force a layout update when the popup is
+    // reshown. This prevents the popup from temporarily using a stale size
+    // from its previous state.
+    content_height_ = 1;
+  }
 }
 
 void OmniboxPopupFullPresenter::RequestFocus() {
-  if (GetWidget() && ShouldReceiveFocus()) {
-    if (!GetWidget()->IsActive()) {
-      GetWidget()->Activate();
-      if (GetUIContainer() && GetUIContainer()->GetWidget()) {
-        if (auto* focus_manager =
-                GetUIContainer()->GetWidget()->GetFocusManager()) {
-          // Set stored focus on the container widget to the WebUI content view
-          // so that activating the popup widget restores focus to it.
-          focus_manager->SetStoredFocusView(GetWebUIContent());
-        }
-      }
-    }
+  if (views::MenuController::GetActiveInstance()) {
+    return;
   }
-  OmniboxPopupPresenterBase::RequestFocus();
+  if (ShouldPreserveRequestedFocus()) {
+    focus_requested_ = true;
+  }
+
+  // Don't take focus in a browser window the user has left. Activating the
+  // popup would pull the window back in front of the one the user switched to.
+  if (!GetWidget() || !ShouldReceiveFocus() ||
+      (!IsBrowserWindowActive(GetBrowserWidget()))) {
+    return;
+  }
+
+  // If the popup widget is already active, focus the WebUI content now so the
+  // caret and selection are correct within this event loop turn. Do NOT return
+  // here: the activation seen at this instant can be torn down later in the
+  // same tab-switch sequence, leaving the popup looking focused while keys go
+  // to the browser widget. See crbug.com/558761131.
+  if (GetWidget()->IsActive()) {
+    FocusPopupContent();
+  }
+
+  // Defer activation to the next event loop cycle to avoid re-entrant window
+  // activation in Aura FocusController during tab switches or startup.
+  pending_focus_task_.Reset(base::BindOnce(
+      [](base::WeakPtr<OmniboxPopupFullPresenter> presenter) {
+        // Activation is deferred asynchronously. Re-verify that the presenter,
+        // widget, and popup state remain valid, and that focus was not lost
+        // (e.g., user clicked away into the web page or opened a menu) while
+        // the task was queued.
+        if (!presenter || !presenter->GetWidget() ||
+            !presenter->ShouldReceiveFocus() || !presenter->IsShown() ||
+            !presenter->focus_requested_ ||
+            !presenter->controller()->edit_model()->has_focus() ||
+            presenter->controller()->popup_state_manager()->popup_state() !=
+                OmniboxPopupState::kFull) {
+          return;
+        }
+        if (views::MenuController::GetActiveInstance()) {
+          return;
+        }
+        // The browser window may have been deactivated while this task was
+        // queued (e.g. another window opened).
+        if (!IsBrowserWindowActive(presenter->GetBrowserWidget())) {
+          return;
+        }
+        if (auto* focus_manager = presenter->GetWidget()->GetFocusManager()) {
+          // Ensure activating the container restores focus to the WebUI view.
+          focus_manager->SetStoredFocusView(presenter->GetWebUIContent());
+        }
+        if (!presenter->GetWidget()->IsActive()) {
+          presenter->GetWidget()->Activate();
+        }
+        presenter->FocusPopupContent();
+      },
+      weak_factory_.GetWeakPtr()));
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, pending_focus_task_.callback());
 }
 
 std::string_view OmniboxPopupFullPresenter::GetPopupMetricPrefix() const {
@@ -147,16 +318,41 @@ std::string_view OmniboxPopupFullPresenter::GetPopupMetricPrefix() const {
 std::optional<base::TimeDelta>
 OmniboxPopupFullPresenter::ShouldDeferUntilVisualStateReady() const {
   if (!base::FeatureList::IsEnabled(
-          omnibox::kOmniboxAimDeferShowUntilVisualStateReady)) {
+          omnibox::kOmniboxFullWebUIDeferShowUntilVisualStateReady)) {
     return std::nullopt;
   }
   return base::Milliseconds(
-      omnibox::kOmniboxAimDeferShowUntilVisualStateReadyTimeoutMs.Get());
+      omnibox::kOmniboxFullWebUIDeferShowUntilVisualStateReadyTimeoutMs.Get());
+}
+
+bool OmniboxPopupFullPresenter::ShouldDebounceResize() const {
+  return base::FeatureList::IsEnabled(omnibox::kOmniboxFullWebUIDebounceResize);
+}
+
+bool OmniboxPopupFullPresenter::ShouldApplyHeightWorkarounds() const {
+  return base::FeatureList::IsEnabled(omnibox::kOmniboxFullWebUIHeightWorkarounds);
 }
 
 bool OmniboxPopupFullPresenter::ShouldDetachWebContentsOnHide() const {
   return base::FeatureList::IsEnabled(
-      omnibox::kOmniboxAimDetachWebContentsOnHide);
+      omnibox::kOmniboxFullWebUIDetachWebContentsOnHide);
+}
+
+bool OmniboxPopupFullPresenter::ShouldEvictOnHide() const {
+  return base::FeatureList::IsEnabled(omnibox::kOmniboxFullWebUIEvictOnHide);
+}
+
+bool OmniboxPopupFullPresenter::ShouldSizeWebViewToPreferredHeight() const {
+  return base::FeatureList::IsEnabled(
+      omnibox::kOmniboxFullWebUISizeWebViewToPreferredHeight);
+}
+
+bool OmniboxPopupFullPresenter::ShouldDrawShadowInWebUI() const {
+  return omnibox::ShouldDrawFullPopupShadowInWebUI();
+}
+
+bool OmniboxPopupFullPresenter::ShouldHideForInitialLayout() const {
+  return false;
 }
 
 std::unique_ptr<RoundedOmniboxResultsFrame>
@@ -174,6 +370,30 @@ bool OmniboxPopupFullPresenter::ShouldPreserveRequestedFocus() const {
 
 bool OmniboxPopupFullPresenter::IsDeactivating() const {
   return is_deactivating_;
+}
+
+bool OmniboxPopupFullPresenter::ShouldReceiveFocus() const {
+  if (views::MenuController::GetActiveInstance()) {
+    return false;
+  }
+  return OmniboxPopupPresenterBase::ShouldReceiveFocus();
+}
+
+gfx::Insets OmniboxPopupFullPresenter::GetShadowMargin() const {
+  gfx::Insets margin = RoundedOmniboxResultsFrame::GetShadowInsets();
+  // While collapsed nothing is painted below the location bar, so drop the
+  // bottom margin to keep the widget from covering the UI directly beneath it
+  // (e.g. the bookmarks bar or the top of the web contents).
+  const int location_bar_height =
+      location_bar() ? location_bar()->BoundsInScreen().height()
+                     : GetLayoutConstant(LayoutConstant::kLocationBarHeight);
+  const int collapsed_height =
+      location_bar_height +
+      FullWebUIOmniboxFrame::GetLocationBarAlignmentInsets().height();
+  if (content_height_ <= collapsed_height) {
+    margin.set_bottom(0);
+  }
+  return margin;
 }
 
 void OmniboxPopupFullPresenter::SynchronizePopupBounds() {
@@ -194,21 +414,27 @@ void OmniboxPopupFullPresenter::SynchronizePopupBounds() {
   // Calculate the bounds of the "content area" which includes the location bar
   // and any results, plus the alignment insets to cover the focus ring.
   gfx::Rect widget_bounds = location_bar()->BoundsInScreen();
-  widget_bounds.Inset(
-      -RoundedOmniboxResultsFrame::GetLocationBarAlignmentInsets());
+  widget_bounds.Inset(-FullWebUIOmniboxFrame::GetLocationBarAlignmentInsets());
 
   const int default_height = widget_bounds.height();
-  bool has_results = content_height_ > default_height;
-  int target_elevation =
-      has_results ? RoundedOmniboxResultsFrame::kDefaultElevation : 0;
 
   auto* results_frame =
       views::AsViewClass<FullWebUIOmniboxFrame>(GetResultsFrame());
   CHECK(results_frame);
-  results_frame->SetElevation(target_elevation);
+  const gfx::Insets shadow_margin = GetShadowMargin();
+  results_frame->SetShadowMargin(shadow_margin);
+  const bool shadow_in_webui = ShouldDrawShadowInWebUI();
+  if (!shadow_in_webui) {
+    const bool has_results = content_height_ > default_height;
+    results_frame->SetElevation(
+        has_results ? RoundedOmniboxResultsFrame::kDefaultElevation : 0);
+  }
 
-  widget_bounds.set_height(content_height_ > 1 ? content_height_
-                                               : default_height);
+  // Never size the popup shorter than the location bar. While collapsed the
+  // WebView is clipped by the dropped bottom shadow margin, so a height seeded
+  // from its view bounds (see `OmniboxPopupWebUIBaseContent::Show()`) can
+  // under-report by that margin.
+  widget_bounds.set_height(std::max(content_height_, default_height));
 
   // Set width and height to at least their minimums (e.g. for permission
   // prompts).
@@ -217,7 +443,13 @@ void OmniboxPopupFullPresenter::SynchronizePopupBounds() {
   widget_bounds.set_height(
       std::max(get_minimum_size().height(), widget_bounds.height()));
 
-  widget_bounds.Inset(-results_frame->GetInsets());
+  // Normally the frame's border supplies the shadow margin. When the page
+  // paints the shadow the frame has no border, so add the margin here; the
+  // WebView covers it and the page paints the shadow into it. While collapsed
+  // the bottom margin is dropped, which clips the page's (transparent) bottom
+  // shadow padding.
+  widget_bounds.Inset(
+      -(shadow_in_webui ? shadow_margin : results_frame->GetInsets()));
   GetWidget()->SetBounds(widget_bounds);
 }
 
@@ -227,8 +459,25 @@ void OmniboxPopupFullPresenter::NotifyEscapeKeyPressed() {
 
 void OmniboxPopupFullPresenter::OnWidgetActivationChanged(views::Widget* widget,
                                                           bool active) {
+  if (!active) {
+    // The browser or popup widget deactivating may mean the user left the
+    // browser window. Check once activation settles, since handoffs between
+    // the browser, the popup, and bubbles deactivate one widget before
+    // activating the next. The paint-as-active subscription
+    // (`browser_paint_as_active_subscription_`) isn't enough on its own, since
+    // on Aura the popup can keep the browser painting as active after the
+    // platform window deactivates. See `IsBrowserWindowActive()`.
+    //
+    // Must be posted before the stored focus view task below, so that the
+    // omnibox is blurred by the time that task runs and it does nothing.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&OmniboxPopupFullPresenter::BlurIfBrowserWindowInactive,
+                       weak_factory_.GetWeakPtr()));
+  }
+
   // If the widget that changed is the browser window.
-  if (widget == delegate().GetLocationBarWidget()) {
+  if (widget == GetBrowserWidget()) {
     if (!active) {
       // When the browser window deactivates (e.g. due to focusing the WebUI
       // popup or opening a bubble), we must cache the Omnibox view
@@ -241,20 +490,16 @@ void OmniboxPopupFullPresenter::OnWidgetActivationChanged(views::Widget* widget,
       // synchronously, it would immediately get overwritten and clobbered by
       // the FocusManager caching `nullptr` or the `ContentsWebView` during the
       // remainder of the deactivation cycle.
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE,
           base::BindOnce(
               [](base::WeakPtr<OmniboxPopupFullPresenter> presenter) {
-                if (presenter) {
-                  if (auto* omnibox_view =
-                          presenter->location_bar()->GetOmniboxView()) {
-                    if (auto* omnibox_view_views =
-                            static_cast<OmniboxViewViews*>(omnibox_view)) {
-                      if (auto* focus_manager =
-                              omnibox_view_views->GetFocusManager()) {
-                        focus_manager->SetStoredFocusView(omnibox_view_views);
-                      }
-                    }
+                if (presenter && presenter->IsShown() &&
+                    presenter->controller()->edit_model()->has_focus()) {
+                  if (auto* focus_manager =
+                          presenter->GetBrowserFocusManager()) {
+                    focus_manager->SetStoredFocusView(
+                        presenter->delegate().GetLocationBarFocusRestoreView());
                   }
                 }
               },
@@ -266,6 +511,18 @@ void OmniboxPopupFullPresenter::OnWidgetActivationChanged(views::Widget* widget,
   if (widget == GetWidget()) {
     if (active) {
       OnWidgetActivated();
+#if BUILDFLAG(IS_MAC)
+      // On macOS, the popup is a separate window that only becomes key when
+      // the user returns to it (e.g. swiping back to the Space), so treat that
+      // as returning to the omnibox. On Aura, the popup can become active when
+      // the browser window deactivates, so its activation isn't a reliable
+      // signal.
+      if (IsShown() && !controller()->edit_model()->has_focus()) {
+        if (auto* popup_view = location_bar()->GetOmniboxPopupView()) {
+          popup_view->OnFocus(/*query_zps=*/false);
+        }
+      }
+#endif  // BUILDFLAG(IS_MAC)
       return;
     }
 
@@ -274,10 +531,8 @@ void OmniboxPopupFullPresenter::OnWidgetActivationChanged(views::Widget* widget,
     const bool is_popup_open =
         controller()->popup_state_manager()->popup_state() ==
         OmniboxPopupState::kFull;
-    // If deactivation was triggered by an Escape key press while the popup is
-    // open, re-request focus asynchronously instead of closing the popup.
     if (is_esc && is_popup_open) {
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(&OmniboxPopupFullPresenter::RequestFocus,
                                     weak_factory_.GetWeakPtr()));
       return;
@@ -315,15 +570,88 @@ void OmniboxPopupFullPresenter::OnWidgetActivationChanged(views::Widget* widget,
   }
 }
 
-void OmniboxPopupFullPresenter::DeactivatePopupAndKillFocus() {
+void OmniboxPopupFullPresenter::BlurIfBrowserWindowInactive() {
+  if (!IsBrowserWindowActive(delegate().GetLocationBarWidget())) {
+    BlurForWindowDeactivation();
+  }
+}
+
+void OmniboxPopupFullPresenter::BlurForWindowDeactivation() {
+  if (controller()->popup_state_manager()->popup_state() !=
+          OmniboxPopupState::kFull ||
+      !controller()->edit_model()->has_focus()) {
+    return;
+  }
+
+  DeactivatePopupAndKillFocus(/*window_deactivated=*/true);
+
+  // Set the browser window's stored focus view, which the `FocusManager`
+  // restores whenever the window is reactivated. Do this after deactivating,
+  // so that nothing run during it (closing the popup, `Hide()`) clears it, and
+  // after activation has settled, so that the `FocusManager`'s own
+  // `StoreFocusedView()` doesn't overwrite it.
+  views::FocusManager* focus_manager = GetBrowserFocusManager();
+  if (!focus_manager) {
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  // On macOS, reactivating a window restores its previous focus, so restore
+  // the location bar, which hands focus back to the popup via
+  // `RequestFocus()`.
+  focus_manager->SetStoredFocusView(
+      delegate().GetLocationBarFocusRestoreView());
+#else
+  // TODO(b/567944511): Restore omnibox focus when the window is reactivated
+  // without clicking into it (e.g. Alt+Tab) or by clicking top chrome, to
+  // match the Views omnibox. On Aura, the stored focus view is restored before
+  // the reactivating click is dispatched, so restoring the location bar here
+  // would flash the popup open when the user clicks the page.
+  if (auto* browser_view = BrowserView::GetBrowserViewForNativeWindow(
+          GetBrowserWidget()->GetNativeWindow())) {
+    focus_manager->SetStoredFocusView(browser_view->GetActiveContentsWebView());
+  }
+#endif  // BUILDFLAG(IS_MAC)
+}
+
+void OmniboxPopupFullPresenter::AppMenuClosed() {
+  // The menu command runs before this is called, and may have activated
+  // another window (e.g. "New window"). If so, blur as if the user left the
+  // window. Don't refocus here, since `FocusManager::SetFocusedView()`
+  // activates an inactive widget on non-Mac platforms and would steal
+  // activation back.
+  if (!IsBrowserWindowActive(GetBrowserWidget())) {
+    BlurForWindowDeactivation();
+    return;
+  }
+  if (IsShown() && controller()->popup_state_manager()->popup_state() ==
+                       OmniboxPopupState::kFull) {
+    if (auto* focus_manager = GetBrowserFocusManager()) {
+      if (auto* restore_view = delegate().GetLocationBarFocusRestoreView()) {
+        focus_manager->SetFocusedView(restore_view);
+      }
+    }
+    RequestFocus();
+    if (auto* popup_view = location_bar()->GetOmniboxPopupView()) {
+      popup_view->OnFocus(/*query_zps=*/false);
+    }
+  }
+}
+
+void OmniboxPopupFullPresenter::FocusPopupContent() {
+  if (auto* content = GetWebUIContent()) {
+    content->RequestFocus();
+    if (content->GetWebContents()) {
+      content->GetWebContents()->Focus();
+    }
+  }
+}
+
+void OmniboxPopupFullPresenter::DeactivatePopupAndKillFocus(
+    bool window_deactivated) {
+  pending_focus_task_.Cancel();
   ResetPermissionPromptShowingState();
   is_deactivating_ = true;
-  const bool user_input_in_progress =
-      controller()->edit_model()->user_input_in_progress();
-  const std::u16string& user_text = controller()->edit_model()->user_text();
-  const std::u16string permanent_text =
-      controller()->edit_model()->GetPermanentDisplayText();
-  const std::u16string full_url = controller()->client()->GetFormattedFullURL();
+  OmniboxEditModel* edit_model = controller()->edit_model();
 
   // If the view is showing text that's not user-text, revert the text to the
   // permanent display text. This usually occurs if Steady State Elisions is on
@@ -331,32 +659,51 @@ void OmniboxPopupFullPresenter::DeactivatePopupAndKillFocus() {
   // Also revert if the text has been edited but currently exactly matches
   // the permanent text. An example of this scenario is someone typing on the
   // new tab page and then deleting everything using backspace/delete.
-  const bool should_revert_non_user_text =
-      !user_input_in_progress && user_text != permanent_text;
-  const bool should_revert_matching_text =
-      user_input_in_progress &&
-      (user_text == permanent_text || user_text == full_url);
-
-  if (should_revert_non_user_text || should_revert_matching_text) {
-    controller()->edit_model()->Revert();
+  if ((!edit_model->user_input_in_progress() &&
+       edit_model->user_text() != edit_model->GetPermanentDisplayText()) ||
+      (edit_model->user_input_in_progress() &&
+       (edit_model->user_text() == edit_model->GetPermanentDisplayText() ||
+        edit_model->user_text() ==
+            controller()->client()->GetFormattedFullURL()))) {
+    edit_model->Revert();
   }
 
   if (auto* popup_view = location_bar()->GetOmniboxPopupView()) {
     popup_view->OnBlur();
   }
 
-  views::Widget* parent_widget = delegate().GetLocationBarWidget();
-  if (parent_widget && parent_widget->GetFocusManager()) {
-    parent_widget->GetFocusManager()->ClearFocus();
+  if (auto* focus_manager = GetBrowserFocusManager()) {
+    views::View* restore_view = delegate().GetLocationBarFocusRestoreView();
+    views::View* stored_view = focus_manager->GetStoredFocusView();
+    if (stored_view == restore_view) {
+      focus_manager->SetStoredFocusView(nullptr);
+    }
+    if (window_deactivated) {
+      // The user left the browser window. Only clear Views focus here as
+      // `ClearFocus()` also clears native focus, which on Windows calls
+      // `::SetFocus()` on the browser HWND and reactivates it, stealing
+      // activation back from the window the user switched to.
+      focus_manager->SetFocusedView(nullptr);
+    } else {
+      focus_manager->ClearFocus();
+    }
   }
 
-  controller()->client()->FocusWebContents();
-  controller()->edit_model()->OnKillFocus();
+  if (!window_deactivated) {
+    controller()->client()->FocusWebContents();
+  }
+  edit_model->OnKillFocus();
 
-  // If the user is currently typing do not close the popup.
-  if (!user_input_in_progress || user_text.empty()) {
-    controller()->popup_state_manager()->SetPopupState(
-        OmniboxPopupState::kNone);
+  // Close the popup unless the user has an uncommitted draft.
+  // NOTE: Query values directly from edit model, as they are not guaranteed to
+  // remain consistent after calling `Revert()` or `OnKillFocus()`.
+  if (!edit_model->user_input_in_progress() ||
+      edit_model->user_text().empty()) {
+    if (controller()->popup_state_manager()->popup_state() ==
+        OmniboxPopupState::kFull) {
+      controller()->popup_state_manager()->SetPopupState(
+          OmniboxPopupState::kNone);
+    }
   }
 
   is_deactivating_ = false;
@@ -367,9 +714,12 @@ void OmniboxPopupFullPresenter::WidgetDestroyed() {
   forward_events_timer_.Stop();
   popup_widget_observation_.Reset();
   // Update the popup state manager if widget was destroyed externally, e.g., by
-  // the OS. This ensures the popup state manager stays in sync.
-  if (controller()->popup_state_manager()->popup_state() ==
-      OmniboxPopupState::kFull) {
+  // the OS. This ensures the popup state manager stays in sync. Skip this when
+  // `Hide()` is discarding the widget on purpose, since clearing the state here
+  // would re-enter `Hide()`.
+  if (!is_destroying_widget() &&
+      controller()->popup_state_manager()->popup_state() ==
+          OmniboxPopupState::kFull) {
     controller()->popup_state_manager()->SetPopupState(
         OmniboxPopupState::kNone);
   }
@@ -377,10 +727,10 @@ void OmniboxPopupFullPresenter::WidgetDestroyed() {
 
 void OmniboxPopupFullPresenter::StopForwardingEvents() {
   if (GetWidget()) {
-    auto* results_frame =
-        views::AsViewClass<FullWebUIOmniboxFrame>(GetResultsFrame());
-    CHECK(results_frame);
-    results_frame->SetForwardMouseEvents(false);
+    if (auto* results_frame =
+            views::AsViewClass<FullWebUIOmniboxFrame>(GetResultsFrame())) {
+      results_frame->SetForwardMouseEvents(false);
+    }
   }
 }
 
@@ -399,13 +749,19 @@ void OmniboxPopupFullPresenter::OnEvent(const ui::Event& event) {
     return;
   }
 
-  views::Widget* parent_widget = delegate().GetLocationBarWidget();
-  if (!parent_widget) {
+  views::Widget* browser_widget = GetBrowserWidget();
+  if (!browser_widget) {
+    return;
+  }
+
+  // If neither this window nor its popup is currently active, ignore the click.
+  if (!browser_widget->IsActive() &&
+      !(GetWidget() && GetWidget()->IsActive())) {
     return;
   }
 
   BrowserView* browser_view = BrowserView::GetBrowserViewForNativeWindow(
-      parent_widget->GetNativeWindow());
+      browser_widget->GetNativeWindow());
   if (!browser_view) {
     return;
   }
@@ -416,7 +772,7 @@ void OmniboxPopupFullPresenter::OnEvent(const ui::Event& event) {
   if (browser_view->top_container()) {
     gfx::Rect top_container_bounds =
         browser_view->top_container()->GetBoundsInScreen();
-    gfx::Rect window_bounds = parent_widget->GetWindowBoundsInScreen();
+    gfx::Rect window_bounds = browser_widget->GetWindowBoundsInScreen();
     contains_top_container = cursor_point.x() >= window_bounds.x() &&
                              cursor_point.x() < window_bounds.right() &&
                              cursor_point.y() >= window_bounds.y() &&
@@ -425,30 +781,45 @@ void OmniboxPopupFullPresenter::OnEvent(const ui::Event& event) {
 
   bool contains_popup = false;
   if (IsShown()) {
-    contains_popup =
-        GetWidget()->GetWindowBoundsInScreen().Contains(cursor_point);
+    // Exclude the transparent shadow margin: on Aura the window targeter lets
+    // clicks there pass through to the browser window, so they are outside.
+    gfx::Rect popup_bounds = GetWidget()->GetWindowBoundsInScreen();
+    popup_bounds.Inset(GetShadowMargin());
+    contains_popup = popup_bounds.Contains(cursor_point);
   }
 
   if (contains_popup) {
     return;
   }
 
-  // Clear autocomplete matches and reset activeQueryId_ on WebUI only if
-  // click is outside of the popup and the popup is shown.
-  if (IsShown() && GetWebUIContent() && GetWebUIContent()->contents_wrapper()) {
-    if (auto* webui_controller =
-            GetWebUIContent()->contents_wrapper()->GetWebUIController()) {
-      if (auto* popup_ui = static_cast<OmniboxPopupUI*>(webui_controller)) {
-        if (auto* popup_handler = popup_ui->popup_handler()) {
+  if (contains_top_container) {
+    // Clear autocomplete matches and reset `activeQueryId_` on WebUI only if
+    // click is outside of the popup and in the top container while popup is
+    // shown.
+    if (IsShown()) {
+      if (auto* content = GetWebUIContent()) {
+        if (auto* popup_handler = content->popup_handler()) {
           popup_handler->ClearAutocompleteMatches();
         }
       }
     }
-  }
-
-  if (contains_top_container) {
     return;
   }
 
-  DeactivatePopupAndKillFocus();
+  DeactivatePopupAndKillFocus(/*window_deactivated=*/false);
+}
+
+OmniboxFullPopupWebUIContent* OmniboxPopupFullPresenter::GetWebUIContent() {
+  return static_cast<OmniboxFullPopupWebUIContent*>(
+      OmniboxPopupPresenterBase::GetWebUIContent());
+}
+
+views::Widget* OmniboxPopupFullPresenter::GetBrowserWidget() {
+  views::Widget* widget = delegate().GetLocationBarWidget();
+  return widget ? widget->GetTopLevelWidget() : nullptr;
+}
+
+views::FocusManager* OmniboxPopupFullPresenter::GetBrowserFocusManager() {
+  views::Widget* browser_widget = GetBrowserWidget();
+  return browser_widget ? browser_widget->GetFocusManager() : nullptr;
 }

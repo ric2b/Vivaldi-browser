@@ -14,6 +14,7 @@
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
 #include "chrome/browser/ui/views/tabs/tab_slot_view.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/viz/common/frame_timing_details.h"
 #include "ui/compositor/compositor.h"
 #include "ui/views/widget/widget.h"
@@ -229,6 +230,14 @@ DraggingTabsSession::CalculateGroupForDraggedTabs(int to_index) {
 
   if (selected_unpinned.empty()) {
     return std::nullopt;
+  }
+
+  // When focus mode is active, dragging unpinned tabs within the tab strip
+  // must remain in the focused group.
+  const std::optional<tab_groups::TabGroupId> focused_group =
+      attached_model->GetFocusedGroup();
+  if (focused_group.has_value()) {
+    return focused_group;
   }
 
   std::optional<tab_groups::TabGroupId> left_group =

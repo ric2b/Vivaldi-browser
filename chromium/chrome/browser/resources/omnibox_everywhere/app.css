@@ -7,9 +7,61 @@
  * #scheme=relative
  * #css_wrapper_metadata_end */
 
-omnibox-everywhere-omnibox {
-  --cr-searchbox-height: 56px;
-  --cr-searchbox-icon-left-position: 12px;
+:host {
+  --loomnibox-content-width: 680px;
+  --most-visited-container-inset: 0px;
+  --most-visited-tile-count: 7;
+  display: block;
+  position: relative;
+  transition: opacity 150ms ease;
+  width: 100%;
+}
+
+:host([small-loomnibox]) {
+  --loomnibox-content-width: 480px;
+  --most-visited-tile-count: 5;
+}
+
+:host([small-font]) {
+  --cr-composebox-input-placeholder-font-size: 14px;
+  --cr-composebox-match-text-container-font-size: 14px;
+  --cr-searchbox-font-size: 14px;
+  font-size: 14px;
+}
+
+:host([dynamic-sizing]) {
+  --most-visited-container-inset: 5px;
+  width: var(--loomnibox-content-width);
+}
+
+:host([dynamic-sizing][dynamic-sizing-width='600']) {
+  --loomnibox-content-width: 600px;
+  --most-visited-tile-count: 6;
+}
+
+:host([dynamic-sizing][small-loomnibox]) {
+  --loomnibox-content-width: 480px;
+  --most-visited-tile-count: 5;
+}
+
+:host(:not([is-active])) {
+  opacity: 0.7;
+}
+
+:host(:not([is-active]):hover) {
+  opacity: 1;
+  --omnibox-inactive-hover-overlay: var(
+      --color-sys-state-hover-on-subtle, rgba(0, 0, 0, 0.06));
+}
+
+omnibox-everywhere-omnibox,
+omnibox-everywhere-composebox {
+  --cr-searchbox-height: 48px;
+  --cr-searchbox-icon-container-size: 32px;
+  --cr-searchbox-icon-left-position: 16px;
+  --cr-searchbox-icon-right-position: 0px;
+  --cr-searchbox-match-padding-inline-start: 16px;
+  --cr-searchbox-match-text-padding-inline-start: 8px;
   --cr-searchbox-icon-top-position: 0;
   --cr-searchbox-min-width: 100%;
 
@@ -36,11 +88,28 @@ omnibox-everywhere-omnibox::part(dropdown-content) {
   margin: 0;
 }
 
+/* Only set min height if it exists;
+ * otherwise use existing min height.
+ */
+:host(.has-permission-prompt) #voiceSearchDialog {
+  /* Shrink by 24px each vertical side to allow room for shadows
+   * to not be cut off by outer view container.
+   */
+  height: calc(100% - 48px);
+  min-height: var(--voice_search_minimum_height, 128px);
+  /* Shrinks each horizontal side by 24px to match dialog
+   * anchor's sizing.
+   */
+  width: anchor-size(width);
+  min-width: var(--voice_search_minimum_width);
+}
+
 #dialogAnchor {
   anchor-name: --dialog-anchor;
   inset-inline-start: 0;
   position: absolute;
   top: 0;
+  width: 100%;
 }
 
 #voiceSearchDialog {
@@ -54,9 +123,10 @@ omnibox-everywhere-omnibox::part(dropdown-content) {
   --cr-composebox-submit-width: 48px;
   background: var(--color-composebox-background, #fff);
   border: none;
-  border-radius: 28px;
+  border-radius: 16px;
   bottom: auto;
   box-shadow: 0 4px 20px 2px rgba(0, 0, 0, 0.25);
+  font-family: inherit;
   height: 128px;
   inset-inline-start: anchor(start);
   margin: 0;
@@ -65,7 +135,7 @@ omnibox-everywhere-omnibox::part(dropdown-content) {
   position: absolute;
   position-anchor: --dialog-anchor;
   top: anchor(top);
-  width: 100%;
+  width: anchor-size(width);
   z-index: 1000;
 }
 
@@ -74,6 +144,7 @@ omnibox-everywhere-omnibox::part(dropdown-content) {
 }
 
 #voiceSearchCardContainer {
+  border-radius: inherit;
   height: 100%;
   position: relative;
   width: 100%;
@@ -100,6 +171,7 @@ omnibox-everywhere-omnibox::part(dropdown-content) {
 }
 
 #voiceSearchGlow {
+  border-radius: inherit;
   inset: 0;
   pointer-events: none;
   position: absolute;
@@ -108,4 +180,183 @@ omnibox-everywhere-omnibox::part(dropdown-content) {
 #voiceSearchGlow::part(full-container-overlay) {
   min-block-size: 0;
   position: absolute;
+}
+
+#mostVisitedContainer {
+  -webkit-app-region: drag;
+  align-items: center;
+  animation: fadeInMvt 200ms cubic-bezier(0, 0, 0.2, 1);
+  background: linear-gradient(
+          var(--omnibox-inactive-hover-overlay, transparent),
+          var(--omnibox-inactive-hover-overlay, transparent)),
+      var(--color-sys-surface-container-high, #fff);
+  /* Preserves 2px border width parity with omnibox-everywhere-omnibox and
+   * composebox. */
+  border: 2px solid transparent;
+  border-radius: 16px;
+  box-shadow: 0 4px 20px 2px rgba(0, 0, 0, 0.25);
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  margin-inline: auto;
+  margin-top: 10px;
+  max-width: 100%;
+  min-height: 80px;
+  padding: 8px 16px;
+  width: fit-content;
+  position: relative;
+  z-index: 100;
+}
+
+/* Inset by 4px (2px left + 2px right) so the painted card edges align with
+ * #inputContainer inside omnibox-everywhere-omnibox, which is inset by a 2px
+ * transparent border. */
+:host([dynamic-sizing]) #mostVisitedContainer {
+  max-width: calc(100% - 4px);
+}
+
+cr-most-visited {
+  -webkit-app-region: drag;
+  --most-visited-focus-shadow: 0 0 0 2px var(--color-sys-primary, #1a73e8);
+  /* Total inner width:
+   * var(--loomnibox-content-width) - 32px (16px * 2 padding) - 4px (2px * 2
+   * border) - var(--most-visited-container-inset).
+   * Distributed evenly across (var(--most-visited-tile-count) - 1) gaps. */
+  --most-visited-gap: calc(
+      (var(--loomnibox-content-width) - 36px -
+           var(--most-visited-container-inset) -
+           var(--most-visited-tile-count) * var(--most-visited-tile-size)) /
+      (var(--most-visited-tile-count) - 1));
+  --most-visited-icon-margin-top: 8px;
+  --most-visited-icon-size: 48px;
+  --most-visited-managed-icon-left: 44px;
+  --most-visited-managed-icon-top: 32px;
+  --most-visited-tile-size: 68px;
+  --tile-background-color: var(--color-sys-surface-variant);
+  --tile-hover-color: var(--color-sys-state-hover-on-subtle);
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  width: max-content;
+}
+
+:host([small-loomnibox]) omnibox-everywhere-omnibox {
+  /* In small Loomnibox, prioritize displaying page title/contents over the
+   * URL in autocomplete suggestions while preserving at least ~35% width
+   * for the URL. */
+  --cr-searchbox-url-contents-flex-shrink: 0;
+  --cr-searchbox-url-contents-max-width: 65%;
+}
+
+cr-most-visited[hide-title] {
+  --most-visited-icon-size: 48px;
+  --most-visited-managed-icon-top: 32px;
+  --most-visited-tile-size: 68px;
+}
+
+cr-most-visited:not([hide-title]) {
+  --most-visited-icon-size: 40px;
+  --most-visited-managed-icon-top: 26px;
+  --most-visited-tile-size: 80px;
+  --most-visited-title-font-size: 11px;
+  --most-visited-title-height: 20px;
+  --most-visited-title-line-height: 20px;
+  --most-visited-title-margin-top: 4px;
+}
+
+:host([show-voice-search-overlay_]) {
+  min-height: 128px;
+}
+
+:host([show-voice-search-overlay_].has-permission-prompt) {
+  min-height: var(--voice_search_minimum_height, 128px);
+}
+
+:host([show-voice-search-overlay_]) #content {
+  display: none;
+}
+
+#content:has(omnibox-everywhere-omnibox[dropdown-is-visible]) #mostVisitedContainer,
+#content:has([has-user-input]) #mostVisitedContainer,
+#content:has([is-context-menu-open]) #mostVisitedContainer,
+#content:has([is-screenshot-menu-open]) #mostVisitedContainer,
+#content:has(#composebox) #mostVisitedContainer,
+#mostVisitedContainer[hidden],
+#mostVisitedContainer:has(cr-most-visited:not([visible_])),
+#mostVisitedContainer:has(cr-most-visited[hidden]) {
+  display: none;
+}
+
+fre-modal,
+fre-chin {
+  -webkit-app-region: drag;
+  animation: fadeInFre 200ms cubic-bezier(0, 0, 0.2, 1);
+  /* Preserves 2px border width parity with omnibox-everywhere-omnibox and
+   * composebox. */
+  border-inline: 2px solid transparent;
+  box-sizing: border-box;
+  margin-top: 10px;
+  position: relative;
+}
+
+fre-modal.dismissing,
+fre-chin.dismissing {
+  -webkit-app-region: no-drag;
+  animation: fadeOutFre 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes fadeInFre {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeOutFre {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes fadeInMvt {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host {
+    transition: none;
+  }
+  fre-modal,
+  fre-chin,
+  fre-modal.dismissing,
+  fre-chin.dismissing {
+    animation-duration: 0s;
+  }
+  #mostVisitedContainer {
+    animation: none;
+  }
+}
+
+#content:has(omnibox-everywhere-omnibox[dropdown-is-visible]) fre-modal,
+#content:has(omnibox-everywhere-omnibox[dropdown-is-visible]) fre-chin,
+#content:has(#composebox) fre-modal,
+#content:has(#composebox) fre-chin {
+  display: none;
 }

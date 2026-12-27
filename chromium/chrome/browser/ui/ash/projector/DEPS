@@ -13,7 +13,6 @@ include_rules = [
   "+chrome/browser/feedback",
   "+chrome/browser/notifications",
   "+chrome/browser/policy",
-  "+chrome/browser/prefs",
   "+chrome/browser/profiles",
   "+chrome/browser/signin",
   "+chrome/browser/speech",
@@ -21,8 +20,6 @@ include_rules = [
   "+chrome/browser/ui/ash/system_web_apps",
   "+chrome/browser/ui/web_applications",
   "+chrome/browser/web_applications",
-  "+chrome/services/media_gallery_util/public/cpp",
-  "+chrome/services/media_gallery_util/public/mojom",
 ]
 
 specific_include_rules = {
@@ -31,13 +28,13 @@ specific_include_rules = {
     "+chrome/browser/ash/login/test",
     "+chrome/browser/browser_process.h",
     "+chrome/browser/global_features.h",
-    "+chrome/browser/ui/browser.h",
+    "+chrome/browser/prefs",
     "+chrome/browser/ui/browser_window.h",
     "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
     "+chrome/browser/ui/browser_window/public/global_browser_collection.h",
     "+chrome/browser/ui/navigator/browser_navigator.h",
     "+chrome/browser/ui/navigator/browser_navigator_params.h",
     "+chrome/browser/ui/tabs/tab_strip_model.h",
-    "+chrome/test"
+    "+chrome/test",
   ],
 }

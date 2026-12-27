@@ -9,9 +9,20 @@
     "type": "module"
   },
   "permissions": [
-    "contextualTasksPrivate"
+    "contextualTasksPrivate",
+    "metricsPrivate",
+    "favicon"
   ],
+  "host_permissions": [
+    "chrome://resources/*",
+    "https://fonts.googleapis.com/*",
+    "https://fonts.gstatic.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' chrome://resources; object-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;"
+  },
   "externally_connectable": {
+    // LINT.IfChange(AllowedOrigins)
     "matches": [
       "https://google.com/search*",
       "https://www.google.com/search*",
@@ -19,18 +30,39 @@
       "https://*.corp.google.com/search*",
       "https://*.prod.google.com/search*"
     ]
+    // LINT.ThenChange(post_message_handler.ts:AllowedOrigins)
   },
   "web_accessible_resources": [
     {
+      // The Search page mounts each of these by hardcoded URL, so the
+      // filenames are a contract. Renaming one here without renaming it
+      // there leaves Search mounting an iframe for a document that does
+      // not exist, which fails silently.
+      // LINT.IfChange(SearchMountedResources)
       "resources": [
-        "input_plate.html"
+        "context_library.html",
+        "lens_button.html",
+        "lens_chip.html",
+        "tab_picker.html"
       ],
+      // LINT.ThenChange(
+      //   //depot/google3/java/com/google/search/next/aim/ui/chrome/cobrowse/context_library.sfc.tsx,
+      //   //depot/google3/java/com/google/search/next/aim/ui/chrome/cobrowse/lens_button.sfc.tsx,
+      //   //depot/google3/java/com/google/search/next/aim/ui/chrome/cobrowse/lens_chip.sfc.tsx,
+      //   //depot/google3/java/com/google/search/next/aim/ui/chrome/cobrowse/tab_picker_menu_item.sfc.tsx
+      // )
+      // LINT.IfChange(WebAccessibleMatches)
       "matches": [
         "https://*.google.com/*",
         "https://*.corp.google.com/*",
         "https://*.prod.google.com/*",
         "https://*.googlers.com/*"
+// <if expr="not is_official_build">
+        ,"http://localhost/*",
+        "file:///*"
+// </if>
       ]
+      // LINT.ThenChange(post_message_handler.ts:AllowedOrigins)
     }
   ]
 }

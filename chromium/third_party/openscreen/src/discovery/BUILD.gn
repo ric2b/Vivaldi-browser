@@ -2,9 +2,42 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/rust.gni")
 import("//build_overrides/build.gni")
 import("../gni/openscreen.gni")
 import("../testing/libfuzzer/fuzzer_test.gni")
+
+declare_args() {
+  # Enables the Rust simple-dns backend for mDNS packet parsing and
+  # serialization.
+  use_rust_mdns_parser = enable_rust && !build_with_chromium
+}
+
+assert(
+    !use_rust_mdns_parser || (enable_rust && !build_with_chromium),
+    "use_rust_mdns_parser requires enable_rust = true and !build_with_chromium.")
+
+if (use_rust_mdns_parser) {
+  import("//build/rust/rust_static_library.gni")
+}
+
+config("mdns_rust_config") {
+  if (use_rust_mdns_parser) {
+    defines = [ "USE_RUST_MDNS_PARSER" ]
+  }
+}
+
+if (use_rust_mdns_parser) {
+  rust_static_library("mdns_rust") {
+    crate_root = "mdns/public/mdns_wire.rs"
+    allow_unsafe = true
+    sources = [ crate_root ]
+    cxx_bindings = [ crate_root ]
+    deps = [ "//third_party/simple_dns" ]
+    configs += openscreen_add_public_configs
+    configs += [ ":mdns_rust_config" ]
+  }
+}
 
 visibility = [ "./*" ]
 
@@ -22,11 +55,9 @@ openscreen_source_set("public") {
     "dnssd/public/dns_sd_txt_record.h",
     "mdns/public/mdns_constants.h",
     "mdns/public/mdns_domain_confirmed_provider.h",
-    "mdns/public/mdns_reader.h",
     "mdns/public/mdns_record_changed_callback.h",
     "mdns/public/mdns_records.h",
     "mdns/public/mdns_service.h",
-    "mdns/public/mdns_writer.h",
     "public/dns_sd_service_factory.h",
     "public/dns_sd_service_publisher.h",
     "public/dns_sd_service_watcher.h",
@@ -36,13 +67,32 @@ openscreen_source_set("public") {
     "dnssd/public/dns_sd_instance.cc",
     "dnssd/public/dns_sd_instance_endpoint.cc",
     "dnssd/public/dns_sd_txt_record.cc",
-    "mdns/public/mdns_reader.cc",
     "mdns/public/mdns_records.cc",
     "mdns/public/mdns_service.cc",
-    "mdns/public/mdns_writer.cc",
   ]
   public_deps = [ "../platform" ]
   deps = [ "../util" ]
+  public_configs = [ ":mdns_rust_config" ]
+  if (use_rust_mdns_parser) {
+    public += [
+      "mdns/public/simple_mdns_reader.h",
+      "mdns/public/simple_mdns_writer.h",
+    ]
+    sources += [
+      "mdns/public/simple_mdns_reader.cc",
+      "mdns/public/simple_mdns_writer.cc",
+    ]
+    deps += [ ":mdns_rust" ]
+  } else {
+    public += [
+      "mdns/public/mdns_reader.h",
+      "mdns/public/mdns_writer.h",
+    ]
+    sources += [
+      "mdns/public/mdns_reader.cc",
+      "mdns/public/mdns_writer.cc",
+    ]
+  }
   friend = [ ":unittests" ]
 }
 
@@ -161,11 +211,20 @@ openscreen_source_set("unittests") {
     "mdns/impl/mdns_responder_unittest.cc",
     "mdns/impl/mdns_sender_unittest.cc",
     "mdns/impl/mdns_trackers_unittest.cc",
-    "mdns/public/mdns_reader_unittest.cc",
     "mdns/public/mdns_records_unittest.cc",
-    "mdns/public/mdns_writer_unittest.cc",
     "public/dns_sd_service_watcher_unittest.cc",
   ]
+  if (use_rust_mdns_parser) {
+    sources += [
+      "mdns/public/simple_mdns_reader_unittest.cc",
+      "mdns/public/simple_mdns_writer_unittest.cc",
+    ]
+  } else {
+    sources += [
+      "mdns/public/mdns_reader_unittest.cc",
+      "mdns/public/mdns_writer_unittest.cc",
+    ]
+  }
 
   deps = [
     ":dnssd",
@@ -177,6 +236,11 @@ openscreen_source_set("unittests") {
     "../third_party/googletest:gtest",
     "../util",
   ]
+
+  if (use_rust_mdns_parser) {
+    sources += [ "mdns/public/mdns_wire_unittest.cc" ]
+    deps += [ ":mdns_rust" ]
+  }
 }
 
 openscreen_fuzzer_test("mdns_fuzzer") {

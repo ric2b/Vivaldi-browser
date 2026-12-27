@@ -80,7 +80,10 @@ class BnplUiDelegate;
 class MandatoryReauthManager;
 class MultipleRequestPaymentsNetworkInterface;
 class PaymentsChurnedUsersManager;
+class PaymentsChurnedUsersUiDelegate;
 class PaymentsWindowManager;
+class WalletReminderNoticeManager;
+class WalletReminderNoticeUiDelegate;
 
 // Chrome implementation of PaymentsAutofillClient. Used for Chrome Desktop
 // and Clank. Owned by the ChromeAutofillClient. Created lazily in the
@@ -251,6 +254,9 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
   bool IsTabModalPopup() const override;
   BnplStrategy* GetBnplStrategy() override;
   BnplUiDelegate* GetBnplUiDelegate() override;
+  WalletReminderNoticeUiDelegate* GetWalletReminderNoticeUiDelegate() override;
+  WalletReminderNoticeManager* GetWalletReminderNoticeManager() override;
+  PaymentsChurnedUsersUiDelegate* GetPaymentsChurnedUsersUiDelegate() override;
 #if !BUILDFLAG(IS_ANDROID)
   OmniboxAutofillDelegate* GetOmniboxAutofillDelegate() override;
   void ShowExpandedOmniboxAutofillChip(
@@ -268,9 +274,6 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
           did_accept_suggestion) override;
   void HideOmniboxAutofillChip() override;
 #endif
-  void ShowPaymentsChurnedUsersUI(base::OnceClosure accept_callback,
-                                  base::OnceClosure cancel_callback,
-                                  base::OnceClosure closed_callback) final;
 
   // Begin ChromePaymentsAutofillClient-specific section.
 
@@ -308,22 +311,10 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
           touch_to_fill_payment_method_controller);
 #endif
 
-  void SetRiskDataForTesting(const std::string& risk_data);
-
-  void SetCachedRiskDataLoadedCallbackForTesting(
-      base::OnceCallback<void(const std::string&)>
-          cached_risk_data_loaded_callback_for_testing);
-
  private:
   std::u16string GetAccountHolderName() const;
 
   const raw_ref<ContentAutofillClient> client_;
-
-  // The method takes `risk_data` and caches it in `risk_data_`, logs the start
-  // time and runs the callback with the risk_data.
-  void OnRiskDataLoaded(base::OnceCallback<void(const std::string&)> callback,
-                        base::TimeTicks start_time,
-                        const std::string& risk_data);
 
 #if BUILDFLAG(IS_ANDROID)
   std::unique_ptr<AutofillCvcSaveMessageDelegate>
@@ -383,6 +374,7 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
 
   std::unique_ptr<IbanManager> iban_manager_;
   std::unique_ptr<IbanAccessManager> iban_access_manager_;
+  std::unique_ptr<MerchantPromoCodeManager> merchant_promo_code_manager_;
 
   std::unique_ptr<payments::MandatoryReauthManager>
       payments_mandatory_reauth_manager_;
@@ -391,6 +383,12 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
       save_and_fill_dialog_controller_;
 
   std::unique_ptr<SaveAndFillManager> save_and_fill_manager_;
+
+  // The PaymentsChurnedUsersUiDelegate used to handle the resurrection UI in
+  // the Payments Churned Users flow. Lazily initialized: access only through
+  // `GetPaymentsChurnedUsersUiDelegate()`.
+  std::unique_ptr<PaymentsChurnedUsersUiDelegate>
+      payments_churned_users_ui_delegate_;
 
   // Manages the flows related to getting users that have payments autofill
   // turned off back. Initiated upon construction of `this`.
@@ -407,15 +405,22 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
   // Lazily initialized: access only through `GetBnplUiDelegate()`.
   std::unique_ptr<BnplUiDelegate> bnpl_ui_delegate_;
 
+  // The WalletReminderNoticeUiDelegate used to handle the UI in the Wallet
+  // Reminder Notice flow. Lazily initialized: access only through
+  // `GetWalletReminderNoticeUiDelegate()`.
+  std::unique_ptr<WalletReminderNoticeUiDelegate>
+      wallet_reminder_notice_ui_delegate_;
+
+  // The WalletReminderNoticeManager used to orchestrate the Wallet Reminder
+  // Notice flow. Lazily initialized: access only through
+  // `GetWalletReminderNoticeManager()`.
+  std::unique_ptr<WalletReminderNoticeManager> wallet_reminder_notice_manager_;
+
 #if !BUILDFLAG(IS_ANDROID)
   // The OmniboxAutofillDelegate used to handle the logic flow and user
   // interactions when the user triggers Autofill from the Omnibox.
   std::unique_ptr<OmniboxAutofillDelegate> omnibox_autofill_delegate_;
 #endif
-
-  // Used to cache client side risk data. The cache is invalidated when the
-  // chrome browser tab is closed.
-  std::string risk_data_;
 
   // Whether autofill payment methods are supported for this client. Is true by
   // default, and is flipped manually when `DisablePaymentsAutofill` is called.
@@ -423,11 +428,6 @@ class ChromePaymentsAutofillClient : public PaymentsAutofillClient,
   // uploading and filling) should be disabled for the given WebContents `this`
   // is owned by.
   bool autofill_payment_methods_supported_ = true;
-
-  base::OnceCallback<void(const std::string&)>
-      cached_risk_data_loaded_callback_for_testing_;
-
-  base::WeakPtrFactory<ChromePaymentsAutofillClient> weak_ptr_factory_{this};
 };
 
 }  // namespace payments

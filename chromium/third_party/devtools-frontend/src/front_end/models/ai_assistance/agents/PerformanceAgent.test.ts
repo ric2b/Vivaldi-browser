@@ -11,7 +11,7 @@ import * as SDK from '../../../core/sdk/sdk.js';
 import * as TextUtils from '../../../core/text_utils/text_utils.js';
 import type * as Protocol from '../../../generated/protocol.js';
 import * as Tracing from '../../../services/tracing/tracing.js';
-import {createNetworkRequest, mockAidaClient} from '../../../testing/AiAssistanceHelpers.js';
+import {mockAidaClient} from '../../../testing/AiAssistanceHelpers.js';
 import {
   deinitializeGlobalVars,
   restoreUserAgentForTesting,
@@ -20,10 +20,11 @@ import {
 } from '../../../testing/EnvironmentHelpers.js';
 import {getInsightOrError} from '../../../testing/InsightHelpers.js';
 import {setupLocaleHooks} from '../../../testing/LocaleHelpers.js';
+import {createNetworkRequest} from '../../../testing/NetworkRequestHelpers.js';
 import {setupSettingsHooks} from '../../../testing/SettingsHelpers.js';
 import {SnapshotTester} from '../../../testing/SnapshotTester.js';
 import {TestUniverse} from '../../../testing/TestUniverse.js';
-import {allThreadEntriesInTrace} from '../../../testing/TraceHelpers.js';
+import {allThreadEntriesInTrace} from '../../../testing/TraceHelpersCore.js';
 import {TraceLoader} from '../../../testing/TraceLoader.js';
 import * as Bindings from '../../bindings/bindings.js';
 import * as Logs from '../../logs/logs.js';
@@ -32,7 +33,6 @@ import * as Trace from '../../trace/trace.js';
 import {
   AiAgent,
   AICallTree,
-  AIContext,
   PerformanceAgent,
   PerformanceTraceContext,
   PerformanceTraceFormatter,
@@ -52,6 +52,11 @@ function deleteAllWidgetData(responses: AiAgent.ResponseData[]): void {
       });
     }
   }
+}
+
+async function loadTrace(context: Mocha.Context|Mocha.Suite|null, name: string,
+                         config?: Trace.Types.Configuration.Configuration): Promise<Trace.TraceModel.ParsedTrace> {
+  return await TraceLoader.traceEngine(context, name, config ? {config} : undefined);
 }
 
 describe('PerformanceAgent', function() {
@@ -77,7 +82,7 @@ describe('PerformanceAgent', function() {
         .returns(universe.debuggerWorkspaceBinding);
   });
 
-  afterEach(async () => {
+  after(async () => {
     await deinitializeGlobalVars();
   });
 
@@ -109,7 +114,7 @@ describe('PerformanceAgent', function() {
       sinon.stub(crypto, 'randomUUID').returns('sessionId' as `${string}-${string}-${string}-${string}-${string}`);
       const agent = new PerformanceAgent.PerformanceAgent({
         aidaClient: mockAidaClient([[{explanation: 'answer'}]]),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
 
       await Array.fromAsync(agent.run('question', {selected: null}));
@@ -163,7 +168,7 @@ describe('PerformanceAgent', function() {
 
     describe('run', function() {
       it('generates an answer', async function() {
-        const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-outermost-frames.json.gz');
+        const parsedTrace = await loadTrace(this, 'web-dev-outermost-frames.json.gz');
         // A basic Layout.
         const layoutEvt = allThreadEntriesInTrace(parsedTrace).find(event => event.ts === 465457096322);
         assert.exists(layoutEvt);
@@ -199,7 +204,7 @@ describe('PerformanceAgent', function() {
 
       it('yields TIMELINE_RANGE_SUMMARY and BOTTOM_UP_TREE widgets for call tree focus on initialization',
          async function() {
-           const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-outermost-frames.json.gz');
+           const parsedTrace = await loadTrace(this, 'web-dev-outermost-frames.json.gz');
            const events = allThreadEntriesInTrace(parsedTrace);
            const layoutEvt = events.find(event => event.ts === 465457096322);
            assert.exists(layoutEvt);
@@ -314,10 +319,10 @@ describe('PerformanceAgent', function() {
   });
 
   it('uses the mainFrameURL as the origin if it is valid', async function() {
-    const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-with-commit.json.gz');
+    const parsedTrace = await loadTrace(this, 'web-dev-with-commit.json.gz');
     Tracing.FreshRecording.Tracker.instance().registerFreshRecording(parsedTrace);
     const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
-    assert.strictEqual(context.getOrigin(), 'https://web.dev');
+    assert.isTrue(context.getOrigin().isSameOriginWith(SDK.SecurityOrigin.SecurityOrigin.create('https://web.dev')));
   });
 
   it('falls back to the min and max bounds if the URL is invalid', () => {
@@ -332,7 +337,7 @@ describe('PerformanceAgent', function() {
     } as unknown as Trace.TraceModel.ParsedTrace;
     Tracing.FreshRecording.Tracker.instance().registerFreshRecording(parsedTrace);
     const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
-    assert.strictEqual(context.getOrigin(), 'trace-100-200');
+    assert.isTrue(context.getOrigin().isOpaque());
   });
 
   it('outputs the right title for the selected insight', async () => {
@@ -385,7 +390,7 @@ code
     });
 
     it('translates eventKey: URLs in link destinations', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       const agent = createAgentForConversation();
       const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
       // Run once to initialize context
@@ -401,7 +406,7 @@ code
     });
 
     it('translates plain eventKeys in link destinations', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       const agent = createAgentForConversation();
       const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
       await agent.run('', {selected: context}).next();
@@ -422,7 +427,7 @@ code
     });
 
     it('translates eventKey: URLs with spaces between bracket and parenthesis', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       const agent = createAgentForConversation();
       const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
       await agent.run('', {selected: context}).next();
@@ -438,7 +443,7 @@ code
 
   describe('handleContextDetails', () => {
     it('outputs the right context for the initial query from the user', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const context = PerformanceTraceContext.PerformanceTraceContext.fromInsight(parsedTrace, FAKE_LCP_MODEL);
       const agent = createAgentForConversation({
@@ -505,7 +510,7 @@ code
 
   describe('function calls', () => {
     it('can call getNetworkTrackSummary', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -563,7 +568,7 @@ code
       // Stub recordingIsFresh to return true to make it a "fresh recording"
       sinon.stub(Tracing.FreshRecording.Tracker.instance(), 'recordingIsFresh').returns(true);
 
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -596,7 +601,7 @@ code
       // Stub recordingIsFresh to return true to make it a "fresh recording"
       sinon.stub(Tracing.FreshRecording.Tracker.instance(), 'recordingIsFresh').returns(true);
 
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -625,7 +630,7 @@ code
       // Stub recordingIsFresh to return true to make it a "fresh recording"
       sinon.stub(Tracing.FreshRecording.Tracker.instance(), 'recordingIsFresh').returns(true);
 
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -636,7 +641,7 @@ code
             [[{explanation: '', functionCalls: [{name: 'getResourceContent', args: {url}}]}], [{explanation: 'done'}]]),
       });
       const context = PerformanceTraceContext.PerformanceTraceContext.fromInsight(parsedTrace, lcpBreakdown);
-      sinon.stub(context, 'getOrigin').returns('file://');
+      sinon.stub(context, 'getOrigin').returns(SDK.SecurityOrigin.SecurityOrigin.create('file://'));
 
       // Mock script in trace with file URL
       parsedTrace.data.Scripts.scripts.push({
@@ -655,7 +660,7 @@ code
       // Stub recordingIsFresh to return false to make it an "imported trace"
       sinon.stub(Tracing.FreshRecording.Tracker.instance(), 'recordingIsFresh').returns(false);
 
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -678,7 +683,7 @@ code
       // Stub recordingIsFresh to return true to allow the tool to be declared.
       sinon.stub(Tracing.FreshRecording.Tracker.instance(), 'recordingIsFresh').returns(true);
 
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -716,7 +721,7 @@ code
     });
 
     it('cannot resolve function code if the trace is not fresh', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -739,9 +744,35 @@ code
       assert.strictEqual(actionResponse.output, 'Cannot use this tool on an imported file.');
     });
 
-    it('can call getMainThreadTrackSummaryByLabel', async function() {
+    it('returns error from getFunctionCode when script URL is cross-origin or file://', async function() {
+      sinon.stub(Tracing.FreshRecording.Tracker.instance(), 'recordingIsFresh').returns(true);
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
+      assert.isOk(parsedTrace.insights);
+      const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
+      const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
 
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
+      const agent = createAgentForConversation({
+        aidaClient: mockAidaClient([
+          [{
+            explanation: '',
+            functionCalls: [{
+              name: 'getFunctionCode',
+              args: {scriptUrl: 'file:///etc/passwd', line: 10, column: 5},
+            }],
+          }],
+          [{explanation: 'done'}],
+        ]),
+      });
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromInsight(parsedTrace, lcpBreakdown);
+
+      const responses = await Array.fromAsync(agent.run('test', {selected: context}));
+      const actionResponse = responses.find(response => response.type === AiAgent.ResponseType.ACTION);
+      assert.exists(actionResponse);
+      assert.strictEqual(actionResponse.output, 'Resource not found');
+    });
+
+    it('can call getMainThreadTrackSummaryByLabel', async function() {
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -786,7 +817,7 @@ code
     });
 
     it('can call getEventByKey and yields TIMELINE_EVENT_SUMMARY widget', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -815,7 +846,7 @@ code
     });
 
     it('can call selectEventByKey and yields TIMELINE_EVENT_SUMMARY widget', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -856,7 +887,7 @@ code
     });
 
     it('will not send facts from a previous insight if the context changes', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -888,7 +919,7 @@ code
     });
 
     it('will cache function calls as facts', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -922,7 +953,7 @@ code
     });
 
     it('will clear cache on error', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
@@ -938,7 +969,8 @@ code
           // Run 3: after error, we try again.
           [{explanation: 'done'}],
         ]),
-        allowedOrigin: () => originBlocked ? {blocked: true} : {origin: 'https://google.com'},
+        allowedOrigin: () =>
+            originBlocked ? {blocked: true} : {origin: SDK.SecurityOrigin.SecurityOrigin.create('https://google.com')},
       });
 
       const context = PerformanceTraceContext.PerformanceTraceContext.fromInsight(parsedTrace, lcpBreakdown);
@@ -963,7 +995,7 @@ code
     });
 
     it('yields multiple DOM tree widgets within a single response for the same node', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpDiscovery = getInsightOrError('LCPDiscovery', parsedTrace.insights, firstNav);
@@ -999,6 +1031,7 @@ code
         ]),
       });
 
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       const target = SDK.TargetManager.TargetManager.instance().primaryPageTarget();
       assert.exists(target);
       const domModel = target.model(SDK.DOMModel.DOMModel);
@@ -1024,7 +1057,7 @@ code
     });
 
     it('does NOT deduplicate DOM tree widgets across different responses for the same node', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpDiscovery = getInsightOrError('LCPDiscovery', parsedTrace.insights, firstNav);
@@ -1063,6 +1096,7 @@ code
         ]),
       });
 
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       const target = SDK.TargetManager.TargetManager.instance().primaryPageTarget();
       assert.exists(target);
       const domModel = target.model(SDK.DOMModel.DOMModel);
@@ -1090,7 +1124,7 @@ code
     });
 
     it('populates imageContent for DOM_TREE widget if lcpRequest is present', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
       assert.isOk(parsedTrace.insights);
       const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
       const lcpDiscovery = getInsightOrError('LCPDiscovery', parsedTrace.insights, firstNav);
@@ -1125,6 +1159,7 @@ code
         ]),
       });
 
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       const target = SDK.TargetManager.TargetManager.instance().primaryPageTarget();
       assert.exists(target);
       const domModel = target.model(SDK.DOMModel.DOMModel);
@@ -1135,12 +1170,11 @@ code
         {takeSnapshot: sinon.stub().resolves({root: {nodeName: 'IMG'}})} as unknown as SDK.DOMModel.DOMNode,
       ]]));
 
-      const mockRequest = createNetworkRequest();
-      sinon.stub(mockRequest, 'contentType').returns({
-        isImage: () => true,
-      } as unknown as Common.ResourceType.ResourceType);
-      sinon.stub(mockRequest, 'requestContentData')
-          .resolves(new TextUtils.ContentData.ContentData('base64', true, 'image/jpeg'));
+      const mockRequest = createNetworkRequest({
+        resourceType: Common.ResourceType.resourceTypes.Image,
+        contentData: new TextUtils.ContentData.ContentData('base64', true, 'image/jpeg'),
+      });
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       sinon.stub(Logs.NetworkLog.NetworkLog.instance(), 'requestByManagerAndId').returns(mockRequest);
 
       const responses = await Array.fromAsync(agent.run('test', {selected: context}));
@@ -1161,7 +1195,7 @@ code
       let context: PerformanceTraceContext.PerformanceTraceContext;
 
       beforeEach(async function() {
-        parsedTrace = await TraceLoader.traceEngine(this, 'lcp-images.json.gz');
+        parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
         assert.isOk(parsedTrace.insights);
         const [nav] = parsedTrace.data.Meta.mainFrameNavigations;
         const lcpDiscovery = getInsightOrError('LCPDiscovery', parsedTrace.insights, nav);
@@ -1733,7 +1767,7 @@ code
     });
 
     it('yields a BOTTOM_UP_TREE widget when getDetailedCallTree is called', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-outermost-frames.json.gz');
+      const parsedTrace = await loadTrace(this, 'web-dev-outermost-frames.json.gz');
       const events = allThreadEntriesInTrace(parsedTrace);
       const layoutEvt = events.find(event => event.ts === 465457096322);
       assert.exists(layoutEvt);
@@ -1766,7 +1800,6 @@ code
       const rangeSummaryWidget = actions[0].widgets?.find(w => w.name === 'TIMELINE_RANGE_SUMMARY');
       assert.exists(rangeSummaryWidget);
     });
-
   });
 
   describe('PerformanceTraceContext.getSuggestions', () => {
@@ -1959,7 +1992,8 @@ code
 
       Tracing.FreshRecording.Tracker.instance().registerFreshRecording(parsedTrace);
       const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
-      assert.strictEqual(context.getOrigin(), 'https://example.com');
+      assert.isTrue(
+          context.getOrigin().isSameOriginWith(SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')));
     });
 
     it('returns imported-trace origin for non-fresh (imported) recordings', () => {
@@ -1976,10 +2010,11 @@ code
 
       // Do not register as fresh
       const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
-      assert.strictEqual(context.getOrigin(), 'imported-trace://example.com');
+      assert.isTrue(context.getOrigin().isSameOriginWith(
+          SDK.SecurityOrigin.SecurityOrigin.create('imported-trace://example.com')));
     });
 
-    it('handles invalid URLs by prefixing the fallback URL', () => {
+    it('handles invalid URLs by returning an opaque origin', () => {
       const parsedTrace = {
         insights: new Map(),
         metadata: {},
@@ -1992,7 +2027,7 @@ code
       } as unknown as Trace.TraceModel.ParsedTrace;
 
       const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
-      assert.strictEqual(context.getOrigin(), 'imported-trace://trace-100-200');
+      assert.isTrue(context.getOrigin().isOpaque());
     });
   });
 
@@ -2270,43 +2305,105 @@ code
     });
   });
 
+  // Guard against prototype pollution vulnerabilities where the AI agent
+  // or user input might pass prototype property names (e.g. 'toString', 'constructor')
+  // triggering unexpected behavior when performing dynamic lookups on model objects.
+  describe('Prototype pollution guards', () => {
+    it('blocks getMainThreadTrackSummaryByLabel for prototype properties', async function() {
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
+      assert.isOk(parsedTrace.insights);
+      const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
+      const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
+
+      const agent = createAgentForConversation({
+        aidaClient: mockAidaClient([
+          [{
+            explanation: '',
+            functionCalls: [{name: 'getMainThreadTrackSummaryByLabel', args: {label: 'toString'}}],
+          }],
+          [{explanation: 'done'}],
+        ]),
+      });
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromInsight(parsedTrace, lcpBreakdown);
+
+      const responses = await Array.fromAsync(agent.run('test', {selected: context}));
+      const action = responses.find(response => response.type === AiAgent.ResponseType.ACTION);
+      assert.exists(action);
+      assert.strictEqual(action.output, 'Invalid label: toString');
+    });
+
+    it('blocks getInsightDetails for prototype properties', async function() {
+      const parsedTrace = await loadTrace(this, 'lcp-images.json.gz');
+      assert.isOk(parsedTrace.insights);
+      const [firstNav] = parsedTrace.data.Meta.mainFrameNavigations;
+      const lcpBreakdown = getInsightOrError('LCPBreakdown', parsedTrace.insights, firstNav);
+      const insightSetId = [...parsedTrace.insights.keys()][0];
+
+      const agent = createAgentForConversation({
+        aidaClient: mockAidaClient([
+          [{
+            explanation: '',
+            functionCalls: [{name: 'getInsightDetails', args: {insightSetId, insightName: 'toString'}}],
+          }],
+          [{explanation: 'done'}],
+        ]),
+      });
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromInsight(parsedTrace, lcpBreakdown);
+
+      const responses = await Array.fromAsync(agent.run('test', {selected: context}));
+      const action = responses.find(response => response.type === AiAgent.ResponseType.ACTION);
+      assert.exists(action);
+      assert.include(action.output, 'No insight available. Valid insight names are:');
+    });
+  });
+
   describe('getLabelName', () => {
     it('returns correct names for static labels', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
-      const focus = AIContext.AgentFocus.fromParsedTrace(parsedTrace);
-      assert.strictEqual(PerformanceAgent.getLabelName('nav-to-lcp', focus), 'navigation to LCP');
-      assert.strictEqual(PerformanceAgent.getLabelName('lcp-ttfb', focus), 'LCP to TTFB');
-      assert.strictEqual(PerformanceAgent.getLabelName('lcp-render-delay', focus), 'LCP render delay');
-      assert.strictEqual(PerformanceAgent.getLabelName('trace-bounds', focus), 'the entire trace');
-      assert.strictEqual(
-          PerformanceAgent.getLabelName('NO_NAVIGATION', focus), 'the period before the first navigation');
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
+      assert.strictEqual(context.getLabelName('nav-to-lcp'), 'navigation to LCP');
+      assert.strictEqual(context.getLabelName('lcp-ttfb'), 'LCP to TTFB');
+      assert.strictEqual(context.getLabelName('lcp-render-delay'), 'LCP render delay');
+      assert.strictEqual(context.getLabelName('trace-bounds'), 'the entire trace');
+      assert.strictEqual(context.getLabelName('NO_NAVIGATION'), 'the period before the first navigation');
     });
 
     it('returns correct name for navigation labels', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
-      const focus = AIContext.AgentFocus.fromParsedTrace(parsedTrace);
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
       const insightSet = Array.from(parsedTrace.insights!.values())[0];
       const navId = insightSet.id;
       assert.exists(navId);
       assert.strictEqual(
-          PerformanceAgent.getLabelName(navId as PerformanceAgent.MainThreadSectionLabel, focus),
+          context.getLabelName(navId as PerformanceTraceContext.MainThreadSectionLabel),
           `navigation to ${insightSet.url.href}`,
       );
     });
 
     it('returns correct name for insight labels', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
-      const focus = AIContext.AgentFocus.fromParsedTrace(parsedTrace);
-      assert.strictEqual(PerformanceAgent.getLabelName('LCPBreakdown', focus), 'LCP breakdown insight');
-      assert.strictEqual(PerformanceAgent.getLabelName('CLSCulprits', focus), 'Layout shift culprits insight');
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
+      assert.strictEqual(context.getLabelName('LCPBreakdown'), 'LCP breakdown insight');
+      assert.strictEqual(context.getLabelName('CLSCulprits'), 'Layout shift culprits insight');
     });
 
     it('returns the label itself for unknown labels', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'lcp-discovery-delay.json.gz');
-      const focus = AIContext.AgentFocus.fromParsedTrace(parsedTrace);
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
       assert.strictEqual(
-          PerformanceAgent.getLabelName('unknown-label' as PerformanceAgent.MainThreadSectionLabel, focus),
+          context.getLabelName('unknown-label' as PerformanceTraceContext.MainThreadSectionLabel),
           'unknown-label',
+      );
+    });
+
+    // Guard against prototype pollution: 'toString' is a prototype property
+    // and should not be resolved as a valid model, returning the fallback label name.
+    it('returns the label itself for prototype properties', async function() {
+      const parsedTrace = await loadTrace(this, 'lcp-discovery-delay.json.gz');
+      const context = PerformanceTraceContext.PerformanceTraceContext.fromParsedTrace(parsedTrace);
+      assert.strictEqual(
+          context.getLabelName('toString' as PerformanceTraceContext.MainThreadSectionLabel),
+          'toString',
       );
     });
   });
@@ -2346,6 +2443,7 @@ code
       const target2ModelStub = sinon.stub(target2, 'model').callThrough();
       target2ModelStub.withArgs(SDK.DebuggerModel.DebuggerModel).returns(debuggerModel2);
 
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       const primaryPageTargetStub = sinon.stub(SDK.TargetManager.TargetManager.instance(), 'primaryPageTarget');
       primaryPageTargetStub.returns(target1);
 

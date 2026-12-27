@@ -15,7 +15,7 @@
 #include "gpu/config/gpu_switches.h"
 #include "third_party/blink/renderer/platform/graphics/gpu/dawn_command_serializers.h"
 #include "third_party/blink/renderer/platform/graphics/gpu/webgpu_mailbox_texture.h"
-#include "third_party/blink/renderer/platform/graphics/gpu/webgpu_shared_image_wrapper_cache.h"
+#include "third_party/blink/renderer/platform/graphics/gpu/webgpu_shared_image_cache.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/event_loop.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
@@ -53,7 +53,7 @@ DawnControlClientHolder::DawnControlClientHolder(
       api_channel_(context_provider_->ContextProvider()
                        .WebGPUInterface()
                        ->GetAPIChannel()),
-      shared_image_wrapper_cache_(GetContextProviderWeakPtr(), task_runner) {}
+      shared_image_cache_(GetContextProviderWeakPtr(), task_runner) {}
 
 DawnControlClientHolder::~DawnControlClientHolder() {
   DestroyMappableBuffers();
@@ -114,15 +114,13 @@ bool DawnControlClientHolder::IsContextLost() const {
   return context_lost_;
 }
 
-std::unique_ptr<WebGpuSharedImageWrapperLease>
-DawnControlClientHolder::LeaseWebGpuSharedImageWrapper(
-    viz::SharedImageFormat format,
-    gfx::Size size,
-    const gfx::ColorSpace& color_space,
-    const gfx::HDRMetadata& hdr_metadata,
-    SkAlphaType alpha_type) {
-  return shared_image_wrapper_cache_.LeaseWebGpuSharedImageWrapper(
-      format, size, color_space, hdr_metadata, alpha_type);
+std::unique_ptr<WebGpuSharedImageLease>
+DawnControlClientHolder::LeaseSharedImage(viz::SharedImageFormat format,
+                                          gfx::Size size,
+                                          const gfx::ColorSpace& color_space,
+                                          SkAlphaType alpha_type) {
+  return shared_image_cache_.LeaseSharedImage(format, size, color_space,
+                                              alpha_type);
 }
 
 void DawnControlClientHolder::Flush() {

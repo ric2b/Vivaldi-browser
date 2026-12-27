@@ -6,19 +6,11 @@
 namespace extensions {
 
 bool ComplexFeature::IsVivaldiFeature() const {
-  return features_[0]->IsVivaldiFeature();
-}
-
-void ComplexFeature::set_vivaldi(bool flag) {
-  features_[0]->set_vivaldi(flag);
+  return descriptor().features.span()[0].config.vivaldi;
 }
 
 bool SimpleFeature::IsVivaldiFeature() const {
-  return is_vivaldi_feature_;
-}
-
-void SimpleFeature::set_vivaldi(bool flag) {
-  is_vivaldi_feature_ = flag;
+  return config().vivaldi;
 }
 
 }  // namespace extensions

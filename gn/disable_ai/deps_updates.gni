@@ -3,26 +3,32 @@ import("//vivaldi/testing/testing.gni")
 deps_filter_list = []
 deps_filter_template_list = []
 
-import("//vivaldi/gn/disable_ai/deps_updates_desktop_android.gni")
-deps_filter_list += deps_desk_andr_update_deps_list
-deps_filter_template_list += deps_desk_andr_update_deps_templ_list
+if (!is_ios) {
+  import("//vivaldi/gn/disable_ai/deps_updates_desktop_android.gni")
+  deps_filter_list += deps_desk_andr_update_deps_list
+  deps_filter_template_list += deps_desk_andr_update_deps_templ_list
 
-if (!is_android) {
-  import("//vivaldi/gn/disable_ai/deps_updates_desktop.gni")
-  deps_filter_list += deps_desk_update_deps_list
-  deps_filter_template_list += deps_desk_update_deps_templ_list
+  if (!is_android) {
+    import("//vivaldi/gn/disable_ai/deps_updates_desktop.gni")
+    deps_filter_list += deps_desk_update_deps_list
+    deps_filter_template_list += deps_desk_update_deps_templ_list
 
-  if (vivaldi_build_tests) {
-    import("//vivaldi/gn/disable_ai/deps_updates_tests.gni")
-    deps_filter_list += deps_test_update_list
-    deps_filter_template_list += deps_test_update_templ_list
+    if (vivaldi_build_tests) {
+      import("//vivaldi/gn/disable_ai/deps_updates_tests.gni")
+      deps_filter_list += deps_test_update_list
+      deps_filter_template_list += deps_test_update_templ_list
+    }
   }
-}
 
-if (is_android) {
-  import("//vivaldi/gn/disable_ai/deps_updates_android.gni")
-  deps_filter_list += deps_android_update_deps_list
-  deps_filter_template_list += deps_android_update_deps_templ_list
+  if (is_android) {
+    import("//vivaldi/gn/disable_ai/deps_updates_android.gni")
+    deps_filter_list += deps_android_update_deps_list
+    deps_filter_template_list += deps_android_update_deps_templ_list
+  }
+} else {
+    import("//vivaldi/gn/disable_ai/deps_updates_ios.gni")
+    deps_filter_list += deps_ios_update_deps_list
+    deps_filter_template_list += deps_ios_update_deps_templ_list
 }
 
 import("//vivaldi/gn/disable_ai/filter_list.gni")

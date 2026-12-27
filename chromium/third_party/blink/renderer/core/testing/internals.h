@@ -341,6 +341,10 @@ class Internals final : public ScriptWrappable {
 
   unsigned numberOfScrollableAreas(Document*);
 
+  // ExtensionScriptTracker testing APIs.
+  String extensionScriptInStack() const;
+  bool isExtensionScriptUrl(const String& url) const;
+
   InternalSettings* settings() const;
   InternalRuntimeFlags* runtimeFlags() const;
   unsigned workerThreadCount() const;

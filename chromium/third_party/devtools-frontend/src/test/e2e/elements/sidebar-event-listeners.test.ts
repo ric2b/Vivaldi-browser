@@ -9,21 +9,21 @@ import {
   waitForElementsStyleSection,
   waitForSelectedNodeToBeExpanded,
 } from '../helpers/elements-helpers.js';
-import type {DevToolsPage} from '../shared/frontend-helper.js';
-import type {InspectedPage} from '../shared/target-helper.js';
+import type {DevToolsPage} from '../shared/DevToolsPage.js';
+import type {InspectedPage} from '../shared/InspectedPage.js';
 
 describe('Event listeners in the elements sidebar', () => {
   const loadEventListenersAndSelectButtonNode = async (devToolsPage: DevToolsPage, inspectedPage: InspectedPage) => {
     await inspectedPage.goToResource('elements/sidebar-event-listeners.html');
-    await waitForElementsStyleSection(undefined, devToolsPage);
+    await waitForElementsStyleSection(devToolsPage, undefined);
 
     // Wait for element to be expanded
     await waitForSelectedNodeToBeExpanded(devToolsPage);
 
     // Select the button that has the events and make sure it's selected
     await devToolsPage.page.keyboard.press('ArrowRight');
-    await waitForContentOfSelectedElementsNode(
-        '<button id=\u200B"test-button">\u200Bhello world\u200B</button>\u200B', devToolsPage);
+    await waitForContentOfSelectedElementsNode(devToolsPage,
+                                               '<button id=\u200B"test-button">\u200Bhello world\u200B</button>\u200B');
   };
 
   const EVENT_LISTENERS_PANEL_LINK = '[aria-label="Event Listeners"]';
@@ -121,10 +121,10 @@ describe('Event listeners in the elements sidebar', () => {
       const propertiesOutput = await getEventListenerProperties(devToolsPage, clickEventPropertiesSelector);
       const flatProperties = propertiesOutput.flat();
       const expected = [
-        ['useCapture', 'false'],
-        ['passive', 'false'],
-        ['once', 'false'],
         ['handler', '() => {}'],
+        ['once', 'false'],
+        ['passive', 'false'],
+        ['useCapture', 'false'],
       ].flat();
 
       return flatProperties.length === expected.length && !flatProperties.some((v, index) => v !== expected[index]);
@@ -156,10 +156,10 @@ describe('Event listeners in the elements sidebar', () => {
       const propertiesOutput = await getEventListenerProperties(devToolsPage, customEventProperties);
       const flatProperties = propertiesOutput.flat();
       const expected = [
-        ['useCapture', 'true'],
-        ['passive', 'false'],
-        ['once', 'true'],
         ['handler', '() => console.log(\'test\')'],
+        ['once', 'true'],
+        ['passive', 'false'],
+        ['useCapture', 'true'],
       ].flat();
 
       return flatProperties.length === expected.length && !flatProperties.some((v, index) => v !== expected[index]);

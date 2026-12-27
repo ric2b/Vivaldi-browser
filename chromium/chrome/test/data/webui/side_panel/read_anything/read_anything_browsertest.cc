@@ -4,9 +4,8 @@
 
 #include <vector>
 
-#include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
-#include "chrome/browser/ui/browser.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
@@ -25,13 +24,11 @@ class ReadAnythingMochaBrowserTest : public WebUIMochaBrowserTest {
     set_test_loader_host(chrome::kChromeUIUntrustedReadAnythingSidePanelHost);
     set_test_loader_scheme(content::kChromeUIUntrustedScheme);
     scoped_feature_list_.InitWithFeatures(
-        {features::kReadAnythingImagesViaAlgorithm},
-        {features::kReadAnythingReadAloudPhraseHighlighting,
-         ax::mojom::features::kReadAnythingDocsIntegration});
+        {}, {features::kReadAnythingReadAloudPhraseHighlighting});
   }
 
   void RunSidePanelTest(const std::string& file, const std::string& trigger) {
-    auto* side_panel_ui = browser()->GetFeatures().side_panel_ui();
+    auto* side_panel_ui = SidePanelUI::From(browser());
     side_panel_ui->Show(SidePanelEntryId::kReadAnything);
     auto* web_contents =
         side_panel_ui->GetWebContentsForTest(SidePanelEntryId::kReadAnything);
@@ -63,19 +60,18 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, SpeechPresentationRules) {
                    "mocha.run()");
 }
 
-// TODO(crbug.com/502069860): Re-enable after fixing flakiness.
-#if BUILDFLAG(IS_WIN)
-#define MAYBE_NodeStore DISABLED_NodeStore
-#else
-#define MAYBE_NodeStore NodeStore
-#endif
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, MAYBE_NodeStore) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, NodeStore) {
   RunSidePanelTest("side_panel/read_anything/node_store_test.js",
                    "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, SpeechControllerContent) {
   RunSidePanelTest("side_panel/read_anything/speech_controller_content_test.js",
+                   "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, AudioMenu) {
+  RunSidePanelTest("side_panel/read_anything/audio_menu_test.js",
                    "mocha.run()");
 }
 
@@ -109,12 +105,6 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, WordBoundariesUsedForSpeech) {
                    "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, UpdateContentIntegration) {
-  RunSidePanelTest(
-      "side_panel/read_anything/update_content_integration_test.js",
-      "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, Highlighter) {
   RunSidePanelTest("side_panel/read_anything/highlighter_test.js",
                    "mocha.run()");
@@ -140,23 +130,11 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, SpeechController) {
                    "mocha.run()");
 }
 
-// TODO(crbug.com/502069860): Re-enable after fixing flakiness.
-#if BUILDFLAG(IS_WIN)
-#define MAYBE_Common DISABLED_Common
-#else
-#define MAYBE_Common Common
-#endif
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, MAYBE_Common) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, Common) {
   RunSidePanelTest("side_panel/read_anything/common_test.js", "mocha.run()");
 }
 
-// TODO(crbug.com/502069860): Re-enable after fixing flakiness.
-#if BUILDFLAG(IS_WIN)
-#define MAYBE_RectCalculations DISABLED_RectCalculations
-#else
-#define MAYBE_RectCalculations RectCalculations
-#endif
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, MAYBE_RectCalculations) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, RectCalculations) {
   RunSidePanelTest("side_panel/read_anything/rect_calculations_test.js",
                    "mocha.run()");
 }
@@ -166,7 +144,8 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, Logger) {
                    "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, AppContent) {
+// TODO(crbug.com/565568551): Enable the test.
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, DISABLED_AppContent) {
   RunSidePanelTest("side_panel/read_anything/app_content_test.js",
                    "mocha.run()");
 }
@@ -176,10 +155,25 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, VoiceSelectionMenu) {
                    "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, VoiceSelectionDialog) {
+  RunSidePanelTest("side_panel/read_anything/voice_selection_dialog_test.js",
+                   "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, VoiceLanguageUtil) {
   RunSidePanelTest(
       "side_panel/read_anything/voice_language_conversions_test.js",
       "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, VoiceMenuDisplay) {
+  RunSidePanelTest("side_panel/read_anything/voice_menu_display_test.js",
+                   "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, VoiceNatureNaming) {
+  RunSidePanelTest("side_panel/read_anything/voice_nature_naming_test.js",
+                   "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, KeyboardUtil) {
@@ -245,8 +239,7 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LineSpacing) {
                    "mocha.run()");
 }
 
-// TODO(crbug.com/501840500): It is flaky on all platforms.
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, DISABLED_Movement) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, Movement) {
   RunSidePanelTest("side_panel/read_anything/movement_test.js", "mocha.run()");
 }
 
@@ -265,6 +258,16 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, AppStyleUpdater) {
                    "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LanguageDisplay) {
+  RunSidePanelTest("side_panel/read_anything/language_display_test.js",
+                   "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, AccentMenu) {
+  RunSidePanelTest("side_panel/read_anything/accent_menu_test.js",
+                   "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LanguageMenu) {
   RunSidePanelTest("side_panel/read_anything/language_menu_test.js",
                    "mocha.run()");
@@ -279,20 +282,10 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, RateMenu) {
   RunSidePanelTest("side_panel/read_anything/rate_menu_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, ToolbarOverflow) {
-  RunSidePanelTest("side_panel/read_anything/toolbar_overflow_test.js",
-                   "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, SpeechUsesMaxTextLength) {
   RunSidePanelTest(
       "side_panel/read_anything/speech_uses_max_text_length_test.js",
       "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, ReadAloudHighlight) {
-  RunSidePanelTest("side_panel/read_anything/read_aloud_highlighting_test.js",
-                   "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LineFocusController) {
@@ -305,13 +298,7 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LineFocusStyleMode) {
                    "mocha.run()");
 }
 
-// TODO(crbug.com/502069860): Re-enable after fixing flakiness.
-#if BUILDFLAG(IS_WIN)
-#define MAYBE_LineFocusMoveMode DISABLED_LineFocusMoveMode
-#else
-#define MAYBE_LineFocusMoveMode LineFocusMoveMode
-#endif
-IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, MAYBE_LineFocusMoveMode) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LineFocusMoveMode) {
   RunSidePanelTest("side_panel/read_anything/line_focus_move_mode_test.js",
                    "mocha.run()");
 }
@@ -346,69 +333,38 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, WebSpeechTtsClient) {
                    "mocha.run()");
 }
 
-class ImmersiveReadAnythingMochaTest : public ReadAnythingMochaBrowserTest {
- protected:
-  ImmersiveReadAnythingMochaTest() {
-    scoped_feature_list_.InitWithFeatures({features::kImmersiveReadAnything},
-                                          {});
-  }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
-
-IN_PROC_BROWSER_TEST_F(ImmersiveReadAnythingMochaTest, PresentationMenu) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, PresentationMenu) {
   RunSidePanelTest("side_panel/read_anything/presentation_menu_test.js",
                    "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(ImmersiveReadAnythingMochaTest, SettingsMenu) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, SettingsMenu) {
   RunSidePanelTest("side_panel/read_anything/settings_menu_test.js",
                    "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(ImmersiveReadAnythingMochaTest, ToolbarSettingsMenu) {
-  RunSidePanelTest("side_panel/read_anything/toolbar_settings_menu_test.js",
-                   "mocha.run()");
-}
-
-class ImmersiveReadAnythingWithReadabilityMochaTest
+class ReadAnythingWithReadabilityMochaTest
     : public ReadAnythingMochaBrowserTest {
  protected:
-  ImmersiveReadAnythingWithReadabilityMochaTest() {
+  ReadAnythingWithReadabilityMochaTest() {
     scoped_feature_list_.InitWithFeatures(
-        {features::kImmersiveReadAnything,
-         features::kReadAnythingWithReadability},
-        {});
+        {features::kReadAnythingWithReadability}, {});
   }
 
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
-// TODO(https://crbug.com/502274118): Flaky on some windows builders.
-#if BUILDFLAG(IS_WIN)
-#define MAYBE_ReadabilityImageClassifier DISABLED_ReadabilityImageClassifier
-#else
-#define MAYBE_ReadabilityImageClassifier ReadabilityImageClassifier
-#endif
-IN_PROC_BROWSER_TEST_F(ImmersiveReadAnythingWithReadabilityMochaTest,
-                       MAYBE_ReadabilityImageClassifier) {
+IN_PROC_BROWSER_TEST_F(ReadAnythingWithReadabilityMochaTest,
+                       ReadabilityImageClassifier) {
   RunSidePanelTest(
       "side_panel/read_anything/readability_image_classifier_test.js",
       "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(ImmersiveReadAnythingWithReadabilityMochaTest,
+IN_PROC_BROWSER_TEST_F(ReadAnythingWithReadabilityMochaTest,
                        ReadabilityContentProcessing) {
   RunSidePanelTest(
       "side_panel/read_anything/readability_content_processing_test.js",
-      "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(ImmersiveReadAnythingWithReadabilityMochaTest,
-                       ReadabilityAnchorsIntegration) {
-  RunSidePanelTest(
-      "side_panel/read_anything/readability_anchors_integration_test.js",
       "mocha.run()");
 }

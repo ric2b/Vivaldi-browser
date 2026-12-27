@@ -3,6 +3,7 @@
     "android-desktop-arm64-official": "ci/android-desktop-arm64-official/gn-args.json",
     "android-desktop-x64-official": "ci/android-desktop-x64-official/gn-args.json",
     "android-official": "ci/android-official/gn-args.json",
+    "linux-arm64-official": "ci/linux-arm64-official/gn-args.json",
     "linux-official": "ci/linux-official/gn-args.json",
     "mac-official": "ci/mac-official/gn-args.json",
     "win-official": "ci/win-official/gn-args.json",
@@ -75,9 +76,13 @@
     "GPU Win x64 Builder": "ci/GPU Win x64 Builder/gn-args.json"
   },
   "chromium.gpu.fyi": {
+    "GPU FYI Android arm Builder": "ci/GPU FYI Android arm Builder/gn-args.json",
     "GPU FYI Android arm64 Builder": "ci/GPU FYI Android arm64 Builder/gn-args.json",
+    "GPU FYI Linux Builder": "ci/GPU FYI Linux Builder/gn-args.json",
+    "GPU FYI Mac Builder": "ci/GPU FYI Mac Builder/gn-args.json",
     "GPU FYI Mac arm64 Builder": "ci/GPU FYI Mac arm64 Builder/gn-args.json",
-    "GPU FYI Win arm64 Builder": "ci/GPU FYI Win arm64 Builder/gn-args.json"
+    "GPU FYI Win arm64 Builder": "ci/GPU FYI Win arm64 Builder/gn-args.json",
+    "GPU FYI Win x64 Builder": "ci/GPU FYI Win x64 Builder/gn-args.json"
   },
   "chromium.linux": {
     "Linux Builder": "ci/Linux Builder/gn-args.json",
@@ -125,6 +130,7 @@
     "android-desktop-arm64-official": "try/android-desktop-arm64-official/gn-args.json",
     "android-desktop-x64-official": "try/android-desktop-x64-official/gn-args.json",
     "android-official": "try/android-official/gn-args.json",
+    "linux-arm64-official": "try/linux-arm64-official/gn-args.json",
     "linux-official": "try/linux-official/gn-args.json",
     "mac-official": "try/mac-official/gn-args.json",
     "win-official": "try/win-official/gn-args.json",

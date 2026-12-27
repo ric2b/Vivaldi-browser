@@ -31,6 +31,7 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
     @VisibleForTesting static final String COLLECTION_ID_KEY = "collectionId";
     @VisibleForTesting static final String IS_UPLOADED_IMAGE_KEY = "isUploadedImage";
     @VisibleForTesting static final String IS_DAILY_REFRESH_ENABLED_KEY = "isDailyRefreshEnabled";
+    @VisibleForTesting static final String ATTRIBUTION_KEY = "attribution";
 
     private final CustomBackgroundInfo mCustomBackgroundInfo;
 
@@ -55,6 +56,9 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
             @Nullable String fileIdHash) {
         super(platformType, backgroundImageInfo, bitmap, primaryColor, fileIdHash);
         mCustomBackgroundInfo = customBackgroundInfo;
+        if (customBackgroundInfo != null && customBackgroundInfo.attribution != null) {
+            setContentDescription(customBackgroundInfo.attribution);
+        }
     }
 
     /**
@@ -78,9 +82,10 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
         mPreviewBitmap = previewBitmap;
     }
 
-    /** Returns the {@link CustomBackgroundInfo}. */
-    public CustomBackgroundInfo getCustomBackgroundInfo() {
-        return mCustomBackgroundInfo;
+    // NtpBackgroundDataImageBase implementations.
+    @Override
+    public String getImageDirName() {
+        return NTP_THEME_COLLECTION_IMAGES_DIR;
     }
 
     @Override
@@ -88,10 +93,10 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
         return mPreviewBitmap;
     }
 
-    // NtpBackgroundDataImageBase implementations.
+    /** Returns the {@link CustomBackgroundInfo}. */
     @Override
-    public String getImageDirName() {
-        return NTP_THEME_COLLECTION_IMAGES_DIR;
+    public CustomBackgroundInfo getCustomBackgroundInfo() {
+        return mCustomBackgroundInfo;
     }
 
     // NtpBackgroundDataBase implementations.
@@ -108,12 +113,19 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
     }
 
     @Override
-    public boolean equals(Object obj) {
+    public boolean equals(@Nullable Object obj) {
         if (obj instanceof NtpBackgroundDataThemeCollection other) {
             return super.equals(obj)
                     && Objects.equals(mCustomBackgroundInfo, other.mCustomBackgroundInfo);
         }
         return false;
+    }
+
+    @Override
+    public boolean hasSameThemeAndColor(@Nullable Object obj) {
+        return obj instanceof NtpBackgroundDataThemeCollection other
+                && equals(obj)
+                && Objects.equals(getPrimaryColor(), other.getPrimaryColor());
     }
 
     @Override
@@ -129,13 +141,17 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
                     BackgroundImageInfo.fromJson(json.getJSONObject(BACKGROUND_IMAGE_INFO_KEY));
         }
 
-        return new NtpBackgroundDataThemeCollection(
-                json.getInt(PLATFORM_TYPE_KEY),
-                jsonObjectToCustomBackgroundInfo(json.getJSONObject(CUSTOM_BACKGROUND_INFO_KEY)),
-                backgroundImageInfo,
-                /* bitmap= */ null,
-                json.has(PRIMARY_COLOR_KEY) ? json.getInt(PRIMARY_COLOR_KEY) : null,
-                json.has(FILE_ID_HASH_KEY) ? json.getString(FILE_ID_HASH_KEY) : null);
+        NtpBackgroundDataThemeCollection data =
+                new NtpBackgroundDataThemeCollection(
+                        json.getInt(PLATFORM_TYPE_KEY),
+                        jsonObjectToCustomBackgroundInfo(
+                                json.getJSONObject(CUSTOM_BACKGROUND_INFO_KEY)),
+                        backgroundImageInfo,
+                        /* bitmap= */ null,
+                        json.has(PRIMARY_COLOR_KEY) ? json.getInt(PRIMARY_COLOR_KEY) : null,
+                        json.has(FILE_ID_HASH_KEY) ? json.getString(FILE_ID_HASH_KEY) : null);
+        data.setIsBitmapSavedFromJson(json);
+        return data;
     }
 
     private static CustomBackgroundInfo jsonObjectToCustomBackgroundInfo(JSONObject json)
@@ -143,11 +159,13 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
         String urlSpec = json.optString(BACKGROUND_URL_KEY, null);
         GURL backgroundUrl =
                 (urlSpec == null || urlSpec.isEmpty()) ? GURL.emptyGURL() : new GURL(urlSpec);
+        String attribution = json.has(ATTRIBUTION_KEY) ? json.getString(ATTRIBUTION_KEY) : null;
         return new CustomBackgroundInfo(
                 backgroundUrl,
                 json.getString(COLLECTION_ID_KEY),
                 json.getBoolean(IS_UPLOADED_IMAGE_KEY),
-                json.getBoolean(IS_DAILY_REFRESH_ENABLED_KEY));
+                json.getBoolean(IS_DAILY_REFRESH_ENABLED_KEY),
+                attribution);
     }
 
     private JSONObject customBackgroundInfoToJson() throws JSONException {
@@ -160,6 +178,9 @@ public class NtpBackgroundDataThemeCollection extends NtpBackgroundDataImageBase
         json.put(COLLECTION_ID_KEY, mCustomBackgroundInfo.collectionId);
         json.put(IS_UPLOADED_IMAGE_KEY, mCustomBackgroundInfo.isUploadedImage);
         json.put(IS_DAILY_REFRESH_ENABLED_KEY, mCustomBackgroundInfo.isDailyRefreshEnabled);
+        if (mCustomBackgroundInfo.attribution != null) {
+            json.put(ATTRIBUTION_KEY, mCustomBackgroundInfo.attribution);
+        }
         return json;
     }
 }

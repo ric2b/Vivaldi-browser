@@ -29,7 +29,8 @@
 #import "ios/chrome/browser/omnibox/public/omnibox_util.h"
 #import "ios/chrome/browser/search_engines/model/search_engine_observer_bridge.h"
 #import "ios/chrome/browser/search_engines/model/search_engines_util.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/browser_layout_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
@@ -98,6 +99,7 @@ const CGFloat kIconPointSize = 16.0;
                                     isIncognito:(BOOL)isIncognito {
   self = [super init];
   if (self) {
+    _active = YES;
     _searchEngineSupportsSearchByImage = NO;
     _searchEngineSupportsLens = NO;
     _URLLoadingBrowserAgent = URLLoadingBrowserAgent;
@@ -147,9 +149,9 @@ const CGFloat kIconPointSize = 16.0;
     progress =
         self.topPosition ? agent->top_progress() : agent->bottom_progress();
   } else {
-    CHECK(self.layoutState);
+    CHECK(self.browserLayoutState);
     BOOL isBottomOmnibox =
-        self.layoutState.toolbarPosition == ToolbarPosition::kBottom;
+        self.browserLayoutState.toolbarPosition == ToolbarPosition::kBottom;
     progress =
         isBottomOmnibox ? agent->bottom_progress() : agent->top_progress();
   }
@@ -173,6 +175,16 @@ const CGFloat kIconPointSize = 16.0;
 }
 
 #pragma mark - Setters
+
+- (void)setActive:(BOOL)active {
+  if (_active == active) {
+    return;
+  }
+  _active = active;
+  if (IsLocationBarPerformanceImprovementsEnabled() && _active) {
+    [self updatePlaceholderType];
+  }
+}
 
 - (void)setConsumer:(id<LocationBarConsumer>)consumer {
   _consumer = consumer;
@@ -262,6 +274,9 @@ const CGFloat kIconPointSize = 16.0;
                        change:(const WebStateListChange&)change
                        status:(const WebStateListStatus&)status {
   DCHECK_EQ(_webStateList, webStateList);
+  if (IsLocationBarPerformanceImprovementsEnabled() && !self.active) {
+    return;
+  }
   if (status.active_web_state_change()) {
     [self.consumer defocusOmnibox];
   }
@@ -317,16 +332,14 @@ const CGFloat kIconPointSize = 16.0;
     return NO;
   }
 
-  BOOL allowedOnDevice = IsComposeboxIOSEnabled() &&
-                         !IsComposeboxAIMDisabled() &&
-                         IsPlusButtonInFakeboxEnabled();
+  BOOL allowedOnDevice = IsPlusButtonInFakeboxEnabled();
   BOOL fuseboxEligible = _aimEligibilityService->IsFuseboxEligible();
   return fuseboxEligible && allowedOnDevice;
 }
 
 /// Returns whether the Lens overlay is currently available for the web state.
 - (BOOL)isLensOverlayAvailable {
-  if (IsChromeNextIaEnabled() && !IsChromeNextIaLensIconVisible()) {
+  if (IsChromeNextIaEnabled()) {
     return NO;
   }
 
@@ -398,6 +411,9 @@ const CGFloat kIconPointSize = 16.0;
 
 /// Updates the placeholder.
 - (void)updatePlaceholderType {
+  if (IsLocationBarPerformanceImprovementsEnabled() && !self.active) {
+    return;
+  }
   if ([self isCurrentPageNTP]) {
     if ([self shouldShowPlusButton]) {
       [self.consumer

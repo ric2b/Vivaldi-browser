@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "base/barrier_closure.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
@@ -10,21 +11,28 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
+#include "base/threading/thread_restrictions.h"
 #include "chrome/browser/content_settings/cookie_settings_factory.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/first_party_sets/first_party_sets_policy_service.h"
+#include "chrome/browser/first_party_sets/first_party_sets_policy_service_factory.h"
 #include "chrome/browser/net/storage_test_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/top_level_storage_access_api/top_level_storage_access_permission_context.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/component_updater/installer_policies/first_party_sets_component_installer_policy.h"
 #include "components/content_settings/core/browser/cookie_settings.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/content_settings/core/common/cookie_settings_base.h"
+#include "components/content_settings/core/common/features.h"
 #include "components/content_settings/core/common/pref_names.h"
 #include "components/metrics/content/subprocess_metrics_provider.h"
 #include "components/permissions/test/mock_permission_prompt_factory.h"
@@ -43,7 +51,6 @@
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
-#include "services/network/public/cpp/network_switches.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
@@ -66,9 +73,6 @@ constexpr char kSameSiteNoneSecure[] = ";SameSite=None;Secure";
 
 constexpr char kRequestOutcomeHistogram[] =
     "API.TopLevelStorageAccess.RequestOutcome";
-
-constexpr char kAllowedByStorageAccessTypeHistogram[] =
-    "API.EffectiveStorageAccess.AllowedByStorageAccessType.Subsampled";
 
 constexpr char kRequestStorageAccessUkmEntryName[] =
     "RequestStorageAccessFor.RequestStorageResult";
@@ -299,7 +303,7 @@ class InsecureRequestStorageAccessForBaseBrowserTest
 
   void SetUp() override {
     features_.InitAndEnableFeature(
-        blink::features::kStorageAccessAPIRelatedWebsiteSets);
+        content_settings::features::kStorageAccessAPIRelatedWebsiteSets);
     InProcessBrowserTest::SetUp();
   }
 
@@ -442,12 +446,12 @@ IN_PROC_BROWSER_TEST_F(RequestStorageAccessForBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(RequestStorageAccessForBrowserTest,
-                       RsaForOriginEnabledByDefault) {
+                       RsaForOriginDisabledByDefault) {
   NavigateToPageWithFrame(kHostA);
-  // Ensure that the proposed extension is enabled by default
+  // Ensure that the proposed extension is disabled by default
   EXPECT_EQ(
       EvalJs(GetPrimaryMainFrame(), "\"requestStorageAccessFor\" in document"),
-      true);
+      false);
 }
 
 class RequestStorageAccessForEnabledBrowserTest
@@ -456,7 +460,8 @@ class RequestStorageAccessForEnabledBrowserTest
  public:
   std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
       const override {
-    return {{blink::features::kStorageAccessAPIRelatedWebsiteSets, {}}};
+    return {
+        {content_settings::features::kStorageAccessAPIRelatedWebsiteSets, {}}};
   }
 };
 
@@ -641,7 +646,8 @@ class RequestStorageAccessForWithFirstPartySetsBrowserTest
  public:
   std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
       const override {
-    return {{blink::features::kStorageAccessAPIRelatedWebsiteSets, {}}};
+    return {
+        {content_settings::features::kStorageAccessAPIRelatedWebsiteSets, {}}};
   }
 
   std::vector<base::test::FeatureRef> GetDisabledFeatures() const override {
@@ -658,30 +664,50 @@ class RequestStorageAccessForWithFirstPartySetsBrowserTest
     content::ForceInProcessNetworkService();
   }
 
+  void SetUpDefaultCommandLine(base::CommandLine* command_line) override {
+    RequestStorageAccessForBaseBrowserTest::SetUpDefaultCommandLine(
+        command_line);
+    command_line->RemoveSwitch(switches::kDisableComponentUpdate);
+  }
+
+  void SetUpInProcessBrowserTestFixture() override {
+    RequestStorageAccessForBaseBrowserTest::SetUpInProcessBrowserTestFixture();
+    CHECK(component_dir_.CreateUniqueTempDir());
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    component_updater::FirstPartySetsComponentInstallerPolicy::
+        WriteComponentForTesting(
+            base::Version("1.2.3"), component_dir_.GetPath(),
+            base::StrCat({R"({"primary": "https://)", kHostA,
+                          R"(", "associatedSites": ["https://)", kHostC,
+                          R"("])", R"(, "serviceSites": ["https://)", kHostB,
+                          R"("]})"}));
+  }
+
   void SetUpOnMainThread() override {
     RequestStorageAccessForBaseBrowserTest::SetUpOnMainThread();
     // Explicitly enable Related Website Sets (formerly First Party Sets).
     browser()->GetProfile()->GetPrefs()->SetBoolean(
         prefs::kPrivacySandboxRelatedWebsiteSetsEnabled, true);
+
+    first_party_sets::FirstPartySetsPolicyService* service =
+        first_party_sets::FirstPartySetsPolicyServiceFactory::
+            GetForBrowserContext(browser()->GetProfile());
+    ASSERT_NE(service, nullptr);
+    base::test::TestFuture<void> future;
+    service->WaitForFirstInitCompleteForTesting(future.GetCallback());
+    ASSERT_TRUE(future.Wait());
   }
 
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    RequestStorageAccessForBaseBrowserTest::SetUpCommandLine(command_line);
-    command_line->AppendSwitchASCII(
-        network::switches::kUseRelatedWebsiteSet,
-        base::StrCat({R"({"primary": "https://)", kHostA,
-                      R"(", "associatedSites": ["https://)", kHostC, R"("])",
-                      R"(, "serviceSites": ["https://)", kHostB, R"("]})"}));
-  }
-
-  permissions::MockPermissionPromptFactory MakePromptFactory(Browser& browser) {
+  permissions::MockPermissionPromptFactory MakePromptFactory(
+      BrowserWindowInterface& browser) {
     return permissions::MockPermissionPromptFactory(
         permissions::PermissionRequestManager::FromWebContents(
-            browser.tab_strip_model()->GetActiveWebContents()));
+            browser.GetTabStripModel()->GetActiveWebContents()));
   }
 
  private:
   base::MetricsSubSampler::ScopedAlwaysSampleForTesting always_sample_;
+  base::ScopedTempDir component_dir_;
 };
 
 IN_PROC_BROWSER_TEST_F(RequestStorageAccessForWithFirstPartySetsBrowserTest,
@@ -1323,81 +1349,6 @@ IN_PROC_BROWSER_TEST_F(RequestStorageAccessForWithFirstPartySetsBrowserTest,
       ukm_recorder.GetMetricsEntryValues(kRequestStorageAccessUkmEntryName,
                                          kRequestStorageResultMetricName),
       testing::ElementsAre(/* APPROVED_NEW_OR_EXISTING_GRANT */ 12L));
-}
-
-IN_PROC_BROWSER_TEST_F(RequestStorageAccessForWithFirstPartySetsBrowserTest,
-                       AllowedByStorageAccessTypeUma_kNone) {
-  base::HistogramTester histogram_tester;
-  SetBlockThirdPartyCookies(true);
-
-  SetCrossSiteCookieOnHost(kHostA);
-
-  NavigateToPageWithFrame(kHostA);
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-
-  EXPECT_THAT(histogram_tester.GetBucketCount(
-                  kAllowedByStorageAccessTypeHistogram,
-                  /*sample=*/content_settings::CookieSettingsBase::
-                      AllowedByStorageAccessType::kNone),
-              Gt(0));
-}
-
-IN_PROC_BROWSER_TEST_F(RequestStorageAccessForWithFirstPartySetsBrowserTest,
-                       AllowedByStorageAccessTypeUma_kTopLevelAccessOnly) {
-  base::HistogramTester histogram_tester;
-  SetBlockThirdPartyCookies(true);
-
-  NavigateToPageWithFrame(kHostA);
-
-  SetCrossSiteCookieOnHost(kHostB);
-  NavigateFrameTo(kHostB, "/empty.html");
-
-  // kHostA can request storage access on behalf of kHostB, and it is granted
-  // (by an implicit grant) through the test framework's related website set.
-  EXPECT_TRUE(storage::test::RequestStorageAccessForOrigin(
-      GetPrimaryMainFrame(), GetURL(kHostB).spec()));
-
-  EXPECT_EQ(CookiesFromFetchWithCredentials(GetPrimaryMainFrame(), kHostB,
-                                            /*cors_enabled=*/true),
-            "cross-site=b.test");
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-
-  EXPECT_THAT(histogram_tester.GetBucketCount(
-                  kAllowedByStorageAccessTypeHistogram,
-                  /*sample=*/content_settings::CookieSettingsBase::
-                      AllowedByStorageAccessType::kTopLevelOnly),
-              Gt(0));
-}
-
-IN_PROC_BROWSER_TEST_F(RequestStorageAccessForWithFirstPartySetsBrowserTest,
-                       AllowedByStorageAccessTypeUma_kStorageAccessOnly) {
-  base::HistogramTester histogram_tester;
-  permissions::MockPermissionPromptFactory prompt_factory =
-      MakePromptFactory(*browser());
-  prompt_factory.set_response_type(
-      permissions::PermissionRequestManager::ACCEPT_ALL);
-
-  SetBlockThirdPartyCookies(true);
-
-  SetCrossSiteCookieOnHost(kHostA);
-
-  NavigateToPageWithFrame(kHostA);
-
-  NavigateFrameTo(kHostB, "/empty.html");
-
-  ASSERT_TRUE(storage::test::RequestAndCheckStorageAccessForFrame(GetFrame()));
-
-  ASSERT_EQ(ReadCookiesViaJS(GetFrame()), "");
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-
-  EXPECT_THAT(histogram_tester.GetBucketCount(
-                  kAllowedByStorageAccessTypeHistogram,
-                  /*sample=*/content_settings::CookieSettingsBase::
-                      AllowedByStorageAccessType::kStorageAccessOnly),
-              Gt(0));
 }
 
 enum class CookieSetMechanism {

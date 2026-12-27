@@ -49,7 +49,9 @@ class VivaldiAccountPasswordHandler
   // Implementing password_manager::PasswordStoreConsumer
   void OnGetPasswordStoreResultsOrErrorFrom(
       password_manager::PasswordStoreInterface* store,
-      password_manager::LoginsResultOrError results_or_error) override;
+      base::expected<std::vector<password_manager::StoredCredential>,
+                     password_manager::PasswordStoreBackendError>
+          results_or_error) override;
 
   // Implementing password_manager::PasswordStore::Observer
   void OnLoginsChanged(

@@ -48,10 +48,6 @@ MATCHER_P(MatchesToken, expected_token, "") {
          expected_token.ToProto().SerializeAsString();
 }
 
-// Copy of the same constant in sync_prefs.cc, for testing purposes.
-constexpr char kObsoleteAutofillWalletImportEnabled[] =
-    "autofill.wallet_import_enabled";
-
 class SyncPrefsTest : public testing::Test {
  protected:
   SyncPrefsTest() {
@@ -895,54 +891,6 @@ class SyncPrefsMigrationTest : public testing::Test {
   TestingPrefServiceSimple pref_service_;
   GaiaId gaia_id_;
 };
-
-TEST_F(SyncPrefsMigrationTest, MigrateAutofillWalletImportEnabledPrefIfSet) {
-  pref_service_.SetBoolean(kObsoleteAutofillWalletImportEnabled, false);
-  ASSERT_TRUE(
-      pref_service_.GetUserPrefValue(kObsoleteAutofillWalletImportEnabled));
-
-  SyncPrefs::MigrateAutofillWalletImportEnabledPref(&pref_service_);
-
-  SyncPrefs prefs(&pref_service_);
-
-  EXPECT_TRUE(pref_service_.GetUserPrefValue(
-      SyncPrefs::GetPrefNameForTypeForTesting(UserSelectableType::kPayments)));
-  EXPECT_FALSE(pref_service_.GetBoolean(
-      SyncPrefs::GetPrefNameForTypeForTesting(UserSelectableType::kPayments)));
-}
-
-TEST_F(SyncPrefsMigrationTest, MigrateAutofillWalletImportEnabledPrefIfUnset) {
-  ASSERT_FALSE(
-      pref_service_.GetUserPrefValue(kObsoleteAutofillWalletImportEnabled));
-
-  SyncPrefs::MigrateAutofillWalletImportEnabledPref(&pref_service_);
-
-  SyncPrefs prefs(&pref_service_);
-
-  EXPECT_FALSE(pref_service_.GetUserPrefValue(
-      SyncPrefs::GetPrefNameForTypeForTesting(UserSelectableType::kPayments)));
-}
-
-// Regression test for crbug.com/1467307.
-TEST_F(SyncPrefsMigrationTest,
-       MigrateAutofillWalletImportEnabledPrefIfUnsetWithSyncEverythingOff) {
-  // Mimic an old profile where sync-everything was turned off without
-  // populating kObsoleteAutofillWalletImportEnabled (i.e. before the UI
-  // included the payments toggle).
-  pref_service_.SetBoolean(prefs::internal::kSyncKeepEverythingSynced, false);
-
-  ASSERT_FALSE(
-      pref_service_.GetUserPrefValue(kObsoleteAutofillWalletImportEnabled));
-
-  SyncPrefs::MigrateAutofillWalletImportEnabledPref(&pref_service_);
-
-  SyncPrefs prefs(&pref_service_);
-
-  EXPECT_TRUE(pref_service_.GetUserPrefValue(
-      SyncPrefs::GetPrefNameForTypeForTesting(UserSelectableType::kPayments)));
-  EXPECT_TRUE(pref_service_.GetBoolean(
-      SyncPrefs::GetPrefNameForTypeForTesting(UserSelectableType::kPayments)));
-}
 
 TEST_F(SyncPrefsMigrationTest, NoPassphraseMigrationForSignoutUsers) {
   SyncPrefs prefs(&pref_service_);
@@ -1861,6 +1809,79 @@ TEST_F(SyncPrefsMigrationTest,
   SyncPrefs prefs(&pref_service_);
   EXPECT_FALSE(prefs.GetSelectedTypesForAccount(gaia_id_).Has(
       UserSelectableType::kBookmarks));
+}
+
+// Regression test for crbug.com/568406887.
+TEST_F(SyncPrefsMigrationTest,
+       GlobalToAccount_ExplicitSigninForReadingListEnabled_SyncEverything) {
+  base::test::ScopedFeatureList feature_list(
+      syncer::kReplaceSyncPromosWithSigninPromosNewSignin);
+
+  // All types including kReadingList are selected in the global prefs.
+  {
+    SyncPrefs old_prefs(&pref_service_);
+    // Sync Everything ON.
+    old_prefs.SetSelectedTypesForSyncingUser(
+        /*keep_everything_synced=*/true,
+        /*registered_types=*/UserSelectableTypeSet::All(),
+        UserSelectableTypeSet::All());
+  }
+
+  SyncPrefs::MigrateGlobalDataTypePrefsToAccount(&pref_service_, gaia_id_);
+
+  SyncPrefs prefs(&pref_service_);
+  EXPECT_TRUE(prefs.GetSelectedTypesForAccount(gaia_id_).Has(
+      UserSelectableType::kReadingList));
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  EXPECT_TRUE(pref_service_.GetBoolean(
+      prefs::internal::kReadingListPrefMigratedToAccount));
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+}
+
+// Regression test for crbug.com/568406887.
+TEST_F(SyncPrefsMigrationTest,
+       GlobalToAccount_ExplicitSigninForReadingListEnabled_TypeEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      syncer::kReplaceSyncPromosWithSigninPromosNewSignin);
+
+  // All types including kReadingList are selected in the global prefs.
+  {
+    SyncPrefs old_prefs(&pref_service_);
+    // Enable everything manually (Sync Everything OFF).
+    old_prefs.SetSelectedTypesForSyncingUser(
+        /*keep_everything_synced=*/false,
+        /*registered_types=*/UserSelectableTypeSet::All(),
+        UserSelectableTypeSet::All());
+  }
+
+  SyncPrefs::MigrateGlobalDataTypePrefsToAccount(&pref_service_, gaia_id_);
+
+  SyncPrefs prefs(&pref_service_);
+  EXPECT_TRUE(prefs.GetSelectedTypesForAccount(gaia_id_).Has(
+      UserSelectableType::kReadingList));
+}
+
+// Regression test for crbug.com/568406887.
+TEST_F(SyncPrefsMigrationTest,
+       GlobalToAccount_ExplicitSigninForReadingListEnabled_TypeDisabled) {
+  base::test::ScopedFeatureList feature_list(
+      syncer::kReplaceSyncPromosWithSigninPromosNewSignin);
+
+  // All types except for kReadingList are selected in the global prefs.
+  {
+    SyncPrefs old_prefs(&pref_service_);
+    UserSelectableTypeSet selected_types = UserSelectableTypeSet::All();
+    selected_types.Remove(UserSelectableType::kReadingList);
+    old_prefs.SetSelectedTypesForSyncingUser(
+        /*keep_everything_synced=*/false,
+        /*registered_types=*/UserSelectableTypeSet::All(), selected_types);
+  }
+
+  SyncPrefs::MigrateGlobalDataTypePrefsToAccount(&pref_service_, gaia_id_);
+
+  SyncPrefs prefs(&pref_service_);
+  EXPECT_FALSE(prefs.GetSelectedTypesForAccount(gaia_id_).Has(
+      UserSelectableType::kReadingList));
 }
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 

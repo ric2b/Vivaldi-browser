@@ -4,9 +4,11 @@
 
 #import "base/apple/foundation_util.h"
 #import "base/strings/sys_string_conversions.h"
+#import "components/ad_blocker/public/core/adblock_rule_manager.h"
 #import "components/favicon/ios/web_favicon_driver.h"
 #import "components/search_engines/template_url.h"
 #import "components/search_engines/template_url_service.h"
+#import "ios/adblocker/vivaldi_atb_manager.h"
 #import "ios/chrome/browser/page_info/coordinator/page_info_site_security_mediator.h"
 #import "ios/chrome/browser/page_info/ui/page_info_site_security_description.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
@@ -14,12 +16,7 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/ui/table_view/table_view_utils.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
-#import "ios/ui/ad_tracker_blocker/cells/vivaldi_atb_setting_item.h"
-#import "ios/ui/ad_tracker_blocker/manager/vivaldi_atb_manager.h"
-#import "ios/ui/ad_tracker_blocker/settings/vivaldi_atb_settings_view_controller.h"
 #import "ios/ui/ad_tracker_blocker/vivaldi_atb_constants.h"
-#import "ios/ui/ad_tracker_blocker/vivaldi_atb_setting_type.h"
-#import "ios/ui/ad_tracker_blocker/vivaldi_atb_source_type.h"
 #import "ios/ui/helpers/vivaldi_colors_helper.h"
 #import "ios/ui/helpers/vivaldi_global_helpers.h"
 #import "ios/ui/helpers/vivaldi_uiview_layout_helper.h"
@@ -28,17 +25,18 @@
 #import "ios/web/public/web_state.h"
 #import "ios/web/public/web_state_observer_bridge.h"
 #import "ui/base/l10n/l10n_util.h"
+#import "url/origin.h"
 #import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 
 namespace {
-NSString* vivaldiDomain = @"vivaldi.com";
+NSString* const kVivaldiDomain = @"vivaldi.com";
 
 bool IsDomainOrSubdomain(const std::string& host, const std::string& domain) {
   if (host == domain) {
     return true;
   }
   // Build ".<domain>" once to avoid repeated string concatenation
-  std::string dotDomain = "." + domain;
+  const std::string dotDomain = "." + domain;
   // If host is strictly longer than dotDomain and ends with dotDomain
   if (host.size() > dotDomain.size() &&
       host.compare(host.size() - dotDomain.size(), dotDomain.size(),
@@ -56,16 +54,10 @@ bool IsDomainOrSubdomain(const std::string& host, const std::string& domain) {
   web::WebState* _webState;
   // Bridge to observe the web state from Objective-C.
   std::unique_ptr<web::WebStateObserverBridge> _webStateObserverBridge;
-  // Track rule group updates.
-  BOOL ruleGroupApplied[2];
-  // Track if a rule apply in progress. This is set to 'YES' only when user
-  // triggers new settings.
-  BOOL ruleApplyInProgressForThisSession;
+  // Close the sheet when rules finish applying after a change made here.
+  BOOL _shouldDismissAfterApplyingRules;
 }
-// The Browser in which blocker engine is active.
 @property(nonatomic, assign) Browser* browser;
-// The manager for the adblock that provides all methods and properties for
-// adblocker.
 @property(nonatomic, strong) VivaldiATBManager* adblockManager;
 
 @end
@@ -154,45 +146,44 @@ bool IsDomainOrSubdomain(const std::string& host, const std::string& domain) {
 }
 
 - (NSString*)activePageDomain {
-  GURL visibleURL = self.activeWebState->GetVisibleURL();
-  NSString* visibleURLString = base::SysUTF8ToNSString(visibleURL.spec());
-  return [VivaldiGlobalHelpers hostOfURLString:visibleURLString];
+  return [VivaldiGlobalHelpers hostOfURLString:self.activePageURLString];
 }
 
-- (ATBSettingType)blockingLevelForSite:(NSString*)site {
-  if (!self.adblockManager || !site)
-    return ATBSettingNoBlocking;
-  return [self.adblockManager blockingSettingForDomain:site];
+- (NSString*)activePageURLString {
+  return base::SysUTF8ToNSString(self.activeWebState->GetVisibleURL().spec());
 }
 
-- (ATBSettingType)defaultBlockingLevel {
-  if (!self.adblockManager)
-    return ATBSettingNoBlocking;
-  return [self.adblockManager globalBlockingSetting];
+- (VivaldiATBBlockingOption*)blockingOptionForActivePage {
+  return [self.adblockManager blockingOptionForDomain:self.activePageDomain];
+}
+
+- (VivaldiATBBlockingOption*)defaultBlockingOption {
+  return self.adblockManager.globalBlockingOption;
 }
 
 - (BOOL)isRulesApplying {
   if (!self.adblockManager)
     return NO;
-  return [self.adblockManager isApplyingExceptionRules];
+  return self.adblockManager.isApplyingRules;
 }
 
 - (BOOL)adsExceptionsEnabled {
   if (!self.adblockManager)
     return NO;
-  if ([self blockingLevelForSite:self.activePageDomain] ==
-      ATBSettingNoBlocking) {
+  if (self.blockingOptionForActivePage.mode ==
+      VivaldiATBBlockingOptionModeOff) {
     return NO;
   }
   GURL visibleURL = self.activeWebState->GetVisibleURL();
   // If visited page is a vivaldi.com page then do not show the exception
   // block.
   std::string host = visibleURL.GetHost();
-  std::string vivaldi_domain = base::SysNSStringToUTF8(vivaldiDomain);
-  if (IsDomainOrSubdomain(host, vivaldi_domain)) {
+  const std::string vivaldiDomain = base::SysNSStringToUTF8(kVivaldiDomain);
+  if (IsDomainOrSubdomain(host, vivaldiDomain)) {
     return NO;
   }
-  return [self.adblockManager isBlockingExceptionsForURL:visibleURL];
+  return self.adblockManager.ruleService->IsPartnerListAllowedDocument(
+      visibleURL);
 }
 
 - (NSString*)adsExceptionsMessage {
@@ -224,14 +215,52 @@ bool IsDomainOrSubdomain(const std::string& host, const std::string& domain) {
   }
 }
 
-- (void)notifyCommonConsumers {
-  [self.consumer setGlobalBlockingLevel:[self defaultBlockingLevel]];
-  [self.consumer setBlockingLevelForDomain:
-                     [self blockingLevelForSite:self.activePageDomain]];
+- (void)updateConsumer {
+  [self.consumer setBlockingOptions:self.adblockManager.blockingOptions];
+  [self.consumer setGlobalBlockingOption:[self defaultBlockingOption]];
+  [self.consumer setBlockingOptionForDomain:self.blockingOptionForActivePage];
+  [self updateBlockingOptionControls];
   [self.consumer setRulesGroupApplying:[self isRulesApplying]];
   [self.consumer setActiveWebStateFavicon:[self favicon]];
   [self updateSiteSecurityDescription];
   [self updateAdsExceptionBannerItem];
+}
+
+- (void)updateBlockingOptionControls {
+  using RuleManager = adblock_filter::RuleManager;
+  RuleManager* ruleManager = self.adblockManager.ruleManager;
+  web::WebState* webState = [self activeWebState];
+  NSNumber* categoryID = self.blockingOptionForActivePage.categoryID;
+  if (!ruleManager || !webState || !categoryID) {
+    [self.consumer setDocumentBlockingAvailable:NO enabled:NO editable:NO];
+    [self.consumer setSameOriginBlockingAvailable:NO enabled:NO];
+    return;
+  }
+
+  const auto category =
+      static_cast<adblock_filter::BlockingCategory>(categoryID.integerValue);
+  const url::Origin origin = url::Origin::Create(webState->GetVisibleURL());
+
+  const BOOL documentAvailable =
+      ruleManager->GetDocumentBlockingCategories().Has(category);
+  const auto documentOverride =
+      ruleManager->GetDocumentBlockingOverrideForOrigin(origin);
+  const BOOL documentEnabled =
+      documentAvailable && !documentOverride.has_value();
+  // The backend expires temporary exceptions; it cannot remove them manually.
+  const BOOL documentEditable =
+      documentOverride != RuleManager::DocumentBlockingOverrideType::kTemporary;
+  [self.consumer setDocumentBlockingAvailable:documentAvailable
+                                      enabled:documentEnabled
+                                     editable:documentEditable];
+
+  const BOOL sameOriginAvailable =
+      ruleManager->GetFirstPartyBlockingCategories().Has(category);
+  const BOOL hasSameOriginException =
+      ruleManager->GetFirstPartyBlockingOverrideForOrigin(origin);
+  const BOOL sameOriginEnabled = sameOriginAvailable && !hasSameOriginException;
+  [self.consumer setSameOriginBlockingAvailable:sameOriginAvailable
+                                        enabled:sameOriginEnabled];
 }
 
 #pragma mark - Properties
@@ -244,9 +273,10 @@ bool IsDomainOrSubdomain(const std::string& host, const std::string& domain) {
   [self.consumer setActiveWebStateFavicon:[self favicon]];
 
   // Tracker Blocking
-  [self.consumer setBlockingLevelForDomain:
-                     [self blockingLevelForSite:self.activePageDomain]];
-  [self.consumer setGlobalBlockingLevel:[self defaultBlockingLevel]];
+  [self.consumer setBlockingOptions:self.adblockManager.blockingOptions];
+  [self.consumer setBlockingOptionForDomain:self.blockingOptionForActivePage];
+  [self.consumer setGlobalBlockingOption:[self defaultBlockingOption]];
+  [self updateBlockingOptionControls];
   [self.consumer setRulesGroupApplying:[self isRulesApplying]];
   [self updateAdsExceptionBannerItem];
 
@@ -256,57 +286,107 @@ bool IsDomainOrSubdomain(const std::string& host, const std::string& domain) {
 
 #pragma mark : - VivaldiATBConsumer
 
-- (void)didRefreshSettingOptions:(NSArray*)options {
-  if (options.count == 0)
-    return;
-  [self notifyCommonConsumers];
+- (void)ruleServiceStateDidLoad {
+  [self updateConsumer];
 }
 
-- (void)rulesListDidEndApplying:(RuleGroup)group {
-  // If user explicitely did not trigger settings changes we will avoid
-  // listening to the changes. This method can be triggered other ways too.
-  [self.consumer setRulesGroupApplying:[self isRulesApplying]];
+- (void)rulesListDidStartApplying {
+  [self.consumer setRulesGroupApplying:YES];
+}
 
-  if (!ruleApplyInProgressForThisSession)
-    return;
-
-  switch (group) {
-    case RuleGroup::kTrackingRules:
-      ruleGroupApplied[0] = YES;
-      break;
-    case RuleGroup::kAdBlockingRules:
-      ruleGroupApplied[1] = YES;
-      break;
-  }
-
-  // Check if all groups have been triggered
-  if (ruleGroupApplied[0] && ruleGroupApplied[1]) {
-    // Dismiss when all rules are applied.
-    ruleApplyInProgressForThisSession = NO;
+- (void)rulesListDidEndApplying {
+  [self.consumer setRulesGroupApplying:NO];
+  if (_shouldDismissAfterApplyingRules) {
+    _shouldDismissAfterApplyingRules = NO;
     [self.presentationDelegate viewControllerWantsDismissal];
   }
 }
 
-- (void)didRefreshExceptionsList:(NSArray*)exceptions {
-  // If we manually trigger the settings from this page, return early.
-  // We don't want to listen to this changes.
-  if (ruleApplyInProgressForThisSession)
+- (void)globalBlockingCategoryDidChange:(adblock_filter::CategoryGroup)group
+                               category:
+                                   (adblock_filter::SelectedCategory)category {
+  if (group == adblock_filter::CategoryGroup::kAdBlocking) {
+    [self updateConsumer];
+  }
+}
+
+- (void)blockingCategoryOverrideDidChange:(adblock_filter::CategoryGroup)group
+                                   domain:(NSString*)domain
+                                 category:(std::optional<
+                                              adblock_filter::SelectedCategory>)
+                                              category {
+  if (group != adblock_filter::CategoryGroup::kAdBlocking ||
+      (domain && ![domain isEqualToString:self.activePageDomain])) {
     return;
-  // More checks.
-  if (!self.activePageDomain)
-    return;
-  [self notifyCommonConsumers];
+  }
+  [self updateConsumer];
+}
+
+- (void)blockingCategoryNameDidChange:(adblock_filter::BlockingCategory)category
+                             wasAdded:(BOOL)wasAdded
+                                 name:(NSString*)name {
+  [self updateConsumer];
+}
+
+- (void)blockingCategoryDescriptionDidChange:
+            (adblock_filter::BlockingCategory)category
+                                 description:(NSString*)description {
+  [self updateConsumer];
+}
+
+- (void)documentBlockingCategoriesDidChange:
+    (adblock_filter::BlockingCategories)categories {
+  [self updateBlockingOptionControls];
+}
+
+- (void)documentBlockingOverrideDidChange:(NSString*)domain
+                                     type:(std::optional<
+                                              adblock_filter::RuleManager::
+                                                  DocumentBlockingOverrideType>)
+                                              type {
+  [self updateBlockingOptionControls];
+}
+
+- (void)firstPartyBlockingCategoriesDidChange:
+    (adblock_filter::BlockingCategories)categories {
+  [self updateBlockingOptionControls];
+}
+
+- (void)firstPartyBlockingOverrideDidChange:(NSString*)domain
+                                 overridden:(BOOL)overridden {
+  [self updateBlockingOptionControls];
 }
 
 #pragma mark - VivaldiSiteTrackerPrefsViewDelegate
-- (void)setExceptionForDomain:(NSString*)domain
-                 blockingType:(ATBSettingType)blockingType {
-  // Set the flag to track if a user triggered rule update in progress or not.
-  ruleApplyInProgressForThisSession = YES;
-  // Change settings
-  if (![VivaldiGlobalHelpers isValidDomain:domain])
-    return;
-  [self.adblockManager setExceptionForDomain:domain blockingType:blockingType];
+- (BOOL)setBlockingOption:(VivaldiATBBlockingOption*)option
+                forDomain:(NSString*)domain {
+  const BOOL updated = [self.adblockManager setBlockingOption:option
+                                                    forDomain:domain];
+  if (updated && self.adblockManager.isApplyingRules) {
+    _shouldDismissAfterApplyingRules = YES;
+  }
+  return updated;
+}
+
+- (BOOL)setDocumentBlockingEnabled:(BOOL)enabled forDomain:(NSString*)domain {
+  const BOOL updated = [self.adblockManager setDocumentBlockingEnabled:enabled
+                                                             forDomain:domain];
+  if (updated && self.adblockManager.isApplyingRules) {
+    _shouldDismissAfterApplyingRules = YES;
+  }
+  [self updateBlockingOptionControls];
+  return updated;
+}
+
+- (BOOL)setSameOriginBlockingEnabled:(BOOL)enabled forDomain:(NSString*)domain {
+  const BOOL updated =
+      [self.adblockManager setSameOriginBlockingEnabled:enabled
+                                              forDomain:domain];
+  if (updated && self.adblockManager.isApplyingRules) {
+    _shouldDismissAfterApplyingRules = YES;
+  }
+  [self updateBlockingOptionControls];
+  return updated;
 }
 
 #pragma mark - CRWWebStateObserver

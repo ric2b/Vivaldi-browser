@@ -89,21 +89,6 @@ template <>
 void BrowserContextKeyedAPIFactory<
     DirectMatchAPI>::DeclareFactoryDependencies() {}
 
-ExtensionFunction::ResponseAction DirectMatchHideFunction::Run() {
-  using vivaldi::direct_match::Hide::Params;
-  namespace Results = vivaldi::direct_match::Hide::Results;
-
-  absl::optional<Params> params = Params::Create(args());
-  EXTENSION_FUNCTION_VALIDATE(params);
-  auto* service = direct_match::DirectMatchServiceFactory::GetForBrowserContext(
-      browser_context());
-  if (!service) {
-    return RespondNow(Error("No Direct Match instance"));
-  }
-  bool result = service->HideDirectMatchFromOmnibox(params->url);
-  return RespondNow(ArgumentList(Results::Create(result)));
-}
-
 ExtensionFunction::ResponseAction DirectMatchGetPopularSitesFunction::Run() {
   namespace Results = vivaldi::direct_match::GetPopularSites::Results;
   auto* service = direct_match::DirectMatchServiceFactory::GetForBrowserContext(

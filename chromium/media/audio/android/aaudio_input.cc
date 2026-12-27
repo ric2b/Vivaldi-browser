@@ -42,7 +42,7 @@ class AAudioInputDiscontinuityReporter {
     if (discontinuity_size > discontinuity_threshold_) {
       discontinuity_count_++;
       base::UmaHistogramTimes(
-          "Media.Audio.Android.AAudio.InputTimestampDiscontinuitySize",
+          "Media.Audio.Android.AAudio.InputTimestampDiscontinuitySizeV2",
           discontinuity_size);
     }
 
@@ -50,7 +50,7 @@ class AAudioInputDiscontinuityReporter {
 
     if (now - last_report_time_ >= base::Seconds(10)) {
       base::UmaHistogramCounts100(
-          "Media.Audio.Android.AAudio.TimestampDiscontinuitiesPer10s",
+          "Media.Audio.Android.AAudio.TimestampDiscontinuitiesPer10sV2",
           discontinuity_count_);
       discontinuity_count_ = 0;
       last_report_time_ = now;
@@ -195,8 +195,17 @@ bool AAudioInputStream::OnAudioDataRequested(base::span<float> audio_data) {
     return false;
   }
 
-  // The time at which the first frame in `audio_data` was captured.
-  auto capture_timestamp = stream_wrapper_->GetCaptureTimestamp();
+  // `GetCaptureTimestamp()` returns the capture time of the *next* sample to be
+  // read, and AAudio has already advanced the read head past `audio_data` by
+  // the time this callback runs. Subtract the callback's duration so that
+  // `capture_timestamp` points at the first (oldest) frame in `audio_data`, as
+  // the rest of the media pipeline expects.
+  const base::TimeTicks os_capture_timestamp =
+      stream_wrapper_->GetCaptureTimestamp();
+  const size_t num_frames = audio_data.size() / params_.channels();
+  const base::TimeTicks capture_timestamp =
+      os_capture_timestamp -
+      AudioTimestampHelper::FramesToTime(num_frames, params_.sample_rate());
 
   if (push_fifo_) {
     const size_t channels = params_.channels();
@@ -343,7 +352,7 @@ bool AAudioInputStream::GetAutomaticGainControl() {
 }
 
 bool AAudioInputStream::IsMuted() {
-  return false;
+  return audio_manager_->IsMicrophoneMuted();
 }
 
 void AAudioInputStream::SetOutputDeviceForAec(

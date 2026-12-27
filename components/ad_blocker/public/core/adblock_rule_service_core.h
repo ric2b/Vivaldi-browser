@@ -11,16 +11,24 @@ class BrowserState;
 
 namespace adblock_filter {
 class RuleManager;
-class KnownRuleSourcesHandler;
 
 class RuleServiceCore : public KeyedService {
  public:
+  class Client {
+   public:
+    virtual ~Client();
+  };
+
   ~RuleServiceCore() override;
 
+  // Returns whether the service has completed loading. The adblocker cannot
+  // be configured before loading is complete.
   virtual bool IsLoaded() const = 0;
 
+  // Obtains the rule manager, which is in charge of most of the rule source
+  // manipulation and ad blocker configuration. This will return null if loading
+  // was not completed.
   virtual RuleManager* GetRuleManager() = 0;
-  virtual KnownRuleSourcesHandler* GetKnownSourcesHandler() = 0;
 };
 
 }  // namespace adblock_filter

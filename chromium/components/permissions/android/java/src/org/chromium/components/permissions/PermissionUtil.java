@@ -29,6 +29,9 @@ import org.chromium.url.GURL;
 
 import java.util.Arrays;
 
+// Vivaldi
+import org.chromium.build.BuildConfig;
+
 /** A utility class for permissions. */
 @NullMarked
 public class PermissionUtil {
@@ -124,6 +127,10 @@ public class PermissionUtil {
      * See: https://developer.android.com/privacy-and-security/local-network-permission
      */
     private static boolean isLocalNetworkAccessPermissionRequired() {
+        // Vivaldi VAB-13545
+        if (BuildConfig.IS_VIVALDI) {
+            return Build.VERSION.SDK_INT >= 37;
+        } // End Vivaldi
         return Build.VERSION.SDK_INT >= 37
                 && ContextUtils.getApplicationContext().getApplicationInfo().targetSdkVersion >= 37;
     }

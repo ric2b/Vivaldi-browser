@@ -61,9 +61,42 @@ namespace blink {
 
 namespace {
 
-void InvalidateAncestorFormsForAutofill(ContainerNode& insertion_point) {
-  // Let any forms in the shadow including ancestors know that this
-  // ListedElement has changed.
+// Let every form whose ListedElements(/*include_shadow_trees=*/true) may
+// contain `element` know that it was inserted or removed below
+// `insertion_point`. Those are the element's form owner, forms that are
+// shadow-including ancestors of a shadow tree containing the element, and
+// outer forms of a nested form (see HTMLFormElement::CollectListedElements()).
+// The latter two need a walk up the shadow-including ancestor chain, which is
+// skipped only for a connected mutation (the hot case) when the element is not
+// in a shadow tree and the document has no connected nested forms; outer forms
+// of a nested form owner are also notified when the owner changes
+// (HTMLFormElement::Associate()/Disassociate()). Both the element
+// and `insertion_point` are checked: when a shadow host is inserted or removed,
+// the controls in its shadow tree are notified with the host's parent as the
+// insertion point, and when an element is removed from a shadow tree its own
+// IsInShadowTree() is already cleared.
+void InvalidateFormsForAutofill(const ListedElement& element,
+                                ContainerNode& insertion_point) {
+  if (HTMLFormElement* form = element.Form()) {
+    form->InvalidateListedElementsForAutofill();
+  }
+  if (insertion_point.isConnected() &&
+      !element.ToHTMLElement().IsInShadowTree() &&
+      !insertion_point.IsInShadowTree() &&
+      !insertion_point.GetDocument().HasConnectedNestedForms()) {
+    return;
+  }
+  // The ancestor chain is the same for every listed element inserted or
+  // removed under `insertion_point` in one mutation, so walk it only once. If
+  // no FormController exists, walk without deduplication rather than creating
+  // one just for this optimization.
+  if (FormController* form_controller =
+          insertion_point.GetDocument().GetFormController();
+      form_controller &&
+      !form_controller->ShouldInvalidateAncestorFormsForAutofill(
+          insertion_point)) {
+    return;
+  }
   ContainerNode* starting_node = &insertion_point;
   for (ContainerNode* parent = starting_node; parent;
        parent = parent->ParentOrShadowHostNode()) {
@@ -138,13 +171,13 @@ void ListedElement::InsertedInto(ContainerNode& insertion_point) {
   }
 
   FieldSetAncestorsSetNeedsValidityCheck(&insertion_point,
-                                         StartingNodeType::IS_INSERTION_POINT);
+                                         StartingNodeType::kInsertionPoint);
   DisabledStateMightBeChanged();
 
   if (ClassSupportsStateRestore() && insertion_point.isConnected() &&
       !element.ContainingShadowRoot()) {
     element.GetDocument()
-        .GetFormController()
+        .EnsureFormController()
         .InvalidateStatefulFormControlList();
   }
 
@@ -154,12 +187,12 @@ void ListedElement::InsertedInto(ContainerNode& insertion_point) {
         &element, WebFormRelatedChangeType::kAdd);
   }
 
-  InvalidateAncestorFormsForAutofill(insertion_point);
+  InvalidateFormsForAutofill(*this, insertion_point);
 }
 
 void ListedElement::RemovedFrom(ContainerNode& insertion_point) {
   FieldSetAncestorsSetNeedsValidityCheck(&insertion_point,
-                                         StartingNodeType::IS_INSERTION_POINT);
+                                         StartingNodeType::kInsertionPoint);
   HideVisibleValidationMessage();
   has_validation_message_ = false;
   // Two values that might change as a result of being removed are
@@ -203,11 +236,11 @@ void ListedElement::RemovedFrom(ContainerNode& insertion_point) {
       !element.ContainingShadowRoot() &&
       !insertion_point.ContainingShadowRoot()) {
     element.GetDocument()
-        .GetFormController()
+        .EnsureFormController()
         .InvalidateStatefulFormControlList();
   }
 
-  InvalidateAncestorFormsForAutofill(insertion_point);
+  InvalidateFormsForAutofill(*this, insertion_point);
 
   if (insertion_point.isConnected()) {
     // We don't insist on form_ being non-null as the form does not take care of
@@ -280,9 +313,19 @@ void ListedElement::FieldSetAncestorsSetNeedsValidityCheck(
     return;
   if (!may_have_fieldset_ancestor_)
     return;
+  if (starting_type == StartingNodeType::kInsertionPoint &&
+      node->isConnected() && !node->GetDocument().HasConnectedFieldsets()) {
+    // On insertion into / removal from a connected tree without connected
+    // <fieldset>s there is no fieldset ancestor to notify. (This is not true
+    // for kParent callers, which can run on a still-connected descendant of a
+    // <fieldset> that is in the middle of being removed and has already been
+    // uncounted.) may_have_fieldset_ancestor_ is left alone; it refers to the
+    // element's new ancestors, not to `node`'s.
+    return;
+  }
   auto* field_set = Traversal<HTMLFieldSetElement>::FirstAncestorOrSelf(*node);
   if (!field_set) {
-    if (starting_type == StartingNodeType::IS_PARENT) {
+    if (starting_type == StartingNodeType::kParent) {
       may_have_fieldset_ancestor_ = false;
     }
     return;
@@ -657,7 +700,7 @@ void ListedElement::SetNeedsValidityCheck() {
     validity_is_dirty_ = true;
     FormOwnerSetNeedsValidityCheck();
     FieldSetAncestorsSetNeedsValidityCheck(element.parentNode(),
-                                           StartingNodeType::IS_PARENT);
+                                           StartingNodeType::kParent);
     element.PseudoStateChanged(CSSSelector::kPseudoValid);
     element.PseudoStateChanged(CSSSelector::kPseudoInvalid);
     element.PseudoStateChanged(CSSSelector::kPseudoUserValid);
@@ -759,7 +802,7 @@ void ListedElement::NotifyFormStateChanged() {
 
 void ListedElement::TakeStateAndRestore() {
   if (ClassSupportsStateRestore()) {
-    ToHTMLElement().GetDocument().GetFormController().RestoreControlStateFor(
+    ToHTMLElement().GetDocument().EnsureFormController().RestoreControlStateFor(
         *this);
   }
 }

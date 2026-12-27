@@ -25,6 +25,7 @@
 #include "base/version.h"
 #include "components/component_updater/component_updater_service.h"
 #include "components/crx_file/id_util.h"
+#include "components/optimization_guide/core/model_execution/component_download_observer.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_monitor.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_solution_factory.h"
@@ -38,7 +39,42 @@ class PrefService;
 
 namespace optimization_guide {
 
+// Controls whether installed assets with `AssetPriority::kEvictable` are
+// uninstalled.
+BASE_DECLARE_FEATURE(kOnDeviceModelEviction);
+
 class UsageTracker;
+
+// Priorities for assets in the manifest.
+enum class AssetPriority {
+  kEvictable = 0,
+  kRetain = 1,
+  kSpeculative = 2,
+  kBestEffort = 3,
+  kUserBlocking = 4,
+};
+
+// Tracks the priority of assets in the manifest.
+class AssetPriorities {
+ public:
+  AssetPriorities();
+  ~AssetPriorities();
+  AssetPriorities(const AssetPriorities&);
+  AssetPriorities& operator=(const AssetPriorities&);
+  AssetPriorities(AssetPriorities&&);
+  AssetPriorities& operator=(AssetPriorities&&);
+
+  void Raise(AssetPriority priority,
+             const absl::flat_hash_set<Manifest::AssetId>& assets);
+  void Clear();
+
+  bool IsAtLeast(AssetPriority priority,
+                 const Manifest::AssetId& asset_id) const;
+
+ private:
+  absl::flat_hash_map<Manifest::AssetId, AssetPriority> priorities_;
+};
+
 // Manages the state of assets defined in the on-device model manifest.
 class ManifestAssetManager : public UsageTracker::Observer {
  public:
@@ -84,6 +120,11 @@ class ManifestAssetManager : public UsageTracker::Observer {
       const std::string& use_case,
       mojo::PendingRemote<on_device_model::mojom::DownloadObserver> observer);
 
+  // Add download progress observer for the given asset.
+  void AddAssetDownloadObserver(
+      const std::string& asset_name,
+      mojo::PendingRemote<on_device_model::mojom::DownloadObserver> observer);
+
   // Tells the manager to begin providing assets to a new solution factory.
   // The `solution_factory` must not be null.
   // The asset manager will take the following actions in order, potentially
@@ -124,8 +165,16 @@ class ManifestAssetManager : public UsageTracker::Observer {
                            const std::string& version,
                            bool is_already_installed);
 
-  // Uninstalls all models and clears active/background download requirements.
-  void UninstallModels();
+  // Helper to resolve an asset name to its CRX ID.
+  std::optional<std::string> GetCrxIdForAsset(
+      const std::string& asset_name) const;
+
+  // Recomputes the priorities of assets required by use cases.
+  void RecomputeAssetPriorities();
+
+  // Forces eviction of evictable assets to be enabled regardless of the
+  // `kOnDeviceModelEviction` feature flag.
+  void EnableEviction();
 
  private:
   enum class ComponentState {
@@ -173,6 +222,9 @@ class ManifestAssetManager : public UsageTracker::Observer {
     void SetAssetId(const std::string& asset_id);
 
     // ComponentState transitions methods:
+    // Resets the context after the component was uninstalled, whether by this
+    // manager or by something else (e.g. the component updater unregistered
+    // it). A registration in flight is left to complete.
     void SetUninstallComplete();
     void SetRegistering(const std::string& target_version);
     void SetRegistered();
@@ -230,11 +282,8 @@ class ManifestAssetManager : public UsageTracker::Observer {
   };
 
   // UsageTracker::Observer:
-  void OnDeviceEligibleUseCaseUsed(const std::string& use_case_name,
-                                   bool is_first_usage) override;
-
-  // Updates the set of assets required by the active use cases.
-  void UpdateActiveAssets();
+  void OnPriorityIncrease(const std::string& use_case_name,
+                          UsageTracker::Priority previous_priority) override;
 
   // Get disk space, and call `UpdateRegistration` when done.
   void OnDiskSpaceEvaluated(std::optional<base::ByteSize> free_space);
@@ -242,6 +291,12 @@ class ManifestAssetManager : public UsageTracker::Observer {
   // Returns whether the asset should be installed.
   bool ShouldInstall(const ComponentContext& context,
                      const proto::OnDemandComponent* component) const;
+
+  bool IsEvictionEnabled() const;
+
+  void RecordEvictableAssetsCount() const;
+  void RecordUninstallReason(const ComponentContext& context,
+                             const proto::OnDemandComponent* component) const;
 
   // Updates each component to move towards it's intended state.
   // May defer actions due to pending operations, like disk space evaluation
@@ -270,6 +325,9 @@ class ManifestAssetManager : public UsageTracker::Observer {
                      std::unique_ptr<OnDeviceModelDownloadProgressManager>>
       progress_managers_ GUARDED_BY_CONTEXT(sequence_checker_);
 
+  std::map<std::string, std::unique_ptr<ComponentDownloadObserver>>
+      asset_download_observers_ GUARDED_BY_CONTEXT(sequence_checker_);
+
   // Tracks the free disk space and the last time it was evaluated.
   struct DiskSpaceStatus {
     DiskSpaceStatus();
@@ -292,13 +350,9 @@ class ManifestAssetManager : public UsageTracker::Observer {
   std::unique_ptr<ManifestSolutionFactory> factory_
       GUARDED_BY_CONTEXT(sequence_checker_);
 
-  // Tracks the manifest assets required by the active use cases.
-  absl::flat_hash_set<Manifest::AssetId> active_assets_by_id_
-      GUARDED_BY_CONTEXT(sequence_checker_);
+  AssetPriorities asset_priorities_ GUARDED_BY_CONTEXT(sequence_checker_);
 
-  // Tracks the manifest assets that are enabled for background download.
-  absl::flat_hash_set<Manifest::AssetId> background_download_assets_by_id_
-      GUARDED_BY_CONTEXT(sequence_checker_);
+  bool is_eviction_enabled_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
 
   base::ScopedObservation<UsageTracker, UsageTracker::Observer>
       usage_tracker_observation_{this};

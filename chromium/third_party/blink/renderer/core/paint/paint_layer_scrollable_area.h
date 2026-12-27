@@ -306,12 +306,6 @@ class CORE_EXPORT PaintLayerScrollableArea final
   bool IsScrollCornerVisible() const override;
   gfx::Rect ScrollCornerRect() const override;
   void SetScrollCornerNeedsPaintInvalidation() override;
-  gfx::Rect ConvertFromScrollbarToContainingEmbeddedContentView(
-      const Scrollbar&,
-      const gfx::Rect&) const override;
-  gfx::Point ConvertFromScrollbarToContainingEmbeddedContentView(
-      const Scrollbar&,
-      const gfx::Point&) const override;
   gfx::Point ConvertFromContainingEmbeddedContentViewToScrollbar(
       const Scrollbar&,
       const gfx::Point&) const override;
@@ -327,11 +321,12 @@ class CORE_EXPORT PaintLayerScrollableArea final
       const gfx::PointF& position) const override {
     return ScrollOffset(position - gfx::PointF(ScrollOrigin()));
   }
-  gfx::Vector2d ScrollOffsetInt() const override;
   ScrollOffset GetScrollOffset() const override;
   // Commits a final scroll offset for the frame, if it might have changed.
-  // If it did change, enqueues a scroll event.
-  void EnqueueScrollEventIfNeeded();
+  // If it did change, enqueues a scroll event and returns true; otherwise
+  // returns false.
+  bool EnqueueScrollEventIfNeeded();
+  void ProcessDeferredScrollEvents();
   gfx::Vector2d MinimumScrollOffsetInt() const override;
   gfx::Vector2d MaximumScrollOffsetInt() const override;
   PhysicalRect LayoutContentRect(
@@ -504,7 +499,7 @@ class CORE_EXPORT PaintLayerScrollableArea final
 
   gfx::QuadF LocalToVisibleContentQuad(const gfx::QuadF&,
                                        const LayoutObject*,
-                                       unsigned = 0) const final;
+                                       MapCoordinatesFlags = {}) const final;
 
   scoped_refptr<base::SingleThreadTaskRunner> GetTimerTaskRunner() const final;
 

@@ -10,6 +10,7 @@ import("../../visibility.gni")
 
 generate_css("css_files") {
   sources = [
+    "adScriptsTable.css",
     "adsView.css",
     "backForwardCacheView.css",
     "bounceTrackingMitigationsView.css",
@@ -18,8 +19,6 @@ generate_css("css_files") {
     "protocolHandlersView.css",
     "reportsGrid.css",
     "serviceWorkerRouterView.css",
-    "sharedStorageAccessGrid.css",
-    "sharedStorageMetadataView.css",
     "storageMetadataView.css",
     "trustTokensView.css",
   ]
@@ -37,13 +36,10 @@ devtools_ui_module("components") {
     "ProtocolHandlersView.ts",
     "ReportsGrid.ts",
     "ServiceWorkerRouterView.ts",
-    "SharedStorageAccessGrid.ts",
-    "SharedStorageMetadataView.ts",
     "StorageMetadataView.ts",
     "TrustTokensView.ts",
   ]
-
-  deps = [
+  ts_deps = [
     "../../../core/common:bundle",
     "../../../core/host:bundle",
     "../../../core/i18n:bundle",
@@ -53,13 +49,13 @@ devtools_ui_module("components") {
     "../../../core/text_utils:bundle",
     "../../../generated",
     "../../../panels/network/forward:bundle",
-    "../../../third_party/csp_evaluator:bundle",
     "../../../ui/components/buttons:bundle",
     "../../../ui/components/expandable_list:bundle",
     "../../../ui/components/input:bundle",
     "../../../ui/components/legacy_wrapper:bundle",
     "../../../ui/components/render_coordinator:bundle",
     "../../../ui/components/report_view:bundle",
+    "../../../ui/components/tooltips:bundle",
     "../../../ui/i18n:bundle",
     "../../../ui/kit:bundle",
     "../../../ui/legacy:bundle",
@@ -68,15 +64,13 @@ devtools_ui_module("components") {
     "../../../ui/lit:bundle",
     "../../../ui/visual_logging:bundle",
   ]
+  deps = [ ":css_files" ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "components.ts"
 
-  deps = [
-    ":components",
-    ":css_files",
-  ]
+  ts_deps = [ ":components" ]
 
   visibility = [
     ":*",
@@ -99,17 +93,15 @@ devtools_ui_module("unittests") {
     "ProtocolHandlersView.test.ts",
     "ReportsGrid.test.ts",
     "ServiceWorkerRouterView.test.ts",
-    "SharedStorageAccessGrid.test.ts",
-    "SharedStorageMetadataView.test.ts",
     "StorageMetadataView.test.ts",
     "TrustTokensView.test.ts",
   ]
-
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../../core/common:bundle",
     "../../../core/host:bundle",
     "../../../core/platform:bundle",
+    "../../../core/root:bundle",
     "../../../core/sdk:bundle",
     "../../../generated",
     "../../../testing",
@@ -117,5 +109,6 @@ devtools_ui_module("unittests") {
     "../../../ui/components/report_view:bundle",
     "../../../ui/kit:bundle",
     "../../../ui/legacy:bundle",
+    "../../../ui/legacy/components/utils:bundle",
   ]
 }

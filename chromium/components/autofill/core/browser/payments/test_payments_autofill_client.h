@@ -27,10 +27,13 @@
 #include "components/autofill/core/browser/payments/test/test_credit_card_risk_based_authenticator.h"
 #include "components/autofill/core/browser/payments/test_payments_network_interface.h"
 #include "components/autofill/core/browser/payments/virtual_card_enrollment_manager.h"
+#include "components/autofill/core/browser/payments/wallet_reminder_notice_manager.h"
 #include "components/autofill/core/browser/single_field_fillers/payments/mock_merchant_promo_code_manager.h"
 #include "components/autofill/core/browser/suggestions/suggestion.h"
 #include "components/autofill/core/browser/ui/payments/autofill_progress_ui_type.h"
 #include "components/autofill/core/browser/ui/payments/bnpl_ui_delegate.h"
+#include "components/autofill/core/browser/ui/payments/payments_churned_users_ui_delegate.h"
+#include "components/autofill/core/browser/ui/payments/wallet_reminder_notice_ui_delegate.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 
 #if !BUILDFLAG(IS_IOS)
@@ -236,6 +239,26 @@ class TestPaymentsAutofillClient : public PaymentsAutofillClient {
   bool IsTabModalPopup() const override;
   BnplStrategy* GetBnplStrategy() override;
   BnplUiDelegate* GetBnplUiDelegate() override;
+  WalletReminderNoticeUiDelegate* GetWalletReminderNoticeUiDelegate() override;
+  WalletReminderNoticeManager* GetWalletReminderNoticeManager() override;
+  PaymentsChurnedUsersUiDelegate* GetPaymentsChurnedUsersUiDelegate() override;
+
+  void set_wallet_reminder_notice_ui_delegate(
+      std::unique_ptr<WalletReminderNoticeUiDelegate> ui_delegate) {
+    wallet_reminder_notice_ui_delegate_ = std::move(ui_delegate);
+  }
+
+  void set_payments_churned_users_ui_delegate(
+      std::unique_ptr<PaymentsChurnedUsersUiDelegate> ui_delegate) {
+    payments_churned_users_ui_delegate_ = std::move(ui_delegate);
+  }
+
+  void set_wallet_reminder_notice_manager(
+      std::unique_ptr<WalletReminderNoticeManager>
+          wallet_reminder_notice_manager) {
+    wallet_reminder_notice_manager_ = std::move(wallet_reminder_notice_manager);
+  }
+
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
   OmniboxAutofillDelegate* GetOmniboxAutofillDelegate() override;
   void ShowExpandedOmniboxAutofillChip(
@@ -320,6 +343,20 @@ class TestPaymentsAutofillClient : public PaymentsAutofillClient {
            !legal_message_lines_.empty();
   }
 
+  std::vector<PaymentsAutofillClient::SaveIbanPromptCallback>&
+  confirm_upload_iban_to_cloud_callbacks() {
+    return confirm_upload_iban_to_cloud_callbacks_;
+  }
+
+  std::vector<base::OnceCallback<void(const std::string&)>>&
+  load_risk_data_callbacks() {
+    return load_risk_data_callbacks_;
+  }
+
+  void set_defer_load_risk_data_responses(bool defer) {
+    defer_load_risk_data_responses_ = defer;
+  }
+
   AutofillProgressUiType autofill_progress_dialog_type() const {
     return autofill_progress_dialog_type_;
   }
@@ -351,6 +388,13 @@ class TestPaymentsAutofillClient : public PaymentsAutofillClient {
   void set_autofill_offer_manager(
       std::unique_ptr<AutofillOfferManager> autofill_offer_manager) {
     autofill_offer_manager_ = std::move(autofill_offer_manager);
+  }
+
+  void set_merchant_promo_code_manager(
+      std::unique_ptr<MockMerchantPromoCodeManager>
+          mock_merchant_promo_code_manager) {
+    mock_merchant_promo_code_manager_ =
+        std::move(mock_merchant_promo_code_manager);
   }
 
   bool unmask_authenticator_selection_dialog_shown() const {
@@ -387,6 +431,8 @@ class TestPaymentsAutofillClient : public PaymentsAutofillClient {
 
   bool confirm_save_iban_locally_called_ = false;
   bool confirm_upload_iban_to_cloud_called_ = false;
+  std::vector<PaymentsAutofillClient::SaveIbanPromptCallback>
+      confirm_upload_iban_to_cloud_callbacks_;
 
   // Populated if IBAN save was offered. True if bubble was shown, false
   // otherwise.
@@ -394,6 +440,9 @@ class TestPaymentsAutofillClient : public PaymentsAutofillClient {
 
   // True if LoadRiskData() was called, false otherwise.
   bool risk_data_loaded_ = false;
+  bool defer_load_risk_data_responses_ = false;
+  std::vector<base::OnceCallback<void(const std::string&)>>
+      load_risk_data_callbacks_;
 
   bool is_tab_model_popup_ = false;
 
@@ -450,7 +499,7 @@ class TestPaymentsAutofillClient : public PaymentsAutofillClient {
   bool credit_card_name_fix_flow_bubble_was_shown_ = false;
 #endif
 
-  testing::NiceMock<MockMerchantPromoCodeManager>
+  std::unique_ptr<MockMerchantPromoCodeManager>
       mock_merchant_promo_code_manager_;
   std::unique_ptr<AutofillOfferManager> autofill_offer_manager_;
   std::unique_ptr<MockMandatoryReauthManager>
@@ -465,6 +514,12 @@ class TestPaymentsAutofillClient : public PaymentsAutofillClient {
   // platform.
   // Lazily initialized: access only through `GetBnplUiDelegate()`.
   std::unique_ptr<BnplUiDelegate> bnpl_ui_delegate_;
+
+  std::unique_ptr<WalletReminderNoticeUiDelegate>
+      wallet_reminder_notice_ui_delegate_;
+  std::unique_ptr<WalletReminderNoticeManager> wallet_reminder_notice_manager_;
+  std::unique_ptr<PaymentsChurnedUsersUiDelegate>
+      payments_churned_users_ui_delegate_;
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
   // The OmniboxAutofillDelegate used to handle the logic flow and user

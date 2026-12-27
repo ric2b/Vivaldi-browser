@@ -12,6 +12,7 @@
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/common/chrome_switches.h"
@@ -23,7 +24,7 @@
 
 VivaldiSystemMenuModelBuilder::VivaldiSystemMenuModelBuilder(
     ui::AcceleratorProvider* provider,
-    Browser* browser)
+    BrowserWindowInterface* browser)
     : menu_delegate_(provider, browser) {}
 
 VivaldiSystemMenuModelBuilder::~VivaldiSystemMenuModelBuilder() {}
@@ -72,7 +73,7 @@ void VivaldiSystemMenuModelBuilder::BuildSystemMenuForAppOrPopupWindow(
   model->AddItemWithStringId(IDC_FORWARD, IDS_CONTENT_CONTEXT_FORWARD);
   model->AddItemWithStringId(IDC_RELOAD, IDS_APP_MENU_RELOAD);
   model->AddSeparator(ui::NORMAL_SEPARATOR);
-  if (browser()->is_type_app())
+  if (browser()->GetType() == BrowserWindowInterface::TYPE_APP)
     model->AddItemWithStringId(IDC_NEW_TAB, IDS_APP_MENU_NEW_WEB_PAGE);
   else
     model->AddItemWithStringId(IDC_SHOW_AS_TAB, IDS_SHOW_AS_TAB);
@@ -84,9 +85,10 @@ void VivaldiSystemMenuModelBuilder::BuildSystemMenuForAppOrPopupWindow(
   model->AddItemWithStringId(IDC_FIND, IDS_FIND);
   model->AddItemWithStringId(IDC_PRINT, IDS_PRINT);
   zoom_menu_contents_.reset(new ui::SimpleMenuModel(&menu_delegate_));
-  model->AddSubMenuWithStringId(kZoomMenuId, IDS_ZOOM_MENU,
+  model->AddSubMenuWithStringId(IDC_ZOOM_MENU, IDS_ZOOM_MENU,
                                 zoom_menu_contents_.get());
-  if (browser()->is_type_app() && chrome::CanOpenTaskManager()) {
+  if (browser()->GetType() == BrowserWindowInterface::TYPE_APP &&
+      chrome::CanOpenTaskManager()) {
     model->AddSeparator(ui::NORMAL_SEPARATOR);
     model->AddItemWithStringId(IDC_TASK_MANAGER, IDS_TASK_MANAGER);
   }

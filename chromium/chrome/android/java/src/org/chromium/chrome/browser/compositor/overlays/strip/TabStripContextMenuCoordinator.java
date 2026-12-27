@@ -18,16 +18,12 @@ import android.view.View;
 import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.ContextUtils;
-import org.chromium.base.MathUtils;
-import org.chromium.base.version_info.VersionInfo;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.bookmarks.BookmarkAllTabsHandler;
 import org.chromium.chrome.browser.compositor.overlays.strip.TabContextMenuCoordinator.TabStripLayoutType;
 import org.chromium.chrome.browser.compositor.overlays.strip.TabStripMenuMetricsUtils.StripMenuAction;
-import org.chromium.chrome.browser.feedback.FeedbackPolicyManager;
-import org.chromium.chrome.browser.feedback.HelpAndFeedbackLauncherFactory;
-/*import org.chromium.chrome.browser.glic.GlicEnabling;
+/*import org.chromium.chrome.browser.glic.GlicHelper;
 import org.chromium.chrome.browser.glic.GlicUtils; Vivaldi */
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
@@ -51,6 +47,7 @@ import org.chromium.ui.listmenu.BasicListMenu;
 import org.chromium.ui.listmenu.ListMenu.Delegate;
 import org.chromium.ui.listmenu.ListMenuItemAdapter;
 import org.chromium.ui.listmenu.ListMenuUtils;
+import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.widget.AnchoredPopupWindow;
 import org.chromium.ui.widget.AnchoredPopupWindow.HorizontalOrientation;
@@ -65,7 +62,6 @@ import java.util.function.BooleanSupplier;
  */
 @NullMarked
 public class TabStripContextMenuCoordinator {
-    @VisibleForTesting static final String FEEDBACK_CATEGORY_SUFFIX = ".tabstrip";
 
     private final Context mContext;
     private final TabModel mTabModel;
@@ -76,6 +72,7 @@ public class TabStripContextMenuCoordinator {
     private final @Nullable BooleanSupplier mCanActivateTabLayoutToggleMenuSupplier;
     private final @TabStripLayoutType int mTabStripLayout;
     private @Nullable AnchoredPopupWindow mMenuWindow;
+    private @Nullable Runnable mOnMenuDismissedCallback;
 
     /**
      * Creates the TabStripContextMenuCoordinator object.
@@ -88,6 +85,7 @@ public class TabStripContextMenuCoordinator {
      * @param canActivateTabLayoutToggleMenuSupplier Supplies whether tab layout toggle menu can be
      *     activated.
      * @param tabStripLayout The active {@link TabStripLayoutType}.
+     * @param onMenuDismissedCallback Callback invoked when the context menu is dismissed.
      */
     public static TabStripContextMenuCoordinator createContextMenuCoordinator(
             TabModel tabModel,
@@ -96,7 +94,8 @@ public class TabStripContextMenuCoordinator {
             SnackbarManager snackbarManager,
             Runnable onNewTabClick,
             @Nullable BooleanSupplier canActivateTabLayoutToggleMenuSupplier,
-            @TabStripLayoutType int tabStripLayout) {
+            @TabStripLayoutType int tabStripLayout,
+            @Nullable Runnable onMenuDismissedCallback) {
         return new TabStripContextMenuCoordinator(
                 tabModel,
                 multiInstanceManager,
@@ -104,7 +103,8 @@ public class TabStripContextMenuCoordinator {
                 snackbarManager,
                 onNewTabClick,
                 canActivateTabLayoutToggleMenuSupplier,
-                tabStripLayout);
+                tabStripLayout,
+                onMenuDismissedCallback);
     }
 
     private TabStripContextMenuCoordinator(
@@ -114,7 +114,8 @@ public class TabStripContextMenuCoordinator {
             SnackbarManager snackbarManager,
             Runnable onNewTabClick,
             @Nullable BooleanSupplier canActivateTabLayoutToggleMenuSupplier,
-            @TabStripLayoutType int tabStripLayout) {
+            @TabStripLayoutType int tabStripLayout,
+            @Nullable Runnable onMenuDismissedCallback) {
         mTabModel = tabModel;
         mMultiInstanceManager = multiInstanceManager;
         mWindowAndroid = windowAndroid;
@@ -123,6 +124,7 @@ public class TabStripContextMenuCoordinator {
         mOnNewTabClick = onNewTabClick;
         mCanActivateTabLayoutToggleMenuSupplier = canActivateTabLayoutToggleMenuSupplier;
         mTabStripLayout = tabStripLayout;
+        mOnMenuDismissedCallback = onMenuDismissedCallback;
     }
 
     /**
@@ -134,33 +136,21 @@ public class TabStripContextMenuCoordinator {
      */
     public void showMenu(
             RectProvider anchorViewRectProvider, boolean isIncognito, Activity activity) {
-        ModelList modelList = new ModelList();
-        configureMenuItems(modelList, isIncognito);
-        if (modelList.isEmpty()) return;
+        View contentView = buildMenuView(isIncognito);
+        if (contentView == null) return;
 
         Drawable background = TabOverflowMenuCoordinator.getMenuBackground(mContext, isIncognito);
+        View decorView = activity.getWindow().getDecorView();
 
-        // TODO (crbug.com/436283175): Update the name of this resource for generic use.
-        View contentView =
-                LayoutInflater.from(mContext)
-                        .inflate(R.layout.tab_switcher_action_menu_layout, null);
-        ListMenuUtils.clipContentViewOutline(contentView, R.attr.popupBgCornerRadius);
-
-        // TODO (crbug.com/436283175): Update the name of this resource for generic use.
         TouchTrackingListView touchTrackingListView =
                 contentView.findViewById(R.id.tab_group_action_menu_list);
-        ListMenuItemAdapter adapter =
-                createAdapter(modelList, Set.of(), getListMenuDelegate(contentView));
-        touchTrackingListView.setItemsCanFocus(true);
-        touchTrackingListView.setAdapter(adapter);
-
-        View decorView = activity.getWindow().getDecorView();
+        ListMenuItemAdapter adapter = (ListMenuItemAdapter) touchTrackingListView.getAdapter();
 
         // Similar to Chrome Desktop (W/M/L), compute the translated strings' width
         // dynamically, clamp the value between a preselected
-        // tab_strip_context_menu_(min_width/max_width), and apply the result as
-        // the DesiredContentWidth. This ensures that the each context menu item is
-        // always one line long, and does not wrap to 2 or more lines for long strings.
+        // tab_strip_context_menu_(min_width/max_width), and apply the result as the
+        // DesiredContentWidth. This ensures that each context menu item is always one line long,
+        // and does not wrap to 2 or more lines for long strings.
         int[] contentDimensions =
                 UiUtils.computeListAdapterContentDimensions(adapter, touchTrackingListView);
         int minWidthPx =
@@ -169,11 +159,12 @@ public class TabStripContextMenuCoordinator {
         int maxWidthPx =
                 mContext.getResources()
                         .getDimensionPixelSize(R.dimen.tab_strip_context_menu_max_width);
-        var popupWidthPx =
-                MathUtils.clamp(
-                        Math.max(anchorViewRectProvider.getRect().width(), contentDimensions[0]),
-                        minWidthPx,
-                        maxWidthPx);
+        int marginPx =
+                mContext.getResources().getDimensionPixelSize(R.dimen.menu_horizontal_margin);
+        int windowWidthPx = mContext.getResources().getDisplayMetrics().widthPixels;
+        int popupWidthPx =
+                UiUtils.computeMenuWidth(
+                        contentDimensions[0], minWidthPx, maxWidthPx, marginPx, windowWidthPx);
 
         AnchoredPopupWindow.Builder builder =
                 new AnchoredPopupWindow.Builder(
@@ -197,6 +188,12 @@ public class TabStripContextMenuCoordinator {
                                         .getDimension(R.dimen.tab_overflow_menu_elevation))
                         .setAnimateFromAnchor(true);
         mMenuWindow = builder.build();
+        mMenuWindow.addOnDismissListener(
+                () -> {
+                    if (mOnMenuDismissedCallback != null) {
+                        mOnMenuDismissedCallback.run();
+                    }
+                });
         mMenuWindow.show();
     }
 
@@ -211,27 +208,27 @@ public class TabStripContextMenuCoordinator {
         // Add "Reopen closed tab/tabs/group" option.
         @RecentlyClosedEntryType
         int recentlyClosedEntryType = mTabModel.getMostRecentlyClosedEntryType();
-        if (recentlyClosedEntryType != RecentlyClosedEntryType.NONE) {
-            int titleRes = R.string.menu_reopen_closed_tab;
-            if (recentlyClosedEntryType == RecentlyClosedEntryType.TABS) {
-                titleRes = R.string.menu_reopen_closed_tabs;
-            } else if (recentlyClosedEntryType == RecentlyClosedEntryType.GROUP) {
-                titleRes = R.string.menu_reopen_closed_group;
-            }
-            itemList.add(
-                    new ListItemBuilder()
-                            .withTitleRes(titleRes)
-                            .withMenuId(R.id.reopen_closed_entry)
-                            .withIsIncognito(false)
-                            .build());
+        int titleRes = R.string.menu_reopen_closed_tab;
+        if (recentlyClosedEntryType == RecentlyClosedEntryType.TABS) {
+            titleRes = R.string.menu_reopen_closed_tabs;
+        } else if (recentlyClosedEntryType == RecentlyClosedEntryType.GROUP) {
+            titleRes = R.string.menu_reopen_closed_group;
         }
+        itemList.add(
+                new ListItemBuilder()
+                        .withTitleRes(titleRes)
+                        .withMenuId(R.id.reopen_closed_entry)
+                        .withIsIncognito(false)
+                        .withEnabled(recentlyClosedEntryType != RecentlyClosedEntryType.NONE)
+                        .build());
         // Add "Bookmark all tabs" option.
-        if (!isIncognito && mTabModel.getCount() > 1) {
+        if (!isIncognito) {
             itemList.add(
                     new ListItemBuilder()
                             .withTitleRes(R.string.menu_bookmark_all_tabs)
                             .withMenuId(R.id.bookmark_all_tabs)
                             .withIsIncognito(false)
+                            .withEnabled(mTabModel.getCount() > 1)
                             .build());
         }
         // Add "Name window" option.
@@ -243,12 +240,15 @@ public class TabStripContextMenuCoordinator {
                             .withIsIncognito(isIncognito)
                             .build());
         }
+        // Vivaldi: Moved out of the disabled Glic code below, it is also used further down.
+        Profile profile = mTabModel.getProfile();
+        if (profile != null) profile = profile.getOriginalProfile();
         // Add "Pin Gemini" option with divider
         /* Not needed in Vivaldi
         Profile profile = mTabModel.getProfile();
         if (profile != null) {
             profile = profile.getOriginalProfile();
-            if (GlicEnabling.isEnabledForProfile(profile)) {
+            if (GlicUtils.isTabStripGlicSupported(mContext, profile)) {
                 itemList.add(BasicListMenu.buildMenuDivider(isIncognito));
 
                 boolean isPinned = GlicUtils.isButtonPinnedToTabStrip(profile);
@@ -265,34 +265,40 @@ public class TabStripContextMenuCoordinator {
         if (VerticalTabUtils.isVerticalTabsEligible(mContext)) {
             itemList.add(BasicListMenu.buildMenuDivider(isIncognito));
 
+            boolean isEnablingVerticalTabs = mTabStripLayout == TabStripLayoutType.HORIZONTAL;
             int layoutTitleRes =
-                    mTabStripLayout == TabStripLayoutType.VERTICAL
-                            ? R.string.show_tabs_horizontally
-                            : R.string.show_tabs_vertically;
+                    isEnablingVerticalTabs
+                            ? R.string.show_tabs_vertically
+                            : R.string.show_tabs_horizontally;
 
             boolean enabled =
                     mCanActivateTabLayoutToggleMenuSupplier == null
                             || mCanActivateTabLayoutToggleMenuSupplier.getAsBoolean();
 
-            itemList.add(
+            boolean showNewBadge =
+                    isEnablingVerticalTabs
+                            && VerticalTabUtils.shouldShowNewBadgeForVerticalTabs(
+                                    mContext, profile);
+
+            CharSequence title;
+            if (showNewBadge) {
+                // Prepare the title with the "New" badge.
+                title = VerticalTabUtils.getTitleWithNewBadge(mContext, layoutTitleRes);
+            } else {
+                // Show the regular title without the "New" badge.
+                title = mContext.getString(layoutTitleRes);
+            }
+
+            ListItem item =
                     new ListItemBuilder()
-                            .withTitleRes(layoutTitleRes)
+                            .withTitle(title)
                             .withMenuId(R.id.toggle_tab_layout_menu_id)
                             .withIsIncognito(isIncognito)
                             .withEnabled(enabled)
-                            .build());
-            /* Not needed in Vivaldi
-            // Add "Send feedback" option
-            if (FeedbackPolicyManager.getInstance().isUserFeedbackAllowed()) {
-                itemList.add(
-                        new ListItemBuilder()
-                                .withTitleRes(R.string.send_feedback_about_tab_strip)
-                                .withMenuId(R.id.send_feedback_about_tab_strip_menu_id)
-                                .withIsIncognito(isIncognito)
-                                .build());
-            }
-            */ // Vivaldi
+                            .build();
+            itemList.add(item);
         }
+
         /* Not needed in Vivaldi
         // Add "Task Manager" option with divider.
         if (TaskManager.isEnabled()) {
@@ -308,8 +314,32 @@ public class TabStripContextMenuCoordinator {
     }
 
     @VisibleForTesting
-    @Nullable AnchoredPopupWindow getPopupWindow() {
+    @Nullable
+    public AnchoredPopupWindow getPopupWindow() {
         return mMenuWindow;
+    }
+
+    @VisibleForTesting
+    public @Nullable View buildMenuView(boolean isIncognito) {
+        ModelList modelList = new ModelList();
+        configureMenuItems(modelList, isIncognito);
+        if (modelList.isEmpty()) return null;
+
+        // TODO (crbug.com/436283175): Update the name of this resource for generic use.
+        View contentView =
+                LayoutInflater.from(mContext)
+                        .inflate(R.layout.tab_switcher_action_menu_layout, null);
+        ListMenuUtils.clipContentViewOutline(contentView, R.attr.popupBgCornerRadius);
+
+        // TODO (crbug.com/436283175): Update the name of this resource for generic use.
+        TouchTrackingListView touchTrackingListView =
+                contentView.findViewById(R.id.tab_group_action_menu_list);
+        ListMenuItemAdapter adapter =
+                createAdapter(modelList, Set.of(), getListMenuDelegate(contentView));
+        touchTrackingListView.setItemsCanFocus(true);
+        touchTrackingListView.setAdapter(adapter);
+
+        return contentView;
     }
 
     @VisibleForTesting
@@ -340,63 +370,36 @@ public class TabStripContextMenuCoordinator {
                         StripMenuAction.TOGGLE_TAB_LAYOUT, mTabStripLayout);
                 boolean isEnablingVerticalTabs = mTabStripLayout == TabStripLayoutType.HORIZONTAL;
                 VerticalTabUtils.recordLayoutToggle(
-                        LayoutSwitchEntryPoint.TAB_STRIP_CONTEXT_MENU, isEnablingVerticalTabs);
+                        mContext,
+                        LayoutSwitchEntryPoint.TAB_STRIP_CONTEXT_MENU,
+                        isEnablingVerticalTabs);
                 if (mContext instanceof MenuOrKeyboardActionController controller) {
                     controller.onMenuOrKeyboardAction(
                             R.id.toggle_tab_layout_menu_id, /* fromMenu= */ false);
                 }
             /* // Vivaldi
-            } else if (model.get(MENU_ITEM_ID) == R.id.pin_glic
-                    || model.get(MENU_ITEM_ID) == R.id.unpin_glic) {
-                boolean isPin = model.get(MENU_ITEM_ID) == R.id.pin_glic;
-                if (isPin) {
-                    TabStripMenuMetricsUtils.recordStripMenuUserAction(
-                            StripMenuAction.PIN_GLIC, mTabStripLayout);
-                } else {
-                    TabStripMenuMetricsUtils.recordStripMenuUserAction(
-                            StripMenuAction.UNPIN_GLIC, mTabStripLayout);
+            } else if (model.get(MENU_ITEM_ID) == R.id.pin_glic) {
+                TabStripMenuMetricsUtils.recordStripMenuUserAction(
+                        StripMenuAction.PIN_GLIC, mTabStripLayout);
+                if (profile != null) {
+                    GlicUtils.setButtonPinnedToTabStrip(profile, true);
                 }
-                if (profile != null) GlicUtils.setButtonPinnedToTabStrip(profile, isPin);
+            } else if (model.get(MENU_ITEM_ID) == R.id.unpin_glic) {
+                TabStripMenuMetricsUtils.recordStripMenuUserAction(
+                        StripMenuAction.UNPIN_GLIC, mTabStripLayout);
+                if (profile != null) {
+                    GlicUtils.setButtonPinnedToTabStrip(profile, false);
+                    GlicHelper.showUnpinnedSnackbar(mSnackbarManager, mContext, profile);
+                }
             */ // Vivaldi
             } else if (model.get(MENU_ITEM_ID) == R.id.task_manager) {
                 TabStripMenuMetricsUtils.recordStripMenuUserAction(
                         StripMenuAction.TASK_MANAGER, mTabStripLayout);
                 TaskManager taskManager = TaskManagerFactory.createTaskManager();
                 taskManager.launch(ContextUtils.getApplicationContext());
-            } else if (model.get(MENU_ITEM_ID) == R.id.send_feedback_about_tab_strip_menu_id) {
-                TabStripMenuMetricsUtils.recordStripMenuUserAction(
-                        StripMenuAction.SEND_FEEDBACK, mTabStripLayout);
-                Activity activity = mWindowAndroid.getActivity().get();
-                if (activity != null && profile != null) {
-                    String categoryTag = getFeedbackCategoryTag();
-                    HelpAndFeedbackLauncherFactory.getForProfile(profile)
-                            .showFeedback(activity, /* url= */ null, categoryTag);
-                }
             }
             assumeNonNull(mMenuWindow).dismiss();
         };
-    }
-
-    /**
-     * Returns the appropriate feedback category tag to send with the feedback request. A Listnr
-     * allowlisted category tag is required when sending feedback otherwise Listnr will drop the
-     * request silently.
-     */
-    @VisibleForTesting
-    @Nullable String getFeedbackCategoryTag() {
-        String prefix;
-        if (VersionInfo.isCanaryBuild()) {
-            prefix = "com.chrome.canary";
-        } else if (VersionInfo.isDevBuild()) {
-            prefix = "com.chrome.dev";
-        } else if (VersionInfo.isBetaBuild()) {
-            prefix = "com.chrome.beta";
-        } else if (VersionInfo.isStableBuild()) {
-            prefix = "com.android.chrome";
-        } else {
-            return null;
-        }
-        return prefix + FEEDBACK_CATEGORY_SUFFIX;
     }
 
     /**
@@ -411,6 +414,7 @@ public class TabStripContextMenuCoordinator {
 
     /** Permanently cleans up this component. */
     public void destroy() {
+        mOnMenuDismissedCallback = null;
         dismiss();
         mMenuWindow = null;
     }

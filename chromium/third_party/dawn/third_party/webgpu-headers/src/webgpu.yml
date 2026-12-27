@@ -535,6 +535,9 @@ enums:
       - name: subgroup_size_control
         doc: |
           TODO
+      - name: texture_compression_unaligned
+        doc: |
+          TODO
   - name: filter_mode
     doc: |
       TODO
@@ -1475,6 +1478,9 @@ enums:
       - name: unorm8x4_B_G_R_A
         doc: |
           TODO
+      - name: snorm10__10__10__2
+        doc: |
+          TODO
   - name: vertex_step_mode
     doc: |
       TODO
@@ -1535,6 +1541,15 @@ enums:
         doc: |
           TODO
       - name: immediate_address_space
+        doc: |
+          TODO
+      - name: buffer_view
+        doc: |
+          TODO
+      - name: swizzle_assignment
+        doc: |
+          TODO
+      - name: fragment_depth
         doc: |
           TODO
 bitflags:

@@ -15,7 +15,6 @@ import androidx.test.core.app.ApplicationProvider;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.DisabledTest;
@@ -23,7 +22,6 @@ import org.chromium.ui.R;
 
 /** Tests for {@link StyleUtils} class. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class StyleUtilsTest {
     private Context mContext;
 
@@ -45,6 +43,25 @@ public class StyleUtilsTest {
                 /* applyFontFamily= */ true,
                 /* applyTextSize= */ false,
                 /* applyTextColor= */ false);
+    }
+
+    @Test
+    public void applyTextAppearanceToTextPaint_DisablesLigatures() {
+        // A bare TextPaint never goes through TextView#readTextAppearance, so it does not pick up
+        // the font feature settings that the TextAppearance hierarchy carries. Text drawn straight
+        // onto a Canvas has to get the same treatment as text in a TextView, otherwise it is a gap
+        // in the UI-wide ligature suppression.
+        TextPaint textPaint = new TextPaint();
+        StyleUtils.applyTextAppearanceToTextPaint(
+                mContext,
+                textPaint,
+                R.style.TextAppearance_Test,
+                /* applyFontFamily= */ false,
+                /* applyTextSize= */ false,
+                /* applyTextColor= */ false);
+        assertEquals(
+                mContext.getString(R.string.default_font_feature_settings),
+                textPaint.getFontFeatureSettings());
     }
 
     @Test

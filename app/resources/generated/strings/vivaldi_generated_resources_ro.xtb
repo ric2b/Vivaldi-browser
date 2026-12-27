@@ -23,14 +23,12 @@
 <translation id="15662109988763471">Imprimanta selectată nu este disponibilă sau nu este instalată corect. Verificați imprimanta sau încercați să selectați altă imprimantă.</translation>
 <translation id="1588438908519853928">Normal</translation>
 <translation id="1601560923496285236">Aplică</translation>
-<translation id="1603914832182249871">(Privat)</translation>
 <translation id="1682548588986054654">Fereastră incognito nouă</translation>
 <translation id="1708338024780164500">(Inactiv)</translation>
-<translation id="1723824996674794290">Fereastră &amp;nouă</translation>
+<translation id="1723824996674794290">&amp;Fereastră nouă</translation>
 <translation id="1729533290416704613">De asemenea controlează ce pagină să fie arătată la căutarea din Omnibox.</translation>
 <translation id="174123615272205933">Personalizat</translation>
 <translation id="1744108098763830590">pagina de fundal</translation>
-<translation id="176587472219019965">Fereastră &amp;nouă</translation>
 <translation id="1779468444204342338">Minim</translation>
 <translation id="1828901632669367785">Tipărește folosind dialogul de sistem...</translation>
 <translation id="1886996562706621347">Permiteți site-urilor web să solicite să devină gestionarele implicite pentru protocoale (recomandat)</translation>
@@ -49,7 +47,6 @@
 <translation id="2318143611928805047">Dimensiune de hârtie</translation>
 <translation id="2322193970951063277">Anteturi și subsoluri</translation>
 <translation id="2326931316514688470">&amp;Reîncarcă aplicația</translation>
-<translation id="2327492829706409234">Activează aplicația</translation>
 <translation id="2348176352564285430">Aplicație: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Selectați directorul extensiei.</translation>
 <translation id="2379281330731083556">Tipărește folosind caseta de dialog a sistemului... <ph name="SHORTCUT_KEY" /></translation>
@@ -58,9 +55,7 @@
 <translation id="2498539833203011245">Minimizează</translation>
 <translation id="2509495747794740764">Valoarea de scalare trebuie să fie un număr între 10 și 200.</translation>
 <translation id="26224892172169984">Nu permite niciunui site web să gestioneze protocoale</translation>
-<translation id="2678063897982469759">Reactivează</translation>
 <translation id="2721037002783622288">&amp;Caută imaginea cu <ph name="SEARCH_ENGINE" /></translation>
-<translation id="2850541429955027218">Adaugă o temă</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> nu a putut comunica cu imprimanta. Asigurați-vă că imprimanta este conectată și încercați din nou.</translation>
 <translation id="2932883381142163287">Raportați un abuz</translation>
 <translation id="2941112035454246133">Redus</translation>
@@ -97,10 +92,7 @@
 <translation id="3838085852053358637">Încărcarea extensiei a eșuat</translation>
 <translation id="383891835335927981">Nu a fost mărit sau micșorat niciun site web</translation>
 <translation id="385051799172605136">Înapoi</translation>
-<translation id="3905761538810670789">Repară aplicația</translation>
-<translation id="3908501907586732282">Activează extensia</translation>
 <translation id="3909791450649380159">&amp;Taie</translation>
-<translation id="3927932062596804919">Refuză</translation>
 <translation id="3936390757709632190">Deschide audi&amp;oul într-o filă nouă</translation>
 <translation id="3943582379552582368">Înap&amp;oi</translation>
 <translation id="3948116654032448504">&amp;Caută imaginea cu <ph name="SEARCH_ENGINE" /></translation>
@@ -115,6 +107,7 @@
 <translation id="4109898769411476438">Închide browserul înainte de a importa</translation>
 <translation id="4131410914670010031">Alb-negru</translation>
 <translation id="4165986682804962316">Setări pentru site-ul web</translation>
+<translation id="4200983522494130825">Filă &amp;nouă</translation>
 <translation id="4278390842282768270">Permis</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" /> KiB (<ph name="NUM_KILOBYTES_LIVE" /> KiB live)</translation>
 <translation id="431076611119798497">&amp;Detalii</translation>
@@ -128,17 +121,14 @@
 <translation id="4595560905247879544">Aplicațiile și extensiile pot fi modificate numai de administrator (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">O extensie a modificat pagina care este afișată la deschiderea unei file noi.</translation>
 <translation id="4643612240819915418">Deschide vide&amp;oul într-o filă nouă</translation>
-<translation id="4644205769234414680">Permite în modul Incognito</translation>
 <translation id="4654801841330730814">Toate</translation>
 <translation id="4711638718396952945">Restaurează setările</translation>
 <translation id="4726710629007580002">Au fost avertismente la încercarea de instalare a acestei extensii:</translation>
 <translation id="479536056609751218">Pagină web, numai HTML</translation>
 <translation id="4827904420700932487">Creează un cod QR pentru această imagine</translation>
 <translation id="488785315393301722">Arată detaliile</translation>
-<translation id="4895799941222633551">Creează o &amp;comandă rapidă...</translation>
 <translation id="4927753642311223124">Nu este nimic de văzut aici, mergi mai departe.</translation>
 <translation id="4988526792673242964">Pagini</translation>
-<translation id="5027562294707732951">Adaugă o extensie</translation>
 <translation id="5039804452771397117">Permite</translation>
 <translation id="5063480226653192405">Utilizare</translation>
 <translation id="5154108062446123722">Setări avansate pentru <ph name="PRINTING_DESTINATION" /></translation>
@@ -152,9 +142,7 @@
 <translation id="536638840841140142">Fără</translation>
 <translation id="5370819323174483825">&amp;Reîncarcă</translation>
 <translation id="5398572795982417028">Referința paginii este în afara limitelor, limita este <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Creează o &amp;comandă rapidă...</translation>
 <translation id="5431318178759467895">Color</translation>
-<translation id="5485102783864353244">Adaugă o aplicație</translation>
 <translation id="5542132724887566711">Profil</translation>
 <translation id="5556459405103347317">Reîncarcă</translation>
 <translation id="5575473780076478375">Extensie incognito: <ph name="EXTENSION_NAME" /></translation>
@@ -203,15 +191,12 @@
 <translation id="6840155290835956714">Întreabă înainte de a trimite</translation>
 <translation id="6878862640969460273">Peisaj</translation>
 <translation id="6900284862687837908">Aplicație de fundal: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Gestionare extensii</translation>
 <translation id="6945221475159498467">Selectare</translation>
-<translation id="6970856801391541997">Tipărește anumite pagini</translation>
 <translation id="6991665348624301627">Selectați o destinație</translation>
 <translation id="7005848115657603926">Interval de pagini nevalid, folosiți <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Marginea de jos</translation>
 <translation id="7053983685419859001">Blochează</translation>
 <translation id="708060913198414444">C&amp;opiază adresa audioului</translation>
-<translation id="7144856456372460176">&amp;Instalează <ph name="APP" />...</translation>
 <translation id="7175353351958621980">Încărcată de la:</translation>
 <translation id="7186088072322679094">Păstrează în bara de instrumente</translation>
 <translation id="7288676996127329262"><ph name="HORIZONTAL_DPI" />x<ph name="VERTICAL_DPI" /> dpi</translation>
@@ -280,7 +265,6 @@ Păstrează fișierul cu cheia într-un loc sigur. Acesta va fi necesar la crear
 <translation id="9170848237812810038">An&amp;ulează</translation>
 <translation id="9215293857209265904">S-a adăugat „<ph name="EXTENSION_NAME" />”</translation>
 <translation id="9218430445555521422">Setează ca implicit</translation>
-<translation id="93766956588638423">Repară extensia</translation>
 <translation id="961012016278832836">Microsoft Edge moștenit</translation>
 <translation id="994289308992179865">În buc&amp;lă</translation>
 <translation id="998747458861718449">I&amp;nspectează</translation>

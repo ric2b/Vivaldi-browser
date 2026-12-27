@@ -88,19 +88,44 @@ TODO(http://crbug.com/485940935): Delete this.
             android:inflatedId="@+id/bottombar"
             android:layout="@layout/custom_tabs_bottombar" />
 
+        <!-- Secondary UI container dedicated to tab-modal dialogs.
+             This container is separated from secondary_ui_container (which hosts messages)
+             for two reasons:
+             1. Side Panel Isolation: When Side Panel or Vertical Tabs is active,
+                ViewMarginAdjusterForSideUi adjusts this container's margins so the dialog
+                and its scrim only cover the active web content area.
+             2. Independent Z-Ordering: Placed here (before omnibox_suggestions_container_stub
+                and control_container_stub) so that when the URL bar is focused, this container
+                sinks behind omnibox suggestions.
+             TODO(crbug.com/559728179): Clean this up -->
+        <FrameLayout
+            android:id="@+id/secondary_ui_container_tab_modal"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <ViewStub
+                android:id="@+id/tab_modal_dialog_container_stub"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:inflatedId="@+id/tab_modal_dialog_container" />
+
+        </FrameLayout>
+
+        <!-- Please do not add anything in between secondary_ui_container_tab_modal and
+             tab_modal_dialog_container_sibling_view. This 0x0 view serves as the permanent anchor
+             to restore secondary_ui_container_tab_modal to its baseline Z-order when sinking
+             behind the omnibox and toolbar. -->
+        <ViewStub
+            android:id="@+id/tab_modal_dialog_container_sibling_view"
+            android:layout_width="0dp"
+            android:layout_height="0dp" />
+
         <ViewStub
             android:id="@+id/bookmark_bar_stub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:inflatedId="@+id/bookmark_bar"
             android:layout="@layout/bookmark_bar" />
-
-        <ViewStub
-            android:id="@+id/actor_overlay_stub"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:inflatedId="@+id/actor_overlay"
-            android:layout="@layout/actor_overlay" />
 
         <org.chromium.ui.AsyncViewStub
             android:id="@+id/omnibox_suggestions_container_stub"
@@ -133,11 +158,6 @@ TODO(http://crbug.com/485940935): Delete this.
             android:layout="@layout/bottom_control_container" />
 
         <ViewStub
-            android:id="@+id/control_container_stub"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-
-        <ViewStub
             android:inflatedId="@+id/toolbar_progress_bar_container"
             android:id="@+id/progress_bar_stub"
             android:layout="@layout/toolbar_progress_bar"
@@ -146,6 +166,21 @@ TODO(http://crbug.com/485940935): Delete this.
             android:layout_gravity="center"
             app:layout_anchor="@id/control_container"
             app:layout_anchorGravity="bottom"/>
+
+        <ViewStub
+            android:id="@+id/control_container_stub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <!-- Must stay after control_container_stub so the Actor handoff button can straddle the
+             line of death, and before bottom_app_bar_container_stub so the overlay does not cover
+             the bottom bar, tab switcher, messages, or bottom sheet. -->
+        <ViewStub
+            android:id="@+id/actor_overlay_stub"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:inflatedId="@+id/actor_overlay"
+            android:layout="@layout/actor_overlay" />
 
         <ViewStub
             android:id="@+id/bottom_app_bar_container_stub"
@@ -168,6 +203,13 @@ TODO(http://crbug.com/485940935): Delete this.
             android:layout_height="wrap_content"
             android:inflatedId="@+id/vertical_tab_hover_card_holder"
             android:layout="@layout/tab_hover_card_holder" />
+
+        <ViewStub
+            android:id="@+id/vertical_tab_group_hover_card_holder_stub"
+            android:layout_width="@dimen/tab_hover_card_width"
+            android:layout_height="wrap_content"
+            android:inflatedId="@+id/vertical_tab_group_hover_card_holder"
+            android:layout="@layout/tab_group_hover_card_holder" />
 
         <ViewStub
             android:id="@+id/side_ui_web_content_hairline_container_stub"
@@ -195,19 +237,6 @@ TODO(http://crbug.com/485940935): Delete this.
             android:id="@+id/secondary_ui_container"
             android:layout_width="match_parent"
             android:layout_height="match_parent">
-
-            <ViewStub
-                android:id="@+id/tab_modal_dialog_container_stub"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:inflatedId="@+id/tab_modal_dialog_container" />
-
-            <!-- Please do not add anything in between tab_modal_dialog_container_stub and
-                 tab_modal_dialog_container_sibling_view. -->
-            <ViewStub
-                android:id="@+id/tab_modal_dialog_container_sibling_view"
-                android:layout_width="0dp"
-                android:layout_height="0dp" />
 
             <org.chromium.components.messages.MessageContainer
                 android:id="@+id/message_container"
@@ -259,14 +288,6 @@ TODO(http://crbug.com/485940935): Delete this.
             <!-- Some Views need to show over Side UI, but behind Secondary UI,
                 such as the GTS, so they can be placed in this ConstraintLayout,
                 while effectively being unconstrained. -->
-            <ViewStub
-                android:id="@+id/contextual_tasks_fusebox_stub"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom"
-                android:layout="@layout/search_activity"
-                app:layout_constraintBottom_toBottomOf="parent" />
-
             <ViewStub
                 android:id="@+id/tab_switcher_view_holder_stub"
                 android:layout_width="0dp"

@@ -254,10 +254,10 @@ void ColorInputType::HandleDOMActivateEvent(Event& event) {
     document.AddConsoleMessage(MakeGarbageCollected<ConsoleMessage>(
         mojom::blink::ConsoleMessageSource::kJavaScript,
         mojom::blink::ConsoleMessageLevel::kWarning,
-        "A user gesture is required to show the color picker."));
+        "User activation is required to show the color picker."));
     return;
   }
-  if (RuntimeEnabledFeatures::FileColorPickerConsumeActivationEnabled()) {
+  if (!RuntimeEnabledFeatures::PopupWidgetRequiresUserActivationEnabled()) {
     LocalFrame::ConsumeTransientUserActivation(document.GetFrame());
   }
 
@@ -268,6 +268,10 @@ void ColorInputType::HandleDOMActivateEvent(Event& event) {
                           ? WebFeature::kColorInputTypeChooserByTrustedClick
                           : WebFeature::kColorInputTypeChooserByUntrustedClick);
     OpenPopupView();
+  }
+
+  if (RuntimeEnabledFeatures::PopupWidgetRequiresUserActivationEnabled()) {
+    LocalFrame::ConsumeTransientUserActivation(document.GetFrame());
   }
 
   event.SetDefaultHandled();
@@ -321,12 +325,12 @@ void ColorInputType::WarnIfValueIsInvalid(const String& value) const {
   if (RuntimeEnabledFeatures::InputTypeColorEnhancementsEnabled() ||
       RuntimeEnabledFeatures::ColorInputAcceptsCSSColorsEnabled()) {
     AddWarningToConsole(
-        "The specified value %s does not conform to the required format.  The "
+        "The specified value {} does not conform to the required format.  The "
         "value must be a valid CSS color.",
         value);
   } else {
     AddWarningToConsole(
-        "The specified value %s does not conform to the required format.  The "
+        "The specified value {} does not conform to the required format.  The "
         "format is \"#rrggbb\" where rr, gg, bb are two-digit hexadecimal "
         "numbers.",
         value);

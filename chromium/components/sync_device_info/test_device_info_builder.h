@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "base/containers/flat_set.h"
 #include "base/time/time.h"
 #include "components/sync/base/data_type.h"
 #include "components/sync_device_info/device_info.h"
@@ -81,9 +82,14 @@ class TestDeviceInfoBuilder {
           glic_experimental_triggering_state);
   TestDeviceInfoBuilder& WithGlicExperimentalTriggeringVersion(
       std::optional<int> glic_experimental_triggering_version);
+  TestDeviceInfoBuilder& WithGlicExperimentalTriggeringCapabilities(
+      base::flat_set<std::string> glic_experimental_triggering_capabilities);
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   TestDeviceInfoBuilder& WithServerDeterminedModelName(
       const std::optional<std::string>& server_determined_model_name);
+  TestDeviceInfoBuilder& WithPersonalContextInfo(
+      const std::optional<DeviceInfo::PersonalContextInfo>&
+          personal_context_info);
 
  private:
   std::string guid_ = "guid";
@@ -115,8 +121,10 @@ class TestDeviceInfoBuilder {
       glic_experimental_triggering_state_ =
           DeviceInfo::GlicExperimentalTriggeringState::kUnavailable;
   std::optional<int> glic_experimental_triggering_version_;
+  base::flat_set<std::string> glic_experimental_triggering_capabilities_;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   std::optional<std::string> server_determined_model_name_;
+  std::optional<DeviceInfo::PersonalContextInfo> personal_context_info_;
 };
 
 }  // namespace syncer

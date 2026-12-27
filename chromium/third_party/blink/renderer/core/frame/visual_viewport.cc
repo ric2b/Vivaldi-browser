@@ -37,10 +37,13 @@
 #include "base/task/single_thread_task_runner.h"
 #include "cc/input/main_thread_scrolling_reason.h"
 #include "cc/layers/solid_color_scrollbar_layer.h"
+#include "third_party/blink/public/mojom/scroll/scroll_enums.mojom-blink.h"
 #include "third_party/blink/public/mojom/scroll/scroll_into_view_params.mojom-blink.h"
 #include "third_party/blink/public/platform/platform.h"
 #include "third_party/blink/public/platform/task_type.h"
+#include "third_party/blink/public/platform/web_theme_engine.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
+#include "third_party/blink/renderer/core/frame/browser_controls.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_client.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
@@ -66,6 +69,7 @@
 #include "third_party/blink/renderer/core/scroll/scroll_into_view_util.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme_overlay_mobile.h"
+#include "third_party/blink/renderer/platform/graphics/color.h"
 #include "third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h"
 #include "third_party/blink/renderer/platform/graphics/graphics_context.h"
 #include "third_party/blink/renderer/platform/graphics/paint/effect_paint_property_node.h"
@@ -73,6 +77,7 @@
 #include "third_party/blink/renderer/platform/graphics/paint/transform_paint_property_node.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/traced_value.h"
+#include "third_party/blink/renderer/platform/theme/web_theme_engine_helper.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/size_conversions.h"
@@ -215,7 +220,7 @@ PaintPropertyChangeType VisualViewport::UpdatePaintPropertyNodesIfNeeded(
     if (scale_ != 1.f)
       state.transform_and_origin.matrix = gfx::Transform::MakeScale(scale_);
     state.in_subtree_of_page_scale = false;
-    state.direct_compositing_reasons = CompositingReason::kViewport;
+    state.direct_compositing_reasons = {CompositingReason::kViewport};
     state.compositor_element_id = page_scale_element_id_;
 
     if (!page_scale_node_) {
@@ -292,7 +297,7 @@ PaintPropertyChangeType VisualViewport::UpdatePaintPropertyNodesIfNeeded(
     TransformPaintPropertyNode::State state{
         {gfx::Transform::MakeTranslation(-offset_)}};
     state.scroll = scroll_node_;
-    state.direct_compositing_reasons = CompositingReason::kViewport;
+    state.direct_compositing_reasons = {CompositingReason::kViewport};
     if (!scroll_translation_node_) {
       scroll_translation_node_ = TransformPaintPropertyNode::Create(
           *page_scale_node_, std::move(state));
@@ -322,8 +327,8 @@ PaintPropertyChangeType VisualViewport::UpdatePaintPropertyNodesIfNeeded(
   if (scrollbar_layer_horizontal_) {
     EffectPaintPropertyNode::State state;
     state.local_transform_space = transform_parent;
-    state.direct_compositing_reasons =
-        CompositingReason::kActiveOpacityAnimation;
+    state.direct_compositing_reasons = {
+        CompositingReason::kActiveOpacityAnimation};
     state.compositor_element_id =
         GetScrollbarElementId(ScrollbarOrientation::kHorizontalScrollbar);
     if (!horizontal_scrollbar_effect_node_) {
@@ -339,8 +344,8 @@ PaintPropertyChangeType VisualViewport::UpdatePaintPropertyNodesIfNeeded(
   if (scrollbar_layer_vertical_) {
     EffectPaintPropertyNode::State state;
     state.local_transform_space = transform_parent;
-    state.direct_compositing_reasons =
-        CompositingReason::kActiveOpacityAnimation;
+    state.direct_compositing_reasons = {
+        CompositingReason::kActiveOpacityAnimation};
     state.compositor_element_id =
         GetScrollbarElementId(ScrollbarOrientation::kVerticalScrollbar);
     if (!vertical_scrollbar_effect_node_) {
@@ -392,7 +397,8 @@ void VisualViewport::EnqueueResizeEvent() {
     document->EnqueueVisualViewportResizeEvent();
 }
 
-void VisualViewport::SetSize(const gfx::Size& size) {
+void VisualViewport::SetSize(const gfx::Size& size,
+                             bool should_suppress_resize_event) {
   if (size_ == size)
     return;
 
@@ -415,7 +421,9 @@ void VisualViewport::SetSize(const gfx::Size& size) {
     LocalMainFrame().View()->SetVisualViewportOrOverlayNeedsRepaint();
   }
 
-  EnqueueResizeEvent();
+  if (!should_suppress_resize_event) {
+    EnqueueResizeEvent();
+  }
 }
 
 void VisualViewport::Reset() {
@@ -460,8 +468,10 @@ gfx::PointF VisualViewport::ViewportCSSPixelsToRootFrame(
   return point_in_root_frame;
 }
 
-void VisualViewport::SetLocation(const gfx::PointF& new_location) {
-  SetScaleAndLocation(scale_, is_pinch_gesture_active_, new_location);
+void VisualViewport::SetLocation(const gfx::PointF& new_location,
+                                 mojom::blink::ScrollType scroll_type) {
+  SetScaleAndLocation(scale_, is_pinch_gesture_active_, new_location,
+                      scroll_type);
 }
 
 void VisualViewport::Move(const ScrollOffset& delta) {
@@ -511,8 +521,10 @@ double VisualViewport::ScaleForVisualViewport() const {
 
 void VisualViewport::SetScaleAndLocation(float scale,
                                          bool is_pinch_gesture_active,
-                                         const gfx::PointF& location) {
-  if (DidSetScaleOrLocation(scale, is_pinch_gesture_active, location)) {
+                                         const gfx::PointF& location,
+                                         mojom::blink::ScrollType scroll_type) {
+  if (DidSetScaleOrLocation(scale, is_pinch_gesture_active, location,
+                            scroll_type)) {
     // In remote or nested main frame cases, the visual viewport is inert so it
     // cannot be moved or scaled. This is enforced by setting page scale
     // constraints.
@@ -539,9 +551,11 @@ double VisualViewport::VisibleHeightCSSPx() const {
   return height_css_px;
 }
 
-bool VisualViewport::DidSetScaleOrLocation(float scale,
-                                           bool is_pinch_gesture_active,
-                                           const gfx::PointF& location) {
+bool VisualViewport::DidSetScaleOrLocation(
+    float scale,
+    bool is_pinch_gesture_active,
+    const gfx::PointF& location,
+    mojom::blink::ScrollType scroll_type) {
   if (!IsActiveViewport()) {
     is_pinch_gesture_active_ = is_pinch_gesture_active;
     // The VisualViewport in an embedded widget must always be 1.0 or else
@@ -598,7 +612,7 @@ bool VisualViewport::DidSetScaleOrLocation(float scale,
 
     EnqueueScrollEvent();
 
-    LocalMainFrame().View()->DidChangeScrollOffset();
+    LocalMainFrame().View()->DidChangeScrollOffset(scroll_type);
     values_changed = true;
   }
 
@@ -862,17 +876,26 @@ ScrollOffset VisualViewport::MaximumScrollOffsetAtScale(float scale) const {
   // crbug.com/470718.
   gfx::SizeF frame_view_size(ContentsSize());
 
-  if (browser_controls_adjustment_) {
+  // Match the combined browser controls delta the compositor applies in
+  // LayerTreeImpl::UpdateViewportContainerSizes(). The top contribution
+  // arrives via SetBrowserControlsAdjustment() since it also affects
+  // VisibleRect(); bottom controls never affect VisibleRect(), so read
+  // their contribution directly.
+  const float scroll_bounds_adjustment =
+      browser_controls_adjustment_ +
+      GetPage().GetBrowserControls().UnreportedBottomSizeAdjustment();
+
+  if (scroll_bounds_adjustment) {
     float min_scale =
         GetPage().GetPageScaleConstraintsSet().FinalConstraints().minimum_scale;
-    frame_view_size.Enlarge(0, browser_controls_adjustment_ / min_scale);
+    frame_view_size.Enlarge(0, scroll_bounds_adjustment / min_scale);
   }
 
   frame_view_size.Scale(scale);
   frame_view_size = gfx::SizeF(ToFlooredSize(frame_view_size));
 
   gfx::SizeF viewport_size(size_);
-  viewport_size.Enlarge(0, ceilf(browser_controls_adjustment_));
+  viewport_size.Enlarge(0, ceilf(scroll_bounds_adjustment));
 
   gfx::SizeF max_position = frame_view_size - viewport_size;
   max_position.Scale(1 / scale);
@@ -972,7 +995,8 @@ void VisualViewport::UpdateScrollOffset(const ScrollOffset& position,
                                         mojom::blink::ScrollType scroll_type,
                                         cc::ScrollSourceType source_type) {
   if (!DidSetScaleOrLocation(scale_, is_pinch_gesture_active_,
-                             gfx::PointAtOffsetFromOrigin(position))) {
+                             gfx::PointAtOffsetFromOrigin(position),
+                             scroll_type)) {
     return;
   }
   if (IsExplicitScrollType(scroll_type))
@@ -1046,7 +1070,8 @@ bool VisualViewport::ScheduleAnimation() {
 }
 
 void VisualViewport::ClampToBoundaries() {
-  SetLocation(gfx::PointAtOffsetFromOrigin(offset_));
+  SetLocation(gfx::PointAtOffsetFromOrigin(offset_),
+              mojom::blink::ScrollType::kClamping);
 }
 
 gfx::RectF VisualViewport::ViewportToRootFrame(
@@ -1243,9 +1268,15 @@ void VisualViewport::ScrollbarColorChanged() {
 }
 
 void VisualViewport::UpdateScrollbarColor(cc::SolidColorScrollbarLayer& layer) {
-  auto& theme = ScrollbarThemeOverlayMobile::GetInstance();
+  const auto* color_provider = GetPage().GetColorProviderForPainting(
+      UsedColorSchemeScrollbars(), GetPage().GetSettings().GetInForcedColors());
+  WebThemeEngine::ExtraParams params =
+      WebThemeEngine::ScrollbarThumbExtraParams();
+  Color default_color = Color::FromSkColor4f(
+      WebThemeEngineHelper::GetNativeThemeEngine()->GetScrollbarThumbColor(
+          WebThemeEngine::kStateNormal, &params, color_provider));
   layer.SetColor(
-      CSSScrollbarThumbColor().value_or(theme.DefaultColor()).toSkColor4f());
+      CSSScrollbarThumbColor().value_or(default_color).toSkColor4f());
 }
 
 }  // namespace blink

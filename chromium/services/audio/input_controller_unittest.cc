@@ -5,6 +5,7 @@
 #include "services/audio/input_controller.h"
 
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -54,7 +55,9 @@
 
 using ::testing::_;
 using ::testing::AtLeast;
+using ::testing::Contains;
 using ::testing::Exactly;
+using ::testing::HasSubstr;
 using ::testing::InvokeWithoutArgs;
 using ::testing::NiceMock;
 using ::testing::NotNull;
@@ -146,11 +149,18 @@ class MockInputControllerEventHandler : public InputController::EventHandler {
   MockInputControllerEventHandler& operator=(
       const MockInputControllerEventHandler&) = delete;
 
-  void OnLog(std::string_view) override {}
+  void OnLog(std::string_view message) override {
+    log_messages_.emplace_back(message);
+  }
+
+  const std::vector<std::string>& log_messages() const { return log_messages_; }
 
   MOCK_METHOD1(OnCreated, void(bool initially_muted));
   MOCK_METHOD1(OnError, void(InputController::ErrorCode error_code));
   MOCK_METHOD1(OnMuted, void(bool is_muted));
+
+ private:
+  std::vector<std::string> log_messages_;
 };
 
 class MockSyncWriter : public InputController::SyncWriter {
@@ -285,6 +295,7 @@ class TimeSourceInputControllerTest : public ::testing::Test {
       const TimeSourceInputControllerTest&) = delete;
 
   ~TimeSourceInputControllerTest() override {
+    controller_.reset();
     audio_manager_->Shutdown();
     task_environment_.RunUntilIdle();
   }
@@ -336,7 +347,7 @@ TEST_F(InputControllerTest, CreateAndCloseWithoutRecording) {
   EXPECT_CALL(event_handler_, OnCreated(_));
   CreateAudioController();
   task_environment_.RunUntilIdle();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   EXPECT_CALL(sync_writer_, Close());
   controller_->Close();
@@ -351,7 +362,7 @@ TEST_F(InputControllerTest, CreateAndCloseWithoutRecording) {
 TEST_F(SystemTimeInputControllerTest, CreateRecordAndClose) {
   EXPECT_CALL(event_handler_, OnCreated(_));
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   base::HistogramTester histogram_tester;
   base::RunLoop loop;
@@ -389,7 +400,7 @@ TEST_F(InputControllerTestWithMockAudioManager, LoopbackMixinIsEngaged) {
 
   CreateAudioControllerWithMixin(
       media::AudioDeviceDescription::kLoopbackWithoutChromeId);
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   EXPECT_CALL(mixin_verifier_, Start());
   controller_->Record();
@@ -419,7 +430,7 @@ TEST_F(InputControllerTestWithMockAudioManager, PropagatesGlitchInfo) {
   auto audio_bus = media::AudioBus::Create(params_);
 
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
   controller_->Record();
 
   ASSERT_TRUE(mock_stream.captured_callback_);
@@ -438,10 +449,45 @@ TEST_F(InputControllerTestWithMockAudioManager, PropagatesGlitchInfo) {
   controller_->Close();
 }
 
+TEST_F(InputControllerTestWithMockAudioManager, LogsStatsInDestructor) {
+  MockAudioInputStream mock_stream;
+  static_cast<media::MockAudioManager*>(audio_manager_.get())
+      ->SetMakeInputStreamCB(base::BindRepeating(
+          [](media::AudioInputStream* stream,
+             const media::AudioParameters& params,
+             const std::string& device_id) { return stream; },
+          &mock_stream));
+  auto audio_bus = media::AudioBus::Create(params_);
+
+  CreateAudioController();
+  ASSERT_TRUE(controller_);
+  controller_->Record();
+
+  ASSERT_TRUE(mock_stream.captured_callback_);
+  media::AudioInputStream::AudioInputCallback* callback =
+      *mock_stream.captured_callback_;
+
+  const media::AudioGlitchInfo audio_glitch_info{
+      .duration = base::Milliseconds(123), .count = 5};
+  EXPECT_CALL(sync_writer_, Write(NotNull(), _, _, audio_glitch_info));
+  callback->OnData(audio_bus.get(), base::TimeTicks::Now(), 1,
+                   audio_glitch_info);
+  testing::Mock::VerifyAndClearExpectations(&sync_writer_);
+
+  EXPECT_CALL(sync_writer_, Close());
+  controller_->Close();
+  controller_.reset();
+
+  EXPECT_THAT(event_handler_.log_messages(),
+              Contains(HasSubstr("AIC::Dtor => (duration=")));
+  EXPECT_THAT(event_handler_.log_messages(),
+              Contains(HasSubstr("AIC::Dtor => (glitches=")));
+}
+
 TEST_F(InputControllerTest, RecordTwice) {
   EXPECT_CALL(event_handler_, OnCreated(_));
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->Record();
   controller_->Record();
@@ -453,7 +499,7 @@ TEST_F(InputControllerTest, RecordTwice) {
 TEST_F(InputControllerTest, CloseTwice) {
   EXPECT_CALL(event_handler_, OnCreated(_));
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->Record();
 
@@ -470,7 +516,7 @@ TEST_F(InputControllerTest, TestOnmutedCallbackInitiallyUnmuted) {
 
   media::FakeAudioInputStream::SetGlobalMutedState(false);
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
   task_environment_.FastForwardBy(kOnMutePollInterval);
 
   testing::Mock::VerifyAndClearExpectations(&event_handler_);
@@ -492,7 +538,7 @@ TEST_F(InputControllerTest, TestOnmutedCallbackInitiallyMuted) {
 
   media::FakeAudioInputStream::SetGlobalMutedState(true);
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
   task_environment_.FastForwardBy(kOnMutePollInterval);
 
   testing::Mock::VerifyAndClearExpectations(&event_handler_);
@@ -501,6 +547,39 @@ TEST_F(InputControllerTest, TestOnmutedCallbackInitiallyMuted) {
   media::FakeAudioInputStream::SetGlobalMutedState(false);
   task_environment_.FastForwardBy(kOnMutePollInterval);
 
+  controller_->Close();
+}
+
+TEST_F(InputControllerTestWithMockAudioManager,
+       UsesMuteStateChangeNotifications) {
+  MockAudioInputStream mock_stream;
+  auto* audio_manager =
+      static_cast<media::MockAudioManager*>(audio_manager_.get());
+  audio_manager->SetSupportsInputMuteStateChangeNotifications(true);
+  audio_manager->SetMakeInputStreamCB(base::BindRepeating(
+      [](media::AudioInputStream* stream, const media::AudioParameters& params,
+         const std::string& device_id) { return stream; },
+      &mock_stream));
+
+  EXPECT_CALL(mock_stream, IsMuted()).WillOnce(Return(false));
+  EXPECT_CALL(event_handler_, OnCreated(false));
+  CreateAudioController();
+  ASSERT_TRUE(controller_);
+
+  testing::Mock::VerifyAndClearExpectations(&mock_stream);
+  EXPECT_CALL(mock_stream, IsMuted()).Times(0);
+
+  EXPECT_CALL(event_handler_, OnMuted(true));
+  audio_manager->NotifyInputMuteStateChanged(true);
+  testing::Mock::VerifyAndClearExpectations(&event_handler_);
+
+  // A manager which provides notifications should not also be polled.
+  task_environment_.FastForwardBy(kOnMutePollInterval * 2);
+
+  EXPECT_CALL(event_handler_, OnMuted(false));
+  audio_manager->NotifyInputMuteStateChanged(false);
+
+  EXPECT_CALL(sync_writer_, Close());
   controller_->Close();
 }
 
@@ -580,8 +659,10 @@ class TimeSourceInputControllerTestWithReferenceSignalProvider
         base::BindOnce(&DoNotCreateLoopbackMixin), this->params_,
         media::AudioDeviceDescription::kDefaultDeviceId, false);
 
-    helper_ =
-        std::make_unique<InputControllerTestHelper>(this->controller_.get());
+    if (this->controller_) {
+      helper_ =
+          std::make_unique<InputControllerTestHelper>(this->controller_.get());
+    }
   }
 
   enum class AudioProcessingType {
@@ -650,7 +731,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider,
 
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   base::RunLoop loop;
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
@@ -675,7 +756,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider,
 
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   base::RunLoop loop;
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
@@ -700,7 +781,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider,
 
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   EXPECT_TRUE(helper_->IsUsingProcessingThread());
 
@@ -719,7 +800,7 @@ TEST_F(
   SetupProcessingConfig(AudioProcessingType::kWithoutPlayoutReference);
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->Record();
   controller_->SetOutputDeviceForAec(kOutputDeviceId);
@@ -749,7 +830,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider,
 
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->Record();
   controller_->SetOutputDeviceForAec(kOutputDeviceId);
@@ -775,7 +856,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider,
   SetupProcessingConfig(AudioProcessingType::kWithPlayoutReference);
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->SetOutputDeviceForAec(kOutputDeviceId);
   controller_->Record();
@@ -799,7 +880,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider, FifoSize) {
   SetupProcessingConfig(AudioProcessingType::kWithPlayoutReference);
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->SetOutputDeviceForAec(kOutputDeviceId);
   controller_->Record();
@@ -833,7 +914,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider, ChangeOutputForAec) {
   SetupProcessingConfig(AudioProcessingType::kWithPlayoutReference);
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->SetOutputDeviceForAec(kOutputDeviceId);
   controller_->Record();
@@ -866,7 +947,7 @@ TEST_F(SystemTimeInputControllerTestWithReferenceSignalProvider,
   helper_->AttachOnProcessedCallback(
       base::BindLambdaForTesting(verify_data_processed));
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   base::RunLoop loop;
 
@@ -909,7 +990,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider, ReferenceStreamError) {
   SetupProcessingConfig(AudioProcessingType::kWithPlayoutReference);
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->SetOutputDeviceForAec(kOutputDeviceId);
   controller_->Record();
@@ -959,7 +1040,7 @@ TEST_P(ParameterizedInputControllerUmaDelayTest, CreateRecordAndClose) {
   helper_->AttachOnProcessedCallback(
       base::BindLambdaForTesting(verify_data_processed));
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   base::HistogramTester histogram_tester;
   base::RunLoop loop;
@@ -1030,7 +1111,7 @@ void InputControllerTestWithReferenceSignalProvider::TestReferenceOpenError(
   SetupProcessingConfig(AudioProcessingType::kWithPlayoutReference);
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
 
   controller_->SetOutputDeviceForAec(kOutputDeviceId);
 
@@ -1085,7 +1166,7 @@ TEST_F(InputControllerTestWithReferenceSignalProvider,
   // the AudioProcessingConfig as null.
   CreateAudioController();
 
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
   controller_->Record();
 
   // We are not doing echo cancellation, so we are not using the fifo.
@@ -1100,7 +1181,7 @@ TEST_F(SystemTimeInputControllerTestWithReferenceSignalProvider,
   SetupProcessingConfig(AudioProcessingType::kWithPlayoutReference);
   EXPECT_CALL(event_handler_, OnCreated(_));
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
   EXPECT_FALSE(helper_->HasVoiceIsolation());
 
   base::RunLoop loop;
@@ -1122,7 +1203,7 @@ TEST_F(SystemTimeInputControllerTestWithReferenceSignalProvider,
   EXPECT_CALL(event_handler_, OnCreated(_));
 
   CreateAudioController();
-  ASSERT_TRUE(controller_.get());
+  ASSERT_TRUE(controller_);
   EXPECT_TRUE(helper_->HasVoiceIsolation());
 
   base::RunLoop loop;
@@ -1145,7 +1226,7 @@ TEST_F(SystemTimeInputControllerTestWithReferenceSignalProvider,
   EXPECT_CALL(event_handler_, OnError(InputController::STREAM_CREATE_ERROR));
 
   CreateAudioController();
-  EXPECT_TRUE(controller_.get());
+  EXPECT_TRUE(controller_);
   controller_->Close();
 }
 #endif  // BUILDFLAG(CHROME_WIDE_ECHO_CANCELLATION)

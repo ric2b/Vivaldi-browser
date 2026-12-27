@@ -25,7 +25,7 @@
 <translation id="1297175357211070620">Bestemming</translation>
 <translation id="1303101771013849280">Boekmerke-HTML-lêer</translation>
 <translation id="1358741672408003399">Spelling en grammatika</translation>
-<translation id="1430915738399379752">Druk Af</translation>
+<translation id="1430915738399379752">Druk af</translation>
 <translation id="1451375123200651445">Webblad, Enkellêer</translation>
 <translation id="1465176863081977902">K&amp;opieer Oudioadres</translation>
 <translation id="1476607407192946488">&amp;Taalinstellings</translation>
@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Wys spelling en grammatika</translation>
 <translation id="159359590073980872">Beeldkasgeheue</translation>
 <translation id="1601560923496285236">Pas toe</translation>
-<translation id="1603914832182249871">(Privaat)</translation>
 <translation id="1627276047960621195">Lêerbeskrywers</translation>
 <translation id="166278006618318542">Voorwerp se publieke sleutelalgoritme</translation>
 <translation id="1682548588986054654">Nuwe Privaat Venster</translation>
@@ -46,12 +45,11 @@
 <translation id="1729533290416704613">Dit beheer ook die blad wat vertoon word wanneer u vanuit die adresveld soek.</translation>
 <translation id="174123615272205933">Pasgemaak</translation>
 <translation id="1744108098763830590">agtergrondblad</translation>
-<translation id="176587472219019965">&amp;Nuwe Venster</translation>
 <translation id="1769104665586091481">Open Skakel in Nuwe &amp;Venster</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Inspekteer weergawes</translation>
 <translation id="1815083418640426271">Plak As Skoonteks</translation>
-<translation id="1828901632669367785">Druk Af d.m.v. Stelseldialoogvenster…</translation>
+<translation id="1828901632669367785">Druk af d.m.v. stelseldialoogvenster…</translation>
 <translation id="1843048149176045210">Kopieer aflaaiskakel</translation>
 <translation id="1850508293116537636">Draai &amp;kloksgewys</translation>
 <translation id="1886996562706621347">Laat werwe toe om te vra om verstekhanteerders vir protokolle te word (aanbeveel)</translation>
@@ -64,7 +62,7 @@
 <translation id="2019718679933488176">&amp;Open Oudio in Nuwe Oortjie</translation>
 <translation id="2050339315714019657">Portret</translation>
 <translation id="2076269580855484719">Versteek hierdie inprop</translation>
-<translation id="2087822576218954668">Druk: <ph name="PRINT_NAME" /></translation>
+<translation id="2087822576218954668">Druk af: <ph name="PRINT_NAME" /></translation>
 <translation id="2114326799768592691">Herlaai &amp;Raam</translation>
 <translation id="2142328300403846845">Open Skakel as</translation>
 <translation id="2144536955299248197">Sertifikaatbekyker: <ph name="CERTIFICATE_NAME" /></translation>
@@ -80,9 +78,8 @@
 <translation id="2282146716419988068">GVE-proses</translation>
 <translation id="2301382460326681002">Uitbreidingstamgids is ongeldig.</translation>
 <translation id="2318143611928805047">Papiergrootte</translation>
-<translation id="2322193970951063277">Kop- en Voetteks</translation>
+<translation id="2322193970951063277">Kop- en voetteks</translation>
 <translation id="2326931316514688470">&amp;Herlaai toep</translation>
-<translation id="2327492829706409234">Aktiveer toep</translation>
 <translation id="2348176352564285430">Toep: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Hierdie uitbreiding word binnekort moontlik nie meer ondersteun nie}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Teksvervanging</translation>
 <translation id="265390580714150011">Veldwaarde</translation>
 <translation id="2662876636500006917">Chrome Webwinkel</translation>
-<translation id="2678063897982469759">Heraktiveer</translation>
 <translation id="2719936478972253983">Die volgende webkoekies is versper</translation>
 <translation id="2721037002783622288">&amp;Deursoek <ph name="SEARCH_ENGINE" /> vir beeld</translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Gaan grammatika saam met spelling na</translation>
 <translation id="2785873697295365461">Lêerbeskrywers</translation>
 <translation id="2825758591930162672">Voorwerp se publieke sleutel</translation>
-<translation id="2850541429955027218">Voeg tema toe</translation>
 <translation id="2881076733170862447">Wanneer U Op Die Uitbreiding Klik</translation>
 <translation id="2889064240420137087">Open skakel met…</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> kon nie met hierdie drukker kommunikeer nie. Maak seker die drukker is ingeprop en probeer weer.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Kies die stamgids van die uitbreidings om in te pak. Om ’n uitbreiding by te werk, kies ook die privaatsleutellêer om dit weer te gebruik.</translation>
 <translation id="3275778913554317645">Maak as venster oop</translation>
 <translation id="3280237271814976245">Bewaar &amp;as…</translation>
-<translation id="3285322247471302225">Nuwe &amp;Oortjie</translation>
 <translation id="329838636886466101">Herstel</translation>
 <translation id="33022249435934718">GDI-handvatsels</translation>
 <translation id="3303818374450886607">Aantal</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Terug</translation>
 <translation id="3855441664322950881">Verpak uitbreiding</translation>
 <translation id="3858860766373142691">Naam</translation>
+<translation id="3860292630623580294">(Privaat)</translation>
 <translation id="3861977424605124250">Wys by begin</translation>
 <translation id="3867944738977021751">Sertifikaatvelde</translation>
-<translation id="3905761538810670789">Repareer toep</translation>
-<translation id="3908501907586732282">Aktiveer uitbreiding</translation>
 <translation id="3909701002594999354">Wys alle &amp;Kontroles</translation>
 <translation id="3909791450649380159">&amp;Knip</translation>
-<translation id="3927932062596804919">Weier</translation>
 <translation id="3936390757709632190">&amp;Open oudio in nuwe oortjie</translation>
 <translation id="3943582379552582368">&amp;Terug</translation>
 <translation id="3948116654032448504">&amp;Deursoek <ph name="SEARCH_ENGINE" /> vir Beeld</translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Toeps en uitbreidings kan slegs deur die bestuurder (<ph name="CUSTODIAN_NAME" />) aangepas word.</translation>
 <translation id="4613271546271159013">’n Uitbreiding het die blad wat vertoon word wanneer u ’n nuwe oortjie open, verander.</translation>
 <translation id="4643612240819915418">&amp;Open Video in Nuwe Oortjie</translation>
-<translation id="4644205769234414680">Laat toe in privaat modus</translation>
 <translation id="4654801841330730814">Alles</translation>
 <translation id="4677772697204437347">GVE-hegeue</translation>
 <translation id="4681930562518940301">Open oorspronklike &amp;beeld in nuwe oortjie</translation>
@@ -244,7 +235,7 @@
 <translation id="4840096453115567876">Stop Incognito-modus in elk geval?</translation>
 <translation id="4885692421645694729">Die uitbreiding het geen bykomende werftoegang nie</translation>
 <translation id="488785315393301722">Toon Details</translation>
-<translation id="4895799941222633551">Skep &amp;kortpad…</translation>
+<translation id="4895799941222633551">Skep &amp;sneltoets…</translation>
 <translation id="4912643508233590958">Wek Vanuit Luierstand</translation>
 <translation id="49265687513387605">Kan nie die skerm send nie.  Kyk of u die porboodskap om u skerm te begin deel, bevestig het.</translation>
 <translation id="4927753642311223124">Hier is niks te sien nie, beweeg aan.</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Bladsye</translation>
 <translation id="49896407730300355">Draai a&amp;ntikloksgewys</translation>
 <translation id="4989966318180235467">Inspekteer &amp;agtergrondblad</translation>
-<translation id="5027562294707732951">Voeg uitbreiding toe</translation>
 <translation id="5039804452771397117">Laat Toe</translation>
 <translation id="5057110919553308744">Wanneer u op die uitbreiding klik</translation>
 <translation id="5059526285558225588">Kies wat om te deel</translation>
@@ -266,7 +256,7 @@
 <translation id="5233736638227740678">&amp;Plak</translation>
 <translation id="5256861893479663409">Op Alle Werwe</translation>
 <translation id="5260334392110301220">Slim aanhalingstekens</translation>
-<translation id="5269977353971873915">Afdruk Het Misluk</translation>
+<translation id="5269977353971873915">Afdruk het misluk</translation>
 <translation id="5284445933715251131">Sit Aflaai Voort</translation>
 <translation id="52912272896845572">Privaatsleutellêer is ongeldig.</translation>
 <translation id="5302932258331363306">Toon plaasvervangers</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Geen</translation>
 <translation id="5370819323174483825">&amp;Herlaai</translation>
 <translation id="5398572795982417028">Bladsyverwysing val buite bereik, limiet is <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Skep &amp;kortpad…</translation>
 <translation id="5425042808445046667">Sit aflaai voort</translation>
 <translation id="5427459444770871191">Draai &amp;Kloksgewys</translation>
 <translation id="5431318178759467895">Kleur</translation>
-<translation id="5485102783864353244">Voeg toep toe</translation>
 <translation id="5486561344817861625">Simuleer Blaaierherbegin</translation>
 <translation id="5509693895992845810">Bewaar &amp;As…</translation>
 <translation id="5542132724887566711">Profiel</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Maak oop in <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Bewaar u wagwoord</translation>
 <translation id="6691936601825168937">&amp;Vorentoe</translation>
+<translation id="6777775718361680843">Staan toe in privaatmodus</translation>
 <translation id="6786747875388722282">Uitbreidings</translation>
 <translation id="6787839852456839824">Sneltoetse</translation>
 <translation id="6812841287760418429">Hou veranderinge</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Open skakel in nuwe &amp;oortjie</translation>
 <translation id="6892812721183419409">Open Skakel as <ph name="USER" /></translation>
 <translation id="6900284862687837908">Agtergrondtoep: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Bestuur uitbreidings</translation>
 <translation id="6945221475159498467">Kies</translation>
 <translation id="6955446738988643816">Inspekteer Opwip</translation>
-<translation id="6970856801391541997">Druk Spesifieke Bladsye Af</translation>
 <translation id="6991665348624301627">Kies ’n bestemming</translation>
 <translation id="7005848115657603926">Ongeldige bladsyomvang, gebruik <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Onderste kantlyn</translation>
@@ -428,6 +415,7 @@ Bewaar u sleutellêer op ’n veilige plek. U benodig dit om nuwe weergawes van 
         =1 {# boekmerk}
         other {# boekmerke}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />K</translation>
+<translation id="8137559199583651773">Bestuur uitbreidings</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {Aflaai is besig} other {Aflaaie is besig}}</translation>
 <translation id="8230134520748321204">Bewaar wagwoord vir <ph name="ORIGIN" />?</translation>
@@ -481,7 +469,6 @@ Bewaar u sleutellêer op ’n veilige plek. U benodig dit om nuwe weergawes van 
 <translation id="9170848237812810038">&amp;Ontdaan</translation>
 <translation id="9215293857209265904">“<ph name="EXTENSION_NAME" />” toegevoeg</translation>
 <translation id="9218430445555521422">Stel as verstek</translation>
-<translation id="93766956588638423">Repareer uitbreiding</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Skrap blaaierdata</translation>
 <translation id="994289308992179865">&amp;Lus</translation>

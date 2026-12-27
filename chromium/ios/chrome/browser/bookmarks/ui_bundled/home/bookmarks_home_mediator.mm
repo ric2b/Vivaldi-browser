@@ -484,7 +484,7 @@ bool IsABookmarkNodeSectionForIdentifier(
     }
 
     signinPromoItem.delegate = signinPromoViewMediator;
-    [signinPromoViewMediator signinPromoViewIsVisible];
+    [signinPromoViewMediator signingPromoDidBecomeVisible];
 
     [self.consumer.tableViewModel addItem:signinPromoItem
                   toSectionWithIdentifier:BookmarksHomeSectionIdentifierPromo];
@@ -706,8 +706,7 @@ bool IsABookmarkNodeSectionForIdentifier(
 }
 
 - (void)configureSigninPromoWithConfigurator:
-            (SigninPromoViewConfigurator*)configurator
-                             identityChanged:(BOOL)identityChanged {
+    (SigninPromoViewConfigurator*)configurator {
   if (![self.consumer.tableViewModel
           hasSectionForSectionIdentifier:BookmarksHomeSectionIdentifierPromo]) {
     return;
@@ -939,6 +938,13 @@ bool IsABookmarkNodeSectionForIdentifier(
 
 - (BOOL)hasBookmarksOrFolders {
   if (!self.consumer.isDisplayingBookmarkRoot) {
+
+    if (IsVivaldiRunning() && self.displayedNode) {
+      return std::ranges::any_of(
+          self.displayedNode->children(),
+          [](const auto& child) { return child->IsVisible(); });
+    } // End Vivaldi
+
     return self.displayedNode && !self.displayedNode->children().empty();
   }
 
@@ -1006,6 +1012,9 @@ bool IsABookmarkNodeSectionForIdentifier(
     const bool isTrash = vivaldi_bookmark_kit::IsTrash(self.displayedNode);
     int nodeCount = 0;
     for (const BookmarkNode* node : nodes) {
+      if (!node->IsVisible()) {
+        continue;
+      }
       if (IsNodeInTrash(node, trashFolder) && (!isTrash)) {
         // Skipping the node, because it is already in trash
         continue;
@@ -1079,6 +1088,9 @@ bool IsNodeInTrash(const BookmarkNode* node, const BookmarkNode* trashNode) {
       *bookmarkItems = [NSMutableArray array];
 
   for (const auto& child : self.displayedNode->children()) {
+    if (!child->IsVisible()) {
+      continue;
+    }
     if (vivaldi_bookmark_kit::IsSeparator(child.get()))
       continue;
 

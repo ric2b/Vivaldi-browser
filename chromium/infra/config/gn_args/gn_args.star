@@ -61,6 +61,14 @@ gn_args.config(
     },
 )
 
+# For builds requiring debuggable_apks.
+gn_args.config(
+    name = "debuggable_apks",
+    args = {
+        "debuggable_apks": True,
+    },
+)
+
 # For Android builds requiring is_desktop_android.
 gn_args.config(
     name = "android_desktop",
@@ -546,13 +554,6 @@ gn_args.config(
 )
 
 gn_args.config(
-    name = "devtools_do_typecheck",
-    args = {
-        "devtools_skip_typecheck": False,
-    },
-)
-
-gn_args.config(
     name = "disable_seed_corpus",
     args = {
         "archive_seed_corpus": False,
@@ -662,13 +663,6 @@ gn_args.config(
     name = "enable_vulkan",
     args = {
         "enable_vulkan": True,
-    },
-)
-
-gn_args.config(
-    name = "enterprise_companion",
-    args = {
-        "enable_enterprise_companion": True,
     },
 )
 
@@ -911,6 +905,20 @@ gn_args.config(
     name = "linux",
     args = {
         "target_os": "linux",
+    },
+)
+
+gn_args.config(
+    name = "linux_native_wayland",
+    configs = [
+        "linux",
+    ],
+    args = {
+        "ozone_auto_platforms": False,
+        "ozone_platform_wayland": True,
+        "ozone_platform": "wayland",
+        "use_bundled_weston": False,
+        "use_bundled_mutter": False,
     },
 )
 
@@ -1188,9 +1196,6 @@ gn_args.config(
     args = {
         "chrome_pgo_phase": 1,
     },
-    configs = [
-        "v8_release_branch",
-    ],
 )
 
 gn_args.config(
@@ -1336,6 +1341,14 @@ gn_args.config(
     name = "thin_lto",
     args = {
         "use_thin_lto": True,
+    },
+)
+
+gn_args.config(
+    name = "tint_mesa_fuzz",
+    args = {
+        "tint_build_mesa": True,
+        "tint_build_fuzzer_vulkan_support": True,
     },
 )
 
@@ -1488,14 +1501,6 @@ gn_args.config(
     ],
 )
 
-# V8 flag that disables v8_enable_runtime_call_stats on release branches.
-gn_args.config(
-    name = "v8_release_branch",
-    args = {
-        "v8_is_on_release_branch": True,
-    },
-)
-
 gn_args.config(
     name = "v8_sandbox_testing",
     args = {
@@ -1553,7 +1558,7 @@ gn_args.config(
 
 # For Android >=Q, only userdebug/eng
 gn_args.config(
-    name = "webview_trichrome",
+    name = "webview_debug_package_name",
     args = {
         "system_webview_package_name": "com.google.android.webview.debug",
     },
@@ -1619,20 +1624,13 @@ gn_args.config(
 )
 
 gn_args.config(
-    name = "high_end_fuzzer_targets",
-    args = {
-        "high_end_fuzzer_targets": True,
-    },
-)
-
-gn_args.config(
     name = "enable_swift_cxx_interop",
     args = {"enable_swift_cxx_interop": True},
 )
 
 gn_args.config(
-    name = "use_typescript_go",
+    name = "separate_renderer",
     args = {
-        "use_typescript_go": True,
+        "enable_separate_renderer_binary": True,
     },
 )

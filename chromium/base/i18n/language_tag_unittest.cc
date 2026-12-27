@@ -6,7 +6,10 @@
 
 #include <string_view>
 
+#include "build/build_config.h"
+
 #include "base/containers/fixed_flat_set.h"
+#include "base/i18n/icu4c_tag_converter.h"
 #include "base/i18n/language_tag_value_converters.h"
 #include "base/i18n/tag_converters.h"
 #include "base/test/gmock_expected_support.h"
@@ -18,6 +21,7 @@
 namespace base::i18n {
 namespace {
 
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Optional;
 using ::testing::Property;
@@ -535,6 +539,16 @@ TEST(LanguageTagTest, Canonicalize) {
   // Deprecated tags: "tl" -> "fil"
   EXPECT_THAT(LanguageTagConverter::GetInstance().FromString("tl"),
               Optional(GetKnownLanguageTag("fil")));
+
+#if BUILDFLAG(IS_WIN)
+  // Windows legacy Chinese tags: "zh-chs" -> "zh-cn"
+  EXPECT_THAT(LanguageTagConverter::GetInstance().FromString("zh-chs"),
+              Optional(GetKnownLanguageTag("zh-CN")));
+
+  // Windows legacy Chinese tags: "zh-cht" -> "zh-tw"
+  EXPECT_THAT(LanguageTagConverter::GetInstance().FromString("zh-cht"),
+              Optional(GetKnownLanguageTag("zh-TW")));
+#endif  // BUILDFLAG(IS_WIN)
 }
 
 TEST(LanguageTagTest, LegacyLanguages) {
@@ -555,6 +569,10 @@ TEST(LanguageTagTest, UndefinedLanguageTag) {
 }
 
 TEST(LanguageTagTest, CanCreateFixedFlatSet) {
+  static_assert(GetKnownLanguageTag("en-US") < GetKnownLanguageTag("pt-BR"),
+                "Comparison en-US < pt-BR failed!");
+  static_assert(GetKnownLanguageTag("en-US") != GetKnownLanguageTag("pt-BR"),
+                "Comparison en-US != pt-BR failed!");
   constexpr auto kLanguageTagsSet = base::MakeFixedFlatSet<LanguageTag>({
       GetKnownLanguageTag("en-US"),
       GetKnownLanguageTag("pt-BR"),
@@ -634,6 +652,69 @@ TEST(LanguageTagTest, GetRegionSubtag) {
   EXPECT_TRUE(lt_script_ext_no_region.region_subtag().empty());
 }
 
+TEST(LanguageTagTest, GetScriptSubtag) {
+  // Simple case with script.
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt_zh_hant_tw,
+      LanguageTagConverter::GetInstance().FromString("zh-Hant-TW"));
+  EXPECT_EQ(lt_zh_hant_tw.script_subtag(), "Hant");
+
+  // Script but no region.
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt_sr_latn,
+      LanguageTagConverter::GetInstance().FromString("sr-Latn"));
+  EXPECT_EQ(lt_sr_latn.script_subtag(), "Latn");
+
+  // No script.
+  ASSERT_OK_AND_ASSIGN(LanguageTag lt_en_us,
+                       LanguageTagConverter::GetInstance().FromString("en-US"));
+  EXPECT_TRUE(lt_en_us.script_subtag().empty());
+
+  // Complex case with extensions and script.
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt_complex,
+      LanguageTagConverter::GetInstance().FromString("sr-Latn-u-ca-gregory"));
+  EXPECT_EQ(lt_complex.script_subtag(), "Latn");
+
+  // Undefined language with script.
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt_und_latn,
+      LanguageTagConverter::GetInstance().FromString("und-Latn"));
+  EXPECT_EQ(lt_und_latn.script_subtag(), "Latn");
+}
+
+TEST(LanguageTagTest, GetVariantSubtags) {
+  // No variants.
+  ASSERT_OK_AND_ASSIGN(LanguageTag lt_en_us,
+                       LanguageTagConverter::GetInstance().FromString("en-US"));
+  EXPECT_TRUE(lt_en_us.variant_subtags().empty());
+
+  // Single variant.
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt_oxendict,
+      LanguageTagConverter::GetInstance().FromString("en-GB-oxendict"));
+  EXPECT_THAT(lt_oxendict.variant_subtags(), ElementsAre("oxendict"));
+
+  // Numeric variant.
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt_de_1996,
+      LanguageTagConverter::GetInstance().FromString("de-1996"));
+  EXPECT_THAT(lt_de_1996.variant_subtags(), ElementsAre("1996"));
+
+  // Multiple variants.
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt_multiple,
+      LanguageTagConverter::GetInstance().FromString("sl-IT-rozaj-biske"));
+  // Variants are sorted.
+  EXPECT_THAT(lt_multiple.variant_subtags(), ElementsAre("biske", "rozaj"));
+
+  // Complex tag with variants and extension.
+  ASSERT_OK_AND_ASSIGN(LanguageTag lt_complex,
+                       LanguageTagConverter::GetInstance().FromString(
+                           "en-GB-oxendict-u-ca-gregory"));
+  EXPECT_THAT(lt_complex.variant_subtags(), ElementsAre("oxendict"));
+}
+
 TEST(LanguageTagTest, GetParentEnUs) {
   ASSERT_OK_AND_ASSIGN(LanguageTag lt,
                        LanguageTagConverter::GetInstance().FromString("en-US"));
@@ -687,6 +768,21 @@ TEST(LanguageTagTest, GetParentWithPrivateUseSubtags) {
       LanguageTag lt,
       LanguageTagConverter::GetInstance().FromString("en-US-x-test"));
   EXPECT_THAT(lt.GetParentTag(), OptionalToString("en-US"));
+}
+
+TEST(LanguageTagTest, GetLineage) {
+  ASSERT_OK_AND_ASSIGN(
+      LanguageTag lt,
+      LanguageTagConverter::GetInstance().FromString("sr-Latn-RS"));
+  EXPECT_THAT(lt.GetLineage(), ElementsAre(GetKnownLanguageTag("sr-Latn-RS"),
+                                           GetKnownLanguageTag("sr-Latn"),
+                                           GetKnownLanguageTag("sr")));
+}
+
+TEST(LanguageTagTest, GetLineageNoParents) {
+  ASSERT_OK_AND_ASSIGN(LanguageTag lt,
+                       LanguageTagConverter::GetInstance().FromString("en"));
+  EXPECT_THAT(lt.GetLineage(), ElementsAre(GetKnownLanguageTag("en")));
 }
 
 TEST(LanguageTagTest, ExtensionMutation) {
@@ -752,6 +848,61 @@ TEST(LanguageTagTest, ExtensionMutation) {
     EXPECT_TRUE(new_a_ext->AddSubtag("other"));
     LanguageTag mutated = lc.WithExtension(*new_a_ext);
     EXPECT_EQ(mutated.tag_string(), "en-US-a-myext-other");
+  }
+}
+
+TEST(LanguageTagTest, WithExtensionRemoved) {
+  // Removing an extension from a tag with no extensions should return the same
+  // tag.
+  {
+    ASSERT_OK_AND_ASSIGN(
+        LanguageTag lc,
+        LanguageTagConverter::GetInstance().FromString("en-US"));
+    EXPECT_EQ(lc.WithExtensionRemoved('a').tag_string(), "en-US");
+    EXPECT_EQ(lc.WithExtensionRemoved('x').tag_string(), "en-US");
+  }
+
+  // Removing an existing Unicode extension ('u').
+  {
+    ASSERT_OK_AND_ASSIGN(
+        LanguageTag lc,
+        LanguageTagConverter::GetInstance().FromString("en-US-u-ca-gregory"));
+    EXPECT_EQ(lc.WithExtensionRemoved('u').tag_string(), "en-US");
+    // Also test case insensitivity for 'U'.
+    EXPECT_EQ(lc.WithExtensionRemoved('U').tag_string(), "en-US");
+  }
+
+  // Removing an existing generic extension ('a').
+  {
+    ASSERT_OK_AND_ASSIGN(
+        LanguageTag lc,
+        LanguageTagConverter::GetInstance().FromString("en-US-a-foo-bar"));
+    EXPECT_EQ(lc.WithExtensionRemoved('a').tag_string(), "en-US");
+    // Also test case insensitivity for 'A'.
+    EXPECT_EQ(lc.WithExtensionRemoved('A').tag_string(), "en-US");
+  }
+
+  // Removing an existing private use extension ('x').
+  {
+    ASSERT_OK_AND_ASSIGN(
+        LanguageTag lc,
+        LanguageTagConverter::GetInstance().FromString("en-US-x-private"));
+    EXPECT_EQ(lc.WithExtensionRemoved('x').tag_string(), "en-US");
+    // Also test 'X'.
+    EXPECT_EQ(lc.WithExtensionRemoved('X').tag_string(), "en-US");
+  }
+
+  // Removing an extension from a tag with multiple extensions.
+  {
+    ASSERT_OK_AND_ASSIGN(LanguageTag lc,
+                         LanguageTagConverter::GetInstance().FromString(
+                             "en-US-a-foo-u-ca-gregory-x-private"));
+    EXPECT_EQ(lc.WithExtensionRemoved('a').tag_string(),
+              "en-US-u-ca-gregory-x-private");
+    EXPECT_EQ(lc.WithExtensionRemoved('u').tag_string(),
+              "en-US-a-foo-x-private");
+    EXPECT_EQ(lc.WithExtensionRemoved('x').tag_string(),
+              "en-US-a-foo-u-ca-gregory");
   }
 }
 
@@ -841,14 +992,14 @@ TEST(IcuLocaleConverterTest, FromLanguageTag) {
   EXPECT_STREQ("en_US@calendar=gregorian", locale_dynamic.getName());
 }
 
-TEST(LanguageTagConverterTest, FromIcuLocale) {
-  const LanguageTagConverter& converter = LanguageTagConverter::GetInstance();
+TEST(IcuLocaleConverterTest, ToLanguageTag) {
+  const IcuLocaleConverter& converter = IcuLocaleConverter::GetInstance();
 
   // Test simple locale conversion
   UErrorCode status = U_ZERO_ERROR;
   icu::Locale locale_en_us = icu::Locale::forLanguageTag("en-US", status);
   ASSERT_TRUE(U_SUCCESS(status));
-  LanguageTag en_us = converter.FromIcuLocale(locale_en_us);
+  LanguageTag en_us = converter.ToLanguageTag(locale_en_us);
   EXPECT_EQ("en-US", en_us.tag_string());
 
   // Test custom/dynamic locale conversion
@@ -856,12 +1007,12 @@ TEST(LanguageTagConverterTest, FromIcuLocale) {
   icu::Locale locale_dynamic =
       icu::Locale::forLanguageTag("en-US-u-ca-gregory", status);
   ASSERT_TRUE(U_SUCCESS(status));
-  LanguageTag dynamic_tag = converter.FromIcuLocale(locale_dynamic);
+  LanguageTag dynamic_tag = converter.ToLanguageTag(locale_dynamic);
   EXPECT_EQ("en-US-u-ca-gregory", dynamic_tag.tag_string());
 
   // Test fallback/failure or undefined
   icu::Locale locale_und = icu::Locale::getRoot();
-  LanguageTag und = converter.FromIcuLocale(locale_und);
+  LanguageTag und = converter.ToLanguageTag(locale_und);
   EXPECT_EQ("und", und.tag_string());
 }
 

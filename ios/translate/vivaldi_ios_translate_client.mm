@@ -206,9 +206,8 @@ bool VivaldiIOSTranslateClient::IsTranslatableURL(const GURL& url) {
   return VivaldiIOSTranslateService::IsTranslatableURL(url);
 }
 
-void VivaldiIOSTranslateClient::CheckIfPdfIsTranslatable(
-    base::OnceCallback<void(bool)> callback) {
-  std::move(callback).Run(false);
+bool VivaldiIOSTranslateClient::IsReadingModeOpen() const {
+  return false;
 }
 
 void VivaldiIOSTranslateClient::DidStartNavigation(

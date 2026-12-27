@@ -100,7 +100,7 @@ ChromeWebContentsViewDelegateViews::BuildMenu(
     menu.reset(
       RenderViewContextMenuViews::Create(render_frame_host, params,
                                          is_paste_enabled_,
-                                         is_paste_and_match_style_enabled_));
+                                         is_paste_and_match_style_enabled_).release());
   menu->Init();
   return menu;
 }

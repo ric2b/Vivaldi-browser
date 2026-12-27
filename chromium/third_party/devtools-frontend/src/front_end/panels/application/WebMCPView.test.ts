@@ -18,12 +18,11 @@ import {
   getContextMenuForElement,
   getMenuForToolbarButton,
 } from '../../testing/ContextMenuHelpers.js';
-import {assertScreenshot, renderElementIntoDOM} from '../../testing/DOMHelpers.js';
+import {assertScreenshot, raf, renderElementIntoDOM} from '../../testing/DOMHelpers.js';
 import {
   createTarget,
   deinitializeGlobalVars,
   initializeGlobalVars,
-  updateHostConfig,
 } from '../../testing/EnvironmentHelpers.js';
 import {StubStackTrace} from '../../testing/StackTraceHelpers.js';
 import {createViewFunctionStub} from '../../testing/ViewFunctionHelpers.js';
@@ -54,6 +53,7 @@ const createDefaultViewInput = (): Application.WebMCPView.ViewInput => {
     onRevealTool: () => {},
     selectedCall: null,
     onCallSelect: () => {},
+    onTabSelect: () => {},
     onRunTool: () => {},
     onPaste: () => {},
   };
@@ -64,7 +64,6 @@ describe('WebMCPView (View)', () => {
   after(async () => await deinitializeGlobalVars());
 
   it('calls onCallSelect with correct tab when clicking different columns', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '800px';
@@ -122,8 +121,42 @@ describe('WebMCPView (View)', () => {
     sinon.assert.calledWith(onCallSelect, call, Application.WebMCPView.TabId.OUTPUT);
   });
 
+  it('renders null output in the output column cell', async () => {
+    const sdkTarget = createTarget();
+    const target = document.createElement('div');
+    target.style.width = '800px';
+    target.style.height = '600px';
+    renderElementIntoDOM(target, {includeCommonStyles: true});
+
+    const tool = createTool('testTool', 'Test tool', 'frame-1' as Protocol.Page.FrameId, sdkTarget);
+    const call: WebMCP.WebMCPModel.Call = {
+      invocationId: '1',
+      input: '{}',
+      tool,
+      result: new WebMCP.WebMCPModel.Result(Protocol.WebMCP.InvocationStatus.Completed, null, undefined, undefined),
+      cancel: () => {},
+    };
+
+    DEFAULT_VIEW({
+      ...createDefaultViewInput(),
+      toolCalls: [call],
+    },
+                 {}, target);
+
+    await UI.Widget.Widget.allUpdatesComplete;
+    await RenderCoordinator.done({waitForWork: true});
+    const grid = target.querySelector('devtools-data-grid');
+    assert.isNotNull(grid);
+    const shadowRoot = grid.shadowRoot;
+    assert.isNotNull(shadowRoot);
+    const rows = shadowRoot.querySelectorAll('tr');
+    const callRow = Array.from(rows).find(r => r.querySelector('td') && r.textContent?.includes(call.tool.name));
+    assert.isDefined(callRow);
+    const cells = callRow!.querySelectorAll('td');
+    assert.strictEqual(cells[3].textContent?.trim(), 'null');
+  });
+
   it('ignores shortcuts when details view is already open', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const tool = createTool('testTool', 'Test tool', 'frame-1' as Protocol.Page.FrameId, sdkTarget);
     const call1: WebMCP.WebMCPModel.Call = {invocationId: '1', tool, input: '', cancel: () => {}};
@@ -156,7 +189,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('calls onRevealTool when run tool button is clicked', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '800px';
@@ -202,17 +234,21 @@ describe('WebMCPView (View)', () => {
     renderElementIntoDOM(target, {includeCommonStyles: true});
     DEFAULT_VIEW(createDefaultViewInput(), {}, target);
 
+    await UI.Widget.Widget.allUpdatesComplete;
+
     const listElements = target.querySelectorAll('.tool-item');
     assert.lengthOf(listElements, 0);
 
-    const emptyStateHeader = target.querySelector('.tool-list .empty-state-header');
+    const toolListWidget = target.querySelector('.tool-list devtools-widget');
+    const emptyStateHeader = toolListWidget?.shadowRoot?.querySelector('.empty-state-header');
     assert.isNotNull(emptyStateHeader);
     assert.strictEqual(emptyStateHeader?.textContent, 'Available WebMCP Tools');
 
     const callListElements = target.querySelectorAll('.call-item');
     assert.lengthOf(callListElements, 0);
 
-    const callListEmptyHeader = target.querySelector('.call-log .empty-state-header');
+    const callListWidget = target.querySelector('.call-log devtools-widget');
+    const callListEmptyHeader = callListWidget?.shadowRoot?.querySelector('.empty-state-header');
     assert.isNotNull(callListEmptyHeader);
     assert.strictEqual(callListEmptyHeader?.textContent, 'Tool Activity');
 
@@ -220,7 +256,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('renders tool calls with different statuses', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '600px';
@@ -278,7 +313,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('renders tool calls with action button visible on focus', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '600px';
@@ -332,7 +366,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('renders a list of tools correctly', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const container = document.createElement('div');
     container.style.width = '600px';
@@ -388,7 +421,6 @@ describe('WebMCPView (View)', () => {
     sinon.assert.calledWith(copyTextStub, 'A test tool description');
   });
   it('renders a list of tools', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     renderElementIntoDOM(target, {includeCommonStyles: true});
@@ -411,7 +443,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('highlights the selected tool', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '600px';
@@ -437,7 +468,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('renders a selected tool call details in a TabbedPane', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '600px';
@@ -466,7 +496,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('renders a tool call with JS exception in a TabbedPane', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '600px';
@@ -565,7 +594,6 @@ describe('WebMCPView (View)', () => {
   });
 
   it('calls onRevealTool on context menu actions', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const target = document.createElement('div');
     target.style.width = '600px';
@@ -625,7 +653,6 @@ describe('WebMCPView Presenter', () => {
 
   let target: SDK.Target.Target;
   async function setup() {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     target = createTarget();
     const model = target.model(WebMCP.WebMCPModel.WebMCPModel) as WebMCP.WebMCPModel.WebMCPModel;
 
@@ -925,6 +952,21 @@ describe('filterToolCalls', () => {
     assert.strictEqual(result[0].invocationId, '3');
   });
 
+  it('filters by text when output is null', () => {
+    const callsWithNullOutput: WebMCP.WebMCPModel.Call[] = [
+      {
+        invocationId: 'null-call',
+        tool: tools[0],
+        input: '{}',
+        result: new WebMCP.WebMCPModel.Result(Protocol.WebMCP.InvocationStatus.Completed, null, undefined, undefined),
+        cancel: () => {},
+      },
+    ];
+    const result = filterToolCalls(callsWithNullOutput, {text: 'null'});
+    assert.lengthOf(result, 1);
+    assert.strictEqual(result[0].invocationId, 'null-call');
+  });
+
   it('filters by status', () => {
     const result = filterToolCalls(mockCalls, {
       text: '',
@@ -1003,7 +1045,6 @@ describe('ToolDetailsWidget', () => {
   });
 
   it('renders a DOM node origin', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const container = document.createElement('div');
     container.style.width = '600px';
@@ -1030,7 +1071,6 @@ describe('ToolDetailsWidget', () => {
   });
 
   it('renders a stack trace origin', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const container = document.createElement('div');
     container.style.width = '600px';
@@ -1051,7 +1091,6 @@ describe('ToolDetailsWidget', () => {
   });
 
   it('renders a frame', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const container = document.createElement('div');
     container.style.width = '600px';
@@ -1073,7 +1112,6 @@ describe('ToolDetailsWidget', () => {
     await assertScreenshot('application/webmcp_tool_details_frame.png');
   });
   it('renders an unregistered warning', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
     const sdkTarget = createTarget();
     const container = document.createElement('div');
     container.style.width = '600px';
@@ -1131,6 +1169,26 @@ describe('PayloadWidget (View)', () => {
         {}, target);
 
     await assertScreenshot('application/webmcp_payload_unparsable.png');
+  });
+
+  it('renders null valueObject payload', async () => {
+    const target = document.createElement('div');
+    target.style.width = '600px';
+    target.style.height = '400px';
+    renderElementIntoDOM(target, {includeCommonStyles: true});
+
+    PAYLOAD_DEFAULT_VIEW({
+      valueObject: null,
+    },
+                         {}, target);
+
+    await raf();
+    const tree = target.querySelector('devtools-tree');
+    assert.isNotNull(tree);
+    const treeOutline = tree.getInternalTreeOutlineForTest();
+    const rootElement = treeOutline.rootElement().children()[0];
+    assert.exists(rootElement);
+    assert.include(rootElement.listItemElement.textContent || '', 'null');
   });
 });
 
@@ -1403,6 +1461,7 @@ describe('WebMCPView JSON Editor', () => {
       onRevealTool: () => {},
       selectedCall: null,
       onCallSelect: () => {},
+      onTabSelect: () => {},
       onRunTool: () => {},
       onPaste: () => {},
     };

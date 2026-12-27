@@ -26,10 +26,11 @@ public abstract class BaseSiteSettingsFragment extends PreferenceFragmentCompat
     /**
      * Sets the SiteSettingsDelegate instance this Fragment should use.
      *
-     * <p>This should be called by the embedding Activity.
+     * <p>This should be called by the embedding Activity. It may be called more than once for
+     * SettingsInTab, as a temporary dependency provider is used during the initial activity
+     * restore, replaced later with the actual dependencies once they become available.
      */
     public void setSiteSettingsDelegate(SiteSettingsDelegate client) {
-        assert mSiteSettingsDelegate == null;
         mSiteSettingsDelegate = client;
     }
 
@@ -80,34 +81,53 @@ public abstract class BaseSiteSettingsFragment extends PreferenceFragmentCompat
     }
 
     /**
-     * Updates the containment styling immediately if a decoration is already present. This avoids a
-     * full re-inflation in SettingsActivity.
+     * Updates the containment styling for this fragment.
+     *
+     * <p>Delegating through {@link #notifyPreferencesUpdated()} ensures that the host container
+     * (such as {@code SettingsHostFragment} or {@code SettingsActivity}) defers containment styling
+     * until the next layout completion pass via {@code
+     * SettingsContainmentHelper.postUpdateContainmentOnLayout()}. This guarantees that
+     * asynchronously populated preferences (e.g. in {@code AllSiteSettings}) are fully measured,
+     * bound, and attached in the RecyclerView hierarchy before item decoration styles and card
+     * backgrounds are calculated and drawn.
+     *
+     * <p>If no host observer is attached (e.g. in standalone fragment tests), fallback scheduling
+     * via {@link View#post(Runnable)} defers decoration invalidation to avoid styling before views
+     * are laid out.
      */
     protected void updateContainment() {
-        if (!getSiteSettingsDelegate().isSettingsContainmentEnabled()) {
+        if (mPreferenceUpdateObserver != null) {
+            notifyPreferencesUpdated();
             return;
         }
+
         RecyclerView listView = getListView();
-        ContainmentItemDecoration decoration = null;
-        if (listView != null) {
-            for (int i = 0; i < listView.getItemDecorationCount(); i++) {
-                RecyclerView.ItemDecoration item = listView.getItemDecorationAt(i);
-                if (item instanceof ContainmentItemDecoration containmentItemDecoration) {
-                    decoration = containmentItemDecoration;
-                    break;
-                }
-            }
+        if (listView == null) {
+            return;
         }
 
-        if (decoration != null) {
-            decoration.updatePreferenceStyles(
-                    decoration
-                            .getStylingController()
-                            .generatePreferenceStyles(
-                                    SettingsUtils.getVisiblePreferences(getPreferenceScreen())));
-            listView.invalidateItemDecorations();
-        } else {
-            notifyPreferencesUpdated();
-        }
+        listView.post(
+                () -> {
+                    if (getView() == null) return;
+
+                    ContainmentItemDecoration decoration = null;
+                    for (int i = 0; i < listView.getItemDecorationCount(); i++) {
+                        RecyclerView.ItemDecoration item = listView.getItemDecorationAt(i);
+                        if (item instanceof ContainmentItemDecoration containmentItemDecoration) {
+                            decoration = containmentItemDecoration;
+                            break;
+                        }
+                    }
+
+                    if (decoration != null) {
+                        decoration.updatePreferenceStyles(
+                                decoration
+                                        .getStylingController()
+                                        .generatePreferenceStyles(
+                                                SettingsUtils.getVisiblePreferences(
+                                                        getPreferenceScreen())));
+                        listView.invalidateItemDecorations();
+                    }
+                });
     }
 }

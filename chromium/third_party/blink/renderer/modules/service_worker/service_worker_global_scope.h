@@ -39,7 +39,6 @@
 #include "mojo/public/cpp/bindings/pending_associated_remote.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
-#include "mojo/public/cpp/bindings/remote.h"
 #include "services/network/public/cpp/data_element.h"
 #include "services/network/public/mojom/network_context.mojom-blink-forward.h"
 #include "services/network/public/mojom/url_loader_factory.mojom-blink.h"
@@ -85,10 +84,32 @@ class ServiceWorkerRegistration;
 class ServiceWorkerThread;
 class WaitUntilObserver;
 class WebURLResponse;
-class WorkerClassicScriptLoader;
 struct GlobalScopeCreationParams;
 struct WebServiceWorkerError;
 struct WebServiceWorkerObjectInfo;
+// LINT.IfChange(ServiceWorkerRaceNetworkRequestLoaderState)
+enum class ServiceWorkerRaceNetworkRequestLoaderState : uint8_t {
+  // An invalid or empty token was provided.
+  kInvalidToken = 0,
+  // The token is non-empty, but was not found in the table (never registered or
+  // already removed).
+  kNotFound = 1,
+  // Registered at FetchEvent start, but fetch has not yet been initiated.
+  kNotInitiated = 2,
+  // The RaceNetworkRequest URLLoaderFactory was used for the fetch.
+  kRaceLoaderUsed = 3,
+  // The RaceNetworkRequest was disconnected before use, falling back to regular
+  // loader.
+  kFallbackDueToDisconnect = 4,
+  // The RaceNetworkRequest was already consumed, falling back to regular
+  // loader.
+  kFallbackDueToAlreadyConsumed = 5,
+  // No matching RaceNetworkRequest factory was found, falling back to regular
+  // loader.
+  kFallbackDueToNoFactory = 6,
+  kMaxValue = kFallbackDueToNoFactory,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/service/enums.xml:ServiceWorkerRaceNetworkRequestLoaderState)
 
 class MODULES_EXPORT ServiceWorkerGlobalScope final
     : public WorkerGlobalScope,
@@ -122,7 +143,6 @@ class MODULES_EXPORT ServiceWorkerGlobalScope final
 
   // ExecutionContext overrides:
   bool IsServiceWorkerGlobalScope() const override { return true; }
-  bool ShouldInstallV8Extensions() const final;
   void MaybeRecordNetworkRequestUrlForPushEvents(const KURL& url) override;
   void MaybeRecordFetchError(int net_error_code,
                              const FetchRequestData* request_data) override;
@@ -378,12 +398,17 @@ class MODULES_EXPORT ServiceWorkerGlobalScope final
   std::optional<mojo::PendingRemote<network::mojom::blink::URLLoaderFactory>>
   FindRaceNetworkRequestURLLoaderFactory(
       const base::UnguessableToken& token) final;
+  ServiceWorkerRaceNetworkRequestLoaderState GetRaceNetworkRequestLoaderState(
+      const base::UnguessableToken& token) const;
   void InsertNewItemToRaceNetworkRequestsForTesting(
       int fetch_event_id,
       const base::UnguessableToken& token,
       mojo::PendingRemote<network::mojom::blink::URLLoaderFactory>
           url_loader_factory,
       const KURL& request_url);
+  void RemoveItemFromRaceNetworkRequestsForTesting(int fetch_event_id);
+  void OnRaceNetworkRequestDisconnectedForTesting(
+      const base::UnguessableToken& token);
 
   bool did_evaluate_script() { return did_evaluate_script_; }
 
@@ -392,7 +417,7 @@ class MODULES_EXPORT ServiceWorkerGlobalScope final
   bool AddEventListenerInternal(
       const AtomicString& event_type,
       EventListener*,
-      const AddEventListenerOptionsResolved*) override;
+      const AddEventListenerOptionsResolved&) override;
 
   // WorkerGlobalScope
   bool FetchClassicImportedScript(
@@ -413,26 +438,10 @@ class MODULES_EXPORT ServiceWorkerGlobalScope final
       std::unique_ptr<Vector<uint8_t>> meta_data) override;
   void ExceptionThrown(ErrorEvent*) override;
 
-  void DidReceiveResponseForClassicScript(
-      WorkerClassicScriptLoader* classic_script_loader);
-  void DidFetchClassicScript(WorkerClassicScriptLoader* classic_script_loader,
-                             const v8_inspector::V8StackTraceId& stack_id);
-
   // Loads and runs the installed top-level classic worker script.
   void LoadAndRunInstalledClassicScript(
       const KURL& script_url,
       const v8_inspector::V8StackTraceId& stack_id);
-
-  // https://w3c.github.io/ServiceWorker/#run-service-worker-algorithm
-  void RunClassicScript(
-      const KURL& response_url,
-      network::mojom::ReferrerPolicy response_referrer_policy,
-      Vector<network::mojom::blink::ContentSecurityPolicyPtr> response_csp,
-      DocumentPolicy::DocumentPolicyBundle response_document_policy,
-      const Vector<String>* response_origin_trial_tokens,
-      const String& source_code,
-      std::unique_ptr<Vector<uint8_t>> cached_meta_data,
-      const v8_inspector::V8StackTraceId&);
 
   // Counts the |script_size| and |cached_metadata_size| for UMA to measure the
   // number of scripts and the total bytes of scripts.
@@ -865,22 +874,18 @@ class MODULES_EXPORT ServiceWorkerGlobalScope final
     // bound (feature enabled) or moving `pending_url_loader_factory_` (feature
     // disabled).
     mojo::PendingRemote<network::mojom::blink::URLLoaderFactory>
-    TakePendingRemote() {
-      if (url_loader_factory_remote_.is_bound()) {
-        return url_loader_factory_remote_.Unbind();
-      }
-      return std::move(pending_url_loader_factory_);
-    }
+    TakePendingRemote();
 
     // Returns true if either the bound HeapMojoRemote or the unbound
     // PendingRemote is valid.
-    bool IsValid() const {
-      return pending_url_loader_factory_.is_valid() ||
-             url_loader_factory_remote_.is_bound();
-    }
+    bool IsValid() const;
+
+    bool is_disconnected() const { return is_disconnected_; }
+    void HandleDisconnected();
 
    private:
     int fetch_event_id_;
+    bool is_disconnected_ = false;
 
     // Holds the un-bound PendingRemote when
     // `kServiceWorkerRaceNetworkRequestFallbackOnDisconnect` is disabled.
@@ -898,6 +903,11 @@ class MODULES_EXPORT ServiceWorkerGlobalScope final
   // key. As a workaround uses String as a key instead.
   HeapHashMap<String, Member<RaceNetworkRequestInfo>> race_network_requests_;
   HashMap<int, String> fetch_event_ids_to_token_map_;
+  // Maps a RaceNetworkRequest token (string representation of
+  // base::UnguessableToken) to its loader state, tracking whether the race
+  // URLLoaderFactory was actually used or fell back to the regular loader.
+  HashMap<String, ServiceWorkerRaceNetworkRequestLoaderState>
+      race_network_request_loader_states_;
 
   HeapMojoAssociatedRemote<mojom::blink::AssociatedInterfaceProvider>
       remote_associated_interfaces_{this};

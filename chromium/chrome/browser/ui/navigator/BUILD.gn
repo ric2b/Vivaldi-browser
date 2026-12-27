@@ -6,15 +6,13 @@ import("//build/config/ui.gni")
 
 source_set("navigator") {
   public = [
+    "browser_navigator.h",
     "browser_navigator_params.h",
     "browser_navigator_params_utils.h",
   ]
 
   if (!is_android) {
-    public += [
-      "browser_navigator.h",
-      "browser_navigator_tab_modal.h",
-    ]
+    public += [ "browser_navigator_tab_modal.h" ]
   }
 
   public_deps = [
@@ -58,6 +56,7 @@ source_set("impl") {
     "//chrome/browser/tab_list",
     "//chrome/browser/ui",
     "//chrome/browser/ui:incognito_allowed_url",
+    "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/common:chrome_features",
     "//components/captive_portal/content",
     "//components/captive_portal/core:buildflags",
@@ -69,10 +68,6 @@ source_set("impl") {
     "//ui/base",
     "//url",
   ]
-
-  if (!is_android) {
-    deps += [ "//chrome/browser/ui/tabs:tab_strip" ]
-  }
 
   if (is_chromeos) {
     deps += [
@@ -90,11 +85,18 @@ source_set("impl") {
     deps += [
       "//chrome/browser/apps/app_service",
       "//chrome/browser/apps/link_capturing",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui:singleton_tabs",
       "//chrome/browser/ui:status_bubble",
+      "//chrome/browser/ui:tab_helpers",
+      "//chrome/browser/ui/browser_ui_controller",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/location_bar",
+      "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/ui/web_applications:launch_utils",
+      "//chrome/browser/ui/window_feature_controller",
     ]
   }
 }
@@ -110,6 +112,7 @@ source_set("unit_tests") {
     "//chrome/browser/tab_list:test_support",
     "//chrome/browser/ui:test_support",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/tabs:test_support",
     "//content/public/browser",
     "//content/test:test_support",
@@ -140,9 +143,16 @@ if (!is_android) {
       "//chrome/browser/picture_in_picture",
       "//chrome/browser/prefs",
       "//chrome/browser/renderer_host",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:chrome_pages",
+      "//chrome/browser/ui:singleton_tabs",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/browser_window:create_browser_window",
       "//chrome/browser/ui/page_info",
       "//chrome/browser/ui/search:test_support_ui",
+      "//chrome/browser/ui/window_feature_controller",
       "//chrome/test:test_support",
       "//components/captive_portal/content",
       "//content/test:test_support",

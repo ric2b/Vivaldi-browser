@@ -56,8 +56,7 @@ class TranslateHistoryAPI : public BrowserContextKeyedAPI,
 
 // Base class for those function classes that need a loaded model to finish
 // the task.
-class TranslateHistoryFunction : public ExtensionFunction,
-                                 public ::translate_history::TH_ModelObserver {
+class TranslateHistoryFunction : public ExtensionFunction {
  public:
   TranslateHistoryFunction() = default;
 
@@ -69,8 +68,9 @@ class TranslateHistoryFunction : public ExtensionFunction,
   virtual ResponseValue RunWithModel(translate_history::TH_Model* model) = 0;
 
  private:
-  // ::translate_history::TH_ModelObserver
-  void TH_ModelLoaded(translate_history::TH_Model* model) override;
+  // Runs the call now that the model has loaded. Registered through
+  // TH_Model::WhenLoaded(), which runs it with a live model.
+  void FinishWithModel(translate_history::TH_Model* model);
 };
 
 class TranslateHistoryGetFunction : public TranslateHistoryFunction {

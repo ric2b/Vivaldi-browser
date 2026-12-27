@@ -83,10 +83,12 @@
     case OmniboxSuggestionIconType::kTranslation:
       return YES;
 
-      // Vivaldi
+    // Vivaldi
     case OmniboxSuggestionIconType::kDirectMatch:
       return YES;
-      // End Vivaldi
+    case OmniboxSuggestionIconType::kVivaldiCalculator:
+      return NO;
+    // End Vivaldi
 
     // For the fallback answer, this depends on whether the branded icon exists
     // and whether the default search engine is Google (the icon only exists for

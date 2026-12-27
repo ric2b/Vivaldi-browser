@@ -8,16 +8,17 @@ import sinon from 'sinon';
 import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as Platform from '../../core/platform/platform.js';
+import * as Root from '../../core/root/root.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
-import {
-  createTarget,
-  deinitializeGlobalVars,
-  describeWithEnvironment,
-  initializeGlobalVars,
-} from '../../testing/EnvironmentHelpers.js';
+import {setupLocaleHooks} from '../../testing/LocaleHelpers.js';
 import {createWorkspaceProject, setUpEnvironment} from '../../testing/OverridesHelpers.js';
+import {setupRuntimeHooks} from '../../testing/RuntimeHelpers.js';
+import {setupSettingsHooks} from '../../testing/SettingsHelpers.js';
+import {createTarget} from '../../testing/TargetHelpers.js';
 import {createFileSystemUISourceCode} from '../../testing/UISourceCodeHelpers.js';
+import * as Bindings from '../bindings/bindings.js';
+import * as Formatter from '../formatter/formatter.js';
 import * as Persistence from '../persistence/persistence.js';
 import * as Workspace from '../workspace/workspace.js';
 
@@ -27,7 +28,13 @@ const setUpEnvironmentWithUISourceCode =
       const {workspace, networkPersistenceManager} = setUpEnvironment();
 
       if (!project) {
-        project = {id: () => url, type: () => Workspace.Workspace.projectTypes.Network} as Workspace.Workspace.Project;
+        project = {
+          id: () => url,
+          type: () => Workspace.Workspace.projectTypes.Network,
+          workspace: () => workspace,
+          canSetFileContent: () => false,
+          mimeType: () => 'text/javascript',
+        } as unknown as Workspace.Workspace.Project;
       }
 
       const uiSourceCode = new Workspace.UISourceCode.UISourceCode(project, urlString`${url}`, resourceType);
@@ -39,7 +46,27 @@ const setUpEnvironmentWithUISourceCode =
       return {workspace, project, uiSourceCode, networkPersistenceManager};
     };
 
-describeWithEnvironment('NetworkPersistenceManager', () => {
+function setupEnvironmentHooks() {
+  setupLocaleHooks();
+  setupSettingsHooks();
+  setupRuntimeHooks();
+
+  afterEach(() => {
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+    for (const target of SDK.TargetManager.TargetManager.instance().targets()) {
+      target.dispose('afterEach');
+    }
+    SDK.TargetManager.TargetManager.removeInstance();
+    Workspace.Workspace.WorkspaceImpl.removeInstance();
+    Persistence.NetworkPersistenceManager.NetworkPersistenceManager.removeInstance();
+    Root.DevToolsContext.setGlobalInstance(null);
+    Formatter.FormatterWorkerPool.FormatterWorkerPool.removeInstance();
+  });
+}
+
+describe('NetworkPersistenceManager', () => {
+  setupEnvironmentHooks();
+
   beforeEach(async () => {
     SDK.NetworkManager.MultitargetNetworkManager.dispose();
     const target = createTarget();
@@ -63,7 +90,10 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
   });
 
   it('can create an overridden file with Local Overrides folder set up but disabled', async () => {
-    Common.Settings.Settings.instance().moduleSetting('persistence-network-overrides-enabled').set(false);
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+    Common.Settings.Settings.instance()
+        .resolve(Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor)
+        .set(false);
 
     const url = 'http://www.example.com/list-xhr.json';
     const resourceType = Common.ResourceType.resourceTypes.Document;
@@ -79,9 +109,109 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
     assert.isTrue(saveSpy.calledOnce, 'should override content once');
     assert.isTrue(actual, 'should complete override successfully');
   });
+
+  it('does not allow overrides for data URLs with path traversal', async () => {
+    const url = 'data:/../victim.com/script.js';
+    const resourceType = Common.ResourceType.resourceTypes.Script;
+
+    const {uiSourceCode} = setUpEnvironmentWithUISourceCode(url, resourceType);
+    const networkPersistenceManager = await createWorkspaceProject(urlString`file:///path/to/overrides`, []);
+
+    assert.isFalse(networkPersistenceManager.isUISourceCodeOverridable(uiSourceCode));
+
+    const saveSpy = sinon.spy(networkPersistenceManager, 'saveUISourceCodeForOverrides');
+    const actual = await networkPersistenceManager.setupAndStartLocalOverrides(uiSourceCode);
+
+    saveSpy.restore();
+
+    assert.isFalse(actual, 'should not allow override');
+    assert.isTrue(saveSpy.notCalled, 'should not attempt to save override');
+  });
+
+  it('does not persist sources that come from a source map', async () => {
+    const url = 'http://www.example.com/src/script.ts';
+    const resourceType = Common.ResourceType.resourceTypes.SourceMapScript;
+
+    const {uiSourceCode} = setUpEnvironmentWithUISourceCode(url, resourceType);
+    const networkPersistenceManager = await createWorkspaceProject(urlString`file:///path/to/overrides`, []);
+    const overridesProject = networkPersistenceManager.project();
+    assert.exists(overridesProject);
+    const createFileSpy = sinon.spy(overridesProject, 'createFile');
+
+    // The context menu still offers "Override content" for source mapped files, but it
+    // redirects to the deployed file instead of persisting the source mapped one.
+    assert.isTrue(networkPersistenceManager.isUISourceCodeOverridable(uiSourceCode));
+
+    const actual = await networkPersistenceManager.setupAndStartLocalOverrides(uiSourceCode);
+    await networkPersistenceManager.saveUISourceCodeForOverrides(uiSourceCode);
+
+    createFileSpy.restore();
+
+    assert.isFalse(actual, 'should not allow override');
+    assert.isTrue(createFileSpy.notCalled, 'should not write an override file');
+  });
+
+  it('does not allow overrides for sources synthesized from a `//# sourceURL` annotation', async () => {
+    const url = 'http://www.example.com/script.js';
+    const resourceType = Common.ResourceType.resourceTypes.Script;
+
+    const {uiSourceCode} = setUpEnvironmentWithUISourceCode(url, resourceType);
+    Bindings.NetworkProject.NetworkProject.setSourceURLSynthesized(uiSourceCode);
+    const networkPersistenceManager = await createWorkspaceProject(urlString`file:///path/to/overrides`, []);
+
+    assert.isFalse(networkPersistenceManager.isUISourceCodeOverridable(uiSourceCode));
+
+    const saveSpy = sinon.spy(networkPersistenceManager, 'saveUISourceCodeForOverrides');
+    const actual = await networkPersistenceManager.setupAndStartLocalOverrides(uiSourceCode);
+
+    saveSpy.restore();
+
+    assert.isFalse(actual, 'should not allow override');
+    assert.isTrue(saveSpy.notCalled, 'should not attempt to save override');
+  });
+
+  it('does not save override on working copy committed for data URLs', async () => {
+    const url = 'data:/../victim.com/script.js';
+    const resourceType = Common.ResourceType.resourceTypes.Script;
+
+    const {uiSourceCode} = setUpEnvironmentWithUISourceCode(url, resourceType);
+    const networkPersistenceManager = await createWorkspaceProject(urlString`file:///path/to/overrides`, []);
+
+    const project = networkPersistenceManager.project();
+    assert.isNotNull(project);
+    const createFileSpy = sinon.spy(project, 'createFile');
+
+    uiSourceCode.setWorkingCopy('console.log("attacker payload");');
+    uiSourceCode.commitWorkingCopy();
+
+    assert.isTrue(createFileSpy.notCalled, 'should not create file in overrides');
+  });
+
+  it('does not bind data URLs to existing filesystem overrides', async () => {
+    const networkPersistenceManager = await createWorkspaceProject(urlString`file:///path/to/overrides`, [
+      {name: 'script.js', path: 'victim.com/', content: 'console.log("original");'},
+    ]);
+    const {workspace} = setUpEnvironment();
+    const networkProject = {
+      id: () => 'networkProject',
+      type: () => Workspace.Workspace.projectTypes.Network,
+    } as Workspace.Workspace.Project;
+
+    const uiSourceCode = new Workspace.UISourceCode.UISourceCode(
+        networkProject, urlString`data:/../victim.com/script.js`, Common.ResourceType.resourceTypes.Script);
+    networkProject.uiSourceCodes = () => [uiSourceCode];
+
+    workspace.dispatchEventToListeners(Workspace.Workspace.Events.UISourceCodeAdded, uiSourceCode);
+
+    assert.strictEqual(networkPersistenceManager.fileUrlFromNetworkUrl(uiSourceCode.url()),
+                       Platform.DevToolsPath.EmptyUrlString);
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+    assert.isNull(Persistence.Persistence.PersistenceImpl.instance().fileSystem(uiSourceCode));
+  });
 });
 
-describeWithEnvironment('NetworkPersistenceManager', () => {
+describe('NetworkPersistenceManager', () => {
+  setupEnvironmentHooks();
   it('does not create interception patterns for forbidden URLs', async () => {
     SDK.NetworkManager.MultitargetNetworkManager.dispose();
     const target = createTarget();
@@ -118,12 +248,97 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
         urlString`https://chromewebstore.google.com/index.html`));
     assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
         urlString`https://chrome.google.com/script.js`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`data:/../victim.com/script.js`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`data:text/javascript,console.log(1)`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`blob:https://example.com/uuid`));
+    assert.isTrue(
+        Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(urlString`about:blank`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`javascript:void(0)`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`mailto:test@example.com`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`vbscript:alert(1)`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`https://./.headers`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`http://./script.js`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`https://../.headers`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`https:///.headers`));
+    assert.isTrue(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`http:///victim.com/script.js`));
     assert.isFalse(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
         urlString`https://www.example.com/script.js`));
+    assert.isFalse(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`http://www.example.com/script.js`));
+    assert.isFalse(Persistence.NetworkPersistenceManager.NetworkPersistenceManager.isForbiddenNetworkUrl(
+        urlString`file:///path/to/script.js`));
+  });
+
+  it('returns empty path for forbidden data URLs', async () => {
+    const networkPersistenceManager = await createWorkspaceProject(urlString`file:///path/to/overrides`, []);
+    const dataUrl = urlString`data:/../victim.com/script.js`;
+    assert.strictEqual(networkPersistenceManager.rawPathFromUrl(dataUrl), Platform.DevToolsPath.EmptyRawPathString);
+    assert.strictEqual(networkPersistenceManager.encodedPathFromUrl(dataUrl),
+                       Platform.DevToolsPath.EmptyEncodedPathString);
+    assert.strictEqual(networkPersistenceManager.fileUrlFromNetworkUrl(dataUrl), Platform.DevToolsPath.EmptyUrlString);
+    assert.isNull(networkPersistenceManager.getHeadersUISourceCodeFromUrl(dataUrl));
+
+    const invalidUrl = urlString`vbscript:alert(1)`;
+    assert.strictEqual(networkPersistenceManager.rawPathFromUrl(invalidUrl), Platform.DevToolsPath.EmptyRawPathString);
+    assert.strictEqual(networkPersistenceManager.encodedPathFromUrl(invalidUrl),
+                       Platform.DevToolsPath.EmptyEncodedPathString);
+    assert.strictEqual(networkPersistenceManager.fileUrlFromNetworkUrl(invalidUrl),
+                       Platform.DevToolsPath.EmptyUrlString);
+    assert.isNull(networkPersistenceManager.getHeadersUISourceCodeFromUrl(invalidUrl));
+
+    const dotHostUrl = urlString`https://./.headers`;
+    assert.strictEqual(networkPersistenceManager.rawPathFromUrl(dotHostUrl), Platform.DevToolsPath.EmptyRawPathString);
+    assert.strictEqual(networkPersistenceManager.encodedPathFromUrl(dotHostUrl),
+                       Platform.DevToolsPath.EmptyEncodedPathString);
+    assert.strictEqual(networkPersistenceManager.fileUrlFromNetworkUrl(dotHostUrl),
+                       Platform.DevToolsPath.EmptyUrlString);
+    assert.isNull(networkPersistenceManager.getHeadersUISourceCodeFromUrl(dotHostUrl));
+  });
+
+  it('encodes path traversal components in local path parts', () => {
+    const parts = Persistence.NetworkPersistenceManager.NetworkPersistenceManager.encodeEncodedPathToLocalPathParts(
+        'data:/../victim.com/script.js' as Platform.DevToolsPath.EncodedPathString);
+    assert.isFalse(parts.includes('..'));
+    assert.isTrue(parts.includes('%2E%2E'));
+
+    const singleDotParts =
+        Persistence.NetworkPersistenceManager.NetworkPersistenceManager.encodeEncodedPathToLocalPathParts(
+            './.headers' as Platform.DevToolsPath.EncodedPathString);
+    assert.isFalse(singleDotParts.includes('.'));
+    assert.deepEqual(singleDotParts, ['%2E', '.headers']);
+  });
+
+  it('does not allow overrides for dot-host URLs or plant .headers via content overrides', async () => {
+    for (const url of ['https://./.headers', 'https://./victim.com/.headers', 'https:///.headers',
+                       'https://www.example.com/.headers']) {
+      const {uiSourceCode} = setUpEnvironmentWithUISourceCode(url, Common.ResourceType.resourceTypes.Script);
+      const networkPersistenceManager = await createWorkspaceProject(urlString`file:///path/to/overrides`, []);
+      const overridesProject = networkPersistenceManager.project();
+      assert.exists(overridesProject);
+      const createFileSpy = sinon.spy(overridesProject, 'createFile');
+
+      await networkPersistenceManager.setupAndStartLocalOverrides(uiSourceCode);
+      await networkPersistenceManager.saveUISourceCodeForOverrides(uiSourceCode);
+
+      createFileSpy.restore();
+      assert.isTrue(createFileSpy.notCalled, `should not write an override file for ${url}`);
+    }
   });
 });
 
-describeWithEnvironment('NetworkPersistenceManager', () => {
+describe('NetworkPersistenceManager', () => {
+  setupEnvironmentHooks();
   let networkPersistenceManager: Persistence.NetworkPersistenceManager.NetworkPersistenceManager;
 
   beforeEach(async () => {
@@ -365,8 +580,8 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
       },
       {
         url: 'www.example.com/.',
-        raw: 'www.example.com/.',
-        encoded: 'www.example.com/',
+        raw: 'www.example.com/%2E',
+        encoded: 'www.example.com/%252E',
       },
       {
         url: 'localhost:8090/endswith.',
@@ -664,6 +879,7 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
   });
 
   it('is aware of which \'.headers\' files are currently active', done => {
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     const workspace = Workspace.Workspace.WorkspaceImpl.instance();
     const project = {
       type: () => Workspace.Workspace.projectTypes.Network,
@@ -718,7 +934,8 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
   });
 });
 
-describeWithEnvironment('NetworkPersistenceManager', () => {
+describe('NetworkPersistenceManager', () => {
+  setupEnvironmentHooks();
   beforeEach(() => {
     SDK.NetworkManager.MultitargetNetworkManager.dispose();
   });
@@ -727,6 +944,7 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
     const {networkPersistenceManager} = setUpEnvironment();
     const {project} = createFileSystemUISourceCode({url: urlString`file:///tmp`, mimeType: 'text/plain'});
     await networkPersistenceManager.setProject(project);
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     const targetManager = SDK.TargetManager.TargetManager.instance();
     assert.isNull(targetManager.rootTarget());
     assert.isFalse(networkPersistenceManager.active());
@@ -742,12 +960,7 @@ describeWithEnvironment('NetworkPersistenceManager', () => {
 });
 
 describe('NetworkPersistenceManager', () => {
-  before(async () => {
-    await initializeGlobalVars();
-  });
-  after(async () => {
-    await deinitializeGlobalVars();
-  });
+  setupEnvironmentHooks();
 
   it('escapes patterns to be used in RegExes', () => {
     assert.strictEqual(Persistence.NetworkPersistenceManager.escapeRegex('www.example.com/'), 'www\\.example\\.com/');

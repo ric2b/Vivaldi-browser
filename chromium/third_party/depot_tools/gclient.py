@@ -82,10 +82,10 @@
 __version__ = "0.7"
 
 import copy
-import hashlib
 import json
 import logging
 import optparse
+import ntpath
 import os
 import platform
 import posixpath
@@ -98,8 +98,6 @@ import tempfile
 import time
 import urllib.parse
 import zipfile
-
-from collections.abc import Collection, Mapping, Sequence
 
 import detect_host_arch
 import download_from_google_storage
@@ -116,13 +114,11 @@ import scm as scm_git
 import setup_color
 import subcommand
 import subprocess2
+import trace_utils
 import upload_to_google_storage_first_class
 import from_third_party
 
 Progress = from_third_party.import_module("repo.progress").Progress
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
 
 DEPOT_TOOLS_DIR = os.path.dirname(os.path.abspath(os.path.realpath(__file__)))
 
@@ -261,43 +257,54 @@ class Hook(object):
         if cmd[0] == "vpython3" and _detect_host_os() == "win":
             cmd[0] += ".bat"
 
+        hook_name = f"hook: {self._name or (cmd[0] if cmd else 'unknown')}"
+        trace_args = {
+            "action": cmd,
+            "name": self._name,
+            "cwd": os.path.relpath(
+                os.path.normpath(self.effective_cwd), self._cwd_base
+            ),
+            "condition": self._condition,
+        }
+
         exit_code = 2
-        try:
-            start_time = time.time()
-            gclient_utils.CheckCallAndFilter(
-                cmd,
-                cwd=self.effective_cwd,
-                print_stdout=True,
-                show_header=True,
-                always_show_header=self._verbose,
-            )
-            exit_code = 0
-        except (gclient_utils.Error, subprocess2.CalledProcessError) as e:
-            # Use a discrete exit status code of 2 to indicate that a hook
-            # action failed.  Users of this script may wish to treat hook action
-            # failures differently from VC failures.
-            print("Error: %s" % str(e), file=sys.stderr)
-            sys.exit(exit_code)
-        finally:
-            elapsed_time = time.time() - start_time
-            metrics.collector.add_repeated(
-                "hooks",
-                {
-                    "action": gclient_utils.CommandToStr(cmd),
-                    "name": self._name,
-                    "cwd": os.path.relpath(
-                        os.path.normpath(self.effective_cwd), self._cwd_base
-                    ),
-                    "condition": self._condition,
-                    "execution_time": elapsed_time,
-                    "exit_code": exit_code,
-                },
-            )
-            if elapsed_time > 10:
-                print(
-                    "Hook '%s' took %.2f secs"
-                    % (gclient_utils.CommandToStr(cmd), elapsed_time)
+        with trace_utils.trace(hook_name, cat="hook", args=trace_args):
+            try:
+                start_time = time.time()
+                gclient_utils.CheckCallAndFilter(
+                    cmd,
+                    cwd=self.effective_cwd,
+                    print_stdout=True,
+                    show_header=True,
+                    always_show_header=self._verbose,
                 )
+                exit_code = 0
+            except (gclient_utils.Error, subprocess2.CalledProcessError) as e:
+                # Use a discrete exit status code of 2 to indicate that a hook
+                # action failed.  Users of this script may wish to treat hook action
+                # failures differently from VC failures.
+                print("Error: %s" % str(e), file=sys.stderr)
+                sys.exit(exit_code)
+            finally:
+                elapsed_time = time.time() - start_time
+                metrics.collector.add_repeated(
+                    "hooks",
+                    {
+                        "action": gclient_utils.CommandToStr(cmd),
+                        "name": self._name,
+                        "cwd": os.path.relpath(
+                            os.path.normpath(self.effective_cwd), self._cwd_base
+                        ),
+                        "condition": self._condition,
+                        "execution_time": elapsed_time,
+                        "exit_code": exit_code,
+                    },
+                )
+                if elapsed_time > 10:
+                    print(
+                        "Hook '%s' took %.2f secs"
+                        % (gclient_utils.CommandToStr(cmd), elapsed_time)
+                    )
 
 
 class DependencySettings(object):
@@ -379,7 +386,6 @@ class DependencySettings(object):
     def root(self):
         """Returns the root node, a GClient object."""
         if not self.parent:
-            # This line is to signal pylint that it could be a GClient instance.
             return self or GClient(None, None)
         return self.parent.root
 
@@ -1058,6 +1064,24 @@ class Dependency(gclient_utils.WorkItem, DependencySettings):
             '"gclient_gn_args_file + gclient_gn_args".'
         )
 
+        if self._gn_args_file:
+            if not gclient_eval.IsSafeGNArgsPath(self._gn_args_file):
+                raise gclient_utils.Error(
+                    f"ParseDepsFile({self.name}): Invalid gclient_gn_args_file "
+                    f"{self._gn_args_file!r}. Must be a relative path without "
+                    "'..' traversal."
+                )
+
+        if self._gn_args:
+            for arg in self._gn_args:
+                if not isinstance(
+                    arg, str
+                ) or not gclient_eval.GN_ARG_REGEXP.match(arg):
+                    raise gclient_utils.Error(
+                        f"ParseDepsFile({self.name}): Invalid gclient_gn_args "
+                        f"{arg!r}: Must be a valid GN identifier."
+                    )
+
         self._vars = local_scope.get("vars", {})
         if self.parent:
             for key, value in self.parent.get_vars().items():
@@ -1262,7 +1286,7 @@ class Dependency(gclient_utils.WorkItem, DependencySettings):
 
     def add_dependencies_and_close(self, deps_to_add, hooks, hooks_cwd=None):
         """Adds the dependencies, hooks and mark the parsing as done."""
-        if hooks_cwd == None:
+        if hooks_cwd == None:  # noqa: E711
             hooks_cwd = self.root.root_dir
 
         for dep in deps_to_add:
@@ -1333,7 +1357,6 @@ class Dependency(gclient_utils.WorkItem, DependencySettings):
         return None
 
     # Arguments number differs from overridden method
-    # pylint: disable=arguments-differ
     def run(
         self,
         revision_overrides,  # type: Mapping[str, str]
@@ -1589,25 +1612,75 @@ class Dependency(gclient_utils.WorkItem, DependencySettings):
     def HasGNArgsFile(self):
         return self._gn_args_file is not None
 
-    def WriteGNArgsFile(self):
-        lines = ["# Generated from %r" % self.deps_file]
+    def WriteGNArgsFile(self) -> None:
+        lines = [f"# Generated from {self.deps_file!r}"]
         variables = self.get_vars()
         for arg in self._gn_args:
+            if not isinstance(arg, str) or not gclient_eval.GN_ARG_REGEXP.match(
+                arg
+            ):
+                raise gclient_utils.Error(
+                    f"Invalid gclient_gn_args {arg!r}: Must be a valid GN identifier."
+                )
+            if arg not in variables:
+                raise gclient_utils.Error(
+                    f"Invalid gclient_gn_args: {arg!r} is not defined in vars."
+                )
             value = variables[arg]
             if isinstance(value, gclient_eval.ConstantString):
                 value = value.value
             elif isinstance(value, str):
                 value = gclient_eval.EvaluateCondition(value, variables)
-            lines.append("%s = %s" % (arg, ToGNString(value)))
+            lines.append(f"{arg} = {ToGNString(value)}")
 
         # When use_relative_paths is set, gn_args_file is relative to this DEPS
         path_prefix = self.root.root_dir
         if self._use_relative_paths:
             path_prefix = os.path.join(path_prefix, self.name)
 
-        gn_args_path = os.path.join(path_prefix, self._gn_args_file)
+        if not gclient_eval.IsSafeGNArgsPath(self._gn_args_file):
+            raise gclient_utils.Error(
+                f"Invalid gclient_gn_args_file {self._gn_args_file!r}: Must be a relative path "
+                "without '..' traversal."
+            )
+
+        gn_args_path = os.path.abspath(
+            os.path.join(path_prefix, self._gn_args_file)
+        )
+        real_prefix = os.path.realpath(path_prefix)
+        real_gn_args_path = os.path.realpath(gn_args_path)
+        if real_prefix == real_gn_args_path or os.path.isdir(gn_args_path):
+            raise gclient_utils.Error(
+                f"Invalid gclient_gn_args_file {self._gn_args_file!r}: Target is a directory, not a file."
+            )
+        if os.path.islink(gn_args_path):
+            raise gclient_utils.Error(
+                f"Invalid gclient_gn_args_file {self._gn_args_file!r}: Target must not be a symbolic link."
+            )
+        try:
+            if (
+                os.path.commonpath([real_prefix, real_gn_args_path])
+                != real_prefix
+            ):
+                raise gclient_utils.Error(
+                    f"Invalid gclient_gn_args_file {self._gn_args_file!r}: Path escapes directory {path_prefix!r}."
+                )
+            rel_real_path = os.path.relpath(real_gn_args_path, real_prefix)
+            rel_parts = rel_real_path.replace("\\", "/").split("/")
+            if any(not part or part.startswith(".") for part in rel_parts):
+                raise gclient_utils.Error(
+                    f"Invalid gclient_gn_args_file {self._gn_args_file!r}: Target must not be a hidden or sensitive file."
+                )
+        except ValueError:
+            raise gclient_utils.Error(
+                f"Invalid gclient_gn_args_file {self._gn_args_file!r}: Path escapes directory {path_prefix!r}."
+            )
 
         new_content = "\n".join(lines).encode("utf-8", "replace")
+
+        gn_args_dir = os.path.dirname(gn_args_path)
+        if gn_args_dir:
+            os.makedirs(gn_args_dir, exist_ok=True)
 
         if os.path.exists(gn_args_path):
             with open(gn_args_path, "rb") as f:
@@ -1646,7 +1719,7 @@ class Dependency(gclient_utils.WorkItem, DependencySettings):
         return result
 
     def RunHooksRecursively(self, options, progress):
-        assert self.hooks_ran == False
+        assert self.hooks_ran == False  # noqa: E712
         self._hooks_ran = True
         hooks = self.GetHooks(options)
         if progress:
@@ -2116,6 +2189,21 @@ it or fix the checkout.
 
             git_cache.Mirror.SetCachePath(cache_dir)
 
+        # cache_mode lives on the GitWrapper class, so it persists across every
+        # checkout and across repeated SetConfig calls in one process (e.g.
+        # tests). Assign unconditionally with a default so a config that omits
+        # cache_mode resets it to the default instead of inheriting a prior
+        # load's value.
+        cache_mode = config_dict.get("cache_mode", gclient_scm.CacheMode.SHARED)
+        valid_modes = [mode.value for mode in gclient_scm.CacheMode]
+        if cache_mode not in valid_modes:
+            expected = ", ".join(repr(mode) for mode in valid_modes)
+            raise gclient_utils.Error(
+                f"Unknown cache_mode {cache_mode!r} in .gclient; expected one "
+                f"of {expected}."
+            )
+        gclient_scm.GitWrapper.cache_mode = gclient_scm.CacheMode(cache_mode)
+
         if not target_os and config_dict.get("target_os_only", False):
             raise gclient_utils.Error(
                 "Can't use target_os_only if target_os is not specified"
@@ -2372,10 +2460,18 @@ it or fix the checkout.
             return revision_overrides
         solutions_names = [s.name for s in self.dependencies]
         for index, revision in enumerate(self._options.revisions):
-            if not "@" in revision:
+            if "@" not in revision:
                 # Support for --revision 123
                 revision = "%s@%s" % (solutions_names[index], revision)
             name, rev = revision.split("@", 1)
+            if name.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid revision override dependency name '{name}': cannot start with '-'"
+                )
+            if rev.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid revision override '{rev}': revisions cannot start with '-'"
+                )
             revision_overrides[name] = rev
         return revision_overrides
 
@@ -2393,7 +2489,19 @@ it or fix the checkout.
                     "Wrong revision format: %s should be of the form "
                     "patch_repo@target_branch:patch_ref." % given_patch_ref
                 )
+            if patch_repo.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid patch repo '{patch_repo}': patch repo cannot start with '-'"
+                )
             target_branch, _, patch_ref = patch_ref.partition(":")
+            if target_branch.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid target branch '{target_branch}': target branch cannot start with '-'"
+                )
+            if patch_ref.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid patch ref '{patch_ref}': patch ref cannot start with '-'"
+                )
             target_branches[patch_repo] = target_branch
             patch_refs[patch_repo] = patch_ref
         return patch_refs, target_branches
@@ -2726,15 +2834,18 @@ it or fix the checkout.
         for s in self.dependencies:
             if s.should_process:
                 work_queue.enqueue(s)
-        work_queue.flush(
-            revision_overrides,
-            command,
-            args,
-            options=self._options,
-            patch_refs=patch_refs,
-            target_branches=target_branches,
-            skip_sync_revisions=skip_sync_revisions,
-        )
+        with trace_utils.trace(
+            f"ExecutionQueue.flush ({command})", cat="gclient"
+        ):
+            work_queue.flush(
+                revision_overrides,
+                command,
+                args,
+                options=self._options,
+                patch_refs=patch_refs,
+                target_branches=target_branches,
+                skip_sync_revisions=skip_sync_revisions,
+            )
 
         if revision_overrides:
             print(
@@ -2804,26 +2915,30 @@ it or fix the checkout.
         # dependency was moved to CIPD, we want to remove the old git directory
         # first and then sync the CIPD dep.
         if self._cipd_root:
-            self._cipd_root.run(command)
-            # It's possible that CIPD removed some entries that are now part of
-            # git worktree. Try to checkout those directories
-            if removed_cipd_entries:
-                for cipd_entry in removed_cipd_entries:
-                    cwd = os.path.join(self._root_dir, cipd_entry.split(":")[0])
-                    cwd, tail = os.path.split(cwd)
-                    if cwd:
-                        try:
-                            gclient_scm.scm.GIT.Capture(
-                                ["checkout", tail], cwd=cwd
-                            )
-                        except (subprocess2.CalledProcessError, OSError):
-                            # repo of the deleted cipd may also have been deleted.
-                            pass
+            with trace_utils.trace("CipdSync", cat="gclient"):
+                self._cipd_root.run(command)
+                # It's possible that CIPD removed some entries that are now part of
+                # git worktree. Try to checkout those directories
+                if removed_cipd_entries:
+                    for cipd_entry in removed_cipd_entries:
+                        cwd = os.path.join(
+                            self._root_dir, cipd_entry.split(":")[0]
+                        )
+                        cwd, tail = os.path.split(cwd)
+                        if cwd:
+                            try:
+                                gclient_scm.scm.GIT.Capture(
+                                    ["checkout", tail], cwd=cwd
+                                )
+                            except (subprocess2.CalledProcessError, OSError):
+                                # repo of the deleted cipd may also have been deleted.
+                                pass
 
         if not self._options.nohooks:
             if should_show_progress:
                 pm = Progress("Running hooks", 1)
-            self.RunHooksRecursively(self._options, pm)
+            with trace_utils.trace("RunHooksRecursively", cat="gclient"):
+                self.RunHooksRecursively(self._options, pm)
 
         self._WriteFileContents(
             PREVIOUS_SYNC_COMMITS_FILE,
@@ -3027,6 +3142,17 @@ class GcsDependency(Dependency):
 
     @property
     def artifact_output_file(self):
+        if self.output_file:
+            clean_output = self.output_file.replace("\\", "/")
+            norm_output = posixpath.normpath(clean_output)
+            if (
+                self._is_abs_or_drive(clean_output)
+                or norm_output in (".", "..")
+                or norm_output.startswith("../")
+                or clean_output.endswith("/")
+                or ".." in set(clean_output.split("/"))
+            ):
+                raise Exception(f"Invalid output_file path: {self.output_file}")
         return os.path.join(
             self.output_dir, self.output_file or f".{self.gcs_file_name}"
         )
@@ -3043,11 +3169,6 @@ class GcsDependency(Dependency):
                 self.object_name
             ),
         )
-
-    @property
-    def gcs_file_name(self):
-        # Replace forward slashes
-        return self.object_name.replace("/", "_")
 
     @property
     def file_prefix(self):
@@ -3124,42 +3245,78 @@ class GcsDependency(Dependency):
             return True
         return False
 
+    @staticmethod
+    def _is_abs_or_drive(path):
+        return (
+            os.path.isabs(path)
+            or ntpath.isabs(path)
+            or bool(ntpath.splitdrive(path)[0])
+            or path.startswith(("/", "\\"))
+        )
+
     def ValidateTarFile(self, tar, prefixes):
+        members = tar.getmembers()
+        if not members:
+            return True
+
+        prefixes = [p for p in prefixes if p and p not in (".", "..")]
+        if not prefixes:
+            if all(m.name.replace("\\", "/") in (".", "./") for m in members):
+                return True
+            return False
 
         def _validate(tarinfo):
             """Returns false if the tarinfo is something we explicitly forbid."""
+            if self._is_abs_or_drive(tarinfo.name):
+                return False
+
             if tarinfo.issym() or tarinfo.islnk():
-                # For links, check if the destination is valid.
-                if os.path.isabs(tarinfo.linkname):
+                clean_linkname = (tarinfo.linkname or "").replace("\\", "/")
+                if not clean_linkname or self._is_abs_or_drive(clean_linkname):
                     return False
-                link_target = os.path.normpath(
-                    os.path.join(
-                        os.path.dirname(tarinfo.name), tarinfo.linkname
+                if tarinfo.issym():
+                    clean_dirname = posixpath.dirname(
+                        tarinfo.name.replace("\\", "/")
                     )
-                )
-                if not any(
-                    link_target.startswith(prefix) for prefix in prefixes
+                    link_target = posixpath.normpath(
+                        posixpath.join(clean_dirname, clean_linkname)
+                    )
+                else:
+                    # Hard link targets in tar are relative to archive root.
+                    link_target = posixpath.normpath(clean_linkname)
+
+                if (
+                    link_target == ".."
+                    or link_target.startswith("../")
+                    or self._is_abs_or_drive(link_target)
+                    or not any(
+                        link_target == prefix
+                        or link_target.startswith(prefix + "/")
+                        for prefix in prefixes
+                    )
                 ):
                     return False
 
-            if tarinfo.name == ".":
-                return True
-
+            cleaned_name = tarinfo.name.replace("\\", "/")
             # tarfile for sysroot has paths that start with ./
-            cleaned_name = tarinfo.name
-            if tarinfo.name.startswith("./") and len(tarinfo.name) > 2:
-                cleaned_name = tarinfo.name[2:]
+            while cleaned_name.startswith("./") and len(cleaned_name) > 2:
+                cleaned_name = cleaned_name[2:]
+            if cleaned_name in (".", "./"):
+                return True
+            path_parts = set(cleaned_name.split("/"))
             if (
-                "../" in cleaned_name
-                or "..\\" in cleaned_name
+                ".." in path_parts
+                or self._is_abs_or_drive(cleaned_name)
                 or not any(
-                    cleaned_name.startswith(prefix) for prefix in prefixes
+                    cleaned_name == prefix
+                    or cleaned_name.startswith(prefix + "/")
+                    for prefix in prefixes
                 )
             ):
                 return False
             return True
 
-        return all(map(_validate, tar.getmembers()))
+        return all(map(_validate, members))
 
     def DownloadGoogleStorage(self):
         """Calls GCS."""
@@ -3261,13 +3418,15 @@ class GcsDependency(Dependency):
             with tarfile.open(self.artifact_output_file, "r:*") as tar:
                 formatted_names = []
                 for name in tar.getnames():
-                    if name.startswith("./") and len(name) > 2:
-                        formatted_names.append(name[2:])
-                    else:
-                        formatted_names.append(name)
-                possible_top_level_dirs = set(
-                    name.split("/")[0] for name in formatted_names
-                )
+                    clean_name = name.replace("\\", "/")
+                    while clean_name.startswith("./") and len(clean_name) > 2:
+                        clean_name = clean_name[2:]
+                    formatted_names.append(clean_name)
+                possible_top_level_dirs = set()
+                for name in formatted_names:
+                    top = name.split("/")[0]
+                    if top not in ("", ".", ".."):
+                        possible_top_level_dirs.add(top)
                 is_valid_tar = self.ValidateTarFile(
                     tar, possible_top_level_dirs
                 )
@@ -3280,20 +3439,26 @@ class GcsDependency(Dependency):
                 self.WriteToFile(json.dumps(tar.getnames()), tar_content_file)
 
                 def TarFilter(member, path):
-                    # Don't set mtime based on the archive metadata.
-                    member.mtime = None
-                    # Match the tarfile default filter.
-                    default_filter = (
-                        tarfile.fully_trusted_filter
-                        if sys.version_info < (3, 14)
-                        else tarfile.data_filter
-                    )
-                    return default_filter(member, path)
+                    if hasattr(tarfile, "data_filter"):
+                        member = tarfile.data_filter(member, path)
+                    # Don't set mtime based on archive metadata
+                    if member:
+                        member.mtime = None
+                    return member
 
                 tar.extractall(path=self.output_dir, filter=TarFilter)
 
         elif zipfile.is_zipfile(self.artifact_output_file):
             with zipfile.ZipFile(self.artifact_output_file) as zip_file:
+                for name in zip_file.namelist():
+                    cleaned = name.replace("\\", "/")
+                    if (
+                        not cleaned
+                        or self._is_abs_or_drive(cleaned)
+                        or ".." in set(cleaned.split("/"))
+                    ):
+                        raise Exception("zipfile contains invalid entries")
+
                 content_file = os.path.join(
                     self.output_dir, f".{self.file_prefix}_content_names"
                 )
@@ -3815,7 +3980,7 @@ def CMDgitmodules(parser, args):
     ls = gclient_eval.Parse(deps_content, options.deps_file, None, None)
 
     prefix_length = 0
-    if not "use_relative_paths" in ls or ls["use_relative_paths"] != True:
+    if "use_relative_paths" not in ls or ls["use_relative_paths"] != True:  # noqa: E712
         delta_path = os.path.relpath(deps_dir, os.path.abspath(gclient_path))
         if delta_path:
             prefix_length = len(delta_path.replace(os.path.sep, "/")) + 1
@@ -3841,8 +4006,8 @@ def CMDgitmodules(parser, args):
     if os.path.exists(options.output_gitmodules):
         dot_git_pattern = re.compile(r"^(\s*)url(\s*)=.*\.git$")
         with open(options.output_gitmodules) as f:
-            strip_git_suffix = not any(dot_git_pattern.match(l) for l in f)
-            set_recursedeps = any("gclient-recursedeps" in l for l in f)
+            strip_git_suffix = not any(dot_git_pattern.match(l) for l in f)  # noqa: E741
+            set_recursedeps = any("gclient-recursedeps" in l for l in f)  # noqa: E741
 
     recursedeps = ls.get("recursedeps")
     with open(options.output_gitmodules, "w", newline="") as f:
@@ -5123,8 +5288,8 @@ def CMDsetdep(parser, args):
                     )
                 git_module_name = name
                 if (
-                    not "use_relative_paths" in local_scope
-                    or local_scope["use_relative_paths"] != True
+                    "use_relative_paths" not in local_scope
+                    or local_scope["use_relative_paths"] != True  # noqa: E712
                 ):
                     deps_dir = os.path.dirname(
                         os.path.abspath(options.deps_file)
@@ -5283,6 +5448,18 @@ class OptionParser(optparse.OptionParser):
             action="store_true",
             help="Ignored for backwards compatibility.",
         )
+        self.add_option(
+            "--trace",
+            action="store_true",
+            default=False,
+            help="Enable tracing to Chrome Trace Event format for Perfetto UI.",
+        )
+        self.add_option(
+            "--trace-file",
+            dest="trace_file",
+            default=None,
+            help="Specify output file path for trace JSON (implies --trace).",
+        )
 
     def parse_args(self, args=None, _values=None):
         """Integrates standard options processing."""
@@ -5298,6 +5475,9 @@ class OptionParser(optparse.OptionParser):
         # We store only the keys, and not the values, since the values can
         # contain arbitrary information, which might be PII.
         metrics.collector.add("arguments", list(actual_options.__dict__))
+
+        if options.trace or options.trace_file:
+            trace_utils.collector.start(options.trace_file)
 
         levels = [logging.ERROR, logging.WARNING, logging.INFO, logging.DEBUG]
         logging.basicConfig(
@@ -5410,6 +5590,7 @@ def main(argv):
         print("Error: %s" % str(e), file=sys.stderr)
         return 1
     finally:
+        trace_utils.collector.close()
         gclient_utils.PrintWarnings()
     return 0
 

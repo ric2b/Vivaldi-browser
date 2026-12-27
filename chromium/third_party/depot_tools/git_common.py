@@ -4,12 +4,38 @@
 
 from __future__ import annotations
 
+import binascii
+import collections
+import contextlib
+import functools
+from io import BytesIO
+import logging
 import multiprocessing.pool
-import sys
-import threading
-
 from multiprocessing.pool import IMapIterator
+import os
+import random
+import re
+import shutil
+import signal
+import sys
+import tempfile
+import textwrap
+import threading
+import time
+import typing
+from typing import Any
+from typing import AnyStr
+from typing import Callable
+from typing import ContextManager
+from typing import Iterable
+from typing import Optional
+from typing import Tuple
+
 import from_third_party
+import gclient_utils
+import scm
+import setup_color
+import subprocess2
 
 colorama = from_third_party.import_module("colorama")
 
@@ -26,34 +52,6 @@ def wrapper(func):
 IMapIterator.next = wrapper(IMapIterator.next)
 IMapIterator.__next__ = IMapIterator.next
 # TODO(iannucci): Monkeypatch all other 'wait' methods too.
-
-import binascii
-import collections
-import contextlib
-import functools
-import logging
-import os
-import random
-import re
-import setup_color
-import shutil
-import signal
-import tempfile
-import textwrap
-import time
-import typing
-from typing import Any
-from typing import AnyStr
-from typing import Callable
-from typing import ContextManager
-from typing import Optional
-from typing import Tuple
-
-import gclient_utils
-import scm
-import subprocess2
-
-from io import BytesIO
 
 ROOT = os.path.abspath(os.path.dirname(__file__))
 IS_WIN = sys.platform == "win32"
@@ -114,6 +112,13 @@ FREEZE = "FREEZE"
 FREEZE_SECTIONS = {"indexed": "soft", "unindexed": "mixed"}
 FREEZE_MATCHER = re.compile(r"%s.(%s)" % (FREEZE, "|".join(FREEZE_SECTIONS)))
 
+# Matches and extracts the ahead commit count from Git's %(upstream:track) output (e.g., "[ahead 2]").
+AHEAD_MATCHER = re.compile(r"ahead (\d+)")
+
+# Matches and extracts the behind commit count from Git's %(upstream:track) output (e.g., "[behind 1]").
+BEHIND_MATCHER = re.compile(r"behind (\d+)")
+
+
 # NOTE: This list is DEPRECATED in favor of the Infra Git wrapper:
 # https://chromium.googlesource.com/infra/infra/+/HEAD/go/src/infra/tools/git
 #
@@ -163,11 +168,6 @@ GIT_TRANSIENT_ERRORS = (
 GIT_TRANSIENT_ERRORS_RE = re.compile(
     "|".join(GIT_TRANSIENT_ERRORS), re.IGNORECASE
 )
-
-# git's for-each-ref command first supported the upstream:track token in its
-# format string in version 1.9.0, but some usages were broken until 2.3.0.
-# See git commit b6160d95 for more information.
-MIN_UPSTREAM_TRACK_GIT_VERSION = (2, 3)
 
 
 class BadCommitRefException(Exception):
@@ -456,6 +456,17 @@ def get_config_int(option: str, default: int = 0) -> int:
         return default
 
 
+def get_gpg_sign_args() -> list[str]:
+    """Returns GPG signing CLI arguments based on `commit.gpgsign` and `user.signingkey`."""
+    gpg_sign = get_config("commit.gpgsign", "false")
+    if gpg_sign and gpg_sign.strip().lower() in ("true", "yes", "1", "on"):
+        key = get_config("user.signingkey")
+        if key:
+            return [f"-S{key}"]
+        return ["-S"]
+    return []
+
+
 def get_config_list(option):
     return scm.GIT.GetConfigList(os.getcwd(), option)
 
@@ -615,20 +626,50 @@ def freeze():
 
 
 def get_branch_tree(use_limit=False):
-    """Get the dictionary of {branch: parent}, compatible with topo_iter.
+    """Returns a tuple of (skipped, branch_tree) compatible with topo_iter.
 
-    Returns a tuple of (skipped, <branch_tree dict>) where skipped is a set of
-    branches without upstream branches defined.
+    Queries all local branch refs and upstreams in a single `git for-each-ref`
+    plumbing call.
+
+    Returns:
+        skipped: Set of local branches that have no upstream configured or
+                 whose upstream tracking ref is gone.
+        branch_tree: Dict mapping {branch: upstream_parent}.
     """
+    key = "depot-tools.branch-limit"
+    limit = get_config_int(key, 20)
+
+    data = run(
+        "for-each-ref",
+        "--format=%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)",
+        "refs/heads",
+    )
+    assert isinstance(data, str)
+    raw_lines = [line for line in data.splitlines() if line]
+
+    num_branches = len(raw_lines)
+    if use_limit and num_branches > limit:
+        die(
+            f"""\
+      Your git repo has too many branches ({num_branches}/{limit}) for this tool to work well.
+
+      You may adjust this limit by running:
+      git config {key} <new_limit>
+
+      You may also try cleaning up your old branches by running:
+      git cl archive
+      """
+        )
+
     skipped = set()
     branch_tree = {}
 
-    for branch in branches(use_limit=use_limit):
-        parent = upstream(branch)
-        if not parent:
+    for line in raw_lines:
+        branch, parent, track = line.split("\0", 2)
+        if not parent or track.startswith("gone"):
             skipped.add(branch)
-            continue
-        branch_tree[branch] = parent
+        else:
+            branch_tree[branch] = parent
 
     return skipped, branch_tree
 
@@ -864,6 +905,54 @@ def rebase(parent, start, branch, abort=False, allow_gc=False):
         )
 
 
+def replay_rebase(parent: str, start: str, branch: str) -> Optional[str]:
+    """Attempts an in-memory rebase of `branch` onto `parent` from `start` using `git replay`.
+
+    Note:
+        `git replay` is marked as EXPERIMENTAL in upstream Git documentation (introduced
+        in Git 2.44, with `--ref-action=print` and `--ref` added in Git 2.55), but is safe to use here because:
+          1. It is powered by Git's standard `merge-ort` engine.
+          2. It operates entirely in memory and does not modify the working tree, index,
+             or refs, leaving the repository completely clean on failure.
+          3. Any failure, merge conflict, or Git version < 2.55 safely returns None so callers
+             can fall back to porcelain `git rebase`.
+
+    Args:
+        parent: The new upstream parent ref or commit SHA to rebase onto.
+        start: The merge-base commit SHA representing the start of the commit range.
+        branch: The branch name or ref to rebase.
+
+    Returns the new tip commit SHA if successful on Git >= 2.55, or None if conflicts occur or replay fails.
+    Does not modify the working tree or index.
+
+    Note:
+        Callers should ensure `start` does not equal the commit SHA of `branch`.
+        For branches with no commits beyond `start` (pure fast-forwards), `git replay`
+        produces no ref updates for an empty revision range and returns None.
+    """
+    if not meets_git_version((2, 55)):
+        return None
+    try:
+        ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+        out = run(
+            "replay",
+            "--ref-action=print",
+            "--onto",
+            parent,
+            f"{start}..{branch}",
+            "--ref",
+            ref,
+        )
+        assert isinstance(out, str)
+        for line in out.splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 3 and parts[0] == "update" and parts[1] == ref:
+                return parts[2]
+        return None
+    except subprocess2.CalledProcessError:
+        return None
+
+
 def remove_merge_base(branch):
     del_branch_config(branch, "base")
     del_branch_config(branch, "base-upstream")
@@ -1076,32 +1165,119 @@ def set_config(option, value, scope: scm.GitConfigScope = "local"):
     scm.GIT.SetConfig(os.getcwd(), option, value, scope=scope)
 
 
-def get_dirty_files():
-    # Make sure index is up-to-date before running diff-index.
-    run_with_retcode("update-index", "--refresh", "-q")
+def get_dirty_files() -> str:
+    """Returns a string listing uncommitted files in the working tree or index.
+
+    Uses `git --no-optional-locks status --porcelain=v1 --no-renames -uno
+    --ignore-submodules=all`. This achieves several critical goals:
+    1. Single C Process Pass: Refreshes the index stat cache and compares
+       entries against HEAD in a single pass, avoiding the dual-process
+       overhead of `git update-index --refresh` followed by `git diff-index`.
+    2. Zero Index Write-Lock Contention: The `--no-optional-locks` flag ensures
+       Git performs stat cache updates in-memory only and never writes to disk
+       holding `.git/index.lock`, preventing race conditions with concurrent
+       Git processes, file watchers, or background hooks.
+    3. No Rename Similarity Overhead: Passing `--no-renames` avoids expensive
+       similarity hash calculations on large changesets with additions and
+       deletions, since this check only tests for the existence of modifications.
+    4. Submodule Traversal Protection: Passing `--ignore-submodules=all` ensures
+       that submodules (e.g. 960+ submodules in Chromium) are not recursively
+       scanned for untracked or uncommitted changes.
+    5. Unborn Branch Resilience: Unlike `diff-index HEAD` (which fails on an
+       empty repository before the first commit), `git status` natively handles
+       unborn branches.
+
+    Returns:
+        A string containing porcelain status lines (e.g. ' M foo.cc\nA  bar.h')
+        if there are uncommitted modifications or staged changes, or an empty
+        string if the working directory is clean.
+    """
     return run(
-        "diff-index", "--ignore-submodules", "--name-status", "HEAD", "--"
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "--no-renames",
+        "-uno",
+        "--ignore-submodules=all",
     )
 
 
-def is_dirty_git_tree(cmd):
-    w = lambda s: sys.stderr.write(s + "\n")
+def _print_dirty_tree_error(cmd: str, dirty: str) -> None:
+    """Formats and writes dirty tree diagnostic messages to sys.stderr."""
+    sys.stderr.write(
+        "Cannot %s with a dirty tree. Commit%s or stash your changes first.\n"
+        % (cmd, "" if cmd == "upload" else ", freeze")
+    )
+    sys.stderr.write("Uncommitted files: (git status -uno)\n")
+    sys.stderr.write(dirty[:4096] + "\n")
+    if len(dirty) > 4096:  # pragma: no cover
+        sys.stderr.write('... (run "git status -uno" to see full output).\n')
 
+
+def is_dirty_git_tree(cmd: str) -> bool:
+    """Checks whether the git tree has uncommitted modifications.
+
+    Args:
+        cmd: Name of the git command invoking the check (e.g. 'upload',
+            'presubmit', 'land', 'freeze').
+
+    Returns:
+        True if the working tree or index has uncommitted changes (and prints
+        a descriptive error message to sys.stderr), or False if the tree is
+        clean.
+    """
     dirty = get_dirty_files()
     if dirty:
-        w(
-            "Cannot %s with a dirty tree. Commit%s or stash your changes first."
-            % (cmd, "" if cmd == "upload" else ", freeze")
-        )
-        w("Uncommitted files: (git diff-index --name-status HEAD)")
-        w(dirty[:4096])
-        if len(dirty) > 4096:  # pragma: no cover
-            w(
-                '... (run "git diff-index --name-status HEAD" to see full '
-                "output)."
-            )
+        _print_dirty_tree_error(cmd, dirty)
         return True
     return False
+
+
+def async_is_dirty_git_tree(cmd: str) -> Callable[[], bool]:
+    """Runs get_dirty_files() in a background daemon thread.
+
+    Allows long-running dirty checks on massive repositories (such as Chromium)
+    to run concurrently with early startup operations (such as authentication
+    verification, CLI option validation, and network metadata pre-warming).
+
+    To prevent terminal output interleaving, the background worker only queries
+    the dirty files in memory. Formatting and writing error messages to
+    `sys.stderr` is deferred until the returned callable is invoked on the
+    main thread.
+
+    Args:
+        cmd: Name of the git command invoking the check (e.g. 'upload').
+
+    Returns:
+        A parameterless callable `wait_and_check() -> bool` that joins the
+        background worker thread, safely outputs error messages to sys.stderr on
+        the main thread if dirty, and returns True if the working tree is dirty
+        (or False if clean).
+    """
+    result: Optional[str] = None
+    error: Optional[Exception] = None
+
+    def _worker():
+        nonlocal result, error
+        try:
+            result = get_dirty_files()
+        except Exception as e:
+            error = e
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+
+    def _wait_and_check() -> bool:
+        thread.join()
+        if error is not None:
+            raise error
+
+        if result:
+            _print_dirty_tree_error(cmd, result)
+            return True
+        return False
+
+    return _wait_and_check
 
 
 def status(ignore_submodules=None):
@@ -1164,29 +1340,181 @@ def status(ignore_submodules=None):
     )
 
 
-def squash_current_branch(header=None, merge_base=None):
-    header = header or "git squash commit for %s." % current_branch()
-    merge_base = merge_base or get_or_create_merge_base(current_branch())
-    log_msg = header + "\n"
-    if log_msg:
-        log_msg += "\n"
-    output = run("log", "--reverse", "--format=%H%n%B", "%s..HEAD" % merge_base)
-    assert isinstance(output, str)
-    log_msg += output
-    run("reset", "--soft", merge_base)
+def get_squash_message(
+    branch: str,
+    merge_base: str,
+    header: Optional[str] = None,
+) -> str:
+    """Constructs the squash commit message using the branch's history since `merge_base`.
 
-    if not get_dirty_files():
-        # Sometimes the squash can result in the same tree, meaning that there
-        # is nothing to commit at this point.
+    Args:
+        branch: The name of the branch being squashed.
+        merge_base: The base commit SHA or ref to compare against.
+        header: Optional custom subject/header line for the commit message.
+
+    Returns:
+        The formatted squash commit message containing the header and reverse commit log.
+    """
+    assert branch and not branch.startswith("refs/")
+    assert merge_base
+    if not header:
+        header = f"git squash commit for {branch}."
+    body = run(
+        "log",
+        "--reverse",
+        "--format=%H%n%B",
+        f"{merge_base}..{branch}",
+    )
+    if body:
+        return f"{header}\n\n{body}\n"
+    return f"{header}\n"
+
+
+def create_squash_commit(
+    branch: str,
+    parent_sha: str,
+    commit_message: str,
+) -> Optional[str]:
+    """Creates a squashed commit object in the Git object store for `branch` on top of `parent_sha`.
+
+    Uses `git commit-tree` to directly construct the commit from the branch's
+    tree snapshot without modifying the working directory or checking out the branch.
+
+    Args:
+        branch: The branch whose tree snapshot will be used.
+        parent_sha: The commit SHA to set as the parent of the squash commit.
+        commit_message: The commit message string.
+
+    Returns:
+        The new commit SHA, or None if the branch introduces no net changes.
+        Does not modify branch references or the index.
+    """
+    assert branch and not branch.startswith("refs/")
+    assert parent_sha
+    assert commit_message
+
+    tree_sha = run("rev-parse", f"{branch}^{{tree}}")
+    parent_tree_sha = run("rev-parse", f"{parent_sha}^{{tree}}")
+
+    # Comparing tree SHAs directly in the object store identifies empty squashes
+    # without modifying working tree files or invoking git status/diff.
+    if tree_sha == parent_tree_sha:
+        return None
+
+    return run(
+        "commit-tree",
+        tree_sha,
+        "-p",
+        parent_sha,
+        *get_gpg_sign_args(),
+        indata=commit_message.encode("utf-8"),
+    )
+
+
+def squash_branch(
+    branch: str,
+    parent: Optional[str] = None,
+    header: Optional[str] = None,
+) -> bool:
+    """Squashes `branch` onto `parent` and updates its ref atomically.
+
+    Constructs a squash commit directly in the object store using `commit-tree`.
+    If `branch` is the currently checked-out branch, verifies the working
+    directory is clean before updating refs.
+
+    Args:
+        branch: The local branch name to squash.
+        parent: Optional upstream ref or commit SHA to squash onto.
+        header: Optional custom header text for the generated commit message.
+
+    Returns:
+        True if a new squash commit was created; False if the squashed branch
+        introduced no changes relative to parent (and ref was pointed to parent).
+
+    Raises:
+        RuntimeError: If called on the current branch while in rebase or with
+            uncommitted modifications.
+    """
+    assert branch and branch != "HEAD" and not branch.startswith("refs/")
+    if branch == current_branch():
+        if in_rebase():
+            raise RuntimeError(
+                "Cannot squash branch while a rebase is in progress."
+            )
+        if get_dirty_files():
+            raise RuntimeError(
+                f"Cannot squash current branch '{branch}' with uncommitted changes. "
+                "Please commit, stash, or freeze your changes first."
+            )
+    merge_base = get_or_create_merge_base(branch, parent=parent)
+    assert merge_base, (
+        f"Unable to determine merge base for {branch} on {parent}"
+    )
+
+    parent_sha = hash_one(merge_base)
+    old_sha = hash_one(branch)
+    commit_message = get_squash_message(branch, merge_base, header=header)
+    # Phase 1: Construct the squash commit object directly in the Git object store.
+    new_sha = create_squash_commit(branch, parent_sha, commit_message)
+    target_sha = new_sha or parent_sha
+    # Phase 2: Update the branch reference atomically with compare-and-swap (CAS)
+    # validation against old_sha.
+    update_refs_atomic([(branch, target_sha, old_sha)], "squash-branch")
+    # If the squashed commit matches the parent's tree, the branch introduced
+    # no net changes relative to its upstream.
+    if new_sha is None:
         print("Nothing to commit; squashed branch is empty")
         return False
-
-    # git reset --soft will stage all changes so we can just commit those.
-    # Note: Just before reset --soft is called, we may have git submodules
-    # checked to an old commit (not latest state). We don't want to include
-    # those in our commit.
-    run("commit", "--no-verify", "-F", "-", indata=log_msg.encode("utf-8"))
     return True
+
+
+def squash_current_branch(
+    header: Optional[str] = None,
+    merge_base: Optional[str] = None,
+) -> bool:
+    """Squashes the currently checked-out branch onto `merge_base`.
+
+    Args:
+        header: Optional custom header text for the commit message.
+        merge_base: Optional merge base ref or commit SHA to squash onto.
+
+    Returns:
+        True if squashed successfully, False if empty.
+    """
+    curr = current_branch()
+    if not curr or curr == "HEAD":
+        raise RuntimeError("Cannot squash in detached HEAD.")
+    return squash_branch(curr, parent=merge_base, header=header)
+
+
+def update_refs_atomic(
+    ref_updates: Iterable[Tuple[str, str, str]],
+    reflog_message: str,
+) -> None:
+    """Applies a list of (branch_or_ref, new_sha, old_sha) atomically via `update-ref -z --stdin`.
+
+    Args:
+        ref_updates: Iterable of (branch_or_ref, new_sha, old_sha) tuples.
+        reflog_message: Required description written to the reflog for each updated ref.
+    """
+    assert reflog_message, "reflog_message must be specified"
+    if not ref_updates:
+        return
+    # Build the null-delimited payload for `git update-ref -z --stdin`.
+    # Each command: "update <ref>\0<new_sha>\0<old_sha>\0" enforces atomic CAS validation.
+    commands = []
+    for b, new, old in ref_updates:
+        ref = b if b.startswith("refs/") else f"refs/heads/{b}"
+        commands.append(f"update {ref}\0{new}\0{old}\0")
+    payload = "".join(commands)
+    run(
+        "update-ref",
+        "-m",
+        reflog_message,
+        "-z",
+        "--stdin",
+        indata=payload.encode("utf-8"),
+    )
 
 
 def tags(*args):
@@ -1384,42 +1712,47 @@ def get_num_commits(branch):
     return None
 
 
-def get_branches_info(include_tracking_status, include_frozen_status=False):
-    format_string = (
-        "--format=%(refname:short):%(objectname:short):%(upstream:short):"
-    )
+def get_branches_info(include_tracking_status, include_subject=False):
+    """Returns a mapping of local branch names to their BranchesInfo objects.
 
-    # This is not covered by the depot_tools CQ which only has git version 1.8.
-    if (
-        include_tracking_status
-        and get_git_version() >= MIN_UPSTREAM_TRACK_GIT_VERSION
-    ):  # pragma: no cover
-        format_string += "%(upstream:track)"
+    Upstreams that are not local branches (e.g. remotes or deleted branches)
+    are included in the returned dict mapped to None.
 
-    format_string += ":"
-    if include_frozen_status:
-        format_string += "%(subject)"
+    Args:
+        include_tracking_status: If True, calculates ahead/behind commit counts
+            relative to upstream (populating `commits` and `behind`).
+        include_subject: If True, fetches the commit subject (populating
+            `subject` and deriving `is_frozen`). If False, `subject` defaults
+            to "" and `is_frozen` defaults to False.
+    """
+    fields = [
+        "%(refname:short)",
+        "%(objectname:short)",
+        "%(upstream:short)",
+        "%(upstream:track)" if include_tracking_status else "",
+        "%(subject)" if include_subject else "",
+    ]
+    format_string = "--format=" + "%00".join(fields)
 
     info_map = {}
     data = run("for-each-ref", format_string, "refs/heads")
     assert isinstance(data, str)
     BranchesInfo = collections.namedtuple(
-        "BranchesInfo", "hash upstream commits behind is_frozen"
+        "BranchesInfo", "hash upstream commits behind is_frozen subject"
     )
     for line in data.splitlines():
-        parts = line.split(":", 4)
-        branch = parts[0]
-        branch_hash = parts[1]
-        upstream_branch = parts[2]
-        tracking_status = parts[3]
-        subject = parts[4] if len(parts) > 4 else ""
+        branch, branch_hash, upstream_branch, tracking_status, subject = (
+            line.split("\0", 4)
+        )
 
         commits = None
-        if include_tracking_status:
-            commits = get_num_commits(branch)
+        behind = None
+        if tracking_status:
+            ahead_match = AHEAD_MATCHER.search(tracking_status)
+            commits = int(ahead_match.group(1)) if ahead_match else None
 
-        behind_match = re.search(r"behind (\d+)", tracking_status)
-        behind = int(behind_match.group(1)) if behind_match else None
+            behind_match = BEHIND_MATCHER.search(tracking_status)
+            behind = int(behind_match.group(1)) if behind_match else None
 
         is_frozen = bool(FREEZE_MATCHER.match(subject)) if subject else False
 
@@ -1429,6 +1762,7 @@ def get_branches_info(include_tracking_status, include_frozen_status=False):
             commits=commits,
             behind=behind,
             is_frozen=is_frozen,
+            subject=subject,
         )
 
     # Set None for upstreams which are not branches (e.g empty upstream, remotes

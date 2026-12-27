@@ -9,9 +9,11 @@ import logging
 import os
 import re
 import subprocess
+import presubmit_thread_pool
 import sys
 
 from presubmit_canned_checks import _ReportErrorFileAndLine
+from presubmit_support import GetFileExtension, PathMatches
 
 
 class MockCannedChecks(object):
@@ -58,6 +60,24 @@ class MockCannedChecks(object):
         return errors
 
 
+class MockCommand(object):
+    def __init__(
+        self,
+        name,
+        cmd,
+        kwargs,
+        message=None,
+        python3=True,
+        output_parser=None,
+    ):
+        self.name = name
+        self.cmd = cmd
+        self.kwargs = kwargs
+        self.message = message
+        self.python3 = python3
+        self.output_parser = output_parser
+
+
 class MockInputApi(object):
     """Mock class for the InputApi class.
 
@@ -75,6 +95,7 @@ class MockInputApi(object):
         self.os_path = os.path
         self.platform = sys.platform
         self.python_executable = sys.executable
+        self.python3_executable = "vpython3"
         self.platform = sys.platform
         self.subprocess = subprocess
         self.sys = sys
@@ -84,6 +105,7 @@ class MockInputApi(object):
         self.change = MockChange([])
         self.presubmit_local_path = os.path.dirname(__file__)
         self.logging = logging.getLogger("PRESUBMIT")
+        self.Command = MockCommand
 
     @property
     def is_windows(self):
@@ -93,7 +115,7 @@ class MockInputApi(object):
         self.os_path.exists = lambda x: x in f_list
 
     def AffectedFiles(self, file_filter=None, include_deletes=True):
-        for file in self.files:  # pylint: disable=redefined-builtin
+        for file in self.files:
             if file_filter and not file_filter(file):
                 continue
             if not include_deletes and file.Action() == "D":
@@ -105,7 +127,7 @@ class MockInputApi(object):
 
     def FilterSourceFile(
         self,
-        file,  # pylint: disable=redefined-builtin
+        file,
         files_to_check=(),
         files_to_skip=(),
     ):
@@ -133,7 +155,128 @@ class MockInputApi(object):
         return found_in_files_to_check
 
     def LocalPaths(self):
-        return [file.LocalPath() for file in self.files]  # pylint: disable=redefined-builtin
+        return [file.LocalPath() for file in self.files]
+
+    def _AffectedFilesInScope(self, include_deletes, recursive=True):
+        presubmit_dir = os.path.normcase(
+            os.path.normpath(self.PresubmitLocalPath())
+        )
+        presubmit_prefix = (
+            presubmit_dir
+            if presubmit_dir.endswith(os.path.sep)
+            else presubmit_dir + os.path.sep
+        )
+        for f in self.AffectedFiles(include_deletes=include_deletes):
+            abs_path = f.AbsoluteLocalPath()
+            if not os.path.isabs(abs_path):
+                abs_path = os.path.join(presubmit_dir, abs_path)
+            abs_path = os.path.normcase(os.path.normpath(abs_path))
+            if not recursive:
+                if os.path.dirname(abs_path) == presubmit_dir:
+                    yield abs_path
+            else:
+                if (
+                    abs_path.startswith(presubmit_prefix)
+                    or abs_path == presubmit_dir
+                ):
+                    yield abs_path
+
+    def AffectedExtensions(self):
+        exts = {
+            GetFileExtension(abs_path)
+            for abs_path in self._AffectedFilesInScope(include_deletes=True)
+        }
+        return frozenset(exts)
+
+    def _HasAffectedExtensions(self, extensions, recursive, include_deletes):
+        """Helper for HasAffectedFiles when filtering by file extensions."""
+        if isinstance(extensions, str):
+            extensions = [extensions]
+        norm_exts = set()
+        for ext in extensions:
+            ext_str = ext.lower()
+            if ext_str and not ext_str.startswith("."):
+                ext_str = "." + ext_str
+            norm_exts.add(ext_str)
+        extensions = frozenset(norm_exts)
+
+        # Fast path when checking extensions under current presubmit directory
+        if recursive and include_deletes:
+            return bool(self.AffectedExtensions().intersection(extensions))
+
+        for abs_path in self._AffectedFilesInScope(include_deletes, recursive):
+            if GetFileExtension(abs_path) in extensions:
+                return True
+        return False
+
+    def _HasAffectedPaths(self, path, recursive, include_deletes):
+        """Helper for HasAffectedFiles when filtering by paths."""
+        if isinstance(path, str):
+            paths = [path]
+        else:
+            paths = list(path)
+
+        presubmit_dir = os.path.normcase(
+            os.path.normpath(self.PresubmitLocalPath())
+        )
+        resolved_targets = []
+        for p in paths:
+            if not os.path.isabs(p):
+                p = os.path.join(presubmit_dir, p)
+            target = os.path.normcase(os.path.normpath(p))
+            prefix = (
+                target if target.endswith(os.path.sep) else target + os.path.sep
+            )
+            resolved_targets.append((target, prefix))
+
+        for abs_path in self._AffectedFilesInScope(
+            include_deletes, recursive=True
+        ):
+            if any(
+                PathMatches(abs_path, target, prefix, recursive)
+                for target, prefix in resolved_targets
+            ):
+                return True
+        return False
+
+    def HasAffectedFiles(
+        self,
+        *,
+        extensions=None,
+        path=None,
+        recursive=True,
+        include_deletes=True,
+    ):
+        """Returns True if any affected file matches the specified criteria.
+
+        Must specify exactly one of 'extensions' (to match files by extension
+        under the current presubmit directory) or 'path' (to match a directory,
+        file, or list of paths). They are mutually exclusive.
+
+        Args:
+            extensions: A file extension (e.g. '.py') or sequence of
+                extensions (e.g. ('.py', '.gn')). Case-insensitive. Leading dot
+                is optional.
+            path: A directory or file path (or sequence of paths) to check.
+                Paths can be relative to PresubmitLocalPath() or absolute
+                (must still reside within the current presubmit directory
+                scope, as AffectedFiles() is intrinsically scoped).
+            recursive: If True (default), checks files in path and any
+                subdirectories. If False, checks only direct children of path.
+            include_deletes: If True (default), includes deleted files.
+        """
+        if (extensions is None) == (path is None):
+            raise ValueError(
+                "Must specify exactly one of 'extensions' or 'path' to "
+                "HasAffectedFiles()."
+            )
+
+        if extensions is not None:
+            return self._HasAffectedExtensions(
+                extensions, recursive, include_deletes
+            )
+
+        return self._HasAffectedPaths(path, recursive, include_deletes)
 
     def PresubmitLocalPath(self):
         return self.presubmit_local_path
@@ -146,6 +289,57 @@ class MockInputApi(object):
                 return "\n".join(file_.NewContents())
         # Otherwise, file is not in our mock API.
         raise IOError("No such file or directory: '%s'" % filename)
+
+    def RunTests(self, tests, parallel=True, output_parser=None):
+        results = []
+        for test in tests:
+            parser = test.output_parser or output_parser
+            try:
+                kwargs = test.kwargs.copy()
+                stdin_data = kwargs.get("stdin", None)
+                if isinstance(stdin_data, bytes):
+                    kwargs["stdin"] = self.subprocess.PIPE
+                if parser and presubmit_thread_pool.AcceptsStderr(parser):
+                    kwargs["stderr"] = self.subprocess.PIPE
+                p = self.subprocess.Popen(test.cmd, **kwargs)
+                stdout, stderr = p.communicate(
+                    input=stdin_data if isinstance(stdin_data, bytes) else None
+                )
+                stdout_str = (
+                    stdout.decode()
+                    if isinstance(stdout, bytes)
+                    else (stdout or "")
+                )
+                stderr_str = (
+                    stderr.decode()
+                    if isinstance(stderr, bytes)
+                    else (stderr or "")
+                )
+                if parser:
+                    handled, parse_results = (
+                        presubmit_thread_pool.InvokeOutputParser(
+                            parser, p.returncode, stdout_str, stderr_str
+                        )
+                    )
+                    if handled:
+                        if isinstance(parse_results, (list, tuple)):
+                            results.extend(parse_results)
+                        elif parse_results:
+                            results.append(parse_results)
+                        continue
+
+                if p.returncode:
+                    msg_type = test.message or MockOutputApi.PresubmitError
+                    out_msg = presubmit_thread_pool.CombineOutput(
+                        stdout_str, stderr_str
+                    )
+                    results.append(msg_type(f"{test.name}\n{out_msg}"))
+            except Exception as e:
+                msg_type = test.message or MockOutputApi.PresubmitError
+                results.append(
+                    msg_type(f"Unexpected error in {test.name}: {e}")
+                )
+        return results
 
 
 class MockOutputApi(object):
@@ -217,7 +411,8 @@ class MockFile(object):
         self._local_path = local_path
         self._new_contents = new_contents
         self._changed_contents = [
-            (i + 1, l) for i, l in enumerate(new_contents)
+            (i + 1, l)
+            for i, l in enumerate(new_contents)  # noqa: E741
         ]
         self._action = action
         if scm_diff:
@@ -227,7 +422,7 @@ class MockFile(object):
                 local_path,
                 len(new_contents),
             )
-            for l in new_contents:
+            for l in new_contents:  # noqa: E741
                 self._scm_diff += "+%s\n" % l
         self._old_contents = old_contents
 

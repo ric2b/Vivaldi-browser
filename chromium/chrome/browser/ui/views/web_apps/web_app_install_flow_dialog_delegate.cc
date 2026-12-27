@@ -26,10 +26,10 @@
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/apps/app_service/app_icon/app_icon_factory.h"
-#include "chrome/browser/apps/icon_standardizer.h"
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/intent_picker_tab_helper.h"
 #include "chrome/browser/ui/page_action/page_action_controller.h"
 #include "chrome/browser/ui/page_action/page_action_icon_type.h"
@@ -63,6 +63,7 @@
 #include "components/feature_engagement/public/tracker.h"
 #include "components/prefs/pref_service.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/elide_url.h"
 #include "components/webapps/browser/installable/ml_install_operation_tracker.h"
 #include "components/webapps/common/constants.h"
@@ -74,13 +75,16 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
 #include "ui/gfx/text_elider.h"
 #include "ui/views/bubble/bubble_dialog_model_host.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/box_layout_view.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
@@ -191,41 +195,10 @@ NewPageActionHighlight(content::WebContents& web_contents) {
     return std::nullopt;
   }
 
-  if (IsPageActionMigrated(PageActionIconType::kPwaInstall)) {
-    tabs::TabFeatures* tab_features = tab->GetTabFeatures();
-    CHECK(tab_features);
+  tabs::TabFeatures* tab_features = tab->GetTabFeatures();
+  CHECK(tab_features);
 
-    return tab_features->page_action_controller()->AddActivity(
-        kActionInstallPwa);
-  }
-
-  // TODO(crbug.com/425953501): We shouldn't be using this. Once
-  // `ToolbarButtonProvider` is migrated to `BrowserWindowInterface`, we can
-  // use that directly.
-  Browser* browser =
-      tab->GetBrowserWindowInterface()->GetBrowserForMigrationOnly();
-
-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
-  if (!browser_view) {
-    return std::nullopt;
-  }
-
-  ToolbarButtonProvider* toolbar_button_provider =
-      browser_view->toolbar_button_provider();
-  if (!toolbar_button_provider) {
-    return std::nullopt;
-  }
-
-  views::Button* install_icon =
-      toolbar_button_provider->GetPageActionViewInterface(kActionInstallPwa)
-          ->GetIconLabelBubbleViewNotMigrated();
-
-  if (install_icon) {
-    // TODO(crbug.com/40841129): move this to dialog->SetHighlightedElement.
-    return install_icon->AddAnchorHighlight();
-  }
-
-  return std::nullopt;
+  return tab_features->page_action_controller()->AddActivity(kActionInstallPwa);
 }
 
 }  // namespace
@@ -259,7 +232,9 @@ WebAppInstallFlowDialogDelegate::WebAppInstallFlowDialogDelegate(
   CHECK(progress_delay_);
 }
 
-WebAppInstallFlowDialogDelegate::~WebAppInstallFlowDialogDelegate() = default;
+WebAppInstallFlowDialogDelegate::~WebAppInstallFlowDialogDelegate() {
+  MaybeRestoreFocusToInstallPageAction();
+}
 
 bool WebAppInstallFlowDialogDelegate::AdvanceToNextStepOrClose() {
   CHECK(dialog_model());
@@ -368,10 +343,9 @@ bool WebAppInstallFlowDialogDelegate::AdvanceToNextStepOrClose() {
 
 void WebAppInstallFlowDialogDelegate::OnLearnMoreButtonClicked() {
   web_contents()->OpenURL(
-      content::OpenURLParams(
-          GURL(chrome::kInstallDialogFlowLearnMoreURL), content::Referrer(),
-          WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK,
-          /*is_renderer_initiated=*/false),
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(chrome::kInstallDialogFlowLearnMoreURL),
+          WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK),
       base::DoNothing());
 }
 
@@ -601,8 +575,10 @@ void WebAppInstallFlowDialogDelegate::
 // reveal the app bundle, then closes the dialog.
 void WebAppInstallFlowDialogDelegate::OnCancelOrCloseClicked() {
   if (current_step_ == InstallDialogStep::kSuccessful) {
+    tabs::TabInterface* tab =
+        tabs::TabInterface::MaybeGetFromContents(web_contents());
     IntentPickerTabHelper* helper =
-        IntentPickerTabHelper::FromWebContents(web_contents());
+        tab ? IntentPickerTabHelper::From(tab) : nullptr;
     if (helper) {
       helper->MaybeShowIntentPickerIcon();
     }

@@ -89,9 +89,9 @@ bool IsInfobarTypeSupportedInReaderMode(InfobarType infobarType,
     case InfobarType::kInfobarTypeCollaborationGroup:
     case InfobarType::kInfobarTypeCollaborationOutOfDate:
     case InfobarType::kInfobarTypeSaveCvc:
+    case InfobarType::kInfobarTypeContextualCue:
       return IsProactiveSuggestionsFrameworkEnabled();
     case InfobarType::kInfobarTypeAutofillAiSaveEntity:
-    case InfobarType::kInfobarTypeFormsAiPrivateInference:
       // This infobar is not supported in reader mode since forms are not shown
       // in reader mode, so the user shouldn't be able to submit a form.
       return false;
@@ -240,6 +240,7 @@ LocationBarBadgeType LocationBarBadgeTypeFromBadgeType(BadgeType badgeType) {
 
   if (IsVivaldiRunning()) {
     [self teardownReaderModeObserverForWebState:self.webState];
+    self.vivaldiReaderModeStateConsumer = nil;
   } // End Vivaldi
 
   self.consumer = nil;
@@ -408,6 +409,12 @@ LocationBarBadgeType LocationBarBadgeTypeFromBadgeType(BadgeType badgeType) {
   [self updateConsumer];
 }
 
+- (void)setVivaldiReaderModeStateConsumer:
+    (id<VivaldiReaderModeStateConsumer>)consumer {
+  _vivaldiReaderModeStateConsumer = consumer;
+  [self notifyConsumerOfVivaldiReaderModeState];
+}
+
 - (void)setWebState:(web::WebState*)webState {
   if (_webState == webState) {
     return;
@@ -442,6 +449,11 @@ LocationBarBadgeType LocationBarBadgeTypeFromBadgeType(BadgeType badgeType) {
         _webState->GetBrowserState()->IsOffTheRecord();
   }
   [self updateConsumer];
+
+  if (IsVivaldiRunning()) {
+    [self notifyConsumerOfVivaldiReaderModeState];
+  } // End Vivaldi
+
 }
 
 - (InfobarBadgeTabHelper*)badgeTabHelper {
@@ -477,6 +489,10 @@ LocationBarBadgeType LocationBarBadgeTypeFromBadgeType(BadgeType badgeType) {
     displayedBadge = [badges firstObject];
   }
 
+  if (IsVivaldiRunning()) {
+    // Update the consumer with the new badge items.
+    [self.consumer setupWithDisplayedBadge:displayedBadge];
+  } else {
   if (IsLocationBarBadgeMigrationEnabled()) {
     // Update Location Bar Badge with a new badge update.
     if (displayedBadge) {
@@ -491,6 +507,7 @@ LocationBarBadgeType LocationBarBadgeTypeFromBadgeType(BadgeType badgeType) {
     // Update the consumer with the new badge items.
     [self.consumer setupWithDisplayedBadge:displayedBadge];
   }
+  } // End Vivaldi
 }
 
 #pragma mark - BadgeDelegate
@@ -909,9 +926,20 @@ LocationBarBadgeType LocationBarBadgeTypeFromBadgeType(BadgeType badgeType) {
   // Badge visibility is controlled by availability,
   // this just updates badge appearance
   [self updateConsumer];
+  [self notifyConsumerOfVivaldiReaderModeState];
 }
 
 #pragma mark - Reader Mode Observer Management
+
+- (void)notifyConsumerOfVivaldiReaderModeState {
+  BOOL active = NO;
+  if (IsVivaldiRunning() && self.webState) {
+    ReaderModeController* controller =
+        ReaderModeController::FromWebState(self.webState);
+    active = controller && controller->IsReaderModeEnabled();
+  }
+  [self.vivaldiReaderModeStateConsumer updateVivaldiReaderModeActive:active];
+}
 
 - (void)setupReaderModeObserverForWebState:(web::WebState*)webState {
   if (webState) {

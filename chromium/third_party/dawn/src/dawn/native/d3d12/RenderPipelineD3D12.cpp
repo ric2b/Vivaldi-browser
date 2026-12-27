@@ -324,6 +324,17 @@ MaybeError RenderPipeline::InitializeImpl() {
                                                 sizeof(FirstIndexOffset));
     }
 
+    uint32_t dynamicStorageBufferCount = ToBackend(GetLayout())->GetDynamicStorageBufferCount();
+    if (dynamicStorageBufferCount > 0) {
+        uint32_t memberByteSize = dynamicStorageBufferCount * kImmediateElementByteSize;
+
+        mImmediateMask |= GetImmediateBlockBits(
+            offsetof(RenderImmediates, storageBufferDynamicLengths), memberByteSize);
+
+        mImmediateMask |= GetImmediateBlockBits(
+            offsetof(RenderImmediates, storageBufferDynamicOffsets), memberByteSize);
+    }
+
     // Create PipelineLayoutHandle after setup internal immediates.
     DAWN_TRY_ASSIGN(mPipelineLayoutHandle,
                     ToBackend(GetLayout())->GetOrCreatePipelineLayoutHandle(GetImmediateMask()));
@@ -400,7 +411,7 @@ MaybeError RenderPipeline::InitializeImpl() {
     descriptorD3D12.pRootSignature = mPipelineLayoutHandle->GetRootSignature();
 
     // D3D12 logs warnings if any empty input state is used
-    std::array<D3D12_INPUT_ELEMENT_DESC, kMaxVertexAttributes> inputElementDescriptors;
+    std::array<D3D12_INPUT_ELEMENT_DESC, kMaxVertexAttributes> inputElementDescriptors{};
     if (GetAttributeLocationsUsed().any()) {
         descriptorD3D12.InputLayout = ComputeInputLayout(&inputElementDescriptors);
     }

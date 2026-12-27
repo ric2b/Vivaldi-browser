@@ -27,15 +27,12 @@
 <translation id="1588870296199743671">Ldi aseɣwen s...</translation>
 <translation id="159359590073980872">Tuffirt n tugniwin</translation>
 <translation id="1601560923496285236">Snes</translation>
-<translation id="1603914832182249871">(Tunigin tusligt)</translation>
 <translation id="1627276047960621195">Ineglamen n ufaylu</translation>
 <translation id="1682548588986054654">Asfaylu amaynut n tunigin tusligt</translation>
 <translation id="1708338024780164500">(Arurmid)</translation>
-<translation id="1723824996674794290">&amp;Asfaylu amaynut</translation>
 <translation id="1729533290416704613">Isenqad ula d asebter ara d-ibanen mi ara tnadiḍ deg Omnibox.</translation>
 <translation id="174123615272205933">Udmawan</translation>
 <translation id="1744108098763830590">asebter n ugilal</translation>
-<translation id="176587472219019965">&amp;Asfaylu amaynut</translation>
 <translation id="1769104665586091481">Ldi aseɣwen deg &amp;usfaylu amaynut</translation>
 <translation id="1779468444204342338">Adda</translation>
 <translation id="1815083418640426271">Senteḍ am wakken d aḍris aččuran</translation>
@@ -63,7 +60,6 @@
 <translation id="2318143611928805047">Teɣzi n lkaɣeḍ</translation>
 <translation id="2322193970951063277">Iqerra d yiḍarren n usebter</translation>
 <translation id="2326931316514688470">&amp;Smiren asnas</translation>
-<translation id="2327492829706409234">Rmed asnas</translation>
 <translation id="2348176352564285430">Asnas: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Fren akaram n usiɣzef.</translation>
 <translation id="2379281330731083556">Siggez s useqdec n udiwenni n unagraw... <ph name="SHORTCUT_KEY" /></translation>
@@ -76,10 +72,8 @@
 <translation id="2550212893339833758">Takatut n usemmeskel</translation>
 <translation id="2553440850688409052">Ffer azegrir-a</translation>
 <translation id="26224892172169984">Ur sirig ara ismal ad sferken ineggafen</translation>
-<translation id="2678063897982469759">Ales armad</translation>
 <translation id="2721037002783622288">&amp;Nadi deg <ph name="SEARCH_ENGINE" /> ɣef tugna</translation>
 <translation id="2785873697295365461">Ineglamen n ufaylu</translation>
-<translation id="2850541429955027218">Rnu asentel</translation>
 <translation id="2881076733170862447">Mi ara tettekkiḍ ɣef usiɣzef</translation>
 <translation id="2889064240420137087">Ldi aseɣwen s...</translation>
 <translation id="2902127500170292085">Ulac akk taywalt gar useɣzan "<ph name="EXTENSION_NAME" />" d tsaggazt-a. Wali ma yella tasaggazt teqqen, syen ales i tikelt-nniḍen.</translation>
@@ -102,7 +96,6 @@
 <translation id="3222066309010235055">Tiririt tuzwirt: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3241680850019875542">Fren akaram aẓar n usiɣzef i tigin n ukemmus. I uleqqem n usiɣzef, fren daɣen afaylu n tsarut uslig i wallus n useqdec-ines.</translation>
 <translation id="3280237271814976245">Sekles s yisem...</translation>
-<translation id="3285322247471302225">&amp;iccer amaynut</translation>
 <translation id="329838636886466101">Seggem</translation>
 <translation id="33022249435934718">Amsefrk GDI</translation>
 <translation id="3303818374450886607">Tunɣilin</translation>
@@ -128,9 +121,6 @@
 <translation id="383891835335927981">Ula d asebter ur yettwasemɣer neɣ yettwasemẓi</translation>
 <translation id="385051799172605136">Ɣer deffir</translation>
 <translation id="3861977424605124250">Sken deg usekker</translation>
-<translation id="3905761538810670789">Seggem asnas</translation>
-<translation id="3908501907586732282">Rmed asiɣzef</translation>
-<translation id="3927932062596804919">Agi</translation>
 <translation id="3936390757709632190">&amp;Ldi ameslaw deg yiccer amaynut</translation>
 <translation id="3948116654032448504">&amp;Nadi deg <ph name="SEARCH_ENGINE" /> ɣef tugna</translation>
 <translation id="3979395879372752341">Yettwarna usiɣzf amaynut (<ph name="EXTENSION_NAME" />)</translation>
@@ -144,7 +134,6 @@
 <translation id="4100839878934973028">Ahil-nniḍen ɣef uselkim-inek·inem yerna asnas i izemren ad ibeddel abrid n umahel n Vivaldi.</translation>
 <translation id="4109898769411476438">Mdel iminig send akter</translation>
 <translation id="4131410914670010031">Aberkan d umellal</translation>
-<translation id="4200983522494130825">&amp;iccer amaynut</translation>
 <translation id="4225397296022057997">Deg yismal akk</translation>
 <translation id="4256316378292851214">Sek&amp;les tavidyut am...</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" />Kaṭ (<ph name="NUM_KILOBYTES_LIVE" />Kaṭ usrid)</translation>
@@ -172,7 +161,6 @@
 <translation id="4988526792673242964">Isebtar</translation>
 <translation id="49896407730300355">Tuzzya m&amp;galusrig</translation>
 <translation id="4989966318180235467">Sweḍ &amp;asebter n ugdil</translation>
-<translation id="5027562294707732951">Rnu asiɣzef</translation>
 <translation id="5039804452771397117">Sireg</translation>
 <translation id="5057110919553308744">Mi ara tettekkiḍ ɣef usiɣzef</translation>
 <translation id="5063480226653192405">Aseqdec</translation>
@@ -193,7 +181,6 @@
 <translation id="5425042808445046667">Kemmel asader</translation>
 <translation id="5427459444770871191">Tuzzya &amp;tusrigt</translation>
 <translation id="5431318178759467895">Ini</translation>
-<translation id="5485102783864353244">Rnu asnas</translation>
 <translation id="5486561344817861625">Serwes allus n usenker n yiminig</translation>
 <translation id="5509693895992845810">Sekl&amp;es s yisem...</translation>
 <translation id="5542132724887566711">Amaɣnu</translation>
@@ -253,7 +240,6 @@
 <translation id="6900284862687837908">Asnas n ugilal: <ph name="BACKGROUND_APP_URL" /></translation>
 <translation id="6945221475159498467">Fren</translation>
 <translation id="6955446738988643816">Sweḍ asfaylu udhim</translation>
-<translation id="6970856801391541997">Siggez isebtar ufrinen</translation>
 <translation id="6991665348624301627">Fren aserken</translation>
 <translation id="7005848115657603926">Tagrumma n yisebtar mačči d tameɣtut, seqdec <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Tama n wadda</translation>
@@ -341,6 +327,5 @@ Afaylu n tsarut: <ph name="KEY_FILE" />
 <translation id="916607977885256133">Tugna deg tugna</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" yettwarna</translation>
 <translation id="9218430445555521422">Sbadu d amezwer</translation>
-<translation id="93766956588638423">Seggem asiɣzef</translation>
 <translation id="998747458861718449">S&amp;weḍ</translation>
 </translationbundle>

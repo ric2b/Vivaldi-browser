@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/dictation/connector_component_extension.h"
@@ -15,6 +16,7 @@
 #include "chrome/browser/dictation/logging.h"
 #include "chrome/browser/dictation/metrics.h"
 #include "chrome/browser/dictation/onboarding_manager.h"
+#include "chrome/browser/dictation/reviewing_page_status_ui_controller.h"
 #include "chrome/browser/dictation/session_controller.h"
 #include "chrome/browser/dictation/session_controller_delegate.h"
 #include "chrome/browser/dictation/target.h"
@@ -58,6 +60,13 @@ class DictationKeyedService : public KeyedService,
   std::unique_ptr<SessionUi> CreateUi(
       SessionController& controller) const override;
   void EndSession() override;
+
+  // Returns true if the reviewing page status UI should be shown, and consumes
+  // the show state (starting the 60-minute cooldown for the active document).
+  bool ConsumeShowReviewingPageStatus() const;
+
+  // Enables or disables reviewing page status for testing.
+  void SetReviewingPageStatusEnabledForTesting(bool enabled);
 
   // Called when onboarding is completed. Starts a new session from the given
   // target. It's the caller's responsibility to ensure this is never called
@@ -113,6 +122,15 @@ class DictationKeyedService : public KeyedService,
   DictationLogBuffer& log_buffer() { return log_buffer_; }
   const DictationLogBuffer& log_buffer() const { return log_buffer_; }
 
+  // Registers a callback invoked whenever the tab displaying the Dictation
+  // session UI changes. The callback is invoked immediately upon registration
+  // with the current session tab (or nullptr).
+  base::CallbackListSubscription AddDictationTabChangedCallback(
+      base::RepeatingCallback<void(tabs::TabInterface*)> callback);
+
+  // Returns the tab currently displaying the Dictation session UI
+  tabs::TabInterface* GetActiveDictationTab() const;
+
  private:
   // Starts a new session from the given target. It's the caller's
   // responsibility to ensure this never called while an existing session in
@@ -142,6 +160,8 @@ class DictationKeyedService : public KeyedService,
 
   DictationLogBuffer log_buffer_;
 
+  ReviewingPageStatusUiController reviewing_page_status_ui_controller_;
+
   std::unique_ptr<LocalHotkeyManager> local_hotkey_manager_;
 
   struct SessionState {
@@ -152,6 +172,9 @@ class DictationKeyedService : public KeyedService,
     base::WeakPtr<tabs::TabInterface> tab_;
   };
   std::optional<SessionState> session_;
+
+  base::RepeatingCallbackList<void(tabs::TabInterface*)>
+      dictation_tab_changed_callbacks_;
 };
 
 }  // namespace dictation

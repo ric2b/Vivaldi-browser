@@ -3,149 +3,139 @@
 #ifndef COMPONENTS_AD_BLOCKER_PUBLIC_CORE_ADBLOCK_TYPES_H_
 #define COMPONENTS_AD_BLOCKER_PUBLIC_CORE_ADBLOCK_TYPES_H_
 
-#include <map>
 #include <optional>
-#include <string>
-#include <variant>
-#include <vector>
 
 #include "base/containers/enum_array.h"
-#include "base/files/file_path.h"
+#include "base/containers/enum_set.h"
 #include "base/time/time.h"
-#include "base/uuid.h"
 #include "url/gurl.h"
 
 namespace adblock_filter {
 
-enum class PresetKind {
-  kAds = 0,
-  kTracking,
-  kPartners,
-  kOther,
-  kAnnoyances,
-  kCookieNotices,
-  kRegional,
-};
-
+// Information extracted by the parser in addition to the rules themselves.
+// These include information about the number of rules parsed and metadata from
+// the adblock file comments.
 struct ParsedMetadata {
   // Used in unit tests.
   bool operator==(const ParsedMetadata& other) const;
 
+  // For sources that we mirror (normally all preset sources), the URL from
+  // which it was mirrored.
+  std::optional<GURL> mirrored_from;
+
+  // URL pointing to the original website for this list.
   std::optional<GURL> homepage;
-  std::optional<std::string> title;
+
+  // How often the list is refreshed, in hours.
   std::optional<base::TimeDelta> expires;
+
+  // URL pointing to licensing info for the list.
   std::optional<GURL> license;
-  std::optional<GURL> redirect;
+
+  // Version number of the list.
   std::optional<int64_t> version;
 
+  // The number of entries in the file that resulted in a rule being compiled.
   int valid_rules = 0;
+
+  // The number of entries in the file that resolved to valid rules that either
+  // didn't make sense or are not supported at this time.
   int unsupported_rules = 0;
+
+  // The number of entries in the file that resolved to valid rules that could
+  // not be parsed to a rule or were explicitly against the spec.
   int invalid_rules = 0;
 };
 
-enum class RuleGroup {
-  kTrackingRules = 0,
-  kAdBlockingRules,
-
-  kFirst = kTrackingRules,
-  kLast = kAdBlockingRules,
-};
-
-template <typename T>
-using RuleGroupArray =
-    base::EnumArray<T, RuleGroup, RuleGroup::kFirst, RuleGroup::kLast>;
-
-enum class DownloadResult {
-  kSuccess = 0,
-  kDownloadFailed,
-  kReplaceFailed,
-
-  kFirst = kSuccess,
-  kLast = kReplaceFailed,
-};
-
-enum class ReadResult {
-  kSuccess = 0,
-  kFileNotFound,
-  kFileReadError,
-  kFileUnsupported,
-  kFailedSavingParsedRules,
-
-  kFirst = kSuccess,
-  kLast = kFailedSavingParsedRules
-};
-
+// This is a collection of tweaks used when parsing the rules froma given
+// source. They should be customizable from the UI.
 struct RuleSourceSettings {
+  // If false, any present abp snippet rules will be ignored.
   bool allow_abp_snippets = false;
+
+  // If true, any rule that looks like just a host name will be converted to
+  // match only the host part of the url.
   bool naked_hostname_is_pure_host = true;
+
+  // If true, any allow rule using the document type will cause all resources
+  // loaded by matching documents to be allowed (ABP behavior).
   bool use_whole_document_allow = true;
-  bool allow_attribution_tracker_rules = false;
+
+  //  true, rules that match on just the hostname of the url, including rules in
+  //  hosts file format will block the whole document if strict blocking is
+  //  enabled.
   bool pure_host_is_document_block = true;
 };
 
-class RuleSourceCore {
- public:
-  using SourceLocation = std::variant<GURL, base::FilePath>;
-  static std::optional<RuleSourceCore> FromUrl(GURL url);
-  static std::optional<RuleSourceCore> FromFile(base::FilePath file);
-
-  virtual ~RuleSourceCore();
-  RuleSourceCore(const RuleSourceCore&);
-  RuleSourceCore& operator=(const RuleSourceCore&);
-  RuleSourceCore(RuleSourceCore&&);
-  RuleSourceCore& operator=(RuleSourceCore&&);
-
-  const SourceLocation& source_location() const { return source_location_; }
-  std::string GetPrintableSourceLocation() const;
-  const RuleSourceSettings& settings() const { return settings_; }
-  void set_settings(RuleSourceSettings settings) { settings_ = settings; }
-  uint32_t id() const { return id_; }
-
- private:
-  explicit RuleSourceCore(GURL source_url);
-  explicit RuleSourceCore(base::FilePath source_file);
-  uint32_t id_;
-  std::variant<GURL, base::FilePath> source_location_;
-  RuleSourceSettings settings_;
+// BLocking categories represent either adblocking levels or separate features
+// using the adblocker engine. Rule sources can be enabled or disabled for each
+// blocking category and other features can be configured per category. Each
+// domain can be assigned a set of blocking categories from wich rule sources
+// apply. It's up to the UI to ensure that categories that represent blocking
+// levels are not used at the same time for a given domain.
+// GENERATED_JAVA_ENUM_PACKAGE: org.vivaldi.browser.adblock
+enum class BlockingCategory {
+  kFirst = 0,
+  kSecurityFirst = kFirst,
+  kSecurity = kSecurityFirst,
+  kSecurityLast = kSecurity,
+  kInternalFirst,
+  kInternal = kInternalFirst,
+  kInternalLast = kInternal,
+  kAdBlockingFirst,
+  kAdBlocking1 = kAdBlockingFirst,
+  kAdBlocking2,
+  kAdBlocking3,
+  kAdBlocking4,
+  kAdBlocking5,
+  kAdBlocking6,
+  kAdBlocking7,
+  kAdBlocking8,
+  kAdBlocking9,
+  kAdBlocking10,
+  kAdBlocking11,
+  kAdBlocking12,
+  kAdBlocking13,
+  kAdBlockingLast = kAdBlocking13,
+  kLast = kAdBlockingLast,
 };
 
-struct KnownRuleSource {
-  explicit KnownRuleSource(RuleSourceCore core);
-  ~KnownRuleSource();
-  KnownRuleSource(const KnownRuleSource&);
-  KnownRuleSource& operator=(const KnownRuleSource&);
-  KnownRuleSource(KnownRuleSource&&);
-  KnownRuleSource& operator=(KnownRuleSource&&);
+using BlockingCategories = base::EnumSet<BlockingCategory,
+                                         BlockingCategory::kFirst,
+                                         BlockingCategory::kLast>;
 
-  RuleSourceCore core;
-  bool removable = true;
-  base::Uuid preset_id;
-  std::optional<PresetKind> preset_kind;
+template <typename T>
+using BlockingCategoryArray = base::EnumArray<T,
+                                              BlockingCategory,
+                                              BlockingCategory::kFirst,
+                                              BlockingCategory::kLast>;
+
+// A group of BlockingCategories. In general, only one blocking category should
+// be selected per group.
+// GENERATED_JAVA_ENUM_PACKAGE: org.vivaldi.browser.adblock
+enum class CategoryGroup {
+  kFirst,
+  kSecurity = kFirst,
+  kInternal,
+  kAdBlocking,
+  kLast = kAdBlocking
 };
 
-using KnownRuleSources = std::map<uint32_t, KnownRuleSource>;
+template <typename T>
+using CategoryGroupArray = base::
+    EnumArray<T, CategoryGroup, CategoryGroup::kFirst, CategoryGroup::kLast>;
 
-// Rule-sources are the rule-sources that are currently actively in use
-// by the adblock engine.
-struct ActiveRuleSource {
-  explicit ActiveRuleSource(RuleSourceCore core);
-  ~ActiveRuleSource();
-  ActiveRuleSource(const ActiveRuleSource&);
-  ActiveRuleSource& operator=(const ActiveRuleSource&);
+// This represent a category selection among the categories of a group. It is a
+// nullopt if no category is selected, which effectively disables the group.
+// This is wrapped in a struct to facilitate type conversion on Android.
+struct SelectedCategory {
+  bool operator==(const SelectedCategory&) const = default;
 
-  RuleSourceCore core;
-  std::string rules_list_checksum;
-  // These are pulled directly from the rules file with minimal validation.
-  ParsedMetadata parsed_metadata;
-  base::Time last_update;
-  base::Time next_fetch;
-  bool is_fetching = false;
-  std::optional<DownloadResult> last_download_result;
-  std::optional<ReadResult> last_read_result;
+  std::optional<BlockingCategory> blocking_category;
 };
 
-// Usually, we'll want to manipulate lists of rule sources.
-using ActiveRuleSources = std::vector<ActiveRuleSource>;
+// The list of selection for each group
+using SelectedCategories = CategoryGroupArray<SelectedCategory>;
+
 }  // namespace adblock_filter
-
 #endif  // COMPONENTS_AD_BLOCKER_PUBLIC_CORE_ADBLOCK_TYPES_H_

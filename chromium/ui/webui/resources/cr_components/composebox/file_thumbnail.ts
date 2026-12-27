@@ -12,10 +12,14 @@ import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 
+import {getLoadTimeBoolean} from './common.js';
 import type {ComposeboxFile} from './common.js';
 import {ContextUploadStatus, InputType} from './composebox_query.mojom-webui.js';
 import {getCss} from './file_thumbnail.css.js';
 import {getHtml} from './file_thumbnail.html.js';
+
+const SUPPORTED_VIDEO_EXTENSIONS =
+    new Set(['mp4', 'webm', 'ogg', 'mov', 'm4v']);
 
 export interface ComposeboxFileThumbnailElement {
   $: {
@@ -41,6 +45,11 @@ export class ComposeboxFileThumbnailElement extends CrLitElement {
   static override get properties() {
     return {
       file: {type: Object},
+      isAndroid_: {
+        type: Boolean,
+        reflect: true,
+        attribute: 'is-android',
+      },
       isUploading_: {
         type: Boolean,
         reflect: true,
@@ -75,6 +84,9 @@ export class ComposeboxFileThumbnailElement extends CrLitElement {
   protected accessor tabFaviconChipsToCoinsEnabled_: boolean =
       loadTimeData.getBoolean('tabFaviconChipsToCoinsEnabled');
 
+  protected accessor isAndroid_: boolean =
+      getLoadTimeBoolean('isAndroid', false);
+
   protected accessor isUploading_: boolean = false;
 
   protected shouldUsePdfIcon_(): boolean {
@@ -87,6 +99,31 @@ export class ComposeboxFileThumbnailElement extends CrLitElement {
         this.file?.type &&
         (this.file.type.startsWith('video/') ||
          this.file.type.includes('video')));
+  }
+
+  protected isImage_(): boolean {
+    return Boolean(
+        this.file?.type &&
+        (this.file.type.startsWith('image/') ||
+         this.file.type.includes('image')));
+  }
+
+  protected isSupportedVideo_(): boolean {
+    if (!this.isVideo_() || !this.file?.name) {
+      return false;
+    }
+    const dotIndex = this.file.name.lastIndexOf('.');
+    if (dotIndex === -1) {
+      return false;
+    }
+    const extension = this.file.name.slice(dotIndex + 1).toLowerCase();
+    return SUPPORTED_VIDEO_EXTENSIONS.has(extension);
+  }
+
+  protected hasVisualThumbnail_(): boolean {
+    return this.isImage_() ||
+        Boolean(this.file?.dataUrl || this.file?.thumbnailUrl) ||
+        Boolean(this.isSupportedVideo_() && this.file?.objectUrl);
   }
 
   override willUpdate(changedProperties: PropertyValues<this>) {
@@ -145,6 +182,43 @@ export class ComposeboxFileThumbnailElement extends CrLitElement {
     const link = new URL(this.file.url);
     const host = link.host.replace(/^www\./, '');
     return (host + link.pathname).replace(/\/$/, '');
+  }
+
+  /**
+   * Formats filenames longer than `MAX_DISPLAY_LENGTH` by inserting an ellipsis
+   * (`...`) in the middle of the base filename so that short extensions
+   * (e.g. `.pdf`, `.docx`) are preserved at the end of the string.
+   *
+   * For files without an extension or with long extensions (e.g. `.gitignore`),
+   * the original filename is returned untouched to rely on CSS truncation.
+   */
+  protected getFormattedFileName_(): string {
+    const MAX_DISPLAY_LENGTH = 18;
+    const MAX_EXTENSION_LENGTH = 5;
+    const ELLIPSIS = '...';
+
+    const name = this.file?.name || '';
+    if (name.length <= MAX_DISPLAY_LENGTH) {
+      return name;
+    }
+
+    const dotIndex = name.lastIndexOf('.');
+    if (dotIndex === -1 || dotIndex === 0) {
+      return name;
+    }
+
+    const extension = name.slice(dotIndex);
+    if (extension.length > MAX_EXTENSION_LENGTH) {
+      return name;
+    }
+
+    const baseName = name.slice(0, dotIndex);
+    const availableCharsForBase =
+        MAX_DISPLAY_LENGTH - ELLIPSIS.length - extension.length;
+    const startChars = Math.ceil(availableCharsForBase / 2);
+    const endChars = Math.floor(availableCharsForBase / 2);
+    return `${baseName.slice(0, startChars)}${ELLIPSIS}${
+        baseName.slice(-endChars)}${extension}`;
   }
 }
 

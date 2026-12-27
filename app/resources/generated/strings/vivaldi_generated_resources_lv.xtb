@@ -5,18 +5,16 @@
 <translation id="1165039591588034296">Kļūda</translation>
 <translation id="1244303850296295656">Paplašinājuma kļūda</translation>
 <translation id="1588438908519853928">Parasts</translation>
+<translation id="1723824996674794290">Jauns logs</translation>
 <translation id="1729533290416704613">Tas nosaka arī to, kāda lapa tiks rādīta, kad meklēsiet, izmantojot universālo lodziņu.</translation>
 <translation id="2087822576218954668">Drukāšana: <ph name="PRINT_NAME" /></translation>
 <translation id="2177950615300672361">Inkognito režīma cilne: <ph name="TAB_NAME" /></translation>
 <translation id="2282146716419988068">GPU process</translation>
 <translation id="2301382460326681002">Paplašinājuma saknes direktorijs nav derīgs.</translation>
-<translation id="2327492829706409234">Iespējot lietotni</translation>
 <translation id="2348176352564285430">Lietotne: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Atlasiet paplašinājuma direktoriju.</translation>
 <translation id="2439110203301358333">Cita datorā instalēta programma ir izraisījusi tāda paplašinājuma pievienošanu, kas var ietekmēt pārlūkprogrammas Vivaldi darbību.</translation>
 <translation id="2445081178310039857">Nepieciešams paplašinājuma saknes direktorijs.</translation>
-<translation id="2678063897982469759">Atkārtoti iespējot</translation>
-<translation id="2850541429955027218">Pievienot motīvu</translation>
 <translation id="2932883381142163287">Ziņot par ļaunprātīgu izmantošanu</translation>
 <translation id="2941112035454246133">Zema</translation>
 <translation id="3080207940057008665">Cita datorā instalēta programma ir izraisījusi tāda motīva pievienošanu, kas var ietekmēt pārlūkprogrammas Vivaldi darbību.</translation>
@@ -26,26 +24,21 @@
 <translation id="3378572629723696641">Iespējams, šis paplašinājums ir bojāts.</translation>
 <translation id="3678156199662914018">Paplašinājums: <ph name="EXTENSION_NAME" /></translation>
 <translation id="383891835335927981">Nevienā vietnē nav veikta tālummaiņa</translation>
-<translation id="3905761538810670789">Lietotnes labošana</translation>
-<translation id="3908501907586732282">Iespējot paplašinājumu</translation>
-<translation id="3927932062596804919">Neatļaut</translation>
 <translation id="3979395879372752341">Ir pievienots jauns paplašinājums (<ph name="EXTENSION_NAME" />)</translation>
 <translation id="4021279097213088397">—</translation>
 <translation id="4087089424473531098">Izveidots paplašinājums:
 
 <ph name="EXTENSION_FILE" /></translation>
 <translation id="4100839878934973028">Cita datorā instalēta programma ir izraisījusi tādas lietotnes pievienošanu, kas var ietekmēt pārlūkprogrammas Vivaldi darbību.</translation>
+<translation id="4200983522494130825">Jauna cilne</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" /> KB (<ph name="NUM_KILOBYTES_LIVE" /> KB tiešsaistē)</translation>
 <translation id="4384652540891215547">Aktivizēt paplašinājumu</translation>
 <translation id="4595560905247879544">Lietotnes un paplašinājumus var pārveidot tikai pārvaldnieks (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Paplašinājums ir mainījis lapu, kas tiek parādīta, atverot jaunu cilni.</translation>
 <translation id="488785315393301722">Rādīt detaļas</translation>
-<translation id="5027562294707732951">Pievienot paplašinājumu</translation>
-<translation id="5039804452771397117">Atļaut</translation>
 <translation id="5233231016133573565">Procesa ID</translation>
 <translation id="52912272896845572">Privātās atslēgas fails ir nederīgs.</translation>
 <translation id="5362741141255528695">Atlasiet privātās atslēgas failu.</translation>
-<translation id="5485102783864353244">Pievienot lietotni</translation>
 <translation id="5542132724887566711">Profils</translation>
 <translation id="5556459405103347317">Pārlādēt</translation>
 <translation id="5575473780076478375">Inkognito paplašinājums: <ph name="EXTENSION_NAME" /></translation>
@@ -87,6 +80,5 @@ Glabājiet atslēgas failu drošā vietā. Tas būs vajadzīgs, lai izveidotu ja
 <translation id="8916476537757519021">Inkognito apakšrāmis: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8962083179518285172">Slēpt detaļas</translation>
 <translation id="9215293857209265904">Ir pievienots paplašinājums <ph name="EXTENSION_NAME" /></translation>
-<translation id="93766956588638423">Labot paplašinājumu</translation>
 <translation id="998747458861718449">Pārbaudīt</translation>
 </translationbundle>

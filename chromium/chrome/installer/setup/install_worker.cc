@@ -53,6 +53,7 @@
 #include "chrome/installer/setup/setup_constants.h"
 #include "chrome/installer/setup/setup_util.h"
 #include "chrome/installer/setup/update_active_setup_version_work_item.h"
+#include "chrome/installer/setup/wof_compression.h"
 #include "chrome/installer/util/app_command.h"
 #include "chrome/installer/util/callback_work_item.h"
 #include "chrome/installer/util/conditional_work_item.h"
@@ -128,7 +129,8 @@ void AddElevationServiceWorkItems(const base::FilePath& elevation_service_path,
       SERVICE_DEMAND_START, base::CommandLine(elevation_service_path),
       base::CommandLine(base::CommandLine::NO_PROGRAM),
       install_static::GetClientStateKeyPath(),
-      {install_static::GetElevatorClsid()}, {install_static::GetElevatorIid()});
+      {install_static::GetElevatorClsid()}, {install_static::GetElevatorIid()},
+      install_static::GetOldElevatorIids());
   list->AddWorkItem(install_service_work_item);
 }
 
@@ -290,20 +292,24 @@ void AddChromeWorkItems(const InstallParams& install_params,
     delete_old_archive_work_item->set_rollback_enabled(false);
   }
 
-  // Move the version directory into place. Note that we pass true for
-  // check_duplicates to avoid failing on in-use repair runs if the
-  // current_version is the same as the new_version.
+  // Move the version directory into place. Unconditionally check for duplicates
+  // to avoid failing on in-use repair runs or overinstall retries if the
+  // version directory already exists.
   const base::FilePath target_version_dir =
       target_path.AppendASCII(new_version.GetString());
-  bool check_for_duplicates =
-      (current_version.IsValid() && current_version == new_version);
   // Allow items in `src_path` to be left behind. It is in a temporary directory
   // that will eventually be cleaned up.
   install_list->AddMoveTreeWorkItem(
       src_path.AppendASCII(new_version.GetString()), target_version_dir,
       temp_path,
-      WorkItem::MoveTreeOptions{.check_for_duplicates = check_for_duplicates,
+      WorkItem::MoveTreeOptions{.check_for_duplicates = true,
                                 .lenient_deletion = true});
+
+  // Compress the locale packs now that they are in their final location.
+  // Copying a WOF compressed file expands it, and the move above falls back to
+  // a copy when the destination is on another volume or the move loses a race,
+  // so this cannot be done any earlier.
+  AddWofCompressionWorkItems(target_version_dir, install_list);
 
   // Copy installer in install directory.
   AddInstallerCopyTasks(install_params, install_list);
@@ -405,7 +411,8 @@ void AddTracingServiceWorkItems(const InstallationState& original_state,
       SERVICE_DEMAND_START, base::CommandLine(tracing_service_path),
       base::CommandLine(base::CommandLine::NO_PROGRAM),
       install_static::GetClientStateKeyPath(), std::vector<GUID>{clsid},
-      std::vector<GUID>{install_static::GetTracingServiceIid()});
+      std::vector<GUID>{install_static::GetTracingServiceIid()},
+      install_static::GetOldTracingServiceIids());
 
   if (install_service) {
     install_service_work_item->set_best_effort(true);
@@ -548,6 +555,37 @@ void AddPlatformExperienceHelperWorkItems(const InstallerState& installer_state,
   install_peh_cmd.AppendSwitch(installer::switches::kSystemLevel);
 
   AppCommand cmd(kCmdInstallPEH, install_peh_cmd.GetCommandLineString());
+  cmd.AddCreateAppCommandWorkItems(installer_state.root_key(), install_list);
+}
+
+// Adds work items to add the "install-component" command to Chrome's
+// version key. This method is a no-op if this is anything other than
+// system-level Chrome. The command is used to securely verify and copy a
+// component library to the system Chrome installation directory.
+//
+// The registered command line template is:
+//   "...\setup.exe" --install-component=%1 --system-level --verbose-logging
+//
+// "%1" is not manually quoted because Google Update's AppCommandRunner parses
+// the template into tokens and automatically quotes the substituted
+// parameter if it contains spaces or special characters, preventing argument
+// injection and path truncation without double-escaping.
+void AddInstallComponentWorkItems(const InstallerState& installer_state,
+                                  const base::FilePath& setup_path,
+                                  WorkItemList* install_list) {
+  if (!installer_state.system_install()) {
+    return;
+  }
+
+  base::CommandLine cmd_line(setup_path);
+  cmd_line.AppendSwitchASCII(switches::kInstallComponent, "%1");
+  cmd_line.AppendSwitch(switches::kSystemLevel);
+  cmd_line.AppendSwitch(switches::kVerboseLogging);
+  InstallUtil::AppendModeAndChannelSwitches(&cmd_line);
+
+  AppCommand cmd(kCmdInstallComponent,
+                 cmd_line.GetCommandLineStringWithUnsafeInsertSequences());
+  cmd.set_is_web_accessible(true);
   cmd.AddCreateAppCommandWorkItems(installer_state.root_key(), install_list);
 }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
@@ -837,12 +875,6 @@ bool AppendPostInstallTasks(const InstallParams& install_params,
     AppCommand(installer::kCmdRenameChromeExe,
                product_rename_cmd.GetCommandLineString())
         .AddCreateAppCommandWorkItems(root, in_use_update_work_items.get());
-    // Some clients in Chrome 110 look for an alternate rename command id. Write
-    // that one as well so those can find it and be able to finish updating.
-    // TODO(floresa): Remove all uses of the alternate id in Chrome 111.
-    AppCommand(installer::kCmdAlternateRenameChromeExe,
-               product_rename_cmd.GetCommandLineString())
-        .AddCreateAppCommandWorkItems(root, in_use_update_work_items.get());
 
     if (!installer_state.system_install()) {
       // Chrome versions prior to 110.0.5435.0 still look for the User rename
@@ -885,8 +917,6 @@ bool AppendPostInstallTasks(const InstallParams& install_params,
         root, clients_key, KEY_WOW64_32KEY,
         google_update::kRegCriticalVersionField);
     AppCommand(installer::kCmdRenameChromeExe, {})
-        .AddDeleteAppCommandWorkItems(root, regular_update_work_items.get());
-    AppCommand(installer::kCmdAlternateRenameChromeExe, {})
         .AddDeleteAppCommandWorkItems(root, regular_update_work_items.get());
 
     if (!installer_state.system_install()) {
@@ -1015,7 +1045,7 @@ void AddInstallWorkItems(const InstallParams& install_params,
                                     install_list);
   AddPlatformExperienceHelperWorkItems(installer_state, new_version,
                                        install_list);
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
   AddFirewallRulesWorkItems(installer_state, !current_version.IsValid(),
                             install_list);
 
@@ -1326,6 +1356,10 @@ void AddFinalizeUpdateWorkItems(const InstallationState& original_state,
               : client_state_key,
           KEY_WOW64_32KEY, L"experiment_labels")
       ->set_best_effort(true);
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  AddInstallComponentWorkItems(installer_state, setup_path, list);
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 }
 
 }  // namespace installer

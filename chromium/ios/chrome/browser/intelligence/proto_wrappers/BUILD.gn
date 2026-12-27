@@ -165,7 +165,6 @@ source_set("ios_smart_tab_grouping_proto_wrapper") {
     "//components/optimization_guide/proto:optimization_guide_proto_gen",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/intelligence/persist_tab_context/model",
-    "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/web/public",
   ]
@@ -192,7 +191,6 @@ source_set("utils") {
     "//components/autofill/core/common",
     "//components/autofill/ios/browser:util",
     "//ios/chrome/browser/intelligence/features",
-    "//ios/chrome/browser/shared/model/utils",
     "//ios/web/public",
     "//url",
   ]
@@ -270,6 +268,7 @@ source_set("unit_tests") {
     "//ios/web/public/test",
     "//ios/web/public/test:javascript_test",
     "//ios/web/public/test/fakes",
+    "//ios/web/public/ui",
     "//net:test_support",
     "//testing/gtest",
     "//url",
@@ -320,7 +319,6 @@ source_set("eg2_tests") {
   deps = [
     ":eg_test_support+eg2",
     "//components/optimization_guide/proto:optimization_guide_proto",
-    "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/test/earl_grey:eg_test_support+eg2",
     "//ios/testing/earl_grey:eg_test_support+eg2",
     "//net:test_support",

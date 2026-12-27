@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="sw">
-<translation id="1035560095760914532">Weka Chrome katika sehemu ya chini ili uifikie wakati wowote</translation>
 <translation id="1076643793026027628">Chrome hufungua kiotomatiki viungo vya Faraghani vya YouTube katika hali ya Faraghani.</translation>
 <translation id="1081114897601629648">Manenosiri yafuatayo hayakuhamishiwa kwenye Kidhibiti cha Manenosiri cha Google, kwa sababu hayatimizi masharti.</translation>
 <translation id="1086486568852410168">Tafuta ukitumia Lenzi ya Google</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Kutoka Chrome</translation>
 <translation id="124228879633599436">Toleo lako la Chrome limepitwa na wakati. Lisasishe ili uimarishe usalama.</translation>
 <translation id="1258531953614971819">Kidokezo cha Chrome: Hamishia Chrome kwenye skrini yako ya kwanza</translation>
+<translation id="1333577334443425318">Fanya Chrome iwe kivinjari chaguomsingi ili uache kunakili viungo kutoka kwenye programu nyingine.</translation>
 <translation id="1333745675627230582">Cheza Mchezo wa Dinosau wa Chrome</translation>
 <translation id="1343830902827845050">Ingia katika Chrome</translation>
 <translation id="1352919863522755794">Kidhibiti cha Manenosiri cha Google hakikuweza kukagua manenosiri yako. Jaribu kuangalia muunganisho wako wa Intaneti.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Weka Chrome iwe kivinjari chaguomsingi cha kusawazisha vichupo, manenosiri na maelezo yako ya malipo kwenye vifaa vyako vyote</translation>
 <translation id="1504372625950710826">Chrome imeshindwa kukagua kama kuna masasisho. Jaribu kuangalia muunganisho wako wa Intaneti.</translation>
 <translation id="1516692594929310090">Hufungua Gridi ya Kichupo cha Chrome.</translation>
-<translation id="152319127067424683">Fikia Chrome kwa haraka zaidi katika Sehemu ya kupachika kwenye iPhone yako.</translation>
 <translation id="1526327845902180576">Inapokuwa imewashwa:
 <ph name="BEGIN_INDENT" />  • Saidia kuboresha Chrome kwa ajili ya watu wanaoitumia kama wewe unavyoitumia.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Mambo ya kuzingatia:
 <translation id="1554731936187952550">Una ulinzi thabiti zaidi wa Chrome dhidi ya tovuti hatari</translation>
 <translation id="155816064895200734">Ifanye Chrome iwe kivinjari chaguomsingi</translation>
 <translation id="1580570086594302477">Hufungua Kichupo kipya cha faragha cha Chrome.</translation>
+<translation id="1605168141396675642">Epuka usumbufu wa kunakili. Fungua viungo moja kwa moja kwenye Chrome.</translation>
 <translation id="1646463005043273333">Hufungua Mipangilio ya Chrome ili uifanye Chrome iwe kivinjari chaguomsingi.</translation>
+<translation id="1665695109862533986">Weka Chrome iwe kivinjari chako chaguomsingi ili ufungue viungo kwa kugusa mara moja</translation>
+<translation id="1668930590094369898">Tumia Chrome kwa Chaguomsingi</translation>
 <translation id="1670609221633730681">Kidokezo cha Chrome: Chagua nafasi ya sehemu ya anwani yako</translation>
 <translation id="1683863426423719967">Ili upokee Vikumbusho vya Vichupo kutoka Chrome, washa arifa katika Mipangilio yako ya iOS.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Hifadhi Manenosiri Yako katika Chrome</translation>
 <translation id="1790080846677398234">Huweka URL zinazowekwa kwenye alamisho zako katika Chrome.</translation>
 <translation id="1799920918471566157">Vidokezo vya Chrome</translation>
+<translation id="1802420021606590788">Chrome huchakata URL na majina ya kurasa katika sehemu ya faragha kwenye wingu</translation>
 <translation id="1830634592642484976">Anwani hii kwa sasa imehifadhiwa kwenye Chrome. Ili uitumie kwenye bidhaa za Google, ihifadhi kwenye Akaunti yako ya Google, <ph name="USER_EMAIL" />.</translation>
 <translation id="1891812034154776216">Ficha Vichupo vya faragha ulivyofungua unapoondoka kwenye Chrome</translation>
 <translation id="1894434821386148799">Unaweza kupata mipangilio ya Chrome na zaidi hapa</translation>
@@ -56,6 +59,7 @@ Mambo ya kuzingatia:
 <translation id="1973910962341002002">Kwenye mipangilio ya "<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />", washa "Chrome"</translation>
 <translation id="1984705450038014246">Sawazisha data yako kwenye Chrome</translation>
 <translation id="1987779152850321833">Kamilisha vitendo hivi vilivyopendekezwa hapa chini ili unufaike zaidi na Chrome.</translation>
+<translation id="2049569996960148258">Ficha Tumia Chrome kwa Chaguomsingi</translation>
 <translation id="2055826352861631739">Kutumia Chrome kwa chaguomsingi kwenye iPad</translation>
 <translation id="2056123005618757196">Fanya mengi zaidi kwa kutumia Google Chrome ambayo ni rahisi, salama na yenye kasi zaidi.</translation>
 <translation id="2120238739383482109">Hufungua alamisho za Chrome.</translation>
@@ -64,7 +68,6 @@ Mambo ya kuzingatia:
 <translation id="2212318912894837281">Weka kauli ya siri ili uhifadhi nenosiri hili na upate data ya Chrome kwenye vifaa vyako vyote</translation>
 <translation id="2213327331203157297">Ili uzime Hali ya Kufunga katika Chrome, izime kwenye iPhone yako.</translation>
 <translation id="2242467532204595597">Tumia Chrome wakati wowote unapogusa viungo kwenye ujumbe, hati na programu zingine.</translation>
-<translation id="2256384876478573507">Fungua Chrome haraka zaidi ukiwa tayari kuvinjari kwenye iPhone yako.</translation>
 <translation id="2270691132923135296">Fahamu mambo ya msingi yanayofaa kuhusu Chrome ili uanze</translation>
 <translation id="2311240109311056604">Hufungua Mchezo wa Dinosau wa Chrome.</translation>
 <translation id="2339201583852607431">Nenosiri lako litahifadhiwa katika Akaunti yako ya Google (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Mambo ya kuzingatia:
 <translation id="2423077901494354337">Sasa utanufaika zaidi na Chrome kwenye kifaa chako.</translation>
 <translation id="2427791862912929107">Chrome ina vipengele vinavyokusaidia kudhibiti data yako ya intaneti na kasi ya kupakia kurasa za wavuti.
 <ph name="BEGIN_LINK" />Pata maelezo zaidi<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Fungua viungo kutoka kwenye ujumbe na hati moja kwa moja katika Chrome.</translation>
+<translation id="2459400997522001951">Kamilisha majukumu ya haraka na ugundue njia za kunufaika zaidi na Chrome:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Hali hii hutokea wakati hujatumia Chrome kwa dakika {THRESHOLD}. Data hii inaweza kujumuisha historia na matukio ya kujaza kiotomatiki.}other{Hali hii hutokea wakati hujatumia Chrome kwa dakika {THRESHOLD}. Data hii inaweza kujumuisha historia na matukio ya kujaza kiotomatiki.}}</translation>
-<translation id="2531823184391665648">Fungua Chrome kwa haraka zaidi ukiwa tayari kuvinjari kwenye iPad yako.</translation>
 <translation id="2561231791489583059">Tumia Chrome kama kivinjari chako chaguomsingi ili uendelee kulindwa dhidi ya tovuti hatari na uhakikishe manenosiri yako ni salama</translation>
 <translation id="2574249610672786438">Ili uone vichupo vyako kwenye kifaa chochote unakotumia Chrome, ingia katika akaunti ukitumia vifaa vyako vyote</translation>
 <translation id="2576431527583832481">Chrome imekuwa bora! Toleo jipya linapatikana.</translation>
@@ -89,7 +93,6 @@ Mambo ya kuzingatia:
 <translation id="288992067439702510">Umefikia kikomo cha Google Chrome cha alamisho <ph name="LIMIT" />, kwa hivyo baadhi ya alamisho zako bado hazijahifadhiwa kwenye Akaunti yako ya Google.
 
 Huwezi kuhifadhi alamisho mpya kwenye akaunti yako hadi ufute baadhi ya alamisho. Ukiondoka kwenye akaunti sasa, alamisho ambazo hazijahifadhiwa zitafutwa.</translation>
-<translation id="2901621928549457170">Fungua Chrome papo hapo ukiwa kwenye iPad yako</translation>
 <translation id="2922914028977213693">Gusa hapa ili unufaike zaidi na Chrome kwenye iPad yako.</translation>
 <translation id="292371311537977079">Mipangilio ya Chrome</translation>
 <translation id="2923827943290349720">Funga vichupo Fiche unapofunga Chrome</translation>
@@ -107,10 +110,10 @@ Huwezi kuhifadhi alamisho mpya kwenye akaunti yako hadi ufute baadhi ya alamisho
 <translation id="3140589780564632473">Tafuta vipengele vinavyoonekana kwenye Chrome</translation>
 <translation id="314782365035065913">Kufikia Chrome kwa haraka zaidi katika sehemu iliyopachikwa kwenye skrini ya kwanza</translation>
 <translation id="3167189358072330585">Akaunti yako haifanyi kazi kwenye Google Chrome. Tafadhali wasiliana na msimamizi wako wa kikoa au utumie Akaunti yako ya kawaida ya Google kuingia.</translation>
-<translation id="320747600144551583">Kidokezo cha Chrome: Kipengele cha kuvinjari salama kilichoboreshwa kitakusaidia</translation>
 <translation id="322254490661677575">Ili utumie na uhifadhi data ya Chrome kwenye Akaunti yako ya Google, weka kauli yako ya siri.</translation>
 <translation id="3303503998967553377">Tumia kipengele cha vitendo vya Chrome kwenye iOS</translation>
 <translation id="3348862487678490430">Weka kipengele cha orodha ya kusoma kwenye Chrome</translation>
+<translation id="3350281376951945723">Fungua viungo kwa haraka zaidi unapoweka Chrome kuwa kivinjari chaguomsingi</translation>
 <translation id="3357827134511189025">Ingia katika akaunti ukitumia funguo za siri na manenosiri kwenye programu yoyote ukitumia Chrome ili Ujaze kiotomatiki</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Hali hii hutokea wakati hujatumia Chrome kwa dakika {THRESHOLD}}other{Hali hii hutokea wakati hujatumia Chrome kwa dakika {THRESHOLD}}}</translation>
 <translation id="3367797402528056312">Maliza kuweka mipangilio ya Chrome</translation>
@@ -131,26 +134,29 @@ Huwezi kuhifadhi alamisho mpya kwenye akaunti yako hadi ufute baadhi ya alamisho
 <translation id="3827545470516145620">Unapata ulinzi wa kawaida kwenye kifaa hiki</translation>
 <translation id="384394811301901750">Google Chrome haiwezi kutumia kamera hivi sasa</translation>
 <translation id="3863841106411295595">Huweka URL zilizowekwa kwenye orodha yako ya kusoma katika Chrome.</translation>
+<translation id="3878515067127964393">Epuka kunakili. Weka Chrome iwe kivinjari chako chaguomsingi katika iOS.</translation>
 <translation id="3901001113120561395">Nufaika zaidi na Chrome.</translation>
 <translation id="3913386780052199712">Umeingia katika akaunti kwenye Chrome</translation>
+<translation id="3913747277937572860">Fanya Chrome iwe kivinjari chako chaguomsingi na ufungue maudhui ya wavuti kiotomatiki.</translation>
 <translation id="3984746313391923992">Shirika lako linahitaji usiingie katika akaunti kwenye Chrome.</translation>
 <translation id="3988789688219830639">Google Chrome haina uwezo wa kufikia picha au video zako. Washa ufikiaji katika Mipangilio ya iOS &gt; Faragha &gt; Picha.</translation>
 <translation id="4064699917955374540">Ili utumie na uhifadhi data ya Chrome kwenye Akaunti yako ya Google, thibitisha kuwa ni wewe.</translation>
+<translation id="4093789416346364876">Ifanye Chrome iwe kivinjari chako chaguomsingi ili upate maarifa ya Gemini popote unapovinjari</translation>
 <translation id="411154422556990518">Pata arifa za taarifa za ufuatiliaji wa bei pamoja na vidokezo vya Chrome.</translation>
-<translation id="4167555379306984168">Angalia vipengele vipya kwenye Chrome</translation>
 <translation id="417201473131094001">Haitumiki kwenye Chrome Canary (toleo la jaribio)</translation>
 <translation id="424864128008805179">Ungependa kuondoka kwenye Chrome?</translation>
+<translation id="4314240881330431451">Unaweza kutumia Lenzi ya Google kwenye Chrome kutafuta chochote unachokiona</translation>
 <translation id="4409545895715116037">Funguo zifuatazo za siri hazikuhamishiwa kwenye Kidhibiti cha Manenosiri cha Google, kwa sababu hazitimizi masharti.</translation>
 <translation id="4430797724889237570">Fungua viungo kwenye Gmail, Ramani, YouTube na programu nyingine katika Chrome</translation>
 <translation id="447252321002412580">Tusaidie tuboreshe utendaji na vipengele vya Chrome</translation>
 <translation id="4523886039239821078">Baadhi ya programu jalizi husababisha Chrome iache kufanya kazi. Tafadhali ondoa:</translation>
 <translation id="4568024439284012497">Fikia Chrome kwa haraka zaidi katika Skrini ya Kwanza ya iPhone yako.</translation>
 <translation id="4574806550936185355">Washa "Funga Vichupo vya faragha unapofunga Chrome"</translation>
+<translation id="457825396414281646">Fanya Chrome iwe kivinjari chako chaguomsingi ili ufungue viungo kwa kugusa mara moja</translation>
 <translation id="4633328489441962921">Chrome imeshindwa kukagua kama kuna masasisho</translation>
 <translation id="4636900170638246267">Ingia katika akaunti kwenye tovuti hii na kwenye Chrome.</translation>
 <translation id="4647910807533196601">Fungua Kichupo changu kipya zaidi kwenye Chrome.</translation>
 <translation id="4693084815234024320">Unatumia Chrome katika hali ya Faraghani</translation>
-<translation id="4708857722625759026">Fikia Chrome kwa haraka zaidi katika Sehemu ya kupachika kwenye iPad yako.</translation>
 <translation id="4713740144985377441">Rudi kwenye Chrome ili upakie faili yako</translation>
 <translation id="4724297637870447613">Tumia Chrome kila mahali</translation>
 <translation id="4738647308035481133">Ukurasa wa Google Chrome</translation>
@@ -164,17 +170,15 @@ Huwezi kuhifadhi alamisho mpya kwenye akaunti yako hadi ufute baadhi ya alamisho
 <translation id="4903674399067644695">Kadi hii hukuonyesha mapendekezo ya jinsi ya kunufaika zaidi na Chrome.</translation>
 <translation id="49200511069271369">Shirika lako, <ph name="DOMAIN" />, linasimamia akaunti uliyotumia kuingia na jinsi Chrome inavyotumika. Msimamizi wako anaweza kuweka mipangilio au kuzuia vipengele kadhaa.</translation>
 <translation id="4925322001044117929">Kutumia Chrome kwenye iPad kwa Chaguomsingi</translation>
-<translation id="4934496192263958600">Ingia katika Chrome ili upate vipengee vyako</translation>
 <translation id="496747131578053942">Kidokezo cha Chrome: Tafuta unachokiona ukitumia Lenzi ya Google</translation>
 <translation id="498985224078955265">Ili utume kichupo hiki kwenye kifaa kingine, ingia katika akaunti kwenye Chrome katika vifaa vyote viwili.</translation>
 <translation id="5030102366287574140">Chrome inaweza kukusaidia ulinde akaunti yako dhidi ya ufichuzi haramu wa data, tovuti ambazo si salama na zaidi.</translation>
 <translation id="5109169629909011627">Angalia alamisho za Chrome</translation>
 <translation id="5112925986883715005">Angalia Orodha ya Kusoma ya Chrome</translation>
+<translation id="5116239826668864748">Unaweza kutumia Chrome wakati wowote unapogusa viungo kwenye ujumbe, hati na programu zingine</translation>
 <translation id="5119391094379141756">Chagua Chrome</translation>
 <translation id="5123188916260706415">Tafuta ukitumia sauti kwenye Chrome</translation>
 <translation id="5162467219239570114">Toleo hili la Chrome limepitwa na wakati. Iwapo hakuna sasisho kwenye <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" />, kuna uwezekano kuwa kifaa chako hakitumii tena matoleo mapya ya Chrome.</translation>
-<translation id="5172049865623113551">Fungua Chrome papo hapo ukiwa kwenye iPhone yako</translation>
-<translation id="5179095426828744632">Fikia Chrome kwa haraka zaidi katika sehemu yako ya kupachika</translation>
 <translation id="5184329579814168207">Fungulia katika Chrome</translation>
 <translation id="5190139289262548459">Shirika lako, <ph name="DOMAIN" />, linasimamia akaunti uliyotumia kuingia na jinsi Chrome inavyotumika.</translation>
 <translation id="5209238444239954363">Chrome imeshindwa kuangalia iwapo kuna masasisho. Jaribu tena baadaye.</translation>
@@ -238,10 +242,10 @@ Jaribu kusubiri dakika chache kabla ya kubadilisha akaunti. Ukibadilisha akaunti
 <translation id="6484712497741564393">Umeingia katika akaunti ukitumia <ph name="EMAIL" />.
 
 Data yako imesimbwa kwa njia fiche kwa kutumia kauli yako ya siri. Iweke ili utumie na kuhifadhi data ya Chrome kwenye Akaunti yako ya Google.</translation>
-<translation id="6511034852811155835">Tumia Chrome yako popote ulipo</translation>
 <translation id="6533470733797826516">Ingia katika akaunti haraka ukitumia kipengele cha kujaza kiotomatiki kwenye Chrome</translation>
 <translation id="6536544321553662809">Weka Chrome iwe kivinjari chako chaguomsingi ili utume na ufungue viungo kwa urahisi</translation>
 <translation id="6545449117344801102">Chrome hutambua anwani na hutumia huduma ya Ramani za Google kukupatia maelekezo na taarifa za eneo husika.</translation>
+<translation id="660537754475262202">Fanya Chrome iwe kivinjari chako chaguomsingi ili ufungue viungo hapa papo hapo.</translation>
 <translation id="6611692150236062461">Ili upate kwa urahisi manenosiri uliyohifadhi katika programu nyingine, chagua Chrome ili Ujaze Kiotomatiki.</translation>
 <translation id="6636941099779251629">Shirika lako linahitaji uingie katika akaunti ili uweze kutumia Chrome. <ph name="BEGIN_LINK" />Pata maelezo zaidi<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">Hutuma kwenda Google msimbo uliofumbwa wa sehemu ya URL kupitia seva ya faragha inayoficha anwani yako ya IP. Iwapo tovuti inajaribu kuiba nenosiri lako au unapopakua faili hatari, Chrome inaweza pia kutuma URL, ikiwa ni pamoja na sehemu za maudhui ya ukurasa kwa Google.</translation>
@@ -249,7 +253,6 @@ Data yako imesimbwa kwa njia fiche kwa kutumia kauli yako ya siri. Iweke ili utu
 <translation id="6684809838922667136">Boresha Chrome</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Hali hii hutokea wakati hujatumia Chrome kwa dakika {THRESHOLD}. Data iliyohifadhiwa kwenye kifaa hiki pekee ulipokuwa umeingia katika akaunti itafutwa. Data hii inaweza kujumuisha historia na manenosiri.}other{Hali hii hutokea wakati hujatumia Chrome kwa dakika {THRESHOLD}. Data iliyohifadhiwa kwenye kifaa hiki pekee ulipokuwa umeingia katika akaunti itafutwa. Data hii inaweza kujumuisha historia na manenosiri.}}</translation>
 <translation id="6709398533399187136">Nenosiri lako limefichuliwa katika tukio la ufichuzi haramu wa data. Kidhibiti cha Manenosiri cha Google kinapendekeza ulibadilishe sasa hivi.</translation>
-<translation id="6718973358446066955">Unakaribia kumaliza kuweka mipangilio ya Chrome!</translation>
 <translation id="6820553595690137150">Usimbaji fiche wa kauli ya siri haujumuishi anwani na njia za kulipa.
 
 Ili ubadilishe mipangilio hii, <ph name="BEGIN_LINK" />futa data ya Chrome kwenye akaunti yako<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Ili ubadilishe mipangilio hii, <ph name="BEGIN_LINK" />futa data ya Chrome kweny
 Kwa mipangilio zaidi inayotumia data kuboresha hali yako ya utumiaji wa Chrome, nenda kwenye <ph name="BEGIN_LINK" />Huduma za Google<ph name="END_LINK" />.</translation>
 <translation id="6922332667202044570">Futa data ya kuvinjari kwenye Chrome.</translation>
 <translation id="6924922227983877439">Fungua viungo katika Chrome kwa Chaguomsingi</translation>
+<translation id="6926395711547387358">Weka Chrome iwe Kivinjari Chaguomsingi</translation>
 <translation id="6975725306479268850">Chagua Chrome ili Ujaze Kiotomatiki</translation>
-<translation id="7001031184470316752">Hamishia Chrome kwenye sehemu yako ya kupachika</translation>
 <translation id="7038674195294813388">Fungua mipangilio ya Programu Chaguomsingi katika iOS, kisha uguse "Programu ya Kivinjari" na uchague Chrome.</translation>
 <translation id="7056826488869329999">Hufungua na Kufanya Ukaguzi wa Usalama kwenye Chrome.</translation>
 <translation id="7061455974939528301">Bonyeza na ushikilie aikoni ya Chrome kisha ubofye "Badilisha skrini ya kwanza"</translation>
 <translation id="7095110968493193530">Kwenye Kidhibiti cha Manenosiri cha Google cha <ph name="EMAIL" /></translation>
 <translation id="7124339256045485976">Hakikisha Chrome imesasishwa kila wakati</translation>
+<translation id="7135936755418321901">Ili uruhusu tovuti zifikie data ya mahali ulipo, gusa Mipangilio ili uruhusu Chrome itumie data ya mahali ulipo.</translation>
 <translation id="7145599899567697473">Hifadhi na ujaze manenosiri kiotomatiki kwenye Chrome</translation>
 <translation id="7161390184744336561">Toleo la Google Chrome limepitwa na wakati</translation>
 <translation id="7165736900384873061">Anza kutumia kichanganuzi cha QR cha Google Chrome</translation>
@@ -277,9 +281,11 @@ Kwa mipangilio zaidi inayotumia data kuboresha hali yako ya utumiaji wa Chrome, 
 <translation id="722167379782941918">Chrome inapendekeza ulinzi ulioboreshwa</translation>
 <translation id="723787869754590019">Tumia Chrome Ili Ujaze kiotomatiki</translation>
 <translation id="7261678641327190792">Chrome imeshindwa kukagua manenosiri yako</translation>
+<translation id="7272091023280308138">Fungua viungo moja kwa moja kwenye Chrome wakati mwingine bila kunakili URL kwanza.</translation>
 <translation id="7272930098487145294">Ili uhifadhi picha, gusa Mipangilio ili uruhusu Chrome iweke kwenye picha zako</translation>
 <translation id="7275945473750112644">Akaunti yako inadhibitiwa na <ph name="HOSTED_DOMAIN" />, kwa hivyo data yako ya Chrome itafutwa kwenye kifaa hiki</translation>
 <translation id="7284245284340063465">Ikiwa ulisahau kauli yako ya siri au ungependa kubadilisha mipangilio hii, <ph name="BEGIN_LINK" />futa data ya Chrome kwenye akaunti yako<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Ukichagua au kupuuza pendekezo, Chrome itajirekebisha ili ikusaidie kuona mapendekezo yanayokufaa zaidi katika siku zijazo.</translation>
 <translation id="7296102444587051536">Chrome mahususi kwa iOS</translation>
 <translation id="7299681342915173313">Sasa unaweza kutumia Chrome wakati wowote unapogusa viungo kwenye barua pepe, hati na programu zingine.</translation>
 <translation id="7334364820047587268">Tayari una manenosiri ya akaunti hizi katika huduma yako ya Kidhibiti cha Manenosiri cha Google. Ukichagua kupakia mojawapo ya manenosiri yaliyo hapa chini, litatumika badala ya lililopo.</translation>
@@ -292,6 +298,7 @@ Kwa mipangilio zaidi inayotumia data kuboresha hali yako ya utumiaji wa Chrome, 
 <translation id="7466693328838535498">Kwenye kisanduku cha Wijeti za Utafutaji, weka Chrome</translation>
 <translation id="7477056987201678345">Inafuta data ya Chrome…</translation>
 <translation id="7492574581995589075">Shirika lako limezima kipengele cha kutumia na kuhifadhi data ya Chrome kwenye Akaunti yako ya Google. Alamisho, manenosiri mapya na zaidi yatahifadhiwa tu katika kifaa hiki.</translation>
+<translation id="752120807649195785">Weka Chrome iwe kivinjari chaguomsingi ili ufungue viungo kwa kugusa mara moja badala ya kuvinakili.</translation>
 <translation id="7540272326042438331">Tuma Chrome</translation>
 <translation id="7575971113404272499">Kidokezo cha Chrome: Kutumia Chrome kwa chaguomsingi</translation>
 <translation id="7581063337314642333">Tembelea Gridi ya Kichupo kwenye Chrome</translation>
@@ -331,13 +338,13 @@ Kwa mipangilio zaidi inayotumia data kuboresha hali yako ya utumiaji wa Chrome, 
 <translation id="8245080522851805544">Weka hali yako ya kuvinjari iwe ya faragha ukitumia uthibitishaji wa kifaa unapofunga Chrome</translation>
 <translation id="8248887045858762645">Kidokezo cha Chrome</translation>
 <translation id="8265730590513812063">Fungua menyu ya Chrome</translation>
+<translation id="8276803169904409881">Weka Chrome iwe kivinjari chaguomsingi ili ufungue viungo papo hapo kutoka kwenye programu nyingine.</translation>
 <translation id="8284376267694582021">Ili upate vipengele vya usalama kwa watoto, unaweza kutumia Akaunti ya Google iliyowekewa mipangilio ili itumiwe na mtoto au utumie Chrome bila kuingia katika akaunti. <ph name="BEGIN_LINK" />Pata maelezo zaidi<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Njia za kulipa na anwani hazitasimbwa kwa njia fiche. Historia ya kuvinjari kwenye Chrome haitasawazishwa.
 
 Mtu aliye na kauli yako ya siri pekee ndiye anaweza kusoma data yako iliyosimbwa kwa njia fiche. Kauli ya siri haitumwi kwa au kuhifadhiwa na Google. Ukisahau kauli yako ya siri au ukitaka kubadilisha mipangilio hii, <ph name="BEGIN_LINK" />futa data ya Chrome kwenye akaunti yako<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Hakimiliki <ph name="YEAR" /> Google LLC. Haki zote zimehifadhiwa.</translation>
 <translation id="8371138994040262994">Hufungua mipangilio kwenye Chrome.</translation>
-<translation id="8375378038757507658">Tumia Chrome kwa urahisi wakati wowote unapogusa viungo katika ujumbe au programu nyingine.</translation>
 <translation id="8387459386171870978">Endelea kutumia Chrome</translation>
 <translation id="8392023217086447677">Viungo vimefunguliwa Faraghani kwenye Chrome</translation>
 <translation id="840168496893712993">Baadhi ya programu jalizi husababisha Chrome iache kufanya kazi. Tafadhali jaribu kuzisanidua.</translation>
@@ -352,10 +359,12 @@ Data yako ilisimbwa kwa njia fiche kwa kutumia kauli ya siri <ph name="TIME" />.
 <translation id="8544583291890527417">Arifa kuhusu matatizo yoyote ya faragha au ya usalama ambayo Chrome itatambua kuwa yanakuathiri.</translation>
 <translation id="855027533751209304">Kidokezo cha Chrome: Tafuta unachokiona</translation>
 <translation id="8558480467877843976">Sasa unaweza kutumia Chrome wakati wowote unapovinjari au kugusa viungo kwenye ujumbe, hati na programu nyingine.</translation>
+<translation id="8589791109349384456">Kuzima mapendekezo hakudhibiti uchakataji wa Chrome wa URL na majina ya kurasa katika vipengele vingine. Unaweza kudhibiti ufikiaji wa data hii katika <ph name="BEGIN_LINK" />mipangilio yako ya usawazishaji<ph name="END_LINK" />.</translation>
 <translation id="8603022514504485810">Kidhibiti cha Manenosiri cha Google hakikuweza kukagua manenosiri yote. Jaribu tena kesho au <ph name="BEGIN_LINK" />kagua manenosiri katika Akaunti yako ya Google.<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">Tumia manenosiri, historia, alamisho na kadi zako za mikopo za Safari kwenye Chrome</translation>
 <translation id="8630122478628016441">Washa kipengele cha “Funga Vichupo vya Faragha unapofunga Chrome.”</translation>
 <translation id="8673726683583791503">Kununua ukitumia Lenzi ya Google</translation>
+<translation id="869525545193934083">Video ya skrini nzima ya jinsi ya kuweka Chrome iwe kivinjari chaguomsingi: Fungua mipangilio ya Chrome kwenye iOS, gusa "Programu ya kivinjari chaguomsingi", kisha uchague Chrome.</translation>
 <translation id="8765470054473112089">Unapoandika kwenye sehemu ya anwani au kisanduku cha kutafutia, Chrome hutuma unachokiandika kwenye mtambo wako chaguomsingi wa kutafuta ili upate mapendekezo bora. Kipengele hiki huwa kimezimwa katika Hali fiche.</translation>
 <translation id="8772179140489533211">Huonyesha vidokezo vya kuingia katika akaunti kwenye Chrome.</translation>
 <translation id="8788269841521769222">Hutahitaji kukumbuka nenosiri hili. Litahifadhiwa kwenye Kidhibiti cha Manenosiri cha Google kwa ajili ya <ph name="EMAIL" /></translation>
@@ -369,6 +378,7 @@ Data yako ilisimbwa kwa njia fiche kwa kutumia kauli ya siri <ph name="TIME" />.
 <translation id="8865415417596392024">Data ya Chrome kwenye akaunti yako</translation>
 <translation id="8874688701962049679">Vidokezo vya kunufaika zaidi kwenye Chrome.</translation>
 <translation id="8897749957032330183">Manenosiri huhifadhiwa kwenye Kidhibiti cha Manenosiri cha Google katika kifaa hiki.</translation>
+<translation id="898288749595466683">Acha kunakili URL. Weka Chrome iwe kivinjari chaguomsingi ili upakie kurasa moja kwa moja.</translation>
 <translation id="9004772704776174843">Umeondoka katika akaunti kwenye Chrome</translation>
 <translation id="9068336935206019333">Fungua katika hali fiche ya Chrome</translation>
 <translation id="9082304295862405388">Gemini inaweza kutumia eneo mahususi uliko, kulingana na ruhusa ambazo tayari umeipa Chrome</translation>

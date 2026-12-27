@@ -43,6 +43,7 @@ constexpr const char* kDisallowedFeatures[] = {
     extensions::manifest_keys::kApp,
     extensions::manifest_keys::kAutomation,
     extensions::manifest_keys::kBackground,
+    extensions::manifest_keys::kBackgroundAsyncListenerRegistration,
     extensions::manifest_keys::kBackgroundPage,
     extensions::manifest_keys::kBackgroundPersistent,
     extensions::manifest_keys::kBackgroundScripts,
@@ -113,11 +114,10 @@ constexpr const char* kDisallowedFeatures[] = {
     // populate availability messages if an extension requests them), so we
     // need to ensure they are included in this list.
     "action_handlers",
-    "file_system_provider_capabilities",
 
-// Unlike the keys above, chromeos_system_extension *is* only defined on
-// ChromeOS.
+// The following keys are only defined on ChromeOS.
 #if BUILDFLAG(IS_CHROMEOS)
+    "file_system_provider_capabilities",
     extensions::manifest_keys::kChromeOSSystemExtension,
 #endif
 

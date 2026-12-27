@@ -51,6 +51,7 @@
 #include "src/dawn/platform/tracing/TraceEvent.h"
 #include "src/dawn/utils/SystemUtils.h"
 #include "src/utils/compiler.h"
+#include "src/utils/numeric.h"
 
 namespace dawn::native::vulkan {
 
@@ -100,12 +101,13 @@ MaybeError Queue::Initialize() {
 }
 
 MaybeError Queue::SubmitImpl(Span<CommandBufferBase* const> commands) {
-    TRACE_EVENT_BEGIN0(GetDevice()->GetPlatform(), Recording, "CommandBufferVk::RecordCommands");
-    CommandRecordingContext* recordingContext = GetPendingRecordingContext();
-    for (CommandBufferBase* commandBuffer : commands) {
-        DAWN_TRY(ToBackend(commandBuffer)->RecordCommands(recordingContext));
+    {
+        TRACE_EVENT(DAWN_TRACE_CATEGORY("recording"), "CommandBufferVk::RecordCommands");
+        CommandRecordingContext* recordingContext = GetPendingRecordingContext();
+        for (CommandBufferBase* commandBuffer : commands) {
+            DAWN_TRY(ToBackend(commandBuffer)->RecordCommands(recordingContext));
+        }
     }
-    TRACE_EVENT_END0(GetDevice()->GetPlatform(), Recording, "CommandBufferVk::RecordCommands");
 
     DAWN_TRY(SubmitPendingCommandsImpl());
 
@@ -303,7 +305,7 @@ MaybeError Queue::SubmitPendingCommandsImpl() {
     // Ensure that after calling this method we have a fresh recording context even if one of the
     // DAWN_TRY calls below fail.
     absl::Cleanup recycleContext = [&]() {
-        [[maybe_unused]] bool hadError = GetDevice()->ConsumedError(
+        std::ignore = GetDevice()->ConsumedError(
             RecycleRecordingContext(), "Recycling recording context after submit failed for %s",
             this);
     };
@@ -330,24 +332,28 @@ MaybeError Queue::SubmitPendingCommandsImpl() {
     submitInfo.waitSemaphoreCount = static_cast<uint32_t>(mRecordingContext.waitSemaphores.size());
     submitInfo.pWaitSemaphores = AsVkArray(mRecordingContext.waitSemaphores.data());
     submitInfo.pWaitDstStageMask = dstStageMasks.data();
-    submitInfo.commandBufferCount = mRecordingContext.commandBufferList.size();
+    submitInfo.commandBufferCount =
+        checked_cast<uint32_t>(mRecordingContext.commandBufferList.size());
     submitInfo.pCommandBuffers = mRecordingContext.commandBufferList.data();
-    submitInfo.signalSemaphoreCount = mRecordingContext.signalSemaphores.size();
+    submitInfo.signalSemaphoreCount =
+        checked_cast<uint32_t>(mRecordingContext.signalSemaphores.size());
     submitInfo.pSignalSemaphores = AsVkArray(mRecordingContext.signalSemaphores.data());
 
     VkFence fence = VK_NULL_HANDLE;
     DAWN_TRY_ASSIGN(fence, GetUnusedFence());
 
     platform::metrics::DawnHistogramTimer timer(device->GetPlatform());
-    TRACE_EVENT_BEGIN0(device->GetPlatform(), Recording, "vkQueueSubmit");
-    DAWN_TRY_WITH_CLEANUP(
-        CheckVkSuccess(device->fn.QueueSubmit(mQueue, 1, &submitInfo, fence), "vkQueueSubmit"), {
-            // If submitting to the queue fails, move the fence back into the unused fence
-            // list, as if it were never acquired. Not doing so would leak the fence since
-            // it would be neither in the unused list nor in the in-flight list.
-            mUnusedFences->push_back(fence);
-        });
-    TRACE_EVENT_END0(device->GetPlatform(), Recording, "vkQueueSubmit");
+    {
+        TRACE_EVENT(DAWN_TRACE_CATEGORY("recording"), "vkQueueSubmit");
+        DAWN_TRY_WITH_CLEANUP(
+            CheckVkSuccess(device->fn.QueueSubmit(mQueue, 1, &submitInfo, fence), "vkQueueSubmit"),
+            {
+                // If submitting to the queue fails, move the fence back into the unused fence
+                // list, as if it were never acquired. Not doing so would leak the fence since
+                // it would be neither in the unused list nor in the in-flight list.
+                mUnusedFences->push_back(fence);
+            });
+    }
     timer.RecordMicroseconds("Vulkan.VkQueueSubmitUS");
 
     // Enqueue the semaphores before incrementing the serial, so that they can be deleted as
@@ -400,7 +406,7 @@ ResultOrError<VkFence> Queue::GetUnusedFence() {
     VkDevice vkDevice = device->GetVkDevice();
 
     auto result =
-        mUnusedFences.Use([&](auto unusedFences) -> std::optional<ResultOrError<VkFence>> {
+        mUnusedFences.Use([&](auto unusedFences) -> ResultOrError<std::optional<VkFence>> {
             if (!unusedFences->empty()) {
                 VkFence fence = unusedFences->back();
                 DAWN_ASSERT(fence != VK_NULL_HANDLE);
@@ -408,12 +414,16 @@ ResultOrError<VkFence> Queue::GetUnusedFence() {
                     CheckVkSuccess(device->fn.ResetFences(vkDevice, 1, &*fence), "vkResetFences"));
 
                 unusedFences->pop_back();
-                return fence;
+                return {fence};
             }
-            return std::nullopt;
+            return {std::nullopt};
         });
-    if (result) {
-        return std::move(*result);
+    if (result.IsError()) {
+        return result.AcquireError();
+    }
+    auto v = result.AcquireSuccess();
+    if (v.has_value()) {
+        return std::move(v.value());
     }
 
     VkFenceCreateInfo createInfo;

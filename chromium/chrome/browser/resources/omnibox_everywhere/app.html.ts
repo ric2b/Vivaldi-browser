@@ -5,6 +5,7 @@
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
 
 import type {OmniboxEverywhereAppElement} from './app.js';
+import {FreChinMode} from './fre_chin.js';
 
 export function getHtml(this: OmniboxEverywhereAppElement) {
   return html`<!--_html_template_start_-->
@@ -12,8 +13,11 @@ export function getHtml(this: OmniboxEverywhereAppElement) {
   ${
       this.isComposeboxMode_ ? html`
     <omnibox-everywhere-composebox id="composebox" searchbox-next-enabled
+        ?is-active="${this.isActive_}"
+        .isPendingScreenshot="${this.isPendingScreenshot_}"
         searchbox-layout-mode="${this.searchboxLayoutMode_}"
         .state="${this.composeboxState_}"
+        .clearAllInputsWhenSubmittingQuery="${true}"
         @close-composebox="${this.onCloseComposebox_}"
         @composebox-submit="${this.onComposeboxSubmit_}"
         @open-voice-search="${this.onOpenVoiceSearch_}"
@@ -22,12 +26,12 @@ export function getHtml(this: OmniboxEverywhereAppElement) {
         .usePecApi="${this.usePecApi_}"
         .isOblongShape="${this.isOblongShape_}"
         .contextManagementInComposeboxEnabled="${
-                                   this.contextManagementInComposeboxEnabled_}"
-        entrypoint-name="Omnibox">
+                                   this.contextManagementInComposeboxEnabled_}">
     </omnibox-everywhere-composebox>
   ` :
                                html`
     <omnibox-everywhere-omnibox id="searchbox"
+        ?is-active="${this.isActive_}"
         @open-composebox="${this.onOpenComposebox_}"
         @open-voice-search="${this.onOpenVoiceSearch_}"
         .inVoiceSearchMode="${this.showVoiceSearchOverlay_}"
@@ -35,6 +39,46 @@ export function getHtml(this: OmniboxEverywhereAppElement) {
                                    this.contextManagementInComposeboxEnabled_}">
     </omnibox-everywhere-omnibox>
   `}
+  ${this.mostVisitedEnabled_ ? html`
+    <div id="mostVisitedContainer" ?hidden="${this.isMostVisitedHidden_()}">
+      <cr-most-visited id="mostVisited" single-row non-editable
+          ?hide-title="${this.hideTitle_}"
+          .maxTiles="${this.getMaxMostVisitedTiles_()}"></cr-most-visited>
+    </div>
+  ` : ''}
+  ${
+      this.isFreIntroModal_() ? html`
+    <fre-modal
+        ?small-loomnibox="${this.smallLoomnibox_}"
+        @close="${this.onFreClose_}">
+    </fre-modal>
+  ` : ''}
+  ${
+      this.isFreShortcutSetupChin_() ? html`
+    <fre-chin
+        id="freShortcutSetupChin"
+        ?small-loomnibox="${this.smallLoomnibox_}"
+        .mode="${FreChinMode.SHORTCUT_SETUP}"
+        .hotkeyTokens="${this.hotkeyTokens_}"
+        .dropdownOpen="${this.isHotkeyDropdownOpen_}"
+        @show-hotkey-dropdown="${this.onFreShowHotkeyDropdown_}"
+        @open-settings="${this.onFreOpenSettings_}"
+        @close="${this.onFreClose_}">
+    </fre-chin>
+  ` : ''}
+  ${
+      this.isFreShortcutReminderChin_() ? html`
+    <fre-chin
+        id="freShortcutReminderChin"
+        ?small-loomnibox="${this.smallLoomnibox_}"
+        .mode="${FreChinMode.SHORTCUT_REMINDER}"
+        .hotkeyTokens="${this.hotkeyTokens_}"
+        .dropdownOpen="${this.isHotkeyDropdownOpen_}"
+        @show-hotkey-dropdown="${this.onFreShowHotkeyDropdown_}"
+        @open-settings="${this.onFreOpenSettings_}"
+        @close="${this.onFreClose_}">
+    </fre-chin>
+  ` : ''}
 </div>
 <div id="dialogAnchor"></div>
 ${this.showVoiceSearchOverlay_ ? html`

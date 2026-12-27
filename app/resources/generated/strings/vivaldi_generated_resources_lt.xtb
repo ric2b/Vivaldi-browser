@@ -5,18 +5,16 @@
 <translation id="1165039591588034296">Klaida</translation>
 <translation id="1244303850296295656">Plėtinio klaida</translation>
 <translation id="1588438908519853928">Įprastas</translation>
+<translation id="1723824996674794290">&amp;Naujas langas</translation>
 <translation id="1729533290416704613">Ji taip pat kontroliuoja, koks puslapis rodomas, kai ieškote „Omnibox“.</translation>
 <translation id="2087822576218954668">Spausdinti: <ph name="PRINT_NAME" /></translation>
 <translation id="2177950615300672361">Inkognito skirtukas: „<ph name="TAB_NAME" />“</translation>
 <translation id="2282146716419988068">GPU procesas</translation>
 <translation id="2301382460326681002">Plėtinio šakninis katalogas neteisingas.</translation>
-<translation id="2327492829706409234">Įgalinti programą</translation>
 <translation id="2348176352564285430">Programa: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Pasirinkti plėtinio katalogą.</translation>
 <translation id="2439110203301358333">Kita jūsų kompiuteryje esanti programa pridėjo plėtinį, kuris gali pakeisti „Vivaldi“ veikimo būdą.</translation>
 <translation id="2445081178310039857">Reikalingas plėtinio šakninis katalogas.</translation>
-<translation id="2678063897982469759">Iš naujo įgalinti</translation>
-<translation id="2850541429955027218">Pridėti temą</translation>
 <translation id="2932883381142163287">Pranešti apie piktnaudžiavimą</translation>
 <translation id="2941112035454246133">Žema</translation>
 <translation id="3080207940057008665">Kita jūsų kompiuteryje esanti programa pridėjo temą, kuri gali pakeisti „Vivaldi“ veikimo būdą.</translation>
@@ -25,26 +23,21 @@
 <translation id="3241680850019875542">Pasirinkite norimo pakuoti plėtinio šakninį katalogą. Norėdami atnaujinti plėtinį, pasirinkite ir asmeninio rakto failą, kuris bus naudojamas iš naujo.</translation>
 <translation id="3378572629723696641">Šis plėtinys gali būti sugadintas.</translation>
 <translation id="3678156199662914018">Plėtinys: <ph name="EXTENSION_NAME" /></translation>
-<translation id="3905761538810670789">Pataisyti programą</translation>
-<translation id="3908501907586732282">Įgalinti plėtinį</translation>
-<translation id="3927932062596804919">Uždrausti</translation>
 <translation id="3979395879372752341">Pridėtas naujas plėtinys (<ph name="EXTENSION_NAME" />)</translation>
 <translation id="4021279097213088397">–</translation>
 <translation id="4087089424473531098">Sukurtas plėtinys:
 
 <ph name="EXTENSION_FILE" /></translation>
 <translation id="4100839878934973028">Kita jūsų kompiuteryje esanti programa pridėjo programą, kuri gali pakeisti „Vivaldi“ veikimo būdą.</translation>
+<translation id="4200983522494130825">Naujas &amp;skirtukas</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" /> KB (<ph name="NUM_KILOBYTES_LIVE" /> KB tiesiogiai)</translation>
 <translation id="4384652540891215547">Aktyvinti plėtinį</translation>
 <translation id="4595560905247879544">Programas ir plėtinius gali keisti tik valdytojas (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Plėtinys pakeitė puslapį, kuris rodomas atidarius naują skirtuko puslapį.</translation>
 <translation id="488785315393301722">Rodyti išsamią informaciją</translation>
-<translation id="5027562294707732951">Pridėti plėtinį</translation>
-<translation id="5039804452771397117">Leisti</translation>
 <translation id="5233231016133573565">Apdoroti ID</translation>
 <translation id="52912272896845572">Asmeninio rakto failas neteisingas.</translation>
 <translation id="5362741141255528695">Pasirinkti asmeninio rakto failą.</translation>
-<translation id="5485102783864353244">Pridėti programą</translation>
 <translation id="5542132724887566711">Profilis</translation>
 <translation id="5556459405103347317">Įkelti iš naujo</translation>
 <translation id="5575473780076478375">Inkognito plėtinys: <ph name="EXTENSION_NAME" /></translation>
@@ -83,6 +76,5 @@ Rakto failą laikykite saugioje vietoje. Jo reikės, kai norėsite sukurti nauja
 <translation id="8916476537757519021">Inkognito antrinis kadras: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8962083179518285172">Slėpti išsamią informaciją</translation>
 <translation id="9215293857209265904">Pridėtas „<ph name="EXTENSION_NAME" />“</translation>
-<translation id="93766956588638423">Pataisyti plėtinį</translation>
 <translation id="998747458861718449">A&amp;pžiūrėti</translation>
 </translationbundle>

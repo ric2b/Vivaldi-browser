@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Mostra ortografia e grammatica</translation>
 <translation id="159359590073980872">Cache immagini</translation>
 <translation id="1601560923496285236">Applica</translation>
-<translation id="1603914832182249871">(Incognito)</translation>
 <translation id="1627276047960621195">Descrittori di file</translation>
 <translation id="166278006618318542">Soggetto algoritmo chiave pubblica</translation>
 <translation id="1682548588986054654">Nuova finestra in incognito</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Controlla anche la pagina visualizzata quando esegui ricerche dalla Omnibox.</translation>
 <translation id="174123615272205933">Personalizzati</translation>
 <translation id="1744108098763830590">Pagina in secondo piano</translation>
-<translation id="176587472219019965">&amp;Nuova finestra</translation>
 <translation id="1769104665586091481">Apri Link in una Nuova &amp;Finestra</translation>
 <translation id="1779468444204342338">Minimi</translation>
 <translation id="1805822111539868586">Viste ispezionabili</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Formato carta</translation>
 <translation id="2322193970951063277">Intestazioni e piè di pagina</translation>
 <translation id="2326931316514688470">&amp;Ricarica app</translation>
-<translation id="2327492829706409234">Attiva applicazione</translation>
 <translation id="2348176352564285430">Applicazione: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Questa estensione potrebbe presto non essere più supportata}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Sostituzione testo</translation>
 <translation id="265390580714150011">Valore campo</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Riattiva</translation>
 <translation id="2719936478972253983">Sono stati bloccati i seguenti cookie</translation>
 <translation id="2721037002783622288">&amp;Cerca immagine con <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Controllo grammatica con ortografia</translation>
 <translation id="2785873697295365461">Descrittori di file</translation>
 <translation id="2825758591930162672">Soggetto della chiave pubblica</translation>
-<translation id="2850541429955027218">Aggiungi tema</translation>
 <translation id="2881076733170862447">Quando fai clic sull'estensione</translation>
 <translation id="2889064240420137087">Apri link con...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> non riesce a comunicare con questa stampante. Assicurati che la stampante sia collegata e riprova.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Seleziona la directory principale dell'estensione di cui creare il pacchetto. Per aggiornare un'estensione, seleziona anche il file delle chiave privata da riutilizzare.</translation>
 <translation id="3275778913554317645">Apri come finestra</translation>
 <translation id="3280237271814976245">Salv&amp;a come...</translation>
-<translation id="3285322247471302225">Nuova &amp;Scheda</translation>
 <translation id="329838636886466101">Ripara</translation>
 <translation id="33022249435934718">Handle GDI</translation>
 <translation id="3303818374450886607">Copie</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Indietro</translation>
 <translation id="3855441664322950881">Pacchetto estensione</translation>
 <translation id="3858860766373142691">Nome</translation>
+<translation id="3860292630623580294">(Privato)</translation>
 <translation id="3861977424605124250">Mostra all'avvio</translation>
 <translation id="3867944738977021751">Campi certificato</translation>
-<translation id="3905761538810670789">Ripara app</translation>
-<translation id="3908501907586732282">Attiva estensione</translation>
 <translation id="3909701002594999354">Mostra tutti i &amp;controlli</translation>
 <translation id="3909791450649380159">T&amp;aglia</translation>
-<translation id="3927932062596804919">Non consentire</translation>
 <translation id="3936390757709632190">&amp;Apri audio in nuova scheda</translation>
 <translation id="3943582379552582368">&amp;Indietro</translation>
 <translation id="3948116654032448504">&amp;Cerca immagine con <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Le app e le estensioni possono essere modificate solo dal gestore (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Un'estensione ha cambiato la pagina visualizzata all'apertura di una nuova scheda.</translation>
 <translation id="4643612240819915418">&amp;Apri video in nuova scheda</translation>
-<translation id="4644205769234414680">Consenti in incognito</translation>
 <translation id="4654801841330730814">Tutte</translation>
 <translation id="4677772697204437347">Memoria GPU</translation>
 <translation id="4681930562518940301">Apri &amp;immagine originale in una nuova scheda</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Pagine</translation>
 <translation id="49896407730300355">Ruota in senso a&amp;ntiorario</translation>
 <translation id="4989966318180235467">Ispeziona pagina in &amp;secondo piano</translation>
-<translation id="5027562294707732951">Aggiungi estensione</translation>
 <translation id="5039804452771397117">Consenti</translation>
 <translation id="5057110919553308744">Quando fai clic sull'estensione</translation>
 <translation id="5059526285558225588">Scegli cosa condividere</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Nessuno</translation>
 <translation id="5370819323174483825">&amp;Ricarica</translation>
 <translation id="5398572795982417028">Riferimento pagina oltre i limiti. Il limite è <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Crea &amp;scorciatoia...</translation>
 <translation id="5425042808445046667">Continua il trasferimento</translation>
 <translation id="5427459444770871191">Ruota in senso &amp;Orario</translation>
 <translation id="5431318178759467895">A colori</translation>
-<translation id="5485102783864353244">Aggiungi app</translation>
 <translation id="5486561344817861625">Simula riavvio browser</translation>
 <translation id="5509693895992845810">S&amp;alva come...</translation>
 <translation id="5542132724887566711">Profilo</translation>
@@ -312,7 +300,7 @@
 <translation id="5963453369025043595"><ph name="NUM_HANDLES" /> (picco di <ph name="NUM_KILOBYTES_LIVE" />)</translation>
 <translation id="5978277834170881274">&amp;Usa il controllo ortografico di base</translation>
 <translation id="5979421442488174909">&amp;Traduci in <ph name="LANGUAGE" /></translation>
-<translation id="6042308850641462728">Di più</translation>
+<translation id="6042308850641462728">Altro</translation>
 <translation id="6059652578941944813">Gerarchia certificato</translation>
 <translation id="6086846494333236931">Installato dall'amministratore</translation>
 <translation id="6101226222197207147">Nuova applicazione aggiunta (<ph name="EXTENSION_NAME" />)</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Apri in <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Salva la password</translation>
 <translation id="6691936601825168937">&amp;Avanti</translation>
+<translation id="6777775718361680843">Consenti in modalità privata</translation>
 <translation id="6786747875388722282">Estensioni</translation>
 <translation id="6787839852456839824">Scorciatoie da tastiera</translation>
 <translation id="6812841287760418429">Mantieni le modifiche</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Apri link in un'altra &amp;scheda</translation>
 <translation id="6892812721183419409">Apri Link come <ph name="USER" /></translation>
 <translation id="6900284862687837908">App in secondo piano: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Gestisci estensioni</translation>
 <translation id="6945221475159498467">Seleziona</translation>
 <translation id="6955446738988643816">Ispeziona pop-up</translation>
-<translation id="6970856801391541997">Stampa pagine specifiche</translation>
 <translation id="6991665348624301627">Seleziona una destinazione</translation>
 <translation id="7005848115657603926">Intervallo di pagine non valido; utilizza <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Margine inferiore</translation>
@@ -428,6 +415,7 @@ Conserva il file di chiave in un luogo sicuro. Ti servirà per creare nuove vers
         =1 {# segnalibro}
         other {# segnalibri}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />K</translation>
+<translation id="8137559199583651773">Gestisci estensioni</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {Trasferimento è in corso} other {Trasferimenti sono in corso}}</translation>
 <translation id="8230134520748321204">Salvare la password per <ph name="ORIGIN" />?</translation>
@@ -481,7 +469,6 @@ Conserva il file di chiave in un luogo sicuro. Ti servirà per creare nuove vers
 <translation id="9170848237812810038">&amp;Annulla</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" aggiunta</translation>
 <translation id="9218430445555521422">Imposta come predefinito</translation>
-<translation id="93766956588638423">Ripara estensione</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Cancella dati di navigazione</translation>
 <translation id="994289308992179865">&amp;Ripeti</translation>

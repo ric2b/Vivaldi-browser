@@ -14,8 +14,8 @@
 @protocol AppBarMutator;
 @protocol GeminiCommands;
 @class LayoutGuideCenter;
-@class LayoutState;
 @protocol SceneCommands;
+@class SceneLayoutState;
 @protocol TabGridCommands;
 
 // View controller for the App Bar.
@@ -25,7 +25,7 @@
                         FullscreenUIElement>
 
 // The layout state.
-@property(nonatomic, weak) LayoutState* layoutState;
+@property(nonatomic, weak) SceneLayoutState* layoutState;
 
 // The mutator.
 @property(nonatomic, weak) id<AppBarMutator> mutator;
@@ -47,9 +47,6 @@
 
 // Updates the App Bar's subviews for a given rotation angle.
 - (void)updateForAngle:(CGFloat)angle;
-
-// Unhides the spotlight anchor view if `shouldShow`.
-- (void)toggleSpotlightView:(BOOL)shouldShow;
 
 // Shows the blue-ish background with a circular gradient.
 // If `centered` is YES, the gradient is centered. Otherwise, it is left-bottom

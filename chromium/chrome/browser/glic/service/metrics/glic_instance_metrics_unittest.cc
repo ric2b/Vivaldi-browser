@@ -77,10 +77,26 @@ TEST_F(GlicInstanceMetricsTest, OptinImpression) {
       user_action_tester_.GetActionCount("Glic.Onboarding.OptInImpression"), 0);
 
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnClientReady(GlicInstanceMetrics::EmbedderType::kSidePanel);
+  metrics_.OnClientReady();
 
   EXPECT_EQ(
       user_action_tester_.GetActionCount("Glic.Onboarding.OptInImpression"), 1);
+}
+
+TEST_F(GlicInstanceMetricsTest, OptinImpression_InvokesCallback) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kGlicOptInImpressionMetrics);
+
+  int callback_call_count = 0;
+  metrics_.SetOptInShownCallback(base::BindRepeating(
+      [](int* count, ukm::SourceId source_id) { (*count)++; },
+      &callback_call_count));
+
+  metrics_.OnOptinImpression();
+  metrics_.OnVisibilityChanged(true);
+  metrics_.OnClientReady();
+
+  EXPECT_EQ(callback_call_count, 1);
 }
 
 TEST_F(GlicInstanceMetricsTest, OptinImpression_KillSwitchDisabled) {
@@ -90,7 +106,7 @@ TEST_F(GlicInstanceMetricsTest, OptinImpression_KillSwitchDisabled) {
 
   metrics_.OnOptinImpression();
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnClientReady(GlicInstanceMetrics::EmbedderType::kSidePanel);
+  metrics_.OnClientReady();
 
   EXPECT_EQ(
       user_action_tester_.GetActionCount("Glic.Onboarding.OptInImpression"), 0);
@@ -140,7 +156,8 @@ TEST_F(GlicInstanceMetricsTest,
 
 TEST_F(GlicInstanceMetricsTest, OnResponseStarted_WhileHidden_LogsError) {
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnVisibilityChanged(false);
   metrics_.OnResponseStarted();
   histogram_tester_.ExpectUniqueSample(
@@ -208,16 +225,19 @@ TEST_F(GlicInstanceMetricsTest, OnSidePanelClosed_WithoutOpening_LogsError) {
 TEST_F(GlicInstanceMetricsTest,
        OnUserInputSubmitted_WhileResponseInProgress_LogsError) {
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   histogram_tester_.ExpectUniqueSample(
       "Glic.Instance.Metrics.Error",
       GlicInstanceMetricsError::kInputSubmittedWhileResponseInProgress, 1);
 }
 
 TEST_F(GlicInstanceMetricsTest, OnUserInputSubmitted_WhileHidden_LogsError) {
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   histogram_tester_.ExpectUniqueSample(
       "Glic.Instance.Metrics.Error",
       GlicInstanceMetricsError::kInputSubmittedWhileHidden, 1);
@@ -225,7 +245,8 @@ TEST_F(GlicInstanceMetricsTest, OnUserInputSubmitted_WhileHidden_LogsError) {
 
 TEST_F(GlicInstanceMetricsTest, SubmitQueryCuiOutcomeRecorded) {
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
   histogram_tester_.ExpectUniqueSample("Glic.CUI.SubmitQuery.Outcome",
                                        GlicCuiOutcome::kSuccess, 1);
@@ -233,7 +254,8 @@ TEST_F(GlicInstanceMetricsTest, SubmitQueryCuiOutcomeRecorded) {
 
 TEST_F(GlicInstanceMetricsTest, SubmitQueryCuiOutcomeRecorded_Failed) {
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnWebUiStateChanged(mojom::WebUiState::kError);
   histogram_tester_.ExpectUniqueSample("Glic.CUI.SubmitQuery.Outcome",
                                        GlicCuiOutcome::kFailed, 1);
@@ -241,7 +263,8 @@ TEST_F(GlicInstanceMetricsTest, SubmitQueryCuiOutcomeRecorded_Failed) {
 
 TEST_F(GlicInstanceMetricsTest, SubmitQueryCuiOutcomeRecorded_Abandoned) {
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnVisibilityChanged(false);
   histogram_tester_.ExpectUniqueSample("Glic.CUI.SubmitQuery.Outcome",
                                        GlicCuiOutcome::kAbandoned, 1);
@@ -688,7 +711,8 @@ TEST_F(GlicInstanceMetricsTest, WebUiLoadTime_Onboarding) {
 
 TEST_F(GlicInstanceMetricsTest, ValidResponseFlow_DoesNotLogError) {
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
   metrics_.OnResponseStopped(mojom::ResponseStopCause::kUser);
   histogram_tester_.ExpectTotalCount("Glic.Instance.Metrics.Error", 0);
@@ -732,8 +756,10 @@ TEST_F(GlicInstanceMetricsTest, InputModesUsed_IgnoresUnknown) {
   {
     GlicInstanceMetrics metrics(&profile_metrics_service_);
     metrics.OnVisibilityChanged(true);
-    metrics.OnUserInputSubmitted(mojom::WebClientMode::kUnknown);
-    metrics.OnUserInputSubmitted(mojom::WebClientMode::kAudio);
+    metrics.OnUserInputSubmitted(mojom::WebClientMode::kUnknown,
+                                 mojom::PromptType::kUnspecified);
+    metrics.OnUserInputSubmitted(mojom::WebClientMode::kAudio,
+                                 mojom::PromptType::kUnspecified);
   }
 
   histogram_tester_.ExpectTotalCount("Glic.Instance.InputModesUsed", 1);
@@ -743,7 +769,8 @@ TEST_F(GlicInstanceMetricsTest, InputModesUsed_IgnoresUnknown) {
   {
     GlicInstanceMetrics metrics(&profile_metrics_service_);
     metrics.OnVisibilityChanged(true);
-    metrics.OnUserInputSubmitted(mojom::WebClientMode::kUnknown);
+    metrics.OnUserInputSubmitted(mojom::WebClientMode::kUnknown,
+                                 mojom::PromptType::kUnspecified);
   }
 
   histogram_tester_.ExpectTotalCount("Glic.Instance.InputModesUsed", 2);
@@ -766,7 +793,8 @@ TEST_F(GlicInstanceMetricsTest, OnTurnCompleted_LogsHistograms) {
 TEST_F(GlicInstanceMetricsTest, ScrollToMetrics) {
   base::test::ScopedFeatureList features(features::kGlicScrollTo);
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
   metrics_.OnGlicScrollAttempt();
   task_environment_.FastForwardBy(base::Milliseconds(400));
@@ -801,7 +829,8 @@ TEST_F(GlicInstanceMetricsTest, SidePanel_OpenCloseClose_LogsError) {
 
 TEST_F(GlicInstanceMetricsTest, Response_InputStopStop_LogsError) {
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
   metrics_.OnResponseStopped(mojom::ResponseStopCause::kUser);
   metrics_.OnResponseStopped(mojom::ResponseStopCause::kUser);
@@ -834,7 +863,8 @@ TEST_F(GlicInstanceMetricsTest, TurnSegmentation_OsButtonAttachedText) {
   metrics_.OnOpen(mojom::InvocationSource::kOsButton, show_options);
   metrics_.OnShowInSidePanel(&mock_tab_);
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
 
   histogram_tester_.ExpectBucketCount(
@@ -847,7 +877,8 @@ TEST_F(GlicInstanceMetricsTest, TurnSegmentation_3DotsMenuDetachedAudio) {
   metrics_.OnOpen(mojom::InvocationSource::kThreeDotsMenu, show_options);
   metrics_.OnShowInFloaty(show_options);
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kAudio);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kAudio,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
 
   histogram_tester_.ExpectBucketCount(
@@ -860,7 +891,8 @@ TEST_F(GlicInstanceMetricsTest, TurnUkm) {
   metrics_.OnOpen(mojom::InvocationSource::kOsButton, show_options);
   metrics_.OnShowInSidePanel(&mock_tab_);
   metrics_.OnVisibilityChanged(true);
-  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
   metrics_.OnResponseStarted();
 
   auto entries = ukm_tester_.GetEntriesByName("Glic.Response");
@@ -942,6 +974,292 @@ TEST_F(GlicInstanceMetricsTest, ZoomChangeCount) {
   }  // Destructor calls OnInstanceDestroyed
 
   histogram_tester_.ExpectUniqueSample("Glic.Instance.ZoomChangeCount", 3, 1);
+}
+
+TEST_F(GlicInstanceMetricsTest, SidePanelFirstOpenDuration_WithPrompts) {
+  EXPECT_CALL(mock_tab_, GetTabHandle()).WillRepeatedly(testing::Return(1));
+  ShowOptions show_options{SidePanelShowOptions(mock_tab_)};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnShowInSidePanel(&mock_tab_);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
+
+  task_environment_.FastForwardBy(base::Minutes(5));
+  metrics_.OnSidePanelClosed(
+      &mock_tab_, GlicInstanceMetrics::CloseReason::kExplicitlyClosed);
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.InvocationSource.TopChromeButton.SidePanelFirstOpenDuration."
+      "WithPrompts",
+      base::Minutes(5), 1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.InvocationSource.TopChromeButton.SidePanelFirstOpenDuration."
+      "NoPrompts",
+      0);
+  histogram_tester_.ExpectUniqueSample(
+      "Glic.InvocationSource.TopChromeButton.SidePanelFirstOpenPromptCount", 1,
+      1);
+}
+
+TEST_F(GlicInstanceMetricsTest, SidePanelFirstOpenDuration_NoPrompts) {
+  EXPECT_CALL(mock_tab_, GetTabHandle()).WillRepeatedly(testing::Return(1));
+  ShowOptions show_options{SidePanelShowOptions(mock_tab_)};
+  metrics_.OnOpen(mojom::InvocationSource::kAutoOpenedForPdf, show_options);
+  metrics_.OnShowInSidePanel(&mock_tab_);
+
+  task_environment_.FastForwardBy(base::Minutes(3));
+  metrics_.OnSidePanelClosed(&mock_tab_,
+                             GlicInstanceMetrics::CloseReason::kTabSwitched);
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.InvocationSource.AutoOpenedForPdf.SidePanelFirstOpenDuration."
+      "NoPrompts",
+      base::Minutes(3), 1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.InvocationSource.AutoOpenedForPdf.SidePanelFirstOpenDuration."
+      "WithPrompts",
+      0);
+  histogram_tester_.ExpectUniqueSample(
+      "Glic.InvocationSource.AutoOpenedForPdf.SidePanelFirstOpenPromptCount", 0,
+      1);
+}
+
+TEST_F(GlicInstanceMetricsTest,
+       FloatyPromptsDoNotIncrementSidePanelPromptCount) {
+  ShowOptions show_options{FloatingShowOptions{}};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnShowInFloaty(show_options);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
+  metrics_.OnFloatyClosed();
+
+  // SidePanel metrics should not have been recorded.
+  histogram_tester_.ExpectTotalCount(
+      "Glic.InvocationSource.TopChromeButton.SidePanelFirstOpenPromptCount", 0);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.InvocationSource.TopChromeButton.SidePanelFirstOpenDuration."
+      "WithPrompts",
+      0);
+}
+
+TEST_F(GlicInstanceMetricsTest, PanelPresentationTime_ActiveFlow_SidePanel) {
+  ShowOptions show_options{SidePanelShowOptions(mock_tab_)};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  task_environment_.FastForwardBy(base::Milliseconds(350));
+  metrics_.OnClientReady();
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.PanelPresentationTime.SidePanel", base::Milliseconds(350),
+      1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.Inactive.SidePanel", 0);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.TimeToDismissWhileLoading.SidePanel", 0);
+}
+
+TEST_F(GlicInstanceMetricsTest, PanelPresentationTime_ActiveFlow_Floaty) {
+  ShowOptions show_options{FloatingShowOptions{}};
+  metrics_.OnOpen(mojom::InvocationSource::kOsButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  task_environment_.FastForwardBy(base::Milliseconds(250));
+  metrics_.OnClientReady();
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.PanelPresentationTime.Floaty", base::Milliseconds(250), 1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.Inactive.Floaty", 0);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.TimeToDismissWhileLoading.Floaty", 0);
+}
+
+TEST_F(GlicInstanceMetricsTest,
+       PanelPresentationTime_InactiveFlow_HiddenDuringLoad) {
+  ShowOptions show_options{SidePanelShowOptions(mock_tab_)};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  task_environment_.FastForwardBy(base::Milliseconds(150));
+
+  // User hides/switches away from the panel before client load completes.
+  metrics_.OnVisibilityChanged(false);
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.TimeToDismissWhileLoading.SidePanel",
+      base::Milliseconds(150), 1);
+
+  // Client finishes loading in background 200ms later (total 350ms).
+  task_environment_.FastForwardBy(base::Milliseconds(200));
+  metrics_.OnClientReady();
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.PanelPresentationTime.Inactive.SidePanel",
+      base::Milliseconds(350), 1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.SidePanel", 0);
+}
+
+TEST_F(GlicInstanceMetricsTest,
+       PanelPresentationTime_ActiveFlow_ReopenedWhileLoading) {
+  ShowOptions show_options{SidePanelShowOptions(mock_tab_)};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  task_environment_.FastForwardBy(base::Milliseconds(100));
+
+  // User hides/switches away.
+  metrics_.OnVisibilityChanged(false);
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.TimeToDismissWhileLoading.SidePanel",
+      base::Milliseconds(100), 1);
+
+  // User reopens panel 50ms later while still loading.
+  task_environment_.FastForwardBy(base::Milliseconds(50));
+  metrics_.OnVisibilityChanged(true);
+
+  // Client finishes loading 200ms later (total 350ms) while panel is visible.
+  task_environment_.FastForwardBy(base::Milliseconds(200));
+  metrics_.OnClientReady();
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.PanelPresentationTime.SidePanel", base::Milliseconds(350),
+      1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.Inactive.SidePanel", 0);
+}
+
+TEST_F(GlicInstanceMetricsTest,
+       PanelPresentationTime_TimeToDismissWhileLoading_ClosedBeforeReady) {
+  ShowOptions show_options{SidePanelShowOptions(mock_tab_)};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  task_environment_.FastForwardBy(base::Milliseconds(200));
+
+  // User explicitly closes before load finishes.
+  metrics_.OnClose();
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.TimeToDismissWhileLoading.SidePanel",
+      base::Milliseconds(200), 1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.SidePanel", 0);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.Inactive.SidePanel", 0);
+
+  // Client finishes loading later after close; should not record presentation
+  // time.
+  task_environment_.FastForwardBy(base::Seconds(5));
+  metrics_.OnClientReady();
+
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.SidePanel", 0);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.Inactive.SidePanel", 0);
+}
+
+TEST_F(GlicInstanceMetricsTest,
+       PanelPresentationTime_ReshowAfterBackgroundedLoadDoesNotDuplicate) {
+  ShowOptions show_options{SidePanelShowOptions(mock_tab_)};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  task_environment_.FastForwardBy(base::Milliseconds(100));
+
+  metrics_.OnVisibilityChanged(false);
+  task_environment_.FastForwardBy(base::Milliseconds(250));
+  metrics_.OnClientReady();
+
+  histogram_tester_.ExpectUniqueTimeSample(
+      "Glic.Instance.PanelPresentationTime.Inactive.SidePanel",
+      base::Milliseconds(350), 1);
+
+  // User returns 10 minutes later. Client was already ready, so calling
+  // OnClientReady again should not record any additional/inflated sample.
+  task_environment_.FastForwardBy(base::Minutes(10));
+  metrics_.OnVisibilityChanged(true);
+  metrics_.OnClientReady();
+
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.Inactive.SidePanel", 1);
+  histogram_tester_.ExpectTotalCount(
+      "Glic.Instance.PanelPresentationTime.SidePanel", 0);
+}
+
+TEST_F(GlicInstanceMetricsTest, OnUserInputSubmitted_RecordsPromptType) {
+  metrics_.OnVisibilityChanged(true);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kTypedText);
+  histogram_tester_.ExpectBucketCount("Glic.Turn.PromptType",
+                                      mojom::PromptType::kTypedText, 1);
+
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kZeroStateSuggestions);
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Turn.PromptType", mojom::PromptType::kZeroStateSuggestions, 1);
+
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kAutoPrompt);
+  histogram_tester_.ExpectBucketCount("Glic.Turn.PromptType",
+                                      mojom::PromptType::kAutoPrompt, 1);
+
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kAudio,
+                                mojom::PromptType::kAudio);
+  histogram_tester_.ExpectBucketCount("Glic.Turn.PromptType",
+                                      mojom::PromptType::kAudio, 1);
+
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
+  histogram_tester_.ExpectBucketCount("Glic.Turn.PromptType",
+                                      mojom::PromptType::kUnspecified, 1);
+
+  histogram_tester_.ExpectTotalCount("Glic.Turn.PromptType", 5);
+}
+
+TEST_F(GlicInstanceMetricsTest,
+       DidRequestContextFromFocusedTab_LogsFocusedAndGeneralContextEvents) {
+  ShowOptions show_options{FloatingShowOptions{}};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
+
+  metrics_.DidRequestContextFromFocusedTab();
+  metrics_.OnResponseStarted();
+
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.EventCounts",
+      GlicInstanceEvent::kFocusedTabContextRequested, 1);
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.HadEvent", GlicInstanceEvent::kFocusedTabContextRequested,
+      1);
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.EventCounts", GlicInstanceEvent::kTabContextRequested, 1);
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.HadEvent", GlicInstanceEvent::kTabContextRequested, 1);
+  histogram_tester_.ExpectTotalCount("Glic.Turn.ResponseStartTime.WithContext",
+                                     1);
+}
+
+TEST_F(GlicInstanceMetricsTest,
+       DidRequestContextFromTab_LogsOnlyGeneralTabContextEvent) {
+  ShowOptions show_options{FloatingShowOptions{}};
+  metrics_.OnOpen(mojom::InvocationSource::kTopChromeButton, show_options);
+  metrics_.OnVisibilityChanged(true);
+  metrics_.OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                mojom::PromptType::kUnspecified);
+
+  metrics_.DidRequestContextFromTab();
+  metrics_.OnResponseStarted();
+
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.EventCounts",
+      GlicInstanceEvent::kFocusedTabContextRequested, 0);
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.HadEvent", GlicInstanceEvent::kFocusedTabContextRequested,
+      0);
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.EventCounts", GlicInstanceEvent::kTabContextRequested, 1);
+  histogram_tester_.ExpectBucketCount(
+      "Glic.Instance.HadEvent", GlicInstanceEvent::kTabContextRequested, 1);
+  histogram_tester_.ExpectTotalCount("Glic.Turn.ResponseStartTime.WithContext",
+                                     1);
 }
 
 }  // namespace glic

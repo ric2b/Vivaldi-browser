@@ -75,7 +75,7 @@ const UIStringsNotTranslate = {
   /**
    * @description Text displayed when the chat input is disabled due to reading past conversation.
    */
-  pastConversation: 'You’re viewing a past conversation.',
+  pastConversation: 'You’re viewing a past conversation',
   /**
    * @description Message displayed in toast in case of any failures while taking a screenshot of the page.
    */
@@ -129,7 +129,7 @@ const SHOW_LOADING_STATE_TIMEOUT = 100;
 /**
  * Maximum allowed size for raw images uploaded by the user to prevent browser tab out-of-memory crashes.
  */
-export const MAX_IMAGE_FILE_SIZE_BYTES = 10 * 1024 * 1024;  // 10MB
+export const MAX_IMAGE_FILE_SIZE_BYTES: number = 10 * 1024 * 1024;  // 10MB
 
 const RELEVANT_DATA_LINK_CHAT_ID = 'relevant-data-link-chat';
 const RELEVANT_DATA_LINK_FOOTER_ID = 'relevant-data-link-footer';
@@ -158,6 +158,7 @@ export interface ViewInput {
   imageInput?: ImageInputData;
   uploadImageInputEnabled: boolean;
   isReadOnly: boolean;
+  textInputValue: string;
   textAreaRef: Lit.Directives.Ref<HTMLTextAreaElement>;
 
   onContextClick: () => void;
@@ -193,7 +194,7 @@ function getContextRemoveLabel(context: AiAssistanceModel.AiAgent.ConversationCo
   if (context instanceof AiAssistanceModel.PerformanceTraceContext.PerformanceTraceContext) {
     return lockedString(UIStringsNotTranslate.removeContextPerfInsight);
   }
-  if (context instanceof AiAssistanceModel.StorageAgent.StorageContext) {
+  if (context instanceof AiAssistanceModel.StorageContext.StorageContext) {
     return lockedString(UIStringsNotTranslate.removeContextStorage);
   }
   return lockedString(UIStringsNotTranslate.removeContext);
@@ -302,6 +303,7 @@ export const DEFAULT_VIEW = (input: ViewInput, _output: ViewOutput, target: HTML
               .disabled=${input.isTextInputDisabled}
               wrap="hard"
               maxlength="10000"
+              .value=${input.textInputValue}
               @keydown=${input.onTextAreaKeyDown}
               @paste=${input.onImagePaste}
               @dragover=${input.onImageDragOver}
@@ -369,7 +371,7 @@ export const DEFAULT_VIEW = (input: ViewInput, _output: ViewOutput, target: HTML
                             html`<devtools-icon class="icon" name="performance" title="Lighthouse"></devtools-icon>` :
                             input.context instanceof AiAssistanceModel.PerformanceTraceContext.PerformanceTraceContext ?
                             html`<devtools-icon class="icon" name="performance" title="Performance"></devtools-icon>` :
-                            input.context instanceof AiAssistanceModel.StorageAgent.StorageContext ?
+                            input.context instanceof AiAssistanceModel.StorageContext.StorageContext ?
                             html`<devtools-icon class="icon" name="table" title="Storage"></devtools-icon>` :
                             Lit.nothing}
                             <span
@@ -519,10 +521,12 @@ export class ChatInput extends UI.Widget.Widget implements SDK.TargetManager.Obs
   isContextSelected = false;
   inspectElementToggled = false;
   disclaimerText = '';
-  conversationType = AiAssistanceModel.AiHistoryStorage.ConversationType.STYLING;
+  conversationType: AiAssistanceModel.AiHistoryStorage.ConversationType =
+      AiAssistanceModel.AiHistoryStorage.ConversationType.STYLING;
   multimodalInputEnabled = false;
   uploadImageInputEnabled = false;
   isReadOnly = false;
+  textInputValue = '';
 
   #textAreaRef = createRef<HTMLTextAreaElement>();
   #imageInput?: ImageInputData;
@@ -542,21 +546,30 @@ export class ChatInput extends UI.Widget.Widget implements SDK.TargetManager.Obs
   setInputValue(text: string): void {
     if (this.#textAreaRef.value) {
       const maxLength = this.#textAreaRef.value.maxLength;
-      const truncatedText = (maxLength >= 0) ? text.substring(0, maxLength) : text;
+      const truncatedText = maxLength >= 0 ? text.substring(0, maxLength) : text;
       this.#textAreaRef.value.value = truncatedText;
       // Place the cursor at the end of the new value.
-      this.#textAreaRef.value.setSelectionRange(truncatedText.length, truncatedText.length);
+      this.#textAreaRef.value.setSelectionRange(
+          truncatedText.length,
+          truncatedText.length,
+      );
+      this.textInputValue = truncatedText;
+      this.onTextChange(truncatedText);
     }
     this.performUpdate();
   }
 
   #isTextInputEmpty(): boolean {
-    return !this.#textAreaRef.value?.value?.trim();
+    const text = this.#textAreaRef?.value?.value ?? this.textInputValue;
+    return !text.trim();
   }
 
-  onTextSubmit:
-      (text: string, imageInput?: Host.AidaClient.Part,
-       multimodalInputType?: AiAssistanceModel.AiAgent.MultimodalInputType) => void = () => {};
+  onTextSubmit: (
+      text: string,
+      imageInput?: Host.AidaClient.Part,
+      multimodalInputType?: AiAssistanceModel.AiAgent.MultimodalInputType,
+      ) => void = () => {};
+  onTextChange: (text: string) => void = () => {};
   onContextClick = (): void => {};
   onInspectElementClick = (): void => {};
   onCancelClick = (): void => {};
@@ -751,12 +764,15 @@ export class ChatInput extends UI.Widget.Widget implements SDK.TargetManager.Obs
           imageInput: this.#imageInput,
           uploadImageInputEnabled: this.uploadImageInputEnabled,
           isReadOnly: this.isReadOnly,
+          textInputValue: this.textInputValue,
           textAreaRef: this.#textAreaRef,
           onContextClick: this.onContextClick,
           onInspectElementClick: this.onInspectElementClick,
           onImagePaste: this.#handleImagePaste,
           onNewConversation: this.onNewConversation,
-          onTextInputChange: () => {
+          onTextInputChange: (text: string) => {
+            this.textInputValue = text;
+            this.onTextChange(text);
             this.requestUpdate();
           },
           onTakeScreenshot: this.#handleTakeScreenshot.bind(this),
@@ -770,7 +786,9 @@ export class ChatInput extends UI.Widget.Widget implements SDK.TargetManager.Obs
           onContextRemoved: this.onContextRemoved,
           onContextAdd: this.onContextAdd,
         },
-        undefined, this.contentElement);
+        undefined,
+        this.contentElement,
+    );
   }
 
   focusTextInput(): void {
@@ -785,6 +803,10 @@ export class ChatInput extends UI.Widget.Widget implements SDK.TargetManager.Obs
     const imageInput = !this.#imageInput?.isLoading && this.#imageInput?.data ?
         {inlineData: {data: this.#imageInput.data, mimeType: this.#imageInput.mimeType}} :
         undefined;
+    const text = this.#textAreaRef.value?.value?.trim() ?? '';
+    if (!text && !imageInput) {
+      return;
+    }
     this.onTextSubmit(this.#textAreaRef.value?.value ?? '', imageInput, this.#imageInput?.inputType);
     this.#imageInput = undefined;
     this.#historyOffset = -1;

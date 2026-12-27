@@ -62,11 +62,6 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Annotated"/>
 </enum>
 
-<enum name="BooleanStored">
-  <int value="0" label="Not Stored"/>
-  <int value="1" label="Stored"/>
-</enum>
-
 <enum name="FeatureCurrentlyEnabledResult">
   <summary>Records whether a feature is currently enabled.</summary>
   <int value="0" label="Unknown"/>
@@ -106,18 +101,6 @@ chromium-metrics-reviews@google.com.
       label="Not visible because the device is unsupported by the feature."/>
 </enum>
 
-<enum name="HintCacheStoreEntryType">
-  <summary>
-    Possible store entry types contained within the HintCacheStore.
-  </summary>
-  <int value="0" label="Unknown"/>
-  <int value="1" label="Metadata"/>
-  <int value="2" label="Component Hint"/>
-  <int value="3" label="Fetched Hint"/>
-  <int value="4" label="Prediction Model"/>
-  <int value="5" label="[Deprecated] Host Model Features"/>
-</enum>
-
 <!-- LINT.IfChange(OnDeviceBaseModelEnum) -->
 
 <enum name="InstalledModel">
@@ -137,18 +120,6 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/on_device_model_names.h:OnDeviceBaseModelEnum) -->
-
-<!-- Use following code to get the hash from the model version.
-import struct
-import hashlib
-version='2025.5.5.2308'
-struct.unpack('>L', hashlib.md5(version.encode('utf-8')).digest()[4:8])[0]
--->
-
-<enum name="OnDeviceBaseModelVersion">
-  <summary>The versions for the foundational model</summary>
-  <int value="946907700" label="2025.5.5.2308"/>
-</enum>
 
 <enum name="OnDeviceModelAdaptationAvailability">
   <int value="0" label="Adaptation model was available"/>
@@ -192,6 +163,7 @@ struct.unpack('>L', hashlib.md5(version.encode('utf-8')).digest()[4:8])[0]
   <int value="4" label="Parse error"/>
   <int value="5" label="Not allowed by user setting"/>
   <int value="6" label="The installed component is obsolete"/>
+  <int value="7" label="Evicted due to no recent usage"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/manifest_broker/manifest.h:UninstallReason) -->
@@ -203,14 +175,6 @@ struct.unpack('>L', hashlib.md5(version.encode('utf-8')).digest()[4:8])[0]
   <int value="3" label="Non matching output"/>
   <int value="4" label="Service crash"/>
   <int value="5" label="Interrupted"/>
-</enum>
-
-<enum name="OnDeviceTextSafetyModelMetadataValidity">
-  <int value="0" label="Unknown"/>
-  <int value="1" label="No metadata"/>
-  <int value="2" label="Wrong metadata type"/>
-  <int value="3" label="No feature configs"/>
-  <int value="4" label="Valid"/>
 </enum>
 
 <enum name="OptimizationGuideAccessTokenResult">
@@ -513,39 +477,6 @@ struct.unpack('>L', hashlib.md5(version.encode('utf-8')).digest()[4:8])[0]
 
 <!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/on_device_capability.h:OnDeviceModelEligibilityReason) -->
 
-<enum name="OptimizationGuideOnDeviceModelStatus">
-  <int value="0" label="Ready">The model is ready to use.</int>
-  <int value="1" label="Not eligible for installation">
-    The model is not eligible for installation.
-  </int>
-  <int value="2" label="Install not done">
-    The model installation has not been completed.
-  </int>
-  <int value="3" label="Model not registered">
-    The model installer was not registered, even though the client would be
-    eligible to install right now. This likely means the state of the system has
-    changed recently.
-  </int>
-  <int value="4" label="Installed too late">
-    The model is ready, but it wasn't ready early enough for
-    OnDeviceModelServiceController to use it.
-  </int>
-  <int value="5" label="Not ready for unknown reason">
-    The model is not ready, and the reason is unknown.
-  </int>
-  <int value="6" label="Insufficient disk space">
-    The client does not have enough space to install the model.
-  </int>
-  <int value="7" label="No on-device feature used">
-    The client is eligible for downloading and installing the model, but there
-    was no on-device feature used so the model is not installed yet.
-  </int>
-  <int value="8" label="Insufficient disk space to build caches">
-    The device does not have enough disk space to build caches for the on-device
-    model.
-  </int>
-</enum>
-
 <enum name="OptimizationGuideOptimizationFilterStatus">
   <int value="0" label="Found a server filter configuration">
     Found configuration data for a server filter.
@@ -765,13 +696,6 @@ struct.unpack('>L', hashlib.md5(version.encode('utf-8')).digest()[4:8])[0]
   </int>
 </enum>
 
-<enum name="OptimizationGuideReadCacheResult">
-  <int value="0" label="Unknown"/>
-  <int value="1" label="Success"/>
-  <int value="2" label="Invalid protobuf"/>
-  <int value="3" label="Base64 decoding error"/>
-</enum>
-
 <enum name="OptimizationGuideTextSafetyInferenceResult">
   <int value="0" label="Success"/>
   <int value="1" label="Encoding failed"/>
@@ -907,6 +831,7 @@ struct.unpack('>L', hashlib.md5(version.encode('utf-8')).digest()[4:8])[0]
   <int value="131" label="FILTER_EXTRACT_ATTRIBUTES"/>
   <int value="132" label="AUTOFILL_AT_MEMORY_BLOCKED"/>
   <int value="133" label="FILTER_EXECUTION_STRATEGY"/>
+  <int value="134" label="PAYMENT_QR_CODE_MERCHANT_URL_REGEX_ALLOWLIST"/>
 </enum>
 
 <enum name="PageContentAnnotationsStorageStatus">

@@ -8,8 +8,8 @@
 
 #include "base/no_destructor.h"
 #include "chrome/browser/autofill/ml_log_router_factory.h"
-//#include "chrome/browser/glic/glic_pref_names.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/optimization_guide/model_execution/optimization_guide_global_state.h"
 #include "chrome/browser/optimization_guide/optimization_guide_global_state_holder_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_global_state_holder_keyed_service_factory.h"
@@ -19,7 +19,27 @@
 #include "components/autofill/core/browser/ml_model/logging/ml_log_router.h"
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
 #include "components/password_manager/core/browser/features/password_features.h"
+#include "components/optimization_guide/core/model_execution/feature_keys.h"
+#include "components/optimization_guide/core/optimization_guide_prefs.h"
+#include "components/prefs/pref_service.h"
+#include "chrome/common/chrome_features.h"
 #include "content/public/browser/browser_context.h"
+
+namespace {
+
+bool IsPasswordChangeSubmissionEnabledForProfile(Profile* profile) {
+  if (!profile || !profile->GetPrefs()) {
+    return false;
+  }
+  return static_cast<optimization_guide::prefs::FeatureOptInState>(
+             profile->GetPrefs()->GetInteger(
+                 optimization_guide::prefs::GetSettingEnabledPrefName(
+                     optimization_guide::UserVisibleFeatureKey::
+                         kPasswordChangeSubmission))) ==
+         optimization_guide::prefs::FeatureOptInState::kEnabled;
+}
+
+}  // namespace
 
 // static
 PasswordFieldClassificationModelHandlerFactory*
@@ -62,6 +82,10 @@ content::BrowserContext*
 PasswordFieldClassificationModelHandlerFactory::GetBrowserContextToUse(
     content::BrowserContext* context) const {
   Profile* profile = Profile::FromBrowserContext(context);
+  // Password and OTP filling is not supported in guest sessions.
+  if (profile->IsGuestSession()) {
+    return nullptr;
+  }
 
   // `FieldClassificationModelHandler` is not supported without an
   // `OptimizationGuideKeyedService`.
@@ -78,11 +102,23 @@ PasswordFieldClassificationModelHandlerFactory::GetBrowserContextToUse(
 
   // Special case for Automated Password Change which uses a model in a very
   // limited scope.
-  ChromePasswordChangeService* password_change_service =
-      PasswordChangeServiceFactory::GetForProfile(profile);
-  if (password_change_service &&
-      password_change_service->UserIsActivePasswordChangeUser()) {
-    return context;
+  if (base::FeatureList::IsEnabled(features::kLazyKeyedServiceInstantiation) &&
+      features::kLazyKeyedServiceInstantiationAutofillAndPassword.Get()) {
+    if (IsPasswordChangeSubmissionEnabledForProfile(profile)) {
+      ChromePasswordChangeService* password_change_service =
+          PasswordChangeServiceFactory::GetForProfile(profile);
+      if (password_change_service &&
+          password_change_service->UserIsActivePasswordChangeUser()) {
+        return context;
+      }
+    }
+  } else {
+    ChromePasswordChangeService* password_change_service =
+        PasswordChangeServiceFactory::GetForProfile(profile);
+    if (password_change_service &&
+        password_change_service->UserIsActivePasswordChangeUser()) {
+      return context;
+    }
   }
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled

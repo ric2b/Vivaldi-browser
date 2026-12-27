@@ -18,17 +18,14 @@
 // This is the public interface for a browser window. Most features in
 // //chrome/browser depend on this interface, and thus to prevent circular
 // dependencies this interface should not depend on anything else in //chrome.
-// Ping erikchen for assistance if this class does not have the functionality
-// your feature needs. This comment will be deleted after there are 10+ features
-// in BrowserWindowFeatures.
 //
 // This interface is shared between desktop platforms and the experimental
 // desktop android platform. As such, the features exposed directly on this
 // class should only be those that apply to all these platforms, and should only
 // be features that are core to the concept of a browser window. Classes related
-// to specific features should likely instead be stored either as an entry in
-// the UnownedUserData (via BrowserWindowInterface::GetUnownedUserDataHost())
-// or on DesktopBrowserWindowCapabilities.
+// to specific features should instead be stored either as an entry in
+// the UnownedUserData via BrowserWindowInterface::GetUnownedUserDataHost().
+// Desktop-only functions should live in DesktopBrowserWindowCapabilities.
 
 #if !BUILDFLAG(IS_ANDROID)
 namespace tabs {
@@ -39,8 +36,6 @@ namespace web_modal {
 class WebContentsModalDialogHost;
 }  // namespace web_modal
 
-class Browser;
-class BrowserActions;
 class BrowserWindowFeatures;
 class DesktopBrowserWindowCapabilities;
 class GURL;
@@ -320,19 +315,9 @@ class BrowserWindowInterface : public content::PageNavigator {
   virtual base::CallbackListSubscription RegisterDidBecomeInactive(
       DidBecomeInactiveCallback callback) = 0;
 
-  // This class manages actions that a user can take that are scoped to a
-  // browser window (e.g. most of the 3-dot menu actions).
-  virtual BrowserActions* GetActions() = 0;
-
   // This is used by features that need to operate on most or all tabs in the
   // browser window. Do not use this method to find a specific tab.
   virtual std::vector<tabs::TabInterface*> GetAllTabInterfaces() = 0;
-
-  // Downcasts to a Browser*. The only valid use for this method is when
-  // migrating a large chunk of code to BrowserWindowInterface, to allow
-  // incremental migration.
-  virtual Browser* GetBrowserForMigrationOnly() = 0;
-  virtual const Browser* GetBrowserForMigrationOnly() const = 0;
 
   // Checks if the browser popup is tab modal dialog.
   virtual bool IsTabModalPopup() const = 0;

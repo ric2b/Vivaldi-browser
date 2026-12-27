@@ -31,7 +31,6 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.Shadows;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
@@ -57,7 +56,6 @@ import java.util.List;
 import java.util.Map;
 
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class SearchActivityUtilsUnitTest {
     // Placeholder Activity class that guarantees the PackageName is valid for IntentUtils.
     private static class TestActivity extends Activity {}
@@ -627,9 +625,34 @@ public class SearchActivityUtilsUnitTest {
                 mTabModelSelector,
                 tabWindowInfo,
                 GOOD_URL,
+                TabSelectionType.FROM_OMNIBOX,
                 () -> callbackCalled[0] = true);
 
         verify(mTabModel).setIndex(0, TabSelectionType.FROM_OMNIBOX);
+        assertTrue(callbackCalled[0]);
+    }
+
+    @Test
+    public void bringTabToFront_sameModel_customSelectionType() {
+        int tabId = 123;
+        when(mTab.getId()).thenReturn(tabId);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
+        when(mTabModel.getCount()).thenReturn(1);
+        when(mTabModel.getTabAt(0)).thenReturn(mTab);
+        when(mTabModel.iterator()).thenReturn(List.of(mTab).iterator());
+
+        TabWindowInfo tabWindowInfo = new TabWindowInfo(1, mTabModelSelector, mTabModel, mTab);
+        boolean[] callbackCalled = new boolean[1];
+
+        SearchActivityUtils.bringTabToFront(
+                mActivity,
+                mTabModelSelector,
+                tabWindowInfo,
+                GOOD_URL,
+                TabSelectionType.FROM_USER,
+                () -> callbackCalled[0] = true);
+
+        verify(mTabModel).setIndex(0, TabSelectionType.FROM_USER);
         assertTrue(callbackCalled[0]);
     }
 
@@ -649,6 +672,7 @@ public class SearchActivityUtilsUnitTest {
                 mTabModelSelector,
                 tabWindowInfo,
                 GOOD_URL,
+                TabSelectionType.FROM_OMNIBOX,
                 () -> callbackCalled[0] = true);
 
         Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();

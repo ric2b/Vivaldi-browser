@@ -28,118 +28,17 @@ import * as Application from './application.js';
 
 const {urlString} = Platform.DevToolsPath;
 
-class SharedStorageTreeElementListener {
-  #sidebar: Application.ApplicationPanelSidebar.ApplicationPanelSidebar;
-  #originsAdded: string[] = [];
-
-  constructor(sidebar: Application.ApplicationPanelSidebar.ApplicationPanelSidebar) {
-    this.#sidebar = sidebar;
-
-    this.#sidebar.sharedStorageTreeElementDispatcher.addEventListener(
-        Application.ApplicationPanelSidebar.SharedStorageTreeElementDispatcher.Events.SHARED_STORAGE_TREE_ELEMENT_ADDED,
-        this.#treeElementAdded, this);
-  }
-
-  dispose(): void {
-    this.#sidebar.sharedStorageTreeElementDispatcher.removeEventListener(
-        Application.ApplicationPanelSidebar.SharedStorageTreeElementDispatcher.Events.SHARED_STORAGE_TREE_ELEMENT_ADDED,
-        this.#treeElementAdded, this);
-  }
-
-  #treeElementAdded(
-      event: Common.EventTarget.EventTargetEvent<Application.ApplicationPanelSidebar.SharedStorageTreeElementDispatcher
-                                                     .SharedStorageTreeElementAddedEvent>): void {
-    this.#originsAdded.push(event.data.origin);
-  }
-
-  async waitForElementsAdded(expectedCount: number): Promise<void> {
-    while (this.#originsAdded.length < expectedCount) {
-      await this.#sidebar.sharedStorageTreeElementDispatcher.once(
-          Application.ApplicationPanelSidebar.SharedStorageTreeElementDispatcher.Events
-              .SHARED_STORAGE_TREE_ELEMENT_ADDED);
-    }
-  }
-}
-
 describeWithEnvironment('ApplicationPanelSidebar', () => {
   let target: SDK.Target.Target;
   let tabTarget: SDK.Target.Target;
 
-  const TEST_ORIGIN_A = 'http://www.example.com/';
-  const TEST_SITE_A = 'http://example.com';
-  const TEST_ORIGIN_B = 'http://www.example.org/';
-  const TEST_ORIGIN_C = 'http://www.example.net/';
-  const TEST_SITE_C = 'http://example.net';
-
   const TEST_EXTENSION_NAME = 'Test Extension';
-
-  const ID = 'main' as Protocol.Page.FrameId;
-
-  const EVENTS = [
-    {
-      accessTime: 0,
-      method: Protocol.Storage.SharedStorageAccessMethod.Append,
-      mainFrameId: ID,
-      ownerOrigin: TEST_ORIGIN_A,
-      ownerSite: TEST_SITE_A,
-      params: {key: 'key0', value: 'value0'} as Protocol.Storage.SharedStorageAccessParams,
-      scope: Protocol.Storage.SharedStorageAccessScope.Window,
-    },
-    {
-      accessTime: 10,
-      method: Protocol.Storage.SharedStorageAccessMethod.Get,
-      mainFrameId: ID,
-      ownerOrigin: TEST_ORIGIN_A,
-      ownerSite: TEST_SITE_A,
-      params: {key: 'key0'} as Protocol.Storage.SharedStorageAccessParams,
-      scope: Protocol.Storage.SharedStorageAccessScope.SharedStorageWorklet,
-    },
-    {
-      accessTime: 15,
-      method: Protocol.Storage.SharedStorageAccessMethod.Length,
-      mainFrameId: ID,
-      ownerOrigin: TEST_ORIGIN_A,
-      ownerSite: TEST_SITE_A,
-      params: {} as Protocol.Storage.SharedStorageAccessParams,
-      scope: Protocol.Storage.SharedStorageAccessScope.SharedStorageWorklet,
-    },
-    {
-      accessTime: 20,
-      method: Protocol.Storage.SharedStorageAccessMethod.Clear,
-      mainFrameId: ID,
-      ownerOrigin: TEST_ORIGIN_C,
-      ownerSite: TEST_SITE_C,
-      params: {} as Protocol.Storage.SharedStorageAccessParams,
-      scope: Protocol.Storage.SharedStorageAccessScope.Window,
-    },
-    {
-      accessTime: 100,
-      method: Protocol.Storage.SharedStorageAccessMethod.Set,
-      mainFrameId: ID,
-      ownerOrigin: TEST_ORIGIN_C,
-      ownerSite: TEST_SITE_C,
-      params: {key: 'key0', value: 'value1', ignoreIfPresent: true} as Protocol.Storage.SharedStorageAccessParams,
-      scope: Protocol.Storage.SharedStorageAccessScope.SharedStorageWorklet,
-    },
-    {
-      accessTime: 150,
-      method: Protocol.Storage.SharedStorageAccessMethod.RemainingBudget,
-      mainFrameId: ID,
-      ownerOrigin: TEST_ORIGIN_C,
-      ownerSite: TEST_SITE_C,
-      params: {} as Protocol.Storage.SharedStorageAccessParams,
-      scope: Protocol.Storage.SharedStorageAccessScope.SharedStorageWorklet,
-    },
-  ];
 
   beforeEach(() => {
     stubNoopSettings();
     SDK.ChildTargetManager.ChildTargetManager.install();
     const connection = new MockCDPConnection();
     mockResourceTree(connection);
-    connection.setSuccessHandler('Storage.getSharedStorageEntries',
-                                 () => ({} as Protocol.Storage.GetSharedStorageEntriesResponse));
-    connection.setSuccessHandler('Storage.setSharedStorageTracking', () => ({}));
     tabTarget = createTarget({type: SDK.Target.Type.TAB, connection});
     createTarget({parentTarget: tabTarget, subtype: 'prerender'});
     target = createTarget({parentTarget: tabTarget});
@@ -147,16 +46,10 @@ describeWithEnvironment('ApplicationPanelSidebar', () => {
     sinon.stub(UI.ViewManager.ViewManager.instance(), 'showView').resolves();  // Silence console error
   });
 
-  it('shows WebMCP only if the WebMCP config is enabled', async () => {
-    updateHostConfig({devToolsWebMCPSupport: {enabled: true}});
+  it('shows WebMCP tree element', async () => {
     Application.ResourcesPanel.ResourcesPanel.instance({forceNew: true});
-    let sidebar = await Application.ResourcesPanel.ResourcesPanel.showAndGetSidebar();
+    const sidebar = await Application.ResourcesPanel.ResourcesPanel.showAndGetSidebar();
     assert.exists(sidebar.webMcpTreeElement);
-
-    updateHostConfig({devToolsWebMCPSupport: {enabled: false}});
-    Application.ResourcesPanel.ResourcesPanel.instance({forceNew: true});
-    sidebar = await Application.ResourcesPanel.ResourcesPanel.showAndGetSidebar();
-    assert.isUndefined(sidebar.webMcpTreeElement);
   });
 
   it('shows Ads panel only if the Ads panel config is enabled', async () => {
@@ -198,48 +91,6 @@ describeWithEnvironment('ApplicationPanelSidebar', () => {
     assert.strictEqual(sidebar.cookieListTreeElement.childCount(), 2);
     assert.deepEqual(
         sidebar.cookieListTreeElement.children().map(e => e.title), ['https://example.com', 'https://example.org']);
-  });
-
-  it('shows shared storages and events for origins using shared storage', async () => {
-    const securityOriginManager = target.model(SDK.SecurityOriginManager.SecurityOriginManager);
-    assert.exists(securityOriginManager);
-    sinon.stub(securityOriginManager, 'securityOrigins').returns([
-      TEST_ORIGIN_A,
-      TEST_ORIGIN_B,
-      TEST_ORIGIN_C,
-    ]);
-
-    const sharedStorageModel = target.model(Application.SharedStorageModel.SharedStorageModel);
-    assert.exists(sharedStorageModel);
-    const setTrackingSpy = sinon.stub(sharedStorageModel.storageAgent, 'invoke_setSharedStorageTracking').resolves({
-      getError: () => undefined,
-    });
-
-    Application.ResourcesPanel.ResourcesPanel.instance({forceNew: true});
-    const sidebar = await Application.ResourcesPanel.ResourcesPanel.showAndGetSidebar();
-
-    const listener = new SharedStorageTreeElementListener(sidebar);
-    const addedPromise = listener.waitForElementsAdded(4);
-
-    const resourceTreeModel = target.model(SDK.ResourceTreeModel.ResourceTreeModel);
-    assert.exists(resourceTreeModel);
-    resourceTreeModel.dispatchEventToListeners(SDK.ResourceTreeModel.Events.CachedResourcesLoaded, resourceTreeModel);
-    await addedPromise;
-
-    sinon.assert.calledOnceWithExactly(setTrackingSpy, {enable: true});
-
-    assert.strictEqual(sidebar.sharedStorageListTreeElement.childCount(), 4);
-    assert.deepEqual(sidebar.sharedStorageListTreeElement.children().map(e => e.title), [
-      TEST_ORIGIN_A, TEST_ORIGIN_B, TEST_ORIGIN_C,
-      'https://example.com',  // frame origin
-    ]);
-
-    sidebar.sharedStorageListTreeElement.view.setDefaultIdForTesting(ID);
-    for (const event of EVENTS) {
-      sharedStorageModel.dispatchEventToListeners(Application.SharedStorageModel.Events.SHARED_STORAGE_ACCESS, event);
-    }
-
-    assert.deepEqual(sidebar.sharedStorageListTreeElement.view.getEventsForTesting(), EVENTS);
   });
 
   it('shows extension storage based on added models', async () => {
@@ -375,16 +226,6 @@ describeWithEnvironment('ApplicationPanelSidebar', () => {
          Application.IndexedDBModel.Events.DatabaseAdded, Application.IndexedDBModel.IndexedDBModel,
          'indexedDBListTreeElement.appendChild', false));
 
-  it('adds shared storage on in scope event',
-     testUiUpdate(
-         Application.SharedStorageModel.Events.SHARED_STORAGE_ADDED, Application.SharedStorageModel.SharedStorageModel,
-         'sharedStorageListTreeElement.appendChild', true));
-
-  it('does not add shared storage on out of scope event',
-     testUiUpdate(
-         Application.SharedStorageModel.Events.SHARED_STORAGE_ADDED, Application.SharedStorageModel.SharedStorageModel,
-         'sharedStorageListTreeElement.appendChild', false));
-
   const MOCK_GETTER_ITEM = {
     ...MOCK_EVENT_ITEM,
     ...MOCK_EVENT_ITEM.databaseId,
@@ -405,10 +246,6 @@ describeWithEnvironment('ApplicationPanelSidebar', () => {
   it('adds DOM storage element after scope change',
      testUiUpdateOnScopeChange(
          SDK.DOMStorageModel.DOMStorageModel, 'storages', 'sessionStorageListTreeElement.appendChild'));
-
-  it('adds shared storage after scope change',
-     testUiUpdateOnScopeChange(
-         Application.SharedStorageModel.SharedStorageModel, 'storages', 'sharedStorageListTreeElement.appendChild'));
 
   it('adds indexed db after scope change',
      testUiUpdateOnScopeChange(
@@ -783,6 +620,14 @@ describe('Ask-AI Hover Floating Button', () => {
         treeElement.listItemElement.querySelector('button');
     assert.exists(floatingButton, 'Expected Ask-AI floating button on tree element');
   });
+
+  it('adds hover Ask-AI button for general local storage', () => {
+    const expandableTreeElement = new Application.ApplicationPanelTreeElement.ExpandableApplicationPanelTreeElement(
+        panel, 'Local Storage', 'No local storage', 'Local Storage Description', 'local-storage');
+    expandableTreeElement.onattach();
+    const floatingButton = expandableTreeElement.listItemElement.querySelector('devtools-floating-button');
+    assert.exists(floatingButton, 'Expected Ask-AI floating button on tree element');
+  });
 });
 
 describe('Storage Agent Context Menu', () => {
@@ -936,5 +781,26 @@ describe('Storage Agent Selection', () => {
     assert.exists(flavor);
     assert.instanceOf(flavor, AiAssistance.StorageItem.CookieItem);
     assert.strictEqual((flavor as AiAssistance.StorageItem.CookieItem).origin, 'https://example.com');
+  });
+
+  it('sets active DOMStorageItem flavor on Local Storage category selection', () => {
+    const treeElement = new Application.ApplicationPanelTreeElement.ExpandableApplicationPanelTreeElement(
+        panel, 'Local Storage', 'No local storage', 'Local Storage Description', 'local-storage');
+    const treeOutline = new UI.TreeOutline.TreeOutlineInShadow();
+    treeOutline.appendChild(treeElement);
+
+    // Clear flavor first
+    UI.Context.Context.instance().setFlavor(AiAssistance.StorageItem.StorageItem, null);
+
+    // Select the element
+    treeElement.select();
+
+    const flavor = UI.Context.Context.instance().flavor(AiAssistance.StorageItem.StorageItem);
+    assert.exists(flavor);
+    assert.instanceOf(flavor, AiAssistance.StorageItem.DOMStorageItem);
+    assert.strictEqual(flavor.origin, '');
+    assert.isTrue(flavor.isGenericContext);
+    assert.strictEqual(flavor.primaryTargetOrigin, 'http://example.com');
+    assert.strictEqual((flavor as AiAssistance.StorageItem.DOMStorageItem).type, 'localStorage');
   });
 });

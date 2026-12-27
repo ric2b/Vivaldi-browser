@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Stavering en grammatika sjen litte</translation>
 <translation id="159359590073980872">Ofbylding lytsûnthâld</translation>
 <translation id="1601560923496285236">Tapasse</translation>
-<translation id="1603914832182249871">(Privee)</translation>
 <translation id="1627276047960621195">Triem omskriuwers</translation>
 <translation id="166278006618318542">Iepenbiere kaai fan entiteit algoritme</translation>
 <translation id="1682548588986054654">Nij privee finster</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">It bestjoerd ek hokker side te sjen is as jo sykje fanút it adresfjild.</translation>
 <translation id="174123615272205933">Oanpast</translation>
 <translation id="1744108098763830590">eftergrûn side</translation>
-<translation id="176587472219019965">&amp;Nij finster</translation>
 <translation id="1769104665586091481">Keppeling iepenje yn nij &amp;finster</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Werjeften ynspektearje</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Papier grutte</translation>
 <translation id="2322193970951063277">Kop- en fuotteksten</translation>
 <translation id="2326931316514688470">Ap&amp;p op 'e nij lade</translation>
-<translation id="2327492829706409234">App ynskeakelje</translation>
 <translation id="2348176352564285430">App: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Dizze tafoging wurdt mooglik ynkoatten net mear stipe}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Tekst ferfange</translation>
 <translation id="265390580714150011">Fjild wearde</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Op 'e nij ynskeakelje</translation>
 <translation id="2719936478972253983">De folgjende koekjes binne tsjinkeard</translation>
 <translation id="2721037002783622288">&amp;Sykje om ôfbylding mei <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Hifkje grammatika mei stavering</translation>
 <translation id="2785873697295365461">Triem omskriuwers</translation>
 <translation id="2825758591930162672">Iepenbiere kaai fan entiteit</translation>
-<translation id="2850541429955027218">Tema taheakje</translation>
 <translation id="2881076733170862447">As jo op in tafoeging klikke</translation>
 <translation id="2889064240420137087">Iepenje keppeling mei...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> koe net komunisearje mei dizze printer. Kontrolearje of de printer oansluten is en besykje nochris.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Selektearje de haad triemtafel fan de tafoeging om yn te pakken. Foar it fernijen fan in tafoeging, selektearje jo de privee kaai triem om dit op 'e nij te brûken.</translation>
 <translation id="3275778913554317645">As finster iepenje</translation>
 <translation id="3280237271814976245">Bewarje &amp;as...</translation>
-<translation id="3285322247471302225">Nije &amp;ljepper</translation>
 <translation id="329838636886466101">Werstelle</translation>
 <translation id="33022249435934718">GDI handles</translation>
 <translation id="3303818374450886607">Kopiën</translation>
@@ -182,11 +176,8 @@
 <translation id="3858860766373142691">Namme</translation>
 <translation id="3861977424605124250">By it úteinsetten sjen litte</translation>
 <translation id="3867944738977021751">Sertifikaat fjilden</translation>
-<translation id="3905761538810670789">App reparearje</translation>
-<translation id="3908501907586732282">Tafoeging ynskeakelje</translation>
 <translation id="3909701002594999354">Alle &amp;bestjoeringen sjen litte</translation>
 <translation id="3909791450649380159">&amp;Knippe</translation>
-<translation id="3927932062596804919">Wegerje</translation>
 <translation id="3936390757709632190">Audio &amp;iepenje yn nije ljepper</translation>
 <translation id="3943582379552582368">&amp;Tebek</translation>
 <translation id="3948116654032448504">&amp;Sykje mei <ph name="SEARCH_ENGINE" /> om ôfbylding</translation>
@@ -230,7 +221,6 @@
 <translation id="4595560905247879544">Apps en tafoegings kinne allinne feroare wurde troch de behearder (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">In tafoeging hat feroare hokker side te sjen is as jo in nije ljepper iepenje.</translation>
 <translation id="4643612240819915418">&amp;Fideo iepenje yn nije ljepper</translation>
-<translation id="4644205769234414680">Tastean yn privee modus</translation>
 <translation id="4654801841330730814">Alles</translation>
 <translation id="4677772697204437347">GPU ûnthâld</translation>
 <translation id="4681930562518940301">Orizjinele ô&amp;fbylding iepenje yn nije ljepper</translation>
@@ -244,7 +234,6 @@
 <translation id="4840096453115567876">Dochs privee modus opjhâlde?</translation>
 <translation id="4885692421645694729">Dizze tafoeging hat gjin ekstra tagong ta de webstee</translation>
 <translation id="488785315393301722">Details sjen litte</translation>
-<translation id="4895799941222633551">&amp;Fluchkeppeling oanmeitsje...</translation>
 <translation id="4912643508233590958">Wekker wurde fan út net aktyf</translation>
 <translation id="49265687513387605">Skerm oerbringe net mooglik. Kontrolearje as jo de pront befêstige ha om it dielen fan jo skerm te begjinnen.</translation>
 <translation id="4927753642311223124">Neat te sjen hjir, gean fierder.</translation>
@@ -253,7 +242,6 @@
 <translation id="4988526792673242964">Siden</translation>
 <translation id="49896407730300355">Linksom &amp;draaie</translation>
 <translation id="4989966318180235467">&amp;Eftergrûn side ynspektearje</translation>
-<translation id="5027562294707732951">Tafoeging taheakje</translation>
 <translation id="5039804452771397117">Tastean</translation>
 <translation id="5057110919553308744">Wannear jo op de tafoeging klikke</translation>
 <translation id="5059526285558225588">Kies wat te dielen</translation>
@@ -277,11 +265,9 @@
 <translation id="536638840841140142">Gjint</translation>
 <translation id="5370819323174483825">&amp;Ferfarskje</translation>
 <translation id="5398572795982417028">Side ferwizing falt bûten berik, limyt is<ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">&amp;Fluchkeppeling oanmeitsje...</translation>
 <translation id="5425042808445046667">Trochgean mei ynladen</translation>
 <translation id="5427459444770871191">Rjochtsom &amp;draaie</translation>
 <translation id="5431318178759467895">Kleur</translation>
-<translation id="5485102783864353244">App taheakje</translation>
 <translation id="5486561344817861625">Sneuper werstart simulearje</translation>
 <translation id="5509693895992845810">Bewarje &amp;as...</translation>
 <translation id="5542132724887566711">Profyl</translation>
@@ -360,10 +346,8 @@
 <translation id="6886871292305414135">Keppeling yn nije &amp;ljepper iepenje</translation>
 <translation id="6892812721183419409">Keppeling iepenje as <ph name="USER" /></translation>
 <translation id="6900284862687837908">Eftergrûn app: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Tafoegingen beheare</translation>
 <translation id="6945221475159498467">Selektearje</translation>
 <translation id="6955446738988643816">Pop-up ynspektearje</translation>
-<translation id="6970856801391541997">Spesifike siden printsje</translation>
 <translation id="6991665348624301627">In bestimming selektearje</translation>
 <translation id="7005848115657603926">Unjildige side berik, brûk <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Marzje ûnder</translation>
@@ -371,7 +355,7 @@
 <translation id="7070484045139057854">Dit kin webstee gegevens lêze en feroarje</translation>
 <translation id="708060913198414444">Audio adres k&amp;opiearje</translation>
 <translation id="7121728544325372695">Tûke streepkes</translation>
-<translation id="7144856456372460176"><ph name="APP" />&amp;ynstalearje...</translation>
+<translation id="7144856456372460176"><ph name="APP" /> ynstalearje...</translation>
 <translation id="7175353351958621980">Laden fanôf:</translation>
 <translation id="7186088072322679094">Hâld yn arkbalke</translation>
 <translation id="7234025455364623479">Do kinst bewarre wachtwurde brûke op elk apparaat. Se wurde bewarre yn <ph name="VIVALDI_PASSWORD_MANAGER" />foar<ph name="EMAIL" />.</translation>
@@ -481,7 +465,6 @@ Bewarje jo kaai triem op in feilich plak. Jo ha it nedich om nije ferzjen fan jo
 <translation id="9170848237812810038">&amp;Ungedien meitsje</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" is taheakke</translation>
 <translation id="9218430445555521422">As standert ynstelle</translation>
-<translation id="93766956588638423">Tafoeging reparearje</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Sneup gegevens wiskje</translation>
 <translation id="994289308992179865">&amp;Werhelje</translation>

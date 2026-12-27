@@ -74,6 +74,7 @@ import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherMessageManager.MessageType;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiMetricsHelper.TabGroupColorChangeActionType;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiMetricsHelper.TabListEditorOpenMetricGroups;
+import org.chromium.chrome.browser.tasks.tab_management.tab_group_share_notice.TabGroupShareNoticeBottomSheetCoordinator;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.url_constants.UrlConstantResolver;
@@ -82,7 +83,6 @@ import org.chromium.chrome.tab_ui.R;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
-import org.chromium.components.browser_ui.bottomsheet.EmptyBottomSheetObserver;
 import org.chromium.components.browser_ui.desktop_windowing.AppHeaderState;
 import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
 import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager.AppHeaderObserver;
@@ -161,6 +161,9 @@ public class TabGridDialogMediator
         /** Prepare the TabGridDialog before show. */
         void prepareDialog();
 
+        /** Prepares the TabGridDialog for hiding by detaching observers before exit animation. */
+        void prepareHiding();
+
         /** Cleanup post hiding dialog. */
         void postHiding();
 
@@ -237,10 +240,8 @@ public class TabGridDialogMediator
     private final DialogController mDialogController;
     private final PropertyModel mModel;
     private final NullableObservableSupplier<TabModel> mCurrentTabModelSupplier;
-    private final @Nullable TabSwitcherResetHandler mTabSwitcherResetHandler;
     private final Supplier<RecyclerViewPosition> mRecyclerViewPositionSupplier;
     private final @Nullable AnimationSourceViewProvider mAnimationSourceViewProvider;
-    private final DialogHandler mTabGridDialogHandler;
     private final @Nullable SnackbarManager mSnackbarManager;
     private final BottomSheetController mBottomSheetController;
     private final @Nullable SharedImageTilesCoordinator mSharedImageTilesCoordinator;
@@ -249,7 +250,6 @@ public class TabGridDialogMediator
     private final Runnable mShowColorPickerPopupRunnable;
     private final Profile mOriginalProfile;
     private final @Nullable TabGroupSyncService mTabGroupSyncService;
-    private final @Nullable DataSharingService mDataSharingService;
     private final CollaborationService mCollaborationService;
     private final @Nullable TransitiveSharedGroupObserver mTransitiveSharedGroupObserver;
     private final @Nullable MessagingBackendService mMessagingBackendService;
@@ -260,7 +260,6 @@ public class TabGridDialogMediator
     private final @Nullable DesktopWindowStateManager mDesktopWindowStateManager;
     private final BottomSheetObserver mBottomSheetObserver;
 
-    private @Nullable TabGroupListBottomSheetCoordinator mTabGroupListBottomSheetCoordinator;
     private @Nullable Token mCurrentTabGroupId;
     private TabGridDialogMenuCoordinator mTabGridDialogMenuCoordinator;
     private LazyOneshotSupplier<TabListEditorController> mTabListEditorControllerSupplier;
@@ -276,7 +275,6 @@ public class TabGridDialogMediator
             DialogController dialogController,
             PropertyModel model,
             NullableObservableSupplier<TabModel> currentTabModelSupplier,
-            @Nullable TabSwitcherResetHandler tabSwitcherResetHandler,
             Supplier<RecyclerViewPosition> recyclerViewPositionSupplier,
             @Nullable AnimationSourceViewProvider animationSourceViewProvider,
             @Nullable SnackbarManager snackbarManager,
@@ -293,10 +291,8 @@ public class TabGridDialogMediator
         mDialogController = dialogController;
         mModel = model;
         mCurrentTabModelSupplier = currentTabModelSupplier;
-        mTabSwitcherResetHandler = tabSwitcherResetHandler;
         mRecyclerViewPositionSupplier = recyclerViewPositionSupplier;
         mAnimationSourceViewProvider = animationSourceViewProvider;
-        mTabGridDialogHandler = new DialogHandler();
         mSnackbarManager = snackbarManager;
         mBottomSheetController = bottomSheetController;
         mSharedImageTilesCoordinator = sharedImageTilesCoordinator;
@@ -313,10 +309,11 @@ public class TabGridDialogMediator
         mCollaborationService = CollaborationServiceFactory.getForProfile(mOriginalProfile);
         if (mTabGroupSyncService != null
                 && mCollaborationService.getServiceStatus().isAllowedToJoin()) {
-            mDataSharingService = DataSharingServiceFactory.getForProfile(mOriginalProfile);
+            @Nullable DataSharingService dataSharingService =
+                    DataSharingServiceFactory.getForProfile(mOriginalProfile);
             mTransitiveSharedGroupObserver =
                     new TransitiveSharedGroupObserver(
-                            mTabGroupSyncService, mDataSharingService, mCollaborationService);
+                            mTabGroupSyncService, dataSharingService, mCollaborationService);
             // This should be the first supplier set as the other suppliers depend on its value.
             mTransitiveSharedGroupObserver
                     .getCollaborationIdSupplier()
@@ -343,7 +340,6 @@ public class TabGridDialogMediator
                     };
             mMessagingBackendService.addPersistentMessageObserver(mPersistentMessageObserver);
         } else {
-            mDataSharingService = null;
             mTransitiveSharedGroupObserver = null;
             mMessagingBackendService = null;
             mPersistentMessageObserver = null;
@@ -378,7 +374,6 @@ public class TabGridDialogMediator
                     public void tabClosureUndone(Tab tab) {
                         // Allow this to update when invisible so the undo bar is handled correctly.
                         updateDialog();
-                        updateGridTabSwitcher();
 
                         // Note(david@vivaldi.com): Update tab list when undone tab closure. See
                         // VAB-4395.
@@ -399,9 +394,11 @@ public class TabGridDialogMediator
                     public void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
                         if (!isVisible()) return;
 
-                        // When this grid dialog is opened via the tab switcher there is a
-                        // `mTabSwitcherResetHandler`.
-                        boolean isTabSwitcherContext = mTabSwitcherResetHandler != null;
+                        // When opened from the tab switcher, the switcher handles the tab switch
+                        // transition. From the bottom tab strip context, dismiss the dialog
+                        // immediately upon selecting a tab.
+                        boolean isTabSwitcherContext =
+                                mComponentId == TabComponentId.TAB_GRID_DIALOG_IN_SWITCHER;
                         if (type == TabSelectionType.FROM_USER && !isTabSwitcherContext) {
                             // Hide the dialog from the strip context only.
                             hideDialog(false);
@@ -424,13 +421,12 @@ public class TabGridDialogMediator
 
                         List<Tab> relatedTabs = getTabsInGroup(tabGroupId);
                         // If the group is empty, update the animation and hide the dialog.
-                        if (relatedTabs.size() == 0) {
+                        if (relatedTabs.isEmpty()) {
                             hideDialog(false);
                             return;
                         }
 
                         updateDialog();
-                        updateGridTabSwitcher();
                     }
 
                     @Override
@@ -504,29 +500,27 @@ public class TabGridDialogMediator
                         if (mSnackbarManager == null) return;
                         PostTask.postTask(
                                 TaskTraits.UI_DEFAULT,
-                                () -> {
-                                    mSnackbarManager.dismissSnackbars(
-                                            TabGridDialogMediator.this, tabs);
-                                });
+                                () ->
+                                        mSnackbarManager.dismissSnackbars(
+                                                TabGridDialogMediator.this, tabs));
                     }
 
                     private void dismissSingleTabSnackbar(int tabId) {
                         if (mSnackbarManager == null) return;
                         PostTask.postTask(
                                 TaskTraits.UI_DEFAULT,
-                                () -> {
-                                    mSnackbarManager.dismissSnackbars(
-                                            TabGridDialogMediator.this, tabId);
-                                });
+                                () ->
+                                        mSnackbarManager.dismissSnackbars(
+                                                TabGridDialogMediator.this, tabId));
                     }
 
                     private void dismissAllSnackbars() {
                         if (mSnackbarManager == null) return;
                         PostTask.postTask(
                                 TaskTraits.UI_DEFAULT,
-                                () -> {
-                                    mSnackbarManager.dismissSnackbars(TabGridDialogMediator.this);
-                                });
+                                () ->
+                                        mSnackbarManager.dismissSnackbars(
+                                                TabGridDialogMediator.this));
                     }
                 };
 
@@ -548,6 +542,20 @@ public class TabGridDialogMediator
                             Token tabGroupId, @TabGroupColorId int newColor) {
                         if (currentTabGroupIdMatches(tabGroupId)) {
                             mModel.set(TabGridDialogProperties.TAB_GROUP_COLOR_ID, newColor);
+                        }
+                    }
+
+                    @Override
+                    public void didMoveTabOutOfGroup(Tab movedTab, Token oldTabGroupId) {
+                        if (!isVisible() || !currentTabGroupIdMatches(oldTabGroupId)) return;
+                        updateDialog();
+                    }
+
+                    @Override
+                    public void didMergeTabToGroup(Tab movedTab, boolean isDestinationTab) {
+                        if (!isVisible() || mCurrentTabGroupId == null) return;
+                        if (currentTabGroupIdMatches(movedTab.getTabGroupId())) {
+                            updateDialog();
                         }
                     }
                 };
@@ -575,7 +583,7 @@ public class TabGridDialogMediator
 
         TabModel tabModel = mCurrentTabModelSupplier.get();
         assumeNonNull(tabModel);
-        if (profile != null && modalDialogManager != null) {
+        if (modalDialogManager != null) {
             TabGroupCreationDialogManager tabGroupCreationDialogManager =
                     new TabGroupCreationDialogManager(activity, modalDialogManager, null);
             TabGroupCreationCallback tabGroupCreationCallback =
@@ -584,7 +592,7 @@ public class TabGridDialogMediator
             // Dismiss the dialog if open. The dialog should be open when the bottom sheet is
             // visible.
             TabMovedCallback tabMovedCallback = () -> hideDialog(true);
-            mTabGroupListBottomSheetCoordinator =
+            @Nullable TabGroupListBottomSheetCoordinator tabGroupListBottomSheetCoordinator =
                     new TabGroupListBottomSheetCoordinator(
                             activity,
                             profile,
@@ -592,8 +600,12 @@ public class TabGridDialogMediator
                             tabMovedCallback,
                             tabModel,
                             bottomSheetController,
-                            true,
-                            false);
+                            /* supportsShowNewGroup= */ true,
+                            /* destroyOnHide= */ false,
+                            /* windowAndroid= */ null,
+                            mDataSharingTabManager != null
+                                    ? mDataSharingTabManager.getTabGroupUiActionHandler()
+                                    : null);
 
             CollaborationService collaborationService =
                     CollaborationServiceFactory.getForProfile(profile);
@@ -612,7 +624,7 @@ public class TabGridDialogMediator
                             tabBookmarkerSupplier,
                             profile,
                             tabModel,
-                            mTabGroupListBottomSheetCoordinator,
+                            tabGroupListBottomSheetCoordinator,
                             tabGroupCreationDialogManager,
                             shareDelegateSupplier,
                             mTabGroupSyncService,
@@ -621,7 +633,7 @@ public class TabGridDialogMediator
         }
 
         mBottomSheetObserver =
-                new EmptyBottomSheetObserver() {
+                new BottomSheetObserver() {
                     @Override
                     public void onSheetOpened(@SheetState int reason) {
                         mModel.set(TabGridDialogProperties.SUPPRESS_ACCESSIBILITY, true);
@@ -664,6 +676,8 @@ public class TabGridDialogMediator
         if (mSnackbarManager != null) {
             mSnackbarManager.dismissSnackbars(TabGridDialogMediator.this);
         }
+
+        mDialogController.prepareHiding();
 
         // Save the title first so that the animation has the correct title.
         saveCurrentGroupModifiedTitle();
@@ -816,13 +830,6 @@ public class TabGridDialogMediator
 
     void setGridContentSensitivity(boolean contentIsSensitive) {
         mModel.set(TabGridDialogProperties.IS_CONTENT_SENSITIVE, contentIsSensitive);
-    }
-
-    private void updateGridTabSwitcher() {
-        if (!isVisible() || mTabSwitcherResetHandler == null) return;
-        TabModel tabModel = mCurrentTabModelSupplier.get();
-        assumeNonNull(tabModel);
-        mTabSwitcherResetHandler.resetWithListOfTabs(tabModel.getRepresentativeTabList());
     }
 
     private void updateDialog() {
@@ -1001,7 +1008,7 @@ public class TabGridDialogMediator
         mModel.set(TabGridDialogProperties.TITLE_TEXT_WATCHER, textWatcher);
 
         View.OnFocusChangeListener onFocusChangeListener =
-                (v, hasFocus) -> {
+                (View _, boolean hasFocus) -> {
                     mIsUpdatingTitle = hasFocus;
                     mModel.set(TabGridDialogProperties.IS_KEYBOARD_VISIBLE, hasFocus);
                     mModel.set(TabGridDialogProperties.IS_TITLE_TEXT_FOCUSED, hasFocus);
@@ -1011,14 +1018,14 @@ public class TabGridDialogMediator
     }
 
     private View.OnClickListener getCollapseButtonClickListener() {
-        return view -> {
+        return _ -> {
             hideDialog(true);
             RecordUserAction.record("TabGridDialog.Exit");
         };
     }
 
     private View.OnClickListener getAddButtonClickListener() {
-        return view -> {
+        return _ -> {
             // Get the current Tab first since hideDialog causes mCurrentTabGroupId to be null;
             List<Tab> tabsInGroup = getTabsInGroup(mCurrentTabGroupId);
             hideDialog(false);
@@ -1308,10 +1315,6 @@ public class TabGridDialogMediator
         mCurrentGroupModifiedTitle = null;
     }
 
-    TabListMediator.TabGridDialogHandler getTabGridDialogHandler() {
-        return mTabGridDialogHandler;
-    }
-
     // SnackbarManager.SnackbarController implementation.
     @Override
     public void onAction(@Nullable Object actionData) {
@@ -1361,7 +1364,7 @@ public class TabGridDialogMediator
 
     @VisibleForTesting
     @Nullable
-    CancelLongPressTabItemEventListener onLongPressEvent(
+    static CancelLongPressTabItemEventListener onLongPressEvent(
             @TabId int tabId,
             @Nullable View cardView,
             @Nullable TabGridContextMenuCoordinator tabGridContextMenuCoordinator) {
@@ -1373,6 +1376,15 @@ public class TabGridDialogMediator
             return tabGridContextMenuCoordinator::dismiss;
         }
         return null;
+    }
+
+    /**
+     * Updates the status of the ungroup bar in the dialog view.
+     *
+     * @param status The {@link TabGridDialogView.UngroupBarStatus} to set.
+     */
+    void updateUngroupBarStatus(@TabGridDialogView.UngroupBarStatus int status) {
+        mModel.set(TabGridDialogProperties.UNGROUP_BAR_STATUS, status);
     }
 
     private boolean setupAndShowTabListEditor(@Nullable Token currentTabGroupId) {
@@ -1409,26 +1421,6 @@ public class TabGridDialogMediator
 
     private boolean currentTabGroupIdMatches(@Nullable Token otherTabGroupId) {
         return mCurrentTabGroupId != null && mCurrentTabGroupId.equals(otherTabGroupId);
-    }
-
-    /**
-     * A handler that handles TabGridDialog related changes originated from {@link TabListMediator}
-     * and {@link TabGridItemTouchHelperCallback}.
-     */
-    class DialogHandler implements TabListMediator.TabGridDialogHandler {
-        @Override
-        public void updateUngroupBarStatus(@TabGridDialogView.UngroupBarStatus int status) {
-            mModel.set(TabGridDialogProperties.UNGROUP_BAR_STATUS, status);
-        }
-
-        @Override
-        public void updateDialogContent(int tabId) {
-            TabModel tabModel = mCurrentTabModelSupplier.get();
-            assumeNonNull(tabModel);
-            Tab tab = tabModel.getTabById(tabId);
-            mCurrentTabGroupId = tab != null ? tab.getTabGroupId() : null;
-            updateDialog();
-        }
     }
 
     @Nullable Token getCurrentTabGroupIdForTesting() {

@@ -10,6 +10,7 @@ import "components/content_settings/core/common/content_settings_types.mojom";
 import "ui/base/dragdrop/mojom/drag_drop_types.mojom";
 import "ui/base/mojom/menu_source_type.mojom";
 import "ui/gfx/geometry/mojom/geometry.mojom";
+import "ui/webui/resources/js/tracked_element/tracked_element.mojom";
 import "mojo/public/mojom/base/empty.mojom";
 import "mojo/public/mojom/base/error.mojom";
 import "mojo/public/mojom/base/string16.mojom";
@@ -27,6 +28,11 @@ interface ToolbarUIObserver {
   // Called to focus an element in the WebUI, with `target` specifying
   // which one.
   OnFocusRequested(FocusRequestTarget target);
+
+  // Requests that JavaScript show the split tabs menu. Although the browser
+  // process is responsible for showing the menu, only the WebUI can determine
+  // the button's location and ensure it's visible before anchoring.
+  ShowSplitTabsContextMenu();
 };
 
 struct InitialState {
@@ -39,6 +45,25 @@ struct AdjustOmniboxTextForCopyResult {
   mojo_base.mojom.String16 adjusted_text;
   url.mojom.Url? adjusted_url;
   mojo_base.mojom.String16? page_title;
+};
+
+// TrackedElementIdentifier or PinnedToolbarAction of an item that should be
+// shown in the overflow menu. These are checked in the browser against elements
+// that can overflow, to determine the icon and string shown in the menu, and
+// what to do when the item is clicked. Unknown IDs or IDs of elements that
+// can't overflow result in exceptions.
+union OverflowMenuItemId {
+  tracked_element.mojom.TrackedElementIdentifier tracked_element_id;
+  PinnedToolbarAction pinned_action;
+};
+
+// Information about a control that is hidden due to overflow, and should be
+// shown on the overflow button's pulldown menu.
+struct OverflowMenuItem {
+  OverflowMenuItemId id;
+
+  // Whether the menu item should be enabled or greyed out.
+  bool is_enabled;
 };
 
 // ToolbarUIService defines methods to be called from the WebUI to the
@@ -55,9 +80,30 @@ interface ToolbarUIService {
   // WebUI (DOMRect) to avoid misalignment after scaling by the zoom factor.
   // The source indicates what triggered showing this menu (mouse, keyboard,
   // etc).
+  //
+  // `showMenuState` is an opaque identifier that should be echoed back in the
+  // State associated with the control for `menu_type`. It's used so that
+  // controls that have been hidden due to overflow can be shown and act like
+  // there is a menu visible until they can be sure the browser process has
+  // processed their request for a context menu, at which point, they can trust
+  // the relevant fields of the control's State indicate if a menu was indeed
+  // opened, and the control can be hidden again due to overflow. Used to
+  // prevent visual flickering due to outdated state messages. Only controls
+  // whose State fields have a `show_menu_token` field support this. For other
+  // controls, it's ignored. For controls that support `show_menu_token`, it's
+  // also ignored if null. It's only used for left click menus, since clicking
+  // on the overflow menu always acts as a left click.
   ShowContextMenu(ContextMenuType menu_type,
                   gfx.mojom.RectF bounds_in_css_pixels,
-                  ui.mojom.MenuSourceType source);
+                  ui.mojom.MenuSourceType source,
+                  uint32? show_menu_token);
+
+  // Displays the overflow menu with the provided list of overflow control
+  // items at the provided bounding rectangle in CSS pixels.
+  ShowOverflowMenu(array<OverflowMenuItem> controls,
+                   gfx.mojom.RectF bounds_in_css_pixels,
+                   ui.mojom.MenuSourceType source)
+      => result<mojo_base.mojom.Empty, mojo_base.mojom.Error>;
 
   // Handles user interaction with the omnibox
   OnOmniboxAction(OmniboxAction action)
@@ -66,18 +112,30 @@ interface ToolbarUIService {
   // Called when the page finishes initialization.
   OnPageInitialized();
 
+  // Called when a content setting image chip is pressed.
+  OnContentSettingImagePointerDown(ContentSettingImageType type);
+
   // Displays the bubble, anchored to the URL bar, that corresponds to `type`.
-  ShowContentSettingsBubble(ContentSettingImageType type)
+  // `is_pointer_interaction` is true if the bubble was opened via a pointer
+  // interaction (mouse, touch, etc.) rather than a keyboard interaction. This
+  // is necessary because the backend uses this context to decide whether to run
+  // pointer-specific rapid-reopen suppression shielding.
+  ShowContentSettingsBubble(ContentSettingImageType type,
+                            bool is_pointer_interaction)
       => result<mojo_base.mojom.Empty, mojo_base.mojom.Error>;
 
-  // Called after an interaction with the icon, with `trigger` specifying
-  // the input modality.
+  // Called when a page action chip is pressed (e.g. pointerdown).
+  OnPageActionPointerDown(PageActionId action_id);
+
+  // Called after an interaction with the page action identified by `action_id`.
+  // `trigger` specifies the input modality (mouse, keyboard, or gesture).
   OnPageActionClick(PageActionId action_id, PageActionTrigger trigger)
       => result<mojo_base.mojom.Empty, mojo_base.mojom.Error>;
 
   // Called after the chip show / hide transition completes (called after the
-  // animation, if there was one).
-  OnPageActionChipShowingChanged(PageActionId action_id)
+  // animation, if there was one). `is_showing` is true if the chip is showing,
+  // and false if it is hidden.
+  OnPageActionChipShowingChanged(PageActionId action_id, bool is_showing)
       => result<mojo_base.mojom.Empty, mojo_base.mojom.Error>;
 
   // Invoke the pinned toolbar action for `action_id`. It's expected that the
@@ -107,7 +165,10 @@ interface ToolbarUIService {
   MoveExtensionActionBy(string extension_id, int32 delta);
 
   // Called when an LHS chip is pressed (e.g., pointerdown).
-  OnLhsChipMousePressed(LhsChipIdentifier identifier);
+  // `identifier` specifies which chip triggered the event (e.g., LocationIcon).
+  // `is_middle_click` evaluates whether the event specifically generated from
+  // an auxiliary/middle click.
+  OnLhsChipMousePressed(LhsChipIdentifier identifier, bool is_middle_click);
 
   // Called when an LHS chip is clicked.
   // `is_mouse_interaction` is true if the click was triggered by a mouse event.
@@ -115,7 +176,14 @@ interface ToolbarUIService {
   // (e.g., pressing Enter) because mouse clicks require specific handling to
   // prevent reopening the Page Info bubble if the click itself just closed it
   // due to native focus loss.
-  OnLhsChipClicked(LhsChipIdentifier identifier, bool is_mouse_interaction);
+  // `state_token` is the state generation token associated with the chip when
+  // clicked, incremented on browser-side visibility and animation changes. It
+  // is used as a best-effort staleness check to drop clicks queued before a
+  // tab switch or navigation.
+  OnLhsChipClicked(
+      LhsChipIdentifier identifier,
+      bool is_mouse_interaction,
+      uint32 state_token);
 
   // Called when an LHS permission chip pointerenter event is fired.
   OnLhsChipPointerEntered(LhsChipIdentifier identifier);
@@ -141,11 +209,19 @@ interface ToolbarUIService {
   // home page undo bubble.
   OnHomeButtonDropFile(gfx.mojom.PointF drop_position);
 
+  // Called when plain text (`text/plain` without `text/uri-list`) is dropped
+  // on the home button.
+  OnHomeButtonDropText(string text);
+
   // Navigates the current tab to the currently dragged file at `drop_position`.
   OnToolbarDropFile(gfx.mojom.PointF drop_position);
 
   // Shows the avatar menu bubble.
-  ShowAvatarMenu() => result<mojo_base.mojom.Empty, mojo_base.mojom.Error>;
+  ShowAvatarMenu(bool is_pointer_interaction) =>
+      result<mojo_base.mojom.Empty, mojo_base.mojom.Error>;
+
+  // Notifies the browser that a mouse press occurred on the avatar button.
+  OnAvatarButtonMousePressed();
 
   // Notifies the browser of the hover state of the avatar button.
   SetAvatarButtonHovered(bool hovered) =>
@@ -163,7 +239,12 @@ interface ToolbarUIService {
   OnAppMenuFocusChanged(bool focused);
 
   // Executes the user action for the extension with the given ID.
-  ExecuteExtensionAction(string extension_id);
+  // `is_pointer_interaction` is true if the action was triggered by a pointer
+  // interaction (mouse, touch, etc.) rather than a keyboard interaction.
+  ExecuteExtensionAction(string extension_id, bool is_pointer_interaction);
+
+  // Called when an extension action button is pressed (e.g. pointerdown).
+  OnExtensionActionPointerDown(string extension_id);
 
   // Displays the context menu for the extension with the given ID.
   ShowExtensionContextMenu(string extension_id, ui.mojom.MenuSourceType source);
@@ -172,4 +253,21 @@ interface ToolbarUIService {
   // the adjusted URL, and whether a URL should be written to the payload.
   AdjustOmniboxTextForCopy(mojo_base.mojom.String16 text, int32 selection_start)
       => result<AdjustOmniboxTextForCopyResult, mojo_base.mojom.Error>;
+
+  // Called when the performance intervention button is clicked.
+  // `is_mouse_interaction` is true if the click was triggered by a mouse event.
+  OnPerformanceInterventionButtonClicked(bool is_mouse_interaction);
+
+  // Called when the performance intervention button is pressed
+  // (e.g. pointerdown).
+  OnPerformanceInterventionButtonMousePressed();
+
+  // Called when the media button is clicked.
+  OnMediaButtonClicked(bool is_mouse_interaction);
+
+  // Called when the media button is pressed (e.g. pointerdown).
+  OnMediaButtonMousePressed();
+
+  // Called when the Glic button is clicked to toggle or open the Glic panel.
+  OnGlicButtonClicked();
 };

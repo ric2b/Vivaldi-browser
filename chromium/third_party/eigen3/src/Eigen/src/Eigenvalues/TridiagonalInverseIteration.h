@@ -42,10 +42,7 @@ struct inverse_iteration_rng {
     // (uncorrelated) start vectors -- consecutive LCG seeds would produce near-parallel starts that
     // collapse under the cluster reorthogonalization.
     state += 0x9E3779B97F4A7C15ULL;
-    numext::uint64_t z = state;
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    z = z ^ (z >> 31);
+    const numext::uint64_t z = splitmix64_mix(state);
     // Top 32 bits give a uniform integer in [0, 2^32); map to [0, 1) and then to (-1, 1).
     // RealScalar must be float or wider: a narrower scalar overflows RealScalar(hi) to infinity
     // (inf * 0 = NaN start vectors), which is why TridiagonalEigenSolver computes scalars narrower
@@ -250,7 +247,7 @@ template <typename RealScalar, typename EivecType>
 Index tridiagonal_inverse_iteration_block(const RealScalar* sdiag, const RealScalar* ssub, const RealScalar* xj_scaled,
                                           const Index* clstart, Index n, RealScalar onenrm, RealScalar dtpcrt,
                                           int maxits, int extra, EivecType& eivecs, Index j_lo, Index j_hi) {
-  typedef Matrix<RealScalar, Dynamic, 1> RealVectorType;
+  using RealVectorType = Matrix<RealScalar, Dynamic, 1>;
   const RealScalar eps = NumTraits<RealScalar>::epsilon();
 
   // Work arrays for the LU factors of T - xj*I (reused across the block's columns) and the iterate.
@@ -311,11 +308,11 @@ Index tridiagonal_inverse_iteration_block(const RealScalar* sdiag, const RealSca
     if (!converged) ++nonconv;
 
     // Normalize to unit 2-norm with a deterministic sign (largest-magnitude entry positive). The
-    // iterate can carry huge entries (~1/eps times the start) on a nearly singular solve, so divide
-    // by the infinity norm first -- otherwise squaredNorm() would overflow and zero out the vector.
+    // iterate can carry huge entries (~1/eps times the start) on a nearly singular solve, so scale
+    // before taking the norm -- otherwise squaredNorm() would overflow and zero out the vector.
     Index jmax = 0;
     const RealScalar binf = b.cwiseAbs().maxCoeff(&jmax);
-    if (!numext::is_exactly_zero(binf)) b /= binf;
+    safe_scaling<RealScalar>::scale_to(b, b, binf);
     const RealScalar nrm2 = b.norm();
     RealScalar scl = numext::is_exactly_zero(nrm2) ? RealScalar(1) : RealScalar(1) / nrm2;
     if (b[jmax] < RealScalar(0)) scl = -scl;
@@ -348,7 +345,7 @@ Index tridiagonal_inverse_iteration_block(const RealScalar* sdiag, const RealSca
 template <typename DiagType, typename SubdiagType, typename EivalType, typename EivecType>
 Index tridiagonal_inverse_iteration_connected(const DiagType& diag, const SubdiagType& subdiag, const EivalType& eivals,
                                               EivecType& eivecs) {
-  typedef typename DiagType::Scalar RealScalar;
+  using RealScalar = typename DiagType::Scalar;
   EIGEN_STATIC_ASSERT(NumTraits<RealScalar>::IsInteger == 0 && NumTraits<RealScalar>::IsComplex == 0,
                       THIS_FUNCTION_IS_NOT_FOR_INTEGER_OR_COMPLEX_TYPES)
 
@@ -363,15 +360,24 @@ Index tridiagonal_inverse_iteration_connected(const DiagType& diag, const Subdia
   const RealScalar eps = NumTraits<RealScalar>::epsilon();
 
   // Normalize T (and the shifts) to O(1) so the deliberately near-singular factor/solve cannot
-  // overflow or underflow; eigenvectors are invariant under this uniform scaling. Divide each entry
-  // directly by the largest magnitude rather than multiplying by its reciprocal: when that magnitude
-  // is subnormal, 1/scale overflows to infinity (which would disable the normalization and let the
-  // iterate underflow to an all-zero "eigenvector"), whereas entry/scale stays O(1) and finite.
-  RealScalar scale = diag.cwiseAbs().maxCoeff();
-  scale = numext::maxi(scale, subdiag.cwiseAbs().maxCoeff());
-  if (numext::is_exactly_zero(scale)) scale = RealScalar(1);  // T == 0: any orthonormal basis works
-  const Matrix<RealScalar, Dynamic, 1> sdiag = diag.array() / scale;
-  const Matrix<RealScalar, Dynamic, 1> ssub = subdiag.array() / scale;
+  // overflow or underflow; eigenvectors are invariant under this uniform scaling.
+  // The rescan recovers an all-subnormal input that a flushing SIMD unit reads as zero.
+  const RealScalar maxCoeff = max_preserving_subnormals(
+      safe_scaling<RealScalar>::recover_flushed_max_coeff(diag, diag.cwiseAbs().maxCoeff()),
+      safe_scaling<RealScalar>::recover_flushed_max_coeff(subdiag, subdiag.cwiseAbs().maxCoeff()));
+  Matrix<RealScalar, Dynamic, 1> sdiag(n), ssub(n - 1);
+  const auto factors = safe_scaling<RealScalar>::scale_to(sdiag, diag, maxCoeff);
+  safe_scaling<RealScalar>::scale_to(ssub, subdiag, maxCoeff, factors);
+  Matrix<RealScalar, Dynamic, 1> xj_scaled(m);
+  safe_scaling<RealScalar>::scale_to(xj_scaled, eivals, maxCoeff, factors);
+  if (maxCoeff > RealScalar(0) && maxCoeff < (std::numeric_limits<RealScalar>::min)()) {
+    // The first scale is clamped to normal range. Finish normalization in a second finite step
+    // so the absolute pivot floor and growth threshold still see an O(1) matrix.
+    const RealScalar scaledMax = numext::maxi(sdiag.cwiseAbs().maxCoeff(), ssub.cwiseAbs().maxCoeff());
+    const auto remaining = safe_scaling<RealScalar>::scale_in_place(sdiag, scaledMax);
+    safe_scaling<RealScalar>::scale_in_place(ssub, scaledMax, remaining);
+    safe_scaling<RealScalar>::scale_in_place(xj_scaled, scaledMax, remaining);
+  }
 
   // Infinity norm of the scaled T: max_i (|e_{i-1}| + |d_i| + |e_i|), missing boundary off-diagonals zero.
   RealScalar onenrm = numext::abs(sdiag[0]) + numext::abs(ssub[0]);
@@ -394,13 +400,12 @@ Index tridiagonal_inverse_iteration_connected(const DiagType& diag, const Subdia
   // top of its predecessor is nudged up by pertol so the two factorizations stay distinct; a gap larger
   // than ortol starts a new cluster (within which the eigenvectors are reorthogonalized). The
   // perturbation is at most ~pertol << ortol, so it never moves a column across a cluster boundary.
-  Matrix<RealScalar, Dynamic, 1> xj_scaled(m);
   Matrix<Index, Dynamic, 1> clstart(m);
   {
     Index gpind = 0;
     RealScalar xjm = RealScalar(0);  // previous (possibly perturbed) shift
     for (Index j = 0; j < m; ++j) {
-      RealScalar xj = eivals[j] / scale;
+      RealScalar xj = xj_scaled[j];
       if (j > 0) {
         // The xSTEIN nudge 10*eps*|xj| separates coincident shifts so their factorizations differ.
         // Capped at a fraction of the cluster threshold: at low precision (bfloat16: 10*eps ~ 0.08)
@@ -508,11 +513,35 @@ Index tridiagonal_inverse_iteration_connected(const DiagType& diag, const Subdia
 template <typename DiagType, typename SubdiagType, typename EivalType, typename EivecType>
 Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& subdiag, const EivalType& eivals,
                                     EivecType& eivecs) {
-  typedef typename DiagType::Scalar RealScalar;
-  typedef Matrix<RealScalar, Dynamic, 1> VectorType;
+  using RealScalar = typename DiagType::Scalar;
+  using VectorType = Matrix<RealScalar, Dynamic, 1>;
   const Index n = diag.size();
   const Index m = eivals.size();
   if (n == 0 || m == 0) return 0;
+
+  // A matrix whose largest entry is below the recovery threshold min / eps can hold significant subnormal
+  // couplings, which FTZ/DAZ hardware reads as zero in the comparisons below (ARMv7 NEON also in the packet maxima).
+  // Scale it into the normal range first, exactly, through integer significands: the eigenvectors are invariant
+  // under the scaling, and every representable entry becomes normal. The test reads the exponent from the
+  // representation, since the maximum itself may be subnormal and a floating-point comparison on it is what FTZ/DAZ
+  // breaks; a zero or non-finite maximum has no exponent in range and is left alone.
+  {
+    RealScalar maxCoeff = safe_scaling<RealScalar>::recover_flushed_max_coeff(diag, diag.cwiseAbs().maxCoeff());
+    if (n >= 2) {
+      maxCoeff = max_preserving_subnormals(
+          maxCoeff, safe_scaling<RealScalar>::recover_flushed_max_coeff(subdiag, subdiag.cwiseAbs().maxCoeff()));
+    }
+    // 2^(e - 1) <= maxCoeff < 2^e, so maxCoeff < 2^recovery iff e <= recovery; e == 0 for a zero maximum and one
+    // above the largest finite exponent for infinities and NaN.
+    const int e = frexp_exponent_preserving_subnormals(maxCoeff);
+    if (e != 0 && e <= safe_scaling<RealScalar>::subnormal_recovery_exponent()) {
+      VectorType sdiag(n), ssub(n - 1), seivals(m);
+      const auto factors = safe_scaling<RealScalar>::scale_to(sdiag, diag, maxCoeff);
+      safe_scaling<RealScalar>::scale_to(ssub, subdiag, maxCoeff, factors);
+      safe_scaling<RealScalar>::scale_to(seivals, eivals, maxCoeff, factors);
+      return tridiagonal_inverse_iteration(sdiag, ssub, seivals, eivecs);
+    }
+  }
 
   // Split at negligible couplings (cf. xSTEBZ): |e_k| <= eps * sqrt(|d_k|) * sqrt(|d_k+1|). The
   // geometric-mean form is scale-invariant on its own (both sides scale linearly) and needs no
@@ -542,20 +571,25 @@ Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& sub
   const RealScalar safemin = numext::maxi(RealScalar(1) / NumTraits<RealScalar>::highest(),
                                           (RealScalar(1) + eps) * (std::numeric_limits<RealScalar>::min)());
   VectorType alpha_all(n), beta_sq_all(n), bscale(nblocks), bpivmin(nblocks), btol(nblocks);
+  RealScalar gscale = RealScalar(0);
   for (Index b = 0; b < nblocks; ++b) {
     const Index b0 = bstart(b), nb = bstart(b + 1) - b0;
     RealScalar s = diag.segment(b0, nb).cwiseAbs().maxCoeff();
     if (nb > 1) s = numext::maxi(s, subdiag.segment(b0, nb - 1).cwiseAbs().maxCoeff());
     if (numext::is_exactly_zero(s)) s = RealScalar(1);
-    bscale(b) = s;
-    alpha_all.segment(b0, nb) = diag.segment(b0, nb) / s;
+    gscale = numext::maxi(gscale, s);
+    auto alpha = alpha_all.segment(b0, nb);
+    const auto factors = safe_scaling<RealScalar>::scale_to(alpha, diag.segment(b0, nb), s);
+    bscale(b) = factors.scale;
     RealScalar max_bsq = RealScalar(0);
     if (nb > 1) {
-      beta_sq_all.segment(b0, nb - 1) = (subdiag.segment(b0, nb - 1) / s).array().square();
-      max_bsq = beta_sq_all.segment(b0, nb - 1).maxCoeff();
+      auto beta = beta_sq_all.segment(b0, nb - 1);
+      safe_scaling<RealScalar>::scale_to(beta, subdiag.segment(b0, nb - 1), s, factors);
+      beta = beta.array().square();
+      max_bsq = beta.maxCoeff();
     }
     bpivmin(b) = safemin * numext::maxi(max_bsq, RealScalar(1));
-    // Normalized block rows are bounded by 3 in magnitude, which bounds the block's infinity norm.
+    // In original units, block row sums are bounded by 3*s, independently of the chosen scaling factor.
     btol(b) = RealScalar(2.1) * (RealScalar(3) * RealScalar(nb) * eps + RealScalar(4) * safemin) * s;
   }
 
@@ -571,11 +605,12 @@ Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& sub
   // once even at count knife-edges. A copy its own interval cannot supply is carried into the next
   // interval; copies left at the end pair up with the blocks holding leftover span capacity (a
   // miscount that let a block absorb a foreign copy freed exactly one such slot elsewhere).
-  RealScalar gscale = bscale.maxCoeff();
   const RealScalar gtol = RealScalar(2.1) * (RealScalar(3) * RealScalar(n) * eps + RealScalar(4) * safemin) * gscale;
   Matrix<Index, Dynamic, 1> blockof(m), assigned(nblocks), caps(nblocks), below_prev(nblocks), below_cur(nblocks),
       below_edge(nblocks), carry(m), carry_next(m);
   assigned.setZero();
+  Matrix<Index, Dynamic, 1> local_index(m);
+  Array<bool, Dynamic, 1> claimed = Array<bool, Dynamic, 1>::Constant(n, false);
   // Sturm count over block b of its eigenvalues strictly below the unnormalized shift x (normalized
   // by the block's own scale, as the block's alpha/beta data is).
   auto count_below = [&](Index b, RealScalar x) -> Index {
@@ -626,6 +661,9 @@ Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& sub
           carry_next(ncarry_next++) = j;
           continue;
         }
+        const Index index = below_cur(chosen) - caps(chosen);
+        local_index(j) = index;
+        claimed(bstart(chosen) + index) = true;
         --caps(chosen);
         ++assigned(chosen);
         blockof(j) = chosen;
@@ -646,6 +684,21 @@ Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& sub
       for (Index b = 0; b < nblocks && chosen < 0; ++b)
         if (bstart(b + 1) - bstart(b) - assigned(b) > 0) chosen = b;
     if (chosen < 0) chosen = 0;
+    {
+      const Index b0 = bstart(chosen), nb = bstart(chosen + 1) - b0;
+      Index index = numext::mini(below_edge(chosen), nb - 1);
+      while (index < nb && claimed(b0 + index)) ++index;
+      if (index == nb) {
+        index = 0;
+        while (index < nb && claimed(b0 + index)) ++index;
+      }
+      if (index == nb) {
+        eivecs.setZero();
+        return m;
+      }
+      local_index(j) = index;
+      claimed(b0 + index) = true;
+    }
     ++assigned(chosen);
     blockof(j) = chosen;
   }
@@ -653,7 +706,9 @@ Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& sub
   // Run each block independently and scatter its columns; rows outside the block stay exactly zero.
   eivecs.setZero();
   Index nonconv = 0;
-  VectorType wloc;
+  VectorType wloc, refined, endpoints;
+  Matrix<numext::int64_t, Dynamic, 1> counts;
+  Matrix<Index, Dynamic, 1> indices;
   Matrix<RealScalar, Dynamic, Dynamic> vloc;
   Matrix<Index, Dynamic, 1> colmap(m);
   for (Index b = 0; b < nblocks; ++b) {
@@ -667,6 +722,35 @@ Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& sub
     vloc.resize(nb, mb);
     const VectorType bdiag = diag.segment(b0, nb);
     const VectorType bsub = subdiag.segment(b0, nb > 1 ? nb - 1 : 0);
+    if (nb > 1) {
+      // Retain the capacity assignment, including multiplicities across blocks. As in LAPACK
+      // xSTEBZ, use block-local bisection accuracy rather than a global reorthogonalization floor.
+      indices.resize(mb);
+      for (Index k = 0; k < mb; ++k) indices(k) = local_index(colmap(k));
+      std::sort(indices.data(), indices.data() + mb);
+      endpoints.resize(2 * mb);
+      counts.resize(2 * mb);
+      endpoints.head(mb) = (wloc.array() - btol(b)) / bscale(b);
+      endpoints.tail(mb) = (wloc.array() + btol(b)) / bscale(b);
+      tridiagonal_sturm_counts(alpha_all.data() + b0, beta_sq_all.data() + b0, nb, bpivmin(b), endpoints.data(),
+                               counts.data(), 2 * mb);
+      bool needs_refinement = false;
+      // A supplied shift is locally resolved if its rounding-sized interval contains the
+      // assigned eigenvalue index. This also detects repeated coarse shifts claiming one root.
+      for (Index k = 0; k < mb && !needs_refinement; ++k) {
+        needs_refinement = counts(k) > indices(k) || counts(mb + k) <= indices(k);
+      }
+      if (needs_refinement) {
+        for (Index first = 0; first < mb;) {
+          Index last = first + 1;
+          while (last < mb && indices(last) == indices(last - 1) + 1) ++last;
+          tridiagonal_bisection(bdiag, bsub, EigenvalueRange::indices(indices(first), indices(last - 1) + 1),
+                                RealScalar(0), refined);
+          wloc.segment(first, last - first) = refined;
+          first = last;
+        }
+      }
+    }
     nonconv += tridiagonal_inverse_iteration_connected(bdiag, bsub, wloc, vloc);
     for (Index k = 0; k < mb; ++k) eivecs.col(colmap(k)).segment(b0, nb) = vloc.col(k);
   }
@@ -710,8 +794,8 @@ Index tridiagonal_inverse_iteration(const DiagType& diag, const SubdiagType& sub
 template <typename DiagType, typename SubdiagType, typename EivalType, typename EivecType>
 void tridiagonal_rayleigh_ritz_refine(const DiagType& diag, const SubdiagType& subdiag, const EivalType& eivals,
                                       EivecType& eivecs) {
-  typedef typename DiagType::Scalar RealScalar;
-  typedef Matrix<RealScalar, Dynamic, Dynamic> DenseType;
+  using RealScalar = typename DiagType::Scalar;
+  using DenseType = Matrix<RealScalar, Dynamic, Dynamic>;
   const Index n = diag.size();
   const Index m = eivals.size();
   if (n < 2 || m < 2) return;
@@ -742,8 +826,8 @@ void tridiagonal_rayleigh_ritz_refine(const DiagType& diag, const SubdiagType& s
       //   (T V_c)(i,:) = e_{i-1} V_c(i-1,:) + d_i V_c(i,:) + e_i V_c(i+1,:).
       Vc = eivecs.middleCols(s, c);  // copy so the write-back below cannot alias
       TVc = diag.asDiagonal() * Vc;
-      TVc.topRows(n - 1).noalias() += subdiag.asDiagonal() * Vc.bottomRows(n - 1);
-      TVc.bottomRows(n - 1).noalias() += subdiag.asDiagonal() * Vc.topRows(n - 1);
+      TVc.topRows(n - 1) += subdiag.asDiagonal() * Vc.bottomRows(n - 1);
+      TVc.bottomRows(n - 1) += subdiag.asDiagonal() * Vc.topRows(n - 1);
       // Worst per-vector residual in the cluster (scaled by 1/||T|| so it cannot overflow). Skip the
       // refinement when the cluster is already at machine precision -- refining it would only add the
       // subspace error to vectors that are individually more accurate.

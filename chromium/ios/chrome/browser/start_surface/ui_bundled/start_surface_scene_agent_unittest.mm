@@ -8,7 +8,6 @@
 #import "base/test/scoped_feature_list.h"
 #import "components/favicon/ios/web_favicon_driver.h"
 #import "components/prefs/pref_service.h"
-#import "components/signin/public/base/signin_switches.h"
 #import "components/tab_groups/tab_group_id.h"
 #import "ios/chrome/app/application_delegate/app_state.h"
 #import "ios/chrome/app/application_delegate/fake_startup_information.h"
@@ -16,12 +15,13 @@
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/app/profile/profile_state_test_utils.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
-#import "ios/chrome/browser/shared/coordinator/scene/scene_state_options.h"
+#import "ios/chrome/browser/shared/coordinator/scene/scene_state_prefs.h"
 #import "ios/chrome/browser/shared/coordinator/scene/test/fake_scene_state.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/browser_provider.h"
 #import "ios/chrome/browser/shared/model/browser/browser_provider_interface.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
+#import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
@@ -30,8 +30,6 @@
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
-#import "ios/chrome/browser/signin/model/fake_system_identity.h"
-#import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/start_surface/ui_bundled/start_surface_features.h"
 #import "ios/chrome/browser/start_surface/ui_bundled/start_surface_recent_tab_browser_agent.h"
 #import "ios/chrome/browser/start_surface/ui_bundled/start_surface_util.h"
@@ -70,9 +68,14 @@ class StartSurfaceSceneAgentTest : public PlatformTest {
 
     scene_state_ = [[FakeSceneState alloc] initWithProfile:profile_.get()];
     scene_state_.activationLevel = SceneActivationLevelUnattached;
-    [scene_state_ connectWithOptions:{.profile_state = profile_state_,
-                                      .identifier = "scene"}];
+    scene_state_.profileState = profile_state_;
+    scene_state_.sceneSessionID = "scene";
     scene_state_.UIEnabled = YES;
+    scene_state_.prefs = [[SceneStatePrefs alloc]
+        initWithProfileManager:&profile_manager_
+                   profileName:profile_->GetProfileName()
+             sessionIdentifier:scene_state_.sceneSessionID
+                  sceneSession:nil];
 
     agent_ = [[StartSurfaceSceneAgent alloc] init];
     agent_.sceneState = scene_state_;
@@ -103,16 +106,12 @@ class StartSurfaceSceneAgentTest : public PlatformTest {
     app_state_ = nil;
     profile_state_ = nil;
     [scene_state_ shutdown];
+    scene_state_.prefs = nil;
     scene_state_ = nil;
     agent_ = nil;
     dispatcher_ = nil;
 
     PlatformTest::TearDown();
-  }
-
-  FakeSystemIdentityManager* fake_system_identity_manager() {
-    return FakeSystemIdentityManager::FromSystemIdentityManager(
-        GetApplicationContext()->GetSystemIdentityManager());
   }
 
  protected:
@@ -420,42 +419,6 @@ TEST_F(StartSurfaceSceneAgentTest, LogCorrectColdStartHistogram) {
   histogram_tester_.ExpectTotalCount("IOS.BackgroundTimeBeforeColdStart", 0);
   scene_state_.activationLevel = SceneActivationLevelForegroundActive;
   histogram_tester_.ExpectTotalCount("IOS.BackgroundTimeBeforeColdStart", 1);
-}
-
-TEST_F(StartSurfaceSceneAgentTest, PrefetchCapabilitiesOnAppStart) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(
-      switches::kBuildExternalPrivacyContext);
-
-  // Set up fake identity with account capabilities.
-  FakeSystemIdentity* identity = [FakeSystemIdentity fakeIdentity1];
-  fake_system_identity_manager()->AddIdentity(identity);
-
-  AccountCapabilitiesTestMutator* mutator =
-      fake_system_identity_manager()->GetPendingCapabilitiesMutator(identity);
-  mutator->SetAllSupportedCapabilities(true);
-
-  // Set up expected app state that prefetches capabilities.
-  [startup_information_ setIsColdStart:YES];
-
-  InsertNewWebState(0, GURL(kURL));
-  InsertNewWebState(1, GURL(kChromeUINewTabURL));
-  WebStateList* web_state_list = GetWebStateList();
-  web_state_list->ActivateWebStateAt(0);
-  favicon::WebFaviconDriver::CreateForWebState(
-      web_state_list->GetActiveWebState(),
-      /*favicon_service=*/nullptr);
-
-  ASSERT_FALSE(fake_system_identity_manager()
-                   ->GetVisibleCapabilities(identity)
-                   .AreAllCapabilitiesKnown());
-
-  scene_state_.activationLevel = SceneActivationLevelForegroundActive;
-  base::RunLoop().RunUntilIdle();
-
-  EXPECT_TRUE(fake_system_identity_manager()
-                  ->GetVisibleCapabilities(identity)
-                  .AreAllCapabilitiesKnown());
 }
 
 // Tests that the tab group in grid view is opened if Chrome is activated in the

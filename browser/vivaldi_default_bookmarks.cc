@@ -18,12 +18,11 @@
 #include "components/favicon/core/favicon_service.h"
 #include "components/locale/locale_kit.h"
 #include "components/prefs/pref_service.h"
+#include "prefs/vivaldi_pref_names.h"
 #include "ui/base/models/tree_node_iterator.h"
 #include "vivaldi/prefs/vivaldi_gen_prefs.h"
 
 namespace vivaldi_default_bookmarks {
-
-bool g_bookmark_update_active = false;
 
 using bookmarks::BookmarkModel;
 using bookmarks::BookmarkNode;
@@ -34,11 +33,6 @@ using vivaldi_partners::PartnerDetails;
 
 namespace {
 
-// This will enable code that, on an update, will remove any installed partner
-// bookmarks that are no longer specified in the default collection. Currently
-// we do not want this functionality.
-constexpr bool kAllowPartnerRemoval = false;
-
 const char kChildrenKey[] = "children";
 const char kNameKey[] = "name";
 const char kDescriptionKey[] = "description";
@@ -48,6 +42,16 @@ const char kURLKey[] = "url";
 const char kVersionKey[] = "version";
 
 const char kBookmarksFolderName[] = "Bookmarks";
+
+// Below predefined UUIDs for bookmark folders, determined via named
+// UUIDs. Do NOT modify them as they may be exposed via Sync. For
+// reference, here's the python script to produce them:
+// > import uuid
+// > vivaldi_namespace = uuid.uuid5(uuid.NAMESPACE_DNS, "vivaldi.com")
+// > bookmarks_namespace = uuid.uuid5(vivaldi_namespace, "bookmarks")
+// > uuid.uuid5(bookmarks_namespace, "removed_partners")
+constexpr char kRemovedPartnersFolderUuid[] =
+    "76d0b2e1-1d15-59dc-bf2b-dff8b73554a9";
 
 std::string_view bookmark_locales[] = {
 #include "components/bookmarks/bookmark_locales.inc"
@@ -68,6 +72,7 @@ struct DefaultBookmarkItem {
   GURL favicon_url;
   GURL display_url;
   bool speeddial = false;
+  bool bookmarksbar = false;
   std::vector<DefaultBookmarkItem> children;
 };
 
@@ -92,7 +97,8 @@ class BookmarkUpdater {
 
   BookmarkUpdater(FaviconServiceGetter favicons_getter,
                   const DefaultBookmarkTree* default_bookmark_tree,
-                  bookmarks::BookmarkModel* model);
+                  bookmarks::BookmarkModel* model,
+                  bool first_run);
 
   void SetDeletedPartners(PrefService* prefs);
 
@@ -139,6 +145,7 @@ class BookmarkUpdater {
   FaviconServiceGetter favicons_getter_;
   const raw_ptr<const DefaultBookmarkTree> default_bookmark_tree_;
   const raw_ptr<bookmarks::BookmarkModel> model_;
+  const bool first_run_;
   std::set<base::Uuid> deleted_partner_uuids_;
 
   std::map<base::Uuid, const BookmarkNode*> uuid_node_map_;
@@ -226,6 +233,8 @@ void DefaultBookmarkParser::ParseBookmarkList(
       }
       bool bookmarks_folder =
           (level == 0 && details->name == kBookmarksFolderName);
+      // Try to set bookmarks bar to the default bookmarks folder.
+      item.bookmarksbar = bookmarks_folder;
       ParseBookmarkList(level + 1, children, &item.children,
                         inside_bookmarks_folder || bookmarks_folder);
     } else {
@@ -332,33 +341,63 @@ std::optional<base::Value> ReadDefaultBookmarks(std::string locale) {
                                   locale + ".json");
 }
 
-BookmarkUpdater::BookmarkUpdater(
-    FaviconServiceGetter favicons_getter,
-    const DefaultBookmarkTree* default_bookmark_tree,
-    bookmarks::BookmarkModel* model)
-    : favicons_getter_(std::move(favicons_getter)),
-      default_bookmark_tree_(default_bookmark_tree),
-      model_(model) {}
-
-void BookmarkUpdater::SetDeletedPartners(PrefService* prefs) {
-  auto& deleted_partners =
-      prefs->GetList(vivaldiprefs::kBookmarksDeletedPartners);
-  bool upgraded_old_ids = false;
-  deleted_partner_uuids_ =
-      ReadRemovedPartners(deleted_partners, upgraded_old_ids);
+const BookmarkNode* FindNodeWithRemovedPartnersUuid(BookmarkModel* model) {
+  return model->GetNodeByUuid(
+      base::Uuid::ParseLowercase(kRemovedPartnersFolderUuid),
+      BookmarkModel::NodeTypeForUuidLookup::kLocalOrSyncableNodes);
 }
 
-void AddBookmarkUuids(const std::vector<DefaultBookmarkItem>& default_items,
-                      std::vector<base::Uuid>& uuids) {
-  for (const DefaultBookmarkItem& item : default_items) {
-    uuids.push_back(item.uuid);
-    AddBookmarkUuids(item.children, uuids);
+const BookmarkNode* FindRemovedPartnersFolder(BookmarkModel* model) {
+  const BookmarkNode* trash = model->trash_node();
+  if (!trash) {
+    return nullptr;
+  }
+  for (const auto& child : trash->children()) {
+    if (vivaldi_bookmark_kit::IsRemovedPartnerListFolder(child.get())) {
+      return child.get();
+    }
+  }
+  return nullptr;
+}
+
+// Recurse the folder and remove all partner children
+void RemovePartnerNode(BookmarkModel* model, const BookmarkNode* node) {
+  if (node->is_folder()) {
+    // Save the children state before any deletions
+    std::vector<const BookmarkNode*> children;
+    for (const auto& child : node->children()) {
+      children.push_back(child.get());
+    }
+    for (const BookmarkNode* child : children) {
+      RemovePartnerNode(model, child);
+    }
+  }
+  if (node->children().empty() &&
+      vivaldi_bookmark_kit::GetPartner(node).is_valid()) {
+    model->Remove(node, bookmarks::metrics::BookmarkEditSource::kOther,
+                  FROM_HERE);
   }
 }
 
+BookmarkUpdater::BookmarkUpdater(
+    FaviconServiceGetter favicons_getter,
+    const DefaultBookmarkTree* default_bookmark_tree,
+    bookmarks::BookmarkModel* model,
+    bool first_run)
+    : favicons_getter_(std::move(favicons_getter)),
+      default_bookmark_tree_(default_bookmark_tree),
+      model_(model),
+      first_run_(first_run) {}
+
+void BookmarkUpdater::SetDeletedPartners(PrefService* prefs) {
+  deleted_partner_uuids_ = ReadRemovedPartnersFromModel(model_);
+  // TODO(VB-125831): drop ReadRemovedPartnersFromPref()
+  // after most of the clients had chance to migrate.
+  deleted_partner_uuids_.merge(ReadRemovedPartnersFromPref(prefs));
+}
+
 void BookmarkUpdater::RunCleanUpdate() {
-  DCHECK(!g_bookmark_update_active);
-  g_bookmark_update_active = true;
+  vivaldi_bookmark_kit::ScopedBookmarkUpdateActive scoped_active;
 
   FindExistingPartners(model_->bookmark_bar_node());
   FindExistingPartners(model_->trash_node());
@@ -366,32 +405,6 @@ void BookmarkUpdater::RunCleanUpdate() {
   UpdateRecursively(nullptr, default_bookmark_tree_->top_items);
   AddRecursively(default_bookmark_tree_->top_items,
                  model_->bookmark_bar_node());
-
-  if (kAllowPartnerRemoval) {
-    std::vector<base::Uuid> defined_uuid_vector;
-    AddBookmarkUuids(default_bookmark_tree_->top_items, defined_uuid_vector);
-    base::flat_set<base::Uuid> defined_uuid_set(std::move(defined_uuid_vector));
-    // A range loop cannot be used as we remove elements from the map not to
-    // keep pointers to deleted nodes.
-    for (auto i = existing_partner_bookmarks_.begin();
-         i != existing_partner_bookmarks_.end();) {
-      const base::Uuid& partner_id = i->first;
-      if (!defined_uuid_set.contains(partner_id)) {
-        const BookmarkNode* node = i->second;
-        if (!model_->is_permanent_node(node)) {
-          VLOG(2) << "Removing non-existing partner title=" << node->GetTitle()
-                  << " uuid=" << node->uuid();
-          i = existing_partner_bookmarks_.erase(i);
-          model_->Remove(node, {}, FROM_HERE);
-          continue;
-        }
-      }
-      i++;
-    }
-  }
-
-  DCHECK(g_bookmark_update_active);
-  g_bookmark_update_active = false;
 }
 
 void BookmarkUpdater::FindExistingPartners(const BookmarkNode* top_node) {
@@ -650,6 +663,9 @@ const BookmarkNode* BookmarkUpdater::AddPartnerNode(
   custom_meta.SetDescription(item.description);
   custom_meta.SetSpeeddial(item.speeddial);
   custom_meta.SetDisplayUrl(item.display_url);
+  if (first_run_ && item.bookmarksbar) {
+    custom_meta.SetBookmarkbar(true);
+  }
 
   std::u16string title = base::UTF8ToUTF16(item.title);
   size_t index = parent_node->children().size();
@@ -712,6 +728,15 @@ void UpdatePartnersInModel(std::unique_ptr<UpdaterClient> client,
     PrefService* prefs = client->GetPrefService();
     DCHECK(prefs);
 
+    if (!prefs->GetBoolean(vivaldiprefs::kPolicyEnableDefaultBookmarks)) {
+      RemoveAllPartnerBookmarks(model);
+      // We need to force the update, if the policy is ever lifted to bring back
+      // the partner bookmarks.
+      prefs->SetString(vivaldiprefs::kBookmarksVersion, "0");
+      ok = true;
+      break;
+    }
+
     // We parse default_bookmarks_value here after the bookmark model and
     // vivaldi_partners database are loaded, not on a worker thread immediatelly
     // after we read JSON in ReadDefaultBookmarks. The latter may run before
@@ -727,12 +752,14 @@ void UpdatePartnersInModel(std::unique_ptr<UpdaterClient> client,
 
     std::string prev_update_version =
         prefs->GetString(vivaldiprefs::kBookmarksVersion);
-    if (prev_update_version.empty()) {
+    const bool first_run = prev_update_version.empty();
+
+    if (first_run) {
       // If the bookmark model has any nodes including those in trash this is
       // probably an older setup where we did not have a version. Delegate to JS
       // to update based on url matches.
       if (!model->bookmark_bar_node()->children().empty() ||
-          !model->trash_node()->children().empty()) {
+          FindRemovedPartnersFolder(model) != nullptr) {
         // This is probably an older setup where we did not have a version.
         // Delegate to JS to update based on url matches.
         LOG(WARNING) << "bookmarks without the partner version information";
@@ -751,7 +778,7 @@ void UpdatePartnersInModel(std::unique_ptr<UpdaterClient> client,
     }
 
     BookmarkUpdater upgrader(client->GetFaviconServiceGetter(), &default_tree,
-                             model);
+                             model, first_run);
     upgrader.SetDeletedPartners(prefs);
     upgrader.RunCleanUpdate();
 
@@ -820,6 +847,25 @@ std::string GetBookmarkLocale(PrefService* prefs,
 
 UpdaterClient::~UpdaterClient() = default;
 
+// Remove all partners from bookmark model skipping the trash and
+// not triggering RemovedPartnersTracker.
+void RemoveAllPartnerBookmarks(BookmarkModel* model) {
+  std::vector<const BookmarkNode*> roots;
+  for (const auto& permanent_node : model->root_node()->children()) {
+    if (permanent_node->type() == BookmarkNode::TRASH ||
+        model->client()->IsNodeManaged(permanent_node.get())) {
+      continue;
+    }
+    roots.push_back(permanent_node.get());
+  }
+
+  // Keeps RemovedPartnersTracker from recording these as user deletions.
+  vivaldi_bookmark_kit::ScopedBookmarkUpdateActive scoped_active;
+  for (const BookmarkNode* root : roots) {
+    RemovePartnerNode(model, root);
+  }
+}
+
 void UpdatePartners(std::unique_ptr<UpdaterClient> client,
                     UpdateCallback callback) {
   // A guest session cannot have persistent bookmarks and must not trigger
@@ -840,6 +886,64 @@ void UpdatePartners(std::unique_ptr<UpdaterClient> client,
       base::BindOnce(&ReadDefaultBookmarks, locale),
       base::BindOnce(&UpdatePartnersFromDefaults, std::move(client), locale,
                      std::move(callback)));
+}
+
+std::set<base::Uuid> ReadRemovedPartnersFromFolder(const BookmarkNode* folder) {
+  std::set<base::Uuid> partners;
+  for (const auto& entry : folder->children()) {
+    base::Uuid uuid = vivaldi_bookmark_kit::GetRemovedPartnerUuid(entry.get());
+    if (uuid.is_valid()) {
+      partners.insert(std::move(uuid));
+    }
+  }
+  return partners;
+}
+
+std::set<base::Uuid> ReadRemovedPartnersFromModel(BookmarkModel* model) {
+  const BookmarkNode* folder = FindRemovedPartnersFolder(model);
+  if (!folder) {
+    return {};
+  }
+  return ReadRemovedPartnersFromFolder(folder);
+}
+
+void SyncRemovedPartnersToModel(BookmarkModel* model,
+                                const std::set<base::Uuid>& removed_partners) {
+  const BookmarkNode* trash = model->trash_node();
+  if (removed_partners.empty() || !trash) {
+    return;
+  }
+
+  const BookmarkNode* folder = FindRemovedPartnersFolder(model);
+  if (!folder) {
+    vivaldi_bookmark_kit::CustomMetaInfo meta;
+    meta.SetRemovedPartnerListFolder();
+    std::optional<base::Uuid> uuid;
+    if (!FindNodeWithRemovedPartnersUuid(model)) {
+      uuid = base::Uuid::ParseLowercase(kRemovedPartnersFolderUuid);
+    }
+    // The title is never shown, no need for translation
+    folder =
+        model->AddFolder(trash, trash->children().size(), u"Removed partners",
+                         meta.map(), std::nullopt, std::move(uuid));
+  }
+
+  const std::set<base::Uuid> existing = ReadRemovedPartnersFromFolder(folder);
+  for (const base::Uuid& uuid : removed_partners) {
+    if (existing.contains(uuid)) {
+      continue;
+    }
+    vivaldi_bookmark_kit::CustomMetaInfo meta;
+    meta.SetRemovedPartner(uuid);
+    model->AddFolder(folder, folder->children().size(),
+                     base::UTF8ToUTF16(uuid.AsLowercaseString()), meta.map());
+  }
+}
+
+std::set<base::Uuid> ReadRemovedPartnersFromPref(PrefService* prefs) {
+  bool upgraded_old_id = false;
+  return ReadRemovedPartners(
+      prefs->GetList(vivaldiprefs::kBookmarksDeletedPartners), upgraded_old_id);
 }
 
 std::set<base::Uuid> ReadRemovedPartners(

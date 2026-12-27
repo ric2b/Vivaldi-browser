@@ -111,11 +111,10 @@ bool ConsiderAnimationAsIncompatible(const Animation& animation,
 }
 
 bool IsTransformRelatedCSSProperty(const PropertyHandle property) {
-  return property.IsCSSProperty() &&
-         (property.GetCSSProperty().IDEquals(CSSPropertyID::kRotate) ||
-          property.GetCSSProperty().IDEquals(CSSPropertyID::kScale) ||
-          property.GetCSSProperty().IDEquals(CSSPropertyID::kTransform) ||
-          property.GetCSSProperty().IDEquals(CSSPropertyID::kTranslate));
+  return property.GetCSSProperty().IDEquals(CSSPropertyID::kRotate) ||
+         property.GetCSSProperty().IDEquals(CSSPropertyID::kScale) ||
+         property.GetCSSProperty().IDEquals(CSSPropertyID::kTransform) ||
+         property.GetCSSProperty().IDEquals(CSSPropertyID::kTranslate);
 }
 
 bool HasNativePaintWorketReason(
@@ -193,8 +192,6 @@ bool IsNoOpVariableAnimation(const PropertyHandle& property,
 
 bool CompositedAnimationRequiresProperties(const PropertyHandle& property,
                                            LayoutObject* layout_object) {
-  if (!property.IsCSSProperty())
-    return false;
   switch (property.GetCSSProperty().PropertyID()) {
     case CSSPropertyID::kRotate:
     case CSSPropertyID::kScale:
@@ -300,13 +297,17 @@ CompositorAnimations::CheckCanStartEffectOnCompositor(
       !layout_object ||
       target_element.GetStyleChangeType() != StyleChangeType::kNoStyleChange;
 
-  // Limit to one native property and one CSS custom property per animation.
+  // Limit to one native property and one CSS custom property per animation,
+  // and reject properties with unsupported inheritance.
+  const ElementAnimations* element_animations =
+      target_element.GetElementAnimations();
+  DCHECK(element_animations);
   for (const auto& property : properties) {
-    if (!property.IsCSSProperty()) {
-      // None of the below reasons make any sense if |property| isn't CSS, so we
-      // skip the rest of the loop in that case.
-      state.disposition |= kAnimationAffectsNonCSSProperties;
-      continue;
+    const std::optional<AnimatedSourceProperty> tracked =
+        GetAnimatedSourceProperty(property.GetCSSProperty().PropertyID());
+    if (tracked &&
+        element_animations->UnsupportedInheritedProperties().Has(*tracked)) {
+      state.disposition |= kUnsupportedInheritance;
     }
 
     if (IsTransformRelatedCSSProperty(property)) {
@@ -1089,7 +1090,7 @@ void CompositorAnimations::GetAnimationOnCompositor(
         }
         target_property_id = cc::KeyframeModel::TargetPropertyId(
             cc::TargetProperty::CSS_CUSTOM_PROPERTY,
-            property.CustomPropertyName().Utf8().data());
+            property.CustomPropertyName().Utf8());
         break;
       }
       default:

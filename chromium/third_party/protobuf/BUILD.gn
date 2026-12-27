@@ -32,10 +32,14 @@ group("absl") {
 }
 
 config("protobuf_config") {
-  include_dirs = [ "src" ]
+  include_dirs = [
+    "src",
+    "third_party/utf8_range",
+  ]
   defines = [
     "GOOGLE_PROTOBUF_NO_RTTI",
     "PROTOBUF_INTERNAL_BOUNDS_CHECK_MODE_ABORT",
+    "PROTOBUF_MESSAGE_GLOBALS_TEMPORARY_OPTOUT",
   ]
   if (!is_win) {
     defines += [ "HAVE_PTHREAD" ]
@@ -63,7 +67,11 @@ config("protobuf_config_internal") {
 # This config should be applied to targets using generated code from the proto
 # compiler. It sets up the include directories properly.
 config("using_proto") {
-  include_dirs = [ "src" ]
+  include_dirs = [
+    "src",
+    "third_party/utf8_range",
+  ]
+  defines = [ "PROTOBUF_MESSAGE_GLOBALS_TEMPORARY_OPTOUT" ]
 }
 
 # Configs to remove from the main protobuf libraries (lite and full)
@@ -95,7 +103,10 @@ if (!is_debug && is_android) {
 source_set("protobuf_headers_source_set") {
   visibility = [ ":*" ]
   public = protobuf_headers
-  public_deps = [ ":absl" ]
+  public_deps = [
+    ":absl",
+    ":utf8_range",
+  ]
   public_configs = [ ":protobuf_config" ]
 }
 
@@ -211,10 +222,6 @@ group("protobuf_full") {
       # The Cast Core gRPC generator tool.
       "//third_party/cast_core/public/src/build/chromium:cast_core_grpc_generator",
 
-      # The proto_extras plugin generates code that some of the above fuzzers
-      # use, and thus needs to know the full types.
-      "//components/proto_extras:protobuf_full_support",
-
       # The proto_extras plugin uses a custom option, which must be defined in a
       # full protobuf. This is only used in the plugin binary.
       "//components/proto_extras:proto_extras_options_proto",
@@ -258,6 +265,7 @@ if (current_toolchain == host_toolchain) {
 
     public_deps = [ ":protobuf_full" ]
   }
+
   source_set("protoc_java") {
     sources = protoc_java_sources
     configs += [ ":libprotoc_config" ]
@@ -271,6 +279,7 @@ if (current_toolchain == host_toolchain) {
       ":protoc_java_all_headers",
     ]
   }
+
   source_set("protoc_java_full") {
     sources = protoc_java_full_sources
     configs += [ ":libprotoc_config" ]
@@ -284,6 +293,7 @@ if (current_toolchain == host_toolchain) {
       ":protoc_java_all_headers",
     ]
   }
+
   source_set("protoc_java_lite") {
     sources = protoc_java_lite_sources
     configs += [ ":libprotoc_config" ]

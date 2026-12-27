@@ -45,17 +45,17 @@ namespace dawn::kotlin_api {
 
 jobject toByteBuffer(JNIEnv *env, const void* address, jlong size) {
     if (!address) {
-      //* TODO(b/344805524): custom exception for Dawn.
-      env->ThrowNew(env->FindClass("java/lang/Error"), "Invalid byte buffer.");
+      JNIClasses* classes = JNIClasses::getInstance(env);
+      env->ThrowNew(classes->dawnException, "Invalid byte buffer.");
       return nullptr;
     }
     jclass byteBufferClass = env->FindClass("java/nio/ByteBuffer");
 
     //* Dawn always uses little endian format, so we pre-convert for the client's convenience.
     jclass byteOrderClass = env->FindClass("java/nio/ByteOrder");
-    jobject littleEndian = env->NewGlobalRef(env->GetStaticObjectField(
+    jobject littleEndian = env->GetStaticObjectField(
             byteOrderClass, env->GetStaticFieldID(byteOrderClass, "LITTLE_ENDIAN",
-                                                  "Ljava/nio/ByteOrder;")));
+                                                  "Ljava/nio/ByteOrder;"));
 
     jobject byteBuffer = env->NewDirectByteBuffer(const_cast<void *>(address), size);
 
@@ -63,6 +63,9 @@ jobject toByteBuffer(JNIEnv *env, const void* address, jlong size) {
             byteBuffer, env->GetMethodID(byteBufferClass, "order",
                                          "(Ljava/nio/ByteOrder;)Ljava/nio/ByteBuffer;"),
             littleEndian);
+
+    env->DeleteLocalRef(byteOrderClass);
+    env->DeleteLocalRef(littleEndian);
     return byteBuffer;
 }
 
@@ -173,6 +176,13 @@ jobject toByteBuffer(JNIEnv *env, const void* address, jlong size) {
             }
         {% endif %}
     {% endif %}
+    {% if object and object.name.get() == 'device' %}
+        // Note: We intentionally only register recurring callbacks for WGPUDevice, as it is
+        // the only object in Dawn with a terminal lifecycle event (device lost callback)
+        // that guarantees safe cleanup. Instance does not have recurring callbacks in dawn.json.
+        RegisterDeviceCallbacks(handle, c.recurringCallbacks);
+        c.recurringCallbacks.clear();
+    {% endif %}
     {% if _kotlin_return %}
         {% if _kotlin_return.type.name.get() in ['void const *', 'void *'] %}
             size_t size = args.size;
@@ -182,6 +192,13 @@ jobject toByteBuffer(JNIEnv *env, const void* address, jlong size) {
                   size = static_cast<size_t>(totalBufferSize) - args.offset;
                 }
             {% endif %}
+        {% endif %}
+        {% if object and method.name.get() == 'create device' %}
+            if (result != nullptr) {
+                // Transfer callbacks to the newly created device.
+                RegisterDeviceCallbacks(result, c.recurringCallbacks);
+            }
+            c.recurringCallbacks.clear();
         {% endif %}
         {{ convert_to_kotlin("args." + as_varName(_kotlin_return.name) if _kotlin_return.annotation == '*' else 'result',
                              'result_kt',

@@ -5,18 +5,16 @@
 <translation id="1165039591588034296">त्रुटि</translation>
 <translation id="1244303850296295656">एक्‍सटेंशन त्रुटि</translation>
 <translation id="1588438908519853928">सामान्य</translation>
+<translation id="1723824996674794290">&amp;नई विंडो</translation>
 <translation id="1729533290416704613">इससे यह भी नियंत्रित होता है कि जब आप खोज वाली पट्टी से खोजते हैं तब कौन सा पेज दिखाया जाए.</translation>
 <translation id="2087822576218954668">प्रिंट: <ph name="PRINT_NAME" /></translation>
 <translation id="2177950615300672361">गुप्त टैब: <ph name="TAB_NAME" /></translation>
 <translation id="2282146716419988068">GPU प्रक्रिया</translation>
 <translation id="2301382460326681002">एक्‍सटेंशन मूल निर्देशिका अमान्य है.</translation>
-<translation id="2327492829706409234">ऐप्स  सक्षम करें</translation>
 <translation id="2348176352564285430">ऐप्लिकेशन: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">विस्तार निर्देशिका को चुनें.</translation>
 <translation id="2439110203301358333">आपके कंप्यूटर पर किसी अन्य प्रोग्राम ने एक्सटेंशन जोड़ा है, जो Vivaldi के काम करने के तरीके को बदल सकता है.</translation>
 <translation id="2445081178310039857">एक्‍सटेंशन मूल निर्देशिका आवश्यक है.</translation>
-<translation id="2678063897982469759">फिर से-सक्षम करें</translation>
-<translation id="2850541429955027218">थीम जोड़ें</translation>
 <translation id="2932883381142163287">दुर्व्यवहार की रिपोर्ट करें</translation>
 <translation id="2941112035454246133">कम</translation>
 <translation id="3080207940057008665">आपके कंप्यूटर पर किसी अन्य प्रोग्राम ने एक्सटेंशन जोड़ा है, जो Vivaldi के काम करने के तरीके को बदल सकता है.</translation>
@@ -25,26 +23,21 @@
 <translation id="3241680850019875542">पैक के एक्सटेंशनकी मूल निर्देशिका को चुनें. किसी एक्स्टेंशन को अपडेट करने के लिए, पुन: उपयोग के लिए निजी कुंजी फ़ाइल का भी चुनें.</translation>
 <translation id="3378572629723696641">यह एक्‍सटेंशन दूषित हो सकता है.</translation>
 <translation id="3678156199662914018">एक्‍सटेंशन: <ph name="EXTENSION_NAME" /></translation>
-<translation id="3905761538810670789">ऐप को ठीक करें</translation>
-<translation id="3908501907586732282">एक्‍सटेंशन सक्षम करें</translation>
-<translation id="3927932062596804919">अस्वीकार करें</translation>
 <translation id="3979395879372752341">नया एक्सटेंशन जोड़ा गया (<ph name="EXTENSION_NAME" />)</translation>
 <translation id="4021279097213088397">–</translation>
 <translation id="4087089424473531098">एक्सटेंशमन बनाया गया:
 
 <ph name="EXTENSION_FILE" />￼</translation>
 <translation id="4100839878934973028">आपके कंप्यूटर पर किसी अन्य प्रोग्राम ने ऐप्स  जोड़ा है, जो Vivaldi के काम करने के तरीके को बदल सकता है.</translation>
+<translation id="4200983522494130825">नया &amp;टैब</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" />K (<ph name="NUM_KILOBYTES_LIVE" />K लाइव)</translation>
 <translation id="4384652540891215547">एक्सटेंशन सक्रिय करें</translation>
 <translation id="4595560905247879544">ऐप्स और एक्सटेंशन केवल प्रबंधक (<ph name="CUSTODIAN_NAME" />) के द्वारा बदले जा सकते हैं.</translation>
 <translation id="4613271546271159013">आपके द्वारा नया टैब खोले जाने पर, दिखाई देने वाले पेज का एक्सटेंशन बदल दिया गया है.</translation>
 <translation id="488785315393301722">विवरण दिखाएं</translation>
-<translation id="5027562294707732951">एक्‍सटेंशन जोड़ें</translation>
-<translation id="5039804452771397117">अनुमति दें</translation>
 <translation id="5233231016133573565">प्रक्रिया आईडी</translation>
 <translation id="52912272896845572">निजी कुंजी फ़ाइल अमान्य है.</translation>
 <translation id="5362741141255528695">निजी कुंजी फ़ाइल को चुनें.</translation>
-<translation id="5485102783864353244">ऐप जोड़ें</translation>
 <translation id="5542132724887566711">प्रोफ़ाइल</translation>
 <translation id="5556459405103347317">पुन: लोड करें</translation>
 <translation id="5575473780076478375">गुप्‍त एक्सटेंशन: <ph name="EXTENSION_NAME" /></translation>
@@ -83,6 +76,5 @@
 <translation id="8916476537757519021">गुप्त सबफ़्रेम: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8962083179518285172">विवरण छुपाएं</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" जोड़ा गया</translation>
-<translation id="93766956588638423">एक्‍सटेंशन को ठीक करें</translation>
 <translation id="998747458861718449">नि&amp;रीक्षण करें</translation>
 </translationbundle>

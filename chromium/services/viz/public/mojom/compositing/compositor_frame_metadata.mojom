@@ -23,6 +23,11 @@ import "ui/gfx/mojom/display_color_spaces.mojom";
 import "ui/gfx/mojom/overlay_transform.mojom";
 import "ui/latency/mojom/latency_info.mojom";
 
+struct SurfaceIdAndDeadline {
+  SurfaceId surface_id;
+  uint32? deadline_in_frames;
+};
+
 // See cc/trees/render_frame_metadata.h
 // This is sent from viz clients such as the browser and renderer to the viz
 // compositor in the GPU process.
@@ -30,6 +35,11 @@ struct CompositorFrameMetadata {
   float device_scale_factor;
   gfx.mojom.PointF root_scroll_offset;
   float page_scale_factor;
+  // Requested scale for retained surface root render-pass backings, matching
+  // the resolution at which the frame content was rasterized. This changes
+  // backing resolution, not its intended on-screen scale. Values at or below
+  // 1, non-finite values, and a missing field request no enlargement.
+  float surface_backing_size_scale_factor;
   gfx.mojom.SizeF scrollable_viewport_size;
   gfx.mojom.Size visible_viewport_size;
   gfx.mojom.ContentColorUsage content_color_usage;
@@ -41,11 +51,12 @@ struct CompositorFrameMetadata {
   array<ui.mojom.LatencyInfo> latency_info;
   array<SurfaceRange> referenced_surfaces;
   FrameDeadline deadline;
-  array<SurfaceId> activation_dependencies;
+  array<SurfaceIdAndDeadline> activation_dependencies;
   BeginFrameAck begin_frame_ack;
   uint32 frame_token;
   bool send_frame_token_to_embedder;
   float? top_controls_visible_height;
+  uint32? view_transition_deadline_in_frames;
 
   float min_page_scale_factor;
 

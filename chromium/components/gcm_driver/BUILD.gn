@@ -38,8 +38,6 @@ static_library("gcm_driver") {
     "gcm_profile_service.h",
     "registration_info.cc",
     "registration_info.h",
-    "system_encryptor.cc",
-    "system_encryptor.h",
   ]
 
   public_deps = [
@@ -56,7 +54,7 @@ static_library("gcm_driver") {
     "//base:i18n",
     "//components/crx_file",
     "//components/keyed_service/core",
-    "//components/os_crypt/async/browser",
+    "//components/os_crypt/browser",
     "//components/pref_registry",
     "//components/prefs",
     "//components/signin/public/identity_manager",
@@ -105,6 +103,7 @@ static_library("gcm_driver") {
     ]
     deps += [
       "//components/crx_file",
+      "//components/fcm/engine",
       "//components/version_info",
       "//google_apis/gcm",
     ]
@@ -173,7 +172,7 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//components/gcm_driver/crypto",
-    "//components/os_crypt/async/browser:test_support",
+    "//components/os_crypt/browser:test_support",
     "//components/prefs:test_support",
     "//google_apis:test_support",
     "//google_apis/gcm:test_support",

@@ -22,6 +22,7 @@
 #include "chrome/browser/ash/app_mode/kiosk_chrome_app_manager.h"
 #include "chrome/browser/ash/app_mode/kiosk_cryptohome_remover.h"
 #include "chrome/browser/ash/browser_delegate/browser_controller_impl.h"
+#include "chrome/browser/ash/customization/customization_document.h"
 #include "chrome/browser/ash/input_method/input_method_configuration.h"
 #include "chrome/browser/ash/login/enrollment/mock_enrollment_launcher.h"
 #include "chrome/browser/ash/login/quick_unlock/pin_backend.h"
@@ -258,6 +259,14 @@ class WizardControllerTestBase : public ::testing::Test {
         TestingBrowserProcess::GetGlobal());
     CHECK(profile_manager_->SetUp());
 
+    services_customization_document_ =
+        std::make_unique<ServicesCustomizationDocument>(
+            TestingBrowserProcess::GetGlobal()->local_state(),
+            TestingBrowserProcess::GetGlobal()
+                ->GetFeatures()
+                ->application_locale_storage(),
+            TestingBrowserProcess::GetGlobal()->shared_url_loader_factory());
+
     input_method::Initialize(TestingBrowserProcess::GetGlobal()->local_state(),
                              TestingBrowserProcess::GetGlobal()
                                  ->GetFeatures()
@@ -266,10 +275,12 @@ class WizardControllerTestBase : public ::testing::Test {
     chrome_keyboard_controller_client_ =
         ChromeKeyboardControllerClient::CreateForTest();
 
+    kiosk_cryptohome_remover_ = std::make_unique<KioskCryptohomeRemover>(
+        TestingBrowserProcess::GetGlobal()->local_state());
     kiosk_chrome_app_manager_ = std::make_unique<KioskChromeAppManager>(
         TestingBrowserProcess::GetGlobal()->local_state(),
         TestingBrowserProcess::GetGlobal()->shared_url_loader_factory(),
-        &kiosk_cryptohome_remover_);
+        kiosk_cryptohome_remover_.get());
 
     browser_controller_ = std::make_unique<ash::BrowserControllerImpl>();
 
@@ -333,20 +344,22 @@ class WizardControllerTestBase : public ::testing::Test {
 
     auth_events_recorder_.reset();
     kiosk_chrome_app_manager_.reset();
+    kiosk_cryptohome_remover_.reset();
     wallpaper_controller_client_.reset();
     chrome_keyboard_controller_client_.reset();
-    ash_test_helper_->TearDown();
 
-    // Need to call `StartTearDown` here because `TimeZoneResolverManager`
-    // depends on the profile PrefService and `SystemLocationProvider`.
-    // Note that the latter is destroyed in ~AshTestHelper.
+    // Need to call `StartTearDown` before `AshTestHelper::TearDown` because
+    // `TimeZoneResolverManager` depends on the profile PrefService and
+    // `SystemLocationProvider` which is destroyed in `AshTestHelper::TearDown`.
     TestingBrowserProcess::GetGlobal()->platform_part()->StartTearDown();
 
+    ash_test_helper_->TearDown();
     ash_test_helper_.reset();
     test_context_factories_.reset();
     input_method::Shutdown();
     profile_ = nullptr;
     profile_manager_.reset();
+    services_customization_document_.reset();
     session_manager_.reset();
     fake_user_manager_.Reset();
 
@@ -409,6 +422,8 @@ class WizardControllerTestBase : public ::testing::Test {
 
   std::unique_ptr<base::test::TaskEnvironment> task_environment_;
   network::TestURLLoaderFactory test_url_loader_factory_;
+  std::unique_ptr<ServicesCustomizationDocument>
+      services_customization_document_;
 
   std::unique_ptr<ScopedTestingCrosSettings> cros_settings_;
   std::unique_ptr<ash::SessionTerminationManager> session_termination_manager_;
@@ -428,8 +443,7 @@ class WizardControllerTestBase : public ::testing::Test {
   input_method::FakeInputMethodDelegate delegate_;
   input_method::InputMethodUtil util_{&delegate_};
   OobeConfiguration oobe_configuration_;
-  KioskCryptohomeRemover kiosk_cryptohome_remover_{
-      TestingBrowserProcess::GetGlobal()->local_state()};
+  std::unique_ptr<KioskCryptohomeRemover> kiosk_cryptohome_remover_;
 
   // Note: StatisticsProvider is created with base::Singleton in production.
   ash::system::ScopedFakeStatisticsProvider statistics_provider_;
@@ -451,8 +465,16 @@ class WizardControllerTest : public WizardControllerTestBase {
         web_contents_factory_->CreateWebContents(web_ui_profile));
 
     fake_login_display_host_ = std::make_unique<FakeLoginDisplayHost>();
-    auto oobe_ui = std::make_unique<OobeUI>(test_web_ui_.get(),
-                                            GURL("chrome://oobe/oobe"));
+    auto oobe_ui = std::make_unique<OobeUI>(
+        TestingBrowserProcess::GetGlobal()->local_state(),
+        TestingBrowserProcess::GetGlobal()
+            ->GetFeatures()
+            ->application_locale_storage(),
+        TestingBrowserProcess::GetGlobal()
+            ->platform_part()
+            ->browser_policy_connector_ash(),
+        TestingBrowserProcess::GetGlobal()->shared_url_loader_factory(),
+        test_web_ui_.get(), GURL("chrome://oobe/oobe"));
     fake_login_display_host_->SetOobeUI(oobe_ui.get());
     test_web_ui_->SetController(std::move(oobe_ui));
 
@@ -471,6 +493,9 @@ class WizardControllerTest : public WizardControllerTestBase {
         TestingBrowserProcess::GetGlobal()
             ->platform_part()
             ->component_manager_ash(),
+        TestingBrowserProcess::GetGlobal()
+            ->platform_part()
+            ->device_restriction_schedule_controller(),
         fake_login_display_host_->GetWizardContext());
     wizard_controller_ = wizard_controller.get();
     fake_login_display_host_->SetWizardController(std::move(wizard_controller));

@@ -35,6 +35,7 @@
 #include "cc/paint/paint_flags.h"
 #include "cc/paint/paint_image.h"
 #include "cc/paint/paint_op.h"
+#include "cc/paint/paint_shader.h"
 #include "cc/test/paint_op_matchers.h"
 #include "components/viz/common/resources/release_callback.h"
 #include "components/viz/common/resources/shared_image_format.h"
@@ -98,8 +99,10 @@
 #include "third_party/blink/renderer/modules/accessibility/ax_object.h"
 #include "third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.h"
 #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_gradient.h"
+#include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_pattern.h"
 #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_style_test_utils.h"
 #include "third_party/blink/renderer/modules/webcodecs/video_frame.h"
+#include "third_party/blink/renderer/modules/webcodecs/video_frame_handle.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/graphics/canvas_2d_bitmap_provider.h"
@@ -111,8 +114,10 @@
 #include "third_party/blink/renderer/platform/graphics/graphics_types_3d.h"
 #include "third_party/blink/renderer/platform/graphics/image.h"
 #include "third_party/blink/renderer/platform/graphics/image_orientation.h"
+#include "third_party/blink/renderer/platform/graphics/image_orientation_enum.h"
 #include "third_party/blink/renderer/platform/graphics/memory_managed_paint_recorder.h"
 #include "third_party/blink/renderer/platform/graphics/opacity_mode.h"
+#include "third_party/blink/renderer/platform/graphics/pattern.h"
 #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
 #include "third_party/blink/renderer/platform/graphics/test/gpu_compositing_test_platform.h"
 #include "third_party/blink/renderer/platform/graphics/test/gpu_test_utils.h"
@@ -144,7 +149,9 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkColorType.h"
 #include "third_party/skia/include/core/SkImage.h"
+#include "third_party/skia/include/core/SkImageInfo.h"
 #include "third_party/skia/include/core/SkM44.h"
+#include "third_party/skia/include/core/SkMatrix.h"
 #include "third_party/skia/include/core/SkPixmap.h"
 #include "third_party/skia/include/core/SkRect.h"
 #include "third_party/skia/include/core/SkRefCnt.h"
@@ -214,14 +221,25 @@ class AcceleratedCompositingTestPlatform
 
 class FakeImageSource : public CanvasImageSource {
  public:
-  FakeImageSource(gfx::Size, BitmapOpacity);
+  struct Options {
+    gfx::Size size;
+    BitmapOpacity opacity = kOpaqueBitmap;
+    ImageOrientation orientation = ImageOrientationEnum::kDefault;
+    bool would_taint_origin = false;
+  };
+
+  explicit FakeImageSource(Options options);
 
   scoped_refptr<Image> GetSourceImageForCanvas(SourceImageStatus*,
                                                const gfx::SizeF&) override;
 
-  bool WouldTaintOrigin() const override { return false; }
-  gfx::SizeF ElementSize(const gfx::SizeF&,
-                         const RespectImageOrientationEnum) const override {
+  bool WouldTaintOrigin() const override { return would_taint_origin_; }
+  gfx::SizeF ElementSize(
+      const gfx::SizeF&,
+      const RespectImageOrientationEnum respect_orientation) const override {
+    if (image_) {
+      return gfx::SizeF(image_->Size(respect_orientation));
+    }
     return gfx::SizeF(size_);
   }
   bool IsOpaque() const override { return is_opaque_; }
@@ -233,15 +251,19 @@ class FakeImageSource : public CanvasImageSource {
   gfx::Size size_;
   scoped_refptr<Image> image_;
   bool is_opaque_;
+  bool would_taint_origin_ = false;
 };
 
-FakeImageSource::FakeImageSource(gfx::Size size, BitmapOpacity opacity)
-    : size_(size), is_opaque_(opacity == kOpaqueBitmap) {
+FakeImageSource::FakeImageSource(Options options)
+    : size_(options.size),
+      is_opaque_(options.opacity == kOpaqueBitmap),
+      would_taint_origin_(options.would_taint_origin) {
   sk_sp<SkSurface> surface(SkSurfaces::Raster(
       SkImageInfo::MakeN32Premul(size_.width(), size_.height())));
-  surface->getCanvas()->clear(opacity == kOpaqueBitmap ? SK_ColorWHITE
-                                                       : SK_ColorTRANSPARENT);
-  image_ = UnacceleratedStaticBitmapImage::Create(surface->makeImageSnapshot());
+  surface->getCanvas()->clear(
+      options.opacity == kOpaqueBitmap ? SK_ColorWHITE : SK_ColorTRANSPARENT);
+  image_ = UnacceleratedStaticBitmapImage::Create(surface->makeImageSnapshot(),
+                                                  options.orientation);
 }
 
 scoped_refptr<Image> FakeImageSource::GetSourceImageForCanvas(
@@ -320,8 +342,8 @@ class CanvasRenderingContext2DTestBase : public ::testing::Test,
   }
 
   void DrawSomething() {
+    Context2D()->InitializeResourceProvider();
     CanvasElement().DidDraw();
-    Context2D()->PreFinalizeFrame();
     Context2D()->FinalizeFrame(FlushReason::kOther);
     CanvasElement().PostFinalizeFrame(FlushReason::kOther);
     // Grabbing an image forces a flush
@@ -393,6 +415,8 @@ class CanvasRenderingContext2DTestBase : public ::testing::Test,
     }
   }
 
+ protected:
+  base::test::ScopedFeatureList feature_list_;
   test::TaskEnvironment task_environment_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   std::unique_ptr<frame_test_helpers::WebViewHelper> web_view_helper_;
@@ -431,9 +455,6 @@ class CanvasRenderingContext2DTestBase : public ::testing::Test,
   Member<CanvasGradient>& AlphaGradient() {
     return wrap_gradients_->alpha_gradient_;
   }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
 };
 
 class CanvasRenderingContext2DTest : public CanvasRenderingContext2DTestBase {
@@ -482,8 +503,9 @@ CanvasRenderingContext2DTestBase::CanvasRenderingContext2DTestBase()
     : scoped_memory_cache_(MakeGarbageCollected<MemoryCache>(
           blink::scheduler::GetSingleThreadTaskRunnerForTesting())),
       wrap_gradients_(MakeGarbageCollected<WrapGradients>()),
-      opaque_bitmap_(gfx::Size(10, 10), kOpaqueBitmap),
-      alpha_bitmap_(gfx::Size(10, 10), kTransparentBitmap) {}
+      opaque_bitmap_({.size = gfx::Size(10, 10), .opacity = kOpaqueBitmap}),
+      alpha_bitmap_(
+          {.size = gfx::Size(10, 10), .opacity = kTransparentBitmap}) {}
 
 void CanvasRenderingContext2DTestBase::CreateContext(
     OpacityMode opacity_mode,
@@ -510,8 +532,8 @@ void CanvasRenderingContext2DTestBase::SetUp() {
       base::NumberToString(kMaxPinnedImageKB);
   auto_flush_params["max_recorded_op_kb"] =
       base::NumberToString(kMaxRecordedOpKB);
-  feature_list_.InitAndEnableFeatureWithParameters(kCanvas2DAutoFlushParams,
-                                                   auto_flush_params);
+  feature_list_.InitAndEnableFeatureWithParameters(
+      features::kCanvas2DAutoFlushParams, auto_flush_params);
 
   // Create a `TestContextProvider` that automatically restores itself after a
   // GPU context loss.
@@ -655,26 +677,6 @@ bool SetUpFullAccelerationAndCcLayer(HTMLCanvasElement& canvas_element,
   return canvas_element.GetOrCreateCcLayerForCanvas2DIfNeeded() != nullptr;
 }
 
-//============================================================================
-
-MATCHER_P(OverdrawOpAreMatcher, expected_overdraw_ops, "") {
-  constexpr int last_bucket =
-      static_cast<int>(BaseRenderingContext2D::OverdrawOp::kMaxValue);
-  for (int bucket = 0; bucket <= last_bucket; ++bucket) {
-    SCOPED_TRACE(Message() << "Checking overdraw bucket: " << bucket);
-    arg.ExpectBucketCount(
-        "Blink.Canvas.OverdrawOp", bucket,
-        static_cast<base::HistogramBase::Count32>(expected_overdraw_ops.count(
-            static_cast<BaseRenderingContext2D::OverdrawOp>(bucket))));
-  }
-  return true;
-}
-
-template <typename... Args>
-testing::Matcher<base::HistogramTester> OverdrawOpAre(Args... args) {
-  return OverdrawOpAreMatcher(
-      std::unordered_set<BaseRenderingContext2D::OverdrawOp>{args...});
-}
 
 // Matches an object (e.g. ContentResourceProvider) that has `IsValid()` ==
 // true.
@@ -815,6 +817,74 @@ TEST_P(CanvasRenderingContext2DTestAccelerated,
   EXPECT_FALSE(!!CanvasElement().RateLimiter());
 }
 
+TEST_P(CanvasRenderingContext2DTestAccelerated,
+       DeferredFlushInFinalizeFrameWhenComposited) {
+  ScopedCanvas2dDeferredFlushForTest enable_feature(true);
+  CreateContext(kNonOpaque);
+
+  gfx::Size size = CanvasElement().Size();
+  auto provider = std::make_unique<FakeCanvasResourceProvider>(
+      size, RasterModeHint::kPreferGPU, &CanvasElement());
+  Context2D()->SetCanvas2DResourceProviderForTesting(std::move(provider), size);
+  ASSERT_TRUE(Context2D()->IsComposited());
+  ASSERT_TRUE(CanvasElement().GetOrCreateCcLayerForCanvas2DIfNeeded());
+
+  // Flush is deferred on kCanvasPushFrame for composited canvas.
+  Context2D()->fillRect(0, 0, 10, 10);
+  EXPECT_TRUE(Context2D()->Recorder()->HasRecordedDrawOps());
+
+  Context2D()->FinalizeFrame(FlushReason::kCanvasPushFrame);
+  // Flush is deferred; paint ops remain recorded in the buffer.
+  EXPECT_TRUE(Context2D()->Recorder()->HasRecordedDrawOps());
+
+  // PrepareTransferableResource flushes the recording.
+  viz::TransferableResource resource;
+  viz::ReleaseCallback release_callback;
+  ASSERT_TRUE(CanvasElement().PrepareTransferableResource(&resource,
+                                                          &release_callback));
+  EXPECT_FALSE(Context2D()->Recorder()->HasRecordedDrawOps());
+  if (release_callback) {
+    std::move(release_callback).Run(gpu::SyncToken(), /*lost_resource=*/true);
+  }
+
+  // A non-push-frame reason (e.g. kOther) flushes immediately.
+  Context2D()->fillRect(0, 0, 10, 10);
+  EXPECT_TRUE(Context2D()->Recorder()->HasRecordedDrawOps());
+  Context2D()->FinalizeFrame(FlushReason::kOther);
+  EXPECT_FALSE(Context2D()->Recorder()->HasRecordedDrawOps());
+
+  // Disable the feature flag for Canvas2dDeferredFlush to verify it returns
+  // to flushing composited canvas frames for FlushReason::kCanvasPushFrame.
+  ScopedCanvas2dDeferredFlushForTest disable_feature(false);
+  Context2D()->fillRect(0, 0, 10, 10);
+  EXPECT_TRUE(Context2D()->Recorder()->HasRecordedDrawOps());
+  Context2D()->FinalizeFrame(FlushReason::kCanvasPushFrame);
+  EXPECT_FALSE(Context2D()->Recorder()->HasRecordedDrawOps());
+}
+
+TEST_P(CanvasRenderingContext2DTest, FlushNotDeferredWhenNonComposited) {
+  ScopedCanvas2dDeferredFlushForTest enable_feature(true);
+  CreateContext(kNonOpaque);
+
+  // Install a CanvasResourceProvider that does not support direct compositing.
+  gfx::Size size = CanvasElement().Size();
+  auto provider = Canvas2DBitmapProvider::CreateForTesting(
+      size, Canvas2DColorParams(PredefinedColorSpace::kSRGB, gfx::HDRMetadata(),
+                                CanvasPixelFormat::kUint8,
+                                /*has_alpha=*/true));
+  Context2D()->SetBitmapProviderForTesting(std::move(provider), size);
+  ASSERT_FALSE(Context2D()->IsComposited());
+
+  // Non-composited canvas flushes immediately on kCanvasPushFrame.
+  Context2D()->fillRect(0, 0, 10, 10);
+  EXPECT_TRUE(Context2D()->Recorder()->HasRecordedDrawOps());
+
+  Context2D()->FinalizeFrame(FlushReason::kCanvasPushFrame);
+  EXPECT_FALSE(Context2D()->Recorder()->HasRecordedDrawOps());
+
+  Context2D()->ResetResourceProvider();
+}
+
 TEST_P(CanvasRenderingContext2DTest, GetImageWithAccelerationDisabled) {
   CreateContext(kNonOpaque);
 
@@ -836,7 +906,6 @@ TEST_P(CanvasRenderingContext2DTest, GetImageWithAccelerationDisabled) {
 TEST_P(CanvasRenderingContext2DTest, FillRect_FullCoverage) {
   // Fill rect no longer supports overdraw optimizations
   // Reason: low real world incidence not worth the test overhead.
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -849,11 +918,9 @@ TEST_P(CanvasRenderingContext2DTest, FillRect_FullCoverage) {
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(3, 3, 1, 1), FillFlags()),
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(-1, -1, 12, 12),
                                 FillFlags()))));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_ExactCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -863,13 +930,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_ExactCoverage) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpEq<DrawRectOp>(
                   SkRect::MakeXYWH(0, 0, 10, 10), ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kClearRect));
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_PartialCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -882,13 +945,11 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_PartialCoverage) {
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(3, 3, 1, 1), FillFlags()),
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(0, 0, 9, 9),
                                 ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_InsideLayer) {
   // Overdraw is not currently implemented when layers are opened.
   ScopedCanvas2dLayersForTest layer_feature(/*enabled=*/true);
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -912,13 +973,11 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_InsideLayer) {
                                     ClearRectFlags()),
               PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(3, 3, 3, 3), FillFlags()),
               PaintOpEq<RestoreOp>()))));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_InsideNestedLayer) {
   // Overdraw is not currently implemented when layers are opened.
   ScopedCanvas2dLayersForTest layer_feature(/*enabled=*/true);
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -948,11 +1007,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_InsideNestedLayer) {
                                     ClearRectFlags()),
               PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(4, 4, 4, 4), FillFlags()),
               PaintOpEq<RestoreOp>(), PaintOpEq<RestoreOp>()))));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_GlobalAlpha) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -963,13 +1020,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_GlobalAlpha) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpEq<DrawRectOp>(
                   SkRect::MakeXYWH(0, 0, 10, 10), ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kClearRect));
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_TransparentGradient) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -982,13 +1035,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_TransparentGradient) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpEq<DrawRectOp>(
                   SkRect::MakeXYWH(0, 0, 10, 10), ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kClearRect));
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_Filter) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1002,13 +1051,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_Filter) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpEq<DrawRectOp>(
                   SkRect::MakeXYWH(0, 0, 10, 10), ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kClearRect));
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_TransformPartialCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1023,11 +1068,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_TransformPartialCoverage) {
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(3, 3, 1, 1), FillFlags()),
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(0, 0, 10, 10),
                                 ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_TransformCompleteCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1043,14 +1086,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_TransformCompleteCoverage) {
                                                0, 0, 0, 1)),
                   PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(-1, -1, 10, 10),
                                         ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kClearRect,
-                            BaseRenderingContext2D::OverdrawOp::kHasTransform));
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_IgnoreCompositeOp) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1061,13 +1099,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_IgnoreCompositeOp) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpEq<DrawRectOp>(
                   SkRect::MakeXYWH(0, 0, 10, 10), ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kClearRect));
 }
 
 TEST_P(CanvasRenderingContext2DTest, ClearRect_Clipped) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1083,11 +1117,9 @@ TEST_P(CanvasRenderingContext2DTest, ClearRect_Clipped) {
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(3, 3, 1, 1), FillFlags()),
           PaintOpEq<DrawRectOp>(SkRect::MakeXYWH(0, 0, 10, 10),
                                 ClearRectFlags()))));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_ExactCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1098,13 +1130,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_ExactCoverage) {
 
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kDrawImage));
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_Magnified) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1115,13 +1143,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_Magnified) {
 
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kDrawImage));
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_GlobalAlpha) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1134,11 +1158,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_GlobalAlpha) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawRectOp>(),
                                       PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_TransparentBitmap) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1150,11 +1172,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_TransparentBitmap) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawRectOp>(),
                                       PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_Filter) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1177,7 +1197,6 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_Filter) {
                   PaintOpIs<SetMatrixOp>(), PaintOpIs<SaveLayerOp>(),
                   PaintOpIs<SetMatrixOp>(), PaintOpIs<DrawImageRectOp>(),
                   PaintOpIs<RestoreOp>(), PaintOpIs<SetMatrixOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_PartialCoverage1) {
@@ -1197,7 +1216,6 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_PartialCoverage1) {
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_PartialCoverage2) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1209,11 +1227,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_PartialCoverage2) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawRectOp>(),
                                       PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_FullCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1224,13 +1240,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_FullCoverage) {
 
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kDrawImage));
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_TransformFullCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1243,14 +1255,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_TransformFullCoverage) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<SetMatrixOp>(),
                                       PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kDrawImage,
-                            BaseRenderingContext2D::OverdrawOp::kHasTransform));
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_TransformPartialCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1264,11 +1271,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_TransformPartialCoverage) {
               Optional(RecordedOpsAre(PaintOpIs<TranslateOp>(),  //
                                       PaintOpIs<DrawRectOp>(),   //
                                       PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_TransparenBitmapOpaqueGradient) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1283,12 +1288,10 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_TransparenBitmapOpaqueGradient) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawRectOp>(),
                                       PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest,
        DrawImage_OpaqueBitmapTransparentGradient) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1302,15 +1305,11 @@ TEST_P(CanvasRenderingContext2DTest,
 
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester,
-              OverdrawOpAre(BaseRenderingContext2D::OverdrawOp::kTotal,
-                            BaseRenderingContext2D::OverdrawOp::kDrawImage));
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_CopyPartialCoverage) {
   // The 'copy' blend mode no longer trigger the overdraw optimization
   // Reason: low real-world incidence, test overhead not justified.
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1325,13 +1324,11 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_CopyPartialCoverage) {
                   // Copy composite op clears the frame before each draw ops.
                   PaintOpIs<DrawColorOp>(), PaintOpIs<DrawRectOp>(),
                   PaintOpIs<DrawColorOp>(), PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_CopyTransformPartialCoverage) {
   // Overdraw optimizations with the 'copy' composite operation are no longer
   // supported. Reason: low real-world incidence, test overhead not justified.
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1348,11 +1345,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_CopyTransformPartialCoverage) {
                   // Copy composite op clears the frame before each draw ops.
                   PaintOpIs<DrawColorOp>(), PaintOpIs<DrawRectOp>(),
                   PaintOpIs<DrawColorOp>(), PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, DrawImage_Clipped) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1367,11 +1362,9 @@ TEST_P(CanvasRenderingContext2DTest, DrawImage_Clipped) {
               Optional(RecordedOpsAre(PaintOpIs<ClipRectOp>(),  //
                                       PaintOpIs<DrawRectOp>(),  //
                                       PaintOpIs<DrawImageRectOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTestAccelerated, PutImageData_FullCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1397,11 +1390,9 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, PutImageData_FullCoverage) {
   // `putImageData` overdraw isn't handled by
   // `BaseRenderingContext2D::CheckOverdraw` like other draw operations, so the
   // histograms aren't updated.
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTestAccelerated, PutImageData_PartialCoverage) {
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1429,13 +1420,11 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, PutImageData_PartialCoverage) {
   // `putImageData` overdraw isn't handled by
   // `BaseRenderingContext2D::CheckOverdraw` like other draw operations, so the
   // histograms aren't updated.
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
 }
 
 TEST_P(CanvasRenderingContext2DTest, Path_FullCoverage) {
   // This case is an overdraw but the current detection logic rejects all
   // paths.
-  base::HistogramTester histogram_tester;
   CreateContext(kNonOpaque);
   CanvasElement().SetSize(gfx::Size(10, 10));
 
@@ -1446,7 +1435,35 @@ TEST_P(CanvasRenderingContext2DTest, Path_FullCoverage) {
   EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
               Optional(RecordedOpsAre(PaintOpIs<DrawRectOp>(),
                                       PaintOpIs<DrawPathOp>())));
-  EXPECT_THAT(histogram_tester, OverdrawOpAre());
+}
+
+TEST_P(CanvasRenderingContext2DTest, WritePixelsDoesNotClearFrame) {
+  CreateContext(kNonOpaque);
+  CanvasElement().SetSize(gfx::Size(10, 10));
+
+  // A fresh canvas starts with clear_frame() == true.
+  EXPECT_TRUE(Context2D()->clear_frame());
+
+  // Calling putImageData (WritePixels) covering the entire canvas writes raw
+  // pixels directly to the backing store without recording paint ops. Thus,
+  // clear_frame() must become false so that subsequent draws are not
+  // mistakenly vector-printed without these pixels.
+  NonThrowableExceptionState exception_state;
+  Context2D()->putImageData(full_image_data_.Get(), 0, 0, exception_state);
+  EXPECT_FALSE(Context2D()->clear_frame());
+
+  // Subsequent drawing and flushing must also leave clear_frame() as false.
+  Context2D()->fillRect(0, 0, 5, 5);
+  Context2D()->FlushCanvas(FlushReason::kOther);
+  EXPECT_FALSE(Context2D()->clear_frame());
+
+  // An explicit clear resets clear_frame() back to true.
+  Context2D()->clearRect(0, 0, 10, 10);
+  EXPECT_TRUE(Context2D()->clear_frame());
+
+  // Partial-coverage putImageData also leaves clear_frame() as false.
+  Context2D()->putImageData(partial_image_data_.Get(), 0, 0, exception_state);
+  EXPECT_FALSE(Context2D()->clear_frame());
 }
 
 //==============================================================================
@@ -1645,8 +1662,8 @@ TEST_P(CanvasRenderingContext2DTest, AutoFlushPinnedImages) {
     size_t expected_op_count = initial_op_count;
     for (size_t pinned_bytes = 0; pinned_bytes <= kMaxPinnedImageKB * 1024;
          pinned_bytes += kBytesPerImage) {
-      FakeImageSource unique_image(gfx::Size(kImageSize, kImageSize),
-                                   kOpaqueBitmap);
+      FakeImageSource unique_image({.size = gfx::Size(kImageSize, kImageSize),
+                                    .opacity = kOpaqueBitmap});
       NonThrowableExceptionState exception_state;
       Context2D()->drawImage(&unique_image, 0, 0, 1, 1, 0, 0, 1, 1,
                              exception_state);
@@ -1669,8 +1686,8 @@ TEST_P(CanvasRenderingContext2DTest, OverdrawResetsPinnedImageBytes) {
   constexpr unsigned int kImageSize = 10;
   constexpr unsigned int kBytesPerImage = 400;
 
-  FakeImageSource unique_image(gfx::Size(kImageSize, kImageSize),
-                               kOpaqueBitmap);
+  FakeImageSource unique_image(
+      {.size = gfx::Size(kImageSize, kImageSize), .opacity = kOpaqueBitmap});
   NonThrowableExceptionState exception_state;
   Context2D()->drawImage(&unique_image, 0, 0, 10, 10, 0, 0, 10, 10,
                          exception_state);
@@ -1696,7 +1713,8 @@ TEST_P(CanvasRenderingContext2DTest, AutoFlushSameImage) {
   constexpr unsigned int kImageSize = 10;
   constexpr unsigned int kBytesPerImage = 400;
 
-  FakeImageSource image(gfx::Size(kImageSize, kImageSize), kOpaqueBitmap);
+  FakeImageSource image(
+      {.size = gfx::Size(kImageSize, kImageSize), .opacity = kOpaqueBitmap});
 
   for (size_t pinned_bytes = 0; pinned_bytes <= 2 * kMaxPinnedImageKB * 1024;
        pinned_bytes += kBytesPerImage) {
@@ -2100,6 +2118,31 @@ TEST_P(CanvasRenderingContext2DTestAccelerated,
   EXPECT_TRUE(handler.IsHibernating());
 }
 
+TEST_P(CanvasRenderingContext2DTestAccelerated,
+       AllocatedBufferSizeDuringHibernation) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures({features::kCanvas2DHibernation}, {});
+
+  CreateContext(kNonOpaque);
+  Context2D()->InitializeResourceProvider();
+
+  auto& handler = CHECK_DEREF(Context2D()->GetHibernationHandler());
+  ASSERT_FALSE(handler.IsHibernating());
+  base::ByteSize active_size = Context2D()->AllocatedBufferSize();
+  EXPECT_GT(active_size, base::ByteSize(0));
+
+  GetDocument().GetPage()->SetVisibilityState(
+      mojom::blink::PageVisibilityState::kHidden,
+      /*is_initial_state=*/false);
+
+  WaitForHibernation();
+  ASSERT_TRUE(handler.IsHibernating());
+
+  EXPECT_EQ(Context2D()->AllocatedBufferSize(),
+            base::ByteSize(handler.memory_size()));
+  EXPECT_GT(Context2D()->AllocatedBufferSize(), base::ByteSize(0));
+}
+
 // https://crbug.com/708445: When the canvas hibernates or wakes up from
 // hibernation, the compositing reasons for the canvas element may change. In
 // these cases, the element should request a compositing update.
@@ -2148,6 +2191,74 @@ TEST_P(CanvasRenderingContext2DTestAccelerated,
   EXPECT_FALSE(box->NeedsPaintPropertyUpdate());
   EXPECT_EQ(features::IsCanvas2DHibernationEnabled(),
             painting_layer->SelfNeedsRepaint());
+}
+
+TEST_P(CanvasRenderingContext2DTestAccelerated,
+       ClearFramePreservedAcrossHibernation) {
+  base::test::ScopedFeatureList enable_hibernation{
+      features::kCanvas2DHibernation};
+  CreateContext(kNonOpaque);
+  CanvasElement().SetPreferred2DRasterMode(RasterModeHint::kPreferGPU);
+  CanvasElement().SetSize(gfx::Size(300, 300));
+
+  // A new context starts with clear_frame() == true.
+  EXPECT_TRUE(Context2D()->clear_frame());
+
+  // Draw something and flush it.
+  Context2D()->fillRect(3, 3, 1, 1);
+  Context2D()->FlushCanvas(FlushReason::kOther);
+  EXPECT_FALSE(Context2D()->clear_frame());
+
+  // Hide element to trigger hibernation.
+  SetDocumentVisibility(GetDocument(), PageVisibilityState::kHidden);
+  CanvasRenderingContext::GetCanvasPerformanceMonitor().ResetForTesting();
+  WaitForHibernation();
+
+  auto& handler = CHECK_DEREF(Context2D()->GetHibernationHandler());
+  EXPECT_TRUE(handler.IsHibernating());
+  EXPECT_FALSE(Context2D()->clear_frame());
+
+  // Wake up again.
+  SetDocumentVisibility(GetDocument(), PageVisibilityState::kVisible);
+  EXPECT_FALSE(handler.IsHibernating());
+
+  // After waking up, clear_frame() must remain false because the backbuffer
+  // was restored from the pre-hibernation image.
+  EXPECT_FALSE(Context2D()->clear_frame());
+
+  // Explicit clear resets clear_frame() to true.
+  Context2D()->clearRect(0, 0, 300, 300);
+  EXPECT_TRUE(Context2D()->clear_frame());
+}
+
+TEST_P(CanvasRenderingContext2DTestAccelerated,
+       ClearFrameSetOnResetDuringHibernation) {
+  base::test::ScopedFeatureList enable_hibernation{
+      features::kCanvas2DHibernation};
+  CreateContext(kNonOpaque);
+  CanvasElement().SetPreferred2DRasterMode(RasterModeHint::kPreferGPU);
+  CanvasElement().SetSize(gfx::Size(300, 300));
+
+  // Draw something and flush it so clear_frame() is false.
+  Context2D()->fillRect(3, 3, 1, 1);
+  Context2D()->FlushCanvas(FlushReason::kOther);
+  EXPECT_FALSE(Context2D()->clear_frame());
+
+  // Hide element to trigger hibernation.
+  SetDocumentVisibility(GetDocument(), PageVisibilityState::kHidden);
+  CanvasRenderingContext::GetCanvasPerformanceMonitor().ResetForTesting();
+  WaitForHibernation();
+
+  auto& handler = CHECK_DEREF(Context2D()->GetHibernationHandler());
+  EXPECT_TRUE(handler.IsHibernating());
+  EXPECT_FALSE(Context2D()->clear_frame());
+
+  // Resizing the canvas resets the context and clears the frame.
+  CanvasElement().SetSize(gfx::Size(400, 400));
+  EXPECT_FALSE(handler.IsHibernating());
+
+  // After reset, clear_frame() must be true.
+  EXPECT_TRUE(Context2D()->clear_frame());
 }
 
 TEST_P(CanvasRenderingContext2DTestAccelerated, NoHibernationForSmallCanvas) {
@@ -2890,6 +3001,8 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, ResetEndsHibernation) {
 
   CreateContext(kNonOpaque);
   Context2D()->InitializeResourceProvider();
+  const MemoryManagedPaintRecorder* initial_recorder = Context2D()->Recorder();
+  ASSERT_NE(initial_recorder, nullptr);
   EXPECT_EQ(CanvasElement().GetRasterModeForCanvas2D(), RasterMode::kGPU);
   auto& handler = CHECK_DEREF(Context2D()->GetHibernationHandler());
 
@@ -2897,6 +3010,7 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, ResetEndsHibernation) {
   SetDocumentVisibility(GetDocument(), PageVisibilityState::kHidden);
   WaitForHibernation();
   EXPECT_TRUE(handler.IsHibernating());
+  EXPECT_EQ(Context2D()->Recorder(), initial_recorder);
 
   // Reset the canvas, ending hibernation.
   {
@@ -2907,6 +3021,7 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, ResetEndsHibernation) {
         CanvasHibernationHandler::HibernationEvent::kHibernationEndedOnReset,
         1);
     EXPECT_FALSE(handler.IsHibernating());
+    EXPECT_EQ(Context2D()->Recorder(), initial_recorder);
   }
 }
 
@@ -3269,8 +3384,12 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, HibernationWithUnclosedLayer) {
   // Make sure the task above runs.
   RunIdleTasks();
 
+  const MemoryManagedPaintRecorder* initial_recorder = Context2D()->Recorder();
+  ASSERT_NE(initial_recorder, nullptr);
+
   SetDocumentVisibility(GetDocument(), PageVisibilityState::kHidden);
   WaitForHibernation();
+  EXPECT_EQ(Context2D()->Recorder(), initial_recorder);
 
   // Hibernating should have rastered paint ops preceding `beginLayer`.
   EXPECT_THAT(hibernation_raster,
@@ -3282,6 +3401,7 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, HibernationWithUnclosedLayer) {
 
   NonThrowableExceptionState exception_state;
   Context2D()->endLayer(exception_state);
+  EXPECT_EQ(Context2D()->Recorder(), initial_recorder);
 
   // Post hibernation recording now holds the layer content.
   EXPECT_THAT(
@@ -3363,6 +3483,66 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, DrawImage_Video_Flush) {
   EXPECT_FALSE(Context2D()->Recorder()->HasRecordedDrawOps());
 }
 
+TEST_P(CanvasRenderingContext2DTestAccelerated, DrawImage_RotatedVideoFrame) {
+  V8TestingScope scope;
+
+  CreateContext(kNonOpaque);
+  Context2D()->InitializeResourceProvider();
+  EXPECT_EQ(CanvasElement().GetRasterModeForCanvas2D(), RasterMode::kGPU);
+
+  gfx::Size visible_size(16, 8);
+  scoped_refptr<media::VideoFrame> media_frame =
+      media::VideoFrame::WrapVideoFrame(
+          media::VideoFrame::CreateBlackFrame(/*size=*/gfx::Size(16, 16)),
+          media::PIXEL_FORMAT_I420,
+          /*visible_rect=*/gfx::Rect(visible_size),
+          /*natural_size=*/visible_size);
+  media_frame->metadata().transformation =
+      media::VideoTransformation(media::VIDEO_ROTATION_90);
+  media_frame->set_timestamp(base::Microseconds(1000));
+
+  VideoFrame* frame = MakeGarbageCollected<VideoFrame>(std::move(media_frame),
+                                                       GetExecutionContext());
+  NonThrowableExceptionState exception_state;
+
+  EXPECT_EQ(frame->displayWidth(), 8u);
+  EXPECT_EQ(frame->displayHeight(), 16u);
+
+  auto* v8_frame = MakeGarbageCollected<V8CanvasImageSource>(frame);
+  Context2D()->drawImage(v8_frame, 0, 0, 8, 16, exception_state);
+  EXPECT_FALSE(exception_state.HadException());
+
+  Context2D()->drawImage(frame, 0, 0, 8, 16, 0, 0, 10, 20, exception_state);
+  EXPECT_FALSE(exception_state.HadException());
+
+  // Also test drawing an SkImage-backed VideoFrame (as produced by
+  // ImageDecoder).
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(16, 8);
+  bitmap.eraseColor(SkColors::kRed);
+  sk_sp<SkImage> sk_image = SkImages::RasterFromBitmap(bitmap);
+
+  scoped_refptr<media::VideoFrame> media_frame2 =
+      media::VideoFrame::WrapVideoFrame(
+          media::VideoFrame::CreateBlackFrame(/*size=*/gfx::Size(16, 16)),
+          media::PIXEL_FORMAT_I420,
+          /*visible_rect=*/gfx::Rect(visible_size),
+          /*natural_size=*/visible_size);
+  media_frame2->metadata().transformation =
+      media::VideoTransformation(media::VIDEO_ROTATION_90);
+
+  auto handle = base::MakeRefCounted<VideoFrameHandle>(
+      media_frame2, sk_image, std::nullopt, GetExecutionContext());
+  VideoFrame* sk_frame = MakeGarbageCollected<VideoFrame>(std::move(handle));
+  auto* v8_sk_frame = MakeGarbageCollected<V8CanvasImageSource>(sk_frame);
+
+  Context2D()->drawImage(v8_sk_frame, 0, 0, 8, 16, exception_state);
+  EXPECT_FALSE(exception_state.HadException());
+
+  Context2D()->drawImage(v8_sk_frame, 0, 0, 8, 17, exception_state);
+  EXPECT_FALSE(exception_state.HadException());
+}
+
 TEST_P(CanvasRenderingContext2DTest, FlushRestoresClipStack) {
   CreateContext(kNonOpaque);
 
@@ -3430,6 +3610,8 @@ TEST_P(CanvasRenderingContext2DTestAccelerated,
   CreateContext(kNonOpaque);
 
   Context2D()->InitializeResourceProvider();
+  const MemoryManagedPaintRecorder* initial_recorder = Context2D()->Recorder();
+  ASSERT_NE(initial_recorder, nullptr);
 
   NonThrowableExceptionState exception_state;
   Context2D()->fillRect(10, 10, 20, 20);
@@ -3441,6 +3623,7 @@ TEST_P(CanvasRenderingContext2DTestAccelerated,
   EXPECT_EQ(CanvasElement().GetRasterModeForCanvas2D(), RasterMode::kGPU);
   Context2D()->DisableAcceleration();
   EXPECT_EQ(CanvasElement().GetRasterModeForCanvas2D(), RasterMode::kCPU);
+  EXPECT_EQ(Context2D()->Recorder(), initial_recorder);
 
   Context2D()->endLayer(exception_state);
   Context2D()->restore(exception_state);
@@ -3877,6 +4060,87 @@ TEST_P(CanvasRenderingContext2DTestAccelerated, FlushForImage) {
   // OnFlushForImage should detect the modification of the source resource and
   // clear the cache of the destination canvas to avoid a copy-on-write.
   EXPECT_FALSE(new_dst_canvas.IsCachingImage(src_content_id));
+}
+
+MATCHER_P2(PatternSizeIs, width, height, "") {
+  cc::PaintFlags flags;
+  arg.GetPattern()->ApplyToFlags(flags, SkMatrix::I());
+  const cc::PaintShader* shader = flags.getShader();
+  return shader && shader->shader_type() == cc::PaintShader::Type::kImage &&
+         shader->paint_image().GetSkImageInfo().dimensions().equals(width,
+                                                                    height);
+}
+
+TEST_P(CanvasRenderingContext2DTest,
+       CreatePatternRespectsOrientationOfSameOriginImagesByDefault) {
+  CreateContext(kNonOpaque);
+  NonThrowableExceptionState exception_state;
+
+  FakeImageSource same_origin_source({
+      .size = gfx::Size(10, 20),
+      .orientation = ImageOrientationEnum::kOriginRightTop,
+      .would_taint_origin = false,
+  });
+
+  EXPECT_THAT(Context2D()->createPattern(&same_origin_source, "repeat",
+                                         exception_state),
+              Pointee(PatternSizeIs(20, 10)));
+}
+
+TEST_P(CanvasRenderingContext2DTest,
+       CreatePatternRespectsOrientationOfCrossOriginImagesByDefault) {
+  CreateContext(kNonOpaque);
+  NonThrowableExceptionState exception_state;
+
+  FakeImageSource cross_origin_source({
+      .size = gfx::Size(10, 20),
+      .orientation = ImageOrientationEnum::kOriginRightTop,
+      .would_taint_origin = true,
+  });
+
+  EXPECT_THAT(Context2D()->createPattern(&cross_origin_source, "repeat",
+                                         exception_state),
+              Pointee(PatternSizeIs(20, 10)));
+}
+
+TEST_P(CanvasRenderingContext2DTest,
+       CreatePatternCanIgnoreOrientationOfSameOriginImages) {
+  CreateContext(kNonOpaque);
+  NonThrowableExceptionState exception_state;
+
+  CanvasElement().setAttribute(html_names::kStyleAttr,
+                               AtomicString("image-orientation: none;"));
+  UpdateAllLifecyclePhasesForTest();
+
+  FakeImageSource same_origin_source({
+      .size = gfx::Size(10, 20),
+      .orientation = ImageOrientationEnum::kOriginRightTop,
+      .would_taint_origin = false,
+  });
+
+  EXPECT_THAT(Context2D()->createPattern(&same_origin_source, "repeat",
+                                         exception_state),
+              Pointee(PatternSizeIs(10, 20)));
+}
+
+TEST_P(CanvasRenderingContext2DTest,
+       CreatePatternCannotIgnoreOrientationOfCrossOriginImages) {
+  CreateContext(kNonOpaque);
+  NonThrowableExceptionState exception_state;
+
+  CanvasElement().setAttribute(html_names::kStyleAttr,
+                               AtomicString("image-orientation: none;"));
+  UpdateAllLifecyclePhasesForTest();
+
+  FakeImageSource cross_origin_source({
+      .size = gfx::Size(10, 20),
+      .orientation = ImageOrientationEnum::kOriginRightTop,
+      .would_taint_origin = true,
+  });
+
+  EXPECT_THAT(Context2D()->createPattern(&cross_origin_source, "repeat",
+                                         exception_state),
+              Pointee(PatternSizeIs(20, 10)));
 }
 
 }  // namespace blink

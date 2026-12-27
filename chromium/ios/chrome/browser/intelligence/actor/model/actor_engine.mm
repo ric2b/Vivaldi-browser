@@ -4,24 +4,51 @@
 
 #import "ios/chrome/browser/intelligence/actor/model/actor_engine.h"
 
+#import "base/check_op.h"
 #import "base/functional/bind.h"
-#import "base/strings/string_number_conversions.h"
 #import "base/strings/stringprintf.h"
-#import "base/task/sequenced_task_runner.h"
-#import "components/actor/core/aggregated_journal.h"
-#import "components/actor/core/journal_details_builder.h"
+#import "components/actor/core/safety_list_manager.h"
 #import "components/actor/public/mojom/actor_types.mojom.h"
+#import "components/origin_gating/core/origin_gating_checker.h"
+#import "components/origin_gating/core/origin_gating_configuration.h"
+#import "components/origin_gating/core/origin_gating_registration.h"
+#import "components/origin_gating/core/origin_gating_service.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_task.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_task_intervention_handler.h"
+#import "ios/chrome/browser/intelligence/actor/tools/model/actor_task_form_filling_handler.h"
+#import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_factory.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_request.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/tool_controller.h"
-#import "ios/chrome/browser/intelligence/actor/tools/model/tool_delegate.h"
 #import "ios/chrome/browser/intelligence/actor/tools/public/actor_tool_types.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/logging_util.h"
-#import "ios/chrome/browser/intelligence/features/features.h"
-#import "ios/web/public/web_state.h"
 
 namespace actor {
 
 namespace {
+
+// Evaluates the destination against the Actor Safety List component data.
+origin_gating::Decision EvaluateSafetyListPredicate(
+    origin_gating::GatingDecisionContext* context,
+    const origin_gating::GateableEvent& event) {
+  actor::SafetyListManager* safety_list_manager =
+      actor::SafetyListManager::GetInstance();
+  if (!safety_list_manager) {
+    return origin_gating::Decision::kNoDecision;
+  }
+
+  const GURL& destination = event.destination();
+  const GURL& effective_source = event.source() && !event.source()->is_empty()
+                                     ? *event.source()
+                                     : destination;
+  switch (safety_list_manager->Find(effective_source, destination)) {
+    case actor::SafetyListManager::Decision::kAllow:
+      return origin_gating::Decision::kAllowed;
+    case actor::SafetyListManager::Decision::kBlock:
+      return origin_gating::Decision::kBlocked;
+    case actor::SafetyListManager::Decision::kNone:
+      return origin_gating::Decision::kNoDecision;
+  }
+}
 
 // Returns the string representation of the ActorEngine::State.
 std::string ActorEngineStateToString(ActorEngine::State state) {
@@ -88,12 +115,20 @@ web::WebStateID GetWebStateIDForAction(const ActorToolRequest* action) {
 }  // namespace
 
 ActorEngine::ActorEngine(ExecutionUpdatesDelegate* execution_updates_delegate,
-                         ToolDelegate* tool_delegate)
+                         ActorTask* owner_task)
     : state_(State::kInit),
       execution_updates_delegate_(execution_updates_delegate),
-      tool_delegate_(tool_delegate) {
+      owner_task_(owner_task) {
   CHECK(execution_updates_delegate_);
-  CHECK(tool_delegate_);
+  CHECK(owner_task_);
+  origin_gating::OriginGatingService* origin_gating_service =
+      owner_task_->GetToolFactory()
+          .profile_context_resolver()
+          .GetOriginGatingService();
+  CHECK(origin_gating_service);
+  origin_gating_registration_ = origin_gating_service->CreateAndRegisterChecker(
+      origin_gating_delegate_.GetWeakPtr(), CreateOriginGatingConfig());
+  CHECK(origin_gating_registration_);
 }
 
 ActorEngine::~ActorEngine() = default;
@@ -106,8 +141,7 @@ void ActorEngine::Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
   next_action_index_ = 0;
   action_results_.clear();
 
-  LogActStart(tool_delegate_->GetJournal(), tool_delegate_->GetTaskId(),
-              action_sequence_);
+  LogActStart(GetJournal(), GetTaskId(), action_sequence_);
 
   ExecuteNextAction();
 }
@@ -124,8 +158,7 @@ void ActorEngine::CancelOngoingAndPendingActions(
 
   SetState(State::kFailed);
 
-  LogJournalEvent(tool_delegate_->GetJournal(), GURL(),
-                  tool_delegate_->GetTaskId(), "ExecutionEngine::Cancel",
+  LogJournalEvent(GetJournal(), GURL(), GetTaskId(), "ExecutionEngine::Cancel",
                   {{"reason", EngineResultToString(reason)}});
 
   if (completion_callback_) {
@@ -133,13 +166,110 @@ void ActorEngine::CancelOngoingAndPendingActions(
   }
 }
 
-void ActorEngine::SetState(State new_state) {
-  // TODO(crbug.com/503841160): Log the proper WebState URLs.
-  LogJournalEvent(tool_delegate_->GetJournal(), GURL(),
-                  tool_delegate_->GetTaskId(), "ExecutionEngine::StateChange",
-                  {{"current_state", ActorEngineStateToString(state_)},
-                   {"new_state", ActorEngineStateToString(new_state)}});
-  state_ = new_state;
+void ActorEngine::FailCurrentTool(mojom::ActionResultCode reason) {
+  if (state_ != State::kToolInvoke || !tool_controller_) {
+    return;
+  }
+
+  tool_controller_->FailCurrentTool(reason);
+}
+
+void ActorEngine::PauseOngoingActions() {
+  // TODO(crbug.com/548051839): Support pausing in-progress tool actions.
+}
+
+void ActorEngine::DidUninterruptTask() {
+  // TODO(crbug.com/548051839): Support resuming deferred tool invoke.
+}
+
+#pragma mark - ToolDelegate
+
+ActorTaskId ActorEngine::GetTaskId() const {
+  CHECK(owner_task_);
+  return owner_task_->task_id();
+}
+
+AggregatedJournal& ActorEngine::GetJournal() const {
+  CHECK(owner_task_);
+  return owner_task_->GetJournal();
+}
+
+ActorToolFactory& ActorEngine::GetToolFactory() const {
+  CHECK(owner_task_);
+  return owner_task_->GetToolFactory();
+}
+
+ActorTaskFormFillingHandler* ActorEngine::GetActorTaskFormFillingHandler() {
+  if (!form_filling_handler_) {
+    intervention_handler_ = [[ActorTaskInterventionHandler alloc] init];
+    form_filling_handler_ = ActorTaskFormFillingHandler::Create(
+        base::PassKey<ActorEngine>(), GetJournal(), GetTaskId());
+    form_filling_handler_->SetInterventionDelegate(base::PassKey<ActorEngine>(),
+                                                   intervention_handler_);
+  }
+  return form_filling_handler_.get();
+}
+
+void ActorEngine::InterruptFromTool() {
+  CHECK(owner_task_);
+  // TODO(crbug.com/566215654): Add an explicit `ActorTaskInterruptReason` for
+  // tool interrupts.
+  owner_task_->Interrupt(ActorTaskInterruptReason::kUnknownReason);
+}
+
+void ActorEngine::UninterruptFromTool() {
+  CHECK(owner_task_);
+  owner_task_->Uninterrupt(ActorTaskState::kActing);
+}
+
+bool ActorEngine::IsWindowIdValid(int32_t window_id) {
+  CHECK(owner_task_);
+  return owner_task_->IsWindowIdValid(window_id);
+}
+
+web::WebState* ActorEngine::InsertWebState(
+    int32_t window_id,
+    const web::NavigationManager::WebLoadParams& load_params,
+    bool in_background) {
+  CHECK(owner_task_);
+  return owner_task_->InsertWebState(window_id, load_params, in_background);
+}
+
+origin_gating::CheckerId ActorEngine::GetOriginGatingCheckerId() const {
+  return origin_gating_registration_->id();
+}
+
+origin_gating::OriginGatingChecker* ActorEngine::GetOriginGatingChecker() {
+  return origin_gating_registration_->service().GetChecker(
+      origin_gating_registration_->id());
+}
+
+#pragma mark - Private
+
+// static
+origin_gating::OriginGatingConfiguration
+ActorEngine::CreateOriginGatingConfig() {
+  return origin_gating::OriginGatingConfiguration(
+      /*predicates=*/
+      {
+          origin_gating::PredicateConfiguration(
+              /*predicate=*/origin_gating::CustomPredicate(
+                  base::BindRepeating(&EvaluateSafetyListPredicate),
+                  ActorCustomPredicate::kSafetyList),
+              /*events=*/
+              {// Gate explicit navigation requests to prevent the actor from
+               // navigating to unapproved or dangerous destinations.
+               origin_gating::GateableEvent::kNavigationRequest,
+               // Gate navigations to prevent the actor from navigating to
+               // unapproved or dangerous destinations.
+               origin_gating::GateableEvent::kNavigationResponse,
+               // Gate user/actor page interactions (clicks, from inputs,
+               // etc.) within the loaded page.
+               origin_gating::GateableEvent::kPageAction}),
+      },
+      // Do not cache decisions per-site, as actor safety policies require
+      // re-evaluating each navigation and page action dynamically.
+      /*use_site_keyed_cache=*/false);
 }
 
 void ActorEngine::ExecuteNextAction() {
@@ -177,6 +307,15 @@ void ActorEngine::UiPreInvoke() {
   FinishedUiPreInvoke(ActionResult(ToolExecutionResult::Ok()));
 }
 
+void ActorEngine::SetState(State new_state) {
+  // TODO(crbug.com/503841160): Log the proper WebState URLs.
+  LogJournalEvent(GetJournal(), GURL(), GetTaskId(),
+                  "ExecutionEngine::StateChange",
+                  {{"current_state", ActorEngineStateToString(state_)},
+                   {"new_state", ActorEngineStateToString(new_state)}});
+  state_ = new_state;
+}
+
 void ActorEngine::FinishedUiPreInvoke(ActionResult result) {
   if (!result.tool_result.IsOk()) {
     CompleteActions(std::move(result));
@@ -187,7 +326,7 @@ void ActorEngine::FinishedUiPreInvoke(ActionResult result) {
 
   const ActorToolRequest* action =
       action_sequence_[InProgressActionIndex()].get();
-  tool_controller_ = std::make_unique<ToolController>(tool_delegate_);
+  tool_controller_ = std::make_unique<ToolController>(/*tool_delegate=*/this);
   tool_controller_->CreateToolAndValidate(
       *action, base::BindOnce(&ActorEngine::OnToolValidationComplete,
                               weak_ptr_factory_.GetWeakPtr()));
@@ -199,7 +338,7 @@ void ActorEngine::OnToolValidationComplete(ToolExecutionResult result) {
     return;
   }
   LogToolExecutionResult(
-      tool_delegate_->GetJournal(), GURL(), tool_delegate_->GetTaskId(),
+      GetJournal(), GURL(), GetTaskId(),
       /*event_name=*/
       base::StringPrintf("CreateTool #%zu", InProgressActionIndex()), result,
       /*success_details_key=*/"ActorEngine::FinishedUiPreInvoke");

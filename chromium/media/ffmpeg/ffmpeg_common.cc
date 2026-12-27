@@ -5,7 +5,6 @@
 #include "media/ffmpeg/ffmpeg_common.h"
 
 #include "base/containers/span.h"
-#include "base/feature_list.h"
 #include "base/hash/sha1.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
@@ -44,10 +43,6 @@
 namespace media {
 
 namespace {
-
-// TODO(crbug.com/379418979): Remove after M133 is stable.
-BASE_FEATURE(kStrictFFmpegCodecs,
-             base::FEATURE_DISABLED_BY_DEFAULT); // Vivaldi
 
 EncryptionScheme GetEncryptionScheme(const AVStream* stream) {
   AVDictionaryEntry* key =
@@ -92,9 +87,8 @@ void ApplyCodecContextSecuritySettings(AVCodecContext* codec_context) {
 
   // Note: This is security sensitive. FFmpeg may not always continue safely
   // in the presence of errors. See https://crbug.com/379418979
-  if (base::FeatureList::IsEnabled(kStrictFFmpegCodecs) && !vivaldi::IsVivaldiRunning()) {
-    codec_context->err_recognition |= AV_EF_EXPLODE;
-  }
+  if (!vivaldi::IsVivaldiRunning())
+  codec_context->err_recognition |= AV_EF_EXPLODE;
 }
 
 template <typename T>

@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.facilitated_payments;
 
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
+import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
 import org.chromium.build.annotations.NullMarked;
@@ -72,22 +73,6 @@ class FacilitatedPaymentsPaymentMethodsControllerBridge
     }
 
     @Override
-    public void onPixAccountLinkingPromptAccepted() {
-        if (mNativeFacilitatedPaymentsController != 0) {
-            FacilitatedPaymentsPaymentMethodsControllerBridgeJni.get()
-                    .onPixAccountLinkingPromptAccepted(mNativeFacilitatedPaymentsController);
-        }
-    }
-
-    @Override
-    public void onPixAccountLinkingPromptDeclined() {
-        if (mNativeFacilitatedPaymentsController != 0) {
-            FacilitatedPaymentsPaymentMethodsControllerBridgeJni.get()
-                    .onPixAccountLinkingPromptDeclined(mNativeFacilitatedPaymentsController);
-        }
-    }
-
-    @Override
     public void onAccountLinkingPromptShown(@FacilitatedPaymentsType int type) {
         if (mNativeFacilitatedPaymentsController != 0) {
             FacilitatedPaymentsPaymentMethodsControllerBridgeJni.get()
@@ -113,10 +98,6 @@ class FacilitatedPaymentsPaymentMethodsControllerBridge
 
         void onEwalletSelected(long nativeFacilitatedPaymentsController, long instrumentId);
 
-        void onPixAccountLinkingPromptAccepted(long nativeFacilitatedPaymentsController);
-
-        void onPixAccountLinkingPromptDeclined(long nativeFacilitatedPaymentsController);
-
         void onAccountLinkingPromptShown(
                 long nativeFacilitatedPaymentsController, @FacilitatedPaymentsType int type);
 
@@ -126,6 +107,8 @@ class FacilitatedPaymentsPaymentMethodsControllerBridge
                 @AccountLinkingPromptUserAction int action);
 
         void onPaymentAppSelected(
-                long nativeFacilitatedPaymentsController, String packageName, String activityName);
+                long nativeFacilitatedPaymentsController,
+                @JniType("std::string") String packageName,
+                @JniType("std::string") String activityName);
     }
 }

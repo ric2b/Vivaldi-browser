@@ -9,15 +9,16 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/mock_callback.h"
 #include "base/test/values_test_util.h"
 #include "build/build_config.h"
+#include "chrome/browser/bluetooth/bluetooth_chooser_context_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/content_settings/page_specific_content_settings_delegate.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/permissions/system/system_permission_settings.h"
 #include "chrome/browser/privacy_sandbox/privacy_sandbox_service_factory.h"
-#include "chrome/browser/ssl/chrome_security_state_tab_helper.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/hats/mock_trust_safety_sentiment_service.h"
 #include "chrome/browser/ui/hats/trust_safety_sentiment_service_factory.h"
@@ -47,6 +48,7 @@
 #include "components/history/core/browser/history_service.h"
 #include "components/page_info/core/features.h"
 #include "components/page_info/page_info_ui_delegate.h"
+#include "components/permissions/contexts/bluetooth_chooser_context.h"
 #include "components/permissions/permission_decision_auto_blocker.h"
 #include "components/permissions/permission_recovery_success_rate_tracker.h"
 #include "components/permissions/permission_uma_util.h"
@@ -58,6 +60,7 @@
 #include "components/ukm/test_ukm_recorder.h"
 #include "content/public/browser/ssl_status.h"
 #include "content/public/common/buildflags.h"
+#include "content/public/common/content_features.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_renderer_host.h"
@@ -72,6 +75,7 @@
 #include "services/device/public/cpp/test/fake_usb_device_manager.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/common/bluetooth/web_bluetooth_device_id.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/accessibility/ax_node_data.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -113,18 +117,23 @@ class PageInfoBubbleViewTestApi {
   PageInfoBubbleViewTestApi& operator=(const PageInfoBubbleViewTestApi&) =
       delete;
 
-  void CreateView() {
+  void CreateView(base::RepeatingClosure open_extensions_menu_callback =
+                      base::RepeatingClosure()) {
     if (bubble_delegate_) {
       bubble_delegate_->GetWidget()->CloseNow();
     }
 
+    PageInfoBubbleSpecification::Builder builder(views::BubbleAnchor(), parent_,
+                                                 web_contents_, GURL(kUrl));
+    builder.AddPageInfoClosingCallback(
+        base::BindOnce(&PageInfoBubbleViewTestApi::OnPageInfoBubbleClosed,
+                       base::Unretained(this), run_loop_.QuitClosure()));
+    if (!open_extensions_menu_callback.is_null()) {
+      builder.SetOnExtensionsClickedCallback(
+          std::move(open_extensions_menu_callback));
+    }
     std::unique_ptr<PageInfoBubbleSpecification> specification =
-        PageInfoBubbleSpecification::Builder(views::BubbleAnchor(), parent_,
-                                             web_contents_, GURL(kUrl))
-            .AddPageInfoClosingCallback(base::BindOnce(
-                &PageInfoBubbleViewTestApi::OnPageInfoBubbleClosed,
-                base::Unretained(this), run_loop_.QuitClosure()))
-            .Build();
+        builder.Build();
 
     auto* const bubble = static_cast<PageInfoBubbleView*>(
         PageInfoBubbleView::CreatePageInfoBubble(std::move(specification)));
@@ -155,6 +164,11 @@ class PageInfoBubbleViewTestApi {
   views::View* cookie_button() {
     return bubble_delegate_->GetViewByID(
         PageInfoViewFactory::VIEW_ID_PAGE_INFO_LINK_OR_BUTTON_COOKIE_DIALOG);
+  }
+
+  views::View* see_extensions_button() {
+    return bubble_delegate_->GetViewByID(
+        PageInfoViewFactory::VIEW_ID_PAGE_INFO_LINK_OR_BUTTON_SEE_EXTENSIONS);
   }
 
   views::View* cookies_buttons_container_view() {
@@ -814,6 +828,29 @@ TEST_F(PageInfoBubbleViewTest, ResetPermissionInfoWithUsbDevice) {
   EXPECT_FALSE(store->HasDevicePermission(origin, *device_info));
 }
 
+TEST_F(PageInfoBubbleViewTest, SetPermissionInfoWithBluetoothDevice) {
+  base::test::ScopedFeatureList feature_list(
+      features::kWebBluetoothNewPermissionsBackend);
+  const auto origin = url::Origin::Create(GURL(kUrl));
+  auto* context = BluetoothChooserContextFactory::GetForProfile(
+      web_contents_helper_->profile());
+  base::DictValue object;
+  object.Set("device-address", "00:11:22:33:44:55");
+  object.Set("name", "Malicious\nDevice\u202EName");
+  object.Set("web-bluetooth-device-id",
+             blink::WebBluetoothDeviceId::Create().str());
+  object.Set("services", base::DictValue());
+  object.Set("manufacturer-data", base::DictValue());
+  context->GrantObjectPermission(origin, std::move(object));
+
+  PermissionInfoList list;
+  api_->SetPermissionInfo(list);
+  const auto& chosen_object_children = api_->GetChosenObjectChildren();
+  ASSERT_EQ(3u, chosen_object_children.size());
+  EXPECT_EQ(u"\u2068Malicious Device\u202EName\u2069",
+            GetChosenObjectTitle(chosen_object_children)->GetText());
+}
+
 namespace {
 
 constexpr char kWebUsbPolicySetting[] = R"(
@@ -1047,8 +1084,6 @@ TEST_F(PageInfoBubbleViewTest, UpdatingSiteDataRetainsLayout) {
 // Tests opening the bubble between navigation start and finish. The bubble
 // should be updated to reflect the secure state after the navigation commits.
 TEST_F(PageInfoBubbleViewTest, OpenPageInfoBubbleAfterNavigationStart) {
-  ChromeSecurityStateTabHelper::CreateForWebContents(
-      web_contents_helper_->web_contents());
   std::unique_ptr<content::NavigationSimulator> navigation =
       content::NavigationSimulator::CreateRendererInitiated(
           GURL(kSecureUrl),
@@ -1111,8 +1146,6 @@ TEST_F(PageInfoBubbleViewTest, CheckHeaderInteractions) {
 }
 
 TEST_F(PageInfoBubbleViewTest, CertificateButtonShowsEvCertDetails) {
-  ChromeSecurityStateTabHelper::CreateForWebContents(
-      web_contents_helper_->web_contents());
   std::unique_ptr<content::NavigationSimulator> navigation =
       content::NavigationSimulator::CreateRendererInitiated(
           GURL(kSecureUrl),
@@ -1161,8 +1194,6 @@ TEST_F(PageInfoBubbleViewTest, CertificateButtonShowsEvCertDetails) {
 // Regression test for crbug.com/40683846. Test cert includes country and state
 // but not locality.
 TEST_F(PageInfoBubbleViewTest, EvDetailsShowForCertWithStateButNoLocality) {
-  ChromeSecurityStateTabHelper::CreateForWebContents(
-      web_contents_helper_->web_contents());
   std::unique_ptr<content::NavigationSimulator> navigation =
       content::NavigationSimulator::CreateRendererInitiated(
           GURL(kSecureUrl),
@@ -1211,9 +1242,8 @@ TEST_F(PageInfoBubbleViewTest, EvDetailsShowForCertWithStateButNoLocality) {
 
 class PageInfoBubbleViewCookiesSubpageTitleTest
     : public PageInfoBubbleViewTest,
-      public testing::WithParamInterface<
-          testing::tuple<CookieControlsState,
-                         /*is_otr*/ bool>> {
+      public testing::WithParamInterface<testing::tuple<CookieControlsState,
+                                                        /*is_otr*/ bool>> {
  public:
   PageInfoBubbleViewCookiesSubpageTitleTest() {
     off_the_record_ = testing::get<1>(GetParam());
@@ -1369,4 +1399,28 @@ TEST_F(PageInfoUIAutoBlockedToUIStringTest, PermissionAutoBlockedToUIString) {
           content::PermissionStatusSource::UNSPECIFIED)));
   EXPECT_EQ(std::u16string(),
             PageInfoUI::PermissionAutoBlockedToUIString(&delegate, permission));
+}
+
+TEST_F(PageInfoBubbleViewTest, SeeExtensionsButton) {
+  // By default, the button is not present.
+  EXPECT_EQ(nullptr, api_->see_extensions_button());
+
+  // When a see extensions callback is set, the button is present.
+  api_->CreateView(base::DoNothing());
+  EXPECT_NE(nullptr, api_->see_extensions_button());
+}
+
+TEST_F(PageInfoBubbleViewTest, SeeExtensionsButtonClick) {
+  base::MockRepeatingCallback<void()> callback;
+  api_->CreateView(callback.Get());
+  auto* button = static_cast<views::Button*>(api_->see_extensions_button());
+  ASSERT_NE(nullptr, button);
+
+  EXPECT_CALL(callback, Run()).Times(1);
+
+  ui::MouseEvent click_event(
+      ui::EventType::kMousePressed, gfx::Point(), gfx::Point(),
+      base::TimeTicks(), ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
+  button->OnMousePressed(click_event);
+  button->OnMouseReleased(click_event);
 }

@@ -4,7 +4,6 @@
 
 #include "extensions/api/vivaldi_utilities/vivaldi_utilities_api.h"
 
-#include <langinfo.h>
 #include <locale>
 #include <map>
 

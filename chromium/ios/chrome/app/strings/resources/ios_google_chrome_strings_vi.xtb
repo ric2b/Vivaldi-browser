@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="vi">
-<translation id="1035560095760914532">Đặt Chrome ở khu vực dưới cùng để truy cập bất cứ lúc nào</translation>
 <translation id="1076643793026027628">Chrome tự động mở các đường liên kết ẩn danh của YouTube ở chế độ ẩn danh.</translation>
 <translation id="1081114897601629648">Những mật khẩu sau đây không được nhập vào Trình quản lý mật khẩu của Google vì không đáp ứng được các yêu cầu.</translation>
 <translation id="1086486568852410168">Tìm bằng Google Ống kính</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Từ Chrome</translation>
 <translation id="124228879633599436">Phiên bản Chrome bạn đang sử dụng đã lỗi thời. Hãy cập nhật để đảm bảo an toàn.</translation>
 <translation id="1258531953614971819">Mẹo khi dùng Chrome: Đưa Chrome vào màn hình chính</translation>
+<translation id="1333577334443425318">Đặt Chrome làm trình duyệt mặc định để không phải sao chép đường liên kết từ các ứng dụng khác nữa.</translation>
 <translation id="1333745675627230582">Chơi Trò chơi khủng long trên Chrome</translation>
 <translation id="1343830902827845050">Đăng nhập vào Chrome</translation>
 <translation id="1352919863522755794">Trình quản lý mật khẩu của Google không thể kiểm tra mật khẩu của bạn. Hãy thử kiểm tra kết nối Internet.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Hãy đặt Chrome làm trình duyệt mặc định để đồng bộ hóa các thẻ, mật khẩu và thông tin thanh toán trên mọi thiết bị của bạn</translation>
 <translation id="1504372625950710826">Chrome không thể kiểm tra xem có bản cập nhật mới nào không. Hãy thử kiểm tra kết nối Internet.</translation>
 <translation id="1516692594929310090">Mở lưới thẻ trong Chrome.</translation>
-<translation id="152319127067424683">Truy cập Chrome nhanh hơn từ thanh dock trên iPhone.</translation>
 <translation id="1526327845902180576">Khi bật:
 <ph name="BEGIN_INDENT" /> • Góp phần cải thiện Chrome cho những ai đang dùng Chrome giống bạn.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Những yếu tố cần xem xét:
 <translation id="1554731936187952550">Chrome sở hữu khả năng bảo mật mạnh nhất để bảo vệ bạn trước các trang web có hại</translation>
 <translation id="155816064895200734">Đặt Chrome làm trình duyệt mặc định</translation>
 <translation id="1580570086594302477">Mở thẻ Ẩn danh mới trên Chrome.</translation>
+<translation id="1605168141396675642">Không còn mất công sao chép. Mở đường liên kết ngay trong Chrome.</translation>
 <translation id="1646463005043273333">Mở phần Cài đặt Chrome để đặt Chrome làm trình duyệt mặc định.</translation>
+<translation id="1665695109862533986">Đặt Chrome làm trình duyệt mặc định để mở đường liên kết bằng một lần nhấn</translation>
+<translation id="1668930590094369898">Dùng Chrome làm trình duyệt mặc định</translation>
 <translation id="1670609221633730681">Mẹo dùng Chrome: Chọn vị trí thanh địa chỉ</translation>
 <translation id="1683863426423719967">Để nhận Lời nhắc về thẻ của Chrome, hãy bật thông báo trong phần Cài đặt trên iOS.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Lưu mật khẩu của bạn trong Chrome</translation>
 <translation id="1790080846677398234">Thêm các URL đã nhập vào danh sách dấu trang trong Chrome.</translation>
 <translation id="1799920918471566157">Mẹo dùng Chrome</translation>
+<translation id="1802420021606590788">Chrome sẽ xử lý các tiêu đề trang và URL trong một không gian riêng tư trên đám mây</translation>
 <translation id="1830634592642484976">Địa chỉ này hiện được lưu vào Chrome. Để sử dụng địa chỉ này trên các sản phẩm của Google, hãy lưu địa chỉ vào Tài khoản Google của bạn (<ph name="USER_EMAIL" />).</translation>
 <translation id="1891812034154776216">Ẩn thẻ ẩn danh đang mở khi bạn thoát Chrome</translation>
 <translation id="1894434821386148799">Bạn có thể tìm thấy các chế độ cài đặt của Chrome và nhiều chế độ cài đặt khác tại đây</translation>
@@ -56,6 +59,7 @@ Những yếu tố cần xem xét:
 <translation id="1973910962341002002">Trong phần cài đặt "<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />", hãy bật "Chrome"</translation>
 <translation id="1984705450038014246">Đồng bộ hóa dữ liệu của bạn trên Chrome</translation>
 <translation id="1987779152850321833">Làm theo các đề xuất dưới đây để sử dụng Chrome hiệu quả nhất.</translation>
+<translation id="2049569996960148258">Ẩn mục Dùng Chrome làm trình duyệt mặc định</translation>
 <translation id="2055826352861631739">Sử dụng Chrome cho iPad theo mặc định</translation>
 <translation id="2056123005618757196">Bạn có thể làm được nhiều việc hơn với phiên bản Google Chrome đơn giản, an toàn và nhanh nhất từ trước đến nay.</translation>
 <translation id="2120238739383482109">Mở dấu trang trên Chrome.</translation>
@@ -64,7 +68,6 @@ Những yếu tố cần xem xét:
 <translation id="2212318912894837281">Nhập cụm mật khẩu để lưu mật khẩu này và lấy dữ liệu Chrome trên mọi thiết bị của bạn</translation>
 <translation id="2213327331203157297">Để vô hiệu hoá Chế độ khoá trong Chrome, hãy tắt chế độ này trên iPhone của bạn.</translation>
 <translation id="2242467532204595597">Dùng Chrome bất cứ lúc nào bạn nhấn vào đường liên kết trong thư/tin nhắn, tài liệu và các ứng dụng khác.</translation>
-<translation id="2256384876478573507">Mở Chrome nhanh hơn khi bạn muốn duyệt web trên iPhone.</translation>
 <translation id="2270691132923135296">Tìm hiểu những thông tin cơ bản hữu ích về Chrome để bắt đầu</translation>
 <translation id="2311240109311056604">Mở trò chơi khủng long trên Chrome.</translation>
 <translation id="2339201583852607431">Mật khẩu của bạn sẽ được lưu trong Tài khoản Google (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Những yếu tố cần xem xét:
 <translation id="2423077901494354337">Giờ đây, bạn có thể khai thác tối đa Chrome trên thiết bị của mình.</translation>
 <translation id="2427791862912929107">Chrome có tính năng giúp bạn quản lý dữ liệu Internet của mình và tốc độ mà bạn có thể tải trang web.
 <ph name="BEGIN_LINK" />Tìm hiểu thêm<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Mở đường liên kết trong thư và tài liệu ngay trong Chrome.</translation>
+<translation id="2459400997522001951">Hoàn thành nhiệm vụ nhanh chóng và khám phá những cách khai thác tối đa Chrome:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Thao tác này diễn ra sau {THRESHOLD} phút bạn không dùng đến Chrome. Phạm vi tác động có thể bao gồm nhật ký và tính năng tự động điền.}other{Thao tác này diễn ra sau {THRESHOLD} phút bạn không dùng đến Chrome. Phạm vi tác động có thể bao gồm nhật ký và tính năng tự động điền.}}</translation>
-<translation id="2531823184391665648">Mở Chrome nhanh hơn khi bạn muốn duyệt web trên iPad.</translation>
 <translation id="2561231791489583059">Hãy đặt Chrome làm trình duyệt mặc định để luôn được bảo vệ khỏi các trang web nguy hiểm và giữ cho mật khẩu của bạn an toàn</translation>
 <translation id="2574249610672786438">Để xem các thẻ của bạn trên bất cứ thiết bị nào mà bạn có dùng Chromium, hãy đăng nhập trên tất cả thiết bị.</translation>
 <translation id="2576431527583832481">Chrome được cải tiến hơn! Đã có phiên bản mới.</translation>
@@ -89,7 +93,6 @@ Những yếu tố cần xem xét:
 <translation id="288992067439702510">Bạn đã đạt đến hạn mức <ph name="LIMIT" /> dấu trang của Google Chrome nên một số dấu trang chưa được lưu vào Tài khoản Google của bạn.
 
 Bạn phải xoá bớt một số dấu trang thì mới có thể lưu dấu trang mới vào tài khoản. Nếu bạn đăng xuất ngay bây giờ, các dấu trang chưa lưu sẽ bị xoá.</translation>
-<translation id="2901621928549457170">Mở Chrome ngay lập tức khi bạn dùng iPad</translation>
 <translation id="2922914028977213693">Nhấn vào đây để khai thác tối đa Chrome trên iPad.</translation>
 <translation id="292371311537977079">Cài đặt Chrome</translation>
 <translation id="2923827943290349720">Khóa các thẻ Ẩn danh khi bạn đóng Chrome</translation>
@@ -107,10 +110,10 @@ Bạn phải xoá bớt một số dấu trang thì mới có thể lưu dấu t
 <translation id="3140589780564632473">Tìm kiếm hình ảnh trong Chrome</translation>
 <translation id="314782365035065913">Truy cập Chrome nhanh hơn từ thanh dock trên màn hình chính</translation>
 <translation id="3167189358072330585">Tài khoản của bạn không hoạt động trên Google Chrome. Vui lòng liên hệ với quản trị viên miền của bạn hoặc sử dụng Tài khoản Google thông thường để đăng nhập.</translation>
-<translation id="320747600144551583">Mẹo khi dùng Chrome: Chế độ Duyệt web an toàn có tăng cường bảo vệ sẽ giúp bạn an tâm</translation>
 <translation id="322254490661677575">Để sử dụng và lưu dữ liệu Chrome trong Tài khoản Google, hãy nhập cụm mật khẩu của bạn.</translation>
 <translation id="3303503998967553377">Sử dụng Thao tác trên Chrome trên iOS</translation>
 <translation id="3348862487678490430">Thêm mục trong danh sách đọc vào Chrome</translation>
+<translation id="3350281376951945723">Mở đường liên kết nhanh hơn khi đặt Chrome làm trình duyệt mặc định</translation>
 <translation id="3357827134511189025">Đăng nhập bằng mật khẩu và khoá truy cập đã lưu từ mọi ứng dụng bằng cách sử dụng Chrome làm dịch vụ tự động điền</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Thao tác này diễn ra sau {THRESHOLD} phút bạn không dùng đến Chrome}other{Thao tác này diễn ra sau {THRESHOLD} phút bạn không dùng đến Chrome}}</translation>
 <translation id="3367797402528056312">Hoàn tất thiết lập Chrome</translation>
@@ -131,26 +134,29 @@ Bạn phải xoá bớt một số dấu trang thì mới có thể lưu dấu t
 <translation id="3827545470516145620">Bạn đang sử dụng biện pháp bảo mật tiêu chuẩn trên thiết bị này</translation>
 <translation id="384394811301901750">Chrome không thể dùng máy ảnh bây giờ</translation>
 <translation id="3863841106411295595">Thêm các URL đã nhập vào danh sách đọc trong Chrome.</translation>
+<translation id="3878515067127964393">Không cần sao chép nữa. Đặt Chrome làm trình duyệt mặc định trên iOS.</translation>
 <translation id="3901001113120561395">Khai thác tối đa Chrome.</translation>
 <translation id="3913386780052199712">Đã đăng nhập vào Chrome</translation>
+<translation id="3913747277937572860">Đặt Chrome làm trình duyệt mặc định để tự động mở nội dung trên web.</translation>
 <translation id="3984746313391923992">Tổ chức của bạn yêu cầu bạn duy trì trạng thái đăng xuất khỏi Chrome.</translation>
 <translation id="3988789688219830639">Google Chrome không có quyền truy cập ảnh hoặc video của bạn. Hãy cho phép truy cập trong Cài đặt iOS &gt; Bảo mật &gt; Ảnh.</translation>
 <translation id="4064699917955374540">Để sử dụng và lưu dữ liệu trên Chrome vào Tài khoản Google, hãy xác minh danh tính của bạn.</translation>
+<translation id="4093789416346364876">Đặt Chrome làm trình duyệt mặc định để nhận thông tin chi tiết từ Gemini ở bất cứ nơi nào bạn duyệt web</translation>
 <translation id="411154422556990518">Luôn cập nhật thông tin theo dõi giá và các mẹo sử dụng Chrome.</translation>
-<translation id="4167555379306984168">Khám phá các tính năng mới trong Chrome</translation>
 <translation id="417201473131094001">Chưa hỗ trợ trên Chrome Canary</translation>
 <translation id="424864128008805179">Đăng xuất khỏi Chrome?</translation>
+<translation id="4314240881330431451">Bạn có thể dùng Google Ống kính trong Chrome để tìm thông tin về bất cứ nội dung nào bạn thấy</translation>
 <translation id="4409545895715116037">Các khoá truy cập sau đây không được nhập vào Trình quản lý mật khẩu của Google vì không đáp ứng được các yêu cầu.</translation>
 <translation id="4430797724889237570">Mở đường liên kết từ Gmail, Maps, YouTube và các ứng dụng khác trong Chrome</translation>
 <translation id="447252321002412580">Giúp cải thiện hiệu suất và các tính năng của Chrome</translation>
 <translation id="4523886039239821078">Một số tiện ích bổ sung khiến Chrome trục trặc. Hãy gỡ cài đặt:</translation>
 <translation id="4568024439284012497">Truy cập Chrome nhanh hơn từ màn hình chính của iPhone.</translation>
 <translation id="4574806550936185355">Bật chế độ "Khoá các thẻ Ẩn danh khi bạn đóng Chrome"</translation>
+<translation id="457825396414281646">Đặt Chrome làm trình duyệt mặc định để mở đường liên kết bằng một lần nhấn</translation>
 <translation id="4633328489441962921">Chrome không thể kiểm tra xem có bản cập nhật mới nào không</translation>
 <translation id="4636900170638246267">Đăng nhập vào trang web này và Chrome.</translation>
 <translation id="4647910807533196601">Mở thẻ mà tôi mở gần đây nhất trong Chrome.</translation>
 <translation id="4693084815234024320">Bạn đang ở chế độ ẩn danh của Chrome</translation>
-<translation id="4708857722625759026">Truy cập Chrome nhanh hơn từ thanh dock trên iPad.</translation>
 <translation id="4713740144985377441">Quay lại Chrome để tải tệp lên</translation>
 <translation id="4724297637870447613">Sử dụng Chrome ở mọi nơi</translation>
 <translation id="4738647308035481133">Trang Google Chrome</translation>
@@ -164,17 +170,15 @@ Bạn phải xoá bớt một số dấu trang thì mới có thể lưu dấu t
 <translation id="4903674399067644695">Thẻ này hiển thị cho bạn các nội dung đề xuất về cách khai thác tối đa Chrome.</translation>
 <translation id="49200511069271369">Tổ chức <ph name="DOMAIN" /> của bạn quản lý tài khoản mà bạn hiện đang đăng nhập và cách bạn sử dụng Chrome. Quản trị viên có thể thiết lập hoặc hạn chế một số tính năng.</translation>
 <translation id="4925322001044117929">Sử dụng Chrome trên iPad theo mặc định</translation>
-<translation id="4934496192263958600">Đăng nhập vào Chrome để sử dụng các dữ liệu của bạn</translation>
 <translation id="496747131578053942">Mẹo khi dùng Chrome: Tìm thông tin về những gì bạn thấy bằng Google Ống kính</translation>
 <translation id="498985224078955265">Để gửi thẻ này tới một thiết bị khác, hãy đăng nhập vào Chrome trên cả hai thiết bị.</translation>
 <translation id="5030102366287574140">Chrome có thể bảo vệ bạn trước các sự cố rò rỉ dữ liệu, trang web không an toàn và những vấn đề khác.</translation>
 <translation id="5109169629909011627">Xem dấu trang trên Chrome</translation>
 <translation id="5112925986883715005">Xem Danh sách đọc trên Chrome</translation>
+<translation id="5116239826668864748">Bạn có thể dùng Chrome bất cứ khi nào nhấn vào các đường liên kết trong thư/tin nhắn, tài liệu và các ứng dụng khác</translation>
 <translation id="5119391094379141756">Chọn Chrome</translation>
 <translation id="5123188916260706415">Tìm kiếm bằng giọng nói trong Chrome</translation>
 <translation id="5162467219239570114">Chrome đã lỗi thời. Nếu không có bản cập nhật nào trong <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" />, thì có khả năng thiết bị của bạn không hỗ trợ các phiên bản Chrome mới nữa.</translation>
-<translation id="5172049865623113551">Mở Chrome ngay lập tức khi bạn dùng iPhone</translation>
-<translation id="5179095426828744632">Truy cập Chrome nhanh hơn từ thanh dock</translation>
 <translation id="5184329579814168207">Mở trong Chrome</translation>
 <translation id="5190139289262548459">Tổ chức <ph name="DOMAIN" /> của bạn sẽ quản lý tài khoản bạn đăng nhập và cách sử dụng Chrome.</translation>
 <translation id="5209238444239954363">Chrome không thể kiểm tra xem có bản cập nhật mới nào không. Hãy thử lại sau.</translation>
@@ -238,10 +242,10 @@ Hãy thử đợi ít phút rồi chuyển đổi tài khoản. Nếu bạn chuy
 <translation id="6484712497741564393">Bạn đã đăng nhập bằng <ph name="EMAIL" />.
 
 Dữ liệu của bạn được mã hoá bằng cụm mật khẩu. Nhập cụm mật khẩu để sử dụng và lưu dữ liệu Chrome vào Tài khoản Google của bạn.</translation>
-<translation id="6511034852811155835">Sử dụng Chrome ở mọi nơi</translation>
 <translation id="6533470733797826516">Đăng nhập nhanh hơn nhờ tính năng tự động điền của Chrome</translation>
 <translation id="6536544321553662809">Đặt Chrome làm trình duyệt mặc định để dễ dàng chia sẻ và mở đường liên kết</translation>
 <translation id="6545449117344801102">Chrome phát hiện các địa chỉ và sử dụng Google Maps để chỉ đường và cung cấp cho bạn thông tin địa phương.</translation>
+<translation id="660537754475262202">Đặt Chrome làm trình duyệt mặc định để mở ngay các đường liên kết tại đây.</translation>
 <translation id="6611692150236062461">Để dễ dàng sử dụng mật khẩu đã lưu trong các ứng dụng khác, hãy chọn tính năng Tự động điền trong Chrome.</translation>
 <translation id="6636941099779251629">Theo yêu cầu của tổ chức bạn, bạn phải đăng nhập thì mới có thể sử dụng Chrome. <ph name="BEGIN_LINK" />Tìm hiểu thêm<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">Gửi một phần URL đã làm rối mã nguồn đến Google thông qua một máy chủ đảm bảo quyền riêng tư giúp ẩn địa chỉ IP của bạn. Nếu một trang web tìm cách đánh cắp mật khẩu của bạn hoặc nếu bạn tải một tệp gây hại xuống, thì Chrome cũng có thể gửi các URL (bao gồm cả các đoạn nội dung trên trang) cho Google.</translation>
@@ -249,7 +253,6 @@ Dữ liệu của bạn được mã hoá bằng cụm mật khẩu. Nhập cụ
 <translation id="6684809838922667136">Cải thiện Chrome</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Việc này diễn ra sau {THRESHOLD} phút bạn không dùng đến Chrome. Những dữ liệu chỉ được lưu trên thiết bị này khi bạn đăng nhập sẽ bị xoá. Dữ liệu này có thể bao gồm nhật ký và mật khẩu.}other{Việc này diễn ra sau {THRESHOLD} phút bạn không dùng đến Chrome. Những dữ liệu chỉ được lưu trên thiết bị này khi bạn đăng nhập sẽ bị xoá. Dữ liệu này có thể bao gồm nhật ký và mật khẩu.}}</translation>
 <translation id="6709398533399187136">Mật khẩu của bạn đã bị lộ trong một vụ rò rỉ dữ liệu. Trình quản lý mật khẩu của Google khuyên bạn nên đổi mật khẩu này ngay.</translation>
-<translation id="6718973358446066955">Quá trình thiết lập Chrome sắp hoàn tất!</translation>
 <translation id="6820553595690137150">Quy trình mã hoá bằng cụm mật khẩu không bao gồm địa chỉ và phương thức thanh toán.
 
 Để thay đổi chế độ cài đặt này, hãy <ph name="BEGIN_LINK" />xoá dữ liệu trên Chrome khỏi tài khoản của bạn<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Dữ liệu của bạn được mã hoá bằng cụm mật khẩu. Nhập cụ
 Để xem thêm các chế độ cài đặt khác có sử dụng dữ liệu để cải thiện trải nghiệm Chrome của bạn, hãy truy cập vào <ph name="BEGIN_LINK" />Các dịch vụ của Google<ph name="END_LINK" />.</translation>
 <translation id="6922332667202044570">Xoá dữ liệu duyệt web trong Chrome.</translation>
 <translation id="6924922227983877439">Mở đường liên kết trong Chrome</translation>
+<translation id="6926395711547387358">Đặt Chrome làm trình duyệt mặc định</translation>
 <translation id="6975725306479268850">Chọn Chrome làm dịch vụ tự động điền</translation>
-<translation id="7001031184470316752">Đưa Chrome vào thanh dock</translation>
 <translation id="7038674195294813388">Mở phần cài đặt Ứng dụng mặc định trong iOS, sau đó nhấn vào "Ứng dụng trình duyệt" rồi chọn Chrome.</translation>
 <translation id="7056826488869329999">Mở và chạy quy trình Kiểm tra an toàn trên Chrome.</translation>
 <translation id="7061455974939528301">Nhấn và giữ biểu tượng Chrome rồi nhấp vào "Chỉnh sửa màn hình chính"</translation>
 <translation id="7095110968493193530">Vào Trình quản lý mật khẩu của Google cho <ph name="EMAIL" /></translation>
 <translation id="7124339256045485976">Giữ cho Chrome luôn cập nhật</translation>
+<translation id="7135936755418321901">Để chia sẻ vị trí của bạn với các trang web, hãy nhấn vào mục Cài đặt để cho phép Chrome sử dụng thông tin vị trí của bạn.</translation>
 <translation id="7145599899567697473">Lưu và tự động điền mật khẩu trong Chrome</translation>
 <translation id="7161390184744336561">Google Chrome đã lỗi thời</translation>
 <translation id="7165736900384873061">Bắt đầu dùng trình quét QR của Chrome</translation>
@@ -277,9 +281,11 @@ Dữ liệu của bạn được mã hoá bằng cụm mật khẩu. Nhập cụ
 <translation id="722167379782941918">Chrome khuyên dùng chế độ bảo vệ nâng cao</translation>
 <translation id="723787869754590019">Dùng Chrome để tự động điền</translation>
 <translation id="7261678641327190792">Chrome không thể kiểm tra mật khẩu của bạn</translation>
+<translation id="7272091023280308138">Mở đường liên kết ngay trong Chrome vào lần tới mà không cần sao chép URL trước.</translation>
 <translation id="7272930098487145294">Để lưu hình ảnh, hãy nhấn vào Cài đặt để cho phép Chrome thêm vào ảnh của bạn</translation>
 <translation id="7275945473750112644">Tài khoản của bạn do <ph name="HOSTED_DOMAIN" /> quản lý nên dữ liệu của bạn trên Chrome sẽ bị xóa khỏi thiết bị này</translation>
 <translation id="7284245284340063465">Nếu bạn quên cụm mật khẩu hoặc muốn thay đổi chế độ cài đặt này, hãy <ph name="BEGIN_LINK" />xoá dữ liệu trên Chrome khỏi tài khoản của bạn<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Nếu bạn chọn hoặc bỏ qua một đề xuất, Chrome sẽ điều chỉnh để giúp hiển thị những đề xuất phù hợp hơn trong tương lai.</translation>
 <translation id="7296102444587051536">Chrome cho iOS</translation>
 <translation id="7299681342915173313">Giờ đây, bạn có thể dùng Chrome mỗi khi nhấn vào các đường liên kết trong email, tài liệu và các ứng dụng khác.</translation>
 <translation id="7334364820047587268">Bạn đã có mật khẩu cho các tài khoản này trong Trình quản lý mật khẩu của Google. Nếu bạn chọn nhập một trong các mật khẩu dưới đây, mật khẩu đó sẽ thay thế mật khẩu hiện tại.</translation>
@@ -292,6 +298,7 @@ Dữ liệu của bạn được mã hoá bằng cụm mật khẩu. Nhập cụ
 <translation id="7466693328838535498">Trong hộp Tiện ích Tìm kiếm, nhập Chrome</translation>
 <translation id="7477056987201678345">Đang xoá dữ liệu trên Chrome…</translation>
 <translation id="7492574581995589075">Tổ chức của bạn đã tắt tính năng sử dụng và lưu dữ liệu Chrome vào Tài khoản Google. Dấu trang, mật khẩu mới và các nội dung khác sẽ chỉ được lưu trên thiết bị này.</translation>
+<translation id="752120807649195785">Đặt Chrome làm trình duyệt mặc định để mở đường liên kết bằng một lần nhấn thay vì sao chép.</translation>
 <translation id="7540272326042438331">Chia sẻ Chrome</translation>
 <translation id="7575971113404272499">Mẹo dùng Chrome: Đặt Chrome làm trình duyệt mặc định</translation>
 <translation id="7581063337314642333">Truy cập lưới thẻ trong Chrome</translation>
@@ -331,13 +338,13 @@ Dữ liệu của bạn được mã hoá bằng cụm mật khẩu. Nhập cụ
 <translation id="8245080522851805544">Giữ cho hoạt động duyệt web ở chế độ riêng tư bằng tính năng xác thực thiết bị khi bạn đóng Chrome</translation>
 <translation id="8248887045858762645">Mẹo dùng Chrome</translation>
 <translation id="8265730590513812063">Mở trình đơn Chrome</translation>
+<translation id="8276803169904409881">Đặt Chrome làm trình duyệt mặc định để mở ngay đường liên kết từ các ứng dụng khác.</translation>
 <translation id="8284376267694582021">Để sử dụng các tính năng đảm bảo an toàn cho trẻ, bạn có thể dùng một Tài khoản Google được thiết lập cho trẻ hoặc dùng Chrome mà không cần tài khoản. <ph name="BEGIN_LINK" />Tìm hiểu thêm<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Địa chỉ và phương thức thanh toán sẽ không được mã hoá. Nhật ký duyệt web trên Chrome sẽ không đồng bộ hoá.
 
 Chỉ những người có cụm mật khẩu mới đọc được dữ liệu đã mã hoá của bạn. Cụm mật khẩu không được gửi tới Google hay được Google lưu trữ. Nếu bạn quên cụm mật khẩu hoặc muốn thay đổi chế độ cài đặt này, hãy <ph name="BEGIN_LINK" />xoá dữ liệu trên Chrome khỏi tài khoản của bạn<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Bản quyền <ph name="YEAR" /> Google LLC. Mọi quyền được bảo lưu.</translation>
 <translation id="8371138994040262994">Mở chế độ cài đặt trong Chrome.</translation>
-<translation id="8375378038757507658">Dễ dàng sử dụng Chrome mỗi khi bạn nhấn vào đường liên kết trong thư/tin nhắn hoặc các ứng dụng khác.</translation>
 <translation id="8387459386171870978">Tiếp tục sử dụng Chrome</translation>
 <translation id="8392023217086447677">Đã mở trong chế độ ẩn danh của Chrome</translation>
 <translation id="840168496893712993">Một số tiện ích bổ sung khiến Chrome trục trặc. Hãy thử gỡ cài đặt chúng.</translation>
@@ -351,11 +358,13 @@ Dữ liệu của bạn đã được mã hoá bằng cụm mật khẩu vào <p
 <translation id="8540666473246803645">Google Chrome</translation>
 <translation id="8544583291890527417">Cảnh báo về mọi vấn đề liên quan đến quyền riêng tư hoặc bảo mật mà Chrome phát hiện ra.</translation>
 <translation id="855027533751209304">Mẹo khi dùng Chrome: Tìm thông tin về những gì bạn thấy</translation>
-<translation id="8558480467877843976">Giờ bạn có thể dùng Chrome mỗi khi duyệt web hoặc nhấn vào liên kết trong thư/tin nhắn, tài liệu, v.v.</translation>
+<translation id="8558480467877843976">Giờ bạn có thể dùng Chrome mỗi khi duyệt web hoặc nhấn vào đường liên kết trong thư/tin nhắn, tài liệu, v.v.</translation>
+<translation id="8589791109349384456">Việc tắt tính năng đề xuất sẽ không kiểm soát cách Chrome xử lý tiêu đề trang và URL cho các tính năng khác. Bạn có thể quản lý quyền truy cập vào dữ liệu này trong phần <ph name="BEGIN_LINK" />cài đặt đồng bộ hoá<ph name="END_LINK" />.</translation>
 <translation id="8603022514504485810">Trình quản lý mật khẩu của Google không thể kiểm tra tất cả mật khẩu. Hãy thử lại vào ngày mai hoặc <ph name="BEGIN_LINK" />kiểm tra các mật khẩu trong Tài khoản Google của bạn.<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">Sử dụng mật khẩu, nhật ký, dấu trang và thẻ tín dụng từ Safari trong Chrome</translation>
 <translation id="8630122478628016441">Bật chế độ "Khoá các thẻ Ẩn danh khi bạn đóng Chrome".</translation>
 <translation id="8673726683583791503">Mua sắm bằng Google Ống kính</translation>
+<translation id="869525545193934083">Video toàn màn hình hướng dẫn cách đặt Chrome làm trình duyệt mặc định: Mở phần cài đặt Chrome trong iOS, nhấn vào "Ứng dụng trình duyệt mặc định" rồi chọn Chrome.</translation>
 <translation id="8765470054473112089">Khi bạn nhập vào thanh địa chỉ hoặc hộp tìm kiếm, Chrome sẽ gửi nội dung bạn nhập đến công cụ tìm kiếm mặc định để đề xuất cho bạn cụm từ phù hợp hơn. Tính năng này bị tắt trong chế độ ẩn danh.</translation>
 <translation id="8772179140489533211">Hiện lời nhắc đăng nhập vào Chrome.</translation>
 <translation id="8788269841521769222">Bạn không cần nhớ mật khẩu này. Mật khẩu này sẽ được lưu vào Trình quản lý mật khẩu của Google cho <ph name="EMAIL" /></translation>
@@ -369,10 +378,11 @@ Dữ liệu của bạn đã được mã hoá bằng cụm mật khẩu vào <p
 <translation id="8865415417596392024">Dữ liệu trên Chrome trong tài khoản của bạn</translation>
 <translation id="8874688701962049679">Mẹo để khai thác tối đa Chrome.</translation>
 <translation id="8897749957032330183">Mật khẩu sẽ được lưu vào Trình quản lý mật khẩu của Google trên thiết bị này.</translation>
+<translation id="898288749595466683">Không cần sao chép URL nữa. Hãy đặt Chrome làm trình duyệt mặc định để tải trực tiếp các trang.</translation>
 <translation id="9004772704776174843">Bạn đã bị đăng xuất khỏi Chrome</translation>
 <translation id="9068336935206019333">Mở trong chế độ ẩn danh của Chrome</translation>
 <translation id="9082304295862405388">Gemini có thể sử dụng vị trí chính xác của bạn, tuỳ thuộc vào quyền bạn đã cấp cho Chrome</translation>
-<translation id="909127538042363610">Sử dụng chế độ bảo mật mạnh nhất của Chrome</translation>
+<translation id="909127538042363610">Lớp bảo mật mạnh nhất của Chrome</translation>
 <translation id="9113725809421872108">Xác minh danh tính để lưu mật khẩu này và lấy dữ liệu Chrome trên mọi thiết bị của bạn</translation>
 <translation id="9122931302567044771">Tức là lần nào Chrome cũng yêu cầu trang web dành cho máy tính.</translation>
 <translation id="9176561303811134420">Quản lý phương thức thanh toán trong Chrome</translation>

@@ -4,10 +4,10 @@
 
 package org.chromium.chrome.browser.customtabs;
 
-import static androidx.annotation.VisibleForTesting.PRIVATE;
 import static androidx.browser.customtabs.CustomTabsIntent.COLOR_SCHEME_DARK;
 import static androidx.browser.customtabs.CustomTabsIntent.COLOR_SCHEME_LIGHT;
 
+import static org.chromium.build.NullUtil.assumeNonNull;
 import static org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarButtonVariant.PRICE_INSIGHTS;
 import static org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarButtonVariant.PRICE_TRACKING;
 
@@ -27,11 +27,8 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.VisibleForTesting;
 import androidx.browser.customtabs.CustomTabsIntent;
 
-import org.chromium.base.ActivityState;
-import org.chromium.base.ApplicationStatus;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
 import org.chromium.base.ResettersForTesting;
@@ -53,9 +50,10 @@ import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntent
 import org.chromium.chrome.browser.browserservices.intents.SessionHolder;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityNavigationController.FinishReason;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityTabProvider;
-import org.chromium.chrome.browser.customtabs.features.CustomTabNavigationBarController;
 import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabHistoryIphController;
 import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbar;
+import org.chromium.chrome.browser.document.ChromeLauncherActivity;
+import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.history.HistoryManager;
 import org.chromium.chrome.browser.history.HistoryManagerUtils;
@@ -67,9 +65,13 @@ import org.chromium.chrome.browser.page_info.ChromePageInfoHighlight;
 import org.chromium.chrome.browser.page_load_metrics.PageLoadMetrics;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TrustedCdn;
+import org.chromium.chrome.browser.toolbar.extensions.ExtensionsToolbarCoordinator;
 import org.chromium.chrome.browser.ui.google_bottom_bar.GoogleBottomBarCoordinator;
+import org.chromium.chrome.browser.ui.web_app_header.WebAppHeaderUtils;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.browser_ui.util.motion.MotionEventInfo;
+import org.chromium.components.embedder_support.util.UrlConstants;
+import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.page_info.PageInfoController.OpenedFromSource;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.WebContents;
@@ -87,18 +89,15 @@ import org.chromium.chrome.browser.customtabs.features.ImmersiveModeController;
 import org.chromium.chrome.browser.dom_distiller.DomDistillerTabUtils;
 import org.chromium.components.dom_distiller.core.DomDistillerUrlUtils;
 import org.vivaldi.browser.common.VivaldiKeepScreenOnForVideoController;
+import org.vivaldi.browser.common.VivaldiUtils;
 
 /** The activity for custom tabs. It will be launched on top of a client's task. */
 public class CustomTabActivity extends BaseCustomTabActivity {
     private static final String TAG = "CustomTab";
-    private SessionHolder<?> mSession;
+    private SessionHolder mSession;
 
     private final CustomTabsConnection mConnection = CustomTabsConnection.getInstance();
     private int mNumOmniboxNavigationEventsPerSession;
-
-    /** Prevents Tapjacking on T-. See crbug.com/40063907 */
-    private static final boolean sPreventTouches =
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU;
 
     private CustomTabsOpenTimeRecorder mOpenTimeRecorder;
 
@@ -165,7 +164,7 @@ public class CustomTabActivity extends BaseCustomTabActivity {
     public void performPreInflationStartup() {
         super.performPreInflationStartup();
         var savedInstanceState = getSavedInstanceState();
-        mTimeoutHandler = new CustomTabActivityTimeoutHandler(this::finish, getIntent());
+        mTimeoutHandler = new CustomTabActivityTimeoutHandler(this, this::finish, getIntent());
 
         // If the activity is being recreated, #onEnterAnimationComplete() doesn't get called.
         // So, we need to manually set mIsEnterAnimationCompleted to true. See crbug.com/399194973.
@@ -186,16 +185,7 @@ public class CustomTabActivity extends BaseCustomTabActivity {
 
         mSession = getIntentDataProvider().getSession();
 
-        boolean drawEdgeToEdge =
-                mEdgeToEdgeControllerSupplier.get() != null
-                        && mEdgeToEdgeControllerSupplier.get().isDrawingToEdge()
-                        && mEdgeToEdgeControllerSupplier.get().isPageOptedIntoEdgeToEdge();
-        var systemBarColorHelper =
-                getEdgeToEdgeManager() != null
-                        ? getEdgeToEdgeManager().getEdgeToEdgeSystemBarColorHelper()
-                        : null;
-        CustomTabNavigationBarController.update(
-                getWindow(), getIntentDataProvider(), this, drawEdgeToEdge, systemBarColorHelper);
+        updateNavigationBarColor();
 
         mTimeoutHandler.restoreInstanceState(savedInstanceState);
     }
@@ -268,6 +258,9 @@ public class CustomTabActivity extends BaseCustomTabActivity {
                         getWindowAndroid(), getEdgeToEdgeStateProvider(), getLifecycleDispatcher());
                 cinemaModeController.enterImmersiveMode(
                         0 /* LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT */, true /* sticky */);
+            } else {
+                // Vivaldi AUTO-359
+                VivaldiUtils.hideSystemBars(getWindow());
             }
 
             if (!BuildConfig.IS_OEM_MERCEDES_BUILD) {
@@ -287,7 +280,7 @@ public class CustomTabActivity extends BaseCustomTabActivity {
 
     @Override
     public void finishNativeInitialization() {
-        mConnection.showSignInToastIfNecessary(mSession, getIntent(), getProfileProviderSupplier());
+        mConnection.showSignInToastIfNecessary(getIntent(), getProfileProviderSupplier());
 
         new CustomTabTrustedCdnPublisherUrlVisibility(
                 getWindowAndroid(),
@@ -390,6 +383,17 @@ public class CustomTabActivity extends BaseCustomTabActivity {
     public void onResume() {
         if (mTimeoutHandler != null) mTimeoutHandler.onResume(this);
         super.onResume();
+    }
+
+    // Vivaldi AUTO-359
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus
+                && DeviceInfo.isAutomotive()
+                && getIntentDataProvider().isCinemaMode()) {
+            VivaldiUtils.hideSystemBars(getWindow());
+        }
     }
 
     @Override
@@ -514,6 +518,41 @@ public class CustomTabActivity extends BaseCustomTabActivity {
             }
             pageInfo.show(tab, ChromePageInfoHighlight.noHighlight());
             return true;
+        } else if (id == R.id.extensions_menu_menu_id) {
+            if (WebAppHeaderUtils.isWebAppHeaderEnabled(getIntentDataProvider())) {
+                ExtensionsToolbarCoordinator coordinator =
+                        assumeNonNull(
+                                assumeNonNull(
+                                                getBaseCustomTabRootUiCoordinator()
+                                                        .getWebAppHeaderLayoutCoordinator())
+                                        .getExtensionsToolbarCoordinator());
+                coordinator.showExtensionsMenu();
+                RecordUserAction.record("MobileMenuExtensionsMenu");
+                return true;
+            }
+        } else if (id == R.id.extensions_webstore_menu_id) {
+            Intent intent =
+                    new Intent(Intent.ACTION_VIEW, Uri.parse(UrlConstants.CHROME_WEBSTORE_URL));
+            intent.setClass(this, ChromeLauncherActivity.class);
+            intent.putExtra(Browser.EXTRA_APPLICATION_ID, getPackageName());
+            intent.putExtra(Browser.EXTRA_CREATE_NEW_TAB, true);
+            IntentUtils.addTrustedIntentExtras(intent);
+            startActivity(intent);
+            RecordUserAction.record("MobileMenuChromeWebstore");
+            return true;
+        } else if (id == R.id.manage_extensions_menu_id) {
+            Intent intent =
+                    new Intent(Intent.ACTION_VIEW, Uri.parse(UrlConstants.CHROME_EXTENSIONS_URL));
+            intent.setClass(this, ChromeLauncherActivity.class);
+            intent.putExtra(Browser.EXTRA_APPLICATION_ID, getPackageName());
+            intent.putExtra(Browser.EXTRA_CREATE_NEW_TAB, true);
+            IntentUtils.addTrustedIntentExtras(intent);
+            startActivity(intent);
+            RecordUserAction.record("MobileMenuManageExtensions");
+            TrackerFactory.getTrackerForProfile(
+                            getTabModelSelector().getCurrentModel().getProfile())
+                    .notifyEvent(EventConstants.EXTENSIONS_ROW_IN_APP_MENU_CLICKED);
+            return true;
         } else if (id == R.id.price_insights_menu_id) {
             getBaseCustomTabRootUiCoordinator().runPriceInsightsAction();
             RecordUserAction.record("CustomTabsMenuPriceInsights");
@@ -559,10 +598,8 @@ public class CustomTabActivity extends BaseCustomTabActivity {
         if (sBlockTouchesDuringEnterAnimation && !mIsEnterAnimationCompleted) {
             return true;
         }
-        if (sPreventTouches && shouldPreventTouch()) {
-            // Discard the events which may be trickling down from an overlay activity above.
-            return true;
-        }
+        // The overlay/tapjacking guard lives in BaseCustomTabActivity so the whole family
+        // (including PWA/WebAPK windows) shares it. See crbug.com/40063907.
         return super.dispatchTouchEvent(ev);
     }
 
@@ -578,12 +615,6 @@ public class CustomTabActivity extends BaseCustomTabActivity {
                 10);
 
         super.finish();
-    }
-
-    @VisibleForTesting(otherwise = PRIVATE)
-    boolean shouldPreventTouch() {
-        if (ApplicationStatus.getStateForActivity(this) == ActivityState.RESUMED) return false;
-        return true;
     }
 
     /**

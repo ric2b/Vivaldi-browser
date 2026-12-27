@@ -15,6 +15,7 @@
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
 #include "base/notimplemented.h"
+#include "base/notreached.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/scoped_observation.h"
@@ -40,18 +41,22 @@
 #include "chrome/browser/glic/host/context/glic_tab_data.h"
 #include "chrome/browser/glic/host/context/glic_tab_data_observer.h"
 #include "chrome/browser/glic/host/context/glic_tab_favicon_observer.h"
+#include "chrome/browser/glic/host/glic.mojom-shared.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_annotation_manager.h"
 #include "chrome/browser/glic/host/glic_cookie_synchronizer.h"
+#include "chrome/browser/glic/host/glic_page_handler.h"
 #include "chrome/browser/glic/host/glic_skills_manager.h"
 #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"
 #include "chrome/browser/glic/host/glic_web_client_access.h"
+#include "chrome/browser/glic/host/glic_web_client_responsiveness_monitor.h"
 #include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/host/page_metadata_manager.h"
 #include "chrome/browser/glic/media/glic_media_link_helper.h"
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
 #include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/glic_api_metrics.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
@@ -92,18 +97,24 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/base_window.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/display/screen.h"
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/feedback/system_logs/chrome_system_logs_fetcher.h"
 #include "chrome/browser/glic/glic_hotkey.h"
 #include "chrome/browser/glic/host/context/glic_focused_browser_manager.h"
+#include "chrome/browser/glic/host/glic_tools_desktop.h"
 #include "chrome/browser/glic/selection/selection_overlay_controller.h"
 #include "chrome/browser/media/audio_ducker.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/profiles/profile_view_utils.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "extensions/browser/guest_view/web_view/web_view_guest.h"
+#else
+#include "base/android/device_info.h"
+#include "chrome/browser/glic/android/glic_tab_picker_bridge.h"
 #endif
 
 namespace mojo {
@@ -125,6 +136,10 @@ struct EqualsTraits<::SkBitmap> {
 namespace glic {
 
 namespace {
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+BASE_FEATURE(kEnableGlicAiAvatarRing, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 
 mojom::GetContextResultPtr LogErrorAndUnwrapContextResult(
     base::OnceCallback<void(GlicGetContextFromTabError)> error_logger,
@@ -177,7 +192,7 @@ GlicUnpinTrigger FromMojomUnpinTrigger(mojom::UnpinTrigger trigger) {
 // Monitors the panel state and the browser widget state. Emits an event any
 // time the active state changes.
 // inactive = (panel hidden) || (panel attached) && (window not active)
-class ActiveStateCalculator : public PanelStateObserver {
+class ActiveStateCalculator {
  public:
   // Observes changes to active state.
   class Observer : public base::CheckedObserver {
@@ -186,15 +201,15 @@ class ActiveStateCalculator : public PanelStateObserver {
   };
 
   explicit ActiveStateCalculator(Host* host) : host_(host) {
-    host_->instance().AddStateObserver(this);
-    PanelStateChanged(host_->instance().GetPanelState());
+    panel_state_subscription_ =
+        host_->instance().GetPanelState().AddObserverAndNotify(
+            base::BindRepeating(&ActiveStateCalculator::PanelStateChanged,
+                                base::Unretained(this)));
     // Calculate state immediately to avoid having an outdated state before
     // calc_timer_ triggers recalculation and any observers are attached.
     RecalculateAndNotify();
   }
-  ~ActiveStateCalculator() override {
-    host_->instance().RemoveStateObserver(this);
-  }
+  ~ActiveStateCalculator() = default;
 
   bool IsActive() const { return is_active_; }
   void AddObserver(Observer* observer) { observers_.AddObserver(observer); }
@@ -202,8 +217,8 @@ class ActiveStateCalculator : public PanelStateObserver {
     observers_.RemoveObserver(observer);
   }
 
-  // GlicInstanceCoordinator::StateObserver implementation.
-  void PanelStateChanged(const glic::mojom::PanelState& panel_state) override {
+ private:
+  void PanelStateChanged(const glic::mojom::PanelState& panel_state) {
     panel_state_kind_ = panel_state.kind;
     if (panel_state_kind_ != glic::mojom::PanelStateKind::kHidden) {
       RecalculateAndNotify();
@@ -213,8 +228,6 @@ class ActiveStateCalculator : public PanelStateObserver {
       PostRecalcAndNotify();
     }
   }
-
- private:
   // Calls RecalculateAndNotify after a short delay. This is required to prevent
   // transient states from being emitted.
   void PostRecalcAndNotify() {
@@ -241,6 +254,7 @@ class ActiveStateCalculator : public PanelStateObserver {
   raw_ptr<Host> host_;
   base::ObserverList<Observer> observers_;
   glic::mojom::PanelStateKind panel_state_kind_;
+  base::CallbackListSubscription panel_state_subscription_;
   bool is_active_ = false;
 };
 
@@ -352,17 +366,20 @@ class DebouncerDeduper {
 // events through GlicKeyedService to other components, relies on the assumption
 // that there is exactly 1 WebUI instance. If this assumption is ever violated
 // then many classes will break.
-class GlicWebClientHandler : public mojom::WebClientHandler,
-                             public PanelStateObserver,
-                             public GlicWebClientAccess,
-                             public BrowserAttachObserver,
-                             public ActiveStateCalculator::Observer,
-                             public BrowserIsOpenCalculator::Observer {
+class GlicWebClientHandler
+    : public mojom::WebClientHandler,
+      public GlicWebClientAccess,
+      public BrowserAttachObserver,
+      public ActiveStateCalculator::Observer,
+      public BrowserIsOpenCalculator::Observer,
+      public GlicWebClientResponsivenessMonitor::Delegate {
  public:
   explicit GlicWebClientHandler(
       Host* host,
       content::BrowserContext* browser_context,
-      mojo::PendingReceiver<mojom::WebClientHandler> receiver)
+      mojo::PendingReceiver<mojom::WebClientHandler> receiver,
+      base::OnceClosure disconnect_callback,
+      WebClientStateChangedCallback state_changed_callback)
       : profile_(Profile::FromBrowserContext(browser_context)),
         host_(host),
         glic_service_(
@@ -372,25 +389,46 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
         active_state_calculator_(host),
         browser_is_open_calculator_(profile_, this),
         receiver_(this, std::move(receiver)),
+        disconnect_callback_(std::move(disconnect_callback)),
+        state_changed_callback_(std::move(state_changed_callback)),
         annotation_manager_(
             std::make_unique<GlicAnnotationManager>(glic_service_, host)) {
     VLOG(1) << "Glic [WebClientHandler] Constructor";
     receiver_.set_disconnect_handler(base::BindOnce(
-        &Host::UnsetWebClient, base::Unretained(host_.get()), this));
+        &GlicWebClientHandler::OnDisconnected, base::Unretained(this)));
     active_state_calculator_.AddObserver(this);
   }
 
   ~GlicWebClientHandler() override {
     VLOG(1) << "Glic [WebClientHandler] Destructor";
+    responsiveness_monitor_.reset();
+    SetState(mojom::WebClientState::kUninitialized);
     active_state_calculator_.RemoveObserver(this);
     if (web_client_) {
       Uninstall();
     }
   }
 
+  // GlicWebClientResponsivenessMonitor::Delegate implementation.
+  void CheckResponsive(base::OnceClosure callback) override {
+    if (web_client_) {
+      web_client_->CheckResponsive(std::move(callback));
+    }
+  }
+
   Host& host() { return *host_; }
   GlicSharingManagerInternal& GetSharingManagerInternal() {
     return host().GetSharingManagerInternal();
+  }
+
+  void LogApiRequest(GlicHostApiRequestId request_type_id) {
+    LogApiRequestCount(request_type_id,
+                       mojom::GlicRequestEvent::kRequestReceived);
+    if (!active_state_calculator_.IsActive()) {
+      LogApiRequestCount(
+          request_type_id,
+          mojom::GlicRequestEvent::kRequestReceivedWhileInactive);
+    }
   }
 
   // glic::mojom::WebClientHandler implementation.
@@ -430,13 +468,36 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     glic::NavigateAsync(std::move(params), base::DoNothing());
   }
 
+  void ReportApiRequestCount(int32_t request_type_id,
+                             glic::mojom::GlicRequestEvent event) override {
+    LogApiRequestCount(request_type_id, event);
+  }
+
+  void ReportApiRequestLatency(const std::string& request_type,
+                               base::TimeDelta latency) override {
+    if (request_type.empty()) {
+      return;
+    }
+    base::UmaHistogramTimes(
+        base::StrCat({"Glic.Api.RequestHostLatency.", request_type}), latency);
+  }
+
+  void RecordSparseValue(const std::string& name, int32_t value) override {
+    if (name.empty()) {
+      return;
+    }
+    base::UmaHistogramSparse(name, value);
+  }
+
   void WebClientCreated(
       ::mojo::PendingRemote<glic::mojom::WebClient> web_client,
       WebClientCreatedCallback callback) override {
+    LogApiRequestCount(GlicHostApiRequestId::kWebClientCreated);
     VLOG(1) << "Glic [WebClientHandler] WebClientCreated";
     web_client_.Bind(std::move(web_client));
     web_client_.set_disconnect_handler(base::BindOnce(
-        &Host::UnsetWebClient, base::Unretained(host_.get()), this));
+        &GlicWebClientHandler::OnDisconnected, base::Unretained(this)));
+    SetState(mojom::WebClientState::kWarmed);
 
     page_metadata_manager_ =
         std::make_unique<PageMetadataManager>(profile_, web_client_.get());
@@ -471,6 +532,10 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
         glic::prefs::kGlicFileUploadAllowed,
         base::BindRepeating(&GlicWebClientHandler::OnPrefChanged,
                             base::Unretained(this)));
+    pref_change_registrar_.Add(
+        prefs::kGlicZoomLevel,
+        base::BindRepeating(&GlicWebClientHandler::OnPrefChanged,
+                            base::Unretained(this)));
     web_actuation_pref_subscription_ =
         glic_service_->enabling().RegisterOnUserEnabledActuationOnWebChanged(
             base::BindRepeating(
@@ -479,7 +544,9 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     consent_subscription_ =
         glic_service_->enabling().RegisterOnConsentChanged(base::BindRepeating(
             &GlicWebClientHandler::OnConsentChanged, base::Unretained(this)));
-    host().instance().AddStateObserver(this);
+    panel_state_subscription_ =
+        host().instance().GetPanelState().AddObserver(base::BindRepeating(
+            &GlicWebClientHandler::PanelStateChanged, base::Unretained(this)));
 
     if (base::FeatureList::IsEnabled(
             features::kGlicTabFocusDataDedupDebounce)) {
@@ -531,7 +598,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     auto state = glic::mojom::WebClientInitialState::New();
     PopulateGlobalClientInitialState(state.get(), profile_);
 
-    state->panel_state = host().instance().GetPanelState().Clone();
+    state->panel_state = host().instance().GetPanelState()->Clone();
 
     state->focused_tab_data =
         CreateFocusedTabData(GetSharingManagerInternal().GetFocusedTabData());
@@ -554,13 +621,25 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     std::move(callback).Run(std::move(state));
   }
 
+  mojom::WebClient* web_client() override { return web_client_.get(); }
+  mojom::WebClientState web_client_state() const override { return state_; }
+
   void WebClientInitializeFailed() override {
-    host().WebClientInitializeFailed(this);
+    host().WebClientInitializeFailed();
+    SetState(mojom::WebClientState::kError);
   }
 
   void WebClientInitialized() override {
+    LogApiRequestCount(GlicHostApiRequestId::kWebClientInitialized);
     VLOG(1) << "Glic [WebClientHandler] WebClientInitialized";
-    host().SetWebClient();
+    host().WebClientInitialized();
+    SetState(mojom::WebClientState::kResponsive);
+    responsiveness_monitor_ =
+        std::make_unique<GlicWebClientResponsivenessMonitor>(
+            this, host_->GetGuestMainFrame(),
+            base::BindRepeating(&GlicWebClientHandler::OnResponsivenessChanged,
+                                base::Unretained(this)));
+    responsiveness_monitor_->Start();
     // If chrome://glic is opened in a tab for testing, send a synthetic open
     // signal.
     if (!base::FeatureList::IsEnabled(features::kGlicTabGroups) &&
@@ -568,7 +647,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
       mojom::PanelOpeningDataPtr panel_opening_data =
           mojom::PanelOpeningData::New();
       panel_opening_data->panel_state =
-          host().instance().GetPanelState().Clone();
+          host().instance().GetPanelState()->Clone();
       panel_opening_data->invocation_source =
           mojom::InvocationSource::kUnsupported;
       base::UmaHistogramBoolean("Glic.Host.OpenedInRegularTab", true);
@@ -581,17 +660,10 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     }
   }
 
-  void GetZeroStateSuggestionsAndSubscribe(
-      bool has_active_subscription,
-      mojom::ZeroStateSuggestionsOptionsPtr options,
-      GetZeroStateSuggestionsAndSubscribeCallback callback) override {
-    host().instance_delegate().GetZeroStateSuggestionsAndSubscribe(
-        has_active_subscription, *options, std::move(callback));
-  }
-
   void CreateTab(const ::GURL& url,
                  glic::mojom::CreateTabOptionsPtr create_options,
                  CreateTabCallback callback) override {
+    LogApiRequest(GlicHostApiRequestId::kCreateTab);
     bool open_in_background = create_options->open_in_background;
     std::optional<int32_t> window_id = create_options->window_id;
     if (base::FeatureList::IsEnabled(media::kMediaLinkHelpers)) {
@@ -613,6 +685,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   void ActivateTabWithUrl(const ::GURL& exact_url,
                           glic::mojom::ActivateTabOptionsPtr options,
                           ActivateTabWithUrlCallback callback) override {
+    LogApiRequestCount(GlicHostApiRequestId::kActivateTabWithUrl);
     tabs::TabInterface* exact_match_tab = nullptr;
     tabs::TabInterface* pattern_match_tab = nullptr;
     std::string pattern_str = options ? options->pattern : "";
@@ -666,6 +739,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   }
 
   void OpenGlicSettingsPage(mojom::OpenSettingsOptionsPtr options) override {
+    LogApiRequestCount(GlicHostApiRequestId::kOpenGlicSettingsPage);
     std::string_view metric_suffix;
     switch (options->highlightField) {
       case mojom::SettingsPageField::kOsHotkey:
@@ -690,6 +764,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   }
 
   void OpenPasswordManagerSettingsPage() override {
+    LogApiRequestCount(GlicHostApiRequestId::kOpenPasswordManagerSettingsPage);
     if (!base::FeatureList::IsEnabled(
             features::kGlicOpenPasswordManagerSettingsPageApi)) {
       return;
@@ -697,15 +772,37 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     ::glic::OpenPasswordManagerSettingsPage(profile_);
   }
 
-  void ClosePanel() override { host().ClosePanel(); }
+  void OpenContactInfoSettingsPage() override {
+    LogApiRequestCount(GlicHostApiRequestId::kOpenContactInfoSettingsPage);
+    if (!base::FeatureList::IsEnabled(
+            features::kGlicOpenContactInfoSettingsPageApi)) {
+      return;
+    }
+    ::glic::OpenContactInfoSettingsPage(profile_);
+  }
 
-  void ClosePanelAndShutdown() override { ClosePanel(); }
+  void ClosePanel() override {
+    LogApiRequestCount(GlicHostApiRequestId::kClosePanel);
+    host().ClosePanel();
+  }
 
-  void AttachPanel() override { host().AttachPanel(); }
+  void ClosePanelAndShutdown() override {
+    LogApiRequestCount(GlicHostApiRequestId::kClosePanelAndShutdown);
+    host().ClosePanel();
+  }
 
-  void DetachPanel() override { host().DetachPanel(); }
+  void AttachPanel() override {
+    LogApiRequestCount(GlicHostApiRequestId::kAttachPanel);
+    host().AttachPanel();
+  }
+
+  void DetachPanel() override {
+    LogApiRequestCount(GlicHostApiRequestId::kDetachPanel);
+    host().DetachPanel();
+  }
 
   void ShowProfilePicker() override {
+    LogApiRequestCount(GlicHostApiRequestId::kShowProfilePicker);
     glic::GlicProfileManager::GetInstance()->ShowProfilePicker();
   }
 
@@ -748,9 +845,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
 
     tabs::TabInterface* tab = ftd.focus();
     if (tab) {
-      host()
-          .instance_metrics_backwards_compatibility()
-          .DidRequestContextFromTab(*tab);
+      host().instance_metrics().DidRequestContextFromFocusedTab();
     }
     auto tab_handle = tab ? tab->GetHandle() : tabs::TabHandle::Null();
     GetSharingManagerInternal().GetContextFromTab(
@@ -766,6 +861,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
                          glic::mojom::TabContextOptionsPtr options,
                          GetContextFromTabCallback callback) override {
     // Extra activation gating is done in this function.
+    host().instance_metrics().DidRequestContextFromTab();
     GetSharingManagerInternal().GetContextFromTab(
         tabs::TabHandle(tab_id), *options,
         base::BindOnce(
@@ -847,6 +943,32 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     GetSharingManagerInternal().UnpinAllTabs(trigger);
   }
 
+  void OpenPinnedTabPicker(
+      mojom::OpenPinnedTabPickerOptionsPtr options,
+      mojom::WebClientHandler::OpenPinnedTabPickerCallback callback) override {
+#if BUILDFLAG(IS_ANDROID)
+    if (base::android::device_info::is_desktop()) {
+      std::move(callback).Run();
+      return;
+    }
+
+    content::WebContents* web_contents = host().webui_contents();
+    ui::WindowAndroid* window_android =
+        web_contents ? web_contents->GetTopLevelNativeWindow() : nullptr;
+    if (!window_android) {
+      DUMP_WILL_BE_NOTREACHED();
+      std::move(callback).Run();
+      return;
+    }
+
+    GlicTabPickerBridge::OpenTabPicker(window_android,
+                                       GetSharingManagerInternal().GetWeakPtr(),
+                                       std::move(callback));
+#else
+    std::move(callback).Run();
+#endif
+  }
+
   void CreateActorHandler(
       mojo::PendingReceiver<mojom::ActorHandler> receiver,
       mojo::PendingRemote<mojom::ActorClient> client) override {
@@ -884,6 +1006,28 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
                                                      std::move(client));
   }
 
+  void CreateZeroStateSuggestionsHandler(
+      mojo::PendingReceiver<mojom::ZeroStateSuggestionsHandler> receiver)
+      override {
+    host().instance_delegate().CreateZeroStateSuggestionsHandler(
+        std::move(receiver));
+  }
+
+  void CreateAiOverlayTools(
+      mojo::PendingReceiver<ai_overlay_dialog::mojom::AiOverlayTools> receiver)
+      override {
+#if !BUILDFLAG(IS_ANDROID)
+    ai_overlay_tools_ =
+        CreateAiOverlayToolsForGlic(profile_, std::move(receiver));
+#endif
+  }
+
+  void CreateGeminiEnterpriseHandler(
+      mojo::PendingReceiver<mojom::GeminiEnterpriseHandler> receiver) override {
+    host().instance_delegate().CreateGeminiEnterpriseHandler(
+        std::move(receiver));
+  }
+
   void ActivateTab(int32_t tab_id) override {
     tabs::TabInterface* tab = tabs::TabHandle(tab_id).Get();
     if (!tab) {
@@ -898,12 +1042,9 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     contents->GetDelegate()->ActivateContents(contents);
   }
 
-  void CaptureScreenshot(CaptureScreenshotCallback callback) override {
-    host().CaptureScreenshot(std::move(callback));
-  }
-
   void CaptureRegion(mojo::PendingRemote<mojom::CaptureRegionObserver> observer,
                      mojom::CaptureRegionParamsPtr params) override {
+    LogApiRequest(GlicHostApiRequestId::kSubscribeToCaptureRegion);
 #if !BUILDFLAG(IS_ANDROID)  // NEEDS_ANDROID_IMPL: CaptureRegion (b/494315475)
     std::optional<int32_t> tab_id =
         params ? std::optional<int32_t>(params->tab_id) : std::nullopt;
@@ -970,6 +1111,10 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
 
   void SetMinimumPanelSize(const gfx::Size& size) override {
     host().SetMinimumWidgetSize(size);
+  }
+
+  void EnableDragResize(bool enabled) override {
+    host().SetDragResizeEnabled(enabled);
   }
 
   void SetMicrophonePermissionState(
@@ -1053,6 +1198,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   }
 
   void SetContextAccessIndicator(bool enabled) override {
+    LogApiRequestCount(GlicHostApiRequestId::kSetContextAccessIndicator);
     host().SetContextAccessIndicator(enabled);
   }
 
@@ -1096,6 +1242,12 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
 #else
     result->local_profile_name =
         base::UTF16ToUTF8(entry->GetLocalProfileName());
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+    result->has_avatar_ring =
+        base::FeatureList::IsEnabled(kEnableGlicAiAvatarRing) &&
+        ShouldShowAvatarGradientRing(profile_);
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+
     // TODO(crbug.com/382794680): Determine the correct size.
     gfx::Image icon = entry->GetAvatarIcon(512);
     if (!icon.IsEmpty()) {
@@ -1106,21 +1258,31 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   }
 
   void SyncCookies(SyncCookiesCallback callback) override {
-    glic_service_->GetAuthController().ForceSyncCookies(
-        GlicCookieSyncTrigger::kGlicClient, std::move(callback));
+    if (auto* auth_controller = glic_service_->GetAuthController()) {
+      auth_controller->ForceSyncCookies(GlicCookieSyncTrigger::kGlicClient,
+                                        std::move(callback));
+    } else {
+      std::move(callback).Run(true);
+    }
   }
 
   void ClientErrorDialogStateChanged(
       std::optional<glic::mojom::ClientErrorDialogType> shown_dialog_type)
       override {
     if (shown_dialog_type) {
-      glic_service_->GetAuthController().OnClientError();
+      base::UmaHistogramEnumeration("Glic.Api.Client.ErrorDialogShown",
+                                    *shown_dialog_type);
+      if (auto* auth_controller = glic_service_->GetAuthController()) {
+        auth_controller->OnClientError();
+      }
     }
   }
 
   void ReportClientTransientError(
       mojo_base::mojom::AbslStatusCode status_code) override {
-    glic_service_->GetAuthController().OnClientTransientError(status_code);
+    if (auto* auth_controller = glic_service_->GetAuthController()) {
+      auth_controller->OnClientTransientError(status_code);
+    }
     base::UmaHistogramSparse("Glic.Api.Client.TransientError",
                              static_cast<int>(status_code));
   }
@@ -1230,18 +1392,19 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     host().instance_metrics().OnOptinImpression();
   }
 
-  void OnUserInputSubmitted(mojom::WebClientMode mode) override {
+  void OnUserInputSubmitted(mojom::WebClientMode mode,
+                            mojom::PromptType prompt_type) override {
     if (base::FeatureList::IsEnabled(
             features::kGlicFixTimeToFirstQueryKillSwitch)) {
-      glic_service_->metrics()->OnUserInputSubmitted(mode);
+      glic_service_->metrics()->OnUserInputSubmitted(mode, prompt_type);
     }
     glic_service_->OnUserInputSubmitted(mode);
     host().instance_metrics_backwards_compatibility().OnUserInputSubmitted(
-        mode);
+        mode, prompt_type);
 
     // TODO(crbug.com/462769104): move this to a non-metrics API.
     GetSharingManagerInternal().OnConversationTurnSubmitted();
-    host().instance_delegate().OnUserInputSubmitted(mode);
+    host().instance_delegate().OnUserInputSubmitted(mode, prompt_type);
   }
 
   void OnContextUploadStarted() override {
@@ -1303,6 +1466,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   }
 
   void OpenOsPermissionSettingsMenu(ContentSettingsType type) override {
+    LogApiRequestCount(GlicHostApiRequestId::kOpenOsPermissionSettingsMenu);
     if (type != ContentSettingsType::MEDIASTREAM_MIC &&
         type != ContentSettingsType::GEOLOCATION) {
       // This will terminate the render process.
@@ -1324,6 +1488,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   void SubscribeToPinCandidates(
       mojom::GetPinCandidatesOptionsPtr options,
       mojo::PendingRemote<mojom::PinCandidatesObserver> observer) override {
+    LogApiRequest(GlicHostApiRequestId::kSubscribeToPinCandidates);
     host().pin_candidate_provider().SubscribeToPinCandidates(
         std::move(options), std::move(observer));
   }
@@ -1376,24 +1541,38 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
 
   void PanelWasClosed(base::OnceClosure done) override {
     host().SetInvocationSource(mojom::InvocationSource::kUnsupported);
-    web_client_->NotifyPanelWasClosed(
-        mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(done)));
+    if (web_client_) {
+      web_client_->NotifyPanelWasClosed(
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(done)));
+    } else {
+      std::move(done).Run();
+    }
   }
 
   void StopMicrophone(base::OnceClosure done) override {
-    web_client_->StopMicrophone(std::move(done));
+    if (web_client_) {
+      web_client_->StopMicrophone(std::move(done));
+    } else {
+      std::move(done).Run();
+    }
   }
 
   void ManualResizeChanged(bool resizing) override {
-    web_client_->NotifyManualResizeChanged(resizing);
+    if (web_client_) {
+      web_client_->NotifyManualResizeChanged(resizing);
+    }
   }
 
   void NotifyAdditionalContext(mojom::AdditionalContextPtr context) override {
-    web_client_->NotifyAdditionalContext(std::move(context));
+    if (web_client_) {
+      web_client_->NotifyAdditionalContext(std::move(context));
+    }
   }
 
   void NotifyActorTaskListRowClicked(int32_t task_id) override {
-    web_client_->NotifyActorTaskListRowClicked(task_id);
+    if (web_client_) {
+      web_client_->NotifyActorTaskListRowClicked(task_id);
+    }
   }
 
   // BrowserAttachmentObserver implementation.
@@ -1502,17 +1681,6 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     web_client_->NotifyPinnedTabDataChanged(change.tab_data->Clone());
   }
 
-  void NotifyZeroStateSuggestionsChanged(
-      glic::mojom::ZeroStateSuggestionsV2Ptr suggestions,
-      mojom::ZeroStateSuggestionsOptionsPtr options) override {
-    // Ideally, we should redesign this to avoid zss suggestions being delivered
-    // when there's no client.
-    if (web_client_) {
-      web_client_->NotifyZeroStateSuggestionsChanged(std::move(suggestions),
-                                                     std::move(options));
-    }
-  }
-
   void NotifyActOnWebCapabilityChanged(bool can_act_on_web) {
     web_client_->NotifyActOnWebCapabilityChanged(can_act_on_web);
   }
@@ -1527,6 +1695,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   void SubscribeToTabFavicon(
       int32_t tab_id,
       ::mojo::PendingRemote<mojom::TabFaviconHandler> receiver) override {
+    LogApiRequest(GlicHostApiRequestId::kSubscribeToTabFavicon);
     glic_service_->tab_favicon_observer().SubscribeToTabFavicon(
         tab_id, std::move(receiver));
   }
@@ -1534,6 +1703,12 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   void Invoke(mojom::InvokeOptionsPtr options,
               base::OnceClosure callback) override {
     web_client_->Invoke(std::move(options), std::move(callback));
+  }
+
+  void OnUserInputSubmittedForTesting(  // IN-TEST
+      mojom::WebClientMode mode,
+      mojom::PromptType prompt_type) override {
+    OnUserInputSubmitted(mode, prompt_type);
   }
 
  private:
@@ -1566,7 +1741,7 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     SetAudioDucking(false, base::DoNothing());
     pref_change_registrar_.Reset();
     local_state_pref_change_registrar_.Reset();
-    host().instance().RemoveStateObserver(this);
+    panel_state_subscription_ = {};
     focus_changed_subscription_ = {};
     pinned_tabs_changed_subscription_ = {};
     pinned_tab_data_changed_subscription_ = {};
@@ -1575,9 +1750,32 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     browser_attach_observation_.reset();
   }
 
-  void WebClientDisconnected() {
-    VLOG(1) << "Glic [WebClientHandler] WebClientDisconnected";
-    host().UnsetWebClient(this);
+  void SetState(mojom::WebClientState new_state) {
+    if (state_ == new_state || state_ == mojom::WebClientState::kError) {
+      return;
+    }
+    state_ = new_state;
+    // Error state is terminal.
+    if (state_ == mojom::WebClientState::kError) {
+      if (web_client_) {
+        Uninstall();
+      }
+    }
+    if (state_changed_callback_) {
+      state_changed_callback_.Run(state_);
+    }
+    if (state_ == mojom::WebClientState::kError) {
+      if (disconnect_callback_) {
+        std::move(disconnect_callback_).Run();
+      }
+    }
+  }
+
+  void OnResponsivenessChanged(mojom::WebClientState state) { SetState(state); }
+
+  void OnDisconnected() {
+    VLOG(1) << "Glic [WebClientHandler] OnDisconnected";
+    SetState(mojom::WebClientState::kError);
   }
 
   void OnUserEnabledActuationOnWebChanged() {
@@ -1613,6 +1811,8 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
     } else if (pref_name == glic::prefs::kGlicFileUploadAllowed) {
       web_client_->NotifyFileUploadStateChanged(
           glic::prefs::GetFileUploadAllowedCapability(profile_->GetPrefs()));
+    } else if (pref_name == prefs::kGlicZoomLevel) {
+      web_client_->NotifyZoomLevelChanged(GetZoomFactor(pref_service_));
     } else {
       DCHECK(false) << "Unknown Glic permission pref changed: " << pref_name;
     }
@@ -1646,7 +1846,9 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   }
 
   void NotifyInstanceActivationChanged(bool is_active) override {
-    web_client_->NotifyInstanceActivationChanged(is_active);
+    if (web_client_) {
+      web_client_->NotifyInstanceActivationChanged(is_active);
+    }
   }
 
   void MaybeNotifyFocusedTabChanged(
@@ -1682,8 +1884,13 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   base::CallbackListSubscription act_on_web_capability_changed_subscription_;
   base::CallbackListSubscription web_actuation_pref_subscription_;
   base::CallbackListSubscription consent_subscription_;
+  base::CallbackListSubscription panel_state_subscription_;
   mojo::Receiver<mojom::WebClientHandler> receiver_;
   mojo::Remote<glic::mojom::WebClient> web_client_;
+  base::OnceClosure disconnect_callback_;
+  WebClientStateChangedCallback state_changed_callback_;
+  mojom::WebClientState state_ = mojom::WebClientState::kUninitialized;
+  std::unique_ptr<GlicWebClientResponsivenessMonitor> responsiveness_monitor_;
   std::unique_ptr<BrowserAttachObservation> browser_attach_observation_;
   const std::unique_ptr<GlicAnnotationManager> annotation_manager_;
   std::unique_ptr<system_permission_settings::ScopedObservation>
@@ -1692,14 +1899,20 @@ class GlicWebClientHandler : public mojom::WebClientHandler,
   std::unique_ptr<DebouncerDeduper> debouncer_deduper_;
   std::unique_ptr<PageMetadataManager> page_metadata_manager_;
   bool floating_panel_can_attach_ = false;
+#if !BUILDFLAG(IS_ANDROID)
+  std::unique_ptr<GlicToolsHolder> ai_overlay_tools_;
+#endif
 };
 
 std::unique_ptr<GlicWebClientAccess> MakeGlicWebClient(
     Host* host,
     content::BrowserContext* browser_context,
-    mojo::PendingReceiver<glic::mojom::WebClientHandler> receiver) {
-  return std::make_unique<GlicWebClientHandler>(host, browser_context,
-                                                std::move(receiver));
+    mojo::PendingReceiver<glic::mojom::WebClientHandler> receiver,
+    base::OnceClosure disconnect_callback,
+    WebClientStateChangedCallback state_changed_callback) {
+  return std::make_unique<GlicWebClientHandler>(
+      host, browser_context, std::move(receiver),
+      std::move(disconnect_callback), std::move(state_changed_callback));
 }
 
 }  // namespace glic

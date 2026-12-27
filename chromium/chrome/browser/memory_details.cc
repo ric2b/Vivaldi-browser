@@ -5,12 +5,13 @@
 #include "chrome/browser/memory_details.h"
 
 #include <algorithm>
+#include <ranges>
 #include <set>
 #include <vector>
 
-#include "base/containers/adapters.h"
 #include "base/file_version_info.h"
 #include "base/functional/bind.h"
+#include "base/process/process.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
@@ -32,6 +33,7 @@
 #include "content/public/common/bindings_policy.h"
 #include "content/public/common/child_process_id.h"
 #include "content/public/common/content_constants.h"
+#include "content/public/common/process_type.h"
 #include "content/public/common/zygote/zygote_buildflags.h"
 #include "extensions/buildflags/buildflags.h"
 #include "services/resource_coordinator/public/cpp/memory_instrumentation/global_memory_dump.h"
@@ -197,11 +199,14 @@ void MemoryDetails::StartFetch() {
   // the process is being launched, so we skip it.
   for (BrowserChildProcessHostIterator iter; !iter.Done(); ++iter) {
     ProcessMemoryInformation info;
-    if (!iter.GetData().GetProcess().IsValid())
+    const base::Process& process = iter.GetProcess();
+    if (!process.IsValid()) {
       continue;
-    info.pid = iter.GetData().GetProcess().Pid();
-    if (!info.pid)
+    }
+    info.pid = process.Pid();
+    if (!info.pid) {
       continue;
+    }
 
     info.process_type = iter.GetData().process_type;
     info.renderer_type = ProcessMemoryInformation::RENDERER_UNKNOWN;
@@ -227,7 +232,7 @@ std::string MemoryDetails::ToLogString(bool include_tab_title) {
   std::sort(processes.begin(), processes.end());
   // Print from high to low.
   for (const ProcessMemoryInformation& process_info :
-       base::Reversed(processes)) {
+       std::views::reverse(processes)) {
     log += ProcessMemoryInformation::GetFullTypeNameInEnglish(
         process_info.process_type, process_info.renderer_type);
     // The title of a renderer may contain PII.

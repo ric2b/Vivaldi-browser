@@ -22,54 +22,60 @@ namespace Eigen {
 //       gamma_tilde_k ~ lambda * sqrt(k) * epsilon,
 //     holding with probability >= 1 - 2*exp(-lambda^2/2) per inner product.
 //
-// Two overloads are provided:
+// The bound is absolute rather than relative on purpose: || |A|*|B| ||_F /
+// ||A*B||_F is unbounded, so no multiple of epsilon bounds the relative error
+// of a product whose result cancels. Random operands do reach that regime — for
+// A = m1*m1^T, B = m2, the result vanishes as m1^T*m2 does.
 //
-// 1. product_tolerance<Scalar>(inner_dim, ...) — RELATIVE tolerance for use
-//    with isApprox(). Assumes random matrices in [-1,1], where sign
-//    cancellation gives || |A|*|B| ||_F / ||A*B||_F ~ (3/4)*sqrt(k).
-//    Combined: tol ~ lambda * num_products * k * epsilon.
-//
-// 2. product_error_bound(A, B, ...) — ABSOLUTE error bound for arbitrary
-//    matrices. Computes || |A|*|B| ||_F directly.
-//    Bound: lambda * sqrt(k) * epsilon * num_products * || |A|*|B| ||_F.
-//
-// Parameters common to both:
+// Parameters:
 //   num_products: number of independent products contributing error (default 1).
 //                 Use 2 when comparing two different evaluations of A*B.
 //   lambda:       probability parameter; P(lambda) = 1 - 2*exp(-lambda^2/2).
 //                 lambda=5 gives P > 0.9999 per inner product.
 
-// Overload 1: Relative tolerance for random [-1,1] matrices.
-template <typename Scalar>
-typename NumTraits<Scalar>::Real product_tolerance(Index inner_dim, int num_products = 1, double lambda = 5) {
-  using Real = typename NumTraits<Scalar>::Real;
-  const Real lambda_real(lambda);
-  return lambda_real * Real(num_products) * Real(inner_dim) * NumTraits<Scalar>::epsilon();
-}
-
-// Overload 2: Absolute error bound for arbitrary matrices.
-// Returns lambda * sqrt(k) * epsilon * num_products * || |A|*|B| ||_F.
+// Returns lambda * sqrt(k) * epsilon * num_products * || |A|*|B| ||_F, with epsilon that of the
+// operand scalar but the value kept in double: narrowed to half, a triple-product bound already
+// overflows at k = 100 for all-one operands.
+//
+// || |A|*|B| ||_F is accumulated in double with an explicit loop rather than formed as
+// (A.cwiseAbs() * B.cwiseAbs()).norm(): a bound built with the product implementation would inherit
+// that implementation's defects, and one that overflowed to infinity would admit any result at all.
 template <typename DerivedA, typename DerivedB>
-typename NumTraits<typename DerivedA::Scalar>::Real product_error_bound(const MatrixBase<DerivedA>& A,
-                                                                        const MatrixBase<DerivedB>& B,
-                                                                        int num_products = 1, double lambda = 5) {
+double product_error_bound(const MatrixBase<DerivedA>& A, const MatrixBase<DerivedB>& B, int num_products = 1,
+                           double lambda = 5) {
   using Scalar = typename DerivedA::Scalar;
-  using Real = typename NumTraits<Scalar>::Real;
-  Index k = A.cols();
-  Real abs_prod_norm = (A.cwiseAbs() * B.cwiseAbs()).norm();
-  const Real lambda_real(lambda);
-  return lambda_real * numext::sqrt(Real(k)) * NumTraits<Scalar>::epsilon() * Real(num_products) * abs_prod_norm;
+  const Index k = A.cols();
+  double squared_norm = 0.0;
+  for (Index i = 0; i < A.rows(); ++i)
+    for (Index j = 0; j < B.cols(); ++j) {
+      double sum = 0.0;
+      for (Index l = 0; l < k; ++l)
+        sum += static_cast<double>(numext::abs(A.coeff(i, l))) * static_cast<double>(numext::abs(B.coeff(l, j)));
+      squared_norm += sum * sum;
+    }
+  return lambda * numext::sqrt(double(k)) * static_cast<double>(NumTraits<Scalar>::epsilon()) * double(num_products) *
+         numext::sqrt(squared_norm);
 }
 
 // Verify that two computations of A*B agree within the Higham-Mary bound.
 // Returns true if ||actual - expected||_F <= product_error_bound(A, B, ...).
+//
+// The error norm is accumulated in double like the bound, so that it overflows only when the
+// difference itself does. A non-finite error or bound fails: inf <= inf would otherwise accept
+// an overflowed result.
 template <typename D1, typename D2, typename DA, typename DB>
 inline bool verifyProduct(const MatrixBase<D1>& actual, const MatrixBase<D2>& expected, const MatrixBase<DA>& A,
                           const MatrixBase<DB>& B, int num_products = 2, double lambda = 5) {
-  using Real = typename NumTraits<typename DA::Scalar>::Real;
-  Real bound = product_error_bound(A, B, num_products, lambda);
-  Real error = (actual - expected).norm();
-  if (error > bound) {
+  const double bound = product_error_bound(A, B, num_products, lambda);
+  const typename D1::PlainObject diff = actual - expected;
+  double squared_error = 0.0;
+  for (Index j = 0; j < diff.cols(); ++j)
+    for (Index i = 0; i < diff.rows(); ++i) {
+      const double d = static_cast<double>(numext::abs(diff.coeff(i, j)));
+      squared_error += d * d;
+    }
+  const double error = numext::sqrt(squared_error);
+  if (!((numext::isfinite)(bound) && error <= bound)) {
     std::cerr << "Product verification failed: error " << error << " exceeds bound " << bound << std::endl;
     return false;
   }

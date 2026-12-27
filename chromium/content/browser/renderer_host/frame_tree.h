@@ -9,6 +9,7 @@
 
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -52,6 +53,7 @@ class RenderViewHostDelegate;
 class RenderViewHostImpl;
 class RenderFrameHostManager;
 class RenderWidgetHostDelegate;
+class RenderWidgetHostImpl;
 class SiteInstance;
 class SiteInstanceGroup;
 
@@ -214,6 +216,21 @@ class CONTENT_EXPORT FrameTree {
     // Returns the PrerenderHostId hosting this FrameTree. Returns an invalid ID
     // when this FrameTree is not being prerendered.
     virtual PrerenderHostId GetPrerenderHostId() = 0;
+
+    // If this FrameTree is hosted by a privileged WebContents (see //chrome's
+    // PrivilegedWebContents), returns that WebContents' immutable feature id;
+    // otherwise returns nullopt. Used to mark every frame the privileged
+    // WebContents hosts with a privileged EmbedderIsolationInfo, which keeps it
+    // isolated from ordinary web content. Delegates for inner frame trees
+    // (fenced frames, guests) may return nullopt here; those frames instead
+    // inherit the privileged bit from their outer document.
+    virtual std::optional<int64_t> GetPrivilegedContentsFeatureId();
+
+    // Returns true if this FrameTree is hosted by a WebContents that disallows
+    // service worker control of the pages it hosts (see
+    // WebContents::PrivilegedParams). Used to skip the service worker for the
+    // main resource of navigations in such a WebContents.
+    virtual bool DoesWebContentsDisallowServiceWorkerControl();
   };
 
   // Type of FrameTree instance.
@@ -285,7 +302,7 @@ class CONTENT_EXPORT FrameTree {
 
   bool is_primary() const { return type_ == Type::kPrimary; }
   bool is_prerendering() const { return type_ == Type::kPrerender; }
-  bool is_fenced_frame() const { return type_ == Type::kFencedFrame; }
+  bool is_fenced_frame() const { return false; }
   bool is_guest() const { return type_ == Type::kGuest; }
 
   Delegate* delegate() { return delegate_; }
@@ -395,6 +412,7 @@ class CONTENT_EXPORT FrameTree {
       const blink::LocalFrameToken& frame_token,
       const base::UnguessableToken& devtools_frame_token,
       const blink::DocumentToken& document_token,
+      const blink::InitiatorStateToken& initiator_state_token,
       const blink::FramePolicy& frame_policy,
       const blink::mojom::FrameOwnerProperties& frame_owner_properties,
       bool was_discarded,
@@ -567,6 +585,14 @@ class CONTENT_EXPORT FrameTree {
   // Another page accessed the initial empty main document, which means it
   // is no longer safe to display a pending URL without risking a URL spoof.
   void DidAccessInitialMainDocument();
+
+  // Called when Viz reports that `widget` activated a CompositorFrame with
+  // visually non-empty content. If `widget` is still the main frame's widget
+  // and the tab is still an unmodified blank tab, this is treated as an access
+  // to the initial empty document, since a compromised renderer can draw
+  // without ever sending the DidAccessInitialMainDocument IPC.
+  // See https://crbug.com/40055319.
+  void OnFirstVisuallyNonEmptyCompositorFrame(RenderWidgetHostImpl* widget);
 
   bool has_accessed_initial_main_document() const {
     return has_accessed_initial_main_document_;

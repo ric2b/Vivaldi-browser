@@ -32,9 +32,8 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/uuid.h"
 #include "build/build_config.h"
-#include "components/autofill/core/browser/autofill_type.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_component.h"
-#include "components/autofill/core/browser/data_model/data_model_utils.h"
+#include "components/autofill/core/browser/data_model/data_model_util.h"
 #include "components/autofill/core/browser/data_model/form_group.h"
 #include "components/autofill/core/browser/data_model/payments/payments_metadata.h"
 #include "components/autofill/core/browser/data_quality/autofill_data_util.h"
@@ -119,7 +118,7 @@ std::u16string NetworkForFill(const std::string& network) {
 std::u16string GetLastFourDigits(std::u16string_view number) {
   static constexpr size_t kNumLastDigits = 4;
 
-  std::u16string stripped = StripCardNumberSeparators(number);
+  std::u16string stripped = StripSeparatorsAndNormalizeDigits(number);
   if (stripped.size() <= kNumLastDigits) {
     return stripped;
   }
@@ -336,7 +335,7 @@ int CreditCard::IconResourceId(Suggestion::Icon icon) {
     case Suggestion::Icon::kAccount:
     case Suggestion::Icon::kCardGenericSpark:
     case Suggestion::Icon::kCardGenericVector:
-    case Suggestion::Icon::kClear:
+    case Suggestion::Icon::kClose:
     case Suggestion::Icon::kCode:
     case Suggestion::Icon::kDelete:
     case Suggestion::Icon::kDevice:
@@ -365,8 +364,10 @@ int CreditCard::IconResourceId(Suggestion::Icon icon) {
     case Suggestion::Icon::kLocationSpark:
     case Suggestion::Icon::kLoyalty:
     case Suggestion::Icon::kMagic:
+    case Suggestion::Icon::kMailAsterisk:
     case Suggestion::Icon::kNoIcon:
     case Suggestion::Icon::kOfferTag:
+    case Suggestion::Icon::kOpenInNew:
     case Suggestion::Icon::kOrder:
     case Suggestion::Icon::kOrderSpark:
     case Suggestion::Icon::kPassport:
@@ -623,12 +624,13 @@ void CreditCard::GetMatchingTypes(std::u16string_view text,
   FormGroup::GetMatchingTypes(text, app_locale, matching_types);
 
   std::u16string card_number = GetInfo(CREDIT_CARD_NUMBER, app_locale);
-  if (!card_number.empty()) {
+  if (!card_number.empty() && IsValidCreditCardNumber(text)) {
     // We only have the last four digits for masked cards, so match against
     // that if |this| is a masked card.
-    bool numbers_match = record_type_ == RecordType::kMaskedServerCard
-                             ? GetLastFourDigits(text) == LastFourDigits()
-                             : StripCardNumberSeparators(text) == card_number;
+    bool numbers_match =
+        record_type_ == RecordType::kMaskedServerCard
+            ? GetLastFourDigits(text) == LastFourDigits()
+            : StripSeparatorsAndNormalizeDigits(text) == card_number;
     if (numbers_match) {
       matching_types->insert(CREDIT_CARD_NUMBER);
     }
@@ -904,8 +906,8 @@ bool CreditCard::HasSameNumberAs(const CreditCard& other) const {
     return LastFourDigits() == other.LastFourDigits();
   }
 
-  return StripCardNumberSeparators(number_) ==
-         StripCardNumberSeparators(other.number_);
+  return StripSeparatorsAndNormalizeDigits(number_) ==
+         StripSeparatorsAndNormalizeDigits(other.number_);
 }
 
 bool CreditCard::HasSameExpirationDateAs(const CreditCard& other) const {
@@ -1194,34 +1196,32 @@ FieldTypeSet CreditCard::GetSupportedTypes() const {
   return supported_types;
 }
 
-std::u16string CreditCard::GetInfo(const AutofillType& autofill_type,
+std::u16string CreditCard::GetInfo(FieldType type,
                                    std::string_view app_locale) const {
-  const FieldType type = autofill_type.GetCreditCardType();
   if (type == CREDIT_CARD_NUMBER) {
     // Web pages should never actually be filled by a masked server card,
     // but this function is used at the preview stage.
     if (record_type() == RecordType::kMaskedServerCard) {
       return NetworkAndLastFourDigits();
     }
-    return StripCardNumberSeparators(number_);
+    return StripSeparatorsAndNormalizeDigits(number_);
   }
   return GetRawInfo(type);
 }
 
-bool CreditCard::SetInfoWithVerificationStatus(const AutofillType& type,
+bool CreditCard::SetInfoWithVerificationStatus(FieldType type,
                                                std::u16string_view value,
                                                std::string_view app_locale,
                                                VerificationStatus status) {
-  const FieldType storable_type = type.GetCreditCardType();
-  if (storable_type == CREDIT_CARD_EXP_MONTH) {
+  if (type == CREDIT_CARD_EXP_MONTH) {
     return SetExpirationMonthFromString(value, app_locale);
   }
 
-  if (storable_type == CREDIT_CARD_NUMBER) {
-    SetRawInfoWithVerificationStatus(storable_type,
-                                     StripCardNumberSeparators(value), status);
+  if (type == CREDIT_CARD_NUMBER) {
+    SetRawInfoWithVerificationStatus(
+        type, StripSeparatorsAndNormalizeDigits(value), status);
   } else {
-    SetRawInfoWithVerificationStatus(storable_type, value, status);
+    SetRawInfoWithVerificationStatus(type, value, status);
   }
   return true;
 }
@@ -1255,7 +1255,7 @@ void CreditCard::SetNumber(std::u16string number) {
   // Set the type based on the card number, but only for full numbers, not
   // when we have masked cards from the server (last 4 digits).
   if (record_type_ != RecordType::kMaskedServerCard) {
-    network_ = GetCardNetwork(StripCardNumberSeparators(number_));
+    network_ = GetCardNetwork(StripSeparatorsAndNormalizeDigits(number_));
   }
 }
 

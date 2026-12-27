@@ -72,7 +72,7 @@ const UIStrings = {
   /**
    * @description Empty buffer hint text content in the animation timeline of the Animations panel that explains the panel.
    */
-  animationDescription: 'On this page you can inspect and modify animations.',
+  animationDescription: 'On this page you can inspect and modify animations',
   /**
    * @description Tooltip text that appears when hovering over largeicon replay animation button in the animation timeline of the Animations panel.
    */
@@ -1181,7 +1181,7 @@ export class AnimationTimeline extends UI.Widget.VBox implements
   }
 }
 
-export const GlobalPlaybackRates = [1, 0.25, 0.1];
+export const GlobalPlaybackRates: number[] = [1, 0.25, 0.1];
 
 const enum ControlState {
   PLAY = 'play-outline',
@@ -1199,6 +1199,7 @@ export class NodeUI {
   constructor(_animationEffect: SDK.AnimationModel.AnimationEffect) {
     this.element = document.createElement('div');
     this.element.classList.add('animation-node-row');
+    this.element.setAttribute('jslog', `${VisualLogging.tableRow('animation-node-row')}`);
     this.#description = this.element.createChild('div', 'animation-node-description');
     this.#description.setAttribute('jslog', `${VisualLogging.tableCell('description').track({resize: true})}`);
     this.#timelineElement = this.element.createChild('div', 'animation-node-timeline');
@@ -1211,6 +1212,8 @@ export class NodeUI {
       UI.UIUtils.createTextChild(this.#description, '<node>');
       return;
     }
+    this.element.setAttribute('data-backend-node-id', String(node.backendNodeId()));
+    this.element.setAttribute('data-target-id', node.domModel().target().id());
     this.#node = node;
     this.nodeChanged();
     const link = PanelsCommon.DOMLinkifier.Linkifier.instance().linkify(node, {

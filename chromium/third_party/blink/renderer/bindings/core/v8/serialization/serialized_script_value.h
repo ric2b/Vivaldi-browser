@@ -73,7 +73,7 @@ class Transferables;
 class UnpackedSerializedScriptValue;
 class WebBlobInfo;
 
-typedef HashMap<String, scoped_refptr<BlobDataHandle>> BlobDataHandleMap;
+typedef Vector<scoped_refptr<BlobDataHandle>> BlobDataHandleArray;
 typedef Vector<mojo::ScopedHandle> MojoScopedHandleArray;
 typedef Vector<WebBlobInfo> WebBlobInfoArray;
 typedef HeapVector<Member<DOMSharedArrayBuffer>> SharedArrayBufferArray;
@@ -105,6 +105,8 @@ class CORE_EXPORT SerializedScriptValue
 
   using ArrayBufferContentsArray = Vector<ArrayBufferContents, 1>;
   using SharedArrayBufferContentsArray = Vector<ArrayBufferContents, 1>;
+  using SharedImmutableArrayBufferContentsArray =
+      Vector<ArrayBufferContents, 1>;
   using ImageBitmapContentsArray = Vector<scoped_refptr<StaticBitmapImage>, 1>;
   using ElementImageContentsArray = Vector<CanvasChildPaintRecord, 1>;
   using TransferredWasmModulesArray = Vector<v8::CompiledWasmModule>;
@@ -256,8 +258,6 @@ class CORE_EXPORT SerializedScriptValue
                                    Transferables&,
                                    ExceptionState&);
 
-  static ArrayBufferArray ExtractNonSharedArrayBuffers(Transferables&);
-
   // Helper function which pulls ArrayBufferContents out of an ArrayBufferArray
   // and neuters the ArrayBufferArray.  Returns nullptr if there is an
   // exception.
@@ -298,7 +298,17 @@ class CORE_EXPORT SerializedScriptValue
   SharedArrayBufferContentsArray& SharedArrayBuffersContents() {
     return shared_array_buffers_contents_;
   }
-  BlobDataHandleMap& BlobDataHandles() { return blob_data_handles_; }
+  SharedImmutableArrayBufferContentsArray&
+  SharedImmutableArrayBuffersContents() {
+    return shared_immutable_array_buffers_contents_;
+  }
+  void MoveSharedImmutableBackingStores(
+      decltype(std::declval<v8::ValueSerializer>()
+                   .ReleaseSharedImmutableBackingStores()) backing_stores);
+  decltype(std::declval<v8::ValueSerializer>()
+               .ReleaseSharedImmutableBackingStores())
+  ReleaseSharedImmutableBackingStores() const;
+  BlobDataHandleArray& BlobDataHandles() { return blob_data_handles_; }
   FileSystemAccessTokensArray& FileSystemAccessTokens() {
     return file_system_access_tokens_;
   }
@@ -324,6 +334,22 @@ class CORE_EXPORT SerializedScriptValue
   const v8::SharedValueConveyor* MaybeGetSharedValueConveyor() const;
 
   bool IsLockedToAgentCluster() const;
+
+  enum class OriginCheckRequirement {
+    // No additional origin check is required.
+    kNone,
+
+    // The origins of the contexts must match, except that a related audio
+    // worklet is acceptable (for WebAssembly modules, which are subject to
+    // a Chromium-specific restriction).
+    kAllowRelatedAudioWorklet,
+
+    // The origins of the sender and receiver contexts must match.
+    kStrict,
+  };
+
+  // Returns the origin check required to receive this value.
+  OriginCheckRequirement GetOriginCheckRequirement() const;
 
   // Returns true after serializing script values that remote origins cannot
   // access.
@@ -449,9 +475,11 @@ class CORE_EXPORT SerializedScriptValue
 
   // These do not have one-use transferred contents, like the above.
   TransferredWasmModulesArray wasm_modules_;
-  BlobDataHandleMap blob_data_handles_;
+  BlobDataHandleArray blob_data_handles_;
   MojoScopedHandleArray mojo_handles_;
   SharedArrayBufferContentsArray shared_array_buffers_contents_;
+  SharedImmutableArrayBufferContentsArray
+      shared_immutable_array_buffers_contents_;
   FileSystemAccessTokensArray file_system_access_tokens_;
   HashMap<const void* const*, std::unique_ptr<Attachment>> attachments_;
 

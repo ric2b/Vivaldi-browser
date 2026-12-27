@@ -67,9 +67,10 @@ DelegatedFrameHost::DelegatedFrameHost(const viz::FrameSinkId& frame_sink_id,
   CHECK(host_frame_sink_manager_);
   frame_evictor_->SetVisible(client_->DelegatedFrameHostIsVisible());
 
-  stale_content_layer_ = std::make_unique<ui::LayerSolidColor>();
+  stale_content_layer_ = std::make_unique<ui::LayerWithExternalTexture>();
+  stale_content_layer_->SetName("DelegatedFrameHost:StaleContent");
   stale_content_layer_->SetVisible(false);
-  stale_content_layer_->SetColor(SkColors::kTransparent);
+  stale_content_layer_->SetFillsBoundsOpaquely(false);
 }
 
 DelegatedFrameHost::~DelegatedFrameHost() {
@@ -110,8 +111,8 @@ void DelegatedFrameHost::WasShown(
                cc::DeadlinePolicy::UseDefaultDeadline());
 
   // Remove stale content that might be displayed.
-  if (stale_content_layer_->HasExternalContent()) {
-    stale_content_layer_->SetShowSolidColorContent();
+  if (stale_content_layer_->HasTransferableResource()) {
+    stale_content_layer_->ClearTexture();
     stale_content_layer_->SetVisible(false);
   }
 }
@@ -281,19 +282,19 @@ bool DelegatedFrameHost::CanCopyFromCompositingSurface() const {
 
 bool DelegatedFrameHost::HasPrimarySurface() const {
   const viz::SurfaceId* primary_surface_id =
-      client_->DelegatedFrameHostGetLayer()->GetSurfaceId();
+      client_->GetDelegatedFrameHostLayer()->GetSurfaceId();
   return primary_surface_id && primary_surface_id->is_valid();
 }
 
 bool DelegatedFrameHost::HasFallbackSurface() const {
   const viz::SurfaceId* fallback_surface_id =
-      client_->DelegatedFrameHostGetLayer()->GetOldestAcceptableFallback();
+      client_->GetDelegatedFrameHostLayer()->GetOldestAcceptableFallback();
   return fallback_surface_id && fallback_surface_id->is_valid();
 }
 
 viz::SurfaceId DelegatedFrameHost::GetFallbackSurfaceIdForTesting() const {
   const viz::SurfaceId* fallback_surface_id =
-      client_->DelegatedFrameHostGetLayer()->GetOldestAcceptableFallback();
+      client_->GetDelegatedFrameHostLayer()->GetOldestAcceptableFallback();
   return fallback_surface_id ? *fallback_surface_id : viz::SurfaceId();
 }
 
@@ -306,7 +307,7 @@ void DelegatedFrameHost::EmbedSurface(
                deadline_policy.ToString());
 
   const viz::SurfaceId* primary_surface_id =
-      client_->DelegatedFrameHostGetLayer()->GetSurfaceId();
+      client_->GetDelegatedFrameHostLayer()->GetSurfaceId();
 
   local_surface_id_ = new_local_surface_id;
   surface_dip_size_ = new_dip_size;
@@ -335,7 +336,7 @@ void DelegatedFrameHost::EmbedSurface(
     // crbug.com/1218238.
     if (!current_frame_size_in_dip_.IsEmpty() &&
         surface_dip_size_ != current_frame_size_in_dip_) {
-      client_->DelegatedFrameHostGetLayer()->SetOldestAcceptableFallback(
+      client_->GetDelegatedFrameHostLayer()->SetOldestAcceptableFallback(
           new_primary_surface_id);
 
       // Invalidates `bfcache_fallback_` as resize-while-hidden has given us the
@@ -358,7 +359,7 @@ void DelegatedFrameHost::EmbedSurface(
     // Inform Viz to show the primary surface with new ID asap; if the new
     // surface isn't ready, use the fallback.
     deadline_policy = cc::DeadlinePolicy::UseSpecifiedDeadline(0u);
-    client_->DelegatedFrameHostGetLayer()->SetOldestAcceptableFallback(
+    client_->GetDelegatedFrameHostLayer()->SetOldestAcceptableFallback(
         viz::SurfaceId(frame_sink_id_, bfcache_fallback_));
     bfcache_fallback_ =
         viz::ParentLocalSurfaceIdAllocator::InvalidLocalSurfaceId();
@@ -387,9 +388,10 @@ void DelegatedFrameHost::EmbedSurface(
           cc::DeadlinePolicy::UseSpecifiedDeadline(*force_specified_deadline_);
     }
     current_frame_size_in_dip_ = surface_dip_size_;
-    client_->DelegatedFrameHostGetLayer()->SetShowSurface(
-        new_primary_surface_id, current_frame_size_in_dip_,
-        SkColor4f::FromColor(GetGutterColor()), deadline_policy,
+    client_->GetDelegatedFrameHostLayer()->SetFallbackBackgroundColor(
+        SkColor4f::FromColor(GetGutterColor()));
+    client_->GetDelegatedFrameHostLayer()->SetShowSurface(
+        new_primary_surface_id, current_frame_size_in_dip_, deadline_policy,
         false /* stretch_content_to_fill_bounds */);
     if (compositor_)
       compositor_->OnChildResizing();
@@ -423,19 +425,19 @@ void DelegatedFrameHost::OnFrameTokenChanged(uint32_t frame_token,
 // a previous Navigation.
 void DelegatedFrameHost::ClearFallbackSurfaceForCommitPending() {
   const viz::SurfaceId* fallback_surface_id =
-      client_->DelegatedFrameHostGetLayer()->GetOldestAcceptableFallback();
+      client_->GetDelegatedFrameHostLayer()->GetOldestAcceptableFallback();
 
   // CommitPending failed, and Navigation never completed. Evict our surfaces.
   if (fallback_surface_id && fallback_surface_id->is_valid()) {
     EvictDelegatedFrame(frame_evictor_->CollectSurfaceIdsForEviction());
-    client_->DelegatedFrameHostGetLayer()->SetOldestAcceptableFallback(
+    client_->GetDelegatedFrameHostLayer()->SetOldestAcceptableFallback(
         viz::SurfaceId());
   }
 }
 
 void DelegatedFrameHost::ResetFallbackToFirstNavigationSurface() {
   const viz::SurfaceId* fallback_surface_id =
-      client_->DelegatedFrameHostGetLayer()->GetOldestAcceptableFallback();
+      client_->GetDelegatedFrameHostLayer()->GetOldestAcceptableFallback();
 
   // Don't update the fallback if it's already newer than the first id after
   // navigation.
@@ -455,7 +457,7 @@ void DelegatedFrameHost::ResetFallbackToFirstNavigationSurface() {
     EvictDelegatedFrame(frame_evictor_->CollectSurfaceIdsForEviction());
   }
 
-  client_->DelegatedFrameHostGetLayer()->SetOldestAcceptableFallback(
+  client_->GetDelegatedFrameHostLayer()->SetOldestAcceptableFallback(
       first_local_surface_id_after_navigation_.is_valid()
           ? viz::SurfaceId(frame_sink_id_,
                            first_local_surface_id_after_navigation_)
@@ -481,7 +483,7 @@ void DelegatedFrameHost::EvictDelegatedFrame(
   // white screens from being displayed during various animations such as the
   // CrOS overview mode.
   if (client_->ShouldShowStaleContentOnEviction() &&
-      !stale_content_layer_->HasExternalContent()) {
+      !stale_content_layer_->HasTransferableResource()) {
     SetFrameEvictionStateAndNotifyObservers(
         FrameEvictionState::kPendingEvictionRequests);
     auto callback =
@@ -512,6 +514,10 @@ viz::SurfaceId DelegatedFrameHost::GetPreNavigationSurfaceId() const {
   return viz::SurfaceId(frame_sink_id_, pre_navigation_local_surface_id_);
 }
 
+void DelegatedFrameHost::OptOutFrameEviction() {
+  frame_evictor_->OptOutFrameEviction();
+}
+
 void DelegatedFrameHost::DidCopyStaleContent(
     std::unique_ptr<viz::CopyOutputResult> result) {
   // host may have become visible by the time the request to capture surface is
@@ -539,12 +545,13 @@ void DelegatedFrameHost::DidCopyStaleContent(
   viz::ReleaseCallback release_callback = result->TakeSharedImageOwnership();
   CHECK(release_callback);
 
-  if (stale_content_layer_->parent() != client_->DelegatedFrameHostGetLayer())
-    client_->DelegatedFrameHostGetLayer()->Add(stale_content_layer_.get());
+  if (stale_content_layer_->parent() != client_->GetDelegatedFrameHostLayer()) {
+    client_->GetDelegatedFrameHostLayer()->Add(stale_content_layer_.get());
+  }
 
 // TODO(crbug.com/40812011): This DCHECK occasionally gets hit on Chrome OS.
 #if !BUILDFLAG(IS_CHROMEOS)
-  CHECK(!stale_content_layer_->HasExternalContent());
+  CHECK(!stale_content_layer_->HasTransferableResource());
 #endif
   stale_content_layer_->SetVisible(true);
   stale_content_layer_->SetBounds(gfx::Rect(surface_dip_size_));
@@ -556,9 +563,10 @@ void DelegatedFrameHost::ContinueDelegatedFrameEviction(
     const std::vector<viz::SurfaceId>& surface_ids) {
   // Reset primary surface.
   if (HasPrimarySurface()) {
-    client_->DelegatedFrameHostGetLayer()->SetShowSurface(
+    client_->GetDelegatedFrameHostLayer()->SetFallbackBackgroundColor(
+        SkColor4f::FromColor(GetGutterColor()));
+    client_->GetDelegatedFrameHostLayer()->SetShowSurface(
         viz::SurfaceId(), current_frame_size_in_dip_,
-        SkColor4f::FromColor(GetGutterColor()),
         cc::DeadlinePolicy::UseDefaultDeadline(), false);
   }
 
@@ -697,10 +705,10 @@ void DelegatedFrameHost::TakeFallbackContentFrom(DelegatedFrameHost* other) {
     return;
 
   const viz::SurfaceId* other_primary =
-      other->client_->DelegatedFrameHostGetLayer()->GetSurfaceId();
+      other->client_->GetDelegatedFrameHostLayer()->GetSurfaceId();
 
   const viz::SurfaceId* other_fallback =
-      other->client_->DelegatedFrameHostGetLayer()
+      other->client_->GetDelegatedFrameHostLayer()
           ->GetOldestAcceptableFallback();
 
   // In two cases we need to obtain a new fallback from the primary id of the
@@ -725,16 +733,16 @@ void DelegatedFrameHost::TakeFallbackContentFrom(DelegatedFrameHost* other) {
       viz::ParentLocalSurfaceIdAllocator::InvalidLocalSurfaceId();
 
   if (!HasPrimarySurface()) {
-    client_->DelegatedFrameHostGetLayer()->SetShowSurface(
-        desired_fallback, other->client_->DelegatedFrameHostGetLayer()->size(),
-        other->client_->DelegatedFrameHostGetLayer()
-            ->AsSolidColor()
-            ->GetTargetColor(),
+    client_->GetDelegatedFrameHostLayer()->SetFallbackBackgroundColor(
+        other->client_->GetDelegatedFrameHostLayer()
+            ->GetFallbackBackgroundColor());
+    client_->GetDelegatedFrameHostLayer()->SetShowSurface(
+        desired_fallback, other->client_->GetDelegatedFrameHostLayer()->size(),
         cc::DeadlinePolicy::UseDefaultDeadline(),
         false /* stretch_content_to_fill_bounds */);
   }
 
-  client_->DelegatedFrameHostGetLayer()->SetOldestAcceptableFallback(
+  client_->GetDelegatedFrameHostLayer()->SetOldestAcceptableFallback(
       desired_fallback);
 }
 
@@ -761,6 +769,10 @@ void DelegatedFrameHost::SetIsFrameSinkIdOwner(bool is_owner) {
     host_frame_sink_manager_->SetFrameSinkDebugLabel(frame_sink_id_,
                                                      "DelegatedFrameHost");
   }
+}
+
+void DelegatedFrameHost::SetEvictOnHide(bool evict_on_hide) {
+  frame_evictor_->SetEvictOnHide(evict_on_hide);
 }
 
 }  // namespace content

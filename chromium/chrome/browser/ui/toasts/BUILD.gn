@@ -29,6 +29,7 @@ source_set("toasts") {
     "//components/omnibox/common",
     "//content/public/browser",
     "//ui/base",
+    "//ui/base/unowned_user_data",
     "//ui/views",
   ]
 }
@@ -51,6 +52,7 @@ source_set("impl") {
     "//chrome/browser:browser_public_dependencies",
     "//chrome/browser/actor/resources:common_resources",
     "//chrome/browser/actor/resources:grit",
+    "//chrome/browser/autofill",
     "//chrome/browser/dictation",
     "//chrome/browser/glic",
     "//chrome/browser/glic/browser_ui",
@@ -59,6 +61,7 @@ source_set("impl") {
     "//chrome/browser/send_tab_to_self",
     "//chrome/browser/skills:public",
     "//chrome/browser/translate",
+    "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui:browser_element_identifiers",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/fullscreen",
@@ -67,12 +70,12 @@ source_set("impl") {
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
     "//chrome/browser/ui/tabs/saved_tab_groups",
     "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views/frame:multi_contents_view",
     "//chrome/browser/ui/views/interaction",
     "//chrome/browser/ui/views/side_panel",
     "//chrome/browser/ui/webui_browser:headers",
+    "//components/autofill/core/browser",
     "//components/data_sharing/public:features",
-    "//components/plus_addresses/core/browser/resources/strings",
-    "//components/plus_addresses/core/common:features",
     "//components/record_replay/core/common",
     "//components/safe_browsing/core/common:features",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
@@ -82,9 +85,9 @@ source_set("impl") {
     "//ui/menus",
     "//ui/strings:ui_strings_grit",
   ]
-  if (is_chrome_branded) {
-    deps +=
-        [ "//components/plus_addresses/core/browser/resources:vector_icons" ]
+
+  if (is_mac) {
+    deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
   }
 }
 
@@ -101,10 +104,11 @@ source_set("interactive_ui_tests") {
     "//chrome/browser:browser_process",
     "//chrome/browser/ui",
     "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/location_bar",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/location_bar",
     "//chrome/test:test_support",
-    "//components/plus_addresses/core/common:features",
     "//components/safe_browsing/core/common:features",
     "//components/vector_icons",
     "//content/public/browser",
@@ -138,11 +142,13 @@ source_set("browser_tests") {
     "//chrome/browser:browser_process",
     "//chrome/browser/dictation",
     "//chrome/browser/ui",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:top_container_view",
     "//chrome/test:test_support",
     "//components/data_sharing/public:features",
     "//components/multistep_filter/core:features",
-    "//components/plus_addresses/core/common:features",
     "//components/safe_browsing/core/common:features",
     "//components/vector_icons",
     "//content/public/browser",
@@ -163,6 +169,7 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//testing/gtest",
     "//ui/gfx",
   ]

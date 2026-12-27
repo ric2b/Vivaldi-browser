@@ -1,5 +1,7 @@
 # Copyright (c) 2021 Vivaldi Technologies AS. All rights reserved
 
+import("//vivaldi/testing/testing.gni")
+
 if (is_android) {
   import("//build/config/android/rules.gni")
 }
@@ -52,4 +54,18 @@ static_library("translate_history") {
   }
 
   public_deps = [ "//components/sync/protocol" ]
+}
+
+if (vivaldi_build_tests) {
+  source_set("unit_tests") {
+    testonly = true
+
+    sources = [ "th_model_test.cc" ]
+
+    deps = [
+      ":translate_history",
+      "//base",
+      "//testing/gtest",
+    ]
+  }
 }

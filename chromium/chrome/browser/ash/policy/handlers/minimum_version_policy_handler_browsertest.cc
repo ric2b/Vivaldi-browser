@@ -46,7 +46,7 @@
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ash/login/login_display_host.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/webui/ash/login/app_launch_splash_screen_handler.h"
 #include "chrome/browser/ui/webui/ash/login/gaia_screen_handler.h"
@@ -748,10 +748,10 @@ IN_PROC_BROWSER_TEST_F(MinimumVersionPolicyTest, EolNotificationClick) {
           kUpdateRequiredNotificationId));
 
   // 4. Wait for the new browser window to be created and get a handle to it.
-  Browser* settings_browser = browser_observer.Wait();
+  BrowserWindowInterface* settings_browser = browser_observer.Wait();
   ASSERT_TRUE(settings_browser);
   content::WebContents* web_contents =
-      settings_browser->tab_strip_model()->GetActiveWebContents();
+      settings_browser->GetTabStripModel()->GetActiveWebContents();
   EXPECT_EQ(web_contents->GetVisibleURL(), "chrome://management/");
 }
 

@@ -15,8 +15,11 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "build/build_config.h"
 #include "components/account_settings/account_setting_service.h"
+#if !BUILDFLAG(IS_IOS)
 #include "components/glic/glic_pref_names.h"
+#endif
 #include "components/optimization_guide/core/feature_registry/feature_registration.h"
 #include "components/optimization_guide/core/model_execution/model_execution_prefs.h"
 #include "components/personal_context/core/personal_context_debug_features.h"
@@ -116,13 +119,6 @@ SatisfiesAccountSettingRequirements(
     return std::pair{false, std::nullopt};
   }
 
-  if (!account_settings->GetBoolean(account_settings::kAccountSettingContext)
-           .value_or(false)) {
-    MaybeOutputReason(debug_message, "Account is opted out of context");
-    return std::pair{false,
-                     PersonalContextNonEligibilityReason::kNotOptedInToContext};
-  }
-
   if (!account_settings
            ->GetBoolean(account_settings::kAccountSettingContextWorkspace)
            .value_or(false) &&
@@ -147,6 +143,7 @@ SatisfiesPrefsRequirements(const PrefService* pref_service,
     return std::pair{false, std::nullopt};
   }
 
+#if !BUILDFLAG(IS_IOS)
   const glic::prefs::FreStatus fre_status = static_cast<glic::prefs::FreStatus>(
       pref_service->GetInteger(::glic::prefs::kGlicCompletedFre));
   if (fre_status != glic::prefs::FreStatus::kCompleted) {
@@ -154,6 +151,7 @@ SatisfiesPrefsRequirements(const PrefService* pref_service,
     return std::pair{false,
                      PersonalContextNonEligibilityReason::kNotGlicFirstRun};
   }
+#endif
 
   const int policy_value = pref_service->GetInteger(
       optimization_guide::prefs::kFindAndFillWithGeminiSettings);
@@ -210,17 +208,33 @@ PersonalContextEligibilityServiceImpl::PersonalContextEligibilityServiceImpl(
     identity_manager_observer_.Observe(identity_manager);
   }
   if (pref_service_) {
+    if (pref_service_->GetInitializationStatus() ==
+        PrefService::INITIALIZATION_STATUS_WAITING) {
+      pref_service_->AddPrefInitObserver(base::BindOnce(
+          &PersonalContextEligibilityServiceImpl::OnPrefsInitialized,
+          weak_ptr_factory_.GetWeakPtr()));
+    }
     pref_registrar_.Init(pref_service_);
+#if !BUILDFLAG(IS_IOS)
     pref_registrar_.Add(
         ::glic::prefs::kGlicCompletedFre,
         base::BindRepeating(
             &PersonalContextEligibilityServiceImpl::UpdateEligibilityState,
             base::Unretained(this)));
+#endif
     pref_registrar_.Add(
         optimization_guide::prefs::kFindAndFillWithGeminiSettings,
         base::BindRepeating(
             &PersonalContextEligibilityServiceImpl::UpdateEligibilityState,
             base::Unretained(this)));
+    if (base::FeatureList::IsEnabled(
+            features::kPersonalContextRequireSettingsToggleForEncryption)) {
+      pref_registrar_.Add(
+          prefs::kPersonalContextInAutofillSettingsToggleStatus,
+          base::BindRepeating(
+              &PersonalContextEligibilityServiceImpl::UpdateEligibilityState,
+              base::Unretained(this)));
+    }
   }
   UpdateEligibilityState();
 }
@@ -238,14 +252,37 @@ void PersonalContextEligibilityServiceImpl::RemoveObserver(
   observers_.RemoveObserver(observer);
 }
 
+bool PersonalContextEligibilityServiceImpl::IsInitialized() const {
+  return is_initialized_;
+}
+
 PersonalContextEligibilityState
 PersonalContextEligibilityServiceImpl::GetEligibilityState() {
   return eligibility_state_;
 }
 
+bool PersonalContextEligibilityServiceImpl::IsEligibleForEncryption() const {
+  return is_eligible_for_encryption_;
+}
+
 std::optional<PersonalContextNonEligibilityReason>
 PersonalContextEligibilityServiceImpl::GetNonEligibilityReason() const {
   return last_non_eligibility_reason_;
+}
+
+bool PersonalContextEligibilityServiceImpl::AreDependentServicesInitialized()
+    const {
+  if (!pref_service_ || pref_service_->GetInitializationStatus() ==
+                            PrefService::INITIALIZATION_STATUS_WAITING) {
+    return false;
+  }
+  if (!identity_manager_ || !identity_manager_->AreRefreshTokensLoaded()) {
+    return false;
+  }
+  if (!account_settings_service_ || !account_settings_service_->IsLoaded()) {
+    return false;
+  }
+  return true;
 }
 
 std::pair<PersonalContextEligibilityState,
@@ -266,6 +303,11 @@ PersonalContextEligibilityServiceImpl::ComputeEligibilityState() {
       return std::pair{state.value(),
                        PersonalContextNonEligibilityReason::kEligible};
     }
+  }
+
+  if (base::FeatureList::IsEnabled(
+          features::debug::kAutofillAmbientAutofillSkipEligibilityChecks)) {
+    return std::pair{kEligible, PersonalContextNonEligibilityReason::kEligible};
   }
 
   if (auto [satisfied, reason] =
@@ -293,25 +335,75 @@ PersonalContextEligibilityServiceImpl::ComputeEligibilityState() {
   return std::pair{kEligible, PersonalContextNonEligibilityReason::kEligible};
 }
 
+bool PersonalContextEligibilityServiceImpl::ComputeEligibilityForEncryption()
+    const {
+  if (!is_initialized_ ||
+      eligibility_state_ != PersonalContextEligibilityState::kEligible) {
+    return false;
+  }
+
+  if (base::FeatureList::IsEnabled(
+          features::kPersonalContextRequireSettingsToggleForEncryption) &&
+      (!pref_service_ ||
+       !pref_service_->GetBoolean(
+           prefs::kPersonalContextInAutofillSettingsToggleStatus))) {
+    return false;
+  }
+
+  return account_settings_service_ &&
+         account_settings_service_
+             ->GetBoolean(account_settings::kAccountSettingContextPhotos)
+             .value_or(false);
+}
+
 void PersonalContextEligibilityServiceImpl::UpdateEligibilityState() {
   const auto [new_eligibility_state, non_eligibility_reason] =
       ComputeEligibilityState();
-  if (new_eligibility_state != eligibility_state_) {
-    eligibility_state_ = new_eligibility_state;
+  const bool eligibility_state_changed =
+      new_eligibility_state != eligibility_state_;
+  eligibility_state_ = new_eligibility_state;
+
+  if (non_eligibility_reason != last_non_eligibility_reason_) {
+    last_non_eligibility_reason_ = non_eligibility_reason;
+    if (base::FeatureList::IsEnabled(
+            personal_context::features::kPersonalContextLogNonEligibilityUma)) {
+      MaybeLogPersonalContextNonEligibility(non_eligibility_reason);
+    }
+  }
+
+  const bool was_initialized = is_initialized_;
+  if (!is_initialized_) {
+    is_initialized_ = AreDependentServicesInitialized();
+  }
+
+  const bool new_eligible_for_encryption = ComputeEligibilityForEncryption();
+  const bool encryption_eligibility_changed =
+      new_eligible_for_encryption != is_eligible_for_encryption_;
+  is_eligible_for_encryption_ = new_eligible_for_encryption;
+
+  if (eligibility_state_changed) {
     observers_.Notify(
         &PersonalContextEligibilityService::Observer::OnEligibilityStateChanged,
         eligibility_state_);
   }
-  if (base::FeatureList::IsEnabled(
-          personal_context::features::kPersonalContextLogNonEligibilityUma) &&
-      non_eligibility_reason != last_non_eligibility_reason_) {
-    last_non_eligibility_reason_ = non_eligibility_reason;
-    MaybeLogPersonalContextNonEligibility(non_eligibility_reason);
+
+  if (is_initialized_ && (!was_initialized || encryption_eligibility_changed)) {
+    observers_.Notify(&PersonalContextEligibilityService::Observer::
+                          OnEncryptionEligibilityChanged,
+                      is_eligible_for_encryption_);
   }
+}
+
+void PersonalContextEligibilityServiceImpl::OnPrefsInitialized(bool success) {
+  UpdateEligibilityState();
 }
 
 void PersonalContextEligibilityServiceImpl::OnPrimaryAccountChanged(
     const signin::PrimaryAccountChangeEvent& event_details) {
+  UpdateEligibilityState();
+}
+
+void PersonalContextEligibilityServiceImpl::OnRefreshTokensLoaded() {
   UpdateEligibilityState();
 }
 

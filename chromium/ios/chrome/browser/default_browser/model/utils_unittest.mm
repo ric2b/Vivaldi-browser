@@ -9,18 +9,24 @@
 #import "base/test/scoped_feature_list.h"
 #import "base/time/time.h"
 #import "components/feature_engagement/public/feature_constants.h"
+#import "components/feature_engagement/test/mock_tracker.h"
 #import "components/prefs/testing_pref_service.h"
 #import "components/sync_preferences/testing_pref_service_syncable.h"
+#import "ios/chrome/browser/default_browser/model/features.h"
 #import "ios/chrome/browser/default_browser/model/utils_test_support.h"
+#import "ios/chrome/browser/default_browser/promo/contextual/public/contextual_default_browser_promo_constants.h"
 #import "ios/chrome/browser/shared/model/prefs/browser_prefs.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
+#import "ios/chrome/browser/shared/public/commands/contextual_default_browser_promo_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/test/testing_application_context.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
+#import "third_party/ocmock/OCMock/OCMock.h"
+#import "third_party/ocmock/gtest_support.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 
 namespace {
@@ -388,5 +394,170 @@ TEST_F(DefaultBrowserUtilsTest,
     histogram_tester.ExpectBucketCount("IOS.DefaultBrowser.Conversion180",
                                        false, 1);
   }
+}
+
+// Tests ShouldShowDefaultBrowserPromoOverflowMenu under various
+// conditions including multi-window and dismissal behavior.
+TEST_F(DefaultBrowserUtilsTest, TestShouldShowDefaultBrowserPromoOverflowMenu) {
+  testing::NiceMock<feature_engagement::test::MockTracker> mock_tracker;
+
+  EXPECT_FALSE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kShortcuts, nullptr));
+
+  EXPECT_FALSE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kShortcuts, &mock_tracker));
+
+  // Enable feature flag with Shortcuts variation.
+  feature_list_.InitAndEnableFeatureWithParameters(
+      kDefaultBrowserPromoOverflowMenu,
+      {{kDefaultBrowserPromoOverflowMenuTypeParam, "1"}});
+
+  SetObjectIntoStorageForKey(kLastHTTPURLOpenTime,
+                             (base::Time::Now() - base::Days(2)).ToNSDate());
+  EXPECT_TRUE(IsChromeLikelyDefaultBrowser());
+  EXPECT_FALSE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kShortcuts, &mock_tracker));
+
+  // Clear HTTP URL open time so Chrome is not default.
+  ClearDefaultBrowserPromoData();
+  EXPECT_FALSE(IsChromeLikelyDefaultBrowser());
+
+  EXPECT_CALL(mock_tracker,
+              ShouldTriggerHelpUI(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .WillOnce(testing::Return(false));
+  EXPECT_FALSE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kShortcuts, &mock_tracker));
+
+  EXPECT_CALL(mock_tracker,
+              ShouldTriggerHelpUI(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .WillOnce(testing::Return(true));
+  EXPECT_TRUE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kShortcuts, &mock_tracker));
+
+  // In multi-window setup, ShouldTriggerHelpUI is NOT queried again and returns
+  // true.
+  EXPECT_TRUE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kShortcuts, &mock_tracker));
+
+  // Dismissing first window should not dismiss FET yet.
+  EXPECT_CALL(mock_tracker,
+              Dismissed(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .Times(0);
+  DismissDefaultBrowserPromoOverflowMenu(&mock_tracker);
+
+  // Dismissing second window should dismiss FET.
+  EXPECT_CALL(mock_tracker,
+              Dismissed(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .Times(1);
+  DismissDefaultBrowserPromoOverflowMenu(&mock_tracker);
+}
+
+// Tests ShouldShowDefaultBrowserPromoOverflowMenu with Destination type.
+TEST_F(DefaultBrowserUtilsTest,
+       TestShouldShowDefaultBrowserPromoOverflowMenuDestination) {
+  testing::NiceMock<feature_engagement::test::MockTracker> mock_tracker;
+
+  // Enable feature flag with Destination variation.
+  feature_list_.InitAndEnableFeatureWithParameters(
+      kDefaultBrowserPromoOverflowMenu,
+      {{kDefaultBrowserPromoOverflowMenuTypeParam, "0"}});
+
+  EXPECT_FALSE(IsChromeLikelyDefaultBrowser());
+
+  // Mismatch in type param: querying kShortcuts should return false when
+  // kDestination is active.
+  EXPECT_FALSE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kShortcuts, &mock_tracker));
+
+  EXPECT_CALL(
+      mock_tracker,
+      ShouldTriggerHelpUI(testing::Ref(
+          feature_engagement::
+              kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature)))
+      .WillOnce(testing::Return(true));
+  EXPECT_TRUE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kDestination, &mock_tracker));
+
+  // In multi-window setup, ShouldTriggerHelpUI is NOT queried again and returns
+  // true.
+  EXPECT_TRUE(ShouldShowDefaultBrowserPromoOverflowMenu(
+      DefaultBrowserPromoOverflowMenuType::kDestination, &mock_tracker));
+
+  // Dismissing first window should not dismiss FET yet.
+  EXPECT_CALL(
+      mock_tracker,
+      Dismissed(testing::Ref(
+          feature_engagement::
+              kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature)))
+      .Times(0);
+  DismissDefaultBrowserPromoOverflowMenu(&mock_tracker);
+
+  // Dismissing second window should dismiss FET.
+  EXPECT_CALL(
+      mock_tracker,
+      Dismissed(testing::Ref(
+          feature_engagement::
+              kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature)))
+      .Times(1);
+  DismissDefaultBrowserPromoOverflowMenu(&mock_tracker);
+}
+
+// Tests MaybeShowContextualDefaultBrowserPromo under various conditions.
+TEST_F(DefaultBrowserUtilsTest, TestMaybeShowContextualDefaultBrowserPromo) {
+  testing::NiceMock<feature_engagement::test::MockTracker> mock_tracker;
+  id mock_handler =
+      OCMProtocolMock(@protocol(ContextualDefaultBrowserPromoCommands));
+
+  // Should not trigger when tracker or handler is nil.
+  MaybeShowContextualDefaultBrowserPromo(nullptr, mock_handler);
+  MaybeShowContextualDefaultBrowserPromo(&mock_tracker, nil);
+
+  // Should not trigger when Chrome is likely default browser.
+  SetObjectIntoStorageForKey(kLastHTTPURLOpenTime,
+                             (base::Time::Now() - base::Days(2)).ToNSDate());
+  EXPECT_TRUE(IsChromeLikelyDefaultBrowser());
+  OCMReject([mock_handler showContextualDefaultBrowserPromoWithType:
+                              ContextualDefaultBrowserPromoType::kGemini]);
+  MaybeShowContextualDefaultBrowserPromo(&mock_tracker, mock_handler);
+
+  // Clear HTTP URL open time so Chrome is not default.
+  ClearDefaultBrowserPromoData();
+  EXPECT_FALSE(IsChromeLikelyDefaultBrowser());
+
+  // Should not trigger when feature flag is disabled.
+  MaybeShowContextualDefaultBrowserPromo(&mock_tracker, mock_handler);
+
+  // Enable feature flag.
+  feature_list_.InitAndEnableFeature(kIOSDefaultBrowserContextualPromo);
+
+  // Should not trigger handler when FET returns false.
+  EXPECT_CALL(mock_tracker,
+              ShouldTriggerHelpUI(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoContextualDefaultBrowserGeminiFeature)))
+      .WillOnce(testing::Return(false));
+  MaybeShowContextualDefaultBrowserPromo(&mock_tracker, mock_handler);
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+
+  // Should trigger handler when FET returns true.
+  mock_handler =
+      OCMProtocolMock(@protocol(ContextualDefaultBrowserPromoCommands));
+  EXPECT_CALL(mock_tracker,
+              ShouldTriggerHelpUI(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoContextualDefaultBrowserGeminiFeature)))
+      .WillOnce(testing::Return(true));
+  OCMExpect([mock_handler showContextualDefaultBrowserPromoWithType:
+                              ContextualDefaultBrowserPromoType::kGemini]);
+  MaybeShowContextualDefaultBrowserPromo(&mock_tracker, mock_handler);
+  EXPECT_OCMOCK_VERIFY(mock_handler);
 }
 }  // namespace

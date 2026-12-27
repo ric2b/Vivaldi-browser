@@ -3,16 +3,16 @@
 // found in the LICENSE file.
 
 import * as Common from '../../core/common/common.js';
-import * as Platform from '../../core/platform/platform.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
 
+import {getOrCreateIsolatedWorld} from './agents/ExecuteJavascript.js';
 import type {ChangeManager} from './ChangeManager.js';
+import {sanitizeStyleChanges} from './DOMHelpers.js';
 import {
   AI_ASSISTANCE_CSS_CLASS_NAME,
   type FreestyleCallbackArgs,
   FREESTYLER_BINDING_NAME,
-  FREESTYLER_WORLD_NAME,
   freestylerBinding,
   injectedFunctions,
 } from './injected.js';
@@ -66,24 +66,15 @@ export class ExtensionScope {
   }
 
   async install(): Promise<void> {
+    const isolatedWorldContext = await getOrCreateIsolatedWorld(this.target, this.frameId);
     const runtimeModel = this.target.model(SDK.RuntimeModel.RuntimeModel);
-    const pageAgent = this.target.pageAgent();
-
-    // This returns previously created world if it exists for the frame.
-    const {executionContextId} =
-        await pageAgent.invoke_createIsolatedWorld({frameId: this.frameId, worldName: FREESTYLER_WORLD_NAME});
-
-    const isolatedWorldContext = runtimeModel?.executionContext(executionContextId);
-    if (!isolatedWorldContext) {
-      throw new Error('Execution context is not found for executing code');
-    }
 
     const handler = this.#bindingCalled.bind(this, isolatedWorldContext);
     runtimeModel?.addEventListener(SDK.RuntimeModel.Events.BindingCalled, handler);
     this.#listeners.push(handler);
     await this.target.runtimeAgent().invoke_addBinding({
       name: FREESTYLER_BINDING_NAME,
-      executionContextId,
+      executionContextId: isolatedWorldContext.id,
     });
     await this.#simpleEval(isolatedWorldContext, freestylerBinding);
     await this.#simpleEval(isolatedWorldContext, injectedFunctions);
@@ -109,18 +100,17 @@ export class ExtensionScope {
       ): Promise<{
     object: SDK.RemoteObject.RemoteObject,
   }> {
-    const response = await context.evaluate(
-        {
-          expression,
-          replMode: true,
-          includeCommandLineAPI: false,
-          returnByValue,
-          silent: false,
-          generatePreview: false,
-          allowUnsafeEvalBlockedByCSP: true,
-          throwOnSideEffect: false,
-        },
-        /* userGesture */ false, /* awaitPromise */ true);
+    const response = await context.evaluateWithSelectedFrameFallback({
+      expression,
+      replMode: true,
+      includeCommandLineAPI: false,
+      returnByValue,
+      silent: false,
+      generatePreview: false,
+      allowUnsafeEvalBlockedByCSP: true,
+      throwOnSideEffect: false,
+    },
+                                                                     /* userGesture */ false, /* awaitPromise */ true);
 
     if (!response) {
       throw new Error('Response is not found');
@@ -340,36 +330,7 @@ export class ExtensionScope {
   }
 
   async sanitizedStyleChanges(selector: string, styles: Record<string, string>): Promise<Record<string, string>> {
-    const cssStyleValue: string[] = [];
-    const changedStyles: string[] = [];
-    const styleSheet = new CSSStyleSheet({disabled: true});
-    const kebabStyles = Platform.StringUtilities.toKebabCaseKeys(styles);
-    for (const [style, value] of Object.entries(kebabStyles)) {
-      // Build up the CSS style
-      cssStyleValue.push(`${style}: ${value};`);
-      // Keep track of what style changed to query later.
-      changedStyles.push(style);
-    }
-
-    // Build up the CSS stylesheet value.
-    await styleSheet.replace(`${selector} { ${cssStyleValue.join(' ')} }`);
-
-    const sanitizedStyles: Record<string, string> = {};
-    for (const cssRule of styleSheet.cssRules) {
-      if (!(cssRule instanceof CSSStyleRule)) {
-        continue;
-      }
-      for (const style of changedStyles) {
-        // We need to use the style rather then the stylesMap
-        // as the latter expands the styles to each separate part
-        // Example:
-        // padding: 10px 20px -> padding-top: 10px, padding-bottom: 10px, etc.
-        const value = cssRule.style.getPropertyValue(style);
-        if (value) {
-          sanitizedStyles[style] = value;
-        }
-      }
-    }
+    const sanitizedStyles = await sanitizeStyleChanges(selector, styles);
 
     if (Object.keys(sanitizedStyles).length === 0) {
       throw new Error(

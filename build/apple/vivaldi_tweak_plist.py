@@ -68,7 +68,7 @@ def _UpdateUIApplicationShortcutItems(plist):
           pass
   """Swap chrome icons names for vivaldi icons names"""
   for idx, dict_item in enumerate(plist['UIApplicationShortcutItems']):
-      if dict_item.get('UIApplicationShortcutItemIconFile') == 'quick_action_incognito':
+      if dict_item.get('UIApplicationShortcutItemIconFile') == 'incognito':
         try:
           plist['UIApplicationShortcutItems'][idx]['UIApplicationShortcutItemIconFile'] = 'vivaldi_private_tab'
         except:

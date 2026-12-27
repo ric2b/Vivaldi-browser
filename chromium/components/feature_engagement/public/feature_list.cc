@@ -18,8 +18,8 @@ namespace {
 const base::Feature* const kAllFeatures[] = {
     &kIPHDummyFeature,  // Ensures non-empty array for all platforms.
 #if BUILDFLAG(IS_ANDROID)
-    // keep-sorted start case=no
     // ALL_FEATURES_ANDROID_START
+    // keep-sorted start case=no
     &kIPHAccountSettingsHistorySync,
     &kIPHAdaptiveButtonInTopToolbarCustomizationAddToBookmarksFeature,
     &kIPHAdaptiveButtonInTopToolbarCustomizationNewTabFeature,
@@ -38,6 +38,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHAndroidBottomBarNewTab,
     &kIPHAndroidBottomBarPromoDialog,
     &kIPHAndroidTabDeclutter,
+    &kIPHAndroidVerticalTabsNewLabel,
     &kIPHAndroidVerticalTabsPromoFeature,
     &kIPHAppRatingPromptFeature,
     &kIPHAppSpecificHistory,
@@ -66,7 +67,6 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHDownloadPageFeature,
     &kIPHDownloadPageScreenshotFeature,
     &kIPHDownloadSettingsFeature,
-    &kIPHEphemeralTabFeature,
     &kIPHExploreSitesTileFeature,
     &kIPHExtensionsManageAppMenuFeature,
     &kIPHExtensionsManageToolbarFeature,
@@ -104,7 +104,6 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHReadLaterAppMenuBookmarksFeature,
     &kIPHReadLaterAppMenuBookmarkThisPageFeature,
     &kIPHReadLaterBottomSheetFeature,
-    &kIPHReadLaterContextMenuFeature,
     &kIPHRecentTabsFeature,
     &kIPHRequestDesktopSiteDefaultOnFeature,
     &kIPHRequestDesktopSiteExceptionsGenericFeature,
@@ -136,14 +135,8 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHThreeDotMenuBackButton,
     &kIPHTouchToSearchCalloutFeature,
     &kIPHTranslateMenuButtonFeature,
-    &kIPHVideoTutorialNTPChromeIntroFeature,
-    &kIPHVideoTutorialNTPDownloadFeature,
-    &kIPHVideoTutorialNTPSearchFeature,
-    &kIPHVideoTutorialNTPSummaryFeature,
-    &kIPHVideoTutorialNTPVoiceSearchFeature,
-    &kIPHVideoTutorialTryNowFeature,
+    // keep-sorted end
 // ALL_FEATURES_ANDROID_END
-// keep-sorted end
 #else
     // keep-sorted start case=no
     &kIPHiOSAddressPromoDesktopFeature,
@@ -158,6 +151,7 @@ const base::Feature* const kAllFeatures[] = {
 
 #if BUILDFLAG(IS_IOS) || BUILDFLAG(IS_ANDROID)
     &kIPHBottomToolbarTipFeature,
+    &kIPHSendTabToSelfOmnibox,
 #endif  // BUILDFLAG(IS_IOS) || BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_IOS)
@@ -172,6 +166,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHiOSActiveDaysTrackingFeature,
     &kIPHiOSAIHubNewBadge,
     &kIPHiOSBackendPromoFeature,
+    &kIPHiOSBackgroundNewBadge,
     &kIPHiOSContextualPanelPriceInsightsFeature,
     &kIPHiOSContextualPanelSampleModelFeature,
     &kIPHiOSDefaultBrowserBadgeEligibilityFeature,
@@ -207,18 +202,25 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHiOSPromoAllTabsFeature,
     &kIPHiOSPromoAppStoreFeature,
     &kIPHiOSPromoBackgroundCustomizationFeature,
+    &kIPHiOSPromoContextualDefaultBrowserGeminiFeature,
     &kIPHiOSPromoCredentialProviderExtensionFeature,
     &kIPHiOSPromoDefaultBrowserReminderFeature,
+    &kIPHiOSPromoEphemeralThemeFeature,
     &kIPHiOSPromoGenericDefaultBrowserFeature,
+    &kIPHiOSPromoLevelUpFeature,
     &kIPHiOSPromoMadeForIOSFeature,
     &kIPHiOSPromoNonModalAppSwitcherDefaultBrowserFeature,
     &kIPHiOSPromoNonModalShareDefaultBrowserFeature,
     &kIPHiOSPromoNonModalSigninBookmarkFeature,
     &kIPHiOSPromoNonModalSigninPasswordFeature,
     &kIPHiOSPromoNonModalUrlPasteDefaultBrowserFeature,
+    &kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature,
+    &kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature,
     &kIPHiOSPromoPasswordManagerWidgetFeature,
     &kIPHiOSPromoPostRestoreDefaultBrowserFeature,
     &kIPHiOSPromoPostRestoreFeature,
+    &kIPHiOSPromoSettingsCardDefaultBrowserFeature,
+    &kIPHiOSPromoSettingsCellDefaultBrowserFeature,
     &kIPHiOSPromoSigninFullscreenFeature,
     &kIPHiOSPromoStaySafeFeature,
     &kIPHiOSPromoWhatsNewFeature,
@@ -252,11 +254,11 @@ const base::Feature* const kAllFeatures[] = {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
     &kEsbDownloadRowPromoFeature,
 #endif
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
     &kIPHExtensionsMenuFeature,
     &kIPHExtensionsRequestAccessButtonFeature,
     &kIPHExtensionsZeroStatePromoFeature,
-#endif
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
     // keep-sorted start case=no
     &kIPHBackNavigationMenuFeature,
     &kIPHBatterySaverModeFeature,
@@ -265,6 +267,9 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHCompanionSidePanelRegionSearchFeature,
     &kIPHComposeMSBBSettingsFeature,
     &kIPHComposeNewBadgeFeature,
+    &kIPHContextualTasksEphemeralToolbarButtonFeature,
+    &kIPHCriticalActionAppMenuFeature,
+    &kIPHCriticalActionFilterChipFeature,
     &kIPHDesktopCustomizeChromeAutoOpenFeature,
     &kIPHDesktopCustomizeChromeExperimentFeature,
     &kIPHDesktopPwaInstallFeature,
@@ -279,12 +284,12 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHGlicTryItFeature,
     &kIPHGMCCastStartStopFeature,
     &kIPHGMCLocalMediaCastingFeature,
+    &kIPHGMCSaveVideoFrameFeature,
     &kIPHHistorySearchFeature,
     &kIPHLensOverlayFeature,
-    &kIPHLensOverlayTranslateButtonFeature,
-    &kIPHLiveCaptionFeature,
     &kIPHMemorySaverModeFeature,
     &kIPHMultistepFilterPromoFeature,
+    &kIPHOmniboxEverywhereLensPromoFeature,
     &kIPHPasswordManagerShortcutFeature,
     &kIPHPasswordSharingFeature,
     &kIPHPasswordsManagementBubbleAfterSaveFeature,
@@ -296,6 +301,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHPdfInkSignaturesFeature,
     &kIPHPdfSearchifyFeature,
     &kIPHPdfTextAnnotationsFeature,
+    &kIPHPdfTranslateBubbleFeature,
     &kIPHPerformanceInterventionDialogFeature,
     &kIPHPowerBookmarksSidePanelFeature,
     &kIPHPriceInsightsPageActionIconLabelFeature,
@@ -308,9 +314,11 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHReadingListEntryPointFeature,
     &kIPHReadingListInSidePanelFeature,
     &kIPHReadingModeKeyboardShortcutFeature,
+    &kIPHReadingModeLineFocusFeature,
     &kIPHReadingModePageActionLabelFeature,
     &kIPHReadingModePresentationModeFeature,
     &kIPHReadingModeSidePanelFeature,
+    &kIPHSendTabToSelfTutorialFeature,
     &kIPHShoppingCollectionFeature,
     &kIPHSideBySidePinnableFeature,
     &kIPHSideBySideTabSwitchFeature,
@@ -329,6 +337,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHTabGroupsSaveV2IntroFeature,
     &kIPHTabGroupsSharedTabChangedFeature,
     &kIPHTabGroupsSharedTabFeedbackFeature,
+    &kIPHTabScrollButtonFeature,
     &kIPHTabSearchComboButtonFeature,
     &kIPHVerticalTabsExpandOnHoverFeature,
     &kIPHVerticalTabstripTutorialFeature,
@@ -341,7 +350,6 @@ const base::Feature* const kAllFeatures[] = {
     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
     // keep-sorted start case=no
     &kIPHAutofillAccountNameEmailSuggestionFeature,
-    &kIPHAutofillAiOptInFeature,
     &kIPHAutofillAiValuablesFeature,
     &kIPHAutofillAtMemoryFeature,
     &kIPHAutofillBnplAffirmOrZipSuggestionFeature,
@@ -356,6 +364,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHAutofillOmniboxPaymentChipFeature,
     &kIPHAutofillVirtualCardCVCSuggestionFeature,
     &kIPHAutofillVirtualCardSuggestionFeature,
+    &kIPHAutofillWalletDirectOffersFeature,
 // keep-sorted end
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) ||
         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) ||

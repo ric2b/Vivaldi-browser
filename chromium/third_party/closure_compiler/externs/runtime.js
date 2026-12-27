@@ -84,6 +84,16 @@ chrome.runtime.Port.prototype.sender;
 chrome.runtime.MessageSender;
 
 /**
+ * Specifies an external application target for extension messages.
+ * @typedef {{
+ *   application: string,
+ *   androidCertificates: (!Array<string>|undefined)
+ * }}
+ * @see https://developer.chrome.com/extensions/runtime#type-NativeMessageTarget
+ */
+chrome.runtime.NativeMessageTarget;
+
+/**
  * @enum {string}
  * @see https://developer.chrome.com/extensions/runtime#type-PlatformOs
  */
@@ -239,7 +249,7 @@ chrome.runtime.id;
  * inside the current extension/app. If the background page is an event page,
  * the system will ensure it is loaded before calling the callback. If there is
  * no background page, an error is set.
- * @param {function((Window|undefined)): void} callback
+ * @param {function((Window|undefined)): void=} callback
  * @deprecated Background pages do not exist in MV3 extensions.
  * @see https://developer.chrome.com/extensions/runtime#method-getBackgroundPage
  */
@@ -281,6 +291,20 @@ chrome.runtime.getVersion = function() {};
 chrome.runtime.getURL = function(path) {};
 
 /**
+ * Signals that the extension has finished registering its event listeners for
+ * the current service worker instance. The browser replaces persisted listener
+ * registrations with the newly registered listeners and dispatches any queued
+ * events. Only available in the service worker of extensions declaring
+ * <code>"background.async_listener_registration": true</code>.
+ * @param {function(): void=} callback Called once the browser has committed the
+ *     listener registration. The promise is rejected if the extension is not
+ *     opted in, the caller is not the service worker, or no listener
+ *     registration is in progress.
+ * @see https://developer.chrome.com/extensions/runtime#method-markListenerRegistrationComplete
+ */
+chrome.runtime.markListenerRegistrationComplete = function(callback) {};
+
+/**
  * Sets the URL to be visited upon uninstallation. This may be used to clean up
  * server-side data, do analytics, and implement surveys. Maximum 1023
  * characters.
@@ -317,7 +341,7 @@ chrome.runtime.reload = function() {};
  * @param {function({
  *   status: !chrome.runtime.RequestUpdateCheckStatus,
  *   version: (string|undefined)
- * }): void} callback
+ * }): void=} callback
  * @see https://developer.chrome.com/extensions/runtime#method-requestUpdateCheck
  */
 chrome.runtime.requestUpdateCheck = function(callback) {};
@@ -372,8 +396,8 @@ chrome.runtime.connect = function(extensionId, connectInfo) {};
  * the <code>"nativeMessaging"</code> permission. See <a
  * href="develop/concepts/native-messaging">Native Messaging</a> for more
  * information.
- * @param {string} application The name of the registered application to connect
- *     to.
+ * @param {(string|!chrome.runtime.NativeMessageTarget)} application The name of
+ *     the registered application to connect to.
  * @return {!chrome.runtime.Port} Port through which messages can be sent and
  *     received with the application
  * @see https://developer.chrome.com/extensions/runtime#method-connectNative
@@ -409,7 +433,8 @@ chrome.runtime.sendMessage = function(extensionId, message, options, callback) {
 /**
  * Send a single message to a native application. This method requires the
  * <code>"nativeMessaging"</code> permission.
- * @param {string} application The name of the native messaging host.
+ * @param {(string|!chrome.runtime.NativeMessageTarget)} application The name of
+ *     the native messaging host, or target details.
  * @param {Object} message The message that will be passed to the native
  *     messaging host.
  * @param {function(*): void=} callback
@@ -419,7 +444,7 @@ chrome.runtime.sendNativeMessage = function(application, message, callback) {};
 
 /**
  * Returns information about the current platform.
- * @param {function(!chrome.runtime.PlatformInfo): void} callback Promise that
+ * @param {function(!chrome.runtime.PlatformInfo): void=} callback Promise that
  *     resolves with information about the current platform.
  * @see https://developer.chrome.com/extensions/runtime#method-getPlatformInfo
  */
@@ -427,7 +452,7 @@ chrome.runtime.getPlatformInfo = function(callback) {};
 
 /**
  * Returns a DirectoryEntry for the package directory.
- * @param {function(DirectoryEntry): void} callback
+ * @param {function(DirectoryEntry): void=} callback
  * @see https://developer.chrome.com/extensions/runtime#method-getPackageDirectoryEntry
  */
 chrome.runtime.getPackageDirectoryEntry = function(callback) {};
@@ -437,7 +462,7 @@ chrome.runtime.getPackageDirectoryEntry = function(callback) {};
  * @param {!chrome.runtime.ContextFilter} filter A filter to find matching
  *     contexts. A context matches if it matches all specified fields in the
  *     filter. Any unspecified field in the filter matches all contexts.
- * @param {function(!Array<!chrome.runtime.ExtensionContext>): void} callback
+ * @param {function(!Array<!chrome.runtime.ExtensionContext>): void=} callback
  *     Promise that resolves with the matching contexts, if any.
  * @see https://developer.chrome.com/extensions/runtime#method-getContexts
  */
@@ -459,6 +484,14 @@ chrome.runtime.onStartup;
  * @see https://developer.chrome.com/extensions/runtime#event-onInstalled
  */
 chrome.runtime.onInstalled;
+
+/**
+ * Fired when an extension goes from being in a disabled state to an enabled
+ * state.
+ * @type {!ChromeEvent}
+ * @see https://developer.chrome.com/extensions/runtime#event-onEnabled
+ */
+chrome.runtime.onEnabled;
 
 /**
  * Sent to the event page just before it is unloaded. This gives the extension

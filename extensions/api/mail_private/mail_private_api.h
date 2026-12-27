@@ -5,6 +5,7 @@
 
 #include "base/files/file_path.h"
 #include "base/scoped_observation.h"
+#include "build/build_config.h"
 #include "components/db/mail_client/mail_client_service.h"
 #include "components/db/mail_client/message_type.h"
 #include "extensions/browser/browser_context_keyed_api_factory.h"

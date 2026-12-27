@@ -33,7 +33,7 @@
 #include "src/tint/lang/core/fluent_types.h"  // IWYU pragma: export
 #include "src/tint/lang/core/ir/builder.h"
 #include "src/tint/lang/core/ir/module.h"
-#include "src/tint/lang/core/ir/validator.h"
+#include "src/tint/lang/core/ir/validator/validate.h"
 #include "src/tint/lang/core/type/depth_multisampled_texture.h"
 #include "src/tint/lang/core/type/depth_texture.h"
 #include "src/tint/lang/core/type/f16.h"
@@ -147,6 +147,13 @@ struct State {
                         break;
                     case core::BuiltinFn::kAtomicCompareExchangeWeak:
                         call_worklist.push_back([this, call] { AtomicCompareExchangeWeak(call); });
+                        break;
+                    case core::BuiltinFn::kCeil:
+                    case core::BuiltinFn::kFloor:
+                        if (config.polyfill_f16_ceil_floor &&
+                            call->Result()->Type()->DeepestElement()->Is<core::type::F16>()) {
+                            call_worklist.push_back([this, call] { PolyfillF16CeilFloor(call); });
+                        }
                         break;
                     case core::BuiltinFn::kCountOneBits:
                         call_worklist.push_back([this, call] {
@@ -313,6 +320,9 @@ struct State {
                     case core::BuiltinFn::kAddSat:
                         call_worklist.push_back([this, call] { AddSat(call); });
                         break;
+                    case core::BuiltinFn::kMulSat:
+                        call_worklist.push_back([this, call] { MulSat(call); });
+                        break;
                     default:
                         break;
                 }
@@ -367,7 +377,7 @@ struct State {
             auto* sub = b.Subtract(mul, one);
             auto* sqrt = b.Call(result_ty, core::BuiltinFn::kSqrt, sub);
             auto* add = b.Add(args[0], sqrt);
-            b.CallWithResult(call->DetachResult(), core::BuiltinFn::kLog, add);
+            b.CallReplaceResult(call->DetachResult(), core::BuiltinFn::kLog, add);
         });
         call->Destroy();
     }
@@ -386,7 +396,7 @@ struct State {
             auto* add_one = b.Add(mul, one);
             auto* sqrt = b.Call(result_ty, core::BuiltinFn::kSqrt, add_one);
             auto* add = b.Add(args[0], sqrt);
-            b.CallWithResult(call->DetachResult(), core::BuiltinFn::kLog, add);
+            b.CallReplaceResult(call->DetachResult(), core::BuiltinFn::kLog, add);
         });
         call->Destroy();
     }
@@ -408,9 +418,7 @@ struct State {
             auto* one_minus_x = b.Subtract(one, args[0]);
             auto* div = b.Divide(one_plus_x, one_minus_x);
             auto* log = b.Call(result_ty, core::BuiltinFn::kLog, div);
-            auto* mul = b.Multiply(log, half);
-
-            call->Result()->ReplaceAllUsesWith(mul->Result());
+            b.MultiplyReplaceResult(call->DetachResult(), log, half);
         });
         call->Destroy();
     }
@@ -483,7 +491,7 @@ struct State {
                                           args[0], cmp, args[2], original_value);
 
             auto* o = b.Load(original_value);
-            b.ConstructWithResult(call->DetachResult(), o, b.Equal(o, cmp));
+            b.ConstructReplaceResult(call->DetachResult(), o, b.Equal(o, cmp));
         });
         call->Destroy();
     }
@@ -543,14 +551,50 @@ struct State {
         auto* type = call->Result()->Type();
         Vector<core::ir::Value*, 4> args;
         b.InsertBefore(call, [&] {
-            args.Push(b.Call(type, core::BuiltinFn::kFloor, val)->Result());
-            args.Push(b.Call(type, core::BuiltinFn::kCeil, val)->Result());
-            args.Push(b.LessThan(val, b.Zero(type))->Result());
+            args.Push(b.Call(type, core::BuiltinFn::kFloor, val));
+            args.Push(b.Call(type, core::BuiltinFn::kCeil, val));
+            args.Push(b.LessThan(val, b.Zero(type)));
         });
         auto* trunc = b.ir.CreateInstruction<hlsl::ir::Ternary>(call->DetachResult(), args);
         trunc->InsertBefore(call);
 
         call->Destroy();
+    }
+
+    void PolyfillF16CeilFloor(core::ir::CoreBuiltinCall* call) {
+        auto* value = call->Args()[0];
+        auto* type = value->Type();
+        core::ir::Value* select = nullptr;
+        core::ir::Value* zero_select = nullptr;
+        b.InsertBefore(call, [&] {
+            auto* f32_type = ty.MatchWidth(ty.f32(), type);
+            auto* f32_value = b.Convert(f32_type, value);
+            auto* truncated = b.Call(f32_type, core::BuiltinFn::kTrunc, f32_value);
+            auto* one = b.MatchWidth(1_f, f32_type);
+
+            core::ir::Value* adjusted = nullptr;
+            core::ir::Value* condition = nullptr;
+            if (call->Func() == core::BuiltinFn::kFloor) {
+                adjusted = b.Subtract(truncated, one);
+                condition = b.LessThan(f32_value, truncated);
+            } else {
+                adjusted = b.Add(truncated, one);
+                condition = b.GreaterThan(f32_value, truncated);
+            }
+
+            select = b.Call(f32_type, core::BuiltinFn::kSelect, truncated, adjusted, condition);
+            auto* converted = b.Convert(type, select);
+            auto* is_zero = b.Equal(value, b.Zero(type));
+            zero_select = b.CallReplaceResult(call->DetachResult(), core::BuiltinFn::kSelect,
+                                              converted, value, is_zero);
+        });
+        call->Destroy();
+        if (auto* sel_inst = select->AsInstruction<core::ir::CoreBuiltinCall>()) {
+            Select(sel_inst);
+        }
+        if (auto* zero_inst = zero_select->AsInstruction<core::ir::CoreBuiltinCall>()) {
+            Select(zero_inst);
+        }
     }
 
     /// Replaces an identity bitcast result with the value.
@@ -608,7 +652,7 @@ struct State {
         b.InsertBefore(bitcast, [&] {
             auto* source = bitcast->Args()[0];
             if (castToSrcType) {
-                source = b.Construct(src_type, source)->Result();
+                source = b.Construct(src_type, source);
             }
             b.CallWithResult<hlsl::ir::BuiltinCall>(bitcast->DetachResult(), fn, source);
         });
@@ -661,7 +705,7 @@ struct State {
                     }
 
                     auto* uint_src_ty = ty.MatchWidth(ty.u32(), src_type);
-                    core::ir::Instruction* v = b.Convert(uint_src_ty, u16_src);
+                    core::ir::Value* v = b.Convert(uint_src_ty, u16_src);
 
                     auto width = src_vec->Width();
                     v = b.And(v, b.Splat(uint_src_ty, 0xffff_u));
@@ -678,9 +722,10 @@ struct State {
                         v = b.Construct(ty.vec2(ty.u32()), v1, v2);
                     }
                     if (dst_type->DeepestElement()->Is<core::type::F32>()) {
-                        v = b.Call<hlsl::ir::BuiltinCall>(dst_type, BuiltinFn::kAsfloat, v);
+                        v = b.Call<hlsl::ir::BuiltinCall>(dst_type, BuiltinFn::kAsfloat, v)
+                                ->Result();
                     } else if (dst_type->DeepestElement()->Is<core::type::I32>()) {
-                        v = b.Call<hlsl::ir::BuiltinCall>(dst_type, BuiltinFn::kAsint, v);
+                        v = b.Call<hlsl::ir::BuiltinCall>(dst_type, BuiltinFn::kAsint, v)->Result();
                     }
                     b.Return(f, v);
                 });
@@ -743,17 +788,19 @@ struct State {
                 b.Append(f->Block(), [&] {
                     const core::type::Type* uint_ty = ty.MatchWidth(ty.u32(), src_type);
 
-                    core::ir::Instruction* v = nullptr;
+                    core::ir::Value* v = nullptr;
                     tint::Switch(
-                        src_type->DeepestElement(),                            //
-                        [&](const core::type::U32*) { v = b.Let("v", src); },  //
+                        src_type->DeepestElement(),                                      //
+                        [&](const core::type::U32*) { v = b.Let("v", src)->Result(); },  //
                         [&](const core::type::I32*) {
                             v = b.Let("v", b.Call<hlsl::ir::BuiltinCall>(uint_ty,
-                                                                         BuiltinFn::kAsuint, src));
+                                                                         BuiltinFn::kAsuint, src))
+                                    ->Result();
                         },
                         [&](const core::type::F32*) {
                             v = b.Let("v", b.Call<hlsl::ir::BuiltinCall>(uint_ty,
-                                                                         BuiltinFn::kAsuint, src));
+                                                                         BuiltinFn::kAsuint, src))
+                                    ->Result();
                         },
                         TINT_ICE_ON_NO_MATCH);
 
@@ -761,19 +808,19 @@ struct State {
                     const core::type::Type* uint_dst_ty = ty.MatchWidth(ty.u32(), dst_type);
 
                     // v is now the uint bitcast of src
-                    core::ir::Instruction* shifted = nullptr;
-                    core::ir::Instruction* masked = nullptr;
+                    core::ir::Value* shifted = nullptr;
+                    core::ir::Value* masked = nullptr;
                     // Make a double wide src and then shift and mask the result to produce u16
                     // values.
                     if (src_vec) {
                         // Since the src was vec2, we swizzle so the value is
                         // equivalent to: src.xxyy
                         auto* swizzle = b.Swizzle(uint_dst_ty, v, {0_u, 0_u, 1_u, 1_u});
-                        shifted = b.ShiftRight(
-                            swizzle, b.Construct(uint_dst_ty, 0_u, 16_u, 0_u, 16_u)->Result());
+                        shifted =
+                            b.ShiftRight(swizzle, b.Construct(uint_dst_ty, 0_u, 16_u, 0_u, 16_u));
                     } else {
                         v = b.Construct(uint_dst_ty, v, v);
-                        shifted = b.ShiftRight(v, b.Construct(uint_dst_ty, 0_u, 16_u)->Result());
+                        shifted = b.ShiftRight(v, b.Construct(uint_dst_ty, 0_u, 16_u));
                     }
                     masked = b.And(shifted, b.Splat(uint_dst_ty, 0xffff_u));
                     core::ir::Instruction* v16 = b.Let("v16", b.Convert(u16_vec_ty, masked));
@@ -789,11 +836,11 @@ struct State {
     // The HLSL `sign` method always returns an `int` result (scalar or vector). In WGSL the result
     // is expected to be the same type as the argument. This injects a cast to the expected WGSL
     // result type after the call to `hlsl.sign`.
-    core::ir::Instruction* BuildSign(core::ir::Value* value) {
+    core::ir::Value* BuildSign(core::ir::Value* value) {
         const auto* result_ty = ty.MatchWidth(ty.i32(), value->Type());
-        core::ir::Instruction* sign =
-            b.Call<hlsl::ir::BuiltinCall>(result_ty, hlsl::BuiltinFn::kSign, value);
-        if (sign->Result()->Type() != value->Type()) {
+        core::ir::Value* sign =
+            b.Call<hlsl::ir::BuiltinCall>(result_ty, hlsl::BuiltinFn::kSign, value)->Result();
+        if (sign->Type() != value->Type()) {
             sign = b.Convert(value->Type(), sign);
         }
         return sign;
@@ -802,7 +849,7 @@ struct State {
     void Sign(core::ir::BuiltinCall* call) {
         b.InsertBefore(call, [&] {
             auto* sign = BuildSign(call->Args()[0]);
-            sign->SetResult(call->DetachResult());
+            call->Result()->ReplaceAllUsesWith(sign);
         });
         call->Destroy();
     }
@@ -831,9 +878,7 @@ struct State {
             auto* low64 = b.Convert(ty.u64(), low);
             auto* high64 = b.Convert(ty.u64(), high);
             auto* shifted_high = b.ShiftLeft(high64, b.Convert(ty.u64(), b.Constant(u32(32))));
-            auto* result = b.Or(shifted_high, low64);
-
-            bitcast->Result()->ReplaceAllUsesWith(result->Result());
+            b.OrReplaceResult(bitcast->DetachResult(), shifted_high, low64);
         });
         bitcast->Destroy();
     }
@@ -847,16 +892,16 @@ struct State {
 
         const core::type::Type* query_ty = ty.vec(ty.u32(), 3);
         b.InsertBefore(call, [&] {
-            core::ir::Instruction* out = b.Var(ty.ptr(function, query_ty));
+            core::ir::Value* out = b.Var(ty.ptr(function, query_ty))->Result();
 
             b.MemberCall<hlsl::ir::MemberBuiltinCall>(
                 ty.void_(), hlsl::BuiltinFn::kGetDimensions, tex,
-                Vector<core::ir::Value*, 3>{b.Access(ty.ptr<function, u32>(), out, 0_u)->Result(),
-                                            b.Access(ty.ptr<function, u32>(), out, 1_u)->Result(),
-                                            b.Access(ty.ptr<function, u32>(), out, 2_u)->Result()});
+                Vector<core::ir::Value*, 3>{b.Access(ty.ptr<function, u32>(), out, 0_u),
+                                            b.Access(ty.ptr<function, u32>(), out, 1_u),
+                                            b.Access(ty.ptr<function, u32>(), out, 2_u)});
 
             out = b.Swizzle(ty.u32(), b.Load(out), {2_u});
-            call->Result()->ReplaceAllUsesWith(out->Result());
+            call->Result()->ReplaceAllUsesWith(out);
         });
         call->Destroy();
     }
@@ -893,16 +938,16 @@ struct State {
             // Pass the `level` parameter so the `num_levels` overload is used.
             args.Push(b.Value(0_u));
 
-            core::ir::Instruction* out = b.Var(ty.ptr(function, query_ty));
+            core::ir::Value* out = b.Var(ty.ptr(function, query_ty))->Result();
             for (uint32_t i = 0; i < query_size; ++i) {
-                args.Push(b.Access(ty.ptr<function, u32>(), out, u32(i))->Result());
+                args.Push(b.Access(ty.ptr<function, u32>(), out, u32(i)));
             }
 
             b.MemberCall<hlsl::ir::MemberBuiltinCall>(ty.void_(), hlsl::BuiltinFn::kGetDimensions,
                                                       tex, args);
 
             out = b.Swizzle(ty.u32(), b.Load(out), swizzle);
-            call->Result()->ReplaceAllUsesWith(out->Result());
+            call->Result()->ReplaceAllUsesWith(out);
         });
         call->Destroy();
     }
@@ -969,22 +1014,22 @@ struct State {
                 args.Push(b.InsertConvertIfNeeded(ty.u32(), call->Args()[1]));
             }
 
-            core::ir::Instruction* query = b.Var(ty.ptr(function, query_ty));
+            core::ir::Value* query = b.Var(ty.ptr(function, query_ty))->Result();
             if (query_size == 1) {
-                args.Push(query->Result());
+                args.Push(query);
             } else {
                 for (uint32_t i = 0; i < query_size; ++i) {
-                    args.Push(b.Access(ty.ptr<function, u32>(), query, u32(i))->Result());
+                    args.Push(b.Access(ty.ptr<function, u32>(), query, u32(i)));
                 }
             }
 
             b.MemberCall<hlsl::ir::MemberBuiltinCall>(ty.void_(), hlsl::BuiltinFn::kGetDimensions,
                                                       tex, args);
-            query = b.Load(query);
+            query = b.Load(query)->Result();
             if (!swizzle.IsEmpty()) {
                 query = b.Swizzle(ty.MatchWidth(ty.u32(), swizzle.Length()), query, swizzle);
             }
-            call->Result()->ReplaceAllUsesWith(query->Result());
+            call->Result()->ReplaceAllUsesWith(query);
         });
         call->Destroy();
     }
@@ -999,16 +1044,16 @@ struct State {
 
         const core::type::Type* query_ty = ty.vec(ty.u32(), 3);
         b.InsertBefore(call, [&] {
-            core::ir::Instruction* out = b.Var(ty.ptr(function, query_ty));
+            core::ir::Value* out = b.Var(ty.ptr(function, query_ty))->Result();
 
             b.MemberCall<hlsl::ir::MemberBuiltinCall>(
                 ty.void_(), hlsl::BuiltinFn::kGetDimensions, tex,
-                Vector<core::ir::Value*, 3>{b.Access(ty.ptr<function, u32>(), out, 0_u)->Result(),
-                                            b.Access(ty.ptr<function, u32>(), out, 1_u)->Result(),
-                                            b.Access(ty.ptr<function, u32>(), out, 2_u)->Result()});
+                Vector<core::ir::Value*, 3>{b.Access(ty.ptr<function, u32>(), out, 0_u),
+                                            b.Access(ty.ptr<function, u32>(), out, 1_u),
+                                            b.Access(ty.ptr<function, u32>(), out, 2_u)});
 
             out = b.Swizzle(ty.u32(), b.Load(out), {2_u});
-            call->Result()->ReplaceAllUsesWith(out->Result());
+            call->Result()->ReplaceAllUsesWith(out);
         });
         call->Destroy();
     }
@@ -1048,7 +1093,7 @@ struct State {
                     } else {
                         lvl = b.InsertConvertIfNeeded(ty.i32(), args[2]);
                     }
-                    call_args.Push(b.Construct(ty.vec2i(), coord, lvl)->Result());
+                    call_args.Push(b.Construct(ty.vec2i(), coord, lvl));
                     break;
                 }
                 case core::type::TextureDimension::k2d: {
@@ -1064,7 +1109,7 @@ struct State {
                         } else {
                             lvl = b.InsertConvertIfNeeded(ty.i32(), args[2]);
                         }
-                        call_args.Push(b.Construct(ty.vec3i(), coord, lvl)->Result());
+                        call_args.Push(b.Construct(ty.vec3i(), coord, lvl));
                     }
                     break;
                 }
@@ -1077,7 +1122,7 @@ struct State {
                     } else {
                         lvl = b.InsertConvertIfNeeded(ty.i32(), args[3]);
                     }
-                    call_args.Push(b.Construct(ty.vec4i(), coord, ary_idx, lvl)->Result());
+                    call_args.Push(b.Construct(ty.vec4i(), coord, ary_idx, lvl));
                     break;
                 }
                 case core::type::TextureDimension::k3d: {
@@ -1088,7 +1133,7 @@ struct State {
                     } else {
                         lvl = b.InsertConvertIfNeeded(ty.i32(), args[2]);
                     }
-                    call_args.Push(b.Construct(ty.vec4i(), coord, lvl)->Result());
+                    call_args.Push(b.Construct(ty.vec4i(), coord, lvl));
                     break;
                 }
                 default:
@@ -1098,15 +1143,15 @@ struct State {
             auto* member_call = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
                 ty.vec4(ret_ty), hlsl::BuiltinFn::kLoad, tex, call_args);
 
-            core::ir::Instruction* builtin = member_call;
+            core::ir::Value* builtin = member_call->Result();
             if (!swizzle.IsEmpty()) {
                 builtin = b.Swizzle(ty.f32(), builtin, swizzle);
             } else {
-                if (builtin->Result()->Type() != call->Result()->Type()) {
+                if (builtin->Type() != call->Result()->Type()) {
                     builtin = b.Convert(call->Result()->Type(), builtin);
                 }
             }
-            call->Result()->ReplaceAllUsesWith(builtin->Result());
+            call->Result()->ReplaceAllUsesWith(builtin);
         });
 
         call->Destroy();
@@ -1134,7 +1179,7 @@ struct State {
                 auto* new_coords =
                     b.Construct(ty.vec3(coords_ty->Type()), coords,
                                 b.InsertConvertIfNeeded(coords_ty->Type(), array_idx));
-                new_args.Push(new_coords->Result());
+                new_args.Push(new_coords);
 
                 new_args.Push(args[3]);
             } else {
@@ -1199,16 +1244,14 @@ struct State {
                     offset_idx = is_depth ? 3 : 4;
                     break;
                 case core::type::TextureDimension::k2dArray:
-                    params.Push(
-                        b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[idx++]))->Result());
+                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[idx++])));
                     offset_idx = is_depth ? 4 : 5;
                     break;
                 case core::type::TextureDimension::kCube:
                     params.Push(coords);
                     break;
                 case core::type::TextureDimension::kCubeArray:
-                    params.Push(
-                        b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[idx++]))->Result());
+                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[idx++])));
                     break;
                 default:
                     TINT_IR_UNREACHABLE(ir);
@@ -1246,7 +1289,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::k2dArray:
-                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
                     if (args.size() > 5) {
                         params.Push(args[5]);
@@ -1257,7 +1300,7 @@ struct State {
                     params.Push(args[3]);
                     break;
                 case core::type::TextureDimension::kCubeArray:
-                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
                     break;
                 default:
@@ -1293,7 +1336,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::k2dArray:
-                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3])));
                     if (args.size() > 4) {
                         params.Push(args[4]);
                     }
@@ -1306,20 +1349,21 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::kCubeArray:
-                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3])));
                     break;
                 default:
                     TINT_IR_UNREACHABLE(ir);
             }
 
-            core::ir::Instruction* result = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
-                ty.vec4f(), hlsl::BuiltinFn::kSample, tex, params);
+            core::ir::Value* result = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
+                                           ty.vec4f(), hlsl::BuiltinFn::kSample, tex, params)
+                                          ->Result();
             if (tex_type->Is<core::type::DepthTexture>()) {
                 // Swizzle x from vec4 result for depth textures
                 TINT_IR_ASSERT(ir, call->Result()->Type()->Is<core::type::F32>());
                 result = b.Swizzle(ty.f32(), result, {0});
             }
-            result->SetResult(call->DetachResult());
+            call->Result()->ReplaceAllUsesWith(result);
         });
         call->Destroy();
     }
@@ -1347,7 +1391,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::k2dArray:
-                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
 
                     if (args.size() > 5) {
@@ -1364,7 +1408,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::kCubeArray:
-                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
                     break;
                 default:
@@ -1404,7 +1448,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::k2dArray:
-                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
 
                     if (args.size() > 5) {
@@ -1420,7 +1464,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::kCubeArray:
-                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
                     break;
                 default:
@@ -1457,7 +1501,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::k2dArray:
-                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
                     params.Push(args[5]);
 
@@ -1476,7 +1520,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::kCubeArray:
-                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3])));
                     params.Push(args[4]);
                     params.Push(args[5]);
                     break;
@@ -1514,7 +1558,7 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::k2dArray:
-                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec3f(), coords, b.Convert<f32>(args[3])));
                     params.Push(b.InsertConvertIfNeeded(ty.f32(), args[4]));  // Level
                     if (args.size() > 5) {
                         params.Push(args[5]);
@@ -1530,21 +1574,22 @@ struct State {
                     }
                     break;
                 case core::type::TextureDimension::kCubeArray:
-                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3]))->Result());
+                    params.Push(b.Construct(ty.vec4f(), coords, b.Convert<f32>(args[3])));
                     params.Push(b.InsertConvertIfNeeded(ty.f32(), args[4]));  // Level
                     break;
                 default:
                     TINT_IR_UNREACHABLE(ir);
             }
 
-            core::ir::Instruction* result = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
-                ty.vec4f(), hlsl::BuiltinFn::kSampleLevel, tex, params);
+            core::ir::Value* result = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
+                                           ty.vec4f(), hlsl::BuiltinFn::kSampleLevel, tex, params)
+                                          ->Result();
             if (tex_type->Is<core::type::DepthTexture>()) {
                 // Swizzle x from vec4 result for depth textures
                 TINT_IR_ASSERT(ir, call->Result()->Type()->Is<core::type::F32>());
                 result = b.Swizzle(ty.f32(), result, {0});
             }
-            result->SetResult(call->DetachResult());
+            call->Result()->ReplaceAllUsesWith(result);
         });
         call->Destroy();
     }
@@ -1558,8 +1603,7 @@ struct State {
 
             auto* lower = b.Swizzle(ty.u32(), bc, {0});
             auto* upper = b.ShiftLeft(b.Swizzle(ty.u32(), bc, {1}), 16_u);
-            auto* res = b.Or(lower, upper);
-            call->Result()->ReplaceAllUsesWith(res->Result());
+            b.OrReplaceResult(call->DetachResult(), lower, upper);
         });
         call->Destroy();
     }
@@ -1611,7 +1655,7 @@ struct State {
 
             auto* lower = b.Splat(ty.vec2f(), -1_f);
             auto* upper = b.Splat(ty.vec2f(), 1_f);
-            b.Clamp(scale, lower, upper)->SetResult(call->DetachResult());
+            b.ClampReplaceResult(call->DetachResult(), scale, lower, upper);
         });
         call->Destroy();
     }
@@ -1627,8 +1671,7 @@ struct State {
             auto* conv = b.Convert(ty.vec2u(), round);
             auto* lower = b.Swizzle(ty.u32(), conv, {0});
             auto* upper = b.ShiftLeft(b.Swizzle(ty.u32(), conv, {1}), 16_u);
-            auto* result = b.Or(lower, upper);
-            call->Result()->ReplaceAllUsesWith(result->Result());
+            b.OrReplaceResult(call->DetachResult(), lower, upper);
         });
         call->Destroy();
     }
@@ -1640,9 +1683,7 @@ struct State {
             auto* y = b.ShiftRight(args[0], 16_u);
             auto* conv = b.Construct(ty.vec2u(), x, y);
             auto* flt_conv = b.Convert(ty.vec2f(), conv);
-            auto* scale = b.Divide(flt_conv, 0xffff_f);
-
-            call->Result()->ReplaceAllUsesWith(scale->Result());
+            b.DivideReplaceResult(call->DetachResult(), flt_conv, 0xffff_f);
         });
         call->Destroy();
     }
@@ -1681,7 +1722,7 @@ struct State {
 
             auto* lower = b.Splat(ty.vec4f(), -1_f);
             auto* upper = b.Splat(ty.vec4f(), 1_f);
-            b.Clamp(scale, lower, upper)->SetResult(call->DetachResult());
+            b.ClampReplaceResult(call->DetachResult(), scale, lower, upper);
         });
         call->Destroy();
     }
@@ -1699,9 +1740,7 @@ struct State {
             auto* y = b.ShiftLeft(b.Swizzle(ty.u32(), conv, {1}), 8_u);
             auto* z = b.ShiftLeft(b.Swizzle(ty.u32(), conv, {2}), 16_u);
             auto* w = b.ShiftLeft(b.Swizzle(ty.u32(), conv, {3}), 24_u);
-            auto* res = b.Or(x, b.Or(y, b.Or(z, w)));
-
-            call->Result()->ReplaceAllUsesWith(res->Result());
+            b.OrReplaceResult(call->DetachResult(), x, b.Or(y, b.Or(z, w)));
         });
         call->Destroy();
     }
@@ -1716,9 +1755,7 @@ struct State {
             auto* w = b.ShiftRight(val, 24_u);
             auto* cons = b.Construct(ty.vec4u(), x, y, z, w);
             auto* conv = b.Convert(ty.vec4f(), cons);
-            auto* scale = b.Divide(conv, 255_f);
-
-            call->Result()->ReplaceAllUsesWith(scale->Result());
+            b.DivideReplaceResult(call->DetachResult(), conv, 255_f);
         });
         call->Destroy();
     }
@@ -1818,15 +1855,16 @@ struct State {
             auto* exp_out = b.Var(ty.ptr<function>(arg_ty));
             // HLSL frexp writes exponent part to second out param, and returns the fraction
             // (mantissa) part.
-            core::ir::Instruction* fract = b.Call<hlsl::ir::BuiltinCall>(
-                arg_ty, hlsl::BuiltinFn::kFrexp, arg, b.Load(exp_out));
+            core::ir::Value* fract =
+                b.Call<hlsl::ir::BuiltinCall>(arg_ty, hlsl::BuiltinFn::kFrexp, arg, b.Load(exp_out))
+                    ->Result();
             // The returned fraction is always positive, but for WGSL, we want it to keep the sign
             // of the input value.
             auto* arg_sign = BuildSign(arg);
             fract = b.Multiply(arg_sign, fract);
             // Replace the call with new result struct
-            b.ConstructWithResult(call->DetachResult(), fract,
-                                  b.Convert(arg_i32_ty, b.Load(exp_out)));
+            b.ConstructReplaceResult(call->DetachResult(), fract,
+                                     b.Convert(arg_i32_ty, b.Load(exp_out)));
         });
         call->Destroy();
     }
@@ -1841,7 +1879,7 @@ struct State {
             auto* call_result =
                 b.Call<hlsl::ir::BuiltinCall>(arg_ty, hlsl::BuiltinFn::kModf, arg, b.Load(whole));
             // Replace the call with new result struct
-            b.ConstructWithResult(call->DetachResult(), call_result, b.Load(whole));
+            b.ConstructReplaceResult(call->DetachResult(), call_result, b.Load(whole));
         });
         call->Destroy();
     }
@@ -1899,22 +1937,22 @@ struct State {
             auto* id = b.Call<hlsl::ir::BuiltinCall>(ty.u32(), hlsl::BuiltinFn::kWaveGetLaneIndex);
             auto* arg2 = call->Args()[1];
 
-            core::ir::Instruction* inst = nullptr;
+            core::ir::Value* value = nullptr;
             switch (call->Func()) {
                 case core::BuiltinFn::kSubgroupShuffleXor:
-                    inst = b.Xor(id, arg2);
+                    value = b.Xor(id, arg2);
                     break;
                 case core::BuiltinFn::kSubgroupShuffleUp:
-                    inst = b.Subtract(id, arg2);
+                    value = b.Subtract(id, arg2);
                     break;
                 case core::BuiltinFn::kSubgroupShuffleDown:
-                    inst = b.Add(id, arg2);
+                    value = b.Add(id, arg2);
                     break;
                 default:
                     TINT_IR_UNREACHABLE(ir);
             }
             b.CallWithResult<hlsl::ir::BuiltinCall>(
-                call->DetachResult(), hlsl::BuiltinFn::kWaveReadLaneAt, call->Args()[0], inst);
+                call->DetachResult(), hlsl::BuiltinFn::kWaveReadLaneAt, call->Args()[0], value);
         });
         call->Destroy();
     }
@@ -1944,20 +1982,18 @@ struct State {
 
             auto* arg1 = call->Args()[0];
             auto call_type = arg1->Type();
-            auto* exclusive_call = b.Call<core::ir::CoreBuiltinCall>(call_type, builtin_sel, arg1);
+            auto* exclusive_call = b.Call(call_type, builtin_sel, arg1);
 
-            core::ir::Instruction* inst = nullptr;
             switch (call->Func()) {
                 case core::BuiltinFn::kSubgroupInclusiveAdd:
-                    inst = b.Add(exclusive_call, arg1);
+                    b.AddReplaceResult(call->DetachResult(), exclusive_call, arg1);
                     break;
                 case core::BuiltinFn::kSubgroupInclusiveMul:
-                    inst = b.Multiply(exclusive_call, arg1);
+                    b.MultiplyReplaceResult(call->DetachResult(), exclusive_call, arg1);
                     break;
                 default:
                     TINT_IR_UNREACHABLE(ir);
             }
-            call->Result()->ReplaceAllUsesWith(inst->Result());
         });
         call->Destroy();
     }
@@ -1996,16 +2032,43 @@ struct State {
                 f->SetParams({m_param, s_param});
 
                 b.Append(f->Block(), [&] {
-                    auto* res = b.Var(ty.ptr<function>(sm_ty));
-                    b.LoopRange(0_u, u32(sm_ty->Columns() * sm_ty->Rows()), 1_u,
-                                [&](core::ir::Value* idx) {
-                                    auto* val = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
-                                        scalar_ty, hlsl::BuiltinFn::kGet, m_param, idx);
-                                    auto* binary = b.Binary(op, scalar_ty, val, s_param);
-                                    b.MemberCall<hlsl::ir::MemberBuiltinCall>(
-                                        ty.void_(), hlsl::BuiltinFn::kSet, res, idx, binary);
-                                });
-                    b.Return(f, b.Load(res));
+                    core::ir::Value* input = m_param;
+
+                    // If the element type does not match the scalar type (e.g. 8-bit integer), then
+                    // we need to upcast the matrix to the scalar type to ensure that the type we
+                    // operate on is natively supported in HLSL.
+                    // NOTE: This requires that the same geometries are supported with the wider
+                    // component type, which is not guaranteed by the LinAlg API. This means that we
+                    // have to filter out support for 8-bit matrices on the API side unless the
+                    // device supports the equivalent geometry with the wider type.
+                    if (scalar_ty != elem_ty) {
+                        auto* casted_matrix_ty = ty.subgroup_matrix(
+                            sm_ty->Kind(), scalar_ty, sm_ty->Columns(), sm_ty->Rows());
+                        input = b.MemberCallExplicit<hlsl::ir::MemberBuiltinCall>(
+                                     casted_matrix_ty, hlsl::BuiltinFn::kCast, m_param,
+                                     Vector<core::intrinsic::TemplateParameter, 1>{scalar_ty})
+                                    ->Result();
+                    }
+
+                    auto* res = b.Var<function>("result", input);
+                    auto* length = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
+                        ty.u32(), hlsl::BuiltinFn::kLength, res);
+                    b.LoopRange(0_u, length, 1_u, [&](core::ir::Value* idx) {
+                        auto* val = b.MemberCall<hlsl::ir::MemberBuiltinCall>(
+                            scalar_ty, hlsl::BuiltinFn::kGet, b.Load(res), idx);
+                        auto* binary = b.Binary(op, scalar_ty, val, s_param);
+                        b.MemberCall<hlsl::ir::MemberBuiltinCall>(ty.void_(), hlsl::BuiltinFn::kSet,
+                                                                  res, idx, binary);
+                    });
+
+                    if (scalar_ty != elem_ty) {
+                        // Downcast the matrix back to the original element type if needed.
+                        b.Return(f, b.MemberCallExplicit<hlsl::ir::MemberBuiltinCall>(
+                                        sm_ty, hlsl::BuiltinFn::kCast, b.Load(res),
+                                        Vector<core::intrinsic::TemplateParameter, 1>{elem_ty}));
+                    } else {
+                        b.Return(f, b.Load(res));
+                    }
                 });
                 return f;
             });
@@ -2074,28 +2137,38 @@ struct State {
     void SubgroupMatrixLoad(core::ir::CoreBuiltinCall* call) {
         auto* ptr = call->Args()[0];
         auto* ptr_ty = ptr->Type()->As<core::type::Pointer>();
+        uint32_t arr_stride = ptr_ty->StoreType()->As<core::type::Array>()->ImplicitStride();
         TINT_IR_ASSERT(ir, ptr_ty);
         if (ptr_ty->AddressSpace() != core::AddressSpace::kWorkgroup) {
             return;
         }
 
         b.InsertBefore(call, [&] {
-            const bool majorness_template = call->ExplicitTemplateParams().Length() == 2;
+            TINT_IR_ASSERT(ir, call->ExplicitTemplateParams().Length() == 2);
             auto* offset = call->Args()[1];
-            auto* stride = call->Args()[majorness_template ? 2 : 3];
-
-            // Workgroup function only take u32 args.
-            if (!offset->Type()->Is<core::type::U32>()) {
-                offset =
-                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, offset)->Result();
-            }
-            if (!stride->Type()->Is<core::type::U32>()) {
-                stride =
-                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, stride)->Result();
-            }
+            auto* stride = call->Args()[2];
 
             auto* sm_ty = call->Result()->Type()->As<core::type::SubgroupMatrix>();
             TINT_IR_ASSERT(ir, sm_ty);
+
+            // Workgroup load offset and stride are in terms of the matrix element type.
+            // Workgroup function only take u32 args.
+            if (auto* const_offset = offset->As<core::ir::Constant>()) {
+                offset = b.Constant(u32(const_offset->Value()->ValueAs<uint32_t>() * arr_stride /
+                                        sm_ty->Type()->Size()));
+            } else {
+                offset =
+                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, offset)->Result();
+                offset = b.Multiply(offset, u32(arr_stride / sm_ty->Type()->Size()));
+            }
+            if (auto* const_stride = stride->As<core::ir::Constant>()) {
+                stride = b.Constant(u32(const_stride->Value()->ValueAs<uint32_t>() * arr_stride /
+                                        sm_ty->Type()->Size()));
+            } else {
+                stride =
+                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, stride)->Result();
+                stride = b.Multiply(stride, u32(arr_stride / sm_ty->Type()->Size()));
+            }
 
             // TODO(crbug.com/512455144): 8-bit components need additional work to support.
             if (sm_ty->Type()->IsAnyOf<core::type::I8, core::type::U8>()) {
@@ -2103,16 +2176,11 @@ struct State {
                     << "8-bit subgroup matrix load from workgroup not supported";
             }
 
-            core::ir::Value* col_major = nullptr;
-            if (majorness_template) {
-                TINT_IR_ASSERT(
-                    ir, std::holds_alternative<core::Majorness>(call->ExplicitTemplateParams()[1]));
-                col_major =
-                    b.Constant(std::get<core::Majorness>(call->ExplicitTemplateParams()[1]) ==
-                               core::Majorness::kColMajor);
-            } else {
-                col_major = call->Args()[2];
-            }
+            TINT_IR_ASSERT(
+                ir, std::holds_alternative<core::Majorness>(call->ExplicitTemplateParams()[1]));
+            auto* col_major =
+                b.Constant(std::get<core::Majorness>(call->ExplicitTemplateParams()[1]) ==
+                           core::Majorness::kColMajor);
             auto* layout = ColMajorToMatrixLayout(col_major);
 
             b.CallExplicitWithResult<hlsl::ir::BuiltinCall>(
@@ -2125,6 +2193,7 @@ struct State {
     void SubgroupMatrixStore(core::ir::CoreBuiltinCall* call) {
         auto* ptr = call->Args()[0];
         auto* ptr_ty = ptr->Type()->As<core::type::Pointer>();
+        uint32_t arr_stride = ptr_ty->StoreType()->As<core::type::Array>()->ImplicitStride();
         TINT_IR_ASSERT(ir, ptr_ty);
 
         if (ptr_ty->AddressSpace() != core::AddressSpace::kWorkgroup) {
@@ -2132,23 +2201,32 @@ struct State {
         }
 
         b.InsertBefore(call, [&] {
-            const bool majorness_template = call->ExplicitTemplateParams().Length() == 1;
+            TINT_IR_ASSERT(ir, call->ExplicitTemplateParams().Length() == 1);
             auto* offset = call->Args()[1];
             auto* matrix = call->Args()[2];
-            auto* stride = call->Args()[majorness_template ? 3 : 4];
-
-            // Workgroup function only take u32 args.
-            if (!offset->Type()->Is<core::type::U32>()) {
-                offset =
-                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, offset)->Result();
-            }
-            if (!stride->Type()->Is<core::type::U32>()) {
-                stride =
-                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, stride)->Result();
-            }
+            auto* stride = call->Args()[3];
 
             auto* sm_ty = matrix->Type()->As<core::type::SubgroupMatrix>();
             TINT_IR_ASSERT(ir, sm_ty);
+
+            // Workgroup store offset and stride are in terms of the matrix element type.
+            // Workgroup function only take u32 args.
+            if (auto* const_offset = offset->As<core::ir::Constant>()) {
+                offset = b.Constant(u32(const_offset->Value()->ValueAs<uint32_t>() * arr_stride /
+                                        sm_ty->Type()->Size()));
+            } else {
+                offset =
+                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, offset)->Result();
+                offset = b.Multiply(offset, u32(arr_stride / sm_ty->Type()->Size()));
+            }
+            if (auto* const_stride = stride->As<core::ir::Constant>()) {
+                stride = b.Constant(u32(const_stride->Value()->ValueAs<uint32_t>() * arr_stride /
+                                        sm_ty->Type()->Size()));
+            } else {
+                stride =
+                    b.Call<hlsl::ir::BuiltinCall>(ty.u32(), BuiltinFn::kAsuint, stride)->Result();
+                stride = b.Multiply(stride, u32(arr_stride / sm_ty->Type()->Size()));
+            }
 
             // TODO(crbug.com/512455144): 8-bit components need additional work to support.
             if (sm_ty->Type()->IsAnyOf<core::type::I8, core::type::U8>()) {
@@ -2156,16 +2234,11 @@ struct State {
                     << "8-bit subgroup matrix store to workgroup not supported";
             }
 
-            core::ir::Value* col_major = nullptr;
-            if (majorness_template) {
-                TINT_IR_ASSERT(
-                    ir, std::holds_alternative<core::Majorness>(call->ExplicitTemplateParams()[0]));
-                col_major =
-                    b.Constant(std::get<core::Majorness>(call->ExplicitTemplateParams()[0]) ==
-                               core::Majorness::kColMajor);
-            } else {
-                col_major = call->Args()[3];
-            }
+            TINT_IR_ASSERT(
+                ir, std::holds_alternative<core::Majorness>(call->ExplicitTemplateParams()[0]));
+            auto* col_major =
+                b.Constant(std::get<core::Majorness>(call->ExplicitTemplateParams()[0]) ==
+                           core::Majorness::kColMajor);
             auto* layout = ColMajorToMatrixLayout(col_major);
 
             b.MemberCall<hlsl::ir::MemberBuiltinCall>(ty.void_(), hlsl::BuiltinFn::kStore, matrix,
@@ -2176,16 +2249,41 @@ struct State {
 
     void AddSat(core::ir::CoreBuiltinCall* call) {
         auto* type = call->Result()->Type();
-        core::ir::CoreBuiltinCall* select = nullptr;
+        core::ir::Value* select = nullptr;
         b.InsertBefore(call, [&] {
             auto* add = b.Add(call->Args()[0], call->Args()[1]);
             auto* lt = b.LessThan(add, call->Args()[0]);
             core::ir::Value* sat = (type->Is<core::type::Vector>() ? b.Splat(type, u32(0xffffffff))
                                                                    : b.Constant(u32(0xffffffff)));
-            select = b.CallWithResult(call->DetachResult(), core::BuiltinFn::kSelect, add, sat, lt);
+            select =
+                b.CallReplaceResult(call->DetachResult(), core::BuiltinFn::kSelect, add, sat, lt);
         });
         call->Destroy();
-        Select(select);
+        if (auto* sel_inst = select->AsInstruction<core::ir::CoreBuiltinCall>()) {
+            Select(sel_inst);
+        }
+    }
+
+    void MulSat(core::ir::CoreBuiltinCall* call) {
+        auto* type = call->Result()->Type();
+        core::ir::Value* select = nullptr;
+        b.InsertBefore(call, [&] {
+            auto* add = b.Multiply(call->Args()[0], call->Args()[1]);
+            auto* arg0_ne_0 = b.NotEqual(call->Args()[0], b.Zero(type));
+            auto* arg1_ne_0 = b.NotEqual(call->Args()[1], b.Zero(type));
+            core::ir::Value* sat = (type->Is<core::type::Vector>() ? b.Splat(type, u32(0xffffffff))
+                                                                   : b.Constant(u32(0xffffffff)));
+            auto* div = b.Divide(sat, call->Args()[0]);
+            auto* gt = b.GreaterThan(call->Args()[1], div);
+            auto* logical_and = b.And(arg0_ne_0, arg1_ne_0);
+            logical_and = b.And(logical_and, gt);
+            select = b.CallReplaceResult(call->DetachResult(), core::BuiltinFn::kSelect, add, sat,
+                                         logical_and);
+        });
+        call->Destroy();
+        if (auto* sel_inst = select->AsInstruction<core::ir::CoreBuiltinCall>()) {
+            Select(sel_inst);
+        }
     }
 };
 

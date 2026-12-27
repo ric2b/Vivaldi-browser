@@ -69,13 +69,20 @@ WebViewImpl.prototype.getPageSelection = function () {
   return WebViewPrivate.getPageSelection(this.guest.getId());
 };
 
+WebViewImpl.prototype.resetPageScale = function () {
+  if (!this.guest.getId()) {
+    return false;
+  }
+  WebViewPrivate.resetPageScale(this.guest.getId());
+};
+
 WebViewImpl.prototype.sendRequest =
-  function (url, transition, fromUrlField, usePost, postData, extraHeaders) {
+  function (url, transition, fromUrlField, usePost, postData, extraHeaders, omniboxItem) {
     if (!this.guest.getId()) {
       return;
     }
     WebViewPrivate.sendRequest(
-      this.guest.getId(), url, transition, fromUrlField, usePost, postData, extraHeaders);
+      this.guest.getId(), url, transition, fromUrlField, usePost, postData, extraHeaders, omniboxItem);
   };
 
 }

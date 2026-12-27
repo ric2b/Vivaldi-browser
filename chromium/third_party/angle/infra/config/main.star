@@ -60,7 +60,10 @@ luci.project(
             roles = [
                 acl.SCHEDULER_OWNER,
             ],
-            groups = "project-angle-admins",
+            groups = [
+                "project-angle-admins",
+                "project-angle-schedulers",
+            ],
         ),
         acl.entry(
             roles = [
@@ -357,6 +360,9 @@ luci.cq_group(
         ),
         luci.cq_tryjob_verifier(
             builder = "chromium:try/mac-angle-chromium-try",
+        ),
+        luci.cq_tryjob_verifier(
+            builder = "chromium:try/win-angle-chromium-arm64-try",
         ),
         luci.cq_tryjob_verifier(
             builder = "chromium:try/win-angle-chromium-x64-try",

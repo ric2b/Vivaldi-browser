@@ -4,11 +4,14 @@
 
 package org.chromium.chrome.browser.omnibox.suggestions;
 
+import static org.chromium.build.NullUtil.assumeNonNull;
+
 import android.graphics.Color;
 import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.ColorInt;
+import androidx.annotation.Px;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.browser.omnibox.R;
@@ -26,11 +29,6 @@ import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 class SuggestionListViewBinder
         implements PropertyModelChangeProcessor.ViewBinder<
                 PropertyModel, SuggestionListViewBinder.SuggestionListViewHolder, PropertyKey> {
-    private final OmniboxResourceProvider mResourceProvider;
-
-    public SuggestionListViewBinder(OmniboxResourceProvider resourceProvider) {
-        mResourceProvider = resourceProvider;
-    }
 
     /** Holds the view components needed to renderer the suggestion list. */
     public static class SuggestionListViewHolder {
@@ -49,26 +47,31 @@ class SuggestionListViewBinder
      */
     @Override
     public void bind(PropertyModel model, SuggestionListViewHolder view, PropertyKey propertyKey) {
-        if (SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED.equals(propertyKey)) {
+        // The resource provider must be set before any other properties are set and binded b/c
+        // some properties depend on it.
+        view.dropdown.setResourceProvider(model.get(SuggestionListProperties.RESOURCE_PROVIDER));
+
+        if (propertyKey == SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED) {
             updateContainerVisibility(model, view);
-        } else if (SuggestionListProperties.ALLOW_PARKING_AT_SENTINEL.equals(propertyKey)) {
-            view.dropdown.setAllowParkingAtSentinel(
-                    model.get(SuggestionListProperties.ALLOW_PARKING_AT_SENTINEL));
-        } else if (SuggestionListProperties.ALPHA.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.ALPHA) {
             view.dropdown.setChildAlpha(model.get(SuggestionListProperties.ALPHA));
-        } else if (SuggestionListProperties.CHILD_TRANSLATION_Y.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.APPLY_MARGIN_FOR_LEFT_SIDE_BAR) {
+            updateContainerMargin(model, view);
+        } else if (propertyKey == SuggestionListProperties.APPLY_VERTICAL_PADDING) {
+            updateVerticalPadding(model, view);
+        } else if (propertyKey == SuggestionListProperties.CHILD_TRANSLATION_Y) {
             view.dropdown.translateChildrenVertical(
                     model.get(SuggestionListProperties.CHILD_TRANSLATION_Y));
-        } else if (SuggestionListProperties.COLOR_SCHEME.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.COLOR_SCHEME) {
             @BrandedColorScheme int scheme = model.get(SuggestionListProperties.COLOR_SCHEME);
             view.dropdown.setBrandedColorScheme(scheme);
             updateColorScheme(model, view);
-        } else if (SuggestionListProperties.CONTAINER_ALWAYS_VISIBLE.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.CONTAINER_ALWAYS_VISIBLE) {
             if (model.get(SuggestionListProperties.CONTAINER_ALWAYS_VISIBLE)) {
                 updateColorScheme(model, view);
             }
             updateContainerVisibility(model, view);
-        } else if (SuggestionListProperties.DRAW_OVER_ANCHOR.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.DRAW_OVER_ANCHOR) {
             boolean drawOver = model.get(SuggestionListProperties.DRAW_OVER_ANCHOR);
             // Note: this assumes the anchor view's z hasn't been modified. If this changes, we'll
             // need to wire that z value so that we choose the correct one here.
@@ -79,49 +82,53 @@ class SuggestionListViewBinder
                                     .getDimensionPixelSize(
                                             R.dimen.omnibox_suggestion_list_elevation)
                             : 0.0f);
-        } else if (SuggestionListProperties.DROPDOWN_HEIGHT_CHANGE_LISTENER.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.DROPDOWN_HEIGHT_CHANGE_LISTENER) {
             view.container.setHeightChangeListener(
                     model.get(SuggestionListProperties.DROPDOWN_HEIGHT_CHANGE_LISTENER));
-        } else if (SuggestionListProperties.DROPDOWN_SCROLL_LISTENER.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.DROPDOWN_SCROLL_LISTENER) {
             view.dropdown
                     .getLayoutScrollListener()
                     .setSuggestionDropdownScrollListener(
                             model.get(SuggestionListProperties.DROPDOWN_SCROLL_LISTENER));
-        } else if (SuggestionListProperties.DROPDOWN_SCROLL_OFFSET_LISTENER.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.DROPDOWN_SCROLL_OFFSET_LISTENER) {
             view.dropdown
                     .getLayoutScrollListener()
                     .setScrollOffsetListener(
                             model.get(SuggestionListProperties.DROPDOWN_SCROLL_OFFSET_LISTENER));
-        } else if (SuggestionListProperties.DROPDOWN_SCROLL_TO_TOP_LISTENER.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.DROPDOWN_SCROLL_TO_TOP_LISTENER) {
             view.dropdown
                     .getLayoutScrollListener()
                     .setSuggestionDropdownOverscrolledToTopListener(
                             model.get(SuggestionListProperties.DROPDOWN_SCROLL_TO_TOP_LISTENER));
-        } else if (SuggestionListProperties.EMBEDDER.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.EMBEDDER) {
             view.container.setEmbedder(model.get(SuggestionListProperties.EMBEDDER));
-        } else if (SuggestionListProperties.GESTURE_OBSERVER.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.GESTURE_OBSERVER) {
             view.dropdown.setGestureObserver(model.get(SuggestionListProperties.GESTURE_OBSERVER));
-        } else if (SuggestionListProperties.IS_LARGE_SCREEN.equals(propertyKey)
-                || SuggestionListProperties.ROUND_TOP_CORNERS.equals(propertyKey)) {
-            updateColorScheme(model, view);
-            boolean isLargeScreen = model.get(SuggestionListProperties.IS_LARGE_SCREEN);
-            boolean roundTopCorners = model.get(SuggestionListProperties.ROUND_TOP_CORNERS);
-            view.container.setShouldRoundTopCorners(roundTopCorners);
-            view.container.setShouldClipToOutline(isLargeScreen || roundTopCorners);
-        } else if (SuggestionListProperties.LIST_IS_FINAL.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.IS_LARGE_SCREEN) {
+            updateRoundingAndClipping(model, view);
+        } else if (propertyKey == SuggestionListProperties.LEFT_SIDE_BAR_MARGIN_PX) {
+            updateContainerMargin(model, view);
+        } else if (propertyKey == SuggestionListProperties.LIST_IS_FINAL) {
             if (model.get(SuggestionListProperties.LIST_IS_FINAL)) {
                 view.dropdown.emitWindowContentChangedAnnouncement();
             }
-        } else if (SuggestionListProperties.NAVIGATION_LISTENER.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.NAVIGATION_LISTENER) {
             view.dropdown.setNavigationListener(
                     model.get(SuggestionListProperties.NAVIGATION_LISTENER));
-        } else if (SuggestionListProperties.OMNIBOX_SESSION_ACTIVE.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.OMNIBOX_SESSION_ACTIVE) {
             updateContainerVisibility(model, view);
             view.container.onOmniboxSessionStateChange(
                     model.get(SuggestionListProperties.OMNIBOX_SESSION_ACTIVE));
-        } else if (SuggestionListProperties.RESET_SELECTION.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.RESET_SELECTION) {
             view.dropdown.resetSelection();
-        } else if (SuggestionListProperties.SUGGESTION_MODELS.equals(propertyKey)) {
+        } else if (propertyKey == SuggestionListProperties.RESOURCE_PROVIDER) {
+            view.dropdown.setResourceProvider(
+                    model.get(SuggestionListProperties.RESOURCE_PROVIDER));
+        } else if (propertyKey == SuggestionListProperties.ROUND_TOP_CORNERS) {
+            updateRoundingAndClipping(model, view);
+        } else if (propertyKey == SuggestionListProperties.SELECTION_MODE) {
+            view.dropdown.setSelectionMode(model.get(SuggestionListProperties.SELECTION_MODE));
+        } else if (propertyKey == SuggestionListProperties.SUGGESTION_MODELS) {
             ModelList listItems = model.get(SuggestionListProperties.SUGGESTION_MODELS);
             listItems.addObserver(
                     new ListObservable.ListObserver<>() {
@@ -141,18 +148,23 @@ class SuggestionListViewBinder
             // When the suggestions list is installed for the first time, it may already contain
             // elements. Be sure to capture and reflect this fact appropriately.
             updateContainerVisibility(model, view);
-        } else if (SuggestionListProperties.APPLY_MARGIN_FOR_LEFT_SIDE_BAR.equals(propertyKey)
-                || SuggestionListProperties.LEFT_SIDE_BAR_MARGIN_PX.equals(propertyKey)) {
-            updateContainerMargin(model, view);
         }
+    }
+
+    private void updateRoundingAndClipping(PropertyModel model, SuggestionListViewHolder holder) {
+        updateColorScheme(model, holder);
+        boolean isLargeScreen = model.get(SuggestionListProperties.IS_LARGE_SCREEN);
+        boolean roundTopCorners = model.get(SuggestionListProperties.ROUND_TOP_CORNERS);
+        holder.container.setShouldRoundTopCorners(roundTopCorners);
+        holder.container.setShouldClipToOutline(isLargeScreen || roundTopCorners);
     }
 
     private void updateColorScheme(PropertyModel model, SuggestionListViewHolder holder) {
         @FuseboxLayoutMode int layoutMode = model.get(SuggestionListProperties.FUSEBOX_LAYOUT_MODE);
         @ColorInt
         int backgroundColor =
-                mResourceProvider.getSuggestionBackgroundColor(
-                        layoutMode, /* isDropdownContainer= */ true);
+                getResourceProvider(model)
+                        .getSuggestionBackgroundColor(layoutMode, /* isDropdownContainer= */ true);
 
         holder.dropdown.setBackgroundColor(backgroundColor);
 
@@ -162,6 +174,17 @@ class SuggestionListViewBinder
         } else {
             holder.container.setBackgroundColor(backgroundColor);
         }
+    }
+
+    private static void updateVerticalPadding(PropertyModel model, SuggestionListViewHolder holder) {
+        boolean applyVerticalPadding = model.get(SuggestionListProperties.APPLY_VERTICAL_PADDING);
+        @Px
+        int topPadding =
+                applyVerticalPadding ? getResourceProvider(model).getDropdownTopPadding() : 0;
+        @Px
+        int bottomPadding =
+                applyVerticalPadding ? getResourceProvider(model).getDropdownBottomPadding() : 0;
+        holder.dropdown.setVerticalPadding(topPadding, bottomPadding);
     }
 
     private static void updateContainerVisibility(
@@ -180,6 +203,10 @@ class SuggestionListViewBinder
         holder.container.setVisibility(containerVisibility);
         holder.dropdown.setVisibility(listVisibility);
         updateContainerMargin(model, holder);
+    }
+
+    private static OmniboxResourceProvider getResourceProvider(PropertyModel model) {
+        return assumeNonNull(model.get(SuggestionListProperties.RESOURCE_PROVIDER));
     }
 
     private static void updateContainerMargin(

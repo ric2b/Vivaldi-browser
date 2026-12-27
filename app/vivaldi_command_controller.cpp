@@ -64,11 +64,11 @@ void UpdateCommandsForVivaldi(CommandUpdater* command_updater_) {
 #endif
 }
 
-bool ExecuteVivaldiCommands(Browser* browser, int id) {
+bool ExecuteVivaldiCommands(BrowserWindowInterface* browser, int id) {
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   Profile* profile = browser->GetProfile()->GetOriginalProfile();
   return extensions::MenubarAPI::HandleActionById(
-      profile, browser->session_id().id(), id);
+      profile, browser->GetSessionID().id(), id);
 #else
   return false;
 #endif

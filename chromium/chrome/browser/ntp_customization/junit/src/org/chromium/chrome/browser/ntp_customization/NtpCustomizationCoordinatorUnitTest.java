@@ -16,7 +16,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import static org.chromium.chrome.browser.flags.ChromeFeatureList.HOME_MODULE_PREF_REFACTOR;
 import static org.chromium.chrome.browser.flags.ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_THEME_SYNC;
 import static org.chromium.chrome.browser.flags.ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2;
 import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationCoordinator.BottomSheetType.FEED;
@@ -27,7 +26,6 @@ import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationCoor
 import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationCoordinator.BottomSheetType.THEME_TIP;
 
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -59,6 +57,7 @@ import org.chromium.chrome.browser.ntp_customization.theme.NtpThemeCoordinator;
 import org.chromium.chrome.browser.ntp_customization.theme.theme_collections.NtpThemeCollectionBridge;
 import org.chromium.chrome.browser.ntp_customization.theme.theme_collections.NtpThemeCollectionBridgeJni;
 import org.chromium.chrome.browser.ntp_customization.theme.tip.NtpThemeTipCoordinator;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.CrossDeviceThemeTracker;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.NtpThemeSyncHistoryCoordinator;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
@@ -69,14 +68,13 @@ import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.WindowAndroid;
-import org.chromium.ui.widget.ButtonCompat;
 
 /** Unit tests for {@link NtpCustomizationCoordinator} */
 @RunWith(BaseRobolectricTestRunner.class)
-@EnableFeatures(HOME_MODULE_PREF_REFACTOR)
 public class NtpCustomizationCoordinatorUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Mock private NtpThemeCollectionBridge.Natives mNtpThemeCollectionBridgeJni;
+    @Mock private CrossDeviceThemeTracker.Natives mCrossDeviceThemeTrackerJni;
 
     @Mock private BottomSheetController mBottomSheetController;
     @Mock private NtpCustomizationMediator mMediator;
@@ -84,7 +82,7 @@ public class NtpCustomizationCoordinatorUnitTest {
     @Mock private NtpThemeCoordinator mNtpThemeCoordinator;
     @Mock private ViewGroup mHistoryContainerView;
     @Mock private RecyclerView mRecyclerView;
-    @Mock private ButtonCompat mMoreOptionsTitle;
+    @Mock private View mMoreOptionsContainer;
     @Mock private Profile mMockProfile;
     @Mock private TemplateUrlService mMockTemplateUrlService;
     @Mock private PrefService mMockPrefService;
@@ -120,6 +118,7 @@ public class NtpCustomizationCoordinatorUnitTest {
         when(mMockFeedServiceBridgeJni.isEnabled()).thenReturn(true);
         NtpThemeCollectionBridgeJni.setInstanceForTesting(mNtpThemeCollectionBridgeJni);
         when(mNtpThemeCollectionBridgeJni.init(any(), any())).thenReturn(1L);
+        CrossDeviceThemeTracker.setInstanceForTesting(mCrossDeviceThemeTrackerJni);
 
         mNtpCustomizationCoordinator =
                 new NtpCustomizationCoordinator(
@@ -319,15 +318,6 @@ public class NtpCustomizationCoordinatorUnitTest {
     }
 
     @Test
-    public void testBottomSheetDelegateImplementation_onNewThemeCollectionImageSelected() {
-        BottomSheetDelegate delegate =
-                mNtpCustomizationCoordinator.getBottomSheetDelegateForTesting();
-        Bitmap bitmap = mock(Bitmap.class);
-        delegate.onNewThemeCollectionImageSelected(bitmap);
-        verify(mMediator).onNewThemeCollectionImageSelected(eq(bitmap));
-    }
-
-    @Test
     @EnableFeatures({NEW_TAB_PAGE_CUSTOMIZATION_V2, NEW_TAB_PAGE_CUSTOMIZATION_THEME_SYNC})
     public void testShowBottomSheet_SyncEnabled() {
         showBottomSheetImpl();
@@ -346,8 +336,8 @@ public class NtpCustomizationCoordinatorUnitTest {
                 .thenReturn(mHistoryContainerView);
         when(mHistoryContainerView.findViewById(R.id.ntp_theme_sync_history_recycler_view))
                 .thenReturn(mRecyclerView);
-        when(mHistoryContainerView.findViewById(R.id.more_options_title))
-                .thenReturn(mMoreOptionsTitle);
+        when(mHistoryContainerView.findViewById(R.id.more_options_container))
+                .thenReturn(mMoreOptionsContainer);
 
         mNtpCustomizationCoordinator.showBottomSheet();
     }

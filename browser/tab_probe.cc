@@ -346,10 +346,27 @@ TabProbe GetLastInWorkspace(TabProbe probe, bool reverse) {
 }
 
 std::optional<TabProbe> GetLastInWorkspace(TabStripModel* tab_strip,
-                                           std::optional<double> workspace_id) {
+                                           std::optional<double> workspace_id,
+                                           bool reverse) {
   std::optional<TabProbe> probe;
   if (workspace_id && *workspace_id == 0)
     workspace_id = std::nullopt;
+  if (reverse) {
+    for (int i = tab_strip->count() - 1;; --i) {
+      auto next_tab = tab_probe::TabLookup(i, tab_strip);
+      if (!next_tab) {
+        return probe;
+      }
+      if (tab_probe::GetPanelId(*next_tab)) {
+        continue;
+      }
+
+      if (GetWorkspaceId(*next_tab) == workspace_id) {
+        probe = next_tab;
+      }
+    }
+    NOTREACHED();
+  }
 
   for (int i = 0;; ++i) {
     auto next_tab = tab_probe::TabLookup(i, tab_strip);
@@ -508,5 +525,29 @@ std::optional<TabProbe> FindByPurpose(TabStripModel* tab_strip,
   }
   return rv;
 }
+
+std::optional<TabProbe> GetLastInTabStrip(TabStripModel* tab_strip) {
+  // Find the first tab which is not panel.
+  for (int i = tab_strip->count() - 1; i >= 0; --i) {
+    std::optional<TabProbe> probe = tab_probe::TabLookup(i, tab_strip);
+    if (!probe) {
+      return std::nullopt;
+    }
+    if (tab_probe::GetPanelId(*probe)) {
+      continue;
+    }
+    return probe;
+  }
+  return std::nullopt;
+}
+
+std::optional<TabProbe> TabLookupNoPanels(int index, TabStripModel* tab_strip) {
+  std::optional<TabProbe> rv = TabLookup(index, tab_strip);
+  if (rv && GetPanelId(*rv)) {
+    return std::nullopt;
+  }
+  return rv;
+}
+
 }  // namespace tab_probe
 }  // namespace vivaldi

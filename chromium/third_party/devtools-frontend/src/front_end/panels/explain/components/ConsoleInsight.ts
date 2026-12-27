@@ -10,6 +10,7 @@ import * as Host from '../../../core/host/host.js';
 import * as i18n from '../../../core/i18n/i18n.js';
 import type * as Platform from '../../../core/platform/platform.js';
 import * as Root from '../../../core/root/root.js';
+import * as AiAssistanceModel from '../../../models/ai_assistance/ai_assistance.js';
 import * as Marked from '../../../third_party/marked/marked.js';
 import * as Buttons from '../../../ui/components/buttons/buttons.js';
 import * as Input from '../../../ui/components/input/input.js';
@@ -92,7 +93,7 @@ const UIStrings = {
   /**
    * @description The error message when the user is not logged in to Chrome.
    */
-  notLoggedIn: 'This feature is only available when you sign in to Chrome with your Google account.',
+  notLoggedIn: 'This feature is only available when you sign in to Chrome with your Google account',
   /**
    * @description Title of a button which opens the Chrome sign-in page.
    */
@@ -105,7 +106,7 @@ const UIStrings = {
   /**
    * @description Message shown when the user is offline.
    */
-  offline: 'Check your internet connection and try again.',
+  offline: 'Check your internet connection and try again',
   /**
    * @description The message shown if the user is not logged in.
    */
@@ -120,12 +121,12 @@ const UIStrings = {
    * available and a page reload might populate it.
    */
   reloadRecommendation:
-      'Reload the page to capture related network request data for this message to get a better insight.',
+      'Reload the page to capture related network request data for this message to get a better insight',
   /**
    * @description Shown to the user when they need to enable the console insights feature in settings in order to use it.
    * @example {Console insights in Settings} PH1
    */
-  turnOnInSettings: 'Turn on {PH1} to use AI assistance for understanding and addressing console warnings and errors.',
+  turnOnInSettings: 'Turn on {PH1} to use AI assistance for understanding and addressing console warnings and errors',
   /**
    * @description Text for a link to Chrome DevTools Settings.
    */
@@ -779,7 +780,7 @@ export class ConsoleInsight extends UI.Widget.Widget {
   // Rating sub-form state.
   #selectedRating?: boolean;
 
-  #consoleInsightsEnabledSetting: Common.Settings.Setting<boolean>|undefined;
+  #consoleInsightsEnabledSetting: AiAssistanceModel.AiSetting.AiSetting<boolean>;
   #aidaPreconditions: Host.AidaClient.AidaAccessPreconditions;
   #boundOnAidaAvailabilityChange:
       (ev: Common.EventTarget.EventTargetEvent<Host.AidaClient.AidaAccessPreconditions>) => void;
@@ -860,13 +861,12 @@ export class ConsoleInsight extends UI.Widget.Widget {
 
   // off -> entrypoints are shown, and point to the AI setting panel where the setting can be turned on
   // on -> entrypoints are shown, and console insights can be generated
-  #getConsoleInsightsEnabledSetting(): Common.Settings.Setting<boolean>|undefined {
-    try {
-      return Common.Settings.Settings.instance().moduleSetting('console-insights-enabled') as
-          Common.Settings.Setting<boolean>;
-    } catch {
-      return;
-    }
+  #getConsoleInsightsEnabledSetting(): AiAssistanceModel.AiSetting.AiSetting<boolean> {
+    return new AiAssistanceModel.AiSetting.AiSetting(
+        AiAssistanceModel.AiUtils.consoleInsightsEnabledSettingDescriptor,
+        Host.AidaClient.HostConfigTracker.instance(),
+        Common.Settings.Settings.instance(),
+    );
   }
 
   // off -> consent reminder is shown, unless the 'console-insights-enabled'-setting has been enabled in the current DevTools session
@@ -878,7 +878,8 @@ export class ConsoleInsight extends UI.Widget.Widget {
   override wasShown(): void {
     super.wasShown();
     this.focus();
-    this.#consoleInsightsEnabledSetting?.addChangeListener(this.#onConsoleInsightsSettingChanged, this);
+    this.#consoleInsightsEnabledSetting.addEventListener(AiAssistanceModel.AiSetting.Events.CHANGED,
+                                                         this.#onConsoleInsightsSettingChanged, this);
     const blockedByAge = Root.Runtime.hostConfig.aidaAvailability?.blockedByAge === true;
     if (this.#state.type === State.LOADING && this.#consoleInsightsEnabledSetting?.getIfNotDisabled() === true &&
         !blockedByAge && this.#state.consentOnboardingCompleted) {
@@ -901,7 +902,8 @@ export class ConsoleInsight extends UI.Widget.Widget {
 
   override willHide(): void {
     super.willHide();
-    this.#consoleInsightsEnabledSetting?.removeChangeListener(this.#onConsoleInsightsSettingChanged, this);
+    this.#consoleInsightsEnabledSetting.removeEventListener(AiAssistanceModel.AiSetting.Events.CHANGED,
+                                                            this.#onConsoleInsightsSettingChanged, this);
     Host.AidaClient.HostConfigTracker.instance().removeEventListener(
         Host.AidaClient.Events.AIDA_AVAILABILITY_CHANGED, this.#boundOnAidaAvailabilityChange);
   }

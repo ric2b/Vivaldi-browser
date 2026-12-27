@@ -15,6 +15,9 @@ namespace autofill {
 class AutofillProfile;
 class CreditCard;
 }  // namespace autofill
+namespace autofill::autofill_metrics {
+enum class AutofillSettingsReferrer;
+}  // namespace autofill::autofill_metrics
 enum class DefaultBrowserSettingsPageSource;
 namespace password_manager {
 struct CredentialUIEntry;
@@ -23,6 +26,12 @@ enum class PasswordCheckReferrer;
 enum class PushNotificationClientId;
 
 @protocol SettingsCommands
+
+// Vivaldi
+// Shows the main Settings UI with Ad and Tracker Blocking open.
+- (void)showVivaldiAdAndTrackerBlockerSettingsFromViewController:
+    (UIViewController*)baseViewController;
+// End Vivaldi
 
 // TODO(crbug.com/41352590) : Do not pass baseViewController through dispatcher.
 // Shows the accounts settings UI, presenting from `baseViewController`. If
@@ -35,6 +44,15 @@ enum class PushNotificationClientId;
 
 // Shows the Gemini settings UI.
 - (void)showGeminiSettings;
+
+// Shows the Gemini contextual cue settings UI.
+- (void)showGeminiContextualCueSettings;
+
+// Shows the Suggestions from Gemini settings UI.
+- (void)showSuggestionsFromGemini;
+
+// Shows the Suggestions from Gemini Help Improve settings UI.
+- (void)showSuggestionsFromGeminiHelpImprove;
 
 // TODO(crbug.com/41352590) : Do not pass baseViewController through dispatcher.
 // Shows the Google services settings UI, presenting from `baseViewController`.
@@ -76,8 +94,25 @@ enum class PushNotificationClientId;
                      shouldShowLevelUpWalkthroughIPH:
                          (BOOL)shouldShowLevelUpWalkthroughIPH;
 
+// Shows Password Settings in the settings.
+- (void)showPasswordSettingsFromViewController:
+    (UIViewController*)baseViewController;
+
 // Shows the Autofill and Passwords settings page.
-- (void)showAutofillAndPasswordsSettings;
+- (void)showAutofillAndPasswordsSettingsWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer;
+
+// Shows the Identity Docs settings page.
+- (void)showIdentityDocsWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer;
+
+// Shows the Travel Info settings page.
+- (void)showTravelWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer;
+
+// Shows the Shopping settings page.
+- (void)showShoppingWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer;
 
 // Shows password manager on main page with a purpose to run the credential
 // exchange import flow. `UUID` is a token received from the OS during app
@@ -149,6 +184,9 @@ enum class PushNotificationClientId;
 
 // Shows the Autofill settings UI.
 - (void)showAutofillSettings;
+
+// Shows the Autofill settings UI from an Autofill notice (no back button).
+- (void)showAutofillSettingsFromNotice;
 
 @end
 

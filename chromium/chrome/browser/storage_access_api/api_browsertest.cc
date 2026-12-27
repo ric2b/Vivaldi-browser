@@ -4,12 +4,14 @@
 
 #include <initializer_list>
 #include <memory>
+#include <ranges>
 #include <string_view>
 
-#include "base/containers/adapters.h"
+#include "base/cfi_buildflags.h"
 #include "base/containers/map_util.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/path_service.h"
 #include "base/strings/escape.h"
@@ -21,20 +23,28 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/types/optional_util.h"
+#include "build/build_config.h"
 #include "chrome/browser/content_settings/cookie_settings_factory.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/first_party_sets/first_party_sets_policy_service.h"
+#include "chrome/browser/first_party_sets/first_party_sets_policy_service_factory.h"
 #include "chrome/browser/net/storage_test_utils.h"
 #include "chrome/browser/policy/policy_test_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/storage_access_api/storage_access_grant_permission_context.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/webid/federated_identity_permission_context.h"
 #include "chrome/browser/webid/federated_identity_permission_context_factory.h"
+#include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/component_updater/installer_policies/first_party_sets_component_installer_policy.h"
 #include "components/content_settings/browser/page_specific_content_settings.h"
 #include "components/content_settings/core/browser/cookie_settings.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
@@ -75,7 +85,6 @@
 #include "net/test/embedded_test_server/request_handler_util.h"
 #include "net/test/test_data_directory.h"
 #include "services/network/public/cpp/features.h"
-#include "services/network/public/cpp/network_switches.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
@@ -117,8 +126,6 @@ constexpr std::string_view kHostC = "c.test";
 constexpr std::string_view kHostD = "d.test";
 
 constexpr std::string_view kUseCounterHistogram = "Blink.UseCounter.Features";
-constexpr std::string_view kRequestOutcomeHistogram =
-    "API.StorageAccess.RequestOutcome";
 constexpr std::string_view kGrantIsImplicitHistogram =
     "API.StorageAccess.GrantIsImplicit";
 
@@ -267,11 +274,9 @@ std::string QueryPermission(content::RenderFrameHost* render_frame_host) {
       .ExtractString();
 }
 
-bool ThirdPartyPartitionedStorageAllowedByDefault() {
+bool IsThirdPartyStoragePartitioningEnabled() {
   return base::FeatureList::IsEnabled(
-             net::features::kThirdPartyPartitionedStorageAllowedByDefault) &&
-         base::FeatureList::IsEnabled(
-             net::features::kThirdPartyStoragePartitioning);
+      net::features::kThirdPartyStoragePartitioning);
 }
 
 std::string CookieAttributes(std::string_view domain) {
@@ -359,11 +364,11 @@ class StorageAccessAPIBaseBrowserTest : public policy::PolicyTest {
   }
 
   std::unique_ptr<permissions::MockPermissionPromptFactory> MakePromptFactory(
-      Browser* browser_ptr) {
+      BrowserWindowInterface* browser_ptr) {
     CHECK(browser_ptr);
     return std::make_unique<permissions::MockPermissionPromptFactory>(
         permissions::PermissionRequestManager::FromWebContents(
-            browser_ptr->tab_strip_model()->GetActiveWebContents()));
+            browser_ptr->GetTabStripModel()->GetActiveWebContents()));
   }
 
   void TearDownOnMainThread() override { prompt_factory_.reset(); }
@@ -423,7 +428,7 @@ class StorageAccessAPIBaseBrowserTest : public policy::PolicyTest {
   }
 
   void NavigateToPageWithFrame(std::string_view host,
-                               Browser* browser_ptr = nullptr,
+                               BrowserWindowInterface* browser_ptr = nullptr,
                                bool credentialless = false) {
     GURL main_url(https_server_.GetURL(
         host, credentialless ? "/iframe_credentialless.html" : "/iframe.html"));
@@ -456,10 +461,10 @@ class StorageAccessAPIBaseBrowserTest : public policy::PolicyTest {
   }
 
   void NavigateFrameTo(const GURL& url,
-                       Browser* browser_ptr = nullptr,
+                       BrowserWindowInterface* browser_ptr = nullptr,
                        std::string_view iframe_id = "test") {
     content::WebContents* web_contents = (browser_ptr ? browser_ptr : browser())
-                                             ->tab_strip_model()
+                                             ->GetTabStripModel()
                                              ->GetActiveWebContents();
     EXPECT_TRUE(NavigateIframeToURL(web_contents, iframe_id, url));
   }
@@ -513,7 +518,7 @@ class StorageAccessAPIBaseBrowserTest : public policy::PolicyTest {
                         const GURL& destination) {
     GURL url = destination;
 
-    for (const auto& host : base::Reversed(hosts)) {
+    for (const auto& host : std::views::reverse(hosts)) {
       url = https_server().GetURL(host, ServerRedirectPath(url));
     }
     return url;
@@ -567,18 +572,20 @@ class StorageAccessAPIBaseBrowserTest : public policy::PolicyTest {
   }
 
   content::RenderFrameHost* GetPrimaryMainFrame(
-      Browser* browser_ptr = nullptr) {
+      BrowserWindowInterface* browser_ptr = nullptr) {
     content::WebContents* web_contents = (browser_ptr ? browser_ptr : browser())
-                                             ->tab_strip_model()
+                                             ->GetTabStripModel()
                                              ->GetActiveWebContents();
     return web_contents->GetPrimaryMainFrame();
   }
 
-  content::RenderFrameHost* GetFrame(Browser* browser_ptr = nullptr) {
+  content::RenderFrameHost* GetFrame(
+      BrowserWindowInterface* browser_ptr = nullptr) {
     return ChildFrameAt(GetPrimaryMainFrame(browser_ptr), 0);
   }
 
-  content::RenderFrameHost* GetNestedFrame(Browser* browser_ptr = nullptr) {
+  content::RenderFrameHost* GetNestedFrame(
+      BrowserWindowInterface* browser_ptr = nullptr) {
     return ChildFrameAt(GetFrame(browser_ptr), 0);
   }
 
@@ -589,7 +596,7 @@ class StorageAccessAPIBaseBrowserTest : public policy::PolicyTest {
   }
 
   void EnsureUserInteractionOn(std::string_view host,
-                               Browser* browser_ptr = nullptr) {
+                               BrowserWindowInterface* browser_ptr = nullptr) {
     if (browser_ptr == nullptr) {
       browser_ptr = browser();
     }
@@ -598,7 +605,7 @@ class StorageAccessAPIBaseBrowserTest : public policy::PolicyTest {
     // ExecJs runs with a synthetic user interaction (by default), which is all
     // we need, so our script is a no-op.
     ASSERT_TRUE(content::ExecJs(
-        browser_ptr->tab_strip_model()->GetActiveWebContents(), ""));
+        browser_ptr->GetTabStripModel()->GetActiveWebContents(), ""));
   }
 
   void OpenConnectToPage(content::RenderFrameHost* frame) {
@@ -984,7 +991,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest, PermissionQueryCrossSite) {
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
                        Permission_Denied_WithoutInteraction) {
-  base::HistogramTester histogram_tester;
   SetBlockThirdPartyCookies(true);
 
   NavigateToPageWithFrame(kHostA);
@@ -999,13 +1005,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
   EXPECT_FALSE(content::ExecJs(GetFrame(), "document.requestStorageAccess()",
                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
   EXPECT_EQ(ReadCookies(GetFrame(), kHostB), kNoCookies);
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-
-  EXPECT_THAT(
-      histogram_tester.GetBucketCount(kRequestOutcomeHistogram,
-                                      RequestOutcome::kDeniedByPrerequisites),
-      Gt(0));
 }
 
 // Validate that a cross-site iframe can bypass third-party cookie blocking via
@@ -1069,8 +1068,19 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
   EXPECT_FALSE(content::ExecJs(nested_frame, fetch_blob_url_js));
 }
 
+// TODO(https://crbug.com/540611509): Fails on Linux CFI and Linux debug builds.
+#if BUILDFLAG(IS_LINUX) &&                                      \
+    (!defined(NDEBUG) ||                                        \
+     BUILDFLAG(CFI_CAST_CHECK) || BUILDFLAG(CFI_ICALL_CHECK) || \
+     BUILDFLAG(CFI_ENFORCEMENT_TRAP) || BUILDFLAG(CFI_ENFORCEMENT_DIAGNOSTIC))
+#define MAYBE_AccessGranted_DoesNotConsumeUserInteraction \
+  DISABLED_AccessGranted_DoesNotConsumeUserInteraction
+#else
+#define MAYBE_AccessGranted_DoesNotConsumeUserInteraction \
+  AccessGranted_DoesNotConsumeUserInteraction
+#endif
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
-                       AccessGranted_DoesNotConsumeUserInteraction) {
+                       MAYBE_AccessGranted_DoesNotConsumeUserInteraction) {
   SetBlockThirdPartyCookies(true);
   prompt_factory()->set_response_type(
       permissions::PermissionRequestManager::ACCEPT_ALL);
@@ -1602,7 +1612,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest, SandboxTokenResolves) {
 
 // Validates that expired grants don't get reused.
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest, ThirdPartyGrantsExpiry) {
-  base::HistogramTester histogram_tester;
   SetBlockThirdPartyCookies(true);
 
   NavigateToPageWithFrame(kHostA);
@@ -1633,19 +1642,11 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest, ThirdPartyGrantsExpiry) {
   // The iframe should request for new grant since the existing one is expired.
   EXPECT_TRUE(storage::test::RequestAndCheckStorageAccessForFrame(GetFrame()));
 
-  // Validate that only one permission was newly granted.
-  histogram_tester.ExpectUniqueSample(kRequestOutcomeHistogram,
-                                      RequestOutcome::kGrantedByUser, 1);
-
   // The nested iframe reuses the existing grant without prompting.
   EXPECT_TRUE(
       storage::test::RequestAndCheckStorageAccessForFrame(GetNestedFrame()));
   EXPECT_EQ(ReadCookies(GetNestedFrame(), kHostC),
             CookieBundle("cross-site=c.test"));
-
-  histogram_tester.ExpectTotalCount(kRequestOutcomeHistogram, 2);
-  histogram_tester.ExpectBucketCount(
-      kRequestOutcomeHistogram, RequestOutcome::kReusedPreviousDecision, 1);
 
   NavigateFrameTo(kHostB, "/iframe.html");
   NavigateNestedFrameTo(EchoCookiesURL(kHostC));
@@ -1993,7 +1994,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
 // access after requesting access.
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
                        NestedSameOriginCookieAccess_CrossSiteAncestorChain) {
-  base::HistogramTester histogram_tester;
   SetBlockThirdPartyCookies(true);
 
   NavigateToPageWithFrame(kHostA);
@@ -2011,9 +2011,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
   EXPECT_EQ(0, prompt_factory()->TotalRequestCount());
   EXPECT_EQ(ReadCookies(GetNestedFrame(), kHostA),
             CookieBundle("cross-site=a.test"));
-  histogram_tester.ExpectTotalCount(kRequestOutcomeHistogram, 1);
-  histogram_tester.ExpectBucketCount(kRequestOutcomeHistogram,
-                                     RequestOutcome::kAllowedBySameSite, 1);
 }
 
 // Validate that in a A(B(sub.A)) frame tree, the inner iframe can obtain cookie
@@ -2057,7 +2054,19 @@ IN_PROC_BROWSER_TEST_F(
   NavigateFrameTo(
       GetURL(kHostB, "/workers/fetch_from_worker.html?start_worker_manually"));
   ASSERT_FALSE(storage::test::HasStorageAccessForFrame(GetFrame()));
+
+  // Start a worker before storage access is granted to the frame.
+  EXPECT_TRUE(content::ExecJs(GetFrame(), "start_worker()"));
+  EXPECT_EQ(
+      content::EvalJs(GetFrame(), "fetch_from_worker('/echoheader?cookie');"),
+      "None");
+
   ASSERT_TRUE(storage::test::RequestAndCheckStorageAccessForFrame(GetFrame()));
+
+  // The worker created before the grant still does not have storage access.
+  EXPECT_EQ(
+      content::EvalJs(GetFrame(), "fetch_from_worker('/echoheader?cookie');"),
+      "None");
 
   // When the worker's parent document has storage access at the time the worker
   // is created, the worker should inherit that access and be able to use it.
@@ -2174,7 +2183,7 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest, DedicatedWorker_ABA) {
 }
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
-                       WebsocketRequestsUseStorageAccessGrants) {
+                       WebSocketRequestsUseStorageAccessGrants) {
   SetBlockThirdPartyCookies(true);
   prompt_factory()->set_response_type(
       permissions::PermissionRequestManager::ACCEPT_ALL);
@@ -2208,6 +2217,51 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
     EXPECT_TRUE(message_queue.WaitForMessage(&message));
     EXPECT_THAT(message, testing::HasSubstr("cross-site=b.test"));
   }
+}
+
+IN_PROC_BROWSER_TEST_F(
+    StorageAccessAPIBrowserTest,
+    DedicatedWorker_WebSocketRequestsUseStorageAccessGrants) {
+  SetBlockThirdPartyCookies(true);
+  prompt_factory()->set_response_type(
+      permissions::PermissionRequestManager::ACCEPT_ALL);
+
+  NavigateToPageWithFrame(kHostA);
+  NavigateFrameTo(
+      GetURL(kHostB,
+             "/workers/fetch_from_worker.html?start_worker_manually&script="
+             "websocket_from_worker.js"));
+  ASSERT_FALSE(storage::test::HasStorageAccessForFrame(GetFrame()));
+
+  // Start a worker before storage access is granted to the frame.
+  EXPECT_TRUE(content::ExecJs(GetFrame(), "start_worker()"));
+
+  GURL ws_url = net::test_server::GetWebSocketURL(https_server(), kHostB,
+                                                  "/echo-request-headers");
+
+  // The WebSocket request from the worker created before the grant should not
+  // send unpartitioned cookies.
+  EXPECT_THAT(content::EvalJs(GetFrame(), content::JsReplace(
+                                              "fetch_from_worker($1);", ws_url))
+                  .ExtractString(),
+              testing::Not(testing::HasSubstr("cross-site=b.test")));
+
+  // Now grant storage access to the frame.
+  ASSERT_TRUE(storage::test::RequestAndCheckStorageAccessForFrame(GetFrame()));
+
+  // The worker created before the grant still does not have storage access.
+  EXPECT_THAT(content::EvalJs(GetFrame(), content::JsReplace(
+                                              "fetch_from_worker($1);", ws_url))
+                  .ExtractString(),
+              testing::Not(testing::HasSubstr("cross-site=b.test")));
+
+  // Start a new worker after storage access was granted. It should inherit
+  // storage access and send unpartitioned cookies.
+  EXPECT_TRUE(content::ExecJs(GetFrame(), "start_worker()"));
+  EXPECT_THAT(content::EvalJs(GetFrame(), content::JsReplace(
+                                              "fetch_from_worker($1);", ws_url))
+                  .ExtractString(),
+              testing::HasSubstr("cross-site=b.test"));
 }
 
 // Validate that in a A(B) frame tree, the embedded B iframe can obtain cookie
@@ -2346,7 +2400,7 @@ IN_PROC_BROWSER_TEST_P(StorageAccessAPIStorageBrowserTest,
   NavigateToPageWithFrame(kHostA);
   NavigateFrameTo(kHostB, "/browsing_data/site_data.html");
 
-  ExpectStorage(GetFrame(), ThirdPartyPartitionedStorageAllowedByDefault());
+  ExpectStorage(GetFrame(), IsThirdPartyStoragePartitioningEnabled());
   EXPECT_FALSE(storage::test::HasStorageAccessForFrame(GetFrame()));
 
   prompt_factory()->set_response_type(
@@ -2392,8 +2446,7 @@ IN_PROC_BROWSER_TEST_P(StorageAccessAPIStorageBrowserTest,
   NavigateFrameTo(kHostB, "/iframe.html");
   NavigateNestedFrameTo(kHostC, "/browsing_data/site_data.html");
 
-  ExpectStorage(GetNestedFrame(),
-                ThirdPartyPartitionedStorageAllowedByDefault());
+  ExpectStorage(GetNestedFrame(), IsThirdPartyStoragePartitioningEnabled());
   EXPECT_FALSE(storage::test::HasStorageAccessForFrame(GetNestedFrame()));
 
   prompt_factory()->set_response_type(
@@ -2444,7 +2497,7 @@ IN_PROC_BROWSER_TEST_P(StorageAccessAPIStorageBrowserTest,
   NavigateFrameTo(kHostB, "/browsing_data/site_data.html");
 
   storage::test::ExpectCrossTabInfoForFrame(
-      GetFrame(), ThirdPartyPartitionedStorageAllowedByDefault());
+      GetFrame(), IsThirdPartyStoragePartitioningEnabled());
   EXPECT_FALSE(storage::test::HasStorageAccessForFrame(GetFrame()));
 
   EXPECT_TRUE(storage::test::RequestAndCheckStorageAccessForFrame(GetFrame()));
@@ -2518,8 +2571,26 @@ class StorageAccessAPIWithFirstPartySetsBrowserTest
     std::vector<base::test::FeatureRefAndParams> enabled =
         StorageAccessAPIBaseBrowserTest::GetEnabledFeatures();
     enabled.push_back(
-        {blink::features::kStorageAccessAPIRelatedWebsiteSets, {}});
+        {content_settings::features::kStorageAccessAPIRelatedWebsiteSets, {}});
     return enabled;
+  }
+
+  void SetUpDefaultCommandLine(base::CommandLine* command_line) override {
+    StorageAccessAPIBaseBrowserTest::SetUpDefaultCommandLine(command_line);
+    command_line->RemoveSwitch(switches::kDisableComponentUpdate);
+  }
+
+  void SetUpInProcessBrowserTestFixture() override {
+    StorageAccessAPIBaseBrowserTest::SetUpInProcessBrowserTestFixture();
+    CHECK(component_dir_.CreateUniqueTempDir());
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    component_updater::FirstPartySetsComponentInstallerPolicy::
+        WriteComponentForTesting(
+            base::Version("1.2.3"), component_dir_.GetPath(),
+            base::StrCat({R"({"primary": "https://)", kHostA,
+                          R"(", "associatedSites": ["https://)", kHostB,
+                          R"("])", R"(, "serviceSites": ["https://)", kHostD,
+                          R"("]})"}));
   }
 
   void SetUpOnMainThread() override {
@@ -2527,24 +2598,26 @@ class StorageAccessAPIWithFirstPartySetsBrowserTest
     // Explicitly enable Related Website Sets (formerly First Party Sets).
     browser()->GetProfile()->GetPrefs()->SetBoolean(
         prefs::kPrivacySandboxRelatedWebsiteSetsEnabled, true);
+
+    first_party_sets::FirstPartySetsPolicyService* service =
+        first_party_sets::FirstPartySetsPolicyServiceFactory::
+            GetForBrowserContext(browser()->GetProfile());
+    ASSERT_NE(service, nullptr);
+    base::test::TestFuture<void> future;
+    service->WaitForFirstInitCompleteForTesting(future.GetCallback());
+    ASSERT_TRUE(future.Wait());
   }
 
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    StorageAccessAPIBaseBrowserTest::SetUpCommandLine(command_line);
-    command_line->AppendSwitchASCII(
-        network::switches::kUseRelatedWebsiteSet,
-        base::StrCat({R"({"primary": "https://)", kHostA,
-                      R"(", "associatedSites": ["https://)", kHostB, R"("])",
-                      R"(, "serviceSites": ["https://)", kHostD, R"("]})"}));
-  }
+ private:
+  base::ScopedTempDir component_dir_;
 };
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
                        StorageAccessWithFirstPartySetsDevToolsIssue) {
   SetBlockThirdPartyCookies(true);
 
-  // Note: kHostA and kHostB are considered same-party due to the use of
-  // `network::switches::kUseRelatedWebsiteSet`.
+  // Note: kHostA and kHostB are considered same-party due to the configured
+  // Related Website Set.
   NavigateToPageWithFrame(kHostA);
   NavigateFrameTo(EchoCookiesURL(kHostB));
 
@@ -2593,9 +2666,8 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
                        Permission_AutograntedWithinFirstPartySet) {
-  base::HistogramTester histogram_tester;
-  // Note: kHostA and kHostB are considered same-party due to the use of
-  // `network::switches::kUseFirstPartySet`.
+  // Note: kHostA and kHostB are considered same-party due to the configured
+  // Related Website Set.
   SetBlockThirdPartyCookies(true);
 
   NavigateToPageWithFrame(kHostA);
@@ -2610,13 +2682,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
 
   EXPECT_EQ(ReadCookiesAndContent(GetFrame(), kHostB), kNoCookiesWithContent);
   EXPECT_FALSE(storage::test::HasStorageAccessForFrame(GetFrame()));
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-
-  EXPECT_THAT(
-      histogram_tester.GetBucketCount(kRequestOutcomeHistogram,
-                                      RequestOutcome::kGrantedByFirstPartySet),
-      Gt(0));
 }
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
@@ -2626,8 +2691,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
 
   EnsureUserInteractionOn(kHostA);
   SetBlockThirdPartyCookies(true);
-
-  base::HistogramTester histogram_tester;
 
   NavigateToPageWithFrame(kHostD);
   NavigateFrameTo(EchoCookiesURL(kHostA));
@@ -2645,10 +2708,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
   EXPECT_EQ(ReadCookiesAndContent(GetFrame(), kHostA), kNoCookiesWithContent);
   EXPECT_FALSE(storage::test::HasStorageAccessForFrame(GetFrame()));
 
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-  EXPECT_THAT(histogram_tester.GetBucketCount(kRequestOutcomeHistogram,
-                                              RequestOutcome::kDeniedByUser),
-              Gt(0));
   // Ensure that the denied state is not exposed to developers, per the spec.
   EXPECT_EQ(QueryPermission(GetFrame()), "prompt");
 }
@@ -2685,7 +2744,6 @@ IN_PROC_BROWSER_TEST_F(
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
                        Permission_AutodeniedOutsideFirstPartySet_Overridden) {
-  base::HistogramTester histogram_tester;
   // Note: kHostA and kHostC are considered cross-party, since kHostA's set does
   // not include kHostC.
   SetBlockThirdPartyCookies(true);
@@ -2702,18 +2760,11 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
 
   EXPECT_TRUE(storage::test::RequestAndCheckStorageAccessForFrame(GetFrame()));
   EXPECT_EQ(ReadCookies(GetFrame(), kHostC), CookieBundle("cross-site=c.test"));
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-
-  EXPECT_THAT(histogram_tester.GetBucketCount(kRequestOutcomeHistogram,
-                                              RequestOutcome::kGrantedByUser),
-              Gt(0));
 }
 
 IN_PROC_BROWSER_TEST_F(
     StorageAccessAPIWithFirstPartySetsBrowserTest,
     Permission_AutodeniedInsideFirstPartySet_WithoutInteraction) {
-  base::HistogramTester histogram_tester;
   SetBlockThirdPartyCookies(true);
 
   NavigateToPageWithFrame(kHostA);
@@ -2728,13 +2779,6 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_FALSE(content::ExecJs(GetFrame(), "document.requestStorageAccess()",
                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
   EXPECT_EQ(ReadCookies(GetFrame(), kHostB), kNoCookies);
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-
-  EXPECT_THAT(
-      histogram_tester.GetBucketCount(kRequestOutcomeHistogram,
-                                      RequestOutcome::kDeniedByPrerequisites),
-      Gt(0));
 }
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
@@ -2761,7 +2805,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
                        Permission_GrantedForServiceDomain) {
   SetBlockThirdPartyCookies(true);
-  base::HistogramTester histogram_tester;
 
   NavigateToPageWithFrame(kHostA);
   NavigateFrameTo(EchoCookiesURL(kHostD));
@@ -2773,18 +2816,12 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
   // should be auto-granted.
   EXPECT_TRUE(content::ExecJs(GetFrame(), "document.requestStorageAccess()"));
   EXPECT_TRUE(storage::test::HasStorageAccessForFrame(GetFrame()));
-
-  metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
-  EXPECT_THAT(
-      histogram_tester.GetBucketCount(kRequestOutcomeHistogram,
-                                      RequestOutcome::kGrantedByFirstPartySet),
-      Gt(0));
 }
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithFirstPartySetsBrowserTest,
                        SameSite_NoRegression) {
-  // Note: kHostA and kHostB are considered same-party due to the use of
-  // `network::switches::kUseFirstPartySet`. But they should not be "same-site",
+  // Note: kHostA and kHostB are considered same-party due to the configured
+  // Related Website Set. But they should not be "same-site",
   // so SameSite=Lax and SameSite=Strict should still block cookie access.
   ASSERT_TRUE(
       SetCookie(browser()->GetProfile(), GetURL(kHostB),
@@ -2811,7 +2848,7 @@ class StorageAccessAPIWithFirstPartySetsAndImplicitGrantsBrowserTest
     std::vector<base::test::FeatureRefAndParams> enabled =
         StorageAccessAPIBaseBrowserTest::GetEnabledFeatures();
     enabled.push_back(
-        {blink::features::kStorageAccessAPIRelatedWebsiteSets, {}});
+        {content_settings::features::kStorageAccessAPIRelatedWebsiteSets, {}});
     return enabled;
   }
 
@@ -2984,9 +3021,10 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
   // Even though there was previous interaction in the regular profile, requests
   // made by incognito profiles should be denied, due to the top-level user
   // interaction requirement.
-  Browser* incognito_browser = Browser::Create(Browser::CreateParams(
-      browser()->GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/true),
-      /*user_gesture=*/true));
+  BrowserWindowInterface* incognito_browser = CreateBrowserWindow(
+      BrowserWindowCreateParams(browser()->GetProfile()->GetPrimaryOTRProfile(
+                                    /*create_if_needed=*/true),
+                                /*from_user_gesture=*/true));
 
   NavigateToURLWithDisposition(incognito_browser,
                                https_server().GetURL(kHostA, "/iframe.html"),
@@ -2999,9 +3037,10 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(StorageAccessAPIBrowserTest, IncognitoCanUseAPI) {
-  Browser* incognito_browser = Browser::Create(Browser::CreateParams(
-      browser()->GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/true),
-      /*user_gesture=*/true));
+  BrowserWindowInterface* incognito_browser = CreateBrowserWindow(
+      BrowserWindowCreateParams(browser()->GetProfile()->GetPrimaryOTRProfile(
+                                    /*create_if_needed=*/true),
+                                /*from_user_gesture=*/true));
 
   NavigateToURLWithDisposition(incognito_browser,
                                https_server().GetURL(kHostA, "/empty.html"),
@@ -3064,8 +3103,6 @@ IN_PROC_BROWSER_TEST_F(StorageAccessAPIWithImplicitGrantsBrowserTest,
   // Access is denied since kHostB has already exhausted both of its implicit
   // grants, and we've set the prompt_factory to always deny.
   EXPECT_FALSE(content::ExecJs(GetFrame(), "document.requestStorageAccess()"));
-  histogram_tester.ExpectBucketCount(
-      kRequestOutcomeHistogram, /*sample=*/RequestOutcome::kDeniedByUser, 1);
 
   NavigateToPageWithFrame(kHostB);
   NavigateFrameTo(EchoCookiesURL(kHostA));

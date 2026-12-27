@@ -24,6 +24,7 @@ try_.defaults.set(
     execution_timeout = try_constants.DEFAULT_EXECUTION_TIMEOUT,
     experiments = {
         "chromium_tests.resultdb_module": 100,
+        "luci.buildbucket.run_in_turboci": 100,
     },
     orchestrator_cores = 2,
     orchestrator_siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CQ,
@@ -54,6 +55,8 @@ try_.builder(
             "release_try_builder",
         ],
     ),
+    ssd = True,
+    contact_team_email = "chrome-fuchsia-engprod@google.com",
     cq_settings = try_.cq_settings(
         location_filters = [
             # This is the only bot that builds //chromecast code for Fuchsia on
@@ -63,6 +66,7 @@ try_.builder(
             "build/fuchsia/sdk_override.txt",
         ],
     ),
+    execution_timeout = 6 * time.hour,
     experiments = {
         "luci.buildbucket.run_in_turboci": 100,
     },
@@ -85,6 +89,7 @@ try_.builder(
     ),
     builderless = not settings.is_main,
     cores = 16 if settings.is_main else 8,
+    ssd = None if settings.is_main else True,
     cq_settings = try_.cq_settings(
         on_default_cq = True,
     ),
@@ -118,6 +123,7 @@ try_.builder(
             "ci/fuchsia-x64-cast-receiver-dbg",
         ],
     ),
+    ssd = True,
     contact_team_email = "chrome-fuchsia-engprod@google.com",
     cq_settings = try_.cq_settings(
         location_filters = [
@@ -142,18 +148,24 @@ try_.builder(
         ],
     ),
     free_space = builders.free_space.high,
+    experiments = {
+        "luci.buildbucket.run_in_turboci": 100,
+    },
 )
 
 try_.builder(
     name = "fuchsia-fyi-arm64-dbg",
     mirrors = ["ci/fuchsia-fyi-arm64-dbg"],
     gn_args = "ci/fuchsia-fyi-arm64-dbg",
+    ssd = True,
+    contact_team_email = "chrome-fuchsia-engprod@google.com",
 )
 
 try_.builder(
     name = "fuchsia-fyi-x64-asan",
     mirrors = ["ci/fuchsia-fyi-x64-asan"],
     gn_args = "ci/fuchsia-fyi-x64-asan",
+    ssd = True,
     contact_team_email = "chrome-fuchsia-engprod@google.com",
     execution_timeout = 10 * time.hour,
 )
@@ -162,6 +174,7 @@ try_.builder(
     name = "fuchsia-fyi-x64-dbg-persistent-emulator",
     mirrors = ["ci/fuchsia-fyi-x64-dbg-persistent-emulator"],
     gn_args = "ci/fuchsia-fyi-x64-dbg-persistent-emulator",
+    ssd = True,
     contact_team_email = "chrome-fuchsia-engprod@google.com",
     execution_timeout = 10 * time.hour,
 )
@@ -215,6 +228,7 @@ try_.orchestrator_builder(
         ],
     ),
     compilator = "fuchsia-x64-cast-receiver-rel-compilator",
+    contact_team_email = "chrome-fuchsia-engprod@google.com",
     coverage_test_types = ["unit", "overall"],
     cq_settings = try_.cq_settings(
         on_default_cq = True,
@@ -226,6 +240,8 @@ try_.orchestrator_builder(
         "chromium.enable_cleandead": 100,
         # go/rts-project-proposal
         "chromium_rts.filter_file_analysis": 100,
+        # crbug.com/40280175
+        "chromium_checkout.expand_submodules": 100,
         # TODO(https://crbug.com/521401232): Increase to 100
         "luci.buildbucket.run_in_turboci": 100,
     },
@@ -233,18 +249,11 @@ try_.orchestrator_builder(
     use_clang_coverage = True,
 )
 
-# TODO(fxbug.dev/370067428): Remove once Netstack2 no longer exists.
-try_.builder(
-    name = "fuchsia-netstack2-x64-cast-receiver-rel",
-    mirrors = ["ci/fuchsia-netstack2-x64-cast-receiver-rel"],
-    gn_args = "ci/fuchsia-netstack2-x64-cast-receiver-rel",
-    contact_team_email = "chrome-fuchsia-engprod@google.com",
-)
-
 try_.builder(
     name = "fuchsia-x64-perf-cast-receiver-rel",
     mirrors = ["ci/fuchsia-x64-perf-cast-receiver-rel"],
     gn_args = "ci/fuchsia-x64-perf-cast-receiver-rel",
+    ssd = True,
     contact_team_email = "chrome-fuchsia-engprod@google.com",
 )
 
@@ -253,6 +262,7 @@ try_.compilator_builder(
     branch_selector = branches.selector.FUCHSIA_BRANCHES,
     cores = "8|16",
     ssd = True,
+    contact_team_email = "chrome-fuchsia-engprod@google.com",
     main_list_view = "try",
 )
 
@@ -260,5 +270,6 @@ try_.builder(
     name = "fuchsia-code-coverage",
     mirrors = ["ci/fuchsia-code-coverage"],
     gn_args = "ci/fuchsia-code-coverage",
+    ssd = True,
     execution_timeout = 10 * time.hour,
 )

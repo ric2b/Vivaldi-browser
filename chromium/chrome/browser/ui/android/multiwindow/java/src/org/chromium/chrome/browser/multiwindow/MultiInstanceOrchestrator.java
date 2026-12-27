@@ -69,8 +69,9 @@ public interface MultiInstanceOrchestrator {
      * @param startActivityOptions An optional bundle that will be used to start the activity.
      * @param source The new window creation source used for metrics.
      * @return true if the window was successfully created, false otherwise.
-     *     <p>Note: Do not use the provided WebContents after calling this function. This function
-     *     will take ownership of the provided WebContents, potentially destroying it.
+     *     <p>Note: The caller transfers ownership of {@code webContents} to this method. If window
+     *     creation fails, {@code webContents} is destroyed. Do not use {@code webContents} after
+     *     calling this method.
      */
     boolean createNewWindowFromWebContents(
             Activity sourceActivity,
@@ -181,4 +182,25 @@ public interface MultiInstanceOrchestrator {
             int parentTabId,
             boolean preferNew,
             boolean isIncognito);
+
+    /**
+     * Open a URL along with additional URLs in another window.
+     *
+     * @param sourceActivity The activity initiating the url launch request.
+     * @param loadUrlParams The {@link LoadUrlParams} describing the primary url to open.
+     * @param additionalUrls Optional list of additional URLs to open in tabs.
+     * @param parentTabId The ID of the parent tab, or {@link Tab#INVALID_TAB_ID}.
+     * @param preferNew Whether we should prioritize launching the tab in a new window.
+     * @param isIncognito Whether the target window should be an incognito window when supported.
+     * @param openInTabGroup Whether additional URLs should be opened in a tab group with the primary URL.
+     * @return {@code true} if the url launch request was successful, {@code false} otherwise.
+     */
+    boolean openUrlsInOtherWindow(
+            Activity sourceActivity,
+            LoadUrlParams loadUrlParams,
+            @Nullable List<String> additionalUrls,
+            int parentTabId,
+            boolean preferNew,
+            boolean isIncognito,
+            boolean openInTabGroup);
 }

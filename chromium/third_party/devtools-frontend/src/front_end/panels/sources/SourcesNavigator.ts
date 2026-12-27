@@ -25,67 +25,67 @@ import sourcesNavigatorStyles from './sourcesNavigator.css.js';
 
 const UIStrings = {
   /**
-   * @description Text to show if no workspaces are set up. https://goo.gle/devtools-workspace
+   * @description Text to show if no workspaces are set up. Learn more at https://goo.gle/devtools-workspace.
    */
   noWorkspace: 'No workspaces set up',
   /**
-   * @description Text to explain the Workspace feature in the Sources panel. https://goo.gle/devtools-workspace
+   * @description Text to explain the workspace feature in the Sources panel. Learn more at https://goo.gle/devtools-workspace.
    */
-  explainWorkspace: 'Set up workspaces to sync edits directly to the sources you develop.',
+  explainWorkspace: 'Set up workspaces to sync edits directly to the sources you develop',
   /**
-   * @description Text to show if no local overrides are set up. https://goo.gle/devtools-overrides
+   * @description Text to show if no local overrides are set up. Learn more at https://goo.gle/devtools-overrides.
    */
   noLocalOverrides: 'No local overrides set up',
   /**
-   * @description Text to explain the Local Overrides feature. https://goo.gle/devtools-overrides
+   * @description Text to explain the local overrides feature. Learn more at https://goo.gle/devtools-overrides.
    */
-  explainLocalOverrides: 'Override network requests and web content locally to mock remote resources.',
+  explainLocalOverrides: 'Override network requests and web content locally to mock remote resources',
   /**
-   * @description Tooltip text that appears when hovering over the largeicon clear button in the Sources Navigator of the Sources panel
+   * @description Tooltip text that appears when hovering over the clear button in the Sources navigator of the Sources panel.
    */
   clearConfiguration: 'Clear configuration',
   /**
-   * @description Text in Sources Navigator of the Sources panel
+   * @description Text in Sources navigator of the Sources panel.
    */
   selectFolderForOverrides: 'Select folder for overrides',
   /**
-   * @description Text to show if no content scripts can be found in the Sources panel. https://developer.chrome.com/extensions/content_scripts
+   * @description Text to show if no content scripts can be found in the Sources panel. Learn more at https://developer.chrome.com/extensions/content_scripts.
    */
   noContentScripts: 'No content scripts detected',
   /**
-   * @description Text to explain the content scripts pane in the Sources panel
+   * @description Text to explain the content scripts sidebar in the Sources panel.
    */
-  explainContentScripts: 'View content scripts served by extensions.',
+  explainContentScripts: 'View content scripts served by extensions',
   /**
-   * @description Text to show if no snippets were created and saved in the Sources panel https://goo.gle/devtools-snippets
+   * @description Text to show if no snippets were created and saved in the Sources panel. Learn more at https://goo.gle/devtools-snippets.
    */
   noSnippets: 'No snippets saved',
   /**
-   * @description Text to explain the Snippets feature in the Sources panel https://goo.gle/devtools-snippets
+   * @description Text to explain the snippets feature in the Sources panel. Learn more at https://goo.gle/devtools-snippets.
    */
-  explainSnippets: 'Save the JavaScript code you run often in a snippet to run it again anytime.',
+  explainSnippets: 'Save the JavaScript code you run often in a snippet to run it again anytime',
   /**
-   * @description Text in Sources Navigator of the Sources panel
+   * @description Text in Sources navigator of the Sources panel.
    */
   newSnippet: 'New snippet',
   /**
-   * @description Title of an action in the sources tool to create snippet
+   * @description Title of an action in the sources tool to create a snippet.
    */
   createNewSnippet: 'Create new snippet',
   /**
-   * @description A context menu item in the Sources Navigator of the Sources panel
+   * @description A context menu item in the Sources navigator of the Sources panel.
    */
   run: 'Run',
   /**
-   * @description A context menu item in the Navigator View of the Sources panel
+   * @description A context menu item in the Navigator view of the Sources panel.
    */
   rename: 'Rename…',
   /**
-   * @description Label for an item to remove something
+   * @description Label for an item to remove something.
    */
   remove: 'Remove',
   /**
-   * @description Text to save content as a specific file type
+   * @description Text to save content as a specific file type.
    */
   saveAs: 'Save as…',
   /**
@@ -93,12 +93,12 @@ const UIStrings = {
    *              the "Save as…" context menu in the Sources panel and the operation
    *              fails.
    */
-  saveAsFailed: 'Failed to save file to disk.',
+  saveAsFailed: 'Failed to save file to disk',
   /**
    * @description Message shown in the Workspace tab of the Sources panel to nudge
    *              developers into utilizing the Automatic Workspace Folders feature
-   *              in Chrome DevTools by setting up a `com.chrome.devtools.json`
-   *              file / endpoint in their project. This nudge is only shown when
+   *              in Chrome DevTools by setting up a com.chrome.devtools.json
+   *              file or endpoint in their project. This nudge is only shown when
    *              the feature is enabled and there's no automatic workspace folder
    *              detected.
    * @example {com.chrome.devtools.json} PH1
@@ -277,6 +277,8 @@ export class OverridesNavigatorView extends NavigatorView {
 
     Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance().addEventListener(
         Persistence.NetworkPersistenceManager.Events.PROJECT_CHANGED, this.updateProjectAndUI, this);
+    Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance().addEventListener(
+        Persistence.NetworkPersistenceManager.Events.LOCAL_OVERRIDES_PROJECT_UPDATED, this.updateProjectAndUI, this);
     this.workspace().addEventListener(Workspace.Workspace.Events.ProjectAdded, this.onProjectAddOrRemoved, this);
     this.workspace().addEventListener(Workspace.Workspace.Events.ProjectRemoved, this.onProjectAddOrRemoved, this);
     this.updateProjectAndUI();
@@ -316,14 +318,16 @@ export class OverridesNavigatorView extends NavigatorView {
     this.toolbar.removeToolbarItems();
     const project = Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance().project();
     if (project) {
-      const enableCheckbox = new UI.Toolbar.ToolbarSettingCheckbox(
-          Common.Settings.Settings.instance().moduleSetting('persistence-network-overrides-enabled'));
+      const enableCheckbox = new UI.Toolbar.ToolbarSettingCheckbox(Common.Settings.Settings.instance().resolve(
+          Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor));
       this.toolbar.appendToolbarItem(enableCheckbox);
 
       this.toolbar.appendToolbarItem(new UI.Toolbar.ToolbarSeparator(true));
       const clearButton = new UI.Toolbar.ToolbarButton(i18nString(UIStrings.clearConfiguration), 'clear');
       clearButton.addEventListener(UI.Toolbar.ToolbarButton.Events.CLICK, () => {
-        Common.Settings.Settings.instance().moduleSetting('persistence-network-overrides-enabled').set(false);
+        Common.Settings.Settings.instance()
+            .resolve(Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor)
+            .set(false);
         project.remove();
       });
       this.toolbar.appendToolbarItem(clearButton);
@@ -343,7 +347,9 @@ export class OverridesNavigatorView extends NavigatorView {
     if (!fileSystem) {
       return;
     }
-    Common.Settings.Settings.instance().moduleSetting('persistence-network-overrides-enabled').set(true);
+    Common.Settings.Settings.instance()
+        .resolve(Persistence.NetworkPersistenceManager.persistenceNetworkOverridesEnabledSettingDescriptor)
+        .set(true);
   }
 
   override sourceSelected(uiSourceCode: Workspace.UISourceCode.UISourceCode, focusSource: boolean): void {

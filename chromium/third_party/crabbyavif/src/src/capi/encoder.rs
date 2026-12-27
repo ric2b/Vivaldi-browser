@@ -255,8 +255,18 @@ pub unsafe extern "C" fn crabby_avifEncoderAddImage(
     if res != avifResult::Ok {
         return res;
     }
-    let gainmap = deref_const!(image).gainmap();
-    let image: image::Image = deref_const!(image).into();
+    let res = deref_const!(image).gainmap();
+    encoder_ref.diag.set_from_result(&res);
+    if res.is_err() {
+        return res.into();
+    }
+    let gainmap = res.unwrap();
+    let res = deref_const!(image).try_into();
+    encoder_ref.diag.set_from_result(&res);
+    if res.is_err() {
+        return res.into();
+    }
+    let image = res.unwrap();
     let res =
         if (addImageFlags & AVIF_ADD_IMAGE_FLAG_SINGLE) != 0 || encoder_ref.extraLayerCount != 0 {
             match &gainmap {
@@ -304,32 +314,46 @@ pub unsafe extern "C" fn crabby_avifEncoderAddImageGrid(
         Some(value) => value as usize,
         None => return avifResult::InvalidArgument,
     };
-    let mut images: Vec<image::Image> = match create_vec_exact(cell_count) {
-        Ok(x) => x,
-        Err(_) => return avifResult::OutOfMemory,
-    };
-    // SAFETY: Pre-condition of this function ensures that |cellImages| contains |cell_count|
-    // avifImage objects. So this operation is safe.
-    let image_ptrs: &[*const avifImage] =
-        unsafe { std::slice::from_raw_parts(cellImages, cell_count) };
-    for image_ptr in image_ptrs {
-        check_pointer!(image_ptr);
-    }
-    let mut gainmaps: Vec<Option<GainMap>> = Vec::new();
-    for image_ptr in image_ptrs {
-        gainmaps.push(deref_const!(*image_ptr).gainmap());
-        images.push(deref_const!(*image_ptr).into());
-    }
-    let image_refs: Vec<&Image> = images.iter().collect();
-    let res = if gainmaps.iter().all(|x| x.is_some()) {
-        let gainmap_refs: Vec<&GainMap> = gainmaps.iter().map(|x| x.unwrap_ref()).collect();
-        rust_encoder(encoder).add_image_gainmap_grid(gridCols, gridRows, &image_refs, &gainmap_refs)
-    } else if gainmaps.iter().all(|x| x.is_none()) {
-        rust_encoder(encoder).add_image_grid(gridCols, gridRows, &image_refs)
-    } else {
-        // Some cells had GainMap and some did not. This is invalid.
-        AvifError::invalid_argument()
-    };
+
+    let res = || -> AvifResult<()> {
+        let mut images: Vec<image::Image> = create_vec_exact(cell_count)?;
+        // SAFETY: Pre-condition of this function ensures that |cellImages| contains |cell_count|
+        // avifImage objects. So this operation is safe.
+        let image_ptrs: &[*const avifImage] =
+            unsafe { std::slice::from_raw_parts(cellImages, cell_count) };
+        for image_ptr in image_ptrs {
+            if image_ptr.is_null() {
+                return AvifError::invalid_argument();
+            }
+            images.try_push(deref_const!(*image_ptr).try_into()?)?;
+        }
+        let mut gainmaps: Vec<Option<GainMap>> = create_vec_exact(cell_count)?;
+        for image_ptr in image_ptrs {
+            gainmaps.try_push(deref_const!(*image_ptr).gainmap()?)?;
+        }
+        let mut image_refs: Vec<&image::Image> = create_vec_exact(images.len())?;
+        for image in &images {
+            image_refs.try_push(image)?;
+        }
+        if gainmaps.iter().all(|x| x.is_some()) {
+            let mut gainmap_refs: Vec<&GainMap> = create_vec_exact(gainmaps.len())?;
+            for gainmap in &gainmaps {
+                gainmap_refs.try_push(gainmap.as_ref().ok_or(AvifError::InvalidArgument)?)?;
+            }
+            rust_encoder(encoder).add_image_gainmap_grid(
+                gridCols,
+                gridRows,
+                &image_refs,
+                &gainmap_refs,
+            )
+        } else if gainmaps.iter().all(|x| x.is_none()) {
+            rust_encoder(encoder).add_image_grid(gridCols, gridRows, &image_refs)
+        } else {
+            // Some cells had GainMap and some did not. This is invalid.
+            AvifError::invalid_argument()
+        }
+    }();
+
     encoder_ref.diag.set_from_result(&res);
     res.into()
 }
@@ -375,41 +399,22 @@ pub unsafe extern "C" fn crabby_avifEncoderSetCodecSpecificOption(
     // SAFETY: Pointers are guaranteed to be not-null and contain a valid c-string as per the
     // pre-conditions of this function.
     let (key, value) = unsafe { (CStr::from_ptr(key), CStr::from_ptr(value)) };
-    let (key, value) = (key.to_str(), value.to_str());
-    if key.is_err() || value.is_err() {
+    let (Ok(key), Ok(value)) = (key.to_str(), value.to_str()) else {
         return avifResult::InvalidArgument;
-    }
-    let (key, value) = (key.unwrap().to_owned(), value.unwrap().to_owned());
-    let (key, category) = if key.starts_with("c:") {
-        (
-            key.strip_prefix("c:").unwrap().to_string(),
-            Some(Category::Color),
-        )
-    } else if key.starts_with("color:") {
-        (
-            key.strip_prefix("color:").unwrap().to_string(),
-            Some(Category::Color),
-        )
-    } else if key.starts_with("a:") {
-        (
-            key.strip_prefix("a:").unwrap().to_string(),
-            Some(Category::Alpha),
-        )
-    } else if key.starts_with("alpha:") {
-        (
-            key.strip_prefix("alpha:").unwrap().to_string(),
-            Some(Category::Alpha),
-        )
-    } else if key.starts_with("g:") {
-        (
-            key.strip_prefix("g:").unwrap().to_string(),
-            Some(Category::Gainmap),
-        )
-    } else if key.starts_with("gainmap:") {
-        (
-            key.strip_prefix("gainmap:").unwrap().to_string(),
-            Some(Category::Gainmap),
-        )
+    };
+    let (key, value) = (key.to_owned(), value.to_owned());
+    let (key, category) = if let Some(suffix) = key.strip_prefix("c:") {
+        (suffix.to_string(), Some(Category::Color))
+    } else if let Some(suffix) = key.strip_prefix("color:") {
+        (suffix.to_string(), Some(Category::Color))
+    } else if let Some(suffix) = key.strip_prefix("a:") {
+        (suffix.to_string(), Some(Category::Alpha))
+    } else if let Some(suffix) = key.strip_prefix("alpha:") {
+        (suffix.to_string(), Some(Category::Alpha))
+    } else if let Some(suffix) = key.strip_prefix("g:") {
+        (suffix.to_string(), Some(Category::Gainmap))
+    } else if let Some(suffix) = key.strip_prefix("gainmap:") {
+        (suffix.to_string(), Some(Category::Gainmap))
     } else {
         (key, None)
     };

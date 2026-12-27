@@ -95,6 +95,7 @@ static_library("test_support") {
     "//chrome/browser/ash/profiles",
     "//chrome/browser/net:test_support",
     "//chrome/browser/profiles:profile",
+    "//chrome/test/base:testing_browser_process",
     "//chrome/test/base:testing_profile",
     "//chromeos/ash/components/browser_context_helper",
     "//chromeos/ash/components/cryptohome",
@@ -112,6 +113,7 @@ static_library("test_support") {
     "//content/public/browser",
     "//content/test:test_support",
     "//testing/gtest",
+    "//ui/message_center",
   ]
 }
 
@@ -142,6 +144,7 @@ source_set("unit_tests") {
     "//chrome/browser/profiles:profile",
     "//chrome/common:constants",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//chromeos/ash/components/browser_context_helper",
     "//chromeos/ash/components/install_attributes",
     "//chromeos/ash/components/install_attributes:test_support",

@@ -4,15 +4,54 @@
 
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 
+#include "base/check_deref.h"
 #include "content/public/browser/web_contents.h"
+
+// Vivaldi
+#include "app/vivaldi_apptools.h"
+
+namespace {
+
+bool ShouldCreateVivaldiWindow(BrowserWindowInterface::Type type) {
+#if BUILDFLAG(IS_ANDROID)
+  return false;
+#else
+  return vivaldi::IsVivaldiRunning() &&
+         type != BrowserWindowInterface::TYPE_APP &&
+         type != BrowserWindowInterface::TYPE_DEVTOOLS &&
+         type != BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE;
+#endif
+}
+
+}  // namespace
+
+// End Vivaldi
 
 BrowserWindowCreateParams::BrowserWindowCreateParams(
     BrowserWindowInterface::Type type,
     Profile& profile,
     bool from_user_gesture)
-    : type(type), from_user_gesture(from_user_gesture), profile(profile) {}
+    : type(type), from_user_gesture(from_user_gesture), profile(profile) {
+        is_vivaldi = ShouldCreateVivaldiWindow(type);
+      }
 
 BrowserWindowCreateParams::BrowserWindowCreateParams(Profile& profile,
+                                                     bool from_user_gesture)
+    : BrowserWindowCreateParams(BrowserWindowInterface::TYPE_NORMAL,
+                                profile,
+                                from_user_gesture) {}
+
+BrowserWindowCreateParams::BrowserWindowCreateParams(
+    BrowserWindowInterface::Type type,
+    Profile* profile,
+    bool from_user_gesture)
+    : type(type),
+      from_user_gesture(from_user_gesture),
+      profile(CHECK_DEREF(profile)) {
+        is_vivaldi = ShouldCreateVivaldiWindow(type);
+      }
+
+BrowserWindowCreateParams::BrowserWindowCreateParams(Profile* profile,
                                                      bool from_user_gesture)
     : BrowserWindowCreateParams(BrowserWindowInterface::TYPE_NORMAL,
                                 profile,

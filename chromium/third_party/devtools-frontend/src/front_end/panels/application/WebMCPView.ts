@@ -61,7 +61,7 @@ const UIStrings = {
   /**
    * @description Text to display when no calls have been made
    */
-  noCallsPlaceholder: 'Start interacting with your `WebMCP` agent to see real-time tool calls and executions here.',
+  noCallsPlaceholder: 'Start interacting with your `WebMCP` agent to see real-time tool calls and executions here',
   /**
    * @description Text for the header of the tool details section
    */
@@ -198,6 +198,14 @@ const UIStrings = {
    * @description Label for a list of tool flags or attributes
    */
   flags: 'Flags',
+  /**
+   * @description Text for the label of the tool description
+   */
+  description: 'Description',
+  /**
+   * @description Text for the label of the tool origin
+   */
+  origin: 'Origin',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/application/WebMCPView.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -243,6 +251,7 @@ export interface ViewInput {
   selectedCall: WebMCP.WebMCPModel.Call|null;
   selectedTab?: TabId;
   onCallSelect: (call: WebMCP.WebMCPModel.Call|null, tabId?: TabId) => void;
+  onTabSelect: (tabId: TabId) => void;
   filters: FilterState;
   filterButtons: FilterMenuButtons;
   onClearLogClick: () => void;
@@ -294,7 +303,7 @@ export function filterToolCalls(toolCalls: WebMCP.WebMCPModel.Call[],
     const regex = Platform.StringUtilities.createPlainTextSearchRegex(filterState.text, 'i');
     filtered = filtered.filter(call => {
       return regex.test(call.tool.name) || regex.test(call.input) ||
-          (call.result?.output && regex.test(JSON.stringify(call.result.output))) ||
+          (call.result?.output !== undefined && regex.test(JSON.stringify(call.result.output))) ||
           (call.result?.errorText && regex.test(call.result.errorText));
     });
   }
@@ -454,13 +463,14 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
   render(html`
     <style>${webMCPViewStyles}</style>
     <style>${UI.FilterBar.filterStyles}</style>
-    <devtools-split-view class="webmcp-view" direction="row" sidebar-position="second" name="webmcp-split-view">
-      <div slot="main" class="call-log">
+    <devtools-split-view class="webmcp-view" direction="row" sidebar-position="second" name="webmcp-split-view" jslog=${VisualLogging.pane('webmcp-view')}>
+      <div slot="main" class="call-log" jslog=${VisualLogging.section('call-log')}>
         <div class="webmcp-toolbar-container" role="toolbar" jslog=${VisualLogging.toolbar()}>
           <devtools-toolbar class="webmcp-toolbar" role="presentation" wrappable>
             <devtools-button title=${i18nString(UIStrings.clearLog)}
                              .iconName=${'clear'}
                              .variant=${Buttons.Button.Variant.TOOLBAR}
+                             .jslogContext=${'clear'}
                              @click=${input.onClearLogClick}></devtools-button>
             <div class="toolbar-divider"></div>
             <devtools-toolbar-input type="filter"
@@ -477,6 +487,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
             <devtools-button title=${i18nString(UIStrings.clearFilters)}
                              .iconName=${'filter-clear'}
                              .variant=${Buttons.Button.Variant.TOOLBAR}
+                             .jslogContext=${'clear-filter'}
                              @click=${() => input.onFilterChange({text: ''})}
                              ?hidden=${!isFilterActive}></devtools-button>
           </devtools-toolbar>
@@ -506,7 +517,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
                       'status-error': call.result?.status === Protocol.WebMCP.InvocationStatus.Error,
                       'status-cancelled': call.result?.status === Protocol.WebMCP.InvocationStatus.Canceled,
                       selected: call === input.selectedCall,
-                    })} @click=${() => input.onCallSelect(call)}
+                    })} jslog=${VisualLogging.tableRow().track({click: true})} @click=${() => input.onCallSelect(call)}
                         @contextmenu=${(e: CustomEvent<UI.ContextMenu.ContextMenu>) => {
                           const contextMenu = e.detail;
                           const isUnregistered = !input.tools.includes(call.tool);
@@ -532,6 +543,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
                           <button class="run-tool-action-button"
                                   title=${i18nString(UIStrings.editAndRun)}
                                   aria-label=${i18nString(UIStrings.editAndRun)}
+                                  jslog=${VisualLogging.action('edit-and-run').track({click: true})}
                                   @click=${(e: Event) => {
                                     e.stopPropagation();
                                     const payload = parsePayload(call.input);
@@ -560,7 +572,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
                         <td @click=${(e: Event) => {
                           e.stopPropagation();
                           input.onCallSelect(call, TabId.OUTPUT);
-                        }}>${call.result?.output ? JSON.stringify(call.result.output)
+                        }}>${call.result?.output !== undefined ? JSON.stringify(call.result.output)
                                                     : call.result?.errorText ?? ''}</td>
                         ` : nothing}
                     </tr>
@@ -569,30 +581,33 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
               </devtools-data-grid>
             </div>
             <div slot="sidebar" style="height: 100%; display: flex; flex-direction: column; overflow: hidden;">
-              <devtools-tabbed-pane class="call-details-tabbed-pane">
+              <devtools-tabbed-pane
+                class="call-details-tabbed-pane"
+                @select=${(e: Event) => input.onTabSelect((e as CustomEvent<{tabId: TabId}>).detail.tabId)}>
                 <devtools-button
                   slot="left"
                   .iconName=${'cross'}
                   .size=${Buttons.Button.Size.SMALL}
                   .variant=${Buttons.Button.Variant.ICON}
+                  .jslogContext=${'close'}
                   title=${i18nString(UIStrings.close)}
                   @click=${() => input.onCallSelect(null)}
                 ></devtools-button>
                 <devtools-widget
                   id=${TabId.DETAILS}
-                  ?selected=${input.selectedTab === TabId.DETAILS}
+                  ?selected=${Directives.live(input.selectedTab === TabId.DETAILS)}
                   title=${i18nString(UIStrings.toolDetails)}
                   ${widget(ToolDetailsWidget, {tool: input.selectedCall?.tool, isUnregistered: input.selectedCall ? !input.tools.includes(input.selectedCall.tool) : false})}>
                 </devtools-widget>
                 <devtools-widget
                   id=${TabId.INPUT}
-                  ?selected=${input.selectedTab === TabId.INPUT}
+                  ?selected=${Directives.live(input.selectedTab === TabId.INPUT)}
                   title=${i18nString(UIStrings.input)}
                   ${widget(PayloadWidget, parsePayload(input.selectedCall?.input))}>
                 </devtools-widget>
                 <devtools-widget
                   id=${TabId.OUTPUT}
-                  ?selected=${input.selectedTab === TabId.OUTPUT}
+                  ?selected=${Directives.live(input.selectedTab === TabId.OUTPUT)}
                   title=${i18nString(UIStrings.output)}
                   ${widget(PayloadWidget, {
                           valueObject: input.selectedCall?.result?.output,
@@ -603,7 +618,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
               </devtools-tabbed-pane>
             </div>
           </devtools-split-view>
-          <div class="webmcp-toolbar-container" role="toolbar">
+          <div class="webmcp-toolbar-container" role="toolbar" jslog=${VisualLogging.toolbar('summary')}>
             <devtools-toolbar class="webmcp-toolbar" role="presentation" wrappable>
               <span class="toolbar-text">${i18nString(UIStrings.totalCalls, {PH1: input.toolCalls.length})}</span>
               <div class="toolbar-divider"></div>
@@ -629,7 +644,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
                            sidebar-position="second"
                            name="webmcp-details-split-view"
                            sidebar-visibility=${input.selectedTool ? 'show' : 'hidden'}>
-        <div slot="main" class="tool-list">
+        <div slot="main" class="tool-list" jslog=${VisualLogging.section('tool-list')}>
           <div class="section-title">${i18nString(UIStrings.toolRegistry)}</div>
           ${tools.length === 0 ? html`
           ${UI.Widget.widget(UI.EmptyWidget.EmptyWidget, {header: i18nString(UIStrings.noToolsPlaceholderTitle),
@@ -638,6 +653,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
             <devtools-list class="square-corners">
               ${tools.map(tool => html`
                     <div class=${Directives.classMap({'tool-item': true, selected: tool === input.selectedTool?.tool})}
+                         jslog=${VisualLogging.item().track({click: true}).context('tool')}
                          @click=${() => input.onToolSelect(tool)}
                          @contextmenu=${(e: Event) => onToolContextMenu(e, tool)}>
                     <div class="tool-name-container">
@@ -650,6 +666,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
                             compact: false,
                             clickHandler: () => onIconClick(tool.name, group.status),
                           } as IconButton.IconButton.IconButtonData}
+                          jslog=${VisualLogging.action('filter-by-status').track({click: true})}
                           @click=${(e: Event) => e.stopPropagation()}></icon-button>`)}
                     </div>
                     </div>
@@ -658,12 +675,13 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
             </devtools-list>
           `}
         </div>
-        <div slot="sidebar" class="tool-details">
+        <div slot="sidebar" class="tool-details" jslog=${VisualLogging.section('tool-details')}>
           <div class="section-title">
             <devtools-button
               .iconName=${'cross'}
               .size=${Buttons.Button.Size.SMALL}
               .variant=${Buttons.Button.Variant.ICON}
+              .jslogContext=${'close'}
               title=${i18nString(UIStrings.close)}
               @click=${() => input.onToolSelect(null)}
             ></devtools-button>
@@ -680,6 +698,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
                 .iconName=${'import'}
                 .size=${Buttons.Button.Size.SMALL}
                 .variant=${Buttons.Button.Variant.TEXT}
+                .jslogContext=${'paste'}
                 title=${i18nString(UIStrings.paste)}
                 @click=${input.onPaste}
               >${i18nString(UIStrings.paste)}</devtools-button>
@@ -703,7 +722,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
               class="webmcp-run-tool-button"
               .variant=${Buttons.Button.Variant.OUTLINED}
               .size=${Buttons.Button.Size.SMALL}
-              jslogContext="webmcp.run-tool"
+              .jslogContext=${'run-tool'}
               @click=${() => {
                 if (editorWidget && input.selectedTool) {
                   const params = editorWidget.getParameters();
@@ -714,7 +733,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
                     } as ProtocolMonitor.JSONEditor.Command,
                   });
                 }
-              }}>Run tool</devtools-button>
+              }}>${i18nString(UIStrings.runTool)}</devtools-button>
           ` : nothing}
         </div>
       </devtools-split-view>
@@ -908,8 +927,12 @@ export class WebMCPView extends UI.Widget.VBox {
           this.#selectedTab = tabId;
         } else {
           this.#selectedCall = call;
+          this.#selectedTab = undefined;
         }
         this.requestUpdate();
+      },
+      onTabSelect: tabId => {
+        this.#selectedTab = tabId;
       },
       toolCalls: filteredCalls,
       filters: this.#filterState,
@@ -959,7 +982,8 @@ export interface PayloadViewInput {
 }
 
 export const PAYLOAD_DEFAULT_VIEW = (input: PayloadViewInput, output: object, target: HTMLElement): void => {
-  if (!input.valueObject && !input.valueString && !input.errorText && !input.symbolizedError) {
+  if (input.valueObject === undefined && input.valueString === undefined && !input.errorText &&
+      !input.symbolizedError) {
     render(nothing, target);
     return;
   }
@@ -971,6 +995,7 @@ export const PAYLOAD_DEFAULT_VIEW = (input: PayloadViewInput, output: object, ta
       readOnly: true,
       propertiesMode: ObjectUI.ObjectPropertiesSection.ObjectPropertiesMode.OWN_AND_INTERNAL_AND_INHERITED,
     });
+    objectTree.expanded = true;
     return html`<devtools-tree .template=${html`
           <style>${ObjectUI.ObjectPropertiesSection.objectValueStyles}</style>
           <style>${ObjectUI.ObjectPropertiesSection.objectPropertiesSectionStyles}</style>
@@ -1028,7 +1053,8 @@ export class PayloadWidget extends UI.Widget.Widget {
   #symbolizedError?: Bindings.SymbolizedError.SymbolizedError|null;
   #view: typeof PAYLOAD_DEFAULT_VIEW;
 
-  constructor(element?: HTMLElement, view = PAYLOAD_DEFAULT_VIEW) {
+  constructor(element?: HTMLElement,
+              view: (input: PayloadViewInput, output: object, target: HTMLElement) => void = PAYLOAD_DEFAULT_VIEW) {
     super(element);
     this.#view = view;
   }
@@ -1124,9 +1150,9 @@ const TOOL_DETAILS_VIEW = (input: ToolDetailsViewInput, output: undefined, targe
   render(html`
     <style>${webMCPViewStyles}</style>
     <div class="tool-details-grid">
-      <div class="label">Name</div>
+      <div class="label">${i18nString(UIStrings.name)}</div>
       <div class="value source-code">${tool.name}</div>
-      <div class="label">Description</div>
+      <div class="label">${i18nString(UIStrings.description)}</div>
       <div class="value">${tool.description}</div>
       ${flags.length > 0 ? html`
       <div class="label">${i18nString(UIStrings.flags)}</div>
@@ -1137,7 +1163,7 @@ const TOOL_DETAILS_VIEW = (input: ToolDetailsViewInput, output: undefined, targe
       <div class="value">${Components.Linkifier.Linkifier.linkifyRevealable(tool.frame, tool.frame.displayName())}</div>
       ` : nothing}
       ${origin instanceof SDK.DOMModel.DOMNode ? html`
-      <div class="label">Origin</div>
+      <div class="label">${i18nString(UIStrings.origin)}</div>
       <div class="value tool-origin-container">
         <span
             class="node-text-container source-code tool-origin-node"
@@ -1161,7 +1187,7 @@ const TOOL_DETAILS_VIEW = (input: ToolDetailsViewInput, output: undefined, targe
            @click=${() => input.revealNode(origin)}
            ></devtools-button>
       </div>` : origin ? html`
-      <div class="label">Origin</div>
+      <div class="label">${i18nString(UIStrings.origin)}</div>
       <div class="value stack-trace">
         ${widget(Components.JSPresentationUtils.StackTracePreviewContent,
                  {stackTrace: origin, options: { expandable: true}})}

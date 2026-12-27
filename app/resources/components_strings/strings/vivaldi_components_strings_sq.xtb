@@ -8,7 +8,7 @@
 <translation id="1158211211994409885"><ph name="HOST_NAME" /> e mbylli linjën papritur.</translation>
 <translation id="1161325031994447685">Të rilidheni me Wi-Fi</translation>
 <translation id="1175364870820465910">&amp;Printoj…</translation>
-<translation id="1285320974508926690">Asnjëherë nuk e përkthej këtë uebsajt</translation>
+<translation id="1285320974508926690">Nuk e përkthej këtë uebsajtin</translation>
 <translation id="1375198122581997741">Për versionin</translation>
 <translation id="139305205187523129"><ph name="HOST_NAME" /> nuk dërgoi asnjë të dhënë.</translation>
 <translation id="1555191101192706055">Keqbërësit në këtë uebsajt mund t'ju mashtrojnë për të instaluar softuere të dëmshme, që ndikojnë në shfletimin e internetit — për shembull, ndryshojnë faqen kryesore ose shfaqin reklama nëpër uebsajtet që vizitoni.</translation>
@@ -69,7 +69,7 @@
 <translation id="3422472998109090673"><ph name="HOST_NAME" /> është e paarritshme për momentin.</translation>
 <translation id="3447661539832366887">Zotëruesi i këtij aparati e ka çaktivizuar lojën me dinozaur.</translation>
 <translation id="3447884698081792621">Tregoj certifikatën (është lëshuar nga <ph name="ISSUER" />)</translation>
-<translation id="3462200631372590220">Fsheh detajet e avancuara</translation>
+<translation id="3462200631372590220">Fsheh parametrat e avancuar</translation>
 <translation id="3484560055331845446">Mund të humbitni aksesin te kontoja në Google. Ju rekomandojmë ta ndryshoni që tani fjalëkalimin. Do ju kërkohet identifikimi.</translation>
 <translation id="3493881266323043047">Vlefshmëria</translation>
 <translation id="3566021033012934673">Linja nuk është private</translation>
@@ -166,6 +166,7 @@
 <translation id="7210863904660874423"><ph name="HOST_NAME" /> nuk i respekton standardet e sigurisë.</translation>
 <translation id="7219179957768738017">Linja përdor <ph name="SSL_VERSION" />.</translation>
 <translation id="7221855153210829124">Shfaq njoftimet</translation>
+<translation id="722454870747268814">Skedë private të re</translation>
 <translation id="7353601530677266744">Terminali i komandave</translation>
 <translation id="7419106976560586862">Vendndodhja e profilit</translation>
 <translation id="7518003948725431193">Nuk ka faqe me adresën: <ph name="URL" /></translation>
@@ -174,7 +175,7 @@
 <translation id="7662298039739062396">Parametri kontrollohet nga një shtesë</translation>
 <translation id="7716147886133743102">Është bllokuar nga administratori</translation>
 <translation id="7716424297397655342">Uebsajti nuk hapet nga kashi</translation>
-<translation id="773466115871691567">Gjithmonë përkthej faqet në <ph name="SOURCE_LANGUAGE" /></translation>
+<translation id="773466115871691567">Gjithmonë i përkthej faqet në <ph name="SOURCE_LANGUAGE" /></translation>
 <translation id="7758069387465995638">Linja mund të jetë bllokuar nga programi mbrojtës i rrjetit ose antivirusi.</translation>
 <translation id="7800304661137206267">Linja mbrohet me shifrimin <ph name="CIPHER" />, duke përdorur <ph name="MAC" /> për vërtetimin e mesazheve dhe <ph name="KX" /> për shkëmbimin e algoritmeve kriptografike.</translation>
 <translation id="7834399512844817676"><ph name="SITE" /> normalisht përdor metoda shifrimi për mbrojtjen e informacioneve. Këtë herë, kur Vivaldi tentoi lidhjen me <ph name="SITE" />, uebsajti paraqiti kredenciale të pazakonta dhe të pasakta. Kjo ndodh kur piratët e internetit kamuflohen si <ph name="SITE" /> ose kur ndërpritet lidhja me Wi-Fi. Informacionet tuaja janë të sigurta, sepse Vivaldi e ndali lidhjen para shkëmbimit të të dhënave.</translation>

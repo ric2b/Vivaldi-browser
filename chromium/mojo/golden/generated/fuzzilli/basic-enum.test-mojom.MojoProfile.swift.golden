@@ -10,7 +10,7 @@
 //     basic-enum.test-mojom
 //
 
-private static let mojoPrefix = "golden."
+private let mojoPrefix = "golden."
 
 ///
 /// Interfaces
@@ -23,6 +23,7 @@ extension ILType {
         withMethods: [
             "getEnum",
             "enumForEnum",
+            "syncEnumForEnum",
         ])
     fileprivate static let jsGoldenPrimaryRemoteWrapper: ILType = .object(
         ofGroup: "golden.PrimaryRemoteWrapper",
@@ -40,10 +41,13 @@ extension ObjectGroup {
         methods: [
             "getEnum": [
                 .plain(.string),
-            ] => .jsPromise,
+            ] => .jsPromise(resolvingTo: .jsGoldenPrimary_GetEnum_ResponseParams),
             "enumForEnum": [
                 .plain(.jsGoldenPrimary_NestedEnum),
-            ] => .jsPromise,
+            ] => .jsPromise(resolvingTo: .jsGoldenPrimary_EnumForEnum_ResponseParams),
+            "syncEnumForEnum": [
+                .plain(.jsGoldenPrimary_NestedEnum),
+            ] => .jsGoldenPrimary_SyncEnumForEnum_ResponseParams,
         ]
     )
 
@@ -64,6 +68,66 @@ extension ObjectGroup {
         properties: [:],
         methods: [:]
     )
+}
+
+///
+/// Structs
+///
+extension ILType {
+    fileprivate static let jsGoldenPrimary_GetEnum_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_GetEnum_ResponseParams",
+        withProperties: [
+            "result",
+        ])
+    fileprivate static let jsGoldenPrimary_EnumForEnum_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_EnumForEnum_ResponseParams",
+        withProperties: [
+            "enumResult",
+        ])
+    fileprivate static let jsGoldenPrimary_SyncEnumForEnum_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_SyncEnumForEnum_ResponseParams",
+        withProperties: [
+            "enumResult",
+        ])
+}
+
+extension ObjectGroup {
+    fileprivate static let goldenPrimaryGetEnumResponseParams = ObjectGroup(
+        name: "golden.Primary_GetEnum_ResponseParams",
+        instanceType: .jsGoldenPrimary_GetEnum_ResponseParams,
+        properties: [
+            "result": .jsGoldenPrimary_NestedEnum,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimaryEnumForEnumResponseParams = ObjectGroup(
+        name: "golden.Primary_EnumForEnum_ResponseParams",
+        instanceType: .jsGoldenPrimary_EnumForEnum_ResponseParams,
+        properties: [
+            "enumResult": .jsGoldenExternalEnum,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimarySyncEnumForEnumResponseParams = ObjectGroup(
+        name: "golden.Primary_SyncEnumForEnum_ResponseParams",
+        instanceType: .jsGoldenPrimary_SyncEnumForEnum_ResponseParams,
+        properties: [
+            "enumResult": .jsGoldenExternalEnum,
+        ],
+        methods: [:]
+    )
+}
+
+///
+/// Enumerations
+///
+extension ILType {
+    fileprivate static let jsGoldenPrimary_NestedEnum: ILType = .intEnumeration(
+        ofName: "golden.Primary_NestedEnum",
+        withValues: [1, 5, 6])
+    fileprivate static let jsGoldenExternalEnum: ILType = .intEnumeration(
+        ofName: "golden.ExternalEnum",
+        withValues: [0])
 }
 
 ///
@@ -97,7 +161,7 @@ private let MojoMethodCallGenerator = CodeGenerator("MojoMethodCallGenerator") {
     let methodName = b.type(of: obj).randomMethod()!
     let signatures = b.methodSignatures(of: methodName, on: obj)
     let signature = chooseUniform(from: signatures)
-    let arguments = b.findOrGenerateArguments(forSignature: signature)
+    let arguments = b.findOrGenerateArguments(forSignature: signature, maxNumberOfVariablesToGenerate: 1000)
     b.callMethod(methodName, on: obj, withArgs: arguments, guard: false)
 }
 
@@ -141,7 +205,7 @@ let mojoPrimaryProfile = Profile(
     processEnv: [
         "ASAN_OPTIONS": "detect_odr_violation=0:abort_on_error=1", "DISPLAY": ":20",
     ],
-    maxExecsBeforeRespawn: 1000,
+    maxExecsBeforeRespawn: 50,
     timeout: Timeout.interval(11000, 11000),
     codePrefix: """
         let globalRemote = null;
@@ -171,15 +235,23 @@ let mojoPrimaryProfile = Profile(
     ] + commonMojoCodeGenerators,
     additionalProgramTemplates: WeightedList([]),
     disabledCodeGenerators: mojoDisabledGenerators,
-    disabledMutators: v8Profile.disabledMutators,
+    disabledMutators: [
+        "ExplorationMutator", "ProbingMutator", "PropertyAccessorMutator"
+    ],
     additionalBuiltins: mojoBuiltins.merging(commonMojoBuiltins) { (existing, _) in existing },
     additionalObjectGroups: [
         .goldenPrimaryRemote,
         .goldenPrimaryRemoteWrapper,
         .goldenPrimaryPendingReceiver,
+        .goldenPrimaryGetEnumResponseParams,
+        .goldenPrimaryEnumForEnumResponseParams,
+        .goldenPrimarySyncEnumForEnumResponseParams,
     ] + commonMojoObjectGroups,
     additionalEnumerations: [
+        .jsGoldenPrimary_NestedEnum,
+        .jsGoldenExternalEnum,
     ] + commonMojoEnumerations,
-    additionalOptionsBags: [] + commonMojoOptionsBags,
+    additionalOptionsBags: [
+    ] + commonMojoOptionsBags,
     optionalPostProcessor: nil
 )

@@ -10,7 +10,7 @@
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -115,9 +115,14 @@ void CastToolbarButtonController::OnDialogHidden() {
 }
 
 void CastToolbarButtonController::UpdateIcon() {
-  ProfileBrowserCollection::GetForProfile(profile_)
-      ->ForEach([](BrowserWindowInterface* browser) {
-        browser->GetFeatures().cast_browser_controller()->UpdateIcon();
+  ProfileBrowserCollection::GetForProfile(profile_)->ForEach(
+      [](BrowserWindowInterface* browser) {
+        // Not all windows have a controller (e.g. media routing disabled or
+        // no BrowserView).
+        if (auto* controller =
+                media_router::CastBrowserController::From(browser)) {
+          controller->UpdateIcon();
+        }
         return true;
       });
 }
@@ -178,7 +183,8 @@ void CastToolbarButtonController::MaybeToggleIconVisibility() {
           return true;
         }
         auto* action_item = actions::ActionManager::Get().FindAction(
-            kActionRouteMedia, browser->GetActions()->root_action_item());
+            kActionRouteMedia,
+            BrowserActions::From(browser)->root_action_item());
         // Update the action item's pinnable state based on the enterprise
         // policy.
         if (shown_by_policy) {
@@ -196,8 +202,11 @@ void CastToolbarButtonController::MaybeToggleIconVisibility() {
         // WebUIBrowser does not have a BrowserView.
         // TODO(webium): make an pinned toolbar actions container for
         // WebUIBrowser.
-        if (auto* controller =
-                browser->GetFeatures().pinned_toolbar_actions()) {
+        BrowserWindow* const browser_window =
+            BrowserWindow::FromBrowser(browser);
+        if (auto* controller = browser_window
+                                   ? browser_window->GetPinnedToolbarActions()
+                                   : nullptr) {
           controller->ShowActionEphemerallyInToolbar(kActionRouteMedia,
                                                      ShouldEnableAction());
         }
@@ -208,11 +217,11 @@ void CastToolbarButtonController::MaybeToggleIconVisibility() {
 void CastToolbarButtonController::UpdateToggleMediaRouterRemotingAction() {
   bool checked = profile_->GetPrefs()->GetBoolean(
       media_router::prefs::kMediaRouterMediaRemotingEnabled);
-  ProfileBrowserCollection::GetForProfile(profile_)
-      ->ForEach([checked](BrowserWindowInterface* browser) {
+  ProfileBrowserCollection::GetForProfile(profile_)->ForEach(
+      [checked](BrowserWindowInterface* browser) {
         actions::ActionManager::Get()
             .FindAction(kActionMediaRouterToggleMediaRemoting,
-                        browser->GetActions()->root_action_item())
+                        BrowserActions::From(browser)->root_action_item())
             ->SetChecked(checked);
         return true;
       });

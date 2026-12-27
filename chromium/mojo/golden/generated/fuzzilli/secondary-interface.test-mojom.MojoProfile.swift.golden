@@ -10,7 +10,7 @@
 //     secondary-interface.test-mojom
 //
 
-private static let mojoPrefix = "golden."
+private let mojoPrefix = "golden."
 
 ///
 /// Interfaces
@@ -25,6 +25,7 @@ extension ILType {
             "sendDelegateTwo",
             "getDelegateOne",
             "getObserverTwo",
+            "syncGetObserverTwo",
         ])
     fileprivate static let jsGoldenPrimaryRemoteWrapper: ILType = .object(
         ofGroup: "golden.PrimaryRemoteWrapper",
@@ -108,16 +109,19 @@ extension ObjectGroup {
             "sendObserver": [
                 .plain(.boolean),
                 .plain(.jsGoldenObserverOneRemote),
-            ] => .jsPromise,
+            ] => .jsPromise(resolvingTo: .jsGoldenPrimary_SendObserver_ResponseParams),
             "sendDelegateTwo": [
                 .plain(.jsGoldenDelegateTwoPendingReceiver),
                 .plain(.integer),
             ] => .undefined,
             "getDelegateOne": [
-            ] => .jsPromise,
+            ] => .jsPromise(resolvingTo: .jsGoldenPrimary_GetDelegateOne_ResponseParams),
             "getObserverTwo": [
                 .plain(.float),
-            ] => .jsPromise,
+            ] => .jsPromise(resolvingTo: .jsGoldenPrimary_GetObserverTwo_ResponseParams),
+            "syncGetObserverTwo": [
+                .plain(.float),
+            ] => .jsGoldenPrimary_SyncGetObserverTwo_ResponseParams,
         ]
     )
 
@@ -225,6 +229,7 @@ extension ObjectGroup {
                 .plain(
                     .function(
                         [
+                            .either(.integer, .undefined),
                             .plain(.jsGoldenDelegateOneRemote),
                         ] => .undefined))
             ] => .integer,
@@ -250,7 +255,7 @@ extension ObjectGroup {
 
     fileprivate static let goldenObserverOnePendingReceiver = ObjectGroup(
         name: "golden.ObserverOnePendingReceiver",
-        instanceType: .jsGoldenObserverOneRemotePendingReceiver,
+        instanceType: .jsGoldenObserverOnePendingReceiver,
         properties: [:],
         methods: [:]
     )
@@ -295,8 +300,86 @@ extension ObjectGroup {
 
     fileprivate static let goldenObserverTwoPendingReceiver = ObjectGroup(
         name: "golden.ObserverTwoPendingReceiver",
-        instanceType: .jsGoldenObserverTwoRemotePendingReceiver,
+        instanceType: .jsGoldenObserverTwoPendingReceiver,
         properties: [:],
+        methods: [:]
+    )
+}
+
+///
+/// Structs
+///
+extension ILType {
+    fileprivate static let jsGoldenObserverOne_SendDelegateTwo_ResponseParams: ILType = .object(
+        ofGroup: "golden.ObserverOne_SendDelegateTwo_ResponseParams",
+        withProperties: [
+            "result",
+        ])
+    fileprivate static let jsGoldenPrimary_SendObserver_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_SendObserver_ResponseParams",
+        withProperties: [
+            "result",
+        ])
+    fileprivate static let jsGoldenPrimary_GetDelegateOne_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_GetDelegateOne_ResponseParams",
+        withProperties: [
+            "delegate",
+        ])
+    fileprivate static let jsGoldenPrimary_GetObserverTwo_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_GetObserverTwo_ResponseParams",
+        withProperties: [
+            "observer",
+            "flag",
+        ])
+    fileprivate static let jsGoldenPrimary_SyncGetObserverTwo_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_SyncGetObserverTwo_ResponseParams",
+        withProperties: [
+            "observer",
+            "flag",
+        ])
+}
+
+extension ObjectGroup {
+    fileprivate static let goldenObserverOneSendDelegateTwoResponseParams = ObjectGroup(
+        name: "golden.ObserverOne_SendDelegateTwo_ResponseParams",
+        instanceType: .jsGoldenObserverOne_SendDelegateTwo_ResponseParams,
+        properties: [
+            "result": .boolean,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimarySendObserverResponseParams = ObjectGroup(
+        name: "golden.Primary_SendObserver_ResponseParams",
+        instanceType: .jsGoldenPrimary_SendObserver_ResponseParams,
+        properties: [
+            "result": .string,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimaryGetDelegateOneResponseParams = ObjectGroup(
+        name: "golden.Primary_GetDelegateOne_ResponseParams",
+        instanceType: .jsGoldenPrimary_GetDelegateOne_ResponseParams,
+        properties: [
+            "delegate": .jsGoldenDelegateOneRemote,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimaryGetObserverTwoResponseParams = ObjectGroup(
+        name: "golden.Primary_GetObserverTwo_ResponseParams",
+        instanceType: .jsGoldenPrimary_GetObserverTwo_ResponseParams,
+        properties: [
+            "observer": .jsGoldenObserverTwoPendingReceiver,
+            "flag": .boolean,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimarySyncGetObserverTwoResponseParams = ObjectGroup(
+        name: "golden.Primary_SyncGetObserverTwo_ResponseParams",
+        instanceType: .jsGoldenPrimary_SyncGetObserverTwo_ResponseParams,
+        properties: [
+            "observer": .jsGoldenObserverTwoPendingReceiver,
+            "flag": .boolean,
+        ],
         methods: [:]
     )
 }
@@ -332,7 +415,7 @@ private let MojoMethodCallGenerator = CodeGenerator("MojoMethodCallGenerator") {
     let methodName = b.type(of: obj).randomMethod()!
     let signatures = b.methodSignatures(of: methodName, on: obj)
     let signature = chooseUniform(from: signatures)
-    let arguments = b.findOrGenerateArguments(forSignature: signature)
+    let arguments = b.findOrGenerateArguments(forSignature: signature, maxNumberOfVariablesToGenerate: 1000)
     b.callMethod(methodName, on: obj, withArgs: arguments, guard: false)
 }
 
@@ -351,13 +434,13 @@ private let MojoPropertyRetrievalGenerator = CodeGenerator(
     b.getProperty(propertyName, of: obj)
 }
 
-/// Generates a call to add a callback to the ObserverOneCallbackRouter.
+/// Generates a call to add a callback to the goldenObserverOneCallbackRouter.
 ///
 /// The callback has one parameter, specified with `.parameters(n: 1)`. `build(n: 5)`
 /// then tells Fuzzilli to populate the callback body with five random expressions.
-private let MojoObserverOneRouterListenerGenerator = CodeGenerator(
-    "MojoObserverOneRouterListenerGenerator",
-    inputs: .required(.jsObserverOneCallbackRouter)
+private let MojoGoldenObserverOneRouterListenerGenerator = CodeGenerator(
+    "MojoGoldenObserverOneRouterListenerGenerator",
+    inputs: .required(.jsGoldenObserverOneCallbackRouter)
 ) { b, router in
     guard
         let eventName = ILType.jsGoldenObserverOneCallbackRouter.properties
@@ -409,7 +492,7 @@ let mojoPrimaryProfile = Profile(
     processEnv: [
         "ASAN_OPTIONS": "detect_odr_violation=0:abort_on_error=1", "DISPLAY": ":20",
     ],
-    maxExecsBeforeRespawn: 1000,
+    maxExecsBeforeRespawn: 50,
     timeout: Timeout.interval(11000, 11000),
     codePrefix: """
         let globalRemote = null;
@@ -440,7 +523,9 @@ let mojoPrimaryProfile = Profile(
     ] + commonMojoCodeGenerators,
     additionalProgramTemplates: WeightedList([]),
     disabledCodeGenerators: mojoDisabledGenerators,
-    disabledMutators: v8Profile.disabledMutators,
+    disabledMutators: [
+        "ExplorationMutator", "ProbingMutator", "PropertyAccessorMutator"
+    ],
     additionalBuiltins: mojoBuiltins.merging(commonMojoBuiltins) { (existing, _) in existing },
     additionalObjectGroups: [
         .goldenPrimaryRemote,
@@ -463,9 +548,15 @@ let mojoPrimaryProfile = Profile(
         .goldenObserverTwoRemote,
         .goldenObserverTwoRemoteWrapper,
         .goldenObserverTwoPendingReceiver,
+        .goldenObserverOneSendDelegateTwoResponseParams,
+        .goldenPrimarySendObserverResponseParams,
+        .goldenPrimaryGetDelegateOneResponseParams,
+        .goldenPrimaryGetObserverTwoResponseParams,
+        .goldenPrimarySyncGetObserverTwoResponseParams,
     ] + commonMojoObjectGroups,
     additionalEnumerations: [
     ] + commonMojoEnumerations,
-    additionalOptionsBags: [] + commonMojoOptionsBags,
+    additionalOptionsBags: [
+    ] + commonMojoOptionsBags,
     optionalPostProcessor: nil
 )

@@ -22,7 +22,7 @@
 #include "chrome/browser/pdf/pdf_extension_test_base.h"
 #include "chrome/browser/pdf/pdf_extension_test_util.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/webui_url_constants.h"
@@ -44,6 +44,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "url/gurl.h"
 
@@ -422,7 +423,7 @@ IN_PROC_BROWSER_TEST_P(PDFExtensionContentSettingJSTest, BeepThenNoBeep) {
   RunTestsInJsModuleNewTab("nobeep_test.js", "test-beep.pdf");
 
   // Make sure there are two PDFs in the same process.
-  const int tab_count = browser()->tab_strip_model()->count();
+  const int tab_count = browser()->GetTabStripModel()->count();
   EXPECT_EQ(2, tab_count);
   EXPECT_EQ(1, CountPDFProcesses());
 }
@@ -442,7 +443,7 @@ IN_PROC_BROWSER_TEST_P(PDFExtensionContentSettingJSTest, MAYBE_NoBeepThenBeep) {
   RunTestsInJsModuleNewTab("beep_test.js", "test-beep.pdf");
 
   // Make sure there are two PDFs in the same process.
-  const int tab_count = browser()->tab_strip_model()->count();
+  const int tab_count = browser()->GetTabStripModel()->count();
   EXPECT_EQ(2, tab_count);
   EXPECT_EQ(1, CountPDFProcesses());
 }
@@ -655,7 +656,9 @@ class PDFExtensionJSInk2TextTest : public PDFExtensionJSTest {
     auto enabled = PDFExtensionJSTest::GetEnabledFeatures();
     enabled.push_back(
         {chrome_pdf::features::kPdfInk2,
-         {{chrome_pdf::features::kPdfInk2TextAnnotations.name, "true"}}});
+         {{chrome_pdf::features::kPdfInk2TextAnnotations.name, "true"},
+          {chrome_pdf::features::kPdfInk2TextAnnotationsExtraStyles.name,
+           "true"}}});
     return enabled;
   }
 };
@@ -702,6 +705,32 @@ IN_PROC_BROWSER_TEST_P(PDFExtensionJSInk2TextTest, Ink2TextStylesSelector) {
 
 IN_PROC_BROWSER_TEST_P(PDFExtensionJSInk2TextTest, InkTextAnnotations) {
   RunTestsInJsModule("ink2_text_annotations_test.js", "test.pdf");
+}
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionJSInk2TextTest,
+                       Ink2TextStateManagementBottomToolbar) {
+  // TODO(crbug.com/40268279): Test hangs with GuestView PDF. Remove once
+  // GuestView PDF is fully deprecated.
+  if (!UseOopif()) {
+    GTEST_SKIP();
+  }
+
+  // The window must be smaller than 960px to show the bottom toolbar.
+  GetActiveWebContents()->Resize({0, 0, 959, 1000});
+  RunTestsInJsModule("ink2_text_state_management_test.js", "test.pdf");
+}
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionJSInk2TextTest,
+                       Ink2TextStateManagementSidePanel) {
+  // TODO(crbug.com/40268279): Test hangs with GuestView PDF. Remove once
+  // GuestView PDF is fully deprecated.
+  if (!UseOopif()) {
+    GTEST_SKIP();
+  }
+
+  // The window must be at least 960px to show the text side panel.
+  GetActiveWebContents()->Resize({0, 0, 1200, 1000});
+  RunTestsInJsModule("ink2_text_state_management_test.js", "test.pdf");
 }
 
 class PDFExtensionJSInk2BeforeUnloadTest : public PDFExtensionJSTestBase {

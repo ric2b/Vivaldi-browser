@@ -16,7 +16,9 @@
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "third_party/blink/renderer/platform/wtf/wtf.h"
+#include "third_party/skia/include/core/SkAlphaType.h"
 #include "third_party/skia/include/core/SkColorSpace.h"
+#include "third_party/skia/include/core/SkColorType.h"
 #include "third_party/skia/include/core/SkData.h"
 
 #if defined(ARCH_CPU_BIG_ENDIAN)
@@ -199,7 +201,7 @@ void WEBPImageDecoder::ClearDecoder() {
 
 WEBP_CSP_MODE WEBPImageDecoder::RGBOutputMode() {
   DCHECK(!IsDoingYuvDecode());
-  if (ColorTransform()) {
+  if (NeedsDecodeTimeColorTransform()) {
     // Swizzling between RGBA and BGRA is zero cost in a color transform.
     // So when we have a color transform, we should decode to whatever is
     // easiest for libwebp, and then let the color transform swizzle if
@@ -507,9 +509,9 @@ void WEBPImageDecoder::ReadColorProfile() {
   wtf_size_t profile_size =
       base::checked_cast<wtf_size_t>(chunk_iterator.chunk.size);
 
-  if (auto profile = ColorProfile::Create(
+  if (auto profile = skia::ColorProfile::Make(
           UNSAFE_TODO(base::span(chunk_iterator.chunk.bytes, profile_size)))) {
-    if (profile->GetProfile()->data_color_space == skcms_Signature_RGB) {
+    if (profile->IsRGB()) {
       SetEmbeddedColorProfile(std::move(profile));
     }
   } else {
@@ -546,26 +548,11 @@ void WEBPImageDecoder::ApplyPostProcessing(wtf_size_t frame_index) {
   // space and then immediately after, perform a linear premultiply
   // and linear blending.  Can we find a way to perform the
   // premultiplication and blending in a linear space?
-  ColorProfileTransform* xform = ColorTransform();
-  if (xform) {
-    skcms_PixelFormat kSrcFormat = skcms_PixelFormat_BGRA_8888;
-    skcms_PixelFormat kDstFormat = skcms_PixelFormat_RGBA_8888;
-    skcms_AlphaFormat alpha_format = skcms_AlphaFormat_Unpremul;
-    for (int y = decoded_height_; y < decoded_height; ++y) {
-      const int canvas_y = top + y;
-      uint8_t* row = reinterpret_cast<uint8_t*>(buffer.GetAddr(left, canvas_y));
-      bool color_conversion_successful = skcms_Transform(
-          row, kSrcFormat, alpha_format, xform->SrcProfile(), row, kDstFormat,
-          alpha_format, xform->DstProfile(), width);
-      DCHECK(color_conversion_successful);
-      uint8_t* pixel = row;
-      for (int x = 0; x < width; ++x, UNSAFE_TODO(pixel += 4)) {
-        const int canvas_x = left + x;
-        buffer.SetRGBA(canvas_x, canvas_y, pixel[0], UNSAFE_TODO(pixel[1]),
-                       UNSAFE_TODO(pixel[2]), UNSAFE_TODO(pixel[3]));
-      }
-    }
-  }
+  DoDecodeTimeColorTransformIfNeeded(
+      buffer,
+      SkIRect::MakeXYWH(left, top + decoded_height_, width,
+                        decoded_height - decoded_height_),
+      kBGRA_8888_SkColorType, kUnpremul_SkAlphaType);
 
   // During the decoding of the current frame, we may have set some pixels to be
   // transparent (i.e. alpha < 255). If the alpha blend source was
@@ -624,8 +611,10 @@ wtf_size_t WEBPImageDecoder::DecodeFrameCount() {
 }
 
 void WEBPImageDecoder::InitializeNewFrame(wtf_size_t index) {
+  ImageFrame* buffer = &frame_buffer_cache_[index];
+  CHECK_EQ(buffer->GetStatus(), ImageFrame::kFrameEmpty);
   if (!(format_flags_ & ANIMATION_FLAG)) {
-    DCHECK(!index);
+    DCHECK_EQ(index, 0u);
     return;
   }
   WebPIterator animated_frame;
@@ -634,10 +623,11 @@ void WEBPImageDecoder::InitializeNewFrame(wtf_size_t index) {
     return;
   }
   DCHECK_EQ(animated_frame.complete, 1);
-  ImageFrame* buffer = &frame_buffer_cache_[index];
   gfx::Rect frame_rect(animated_frame.x_offset, animated_frame.y_offset,
                        animated_frame.width, animated_frame.height);
-  buffer->SetOriginalFrameRect(IntersectRects(frame_rect, gfx::Rect(Size())));
+  CHECK(gfx::Rect(Size()).Contains(frame_rect));
+  CHECK(!frame_rect.IsEmpty());
+  buffer->SetOriginalFrameRect(frame_rect);
   buffer->SetDuration(base::Milliseconds(animated_frame.duration));
   buffer->SetDisposalMethod(animated_frame.dispose_method ==
                                     WEBP_MUX_DISPOSE_BACKGROUND
@@ -772,6 +762,11 @@ bool WEBPImageDecoder::DecodeSingleFrame(const uint8_t* data_bytes,
   DCHECK_NE(buffer.GetStatus(), ImageFrame::kFrameComplete);
 
   if (buffer.GetStatus() == ImageFrame::kFrameEmpty) {
+    // For animation, AllocatePixelData(), ZeroFillPixelData(),
+    // SetStatus(ImageFrame::kFramePartial), and SetHasAlpha(true) are called
+    // in InitFrameBuffer(), and SetOriginalFrameRect() is called in
+    // InitializeNewFrame().
+    CHECK(!(format_flags_ & ANIMATION_FLAG));
     if (!buffer.AllocatePixelData(Size().width(), Size().height(),
                                   ColorSpaceForSkImages())) {
       return SetFailed();
@@ -785,25 +780,33 @@ bool WEBPImageDecoder::DecodeSingleFrame(const uint8_t* data_bytes,
     buffer.SetOriginalFrameRect(gfx::Rect(Size()));
   }
 
-  const gfx::Rect& frame_rect = buffer.OriginalFrameRect();
   if (!decoder_) {
     // Set up decoder_buffer_ with output mode
     if (!WebPInitDecBuffer(&decoder_buffer_)) {
       return SetFailed();
     }
+    // WebPINewDecoder uses only decoder_buffer_.is_external_memory and
+    // decoder_buffer_.colorspace.
     decoder_buffer_.colorspace = RGBOutputMode();
-    decoder_buffer_.u.RGBA.stride =
-        Size().width() * sizeof(ImageFrame::PixelData);
-    decoder_buffer_.u.RGBA.size =
-        decoder_buffer_.u.RGBA.stride * frame_rect.height();
     decoder_buffer_.is_external_memory = 1;
     decoder_ = WebPINewDecoder(&decoder_buffer_);
     if (!decoder_) {
       return SetFailed();
     }
   }
-  decoder_buffer_.u.RGBA.rgba = reinterpret_cast<uint8_t*>(
-      buffer.GetAddr(frame_rect.x(), frame_rect.y()));
+  const gfx::Rect& frame_rect = buffer.OriginalFrameRect();
+  CHECK(gfx::Rect(Size()).Contains(frame_rect));
+  CHECK(!frame_rect.IsEmpty());
+  // The top-left pixel of frame_rect.
+  ImageFrame::PixelData* frame_rect_front =
+      buffer.GetAddr(frame_rect.x(), frame_rect.y());
+  // The bottom-right pixel of frame_rect.
+  ImageFrame::PixelData* frame_rect_back =
+      buffer.GetAddr(frame_rect.right() - 1, frame_rect.bottom() - 1);
+  decoder_buffer_.u.RGBA.rgba = reinterpret_cast<uint8_t*>(frame_rect_front);
+  decoder_buffer_.u.RGBA.stride = buffer.Bitmap().rowBytes();
+  decoder_buffer_.u.RGBA.size =
+      (frame_rect_back - frame_rect_front + 1) * sizeof(ImageFrame::PixelData);
 
   switch (WebPIUpdate(decoder_, data_bytes, data_size)) {
     case VP8_STATUS_OK:

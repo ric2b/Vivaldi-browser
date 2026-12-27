@@ -35,23 +35,10 @@
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
-#include "chrome/app/chrome_command_ids.h"
-#include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_util.h"
-#include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/ai/ai_data_keyed_service.h"          // nogncheck
 #include "chrome/browser/ai/ai_data_keyed_service_factory.h"  // nogncheck
-#include "chrome/browser/app_mode/app_mode_utils.h"
-#include "chrome/browser/background/background_contents.h"
-#include "chrome/browser/background/background_contents_service.h"
-#include "chrome/browser/background/background_contents_service_factory.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
-#include "chrome/browser/browser_process.h"
 #include "chrome/browser/buildflags.h"
-#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
-#include "chrome/browser/content_settings/mixed_content_settings_tab_helper.h"
-#include "chrome/browser/content_settings/page_specific_content_settings_delegate.h"
-#include "chrome/browser/content_settings/sound_content_setting_observer.h"
 #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
 #include "chrome/browser/defaults.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
@@ -59,76 +46,50 @@
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
-#include "chrome/browser/extensions/extension_ui_util.h"
-#include "chrome/browser/extensions/extension_util.h"
 #include "chrome/browser/extensions/tab_helper.h"
-#include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/first_run/first_run.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
-#include "chrome/browser/headless/headless_mode_util.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
-#include "chrome/browser/lifetime/browser_shutdown.h"
-#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/policy/developer_tools_policy_handler.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
-#include "chrome/browser/preloading/preloading_prefs.h"
 #include "chrome/browser/printing/background_printing_manager.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
-#include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/profiles/profile_destroyer.h"
-#include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_metrics.h"
 #include "chrome/browser/profiles/profiles_state.h"
-#include "chrome/browser/repost_form_warning_controller.h"
-#include "chrome/browser/search/search.h"
 #include "chrome/browser/sessions/app_session_service.h"
 #include "chrome/browser/sessions/app_session_service_factory.h"
-#include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/sessions/session_service_lookup.h"
-#include "chrome/browser/sessions/session_tab_helper_factory.h"
-#include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/tab_contents/tab_util.h"
-#include "chrome/browser/ui/blocked_content/chrome_popup_navigation_delegate.h"
-#include "chrome/browser/ui/blocked_content/framebust_block_tab_helper.h"
 #include "chrome/browser/ui/bookmarks/bookmark_bar_controller.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
+#include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_command_controller.h"
-#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_init_state.h"
-#include "chrome/browser/ui/browser_live_tab_context.h"
 #include "chrome/browser/ui/browser_manager_service.h"
 #include "chrome/browser/ui/browser_manager_service_factory.h"
-#include "chrome/browser/ui/browser_select_file_dialog_controller.h"
 #include "chrome/browser/ui/browser_tab_strip_model_delegate.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
-#include "chrome/browser/ui/browser_ui_prefs.h"
+#include "chrome/browser/ui/browser_ui_controller/browser_ui_controller.h"
 #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
-#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
-#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
-#include "chrome/browser/ui/exclusive_access/pointer_lock_controller.h"
 #include "chrome/browser/ui/find_bar/find_bar_controller.h"
 #include "chrome/browser/ui/focus/browser_focus_controller.h"
-#include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
 #include "chrome/browser/ui/global_error/global_error.h"
 #include "chrome/browser/ui/global_error/global_error_service.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
-#include "chrome/browser/ui/navigator/browser_navigator.h"
-#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/page_action/page_action_icon_type.h"
 #include "chrome/browser/ui/sad_tab.h"
 #include "chrome/browser/ui/search/search_tab_helper.h"
@@ -138,7 +99,6 @@
 #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
 #include "chrome/browser/ui/tab_dialogs.h"
 #include "chrome/browser/ui/tab_helpers.h"
-#include "chrome/browser/ui/tab_modal_confirm_dialog.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
@@ -146,86 +106,57 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_menu_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_selection_state.h"
 #include "chrome/browser/ui/tabs/tab_utils.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/unload_controller.h"
-#include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/frame/contents_web_view.h"
-#include "chrome/browser/ui/views/status_bubble_views.h"
+#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_modal/browser_window_modal_dialog_delegate.h"
 #include "chrome/browser/ui/webui/signin/login_ui_service.h"
 #include "chrome/browser/ui/webui/signin/login_ui_service_factory.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/browser/ui/window_sizer/window_sizer.h"
-#include "chrome/browser/web_applications/web_app_provider.h"
-#include "chrome/browser/web_applications/web_app_registrar.h"
-#include "chrome/browser/web_applications/web_app_tab_helper.h"
-#include "chrome/browser/web_applications/web_app_utils.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
-#include "chrome/common/url_constants.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
-#include "components/blocked_content/list_item_position.h"
-#include "components/blocked_content/popup_blocker.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
-#include "components/blocked_content/popup_tracker.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_utils.h"
 #include "components/bookmarks/common/bookmark_pref_names.h"
 #include "components/captive_portal/core/buildflags.h"
-#include "components/content_settings/browser/page_specific_content_settings.h"
-#include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/custom_handlers/protocol_handler.h"
-#include "components/custom_handlers/protocol_handler_registry.h"
-#include "components/custom_handlers/register_protocol_handler_permission_request.h"
 #include "components/favicon/content/content_favicon_driver.h"
-#include "components/find_in_page/find_tab_helper.h"
-#include "components/headless/console_message_logger/headless_console_message_logger.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/javascript_dialogs/tab_modal_dialog_manager.h"
-#include "components/keep_alive_registry/keep_alive_registry.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/optimization_guide/content/browser/page_content_proto_provider.h"
 #include "components/page_load_metrics/browser/metrics_web_contents_observer.h"
 #include "components/page_load_metrics/common/page_load_metrics.mojom.h"
 #include "components/paint_preview/buildflags/buildflags.h"
-#include "components/permissions/permission_request_manager.h"
 #include "components/prefs/pref_service.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/security_interstitials/content/security_interstitial_tab_helper.h"
-#include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/sessions/core/session_types.h"
-#include "components/sessions/core/tab_restore_service.h"
-#include "components/split_tabs/split_tab_id.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/startup_metric_utils/browser/startup_metric_utils.h"
-#include "components/tabs/public/split_tab_data.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_group.h"
-#include "components/tabs/public/tab_interface.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "content/public/browser/color_chooser.h"
-#include "content/public/browser/devtools_agent_host.h"
-#include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/invalidate_type.h"
-#include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
-#include "content/public/browser/navigation_handle.h"
-#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_view_host.h"
-#include "content/public/browser/render_widget_host.h"
-#include "content/public/browser/render_widget_host_view.h"
-#include "content/public/browser/site_instance.h"
 #include "content/public/browser/ssl_status.h"
-#include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_exposed_isolation_level.h"
 #include "content/public/common/child_process_id.h"
 #include "content/public/common/content_constants.h"
@@ -234,34 +165,16 @@
 #include "content/public/common/profiling.h"
 #include "content/public/common/url_constants.h"
 #include "content/public/common/webplugininfo.h"
-#include "content/public/common/window_container_type.mojom-shared.h"
-#include "extensions/browser/extension_prefs.h"
-#include "extensions/browser/extension_registry.h"
-#include "extensions/browser/extension_system.h"
-#include "extensions/browser/guest_view/mime_handler_view/mime_handler_view_guest.h"
-#include "extensions/browser/process_manager.h"
-#include "extensions/browser/process_map.h"
-#include "extensions/buildflags/buildflags.h"
-#include "extensions/common/constants.h"
-#include "extensions/common/extension.h"
-#include "extensions/common/manifest_handlers/background_info.h"
 #include "net/base/filename_util.h"
-#include "services/network/public/mojom/web_sandbox_flags.mojom.h"
-#include "third_party/blink/public/common/security/protocol_handler_security_level.h"
 #include "third_party/blink/public/mojom/frame/blocked_navigation_types.mojom.h"
-#include "third_party/blink/public/mojom/frame/fullscreen.mojom.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
-#include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom.h"
-#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/font_list.h"
-#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/text_elider.h"
 #include "ui/gfx/text_utils.h"
-#include "ui/views/focus/focus_manager.h"
-#include "url/origin.h"
 #include "url/scheme_host_port.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -277,38 +190,16 @@
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_features.h"
 #include "chrome/browser/ash/guest_os/guest_os_terminal.h"
-#include "chrome/browser/ui/settings_window_manager_chromeos.h"
 #endif
 
 #if BUILDFLAG(ENABLE_CAPTIVE_PORTAL_DETECTION)
 #include "components/captive_portal/content/captive_portal_tab_helper.h"
 #endif
 
-#if BUILDFLAG(ENABLE_PRINTING)
-#include "components/printing/browser/print_composite_client.h"
-#endif
-
-#if BUILDFLAG(ENABLE_PAINT_PREVIEW)
-#include "components/paint_preview/browser/paint_preview_client.h"  // nogncheck
-#endif
-
-#if BUILDFLAG(IS_MAC)
-#include "ui/display/display.h"
-#include "ui/display/screen.h"
-#include "ui/display/types/display_constants.h"
-#endif  // BUILDFLAG(IS_MAC)
-
-#if BUILDFLAG(IS_OZONE)
-#include "ui/ozone/public/platform_session_manager.h"
-#endif
-
-#if defined(USE_AURA)
-#include "chrome/browser/ui/overscroll_pref_manager.h"
-#endif  // defined(USE_AURA)
-
 #include "app/vivaldi_apptools.h"
 #include "app/vivaldi_constants.h"
 #include "browser/translate/vivaldi_translate_client.h"
+#include "content/browser/renderer_host/render_widget_host_view_base.h"
 #include "ui/vivaldi_browser_window.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -325,46 +216,9 @@ using content::RenderWidgetHostView;
 using content::SiteInstance;
 using content::WebContents;
 using custom_handlers::ProtocolHandler;
-using extensions::Extension;
 using input::NativeWebKeyboardEvent;
 using ui::WebDialogDelegate;
 using web_modal::WebContentsModalDialogManager;
-
-///////////////////////////////////////////////////////////////////////////////
-
-namespace {
-
-// How long we wait before updating the browser chrome while loading a page.
-constexpr base::TimeDelta kUIUpdateCoalescingTime = base::Milliseconds(200);
-
-// Kill switch for merge safety for a fix for https://crbug.com/489205993
-// TODO(crbug.com/489205993): Remove in M150 or later.
-BASE_FEATURE(kBackgroundActorTaskPopupsOpenInBackground,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-const extensions::Extension* GetExtensionForOrigin(
-    Profile* profile,
-    const GURL& security_origin) {
-#if BUILDFLAG(ENABLE_EXTENSIONS)
-  if (!security_origin.SchemeIs(extensions::kExtensionScheme)) {
-    return nullptr;
-  }
-
-  const extensions::Extension* extension =
-      extensions::ExtensionRegistry::Get(profile)->enabled_extensions().GetByID(
-          security_origin.GetHost());
-  DCHECK(extension);
-  return extension;
-#else
-  return nullptr;
-#endif
-}
-
-
-
-
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////////////////////////
 // Browser, CreateParams:
@@ -382,170 +236,79 @@ BrowserWindowInterface* BrowserWindowInterface::FromSessionID(
   return found;
 }
 
-Browser::CreateParams::CreateParams(Profile* profile, bool user_gesture)
-    : CreateParams(TYPE_NORMAL, profile, user_gesture) {}
-
-Browser::CreateParams::CreateParams(Type type,
-                                    Profile* profile,
-                                    bool user_gesture)
-    : type(type), profile(profile), user_gesture(user_gesture),
-      is_vivaldi(vivaldi::IsVivaldiRunning() && type != TYPE_APP &&
-                 type != TYPE_PICTURE_IN_PICTURE) {}
-
-Browser::CreateParams::CreateParams(const CreateParams& other) = default;
-
-Browser::CreateParams& Browser::CreateParams::operator=(
-    const CreateParams& other) = default;
-
-Browser::CreateParams::~CreateParams() = default;
-
-// static
-Browser::CreateParams Browser::CreateParams::CreateForAppBase(
-    bool is_popup,
-    const std::string& app_name,
-    bool trusted_source,
-    const gfx::Rect& window_bounds,
-    Profile* profile,
-    bool user_gesture) {
-  DCHECK(!app_name.empty());
-
-  CreateParams params(is_popup ? Type::TYPE_APP_POPUP : Type::TYPE_APP, profile,
-                      user_gesture);
-  params.app_name = app_name;
-  params.trusted_source = trusted_source;
-  params.initial_bounds = window_bounds;
-
-  return params;
-}
-
-// static
-Browser::CreateParams Browser::CreateParams::CreateForApp(
-    const std::string& app_name,
-    bool trusted_source,
-    const gfx::Rect& window_bounds,
-    Profile* profile,
-    bool user_gesture) {
-  return CreateForAppBase(false, app_name, trusted_source, window_bounds,
-                          profile, user_gesture);
-}
-
-// static
-Browser::CreateParams Browser::CreateParams::CreateForAppPopup(
-    const std::string& app_name,
-    bool trusted_source,
-    const gfx::Rect& window_bounds,
-    Profile* profile,
-    bool user_gesture) {
-  return CreateForAppBase(true, app_name, trusted_source, window_bounds,
-                          profile, user_gesture);
-}
-
-// static
-Browser::CreateParams Browser::CreateParams::CreateForPictureInPicture(
-    const std::string& app_name,
-    bool trusted_source,
-    Profile* profile,
-    bool user_gesture) {
-  Browser::CreateParams browser_params(Browser::TYPE_PICTURE_IN_PICTURE,
-                                       profile, user_gesture);
-  browser_params.app_name = app_name;
-  browser_params.trusted_source = trusted_source;
-  return browser_params;
-}
-
-// static
-Browser::CreateParams Browser::CreateParams::CreateForDevTools(
-    Profile* profile) {
-  CreateParams params(TYPE_DEVTOOLS, profile, true);
-  params.app_name = DevToolsWindow::kDevToolsApp;
-  params.trusted_source = true;
-  // NOTE(andre@vivaldi.com) :
-  // When we open an undocked devtools window in Vivaldi we do it via
-  // WindowPrivateCreateFunction.
-  params.is_vivaldi = false;
-  return params;
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 // Browser, Constructors, Creation, Showing:
 
 // static
-BrowserWindowInterface::CreationStatus Browser::GetCreationStatusForProfile(
-    Profile* profile) {
-  return GetBrowserWindowCreationStatusForProfile(*profile);
-}
-
-// static
-Browser* Browser::Create(const CreateParams& params) {
+Browser* Browser::Create(BrowserWindowCreateParams params) {
   // If this is failing, a caller is trying to create a browser when creation is
   // not possible, e.g. using the wrong profile or during shutdown. The caller
   // should handle this; see e.g. crbug.com/40154317 and crbug.com/40798999.
-  CHECK_EQ(CreationStatus::kOk, GetCreationStatusForProfile(params.profile));
+  CHECK_EQ(CreationStatus::kOk,
+           GetBrowserWindowCreationStatusForProfile(*params.profile));
 
-  std::unique_ptr<Browser> browser = base::WrapUnique(new Browser(params));
+  Profile* const profile_ptr = &*params.profile;
+  std::unique_ptr<Browser> browser =
+      base::WrapUnique(new Browser(std::move(params)));
   Browser* const browser_ptr = browser.get();
-  BrowserManagerServiceFactory::GetForProfile(params.profile)
+  BrowserManagerServiceFactory::GetForProfile(profile_ptr)
       ->AddBrowser(std::move(browser));
   return browser_ptr;
 }
 
 // static
 std::unique_ptr<Browser> Browser::DeprecatedCreateOwnedForTesting(
-    const CreateParams& params) {
+    BrowserWindowCreateParams params) {
   CHECK_IS_TEST();
   // If this is failing, a caller is trying to create a browser when creation is
   // not possible, e.g. using the wrong profile or during shutdown. The caller
   // should handle this; see e.g. crbug.com/40154317 and crbug.com/40798999.
-  CHECK_EQ(CreationStatus::kOk, GetCreationStatusForProfile(params.profile));
+  CHECK_EQ(CreationStatus::kOk,
+           GetBrowserWindowCreationStatusForProfile(*params.profile));
 
-  std::unique_ptr<Browser> browser = base::WrapUnique(new Browser(params));
-  BrowserManagerServiceFactory::GetForProfile(params.profile)
+  Profile* const profile_ptr = &*params.profile;
+  std::unique_ptr<Browser> browser =
+      base::WrapUnique(new Browser(std::move(params)));
+  BrowserManagerServiceFactory::GetForProfile(profile_ptr)
       ->AddBrowserForTesting(browser.get());
   return browser;
 }
 
-Browser::Browser(const CreateParams& params)
+Browser::Browser(BrowserWindowCreateParams params)
     : type_(params.type),
-      profile_(params.profile),
+      profile_(&*params.profile),
       window_(nullptr),
       tab_strip_model_delegate_(
           std::make_unique<chrome::BrowserTabStripModelDelegate>(this)),
       tab_strip_model_(std::make_unique<TabStripModel>(
           tab_strip_model_delegate_.get(),
-          params.profile,
+          profile_,
           // Tab groups are disabled for app browsers.
           (type_ == TYPE_APP || type_ == TYPE_APP_POPUP)
               ? nullptr
               : TabGroupModelFactory::GetInstance())),
-      app_name_(params.app_name),
       session_id_(SessionID::NewUnique()),
-      window_has_shown_(false),
       keep_alive_(
           std::make_unique<ScopedKeepAlive>(KeepAliveOrigin::BROWSER,
                                             KeepAliveRestartOption::DISABLED)),
-      is_vivaldi_(params.is_vivaldi),
-      create_params_(params)
-
+      is_vivaldi_(params.is_vivaldi)
 {
+  const bool user_gesture = params.from_user_gesture;
+  const bool in_tab_dragging = params.in_tab_dragging;
+  BrowserWindow* const custom_window = params.window;
+
   // Constructed first so that downstream features and window setup (e.g.
   // BrowserWindowFeatures and the window sizer) can query the creation and
   // initial parameters of this window.
-  init_state_ =
-      std::make_unique<BrowserInitState>(params, unowned_user_data_host_);
+  init_state_ = std::make_unique<BrowserInitState>(std::move(params),
+                                                   unowned_user_data_host_);
 
   if (!profile_->IsOffTheRecord()) {
     profile_keep_alive_ = std::make_unique<ScopedProfileKeepAlive>(
-        params.profile->GetOriginalProfile(),
-        ProfileKeepAliveOrigin::kBrowserWindow);
+        profile_->GetOriginalProfile(), ProfileKeepAliveOrigin::kBrowserWindow);
   }
 
   tab_strip_model_->AddObserver(this);
-
-  profile_pref_registrar_.Init(profile_->GetPrefs());
-  profile_pref_registrar_.Add(
-      prefs::kDevToolsAvailability,
-      base::BindRepeating(&Browser::OnDevToolsAvailabilityChanged,
-                          base::Unretained(this)));
 
   ProfileMetrics::LogProfileLaunch(profile_);
 
@@ -555,37 +318,26 @@ Browser::Browser(const CreateParams& params)
   features_ = std::make_unique<BrowserWindowFeatures>();
   features_->Init(this);
 
-  SessionServiceBase* session_service =
-      GetAppropriateSessionServiceForSessionRestore(this);
-#if BUILDFLAG(IS_OZONE)
-  if (session_service && session_service->GetPlatformSessionId()) {
-    platform_session_data_ = ui::PlatformSessionWindowData{
-        .session_id = session_service->GetPlatformSessionId().value(),
-        .window_id = session_id_.id(),
-        .restore_id = params.restore_id > Browser::kDefaultRestoreId
-                          ? std::optional<int32_t>(params.restore_id)
-                          : std::nullopt};
-  }
-#endif  // BUILDFLAG(IS_OZONE)
-
-  if (params.window) {
-    CHECK_IS_TEST() << "Browser::CreateParams::window is a test-only param";
+  if (custom_window) {
+    CHECK_IS_TEST() << "BrowserWindowCreateParams::window is a test-only param";
   }
 
   window_ =
-      params.window
-          ? std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(params.window)
+      custom_window
+          ? std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(custom_window)
       : is_vivaldi()
           ? std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(
                 VivaldiBrowserWindow::CreateVivaldiBrowserWindow(this))
-          : (BrowserWindow::CreateBrowserWindow(this, params.user_gesture,
-                                                params.in_tab_dragging));
+          : (BrowserWindow::CreateBrowserWindow(this, user_gesture,
+                                                in_tab_dragging));
 
   if (auto* const app_browser_controller =
           web_app::AppBrowserController::From(this)) {
     app_browser_controller->UpdateCustomTabBarVisibility(false);
   }
 
+  SessionServiceBase* const session_service =
+      GetAppropriateSessionServiceForSessionRestore(profile_, type_);
   if (session_service) {
     session_service->WindowOpened(this);
   }
@@ -607,11 +359,16 @@ Browser::Browser(const CreateParams& params)
         "Browser.WindowCount.Incognito",
         ProfileBrowserCollection::GetForProfile(profile_)
             ->GetOffTheRecordBrowserCount());
+  } else if (profile_->IsEnterpriseIsolatedModeProfile()) {
+    base::UmaHistogramCounts100(
+        "Browser.WindowCount.EnterpriseIsolated",
+        ProfileBrowserCollection::GetForProfile(profile_)
+            ->GetOffTheRecordBrowserCount());
   }
 }
 
 Browser::~Browser() {
-  if (!is_delete_scheduled_) {
+  if (!IsDeleteScheduled()) {
     // Guarantee the Browser has performed the necessary cleanup in the
     // `OnWindowClosing()` lifecycle hook. This may not be invoked during
     // Browser shutdown specifically in cases where clients directly reset
@@ -654,72 +411,6 @@ Browser::~Browser() {
   if (service) {
     service->WindowClosed(session_id_);
   }
-
-  profile_pref_registrar_.Reset();
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// Getters & Setters
-
-BrowserView& Browser::GetBrowserView() {
-  return CHECK_DEREF(window_->AsBrowserView());
-}
-
-base::WeakPtr<Browser> Browser::AsWeakPtr() {
-  return weak_factory_.GetWeakPtr();
-}
-
-base::WeakPtr<const Browser> Browser::AsWeakPtr() const {
-  return weak_factory_.GetWeakPtr();
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// Browser, Creation and initial parameters (forwarded to BrowserInitState):
-
-///////////////////////////////////////////////////////////////////////////////
-// Browser, State Storage and Retrieval for UI:
-
-GURL Browser::GetNewTabURL() const {
-  if (is_vivaldi()) {
-    return GURL(vivaldi::kVivaldiNewTabURL);
-  }
-
-  if (auto* const app_browser_controller =
-          web_app::AppBrowserController::From(this)) {
-    return app_browser_controller->GetAppNewTabUrl();
-  }
-  return chrome::ChromeUINewTabURLAsGURL();
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// Browser, OnBeforeUnload handling:
-
-void Browser::NotifyWindowCloseCancelled(
-    BrowserWindowInterface::ClosingStatus status) {
-  browser_close_cancelled_callback_list_.Notify(this, status);
-}
-
-BrowserWindowInterface* Browser::GetBrowserForOpeningWebUi() {
-  if (!is_type_picture_in_picture()) {
-    return this;
-  }
-
-  if (!opener_browser_) {
-    auto* opener_web_contents =
-        PictureInPictureWindowManager::GetInstance()->GetWebContents();
-    // We should always have an opener web contents if the current browser is a
-    // picture-in-picture type.
-    DCHECK(opener_web_contents);
-    opener_browser_ =
-        GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
-            opener_web_contents);
-  }
-
-  return opener_browser_;
-}
-
-std::vector<StatusBubble*> Browser::GetStatusBubblesForTesting() {
-  return GetStatusBubbles();
 }
 
 Profile* Browser::GetProfile() {
@@ -731,13 +422,12 @@ const Profile* Browser::GetProfile() const {
 }
 
 bool Browser::IsDeleteScheduled() const {
-  return is_delete_scheduled_;
+  return UnloadController::From(this)->is_delete_scheduled();
 }
 
 void Browser::OpenGURL(const GURL& gurl, WindowOpenDisposition disposition) {
-  OpenURL(content::OpenURLParams(gurl, content::Referrer(), disposition,
-                                 ui::PAGE_TRANSITION_LINK,
-                                 /*is_renderer_initiated=*/false),
+  OpenURL(content::OpenURLParams::CreateBrowserInitiated(
+              gurl, disposition, ui::PAGE_TRANSITION_LINK),
           /*navigation_handle_callback=*/{});
 }
 
@@ -759,16 +449,18 @@ bool Browser::IsTabStripVisible() {
 
 base::CallbackListSubscription Browser::RegisterBrowserDidClose(
     BrowserDidCloseCallback callback) {
-  return browser_did_close_callback_list_.Add(std::move(callback));
+  return UnloadController::From(this)->RegisterBrowserDidClose(
+      std::move(callback));
 }
 
 base::CallbackListSubscription Browser::RegisterBrowserCloseCancelled(
     BrowserCloseCancelledCallback callback) {
-  return browser_close_cancelled_callback_list_.Add(std::move(callback));
+  return UnloadController::From(this)->RegisterBrowserCloseCancelled(
+      std::move(callback));
 }
 
 base::WeakPtr<BrowserWindowInterface> Browser::GetWeakPtr() {
-  return AsWeakPtr();
+  return weak_factory_.GetWeakPtr();
 }
 
 base::CallbackListSubscription Browser::RegisterActiveTabDidChange(
@@ -809,40 +501,19 @@ Browser::GetWebContentsModalDialogHostForTab(
 }
 
 bool Browser::IsActive() const {
-// TODO(https://crbug.com/376306245): This is a temporary workaround for the
-// fact that window_->IsActive() does not return the right result for macOS
-// standalone PWA windows. This new behavior is still not technically correct,
-// since it's checking that the last active window is `this`, as opposed to
-// whether `this` is active.
-#if BUILDFLAG(IS_MAC)
-  // If this is a standalone PWA window, check BrowserList instead.
-  if (web_app::AppBrowserController::From(this)) {
-    return GetLastActiveBrowserWindowInterfaceWithAnyProfile() == this;
-  }
-#endif
-  return is_active_;
+  return BrowserActiveStateManager::From(this)->IsActive();
 }
 
 base::CallbackListSubscription Browser::RegisterDidBecomeActive(
     DidBecomeActiveCallback callback) {
-  return did_become_active_callback_list_.Add(std::move(callback));
+  return BrowserActiveStateManager::From(this)->RegisterDidBecomeActive(
+      std::move(callback));
 }
 
 base::CallbackListSubscription Browser::RegisterDidBecomeInactive(
     DidBecomeInactiveCallback callback) {
-  return did_become_inactive_callback_list_.Add(std::move(callback));
-}
-
-void Browser::SynchronouslyDestroyBrowser() {
-  // TODO(crbug.com/413168662): Eliminate the need for BrowserCloseManager to
-  // call this directly, instead allow Browsers to be destroyed by their owning
-  // BrowserManagerService at shutdown.
-  BrowserManagerServiceFactory::GetForProfile(profile_)->DeleteBrowser(this);
-  // `this` is no longer valid from this point forward.
-}
-
-BrowserActions* Browser::GetActions() {
-  return GetFeatures().browser_actions();
+  return BrowserActiveStateManager::From(this)->RegisterDidBecomeInactive(
+      std::move(callback));
 }
 
 BrowserWindowInterface::Type Browser::GetType() const {
@@ -856,14 +527,6 @@ std::vector<tabs::TabInterface*> Browser::GetAllTabInterfaces() {
     results.push_back(tab);
   }
   return results;
-}
-
-Browser* Browser::GetBrowserForMigrationOnly() {
-  return this;
-}
-
-const Browser* Browser::GetBrowserForMigrationOnly() const {
-  return this;
 }
 
 bool Browser::IsTabModalPopup() const {
@@ -895,142 +558,6 @@ const DesktopBrowserWindowCapabilities* Browser::capabilities() const {
   return DesktopBrowserWindowCapabilities::From(this);
 }
 
-void Browser::DidBecomeActive() {
-  if (!is_active_) {
-    is_active_ = true;
-    did_become_active_callback_list_.Notify(this);
-    base::RecordAction(base::UserMetricsAction("ActiveBrowserChanged"));
-  }
-}
-
-void Browser::DidBecomeInactive() {
-  if (is_active_) {
-    is_active_ = false;
-    did_become_inactive_callback_list_.Notify(this);
-  }
-}
-
-void Browser::OnWindowCloseComplete() {
-  // If there are no tabs, then a task will be scheduled (by views) to delete
-  // this Browser.
-  is_delete_scheduled_ = true;
-
-  // At this point the browser has successfully closed and is scheduled for
-  // deletion.
-  browser_did_close_callback_list_.Notify(this);
-
-  // Application should shutdown on last window close if the user is
-  // explicitly trying to quit, or if there is nothing keeping the browser
-  // alive (such as AppController on the Mac, or BackgroundContentsService for
-  // background pages).
-  const bool should_quit_if_last_browser =
-      browser_shutdown::IsTryingToQuit() ||
-      KeepAliveRegistry::GetInstance()->IsKeepingAliveOnlyByBrowserOrigin();
-
-  // Below will not consider browsers for which delete has already been
-  // scheduled.
-  const bool is_last_browser =
-      !GetLastActiveBrowserWindowInterfaceWithAnyProfile();
-
-  if (should_quit_if_last_browser && is_last_browser) {
-    browser_shutdown::OnShutdownStarting(
-        browser_shutdown::ShutdownType::kWindowClose);
-  }
-
-  // Once a Browser has successfully closed, client code expects control to
-  // return to the run loop before the instance is finally deleted. To
-  // maintain existing expectations schedule the delete asynchronously here.
-  // TODO(crbug.com/413168662): Explore synchronously destroying the browser
-  // instead.
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&Browser::SynchronouslyDestroyBrowser,
-                                weak_factory_.GetWeakPtr()));
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// In-progress download termination handling:
-
-
-
-////////////////////////////////////////////////////////////////////////////////
-// Browser, Tab adding/showing functions:
-
-void Browser::WindowFullscreenStateChanged() {
-  browser_window_features()
-      ->exclusive_access_manager()
-      ->fullscreen_controller()
-      ->WindowFullscreenStateChanged();
-  GetCommandController()->FullscreenStateChanged();
-  BookmarkBarController::From(this)->UpdateBookmarkBarState(
-      BookmarkBarController::StateChangeReason::kToggleFullscreen);
-}
-
-void Browser::FullscreenTopUIStateChanged() {
-  GetCommandController()->FullscreenStateChanged();
-  BookmarkBarController::From(this)->UpdateBookmarkBarState(
-      BookmarkBarController::StateChangeReason::kToolbarOptionChange);
-}
-
-void Browser::OnFindBarVisibilityChanged() {
-  GetFeatures().GetFindBarController()->UpdatePageAction();
-
-  GetCommandController()->FindBarVisibilityChanged();
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// Browser, Assorted browser commands:
-
-bool Browser::SupportsWindowFeature(WindowFeature feature) const {
-  return WindowFeatureController::From(this)->SupportsWindowFeature(feature);
-}
-
-bool Browser::CanSupportWindowFeature(WindowFeature feature) const {
-  return WindowFeatureController::From(this)->CanSupportWindowFeature(feature);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-void Browser::UpdateUIForNavigationInTab(WebContents* contents,
-                                         ui::PageTransition transition,
-                                         NavigateParams::WindowAction action,
-                                         bool user_initiated) {
-  tab_strip_model_->TabNavigating(contents, transition);
-
-  bool contents_is_selected =
-      contents == tab_strip_model_->GetActiveWebContents();
-  if (user_initiated && contents_is_selected && window_->GetLocationBar()) {
-    // Forcibly reset the location bar if the url is going to change in the
-    // current tab, since otherwise it won't discard any ongoing user edits,
-    // since it doesn't realize this is a user-initiated action.
-    window_->GetLocationBar()->Revert();
-  }
-
-  std::vector<StatusBubble*> status_bubbles = GetStatusBubbles();
-  for (StatusBubble* status_bubble : status_bubbles) {
-    status_bubble->Hide();
-  }
-
-  // Update the location bar. This is synchronous. We specifically don't
-  // update the load state since the load hasn't started yet and updating it
-  // will put it out of sync with the actual state like whether we're
-  // displaying a favicon, which controls the throbber. If we updated it here,
-  // the throbber will show the default favicon for a split second when
-  // navigating away from the new tab page.
-  ScheduleUIUpdate(contents, content::INVALIDATE_TYPE_URL);
-
-  // Navigating contents can take focus (potentially taking it away from other,
-  // currently-focused UI element like the omnibox) if the navigation was
-  // initiated by the user (e.g., via omnibox, bookmarks, etc.).
-  //
-  // Note that focusing contents of NTP-initiated navigations is taken care of
-  // elsewhere - see FocusTabAfterNavigationHelper.
-  if (user_initiated && contents_is_selected &&
-      (window_->IsActive() ||
-       action == NavigateParams::WindowAction::kShowWindow)) {
-    contents->SetInitialFocus();
-  }
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 // Browser, PageNavigator implementation:
 
@@ -1042,7 +569,8 @@ WebContents* Browser::OpenURL(
   DCHECK(params.Valid());
 #endif
 
-  return OpenURLFromTab(nullptr, params, std::move(navigation_handle_callback));
+  return BrowserWebContentsDelegate::From(this)->OpenURLFromTab(
+      nullptr, params, std::move(navigation_handle_callback));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1055,13 +583,13 @@ void Browser::OnTabStripModelChanged(TabStripModel* tab_strip_model,
                tab_strip_model, "change", change);
   switch (change.type()) {
     case TabStripModelChange::kInserted: {
-      // Initialize find bar controller when tab having active find session
+      // Initialize find bar when tab having active find session
       // is inserted in a new window.
       find_in_page::FindTabHelper* find_tab_helper =
           find_in_page::FindTabHelper::FromWebContents(selection.new_contents);
-      if (!HasFindBarController() && find_tab_helper &&
+      if (!FindBarController::From(this)->HasFindBar() && find_tab_helper &&
           find_tab_helper->is_find_session_active()) {
-        std::ignore = CreateOrGetFindBarController();
+        FindBarController::From(this)->find_bar();
       }
       for (const auto& contents : change.GetInsert()->contents) {
         OnTabInsertedAt(contents.contents, contents.index);
@@ -1102,1147 +630,36 @@ void Browser::OnTabStripModelChanged(TabStripModel* tab_strip_model,
   OnActiveTabChanged(change, selection);
 }
 
-
 void Browser::TabStripEmpty() {
+  // A touch tab drag session may still be delivering OS touch events to this
+  // window's native widget. Destroying it mid-gesture would strand the drag, so
+  // let TabDragController take ownership of closing this browser once the drag
+  // completes.
+  if (TabDragController::OnBrowserTabStripEmptyDuringDrag(this)) {
+    return;
+  }
+
   // Note: even though the tab strip is empty, the call to Close() may not
   // result in closing this Browser. This can happen in the case of closing
   // the last Browser with ongoing downloads.
   window_->Close();
 }
 
-void Browser::SetTopControlsShownRatio(content::WebContents* web_contents,
-                                       float ratio) {
-  BrowserWebContentsDelegate::From(this)->SetTopControlsShownRatio(web_contents,
-                                                                   ratio);
-}
-
-int Browser::GetTopControlsHeight() {
-  return BrowserWebContentsDelegate::From(this)->GetTopControlsHeight();
-}
-
-bool Browser::DoBrowserControlsShrinkRendererSize(
-    content::WebContents* contents) {
-  return BrowserWebContentsDelegate::From(this)
-      ->DoBrowserControlsShrinkRendererSize(contents);
-}
-
-int Browser::GetVirtualKeyboardHeight(content::WebContents* contents) {
-  return BrowserWebContentsDelegate::From(this)->GetVirtualKeyboardHeight(
-      contents);
-}
-
-void Browser::SetTopControlsGestureScrollInProgress(bool in_progress) {
-  BrowserWebContentsDelegate::From(this)->SetTopControlsGestureScrollInProgress(
-      in_progress);
-}
-
-bool Browser::CanOverscrollContent() {
-  return BrowserWebContentsDelegate::From(this)->CanOverscrollContent();
-}
-
-bool Browser::ShouldPreserveAbortedURLs(WebContents* source) {
-  return BrowserWebContentsDelegate::From(this)->ShouldPreserveAbortedURLs(
-      source);
-}
-
-void Browser::SetFocusToLocationBar() {
-  BrowserWebContentsDelegate::From(this)->SetFocusToLocationBar();
-}
-
-void Browser::PreHandleDragUpdate(const content::DropData& drop_data,
-                                  const gfx::PointF& client_pt) {
-  BrowserWebContentsDelegate::From(this)->PreHandleDragUpdate(drop_data,
-                                                              client_pt);
-}
-
-void Browser::PreHandleDragExit() {
-  BrowserWebContentsDelegate::From(this)->PreHandleDragExit();
-}
-
-void Browser::HandleDragEnded() {
-  BrowserWebContentsDelegate::From(this)->HandleDragEnded();
-}
-
-content::KeyboardEventProcessingResult Browser::PreHandleKeyboardEvent(
-    content::WebContents* source,
-    const NativeWebKeyboardEvent& event) {
-  return BrowserWebContentsDelegate::From(this)->PreHandleKeyboardEvent(source,
-                                                                        event);
-}
-
-bool Browser::HandleKeyboardEvent(content::WebContents* source,
-                                  const NativeWebKeyboardEvent& event) {
-  return BrowserWebContentsDelegate::From(this)->HandleKeyboardEvent(source,
-                                                                     event);
-}
-
-bool Browser::CanDragEnter(content::WebContents* source,
-                           const content::DropData& data,
-                           blink::DragOperationsMask operations_allowed) {
-  return BrowserWebContentsDelegate::From(this)->CanDragEnter(
-      source, data, operations_allowed);
-}
-
-void Browser::CreateSmsPrompt(content::RenderFrameHost* host,
-                              const std::vector<url::Origin>& origin_list,
-                              const std::string& one_time_code,
-                              base::OnceClosure on_confirm,
-                              base::OnceClosure on_cancel) {
-  BrowserWebContentsDelegate::From(this)->CreateSmsPrompt(
-      host, origin_list, one_time_code, std::move(on_confirm),
-      std::move(on_cancel));
-}
-
-bool Browser::ShouldAllowRunningInsecureContent(
-    content::WebContents* web_contents,
-    bool allowed_per_prefs,
-    const url::Origin& origin,
-    const GURL& resource_url) {
-  return BrowserWebContentsDelegate::From(this)
-      ->ShouldAllowRunningInsecureContent(web_contents, allowed_per_prefs,
-                                          origin, resource_url);
-}
-
-void Browser::OnDidBlockNavigation(
-    content::WebContents* web_contents,
-    const GURL& blocked_url,
-    const GURL& initiator_url,
-    const url::Origin& initiator_origin,
-    blink::mojom::NavigationBlockedReason reason) {
-  BrowserWebContentsDelegate::From(this)->OnDidBlockNavigation(
-      web_contents, blocked_url, initiator_url, initiator_origin, reason);
-}
-
-content::PictureInPictureResult Browser::EnterPictureInPicture(
-    content::WebContents* web_contents) {
-  return BrowserWebContentsDelegate::From(this)->EnterPictureInPicture(
-      web_contents);
-}
-
-void Browser::ExitPictureInPicture() {
-  BrowserWebContentsDelegate::From(this)->ExitPictureInPicture();
-}
-
-bool Browser::IsBackForwardCacheSupported(content::WebContents& web_contents) {
-  return BrowserWebContentsDelegate::From(this)->IsBackForwardCacheSupported(
-      web_contents);
-}
-
-content::PreloadingEligibility Browser::IsPrerender2Supported(
-    content::WebContents& web_contents,
-    content::PreloadingTriggerType trigger_type) {
-  Profile* profile =
-      Profile::FromBrowserContext(web_contents.GetBrowserContext());
-  return prefetch::IsSomePreloadingEnabled(*profile->GetPrefs());
-}
-
-bool Browser::ShouldShowStaleContentOnEviction(content::WebContents* source) {
-#if BUILDFLAG(IS_CHROMEOS)
-  return source == tab_strip_model_->GetActiveWebContents();
-#else
-  return false;
-#endif  // BUILDFLAG(IS_CHROMEOS)
-}
-
-void Browser::OnWindowDidShow() {
-  if (window_has_shown_) {
+void Browser::OnTabGroupFocusChanged(
+    std::optional<tab_groups::TabGroupId> new_focused_group,
+    std::optional<tab_groups::TabGroupId> old_focused_group) {
+  if (!base::FeatureList::IsEnabled(features::kTabGroupsFocusing) ||
+      tab_strip_model_->closing_all() || IsDeleteScheduled()) {
     return;
   }
-  window_has_shown_ = true;
-
-  startup_metric_utils::GetBrowser().RecordBrowserWindowDisplay(
-      base::TimeTicks::Now());
-
-  // Nothing to do for non-tabbed windows.
-  if (!is_type_normal()) {
-    return;
-  }
-
-  // Show any pending global error bubble.
-  GlobalErrorService* service =
-      GlobalErrorServiceFactory::GetForProfile(profile_);
-  GlobalError* error = service->GetFirstGlobalErrorWithBubbleView();
-  if (error) {
-    error->ShowBubbleView(this);
+  SessionService* service = SessionServiceFactory::GetForProfile(profile_);
+  if (service) {
+    service->AddWindowExtraData(
+        session_id_, tabs::TabStripModelSelectionState::kFocusedTabGroupIdKey,
+        new_focused_group.has_value() ? new_focused_group->ToString()
+                                      : std::string());
   }
 }
-
-///////////////////////////////////////////////////////////////////////////////
-// Browser, content::WebContentsDelegate implementation:
-
-WebContents* Browser::OpenURLFromTab(
-    WebContents* source,
-    const OpenURLParams& params,
-    base::OnceCallback<void(content::NavigationHandle&)>
-        navigation_handle_callback) {
-  TRACE_EVENT1("navigation", "Browser::OpenURLFromTab", "source", source);
-#if DCHECK_IS_ON()
-  DCHECK(params.Valid());
-#endif
-
-  if (is_type_devtools()) {
-    DevToolsWindow* window = DevToolsWindow::AsDevToolsWindow(source);
-    DCHECK(window);
-    return window->OpenURLFromTab(source, params,
-                                  std::move(navigation_handle_callback));
-  }
-
-  // If the source is already split, navigate the other pane instead of
-  // creating a new tab. Return |source| so that WebContentsImpl::OpenURL()
-  // sees new_contents == this and skips the DidOpenRequestedURL notification,
-  // which is only meant for newly created WebContents.
-  if (params.disposition == WindowOpenDisposition::NEW_SPLIT_VIEW && source) {
-    tabs::TabInterface* const source_tab =
-        tabs::TabInterface::MaybeGetFromContents(source);
-    if (source_tab && source_tab->IsSplit()) {
-      const split_tabs::SplitTabId split_id = source_tab->GetSplit().value();
-      for (tabs::TabInterface* tab :
-           tab_strip_model()->GetSplitData(split_id)->ListTabs()) {
-        if (tab != source_tab) {
-          content::NavigationController::LoadURLParams load_params(params);
-          tab->GetContents()->GetController().LoadURLWithParams(load_params);
-          return source;
-        }
-      }
-    }
-  }
-
-  NavigateParams nav_params(this, params.url, params.transition);
-  nav_params.FillNavigateParamsFromOpenURLParams(params);
-  nav_params.source_contents = source;
-  nav_params.tabstrip_add_types = AddTabTypes::ADD_NONE;
-  if (params.user_gesture) {
-    nav_params.window_action = NavigateParams::WindowAction::kShowWindow;
-  }
-
-  if (is_vivaldi()) {
-    nav_params.should_create_guestframe = true;
-  }
-
-  bool is_popup =
-      source && blocked_content::ConsiderForPopupBlocking(params.disposition);
-  auto popup_delegate =
-      std::make_unique<ChromePopupNavigationDelegate>(std::move(nav_params));
-  if (is_popup) {
-    popup_delegate.reset(static_cast<ChromePopupNavigationDelegate*>(
-        blocked_content::MaybeBlockPopup(
-            source, nullptr, std::move(popup_delegate), &params,
-            blink::mojom::WindowFeatures(),
-            HostContentSettingsMapFactory::GetForProfile(
-                source->GetBrowserContext()))
-            .release()));
-    if (!popup_delegate) {
-      return nullptr;
-    }
-  }
-
-  chrome::ConfigureTabGroupForNavigation(popup_delegate->nav_params());
-
-  base::WeakPtr<content::NavigationHandle> navigation_handle =
-      Navigate(popup_delegate->nav_params());
-
-  if (navigation_handle_callback && navigation_handle) {
-    std::move(navigation_handle_callback).Run(*navigation_handle);
-  }
-
-  content::WebContents* navigated_or_inserted_contents =
-      popup_delegate->nav_params()->navigated_or_inserted_contents;
-  if (is_popup && navigated_or_inserted_contents) {
-    auto* tracker = blocked_content::PopupTracker::CreateForWebContents(
-        navigated_or_inserted_contents, source, params.disposition);
-    tracker->set_is_trusted(
-        params.triggering_event_info !=
-        blink::mojom::TriggeringEventInfo::kFromUntrustedEvent);
-  }
-
-  TRACE_EVENT_INSTANT("navigation", "Browser::OpenURLFromTab_Result",
-                      "navigated_or_inserted_contents",
-                      navigated_or_inserted_contents);
-
-  return navigated_or_inserted_contents;
-}
-
-void Browser::NavigationStateChanged(WebContents* source,
-                                     content::InvalidateTypes changed_flags) {
-  // If we're shutting down we should refuse to process this message.
-  // See crbug.com/40827720; it's possible that a WebContents sends navigation
-  // state messages while destructing during browser tear-down. Ironically we
-  // can't use IsShuttingDown() because by this point the browser is entirely
-  // removed from the browser list.
-  if (is_delete_scheduled_) {
-    return;
-  }
-
-  // Only update the UI when something visible has changed.
-  if (changed_flags) {
-    ScheduleUIUpdate(source, changed_flags);
-  }
-
-  // We can synchronously update commands since they will only change once per
-  // navigation, so we don't have to worry about flickering. We do, however,
-  // need to update the command state early on load to always present usable
-  // actions in the face of slow-to-commit pages.
-  if (changed_flags &
-      (content::INVALIDATE_TYPE_URL | content::INVALIDATE_TYPE_LOAD |
-       content::INVALIDATE_TYPE_TAB)) {
-    GetCommandController()->TabStateChanged();
-  }
-
-  if (auto* const app_browser_controller =
-          web_app::AppBrowserController::From(this)) {
-    app_browser_controller->UpdateCustomTabBarVisibility(true);
-  }
-}
-
-void Browser::VisibleSecurityStateChanged(WebContents* source) {
-  // When the current tab's security state changes, we need to update the URL
-  // bar to reflect the new state.
-  DCHECK(source);
-  if (tab_strip_model_->GetActiveWebContents() == source) {
-    UpdateToolbarSecurityState();
-
-    if (auto* const app_browser_controller =
-            web_app::AppBrowserController::From(this)) {
-      app_browser_controller->UpdateCustomTabBarVisibility(true);
-    }
-  }
-}
-
-content::WebContents* Browser::AddNewContents(
-    WebContents* source,
-    std::unique_ptr<WebContents> new_contents,
-    const GURL& target_url,
-    WindowOpenDisposition disposition,
-    const blink::mojom::WindowFeatures& window_features,
-    bool user_gesture,
-    bool* was_blocked) {
-  FullscreenController* fullscreen_controller = browser_window_features()
-                                                    ->exclusive_access_manager()
-                                                    ->fullscreen_controller();
-#if BUILDFLAG(IS_MAC)
-  // On the Mac, the convention is to turn popups into new tabs when in browser
-  // fullscreen mode. Only worry about user-initiated fullscreen as showing a
-  // popup in HTML5 fullscreen would have kicked the page out of fullscreen.
-  // However if this Browser is for an app or the popup is being requested on a
-  // different display, we don't want to turn popups into new tabs. Popups
-  // should open as new windows instead.
-  display::Screen* screen = display::Screen::Get();
-  bool targeting_different_display =
-      screen && source && source->GetContentNativeView() &&
-      screen->GetDisplayNearestView(source->GetContentNativeView()) !=
-          screen->GetDisplayMatching(window_features.bounds);
-  if (!web_app::AppBrowserController::From(this) &&
-      disposition == WindowOpenDisposition::NEW_POPUP &&
-      fullscreen_controller->IsFullscreenForBrowser() &&
-      !targeting_different_display) {
-    disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
-  }
-#endif
-
-  // At this point the |new_contents| is beyond the popup blocker, but we use
-  // the same logic for determining if the popup tracker needs to be attached.
-  if (source && blocked_content::ConsiderForPopupBlocking(disposition)) {
-    blocked_content::PopupTracker::CreateForWebContents(new_contents.get(),
-                                                        source, disposition);
-  }
-
-  // Postpone activating popups opened by content-fullscreen tabs. This permits
-  // popups on other screens and retains fullscreen focus for exit accelerators.
-  // Popups are activated when the opener exits fullscreen, which happens
-  // immediately if the popup would overlap the fullscreen window.
-  // Allow fullscreen-within-tab openers to open popups normally.
-  NavigateParams::WindowAction window_action =
-      NavigateParams::WindowAction::kShowWindow;
-  if (disposition == WindowOpenDisposition::NEW_POPUP &&
-      GetFullscreenState(source).target_mode ==
-          content::FullscreenMode::kContent) {
-    window_action = NavigateParams::WindowAction::kShowWindowInactive;
-    fullscreen_controller->FullscreenTabOpeningPopup(source,
-                                                     new_contents.get());
-    // Defer popup creation if the opener has a fullscreen transition in
-    // progress. This works around a defect on Mac where separate displays
-    // cannot switch their independent spaces simultaneously
-    // (crbug.com/40221919)
-    auto web_contents_creation_callback = base::BindOnce(
-        &chrome::AddWebContents, this, source, std::move(new_contents),
-        target_url, disposition, window_features, window_action, user_gesture);
-    fullscreen_controller->RunOrDeferUntilTransitionIsComplete(base::BindOnce(
-        base::IgnoreResult(std::move(web_contents_creation_callback))));
-    return nullptr;
-  }
-
-  // If a backgrounded actor task triggered a new tab/popup, don't interrupt the
-  // user.
-  if (base::FeatureList::IsEnabled(
-          kBackgroundActorTaskPopupsOpenInBackground) &&
-      source && actor::IsRunningBackgroundActorTask(*source)) {
-    if (disposition == WindowOpenDisposition::NEW_POPUP) {
-      window_action = NavigateParams::WindowAction::kShowWindowInactive;
-    } else if (disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB) {
-      disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
-    }
-  }
-
-  return chrome::AddWebContents(this, source, std::move(new_contents),
-                                target_url, disposition, window_features,
-                                window_action, user_gesture);
-}
-
-void Browser::ActivateContents(WebContents* contents) {
-  // A WebContents can ask to activate after it's been removed from the
-  // TabStripModel. See https://crbug.com/40679349
-  int index = tab_strip_model_->GetIndexOfWebContents(contents);
-  if (index == TabStripModel::kNoTab) {
-    return;
-  }
-  tab_strip_model_->ActivateTabAt(index);
-  window_->Activate();
-}
-
-bool Browser::IsContentsActive(content::WebContents* contents) {
-  return tab_strip_model_->GetActiveWebContents() == contents;
-}
-
-void Browser::LoadingStateChanged(WebContents* source,
-                                  bool should_show_loading_ui) {
-  ScheduleUIUpdate(source, content::INVALIDATE_TYPE_LOAD);
-  UpdateWindowForLoadingStateChanged(source, should_show_loading_ui);
-}
-
-void Browser::CloseContents(WebContents* source) {
-  if (UnloadController::From(this)->CanCloseContents(source)) {
-    chrome::CloseWebContents(this, source, true);
-  }
-}
-
-void Browser::SetContentsBounds(WebContents* source, const gfx::Rect& bounds) {
-  if (is_type_normal()) {
-    return;
-  }
-
-  std::vector<blink::mojom::WebFeature> features = {
-      blink::mojom::WebFeature::kMovedOrResizedPopup};
-  if (creation_timer_.Elapsed() > base::Seconds(2)) {
-    // Additionally measure whether a popup was moved after creation, to
-    // distinguish between popups that reposition themselves after load and
-    // those which move popups continuously.
-    features.push_back(
-        blink::mojom::WebFeature::kMovedOrResizedPopup2sAfterCreation);
-  }
-
-  page_load_metrics::MetricsWebContentsObserver::RecordFeatureUsage(
-      source->GetPrimaryMainFrame(), std::move(features));
-  window_->SetBounds(bounds);
-}
-
-void Browser::UpdateTargetURL(WebContents* source, const GURL& url) {
-  std::vector<StatusBubble*> status_bubbles = GetStatusBubbles();
-  for (StatusBubble* status_bubble : status_bubbles) {
-    StatusBubbleViews* status_bubble_views =
-        static_cast<StatusBubbleViews*>(status_bubble);
-    ContentsWebView* anchor =
-        static_cast<ContentsWebView*>(status_bubble_views->base_view());
-    if (source == anchor->GetWebContents()) {
-      status_bubble->SetURL(url);
-      break;
-    }
-  }
-}
-
-void Browser::ContentsMouseEvent(WebContents* source, const ui::Event& event) {
-  const ui::EventType type = event.type();
-  const bool exited = type == ui::EventType::kMouseExited;
-  // Disregard synthesized events, and mouse enter and exit, which may occur
-  // without explicit user input events during window state changes.
-  if (type != ui::EventType::kMouseEntered && !exited &&
-      !event.IsSynthesized()) {
-    browser_window_features()->exclusive_access_manager()->OnUserInput();
-  }
-
-  // Mouse motion events update the status bubble, if it exists.
-  std::vector<StatusBubble*> status_bubbles = GetStatusBubbles();
-  for (StatusBubble* status_bubble : status_bubbles) {
-    StatusBubbleViews* status_bubble_views =
-        static_cast<StatusBubbleViews*>(status_bubble);
-    ContentsWebView* anchor =
-        static_cast<ContentsWebView*>(status_bubble_views->base_view());
-    if (source == anchor->GetWebContents() &&
-        (type == ui::EventType::kMouseMoved || exited)) {
-      status_bubble->MouseMoved(exited);
-      if (exited) {
-        status_bubble->SetURL(GURL());
-      }
-      break;
-    }
-  }
-}
-
-void Browser::ContentsZoomChange(bool zoom_in) {
-  chrome::ExecuteCommand(this, zoom_in ? IDC_ZOOM_PLUS : IDC_ZOOM_MINUS);
-}
-
-bool Browser::TakeFocus(content::WebContents* source, bool reverse) {
-  return false;
-}
-
-bool Browser::DidAddMessageToConsole(
-    content::WebContents* source,
-    blink::mojom::ConsoleMessageLevel log_level,
-    const std::u16string& message,
-    int32_t line_no,
-    const std::u16string& source_id) {
-  static bool is_headless_mode = headless::IsHeadlessMode();
-  if (is_headless_mode) {
-    const bool is_builtin_component = !!source->GetWebUI();
-    headless::LogConsoleMessage(log_level, message, line_no,
-                                is_builtin_component, source_id);
-    return true;
-  }
-  return false;
-}
-
-void Browser::BeforeUnloadFired(WebContents* web_contents,
-                                bool proceed,
-                                bool* proceed_to_fire_unload) {
-  UnloadController::From(this)->BeforeUnloadFired(web_contents, proceed,
-                                                  proceed_to_fire_unload);
-}
-
-bool Browser::ShouldFocusLocationBarByDefault(WebContents* source) {
-  // Navigations in background tabs shouldn't change the focus state of the
-  // omnibox, since it's associated with the foreground tab.
-  if (source != tab_strip_model_->GetActiveWebContents()) {
-    return false;
-  }
-
-  // This should be based on the pending entry if there is one, so that
-  // back/forward navigations to the NTP are handled.  The visible entry can't
-  // be used here, since back/forward navigations are not treated as visible
-  // entries to avoid URL spoofs.
-  content::NavigationEntry* entry =
-      source->GetController().GetPendingEntry()
-          ? source->GetController().GetPendingEntry()
-          : source->GetController().GetLastCommittedEntry();
-  if (entry) {
-    const GURL& url = entry->GetURL();
-    const GURL& virtual_url = entry->GetVirtualURL();
-
-    if (virtual_url.SchemeIs(content::kViewSourceScheme)) {
-      return false;
-    }
-
-    if ((url.SchemeIs(content::kChromeUIScheme) &&
-         url.host() == chrome::kChromeUINewTabHost) ||
-        (virtual_url.SchemeIs(content::kChromeUIScheme) &&
-         virtual_url.host() == chrome::kChromeUINewTabHost)) {
-      return true;
-    }
-
-    if (url.spec() == chrome::kChromeUISplitViewNewTabPageURL) {
-      return true;
-    }
-  }
-
-  return search::NavEntryIsInstantNTP(source, entry);
-}
-
-bool Browser::ShouldFocusPageAfterCrash(WebContents* source) {
-  // Focus only the active page when reloading after a crash, otherwise
-  // return false. This is to ensure background reloads via hovercard
-  // don't end up causing a focus loss which results in its dismissal.
-  return source == tab_strip_model_->GetActiveWebContents();
-}
-
-void Browser::ShowRepostFormWarningDialog(WebContents* source) {
-  TabModalConfirmDialog::Create(
-      std::make_unique<RepostFormWarningController>(source), source);
-}
-
-bool Browser::IsWebContentsCreationOverridden(
-    content::RenderFrameHost* opener,
-    content::SiteInstance* source_site_instance,
-    content::mojom::WindowContainerType window_container_type,
-    const GURL& opener_url,
-    const std::string& frame_name,
-    const GURL& target_url) {
-  if (actor::HasActorTaskPreventingNewWebContents(opener)) {
-    // If an ExecutionEngine is acting on the opener, prevent it from creating a
-    // new WebContents. We'll instead force the navigation to happen in the same
-    // tab. Note, we do this even if the task isn't active (e.g. paused) so that
-    // a user action on behalf of the actor has the same behavior since the
-    // resumed task will still be fixed to the tab.
-
-    // However, if the opener is sandboxed and restricted from top-level
-    // navigation, we cannot force a same-tab redirection as it would violate
-    // the sandbox. Instead, we decline to override creation, allowing the
-    // browser to safely open a new popup window (since kPopups is allowed).
-    if (opener &&
-        opener->IsSandboxed(network::mojom::WebSandboxFlags::kTopNavigation)) {
-      return false;
-    }
-    return true;
-  }
-
-  return (window_container_type ==
-              content::mojom::WindowContainerType::BACKGROUND &&
-          ShouldCreateBackgroundContents(source_site_instance, opener_url,
-                                         frame_name));
-}
-
-WebContents* Browser::CreateCustomWebContents(
-    content::RenderFrameHost* opener,
-    content::SiteInstance* source_site_instance,
-    bool is_new_browsing_instance,
-    const GURL& opener_url,
-    const std::string& frame_name,
-    const GURL& target_url,
-    WindowOpenDisposition disposition,
-    const blink::mojom::WindowFeatures& window_features,
-    const content::StoragePartitionConfig& partition_config,
-    content::SessionStorageNamespace* session_storage_namespace) {
-  if (auto* opener_contents = content::WebContents::FromRenderFrameHost(opener);
-      actor::HasActorTaskPreventingNewWebContents(opener)) {
-    // If an ExecutionEngine is acting on the opener, we force the navigation
-    // to happen in the same tab.
-    content::NavigationController::LoadURLParams params(target_url);
-    params.initiator_frame_token = opener->GetFrameToken();
-    params.initiator_process_id = opener->GetProcess()->GetID();
-    params.initiator_origin = opener->GetLastCommittedOrigin();
-    params.source_site_instance = source_site_instance;
-    params.transition_type = ui::PAGE_TRANSITION_LINK;
-    params.is_renderer_initiated = true;
-    opener_contents->GetController().LoadURLWithParams(params);
-    VLOG(1) << "Actor treated window open as same tab navigation. "
-            << target_url;
-    return nullptr;
-  }
-
-  BackgroundContents* background_contents = CreateBackgroundContents(
-      source_site_instance, opener, opener_url, is_new_browsing_instance,
-      frame_name, target_url, partition_config, session_storage_namespace);
-  if (background_contents) {
-    return background_contents->web_contents();
-  }
-  return nullptr;
-}
-
-void Browser::WebContentsCreated(WebContents* source_contents,
-                                 const GlobalRenderFrameHostId& opener_id,
-                                 const std::string& frame_name,
-                                 const GURL& target_url,
-                                 WebContents* new_contents) {
-  // Note: Consult owners before adding new code here.
-  // This method is called from WebContentsImpl::CreateNewWindow() for a created
-  // `new_contents`. This occurs before ownership of `new_contents` is
-  // transferred to Browser and `new_contents` is added to a TabModel. Tab
-  // specific initialization should be performed by TabModel and not added here.
-
-  // SafeBrowsingNavigationObserver relies on recording a precise sequence of
-  // navigation events, with tabs tracked via their SessionID, managed by
-  // SessionTabHelper. The current safe browsing implementation requires
-  // tracking new contents from the moment of creation, at which point TabModel
-  // and tab helpers have not yet been initialized for `new_contents`.
-  // Explicitly instantiate the SessionTabHelper here to ensure SessionIDs are
-  // available when needed.
-  // TODO(crbug.com/362038317): Once SafeBrowsingNavigationObserver is updated
-  // to track `new_contents` after it is added to its TabModel this override can
-  // be removed.
-  CreateSessionServiceTabHelper(new_contents);
-}
-
-void Browser::RendererUnresponsive(
-    WebContents* source,
-    content::RenderWidgetHost* render_widget_host,
-    base::RepeatingClosure hang_monitor_restarter) {
-  // Don't show the page hung dialog when a HTML popup hangs because
-  // the dialog will take the focus and immediately close the popup.
-  RenderWidgetHostView* view = render_widget_host->GetView();
-  if (view && !render_widget_host->GetView()->IsHTMLFormPopup()) {
-    TabDialogs::FromWebContents(source)->ShowHungRendererDialog(
-        render_widget_host, std::move(hang_monitor_restarter));
-  }
-}
-
-void Browser::RendererResponsive(
-    WebContents* source,
-    content::RenderWidgetHost* render_widget_host) {
-  RenderWidgetHostView* view = render_widget_host->GetView();
-  if (view && !render_widget_host->GetView()->IsHTMLFormPopup()) {
-    TabDialogs::FromWebContents(source)->HideHungRendererDialog(
-        render_widget_host);
-  }
-}
-
-content::JavaScriptDialogManager* Browser::GetJavaScriptDialogManager(
-    WebContents* source) {
-  return javascript_dialogs::TabModalDialogManager::FromWebContents(source);
-}
-
-bool Browser::GuestSaveFrame(content::WebContents* guest_web_contents) {
-  auto* guest_view =
-      extensions::MimeHandlerViewGuest::FromWebContents(guest_web_contents);
-  return guest_view && guest_view->PluginDoSave();
-}
-
-std::unique_ptr<content::EyeDropper> Browser::OpenEyeDropper(
-    content::RenderFrameHost* frame,
-    content::EyeDropperListener* listener) {
-  return window_->OpenEyeDropper(frame, listener);
-}
-
-bool Browser::ShouldUseInstancedSystemMediaControls() const {
-  return is_type_app() || is_type_app_popup();
-}
-
-void Browser::DraggableRegionsChanged(
-    const std::vector<blink::mojom::DraggableRegionPtr>& regions,
-    content::WebContents* contents) {
-  if (auto* const app_browser_controller =
-          web_app::AppBrowserController::From(this)) {
-    app_browser_controller->DraggableRegionsChanged(regions, contents);
-  }
-}
-
-std::vector<blink::mojom::RelatedApplicationPtr>
-Browser::GetSavedRelatedApplications(WebContents* web_contents) {
-  Profile* profile =
-      Profile::FromBrowserContext(web_contents->GetBrowserContext());
-  CHECK(profile);
-  if (!web_app::AreWebAppsEnabled(profile)) {
-    return {};
-  }
-  const webapps::AppId* app_id =
-      web_app::WebAppTabHelper::GetAppId(web_contents);
-  if (!app_id || app_id->empty()) {
-    return {};
-  }
-  web_app::WebAppProvider* provider =
-      web_app::WebAppProvider::GetForWebApps(profile);
-  CHECK(provider);
-  std::vector<blink::Manifest::RelatedApplication> saved_related_apps =
-      provider->registrar_unsafe().GetRelatedApplications(*app_id);
-  std::vector<blink::mojom::RelatedApplicationPtr> related_apps_ptr;
-  for (const auto& app : saved_related_apps) {
-    auto related_app = blink::mojom::RelatedApplication::New();
-    related_app->platform =
-        base::UTF16ToUTF8(app.platform.value_or(std::u16string()));
-    related_app->id = base::UTF16ToUTF8(app.id.value_or(std::u16string()));
-    if (!app.url.is_empty()) {
-      related_app->url = app.url.spec();
-    }
-    related_apps_ptr.push_back(std::move(related_app));
-  }
-  return related_apps_ptr;
-}
-
-content::WebContents* Browser::GetResponsibleWebContents(
-    content::WebContents* web_contents) {
-  // Tabs are the proper choice for modal scope.
-  return web_contents;
-}
-
-std::optional<gfx::Rect> Browser::GetWindowBoundsInScreen() {
-  if (!window_) {
-    return std::nullopt;
-  }
-
-  // Note that `GetBounds` here returns the screen coordinate bounds
-  // from the browser widget. This is not to be confused with
-  // `views::View::bounds()` which returns parent-relative bounds.
-  return GetBrowserView().GetBounds();
-}
-
-void Browser::RunFileChooser(
-    content::RenderFrameHost* render_frame_host,
-    scoped_refptr<content::FileSelectListener> listener,
-    const blink::mojom::FileChooserParams& params) {
-  FileSelectHelper::RunFileChooser(render_frame_host, std::move(listener),
-                                   params);
-}
-
-void Browser::EnumerateDirectory(
-    WebContents* web_contents,
-    scoped_refptr<content::FileSelectListener> listener,
-    const base::FilePath& path) {
-  FileSelectHelper::EnumerateDirectory(web_contents, std::move(listener), path);
-}
-
-bool Browser::GetCanResize() {
-  return window_->GetCanResize();
-}
-
-#if !BUILDFLAG(IS_ANDROID)
-bool Browser::CanUseWindowingControls(
-    content::RenderFrameHost* requesting_frame) {
-  if (!web_app::AppBrowserController::From(this)) {
-    requesting_frame->AddMessageToConsole(
-        blink::mojom::ConsoleMessageLevel::kWarning,
-        "API called from something else than a web_app.");
-    return false;
-  }
-  return true;
-}
-
-void Browser::MinimizeFromWebAPI() {
-  window_->Minimize();
-}
-
-void Browser::MaximizeFromWebAPI() {
-  window_->Maximize();
-}
-
-void Browser::RestoreFromWebAPI() {
-  window_->Restore();
-}
-
-void Browser::SetResizableFromWebAPI(bool resizable) {
-  GetBrowserView().SetResizableFromWebApi(resizable);
-}
-#endif  // !BUILDFLAG(IS_ANDROID)
-
-ui::mojom::WindowShowState Browser::GetWindowShowState() const {
-  return window_->GetWindowShowState();
-}
-
-bool Browser::CanEnterFullscreenModeForTab(
-    content::RenderFrameHost* requesting_frame) {
-  // If the tab strip isn't editable then a drag session is in progress, and it
-  // is not safe to enter fullscreen. https://crbug.com/40059349
-  if (!tab_strip_model_delegate_->IsTabStripEditable()) {
-    return false;
-  }
-
-  return browser_window_features()
-      ->exclusive_access_manager()
-      ->fullscreen_controller()
-      ->CanEnterFullscreenModeForTab(requesting_frame);
-}
-
-void Browser::EnterFullscreenModeForTab(
-    content::RenderFrameHost* requesting_frame,
-    const blink::mojom::FullscreenOptions& options) {
-  browser_window_features()
-      ->exclusive_access_manager()
-      ->fullscreen_controller()
-      ->EnterFullscreenModeForTab(requesting_frame,
-                                  FullscreenTabParams{options.display_id});
-}
-
-void Browser::ExitFullscreenModeForTab(WebContents* web_contents) {
-  browser_window_features()
-      ->exclusive_access_manager()
-      ->fullscreen_controller()
-      ->ExitFullscreenModeForTab(web_contents);
-}
-
-bool Browser::IsFullscreenForTabOrPending(const WebContents* web_contents) {
-  const content::FullscreenState state = GetFullscreenState(web_contents);
-  return state.target_mode == content::FullscreenMode::kContent ||
-         state.target_mode == content::FullscreenMode::kPseudoContent;
-}
-
-content::FullscreenState Browser::GetFullscreenState(
-    const WebContents* web_contents) const {
-  return browser_window_features()
-      ->exclusive_access_manager()
-      ->fullscreen_controller()
-      ->GetFullscreenState(web_contents);
-}
-
-blink::mojom::DisplayMode Browser::GetDisplayMode(
-    const WebContents* web_contents) {
-  if (window_->IsFullscreen()) {
-    return blink::mojom::DisplayMode::kFullscreen;
-  }
-
-  if (is_type_picture_in_picture()) {
-    return blink::mojom::DisplayMode::kPictureInPicture;
-  }
-
-  if (is_type_app() || is_type_devtools() || is_type_app_popup()) {
-    auto* const app_browser_controller =
-        web_app::AppBrowserController::From(this);
-    if (app_browser_controller &&
-        app_browser_controller->HasMinimalUiButtons()) {
-      return blink::mojom::DisplayMode::kMinimalUi;
-    }
-
-    if (app_browser_controller &&
-        app_browser_controller->AppUsesWindowControlsOverlay() &&
-        !web_contents->GetWindowsControlsOverlayRect().IsEmpty()) {
-      return blink::mojom::DisplayMode::kWindowControlsOverlay;
-    }
-
-    if (app_browser_controller && app_browser_controller->AppUsesTabbed()) {
-      return blink::mojom::DisplayMode::kTabbed;
-    }
-
-    if (app_browser_controller &&
-        app_browser_controller->AppUsesUnframedMode() &&
-        window_->IsUnframedModeEnabled()) {
-      return blink::mojom::DisplayMode::kUnframed;
-    }
-
-    return blink::mojom::DisplayMode::kStandalone;
-  }
-
-  return blink::mojom::DisplayMode::kBrowser;
-}
-
-blink::mojom::ApplicationContext Browser::GetApplicationContext(
-    const WebContents* /*web_contents*/) {
-  return web_app::AppBrowserController::IsWebApp(this)
-             ? blink::mojom::ApplicationContext::kApplication
-             : blink::mojom::ApplicationContext::kNone;
-}
-
-blink::ProtocolHandlerSecurityLevel Browser::GetProtocolHandlerSecurityLevel(
-    content::RenderFrameHost* requesting_frame) {
-  content::BrowserContext* context = requesting_frame->GetBrowserContext();
-  extensions::ProcessMap* process_map = extensions::ProcessMap::Get(context);
-  const Extension* owner_extension =
-      extensions::ProcessManager::Get(context)->GetExtensionForRenderFrameHost(
-          requesting_frame);
-  if (owner_extension &&
-      process_map->IsPrivilegedExtensionProcess(
-          *owner_extension, requesting_frame->GetProcess()->GetID())) {
-    return blink::ProtocolHandlerSecurityLevel::kExtensionFeatures;
-  }
-  return blink::ProtocolHandlerSecurityLevel::kStrict;
-}
-
-void Browser::RegisterProtocolHandler(
-    content::RenderFrameHost* requesting_frame,
-    const std::string& protocol,
-    const GURL& url,
-    bool user_gesture) {
-  content::BrowserContext* context = requesting_frame->GetBrowserContext();
-  if (context->IsOffTheRecord()) {
-    return;
-  }
-
-  auto* web_contents =
-      content::WebContents::FromRenderFrameHost(requesting_frame);
-
-  ProtocolHandler handler = ProtocolHandler::CreateProtocolHandler(
-      protocol, url, GetProtocolHandlerSecurityLevel(requesting_frame));
-
-  // The parameters's normalization process defined in the spec has been already
-  // applied in the WebContentImpl class, so at this point it shouldn't be
-  // possible to create an invalid handler.
-  // https://html.spec.whatwg.org/multipage/system-state.html#normalize-protocol-handler-parameters
-  DCHECK(handler.IsValid());
-
-  custom_handlers::ProtocolHandlerRegistry* registry =
-      ProtocolHandlerRegistryFactory::GetForBrowserContext(context);
-  if (registry->SilentlyHandleRegisterHandlerRequest(handler)) {
-    return;
-  }
-
-  // TODO(carlscab): This should probably be FromFrame() once it becomes
-  // PageSpecificContentSettingsDelegate
-  auto* page_content_settings_delegate =
-      PageSpecificContentSettingsDelegate::FromWebContents(web_contents);
-  if (!user_gesture && window_) {
-    page_content_settings_delegate->set_pending_protocol_handler(handler);
-    page_content_settings_delegate->set_previous_protocol_handler(
-        registry->GetHandlerFor(handler.protocol()));
-    if (window_->GetLocationBar()) {
-    window_->GetLocationBar()->UpdateContentSettingsIcons();
-    }
-    return;
-  }
-
-  // Make sure content-setting icon is turned off in case the page does
-  // ungestured and gestured RPH calls.
-  if (window_) {
-    page_content_settings_delegate->ClearPendingProtocolHandler();
-    window_->GetLocationBar()->UpdateContentSettingsIcons();
-  }
-
-  if (registry->registration_mode() ==
-      custom_handlers::RphRegistrationMode::kAutoAccept) {
-    registry->OnAcceptRegisterProtocolHandler(handler);
-    return;
-  }
-
-  permissions::PermissionRequestManager* permission_request_manager =
-      permissions::PermissionRequestManager::FromWebContents(web_contents);
-  if (permission_request_manager) {
-    auto blocker = web_contents->ForSecurityDropFullscreen(
-        /*display_id=*/display::kInvalidDisplayId);
-    if (!blocker) {
-      return;
-    }
-
-    permission_request_manager->AddRequest(
-        requesting_frame,
-        std::make_unique<
-            custom_handlers::RegisterProtocolHandlerPermissionRequest>(
-            registry, handler, url, std::move(*blocker)));
-  }
-}
-
-void Browser::UnregisterProtocolHandler(
-    content::RenderFrameHost* requesting_frame,
-    const std::string& protocol,
-    const GURL& url,
-    bool user_gesture) {
-  // user_gesture will be used in case we decide to have confirmation bubble
-  // for user while un-registering the handler.
-  content::BrowserContext* context = requesting_frame->GetBrowserContext();
-  if (context->IsOffTheRecord()) {
-    return;
-  }
-
-  ProtocolHandler handler = ProtocolHandler::CreateProtocolHandler(
-      protocol, url, GetProtocolHandlerSecurityLevel(requesting_frame));
-
-  custom_handlers::ProtocolHandlerRegistry* registry =
-      ProtocolHandlerRegistryFactory::GetForBrowserContext(context);
-  registry->RemoveHandler(handler);
-}
-
-void Browser::FindReply(WebContents* web_contents,
-                        int request_id,
-                        int number_of_matches,
-                        const gfx::Rect& selection_rect,
-                        int active_match_ordinal,
-                        bool final_update) {
-  find_in_page::FindTabHelper* find_tab_helper =
-      find_in_page::FindTabHelper::FromWebContents(web_contents);
-  if (!find_tab_helper) {
-    return;
-  }
-
-  find_tab_helper->HandleFindReply(request_id, number_of_matches,
-                                   selection_rect, active_match_ordinal,
-                                   final_update);
-}
-
-void Browser::RequestPointerLock(WebContents* web_contents,
-                                 bool user_gesture,
-                                 bool last_unlocked_by_target) {
-  BrowserWebContentsDelegate::From(this)->RequestPointerLock(
-      web_contents, user_gesture, last_unlocked_by_target);
-}
-
-void Browser::LostPointerLock() {
-  BrowserWebContentsDelegate::From(this)->LostPointerLock();
-}
-
-bool Browser::IsWaitingForPointerLockPrompt(WebContents* web_contents) {
-  return BrowserWebContentsDelegate::From(this)->IsWaitingForPointerLockPrompt(
-      web_contents);
-}
-
-bool Browser::AllowKeyboardLockForInnerContents(WebContents* web_contents) {
-  return BrowserWebContentsDelegate::From(this)
-      ->AllowKeyboardLockForInnerContents(web_contents);
-}
-
-void Browser::RequestKeyboardLock(WebContents* web_contents,
-                                  bool esc_key_locked) {
-  BrowserWebContentsDelegate::From(this)->RequestKeyboardLock(web_contents,
-                                                              esc_key_locked);
-}
-
-void Browser::CancelKeyboardLockRequest(WebContents* web_contents) {
-  BrowserWebContentsDelegate::From(this)->CancelKeyboardLockRequest(
-      web_contents);
-}
-
-void Browser::RequestMediaAccessPermission(
-    content::WebContents* web_contents,
-    const content::MediaStreamRequest& request,
-    content::MediaResponseCallback callback) {
-  const extensions::Extension* extension =
-      GetExtensionForOrigin(profile_, request.security_origin);
-  MediaCaptureDevicesDispatcher::GetInstance()->ProcessMediaAccessRequest(
-      web_contents, request, std::move(callback), extension);
-}
-
-void Browser::ProcessSelectAudioOutput(
-    const content::SelectAudioOutputRequest& request,
-    content::SelectAudioOutputCallback callback) {
-#if defined(TOOLKIT_VIEWS)
-  MediaCaptureDevicesDispatcher::GetInstance()->ProcessSelectAudioOutputRequest(
-      this, request, std::move(callback));
-#else
-  std::move(callback).Run(
-      base::unexpected(content::SelectAudioOutputError::kUnknown));
-#endif
-}
-
-bool Browser::CheckMediaAccessPermission(
-    content::RenderFrameHost* render_frame_host,
-    const url::Origin& security_origin,
-    blink::mojom::MediaStreamType type) {
-  Profile* profile =
-      Profile::FromBrowserContext(render_frame_host->GetBrowserContext());
-  const extensions::Extension* extension =
-      GetExtensionForOrigin(profile, security_origin.GetURL());
-  return MediaCaptureDevicesDispatcher::GetInstance()
-      ->CheckMediaAccessPermission(render_frame_host, security_origin, type,
-                                   extension);
-}
-
-std::string Browser::GetTitleForMediaControls(WebContents* web_contents) {
-  auto* const app_browser_controller =
-      web_app::AppBrowserController::From(this);
-  return app_browser_controller
-             ? app_browser_controller->GetTitleForMediaControls()
-             : std::string();
-}
-
-void Browser::GetAIPageContent(
-    content::WebContents* web_contents,
-    bool include_actionable_elements,
-    base::OnceCallback<void(const std::string&)> callback) {
-  auto options = include_actionable_elements
-                     ? optimization_guide::ActionableAIPageContentOptions(
-                           /*on_critical_path=*/false)
-                     : optimization_guide::DefaultAIPageContentOptions(
-                           /*on_critical_path=*/false);
-
-  optimization_guide::GetAIPageContent(
-      web_contents, std::move(options),
-      base::BindOnce([](optimization_guide::AIPageContentResultOrError result)
-                         -> std::string {
-        if (!result.has_value()) {
-          return "";
-        }
-        return result->proto.SerializeAsString();
-      }).Then(std::move(callback)));
-}
-
-#if BUILDFLAG(ENABLE_PRINTING)
-void Browser::PrintCrossProcessSubframe(
-    content::WebContents* web_contents,
-    const gfx::Rect& rect,
-    int document_cookie,
-    content::RenderFrameHost* subframe_host) const {
-  auto* client = printing::PrintCompositeClient::FromWebContents(web_contents);
-  if (client) {
-    client->PrintCrossProcessSubframe(rect, document_cookie, subframe_host);
-  }
-}
-#endif
-
-#if BUILDFLAG(ENABLE_PAINT_PREVIEW)
-void Browser::CapturePaintPreviewOfSubframe(
-    content::WebContents* web_contents,
-    const gfx::Rect& rect,
-    const base::UnguessableToken& guid,
-    content::RenderFrameHost* render_frame_host) {
-  auto* client =
-      paint_preview::PaintPreviewClient::FromWebContents(web_contents);
-  if (client) {
-    client->CaptureSubframePaintPreview(guid, rect, render_frame_host);
-  }
-}
-#endif
-
 
 ///////////////////////////////////////////////////////////////////////////////
 // Browser, Command and state updating (private):
@@ -2254,12 +671,13 @@ void Browser::OnTabInsertedAt(WebContents* contents, int index) {
   // scheduled (WebContents is leaked, unload handlers aren't checked...).
   // TODO(crbug.com/40064092): this should check that `is_delete_scheduled_` is
   // false.
-  DUMP_WILL_BE_CHECK(!is_delete_scheduled_);
+  DUMP_WILL_BE_CHECK(!IsDeleteScheduled());
 
   SetAsDelegate(contents, true);
 
   // Disable pinch zooming in undocked dev tools window due to poor UX.
-  if (app_name() == DevToolsWindow::kDevToolsApp) {
+  if (BrowserInitState::From(this)->create_params().app_name ==
+      DevToolsWindow::kDevToolsApp) {
     contents->SetIgnoreZoomGestures(true);
   }
 
@@ -2267,7 +685,8 @@ void Browser::OnTabInsertedAt(WebContents* contents, int index) {
   // won't start if the page is loading. Note that we don't want to
   // ScheduleUIUpdate() because the tab may not have been inserted in the UI
   // yet if this function is called before TabStripModel::TabInsertedAt().
-  UpdateWindowForLoadingStateChanged(contents, true);
+  BrowserUiController::From(this)->UpdateWindowForLoadingStateChanged(contents,
+                                                                      true);
 }
 
 void Browser::OnTabClosing(tabs::TabInterface* tab,
@@ -2297,7 +716,7 @@ void Browser::OnTabClosing(tabs::TabInterface* tab,
   metrics_observer->WebContentsWillSoonBeDestroyed();
   }
 
-  browser_window_features()->exclusive_access_manager()->OnTabClosing(contents);
+  ExclusiveAccessManager::From(this)->OnTabClosing(contents);
 }
 
 void Browser::OnTabDetached(tabs::TabInterface* tab,
@@ -2339,8 +758,7 @@ void Browser::RestoreFocusAfterTabModalPopupClose(
 }
 
 void Browser::OnTabDeactivated(WebContents* contents) {
-  browser_window_features()->exclusive_access_manager()->OnTabDeactivated(
-      contents);
+  ExclusiveAccessManager::From(this)->OnTabDeactivated(contents);
 
   if (!vivaldi::IsVivaldiRunning()) {
   SearchTabHelper::FromWebContents(contents)->OnTabDeactivated();
@@ -2359,7 +777,7 @@ void Browser::OnActiveTabChanged(const TabStripModelChange& change,
   // even if the tab strip is empty.
   if (change.type() != TabStripModelChange::kReplaced &&
       !tab_strip_model_->closing_all()) {
-    SidePanelUI* side_panel_ui = browser_window_features()->side_panel_ui();
+    SidePanelUI* side_panel_ui = SidePanelUI::From(this);
     if (side_panel_ui) {
       side_panel_ui->OnActiveTabChanged(
           selection.old_contents, selection.new_contents,
@@ -2418,20 +836,21 @@ void Browser::OnActiveTabChanged(const TabStripModelChange& change,
   window_->OnActiveTabChanged(selection.old_contents, selection.new_contents,
                               index, selection.reason);
 
-  browser_window_features()->exclusive_access_manager()->OnTabDetachedFromView(
+  ExclusiveAccessManager::From(this)->OnTabDetachedFromView(
       selection.old_contents);
 
   // If we have any update pending, do it now.
-  if (chrome_updater_factory_.HasWeakPtrs() && selection.old_contents) {
-    ProcessPendingUIUpdates();
+  if (selection.old_contents) {
+    BrowserUiController::From(this)->ProcessPendingUIUpdates();
   }
 
   // Propagate the profile to the location bar.
-  UpdateToolbar((selection.reason & CHANGE_REASON_REPLACED) == 0);
+  BrowserUiController::From(this)->UpdateToolbar(
+      (selection.reason & CHANGE_REASON_REPLACED) == 0);
 
   // Update reload/stop state.
   chrome::BrowserCommandController* const browser_command_controller =
-      GetCommandController();
+      chrome::BrowserCommandController::From(this);
   browser_command_controller->LoadingStateChanged(
       selection.new_contents->IsLoading(), true);
 
@@ -2439,7 +858,8 @@ void Browser::OnActiveTabChanged(const TabStripModelChange& change,
   browser_command_controller->TabStateChanged();
 
   // Reset the status bubble.
-  std::vector<StatusBubble*> status_bubbles = GetStatusBubbles();
+  std::vector<StatusBubble*> status_bubbles =
+      BrowserUiController::From(this)->GetStatusBubbles();
   for (StatusBubble* status_bubble : status_bubbles) {
     status_bubble->Hide();
 
@@ -2452,12 +872,11 @@ void Browser::OnActiveTabChanged(const TabStripModelChange& change,
   }
 
   if (!is_vivaldi()) {
-  if (HasFindBarController()) {
-    CreateOrGetFindBarController()->HandleActiveTabChanged(
+  if (FindBarController::From(this)->HasFindBar()) {
+    FindBarController::From(this)->HandleActiveTabChanged(
         selection.new_contents);
   }
   } // Vivaldi
-
 
   if (!vivaldi::IsVivaldiRunning()) {
   SearchTabHelper::FromWebContents(selection.new_contents)->OnTabActivated();
@@ -2465,7 +884,6 @@ void Browser::OnActiveTabChanged(const TabStripModelChange& change,
 
   did_active_tab_change_callback_list_.Notify(this);
 }
-
 
 void Browser::OnTabReplacedAt(WebContents* old_contents,
                               WebContents* new_contents,
@@ -2475,8 +893,7 @@ void Browser::OnTabReplacedAt(WebContents* old_contents,
     did_active_tab_change_callback_list_.Notify(this);
   }
   TabDetachedAtImpl(old_contents, was_active, DetachType::kReplace);
-  browser_window_features()->exclusive_access_manager()->OnTabClosing(
-      old_contents);
+  ExclusiveAccessManager::From(this)->OnTabClosing(old_contents);
   OnTabInsertedAt(new_contents, index);
 
   if (!new_contents->GetController().IsInitialBlankNavigation()) {
@@ -2485,204 +902,6 @@ void Browser::OnTabReplacedAt(WebContents* old_contents,
     new_contents->GetController().NotifyEntryChanged(
         new_contents->GetController().GetEntryAtIndex(entry_count - 1));
   }
-}
-
-void Browser::OnDevToolsAvailabilityChanged() {
-  for (auto& agent_host : content::DevToolsAgentHost::GetAll()) {
-    if (!DevToolsWindow::AllowDevToolsFor(profile_,
-                                          agent_host->GetWebContents())) {
-      agent_host->ForceDetachAllSessions();
-    }
-  }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// Browser, UI update coalescing and handling (private):
-
-void Browser::UpdateToolbar(bool should_restore_state) {
-  TRACE_EVENT0("ui", "Browser::UpdateToolbar");
-  window_->UpdateToolbar(should_restore_state
-                             ? tab_strip_model_->GetActiveWebContents()
-                             : nullptr);
-}
-
-void Browser::UpdateToolbarSecurityState() {
-  TRACE_EVENT0("ui", "Browser::UpdateToolbarSecurityState");
-  window_->UpdateToolbarSecurityState();
-}
-
-void Browser::ScheduleUIUpdate(WebContents* source, unsigned changed_flags) {
-  DCHECK(source);
-  // WebContents may in some rare cases send updates after they've been detached
-  // from the tabstrip but before they are deleted, causing a potential crash if
-  // we proceed. For now bail out.
-  // TODO(crbug.com/40100269) Figure out a safe way to detach browser delegate
-  // from WebContents when it's removed so this doesn't happen - then put a
-  // DCHECK back here.
-  if (tab_strip_model_->GetIndexOfWebContents(source) ==
-      TabStripModel::kNoTab) {
-    return;
-  }
-
-  // Do some synchronous updates.
-  if (changed_flags & content::INVALIDATE_TYPE_URL) {
-    if (source == tab_strip_model_->GetActiveWebContents()) {
-      // Only update the URL for the current tab. Note that we do not update
-      // the navigation commands since those would have already been updated
-      // synchronously by NavigationStateChanged.
-      UpdateToolbar(false);
-    } else {
-      // Clear the saved tab state for the tab that navigated, so that we don't
-      // restore any user text after the old URL has been invalidated (e.g.,
-      // after a new navigation commits in that tab while unfocused).
-      window_->ResetToolbarTabState(source);
-    }
-    changed_flags &= ~content::INVALIDATE_TYPE_URL;
-  }
-
-  if (changed_flags & content::INVALIDATE_TYPE_LOAD) {
-    // Update the loading state synchronously. This is so the throbber will
-    // immediately start/stop, which gives a more snappy feel. We want to do
-    // this for any tab so they start & stop quickly.
-    NotifyTabUIChanged(tab_strip_model_->GetIndexOfWebContents(source),
-                       TabChangeType::kLoadingOnly);
-    // The status bubble needs to be updated during INVALIDATE_TYPE_LOAD too,
-    // but we do that asynchronously by not stripping INVALIDATE_TYPE_LOAD from
-    // changed_flags.
-  }
-
-  // If the only updates were synchronously handled above, we're done.
-  if (changed_flags == 0) {
-    return;
-  }
-
-  // Save the dirty bits.
-  scheduled_updates_[source] |= changed_flags;
-
-  if (!chrome_updater_factory_.HasWeakPtrs()) {
-    base::TimeDelta delay = update_ui_immediately_for_testing_
-                                ? base::Milliseconds(0)
-                                : kUIUpdateCoalescingTime;
-    // No task currently scheduled, start another.
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(&Browser::ProcessPendingUIUpdates,
-                       chrome_updater_factory_.GetWeakPtr()),
-        delay);
-  }
-}
-
-void Browser::ProcessPendingUIUpdates() {
-#ifndef NDEBUG
-  // Validate that all tabs we have pending updates for exist. This is scary
-  // because the pending list must be kept in sync with any detached or
-  // deleted tabs.
-  for (UpdateMap::const_iterator i = scheduled_updates_.begin();
-       i != scheduled_updates_.end(); ++i) {
-    bool found = false;
-    for (int tab = 0; tab < tab_strip_model_->count(); tab++) {
-      if (tab_strip_model_->GetWebContentsAt(tab) == i->first) {
-        found = true;
-        break;
-      }
-    }
-    DCHECK(found);
-  }
-#endif
-
-  chrome_updater_factory_.InvalidateWeakPtrs();
-
-  for (UpdateMap::const_iterator i = scheduled_updates_.begin();
-       i != scheduled_updates_.end(); ++i) {
-    // Do not dereference |contents|, it may be out-of-date!
-    const WebContents* contents = i->first;
-    unsigned flags = i->second;
-
-    if (contents == tab_strip_model_->GetActiveWebContents()) {
-      // Updates that only matter when the tab is selected go here.
-
-      // Updating the URL happens synchronously in ScheduleUIUpdate.
-      std::vector<StatusBubble*> status_bubbles = GetStatusBubbles();
-      if (flags & content::INVALIDATE_TYPE_LOAD && status_bubbles.size() > 0) {
-        status_bubbles.front()->SetStatus(
-            CoreTabHelper::FromWebContents(
-                tab_strip_model_->GetActiveWebContents())
-                ->GetStatusText());
-      }
-
-      if (flags &
-          (content::INVALIDATE_TYPE_TAB | content::INVALIDATE_TYPE_TITLE)) {
-        window_->UpdateTitleBar();
-      }
-    }
-
-    // Updates that don't depend upon the selected state go here.
-    if (flags & (content::INVALIDATE_TYPE_TAB | content::INVALIDATE_TYPE_TITLE |
-                 content::INVALIDATE_TYPE_AUDIO)) {
-      NotifyTabUIChanged(tab_strip_model_->GetIndexOfWebContents(contents),
-                         TabChangeType::kAll);
-    }
-
-    // Update the bookmark bar and PWA install icon. It may happen that the tab
-    // is crashed, and if so, the bookmark bar and PWA install icon should be
-    // hidden.
-    if (flags & content::INVALIDATE_TYPE_TAB) {
-      // Update bookmark bar state with kTabState to handle tab state changes
-      // (like crashes). This is different from kTabSwitch which is already
-      // handled in Browser::OnActiveTabChanged().
-      BookmarkBarController::From(this)->UpdateBookmarkBarState(
-          BookmarkBarController::StateChangeReason::kTabState);
-
-      // TODO(crbug.com/40122780): Ideally, we should simply ask the state to
-      // update, and doing that in an appropriate and efficient manner.
-      window_->UpdatePageActionIcon(PageActionIconType::kPwaInstall);
-    }
-
-    // We don't need to process INVALIDATE_STATE, since that's not visible.
-  }
-
-  scheduled_updates_.clear();
-}
-
-void Browser::RemoveScheduledUpdatesFor(WebContents* contents) {
-  if (!contents) {
-    return;
-  }
-
-  auto i = scheduled_updates_.find(contents);
-  if (i != scheduled_updates_.end()) {
-    scheduled_updates_.erase(i);
-  }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// Browser, Getters for UI (private):
-
-std::vector<StatusBubble*> Browser::GetStatusBubbles() {
-  // For kiosk and exclusive app mode we want to always hide the status bubble.
-  if (IsRunningInAppMode()) {
-    return {};
-  }
-
-  // We hide the status bar for web apps windows as this matches native
-  // experience. However, we include the status bar for 'minimal-ui' display
-  // mode, as the minimal browser UI includes the status bar.
-  auto* const app_browser_controller =
-      web_app::AppBrowserController::From(this);
-  if (app_browser_controller &&
-      !app_browser_controller->HasMinimalUiButtons()) {
-    return {};
-  }
-
-  if (window_) {
-    return window_->GetStatusBubbles();
-  } else {
-    return {};
-  }
-}
-
-chrome::BrowserCommandController* Browser::GetCommandController() {
-  return GetFeatures().browser_command_controller();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2694,15 +913,26 @@ void Browser::SetAsDelegate(WebContents* web_contents, bool set_delegate) {
     // This is particularly needed for discarded tabs, since they don't get
     // a webview.
     if (set_delegate && !web_contents->GetDelegate())
-      web_contents->SetDelegate(this);
+      web_contents->SetDelegate(BrowserWebContentsDelegate::From(this));
 
-    if (!set_delegate && web_contents->GetDelegate() == this)
+    if (!set_delegate &&
+        web_contents->GetDelegate() == BrowserWebContentsDelegate::From(this))
       web_contents->SetDelegate(nullptr);
+
+    auto* modal_delegate =
+        set_delegate ? VivaldiBrowserWindow::ModalDialogDelegateFor(this)
+                     : nullptr;
+    if (web_modal::WebContentsModalDialogManager* manager =
+            web_modal::WebContentsModalDialogManager::FromWebContents(
+                web_contents)) {
+      manager->SetDelegate(modal_delegate);
+    }
 
     return;
   }
 
-  Browser* delegate = set_delegate ? this : nullptr;
+  content::WebContentsDelegate* delegate =
+      set_delegate ? BrowserWebContentsDelegate::From(this) : nullptr;
 
   // WebContents...
   web_contents->SetDelegate(delegate);
@@ -2735,150 +965,12 @@ void Browser::TabDetachedAtImpl(content::WebContents* contents,
         location_bar->SaveStateToContents(contents);
       }
     }
-
   }
 
   SetAsDelegate(contents, false);
-  RemoveScheduledUpdatesFor(contents);
+  BrowserUiController::From(this)->RemoveScheduledUpdatesFor(contents);
 
-  if (HasFindBarController() && was_active) {
-    CreateOrGetFindBarController()->ChangeWebContents(nullptr);
+  if (FindBarController::From(this)->HasFindBar() && was_active) {
+    FindBarController::From(this)->ChangeWebContents(nullptr);
   }
-}
-
-void Browser::UpdateWindowForLoadingStateChanged(content::WebContents* source,
-                                                 bool should_show_loading_ui) {
-  window_->UpdateLoadingAnimations(/* is_visible=*/!window_->IsMinimized());
-  window_->UpdateTitleBar();
-
-  WebContents* selected_contents = tab_strip_model_->GetActiveWebContents();
-  if (source == selected_contents) {
-    bool is_loading = source->IsLoading() && should_show_loading_ui;
-    GetCommandController()->LoadingStateChanged(is_loading, false);
-
-    std::vector<StatusBubble*> status_bubbles = GetStatusBubbles();
-    if (status_bubbles.size() > 0) {
-      status_bubbles.front()->SetStatus(
-          CoreTabHelper::FromWebContents(selected_contents)->GetStatusText());
-    }
-  }
-}
-
-bool Browser::ShouldCreateBackgroundContents(
-    content::SiteInstance* source_site_instance,
-    const GURL& opener_url,
-    const std::string& frame_name) {
-  extensions::ExtensionSystem* extension_system =
-      extensions::ExtensionSystem::Get(profile_);
-
-  if (!opener_url.is_valid() || frame_name.empty() ||
-      !extension_system->is_ready()) {
-    return false;
-  }
-
-  // Only hosted apps have web extents, so this ensures that only hosted apps
-  // can create BackgroundContents. We don't have to check for background
-  // permission as that is checked in RenderMessageFilter when the CreateWindow
-  // message is processed.
-  const Extension* extension = extensions::ExtensionRegistry::Get(profile_)
-                                   ->enabled_extensions()
-                                   .GetHostedAppByURL(opener_url);
-  if (!extension) {
-    return false;
-  }
-
-  // No BackgroundContents allowed if BackgroundContentsService doesn't exist.
-  BackgroundContentsService* service =
-      BackgroundContentsServiceFactory::GetForProfile(profile_);
-  if (!service) {
-    return false;
-  }
-
-  // Ensure that we're trying to open this from the extension's process.
-  extensions::ProcessMap* process_map = extensions::ProcessMap::Get(profile_);
-  if (!source_site_instance->HasProcess() ||
-      !process_map->Contains(extension->id(),
-                             source_site_instance->GetProcess()->GetID())) {
-    return false;
-  }
-
-  return true;
-}
-
-BackgroundContents* Browser::CreateBackgroundContents(
-    content::SiteInstance* source_site_instance,
-    content::RenderFrameHost* opener,
-    const GURL& opener_url,
-    bool is_new_browsing_instance,
-    const std::string& frame_name,
-    const GURL& target_url,
-    const content::StoragePartitionConfig& partition_config,
-    content::SessionStorageNamespace* session_storage_namespace) {
-  BackgroundContentsService* service =
-      BackgroundContentsServiceFactory::GetForProfile(profile_);
-  const Extension* extension = extensions::ExtensionRegistry::Get(profile_)
-                                   ->enabled_extensions()
-                                   .GetHostedAppByURL(opener_url);
-  bool allow_js_access = extensions::BackgroundInfo::AllowJSAccess(extension);
-  // Only allow a single background contents per app.
-  BackgroundContents* existing =
-      service->GetAppBackgroundContents(extension->id());
-  if (existing) {
-    // For non-scriptable background contents, ignore the request altogether,
-    // Note that ShouldCreateBackgroundContents() returning true will also
-    // suppress creation of the normal WebContents.
-    if (!allow_js_access) {
-      return nullptr;
-    }
-    // For scriptable background pages, if one already exists, close it (even
-    // if it was specified in the manifest).
-    service->DeleteBackgroundContents(existing);
-  }
-
-  // Passed all the checks, so this should be created as a BackgroundContents.
-  if (allow_js_access) {
-    return service->CreateBackgroundContents(
-        source_site_instance, opener, is_new_browsing_instance, frame_name,
-        extension->id(), partition_config, session_storage_namespace);
-  }
-
-  // If script access is not allowed, create the the background contents in a
-  // new SiteInstance, so that a separate process is used. We must not use any
-  // of the passed-in routing IDs, as they are objects in the opener's
-  // process.
-  BackgroundContents* contents = service->CreateBackgroundContents(
-      content::SiteInstance::Create(source_site_instance->GetBrowserContext()),
-      nullptr, is_new_browsing_instance, frame_name, extension->id(),
-      partition_config, session_storage_namespace);
-
-  // When a separate process is used, the original renderer cannot access the
-  // new window later, thus we need to navigate the window now.
-  content::NavigationController::LoadURLParams params(target_url);
-  params.is_renderer_initiated = true;
-  if (opener) {
-    params.initiator_origin = opener->GetLastCommittedOrigin();
-    params.initiator_process_id = opener->GetProcess()->GetID();
-  } else {
-    params.initiator_origin = url::Origin::Create(opener_url);
-  }
-  params.source_site_instance = source_site_instance;
-  contents->web_contents()->GetController().LoadURLWithParams(params);
-
-  return contents;
-}
-
-FindBarController* Browser::CreateOrGetFindBarController() {
-  return GetFeatures().GetFindBarController();
-}
-
-bool Browser::HasFindBarController() {
-  return GetFeatures().HasFindBarController();
-}
-
-void Browser::NotifyTabUIChanged(int tab_index, TabChangeType change_type) {
-  tab_strip_model_->UpdateWebContentsStateAt(tab_index, change_type);
-  tabs::TabInterface* const tab_interface =
-      tab_strip_model_->GetTabAtIndex(tab_index);
-  TabUIHelper::From(tab_interface)
-      ->NotifyTabUIChanged(base::PassKey<Browser>());
 }

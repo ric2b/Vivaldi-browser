@@ -52,8 +52,10 @@ template("build_webui") {
     # build_webui() targets are generally not allowed to refer to parent
     # folders. A temporary exception is added for the folders below, which will
     # be removed once experimentation in these folders concludes.
-    _in_folder_exceptions =
-        [ "//chrome/browser/resources/omnibox/aim_eligibility_extension:build" ]
+    _in_folder_exceptions = [
+      "//chrome/browser/resources/omnibox/aim_eligibility_extension:build",
+      "//chrome/browser/resources/contextual_tasks/extension:build",
+    ]
     _current_label = get_label_info(":$target_name", "label_no_toolchain")
     assert(
         filter_include([ _current_label ], _in_folder_exceptions) != [],
@@ -798,6 +800,7 @@ template("build_webui") {
         output_dir = grit_output_dir
 
         deps = [ ":$generate_code_cache_grd_target_name" ]
+        public_deps = [ "//ui/base:webui_resource_path" ]
       }
     }
   }
@@ -879,6 +882,7 @@ template("build_webui") {
       enable_input_discovery_for_gn_analyze = false
       source = "$target_gen_dir/resources.grd"
       deps = [ ":$generate_grd_target_name" ]
+      public_deps = [ "//ui/base:webui_resource_path" ]
 
       outputs = [
         "grit/${grd_prefix}_resources.h",

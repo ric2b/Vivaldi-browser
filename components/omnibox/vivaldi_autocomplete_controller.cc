@@ -8,10 +8,10 @@
 #include "vivaldi/prefs/vivaldi_gen_prefs.h"
 
 bool AutocompleteController::VivaldiShouldRunProvider(
-    AutocompleteProvider* provider) const {
-#if BUILDFLAG(IS_ANDROID)  // Vivaldi ref. VAB-10952
+    const AutocompleteProvider* provider) const {
+#if BUILDFLAG(IS_ANDROID) // Vivaldi ref. VAB-10952
   if (input_.IsZeroSuggest() &&
-      provider->type() == AutocompleteProvider::TYPE_VERBATIM_MATCH)
+      provider->type() == AutocompleteProvider::Type::kVerbatimMatch)
     return true;
 #endif
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
@@ -19,7 +19,7 @@ bool AutocompleteController::VivaldiShouldRunProvider(
           ->GetTemplateURLService()
           ->VivaldiIsDefaultOverridden()) {
     switch (provider->type()) {
-      case AutocompleteProvider::TYPE_SEARCH:
+      case AutocompleteProvider::Type::kSearch:
         return true;
       default:
         return false;
@@ -28,12 +28,12 @@ bool AutocompleteController::VivaldiShouldRunProvider(
 #else
   if (input_.from_search_field) {
     switch (provider->type()) {
-      case AutocompleteProvider::TYPE_SEARCH:
+      case AutocompleteProvider::Type::kSearch:
         return true;
-      case AutocompleteProvider::TYPE_DIRECT_MATCH:
+      case AutocompleteProvider::Type::kDirectMatch:
         return provider_client_.get()->GetPrefs()->GetBoolean(
             vivaldiprefs::kAddressBarSearchDirectMatchEnabled);
-      case AutocompleteProvider::TYPE_RECENT_TYPED_HISTORY:
+      case AutocompleteProvider::Type::kRecentTypedHistory:
         return provider_client_.get()->GetPrefs()->GetBoolean(
             vivaldiprefs::kAddressBarOmniboxShowTypedHistory);
       default:
@@ -50,21 +50,21 @@ bool AutocompleteController::VivaldiShouldRunProvider(
     if (!keyword_turl)
       return false;
     switch (provider->type()) {
-      case AutocompleteProvider::TYPE_SEARCH:
+      case AutocompleteProvider::Type::kSearch:
         return true;
       // @history keyword
-      case AutocompleteProvider::TYPE_HISTORY_QUICK:
-      case AutocompleteProvider::TYPE_HISTORY_URL:
-      case AutocompleteProvider::TYPE_HISTORY_EMBEDDINGS:
+      case AutocompleteProvider::Type::kHistoryQuick:
+      case AutocompleteProvider::Type::kHistoryUrl:
+      case AutocompleteProvider::Type::kHistoryEmbeddings:
         return (keyword_turl->starter_pack_id() ==
                 template_url_starter_pack_data::StarterPackId::kHistory);
       // @bookmark keyword
-      case AutocompleteProvider::TYPE_BOOKMARK:
-      case AutocompleteProvider::TYPE_BOOKMARK_NICKNAME:
+      case AutocompleteProvider::Type::kBookmark:
+      case AutocompleteProvider::Type::kBookmarkNickname:
         return (keyword_turl->starter_pack_id() ==
                 template_url_starter_pack_data::StarterPackId::kBookmarks);
       // @tabs keyword
-      case AutocompleteProvider::TYPE_OPEN_TAB:
+      case AutocompleteProvider::Type::kOpenTab:
         return (keyword_turl->starter_pack_id() ==
                 template_url_starter_pack_data::StarterPackId::kTabs);
       default:
@@ -74,21 +74,21 @@ bool AutocompleteController::VivaldiShouldRunProvider(
 
   switch (provider->type()) {
     // Allowed Chrome providers ------------------------------------------------
-    case AutocompleteProvider::TYPE_SEARCH:
+    case AutocompleteProvider::Type::kSearch:
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
       return true;
 #else
       return provider_client_.get()->GetPrefs()->GetBoolean(
           vivaldiprefs::kAddressBarInlineSearchEnabled);
 #endif
-    case AutocompleteProvider::TYPE_OPEN_TAB:
+    case AutocompleteProvider::Type::kOpenTab:
 #if BUILDFLAG(IS_ANDROID)
       // VAB-11216
-      return omnibox::IsAndroidHub(input_.current_page_classification());
+      return omnibox::IsAndroidHubOrTabSearch(input_.current_page_classification());
 #else
       return config_.unscoped_open_tab_suggestions;
 #endif
-    case AutocompleteProvider::TYPE_HISTORY_EMBEDDINGS:
+    case AutocompleteProvider::Type::kHistoryEmbeddings:
 #if !BUILDFLAG(IS_IOS)
       return provider_client_.get()->GetPrefs()->GetBoolean(
                  vivaldiprefs::kAddressBarOmniboxShowBrowserHistory) &&
@@ -96,47 +96,47 @@ bool AutocompleteController::VivaldiShouldRunProvider(
 #else
       return false;
 #endif
-    case AutocompleteProvider::TYPE_HISTORY_QUICK:
-    case AutocompleteProvider::TYPE_HISTORY_FUZZY:
+    case AutocompleteProvider::Type::kHistoryQuick:
+    case AutocompleteProvider::Type::kHistoryFuzzy:
       return provider_client_.get()->GetPrefs()->GetBoolean(
           vivaldiprefs::kAddressBarOmniboxShowBrowserHistory);
-    case AutocompleteProvider::TYPE_BOOKMARK:
+    case AutocompleteProvider::Type::kBookmark:
       return provider_client_.get()->GetPrefs()->GetBoolean(
           vivaldiprefs::kAddressBarOmniboxBookmarks);
     // Don't run shortcuts provider when history is disabled.
-    case AutocompleteProvider::TYPE_SHORTCUTS:
+    case AutocompleteProvider::Type::kShortcuts:
       return provider_client_.get()->GetPrefs()->GetBoolean(
           vivaldiprefs::kAddressBarOmniboxShowBrowserHistory);
-    case AutocompleteProvider::TYPE_FEATURED_SEARCH:
+    case AutocompleteProvider::Type::kFeaturedSearch:
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
       return false;
 #else
       return true;
 #endif
-    // Always keep TYPE_HISTORY_URL enable: it is suggesting url-what-you-typed
+    // Always keep kHistoryUrl enabled: it is suggesting url-what-you-typed
     // which is mandatory to have. (see VB-114310)
-    case AutocompleteProvider::TYPE_HISTORY_URL:
-    case AutocompleteProvider::TYPE_BUILTIN:
-    case AutocompleteProvider::TYPE_UNSCOPED_EXTENSION:
-    case AutocompleteProvider::TYPE_CALCULATOR:
+    case AutocompleteProvider::Type::kHistoryUrl:
+    case AutocompleteProvider::Type::kBuiltin:
+    case AutocompleteProvider::Type::kUnscopedExtension:
+    case AutocompleteProvider::Type::kCalculator:
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
-    case AutocompleteProvider::TYPE_MOST_VISITED_SITES:
-    case AutocompleteProvider::TYPE_RECENTLY_CLOSED_TABS:
-    case AutocompleteProvider::TYPE_CLIPBOARD:
+    case AutocompleteProvider::Type::kMostVisitedSites:
+    case AutocompleteProvider::Type::kRecentlyClosedTabs:
+    case AutocompleteProvider::Type::kClipboard:
 #endif
       return true;
     // Vivaldi providers -------------------------------------------------------
-    case AutocompleteProvider::TYPE_BOOKMARK_NICKNAME:
+    case AutocompleteProvider::Type::kBookmarkNickname:
       return provider_client_.get()->GetPrefs()->GetBoolean(
           vivaldiprefs::kAddressBarOmniboxShowNicknames);
-    case AutocompleteProvider::TYPE_DIRECT_MATCH:
+    case AutocompleteProvider::Type::kDirectMatch:
       return provider_client_.get()->GetPrefs()->GetBoolean(
           vivaldiprefs::kAddressBarSearchDirectMatchEnabled);
-    case AutocompleteProvider::TYPE_RECENT_TYPED_HISTORY:
+    case AutocompleteProvider::Type::kRecentTypedHistory:
       return provider_client_.get()->GetPrefs()->GetBoolean(
                  vivaldiprefs::kAddressBarOmniboxShowTypedHistory) &&
              input_.IsZeroSuggest();
-    case AutocompleteProvider::TYPE_VIVALDI_CALCULATOR:
+    case AutocompleteProvider::Type::kVivaldiCalculator:
       return provider_client_.get()->GetPrefs()->GetBoolean(
           vivaldiprefs::kAddressBarOmniboxShowVivaldiCalculator);
 

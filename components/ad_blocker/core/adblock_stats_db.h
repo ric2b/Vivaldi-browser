@@ -9,8 +9,9 @@
 #include "base/files/file_path.h"
 #include "base/sequence_checker.h"
 #include "base/time/time.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
+#include "components/ad_blocker/core/adblock_stats_data_impl.h"
 #include "sql/meta_table.h"
+#include "url/gurl.h"
 
 namespace base {
 class SequencedTaskRunner;
@@ -22,7 +23,6 @@ class Statement;
 }  // namespace sql
 
 namespace adblock_filter {
-class StatsData;
 
 class StatsDatabase {
  public:
@@ -38,12 +38,10 @@ class StatsDatabase {
   void AddEntry(const GURL& url,
                 const std::string& origin_host,
                 base::Time now,
-                RuleGroup group);
+                RuleSource::Purpose purpose);
   void ClearStatsData(base::Time begin_time, base::Time end_time);
-  std::unique_ptr<StatsData> GetStatsData(base::Time begin_time,
-                                          base::Time end_time);
-
-  void ImportData(const StatsData& data);
+  std::unique_ptr<StatsDataImpl> GetStatsData(base::Time begin_time,
+                                              base::Time end_time);
 
  private:
   enum class InitStatus {

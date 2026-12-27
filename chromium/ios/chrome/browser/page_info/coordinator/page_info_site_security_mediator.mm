@@ -25,6 +25,11 @@
 #import "ui/base/l10n/l10n_util.h"
 #import "url/gurl.h"
 
+// Vivaldi
+#import "app/vivaldi_apptools.h"
+#import "ios/ui/helpers/vivaldi_colors_helper.h"
+// End Vivaldi
+
 namespace {
 
 // Build the certificate details based on the `SSLStatus` and the `URL`.
@@ -169,6 +174,10 @@ NSString* BuildMessage(NSArray<NSString*>* messageComponents) {
   dataHolder.iconImage =
       SymbolTemplateWithPointSize(SymbolSecure, kPageInfoSymbolPointSize);
   dataHolder.iconBackgroundColor = [UIColor colorNamed:kGreen500Color];
+
+  if (vivaldi::IsVivaldiRunning()) {
+    dataHolder.iconBackgroundColor = [UIColor vSystemGreen];
+  }  // End Vivaldi
 
   dataHolder.message = BuildMessage(@[
     l10n_util::GetNSString(IDS_PAGE_INFO_SECURE_DETAILS), certificateDetails

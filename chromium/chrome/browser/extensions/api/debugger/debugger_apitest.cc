@@ -5,41 +5,56 @@
 #include <stddef.h>
 
 #include <algorithm>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/command_line.h"
 #include "base/containers/to_vector.h"
+#include "base/i18n/icubridge/default_icu_locale.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/path_service.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_mock_time_message_loop_task_runner.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
 #include "base/values.h"
 #include "build/chromeos_buildflags.h"
+#include "content/public/browser/navigation_controller.h"
+#include "ui/base/page_transition_types.h"
+#if BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/chromeos/policy/dlp/test/mock_dlp_content_manager.h"
+#endif
 #include "chrome/browser/extensions/api/debugger/debugger_api.h"
 #include "chrome/browser/extensions/extension_apitest.h"
 #include "chrome/browser/extensions/extension_management_test_util.h"
+#include "chrome/browser/extensions/extension_with_management_policy_apitest.h"
 #include "chrome/browser/extensions/profile_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/pwc/privileged_web_contents.h"
+#include "chrome/browser/pwc/pwc_component_policy.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/extensions/extension_constants.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/test/base/browser_closed_waiter.h"
 #include "chrome/test/base/testing_profile.h"
+#include "components/crx_file/id_util.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/infobar.h"
 #include "components/infobars/core/infobar_delegate.h"
-#include "components/policy/core/common/mock_configuration_policy_provider.h"
+#include "components/prefs/pref_service.h"
 #include "components/security_interstitials/content/security_interstitial_controller_client.h"
 #include "components/security_interstitials/content/security_interstitial_page.h"
 #include "components/security_interstitials/content/security_interstitial_tab_helper.h"
@@ -47,6 +62,7 @@
 #include "components/security_interstitials/core/metrics_helper.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/url_constants.h"
@@ -57,9 +73,11 @@
 #include "extensions/browser/api_test_utils.h"
 #include "extensions/browser/extension_function.h"
 #include "extensions/browser/extension_util.h"
+#include "extensions/browser/permissions/permissions_updater.h"
 #include "extensions/buildflags/buildflags.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_builder.h"
+#include "extensions/common/extension_features.h"
 #include "extensions/common/manifest_constants.h"
 #include "extensions/common/permissions/permissions_data.h"
 #include "extensions/common/switches.h"
@@ -69,6 +87,7 @@
 #include "pdf/buildflags.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "ui/base/base_window.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "components/messages/android/message_enums.h"
@@ -77,6 +96,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #else
 #include "chrome/browser/extensions/api/debugger/extension_dev_tools_infobar_delegate.h"
+#include "chrome/browser/infobars/infobar_features.h"
 #endif
 
 #if BUILDFLAG(ENABLE_PDF)
@@ -84,7 +104,6 @@
 #include "base/test/with_feature_override.h"
 #include "chrome/browser/pdf/pdf_extension_test_util.h"
 #include "chrome/browser/pdf/test_mime_handler_stream_manager.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "pdf/pdf_features.h"
 #endif  // BUILDFLAG(ENABLE_PDF)
@@ -143,6 +162,10 @@ using testing::Eq;
 
 class DebuggerApiTest : public ExtensionApiTest {
  protected:
+  DebuggerApiTest() {
+    feature_list_.InitAndDisableFeature(
+        extensions_features::kDisableExtensionsOnChromeUrlsSwitch);
+  }
   ~DebuggerApiTest() override = default;
 
   void SetUpCommandLine(base::CommandLine* command_line) override;
@@ -180,6 +203,7 @@ class DebuggerApiTest : public ExtensionApiTest {
   // |extension_|.
   TestExtensionDir test_extension_dir_;
   base::SimpleTestTickClock clock_;
+  base::test::ScopedFeatureList feature_list_;
 };
 
 void DebuggerApiTest::SetUpCommandLine(base::CommandLine* command_line) {
@@ -300,6 +324,46 @@ testing::AssertionResult DebuggerApiTest::RunAttachFunctionOnTarget(
         << "expected: " << expected_error << ", found: " << actual_error;
   }
   return testing::AssertionSuccess();
+}
+
+using PwcDebuggerApiTest = DebuggerApiTest;
+
+// An extension with the "debugger" permission cannot attach to, or even
+// enumerate, a privileged WebContents (see //chrome's PrivilegedWebContents):
+// it is invisible to extensions.
+IN_PROC_BROWSER_TEST_F(PwcDebuggerApiTest,
+                       CannotAttachToPrivilegedWebContents) {
+  std::unique_ptr<pwc::PrivilegedWebContents> privileged =
+      pwc::PrivilegedWebContents::Create(
+          pwc::PrivilegedComponent::kTestComponent, profile(),
+          std::make_unique<pwc::FixedPwcPolicyDelegate>(
+              std::vector<url::Origin>{}, std::vector<url::Origin>{}));
+  const std::string target_id =
+      content::DevToolsAgentHost::GetOrCreateFor(privileged->web_contents())
+          ->GetId();
+
+  // chrome.debugger.getTargets does not list the privileged WebContents.
+  scoped_refptr<DebuggerGetTargetsFunction> get_targets =
+      base::MakeRefCounted<DebuggerGetTargetsFunction>();
+  std::optional<base::Value> targets =
+      api_test_utils::RunFunctionAndReturnSingleResult(get_targets.get(), "[]",
+                                                       profile());
+  ASSERT_TRUE(targets && targets->is_list());
+  for (const base::Value& target : targets->GetList()) {
+    const std::string* id = target.GetDict().FindString("id");
+    EXPECT_FALSE(id && *id == target_id)
+        << "A privileged WebContents must not be listed by getTargets";
+  }
+
+  // Attaching by the privileged WebContents' target id fails.
+  scoped_refptr<DebuggerAttachFunction> attach =
+      base::MakeRefCounted<DebuggerAttachFunction>();
+  attach->set_extension(extension());
+  EXPECT_FALSE(api_test_utils::RunFunction(
+      attach.get(),
+      base::StringPrintf(R"([{"targetId": "%s"}, "1.1"])", target_id.c_str()),
+      profile()));
+  EXPECT_EQ(manifest_errors::kCannotAccessPage, attach->GetError());
 }
 
 IN_PROC_BROWSER_TEST_F(DebuggerApiTest,
@@ -483,7 +547,7 @@ class TestInterstitialPage
                 web_contents,
                 CreateTestMetricsHelper(web_contents),
                 nullptr,
-                base::i18n::GetConfiguredLocale(),
+                std::string(base::i18n::GetDefaultIcuLocale().tag_string()),
                 GURL(),
                 /* settings_page_helper*/ nullptr)) {}
 
@@ -548,8 +612,8 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest,
   PermissionsData::SetDefaultPolicyHostRestrictions(
       util::GetBrowserContextId(profile()), default_blocked_hosts,
       URLPatternSet());
-  EXPECT_TRUE(
-      RunAttachFunction(blob_web_contents, "Cannot attach to this target."));
+  EXPECT_TRUE(RunAttachFunction(blob_web_contents,
+                                "Host access is restricted by policy."));
 }
 
 IN_PROC_BROWSER_TEST_F(DebuggerApiTest,
@@ -683,6 +747,20 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, InfoBar) {
       infobars::ContentInfoBarManager::FromWebContents(
           tab_list2->GetTab(1)->GetContents());
 
+  // The infobar framework shows a global infobar only in the
+  // active tab of each browser window, moving it as the active tab changes.
+  // The legacy GlobalConfirmInfoBar instead puts an infobar in every tab. Only
+  // `manager2` is a background tab (browser2's active tab is `manager3`), so
+  // it is the only expectation that differs between the two implementations.
+  const bool global_infobar_in_active_tab_only = infobars::IsInfoBarMigrated(
+      infobars::InfoBarDelegate::EXTENSION_DEV_TOOLS_INFOBAR_DELEGATE);
+  const size_t background_tab_infobars =
+      global_infobar_in_active_tab_only ? 0u : 1u;
+  // The infobar the user would click the close button on must be one that is
+  // actually showing.
+  infobars::ContentInfoBarManager* dismissal_manager =
+      global_infobar_in_active_tab_only ? manager3 : manager2;
+
   // Attaching to one tab should create infobars in both browsers.
   attach_function = new DebuggerAttachFunction();
   attach_function->set_extension(extension());
@@ -690,7 +768,7 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, InfoBar) {
       attach_function.get(),
       base::StringPrintf("[{\"tabId\": %d}, \"1.1\"]", tab_id), profile()));
   EXPECT_EQ(1u, manager1->infobars().size());
-  EXPECT_EQ(1u, manager2->infobars().size());
+  EXPECT_EQ(background_tab_infobars, manager2->infobars().size());
   EXPECT_EQ(1u, manager3->infobars().size());
 
   // Attaching to another tab should not create more infobars.
@@ -700,7 +778,7 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, InfoBar) {
       attach_function.get(),
       base::StringPrintf("[{\"tabId\": %d}, \"1.1\"]", tab_id2), profile()));
   EXPECT_EQ(1u, manager1->infobars().size());
-  EXPECT_EQ(1u, manager2->infobars().size());
+  EXPECT_EQ(background_tab_infobars, manager2->infobars().size());
   EXPECT_EQ(1u, manager3->infobars().size());
 
   // Detaching from one of the tabs should not remove infobars.
@@ -710,7 +788,7 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, InfoBar) {
       detach_function.get(), base::StringPrintf("[{\"tabId\": %d}]", tab_id2),
       profile()));
   EXPECT_EQ(1u, manager1->infobars().size());
-  EXPECT_EQ(1u, manager2->infobars().size());
+  EXPECT_EQ(background_tab_infobars, manager2->infobars().size());
   EXPECT_EQ(1u, manager3->infobars().size());
 
   // Detaching from the other tab also should not remove infobars, since even
@@ -722,7 +800,7 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, InfoBar) {
       detach_function.get(), base::StringPrintf("[{\"tabId\": %d}]", tab_id),
       profile()));
   EXPECT_EQ(1u, manager1->infobars().size());
-  EXPECT_EQ(1u, manager2->infobars().size());
+  EXPECT_EQ(background_tab_infobars, manager2->infobars().size());
   EXPECT_EQ(1u, manager3->infobars().size());
 
   // Attach again; should not create infobars.
@@ -732,15 +810,15 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, InfoBar) {
       attach_function.get(),
       base::StringPrintf("[{\"tabId\": %d}, \"1.1\"]", tab_id), profile()));
   EXPECT_EQ(1u, manager1->infobars().size());
-  EXPECT_EQ(1u, manager2->infobars().size());
+  EXPECT_EQ(background_tab_infobars, manager2->infobars().size());
   EXPECT_EQ(1u, manager3->infobars().size());
 
   // Remove the global infobar by simulating what happens when the user clicks
   // the close button (see InfoBarView::ButtonPressed()).  The
   // InfoBarDismissed() call will remove the infobars everywhere except on
-  // |manager2| itself; the RemoveSelf() call removes that one.
-  manager2->infobars()[0]->delegate()->InfoBarDismissed();
-  manager2->infobars()[0]->RemoveSelf();
+  // |dismissal_manager| itself; the RemoveSelf() call removes that one.
+  dismissal_manager->infobars()[0]->delegate()->InfoBarDismissed();
+  dismissal_manager->infobars()[0]->RemoveSelf();
   EXPECT_EQ(0u, manager1->infobars().size());
   EXPECT_EQ(0u, manager2->infobars().size());
   EXPECT_EQ(0u, manager3->infobars().size());
@@ -758,14 +836,17 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, InfoBar) {
       attach_function.get(),
       base::StringPrintf("[{\"tabId\": %d}, \"1.1\"]", tab_id), profile()));
   EXPECT_EQ(1u, manager1->infobars().size());
-  EXPECT_EQ(1u, manager2->infobars().size());
+  EXPECT_EQ(background_tab_infobars, manager2->infobars().size());
   EXPECT_EQ(1u, manager3->infobars().size());
 
-  // Closing tab should not affect anything.
+  // Closing tab should not affect anything. Note that under the infobar
+  // framework this makes `manager2`'s tab active, so the global
+  // infobar moves there.
   EXPECT_EQ(2, tab_list2->GetTabCount());
   tab_list2->CloseTab(tab_list2->GetTab(1)->GetHandle());
   EXPECT_EQ(1, tab_list2->GetTabCount());
   manager3 = nullptr;
+  dismissal_manager = nullptr;
   EXPECT_EQ(1u, manager1->infobars().size());
   EXPECT_EQ(1u, manager2->infobars().size());
 
@@ -828,14 +909,19 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest,
                        InfoBarIsNotRemovedWhenAnotherDebuggerAttached) {
   const int tab_id1 =
       sessions::SessionTabHelper::IdForTab(GetActiveWebContents()).id();
-  infobars::ContentInfoBarManager* manager =
-      infobars::ContentInfoBarManager::FromWebContents(GetActiveWebContents());
 
   ASSERT_TRUE(embedded_test_server()->Started());
   ASSERT_TRUE(
       NavigateToURLInNewTab(embedded_test_server()->GetURL("/simple.html")));
   const int tab_id2 =
       sessions::SessionTabHelper::IdForTab(GetActiveWebContents()).id();
+
+  // Watch the active tab's manager: the infobar framework only
+  // shows a global infobar in the active tab of each browser window, while the
+  // legacy GlobalConfirmInfoBar shows one in every tab. The active tab has an
+  // infobar either way.
+  infobars::ContentInfoBarManager* manager =
+      infobars::ContentInfoBarManager::FromWebContents(GetActiveWebContents());
 
   // Attaching to a tab should create an infobar.
   {
@@ -1075,7 +1161,7 @@ IN_PROC_BROWSER_TEST_F(DebuggerApiTest, TestDefaultPolicyBlockedHosts) {
       util::GetBrowserContextId(profile()), default_blocked_hosts,
       URLPatternSet());
 
-  EXPECT_TRUE(RunAttachFunction(url, "Cannot attach to this target.",
+  EXPECT_TRUE(RunAttachFunction(url, "Host access is restricted by policy.",
                                 /*ignore_navigation_errors=*/true));
 }
 
@@ -1098,53 +1184,6 @@ IN_PROC_BROWSER_TEST_F(DebuggerExtensionApiTest, Debugger) {
 
 IN_PROC_BROWSER_TEST_F(DebuggerExtensionApiTest, DebuggerMv3) {
   ASSERT_TRUE(RunExtensionTest("debugger_mv3")) << message_;
-}
-
-IN_PROC_BROWSER_TEST_F(DebuggerExtensionApiTest,
-                       FetchFulfillRequestCannotSetRestrictedCookie) {
-  // Using HTTPS to allow testing secure http only cookies.
-  net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
-  https_server.SetSSLConfig(net::EmbeddedTestServer::CERT_TEST_NAMES);
-  https_server.ServeFilesFromSourceDirectory("chrome/test/data");
-  ASSERT_TRUE(https_server.Start());
-
-  GURL allowed_url = https_server.GetURL("a.test", "/index.html");
-  GURL restricted_url = https_server.GetURL("b.test", "/index.html");
-
-  URLPatternSet default_blocked_hosts;
-  default_blocked_hosts.AddPattern(
-      URLPattern(URLPattern::SCHEME_ALL,
-                 base::StringPrintf(
-                     "*://%s/*", std::string(restricted_url.host()).c_str())));
-  PermissionsData::SetDefaultPolicyHostRestrictions(
-      util::GetBrowserContextId(profile()), default_blocked_hosts,
-      URLPatternSet());
-
-  std::string custom_arg = allowed_url.spec() + ";" + restricted_url.spec();
-  ASSERT_TRUE(RunExtensionTest("debugger_fetch_cookie",
-                               {.custom_arg = custom_arg.c_str()}))
-      << message_;
-
-  // We cannot verify the cookies from the extension because it would not
-  // have access.
-  base::test::TestFuture<const std::vector<net::CanonicalCookie>&>
-      futureCookies;
-  profile()
-      ->GetDefaultStoragePartition()
-      ->GetCookieManagerForBrowserProcess()
-      ->GetAllCookies(futureCookies.GetCallback());
-  bool found_restricted = false;
-  bool found_allowed = false;
-  for (const auto& cookie : futureCookies.Get()) {
-    if (cookie.Name() == "restricted") {
-      found_restricted = true;
-    }
-    if (cookie.Name() == "allowed") {
-      found_allowed = true;
-    }
-  }
-  EXPECT_FALSE(found_restricted) << "Restricted cookie was found";
-  EXPECT_TRUE(found_allowed) << "Allowed cookie was not found";
 }
 
 IN_PROC_BROWSER_TEST_F(DebuggerExtensionApiTest, ParentTargetPermissions) {
@@ -1309,24 +1348,6 @@ IN_PROC_BROWSER_TEST_F(SitePerProcessDebuggerExtensionApiTest,
 }
 
 IN_PROC_BROWSER_TEST_F(SitePerProcessDebuggerExtensionApiTest,
-                       NavigateSubframePolicyRestriction) {
-  URLPatternSet default_blocked_hosts;
-  default_blocked_hosts.AddPattern(
-      URLPattern(URLPattern::SCHEME_HTTP, "http://c.com/*"));
-  PermissionsData::SetDefaultPolicyHostRestrictions(
-      util::GetBrowserContextId(profile()), default_blocked_hosts,
-      URLPatternSet());
-
-  GURL url(embedded_test_server()->GetURL(
-      "a.com",
-      "/extensions/api_test/debugger_navigate_subframe_policy_restriction/"
-      "inspected_page.html"));
-  ASSERT_TRUE(RunExtensionTest("debugger_navigate_subframe",
-                               {.custom_arg = url.spec().c_str()}))
-      << message_;
-}
-
-IN_PROC_BROWSER_TEST_F(SitePerProcessDebuggerExtensionApiTest,
                        AutoAttachPermissions) {
   GURL url(embedded_test_server()->GetURL(
       "a.com",
@@ -1372,6 +1393,465 @@ IN_PROC_BROWSER_TEST_F(SitePerProcessDebuggerExtensionApiTest,
   std::string custom_arg = url.spec() + ";" + victim->id();
   ASSERT_TRUE(RunExtensionTest("debugger_oopif_auto_attach_war_bypass",
                                {.custom_arg = custom_arg.c_str()}))
+      << message_;
+}
+
+// Test fixture for verifying chrome.debugger screenshot policy behavior when
+// the kExtensionDebuggerStrictPolicyRestrictions feature flag is explicitly
+// enabled (crbug.com/561948316).
+class SitePerProcessDebuggerExtensionApiStrictPolicyEnabledTest
+    : public SitePerProcessDebuggerExtensionApiTest {
+ public:
+  SitePerProcessDebuggerExtensionApiStrictPolicyEnabledTest() {
+    scoped_feature_list_.InitAndEnableFeature(
+        extensions_features::kExtensionDebuggerStrictPolicyRestrictions);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(
+    SitePerProcessDebuggerExtensionApiStrictPolicyEnabledTest,
+    AttachRejectedWhenScreenshotsDisabled) {
+  ASSERT_TRUE(embedded_test_server()->Started());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kDisableScreenshots, true);
+
+  ASSERT_TRUE(RunExtensionTest(
+      "debugger_disable_screenshots",
+      {.custom_arg = "Screenshot capture is restricted by policy."}))
+      << message_;
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+// Target-level screenshot restrictions via Data Leak Prevention (DLP) are
+// currently only supported on ChromeOS.
+IN_PROC_BROWSER_TEST_F(
+    SitePerProcessDebuggerExtensionApiStrictPolicyEnabledTest,
+    AttachRejectedWhenScreenshotsRestrictedByDlp) {
+  ASSERT_TRUE(embedded_test_server()->Started());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  policy::MockDlpContentManager mock_dlp_content_manager;
+  policy::ScopedDlpContentObserverForTesting scoped_dlp_content_observer(
+      &mock_dlp_content_manager);
+  EXPECT_CALL(mock_dlp_content_manager,
+              IsScreenshotApiRestricted(web_contents()))
+      .WillOnce(testing::Return(true));
+
+  ASSERT_TRUE(RunExtensionTest(
+      "debugger_disable_screenshots",
+      {.custom_arg = "Screenshot capture is restricted on this target."}))
+      << message_;
+}
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
+// Tests that a trusted component extension is exempt from global screenshot
+// restrictions and can attach to the browser target even when enterprise
+// policy disables screenshots.
+IN_PROC_BROWSER_TEST_F(
+    SitePerProcessDebuggerExtensionApiStrictPolicyEnabledTest,
+    BrowserTargetAllowedForTrustedExtensionWhenScreenshotsDisabled) {
+  profile()->GetPrefs()->SetBoolean(prefs::kDisableScreenshots, true);
+
+  scoped_refptr<const Extension> component_trusted_extension =
+      ExtensionBuilder("Some Trusted Extension")
+          .SetID(extension_misc::kPerfettoUIExtensionId)
+          .SetLocation(mojom::ManifestLocation::kComponent)
+          .AddAPIPermission("debugger")
+          .Build();
+  PermissionsUpdater(profile()).InitializePermissions(
+      component_trusted_extension.get());
+
+  auto attach_function = base::MakeRefCounted<DebuggerAttachFunction>();
+  attach_function->set_extension(component_trusted_extension.get());
+
+  EXPECT_TRUE(api_test_utils::RunFunction(
+      attach_function.get(), R"([{"targetId": "browser"}, "1.1"])", profile()))
+      << attach_function->GetError();
+
+  // Clean up and detach.
+  auto detach_function = base::MakeRefCounted<DebuggerDetachFunction>();
+  detach_function->set_extension(component_trusted_extension.get());
+  EXPECT_TRUE(api_test_utils::RunFunction(
+      detach_function.get(), R"([{"targetId": "browser"}])", profile()));
+}
+
+class DebuggerExtensionManagementPolicyTestBase
+    : public ExtensionApiTestWithManagementPolicy {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ExtensionApiTestWithManagementPolicy::SetUpCommandLine(command_line);
+    content::IsolateAllSitesForTesting(command_line);
+  }
+};
+
+// Test fixture for verifying chrome.debugger runtime_blocked_hosts policy
+// behavior when the kExtensionDebuggerStrictPolicyRestrictions feature flag is
+// explicitly enabled (crbug.com/561948316).
+class DebuggerExtensionManagementPolicyTest
+    : public DebuggerExtensionManagementPolicyTestBase {
+ public:
+  DebuggerExtensionManagementPolicyTest() {
+    scoped_feature_list_.InitAndEnableFeature(
+        extensions_features::kExtensionDebuggerStrictPolicyRestrictions);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// Tests that attaching the debugger to a blocked host is rejected when
+// runtime blocked hosts are configured globally via enterprise policy (*).
+IN_PROC_BROWSER_TEST_F(DebuggerExtensionManagementPolicyTest,
+                       AttachRejectedWithPolicyBlockedHostsGlobal_BlockedHost) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  // Set up runtime blocked hosts globally for all extensions.
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://a.test");
+  }
+
+  // Attempting to attach to a blocked host fails with policy error.
+  ASSERT_TRUE(
+      RunExtensionTest("debugger_policy_blocked_hosts",
+                       {.custom_arg = "Host access is restricted by policy."}))
+      << message_;
+}
+
+// Tests that under the all-or-nothing model, attaching the debugger to an
+// unblocked host is also rejected when runtime blocked hosts are configured
+// globally via enterprise policy (*).
+IN_PROC_BROWSER_TEST_F(
+    DebuggerExtensionManagementPolicyTest,
+    AttachRejectedWithPolicyBlockedHostsGlobal_UnblockedHost) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("b.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  // Set up runtime blocked hosts globally for all extensions (blocking a.test).
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://a.test");
+  }
+
+  // Attempting to attach to an unblocked host (b.test) also fails.
+  ASSERT_TRUE(
+      RunExtensionTest("debugger_policy_blocked_hosts",
+                       {.custom_arg = "Host access is restricted by policy."}))
+      << message_;
+}
+
+// Tests that attaching the debugger is rejected when runtime blocked hosts are
+// configured specifically for this extension.
+IN_PROC_BROWSER_TEST_F(DebuggerExtensionManagementPolicyTest,
+                       AttachRejectedWithPolicyBlockedHostsPerExtension) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  ExtensionId extension_id = crx_file::id_util::GenerateIdForPath(
+      test_data_dir_.AppendASCII("debugger_policy_blocked_hosts"));
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost(extension_id, "*://a.test");
+  }
+
+  ASSERT_TRUE(
+      RunExtensionTest("debugger_policy_blocked_hosts",
+                       {.custom_arg = "Host access is restricted by policy."}))
+      << message_;
+}
+
+// Tests that an extension can attach when it explicitly overrides the global
+// blocked hosts policy with empty blocked hosts.
+IN_PROC_BROWSER_TEST_F(DebuggerExtensionManagementPolicyTest,
+                       AttachAllowedWhenPolicyBlockedHostsOverridden) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  ExtensionId extension_id = crx_file::id_util::GenerateIdForPath(
+      test_data_dir_.AppendASCII("debugger_policy_blocked_hosts"));
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://a.test");
+    pref.ClearPolicyBlockedHosts(extension_id);
+  }
+
+  ASSERT_TRUE(RunExtensionTest("debugger_policy_blocked_hosts")) << message_;
+}
+
+// Tests that when enterprise policy uses runtime_blocked_hosts and
+// runtime_allowed_hosts to configure an allowlist of URLs, attaching the
+// debugger is still rejected even on an allowlisted host.
+IN_PROC_BROWSER_TEST_F(DebuggerExtensionManagementPolicyTest,
+                       AttachRejectedWithPolicyAllowlist) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  // Set up an allowlist: block all hosts, but allow a.test.
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://*");
+    pref.AddPolicyAllowedHost("*", "*://a.test");
+  }
+
+  // Under the all-or-nothing model, attaching is rejected even on an
+  // allowlisted host.
+  ASSERT_TRUE(
+      RunExtensionTest("debugger_policy_blocked_hosts",
+                       {.custom_arg = "Host access is restricted by policy."}))
+      << message_;
+}
+
+// Tests that an extension can attach normally when no runtime blocked hosts
+// are configured by enterprise policy.
+IN_PROC_BROWSER_TEST_F(DebuggerExtensionManagementPolicyTest,
+                       AttachAllowedWithoutPolicyBlockedHosts) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  ASSERT_TRUE(RunExtensionTest("debugger_policy_blocked_hosts")) << message_;
+}
+
+// Tests that a trusted component extension is exempt from the
+// policy_blocked_hosts check and can attach to the browser target even when
+// runtime blocked hosts are configured globally via enterprise policy (*).
+IN_PROC_BROWSER_TEST_F(
+    DebuggerExtensionManagementPolicyTest,
+    BrowserTargetAllowedForComponentTrustedExtensionWithPolicyBlockedHosts) {
+  // Set up runtime blocked hosts globally for all extensions.
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://*");
+  }
+
+  scoped_refptr<const Extension> component_trusted_extension =
+      ExtensionBuilder("Some Trusted Extension")
+          .SetID(extension_misc::kPerfettoUIExtensionId)
+          .SetLocation(mojom::ManifestLocation::kComponent)
+          .AddAPIPermission("debugger")
+          .Build();
+  PermissionsUpdater(profile()).InitializePermissions(
+      component_trusted_extension.get());
+  // Verify that policy blocked hosts were populated from enterprise policy.
+  ASSERT_FALSE(component_trusted_extension->permissions_data()
+                   ->policy_blocked_hosts()
+                   .is_empty());
+
+  auto attach_function = base::MakeRefCounted<DebuggerAttachFunction>();
+  attach_function->set_extension(component_trusted_extension.get());
+
+  EXPECT_TRUE(api_test_utils::RunFunction(
+      attach_function.get(), R"([{"targetId": "browser"}, "1.1"])", profile()))
+      << attach_function->GetError();
+
+  // Clean up and detach.
+  auto detach_function = base::MakeRefCounted<DebuggerDetachFunction>();
+  detach_function->set_extension(component_trusted_extension.get());
+  EXPECT_TRUE(api_test_utils::RunFunction(
+      detach_function.get(), R"([{"targetId": "browser"}])", profile()));
+}
+
+// Tests that an unpacked trusted extension is exempt from the
+// policy_blocked_hosts check when the allow unpacked switch is set.
+IN_PROC_BROWSER_TEST_F(
+    DebuggerExtensionManagementPolicyTest,
+    BrowserTargetAllowedForUnpackedTrustedExtensionWithFlagAndPolicyBlockedHosts) {
+  base::CommandLine::ForCurrentProcess()->AppendSwitch(
+      ::switches::kAllowUnpackedPerfettoExtension);
+
+  // Set up runtime blocked hosts globally for all extensions.
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://*");
+  }
+
+  scoped_refptr<const Extension> unpacked_trusted_extension =
+      ExtensionBuilder("Some Trusted Extension")
+          .SetID(extension_misc::kPerfettoUIExtensionId)
+          .SetLocation(mojom::ManifestLocation::kUnpacked)
+          .AddAPIPermission("debugger")
+          .Build();
+  PermissionsUpdater(profile()).InitializePermissions(
+      unpacked_trusted_extension.get());
+  // Verify that policy blocked hosts were populated from enterprise policy.
+  ASSERT_FALSE(unpacked_trusted_extension->permissions_data()
+                   ->policy_blocked_hosts()
+                   .is_empty());
+
+  auto attach_function = base::MakeRefCounted<DebuggerAttachFunction>();
+  attach_function->set_extension(unpacked_trusted_extension.get());
+
+  EXPECT_TRUE(api_test_utils::RunFunction(
+      attach_function.get(), R"([{"targetId": "browser"}, "1.1"])", profile()))
+      << attach_function->GetError();
+
+  // Clean up and detach.
+  auto detach_function = base::MakeRefCounted<DebuggerDetachFunction>();
+  detach_function->set_extension(unpacked_trusted_extension.get());
+  EXPECT_TRUE(api_test_utils::RunFunction(
+      detach_function.get(), R"([{"targetId": "browser"}])", profile()));
+}
+
+// Tests that an unpacked extension without the command line flag is not
+// treated as trusted and cannot attach to the browser target when policy
+// blocked hosts are configured.
+IN_PROC_BROWSER_TEST_F(
+    DebuggerExtensionManagementPolicyTest,
+    BrowserTargetNotAllowedForUnpackedTrustedExtensionWithPolicyBlockedHosts) {
+  // Set up runtime blocked hosts globally for all extensions.
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://*");
+  }
+
+  scoped_refptr<const Extension> unpacked_trusted_extension =
+      ExtensionBuilder("Some Trusted Extension")
+          .SetID(extension_misc::kPerfettoUIExtensionId)
+          .SetLocation(mojom::ManifestLocation::kUnpacked)
+          .AddAPIPermission("debugger")
+          .Build();
+  PermissionsUpdater(profile()).InitializePermissions(
+      unpacked_trusted_extension.get());
+  // Verify that policy blocked hosts were populated from enterprise policy.
+  ASSERT_FALSE(unpacked_trusted_extension->permissions_data()
+                   ->policy_blocked_hosts()
+                   .is_empty());
+
+  auto attach_function = base::MakeRefCounted<DebuggerAttachFunction>();
+  attach_function->set_extension(unpacked_trusted_extension.get());
+
+  std::string actual_error = api_test_utils::RunFunctionAndReturnError(
+      attach_function.get(), R"([{"targetId": "browser"}, "1.1"])", profile());
+
+  EXPECT_EQ("Host access is restricted by policy.", actual_error);
+}
+
+// Test fixture for verifying chrome.debugger screenshot policy behavior when
+// the kExtensionDebuggerStrictPolicyRestrictions feature flag is disabled
+// (crbug.com/561948316).
+class SitePerProcessDebuggerExtensionApiStrictPolicyDisabledTest
+    : public SitePerProcessDebuggerExtensionApiTest {
+ public:
+  SitePerProcessDebuggerExtensionApiStrictPolicyDisabledTest() {
+    scoped_feature_list_.InitAndDisableFeature(
+        extensions_features::kExtensionDebuggerStrictPolicyRestrictions);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// Tests that when kExtensionDebuggerStrictPolicyRestrictions is disabled
+// (crbug.com/561948316), attaching the debugger is allowed even if enterprise
+// policy disables screenshots globally.
+IN_PROC_BROWSER_TEST_F(
+    SitePerProcessDebuggerExtensionApiStrictPolicyDisabledTest,
+    AttachAllowedWhenScreenshotsDisabled) {
+  ASSERT_TRUE(embedded_test_server()->Started());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kDisableScreenshots, true);
+
+  ASSERT_TRUE(RunExtensionTest("debugger_disable_screenshots",
+                               {.custom_arg = "debuggerAllowed"}))
+      << message_;
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+// Tests that when kExtensionDebuggerStrictPolicyRestrictions is disabled
+// (crbug.com/561948316), attaching the debugger is allowed even if DLP
+// restricts screenshots on the target.
+IN_PROC_BROWSER_TEST_F(
+    SitePerProcessDebuggerExtensionApiStrictPolicyDisabledTest,
+    AttachAllowedWhenScreenshotsRestrictedByDlp) {
+  ASSERT_TRUE(embedded_test_server()->Started());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  policy::MockDlpContentManager mock_dlp_content_manager;
+  policy::ScopedDlpContentObserverForTesting scoped_dlp_content_observer(
+      &mock_dlp_content_manager);
+  EXPECT_CALL(mock_dlp_content_manager,
+              IsScreenshotApiRestricted(web_contents()))
+      .WillRepeatedly(testing::Return(true));
+
+  ASSERT_TRUE(RunExtensionTest("debugger_disable_screenshots",
+                               {.custom_arg = "debuggerAllowed"}))
+      << message_;
+}
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
+// Test fixture for verifying chrome.debugger runtime_blocked_hosts policy
+// behavior when the kExtensionDebuggerStrictPolicyRestrictions feature flag is
+// disabled (crbug.com/561948316).
+class DebuggerExtensionManagementPolicyStrictPolicyDisabledTest
+    : public DebuggerExtensionManagementPolicyTestBase {
+ public:
+  DebuggerExtensionManagementPolicyStrictPolicyDisabledTest() {
+    scoped_feature_list_.InitAndDisableFeature(
+        extensions_features::kExtensionDebuggerStrictPolicyRestrictions);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// Tests that when kExtensionDebuggerStrictPolicyRestrictions is disabled
+// (crbug.com/561948316), attaching the debugger to an unblocked host succeeds
+// even when enterprise policy blocks another host (restoring legacy per-URL
+// behavior).
+IN_PROC_BROWSER_TEST_F(
+    DebuggerExtensionManagementPolicyStrictPolicyDisabledTest,
+    AttachAllowedWithPolicyBlockedHostsGlobal_UnblockedHost) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("b.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  // Set up runtime blocked hosts globally for all extensions (blocking a.test).
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://a.test");
+  }
+
+  // Attempting to attach to an unblocked host (b.test) succeeds.
+  ASSERT_TRUE(RunExtensionTest("debugger_policy_blocked_hosts")) << message_;
+}
+
+// Tests that when kExtensionDebuggerStrictPolicyRestrictions is disabled
+// (crbug.com/561948316), attaching the debugger directly to a policy-blocked
+// host is still rejected with the legacy per-URL policy error.
+IN_PROC_BROWSER_TEST_F(
+    DebuggerExtensionManagementPolicyStrictPolicyDisabledTest,
+    AttachRejectedWithPolicyBlockedHostsGlobal_BlockedHost) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  GURL url = embedded_test_server()->GetURL("a.test", "/english_page.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), url));
+
+  // Set up runtime blocked hosts globally for all extensions (blocking a.test).
+  {
+    ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://a.test");
+  }
+
+  // Attempting to attach to the blocked host (a.test) fails with the legacy
+  // per-URL error message.
+  ASSERT_TRUE(RunExtensionTest(
+      "debugger_policy_blocked_hosts",
+      {.custom_arg =
+           "This page cannot be scripted due to an ExtensionsSettings policy."}))
       << message_;
 }
 

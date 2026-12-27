@@ -14,13 +14,13 @@ devtools_ui_module("highlighting") {
     "HighlightManager.ts",
     "MarkupHighlight.ts",
   ]
-  deps = [ "../../../core/text_utils:bundle" ]
+  ts_deps = [ "../../../core/text_utils:bundle" ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "highlighting.ts"
 
-  deps = [ ":highlighting" ]
+  ts_deps = [ ":highlighting" ]
 
   visibility = default_components_visibility
 }
@@ -34,7 +34,7 @@ devtools_ui_module("unittests") {
     "MarkupHighlight.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../../core/text_utils:bundle",
     "../../../testing",

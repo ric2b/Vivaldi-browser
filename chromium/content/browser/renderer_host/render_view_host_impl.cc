@@ -29,6 +29,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/supports_user_data.h"
 #include "base/system/sys_info.h"
+#include "base/task/bind_post_task.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "base/trace_event/typed_macros.h"
@@ -39,8 +40,8 @@
 #include "components/input/timeout_monitor.h"
 #include "components/viz/common/features.h"
 #include "content/browser/bad_message.h"
-#include "content/browser/dom_storage/session_storage_namespace_impl.h"
-#include "content/browser/fenced_frame/fenced_frame.h"
+#include "content/browser/dom_storage/session_storage_namespace_handle_impl.h"
+#include "content/browser/global_privacy_control_util.h"
 #include "content/browser/gpu/compositor_util.h"
 #include "content/browser/gpu/gpu_data_manager_impl.h"
 #include "content/browser/gpu/gpu_process_host.h"
@@ -89,6 +90,7 @@
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/page/prerender_page_param.mojom.h"
 #include "third_party/perfetto/include/perfetto/tracing/traced_value.h"
+#include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/device_form_factor.h"
@@ -284,6 +286,8 @@ void RenderViewHostImpl::GetPlatformSpecificPrefs(
       ui::Clipboard::IsSupportedClipboardBuffer(
           ui::ClipboardBuffer::kSelection);
 #endif
+  prefs->is_global_privacy_control_setting_enabled =
+      IsGlobalPrivacyControlSettingEnabled();
 }
 
 // static
@@ -322,7 +326,7 @@ RenderViewHostImpl::RenderViewHostImpl(
   TRACE_EVENT("navigation", "RenderViewHostImpl::RenderViewHostImpl",
               ChromeTrackEvent::kRenderViewHost, *this);
   TRACE_EVENT_BEGIN("navigation.debug", "RenderViewHost",
-                    perfetto::Track::FromPointer(this),
+                    perfetto::NamedTrack::FromPointer("RenderViewHost", this),
                     "render_view_host_when_created", this);
 
   CHECK(delegate_, base::NotFatalUntil::M152);
@@ -384,7 +388,8 @@ RenderViewHostImpl::~RenderViewHostImpl() {
     frame_tree_->UnregisterRenderViewHost(render_view_host_map_id_, this);
 
   // Corresponds to the TRACE_EVENT_BEGIN in RenderViewHostImpl's constructor.
-  TRACE_EVENT_END("navigation.debug", perfetto::Track::FromPointer(this));
+  TRACE_EVENT_END("navigation.debug",
+                  perfetto::NamedTrack::FromPointer("RenderViewHost", this));
 }
 
 RenderViewHostDelegate* RenderViewHostImpl::GetDelegate() {
@@ -500,8 +505,11 @@ bool RenderViewHostImpl::CreateRenderView(
           main_rfh->policy_container_host()->CreatePolicyContainerForBlink();
     }
 
+    local_frame_params->initiator_state_token =
+        main_rfh->current_initiator_state_token();
+
     // Populate the sandbox origin token if available.
-    if (auto token = main_rfh->TakeSandboxOriginToken()) {
+    if (auto token = main_rfh->GetPage().TakeSandboxOriginTokenForPopup()) {
       local_frame_params->sandbox_origin_token = *token;
     }
 
@@ -529,7 +537,7 @@ bool RenderViewHostImpl::CreateRenderView(
                (!base::FeatureList::IsEnabled(
                     features::kPrerenderMoreCorrectSpeculativeRFHCreation) ||
                 main_rfh->lifecycle_state() ==
-                    RenderFrameHostImpl::LifecycleStateImpl::kSpeculative)) {
+                    RenderFrameHostLifecycleStateImpl::kSpeculative)) {
       // During prerender, the browser may need to create new speculative local
       // main frames. Normally, creating a speculative local main frame is a
       // two step process: the browser first creates a RenderViewHost with a
@@ -639,8 +647,7 @@ void RenderViewHostImpl::SetFrameTree(FrameTree& frame_tree) {
   render_widget_host_->SetFrameTree(frame_tree);
 }
 
-void RenderViewHostImpl::EnterBackForwardCache(
-    const base::optional_ref<const GURL> navigation_request_url) {
+void RenderViewHostImpl::EnterBackForwardCache() {
   if (!will_enter_back_forward_cache_callback_for_testing_.is_null())
     will_enter_back_forward_cache_callback_for_testing_.Run();
 
@@ -656,17 +663,20 @@ void RenderViewHostImpl::EnterBackForwardCache(
   }
   is_in_back_forward_cache_ = true;
   page_lifecycle_state_manager_->SetIsInBackForwardCache(
-      is_in_back_forward_cache_, /*page_restore_params=*/nullptr,
-      navigation_request_url);
+      is_in_back_forward_cache_, /*page_restore_params=*/nullptr);
 }
 
 void RenderViewHostImpl::PrepareToLeaveBackForwardCache(
     base::OnceClosure done_cb) {
   // We wrap `done_cb` in a default invoke because if this RenderViewHostImpl
   // disappears we still need to call `done_cb` otherwise the navigation
-  // will be blocked indefinitely.
+  // will be blocked indefinitely. We also post a task so that if `done_cb` is
+  // invoked from the destructor of this RenderViewHostImpl (e.g., on an unload
+  // timeout or during shutdown), the BackForwardCache restore does not commit
+  // synchronously in the middle of ~RenderFrameHostImpl / ~RenderViewHostImpl.
   page_lifecycle_state_manager_->SetIsLeavingBackForwardCache(
-      mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(done_cb)));
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindPostTaskToCurrentDefault(std::move(done_cb))));
 }
 
 void RenderViewHostImpl::LeaveBackForwardCache(
@@ -683,8 +693,7 @@ void RenderViewHostImpl::LeaveBackForwardCache(
   }
   is_in_back_forward_cache_ = false;
   page_lifecycle_state_manager_->SetIsInBackForwardCache(
-      is_in_back_forward_cache_, std::move(page_restore_params),
-      /*navigation_request_url=*/std::nullopt);
+      is_in_back_forward_cache_, std::move(page_restore_params));
 }
 
 void RenderViewHostImpl::ActivatePrerenderedPage(

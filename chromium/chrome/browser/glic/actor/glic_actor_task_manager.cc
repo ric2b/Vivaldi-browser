@@ -11,6 +11,7 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/to_string.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/task_runner.h"
@@ -26,11 +27,14 @@
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/tab_observation_controller.h"
 #include "chrome/browser/actor/tools/tool_request.h"
-#include "chrome/browser/actor/ui/actor_ui_state_manager_interface.h"
+#include "chrome/browser/actor/ui/actor_ui_state_manager.h"
+#include "chrome/browser/critical_actions/critical_action_factory.h"
 #include "chrome/browser/glic/actor/glic_actor_journal_handler.h"
+#include "chrome/browser/glic/actor/glic_actor_metrics.h"
 #include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
 #include "chrome/browser/glic/host/context/glic_tab_data.h"
 #include "chrome/browser/glic/host/glic_mojom_traits.h"
+#include "chrome/browser/glic/public/glic_api_metrics.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/service/metrics/glic_instance_metrics.h"
@@ -45,6 +49,7 @@
 #include "components/actor/core/actor_features.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
+#include "components/critical_actions/core/browser/critical_action_service.h"
 #include "components/optimization_guide/proto/features/actions_data.pb.h"
 #include "components/page_content_annotations/content/page_context_fetcher.h"
 #include "components/sessions/core/session_id.h"
@@ -53,45 +58,45 @@
 #include "components/url_formatter/elide_url.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents_delegate.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "ui/gfx/geometry/point.h"
 
 namespace glic {
 
 namespace {
-BASE_FEATURE(kGlicReloadAfterPerformActionsCrash,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kGlicRetryFailedObservations, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicRequireConversationIdForActorTask,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Observations can sometimes fail due to timeouts or issues stemming from
-// high-load scenarios. When we retry, give it a few seconds to increase the
-// probability that the system will now be in a state to return a successful
-// observation. This should only ever happen very rarely so waiting a few
-// seconds should be ok.
-const base::FeatureParam<base::TimeDelta> kObservationRetryDelay{
-    &kGlicRetryFailedObservations, "delay", base::Seconds(5)};
-
-tabs::TabInterface* GetCrashedTab(actor::ActorTask& task) {
-  // TODO(b/464019189): This code only deals with the first crashed tab per
-  // Task. If there are multiple tabs that crashed we might want to figure out
-  // how to deal with that.
-  for (tabs::TabHandle tab_handle : task.GetLastActedTabs()) {
-    tabs::TabInterface* tab = tab_handle.Get();
-    if (!tab) {
-      continue;
-    }
-
-    content::WebContents* contents = tab->GetContents();
-    if (!contents) {
-      continue;
-    }
-    if (contents->IsCrashed()) {
-      return tab;
-    }
+actor::ActorTask::InterruptReason ConvertMojoInterruptReason(
+    std::optional<mojom::ActorTaskInterruptReason> mojo_reason) {
+  if (!mojo_reason.has_value()) {
+    return actor::ActorTask::InterruptReason::kUnknownReason;
   }
-
-  return nullptr;
+  switch (mojo_reason.value()) {
+    case mojom::ActorTaskInterruptReason::kUnknownReason:
+      return actor::ActorTask::InterruptReason::kUnknownReason;
+    case mojom::ActorTaskInterruptReason::kTaskComplete:
+      return actor::ActorTask::InterruptReason::kTaskComplete;
+    case mojom::ActorTaskInterruptReason::kWaitingUserInput:
+      return actor::ActorTask::InterruptReason::kWaitingUserInput;
+    case mojom::ActorTaskInterruptReason::kWaitingUserClarification:
+      return actor::ActorTask::InterruptReason::kWaitingUserClarification;
+    case mojom::ActorTaskInterruptReason::kWaitingUserConfirmation:
+      return actor::ActorTask::InterruptReason::kWaitingUserConfirmation;
+    case mojom::ActorTaskInterruptReason::kWaitingUserTakeOver:
+      return actor::ActorTask::InterruptReason::kWaitingUserTakeOver;
+    case mojom::ActorTaskInterruptReason::kWaitingIrrelevantUserInput:
+      return actor::ActorTask::InterruptReason::kWaitingIrrelevantUserInput;
+    case mojom::ActorTaskInterruptReason::kWaitingUnsafeCounterAbuseVerdict:
+      return actor::ActorTask::InterruptReason::
+          kWaitingUnsafeCounterAbuseVerdict;
+    case mojom::ActorTaskInterruptReason::
+        kWaitingForExperimentalTriggeringConsent:
+      return actor::ActorTask::InterruptReason::
+          kWaitingForExperimentalTriggeringConsent;
+    default:
+      NOTREACHED();
+  }
 }
 
 }  // namespace
@@ -125,40 +130,48 @@ void GlicActorClientSession::LogBeginAsyncEvent(uint64_t event_async_id,
                                                 int32_t task_id,
                                                 const std::string& event,
                                                 const std::string& details) {
+  LogApiRequestCount(GlicHostApiRequestId::kLogBeginAsyncEvent);
   journal_handler_->LogBeginAsyncEvent(event_async_id, task_id, event, details);
 }
 
 void GlicActorClientSession::LogEndAsyncEvent(uint64_t event_async_id,
                                               const std::string& details) {
+  LogApiRequestCount(GlicHostApiRequestId::kLogEndAsyncEvent);
   journal_handler_->LogEndAsyncEvent(event_async_id, details);
 }
 
 void GlicActorClientSession::LogInstantEvent(int32_t task_id,
                                              const std::string& event,
                                              const std::string& details) {
+  LogApiRequestCount(GlicHostApiRequestId::kLogInstantEvent);
   journal_handler_->LogInstantEvent(task_id, event, details);
 }
 
 void GlicActorClientSession::JournalClear() {
+  LogApiRequestCount(GlicHostApiRequestId::kJournalClear);
   journal_handler_->Clear();
 }
 
 void GlicActorClientSession::JournalSnapshot(bool clear_journal,
                                              JournalSnapshotCallback callback) {
+  LogApiRequestCount(GlicHostApiRequestId::kJournalSnapshot);
   journal_handler_->Snapshot(clear_journal, std::move(callback));
 }
 
 void GlicActorClientSession::JournalStart(uint64_t max_bytes,
                                           bool capture_screenshots) {
+  LogApiRequestCount(GlicHostApiRequestId::kJournalStart);
   journal_handler_->Start(max_bytes, capture_screenshots);
 }
 
 void GlicActorClientSession::JournalStop() {
+  LogApiRequestCount(GlicHostApiRequestId::kJournalStop);
   journal_handler_->Stop();
 }
 
 void GlicActorClientSession::JournalRecordFeedback(bool positive,
                                                    const std::string& reason) {
+  LogApiRequestCount(GlicHostApiRequestId::kJournalRecordFeedback);
   journal_handler_->RecordFeedback(positive, reason);
 }
 
@@ -185,6 +198,7 @@ GlicActorTaskManager::~GlicActorTaskManager() = default;
 void GlicActorClientSession::CreateTask(
     actor::webui::mojom::TaskOptionsPtr options,
     CreateTaskCallback callback) {
+  LogApiRequestCount(GlicHostApiRequestId::kCreateTask);
   instance_metrics().OnCreateTask();
   if (!current_task_id_.is_null()) {
     std::move(callback).Run(
@@ -250,8 +264,16 @@ void GlicActorClientSession::CreateTask(
       actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
                             conversation_id),
       &actor_policy_checker(), std::move(options), GetWeakPtr(),
+      actor::ui::ActorUiStateManager::Get(&profile()),
       instance_metrics().initial_invocation_source());
   CHECK(!current_task_id_.is_null());
+
+  // TODO(b/561944228): CriticalActionService needs conversation_id, this is a
+  // temporary solution while b/494212836 is in place; remove once fixed.
+  if (!conversation_id.has_value() || conversation_id->empty()) {
+    manager_->pending_conversation_task_ids_.push_back(
+        base::NumberToString(current_task_id_.value()));
+  }
 
   if (manager_->delegate_) {
     manager_->delegate_->OnTaskIdChanged(current_task_id_.value());
@@ -264,6 +286,40 @@ void GlicActorClientSession::CreateTask(
           base::Unretained(this)));
 
   std::move(callback).Run(current_task_id_.value());
+}
+
+// TODO(b/561944228): CriticalActionService needs conversation_id, this is a
+// temporary solution while b/494212836 is in place; remove once fixed.
+void GlicActorTaskManager::OnConversationRegistered(
+    const std::string& conversation_id) {
+  if (pending_conversation_task_ids_.empty() || conversation_id.empty()) {
+    return;
+  }
+
+  // Backfill the conversation ID onto pending tasks created before
+  // RegisterConversation() completed. This is expected to happen while the task
+  // is still in kCreated (while awaiting asynchronous tab creation before
+  // PerformActions() transitions the task to kActing, which rebuilds the
+  // Android notification with the populated conversation ID). If registration
+  // arrives after the task is already acting, the updated ID will be picked up
+  // on the next notification rebuild (e.g. step progress or state category
+  // transition).
+  for (const auto& task_id_str : pending_conversation_task_ids_) {
+    int task_id_int;
+    if (base::StringToInt(task_id_str, &task_id_int)) {
+      if (actor::ActorTask* task =
+              actor_keyed_service_->GetTask(actor::TaskId(task_id_int))) {
+        task->SetSourceId(conversation_id);
+      }
+    }
+  }
+
+  if (auto* critical_action_service =
+          critical_actions::CriticalActionFactory::GetForProfile(profile_)) {
+    critical_action_service->SetCriticalActionsConversationId(
+        pending_conversation_task_ids_, conversation_id);
+  }
+  pending_conversation_task_ids_.clear();
 }
 
 void GlicActorClientSession::PerformActionsFinished(
@@ -306,71 +362,39 @@ void GlicActorClientSession::PerformActionsFinished(
     return;
   }
 
-  if (base::FeatureList::IsEnabled(actor::kGlicActorTabObservationController)) {
-    actor::mojom::ActionResultCode controller_result_code =
-        actor::mojom::ActionResultCode::kOk;
-    std::optional<size_t> controller_index_of_failed_action;
-    actor::ExtractErrorResult(action_results, &controller_result_code,
-                              controller_index_of_failed_action);
-    auto journal_entry =
-        actor_keyed_service().GetJournal().CreatePendingAsyncEntry(
-            GURL(), task_id, MakeBrowserTrackUUID(task_id),
-            "TabObservationController",
-            actor::JournalDetailsBuilder()
-                .Add("result_code", base::ToString(controller_result_code))
-                .Add("skip_async_observation_information",
-                     skip_async_observation_information)
-                .Build());
+  actor::mojom::ActionResultCode controller_result_code =
+      actor::mojom::ActionResultCode::kOk;
+  std::optional<size_t> controller_index_of_failed_action;
+  actor::ExtractErrorResult(action_results, &controller_result_code,
+                            controller_index_of_failed_action);
+  auto journal_entry =
+      actor_keyed_service().GetJournal().CreatePendingAsyncEntry(
+          GURL(), task_id, MakeBrowserTrackUUID(task_id),
+          "TabObservationController",
+          actor::JournalDetailsBuilder()
+              .Add("result_code", base::ToString(controller_result_code))
+              .Add("skip_async_observation_information",
+                   skip_async_observation_information)
+              .Build());
 
-    // base::Unretained(this) is safe because `observation_controllers_` is
-    // owned by this class and the controller guarantees that it will not run
-    // the callback after its own destruction.
-    auto done_callback =
-        base::BindOnce(&GlicActorClientSession::OnPerformActionsComplete,
-                       base::Unretained(this), std::move(callback), start_time,
-                       action_results, std::move(journal_entry));
+  // base::Unretained(this) is safe because `observation_controllers_` is
+  // owned by this class and the controller guarantees that it will not run
+  // the callback after its own destruction.
+  auto done_callback =
+      base::BindOnce(&GlicActorClientSession::OnPerformActionsComplete,
+                     base::Unretained(this), std::move(callback), start_time,
+                     action_results, std::move(journal_entry));
 
-    auto controller = std::make_unique<actor::TabObservationController>(
-        &profile(), task_id, start_time, skip_async_observation_information,
-        action_results, std::move(observation_strategy),
-        std::move(done_callback));
+  auto controller = std::make_unique<actor::TabObservationController>(
+      &profile(), task_id, start_time, skip_async_observation_information,
+      action_results, std::move(observation_strategy),
+      std::move(done_callback));
 
-    controller->set_screenshot_collection_options(
-        std::move(screenshot_collection_options));
-    auto* controller_ptr = controller.get();
-    observation_controllers_.push_back(std::move(controller));
-    controller_ptr->Start();
-    return;
-  }
-
-  // TODO(b/471210832): Consider merging tab observation code into the Actor API
-  // so that all clients can share logic related to retries, crashed, tabs, and
-  // observation fetching mechanics.
-  if (base::FeatureList::IsEnabled(kGlicReloadAfterPerformActionsCrash) &&
-      !attempted_reload_after_crash_) {
-    if (tabs::TabInterface* crashed_tab = GetCrashedTab(*task)) {
-      attempted_reload_after_crash_ = true;
-
-      // We call back into PerformActionsFinished once we've reloaded the tab
-      // but ensure we respond with kRendererCrashed since the reload/crash is
-      // state-destructive.
-      auto retry_perform_actions_finished = base::BindOnce(
-          &GlicActorClientSession::PerformActionsFinished,
-          weak_ptr_factory_.GetWeakPtr(), std::move(callback), task_id,
-          start_time, skip_async_observation_information,
-          std::move(screenshot_collection_options), std::move(action_results),
-          std::move(observation_strategy));
-      ReloadCrashedTab(*crashed_tab, task->id(),
-                       std::move(retry_perform_actions_finished));
-      return;
-    }
-  }
-
-  actor::BuildActionsResultWithObservations(
-      profile(), start_time, std::move(action_results), *task,
-      skip_async_observation_information, screenshot_collection_options,
-      base::BindOnce(&GlicActorClientSession::DidFinishBuildObservation,
-                     weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
+  controller->set_screenshot_collection_options(
+      std::move(screenshot_collection_options));
+  auto* controller_ptr = controller.get();
+  observation_controllers_.push_back(std::move(controller));
+  controller_ptr->Start();
 }
 
 void GlicActorClientSession::OnPerformActionsComplete(
@@ -380,8 +404,6 @@ void GlicActorClientSession::OnPerformActionsComplete(
     std::unique_ptr<actor::AggregatedJournal::PendingAsyncEntry> journal_entry,
     actor::TabObservationController* controller_ptr,
     std::unique_ptr<actor::ObservationResult> result) {
-  CHECK(
-      base::FeatureList::IsEnabled(actor::kGlicActorTabObservationController));
   CHECK(result);
   std::erase_if(observation_controllers_, [&](const auto& controller) {
     return controller.get() == controller_ptr;
@@ -462,92 +484,11 @@ void GlicActorClientSession::OnPerformActionsComplete(
   std::move(callback).Run(mojo_base::ProtoWrapper(response));
 }
 
-void GlicActorClientSession::DidFinishBuildObservation(
-    PerformActionsCallback callback,
-    base::TimeTicks start_time,
-    std::vector<actor::ActionResultWithLatencyInfo> action_results,
-    actor::TaskId task_id,
-    bool skip_async_observation_information,
-    std::optional<page_content_annotations::ScreenshotOptions::
-                      ScreenshotCollectionOptions>
-        screenshot_collection_options,
-    std::unique_ptr<optimization_guide::proto::ActionsResult> result,
-    std::unique_ptr<actor::AggregatedJournal::PendingAsyncEntry>
-        journal_entry) {
-  CHECK(
-      !base::FeatureList::IsEnabled(actor::kGlicActorTabObservationController));
-  CHECK(result);
-  actor::RecordTabObservationResultHistogram(*result);
-
-  if (base::FeatureList::IsEnabled(kGlicRetryFailedObservations) &&
-      !attempted_observation_retry_) {
-    using optimization_guide::proto::TabObservation;
-
-    // If any of the tab observations failed, retry observation.
-    for (const TabObservation& tab_observation : result->tabs()) {
-      CHECK(tab_observation.has_result());
-      if (tab_observation.result() != TabObservation::TAB_OBSERVATION_OK) {
-        attempted_observation_retry_ = true;
-
-        actor_keyed_service().GetJournal().Log(
-            GURL::EmptyGURL(), task_id, "Retrying failed observation",
-            actor::JournalDetailsBuilder()
-                .Add("tab_id", tab_observation.id())
-                .AddError(base::ToString(tab_observation.result()))
-                .Build());
-
-        auto retry_perform_actions_finished = base::BindOnce(
-            &GlicActorClientSession::PerformActionsFinished,
-            weak_ptr_factory_.GetWeakPtr(), std::move(callback), task_id,
-            start_time, skip_async_observation_information,
-            std::move(screenshot_collection_options), std::move(action_results),
-            actor::TabObservationStrategy());
-
-        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-            FROM_HERE, std::move(retry_perform_actions_finished),
-            kObservationRetryDelay.Get());
-        return;
-      }
-    }
-  }
-
-  actor::RecordObservationOutcomeHistogram(*result,
-                                           attempted_observation_retry_);
-
-  std::move(callback).Run(mojo_base::ProtoWrapper(*result));
-}
-
-void GlicActorClientSession::ReloadCrashedTab(tabs::TabInterface& crashed_tab,
-                                              actor::TaskId task_id,
-                                              base::OnceClosure callback) {
-  // TODO(b/464019189): This code only deals with the first crashed tab per
-  // Task. If they are multiple tabs that crashed we might want to figure out
-  // how to deal with that.
-  content::WebContents* contents = crashed_tab.GetContents();
-  if (!contents) {
-    std::move(callback).Run();
-    return;
-  }
-  CHECK(contents->IsCrashed());
-
-  actor_keyed_service().GetJournal().Log(
-      contents->GetLastCommittedURL(), task_id,
-      "GlicActorTaskManager::ReloadCrashedTab", /*details=*/{});
-  reload_observer_ = std::make_unique<actor::ObservationDelayController>(
-      task_id, actor_keyed_service().GetJournal());
-  // TODO(b/471205189): Should `check_for_repost` be true here since a user
-  // isn't in control?
-  contents->GetController().Reload(content::ReloadType::NORMAL, true);
-  reload_observer_->Wait(
-      crashed_tab,
-      base::BindOnce(&GlicActorClientSession::ReloadObserverDone,
-                     base::Unretained(this), crashed_tab.GetHandle(),
-                     std::move(callback)));
-}
 
 void GlicActorClientSession::PerformActions(
     const std::vector<uint8_t>& actions_proto,
     PerformActionsCallback callback) {
+  LogApiRequestCount(GlicHostApiRequestId::kPerformActions);
   instance_metrics().OnPerformActions();
   base::TimeTicks start_time = base::TimeTicks::Now();
   // TODO(bokan): Refactor the actor code in this class into an actor-specific
@@ -577,7 +518,9 @@ void GlicActorClientSession::PerformActions(
   }
 
   actor::TaskId task_id(actions.task_id());
-  if (!actor_keyed_service().GetTask(task_id)) {
+  if (!ValidateTaskIdMatchesCurrent(
+          task_id, GlicActorTaskIdMismatchMethod::kPerformActions) ||
+      !actor_keyed_service().GetTask(task_id)) {
     actor_keyed_service().GetJournal().Log(GURL::EmptyGURL(), task_id,
                                            "Act Failed",
                                            actor::JournalDetailsBuilder()
@@ -611,18 +554,27 @@ void GlicActorClientSession::PerformActions(
       actions.has_skip_async_observation_collection() &&
       actions.skip_async_observation_collection();
 
-  attempted_observation_retry_ = false;
+  auto wrapped_callback = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      std::move(callback),
+      base::unexpected(mojom::PerformActionsErrorReason::kUnknown));
+
   actor_keyed_service().PerformActions(
       task_id, std::move(requests.value()), actor::ActorTaskMetadata(actions),
       base::BindOnce(&GlicActorClientSession::PerformActionsFinished,
-                     GetWeakPtr(), std::move(callback), task_id, start_time,
-                     skip_async_observation_information,
+                     GetWeakPtr(), std::move(wrapped_callback), task_id,
+                     start_time, skip_async_observation_information,
                      actor::GetScreenshotCollectionOptions(actions)));
 }
 
 void GlicActorClientSession::CancelActions(int32_t task_id,
                                            CancelActionsCallback callback) {
+  LogApiRequestCount(GlicHostApiRequestId::kCancelActions);
   auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id, GlicActorTaskIdMismatchMethod::kCancelActions)) {
+    std::move(callback).Run(mojom::CancelActionsResult::kTaskNotFound);
+    return;
+  }
   actor::ActorTask* task = actor_keyed_service().GetTask(actor_task_id);
   if (!task) {
     std::move(callback).Run(mojom::CancelActionsResult::kTaskNotFound);
@@ -640,7 +592,12 @@ void GlicActorClientSession::CancelActions(int32_t task_id,
 void GlicActorClientSession::StopActorTask(
     int32_t task_id,
     mojom::ActorTaskStopReason stop_reason) {
+  LogApiRequestCount(GlicHostApiRequestId::kStopActorTask);
   auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id, GlicActorTaskIdMismatchMethod::kStopActorTask)) {
+    return;
+  }
   instance_metrics().OnStopActorTask();
   actor::ActorTask::StoppedReason reason;
   switch (stop_reason) {
@@ -674,7 +631,7 @@ void GlicActorTaskManager::MaybeShowDeactivationToastUi() {
 #if !BUILDFLAG(IS_ANDROID)
   BrowserWindowInterface* const last_active_bwi =
       GetLastActiveBrowserWindowInterfaceWithAnyProfile();
-  actor_keyed_service_->GetActorUiStateManager()->MaybeShowToast(
+  actor::ui::ActorUiStateManager::Get(profile())->MaybeShowToast(
       last_active_bwi);
 #endif
 }
@@ -683,7 +640,12 @@ void GlicActorClientSession::PauseActorTask(
     int32_t task_id,
     mojom::ActorTaskPauseReason pause_reason,
     std::optional<int32_t> tab_handle) {
+  LogApiRequestCount(GlicHostApiRequestId::kPauseActorTask);
   auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id, GlicActorTaskIdMismatchMethod::kPauseActorTask)) {
+    return;
+  }
   tabs::TabInterface::Handle handle;
   if (tab_handle.has_value()) {
     handle = tabs::TabInterface::Handle(*tab_handle);
@@ -715,7 +677,15 @@ void GlicActorClientSession::ResumeActorTask(
     int32_t task_id,
     mojom::TabContextOptionsPtr context_options,
     ResumeActorTaskCallback callback) {
+  LogApiRequestCount(GlicHostApiRequestId::kResumeActorTask);
   auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id, GlicActorTaskIdMismatchMethod::kResumeActorTask)) {
+    std::string error_message = "No such task";
+    std::move(callback).Run(mojom::GetContextResultWithActionResultCode::New(
+        mojom::GetContextResult::NewErrorReason(error_message), std::nullopt));
+    return;
+  }
   instance_metrics().OnResumeActorTask();
   actor::ActorTask* task = actor_keyed_service().GetTask(actor_task_id);
   if (!task || !task->IsUnderUserControl()) {
@@ -880,8 +850,14 @@ GlicActorTaskManager::AddActuatingChangedCallback(
 void GlicActorClientSession::InterruptActorTask(
     int32_t task_id,
     std::optional<mojom::ActorTaskInterruptReason> interrupt_reason) {
+  LogApiRequestCount(GlicHostApiRequestId::kInterruptActorTask);
   auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id, GlicActorTaskIdMismatchMethod::kInterruptActorTask)) {
+    return;
+  }
   instance_metrics().InterruptActorTask();
+
   actor::ActorTask* task = actor_keyed_service().GetTask(actor_task_id);
   if (!task) {
     actor_keyed_service().GetJournal().Log(GURL::EmptyGURL(), actor_task_id,
@@ -892,11 +868,20 @@ void GlicActorClientSession::InterruptActorTask(
                                                .Build());
     return;
   }
-  task->Interrupt();
+
+  actor::ActorTask::InterruptReason reason =
+      ConvertMojoInterruptReason(interrupt_reason);
+  task->Interrupt(/*retain_user_control=*/false, reason);
 }
 
 void GlicActorClientSession::UninterruptActorTask(int32_t task_id) {
+  LogApiRequestCount(GlicHostApiRequestId::kUninterruptActorTask);
   auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id,
+          GlicActorTaskIdMismatchMethod::kUninterruptActorTask)) {
+    return;
+  }
   instance_metrics().UninterruptActorTask();
   actor::ActorTask* task = actor_keyed_service().GetTask(actor_task_id);
   if (!task) {
@@ -915,11 +900,41 @@ void GlicActorClientSession::UninterruptActorTask(int32_t task_id) {
   task->Uninterrupt(next_state);
 }
 
+void GlicActorClientSession::UpdateActorTaskStepProgress(
+    int32_t task_id,
+    const std::string& step_progress) {
+  LogApiRequestCount(GlicHostApiRequestId::kUpdateActorTaskStepProgress);
+  auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id,
+          GlicActorTaskIdMismatchMethod::kUpdateActorTaskStepProgress)) {
+    return;
+  }
+  actor::ActorTask* task = actor_keyed_service().GetTask(actor_task_id);
+  if (!task) {
+    actor_keyed_service().GetJournal().Log(
+        GURL::EmptyGURL(), actor_task_id,
+        "Failed to update step progress for task",
+        actor::JournalDetailsBuilder()
+            .AddError("No such task")
+            .Add("id", task_id)
+            .Build());
+    return;
+  }
+  task->SetStepProgress(step_progress);
+}
+
 void GlicActorClientSession::CreateActorTab(
     int32_t task_id,
     mojom::CreateActorTabOptionsPtr options,
     CreateActorTabCallback callback) {
+  LogApiRequestCount(GlicHostApiRequestId::kCreateActorTab);
   auto actor_task_id = actor::TaskId(task_id);
+  if (!ValidateTaskIdMatchesCurrent(
+          actor_task_id, GlicActorTaskIdMismatchMethod::kCreateActorTab)) {
+    std::move(callback).Run(nullptr);
+    return;
+  }
   tabs::TabHandle initiator_tab_handle =
       options->initiator_tab_id.has_value()
           ? tabs::TabHandle(*options->initiator_tab_id)
@@ -942,28 +957,6 @@ void GlicActorClientSession::CreateActorTabFinished(
   std::move(callback).Run(CreateTabData(new_tab));
 }
 
-void GlicActorClientSession::ReloadObserverDone(
-    tabs::TabHandle tab_handle,
-    base::OnceClosure callback,
-    actor::ObservationDelayController::Result result) {
-  if (current_task_id_ &&
-      result == actor::ObservationDelayController::Result::kPageNavigated) {
-    tabs::TabInterface* tab = tab_handle.Get();
-    if (tab) {
-      size_t last_navigation_count = reload_observer_->NavigationCount();
-      reload_observer_ = std::make_unique<actor::ObservationDelayController>(
-          current_task_id_, actor_keyed_service().GetJournal());
-      reload_observer_->SetNavigationCount(last_navigation_count + 1);
-      reload_observer_->Wait(
-          *tab, base::BindOnce(&GlicActorClientSession::ReloadObserverDone,
-                               base::Unretained(this), tab_handle,
-                               std::move(callback)));
-      return;
-    }
-  }
-  reload_observer_.reset();
-  std::move(callback).Run();
-}
 
 void GlicActorClientSession::CancelActiveTask() {
   if (current_task_id_) {
@@ -977,6 +970,15 @@ void GlicActorTaskManager::CancelTask() {
     return;
   }
   session_->CancelActiveTask();
+}
+
+void GlicActorTaskManager::PauseTask() {
+  if (!session_ || session_->current_task_id().is_null()) {
+    return;
+  }
+  session_->PauseActorTask(session_->current_task_id().value(),
+                           mojom::ActorTaskPauseReason::kPausedByUser,
+                           std::nullopt);
 }
 
 void GlicActorClientSession::CanActOnWebChanged(bool can_act_on_web) {
@@ -1017,8 +1019,6 @@ void GlicActorClientSession::NotifyActorTaskStateChanged(
     if (manager_->delegate_) {
       manager_->delegate_->OnTaskIdChanged(std::nullopt);
     }
-    attempted_reload_after_crash_ = false;
-    reload_observer_.reset();
     actor_task_state_changed_subscription_.reset();
     manager_->MaybeNotifyActuatingChanged();
   }
@@ -1039,6 +1039,43 @@ void GlicActorClientSession::StopTaskImpl(
   }
 
   actor_keyed_service().StopTask(task->id(), reason);
+}
+
+bool GlicActorClientSession::ValidateTaskIdMatchesCurrent(
+    actor::TaskId task_id,
+    GlicActorTaskIdMismatchMethod method) {
+  const bool matches =
+      !current_task_id_.is_null() && task_id == current_task_id_;
+
+  // TODO(crbug.com/557064078): Convert this to terminate the glic renderer on a
+  // task ID mismatch, and obsolete and remove these histograms.
+  RecordTaskIdMatchesCurrent(matches);
+
+  if (!matches) {
+    GlicActorTaskIdMismatchReason reason;
+    if (current_task_id_.is_null() && task_id.is_null()) {
+      reason = GlicActorTaskIdMismatchReason::kBothNull;
+    } else if (current_task_id_.is_null()) {
+      reason = GlicActorTaskIdMismatchReason::kNoCurrentTask;
+    } else if (task_id.is_null()) {
+      reason = GlicActorTaskIdMismatchReason::kProvidedTaskIdNull;
+    } else {
+      reason = GlicActorTaskIdMismatchReason::kTaskIdMismatch;
+    }
+
+    RecordTaskIdMismatch(method, reason);
+
+    actor_keyed_service().GetJournal().Log(
+        GURL::EmptyGURL(), task_id, ToString(method),
+        actor::JournalDetailsBuilder()
+            .AddError("Task ID does not match current task")
+            .Add("expected_task_id", current_task_id_.value())
+            .Add("provided_task_id", task_id.value())
+            .Add("reason", ToString(reason))
+            .Build());
+    return false;
+  }
+  return true;
 }
 
 actor::ActorKeyedService& GlicActorClientSession::actor_keyed_service() const {
@@ -1071,6 +1108,10 @@ base::WeakPtr<GlicActorClientSession> GlicActorClientSession::GetWeakPtr() {
 }
 
 void GlicActorTaskManager::UnbindSession() {
+  // TODO(b/561944228): CriticalActionService needs conversation_id, this is a
+  // temporary solution while b/494212836 is in place; remove once fixed.
+  pending_conversation_task_ids_.clear();
+
   session_.reset();
   MaybeNotifyActuatingChanged();
 }
@@ -1227,6 +1268,8 @@ void GlicActorClientSession::AutofillSuggestionDialogOnFormPresented(
     int32_t task_id,
     actor::webui::mojom::AutofillSuggestionDialogOnFormPresentedParamsPtr
         params) {
+  LogApiRequestCount(
+      GlicHostApiRequestId::kAutofillSuggestionDialogOnFormPresented);
   if (!autofill_selection_event_handler_) {
     return;
   }
@@ -1240,6 +1283,8 @@ void GlicActorClientSession::AutofillSuggestionDialogOnFormPreviewChanged(
     int32_t task_id,
     actor::webui::mojom::AutofillSuggestionDialogOnFormPreviewChangedParamsPtr
         params) {
+  LogApiRequestCount(
+      GlicHostApiRequestId::kAutofillSuggestionDialogOnFormPreviewChanged);
   if (autofill_selection_event_handler_) {
     autofill_selection_event_handler_->OnFormPreviewChanged(std::move(params));
   }
@@ -1249,6 +1294,8 @@ void GlicActorClientSession::AutofillSuggestionDialogOnFormConfirmed(
     int32_t task_id,
     actor::webui::mojom::AutofillSuggestionDialogOnFormConfirmedParamsPtr
         params) {
+  LogApiRequestCount(
+      GlicHostApiRequestId::kAutofillSuggestionDialogOnFormConfirmed);
   if (!autofill_selection_event_handler_) {
     return;
   }
@@ -1280,6 +1327,7 @@ void GlicActorClientSession::GetContextForActorFromTab(
     int32_t tab_id,
     mojom::TabContextOptionsPtr options,
     GetContextForActorFromTabCallback callback) {
+  LogApiRequestCount(GlicHostApiRequestId::kGetContextForActorFromTab);
   GlicKeyedService* glic_service =
       GlicKeyedServiceFactory::GetGlicKeyedService(manager_->profile());
   manager_->sharing_manager_->GetContextForActorFromTab(

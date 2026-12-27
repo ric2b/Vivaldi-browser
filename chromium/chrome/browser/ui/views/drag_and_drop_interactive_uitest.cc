@@ -27,7 +27,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
 #include "build/build_config.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -38,7 +37,7 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/drag_and_drop_test_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/interactive_test_utils.h"
@@ -71,6 +70,7 @@
 #include "ui/base/dragdrop/drop_target_event.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
 #include "ui/base/dragdrop/os_exchange_data.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/compositor/layer_tree_owner.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -562,6 +562,32 @@ class DragAndDropBrowserTest : public InProcessBrowserTest,
     return std::get<0>(GetParam());
   }
 
+  // Focuses the omnibox and waits until it reports being focused.  Focusing
+  // the WebUI omnibox is asynchronous, as the request round-trips through the
+  // toolbar's renderer, so its focus state cannot be checked synchronously.
+  void FocusOmniboxAndWait() {
+    chrome::FocusLocationBar(browser());
+    ASSERT_NO_FATAL_FAILURE(
+        ui_test_utils::WaitForViewFocus(browser(), VIEW_ID_OMNIBOX, true));
+    EXPECT_FALSE(
+        ui_test_utils::IsViewFocused(browser(), VIEW_ID_TAB_CONTAINER));
+  }
+
+  // Waits until the tab contents has taken the focus away from the omnibox.
+  void WaitForFocusToMoveToTabContents() {
+    ASSERT_NO_FATAL_FAILURE(ui_test_utils::WaitForViewFocus(
+        browser(), VIEW_ID_TAB_CONTAINER, true));
+    // The omnibox's own focus state is only checked with the Views omnibox:
+    // the WebUI omnibox tracks focus in the toolbar's renderer, and a focus
+    // request that is still in flight when the contents takes focus is
+    // reported back afterwards, leaving the WebUI omnibox believing that it is
+    // still focused.
+    if (BrowserView::GetBrowserViewForBrowser(browser())
+            ->GetLocationBarView()) {
+      EXPECT_FALSE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_OMNIBOX));
+    }
+  }
+
   content::RenderFrameHost* GetLeftFrame(
       content::WebContents* contents = nullptr) {
     AssertTestPageIsLoaded();
@@ -575,7 +601,7 @@ class DragAndDropBrowserTest : public InProcessBrowserTest,
   }
 
   content::WebContents* web_contents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
   //////////////////////
@@ -911,16 +937,14 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropValidUrlFromOutside) {
   ASSERT_TRUE(NavigateToTestPage("a.test"));
   ASSERT_TRUE(NavigateRightFrame(frame_site, "title1.html"));
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   content::NavigationController& controller = web_contents->GetController();
   int initial_history_count = controller.GetEntryCount();
   GURL initial_url = web_contents->GetPrimaryMainFrame()->GetLastCommittedURL();
-  ASSERT_EQ(1, browser()->tab_strip_model()->count());
+  ASSERT_EQ(1, browser()->GetTabStripModel()->count());
 
   // Focus the omnibox.
-  chrome::FocusLocationBar(browser());
-  EXPECT_TRUE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_OMNIBOX));
-  EXPECT_FALSE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_TAB_CONTAINER));
+  ASSERT_NO_FATAL_FAILURE(FocusOmniboxAndWait());
 
   // Drag a normal URL from outside the browser into/over the right frame.
   GURL dragged_url = https_test_server()->GetURL("d.test", "/title2.html");
@@ -934,9 +958,9 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropValidUrlFromOutside) {
   // Verify that dropping |dragged_url| creates a new tab and navigates it to
   // that URL.
   wait_for_new_tab.Wait();
-  EXPECT_EQ(2, browser()->tab_strip_model()->count());
+  EXPECT_EQ(2, browser()->GetTabStripModel()->count());
   content::WebContents* new_web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   content::TestNavigationObserver(new_web_contents, 1).Wait();
   EXPECT_EQ(dragged_url,
             new_web_contents->GetPrimaryMainFrame()->GetLastCommittedURL());
@@ -947,8 +971,7 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropValidUrlFromOutside) {
   EXPECT_EQ(initial_history_count, controller.GetEntryCount());
 
   // Verify that the focus moved from the omnibox to the tab contents.
-  EXPECT_FALSE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_OMNIBOX));
-  EXPECT_TRUE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_TAB_CONTAINER));
+  ASSERT_NO_FATAL_FAILURE(WaitForFocusToMoveToTabContents());
 }
 
 #if BUILDFLAG(IS_WIN)
@@ -1038,20 +1061,29 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DragAndDropVirtualFiles) {
 #define MAYBE_DropUrlIntoOmnibox DropUrlIntoOmnibox
 #endif
 IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, MAYBE_DropUrlIntoOmnibox) {
+  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  if (!browser_view->GetLocationBarView()) {
+    // This test drives OmniboxViewViews directly - its selection state, its
+    // drop cursor and its view coordinates - none of which exists with the
+    // WebUI toolbar, where the omnibox lives in the toolbar's renderer.
+    // Dropping onto the WebUI omnibox is covered by
+    // WebUIReadOnlyOmniboxDragDropBrowserTest instead.
+    GTEST_SKIP() << "Test requires the Views omnibox.";
+  }
+
   std::string frame_site = use_cross_site_subframe() ? "b.test" : "a.test";
   ASSERT_TRUE(NavigateToTestPage("a.test"));
   ASSERT_TRUE(NavigateRightFrame(frame_site, "title1.html"));
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   GURL initial_url = web_contents->GetPrimaryMainFrame()->GetLastCommittedURL();
-  ASSERT_EQ(1, browser()->tab_strip_model()->count());
+  ASSERT_EQ(1, browser()->GetTabStripModel()->count());
 
   // Focus the omnibox.
   chrome::FocusLocationBar(browser());
   EXPECT_TRUE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_OMNIBOX));
   EXPECT_FALSE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_TAB_CONTAINER));
 
-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   OmniboxViewViews* omnibox_view =
       browser_view->toolbar()->location_bar_view()->omnibox_view();
   EXPECT_TRUE(omnibox_view->IsSelectAll());
@@ -1071,7 +1103,7 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, MAYBE_DropUrlIntoOmnibox) {
   // Drop into the Omnibox.
   ASSERT_TRUE(SimulateDropInOmnibox());
   // Verify that no new tab is opened.
-  EXPECT_EQ(1, browser()->tab_strip_model()->count());
+  EXPECT_EQ(1, browser()->GetTabStripModel()->count());
 
   // Verify that the dropped URL is selected.
   EXPECT_TRUE(omnibox_view->IsSelectAll());
@@ -1104,16 +1136,14 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropFileFromOutside) {
   ASSERT_TRUE(NavigateToTestPage("a.test"));
   ASSERT_TRUE(NavigateRightFrame(frame_site, "title1.html"));
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   content::NavigationController& controller = web_contents->GetController();
   int initial_history_count = controller.GetEntryCount();
   GURL initial_url = web_contents->GetPrimaryMainFrame()->GetLastCommittedURL();
-  ASSERT_EQ(1, browser()->tab_strip_model()->count());
+  ASSERT_EQ(1, browser()->GetTabStripModel()->count());
 
   // Focus the omnibox.
-  chrome::FocusLocationBar(browser());
-  EXPECT_TRUE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_OMNIBOX));
-  EXPECT_FALSE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_TAB_CONTAINER));
+  ASSERT_NO_FATAL_FAILURE(FocusOmniboxAndWait());
 
   // Drag a file from outside the browser into/over the right frame.
   base::FilePath dragged_file = chrome_test_utils::GetTestFilePath(
@@ -1128,9 +1158,9 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropFileFromOutside) {
   // Verify that dropping |dragged_file| creates a new tab and navigates it to
   // the corresponding file: URL.
   wait_for_new_tab.Wait();
-  EXPECT_EQ(2, browser()->tab_strip_model()->count());
+  EXPECT_EQ(2, browser()->GetTabStripModel()->count());
   content::WebContents* new_web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   content::TestNavigationObserver(new_web_contents, 1).Wait();
   EXPECT_EQ(net::FilePathToFileURL(dragged_file),
             new_web_contents->GetPrimaryMainFrame()->GetLastCommittedURL());
@@ -1141,15 +1171,14 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropFileFromOutside) {
   EXPECT_EQ(initial_history_count, controller.GetEntryCount());
 
   // Verify that the focus moved from the omnibox to the tab contents.
-  EXPECT_FALSE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_OMNIBOX));
-  EXPECT_TRUE(ui_test_utils::IsViewFocused(browser(), VIEW_ID_TAB_CONTAINER));
+  ASSERT_NO_FATAL_FAILURE(WaitForFocusToMoveToTabContents());
 }
 
 // This test verifies that dropping multiple files from outside the browser
 // opens all files in new tab.
 IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropMultipleFilesFromOutside) {
   ASSERT_TRUE(NavigateToTestPage("a.test"));
-  ASSERT_EQ(1, browser()->tab_strip_model()->count());
+  ASSERT_EQ(1, browser()->GetTabStripModel()->count());
 
   // Drag files from outside the browser into/over the right frame.
   std::vector<ui::FileInfo> file_infos;
@@ -1175,11 +1204,11 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, DropMultipleFilesFromOutside) {
     observer->Wait();
   }
 
-  ASSERT_EQ(3, browser()->tab_strip_model()->count());
+  ASSERT_EQ(3, browser()->GetTabStripModel()->count());
   // First file tab should be focused after drop.
   EXPECT_EQ(
       net::FilePathToFileURL(dragged_file_1),
-      browser()->tab_strip_model()->GetActiveWebContents()->GetVisibleURL());
+      browser()->GetTabStripModel()->GetActiveWebContents()->GetVisibleURL());
 }
 
 // Scenario: drag URL from outside the browser and drop to the right frame.
@@ -2004,12 +2033,12 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, MAYBE_CrossTabDrag) {
   ui_test_utils::NavigateToURLWithDisposition(
       browser(), url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
-  ASSERT_EQ(browser()->tab_strip_model()->count(), 2);
+  ASSERT_EQ(browser()->GetTabStripModel()->count(), 2);
 
   content::WebContents* first_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(0);
+      browser()->GetTabStripModel()->GetWebContentsAt(0);
   content::WebContents* second_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(1);
+      browser()->GetTabStripModel()->GetWebContentsAt(1);
   ASSERT_TRUE(NavigateNamedFrame("right", right_frame_site, "drop_target.html",
                                  second_contents));
 
@@ -2028,7 +2057,7 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, MAYBE_CrossTabDrag) {
   state.expected_dom_event_data.set_expected_page_position("(55, 50)");
 
   // Make the first tab active, then start the drag in the left frame.
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
   DragStartWaiter drag_start_waiter(web_contents());
   drag_start_waiter.PostTaskWhenDragStarts(
       base::BindOnce(&DragAndDropBrowserTest::CrossTabDrag_Step2,
@@ -2047,11 +2076,11 @@ IN_PROC_BROWSER_TEST_P(DragAndDropBrowserTest, MAYBE_CrossTabDrag) {
 
 void DragAndDropBrowserTest::CrossTabDrag_Step2(
     DragAndDropBrowserTest::CrossTabDrag_TestState* state) {
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
   content::WebContents* first_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(0);
+      browser()->GetTabStripModel()->GetWebContentsAt(0);
   content::WebContents* second_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(1);
+      browser()->GetTabStripModel()->GetWebContentsAt(1);
   // Verify dragstart DOM event.
   {
     std::string dragstart_event;
@@ -2083,7 +2112,7 @@ void DragAndDropBrowserTest::CrossTabDrag_Step2(
     // Switch tabs before moving mouse to right frame. This simulates the case
     // where a drag is started, the user pressed alt+tab, then completes the
     // drop.
-    browser()->tab_strip_model()->ActivateTabAt(1);
+    browser()->GetTabStripModel()->ActivateTabAt(1);
     ASSERT_TRUE(SimulateMouseMoveToRightFrame());
 
     {  // Verify dragenter DOM event.
@@ -2300,14 +2329,14 @@ class DragAndDropBrowserTestNoParam : public InProcessBrowserTest {
     // Simulate mouse move to WebContents.
     // Keep sending mouse move until the current tab is closed.
     // After the current tab is closed, send mouse up to end drag and drop.
-    if (browser()->tab_strip_model()->count() == 1) {
+    if (browser()->GetTabStripModel()->count() == 1) {
       EXPECT_TRUE(ui_controls::SendMouseEventsNotifyWhenDone(
           ui_controls::LEFT, ui_controls::UP, std::move(quit)));
       return;
     }
 
     gfx::Rect bounds = browser()
-                           ->tab_strip_model()
+                           ->GetTabStripModel()
                            ->GetActiveWebContents()
                            ->GetContainerBounds();
     EXPECT_TRUE(ui_controls::SendMouseMoveNotifyWhenDone(
@@ -2321,12 +2350,12 @@ class DragAndDropBrowserTestNoParam : public InProcessBrowserTest {
 // TODO(crbug.com/441134573): Fix and reenable the test.
 IN_PROC_BROWSER_TEST_F(DragAndDropBrowserTestNoParam,
                        DISABLED_CloseTabDuringDrag) {
-  EXPECT_EQ(1, browser()->tab_strip_model()->count());
+  EXPECT_EQ(1, browser()->GetTabStripModel()->count());
   ui_test_utils::TabAddedWaiter wait_for_new_tab(browser());
 
   // Create a new tab that closes itself on dragover event.
   ASSERT_TRUE(ExecJs(browser()
-                         ->tab_strip_model()
+                         ->GetTabStripModel()
                          ->GetActiveWebContents()
                          ->GetPrimaryMainFrame(),
                      "window.open('javascript:document.addEventListener("
@@ -2334,13 +2363,13 @@ IN_PROC_BROWSER_TEST_F(DragAndDropBrowserTestNoParam,
 
   wait_for_new_tab.Wait();
 
-  EXPECT_EQ(2, browser()->tab_strip_model()->count());
+  EXPECT_EQ(2, browser()->GetTabStripModel()->count());
 
   base::RunLoop loop;
   SimulateDragFromOmniboxToWebContents(loop.QuitClosure());
   loop.Run();
 
-  EXPECT_EQ(1, browser()->tab_strip_model()->count());
+  EXPECT_EQ(1, browser()->GetTabStripModel()->count());
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 

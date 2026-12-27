@@ -38,6 +38,7 @@
 #include "src/tint/lang/core/constant/splat.h"
 #include "src/tint/lang/core/constant/string.h"
 #include "src/tint/lang/core/intrinsic/table.h"
+#include "src/tint/lang/core/ir/array_count.h"
 #include "src/tint/lang/core/ir/binary.h"
 #include "src/tint/lang/core/ir/block.h"
 #include "src/tint/lang/core/ir/block_param.h"
@@ -63,7 +64,6 @@
 #include "src/tint/lang/core/ir/switch.h"
 #include "src/tint/lang/core/ir/swizzle.h"
 #include "src/tint/lang/core/ir/terminate_invocation.h"
-#include "src/tint/lang/core/ir/type/array_count.h"
 #include "src/tint/lang/core/ir/unary.h"
 #include "src/tint/lang/core/ir/unreachable.h"
 #include "src/tint/lang/core/ir/unused.h"
@@ -549,19 +549,7 @@ void Disassembler::EmitInstruction(const Instruction* inst) {
             EmitValueWithType(c);
             out_ << " = ";
             EmitInstructionName(c);
-
-            auto ep = c->ExplicitTemplateParams();
-            if (!ep.IsEmpty()) {
-                out_ << "<";
-                for (size_t i = 0; i < ep.Length(); ++i) {
-                    if (i > 0) {
-                        out_ << ", ";
-                    }
-                    out_ << ep[i];
-                }
-                out_ << ">";
-            }
-
+            EmitTemplateList(c->ExplicitTemplateParams());
             EmitOperandList(c, BuiltinCall::kArgsOperandOffset);
         },
         [&](const MemberBuiltinCall* c) {
@@ -570,6 +558,7 @@ void Disassembler::EmitInstruction(const Instruction* inst) {
             EmitOperand(c, MemberBuiltinCall::kObjectOperandOffset);
             out_ << ".";
             EmitInstructionName(c);
+            EmitTemplateList(c->ExplicitTemplateParams());
             EmitOperandList(c, UserCall::kArgsOperandOffset);
         },
         [&](const Override* o) {
@@ -657,6 +646,10 @@ void Disassembler::EmitInstruction(const Instruction* inst) {
             EmitOperandList(inst);
         });
 
+    if (inst->Alignment().has_value()) {
+        out_ << " @align(" << inst->Alignment().value() << ")";
+    }
+
     {  // Add a comment if the result IDs don't match their names
         Vector<std::string, 4> names;
         for (auto* result : inst->Results()) {
@@ -702,6 +695,20 @@ void Disassembler::EmitOperandList(const Instruction* inst, size_t start_index, 
         }
         EmitOperand(inst, i);
     }
+}
+
+void Disassembler::EmitTemplateList(VectorRef<TemplateParameter> args) {
+    if (args.IsEmpty()) {
+        return;
+    }
+    out_ << "<";
+    for (size_t i = 0; i < args.Length(); ++i) {
+        if (i > 0) {
+            out_ << ", ";
+        }
+        out_ << args[i];
+    }
+    out_ << ">";
 }
 
 void Disassembler::EmitIf(const If* if_) {

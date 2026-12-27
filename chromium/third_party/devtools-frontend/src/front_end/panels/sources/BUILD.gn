@@ -31,7 +31,6 @@ devtools_ui_module("sources") {
   sources = [
     "AddSourceMapURLDialog.ts",
     "AiCodeCompletionPlugin.ts",
-    "AiWarningInfobarPlugin.ts",
     "BreakpointEditDialog.ts",
     "BreakpointsView.ts",
     "BreakpointsViewUtils.ts",
@@ -65,7 +64,7 @@ devtools_ui_module("sources") {
     "WatchExpressionsSidebarPane.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/i18n:bundle",
@@ -73,7 +72,7 @@ devtools_ui_module("sources") {
     "../../core/root:bundle",
     "../../core/sdk:bundle",
     "../../core/text_utils:bundle",
-    "../../entrypoints/formatter_worker:formatter_actions",
+    "../../entrypoints/formatter_actions:bundle",
     "../../generated",
     "../../models/ai_assistance:bundle",
     "../../models/ai_code_completion:bundle",
@@ -82,7 +81,6 @@ devtools_ui_module("sources") {
     "../../models/bindings:bundle",
     "../../models/breakpoints:bundle",
     "../../models/formatter:bundle",
-    "../../models/geometry:bundle",
     "../../models/issues_manager:bundle",
     "../../models/persistence:bundle",
     "../../models/source_map_scopes:bundle",
@@ -93,7 +91,6 @@ devtools_ui_module("sources") {
     "../../panels/snippets:bundle",
     "../../panels/utils:bundle",
     "../../third_party/codemirror.next:bundle",
-    "../../third_party/diff:bundle",
     "../../ui/components/buttons:bundle",
     "../../ui/components/highlighting:bundle",
     "../../ui/components/input:bundle",
@@ -102,6 +99,7 @@ devtools_ui_module("sources") {
     "../../ui/components/spinners:bundle",
     "../../ui/components/text_editor:bundle",
     "../../ui/components/tooltips:bundle",
+    "../../ui/geometry:bundle",
     "../../ui/i18n:bundle",
     "../../ui/kit:bundle",
     "../../ui/legacy:bundle",
@@ -113,21 +111,22 @@ devtools_ui_module("sources") {
     "../../ui/legacy/components/source_frame:bundle",
     "../../ui/legacy/components/utils:bundle",
     "../../ui/lit:bundle",
+    "../../ui/settings:bundle",
     "../../ui/visual_logging:bundle",
     "../common:bundle",
     "../utils:bundle",
     "./components:bundle",
+  ]
+  deps = [
+    ":css_files",
+    "../../ui/legacy/components/object_ui:css_files",
   ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "sources.ts"
 
-  deps = [
-    ":css_files",
-    ":sources",
-    "../../ui/legacy/components/object_ui:bundle",
-  ]
+  ts_deps = [ ":sources" ]
 
   visibility = [
     ":*",
@@ -143,7 +142,7 @@ devtools_entrypoint("bundle") {
 devtools_entrypoint("meta") {
   entrypoint = "sources-meta.ts"
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/host:bundle",
@@ -192,17 +191,19 @@ devtools_ui_module("unittests") {
     "WatchExpressionsSidebarPane.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/platform:bundle",
+    "../../core/root:bundle",
     "../../core/sdk:bundle",
     "../../core/text_utils:bundle",
     "../../generated",
     "../../models/bindings:bundle",
     "../../models/breakpoints:bundle",
     "../../models/persistence:bundle",
+    "../../models/source_map_scopes:bundle",
     "../../models/stack_trace:bundle",
     "../../models/workspace:bundle",
     "../../testing",
@@ -215,6 +216,7 @@ devtools_ui_module("unittests") {
     "../../ui/lit:bundle",
     "../common:bundle",
     "../coverage:bundle",
+    "../search:bundle",
     "components:bundle",
   ]
 }

@@ -5,7 +5,10 @@
 
 #include "extensions/buildflags/buildflags.h"
 
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+// Vivaldi VAB-12623: was ENABLE_EXTENSIONS (false on desktop-android); gate on
+// ENABLE_EXTENSIONS_CORE so WebViewGuest's extension_host_ member type exists
+// there (still true on desktop).
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 #include <string>
 

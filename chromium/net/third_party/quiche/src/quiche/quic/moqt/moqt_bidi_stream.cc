@@ -13,6 +13,7 @@
 #include "absl/strings/string_view.h"
 #include "quiche/quic/core/quic_time.h"
 #include "quiche/quic/moqt/moqt_error.h"
+#include "quiche/quic/moqt/moqt_fetch_task.h"
 #include "quiche/quic/moqt/moqt_key_value_pair.h"
 #include "quiche/quic/moqt/moqt_messages.h"
 #include "quiche/quic/moqt/moqt_parser.h"
@@ -22,7 +23,7 @@
 namespace moqt {
 
 void MoqtBidiStreamBase::OnCanRead() {
-  if (stream_parser_ == nullptr) {
+  if (!stream_parser_.has_value()) {
     QUICHE_BUG(MoqtBidiStreamBase_OnCanRead_no_stream)
         << "OnCanRead() called when no stream is bound";
     return;
@@ -46,7 +47,7 @@ void MoqtBidiStreamBase::OnCanRead() {
 }
 
 void MoqtBidiStreamBase::OnCanWrite() {
-  if (stream_parser_ == nullptr) {
+  if (!stream_parser_.has_value()) {
     QUICHE_BUG(MoqtBidiStreamBase_OnCanWrite_no_stream)
         << "OnCanWrite() called when no stream is bound";
     return;
@@ -58,29 +59,36 @@ void MoqtBidiStreamBase::OnCanWrite() {
 }
 
 absl::Status MoqtBidiStreamBase::SendRequestOk(
-    uint64_t request_id, const MessageParameters& parameters, bool fin) {
+    const MessageParameters& parameters) {
   return SendOrBufferMessage(
-      framer_->SerializeRequestOk(MoqtRequestOk{request_id, parameters}), fin);
+      framer_->SerializeRequestOk(MoqtRequestOk(parameters)), false);
 }
 
 absl::Status MoqtBidiStreamBase::SendRequestError(
-    uint64_t request_id, RequestErrorCode error_code,
+    RequestErrorCode error_code,
     std::optional<quic::QuicTimeDelta> retry_interval,
-    absl::string_view reason_phrase, bool fin) {
-  MoqtRequestError request_error;
-  request_error.request_id = request_id;
-  request_error.error_code = error_code;
-  request_error.retry_interval = retry_interval;
-  request_error.reason_phrase = reason_phrase;
-  return SendOrBufferMessage(framer_->SerializeRequestError(request_error),
-                             fin);
+    absl::string_view reason_phrase) {
+  MoqtRequestErrorInfo error_info(error_code, retry_interval,
+                                  std::string(reason_phrase));
+  return SendRequestError(error_info);
 }
 
-absl::Status MoqtBidiStreamBase::SendRequestError(uint64_t request_id,
-                                                  MoqtRequestErrorInfo info,
-                                                  bool fin) {
-  return SendRequestError(request_id, info.error_code, info.retry_interval,
-                          info.reason_phrase, fin);
+absl::Status MoqtBidiStreamBase::SendRequestError(
+    const MoqtRequestErrorInfo& info) {
+  return SendOrBufferMessage(framer_->SerializeRequestError(info),
+                             /*fin=*/true);
+}
+
+absl::Status MoqtBidiStreamBase::SendRequestUpdate(
+    uint64_t request_id, uint64_t existing_request_id,
+    const MessageParameters& parameters, MoqtResponseCallback callback) {
+  MoqtRequestUpdate request_update;
+  request_update.request_id = request_id;
+  request_update.existing_request_id = existing_request_id;
+  request_update.parameters = parameters;
+  request_update_queue_.Enqueue(parameters, std::move(callback));
+  return SendOrBufferMessage(framer_->SerializeRequestUpdate(request_update),
+                             /*fin=*/false);
 }
 
 void MoqtBidiStreamBase::OnFatalError(absl::Status status) {

@@ -114,6 +114,15 @@ bool UsesPaintOffset(const LayoutObject& clip_path_owner) {
   return !clip_path_owner.IsSVGChild();
 }
 
+gfx::RectF UnzoomedReferenceBox(const gfx::RectF& reference_box,
+                                const LayoutObject& reference_box_object) {
+  if (!ClipPathClipper::UsesZoomedReferenceBox(reference_box_object)) {
+    return reference_box;
+  }
+  return gfx::ScaleRect(reference_box,
+                        1.f / reference_box_object.StyleRef().EffectiveZoom());
+}
+
 CompositedPaintStatus CompositeClipPathStatus(Node* node) {
   Element* element = DynamicTo<Element>(node);
   if (!element) {
@@ -201,7 +210,7 @@ void PaintWorkletBasedClip(GraphicsContext& context,
       zoom, reference_box, dst_rect, *clip_path_owner.GetNode());
   // Dark mode should always be disabled for clip mask.
   context.DrawImage(*paint_worklet_image, Image::kSyncDecode,
-                    ImageAutoDarkMode::Disabled(), ImagePaintTimingInfo(),
+                    ImageAutoDarkMode::Disabled(), ReportPaintTiming::kReport,
                     dst_rect, &src_rect, SkBlendMode::kSrcOver,
                     kRespectImageOrientation);
 }
@@ -400,6 +409,19 @@ gfx::RectF ClipPathClipper::LocalReferenceBox(const LayoutObject& object) {
   return CalcLocalReferenceBox(object, clip_path->GetType(), geometry_box);
 }
 
+static Path GetPathWithObjectZoom(const ShapeClipPathOperation& shape,
+                                  const gfx::RectF& reference_box,
+                                  const LayoutObject& reference_box_object) {
+  bool uses_zoomed_reference_box =
+      ClipPathClipper::UsesZoomedReferenceBox(reference_box_object);
+  float zoom = reference_box_object.StyleRef().EffectiveZoom();
+  const gfx::RectF zoomed_reference_box =
+      uses_zoomed_reference_box ? reference_box
+                                : gfx::ScaleRect(reference_box, zoom);
+  const float path_scale = uses_zoomed_reference_box ? 1.f : 1.f / zoom;
+  return shape.GetPath(zoomed_reference_box, zoom, path_scale);
+}
+
 std::optional<gfx::RectF> ClipPathClipper::LocalClipPathBoundingBox(
     const LayoutObject& object) {
   if (object.IsText() || !object.StyleRef().HasClipPath() ||
@@ -409,19 +431,9 @@ std::optional<gfx::RectF> ClipPathClipper::LocalClipPathBoundingBox(
 
   gfx::RectF reference_box = LocalReferenceBox(object);
   ClipPathOperation& clip_path = *object.StyleRef().ClipPath();
-  if (clip_path.GetType() == ClipPathOperation::kShape) {
-    auto zoom = object.StyleRef().EffectiveZoom();
-
-    bool uses_zoomed_reference_box = UsesZoomedReferenceBox(object);
-    const gfx::RectF adjusted_reference_box =
-        uses_zoomed_reference_box ? reference_box
-                                  : gfx::ScaleRect(reference_box, zoom);
-    const float path_scale = uses_zoomed_reference_box ? 1.f : 1.f / zoom;
-
-    auto& shape = To<ShapeClipPathOperation>(clip_path);
+  if (auto* shape = DynamicTo<ShapeClipPathOperation>(clip_path)) {
     gfx::RectF bounding_box =
-        shape.GetPath(adjusted_reference_box, zoom, path_scale).BoundingRect();
-
+        GetPathWithObjectZoom(*shape, reference_box, object).BoundingRect();
     bounding_box.Intersect(gfx::RectF(InfiniteIntRect()));
     return bounding_box;
   }
@@ -441,15 +453,17 @@ std::optional<gfx::RectF> ClipPathClipper::LocalClipPathBoundingBox(
   if (!clipper)
     return std::nullopt;
 
-  gfx::RectF bounding_box = clipper->ResourceBoundingBox(reference_box);
-  if (UsesZoomedReferenceBox(object) &&
-      clipper->ClipPathUnits() == SVGUnitTypes::kSvgUnitTypeUserspaceonuse) {
+  // Must stay in sync with MaskToContentTransform() below.
+  gfx::RectF bounding_box =
+      clipper->ResourceBoundingBox(UnzoomedReferenceBox(reference_box, object));
+  if (UsesZoomedReferenceBox(object)) {
     bounding_box.Scale(object.StyleRef().EffectiveZoom());
     // With kSvgUnitTypeUserspaceonuse, the clip path layout is relative to
     // the current transform space, and the reference box is unused.
     // While SVG object has no concept of paint offset, HTML object's
     // local space is shifted by paint offset.
-    if (UsesPaintOffset(object)) {
+    if (clipper->ClipPathUnits() == SVGUnitTypes::kSvgUnitTypeUserspaceonuse &&
+        UsesPaintOffset(object)) {
       bounding_box.Offset(reference_box.OffsetFromOrigin());
     }
   }
@@ -472,20 +486,6 @@ static AffineTransform UserSpaceToClipPathTransform(
     clip_path_transform.Scale(reference_box_object.StyleRef().EffectiveZoom());
   }
   return clip_path_transform;
-}
-
-static Path GetPathWithObjectZoom(const ShapeClipPathOperation& shape,
-                                  const gfx::RectF& reference_box,
-                                  const LayoutObject& reference_box_object) {
-  bool uses_zoomed_reference_box =
-      ClipPathClipper::UsesZoomedReferenceBox(reference_box_object);
-  float zoom = reference_box_object.StyleRef().EffectiveZoom();
-  const gfx::RectF zoomed_reference_box =
-      uses_zoomed_reference_box ? reference_box
-                                : gfx::ScaleRect(reference_box, zoom);
-  const float path_scale = uses_zoomed_reference_box ? 1.f : 1.f / zoom;
-
-  return shape.GetPath(zoomed_reference_box, zoom, path_scale);
 }
 
 bool ClipPathClipper::HitTest(const LayoutObject& object,
@@ -521,14 +521,9 @@ bool ClipPathClipper::HitTest(const LayoutObject& clip_path_owner,
   const TransformedHitTestLocation unzoomed_location(
       location, UserSpaceToClipPathTransform(*clipper, reference_box,
                                              reference_box_object));
-  const float zoom = reference_box_object.StyleRef().EffectiveZoom();
-  const bool uses_zoomed_reference_box =
-      UsesZoomedReferenceBox(reference_box_object);
-  const gfx::RectF unzoomed_reference_box =
-      uses_zoomed_reference_box ? gfx::ScaleRect(reference_box, 1.f / zoom)
-                                : reference_box;
-  return clipper->HitTestClipContent(unzoomed_reference_box,
-                                     reference_box_object, *unzoomed_location);
+  return clipper->HitTestClipContent(
+      UnzoomedReferenceBox(reference_box, reference_box_object),
+      reference_box_object, *unzoomed_location);
 }
 
 static AffineTransform MaskToContentTransform(
@@ -536,18 +531,17 @@ static AffineTransform MaskToContentTransform(
     const gfx::RectF& reference_box,
     const LayoutObject& reference_box_object) {
   AffineTransform mask_to_content;
-  if (resource_clipper.ClipPathUnits() ==
-      SVGUnitTypes::kSvgUnitTypeUserspaceonuse) {
-    if (ClipPathClipper::UsesZoomedReferenceBox(reference_box_object)) {
-      if (UsesPaintOffset(reference_box_object)) {
-        mask_to_content.Translate(reference_box.x(), reference_box.y());
-      }
-      mask_to_content.Scale(reference_box_object.StyleRef().EffectiveZoom());
+  if (ClipPathClipper::UsesZoomedReferenceBox(reference_box_object)) {
+    if (resource_clipper.ClipPathUnits() ==
+            SVGUnitTypes::kSvgUnitTypeUserspaceonuse &&
+        UsesPaintOffset(reference_box_object)) {
+      mask_to_content.Translate(reference_box.x(), reference_box.y());
     }
+    mask_to_content.Scale(reference_box_object.StyleRef().EffectiveZoom());
   }
 
-  mask_to_content.PreConcat(
-      resource_clipper.CalculateClipTransform(reference_box));
+  mask_to_content.PreConcat(resource_clipper.CalculateClipTransform(
+      UnzoomedReferenceBox(reference_box, reference_box_object)));
   return mask_to_content;
 }
 
@@ -707,8 +701,8 @@ void ClipPathClipper::PaintClipPathAsMaskImage(
     bool rest_of_the_chain_already_appled = false;
     const LayoutObject* current_object = &layout_object;
     while (!rest_of_the_chain_already_appled && current_object) {
-      const auto* reference_clip =
-          To<ReferenceClipPathOperation>(current_object->StyleRef().ClipPath());
+      const auto* reference_clip = DynamicTo<ReferenceClipPathOperation>(
+          current_object->StyleRef().ClipPath());
       if (!reference_clip || reference_clip->IsLoading()) {
         break;
       }

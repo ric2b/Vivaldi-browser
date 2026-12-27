@@ -4,6 +4,7 @@
 
 #include "chrome/browser/media/webrtc/media_stream_device_permission_context.h"
 
+#include "app/vivaldi_apptools.h"
 #include "base/command_line.h"
 #include "chrome/browser/media/webrtc/media_stream_device_permissions.h"
 #include "chrome/browser/profiles/profile.h"
@@ -307,6 +308,10 @@ void MediaStreamDevicePermissionContext::DecidePermission(
     std::unique_ptr<permissions::PermissionRequestData> request_data,
     permissions::BrowserPermissionCallback callback) {
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // Vivaldi: VB-131312: Handle permission requests in PermissionRequestManager
+  // so they can be forwarded to the JavaScript UI. Do not bypass that path via
+  // the Chromium webview/extension permission handling below.
+  if (!vivaldi::IsVivaldiRunning() && !vivaldi::ForcedVivaldiRunning()) {
   content::RenderFrameHost* rfh = content::RenderFrameHost::FromID(
       request_data->id.global_render_frame_host_id());
   if (rfh) {
@@ -356,6 +361,7 @@ void MediaStreamDevicePermissionContext::DecidePermission(
       }
     }
   }
+  }  // Vivaldi routing inactive
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   permissions::ContentSettingPermissionContextBase::DecidePermission(
       std::move(request_data), std::move(callback));

@@ -41,7 +41,6 @@ namespace tint::core::type {
 Matrix::Matrix(const Vector* column_type, uint32_t columns)
     : Base(Hash(tint::TypeCode::Of<Vector>().bits, columns, column_type),
            core::type::Flags{
-               Flag::kCore,
                Flag::kConstructable,
                Flag::kCreationFixedFootprint,
                Flag::kFixedFootprint,
@@ -69,6 +68,12 @@ bool Matrix::Equals(const UniqueNode& other) const {
 std::string Matrix::FriendlyName() const {
     StringStream out;
     out << "mat" << columns_ << "x" << rows_ << "<" << subtype_->FriendlyName() << ">";
+    return out.str();
+}
+
+std::string Matrix::IdentifierName() const {
+    StringStream out;
+    out << "mat" << columns_ << "x" << rows_ << "_" << subtype_->IdentifierName();
     return out.str();
 }
 

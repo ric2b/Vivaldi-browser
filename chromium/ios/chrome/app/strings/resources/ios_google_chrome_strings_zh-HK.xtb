@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="zh-HK">
-<translation id="1035560095760914532">將 Chrome 放在底部區域，方便隨時存取</translation>
 <translation id="1076643793026027628">在無痕模式下，Chrome 會自動開啟 YouTube 無痕連結。</translation>
 <translation id="1081114897601629648">以下密碼不符合要求，因此並未匯入到「Google 密碼管理工具」。</translation>
 <translation id="1086486568852410168">使用「Google 智能鏡頭」搜尋</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">來自 Chrome</translation>
 <translation id="124228879633599436">Chrome 版本過舊，請更新以確保安全。</translation>
 <translation id="1258531953614971819">Chrome 提示：將 Chrome 移至主畫面</translation>
+<translation id="1333577334443425318">將 Chrome 設定為預設瀏覽器，無需再複製其他應用程式中的連結。</translation>
 <translation id="1333745675627230582">暢玩 Chrome 恐龍遊戲</translation>
 <translation id="1343830902827845050">登入 Chrome</translation>
 <translation id="1352919863522755794">「Google 密碼管理工具」無法檢查您的密碼。請檢查互聯網連線。</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">將 Chrome 設定為預設瀏覽器，即可在所有裝置上同步分頁、密碼和付款資料</translation>
 <translation id="1504372625950710826">Chrome 無法檢查更新，請檢查互聯網連線。</translation>
 <translation id="1516692594929310090">開啟 Chrome 分頁網格。</translation>
-<translation id="152319127067424683">從 iPhone Dock 更快存取 Chrome。</translation>
 <translation id="1526327845902180576">開啟時：
 <ph name="BEGIN_INDENT" />  • 可協助 Chrome 為使用者提供更優質的使用體驗。<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@
 <translation id="1554731936187952550">Chrome 最強大的安全功能可協助防範有害網站</translation>
 <translation id="155816064895200734">將 Chrome 設定為預設瀏覽器</translation>
 <translation id="1580570086594302477">開啟新的 Chrome 無痕式分頁。</translation>
+<translation id="1605168141396675642">避免複製的麻煩。直接用 Chrome 開啟連結。</translation>
 <translation id="1646463005043273333">開啟 Chrome 設定，將 Chrome 設定為預設瀏覽器。</translation>
+<translation id="1665695109862533986">將 Chrome 設定為預設瀏覽器，輕按一下即可開啟連結</translation>
+<translation id="1668930590094369898">將 Chrome 用作預設瀏覽器</translation>
 <translation id="1670609221633730681">Chrome 提示：選擇網址列位置</translation>
 <translation id="1683863426423719967">如要接收 Chrome 的分頁提醒，請前往 iOS 設定開啟通知。</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">在 Chrome 中儲存密碼</translation>
 <translation id="1790080846677398234">將輸入的網址新增至 Chrome 書籤。</translation>
 <translation id="1799920918471566157">Chrome 提示</translation>
+<translation id="1802420021606590788">Chrome 會在雲端私人空間處理網頁標題和網址</translation>
 <translation id="1830634592642484976">此地址目前儲存在 Chrome 中。如要在各項 Google 產品中使用此資料，請儲存至 Google 帳戶 (<ph name="USER_EMAIL" />)。</translation>
 <translation id="1891812034154776216">在你離開 Chrome 時隱藏已開啟的無痕式分頁</translation>
 <translation id="1894434821386148799">這裡會顯示 Chrome 設定和其他項目</translation>
@@ -56,6 +59,7 @@
 <translation id="1973910962341002002">在「<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />」設定中，將「Chrome」切換為開啟</translation>
 <translation id="1984705450038014246">同步處理 Chrome 資料</translation>
 <translation id="1987779152850321833">完成下列建議動作，充分運用 Chrome 的各項功能。</translation>
+<translation id="2049569996960148258">隱藏「將 Chrome 用作預設瀏覽器」</translation>
 <translation id="2055826352861631739">預設使用 iPad 版 Chrome</translation>
 <translation id="2056123005618757196">Google Chrome 比以前更簡便、安全而快速，讓您事半功倍。</translation>
 <translation id="2120238739383482109">開啟 Chrome 書籤。</translation>
@@ -64,7 +68,6 @@
 <translation id="2212318912894837281">請輸入密碼短語以儲存此密碼，並在所有裝置上存取 Chrome 資料</translation>
 <translation id="2213327331203157297">在 iPhone 上關閉「封鎖模式」，就能在 Chrome 中停用此模式。</translation>
 <translation id="2242467532204595597">隨時使用 Chrome 開啟訊息、文件和其他應用程式中的連結。</translation>
-<translation id="2256384876478573507">準備好在 iPhone 瀏覽時可以更快開啟 Chrome。</translation>
 <translation id="2270691132923135296">瞭解實用的 Chrome 基礎知識以開始使用</translation>
 <translation id="2311240109311056604">開啟 Chrome 恐龍遊戲。</translation>
 <translation id="2339201583852607431">密碼將會儲存在您的 Google 帳戶 (<ph name="EMAIL" />) 中。</translation>
@@ -73,8 +76,9 @@
 <translation id="2423077901494354337">您現可在裝置上充分運用 Chrome 的功能。</translation>
 <translation id="2427791862912929107">Chrome 擁有多項功能，助您管理互聯網的資料及網頁載入速度。
 <ph name="BEGIN_LINK" />瞭解詳情<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">直接用 Chrome 開啟訊息和文件中的連結。</translation>
+<translation id="2459400997522001951">完成簡單任務，瞭解如何讓 Chrome 發揮最大效益：</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{當 Chrome 閒置 {THRESHOLD} 分鐘後，系統就會執行此操作，當中可能包括記錄和自動填入資料。}other{當 Chrome 閒置 {THRESHOLD} 分鐘後，系統就會執行此操作，當中可能包括記錄和自動填入資料。}}</translation>
-<translation id="2531823184391665648">準備好在 iPad 瀏覽時可以更快開啟 Chrome。</translation>
 <translation id="2561231791489583059">使用 Chrome 作為預設瀏覽器可保護您免受危險網站威脅，同時確保密碼安全</translation>
 <translation id="2574249610672786438">如要在任何使用 Chrome 的裝置上查看分頁，請在所有裝置上登入</translation>
 <translation id="2576431527583832481">Chrome 現在更進一步！歡迎您升級使用新版本。</translation>
@@ -89,7 +93,6 @@
 <translation id="288992067439702510">Google Chrome 的書籤數量已達上限 (<ph name="LIMIT" /> 個)，因此部分書籤未能儲存至 Google 帳戶。
 
 你必須刪除部分書籤，才能將新書籤儲存至帳戶。如果你現在登出，未儲存的書籤將會刪除。</translation>
-<translation id="2901621928549457170">在 iPad 上即時開啟 Chrome</translation>
 <translation id="2922914028977213693">輕按這裡以在 iPad 上充分運用 Chrome 的功能。</translation>
 <translation id="292371311537977079">Chrome 設定</translation>
 <translation id="2923827943290349720">關閉 Chrome 時鎖定無痕式分頁</translation>
@@ -107,10 +110,10 @@
 <translation id="3140589780564632473">在 Chrome 中搜尋影像內容</translation>
 <translation id="314782365035065913">從主畫面 Dock 更快存取 Chrome</translation>
 <translation id="3167189358072330585">您的帳戶不適用於 Google Chrome。請聯絡網域管理員，或使用一般的 Google 帳戶登入。</translation>
-<translation id="320747600144551583">Chrome 提示：啟用「強化安全瀏覽」可保障你的安全</translation>
 <translation id="322254490661677575">如要將 Chrome 的資料儲存至 Google 帳戶及使用這類資料，請輸入密碼短語。</translation>
 <translation id="3303503998967553377">在 iOS 上使用 Chrome 操作</translation>
 <translation id="3348862487678490430">將閱讀清單項目新增至 Chrome</translation>
+<translation id="3350281376951945723">將 Chrome 設定為預設瀏覽器，以更快開啟連結</translation>
 <translation id="3357827134511189025">透過 Chrome 的自動填入功能，使用任何應用程式已儲存的密碼和密鑰登入</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{當 Chrome 閒置 {THRESHOLD} 分鐘後，系統就會執行此操作}other{當 Chrome 閒置 {THRESHOLD} 分鐘後，系統就會執行此操作}}</translation>
 <translation id="3367797402528056312">完成 Chrome 設定</translation>
@@ -131,26 +134,29 @@
 <translation id="3827545470516145620">此裝置即將啟用標準安全保護功能保護</translation>
 <translation id="384394811301901750">Google Chrome 目前無法使用您的相機</translation>
 <translation id="3863841106411295595">將輸入的網址新增至 Chrome 閱讀清單。</translation>
+<translation id="3878515067127964393">省卻複製的麻煩。將 Chrome 設定為 iOS 預設瀏覽器。</translation>
 <translation id="3901001113120561395">充分運用 Chrome 的功能。</translation>
 <translation id="3913386780052199712">已登入 Chrome</translation>
+<translation id="3913747277937572860">將 Chrome 設定為預設瀏覽器，並自動開啟網絡內容。</translation>
 <translation id="3984746313391923992">您的機構要求您保持登出 Chrome。</translation>
 <translation id="3988789688219830639">Google Chrome 沒有存取相片或影片的權限。請前往「iOS 設定」&gt;「私隱」&gt;「相片」開放權限。</translation>
 <translation id="4064699917955374540">如要將 Chrome 的資料儲存至 Google 帳戶及使用這類資料，請驗證身分。</translation>
+<translation id="4093789416346364876">將 Chrome 設定為預設瀏覽器，即可在瀏覽任何網站時取得 Gemini 分析</translation>
 <translation id="411154422556990518">價格追蹤更新和 Chrome 貼士幫你緊貼最新動向。</translation>
-<translation id="4167555379306984168">查看 Chrome 的新功能</translation>
 <translation id="417201473131094001">Chrome Canary 上不支援此功能</translation>
 <translation id="424864128008805179">要登出 Chrome 嗎？</translation>
+<translation id="4314240881330431451">你可使用 Chrome 的「Google 智能鏡頭」搜尋所看到的任何事物</translation>
 <translation id="4409545895715116037">以下密鑰不符合要求，因此並未匯入到「Google 密碼管理工具」。</translation>
 <translation id="4430797724889237570">使用 Chrome 開啟 Gmail、地圖、YouTube 和其他應用程式中的連結</translation>
 <translation id="447252321002412580">協助改善 Chrome 的功能和效能</translation>
 <translation id="4523886039239821078">部份外掛程式造成 Chrome 當機。請解除安裝以下程式：</translation>
 <translation id="4568024439284012497">從 iPhone 主畫面更快存取 Chrome。</translation>
 <translation id="4574806550936185355">啟用「關閉 Chrome 時鎖定無痕式分頁」</translation>
+<translation id="457825396414281646">將 Chrome 設定為預設瀏覽器，輕按一下即可開啟連結</translation>
 <translation id="4633328489441962921">Chrome 無法檢查更新</translation>
 <translation id="4636900170638246267">登入此網站和 Chrome。</translation>
 <translation id="4647910807533196601">在 Chrome 中開啟我的最新分頁。</translation>
 <translation id="4693084815234024320">你正在使用 Chrome 無痕模式</translation>
-<translation id="4708857722625759026">從 iPad Dock 更快存取 Chrome。</translation>
 <translation id="4713740144985377441">返回 Chrome 上載檔案</translation>
 <translation id="4724297637870447613">隨時隨地使用 Chrome</translation>
 <translation id="4738647308035481133">Google Chrome 頁面</translation>
@@ -164,17 +170,15 @@
 <translation id="4903674399067644695">此資訊卡會建議您如何充分運用 Chrome 的功能。</translation>
 <translation id="49200511069271369">你的機構 (<ph name="DOMAIN" />) 會管理你登入的帳戶和使用 Chrome 的方式。管理員可設定或限制特定功能。</translation>
 <translation id="4925322001044117929">預設在 iPad 使用 Chrome</translation>
-<translation id="4934496192263958600">登入 Chrome 即可存取你的資料</translation>
 <translation id="496747131578053942">Chrome 提示：使用「Google 智能鏡頭」搜尋眼前事物</translation>
 <translation id="498985224078955265">如要將此分頁傳送至其他裝置，請在要傳送的兩部裝置上登入 Chrome。</translation>
 <translation id="5030102366287574140">Chrome 能確保系統安全，避免發生資料外洩或瀏覽不安全網站等問題。</translation>
 <translation id="5109169629909011627">查看 Chrome 書籤</translation>
 <translation id="5112925986883715005">查看 Chrome 閱讀清單</translation>
+<translation id="5116239826668864748">你現在只要在訊息、文件或其他應用程式中輕按連結，即可使用 Chrome</translation>
 <translation id="5119391094379141756">選取 [Chrome]</translation>
 <translation id="5123188916260706415">在 Chrome 中使用語音搜尋</translation>
 <translation id="5162467219239570114">Chrome 版本過舊。如果<ph name="BEGIN_LINK" />應用程式商店<ph name="END_LINK" />沒有提供任何更新，您的裝置可能已停止支援新版本的 Chrome。</translation>
-<translation id="5172049865623113551">在 iPhone 上即時開啟 Chrome</translation>
-<translation id="5179095426828744632">從 Dock 更快存取 Chrome</translation>
 <translation id="5184329579814168207">在 Chrome 中開啟</translation>
 <translation id="5190139289262548459">你的機構 (<ph name="DOMAIN" />) 會管理你登入的帳戶和使用 Chrome 的方式。</translation>
 <translation id="5209238444239954363">Chrome 無法檢查更新，請稍後再試。</translation>
@@ -238,10 +242,10 @@
 <translation id="6484712497741564393">已使用 <ph name="EMAIL" /> 的身分登入。
 
 您已使用密碼短語加密資料。如要在 Google 帳戶中使用及儲存 Chrome 資料，請輸入密碼短語。</translation>
-<translation id="6511034852811155835">Chrome 隨時候命</translation>
 <translation id="6533470733797826516">使用 Chrome 自動填入功能快速登入</translation>
 <translation id="6536544321553662809">將 Chrome 設定為預設瀏覽器，輕鬆分享和開啟連結</translation>
 <translation id="6545449117344801102">Chrome 會偵測地址，並使用「Google 地圖」為你規劃路線及提供當地資訊。</translation>
+<translation id="660537754475262202">將 Chrome 設定為預設瀏覽器，即時在此開啟連結。</translation>
 <translation id="6611692150236062461">如要在其他應用程式中輕鬆取得已儲存的密碼，請選擇 Chrome 的自動填入功能。</translation>
 <translation id="6636941099779251629">你的機構要求你登入才能使用 Chrome。<ph name="BEGIN_LINK" />瞭解詳情<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">透過私隱伺服器隱藏你的 IP 位址，再傳送經編碼隱匿的部分網址傳送給 Google。如果有網站試圖盜取你的密碼，或當你下載有害檔案時，Chrome 亦可能將網址 (包括部分網頁內容) 傳送至 Google。</translation>
@@ -249,7 +253,6 @@
 <translation id="6684809838922667136">協助改善 Chrome</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{當 Chrome 閒置 {THRESHOLD} 分鐘後，系統就會執行此操作。系統將刪除你登入時只儲存至此裝置的資料，其中可能包括記錄和密碼。}other{當 Chrome 閒置 {THRESHOLD} 分鐘後，系統就會執行此操作。系統將刪除你登入時只儲存至此裝置的資料，其中可能包括記錄和密碼。}}</translation>
 <translation id="6709398533399187136">您的密碼因資料外洩而被洩露。Google 密碼管理工具建議您立即變更密碼。</translation>
-<translation id="6718973358446066955">Chrome 設定即將完成！</translation>
 <translation id="6820553595690137150">密碼短語加密的資料不包括付款方法和地址。
 
 如要變更此設定，請<ph name="BEGIN_LINK" />刪除帳戶中的 Chrome 資料<ph name="END_LINK" />。</translation>
@@ -260,13 +263,14 @@
 如需其他會運用資料提升 Chrome 體驗的設定，請前往 <ph name="BEGIN_LINK" />Google 服務<ph name="END_LINK" />。</translation>
 <translation id="6922332667202044570">刪除 Chrome 中的瀏覽資料。</translation>
 <translation id="6924922227983877439">預設在 Chrome 中開啟連結</translation>
+<translation id="6926395711547387358">將 Chrome 設定為預設瀏覽器</translation>
 <translation id="6975725306479268850">選擇使用 Chrome 的自動填入功能</translation>
-<translation id="7001031184470316752">將 Chrome 移至 Dock</translation>
 <translation id="7038674195294813388">在 iOS 中開啟「預設應用程式」設定，然後輕按 [瀏覽器應用程式] 並選取 [Chrome]。</translation>
 <translation id="7056826488869329999">在 Chrome 中開啟並執行「安全檢查」。</translation>
 <translation id="7061455974939528301">按住 Chrome 圖示，然後按一下 [編輯主畫面]</translation>
 <translation id="7095110968493193530">儲存至 <ph name="EMAIL" /> 的「Google 密碼管理工具」</translation>
 <translation id="7124339256045485976">取得 Chrome 最新更新</translation>
+<translation id="7135936755418321901">如要與網站分享位置，請輕按 [設定] 以允許 Chrome 使用你的位置。</translation>
 <translation id="7145599899567697473">在 Chrome 儲存及自動填入密碼</translation>
 <translation id="7161390184744336561">Google Chrome 版本過舊</translation>
 <translation id="7165736900384873061">開始使用 Google Chrome 二維條碼掃描器</translation>
@@ -277,9 +281,11 @@
 <translation id="722167379782941918">Chrome 建議使用強化保護功能</translation>
 <translation id="723787869754590019">使用 Chrome 自動填入功能</translation>
 <translation id="7261678641327190792">Chrome 無法檢查密碼</translation>
+<translation id="7272091023280308138">下次直接用 Chrome 開啟連結，而無需先複製網址。</translation>
 <translation id="7272930098487145294">如要儲存圖片，請輕按 [設定] 並允許 Chrome 新增您的相片</translation>
 <translation id="7275945473750112644">由於您的帳戶由 <ph name="HOSTED_DOMAIN" /> 管理，因此您的 Chrome 資料將會從此裝置上清除</translation>
 <translation id="7284245284340063465">如果忘記密碼短語或想變更此設定，請<ph name="BEGIN_LINK" />刪除帳戶中的 Chrome 資料<ph name="END_LINK" />。</translation>
+<translation id="7287957555760192025">如果你選取或忽略建議，Chrome 會作出調整，日後向你顯示更相關的建議。</translation>
 <translation id="7296102444587051536">iOS 版 Chrome</translation>
 <translation id="7299681342915173313">你現在只要輕按電郵、文件或其他應用程式中的連結，即可使用 Chrome。</translation>
 <translation id="7334364820047587268">你的「Google 密碼管理工具」中已有這些帳戶的密碼。如果選擇匯入以下其中一個密碼，將會取代現有密碼。</translation>
@@ -292,6 +298,7 @@
 <translation id="7466693328838535498">在「搜尋小工具」框中輸入「Chrome」</translation>
 <translation id="7477056987201678345">刪除緊 Chrome 資料…</translation>
 <translation id="7492574581995589075">你的機構已關閉在 Google 帳戶中使用及儲存 Chrome 資料的功能。新書籤、密碼等資料只會儲存在此裝置上。</translation>
+<translation id="752120807649195785">將 Chrome 設定為預設瀏覽器，按一下即可開啟連結，省卻複製的麻煩。</translation>
 <translation id="7540272326042438331">分享 Chrome</translation>
 <translation id="7575971113404272499">Chrome 提示：將 Chrome 設定為預設瀏覽器</translation>
 <translation id="7581063337314642333">在 Chrome 中瀏覽分頁網格</translation>
@@ -331,13 +338,13 @@
 <translation id="8245080522851805544">裝置驗證功能讓你在關閉 Chrome 時確保瀏覽資料保密</translation>
 <translation id="8248887045858762645">Chrome 提示</translation>
 <translation id="8265730590513812063">開啟 Chrome 選單</translation>
+<translation id="8276803169904409881">將 Chrome 設定為預設瀏覽器，即時開啟其他應用程式中的連結。</translation>
 <translation id="8284376267694582021">如要使用兒童安全功能，你可以使用為兒童設定的 Google 帳戶，或在不登入帳戶的情況下使用 Chrome。<ph name="BEGIN_LINK" />瞭解詳情<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">系統將不會加密你的付款方法和地址，Chrome 上的瀏覽記錄將不會同步。
 
 只有知道密碼短語的使用者，才能讀取已加密的資料。系統不會將密碼短語傳送給 Google，Google 亦不會儲存密碼短語。如果忘記密碼短語或想變更此設定，請<ph name="BEGIN_LINK" />刪除帳戶中的 Chrome 資料<ph name="END_LINK" />。</translation>
 <translation id="8370517070665726704">版權所有 <ph name="YEAR" /> Google LLC。保留所有權利。</translation>
 <translation id="8371138994040262994">在 Chrome 中開啟設定。</translation>
-<translation id="8375378038757507658">隨時輕鬆使用 Chrome 開啟訊息或其他應用程式中的連結。</translation>
 <translation id="8387459386171870978">繼續使用 Chrome</translation>
 <translation id="8392023217086447677">已在 Chrome 無痕模式中開啟</translation>
 <translation id="840168496893712993">部份外掛程式導致 Chrome 當機，請嘗試解除安裝。</translation>
@@ -352,10 +359,12 @@
 <translation id="8544583291890527417">在 Chrome 偵測到任何私隱或安全問題時接收快訊。</translation>
 <translation id="855027533751209304">Chrome 提示：搜尋畫面內容</translation>
 <translation id="8558480467877843976">您現在隨時可使用 Chrome 瀏覽或開啟訊息、文件和其他應用程式中的連結。</translation>
+<translation id="8589791109349384456">關閉建議不會影響 Chrome 處理網頁標題和網址以提供其他功能。你可以在<ph name="BEGIN_LINK" />同步設定<ph name="END_LINK" />中管理有關資料的存取權。</translation>
 <translation id="8603022514504485810">「Google 密碼管理工具」無法檢查所有密碼。請明天再試，或<ph name="BEGIN_LINK" />檢查 Google 帳戶中的密碼<ph name="END_LINK" />。</translation>
 <translation id="8610372330814566250">在 Chrome 使用 Safari 密碼、記錄、書籤和信用卡</translation>
 <translation id="8630122478628016441">開啟「關閉 Chrome 時鎖定無痕式分頁」。</translation>
 <translation id="8673726683583791503">使用「Google 智能鏡頭」購物</translation>
+<translation id="869525545193934083">全螢幕影片說明點樣將 Chrome 設定做預設瀏覽器：喺 iOS 度打開 Chrome 設定，㩒 [預設瀏覽器應用程式]，然後揀 [Chrome]。</translation>
 <translation id="8765470054473112089">在網址列或搜尋框中輸入內容時，Chrome 會將輸入的內容傳送至預設搜尋引擎，以便取得更切合需求的建議。此功能不會在無痕模式下啟用。</translation>
 <translation id="8772179140489533211">顯示登入 Chrome 的指示。</translation>
 <translation id="8788269841521769222">您不需記住此密碼。密碼將會儲存至 <ph name="EMAIL" /> 的「Google 密碼管理工具」</translation>
@@ -369,6 +378,7 @@
 <translation id="8865415417596392024">帳戶中的 Chrome 資料</translation>
 <translation id="8874688701962049679">可協助你充分運用 Chrome 的各項提示。</translation>
 <translation id="8897749957032330183">密碼會儲存至此裝置上的「Google 密碼管理工具」。</translation>
+<translation id="898288749595466683">將 Chrome 設定為預設瀏覽器，即可直接載入網頁，省卻複製網址的麻煩。</translation>
 <translation id="9004772704776174843">你已登出 Chrome</translation>
 <translation id="9068336935206019333">在 Chrome 無痕模式中開啟</translation>
 <translation id="9082304295862405388">Gemini 可能會使用你的精確位置，具體視乎你向 Chrome 授予的權限</translation>

@@ -37,6 +37,7 @@
 #import "components/send_tab_to_self/send_tab_to_self_entry.h"
 #import "components/send_tab_to_self/send_tab_to_self_model.h"
 #import "components/send_tab_to_self/send_tab_to_self_sync_service.h"
+#import "components/send_tab_to_self/target_device_info.h"
 #import "components/sync/base/pref_names.h"
 #import "components/sync/service/sync_service.h"
 #import "components/sync/service/sync_user_settings.h"
@@ -96,6 +97,7 @@
 #import "ios/chrome/test/app/tab_test_util.h"
 #import "ios/chrome/test/app/window_test_util.h"
 #import "ios/chrome/test/earl_grey/accessibility_util.h"
+#import "ios/chrome/test/earl_grey/duo_simulator_util.h"
 #import "ios/public/provider/chrome/browser/fullscreen/fullscreen_api.h"
 #import "ios/public/provider/chrome/browser/lens/lens_api.h"
 #import "ios/public/provider/chrome/browser/primes/primes_api.h"
@@ -357,6 +359,21 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   return chrome_test_util::IsLoading();
 }
 
++ (BOOL)isAnyWebStateLoading {
+  WebStateList* web_state_list =
+      chrome_test_util::GetMainBrowser()->GetWebStateList();
+  if (!web_state_list) {
+    return NO;
+  }
+  for (int i = 0; i < web_state_list->count(); ++i) {
+    web::WebState* web_state = web_state_list->GetWebStateAt(i);
+    if (web_state && web_state->IsLoading()) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 + (void)startReloading {
   WebNavigationBrowserAgent::FromBrowser(chrome_test_util::GetMainBrowser())
       ->Reload();
@@ -482,6 +499,25 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   const GURL gurl = GURL(base::SysNSStringToUTF8(url));
   OpenNewTabCommand* command =
       [OpenNewTabCommand commandWithURLFromChrome:gurl];
+  command.textFragment = textFragment;
+  command.sendTabToSelfEntryGUID = guid;
+
+  id<SceneCommands> handler = HandlerForProtocol(
+      chrome_test_util::GetCurrentBrowser()->GetCommandDispatcher(),
+      SceneCommands);
+  [handler openURLInNewTab:command];
+}
+
++ (void)openSendTabToSelfNewBackgroundTabWithURL:(NSString*)url
+                                    textFragment:(NSString*)textFragment
+                                       entryGUID:(NSString*)guid {
+  const GURL gurl = GURL(base::SysNSStringToUTF8(url));
+  OpenNewTabCommand* command =
+      [[OpenNewTabCommand alloc] initWithURL:gurl
+                                    referrer:web::Referrer()
+                                 inIncognito:NO
+                                inBackground:YES
+                                    appendTo:OpenPosition::kLastTab];
   command.textFragment = textFragment;
   command.sendTabToSelfEntryGUID = guid;
 
@@ -758,6 +794,26 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   return GetInterfaceOrientation();
 }
 
++ (BOOL)isDuoSimulator {
+  return IsDuoSimulator();
+}
+
++ (BOOL)dispatchSimulatedDuoHingeAngle:(double)angleInDegrees {
+  return DispatchSimulatedDuoHingeAngle(angleInDegrees);
+}
+
++ (BOOL)isSimulatedDuoHingePostureSettled:(double)angleInDegrees {
+  return IsSimulatedDuoHingePostureSettled(angleInDegrees);
+}
+
++ (BOOL)dispatchSimulatedDuoOrientation:(UIDeviceOrientation)orientation {
+  return DispatchSimulatedDuoOrientation(orientation);
+}
+
++ (BOOL)isSimulatedDuoOrientationSettled:(UIDeviceOrientation)orientation {
+  return IsSimulatedDuoOrientationSettled(orientation);
+}
+
 #pragma mark - WebState Utilities (EG2)
 
 + (NSError*)tapWebStateElementInIFrameWithID:(NSString*)elementID {
@@ -915,6 +971,14 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   [handler showSettingsFromViewController:nil];
 }
 
++ (void)showTabSwitcherInWindowWithNumber:(int)windowNumber {
+  SceneState* scene = [self sceneStateWithNumber:windowNumber];
+  Browser* browser = scene.browserProviderInterface.mainBrowserProvider.browser;
+  id<SceneCommands> handler =
+      HandlerForProtocol(browser->GetCommandDispatcher(), SceneCommands);
+  [handler displayTabGridInMode:TabGridOpeningMode::kDefault];
+}
+
 #pragma mark - URL Utilities (EG2)
 
 + (NSString*)displayTitleForURL:(NSString*)URL {
@@ -1011,6 +1075,33 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   return model->GetEntryByGUID(base::SysNSStringToUTF8(guid)) != nullptr;
 }
 
++ (BOOL)hasSendTabToSelfTargetDevice:(NSString*)deviceName {
+  if (!deviceName.length) {
+    return NO;
+  }
+  ProfileIOS* original_profile = chrome_test_util::GetOriginalProfile();
+  if (!original_profile) {
+    return NO;
+  }
+  send_tab_to_self::SendTabToSelfSyncService* service =
+      SendTabToSelfSyncServiceFactory::GetForProfile(original_profile);
+  if (!service) {
+    return NO;
+  }
+  send_tab_to_self::SendTabToSelfModel* model =
+      service->GetSendTabToSelfModel();
+  if (!model || !model->IsReady()) {
+    return NO;
+  }
+  const std::string target_device_name = base::SysNSStringToUTF8(deviceName);
+  for (const auto& device : model->GetTargetDeviceInfoSortedList()) {
+    if (device.device_name == target_device_name) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 + (NSString*)textFragmentForSendTabToSelfEntryWithURL:(NSString*)URL {
   send_tab_to_self::SendTabToSelfSyncService* service =
       SendTabToSelfSyncServiceFactory::GetForProfile(
@@ -1068,10 +1159,6 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   BOOL success =
       chrome_test_util::IsUrlPresentOnClient(URL, expectPresent, &error);
   return success && !error;
-}
-
-+ (void)triggerSyncCycleForType:(syncer::DataType)type {
-  chrome_test_util::TriggerSyncCycle(type);
 }
 
 + (void)
@@ -1393,10 +1480,6 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   return IsCurrentLayoutBottomOmnibox(chrome_test_util::GetCurrentBrowser());
 }
 
-+ (BOOL)isComposeboxIOSEnabled {
-  return IsComposeboxIOSEnabled();
-}
-
 + (BOOL)isChromeNextEnabled {
   return IsChromeNextIaEnabled();
 }
@@ -1405,8 +1488,8 @@ UIViewController* FindBrowserViewController(UIViewController* root) {
   return IsOverflowMenuNTPRefactorEnabled();
 }
 
-+ (BOOL)isChromeNextShareIconVisible {
-  return IsChromeNextIaShareIconVisible();
++ (BOOL)isPinnedTabsEnabled {
+  return IsPinnedTabsEnabled();
 }
 
 #pragma mark - ContentSettings
@@ -1869,6 +1952,10 @@ int watchRunNumber = 0;
     current = current.superview;
   }
   return NO;
+}
+
++ (void)induceCrash {
+  abort();
 }
 
 @end

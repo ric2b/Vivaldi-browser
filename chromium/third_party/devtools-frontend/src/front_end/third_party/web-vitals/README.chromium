@@ -1,10 +1,10 @@
 Name: Web Vitals
 Short Name: Web Vitals
 URL: https://github.com/GoogleChrome/web-vitals
-Version: 6.0.0
+Version: 6.2.2
 License: Apache-2.0
 License File: package/LICENSE
-Revision: 67a9ddb4cf77f8d1cb2c877ccd870b9c821aa853
+Revision: 01e8b5d444810e2b81afd2b1b0194399185499a7
 Update Mechanism: Manual
 Security Critical: no
 Shipped: yes

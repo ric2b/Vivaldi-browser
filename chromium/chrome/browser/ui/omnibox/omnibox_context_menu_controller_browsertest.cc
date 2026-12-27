@@ -15,9 +15,9 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/contextual_search/searchbox_context_data.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
@@ -26,6 +26,7 @@
 #include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
 #include "chrome/browser/ui/omnibox/test_omnibox_popup_file_selector.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/drive_picker_host/drive_picker_result_handler.mojom.h"
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
@@ -45,6 +46,7 @@
 #include "components/omnibox/common/composebox_features.h"
 #include "components/omnibox/common/omnibox_metrics_utils.h"
 #include "components/prefs/testing_pref_service.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_controller.h"
@@ -54,11 +56,15 @@
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "third_party/omnibox_proto/tool_mode.pb.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/submenu_view.h"
+#include "ui/views/view_class_properties.h"
+#include "ui/views/view_tracker.h"
 
 namespace {
 
@@ -154,7 +160,7 @@ class OmniboxContextMenuControllerBrowserTest : public InProcessBrowserTest {
   }
 
   content::WebContents* GetWebContents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
   tabs::TabInterface* AddTabToBrowser(int index, const GURL& url) {
@@ -163,14 +169,14 @@ class OmniboxContextMenuControllerBrowserTest : public InProcessBrowserTest {
                                 /*check_navigation_success=*/false)) {
       return nullptr;
     }
-    return browser()->tab_strip_model()->GetTabAtIndex(index);
+    return browser()->GetTabStripModel()->GetTabAtIndex(index);
   }
 
   base::TimeTicks ActivateTabAndGetRecentTime(
       tabs::TabInterface* tab,
       base::TimeTicks previous_time = base::TimeTicks()) {
-    int index = browser()->tab_strip_model()->GetIndexOfTab(tab);
-    browser()->tab_strip_model()->ActivateTabAt(index);
+    int index = browser()->GetTabStripModel()->GetIndexOfTab(tab);
+    browser()->GetTabStripModel()->ActivateTabAt(index);
     auto get_last_active_time = [](tabs::TabInterface* t) {
       content::WebContents* wc = t->GetContents();
       return std::max(wc->GetLastActiveTimeTicks(),
@@ -211,7 +217,7 @@ class OmniboxInlineTabsContextMenuBrowserTest : public InProcessBrowserTest {
   }
 
   content::WebContents* GetWebContents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
  private:
@@ -246,7 +252,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
   GURL url2(embedded_test_server()->GetURL("/title2.html"));
   ASSERT_TRUE(AddTabAtIndex(2, url2, ui::PAGE_TRANSITION_TYPED));
 
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
 
   OmniboxContextMenuController controller(omnibox_popup_file_selector.get(),
                                           web_contents);
@@ -287,7 +293,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
 
   // Case 1: Active tab is tab 1, which is a tab that can be added
   // as context. Therefore, label it as 'current tab'.
-  browser()->tab_strip_model()->ActivateTabAt(1);
+  browser()->GetTabStripModel()->ActivateTabAt(1);
   {
     OmniboxContextMenuController controller(omnibox_popup_file_selector.get(),
                                             web_contents);
@@ -300,7 +306,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
 
   // Case 2: Active tab is tab 0 (non-addable tab for context), so tab label
   // should say 'recent tab' instead for other most recent tab.
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
   {
     OmniboxContextMenuController controller(omnibox_popup_file_selector.get(),
                                             web_contents);
@@ -330,7 +336,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
   BrowserWindowInterface* browser_window_interface =
       webui::GetBrowserWindowInterface(GetWebContents());
   SearchboxContextData* searchbox_context_data =
-      browser_window_interface->GetFeatures().searchbox_context_data();
+      SearchboxContextData::From(browser_window_interface);
   ASSERT_TRUE(searchbox_context_data);
 
   // Test Add Image.
@@ -462,8 +468,10 @@ class OmniboxContextMenuControllerPecBrowserTest : public InProcessBrowserTest {
          {omnibox::kComposeboxDriveContextMenuOption, {}},
          {omnibox::kContextManagementInComposebox, {}},
          {omnibox::kContextManagementInOmnibox, {}}},
-        /*disabled_features=*/{omnibox::kAimServerEligibilityEnabled,
-                               omnibox::kAimFuseboxEligibilityCheckEnabled});
+        /*disabled_features=*/{
+            omnibox::kAimServerEligibilityEnabled,
+            omnibox::kAimFuseboxEligibilityCheckEnabled,
+            omnibox::kComposeboxDriveContextMenuOptionSigninPromo});
   }
 
   OmniboxContextMenuControllerPecBrowserTest(
@@ -484,7 +492,7 @@ class OmniboxContextMenuControllerPecBrowserTest : public InProcessBrowserTest {
   }
 
   content::WebContents* GetWebContents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
  private:
@@ -1139,7 +1147,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
 
   // Select the tab -> This should add the tab to the context (stage it).
   {
-    tabs::TabInterface* tab = browser()->tab_strip_model()->GetTabAtIndex(1);
+    tabs::TabInterface* tab = browser()->GetTabStripModel()->GetTabAtIndex(1);
     ASSERT_TRUE(tab);
     int32_t tab_id = tab->GetHandle().raw_value();
 
@@ -1381,19 +1389,19 @@ class TestActiveTaskContextProviderObserver
 IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
                        UnderlinesNotClearedOnOtherTabsOpeningOrClosing) {
   // Start with tab 1 (index 0) active.
-  tabs::TabInterface* tab1 = browser()->tab_strip_model()->GetTabAtIndex(0);
+  tabs::TabInterface* tab1 = browser()->GetTabStripModel()->GetTabAtIndex(0);
 
   // Add tab 2 (index 1) with a normal web URL.
   GURL url2(embedded_test_server()->GetURL("/title2.html"));
   ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 1, url2,
                                      ui::PAGE_TRANSITION_TYPED,
                                      /*check_navigation_success=*/false));
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
 
   // Tab 1 is active.
-  ASSERT_EQ(tab1, browser()->tab_strip_model()->GetActiveTab());
+  ASSERT_EQ(tab1, browser()->GetTabStripModel()->GetActiveTab());
 
-  tabs::TabInterface* tab2 = browser()->tab_strip_model()->GetTabAtIndex(1);
+  tabs::TabInterface* tab2 = browser()->GetTabStripModel()->GetTabAtIndex(1);
 
   // Register test observer.
   auto* active_task_context_provider =
@@ -1417,10 +1425,10 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
   ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 2, url3,
                                      ui::PAGE_TRANSITION_TYPED,
                                      /*check_navigation_success=*/false));
-  tabs::TabInterface* tab3 = browser()->tab_strip_model()->GetTabAtIndex(2);
+  tabs::TabInterface* tab3 = browser()->GetTabStripModel()->GetTabAtIndex(2);
 
   // Ensure tab 1 is active, then add tab 3 to tab 1's local underlines list.
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
   active_task_context_provider->AddLocalTabUnderline(tab3->GetHandle());
   EXPECT_TRUE(base::test::RunUntil([&]() {
     return observer.last_context_tabs().contains(tab2->GetHandle()) &&
@@ -1428,15 +1436,15 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
   }));
 
   // Switch active tab to tab 3.
-  browser()->tab_strip_model()->ActivateTabAt(2);
-  ASSERT_EQ(3, browser()->tab_strip_model()->count());
+  browser()->GetTabStripModel()->ActivateTabAt(2);
+  ASSERT_EQ(3, browser()->GetTabStripModel()->count());
 
   // Close tab 3, removing it from tab 1's underlines.
-  browser()->tab_strip_model()->CloseWebContentsAt(
+  browser()->GetTabStripModel()->CloseWebContentsAt(
       2, TabCloseTypes::CLOSE_USER_GESTURE);
 
   // Switch back to tab 1 (index 0).
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
 
   // Verify that tab 2 is still in the local underlines of tab 1, instead of
   // being deselected (due to tab 3 being deselected) like in previous bugs.
@@ -1718,6 +1726,57 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerPecBrowserTest,
                                      ui::SimpleMenuModel::kDefaultIconSize));
 }
 
+IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerPecBrowserTest,
+                       TabsSubmenuEnabledForDeselectionWhenTabContextDisabled) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL(chrome::kChromeUIOmniboxPopupAimURL)));
+
+  auto* web_contents = GetWebContents();
+  auto owning_window = gfx::NativeWindow();
+  TestOmniboxPopupFileSelector file_selector(owning_window);
+
+  auto* web_ui = web_contents->GetWebUI();
+  auto* popup_ui = web_ui->GetController()->GetAs<OmniboxPopupUI>();
+  auto* handler = popup_ui->composebox_handler();
+
+  // Set input state where BROWSER_TAB is allowed but disabled, which is what
+  // the browser reports once the total input limit is reached.
+  omnibox::InputState test_state;
+  test_state.allowed_input_types.emplace_back(
+      omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
+  test_state.disabled_input_types.emplace_back(
+      omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
+  handler->input_state_model()->set_state_for_testing(test_state);
+
+  GURL url1(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(AddTabAtIndex(1, url1, ui::PAGE_TRANSITION_TYPED));
+
+  // Mark the added tab as attached.
+  auto* tab_strip_model = browser()->GetTabStripModel();
+  int32_t tab1_id = tab_strip_model->GetTabAtIndex(1)->GetHandle().raw_value();
+  handler->selected_tabs[base::UnguessableToken::Create()] = tab1_id;
+
+  OmniboxContextMenuController controller(&file_selector, web_contents);
+
+  // The submenu command ID should be enabled so the attached tab can be
+  // removed.
+  EXPECT_TRUE(
+      controller.IsCommandIdEnabled(IDC_OMNIBOX_CONTEXT_SHARED_TABS_SUBMENU));
+
+  // The submenu label and icon should not be styled as disabled.
+  auto* menu_model = controller.menu_model();
+  std::optional<size_t> submenu_index =
+      menu_model->GetIndexOfCommandId(IDC_OMNIBOX_CONTEXT_SHARED_TABS_SUBMENU);
+  ASSERT_TRUE(submenu_index.has_value());
+  EXPECT_EQ(menu_model->GetLabelAt(submenu_index.value()), u"Sharing 1 tab");
+  EXPECT_NE(menu_model->GetForegroundColorId(submenu_index.value()),
+            ui::kColorMenuItemForegroundDisabled);
+  EXPECT_EQ(
+      menu_model->GetIconAt(submenu_index.value()),
+      ui::ImageModel::FromVectorIcon(kTabOldIcon, ui::kColorMenuIcon,
+                                     ui::SimpleMenuModel::kDefaultIconSize));
+}
+
 IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
                        VerifyTabEnablementWhenLimitReached_NonPec) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
@@ -1757,7 +1816,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerBrowserTest,
       OmniboxPopupState::kAim);
 
   // Get the tab IDs.
-  auto* tab_strip_model = browser()->tab_strip_model();
+  auto* tab_strip_model = browser()->GetTabStripModel();
   auto* tab1 = tab_strip_model->GetTabAtIndex(1);
   int32_t tab1_id = tab1->GetHandle().raw_value();
 
@@ -1861,6 +1920,127 @@ IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerPecBrowserTest,
   }
 }
 
+IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerPecBrowserTest,
+                       ExecuteCommandDoesNotReentrantlyDestroyViews) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL(chrome::kChromeUIOmniboxPopupAimURL)));
+  auto* popup_web_contents = GetWebContents();
+
+  GURL url1(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(AddTabAtIndex(1, url1, ui::PAGE_TRANSITION_TYPED));
+
+  GURL url2(embedded_test_server()->GetURL("/title2.html"));
+  ASSERT_TRUE(AddTabAtIndex(2, url2, ui::PAGE_TRANSITION_TYPED));
+
+  auto owning_window = browser()->GetWindow()->GetNativeWindow();
+  auto omnibox_popup_file_selector =
+      std::make_unique<OmniboxPopupFileSelector>(owning_window);
+
+  auto* web_ui = popup_web_contents->GetWebUI();
+  ASSERT_TRUE(web_ui);
+  auto* popup_ui = web_ui->GetController()->GetAs<OmniboxPopupUI>();
+  ASSERT_TRUE(popup_ui);
+  auto* handler = popup_ui->composebox_handler();
+  ASSERT_TRUE(handler);
+
+  // Set input state with BROWSER_TAB and DEEP_SEARCH allowed.
+  omnibox::InputState test_state;
+  test_state.allowed_input_types.emplace_back(
+      omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
+  test_state.allowed_tools.emplace_back(
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  handler->input_state_model()->set_state_for_testing(test_state);
+
+  auto* omnibox_controller =
+      OmniboxPopupWebContentsHelper::FromWebContents(popup_web_contents)
+          ->get_omnibox_controller();
+  ASSERT_TRUE(omnibox_controller);
+  omnibox_controller->popup_state_manager()->SetPopupState(
+      OmniboxPopupState::kAim);
+
+  OmniboxContextMenu context_menu(
+      views::Widget::GetWidgetForNativeWindow(owning_window),
+      omnibox_popup_file_selector.get(), popup_web_contents);
+
+  views::MenuItemView* child_item = nullptr;
+  for (views::MenuItemView* item :
+       context_menu.menu()->GetSubmenu()->GetMenuItems()) {
+    if (item->GetProperty(views::kElementIdentifierKey) ==
+        OmniboxContextMenuController::kDeepResearchIdForTesting) {
+      child_item = item;
+      break;
+    }
+  }
+  ASSERT_TRUE(child_item);
+  int command_id = child_item->GetCommand();
+
+  views::ViewTracker tracker(child_item);
+  EXPECT_EQ(tracker.view(), child_item);
+
+  // Executing a command that mutates the input state model triggers
+  // OnInputStateChanged -> BuildMenu -> OnMenuStructureChanged.
+  // The execution guard ensures child views are not synchronously wiped
+  // while command execution is active on the stack.
+  context_menu.ExecuteCommand(command_id, 0);
+
+  EXPECT_NE(tracker.view(), nullptr);
+  EXPECT_EQ(tracker.view(), child_item);
+}
+
+IN_PROC_BROWSER_TEST_F(OmniboxContextMenuControllerPecBrowserTest,
+                       SuppressesMenuRebuildWhenClosing) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL(chrome::kChromeUIOmniboxPopupAimURL)));
+  auto* popup_web_contents = GetWebContents();
+
+  auto owning_window = browser()->GetWindow()->GetNativeWindow();
+  auto omnibox_popup_file_selector =
+      std::make_unique<OmniboxPopupFileSelector>(owning_window);
+
+  auto* web_ui = popup_web_contents->GetWebUI();
+  ASSERT_TRUE(web_ui);
+  auto* popup_ui = web_ui->GetController()->GetAs<OmniboxPopupUI>();
+  ASSERT_TRUE(popup_ui);
+  auto* handler = popup_ui->composebox_handler();
+  ASSERT_TRUE(handler);
+
+  omnibox::InputState test_state;
+  test_state.allowed_input_types.emplace_back(
+      omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
+  test_state.allowed_tools.emplace_back(
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  handler->input_state_model()->set_state_for_testing(test_state);
+
+  auto* omnibox_controller =
+      OmniboxPopupWebContentsHelper::FromWebContents(popup_web_contents)
+          ->get_omnibox_controller();
+  ASSERT_TRUE(omnibox_controller);
+  omnibox_controller->popup_state_manager()->SetPopupState(
+      OmniboxPopupState::kAim);
+
+  OmniboxContextMenu context_menu(
+      views::Widget::GetWidgetForNativeWindow(owning_window),
+      omnibox_popup_file_selector.get(), popup_web_contents);
+
+  ASSERT_TRUE(context_menu.menu());
+  views::MenuItemView* child_item = context_menu.menu()->GetMenuItemByID(33000);
+  if (!child_item && context_menu.menu()->HasSubmenu()) {
+    child_item = context_menu.menu()->GetSubmenu()->GetMenuItemAt(0);
+  }
+  ASSERT_TRUE(child_item);
+
+  views::ViewTracker tracker(child_item);
+
+  // Canceling marks the menu as closing.
+  context_menu.Cancel();
+
+  // Subsequent structure change events while closing must be suppressed.
+  context_menu.OnMenuStructureChanged();
+
+  EXPECT_NE(tracker.view(), nullptr);
+  EXPECT_EQ(tracker.view(), child_item);
+}
+
 // Recent tab/Current tab should not show since context management flag is
 // disabled by default.
 IN_PROC_BROWSER_TEST_F(OmniboxInlineTabsContextMenuBrowserTest,
@@ -1876,7 +2056,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxInlineTabsContextMenuBrowserTest,
   GURL url2(embedded_test_server()->GetURL("/title2.html"));
   ASSERT_TRUE(AddTabAtIndex(2, url2, ui::PAGE_TRANSITION_TYPED));
 
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
 
   auto owning_window = gfx::NativeWindow();
   auto omnibox_popup_file_selector =

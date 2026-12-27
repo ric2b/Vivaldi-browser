@@ -32,7 +32,7 @@ namespace vivaldi {
 
 // Returns the appropriate menu label for the IDC_INSTALL_PWA command if
 // available. Copied from app_menu_model.cc
-std::u16string GetInstallPWALabel(Browser* browser) {
+std::u16string GetInstallPWALabel(BrowserWindowInterface* browser) {
   // There may be no active web contents in tests.
   auto* const web_contents = browser->tab_strip_model()->GetActiveWebContents();
   if (!web_contents) {
@@ -117,7 +117,8 @@ std::u16string GetInstallPWALabel(Browser* browser) {
   }
 }
 
-PWAMenuController::PWAMenuController(Browser* browser) : browser_(browser) {}
+PWAMenuController::PWAMenuController(BrowserWindowInterface* browser)
+    : browser_(browser) {}
 
 void PWAMenuController::PopulateModel(ui::SimpleMenuModel* menu_model) {
   menu_model->AddSeparator(ui::NORMAL_SEPARATOR);

@@ -298,6 +298,7 @@ class VideoFrameSubmitterTest : public testing::Test {
   }
 
  protected:
+  base::test::ScopedFeatureList scoped_feature_list_;
   base::test::TaskEnvironment task_environment_;
   std::unique_ptr<base::SimpleTestTickClock> now_src_;
   std::unique_ptr<viz::FakeExternalBeginFrameSource> begin_frame_source_;
@@ -308,9 +309,6 @@ class VideoFrameSubmitterTest : public testing::Test {
   scoped_refptr<TestClientSharedImageInterface> client_shared_image_interface_;
   std::unique_ptr<VideoFrameSubmitter> submitter_;
   raw_ptr<StrictMock<MockVideoFrameResourceProvider>> resource_provider_;
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 enum class SubmissionType {
@@ -646,6 +644,34 @@ TEST_F(VideoFrameSubmitterTest, OnBeginFrameSubmitsFrame) {
   EXPECT_SUBMISSION(SubmissionType::kBeginFrame);
   viz::BeginFrameArgs args = begin_frame_source_->CreateBeginFrameArgs(
       BEGINFRAME_FROM_HERE, now_src_.get());
+  OnBeginFrame(args, {}, Vector<viz::ReturnedResource>());
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(VideoFrameSubmitterTest, OnBeginFrameThrottledDeadlines) {
+  EXPECT_CALL(*sink_, SetNeedsBeginFrame(true));
+
+  submitter_->StartRendering();
+  task_environment_.RunUntilIdle();
+
+  viz::BeginFrameArgs args = begin_frame_source_->CreateBeginFrameArgs(
+      BEGINFRAME_FROM_HERE, now_src_.get());
+  const base::TimeDelta vsync_interval = args.interval;
+  const base::TimeDelta throttled_interval = base::Seconds(2);
+  args.interval = throttled_interval;
+  args.unthrottled_interval = vsync_interval;
+
+  EXPECT_CALL(
+      *video_frame_provider_,
+      UpdateCurrentFrame(args.frame_time + vsync_interval,
+                         args.frame_time + throttled_interval + vsync_interval))
+      .WillOnce(Return(true));
+  EXPECT_GET_PUT_FRAME();
+  EXPECT_CALL(*sink_, DoSubmitCompositorFrame(_, _));
+  EXPECT_CALL(*resource_provider_, AppendQuads(_, _, _, _));
+  EXPECT_CALL(*resource_provider_, PrepareSendToParent(_));
+  EXPECT_CALL(*resource_provider_, ReleaseFrameResources());
+
   OnBeginFrame(args, {}, Vector<viz::ReturnedResource>());
   task_environment_.RunUntilIdle();
 }

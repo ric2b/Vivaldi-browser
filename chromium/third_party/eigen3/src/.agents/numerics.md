@@ -43,6 +43,13 @@ treat two NaNs as matching and cannot distinguish the sign of zero. Therefore us
 - Check zero by equality and its sign with `(numext::signbit)(value)`.
 - Check finite classification when overflow or invalid results are possible.
 
+Under `-ffast-math`, and `-ffinite-math-only` in particular, those predicates fold to constants, and clang marks every
+floating-point argument and return value `nofpclass(nan inf)`: a NaN or infinity constant then provably violates the
+attribute, is folded to poison, and the code consuming it is deleted. Wrap such constants in
+`EIGEN_FAST_MATH_CONSTANT_BARRIER` as the existing packet code does, keep finiteness probes on values the compiler
+cannot see through, and verify the changed path in a build with the flag. CI includes focused fast-math tests, including
+packet-mask and constant regressions, but they do not cover every numerical path (see [`testing.md`](testing.md)).
+
 ## Decompositions and Solvers
 
 Prefer backward-error and invariant checks over forward comparison with one reference answer. Depending on the
@@ -74,7 +81,7 @@ Computations* are standard references for choosing error measures and adversaria
 
 - Test the scalar path, generic packet fallback, and every affected backend specialization that is available. Build
   and run [`test/packetmath.cpp`](../test/packetmath.cpp) and, for special functions,
-  [`unsupported/test/special_packetmath.cpp`](../unsupported/test/special_packetmath.cpp). Report backends that were
+  [`contrib/test/special_packetmath.cpp`](../contrib/test/special_packetmath.cpp). Report backends that were
   not available locally.
 - Compare packet results with the scalar contract for special values, but use MPFR rather than assuming the scalar
   standard-library result is accurate enough to set a new finite-input ULP target.
@@ -82,6 +89,13 @@ Computations* are standard references for choosing error measures and adversaria
   approximation-region boundaries. A packet implementation must not let one lane's special value affect another.
 - Treat a few-ULP performance tradeoff as a measured, documented finite-input decision. It does not waive NaN,
   infinity, signed-zero, or domain semantics unless the API and build mode explicitly document different behavior.
+
+## Documented Bounds And Shortcut Paths
+
+A scaling threshold or overflow budget stated in a comment is part of the code: when the operation it bounds widens
+(a multiply path gains a divide, a growth factor becomes a parameter), re-derive the bound rather than carrying the
+old expression forward. Early exits and length-one shortcuts must satisfy the same invariant as the general path —
+they are where a guard added later tends not to reach — so give them regression coverage at the boundary they handle.
 
 ## Subnormals and Flush-to-Zero
 

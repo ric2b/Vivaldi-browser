@@ -34,14 +34,11 @@ std::unique_ptr<KeyedService> BuildHistoryService(
 #else
   int number_of_days_to_keep_visits = 90;
 #endif
-  history::HistoryDatabaseParams param =
-      history::HistoryDatabaseParamsForPath(
-          context->GetPath(), chrome::GetChannel());
+  history::HistoryDatabaseParams param = history::HistoryDatabaseParamsForPath(
+      context->GetPath(), chrome::GetChannel());
   param.number_of_days_to_keep_visits = number_of_days_to_keep_visits;
 
-  if (!history_service->Init(param)) {
-    return nullptr;
-  }
+  history_service->Init(param);
   return history_service;
 }
 

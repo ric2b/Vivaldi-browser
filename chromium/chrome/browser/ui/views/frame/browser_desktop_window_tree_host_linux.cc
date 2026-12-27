@@ -10,9 +10,11 @@
 #include "base/no_destructor.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_frame_view_linux.h"
 #include "chrome/browser/ui/views/frame/browser_native_widget_aura_linux.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
@@ -23,9 +25,9 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/linux/linux_ui.h"
 #include "ui/ozone/public/ozone_platform.h"
-#include "ui/platform_window/extensions/wayland_extension.h"
 #include "ui/platform_window/extensions/x11_extension.h"
 #include "ui/platform_window/platform_window_init_properties.h"
+#include "ui/views/widget/widget.h"
 #include "ui/views/window/frame_view_utils_linux.h"
 
 namespace {
@@ -45,12 +47,9 @@ absl::flat_hash_set<std::string>& SentStartupIds() {
 
 // Returns the event source for the active tab drag session.
 std::optional<ui::mojom::DragEventSource> GetCurrentTabDragEventSource() {
-  if (auto* source_context = TabDragController::GetSourceContext()) {
-    if (auto* drag_controller = source_context->GetDragController()) {
-      return drag_controller->event_source();
-    }
-  }
-  return std::nullopt;
+  return SafeInvoke(TabDragController::GetSourceContext())
+      .Then(&TabDragContext::GetDragController)
+      .Then(&TabDragController::event_source);
 }
 
 bool IsShowingFrame(bool use_custom_frame,
@@ -127,28 +126,24 @@ void BrowserDesktopWindowTreeHostLinux::TabDraggingKindChanged(
   CHECK(browser_view_);
   // If there's no tabs left, the browser window is about to close, so don't
   // call SetOverrideRedirect() to prevent the window from flashing.
-  if (!browser_view_->browser()->tab_strip_model()->count()) {
+  if (!browser_view_->browser()->GetTabStripModel()->count()) {
     return;
   }
 
-  auto* x11_extension = GetX11Extension();
-  if (x11_extension && x11_extension->IsWmTiling() &&
-      x11_extension->CanResetOverrideRedirect()) {
-    bool was_dragging_window =
-        browser_widget_->tab_drag_kind() == TabDragKind::kAllTabs;
-    bool is_dragging_window = tab_drag_kind == TabDragKind::kAllTabs;
-    if (is_dragging_window != was_dragging_window) {
-      x11_extension->SetOverrideRedirect(is_dragging_window);
-    }
+  bool was_dragging_window =
+      browser_widget_->tab_drag_kind() == TabDragKind::kAllTabs;
+  bool is_dragging_window = tab_drag_kind == TabDragKind::kAllTabs;
+  if (is_dragging_window != was_dragging_window) {
+    browser_widget_->SetBypassWindowManager(is_dragging_window);
   }
 
-  if (auto* wayland_extension =
-          ui::GetWaylandToplevelExtension(*platform_window())) {
-    if (tab_drag_kind != TabDragKind::kNone) {
-      if (auto event_source = GetCurrentTabDragEventSource()) {
-        wayland_extension->StartWindowDraggingSessionIfNeeded(
-            *event_source, /*allow_system_drag=*/true);
-      }
+  if (tab_drag_kind != TabDragKind::kNone) {
+    if (auto event_source = GetCurrentTabDragEventSource()) {
+      views::Widget::MoveLoopSource move_loop_source =
+          (*event_source == ui::mojom::DragEventSource::kTouch)
+              ? views::Widget::MoveLoopSource::kTouch
+              : views::Widget::MoveLoopSource::kMouse;
+      browser_widget_->PrepareForMoveLoop(move_loop_source);
     }
   }
 }

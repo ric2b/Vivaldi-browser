@@ -175,8 +175,8 @@ describe('isIgnoreListedEntry', () => {
        const resolver = new SourceMapsResolver.SourceMapsResolver(parsedTrace);
        await resolver.install();
        assert.isTrue(Utils.IgnoreList.isIgnoreListedEntry(profileCallWithMappings));
-       const ignoreKnownThirdPartySetting =
-           Common.Settings.Settings.instance().moduleSetting('automatically-ignore-list-known-third-party-scripts');
+       const ignoreKnownThirdPartySetting = Common.Settings.Settings.instance().resolve(
+           Workspace.IgnoreListManager.automaticallyIgnoreListKnownThirdPartyScriptsSettingDescriptor);
        const ignoreKnownThirdPartySettingValue = ignoreKnownThirdPartySetting.get();
 
        ignoreKnownThirdPartySetting.set(true);
@@ -220,7 +220,8 @@ describe('isIgnoreListedEntry', () => {
     await resolver.install();
     assert.isTrue(Utils.IgnoreList.isIgnoreListedEntry(profileCallWithContentScript));
 
-    const ignoreContentScriptSetting = Common.Settings.Settings.instance().moduleSetting('skip-content-scripts');
+    const ignoreContentScriptSetting =
+        Common.Settings.Settings.instance().resolve(Workspace.IgnoreListManager.skipContentScriptsSettingDescriptor);
     const ignoreContentScriptSettingValue = ignoreContentScriptSetting.get();
 
     ignoreContentScriptSetting.set(true);
@@ -265,17 +266,20 @@ describe('isIgnoreListedEntry', () => {
 
 function ignoreRegex(regexValue: string): void {
   const regexPatterns =
-      (Common.Settings.Settings.instance().moduleSetting('skip-stack-frames-pattern') as Common.Settings.RegExpSetting)
+      (Common.Settings.Settings.instance().resolve(
+           Workspace.IgnoreListManager.skipStackFramesPatternSettingDescriptor) as Common.Settings.RegExpSetting)
           .getAsArray();
   regexPatterns.push({pattern: regexValue, disabled: false});
 }
 
 function unignoreRegex(regexValue: string): void {
   const regexPatterns =
-      (Common.Settings.Settings.instance().moduleSetting('skip-stack-frames-pattern') as Common.Settings.RegExpSetting)
+      (Common.Settings.Settings.instance().resolve(
+           Workspace.IgnoreListManager.skipStackFramesPatternSettingDescriptor) as Common.Settings.RegExpSetting)
           .getAsArray();
   const result = regexPatterns.filter(regexPattern => regexPattern.pattern !== regexValue);
 
-  (Common.Settings.Settings.instance().moduleSetting('skip-stack-frames-pattern') as Common.Settings.RegExpSetting)
+  (Common.Settings.Settings.instance().resolve(Workspace.IgnoreListManager.skipStackFramesPatternSettingDescriptor) as
+   Common.Settings.RegExpSetting)
       .setAsArray(result);
 }

@@ -12,11 +12,6 @@
 #import "ios/public/provider/chrome/browser/font/font_api.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 
-// Vivaldi
-#import "app/vivaldi_apptools.h"
-// End Vivaldi
-
-
 namespace password_manager {
 namespace {
 

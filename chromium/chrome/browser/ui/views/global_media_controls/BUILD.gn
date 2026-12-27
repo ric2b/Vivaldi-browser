@@ -7,6 +7,11 @@ import("//crypto/features.gni")
 
 assert(toolkit_views)
 
+source_set("media_toolbar_button") {
+  public = [ "media_toolbar_button.h" ]
+  public_deps = [ "//ui/views" ]
+}
+
 source_set("global_media_controls") {
   public = [
     "cast_device_footer_view.h",
@@ -18,17 +23,16 @@ source_set("global_media_controls") {
     "media_item_ui_helper.h",
     "media_item_ui_legacy_cast_footer_view.h",
     "media_notification_device_entry_ui.h",
-    "media_toolbar_button.h",
     "media_toolbar_button_contextual_menu.h",
     "media_toolbar_button_view.h",
   ]
   public_deps = [
+    ":media_toolbar_button",
     "//base",
     "//chrome/browser/ui/global_media_controls",
     "//chrome/browser/ui/media_router",
     "//chrome/browser/ui/views/controls",
     "//chrome/browser/ui/views/location_bar:icon_label_bubble",
-    "//chrome/browser/ui/views/media_router",
     "//chrome/browser/ui/views/toolbar",
     "//components/global_media_controls",
     "//components/media_message_center",
@@ -63,8 +67,11 @@ source_set("impl") {
     "//chrome/browser/language",
     "//chrome/browser/media/router:media_router_feature",
     "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui:singleton_tabs",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/media_router",
     "//components/language/core/browser",
     "//components/live_caption:constants",
     "//components/live_caption:utils",
@@ -86,9 +93,9 @@ source_set("test_support") {
   deps = [
     ":global_media_controls",
     "//chrome/browser/media/router:test_support",
-    "//chrome/browser/ui",
     "//chrome/browser/ui/global_media_controls",
     "//chrome/browser/ui/views",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/test:test_support_ui",
     "//components/global_media_controls",
@@ -114,9 +121,9 @@ source_set("unit_tests") {
     ":global_media_controls",
     ":test_support",
     "//base",
-    "//chrome/browser/ui",
     "//chrome/browser/ui/global_media_controls",
     "//chrome/test:test_support",
+    "//chrome/test/base:menu_model_test",
     "//components/global_media_controls",
     "//components/global_media_controls:test_support",
     "//components/media_message_center",
@@ -131,7 +138,13 @@ source_set("unit_tests") {
 
   if (is_linux || is_win || is_mac) {
     sources += [ "media_dialog_view_unittest.cc" ]
-    deps += [ "//chrome/browser/accessibility" ]
+    deps += [
+      "//chrome/browser/accessibility",
+      "//chrome/browser/accessibility/live_caption",
+      "//components/live_caption:constants",
+      "//components/live_caption:utils",
+      "//components/prefs",
+    ]
   }
 
   if (use_nss_certs && is_chromeos) {
@@ -148,24 +161,30 @@ source_set("browser_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
+  sources = [ "media_toolbar_button_contextual_menu_browsertest.cc" ]
+  deps = [
+    ":global_media_controls",
+    "//base",
+    "//build:branding_buildflags",
+    "//chrome/app:command_ids",
+    "//chrome/browser/ui",
+    "//chrome/test:test_support",
+    "//content/test:test_support",
+  ]
+
   # The dump-accessibility-events browser test is not built on ChromeOS:
   # DumpAccessibilityEventsViewsTestBase::EventTestPasses() is empty there,
   # which would leave the parameterized suite uninstantiated and fail the
   # test launcher. This mirrors the original !is_chromeos guard the test
   # had in //chrome/test:browser_tests.
   if (!is_chromeos) {
-    sources = [ "media_item_ui_device_selector_view_dump_accessibility_events_browsertest.cc" ]
-    deps = [
-      ":global_media_controls",
-      "//base",
-      "//chrome/browser/ui",
+    sources += [ "media_item_ui_device_selector_view_dump_accessibility_events_browsertest.cc" ]
+    deps += [
       "//chrome/browser/ui/global_media_controls",
       "//chrome/browser/ui/views/accessibility:dump_accessibility_events_views_browsertest_base",
-      "//chrome/test:test_support",
       "//components/global_media_controls",
       "//components/global_media_controls:test_support",
       "//components/media_message_center",
-      "//content/test:test_support",
       "//ui/accessibility",
       "//ui/views",
     ]
@@ -180,8 +199,10 @@ source_set("interactive_ui_tests") {
     ":global_media_controls",
     ":test_support",
     "//base",
+    "//base/i18n:test_support",
     "//chrome/browser/ui",
     "//chrome/browser/ui/global_media_controls",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
     "//components/global_media_controls",

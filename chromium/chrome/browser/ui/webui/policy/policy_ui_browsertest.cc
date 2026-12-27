@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/cfi_buildflags.h"
+#include "base/command_line.h"
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/files/file_util.h"
@@ -29,7 +30,6 @@
 #include "base/time/clock.h"
 #include "base/time/time.h"
 #include "base/values.h"
-#include "build/android_buildflags.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
@@ -38,13 +38,19 @@
 #include "chrome/browser/policy/profile_policy_connector_builder.h"
 #include "chrome/browser/policy/schema_registry_service.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/chrome_switches.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/test/base/chrome_test_utils.h"
 #include "chrome/test/base/platform_browser_test.h"
+#include "components/enterprise/browser/reporting/common_pref_names.h"
 #include "components/policy/core/browser/browser_policy_connector.h"
 #include "components/policy/core/browser/webui/policy_status_provider.h"
+#include "components/policy/core/common/cloud/cloud_policy_core.h"
+#include "components/policy/core/common/cloud/cloud_policy_manager.h"
 #include "components/policy/core/common/cloud/cloud_policy_refresh_scheduler.h"
+#include "components/policy/core/common/cloud/cloud_policy_store.h"
 #include "components/policy/core/common/cloud/enterprise_metrics.h"
+#include "components/policy/core/common/cloud/mock_cloud_policy_client.h"
 #include "components/policy/core/common/external_data_fetcher.h"
 #include "components/policy/core/common/features.h"
 #include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
@@ -56,13 +62,16 @@
 #include "components/policy/core/common/policy_types.h"
 #include "components/policy/core/common/schema.h"
 #include "components/policy/policy_constants.h"
+#include "components/policy/proto/device_management_backend.pb.h"
 #include "components/strings/grit/components_strings.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
@@ -78,7 +87,7 @@
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/download/download_prefs.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/account_id/account_id.h"
@@ -87,6 +96,10 @@
 #include "extensions/common/extension_builder.h"
 #include "extensions/common/features/simple_feature.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/enterprise/reporting/browser_launch/scoped_initial_command_line.h"
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
 
 using testing::_;
 using testing::Return;
@@ -449,11 +462,11 @@ bool PolicyUIStatusTest::ReloadPolicies(content::WebContents* contents) {
 #if !BUILDFLAG(IS_ANDROID)
 IN_PROC_BROWSER_TEST_F(PolicyUIStatusTest, CheckPolicyUiInGuestProfile) {
   // Verifies that the page opens in guest session.
-  const Browser* policy_browser = OpenURLOffTheRecord(
+  const BrowserWindowInterface* policy_browser = OpenURLOffTheRecord(
       browser()->GetProfile(), GURL(chrome::kChromeUIPolicyURL));
   ASSERT_TRUE(policy_browser);
   content::WebContents* contents =
-      policy_browser->tab_strip_model()->GetActiveWebContents();
+      policy_browser->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(ReloadPolicies(contents));
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -621,13 +634,7 @@ IN_PROC_BROWSER_TEST_P(PolicyUITest, SendPolicyNames) {
   VerifyPolicies(expected_policies);
 }
 
-// TODO(crbug.com/384989795): Fails on desktop android, see bug.
-#if BUILDFLAG(IS_DESKTOP_ANDROID)
-#define MAYBE_SendPolicyValues DISABLED_SendPolicyValues
-#else
-#define MAYBE_SendPolicyValues SendPolicyValues
-#endif
-IN_PROC_BROWSER_TEST_P(PolicyUITest, MAYBE_SendPolicyValues) {
+IN_PROC_BROWSER_TEST_P(PolicyUITest, SendPolicyValues) {
   // Verifies that policy values are sent to the UI and processed there
   // correctly by setting the values of four known and one unknown policy and
   // checking that the policy table contains the policy names, values and
@@ -766,11 +773,11 @@ IN_PROC_BROWSER_TEST_P(PolicyUITest, ReportButtonWithProfileReporting) {
 
 #if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
 IN_PROC_BROWSER_TEST_P(PolicyUITest, ReportButtonOTRProfile) {
-  Browser* otr_browser = OpenURLOffTheRecord(browser()->GetProfile(),
-                                             GURL(chrome::kChromeUIPolicyURL));
+  BrowserWindowInterface* otr_browser = OpenURLOffTheRecord(
+      browser()->GetProfile(), GURL(chrome::kChromeUIPolicyURL));
   ASSERT_TRUE(otr_browser);
   content::WebContents* otr_contents =
-      otr_browser->tab_strip_model()->GetActiveWebContents();
+      otr_browser->GetTabStripModel()->GetActiveWebContents();
 
   // Concretely assert that CloudProfileReportingServiceFactory returns nullptr
   // for OTR profile, so no reporting service / scheduler is available.
@@ -799,7 +806,78 @@ IN_PROC_BROWSER_TEST_P(PolicyUITest, ReportButtonOTRProfile) {
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
 
-#if !BUILDFLAG(IS_CHROMEOS)
+IN_PROC_BROWSER_TEST_P(PolicyUITest, StatusUpdated) {
+  static constexpr char kInitialUsername[] = "user@example.com";
+  static constexpr char kInitialClientId[] = "fake_client_id";
+  static constexpr char kUpdatedUsername[] = "updated_user@example.com";
+  static constexpr char kUpdatedClientId[] = "updated_client_id";
+
+  auto* policy_manager = GetProfile()->GetCloudPolicyManager();
+  ASSERT_TRUE(policy_manager);
+  if (!policy_manager->core()->client()) {
+    policy_manager->core()->Connect(
+        std::make_unique<policy::MockCloudPolicyClient>());
+  }
+  auto policy_data = std::make_unique<enterprise_management::PolicyData>();
+  policy_data->set_state(enterprise_management::PolicyData::ACTIVE);
+  policy_data->set_username(kInitialUsername);
+  policy_data->set_device_id(kInitialClientId);
+  policy_manager->core()->store()->set_policy_data_for_testing(
+      std::move(policy_data));
+
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), GURL(chrome::kChromeUIPolicyURL)));
+
+  const std::string kListenForStatusUpdateJs = R"(
+    (async () => {
+      const {BrowserProxy} = await import('./browser_proxy.js');
+      window.statusUpdatedData = null;
+      BrowserProxy.listenForStatusUpdated((status) => {
+        window.statusUpdatedData = status;
+      });
+      return true;
+    })();
+  )";
+  ASSERT_EQ(true, content::EvalJs(web_contents(), kListenForStatusUpdateJs));
+
+  // Update policy data and trigger SendStatus() via preference change.
+  auto updated_policy_data =
+      std::make_unique<enterprise_management::PolicyData>();
+  updated_policy_data->set_state(enterprise_management::PolicyData::ACTIVE);
+  updated_policy_data->set_username(kUpdatedUsername);
+  updated_policy_data->set_device_id(kUpdatedClientId);
+  policy_manager->core()->store()->set_policy_data_for_testing(
+      std::move(updated_policy_data));
+
+  // Triggers SendStatus on the C++ side.
+  g_browser_process->local_state()->SetTime(
+      enterprise_reporting::kLastUploadSucceededTimestamp, base::Time::Now());
+
+  const std::string kWaitForStatusUpdateJs = base::StringPrintf(
+      R"(
+    new Promise(resolve => {
+      const check = () => {
+        const user = window.statusUpdatedData && window.statusUpdatedData.user;
+        if (user &&
+            user.username === '%s' &&
+            user.clientId === '%s' &&
+            user.domain === 'example.com' &&
+            user.policyDescriptionKey === 'statusUser' &&
+            user.error === false) {
+          resolve(true);
+        } else {
+          setTimeout(check, 50);
+        }
+      };
+      check();
+    });
+  )",
+      kUpdatedUsername, kUpdatedClientId);
+  EXPECT_EQ(true, content::EvalJs(web_contents(), kWaitForStatusUpdateJs));
+}
+
+// TODO(crbug.com/442259475): Crashes on Android WebUI.
+#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
 class PolicyPrecedenceUITest
     : public PolicyUITestBase,
       public ::testing::WithParamInterface<std::tuple<
@@ -901,7 +979,7 @@ INSTANTIATE_TEST_SUITE_P(PolicyPrecedenceUITestInstance,
                                           testing::Bool(),
                                           testing::Bool(),
                                           testing::Bool()));
-#endif  // !BUILDFLAG(IS_CHROMEOS)
+#endif  // !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROID)
 // TODO(https://crbug.com/1027135) Add tests to verify extension policies are
@@ -1142,5 +1220,88 @@ INSTANTIATE_TEST_SUITE_P(All,
                              testing::Values(false),
 #endif
                              testing::Bool()));
+
+#if !BUILDFLAG(IS_CHROMEOS)
+constexpr char kCheckBannerJs[] =
+    "(() => {"
+    "  const app = document.querySelector('policy-app');"
+    "  return !!app && "
+    "!!app.shadowRoot.querySelector('#command-line-arguments-warning');"
+    "})();";
+
+constexpr char kGetCommandLineArgsJs[] =
+    "(() => {"
+    "  const app = document.querySelector('policy-app');"
+    "  const el = app && "
+    "app.shadowRoot.querySelector('#command-line-arguments');"
+    "  return el ? el.textContent : '';"
+    "})();";
+
+IN_PROC_BROWSER_TEST_F(PolicyUITestBase, NoWarningWithoutCommandLineArguments) {
+  base::CommandLine empty_command_line(
+      base::FilePath(FILE_PATH_LITERAL("chrome")));
+  enterprise_reporting::ScopedInitialCommandLine override_cli(
+      &empty_command_line);
+
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), GURL(chrome::kChromeUIPolicyURL)));
+
+  EXPECT_EQ(false, content::EvalJs(web_contents(), kCheckBannerJs));
+}
+
+IN_PROC_BROWSER_TEST_F(PolicyUITestBase, ShowsWarningWithCommandLineArguments) {
+  base::CommandLine custom_command_line(
+      base::FilePath(FILE_PATH_LITERAL("chrome")));
+  custom_command_line.AppendSwitch("test-custom-argument");
+  enterprise_reporting::ScopedInitialCommandLine override_cli(
+      &custom_command_line);
+
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), GURL(chrome::kChromeUIPolicyURL)));
+
+  EXPECT_EQ(true, content::EvalJs(web_contents(), kCheckBannerJs));
+  EXPECT_THAT(
+      content::EvalJs(web_contents(), kGetCommandLineArgsJs).ExtractString(),
+      testing::HasSubstr("test-custom-argument"));
+}
+
+IN_PROC_BROWSER_TEST_F(PolicyUITestBase,
+                       NoWarningWithIgnoredCommandLineArguments) {
+  base::CommandLine custom_command_line(
+      base::FilePath(FILE_PATH_LITERAL("chrome")));
+  custom_command_line.AppendSwitchASCII(switches::kProfileDirectory, "Default");
+  enterprise_reporting::ScopedInitialCommandLine override_cli(
+      &custom_command_line);
+
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), GURL(chrome::kChromeUIPolicyURL)));
+
+  EXPECT_EQ(false, content::EvalJs(web_contents(), kCheckBannerJs));
+}
+
+IN_PROC_BROWSER_TEST_F(PolicyUITestBase,
+                       ShowsWarningWithCustomAndIgnoredCommandLineArguments) {
+  base::CommandLine custom_command_line(
+      base::FilePath(FILE_PATH_LITERAL("chrome")));
+  // kProfileDirectory is in the ignore list.
+  custom_command_line.AppendSwitchASCII(switches::kProfileDirectory, "Default");
+  custom_command_line.AppendSwitch("test-custom-argument");
+  enterprise_reporting::ScopedInitialCommandLine override_cli(
+      &custom_command_line);
+
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), GURL(chrome::kChromeUIPolicyURL)));
+
+  EXPECT_EQ(true, content::EvalJs(web_contents(), kCheckBannerJs));
+
+  // Ignored switch must not appear.
+  EXPECT_THAT(
+      content::EvalJs(web_contents(), kGetCommandLineArgsJs).ExtractString(),
+      testing::Not(testing::HasSubstr(switches::kProfileDirectory)));
+  EXPECT_THAT(
+      content::EvalJs(web_contents(), kGetCommandLineArgsJs).ExtractString(),
+      testing::HasSubstr("test-custom-argument"));
+}
+#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 #endif  // !BUILDFLAG(IS_ANDROID)

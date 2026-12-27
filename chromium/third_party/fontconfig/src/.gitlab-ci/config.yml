@@ -1,51 +1,26 @@
-.default_tag: &default_tag "2026-04-28.1"
+.default_tag: &default_tag "2026-09-04.0"
 
 build_patterns:
-  - name: "autotools shared expat"
-    variables:
-      FC_BUILDSYS: autotools
-      FC_BUILD_TYPE: shared
-      FC_XML_BACKEND: expat
-  - name: "autotools shared libxml2"
-    variables:
-      FC_BUILDSYS: autotools
-      FC_BUILD_TYPE: shared
-      FC_XML_BACKEND: libxml2
-  - name: "autotools static expat"
-    variables:
-      FC_BUILDSYS: autotools
-      FC_BUILD_TYPE: static
-      FC_XML_BACKEND: expat
-  - name: "autotools static libxml2"
-    variables:
-      FC_BUILDSYS: autotools
-      FC_BUILD_TYPE: static
-      FC_XML_BACKEND: libxml2
   - name: "meson shared expat"
     variables:
       FC_BUILDSYS: meson
       FC_BUILD_TYPE: shared
       FC_XML_BACKEND: expat
+      FC_TEST_EXEC: cache-compat
+      FC_BASELINE_TAG: ""
   - name: "meson shared libxml2"
     variables:
       FC_BUILDSYS: meson
       FC_BUILD_TYPE: shared
       FC_XML_BACKEND: libxml2
-  - name: "meson static expat"
-    variables:
-      FC_BUILDSYS: meson
-      FC_BUILD_TYPE: static
-      FC_XML_BACKEND: expat
-  - name: "meson static libxml2"
+      FC_TEST_EXEC: meson-install-shared
+  - name: "meson static libxml2 fontations"
     variables:
       FC_BUILDSYS: meson
       FC_BUILD_TYPE: static
       FC_XML_BACKEND: libxml2
-  - name: "meson static fontations"
-    variables:
-      FC_BUILDSYS: meson
-      FC_BUILD_TYPE: static
       FC_BUILD_ENABLED: "fontations"
+      FC_TEST_EXEC: meson-install-static
 
 test_patterns:
   - name: "subproject-build shared"
@@ -58,15 +33,16 @@ test_patterns:
       FC_BUILDSYS: meson
       FC_BUILD_TYPE: static
       FC_BUILD_SUBPROJECT: 1
-  - name: "meson-install-shared"
-    parent: "meson shared libxml2"
-  - name: "meson-install-static"
-    parent: "meson static libxml2"
   - name: "ASAN/UBSAN"
     variables:
       FC_BUILDSYS: meson
       FC_BUILD_TYPE: shared
       FC_BUILD_ASAN: address,undefined
+  - name: "TSAN"
+    variables:
+      FC_BUILDSYS: meson
+      FC_BUILD_TYPE: shared
+      FC_BUILD_ASAN: thread
 
 distributions:
   - name: alpine
@@ -88,8 +64,8 @@ distributions:
     qemu_based: false
     versions:
       - "rawhide"
+      - "45"
       - "44"
-      - "43"
     builds:
       - name: "standard build"
         upload: "rawhide"
@@ -121,7 +97,7 @@ distributions:
     base_type: freebsd
     qemu_based: true
     versions:
-      - "14.3"
+      - "14.4"
     builds:
       - name: "standard build"
         variables:
@@ -178,12 +154,9 @@ packages:
     needed:
       [
         "@buildsys-build",
-        "autoconf",
-        "automake",
         "clang-devel",
         "clang-tools-extra",
         "curl",
-        "libtool",
         "gettext",
         "gettext-devel",
         "gperf",
@@ -194,7 +167,7 @@ packages:
         "git",
         "git-clang-format",
         "docbook-utils",
-        "docbook-utils-pdf",
+        "wkhtmltopdf",
         "bubblewrap",
         "ninja-build",
         "wget",
@@ -203,6 +176,7 @@ packages:
         "cargo",
         "bindgen-cli",
         "libasan",
+        "libtsan",
         "libubsan",
         "libabigail",
       ]
@@ -219,7 +193,7 @@ packages:
         "git",
         "wget",
         "python3",
-        "py311-pip",
+        "py312-pip",
         "pkgconf",
         "gmake",
         "gettext-runtime",

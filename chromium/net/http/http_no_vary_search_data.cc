@@ -42,10 +42,11 @@ std::optional<std::vector<std::string>> ParseStringList(
   std::vector<std::string> keys;
   keys.reserve(items.size());
   for (const auto& item : items) {
-    if (!item.item.is_string()) {
+    const std::string* string = item.item.GetIfString();
+    if (!string) {
       return std::nullopt;
     }
-    keys.push_back(UnescapePercentEncodedUrl(item.item.GetString()));
+    keys.push_back(UnescapePercentEncodedUrl(*string));
   }
   return keys;
 }
@@ -199,13 +200,12 @@ bool HttpNoVarySearchData::HasBooleanParamsMember(
   if (it == dict->end()) {
     return false;
   }
-  const auto& member = it->second;
-  if (member.member_is_inner_list) {
+  const net::structured_headers::ParameterizedItem* item =
+      it->second.GetIfItem();
+  if (!item) {
     return false;
   }
-  // This is guaranteed by the structured headers parser API.
-  CHECK_EQ(member.member.size(), 1u);
-  return member.member[0].item.is_boolean();
+  return item->item.is_boolean();
 }
 
 bool HttpNoVarySearchData::operator==(const HttpNoVarySearchData& rhs) const =
@@ -251,25 +251,32 @@ HttpNoVarySearchData::ParseNoVarySearchDictionary(
   // Populate `vary_on_key_order` based on the `key-order` key.
   if (auto keyorder_it = dict.find(keys::kKeyOrder);
       keyorder_it != dict.end()) {
-    const auto& key_order = keyorder_it->second;
-    if (key_order.member_is_inner_list ||
-        !key_order.member[0].item.is_boolean()) {
+    const net::structured_headers::ParameterizedItem* item =
+        keyorder_it->second.GetIfItem();
+    const bool* boolean = item ? item->item.GetIfBoolean() : nullptr;
+    if (!boolean) {
       return base::unexpected(ParseErrorEnum::kNonBooleanKeyOrder);
     }
-    vary_on_key_order = !key_order.member[0].item.GetBoolean();
+    vary_on_key_order = !*boolean;
   }
 
   // Populate `affected_params` or `vary_by_default` based on the "params" key.
   if (auto params_it = dict.find(keys::kParams); params_it != dict.end()) {
     const auto& params = params_it->second;
-    if (params.member_is_inner_list) {
-      auto keys = ParseStringList(params.member);
+    if (const net::structured_headers::InnerList* inner_list =
+            params.GetIfInnerList()) {
+      auto keys = ParseStringList(inner_list->items);
       if (!keys.has_value()) {
         return base::unexpected(ParseErrorEnum::kParamsNotStringList);
       }
       affected_params = std::move(*keys);
-    } else if (params.member[0].item.is_boolean()) {
-      vary_by_default = !params.member[0].item.GetBoolean();
+    } else if (const net::structured_headers::ParameterizedItem* item =
+                   params.GetIfItem()) {
+      if (const bool* boolean = item->item.GetIfBoolean()) {
+        vary_by_default = !*boolean;
+      } else {
+        return base::unexpected(ParseErrorEnum::kParamsNotStringList);
+      }
     } else {
       return base::unexpected(ParseErrorEnum::kParamsNotStringList);
     }
@@ -283,10 +290,12 @@ HttpNoVarySearchData::ParseNoVarySearchDictionary(
     if (vary_by_default) {
       return base::unexpected(ParseErrorEnum::kExceptWithoutTrueParams);
     }
-    if (!excepted_params.member_is_inner_list) {
+    const net::structured_headers::InnerList* inner_list =
+        excepted_params.GetIfInnerList();
+    if (!inner_list) {
       return base::unexpected(ParseErrorEnum::kExceptNotStringList);
     }
-    auto keys = ParseStringList(excepted_params.member);
+    auto keys = ParseStringList(inner_list->items);
     if (!keys.has_value()) {
       return base::unexpected(ParseErrorEnum::kExceptNotStringList);
     }
@@ -304,7 +313,7 @@ HttpNoVarySearchData::ParseNoVarySearchDictionary(
   no_vary_search.vary_on_key_order_ = vary_on_key_order;
   no_vary_search.vary_by_default_ = vary_by_default;
 
-  return base::ok(no_vary_search);
+  return no_vary_search;
 }
 
 bool HttpNoVarySearchData::AreEquivalentOldImpl(const GURL& a,
@@ -417,13 +426,13 @@ std::optional<std::string> HttpNoVarySearchData::SerializeToString() const {
       for (const auto& param : affected_params_) {
         param_items.push_back(structured_headers::ParameterizedItem(
             structured_headers::Item(
-                base::EscapeQueryParamValue(param, /*use_plus=*/true),
-                structured_headers::Item::kStringType),
+                structured_headers::Item::string,
+                base::EscapeQueryParamValue(param, /*use_plus=*/true)),
             {}));
       }
       members.emplace_back(
           keys::kParams,
-          structured_headers::ParameterizedMember(param_items, {}));
+          structured_headers::ParameterizedMember(std::move(param_items), {}));
     }
   } else {
     members.emplace_back(keys::kParams,
@@ -435,13 +444,13 @@ std::optional<std::string> HttpNoVarySearchData::SerializeToString() const {
       for (const auto& param : affected_params_) {
         except_items.push_back(structured_headers::ParameterizedItem(
             structured_headers::Item(
-                base::EscapeQueryParamValue(param, /*use_plus=*/true),
-                structured_headers::Item::kStringType),
+                structured_headers::Item::string,
+                base::EscapeQueryParamValue(param, /*use_plus=*/true)),
             {}));
       }
       members.emplace_back(
           keys::kExcept,
-          structured_headers::ParameterizedMember(except_items, {}));
+          structured_headers::ParameterizedMember(std::move(except_items), {}));
     }
   }
 

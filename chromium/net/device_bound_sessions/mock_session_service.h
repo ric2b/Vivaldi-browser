@@ -9,8 +9,10 @@
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/types/expected.h"
 #include "net/device_bound_sessions/registration_fetcher_param.h"
 #include "net/device_bound_sessions/session_challenge_param.h"
+#include "net/device_bound_sessions/session_error.h"
 #include "net/device_bound_sessions/session_service.h"
 #include "net/ssl/ssl_cert_request_info.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
@@ -35,9 +37,7 @@ class SessionServiceMock : public SessionService {
               (override));
   MOCK_METHOD(std::optional<SessionService::DeferralParams>,
               ShouldDefer,
-              (DbscRequest & request,
-               HttpRequestHeaders* extra_headers,
-               const FirstPartySetMetadata& first_party_set_metadata),
+              (DbscRequest & request, HttpRequestHeaders* extra_headers),
               (override));
   MOCK_METHOD(void,
               DeferRequestForRefresh,
@@ -49,7 +49,6 @@ class SessionServiceMock : public SessionService {
               SetChallengeForBoundSession,
               (OnAccessCallback on_access_callback,
                DbscRequest& request,
-               const FirstPartySetMetadata& first_party_set_metadata,
                const SessionChallengeParam& challenge_param),
               (override));
   MOCK_METHOD(
@@ -68,6 +67,19 @@ class SessionServiceMock : public SessionService {
                const SessionKey& session_key,
                SessionService::OnAccessCallback per_request_callback),
               (override));
+  MOCK_METHOD(bool,
+              AddPreProvisionedKey,
+              (const url::Origin&,
+               std::string_view,
+               const GURL&,
+               unexportable_keys::UnexportableSigningKeyId),
+              (override));
+  MOCK_METHOD(
+      (SessionErrorOr<unexportable_keys::UnexportableSigningKeyId>),
+      FindPreProvisionedKey,
+      (const ProviderRegistrationParams& provider_params,
+       base::optional_ref<const url::Origin> original_request_initiator),
+      (override));
   MOCK_METHOD(void,
               DeleteAllSessions,
               (DeletionReason reason,
@@ -117,15 +129,17 @@ class SessionServiceMock : public SessionService {
               (override));
   MOCK_METHOD(void,
               HandleResponseHeaders,
-              (DbscRequest & request,
-               HttpResponseHeaders* headers,
-               const FirstPartySetMetadata& first_party_set_metadata),
+              (DbscRequest & request, HttpResponseHeaders* headers),
               (override));
   MOCK_METHOD(void,
               SelectClientCertificate,
               (const GURL& url,
                scoped_refptr<SSLCertRequestInfo> cert_info,
                SelectClientCertificateCallback callback),
+              (override));
+  MOCK_METHOD(void,
+              PrewarmSessionsForUrl,
+              (const GURL& url, PrewarmCallback callback),
               (override));
 };
 

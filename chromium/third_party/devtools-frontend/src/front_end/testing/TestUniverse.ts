@@ -14,6 +14,8 @@ import * as AutofillManager from '../models/autofill_manager/autofill_manager.js
 import * as Badges from '../models/badges/badges.js';
 import * as Bindings from '../models/bindings/bindings.js';
 import * as Breakpoints from '../models/breakpoints/breakpoints.js';
+import * as ChangeTracker from '../models/change_tracker/change_tracker.js';
+import * as CommentManager from '../models/comment_manager/comment_manager.js';
 import * as CrUXManager from '../models/crux-manager/crux-manager.js';
 import * as Emulation from '../models/emulation/emulation.js';
 import * as IssuesManager from '../models/issues_manager/issues_manager.js';
@@ -22,6 +24,7 @@ import * as LiveMetrics from '../models/live-metrics/live-metrics.js';
 import * as Logs from '../models/logs/logs.js';
 import * as Persistence from '../models/persistence/persistence.js';
 import * as ProjectSettings from '../models/project_settings/project_settings.js';
+import * as SourceMapScopes from '../models/source_map_scopes/source_map_scopes.js';
 import * as Workspace from '../models/workspace/workspace.js';
 import * as WorkspaceDiff from '../models/workspace_diff/workspace_diff.js';
 
@@ -53,6 +56,7 @@ export class TestUniverse implements Foundation.Universe.Universe {
   readonly #context = new Root.DevToolsContext.WritableDevToolsContext();
   readonly #creationOptions?: CreationOptions;
   readonly supportsEmulation = true;
+  readonly initAutomaticFilesystem: boolean;
 
   readonly #producers = new Map<Root.DevToolsContext.ConstructorT<unknown>, () => unknown>([
     [
@@ -107,6 +111,18 @@ export class TestUniverse implements Foundation.Universe.Universe {
                                                                 this.debuggerWorkspaceBinding, this.settings),
     ],
     [
+      CommentManager.CD4ABridge.CD4ABridge,
+      () => new CommentManager.CD4ABridge.CD4ABridge(this.commentManager, this.targetManager, this.networkLog),
+    ],
+    [
+      ChangeTracker.ChangeTracker.ChangeTracker,
+      () => new ChangeTracker.ChangeTracker.ChangeTracker(this.commentManager),
+    ],
+    [
+      CommentManager.CommentManager.CommentManager,
+      () => new CommentManager.CommentManager.CommentManager(),
+    ],
+    [
       Common.Console.Console,
       () => new Common.Console.Console(),
     ],
@@ -128,6 +144,10 @@ export class TestUniverse implements Foundation.Universe.Universe {
     [
       CrUXManager.CrUXManager,
       () => new CrUXManager.CrUXManager(this.targetManager, this.settings),
+    ],
+    [
+      IssuesManager.DOMIssuesManager.DOMIssuesManager,
+      () => new IssuesManager.DOMIssuesManager.DOMIssuesManager(this.issuesManager, this.targetManager),
     ],
     [
       Emulation.DeviceModeModel.DeviceModeModel,
@@ -152,7 +172,7 @@ export class TestUniverse implements Foundation.Universe.Universe {
     ],
     [
       LiveMetrics.LiveMetrics,
-      () => new LiveMetrics.LiveMetrics(this.targetManager, this.deviceModeModel),
+      () => new LiveMetrics.LiveMetrics(this.targetManager, this.settings, this.deviceModeModel),
     ],
     [
       Logs.LogManager.LogManager,
@@ -164,18 +184,28 @@ export class TestUniverse implements Foundation.Universe.Universe {
     ],
     [
       Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager,
-      () => new Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager(
-          this.#creationOptions?.inspectorFrontendHost ?? Host.InspectorFrontendHost.InspectorFrontendHostInstance,
-          this.projectSettingsModel,
-          ),
+      () => {
+        if (!this.initAutomaticFilesystem) {
+          throw new Error('AutomaticFileSystemManager is not enabled in this TestUniverse.');
+        }
+        return new Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager(
+            this.#creationOptions?.inspectorFrontendHost ?? Host.InspectorFrontendHost.InspectorFrontendHostInstance,
+            this.projectSettingsModel!,
+        );
+      },
     ],
     [
       Persistence.AutomaticFileSystemWorkspaceBinding.AutomaticFileSystemWorkspaceBinding,
-      () => new Persistence.AutomaticFileSystemWorkspaceBinding.AutomaticFileSystemWorkspaceBinding(
-          this.automaticFileSystemManager,
-          this.isolatedFileSystemManager,
-          this.workspace,
-          ),
+      () => {
+        if (!this.initAutomaticFilesystem) {
+          throw new Error('AutomaticFileSystemWorkspaceBinding is not enabled in this TestUniverse.');
+        }
+        return new Persistence.AutomaticFileSystemWorkspaceBinding.AutomaticFileSystemWorkspaceBinding(
+            this.automaticFileSystemManager!,
+            this.isolatedFileSystemManager,
+            this.workspace,
+        );
+      },
     ],
     [
       Persistence.FileSystemWorkspaceBinding.FileSystemWorkspaceBinding,
@@ -209,11 +239,15 @@ export class TestUniverse implements Foundation.Universe.Universe {
     ],
     [
       ProjectSettings.ProjectSettingsModel.ProjectSettingsModel,
-      () => new ProjectSettings.ProjectSettingsModel.ProjectSettingsModel(
-          this.#creationOptions?.hostConfig ?? {} as Root.Runtime.HostConfig,
-          this.pageResourceLoader,
-          this.targetManager,
-          ),
+      () => {
+        if (!this.initAutomaticFilesystem) {
+          throw new Error('ProjectSettingsModel is not enabled in this TestUniverse.');
+        }
+        return new ProjectSettings.ProjectSettingsModel.ProjectSettingsModel(
+            this.pageResourceLoader,
+            this.targetManager,
+        );
+      },
     ],
     [
       SDK.CPUThrottlingManager.CPUThrottlingManager,
@@ -273,6 +307,11 @@ export class TestUniverse implements Foundation.Universe.Universe {
       },
     ],
     [
+      SourceMapScopes.ScopeChainResolver.ScopeChainResolver,
+      () =>
+          new SourceMapScopes.ScopeChainResolver.ScopeChainResolver(this.targetManager, this.debuggerWorkspaceBinding),
+    ],
+    [
       Workspace.FileManager.FileManager,
       () => new Workspace.FileManager.FileManager(),
     ],
@@ -293,6 +332,7 @@ export class TestUniverse implements Foundation.Universe.Universe {
 
   constructor(options?: CreationOptions) {
     this.#creationOptions = options;
+    this.initAutomaticFilesystem = options?.initAutomaticFilesystem ?? true;
   }
 
   // eslint-disable-next-line @devtools/enforce-test-universe-return-types
@@ -314,6 +354,25 @@ export class TestUniverse implements Foundation.Universe.Universe {
    */
   createTarget(options: Parameters<typeof createTarget>[0] = {}): SDK.Target.Target {
     return createTarget({...options, targetManager: this.targetManager});
+  }
+
+  // eslint-disable-next-line @devtools/enforce-test-universe-return-types
+  dispose(): void {
+    if (this.#context.has(CommentManager.CD4ABridge.CD4ABridge)) {
+      this.cd4aBridge.dispose();
+    }
+    if (this.#context.has(Persistence.IsolatedFileSystemManager.IsolatedFileSystemManager)) {
+      this.isolatedFileSystemManager.dispose();
+    }
+    if (this.#context.has(Persistence.AutomaticFileSystemManager.AutomaticFileSystemManager)) {
+      this.automaticFileSystemManager?.dispose();
+    }
+    if (this.#context.has(Workspace.FileManager.FileManager)) {
+      this.fileManager.dispose();
+    }
+    if (this.#context.has(SDK.TargetManager.TargetManager)) {
+      this.targetManager.dispose();
+    }
   }
 
   get aiHistoryStorage(): AiAssistance.AiHistoryStorage.AiHistoryStorage {
@@ -339,6 +398,18 @@ export class TestUniverse implements Foundation.Universe.Universe {
 
   get breakpointManager(): Breakpoints.BreakpointManager.BreakpointManager {
     return this.get(Breakpoints.BreakpointManager.BreakpointManager);
+  }
+
+  get cd4aBridge(): CommentManager.CD4ABridge.CD4ABridge {
+    return this.get(CommentManager.CD4ABridge.CD4ABridge);
+  }
+
+  get changeTracker(): ChangeTracker.ChangeTracker.ChangeTracker {
+    return this.get(ChangeTracker.ChangeTracker.ChangeTracker);
+  }
+
+  get commentManager(): CommentManager.CommentManager.CommentManager {
+    return this.get(CommentManager.CommentManager.CommentManager);
   }
 
   get console(): Common.Console.Console {
@@ -372,6 +443,10 @@ export class TestUniverse implements Foundation.Universe.Universe {
 
   get domDebuggerManager(): SDK.DOMDebuggerModel.DOMDebuggerManager {
     return this.get(SDK.DOMDebuggerModel.DOMDebuggerManager);
+  }
+
+  get domIssuesManager(): IssuesManager.DOMIssuesManager.DOMIssuesManager {
+    return this.get(IssuesManager.DOMIssuesManager.DOMIssuesManager);
   }
 
   get domModelUndoStack(): SDK.DOMModel.DOMModelUndoStack {
@@ -476,6 +551,10 @@ export class TestUniverse implements Foundation.Universe.Universe {
 
   get projectSettingsModel(): ProjectSettings.ProjectSettingsModel.ProjectSettingsModel {
     return this.get(ProjectSettings.ProjectSettingsModel.ProjectSettingsModel);
+  }
+
+  get scopeChainResolver(): SourceMapScopes.ScopeChainResolver.ScopeChainResolver {
+    return this.get(SourceMapScopes.ScopeChainResolver.ScopeChainResolver);
   }
 
   get targetManager(): SDK.TargetManager.TargetManager {

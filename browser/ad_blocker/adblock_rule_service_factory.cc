@@ -5,14 +5,19 @@
 #include "app/vivaldi_apptools.h"
 #include "browser/ad_blocker/adblock_rule_service_client.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/profiles/incognito_helpers.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/ad_blocker/content/adblock_rule_service_impl.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
-#include "components/language/core/browser/pref_names.h"
-#include "components/prefs/pref_service.h"
 #include "components/request_filter/request_filter_manager.h"
 #include "components/request_filter/request_filter_manager_factory.h"
+
+#if BUILDFLAG(IS_ANDROID)
+// Must come after other includes, because FromJniType() uses Profile.
+#include "vivaldi/browser/ad_blocker/adblock_factory_jni_headers/AdblockServiceFactory_jni.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 
 namespace adblock_filter {
 
@@ -25,7 +30,8 @@ RuleService* RuleServiceFactory::GetForBrowserContext(
 
 // static
 RuleServiceFactory* RuleServiceFactory::GetInstance() {
-  return base::Singleton<RuleServiceFactory>::get();
+  static base::NoDestructor<RuleServiceFactory> factory;
+  return factory.get();
 }
 
 RuleServiceFactory::RuleServiceFactory()
@@ -45,15 +51,8 @@ content::BrowserContext* RuleServiceFactory::GetBrowserContextToUse(
 std::unique_ptr<KeyedService>
 RuleServiceFactory::BuildServiceInstanceForBrowserContext(
     content::BrowserContext* context) const {
-  PrefService* pref_service = g_browser_process->local_state();
-  // Test browser-process does not have prefs.
-  if (!pref_service)
-    return nullptr;
-
   std::string locale =
-      pref_service->HasPrefPath(language::prefs::kApplicationLocale)
-          ? pref_service->GetString(language::prefs::kApplicationLocale)
-          : g_browser_process->GetApplicationLocale();
+      g_browser_process->GetFeatures()->application_locale_storage()->Get();
 
   std::unique_ptr<RuleServiceImpl> rule_service =
       std::make_unique<RuleServiceImpl>(
@@ -67,4 +66,15 @@ RuleServiceFactory::BuildServiceInstanceForBrowserContext(
   return rule_service;
 }
 
+#if BUILDFLAG(IS_ANDROID)
+static RuleService* JNI_AdblockServiceFactory_GetForProfile(JNIEnv* env,
+                                                            Profile* profile) {
+  DCHECK(profile);
+  return RuleServiceFactory::GetInstance()->GetForBrowserContext(profile);
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 }  // namespace adblock_filter
+
+#if BUILDFLAG(IS_ANDROID)
+DEFINE_JNI(AdblockServiceFactory)
+#endif  // BUILDFLAG(IS_ANDROID)

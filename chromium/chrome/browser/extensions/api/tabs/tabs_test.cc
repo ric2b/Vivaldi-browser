@@ -9,6 +9,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/feature_list.h"
 #include "base/files/scoped_temp_dir.h"
@@ -23,6 +24,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/to_string.h"
 #include "base/test/gmock_expected_support.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/test/test_future.h"
@@ -49,6 +51,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/zoom/chrome_zoom_level_prefs.h"
@@ -57,8 +60,11 @@
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
+#include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
@@ -67,20 +73,24 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "extensions/browser/api/constants.h"
 #include "extensions/browser/api_test_utils.h"
 #include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_function_dispatcher.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/test_event_router_observer.h"
+#include "extensions/buildflags/buildflags.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/error_utils.h"
 #include "extensions/common/extension_builder.h"
 #include "extensions/common/manifest_constants.h"
 #include "extensions/common/mojom/context_type.mojom.h"
+#include "extensions/common/permissions/permissions_data.h"
 #include "extensions/test/extension_test_message_listener.h"
 #include "extensions/test/result_catcher.h"
 #include "extensions/test/test_extension_dir.h"
 #include "net/dns/mock_host_resolver.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "pdf/buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -88,7 +98,9 @@
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/base_window.h"
+#include "ui/base/device_form_factor.h"
 #include "ui/base/ozone_buildflags.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
@@ -105,10 +117,10 @@
 #include "chrome/browser/resource_coordinator/tab_manager.h"
 #include "chrome/browser/resource_coordinator/time.h"
 #include "chrome/browser/resource_coordinator/utils.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_sync_service_initialized_observer.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
@@ -394,8 +406,9 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, GetWindow) {
 
   // Check window type.
   EXPECT_EQ("normal", GetWindowType(browser_window_interface(), extension));
-  Browser* test_browser = Browser::Create(
-      Browser::CreateParams(Browser::TYPE_POPUP, profile(), true));
+  BrowserWindowInterface* test_browser = CreateBrowserWindow(
+      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_POPUP, profile(),
+                                /*from_user_gesture=*/true));
   EXPECT_EQ("popup", GetWindowType(test_browser, extension));
   DevToolsWindow* devtools = DevToolsWindowTesting::OpenDevToolsWindowSync(
       GetTabListInterface()->GetTab(0)->GetContents(), false /* is_docked */);
@@ -403,15 +416,18 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, GetWindow) {
             GetWindowType(DevToolsWindowTesting::Get(devtools)->browser(),
                           extension));
   DevToolsWindowTesting::CloseDevToolsWindowSync(devtools);
-  test_browser = Browser::Create(Browser::CreateParams::CreateForApp(
-      "test-app", true, gfx::Rect(), profile(), true));
+  test_browser = CreateBrowserWindow(BrowserWindowCreateParams::CreateForApp(
+      "test-app", /*trusted_source=*/true, gfx::Rect(), profile(),
+      /*user_gesture=*/true));
   EXPECT_EQ("app", GetWindowType(test_browser, extension));
-  test_browser = Browser::Create(Browser::CreateParams::CreateForAppPopup(
-      "test-app-popup", true, gfx::Rect(), profile(), true));
+  test_browser =
+      CreateBrowserWindow(BrowserWindowCreateParams::CreateForAppPopup(
+          "test-app-popup", /*trusted_source=*/true, gfx::Rect(), profile(),
+          /*user_gesture=*/true));
   EXPECT_EQ("popup", GetWindowType(test_browser, extension));
 
   // Incognito.
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
   int incognito_window_id = ExtensionTabUtil::GetWindowId(incognito_browser);
 
   // Without "include_incognito".
@@ -434,7 +450,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, GetWindow) {
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, GetCurrentWindow) {
   int window_id = ExtensionTabUtil::GetWindowId(browser_window_interface());
-  Browser* new_browser = CreateBrowser(profile());
+  BrowserWindowInterface* new_browser = CreateBrowser(profile());
   int new_id = ExtensionTabUtil::GetWindowId(new_browser);
 
   // Get the current window using new_browser.
@@ -484,7 +500,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTestWithApps, MAYBE_GetAllWindows) {
   window_ids.insert(ExtensionTabUtil::GetWindowId(browser_window_interface()));
 
   for (size_t i = 0; i < NUM_WINDOWS - 1; ++i) {
-    Browser* new_browser = CreateBrowser(profile());
+    BrowserWindowInterface* new_browser = CreateBrowser(profile());
     window_ids.insert(ExtensionTabUtil::GetWindowId(new_browser));
   }
 
@@ -551,7 +567,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTestWithApps, GetAllWindowsAllTypes) {
   window_ids.insert(ExtensionTabUtil::GetWindowId(browser_window_interface()));
 
   for (size_t i = 0; i < NUM_WINDOWS - 1; ++i) {
-    Browser* new_browser = CreateBrowser(profile());
+    BrowserWindowInterface* new_browser = CreateBrowser(profile());
     window_ids.insert(ExtensionTabUtil::GetWindowId(new_browser));
   }
 
@@ -641,7 +657,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, UpdateNoPermissions) {
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
                        DisallowNonIncognitoUrlInIncognitoWindow) {
-  Browser* incognito = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
 
   auto update_tab_function = base::MakeRefCounted<TabsUpdateFunction>();
   scoped_refptr<const Extension> extension(ExtensionBuilder("Test").Build());
@@ -693,7 +709,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DefaultToIncognitoWhenItIsForced) {
   EXPECT_TRUE(api_test_utils::GetBoolean(result, "incognito"));
 
   // Now try creating a window from incognito window.
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
   // Run without an explicit "incognito" param.
   function = base::MakeRefCounted<WindowsCreateFunction>();
   function->SetRenderFrameHost(GetTabListInterface()
@@ -745,84 +761,6 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
             extension_url);
 }
 
-namespace {
-
-// Simulates the browser immediately closing upon activation. This can
-// potentially happen synchronously as part of showing a window on some
-// platforms, but that's difficult to reproduce in a test directly.
-class CloseOnBrowserCreatedObserver : public BrowserCollectionObserver {
- public:
-  explicit CloseOnBrowserCreatedObserver(BrowserWindowInterface* ignore_browser)
-      : ignore_browser_(ignore_browser) {
-    observation_.Observe(GlobalBrowserCollection::GetInstance());
-  }
-
-  void OnBrowserActivated(BrowserWindowInterface* browser) override {
-    if (browser != ignore_browser_ && !closed_new_window_) {
-      closed_new_window_ = true;
-      browser->GetWindow()->Close();
-    }
-  }
-
- private:
-  bool closed_new_window_ = false;
-  raw_ptr<BrowserWindowInterface> ignore_browser_;
-  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
-      observation_{this};
-};
-
-}  // namespace
-
-// Tests that a browser window that's closed as soon as it's shown is
-// gracefully handled (in windows.create). Regression test for
-// https://crbug.com/537109028.
-IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
-                       WindowsCreateFunctionWindowClosedOnShow) {
-  CloseOnBrowserCreatedObserver observer(browser_window_interface());
-
-  auto function = base::MakeRefCounted<WindowsCreateFunction>();
-  function->SetRenderFrameHost(GetTabListInterface()
-                                   ->GetActiveTab()
-                                   ->GetContents()
-                                   ->GetPrimaryMainFrame());
-  scoped_refptr<const Extension> extension(ExtensionBuilder("Test").Build());
-  function->set_extension(extension.get());
-
-  static const char kArgs[] = R"([{"url": "about:blank"}])";
-  std::string error = api_test_utils::RunFunctionAndReturnError(
-      function.get(), kArgs, profile());
-  EXPECT_EQ(ExtensionTabUtil::kBrowserWindowNotAllowed, error);
-}
-
-// Tests that a browser window that's closed as soon as it's shown is
-// gracefully handled (in tabs.create). Regression test for
-// https://crbug.com/537109028.
-IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
-                       TabsCreateFunctionWindowClosedOnShow) {
-  Browser* incognito_browser = CreateIncognitoBrowser();
-  CloseBrowserSynchronously(browser());
-
-  auto observer =
-      std::make_unique<CloseOnBrowserCreatedObserver>(incognito_browser);
-
-  scoped_refptr<const Extension> extension(ExtensionBuilder("Test").Build());
-  auto function = base::MakeRefCounted<TabsCreateFunction>();
-  function->SetRenderFrameHost(TabListInterface::From(incognito_browser)
-                                   ->GetActiveTab()
-                                   ->GetContents()
-                                   ->GetPrimaryMainFrame());
-  function->set_extension(extension.get());
-
-  const std::string args = base::StringPrintf(
-      R"([{"url": "%s"}])", extension->GetResourceURL("page.html").spec());
-  std::string error = api_test_utils::RunFunctionAndReturnError(
-      function.get(), args, incognito_browser->GetProfile());
-  EXPECT_EQ(ExtensionTabUtil::kBrowserWindowNotAllowed, error);
-  observer.reset();  // Reset the observer to avoid any dangling pointer issues.
-  // Close the incognito browser to clean up.
-  CloseBrowserSynchronously(incognito_browser);
-}
-
 IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
                        DefaultToIncognitoWhenItIsForcedAndNoArgs) {
   static const char kEmptyArgs[] = "[]";
@@ -845,7 +783,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
   EXPECT_TRUE(api_test_utils::GetBoolean(result, "incognito"));
 
   // Now try creating a window from incognito window.
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
   // Run without an explicit "incognito" param.
   function = base::MakeRefCounted<WindowsCreateFunction>();
   function->set_extension(extension.get());
@@ -877,7 +815,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
       keys::kIncognitoModeIsForced));
 
   // Now try opening a normal window from incognito window.
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
   // Run with an explicit "incognito" param.
   function = base::MakeRefCounted<WindowsCreateFunction>();
   function->set_extension(extension.get());
@@ -893,7 +831,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
   static const char kArgs[] =
       "[{\"url\": \"about:blank\", \"incognito\": true }]";
 
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
   // Disable Incognito mode.
   IncognitoModePrefs::SetAvailability(
       profile()->GetPrefs(), policy::IncognitoModeAvailability::kDisabled);
@@ -958,7 +896,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, QueryAllTabsWithDevTools) {
   std::set<int> window_ids;
   window_ids.insert(ExtensionTabUtil::GetWindowId(browser_window_interface()));
   for (size_t i = 0; i < kNumWindows - 1; ++i) {
-    Browser* new_browser = CreateBrowser(profile());
+    BrowserWindowInterface* new_browser = CreateBrowser(profile());
     window_ids.insert(ExtensionTabUtil::GetWindowId(new_browser));
   }
 
@@ -1009,8 +947,9 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DontCreateTabInClosingPopupWindow) {
   // Test creates new popup window, closes it right away and then tries to open
   // a new tab in it. Tab should not be opened in the popup window, but in a
   // tabbed browser window.
-  Browser* popup_browser = Browser::Create(
-      Browser::CreateParams(Browser::TYPE_POPUP, profile(), true));
+  BrowserWindowInterface* popup_browser = CreateBrowserWindow(
+      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_POPUP, profile(),
+                                /*from_user_gesture=*/true));
   int window_id = ExtensionTabUtil::GetWindowId(popup_browser);
   chrome::CloseWindow(popup_browser);
 
@@ -1126,6 +1065,52 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, InvalidUpdateWindowBounds) {
   }
 }
 
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
+                       InvalidUpdateWindowBoundsWithSmallSizes) {
+  scoped_refptr<const Extension> extension(ExtensionBuilder("Test").Build());
+
+  // Get the display bounds so we can position the window outside of them.
+  gfx::Rect displays;
+  for (const auto& display : display::Screen::Get()->GetAllDisplays()) {
+    displays.Union(display.bounds());
+  }
+
+  int window_id = ExtensionTabUtil::GetWindowId(browser_window_interface());
+  int window_left = displays.right() + 10;
+  int window_top = displays.bottom() + 10;
+
+  static const char kArgsUpdateFunction[] =
+      "[%u, {\"left\": %d, \"top\": %d, \"width\": %d, \"height\": %d}]";
+
+  // Windows with an empty or tiny size cannot be moved outside the displays.
+  constexpr struct {
+    int width;
+    int height;
+  } kSizes[] = {{0, 500}, {500, 0}, {0, 0}, {1, 1}};
+  for (const auto& size : kSizes) {
+    auto function = base::MakeRefCounted<WindowsUpdateFunction>();
+    function->set_extension(extension.get());
+    EXPECT_TRUE(base::MatchPattern(
+        utils::RunFunctionAndReturnError(
+            function.get(),
+            base::StringPrintf(kArgsUpdateFunction, window_id, window_left,
+                               window_top, size.width, size.height),
+            profile()),
+        keys::kInvalidWindowBoundsError))
+        << "size: " << size.width << "x" << size.height;
+  }
+
+  // Resizing a window to an empty size is not valid regardless of its
+  // position.
+  auto function = base::MakeRefCounted<WindowsUpdateFunction>();
+  function->set_extension(extension.get());
+  EXPECT_TRUE(base::MatchPattern(
+      utils::RunFunctionAndReturnError(
+          function.get(), base::StringPrintf("[%u, {\"width\": 0}]", window_id),
+          profile()),
+      keys::kInvalidWindowBoundsError));
+}
+
 // On Android this fails when Run() calls BaseWindow::CanResize() returns false
 // due to default Android Browser Tests not having free-form windows.
 #if !BUILDFLAG(IS_ANDROID)
@@ -1159,6 +1144,26 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
                                               window_left, window_top),
                            profile(), api_test_utils::FunctionMode::kNone));
   }
+}
+
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
+                       UpdatingWindowBoundsSucceedsForSmallOnScreenBounds) {
+  scoped_refptr<const Extension> extension(ExtensionBuilder("Test").Build());
+
+  int window_id = ExtensionTabUtil::GetWindowId(browser_window_interface());
+
+  // A tiny window is valid as long as it is fully within a display.
+  const gfx::Point center =
+      display::Screen::Get()->GetPrimaryDisplay().bounds().CenterPoint();
+  static const char kArgsUpdateFunction[] =
+      "[%u, {\"left\": %d, \"top\": %d, \"width\": 1, \"height\": 1}]";
+  auto function = base::MakeRefCounted<WindowsUpdateFunction>();
+  function->set_extension(extension.get());
+  EXPECT_TRUE(
+      utils::RunFunction(function.get(),
+                         base::StringPrintf(kArgsUpdateFunction, window_id,
+                                            center.x(), center.y()),
+                         profile(), api_test_utils::FunctionMode::kNone));
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -1313,7 +1318,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionWindowCreateTest, MAYBE_AcceptState) {
           ChromeExtensionFunctionDetails(function.get()), window_id, &error);
   ASSERT_TRUE(new_controller);
   EXPECT_TRUE(error.empty());
-  Browser* new_browser = new_controller->GetBrowser();
+  BrowserWindowInterface* new_browser = new_controller->GetBrowser();
   ASSERT_TRUE(new_browser);
 
 // TODO(crbug.com/40254339): Remove this workaround if this wait is no longer
@@ -1457,6 +1462,52 @@ IN_PROC_BROWSER_TEST_F(ExtensionWindowCreateTest, ValidateCreateWindowBounds) {
                            base::StringPrintf(kArgsCreateFunctionOnlySize,
                                               window_width, window_height),
                            profile(), api_test_utils::FunctionMode::kNone));
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(ExtensionWindowCreateTest,
+                       ValidateCreateWindowBoundsWithSmallSizes) {
+  // Get the display bounds so we can position the window outside of them.
+  gfx::Rect displays;
+  for (const auto& display : display::Screen::Get()->GetAllDisplays()) {
+    displays.Union(display.bounds());
+  }
+
+  static const char kArgsCreateFunction[] =
+      "[{\"left\": %d, \"top\": %d, \"width\": %d, \"height\": %d }]";
+  int window_left = displays.right() + 10;
+  int window_top = displays.bottom() + 10;
+
+  // Windows with an empty or tiny size cannot be created outside the
+  // displays.
+  constexpr struct {
+    int width;
+    int height;
+  } kSizes[] = {{0, 100}, {100, 0}, {0, 0}, {1, 1}};
+  for (const auto& size : kSizes) {
+    EXPECT_TRUE(base::MatchPattern(
+        RunCreateWindowExpectError(base::StringPrintf(kArgsCreateFunction,
+                                                      window_left, window_top,
+                                                      size.width, size.height)),
+        keys::kInvalidWindowBoundsError))
+        << "size: " << size.width << "x" << size.height;
+  }
+
+  // Bounds with an empty size are not valid regardless of position.
+  EXPECT_TRUE(base::MatchPattern(
+      RunCreateWindowExpectError("[{\"width\": 0, \"height\": 0 }]"),
+      keys::kInvalidWindowBoundsError));
+
+  {
+    // A tiny window is valid as long as it is fully within a display.
+    const gfx::Point center =
+        display::Screen::Get()->GetPrimaryDisplay().bounds().CenterPoint();
+    auto function = base::MakeRefCounted<WindowsCreateFunction>();
+    function->set_extension(ExtensionBuilder("Test").Build().get());
+    EXPECT_TRUE(utils::RunFunction(
+        function.get(),
+        base::StringPrintf(kArgsCreateFunction, center.x(), center.y(), 1, 1),
+        profile(), api_test_utils::FunctionMode::kNone));
   }
 }
 
@@ -1754,7 +1805,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionApiTabsIwaMoveTest, CannotMoveIwaTab) {
   int iwa_tab_id =
       ExtensionTabUtil::GetTabId(iwa_tab_list->GetTab(0)->GetContents());
 
-  Browser* normal_browser = CreateBrowser(profile());
+  BrowserWindowInterface* normal_browser = CreateBrowser(profile());
   int target_window_id = ExtensionTabUtil::GetWindowId(normal_browser);
 
   auto function = base::MakeRefCounted<TabsMoveFunction>();
@@ -1778,7 +1829,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionApiTabsIwaMoveTest,
   int iwa_tab_id =
       ExtensionTabUtil::GetTabId(iwa_tab_list->GetTab(0)->GetContents());
 
-  Browser* normal_browser = CreateBrowser(profile());
+  BrowserWindowInterface* normal_browser = CreateBrowser(profile());
   int target_window_id = ExtensionTabUtil::GetWindowId(normal_browser);
 
   auto function = base::MakeRefCounted<TabsGroupFunction>();
@@ -1823,9 +1874,10 @@ IN_PROC_BROWSER_TEST_F(ExtensionApiTabsIwaDuplicateTest,
 }
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DuplicateTab) {
-  content::OpenURLParams params(GURL(url::kAboutBlankURL), content::Referrer(),
-                                WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                                ui::PAGE_TRANSITION_LINK, false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(url::kAboutBlankURL), WindowOpenDisposition::NEW_FOREGROUND_TAB,
+          ui::PAGE_TRANSITION_LINK);
   content::WebContents* web_contents =
       browser()->OpenURL(params, /*navigation_handle_callback=*/{});
   int tab_id = ExtensionTabUtil::GetTabId(web_contents);
@@ -1860,9 +1912,10 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DuplicateTab) {
 }
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DuplicateTabNoPermission) {
-  content::OpenURLParams params(GURL(url::kAboutBlankURL), content::Referrer(),
-                                WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                                ui::PAGE_TRANSITION_LINK, false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(url::kAboutBlankURL), WindowOpenDisposition::NEW_FOREGROUND_TAB,
+          ui::PAGE_TRANSITION_LINK);
   content::WebContents* web_contents =
       browser()->OpenURL(params, /*navigation_handle_callback=*/{});
   int tab_id = ExtensionTabUtil::GetTabId(web_contents);
@@ -1954,8 +2007,8 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTestWithApps, MAYBE_FilteredEvents) {
       " \"minWidth\": 200, \"minHeight\": 200,"
       " \"maxWidth\": 400, \"maxHeight\": 400}}");
 
-  Browser* browser_window =
-      Browser::Create(Browser::CreateParams(profile(), true));
+  BrowserWindowInterface* browser_window = CreateBrowserWindow(
+      BrowserWindowCreateParams(profile(), /*from_user_gesture=*/true));
   AddBlankTabAndShow(browser_window);
 
   DevToolsWindow* devtools_window =
@@ -2066,9 +2119,10 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DiscardedProperty) {
           ->SetFocusedTabStripModelForTesting(browser()->tab_strip_model());
 
   // Create two additional tabs and wait for them to finish loading.
-  content::OpenURLParams params(GURL(url::kAboutBlankURL), content::Referrer(),
-                                WindowOpenDisposition::NEW_BACKGROUND_TAB,
-                                ui::PAGE_TRANSITION_LINK, false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(url::kAboutBlankURL), WindowOpenDisposition::NEW_BACKGROUND_TAB,
+          ui::PAGE_TRANSITION_LINK);
   content::WebContents* web_contents_a =
       browser()->OpenURL(params, /*navigation_handle_callback=*/{});
   ASSERT_TRUE(web_contents_a);
@@ -2263,7 +2317,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DiscardWithInvalidId) {
   EXPECT_FALSE(GetTabListInterface()->GetTab(1)->GetContents()->WasDiscarded());
 
   // Check error message.
-  EXPECT_TRUE(base::MatchPattern(error, ExtensionTabUtil::kTabNotFoundError));
+  EXPECT_TRUE(base::MatchPattern(error, kTabNotFoundError));
 }
 
 // Tests chrome.tabs.discard for an incognito tab when the extension doesn't
@@ -2298,7 +2352,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, DiscardIncognitoWithoutPermission) {
   std::string error = utils::RunFunctionAndReturnError(
       discard.get(), base::StringPrintf("[%u]", tab_id), profile());
   EXPECT_FALSE(incognito_web_contents->WasDiscarded());
-  EXPECT_TRUE(base::MatchPattern(error, ExtensionTabUtil::kTabNotFoundError));
+  EXPECT_TRUE(base::MatchPattern(error, kTabNotFoundError));
 
   // Now run without passing an id. The extension only has access to the normal
   // tabs, so only the normal tabs should be discardable.
@@ -2624,6 +2678,9 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, TestGroupDetachedAndReInserted) {
   ASSERT_TRUE(destination_tab_list);
   destination_tab_list->OpenTab(about_blank, -1);
 
+  int initial_source_count = tab_list->GetTabCount();
+  int initial_dest_count = destination_tab_list->GetTabCount();
+
   TestEventRouterObserver event_observer(EventRouter::Get(profile()));
 
   tab_list->MoveTabGroupToWindow(*group, second_browser->GetSessionID(), 0);
@@ -2635,6 +2692,11 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, TestGroupDetachedAndReInserted) {
   event_observer.WaitForEventWithName(api::tabs::OnUpdated::kEventName);
   EXPECT_TRUE(
       event_observer.events().contains(api::tabs::OnUpdated::kEventName));
+
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tab_list->GetTabCount() == initial_source_count - 2 &&
+           destination_tab_list->GetTabCount() == initial_dest_count + 2;
+  })) << "Timed out waiting for tab group to transfer to destination window.";
 }
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -2736,9 +2798,10 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, Freezing) {
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, AutoDiscardableProperty) {
   // Create two additional tabs.
-  content::OpenURLParams params(GURL(url::kAboutBlankURL), content::Referrer(),
-                                WindowOpenDisposition::NEW_BACKGROUND_TAB,
-                                ui::PAGE_TRANSITION_LINK, false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(url::kAboutBlankURL), WindowOpenDisposition::NEW_BACKGROUND_TAB,
+          ui::PAGE_TRANSITION_LINK);
   content::WebContents* web_contents_a =
       browser()->OpenURL(params, /*navigation_handle_callback=*/{});
   content::WebContents* web_contents_b =
@@ -2841,10 +2904,9 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, AutoDiscardableProperty) {
   EXPECT_EQ(1u, query_result.size());
 }
 
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+
 // Tester class for the tabs.zoom* api functions.
-// TODO(https://crbug.com/505313377): Port these to desktop android. Currently,
-// zoom controllers are not created for tabs, so the functions always return
-// an error.
 class ExtensionTabsZoomTest : public ExtensionTabsTest {
  public:
   void SetUpOnMainThread() override;
@@ -3031,10 +3093,14 @@ double GetZoomLevel(const content::WebContents* web_contents) {
   return zoom::ZoomController::FromWebContents(web_contents)->GetZoomLevel();
 }
 
+double GetZoomFactor(const content::WebContents* web_contents) {
+  return blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents));
+}
+
 content::OpenURLParams GetOpenParams(const char* url) {
-  return content::OpenURLParams(GURL(url), content::Referrer(),
-                                WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                                ui::PAGE_TRANSITION_LINK, false);
+  return content::OpenURLParams::CreateBrowserInitiated(
+      GURL(url), WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui::PAGE_TRANSITION_LINK);
 }
 
 }  // namespace
@@ -3044,21 +3110,23 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest, SetAndGetZoom) {
   content::WebContents* web_contents = OpenUrlAndWaitForLoad(params.url);
   int tab_id = ExtensionTabUtil::GetTabId(web_contents);
 
+  const double default_zoom_factor = GetZoomFactor(web_contents);
+
   // Test default values before we set anything.
   double zoom_factor = -1;
   EXPECT_TRUE(RunGetZoom(tab_id, &zoom_factor));
-  EXPECT_EQ(1.0, zoom_factor);
+  EXPECT_FLOAT_EQ(default_zoom_factor, zoom_factor);
 
   // Test chrome.tabs.setZoom().
   const double kZoomLevel = 0.8;
   EXPECT_TRUE(RunSetZoom(tab_id, kZoomLevel));
-  EXPECT_EQ(kZoomLevel,
-            blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents)));
+  EXPECT_FLOAT_EQ(kZoomLevel * default_zoom_factor,
+                  GetZoomFactor(web_contents));
 
   // Test chrome.tabs.getZoom().
   zoom_factor = -1;
   EXPECT_TRUE(RunGetZoom(tab_id, &zoom_factor));
-  EXPECT_EQ(kZoomLevel, zoom_factor);
+  EXPECT_FLOAT_EQ(kZoomLevel * default_zoom_factor, zoom_factor);
 }
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest, GetDefaultZoom) {
@@ -3113,7 +3181,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest, SetToDefaultZoom) {
   EXPECT_TRUE(RunSetZoom(tab_id, 0.0));
   EXPECT_TRUE(RunGetZoom(tab_id, &observed_zoom_factor));
   EXPECT_TRUE(blink::ZoomValuesEqual(
-      new_default_zoom_level,
+      GetZoomLevel(web_contents),
       blink::ZoomFactorToZoomLevel(observed_zoom_factor)));
 }
 
@@ -3141,49 +3209,44 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest, ZoomSettings) {
   int tab_id_A2 = ExtensionTabUtil::GetTabId(web_contents_A2);
   int tab_id_B = ExtensionTabUtil::GetTabId(web_contents_B);
 
-  ASSERT_FLOAT_EQ(1.f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A1)));
-  ASSERT_FLOAT_EQ(1.f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A2)));
-  ASSERT_FLOAT_EQ(1.f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_B)));
+  const double default_zoom_factor = GetZoomFactor(web_contents_A1);
+
+  ASSERT_FLOAT_EQ(default_zoom_factor, GetZoomFactor(web_contents_A1));
+  ASSERT_FLOAT_EQ(default_zoom_factor, GetZoomFactor(web_contents_A2));
+  ASSERT_FLOAT_EQ(default_zoom_factor, GetZoomFactor(web_contents_B));
 
   // Test per-origin automatic zoom settings.
   EXPECT_TRUE(RunSetZoom(tab_id_B, 1.f));
   EXPECT_TRUE(RunSetZoom(tab_id_A2, 1.1f));
-  EXPECT_FLOAT_EQ(1.1f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A1)));
-  EXPECT_FLOAT_EQ(1.1f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A2)));
-  EXPECT_FLOAT_EQ(1.f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_B)));
+  EXPECT_FLOAT_EQ(1.1f * default_zoom_factor, GetZoomFactor(web_contents_A1));
+  EXPECT_FLOAT_EQ(1.1f * default_zoom_factor, GetZoomFactor(web_contents_A2));
+  EXPECT_FLOAT_EQ(1.f * default_zoom_factor, GetZoomFactor(web_contents_B));
 
   // Test per-tab automatic zoom settings.
+  // Per-tab zoom uses temporary zoom levels in HostZoomMap, which are stored
+  // and retrieved as exact zoom levels without applying Android's OS-level
+  // per-origin font scale adjustments.
   EXPECT_TRUE(RunSetZoomSettings(tab_id_A1, "automatic", "per-tab"));
   EXPECT_TRUE(RunSetZoom(tab_id_A1, 1.2f));
-  EXPECT_FLOAT_EQ(1.2f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A1)));
-  EXPECT_FLOAT_EQ(1.1f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A2)));
+  EXPECT_FLOAT_EQ(1.2f, GetZoomFactor(web_contents_A1));
+  EXPECT_FLOAT_EQ(1.1f * default_zoom_factor, GetZoomFactor(web_contents_A2));
 
   // Test 'manual' mode.
+  // Manual mode stores zoom levels directly on the ZoomController without
+  // routing through HostZoomMap, so no OS-level font scale adjustments apply.
   EXPECT_TRUE(RunSetZoomSettings(tab_id_A1, "manual", nullptr));
   EXPECT_TRUE(RunSetZoom(tab_id_A1, 1.3f));
-  EXPECT_FLOAT_EQ(1.3f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A1)));
-  EXPECT_FLOAT_EQ(1.1f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A2)));
+  EXPECT_FLOAT_EQ(1.3f, GetZoomFactor(web_contents_A1));
+  EXPECT_FLOAT_EQ(1.1f * default_zoom_factor, GetZoomFactor(web_contents_A2));
 
-  // Test 'disabled' mode, which will reset A1's zoom to 1.f.
+  // Test 'disabled' mode, which will reset A1's zoom to 1.f (unscaled).
   EXPECT_TRUE(RunSetZoomSettings(tab_id_A1, "disabled", nullptr));
   std::string error = RunSetZoomExpectError(tab_id_A1, 1.4f);
   EXPECT_TRUE(base::MatchPattern(error, keys::kCannotZoomDisabledTabError));
-  EXPECT_FLOAT_EQ(1.f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A1)));
+  EXPECT_FLOAT_EQ(1.f, GetZoomFactor(web_contents_A1));
   // We should still be able to zoom A2 though.
   EXPECT_TRUE(RunSetZoom(tab_id_A2, 1.4f));
-  EXPECT_FLOAT_EQ(1.4f,
-                  blink::ZoomLevelToZoomFactor(GetZoomLevel(web_contents_A2)));
+  EXPECT_FLOAT_EQ(1.4f * default_zoom_factor, GetZoomFactor(web_contents_A2));
 }
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest, PerTabResetsOnNavigation) {
@@ -3205,8 +3268,7 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest, PerTabResetsOnNavigation) {
   EXPECT_EQ("per-tab", scope);
 
   // Navigation of tab should reset mode to per-origin.
-  ui_test_utils::NavigateToURLBlockUntilNavigationsComplete(browser(), url_B,
-                                                            1);
+  ASSERT_TRUE(NavigateToURL(web_contents, url_B));
   EXPECT_TRUE(RunGetZoomSettings(tab_id, &mode, &scope));
   EXPECT_EQ("automatic", mode);
   EXPECT_EQ("per-origin", scope);
@@ -3244,10 +3306,10 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest, CannotZoomInvalidTab) {
 
   int bogus_id = tab_id + 100;
   std::string error = RunSetZoomExpectError(bogus_id, 3.14159);
-  EXPECT_TRUE(base::MatchPattern(error, ExtensionTabUtil::kTabNotFoundError));
+  EXPECT_TRUE(base::MatchPattern(error, kTabNotFoundError));
 
   error = RunSetZoomSettingsExpectError(bogus_id, "manual", "per-tab");
-  EXPECT_TRUE(base::MatchPattern(error, ExtensionTabUtil::kTabNotFoundError));
+  EXPECT_TRUE(base::MatchPattern(error, kTabNotFoundError));
 
   const char kNewTestTabArgs[] = "chrome://version/";
   web_contents = OpenUrlAndWaitForLoad(GURL(kNewTestTabArgs));
@@ -3301,6 +3363,8 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsZoomTest,
   EXPECT_TRUE(
       base::MatchPattern(error, manifest_errors::kCannotAccessChromeUrl));
 }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
 
 #if BUILDFLAG(ENABLE_PDF)
 class ExtensionApiPdfTest : public base::test::WithFeatureOverride,
@@ -3923,11 +3987,14 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, TabsUpdate_WebToAboutNewTab) {
   // definitely undesirable for http-initiated navigations (see r818969), but
   // it is less clear what should happen in extension-initiated navigations.
   GURL about_newtab_url = GURL("about:newtab");
-#if BUILDFLAG(IS_ANDROID)
-  GURL chrome_newtab_url = GURL("chrome-native://newtab/");
-#else
-  GURL chrome_newtab_url = GURL("chrome://new-tab-page/");
-#endif
+
+  // The expected URL depends on the device form factor and not on platform,
+  // as Desktop Android now points to chrome://new-tab-page/.
+  GURL chrome_newtab_url =
+      (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_DESKTOP)
+          ? GURL("chrome://new-tab-page/")
+          : GURL("chrome-native://newtab/");
+
   // Navigate a tab to an extension page.
   content::WebContents* extension_contents = GetActiveWebContents();
   ASSERT_TRUE(NavigateToURL(extension_contents, extension_url));
@@ -3962,13 +4029,14 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, TabsUpdate_WebToAboutNewTab) {
   content::RenderFrameHost* test_frame = test_contents->GetPrimaryMainFrame();
   EXPECT_EQ(chrome_newtab_url, test_frame->GetLastCommittedURL());
 
-#if BUILDFLAG(IS_ANDROID)
-  // "chrome-native://newtab/" has an opaque origin.
-  EXPECT_TRUE(test_frame->GetLastCommittedOrigin().opaque());
-#else
-  EXPECT_EQ(url::Origin::Create(chrome_newtab_url),
-            test_frame->GetLastCommittedOrigin());
-#endif
+  if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_DESKTOP) {
+    EXPECT_EQ(url::Origin::Create(chrome_newtab_url),
+              test_frame->GetLastCommittedOrigin());
+  } else {
+    // "chrome-native://newtab/" has an opaque origin.
+    EXPECT_TRUE(test_frame->GetLastCommittedOrigin().opaque());
+  }
+
   EXPECT_NE(extension_contents->GetPrimaryMainFrame()->GetProcess(),
             test_contents->GetPrimaryMainFrame()->GetProcess());
 }
@@ -4342,6 +4410,212 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, QueryWithHostPermission) {
   }
 }
 
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
+                       QueryPermissionsWithPendingNavigation) {
+  net::test_server::ControllableHttpResponse response(embedded_test_server(),
+                                                      "/slow");
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  // Constants for testing.
+  static constexpr char kHostA[] = "a.example";
+  static constexpr char kHostB[] = "b.example";
+  static constexpr char kTitleA[] = "Site A Title";
+  static constexpr char kTitleB[] = "Site B Title";
+  // Query templates.
+  constexpr char kTitleQuery[] = R"([{"title": "%s"}])";
+  constexpr char kUrlQuery[] = R"([{"url": "*://%s/*"}])";
+  constexpr char kCombinedQuery[] = R"([{"title": "%s", "url": "*://%s/*"}])";
+
+  auto count_matches = [&](const Extension* ext,
+                           const std::string& query_json) {
+    return RunQueryFunction(ext, query_json.c_str()).size();
+  };
+
+  const GURL url_a = embedded_test_server()->GetURL(kHostA, "/empty.html");
+  const GURL url_b = embedded_test_server()->GetURL(kHostB, "/slow");
+
+  // Set up the initial tab.
+  tabs::TabInterface* tab = GetTabListInterface()->OpenTab(url_a, -1);
+  ASSERT_TRUE(tab);
+  content::WebContents* web_contents = tab->GetContents();
+  content::WaitForLoadStop(web_contents);
+  web_contents->GetController().GetVisibleEntry()->SetTitle(
+      base::ASCIIToUTF16(std::string(kTitleA)));
+  EXPECT_EQ(url_a, web_contents->GetLastCommittedURL());
+  EXPECT_EQ(kTitleA, base::UTF16ToUTF8(web_contents->GetTitle()));
+
+  // Build test extensions with distinct permission scopes.
+  auto extension_a =
+      ExtensionBuilder("ExtensionA")
+          .AddHostPermission(base::StringPrintf("*://%s/*", kHostA))
+          .Build();
+  auto extension_b =
+      ExtensionBuilder("ExtensionB")
+          .AddHostPermission(base::StringPrintf("*://%s/*", kHostB))
+          .Build();
+  auto extension_tabs =
+      ExtensionBuilder("TabsPermission").AddAPIPermission("tabs").Build();
+
+  // Start in-flight browser-initiated navigation to url_b.
+  content::NavigationController::LoadURLParams params(url_b);
+  params.transition_type = ui::PAGE_TRANSITION_TYPED;
+  web_contents->GetController().LoadURLWithParams(params);
+  response.WaitForRequest();
+
+  // Verify that the committed URL and title have not yet been updated to url_b.
+  EXPECT_EQ(url_a, web_contents->GetLastCommittedURL());
+  EXPECT_EQ(url_b, web_contents->GetVisibleURL());
+  EXPECT_EQ(kTitleA, base::UTF16ToUTF8(web_contents->GetTitle()));
+
+  {
+    SCOPED_TRACE("Before navigation (A committed, B pending)");
+
+    // Extension A: matches committed A info, but cannot see pending URL for B.
+    EXPECT_EQ(1u, count_matches(extension_a.get(),
+                                base::StringPrintf(kTitleQuery, kTitleA)));
+    EXPECT_EQ(1u, count_matches(extension_a.get(),
+                                base::StringPrintf(kUrlQuery, kHostA)));
+    EXPECT_EQ(0u, count_matches(extension_a.get(),
+                                base::StringPrintf(kUrlQuery, kHostB)));
+
+    // Extension B: can match its pending URL, but cannot see committed title or
+    // URL from A.
+    EXPECT_EQ(0u, count_matches(extension_b.get(),
+                                base::StringPrintf(kUrlQuery, kHostA)));
+    EXPECT_EQ(1u, count_matches(extension_b.get(),
+                                base::StringPrintf(kUrlQuery, kHostB)));
+    // Bug fix for crbug.com/513741326: Cross-origin check (B cannot see A's
+    // committed info).
+    EXPECT_EQ(0u, count_matches(extension_b.get(),
+                                base::StringPrintf(kTitleQuery, kTitleA)));
+    EXPECT_EQ(
+        0u, count_matches(extension_b.get(),
+                          base::StringPrintf(kCombinedQuery, kTitleA, kHostB)));
+
+    // Tabs extension: has global access to all titles and URLs.
+    EXPECT_EQ(1u, count_matches(extension_tabs.get(),
+                                base::StringPrintf(kTitleQuery, kTitleA)));
+    EXPECT_EQ(1u, count_matches(extension_tabs.get(),
+                                base::StringPrintf(kUrlQuery, kHostA)));
+    EXPECT_EQ(1u, count_matches(extension_tabs.get(),
+                                base::StringPrintf(kUrlQuery, kHostB)));
+  }
+
+  // Complete the navigation.
+  response.Send(
+      base::StringPrintf("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"
+                         "<html><head><title>%s</title></head></html>",
+                         kTitleB));
+  response.Done();
+  content::WaitForLoadStop(web_contents);
+
+  // Verify that the committed URL and title have been updated to url_b.
+  EXPECT_EQ(url_b, web_contents->GetLastCommittedURL());
+  EXPECT_EQ(url_b, web_contents->GetVisibleURL());
+  EXPECT_EQ(kTitleB, base::UTF16ToUTF8(web_contents->GetTitle()));
+
+  {
+    SCOPED_TRACE("After navigation (B committed)");
+
+    // Extension A no longer matches anything on this tab.
+    EXPECT_EQ(0u, count_matches(extension_a.get(),
+                                base::StringPrintf(kTitleQuery, kTitleB)));
+    EXPECT_EQ(0u, count_matches(extension_a.get(),
+                                base::StringPrintf(kUrlQuery, kHostB)));
+
+    // Extension B now matches committed B title and URL.
+    EXPECT_EQ(1u, count_matches(extension_b.get(),
+                                base::StringPrintf(kTitleQuery, kTitleB)));
+    EXPECT_EQ(1u, count_matches(extension_b.get(),
+                                base::StringPrintf(kUrlQuery, kHostB)));
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, QueryWithPolicyBlockedHost) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto tab_urls = std::to_array<GURL>({
+      embedded_test_server()->GetURL("www.google.com", "/empty.html"),
+      embedded_test_server()->GetURL("www.example.com", "/empty.html"),
+  });
+  auto tab_titles =
+      std::to_array<std::string>({"Sample title", "Sample title"});
+
+  std::array<content::WebContents*, std::size(tab_urls)> web_contentses;
+  for (size_t i = 0; i < std::size(tab_urls); ++i) {
+    tabs::TabInterface* tab = GetTabListInterface()->OpenTab(tab_urls[i], -1);
+    content::WebContents* raw_web_contents = tab->GetContents();
+    web_contentses[i] = raw_web_contents;
+    content::WaitForLoadStop(raw_web_contents);
+    raw_web_contents->GetController().GetVisibleEntry()->SetTitle(
+        base::ASCIIToUTF16(tab_titles[i]));
+  }
+
+  scoped_refptr<const Extension> extension =
+      ExtensionBuilder()
+          .SetManifest(base::DictValue()
+                           .Set("name", "Extension with host permissions")
+                           .Set("version", "1.0")
+                           .Set("manifest_version", 3)
+                           .Set("host_permissions",
+                                base::ListValue()
+                                    .Append("*://www.google.com/*")
+                                    .Append("*://www.example.com/*")))
+          .Build();
+
+  URLPatternSet policy_blocked_hosts;
+  policy_blocked_hosts.AddOrigin(Extension::kValidHostPermissionSchemes,
+                                 GURL("http://www.google.com"));
+  extension->permissions_data()->SetPolicyHostRestrictions(policy_blocked_hosts,
+                                                           URLPatternSet());
+
+  // Query for www.google.com tabs should return 0 tabs due to policy
+  // restriction.
+  const char* kBlockedURLQueryInfo = "[{\"url\": \"*://www.google.com/*\"}]";
+  base::ListValue blocked_tabs =
+      RunQueryFunction(extension.get(), kBlockedURLQueryInfo);
+  EXPECT_EQ(0u, blocked_tabs.size());
+
+  // Query with title on blocked host should not match.
+  const char* kBlockedTitleQueryInfo =
+      "[{\"title\": \"Sample title\", \"url\": \"*://www.google.com/*\"}]";
+  base::ListValue blocked_title_tabs =
+      RunQueryFunction(extension.get(), kBlockedTitleQueryInfo);
+  EXPECT_EQ(0u, blocked_title_tabs.size());
+
+  // Query for unblocked www.example.com should match.
+  const char* kAllowedURLQueryInfo = "[{\"url\": \"*://www.example.com/*\"}]";
+  base::ListValue allowed_tabs =
+      RunQueryFunction(extension.get(), kAllowedURLQueryInfo);
+  EXPECT_EQ(1u, allowed_tabs.size());
+  if (!allowed_tabs.empty()) {
+    EXPECT_TRUE(allowed_tabs[0].is_dict());
+    EXPECT_EQ(ExtensionTabUtil::GetTabId(web_contentses[1]),
+              allowed_tabs[0].GetDict().FindInt("id"));
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
+                       QueryExtensionOwnOriginWithoutTabsPermission) {
+  scoped_refptr<const Extension> extension =
+      ExtensionBuilder("Extension own origin").Build();
+
+  GURL options_url = extension->GetResourceURL("options.html");
+  tabs::TabInterface* tab = GetTabListInterface()->OpenTab(options_url, -1);
+  content::WebContents* raw_web_contents = tab->GetContents();
+  content::WaitForLoadStop(raw_web_contents);
+
+  std::string query_info = base::StringPrintf(
+      "[{\"url\": \"chrome-extension://%s/*\"}]", extension->id().c_str());
+  base::ListValue tabs_list =
+      RunQueryFunction(extension.get(), query_info.c_str());
+  EXPECT_EQ(1u, tabs_list.size());
+  if (!tabs_list.empty()) {
+    EXPECT_TRUE(tabs_list[0].is_dict());
+    EXPECT_EQ(ExtensionTabUtil::GetTabId(raw_web_contents),
+              tabs_list[0].GetDict().FindInt("id"));
+  }
+}
+
 #if BUILDFLAG(ENABLE_PDF)
 // Test that using the PDF extension for tab updates is treated as a
 // renderer-initiated navigation. crbug.com/40085816
@@ -4378,6 +4652,17 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, PDFExtensionNavigation) {
   EXPECT_EQ(kGoogle, raw_web_contents->GetVisibleURL());
 }
 #endif  // BUILDFLAG(ENABLE_PDF)
+
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, TabsMoveNonExistentTab) {
+  constexpr int kNonExistentTabId = 999999;
+  auto function = base::MakeRefCounted<TabsMoveFunction>();
+  EXPECT_EQ(utils::RunFunctionAndReturnError(
+                function.get(),
+                base::StringPrintf(R"([%d, {"index": 0}])", kNonExistentTabId),
+                profile()),
+            ErrorUtils::FormatErrorMessage(
+                kTabNotFoundError, base::NumberToString(kNonExistentTabId)));
+}
 
 // Test that the tabs.move() function correctly rearranges sets of tabs within a
 // single window.
@@ -5167,6 +5452,40 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
             error);
 }
 
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, CannotDuplicateAppPopupWindows) {
+  // Create app popup browser.
+  BrowserWindowInterface* app_popup_browser =
+      CreateBrowserWindowWithType(BrowserWindowInterface::Type::TYPE_APP_POPUP);
+  TabListInterface* app_popup_tab_list =
+      TabListInterface::From(app_popup_browser);
+
+  // Ensure we have a tab.
+  if (app_popup_tab_list->GetTabCount() == 0) {
+    app_popup_tab_list->OpenTab(GURL(url::kAboutBlankURL), -1);
+  }
+  ASSERT_GE(app_popup_tab_list->GetTabCount(), 1);
+  content::WebContents* web_contents =
+      app_popup_tab_list->GetTab(0)->GetContents();
+  ASSERT_NE(web_contents, nullptr);
+  int app_popup_tab_id = ExtensionTabUtil::GetTabId(web_contents);
+  ASSERT_GT(app_popup_tab_id, 0);
+
+  // Attempt to duplicate the app popup tab. This should fail as app popup tabs
+  // are not allowed to be duplicated.
+  auto function = base::MakeRefCounted<TabsDuplicateFunction>();
+  scoped_refptr<const Extension> extension =
+      ExtensionBuilder("Test").AddAPIPermission("tabs").Build();
+  function->set_extension(extension);
+  std::string args = base::StringPrintf("[%d]", app_popup_tab_id);
+  std::string error = utils::RunFunctionAndReturnError(
+      function.get(), args, app_popup_browser->GetProfile(),
+      utils::FunctionMode::kNone);
+  EXPECT_EQ(
+      ErrorUtils::FormatErrorMessage(keys::kCannotDuplicateTab,
+                                     base::NumberToString(app_popup_tab_id)),
+      error);
+}
+
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -5656,13 +5975,13 @@ IN_PROC_BROWSER_TEST_P(ExtensionTabsDiscardTest, DiscardEvent) {
                      )";
   }
   test_dir.WriteFile(FILE_PATH_LITERAL("background.js"),
-                     absl::StrFormat(R"(
+                     base::StringPrintf(R"(
       chrome.tabs.create({"url": "about:blank"}, function(created_tab) {
         chrome.tabs.%s.addListener(%s);
         chrome.tabs.discard(created_tab.id);
       });
                                      )",
-                                     event_name, event_listener));
+                                        event_name, event_listener));
 
   ExtensionTestMessageListener success_listener("success");
 

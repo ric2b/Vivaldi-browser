@@ -77,6 +77,10 @@ declare_overrides() {
     enable_vr = false
     ffmpeg_branding = "Chrome"
 
+    # VAB-13433
+    is_desktop_android = !is_vivaldi_automotive
+    enable_desktop_android_extensions = !is_vivaldi_automotive
+
     # NOTE(jarle@vivaldi.com):
     # Ref. AUTO-128/AUTO-136, disable fix for VAB-7448 for now.
     #if (is_vivaldi_automotive) { # Potential fix for VAB-7448.
@@ -121,6 +125,7 @@ declare_overrides() {
   }
   if (is_ios) {
     use_system_xcode = true
+    enable_precompiled_headers = false
     #if (getenv("CHROME_HEADLESS") == "1") {
     #  ios_use_sdk = "18.4"
     #}

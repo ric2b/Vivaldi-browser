@@ -13,9 +13,9 @@
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/extensions/extensions_container.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
@@ -46,7 +46,7 @@
 
 namespace {
 
-bool ShouldAllowOpenInChrome(Browser* browser) {
+bool ShouldAllowOpenInChrome(BrowserWindowInterface* browser) {
   // Isolated Web Apps shouldn't be opened in Chrome.
   const bool is_isolated_web_app =
       web_app::AppBrowserController::IsIsolatedWebApp(browser);
@@ -73,7 +73,7 @@ constexpr int WebAppMenuModel::kUninstallAppCommandId;
 constexpr int WebAppMenuModel::kExtensionsMenuCommandId;
 
 WebAppMenuModel::WebAppMenuModel(ui::AcceleratorProvider* provider,
-                                 Browser* browser)
+                                 BrowserWindowInterface* browser)
     : AppMenuModel(provider, browser) {}
 
 WebAppMenuModel::~WebAppMenuModel() = default;
@@ -130,9 +130,6 @@ void WebAppMenuModel::Build() {
       app_browser_controller->AsWebAppBrowserController();
   if (app_controller && (app_controller->HasPendingUpdate() ||
                          app_controller->HasPendingMigration())) {
-    if (app_controller->HasPendingMigration()) {
-      CHECK(base::FeatureList::IsEnabled(blink::features::kWebAppMigrationApi));
-    }
     AddSeparator(ui::SPACING_SEPARATOR);
     gfx::ImageSkia icon = app_controller->GetAppMenuIcon();
     ui::ImageModel update_icon;
@@ -153,7 +150,7 @@ void WebAppMenuModel::Build() {
 
   AddItemWithStringIdAndVectorIcon(
       this, IDC_WEB_APP_MENU_APP_INFO, IDS_APP_CONTEXT_MENU_SHOW_INFO,
-      browser()->GetFeatures().location_bar_model()->GetVectorIcon());
+      LocationBarModel::From(browser())->GetVectorIcon());
   size_t app_info_index = GetItemCount() - 1;
 
   CHECK(browser());

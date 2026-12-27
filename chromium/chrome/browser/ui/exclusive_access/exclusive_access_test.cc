@@ -13,12 +13,15 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/run_loop.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_bubble.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_bubble_type.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_controller_base.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/exclusive_access/keyboard_lock_controller.h"
@@ -40,6 +43,7 @@
 #include "extensions/common/extension.h"
 #include "third_party/blink/public/mojom/frame/fullscreen.mojom.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/keycodes/dom/dom_code.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -135,7 +139,7 @@ bool ExclusiveAccessTest::IsBubbleDownloadNotification(
 }
 
 bool ExclusiveAccessTest::RequestKeyboardLock(bool esc_key_locked) {
-  WebContents* tab = browser()->tab_strip_model()->GetActiveWebContents();
+  WebContents* tab = browser()->GetTabStripModel()->GetActiveWebContents();
 
   // If the caller defines |esc_key_locked| as true then we create a set of
   // locked keys which includes the escape key, this will require the user/test
@@ -168,14 +172,15 @@ bool ExclusiveAccessTest::RequestKeyboardLock(bool esc_key_locked) {
 
 void ExclusiveAccessTest::RequestToLockPointer(bool user_gesture,
                                                bool last_unlocked_by_target) {
-  WebContents* tab = browser()->tab_strip_model()->GetActiveWebContents();
+  WebContents* tab = browser()->GetTabStripModel()->GetActiveWebContents();
   PointerLockController* pointer_lock_controller =
       GetExclusiveAccessManager()->pointer_lock_controller();
   pointer_lock_controller->fake_pointer_lock_for_test_ = true;
   base::RunLoop run_loop;
   pointer_lock_controller->set_lock_state_callback_for_test(
       run_loop.QuitClosure());
-  browser()->RequestPointerLock(tab, user_gesture, last_unlocked_by_target);
+  BrowserWebContentsDelegate::From(browser())->RequestPointerLock(
+      tab, user_gesture, last_unlocked_by_target);
   run_loop.Run();
   pointer_lock_controller->fake_pointer_lock_for_test_ = false;
 }
@@ -184,16 +189,16 @@ void ExclusiveAccessTest::SetWebContentsGrantedSilentPointerLockPermission() {
   GetExclusiveAccessManager()
       ->pointer_lock_controller()
       ->web_contents_granted_silent_pointer_lock_permission_ =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
 }
 
 void ExclusiveAccessTest::CancelKeyboardLock() {
-  WebContents* tab = browser()->tab_strip_model()->GetActiveWebContents();
+  WebContents* tab = browser()->GetTabStripModel()->GetActiveWebContents();
   content::CancelKeyboardLock(tab);
 }
 
 void ExclusiveAccessTest::LostPointerLock() {
-  browser()->LostPointerLock();
+  BrowserWebContentsDelegate::From(browser())->LostPointerLock();
 }
 
 bool ExclusiveAccessTest::SendEscapeToExclusiveAccessManager(bool is_key_down) {
@@ -216,22 +221,23 @@ bool ExclusiveAccessTest::IsWindowFullscreenForTabOrPending() {
 
 void ExclusiveAccessTest::GoBack() {
   content::TestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents(), 1);
+      browser()->GetTabStripModel()->GetActiveWebContents(), 1);
   chrome::GoBack(browser(), WindowOpenDisposition::CURRENT_TAB);
   observer.Wait();
 }
 
 void ExclusiveAccessTest::Reload() {
   content::TestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents(), 1);
+      browser()->GetTabStripModel()->GetActiveWebContents(), 1);
   chrome::Reload(browser(), WindowOpenDisposition::CURRENT_TAB);
   observer.Wait();
 }
 
 void ExclusiveAccessTest::EnterActiveTabFullscreen() {
-  WebContents* tab = browser()->tab_strip_model()->GetActiveWebContents();
+  WebContents* tab = browser()->GetTabStripModel()->GetActiveWebContents();
   ui_test_utils::FullscreenWaiter waiter(browser(), {.tab_fullscreen = true});
-  browser()->EnterFullscreenModeForTab(tab->GetPrimaryMainFrame(), {});
+  BrowserWebContentsDelegate::From(browser())->EnterFullscreenModeForTab(
+      tab->GetPrimaryMainFrame(), {});
   waiter.Wait();
 }
 

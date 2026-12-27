@@ -122,8 +122,8 @@
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
-#include "net/test/python_utils.h"
 #include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
+#include "partition_alloc/page_allocator.h"
 #include "services/network/public/cpp/features.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
@@ -183,6 +183,8 @@
 #if defined(USE_AURA)
 #include "content/browser/renderer_host/delegated_frame_host.h"
 #include "content/browser/renderer_host/render_widget_host_view_aura.h"
+#include "ui/aura/env.h"
+#include "ui/aura/test/env_test_helper.h"
 #include "ui/aura/test/window_event_dispatcher_test_api.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_event_dispatcher.h"
@@ -752,7 +754,7 @@ void NavigateToURLBlockUntilNavigationsComplete(
   }
 
   web_contents->GetController().LoadURLWithParams(params);
-  web_contents->GetOutermostWebContents()->Focus();
+  web_contents->Focus();
 
   // Wait until the expected number of navigations finish.
   same_tab_observer.Wait();
@@ -949,6 +951,18 @@ void SimulateUnresponsivePrimaryMainFrameAndWaitForExit(
   EXPECT_TRUE(web_contents->IsCrashed());
 }
 
+void SimulateOOMPrimaryMainFrameAndWaitForExit(WebContents* web_contents) {
+  RenderProcessHost* rph = web_contents->GetPrimaryMainFrame()->GetProcess();
+  RenderProcessHostWatcher watcher(
+      rph, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+
+  EXPECT_TRUE(
+      rph->Shutdown(partition_alloc::kTerminateOnCommitFailureExitCode));
+  watcher.Wait();
+  EXPECT_FALSE(watcher.did_exit_normally());
+  EXPECT_TRUE(web_contents->IsCrashed());
+}
+
 void PwnCommitIPC(WebContents* web_contents,
                   const GURL& target_url,
                   const GURL& new_url,
@@ -964,9 +978,10 @@ bool CanCommitURLForTesting(int child_id, const GURL& url) {
 
 void SimulateUnresponsiveRenderer(WebContents* web_contents,
                                   RenderWidgetHost* widget) {
-  static_cast<WebContentsImpl*>(web_contents)
-      ->RendererUnresponsive(RenderWidgetHostImpl::From(widget),
-                             base::DoNothing());
+  RenderWidgetHostImpl::From(widget)->RendererIsUnresponsive(
+      RenderWidgetHostImpl::RendererIsUnresponsiveReason::
+          kOnInputEventAckTimeout,
+      base::DoNothing());
 }
 
 #if defined(USE_AURA)
@@ -1170,6 +1185,54 @@ void SimulateMouseEvent(WebContents* web_contents,
   gfx::Rect offset = web_contents->GetContainerBounds();
   mouse_event.SetPositionInScreen(point.x() + offset.x(),
                                   point.y() + offset.y());
+
+#if defined(USE_AURA)
+  // Because web contents drag drop requires the mouse button to be down,
+  // the Blink WebInputEvent button needs to be translated to its aura mouse
+  // button equivalent so aura::Env mouse_button_flags can be set correctly.
+  auto get_event_flags_for_button = [](blink::WebMouseEvent::Button button) {
+    switch (button) {
+      case blink::WebMouseEvent::Button::kLeft:
+        return ui::EF_LEFT_MOUSE_BUTTON;
+      case blink::WebMouseEvent::Button::kRight:
+        return ui::EF_RIGHT_MOUSE_BUTTON;
+      case blink::WebMouseEvent::Button::kMiddle:
+        return ui::EF_MIDDLE_MOUSE_BUTTON;
+      default:
+        return 0;
+    }
+  };
+  if (type == blink::WebInputEvent::Type::kMouseDown ||
+      type == blink::WebInputEvent::Type::kMouseMove) {
+    aura::Env::GetInstance()->SetLastMouseLocation(
+        gfx::Point(point.x() + offset.x(), point.y() + offset.y()));
+  }
+  // This function should not be used by unit tests, but if it somehow is, the
+  // global state below could be an issue when tests use the same process, if
+  // a test simulates a mouse down but not a mouse up, and the next test
+  // simulates a mouse up without a mouse down.
+  static base::NoDestructor<std::unique_ptr<aura::InputStateLookup>>
+      g_saved_input_state_lookup;
+
+  if (type == blink::WebInputEvent::Type::kMouseDown) {
+    if (aura::Env::GetInstance()->mouse_button_flags() == 0) {
+      *g_saved_input_state_lookup =
+          aura::test::EnvTestHelper(aura::Env::GetInstance())
+              .TakeInputStateLookup();
+    }
+    aura::Env::GetInstance()->set_mouse_button_flags(
+        aura::Env::GetInstance()->mouse_button_flags() |
+        get_event_flags_for_button(button));
+  } else if (type == blink::WebInputEvent::Type::kMouseUp) {
+    int flags = aura::Env::GetInstance()->mouse_button_flags() &
+                ~get_event_flags_for_button(button);
+    aura::Env::GetInstance()->set_mouse_button_flags(flags);
+    if (flags == 0) {
+      aura::test::EnvTestHelper(aura::Env::GetInstance())
+          .SetInputStateLookup(std::move(*g_saved_input_state_lookup));
+    }
+  }
+#endif
 
   web_contents_impl->GetInputEventRouter()->RouteMouseEvent(rwhvb, &mouse_event,
                                                             ui::LatencyInfo());
@@ -2608,10 +2671,6 @@ RenderWidgetHost* GetFocusedRenderWidgetHost(WebContents* web_contents) {
       web_contents_impl->GetPrimaryMainFrame()->GetRenderWidgetHost());
 }
 
-bool IsRenderWidgetHostFocused(const RenderWidgetHost* host) {
-  return static_cast<const RenderWidgetHostImpl*>(host)->is_focused();
-}
-
 WebContents* GetFocusedWebContents(WebContents* web_contents) {
   WebContentsImpl* web_contents_impl =
       static_cast<WebContentsImpl*>(web_contents);
@@ -3649,7 +3708,7 @@ void TestNavigationManager::RenderFrameCreated(
   NavigationRequest* request =
       host_impl->frame_tree_node()->navigation_request();
   if (host_impl->lifecycle_state() ==
-          RenderFrameHostImpl::LifecycleStateImpl::kSpeculative &&
+          RenderFrameHostLifecycleStateImpl::kSpeculative &&
       IsRequestCompatibleWithSpeculativeRFH(request) &&
       request->GetURL() == url_ &&
       (request == request_ || request_ == nullptr)) {
@@ -4307,6 +4366,11 @@ void PwnMessageHelper::OpenURL(RenderFrameHost* render_frame_host,
   params->disposition = WindowOpenDisposition::CURRENT_TAB;
   params->should_replace_current_entry = false;
   params->user_gesture = true;
+  params->initiator_state_token =
+      static_cast<RenderFrameHostImpl*>(render_frame_host)
+          ->current_initiator_state_token();
+  params->initiator_document_token =
+      static_cast<RenderFrameHostImpl*>(render_frame_host)->GetDocumentToken();
   static_cast<mojom::FrameHost*>(
       static_cast<RenderFrameHostImpl*>(render_frame_host))
       ->OpenURL(std::move(params));
@@ -4367,7 +4431,7 @@ void VerifyStaleContentOnFrameEviction(
 
   // Initially there should be no stale content set.
   EXPECT_FALSE(
-      delegated_frame_host->stale_content_layer()->HasExternalContent());
+      delegated_frame_host->stale_content_layer()->HasTransferableResource());
   EXPECT_EQ(delegated_frame_host->frame_eviction_state(),
             DelegatedFrameHost::FrameEvictionState::kNotStarted);
 
@@ -4386,14 +4450,23 @@ void VerifyStaleContentOnFrameEviction(
   waiter.WaitForEvictionState(
       DelegatedFrameHost::FrameEvictionState::kNotStarted);
   EXPECT_TRUE(
-      delegated_frame_host->stale_content_layer()->HasExternalContent());
+      delegated_frame_host->stale_content_layer()->HasTransferableResource());
 }
 
 #endif  // defined(USE_AURA)
 
+void SetMaxUnlockedCompositorFramesForTesting(size_t max) {
+  viz::FrameEvictionManager::GetInstance()->set_max_number_of_saved_frames(max);
+}
+
 size_t GetUnlockedCompositorFrameCount() {
   return viz::FrameEvictionManager::GetInstance()
       ->GetUnlockedFramesCountForTesting();
+}
+
+size_t GetLockedCompositorFrameCount() {
+  return viz::FrameEvictionManager::GetInstance()
+      ->GetLockedFramesCountForTesting();
 }
 
 void PurgeUnlockedCompositorFrames() {
@@ -4880,7 +4953,7 @@ void SpeculativeRenderFrameHostObserver::RenderFrameCreated(
   NavigationRequest* request =
       host_impl->frame_tree_node()->navigation_request();
   if (host_impl->lifecycle_state() ==
-          RenderFrameHostImpl::LifecycleStateImpl::kSpeculative &&
+          RenderFrameHostLifecycleStateImpl::kSpeculative &&
       IsRequestCompatibleWithSpeculativeRFH(request) &&
       request->GetURL() == url_) {
     run_loop_.Quit();

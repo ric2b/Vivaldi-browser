@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 import type {AnnotationBrush, TextAnnotation, TextAnnotationMessageData, TextAttributes, TextBoxInit, UndoRedoStateChangedDetail, Viewport} from 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_viewer_wrapper.js';
-import {AnnotationBrushType, DEFAULT_TEXTBOX_WIDTH, Ink2Manager, MIN_TEXTBOX_SIZE_PX, PluginController, PluginControllerEventType, TextAlignment, TextAnnotationSource, TextTypeface} from 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_viewer_wrapper.js';
+import {AnnotationBrushType, DEFAULT_TEXTBOX_WIDTH, Ink2Manager, MIN_TEXTBOX_SIZE_PX, PluginController, PluginControllerEventType, TextAlignment, TextAnnotationSource, TextStyle, TextTypeface} from 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_viewer_wrapper.js';
 import {assert} from 'chrome://resources/js/assert.js';
 import {eventToPromise} from 'chrome://webui-test/test_util.js';
 
@@ -247,18 +247,52 @@ chrome.test.runTests([
     chrome.test.assertEq(
         'getAllTextAnnotations', getAllTextAnnotationsMessage.type);
 
+    // 1. Check that existing annotation 1 can be activated.
+    mockPlugin.clearMessages();
+    let initEvent = await changeActiveAnnotation(manager, {x: 120, y: 30});
+    const testAnnotation1ScreenCoords = structuredClone(testAnnotation1);
+    // Add page offsets. These are the defaults for the test viewport setup
+    // of a 400x500 page in a 500x500 window.
+    testAnnotation1ScreenCoords.textBoxRect.locationX += 55;
+    testAnnotation1ScreenCoords.textBoxRect.locationY += 3;
+    assertDeepEquals(testAnnotation1ScreenCoords, initEvent.detail.annotation);
+    // Verify that the init event does not contain a reference to the current
+    // attributes.
+    chrome.test.assertFalse(
+        initEvent.detail.annotation.textAttributes ===
+        manager.getCurrentTextAttributes());
+    verifyEditTextAnnotationMessage(true, testAnnotation1.id);
+
+    // 2. Check that existing annotation 2 can be activated.
+    mockPlugin.clearMessages();
+    initEvent = await changeActiveAnnotation(manager, {x: 120, y: 70});
+    const testAnnotation2ScreenCoords = structuredClone(testAnnotation2);
+    testAnnotation2ScreenCoords.textBoxRect.locationX += 55;
+    testAnnotation2ScreenCoords.textBoxRect.locationY += 3;
+    assertDeepEquals(testAnnotation2ScreenCoords, initEvent.detail.annotation);
+    verifyEditTextAnnotationMessage(true, testAnnotation2.id);
+
+    // 3. Check that initializing a new annotation in an empty location sets
+    // a new ID (2) and uses default settings.
+    mockPlugin.clearMessages();
+    initEvent = await changeActiveAnnotation(manager, {x: 200, y: 200});
+    chrome.test.assertEq(2, initEvent.detail.annotation.id);
+    chrome.test.assertEq('', initEvent.detail.annotation.text);
+    assertDeepEquals(
+        {r: 0, b: 0, g: 0}, initEvent.detail.annotation.textAttributes.color);
+    assertDeepEquals(
+        {bold: false, italic: false, strikethrough: false, underline: false},
+        initEvent.detail.annotation.textAttributes.styles);
+    chrome.test.assertEq(12, initEvent.detail.annotation.textAttributes.size);
+    verifyEditTextAnnotationMessage(false);
+
     chrome.test.succeed();
   },
 
-  async function testReactivateAnnotation() {
+  async function testEditAndCommitLoadedAnnotation() {
     const manager = setUpInk2Manager();
 
-    // Set the reply to getAllTextAnnotations to return non-empty.
     const testAnnotation = getTestAnnotation(0);
-    testAnnotation.text = 'Hello World';
-    testAnnotation.textAttributes.color = {r: 0, g: 100, b: 0};
-    testAnnotation.textAttributes.size = 12;
-
     mockPlugin.clearMessages();
     mockPlugin.setMessageReply('getAllTextAnnotations', {
       annotations: [testAnnotation],
@@ -266,25 +300,27 @@ chrome.test.runTests([
 
     await manager.initializeTextAnnotations();
 
-    // Reactivate the annotation.
-    const whenUpdatedColor = eventToPromise<CustomEvent<TextAttributes>>(
-        'attributes-changed', manager);
-    manager.reactivateTextAnnotation(testAnnotation);
-
-    // Verify that the backend was notified.
+    // Activate the loaded annotation.
+    mockPlugin.clearMessages();
+    const initEvent = await changeActiveAnnotation(manager, {x: 120, y: 30});
+    const annotationScreenCoords = initEvent.detail.annotation;
     verifyEditTextAnnotationMessage(true, testAnnotation.id);
 
-    // Verify that the manager's active attributes were updated to match the
-    // reactivated annotation.
+    // Simulate modifying an attribute (color).
+    const whenUpdatedColor = eventToPromise<CustomEvent<TextAttributes>>(
+        'attributes-changed', manager);
+    const blue = {r: 0, g: 0, b: 100};
+    manager.setTextColor(blue);
     const updateEvent = await whenUpdatedColor;
-    assertDeepEquals(testAnnotation.textAttributes, updateEvent.detail);
-    assertDeepEquals(
-        testAnnotation.textAttributes, manager.getCurrentTextAttributes());
+    chrome.test.assertFalse(
+        updateEvent.detail === manager.getCurrentTextAttributes());
+    annotationScreenCoords.textAttributes = updateEvent.detail;
 
-    // Verify that committing it sends the correct message.
+    // Commit the modified annotation.
     mockPlugin.clearMessages();
-    manager.commitTextAnnotation(testAnnotation, true, []);
+    manager.commitTextAnnotation(annotationScreenCoords, true, []);
 
+    // Confirm that finishTextAnnotation is sent with the updated parameters.
     const finishTextAnnotationMessage =
         mockPlugin.findMessage<{type: string, data: TextAnnotationMessageData}>(
             'finishTextAnnotation');
@@ -298,6 +334,7 @@ chrome.test.runTests([
       newTypefaces: [],
       source: TextAnnotationSource.USER,
     };
+    expectedMessageData.textAttributes.color = blue;
     assertDeepEquals(expectedMessageData, finishTextAnnotationMessage.data);
 
     chrome.test.succeed();
@@ -360,6 +397,8 @@ chrome.test.runTests([
       styles: {
         bold: false,
         italic: false,
+        strikethrough: false,
+        underline: false,
       },
     };
     assertTextUpdate(0, expectedAttributes);
@@ -380,11 +419,54 @@ chrome.test.runTests([
     expectedAttributes.color = blue;
     assertTextUpdate(3, expectedAttributes);
 
-    // Set style to bold + italic.
-    const boldItalic = {bold: true, italic: true};
+    // Toggle bold style on.
+    manager.toggleTextStyle(TextStyle.BOLD);
+    expectedAttributes.styles =
+        {bold: true, italic: false, strikethrough: false, underline: false};
+    assertTextUpdate(4, expectedAttributes);
+
+    // Toggle italic style on.
+    manager.toggleTextStyle(TextStyle.ITALIC);
+    expectedAttributes.styles =
+        {bold: true, italic: true, strikethrough: false, underline: false};
+    assertTextUpdate(5, expectedAttributes);
+
+    // Toggle bold style off.
+    manager.toggleTextStyle(TextStyle.BOLD);
+    expectedAttributes.styles =
+        {bold: false, italic: true, strikethrough: false, underline: false};
+    assertTextUpdate(6, expectedAttributes);
+
+    // Toggle strikethrough style on.
+    manager.toggleTextStyle(TextStyle.STRIKETHROUGH);
+    expectedAttributes.styles =
+        {bold: false, italic: true, strikethrough: true, underline: false};
+    assertTextUpdate(7, expectedAttributes);
+
+    // Toggle strikethrough style off.
+    manager.toggleTextStyle(TextStyle.STRIKETHROUGH);
+    expectedAttributes.styles =
+        {bold: false, italic: true, strikethrough: false, underline: false};
+    assertTextUpdate(8, expectedAttributes);
+
+    // Toggle underline style on.
+    manager.toggleTextStyle(TextStyle.UNDERLINE);
+    expectedAttributes.styles =
+        {bold: false, italic: true, strikethrough: false, underline: true};
+    assertTextUpdate(9, expectedAttributes);
+
+    // Toggle underline style off.
+    manager.toggleTextStyle(TextStyle.UNDERLINE);
+    expectedAttributes.styles =
+        {bold: false, italic: true, strikethrough: false, underline: false};
+    assertTextUpdate(10, expectedAttributes);
+
+    // Set style to bold + italic explicitly.
+    const boldItalic =
+        {bold: true, italic: true, strikethrough: false, underline: false};
     manager.setTextStyles(boldItalic);
     expectedAttributes.styles = boldItalic;
-    assertTextUpdate(4, expectedAttributes);
+    assertTextUpdate(11, expectedAttributes);
 
     chrome.test.succeed();
   },
@@ -421,7 +503,8 @@ chrome.test.runTests([
     manager.setTextAlignment(TextAlignment.CENTER);
     const red = {r: 255, b: 0, g: 0};
     manager.setTextColor(red);
-    const boldItalic = {bold: true, italic: true};
+    const boldItalic =
+        {bold: true, italic: true, strikethrough: false, underline: false};
     manager.setTextStyles(boldItalic);
 
     const whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
@@ -729,6 +812,127 @@ chrome.test.runTests([
     chrome.test.succeed();
   },
 
+  async function testInitializeExistingAnnotation() {
+    const manager = await setUpTextMode();
+    const testAnnotation = getTestAnnotation(0);
+    manager.commitTextAnnotation(structuredClone(testAnnotation), true, []);
+    mockPlugin.clearMessages();
+
+    // Add listeners for the expected events that fire in response to an
+    // initializeTextAnnotation message.
+    const eventsDispatched:
+        Array<{name: string, detail: TextBoxInit | TextAttributes}> = [];
+    ['initialize-text-box', 'attributes-changed'].forEach(eventName => {
+      manager.addEventListener(eventName, e => {
+        eventsDispatched.push(
+            {name: eventName, detail: (e as CustomEvent).detail});
+      });
+    });
+
+    const whenUpdateEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    const created = await manager.initializeTextAnnotation({x: 80, y: 40});
+    chrome.test.assertTrue(created);
+    await whenUpdateEvent;
+    chrome.test.assertEq(2, eventsDispatched.length);
+    chrome.test.assertEq('initialize-text-box', eventsDispatched[0]!.name);
+    const initData = eventsDispatched[0]!.detail as TextBoxInit;
+    assertDeepEquals(testAnnotation, initData.annotation);
+    // Still using the 400x500 page from the previous test.
+    chrome.test.assertEq(55, initData.pageDimensions.x);
+    chrome.test.assertEq(3, initData.pageDimensions.y);
+    chrome.test.assertEq(390, initData.pageDimensions.width);
+    chrome.test.assertEq(490, initData.pageDimensions.height);
+    chrome.test.assertEq('attributes-changed', eventsDispatched[1]!.name);
+    assertDeepEquals(
+        testAnnotation.textAttributes, eventsDispatched[1]!.detail);
+
+    // Since this is an existing annotation, it should send an edit message to
+    // the plugin.
+    verifyEditTextAnnotationMessage(true);
+
+    chrome.test.succeed();
+  },
+
+  async function testViewport() {
+    const manager = await setUpTextMode();
+    const testAnnotation = getTestAnnotation(0);
+    manager.commitTextAnnotation(structuredClone(testAnnotation), true, []);
+    mockPlugin.clearMessages();
+
+    // In this layout, the existing 50x35 annotation at page coordinate
+    // 5, 22 has its top left corner at 60, 25 in screen coordinates. Make
+    // sure clicking there activates the box, and clicking just outside of this
+    // does not.
+    mockPlugin.clearMessages();
+    const created = await manager.initializeTextAnnotation({x: 60, y: 25});
+    chrome.test.assertTrue(created);
+    verifyEditTextAnnotationMessage(true);
+
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 59, y: 24});
+    verifyEditTextAnnotationMessage(false);
+
+    // Zoom out.
+    viewport.setZoom(0.5);
+
+    // In this new layout, the existing 50x35 annotation at page coordinate
+    // 5, 22 has its top left corner at 155, 12.5 in screen coordinates.
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 155, y: 13});
+    verifyEditTextAnnotationMessage(true);
+
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 154, y: 12});
+    verifyEditTextAnnotationMessage(false);
+
+    // Zoom in.
+    viewport.setZoom(2.0);
+
+    // In this new layout, the existing 50x35 annotation at page coordinate
+    // 5, 22 has its top left corner at 25, 50 in screen coordinates.
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 25, y: 50});
+    verifyEditTextAnnotationMessage(true);
+
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 24, y: 49});
+    verifyEditTextAnnotationMessage(false);
+
+    // Translation.
+    viewport.goToPageAndXy(0, 20, 20);
+
+    // In this new layout, the existing 50x35 annotation at page coordinate
+    // 5, 22 has its top left corner at -15, 10 in screen coordinates.
+    // It has width 100 and height 70 so (0, 81) should be just outside the box
+    // and (0, 80) just inside.
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 0, y: 80});
+    verifyEditTextAnnotationMessage(true);
+
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 0, y: 81});
+    verifyEditTextAnnotationMessage(false);
+
+    // Rotation
+    rotateViewport(/* clockwiseRotations= */ 3);  // 90 degree CCW rotation.
+
+    // In this new layout, the existing 50x35 annotation at page coordinate
+    // 5, 22 has its top left corner at 14, 636 in screen coordinates. This
+    // is outside the viewport, which is only 500px tall. Scroll down by 200, or
+    // 100 more in page coordinates, to put the box at 14, 436 so it can be
+    // activated.
+    viewport.goToPageAndXy(0, 20, 120);
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 84, y: 436});
+    verifyEditTextAnnotationMessage(true);
+
+    mockPlugin.clearMessages();
+    await changeActiveAnnotation(manager, {x: 85, y: 436});
+    verifyEditTextAnnotationMessage(false);
+
+    chrome.test.succeed();
+  },
 
   function testFontCaching() {
     const manager = setUpInk2Manager();
@@ -855,21 +1059,16 @@ chrome.test.runTests([
       }
     }
 
+    // --- 1. TEST CREATION ---
     // Initialize new annotation (id 0)
-    const whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+    let whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
         'initialize-text-box', manager);
     const created1 = await manager.initializeTextAnnotation({x: 100, y: 100});
     chrome.test.assertTrue(created1);
-    const initEvent = await whenInitEvent;
-    const annotation0Screen = initEvent.detail.annotation;
-    chrome.test.assertEq(0, annotation0Screen.id);
-
-    // Save a copy of screen coords for future steps.
-    const annotation0ScreenCoords = structuredClone(annotation0Screen);
-
-    // Prepare page coords object for commit.
-    const annotation0Page = structuredClone(annotation0Screen);
-    annotation0Page.text = 'Hello';
+    let initEvent = await whenInitEvent;
+    const annot0 = initEvent.detail.annotation;
+    chrome.test.assertEq(0, annot0.id);
+    annot0.text = 'Hello';
 
     // Set up expectation with values shared by all checks.
     const expectedMessage = getTestAnnotationMessageData(0);
@@ -879,9 +1078,9 @@ chrome.test.runTests([
     expectedMessage.textBoxRect.locationY = 91;
     expectedMessage.isEdited = true;
 
-    // Commit creation (converts annotation0Page to page coords in-place)
+    // Commit creation
     let whenUpdated = eventToPromise('annotations-updated', manager);
-    manager.commitTextAnnotation(annotation0Page, true, []);
+    manager.commitTextAnnotation(annot0, true, []);
     // New message is from the user.
     expectedMessage.text = 'Hello';
     expectedMessage.source = TextAnnotationSource.USER;
@@ -911,23 +1110,21 @@ chrome.test.runTests([
     await whenUpdated;
     mockPlugin.clearMessages();
 
-    // Reactivate the existing annotation (id 0) for edit.
-    // Note: reactivateTextAnnotation expects an annotation with its
-    // rectangle in page coordinates.
-    manager.reactivateTextAnnotation(annotation0Page);
-    verifyEditTextAnnotationMessage(true, 0);
+    // --- 2. TEST MODIFICATION ---
+    // Initialize an existing annotation (id 0) for edit
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    // Click in same place.
+    const created2 = await manager.initializeTextAnnotation({x: 100, y: 100});
+    chrome.test.assertTrue(created2);
+    initEvent = await whenInitEvent;
+    const annot0Edit = initEvent.detail.annotation;
+    chrome.test.assertEq(0, annot0Edit.id);
+    annot0Edit.text = 'World';
 
-    const annotation0EditScreen = {
-      ...annotation0ScreenCoords,
-      text: 'World',
-    };
-
-    // Commit modification. Note that commitTextAnnotation will
-    // convert the coordinates in place, so make a clone to hold the
-    // page coordinate version.
-    const annotation0EditPage = structuredClone(annotation0EditScreen);
+    // Commit modification, which is from the user.
     whenUpdated = eventToPromise('annotations-updated', manager);
-    manager.commitTextAnnotation(annotation0EditPage, true, []);
+    manager.commitTextAnnotation(annot0Edit, true, []);
     await whenUpdated;
     expectedMessage.text = 'World';
     expectedMessage.source = TextAnnotationSource.USER;
@@ -955,19 +1152,21 @@ chrome.test.runTests([
     verifyFinishTextAnnotationMessage(expectedMessage);
     mockPlugin.clearMessages();
 
-    // Reactivate existing annotation (id 0) for edit.
-    manager.reactivateTextAnnotation(annotation0EditPage);
-    verifyEditTextAnnotationMessage(true, 0);
+    // --- 3. TEST DELETION ---
+    // Initialize existing annotation (id 0) for edit
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    const created3 = await manager.initializeTextAnnotation({x: 100, y: 100});
+    chrome.test.assertTrue(created3);
+    initEvent = await whenInitEvent;
+    const annot0Delete = initEvent.detail.annotation;
+    // Empty text deletes the annotation, and matches what ink-text-box does
+    // when "Delete" is pressed.
+    annot0Delete.text = '';
 
-    const annotation0DeleteScreen = {
-      ...annotation0ScreenCoords,
-      text: '',
-    };
-    const annotation0DeletePage = structuredClone(annotation0DeleteScreen);
-
-    // Commit deletion (converts annotation0DeletePage in-place)
+    // Commit deletion
     whenUpdated = eventToPromise('annotations-updated', manager);
-    manager.commitTextAnnotation(annotation0DeletePage, true, []);
+    manager.commitTextAnnotation(annot0Delete, true, []);
     await whenUpdated;
     expectedMessage.text = '';
     expectedMessage.source = TextAnnotationSource.USER;
@@ -1094,6 +1293,368 @@ chrome.test.runTests([
     chrome.test.assertEq(3, redoMsg.data.viewportOrientation);
 
     mockPlugin.clearMessages();
+    chrome.test.succeed();
+  },
+
+  async function testSaveAnnotationToClipboard() {
+    const manager = await setUpTextMode();
+    const annotation = {
+      ...getTestAnnotation(1),
+      text: 'Clipboard Text',
+    };
+
+    const whenSaveCopy = eventToPromise<
+        CustomEvent<{annotation: TextAnnotation, isCut: boolean}>>(
+        'saved-annotation-to-clipboard-for-testing', manager);
+    manager.saveAnnotationToClipboard(annotation, /*isCut=*/ false);
+    const saveCopyEvent = await whenSaveCopy;
+    chrome.test.assertEq(
+        'Clipboard Text', saveCopyEvent.detail.annotation.text);
+    chrome.test.assertFalse(saveCopyEvent.detail.isCut);
+
+    const whenSaveCut = eventToPromise<
+        CustomEvent<{annotation: TextAnnotation, isCut: boolean}>>(
+        'saved-annotation-to-clipboard-for-testing', manager);
+    manager.saveAnnotationToClipboard(annotation, /*isCut=*/ true);
+    const saveCutEvent = await whenSaveCut;
+    chrome.test.assertEq('Clipboard Text', saveCutEvent.detail.annotation.text);
+    chrome.test.assertTrue(saveCutEvent.detail.isCut);
+
+    chrome.test.succeed();
+  },
+
+  async function testPasteAnnotation() {
+    const manager = await setUpTextMode();
+    const originalAnnotation: TextAnnotation = {
+      ...getTestAnnotation(5),
+      text: 'Pasted Text',
+      textAttributes: {
+        alignment: TextAlignment.CENTER,
+        color: {r: 255, g: 0, b: 0},
+        size: 18,
+        styles: {
+          [TextStyle.BOLD]: true,
+          [TextStyle.ITALIC]: false,
+          [TextStyle.STRIKETHROUGH]: false,
+          [TextStyle.UNDERLINE]: false,
+        },
+        typeface: TextTypeface.SERIF,
+      },
+      textBoxRect: {height: 20, locationX: 100, locationY: 50, width: 100},
+    };
+
+    // Case 1: Paste when clipboard is empty returns false.
+    chrome.test.assertFalse(manager.pasteAnnotation());
+
+    // Case 2: Paste copied annotation (isCut = false).
+    // Creates a new annotation ID and updates attributes.
+    manager.saveAnnotationToClipboard(originalAnnotation, /*isCut=*/ false);
+
+    let whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    let whenAttrEvent = eventToPromise<CustomEvent<TextAttributes>>(
+        'attributes-changed', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+
+    let initEvent = await whenInitEvent;
+    let attrEvent = await whenAttrEvent;
+
+    chrome.test.assertTrue(initEvent.detail.isPaste === true);
+    chrome.test.assertEq('Pasted Text', initEvent.detail.annotation.text);
+    // Gets new ID 0 since nextAnnotationId_ starts at 0.
+    chrome.test.assertEq(0, initEvent.detail.annotation.id);
+    // Location is offset by 10px in screen coordinates. Page 0 screen offset is
+    // (55, 3).
+    chrome.test.assertEq(
+        165, initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(63, initEvent.detail.annotation.textBoxRect.locationY);
+    assertDeepEquals(originalAnnotation.textAttributes, attrEvent.detail);
+    assertDeepEquals(
+        originalAnnotation.textAttributes, manager.getCurrentTextAttributes());
+
+    // Consecutive paste cascades position (+10px) and gets next ID (1).
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+    chrome.test.assertEq(1, initEvent.detail.annotation.id);
+    chrome.test.assertEq(
+        175, initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(73, initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Case 3: Paste cut annotation (isCut = true).
+    // Reuses the cut annotation's original ID (5).
+    manager.saveAnnotationToClipboard(originalAnnotation, /*isCut=*/ true);
+
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    whenAttrEvent = eventToPromise<CustomEvent<TextAttributes>>(
+        'attributes-changed', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+
+    initEvent = await whenInitEvent;
+    attrEvent = await whenAttrEvent;
+
+    chrome.test.assertTrue(initEvent.detail.isPaste === true);
+    chrome.test.assertEq('Pasted Text', initEvent.detail.annotation.text);
+    chrome.test.assertEq(5, initEvent.detail.annotation.id);
+    // Cut annotation is restored to original position on first paste:
+    chrome.test.assertEq(
+        155, initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(53, initEvent.detail.annotation.textBoxRect.locationY);
+    assertDeepEquals(originalAnnotation.textAttributes, attrEvent.detail);
+
+    // Subsequent paste after cut annotation gets next ID (6) and cascading
+    // offset (+10px).
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+    chrome.test.assertEq(6, initEvent.detail.annotation.id);
+    chrome.test.assertEq(
+        165, initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(63, initEvent.detail.annotation.textBoxRect.locationY);
+
+    chrome.test.succeed();
+  },
+
+  async function testPasteAnnotationAcrossPages() {
+    const manager = await setUpTextMode();
+
+    // Set up a multi-page document with non-uniform page sizes.
+    const dimensions = new MockDocumentDimensions(0, 0);
+    dimensions.addPage(400, 500);  // Page 0: 400x500
+    dimensions.addPage(300, 400);  // Page 1: 300x400 (smaller)
+    dimensions.addPage(500, 600);  // Page 2: 500x600 (larger)
+    viewport.setDocumentDimensions(dimensions);
+
+    // Create and copy an annotation on page 0 with width 100, height 40 at
+    // (250, 350).
+    const originalAnnotation: TextAnnotation = {
+      ...getTestAnnotation(10),
+      pageIndex: 0,
+      text: 'Cross Page Text',
+      textBoxRect: {height: 40, locationX: 250, locationY: 350, width: 100},
+    };
+    manager.saveAnnotationToClipboard(originalAnnotation, /*isCut=*/ false);
+
+    // Scroll to page 1.
+    viewport.goToPage(1);
+    chrome.test.assertEq(1, viewport.getMostVisiblePage());
+
+    // Paste onto page 1. The annotation should be pasted on page 1 with 0
+    // offset (since it's a different page), and clamped to page 1's dimensions
+    // (width 300, height 400).
+    let whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    let initEvent = await whenInitEvent;
+
+    const pageDimensions1 = viewport.getPageScreenRect(1);
+    chrome.test.assertTrue(pageDimensions1 !== null);
+    chrome.test.assertEq(1, initEvent.detail.annotation.pageIndex);
+    // Annotation width is 100, so max X relative to page is
+    // pageDimensions1.width - 100. Original X (250) is clamped to maxX.
+    const expectedX1 = pageDimensions1.x + pageDimensions1.width -
+        originalAnnotation.textBoxRect.width;
+    chrome.test.assertEq(
+        expectedX1, initEvent.detail.annotation.textBoxRect.locationX);
+    // Original Y (350) fits within page 1 height.
+    chrome.test.assertEq(
+        pageDimensions1.y + 350,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Consecutive paste on the same page (page 1) should now have a +10px
+    // offset, further clamped to page 1 boundaries.
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+
+    chrome.test.assertEq(1, initEvent.detail.annotation.pageIndex);
+    // X was already at max, so X + 10 remains clamped to expectedX1.
+    chrome.test.assertEq(
+        expectedX1, initEvent.detail.annotation.textBoxRect.locationX);
+    // Y is clamped to maxY (pageDimensions1.height - 40).
+    const expectedY1 = pageDimensions1.y + pageDimensions1.height -
+        originalAnnotation.textBoxRect.height;
+    chrome.test.assertEq(
+        expectedY1, initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Scroll to page 2 and paste. First paste on a new page should be at the
+    // original location (250, 350) with 0 offset.
+    viewport.goToPage(2);
+    chrome.test.assertEq(2, viewport.getMostVisiblePage());
+
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+
+    const pageDimensions2 = viewport.getPageScreenRect(2);
+    chrome.test.assertTrue(pageDimensions2 !== null);
+    chrome.test.assertEq(2, initEvent.detail.annotation.pageIndex);
+    // Page 2 width is 500, height is 600. Annotation fits at the original
+    // position without clamping.
+    chrome.test.assertEq(
+        pageDimensions2.x + originalAnnotation.textBoxRect.locationX,
+        initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(
+        pageDimensions2.y + originalAnnotation.textBoxRect.locationY,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Scroll back to page 0 (original page). Pasting onto the original page
+    // should offset by +10px from the original location so it does not paste
+    // directly on top of the original annotation.
+    viewport.goToPage(0);
+    chrome.test.assertEq(0, viewport.getMostVisiblePage());
+
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+
+    const pageDimensions0 = viewport.getPageScreenRect(0);
+    chrome.test.assertTrue(pageDimensions0 !== null);
+    chrome.test.assertEq(0, initEvent.detail.annotation.pageIndex);
+    chrome.test.assertEq(
+        pageDimensions0.x + originalAnnotation.textBoxRect.locationX + 10,
+        initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(
+        pageDimensions0.y + originalAnnotation.textBoxRect.locationY + 10,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Subsequent paste on page 0 offsets by an additional +10px (+20px total).
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+
+    chrome.test.assertEq(0, initEvent.detail.annotation.pageIndex);
+    chrome.test.assertEq(
+        pageDimensions0.x + originalAnnotation.textBoxRect.locationX + 20,
+        initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(
+        pageDimensions0.y + originalAnnotation.textBoxRect.locationY + 20,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
+    chrome.test.succeed();
+  },
+
+  async function testPasteAnnotationFallbackToOriginalPageWhenTooLarge() {
+    const manager = await setUpTextMode();
+
+    // Set up a multi-page document:
+    // Page 0: large page (400x500).
+    // Page 1: tiny page where both width and height are too small (50x50).
+    // Page 2: narrow page where width does not fit (50x500).
+    // Page 3: short page where height does not fit (400x30).
+    const dimensions = new MockDocumentDimensions(0, 0);
+    dimensions.addPage(400, 500);  // Page 0: 400x500
+    dimensions.addPage(50, 50);    // Page 1: 50x50
+    dimensions.addPage(50, 500);   // Page 2: 50x500
+    dimensions.addPage(400, 30);   // Page 3: 400x30
+    viewport.setDocumentDimensions(dimensions);
+
+    // Create and copy an annotation on page 0 with width 100, height 40 at
+    // (50, 50).
+    const originalAnnotation: TextAnnotation = {
+      ...getTestAnnotation(20),
+      pageIndex: 0,
+      text: 'Big Annotation',
+      textBoxRect: {height: 40, locationX: 50, locationY: 50, width: 100},
+    };
+    manager.saveAnnotationToClipboard(originalAnnotation, /*isCut=*/ false);
+
+    // Case 1: Scroll to page 1 (50x50). Neither width (100) nor height (40)
+    // fits (width 100 > page width 50).
+    viewport.goToPage(1);
+    chrome.test.assertEq(1, viewport.getMostVisiblePage());
+
+    let whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    let initEvent = await whenInitEvent;
+
+    // Pasting falls back to page 0. Since it is a copy onto page 0, it is
+    // offset by +10px from the original location.
+    const pageDimensions0 = viewport.getPageScreenRect(0);
+    chrome.test.assertTrue(pageDimensions0 !== null);
+    chrome.test.assertEq(0, initEvent.detail.annotation.pageIndex);
+    chrome.test.assertEq(
+        pageDimensions0.x + originalAnnotation.textBoxRect.locationX + 10,
+        initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(
+        pageDimensions0.y + originalAnnotation.textBoxRect.locationY + 10,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Case 2: Scroll to page 2 (50x500). Height (40) fits, but width (100) does
+    // not fit (width 100 > page width 50).
+    viewport.goToPage(2);
+    chrome.test.assertEq(2, viewport.getMostVisiblePage());
+
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+
+    // Pasting falls back to page 0. Consecutive paste on page 0 cascades by
+    // another +10px (+20px total).
+    const pageDimensions0Case2 = viewport.getPageScreenRect(0);
+    chrome.test.assertTrue(pageDimensions0Case2 !== null);
+    chrome.test.assertEq(0, initEvent.detail.annotation.pageIndex);
+    chrome.test.assertEq(
+        pageDimensions0Case2.x + originalAnnotation.textBoxRect.locationX + 20,
+        initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(
+        pageDimensions0Case2.y + originalAnnotation.textBoxRect.locationY + 20,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Case 3: Scroll to page 3 (400x30). Width (100) fits, but height (40) does
+    // not fit (height 40 > page height 30).
+    viewport.goToPage(3);
+    chrome.test.assertEq(3, viewport.getMostVisiblePage());
+
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+
+    // Pasting falls back to page 0. Consecutive paste on page 0 cascades by
+    // another +10px (+30px total).
+    const pageDimensions0Case3 = viewport.getPageScreenRect(0);
+    chrome.test.assertTrue(pageDimensions0Case3 !== null);
+    chrome.test.assertEq(0, initEvent.detail.annotation.pageIndex);
+    chrome.test.assertEq(
+        pageDimensions0Case3.x + originalAnnotation.textBoxRect.locationX + 30,
+        initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(
+        pageDimensions0Case3.y + originalAnnotation.textBoxRect.locationY + 30,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
+    // Case 4: Cut annotation on page 0, paste while on page 1 (tiny page).
+    manager.saveAnnotationToClipboard(originalAnnotation, /*isCut=*/ true);
+    viewport.goToPage(1);
+    chrome.test.assertEq(1, viewport.getMostVisiblePage());
+
+    whenInitEvent = eventToPromise<CustomEvent<TextBoxInit>>(
+        'initialize-text-box', manager);
+    chrome.test.assertTrue(manager.pasteAnnotation());
+    initEvent = await whenInitEvent;
+
+    // Cut annotation is restored to its original position on page 0 (0 offset)
+    // and reuses the original ID.
+    const pageDimensions0Case4 = viewport.getPageScreenRect(0);
+    chrome.test.assertTrue(pageDimensions0Case4 !== null);
+    chrome.test.assertEq(0, initEvent.detail.annotation.pageIndex);
+    chrome.test.assertEq(20, initEvent.detail.annotation.id);
+    chrome.test.assertEq(
+        pageDimensions0Case4.x + originalAnnotation.textBoxRect.locationX,
+        initEvent.detail.annotation.textBoxRect.locationX);
+    chrome.test.assertEq(
+        pageDimensions0Case4.y + originalAnnotation.textBoxRect.locationY,
+        initEvent.detail.annotation.textBoxRect.locationY);
+
     chrome.test.succeed();
   },
 ]);

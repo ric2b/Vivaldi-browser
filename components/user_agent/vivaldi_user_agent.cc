@@ -279,9 +279,9 @@ std::vector<std::string> GetVivaldiEdgeList() {
   return edge_domain_list;
 }
 
-std::string_view UpdateChromeProductString(std::string_view actual_product) {
+std::string UpdateChromeProductString(std::string_view actual_product) {
   if (!InternaSpoofStableChromiumVersion())
-    return actual_product;
+    return std::string(actual_product);
 
   return "Chrome/" SPOOF_CHROME_VERSION_STRING_FULL;
 }

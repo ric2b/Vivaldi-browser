@@ -1100,6 +1100,12 @@ void SystemProbesParser::ParseSystemInfo(ConstBytes blob) {
             context_->storage->InternString(packet.android_serial_console())));
   }
 
+  for (auto it = packet.device_tree_compatibles(); it; ++it) {
+    context_->metadata_tracker->AppendMetadata(
+        metadata::device_tree_compatible,
+        Variadic::String(context_->storage->InternString(it->as_string())));
+  }
+
   page_size_ = packet.page_size();
   if (!page_size_) {
     page_size_ = 4096;
@@ -1156,6 +1162,12 @@ void SystemProbesParser::ParseCpuInfo(ConstBytes blob) {
     }
 
     cpu_infos.push_back(current_cpu_info);
+  }
+
+  if (cpu_infos.empty()) {
+    context_->import_logs_tracker->RecordAnalysisLog(
+        stats::cpu_info_empty, [](ArgsTracker::BoundInserter&) {});
+    return;
   }
 
   // Calculate cluster ids
@@ -1251,8 +1263,9 @@ void SystemProbesParser::ParseCpuInfo(ConstBytes blob) {
     // Bits beyond the allowlist come from a recorder newer than this
     // version of trace_processor; they stay queryable via the raw bitmap.
     if ((cpu_info.features >> base::ArraySize(base::kCpuInfoFeatures)) != 0) {
-      context_->stats_tracker->IncrementStats(
-          stats::cpu_info_unknown_cpu_features);
+      context_->import_logs_tracker->RecordAnalysisLog(
+          stats::cpu_info_unknown_cpu_features,
+          [](ArgsTracker::BoundInserter&) {});
     }
   }
 }

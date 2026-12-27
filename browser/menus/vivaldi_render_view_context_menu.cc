@@ -130,7 +130,7 @@ bool CanOpenInPrivateWindow(content::BrowserContext* browser_context,
 
   policy::IncognitoModeAvailability incognito_avail =
       IncognitoModePrefs::GetAvailability(
-          user_prefs::UserPrefs::Get(browser_context));
+          Profile::FromBrowserContext(browser_context));
   return incognito_avail != policy::IncognitoModeAvailability::kDisabled;
 }
 
@@ -246,7 +246,7 @@ bool VivaldiRenderViewContextMenu::SupportsInspectTools() {
 
 void VivaldiRenderViewContextMenu::InitMenu() {
   using namespace extensions::vivaldi;
-  Browser* browser = FindBrowserWithTab(embedder_web_contents_);
+  BrowserWindowInterface* browser = FindBrowserWithTab(embedder_web_contents_);
   if (!browser) {
     // This happens when we request a menu from the UI document (edit fields).
     VivaldiBrowserWindow* window =
@@ -396,7 +396,7 @@ void VivaldiRenderViewContextMenu::InitMenu() {
   is_webpage_widget_ = request.iswebpagewidget;
 
   extensions::ContextMenuAPI::RequestMenu(
-      GetBrowserContext(), browser->session_id().id(), id_, request);
+      GetBrowserContext(), browser->GetSessionID().id(), id_, request);
 }
 
 void VivaldiRenderViewContextMenu::Show() {}
@@ -567,7 +567,7 @@ bool VivaldiRenderViewContextMenu::IsCommandIdChecked(int command_id) const {
 
   // Items with static ids and extensions.
   switch (command_id) {
-    case kWritingDirectionDefaultId:
+    case IDC_WRITING_DIRECTION_DEFAULT:
       return (params_.writing_direction_default &
               blink::ContextMenuData::kCheckableMenuItemChecked) != 0;
     case IDC_WRITING_DIRECTION_RTL:
@@ -646,6 +646,12 @@ bool VivaldiRenderViewContextMenu::IsCommandIdEnabled(int command_id) const {
                    blink::mojom::ContextMenuDataMediaType::kImage &&
                (isGuest || (!isGuest && !isPrivate));
       }
+      case IDC_VIV_OPEN_IMAGE_NEW_PRIVATE_WINDOW:
+        return params_.media_type ==
+                   blink::mojom::ContextMenuDataMediaType::kImage &&
+               CanOpenInPrivateWindow(
+                   embedder_web_contents_->GetBrowserContext(),
+                   params_.src_url);
       // For these two we prefer to modify the behaviour wrt chrome. That is,
       // open in private window is enabled in a private window and open in new
       // window is disabled. Chrome does it the other way around.
@@ -672,7 +678,6 @@ bool VivaldiRenderViewContextMenu::IsCommandIdEnabled(int command_id) const {
       case IDC_VIV_OPEN_IMAGE_CURRENT_TAB:
       case IDC_VIV_OPEN_IMAGE_NEW_FOREGROUND_TAB:
       case IDC_VIV_OPEN_IMAGE_NEW_BACKGROUND_TAB:
-      case IDC_VIV_OPEN_IMAGE_NEW_PRIVATE_WINDOW:
         return params_.media_type ==
                blink::mojom::ContextMenuDataMediaType::kImage;
       case IDC_RELOAD: {
@@ -697,7 +702,7 @@ bool VivaldiRenderViewContextMenu::IsCommandIdEnabled(int command_id) const {
                blink::mojom::ContextMenuDataMediaType::kImage;
       // These are views specific ations. We should probably have a views class
       // on top instead of mixing it in here.
-      case kWritingDirectionDefaultId:  // Provided to match OS defaults.
+      case IDC_WRITING_DIRECTION_DEFAULT:  // Provided to match OS defaults.
         return params_.writing_direction_default &
                blink::ContextMenuData::kCheckableMenuItemEnabled;
       case IDC_WRITING_DIRECTION_RTL:
@@ -838,15 +843,16 @@ VivaldiRenderViewContextMenu::HandleCommand(int command_id, int event_flags) {
     // Hook for commands that are not supported by chromium or those that can
     // not be executed without vivaldi specific handling.
     case IDC_CONTENT_CONTEXT_OPENLINKNEWTAB:
-      OpenURLWithExtraHeaders(params_.link_url, GetDocumentURL(params_),
-                              url::Origin(),
-                              GetNewTabDispostion(source_web_contents_),
-                              ui::PAGE_TRANSITION_LINK, "", true);
+      OpenURLWithExtraHeaders(
+          params_.link_url, GetDocumentURL(params_), url::Origin(),
+          GetNewTabDispostion(source_web_contents_), ui::PAGE_TRANSITION_LINK,
+          "", true, base::DoNothing());
       break;
     case IDC_VIV_OPEN_LINK_CURRENT_TAB:
       OpenURLWithExtraHeaders(params_.link_url, GetDocumentURL(params_),
                               url::Origin(), WindowOpenDisposition::CURRENT_TAB,
-                              ui::PAGE_TRANSITION_LINK, "", true);
+                              ui::PAGE_TRANSITION_LINK, "", true,
+                              base::DoNothing());
       break;
     case IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD:
       // Open a new incognito window. Reuse chrome code for this action, but we
@@ -864,30 +870,32 @@ VivaldiRenderViewContextMenu::HandleCommand(int command_id, int event_flags) {
     case IDC_VIV_OPEN_IMAGE_CURRENT_TAB:
       OpenURLWithExtraHeaders(params_.src_url, GetDocumentURL(params_),
                               url::Origin(), WindowOpenDisposition::CURRENT_TAB,
-                              ui::PAGE_TRANSITION_LINK, "", true);
+                              ui::PAGE_TRANSITION_LINK, "", true,
+                              base::DoNothing());
       break;
     case IDC_VIV_OPEN_IMAGE_NEW_FOREGROUND_TAB:
       OpenURLWithExtraHeaders(params_.src_url, GetDocumentURL(params_),
                               url::Origin(),
-                              GetNewTabDispostion(GetWebContents()),
-                              ui::PAGE_TRANSITION_LINK, "", true);
+                              GetNewTabDispostion(GetWebContents()), ui::PAGE_TRANSITION_LINK, "",
+          true, base::DoNothing());
       break;
     case IDC_VIV_OPEN_IMAGE_NEW_BACKGROUND_TAB:
-      OpenURLWithExtraHeaders(params_.src_url, GetDocumentURL(params_),
-                              url::Origin(),
-                              WindowOpenDisposition::NEW_BACKGROUND_TAB,
-                              ui::PAGE_TRANSITION_LINK, "", true);
+      OpenURLWithExtraHeaders(
+          params_.src_url, GetDocumentURL(params_), url::Origin(),
+          WindowOpenDisposition::NEW_BACKGROUND_TAB, ui::PAGE_TRANSITION_LINK,
+          "", true, base::DoNothing());
       break;
     case IDC_VIV_OPEN_IMAGE_NEW_WINDOW:
       OpenURLWithExtraHeaders(params_.src_url, GetDocumentURL(params_),
                               url::Origin(), WindowOpenDisposition::NEW_WINDOW,
-                              ui::PAGE_TRANSITION_LINK, "", true);
+                              ui::PAGE_TRANSITION_LINK, "", true,
+                              base::DoNothing());
       break;
     case IDC_VIV_OPEN_IMAGE_NEW_PRIVATE_WINDOW:
-      OpenURLWithExtraHeaders(params_.src_url, GetDocumentURL(params_),
-                              url::Origin(),
-                              WindowOpenDisposition::OFF_THE_RECORD,
-                              ui::PAGE_TRANSITION_LINK, "", true);
+      OpenURLWithExtraHeaders(
+          params_.src_url, GetDocumentURL(params_), url::Origin(),
+          WindowOpenDisposition::OFF_THE_RECORD, ui::PAGE_TRANSITION_LINK, "",
+          true, base::DoNothing());
       break;
     case IDC_VIV_USE_IMAGE_AS_BACKGROUND:
       return ActionChain::kContinue;
@@ -915,7 +923,7 @@ VivaldiRenderViewContextMenu::HandleCommand(int command_id, int event_flags) {
       }
       break;
     }
-    case kWritingDirectionDefaultId:
+    case IDC_WRITING_DIRECTION_DEFAULT:
       // WebKit's current behavior is for this menu item to always be disabled.
       NOTREACHED();
       // break;
@@ -1023,7 +1031,7 @@ void VivaldiRenderViewContextMenu::PopulateContainer(
     case context_menu::ContainerContent::kLinkinpwa:
       pwa_link_controller_ = std::make_unique<PWALinkMenuController>(
           PWALinkMenuController(this, GetProfile()));
-      pwa_link_controller_->Populate(GetBrowser()->GetBrowserForMigrationOnly(),
+      pwa_link_controller_->Populate(GetBrowser(),
                                      base::UTF8ToUTF16(container.name),
                                      menu_model);
       break;
@@ -1059,9 +1067,8 @@ void VivaldiRenderViewContextMenu::PopulateContainer(
           base::UTF16ToUTF8(source_web_contents_->GetTitle())));
       if (GetBrowser()) {
         sendtopage_controller_->Populate(
-            GetBrowser()->GetBrowserForMigrationOnly(),
-            base::UTF8ToUTF16(container.name), container.icons, dark_text_color,
-            menu_model, this);
+            GetBrowser(), base::UTF8ToUTF16(container.name), container.icons,
+            dark_text_color, menu_model, this);
       }
       break;
     case context_menu::ContainerContent::kSendlinktodevices:
@@ -1070,9 +1077,8 @@ void VivaldiRenderViewContextMenu::PopulateContainer(
           base::UTF16ToUTF8(source_web_contents_->GetTitle())));
       if (GetBrowser()) {
         sendtolink_controller_->Populate(
-            GetBrowser()->GetBrowserForMigrationOnly(),
-            base::UTF8ToUTF16(container.name), container.icons, dark_text_color,
-            menu_model, this);
+            GetBrowser(), base::UTF8ToUTF16(container.name), container.icons,
+            dark_text_color, menu_model, this);
       }
       break;
     case context_menu::ContainerContent::kSendimagetodevices:
@@ -1081,9 +1087,8 @@ void VivaldiRenderViewContextMenu::PopulateContainer(
           base::UTF16ToUTF8(source_web_contents_->GetTitle())));
       if (GetBrowser()) {
         sendtolink_controller_->Populate(
-            GetBrowser()->GetBrowserForMigrationOnly(),
-            base::UTF8ToUTF16(container.name), container.icons, dark_text_color,
-            menu_model, this);
+            GetBrowser(), base::UTF8ToUTF16(container.name), container.icons,
+            dark_text_color, menu_model, this);
       }
       break;
     case context_menu::ContainerContent::kSpeech:
@@ -1123,8 +1128,8 @@ int VivaldiRenderViewContextMenu::GetStaticIdForAction(std::string command) {
       {"DOCUMENT_OPEN_IN_NEW_TAB", IDC_CONTENT_CONTEXT_OPENLINKNEWTAB},
       {"DOCUMENT_OPEN_IN_TAB", IDC_VIV_OPEN_LINK_CURRENT_TAB},
       {"DOCUMENT_OPEN_IN_PARENT_FOLLWER_TAB", IDC_VIV_OPEN_LINK_CURRENT_TAB},
-      {"DOCUMENT_OPEN_IN_NEW_WINDOW", IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW},
-      {"DOCUMENT_OPEN_IN_PRIVATE_WINDOW",
+      {"COMMAND_OPEN_IN_NEW_WINDOW", IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW},
+      {"COMMAND_OPEN_IN_NEW_PRIVATE_WINDOW",
        IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD},
       {"DOCUMENT_COPY_LINK_ADDRESS", IDC_CONTENT_CONTEXT_COPYLINKLOCATION},
       {"DOCUMENT_SAVE_LINK", IDC_CONTENT_CONTEXT_SAVELINKAS},
@@ -1151,11 +1156,11 @@ int VivaldiRenderViewContextMenu::GetStaticIdForAction(std::string command) {
       {"DOCUMENT_PASTE_AS_PLAIN_TEXT",
        IDC_CONTENT_CONTEXT_PASTE_AND_MATCH_STYLE},
       {"DOCUMENT_SELECT_ALL", IDC_CONTENT_CONTEXT_SELECTALL},
-      {"DOCUMENT_QR_CODE", IDC_CONTENT_CONTEXT_GENERATE_QR_CODE},
+      {"COMMAND_PAGE_QR_CODE", IDC_CONTENT_CONTEXT_GENERATE_QR_CODE},
       {"DOCUMENT_COPY_LINK_TEXT", IDC_CONTENT_CONTEXT_COPYLINKTEXT},
       {"DOCUMENT_EMOJI", IDC_CONTENT_CONTEXT_EMOJI},
       {"DOCUMENT_LANGUAGE_SETTINGS", IDC_CONTENT_CONTEXT_LANGUAGE_SETTINGS},
-      {"DOCUMENT_DIRECTION_DEFAULT", kWritingDirectionDefaultId},
+      {"DOCUMENT_DIRECTION_DEFAULT", IDC_WRITING_DIRECTION_DEFAULT},
       {"DOCUMENT_DIRECTION_LTR", IDC_WRITING_DIRECTION_LTR},
       {"DOCUMENT_DIRECTION_RTL", IDC_WRITING_DIRECTION_RTL},
       {"DOCUMENT_LOOP", IDC_CONTENT_CONTEXT_LOOP},
@@ -1212,10 +1217,10 @@ ui::ImageModel VivaldiRenderViewContextMenu::GetImageForContainer(
 }
 
 void VivaldiRenderViewContextMenu::OnGetMobile() {
-  OpenURLWithExtraHeaders(GURL(kGetVivaldiForMobileUrl),
-                          GetDocumentURL(params_), url::Origin(),
-                          GetNewTabDispostion(GetWebContents()),
-                          ui::PAGE_TRANSITION_LINK, "", true);
+  OpenURLWithExtraHeaders(
+      GURL(kGetVivaldiForMobileUrl), GetDocumentURL(params_), url::Origin(),
+      GetNewTabDispostion(GetWebContents()), ui::PAGE_TRANSITION_LINK, "", true,
+      base::DoNothing());
 }
 
 }  // namespace vivaldi

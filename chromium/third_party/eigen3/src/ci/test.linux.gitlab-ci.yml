@@ -2,8 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 .test:linux:
-  extends: .common:linux:cross
+  extends: [ .common:linux:cross, .artifacts:test:results ]
   stage: test
+  variables:
+    # Content-addressed pass cache toggle and manifest location, read by
+    # test.linux.script.sh; the cache stanza below persists the directory.
+    EIGEN_CI_TEST_CACHE: "on"
+    EIGEN_CI_TEST_CACHE_DIR: ${CI_PROJECT_DIR}/.testcache
   script:
     - . ci/scripts/test.linux.script.sh
   after_script:
@@ -13,6 +18,18 @@
     - saas-linux-2xlarge-amd64
   allow_failure:
     exit_codes: 42
+  # Pass-cache manifest consumed by test.linux.script.sh.  One shared pool per
+  # job name, deliberately unscoped where the build jobs' ccache is now keyed
+  # per merge request: `test_cache.py record` merges its entries into the
+  # restored manifest instead of replacing a directory, so concurrent merge
+  # requests add to this cache rather than overwrite each other.  Merge-request
+  # pipelines are the only writers (the script no-ops elsewhere), so scheduled
+  # full-matrix runs keep their seed diversity.
+  cache:
+    key: "$CI_JOB_NAME_SLUG-testcache"
+    paths:
+      - .testcache/
+    when: always
 
 ##### x86-64 ###################################################################
 .test:linux:x86-64:
@@ -20,6 +37,16 @@
   variables:
     EIGEN_CI_TARGET_ARCH: x86_64
     EIGEN_CI_CROSS_TARGET_TRIPLE: x86_64-linux-gnu
+  # A full native selection sums to ~1000 s of test time, about two minutes of
+  # wall time on 8 vCPU, and the 2xlarge pool is the one that queues.  The qemu
+  # jobs keep the 2xlarge runner from .test:linux.
+  tags:
+    - saas-linux-large-amd64
+  # The pass-cache fingerprint cannot see the runner pool, and hosted runners of
+  # every size share one cache, so passes recorded on 2xlarge would skip
+  # unchanged tests on this pool.  A new key makes its first runs execute them.
+  cache:
+    key: "$CI_JOB_NAME_SLUG-testcache-v2"
 
 # GCC-10 (modern stable)
 .test:linux:x86-64:gcc-10:default:
@@ -33,10 +60,10 @@ test:linux:x86-64:gcc-10:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:gcc-10:default:unsupported:
+test:linux:x86-64:gcc-10:default:contrib:
   extends: .test:linux:x86-64:gcc-10:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:x86-64:gcc-10:avx:
   extends: .test:linux:x86-64
@@ -49,10 +76,10 @@ test:linux:x86-64:gcc-10:avx:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:gcc-10:avx:unsupported:
+test:linux:x86-64:gcc-10:avx:contrib:
   extends: .test:linux:x86-64:gcc-10:avx
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:x86-64:gcc-10:avx2:
   extends: .test:linux:x86-64
@@ -65,10 +92,10 @@ test:linux:x86-64:gcc-10:avx2:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:gcc-10:avx2:unsupported:
+test:linux:x86-64:gcc-10:avx2:contrib:
   extends: .test:linux:x86-64:gcc-10:avx2
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:x86-64:gcc-10:avx512dq:
   extends: .test:linux:x86-64
@@ -86,10 +113,10 @@ test:linux:x86-64:gcc-10:avx512dq:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:gcc-10:avx512dq:unsupported:
+test:linux:x86-64:gcc-10:avx512dq:contrib:
   extends: .test:linux:x86-64:gcc-10:avx512dq
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 # GCC-13 for AVX512-FP16 (_Float16 support).
 .test:linux:x86-64:gcc-13:default:
@@ -99,7 +126,7 @@ test:linux:x86-64:gcc-10:avx512dq:unsupported:
     EIGEN_CI_INSTALL: g++-13
 
 # The corresponding test jobs (test:linux:x86-64:gcc-13:avx512fp16:{official,
-# unsupported}) are intentionally omitted: we do not currently have a runner
+# contrib}) are intentionally omitted: we do not currently have a runner
 # whose CPU supports AVX512-FP16, so running them produces wholesale SIGILL
 # failures.  The build:linux:cross:x86-64:gcc-13:avx512fp16:* jobs remain so
 # that AVX512-FP16 code paths are still compile-checked.
@@ -116,10 +143,10 @@ test:linux:x86-64:clang-14:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:clang-14:default:unsupported:
+test:linux:x86-64:clang-14:default:contrib:
   extends: .test:linux:x86-64:clang-14:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:x86-64:clang-14:avx2:
   extends: .test:linux:x86-64
@@ -132,10 +159,10 @@ test:linux:x86-64:clang-14:avx2:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:clang-14:avx2:unsupported:
+test:linux:x86-64:clang-14:avx2:contrib:
   extends: .test:linux:x86-64:clang-14:avx2
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:x86-64:clang-14:avx512dq:
   extends: .test:linux:x86-64
@@ -153,10 +180,10 @@ test:linux:x86-64:clang-14:avx512dq:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:clang-14:avx512dq:unsupported:
+test:linux:x86-64:clang-14:avx512dq:contrib:
   extends: .test:linux:x86-64:clang-14:avx512dq
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 # Generic vector extension backend.
 .test:linux:x86-64:clang-19:generic:avx512dq:
@@ -175,10 +202,10 @@ test:linux:x86-64:clang-19:generic:avx512dq:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:clang-19:generic:avx512dq:unsupported:
+test:linux:x86-64:clang-19:generic:avx512dq:contrib:
   extends: .test:linux:x86-64:clang-19:generic:avx512dq
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:x86-64:clang-19:cxx20:nightly:
   extends: .test:linux:x86-64
@@ -186,6 +213,7 @@ test:linux:x86-64:clang-19:generic:avx512dq:unsupported:
   variables:
     EIGEN_CI_INSTALL: clang-19
   rules:
+    - !reference [.rules:libeigen:gpu-schedule-guard, rules]
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_PROJECT_NAMESPACE == "libeigen"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_MERGE_REQUEST_LABELS =~ "/all-tests/"
@@ -195,21 +223,26 @@ test:linux:x86-64:clang-19:cxx20:nightly:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:clang-19:cxx20:nightly:unsupported:
+test:linux:x86-64:clang-19:cxx20:nightly:contrib:
   extends: .test:linux:x86-64:clang-19:cxx20:nightly
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### Sanitizers ###############################################################
 
 .test:linux:x86-64:clang-19:default:asan-ubsan:
   extends: .test:linux:x86-64
   variables:
-    EIGEN_CI_INSTALL: clang-19 llvm-19
+    EIGEN_CI_INSTALL: clang-19 llvm-19 libclang-rt-19-dev
+    LD_LIBRARY_PATH: /usr/lib/llvm-19/lib/clang/19/lib/linux
     ASAN_OPTIONS: detect_leaks=0:print_stacktrace=1
     UBSAN_OPTIONS: print_stacktrace=1
     ASAN_SYMBOLIZER_PATH: /usr/lib/llvm-19/bin/llvm-symbolizer
     EIGEN_CI_CTEST_ARGS: --timeout 2000
+  # An uncached Official run sums to ~2300 s of test time: 130 s wall here,
+  # ~280 s on the large runner.
+  tags:
+    - saas-linux-2xlarge-amd64
 
 test:linux:x86-64:clang-19:default:asan-ubsan:official:
   extends: .test:linux:x86-64:clang-19:default:asan-ubsan
@@ -217,11 +250,11 @@ test:linux:x86-64:clang-19:default:asan-ubsan:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:clang-19:default:asan-ubsan:unsupported:
+test:linux:x86-64:clang-19:default:asan-ubsan:contrib:
   extends: .test:linux:x86-64:clang-19:default:asan-ubsan
-  needs: [ build:linux:cross:x86-64:clang-19:default:asan-ubsan:unsupported ]
+  needs: [ build:linux:cross:x86-64:clang-19:default:asan-ubsan:contrib ]
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### NVHPC ####################################################################
 
@@ -230,6 +263,9 @@ test:linux:x86-64:clang-19:default:asan-ubsan:unsupported:
   image: nvcr.io/nvidia/nvhpc:26.1-devel-cuda13.1-ubuntu24.04
   variables:
     EIGEN_CI_INSTALL: ""
+  # Match the rules on the paired builds in build.linux.gitlab-ci.yml: a test
+  # job whose build did not run has nothing to execute.
+  rules: !reference [.rules:libeigen:scheduled-or-web, rules]
 
 test:linux:x86-64:nvhpc-26.1:default:official:
   extends: .test:linux:x86-64:nvhpc-26.1:default
@@ -237,11 +273,11 @@ test:linux:x86-64:nvhpc-26.1:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:x86-64:nvhpc-26.1:default:unsupported:
+test:linux:x86-64:nvhpc-26.1:default:contrib:
   extends: .test:linux:x86-64:nvhpc-26.1:default
-  needs: [ build:linux:x86-64:nvhpc-26.1:default:unsupported ]
+  needs: [ build:linux:x86-64:nvhpc-26.1:default:contrib ]
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### CUDA #####################################################################
 .test:linux:cuda:
@@ -249,27 +285,39 @@ test:linux:x86-64:nvhpc-26.1:default:unsupported:
   allow_failure: true
   variables:
     EIGEN_CI_CTEST_LABEL: gpu
+    # nvcc-linked binaries are not bit-reproducible, so the content-addressed
+    # pass cache could never hit here. cache: [] also drops the inherited
+    # stanza.
+    EIGEN_CI_TEST_CACHE: "off"
+  cache: []
   rules: !reference [.rules:libeigen:gpu, rules]
+  # The oldest CUDA jobs inherit this GitLab SaaS T4 (sm_75) tag. Newer jobs
+  # override it through .test:linux:cuda:l4 below.
   tags:
     - saas-linux-medium-amd64-gpu-standard
 
-# ---- CUDA 11.5 + oldest supported compilers ---------------------------------
-
-# GCC-10, CUDA-11.5
-test:linux:cuda-11.5:gcc-10:
+.test:linux:cuda:l4:
   extends: .test:linux:cuda
-  image: nvidia/cuda:11.5.2-devel-ubuntu20.04
-  needs: [ build:linux:cuda-11.5:gcc-10 ]
+  tags:
+    - eigen-linux-cuda-l4
+
+# ---- CUDA 11.8 + oldest supported compilers ---------------------------------
+
+# GCC-10, CUDA-11.8
+test:linux:cuda-11.8:gcc-10:
+  extends: .test:linux:cuda
+  image: nvidia/cuda:11.8.0-devel-ubuntu20.04
+  needs: [ build:linux:cuda-11.8:gcc-10 ]
   variables:
     EIGEN_CI_INSTALL: gcc-10 g++-10
     EIGEN_CI_C_COMPILER: gcc-10
     EIGEN_CI_CXX_COMPILER: g++-10
 
-# Clang-14, CUDA-11.5
-test:linux:cuda-11.5:clang-14:
+# Clang-14, CUDA-11.8
+test:linux:cuda-11.8:clang-14:
   extends: .test:linux:cuda
-  image: nvidia/cuda:11.5.2-devel-ubuntu20.04
-  needs: [ build:linux:cuda-11.5:clang-14 ]
+  image: nvidia/cuda:11.8.0-devel-ubuntu20.04
+  needs: [ build:linux:cuda-11.8:clang-14 ]
   before_script:
     # Ubuntu 20.04 lacks clang-14.  Add the LLVM apt repo before
     # the common before_script installs EIGEN_CI_INSTALL packages.
@@ -286,11 +334,11 @@ test:linux:cuda-11.5:clang-14:
     EIGEN_CI_CXX_COMPILER: clang++-14
     EIGEN_CI_C_COMPILER: clang-14
 
-# ---- New: latest CUDA -------------------------------------------------------
+# ---- Latest CUDA ------------------------------------------------------------
 
 # GCC-13, CUDA-12.6
 test:linux:cuda-12.6:gcc-13:
-  extends: .test:linux:cuda
+  extends: .test:linux:cuda:l4
   image: nvidia/cuda:12.6.3-devel-ubuntu24.04
   needs: [ build:linux:cuda-12.6:gcc-13 ]
   variables:
@@ -299,13 +347,22 @@ test:linux:cuda-12.6:gcc-13:
 
 # Clang-19, CUDA-12.6
 test:linux:cuda-12.6:clang-19:
-  extends: .test:linux:cuda
+  extends: .test:linux:cuda:l4
   image: nvidia/cuda:12.6.3-devel-ubuntu24.04
   needs: [ build:linux:cuda-12.6:clang-19 ]
   variables:
     EIGEN_CI_INSTALL: clang-19
     EIGEN_CI_CXX_COMPILER: clang++-19
     EIGEN_CI_C_COMPILER: clang-19
+
+# GCC-13, CUDA-13.3
+test:linux:cuda-13.3:gcc-13:
+  extends: .test:linux:cuda:l4
+  image: nvidia/cuda:13.3.1-devel-ubuntu24.04
+  needs: [ build:linux:cuda-13.3:gcc-13 ]
+  variables:
+    EIGEN_CI_CXX_COMPILER: g++-13
+    EIGEN_CI_C_COMPILER: gcc-13
 
 
 ##### qemu-emulated test base ##################################################
@@ -317,15 +374,22 @@ test:linux:cuda-12.6:clang-19:
   extends: .test:linux
   variables:
     EIGEN_CI_CTEST_ARGS: --timeout 2000
-    EIGEN_CI_CTEST_PARALLEL: "4"
+    # Well below the host's core count: TCG contention stretches per-test wall
+    # time, and the --timeout above has to hold with that stretch included.
+    # Most of what a wider run could give is out of reach anyway.  Measured on
+    # the 2026-08-16 scheduled run, the two longest jobs sum 4518 s
+    # (loongarch64:official) and 4870 s (ppc64le:gcc-14:official) of test time
+    # behind a single longest test of 251 s and 447 s, so their makespan is
+    # pinned by that one test from 18 and 11 ways on; 12 already sits at the
+    # second's floor.  test.linux.script.sh clamps this to nproc, which is what
+    # the smaller runners in the tag's pool report.
+    EIGEN_CI_CTEST_PARALLEL: "12"
     EIGEN_CI_CTEST_EXCLUDE: tensor_thread_pool
     # Each test binary repeats its whole body 10x with fresh seeds by default,
     # which puts the slowest binaries past any workable per-test timeout under
     # TCG. The emulated jobs are here for ISA-specific codegen coverage; seed
     # diversity is already provided by the native jobs at the default repeat.
     EIGEN_REPEAT: "2"
-  tags:
-    - saas-linux-large-amd64
 
 ##### arm ######################################################################
 
@@ -346,10 +410,10 @@ test:linux:arm:gcc-10:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:arm:gcc-10:default:unsupported:
+test:linux:arm:gcc-10:default:contrib:
   extends: .test:linux:arm:gcc-10:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:arm:clang-14:default:
   extends: .test:linux:arm
@@ -362,10 +426,10 @@ test:linux:arm:clang-14:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:arm:clang-14:default:unsupported:
+test:linux:arm:clang-14:default:contrib:
   extends: .test:linux:arm:clang-14:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### SME ######################################################################
 
@@ -412,12 +476,13 @@ test:linux:arm:clang-14:default:unsupported:
 .test:linux:sme:gcc-14:default:official:
   extends: .test:linux:sme:gcc-14:default
   variables:
-    # product_sme, product_symm, product_trsolve, product_trmm and product_syrk
-    # all drive the SVL-sensitive SME micro-kernel and packers (trmm packs in
-    # PanelMode with per-panel offsets; syrk consumes packed panels in mr-sized
-    # blocks through tribb_kernel), so they run at every SVL below (mixingtypes
-    # is added at one SVL only -- see the sme512 job).
-    EIGEN_CI_CTEST_REGEX: product_sme|product_symm|product_trsolve|product_trmm|product_syrk
+    # product_sme, product_symm, product_trsolve, product_trmm, product_syrk and
+    # product_mmtr all drive the SVL-sensitive SME micro-kernel and packers (trmm
+    # packs in PanelMode with per-panel offsets; syrk and mmtr consume packed
+    # panels in lcm(mr, nr)-sized blocks through tribb_kernel, which is wider than
+    # mr only for complex<float>), so they run at every SVL below (mixingtypes is
+    # added at one SVL only -- see the sme512 job).
+    EIGEN_CI_CTEST_REGEX: product_sme|product_symm|product_trsolve|product_trmm|product_syrk|product_mmtr
 
 # SVL=128: architectural minimum; exercises the most sub-block passes per
 # logical block.
@@ -442,7 +507,7 @@ test:linux:sme512:gcc-14:default:official:
     QEMU_CPU: max,sme=on,sme512=on,sme128=off,sme256=off,sme1024=off,sme2048=off
     # mixingtypes_[0-9] excludes mixingtypes_generic_32/64 (not built here), which
     # ctest would otherwise fail to find.
-    EIGEN_CI_CTEST_REGEX: product_sme|product_symm|product_trsolve|product_trmm|product_syrk|mixingtypes_[0-9]
+    EIGEN_CI_CTEST_REGEX: product_sme|product_symm|product_trsolve|product_trmm|product_syrk|product_mmtr|mixingtypes_[0-9]
 
 # SVL=2048: architectural maximum; exercises predication down to the logical
 # block.
@@ -451,13 +516,25 @@ test:linux:sme2048:gcc-14:default:official:
   variables:
     QEMU_CPU: max,sme=on,sme2048=on,sme128=off,sme256=off,sme512=off,sme1024=off
 
-# Full nightly SME test run: the complete Official + Unsupported ctest suite
+# The no-FEAT_SME_F64F64 build, at one SVL: double has to reach the generic
+# kernel and still be correct inside an SME build, where packet traits,
+# alignment and cache blocking all differ from a plain NEON build. Its subtest
+# skips the SME-only symm and mapper cases there, so the run is short. One SVL
+# is enough -- the generic kernel it exercises is SVL-independent.
+test:linux:sme512:gcc-14:no-f64f64:official:
+  extends: .test:linux:sme:gcc-14:default
+  needs: [ build:linux:cross:sme:gcc-14:no-f64f64 ]
+  variables:
+    QEMU_CPU: max,sme=on,sme512=on,sme128=off,sme256=off,sme1024=off,sme2048=off
+    EIGEN_CI_CTEST_REGEX: product_sme
+
+# Full nightly SME test run: the complete Official + Contrib ctest suite
 # against the full build above, at a single representative SVL (512: the logical
 # block matches the ZA tile grid exactly, exercising the multi-vector-load fast
 # path in sme_process). Cross-SVL geometry is already covered by the per-SVL
 # product_* subset jobs above, so one SVL is enough for the full run. Extends
 # ...:default (not ...:default:official) so no product_* CTEST_REGEX is
-# inherited -- these select by label instead. Official/Unsupported are split
+# inherited -- these select by label instead. Official/Contrib are split
 # into two jobs, and Official is sharded further below. The 3h job timeout is
 # the GitLab SaaS hosted-runner maximum (a slow host overran 2h). Inherits
 # .rules:libeigen:all-tests, so it runs on the nightly schedule and on
@@ -479,10 +556,10 @@ test:linux:sme512:gcc-14:full:official:
     # Overriding EIGEN_CI_CTEST_ARGS replaces the whole value; restate --timeout.
     EIGEN_CI_CTEST_ARGS: --timeout 3000 -I $CI_NODE_INDEX,,$CI_NODE_TOTAL
 
-test:linux:sme512:gcc-14:full:unsupported:
+test:linux:sme512:gcc-14:full:contrib:
   extends: .test:linux:sme512:gcc-14:full
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
     # tensor_thread_pool: threaded tests are useless under single-threaded TCG
     # (same exclusion as .test:linux:qemu). FFT: overruns even the raised 3000s
     # timeout under TCG at EIGEN_REPEAT=2; it is kissfft-based scalar/complex
@@ -490,6 +567,119 @@ test:linux:sme512:gcc-14:full:unsupported:
     # Raising the timeout past ~3600s is not an option: a single silent test
     # would trip the runner's 1h no-log-output kill.
     EIGEN_CI_CTEST_EXCLUDE: tensor_thread_pool|FFT
+
+##### SVE ######################################################################
+
+# Emulation via QEMU for SVE. Nothing else runs the SVE backend: the aarch64
+# jobs are NEON and the SME jobs above take the NEON headers.
+.test:linux:sve:
+  extends: .test:linux
+  # No image override: these run on the same ubuntu:24.04 the SVE builds use.
+  # An earlier split put the test stage on 26.04 for "qemu >= 10 for the
+  # sve-default-vector-length property", but 24.04's qemu-user 8.2.2 honours
+  # that property at every width -- measured with an RDVL probe at 128, 256,
+  # 512, 1024 and 2048, and by sve_vector_length itself, which fails if the
+  # emulated width ever disagrees with EIGEN_ARM64_SVE_VL. The SME jobs keep
+  # their own 26.04 split: theirs is FEAT_SME2 multi-vector emulation, which
+  # 8.2 genuinely lacks, and is unrelated to this property.
+  variables:
+    EIGEN_CI_TARGET_ARCH: aarch64-sve
+    EIGEN_CI_CROSS_TARGET_TRIPLE: aarch64-linux-gnu
+    # Per-test wall time under single-core TCG swings widely across SaaS hosts;
+    # double ctest's default 1500s, as the SME jobs do.
+    EIGEN_CI_CTEST_ARGS: --timeout 3000
+    EIGEN_REPEAT: "2"
+    # Threaded tests are meaningless under single-threaded TCG, and FFT overruns
+    # even the raised timeout at EIGEN_REPEAT=2 -- it is kissfft-based scalar and
+    # complex code with no SVE-specific path, and every native job covers it.
+    # On the anchor rather than the :contrib jobs so the affected-tier jobs,
+    # which apply no label filter and so run both labels in one pass, inherit it
+    # too; the :official jobs are unaffected either way, as both names are
+    # Contrib tests.
+    EIGEN_CI_CTEST_EXCLUDE: tensor_thread_pool|FFT
+    # Name the compiler the artifacts were built with, not the default-version
+    # cross g++. The test stage does compile: the failtest targets are
+    # EXCLUDE_FROM_ALL and the buildfailtests fixture builds them with
+    # `cmake --build`, which reads the absolute compiler path CMake resolved at
+    # configure time, so an image without that exact binary fails every _ok and
+    # _ko test at once. Only the affected tier sees this:
+    # the :official and :contrib jobs filter by label, and failtests carry
+    # neither label. (The buildsystem scenarios, which bake in the same path,
+    # no longer register here: test/buildsystem/CMakeLists.txt skips emulator
+    # builds, whose consumer binaries cannot run on the host.)
+    EIGEN_CI_CXX_COMPILER: aarch64-linux-gnu-g++-13
+    EIGEN_CI_CROSS_INSTALL: g++-13-aarch64-linux-gnu qemu-user
+
+# Each concrete job must set QEMU_CPU, and both halves of it: sveN=on advertises
+# the width, sve-default-vector-length (in bytes) selects the one a task
+# actually runs at. Setting only the first leaves qemu on its own default, so a
+# job would silently run at the wrong width and pass against packet types built
+# for another. The sve_vector_length test compares RDVL against
+# EIGEN_ARM64_SVE_VL and fails if this is ever wrong.
+# 128-bit SVE matches native ARMv9 hardware (Neoverse V2 / Axion) and runs natively
+# on our dedicated ARM runner with zero QEMU emulation.
+.test:linux:sve:vl128:
+  extends: .test:linux
+  needs: [ build:linux:cross:sve:gcc-13:vl128 ]
+  variables:
+    EIGEN_CI_TARGET_ARCH: aarch64
+    EIGEN_CI_CROSS_TARGET_TRIPLE: aarch64-linux-gnu
+    EIGEN_CI_INSTALL: g++-13
+  tags:
+    - eigen-runner
+    - linux
+    - aarch64
+    - sve
+
+.test:linux:sve:vl256:
+  extends: .test:linux:sve
+  needs: [ build:linux:cross:sve:gcc-13:vl256 ]
+  variables:
+    QEMU_CPU: max,sve256=on,sve-default-vector-length=32
+
+.test:linux:sve:vl512:
+  extends: .test:linux:sve
+  needs: [ build:linux:cross:sve:gcc-13:vl512 ]
+  variables:
+    QEMU_CPU: max,sve512=on,sve-default-vector-length=64
+
+# The three lengths SVE hardware implements: 128 (Neoverse V2, Grace), 256
+# (Neoverse V1, Graviton3) and 512 (A64FX). Running all three is what makes the
+# sweep worth its minutes -- the packet-size-dependent paths differ between them
+# (four- and eight-wide double packets, deeper predux_mul folds and ptranspose
+# networks), and a packet size of eight, which is where the GEBP column-group
+# guard went wrong, is reached by float at 256 and by double at 512. The job
+# names carry the compiler that built the binaries, which is gcc-13 at every
+# width -- see the note on .build:linux:cross:sve:gcc-13.
+test:linux:sve128:gcc-13:official:
+  extends: .test:linux:sve:vl128
+  variables:
+    EIGEN_CI_CTEST_LABEL: Official
+
+test:linux:sve128:gcc-13:contrib:
+  extends: .test:linux:sve:vl128
+  variables:
+    EIGEN_CI_CTEST_LABEL: Contrib
+
+test:linux:sve256:gcc-13:official:
+  extends: .test:linux:sve:vl256
+  variables:
+    EIGEN_CI_CTEST_LABEL: Official
+
+test:linux:sve256:gcc-13:contrib:
+  extends: .test:linux:sve:vl256
+  variables:
+    EIGEN_CI_CTEST_LABEL: Contrib
+
+test:linux:sve512:gcc-13:official:
+  extends: .test:linux:sve:vl512
+  variables:
+    EIGEN_CI_CTEST_LABEL: Official
+
+test:linux:sve512:gcc-13:contrib:
+  extends: .test:linux:sve:vl512
+  variables:
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### aarch64 ##################################################################
 
@@ -512,10 +702,10 @@ test:linux:aarch64:gcc-10:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:aarch64:gcc-10:default:unsupported:
+test:linux:aarch64:gcc-10:default:contrib:
   extends: .test:linux:aarch64:gcc-10:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:aarch64:clang-14:default:
   extends: .test:linux:aarch64
@@ -528,10 +718,10 @@ test:linux:aarch64:clang-14:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:aarch64:clang-14:default:unsupported:
+test:linux:aarch64:clang-14:default:contrib:
   extends: .test:linux:aarch64:clang-14:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### ppc64le ##################################################################
 
@@ -552,10 +742,10 @@ test:linux:ppc64le:gcc-14:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:ppc64le:gcc-14:default:unsupported:
+test:linux:ppc64le:gcc-14:default:contrib:
   extends: .test:linux:ppc64le:gcc-14:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:ppc64le:clang-16:default:
   extends: .test:linux:ppc64le
@@ -568,10 +758,10 @@ test:linux:ppc64le:clang-16:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:ppc64le:clang-16:default:unsupported:
+test:linux:ppc64le:clang-16:default:contrib:
   extends: .test:linux:ppc64le:clang-16:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### loongarch64 ##############################################################
 
@@ -592,10 +782,10 @@ test:linux:loongarch64:gcc-14:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:loongarch64:gcc-14:default:unsupported:
+test:linux:loongarch64:gcc-14:default:contrib:
   extends: .test:linux:loongarch64:gcc-14:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 ##### riscv64 ##################################################################
 
@@ -620,10 +810,10 @@ test:linux:riscv64:gcc-15:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:riscv64:gcc-15:default:unsupported:
+test:linux:riscv64:gcc-15:default:contrib:
   extends: .test:linux:riscv64:gcc-15:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:linux:riscv64:clang-21:default:
   extends: .test:linux:riscv64
@@ -636,11 +826,18 @@ test:linux:riscv64:clang-21:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:linux:riscv64:clang-21:default:unsupported:
+test:linux:riscv64:clang-21:default:contrib:
   extends: .test:linux:riscv64:clang-21:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
+# Unlike the other smoke jobs, these two are namespace-guarded: they inherit
+# `tags: [riscv]` from .test:linux:riscv64, a single self-hosted machine that
+# no fork can reach.  Scheduled in a fork they would sit pending until the
+# stuck-job timeout dropped them -- the better part of two hours of neither-
+# green-nor-finished for a contributor who can do nothing about it, which
+# allow_failure hides but does not shorten.  Their paired builds are guarded for
+# the same reason: they exist only to feed these.
 test:linux:riscv64:clang-21:default:smoketest:
   extends: .test:linux:riscv64:clang-21:default
   image: ${EIGEN_CI_IMAGE_LINUX_RISCV64_SMOKETEST_RUN}
@@ -648,8 +845,7 @@ test:linux:riscv64:clang-21:default:smoketest:
   variables:
     EIGEN_CI_SKIP_APT: "true"
     EIGEN_CI_CTEST_LABEL: smoketest
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  rules: !reference [.rules:libeigen:smoketest:upstream-runner, rules]
 
 test:linux:riscv64:gcc-15:default:smoketest:
   extends: .test:linux:riscv64:gcc-15:default
@@ -658,8 +854,7 @@ test:linux:riscv64:gcc-15:default:smoketest:
   variables:
     EIGEN_CI_SKIP_APT: "true"
     EIGEN_CI_CTEST_LABEL: smoketest
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  rules: !reference [.rules:libeigen:smoketest:upstream-runner, rules]
 
 ##### MR Smoke Tests ###########################################################
 
@@ -670,8 +865,7 @@ test:linux:x86-64:gcc-10:default:smoketest:
   variables:
     EIGEN_CI_SKIP_APT: "true"
     EIGEN_CI_CTEST_LABEL: smoketest
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  rules: !reference [.rules:libeigen:smoketest, rules]
   tags:
     - saas-linux-medium-amd64
 
@@ -682,8 +876,7 @@ test:linux:x86-64:clang-14:default:smoketest:
   variables:
     EIGEN_CI_SKIP_APT: "true"
     EIGEN_CI_CTEST_LABEL: smoketest
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  rules: !reference [.rules:libeigen:smoketest, rules]
   tags:
     - saas-linux-medium-amd64
 
@@ -694,8 +887,7 @@ test:linux:aarch64:gcc-10:default:smoketest:
   variables:
     EIGEN_CI_SKIP_APT: "true"
     EIGEN_CI_CTEST_LABEL: smoketest
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  rules: !reference [.rules:libeigen:smoketest, rules]
   tags:
     - saas-linux-small-arm64
 
@@ -706,7 +898,174 @@ test:linux:aarch64:clang-14:default:smoketest:
   variables:
     EIGEN_CI_SKIP_APT: "true"
     EIGEN_CI_CTEST_LABEL: smoketest
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  rules: !reference [.rules:libeigen:smoketest, rules]
   tags:
     - saas-linux-small-arm64
+
+##### Build-System Integration #################################################
+
+# Grounds the CMake behavior doc/TopicCMakeGuide.dox documents: find_package
+# against an installed tree, the version-range contract of the hand-written
+# Eigen3ConfigVersion.cmake, embedding via add_subdirectory, and the ways an
+# embedding project opts out of Eigen's install rules.
+#
+# Self-contained, so it neither extends .test:linux nor needs a build job: the
+# scenarios run their own nested configures against the checkout, and the
+# enclosing build directory holds only the CTest definitions.  Staying off
+# .test:linux also keeps it off the pass cache, which keys on a test's
+# executable -- these tests have none, so a recorded pass would outlive any
+# change to Eigen's CMake files.
+#
+# Cheap -- a nested configure and a small compile per scenario, six seconds of
+# script on the runner, inside a job that takes half a minute once the image
+# pull and checkout are counted -- but still gated on the files that can make
+# it fail rather than run on every merge request: Eigen's own CMake surface,
+# the guide it grounds, and the job's own definition and script. A push to the
+# default branch runs it unconditionally, as the backstop for whatever the path
+# list does not anticipate.
+#
+# Not behind the all-tests label, unlike the documentation job it complements:
+# that label is why an incorrect claim in the CMake guide reached a release
+# unnoticed, and an MR that edits these files is exactly the MR that needs the
+# answer before merge rather than after.
+# Publishes nothing: no .artifacts:* template, and its build directory holds
+# only CTest definitions and the scenarios' own configure and install trees.
+test:linux:buildsystem:
+  extends: .common:linux:cross
+  image: ${EIGEN_CI_IMAGE_LINUX_AMD64_SMOKETEST_BUILD}
+  stage: test
+  needs: []
+  variables:
+    EIGEN_CI_TARGET_ARCH: x86_64
+    EIGEN_CI_CROSS_TARGET_TRIPLE: x86_64-linux-gnu
+    EIGEN_CI_C_COMPILER: gcc-10
+    EIGEN_CI_CXX_COMPILER: g++-10
+    EIGEN_CI_SKIP_APT: "true"
+  script:
+    - . ci/scripts/test.buildsystem.script.sh
+  tags:
+    - saas-linux-medium-amd64
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - CMakeLists.txt
+        - cmake/**/*
+        - Eigen/Version
+        - blas/CMakeLists.txt
+        - lapack/CMakeLists.txt
+        - contrib/**/CMakeLists.txt
+        - unsupported/**/CMakeLists.txt
+        - doc/CMakeLists.txt
+        - doc/TopicCMakeGuide.dox
+        - test/buildsystem/**/*
+        - ci/test.linux.gitlab-ci.yml
+        - ci/scripts/test.buildsystem.script.sh
+    # The merge-request entry above is deliberately fork-visible: it runs on a
+    # hosted runner, and a fork editing the CMake surface needs the answer as
+    # much as this project does.  The three below are this project's own
+    # scheduled, web and post-merge coverage, so they are namespace-guarded
+    # like every .rules:libeigen:* set.
+    - !reference [.rules:libeigen:gpu-schedule-guard, rules]
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_NAMESPACE == "libeigen"
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_PROJECT_NAMESPACE == "libeigen"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+##### MR Affected Tests ########################################################
+# Paired with the affected build jobs.  No CTest label is set: the regex from
+# select:tests is the only filter, so a selection spanning Official and
+# Contrib tests runs in one job.
+#
+# Each job shares its trigger rule with the build job it needs; see
+# .rules:libeigen:affected-tests:* in ci/common.gitlab-ci.yml.
+
+##### Always, under the label ##################################################
+
+test:linux:x86-64:gcc-10:avx2:affected:
+  extends: [ .test:linux:x86-64:gcc-10:avx2, .affected:test ]
+  needs: [ build:linux:cross:x86-64:gcc-10:avx2:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests, rules]
+
+test:linux:x86-64:clang-14:default:affected:
+  extends: [ .test:linux:x86-64:clang-14:default, .affected:test ]
+  needs: [ build:linux:cross:x86-64:clang-14:default:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests, rules]
+
+test:linux:aarch64:gcc-10:default:affected:
+  extends: [ .test:linux:aarch64:gcc-10:default, .affected:test ]
+  needs: [ build:linux:cross:aarch64:gcc-10:default:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests, rules]
+
+test:linux:aarch64:clang-14:default:affected:
+  extends: [ .test:linux:aarch64:clang-14:default, .affected:test ]
+  needs: [ build:linux:cross:aarch64:clang-14:default:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests, rules]
+
+##### Platform-triggered #######################################################
+
+test:linux:x86-64:gcc-10:default:affected:
+  extends: [ .test:linux:x86-64:gcc-10:default, .affected:test ]
+  needs: [ build:linux:cross:x86-64:gcc-10:default:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:sse, rules]
+
+test:linux:x86-64:gcc-10:avx:affected:
+  extends: [ .test:linux:x86-64:gcc-10:avx, .affected:test ]
+  needs: [ build:linux:cross:x86-64:gcc-10:avx:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:avx, rules]
+
+test:linux:x86-64:gcc-10:avx512dq:affected:
+  extends: [ .test:linux:x86-64:gcc-10:avx512dq, .affected:test ]
+  needs: [ build:linux:cross:x86-64:gcc-10:avx512dq:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:avx512, rules]
+
+test:linux:arm:gcc-10:default:affected:
+  extends: [ .test:linux:arm:gcc-10:default, .affected:test ]
+  needs: [ build:linux:cross:arm:gcc-10:default:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:neon, rules]
+
+test:linux:ppc64le:gcc-14:default:affected:
+  extends: [ .test:linux:ppc64le:gcc-14:default, .affected:test ]
+  needs: [ build:linux:cross:ppc64le:gcc-14:default:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:altivec, rules]
+
+test:linux:loongarch64:gcc-14:default:affected:
+  extends: [ .test:linux:loongarch64:gcc-14:default, .affected:test ]
+  needs: [ build:linux:cross:loongarch64:gcc-14:default:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:lsx, rules]
+
+test:linux:riscv64:gcc-15:default:affected:
+  extends: [ .test:linux:riscv64:gcc-15:default, .affected:test ]
+  needs: [ build:linux:riscv64:gcc-15:default:affected, select:tests ]
+  variables:
+    # Compile tests need the amd64 cross toolchain; nested build-system consumers run in test:linux:buildsystem.
+    EIGEN_CI_CTEST_EXCLUDE: (_ok|_ko)$|^buildfailtests$|^buildsystem_
+  rules: !reference [.rules:libeigen:affected-tests:rvv10, rules]
+
+test:linux:cross:riscv64:gcc-15:failtest:affected:
+  extends: [ .test:linux, .affected:test ]
+  image: ${EIGEN_CI_IMAGE_LINUX_RISCV64_SMOKETEST_BUILD}
+  needs: [ build:linux:riscv64:gcc-15:default:affected, select:tests ]
+  variables:
+    EIGEN_CI_TARGET_ARCH: x86_64
+    EIGEN_CI_INSTALL: ""
+    EIGEN_CI_CTEST_ARGS: -L failtest
+    EIGEN_CI_TEST_CACHE: "off"
+  tags:
+    - saas-linux-medium-amd64
+  rules: !reference [.rules:libeigen:affected-tests:rvv10, rules]
+
+# Three vector lengths: the SVE packet code has VL-dependent fold counts and
+# transpose networks, so a single length is not a meaningful affected-tier
+# signal for a change under arch/SVE.
+test:linux:sve128:gcc-13:affected:
+  extends: [ .test:linux:sve:vl128, .affected:test ]
+  needs: [ build:linux:cross:sve:gcc-13:vl128:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:sve, rules]
+
+test:linux:sve256:gcc-13:affected:
+  extends: [ .test:linux:sve:vl256, .affected:test ]
+  needs: [ build:linux:cross:sve:gcc-13:vl256:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:sve, rules]
+
+test:linux:sve512:gcc-13:affected:
+  extends: [ .test:linux:sve:vl512, .affected:test ]
+  needs: [ build:linux:cross:sve:gcc-13:vl512:affected, select:tests ]
+  rules: !reference [.rules:libeigen:affected-tests:sve, rules]

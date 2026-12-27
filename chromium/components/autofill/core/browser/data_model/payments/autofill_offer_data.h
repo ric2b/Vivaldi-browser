@@ -34,6 +34,8 @@ struct DisplayStrings {
 // promo codes. Merchants are determined by |merchant_origins|.
 class AutofillOfferData {
  public:
+  // TODO(crbug.com/546252995): Deprecate `OfferType` since we will only have
+  // `WALLET_DIRECT_OFFER`.
   // The specific type of offer.
   enum class OfferType {
     // Default value, should not be used.
@@ -42,11 +44,15 @@ class AutofillOfferData {
     GPAY_CARD_LINKED_OFFER,
     // GPay-activated promo code offer.
     GPAY_PROMO_CODE_OFFER,
+    // Google Wallet direct offer.
+    WALLET_DIRECT_OFFER,
   };
 
+  // TODO(crbug.com/546252995): Deprecate static factory methods in favor of the
+  // constructor.
   // Returns an AutofillOfferData for a GPay card-linked offer.
   static AutofillOfferData GPayCardLinkedOffer(
-      int64_t offer_id,
+      std::string offer_id,
       base::Time expiry,
       const std::vector<GURL>& merchant_origins,
       const GURL& offer_details_url,
@@ -55,12 +61,28 @@ class AutofillOfferData {
       const std::string& offer_reward_amount);
   // Returns an AutofillOfferData for a GPay promo code offer.
   static AutofillOfferData GPayPromoCodeOffer(
-      int64_t offer_id,
+      std::string offer_id,
       base::Time expiry,
       const std::vector<GURL>& merchant_origins,
       const GURL& offer_details_url,
       const DisplayStrings& display_strings,
       const std::string& promo_code);
+  // Returns an AutofillOfferData for a Google Wallet direct offer.
+  static AutofillOfferData WalletDirectOffer(
+      std::string offer_id,
+      base::Time expiry,
+      const std::vector<GURL>& merchant_origins,
+      const GURL& offer_details_url,
+      const DisplayStrings& display_strings,
+      const std::string& promo_code);
+
+  AutofillOfferData(std::string offer_id,
+                    base::Time expiry,
+                    std::vector<GURL> merchant_origins,
+                    GURL offer_details_url,
+                    DisplayStrings display_strings,
+                    std::string promo_code,
+                    std::string offer_reward_amount);
 
   // TODO(crbug.com/40932427): Refactor this class to ensure the correct access
   // specifiers and move constructors and move assignment constructors.
@@ -75,22 +97,12 @@ class AutofillOfferData {
   // result of first found difference.
   int Compare(const AutofillOfferData& other_offer_data) const;
 
-  // Returns true if the current offer is a card-linked offer.
-  bool IsCardLinkedOffer() const;
-
-  // Returns true if the current offer is a GPay promo code offer or an offer
-  // from the FreeListingCouponService.
-  bool IsPromoCodeOffer() const;
-
-  // Returns true if the current offer is a GPay promo code offer.
-  bool IsGPayPromoCodeOffer() const;
-
   // Returns true if the current offer is 1) not expired and 2) contains the
   // given |origin| in the list of |merchant_origins|.
   bool IsActiveAndEligibleForOrigin(const GURL& origin) const;
 
   OfferType GetOfferType() const { return offer_type_; }
-  int64_t GetOfferId() const { return offer_id_; }
+  const std::string& GetOfferId() const { return offer_id_; }
   base::Time GetExpiry() const { return expiry_; }
   const std::vector<GURL>& GetMerchantOrigins() const {
     return merchant_origins_;
@@ -106,7 +118,9 @@ class AutofillOfferData {
   const std::string& GetPromoCode() const { return promo_code_; }
 
 #ifdef UNIT_TEST
-  void SetOfferIdForTesting(int64_t offer_id) { offer_id_ = offer_id; }
+  void SetOfferIdForTesting(std::string offer_id) {
+    offer_id_ = std::move(offer_id);
+  }
   void SetMerchantOriginForTesting(const std::vector<GURL>& merchant_origins) {
     merchant_origins_ = merchant_origins;
   }
@@ -127,17 +141,20 @@ class AutofillOfferData {
 #endif
 
  private:
+  // TODO(crbug.com/546252995): Remove these constructors along with the static
+  // factory methods above once `OfferType` is deprecated.
   // Constructs an AutofillOfferData for a card-linked offer.
-  AutofillOfferData(int64_t offer_id,
+  AutofillOfferData(std::string offer_id,
                     base::Time expiry,
                     const std::vector<GURL>& merchant_origins,
                     const GURL& offer_details_url,
                     const DisplayStrings& display_strings,
                     const std::vector<int64_t>& eligible_instrument_id,
                     const std::string& offer_reward_amount);
-  // Constructs an AutofillOfferData for a promo code offer (GPay).
+  // Constructs an AutofillOfferData for a GPay promo code offer or Wallet
+  // direct offer.
   AutofillOfferData(OfferType offer_type,
-                    int64_t offer_id,
+                    std::string offer_id,
                     base::Time expiry,
                     const std::vector<GURL>& merchant_origins,
                     const GURL& offer_details_url,
@@ -149,7 +166,7 @@ class AutofillOfferData {
   OfferType offer_type_ = OfferType::UNKNOWN;
 
   // The unique server ID for this offer data.
-  int64_t offer_id_;
+  std::string offer_id_;
 
   // The timestamp when the offer will expire. Expired offers will not be shown
   // in the frontend.
@@ -167,16 +184,18 @@ class AutofillOfferData {
   // offers as well.
   DisplayStrings display_strings_;
 
-  /* Card-linked offer-specific fields */
-
+  // TODO(crbug.com/546252995): Rename `offer_reward_amount_` to
+  // `offer_short_title_` once `OfferType` is deprecated, since direct offers
+  // store their short title here.
   // The string including the reward details of the offer. Could be either
   // percentage off (XXX%) or fixed amount off ($XXX).
   std::string offer_reward_amount_;
 
+  // TODO(crbug.com/546252995): Remove `eligible_instrument_id_` field
+  // once `OfferType` is deprecated, since it will not be used for direct
+  // offers.
   // The ids of the cards this offer can be applied to.
   std::vector<int64_t> eligible_instrument_id_;
-
-  /* Promo code offer-specific fields */
 
   // A promo/gift/coupon code that can be applied at checkout with the merchant.
   std::string promo_code_;

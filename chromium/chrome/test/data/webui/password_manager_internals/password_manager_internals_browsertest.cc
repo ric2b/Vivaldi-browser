@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/chrome_test_utils.h"
@@ -12,6 +11,7 @@
 #include "components/autofill/core/browser/logging/log_router.h"
 #include "components/password_manager/content/browser/password_manager_log_router_factory.h"
 #include "content/public/test/browser_test.h"
+#include "ui/base/window_open_disposition.h"
 
 class PasswordManagerInternalsBrowserTest : public WebUIMochaBrowserTest {
  protected:
@@ -26,7 +26,7 @@ class PasswordManagerInternalsBrowserTest : public WebUIMochaBrowserTest {
     OpenInternalsPageWithBrowser(browser(), disposition);
   }
 
-  void OpenInternalsPageWithBrowser(Browser* browser,
+  void OpenInternalsPageWithBrowser(BrowserWindowInterface* browser,
                                     WindowOpenDisposition disposition) {
     std::string url_string("chrome://");
     url_string += chrome::kChromeUIPasswordManagerInternalsHost;

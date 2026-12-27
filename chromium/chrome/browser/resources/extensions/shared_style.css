@@ -173,3 +173,12 @@ a[href] {
     padding-inline-start: 0;
   }
 }
+
+<if expr="is_android">
+/* Vivaldi VAB-13431 */
+@media (max-width: 620px) {
+  .page-content {
+    width: 100%;
+  }
+}
+</if>

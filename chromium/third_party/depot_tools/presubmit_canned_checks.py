@@ -5,16 +5,15 @@
 
 import datetime
 import functools
+import ast as _ast
 import io as _io
 import os as _os
+import re as _re
+import sys as _sys
 import time
-import re
 
 import metadata.discover
 import metadata.validate
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
 
 _HERE = _os.path.dirname(_os.path.abspath(__file__))
 
@@ -69,11 +68,9 @@ OFF_UNLESS_MANUALLY_ENABLED_LINT_FILTERS = [
     "-whitespace/tab",
 ]
 
-
 # Git Tree Mode for a "gitlink" (submodule).
 # See https://git-scm.com/docs/git-ls-tree#_output_format
 _GIT_MODE_SUBMODULE = b"160000"
-
 
 ### Description checks
 
@@ -192,6 +189,56 @@ def CheckDescriptionUsesColonInsteadOfEquals(input_api, output_api):
 
 ### Content checks
 
+_FNMATCH_METACHARS = ("*", "?", "[", "]")
+_AUTHOR_RE = _re.compile(r"[^#]+\s+\<(.+?)\>\s*$")
+
+
+@functools.lru_cache(maxsize=16)
+def _ParseAuthors(authors_path, mtime, file_size):
+    """Parses an AUTHORS file into exact emails and wildcard patterns.
+
+    Args:
+        authors_path: Absolute path to the AUTHORS file.
+        mtime: File modification timestamp, used for LRU cache invalidation.
+        file_size: File size in bytes, used for LRU cache invalidation.
+
+    Returns:
+        A tuple of:
+          - frozenset of exact lowercase email addresses
+          - tuple of wildcard domain suffixes (e.g. '@google.com')
+          - tuple of arbitrary wildcard patterns (e.g. '*nutanix.com')
+          - tuple of all valid author patterns (for diagnostic logging)
+    """
+    del file_size  # Included in cache key for invalidation.
+    exact_authors = set()
+    wildcard_domains = []
+    other_wildcards = []
+    valid_authors = []
+
+    with _io.open(authors_path, encoding="utf-8") as fp:
+        for line in fp:
+            m = _AUTHOR_RE.match(line)
+            if not m:
+                continue
+            email = m.group(1).lower()
+            valid_authors.append(email)
+            has_meta = any(c in email for c in _FNMATCH_METACHARS)
+            if email.startswith("*@") and not any(
+                c in email[2:] for c in _FNMATCH_METACHARS
+            ):
+                wildcard_domains.append(email[1:])
+            elif has_meta:
+                other_wildcards.append(email)
+            else:
+                exact_authors.add(email)
+
+    return (
+        frozenset(exact_authors),
+        tuple(wildcard_domains),
+        tuple(other_wildcards),
+        tuple(valid_authors),
+    )
+
 
 def CheckAuthorizedAuthor(input_api, output_api, bot_allowlist=None):
     """For non-googler/chromites committers, verify the author's email address is
@@ -214,26 +261,46 @@ def CheckAuthorizedAuthor(input_api, output_api, bot_allowlist=None):
     authors_path = input_api.os_path.join(
         input_api.PresubmitLocalPath(), "AUTHORS"
     )
-    author_re = input_api.re.compile(r"[^#]+\s+\<(.+?)\>\s*$")
-    valid_authors = []
-    with _io.open(authors_path, encoding="utf-8") as fp:
-        for line in fp:
-            m = author_re.match(line)
-            if m:
-                valid_authors.append(m.group(1).lower())
+    try:
+        st = _os.stat(authors_path)
+        mtime = getattr(st, "st_mtime_ns", st.st_mtime)
+        file_size = st.st_size
+    except (IOError, OSError) as e:
+        return [
+            error_type("Failed to read AUTHORS file %s: %s" % (authors_path, e))
+        ]
 
-    if not any(
-        input_api.fnmatch.fnmatch(author.lower(), valid)
-        for valid in valid_authors
-    ):
+    try:
+        (
+            exact_authors,
+            wildcard_domains,
+            other_wildcards,
+            valid_authors,
+        ) = _ParseAuthors(authors_path, mtime, file_size)
+    except (IOError, OSError) as e:
+        return [
+            error_type(
+                "Failed to parse AUTHORS file %s: %s" % (authors_path, e)
+            )
+        ]
+
+    author_lower = author.lower()
+    is_authorized = (
+        author_lower in exact_authors
+        or author_lower.endswith(wildcard_domains)
+        or any(
+            input_api.fnmatch.fnmatch(author_lower, pat)
+            for pat in other_wildcards
+        )
+    )
+
+    if not is_authorized:
         input_api.logging.info("Valid authors are %s", ", ".join(valid_authors))
         return [
             error_type(
                 (
-                    # pylint: disable=line-too-long
                     "%s is not in AUTHORS file. If you are a new contributor, please visit\n"
                     "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/docs/contributing.md#Legal-stuff\n"
-                    # pylint: enable=line-too-long
                     'and read the "Legal stuff" section.\n'
                     "If you are a chromite, verify that the contributor "
                     "signed the CLA."
@@ -247,7 +314,7 @@ def CheckAuthorizedAuthor(input_api, output_api, bot_allowlist=None):
 def CheckDoNotSubmitInFiles(input_api, output_api):
     """Checks that the user didn't add 'DO NOT ''SUBMIT' to any files."""
     # We want to check every text file, not just source files.
-    file_filter = lambda x: x
+    file_filter = lambda x: x  # noqa: E731
 
     # Keyword is concatenated to avoid presubmit check rejecting the CL.
     keyword = "DO NOT " + "SUBMIT"
@@ -286,7 +353,7 @@ def CheckLargeScaleChange(input_api, output_api):
         output_api.PresubmitPromptWarning(
             f"This change contains {size} files.\n"
             "Consider using the LSC (large scale change) process.\n"
-            "See https://chromium.googlesource.com/chromium/src/+/HEAD/docs/process/lsc/lsc_workflow.md."  # pylint: disable=line-too-long
+            "See https://chromium.googlesource.com/chromium/src/+/HEAD/docs/process/lsc/lsc_workflow.md."
         )
     ]
 
@@ -312,7 +379,6 @@ def CheckChangeLintsClean(
 
     cpplint = input_api.cpplint
     # Access to a protected member _XX of a client class
-    # pylint: disable=protected-access
     cpplint._cpplint_state.ResetErrorCounts()
 
     cpplint._SetFilters(",".join(GetCppLintFilters(lint_filters)))
@@ -322,11 +388,11 @@ def CheckChangeLintsClean(
     if input_api.is_windows:
         cpplint._SetOutputFormat("vs7")
 
-    if source_file_filter == None:
+    if source_file_filter == None:  # noqa: E711
         # The only valid extensions for cpplint are .cc, .h, .cpp, .cu, and .ch.
         # Only process those extensions which are used in Chromium.
         INCLUDE_CPP_FILES_ONLY = (r".*\.(cc|h|cpp)$",)
-        source_file_filter = lambda x: input_api.FilterSourceFile(
+        source_file_filter = lambda x: input_api.FilterSourceFile(  # noqa: E731
             x,
             files_to_check=INCLUDE_CPP_FILES_ONLY,
             files_to_skip=input_api.DEFAULT_FILES_TO_SKIP,
@@ -754,10 +820,11 @@ def CheckLongLines(input_api, output_api, maxlen, source_file_filter=None):
 
     def check_python_long_lines(affected_files, error_formatter):
         errors = []
-        global_check_enabled = True
 
         for f in affected_files:
+            global_check_enabled = True
             file_path = f.LocalPath()
+            changed_lines = None
             for idx, line in enumerate(f.NewContents()):
                 line_num = idx + 1
                 line_is_short = no_long_lines(PY_FILE_EXTS[0], line)
@@ -782,7 +849,14 @@ def CheckLongLines(input_api, output_api, maxlen, source_file_filter=None):
                         do_check = True  # Local enable
 
                 if do_check and not line_is_short:
-                    errors.append(error_formatter(file_path, line_num, line))
+                    if changed_lines is None:
+                        changed_lines = set(
+                            line_num for line_num, _ in f.ChangedContents()
+                        )
+                    if line_num in changed_lines:
+                        errors.append(
+                            error_formatter(file_path, line_num, line)
+                        )
 
         return errors
 
@@ -1071,7 +1145,7 @@ def CheckChromiumDependencyMetadata(input_api, output_api, file_filter=None):
     # If the file filter is unspecified, filter to known Chromium metadata
     # files.
     if file_filter is None:
-        file_filter = lambda f: metadata.discover.is_metadata_file(
+        file_filter = lambda f: metadata.discover.is_metadata_file(  # noqa: E731
             f.LocalPath()
         )
 
@@ -1101,7 +1175,6 @@ def CheckChromiumDependencyMetadata(input_api, output_api, file_filter=None):
 
 
 ### Other checks
-
 
 _IGNORE_FREEZE_FOOTER = "Ignore-Freeze"
 
@@ -1532,6 +1605,327 @@ def _FetchAllFiles(input_api, files_to_check, files_to_skip):
     return files
 
 
+def _IsCaseInsensitivePlatform(input_api):
+    """Returns True if the underlying platform or input_api is case-insensitive."""
+    return (
+        getattr(input_api, "is_windows", False)
+        or getattr(input_api, "is_mac", False)
+        or getattr(input_api, "platform", "") == "darwin"
+        or _sys.platform in ("win32", "darwin")
+    )
+
+
+def _NormalizePath(input_api, path, is_case_insensitive=False):
+    """Normalizes path separators, collapses '..', and folds case if requested."""
+    p = input_api.os_path.normpath(path.replace("\\", "/")).replace("\\", "/")
+    if is_case_insensitive:
+        p = p.lower()
+    return p
+
+
+def _CumulativePrefixes(mod):
+    """Returns all cumulative prefixes of a dotted module name (e.g. 'a.b.c' -> ['a', 'a.b', 'a.b.c'])."""
+    if not mod:
+        return []
+    parts = mod.split(".")
+    return [".".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def _ResolveRelativeExtraPaths(
+    input_api, extra_paths_list, local_path, norm_fn
+):
+    """Converts search paths in extra_paths_list to normalized paths relative to local_path.
+
+    In presubmit checks, python files are tracked relative to local_path (the
+    presubmit root). When extra_paths_list is provided (e.g. sys.path / PYTHONPATH
+    directories), modules inside those directories can be imported without
+    prefixing the directory name (e.g. `import bar` instead of `import foo.bar`).
+
+    This function identifies which search paths in extra_paths_list reside within
+    local_path and returns their normalized relative paths (e.g. 'foo/bar').
+    These prefixes are then used by _BuildModuleToFileIndex to register stripped
+    module aliases so imports across extra_paths are resolved correctly.
+
+    Args:
+        input_api: The presubmit InputApi instance.
+        extra_paths_list: Iterable of string paths (relative or absolute)
+            representing extra import search directories.
+        local_path: Path to the presubmit local root directory.
+        norm_fn: Path normalization function taking a path string and returning
+            a forward-slash normalized path string.
+
+    Returns:
+        A set of normalized relative path strings under local_path that act as
+        additional module import roots. External search paths or paths identical
+        to local_path are excluded.
+    """
+    rel_extra_paths = set()
+    norm_local = norm_fn(local_path).strip("/")
+    for ep in extra_paths_list:
+        norm_ep = norm_fn(ep).strip("/")
+        if norm_ep.startswith(norm_local + "/"):
+            sub = norm_ep[len(norm_local) + 1 :]
+            if sub and sub != ".":
+                rel_extra_paths.add(sub)
+        elif norm_ep and norm_ep != norm_local and norm_ep != ".":
+            if not input_api.os_path.isabs(ep):
+                rel_extra_paths.add(norm_ep)
+            else:
+                try:
+                    local_abs = (
+                        local_path
+                        if input_api.os_path.isabs(local_path)
+                        else input_api.os_path.abspath(local_path)
+                    )
+                    rel_p = norm_fn(input_api.os_path.relpath(ep, local_abs))
+                    if not rel_p.startswith("..") and rel_p != ".":
+                        rel_extra_paths.add(rel_p)
+                except (ValueError, OSError):
+                    pass
+    return rel_extra_paths
+
+
+def _BuildModuleToFileIndex(files, pkg_root_name, rel_extra_paths, norm_fn):
+    """Maps dotted module names to candidate files within the repository.
+
+    Registers multiple lookup keys for each file:
+    - Base relative module name (e.g. 'foo/bar.py' -> 'foo.bar').
+    - Package-prefixed module name if pkg_root_name is set (e.g. 'pkg.foo.bar').
+    - Package namespace for '__init__.py' files (e.g. 'foo/__init__.py' -> 'foo').
+    - Sub-module names stripped of extra_paths prefixes (e.g. when 'foo' is
+      in rel_extra_paths, 'foo/bar.py' is also indexed under 'bar').
+
+    Args:
+        files: Iterable of file paths relative to the presubmit local root.
+        pkg_root_name: Package name of the local root directory, or empty string.
+        rel_extra_paths: Set of relative search paths under the local root.
+        norm_fn: Path normalization function.
+
+    Returns:
+        A dict mapping dotted module names to lists of matching candidate files.
+    """
+    file_by_mod = {}
+    for f in files:
+        f_norm = norm_fn(f)
+        if not f_norm.endswith(".py"):
+            continue
+        mod = f_norm[:-3].replace("/", ".")
+        file_by_mod.setdefault(mod, []).append(f)
+        if pkg_root_name:
+            file_by_mod.setdefault(f"{pkg_root_name}.{mod}", []).append(f)
+
+        if f_norm.endswith("/__init__.py"):
+            init_mod = f_norm[:-12].replace("/", ".")
+            if init_mod:
+                file_by_mod.setdefault(init_mod, []).append(f)
+                if pkg_root_name:
+                    file_by_mod.setdefault(
+                        f"{pkg_root_name}.{init_mod}", []
+                    ).append(f)
+        elif f_norm == "__init__.py":
+            if pkg_root_name:
+                file_by_mod.setdefault(pkg_root_name, []).append(f)
+
+        for ep_norm in rel_extra_paths:
+            if f_norm.startswith(ep_norm + "/"):
+                sub_mod = f_norm[len(ep_norm) + 1 : -3].replace("/", ".")
+                file_by_mod.setdefault(sub_mod, []).append(f)
+                if f_norm.endswith("/__init__.py"):
+                    sub_init = f_norm[len(ep_norm) + 1 : -12].replace("/", ".")
+                    if sub_init:
+                        file_by_mod.setdefault(sub_init, []).append(f)
+    return file_by_mod
+
+
+def _ReadFileBytes(input_api, local_path, curr):
+    """Reads file bytes for AST parsing, tolerating varying InputApi implementations.
+
+    AST parsing requires raw bytes without encoding or newline distortions.
+    While InputApi provides `ReadFile()`, different presubmit environments and test
+    harnesses expect either absolute paths or local-relative paths, and minimal
+    or custom InputApi objects may not implement `ReadFile()` at all.
+
+    This helper provides a unified fallback chain: it attempts `input_api.ReadFile`
+    with the full path, falls back to the relative path, and finally falls back
+    to direct disk I/O via `_io.open()`.
+    """
+    curr_full_path = input_api.os_path.join(local_path, curr)
+    if hasattr(input_api, "ReadFile"):
+        try:
+            return input_api.ReadFile(curr_full_path, "rb")
+        except (IOError, OSError):
+            try:
+                return input_api.ReadFile(curr, "rb")
+            except (IOError, OSError):
+                with _io.open(curr_full_path, "rb") as fp:
+                    return fp.read()
+    with _io.open(curr_full_path, "rb") as fp:
+        return fp.read()
+
+
+def _ResolveNodeImports(node, curr_dir_parts, file_by_mod, norm_mod_fn):
+    """Finds referenced files for an AST Import or ImportFrom node.
+
+    Returns a list of matching file paths, an empty list if none, or None
+    if an escape above the directory root occurred (requiring fallback).
+    """
+    targets = []
+    if isinstance(node, _ast.Import):
+        for n in node.names:
+            name = norm_mod_fn(n.name)
+            for mod in _CumulativePrefixes(name):
+                if mod in file_by_mod:
+                    targets.extend(file_by_mod[mod])
+                elif curr_dir_parts:
+                    sibling = ".".join(curr_dir_parts + [mod])
+                    if sibling in file_by_mod:
+                        targets.extend(file_by_mod[sibling])
+    elif isinstance(node, _ast.ImportFrom):
+        if node.level > 0:
+            up = node.level - 1
+            if up > len(curr_dir_parts):
+                return None
+            target_parts = (
+                curr_dir_parts[:-up] if up > 0 else list(curr_dir_parts)
+            )
+            if node.module:
+                target_parts.extend(norm_mod_fn(node.module).split("."))
+            rel_mod = ".".join(target_parts)
+            for mod in _CumulativePrefixes(rel_mod):
+                if mod in file_by_mod:
+                    targets.extend(file_by_mod[mod])
+            for n in node.names:
+                if n.name == "*":
+                    continue
+                n_name = norm_mod_fn(n.name)
+                sub_mod = f"{rel_mod}.{n_name}" if rel_mod else n_name
+                if sub_mod in file_by_mod:
+                    targets.extend(file_by_mod[sub_mod])
+        elif node.module:
+            mod_name = norm_mod_fn(node.module)
+            for mod in _CumulativePrefixes(mod_name):
+                if mod in file_by_mod:
+                    targets.extend(file_by_mod[mod])
+                elif curr_dir_parts:
+                    sibling = ".".join(curr_dir_parts + [mod])
+                    if sibling in file_by_mod:
+                        targets.extend(file_by_mod[sibling])
+            for n in node.names:
+                if n.name == "*":
+                    continue
+                n_name = norm_mod_fn(n.name)
+                sub_mod = f"{mod_name}.{n_name}"
+                if sub_mod in file_by_mod:
+                    targets.extend(file_by_mod[sub_mod])
+                elif curr_dir_parts:
+                    sibling_sub = f"{'.'.join(curr_dir_parts)}.{sub_mod}"
+                    if sibling_sub in file_by_mod:
+                        targets.extend(file_by_mod[sibling_sub])
+    return targets
+
+
+def _GetCyclicImportFiles(
+    input_api, files, affected_files, extra_paths_list=None
+):
+    """Finds the closure of files that could form an import cycle with affected files.
+
+    Pylint's cyclic-import checker is single-threaded and slow when analyzing
+    entire repositories. However, any cyclic import involving a modified file
+    can only contain files reachable from that modified file along the directed
+    import graph.
+
+    This function performs a depth-first traversal starting from affected_files
+    within the candidate files set:
+    1. Indexes repository files by their dotted module names, package roots, and
+       extra search paths.
+    2. Parses the AST of each reachable file to extract both direct and relative
+       imports.
+    3. Expands the traversal to include all downstream dependencies until the
+       transitive closure is resolved.
+
+    If an AST parsing error or unresolvable path escape occurs, it safely falls
+    back to returning the entire original files list.
+
+    Args:
+        input_api: The presubmit InputApi instance.
+        files: Sequence of candidate Python file paths (relative to local_path).
+        affected_files: Sequence of modified file paths in the changelist.
+        extra_paths_list: Optional list of additional import search directories
+            (e.g. PYTHONPATH entries).
+
+    Returns:
+        A sorted list of file paths in the transitive import closure of
+        affected_files. If affected_files is empty, or if an error occurs,
+        returns the full files sequence.
+    """
+    if not affected_files:
+        return files
+
+    try:
+        local_path = input_api.PresubmitLocalPath()
+        is_case_insensitive = _IsCaseInsensitivePlatform(input_api)
+
+        def norm(p):
+            return _NormalizePath(input_api, p, is_case_insensitive)
+
+        def norm_mod(m):
+            return m.lower() if (is_case_insensitive and m) else m
+
+        norm_local = norm(local_path).strip("/")
+        pkg_root_name = (
+            norm_mod(norm_local.rsplit("/", 1)[-1]) if norm_local else ""
+        )
+        rel_extra_paths = _ResolveRelativeExtraPaths(
+            input_api, extra_paths_list or [], local_path, norm
+        )
+        file_by_mod = _BuildModuleToFileIndex(
+            files, pkg_root_name, rel_extra_paths, norm
+        )
+
+        affected_set = {norm(f) for f in affected_files}
+        stack = [f for f in files if norm(f) in affected_set]
+        if not stack:
+            return files
+
+        closure = set()
+        seen = set(stack)
+
+        while stack:
+            curr = stack.pop()
+            if curr in closure:
+                continue
+            closure.add(curr)
+
+            content_bytes = _ReadFileBytes(input_api, local_path, curr)
+            tree = _ast.parse(content_bytes, filename=curr)
+            curr_dir_parts = norm(curr).split("/")[:-1]
+
+            for node in _ast.walk(tree):
+                targets = _ResolveNodeImports(
+                    node, curr_dir_parts, file_by_mod, norm_mod
+                )
+                if targets is None:
+                    # Traversal escaped directory root via invalid relative import.
+                    return files
+                for target in targets:
+                    if target not in seen:
+                        seen.add(target)
+                        stack.append(target)
+
+        return sorted(closure)
+    except Exception:
+        return files
+
+
+_RUFF_LINT_FAILURE_HINT = (
+    "------------------------------------------------------------\n"
+    "Lint errors found in affected files.\n"
+    "Hint: Run 'git cl lint' to re-run lint checks locally,\n"
+    "and run 'git cl lint --fix' to auto-fix detected issues.\n"
+    "------------------------------------------------------------"
+)
+
+
 def GetPylint(
     input_api,
     output_api,
@@ -1586,12 +1980,48 @@ def GetPylint(
         )
         return input_api.re.escape(prefix) + regex
 
-    src_filter = lambda x: input_api.FilterSourceFile(
+    src_filter = lambda x: input_api.FilterSourceFile(  # noqa: E731
         x, map(rel_path, files_to_check), map(rel_path, files_to_skip)
     )
-    if not input_api.AffectedSourceFiles(src_filter):
+    affected_sources = input_api.AffectedSourceFiles(src_filter)
+    if not affected_sources:
         input_api.logging.info("Skipping pylint: no matching changes.")
         return []
+
+    try:
+        sources_list = list(affected_sources)
+        if not sources_list:
+            input_api.logging.info("Skipping pylint: no matching changes.")
+            return []
+    except TypeError:
+        sources_list = None
+
+    affected_files = []
+    if sources_list:
+        presubmit_path = input_api.PresubmitLocalPath()
+        pre_norm = presubmit_path.replace("\\", "/").rstrip("/")
+        is_case_insensitive = _IsCaseInsensitivePlatform(input_api)
+        pre_cmp = pre_norm.lower() if is_case_insensitive else pre_norm
+        for f in sources_list:
+            try:
+                abs_p = (
+                    f.AbsoluteLocalPath()
+                    if hasattr(f, "AbsoluteLocalPath")
+                    else f
+                )
+                if isinstance(abs_p, str):
+                    p_norm = abs_p.replace("\\", "/")
+                    p_cmp = p_norm.lower() if is_case_insensitive else p_norm
+                    if p_cmp.startswith(pre_cmp + "/"):
+                        rel_p = p_norm[len(pre_norm) + 1 :]
+                    elif not input_api.os_path.isabs(abs_p):
+                        rel_p = abs_p
+                    else:
+                        rel_p = input_api.os_path.relpath(abs_p, presubmit_path)
+                    affected_files.append(rel_p)
+            except Exception:
+                affected_files = []
+                break
 
     if pylintrc is not None:
         pylintrc = input_api.os_path.join(
@@ -1601,7 +2031,7 @@ def GetPylint(
         pylintrc = input_api.os_path.join(_HERE, "pylintrc")
         if input_api.os_path.exists(f"{pylintrc}-{version}"):
             pylintrc += f"-{version}"
-    extra_args = ["--rcfile=%s" % pylintrc]
+    extra_args = [f"--rcfile={pylintrc}", "--score=no"]
     if disabled_warnings:
         extra_args.extend(["-d", ",".join(disabled_warnings)])
 
@@ -1674,12 +2104,19 @@ def GetPylint(
     if len(files) >= files_per_job and not any(
         "R0401" in a or "cyclic-import" in a for a in extra_args
     ):
-        return [
-            GetPylintCmd(files, ["--disable=cyclic-import"], True),
-            GetPylintCmd(
-                files, ["--disable=all", "--enable=cyclic-import"], False
-            ),
-        ]
+        commands = [GetPylintCmd(files, ["--disable=cyclic-import"], True)]
+        cyclic_files = _GetCyclicImportFiles(
+            input_api, files, affected_files, extra_paths_list=extra_paths_list
+        )
+        if len(cyclic_files) >= 2:
+            commands.append(
+                GetPylintCmd(
+                    cyclic_files,
+                    ["--disable=all", "--enable=cyclic-import"],
+                    False,
+                )
+            )
+        return commands
 
     return [
         GetPylintCmd(files, [], True),
@@ -1695,10 +2132,103 @@ def RunPylint(input_api, *args, **kwargs):
     return input_api.RunTests(GetPylint(input_api, *args, **kwargs), False)
 
 
+def GetRuff(
+    input_api,
+    output_api,
+    files_to_check=None,
+    files_to_skip=None,
+    extra_args=None,
+):
+    """Run ruff check on python files."""
+    files_to_check = tuple(files_to_check or (r".*\.py$",))
+    files_to_skip = tuple(files_to_skip or input_api.DEFAULT_FILES_TO_SKIP)
+
+    if input_api.is_committing or input_api.no_diffs:
+        error_type = output_api.PresubmitError
+    else:
+        error_type = output_api.PresubmitPromptWarning
+
+    src_filter = lambda x: input_api.FilterSourceFile(  # noqa: E731
+        x, files_to_check, files_to_skip
+    )
+    affected_files = [
+        f.AbsoluteLocalPath() for f in input_api.AffectedSourceFiles(src_filter)
+    ]
+    if not affected_files:
+        return []
+
+    tool = input_api.os_path.join(_HERE, "ruff_chromium")
+    if not input_api.os_path.exists(tool):
+        return [
+            output_api.PresubmitPromptWarning(
+                "ruff_chromium wrapper not found at %s. "
+                "Please update your depot_tools installation." % tool
+            )
+        ]
+
+    # Chunk paths on Windows to avoid the command line length limit (8191 characters).
+    # Matches the 50-file chunk limit used in ruff_chromium formatting.
+    chunk_size = 50 if input_api.is_windows else len(affected_files)
+    chunks = [
+        affected_files[i : i + chunk_size]
+        for i in range(0, len(affected_files), chunk_size)
+    ]
+
+    def output_parser(code, stdout):
+        if code == 0:
+            return None
+        cleaned = (stdout or "").strip()
+        msg = (
+            f"{cleaned}\n\n{_RUFF_LINT_FAILURE_HINT}"
+            if cleaned
+            else _RUFF_LINT_FAILURE_HINT
+        )
+        return [error_type(msg)]
+
+    commands = []
+    processed_count = 0
+    total_files = len(affected_files)
+    for chunk in chunks:
+        cmd = ["vpython3", tool, "check", "--quiet"]
+        if extra_args:
+            cmd.extend(extra_args)
+        cmd.extend(chunk)
+
+        num_files = len(chunk)
+        file_suffix = "" if num_files == 1 else "s"
+        if len(chunks) > 1:
+            name = "Ruff (%d-%d of %d files)" % (
+                processed_count + 1,
+                processed_count + num_files,
+                total_files,
+            )
+        else:
+            name = "Ruff (%d file%s)" % (num_files, file_suffix)
+        processed_count += num_files
+
+        commands.append(
+            input_api.Command(
+                name=name,
+                cmd=cmd,
+                kwargs={},
+                message=error_type,
+                python3=True,
+                output_parser=output_parser,
+            )
+        )
+
+    return commands
+
+
+def RunRuff(input_api, *args, **kwargs):
+    """Legacy presubmit function for running Ruff."""
+    return input_api.RunTests(GetRuff(input_api, *args, **kwargs), False)
+
+
 def CheckDirMetadataFormat(input_api, output_api, dirmd_bin=None):
     # TODO(crbug.com/1102997): Remove OWNERS once DIR_METADATA migration is
     # complete.
-    file_filter = lambda f: (
+    file_filter = lambda f: (  # noqa: E731
         input_api.basename(f.LocalPath()) in ("DIR_METADATA", "OWNERS")
     )
     affected_files = {
@@ -1788,7 +2318,7 @@ def CheckOwnersDirMetadataExclusive(input_api, output_api):
         r"^#\s*(TEAM|COMPONENT|OS|WPT-NOTIFY)+\s*:\s*\S+$",
         input_api.re.MULTILINE,
     )
-    file_filter = lambda f: (
+    file_filter = lambda f: (  # noqa: E731
         input_api.basename(f.LocalPath()) in ("OWNERS", "DIR_METADATA")
     )
     affected_dirs = {
@@ -1822,14 +2352,11 @@ def CheckOwnersDirMetadataExclusive(input_api, output_api):
 
 
 def CheckOwnersFormat(input_api, output_api):
-    if input_api.gerrit and input_api.gerrit.IsCodeOwnersEnabledOnRepo():
+    if not input_api.gerrit or input_api.gerrit.IsCodeOwnersEnabledOnRepo():
         return []
 
-    host = "none"
-    project = "none"
-    if input_api.gerrit:
-        host = input_api.gerrit.host
-        project = input_api.gerrit.project
+    host = input_api.gerrit.host
+    project = input_api.gerrit.project
     return [
         output_api.PresubmitError(
             f"code-owners is not enabled on {host}/{project}. "
@@ -1842,8 +2369,10 @@ def CheckOwnersFormat(input_api, output_api):
 
 
 def CheckOwners(input_api, output_api, source_file_filter=None, allow_tbr=True):
-    # Let Gerrit do this check rather than presubmits.
-    if input_api.gerrit and input_api.gerrit.IsCodeOwnersEnabledOnRepo():
+    if (
+        not input_api.gerrit  # Running locally.
+        or input_api.gerrit.IsCodeOwnersEnabledOnRepo()  # Let Gerrit do this check rather than presubmits.
+    ):
         return []
 
     # Skip OWNERS check when Owners-Override label is approved. This is intended
@@ -1854,11 +2383,8 @@ def CheckOwners(input_api, output_api, source_file_filter=None, allow_tbr=True):
     ):
         return []
 
-    host = "none"
-    project = "none"
-    if input_api.gerrit:
-        host = input_api.gerrit.host
-        project = input_api.gerrit.project
+    host = input_api.gerrit.host
+    project = input_api.gerrit.project
     return [
         output_api.PresubmitError(
             f"code-owners is not enabled on {host}/{project}. "
@@ -1972,10 +2498,10 @@ def PanProjectChecks(
     # presubmit_support.py InputApi.FilterSourceFile for the (simple) usage.
     files_to_skip = input_api.DEFAULT_FILES_TO_SKIP + excluded_paths
     files_to_check = input_api.DEFAULT_FILES_TO_CHECK + text_files
-    sources = lambda x: input_api.FilterSourceFile(
+    sources = lambda x: input_api.FilterSourceFile(  # noqa: E731
         x, files_to_skip=files_to_skip
     )
-    text_files = lambda x: input_api.FilterSourceFile(
+    text_files = lambda x: input_api.FilterSourceFile(  # noqa: E731
         x, files_to_skip=files_to_skip, files_to_check=files_to_check
     )
 
@@ -1995,7 +2521,7 @@ def PanProjectChecks(
 
     snapshot("checking owners files format")
     try:
-        if not "PRESUBMIT_SKIP_NETWORK" in _os.environ and owners_check:
+        if "PRESUBMIT_SKIP_NETWORK" not in _os.environ and owners_check:
             snapshot("checking owners")
             results.extend(
                 input_api.canned_checks.CheckOwnersFormat(input_api, output_api)
@@ -2100,14 +2626,13 @@ def CheckPatchFormatted(
     file_filter=None,
 ):
     result_factory = result_factory or output_api.PresubmitPromptWarning
-    import git_cl
 
     affected_files = input_api.AffectedFiles(
         include_deletes=False, file_filter=file_filter
     )
-    with input_api.CreateTemporaryFile() as diff_file:
-        for f in affected_files:
-            diff_file.write(f.GenerateScmDiff().encode("utf-8"))
+    diff_content = "".join(f.GenerateScmDiff() for f in affected_files)
+    if not diff_content:
+        return []
 
     display_args = []
     if not check_clang_format:
@@ -2126,14 +2651,13 @@ def CheckPatchFormatted(
             display_args.append("--no-python")
 
     cmd = [
-        "-C",
-        input_api.change.RepositoryRoot(),
+        "git",
         "cl",
         "format",
         "--dry-run",
         "--presubmit",
         "--input_diff_file",
-        diff_file.name,
+        "-",
     ] + display_args
 
     # Make sure the passed --upstream branch is applied to a dry run.
@@ -2145,61 +2669,122 @@ def CheckPatchFormatted(
     )
     if presubmit_subdir.startswith("..") or presubmit_subdir == ".":
         presubmit_subdir = ""
-    code, output = git_cl.RunGitWithCode(cmd, suppress_stderr=bypass_warnings)
-    # bypass_warnings? Only fail with code 2.
-    # As this is just a warning, ignore all other errors if the user
-    # happens to have a broken clang-format, doesn't use git, etc etc.
-    if code == 2 or (code and not bypass_warnings):
-        if presubmit_subdir:
-            short_path = presubmit_subdir
-        else:
-            short_path = input_api.basename(input_api.change.RepositoryRoot())
-        display_args.append(presubmit_subdir)
-        msg = f"The {short_path} directory requires source formatting.\n"
-        if output:
-            msg += output + "\n"
-        msg += (
-            "The following command may be able to fix some errors, while "
-            "others may need to be fixed manually:\n"
-            f"  git cl format {' '.join(display_args)}\n"
-            'Alternatively, if you are in Cider G, please use the "Format '
-            'Modified Lines in All Files (git cl format)" functionality in the '
-            "command palette."
-        )
-        return [result_factory(msg)]
-    return []
 
+    def parse_format_output(code, output):
+        # bypass_warnings? Only fail with code 2.
+        # As this is just a warning, ignore all other errors if the user
+        # happens to have a broken clang-format, doesn't use git, etc etc.
+        if code == 2 or (code and not bypass_warnings):
+            if presubmit_subdir:
+                short_path = presubmit_subdir
+            else:
+                short_path = input_api.basename(
+                    input_api.change.RepositoryRoot()
+                )
+            args_copy = list(display_args)
+            if presubmit_subdir:
+                args_copy.append(presubmit_subdir)
+            msg = f"The {short_path} directory requires source formatting.\n"
+            if output:
+                msg += output + "\n"
+            msg += (
+                "The following command may be able to fix some errors, while "
+                "others may need to be fixed manually:\n"
+                f"  git cl format {' '.join(args_copy)}\n"
+                'Alternatively, if you are in Cider G, please use the "Format '
+                'Modified Lines in All Files (git cl format)" functionality in the '
+                "command palette."
+            )
+            return [result_factory(msg)]
+        if code != 0:
+            return []
+        return None
 
-def CheckGNFormatted(input_api, output_api):
-    import gn
-
-    affected_files = input_api.AffectedFiles(
-        include_deletes=False,
-        file_filter=lambda x: (
-            x.LocalPath().endswith(".gn")
-            or x.LocalPath().endswith(".gni")
-            or x.LocalPath().endswith(".typemap")
-        ),
+    return input_api.RunTests(
+        [
+            input_api.Command(
+                name="git cl format",
+                cmd=cmd,
+                kwargs={
+                    "cwd": input_api.change.RepositoryRoot(),
+                    "stdin": diff_content.encode("utf-8"),
+                },
+                output_parser=parse_format_output,
+            )
+        ]
     )
-    warnings = []
-    for f in affected_files:
+
+
+def CheckGNFormatted(input_api, output_api, chunk_size=50):
+    affected_files = list(
+        input_api.AffectedFiles(
+            include_deletes=False,
+            file_filter=lambda x: x.LocalPath().endswith(
+                (".gn", ".gni", ".typemap")
+            ),
+        )
+    )
+    if not affected_files:
+        return []
+
+    def norm(p):
+        return input_api.os_path.normcase(input_api.os_path.normpath(p))
+
+    affected_files_by_path = {
+        norm(f.AbsoluteLocalPath()): f for f in affected_files
+    }
+
+    def parse_output(returncode, output):
+        # If gn format exited 0, all files in the batch were formatted cleanly.
+        if returncode == 0:
+            return []
+
+        # Parse output for unformatted file paths. Non-path diagnostics (such
+        # as syntax error messages when returncode is 1) are safely ignored
+        # because affected_files_by_path.get(norm_path) returns None.
+        warnings = []
+        for line in output.splitlines():
+            raw_path = line.strip()
+            if not raw_path:
+                continue
+            norm_path = norm(raw_path)
+            f = affected_files_by_path.get(norm_path)
+            if f:
+                warnings.append(
+                    output_api.PresubmitPromptWarning(
+                        f"{f.AbsoluteLocalPath()} requires formatting. Please run:\n  gn format {f.LocalPath()}"
+                    )
+                )
+        # It's just a warning, so ignore other types of failures assuming
+        # they'll be caught elsewhere.
+        return warnings
+
+    commands = []
+    # Chunk file paths to avoid exceeding OS command line limits (e.g. Windows).
+    for i in range(0, len(affected_files), chunk_size):
+        chunk = affected_files[i : i + chunk_size]
         cmd = [
+            input_api.python3_executable,
             input_api.os_path.join(_HERE, "gn.py"),
             "format",
             "--dry-run",
-            f.AbsoluteLocalPath(),
-        ]
-        rc = gn.main(cmd)
-        if rc == 2:
-            warnings.append(
-                output_api.PresubmitPromptWarning(
-                    "%s requires formatting. Please run:\n  gn format %s"
-                    % (f.AbsoluteLocalPath(), f.LocalPath())
-                )
+        ] + [f.AbsoluteLocalPath() for f in chunk]
+
+        commands.append(
+            input_api.Command(
+                name="Check GN formatting",
+                cmd=cmd,
+                kwargs={
+                    "cwd": input_api.change.RepositoryRoot(),
+                    "stderr": input_api.subprocess.STDOUT,
+                },
+                output_parser=parse_output,
             )
-    # It's just a warning, so ignore other types of failures assuming they'll be
-    # caught elsewhere.
-    return warnings
+        )
+
+    # Use input_api.Command so that the check can run concurrently with other
+    # checks when "git cl presubmit --parallel" is used.
+    return input_api.RunTests(commands)
 
 
 def CheckCIPDManifest(input_api, output_api, path=None, content=None):
@@ -2234,7 +2819,7 @@ def CheckCIPDManifest(input_api, output_api, path=None, content=None):
         # quick and dirty parser to extract checked packages.
         packages = [
             l.split()[0]
-            for l in (ll.strip() for ll in content.splitlines())
+            for l in (ll.strip() for ll in content.splitlines())  # noqa: E741
             if " " in l and not l.startswith("$")
         ]
         name = "Check CIPD packages from string: %r" % (packages,)
@@ -2772,46 +3357,125 @@ def _ParseDeps(contents):
 
 
 def CheckVPythonSpec(input_api, output_api, file_filter=None):
-    """Validates any changed .vpython and .vpython3 files with vpython
-    verification tool.
+    """Validates any changed .vpython, .vpython3, vpython.toml, or script files.
 
     Args:
         input_api: Bag of input related interfaces.
         output_api: Bag of output related interfaces.
         file_filter: Custom function that takes a path (relative to client root) and
             returns boolean, which is used to filter files for which to apply the
-            verification to. Defaults to any path ending with .vpython(3), which captures
-            both global .vpython(3) and <script>.vpython(3) files.
+            verification to. Defaults to any path ending with .vpython(3),
+            vpython.toml, or .py files with vpython specs or lockfiles.
 
     Returns:
         A list of input_api.Command objects containing verification commands.
     """
-    file_filter = file_filter or (
-        lambda f: (
-            f.LocalPath().endswith(".vpython")
-            or f.LocalPath().endswith(".vpython3")
-        )
-    )
-    affected_files = input_api.AffectedTestableFiles(file_filter=file_filter)
-    affected_files = map(lambda f: f.AbsoluteLocalPath(), affected_files)
 
+    uv_lock_suffix = ".uv.lock"
+    pep723_pattern = input_api.re.compile(r"^\s*#\s*///\s*(script|vpython)\s*$")
+
+    def default_filter(f):
+        action = (
+            f.Action()
+            if callable(getattr(f, "Action", None))
+            else getattr(f, "Action", None)
+        )
+        path = f.LocalPath()
+        base_name = input_api.os_path.basename(path)
+
+        if path.endswith(uv_lock_suffix):
+            spec_path = path[: -len(uv_lock_suffix)]
+            spec_base = input_api.os_path.basename(spec_path)
+            if (
+                spec_path.endswith((".py", ".pyw"))
+                or spec_base == "vpython.toml"
+            ):
+                if action == "D":
+                    return input_api.os_path.exists(
+                        f.AbsoluteLocalPath()[: -len(uv_lock_suffix)]
+                    )
+                return True
+            return False
+
+        if action == "D":
+            return False
+
+        if (
+            path.endswith((".vpython", ".vpython3"))
+            or base_name == "vpython.toml"
+        ):
+            return True
+
+        if path.endswith((".py", ".pyw")):
+            lock_path = f.AbsoluteLocalPath() + uv_lock_suffix
+            if input_api.os_path.exists(lock_path):
+                return True
+            try:
+                for i, line in enumerate(f.NewContents()):
+                    if i > 500:
+                        break
+                    if pep723_pattern.match(line):
+                        return True
+            except (
+                OSError,
+                UnicodeError,
+                AttributeError,
+                ValueError,
+                TypeError,
+            ):
+                pass
+        return False
+
+    file_filter = file_filter or default_filter
+    affected_files = input_api.AffectedTestableFiles(file_filter=file_filter)
+
+    depot_tools_dir = input_api.os_path.dirname(
+        input_api.os_path.abspath(__file__)
+    )
+    verify_script = input_api.os_path.join(
+        depot_tools_dir, "verify_lockfile.py"
+    )
     commands = []
-    for f in affected_files:
+    seen_specs = set()
+    for affected_file in affected_files:
+        local_path = affected_file.LocalPath()
+        filename = affected_file.AbsoluteLocalPath()
+
+        if local_path.endswith(uv_lock_suffix):
+            local_path = local_path[: -len(uv_lock_suffix)]
+            filename = filename[: -len(uv_lock_suffix)]
+
+        norm_path = input_api.os_path.normcase(
+            input_api.os_path.normpath(local_path)
+        )
+        if norm_path in seen_specs:
+            continue
+        seen_specs.add(norm_path)
+
+        if local_path.endswith((".vpython", ".vpython3")):
+            cmd = [
+                input_api.python3_executable,
+                "-vpython-spec",
+                filename,
+                "-vpython-tool",
+                "verify",
+            ]
+        else:
+            cmd = [
+                input_api.python3_executable,
+                verify_script,
+                filename,
+                filename + ".uv.lock",
+            ]
+
         commands.append(
             input_api.Command(
-                "Verify %s" % f,
-                [
-                    input_api.python3_executable,
-                    "-vpython-spec",
-                    f,
-                    "-vpython-tool",
-                    "verify",
-                ],
+                "Verify %s" % local_path,
+                cmd,
                 {"stderr": input_api.subprocess.STDOUT},
                 output_api.PresubmitError,
             )
         )
-
     return commands
 
 
@@ -3120,7 +3784,7 @@ def CheckJsonParses(input_api, output_api, file_filter=None):
     import json
 
     if file_filter is None:
-        file_filter = lambda x: x.LocalPath().endswith(".json")
+        file_filter = lambda x: x.LocalPath().endswith(".json")  # noqa: E731
     affected_files = input_api.AffectedFiles(
         include_deletes=False, file_filter=file_filter
     )
@@ -3361,67 +4025,47 @@ def CheckValidHostsInDEPSOnUpload(input_api, output_api):
 
 
 def CheckAyeAye(input_api, output_api):
-    """
-    Runs AyeAye analyzers.
-    """
-
-    def strip_ansi_codes(text):
-        ansi_escape = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-        return ansi_escape.sub("", text)
-
-    def strip_severity_prefix(text):
-        for prefix in ["ERROR:", "WARNING:", "INFO:"]:
-            if text.startswith(prefix):
-                return text[len(prefix) :].strip()
-        return text
-
+    """Runs AyeAye analyzers."""
     alint_path = "/google/bin/releases/alint/alint"
-    command = [alint_path, "--", "-t=30s"]
     if not _os.path.exists(alint_path):
         return []
 
-    # Determine the git repository root
-    repo_root = input_api.change.RepositoryRoot()
-    if not repo_root:
-        return [
-            output_api.PresubmitError("Could not determine repository root.")
+    def parse_output(returncode, output):
+        if returncode != 0:
+            return None
+        json_dict = input_api.json.loads(output)
+        results = [output_api.PresubmitError(x) for x in json_dict["errors"]]
+        results += [
+            output_api.PresubmitPromptWarning(x) for x in json_dict["warnings"]
         ]
-
-    try:
-        process = input_api.subprocess.Popen(
-            command,
-            stdout=input_api.subprocess.PIPE,
-            stderr=input_api.subprocess.STDOUT,
-            cwd=repo_root,
-        )
-        stdout, _ = process.communicate()
-        output_str = stdout.decode("utf-8", "ignore")
-
-        if not output_str.strip():
-            return []
-
-        results = []
-        for line in output_str.splitlines():
-            clean_line = strip_ansi_codes(line).strip()
-            if not clean_line:
-                continue
-            if clean_line.startswith("ERROR:"):
-                results.append(
-                    output_api.PresubmitError(strip_severity_prefix(clean_line))
-                )
-            elif clean_line.startswith("WARNING:"):
-                results.append(
-                    output_api.PresubmitPromptWarning(
-                        strip_severity_prefix(clean_line)
-                    )
-                )
+        if "execution_error" in json_dict:
+            err = json_dict["execution_error"]
+            msg = f"AyeAye execution failed (exit code {err['exit_code']})"
+            if err.get("output"):
+                msg += f":\n{err['output']}"
+            results.append(output_api.PresubmitPromptWarning(msg))
         return results
-    except Exception as e:
-        return [
-            output_api.PresubmitError(
-                f"Unexpected error in CheckAyeAye: {type(e).__name__} - {e}"
+
+    cmd = [
+        input_api.python3_executable,
+        _os.path.join(_HERE, "run_alint.py"),
+        alint_path,
+        input_api.change.RepositoryRoot(),
+        "-t=30s",
+    ]
+
+    # Use input_api.Command so that the check can run concurrently with other
+    # checks when "git cl presubmit --parallel" is used.
+    return input_api.RunTests(
+        [
+            input_api.Command(
+                name="AyeAye",
+                cmd=cmd,
+                kwargs={"cwd": input_api.change.RepositoryRoot()},
+                output_parser=parse_output,
             )
         ]
+    )
 
 
 def CheckSkillFiles(input_api, output_api):

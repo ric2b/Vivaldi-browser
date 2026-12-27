@@ -27,7 +27,6 @@ CPP_TYPE_BY_JAVA_TYPE = {
     'java/lang/Throwable': 'jthrowable',
 }
 
-# Replaced with CPP_TYPE_BY_JAVA_TYPE based on --use-std-primitive-types.
 CPP_UNDERLYING_TYPE_BY_JAVA_TYPE = {
     'boolean': 'bool',  # underlying type of jboolean
     'byte': 'int8_t',  # underlying type of jbyte
@@ -74,12 +73,6 @@ _DEFAULT_VALUE_BY_PRIMITIVE_TYPE = {
 }
 
 PRIMITIVES = frozenset(_DEFAULT_VALUE_BY_PRIMITIVE_TYPE)
-
-
-def SetUseJniPrimitiveTypes():
-  """Use jint rather than int32_t."""
-  global CPP_UNDERLYING_TYPE_BY_JAVA_TYPE
-  CPP_UNDERLYING_TYPE_BY_JAVA_TYPE = CPP_TYPE_BY_JAVA_TYPE
 
 
 @dataclasses.dataclass(frozen=True, order=True)
@@ -177,6 +170,9 @@ class JavaClass:
 
   def is_nested(self):
     return '$' in self.name
+
+  def is_safe_pointer(self):
+    return self in SAFE_POINTER_CLASSES
 
   def get_outer_class(self):
     return JavaClass(f'{self.package_with_slashes}/{self.outer_class_name}',
@@ -298,8 +294,35 @@ class JavaType:
     return CPP_UNDERLYING_TYPE_BY_JAVA_TYPE.get(
         self.non_array_full_name_with_slashes, 'jobject')
 
+  def to_boundary_cpp_type(self):
+    if self.is_safe_pointer():
+      return 'jlong'
+    return self.to_cpp()
+
+  def to_backend_cpp_type(self):
+    if not self.is_safe_pointer():
+      if self.converted_type:
+        return self.converted_type
+      return self.to_cpp()
+
+    assert self.generics and len(self.generics) == 1
+    inner_type = self.generics[0]
+    inner_cpp = inner_type.converted_type
+    assert inner_cpp, f'Missing C++ mapping for safe pointer: {inner_type}'
+
+    if self.java_class == JNI_PTR_CLASS:
+      return f'{inner_cpp}*'
+    if self.java_class == JNI_UNIQUE_PTR_CLASS:
+      return f'::jni_zero::JniUniquePtr<{inner_cpp}>'
+    if self.java_class == JNI_RAW_PTR_CLASS:
+      return f'::jni_zero::JniRawPtr<{inner_cpp}>'
+    raise ValueError(f'Unknown safe pointer type: {self.java_class}')
+
   def is_collection(self):
     return not self.is_array() and self.java_class in COLLECTION_CLASSES
+
+  def is_safe_pointer(self):
+    return bool(self.java_class and self.java_class.is_safe_pointer())
 
   def is_void(self):
     return self.primitive_name == 'void'
@@ -382,6 +405,8 @@ class JavaType:
 
   def enable_mirror(self):
     """Whether to use a jobject subclass e.g. JMyClass."""
+    if self.is_safe_pointer():
+      return False
     return (((self.java_class and self.java_class.enable_mirror())
              or self.array_dimensions > 0) and not self.converted_type)
 
@@ -428,8 +453,10 @@ class JavaParam:
   java_type: JavaType
   name: str
 
-  def to_proxy(self):
+  def to_proxy(self, *, unwrap_safe_pointers=False):
     """Converts to types used over JNI boundary."""
+    if unwrap_safe_pointers and self.java_type.is_safe_pointer():
+      return JavaParam(LONG, self.name)
     return JavaParam(self.java_type.to_proxy(), self.name)
 
   def cpp_name(self):
@@ -447,9 +474,10 @@ class JavaParamList(tuple):
   def get_types(self):
     return tuple(p.java_type for p in self)
 
-  def to_proxy(self):
+  def to_proxy(self, *, unwrap_safe_pointers=False):
     """Converts to types used over JNI boundary."""
-    return JavaParamList(p.to_proxy() for p in self)
+    return JavaParamList(
+        p.to_proxy(unwrap_safe_pointers=unwrap_safe_pointers) for p in self)
 
   def to_java_declaration(self, type_resolver=None):
     return ', '.join(
@@ -484,10 +512,11 @@ class JavaSignature:
     sb += [self.return_type.to_descriptor()]
     return ''.join(sb)
 
-  def to_proxy(self):
+  def to_proxy(self, *, unwrap_safe_pointers=False):
     """Converts to types used over JNI boundary."""
     return_type = self.return_type.to_proxy()
-    param_list = self.param_list.to_proxy()
+    param_list = self.param_list.to_proxy(
+        unwrap_safe_pointers=unwrap_safe_pointers)
     return JavaSignature.from_params(return_type, param_list)
 
 
@@ -500,7 +529,9 @@ class TypeResolver:
                parent_resolver=None,
                null_marked=False,
                package_prefix=None,
-               package_prefix_filter=None):
+               package_prefix_filter=None,
+               type_catalog=None,
+               enable_safe_pointers=False):
     self.java_class = java_class
     self.type_params = type_params or EMPTY_TYPE_PARAM_LIST
     self.parent_resolver = parent_resolver
@@ -509,7 +540,15 @@ class TypeResolver:
     self.nested_classes = []
     self.package_prefix = package_prefix
     self.package_prefix_filter = package_prefix_filter
+    self.enable_safe_pointers = (parent_resolver.enable_safe_pointers
+                                 if parent_resolver else enable_safe_pointers)
     self._cache = {}
+    if type_catalog is not None:
+      self.type_catalog = type_catalog
+    elif parent_resolver:
+      self.type_catalog = parent_resolver.type_catalog
+    else:
+      self.type_catalog = {}
 
     assert self.java_class == self._maybe_prefix(
         self.java_class.class_without_prefix)
@@ -652,6 +691,18 @@ STRING_CLASS = JavaClass('java/lang/String')
 LIST_CLASS = JavaClass('java/util/List')
 MAP_CLASS = JavaClass('java/util/Map')
 
+JNI_PTR_CLASS = JavaClass('org/jni_zero/JniPtr')
+JNI_PTR_INNER_CLASS = JavaClass('org/jni_zero/JniPtrInner')
+JNI_ZERO_INTERNAL_CLASS = JavaClass('org/jni_zero/JniZeroInternal')
+JNI_UNIQUE_PTR_CLASS = JavaClass('org/jni_zero/JniUniquePtr')
+JNI_RAW_PTR_CLASS = JavaClass('org/jni_zero/JniRawPtr')
+
+SAFE_POINTER_CLASSES = (
+    JNI_PTR_CLASS,
+    JNI_UNIQUE_PTR_CLASS,
+    JNI_RAW_PTR_CLASS,
+)
+
 # Collection and types that extend it (for use with toArray()).
 # More can be added here if the need arises.
 COLLECTION_CLASSES = (
@@ -659,6 +710,10 @@ COLLECTION_CLASSES = (
     JavaClass('java/util/Collection'),
     JavaClass('java/util/Set'),
 )
+
+# Classes provided by jni_zero.h (and used by
+# header_common.class_accessor_expression()).
+JCLASS_GLOBALS_CLASSES = (CLASS_LOADER_CLASS, OBJECT_CLASS, STRING_CLASS)
 
 OBJECT = OBJECT_CLASS.as_type()
 STRING = STRING_CLASS.as_type()

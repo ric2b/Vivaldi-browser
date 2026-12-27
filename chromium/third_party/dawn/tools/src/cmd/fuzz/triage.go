@@ -82,6 +82,10 @@ type triageConfig struct {
 	filterArg     string
 }
 
+func (tc *triageConfig) fuzzCmdBaseArgs() []string {
+	return []string{fmt.Sprintf("-timeout=%d", tc.timeout), "--verbose"}
+}
+
 // runTriage performs an automated triage of a fuzzer crash.
 // It verifies the reproduction, extracts human-readable IR and WGSL, identifies the failing transformation pass, and
 // generates a detailed Markdown report. Returns an error if a subtask fails unexpectedly.
@@ -135,11 +139,11 @@ func runTriage(t *taskConfig) error {
 // If the initial run doesn't crash and execution in IR mode, it tries again with --fix-identifiers=true.
 // It returns the fuzzer output string, and any error encountered.
 func verifyReproduction(tc *triageConfig) (string, error) {
-	out, err := tc.runCmd(tc.fuzzer, "--verbose", tc.triageFile)
+	out, err := tc.runCmd(tc.fuzzer, append(tc.fuzzCmdBaseArgs(), tc.triageFile)...)
 	if err == nil {
 		if tc.fuzzMode == FuzzModeIr {
 			fmt.Println("initial run did not crash, attempting to fix identifiers...")
-			out, err = tc.runCmd(tc.fuzzer, "--verbose", "--fix-identifiers=true", tc.triageFile)
+			out, err = tc.runCmd(tc.fuzzer, append(tc.fuzzCmdBaseArgs(), "--fix-identifiers=true", tc.triageFile)...)
 			if err == nil {
 				return "", fmt.Errorf("issue did not reproduce even with --fix-identifiers=true")
 			}
@@ -246,7 +250,7 @@ func determineFailingPass(fuzzerOutput string) (string, error) {
 // failing pass with verbose logging and IR dumping enabled. The output is captured and written
 // to a log file. Returns the verbose output, the filter argument used, and any error.
 func runSpecificPassAndLog(tc *triageConfig) error {
-	args := []string{"--verbose", "--dump-ir=true"}
+	args := append(tc.fuzzCmdBaseArgs(), "--dump-ir=true")
 	if tc.failingPass != "" {
 		tc.filterArg = "--filter=" + tc.failingPass
 		args = append(args, tc.filterArg)
@@ -272,6 +276,8 @@ func generateTriageReport(tc *triageConfig) error {
 	stackTrace := ""
 	var transformsRun []string
 	failingTransform := ""
+	var failingTransformConfig []string
+	inConfig := false
 	vLines := strings.Split(string(tc.verboseOut), "\n")
 
 	inDump := false
@@ -279,6 +285,7 @@ func generateTriageReport(tc *triageConfig) error {
 		if strings.HasPrefix(line, "== IR dump before") {
 			irDump = "" // Keep only the last one before crash
 			inDump = true
+			inConfig = false
 
 			transform := strings.TrimPrefix(line, "== IR dump before")
 			transform = strings.TrimSuffix(transform, ":")
@@ -293,11 +300,25 @@ func generateTriageReport(tc *triageConfig) error {
 				continue
 			}
 			irDump += line + "\n"
-		}
-		if strings.HasPrefix(line, "#0 ") || strings.HasPrefix(line, "    #0 ") || strings.Contains(line, "stack trace:") || strings.Contains(line, "internal compiler error:") {
-			if stackTrace == "" {
-				idx := strings.Index(string(tc.verboseOut), line)
-				stackTrace = string(tc.verboseOut)[idx:]
+		} else {
+			if strings.HasPrefix(line, "#0 ") || strings.HasPrefix(line, "    #0 ") || strings.Contains(line, "stack trace:") || strings.Contains(line, "internal compiler error:") {
+				if stackTrace == "" {
+					idx := strings.Index(string(tc.verboseOut), line)
+					stackTrace = string(tc.verboseOut)[idx:]
+				}
+			} else {
+				trimmed := strings.TrimRight(line, " \r")
+				if strings.HasSuffix(trimmed, "Config{") {
+					failingTransformConfig = []string{}
+					inConfig = true
+				}
+				if inConfig {
+					if strings.HasPrefix(line, "====") {
+						inConfig = false
+					} else {
+						failingTransformConfig = append(failingTransformConfig, line)
+					}
+				}
 			}
 		}
 	}
@@ -322,12 +343,19 @@ func generateTriageReport(tc *triageConfig) error {
 		failingTransformDisplay = "Unknown"
 	}
 
+	failingTransformConfigDisplay := "None"
+	if len(failingTransformConfig) > 0 {
+		failingTransformConfigDisplay = "```\n" + strings.Join(failingTransformConfig, "\n") + "\n```"
+	}
+
 	transformsRunDisplay := strings.Join(transformsRun, "\n")
 	if transformsRunDisplay == "" {
 		transformsRunDisplay = "None"
 	}
 
-	reproCmdParts := []string{tc.fuzzer, "--verbose", "--dump-ir=true"}
+	reproCmdParts := []string{tc.fuzzer}
+	reproCmdParts = append(reproCmdParts, tc.fuzzCmdBaseArgs()...)
+	reproCmdParts = append(reproCmdParts, "--dump-ir=true")
 	if tc.filterArg != "" {
 		reproCmdParts = append(reproCmdParts, tc.filterArg)
 	}
@@ -370,6 +398,9 @@ func generateTriageReport(tc *triageConfig) error {
 ## Failing Transform
 `+"`"+`%s`+"`"+`
 
+## Failing Transform Config
+%s
+
 ## IR Dump before failure
 %s
 %s
@@ -389,6 +420,7 @@ func generateTriageReport(tc *triageConfig) error {
 		failingPassDisplay,
 		transformsRunDisplay,
 		failingTransformDisplay,
+		failingTransformConfigDisplay,
 		irDumpStatus,
 		irDumpDisplay,
 		stackTraceDisplay)
@@ -401,6 +433,10 @@ func generateTriageReport(tc *triageConfig) error {
 		return fmt.Errorf("failed to write report file: %w", err)
 	}
 
-	fmt.Printf("\nTriage complete.\nRepro: %s\nReport: %s\n", tc.reproFile, tc.reportFile)
+	if tc.temporaryOut {
+		fmt.Printf("\nTriage complete.\nWARNING: Repro file and logs were saved to a temporary directory and will not be retained. Provide -out to keep them.\n")
+	} else {
+		fmt.Printf("\nTriage complete.\nRepro: %s\nReport: %s\n", tc.reproFile, tc.reportFile)
+	}
 	return nil
 }

@@ -47,6 +47,9 @@ std::optional<TabProbe> ResolveTab(content::WebContents* contents);
 std::optional<TabProbe> ResolveTabByExtId(const std::string& ext_id,
                                           bool* is_group = nullptr);
 
+// Returns the last tab before the panels.
+std::optional<TabProbe> GetLastInTabStrip(TabStripModel* tab_strip);
+
 // Find the last tab in the group where the probe is one of its tabs.
 TabProbe GetLastInGroup(TabProbe probe, bool reverse = false);
 
@@ -60,7 +63,8 @@ TabProbe GetLastInWorkspaceIgnorePin(TabProbe probe, bool reverse = false);
 
 // Find the last tab in the workspace where the probe is one of tabs.
 std::optional<TabProbe> GetLastInWorkspace(TabStripModel* tab_strip,
-                                           std::optional<double> workspace_id);
+                                           std::optional<double> workspace_id,
+                                           bool reverse = false);
 
 // Resolves multiple tab_ids - VERY IMPORTANT, It ensures result tabs to be
 // sorted by the tuple [tabstrip, tab_index] and unique.
@@ -72,6 +76,9 @@ std::vector<TabProbe> ResolveTabs(
 
 // Like ResolveTab, but O(1).
 std::optional<TabProbe> TabLookup(int index, TabStripModel* tab_strip);
+
+// Like TabLookup, but does not see the panels.
+std::optional<TabProbe> TabLookupNoPanels(int index, TabStripModel* tab_strip);
 
 std::optional<std::string> GetExtIdAt(TabStripModel* tab_strip, int index);
 std::optional<std::string> GetParentExtIdAt(TabStripModel* tab_strip,

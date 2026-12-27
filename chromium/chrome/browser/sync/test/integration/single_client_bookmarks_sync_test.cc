@@ -189,8 +189,10 @@ class SingleClientParameterizedBookmarksSyncTestBase
  public:
   SingleClientParameterizedBookmarksSyncTestBase() : SyncTest(SINGLE_CLIENT) {
     if (GetSetupSyncMode() == SetupSyncMode::kSyncTransportOnly) {
-      feature_overrides_.InitAndEnableFeature(
-          syncer::kReplaceSyncPromosWithSignInPromos);
+      feature_overrides_.InitWithFeatures(
+          {syncer::kReplaceSyncPromosWithSignInPromos,
+           switches::kSyncEnableBookmarksInTransportMode},
+          {});
     } else {
       // Skip sync-to-signin migration for sync-the-feature tests. This is to
       // avoid the sync state changing between the PRE_ tests.
@@ -1372,13 +1374,11 @@ IN_PROC_BROWSER_TEST_P(SingleClientBookmarksSyncTest,
                        PRE_PersistProgressMarkerOnRestart) {
   const std::u16string title = u"Title1";
   fake_server::EntityBuilderFactory entity_builder_factory;
-  fake_server::BookmarkEntityBuilder bookmark_builder =
-      entity_builder_factory.NewBookmarkEntityBuilder(
-          title, base::Uuid::ParseLowercase(kBookmarkGuid));
-  bookmark_builder.SetId(
-      syncer::LoopbackServerEntity::CreateId(syncer::BOOKMARKS, kBookmarkGuid,
-                                             /*migration_version=*/0));
-  fake_server_->InjectEntity(bookmark_builder.BuildFolder());
+  fake_server_->InjectEntity(
+      entity_builder_factory
+          .NewBookmarkEntityBuilder(title,
+                                    base::Uuid::ParseLowercase(kBookmarkGuid))
+          .BuildFolder());
 
   base::HistogramTester histogram_tester;
   ASSERT_TRUE(SetupSync());
@@ -1395,13 +1395,11 @@ IN_PROC_BROWSER_TEST_P(SingleClientBookmarksSyncTest,
                        PersistProgressMarkerOnRestart) {
   const std::u16string title = u"Title1";
   fake_server::EntityBuilderFactory entity_builder_factory;
-  fake_server::BookmarkEntityBuilder bookmark_builder =
-      entity_builder_factory.NewBookmarkEntityBuilder(
-          title, base::Uuid::ParseLowercase(kBookmarkGuid));
-  bookmark_builder.SetId(
-      syncer::LoopbackServerEntity::CreateId(syncer::BOOKMARKS, kBookmarkGuid,
-                                             /*migration_version=*/0));
-  fake_server_->InjectEntity(bookmark_builder.BuildFolder());
+  fake_server_->InjectEntity(
+      entity_builder_factory
+          .NewBookmarkEntityBuilder(title,
+                                    base::Uuid::ParseLowercase(kBookmarkGuid))
+          .BuildFolder());
 
   base::HistogramTester histogram_tester;
   ASSERT_TRUE(SetupClients());

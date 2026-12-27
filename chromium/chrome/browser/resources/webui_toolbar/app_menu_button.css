@@ -9,11 +9,40 @@
  * #css_wrapper_metadata_end */
 
 :host {
-  display: inline-block;
+  /* Use flex layout to avoid default inline-block baseline alignment issues. */
+  display: flex;
   flex-shrink: 0;
+  margin-inline-end: var(--toolbar-interior-margin-end, 6px);
+}
+
+/* In maximized/fullscreen windows, we want to stretch the #buttonWrapper
+ * click target to the screen edge (Fitts' law) while keeping the inner button
+ * at its exact visual position. The 6px fallback in
+ * var(--toolbar-interior-margin-end, 6px) corresponds to the default
+ * non-touch GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN).right() in
+ * layout_constants.cc. */
+:host([window-is-maximized-or-fullscreen]) {
+  margin-inline-end: 0;
+  --toolbar-chip-trailing-margin: var(--toolbar-interior-margin-end, 6px);
+}
+
+/* In native Views, ToolbarView::UpdateRefreshMarginsWithContextualTasks increases
+ * the margins when the app menu button is expanded with a label.
+ * The leading margin expands the inter-button gap from 2px to 5px.
+ * The trailing interior margin increases by +1px (from 6px to 7px). */
+:host([has-label]) {
+  margin-inline-start: calc(var(--toolbar-button-refresh-expanded-margin) -
+                            var(--toolbar-icon-default-margin));
+  margin-inline-end: calc(var(--toolbar-interior-margin-end) + 1px);
+}
+
+:host([window-is-maximized-or-fullscreen][has-label]) {
+  margin-inline-end: 0;
+  --toolbar-chip-trailing-margin: calc(var(--toolbar-interior-margin-end) + 1px);
 }
 
 toolbar-chip-button {
+  --toolbar-chip-icon-size: var(--toolbar-button-icon-size);
   --toolbar-chip-icon-label-gap: var(--app-menu-button-image-label-padding);
   --toolbar-chip-padding-start: var(--app-menu-chip-padding-left);
   --toolbar-chip-padding-end: var(--app-menu-chip-padding-right);
@@ -40,5 +69,11 @@ toolbar-chip-button.has-severity {
 toolbar-chip-button[has-label] {
   --toolbar-chip-ink-drop-hover-color: var(--color-app-menu-chip-ink-drop-hover);
   --toolbar-chip-ink-drop-ripple-color: var(--color-app-menu-chip-ink-drop-ripple);
+}
+
+/* Suppress the pressed ripple during Glow Up to avoid visual conflict with
+ * the animated icon. */
+:host([glow-up-active]) toolbar-chip-button {
+  --toolbar-chip-ink-drop-ripple-color: transparent;
 }
 

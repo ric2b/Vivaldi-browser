@@ -20,13 +20,15 @@ import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewGroup.LayoutParams;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
 import android.widget.TextView;
 
 import androidx.appcompat.content.res.AppCompatResources;
-import androidx.test.filters.SmallTest;
 
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -35,7 +37,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.ui.R;
@@ -43,7 +44,6 @@ import org.chromium.ui.modelutil.PropertyModel;
 
 /** Tests for {@link ListMenuItemViewBinder}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ListMenuItemViewBinderUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -55,6 +55,7 @@ public class ListMenuItemViewBinderUnitTest {
     @Mock private ImageView mSubmenuArrow;
     @Mock private TextView mSubtitleView;
     @Mock private LayoutParams mLayoutParams;
+    @Mock private View.OnGenericMotionListener mOnGenericMotionListener;
 
     private Context mContext;
 
@@ -94,7 +95,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetTitle() {
         String title = "Test Title";
         PropertyModel propertyModel =
@@ -106,7 +106,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetSubtitle() {
         String subtitle = "Test Subtitle";
         PropertyModel propertyModel =
@@ -126,7 +125,56 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
+    public void testSubtitleTextAppearance() {
+        int customStyleId = 123;
+        PropertyModel propertyModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.SUBTITLE_TEXT_APPEARANCE_ID, customStyleId)
+                        .build();
+        ListMenuItemViewBinder.binder(
+                propertyModel, mListItemView, ListMenuItemProperties.SUBTITLE_TEXT_APPEARANCE_ID);
+        verify(mSubtitleView).setTextAppearance(customStyleId);
+
+        // Verify resetting when Resources.ID_NULL.
+        PropertyModel resetModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.SUBTITLE_TEXT_APPEARANCE_ID, Resources.ID_NULL)
+                        .build();
+        ListMenuItemViewBinder.binder(
+                resetModel, mListItemView, ListMenuItemProperties.SUBTITLE_TEXT_APPEARANCE_ID);
+        verify(mSubtitleView).setTextAppearance(R.style.TextAppearance_ListMenuItem_Subtitle);
+    }
+
+    @Test
+    public void testVerticalPadding() {
+        int verticalPadding = 24;
+        int paddingStart = 16;
+        int paddingEnd = 16;
+        when(mListItemView.getPaddingStart()).thenReturn(paddingStart);
+        when(mListItemView.getPaddingEnd()).thenReturn(paddingEnd);
+
+        PropertyModel propertyModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.VERTICAL_PADDING, verticalPadding)
+                        .build();
+        ListMenuItemViewBinder.binder(
+                propertyModel, mListItemView, ListMenuItemProperties.VERTICAL_PADDING);
+
+        verify(mListItemView)
+                .setPaddingRelative(paddingStart, verticalPadding, paddingEnd, verticalPadding);
+
+        // Verify resetting when vertical padding is 0.
+        PropertyModel resetModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.VERTICAL_PADDING, 0)
+                        .build();
+        ListMenuItemViewBinder.binder(
+                resetModel, mListItemView, ListMenuItemProperties.VERTICAL_PADDING);
+
+        verify(mListItemView).setPaddingRelative(paddingStart, 0, paddingEnd, 0);
+    }
+
+    @Test
     public void testStartIconBitmap() {
         Bitmap bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888);
         PropertyModel propertyModel =
@@ -147,7 +195,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testStartIconBitmapWithKeepSpacing() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -163,7 +210,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testEnabledState() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -184,7 +230,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIconTint() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -208,7 +253,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIconTint_shouldNotTintEndIcon() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -227,7 +271,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testShouldTintEndIconProperty() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -241,7 +284,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testShouldTintEndIconProperty_recyclesToTrue() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -266,7 +308,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testStartIconId() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -280,7 +321,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testEndIconId() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -294,7 +334,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSubmenuHeaderIconTint() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuSubmenuItemProperties.ALL_KEYS)
@@ -320,7 +359,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testStartIconWidth() {
         int width = 12;
         PropertyModel propertyModel =
@@ -337,7 +375,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testBothIcons() {
         PropertyModel propertyModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
@@ -362,7 +399,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testStartIconBitmapDoesNotOverrideDrawable() {
         Drawable drawable =
                 AppCompatResources.getDrawable(mContext, R.drawable.ic_delete_fill_24dp);
@@ -390,7 +426,6 @@ public class ListMenuItemViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testStartIconDrawableDoesNotOverrideBitmap() {
         Bitmap bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888);
         PropertyModel propertyModel =
@@ -414,5 +449,100 @@ public class ListMenuItemViewBinderUnitTest {
         verify(mStartIcon, never()).setImageDrawable(null);
         verify(mStartIcon, never()).setVisibility(View.INVISIBLE);
         verify(mStartIcon, never()).setVisibility(View.GONE);
+    }
+
+    @Test
+    public void testGenericMotionListener() {
+        PropertyModel propertyModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(
+                                ListMenuItemProperties.GENERIC_MOTION_LISTENER,
+                                mOnGenericMotionListener)
+                        .build();
+        ListMenuItemViewBinder.binder(
+                propertyModel, mListItemView, ListMenuItemProperties.GENERIC_MOTION_LISTENER);
+        verify(mListItemView).setOnGenericMotionListener(mOnGenericMotionListener);
+    }
+
+    @Test
+    public void testCheckableAndChecked_CheckedTrue() {
+        PropertyModel propertyModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.CHECKABLE, true)
+                        .with(ListMenuItemProperties.CHECKED, true)
+                        .with(ListMenuItemProperties.POSITION, 1)
+                        .build();
+
+        View view =
+                new TextView(mContext) {
+                    @Override
+                    public void setAccessibilityDelegate(AccessibilityDelegate delegate) {
+                        super.setAccessibilityDelegate(delegate);
+                        AccessibilityNodeInfo nodeInfo = AccessibilityNodeInfo.obtain();
+                        delegate.onInitializeAccessibilityNodeInfo(this, nodeInfo);
+                        Assert.assertEquals(RadioButton.class.getName(), nodeInfo.getClassName());
+                        Assert.assertTrue(nodeInfo.isCheckable());
+                        Assert.assertTrue(nodeInfo.isChecked());
+                        Assert.assertNotNull(nodeInfo.getCollectionItemInfo());
+                        Assert.assertEquals(1, nodeInfo.getCollectionItemInfo().getRowIndex());
+                        Assert.assertEquals(0, nodeInfo.getCollectionItemInfo().getColumnIndex());
+                    }
+                };
+
+        ListMenuItemViewBinder.binder(propertyModel, view, ListMenuItemProperties.CHECKABLE);
+    }
+
+    @Test
+    public void testCheckableAndChecked_CheckedFalse() {
+        PropertyModel propertyModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.CHECKABLE, true)
+                        .with(ListMenuItemProperties.CHECKED, false)
+                        .with(ListMenuItemProperties.POSITION, 2)
+                        .build();
+
+        View view =
+                new TextView(mContext) {
+                    @Override
+                    public void setAccessibilityDelegate(AccessibilityDelegate delegate) {
+                        super.setAccessibilityDelegate(delegate);
+                        AccessibilityNodeInfo nodeInfo = AccessibilityNodeInfo.obtain();
+                        delegate.onInitializeAccessibilityNodeInfo(this, nodeInfo);
+                        Assert.assertEquals(RadioButton.class.getName(), nodeInfo.getClassName());
+                        Assert.assertTrue(nodeInfo.isCheckable());
+                        Assert.assertFalse(nodeInfo.isChecked());
+                        Assert.assertNotNull(nodeInfo.getCollectionItemInfo());
+                        Assert.assertEquals(2, nodeInfo.getCollectionItemInfo().getRowIndex());
+                        Assert.assertEquals(0, nodeInfo.getCollectionItemInfo().getColumnIndex());
+                    }
+                };
+
+        ListMenuItemViewBinder.binder(propertyModel, view, ListMenuItemProperties.CHECKABLE);
+    }
+
+    @Test
+    public void testCheckableAndChecked_NotCheckedProperty() {
+        PropertyModel propertyModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.CHECKABLE, true)
+                        .build();
+
+        View view =
+                new TextView(mContext) {
+                    @Override
+                    public void setAccessibilityDelegate(AccessibilityDelegate delegate) {
+                        super.setAccessibilityDelegate(delegate);
+                        AccessibilityNodeInfo nodeInfo = AccessibilityNodeInfo.obtain();
+                        delegate.onInitializeAccessibilityNodeInfo(this, nodeInfo);
+                        Assert.assertEquals(RadioButton.class.getName(), nodeInfo.getClassName());
+                        Assert.assertTrue(nodeInfo.isCheckable());
+                        Assert.assertFalse(nodeInfo.isChecked());
+                        Assert.assertNotNull(nodeInfo.getCollectionItemInfo());
+                        Assert.assertEquals(0, nodeInfo.getCollectionItemInfo().getRowIndex());
+                        Assert.assertEquals(0, nodeInfo.getCollectionItemInfo().getColumnIndex());
+                    }
+                };
+
+        ListMenuItemViewBinder.binder(propertyModel, view, ListMenuItemProperties.CHECKABLE);
     }
 }

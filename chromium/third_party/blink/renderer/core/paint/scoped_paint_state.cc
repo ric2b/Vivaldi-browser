@@ -101,6 +101,8 @@ void ScopedPaintState::AdjustForPaintProperties(const LayoutObject& object) {
     new_chunk_properties.SetTransform(*transform);
     needs_new_chunk_properties = true;
   }
+  DCHECK(!properties->ElementCanvasTransform());
+  DCHECK(!properties->ElementCanvasClip());
   DCHECK(!properties->Translate());
   DCHECK(!properties->Rotate());
   DCHECK(!properties->Scale());
@@ -109,6 +111,11 @@ void ScopedPaintState::AdjustForPaintProperties(const LayoutObject& object) {
     // Similar to the above.
     DCHECK(!effect->HasRealEffects());
     new_chunk_properties.SetEffect(*effect);
+    needs_new_chunk_properties = true;
+  }
+
+  if (const auto* line_clamp_float_clip = properties->LineClampFloatClip()) {
+    new_chunk_properties.SetClip(*line_clamp_float_clip);
     needs_new_chunk_properties = true;
   }
 

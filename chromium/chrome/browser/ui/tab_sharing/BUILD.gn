@@ -24,6 +24,7 @@ if (!is_android) {
     deps = [
       ":tab_sharing",
       "//chrome/app:generated_resources",
+      "//chrome/browser/ui:bubble_anchor_util",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/page_info",
       "//chrome/browser/ui/views:screen_sharing_util",
@@ -52,7 +53,6 @@ if (!is_android) {
     ]
     public_deps = [
       ":tab_sharing",
-      "//chrome/browser/ui",
       "//chrome/browser/ui/views",
       "//chrome/browser/ui/views:screen_sharing_util",
       "//testing/gmock",
@@ -68,6 +68,7 @@ if (!is_android) {
       "//chrome/browser/ui/tab_sharing:test_support",
       "//chrome/browser/ui/views:layout_provider",
       "//chrome/test:test_support",
+      "//chrome/test/base:chrome_render_view_host_test_harness",
       "//components/infobars/content",
       "//components/url_formatter",
       "//components/vector_icons",

@@ -20,7 +20,7 @@ use crate::encoder::ScalingMode;
 use crate::image::Image;
 use crate::image::YuvRange;
 use crate::internal_utils::*;
-use crate::parser::obu::Av2SequenceHeader;
+use crate::parser::mp4box::Av2CodecConfiguration;
 #[cfg(test)]
 use crate::reformat::rgb::Format;
 use crate::utils::pixels::Pixels;
@@ -29,7 +29,6 @@ use crate::*;
 
 use avm_sys::bindings::*;
 
-use std::cmp;
 use std::ffi::CStr;
 use std::ffi::CString;
 use std::mem::MaybeUninit;
@@ -37,20 +36,23 @@ use std::slice;
 
 // OBU types
 pub(crate) const AV2_OBU_SEQUENCE_HEADER: u8 = OBU_TYPE_OBU_SEQUENCE_HEADER;
+pub(crate) const AV2_OBU_TEMPORAL_DELIMITER: u8 = OBU_TYPE_OBU_TEMPORAL_DELIMITER;
+pub(crate) const AV2_OBU_CLOSED_LOOP_KEY: u8 = OBU_TYPE_OBU_CLOSED_LOOP_KEY;
+pub(crate) const AV2_OBU_OPEN_LOOP_KEY: u8 = OBU_TYPE_OBU_OPEN_LOOP_KEY;
+pub(crate) const AV2_OBU_LEADING_TILE_GROUP: u8 = OBU_TYPE_OBU_LEADING_TILE_GROUP;
+pub(crate) const AV2_OBU_REGULAR_TILE_GROUP: u8 = OBU_TYPE_OBU_REGULAR_TILE_GROUP;
+pub(crate) const AV2_OBU_SWITCH: u8 = OBU_TYPE_OBU_SWITCH;
+pub(crate) const AV2_OBU_LEADING_TIP: u8 = OBU_TYPE_OBU_LEADING_TIP;
+pub(crate) const AV2_OBU_REGULAR_TIP: u8 = OBU_TYPE_OBU_REGULAR_TIP;
+pub(crate) const AV2_OBU_LAYER_CONFIGURATION_RECORD: u8 = OBU_TYPE_OBU_LAYER_CONFIGURATION_RECORD;
+pub(crate) const AV2_OBU_BRIDGE_FRAME: u8 = OBU_TYPE_OBU_BRIDGE_FRAME;
 pub(crate) const AV2_OBU_CONTENT_INTERPRETATION: u8 = OBU_TYPE_OBU_CONTENT_INTERPRETATION;
+pub(crate) const AV2_OBU_PADDING: u8 = OBU_TYPE_OBU_PADDING;
 
 // Chroma sample position
 pub(crate) const AV2_CSP_LEFT: u32 = avm_chroma_sample_position_AVM_CSP_LEFT;
 pub(crate) const AV2_CSP_CENTER: u32 = avm_chroma_sample_position_AVM_CSP_CENTER;
 pub(crate) const AV2_CSP_TOPLEFT: u32 = avm_chroma_sample_position_AVM_CSP_TOPLEFT;
-
-// Color description
-pub(crate) const AV2_IDC_EXPLICIT: u32 = avm_color_description_AVM_COLOR_DESC_IDC_EXPLICIT;
-pub(crate) const AV2_BT709SDR: u32 = avm_color_description_AVM_COLOR_DESC_IDC_BT709SDR;
-pub(crate) const AV2_BT2100PQ: u32 = avm_color_description_AVM_COLOR_DESC_IDC_BT2100PQ;
-pub(crate) const AV2_BT2100HLG: u32 = avm_color_description_AVM_COLOR_DESC_IDC_BT2100HLG;
-pub(crate) const AV2_SRGB: u32 = avm_color_description_AVM_COLOR_DESC_IDC_SRGB;
-pub(crate) const AV2_SRGBSYCC: u32 = avm_color_description_AVM_COLOR_DESC_IDC_SYCC;
 
 #[derive(Default)]
 pub struct Avm {
@@ -83,17 +85,79 @@ fn avm_format(image: &Image, category: Category) -> AvifResult<avm_img_fmt_t> {
     Ok(if image.depth > 8 { format | AVM_IMG_FMT_HIGHBITDEPTH } else { format })
 }
 
-fn avm_seq_profile(image: &Image, category: Category) -> AvifResult<u32> {
-    // Based on AV2 spec Section A.3 Profiles.
-    if category == Category::Alpha {
-        return Ok(1); // Main_420_10_IP1
+struct Av2Profile {
+    seq_profile: u32,
+    depths: &'static [u8],
+    formats: &'static [PixelFormat],
+}
+
+fn av2_profile(image: &Image, category: Category) -> AvifResult<&Av2Profile> {
+    // Based on AV2 spec Table A.1: AV2 profile definitions.
+    // https://av2.aomedia.org/v1.0.0/index.html#table-profile-values
+
+    // In increasing seq_profile order.
+    let profiles = &[
+        // Main_420_10_IP0 is the same as Main_420_10_IP1 except for the interoperability point.
+        // An interoperability point specifies the number of extended and embedded layers a decoder
+        // is capable of decoding simultaneously. Only keep Main_420_10_IP1 as IP1 should be
+        // widespread enough; there is no need to get down to IP0.
+
+        // Main_420_10_IP2 is the same as Main_420_10_IP1 except for the interoperability point.
+        // Only keep Main_420_10_IP1 as there is no need for more than 2 mlayers in CrabbyAvif.
+
+        // Main_420_10_IP1
+        Av2Profile {
+            seq_profile: 1,
+            depths: &[8, 10], // bit_depth_idc 1 or 0
+            formats: &[PixelFormat::Yuv400, PixelFormat::Yuv420],
+        },
+        // Main_422_10_IP1
+        Av2Profile {
+            seq_profile: 3,
+            depths: &[8, 10], // bit_depth_idc 1 or 0
+            formats: &[
+                PixelFormat::Yuv400,
+                PixelFormat::Yuv420,
+                PixelFormat::Yuv422,
+            ],
+        },
+        // Main_444_10_IP1
+        Av2Profile {
+            seq_profile: 4,
+            depths: &[8, 10], // bit_depth_idc 1 or 0
+            formats: &[
+                PixelFormat::Yuv400,
+                PixelFormat::Yuv420,
+                PixelFormat::Yuv422,
+                PixelFormat::Yuv444,
+            ],
+        },
+        // Main_444C_12_IP2
+        // Added in https://github.com/AOMediaCodec/avm/pull/5112. Not part of AV2 v1.0.0.
+        Av2Profile {
+            seq_profile: 5,       // Main_444C_12_IP2
+            depths: &[8, 10, 12], // bit_depth_idc 1, 0, or 2
+            formats: &[
+                PixelFormat::Yuv400,
+                PixelFormat::Yuv420,
+                PixelFormat::Yuv422,
+                PixelFormat::Yuv444,
+            ],
+        },
+    ];
+    let yuv_format = match category {
+        Category::Color => image.yuv_format,
+        Category::Alpha => PixelFormat::Yuv400,
+        // TODO(b/437292541): Support AVM gainmaps.
+        Category::Gainmap => return AvifError::not_implemented(),
+    };
+    // Return the smallest compatible seq_profile to maximize interoperability.
+    for profile in profiles {
+        if profile.depths.contains(&image.depth) && profile.formats.contains(&yuv_format) {
+            return Ok(profile);
+        }
     }
-    match image.yuv_format {
-        PixelFormat::Yuv420 | PixelFormat::Yuv400 => Ok(1), // Main_420_10_IP1
-        PixelFormat::Yuv422 => Ok(3),                       // Main_422_10_IP1
-        PixelFormat::Yuv444 => Ok(4),                       // Main_444_10_IP1
-        _ => AvifError::invalid_argument(),
-    }
+    AvifError::invalid_argument()
 }
 
 fn avm_scaling_mode(scaling_mode: &ScalingMode) -> AvifResult<avm_scaling_mode_t> {
@@ -120,27 +184,51 @@ fn avm_scaling_mode(scaling_mode: &ScalingMode) -> AvifResult<avm_scaling_mode_t
     })
 }
 
-// Returns true if the packet was added. Returns false if the packet was skipped.
-fn add_avm_pkt_to_output_samples(
-    pkt: &avm_codec_cx_pkt,
+fn avm_quality_to_quantizer(quality: i32) -> i32 {
+    ((100 - quality) * 63 + 50) / 100
+}
+
+fn avm_min_max_quantizers(quantizer: i32) -> (i32, i32) {
+    if quantizer == 0 {
+        (0, 0)
+    } else {
+        ((quantizer - 4).max(0), (quantizer + 4).min(63))
+    }
+}
+
+// Adds frame packets to output_samples. Returns true if at least one sample was added.
+fn add_avm_pkts_to_output_samples(
+    ctx: &mut avm_codec_ctx_t,
     output_samples: &mut Vec<Sample>,
 ) -> AvifResult<bool> {
-    if pkt.kind != avm_codec_cx_pkt_kind_AVM_CODEC_CX_FRAME_PKT {
-        return Ok(false);
+    let mut got_frame = false;
+    let mut iter: avm_codec_iter_t = std::ptr::null_mut();
+    loop {
+        // # Safety: Calling a C function with valid parameters.
+        let pkt = unsafe { avm_codec_get_cx_data(ctx as *mut _, &mut iter as *mut _) };
+        if pkt.is_null() {
+            break;
+        }
+        // # Safety: pkt is guaranteed to be not null (checked) and valid (libavm API contract).
+        let pkt = unsafe { *pkt };
+        if pkt.kind != avm_codec_cx_pkt_kind_AVM_CODEC_CX_FRAME_PKT {
+            continue;
+        }
+        // # Safety: pkt.data is a union. pkt.kind == AVM_CODEC_CX_FRAME_PKT guarantees
+        // that pkt.data.frame is the active field of the union (per libavm API contract).
+        // So this access is safe.
+        let frame = unsafe { &pkt.data.frame };
+        // # Safety: buf and sz are guaranteed to be valid as per libavm API contract. So
+        // it is safe to construct a slice from it.
+        let encoded_data = unsafe { std::slice::from_raw_parts(frame.buf as *const u8, frame.sz) };
+        // TODO(b/437292541): Make sure the sync definition below matches
+        //                    https://aomediacodec.github.io/av2-isobmff/main#sync-sample
+        let sync = (frame.flags & AVM_FRAME_IS_KEY) != 0;
+        let sample_data_range = Av2CodecConfiguration::get_sample_obus_range(encoded_data)?;
+        output_samples.try_push(Sample::create_from(encoded_data, sample_data_range, sync)?)?;
+        got_frame = true;
     }
-    // # Safety: buf and sz are guaranteed to be valid as per libavm API contract. So
-    // it is safe to construct a slice from it.
-    let encoded_data =
-        unsafe { std::slice::from_raw_parts(pkt.data.frame.buf as *const u8, pkt.data.frame.sz) };
-    // # Safety: pkt.data is a union. pkt.kind == AVM_CODEC_CX_FRAME_PKT guarantees
-    // that pkt.data.frame is the active field of the union (per libavm API contract).
-    // So this access is safe.
-    let sync = (unsafe { pkt.data.frame.flags } & AVM_FRAME_IS_KEY) != 0;
-    output_samples
-        .try_reserve(1)
-        .map_err(AvifError::map_out_of_memory)?;
-    output_samples.push(Sample::create_from(encoded_data, sync)?);
-    Ok(true)
+    Ok(got_frame)
 }
 
 impl Encoder for Avm {
@@ -151,6 +239,9 @@ impl Encoder for Avm {
         config: &EncoderConfig,
         output_samples: &mut Vec<Sample>,
     ) -> AvifResult<()> {
+        let quality = config.quality.clamp(0.0, 100.0) as i32;
+        let quantizer = avm_quality_to_quantizer(quality);
+
         if self.context.is_none() {
             // # Safety: Calling a C function.
             let encoder_iface = unsafe { avm_codec_av2_cx() };
@@ -168,7 +259,7 @@ impl Encoder for Avm {
             // # Safety: cfg_uninit was initialized in the C function call above.
             let mut avm_config = unsafe { cfg_uninit.assume_init() };
             avm_config.rc_end_usage = avm_rc_mode_AVM_Q;
-            avm_config.g_profile = avm_seq_profile(image, category)?;
+            avm_config.g_profile = av2_profile(image, category)?.seq_profile;
             avm_config.g_bit_depth = image.depth.into();
             avm_config.g_input_bit_depth = image.depth.into();
             avm_config.g_w = image.width;
@@ -188,7 +279,7 @@ impl Encoder for Avm {
                 avm_config.g_limit = config.extra_layer_count + 1;
             }
             if config.threads > 1 {
-                avm_config.g_threads = cmp::min(config.threads, 64);
+                avm_config.g_threads = config.threads.min(64);
             }
 
             avm_config.monochrome =
@@ -208,9 +299,9 @@ impl Encoder for Avm {
                 || avm_config.rc_end_usage == avm_rc_mode_AVM_CBR
             {
                 // cq-level is unused in these modes, so set the min and max quantizer instead.
-                let (min, max) = config.min_max_quantizers();
-                avm_config.rc_min_quantizer = min as i32;
-                avm_config.rc_max_quantizer = max as i32;
+                let (min, max) = avm_min_max_quantizers(quantizer);
+                avm_config.rc_min_quantizer = min;
+                avm_config.rc_max_quantizer = max;
             }
 
             let mut encoder_uninit: MaybeUninit<avm_codec_ctx_t> = MaybeUninit::uninit();
@@ -234,9 +325,9 @@ impl Encoder for Avm {
             if avm_config.rc_end_usage == avm_rc_mode_AVM_CQ
                 || avm_config.rc_end_usage == avm_rc_mode_AVM_Q
             {
-                self.codec_control(avme_enc_control_id_AVME_SET_QP, config.quantizer())?;
+                self.codec_control(avme_enc_control_id_AVME_SET_QP, quantizer)?;
             }
-            if config.quantizer() == 0 {
+            if quantizer == 0 {
                 self.codec_control(avme_enc_control_id_AV2E_SET_LOSSLESS, 1)?;
             }
             if config.tile_rows_log2 != 0 {
@@ -258,7 +349,7 @@ impl Encoder for Avm {
                 )?;
             }
             if let Some(speed) = config.speed {
-                self.codec_control(avme_enc_control_id_AVME_SET_CPUUSED, cmp::min(speed, 9))?;
+                self.codec_control(avme_enc_control_id_AVME_SET_CPUUSED, speed.min(9))?;
             }
             match category {
                 Category::Alpha => {
@@ -295,7 +386,7 @@ impl Encoder for Avm {
                 }
             }
 
-            let codec_specific_options = config.codec_specific_options(category);
+            let codec_specific_options = config.codec_specific_options(category)?;
             for (key, value) in &codec_specific_options {
                 if key == "end-usage" {
                     // This key is already processed before initialization of the encoder.
@@ -333,13 +424,13 @@ impl Encoder for Avm {
                 // Dimension changes are forbidden.
                 return AvifError::invalid_argument();
             }
-            if self.encoder_config.unwrap_ref().quantizer() != config.quantizer() {
+            if self.encoder_config.unwrap_ref().quality != config.quality {
                 if avm_config.rc_end_usage == avm_rc_mode_AVM_VBR
                     || avm_config.rc_end_usage == avm_rc_mode_AVM_CBR
                 {
-                    let (min, max) = config.min_max_quantizers();
-                    avm_config.rc_min_quantizer = min as i32;
-                    avm_config.rc_max_quantizer = max as i32;
+                    let (min, max) = avm_min_max_quantizers(quantizer);
+                    avm_config.rc_min_quantizer = min;
+                    avm_config.rc_max_quantizer = max;
                     // # Safety: Calling a C function with valid parameters.
                     let err = unsafe {
                         avm_codec_enc_config_set(
@@ -355,11 +446,11 @@ impl Encoder for Avm {
                 } else if avm_config.rc_end_usage == avm_rc_mode_AVM_CQ
                     || avm_config.rc_end_usage == avm_rc_mode_AVM_Q
                 {
-                    self.codec_control(avme_enc_control_id_AVME_SET_QP, config.quantizer())?;
+                    self.codec_control(avme_enc_control_id_AVME_SET_QP, quantizer)?;
                 }
                 self.codec_control(
                     avme_enc_control_id_AV2E_SET_LOSSLESS,
-                    if config.quantizer() == 0 { 1 } else { 0 },
+                    if quantizer == 0 { 1 } else { 0 },
                 )?;
             }
             if self.encoder_config.unwrap_ref().tile_rows_log2 != config.tile_rows_log2 {
@@ -417,7 +508,10 @@ impl Encoder for Avm {
                 avm_image.monochrome = 1;
                 avm_image.x_chroma_shift = 1;
                 avm_image.y_chroma_shift = 1;
-                avm_image.planes[0] = image.planes[3].unwrap_ref().ptr_generic() as *mut _;
+                avm_image.planes[0] = image.planes[3]
+                    .as_ref()
+                    .ok_or(AvifError::NoContent)?
+                    .ptr_generic() as *mut _;
                 avm_image.stride[0] = image.row_bytes[3] as i32;
             }
             _ => {
@@ -426,12 +520,18 @@ impl Encoder for Avm {
                     avm_image.monochrome = 1;
                     avm_image.x_chroma_shift = 1;
                     avm_image.y_chroma_shift = 1;
-                    avm_image.planes[0] = image.planes[0].unwrap_ref().ptr_generic() as *mut _;
+                    avm_image.planes[0] = image.planes[0]
+                        .as_ref()
+                        .ok_or(AvifError::NoContent)?
+                        .ptr_generic() as *mut _;
                     avm_image.stride[0] = image.row_bytes[0] as i32;
                 } else {
                     avm_image.monochrome = 0;
                     for i in 0..=2 {
-                        avm_image.planes[i] = image.planes[i].unwrap_ref().ptr_generic() as *mut _;
+                        avm_image.planes[i] = image.planes[i]
+                            .as_ref()
+                            .ok_or(AvifError::NoContent)?
+                            .ptr_generic() as *mut _;
                         avm_image.stride[i] = image.row_bytes[i] as i32;
                     }
                 }
@@ -462,19 +562,7 @@ impl Encoder for Avm {
         if err != avm_codec_err_t_AVM_CODEC_OK {
             return AvifError::unknown_error(format!("avm_codec_encode() failed: {err}"));
         }
-        let mut iter: avm_codec_iter_t = std::ptr::null_mut();
-        loop {
-            // # Safety: Calling a C function with valid parameters.
-            let pkt = unsafe {
-                avm_codec_get_cx_data(self.context.unwrap_mut() as *mut _, &mut iter as *mut _)
-            };
-            if pkt.is_null() {
-                break;
-            }
-            // # Safety: pkt is guaranteed to be valid and not null (libavm API contract).
-            let pkt = unsafe { *pkt };
-            add_avm_pkt_to_output_samples(&pkt, output_samples)?;
-        }
+        add_avm_pkts_to_output_samples(self.context.unwrap_mut(), output_samples)?;
         if config.is_single_image
             || (config.extra_layer_count > 0 && config.extra_layer_count == self.current_layer)
         {
@@ -511,21 +599,7 @@ impl Encoder for Avm {
             if err != avm_codec_err_t_AVM_CODEC_OK {
                 return AvifError::unknown_error(format!("Flush avm_codec_encode() failed: {err}"));
             }
-            let mut got_packet = false;
-            let mut iter: avm_codec_iter_t = std::ptr::null_mut();
-            loop {
-                // # Safety: Calling a C function with valid parameters.
-                let pkt = unsafe {
-                    avm_codec_get_cx_data(self.context.unwrap_mut() as *mut _, &mut iter as *mut _)
-                };
-                if pkt.is_null() {
-                    break;
-                }
-                // # Safety: pkt is guaranteed to be valid and not null (libavm API contract).
-                let pkt = unsafe { *pkt };
-                got_packet = add_avm_pkt_to_output_samples(&pkt, output_samples)?;
-            }
-            if !got_packet {
+            if !add_avm_pkts_to_output_samples(self.context.unwrap_mut(), output_samples)? {
                 break;
             }
         }
@@ -539,10 +613,14 @@ impl Encoder for Avm {
         _is_lossless: bool,
         output_samples: &[crate::encoder::Sample],
     ) -> AvifResult<CodecConfiguration> {
-        // Harvest codec configuration from AV2 sequence header.
-        Ok(CodecConfiguration::Av2(
-            Av2SequenceHeader::parse_from_obus(&output_samples[0].data)?.config,
-        ))
+        // Harvest codec configuration (av2C) from AV2 OBUs.
+        let all_obus = output_samples[0].data_output_by_codec();
+        let config_obus = Av2CodecConfiguration::get_config_obus_range_and_count(all_obus)?;
+        let codec_config = Av2CodecConfiguration::from_av2_config_obus(
+            config_obus.count,
+            &all_obus[config_obus.range],
+        )?;
+        Ok(CodecConfiguration::Av2(codec_config))
     }
 }
 
@@ -565,7 +643,8 @@ impl Decoder for Avm {
         _item: Option<&Item>,
         _signal_eos: bool,
     ) -> AvifResult<()> {
-        if self.context.is_none() {
+        let mut first_time = self.context.is_none();
+        if first_time {
             // # Safety: Calling a C function.
             let decoder_iface = unsafe { avm_codec_av2_dx() };
             let avm_config = avm_codec_dec_cfg {
@@ -624,6 +703,31 @@ impl Decoder for Avm {
                     break;
                 }
             } else if av2_payload_can_be_used {
+                // Prepend the AV2CodecConfigurationBox config_obus to the
+                // sample data OBUs.
+                // TODO(b/437292541): Calling avm_codec_decode() twice fails.
+                //                    Add an API to avoid allocating a buffer.
+                let mut config_obus_then_av2_payload = Vec::new();
+                let av2_payload = if first_time {
+                    first_time = false;
+                    let config_obus = match &self.decoder_config.unwrap_ref().codec_config {
+                        CodecConfiguration::Av2(av2c) => &av2c.config_obus,
+                        _ => unreachable!(),
+                    };
+                    let config_obus_then_av2_payload_len = config_obus
+                        .len()
+                        .checked_add(av2_payload.len())
+                        .ok_or_else(|| AvifError::map_out_of_memory(()))?;
+                    config_obus_then_av2_payload
+                        .try_reserve_exact(config_obus_then_av2_payload_len)
+                        .map_err(AvifError::map_out_of_memory)?;
+                    config_obus_then_av2_payload.try_extend_from_slice(config_obus)?;
+                    config_obus_then_av2_payload.try_extend_from_slice(av2_payload)?;
+                    &config_obus_then_av2_payload
+                } else {
+                    av2_payload
+                };
+
                 self.decoder_iter = std::ptr::null();
                 let user_priv = std::ptr::null_mut();
                 // # Safety: Calling a C function with valid parameters.
@@ -773,7 +877,8 @@ impl Decoder for Avm {
                 }
             }
         } else {
-            // Alpha plane as an auxiliary image item
+            // Alpha plane as an auxiliary image item: map AVM's luma plane (0)
+            // to CrabbyAvif's alpha plane (3).
 
             if image.width != 0
                 && image.height != 0
@@ -841,7 +946,7 @@ impl Decoder for Avm {
                     avm_image.planes[0],
                     image.depth.into(),
                     image.height,
-                    image.row_bytes[0],
+                    image.row_bytes[Plane::A.as_usize()],
                 )?);
             }
         }
@@ -933,8 +1038,12 @@ fn avm_enc_dec_test() -> Result<(), AvifError> {
     encoder.encode_image(&image, Category::Color, &config, &mut output_samples)?;
     encoder.finish(&mut output_samples)?;
     assert_eq!(output_samples.len(), 1);
-    let output_sample = &output_samples[0].data;
-    let codec_config = Av2SequenceHeader::parse_from_obus(output_sample)?.config;
+    let all_obus = output_samples[0].data_output_by_codec();
+    let config_obus = Av2CodecConfiguration::get_config_obus_range_and_count(all_obus)?;
+    let codec_config = Av2CodecConfiguration::from_av2_config_obus(
+        config_obus.count,
+        &all_obus[config_obus.range],
+    )?;
 
     let mut decoder = Avm::default();
     let mut decoded = Image::default();
@@ -952,7 +1061,7 @@ fn avm_enc_dec_test() -> Result<(), AvifError> {
         android_mediacodec_output_color_format: AndroidMediaCodecOutputColorFormat::default(),
     })?;
     decoder.get_next_image(
-        output_sample,
+        output_samples[0].sample_data(),
         0xff,
         &mut decoded,
         Category::Color,

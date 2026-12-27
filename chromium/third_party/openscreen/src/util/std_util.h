@@ -5,75 +5,45 @@
 #ifndef UTIL_STD_UTIL_H_
 #define UTIL_STD_UTIL_H_
 
-#include <stddef.h>
-
 #include <algorithm>
-#include <map>
-#include <sstream>
-#include <string>
+#include <concepts>
+#include <cstddef>
+#include <iterator>
+#include <ranges>
 #include <utility>
 #include <vector>
 
-#include "util/stringprintf.h"
-
 namespace openscreen {
 
-template <typename T, size_t N>
-constexpr size_t countof(T (&array)[N]) {
-  return N;
+// Returns true if the elements in range `c` are sorted in ascending order with
+// no duplicate elements.
+template <std::ranges::forward_range R>
+constexpr bool AreElementsSortedAndUnique(const R& c) {
+  return std::is_sorted(std::ranges::cbegin(c), std::ranges::cend(c)) &&
+         std::adjacent_find(std::ranges::cbegin(c), std::ranges::cend(c)) ==
+             std::ranges::cend(c);
 }
 
-// Removes ALL whitespace in place from the string, based on the present C
-// locale. This includes spaces, tabs, and returns. This is useful for string
-// comparisons where whitespace doesn't matter, or, in the case of JSON
-// serialization, is dependent on build configuration and other settings.
-std::string& RemoveWhitespace(std::string& s);
+// Sorts elements and removes duplicates in-place.
+template <std::ranges::random_access_range R>
+void SortAndDedupeElements(R& c) {
+  std::ranges::sort(c);
+  const auto [first, last] = std::ranges::unique(c);
+  c.erase(first, last);
+}
 
-template <typename Key, typename Value>
-void RemoveValueFromMap(std::map<Key, Value*>* map, Value* value) {
-  for (auto it = map->begin(); it != map->end();) {
-    if (it->second == value) {
-      it = map->erase(it);
-    } else {
-      ++it;
-    }
+// Append the provided elements together into a single vector using fold
+// expressions.
+template <typename T, typename... TOthers>
+std::vector<T> Append(std::vector<T>&& so_far, TOthers&&... new_elements) {
+  if constexpr (sizeof...(new_elements) > 0) {
+    so_far.reserve(so_far.size() + sizeof...(new_elements));
+    (so_far.push_back(std::forward<TOthers>(new_elements)), ...);
   }
-}
-
-template <typename ForwardIteratingContainer>
-bool AreElementsSortedAndUnique(const ForwardIteratingContainer& c) {
-  return std::is_sorted(c.begin(), c.end()) &&
-         std::adjacent_find(c.begin(), c.end()) == c.end();
-}
-
-template <typename RandomAccessContainer>
-void SortAndDedupeElements(RandomAccessContainer* c) {
-  std::sort(c->begin(), c->end());
-  const auto new_end = std::unique(c->begin(), c->end());
-  c->erase(new_end, c->end());
-}
-
-// Append the provided elements together into a single vector. This can be
-// useful when creating a vector of variadic templates in the ctor.
-//
-// This is the base case for the recursion
-template <typename T>
-std::vector<T>&& Append(std::vector<T>&& so_far) {
   return std::move(so_far);
 }
 
-// This is the recursive call. Depending on the number of remaining elements, it
-// either calls into itself or into the above base case.
-template <typename T, typename TFirst, typename... TOthers>
-std::vector<T>&& Append(std::vector<T>&& so_far,
-                        TFirst&& new_element,
-                        TOthers&&... new_elements) {
-  so_far.push_back(std::move(new_element));
-  return Append(std::move(so_far), std::move(new_elements)...);
-}
-
-// Creates an empty vector with `size` elements reserved. Intended to be used as
-// GetEmptyVectorOfSize<T>(sizeof...(variadic_input))
+// Creates an empty vector with `size` elements reserved.
 template <typename T>
 std::vector<T> GetVectorWithCapacity(size_t size) {
   std::vector<T> results;
@@ -82,21 +52,23 @@ std::vector<T> GetVectorWithCapacity(size_t size) {
 }
 
 // Returns true if an element equal to `element` is found in `container`.
-// C.begin() must return an iterator to the beginning of C and C.end() must
-// return an iterator to the end.
+// Uses member `.contains()` if available (e.g. std::set, std::map, FlatMap),
+// otherwise falls back to std::ranges::find.
 template <typename C, typename E>
-bool Contains(const C& container, const E& element) {
-  return std::find(container.begin(), container.end(), element) !=
-         container.end();
+constexpr bool Contains(const C& container, const E& element) {
+  if constexpr (requires { container.contains(element); }) {
+    return container.contains(element);
+  } else {
+    return std::find(std::ranges::cbegin(container),
+                     std::ranges::cend(container),
+                     element) != std::ranges::cend(container);
+  }
 }
 
 // Returns true if any element in `container` returns true for `predicate`.
-// C.begin() must return an iterator to the beginning of C and C.end() must
-// return an iterator to the end.
 template <typename C, typename P>
-bool ContainsIf(const C& container, P predicate) {
-  return std::find_if(container.begin(), container.end(),
-                      std::move(predicate)) != container.end();
+constexpr bool ContainsIf(const C& container, P predicate) {
+  return std::ranges::any_of(container, std::move(predicate));
 }
 
 }  // namespace openscreen

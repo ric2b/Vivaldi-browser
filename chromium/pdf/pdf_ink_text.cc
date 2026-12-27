@@ -73,7 +73,8 @@ InkTextInfo MakeSubstrTextInfo(const InkTextInfo& input,
   return InkTextInfo(input.font_id, std::move(glyphs),
                      std::move(glyph_positions), location, input.is_horizontal,
                      input.is_synthetic_bold, input.is_synthetic_italic,
-                     !is_rtl ? input.text.substr(start_char, num_chars) : u"");
+                     !is_rtl ? input.text.substr(start_char, num_chars) : u"",
+                     /*join_prev_actualtext=*/false);
 }
 
 // Because PDF text objects only support 1D glyph positioning, it is necessary
@@ -175,32 +176,6 @@ std::string TextAlignmentToString(TextAlignment alignment) {
   NOTREACHED();
 }
 
-InkTextBoxAttributes::InkTextBoxAttributes(gfx::RectF rect,
-                                           SkColor color,
-                                           float css_font_size,
-                                           TextTypeface typeface,
-                                           TextAlignment alignment,
-                                           int orientation,
-                                           PageOrientation viewport_orientation,
-                                           bool is_bold,
-                                           bool is_italic,
-                                           std::string_view text)
-    : rect(rect),
-      color(color),
-      css_font_size(css_font_size),
-      typeface(typeface),
-      alignment(alignment),
-      orientation(orientation),
-      viewport_orientation(viewport_orientation),
-      is_bold(is_bold),
-      is_italic(is_italic),
-      text(text) {}
-InkTextBoxAttributes::InkTextBoxAttributes(InkTextBoxAttributes&&) noexcept =
-    default;
-InkTextBoxAttributes& InkTextBoxAttributes::operator=(
-    InkTextBoxAttributes&&) noexcept = default;
-InkTextBoxAttributes::~InkTextBoxAttributes() = default;
-
 InkTextBox::InkTextBox(int id, InkTextBoxAttributes attributes)
     : id(id), attributes(std::move(attributes)) {}
 InkTextBox::InkTextBox(InkTextBox&&) noexcept = default;
@@ -220,7 +195,8 @@ InkTextInfo::InkTextInfo(FontId font_id,
                   is_horizontal,
                   /*is_synthetic_bold=*/false,
                   /*is_synthetic_italic=*/false,
-                  std::move(text)) {}
+                  std::move(text),
+                  /*join_prev_actualtext=*/false) {}
 InkTextInfo::InkTextInfo(FontId font_id,
                          std::vector<uint32_t> glyphs,
                          std::vector<float> glyph_positions,
@@ -228,7 +204,8 @@ InkTextInfo::InkTextInfo(FontId font_id,
                          bool is_horizontal,
                          bool is_synthetic_bold,
                          bool is_synthetic_italic,
-                         std::u16string text)
+                         std::u16string text,
+                         bool join_prev_actualtext)
     : font_id(font_id),
       glyphs(std::move(glyphs)),
       glyph_positions(std::move(glyph_positions)),
@@ -236,15 +213,30 @@ InkTextInfo::InkTextInfo(FontId font_id,
       is_horizontal(is_horizontal),
       is_synthetic_bold(is_synthetic_bold),
       is_synthetic_italic(is_synthetic_italic),
-      text(std::move(text)) {}
+      text(std::move(text)),
+      join_prev_actualtext(join_prev_actualtext) {}
 InkTextInfo::InkTextInfo(InkTextInfo&&) noexcept = default;
 InkTextInfo& InkTextInfo::operator=(InkTextInfo&&) noexcept = default;
 InkTextInfo::~InkTextInfo() = default;
 
-std::vector<InkTextInfo> InkTextInfo::BlinkTextInfoToPDFTextInfo(
+InkTextLine::InkTextLine(const gfx::RectF& location,
+                         std::vector<InkTextInfo> text_info)
+    : location(location), text_info(std::move(text_info)) {}
+
+InkTextLine::InkTextLine(InkTextInfo single_text_info)
+    : location(single_text_info.location) {
+  text_info.push_back(std::move(single_text_info));
+}
+
+InkTextLine::InkTextLine(InkTextLine&&) noexcept = default;
+InkTextLine& InkTextLine::operator=(InkTextLine&&) noexcept = default;
+InkTextLine::~InkTextLine() = default;
+
+std::vector<InkTextLine> InkTextLine::BlinkTextInfoToPDFTextLines(
     const std::vector<pdf::mojom::InkTextRunPtr>& text_runs,
     float effective_zoom) {
-  std::vector<InkTextInfo> results;
+  std::vector<InkTextLine> results;
+  results.reserve(text_runs.size());
   for (const pdf::mojom::InkTextRunPtr& text_run : text_runs) {
     const std::vector<pdf::mojom::InkTypefaceRunPtr>& typeface_runs =
         text_run->typeface_runs;
@@ -294,6 +286,7 @@ std::vector<InkTextInfo> InkTextInfo::BlinkTextInfoToPDFTextInfo(
     // Process `text_run_info` and `extra_glyph_info` into separate
     // `InkTextInfo` structs each representing a single PDF text object using
     // the information in `typeface_runs`.
+    std::vector<InkTextInfo> line_text_infos;
     size_t run_start = 0;
     base::span<ExtraGlyphInfo> extra_glyph_info_span(extra_glyph_info);
     for (const pdf::mojom::InkTypefaceRunPtr& typeface_run : typeface_runs) {
@@ -314,7 +307,7 @@ std::vector<InkTextInfo> InkTextInfo::BlinkTextInfoToPDFTextInfo(
           typeface_run_glyph_info,
           [](const ExtraGlyphInfo& info) { return info.offset == 0; });
       if (all_zero) {
-        results.push_back(std::move(typeface_run_info));
+        line_text_infos.push_back(std::move(typeface_run_info));
       } else {
         // Convert the character_index values to indexes into
         // `typeface_run_info`.text (from indexes into `text_run`.text).
@@ -332,11 +325,15 @@ std::vector<InkTextInfo> InkTextInfo::BlinkTextInfoToPDFTextInfo(
         }
         std::vector<InkTextInfo> split_infos =
             Split2DOffsets(typeface_run_info, typeface_run_glyph_info);
-        results.insert(results.end(),
-                       std::make_move_iterator(split_infos.begin()),
-                       std::make_move_iterator(split_infos.end()));
+        line_text_infos.insert(line_text_infos.end(),
+                               std::make_move_iterator(split_infos.begin()),
+                               std::make_move_iterator(split_infos.end()));
       }
       run_start = run_end;
+    }
+    if (!line_text_infos.empty()) {
+      results.push_back(
+          InkTextLine(text_run_info.location, std::move(line_text_infos)));
     }
   }
   return results;

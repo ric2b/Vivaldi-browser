@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityEvent;
 
+import androidx.annotation.Px;
 import androidx.annotation.StringRes;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
@@ -32,6 +33,7 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.omnibox.OmniboxMetrics;
 import org.chromium.chrome.browser.omnibox.R;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
+import org.chromium.chrome.browser.omnibox.suggestions.SelectionController.TraversalMode;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.omnibox.OmniboxFeatures;
 import org.chromium.ui.base.KeyNavigationUtil;
@@ -72,19 +74,20 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
     private final SuggestionLayoutScrollListener mLayoutScrollListener;
     private final RecyclerViewSelectionController mSelectionController;
     private final Handler mHandler;
-    private final OmniboxResourceProvider mResourceProvider;
     private final OmniboxViewHolderFactory mViewHolderFactory;
     private @Nullable PreWarmingRecycledViewPool mRecycledViewPool;
 
     private @Nullable OmniboxSuggestionsDropdownAdapter mAdapter;
     private @Nullable GestureObserver mGestureObserver;
     private @Nullable NavigationListener mNavigationListener;
+    private @Nullable OmniboxResourceProvider mResourceProvider;
     private float mChildVerticalTranslation;
     private float mChildAlpha = 1.0f;
 
-    private final int mBaseBottomPadding;
-    private int mBaseTopPadding; // Vivaldi
-    private @SelectionController.Mode int mSelectionMode;
+    private @Px int mBaseBottomPadding;
+    private @Px int mBaseTopPadding;
+    private final HeaderDecoration mHeaderDecoration;
+    private @TraversalMode int mSelectionMode;
 
     // Vivaldi
     private @Nullable LocationBarLayout mLocationBarLayout;
@@ -197,7 +200,7 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
             // off when address bar is at the bottom.
             if (mShouldAnchorToBottom) mCurrentGestureAffectedKeyboardState = true;
             // Change keyboard visibility only once per gesture.
-            // This helps in situations where the user interacts with the horizontal caoursel (e.g.
+            // This helps in situations where the user interacts with the horizontal carousel (e.g.
             // the Most Visited Sites), where a horizontal finger swipe could result in a series of
             // keyboard show/hide events.
             if (mCurrentGestureAffectedKeyboardState) return resultingDeltaY;
@@ -310,6 +313,7 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
      * Constructs a new list designed for containing omnibox suggestions.
      *
      * @param context Context used for contained views.
+     * @param attrs Attribute set from layout inflation.
      */
     public OmniboxSuggestionsDropdown(Context context, AttributeSet attrs) {
         this(context, attrs, new SuggestionLayoutScrollListener(context));
@@ -333,8 +337,8 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
                     runsOnExpectedThread);
             mHandler = new Handler(Looper.getMainLooper());
 
-            setFocusable(true);
-            setFocusableInTouchMode(true);
+            setFocusable(/* focusable= */ true);
+            setFocusableInTouchMode(/* focusable= */ true);
             setId(R.id.omnibox_suggestions_dropdown);
 
             // By default RecyclerViews come with item animators.
@@ -342,7 +346,8 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
             addItemDecoration(new SuggestionHorizontalDivider(context));
 
             addItemDecoration(new GroupSeparatorDecoration(context));
-            addItemDecoration(new HeaderDecoration(context));
+            mHeaderDecoration = new HeaderDecoration(context);
+            addItemDecoration(mHeaderDecoration);
 
             mLayoutScrollListener = suggestionLayoutScrollListener;
 
@@ -350,25 +355,16 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
 
             setLayoutManager(mLayoutScrollListener);
 
-            mSelectionMode = SelectionController.Mode.WRAPPING_WITH_SENTINEL;
+            mSelectionMode = TraversalMode.WRAPPING_WITH_SENTINEL;
             mSelectionController =
                     new RecyclerViewSelectionController(mLayoutScrollListener, mSelectionMode);
             addOnChildAttachStateChangeListener(mSelectionController);
-            mResourceProvider =
-                    new OmniboxResourceProvider(context, BrandedColorScheme.APP_DEFAULT);
-
-            mBaseBottomPadding = mResourceProvider.getDropdownBottomPadding();
-            mBaseTopPadding = mResourceProvider.getDropdownTopPadding();
-            mBaseTopPadding = shouldAnchorToBottom() // Vivaldi
-                    ? mResourceProvider.getDropdownTopPadding()
-                    : getResources().getDimensionPixelOffset(
-                            R.dimen.search_accelerator_height_padding); // Vivaldi
 
             // Disable the scrollbar since it causes the hover events happening near the
             // scrollbar not dispatched to the underlying views.
-            setVerticalScrollBarEnabled(false);
+            setVerticalScrollBarEnabled(/* verticalScrollBarEnabled= */ false);
 
-            mViewHolderFactory = new OmniboxViewHolderFactory(mResourceProvider);
+            mViewHolderFactory = new OmniboxViewHolderFactory();
             if (OmniboxFeatures.sAsyncViewInflation.isEnabled()) {
                 mRecycledViewPool = new PreWarmingRecycledViewPool(mViewHolderFactory, context);
             }
@@ -379,12 +375,26 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
     }
 
     /**
+     * Sets the resource provider. This is primarily called during binding which occurs on the UI
+     * thread post inflation.
+     *
+     * @param resourceProvider Provider for omnibox resources.
+     */
+    public void setResourceProvider(OmniboxResourceProvider resourceProvider) {
+        if (mResourceProvider == resourceProvider || resourceProvider == null) return;
+        mResourceProvider = resourceProvider;
+        mHeaderDecoration.setHeaderStartPadding(mResourceProvider.getHeaderStartPadding());
+    }
+
+    /**
      * Sets the branded color scheme for the dropdown.
      *
      * @param scheme The {@link BrandedColorScheme} to use.
      */
     public void setBrandedColorScheme(@BrandedColorScheme int scheme) {
+        assert mResourceProvider != null;
         mResourceProvider.setBrandedColorScheme(scheme);
+        mHeaderDecoration.setIsIncognito(scheme == BrandedColorScheme.INCOGNITO);
     }
 
     /**
@@ -462,16 +472,22 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
         mSelectionController.reset();
     }
 
-    /** Keyboard select the first item in the suggestions list. */
-    public void selectFirstItem() {
-        if (mSelectionController.getItemCount() == 0) return;
-        mSelectionController.setPosition(0);
+    /**
+     * Keyboard select the first item in the suggestions list. Returns true if this selected an
+     * item, false if no item was selected.
+     */
+    public boolean selectFirstItem() {
+        if (mSelectionController.getItemCount() == 0) return false;
+        return mSelectionController.setPosition(0);
     }
 
-    /** Keyboard select the last item in the suggestions list. */
-    public void selectLastItem() {
-        if (mSelectionController.getItemCount() == 0) return;
-        mSelectionController.setPosition(mSelectionController.getItemCount() - 1);
+    /**
+     * Keyboard select the last item in the suggestions list. Returns true if this selected an item,
+     * false if no item was selected.
+     */
+    public boolean selectLastItem() {
+        if (mSelectionController.getItemCount() == 0) return false;
+        return mSelectionController.setPosition(mSelectionController.getItemCount() - 1);
     }
 
     /**
@@ -483,15 +499,12 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
     }
 
     /**
-     * Sets whether parking at sentinel is allowed.
+     * Sets the selection mode for the dropdown selection controller.
      *
-     * @param allow Whether parking at sentinel is allowed.
+     * @param mode The selection mode to use.
      */
-    public void setAllowParkingAtSentinel(boolean allow) {
-        mSelectionMode =
-                allow
-                        ? SelectionController.Mode.WRAPPING_WITH_SENTINEL
-                        : SelectionController.Mode.WRAPPING;
+    public void setSelectionMode(@TraversalMode int mode) {
+        mSelectionMode = mode;
         mSelectionController.setSelectionMode(mSelectionMode);
         mSelectionController.reset();
     }
@@ -536,7 +549,7 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
         child.setAlpha(1.0f);
     }
 
-    /** Resests the tracked keyboard shown state to properly respond to scroll events. */
+    /** Resets the tracked keyboard shown state to properly respond to scroll events. */
     void resetScrollState() {
         mLayoutScrollListener.resetScrollState();
     }
@@ -550,6 +563,7 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
     }
 
     /**
+     * @param index Position index of the rendered zero-suggest item.
      * @return The Suggestion view at specific index.
      */
     public @Nullable View getDropdownItemViewForTest(int index) {
@@ -703,6 +717,18 @@ public class OmniboxSuggestionsDropdown extends RecyclerView {
     @VisibleForTesting
     int getBaseTopPadding() {
         return mBaseTopPadding;
+    }
+
+    /**
+     * Sets the top and bottom padding for the dropdown list.
+     *
+     * @param topPadding Top padding in pixels.
+     * @param bottomPadding Bottom padding in pixels.
+     */
+    public void setVerticalPadding(@Px int topPadding, @Px int bottomPadding) {
+        mBaseTopPadding = topPadding;
+        mBaseBottomPadding = bottomPadding;
+        this.setPaddingRelative(0, mBaseTopPadding, 0, mBaseBottomPadding);
     }
 
     @VisibleForTesting

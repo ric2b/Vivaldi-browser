@@ -33,7 +33,6 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "crypto/hash.h"
-#include "crypto/sha2.h"
 #include "net/base/features.h"
 #include "net/base/hash_value.h"
 #include "net/base/host_port_pair.h"
@@ -66,15 +65,20 @@ namespace net {
 namespace {
 
 namespace test_default {
+// TODO(crbug.com/497882860): Remove pins includes from this file.
+#include "net/http/transport_security_state_static_pins_unittest_default.h"
 #include "net/http/transport_security_state_static_unittest_default.h"
 }
 namespace test1 {
+#include "net/http/transport_security_state_static_unittest1_pins.h"
 #include "net/http/transport_security_state_static_unittest1.h"
 }
 namespace test2 {
+#include "net/http/transport_security_state_static_unittest2_pins.h"
 #include "net/http/transport_security_state_static_unittest2.h"
 }
 namespace test3 {
+#include "net/http/transport_security_state_static_unittest3_pins.h"
 #include "net/http/transport_security_state_static_unittest3.h"
 }
 
@@ -116,8 +120,7 @@ bool operator==(const TransportSecurityState::STSState& lhs,
 
 bool operator==(const TransportSecurityState::PKPState& lhs,
                 const TransportSecurityState::PKPState& rhs) {
-  return lhs.last_observed == rhs.last_observed && lhs.expiry == rhs.expiry &&
-         lhs.spki_hashes == rhs.spki_hashes &&
+  return lhs.expiry == rhs.expiry && lhs.spki_hashes == rhs.spki_hashes &&
          lhs.bad_spki_hashes == rhs.bad_spki_hashes &&
          lhs.include_subdomains == rhs.include_subdomains &&
          lhs.domain == rhs.domain;
@@ -144,12 +147,14 @@ class TransportSecurityStateTest : public ::testing::Test,
       : WithTaskEnvironment(
             base::test::TaskEnvironment::TimeSource::MOCK_TIME) {
     SetTransportSecurityStateSourceForTesting(&test_default::kHSTSSource);
+    SetTransportSecurityStatePinsSourceForTesting(&test_default::kPinsSource);
     // Need mocked out time for pruning tests. Don't start with a
     // time of 0, as code doesn't generally expect it.
     FastForwardBy(base::Days(1));
   }
 
   ~TransportSecurityStateTest() override {
+    SetTransportSecurityStatePinsSourceForTesting(nullptr);
     SetTransportSecurityStateSourceForTesting(nullptr);
   }
 
@@ -185,9 +190,6 @@ class TransportSecurityStateTest : public ::testing::Test,
       ret = true;
     return ret;
   }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 // Setting `is_top_level_nav` true prevents the upgrade from being blocked by
@@ -447,19 +449,14 @@ TEST_F(TransportSecurityStateTest, Expiration) {
   EXPECT_FALSE(TransportSecurityState::STSStateIterator(state).HasNext());
 
   state.AddHPKP("example1.test", older, false, GetSampleSPKIHashes());
-  EXPECT_TRUE(state.has_dynamic_pkp_state());
   EXPECT_FALSE(state.HasPublicKeyPins("example1.test"));
-  // Querying |state| for a domain should flush out expired entries.
-  EXPECT_FALSE(state.has_dynamic_pkp_state());
 
   state.AddHSTS("example1.test", older, false);
   state.AddHPKP("example1.test", older, false, GetSampleSPKIHashes());
   EXPECT_TRUE(TransportSecurityState::STSStateIterator(state).HasNext());
-  EXPECT_TRUE(state.has_dynamic_pkp_state());
   EXPECT_FALSE(state.ShouldSSLErrorsBeFatal("example1.test"));
   // Querying |state| for a domain should flush out expired entries.
   EXPECT_FALSE(TransportSecurityState::STSStateIterator(state).HasNext());
-  EXPECT_FALSE(state.has_dynamic_pkp_state());
 
   // Test that HSTS can outlive HPKP.
   state.AddHSTS("example1.test", expiry, false);
@@ -669,35 +666,28 @@ TEST_F(TransportSecurityStateTest, DeleteAllDynamicDataBetween) {
   EXPECT_FALSE(state.HasPublicKeyPins("example.com"));
   bool include_subdomains = false;
   state.AddHSTS("example.com", expiry, include_subdomains);
-  state.AddHPKP("example.com", expiry, include_subdomains,
-                GetSampleSPKIHashes());
 
   state.DeleteAllDynamicDataBetween(expiry, base::Time::Max(),
                                     base::DoNothing());
   EXPECT_TRUE(
       state.ShouldUpgradeToSSL("example.com", /*is_top_level_nav=*/true));
-  EXPECT_TRUE(state.HasPublicKeyPins("example.com"));
 
   state.DeleteAllDynamicDataBetween(older, current_time, base::DoNothing());
   EXPECT_TRUE(
       state.ShouldUpgradeToSSL("example.com", /*is_top_level_nav=*/true));
-  EXPECT_TRUE(state.HasPublicKeyPins("example.com"));
 
   state.DeleteAllDynamicDataBetween(base::Time(), current_time,
                                     base::DoNothing());
   EXPECT_TRUE(
       state.ShouldUpgradeToSSL("example.com", /*is_top_level_nav=*/true));
-  EXPECT_TRUE(state.HasPublicKeyPins("example.com"));
 
   state.DeleteAllDynamicDataBetween(older, base::Time::Max(),
                                     base::DoNothing());
   EXPECT_FALSE(
       state.ShouldUpgradeToSSL("example.com", /*is_top_level_nav=*/true));
-  EXPECT_FALSE(state.HasPublicKeyPins("example.com"));
 
   // Dynamic data in |state| should be empty now.
   EXPECT_FALSE(TransportSecurityState::STSStateIterator(state).HasNext());
-  EXPECT_FALSE(state.has_dynamic_pkp_state());
 }
 
 // Setting `is_top_level_nav` true prevents the upgrade from being blocked by
@@ -709,20 +699,15 @@ TEST_F(TransportSecurityStateTest, DeleteDynamicDataForHost) {
   bool include_subdomains = false;
 
   state.AddHSTS("example1.test", expiry, include_subdomains);
-  state.AddHPKP("example1.test", expiry, include_subdomains,
-                GetSampleSPKIHashes());
 
   EXPECT_TRUE(
       state.ShouldUpgradeToSSL("example1.test", /*is_top_level_nav=*/true));
   EXPECT_FALSE(
       state.ShouldUpgradeToSSL("example2.test", /*is_top_level_nav=*/true));
-  EXPECT_TRUE(state.HasPublicKeyPins("example1.test"));
-  EXPECT_FALSE(state.HasPublicKeyPins("example2.test"));
 
   EXPECT_TRUE(state.DeleteDynamicDataForHost("example1.test"));
   EXPECT_FALSE(
       state.ShouldUpgradeToSSL("example1.test", /*is_top_level_nav=*/true));
-  EXPECT_FALSE(state.HasPublicKeyPins("example1.test"));
 }
 
 TEST_F(TransportSecurityStateTest, LongNames) {
@@ -741,8 +726,7 @@ TEST_F(TransportSecurityStateTest, LongNames) {
 }
 
 TEST_F(TransportSecurityStateTest, PinValidationWithoutRejectedCerts) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
 
   std::vector<SHA256HashValue> good_hashes = DeserializeHashes(kGoodPath);
@@ -766,10 +750,10 @@ TEST_F(TransportSecurityStateTest, PinValidationWithoutRejectedCerts) {
 // the lookup methods can find the entry and correctly decode the different
 // preloaded states (HSTS and HPKP).
 TEST_F(TransportSecurityStateTest, DecodePreloadedSingle) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   SetTransportSecurityStateSourceForTesting(&test1::kHSTSSource);
+  SetTransportSecurityStatePinsSourceForTesting(&test1::kPinsSource);
 
   TransportSecurityState state;
   TransportSecurityStateTest::EnableStaticPins(&state);
@@ -794,10 +778,10 @@ TEST_F(TransportSecurityStateTest, DecodePreloadedSingle) {
 // entries and correctly decode the different preloaded states (HSTS and HPKP)
 // for each entry.
 TEST_F(TransportSecurityStateTest, DecodePreloadedMultiplePrefix) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   SetTransportSecurityStateSourceForTesting(&test2::kHSTSSource);
+  SetTransportSecurityStatePinsSourceForTesting(&test2::kPinsSource);
 
   TransportSecurityState state;
   TransportSecurityStateTest::EnableStaticPins(&state);
@@ -844,10 +828,10 @@ TEST_F(TransportSecurityStateTest, DecodePreloadedMultiplePrefix) {
 // all entries and correctly decode the different preloaded states (HSTS and
 // HPKP) for each entry.
 TEST_F(TransportSecurityStateTest, DecodePreloadedMultipleMix) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   SetTransportSecurityStateSourceForTesting(&test3::kHSTSSource);
+  SetTransportSecurityStatePinsSourceForTesting(&test3::kPinsSource);
 
   TransportSecurityState state;
   TransportSecurityStateTest::EnableStaticPins(&state);
@@ -1103,6 +1087,7 @@ class TransportSecurityStateStaticTest : public TransportSecurityStateTest {
  public:
   TransportSecurityStateStaticTest() {
     SetTransportSecurityStateSourceForTesting(nullptr);
+    SetTransportSecurityStatePinsSourceForTesting(nullptr);
   }
 };
 
@@ -1142,8 +1127,7 @@ static bool OnlyPinningInStaticState(const char* hostname) {
 }
 
 TEST_F(TransportSecurityStateStaticTest, EnableStaticPins) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   TransportSecurityState state;
   state.SetPinningListAlwaysTimelyForTesting(true);
@@ -1202,8 +1186,7 @@ TEST_F(TransportSecurityStateStaticTest, IsPreloaded) {
 }
 
 TEST_F(TransportSecurityStateStaticTest, PreloadedDomainSet) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   TransportSecurityState state;
   EnableStaticPins(&state);
@@ -1223,8 +1206,7 @@ TEST_F(TransportSecurityStateStaticTest, PreloadedDomainSet) {
 }
 
 TEST_F(TransportSecurityStateStaticTest, Preloaded) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   TransportSecurityState state;
   EnableStaticPins(&state);
@@ -1440,8 +1422,7 @@ TEST_F(TransportSecurityStateStaticTest, Preloaded) {
 }
 
 TEST_F(TransportSecurityStateStaticTest, PreloadedPins) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   TransportSecurityState state;
   EnableStaticPins(&state);
@@ -1486,8 +1467,7 @@ TEST_F(TransportSecurityStateStaticTest, PreloadedPins) {
 }
 
 TEST_F(TransportSecurityStateStaticTest, BuiltinCertPins) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   TransportSecurityState state;
   EnableStaticPins(&state);
@@ -1533,8 +1513,7 @@ TEST_F(TransportSecurityStateStaticTest, BuiltinCertPins) {
 }
 
 TEST_F(TransportSecurityStateStaticTest, OptionalHSTSCertPins) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   TransportSecurityState state;
   EnableStaticPins(&state);
@@ -1561,8 +1540,7 @@ TEST_F(TransportSecurityStateStaticTest, OptionalHSTSCertPins) {
 // Setting `is_top_level_nav` true prevents the upgrade from being blocked by
 // kHstsTopLevelNavigationsOnly.
 TEST_F(TransportSecurityStateStaticTest, OverrideBuiltins) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   EXPECT_TRUE(HasStaticPublicKeyPins("google.com"));
   EXPECT_FALSE(StaticShouldRedirect("google.com"));
@@ -1620,8 +1598,7 @@ TEST_F(TransportSecurityStateTest, DecodeSizeFour) {
 #endif  // BUILDFLAG(INCLUDE_TRANSPORT_SECURITY_STATE_PRELOAD_LIST)
 
 TEST_F(TransportSecurityStateTest, UpdateKeyPinsListValidPin) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   std::vector<SHA256HashValue> bad_hashes = DeserializeHashes(kBadPath);
 
@@ -1649,8 +1626,7 @@ TEST_F(TransportSecurityStateTest, UpdateKeyPinsListValidPin) {
 }
 
 TEST_F(TransportSecurityStateTest, UpdateKeyPinsListNotValidPin) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   std::vector<SHA256HashValue> good_hashes = DeserializeHashes(kGoodPath);
 
@@ -1687,8 +1663,7 @@ TEST_F(TransportSecurityStateTest, UpdateKeyPinsListNotValidPin) {
 }
 
 TEST_F(TransportSecurityStateTest, UpdateKeyPinsEmptyList) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   std::vector<SHA256HashValue> bad_hashes = DeserializeHashes(kBadPath);
 
@@ -1708,8 +1683,7 @@ TEST_F(TransportSecurityStateTest, UpdateKeyPinsEmptyList) {
 }
 
 TEST_F(TransportSecurityStateTest, UpdateKeyPinsIncludeSubdomains) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   // unpinned_hashes is a set of hashes that (after the update) won't match the
   // expected hashes for the tld of this domain. kGoodPath is used here because
@@ -1747,8 +1721,7 @@ TEST_F(TransportSecurityStateTest, UpdateKeyPinsIncludeSubdomains) {
 }
 
 TEST_F(TransportSecurityStateTest, UpdateKeyPinsIncludeSubdomainsTLD) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   // unpinned_hashes is a set of hashes that (after the update) won't match the
   // expected hashes for the tld of this domain. kGoodPath is used here because
@@ -1784,8 +1757,7 @@ TEST_F(TransportSecurityStateTest, UpdateKeyPinsIncludeSubdomainsTLD) {
 }
 
 TEST_F(TransportSecurityStateTest, UpdateKeyPinsDontIncludeSubdomains) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   // unpinned_hashes is a set of hashes that (after the update) won't match the
   // expected hashes for the tld of this domain. kGoodPath is used here because
@@ -1828,8 +1800,7 @@ TEST_F(TransportSecurityStateTest, UpdateKeyPinsDontIncludeSubdomains) {
 }
 
 TEST_F(TransportSecurityStateTest, UpdateKeyPinsListTimestamp) {
-  base::test::ScopedFeatureList scoped_feature_list_;
-  scoped_feature_list_.InitAndEnableFeature(
+  AddScopedFeatureList().InitAndEnableFeature(
       features::kStaticKeyPinningEnforcement);
   std::vector<SHA256HashValue> bad_hashes = DeserializeHashes(kBadPath);
 
@@ -1873,12 +1844,9 @@ class TransportSecurityStatePinningKillswitchTest
     : public TransportSecurityStateTest {
  public:
   TransportSecurityStatePinningKillswitchTest() {
-    scoped_feature_list_.InitAndDisableFeature(
+    AddScopedFeatureList().InitAndDisableFeature(
         features::kStaticKeyPinningEnforcement);
   }
-
- protected:
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 TEST_F(TransportSecurityStatePinningKillswitchTest, PinningKillswitchSet) {

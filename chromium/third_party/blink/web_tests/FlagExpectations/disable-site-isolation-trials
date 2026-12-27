@@ -45,7 +45,7 @@ crbug.com/910979 http/tests/html/validation-bubble-oopif-clip.html [ Failure ]
 crbug.com/933880 [ Linux ] external/wpt/service-workers/service-worker/request-end-to-end.https.html [ Failure ]
 crbug.com/933880 [ Release ] http/tests/inspector-protocol/network/raw-headers-for-protected-document.js [ Failure ]
 crbug.com/933880 [ Release ] http/tests/inspector-protocol/network/security-info-on-response.js [ Failure ]
-crbug.com/933880 http/tests/inspector-protocol/network/xhr-interception-auth-fail.js [ Failure ]
+crbug.com/933880 http/tests/inspector-protocol/fetch/legacy/xhr-interception-auth-fail.js [ Failure ]
 crbug.com/933880 http/tests/misc/redirect-to-about-blank.html [ Timeout ]
 
 # Opt-in origin-keying is intentionally disabled with --disable-site-isolation-trials.
@@ -60,7 +60,6 @@ http/tests/inspector-protocol/target/auto-attach-sub-sub-frame.js [ Skip ]
 http/tests/inspector-protocol/target/message-to-detached-session.js [ Skip ]
 http/tests/inspector-protocol/target/tab-target.js [ Skip ]
 http/tests/inspector-protocol/target/target-filter.js [ Skip ]
-virtual/fenced-frame-mparch/http/tests/inspector-protocol/fenced-frame/fenced-frame-in-oopif-auto-attach.js [ Skip ]
 http/tests/inspector-protocol/target/target-info-changed-auto-attach.js [ Skip ]
 http/tests/inspector-protocol/page/frame-detached-oopif.js [ Skip ]
 http/tests/inspector-protocol/page/addScriptToEvaluateOnNewDocument-reload.js [ Skip ]
@@ -79,6 +78,7 @@ crbug.com/1209223 [ Linux ] external/wpt/html/browsers/browsing-the-web/navigati
 crbug.com/1209223 [ Linux ] external/wpt/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-same-origin-domain.sub.html [ Failure ]
 
 # ====== New tests from wpt-importer added here ======
+crbug.com/540322300 external/wpt/service-workers/service-worker/fetch-request-body-cancel.https.html [ Pass Timeout ]
 crbug.com/471016766 external/wpt/webaudio/the-audio-api/the-mediastreamaudiosourcenode-interface/mediastreamaudiosourcenode-from-context-with-different-rate.https.html [ Pass Timeout ]
 crbug.com/448454550 external/wpt/pointerevents/pointerevent_touch-propagates-when-target-is-video_touch.html [ Pass Timeout ]
 crbug.com/438873384 external/wpt/html/infrastructure/urls/resolving-urls/query-encoding/windows-1251.html?include=loading [ Timeout ]
@@ -165,10 +165,7 @@ external/wpt/html/document-isolation-policy/* [ Skip ]
 # IsolatedContext, so skip them here.
 virtual/isolated-context/* [ Skip ]
 virtual/isolated-context-stable/* [ Skip ]
-
-# Reftest failure related to off-main-thread interaction (imperceptible AA differences)
-crbug.com/395909730 virtual/off-main-thread-css-paint/http/tests/csspaint/paint2d-zoom.html [ Failure ]  # Reftest image failure
-crbug.com/395909730 virtual/off-main-thread-css-paint/http/tests/csspaint/transform-with-page-zoom-003.html [ Failure ]  # Reftest image failure
+virtual/subapps/* [ Skip ]
 
 [ Linux ] external/wpt/clear-site-data/clear-cache.https.html [ Failure ]  # Flaky output
 

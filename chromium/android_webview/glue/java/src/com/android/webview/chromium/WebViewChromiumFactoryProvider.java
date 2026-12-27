@@ -5,20 +5,23 @@
 package com.android.webview.chromium;
 
 import android.app.Application;
+import android.app.compat.CompatChanges;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Looper;
-import android.os.Process;
 import android.os.SystemClock;
-import android.os.UserHandle;
 import android.os.UserManager;
 import android.os.flagging.AconfigPackage;
 import android.provider.DeviceConfig;
 import android.provider.DeviceConfig.Properties;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.PacProcessor;
@@ -26,7 +29,9 @@ import android.webkit.ServiceWorkerController;
 import android.webkit.TokenBindingService;
 import android.webkit.TracingController;
 import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebIconDatabase;
+import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewDatabase;
@@ -34,22 +39,29 @@ import android.webkit.WebViewDelegate;
 import android.webkit.WebViewFactory;
 import android.webkit.WebViewFactoryProvider;
 import android.webkit.WebViewProvider;
+import android.widget.FrameLayout;
 
 import androidx.annotation.GuardedBy;
-import androidx.annotation.IntDef;
 import androidx.annotation.RequiresApi;
 
 import com.android.webview.chromium.SharedStatics.ApiCall;
-import com.android.webview.chromium.WebViewChromiumAwInit.CallSite;
 
-import org.chromium.android_webview.AwBrowserMainParts;
+import org.chromium.android_webview.AwBrowserContext;
+import org.chromium.android_webview.AwBrowserContextStore;
 import org.chromium.android_webview.AwBrowserProcess;
 import org.chromium.android_webview.AwClassPreloader;
+import org.chromium.android_webview.AwContents;
 import org.chromium.android_webview.AwContentsStatics;
 import org.chromium.android_webview.AwCookieManager;
 import org.chromium.android_webview.AwSettings;
+import org.chromium.android_webview.AwTracingController;
+import org.chromium.android_webview.CompatQuirks;
 import org.chromium.android_webview.DualTraceEvent;
+import org.chromium.android_webview.HttpAuthDatabase;
 import org.chromium.android_webview.ManifestMetadataUtil;
+import org.chromium.android_webview.StartupCallSite;
+import org.chromium.android_webview.StartupController;
+import org.chromium.android_webview.StartupTasks;
 import org.chromium.android_webview.WebViewChromiumRunQueue;
 import org.chromium.android_webview.common.AwFeatures;
 import org.chromium.android_webview.common.AwSwitches;
@@ -61,8 +73,9 @@ import org.chromium.android_webview.common.ProductionSupportedFlagList;
 import org.chromium.android_webview.common.SafeModeActionIds;
 import org.chromium.android_webview.common.SafeModeController;
 import org.chromium.android_webview.common.WebViewCachedFlags;
+import org.chromium.android_webview.metrics.AwMetricsServiceClient;
 import org.chromium.android_webview.safe_mode.BrowserSafeModeActionList;
-import org.chromium.android_webview.variations.FastVariationsSeedSafeModeAction;
+import org.chromium.android_webview.variations.VariationsSeedLoader;
 import org.chromium.base.AconfigFlaggedApiDelegate;
 import org.chromium.base.ApkInfo;
 import org.chromium.base.BaseFeatures;
@@ -78,7 +91,6 @@ import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.ScopedSysTraceEvent;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
-import org.chromium.base.version_info.VersionConstants;
 import org.chromium.blink_public.common.BlinkFeatures;
 import org.chromium.build.BuildConfig;
 import org.chromium.build.NativeLibraries;
@@ -135,31 +147,61 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
     private static final String ASSET_PATH_WORKAROUND_HISTOGRAM_NAME =
             "Android.WebView.AssetPathWorkaroundUsed.FactoryInit";
 
-    @GuardedBy("mAwInit.getLazyInitLock()")
+    private StartupDelegateImpl mStartupDelegate;
+    private FactoryInitDelegate mFactoryInitDelegate;
+
+    interface FactoryInitDelegate {
+        /** Returns the {@link PackageInfo} for the WebView package. */
+        PackageInfo getLoadedPackageInfo();
+
+        /** Returns the {@link Application} of the embedding app. */
+        Application getApplication();
+    }
+
+    private static final String HTTP_AUTH_DATABASE_FILE = "http_auth.db";
+
+    // Guards access to fields that are initialized on first use rather than by startChromium.
+    // This lock is used across WebViewChromium startup classes ie WebViewChromiumAwInit,
+    // SupportLibWebViewChromiumFactory and WebViewChromiumFactoryProvider so as to avoid deadlock.
+    // TODO(crbug.com/397385172): Get rid of this lock.
+    private final Object mLazyInitLock = new Object();
+
+    @GuardedBy("mLazyInitLock")
+    private CookieManagerAdapter mDefaultCookieManager;
+
+    @GuardedBy("mLazyInitLock")
+    private WebIconDatabaseAdapter mWebIconDatabase;
+
+    @GuardedBy("mLazyInitLock")
+    private WebViewDatabaseAdapter mDefaultWebViewDatabase;
+
+    @GuardedBy("mLazyInitLock")
     private TracingController mTracingController;
 
     private static final Object sSingletonLock = new Object();
     private static WebViewChromiumFactoryProvider sSingleton;
 
-    private final WebViewChromiumRunQueue mRunQueue = new WebViewChromiumRunQueue();
+    public Object getLazyInitLock() {
+        return mLazyInitLock;
+    }
 
     /* package */ WebViewChromiumRunQueue getRunQueue() {
-        return mRunQueue;
+        return StartupController.getInstance().getRunQueue();
     }
 
     // We have a 4 second timeout to try to detect deadlocks to detect and aid in debugging
     // deadlocks.
     // Do not call this method while on the UI thread!
     /* package */ void runVoidTaskOnUiThreadBlocking(Runnable r) {
-        mRunQueue.runVoidTaskOnUiThreadBlocking(r);
+        getRunQueue().runVoidTaskOnUiThreadBlocking(r);
     }
 
     /* package */ <T> T runOnUiThreadBlocking(Callable<T> c) {
-        return mRunQueue.runBlockingFuture(new FutureTask<T>(c));
+        return getRunQueue().runBlockingFuture(new FutureTask<T>(c));
     }
 
     /* package */ void addTask(Runnable task) {
-        mRunQueue.addTask(task);
+        getRunQueue().addTask(task);
     }
 
     /**
@@ -249,6 +291,18 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
             return mSharedStatics.getVariationsHeader();
         }
     }
+
+    private class FactoryInitDelegateImpl implements FactoryInitDelegate {
+        @Override
+        public PackageInfo getLoadedPackageInfo() {
+            return WebViewFactory.getLoadedPackageInfo();
+        }
+
+        @Override
+        public Application getApplication() {
+            return mWebViewDelegate.getApplication();
+        }
+    }
     ;
 
     private Statics mStaticsAdapter;
@@ -256,20 +310,7 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
     private boolean mIsSafeModeEnabled;
     private boolean mIsMultiProcessEnabled;
 
-    public static class InitInfo {
-        // Timestamp of init start and duration, used in the
-        // 'WebView.Startup.CreationTime.Stage1.FactoryInit' trace event.
-        public long mStartTime;
-        public long mDuration;
-
-        // Timestamp of the framework getProvider() method start and elapsed time until init is
-        // finished, used in the 'WebView.Startup.CreationTime.TotalFactoryInitTime'
-        // trace event.
-        public long mTotalFactoryInitStartTime;
-        public long mTotalFactoryInitDuration;
-    }
-
-    private final InitInfo mInitInfo = new InitInfo();
+    private FactoryStartupTimings mStartupTimings;
 
     /** Thread-safe way to set the one and only WebViewChromiumFactoryProvider. */
     private static void setSingleton(WebViewChromiumFactoryProvider provider) {
@@ -319,16 +360,6 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
         return new ContentSettingsAdapter(settings);
     }
 
-    // Overridden in downstream subclass when building using the unreleased Android SDK.
-    boolean shouldEnableUserAgentReduction() {
-        return false;
-    }
-
-    // Overridden in downstream subclass when building using the unreleased Android SDK.
-    boolean shouldEnableFileSystemAccess() {
-        return false;
-    }
-
     private void deleteContentsOnPackageDowngrade(PackageInfo packageInfo) {
         try (DualTraceEvent e2 =
                 DualTraceEvent.scoped(
@@ -365,8 +396,9 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
 
     @SuppressWarnings({"NoContextGetApplicationContext"})
     private void initialize(WebViewDelegate webViewDelegate) {
+        mFactoryInitDelegate = new FactoryInitDelegateImpl();
         // Capture startup init time before anything else.
-        mInitInfo.mStartTime = SystemClock.uptimeMillis();
+        long startTime = SystemClock.uptimeMillis();
         // Use `ScopedSysTraceEvent` until `EarlyTraceEvent` is potentially enabled further down.
         try (ScopedSysTraceEvent e1 =
                 ScopedSysTraceEvent.scoped("WebViewChromiumFactoryProvider.initialize")) {
@@ -378,13 +410,13 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                 // The package is used to locate the services for copying crash minidumps and
                 // requesting variations seeds. So it must be set before initializing variations and
                 // before a renderer has a chance to crash.
-                packageInfo = WebViewFactory.getLoadedPackageInfo();
+                packageInfo = mFactoryInitDelegate.getLoadedPackageInfo();
             }
-            AwBrowserProcess.setWebViewPackageName(packageInfo.packageName);
-            AwBrowserProcess.initializeApkType(packageInfo.applicationInfo);
+            String webViewPackageName = packageInfo.packageName;
+            AwBrowserProcess.setWebViewPackageName(webViewPackageName);
 
             mWebViewDelegate = webViewDelegate;
-            Application application = webViewDelegate.getApplication();
+            Application application = mFactoryInitDelegate.getApplication();
             Context ctx = application.getApplicationContext();
             // If the application context is DE, but we have credentials, use a CE context instead
             try (ScopedSysTraceEvent e2 =
@@ -400,7 +432,6 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
             // Initialize some of SafeMode. It's not safe to use the data directory yet so don't
             // actually *do* anything. We need to do this early to check whether it's safe to use
             // cached flags or not.
-            String webViewPackageName = AwBrowserProcess.getWebViewPackageName();
             SafeModeController controller = SafeModeController.getInstance();
             controller.registerActions(BrowserSafeModeActionList.sList);
             mIsSafeModeEnabled = controller.isSafeModeEnabled(ctx, webViewPackageName);
@@ -418,8 +449,10 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                 // Since N, getSharedPreferences creates the preference dir if it doesn't exist,
                 // causing a disk write.
                 mWebViewPrefs = ctx.getSharedPreferences(CHROMIUM_PREFS_NAME, Context.MODE_PRIVATE);
-                if (controller.isActionEnabled(SafeModeActionIds.DELETE_VARIATIONS_SEED)) {
-                    WebViewCachedFlags.initForSafeMode(mWebViewPrefs);
+                if (isBranchDowngrade(
+                                packageInfo.versionCode, mWebViewPrefs.getInt(VERSION_CODE_PREF, 0))
+                        || controller.isActionEnabled(SafeModeActionIds.DELETE_VARIATIONS_SEED)) {
+                    WebViewCachedFlags.initWithDefaults(mWebViewPrefs);
                 } else {
                     WebViewCachedFlags.init(mWebViewPrefs);
                 }
@@ -442,10 +475,18 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                                     BaseFeatures.SHUTDOWN_PRE_NATIVE_THREAD_POOL_AFTER_STARTUP));
 
             mAwInit = createAwInit();
+            // TODO(crbug.com/544990736): Ideally StartupController should be initialized at the end
+            // of provider init once all early usages (e.g. runNonUiThreadCapableStartupTasks) are
+            // removed.
+            mStartupDelegate =
+                    new StartupDelegateImpl(webViewDelegate, mAwInit::initializeDefaultProfileOnUI);
+            StartupController startupController = StartupController.initialize(mStartupDelegate);
+
             mSharedStatics = new SharedStatics(mAwInit);
             mStaticsAdapter = new StaticsAdapter(mSharedStatics);
+
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                mAwInit.setProviderInitOnMainLooperLocation(
+                startupController.setProviderInitOnMainLooperLocation(
                         new Throwable(
                                 "Location where WebViewChromiumFactoryProvider init was"
                                         + " started on the Android main looper"));
@@ -459,7 +500,8 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
 
             ManifestMetadataUtil.ensureMetadataCacheInitialized(ctx);
 
-            if (shouldEnableContextExperiment()) {
+            boolean useContextExperiment = shouldEnableContextExperiment();
+            if (useContextExperiment) {
                 try (DualTraceEvent ignored =
                         DualTraceEvent.scoped(
                                 "WebViewChromiumFactoryProvider.enableContextExperiment")) {
@@ -467,27 +509,24 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                             packageInfo.packageName,
                             android.R.style.Theme_DeviceDefault_DayNight,
                             Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
-                    // Use this to report the actual state of the feature at runtime.
-                    AwBrowserMainParts.setUseWebViewContext(true);
                 }
             }
+            // Use this to report the actual state of the feature at runtime.
+            AwMetricsServiceClient.registerSyntheticFieldTrial(
+                    "WebViewSeparateResourceContextMetrics",
+                    useContextExperiment ? "Enabled" : "Control");
 
             // WebView needs to make sure to always use the wrapped application context.
             ctx = ClassLoaderContextWrapperFactory.get(ctx);
             ContextUtils.initApplicationContext(ctx);
+            CompatQuirks.setDelegate(WebViewChromiumFactoryProvider::isQuirkEnabled);
 
             // Ensuring we set this before we might read it in any future calls to ApkInfo.
             // ApkInfo requires ContextUtils' application context, so this has to happen after.
             ApkInfo.setBrowserPackageInfo(packageInfo);
 
             // Find the package ID for the package that WebView's resources come from.
-            // This will be the donor package if there is one, not our main package.
             String resourcePackage = packageInfo.packageName;
-            if (packageInfo.applicationInfo.metaData != null) {
-                resourcePackage =
-                        packageInfo.applicationInfo.metaData.getString(
-                                "com.android.webview.WebViewDonorPackage", resourcePackage);
-            }
             int packageId;
             try {
                 packageId = webViewDelegate.getPackageId(ctx.getResources(), resourcePackage);
@@ -503,7 +542,7 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                 packageId = webViewDelegate.getPackageId(ctx.getResources(), resourcePackage);
             }
 
-            mAwInit.setUpResourcesOnBackgroundThread(packageId, ctx);
+            mStartupDelegate.setUpResourcesOnBackgroundThread(packageId, ctx);
 
             AndroidXProcessGlobalConfig.extractConfigFromApp(application.getClassLoader());
 
@@ -520,8 +559,8 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                 Log.i(
                         TAG,
                         "version=%s (%s) minSdkVersion=%s multiprocess=%s packageId=%s splits=%s",
-                        VersionConstants.PRODUCT_VERSION,
-                        BuildConfig.VERSION_CODE,
+                        ApkInfo.getPackageVersionName(),
+                        ApkInfo.getPackageVersionCode(),
                         BuildConfig.MIN_SDK_VERSION,
                         mIsMultiProcessEnabled,
                         packageId,
@@ -538,10 +577,6 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                 if (ApkInfo.isDebugAndroidOrApp()) {
                     cl.appendSwitch(AwSwitches.WEBVIEW_LOG_JS_CONSOLE_MESSAGES);
                 }
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                checkProcessUid();
             }
 
             boolean isDeveloperModeEnabled =
@@ -598,7 +633,7 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                                                 .WEBVIEW_MOVE_WORK_TO_PROVIDER_INIT_THREAD_POOL)) {
                     PostTask.postTask(
                             TaskTraits.USER_VISIBLE,
-                            () -> mAwInit.runNonUiThreadCapableStartupTasks());
+                            () -> StartupTasks.runNonUiThreadCapableStartupTasks(mStartupDelegate));
                 }
 
                 boolean enableSystemTracing =
@@ -608,11 +643,13 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                 if (WebViewCachedFlags.get()
                         .isCachedFeatureEnabled(AwFeatures.WEBVIEW_EARLY_TRACING_INIT)) {
                     AwBrowserProcess.disableTracingInitDuringBrowserMain();
+                    AwBrowserProcess.readTracingCommandLineOnMainThread();
                     AwBrowserProcess.initTracing(
                             enableSystemTracing, /* runningOnBackgroundThread= */ false);
                 } else if (WebViewCachedFlags.get()
                         .isCachedFeatureEnabled(AwFeatures.WEBVIEW_BACKGROUND_TRACING_INIT)) {
                     AwBrowserProcess.disableTracingInitDuringBrowserMain();
+                    AwBrowserProcess.readTracingCommandLineOnMainThread();
                     AwBrowserProcess.markTracingInitializedOnBackground();
                     // Posting as USER_VISIBLE because startup will eventually wait if it isn't done
                     // yet.
@@ -638,7 +675,9 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                             ? true
                             : androidXConfig.getPartitionedCookiesEnabled();
 
-            AwBrowserMainParts.setPartitionedCookiesDefaultState(partitionedCookies);
+            AwMetricsServiceClient.registerSyntheticFieldTrial(
+                    "WebViewPartitionedCookiesMetrics",
+                    partitionedCookies ? "Control" : "Disabled");
             if (!partitionedCookies) {
                 AwCookieManager.disablePartitionedCookiesGlobal();
             }
@@ -650,6 +689,9 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
             }
 
             // Here is where we can actually execute the safe mode actions.
+            if (CommandLine.getInstance().hasSwitch(AwSwitches.WEBVIEW_VERBOSE_LOGGING)) {
+                Log.i(TAG, "SafeMode enabled: " + mIsSafeModeEnabled);
+            }
             if (mIsSafeModeEnabled) {
                 try {
                     long safeModeQueryExecuteStart = SystemClock.elapsedRealtime();
@@ -674,24 +716,25 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
             }
 
             // This must happen after pref value has been read and SafeMode setup has completed.
-            setupStartupTaskExperiments(androidXConfig);
+            setupStartupTasksRunMode(androidXConfig);
 
-            if (!FastVariationsSeedSafeModeAction.hasRun()) {
-                mAwInit.startVariationsInit();
-            }
+            VariationsSeedLoader.startInit();
 
             if (WebViewCachedFlags.get()
                             .isCachedFeatureEnabled(AwFeatures.WEBVIEW_MOVE_WORK_TO_PROVIDER_INIT)
                     && !WebViewCachedFlags.get()
                             .isCachedFeatureEnabled(
                                     AwFeatures.WEBVIEW_MOVE_WORK_TO_PROVIDER_INIT_THREAD_POOL)) {
-                mAwInit.runNonUiThreadCapableStartupTasks();
+                StartupTasks.runNonUiThreadCapableStartupTasks(mStartupDelegate);
             }
 
             FlagOverrideHelper helper =
                     new FlagOverrideHelper(ProductionSupportedFlagList.sFlagList);
             helper.applyFlagOverrides(
-                    Map.of(AwFeatures.WEBVIEW_FILE_SYSTEM_ACCESS, shouldEnableFileSystemAccess()));
+                    Map.of(
+                            AwFeatures.WEBVIEW_FILE_SYSTEM_ACCESS,
+                            !CompatQuirks.isEnabled(
+                                    CompatQuirks.Quirk.DISABLE_FILESYSTEM_ACCESS_API)));
 
             // Set user-agent reduction command-line switches and feature flags for WebView.
             // We set command line switches as well because we want to read the configuration before
@@ -701,7 +744,8 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
             // 1) ReduceUserAgentMinorVersion: Enables reduction of the user-agent minor version.
             // 2) WebViewReduceUAAndroidVersionDeviceModel: Enables reduction of the user-agent
             //    Android version and device model.
-            boolean shouldEnableUserAgentReduction = shouldEnableUserAgentReduction();
+            boolean shouldEnableUserAgentReduction =
+                    !CompatQuirks.isEnabled(CompatQuirks.Quirk.FULL_USERAGENT);
             helper.applyFlagOverrides(
                     Map.of(
                             AwFeatures.WEBVIEW_REDUCE_UA_ANDROID_VERSION_DEVICE_MODEL,
@@ -715,103 +759,66 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
                         .appendSwitch(AwSwitches.WEBVIEW_REDUCE_UA_ANDROID_VERSION_DEVICE_MODEL);
             }
 
+            AconfigFlaggedApiDelegate delegate = AconfigFlaggedApiDelegate.getInstance();
+            boolean isNativeWebViewZygoteEnabled =
+                    delegate != null && delegate.isNativeWebViewZygoteEnabled(webViewDelegate);
+            AwBrowserProcess.setNativeWebViewZygoteEnabled(isNativeWebViewZygoteEnabled);
+
+            // This is the end of the provider initialization. All initialization logic must be
+            // before this point! Only startup metric recording should occur after this.
             setSingleton(this);
         }
-
-        mInitInfo.mDuration = SystemClock.uptimeMillis() - mInitInfo.mStartTime;
-        RecordHistogram.recordTimesHistogram(
-                "Android.WebView.Startup.CreationTime.Stage1.FactoryInit", mInitInfo.mDuration);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            WebViewFactory.StartupTimestamps startupTimestamps =
-                    mWebViewDelegate.getStartupTimestamps();
-            mInitInfo.mTotalFactoryInitStartTime = startupTimestamps.getWebViewLoadStart();
-            mInitInfo.mTotalFactoryInitDuration =
-                    SystemClock.uptimeMillis() - mInitInfo.mTotalFactoryInitStartTime;
-            RecordHistogram.recordTimesHistogram(
-                    "Android.WebView.Startup.CreationTime.TotalFactoryInitTime",
-                    mInitInfo.mTotalFactoryInitDuration);
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                RecordHistogram.recordTimesHistogram(
-                        "Android.WebView.Startup.CreationTime.TotalFactoryInitTime.MainLooper",
-                        mInitInfo.mTotalFactoryInitDuration);
-            } else {
-                RecordHistogram.recordTimesHistogram(
-                        "Android.WebView.Startup.CreationTime.TotalFactoryInitTime.NotMainLooper",
-                        mInitInfo.mTotalFactoryInitDuration);
-            }
-            RecordHistogram.recordTimesHistogram(
-                    "Android.WebView.Startup.CreationTime.CreateContextTime",
-                    startupTimestamps.getCreateContextEnd()
-                            - startupTimestamps.getCreateContextStart());
-            RecordHistogram.recordTimesHistogram(
-                    "Android.WebView.Startup.CreationTime.AssetsAddTime",
-                    startupTimestamps.getAddAssetsEnd() - startupTimestamps.getAddAssetsStart());
-            RecordHistogram.recordTimesHistogram(
-                    "Android.WebView.Startup.CreationTime.GetClassLoaderTime",
-                    startupTimestamps.getGetClassLoaderEnd()
-                            - startupTimestamps.getGetClassLoaderStart());
-            RecordHistogram.recordTimesHistogram(
-                    "Android.WebView.Startup.CreationTime.NativeLoadTime",
-                    startupTimestamps.getNativeLoadEnd() - startupTimestamps.getNativeLoadStart());
-            RecordHistogram.recordTimesHistogram(
-                    "Android.WebView.Startup.CreationTime.GetProviderClassForNameTime",
-                    startupTimestamps.getProviderClassForNameEnd()
-                            - startupTimestamps.getProviderClassForNameStart());
-        }
-
-        AconfigFlaggedApiDelegate delegate = AconfigFlaggedApiDelegate.getInstance();
-        boolean isNativeWebViewZygoteEnabled =
-                delegate != null && delegate.isNativeWebViewZygoteEnabled(webViewDelegate);
-        AwBrowserProcess.setNativeWebViewZygoteEnabled(isNativeWebViewZygoteEnabled);
+        mStartupTimings = new FactoryStartupTimings(startTime, webViewDelegate);
+        mStartupDelegate.setStartupTimings(mStartupTimings);
     }
 
     // The startup tasks are setup to run based on the following logic:
-    // 1. The AndroidX preference is checked first,
-    // 2. If it's not set, the manifest metadata is checked,
-    // 3. Then the commandline switch is checked,
-    // 4. Finally, the feature flag is checked.
-    private void setupStartupTaskExperiments(AndroidXProcessGlobalConfig androidXConfig) {
+    // 1. The commandline switch is checked first (developer/test override),
+    // 2. The AndroidX preference is checked next,
+    // 3. If it's not set, the manifest metadata is checked,
+    // 4. Finally, the default (async) is used.
+    private void setupStartupTasksRunMode(AndroidXProcessGlobalConfig androidXConfig) {
+        if (CommandLine.getInstance().hasSwitch(AwSwitches.WEBVIEW_RUN_STARTUP_TASKS_SYNC)) {
+            return;
+        }
+
+        boolean forceSync;
         switch (androidXConfig.getUiThreadStartupMode()) {
             case ProcessGlobalConfigConstants.UI_THREAD_STARTUP_MODE_DEFAULT:
-                {
-                    if (ManifestMetadataUtil.shouldForceSyncBrowserStartup()) {
-                        runStartupTasksAsync(false);
-                    } else {
-                        runStartupTasksAsync(true);
-                    }
-                    return;
-                }
+                forceSync = ManifestMetadataUtil.shouldForceSyncBrowserStartup();
+                break;
             case ProcessGlobalConfigConstants.UI_THREAD_STARTUP_MODE_SYNC:
-                runStartupTasksAsync(false);
-                return;
+                forceSync = true;
+                break;
             case ProcessGlobalConfigConstants.UI_THREAD_STARTUP_MODE_ASYNC_LONG_TASKS:
             case ProcessGlobalConfigConstants.UI_THREAD_STARTUP_MODE_ASYNC_SHORT_TASKS:
             case ProcessGlobalConfigConstants.UI_THREAD_STARTUP_MODE_ASYNC_VERY_SHORT_TASKS:
             case ProcessGlobalConfigConstants.UI_THREAD_STARTUP_MODE_ASYNC_PLUS_MULTI_PROCESS:
-                runStartupTasksAsync(true);
-                return;
+                forceSync = false;
+                break;
             default:
                 throw new RuntimeException(
                         "Invalid AndroidXProcessGlobalConfig UI thread startup mode: "
                                 + androidXConfig.getUiThreadStartupMode());
         }
-    }
-
-    private void runStartupTasksAsync(boolean enabled) {
-        mAwInit.runStartupTasksAsync(enabled);
-        AwBrowserMainParts.setRunStartupTasksAsync(enabled);
+        if (forceSync) {
+            CommandLine.getInstance().appendSwitch(AwSwitches.WEBVIEW_RUN_STARTUP_TASKS_SYNC);
+        }
     }
 
     /* package */ static void checkStorageIsNotDeviceProtected(Context context) {
-        // The PAC processor service uses WebViewFactoryProvider.getPacProcessor() to
-        // get the JS engine it needs to run PAC scripts. It doesn't use the rest of
-        // WebView and this use case does not really store any meaningful data in the
-        // WebView data directory, but the PAC service needs to be able to run before
-        // the device is unlocked so that other apps running in that state can make
-        // proxy lookups. So, we just skip the check for it and don't care whether it
-        // is using DE or CE storage.
-        if ("com.android.pacprocessor".equals(context.getPackageName())) {
+        // Both the legacy PAC processor service and the multi PAC processor service
+        // use WebViewFactoryProvider.getPacProcessor() to get the JS engine it needs
+        // to run PAC scripts. They don't use the rest of WebView and this use case
+        // does not really store any meaningful data in the WebView data directory,
+        // but the PAC service needs to be able to run before the device is unlocked
+        // so that other apps running in that state can make proxy lookups. So, we
+        // just skip the check for these services and don't care whether they are
+        // using DE or CE storage.
+        String pkg = context.getPackageName();
+        if ("com.android.pacprocessor".equals(pkg)
+                || "com.android.multipacprocessor".equals(pkg)
+                || "com.google.android.multipacprocessor".equals(pkg)) {
             return;
         }
 
@@ -896,19 +903,25 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
         try (DualTraceEvent event =
                 DualTraceEvent.scoped("WebView.APICall.Framework.GET_GEOLOCATION_PERMISSIONS")) {
             SharedStatics.recordStaticApiCall(ApiCall.GET_GEOLOCATION_PERMISSIONS);
-            return mAwInit.getDefaultProfile(CallSite.GET_DEFAULT_GEOLOCATION_PERMISSIONS)
+            return mAwInit.getDefaultProfile(StartupCallSite.GET_DEFAULT_GEOLOCATION_PERMISSIONS)
                     .getGeolocationPermissions();
         }
     }
 
     @Override
     public CookieManager getCookieManager() {
-        return mAwInit.getDefaultCookieManager();
+        synchronized (mLazyInitLock) {
+            if (mDefaultCookieManager == null) {
+                mDefaultCookieManager =
+                        new CookieManagerAdapter(AwCookieManager.getDefaultCookieManager());
+            }
+            return mDefaultCookieManager;
+        }
     }
 
     @Override
     public ServiceWorkerController getServiceWorkerController() {
-        return mAwInit.getDefaultProfile(CallSite.GET_DEFAULT_SERVICE_WORKER_CONTROLLER)
+        return mAwInit.getDefaultProfile(StartupCallSite.GET_DEFAULT_SERVICE_WORKER_CONTROLLER)
                 .getServiceWorkerController();
     }
 
@@ -919,17 +932,37 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
 
     @Override
     public WebIconDatabase getWebIconDatabase() {
-        return mAwInit.getWebIconDatabase();
+        StartupController.getInstance()
+                .triggerAndWaitForChromiumStarted(StartupCallSite.GET_WEB_ICON_DATABASE);
+        ApiCallLogger.recordWebViewApiCall(
+                ApiCallLogger.ApiCall.WEB_ICON_DATABASE_GET_INSTANCE,
+                ApiCallLogger.ApiCallUserAction.WEB_ICON_DATABASE_GET_INSTANCE);
+        synchronized (mLazyInitLock) {
+            if (mWebIconDatabase == null) {
+                mWebIconDatabase = new WebIconDatabaseAdapter();
+            }
+            return mWebIconDatabase;
+        }
     }
 
     @Override
     public WebStorage getWebStorage() {
-        return mAwInit.getDefaultProfile(CallSite.GET_DEFAULT_WEB_STORAGE).getWebStorage();
+        return mAwInit.getDefaultProfile(StartupCallSite.GET_DEFAULT_WEB_STORAGE).getWebStorage();
     }
 
     @Override
     public WebViewDatabase getWebViewDatabase(final Context context) {
-        return mAwInit.getDefaultWebViewDatabase(context);
+        StartupController.getInstance()
+                .triggerAndWaitForChromiumStarted(StartupCallSite.GET_DEFAULT_WEBVIEW_DATABASE);
+        synchronized (mLazyInitLock) {
+            if (mDefaultWebViewDatabase == null) {
+                mDefaultWebViewDatabase =
+                        new WebViewDatabaseAdapter(
+                                this,
+                                HttpAuthDatabase.newInstance(context, HTTP_AUTH_DATABASE_FILE));
+            }
+            return mDefaultWebViewDatabase;
+        }
     }
 
     WebViewDelegate getWebViewDelegate() {
@@ -942,14 +975,14 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
 
     @Override
     public TracingController getTracingController() {
-        mAwInit.triggerAndWaitForChromiumStarted(
-                WebViewChromiumAwInit.CallSite.GET_TRACING_CONTROLLER);
-        synchronized (mAwInit.getLazyInitLock()) {
+        StartupController.getInstance()
+                .triggerAndWaitForChromiumStarted(StartupCallSite.GET_TRACING_CONTROLLER);
+        synchronized (mLazyInitLock) {
             if (mTracingController == null) {
                 mTracingController =
                         new TracingControllerAdapter(
                                 new SharedTracingControllerAdapter(
-                                        mAwInit.getRunQueue(), mAwInit.getAwTracingController()));
+                                        getRunQueue(), AwTracingController.getInstance()));
             }
             return mTracingController;
         }
@@ -1000,10 +1033,6 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
         return GlueApiHelperForR.createPacProcessor();
     }
 
-    public InitInfo getInitInfo() {
-        return mInitInfo;
-    }
-
     private boolean shouldEnableContextExperiment() {
         // Command line switch overrides all other conditions.
         if (CommandLine.getInstance().hasSwitch(AwSwitches.WEBVIEW_USE_SEPARATE_RESOURCE_CONTEXT)) {
@@ -1040,69 +1069,109 @@ public class WebViewChromiumFactoryProvider implements WebViewFactoryProvider {
         return true;
     }
 
-    // These values are persisted to logs. Entries should not be renumbered and
-    // numeric values should never be reused.
-    //
-    // LINT.IfChange(UidType)
-    @IntDef({
-        UidType.ROOT,
-        UidType.SYSTEM,
-        UidType.PHONE,
-        UidType.NFC,
-        UidType.BLUETOOTH,
-        UidType.WIFI,
-        UidType.SHELL,
-        UidType.OTHER_NON_APP
-    })
-    private @interface UidType {
-        int ROOT = 0;
-        int SYSTEM = 1;
-        int PHONE = 2;
-        int NFC = 3;
-        int BLUETOOTH = 4;
-        int WIFI = 5;
-        int SHELL = 6;
-        int OTHER_NON_APP = 7;
-        int COUNT = 8;
-    }
+    private AwContents mDestroyedAwContents;
 
-    // LINT.ThenChange(//tools/metrics/histograms/metadata/android/enums.xml:AndroidUidType)
-
-    private static void recordNonAppUid(@UidType int uidType) {
-        RecordHistogram.recordEnumeratedHistogram(
-                "Android.WebView.NonAppUid", uidType, UidType.COUNT);
-    }
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    private static void checkProcessUid() {
-        int appId = UserHandle.getAppId(Process.myUid());
-        switch (appId) {
-            case Process.ROOT_UID:
-                recordNonAppUid(UidType.ROOT);
-                break;
-            case Process.SYSTEM_UID:
-                recordNonAppUid(UidType.SYSTEM);
-                break;
-            case Process.PHONE_UID:
-                recordNonAppUid(UidType.PHONE);
-                break;
-            case 1027 /* Process.NFC_UID */:
-                recordNonAppUid(UidType.NFC);
-                break;
-            case Process.BLUETOOTH_UID:
-                recordNonAppUid(UidType.BLUETOOTH);
-                break;
-            case Process.WIFI_UID:
-                recordNonAppUid(UidType.WIFI);
-                break;
-            case Process.SHELL_UID:
-                recordNonAppUid(UidType.SHELL);
-                break;
-            default:
-                if (appId < Process.FIRST_APPLICATION_UID) {
-                    recordNonAppUid(UidType.OTHER_NON_APP);
-                }
-                break;
+    private static class StubInternalAccessAdapter implements AwContents.InternalAccessDelegate {
+        @Override
+        public boolean super_onKeyUp(int arg0, KeyEvent arg1) {
+            return false;
         }
+
+        @Override
+        public boolean super_dispatchKeyEvent(KeyEvent event) {
+            return false;
+        }
+
+        @Override
+        public boolean super_onGenericMotionEvent(MotionEvent arg0) {
+            return false;
+        }
+
+        @Override
+        public void super_onConfigurationChanged(Configuration arg0) {}
+
+        @Override
+        public int super_getScrollBarStyle() {
+            return android.view.View.SCROLLBARS_INSIDE_OVERLAY;
+        }
+
+        @Override
+        public void super_startActivityForResult(Intent intent, int requestCode) {}
+
+        @Override
+        public void onScrollChanged(int l, int t, int oldl, int oldt) {}
+
+        @Override
+        public void overScrollBy(
+                int deltaX,
+                int deltaY,
+                int scrollX,
+                int scrollY,
+                int scrollRangeX,
+                int scrollRangeY,
+                int maxOverScrollX,
+                int maxOverScrollY,
+                boolean isTouchEvent) {}
+
+        @Override
+        public void super_scrollTo(int scrollX, int scrollY) {}
+
+        @Override
+        public void setMeasuredDimension(int measuredWidth, int measuredHeight) {}
+    }
+
+    public AwContents getSharedDestroyedAwContents() {
+        if (mDestroyedAwContents == null) {
+            Context appContext = ContextUtils.getApplicationContext();
+            ViewGroup stubView = new FrameLayout(appContext);
+
+            AwBrowserContext defaultContext =
+                    AwBrowserContextStore.getNamedContext(
+                            AwBrowserContext.getDefaultContextName(), true);
+
+            mDestroyedAwContents =
+                    new AwContents(
+                            defaultContext,
+                            stubView,
+                            appContext,
+                            new StubInternalAccessAdapter(),
+                            this.getWebViewDelegate()::drawWebViewFunctor,
+                            awContents ->
+                                    new WebViewContentsClientAdapter(
+                                            awContents, this.getWebViewDelegate()),
+                            new AwContents.DependencyFactory());
+            mDestroyedAwContents.destroy();
+        }
+        return mDestroyedAwContents;
+    }
+
+    private static boolean isQuirkEnabled(@CompatQuirks.Quirk int quirk) {
+        int targetSdkVersion =
+                ContextUtils.getApplicationContext().getApplicationInfo().targetSdkVersion;
+        return switch (quirk) {
+            case CompatQuirks.Quirk.ALLOW_ALL_CLEARTEXT_TRAFFIC ->
+                    targetSdkVersion < Build.VERSION_CODES.O;
+            case CompatQuirks.Quirk.ALLOW_SNIFFING_FILE_URLS,
+                    CompatQuirks.Quirk.DATA_DIRECTORY_LOCK_WARN_ONLY ->
+                    targetSdkVersion < Build.VERSION_CODES.P;
+            case CompatQuirks.Quirk.FIXUP_OCTOTHORPES_IN_LOAD_DATA ->
+                    targetSdkVersion < Build.VERSION_CODES.Q;
+            case CompatQuirks.Quirk.ALLOW_FILE_URL_ACCESS_BY_DEFAULT ->
+                    targetSdkVersion < Build.VERSION_CODES.R;
+            case CompatQuirks.Quirk.LEGACY_DARK_MODE ->
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                            ? targetSdkVersion < Build.VERSION_CODES.TIRAMISU
+                            : !CompatChanges.isChangeEnabled(
+                                    WebSettings.ENABLE_SIMPLIFIED_DARK_MODE);
+            case CompatQuirks.Quirk.FULL_USERAGENT ->
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN
+                            || !CompatChanges.isChangeEnabled(
+                                    WebSettings.ENABLE_USER_AGENT_REDUCTION);
+            case CompatQuirks.Quirk.DISABLE_FILESYSTEM_ACCESS_API ->
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN
+                            || !CompatChanges.isChangeEnabled(
+                                    WebChromeClient.FileChooserParams.ENABLE_FILE_SYSTEM_ACCESS);
+            default -> false;
+        };
     }
 }

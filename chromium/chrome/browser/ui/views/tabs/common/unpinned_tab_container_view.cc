@@ -15,6 +15,8 @@
 #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_layout.h"
+#include "components/tabs/public/tab_group.h"
+#include "content/public/browser/navigation_controller.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/scroll_view.h"
@@ -201,6 +203,10 @@ bool UnpinnedTabContainerView::IsViewDragging(
 
 bool UnpinnedTabContainerView::ShouldAnimateOpacityForAddAndRemove(
     const views::View& child_view) const {
+  if (collection_node_ &&
+      collection_node_->orientation() == TabStripOrientation::kHorizontal) {
+    return false;
+  }
   // Only animate opacity for tab views.
   return views::IsViewClass<TabView>(&child_view);
 }
@@ -208,6 +214,46 @@ bool UnpinnedTabContainerView::ShouldAnimateOpacityForAddAndRemove(
 bool UnpinnedTabContainerView::ShouldSnapToTarget(
     const views::View& child_view) const {
   return views::IsViewClass<SplitTabView>(&child_view);
+}
+
+std::optional<views::SizeBound>
+UnpinnedTabContainerView::GetAvailableMainAxisSpaceOverride() const {
+  if (!collection_node_ ||
+      collection_node_->orientation() != TabStripOrientation::kHorizontal) {
+    return std::nullopt;
+  }
+  const auto* scroll_view = GetScrollViewForContainer();
+  if (scroll_view && scroll_view->IsHorizontalContentOverflowing()) {
+    // When overflowing and scrollable, the available space for tab layout
+    // is strictly the visible viewport width so tabs do not expand to the
+    // total scrollable content width.
+    const int viewport_width = scroll_view->GetVisibleRect().width();
+    if (viewport_width > 0) {
+      return views::SizeBound(viewport_width);
+    }
+    if (scroll_view->width() > 0) {
+      return views::SizeBound(scroll_view->width());
+    }
+  }
+  // When not overflowing, return the total available unpinned capacity
+  // allocated by TabStripViewLayout so tabs have room to expand.
+  if (available_space_.is_bounded()) {
+    return available_space_;
+  }
+  if (scroll_view && scroll_view->width() > 0) {
+    return views::SizeBound(scroll_view->width());
+  }
+  return std::nullopt;
+}
+
+gfx::Size UnpinnedTabContainerView::GetTargetPreferredSize() const {
+  return layout_manager_->GetTargetPreferredSize();
+}
+
+int UnpinnedTabContainerView::GetUnconstrainedPreferredWidth() const {
+  return static_cast<UnpinnedTabContainerViewLayout*>(
+             layout_manager_->target_layout_manager())
+      ->GetUnconstrainedPreferredWidth(this);
 }
 
 void UnpinnedTabContainerView::ResetCollectionNode() {
@@ -255,6 +301,10 @@ DraggedTabsContainer& UnpinnedTabContainerView::GetTabDragTarget(
       continue;
     }
 
+    if (group_view->IsGroupFocused()) {
+      return *group_view;
+    }
+
     if (group_view->IsHandlingDrag()) {
       if (ShouldDragRemainInGroup(*group_view, layout.bounds,
                                   point_in_screen)) {
@@ -264,6 +314,7 @@ DraggedTabsContainer& UnpinnedTabContainerView::GetTabDragTarget(
       }
     }
 
+    const gfx::Rect group_bounds = GetMirroredRect(layout.bounds);
     if (dragging_view_bounds) {
       const auto header_size = is_horizontal
                                    ? group_view->group_header()->width()
@@ -271,7 +322,7 @@ DraggedTabsContainer& UnpinnedTabContainerView::GetTabDragTarget(
       const auto required_overlap_amount =
           header_size * kMinHeaderHeightPctForGroupEntry;
       if (HasMinimumOverlap(
-              *dragging_view_bounds, layout.bounds,
+              *dragging_view_bounds, group_bounds,
               is_horizontal ? std::make_optional(required_overlap_amount)
                             : std::nullopt,
               is_horizontal ? std::nullopt
@@ -279,10 +330,10 @@ DraggedTabsContainer& UnpinnedTabContainerView::GetTabDragTarget(
         return *group_view;
       }
     } else if (is_horizontal
-                   ? (layout.bounds.x() <= point_in_container.x() &&
-                      layout.bounds.right() >= point_in_container.x())
-                   : (layout.bounds.y() <= point_in_container.y() &&
-                      layout.bounds.bottom() >= point_in_container.y())) {
+                   ? (group_bounds.x() <= point_in_container.x() &&
+                      group_bounds.right() >= point_in_container.x())
+                   : (group_bounds.y() <= point_in_container.y() &&
+                      group_bounds.bottom() >= point_in_container.y())) {
       // If neither the group or this container are handling a drag and the drag
       // point falls in the group (e.g. when starting the drag), then use the
       // group.
@@ -296,6 +347,11 @@ bool UnpinnedTabContainerView::ShouldDragRemainInGroup(
     const TabGroupView& group_view,
     const gfx::Rect& proposed_group_bounds,
     const gfx::Point& point_in_screen) const {
+  // If in focused mode, then the group should always handle the drag.
+  if (group_view.IsGroupFocused()) {
+    return true;
+  }
+
   gfx::Point point_in_group =
       views::View::ConvertPointFromScreen(&group_view, point_in_screen);
   auto dragging_view_bounds_in_group =
@@ -321,7 +377,7 @@ bool UnpinnedTabContainerView::ShouldDragRemainInGroup(
       dragging_size - (header_size * kMinHeaderHeightPctForGroupExit);
 
   return HasMinimumOverlap(
-      dragging_view_bounds_from_group, proposed_group_bounds,
+      dragging_view_bounds_from_group, GetMirroredRect(proposed_group_bounds),
       is_horizontal ? std::make_optional(required_overlap_amount)
                     : std::nullopt,
       is_horizontal ? std::nullopt

@@ -3,26 +3,31 @@
 #ifndef COMPONENTS_AD_BLOCKER_IOS_IOS_RULES_COMPILER_H_
 #define COMPONENTS_AD_BLOCKER_IOS_IOS_RULES_COMPILER_H_
 
-#include <set>
-
+#include "base/files/file_path.h"
 #include "base/values.h"
+#include "components/ad_blocker/core/parser/adblock_rule_parser.h"
 #include "components/ad_blocker/core/parser/parse_result.h"
 
 namespace adblock_filter {
 // Used in tests
-std::string CompileIosRulesToString(bool allow_strict_blocking,
-                                    const ParseResult& parse_result,
-                                    const RuleSourceSettings& source_settings,
-                                    bool pretty_print);
+std::string CompileIosRulesToString(
+    const ParseResult& parse_result,
+    const RuleParser::RuleSourceSettingsImpl& source_settings,
+    bool pretty_print);
 
-bool CompileIosRules(bool allow_strict_blocking,
-                     const ParseResult& parse_result,
-                     const RuleSourceSettings& source_settings,
-                     const base::FilePath& output_path,
-                     std::string& checksum);
+std::optional<std::string> CompileIosRules(
+    const ParseResult& parse_result,
+    const RuleParser::RuleSourceSettingsImpl& source_settings,
+    const base::FilePath& output_path);
 
-base::Value CompileExceptionsRule(const std::set<std::string>& exceptions,
-                                  bool process_list);
+enum class OverrideRuleType {
+  kIncludeCategory,
+  kExcludeCategory,
+  kDocumentBlocking,
+  kFirstPartyBlocking
+};
+base::Value CompileOverrideRule(const absl::flat_hash_set<std::string>* domains,
+                                OverrideRuleType override_type);
 }  // namespace adblock_filter
 
 #endif  // COMPONENTS_AD_BLOCKER_IOS_IOS_RULES_COMPILER_H_

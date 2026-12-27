@@ -7,8 +7,11 @@
 #include <string>
 
 #include "base/check.h"
+#include "base/feature_list.h"
 #include "base/notreached.h"
+#include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/devtools/features.h"
 #include "chrome/browser/policy/developer_tools_policy_checker.h"
 #include "chrome/browser/policy/developer_tools_policy_checker_factory.h"
 #include "chrome/browser/policy/developer_tools_policy_handler.h"
@@ -19,6 +22,7 @@
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "extensions/buildflags/buildflags.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
@@ -31,11 +35,13 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_url_info.h"
 #include "chrome/browser/web_applications/web_app.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/browser/web_applications/web_app_registrar.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/browser/web_applications/web_app_utils.h"
+#include "components/webapps/isolated_web_apps/scheme.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -85,6 +91,34 @@ bool IsRestrictedExtension(const extensions::Extension* extension,
 
 bool IsInspectionAllowed(Profile* profile,
                          content::DevToolsAgentHost* agent_host) {
+  if (base::FeatureList::IsEnabled(features::kDevToolsTargetLevelEvaluation)) {
+    GURL target_url = agent_host->GetURL();
+    if (!IsInspectionAllowed(profile, target_url)) {
+      return false;
+    }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+    // Enforce extension policy at the target level before falling back to the
+    // parent WebContents.
+    if (target_url.SchemeIs(extensions::kExtensionScheme)) {
+      if (auto* registry = extensions::ExtensionRegistry::Get(profile)) {
+        if (const extensions::Extension* extension =
+                registry->GetInstalledExtension(
+                    std::string(target_url.host()))) {
+          if (!IsInspectionAllowed(profile, extension)) {
+            return false;
+          }
+        }
+      }
+    }
+#endif
+
+    if (content::WebContents* web_contents = agent_host->GetWebContents()) {
+      return IsInspectionAllowed(profile, web_contents);
+    }
+    return true;
+  }
+
   if (content::WebContents* web_contents = agent_host->GetWebContents()) {
     return IsInspectionAllowed(profile, web_contents);
   }
@@ -98,26 +132,41 @@ bool IsInspectionAllowed(Profile* profile, content::WebContents* web_contents) {
         profile, static_cast<const extensions::Extension*>(nullptr));
   }
 
-  policy::DeveloperToolsPolicyChecker* checker =
-      policy::DeveloperToolsPolicyCheckerFactory::GetForBrowserContext(profile);
-  if (checker) {
+  if (base::FeatureList::IsEnabled(features::kDevToolsTargetLevelEvaluation)) {
     if (content::RenderFrameHost* main_frame =
             web_contents->GetPrimaryMainFrame()) {
-      bool is_blocked = false;
-      main_frame->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
-        if (frame->GetLastCommittedURL().is_empty() ||
-            frame->GetLastCommittedURL().SchemeIs(url::kAboutScheme)) {
-          return;
-        }
-        auto frame_availability = checker->GetDevToolsAvailabilityForUrl(
-            frame->GetLastCommittedURL());
-        if (frame_availability == policy::DeveloperToolsPolicyChecker::
-                                      DevToolsAvailability::kDisallowed) {
-          is_blocked = true;
-        }
-      });
-      if (is_blocked) {
+      if (!IsInspectionAllowed(profile, main_frame->GetLastCommittedURL())) {
         return false;
+      }
+    }
+  } else {
+    policy::DeveloperToolsPolicyChecker* checker =
+        policy::DeveloperToolsPolicyCheckerFactory::GetForBrowserContext(
+            profile);
+    if (checker) {
+      if (content::RenderFrameHost* main_frame =
+              web_contents->GetPrimaryMainFrame()) {
+        using FrameIterationAction =
+            content::RenderFrameHost::FrameIterationAction;
+        bool is_blocked = false;
+        main_frame->ForEachRenderFrameHostWithAction(
+            [&](content::RenderFrameHost* frame) {
+              if (frame->GetLastCommittedURL().is_empty() ||
+                  frame->GetLastCommittedURL().SchemeIs(url::kAboutScheme)) {
+                return FrameIterationAction::kContinue;
+              }
+              auto frame_availability = checker->GetDevToolsAvailabilityForUrl(
+                  frame->GetLastCommittedURL());
+              if (frame_availability == policy::DeveloperToolsPolicyChecker::
+                                            DevToolsAvailability::kDisallowed) {
+                is_blocked = true;
+                return FrameIterationAction::kStop;
+              }
+              return FrameIterationAction::kContinue;
+            });
+        if (is_blocked) {
+          return false;
+        }
       }
     }
   }
@@ -147,6 +196,8 @@ bool IsInspectionAllowed(Profile* profile, content::WebContents* web_contents) {
   }
 #endif
 
+  policy::DeveloperToolsPolicyChecker* checker =
+      policy::DeveloperToolsPolicyCheckerFactory::GetForBrowserContext(profile);
   if (checker) {
     auto url_availability =
         checker->GetDevToolsAvailabilityForUrl(web_contents->GetURL());
@@ -285,6 +336,24 @@ bool IsInspectionAllowed(Profile* profile, const GURL& url) {
                 std::string(url.host()),
                 extensions::ExtensionRegistry::EVERYTHING)) {
       return IsInspectionAllowed(profile, extension);
+    }
+  }
+#endif
+
+#if !BUILDFLAG(IS_ANDROID)
+  if (url.SchemeIs(webapps::kIsolatedAppScheme) &&
+      web_app::AreWebAppsEnabled(profile)) {
+    base::expected<web_app::IsolatedWebAppUrlInfo, std::string> url_info =
+        web_app::IsolatedWebAppUrlInfo::Create(url);
+    if (url_info.has_value()) {
+      if (auto* web_app_provider =
+              web_app::WebAppProvider::GetForWebApps(profile)) {
+        if (const web_app::WebApp* web_app =
+                web_app_provider->registrar_unsafe().GetAppById(
+                    url_info->app_id())) {
+          return IsInspectionAllowed(profile, web_app);
+        }
+      }
     }
   }
 #endif

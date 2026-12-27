@@ -88,8 +88,9 @@ public class SearchEngineIconUtils {
 
         // Vivaldi
         if (BuildConfig.IS_VIVALDI) {
-            // Handling the corner case for Google search engine. Ref: VAB-11667
-            if (pageUrl.getSpec().contains("{google:baseURL}")) {
+            // Handling the corner case for Google search engine. Ref: VAB-11667, VAB-13403
+            if (pageUrl.getSpec().contains("{google:baseURL}") ||
+                    pageUrl.getSpec().contains("google.com")) {
                 logoView.setImageBitmap(BitmapFactory.decodeResource(
                         context.getResources(), R.drawable.search_engine_google));
                 return;

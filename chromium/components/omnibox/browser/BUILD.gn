@@ -179,8 +179,6 @@ static_library("browser") {
     "actions/tab_switch_action.h",
     "aim_eligibility_service.cc",
     "aim_eligibility_service.h",
-    "answers_cache.cc",
-    "answers_cache.h",
     "autocomplete_classifier.cc",
     "autocomplete_classifier.h",
     "autocomplete_controller.cc",
@@ -224,6 +222,8 @@ static_library("browser") {
     "bookmark_provider.h",
     "bookmark_scoring_signals_annotator.cc",
     "bookmark_scoring_signals_annotator.h",
+    "brave_search_suggestion_parser.cc",
+    "brave_search_suggestion_parser.h",
     "builtin_provider.cc",
     "builtin_provider.h",
     "calculator_provider.cc",
@@ -345,8 +345,6 @@ static_library("browser") {
     "shortcuts_database.h",
     "shortcuts_provider.cc",
     "shortcuts_provider.h",
-    "suggestion_answer.cc",
-    "suggestion_answer.h",
     "suggestion_group_util.cc",
     "suggestion_group_util.h",
     "tab_group_provider.cc",
@@ -485,13 +483,15 @@ static_library("browser") {
     public_deps += [
       "//components/keyed_service/content",
       "//components/permissions",
-      "//content/public/browser",
       "//services/device/public/mojom",
     ]
     sources += [
       "geolocation_header_service.cc",
       "geolocation_header_service.h",
     ]
+  }
+  if (use_blink) {
+    public_deps += [ "//content/public/browser" ]
   }
 
   if ((!is_android || enable_vr) && !is_ios) {
@@ -548,6 +548,7 @@ static_library("location_bar") {
     "autocomplete_input.cc",
     "autocomplete_input.h",
     "autocomplete_scheme_classifier.h",
+    "location_bar_model.cc",
     "location_bar_model.h",
     "location_bar_model_delegate.cc",
     "location_bar_model_delegate.h",
@@ -562,6 +563,7 @@ static_library("location_bar") {
     "//components/omnibox/common",
     "//components/security_state/core",
     "//third_party/metrics_proto",
+    "//ui/base/unowned_user_data",
     "//url",
   ]
   deps = [
@@ -625,11 +627,12 @@ if (is_android) {
       "android/java/res/drawable/action_directions.xml",
       "android/java/res/drawable/action_reviews.xml",
       "android/java/res/drawable/enterprise_management.xml",
+      "android/java/res/drawable/gpp_maybe.xml",
+      "android/java/res/drawable/ic_settings_tune_20dp.xml",
       "android/java/res/drawable/ic_settings_tune_24dp.xml",
       "android/java/res/drawable/omnibox_dangerous.xml",
       "android/java/res/drawable/omnibox_no_encryption.xml",
       "android/java/res/drawable/omnibox_not_secure_warning.xml",
-      "android/java/res/drawable/shield_question.xml",
       "android/java/res/values-sw600dp/dimens.xml",
       "android/java/res/values/colors.xml",
       "android/java/res/values/dimens.xml",
@@ -676,6 +679,7 @@ if (is_android) {
       "android/java/src/org/chromium/components/omnibox/AutocompleteRequestType.java",
       "android/java/src/org/chromium/components/omnibox/AutocompleteResult.java",
       "android/java/src/org/chromium/components/omnibox/OmniboxFocusReason.java",
+      "android/java/src/org/chromium/components/omnibox/PageClassificationUtils.java",
       "android/java/src/org/chromium/components/omnibox/TextSelection.java",
       "android/java/src/org/chromium/components/omnibox/ToolModeUtils.java",
       "android/java/src/org/chromium/components/omnibox/action/OmniboxAction.java",
@@ -695,14 +699,11 @@ if (is_android) {
       "//components/cached_flags:java",
       "//components/embedder_support/android:util_java",
       "//components/omnibox/common:features_java",
-      "//components/saved_tab_groups/public:java",
       "//components/search_engines/android:java",
-      "//components/security_state/core:security_state_enums_java",
       "//third_party/android_deps:protobuf_lite_runtime_java",
       "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/androidx:androidx_collection_collection_java",
       "//third_party/androidx:androidx_core_core_java",
-      "//third_party/androidx:androidx_interpolator_interpolator_java",
       "//third_party/jni_zero:jni_zero_java",
       "//third_party/metrics_proto:metrics_proto_java",
       "//ui/android:ui_full_java",
@@ -725,6 +726,8 @@ if (is_android) {
     sources = [
       "android/java/src/org/chromium/components/omnibox/AutocompleteInputUnitTest.java",
       "android/java/src/org/chromium/components/omnibox/AutocompleteResultUnitTest.java",
+      "android/java/src/org/chromium/components/omnibox/OmniboxUrlEmphasizerUnitTest.java",
+      "android/java/src/org/chromium/components/omnibox/PageClassificationUtilsUnitTest.java",
       "android/java/src/org/chromium/components/omnibox/SecurityStatusIconUnitTest.java",
       "android/java/src/org/chromium/components/omnibox/ToolModeUtilsUnitTest.java",
     ]
@@ -737,14 +740,13 @@ if (is_android) {
       "//base:base_junit_test_support",
       "//components/browser_ui/settings/android:java",
       "//components/browser_ui/styles/android:java_resources",
-      "//components/cached_flags:java",
-      "//components/embedder_support/android:util_java",
       "//components/omnibox/common:features_java",
       "//components/security_state/core:security_state_enums_java",
       "//third_party/android_deps:protobuf_lite_runtime_java",
       "//third_party/junit",
       "//third_party/metrics_proto:metrics_proto_java",
       "//third_party/mockito:mockito_java",
+      "//url:gurl_junit_test_support",
       "//url:url_java",
     ]
   }
@@ -777,7 +779,6 @@ if (is_android) {
       "autocomplete_match.h",
       "autocomplete_match_type.h",
       "most_visited_sites_provider.cc",
-      "suggestion_answer.h",
     ]
   }
 
@@ -827,6 +828,10 @@ static_library("test_support") {
     "test_scheme_classifier.cc",
     "test_scheme_classifier.h",
   ]
+
+  if (!is_ios) {
+    sources += [ "geolocation_header_service_test_api.h" ]
+  }
 
   public_deps = [
     ":browser",
@@ -894,7 +899,6 @@ source_set("unit_tests") {
     "actions/omnibox_pedal_provider_unittest.cc",
     "actions/omnibox_pedal_unittest.cc",
     "aim_eligibility_service_unittest.cc",
-    "answers_cache_unittest.cc",
     "autocomplete_controller_metrics_unittest.cc",
     "autocomplete_controller_unittest.cc",
     "autocomplete_grouper_groups_unittest.cc",
@@ -909,6 +913,7 @@ source_set("unit_tests") {
     "base_search_provider_unittest.cc",
     "bookmark_provider_unittest.cc",
     "bookmark_scoring_signals_annotator_unittest.cc",
+    "brave_search_suggestion_parser_unittest.cc",
     "builtin_provider_unittest.cc",
     "calculator_provider_unittest.cc",
     "clipboard_provider_unittest.cc",
@@ -952,7 +957,6 @@ source_set("unit_tests") {
     "shortcuts_backend_unittest.cc",
     "shortcuts_database_unittest.cc",
     "shortcuts_provider_unittest.cc",
-    "suggestion_answer_unittest.cc",
     "suggestion_group_unittest.cc",
     "tab_group_provider_unittest.cc",
     "tailored_word_break_iterator_unittest.cc",
@@ -993,7 +997,7 @@ source_set("unit_tests") {
     "//components/optimization_guide/core",
     "//components/optimization_guide/core:test_support",
     "//components/optimization_guide/proto:optimization_guide_proto",
-    "//components/os_crypt/async/browser",
+    "//components/os_crypt/browser",
     "//components/passage_embeddings/core",
     "//components/passage_embeddings/core:test_support",
     "//components/prefs:test_support",
@@ -1016,6 +1020,7 @@ source_set("unit_tests") {
     "//components/variations/net",
     "//components/vector_icons",
     "//extensions/buildflags",
+    "//net/traffic_annotation:test_support",
     "//services/metrics/public/cpp:ukm_builders",
     "//services/network:test_support",
     "//sql",
@@ -1026,11 +1031,6 @@ source_set("unit_tests") {
     "//ui/gfx:test_support",
     "//url",
   ]
-  if (is_vivaldi) {
-    sources += [ "//vivaldi/components/omnibox/vivaldi_calculator_provider_unittest.cc" ]
-
-    deps += [ "//vivaldi/browser:features" ]
-  }
 
   if (!is_android) {
     sources += [ "suggest_inventory_fallback_utils_unittest.cc" ]
@@ -1058,9 +1058,13 @@ source_set("unit_tests") {
       ":fusebox_action_mojo_test_utils",
       ":fusebox_action_mojo_utils",
       "//components/permissions:test_support",
-      "//content/test:test_support",
       "//services/device/public/cpp:test_support",
       "//services/device/public/mojom",
+    ]
+  }
+  if (use_blink) {
+    deps += [
+      "//content/test:test_support",
       "//ui/base/clipboard:clipboard_test_support",
     ]
   }
@@ -1116,6 +1120,7 @@ fuzzer_test("search_suggestion_parser_fuzzer") {
     ":test_support",
     "//base",
     "//base:i18n",
+    "//components/search_engines:search_engine_type",
     "//third_party/icu:icui18n",
     "//third_party/metrics_proto",
   ]
@@ -1138,29 +1143,27 @@ mojom("mojo_bindings") {
 
   if (!is_ios) {
     sources += [ "searchbox.mojom" ]
-    cpp_typemaps += [
-      {
-        types = [
-          {
-            mojom = "searchbox.mojom.SuggestInventory"
-            cpp = "::omnibox::SuggestInventory"
-          },
-        ]
-        traits_headers = [ "searchbox_mojom_traits.h" ]
-        traits_sources = [ "searchbox_mojom_traits.cc" ]
-        traits_deps = [ "//third_party/omnibox_proto" ]
-      },
-    ]
+    public_deps += [ ":fusebox_action_mojo_bindings" ]
   }
 }
 
 if (!is_ios) {
   mojom("fusebox_action_mojo_bindings") {
     sources = [ "fusebox_action.mojom" ]
-    webui_module_path = "/"
-    public_deps = [
-      ":mojo_bindings",
-      "//components/omnibox/composebox:mojo_bindings",
+    webui_module_path = "chrome://resources/mojo/components/omnibox/browser"
+    public_deps = [ "//components/omnibox/composebox:mojo_bindings" ]
+    cpp_typemaps = [
+      {
+        types = [
+          {
+            mojom = "fusebox_action.mojom.SuggestInventory"
+            cpp = "::omnibox::SuggestInventory"
+          },
+        ]
+        traits_headers = [ "fusebox_action_mojom_traits.h" ]
+        traits_sources = [ "fusebox_action_mojom_traits.cc" ]
+        traits_deps = [ "//third_party/omnibox_proto" ]
+      },
     ]
   }
 

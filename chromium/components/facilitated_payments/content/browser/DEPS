@@ -1,5 +1,6 @@
 include_rules = [
   "+components/network_session_configurator",
+  "+components/optimization_guide/core",
   "+components/security_state",
   "+content/public/browser",
   "+mojo/public/cpp/bindings",
@@ -17,5 +18,7 @@ specific_include_rules = {
    ],
    "content_facilitated_payments_driver_factory_unittest.cc": [
       "+components/optimization_guide/core",
-      "+content/public/test",]
+      "+content/public/test",
+      "+net/base/net_errors.h",
+   ]
 }

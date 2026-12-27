@@ -8,8 +8,8 @@
 #include "base/strings/escape.h"
 #include "base/strings/stringprintf.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -97,7 +97,7 @@ void HistorySidePanelCoordinator::OnHistoryClustersPreferenceChanged() {
 }
 
 bool HistorySidePanelCoordinator::Show(const std::string& query) {
-  SidePanelUI* side_panel_ui = browser_->GetFeatures().side_panel_ui();
+  SidePanelUI* side_panel_ui = SidePanelUI::From(browser_);
   if (!side_panel_ui) {
     return false;
   }

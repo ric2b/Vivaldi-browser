@@ -15,11 +15,16 @@ include_rules = [
   # individually. Other dependencies within //chrome are listed on a per-
   # directory basis. See //tools/chromeos/gen_deps.sh for details.
   "+chrome/browser/ash/profiles",
+  "+chrome/browser/local_discovery",
   "+chrome/browser/nearby_sharing",
   "+chrome/browser/profiles",
-  "+chrome/browser/signin",
   "+chrome/services/sharing/nearby/test_support",
-
-  # Dependencies outside of //chrome:
-  "+components/cross_device/logging",
 ]
+
+specific_include_rules = {
+  # The keyed service factory is the //chrome seam: it resolves the
+  # signin::IdentityManager that the ash class takes by constructor.
+  "nearby_dependencies_provider_factory\\.cc": [
+    "+chrome/browser/signin/identity_manager_factory.h",
+  ],
+}

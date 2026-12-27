@@ -13,6 +13,7 @@
 
 #include "base/feature_list.h"
 #include "base/i18n/rtl.h"
+#include "base/i18n/test/scoped_rtl_for_testing.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
@@ -250,11 +251,11 @@ class TestTableModel2 : public ui::TableModel {
   void SetTooltip(const std::u16string& tooltip);
 
   // ui::TableModel:
-  size_t RowCount() override;
-  std::u16string GetText(size_t row, int column_id) override;
-  std::u16string GetTooltip(size_t row) override;
+  size_t RowCount() const override;
+  std::u16string GetText(size_t row, int column_id) const override;
+  std::u16string GetTooltip(size_t row) const override;
   void SetObserver(ui::TableModelObserver* observer) override;
-  int CompareValues(size_t row1, size_t row2, int column_id) override;
+  int CompareValues(size_t row1, size_t row2, int column_id) const override;
 
  private:
   raw_ptr<ui::TableModelObserver> observer_ = nullptr;
@@ -350,15 +351,15 @@ void TestTableModel2::SetTooltip(const std::u16string& tooltip) {
   tooltip_ = tooltip;
 }
 
-size_t TestTableModel2::RowCount() {
+size_t TestTableModel2::RowCount() const {
   return rows_.size();
 }
 
-std::u16string TestTableModel2::GetText(size_t row, int column_id) {
+std::u16string TestTableModel2::GetText(size_t row, int column_id) const {
   return base::NumberToString16(rows_[row][column_id]);
 }
 
-std::u16string TestTableModel2::GetTooltip(size_t row) {
+std::u16string TestTableModel2::GetTooltip(size_t row) const {
   return tooltip_ ? *tooltip_ : u"Tooltip" + base::NumberToString16(row);
 }
 
@@ -366,7 +367,9 @@ void TestTableModel2::SetObserver(ui::TableModelObserver* observer) {
   observer_ = observer;
 }
 
-int TestTableModel2::CompareValues(size_t row1, size_t row2, int column_id) {
+int TestTableModel2::CompareValues(size_t row1,
+                                   size_t row2,
+                                   int column_id) const {
   return rows_[row1][column_id] - rows_[row2][column_id];
 }
 
@@ -2133,8 +2136,9 @@ TEST_P(TableViewTest, KeyUpDownHorizontalScrollbarStability) {
     GTEST_SKIP() << "platform doesn't support table keyboard navigation";
   }
   EXPECT_FALSE(base::i18n::IsRTL());
+  std::optional<base::i18n::ScopedRTLForTesting> scoped_rtl;
   if (use_rtl()) {
-    base::i18n::SetRTLForTesting(true);
+    scoped_rtl.emplace(true);
     EXPECT_TRUE(base::i18n::IsRTL());
   }
   table_->RequestFocus();
@@ -2151,9 +2155,7 @@ TEST_P(TableViewTest, KeyUpDownHorizontalScrollbarStability) {
   PressKey(ui::VKEY_UP);
   EXPECT_EQ(1u, table_->ViewToModel(1));
   EXPECT_EQ(visible_bounds, table_->GetVisibleBounds());
-  if (use_rtl()) {
-    base::i18n::SetRTLForTesting(false);
-  }
+  scoped_rtl.reset();
   EXPECT_FALSE(base::i18n::IsRTL());
 }
 
@@ -2162,8 +2164,9 @@ TEST_P(TableViewTest, KeyUpDownHorizontalScrollbarStability) {
 // testing the RTL layout and false for testing the LTR layout
 TEST_P(TableViewTest, ClickRowHorizontalScrollbarStability) {
   EXPECT_FALSE(base::i18n::IsRTL());
+  std::optional<base::i18n::ScopedRTLForTesting> scoped_rtl;
   if (use_rtl()) {
-    base::i18n::SetRTLForTesting(true);
+    scoped_rtl.emplace(true);
     EXPECT_TRUE(base::i18n::IsRTL());
   }
   table_->RequestFocus();
@@ -2180,9 +2183,7 @@ TEST_P(TableViewTest, ClickRowHorizontalScrollbarStability) {
   ClickOnRow(3, 0);
   EXPECT_EQ(3u, table_->ViewToModel(3));
   EXPECT_EQ(visible_bounds, table_->GetVisibleBounds());
-  if (use_rtl()) {
-    base::i18n::SetRTLForTesting(false);
-  }
+  scoped_rtl.reset();
   EXPECT_FALSE(base::i18n::IsRTL());
 }
 
@@ -2699,7 +2700,7 @@ class TestTableModel3 : public TestTableModel2 {
 
   TestTableModel3(const TestTableModel3&) = delete;
   TestTableModel3& operator=(const TestTableModel3&) = delete;
-  ui::ImageModel GetIcon(size_t row) override {
+  ui::ImageModel GetIcon(size_t row) const override {
     return ui::ImageModel::FromImageSkia(
         gfx::ImageSkia::CreateFrom1xBitmap(icon_));
   }
@@ -3143,7 +3144,7 @@ TEST_F(TableViewPaintIconBoundsTest, TestPaintIconBoundsForNormally) {
     EXPECT_EQ(src_image_bounds, gfx::Rect(image.size()));
   }
   {
-    base::i18n::SetRTLForTesting(true);
+    base::i18n::ScopedRTLForTesting scoped_rtl(true);
     EXPECT_TRUE(base::i18n::IsRTL());
     gfx::Rect dest_image_bounds =
         helper_->GetPaintIconDestBounds(cell_bounds, text_bounds.x());
@@ -3161,7 +3162,6 @@ TEST_F(TableViewPaintIconBoundsTest, TestPaintIconBoundsForNormally) {
     gfx::Rect src_image_bounds =
         helper_->GetPaintIconSrcBounds(image.size(), dest_image_bounds.width());
     EXPECT_EQ(src_image_bounds, gfx::Rect(image.size()));
-    base::i18n::SetRTLForTesting(false);
   }
 }
 
@@ -3217,7 +3217,7 @@ TEST_F(TableViewPaintIconBoundsTest, TestPaintIconBoundsForClipped) {
   }
   {
     // When the layout is RTL.
-    base::i18n::SetRTLForTesting(true);
+    base::i18n::ScopedRTLForTesting scoped_rtl(true);
     EXPECT_TRUE(base::i18n::IsRTL());
     gfx::Rect dest_image_bounds =
         helper_->GetPaintIconDestBounds(cell_bounds, text_bounds.x());
@@ -3242,7 +3242,6 @@ TEST_F(TableViewPaintIconBoundsTest, TestPaintIconBoundsForClipped) {
     EXPECT_EQ(src_image_bounds,
               gfx::Rect(image.width() - src_image_bounds.width(), 0,
                         image.width() / 2, image.height()));
-    base::i18n::SetRTLForTesting(false);
   }
 }
 
@@ -3276,12 +3275,11 @@ TEST_F(TableViewPaintIconBoundsTest, TestPaintIconBoundsNotNeedDisplay) {
     EXPECT_TRUE(dest_image_bounds.IsEmpty());
   }
   {
-    base::i18n::SetRTLForTesting(true);
+    base::i18n::ScopedRTLForTesting scoped_rtl(true);
     EXPECT_TRUE(base::i18n::IsRTL());
     gfx::Rect dest_image_bounds =
         helper_->GetPaintIconDestBounds(cell_bounds, text_bounds.x());
     EXPECT_TRUE(dest_image_bounds.IsEmpty());
-    base::i18n::SetRTLForTesting(false);
   }
 }
 }  // namespace views

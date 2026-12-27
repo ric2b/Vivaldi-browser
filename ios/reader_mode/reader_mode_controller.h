@@ -4,7 +4,9 @@
 #define IOS_READER_MODE_READER_MODE_CONTROLLER_H_
 
 #import "base/check.h"
+#import "base/scoped_observation.h"
 #import "ios/reader_mode/vivaldi_reader_mode_java_script_feature.h"
+#import "ios/web/public/js_messaging/web_frames_manager.h"
 #import "ios/web/public/web_state_observer.h"
 #import "ios/web/public/web_state_user_data.h"
 
@@ -23,6 +25,7 @@ class Browser;
 // Controller that manages reader mode for a specific WebState.
 class ReaderModeController
     : public web::WebStateObserver,
+      public web::WebFramesManager::Observer,
       public web::WebStateUserData<ReaderModeController> {
  public:
   ReaderModeController(const ReaderModeController&) = delete;
@@ -77,16 +80,22 @@ class ReaderModeController
 
   // web::WebStateObserver implementation
   void WebStateDestroyed(web::WebState* web_state) override;
+  void DidChangeVisibleSecurityState(web::WebState* web_state) override;
   void PageLoaded(
       web::WebState* web_state,
       web::PageLoadCompletionStatus load_completion_status) override;
+
+  // web::WebFramesManager::Observer implementation.
+  void WebFrameBecameAvailable(web::WebFramesManager* web_frames_manager,
+                               web::WebFrame* web_frame) override;
 
   // Notify all observers of state changes
   void NotifyAvailabilityObservers(bool available);
   void NotifyEnabledStateObservers(bool enabled);
 
-  // Check if reader mode is enabled in user settings
-  bool IsReaderModeEnabledInSettings() const;
+  // Reader mode requires enabled settings and a page without an interstitial.
+  bool CanUseReaderMode() const;
+  void ResetReaderModeState();
 
   // Floating UI management (delegated to Objective-C bridge).
   void CreateFloatingUI();
@@ -100,6 +109,14 @@ class ReaderModeController
   // Current reader mode states
   bool is_reader_mode_available_;
   bool is_reader_mode_enabled_;
+
+  // Checks requested before the main frame registers are retried when it
+  // becomes available, including after back/forward cache restoration.
+  bool availability_check_pending_ = false;
+  bool enabled_state_check_pending_ = false;
+  base::ScopedObservation<web::WebFramesManager,
+                          web::WebFramesManager::Observer>
+      frames_observation_{this};
 
   // Observers
   NSMutableSet<id<ReaderModeControllerObserver>>* observers_;

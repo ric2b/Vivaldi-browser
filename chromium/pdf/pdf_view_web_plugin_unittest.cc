@@ -124,6 +124,7 @@ using ::testing::IsTrue;
 using ::testing::Matcher;
 using ::testing::MockFunction;
 using ::testing::NiceMock;
+using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Pointwise;
 using ::testing::Return;
@@ -402,6 +403,7 @@ class FakePdfHost : public pdf::mojom::PdfHost {
               (mojo::PendingRemote<pdf::mojom::PdfListener>),
               (override));
   MOCK_METHOD(void, OnDocumentLoadComplete, (), (override));
+  MOCK_METHOD(void, OnPdfFirstContentPainted, (base::TimeTicks), (override));
   MOCK_METHOD(void, UpdateContentRestrictions, (int32_t), (override));
   MOCK_METHOD(void, SavePdf, (), (override));
   MOCK_METHOD(void,
@@ -796,6 +798,25 @@ TEST_F(PdfViewWebPluginFullFrameTest, DocumentLoadComplete) {
 
   EXPECT_EQ(PdfViewWebPlugin::DocumentLoadState::kComplete,
             plugin_->document_load_state_for_testing());
+  pdf_receiver_.FlushForTesting();
+}
+
+TEST_F(PdfViewWebPluginTest, OnFirstContentPaintedNotSentWhenNotFullFrame) {
+  // A PDF embedded in an HTML page is already described by that page's own
+  // contentful paints, so it must not feed the startup PDF paint metric.
+  EXPECT_CALL(pdf_host_, OnPdfFirstContentPainted).Times(0);
+
+  plugin_->OnFirstContentPainted();
+
+  pdf_receiver_.FlushForTesting();
+}
+
+TEST_F(PdfViewWebPluginFullFrameTest, OnFirstContentPainted) {
+  EXPECT_CALL(pdf_host_, OnPdfFirstContentPainted(
+                             ::testing::Not(::testing::Eq(base::TimeTicks()))));
+
+  plugin_->OnFirstContentPainted();
+
   pdf_receiver_.FlushForTesting();
 }
 
@@ -1780,6 +1801,59 @@ TEST_F(PdfViewWebPluginTest, SelectAll) {
       /*value=*/blink::WebString()));
 }
 
+TEST_F(PdfViewWebPluginTest, MakeTextWritingDirection) {
+  // When text editing is allowed, the command should succeed and call the
+  // engine.
+  EXPECT_CALL(*engine_ptr_, CanEditText()).WillRepeatedly(Return(true));
+  EXPECT_CALL(*engine_ptr_,
+              SetFocusedFormTextDirection(base::i18n::LEFT_TO_RIGHT))
+      .WillOnce(Return(true));
+  EXPECT_TRUE(plugin_->ExecuteEditCommand(
+      /*name=*/blink::WebString::FromAscii(
+          "MakeTextWritingDirectionLeftToRight"),
+      /*value=*/blink::WebString()));
+
+  EXPECT_CALL(*engine_ptr_,
+              SetFocusedFormTextDirection(base::i18n::RIGHT_TO_LEFT))
+      .WillOnce(Return(true));
+  EXPECT_TRUE(plugin_->ExecuteEditCommand(
+      /*name=*/blink::WebString::FromAscii(
+          "MakeTextWritingDirectionRightToLeft"),
+      /*value=*/blink::WebString()));
+
+  EXPECT_CALL(*engine_ptr_,
+              SetFocusedFormTextDirection(base::i18n::UNKNOWN_DIRECTION))
+      .WillOnce(Return(true));
+  EXPECT_TRUE(plugin_->ExecuteEditCommand(
+      /*name=*/blink::WebString::FromAscii("MakeTextWritingDirectionNatural"),
+      /*value=*/blink::WebString()));
+}
+
+TEST_F(PdfViewWebPluginTest, MakeTextWritingDirectionDenied) {
+  // When text editing is not allowed, the command should fail and not call the
+  // engine.
+  EXPECT_CALL(*engine_ptr_, CanEditText()).WillRepeatedly(Return(false));
+  EXPECT_CALL(*engine_ptr_, SetFocusedFormTextDirection(_)).Times(0);
+  EXPECT_FALSE(plugin_->ExecuteEditCommand(
+      /*name=*/blink::WebString::FromAscii(
+          "MakeTextWritingDirectionLeftToRight"),
+      /*value=*/blink::WebString()));
+  EXPECT_FALSE(plugin_->ExecuteEditCommand(
+      /*name=*/blink::WebString::FromAscii(
+          "MakeTextWritingDirectionRightToLeft"),
+      /*value=*/blink::WebString()));
+  EXPECT_FALSE(plugin_->ExecuteEditCommand(
+      /*name=*/blink::WebString::FromAscii("MakeTextWritingDirectionNatural"),
+      /*value=*/blink::WebString()));
+}
+
+TEST_F(PdfViewWebPluginTest, GetFocusedFormTextDirection) {
+  EXPECT_CALL(*engine_ptr_, GetFocusedFormTextDirection())
+      .WillOnce(Return(base::i18n::RIGHT_TO_LEFT));
+  EXPECT_THAT(plugin_->GetFocusedFormTextDirection(),
+              Optional(base::i18n::RIGHT_TO_LEFT));
+}
+
 TEST_F(PdfViewWebPluginTest, FormTextFieldFocusChangeUpdatesTextInputType) {
   ASSERT_EQ(blink::WebTextInputType::kWebTextInputTypeNone,
             plugin_->GetPluginTextInputType());
@@ -1892,13 +1966,32 @@ TEST_F(PdfViewWebPluginTest, NotifyNumberOfFindResultsChanged) {
 }
 
 TEST_F(PdfViewWebPluginTest, OnDocumentLoadComplete) {
-  auto message =
+  const auto message =
       base::DictValue()
           .Set("type", "metadata")
           .Set("metadataData", base::DictValue()
                                    .Set("fileSize", "0 B")
                                    .Set("linearized", false)
                                    .Set("pageSize", "Varies")
+                                   .Set("canSerializeDocument", true));
+
+  EXPECT_CALL(*client_ptr_, PostMessage);
+  EXPECT_CALL(*client_ptr_, PostMessage(Eq(std::ref(message))));
+  plugin_->DocumentLoadComplete();
+}
+
+TEST_F(PdfViewWebPluginTest, OnDocumentLoadCompleteWithContentDisposition) {
+  EXPECT_CALL(*engine_ptr_, GetFileNameFromContentDisposition)
+      .WillOnce(Return("custom.pdf"));
+
+  const auto message =
+      base::DictValue()
+          .Set("type", "metadata")
+          .Set("metadataData", base::DictValue()
+                                   .Set("fileSize", "0 B")
+                                   .Set("linearized", false)
+                                   .Set("pageSize", "Varies")
+                                   .Set("title", "custom.pdf")
                                    .Set("canSerializeDocument", true));
 
   EXPECT_CALL(*client_ptr_, PostMessage);
@@ -2316,6 +2409,31 @@ TEST_F(PdfViewWebPluginSaveTest, EditedInEditMode) {
   })"));
 }
 
+TEST_F(PdfViewWebPluginSaveTest, EditedInEditModeWithContentDisposition) {
+  plugin_->EnteredEditMode();
+
+  EXPECT_EQ(blink::WebTextInputType::kWebTextInputTypeNone,
+            plugin_->GetPluginTextInputType());
+
+  EXPECT_CALL(*engine_ptr_, GetFileNameFromContentDisposition)
+      .WillOnce(Return("custom.pdf"));
+
+  base::Value expected_response = base::test::ParseJson(R"({
+    "type": "saveData",
+    "token": "edited-in-edit-mode",
+    "fileName": "custom.pdf",
+    "editModeForTesting": true,
+  })");
+  AddDataToValue(base::span(TestPDFiumEngine::kSaveData), expected_response);
+  EXPECT_CALL(*client_ptr_, PostMessage(base::test::IsJson(expected_response)));
+
+  plugin_->OnMessage(ParseMessage(R"({
+    "type": "save",
+    "saveRequestType": "EDITED",
+    "token": "edited-in-edit-mode",
+  })"));
+}
+
 class PdfViewWebPluginSaveInBlocksTest : public PdfViewWebPluginTest {
  protected:
   base::DictValue CreateRequest(pdf::mojom::SaveRequestType request_type,
@@ -2375,6 +2493,25 @@ TEST_F(PdfViewWebPluginSaveInBlocksTest, GetSuggestedFileName) {
     "type": "getSuggestedFileNameReply",
     "messageId": "foo",
     "fileName": "example.pdf",
+  })")));
+
+  plugin_->OnMessage(ParseMessage(R"({
+    "type": "getSuggestedFileName",
+    "messageId": "foo",
+  })"));
+
+  pdf_receiver_.FlushForTesting();
+}
+
+TEST_F(PdfViewWebPluginSaveInBlocksTest,
+       GetSuggestedFileNameWithContentDisposition) {
+  EXPECT_CALL(*engine_ptr_, GetFileNameFromContentDisposition)
+      .WillOnce(Return("custom.pdf"));
+
+  EXPECT_CALL(*client_ptr_, PostMessage(base::test::IsJson(R"({
+    "type": "getSuggestedFileNameReply",
+    "messageId": "foo",
+    "fileName": "custom.pdf",
   })")));
 
   plugin_->OnMessage(ParseMessage(R"({
@@ -3828,17 +3965,18 @@ TEST_P(PdfViewWebPluginInkTest, DrawText) {
   EXPECT_CALL(*engine_ptr_,
               DrawText(kPageIndex, kTextId, _, kAscent, kZoom, _));
 
-  const InkTextBoxAttributes text_box_attributes(
-      /*rect=*/gfx::RectF(20.0f, 20.0f, 100.0f, 100.0f),
-      /*color=*/SK_ColorBLACK,
-      /*css_font_size=*/10.0f,
-      /*typeface=*/TextTypeface::kSansSerif,
-      /*alignment=*/TextAlignment::kLeft,
-      /*orientation=*/0,
-      /*viewport_orientation=*/PageOrientation::kOriginal,
-      /*is_bold=*/true,
-      /*is_italic=*/false,
-      /*text=*/"Hello");
+  const InkTextBoxAttributes text_box_attributes{
+      .rect = gfx::RectF(20.0f, 20.0f, 100.0f, 100.0f),
+      .color = SK_ColorBLACK,
+      .css_font_size = 10.0f,
+      .typeface = TextTypeface::kSansSerif,
+      .alignment = TextAlignment::kLeft,
+      .orientation = 0,
+      .viewport_orientation = PageOrientation::kOriginal,
+      .is_bold = true,
+      .is_italic = false,
+      .text = "Hello",
+  };
   plugin_->ink_module_client_for_testing()->DrawText(
       kPageIndex, kTextId, {}, kAscent, kZoom, text_box_attributes);
 }
@@ -4031,10 +4169,7 @@ TEST_P(PdfViewWebPluginInkTextHighlightTest,
   EXPECT_FALSE(plugin_->HasInkInputsSnapshotForTesting());
 }
 
-class PdfViewWebPluginInk2SaveTest : public PdfViewWebPluginSaveTest {
- private:
-  base::test::ScopedFeatureList feature_list_{features::kPdfInk2};
-};
+using PdfViewWebPluginInk2SaveTest = PdfViewWebPluginSaveTest;
 
 TEST_F(PdfViewWebPluginInk2SaveTest, AnnotationInNonEditMode) {
   // Modify the document with an Ink stroke.
@@ -4293,11 +4428,8 @@ TEST_P(PdfViewWebPluginInkMetricTest, LoadedWithV2InkAnnotationsTimeout) {
                                 PDFLoadedWithV2InkAnnotations::kUnknown, 1);
 }
 
-class PdfViewWebPluginPrintPreviewInkMetricTest
-    : public PdfViewWebPluginPrintPreviewTest {
- private:
-  base::test::ScopedFeatureList feature_list_{features::kPdfInk2};
-};
+using PdfViewWebPluginPrintPreviewInkMetricTest =
+    PdfViewWebPluginPrintPreviewTest;
 
 TEST_F(PdfViewWebPluginPrintPreviewInkMetricTest,
        LoadedWithInkAnnotationsDoesNotCountPrintPreview) {

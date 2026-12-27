@@ -17,6 +17,7 @@
 #include "content/public/browser/storage_partition_config.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "services/network/public/mojom/cert_verifier_service_updater.mojom.h"
+#include "services/network/public/mojom/device_bound_sessions.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 
 namespace blink {
@@ -67,6 +68,7 @@ class TestStoragePartition : public StoragePartition {
     network_context_ = context;
   }
   network::mojom::NetworkContext* GetNetworkContext() override;
+  bool IsNetworkContextInitialized() override;
   cert_verifier::mojom::CertVerifierServiceUpdater*
   GetCertVerifierServiceUpdater() override;
 
@@ -155,18 +157,11 @@ class TestStoragePartition : public StoragePartition {
 
   network::mojom::DeviceBoundSessionManager* GetDeviceBoundSessionManager()
       override;
-  void set_device_bound_session_manager(
-      network::mojom::DeviceBoundSessionManager* device_bound_session_manager) {
-    device_bound_session_manager_ = device_bound_session_manager;
-  }
+  void OverrideDeviceBoundSessionManagerForTesting(
+      std::unique_ptr<network::mojom::DeviceBoundSessionManager>
+          device_bound_session_manager) override;
 
   void DeleteStaleSessionData() override {}
-
-  void set_browsing_topics_site_data_manager(
-      BrowsingTopicsSiteDataManager* manager) {
-    browsing_topics_site_data_manager_ = manager;
-  }
-  BrowsingTopicsSiteDataManager* GetBrowsingTopicsSiteDataManager() override;
 
   void set_devtools_background_services_context(
       DevToolsBackgroundServicesContext* context) {
@@ -230,12 +225,12 @@ class TestStoragePartition : public StoragePartition {
   void Flush() override;
 
   void ResetURLLoaderFactories() override;
+  void ClearBluetoothAllowedDevicesMap() override;
 
   void AddObserver(DataRemovalObserver* observer) override;
   void RemoveObserver(DataRemovalObserver* observer) override;
   int GetDataRemovalObserverCount();
 
-  void ClearBluetoothAllowedDevicesMapForTesting() override;
   void FlushNetworkInterfaceForTesting() override;
   void FlushCertVerifierInterfaceForTesting() override;
   void WaitForDeletionTasksForTesting() override;
@@ -268,10 +263,8 @@ class TestStoragePartition : public StoragePartition {
   raw_ptr<SharedWorkerService> shared_worker_service_ = nullptr;
   mojo::Remote<storage::mojom::CacheStorageControl> cache_storage_control_;
   raw_ptr<GeneratedCodeCacheContext> generated_code_cache_context_ = nullptr;
-  raw_ptr<network::mojom::DeviceBoundSessionManager>
-      device_bound_session_manager_ = nullptr;
-  raw_ptr<BrowsingTopicsSiteDataManager> browsing_topics_site_data_manager_ =
-      nullptr;
+  std::unique_ptr<network::mojom::DeviceBoundSessionManager>
+      device_bound_session_manager_;
   raw_ptr<PlatformNotificationContext> platform_notification_context_ = nullptr;
   raw_ptr<DevToolsBackgroundServicesContext>
       devtools_background_services_context_ = nullptr;

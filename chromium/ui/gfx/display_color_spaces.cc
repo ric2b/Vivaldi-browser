@@ -67,9 +67,8 @@ DisplayColorSpaces::DisplayColorSpaces(const gfx::ColorSpace& c)
   if (!c.IsValid())
     return;
   primaries_ = c.GetPrimaries();
-  for (size_t i = 0; i < kConfigCount;
-       i++) {  // NOLINT (modernize-loop-convert)
-    UNSAFE_TODO(color_spaces_[i]) = c;
+  for (auto& color_space : color_spaces_) {
+    color_space = c;
   }
 }
 
@@ -201,9 +200,9 @@ void DisplayColorSpaces::ToStrings(
   while (i != kConfigCount) {
     // Keep growing the interval [i, j) until entry j is different, or past the
     // end.
-    if (UNSAFE_TODO(color_spaces_[i]) == UNSAFE_TODO(color_spaces_[j]) &&
-        UNSAFE_TODO(formats_[i]) == UNSAFE_TODO(formats_[j]) &&
-        j != kConfigCount) {
+    if (j != kConfigCount &&
+        UNSAFE_TODO(color_spaces_[i]) == UNSAFE_TODO(color_spaces_[j]) &&
+        UNSAFE_TODO(formats_[i]) == UNSAFE_TODO(formats_[j])) {
       j += 1;
       continue;
     }

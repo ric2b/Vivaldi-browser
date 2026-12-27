@@ -16,12 +16,14 @@
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
 #include "chrome/browser/signin/web_signin_interceptor.h"
 #include "chrome/browser/ui/webui/signin/signin_utils.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/policy/core/browser/signin/profile_separation_policies.h"
 #include "components/search_engines/template_url_data.h"
+#include "components/signin/core/browser/account_preview_data_service.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_prefs.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
@@ -49,7 +51,7 @@ namespace user_prefs {
 class PrefRegistrySyncable;
 }
 
-struct AccountInfo;
+class AccountInfo;
 class DiceSignedInProfileCreator;
 class DiceInterceptedSessionStartupHelper;
 class Profile;
@@ -108,8 +110,8 @@ class DiceWebSigninInterceptor : public KeyedService,
   // was closed.
   // `is_new_account` is true if the account was not already in Chrome (i.e.
   // this is not a reauth).
-  // `is_sync_signin` is true if the user is signing in with the intent of
-  // enabling sync for that account.
+  // `is_chrome_signin` is true if the user is signing in to Chrome (rather than
+  // performing a web-only sign-in).
   // `primary_is_connected` is relevant during a multi-account sign-in event.
   // It indicates whether the account is connected to the primary account
   // (`kTrue` if connected, `kFalse` if not connected—including when the profile
@@ -119,7 +121,7 @@ class DiceWebSigninInterceptor : public KeyedService,
                                        CoreAccountId account_id,
                                        signin_metrics::AccessPoint access_point,
                                        bool is_new_account,
-                                       bool is_sync_signin,
+                                       bool is_chrome_signin,
                                        signin::Tribool primary_is_connected);
 
   void OnDiceSigninSessionComplete(
@@ -152,8 +154,8 @@ class DiceWebSigninInterceptor : public KeyedService,
   // is not signed in, and `kUnknown` otherwise).
   std::optional<SigninInterceptionHeuristicOutcome> GetHeuristicOutcome(
       bool is_new_account,
-      bool is_sync_signin,
-      const std::string& email,
+      bool is_chrome_signin,
+      std::string_view email,
       const GaiaId& gaia_id = GaiaId(),
       const ProfileAttributesEntry** entry = nullptr,
       signin::Tribool primary_is_connected = signin::Tribool::kUnknown) const;
@@ -236,6 +238,9 @@ class DiceWebSigninInterceptor : public KeyedService,
   FRIEND_TEST_ALL_PREFIXES(DiceWebSigninInterceptorTest,
                            ShouldShowEnterpriseDialog_AlwaysAsk);
   FRIEND_TEST_ALL_PREFIXES(DiceWebSigninInterceptorTest, StateResetTest);
+  FRIEND_TEST_ALL_PREFIXES(
+      DiceWebSigninInterceptorTestWithAccountPreview,
+      InterceptBubbleWithAccountPreviewDataDelayedCallbackAfterReset);
   FRIEND_TEST_ALL_PREFIXES(DiceWebSigninInterceptorTest,
                            MultiUserInterceptionPrimaryNotConnectedSameName);
   FRIEND_TEST_ALL_PREFIXES(ManagedProfileRequiredNavigationThrottleTest,
@@ -267,7 +272,7 @@ class DiceWebSigninInterceptor : public KeyedService,
   // Helper functions to determine which interception UI should be shown.
   const ProfileAttributesEntry* ShouldShowProfileSwitchBubble(
       const GaiaId& intercepted_gaia_id,
-      const std::string& intercepted_email_fallback,
+      std::string_view intercepted_email_fallback,
       ProfileAttributesStorage* profile_attribute_storage) const;
   bool ShouldEnforceEnterpriseProfileSeparation(
       const AccountInfo& intercepted_account_info) const;
@@ -278,7 +283,7 @@ class DiceWebSigninInterceptor : public KeyedService,
   bool ShouldShowMultiUserBubble(
       const AccountInfo& intercepted_account_info) const;
   bool ShouldShowChromeSigninBubble(const GaiaId& gaia_id,
-                                    const std::string& email) const;
+                                    std::string_view email) const;
 
   // Helper function to call `delegate_->ShowSigninInterceptionBubble()`.
   void ShowSigninInterceptionBubble(
@@ -307,8 +312,7 @@ class DiceWebSigninInterceptor : public KeyedService,
                                SigninInterceptionResult create);
   // Called after the user chose whether the session should continue in a new
   // profile.
-  void OnProfileSwitchChoice(const std::string& email,
-                             const base::FilePath& profile_path,
+  void OnProfileSwitchChoice(const base::FilePath& profile_path,
                              SigninInterceptionResult switch_profile);
   // Called after the user chose whether they want to sign in to chrome or not
   // via the Chrome Signin Bubble.
@@ -346,7 +350,7 @@ class DiceWebSigninInterceptor : public KeyedService,
   void OnNewBrowserCreated(bool is_new_profile);
 
   // Returns a 8-bit hash of the email that can be persisted.
-  static std::string GetPersistentEmailHash(const std::string& email);
+  static std::string GetPersistentEmailHash(std::string_view email);
 
   // Increments the current entry count corresponding to the `email` of the
   // given pref. The given `pref_name` is expected to be a DictionaryPref with a
@@ -358,7 +362,7 @@ class DiceWebSigninInterceptor : public KeyedService,
   // ensure it cannot be reversed.
   // Returns the incremented value of the pref.
   size_t IncrementEmailToCountDictionaryPref(const char* pref_name,
-                                             const std::string& email);
+                                             std::string_view email);
 
   // Records the number of times the user previously dismissed the Chrome Signin
   // bubble when accepting/declining it. Result is expected to be either
@@ -370,7 +374,7 @@ class DiceWebSigninInterceptor : public KeyedService,
 
   // Checks if the user previously declined 2 times creating a new profile for
   // this account.
-  bool HasUserDeclinedProfileCreation(const std::string& email) const;
+  bool HasUserDeclinedProfileCreation(std::string_view email) const;
 
   // Fetches the value of the cloud user level value of the
   // ManagedAccountsSigninRestriction policy for 'account_info' and runs
@@ -450,12 +454,28 @@ class DiceWebSigninInterceptor : public KeyedService,
     std::vector<CoreAccountId> secondary_accounts_;
     bool dice_signin_session_complete_ = false;
     bool waiting_for_dice_signin_session_completion_ = false;
+    std::optional<base::TimeTicks> session_completion_wait_start_time_;
     base::OnceClosure deferred_action_callback_;
+
     // Stores `primary_is_connected` from the initial token exchange during a
     // multi-account sign-in so downstream heuristics can evaluate it after
     // asynchronous fetches complete.
     signin::Tribool primary_is_connected_ = signin::Tribool::kUnknown;
+
+    bool account_preview_fetch_started_ = false;
+    base::OneShotTimer account_preview_timeout_timer_;
+    // Callback to be invoked after the user makes a choice in the interception
+    // bubble. Stored here while awaiting asynchronous fetches (e.g. account
+    // preview data) before showing the bubble.
+    base::OnceCallback<void(SigninInterceptionResult)>
+        interception_bubble_callback_;
   };
+
+  void OnAccountPreviewPreferenceReceived(
+      WebSigninInterceptor::Delegate::BubbleParameters bubble_parameters,
+      bool is_timeout,
+      std::optional<signin::AccountPreviewDataService::AccountPreviewPreference>
+          preference);
 
   const raw_ptr<Profile> profile_;
   const raw_ptr<signin::IdentityManager> identity_manager_;
@@ -474,6 +494,8 @@ class DiceWebSigninInterceptor : public KeyedService,
   // reset this value, it is expected to be sticky across tests.
   std::optional<policy::ProfileSeparationPolicies>
       intercepted_account_profile_separation_policies_response_for_testing_;
+
+  base::WeakPtrFactory<DiceWebSigninInterceptor> weak_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_SIGNIN_DICE_WEB_SIGNIN_INTERCEPTOR_H_

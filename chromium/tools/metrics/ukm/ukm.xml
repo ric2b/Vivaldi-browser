@@ -416,7 +416,8 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="Accessibility.ReadAnything">
-  <owner>abigailbklein@google.com</owner>
+  <owner>lwinston@google.com</owner>
+  <owner>komo-eng@google.com</owner>
   <summary>
     Records the time taken to distill a web page.
   </summary>
@@ -550,7 +551,8 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="Accessibility.ReadAnything.EmptyState">
-  <owner>abigailbklein@google.com</owner>
+  <owner>lwinston@google.com</owner>
+  <owner>komo-eng@google.com</owner>
   <summary>
     Recorded when an empty state is shown in Read Anything. The empty state is
     shown whenever distillation fails. When this happens, the user can
@@ -730,58 +732,6 @@ be describing additional metrics about the same event.
         </statistics>
       </history>
     </aggregation>
-  </metric>
-</event>
-
-<event name="AccessibilityAnnotator.ContentAnnotator.ClassifierResults"
-    singular="True">
-  <owner>qiaoli@google.com</owner>
-  <owner>akvuong@google.com</owner>
-  <owner>igoralsky@google.com</owner>
-  <summary>
-    Recorded when a page load is evaluated for annotation, which happens when a
-    page is loaded and sufficient data (content, language, sensitivity score)
-    has been gathered.
-  </summary>
-  <metric name="IsTargetLanguage" enum="Boolean">
-    <summary>
-      Records whether the page is in one of the target language(s).
-    </summary>
-  </metric>
-  <metric name="SemanticClassificationResult"
-      enum="ContentClassifierRelevanceValue">
-    <summary>
-      Indicates the level of confidence that the web page content is relevant to
-      the accessibility annotator based on the results of the semantic value
-      classifier.
-    </summary>
-  </metric>
-  <metric name="SemanticClassificationValueScore">
-    <summary>
-      Records a low entropy representation of the cosine similarity score output
-      by the semantic classification classifier. The low entropy value is
-      calculated using a RAPPOR-style calculation to enable analysis only on
-      aggregated results. The raw score is between 0 and 1. The score is then
-      placed into one of 16 linearly spaced buckets by dividing the score by the
-      bucket size and taking the floor. The resulting bucket value has noise
-      added with a probability of .5 where the noise is applied to each
-      individual bit. The noise is generated deterministically based on a
-      rotating user secret and the URL's host and path, ensuring the same URL
-      reports the same noisy value for a given user within the 28-day secret
-      rotation window.
-    </summary>
-  </metric>
-  <metric name="TitleKeywordResult" enum="ContentClassifierRelevanceValue">
-    <summary>
-      Records the level of interest in the web page content based on the results
-      of the title keyword value classifier.
-    </summary>
-  </metric>
-  <metric name="UrlMatchResult" enum="ContentClassifierRelevanceValue">
-    <summary>
-      Indicates the level of interest in the web page content based on the
-      results of the URL match classifier.
-    </summary>
   </metric>
 </event>
 
@@ -3239,6 +3189,49 @@ be describing additional metrics about the same event.
   </metric>
 </event>
 
+<event name="Autofill.DoubleCtrlPressed">
+  <owner>picarella@google.com</owner>
+  <owner>autofill-internal@google.com</owner>
+  <summary>
+    Recorded whenever the user presses Ctrl (or Cmd on macOS) twice in quick
+    succession inside an editable form field or contenteditable element. This is
+    recorded regardless of whether AtMemory is enabled.
+  </summary>
+  <metric name="AtMemoryTriggerRequested" enum="Boolean">
+    <summary>
+      Whether the renderer requested AtMemory suggestions in response to this
+      double Ctrl/Cmd press. It does not guarantee the popup was shown, as
+      browser-side eligibility checks may still suppress it.
+    </summary>
+  </metric>
+  <metric name="FieldSessionIdentifier">
+    <summary>
+      A random variable assigned to a specific instance of a form control (e.g.
+      a HTML input element). This should be globally unique and suitable for
+      distinguishing fields. Two different users would have different values.
+      For the same user, the same field in the same form in two different tabs
+      would have two different values.
+    </summary>
+  </metric>
+  <metric name="FieldSignature">
+    <summary>
+      The field signature of the field where double Ctrl/Cmd was pressed (value
+      taken modulo 1021).
+    </summary>
+  </metric>
+  <metric name="FormControlType" enum="AutofillFormControlType2">
+    <summary>
+      The form control type of the field where double Ctrl/Cmd was pressed.
+    </summary>
+  </metric>
+  <metric name="FormSignature">
+    <summary>
+      The form signature of the form where double Ctrl/Cmd was pressed (value
+      taken modulo 1021).
+    </summary>
+  </metric>
+</event>
+
 <event name="Autofill.EditedAutofilledFieldAtSubmission">
   <owner>koerber@google.com</owner>
   <owner>battre@google.com</owner>
@@ -3514,6 +3507,59 @@ be describing additional metrics about the same event.
   </metric>
 </event>
 
+<event name="Autofill.OneTimeTokens">
+  <owner>kazinova@google.com</owner>
+  <owner>battre@chromium.org</owner>
+  <summary>
+    Recorded when one-time token (OTP) events occur on a page.
+  </summary>
+  <metric name="Latency.FieldDetectionToTickleInMillis">
+    <summary>
+      Records the latency in milliseconds between detecting an OTP field on a
+      web page and receiving a push notification (tickle) from the backend.
+      Recorded when a tickle arrives after an OTP field was detected.
+    </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <quantiles type="std-percentiles"/>
+        </statistics>
+      </history>
+    </aggregation>
+  </metric>
+  <metric name="Latency.TickleToFieldDetectionInMillis">
+    <summary>
+      Records the latency in milliseconds between receiving a push notification
+      (tickle) from the backend and detecting an OTP field on a web page.
+      Recorded when an OTP field is detected on a page after a tickle was
+      already received.
+    </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <quantiles type="std-percentiles"/>
+        </statistics>
+      </history>
+    </aggregation>
+  </metric>
+  <metric name="Tickle.Arrival" enum="OneTimeTokensTickleArrival">
+    <summary>
+      Records the arrival order and timing of push notifications (tickles)
+      relative to OTP form detection on a web page. Only recorded for
+      kAfterFieldDetection and kBeforeFieldDetection, where an OTP form was
+      detected and the URL can be reliably established.
+    </summary>
+  </metric>
+  <metric name="Tickle.FormOutcome" enum="OneTimeTokensTickleFormOutcome">
+    <summary>
+      Records the outcome of an OTP form on a web page relative to push
+      notification (tickle) delivery and user interaction (e.g. tickle arrived
+      before user interaction, after user interaction, or no tickle received
+      within timeout).
+    </summary>
+  </metric>
+</event>
+
 <event name="Autofill.PayLaterTabSelected" singular="true">
   <owner>yishuil@google.com</owner>
   <owner>wilsonlow@google.com</owner>
@@ -3647,6 +3693,28 @@ be describing additional metrics about the same event.
   <metric name="ServerType">
     <summary>
       Field's |FieldType| returned by server. See |AutofillField.server_type()|.
+    </summary>
+  </metric>
+</event>
+
+<event name="Autofill.SyntheticSelect" singular="true">
+  <owner>fleimgruber@google.com</owner>
+  <owner>chrome-autofill-alerts@google.com</owner>
+  <summary>
+    Records on page load whether the site may contain a synthetic select based
+    on the heuristics from go/analyzing-synthetic-selects. Separated from
+    Blink.UseCounter because these features occur on &gt;1% of page loads and
+    require standard UKM sampling.
+  </summary>
+  <metric name="MaybeSyntheticSelect" enum="Boolean">
+    <summary>
+      True if WebFeature::kAutofillMaybeSyntheticSelect was observed on the
+      page.
+    </summary>
+  </metric>
+  <metric name="SyntheticSelect" enum="Boolean">
+    <summary>
+      True if WebFeature::kAutofillSyntheticSelect was observed on the page.
     </summary>
   </metric>
 </event>
@@ -4768,6 +4836,73 @@ be describing additional metrics about the same event.
   </metric>
 </event>
 
+<event name="Blink.EmailVerificationProtocol">
+  <owner>npm@google.com</owner>
+  <owner>web-identity-eng@google.com</owner>
+  <summary>
+    Records metrics for the Email Verification Protocol (EVP) flow. Surfaced
+    once per EVP request attempt when the request flow finishes.
+  </summary>
+  <metric name="Autofill.FlowResult" enum="EvpAutofillFlowResult">
+    <summary>
+      Records the outcomes and failure reasons of the high-level Email
+      Verification Protocol (EVP) flow from autofill side. Recorded once per
+      autofill attempt when the verification flow finishes.
+    </summary>
+  </metric>
+  <metric name="PermissionUi.Status" enum="EvpPermissionUiStatus">
+    <summary>
+      Records the outcome and dismissal reasons of the Email Verification
+      Permission UI. Recorded once per permission UI showing when it is
+      dismissed or accepted.
+    </summary>
+  </metric>
+  <metric name="Status.IsVerifiable" enum="EvpRequestStatus">
+    <summary>
+      Records the status of the IsVerifiable stage of an Email Verification
+      Protocol (EVP) request. Recorded once per request when the IsVerifiable
+      check completes.
+    </summary>
+  </metric>
+  <metric name="Status.Verify" enum="EvpRequestStatus">
+    <summary>
+      Records the status of the Verify stage of an Email Verification Protocol
+      (EVP) request. Recorded once per request when the Verify operation
+      completes.
+    </summary>
+  </metric>
+  <metric name="Timing.IsVerifiable">
+    <summary>
+      Records the time taken (in milliseconds) from the start of checking if an
+      email is verifiable until the pre-prompt background verification check
+      completes.
+    </summary>
+  </metric>
+  <metric name="Timing.Verify">
+    <summary>
+      Records the time taken (in milliseconds) from the start of the token
+      verification call until the post-prompt token verification and fetch
+      completes.
+    </summary>
+  </metric>
+</event>
+
+<event name="Blink.EmailVerificationProtocol.FormSubmission">
+  <owner>npm@google.com</owner>
+  <owner>web-identity-eng@google.com</owner>
+  <summary>
+    Records metrics for the Email Verification Protocol (EVP) when a form
+    containing a verified email verification token is submitted.
+  </summary>
+  <metric name="Autofill.FormSubmitted" enum="BooleanHit">
+    <summary>
+      Records when a form containing a verified email verification token is
+      submitted. Recorded once when the form submission occurs after successful
+      email verification.
+    </summary>
+  </metric>
+</event>
+
 <event name="Blink.FedCm">
   <owner>yigu@chromium.org</owner>
   <owner>web-identity-eng@google.com</owner>
@@ -4873,17 +5008,6 @@ be describing additional metrics about the same event.
       one sample per FedCM API with auto re-authn enabled: some failures could
       occur before this metric is recorded. Records at the time the API call is
       completed.
-    </summary>
-  </metric>
-  <metric name="AutoReauthn.TimeFromEmbargoWhenBlocked">
-    <summary>
-      Records the amount of time that has passed from the time the FedCM auto
-      re-authn API was embargoed to the time in which the next call occurs. Only
-      records a sample when there is an auto re-authn FedCM API call which is
-      blocked due to embargo. Samples are exponentially bucketed, with a max
-      bucket of 10 minutes, the embargo duration (see
-      `kFederatedIdentityAutoReauthnEmbargoDuration`). Records at the time the
-      API call is completed.
     </summary>
   </metric>
   <metric name="Button.AccountChooserResult" enum="FedCmAccountChooserResult">
@@ -5065,16 +5189,6 @@ be describing additional metrics about the same event.
       base::UmaHistogramCounts100.
     </summary>
   </metric>
-  <metric name="PreventSilentAccessFrameType" enum="FedCmRequesterFrameType">
-    <summary>
-      Records the type of frame that invokes preventSilentAccess(). Records only
-      when there is an existing FedCM sharing permission on the main frame, and
-      some frame in the page invokes the preventSilentAccess() JavaScript call.
-      Possible values are: main frame, same-site iframe, and cross-site iframe,
-      where the site of the caller frame is compared with the site of the main
-      frame. Records at the time the API call is completed.
-    </summary>
-  </metric>
   <metric name="RpMode" enum="FedCmRpMode">
     <summary>
       Records the RP mode of the FedCM API. Recorded once per API call together
@@ -5157,16 +5271,6 @@ be describing additional metrics about the same event.
       right before sending the response back to the renderer process. Records
       one sample for every disconnect call which sends a disconnect request.
       Records at the time the API call is completed.
-    </summary>
-  </metric>
-  <metric name="Timing.GetUserInfoToButtonMode">
-    <summary>
-      Records the time in milliseconds from when the accounts are received via
-      the getUserInfo() API to the time when the Button Mode API is called.
-      Recorded when the Button mode is invoked and there was a successful
-      accounts fetch via the getUserInfo API call on this page. Recorded at most
-      once per getUserInfo API call. Records at the time the API call is
-      completed.
     </summary>
   </metric>
   <metric name="Timing.IdTokenResponse">
@@ -5966,42 +6070,6 @@ be describing additional metrics about the same event.
     Metrics associated with the async script count associated with a document,
     recorded when the HTML parsing of a mainframe has completed.
   </summary>
-</event>
-
-<event name="Blink.SVGImage" singular="True">
-  <owner>chikamune@chromium.org</owner>
-  <owner>chrome-loading@google.com</owner>
-  <summary>
-    Metrics to measure the SVGImage::DataChanged() performance per document
-    while loading the outermost main frame document. This is recorded at the
-    frequency of 0.001.
-  </summary>
-  <metric name="Count">
-    <summary>
-      Measures the call count of SVGImage::DataChanged().
-      ukm::GetExponentialBucketMinForCounts1000() is applied.
-    </summary>
-    <aggregation>
-      <history>
-        <statistics>
-          <quantiles type="std-percentiles"/>
-        </statistics>
-      </history>
-    </aggregation>
-  </metric>
-  <metric name="TotalTime">
-    <summary>
-      Measures the total elapsed time it takes to run SVGImage::DataChanged(),
-      in microseconds.
-    </summary>
-    <aggregation>
-      <history>
-        <statistics>
-          <quantiles type="std-percentiles"/>
-        </statistics>
-      </history>
-    </aggregation>
-  </metric>
 </event>
 
 <event name="Blink.UpdateTime">
@@ -7653,11 +7721,39 @@ be describing additional metrics about the same event.
   <owner>picarella@google.com</owner>
   <owner>mmaryia@google.com</owner>
   <summary>
-    Recorded when either a copy/cut or a subsequent paste event occurs. A
-    separate event entry is logged for each action: a copy or cut from a tab
-    records an entry with `CopyFromTabNonce`, while a subsequent paste of that
-    data from a different tab and within 10 minutes, records a separate entry
-    with `PasteFromTabNonce`.
+    As of M153, recorded when either a copy/cut or a subsequent paste event
+    occurs for a user with the AutofillAtMemory feature disabled (prior to M153,
+    it was recorded regardless of the feature status). A separate event entry is
+    logged for each action: a copy or cut from a tab records an entry with
+    `CopyFromTabNonce`, while a subsequent paste of that data from a different
+    tab and within 10 minutes, records a separate entry with
+    `PasteFromTabNonce`.
+  </summary>
+  <metric name="CopyFromTabNonce">
+    <summary>
+      A random 64-bit integer recorded when a user copies or cuts data from a
+      non-incognito tab.
+    </summary>
+  </metric>
+  <metric name="PasteFromTabNonce">
+    <summary>
+      The 64-bit nonce of the matching copy event, recorded when the user pastes
+      the copied data into a different tab within 10 minutes. Used to link the
+      copy and paste events.
+    </summary>
+  </metric>
+</event>
+
+<event name="Clipboard.CopyPasteEvent.WithAtMemory">
+  <owner>picarella@google.com</owner>
+  <owner>mmaryia@google.com</owner>
+  <summary>
+    Added in M153. Recorded when either a copy/cut or a subsequent paste event
+    occurs for a user with the AutofillAtMemory feature enabled. A separate
+    event entry is logged for each action: a copy or cut from a tab records an
+    entry with `CopyFromTabNonce`, while a subsequent paste of that data from a
+    different tab and within 10 minutes, records a separate entry with
+    `PasteFromTabNonce`.
   </summary>
   <metric name="CopyFromTabNonce">
     <summary>
@@ -9378,6 +9474,21 @@ be describing additional metrics about the same event.
   </metric>
 </event>
 
+<event name="Extensions.ContentScript.DSERedirect">
+  <owner>jkarlin@chromium.org</owner>
+  <owner>yaoxia@chromium.org</owner>
+  <owner>extensions-core@chromium.org</owner>
+  <summary>
+    Recorded when an extension redirects search away from the default search
+    result page via content script execution.
+  </summary>
+  <metric name="Seen" enum="Boolean">
+    <summary>
+      Dummy Boolean as UKM does not support events with no metrics.
+    </summary>
+  </metric>
+</event>
+
 <event name="Extensions.DeclarativeNetRequest.DSERedirect">
   <owner>quarz@chromium.org</owner>
   <owner>extensions-core@chromium.org</owner>
@@ -10270,8 +10381,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameControls.ButtonOptionsMenuFunctionTriggered">
-  <owner>cuicuiruan@google.com</owner>
-  <owner>pjlee@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     Logged when Game Controls' options menu button functions are triggered.
@@ -10284,8 +10394,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameControls.EditDeleteMenuFuctionTriggered">
-  <owner>cuicuiruan@google.com</owner>
-  <owner>pjlee@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     Logged when Game Controls edit-delete menu functions are triggered.
@@ -10298,8 +10407,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameControls.EditingListFunctionTriggered">
-  <owner>cuicuiruan@google.com</owner>
-  <owner>pjlee@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     Logged when Game Controls editing list functions are triggered.
@@ -10312,7 +10420,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameControls.PlayGameWithGameControls">
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     Log once whether the ARC game is played with Game Controls per game session.
@@ -10327,8 +10435,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameControls.ToggleWithMappingSource">
-  <owner>cuicuiruan@google.com</owner>
-  <owner>pjlee@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     Logged when Game Controls feature or hint is toggled on or off.
@@ -10351,7 +10458,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.ControlsFeatureToggleState">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10365,7 +10471,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.ControlsHintToggleSource">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10384,7 +10489,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.EditControlsWithEmptyState">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10398,7 +10502,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.FunctionTriggered">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10412,7 +10515,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.RecordingStartSource">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10426,7 +10528,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.ScreenshotTakeSource">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10440,7 +10541,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.ToggleMainMenu">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10460,7 +10560,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.ToolbarClickToExpandState">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10474,7 +10573,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.ToolbarNewLocation">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10488,7 +10586,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.ToolbarToggleState">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10502,7 +10599,6 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GameDashboard.WelcomeDialogNotificationToggleState">
-  <owner>cuicuiruan@google.com</owner>
   <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
@@ -10517,8 +10613,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.ActionRepositionOperationType">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event that is logged when key mapping position is changed.
@@ -10538,8 +10633,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.ActionRepositionWindowStateType">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event that is logged when key mapping position is changed.
@@ -10559,8 +10653,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.ButtonGroupRepositionOperationType">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event that is logged when button group position is changed.
@@ -10580,8 +10673,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.ButtonGroupRepositionWindowStateType">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event that is logged when menu entry position is changed.
@@ -10601,8 +10693,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.Customization">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event for gaming input overlay that is logged when users enter into edit
@@ -10623,8 +10714,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.Feature">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event for gaming input overlay that is logged when the input overlay
@@ -10645,8 +10735,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.MappingHint">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event for gaming input overlay that is logged when the mapping hint state
@@ -10667,8 +10756,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.MenuEntryRepositionOperationType">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event that is logged when key mapping position is changed.
@@ -10688,8 +10776,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="GamingInputOverlay.MenuEntryRepositionWindowStateType">
-  <owner>pjlee@google.com</owner>
-  <owner>cuicuiruan@google.com</owner>
+  <owner>phshah@chromium.org</owner>
   <owner>arc-gaming@google.com</owner>
   <summary>
     An event that is logged when menu entry position is changed.
@@ -10759,6 +10846,71 @@ be describing additional metrics about the same event.
       The duration in milliseconds that the auto-opened Glic instance remained
       open.
     </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <quantiles type="std-percentiles"/>
+        </statistics>
+      </history>
+    </aggregation>
+  </metric>
+</event>
+
+<event name="Glic.MediaContext">
+  <owner>ahmedmoussa@google.com</owner>
+  <owner>liberato@chromium.org</owner>
+  <summary>
+    Recorded when a GlicMediaContext (associated with a document/frame) is
+    destroyed, storing the origin/domain of the document and whether any
+    transcripts were recorded.
+  </summary>
+  <metric name="HasTranscript" enum="Boolean">
+    <summary>
+      Whether any transcript chunks were recorded in GlicMediaContext.
+    </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
+  </metric>
+</event>
+
+<event name="Glic.Onboarding">
+  <owner>sanaakbani@google.com</owner>
+  <owner>birnie@google.com</owner>
+  <summary>
+    Recorded when an unconsented user interacts with Glic during the onboarding
+    funnel (opening Glic, viewing the FRE opt-in UI, accepting consent, or
+    submitting a prompt). The source_id reflects the focused tab at the moment
+    the event occurs, or NoURLSourceId if no tab is focused.
+  </summary>
+  <metric name="FunnelStep" enum="GlicOnboardingFunnelStep">
+    <summary>
+      The onboarding funnel step reached (NewUserOpen, FreOptInShown,
+      FreOptInAccepted, FirstPromptSubmitted).
+    </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
+  </metric>
+  <metric name="InvocationSource" enum="GlicInvocationSource">
+    <summary>
+      The entry point used to invoke Glic.
+    </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
   </metric>
 </event>
 
@@ -10773,16 +10925,37 @@ be describing additional metrics about the same event.
     <summary>
       Whether the glic window was attached or detached.
     </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
   </metric>
   <metric name="InvocationSource" enum="GlicInvocationSource">
     <summary>
       The source of the invocation of the glic window.
     </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
   </metric>
   <metric name="WebClientMode" enum="GlicWebClientMode">
     <summary>
       The mode of the glic window.
     </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
   </metric>
 </event>
 
@@ -10797,11 +10970,25 @@ be describing additional metrics about the same event.
     <summary>
       Whether the glic window was attached or detached.
     </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
   </metric>
   <metric name="InvocationSource" enum="GlicInvocationSource">
     <summary>
       The source of the invocation of the glic window.
     </summary>
+    <aggregation>
+      <history>
+        <statistics>
+          <enumeration/>
+        </statistics>
+      </history>
+    </aggregation>
   </metric>
 </event>
 
@@ -11393,6 +11580,31 @@ be describing additional metrics about the same event.
       the end of each page load. As usual with PageLoad metrics, we consider app
       backgrounding on Android to be the end of page load as well as the app
       could be evicted by Android anytime after that happens.
+    </summary>
+  </metric>
+  <metric name="PaintTiming.FirstContentfulPaintSubmittedMs">
+    <summary>
+      Measures the time in milliseconds from navigation timing's navigation
+      start to the time the first contentful paint was rendered by Blink and
+      submitted to the compositor (but not yet presented on screen).
+    </summary>
+  </metric>
+  <metric name="PaintTiming.JsCompositionCompleteMs">
+    <summary>
+      Measures the time in milliseconds from navigation timing's navigation
+      start to the time Lit DOM composition completes.
+    </summary>
+  </metric>
+  <metric name="PaintTiming.JsResourcesLoadedMs">
+    <summary>
+      Measures the time in milliseconds from navigation timing's navigation
+      start to the time WebUI JS resources have evaluated.
+    </summary>
+  </metric>
+  <metric name="PaintTiming.LoadTimeDataReadMs">
+    <summary>
+      Measures the time in milliseconds from navigation timing's navigation
+      start to the time loadTimeData initial state is parsed.
     </summary>
   </metric>
   <metric name="PaintTiming.NavigationToFirstContentfulPaint">
@@ -15364,7 +15576,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="MultistepFilter.ApplicationSession">
-  <owner>adigupt@google.com</owner>
+  <owner>jihadghanna@google.com</owner>
   <owner>chrome-multistep-filter-eng@google.com</owner>
   <summary>
     Recorded when a Multistep Filter suggestion application session is
@@ -15435,7 +15647,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="MultistepFilter.UiSession">
-  <owner>adigupt@google.com</owner>
+  <owner>jihadghanna@google.com</owner>
   <owner>chrome-multistep-filter-eng@google.com</owner>
   <summary>
     Recorded when a Multistep Filter suggestion UI session is flushed
@@ -16116,7 +16328,6 @@ be describing additional metrics about the same event.
 
 <event name="NavigationRequestBreakDown" singular="True">
   <owner>chikamune@chromium.org</owner>
-  <owner>hayato@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
     Metrics to measure the main frame navigation timings by tracking
@@ -16232,7 +16443,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="NavigationTimeline" singular="True">
-  <owner>hayato@chromium.org</owner>
+  <owner>chikamune@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
     Metrics to measure the navigation timings. These are recorded for 1 out of
@@ -18487,7 +18698,7 @@ be describing additional metrics about the same event.
 </event>
 
 <event name="PartitionedCookiePresentV3">
-  <owner>selya@chromium.org</owner>
+  <owner>selya@google.com</owner>
   <owner>dylancutler@google.com</owner>
   <summary>
     Recorded when a page has a partitioned cookie present and the cookie's name
@@ -19234,6 +19445,35 @@ be describing additional metrics about the same event.
   </metric>
 </event>
 
+<event name="Payments.ThreeDSecure.ChallengeRequest">
+  <owner>darwinyang@google.com</owner>
+  <owner>chrome-payments-eng@google.com</owner>
+  <summary>
+    Records when a 3D-Secure challenge request (cReq) is detected in the form
+    data of an HTTP POST navigation.
+  </summary>
+  <metric name="ChallengeRequest" enum="Boolean">
+    <summary>
+      Set to true when a 3D-Secure challenge request is detected in the form
+      data of an HTTP POST navigation.
+    </summary>
+  </metric>
+</event>
+
+<event name="Payments.ThreeDSecure.ChallengeResponse">
+  <owner>darwinyang@google.com</owner>
+  <owner>chrome-payments-eng@google.com</owner>
+  <summary>
+    Records the outcome of a 3D-Secure challenge response (cRes) detected in the
+    form data of an HTTP POST navigation.
+  </summary>
+  <metric name="ChallengeResponse" enum="ThreeDSecureTransactionStatus">
+    <summary>
+      The outcome of the 3D-Secure challenge response.
+    </summary>
+  </metric>
+</event>
+
 <event name="Pepper.Broker" singular="True">
   <owner>raymes@chromium.org</owner>
   <summary>
@@ -19976,11 +20216,13 @@ be describing additional metrics about the same event.
       particular prompt disposition was used, if any.
     </summary>
   </metric>
+<!-- LINT.IfChange(UkmPermissionPromptOptions) -->
+
   <metric name="PromptOptions">
     <summary>
-      An enum of type UkmPromptOptions (see
-      https://source.chromium.org/search?q=class:%5CbPermissionAction%5Cb). This
-      is only emitted if the permission prompt supports additional prompt
+      An enum of type UkmPermissionPromptOptions (see
+      https://source.chromium.org/search?q=class:%5CbUkmPermissionPromptOptions%5Cb).
+      This is only emitted if the permission prompt supports additional prompt
       options, which currently is the case only for geolocation permission
       prompts when the ApproximateGeolocationPermission is enabled. In that
       case, this is either 1 (APPROXIMATE_LOCATION) or 2 (PRECISE_LOCATION) and
@@ -19988,6 +20230,8 @@ be describing additional metrics about the same event.
       &quot;precise&quot; at the time when the action was taken.
     </summary>
   </metric>
+<!-- LINT.ThenChange(//components/permissions/permission_uma_constants.h:UkmPermissionPromptOptions) -->
+
   <metric name="SatisfiedAdaptiveTriggers">
     <summary>
       A bitmask consisting of flags defined in enum type AdaptiveTriggers. A bit
@@ -20295,77 +20539,6 @@ be describing additional metrics about the same event.
   <summary>
     Recorded when a Flash object instance is created.
   </summary>
-</event>
-
-<event name="PlusAddresses.Submission">
-  <owner>jkeitel@google.com</owner>
-  <owner>vizcay@google.com</owner>
-  <summary>
-    An email was submitted in a form for which the user had previously seen a
-    plus address suggestions. More precisely, this event is recorded whenever a
-    user submits a form that contains a form field for which a plus address
-    suggestion was shown and the form field contains either a plus address or
-    the current profile's GAIA email.
-  </summary>
-  <metric name="CheckoutOrCartPage" enum="Boolean">
-    <summary>
-      Boolean value representing whether commerce heuristics suggest that the
-      main frame URL belongs to a checkout or a cart page.
-    </summary>
-  </metric>
-  <metric name="FieldCountBrowserForm">
-    <summary>
-      The number of fields in the browser form. This uses exponential bucketing
-      with a spacing of 1.15.
-    </summary>
-  </metric>
-  <metric name="FieldCountRendererForm">
-    <summary>
-      The number of fields in the renderer form. This uses exponential bucketing
-      with a spacing of 1.15.
-    </summary>
-  </metric>
-  <metric name="ManagedProfile" enum="Boolean">
-    <summary>
-      Boolean value representing whether the active profile is managed.
-    </summary>
-  </metric>
-  <metric name="NewlyCreatedPlusAddress" enum="Boolean">
-    <summary>
-      Boolean value representing whether the submitted email was newly created
-      for this submission.
-    </summary>
-  </metric>
-  <metric name="PasswordFormType" enum="AutofillPasswordFormType">
-    <summary>
-      The password manager classification of the form focused by the user when
-      showing the plus address suggestion.
-    </summary>
-  </metric>
-  <metric name="PlusAddressCount" enum="PlusAddressCountBucket">
-    <summary>
-      The (bucketed) number of plus addresses the user had when shown the plus
-      address suggestion.
-    </summary>
-  </metric>
-  <metric name="SubmittedPlusAddress" enum="Boolean">
-    <summary>
-      Boolean value representing whether the submitted email was a plus address.
-    </summary>
-  </metric>
-  <metric name="SuggestionContext"
-      enum="AutofillPlusAddressDelegateSuggestionContext">
-    <summary>
-      The context in which the plus address suggestion (filling or creation) was
-      shown in the Autofill UI.
-    </summary>
-  </metric>
-  <metric name="WasShownCreateSuggestion" enum="Boolean">
-    <summary>
-      Boolean value representing whether the user was offered a suggestion to
-      create a new plus address.
-    </summary>
-  </metric>
 </event>
 
 <event name="Popup.Closed">
@@ -23871,10 +24044,16 @@ be describing additional metrics about the same event.
       event (value 3). See page_load_metrics::PageLoadType.
     </summary>
   </metric>
+  <metric name="PaintTiming.FirstContentfulPaint">
+    <summary>
+      Measures the FirstContentfulPaint in milliseconds from the start time of
+      the soft navigation to the presentation time.
+    </summary>
+  </metric>
   <metric name="PaintTiming.LargestContentfulPaint">
     <summary>
       Measures the LargestContentfulPaint in milliseconds from the start time of
-      the soft navigation to the LCP time.
+      the soft navigation to the presentation time.
     </summary>
     <aggregation>
       <history>
@@ -27646,7 +27825,9 @@ be describing additional metrics about the same event.
   <metric name="ElementResultByInstalledApp" enum="WebInstallServiceResult">
     <summary>
       Records the result of one activation of the install element for the URL of
-      the target site that we attempted to install.
+      the target site that we attempted to install. As of M153, keyed on the
+      origin of the caller-supplied manifest URL (earlier milestones used the
+      install URL). Only recorded when the manifest URL is HTTPS.
     </summary>
     <aggregation>
       <history>
@@ -27672,7 +27853,9 @@ be describing additional metrics about the same event.
   <metric name="ResultByInstalledApp" enum="WebInstallServiceResult">
     <summary>
       Records the result of the Web Install API for the URL of the target site
-      that we attempted to install as a web app via the API.
+      that we attempted to install as a web app via the API. As of M153, keyed
+      on the origin of the caller-supplied manifest URL (earlier milestones used
+      the install URL). Only recorded when the manifest URL is HTTPS.
     </summary>
   </metric>
   <metric name="ResultByRequestingPage" enum="WebInstallServiceResult">
@@ -27804,6 +27987,38 @@ be describing additional metrics about the same event.
     <summary>
       A value that represents how complex/unparsable SDP is used. The categories
       are defined in blink::ComplexSdpCategory.
+    </summary>
+  </metric>
+</event>
+
+<event name="WebSpeech.Usage">
+  <owner>evliu@chromium.org</owner>
+  <owner>chrome-media-ux@google.com</owner>
+  <summary>
+    Recorded when a page navigation invokes either SpeechRecognition or
+    SpeechSynthesis. Used to measure website adoption distribution and speech
+    recognition backend selection.
+  </summary>
+  <metric name="RequestedSpeechQuality" enum="WebSpeechRecognitionQuality">
+    <summary>
+      The explicit speech recognition quality level requested by the site
+      (Command=0, Dictation=1, Conversation=2).
+    </summary>
+  </metric>
+  <metric name="SpeechRecognitionBackend" enum="WebSpeechRecognitionBackend">
+    <summary>
+      The speech recognition backend selected/used for the session (Cloud=0,
+      SODA=1, SmallExpertModel=2, GeminiNano=3).
+    </summary>
+  </metric>
+  <metric name="SpeechRecognitionUsed" enum="BooleanHit">
+    <summary>
+      Logged as 1 if SpeechRecognition was initiated during the navigation.
+    </summary>
+  </metric>
+  <metric name="SpeechSynthesisUsed" enum="BooleanHit">
+    <summary>
+      Logged as 1 if SpeechSynthesis speak() was invoked during the navigation.
     </summary>
   </metric>
 </event>

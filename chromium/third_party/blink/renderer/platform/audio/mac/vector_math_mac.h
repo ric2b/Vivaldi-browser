@@ -21,21 +21,19 @@ namespace mac {
 // our namespaced function names, so we must handle this case differently. Other
 // architectures (64bit, ARM, etc.) do not include this header file.
 
-ALWAYS_INLINE static void Conv(const float* source_p,
-                               int source_stride,
+ALWAYS_INLINE static void Conv(base::span<const float> source,
                                const float* filter_p,
-                               int filter_stride,
-                               float* dest_p,
-                               int dest_stride,
+                               base::span<float> dest,
                                size_t frames_to_process,
                                size_t filter_size,
                                const AudioFloatArray* /*prepared_filter*/) {
+  const float* source_p = source.data();
+  float* dest_p = dest.data();
 #if defined(ARCH_CPU_X86)
-  ::conv(source_p, source_stride, filter_p, filter_stride, dest_p, dest_stride,
-         frames_to_process, filter_size);
+  ::conv(source_p, 1, filter_p, -1, dest_p, 1, frames_to_process, filter_size);
 #else
-  vDSP_conv(source_p, source_stride, filter_p, filter_stride, dest_p,
-            dest_stride, frames_to_process, filter_size);
+  vDSP_conv(source_p, 1, filter_p, -1, dest_p, 1, frames_to_process,
+            filter_size);
 #endif
 }
 
@@ -75,11 +73,10 @@ ALWAYS_INLINE static void Vclip(base::span<const float> source,
              dest.size());
 }
 
-ALWAYS_INLINE static void Vmaxmgv(const float* source_p,
-                                  int source_stride,
-                                  float* max_p,
-                                  size_t frames_to_process) {
-  vDSP_maxmgv(source_p, source_stride, max_p, frames_to_process);
+ALWAYS_INLINE static float Vmaxmgv(base::span<const float> source) {
+  float max = 0;
+  vDSP_maxmgv(source.data(), 1, &max, source.size());
+  return max;
 }
 
 ALWAYS_INLINE static void Vmul(base::span<const float> source1,
@@ -94,66 +91,40 @@ ALWAYS_INLINE static void Vmul(base::span<const float> source1,
 #endif
 }
 
-ALWAYS_INLINE static void Vsma(const float* source_p,
-                               int source_stride,
-                               const float* scale,
-                               float* dest_p,
-                               int dest_stride,
-                               size_t frames_to_process) {
-  vDSP_vsma(source_p, source_stride, scale, dest_p, dest_stride, dest_p,
-            dest_stride, frames_to_process);
+ALWAYS_INLINE static void Vsma(base::span<const float> source,
+                               float scale,
+                               base::span<float> dest) {
+  DCHECK_EQ(source.size(), dest.size());
+  vDSP_vsma(source.data(), 1, &scale, dest.data(), 1, dest.data(), 1,
+            dest.size());
 }
 
-ALWAYS_INLINE static void Vsmul(const float* source_p,
-                                int source_stride,
-                                const float* scale,
-                                float* dest_p,
-                                int dest_stride,
-                                size_t frames_to_process) {
+ALWAYS_INLINE static void Vsmul(base::span<const float> source,
+                                float scale,
+                                base::span<float> dest) {
+  DCHECK_EQ(source.size(), dest.size());
 #if defined(ARCH_CPU_X86)
-  ::vsmul(source_p, source_stride, scale, dest_p, dest_stride,
-          frames_to_process);
+  ::vsmul(source.data(), 1, &scale, dest.data(), 1, dest.size());
 #else
-  vDSP_vsmul(source_p, source_stride, scale, dest_p, dest_stride,
-             frames_to_process);
+  vDSP_vsmul(source.data(), 1, &scale, dest.data(), 1, dest.size());
 #endif
 }
 
-ALWAYS_INLINE static void Vsadd(const float* source_p,
-                                int source_stride,
-                                const float* addend,
-                                float* dest_p,
-                                int dest_stride,
-                                size_t frames_to_process) {
-#if defined(ARCH_CPU_X86)
-  ::vsadd(source_p, source_stride, addend, dest_p, dest_stride,
-          frames_to_process);
-#else
-  vDSP_vsadd(source_p, source_stride, addend, dest_p, dest_stride,
-             frames_to_process);
-#endif
-}
-
-ALWAYS_INLINE static void Vsadd(const float* source_p,
-                                int source_stride,
+ALWAYS_INLINE static void Vsadd(base::span<const float> source,
                                 float addend,
-                                float* dest_p,
-                                int dest_stride,
-                                size_t frames_to_process) {
+                                base::span<float> dest) {
+  DCHECK_EQ(source.size(), dest.size());
 #if defined(ARCH_CPU_X86)
-  ::vsadd(source_p, source_stride, &addend, dest_p, dest_stride,
-          frames_to_process);
+  ::vsadd(source.data(), 1, &addend, dest.data(), 1, dest.size());
 #else
-  vDSP_vsadd(source_p, source_stride, &addend, dest_p, dest_stride,
-             frames_to_process);
+  vDSP_vsadd(source.data(), 1, &addend, dest.data(), 1, dest.size());
 #endif
 }
 
-ALWAYS_INLINE static void Vsvesq(const float* source_p,
-                                 int source_stride,
-                                 float* sum_p,
-                                 size_t frames_to_process) {
-  vDSP_svesq(source_p, source_stride, sum_p, frames_to_process);
+ALWAYS_INLINE static float Vsvesq(base::span<const float> source) {
+  float sum = 0;
+  vDSP_svesq(source.data(), 1, &sum, source.size());
+  return sum;
 }
 
 ALWAYS_INLINE static void Zvmul(const float* real1p,

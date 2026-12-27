@@ -10,6 +10,7 @@ import android.content.Intent;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileIntentUtils;
@@ -40,7 +41,7 @@ public class HistoryManagerUtils {
      *     HistoryManager}.
      * @param profile The currently visible {@link Profile}.
      */
-    public static void showHistoryManager(Activity activity, Tab tab, Profile profile) {
+    public static void showHistoryManager(Activity activity, @Nullable Tab tab, Profile profile) {
         if (ChromeApplicationImpl.isVivaldi()) {
             if (tab != null) {
                 showHistoryManagerForVivaldi((ChromeActivity) activity, tab.isIncognitoBranded());

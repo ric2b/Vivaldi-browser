@@ -1386,26 +1386,96 @@ TEST(DecoderTest, NullCases) {
   EXPECT_NE(avifDecoderReset(nullptr), AVIF_RESULT_OK);
 }
 
-TEST(DecoderTest, MultipleIlocExtentsForSameItem) {
+struct StrictnessTestParams {
+  const char* filename;
+  avifStrictFlags strict_flag;
+};
+
+using StrictnessTest = ::testing::TestWithParam<StrictnessTestParams>;
+
+TEST_P(StrictnessTest, StrictnessFlagDisabledAllowsDecode) {
   if (!testutil::Av1DecoderAvailable()) {
     GTEST_SKIP() << "AV1 Codec unavailable, skip test.";
   }
-  auto decoder =
-      CreateDecoder("white_2x2_multiple_iloc_entries_for_same_item.avif");
+  const StrictnessTestParams& param = GetParam();
+  auto decoder = CreateDecoder(param.filename);
   ASSERT_NE(decoder, nullptr);
   // By default, non-strict files are refused.
   EXPECT_EQ(decoder->strictFlags,
             static_cast<avifStrictFlags>(AVIF_STRICT_ENABLED));
-  ASSERT_EQ(avifDecoderParse(decoder.get()), AVIF_RESULT_BMFF_PARSE_FAILED);
+  ASSERT_NE(avifDecoderParse(decoder.get()), AVIF_RESULT_OK);
   // Allow this kind of file specifically.
   decoder->strictFlags =
-      static_cast<avifStrictFlags>(AVIF_STRICT_ENABLED) &
-      ~static_cast<avifStrictFlags>(
-          AVIF_STRICT_MULTIPLE_ILOC_ENTRIES_FOR_SAME_ITEM_DISALLOWED);
+      static_cast<avifStrictFlags>(AVIF_STRICT_ENABLED) & ~param.strict_flag;
   ASSERT_EQ(avifDecoderParse(decoder.get()), AVIF_RESULT_OK);
   EXPECT_EQ(decoder->compressionFormat, COMPRESSION_FORMAT_AVIF);
   EXPECT_EQ(avifDecoderNextImage(decoder.get()), AVIF_RESULT_OK);
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    DecoderTest, StrictnessTest,
+    ::testing::Values(
+        StrictnessTestParams{
+            "white_2x2_multiple_iloc_entries_for_same_item.avif",
+            AVIF_STRICT_MULTIPLE_ILOC_ENTRIES_FOR_SAME_ITEM_DISALLOWED},
+        StrictnessTestParams{"white_2x2_invalid_exif.avif",
+                             AVIF_STRICT_EXIF_VALID}));
+
+struct SatoTestParams {
+  const char* filename;
+  bool allow_sample_transform;
+  bool reset_decoder;
+  uint32_t expected_depth;
+};
+
+using SatoTest = ::testing::TestWithParam<SatoTestParams>;
+
+TEST_P(SatoTest, SampleTransform) {
+  const std::string path = GetFilename(GetParam().filename);
+  DecoderPtr decoder(avifDecoderCreate());
+  ASSERT_NE(decoder, nullptr);
+  decoder->allowSampleTransform =
+      static_cast<crabbyavif::avifBool>(GetParam().allow_sample_transform);
+  ASSERT_EQ(avifDecoderSetIOFile(decoder.get(), path.c_str()), AVIF_RESULT_OK);
+
+  ASSERT_EQ(avifDecoderParse(decoder.get()), AVIF_RESULT_OK);
+  if (GetParam().reset_decoder) {
+    ASSERT_EQ(avifDecoderReset(decoder.get()), AVIF_RESULT_OK);
+  }
+  if (!testutil::Av1DecoderAvailable()) {
+    GTEST_SKIP() << "AV1 Codec unavailable, skip test.";
+  }
+#ifdef __ANDROID__
+  if (decoder->allowSampleTransform) {
+    // Android MediaCodec does not support re-use of the same decoder instance
+    // for multiple images, which is the case with Sample Transforms.
+    ASSERT_EQ(avifDecoderNextImage(decoder.get()), AVIF_RESULT_UNKNOWN_ERROR);
+  } else if (GetParam().expected_depth > 10) {
+    // Android MediaCodec does not support 12-bit.
+    ASSERT_EQ(avifDecoderNextImage(decoder.get()), AVIF_RESULT_UNKNOWN_ERROR);
+  } else {
+    // When allowSampleTransform is false, the decoder outputs a
+    // backward-compatible single-frame image.
+    ASSERT_EQ(avifDecoderNextImage(decoder.get()), AVIF_RESULT_OK);
+    EXPECT_EQ(decoder->image->depth, GetParam().expected_depth);
+  }
+#else
+  ASSERT_EQ(avifDecoderNextImage(decoder.get()), AVIF_RESULT_OK);
+  EXPECT_EQ(decoder->image->depth, GetParam().expected_depth);
+#endif
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    DecoderTest, SatoTest,
+    ::testing::Values(
+        SatoTestParams{"weld_sato_8plus8bit.avif", false, false, 8},
+        SatoTestParams{"weld_sato_8plus8bit.avif", true, false, 16},
+        SatoTestParams{"weld_sato_12plus4bit.avif", false, false, 12},
+        SatoTestParams{"weld_sato_12plus4bit.avif", true, false, 16},
+        SatoTestParams{"weld_sato_8plus8bit.avif", false, true, 8},
+        SatoTestParams{"weld_sato_8plus8bit.avif", true, true, 16},
+        SatoTestParams{"weld_sato_12plus4bit.avif", false, true, 12},
+        SatoTestParams{"weld_sato_12plus4bit.avif", true, true, 16}));
 
 }  // namespace
 }  // namespace avif

@@ -3,14 +3,16 @@
 #ifndef IOS_VIVALDI_UI_ACTIVITY_SERVICES_COPY_SANITIZED_LINK_ACTIVITY_H_
 #define IOS_VIVALDI_UI_ACTIVITY_SERVICES_COPY_SANITIZED_LINK_ACTIVITY_H_
 
-#import <UIKit/UIKit.h>
+#import "ios/chrome/browser/sharing/ui_bundled/activity_services/activities/chrome_activity.h"
 
 @class ShareToData;
+class ProfileIOS;
 
 // UIActivity that copies share URLs without tracking parameters
-@interface CopySanitizedLinkActivity : UIActivity
+@interface CopySanitizedLinkActivity : ChromeActivity
 
-- (instancetype)initWithDataItems:(NSArray<ShareToData*>*)dataItems;
+- (instancetype)initWithDataItems:(NSArray<ShareToData*>*)dataItems
+                          profile:(ProfileIOS*)profile;
 
 @end
 

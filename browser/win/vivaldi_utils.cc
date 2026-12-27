@@ -17,7 +17,7 @@
 #include "chrome/browser/policy/policy_path_parser.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_paths_internal.h"
-#include "chrome/installer/util/util_constants.h"
+#include "installer/mini_installer/util/util_constants.h"
 #include "installer/util/vivaldi_install_util.h"
 
 #include <tlhelp32.h>

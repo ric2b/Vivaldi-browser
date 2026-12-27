@@ -5,6 +5,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "browser/ad_blocker/adblock_rule_service_factory.h"
+#include "components/ad_blocker/core/document_blocked_interstitial_strings.h"
 #include "components/ad_blocker/public/content/adblock_rule_service.h"
 #include "components/ad_blocker/public/core/adblock_rule_manager.h"
 #include "components/grit/components_resources.h"
@@ -14,19 +15,6 @@
 #include "vivaldi/app/grit/vivaldi_native_strings.h"
 
 namespace adblock_filter {
-namespace {
-void DoAllowDomain(adblock_filter::RuleService* service,
-                   adblock_filter::RuleGroup group,
-                   const std::string& domain) {
-  service->GetRuleManager()->RemoveExceptionForDomain(
-      group, adblock_filter::RuleManager::kProcessList, domain);
-  if (service->GetRuleManager()->GetActiveExceptionList(group) ==
-      adblock_filter::RuleManager::kExemptList) {
-    service->GetRuleManager()->AddExceptionForDomain(
-        group, adblock_filter::RuleManager::kExemptList, domain);
-  }
-}
-}  // namespace
 // static
 const security_interstitials::SecurityInterstitialPage::TypeID
     DocumentBlockedInterstitial::kTypeForTesting =
@@ -35,7 +23,7 @@ const security_interstitials::SecurityInterstitialPage::TypeID
 DocumentBlockedInterstitial::DocumentBlockedInterstitial(
     content::WebContents* web_contents,
     const GURL& request_url,
-    RuleGroup blocking_group,
+    BlockingCategory blocking_category,
     std::string_view rule_text,
     std::string rule_source_name,
     GURL rule_source_link,
@@ -46,7 +34,7 @@ DocumentBlockedInterstitial::DocumentBlockedInterstitial(
           web_contents,
           request_url,
           std::move(controller_client)),
-      blocking_group_(std::move(blocking_group)),
+      blocking_category_(std::move(blocking_category)),
       rule_text_(std::move(rule_text)),
       rule_source_name_(std::move(rule_source_name)),
       rule_source_link_(std::move(rule_source_link)) {}
@@ -66,48 +54,24 @@ void DocumentBlockedInterstitial::OnInterstitialClosing() {}
 
 void DocumentBlockedInterstitial::PopulateInterstitialStrings(
     base::DictValue& load_time_data) {
-  std::u16string blocker_name =
-      blocking_group_ == RuleGroup::kTrackingRules
-          ? l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_TRACKER_BLOCKER)
-          : l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_AD_BLOCKER);
-  std::u16string block_type =
-      blocking_group_ == RuleGroup::kTrackingRules
-          ? l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_TRACKERS)
-          : l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_ADS);
-
-  load_time_data.Set(
-      "tabTitle",
-      l10n_util::GetStringFUTF16(IDS_DOCUMENT_BLOCKED_TAB_TITLE, blocker_name));
+  PopulateDocumentBlockedInterstitialStrings(request_url(), load_time_data);
+  std::u16string blocker_name = [](BlockingCategory category) {
+    switch (category) {
+      case BlockingCategory::kSecurity:
+        return l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_SECURITY_FILTER);
+      case BlockingCategory::kInternal:
+        return l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_INTERNAL_FILTER);
+      default:
+        return l10n_util::GetStringUTF16(
+            IDS_DOCUMENT_BLOCKED_AD_BLOCKING_FILTER);
+    }
+  }(blocking_category_);
   load_time_data.Set(
       "heading",
       l10n_util::GetStringFUTF16(IDS_DOCUMENT_BLOCKED_HEADING, blocker_name));
   load_time_data.Set("rule", rule_text_);
-  load_time_data.Set(
-      "ruleListCaption",
-      l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_RULE_LIST_CAPTION));
   load_time_data.Set("ruleListName", rule_source_name_);
   load_time_data.Set("ruleListAddress", rule_source_link_.spec());
-  load_time_data.Set(
-      "urlDetailsCaption",
-      l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_URL_DETAILS_CAPTION));
-  load_time_data.Set("requestUrl", request_url().possibly_invalid_spec());
-  load_time_data.Set(
-      "urlShowDetails",
-      l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_URL_SHOW_DETAILS));
-  load_time_data.Set(
-      "urlHideDetails",
-      l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_URL_HIDE_DETAILS));
-  load_time_data.Set(
-      "requestUrlWithoutParameters",
-      l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_URL_WITHOUT_PARAMETERS));
-  load_time_data.Set("primaryParagraph",
-                     l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_INFO));
-  load_time_data.Set(
-      "proceedButtonText",
-      l10n_util::GetStringFUTF16(IDS_DOCUMENT_BLOCKED_ALLOW_DOMAIN, block_type,
-                                 GetFormattedHostName()));
-  load_time_data.Set("primaryButtonText",
-                     l10n_util::GetStringUTF16(IDS_DOCUMENT_BLOCKED_GO_BACK));
 }
 
 // This handles the commands sent from the interstitial JavaScript.
@@ -126,16 +90,15 @@ void DocumentBlockedInterstitial::CommandReceived(const std::string& command) {
     case security_interstitials::CMD_DONT_PROCEED:
       controller()->GoBack();
       break;
+    case security_interstitials::CMD_RELOAD:
     case security_interstitials::CMD_PROCEED: {
       auto* service = RuleServiceFactory::GetForBrowserContext(
           web_contents()->GetBrowserContext());
       std::string domain(request_url().host());
-      DoAllowDomain(service, adblock_filter::RuleGroup::kAdBlockingRules,
-                    domain);
-      if (blocking_group_ == adblock_filter::RuleGroup::kTrackingRules) {
-        DoAllowDomain(service, adblock_filter::RuleGroup::kTrackingRules,
-                      domain);
-      }
+      service->GetRuleManager()->SetDocumentBlockingOverride(
+          domain, cmd == security_interstitials::CMD_RELOAD
+                      ? RuleManager::DocumentBlockingOverrideType::kTemporary
+                      : RuleManager::DocumentBlockingOverrideType::kPermanent);
       controller()->Proceed();
     } break;
     case security_interstitials::CMD_ERROR:
@@ -150,7 +113,6 @@ void DocumentBlockedInterstitial::CommandReceived(const std::string& command) {
     case security_interstitials::CMD_OPEN_REPORTING_PRIVACY:
     case security_interstitials::CMD_OPEN_WHITEPAPER:
     case security_interstitials::CMD_OPEN_HELP_CENTER:
-    case security_interstitials::CMD_RELOAD:
     case security_interstitials::CMD_OPEN_DIAGNOSTIC:
     case security_interstitials::CMD_OPEN_LOGIN:
     case security_interstitials::CMD_REPORT_PHISHING_ERROR:

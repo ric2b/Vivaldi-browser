@@ -29,12 +29,9 @@ import org.chromium.chrome.browser.image_descriptions.ImageDescriptionsSettings;
 import org.chromium.chrome.browser.language.settings.LanguageSettings;
 import org.chromium.chrome.browser.lifetime.ApplicationLifetime;
 import org.chromium.chrome.browser.locale.LocaleManager;
-import org.chromium.chrome.browser.page_info.SiteSettingsHelper;
 import org.chromium.chrome.browser.password_manager.PasswordManagerHelper;
 import org.chromium.chrome.browser.password_manager.PasswordStoreBridge;
 import org.chromium.chrome.browser.privacy_guide.PrivacyGuideFragment;
-import org.chromium.chrome.browser.privacy_sandbox.PrivacySandboxSettingsBaseFragment;
-import org.chromium.chrome.browser.privacy_sandbox.TopicsManageFragment;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.safety_check.SafetyCheckBridge;
 import org.chromium.chrome.browser.safety_check.SafetyCheckCoordinator;
@@ -57,8 +54,8 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.settings.FragmentSettingsNavigation;
 import org.chromium.components.browser_ui.settings.SearchViewProvider;
 import org.chromium.components.browser_ui.settings.SettingsCustomTabLauncher;
+import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.site_settings.BaseSiteSettingsFragment;
-import org.chromium.components.browser_ui.site_settings.SiteSettingsCategory;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.modaldialog.ModalDialogManager;
@@ -88,8 +85,16 @@ public class FragmentDependencyProvider extends FragmentManager.FragmentLifecycl
     private final MonotonicObservableSupplier<ModalDialogManager> mModalDialogManagerSupplier;
     private final Supplier<@Nullable SettingsSearchCoordinator> mSearchCoordinatorSupplier;
 
+    /**
+     * Whether settings is being shown in a tab. Injected by the host so that the value stays
+     * constant for the lifetime of this object, even if the screen width changes (e.g. the device
+     * is folded or unfolded).
+     */
+    private final boolean mShownInTab;
+
     public FragmentDependencyProvider(
             Activity activity,
+            boolean shownInTab,
             Profile profile,
             OneshotSupplier<WindowAndroid> windowAndroidSupplier,
             ActivityResultTracker activityResultTracker,
@@ -98,6 +103,7 @@ public class FragmentDependencyProvider extends FragmentManager.FragmentLifecycl
             MonotonicObservableSupplier<ModalDialogManager> modalDialogManagerSupplier,
             Supplier<@Nullable SettingsSearchCoordinator> searchCoordinatorSupplier) {
         mActivity = activity;
+        mShownInTab = shownInTab;
         mProfile = profile;
         mWindowAndroidSupplier = windowAndroidSupplier;
         mActivityResultTracker = activityResultTracker;
@@ -110,6 +116,11 @@ public class FragmentDependencyProvider extends FragmentManager.FragmentLifecycl
     @Override
     public void onFragmentAttached(
             FragmentManager fragmentManager, Fragment fragment, Context unusedContext) {
+        attachDependencies(fragmentManager, fragment);
+    }
+
+    /** Attaches dependencies to a fragment. */
+    public void attachDependencies(FragmentManager fragmentManager, Fragment fragment) {
         // Common dependencies attachments.
         if (fragment instanceof ProfileDependentSetting) {
             ((ProfileDependentSetting) fragment).setProfile(mProfile);
@@ -117,21 +128,33 @@ public class FragmentDependencyProvider extends FragmentManager.FragmentLifecycl
         if (fragment instanceof FragmentSettingsNavigation) {
             FragmentSettingsNavigation fragmentSettingsNavigation =
                     (FragmentSettingsNavigation) fragment;
-            fragmentSettingsNavigation.setSettingsNavigation(
-                    SettingsNavigationFactory.createSettingsNavigation());
+            SettingsHostFragment hostFragment = SettingsHostFragment.get(fragment);
+            SettingsNavigation hostNavigation =
+                    hostFragment != null ? hostFragment.getSettingsNavigation() : null;
+            // The host only has a navigation under URL navigation in a tab. Everywhere else the
+            // factory supplies the global instance, so a fragment is never left without one.
+            SettingsNavigation settingsNavigation =
+                    hostNavigation != null
+                            ? hostNavigation
+                            : SettingsNavigationFactory.createSettingsNavigation(mActivity);
+            fragmentSettingsNavigation.setSettingsNavigation(settingsNavigation);
         }
         if (fragment instanceof SettingsCustomTabLauncher.SettingsCustomTabLauncherClient) {
             ((SettingsCustomTabLauncher.SettingsCustomTabLauncherClient) fragment)
                     .setCustomTabLauncher(new SettingsCustomTabLauncherImpl());
         }
 
-        if (fragment instanceof SearchViewProvider f) {
-            f.setSearchViewObserver(
-                    (open) -> {
-                        if (mSearchCoordinatorSupplier.get() != null) {
-                            mSearchCoordinatorSupplier.get().showSearchBar(!open);
-                        }
-                    });
+        if (!mShownInTab) {
+            // SettingsInTab always keeps the main search bar visible, even when fragments are
+            // searching.
+            if (fragment instanceof SearchViewProvider f) {
+                f.setSearchViewObserver(
+                        (open) -> {
+                            if (mSearchCoordinatorSupplier.get() != null) {
+                                mSearchCoordinatorSupplier.get().showSearchBar(!open);
+                            }
+                        });
+            }
         }
 
         // Settings screen specific attachments.
@@ -188,18 +211,6 @@ public class FragmentDependencyProvider extends FragmentManager.FragmentLifecycl
             }
             imageFragment.setDelegate(ImageDescriptionsController.getInstance().getDelegate());
         }
-        if (fragment instanceof PrivacySandboxSettingsBaseFragment) {
-            PrivacySandboxSettingsBaseFragment sandboxFragment =
-                    (PrivacySandboxSettingsBaseFragment) fragment;
-            sandboxFragment.setSnackbarManagerSupplier(mSnackbarManagerSupplier);
-            sandboxFragment.setCookieSettingsIntentHelper(
-                    (Context context) -> {
-                        SiteSettingsHelper.showCategorySettings(
-                                context,
-                                SiteSettingsCategory.Type.THIRD_PARTY_COOKIES,
-                                /* addToBackStack= */ true);
-                    });
-        }
         if (fragment instanceof LanguageSettings) {
             ((LanguageSettings) fragment)
                     .setRestartAction(
@@ -213,7 +224,7 @@ public class FragmentDependencyProvider extends FragmentManager.FragmentLifecycl
         }
         if (fragment instanceof AccessibilitySettings) {
             ((AccessibilitySettings) fragment)
-                    .setDelegate(new ChromeAccessibilitySettingsDelegate(mProfile));
+                    .setDelegate(new ChromeAccessibilitySettingsDelegate(mActivity, mProfile));
         }
         if (fragment instanceof AutofillOptionsFragment) {
             AutofillOptionsCoordinator.createFor(
@@ -227,10 +238,6 @@ public class FragmentDependencyProvider extends FragmentManager.FragmentLifecycl
         }
         if (fragment instanceof AutofillCreditCardEditor) {
             ((AutofillCreditCardEditor) fragment)
-                    .setModalDialogManagerSupplier(mModalDialogManagerSupplier);
-        }
-        if (fragment instanceof TopicsManageFragment) {
-            ((TopicsManageFragment) fragment)
                     .setModalDialogManagerSupplier(mModalDialogManagerSupplier);
         }
         if (fragment instanceof AutofillLocalIbanEditor) {

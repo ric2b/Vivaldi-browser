@@ -22,7 +22,6 @@ import android.view.ViewGroup;
 import android.view.ViewGroup.MarginLayoutParams;
 
 import androidx.test.core.app.ApplicationProvider;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -32,7 +31,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.R;
@@ -40,7 +38,6 @@ import org.chromium.chrome.R;
 import java.util.ArrayList;
 
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class HomeModulesRecyclerViewUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -71,7 +68,6 @@ public class HomeModulesRecyclerViewUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnDraw_OneItermPerScreen() {
         int itemPerScreen = 1;
         int startMarginPx = 0;
@@ -97,7 +93,6 @@ public class HomeModulesRecyclerViewUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnDraw_MultipleItemsPerScreen() {
         int itemPerScreen = 2;
         int startMarginPx = 0;
@@ -126,7 +121,6 @@ public class HomeModulesRecyclerViewUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testAddFocusables() {
         int itemPerScreen = 1;
         int startMarginPx = 0;
@@ -143,7 +137,6 @@ public class HomeModulesRecyclerViewUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testFocusSearch() {
         int itemPerScreen = 1;
         int startMarginPx = 0;
@@ -172,7 +165,6 @@ public class HomeModulesRecyclerViewUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetMaxHeight() {
         int itemPerScreen = 1;
         int startMarginPx = 0;
@@ -195,7 +187,6 @@ public class HomeModulesRecyclerViewUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testUpdateHeight_OneChild() {
         int itemPerScreen = 1;
         int startMarginPx = 0;
@@ -226,7 +217,6 @@ public class HomeModulesRecyclerViewUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testUpdateHeight_TwoChildren() {
         int itemPerScreen = 1;
         int startMarginPx = 0;

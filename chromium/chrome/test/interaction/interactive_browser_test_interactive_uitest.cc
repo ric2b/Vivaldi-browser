@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/test/interaction/interactive_browser_test.h"
+
 #include <memory>
 #include <optional>
 #include <set>
@@ -12,21 +14,19 @@
 #include "base/test/bind.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/views/bubble/webui_bubble_dialog_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
-#include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/browser/ui/views/toolbar/browser_app_menu_button.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
-#include "chrome/test/interaction/interactive_browser_test.h"
 #include "chrome/test/interaction/tracked_element_webcontents.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/page_navigator.h"
@@ -48,6 +48,7 @@
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/event_monitor.h"
 #include "ui/views/interaction/element_tracker_views.h"
@@ -160,7 +161,7 @@ IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest, TestNameAndDrag) {
       NameViewRelative(
           kBrowserViewElementId, kWebContentsName,
           base::BindOnce([](BrowserView* browser_view) -> views::View* {
-            return browser_view->contents_web_view();
+            return browser_view->GetContentsView();
           })),
       WithView(kWebContentsName,
                base::BindLambdaForTesting([&p1](views::View* view) {
@@ -202,7 +203,7 @@ IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest, TestNameAndDrag) {
 
 IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest,
                        MouseToNewWindowAndDoActionsInSameContext) {
-  Browser* const incognito = CreateIncognitoBrowser();
+  BrowserWindowInterface* const incognito = CreateIncognitoBrowser();
   const auto context = BrowserElements::From(incognito)->GetContext();
 
   RunTestSequenceInContext(
@@ -404,7 +405,7 @@ IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest,
         BrowserView* const browser_view =
             BrowserView::GetBrowserViewForBrowser(browser());
         const gfx::Rect web_contents_bounds =
-            browser_view->contents_web_view()->GetBoundsInScreen();
+            browser_view->GetContentsView()->GetBoundsInScreen();
         const gfx::Point point = display::Screen::Get()->GetCursorScreenPoint();
         if (!web_contents_bounds.Contains(point)) {
           LOG(ERROR) << "Expected cursor pos " << point.ToString() << " to in "
@@ -420,7 +421,7 @@ IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest,
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowserPageId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kIncognitoPageId);
 
-  Browser* const incognito = this->CreateIncognitoBrowser();
+  BrowserWindowInterface* const incognito = this->CreateIncognitoBrowser();
   const auto context = BrowserElements::From(incognito)->GetContext();
 
   // Run the test in the context of the incognito browser.
@@ -498,20 +499,37 @@ IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest, SendKeyToWebContents) {
 }
 
 IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest, FocusElement) {
-  RunTestSequence(
-      FocusElement(kToolbarAppMenuButtonElementId),
-      CheckViewProperty(kToolbarAppMenuButtonElementId, &views::View::HasFocus,
-                        true),
-      FocusElement(kOmniboxElementId),
-      CheckViewProperty(kOmniboxElementId, &views::View::HasFocus, true));
+  RunTestSequence(FocusElement(kToolbarAppMenuButtonElementId),
+                  CheckViewProperty(kToolbarAppMenuButtonElementId,
+                                    &views::View::HasFocus, true),
+                  FocusElement(kTabSearchButtonElementId),
+                  CheckViewProperty(kTabSearchButtonElementId,
+                                    &views::View::HasFocus, true));
 }
 
 IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest, SendKeyPress) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kTextfieldId);
+
+  auto delegate = std::make_unique<views::BubbleDialogDelegate>(
+      BrowserView::GetBrowserViewForBrowser(browser())->toolbar(),
+      views::BubbleBorder::TOP_LEFT);
+  auto textfield = std::make_unique<views::Textfield>();
+  textfield->SetProperty(views::kElementIdentifierKey, kTextfieldId);
+  textfield->SetAccessibleName(u"Test Textfield");
+  textfield->SetPreferredSize(gfx::Size(100, 30));
+  delegate->SetContentsView(std::move(textfield));
+
+  auto bubble_widget =
+      views::BubbleDialogDelegate::CreateBubble(delegate.get());
+  bubble_widget->Show();
+
   RunTestSequence(
-      FocusElement(kOmniboxElementId),
-      SendKeyPress(kOmniboxElementId, ui::VKEY_A),
-      SendKeyPress(kOmniboxElementId, ui::VKEY_B, ui::EF_SHIFT_DOWN),
-      CheckViewProperty(kOmniboxElementId, &OmniboxViewViews::GetText, u"aB"));
+      WaitForShow(kTextfieldId), FocusElement(kTextfieldId),
+      SendKeyPress(kTextfieldId, ui::VKEY_A),
+      SendKeyPress(kTextfieldId, ui::VKEY_B, ui::EF_SHIFT_DOWN),
+      CheckViewProperty(kTextfieldId, &views::Textfield::GetText, u"aB"));
+
+  bubble_widget->CloseNow();
 }
 
 IN_PROC_BROWSER_TEST_F(InteractiveBrowserTestUiTest,
@@ -528,7 +546,8 @@ class WebBubbleView : public views::BubbleDialogDelegateView {
   ~WebBubbleView() override = default;
 
   // Creates a bubble with a WebView and loads `url` in the view.
-  static WebBubbleView* CreateBubble(Browser* browser, GURL url) {
+  static WebBubbleView* CreateBubble(BrowserWindowInterface* browser,
+                                     GURL url) {
     BrowserView* const browser_view =
         BrowserView::GetBrowserViewForBrowser(browser);
     auto bubble_ptr = base::WrapUnique(

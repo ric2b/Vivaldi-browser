@@ -14,7 +14,6 @@ source_set("supervised_user") {
     "chrome_supervised_user_web_content_handler_base.h",
     "classify_url_navigation_throttle.h",
     "family_link_settings_service_factory.h",
-    "metrics_service_accessor_delegate.h",
     "supervised_user_browser_utils.h",
     "supervised_user_google_auth_navigation_throttle.h",
     "supervised_user_interstitial_tab_closer.h",
@@ -33,20 +32,25 @@ source_set("supervised_user") {
     "//components/sessions",
     "//components/supervised_user/core/browser",
     "//components/supervised_user/core/browser:device_parental_controls",
-    "//components/supervised_user/core/browser:synthetic_field_trial_delegate",
     "//components/supervised_user/core/common",
     "//content/public/browser",
     "//url",
   ]
 
-  if (!is_android) {
+  if (!is_chromeos) {
     public += [
-      "desktop/supervised_user_service_platform_delegate.h",
       "supervised_user_verification_controller_client.h",
+      "supervised_user_verification_page.h",
+      "supervised_user_verification_page_blocked_sites.h",
     ]
     public_deps += [
       "//components/security_interstitials/content:security_interstitial_page",
+      "//components/tabs:public",
     ]
+  }
+
+  if (!is_android) {
+    public += [ "desktop/supervised_user_service_platform_delegate.h" ]
   }
 
   if (is_linux || is_mac || is_win) {
@@ -55,12 +59,9 @@ source_set("supervised_user") {
       "linux_mac_windows/parent_access_view.h",
       "linux_mac_windows/supervised_user_extensions_metrics_delegate_impl.h",
       "linux_mac_windows/supervised_user_web_content_handler_impl.h",
-      "supervised_user_verification_page.h",
-      "supervised_user_verification_page_blocked_sites.h",
       "supervised_user_verification_page_youtube.h",
     ]
     public_deps += [
-      "//components/tabs:public",
       "//ui/base/interaction",
       "//ui/views",
       "//ui/views/controls/webview",
@@ -118,7 +119,6 @@ source_set("impl") {
     "chrome_supervised_user_web_content_handler_base.cc",
     "classify_url_navigation_throttle.cc",
     "family_link_settings_service_factory.cc",
-    "metrics_service_accessor_delegate.cc",
     "supervised_user_browser_utils.cc",
     "supervised_user_google_auth_navigation_throttle.cc",
     "supervised_user_interstitial_tab_closer.cc",
@@ -151,7 +151,6 @@ source_set("impl") {
     "//components/prefs",
     "//components/signin/public/identity_manager",
     "//components/supervised_user/core/browser",
-    "//components/supervised_user/core/browser:synthetic_field_trial_delegate",
     "//components/supervised_user/core/common",
     "//components/user_manager:common",
     "//components/variations/service",
@@ -160,17 +159,17 @@ source_set("impl") {
 
   if (is_android) {
     sources += [
+      "android/android_parental_controls_bridge.cc",
       "android/extension_parent_approval.cc",
       "android/favicon_fetcher.cc",
-      "android/supervised_user_service_bridge.cc",
       "android/supervised_user_service_platform_delegate.cc",
       "android/supervised_user_web_content_handler_impl.cc",
       "android/website_parent_approval.cc",
       "child_accounts/child_account_service_android.cc",
     ]
     deps += [
+      ":android_parental_controls_bridge_jni_headers",
       ":extension_parent_approval_jni_headers",
-      ":supervised_user_service_bridge_jni_headers",
       ":supervised_user_service_platform_delegate_jni_headers",
       ":website_parent_approval_jni_headers",
       "//chrome/android:chrome_jni_headers",
@@ -180,15 +179,22 @@ source_set("impl") {
     ]
   }
 
-  if (!is_android) {
+  if (!is_chromeos) {
     sources += [
-      "desktop/supervised_user_service_platform_delegate.cc",
       "supervised_user_verification_controller_client.cc",
+      "supervised_user_verification_page.cc",
+      "supervised_user_verification_page_blocked_sites.cc",
     ]
+    deps += [
+      "//components/security_interstitials/content:security_interstitial_page",
+    ]
+  }
+
+  if (!is_android) {
+    sources += [ "desktop/supervised_user_service_platform_delegate.cc" ]
     deps += [
       "//chrome/browser/lifetime",
       "//chrome/browser/profiles:profile",
-      "//components/security_interstitials/content:security_interstitial_page",
     ]
   }
 
@@ -198,8 +204,6 @@ source_set("impl") {
       "linux_mac_windows/parent_access_view.cc",
       "linux_mac_windows/supervised_user_extensions_metrics_delegate_impl.cc",
       "linux_mac_windows/supervised_user_web_content_handler_impl.cc",
-      "supervised_user_verification_page.cc",
-      "supervised_user_verification_page_blocked_sites.cc",
       "supervised_user_verification_page_youtube.cc",
     ]
     deps += [
@@ -254,11 +258,11 @@ source_set("unit_tests") {
     ":test_support",
     "//base",
     "//base/test:test_support",
-    "//chrome/browser",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/signin",
-    "//chrome/browser/sync",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_browser_process",
     "//components/safe_search_api:test_support",
     "//components/signin/public/base",
     "//components/signin/public/base:test_support",
@@ -269,7 +273,6 @@ source_set("unit_tests") {
     "//components/supervised_user/core/browser:test_support",
     "//components/supervised_user/core/common",
     "//components/supervised_user/test_support",
-    "//components/sync:test_support",
     "//content/test:test_support",
     "//testing/gtest",
   ]
@@ -346,10 +349,13 @@ if (!is_android) {
       "//chrome/browser/signin",
       "//chrome/browser/ssl",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:tab_ui_helper",
       "//chrome/browser/ui:test_support",
       "//chrome/browser/ui/browser_window",
       "//chrome/common",
       "//chrome/test:test_support",
+      "//chrome/test/base:testing_browser_process",
       "//chrome/test/supervised_user:live_tests",
       "//chrome/test/supervised_user:test_support",
       "//components/content_settings/core/browser",
@@ -377,6 +383,9 @@ if (!is_android) {
       "//ui/events:test_support",
       "//url",
     ]
+    if (enable_extensions) {
+      deps += [ "//chrome/browser/ui/views/supervised_user" ]
+    }
 
     if (is_chromeos) {
       deps += [
@@ -445,7 +454,6 @@ static_library("test_support") {
 
   deps = [
     ":supervised_user",
-    "//chrome/browser",
     "//chrome/browser:browser_process",
     "//chrome/browser:global_features",
     "//chrome/browser/content_settings:content_settings_factory",
@@ -536,7 +544,6 @@ if (is_android) {
       ":parent_auth_delegate_provider_java",
       ":supervised_user_metrics_java",
       "//base:base_java",
-      "//base:service_loader_java",
       "//build/android:build_java",
       "//chrome/browser/profiles/android:java",
       "//chrome/browser/signin/services/android:java",
@@ -586,13 +593,11 @@ if (is_android) {
       ":supervised_user_enums_java",
       ":supervised_user_metrics_java",
       "//base:base_java",
-      "//base:service_loader_java",
       "//build/android:build_java",
       "//chrome/browser/profiles/android:java",
       "//chrome/browser/signin/services/android:java",
       "//chrome/browser/ui/android/strings:ui_strings_grd",
       "//components/signin/public/android:java",
-      "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/androidx:androidx_appcompat_appcompat_java",
       "//third_party/jni_zero:jni_zero_java",
       "//ui/android:ui_java",
@@ -626,18 +631,17 @@ if (is_android) {
     sources = [ "android/java/src/org/chromium/chrome/browser/supervised_user/SupervisedUserServicePlatformDelegate.java" ]
   }
 
-  generate_jni("supervised_user_service_bridge_jni_headers") {
-    sources = [ "android/java/src/org/chromium/chrome/browser/supervised_user/SupervisedUserServiceBridge.java" ]
+  generate_jni("android_parental_controls_bridge_jni_headers") {
+    sources = [ "android/java/src/org/chromium/chrome/browser/supervised_user/AndroidParentalControlsBridge.java" ]
   }
 
-  android_library("supervised_user_service_bridge_java") {
-    srcjar_deps = [ ":supervised_user_service_bridge_jni_headers" ]
-    sources = [ "android/java/src/org/chromium/chrome/browser/supervised_user/SupervisedUserServiceBridge.java" ]
+  android_library("android_parental_controls_bridge_java") {
+    srcjar_deps = [ ":android_parental_controls_bridge_jni_headers" ]
+    sources = [ "android/java/src/org/chromium/chrome/browser/supervised_user/AndroidParentalControlsBridge.java" ]
     deps = [
       "//base:base_java",
       "//build/android:build_java",
       "//chrome/browser/profiles/android:java",
-      "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/jni_zero:jni_zero_java",
     ]
   }
@@ -739,7 +743,6 @@ if (is_android) {
       "//base:base_junit_test_support",
       "//chrome/android:chrome_java",
       "//third_party/android_deps:robolectric_all_java",
-      "//third_party/androidx:androidx_test_runner_java",
       "//third_party/junit",
       "//url:gurl_java",
       "//url:gurl_junit_test_support",
@@ -763,6 +766,7 @@ if (is_android) {
         "//chrome/browser/profiles:profile",
         "//chrome/browser/sync",
         "//chrome/test:test_support",
+        "//chrome/test/base:chrome_test_utils",
         "//components/messages/android/test:test_support_cpp",
         "//components/safe_search_api:test_support",
         "//components/supervised_user/core/browser:test_support",

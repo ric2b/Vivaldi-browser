@@ -225,7 +225,8 @@ Command::Output Command::Exec(std::initializer_list<std::string> arguments) cons
     }
 
     if (!input_.empty()) {
-        if (!WriteFile(stdin_pipe.write, input_.data(), input_.size(), nullptr, nullptr)) {
+        if (!WriteFile(stdin_pipe.write, input_.data(), static_cast<DWORD>(input_.size()), nullptr,
+                       nullptr)) {
             Output output;
             output.err = "Command::Exec() Failed to write stdin";
             return output;
@@ -279,8 +280,8 @@ Command::Output Command::Exec(std::initializer_list<std::string> arguments) cons
         DWORD n = 0;
         char buf[256];
         while (ReadFile(thread_args->stream, buf, sizeof(buf), &n, nullptr)) {
-            auto s = std::string(buf, DAWN_UNSAFE_TODO(buf + n));
-            thread_args->output += std::string(buf, DAWN_UNSAFE_TODO(buf + n));
+            // SAFETY: ReadFile guarantees that `n` bytes have been populated in `buf`.
+            DAWN_UNSAFE_BUFFERS(thread_args->output.append(buf, n));
         }
         return 0;
     };

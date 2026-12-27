@@ -32,7 +32,7 @@ BoundSessionRegistrationFetcherParam::~BoundSessionRegistrationFetcherParam() =
 
 BoundSessionRegistrationFetcherParam::BoundSessionRegistrationFetcherParam(
     GURL registration_endpoint,
-    std::vector<crypto::SignatureVerifier::SignatureAlgorithm> supported_algos,
+    std::vector<crypto::sign::SignatureKind> supported_algos,
     std::string challenge)
     : registration_endpoint_(std::move(registration_endpoint)),
       supported_algos_(std::move(supported_algos)),
@@ -61,7 +61,7 @@ BoundSessionRegistrationFetcherParam::CreateFromHeaders(
 BoundSessionRegistrationFetcherParam
 BoundSessionRegistrationFetcherParam::CreateInstanceForTesting(
     GURL registration_endpoint,
-    std::vector<crypto::SignatureVerifier::SignatureAlgorithm> supported_algos,
+    std::vector<crypto::sign::SignatureKind> supported_algos,
     std::string challenge) {
   return BoundSessionRegistrationFetcherParam(std::move(registration_endpoint),
                                               std::move(supported_algos),
@@ -72,14 +72,20 @@ BoundSessionRegistrationFetcherParam::CreateInstanceForTesting(
 std::optional<BoundSessionRegistrationFetcherParam>
 BoundSessionRegistrationFetcherParam::ParseListItem(
     const GURL& request_url,
-    const net::structured_headers::ParameterizedMember& item) {
-  std::vector<crypto::SignatureVerifier::SignatureAlgorithm> supported_algos;
-  for (const auto& algo_token : item.member) {
-    if (!algo_token.item.is_token()) {
+    net::structured_headers::ParameterizedMember item) {
+  net::structured_headers::InnerList* inner_list = item.GetIfInnerList();
+  if (!inner_list) {
+    return std::nullopt;
+  }
+
+  std::vector<crypto::sign::SignatureKind> supported_algos;
+  for (const auto& algo_token : inner_list->items) {
+    const std::string* token = algo_token.item.GetIfToken();
+    if (!token) {
       continue;
     }
-    std::optional<crypto::SignatureVerifier::SignatureAlgorithm> algo =
-        signin::SignatureAlgorithmFromString(algo_token.item.GetString());
+    std::optional<crypto::sign::SignatureKind> algo =
+        signin::SignatureAlgorithmFromString(*token);
     if (algo) {
       supported_algos.push_back(*algo);
     }
@@ -90,14 +96,17 @@ BoundSessionRegistrationFetcherParam::ParseListItem(
 
   GURL registration_endpoint;
   std::string challenge;
-  for (const auto& [name, value] : item.params) {
-    if (value.is_string() && name == kPathItemKey) {
-      registration_endpoint = bound_session_credentials::ResolveEndpointPath(
-          request_url, value.GetString());
+  for (auto& [name, value] : inner_list->params) {
+    std::string* str = value.GetIfString();
+    if (!str) {
+      continue;
     }
 
-    if (value.is_string() && name == kChallengeItemKey) {
-      challenge = value.GetString();
+    if (name == kPathItemKey) {
+      registration_endpoint =
+          bound_session_credentials::ResolveEndpointPath(request_url, *str);
+    } else if (name == kChallengeItemKey) {
+      challenge = std::move(*str);
     }
   }
 
@@ -122,13 +131,9 @@ BoundSessionRegistrationFetcherParam::MaybeCreateFromListHeader(
   }
 
   std::vector<BoundSessionRegistrationFetcherParam> params;
-  for (const auto& item : *list) {
-    if (!item.member_is_inner_list) {
-      continue;
-    }
-
+  for (auto& item : *list) {
     std::optional<BoundSessionRegistrationFetcherParam> param =
-        ParseListItem(request_url, item);
+        ParseListItem(request_url, std::move(item));
     if (param) {
       params.push_back(std::move(param).value());
     }

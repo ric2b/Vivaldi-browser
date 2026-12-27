@@ -21,8 +21,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -33,7 +31,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.MathUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -65,7 +62,6 @@ import org.chromium.ui.modelutil.PropertyModel;
 
 /** Unit tests for {@link TipsPromoCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class TipsPromoCoordinatorUnitTest {
     private static final int NARROW_SCREEN_WIDTH_DP = 300;
     private static final int WIDE_SCREEN_WIDTH_DP = DeviceFormFactor.MINIMUM_TABLET_WIDTH_DP;
@@ -118,13 +114,11 @@ public class TipsPromoCoordinatorUnitTest {
         SettingsNavigationFactory.setInstanceForTesting(mSettingsNavigation);
     }
 
-    @SmallTest
     @Test
     public void testDestroy() {
         mBottomSheetContent.destroy();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_EnhancedSafeBrowsing() {
         HistogramWatcher histogramWatcher =
@@ -175,7 +169,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_QuickDelete() {
         HistogramWatcher histogramWatcher =
@@ -222,7 +215,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_GoogleLens() {
         HistogramWatcher histogramWatcher =
@@ -273,7 +265,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_BottomOmnibox() {
         HistogramWatcher histogramWatcher =
@@ -321,7 +312,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_PasswordAutofill() {
         HistogramWatcher histogramWatcher =
@@ -368,7 +358,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_Signin() {
         HistogramWatcher histogramWatcher =
@@ -416,7 +405,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_Signin_UserAlreadySignedIn() {
         when(mIdentityManagerMock.hasPrimaryAccount()).thenReturn(true);
@@ -436,7 +424,6 @@ public class TipsPromoCoordinatorUnitTest {
         verify(mBottomSheetController).hideContent(any(), eq(true));
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_CreateTabGroups() {
         HistogramWatcher histogramWatcher =
@@ -484,7 +471,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_CustomizeMVT() {
         HistogramWatcher histogramWatcher =
@@ -531,7 +517,6 @@ public class TipsPromoCoordinatorUnitTest {
         histogramWatcher.assertExpected();
     }
 
-    @SmallTest
     @Test
     public void testShowBottomSheet_RecentTabs() {
         HistogramWatcher histogramWatcher =

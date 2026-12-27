@@ -5,42 +5,55 @@
 package org.chromium.chrome.browser.bookmarks.bar;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.Point;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
 import android.util.DisplayMetrics;
 import android.util.Pair;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.View.OnClickListener;
 import android.view.View.OnTouchListener;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import androidx.annotation.VisibleForTesting;
+import androidx.appcompat.content.res.AppCompatResources;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.bookmarks.R;
-import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.components.browser_ui.widget.BrowserUiListMenuUtils;
+import org.chromium.ui.hierarchicalmenu.FlyoutController;
+import org.chromium.ui.hierarchicalmenu.FlyoutController.FlyoutHandler;
+import org.chromium.ui.hierarchicalmenu.HierarchicalMenuController;
 import org.chromium.ui.listmenu.BasicListMenu;
 import org.chromium.ui.listmenu.ListMenuItemProperties;
 import org.chromium.ui.listmenu.ListMenuUtils;
 import org.chromium.ui.modelutil.ListObservable;
 import org.chromium.ui.modelutil.ListObservable.ListObserver;
+import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.util.AttrUtils;
 import org.chromium.ui.widget.AnchoredPopupWindow;
+import org.chromium.ui.widget.FlyoutPopupSpecCalculator;
 import org.chromium.ui.widget.RectProvider;
 import org.chromium.ui.widget.ViewRectProvider;
 import org.chromium.ui.widget.ViewRectUpdater;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -48,13 +61,16 @@ import java.util.function.Supplier;
  * displayed on the Bookmarks Bar.
  */
 @NullMarked
-class BookmarkBarPopup {
+class BookmarkBarPopup implements FlyoutHandler<AnchoredPopupWindow> {
     private final Activity mActivity;
     private final Supplier<Pair<Integer, Integer>> mControlsHeightSupplier;
     private final BrowserControlsRectProvider mBrowserControlsRectProvider;
 
     private @Nullable AnchoredPopupWindow mPopupWindow;
     private @Nullable View mContentView;
+    private @Nullable HierarchicalMenuController<AnchoredPopupWindow> mHierarchicalMenuController;
+    private @Nullable View mAnchorView;
+    private boolean mIsIncognito;
     private @Nullable ModelList mModelList;
     private @Nullable ListObserver<Void> mSizeObserver;
     private final int[] mLocation = new int[2];
@@ -65,20 +81,104 @@ class BookmarkBarPopup {
         mBrowserControlsRectProvider = new BrowserControlsRectProvider(activity);
     }
 
+    /**
+     * Creates a 2-layer container view structure for the popup menu. The outer FrameLayout holds
+     * the 9-patch shadow drawable (popup_bg_shadow), while the inner view draws the rounded
+     * background shape (popup_bg_shape) and clips list items to its rounded corners.
+     */
+    private View createPopupContentView(View menuContentView, boolean isIncognito) {
+        FrameLayout outerContainer = new FrameLayout(mActivity);
+        outerContainer.setLayoutParams(
+                new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Drawable shadowDrawable =
+                AppCompatResources.getDrawable(mActivity, R.drawable.popup_bg_shadow_16dp);
+        if (isIncognito && shadowDrawable != null) {
+            shadowDrawable = shadowDrawable.mutate();
+            shadowDrawable.setTint(mActivity.getColor(R.color.dialog_bg_color_dark_baseline));
+            shadowDrawable.setTintMode(PorterDuff.Mode.MULTIPLY);
+        }
+        outerContainer.setBackground(shadowDrawable);
+
+        menuContentView.setBackground(
+                AppCompatResources.getDrawable(
+                        mActivity,
+                        isIncognito
+                                ? R.drawable.menu_bg_tinted_on_dark_bg
+                                : R.drawable.popup_bg_shape_16dp));
+        menuContentView.setClipToOutline(true);
+        menuContentView.setElevation(0);
+
+        outerContainer.addView(menuContentView);
+        return outerContainer;
+    }
+
     void show(
             View anchorView,
-            @Nullable Point offset,
             ModelList menuModel,
             boolean isIncognito,
             Runnable dismissAllCallback,
-            Runnable onDismissListener,
+            @Nullable Runnable onDismissListener,
             @Nullable OnTouchListener touchListener,
             @Nullable OnTouchListener touchInterceptor) {
+        showImpl(
+                anchorView,
+                new Point(0, 0),
+                menuModel,
+                isIncognito,
+                dismissAllCallback,
+                onDismissListener,
+                touchListener,
+                touchInterceptor,
+                /* anchorToPoint= */ false);
+    }
+
+    void showAtOffset(
+            View anchorView,
+            Point offset,
+            ModelList menuModel,
+            boolean isIncognito,
+            Runnable dismissAllCallback,
+            @Nullable Runnable onDismissListener,
+            @Nullable OnTouchListener touchListener,
+            @Nullable OnTouchListener touchInterceptor) {
+        showImpl(
+                anchorView,
+                offset,
+                menuModel,
+                isIncognito,
+                dismissAllCallback,
+                onDismissListener,
+                touchListener,
+                touchInterceptor,
+                /* anchorToPoint= */ true);
+    }
+
+    private void showImpl(
+            View anchorView,
+            Point offset,
+            ModelList menuModel,
+            boolean isIncognito,
+            Runnable dismissAllCallback,
+            @Nullable Runnable onDismissListener,
+            @Nullable OnTouchListener touchListener,
+            @Nullable OnTouchListener touchInterceptor,
+            boolean anchorToPoint) {
         dismiss();
 
+        mAnchorView = anchorView;
+        mIsIncognito = isIncognito;
+        mHierarchicalMenuController = ListMenuUtils.createHierarchicalMenuController(mActivity);
+
+        Context listContext =
+                isIncognito
+                        ? new ContextThemeWrapper(
+                                mActivity, R.style.ThemeOverlay_BrowserUI_TabbedMode_Incognito)
+                        : mActivity;
         BasicListMenu popupListMenu =
                 BrowserUiListMenuUtils.getBasicListMenu(
-                        mActivity,
+                        listContext,
                         menuModel,
                         (model, view) -> {
                             OnClickListener clickListener =
@@ -87,22 +187,15 @@ class BookmarkBarPopup {
                                 clickListener.onClick(view);
                             }
                         });
-        popupListMenu.setupCallbacks(
-                dismissAllCallback, ListMenuUtils.createHierarchicalMenuController(mActivity));
+        popupListMenu.setupCallbacks(dismissAllCallback, mHierarchicalMenuController);
 
-        mContentView = popupListMenu.getContentView();
+        final View contentView =
+                createPopupContentView(popupListMenu.getContentView(), isIncognito);
+        mContentView = contentView;
         if (touchListener != null) {
-            mContentView.setOnTouchListener(touchListener);
+            contentView.setOnTouchListener(touchListener);
         }
-        ListMenuUtils.clipContentViewOutline(mContentView, R.attr.popupBgCornerRadius);
-        if (mContentView.getBackground() instanceof GradientDrawable bg) {
-            int color =
-                    isIncognito
-                            ? mActivity.getColor(R.color.dialog_bg_color_dark_baseline)
-                            : SemanticColorUtils.getMenuBgColor(mActivity);
-            bg.setColor(color);
-        }
-        setupEmptyView(mContentView);
+        setupEmptyView(contentView);
 
         Pair<Integer, Integer> heights = mControlsHeightSupplier.get();
         mBrowserControlsRectProvider.updateRectAndNotify(heights.first, heights.second);
@@ -119,13 +212,12 @@ class BookmarkBarPopup {
                             updater.setIncludePadding(true);
                             return updater;
                         });
-        if (offset != null) {
-            baseRectProvider.setInsetPx(
-                    offset.x,
-                    offset.y,
-                    anchorView.getWidth() - offset.x,
-                    anchorView.getHeight() - offset.y);
-        }
+        baseRectProvider.setInsetPx(
+                offset.x - contentView.getPaddingLeft(),
+                offset.y,
+                anchorToPoint ? anchorView.getWidth() - offset.x : 0,
+                (anchorToPoint ? anchorView.getHeight() - offset.y : 0)
+                        + contentView.getPaddingTop());
 
         RectProvider translatedRectProvider =
                 new TranslatedRectProvider(baseRectProvider, anchorView, mActivity);
@@ -135,7 +227,7 @@ class BookmarkBarPopup {
                         mActivity,
                         mActivity.getWindow().getDecorView(),
                         new ColorDrawable(Color.TRANSPARENT),
-                        popupListMenu::getContentView,
+                        () -> contentView,
                         translatedRectProvider,
                         mBrowserControlsRectProvider);
 
@@ -148,10 +240,7 @@ class BookmarkBarPopup {
         mPopupWindow.setHorizontalOverlapAnchor(true);
         mPopupWindow.setPreferredHorizontalOrientation(
                 AnchoredPopupWindow.HorizontalOrientation.LAYOUT_DIRECTION);
-        mPopupWindow.setElevation(
-                mActivity
-                        .getResources()
-                        .getDimensionPixelSize(R.dimen.bookmarks_bar_popup_elevation));
+        mPopupWindow.setAnimateFromAnchor(true);
 
         mModelList = menuModel;
         mSizeObserver =
@@ -193,9 +282,23 @@ class BookmarkBarPopup {
 
         configurePopupWindowSize(mPopupWindow, popupListMenu);
         mPopupWindow.show();
+
+        mHierarchicalMenuController.setupFlyoutController(
+                this,
+                mPopupWindow,
+                popupListMenu::addOnScrollListener,
+                /* drillDownOverrideValue= */ ChromeFeatureList.sFlyoutInBookmarksBar.isEnabled()
+                        ? null
+                        : true);
+        mHierarchicalMenuController.setupBackPressBehaviorForPopupWindow(
+                mPopupWindow.getContentView(), this::dismiss);
     }
 
     void dismiss() {
+        if (mHierarchicalMenuController != null
+                && mHierarchicalMenuController.getFlyoutController() != null) {
+            mHierarchicalMenuController.destroyFlyoutController();
+        }
         if (mPopupWindow != null) {
             mPopupWindow.dismiss();
         }
@@ -206,6 +309,12 @@ class BookmarkBarPopup {
     }
 
     private void cleanup() {
+        if (mHierarchicalMenuController != null
+                && mHierarchicalMenuController.getFlyoutController() != null) {
+            mHierarchicalMenuController.destroyFlyoutController();
+        }
+        mHierarchicalMenuController = null;
+        mAnchorView = null;
         mPopupWindow = null;
         mContentView = null;
         if (mModelList != null && mSizeObserver != null) {
@@ -213,6 +322,128 @@ class BookmarkBarPopup {
             mModelList = null;
             mSizeObserver = null;
         }
+    }
+
+    @Override
+    public Rect getPopupRect(AnchoredPopupWindow popupWindow) {
+        View contentView = popupWindow.getContentView();
+        if (contentView == null) {
+            return new Rect();
+        }
+        return ListMenuUtils.getViewRectRelativeToItsRootView(contentView);
+    }
+
+    @Override
+    public void dismissPopup(AnchoredPopupWindow popupWindow) {
+        popupWindow.dismiss();
+    }
+
+    @Override
+    public void setWindowFocus(AnchoredPopupWindow popupWindow, boolean hasFocus) {
+        popupWindow.setFocusable(hasFocus);
+        ViewGroup contentView = (ViewGroup) popupWindow.getContentView();
+        if (contentView == null) return;
+        HierarchicalMenuController.setWindowFocusForFlyoutMenus(contentView, hasFocus);
+    }
+
+    @Override
+    public AnchoredPopupWindow createAndShowFlyoutPopup(
+            List<ListItem> items,
+            View view,
+            Runnable dismissRunnable,
+            View.OnScrollChangeListener scrollListener) {
+        ModelList modelList = new ModelList();
+        modelList.addAll(items);
+
+        BasicListMenu menu =
+                BrowserUiListMenuUtils.getBasicListMenu(
+                        mActivity,
+                        modelList,
+                        (model, v) -> {
+                            OnClickListener clickListener =
+                                    model.get(ListMenuItemProperties.CLICK_LISTENER);
+                            if (clickListener != null) {
+                                clickListener.onClick(v);
+                            }
+                        });
+        menu.addOnScrollListener(scrollListener);
+
+        int radioItemCount = countRadioGroupItems(items);
+        if (radioItemCount > 0) {
+            setRadioGroupAccessibilityDelegate(menu.getListView(), radioItemCount);
+        }
+
+        View contentView = createPopupContentView(menu.getContentView(), mIsIncognito);
+        setupEmptyView(contentView);
+
+        int lateralPadding = contentView.getPaddingLeft() + contentView.getPaddingRight();
+        View rootView = mAnchorView != null ? mAnchorView.getRootView() : view.getRootView();
+
+        AnchoredPopupWindow popupMenu =
+                new AnchoredPopupWindow.Builder(
+                                mActivity,
+                                rootView,
+                                new ColorDrawable(Color.TRANSPARENT),
+                                () -> contentView,
+                                new RectProvider(
+                                        FlyoutController.calculateFlyoutAnchorRect(view, rootView)))
+                        .setVerticalOverlapAnchor(true)
+                        .setHorizontalOverlapAnchor(false)
+                        .setMaxWidth(
+                                mActivity
+                                        .getResources()
+                                        .getDimensionPixelSize(
+                                                R.dimen.bookmarks_bar_popup_max_width))
+                        .setFocusable(true)
+                        .setTouchModal(false)
+                        .setAnimateFromAnchor(false)
+                        .setAnimationStyle(R.style.PopupWindowAnimFade)
+                        .setSpecCalculator(
+                                new FlyoutPopupSpecCalculator(
+                                        menu.getContentView().getPaddingTop()))
+                        .setDesiredContentWidth(menu.getMaxItemWidth() + lateralPadding)
+                        .addOnDismissListener(dismissRunnable::run)
+                        .build();
+
+        popupMenu.show();
+        return popupMenu;
+    }
+
+    private void setRadioGroupAccessibilityDelegate(ListView listView, int itemCount) {
+        listView.setAccessibilityDelegate(
+                new View.AccessibilityDelegate() {
+                    @Override
+                    public void onInitializeAccessibilityNodeInfo(
+                            View host, AccessibilityNodeInfo info) {
+                        super.onInitializeAccessibilityNodeInfo(host, info);
+                        info.setClassName(RadioGroup.class.getName());
+                        info.setCollectionInfo(
+                                AccessibilityNodeInfo.CollectionInfo.obtain(
+                                        /* rowCount= */ itemCount,
+                                        /* columnCount= */ 1,
+                                        /* hierarchical= */ false,
+                                        AccessibilityNodeInfo.CollectionInfo
+                                                .SELECTION_MODE_SINGLE));
+                    }
+                });
+    }
+
+    private static int countRadioGroupItems(List<ListItem> items) {
+        int radioCount = 0;
+        for (ListItem item : items) {
+            if (item.model != null
+                    && item.model.containsKey(ListMenuItemProperties.CHECKABLE)
+                    && item.model.get(ListMenuItemProperties.CHECKABLE)
+                    && item.model.containsKey(ListMenuItemProperties.POSITION)) {
+                radioCount++;
+            }
+        }
+        return radioCount;
+    }
+
+    @Nullable HierarchicalMenuController<AnchoredPopupWindow>
+            getHierarchicalMenuControllerForTesting() {
+        return mHierarchicalMenuController;
     }
 
     boolean isShowing() {
@@ -265,9 +496,18 @@ class BookmarkBarPopup {
         int marginPx = (int) Math.ceil(displayMetrics.density);
         int minTouchableSizePx = minInteractSizePx + 2 * marginPx;
 
-        int desiredWidth =
-                Math.max(Math.min(measuredDimensions[0], finalWidth), minTouchableSizePx);
-        int desiredHeight = Math.max(measuredDimensions[1], minTouchableSizePx);
+        int horizontalPadding =
+                mContentView != null
+                        ? mContentView.getPaddingLeft() + mContentView.getPaddingRight()
+                        : 0;
+        int verticalPadding =
+                mContentView != null
+                        ? mContentView.getPaddingTop() + mContentView.getPaddingBottom()
+                        : 0;
+
+        int contentWidth = popupListMenu.getMaxItemWidth() + horizontalPadding;
+        int desiredWidth = Math.max(Math.min(contentWidth, finalWidth), minTouchableSizePx);
+        int desiredHeight = Math.max(measuredDimensions[1] + verticalPadding, minTouchableSizePx);
 
         if (mBrowserControlsRectProvider.getRect() != null) {
             ListView menuList = popupListMenu.getContentView().findViewById(R.id.menu_list);

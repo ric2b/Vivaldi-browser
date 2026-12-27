@@ -6,14 +6,18 @@
 
 #include <utility>
 
+#include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere_service.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere_service_factory.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 namespace {
 
@@ -42,7 +46,8 @@ ComposeboxEverywhereHandler::ComposeboxEverywhereHandler(
     Profile* profile,
     content::WebContents* web_contents,
     GetSessionHandleCallback get_session_callback,
-    ClearSessionHandleCallback clear_session_callback)
+    ClearSessionHandleCallback clear_session_callback,
+    ContextualSearchboxScreenshareController::Delegate* screenshare_delegate)
     : ComposeboxHandler(
           std::move(pending_handler),
           std::move(pending_searchbox_handler),
@@ -53,7 +58,8 @@ ComposeboxEverywhereHandler::ComposeboxEverywhereHandler(
                                                        web_contents,
                                                        this),
           std::move(get_session_callback),
-          std::move(clear_session_callback)),
+          std::move(clear_session_callback),
+          screenshare_delegate),
       service_(OmniboxEverywhereServiceFactory::GetForProfile(profile)) {}
 
 ComposeboxEverywhereHandler::~ComposeboxEverywhereHandler() = default;
@@ -62,7 +68,9 @@ void ComposeboxEverywhereHandler::OnDriveUploadClicked(
     OnDriveUploadClickedCallback callback) {
   // Notify the service that the Google Drive picker is being opened so it can
   // suppress auto-dismissal of the standalone Omnibox Everywhere widget.
-  service_->OnDrivePickerOpened();
+  if (service_) {
+    service_->OnDrivePickerOpened();
+  }
 
   // Since the Omnibox Everywhere widget is a standalone popup without a native
   // embedding browser window, we must dynamically associate the WebContents
@@ -82,10 +90,53 @@ void ComposeboxEverywhereHandler::OnDriveUploadClicked(
   ComposeboxHandler::OnDriveUploadClicked(std::move(callback));
 }
 
+void ComposeboxEverywhereHandler::StartScreenshare(
+    bool prefer_entire_screen,
+    StartScreenshareCallback callback) {
+  if (!service_ ||
+      !omnibox_everywhere::prefs::IsScreenshotDisclosureAccepted(profile_)) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
+  ComposeboxHandler::StartScreenshare(prefer_entire_screen,
+                                      std::move(callback));
+}
+
+void ComposeboxEverywhereHandler::CaptureRegionScreenshot(
+    CaptureRegionScreenshotCallback callback) {
+  if (!service_ ||
+      !omnibox_everywhere::prefs::IsScreenshotDisclosureAccepted(profile_)) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
+  ComposeboxHandler::CaptureRegionScreenshot(std::move(callback));
+}
+
 void ComposeboxEverywhereHandler::CleanupDrivePicker() {
   ComposeboxHandler::CleanupDrivePicker();
   // Notify the service that the Drive picker has closed (either via success,
   // cancel, or error) so that the widget can regain focus and restore standard
   // auto-dismissal.
-  service_->OnDrivePickerClosed();
+  if (service_) {
+    service_->OnDrivePickerClosed();
+  }
+}
+
+void ComposeboxEverywhereHandler::OpenUrl(
+    GURL url,
+    const WindowOpenDisposition disposition,
+    base::OnceCallback<void(content::NavigationHandle&)>
+        navigation_handle_callback) {
+  if (service_) {
+    service_->OpenUrl(url, disposition, ui::PAGE_TRANSITION_GENERATED,
+                      std::move(navigation_handle_callback));
+  }
+}
+
+void ComposeboxEverywhereHandler::OnEscapePressed() {
+  if (service_) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&OmniboxEverywhereService::HidePopup,
+                                  base::Unretained(service_)));
+  }
 }

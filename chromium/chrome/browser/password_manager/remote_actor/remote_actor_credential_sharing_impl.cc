@@ -6,12 +6,18 @@
 
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
 #include "chrome/browser/password_manager/factories/account_password_store_factory.h"
 #include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
+#include "chrome/browser/password_manager/remote_actor/remote_actor_credential_sharing_service.h"
+#include "chrome/browser/password_manager/remote_actor/remote_actor_credential_sharing_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
@@ -20,18 +26,24 @@
 #include "components/device_reauth/device_authenticator.h"
 #include "components/password_manager/core/browser/features/password_manager_features_util.h"
 #include "components/password_manager/core/browser/password_form.h"
+#include "components/password_manager/core/browser/password_manager_util.h"
 #include "components/password_manager/core/browser/password_store/password_form_converters.h"
 #include "components/password_manager/core/browser/password_sync_util.h"
 #include "components/password_manager/core/browser/password_ui_utils.h"
+#include "components/password_manager/core/browser/sync/password_proto_utils.h"
+#include "components/prefs/pref_service.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/sync/protocol/password_specifics.pb.h"
 #include "components/sync/service/sync_service.h"
+#include "components/sync/service/sync_user_settings.h"
 #include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "mojo/public/cpp/bindings/message.h"
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -51,6 +63,12 @@ std::unique_ptr<RemoteActorSelectionDialogController> CreateDefaultDialog(
 }
 
 constexpr size_t kMaxArgumentLength = 256;
+constexpr base::TimeDelta kShareTimeToLive = base::Minutes(10);
+
+void LogResult(RemoteActorCredentialSharingResult result) {
+  base::UmaHistogramEnumeration(
+      "PasswordManager.RemoteActorCredentialSharing.Result", result);
+}
 
 }  // namespace
 DOCUMENT_USER_DATA_KEY_IMPL(RemoteActorCredentialSharingImpl);
@@ -90,8 +108,13 @@ RemoteActorCredentialSharingImpl::RemoteActorCredentialSharingImpl(
   CHECK(dialog_factory_);
 }
 
-RemoteActorCredentialSharingImpl::~RemoteActorCredentialSharingImpl() = default;
-
+RemoteActorCredentialSharingImpl::~RemoteActorCredentialSharingImpl() {
+  // Explicitly close the receiver before `pending_request_` is destroyed during
+  // member destruction. Closing the binding endpoint first ensures that any
+  // in-flight request callback can be safely dropped without invoking it when
+  // the hosting frame is destroyed.
+  receiver_.reset();
+}
 
 void RemoteActorCredentialSharingImpl::Bind(
     mojo::PendingAssociatedReceiver<chrome::mojom::RemoteActorCredentialSharing>
@@ -102,9 +125,15 @@ void RemoteActorCredentialSharingImpl::Bind(
 void RemoteActorCredentialSharingImpl::RequestAgentAuthentication(
     const std::string& gaia_id,
     const std::string& domain,
-    const std::string& remote_actor_id,
+    const std::string& task_id,
     RequestAgentAuthenticationCallback callback) {
-  if (!ValidateRequestPreconditions(gaia_id, domain, remote_actor_id)) {
+  if (!ValidateRequestPreconditions(gaia_id, domain, task_id)) {
+    RespondWithError(std::move(callback));
+    return;
+  }
+
+  if (pending_request_) {
+    LogResult(RemoteActorCredentialSharingResult::kRequestAlreadyInProgress);
     RespondWithError(std::move(callback));
     return;
   }
@@ -112,26 +141,34 @@ void RemoteActorCredentialSharingImpl::RequestAgentAuthentication(
   Profile* profile =
       Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
 
-  if (!VerifyUserIdentityAndSyncState(profile, gaia_id)) {
+  if (!IsAllowedByPolicy(profile)) {
+    LogResult(RemoteActorCredentialSharingResult::kBlockedByPolicy);
     RespondWithError(std::move(callback));
     return;
   }
 
-  QueryPasswordStores(profile, gaia_id, domain, remote_actor_id,
-                      std::move(callback));
+  if (!VerifyUserIdentityAndSyncState(profile, gaia_id)) {
+    LogResult(
+        RemoteActorCredentialSharingResult::kUserIdentityOrSyncStateInvalid);
+    RespondWithError(std::move(callback));
+    return;
+  }
+
+  QueryPasswordStores(profile, gaia_id, domain, task_id, std::move(callback));
 }
 
 void RemoteActorCredentialSharingImpl::OnGetPasswordStoreResultsOrErrorFrom(
     PasswordStoreInterface* store,
-    LoginsResultOrError results_or_error) {
+    base::expected<std::vector<StoredCredential>, PasswordStoreBackendError>
+        results_or_error) {
   if (!pending_request_) {
     return;
   }
 
   pending_request_->received_callbacks++;
 
-  if (std::holds_alternative<LoginsResult>(results_or_error)) {
-    auto logins = std::get<LoginsResult>(std::move(results_or_error));
+  if (results_or_error) {
+    std::vector<StoredCredential> logins = std::move(*results_or_error);
 
     auto* profile =
         Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
@@ -141,6 +178,13 @@ void RemoteActorCredentialSharingImpl::OnGetPasswordStoreResultsOrErrorFrom(
         sync_util::IsSyncFeatureActiveIncludingPasswords(sync_service);
 
     for (StoredCredential& login : logins) {
+      password_manager_util::GetLoginMatchType match_type =
+          password_manager_util::GetMatchType(login);
+      if (match_type != password_manager_util::GetLoginMatchType::kExact &&
+          match_type != password_manager_util::GetLoginMatchType::kAffiliated &&
+          match_type != password_manager_util::GetLoginMatchType::kPSL) {
+        continue;
+      }
       PasswordForm form = ToPasswordForm(std::move(login));
       if (form.IsUsingAccountStore() ||
           (form.IsUsingProfileStore() && is_sync_active)) {
@@ -161,6 +205,7 @@ void RemoteActorCredentialSharingImpl::OnAllLoginsRetrieved() {
   }
 
   if (pending_request_->credentials.empty()) {
+    LogResult(RemoteActorCredentialSharingResult::kNoPasswordsFound);
     std::move(pending_request_->callback).Run(false);
     pending_request_.reset();
     return;
@@ -169,6 +214,7 @@ void RemoteActorCredentialSharingImpl::OnAllLoginsRetrieved() {
   content::WebContents* web_contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
   if (!web_contents) {
+    LogResult(RemoteActorCredentialSharingResult::kOtherError);
     std::move(pending_request_->callback).Run(false);
     pending_request_.reset();
     return;
@@ -201,22 +247,49 @@ void RemoteActorCredentialSharingImpl::ProceedWithCredential(
     return;
   }
 
+  absl::Cleanup cleanup_request = [this] { pending_request_.reset(); };
+
   if (!auth_success) {
+    LogResult(RemoteActorCredentialSharingResult::kAuthenticatorFailed);
     RespondWithError(std::move(pending_request_->callback));
-    pending_request_.reset();
     return;
   }
 
-  // TODO(crbug.com/532483845): Upload selected credential to Passbox and grant
-  // permission in APS.
-  RespondWithError(std::move(pending_request_->callback));
-  pending_request_.reset();
+  Profile* profile =
+      Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+  RemoteActorCredentialSharingService* service =
+      RemoteActorCredentialSharingServiceFactory::GetForProfile(profile);
+  if (!service) {
+    LogResult(RemoteActorCredentialSharingResult::kSharingServiceUnavailable);
+    RespondWithError(std::move(pending_request_->callback));
+    return;
+  }
+
+  StoredCredential credential = FromPasswordForm(std::move(selected_form));
+  sync_pb::PasswordSpecificsData specifics_data =
+      SpecificsDataFromStoredCredential(credential);
+
+  RemoteActorCredentialSharingService::ShareParameters params;
+  params.obfuscated_gaia_id = pending_request_->gaia_id;
+  params.web_origin =
+      url::Origin::Create(
+          GURL(base::StrCat({"https://", pending_request_->domain})))
+          .Serialize();
+  params.password_data = std::move(specifics_data);
+  params.time_to_live = kShareTimeToLive;
+  params.task_id = pending_request_->task_id;
+
+  service->SharePassword(
+      params,
+      base::BindOnce(&RemoteActorCredentialSharingImpl::OnShareCompleted,
+                     weak_ptr_factory_.GetWeakPtr(),
+                     std::move(pending_request_->callback)));
 }
 
 bool RemoteActorCredentialSharingImpl::ValidateRequestPreconditions(
     const std::string& gaia_id,
     const std::string& domain,
-    const std::string& remote_actor_id) {
+    const std::string& task_id) {
   content::RenderFrameHost& target_frame = render_frame_host();
 
   if (!target_frame.IsInPrimaryMainFrame()) {
@@ -242,11 +315,39 @@ bool RemoteActorCredentialSharingImpl::ValidateRequestPreconditions(
 
   if (gaia_id.length() >= kMaxArgumentLength ||
       domain.length() >= kMaxArgumentLength ||
-      remote_actor_id.length() >= kMaxArgumentLength) {
+      task_id.length() >= kMaxArgumentLength) {
     receiver_.ReportBadMessage(
         "RemoteActorCredentialSharing: Argument length limit exceeded");
     return false;
   }
+
+  return true;
+}
+
+bool RemoteActorCredentialSharingImpl::IsAllowedByPolicy(Profile* profile) {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  CHECK(profile);
+  PrefService* prefs = profile->GetPrefs();
+  CHECK(prefs);
+
+  // Check whether the browser, device, or account is enterprise-managed, or if
+  // the preference is explicitly set by enterprise policy.
+  bool is_managed =
+      glic::GlicEnabling::IsBrowserManaged(profile) ||
+      glic::GlicEnabling::IsDeviceManaged() ||
+      glic::GlicEnabling::IsEnterpriseAccount(profile) ||
+      prefs->IsManagedPreference(glic::prefs::kGlicSparkPolicySettings);
+
+  // Apply policy if managed, unless it's a dogfood client (matching Glic
+  // policy behavior).
+  if (is_managed && !glic::GlicEnabling::IsLikelyDogfoodClient()) {
+    auto policy_state = static_cast<glic::prefs::GlicSparkPolicyState>(
+        prefs->GetInteger(glic::prefs::kGlicSparkPolicySettings));
+    if (policy_state != glic::prefs::GlicSparkPolicyState::kEnabled) {
+      return false;
+    }
+  }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   return true;
 }
@@ -265,8 +366,14 @@ bool RemoteActorCredentialSharingImpl::VerifyUserIdentityAndSyncState(
   }
 
   auto* sync_service = SyncServiceFactory::GetForProfile(profile);
-  if (sync_service && sync_service->GetAuthError().IsPersistentError()) {
-    return false;
+  if (sync_service) {
+    if (sync_service->GetAuthError().IsPersistentError()) {
+      return false;
+    }
+    if (sync_service->GetUserSettings()
+            ->IsTrustedVaultKeyRequiredForPreferredDataTypes()) {
+      return false;
+    }
   }
 
   return true;
@@ -276,12 +383,9 @@ void RemoteActorCredentialSharingImpl::QueryPasswordStores(
     Profile* profile,
     const std::string& gaia_id,
     const std::string& domain,
-    const std::string& remote_actor_id,
+    const std::string& task_id,
     RequestAgentAuthenticationCallback callback) {
-  if (pending_request_) {
-    std::move(pending_request_->callback).Run(false);
-    pending_request_.reset();
-  }
+  CHECK(!pending_request_);
   dialog_controller_.reset();
 
   auto* sync_service = SyncServiceFactory::GetForProfile(profile);
@@ -310,6 +414,7 @@ void RemoteActorCredentialSharingImpl::QueryPasswordStores(
   }
 
   if (stores.empty()) {
+    LogResult(RemoteActorCredentialSharingResult::kNoSyncOrAccountStorage);
     RespondWithError(std::move(callback));
     return;
   }
@@ -317,7 +422,7 @@ void RemoteActorCredentialSharingImpl::QueryPasswordStores(
   pending_request_ = PendingRequest{
       .gaia_id = gaia_id,
       .domain = domain,
-      .remote_actor_id = remote_actor_id,
+      .task_id = task_id,
       .callback = std::move(callback),
       .expected_callbacks = static_cast<int>(stores.size()),
   };
@@ -340,6 +445,7 @@ void RemoteActorCredentialSharingImpl::OnDialogResult(
   }
 
   if (!selected_form) {
+    LogResult(RemoteActorCredentialSharingResult::kUserCancelledDialog);
     RespondWithError(std::move(pending_request_->callback));
     pending_request_.reset();
     return;
@@ -348,6 +454,7 @@ void RemoteActorCredentialSharingImpl::OnDialogResult(
   content::WebContents* web_contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
   if (!web_contents) {
+    LogResult(RemoteActorCredentialSharingResult::kOtherError);
     RespondWithError(std::move(pending_request_->callback));
     pending_request_.reset();
     return;
@@ -355,6 +462,7 @@ void RemoteActorCredentialSharingImpl::OnDialogResult(
 
   auto* client = ChromePasswordManagerClient::FromWebContents(web_contents);
   if (!client) {
+    LogResult(RemoteActorCredentialSharingResult::kOtherError);
     RespondWithError(std::move(pending_request_->callback));
     pending_request_.reset();
     return;
@@ -372,17 +480,26 @@ void RemoteActorCredentialSharingImpl::OnDialogResult(
         GURL(base::StrCat({"https://", pending_request_->domain})));
     const std::u16string origin_str =
         base::UTF8ToUTF16(GetShownOrigin(domain_origin));
-    message = l10n_util::GetStringFUTF16(
-        IDS_PASSWORD_MANAGER_FILLING_REAUTH, origin_str);
+    message = l10n_util::GetStringFUTF16(IDS_PASSWORD_MANAGER_FILLING_REAUTH,
+                                         origin_str);
 #endif
     device_authenticator_->AuthenticateWithMessage(
         message,
         base::BindOnce(&RemoteActorCredentialSharingImpl::ProceedWithCredential,
-                       weak_ptr_factory_.GetWeakPtr(), std::move(*selected_form)));
+                       weak_ptr_factory_.GetWeakPtr(),
+                       std::move(*selected_form)));
     return;
   }
 
   ProceedWithCredential(std::move(*selected_form), /*auth_success=*/true);
+}
+
+void RemoteActorCredentialSharingImpl::OnShareCompleted(
+    RequestAgentAuthenticationCallback callback,
+    bool success) {
+  LogResult(success ? RemoteActorCredentialSharingResult::kSuccess
+                    : RemoteActorCredentialSharingResult::kSharingFailed);
+  std::move(callback).Run(success);
 }
 
 void RemoteActorCredentialSharingImpl::RespondWithError(

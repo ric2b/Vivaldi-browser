@@ -20,14 +20,18 @@ import {Widget, WidgetFocusRestorer} from './Widget.js';
 
 const UIStrings = {
   /**
-   * @description Text to close the dialog
+   * @description Tooltip text and accessible label for the close button in a dialog.
    */
   close: 'Close',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('ui/legacy/Dialog.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 
-export class Dialog extends Common.ObjectWrapper.eventMixin<EventTypes, typeof GlassPane>(GlassPane) {
+const DialogBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof GlassPane> = Common.ObjectWrapper.eventMixin(
+    GlassPane,
+);
+
+export class Dialog extends DialogBase {
   private tabIndexBehavior = OutsideTabIndexBehavior.DISABLE_ALL_OUTSIDE_TAB_INDEX;
   private tabIndexMap = new Map<HTMLElement, number>();
   private focusRestorer: WidgetFocusRestorer|null = null;
@@ -253,8 +257,14 @@ export const enum OutsideTabIndexBehavior {
   PRESERVE_TAB_INDEX = 'PreserveTabIndex',
 }
 
-export class DialogWidget extends Common.ObjectWrapper.eventMixin<EventTypes, typeof Widget>(Widget) {
+const DialogWidgetBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof Widget> = Common.ObjectWrapper.eventMixin(
+    Widget,
+);
+
+export class DialogWidget extends DialogWidgetBase {
   #open = false;
+  #jslogContext = '';
+  #dialogStack = false;
   #content: LitTemplate = nothing;
   readonly #dialog = new Dialog();
 
@@ -279,8 +289,16 @@ export class DialogWidget extends Common.ObjectWrapper.eventMixin<EventTypes, ty
     }
   }
 
-  #jslogContext = '';
+  get dialogStack(): boolean {
+    return this.#dialogStack;
+  }
 
+  set dialogStack(dialogStack: boolean) {
+    if (this.#dialogStack !== dialogStack) {
+      this.#dialogStack = dialogStack;
+      this.requestUpdate();
+    }
+  }
   get content(): LitTemplate {
     return this.#content;
   }
@@ -322,7 +340,7 @@ export class DialogWidget extends Common.ObjectWrapper.eventMixin<EventTypes, ty
       // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
       render(this.#content ?? nothing, this.#dialog.contentElement);
       if (!this.#dialog.isShowing()) {
-        this.#dialog.show(this.contentElement.ownerDocument);
+        this.#dialog.show(this.contentElement.ownerDocument, this.#dialogStack);
         this.#dialog.contentElement.focus();
       } else {
         this.#dialog.positionContent();

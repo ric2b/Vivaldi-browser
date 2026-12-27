@@ -7,6 +7,7 @@ import '../../ui/kit/kit.js';
 
 import * as Common from '../../core/common/common.js';
 import * as i18n from '../../core/i18n/i18n.js';
+import * as Workspace from '../../models/workspace/workspace.js';
 import * as Buttons from '../../ui/components/buttons/buttons.js';
 import * as UIHelpers from '../../ui/helpers/helpers.js';
 import * as SettingsUI from '../../ui/legacy/components/settings_ui/settings_ui.js';
@@ -25,7 +26,7 @@ const UIStrings = {
    * @description Checkbox label in Framework Ignore List settings tab of the Settings.
    */
   ignoreListingDescription:
-      'When enabled, the debugger will skip over ignore-listed scripts and will ignore exceptions that only affect them and the Performance panel will collapse matching flamechart items.',
+      'When enabled, the debugger will skip over ignore-listed scripts and will ignore exceptions that only affect them and the Performance panel will collapse matching flamechart items',
   /**
    * @description Text in Framework Ignore List settings tab of the Settings.
    */
@@ -111,7 +112,8 @@ export class FrameworkIgnoreListSettingsTab extends UI.Widget.VBox implements
 
     const ignoreListingDescription = document.createElement('span');
     ignoreListingDescription.textContent = i18nString(UIStrings.ignoreListingDescription);
-    const enabledSetting = Common.Settings.Settings.instance().moduleSetting('enable-ignore-listing');
+    const enabledSetting =
+        Common.Settings.Settings.instance().resolve(Workspace.IgnoreListManager.enableIgnoreListingSettingDescriptor);
     const enableIgnoreListing = this.contentElement.createChild('div', 'enable-ignore-listing');
     enableIgnoreListing.appendChild(
         SettingsUI.SettingsUI.createSettingCheckbox(i18nString(UIStrings.ignoreListing), enabledSetting));
@@ -123,17 +125,18 @@ export class FrameworkIgnoreListSettingsTab extends UI.Widget.VBox implements
 
     const generalExclusionGroup = this.createSettingGroup();
     generalExclusionGroup.classList.add('general-exclusion-group');
-    const ignoreListContentScripts =
-        generalExclusionGroup.createChild('div', 'ignore-list-option')
-            .appendChild(SettingsUI.SettingsUI.createSettingCheckbox(
-                i18nString(UIStrings.ignoreListContentScripts),
-                Common.Settings.Settings.instance().moduleSetting('skip-content-scripts')));
+    const ignoreListContentScripts = generalExclusionGroup.createChild('div', 'ignore-list-option')
+                                         .appendChild(SettingsUI.SettingsUI.createSettingCheckbox(
+                                             i18nString(UIStrings.ignoreListContentScripts),
+                                             Common.Settings.Settings.instance().resolve(
+                                                 Workspace.IgnoreListManager.skipContentScriptsSettingDescriptor)));
 
     const automaticallyIgnoreListContainer = generalExclusionGroup.createChild('div', 'ignore-list-option');
     const automaticallyIgnoreList =
         automaticallyIgnoreListContainer.appendChild(SettingsUI.SettingsUI.createSettingCheckbox(
             i18nString(UIStrings.automaticallyIgnoreListKnownThirdPartyScripts),
-            Common.Settings.Settings.instance().moduleSetting('automatically-ignore-list-known-third-party-scripts')));
+            Common.Settings.Settings.instance().resolve(
+                Workspace.IgnoreListManager.automaticallyIgnoreListKnownThirdPartyScriptsSettingDescriptor)));
 
     const automaticallyIgnoreLinkButton = new Buttons.Button.Button();
     automaticallyIgnoreLinkButton.data = {
@@ -149,11 +152,11 @@ export class FrameworkIgnoreListSettingsTab extends UI.Widget.VBox implements
             'https://developer.chrome.com/docs/devtools/settings/ignore-list/#skip-third-party'));
     automaticallyIgnoreListContainer.appendChild(automaticallyIgnoreLinkButton);
 
-    const ignoreListAnonymousScripts =
-        generalExclusionGroup.createChild('div', 'ignore-list-option')
-            .appendChild(SettingsUI.SettingsUI.createSettingCheckbox(
-                i18nString(UIStrings.ignoreListAnonymousScripts),
-                Common.Settings.Settings.instance().moduleSetting('skip-anonymous-scripts')));
+    const ignoreListAnonymousScripts = generalExclusionGroup.createChild('div', 'ignore-list-option')
+                                           .appendChild(SettingsUI.SettingsUI.createSettingCheckbox(
+                                               i18nString(UIStrings.ignoreListAnonymousScripts),
+                                               Common.Settings.Settings.instance().resolve(
+                                                   Workspace.IgnoreListManager.skipAnonymousScriptsSettingDescriptor)));
 
     const generalExclusionGroupCard = settingsContent.createChild('devtools-card', 'ignore-list-options');
     generalExclusionGroupCard.heading = i18nString(UIStrings.generalExclusionRules);
@@ -179,7 +182,8 @@ export class FrameworkIgnoreListSettingsTab extends UI.Widget.VBox implements
     UI.ARIAUtils.setLabel(addPatternButton, i18nString(UIStrings.addFilenamePattern));
     customExclusionGroup.appendChild(addPatternButton);
     this.setting =
-        Common.Settings.Settings.instance().moduleSetting('skip-stack-frames-pattern') as Common.Settings.RegExpSetting;
+        Common.Settings.Settings.instance().resolve(
+            Workspace.IgnoreListManager.skipStackFramesPatternSettingDescriptor) as Common.Settings.RegExpSetting;
     this.setting.addChangeListener(this.settingUpdated, this);
 
     const enabledChanged = (): void => {
@@ -202,7 +206,9 @@ export class FrameworkIgnoreListSettingsTab extends UI.Widget.VBox implements
   }
 
   private settingUpdated(): void {
-    const editable = Common.Settings.Settings.instance().moduleSetting<boolean>('enable-ignore-listing').get();
+    const editable = Common.Settings.Settings.instance()
+                         .resolve(Workspace.IgnoreListManager.enableIgnoreListingSettingDescriptor)
+                         .get();
     this.list.clear();
     const patterns = this.setting.getAsArray();
     for (let i = 0; i < patterns.length; ++i) {

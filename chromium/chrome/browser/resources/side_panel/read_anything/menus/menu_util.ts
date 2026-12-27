@@ -12,6 +12,22 @@ export enum SettingsItemType {
   EXPAND = 5,
 }
 
+// Notification status for language pack downloads and errors.
+export interface Notification {
+  isError: boolean;
+  text?: string;
+}
+
+// Unified data contract for language and accent dropdown items.
+export interface LanguageDropdownItem {
+  readableLanguage: string;
+  languageCode: string;
+  notification: Notification;
+  selected?: boolean;  // Single-select (Accent Menu)
+  checked?: boolean;   // Multi-select toggle (Language Menu)
+  disabled?: boolean;  // Interaction guard
+}
+
 // Represents top-level items of the settings menu. Also used for toggle items
 // in a dropdown menu.
 export interface SettingsItem {
@@ -26,6 +42,8 @@ export interface SettingsItem {
   // Needed when the aria label should be different from the title
   ariaLabel?: string;
   showSeparator?: boolean;
+  // Whether to show the "NEW" badge for this item.
+  showBadge?: boolean;
 }
 
 // Represents a single menu item in a dropown menu in the toolbar.
@@ -40,17 +58,25 @@ export interface MenuStateItem<T> {
   // Optional semantic item category. Defaults to SettingsItemType.RADIO if
   // omitted.
   itemType?: SettingsItemType;
+  // Optional event name override. If omitted, falls back to group.eventName.
+  eventName?: string;
+  // Set when activating this item opens a dialog instead of taking immediate
+  // action. This is surfaced as aria-haspopup="dialog" so assistive technology
+  // announces that the item opens another surface.
+  opensDialog?: boolean;
 }
 
 export interface MenuHeader {
   title: string;
   separator: boolean;
+  // Optional keyboard shortcut to display.
+  shortcut?: string;
 }
 
 export interface MenuGroup<T> {
   header: MenuHeader;
   items: Array<MenuStateItem<T>>;
-  eventName: string;
+  eventName?: string;
 }
 
 // Defines the contract for any menu that appears in the Toolbar.

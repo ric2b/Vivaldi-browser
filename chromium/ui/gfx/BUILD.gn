@@ -83,6 +83,7 @@ component("gfx") {
     "delegated_ink_metadata.h",
     "delegated_ink_point.cc",
     "delegated_ink_point.h",
+    "draggable_region.h",
     "extension_set.cc",
     "extension_set.h",
     "favicon_size.cc",
@@ -98,6 +99,7 @@ component("gfx") {
     "font_render_params.h",
     "font_util.cc",
     "font_util.h",
+    "frame_data.cc",
     "frame_data.h",
     "gpu_extra_info.cc",
     "gpu_extra_info.h",
@@ -373,6 +375,8 @@ component("gfx") {
       "harfbuzz_font_skia.h",
       "image/canvas_image_source.cc",
       "image/canvas_image_source.h",
+      "image/icon_standardizer.cc",
+      "image/icon_standardizer.h",
       "image/image_generic.cc",
       "image/image_skia_operations.cc",
       "image/image_skia_operations.h",
@@ -388,8 +392,6 @@ component("gfx") {
       "render_text_harfbuzz.h",
       "scoped_canvas.cc",
       "scoped_canvas.h",
-      "shadow_util.cc",
-      "shadow_util.h",
       "skia_paint_util.cc",
       "skia_paint_util.h",
       "text_utils_skia.cc",
@@ -436,8 +438,6 @@ component("color_space") {
     "hdr_metadata.h",
     "hdr_static_metadata.cc",
     "hdr_static_metadata.h",
-    "icc_profile.cc",
-    "icc_profile.h",
     "skia_color_space_util.cc",
     "skia_color_space_util.h",
   ]
@@ -652,6 +652,8 @@ source_set("memory_buffer_sources") {
       "mac/mtl_shared_event_fence.mm",
     ]
 
+    deps += [ "//skia:skcms" ]
+
     public_deps += [
       "//components/viz/common/resources:shared_image_format",
       "//ui/gfx:color_space",
@@ -701,8 +703,6 @@ static_library("test_support") {
     "image/image_unittest_util.h",
     "test/font_fallback_test_data.cc",
     "test/font_fallback_test_data.h",
-    "test/icc_profiles.cc",
-    "test/icc_profiles.h",
     "test/scoped_default_font_description.h",
     "test/sk_color_eq.cc",
     "test/sk_color_eq.h",
@@ -764,6 +764,7 @@ test("gfx_unittests") {
     "image/image_skia_unittest.cc",
     "image/image_unittest.cc",
     "interpolated_transform_unittest.cc",
+    "scoped_animation_duration_scale_mode_unittest.cc",
     "test/run_all_unittests.cc",
     "text_elider_unittest.cc",
     "text_utils_unittest.cc",
@@ -832,6 +833,7 @@ test("gfx_unittests") {
       "color_space_unittest.cc",
       "color_utils_unittest.cc",
       "delegated_ink_unittest.cc",
+      "draggable_region_unittest.cc",
       "font_fallback_unittest.cc",
       "font_list_unittest.cc",
       "geometry/axis_transform2d_unittest.cc",
@@ -860,7 +862,7 @@ test("gfx_unittests") {
       "geometry/vector2d_f_unittest.cc",
       "geometry/vector2d_unittest.cc",
       "geometry/vector3d_f_unittest.cc",
-      "icc_profile_unittest.cc",
+      "image/icon_standardizer_unittest.cc",
       "image/image_skia_operations_unittest.cc",
       "image/image_util_unittest.cc",
       "mojom/mojom_traits_unittest.cc",
@@ -872,7 +874,6 @@ test("gfx_unittests") {
       "selection_bound_unittest.cc",
       "selection_model_unittest.cc",
       "sequential_id_generator_unittest.cc",
-      "shadow_util_unittest.cc",
       "shadow_value_unittest.cc",
       "skbitmap_operations_unittest.cc",
       "skia_util_unittest.cc",
@@ -892,6 +893,7 @@ test("gfx_unittests") {
     ":gfx",
     ":test_support",
     "//base",
+    "//base/i18n:test_support",
     "//base/test:test_support",
     "//skia",
     "//skia:skcms",
@@ -1043,6 +1045,7 @@ if (is_ios) {
     testonly = true
     filelist_name = "test/data/codec/unit_tests_bundle_data.filelist"
   }
+
   bundle_data_from_filelist("compositor_tests_bundle_data") {
     testonly = true
     filelist_name = "test/data/compositor/unit_tests_bundle_data.filelist"

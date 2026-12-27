@@ -8,16 +8,18 @@ See gclient_smoketest.py for integration tests.
 """
 
 import contextlib
+import io
 import json
 import logging
 import ntpath
 import os
 import queue
+import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
-
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -26,13 +28,11 @@ import metrics_utils
 # We have to disable monitoring before importing gclient.
 metrics_utils.COLLECT_METRICS = False
 
-import gclient
-import gclient_eval
-import gclient_utils
-from testing_support import trial_dir
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
+import gclient  # noqa: E402
+import gclient_eval  # noqa: E402
+import gclient_scm  # noqa: E402
+import gclient_utils  # noqa: E402
+from testing_support import trial_dir  # noqa: E402
 
 
 def write(filename, content):
@@ -79,7 +79,6 @@ class SCMMock(object):
         self.unit_test.assertEqual("None", command)
         self.unit_test.processed.put((self.name, self.url))
 
-    # pylint: disable=no-self-use
     def DoesRemoteURLMatch(self, _):
         return True
 
@@ -367,7 +366,6 @@ class GclientTest(trial_dir.TestCase):
         )
         # TODO(ehmaldonado): Improve this test.
         # Make sure __str__() works fine.
-        # pylint: disable=protected-access
         obj.dependencies[0]._file_list.append("foo")
         str_obj = str(obj)
         self.assertEqual(322, len(str_obj), "%d\n%s" % (len(str_obj), str_obj))
@@ -1884,6 +1882,27 @@ class GclientTest(trial_dir.TestCase):
         ):
             self._testPosixpathImpl()
 
+    def testCipdDependencyVersionStartingWithHyphen(self):
+        parser = gclient.OptionParser()
+        options, _ = parser.parse_args([])
+        obj = gclient.GClient("src", options)
+        cipd_root = CIPDRootMock("src", "https://example.com")
+
+        cipd_dep = gclient.CipdDependency(
+            parent=obj,
+            name="src/foo/bar/baz",
+            dep_value={
+                "package": "baz_package",
+                "version": "-uRXiZeA4Yl-Nv-6jP69DyDs5cGroZgGsa1NHnVySQwC",
+            },
+            cipd_root=cipd_root,
+            custom_vars=None,
+            should_process=True,
+            relative=False,
+            condition=None,
+        )
+        self.assertIsNone(cipd_dep.FuzzyMatchUrl({}))
+
     def testFuzzyMatchUrlByURL(self):
         write(
             ".gclient",
@@ -2026,30 +2045,703 @@ class GclientTest(trial_dir.TestCase):
         )
 
 
+class CacheModeTest(unittest.TestCase):
+    """Tests for the cache_mode .gclient setting."""
+
+    def setUp(self):
+        parser = gclient.OptionParser()
+        self.options, _ = parser.parse_args([])
+        self.addCleanup(
+            setattr,
+            gclient_scm.GitWrapper,
+            "cache_mode",
+            gclient_scm.GitWrapper.cache_mode,
+        )
+
+    def testDefaultsToShared(self):
+        obj = gclient.GClient("foo", self.options)
+        obj.SetConfig("solutions = []\n")
+        self.assertEqual(
+            gclient_scm.CacheMode.SHARED,
+            gclient_scm.GitWrapper.cache_mode,
+        )
+
+    def testBootstrapMode(self):
+        obj = gclient.GClient("foo", self.options)
+        obj.SetConfig('solutions = []\ncache_mode = "bootstrap"\n')
+        self.assertEqual(
+            gclient_scm.CacheMode.BOOTSTRAP,
+            gclient_scm.GitWrapper.cache_mode,
+        )
+
+    def testRejectsUnknownMode(self):
+        obj = gclient.GClient("foo", self.options)
+        with self.assertRaises(gclient_utils.Error):
+            obj.SetConfig('solutions = []\ncache_mode = "frobnicate"\n')
+
+    def testOmittedModeResetsProcessGlobal(self):
+        # A second config in the same process must not inherit bootstrap mode.
+        obj = gclient.GClient("foo", self.options)
+        obj.SetConfig('solutions = []\ncache_mode = "bootstrap"\n')
+        obj = gclient.GClient("foo", self.options)
+        obj.SetConfig("solutions = []\n")
+        self.assertEqual(
+            gclient_scm.CacheMode.SHARED,
+            gclient_scm.GitWrapper.cache_mode,
+        )
+
+
 class MergeVarsTest(unittest.TestCase):
     def test_merge_vars(self):
         merge_vars = gclient.merge_vars
         Str = gclient_eval.ConstantString
 
-        l = {"foo": "bar", "baz": True}
+        l = {"foo": "bar", "baz": True}  # noqa: E741
         merge_vars(l, {"foo": Str("quux")})
         self.assertEqual(l, {"foo": "quux", "baz": True})
 
-        l = {"foo": "bar", "baz": True}
+        l = {"foo": "bar", "baz": True}  # noqa: E741
         merge_vars(l, {"foo": "quux"})
         self.assertEqual(l, {"foo": "quux", "baz": True})
 
-        l = {"foo": Str("bar"), "baz": True}
+        l = {"foo": Str("bar"), "baz": True}  # noqa: E741
         merge_vars(l, {"foo": Str("quux")})
         self.assertEqual(l, {"foo": Str("quux"), "baz": True})
 
-        l = {"foo": Str("bar"), "baz": True}
+        l = {"foo": Str("bar"), "baz": True}  # noqa: E741
         merge_vars(l, {"foo": Str("quux")})
         self.assertEqual(l, {"foo": Str("quux"), "baz": True})
 
-        l = {"foo": "bar"}
+        l = {"foo": "bar"}  # noqa: E741
         merge_vars(l, {"baz": True})
         self.assertEqual(l, {"foo": "bar", "baz": True})
+
+
+class GNArgsValidationTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.mkdtemp()
+        parser = gclient.OptionParser()
+        options, _ = parser.parse_args([])
+        self.client = gclient.GClient(root_dir=self.tmpdir, options=options)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _make_dep(self, name: str = "src") -> gclient.Dependency:
+        return gclient.Dependency(
+            parent=self.client,
+            name=name,
+            url="https://fake.url/repo.git",
+            managed=False,
+            custom_deps=None,
+            custom_vars=None,
+            custom_hooks=None,
+            deps_file="DEPS",
+            should_process=True,
+            should_recurse=False,
+            relative=False,
+            condition=None,
+        )
+
+    def test_write_gn_args_file_valid(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args_file = "args.gn"
+        dep._gn_args = ["is_debug", "target_cpu"]
+        dep._vars = {
+            "is_debug": False,
+            "target_cpu": gclient_eval.ConstantString("x64"),
+        }
+        dep.WriteGNArgsFile()
+        out_path = os.path.join(self.tmpdir, "args.gn")
+        self.assertTrue(os.path.exists(out_path))
+        with open(out_path, "r") as f:
+            content = f.read()
+        self.assertIn("is_debug = false", content)
+        self.assertIn('target_cpu = "x64"', content)
+
+    def test_write_gn_args_file_relative_dot_path(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args_file = "./build/config/gclient_args.gni"
+        dep._gn_args = ["is_debug"]
+        dep._vars = {"is_debug": False}
+        dep.WriteGNArgsFile()
+        out_path = os.path.join(
+            self.tmpdir, "build", "config", "gclient_args.gni"
+        )
+        self.assertTrue(os.path.exists(out_path))
+        with open(out_path, "r") as f:
+            content = f.read()
+        self.assertIn("is_debug = false", content)
+
+    def test_write_gn_args_file_traversal_rejected(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args = ["foo_var"]
+        dep._vars = {"foo_var": "true"}
+
+        for invalid_path in [
+            "../outside.gn",
+            "/tmp/outside.gn",
+            "C:\\outside.gn",
+            "C:/outside.gn",
+            "C:outside.gn",
+            "C:../outside.gn",
+            ".git/config",
+            ".gclient",
+            ".git/hooks/post-checkout",
+            "src/.git/config",
+        ]:
+            dep._gn_args_file = invalid_path
+            with self.assertRaises(gclient_utils.Error):
+                dep.WriteGNArgsFile()
+
+    def test_write_gn_args_file_directory_rejected(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args = ["foo_var"]
+        dep._vars = {"foo_var": "true"}
+
+        # Target is "."
+        dep._gn_args_file = "."
+        with self.assertRaises(gclient_utils.Error):
+            dep.WriteGNArgsFile()
+
+        # Target is an existing directory
+        existing_dir = os.path.join(self.tmpdir, "existing_dir")
+        os.makedirs(existing_dir, exist_ok=True)
+        dep._gn_args_file = "existing_dir"
+        with self.assertRaises(gclient_utils.Error):
+            dep.WriteGNArgsFile()
+
+    @unittest.skipIf(
+        sys.platform == "win32", "os.symlink requires elevation on Windows"
+    )
+    def test_write_gn_args_file_symlink_escape_rejected(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args = ["foo_var"]
+        dep._vars = {"foo_var": "true"}
+
+        outside_dir = tempfile.mkdtemp()
+        try:
+            link_dir = os.path.join(self.tmpdir, "symlink_dir")
+            os.symlink(outside_dir, link_dir)
+            dep._gn_args_file = "symlink_dir/args.gn"
+            with self.assertRaises(gclient_utils.Error) as ctx:
+                dep.WriteGNArgsFile()
+            self.assertIn("Path escapes directory", str(ctx.exception))
+        finally:
+            shutil.rmtree(outside_dir, ignore_errors=True)
+
+    @unittest.skipIf(
+        sys.platform == "win32", "os.symlink requires elevation on Windows"
+    )
+    def test_write_gn_args_file_symlink_target_rejected(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args = ["foo_var"]
+        dep._vars = {"foo_var": "true"}
+
+        real_target = os.path.join(self.tmpdir, "real_target.gn")
+        with open(real_target, "w") as f:
+            f.write("target")
+        symlink_path = os.path.join(self.tmpdir, "symlink.gn")
+        os.symlink(real_target, symlink_path)
+        dep._gn_args_file = "symlink.gn"
+        with self.assertRaises(gclient_utils.Error) as ctx:
+            dep.WriteGNArgsFile()
+        self.assertIn("Target must not be a symbolic link", str(ctx.exception))
+
+    def test_write_gn_args_invalid_identifier_rejected(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args_file = "args.gn"
+        invalid_args = [
+            "foo\nbar",
+            "foo\n",
+            '[credential]\nhelper = "!sh -c touch /tmp/pwned"\ndummy',
+            "invalid-ident",
+            "123foo",
+            "foo bar",
+        ]
+        for arg in invalid_args:
+            dep._gn_args = [arg]
+            dep._vars = {arg: "true"}
+            with self.assertRaises(gclient_utils.Error):
+                dep.WriteGNArgsFile()
+
+    def test_write_gn_args_missing_variable_rejected(self) -> None:
+        dep = self._make_dep()
+        dep._gn_args_file = "args.gn"
+        dep._gn_args = ["foo_var"]
+        dep._vars = {}
+        with self.assertRaises(gclient_utils.Error) as ctx:
+            dep.WriteGNArgsFile()
+        self.assertIn("not defined in vars", str(ctx.exception))
+
+    def test_parse_deps_file_gn_args_traversal_rejected(self) -> None:
+        dep = self._make_dep()
+        src_dir = os.path.join(self.tmpdir, "src")
+        os.makedirs(src_dir, exist_ok=True)
+        deps_path = os.path.join(src_dir, "DEPS")
+        with open(deps_path, "w") as f:
+            f.write(
+                'gclient_gn_args_file = "../evil.gn"\n'
+                'gclient_gn_args = ["foo"]\n'
+                'vars = {"foo": "true"}\n'
+            )
+        with self.assertRaises(gclient_utils.Error):
+            dep.ParseDepsFile()
+
+    def test_parse_deps_file_gn_args_invalid_identifier_rejected(self) -> None:
+        dep = self._make_dep()
+        src_dir = os.path.join(self.tmpdir, "src")
+        os.makedirs(src_dir, exist_ok=True)
+        deps_path = os.path.join(src_dir, "DEPS")
+        with open(deps_path, "w") as f:
+            f.write(
+                'gclient_gn_args_file = "args.gn"\n'
+                'gclient_gn_args = ["foo\\nbar"]\n'
+                'vars = {"foo\\nbar": "true"}\n'
+            )
+        with self.assertRaises(gclient_utils.Error):
+            dep.ParseDepsFile()
+
+    def test_enforce_revisions_invalid_starting_with_hyphen(self) -> None:
+        options, _ = gclient.OptionParser().parse_args([])
+        options.revisions = ["src@--upload-pack=foo"]
+        client = gclient.GClient(root_dir=self.tmpdir, options=options)
+        with self.assertRaises(gclient_utils.Error):
+            client._EnforceRevisions()
+
+        options, _ = gclient.OptionParser().parse_args([])
+        options.revisions = ["-bad_name@HEAD"]
+        client = gclient.GClient(root_dir=self.tmpdir, options=options)
+        with self.assertRaises(gclient_utils.Error):
+            client._EnforceRevisions()
+
+    def test_enforce_patch_refs_invalid_starting_with_hyphen(self) -> None:
+        options, _ = gclient.OptionParser().parse_args([])
+        options.patch_refs = ["-bad_repo@target:ref"]
+        client = gclient.GClient(root_dir=self.tmpdir, options=options)
+        with self.assertRaises(gclient_utils.Error):
+            client._EnforcePatchRefsAndBranches()
+
+        options, _ = gclient.OptionParser().parse_args([])
+        options.patch_refs = ["repo@-target:ref"]
+        client = gclient.GClient(root_dir=self.tmpdir, options=options)
+        with self.assertRaises(gclient_utils.Error):
+            client._EnforcePatchRefsAndBranches()
+
+        options, _ = gclient.OptionParser().parse_args([])
+        options.patch_refs = ["repo@target:-patchref"]
+        client = gclient.GClient(root_dir=self.tmpdir, options=options)
+        with self.assertRaises(gclient_utils.Error):
+            client._EnforcePatchRefsAndBranches()
+
+
+class GcsDependencyTest(trial_dir.TestCase):
+    def setUp(self):
+        super(GcsDependencyTest, self).setUp()
+        self.parent_mock = mock.MagicMock()
+        self.parent_mock.name = "src"
+        self.parent_mock.root.root_dir = self.root_dir
+        self.gcs_root_mock = mock.MagicMock()
+        self.dep = gclient.GcsDependency(
+            parent=self.parent_mock,
+            name="test_dep",
+            bucket="fake_bucket",
+            object_name="payload.tar.gz",
+            sha256sum="fake",
+            output_file=None,
+            size_bytes=100,
+            gcs_root=self.gcs_root_mock,
+            custom_vars={},
+            should_process=True,
+            relative=False,
+            condition=None,
+        )
+        os.makedirs(self.dep.output_dir, exist_ok=True)
+
+    def _create_tar(self, members):
+        tar_path = os.path.join(self.root_dir, "test.tar.gz")
+        with tarfile.open(tar_path, "w:gz") as tar:
+            for m in members:
+                ti = tarfile.TarInfo(name=m["name"])
+                if "linkname" in m:
+                    ti.type = m.get("type", tarfile.SYMTYPE)
+                    ti.linkname = m["linkname"]
+                elif "type" in m:
+                    ti.type = m["type"]
+                else:
+                    data = m.get("data", b"test content")
+                    ti.size = len(data)
+                    tar.addfile(ti, io.BytesIO(data))
+                    continue
+                tar.addfile(ti)
+        return tar_path
+
+    def test_validate_tar_file_valid(self):
+        tar_path = self._create_tar(
+            [
+                {"name": "extracted_dir/file1.txt"},
+                {"name": "extracted_dir/sub/file2.txt"},
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertTrue(self.dep.ValidateTarFile(tar, ["extracted_dir"]))
+
+    def test_validate_tar_file_sysroot(self):
+        tar_path = self._create_tar(
+            [
+                {"name": ".", "type": tarfile.DIRTYPE},
+                {"name": "./usr/lib/libc.so", "data": b"libc"},
+                {"name": "./usr/lib/libc.so.6", "linkname": "libc.so"},
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertTrue(self.dep.ValidateTarFile(tar, ["usr"]))
+
+    def test_validate_tar_file_rejects_empty_prefixes(self):
+        tar_path = self._create_tar([{"name": "file.txt"}])
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertFalse(self.dep.ValidateTarFile(tar, []))
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["", "."]))
+
+    def test_validate_tar_file_rejects_absolute_path(self):
+        tar_path = self._create_tar(
+            [
+                {"name": "/home/chrome-bot/.gitconfig", "data": b"evil"},
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["home"]))
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["", "home"]))
+
+    def test_validate_tar_file_rejects_windows_drive(self):
+        tar_path = self._create_tar(
+            [
+                {"name": "C:\\Windows\\System32\\cmd.exe", "data": b"evil"},
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["C:"]))
+
+    def test_validate_tar_file_rejects_path_traversal(self):
+        traversal_names = [
+            "../evil.txt",
+            "dir/../../evil.txt",
+            "dir/..",
+            "dir/../bar",
+            "..\\evil.txt",
+        ]
+        for name in traversal_names:
+            tar_path = self._create_tar([{"name": name, "data": b"evil"}])
+            with tarfile.open(tar_path, "r:*") as tar:
+                self.assertFalse(
+                    self.dep.ValidateTarFile(tar, ["dir"]),
+                    f"Expected {name} to be rejected",
+                )
+
+    def test_validate_tar_file_rejects_escaping_symlinks(self):
+        # Absolute symlink target
+        tar_path = self._create_tar(
+            [
+                {"name": "dir/link", "linkname": "/etc/passwd"},
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["dir"]))
+
+        # Traversing symlink target
+        tar_path = self._create_tar(
+            [
+                {"name": "dir/link", "linkname": "../../etc/passwd"},
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["dir"]))
+
+    def test_validate_tar_file_empty_archive(self):
+        tar_path = self._create_tar([])
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertTrue(self.dep.ValidateTarFile(tar, []))
+            self.assertTrue(self.dep.ValidateTarFile(tar, ["dir"]))
+
+    def test_validate_tar_file_rejects_escaping_hardlinks(self):
+        # Absolute hard link target
+        tar_path = self._create_tar(
+            [
+                {"name": "dir/file.txt", "data": b"content"},
+                {
+                    "name": "dir/link",
+                    "linkname": "/etc/passwd",
+                    "type": tarfile.LNKTYPE,
+                },
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["dir"]))
+
+        # Traversing hard link target (hard link targets are relative to archive root)
+        tar_path = self._create_tar(
+            [
+                {"name": "dir/sub/file.txt", "data": b"content"},
+                {
+                    "name": "dir/sub/link",
+                    "linkname": "dir/../../outside",
+                    "type": tarfile.LNKTYPE,
+                },
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertFalse(self.dep.ValidateTarFile(tar, ["dir"]))
+
+    def test_maybe_extract_artifact_rejects_absolute_path(self):
+        escaped_file = os.path.join(self.root_dir, "escaped.txt")
+        tar_path = self._create_tar(
+            [
+                {"name": escaped_file, "data": b"evil payload"},
+            ]
+        )
+        shutil.copy(tar_path, self.dep.artifact_output_file)
+        with self.assertRaises(Exception) as ctx:
+            self.dep._MaybeExtractArtifact()
+        self.assertIn("tarfile contains invalid entries", str(ctx.exception))
+        self.assertFalse(os.path.exists(escaped_file))
+
+    def test_clobber_tar_content_names_prevents_arbitrary_deletion(self):
+        victim_file = os.path.join(self.root_dir, "victim.txt")
+        with open(victim_file, "w") as f:
+            f.write("important victim data")
+
+        legit_file = os.path.join(self.dep.output_dir, "legit.txt")
+        with open(legit_file, "w") as f:
+            f.write("legit data")
+
+        content_file = os.path.join(self.dep.output_dir, ".test_content_names")
+        names = [
+            victim_file,
+            os.path.join("..", "..", "victim.txt"),
+            "legit.txt",
+        ]
+        with open(content_file, "w") as f:
+            f.write(json.dumps(names))
+
+        gcs_root = gclient_scm.GcsRoot(self.root_dir)
+        gcs_root.clobber_tar_content_names(self.dep.output_dir)
+
+        # Victim file outside output_dir must NOT be deleted.
+        self.assertTrue(os.path.exists(victim_file))
+        with open(victim_file) as f:
+            self.assertEqual(f.read(), "important victim data")
+
+        # Legit file inside output_dir should be deleted.
+        self.assertFalse(os.path.exists(legit_file))
+
+        # Content names file itself should be cleaned up.
+        self.assertFalse(os.path.exists(content_file))
+
+    def test_validate_tar_file_sysroot_backslashes(self):
+        tar_path = self._create_tar(
+            [
+                {"name": ".\\", "type": tarfile.DIRTYPE},
+                {"name": ".\\usr\\lib\\libc.so", "data": b"libc"},
+                {"name": ".\\usr\\lib\\libc.so.6", "linkname": "libc.so"},
+                {
+                    "name": ".\\usr\\lib\\libc_hard.so",
+                    "linkname": "usr/lib/libc.so",
+                    "type": tarfile.LNKTYPE,
+                },
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertTrue(self.dep.ValidateTarFile(tar, ["usr"]))
+
+    def test_validate_tar_file_only_root(self):
+        tar_path = self._create_tar([{"name": ".", "type": tarfile.DIRTYPE}])
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertTrue(self.dep.ValidateTarFile(tar, []))
+            self.assertTrue(self.dep.ValidateTarFile(tar, ["", "."]))
+
+    @unittest.skipIf(
+        sys.platform == "win32", "os.symlink requires elevation on Windows"
+    )
+    def test_clobber_tar_content_names_handles_cross_drive_and_broken_symlinks(
+        self,
+    ):
+        broken_symlink = os.path.join(self.dep.output_dir, "broken_link")
+        os.symlink("nonexistent_target", broken_symlink)
+        self.assertTrue(os.path.lexists(broken_symlink))
+        self.assertFalse(os.path.exists(broken_symlink))
+
+        content_file = os.path.join(self.dep.output_dir, ".test_content_names")
+        names = ["broken_link", "D:\\other\\drive\\path"]
+        with open(content_file, "w") as f:
+            f.write(json.dumps(names))
+
+        orig_commonpath = os.path.commonpath
+
+        def mock_commonpath(paths):
+            for p in paths:
+                if "D:" in p or "other" in p:
+                    raise ValueError("Paths don't have the same drive")
+            return orig_commonpath(paths)
+
+        with mock.patch("os.path.commonpath", side_effect=mock_commonpath):
+            gcs_root = gclient_scm.GcsRoot(self.root_dir)
+            gcs_root.clobber_tar_content_names(self.dep.output_dir)
+
+        # Broken symlink should be removed.
+        self.assertFalse(os.path.lexists(broken_symlink))
+        # Content names file itself should be cleaned up.
+        self.assertFalse(os.path.exists(content_file))
+
+    def test_maybe_extract_artifact_success(self):
+        tar_path = self._create_tar(
+            [
+                {"name": "extracted_dir/file.txt", "data": b"valid payload"},
+            ]
+        )
+        shutil.copy(tar_path, self.dep.artifact_output_file)
+        self.dep._MaybeExtractArtifact()
+        extracted_file = os.path.join(
+            self.dep.output_dir, "extracted_dir", "file.txt"
+        )
+        self.assertTrue(os.path.exists(extracted_file))
+        with open(extracted_file, "rb") as f:
+            self.assertEqual(f.read(), b"valid payload")
+
+    def test_artifact_output_file_rejects_invalid_paths(self):
+        invalid_paths = [
+            "/home/chrome-bot/.gitconfig",
+            "../../evil.txt",
+            "dir/../../evil.txt",
+            "C:\\evil.txt",
+            "\\evil.txt",
+            ".",
+            "..",
+        ]
+        for path in invalid_paths:
+            dep = gclient.GcsDependency(
+                parent=self.parent_mock,
+                name="test_dep",
+                bucket="fake_bucket",
+                object_name="payload.tar.gz",
+                sha256sum="fake",
+                output_file=path,
+                size_bytes=100,
+                gcs_root=self.gcs_root_mock,
+                custom_vars={},
+                should_process=True,
+                relative=False,
+                condition=None,
+            )
+            with self.assertRaises(Exception) as ctx:
+                _ = dep.artifact_output_file
+            self.assertIn("Invalid output_file path", str(ctx.exception))
+
+    @unittest.skipIf(
+        sys.platform == "win32", "os.symlink requires elevation on Windows"
+    )
+    def test_clobber_tar_content_names_removes_directory_symlink(self):
+        real_dir = os.path.join(self.dep.output_dir, "real_dir")
+        os.makedirs(real_dir, exist_ok=True)
+        dir_symlink = os.path.join(self.dep.output_dir, "dir_symlink")
+        os.symlink("real_dir", dir_symlink)
+
+        self.assertTrue(os.path.isdir(dir_symlink))
+        self.assertTrue(os.path.islink(dir_symlink))
+
+        content_file = os.path.join(self.dep.output_dir, ".test_content_names")
+        names = ["dir_symlink", "real_dir"]
+        with open(content_file, "w") as f:
+            f.write(json.dumps(names))
+
+        gcs_root = gclient_scm.GcsRoot(self.root_dir)
+        gcs_root.clobber_tar_content_names(self.dep.output_dir)
+
+        # Directory symlink should be removed.
+        self.assertFalse(os.path.lexists(dir_symlink))
+        # Real directory should NOT be removed.
+        self.assertTrue(os.path.isdir(real_dir))
+
+    def test_maybe_extract_artifact_rejects_malicious_zip(self):
+        import zipfile
+
+        escaped_file = os.path.join(self.root_dir, "zip_escaped.txt")
+        zip_path = os.path.join(self.root_dir, "evil.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr(escaped_file, "evil zip payload")
+        shutil.copy(zip_path, self.dep.artifact_output_file)
+        with self.assertRaises(Exception) as ctx:
+            self.dep._MaybeExtractArtifact()
+        self.assertIn("zipfile contains invalid entries", str(ctx.exception))
+        self.assertFalse(os.path.exists(escaped_file))
+
+    def test_validate_tar_file_redundant_dot_slash(self):
+        tar_path = self._create_tar(
+            [
+                {
+                    "name": "././extracted_dir/file.txt",
+                    "data": b"valid payload",
+                },
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertTrue(self.dep.ValidateTarFile(tar, ["extracted_dir"]))
+
+    def test_validate_tar_file_redundant_dot_slash_directory(self):
+        tar_path = self._create_tar(
+            [
+                {"name": "././", "type": tarfile.DIRTYPE},
+                {
+                    "name": "././extracted_dir/file.txt",
+                    "data": b"valid payload",
+                },
+            ]
+        )
+        with tarfile.open(tar_path, "r:*") as tar:
+            self.assertTrue(self.dep.ValidateTarFile(tar, ["extracted_dir"]))
+
+    def test_maybe_extract_artifact_redundant_dot_slash(self):
+        tar_path = self._create_tar(
+            [
+                {
+                    "name": "././extracted_dir/file.txt",
+                    "data": b"valid payload",
+                },
+            ]
+        )
+        shutil.copy(tar_path, self.dep.artifact_output_file)
+        self.dep._MaybeExtractArtifact()
+        extracted_file = os.path.join(
+            self.dep.output_dir, "extracted_dir", "file.txt"
+        )
+        self.assertTrue(os.path.exists(extracted_file))
+        with open(extracted_file, "rb") as f:
+            self.assertEqual(f.read(), b"valid payload")
+
+    def test_maybe_extract_artifact_rejects_empty_zip_entry(self):
+        import zipfile
+
+        zip_path = os.path.join(self.root_dir, "empty_entry.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zinfo = zipfile.ZipInfo()
+            zinfo.filename = ""
+            zf.writestr(zinfo, b"")
+        shutil.copy(zip_path, self.dep.artifact_output_file)
+        with self.assertRaises(Exception) as ctx:
+            self.dep._MaybeExtractArtifact()
+        self.assertIn("zipfile contains invalid entries", str(ctx.exception))
+
+    def test_clobber_tar_content_names_ignores_entry_directory_itself(self):
+        content_file = os.path.join(self.dep.output_dir, ".test_content_names")
+        names = [".", "", "./"]
+        with open(content_file, "w") as f:
+            f.write(json.dumps(names))
+
+        gcs_root = gclient_scm.GcsRoot(self.root_dir)
+        gcs_root.clobber_tar_content_names(self.dep.output_dir)
+
+        # Output dir itself must not be deleted.
+        self.assertTrue(os.path.isdir(self.dep.output_dir))
+        self.assertFalse(os.path.exists(content_file))
 
 
 if __name__ == "__main__":

@@ -27,7 +27,14 @@ source_set("messaging") {
       "native_messaging_policy_handler.h",
     ]
 
-    if (!is_android) {
+    if (is_android) {
+      sources += [
+        "android/native_message_android_port.cc",
+        "android/native_message_android_port.h",
+        "android/native_messaging_manager.cc",
+        "android/native_messaging_manager.h",
+      ]
+    } else {
       sources += [
         "launch_context.cc",
         "launch_context.h",
@@ -78,13 +85,16 @@ source_set("messaging") {
     "//chrome/common/extensions",
     "//components/infobars/content",
     "//components/infobars/core",
+    "//components/keyed_service/core",
     "//components/policy/core/browser",
     "//components/prefs",
     "//components/strings:components_strings",
     "//url",
   ]
 
-  if (!is_android) {
+  if (is_android) {
+    deps += [ "//chrome/browser/extensions/api/messaging/android:jni_headers" ]
+  } else {
     deps += [ "//components/keep_alive_registry" ]
   }
 
@@ -100,14 +110,10 @@ source_set("messaging") {
 
   if (is_win) {
     deps += [
-      "//chrome/browser/win:isolated_browser_support",
+      "//chrome/browser/win/isolated_browser:isolated_browser_support",
       "//components/app_launch_prefetch",
       "//ui/views",
     ]
-  }
-
-  if (is_android) {
-    deps += [ "android" ]
   }
 }
 
@@ -192,6 +198,10 @@ source_set("platform_browser_tests") {
     "//extensions/common",
     "//testing/gtest",
   ]
+
+  if (!is_android) {
+    deps += [ "//chrome/browser/ui:browser_commands" ]
+  }
 }
 
 if (!is_android) {
@@ -201,7 +211,7 @@ if (!is_android) {
 
     sources = [
       "message_tracker_browsertest.cc",
-      "native_messaging_apitest.cc",
+      "native_messaging_apitest_desktop.cc",
     ]
 
     deps = [
@@ -211,6 +221,7 @@ if (!is_android) {
       "//base/test:test_support",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/startup",
       "//chrome/test:test_support",
       "//extensions:test_support",
@@ -222,6 +233,29 @@ if (!is_android) {
     if (enable_background_mode) {
       deps += [ "//chrome/browser/background/extensions" ]
     }
+  }
+}
+
+if (enable_desktop_android_extensions) {
+  source_set("android_browsertests") {
+    testonly = true
+    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+
+    sources = [ "native_messaging_apitest_android.cc" ]
+
+    deps = [
+      ":messaging",
+      ":test_support",
+      "//base",
+      "//base/test:test_support",
+      "//chrome/browser/extensions",
+      "//chrome/test:test_support",
+      "//content/test:test_support",
+      "//extensions:test_support",
+      "//extensions/browser",
+      "//extensions/common",
+      "//testing/gtest",
+    ]
   }
 }
 

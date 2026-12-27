@@ -8,21 +8,23 @@
  * #css_wrapper_metadata_end */
 
 #bottomControls {
+  align-items: center;
   box-sizing: border-box;
   display: flex;
   flex-direction: row;
   justify-content: space-between;
-  align-items: center;
   padding-inline-end: 16px;
-  padding-inline-start: 10px;
+  padding-inline-start: 16px;
+  position: relative;
   width: 100%;
+  z-index: 1000;
 }
 
 #actionButtons {
   align-items: center;
   display: flex;
   flex-direction: row;
-  gap: 12px;
+  gap: 4px;
   /* Keeps buttons right-aligned even when contextual entrypoint is omitted. */
   margin-inline-start: auto;
 }
@@ -32,14 +34,16 @@
   border-radius: 50%;
   display: flex;
   flex-shrink: 0;
-  height: 36px;
+  height: 32px;
   justify-content: center;
   position: relative;
-  width: 36px;
+  width: 32px;
   z-index: 100;
 }
 
-.searchbox-icon-button-container:hover {
+.searchbox-icon-button-container:hover,
+.searchbox-icon-button-container.menu-open,
+.searchbox-icon-button-container.help-bubble-open {
   background-color: var(--color-new-tab-page-realbox-next-icon-hover);
 }
 
@@ -47,22 +51,20 @@
   .searchbox-icon-button-container {
     background-color: ButtonText;
   }
-  .searchbox-icon-button-container:focus-within {
+  .searchbox-icon-button-container:not(.help-bubble-open):focus-within {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
 }
 
-:host-context(.focus-outline-visible)
-    .searchbox-icon-button-container:focus-within {
+.searchbox-icon-button-container:not(.help-bubble-open):has(:focus-visible),
+.searchbox-icon-button-container:not(.help-bubble-open)[has-virtual-focus] {
   box-shadow: 0 0 0 2px var(--cr-focus-outline-color);
 }
 
 .searchbox-icon-button {
-  background-color: transparent;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: 21px 21px;
+  background-color: var(--color-sys-on-surface-subtle,
+      var(--cr-fallback-color-on-surface-subtle));
   border: none;
   border-radius: 2px;
   cursor: pointer;
@@ -73,23 +75,139 @@
   position: static;
   width: 26px;
   z-index: 100;
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: 18px 18px;
 }
 
 #voiceSearchButton {
-  background-image: url(//resources/cr_components/searchbox/icons/mic.svg);
+  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/mic.svg);
 }
 
 #lensSearchButton {
-  background-image: url(//resources/cr_components/searchbox/icons/camera.svg);
+  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/camera.svg);
+}
+
+:host {
+  --omnibox-everywhere-top-actions-top: 16px;
 }
 
 #profileIcon {
-  border-radius: 50%;
-  height: 36px;
-  pointer-events: auto;
+  height: 28px;
+  inset-inline-end: 16px;
+  pointer-events: none;
   position: absolute;
-  right: 16px;
-  top: 10px;
-  width: 36px;
+  top: var(--omnibox-everywhere-top-actions-top, 16px);
+  width: auto;
   z-index: 100;
+}
+
+#screenshotMenu {
+  --cr-menu-border-radius: 16px;
+  --cr-menu-shadow: var(--cr-elevation-3);
+  --cr-menu-background-color: var(
+      --color-composebox-background,
+      var(--search-background-color));
+  --cr-primary-text-color: var(--color-composebox-file-chip-text);
+  --cr-hover-background-color: var(
+      --color-composebox-context-entrypoint-hover-background);
+}
+
+#screenshotMenu::part(dialog) {
+  border: 1px solid var(--color-searchbox-border);
+  min-width: 320px;
+}
+
+#screenshotMenu .menu-title {
+  color: var(--cr-primary-text-color);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  margin: 0;
+  padding: 8px 14px 4px 14px;
+}
+
+#screenshotMenu .dropdown-item {
+  align-items: center;
+  background: transparent;
+  border: none;
+  color: var(--cr-primary-text-color);
+  cursor: pointer;
+  display: flex;
+  font-size: 14px;
+  font-weight: 400;
+  gap: 8px;
+  height: 36px;
+  line-height: 20px;
+  outline: none;
+  padding: 0 14px;
+  width: 100%;
+}
+
+#screenshotMenu .dropdown-item:hover,
+#screenshotMenu .dropdown-item:focus {
+  background-color: var(--cr-hover-background-color);
+}
+
+#screenshotMenu .dropdown-item[disabled] {
+  color: var(--color-composebox-context-entrypoint-text-disabled);
+  opacity: 0.5;
+  cursor: default;
+}
+
+#screenshotMenu .icon {
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: 16px 16px;
+  background-color: var(--cr-primary-text-color);
+  flex-shrink: 0;
+  height: 16px;
+  width: 16px;
+}
+
+#screenshotMenu .icon.entire-screen {
+  -webkit-mask-image: url(
+    '//resources/cr_components/searchbox/icons/screenshot_entire_screen.svg');
+}
+
+#screenshotMenu .icon.window {
+  -webkit-mask-image: url(
+    '//resources/cr_components/searchbox/icons/screenshot_window.svg');
+}
+
+#screenshotMenu .icon.region {
+  -webkit-mask-image: url(
+    '//resources/cr_components/searchbox/icons/screenshot_region.svg');
+}
+
+help-bubble {
+  -webkit-app-region: no-drag;
+  width: 340px;
+}
+
+#context,
+#contextEntrypoint {
+  --button-height: 32px;
+  position: relative;
+  /* Stack above #bottomControls (z-index: 1000) and suggestion dropdowns. */
+  z-index: var(--cr-composebox-context-menu-z-index, 1001);
+}
+
+#context::part(context-menu-entrypoint-icon),
+#contextEntrypoint::part(context-menu-entrypoint-icon),
+#context::part(entrypoint-button),
+#contextEntrypoint::part(entrypoint-button) {
+  --cr-composebox-entrypoint-background-color: var(
+      --color-omnibox-composebox-context-entrypoint-background,
+      var(--color-sys-state-hover-on-subtle, rgba(0, 0, 0, 0.06)));
+  --cr-composebox-entrypoint-border-radius: 100px;
+  --cr-composebox-entrypoint-height: 32px;
+  --cr-composebox-entrypoint-width: 40px;
+  --cr-icon-button-icon-size: 20px;
+}
+
+:host([is-context-menu-open]) #context::part(entrypoint-button),
+:host([is-context-menu-open]) #contextEntrypoint::part(entrypoint-button) {
+  --cr-hover-background-color: var(--cr-icon-button-hover-background-color);
+  background-color: var(--cr-icon-button-hover-background-color);
 }

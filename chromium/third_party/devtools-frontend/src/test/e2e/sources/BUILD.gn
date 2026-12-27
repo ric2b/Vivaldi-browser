@@ -51,7 +51,7 @@ ts_e2e_library("sources") {
     "worker-relative-sourcemap.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../../front_end/ui/components/text_editor:bundle",
     "../helpers",
     "../shared",

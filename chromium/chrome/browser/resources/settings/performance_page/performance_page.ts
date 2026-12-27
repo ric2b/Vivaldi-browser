@@ -9,20 +9,23 @@ import '../settings_page/settings_section.js';
 import '../settings_shared.css.js';
 import './tab_discard/exception_list.js';
 
-import {PrefsMixin} from '/shared/settings/prefs/prefs_mixin.js';
-import {HelpBubbleMixin} from 'chrome://resources/cr_components/help_bubble/help_bubble_mixin.js';
+import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
+import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/help_bubble_mixin_lit.js';
 import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
-import {afterNextRender, PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
+import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import type {SettingsToggleButtonElement} from '../controls/settings_toggle_button.js';
 import {loadTimeData} from '../i18n_setup.js';
 import {routes} from '../route.js';
 import {Router} from '../router.js';
+import {getCss as getSettingsSharedCss} from '../settings_shared_lit.css.js';
 
 import {PerformanceBrowserProxyImpl, PerformanceFeedbackCategory} from './performance_browser_proxy.js';
 import type {PerformanceMetricsProxy} from './performance_metrics_proxy.js';
 import {PerformanceMetricsProxyImpl} from './performance_metrics_proxy.js';
-import {getTemplate} from './performance_page.html.js';
+import {getHtml} from './performance_page.html.js';
 import type {ExceptionListElement} from './tab_discard/exception_list.js';
 
 export const DISCARD_RING_PREF =
@@ -35,7 +38,7 @@ export const PERFORMANCE_INTERVENTION_NOTIFICATION_PREF =
 const INACTIVE_TAB_SETTING_ELEMENT_ID = 'kInactiveTabSettingElementId';
 
 const SettingsPerformancePageElementBase =
-    HelpBubbleMixin(PrefsMixin(PolymerElement));
+    HelpBubbleMixinLit(PrefServiceObserverMixinLit(CrLitElement));
 
 export interface SettingsPerformancePageElement {
   $: {
@@ -49,60 +52,73 @@ export class SettingsPerformancePageElement extends
     return 'settings-performance-page';
   }
 
-  static get template() {
-    return getTemplate();
+  static override get styles() {
+    return [
+      getSettingsSharedCss(),
+    ];
+  }
+
+  override render() {
+    return getHtml.bind(this)();
   }
 
   private metricsProxy_: PerformanceMetricsProxy =
       PerformanceMetricsProxyImpl.getInstance();
 
-  override ready() {
-    super.ready();
-    // Remove afterNextRender when feature is launched and dom-if is removed.
-    afterNextRender(this, () => {
-      const discardRingTreatmentToggleButton =
-          this.shadowRoot!.querySelector<SettingsToggleButtonElement>(
-              '#discardRingTreatmentToggleButton');
-      if (discardRingTreatmentToggleButton) {
-        this.registerHelpBubble(
-            INACTIVE_TAB_SETTING_ELEMENT_ID,
-            discardRingTreatmentToggleButton.getBubbleAnchor());
-      }
-    });
+  override firstUpdated(changedProperties: PropertyValues<this>) {
+    super.firstUpdated(changedProperties);
+    const discardRingTreatmentToggleButton =
+        this.shadowRoot.querySelector<SettingsToggleButtonElement>(
+            '#discardRingTreatmentToggleButton');
+    if (discardRingTreatmentToggleButton) {
+      this.registerHelpBubble(
+          INACTIVE_TAB_SETTING_ELEMENT_ID,
+          discardRingTreatmentToggleButton.getBubbleAnchor());
+    }
   }
 
-  private onDiscardRingChange_() {
+  protected onDiscardRingChange_() {
     this.metricsProxy_.recordDiscardRingTreatmentEnabledChanged(
-        this.getPref<boolean>(DISCARD_RING_PREF).value);
+        PrefService.getInstance().getPref<boolean>(DISCARD_RING_PREF).value);
   }
 
-  private onDiscardRingTreatmentLearnMoreLinkClick_() {
+  protected onDiscardRingTreatmentSubLabelLinkClicked_() {
     OpenWindowProxyImpl.getInstance().openUrl(
         loadTimeData.getString('discardRingTreatmentLearnMoreUrl'));
   }
 
-  private onPerformanceInterventionLearnMoreLinkClick_() {
+  protected onPerformanceInterventionSubLabelLinkClicked_() {
     OpenWindowProxyImpl.getInstance().openUrl(
         loadTimeData.getString('performanceInterventionLearnMoreUrl'));
   }
 
-  private onTabHoverPreviewCardLinkClick_(): void {
-    Router.getInstance().navigateTo(routes.APPEARANCE);
+  protected onTabHoverPreviewCardLinkClick_(): void {
+    Router.getInstance().navigateTo(routes.APPEARANCE, undefined, true);
   }
 
-  private onPerformanceInterventionToggleButtonChange_() {
+  protected onPerformanceInterventionToggleButtonChange_() {
     this.metricsProxy_.recordPerformanceInterventionToggleButtonChanged(
-        this.getPref<boolean>(PERFORMANCE_INTERVENTION_NOTIFICATION_PREF)
+        PrefService.getInstance()
+            .getPref<boolean>(PERFORMANCE_INTERVENTION_NOTIFICATION_PREF)
             .value);
   }
 
-  // <if expr="_google_chrome">
-  private onSendFeedbackClick_(e: Event) {
-    e.stopPropagation();
+  protected showSendFeedbackButton_(): boolean {
+    // <if expr="_google_chrome">
+    return true;
+    // </if>
+    // <if expr="not _google_chrome">
+    return false;
+    // </if>
+  }
+
+  protected onSendFeedback_(_e: Event) {
+    // <if expr="_google_chrome">
+    _e.stopPropagation();
     PerformanceBrowserProxyImpl.getInstance().openFeedbackDialog(
         PerformanceFeedbackCategory.NOTIFICATIONS);
+    // </if>
   }
-  // </if>
 }
 
 declare global {
@@ -110,6 +126,8 @@ declare global {
     'settings-performance-page': SettingsPerformancePageElement;
   }
 }
+
+export {SettingsPerformancePageElement as PerformancePageElement};
 
 customElements.define(
     SettingsPerformancePageElement.is, SettingsPerformancePageElement);

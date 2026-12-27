@@ -20,7 +20,6 @@ import {
 } from '../../../testing/DOMHelpers.js';
 import {
   describeWithEnvironment,
-  updateHostConfig,
   waitFor,
 } from '../../../testing/EnvironmentHelpers.js';
 import {
@@ -33,6 +32,7 @@ import {
   type ViewFunctionStub,
 } from '../../../testing/ViewFunctionHelpers.js';
 import * as Snackbars from '../../../ui/components/snackbars/snackbars.js';
+import * as Lighthouse from '../../lighthouse/lighthouse.js';
 import * as AiAssistance from '../ai_assistance.js';
 
 describeWithEnvironment('ChatMessage', () => {
@@ -184,7 +184,7 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {type: 'completed'},
               widgets: [widget],
             },
           },
@@ -460,6 +460,24 @@ describeWithEnvironment('ChatMessage', () => {
             'SOURCE_FILES_LIST:https://example.com/script1.js,https://example.com/script2.js',
         );
       });
+
+      it('should correctly handle STORAGE_BREAKDOWN widget', () => {
+        const widget = {
+          name: 'STORAGE_BREAKDOWN',
+          data: {
+            totalUsageBytes: 1000,
+            totalQuotaBytes: 10000,
+            usageBreakdown: [
+              {storageType: 'indexeddb', bytes: 200},
+              {storageType: 'cookies', bytes: 15},
+            ],
+          },
+        } as unknown as AIAssistanceModel.AiAgent.AiWidget;
+        assert.strictEqual(
+            AiAssistance.ChatMessage.getWidgetSignature(widget),
+            'STORAGE_BREAKDOWN:1000:indexeddb_200,cookies_15',
+        );
+      });
     });
   });
 
@@ -605,17 +623,13 @@ describeWithEnvironment('ChatMessage', () => {
   });
 
   describe('Walkthrough Rendering', () => {
-    beforeEach(() => {
-      updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
-    });
-
     const stepMessage: AiAssistance.ChatMessage.ModelChatMessage = {
       entity: AiAssistance.ChatMessage.ChatMessageEntity.MODEL,
       parts: [
         {
           type: 'step',
           step: {
-            isLoading: false,
+            state: {type: 'completed'},
             title: 'Step 1',
             code: 'console.log("test")',
           },
@@ -681,7 +695,7 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {type: 'completed'},
               title: 'Step with widget',
               widgets: [
                 {
@@ -718,7 +732,7 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: true,
+              state: {type: 'in_progress'},
               title: 'Investigating XYZ',
               code: 'console.log("test")',
             },
@@ -749,7 +763,7 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: true,
+              state: {type: 'in_progress'},
               title: 'Investigating XYZ',
               code: 'console.log("test")',
             },
@@ -823,7 +837,7 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: true,
+              state: {type: 'in_progress'},
               title: 'Investigating XYZ',
               code: 'console.log("test")',
             },
@@ -870,7 +884,7 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {type: 'completed'},
               title: 'Investigating XYZ',
               code: 'console.log("test")',
             },
@@ -901,7 +915,7 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {type: 'completed'},
               title: 'Investigating XYZ',
               code: 'console.log("test")',
               // Don't need a proper widget for this test
@@ -962,13 +976,15 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {
+                type: 'needs_approval',
+                sideEffectDialog: {
+                  description: sideEffectDescription,
+                  onAnswer: () => {},
+                },
+              },
               title: 'Side Effect Step',
               code: 'doSomethingDangerous()',
-              requestApproval: {
-                description: sideEffectDescription,
-                onAnswer: () => {},
-              },
             },
           },
         ],
@@ -1017,13 +1033,15 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {
+                type: 'needs_approval',
+                sideEffectDialog: {
+                  description: sideEffectDescription,
+                  onAnswer: () => {},
+                },
+              },
               title: 'Side Effect Step',
               code: 'doSomethingDangerous()',
-              requestApproval: {
-                description: sideEffectDescription,
-                onAnswer: () => {},
-              },
             },
           },
         ],
@@ -1077,13 +1095,15 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {
+                type: 'needs_approval',
+                sideEffectDialog: {
+                  description: sideEffectDescription,
+                  onAnswer: () => {},
+                },
+              },
               title: 'Side Effect Step',
               code: 'doSomethingDangerous()',
-              requestApproval: {
-                description: sideEffectDescription,
-                onAnswer: () => {},
-              },
             },
           },
         ],
@@ -1121,13 +1141,15 @@ describeWithEnvironment('ChatMessage', () => {
           {
             type: 'step',
             step: {
-              isLoading: false,
+              state: {
+                type: 'needs_approval',
+                sideEffectDialog: {
+                  description: 'Confirm!',
+                  onAnswer: () => {},
+                },
+              },
               title: 'Side Effect Step',
               code: 'doSomethingDangerous()',
-              requestApproval: {
-                description: 'Confirm!',
-                onAnswer: () => {},
-              },
             },
           },
         ],
@@ -1148,6 +1170,38 @@ describeWithEnvironment('ChatMessage', () => {
       if (walkthrough) {
         assert.isFalse(walkthrough.hasAttribute('open'));
       }
+    });
+
+    it('renders side effect step with aborted indicator when canceled', () => {
+      const sideEffectMessage: AiAssistance.ChatMessage.ModelChatMessage = {
+        entity: AiAssistance.ChatMessage.ChatMessageEntity.MODEL,
+        parts: [
+          {
+            type: 'step',
+            step: {
+              state: {type: 'canceled'},
+              title: 'Side Effect Step',
+              code: 'doSomethingDangerous()',
+            },
+          },
+        ],
+        rpcId: 99,
+        id: '1',
+      };
+
+      const target = renderView({
+        message: sideEffectMessage,
+        walkthrough: {
+          ...DEFAULT_WALKTHROUGH,
+          isInlined: true,
+          isExpanded: false,
+        },
+      });
+
+      const indicator = target.querySelector('.side-effect-container devtools-icon.indicator');
+      assert.isNotNull(indicator);
+      assert.strictEqual(indicator?.getAttribute('aria-label'), 'Aborted');
+      assert.isNull(target.querySelector('.side-effect-confirmation'));
     });
 
     it('renders widget title and reveal button label from widget data', async () => {
@@ -1250,9 +1304,8 @@ describeWithEnvironment('ChatMessage', () => {
       sinon.assert.calledOnce(mockContentData.asImagePreviewUrl);
     });
 
-    it('renders the "Export for agents" button after action buttons and before suggestions when onExportClick is provided, it is the last message, and V2 is enabled',
+    it('renders the "Export for agents" button after action buttons and before suggestions when onExportClick is provided and it is the last message',
        async () => {
-         updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
          const onExportClick = sinon.stub();
          const target = renderView({
            onExportClick,
@@ -1293,19 +1346,6 @@ describeWithEnvironment('ChatMessage', () => {
          exportButton.click();
          sinon.assert.calledOnce(onExportClick);
        });
-
-    it('does not render the "Export for agents" button when V2 is disabled', async () => {
-      updateHostConfig({devToolsAiAssistanceV2: {enabled: false}});
-      const onExportClick = sinon.stub();
-      const target = renderView({
-        onExportClick,
-        isLastMessage: true,
-        showActions: true,
-      });
-
-      const exportButton = target.querySelector('.export-for-agents-button');
-      assert.isNull(exportButton);
-    });
   });
   describe('view', () => {
     it('renders a minimal model message', async () => {
@@ -1474,7 +1514,6 @@ describeWithEnvironment('ChatMessage', () => {
     });
 
     it('renders SOURCE_FILES_LIST widget with correct dynamic title', async () => {
-      updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
       function createMockFile(name: string) {
         return {
           name: () => name,
@@ -1534,7 +1573,6 @@ describeWithEnvironment('ChatMessage', () => {
 
     it('renders SOURCE_FILES_LIST widget with more than 10 files, limiting to 10 and using details element for the rest',
        async () => {
-         updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
          function createMockFile(name: string) {
            return {
              name: () => name,
@@ -1607,7 +1645,6 @@ describeWithEnvironment('ChatMessage', () => {
        });
 
     it('renders NETWORK_REQUESTS_LIST widget with less than 15 requests, not showing the expand button', async () => {
-      updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
       function createMockRequest(id: string) {
         return {
           requestId: () => id,
@@ -1673,7 +1710,6 @@ describeWithEnvironment('ChatMessage', () => {
     });
 
     it('renders NETWORK_REQUESTS_LIST widget with more than 15 requests, showing the expand button', async () => {
-      updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
       function createMockRequest(id: string) {
         return {
           requestId: () => id,
@@ -1746,7 +1782,6 @@ describeWithEnvironment('ChatMessage', () => {
     });
 
     it('shows a snackbar with the error message when reveal fails', async () => {
-      updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
       const root = sinon.createStubInstance(SDK.DOMModel.DOMNodeSnapshot);
       const domModel = sinon.createStubInstance(SDK.DOMModel.DOMModel);
       const target = sinon.createStubInstance(SDK.Target.Target);
@@ -1790,7 +1825,7 @@ describeWithEnvironment('ChatMessage', () => {
                             ) as HTMLElement;
 
       const revealError = new Error(
-          'Node cannot be found in the current page.',
+          'Node cannot be found in the current page',
       );
       const revealStub = sinon.stub(Common.Revealer.RevealerRegistry.instance(), 'reveal').rejects(revealError);
       const snackbarShowStub = sinon.stub(Snackbars.Snackbar.Snackbar, 'show');
@@ -1801,14 +1836,13 @@ describeWithEnvironment('ChatMessage', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
 
       sinon.assert.calledOnceWithExactly(snackbarShowStub, {
-        message: 'Node cannot be found in the current page.',
+        message: 'Node cannot be found in the current page',
       });
 
       revealStub.restore();
       snackbarShowStub.restore();
     });
     it('renders NETWORK_TRACK widget with correct header and widget element', async () => {
-      updateHostConfig({devToolsAiAssistanceV2: {enabled: true}});
       const parsedTrace = getBaseTraceHandlerData();
       const bounds = microsecondsTraceWindow(100, 200);
       const message: AiAssistance.ChatMessage.ModelChatMessage = {
@@ -1878,6 +1912,80 @@ describeWithEnvironment('ChatMessage', () => {
           errorP?.textContent,
           'The request payload is too large. Please try a smaller image or a screenshot.',
       );
+    });
+
+    it('renders LIGHTHOUSE_REPORT widget as revealer-only for snapshot reports without score gauges', async () => {
+      const mockReport = {
+        lighthouseVersion: '12.0.0',
+        fetchTime: '2026-08-13T09:00:00.000Z',
+        configSettings: {
+          gatherMode: 'snapshot',
+        },
+      } as unknown as Lighthouse.LighthousePanel.ActiveLighthouseReport['report'];
+
+      const message: AiAssistance.ChatMessage.ModelChatMessage = {
+        entity: AiAssistance.ChatMessage.ChatMessageEntity.MODEL,
+        parts: [
+          {
+            type: 'widget',
+            widgets: [
+              {
+                name: 'LIGHTHOUSE_REPORT',
+                data: {
+                  report: mockReport,
+                  snapshotReport: true,
+                },
+              },
+            ],
+          },
+        ],
+        rpcId: 99,
+        id: '1',
+      };
+
+      const targetElement = renderView({message});
+      const revealerContainer =
+          await waitFor<HTMLElement>('.widget-and-revealer-container.revealer-only', targetElement);
+      assert.isNotNull(revealerContainer);
+
+      const revealBtn = querySelectorErrorOnMissing(
+                            revealerContainer,
+                            'devtools-button.widget-reveal-button',
+                            ) as HTMLElement;
+      assert.strictEqual(revealBtn.textContent?.trim(), 'Reveal Lighthouse report');
+      assert.strictEqual(revealBtn.getAttribute('accessiblelabel'), 'Reveal Lighthouse report');
+
+      const revealStub = sinon.stub(Common.Revealer.RevealerRegistry.instance(), 'reveal').resolves();
+      revealBtn.click();
+      sinon.assert.calledOnce(revealStub);
+      const [revealedObject] = revealStub.getCall(0).args;
+      assert.instanceOf(revealedObject, Lighthouse.LighthousePanel.ActiveLighthouseReport);
+      assert.strictEqual((revealedObject as Lighthouse.LighthousePanel.ActiveLighthouseReport).report, mockReport);
+      revealStub.restore();
+    });
+
+    it('does not render empty step-widgets-wrapper when step widgets return nothing', async () => {
+      const message: AiAssistance.ChatMessage.ModelChatMessage = {
+        entity: AiAssistance.ChatMessage.ChatMessageEntity.MODEL,
+        parts: [
+          {
+            type: 'step',
+            step: {
+              title: 'Investigating',
+              state: {type: 'completed'},
+              output: 'result',
+              widgets: [],
+            },
+          },
+        ],
+        rpcId: 99,
+        id: '1',
+      };
+
+      const targetElement = renderView({message});
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const wrapper = targetElement.querySelector('.step-widgets-wrapper');
+      assert.isNull(wrapper);
     });
   });
 });

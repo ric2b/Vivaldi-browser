@@ -28,6 +28,7 @@
 #include "quiche/quic/moqt/moqt_outgoing_queue.h"
 #include "quiche/quic/moqt/moqt_probe_manager.h"
 #include "quiche/quic/moqt/moqt_publisher.h"
+#include "quiche/quic/moqt/moqt_relay_publisher.h"
 #include "quiche/quic/moqt/moqt_session.h"
 #include "quiche/quic/moqt/moqt_session_callbacks.h"
 #include "quiche/quic/moqt/moqt_session_interface.h"
@@ -35,6 +36,8 @@
 #include "quiche/quic/moqt/test_tools/moqt_mock_visitor.h"
 #include "quiche/quic/moqt/test_tools/moqt_simulator_harness.h"
 #include "quiche/quic/test_tools/quic_test_utils.h"
+#include "quiche/quic/test_tools/simulator/link.h"
+#include "quiche/quic/test_tools/simulator/simulator.h"
 #include "quiche/quic/test_tools/simulator/test_harness.h"
 #include "quic_trace/quic_trace.pb.h"
 #include "quiche/common/platform/api/quiche_test.h"
@@ -51,6 +54,7 @@ using ::testing::_;
 using ::testing::Assign;
 using ::testing::ElementsAre;
 using ::testing::IsNull;
+using ::testing::NotNull;
 using ::testing::Return;
 
 class MoqtIntegrationTest : public quiche::test::QuicheTest {
@@ -96,7 +100,7 @@ class MoqtIntegrationTest : public quiche::test::QuicheTest {
 
   // Client subscribes to the latest object in |track_name|.
   void SubscribeLatestObject(FullTrackName track_name,
-                             MockSubscribeRemoteTrackVisitor* visitor) {
+                             MockLiveSubscriberVisitor* visitor) {
     bool received_ok = false;
     EXPECT_CALL(*visitor, OnReply)
         .WillOnce(
@@ -117,7 +121,7 @@ class MoqtIntegrationTest : public quiche::test::QuicheTest {
 
   MockSessionCallbacks client_callbacks_;
   MockSessionCallbacks server_callbacks_;
-  MockSubscribeRemoteTrackVisitor subscribe_visitor_;
+  MockLiveSubscriberVisitor subscribe_visitor_;
   testing::MockFunction<void(TrackNamespace track_namespace,
                              std::optional<MoqtRequestErrorInfo> error_message)>
       outgoing_publish_namespace_callback_;
@@ -178,10 +182,10 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessThenPublishNamespaceDone) {
   parameters.authorization_tokens.emplace_back(AuthTokenType::kOutOfBand,
                                                "foo");
   EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
-              Call(TrackNamespace{"foo"}, std::make_optional(parameters), _))
-      .WillOnce([](const TrackNamespace&,
-                   const std::optional<MessageParameters>&,
-                   MoqtResponseCallback callback) {
+              Call(TrackNamespace{"foo"}, NotNull(), _))
+      .WillOnce([&](const TrackNamespace&, const MessageParameters* params,
+                    MoqtResponseCallback callback) {
+        EXPECT_TRUE(params != nullptr && *params == parameters);
         std::move(callback)(MessageParameters());
       });
   testing::MockFunction<void(
@@ -189,7 +193,7 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessThenPublishNamespaceDone) {
       response_callback;
   client_->session()->PublishNamespace(TrackNamespace{"foo"}, parameters,
                                        response_callback.AsStdFunction(),
-                                       [](MoqtRequestErrorInfo) {});
+                                       []() {});
   bool matches = false;
   EXPECT_CALL(response_callback, Call)
       .WillOnce(
@@ -201,11 +205,9 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessThenPublishNamespaceDone) {
       test_harness_.RunUntilWithDefaultTimeout([&]() { return matches; });
   EXPECT_TRUE(success);
   matches = false;
-  EXPECT_CALL(
-      server_callbacks_.incoming_publish_namespace_callback,
-      Call(TrackNamespace{"foo"}, std::optional<MessageParameters>(), IsNull()))
-      .WillOnce([&](const TrackNamespace&,
-                    const std::optional<MessageParameters>&,
+  EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
+              Call(TrackNamespace{"foo"}, IsNull(), _))
+      .WillOnce([&](const TrackNamespace&, const MessageParameters*,
                     MoqtResponseCallback) { matches = true; });
   EXPECT_TRUE(client_->session()->PublishNamespaceDone(TrackNamespace{"foo"}));
   success = test_harness_.RunUntilWithDefaultTimeout([&]() { return matches; });
@@ -218,16 +220,16 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessThenCancel) {
   parameters.authorization_tokens.emplace_back(AuthTokenType::kOutOfBand,
                                                "foo");
   EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
-              Call(TrackNamespace{"foo"}, std::make_optional(parameters), _))
-      .WillOnce([](const TrackNamespace&,
-                   const std::optional<MessageParameters>&,
-                   MoqtResponseCallback callback) {
+              Call(TrackNamespace{"foo"}, NotNull(), _))
+      .WillOnce([&](const TrackNamespace&, const MessageParameters* params,
+                    MoqtResponseCallback callback) {
+        EXPECT_TRUE(params != nullptr && *params == parameters);
         std::move(callback)(MessageParameters());
       });
   testing::MockFunction<void(
       std::variant<MessageParameters, MoqtRequestErrorInfo>)>
       response_callback;
-  testing::MockFunction<void(MoqtRequestErrorInfo)> cancel_callback;
+  testing::MockFunction<void()> cancel_callback;
   client_->session()->PublishNamespace(TrackNamespace{"foo"}, parameters,
                                        response_callback.AsStdFunction(),
                                        cancel_callback.AsStdFunction());
@@ -241,13 +243,12 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessThenCancel) {
       test_harness_.RunUntilWithDefaultTimeout([&]() { return matches; });
   EXPECT_TRUE(success);
   matches = false;
-  EXPECT_CALL(cancel_callback,
-              Call(MoqtRequestErrorInfo{RequestErrorCode::kInternalError,
-                                        std::nullopt, "internal error"}))
-      .WillOnce([&](std::optional<MoqtRequestErrorInfo>) { matches = true; });
+  EXPECT_CALL(cancel_callback, Call).WillOnce([&]() { matches = true; });
+  // Resetting the stream will trigger the removal callback.
+  EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
+              Call(TrackNamespace{"foo"}, IsNull(), _));
   server_->session()->PublishNamespaceCancel(TrackNamespace{"foo"},
-                                             RequestErrorCode::kInternalError,
-                                             "internal error");
+                                             kResetCodeCancelled);
   success = test_harness_.RunUntilWithDefaultTimeout([&]() { return matches; });
   EXPECT_TRUE(success);
 }
@@ -259,10 +260,11 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessSubscribeInResponse) {
   parameters.authorization_tokens.emplace_back(AuthTokenType::kOutOfBand,
                                                "foo");
   EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
-              Call(TrackNamespace{"foo"}, std::make_optional(parameters), _))
+              Call(TrackNamespace{"foo"}, NotNull(), _))
       .WillOnce([&](const TrackNamespace& track_namespace,
-                    const std::optional<MessageParameters>&,
+                    const MessageParameters* params,
                     MoqtResponseCallback callback) {
+        EXPECT_TRUE(params != nullptr && *params == parameters);
         std::move(callback)(MessageParameters());
         absl::StatusOr<FullTrackName> track_name =
             FullTrackName::Create(track_namespace, "/catalog");
@@ -274,22 +276,21 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessSubscribeInResponse) {
   testing::MockFunction<void(
       std::variant<MessageParameters, MoqtRequestErrorInfo>)>
       response_callback;
-  client_->session()->PublishNamespace(prefix, parameters,
-                                       response_callback.AsStdFunction(),
-                                       [](MoqtRequestErrorInfo) {});
+  client_->session()->PublishNamespace(
+      prefix, parameters, response_callback.AsStdFunction(), []() {});
   bool matches = false;
   EXPECT_CALL(response_callback, Call)
       .WillOnce(
-          [&](std::variant<MessageParameters, MoqtRequestErrorInfo> error) {
-            EXPECT_TRUE(std::holds_alternative<MessageParameters>(error));
+          [&](std::variant<MessageParameters, MoqtRequestErrorInfo> response) {
+            EXPECT_TRUE(std::holds_alternative<MessageParameters>(response));
           });
   EXPECT_CALL(subscribe_visitor_, OnReply).WillOnce([&]() { matches = true; });
   bool success =
       test_harness_.RunUntilWithDefaultTimeout([&]() { return matches; });
   EXPECT_TRUE(success);
-  // Session tears down PUBLISH_NAMESPACE.
+  // Teardown will invoke the close callbacks.
   EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
-              Call(prefix, std::optional<MessageParameters>(), IsNull()));
+              Call(TrackNamespace{"foo"}, IsNull(), _));
 }
 
 TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessSendDataInResponse) {
@@ -301,9 +302,9 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessSendDataInResponse) {
   parameters.authorization_tokens.emplace_back(AuthTokenType::kOutOfBand,
                                                "foo");
   EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
-              Call(TrackNamespace{"test"}, std::make_optional(parameters), _))
+              Call(TrackNamespace{"test"}, NotNull(), _))
       .WillOnce([&](const TrackNamespace& track_namespace,
-                    const std::optional<MessageParameters>&,
+                    const MessageParameters* params,
                     MoqtResponseCallback callback) {
         absl::StatusOr<FullTrackName> track_name =
             FullTrackName::Create(track_namespace, "data");
@@ -325,8 +326,7 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessSendDataInResponse) {
   });
   client_->session()->PublishNamespace(
       TrackNamespace{"test"}, parameters,
-      [](std::variant<MessageParameters, MoqtRequestErrorInfo>) {},
-      [](MoqtRequestErrorInfo) {});
+      [](std::variant<MessageParameters, MoqtRequestErrorInfo>) {}, []() {});
   bool success = test_harness_.RunUntilWithDefaultTimeout(
       [&]() { return received_subscribe_ok; });
   EXPECT_TRUE(success);
@@ -349,10 +349,9 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceSuccessSendDataInResponse) {
   success = test_harness_.RunUntilWithDefaultTimeout(
       [&]() { return received_object; });
   EXPECT_TRUE(success);
-  // Session tears down PUBLISH_NAMESPACE.
+  // Teardown will invoke the close callbacks.
   EXPECT_CALL(server_callbacks_.incoming_publish_namespace_callback,
-              Call(TrackNamespace{"test"}, std::optional<MessageParameters>(),
-                   IsNull()));
+              Call(TrackNamespace{"test"}, IsNull(), _));
 }
 
 TEST_F(MoqtIntegrationTest, SendMultipleGroups) {
@@ -483,32 +482,44 @@ TEST_F(MoqtIntegrationTest, FetchItemsFromPast) {
   for (int i = 0; i < 100; ++i) {
     queue->AddObject(MemSliceFromString("object"), /*key=*/true);
   }
-  std::unique_ptr<MoqtFetchTask> fetch;
-  EXPECT_TRUE(client_->session()->Fetch(
+  bool fetch_ok = false;
+  std::unique_ptr<MoqtFetchTask> fetch = client_->session()->Fetch(
       full_track_name,
-      [&](std::unique_ptr<MoqtFetchTask> task) { fetch = std::move(task); },
-      Location{0, 0}, 99, std::nullopt, MessageParameters()));
-  // Run until we get FETCH_OK.
+      [&](std::variant<FetchOkData, MoqtRequestErrorInfo> response) {
+        fetch_ok = std::holds_alternative<FetchOkData>(response);
+      },
+      Location{0, 0}, 99, std::nullopt, MessageParameters());
+  ASSERT_NE(fetch, nullptr);
+  bool eof = false;
+  std::vector<PublishedObject> objects;
+  fetch->SetObjectAvailableCallback([&]() {
+    PublishedObject object;
+    while (true) {
+      MoqtFetchTask::GetNextObjectResult result = fetch->GetNextObject(object);
+      if (result == MoqtFetchTask::GetNextObjectResult::kSuccess) {
+        objects.push_back(std::move(object));
+      } else if (result == MoqtFetchTask::GetNextObjectResult::kEof) {
+        eof = true;
+        break;
+      } else {
+        break;
+      }
+    }
+  });
+  // Run until we get FETCH_OK and all objects until EOF.
   bool success = test_harness_.RunUntilWithDefaultTimeout(
-      [&]() { return fetch != nullptr; });
+      [&]() { return fetch_ok && eof; });
   EXPECT_TRUE(success);
 
   EXPECT_TRUE(fetch->GetStatus().ok());
-  MoqtFetchTask::GetNextObjectResult result;
-  PublishedObject object;
+  EXPECT_EQ(objects.size(), 3);
   Location expected{97, 0};
-  do {
-    result = fetch->GetNextObject(object);
-    if (result == MoqtFetchTask::GetNextObjectResult::kEof) {
-      break;
-    }
-    EXPECT_EQ(result, MoqtFetchTask::GetNextObjectResult::kSuccess);
+  for (const PublishedObject& object : objects) {
     EXPECT_EQ(object.metadata.location, expected);
     EXPECT_EQ(object.metadata.status, MoqtObjectStatus::kNormal);
     EXPECT_EQ(object.payload[0].AsStringView(), "object");
     ++expected.group;
-  } while (result == MoqtFetchTask::GetNextObjectResult::kSuccess);
-  EXPECT_EQ(result, MoqtFetchTask::GetNextObjectResult::kEof);
+  }
   EXPECT_EQ(expected, Location(100, 0));
 }
 
@@ -517,10 +528,9 @@ TEST_F(MoqtIntegrationTest, PublishNamespaceFailure) {
   testing::MockFunction<void(
       std::variant<MessageParameters, MoqtRequestErrorInfo>)>
       response_callback;
-  client_->session()->PublishNamespace(TrackNamespace{"foo"},
-                                       MessageParameters(),
-                                       response_callback.AsStdFunction(),
-                                       [](MoqtRequestErrorInfo error_info) {});
+  client_->session()->PublishNamespace(
+      TrackNamespace{"foo"}, MessageParameters(),
+      response_callback.AsStdFunction(), []() {});
   bool matches = false;
   EXPECT_CALL(response_callback, Call)
       .WillOnce(
@@ -549,7 +559,7 @@ TEST_F(MoqtIntegrationTest, SubscribeAbsoluteOk) {
   bool received_ok = false;
   ON_CALL(*track_publisher, expiration).WillByDefault(Return(std::nullopt));
   EXPECT_CALL(*track_publisher, AddObjectListener)
-      .WillOnce([&](MoqtObjectListener* listener) {
+      .WillOnce([&](MoqtObjectListener* listener, const MessageParameters&) {
         listener->OnSubscribeAccepted();
       });
   EXPECT_CALL(subscribe_visitor_, OnReply)
@@ -580,7 +590,7 @@ TEST_F(MoqtIntegrationTest, SubscribeCurrentObjectOk) {
   ON_CALL(*track_publisher, expiration)
       .WillByDefault(Return(quic::QuicTimeDelta::Zero()));
   EXPECT_CALL(*track_publisher, AddObjectListener)
-      .WillOnce([&](MoqtObjectListener* listener) {
+      .WillOnce([&](MoqtObjectListener* listener, const MessageParameters&) {
         listener->OnSubscribeAccepted();
       });
   EXPECT_CALL(subscribe_visitor_, OnReply)
@@ -611,7 +621,7 @@ TEST_F(MoqtIntegrationTest, SubscribeNextGroupOk) {
   ON_CALL(*track_publisher, expiration)
       .WillByDefault(Return(quic::QuicTimeDelta::Zero()));
   EXPECT_CALL(*track_publisher, AddObjectListener)
-      .WillOnce([&](MoqtObjectListener* listener) {
+      .WillOnce([&](MoqtObjectListener* listener, const MessageParameters&) {
         listener->OnSubscribeAccepted();
       });
   EXPECT_CALL(subscribe_visitor_, OnReply)
@@ -750,9 +760,10 @@ TEST_F(MoqtIntegrationTest, ObjectAcks) {
 }
 
 TEST_F(MoqtIntegrationTest, DeliveryTimeout) {
-  CreateDefaultEndpoints();
+  EstablishSession();
+  // The loss is added after the handshake, to ensure that the connection has
+  // enough congestion control window to work with for the further tests.
   WireUpEndpointsWithLoss(/*lose_every_n=*/4);
-  ConnectEndpoints();
   FullTrackName full_track_name("foo", "bar");
 
   MoqtKnownTrackPublisher publisher;
@@ -849,6 +860,10 @@ TEST_F(MoqtIntegrationTest, AlternateDeliveryTimeout) {
       test_harness_.RunUntilWithDefaultTimeout([&]() { return stream_reset; });
   EXPECT_TRUE(success);
   EXPECT_EQ(bytes_received, 2000);
+  // On teardown, streams are destroyed in arbitrary order. If the uni stream
+  // is destroyed before the bidi stream, there will be a second stream reset
+  // notification to the visitor. If not, there won't be.
+  EXPECT_CALL(subscribe_visitor_, OnStreamReset).Times(testing::AnyNumber());
 }
 
 TEST_F(MoqtIntegrationTest, BandwidthProbe) {
@@ -934,7 +949,7 @@ TEST_F(MoqtIntegrationTest, RecordTrace) {
       EXPECT_EQ(annotation.moqt_subgroup_stream().subgroup_id(), 0);
     }
   }
-  EXPECT_EQ(control_streams, 1);
+  EXPECT_EQ(control_streams, 2);
   EXPECT_EQ(subgroup_streams, 1);
 
   int objects_enqueued = 0;
@@ -962,7 +977,7 @@ TEST_F(MoqtIntegrationTest, ClientPublishServerSubscribe) {
   MoqtResponseCallback server_response_callback;
   server_->session()->callbacks().incoming_publish_callback =
       [&](const FullTrackName& name, const MessageParameters& parameters,
-          const TrackExtensions& extensions, MoqtResponseCallback callback) {
+          const TrackProperties& properties, MoqtResponseCallback callback) {
         EXPECT_EQ(name, full_track_name);
         server_response_callback = std::move(callback);
         server_received_publish = true;
@@ -981,9 +996,9 @@ TEST_F(MoqtIntegrationTest, ClientPublishServerSubscribe) {
       };
 
   MessageParameters publish_parameters;
-  TrackExtensions publish_extensions;
+  TrackProperties publish_properties;
   bool publish_submitted =
-      client_->session()->Publish(queue, publish_parameters, publish_extensions,
+      client_->session()->Publish(queue, publish_parameters, publish_properties,
                                   std::move(client_publish_callback));
   ASSERT_TRUE(publish_submitted);
 
@@ -1035,6 +1050,472 @@ TEST_F(MoqtIntegrationTest, ClientPublishServerSubscribe) {
   success =
       test_harness_.RunUntilWithDefaultTimeout([&]() { return publish_done; });
   EXPECT_TRUE(success);
+}
+
+// Repro for b/537862681
+TEST_F(MoqtIntegrationTest, RelayTwoClientsQueueClose) {
+  quic::simulator::Simulator simulator;
+  MockSessionCallbacks client1_callbacks;
+  MockSessionCallbacks client2_callbacks;
+  MockSessionCallbacks relay1_callbacks;
+  MockSessionCallbacks relay2_callbacks;
+  MoqtRelayPublisher relay_publisher;
+  MoqtKnownTrackPublisher client1_publisher;
+  MockLiveSubscriberVisitor subscriber_visitor;
+  std::optional<quic::simulator::SymmetricLink> link1;
+  std::optional<quic::simulator::SymmetricLink> link2;
+
+  // Client 1 (Publisher Client)
+  MoqtClientEndpoint client1(&simulator, "Client1", "Relay1",
+                             kDefaultMoqtVersion);
+  // Relay's server endpoint facing Client 1
+  MoqtServerEndpoint relay_endpoint1(&simulator, "Relay1", "Client1",
+                                     kDefaultMoqtVersion);
+  // Client 2 (Subscriber Client)
+  MoqtClientEndpoint client2(&simulator, "Client2", "Relay2",
+                             kDefaultMoqtVersion);
+  // Relay's server endpoint facing Client 2
+  MoqtServerEndpoint relay_endpoint2(&simulator, "Relay2", "Client2",
+                                     kDefaultMoqtVersion);
+
+  // Wire up endpoints directly using SymmetricLink (no switch needed)
+  link1.emplace(&client1, &relay_endpoint1,
+                quic::simulator::TestHarness::kClientBandwidth,
+                quic::simulator::TestHarness::kClientPropagationDelay);
+  link2.emplace(&client2, &relay_endpoint2,
+                quic::simulator::TestHarness::kClientBandwidth,
+                quic::simulator::TestHarness::kClientPropagationDelay);
+
+  client1.session()->callbacks() = client1_callbacks.AsSessionCallbacks();
+  client1.session()->callbacks().clock = simulator.GetClock();
+  client2.session()->callbacks() = client2_callbacks.AsSessionCallbacks();
+  client2.session()->callbacks().clock = simulator.GetClock();
+  relay_endpoint1.session()->callbacks() =
+      relay1_callbacks.AsSessionCallbacks();
+  relay_endpoint1.session()->callbacks().clock = simulator.GetClock();
+  relay_endpoint2.session()->callbacks() =
+      relay2_callbacks.AsSessionCallbacks();
+  relay_endpoint2.session()->callbacks().clock = simulator.GetClock();
+
+  // Configure MoqtRelayPublisher at the relay
+  relay_endpoint1.session()->set_publisher(&relay_publisher);
+  relay_endpoint2.session()->set_publisher(&relay_publisher);
+
+  // Set up publish namespace callbacks to advertise namespace to the relay
+  // publisher
+  EXPECT_CALL(relay1_callbacks.incoming_publish_namespace_callback, Call)
+      .WillRepeatedly([&relay_publisher, &relay_endpoint1](
+                          const TrackNamespace& track_namespace,
+                          const MessageParameters* parameters,
+                          MoqtResponseCallback callback) {
+        if (parameters != nullptr) {
+          relay_publisher.OnPublishNamespace(track_namespace, *parameters,
+                                             relay_endpoint1.session(),
+                                             std::move(callback));
+        } else {
+          relay_publisher.OnPublishNamespaceDone(track_namespace,
+                                                 relay_endpoint1.session());
+        }
+      });
+
+  // Perform handshakes for both client/relay connections
+  client1.quic_session()->CryptoConnect();
+  client2.quic_session()->CryptoConnect();
+  bool client1_established = false;
+  bool client2_established = false;
+  bool relay1_established = false;
+  bool relay2_established = false;
+  EXPECT_CALL(client1_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&client1_established, true));
+  EXPECT_CALL(client2_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&client2_established, true));
+  EXPECT_CALL(relay1_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&relay1_established, true));
+  EXPECT_CALL(relay2_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&relay2_established, true));
+  bool success = simulator.RunUntilOrTimeout(
+      [&]() {
+        return client1_established && client2_established &&
+               relay1_established && relay2_established;
+      },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  ASSERT_TRUE(success);
+
+  // Client 1 (Publisher) registers its local track publisher
+  client1.session()->set_publisher(&client1_publisher);
+  FullTrackName track_name("test", "track");
+  auto queue =
+      std::make_shared<MoqtOutgoingQueue>(track_name, simulator.GetClock());
+  client1_publisher.Add(queue);
+  // Client 1 publishes namespace "test" to the relay
+  bool publish_namespace_ok = false;
+  testing::MockFunction<void(
+      std::variant<MessageParameters, MoqtRequestErrorInfo>)>
+      publish_response_callback;
+  EXPECT_CALL(publish_response_callback, Call)
+      .WillOnce(
+          [&](std::variant<MessageParameters, MoqtRequestErrorInfo> response) {
+            publish_namespace_ok =
+                std::holds_alternative<MessageParameters>(response);
+          });
+  client1.session()->PublishNamespace(
+      TrackNamespace{"test"}, MessageParameters(),
+      publish_response_callback.AsStdFunction(), []() {});
+  success = simulator.RunUntilOrTimeout(
+      [&]() { return publish_namespace_ok; },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  ASSERT_TRUE(success);
+
+  // Client 2 subscribes to the track from the relay
+  bool subscribe_acknowledged = false;
+  EXPECT_CALL(subscriber_visitor, OnReply)
+      .WillOnce(
+          [&](const FullTrackName&,
+              std::variant<SubscribeOkData, MoqtRequestErrorInfo> response) {
+            subscribe_acknowledged =
+                std::holds_alternative<SubscribeOkData>(response);
+          });
+
+  client2.session()->Subscribe(track_name, &subscriber_visitor,
+                               MessageParameters());
+  success = simulator.RunUntilOrTimeout(
+      [&]() { return subscribe_acknowledged; },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  ASSERT_TRUE(success);
+
+  // Publisher (Client 1) pushes an initial object
+  queue->AddObject(quiche::QuicheMemSlice::Copy("object content"), true);
+  bool received_object = false;
+  EXPECT_CALL(subscriber_visitor, OnObjectFragment)
+      .WillOnce([&](const FullTrackName& full_track_name,
+                    const PublishedObjectMetadata& metadata,
+                    absl::string_view object, uint64_t offset) {
+        EXPECT_EQ(full_track_name, track_name);
+        EXPECT_EQ(metadata.location.group, 0u);
+        EXPECT_EQ(metadata.location.object, 0u);
+        EXPECT_EQ(metadata.status, MoqtObjectStatus::kNormal);
+        EXPECT_EQ(object, "object content");
+        received_object = true;
+      });
+  success = simulator.RunUntilOrTimeout(
+      [&]() { return received_object; },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  ASSERT_TRUE(success);
+
+  // Now, Client 1 closes the queue
+  queue->Close();
+  bool received_eog = false;
+  bool received_eof = false;
+  EXPECT_CALL(subscriber_visitor, OnObjectFragment)
+      .WillOnce([&](const FullTrackName& full_track_name,
+                    const PublishedObjectMetadata& metadata,
+                    absl::string_view object, uint64_t offset) {
+        EXPECT_EQ(full_track_name, track_name);
+        EXPECT_EQ(metadata.location.group, 0u);
+        EXPECT_EQ(metadata.location.object, 1u);
+        EXPECT_EQ(metadata.status, MoqtObjectStatus::kEndOfGroup);
+        received_eog = true;
+      })
+      .WillOnce([&](const FullTrackName& full_track_name,
+                    const PublishedObjectMetadata& metadata,
+                    absl::string_view object, uint64_t offset) {
+        EXPECT_EQ(full_track_name, track_name);
+        EXPECT_EQ(metadata.location.group, 1u);
+        EXPECT_EQ(metadata.location.object, 0u);
+        EXPECT_EQ(metadata.status, MoqtObjectStatus::kEndOfTrack);
+        received_eof = true;
+      });
+  success = simulator.RunUntilOrTimeout(
+      [&]() { return /*received_eog &&*/ received_eof; },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  ASSERT_TRUE(success);
+}
+
+TEST_F(MoqtIntegrationTest, RelayForwardsObjectAcks) {
+  quic::simulator::Simulator simulator;
+  MockSessionCallbacks client1_callbacks;
+  MockSessionCallbacks client2_callbacks;
+  MockSessionCallbacks relay1_callbacks;
+  MockSessionCallbacks relay2_callbacks;
+  MoqtRelayPublisher relay_publisher;
+  MoqtKnownTrackPublisher client1_publisher;
+  MockLiveSubscriberVisitor subscriber_visitor;
+  std::optional<quic::simulator::SymmetricLink> link1;
+  std::optional<quic::simulator::SymmetricLink> link2;
+
+  // Client 1 (original publisher)
+  MoqtClientEndpoint client1(&simulator, "Client1", "Relay1",
+                             kDefaultMoqtVersion);
+  // Relay's server endpoint facing Client 1
+  MoqtServerEndpoint relay_endpoint1(&simulator, "Relay1", "Client1",
+                                     kDefaultMoqtVersion);
+  // Client 2 (end subscriber)
+  MoqtClientEndpoint client2(&simulator, "Client2", "Relay2",
+                             kDefaultMoqtVersion);
+  // Relay's server endpoint facing Client 2
+  MoqtServerEndpoint relay_endpoint2(&simulator, "Relay2", "Client2",
+                                     kDefaultMoqtVersion);
+
+  link1.emplace(&client1, &relay_endpoint1,
+                quic::simulator::TestHarness::kClientBandwidth,
+                quic::simulator::TestHarness::kClientPropagationDelay);
+  link2.emplace(&client2, &relay_endpoint2,
+                quic::simulator::TestHarness::kClientBandwidth,
+                quic::simulator::TestHarness::kClientPropagationDelay);
+
+  client1.session()->set_support_object_acks(true);
+  client2.session()->set_support_object_acks(true);
+  relay_endpoint1.session()->set_support_object_acks(true);
+  relay_endpoint2.session()->set_support_object_acks(true);
+
+  client1.session()->callbacks() = client1_callbacks.AsSessionCallbacks();
+  client1.session()->callbacks().clock = simulator.GetClock();
+  client2.session()->callbacks() = client2_callbacks.AsSessionCallbacks();
+  client2.session()->callbacks().clock = simulator.GetClock();
+  relay_endpoint1.session()->callbacks() =
+      relay1_callbacks.AsSessionCallbacks();
+  relay_endpoint1.session()->callbacks().clock = simulator.GetClock();
+  relay_endpoint2.session()->callbacks() =
+      relay2_callbacks.AsSessionCallbacks();
+  relay_endpoint2.session()->callbacks().clock = simulator.GetClock();
+
+  relay_endpoint1.session()->set_publisher(&relay_publisher);
+  relay_endpoint2.session()->set_publisher(&relay_publisher);
+  relay_publisher.set_oack_window_size(
+      quic::QuicTimeDelta::FromMilliseconds(50));
+  relay_publisher.SetDefaultUpstreamSession(relay_endpoint1.session());
+
+  client1.quic_session()->CryptoConnect();
+  client2.quic_session()->CryptoConnect();
+  bool client1_established = false;
+  bool client2_established = false;
+  bool relay1_established = false;
+  bool relay2_established = false;
+  EXPECT_CALL(client1_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&client1_established, true));
+  EXPECT_CALL(client2_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&client2_established, true));
+  EXPECT_CALL(relay1_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&relay1_established, true));
+  EXPECT_CALL(relay2_callbacks.session_established_callback, Call())
+      .WillOnce(Assign(&relay2_established, true));
+  bool success = simulator.RunUntilOrTimeout(
+      [&]() {
+        return client1_established && client2_established &&
+               relay1_established && relay2_established;
+      },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  ASSERT_TRUE(success);
+
+  client1.session()->set_publisher(&client1_publisher);
+  FullTrackName track_name("test", "track");
+  auto queue =
+      std::make_shared<MoqtOutgoingQueue>(track_name, simulator.GetClock());
+  client1_publisher.Add(queue);
+
+  testing::StrictMock<MockPublishingMonitorInterface> monitoring;
+  client1.session()->SetMonitoringInterfaceForTrack(track_name, &monitoring);
+
+  MoqtObjectAckFunction client2_ack_function = nullptr;
+  EXPECT_CALL(subscriber_visitor, OnCanAckObjects(_))
+      .WillOnce([&](MoqtObjectAckFunction new_ack_function) {
+        client2_ack_function = std::move(new_ack_function);
+      });
+
+  bool subscribe_acknowledged = false;
+  EXPECT_CALL(subscriber_visitor, OnReply)
+      .WillOnce(
+          [&](const FullTrackName&,
+              std::variant<SubscribeOkData, MoqtRequestErrorInfo> response) {
+            subscribe_acknowledged =
+                std::holds_alternative<SubscribeOkData>(response);
+          });
+
+  MessageParameters parameters(MoqtFilterType::kLargestObject);
+  parameters.oack_window_size = quic::QuicTimeDelta::FromMilliseconds(100);
+  EXPECT_CALL(monitoring,
+              OnObjectAckSupportKnown(std::optional<quic::QuicTimeDelta>(
+                  quic::QuicTimeDelta::FromMilliseconds(50))));
+  client2.session()->Subscribe(track_name, &subscriber_visitor, parameters);
+  success = simulator.RunUntilOrTimeout(
+      [&]() {
+        return subscribe_acknowledged && client2_ack_function != nullptr;
+      },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  ASSERT_TRUE(success);
+
+  int acks_received = 0;
+  EXPECT_CALL(monitoring,
+              OnObjectAckReceived(Location(1, 2),
+                                  quic::QuicTimeDelta::FromMicroseconds(12345)))
+      .WillOnce([&] { ++acks_received; });
+
+  client2_ack_function(1, 2, quic::QuicTimeDelta::FromMicroseconds(12345));
+
+  EXPECT_CALL(monitoring,
+              OnObjectAckReceived(Location(3, 4),
+                                  quic::QuicTimeDelta::FromMicroseconds(67890)))
+      .WillOnce([&] { ++acks_received; });
+
+  client2_ack_function(3, 4, quic::QuicTimeDelta::FromMicroseconds(67890));
+
+  success = simulator.RunUntilOrTimeout(
+      [&]() { return acks_received == 2; },
+      quic::simulator::TestHarness::kDefaultTimeout);
+  EXPECT_TRUE(success);
+}
+
+TEST_F(MoqtIntegrationTest, TrackStatusSuccess) {
+  EstablishSession();
+  FullTrackName track_name("test", "data");
+  auto queue = std::make_shared<MoqtOutgoingQueue>(track_name);
+  queue->AddObject(quiche::QuicheMemSlice::Copy("object 1"), /*key=*/true);
+  queue->AddObject(quiche::QuicheMemSlice::Copy("object 2"), /*key=*/true);
+  MoqtKnownTrackPublisher known_track_publisher;
+  known_track_publisher.Add(queue);
+  server_->session()->set_publisher(&known_track_publisher);
+
+  bool received_response = false;
+  MessageParameters received_parameters;
+  client_->session()->TrackStatus(
+      track_name, MessageParameters(),
+      [&](std::variant<TrackStatusOkData, MoqtRequestErrorInfo> response) {
+        received_response = true;
+        ASSERT_TRUE(std::holds_alternative<TrackStatusOkData>(response));
+        received_parameters = std::get<TrackStatusOkData>(response).parameters;
+      });
+
+  bool success = test_harness_.RunUntilWithDefaultTimeout(
+      [&]() { return received_response; });
+  EXPECT_TRUE(success);
+  EXPECT_TRUE(received_parameters.largest_object.has_value());
+  EXPECT_EQ(received_parameters.largest_object->group, 1u);
+  EXPECT_EQ(received_parameters.largest_object->object, 0u);
+}
+
+TEST_F(MoqtIntegrationTest, TrackStatusDoesNotExist) {
+  EstablishSession();
+  FullTrackName track_name("test", "nonexistent");
+  MoqtKnownTrackPublisher known_track_publisher;
+  server_->session()->set_publisher(&known_track_publisher);
+
+  bool received_response = false;
+  MoqtRequestErrorInfo received_error;
+  client_->session()->TrackStatus(
+      track_name, MessageParameters(),
+      [&](std::variant<TrackStatusOkData, MoqtRequestErrorInfo> response) {
+        received_response = true;
+        ASSERT_TRUE(std::holds_alternative<MoqtRequestErrorInfo>(response));
+        received_error = std::get<MoqtRequestErrorInfo>(response);
+      });
+
+  bool success = test_harness_.RunUntilWithDefaultTimeout(
+      [&]() { return received_response; });
+  EXPECT_TRUE(success);
+  EXPECT_EQ(received_error.error_code, RequestErrorCode::kDoesNotExist);
+}
+
+TEST_F(MoqtIntegrationTest, SubscribeWithNewGroupRequest) {
+  EstablishSession();
+  MoqtKnownTrackPublisher publisher;
+  server_->session()->set_publisher(&publisher);
+
+  FullTrackName track_name("test", "data");
+  std::shared_ptr<MoqtOutgoingQueue> queue;
+  queue = std::make_shared<MoqtOutgoingQueue>(
+      track_name, test_harness_.simulator().GetClock(), [&]() {
+        queue->AddObject(quiche::QuicheMemSlice::Copy("object 3"), true);
+      });
+  publisher.Add(queue);
+
+  // Publish some objects before having any subscribers.
+  queue->AddObject(quiche::QuicheMemSlice::Copy("object 1"), /*key=*/true);
+  queue->AddObject(quiche::QuicheMemSlice::Copy("object 2"), /*key=*/false);
+
+  MessageParameters parameters(MoqtFilterType::kNextGroupStart);
+  parameters.new_group_request = 0;
+  client_->session()->Subscribe(track_name, &subscribe_visitor_, parameters);
+
+  std::optional<Location> largest_id;
+  bool dynamic_groups = false;
+  EXPECT_CALL(subscribe_visitor_, OnReply)
+      .WillOnce(
+          [&](const FullTrackName&,
+              std::variant<SubscribeOkData, MoqtRequestErrorInfo> response) {
+            ASSERT_TRUE(std::holds_alternative<SubscribeOkData>(response));
+            const auto& ok_data = std::get<SubscribeOkData>(response);
+            largest_id = ok_data.parameters.largest_object;
+            dynamic_groups = ok_data.properties.dynamic_groups();
+          });
+  int received = 0;
+  // EndOfGroup object not sent.
+  EXPECT_CALL(subscribe_visitor_,
+              OnObjectFragment(track_name,
+                               MetadataLocationAndStatus(
+                                   Location{1, 0}, MoqtObjectStatus::kNormal),
+                               "object 3", /*offset=*/0))
+      .WillOnce([&] { ++received; });
+  bool success = test_harness_.RunUntilWithDefaultTimeout(
+      [&]() { return largest_id.has_value() && received == 1; });
+  EXPECT_TRUE(success);
+  EXPECT_EQ(largest_id, Location(0, 1));
+  EXPECT_TRUE(dynamic_groups);
+}
+
+TEST_F(MoqtIntegrationTest, PublishWithNewGroupRequest) {
+  EstablishSession();
+  FullTrackName track_name("test", "data");
+  std::shared_ptr<MoqtOutgoingQueue> queue;
+  queue = std::make_shared<MoqtOutgoingQueue>(
+      track_name, test_harness_.simulator().GetClock(), [&]() {
+        queue->AddObject(quiche::QuicheMemSlice::Copy("object 3"), true);
+      });
+
+  // Publish some objects before having any subscribers.
+  queue->AddObject(quiche::QuicheMemSlice::Copy("object 1"), true);
+  queue->AddObject(quiche::QuicheMemSlice::Copy("object 2"), false);
+
+  std::optional<Location> largest_id;
+  bool dynamic_groups = false;
+  client_->session()->callbacks().incoming_publish_callback =
+      [&](const FullTrackName& name, const MessageParameters& parameters,
+          const TrackProperties& properties, MoqtResponseCallback callback) {
+        EXPECT_EQ(name, track_name);
+        largest_id = parameters.largest_object;
+        dynamic_groups = properties.dynamic_groups();
+        MessageParameters ok_parameters;
+        ok_parameters.new_group_request = 0;
+        ok_parameters.subscription_filter =
+            SubscriptionFilter(MoqtFilterType::kNextGroupStart);
+        std::move(callback)(ok_parameters);
+        return &subscribe_visitor_;
+      };
+  EXPECT_CALL(subscribe_visitor_, OnReply).Times(1);
+
+  bool publish_ok_received = false;
+  ASSERT_TRUE(server_->session()->Publish(
+      queue, MessageParameters(), queue->properties(),
+      [&](std::variant<MessageParameters, MoqtRequestErrorInfo> response) {
+        ASSERT_TRUE(std::holds_alternative<MessageParameters>(response));
+        EXPECT_EQ(std::get<MessageParameters>(response).new_group_request, 0u);
+        publish_ok_received = true;
+      }));
+
+  int received = 0;
+  // EndOfGroup object not sent.
+  EXPECT_CALL(subscribe_visitor_,
+              OnObjectFragment(track_name,
+                               MetadataLocationAndStatus(
+                                   Location{1, 0}, MoqtObjectStatus::kNormal),
+                               "object 3", /*offset=*/0))
+      .WillOnce([&] { ++received; });
+
+  bool success = test_harness_.RunUntilWithDefaultTimeout([&]() {
+    return publish_ok_received && largest_id.has_value() && received == 1;
+  });
+  EXPECT_TRUE(success);
+  EXPECT_EQ(largest_id, Location(0, 1));
+  EXPECT_TRUE(dynamic_groups);
 }
 
 }  // namespace

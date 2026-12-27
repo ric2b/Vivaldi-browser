@@ -23,6 +23,17 @@ found in the LICENSE file.
         android:background="@drawable/default_popup_menu_bg"
         android:elevation="@dimen/app_menu_elevation">
 
+        <!-- Vivaldi: on a landscape phone the fixed header and footer leave no
+             room for the extension list, so the whole page scrolls. -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/extensions_menu_main_page_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintBottom_toBottomOf="parent">
+
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/extensions_menu_main_page"
             android:layout_width="match_parent"
@@ -193,7 +204,8 @@ found in the LICENSE file.
                         android:id="@+id/extensions_menu_items"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:minWidth="320dp" />
+                        android:nestedScrollingEnabled="false"
+                        android:minWidth="320dp" /> <!-- Vivaldi -->
                 </LinearLayout>
 
                 <!-- Zero State: Mutually exclusive with the active state -->
@@ -261,6 +273,7 @@ found in the LICENSE file.
                 app:layout_constraintEnd_toEndOf="parent"
                 android:paddingBottom="8dp"/>
         </androidx.constraintlayout.widget.ConstraintLayout>
+        </androidx.core.widget.NestedScrollView> <!-- Vivaldi -->
 
         <include
             android:id="@+id/extensions_menu_site_permissions_page"

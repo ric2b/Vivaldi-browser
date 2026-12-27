@@ -36,6 +36,7 @@
 
 #include "base/auto_reset.h"
 #include "base/memory/ptr_util.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/stringprintf.h"
 #include "cc/animation/animation.h"
@@ -255,9 +256,11 @@ class AnimationCompositorAnimationsTest : public PaintTestConfigurations,
   }
   CompositorAnimations::FailureReasons CheckCanStartEffectOnCompositor(
       const Timing& timing,
-      const Element& element,
+      Element& element,
       Animation* animation,
       const EffectModel& effect_model) {
+    // Stands in for attaching an animation to `element`.
+    element.EnsureElementAnimations();
     const PaintArtifactCompositor* paint_artifact_compositor =
         GetDocument().View()->GetPaintArtifactCompositor();
     AnimationCompositingDecisionState empty_state;
@@ -881,11 +884,12 @@ TEST_P(AnimationCompositorAnimationsTest,
   CSSPaintValue* paint_value = MakeGarbageCollected<CSSPaintValue>(ident);
   paint_value->CreateGeneratorForTesting(GetDocument());
   StyleGeneratedImage* style_image = MakeGarbageCollected<StyleGeneratedImage>(
-      *paint_value, StyleGeneratedImage::ContainerSizes());
+      *paint_value, StyleGeneratedImage::ContainerSizes(),
+      StyleGeneratedImage::ViewportSize());
 
   ComputedStyleBuilder builder(*style);
   builder.AddPaintImage(style_image);
-  element_->GetLayoutObject()->SetStyle(builder.TakeStyle());
+  element_->GetLayoutObject()->SetStyle(*builder.TakeStyle());
 
   // The image is added for testing off-thread paint worklet supporting
   // custom property animation case. The style doesn't have a real
@@ -2262,13 +2266,13 @@ TEST_P(AnimationCompositorAnimationsTest,
   // Add a transform with a compositing reason, which should allow starting
   // animation.
   UpdateDummyTransformNode(properties,
-                           CompositingReason::kActiveTransformAnimation);
+                           {CompositingReason::kActiveTransformAnimation});
   EXPECT_EQ(
       CheckCanStartElementOnCompositor(*element, *keyframe_animation_effect2_),
       CompositorAnimations::kNoFailure);
 
   // Setting to CompositingReasonNone should produce false.
-  UpdateDummyTransformNode(properties, CompositingReason::kNone);
+  UpdateDummyTransformNode(properties, {});
   EXPECT_TRUE(
       CheckCanStartElementOnCompositor(*element, *keyframe_animation_effect2_) &
       CompositorAnimations::kTargetHasInvalidCompositingState);
@@ -2298,13 +2302,13 @@ TEST_P(AnimationCompositorAnimationsTest,
   // Add an effect with a compositing reason, which should allow starting
   // animation.
   UpdateDummyEffectNode(properties,
-                        CompositingReason::kActiveTransformAnimation);
+                        {CompositingReason::kActiveTransformAnimation});
   EXPECT_EQ(
       CheckCanStartElementOnCompositor(*element, *keyframe_animation_effect2_),
       CompositorAnimations::kNoFailure);
 
   // Setting to CompositingReasonNone should produce false.
-  UpdateDummyEffectNode(properties, CompositingReason::kNone);
+  UpdateDummyEffectNode(properties, {});
   EXPECT_TRUE(
       CheckCanStartElementOnCompositor(*element, *keyframe_animation_effect2_) &
       CompositorAnimations::kTargetHasInvalidCompositingState);
@@ -4903,7 +4907,8 @@ class CompositorTimelineTriggerBehaviorTest
   Persistent<Element> source_;
   Persistent<Element> target_;
   Persistent<Element> scroller_;
-  cc::AnimationHost* impl_animation_host_;
+  raw_ptr<cc::AnimationHost, UnprotectedInRelease | DanglingUntriaged>
+      impl_animation_host_;
   Persistent<Animation> blink_animation_;
   Persistent<AnimationTrigger> blink_trigger_;
 };
@@ -6299,6 +6304,47 @@ TEST_F(CompositorTimelineTriggerBehaviorTest, PlayReset) {
   TestKeyframeModel(impl_keyframe_model, gfx::KeyframeModel::PAUSED_EXCLUSIVE,
                     /* hold_time=*/base::TimeDelta(),
                     /* start_time=*/std::nullopt);
+}
+
+TEST_F(CompositorAnimationTriggerTest,
+       TriggeredSourceKeepsInheritanceWhileFinished) {
+  ScopedTrackAnimatedSourcesForTest track_animated_sources(true);
+  SimRequest request("https://example.com/test.html", "text/html");
+  LoadURL("https://example.com/test.html");
+  request.Complete(R"HTML(
+    <!doctype html>
+    <style>
+      div {
+        width: 100px;
+        height: 100px;
+        will-change: opacity;
+      }
+      @keyframes fade {
+        from { opacity: 0.2; }
+        to { opacity: 0.8; }
+      }
+      #source {
+        animation: fade 1s;
+        timeline-trigger: --trigger view();
+        animation-trigger: --trigger replay;
+      }
+      #target {
+        opacity: inherit;
+      }
+    </style>
+    <div id=source><div id=target></div></div>
+  )HTML");
+  Compositor().BeginFrame();
+  Animation* source = GetElement("source")->getAnimations()[0];
+  EXPECT_FALSE(source->HasActiveAnimationsOnCompositor());
+
+  // Once finished, target no longer inherits from source, but the recorded
+  // inheritance still keeps the replayed animation off the compositor.
+  source->finish(ASSERT_NO_EXCEPTION);
+  Compositor().BeginFrame();
+  EXPECT_FALSE(source->HasActiveAnimationsOnCompositor());
+  EXPECT_EQ(source->GetCompositingDecisionState().disposition,
+            CompositorAnimations::kUnsupportedInheritance);
 }
 
 TEST_F(CompositorAnimationTriggerTest, InactiveTimeline) {

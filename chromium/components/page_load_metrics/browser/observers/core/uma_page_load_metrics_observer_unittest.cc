@@ -5,6 +5,7 @@
 #include "components/page_load_metrics/browser/observers/core/uma_page_load_metrics_observer.h"
 
 #include <memory>
+#include <optional>
 
 #include "base/byte_size.h"
 #include "base/strings/string_number_conversions.h"
@@ -21,6 +22,7 @@
 #include "components/page_load_metrics/browser/page_load_tracker.h"
 #include "components/page_load_metrics/common/test/page_load_metrics_test_util.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/tracing_support.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/test/navigation_simulator.h"
@@ -59,7 +61,8 @@ class UmaPageLoadMetricsObserverTest
     tracker->AddObserver(std::make_unique<UmaPageLoadMetricsObserver>());
   }
 
-  ::base::test::TracingEnvironment tracing_environment_;
+  std::optional<::base::test::TracingEnvironment> tracing_environment_{
+      std::in_place};
 
  protected:
   bool WithFencedFrames() { return GetParam(); }
@@ -89,6 +92,12 @@ class UmaPageLoadMetricsObserverTest
     page_load_metrics::PageLoadMetricsObserverContentTestHarness::SetUp();
     page_load_metrics::LargestContentfulPaintHandler::SetTestMode(true);
     WebContentsObserver::Observe(web_contents());
+  }
+
+  void TearDown() override {
+    content::ResetWebContentsListTrackRegistrationForTesting();
+    tracing_environment_.reset();
+    page_load_metrics::PageLoadMetricsObserverContentTestHarness::TearDown();
   }
 
   void OnCpuTimingUpdate(RenderFrameHost* render_frame_host,
@@ -543,7 +552,7 @@ TEST_P(UmaPageLoadMetricsObserverTest, Reload) {
   tester()->SimulateTimingUpdate(timing);
 
   auto resources =
-      GetSampleResourceDataUpdateForTesting(/*resource_size=*/base::KiBU(10));
+      GetSampleResourceDataUpdateForTesting(/*resource_size=*/base::KiB(10));
   tester()->SimulateResourceDataUseUpdate(resources);
 
   tester()->NavigateToUntrackedUrl();
@@ -587,7 +596,7 @@ TEST_P(UmaPageLoadMetricsObserverTest, ForwardBack) {
   tester()->SimulateTimingUpdate(timing);
 
   auto resources =
-      GetSampleResourceDataUpdateForTesting(/*resource_size=*/base::KiBU(10));
+      GetSampleResourceDataUpdateForTesting(/*resource_size=*/base::KiB(10));
   tester()->SimulateResourceDataUseUpdate(resources);
 
   tester()->NavigateToUntrackedUrl();
@@ -653,7 +662,7 @@ TEST_P(UmaPageLoadMetricsObserverTest, NewNavigation) {
   tester()->SimulateTimingUpdate(timing);
 
   auto resources =
-      GetSampleResourceDataUpdateForTesting(/*resource_size=*/base::KiBU(10));
+      GetSampleResourceDataUpdateForTesting(/*resource_size=*/base::KiB(10));
   tester()->SimulateResourceDataUseUpdate(resources);
 
   tester()->NavigateToUntrackedUrl();
@@ -1140,13 +1149,16 @@ TEST_P(UmaPageLoadMetricsObserverTest, NormalizedResponsivenessMetrics) {
   base::TimeTicks current_time = base::TimeTicks::Now();
   event_timings.emplace_back(page_load_metrics::mojom::EventTiming::New(
       base::Milliseconds(50), 1, current_time + base::Milliseconds(1000),
-      current_time + base::Milliseconds(1050)));
+      current_time + base::Milliseconds(1050),
+      /*performance_timeline_navigation_id=*/1u));
   event_timings.emplace_back(page_load_metrics::mojom::EventTiming::New(
       base::Milliseconds(100), 2, current_time + base::Milliseconds(2000),
-      current_time + base::Milliseconds(2050)));
+      current_time + base::Milliseconds(2050),
+      /*performance_timeline_navigation_id=*/1u));
   event_timings.emplace_back(page_load_metrics::mojom::EventTiming::New(
       base::Milliseconds(150), 3, current_time + base::Milliseconds(3000),
-      current_time + base::Milliseconds(3050)));
+      current_time + base::Milliseconds(3050),
+      /*performance_timeline_navigation_id=*/1u));
   NavigateAndCommit(GURL(kDefaultTestUrl));
   tester()->SimulateEventTimingUpdate(event_timings);
   // Navigate again to force histogram recording.

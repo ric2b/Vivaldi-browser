@@ -54,7 +54,6 @@ update_target("//chrome/browser:browser") {
   if (!is_android) {
     deps -= [
       "//chrome/browser/default_browser",
-      "//chrome/browser/ui/startup/default_browser_prompt",
       "//chrome/browser/ui/startup/default_browser_prompt:impl",
       "//chrome/browser/ui/webui/default_browser:default_browser_modal",
       "//chrome/browser/ui/webui/default_browser:modal_mojo_bindings",
@@ -153,6 +152,14 @@ update_target("//chrome/browser/ui:ui") {
   }
 }
 
+if (toolkit_views) {
+  update_target("//chrome/browser/ui/browser_window/internal:internal") {
+    deps -= [
+      "//chrome/browser/ui/views:upgrade_notification_controller",
+    ]
+  }
+}
+
 update_target("//content/browser:browser") {
   if (ozone_platform_x11) {
     public_deps += [ "//ui/events/keycodes:x11" ]
@@ -174,6 +181,14 @@ if (!is_android) {
 
   update_target("//chrome/browser/safe_browsing:safe_browsing") {
     deps += [ "//components/themes:ntp_background_proto" ]
+  }
+
+  update_target(
+      "//chrome/browser/ui/webui/new_tab_page/action_chips:action_chips") {
+    deps += [
+      "//components/page_image_service/mojom:mojo_bindings",
+      "//ui/webui/resources/cr_components/composebox:mojo_bindings",
+    ]
   }
 }
 
@@ -203,5 +218,11 @@ if (vivaldi_build_tests) {
 
   update_target("//chrome/test:browser_tests") {
     deps -= [ "//chrome/browser/ui/webui/default_browser:browser_tests" ]
+
+    if (toolkit_views) {
+      deps -= [
+        "//chrome/browser/ui/views:upgrade_notification_controller",
+      ]
+    }
   }
 }

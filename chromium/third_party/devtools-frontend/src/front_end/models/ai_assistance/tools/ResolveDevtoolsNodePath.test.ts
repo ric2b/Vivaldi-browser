@@ -4,14 +4,15 @@
 
 import {assert} from 'chai';
 
-import type * as SDK from '../../../core/sdk/sdk.js';
+import * as SDK from '../../../core/sdk/sdk.js';
 import {assertIsError, assertIsResult} from '../../../testing/AiAssistanceHelpers.js';
 import * as AiAssistance from '../ai_assistance.js';
 
 describe('ResolveDevtoolsNodePathTool', () => {
   function createMockContext(overrides?: {
     nodeUrl?: string,
-    establishedOrigin?: string,
+    nodeSecurityOrigin?: SDK.SecurityOrigin.SecurityOrigin|null,
+    originLock?: AiAssistance.Tool.OriginLockState,
     resolvedNodeId?: number,
     backendNodeId?: number,
     pushNodeResult?: number|null,
@@ -20,8 +21,8 @@ describe('ResolveDevtoolsNodePathTool', () => {
     hasDomModel?: boolean,
   }) {
     const nodeUrl = overrides?.nodeUrl ?? 'https://example.com/page.html';
-    const establishedOrigin =
-        overrides && 'establishedOrigin' in overrides ? overrides.establishedOrigin : 'https://example.com';
+    const originLock: AiAssistance.Tool.OriginLockState = overrides?.originLock ??
+        {status: 'ESTABLISHED_ORIGIN', origin: SDK.SecurityOrigin.SecurityOrigin.create('https://example.com')};
     const resolvedNodeId = overrides?.resolvedNodeId ?? 123;
     const backendNodeId = overrides?.backendNodeId ?? 42;
     const pushNodeResult = overrides && 'pushNodeResult' in overrides ? overrides.pushNodeResult : 123;
@@ -29,9 +30,13 @@ describe('ResolveDevtoolsNodePathTool', () => {
     const nodeExists = overrides?.nodeExists ?? true;
     const hasDomModel = overrides?.hasDomModel ?? true;
 
+    const nodeSecurityOrigin = (overrides && 'nodeSecurityOrigin' in overrides) ?
+        (overrides.nodeSecurityOrigin ?? null) :
+        SDK.SecurityOrigin.SecurityOrigin.create(nodeUrl);
+
     const mockNode = nodeExists ? {
       backendNodeId: () => backendNodeId,
-      ownerDocument: {documentURL: nodeUrl},
+      securityOrigin: () => nodeSecurityOrigin,
     } :
                                   null;
     const mockDomModel = hasDomModel ? {
@@ -44,9 +49,8 @@ describe('ResolveDevtoolsNodePathTool', () => {
     } :
                                    null;
     return {
-      conversationContext: null,
       getTarget: () => mockTarget as unknown as SDK.Target.Target,
-      getEstablishedOrigin: () => establishedOrigin,
+      getOriginLock: () => originLock,
     };
   }
 
@@ -62,47 +66,67 @@ describe('ResolveDevtoolsNodePathTool', () => {
     const context = createMockContext({hasTarget: false});
     const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
     const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
-    assertIsError(result);
-    assert.strictEqual(result.error, 'Error: Inspected target not found.');
+    assertIsError(result, 'Error: Inspected target not found.');
   });
 
   it('returns error when DOM model is not found', async () => {
     const context = createMockContext({hasDomModel: false});
     const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
     const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
-    assertIsError(result);
-    assert.strictEqual(result.error, 'Error: Inspected target not found.');
+    assertIsError(result, 'Error: Inspected target not found.');
   });
 
   it('returns error when path cannot be resolved', async () => {
     const context = createMockContext({pushNodeResult: null});
     const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
     const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
-    assertIsError(result);
-    assert.strictEqual(result.error, 'Error: Could not find node by path.');
+    assertIsError(result, 'Error: Could not find node by path.');
   });
 
   it('returns error when origin lock is not established', async () => {
-    const context = createMockContext({establishedOrigin: undefined});
+    const context = createMockContext({originLock: {status: 'UNINITIALIZED'}});
     const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
     const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
-    assertIsError(result);
-    assert.strictEqual(result.error, 'Error: Origin lock is not established.');
+    assertIsError(result, 'Error: Node does not belong to the current origin.');
+  });
+
+  it('returns error when cross-origin navigation occurred during run', async () => {
+    const context = createMockContext({originLock: {status: 'BLOCKED_BY_NAVIGATION'}});
+    const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
+    const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
+    assertIsError(result, 'Error: Node does not belong to the current origin.');
   });
 
   it('returns error when node is from different origin', async () => {
     const context = createMockContext({nodeUrl: 'https://different.com/page.html'});
     const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
     const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
-    assertIsError(result);
-    assert.strictEqual(result.error, 'Error: Node does not belong to the locked origin.');
+    assertIsError(result, 'Error: Node does not belong to the current origin.');
   });
 
   it('returns error when resolved node is missing from DOMModel', async () => {
     const context = createMockContext({nodeExists: false});
     const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
     const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
-    assertIsError(result);
-    assert.strictEqual(result.error, 'Error: Could not retrieve resolved node.');
+    assertIsError(result, 'Error: Could not retrieve resolved node.');
+  });
+
+  it('resolves a path for an element in an iframe under iframe origin lock', async () => {
+    const iframeOrigin = SDK.SecurityOrigin.SecurityOrigin.create('https://iframe.example.com');
+    const context = createMockContext({
+      nodeUrl: 'https://iframe.example.com/frame.html',
+      originLock: {status: 'ESTABLISHED_ORIGIN', origin: iframeOrigin},
+    });
+    const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
+    const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
+    assertIsResult(result);
+    assert.strictEqual(result.result.backendNodeId, 42);
+  });
+
+  it('returns error if resolved node has no security origin (detached node)', async () => {
+    const context = createMockContext({nodeSecurityOrigin: null});
+    const tool = new AiAssistance.ResolveDevtoolsNodePath.ResolveDevtoolsNodePathTool();
+    const result = await tool.handler({path: '1,HTML,1,BODY', explanation: 'resolve'}, context);
+    assertIsError(result, 'Error: Node does not belong to the current origin.');
   });
 });

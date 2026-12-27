@@ -4,7 +4,6 @@
 
 #include <string>
 
-#include "app/vivaldi_constants.h"
 #include "app/vivaldi_resources.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/values.h"
@@ -16,7 +15,7 @@
 #include "components/ad_blocker/public/content/adblock_tab_state_and_logs.h"
 #include "components/ad_blocker/public/core/adblock_rule_manager.h"
 #include "components/ad_blocker/public/core/adblock_stats_store.h"
-#include "components/strings/grit/components_strings.h"
+#include "components/ad_blocker/public/core/adblock_rule_source.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
@@ -59,6 +58,10 @@ void CreateAndAddPrivacyReportUIHTMLSource(Profile* profile) {
       {"privacy_statistics_bandwidth_saved",
        IDS_APD_PRIVACY_STATISTICS_BANDWIDTH_SAVED},
       {"privacy_statistics_time_saved", IDS_APD_PRIVACY_STATISTICS_TIME_SAVED},
+      {"privacy_statistics_distribution_label",
+       IDS_APD_PRIVACY_STATISTICS_DISTRIBUTION_LABEL},
+      {"privacy_statistics_distribution_total_label",
+       IDS_APD_PRIVACY_STATISTICS_DISTRIBUTION_TOTAL_LABEL},
       {"privacy_report_tracker_blocker_disabled_p1",
        IDS_APD_PRIVACY_REPORT_TRACKER_BLOCKER_DISABLED_P1},
       {"privacy_report_tracker_blocker_disabled_p2",
@@ -107,7 +110,9 @@ void CreateAndAddPrivacyReportUIHTMLSource(Profile* profile) {
       {"privacy_statistics_nav_bar_title",
        IDS_APD_PRIVACY_STATISTICS_NAV_BAR_TITLE},
       {"privacy_statistics_nav_bar_back",
-       IDS_APD_PRIVACY_STATISTICS_NAV_BAR_BACK}};
+       IDS_APD_PRIVACY_STATISTICS_NAV_BAR_BACK},
+      {"website_details_sites_total",
+       IDS_APD_PRIVACY_STATISTICS_WEBSITE_DETAILS_SITES_TOTAL}};
 
   source->AddLocalizedStrings(kStrings);
   source->UseStringsJs();
@@ -197,32 +202,22 @@ void PrivacyReportHandler::RegisterMessages() {
                           base::Unretained(this)));
 }
 
-// Send down boolean for if Adblocker is enabled.
+// Send down boolean for if Adblocker is enabled globally.
 void PrivacyReportHandler::HandleIsAdBlockEnabled(const base::ListValue& args) {
   AllowJavascript();
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   const base::Value& callback_id = args[0];
-  bool adBlockEnabled =
-      (adblock_filter::RuleServiceFactory::GetForBrowserContext(_profile)
-           ->GetRuleManager()
-           ->GetActiveExceptionList(
-               adblock_filter::RuleGroup::kAdBlockingRules) ==
-       adblock_filter::RuleManager::kExemptList);
+  bool adBlockEnabled = true;  // Always show the true view
   ResolveJavascriptCallback(callback_id, adBlockEnabled);
 }
 
-// Send down boolean for if Tracker Blocker is enabled.
+// Send down boolean for if Tracker Blocker is enabled globally.
 void PrivacyReportHandler::HandleIsTrackerBlockEnabled(
     const base::ListValue& args) {
   AllowJavascript();
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   const base::Value& callback_id = args[0];
-  bool trackerBlockEnabled =
-      (adblock_filter::RuleServiceFactory::GetForBrowserContext(_profile)
-           ->GetRuleManager()
-           ->GetActiveExceptionList(
-               adblock_filter::RuleGroup::kTrackingRules) ==
-       adblock_filter::RuleManager::kExemptList);
+  bool trackerBlockEnabled = true;  // Always show the true view
   ResolveJavascriptCallback(callback_id, trackerBlockEnabled);
 }
 
@@ -286,29 +281,56 @@ base::ListValue ToVivaldiBlockedCounter(
   for (const auto& entry : entries) {
     base::ListValue inner_list;
     inner_list.Append(entry.host);
-    inner_list.Append(CastOutputNumberForJS(entry.ad_count));
-    inner_list.Append(CastOutputNumberForJS(entry.tracker_count));
+
+    int64_t ads_count = entry.counts[adblock_filter::RuleSource::Purpose::kAds];
+    inner_list.Append(CastOutputNumberForJS(ads_count));
+
+    int64_t privacy_count =
+        entry.counts[adblock_filter::RuleSource::Purpose::kPrivacy];
+    inner_list.Append(CastOutputNumberForJS(privacy_count));
     res.Append(std::move(inner_list));
   }
+  return res;
+}
+
+base::ListValue ToVivaldiCountPerPurpose(
+    const adblock_filter::RuleSource::PurposeArray<int64_t>&
+        count_per_purpose) {
+  base::ListValue res;
+  auto purpose_names = adblock_filter::RuleSource::GetPurposeName();
+  for (auto [purpose, count] : count_per_purpose) {
+    base::ListValue inner_list;
+    inner_list.Append(purpose_names[purpose]);
+    inner_list.Append(CastOutputNumberForJS(count));
+    inner_list.Append(static_cast<int>(purpose));
+    res.Append(std::move(inner_list));
+  }
+
   return res;
 }
 void PrivacyReportHandler::OnStatsDataLoaded(
     std::string callback_id,
     const std::unique_ptr<adblock_filter::StatsData> data) {
+  if (!data) {
+    return;
+  }
   AllowJavascript();
-  const adblock_filter::StatsData::Entries& website_entries =
-      data->WebsiteEntries();
-  const adblock_filter::StatsData::Entries& tracker_entries =
-      data->TrackerEntries();
-  const base::Time reporting_start = data->ReportingStart();
+  const auto& host_entries = data->HostEntries();
+  const auto& for_domain_entries = data->ForDomainEntries();
+  const auto reporting_start = data->ReportingStart();
+  // Count up the total for time/bandwidth saved
+  int64_t totalBlockedCount = 0;
+  for (auto [purpose, count] : data->TotalRequestsBlocked()) {
+    totalBlockedCount += count;
+  }
 
   base::ListValue results;
   results.Append(
       CastOutputNumberForJS(reporting_start.InMillisecondsFSinceUnixEpoch()));
-  results.Append(CastOutputNumberForJS(data->TotalAdsBlocked()));
-  results.Append(CastOutputNumberForJS(data->TotalTrackersBlocked()));
-  results.Append(ToVivaldiBlockedCounter(tracker_entries));
-  results.Append(ToVivaldiBlockedCounter(website_entries));
+  results.Append(CastOutputNumberForJS(totalBlockedCount));
+  results.Append(ToVivaldiBlockedCounter(host_entries));
+  results.Append(ToVivaldiBlockedCounter(for_domain_entries));
+  results.Append(ToVivaldiCountPerPurpose(data->TotalRequestsBlocked()));
 
   ResolveJavascriptCallback(callback_id, results);
 }

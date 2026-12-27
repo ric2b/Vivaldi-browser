@@ -51,7 +51,8 @@ VivaldiBookmarkMenuViews::VivaldiBookmarkMenuViews(
     : web_contents_(web_contents), button_rect_(button_rect) {
   Profile* profile =
       Profile::FromBrowserContext(web_contents->GetBrowserContext());
-  Browser* browser = vivaldi::FindBrowserForEmbedderWebContents(web_contents_);
+  BrowserWindowInterface* browser =
+      vivaldi::FindBrowserForEmbedderWebContents(web_contents_);
   if (browser) {
     int index = 0;
     for (BookmarkMenuContainerEntry e : container->siblings) {

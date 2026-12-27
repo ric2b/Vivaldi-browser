@@ -7,13 +7,13 @@ package org.chromium.chrome.browser.app.tabmodel;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.browser.app.tabmodel.TabStoreMetricsService.MetricsBucket;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.tab.WebContentsState;
 import org.chromium.chrome.browser.tabmodel.AccumulatingTabCreator;
 import org.chromium.chrome.browser.tabmodel.AccumulatingTabCreator.CreateFrozenTabArguments;
 import org.chromium.chrome.browser.tabmodel.PersistentStoreMigrationManager;
 import org.chromium.chrome.browser.tabmodel.PersistentStoreMigrationManager.StoreType;
 import org.chromium.chrome.browser.tabmodel.RecordingTabCreator;
 import org.chromium.chrome.browser.tabmodel.RecordingTabCreator.TabCreationData;
+import org.chromium.chrome.browser.tabmodel.TabOrchestratorType;
 import org.chromium.chrome.browser.tabmodel.TabPersistentStore;
 import org.chromium.chrome.browser.tabmodel.TabPersistentStore.TabPersistentStoreObserver;
 
@@ -27,24 +27,16 @@ import java.util.List;
  */
 @NullMarked
 public class ShadowTabStoreValidator {
-    // LINT.IfChange(TabModelOrchestratorType)
-    public static final String TABBED_TAG = "Tabbed";
-    public static final String HEADLESS_TAG = "Headless";
-    public static final String CUSTOM_TAG = "Custom";
-    public static final String ARCHIVED_TAG = "Archived";
-    // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/histograms.xml:TabModelOrchestratorType)
-
     private final Profile mProfile;
     private final TabPersistentStore mAuthoritativeStore;
     private final TabPersistentStore mShadowStore;
     private final RecordingTabCreator mAuthoritativeTabCreator;
     private final AccumulatingTabCreator mShadowTabCreator;
-    private final PersistentStoreMigrationManager mPersistentStoreMigrationManager;
     private final StoreMetricsObserver mAuthoritativeObserver;
     private final StoreMetricsObserver mShadowObserver;
     private final String mWindowTag;
-    private final String mOrchestratorTag;
-    private final boolean mShadowStoreCaughtUp;
+    private final @TabOrchestratorType int mOrchestratorType;
+    private final boolean mIsShadowStoreCaughtUpAtStart;
 
     /**
      * @param profile The profile associated with this validator.
@@ -53,10 +45,9 @@ public class ShadowTabStoreValidator {
      * @param authoritativeTabCreator The {@link RecordingTabCreator} used by the authoritative
      *     store.
      * @param shadowTabCreator The {@link AccumulatingTabCreator} used by the shadow store.
-     * @param persistentStoreMigrationManager The {@link PersistentStoreMigrationManager} for
-     *     migration.
+     * @param persistentStoreMigrationManager Used to query the initial shadow store catch-up state.
      * @param windowTag The tag identifying the window.
-     * @param orchestratorTag The type of tab model orchestrator this validator is for.
+     * @param orchestratorType The type of tab model orchestrator this validator is for.
      */
     public ShadowTabStoreValidator(
             Profile profile,
@@ -66,24 +57,21 @@ public class ShadowTabStoreValidator {
             AccumulatingTabCreator shadowTabCreator,
             PersistentStoreMigrationManager persistentStoreMigrationManager,
             String windowTag,
-            String orchestratorTag) {
+            @TabOrchestratorType int orchestratorType) {
         mProfile = profile;
         mAuthoritativeStore = authoritativeStore;
         mShadowStore = shadowStore;
         mAuthoritativeTabCreator = authoritativeTabCreator;
         mShadowTabCreator = shadowTabCreator;
-        mPersistentStoreMigrationManager = persistentStoreMigrationManager;
         mWindowTag = windowTag;
-        mOrchestratorTag = orchestratorTag;
+        mOrchestratorType = orchestratorType;
+        mIsShadowStoreCaughtUpAtStart = persistentStoreMigrationManager.isShadowStoreCaughtUp();
 
         mAuthoritativeObserver = new StoreMetricsObserver(this);
         mShadowObserver = new StoreMetricsObserver(this);
 
         authoritativeStore.addObserver(mAuthoritativeObserver);
         shadowStore.addObserver(mShadowObserver);
-
-        // Retrieve shadow store catch up state prior to any clearing operation.
-        mShadowStoreCaughtUp = mPersistentStoreMigrationManager.isShadowStoreCaughtUp();
 
         if (!isTabStateStoreShadowing()) {
             shadowTabCreator.stopRecording();
@@ -101,9 +89,8 @@ public class ShadowTabStoreValidator {
         recordDiffMetrics();
 
         for (CreateFrozenTabArguments arguments : mShadowTabCreator.createFrozenTabArgumentsList) {
-            WebContentsState webContentsState = arguments.state.contentsState;
-            if (webContentsState != null) {
-                webContentsState.destroy();
+            if (arguments.state != null && arguments.state.contentsState != null) {
+                arguments.state.contentsState.destroy();
             }
         }
         mShadowTabCreator.createNewTabArgumentsList.clear();
@@ -111,13 +98,18 @@ public class ShadowTabStoreValidator {
 
         mAuthoritativeTabCreator.getFrozenTabCreationData().clear();
         mAuthoritativeTabCreator.getNewTabCreationData().clear();
+        mAuthoritativeTabCreator.getRegularFallbackTabs().clear();
 
         mAuthoritativeStore.removeObserver(mAuthoritativeObserver);
         mShadowStore.removeObserver(mShadowObserver);
     }
 
     private void recordDiffMetrics() {
-        if (!mShadowStoreCaughtUp || !isTabStateStoreShadowing()) return;
+        if (!mIsShadowStoreCaughtUpAtStart || !isTabStateStoreShadowing()) return;
+        if (mShadowStore instanceof TabStateStore tabStateStore
+                && tabStateStore.hasLoadWarnings()) {
+            return;
+        }
 
         List<TabCreationData> authoritativeFrozenData =
                 mAuthoritativeTabCreator.getFrozenTabCreationData();
@@ -126,14 +118,13 @@ public class ShadowTabStoreValidator {
                 mAuthoritativeTabCreator.getNewTabCreationData();
 
         TabStoreMetricsService.getForBucket(
-                        new MetricsBucket(mProfile, mWindowTag, mOrchestratorTag))
+                        new MetricsBucket(mProfile, mWindowTag, mOrchestratorType))
                 .recordDiffMetrics(
                         authoritativeFrozenData,
                         authoritativeNewTabData,
                         mShadowTabCreator.createFrozenTabArgumentsList,
                         mShadowTabCreator.createNewTabArgumentsList,
-                        mShadowStoreCaughtUp,
-                        mAuthoritativeStore.getRegularFallbackTabCount());
+                        mAuthoritativeTabCreator.getRegularFallbackTabs());
     }
 
     private boolean isTabStateStoreShadowing() {

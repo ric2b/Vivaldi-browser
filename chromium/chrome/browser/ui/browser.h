@@ -28,20 +28,19 @@
 #include "chrome/browser/ui/bookmarks/bookmark_bar.h"
 #include "chrome/browser/ui/bookmarks/bookmark_bar_controller.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window_deleter.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
-#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "components/paint_preview/buildflags/buildflags.h"
-#include "components/prefs/pref_change_registrar.h"
 #include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "content/public/browser/fullscreen_types.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/browser/web_contents_delegate.h"
 #include "extensions/buildflags/buildflags.h"
 #include "printing/buildflags/buildflags.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom-forward.h"
@@ -57,21 +56,13 @@
 #error This file should only be included on desktop.
 #endif
 
-#if BUILDFLAG(IS_OZONE)
-#include "ui/ozone/public/platform_session_manager.h"
-#endif
-
-class BackgroundContents;
-class BrowserActions;
 class BrowserInitState;
-class BrowserView;
 class BrowserWindow;
+struct BrowserWindowCreateParams;
 class BrowserWindowFeatures;
-class FindBarController;
 class Profile;
 class ScopedKeepAlive;
 class ScopedProfileKeepAlive;
-class StatusBubble;
 class TabStripModelDelegate;
 
 namespace tabs {
@@ -82,14 +73,8 @@ namespace blink {
 enum class ProtocolHandlerSecurityLevel;
 }
 
-namespace chrome {
-class BrowserCommandController;
-}
-
 namespace content {
-struct DropData;
 class NavigationHandle;
-class SessionStorageNamespace;
 }  // namespace content
 
 namespace web_app {
@@ -116,300 +101,14 @@ enum class BrowserClosingStatus {
 // std::unique_ptr. See BrowserWindowFeatures and TabFeatures.
 class Browser : public TabStripModelObserver,
                 public WebContentsCollection::Observer,
-                public content::WebContentsDelegate,
                 public BrowserWindowInterface {
  public:
-  // Possible elements of the Browser window.
-  using WindowFeature = WindowFeatureController::WindowFeature;
-
-
-  // Represents the source of a browser creation request.
-  enum class CreationSource {
-    kUnknown,
-    kSessionRestore,
-    kStartupCreator,
-    kLastAndUrlsStartupPref,
-    kDeskTemplate,
-  };
-
-  // Represents whether a value was known to be explicitly specified.
-  enum class ValueSpecified { kUnknown, kSpecified, kUnspecified };
-
-  // The default value for a browser's `restore_id` param.
-  static constexpr int kDefaultRestoreId = 0;
-
-  struct CreateParams {
-    explicit CreateParams(Profile* profile, bool user_gesture);
-    CreateParams(Type type, Profile* profile, bool user_gesture);
-    CreateParams(const CreateParams& other);
-    CreateParams& operator=(const CreateParams& other);
-    ~CreateParams();
-
-    static CreateParams CreateForApp(const std::string& app_name,
-                                     bool trusted_source,
-                                     const gfx::Rect& window_bounds,
-                                     Profile* profile,
-                                     bool user_gesture);
-
-    static CreateParams CreateForAppPopup(const std::string& app_name,
-                                          bool trusted_source,
-                                          const gfx::Rect& window_bounds,
-                                          Profile* profile,
-                                          bool user_gesture);
-
-    static CreateParams CreateForPictureInPicture(const std::string& app_name,
-                                                  bool trusted_source,
-                                                  Profile* profile,
-                                                  bool user_gesture);
-
-    static CreateParams CreateForDevTools(Profile* profile);
-
-    // The browser type.
-    Type type;
-
-    // The associated profile.
-    raw_ptr<Profile, AcrossTasksDanglingUntriaged> profile;
-
-    // Specifies the WindowFeatureController `is_trusted_source_` value.
-    bool trusted_source = false;
-
-    // Specifies the browser `omit_from_session_restore_` value, whether the new
-    // Browser should be omitted from being saved/restored by session restore.
-    bool omit_from_session_restore = false;
-
-    // Specifies the browser `should_trigger_session_restore` value. If true, a
-    // new window opening should be treated like the start of a session (with
-    // potential session restore, startup URLs, etc.). Otherwise, don't restore
-    // the session.
-    bool should_trigger_session_restore = true;
-
-    // The bounds of the window to open.
-    gfx::Rect initial_bounds;
-    // Whether `initial_bounds.origin()` was explicitly specified, if known.
-    // Used to disambiguate coordinate (0,0) from an unspecified location when
-    // parameters originate from the JS Window.open() window features string,
-    // e.g. window.open(... 'left=0,top=0,...') vs window.open(... 'popup,...').
-    ValueSpecified initial_origin_specified = ValueSpecified::kUnknown;
-
-    // The workspace the window should open in, if the platform supports it.
-    std::string initial_workspace;
-
-    // Whether the window is visible on all workspaces initially, if the
-    // platform supports it.
-    bool initial_visible_on_all_workspaces_state = false;
-
-    ui::mojom::WindowShowState initial_show_state =
-        ui::mojom::WindowShowState::kDefault;
-
-    CreationSource creation_source = CreationSource::kUnknown;
-
-#if BUILDFLAG(IS_CHROMEOS)
-    // If set, the browser should be created on the display given by
-    // `display_id`.
-    std::optional<int64_t> display_id;
-#endif
-
-#if BUILDFLAG(IS_LINUX)
-    // When the browser window is shown, the desktop environment is notified
-    // using this ID.  In response, the desktop will stop playing the "waiting
-    // for startup" animation (if any).
-    std::string startup_id;
-#endif
-
-#if BUILDFLAG(IS_OZONE)
-    // Some platforms support session management assisted by the windowing
-    // system, such as:
-    // -ChromeOS, where this id is retrieved from the session backing
-    // storage and used by Ash to restore the browser window state.
-    // - Ozone/Wayland, with xdg-session-management protocol extension, in
-    // which case, this id is sent to the Wayland compositor, so it can also
-    // restore the window state when the window is initialized. Se
-    // ui/ozone/public/platfrom_session_manager.h for more details.
-    int32_t restore_id = kDefaultRestoreId;
-#endif
-
-    // Whether this browser was created by a user gesture. We track this
-    // specifically for the multi-user case in chromeos where we can place
-    // windows generated by user gestures differently from ones
-    // programmatically created.
-    bool user_gesture;
-
-    // Whether this browser was created specifically for dragged tab(s).
-    bool in_tab_dragging = false;
-
-    // Supply a custom BrowserWindow implementation, to be used instead of the
-    // default. Intended for testing. The resulting Browser takes ownership
-    // of `window`.
-    // TODO(crbug.com/413168662): CreateParams should be updated to be move-only
-    // and this should become a unique_ptr (or removed completely once
-    // deprecated Browser unit tests are eliminated).
-    raw_ptr<BrowserWindow, DanglingUntriaged> window = nullptr;
-
-    // User-set title of this browser window, if there is one.
-    std::string user_title;
-
-    // Only applied when not in forced app mode. True if the browser is
-    // resizeable.
-    bool can_resize = true;
-
-    // Only applied when not in forced app mode. True if the browser can be
-    // maximizable.
-    bool can_maximize = true;
-
-    // Only applied when not in forced app mode. True if the browser can enter
-    // fullscreen.
-    bool can_fullscreen = true;
-
-    // Document Picture in Picture options, specific to TYPE_PICTURE_IN_PICTURE.
-    std::optional<blink::mojom::PictureInPictureWindowOptions> pip_options;
-
-    // Specifies the collapsed state for the Vertical Tab Strip. True if the
-    // browser is collapsed.
-    std::optional<bool> vertical_tab_strip_collapsed;
-    // Specifies the width for the uncollapsed Vertical Tab Strip.
-    std::optional<int> vertical_tab_strip_uncollapsed_width;
-
-    // Vivaldi
-    static CreateParams CreateForDevToolsForVivaldi(Profile* profile);
-
-    // True if this is Vivaldi browser object.
-    bool is_vivaldi = false;
-
-    // Vivaldi: Ext data for the browser/window.
-    std::string viv_ext_data;
-
-    // Vivaldi: Named window.
-    std::string window_name;
-
-   private:
-    friend class Browser;
-    friend class WindowSizerChromeOSTest;
-
-    static CreateParams CreateForAppBase(bool is_popup,
-                                         const std::string& app_name,
-                                         bool trusted_source,
-                                         const gfx::Rect& window_bounds,
-                                         Profile* profile,
-                                         bool user_gesture);
-
-    // The application name that is also the name of the window to the shell.
-    // Do not set this value directly, use CreateForApp/CreateForAppPopup.
-    // This name will be set for:
-    // 1) v1 applications launched via an application shortcut or extension API.
-    // 2) undocked devtool windows.
-    // 3) popup windows spawned from v1 applications.
-    std::string app_name;
-  };
-
   // Constructors, Creation, Showing //////////////////////////////////////////
-
-  // Creates a browser instance with the provided params. Returns an unowned
-  // pointer to the created browser.
-  // Crashes if the requested browser creation is not allowed.
-  // For example, browser creation will not be allowed for profiles that
-  // disallow browsing (like sign-in profile on Chrome OS).
-  //
-  // Unless |params->window| is specified, a new BrowserWindow will be created
-  // for the browser - the created BrowserWindow will take the ownership of the
-  // created Browser instance.
-  //
-  // If |params.window| is set, the caller is expected to take the ownership
-  // of the created Browser instance.
-  static Browser* Create(const CreateParams& params);
-
-  // WARNING: Use of this is DEPRECATED and exists only to support pre-existing
-  // browser unittests. Similar to Create() above, however the created browser
-  // is owned by the caller.
-  // TODO(crbug.com/417766643): Remove this once all use of Browser in unittests
-  // has been eliminated.
-  static std::unique_ptr<Browser> DeprecatedCreateOwnedForTesting(
-      const CreateParams& params);
-
-  // Refer to `GetCreationStatusForProfile()`.
-  static CreationStatus GetCreationStatusForProfile(Profile* profile);
 
   Browser(const Browser&) = delete;
   Browser& operator=(const Browser&) = delete;
 
   ~Browser() override;
-
-  // Sets whether the UI should be immediately updated when scheduled on a
-  // test.
-  void set_update_ui_immediately_for_testing() {
-    update_ui_immediately_for_testing_ = true;
-  }
-
-  // Accessors ////////////////////////////////////////////////////////////////
-
-  Type type() const { return type_; }
-  const std::string& app_name() const { return app_name_; }
-  // In production code, each instance of Browser will always instantiate an
-  // instance of BrowserView in the constructor. Some tests instantiate a
-  // Browser without a BrowserView: this is an anti-pattern and should be
-  // avoided.
-  BrowserView& GetBrowserView();
-
-  BrowserActions* browser_actions() { return GetActions(); }
-
-  // TODO(crbug.com/434734349): Remove this method once callsites are migrated.
-  chrome::BrowserCommandController* command_controller() {
-    return GetCommandController();
-  }
-
-  SessionID session_id() const { return session_id_; }
-  BrowserWindowFeatures* browser_window_features() const {
-    return features_.get();
-  }
-
-  base::WeakPtr<Browser> AsWeakPtr();
-  base::WeakPtr<const Browser> AsWeakPtr() const;
-
-  // State Storage and Retrieval for UI ///////////////////////////////////////
-
-  GURL GetNewTabURL() const;
-
-  // OnBeforeUnload handling //////////////////////////////////////////////////
-
-  // Called when the window closing process has been cancelled.
-  void NotifyWindowCloseCancelled(BrowserWindowInterface::ClosingStatus status);
-
-  // Called when the window closing process has been completed and the window
-  // can be safely destroyed.
-  void OnWindowCloseComplete();
-
-  // In-progress download termination handling /////////////////////////////////
-
-
-  // External state change handling ////////////////////////////////////////////
-
-  // Invoked at the end of a fullscreen transition.
-  void WindowFullscreenStateChanged();
-
-  // Only used on Mac. Called when the top ui style has been changed since this
-  // may trigger bookmark bar state change.
-  void FullscreenTopUIStateChanged();
-
-  void OnFindBarVisibilityChanged();
-
-  // Assorted browser commands ////////////////////////////////////////////////
-
-  // NOTE: Within each of the following sections, the IDs are ordered roughly by
-  // how they appear in the GUI/menus (left to right, top to bottom, etc.).
-
-  // Deprecated: Use capabilities()->SupportsWindowFeature instead.
-  bool SupportsWindowFeature(WindowFeature feature) const;
-
-  // Deprecated: Use capabilities()->CanSupportWindowFeature instead.
-  bool CanSupportWindowFeature(WindowFeature feature) const;
-
-  /////////////////////////////////////////////////////////////////////////////
-
-  // Called by Navigate() when a navigation has occurred in a tab in
-  // this Browser. Updates the UI for the start of this navigation.
-  void UpdateUIForNavigationInTab(content::WebContents* contents,
-                                  ui::PageTransition transition,
-                                  NavigateParams::WindowAction action,
-                                  bool user_initiated);
 
   // Interface implementations ////////////////////////////////////////////////
 
@@ -419,89 +118,9 @@ class Browser : public TabStripModelObserver,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
   void TabStripEmpty() override;
-
-  // Overridden from content::WebContentsDelegate:
-  void ActivateContents(content::WebContents* contents) override;
-  bool IsContentsActive(content::WebContents* contents) override;
-  void SetTopControlsShownRatio(content::WebContents* web_contents,
-                                float ratio) override;
-  int GetTopControlsHeight() override;
-  bool DoBrowserControlsShrinkRendererSize(
-      content::WebContents* contents) override;
-  int GetVirtualKeyboardHeight(content::WebContents* contents) override;
-  void SetTopControlsGestureScrollInProgress(bool in_progress) override;
-  bool CanOverscrollContent() override;
-  bool ShouldPreserveAbortedURLs(content::WebContents* source) override;
-  void SetFocusToLocationBar() override;
-  void PreHandleDragUpdate(const content::DropData& drop_data,
-                           const gfx::PointF& client_pt) override;
-  void PreHandleDragExit() override;
-  void HandleDragEnded() override;
-  content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
-      content::WebContents* source,
-      const input::NativeWebKeyboardEvent& event) override;
-  bool HandleKeyboardEvent(content::WebContents* source,
-                           const input::NativeWebKeyboardEvent& event) override;
-  bool CanDragEnter(content::WebContents* source,
-                    const content::DropData& data,
-                    blink::DragOperationsMask operations_allowed) override;
-  void CreateSmsPrompt(content::RenderFrameHost*,
-                       const std::vector<url::Origin>&,
-                       const std::string& one_time_code,
-                       base::OnceClosure on_confirm,
-                       base::OnceClosure on_cancel) override;
-  bool ShouldAllowRunningInsecureContent(content::WebContents* web_contents,
-                                         bool allowed_per_prefs,
-                                         const url::Origin& origin,
-                                         const GURL& resource_url) override;
-  void OnDidBlockNavigation(
-      content::WebContents* web_contents,
-      const GURL& blocked_url,
-      const GURL& initiator_url,
-      const url::Origin& initiator_origin,
-      blink::mojom::NavigationBlockedReason reason) override;
-  content::PictureInPictureResult EnterPictureInPicture(
-      content::WebContents* web_contents) override;
-  void ExitPictureInPicture() override;
-  bool IsBackForwardCacheSupported(content::WebContents& web_contents) override;
-  content::PreloadingEligibility IsPrerender2Supported(
-      content::WebContents& web_contents,
-      content::PreloadingTriggerType trigger_type) override;
-  bool ShouldShowStaleContentOnEviction(content::WebContents* source) override;
-  std::unique_ptr<content::EyeDropper> OpenEyeDropper(
-      content::RenderFrameHost* frame,
-      content::EyeDropperListener* listener) override;
-  bool ShouldUseInstancedSystemMediaControls() const override;
-  void DraggableRegionsChanged(
-      const std::vector<blink::mojom::DraggableRegionPtr>& regions,
-      content::WebContents* contents) override;
-  std::vector<blink::mojom::RelatedApplicationPtr> GetSavedRelatedApplications(
-      content::WebContents* web_contents) override;
-  content::WebContents* GetResponsibleWebContents(
-      content::WebContents* web_contents) override;
-  std::optional<gfx::Rect> GetWindowBoundsInScreen() override;
-
-  bool is_type_normal() const { return type_ == TYPE_NORMAL; }
-  bool is_type_popup() const { return type_ == TYPE_POPUP; }
-  bool is_type_app() const { return type_ == TYPE_APP; }
-  bool is_type_app_popup() const { return type_ == TYPE_APP_POPUP; }
-  bool is_type_devtools() const { return type_ == TYPE_DEVTOOLS; }
-  bool is_type_picture_in_picture() const {
-    return type_ == TYPE_PICTURE_IN_PICTURE;
-  }
-
-  // Called each time the browser window is shown.
-  void OnWindowDidShow();
-
-  // Gets the browser for opening chrome:// pages. This will return the opener
-  // browser if the current browser is in picture-in-picture mode, otherwise
-  // returns the current browser.
-  BrowserWindowInterface* GetBrowserForOpeningWebUi();
-
-  std::vector<StatusBubble*> GetStatusBubblesForTesting();
-  UnloadController* GetUnloadControllerForTesting() {
-    return UnloadController::From(this);
-  }
+  void OnTabGroupFocusChanged(
+      std::optional<tab_groups::TabGroupId> new_focused_group,
+      std::optional<tab_groups::TabGroupId> old_focused_group) override;
 
   // BrowserWindowInterface overrides:
   Profile* GetProfile() override;
@@ -537,11 +156,8 @@ class Browser : public TabStripModelObserver,
       DidBecomeActiveCallback callback) override;
   base::CallbackListSubscription RegisterDidBecomeInactive(
       DidBecomeInactiveCallback callback) override;
-  BrowserActions* GetActions() override;
   Type GetType() const override;
   std::vector<tabs::TabInterface*> GetAllTabInterfaces() override;
-  Browser* GetBrowserForMigrationOnly() override;
-  const Browser* GetBrowserForMigrationOnly() const override;
   bool IsTabModalPopup() const override;
   void SetIsTabModalPopup(
       bool is_tab_modal_popup,
@@ -551,24 +167,6 @@ class Browser : public TabStripModelObserver,
   const ui::BaseWindow* GetWindow() const override;
   DesktopBrowserWindowCapabilities* capabilities() override;
   const DesktopBrowserWindowCapabilities* capabilities() const override;
-
-  // Called by BrowserView on active change for the browser.
-  void DidBecomeActive();
-  void DidBecomeInactive();
-
-  // Synchronously destroys the browser, `this` is no longer valid after the
-  // operation completes.
-  // WARNING: Clients should generally not use this and instead prefer
-  // requesting the browser close via BrowserWindow::Close(), which happens
-  // async and allows graceful teardown of the tab strip and associated data.
-  void SynchronouslyDestroyBrowser();
-
-#if BUILDFLAG(IS_OZONE)
-  const std::optional<ui::PlatformSessionWindowData>& platform_session_data()
-      const {
-    return platform_session_data_;
-  }
-#endif
 
   // Vivaldi
   bool is_vivaldi() const override { return is_vivaldi_; }
@@ -588,25 +186,14 @@ class Browser : public TabStripModelObserver,
       const blink::mojom::WindowFeatures& window_features,
       bool user_gesture,
       bool* was_blocked);
-
-  // Overrides WebContentsDelegate::IsWebApp, needed by Vivaldi in
-  // WebContentsDelegate::CanDownload().
-  bool IsWebApp() override;
+  // End Vivaldi
 
  private:
-  friend class BrowserTest;
-  friend class ExclusiveAccessTest;
-  friend class FullscreenControllerInteractiveTest;
-  FRIEND_TEST_ALL_PREFIXES(AppModeTest, EnableAppModeTest);
-  FRIEND_TEST_ALL_PREFIXES(BrowserCloseTest, LastIncognito);
-  FRIEND_TEST_ALL_PREFIXES(BrowserCloseTest, LastRegular);
-  FRIEND_TEST_ALL_PREFIXES(BrowserTest, OpenAppWindowLikeNtp);
-  FRIEND_TEST_ALL_PREFIXES(BrowserTest, AppIdSwitch);
-  FRIEND_TEST_ALL_PREFIXES(ExclusiveAccessBubbleWindowControllerTest,
-                           DenyExitsFullscreen);
-  FRIEND_TEST_ALL_PREFIXES(ExclusiveAccessTest,
-                           TabEntersPresentationModeFromWindowed);
-  FRIEND_TEST_ALL_PREFIXES(BrowserCloseTest, LastGuest);
+  friend BrowserWindowInterface* CreateBrowserWindow(
+      BrowserWindowCreateParams create_params);
+  friend std::unique_ptr<BrowserWindowInterface>
+  DeprecatedCreateOwnedBrowserWindowForTesting(
+      BrowserWindowCreateParams create_params);
 
   // Used to describe why a tab is being detached. This is used by
   // TabDetachedAtImpl.
@@ -621,168 +208,28 @@ class Browser : public TabStripModelObserver,
     kEmpty
   };
 
-  explicit Browser(const CreateParams& params);
+  // Creates a browser instance with the provided params. Returns an unowned
+  // pointer to the created browser.
+  // Crashes if the requested browser creation is not allowed.
+  // For example, browser creation will not be allowed for profiles that
+  // disallow browsing (like sign-in profile on Chrome OS).
+  //
+  // Unless |params->window| is specified, a new BrowserWindow will be created
+  // for the browser - the created BrowserWindow will take the ownership of the
+  // created Browser instance.
+  //
+  // If |params.window| is set, the caller is expected to take the ownership
+  // of the created Browser instance.
+  static Browser* Create(BrowserWindowCreateParams params);
 
-  // Overridden from content::WebContentsDelegate:
-  content::WebContents* OpenURLFromTab(
-      content::WebContents* source,
-      const content::OpenURLParams& params,
-      base::OnceCallback<void(content::NavigationHandle&)>
-          navigation_handle_callback) override;
-  void NavigationStateChanged(content::WebContents* source,
-                              content::InvalidateTypes changed_flags) override;
-  void VisibleSecurityStateChanged(content::WebContents* source) override;
-  content::WebContents* AddNewContents(
-      content::WebContents* source,
-      std::unique_ptr<content::WebContents> new_contents,
-      const GURL& target_url,
-      WindowOpenDisposition disposition,
-      const blink::mojom::WindowFeatures& window_features,
-      bool user_gesture,
-      bool* was_blocked) override;
-  void LoadingStateChanged(content::WebContents* source,
-                           bool should_show_loading_ui) override;
-  void CloseContents(content::WebContents* source) override;
-  void SetContentsBounds(content::WebContents* source,
-                         const gfx::Rect& bounds) override;
-  void UpdateTargetURL(content::WebContents* source, const GURL& url) override;
-  void ContentsMouseEvent(content::WebContents* source,
-                          const ui::Event& event) override;
-  void ContentsZoomChange(bool zoom_in) override;
-  bool TakeFocus(content::WebContents* source, bool reverse) override;
-  bool DidAddMessageToConsole(content::WebContents* source,
-                              blink::mojom::ConsoleMessageLevel log_level,
-                              const std::u16string& message,
-                              int32_t line_no,
-                              const std::u16string& source_id) override;
-  void BeforeUnloadFired(content::WebContents* source,
-                         bool proceed,
-                         bool* proceed_to_fire_unload) override;
-  bool ShouldFocusLocationBarByDefault(content::WebContents* source) override;
-  bool ShouldFocusPageAfterCrash(content::WebContents* source) override;
-  void ShowRepostFormWarningDialog(content::WebContents* source) override;
-  bool IsWebContentsCreationOverridden(
-      content::RenderFrameHost* opener,
-      content::SiteInstance* source_site_instance,
-      content::mojom::WindowContainerType window_container_type,
-      const GURL& opener_url,
-      const std::string& frame_name,
-      const GURL& target_url) override;
-  content::WebContents* CreateCustomWebContents(
-      content::RenderFrameHost* opener,
-      content::SiteInstance* source_site_instance,
-      bool is_new_browsing_instance,
-      const GURL& opener_url,
-      const std::string& frame_name,
-      const GURL& target_url,
-      WindowOpenDisposition disposition,
-      const blink::mojom::WindowFeatures& window_features,
-      const content::StoragePartitionConfig& partition_config,
-      content::SessionStorageNamespace* session_storage_namespace) override;
-  void WebContentsCreated(content::WebContents* source_contents,
-                          const content::GlobalRenderFrameHostId& opener_id,
-                          const std::string& frame_name,
-                          const GURL& target_url,
-                          content::WebContents* new_contents) override;
-  void RendererUnresponsive(
-      content::WebContents* source,
-      content::RenderWidgetHost* render_widget_host,
-      base::RepeatingClosure hang_monitor_restarter) override;
-  void RendererResponsive(
-      content::WebContents* source,
-      content::RenderWidgetHost* render_widget_host) override;
-  content::JavaScriptDialogManager* GetJavaScriptDialogManager(
-      content::WebContents* source) override;
-  bool GuestSaveFrame(content::WebContents* guest_web_contents) override;
-  void RunFileChooser(content::RenderFrameHost* render_frame_host,
-                      scoped_refptr<content::FileSelectListener> listener,
-                      const blink::mojom::FileChooserParams& params) override;
-  void EnumerateDirectory(content::WebContents* web_contents,
-                          scoped_refptr<content::FileSelectListener> listener,
-                          const base::FilePath& path) override;
-  bool GetCanResize() override;
-#if !BUILDFLAG(IS_ANDROID)
-  bool CanUseWindowingControls(
-      content::RenderFrameHost* requesting_frame) override;
-  void MinimizeFromWebAPI() override;
-  void MaximizeFromWebAPI() override;
-  void RestoreFromWebAPI() override;
-  void SetResizableFromWebAPI(bool resizable) override;
-#endif
-  ui::mojom::WindowShowState GetWindowShowState() const override;
-  bool CanEnterFullscreenModeForTab(
-      content::RenderFrameHost* requesting_frame) override;
-  void EnterFullscreenModeForTab(
-      content::RenderFrameHost* requesting_frame,
-      const blink::mojom::FullscreenOptions& options) override;
-  void ExitFullscreenModeForTab(content::WebContents* web_contents) override;
-  bool IsFullscreenForTabOrPending(
-      const content::WebContents* web_contents) override;
-  content::FullscreenState GetFullscreenState(
-      const content::WebContents* web_contents) const override;
-  blink::mojom::DisplayMode GetDisplayMode(
-      const content::WebContents* web_contents) override;
-  blink::mojom::ApplicationContext GetApplicationContext(
-      const content::WebContents* web_contents) override;
-  blink::ProtocolHandlerSecurityLevel GetProtocolHandlerSecurityLevel(
-      content::RenderFrameHost* requesting_frame) override;
-  void RegisterProtocolHandler(content::RenderFrameHost* requesting_frame,
-                               const std::string& protocol,
-                               const GURL& url,
-                               bool user_gesture) override;
-  void UnregisterProtocolHandler(content::RenderFrameHost* requesting_frame,
-                                 const std::string& protocol,
-                                 const GURL& url,
-                                 bool user_gesture) override;
-  void FindReply(content::WebContents* web_contents,
-                 int request_id,
-                 int number_of_matches,
-                 const gfx::Rect& selection_rect,
-                 int active_match_ordinal,
-                 bool final_update) override;
-  void RequestPointerLock(content::WebContents* web_contents,
-                          bool user_gesture,
-                          bool last_unlocked_by_target) override;
-  void LostPointerLock() override;
-  bool IsWaitingForPointerLockPrompt(
-      content::WebContents* web_contents) override;
-  bool AllowKeyboardLockForInnerContents(
-      content::WebContents* web_contents) override;
-  void RequestKeyboardLock(content::WebContents* web_contents,
-                           bool esc_key_locked) override;
-  void CancelKeyboardLockRequest(content::WebContents* web_contents) override;
-  void RequestMediaAccessPermission(
-      content::WebContents* web_contents,
-      const content::MediaStreamRequest& request,
-      content::MediaResponseCallback callback) override;
-  void ProcessSelectAudioOutput(
-      const content::SelectAudioOutputRequest& request,
-      content::SelectAudioOutputCallback callback) override;
-  bool CheckMediaAccessPermission(content::RenderFrameHost* render_frame_host,
-                                  const url::Origin& security_origin,
-                                  blink::mojom::MediaStreamType type) override;
-  std::string GetTitleForMediaControls(
-      content::WebContents* web_contents) override;
-  void GetAIPageContent(
-      content::WebContents* web_contents,
-      bool include_actionable_elements,
-      base::OnceCallback<void(const std::string&)> callback) override;
+  // WARNING: Use of this is DEPRECATED and exists only to support pre-existing
+  // browser unittests.
+  // TODO(crbug.com/417766643): Remove this once all use of Browser in unittests
+  // has been eliminated.
+  static std::unique_ptr<Browser> DeprecatedCreateOwnedForTesting(
+      BrowserWindowCreateParams params);
 
-#if BUILDFLAG(ENABLE_PRINTING)
-  void PrintCrossProcessSubframe(
-      content::WebContents* web_contents,
-      const gfx::Rect& rect,
-      int document_cookie,
-      content::RenderFrameHost* subframe_host) const override;
-#endif
-
-#if BUILDFLAG(ENABLE_PAINT_PREVIEW)
-  void CapturePaintPreviewOfSubframe(
-      content::WebContents* web_contents,
-      const gfx::Rect& rect,
-      const base::UnguessableToken& guid,
-      content::RenderFrameHost* render_frame_host) override;
-#endif
+  explicit Browser(BrowserWindowCreateParams params);
 
   // Command and state updating ///////////////////////////////////////////////
 
@@ -800,50 +247,6 @@ class Browser : public TabStripModelObserver,
   void OnTabReplacedAt(content::WebContents* old_contents,
                        content::WebContents* new_contents,
                        int index);
-
-  // Handle changes to kDevToolsAvailability preference.
-  void OnDevToolsAvailabilityChanged();
-
-  // UI update coalescing and handling ////////////////////////////////////////
-
-  // Asks the toolbar (and as such the location bar) to update its state to
-  // reflect the current tab's current URL, security state, etc.
-  // If |should_restore_state| is true, we're switching (back?) to this tab and
-  // should restore any previous location bar state (such as user editing) as
-  // well.
-  void UpdateToolbar(bool should_restore_state);
-
-  // Asks the toolbar to layout and redraw to reflect the current security
-  // state.
-  void UpdateToolbarSecurityState();
-
-  // Does one or both of the following for each bit in |changed_flags|:
-  // . If the update should be processed immediately, it is.
-  // . If the update should processed asynchronously (to avoid lots of ui
-  //   updates), then scheduled_updates_ is updated for the |source| and update
-  //   pair and a task is scheduled (assuming it isn't running already)
-  //   that invokes ProcessPendingUIUpdates.
-  void ScheduleUIUpdate(content::WebContents* source, unsigned changed_flags);
-
-  // Processes all pending updates to the UI that have been scheduled by
-  // ScheduleUIUpdate in scheduled_updates_.
-  void ProcessPendingUIUpdates();
-
-  // Removes all entries from scheduled_updates_ whose source is contents.
-  void RemoveScheduledUpdatesFor(content::WebContents* contents);
-
-  // Getters for UI ///////////////////////////////////////////////////////////
-
-  // Returns the list of StatusBubbles from the current toolbar. It is possible
-  // for this to be empty if called before the toolbar has initialized. In a
-  // split view, there will be multiple status bubbles with the active one
-  // listed first.
-  // TODO(beng): remove this.
-  std::vector<StatusBubble*> GetStatusBubbles();
-
-  chrome::BrowserCommandController* GetCommandController();
-
-
 
   // In-progress download termination handling /////////////////////////////////
 
@@ -864,50 +267,10 @@ class Browser : public TabStripModelObserver,
                          bool was_active,
                          DetachType type);
 
-  // Updates the loading state for the window and tabstrip.
-  void UpdateWindowForLoadingStateChanged(content::WebContents* source,
-                                          bool should_show_loading_ui);
-
   // Shared code between Reload() and ReloadBypassingCache().
   void ReloadInternal(WindowOpenDisposition disposition, bool bypass_cache);
 
-  // Returns true if a BackgroundContents should be created in response to a
-  // WebContents::CreateNewWindow() call.
-  bool ShouldCreateBackgroundContents(
-      content::SiteInstance* source_site_instance,
-      const GURL& opener_url,
-      const std::string& frame_name);
-
-  // Creates a BackgroundContents. This should only be called when
-  // ShouldCreateBackgroundContents() is true.
-  BackgroundContents* CreateBackgroundContents(
-      content::SiteInstance* source_site_instance,
-      content::RenderFrameHost* opener,
-      const GURL& opener_url,
-      bool is_new_browsing_instance,
-      const std::string& frame_name,
-      const GURL& target_url,
-      const content::StoragePartitionConfig& partition_config,
-      content::SessionStorageNamespace* session_storage_namespace);
-
-
-
-  // Create `FindBarController` if it does not exist.
-  // TODO(crbug.com/423956131): Convert to `GetFindBarController` which returns
-  // existing `FindBarController`.
-  FindBarController* CreateOrGetFindBarController();
-
-  // Returns true if a `FindBarController` exists for this browser.
-  // TODO(crbug.com/423956131): Remove this function.
-  bool HasFindBarController();
-
-  // Notifies the tab UI that it should update when the browser schedule or
-  // process UI updates.
-  void NotifyTabUIChanged(int tab_index, TabChangeType change_type);
-
   // Data members /////////////////////////////////////////////////////////////
-
-  PrefChangeRegistrar profile_pref_registrar_;
 
   // This Browser's type.
   const Type type_;
@@ -921,80 +284,24 @@ class Browser : public TabStripModelObserver,
   // This Browser's window.
   std::unique_ptr<BrowserWindow, BrowserWindowDeleter> window_;
 
-  // The active state of this browser.
-  bool is_active_ = false;
-
   std::unique_ptr<TabStripModelDelegate> const tab_strip_model_delegate_;
   std::unique_ptr<TabStripModel> const tab_strip_model_;
-
-  // The application name that is also the name of the window to the shell.
-  // This name should be set when:
-  // 1) we launch an application via an application shortcut or extension API.
-  // 2) we launch an undocked devtool window.
-  const std::string app_name_;
 
   // Unique identifier of this browser for session restore. This id is only
   // unique within the current session, and is not guaranteed to be unique
   // across sessions.
   const SessionID session_id_;
 
-  // UI update coalescing and handling ////////////////////////////////////////
-
-  typedef std::map<const content::WebContents*, int> UpdateMap;
-
-  // Maps from WebContents to pending UI updates that need to be processed.
-  // We don't update things like the URL or tab title right away to avoid
-  // flickering and extra painting.
-  // See ScheduleUIUpdate and ProcessPendingUIUpdates.
-  UpdateMap scheduled_updates_;
-
-  // In-progress download termination handling /////////////////////////////////
-
-  /////////////////////////////////////////////////////////////////////////////
-
-  // True if the browser window has been shown at least once.
-  bool window_has_shown_;
-
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
 
-  // If true, immediately updates the UI when scheduled.
-  bool update_ui_immediately_for_testing_ = false;
-
-  const base::ElapsedTimer creation_timer_;
-
-  // The opener browser of the document picture-in-picture browser. Null if the
-  // current browser is a regular browser.
-  raw_ptr<BrowserWindowInterface> opener_browser_ = nullptr;
-
   WebContentsCollection web_contents_collection_{this};
-
-  // If true, the Browser window has been closed and this will be deleted
-  // shortly (after a PostTask).
-  bool is_delete_scheduled_ = false;
 
   // If true, the browser window was created as a tab modal pop-up.
   bool is_tab_modal_popup_ = false;
 
-  using BrowserDidCloseCallbackList =
-      base::RepeatingCallbackList<void(BrowserWindowInterface*)>;
-  BrowserDidCloseCallbackList browser_did_close_callback_list_;
-
-  using BrowserCloseCancelledCallbackList =
-      base::RepeatingCallbackList<void(BrowserWindowInterface*,
-                                       BrowserWindowInterface::ClosingStatus)>;
-  BrowserCloseCancelledCallbackList browser_close_cancelled_callback_list_;
-
   using DidActiveTabChangeCallbackList =
       base::RepeatingCallbackList<void(BrowserWindowInterface*)>;
   DidActiveTabChangeCallbackList did_active_tab_change_callback_list_;
-
-  using DidBecomeActiveCallbackList =
-      base::RepeatingCallbackList<void(BrowserWindowInterface*)>;
-  DidBecomeActiveCallbackList did_become_active_callback_list_;
-
-  using DidBecomeInactiveCallbackList =
-      base::RepeatingCallbackList<void(BrowserWindowInterface*)>;
-  DidBecomeInactiveCallbackList did_become_inactive_callback_list_;
 
   ui::UnownedUserDataHost unowned_user_data_host_;
 
@@ -1006,14 +313,6 @@ class Browser : public TabStripModelObserver,
 
   std::unique_ptr<BrowserWindowFeatures> features_;
 
-#if BUILDFLAG(IS_OZONE)
-  // If supported by the platform, this stores stores data related to the
-  // windowing system level session. E.g: session and window IDs. See
-  // ui/ozone/public/platform_session_manager.h for more details.
-  std::optional<ui::PlatformSessionWindowData> platform_session_data_ =
-      std::nullopt;
-#endif
-
   // Tracks whether the browser object is fully initialized.
   bool is_initialized_ = false;
 
@@ -1021,16 +320,8 @@ class Browser : public TabStripModelObserver,
   // True if this is Vivaldi browser object.
   bool is_vivaldi_;
 
-  // The following factory is used for chrome update coalescing.
-  base::WeakPtrFactory<Browser> chrome_updater_factory_{this};
-
   // The following factory is used to close the frame at a later time.
   base::WeakPtrFactory<Browser> weak_factory_{this};
-
-  CreateParams create_params_;
-
- public:
-  const CreateParams & create_params() { return create_params_; }
 };
 
 #endif  // CHROME_BROWSER_UI_BROWSER_H_

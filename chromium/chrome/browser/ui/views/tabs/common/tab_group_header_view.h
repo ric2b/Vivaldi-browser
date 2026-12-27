@@ -20,6 +20,7 @@
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/flex_layout_view.h"
 
+class HorizontalTabClosingHelper;
 class TabGroup;
 
 namespace tabs {
@@ -49,7 +50,6 @@ class TabGroupHeaderView : public views::FlexLayoutView,
         ToggleTabGroupCollapsedStateOrigin origin) = 0;
     virtual std::unique_ptr<views::Widget> ShowGroupEditorBubble(
         bool stop_context_menu_propagation) = 0;
-    virtual std::u16string GetGroupContentString() const = 0;
 
     virtual bool IsValid() const = 0;
     virtual void InitHeaderDrag(const ui::LocatedEvent& event) = 0;
@@ -64,6 +64,9 @@ class TabGroupHeaderView : public views::FlexLayoutView,
 
     virtual void ShiftGroupUp() = 0;
     virtual void ShiftGroupDown() = 0;
+
+    virtual bool IsGroupFocused() const = 0;
+    virtual HorizontalTabClosingHelper* GetTabClosingHelper() const = 0;
   };
 
   TabGroupHeaderView(
@@ -110,6 +113,7 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   views::BubbleBorder::Arrow GetAnchorPosition() const override;
 
   void OnDataChanged(const tabs::TabGroupData& tab_group_data);
+  void OnTabCountChanged();
 
   tab_groups::TabGroupId group() const;
 
@@ -129,11 +133,15 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   void SetEditorBubbleButtonVisibilityOnHover(bool is_hovered);
   void ShowEditorBubble();
   void UpdateAccessibleName();
-  void UpdateTooltipText();
   void UpdateIsCollapsed();
   void UpdateAttentionState(bool needs_attention);
 
+  int GetCornerRadius() const;
+  int GetHorizontalInset() const;
+
+  SkColor GetBackgroundColor() const;
   SkColor GetForegroundColor() const;
+  void UpdateColors();
 
   tab_groups::TabGroupVisualData tab_group_visual_data_;
   bool needs_attention_ = false;

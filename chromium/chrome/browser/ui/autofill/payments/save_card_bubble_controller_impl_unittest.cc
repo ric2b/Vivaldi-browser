@@ -41,7 +41,7 @@
 #include "components/autofill/core/browser/metrics/payments/credit_card_save_metrics_desktop.h"
 #include "components/autofill/core/browser/metrics/payments/manage_cards_prompt_metrics.h"
 #include "components/autofill/core/browser/payments/payments_autofill_client.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/strings/grit/components_strings.h"
@@ -53,6 +53,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+#include "ui/base/window_open_disposition.h"
 
 using base::Bucket;
 using testing::ElementsAre;
@@ -196,6 +197,7 @@ class TestSaveCardBubbleControllerImpl : public SaveCardBubbleControllerImpl {
     handle.set_has_committed(true);
     DidFinishNavigation(&handle);
   }
+
  protected:
   bool IsPaymentsSyncTransportEnabledWithoutSyncFeature() const override {
     return false;
@@ -207,10 +209,7 @@ class SaveCardBubbleControllerImplTest
  public:
   SaveCardBubbleControllerImplTest()
       : ChromeRenderViewHostTestHarness(
-            base::test::TaskEnvironment::TimeSource::MOCK_TIME) {
-    scoped_feature_list_.InitAndDisableFeature(
-        features::kAutofillShowBubblesBasedOnPriorities);
-  }
+            base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
 
   SaveCardBubbleControllerImplTest(SaveCardBubbleControllerImplTest&) = delete;
   SaveCardBubbleControllerImplTest& operator=(
@@ -447,9 +446,6 @@ class SaveCardBubbleControllerImplTest
   ExposeBubbleAutofillBubbleHandler test_autofill_bubble_handler_;
   std::unique_ptr<ui::ScopedUnownedUserData<AutofillBubbleHandler>>
       scoped_autofill_bubble_handler_;
-
-  base::test::ScopedFeatureList scoped_feature_list_;
-
   base::WeakPtrFactory<SaveCardBubbleControllerImplTest> weak_ptr_factory_{
       this};
 };
@@ -795,6 +791,10 @@ class SaveCardBubbleLoggingTest
       result += ".WithMultipleLegalLines";
     }
 
+    if (GetSaveCreditCardOptions().legal_lines_mention_personalization) {
+      result += ".LegalMessageLinesMentionPersonalization";
+    }
+
     if (GetSaveCreditCardOptions()
             .has_same_last_four_as_server_card_but_different_expiration_date) {
       result += ".WithSameLastFourButDifferentExpiration";
@@ -1045,6 +1045,30 @@ TEST_P(SaveCreditCardPromptOfferMetricTest,
 }
 
 TEST_P(SaveCreditCardPromptOfferMetricTest,
+       LogsBubbleShown_ForPromptWithLegalLinesMentioningPersonalization) {
+  if (!IsUploadSave()) {
+    GTEST_SKIP() << "Not applicable for local save, as legal lines are "
+                    "present only in server save scenarios";
+  }
+  base::test::ScopedFeatureList feature_list{
+      features::kAutofillParseLegalMessageLines};
+
+  base::HistogramTester histogram_tester;
+  TriggerFlow(
+      /*show_prompt=*/true,
+      SaveCreditCardOptions()
+          .with_legal_lines_mention_personalization(true)
+          .with_card_save_type(CardSaveType::kCardSaveOnly));
+
+  histogram_tester.ExpectUniqueSample(GetBaseHistogramName(),
+                                      SaveCardPromptOffer::kShown, 1);
+  histogram_tester.ExpectUniqueSample(
+      base::StrCat(
+          {GetBaseHistogramName(), ".LegalMessageLinesMentionPersonalization"}),
+      SaveCardPromptOffer::kShown, 1);
+}
+
+TEST_P(SaveCreditCardPromptOfferMetricTest,
        LogsBubbleShown_ForCardWithSameLastFourButDifferentExpiration) {
   if (!IsUploadSave()) {
     GTEST_SKIP() << "Not applicable for local save, as the condition (same "
@@ -1282,6 +1306,29 @@ TEST_P(SaveCreditCardPromptResultDesktopMetricTestParameterized,
                                       SaveCardPromptResultDesktop::kClosed, 1);
   histogram_tester.ExpectUniqueSample(
       base::StrCat({GetBaseHistogramName(), ".WithMultipleLegalLines"}),
+      SaveCardPromptResultDesktop::kClosed, 1);
+}
+
+TEST_P(SaveCreditCardPromptResultDesktopMetricTestParameterized,
+       LogsSaveCardResult_ForPromptWithLegalLinesMentioningPersonalization) {
+  if (!IsUploadSave()) {
+    GTEST_SKIP() << "Not applicable for local save, as legal lines are "
+                    "present only in server save scenarios";
+  }
+  base::test::ScopedFeatureList feature_list{
+      features::kAutofillParseLegalMessageLines};
+
+  base::HistogramTester histogram_tester;
+  TriggerFlow(SaveCreditCardOptions()
+                  .with_legal_lines_mention_personalization(true)
+                  .with_card_save_type(CardSaveType::kCardSaveOnly));
+  CloseBubble(PaymentsUiClosedReason::kClosed);
+
+  histogram_tester.ExpectUniqueSample(GetBaseHistogramName(),
+                                      SaveCardPromptResultDesktop::kClosed, 1);
+  histogram_tester.ExpectUniqueSample(
+      base::StrCat(
+          {GetBaseHistogramName(), ".LegalMessageLinesMentionPersonalization"}),
       SaveCardPromptResultDesktop::kClosed, 1);
 }
 
@@ -2160,9 +2207,7 @@ TEST_F(SaveCardBubbleControllerImplTest,
 }
 
 class SaveCardBubbleControllerImplTestWithCvCStorageAndFilling
-    : public SaveCardBubbleControllerImplTest {
-
-};
+    : public SaveCardBubbleControllerImplTest {};
 
 TEST_F(SaveCardBubbleControllerImplTestWithCvCStorageAndFilling,
        LocalCardSaveOnlyDialogContent) {
@@ -2197,6 +2242,47 @@ TEST_F(SaveCardBubbleControllerImplTestWithCvCStorageAndFilling,
   EXPECT_EQ(controller()->GetExplanatoryMessage(),
             u"To pay faster next time, save your card and encrypted security "
             u"code to your device");
+}
+
+// Tests that invoking save card bubble flows on a non-tab WebContents (where
+// TabInterface::MaybeGetFromContents returns nullptr, such as in an extension
+// side panel or popup) does not crash, mutate state, or log metrics.
+TEST_F(SaveCardBubbleControllerImplTest,
+       NonTabWebContentsDoesNotCrashOrShowBubble) {
+  base::HistogramTester histogram_tester;
+  // `web_contents()` from ChromeRenderViewHostTestHarness is not added to
+  // `tab_strip_model_`, so it has no `TabInterface`.
+  ASSERT_EQ(tabs::TabInterface::MaybeGetFromContents(web_contents()), nullptr);
+
+  SaveCardBubbleControllerImpl::CreateForWebContents(web_contents());
+  auto* non_tab_controller =
+      SaveCardBubbleControllerImpl::FromWebContents(web_contents());
+  ASSERT_NE(non_tab_controller, nullptr);
+
+  for (bool show_prompt : {true, false}) {
+    non_tab_controller->OfferLocalSave(
+        autofill::test::GetCreditCard(),
+        SaveCreditCardOptions().with_show_prompt(show_prompt),
+        base::DoNothing());
+    EXPECT_EQ(non_tab_controller->GetPaymentBubbleView(), nullptr);
+    EXPECT_EQ(non_tab_controller->GetPaymentsBubbleType(),
+              PaymentsBubbleType::kInactive);
+    EXPECT_FALSE(non_tab_controller->IsIconVisible());
+
+    non_tab_controller->OfferUploadSave(
+        autofill::test::GetCreditCard(), LegalMessageLines(),
+        SaveCreditCardOptions().with_show_prompt(show_prompt),
+        base::DoNothing());
+    EXPECT_EQ(non_tab_controller->GetPaymentBubbleView(), nullptr);
+    EXPECT_EQ(non_tab_controller->GetPaymentsBubbleType(),
+              PaymentsBubbleType::kInactive);
+    EXPECT_FALSE(non_tab_controller->IsIconVisible());
+  }
+
+  histogram_tester.ExpectTotalCount(
+      "Autofill.SaveCreditCardPromptOffer.Local.FirstShow", 0);
+  histogram_tester.ExpectTotalCount(
+      "Autofill.SaveCreditCardPromptOffer.Upload.FirstShow", 0);
 }
 
 }  // namespace

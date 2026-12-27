@@ -83,7 +83,6 @@
 
 #inputWrapper {
   background-color: var(--color-searchbox-background);
-  border: var(--cr-searchbox-border, none);
   border-radius: var(--cr-searchbox-border-radius);
   box-shadow: var(--cr-searchbox-shadow);
   display: flex;
@@ -92,6 +91,19 @@
   min-height: var(--cr-searchbox-height);
   position: relative;
   width: 100%;
+}
+
+/* Renders the border as an inset overlay to prevent expanding the outer
+ * height or shifting inner coordinates, maintaining layout alignment
+ * with Composebox. */
+#inputWrapper::after {
+  border: var(--cr-searchbox-border, none);
+  border-radius: inherit;
+  box-sizing: border-box;
+  content: '';
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
 }
 
 :host([in-voice-search-mode]) #inputWrapper {
@@ -133,6 +145,14 @@ cr-searchbox-input::part(searchbox-input) {
 :host([multi-line-enabled][ntp-realbox-next-enabled]) cr-searchbox-input::part(searchbox-input) {
   padding-bottom: 10px;
   padding-top: 16px;
+}
+
+:host([multi-line-enabled][ntp-realbox-next-enabled]) cr-searchbox-input {
+  /* Keep the scrollbar off the rounded edges of the realbox: align its top
+   * with the top of the AI Mode button and its bottom with the bottom padding
+   * of the last row of text. */
+  --cr-searchbox-input-scrollbar-margin-bottom: 10px;
+  --cr-searchbox-input-scrollbar-margin-top: 10px;
 }
 
 :host([searchbox-chrome-refresh-theming]) cr-searchbox-input::part(searchbox-input)::selection {
@@ -196,7 +216,7 @@ cr-searchbox-input::part(searchbox-input) {
 }
 
 :host(:not([use-webkit-search-icons_])) #voiceSearchButton {
-  background-image: url(//resources/cr_components/searchbox/icons/mic.svg);
+  background-image: url(//resources/cr_components/searchbox/icons/mic_old.svg);
 }
 
 :host(:not([use-webkit-search-icons_])) #lensSearchButton {
@@ -204,7 +224,7 @@ cr-searchbox-input::part(searchbox-input) {
 }
 
 :host([use-webkit-search-icons_]) #voiceSearchButton {
-  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/mic.svg);
+  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/mic_old.svg);
 }
 
 :host([use-webkit-search-icons_]) #lensSearchButton {
@@ -238,7 +258,7 @@ cr-searchbox-input::part(searchbox-input) {
 }
 
 :host([ntp-realbox-next-enabled]) {
-  --cr-searchbox-border-radius: 30px;
+  --cr-searchbox-border-radius: 28px;
   --cr-searchbox-dropdown-padding-bottom: 10px;
   --cr-searchbox-dropdown-padding-top: 10px;
   --cr-searchbox-height: 56px;
@@ -256,20 +276,11 @@ cr-searchbox-input::part(searchbox-input) {
 }
 
 :host-context([energy-effect-enabled_]):host([ntp-realbox-next-enabled]) {
-  --cr-searchbox-border-radius: 28px;
   --cr-searchbox-border: 1px solid #DADCE0;
-}
-
-:host([is-dark]):host-context([energy-effect-enabled_]):host([ntp-realbox-next-enabled]) {
-  --cr-searchbox-border: 1px solid #4E5059;
 }
 
 :host-context([energy-effect-enabled_][energy-effect-variant_='pre-energy-effect-with-border']):host([ntp-realbox-next-enabled]) {
   --cr-searchbox-border: 1px solid #CCCFD9;
-}
-
-:host([is-dark]):host-context([energy-effect-enabled_][energy-effect-variant_='pre-energy-effect-with-border']):host([ntp-realbox-next-enabled]) {
-  --cr-searchbox-border: 1px solid #4D5263;
 }
 
 cr-searchbox-dropdown::part(dropdown-content) {
@@ -345,17 +356,6 @@ cr-searchbox-dropdown::part(dropdown-content) {
   top: 10px;
 }
 
-:host([ntp-realbox-next-enabled][compose-button-enabled]
-    [searchbox-lens-search-enabled_]) .searchbox-icon-button-container.lens {
-  inset-inline-end: calc(var(--cr-searchbox-icon-spacing) + var(--cr-compose-button-width));
-}
-
-:host([ntp-realbox-next-enabled][compose-button-enabled]
-    [searchbox-lens-search-enabled_]) .searchbox-icon-button-container.voice {
-  inset-inline-end: calc(var(--cr-searchbox-voice-lens-size)
-      + var(--cr-searchbox-icon-spacing) + var(--cr-compose-button-width));
-}
-
 :host([ntp-realbox-next-enabled][is-dragging-file]) {
   --cr-searchbox-compose-button-z-index: 99;
 }
@@ -375,4 +375,12 @@ cr-searchbox-dropdown::part(dropdown-content) {
     .contextualEntrypointContainerCompact {
   box-shadow: none;
   width: auto;
+}
+
+:host-context([webui-rounded-icons]):host(:not([use-webkit-search-icons_])) #voiceSearchButton {
+  background-image: url(//resources/cr_components/searchbox/icons/mic.svg);
+}
+
+:host-context([webui-rounded-icons]):host([use-webkit-search-icons_]) #voiceSearchButton {
+  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/mic.svg);
 }

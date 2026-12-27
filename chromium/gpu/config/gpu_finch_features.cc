@@ -77,6 +77,11 @@ void InitSkiaGraphiteFeatureParams(const base::Feature* feature) {
           feature, "max_pending_recordings",
           g_skia_graphite_feature_params.max_pending_recordings)
           .Get();
+  g_skia_graphite_feature_params.max_time_between_submits =
+      base::FeatureParam<base::TimeDelta>(
+          feature, "max_time_between_submits",
+          g_skia_graphite_feature_params.max_time_between_submits)
+          .Get();
   g_skia_graphite_feature_params.enable_deferred_submit =
       base::FeatureParam<bool>(
           feature, "enable_deferred_submit",
@@ -108,6 +113,11 @@ void InitSkiaGraphiteFeatureParams(const base::Feature* feature) {
           feature, "flush_d3d11_tile_raster_commands_to_driver",
           g_skia_graphite_feature_params
               .flush_d3d11_tile_raster_commands_to_driver)
+          .Get();
+  g_skia_graphite_feature_params.triple_buffered_dcomp_root_surface =
+      base::FeatureParam<bool>(
+          feature, "triple_buffered_dcomp_root_surface",
+          g_skia_graphite_feature_params.triple_buffered_dcomp_root_surface)
           .Get();
 #endif
 
@@ -141,7 +151,7 @@ BASE_FEATURE(kAndroidSurfaceControl, base::FEATURE_ENABLED_BY_DEFAULT);
 // Hardware Overlays for WebView.
 BASE_FEATURE(kWebViewSurfaceControl, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kWebViewSurfaceControlForTV, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kWebViewSurfaceControlForTV, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // This is used as default state because it's different for webview and chrome.
 // WebView hardcodes this as enabled in AwMainDelegate.
@@ -172,7 +182,7 @@ const base::FeatureParam<std::string>
     kRelaxLimitAImageReaderMaxSizeToOneManufacturerBlocklist{
         &kRelaxLimitAImageReaderMaxSizeToOne,
         "RelaxLimitAImageReaderMaxSizeToOneManufacturerBlocklist",
-        "*Broadcom*"};
+        "*Broadcom*|*Google*"};
 const base::FeatureParam<std::string>
     kRelaxLimitAImageReaderMaxSizeToOneDeviceBlocklist{
         &kRelaxLimitAImageReaderMaxSizeToOne,
@@ -311,10 +321,6 @@ const base::FeatureParam<std::string> kWebGPUEnabledToggles{
 // Note that the comma should be URL-encoded.
 const base::FeatureParam<std::string> kWebGPUUnsafeFeatures{
     &kWebGPUService, "UnsafeFeatures", ""};
-// Whether to enable Dawn's spontaneous wire mode on the server side for faster
-// async resolution and timed wait any on the client side.
-const base::FeatureParam<bool> kWebGPUSpontaneousWireServer{
-    &kWebGPUService, "DawnSpontaneousWireServer", true};
 // List of WGSL feature names, delimited by ,
 // The FeatureParam may be overridden via Finch config, or via the command line
 // For example:
@@ -331,7 +337,7 @@ BASE_FEATURE(kWebGPUUseSpirv14, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebGPUDecomposeUniformBuffers, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kWebGPUUseHLSL2021, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kWebGPUUseHLSL2021, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebGPUUseSpirvReconvergenceMode,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -398,6 +404,17 @@ BASE_FEATURE(kUseDynamicBackingAllocations, base::FEATURE_DISABLED_BY_DEFAULT);
 // scoped_refptr to SharedImageInterface, instead of the raw_ptr as used in
 // SharedImageInterfaceHolder.
 BASE_FEATURE(kUseStrongRefToSharedImageInterface,
+#if BUILDFLAG(IS_CHROMEOS)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
+
+// When enabled, this feature lets ClientSharedImage handle all SyncToken
+// management (i.e. generation, waiting and storing) internally. All SyncTokens
+// that clients obtain from ClientSharedImage will be empty in this situation.
+BASE_FEATURE(kUseAutomaticSyncTokenManagement,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enable atlasing of small paths on Skia Graphite. Only meaningful if
@@ -434,6 +451,10 @@ bool SkiaGraphiteUsesPersistentCache() {
   return base::FeatureList::IsEnabled(kSkiaGraphiteUsePersistentCache);
 }
 
+// Enables switching Graphite from the sort-based draw ordering to the
+// layer-based system.
+BASE_FEATURE(kSkiaGraphiteDrawListLayer, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kConditionallySkipGpuChannelFlush,
 // To enable on ChromeOS, test failures must be investigated
 // (crrev.com/c/5435673).
@@ -455,10 +476,6 @@ void InitSkiaGraphiteDefaultParamsForTesting() {
 
 const base::FeatureParam<int> kSkiaGraphiteMinPathSizeForMsaa{
     &kSkiaGraphiteSmallPathAtlas, "min_path_size_for_msaa", 0};
-
-#if BUILDFLAG(IS_WIN)
-BASE_FEATURE(kSkiaGraphiteDawnUseD3D12, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif
 
 // Whether to use the GpuPersistentCache for caching GPU process shader blobs.
 // Usage for Graphite is controlled independently with
@@ -489,13 +506,6 @@ BASE_FEATURE(kPruneOldTransferCacheEntries, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDeferredOverlaysRelease,
              "DeferredOverlayRelease",
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Use d3d11 UpdateSubresource() (instead of a staging texture) to upload pixels
-// to textures.
-#if BUILDFLAG(IS_WIN)
-BASE_FEATURE(kD3DBackingUploadWithUpdateSubresource,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-#endif
 
 // This feature allows enabling specific entries in
 // software_rendering_list.json, via experimentation. The entries must have
@@ -571,16 +581,9 @@ bool NeedThreadSafeAndroidMedia() {
 }
 
 namespace {
-bool IsSkiaGraphiteSupportedByDevice(const base::CommandLine* command_line) {
+bool IsSkiaGraphiteSupportedByDevice() {
 #if BUILDFLAG(IS_APPLE)
-  // Graphite only works well with ANGLE Metal on Mac or iOS.
-  // TODO(https://crbug.com/40063538): Remove this after ANGLE Metal launches
-  // fully.
-  const bool is_angle_metal_selected =
-      base::FeatureList::IsEnabled(features::kDefaultANGLEMetal) ||
-      command_line->GetSwitchValueASCII(switches::kUseANGLE) ==
-          gl::kANGLEImplementationMetalName;
-  return UsePassthroughCommandDecoder() && is_angle_metal_selected;
+  return UsePassthroughCommandDecoder();
 #elif BUILDFLAG(IS_ANDROID)
   // Desktop Android isn't ready to pick up the fieldtrial_testing_config.json
   // change that enables graphite. However, it's the same platform as regular
@@ -593,8 +596,8 @@ bool IsSkiaGraphiteSupportedByDevice(const base::CommandLine* command_line) {
   // device would already be using Ganesh/Vulkan.
   return IsUsingVulkan();
 #elif BUILDFLAG(IS_CHROMEOS)
-  // Graphite on ChromeOS uses the Dawn Vulkan backend. Only enable Graphite if
-  // device would already be using Ganesh/Vulkan.
+  // Graphite on ChromeOS uses the Dawn Vulkan backend. Only enable Graphite
+  // if device would already be using Ganesh/Vulkan.
   return IsUsingVulkan();
 #elif BUILDFLAG(IS_WIN) && defined(ARCH_CPU_ARM64)
   // Graphite on Windows ARM requires further research.
@@ -603,9 +606,9 @@ bool IsSkiaGraphiteSupportedByDevice(const base::CommandLine* command_line) {
   return true;
 #else
   // Disallow Graphite from being enabled via the base::Feature on
-  // not-yet-supported platforms to avoid users experiencing undefined behavior,
-  // including behavior that might prevent them from being able to return to
-  // chrome://flags to disable the feature.
+  // not-yet-supported platforms to avoid users experiencing undefined
+  // behavior, including behavior that might prevent them from being able to
+  // return to chrome://flags to disable the feature.
   if (base::FeatureList::IsEnabled(features::kSkiaGraphite)) {
     LOG(ERROR) << "Enabling Graphite on a not-yet-supported platform is "
                   "disallowed for safety";
@@ -629,7 +632,7 @@ bool IsSkiaGraphiteEnabled(const base::CommandLine* command_line) {
     return true;
   }
 
-  if (!IsSkiaGraphiteSupportedByDevice(command_line)) {
+  if (!IsSkiaGraphiteSupportedByDevice()) {
     // Return early before checking "SkiaGraphite" feature so that devices
     // which don't support graphite are not included in the finch study.
     return false;
@@ -702,13 +705,6 @@ bool ShouldEnableDrDc() {
   }
   if (IsDeviceBlocked(base::android::android_info::android_build_fp(),
                       kDrDcBlockListByAndroidBuildFP.Get())) {
-    return false;
-  }
-
-  // Chrome on Android desktop aims to be Vulkan-only, which can result
-  // in crashes when enabled together with DrDc. Re-enable DrDc after
-  // crbug.com/380295059 is fixed if it is shown beneficial on desktop.
-  if (base::android::device_info::is_desktop()) {
     return false;
   }
 #endif
@@ -850,7 +846,7 @@ bool IncreaseBufferCountForHighFrameRate() {
   // of buffers. So these checks, espeically the RAM one, is to limit the impact
   // of more buffers to devices that can handle them.
   // 8GB of ram with large margin for error.
-  constexpr base::ByteSize RAM_8GB_CUTOFF = base::MiBU(7200);
+  constexpr base::ByteSize RAM_8GB_CUTOFF = base::MiB(7200);
   static bool increase =
       base::android::android_info::sdk_int() >=
           base::android::android_info::SDK_VERSION_R &&
@@ -876,10 +872,6 @@ bool IsSyncPointGraphValidationEnabled() {
 
 BASE_FEATURE(kANGLEPerContextBlobCache, base::FEATURE_DISABLED_BY_DEFAULT);
 
-#if BUILDFLAG(IS_APPLE)
-BASE_FEATURE(kIOSurfaceMultiThreading, base::FEATURE_ENABLED_BY_DEFAULT);
-#endif
-
 // Support thread safety for graphite::context by sharing the same
 // graphite::context as well as its wrapper class GraphiteSharedContext between
 // GpuMain and CompositorGpuThread. Note: When this feature is disabled,
@@ -892,6 +884,9 @@ bool IsGraphiteContextThreadSafe() {
 }
 
 BASE_FEATURE(kWebGPUCompatibilityMode, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kWebGLDeleteBuffersInBackground,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebGPUAndroidOpenGLES, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -914,5 +909,8 @@ BASE_FEATURE(kSendGPUChannelEarly, base::FEATURE_DISABLED_BY_DEFAULT);
 // renderers.
 const base::FeatureParam<bool> kSendGPUChannelEarlyTopChromeOnly{
     &kSendGPUChannelEarly, "for_topchrome_webui_only", false};
+
+// Enables Ganesh/Vulkan MSAA support on Imagination (PowerVR) GPUs.
+BASE_FEATURE(kVulkanImaginationMSAA, base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace features

@@ -8,10 +8,9 @@ const replacements: Record<string, string|undefined> = {
   '\t': '_tab_',
   '\x00': '_null_',
   '\x07': '_bell_',
-  '"': '_dblquote_',
 };
 
-const nonPrintRegex = /\p{C}|"/gu;
+const nonPrintRegex = /[^\x20-\x7E]/ug;
 
 function replaceNonPrintable(str: string) {
   return str.replace(nonPrintRegex, match => {
@@ -20,22 +19,31 @@ function replaceNonPrintable(str: string) {
 }
 
 export function escapeTestIdBlock(block: string): string {
-  return replaceNonPrintable(block.toLowerCase().replace(/\s+/g, '_').replace(/:/g, '_'));
+  return replaceNonPrintable(block.toLowerCase()).replace(/"/g, '_dblquote_').replace(/\s+/g, '_').replace(/:/g, '_');
 }
 
 /**
  * Build test ID is like the test ID used on the CLI but the path part of it is
  * an absolute path to the build dir.
  */
-export function computeBuildTestId(file: string, titlePath: string[]) {
+export function computeBuildTestId(file: string, titlePath: string[]): string {
   const blocks = titlePath.map(escapeTestIdBlock);
   const caseName = blocks.join(':');
   const exactTestId = `${file}:${caseName}`;
   return exactTestId;
 }
 
-export function generateExactTestId(genDir: string, file: string, titlePath: string[]):
-    {exactTestId: string, coarseName: string, fineName: string, caseName: string} {
+export function generateExactTestId(
+    genDir: string,
+    file: string,
+    titlePath: string[],
+    sourceDir?: string,
+    ): {
+  exactTestId: string,
+  coarseName: string,
+  fineName: string,
+  caseName: string,
+} {
   const blocks = titlePath.map(escapeTestIdBlock);
   const caseName = blocks.join(':');
 
@@ -43,21 +51,42 @@ export function generateExactTestId(genDir: string, file: string, titlePath: str
   const normalizedFile = file.replace(/\\/g, '/');
 
   let relativeSourceFileName = normalizedFile;
+  let isCompiledFromGenDir = false;
   if (normalizedFile.startsWith(normalizedGenDir)) {
     relativeSourceFileName = normalizedFile.substring(normalizedGenDir.length);
     if (relativeSourceFileName.startsWith('/')) {
       relativeSourceFileName = relativeSourceFileName.substring(1);
     }
+    isCompiledFromGenDir = true;
+  } else if (sourceDir) {
+    const normalizedSourceDir = sourceDir.replace(/\\/g, '/');
+    if (normalizedFile.startsWith(normalizedSourceDir)) {
+      relativeSourceFileName = normalizedFile.substring(normalizedSourceDir.length);
+      if (relativeSourceFileName.startsWith('/')) {
+        relativeSourceFileName = relativeSourceFileName.substring(1);
+      }
+    }
   }
 
-  relativeSourceFileName = relativeSourceFileName.replace(/\.js$/, '.ts');
+  if (isCompiledFromGenDir || !sourceDir) {
+    relativeSourceFileName = relativeSourceFileName.replace(/\.js$/, '.ts');
+  }
 
   const parsedPath = relativeSourceFileName.split('/');
   const fineName = parsedPath.pop() || '';
   const coarseName = parsedPath.length > 0 ? `${parsedPath.join('/')}/` : '';
   const exactTestId = `${relativeSourceFileName}:${caseName}`;
   if (exactTestId.length >= 512) {
-    throw new Error('Test ID is too long');
+    throw new Error(`Test ID is too long (${exactTestId.length}): ${exactTestId}`);
   }
   return {exactTestId, coarseName, fineName, caseName};
+}
+
+export function formatFailedTestsSummary(failedTestIds: Iterable<string>): string {
+  const ids = Array.from(failedTestIds);
+  if (ids.length === 0) {
+    return '';
+  }
+  return `\nFailed tests (${ids.length}):\n${ids.map(id => `  ${id}`).join('\n')}\n\nTo rerun:\n  npm run test -- ${
+      ids.join(' ')}\n\n`;
 }

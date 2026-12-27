@@ -14,8 +14,8 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "build/chromeos_buildflags.h"
-//#include "chrome/browser/glic/host/glic_drag_and_drop_util.h"
-//#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/host/glic_drag_and_drop_util.h"
+#include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/enterprise/buildflags/buildflags.h"
@@ -259,8 +259,11 @@ void HandleOnPerformingDrop(
     // won't see the content anyway.
     if (glic::IsGlicWebDrag(drop_data)) {
       glic::StartDragAndDropInvoke(web_contents, drop_data);
-      drop_data.document_is_handling_drag = true;
-      std::move(callback).Run(std::move(drop_data));
+      // Do not forward the DOM drop to the guest renderer (`std::nullopt`
+      // triggers `DragTargetDragLeave` to dismiss the guest drop-target
+      // overlay). The dropped content is delivered asynchronously via Glic
+      // Invoke only after DLP policy checks succeed.
+      std::move(callback).Run(std::nullopt);
       return;
     }
   } else {

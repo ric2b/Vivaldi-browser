@@ -16,6 +16,11 @@
   --chip-slide-duration: 1000ms;
   --chip-fade-duration: 850ms;
   --chip-animation-curve: cubic-bezier(0.38, 0.72, 0.00, 1.00);
+  min-height: 236px;
+}
+
+:host([small-chips-enabled]) {
+  min-height: 176px;
 }
 
 @keyframes chips-slide {
@@ -50,14 +55,26 @@
 }
 
 .icon-type-sub-arrow-right {
-  -webkit-mask-image: url(chrome://new-tab-page/icons/suggestion.svg);
+  -webkit-mask-image: url(chrome://new-tab-page/icons/suggestion_old.svg);
 }
 
 .icon-type-globe-with-search-loop {
-  -webkit-mask-image: url(chrome://new-tab-page/icons/deep_search.svg);
+  -webkit-mask-image: url(chrome://new-tab-page/icons/deep_search_old.svg);
 }
 
 .icon-type-draft-spark {
+  -webkit-mask-image: url(chrome://new-tab-page/icons/canvas_old.svg);
+}
+
+:host-context([webui-rounded-icons]) .icon-type-sub-arrow-right {
+  -webkit-mask-image: url(chrome://new-tab-page/icons/suggestion.svg);
+}
+
+:host-context([webui-rounded-icons]) .icon-type-globe-with-search-loop {
+  -webkit-mask-image: url(chrome://new-tab-page/icons/deep_search.svg);
+}
+
+:host-context([webui-rounded-icons]) .icon-type-draft-spark {
   -webkit-mask-image: url(chrome://new-tab-page/icons/canvas.svg);
 }
 
@@ -83,6 +100,22 @@
 
 .icon-type-ink-pen {
   -webkit-mask-image: url(chrome://new-tab-page/icons/ink_pen.svg);
+}
+
+.icon-type-bolt {
+  -webkit-mask-image: url(chrome://new-tab-page/icons/bolt.svg);
+}
+
+.icon-type-photo-spark {
+  -webkit-mask-image: url(chrome://new-tab-page/icons/photo_spark.svg);
+}
+
+.icon-type-tab {
+  -webkit-mask-image: url(chrome://new-tab-page/icons/tab.svg);
+}
+
+.icon-type-image-create {
+  -webkit-mask-image: url(chrome://new-tab-page/icons/image_create.svg);
 }
 
 .action-chip {
@@ -112,12 +145,13 @@
 }
 
 :host([small-chips-enabled]) .action-chip {
+  border-radius: 20px;
   box-sizing: border-box;
   gap: 6px;
   height: 40px;
   max-height: 40px;
   min-height: 40px;
-  padding: 8px 16px 8px 12px;
+  padding: 8px 16px;
   width: fit-content;
   max-width: 208px;
 }
@@ -222,7 +256,6 @@
   margin-bottom: auto;
   margin-top: auto;
   min-width: 0;
-  padding-top: 2px;
   width: 100%;
 }
 
@@ -282,11 +315,15 @@
 .chip-remove-button {
   --cr-icon-button-icon-size: 16px;
   --cr-icon-button-size: 24px;
-  --cr-icon-image: url('chrome://resources/images/icon_clear.svg');
+  --cr-icon-image: url('chrome://resources/images/icon_clear_old.svg');
   align-self: center;
   display: none;
   position: absolute;
   right: 16px;
+}
+
+:host-context([webui-rounded-icons]) .chip-remove-button {
+  --cr-icon-image: url('chrome://resources/images/icon_clear.svg');
 }
 
 
@@ -295,10 +332,12 @@
  *   - >=900px (1 row):  56px + 40px = 96px.
  *   - >=672px (2 rows): (56px * 2) + 14px + 40px = 166px.
  *   - >=560px (3 rows): (56px * 3) + (14px * 2) + 40px = 236px.
+ *   - <560px (3 rows, same 449px cap): (56px * 3) + (14px * 2) + 40px = 236px.
  * - Small chips: height 40px, row-gap 8px, margin-bottom 40px.
  *   - >=900px (1 row):  40px + 40px = 80px.
  *   - >=672px (2 rows): (40px * 2) + 8px + 40px = 128px.
  *   - >=560px (3 rows): (40px * 3) + (8px * 2) + 40px = 176px.
+ *   - <560px (3 rows): (40px * 3) + (8px * 2) + 40px = 176px.
  */
 @media (min-width: 560px) {
   :host {

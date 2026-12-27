@@ -90,7 +90,7 @@ const D3D12DeviceInfo& PhysicalDevice::GetDeviceInfo() const {
 }
 
 Backend* PhysicalDevice::GetBackend() const {
-    return static_cast<Backend*>(Base::GetBackend());
+    return static_cast<Backend*>(Base::GetBackendBase());
 }
 
 ComPtr<ID3D12Device> PhysicalDevice::GetDevice() const {
@@ -105,7 +105,7 @@ MaybeError PhysicalDevice::InitializeImpl() {
     DAWN_TRY_ASSIGN(mD3d12Device, GetBackend()->CreateD3DDevice(GetHardwareAdapter()));
 
     // Check if we should block the use of D3D12 on the current device.
-    DAWN_TRY(ValidateUseOfD3D12());
+    DAWN_TRY(CheckD3D12Blocklist());
 
     DAWN_TRY(InitializeDebugLayerFilters());
 
@@ -212,8 +212,16 @@ void PhysicalDevice::InitializeSupportedFeaturesImpl() {
         D3D12_FEATURE_DATA_LINEAR_ALGEBRA_SUPPORT linearAlgebraSupport = {};
         hr = mD3d12Device->CheckFeatureSupport(D3D12_FEATURE_LINEAR_ALGEBRA_SUPPORT,
                                                &linearAlgebraSupport, sizeof(linearAlgebraSupport));
-        if (SUCCEEDED(hr) &&
-            linearAlgebraSupport.LinearAlgebraTier >= D3D12_LINEAR_ALGEBRA_TIER_1_0) {
+        // Some preview drivers do not report D3D12_LINEAR_ALGEBRA_TIER_1_0, but do return valid
+        // operation-specific wave-matrix configurations. Use those configurations as a fallback
+        // capability signal while the D3D12 linear-algebra API is still experimental.
+        // TODO(crbug.com/549226780): Remove the fallback once the D3D12 linear-algebra API is no
+        // longer experimental.
+        const bool supportsLinearAlgebra =
+            (SUCCEEDED(hr) &&
+             linearAlgebraSupport.LinearAlgebraTier >= D3D12_LINEAR_ALGEBRA_TIER_1_0) ||
+            !mDeviceInfo.linAlgWaveMatrixMultiplySupports.empty();
+        if (mDeviceInfo.supportsWaveOps && supportsLinearAlgebra) {
             EnableFeature(Feature::ChromiumExperimentalSubgroupMatrix);
         }
     }
@@ -241,12 +249,19 @@ void PhysicalDevice::InitializeSupportedFeaturesImpl() {
         EnableFeature(Feature::BufferMapExtendedUsages);
     }
 
-    // Temporarily only enable SharedBufferMemoryFromWindowsHandle on cache
-    // coherent UMA.
+    if (GetDeviceInfo().isUMA) {
+        EnableFeature(Feature::BufferMapWriteExtendedUsages);
+    }
+
+    // Temporarily only enable SharedBufferMemoryFromWindowsHandle on UMA.
     // TODO(386255678): enable SharedBufferMemoryFromWindowsHandle on other
     // architectures.
-    if (GetDeviceInfo().supportsExistingHeap && SupportsBufferMapExtendedUsages()) {
+    if (GetDeviceInfo().supportsExistingHeap && GetDeviceInfo().isUMA) {
         EnableFeature(Feature::SharedBufferMemoryFromWindowsHandle);
+    }
+
+    if (GetDeviceInfo().supportsExistingHeap && GetDeviceInfo().isUMA) {
+        EnableFeature(Feature::SharedBufferMemoryHostPointer);
     }
 
     if (GetDeviceInfo().supportsTextureCompressionUnaligned) {
@@ -290,7 +305,7 @@ MaybeError PhysicalDevice::InitializeSupportedLimitsImpl(CombinedLimits* limits)
 
     if (featureLevels.MaxSupportedFeatureLevel == D3D_FEATURE_LEVEL_11_0 &&
         featureData.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_2) {
-        return DAWN_VALIDATION_ERROR(
+        return DAWN_INTERNAL_ERROR(
             "At least Resource Binding Tier 2 is required for D3D12 Feature Level 11.0 "
             "devices.");
     }
@@ -509,6 +524,20 @@ FeatureValidationResult PhysicalDevice::ValidateFeatureSupportedWithTogglesImpl(
                                     feature));
             }
             break;
+        // Subgroup matrix produces incorrect results on Intel drivers through 101.8992.
+        case wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix: {
+            const gpu_info::IntelWindowsDriverVersion kBuggyDriverVersion = {32, 0, 101, 8992};
+            if (gpu_info::IsIntel(GetVendorId()) &&
+                gpu_info::IntelWindowsDriverVersion(GetDriverVersion()) <= kBuggyDriverVersion &&
+                !toggles.IsEnabled(Toggle::D3D12ForceEnableSubgroupMatrixOnBuggyIntelDrivers)) {
+                return FeatureValidationResult(
+                    absl::StrFormat("Intel D3D12 drivers through version 101.8992 require "
+                                    "`d3d12_force_enable_subgroup_matrix_on_buggy_intel_drivers` "
+                                    "to enable %s.",
+                                    feature));
+            }
+            break;
+        }
         default:
             break;
     }
@@ -714,9 +743,12 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
     // disable this toggle.
     // Additionally, DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS was only added in the
     // Windows 10 2018 Spring Creator's Update. Force disable the toggle if we do not have
-    // at least WWDM 2.4.
+    // at least WWDM 2.4, except on WARP where the WDDM version is not encoded in the driver
+    // version.
+    // TODO(crbug.com/562563488): Use capability probing instead to avoid WDDM version checks.
     // https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html#flags-added-in-root-signature-version-11
-    if (!GetDeviceInfo().supportsRootSignatureVersion1_1 || GetDriverVersion()[0] < 24) {
+    if (!GetDeviceInfo().supportsRootSignatureVersion1_1 ||
+        (!gpu_info::IsMicrosoftWARP(mVendorId, mDeviceId) && GetDriverVersion()[0] < 24)) {
         deviceToggles->ForceSet(Toggle::D3D12UseRootSignatureVersion1_1, false);
     } else {
         deviceToggles->Default(Toggle::D3D12UseRootSignatureVersion1_1,
@@ -772,6 +804,15 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
         gpu_info::IsIntelXe2HPG(vendorId, deviceId) ||
         gpu_info::IsIntelXe3LPG(vendorId, deviceId)) {
         deviceToggles->Default(Toggle::D3D12DecomposeWorkgroupAccess, true);
+    }
+
+    // This workaround is needed on Intel Gen12 and Xe2 GPUs using DXC.
+    // See https://issues.chromium.org/issues/42251226 for more information.
+    if (deviceToggles->IsEnabled(Toggle::UseDXC) && (gpu_info::IsIntelGen12LP(vendorId, deviceId) ||
+                                                     gpu_info::IsIntelGen12HP(vendorId, deviceId) ||
+                                                     gpu_info::IsIntelXe2LPG(vendorId, deviceId) ||
+                                                     gpu_info::IsIntelXe2HPG(vendorId, deviceId))) {
+        deviceToggles->Default(Toggle::D3D12PolyfillF16CeilFloor, true);
     }
 
     // Currently this workaround is only needed on Intel Gen9, Gen9.5 and Gen11 GPUs.
@@ -861,8 +902,13 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
     // AMD GPUS.
     // See http://crbug.com/1237175, http://crbug.com/dawn/1628, and http://crbug.com/dawn/2032
     // for more information.
+    // Known to work fine on this AMD driver version
+    const gpu_info::DriverVersion kSubAllocWithRenderAttachmentKnownGoodAMDDriverVersion = {
+        32, 0, 13031, 8021};
     if ((gpu_info::IsIntelGen9(vendorId, deviceId) && !gpu_info::IsSkylake(deviceId)) ||
-        gpu_info::IsIntelGen11(vendorId, deviceId) || gpu_info::IsAMD(vendorId)) {
+        gpu_info::IsIntelGen11(vendorId, deviceId) ||
+        (gpu_info::IsAMD(vendorId) &&
+         GetDriverVersion() < kSubAllocWithRenderAttachmentKnownGoodAMDDriverVersion)) {
         deviceToggles->Default(
             Toggle::DisableSubAllocationFor2DTextureWithCopyDstOrRenderAttachment, true);
         // Now we don't need to force clearing depth stencil textures with CopyDst as all the depth
@@ -951,14 +997,14 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
                            platform->IsFeatureEnabled(platform::Features::kWebGPUUseHLSL2021));
 }
 
-MaybeError PhysicalDevice::ValidateUseOfD3D12() const {
+MaybeError PhysicalDevice::CheckD3D12Blocklist() const {
     uint32_t deviceId = GetDeviceId();
     uint32_t vendorId = GetVendorId();
 
     // D3D12 is no longer allowed on 4th Generation Intel Processor Graphics.
     // https://www.intel.com/content/www/us/en/support/articles/000057520/graphics.html
     if (gpu_info::IsIntelGen7(vendorId, deviceId)) {
-        return DAWN_VALIDATION_ERROR("D3D12 backend is not allowed on Intel gen-7 GPUs.");
+        return DAWN_INTERNAL_ERROR("D3D12 backend is not allowed on Intel gen-7 GPUs.");
     }
 
     return {};
@@ -1023,6 +1069,8 @@ void PhysicalDevice::PopulateBackendProperties(UnpackedPtr<AdapterInfo>& info,
     if (auto* d3dProperties = info.Get<AdapterPropertiesD3D>()) {
         // Report highest supported shader model version, instead of actual applied version.
         d3dProperties->shaderModel = GetDeviceInfo().highestSupportedShaderModel;
+        d3dProperties->adapterLUIDLowPart = GetAdapterLUID().LowPart;
+        d3dProperties->adapterLUIDHighPart = static_cast<uint32_t>(GetAdapterLUID().HighPart);
     }
     if (auto* subgroupMatrixConfigs = info.Get<AdapterPropertiesSubgroupMatrixConfigs>()) {
         std::vector<SubgroupMatrixConfig> supportedConfigs =
@@ -1120,8 +1168,11 @@ std::vector<SubgroupMatrixConfig> PhysicalDevice::EnumerateSubgroupMatrixConfigs
             config.M = shape.M;
             config.N = shape.N;
             config.K = shape.K;
+            // TODO(564583985): Use the value returned by the query for min/max subgroup size.
             config.componentType = ToWgpuType(dataTypeAB);
             config.resultComponentType = ToWgpuType(dataTypeAcc);
+            config.minSubgroupSize = GetSubgroupMinSize();
+            config.maxSubgroupSize = GetSubgroupMaxSize();
             subgroupMatrixConfigs.push_back(config);
         }
     }

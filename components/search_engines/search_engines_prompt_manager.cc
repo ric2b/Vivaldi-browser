@@ -16,9 +16,8 @@
 #include "components/search_engines/template_url_service.h"
 #include "url/gurl.h"
 
-#include "components/ad_blocker/public/core/adblock_known_sources_handler.h"
+#include "components/ad_blocker/public/core/adblock_rule_manager.h"
 #include "components/ad_blocker/public/core/adblock_rule_service_core.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
 #include "components/prefs/pref_service.h"
 #include "components/search_engines/parsed_search_engines_prompt.h"
 #include "components/search_engines/search_engines_manager.h"
@@ -80,9 +79,7 @@ bool SearchEnginesPromptManager::ShouldPrompt(
   }
 
   // * 'Allow Ads from our partners' adblocking source is disabled
-  if (!rule_service->GetKnownSourcesHandler()->IsPresetEnabled(
-          (base::Uuid::ParseLowercase(
-              adblock_filter::KnownRuleSourcesHandler::kPartnersListUuid)))) {
+  if (!rule_service->GetRuleManager()->HasPartnerListEnabled()) {
     return false;
   }
 

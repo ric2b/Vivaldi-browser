@@ -99,6 +99,19 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="prepareGetCredential request failed."/>
 </enum>
 
+<!-- LINT.IfChange(DeviceAuthorizationFetchResult) -->
+
+<enum name="DeviceAuthorizationFetchResult">
+  <int value="0" label="Success: Keys Fetched"/>
+  <int value="1" label="Success: ReAuth Challenge"/>
+  <int value="2" label="Error: Network / Transport / OAuth Failure"/>
+  <int value="3" label="Error: HTTP Non-200 Status"/>
+  <int value="4" label="Error: Proto Parse Failure"/>
+  <int value="5" label="Error: Fetch Already In Progress"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/webauthn/core/browser/device_authorization/device_authorization_metrics.h:DeviceAuthorizationFetchResultForUMA) -->
+
 <!-- LINT.IfChange(EnclaveManagerActionOutcome) -->
 
 <enum name="EnclaveManagerActionOutcome">
@@ -173,6 +186,12 @@ chromium-metrics-reviews@google.com.
       label="Can not parse a vault and security domain member keys from a
              CBOR map"/>
   <int value="44" label="Account mismatch in DoNextAction"/>
+  <int value="45"
+      label="Failed to parse wrapped PIN or PIN invariants check failed in
+             AddDeviceToAccount"/>
+  <int value="46"
+      label="Failed to parse wrapped PIN or PIN invariants check failed in
+             ConsiderSecurityDomainState"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/webauthn/enclave_manager.h:EnclaveManagerActionOutcome) -->
@@ -252,6 +271,14 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="User ID too long"/>
   <int value="4" label="Private key missing"/>
   <int value="5" label="RP ID missing"/>
+  <int value="6" label="Private key invalid"/>
+  <int value="7" label="Private key unsupported algorithm"/>
+  <int value="8" label="Encryption failed"/>
+  <int value="9" label="HMAC secret invalid size"/>
+  <int value="10" label="HMAC secret unsupported algorithm"/>
+  <int value="11" label="Large blob required fields missing"/>
+  <int value="12" label="Large blob compressed size too big"/>
+  <int value="13" label="Large blob uncompressed size too big"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/webauthn/core/browser/import/imported_passkey_checker.h:ImportedPasskeyStatus) -->
@@ -277,6 +304,7 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Matching password was not recently used"/>
   <int value="7" label="GPM Enclave error"/>
   <int value="8" label="Security domain state is stale"/>
+  <int value="9" label="Off the record or guest profile"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/webauthn/passkey_upgrade_request_controller.h:PasskeyUpgradeResult) -->
@@ -474,6 +502,7 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Cloud-assisted BLE"/>
   <int value="4" label="Internal"/>
   <int value="5" label="Android Accessory (Deprecated)"/>
+  <int value="6" label="Smart Card"/>
 </enum>
 
 <enum name="WebAuthenticationGetAssertionOutcome">
@@ -643,6 +672,47 @@ chromium-metrics-reviews@google.com.
   <int value="12" label="Successful get() from iCloud Keychain"/>
 </enum>
 
+<!-- LINT.IfChange(WebAuthenticationMacOSPlatformAuthenticatorActionV2) -->
+
+<enum name="WebAuthenticationMacOSPlatformAuthenticatorActionV2">
+  <int value="0"
+      label="Started create() for profile authenticator with iCloud Keychain
+             available"/>
+  <int value="1"
+      label="Started create() for profile authenticator with iCloud Keychain
+             unavailable"/>
+  <int value="2"
+      label="Started create() for iCloud Keychain with iCloud Keychain
+             available"/>
+  <int value="3"
+      label="Started create() for iCloud Keychain with iCloud Keychain
+             unavailable"/>
+  <int value="4"
+      label="Successful create() for profile authenticator with iCloud
+             Keychain available"/>
+  <int value="5"
+      label="Successful create() for profile authenticator with iCloud
+             Keychain unavailable"/>
+  <int value="6"
+      label="Successful create() for iCloud Keychain with iCloud Keychain
+             available"/>
+  <int value="7"
+      label="Successful create() for iCloud Keychain with iCloud Keychain
+             unavailable"/>
+  <int value="8"
+      label="Started get() where the profile authenticator recognised a
+             credential"/>
+  <int value="9"
+      label="Started get() where iCloud Keychain recognised a credential"/>
+  <int value="10"
+      label="Started get() where both the profile authenticator and iCloud
+             Keychain recognised a credential"/>
+  <int value="11" label="Successful get() from the profile authenticator"/>
+  <int value="12" label="Successful get() from iCloud Keychain"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/webauthn/authenticator_request_dialog_controller.cc:MacOsHistogramValues) -->
+
 <enum name="WebAuthenticationMakeCredentialOutcome">
   <int value="0" label="Success"/>
   <int value="1" label="Security Error"/>
@@ -712,12 +782,18 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc:WebAuthenticationResidentKeyRequirement) -->
 
+<!-- LINT.IfChange(WindowsForegroundedHelloDialog) -->
+
 <enum name="WindowsForegroundedHelloDialog">
   <int value="0" label="Succeeded"/>
   <int value="1" label="SetForegroundWindow failed"/>
   <int value="2" label="Window not found"/>
   <int value="3" label="Polling cancelled before finding window"/>
 </enum>
+
+<!-- LINT.ThenChange(//crypto/user_verifying_key_win.cc:ForegroundHelloDialogResult) -->
+
+<!-- LINT.IfChange(WindowsKeyCredentialCreateResult) -->
 
 <enum name="WindowsKeyCredentialCreateResult">
   <int value="0" label="Operation succeeded"/>
@@ -730,6 +806,8 @@ chromium-metrics-reviews@google.com.
   <int value="7" label="Invalid credential returned"/>
 </enum>
 
+<!-- LINT.ThenChange(//crypto/user_verifying_key_win.cc:KeyCredentialCreateResult) -->
+
 <enum name="WindowsKeyCredentialManagerSupportResults">
   <int value="0" label="KeyCredentialManager Available"/>
   <int value="1" label="KeyCredentialManager Not Available"/>
@@ -738,6 +816,8 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="PostAsyncHandlers Call Failed"/>
   <int value="5" label="Async Operation Failed"/>
 </enum>
+
+<!-- LINT.IfChange(WindowsKeyCredentialSignResult) -->
 
 <enum name="WindowsKeyCredentialSignResult">
   <int value="0" label="Operation succeeded"/>
@@ -749,6 +829,23 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Invalid result returned"/>
   <int value="7" label="Invalid signature buffer returned"/>
 </enum>
+
+<!-- LINT.ThenChange(//crypto/user_verifying_key_win.cc:KeyCredentialSignResult) -->
+
+<!-- LINT.IfChange(WindowsKeyCredentialStatus) -->
+
+<enum name="WindowsKeyCredentialStatus">
+  <int value="0" label="Success"/>
+  <int value="1" label="UnknownError"/>
+  <int value="2" label="NotFound"/>
+  <int value="3" label="UserCanceled"/>
+  <int value="4" label="UserPrefersPassword"/>
+  <int value="5" label="CredentialAlreadyExists"/>
+  <int value="6" label="SecurityDeviceLocked"/>
+  <int value="7" label="AlgorithmNotSupported"/>
+</enum>
+
+<!-- LINT.ThenChange(//crypto/user_verifying_key_win.cc:KeyCredentialStatusResult) -->
 
 </enums>
 

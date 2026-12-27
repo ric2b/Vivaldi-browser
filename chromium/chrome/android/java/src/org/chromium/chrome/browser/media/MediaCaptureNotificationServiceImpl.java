@@ -29,7 +29,6 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.notifications.NotificationUmaTracker;
 import org.chromium.chrome.browser.notifications.NotificationWrapperBuilderFactory;
 import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions;
@@ -129,13 +128,31 @@ public class MediaCaptureNotificationServiceImpl extends SplitCompatService.Impl
             if (ACTION_MEDIA_CAPTURE_UPDATE.equals(action)) {
                 updateNotification(notificationId, mediaTypes, url, isIncognito, startId);
             } else if (ACTION_SCREEN_CAPTURE_STOP.equals(action)) {
-                // Notify native to stop screen capture when the STOP button in notification
+                // Notify native to stop capture when the STOP button in notification
                 // is clicked.
                 final int tabId = getTabIdFromNotificationId(notificationId);
                 final Tab tab = TabWindowManagerSingleton.getInstance().getTabById(tabId);
                 if (tab != null) {
-                    MediaCaptureDevicesDispatcherAndroid.notifyDisplayMediaStopped(
-                            tab.getWebContents());
+                    // TODO(crbug.com/487666920): Revisit when support for multiple media capture
+                    // sessions is permitted.
+                    Set<@MediaType Integer> activeMediaTypes =
+                            mNotificationsType.get(notificationId);
+                    boolean isTabCapture =
+                            activeMediaTypes != null
+                                    && activeMediaTypes.contains(MediaType.TAB_CAPTURE);
+                    boolean isDisplayCapture =
+                            activeMediaTypes == null
+                                    || activeMediaTypes.contains(MediaType.SCREEN_CAPTURE)
+                                    || activeMediaTypes.contains(MediaType.WINDOW_CAPTURE);
+
+                    if (isTabCapture) {
+                        MediaCaptureDevicesDispatcherAndroid.notifyTabCapturingStopped(
+                                tab.getWebContents());
+                    }
+                    if (isDisplayCapture) {
+                        MediaCaptureDevicesDispatcherAndroid.notifyDisplayMediaStopped(
+                                tab.getWebContents());
+                    }
                 }
             }
         }
@@ -186,7 +203,7 @@ public class MediaCaptureNotificationServiceImpl extends SplitCompatService.Impl
         if (hasNewMediaTypesToUpdate) {
             createNotification(notificationId, mediaTypes, url, isIncognito);
         }
-        if (mNotificationsType.size() == 0) {
+        if (mNotificationsType.isEmpty()) {
             getService().stopSelf(startId);
         }
     }
@@ -249,7 +266,9 @@ public class MediaCaptureNotificationServiceImpl extends SplitCompatService.Impl
                         notificationEntry -> notificationEntry.first == notificationId);
                 if (!hasNewMediaTypesToUpdate) {
                     if (mNotifications.isEmpty()) {
-                        stopForegroundService();
+                        if (!TabSharingUiManager.getInstance().isSharing()) {
+                            stopForegroundService();
+                        }
                     } else if (isRemovingLatestNotification
                             || mForgroundServiceType != getRequiredForegroundServiceType()) {
                         // 1. For large screen device, we use the previous notification to
@@ -389,9 +408,7 @@ public class MediaCaptureNotificationServiceImpl extends SplitCompatService.Impl
         }
         if (allMediaTypes.contains(MediaType.TAB_CAPTURE)) {
             foregroundServiceType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
-            if (ChromeFeatureList.sAndroidNewMediaPicker.isEnabled()) {
-                foregroundServiceType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
-            }
+            foregroundServiceType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
         }
         if (allMediaTypes.contains(MediaType.SCREEN_CAPTURE)
                 || allMediaTypes.contains(MediaType.WINDOW_CAPTURE)) {

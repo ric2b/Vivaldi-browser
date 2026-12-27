@@ -8,10 +8,13 @@
 #include <optional>
 
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/types/expected.h"
 #include "components/one_time_tokens/core/browser/one_time_token.h"
 #include "components/one_time_tokens/core/browser/one_time_token_retrieval_error.h"
 #include "google_apis/gaia/google_service_auth_error.h"
+#include "net/http/http_status_code.h"
 
 namespace network {
 class SimpleURLLoader;
@@ -26,10 +29,7 @@ struct AccessTokenInfo;
 
 namespace one_time_tokens {
 
-// Header name and value for user-facing criticality.
-inline constexpr char kOneTimeTokenServiceCriticalityHeaderName[] =
-    "x-goog-ext-174067345-bin";
-inline constexpr char kOneTimeTokenServiceCriticalityHeaderValue[] = "CgIIAg==";
+class OneTimeTokenLogSink;
 
 // A holder object for all the necessary state to make a single request to the
 // Gmail OTP endpoint.
@@ -41,14 +41,17 @@ class EmailOneTimeTokenFetcher {
   EmailOneTimeTokenFetcher(
       scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
       signin::IdentityManager& identity_manager,
-      std::string encrypted_message_reference);
+      std::string encrypted_message_reference,
+      base::TimeTicks notification_received_timeticks,
+      base::Time email_received_timestamp,
+      OneTimeTokenLogSink* log_sink = nullptr);
   ~EmailOneTimeTokenFetcher();
 
   // Starts the request to the Gmail OTP endpoint.
   void Start(ServerResponseCallback callback);
 
  private:
-  // Finalizes the fetch by invoking the callback with the |result| and
+  // Finalizes the fetch by invoking the callback with the `result` and
   // notifying the backend that this fetcher can be destroyed.
   // IMPORTANT: This method must be called last, as the object will be deleted
   // during the callback execution.
@@ -73,8 +76,11 @@ class EmailOneTimeTokenFetcher {
 
 
   // Helper to extract the HTTP status code from the URL loader.
-  std::optional<int> GetHttpResponseCode() const;
+  std::optional<net::HttpStatusCode> GetHttpResponseCode() const;
 
+  // Helper to parse response body into OneTimeToken or error.
+  base::expected<OneTimeToken, OneTimeTokenRetrievalError>
+  ExtractOneTimeTokenValueFromResponse(const std::string& response_body) const;
 
   // Shared URL loader factory for the network request.
   scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory_;
@@ -95,6 +101,15 @@ class EmailOneTimeTokenFetcher {
 
   // Retain internal copy of encrypted_message_reference.
   std::string encrypted_message_reference_;
+
+  // The timestamp when the GCM push notification was received on-device.
+  base::TimeTicks notification_received_timeticks_;
+
+  // The timestamp when the email was received on the server.
+  base::Time email_received_timestamp_;
+
+  // Owned by `OneTimeTokenServiceImpl`.
+  raw_ptr<OneTimeTokenLogSink> log_sink_ = nullptr;
 
   // A final callback for when the request completes.
   ServerResponseCallback callback_;

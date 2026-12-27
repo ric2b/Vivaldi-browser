@@ -26,11 +26,11 @@ LayoutTableCell::LayoutTableCell(Element* element) : LayoutBlockFlow(element) {
 
 LayoutTableCell* LayoutTableCell::CreateAnonymousWithParent(
     const LayoutObject& parent) {
-  const ComputedStyle* new_style =
+  const ComputedStyle& new_style =
       parent.GetDocument().GetStyleResolver().CreateAnonymousStyleWithDisplay(
           parent.StyleRef(), EDisplay::kTableCell);
   auto* new_cell = MakeGarbageCollected<LayoutTableCell>(nullptr);
-  new_cell->SetDocumentForAnonymous(&parent.GetDocument());
+  new_cell->SetDocumentForAnonymous(parent.GetDocument());
   new_cell->SetStyle(new_style);
   return new_cell;
 }
@@ -91,16 +91,18 @@ LayoutTable* LayoutTableCell::Table() const {
 void LayoutTableCell::StyleDidChange(
     StyleDifference diff,
     const ComputedStyle* old_style,
+    const ComputedStyle& new_style,
     const StyleChangeContext& style_change_context) {
   NOT_DESTROYED();
   if (LayoutTable* table = Table()) {
-    if ((old_style && !old_style->BorderVisuallyEqual(StyleRef())) ||
-        (old_style && old_style->GetWritingDirection() !=
-                          StyleRef().GetWritingDirection())) {
+    if (old_style &&
+        (!old_style->BorderVisuallyEqual(new_style) ||
+         old_style->GetWritingDirection() != new_style.GetWritingDirection())) {
       table->GridBordersChanged();
     }
   }
-  LayoutBlockFlow::StyleDidChange(diff, old_style, style_change_context);
+  LayoutBlockFlow::StyleDidChange(diff, old_style, new_style,
+                                  style_change_context);
 }
 
 void LayoutTableCell::WillBeRemovedFromTree() {
@@ -127,7 +129,7 @@ LayoutBox* LayoutTableCell::CreateAnonymousBoxWithSameTypeAs(
   return CreateAnonymousWithParent(*parent);
 }
 
-LayoutBlock* LayoutTableCell::StickyContainer() const {
+LayoutBox* LayoutTableCell::StickyContainer() const {
   NOT_DESTROYED();
   return Table();
 }

@@ -15,6 +15,7 @@ import type * as Trace from '../../../models/trace/trace.js';
 import * as Workspace from '../../../models/workspace/workspace.js';
 import {renderElementIntoDOM} from '../../../testing/DOMHelpers.js';
 import {describeWithEnvironment} from '../../../testing/EnvironmentHelpers.js';
+import {createNetworkRequest} from '../../../testing/NetworkRequestHelpers.js';
 import * as Marked from '../../../third_party/marked/marked.js';
 import * as MarkdownView from '../../../ui/components/markdown_view/markdown_view.js';
 import {html} from '../../../ui/lit/lit.js';
@@ -25,7 +26,9 @@ const {urlString} = Platform.DevToolsPath;
 
 describeWithEnvironment('AIv2MarkdownRenderer', () => {
   it('should transform code token for multiline code blocks with `css` language written in the first line', () => {
-    const renderer = new AiAssistance.AIv2MarkdownRenderer();
+    const renderer = new AiAssistance.AIv2MarkdownRenderer({
+      getOriginLock: () => ({status: 'UNINITIALIZED'}),
+    });
     const templateForTokenStub =
         sinon.stub(MarkdownView.MarkdownView.MarkdownInsightRenderer.prototype, 'templateForToken');
     const codeBlock = `\`\`\`
@@ -47,12 +50,15 @@ color: red;
   });
 
   describe('links', () => {
-    const renderToElem = (string: string, options?: AiAssistance.AIv2MarkdownRendererOptions): Element => {
+    const renderToElem = (string: string, options?: Partial<AiAssistance.AIv2MarkdownRendererOptions>): Element => {
       const component = new MarkdownView.MarkdownView.MarkdownView();
       renderElementIntoDOM(component, {allowMultipleChildren: true});
       component.data = {
         tokens: Marked.Marked.lexer(string),
-        renderer: new AiAssistance.AIv2MarkdownRenderer(options),
+        renderer: new AiAssistance.AIv2MarkdownRenderer({
+          getOriginLock: () => ({status: 'UNINITIALIZED'}),
+          ...options,
+        }),
       };
       for (const el of component.shadowRoot?.children ?? []) {
         if (el.nodeType === Node.ELEMENT_NODE && el.tagName !== 'STYLE') {
@@ -64,16 +70,16 @@ color: red;
     };
 
     describe('DevTools resources', () => {
+      beforeEach(() => {
+        AiAssistanceModel.ListSources.ListSourcesTool.reset();
+      });
+
       it('works for requests', () => {
-        const request = SDK.NetworkRequest.NetworkRequest.create(
-            'requestId' as Protocol.Network.RequestId,
-            urlString`https://example.com/`,
-            urlString`https://example.com/`,
-            null,
-            null,
-            null,
-        );
-        request.statusCode = 200;
+        const request = createNetworkRequest({
+          url: 'https://example.com/',
+          requestId: 'requestId',
+          statusCode: 200,
+        });
 
         const networkLog = Logs.NetworkLog.NetworkLog.instance();
         sinon.stub(networkLog, 'requests').returns([request]);
@@ -97,31 +103,71 @@ color: red;
         const file = new Workspace.UISourceCode.UISourceCode(project, urlString`https://example.com/script.js`,
                                                              Common.ResourceType.resourceTypes.Script);
         sinon.stub(workspace, 'projects').returns([project]);
-        AiAssistanceModel.ContextSelectionAgent.ContextSelectionAgent.uiSourceCodeId.set(file, 1);
+        AiAssistanceModel.ListSources.ListSourcesTool.uiSourceCodeId.set(file, 1);
 
-        const el = renderToElem('[text](#file-1)');
+        const origin = SDK.SecurityOrigin.SecurityOrigin.create('https://example.com');
+        const originLock: AiAssistanceModel.Tool.OriginLockState = {status: 'ESTABLISHED_ORIGIN', origin};
+        const el = renderToElem('[text](#file-1)', {getOriginLock: () => originLock});
 
         const link = el.querySelector('devtools-link');
         assert.exists(link);
         assert.isNull(link.getAttribute('href'));
       });
 
-      it('works for links inside codespan', () => {
-        const request = SDK.NetworkRequest.NetworkRequest.create(
-            'requestId' as Protocol.Network.RequestId,
-            urlString`https://example.com/`,
-            urlString`https://example.com/`,
-            null,
-            null,
-            null,
-        );
-        request.statusCode = 200;
+      it('falls back to text when origin is missing or does not match', () => {
+        Workspace.IgnoreListManager.IgnoreListManager.instance({forceNew: true});
+        const workspace = Workspace.Workspace.WorkspaceImpl.instance();
+        const project = {
+          id: () => 'test-project',
+          type: () => Workspace.Workspace.projectTypes.Network,
+          uiSourceCodes: () => [file],
+          fullDisplayName: () => 'script.js',
+        } as unknown as Workspace.Workspace.Project;
+        const file = new Workspace.UISourceCode.UISourceCode(project, urlString`https://example.com/script.js`,
+                                                             Common.ResourceType.resourceTypes.Script);
+        sinon.stub(workspace, 'projects').returns([project]);
+        AiAssistanceModel.ListSources.ListSourcesTool.uiSourceCodeId.set(file, 1);
 
-        const networkLog = Logs.NetworkLog.NetworkLog.instance();
-        sinon.stub(networkLog, 'requests').returns([request]);
+        const origin = SDK.SecurityOrigin.SecurityOrigin.create('https://example.com');
+        const crossOrigin = SDK.SecurityOrigin.SecurityOrigin.create('https://attacker.com');
+        const elCrossOrigin = renderToElem(
+            '[text](#file-1)',
+            {getOriginLock: () => ({status: 'ESTABLISHED_ORIGIN', origin: crossOrigin})},
+        );
+        assert.isNull(elCrossOrigin.querySelector('devtools-link'));
+
+        const elNoOrigin = renderToElem('[text](#file-1)');
+        assert.isNull(elNoOrigin.querySelector('devtools-link'));
+
+        const elUninitialized = renderToElem(
+            '[text](#file-1)',
+            {getOriginLock: () => ({status: 'UNINITIALIZED'})},
+        );
+        assert.isNull(elUninitialized.querySelector('devtools-link'));
+
+        const elBlocked = renderToElem(
+            '[text](#file-1)',
+            {getOriginLock: () => ({status: 'BLOCKED_BY_NAVIGATION'})},
+        );
+        assert.isNull(elBlocked.querySelector('devtools-link'));
+
+        const elInvalidId = renderToElem(
+            '[text](#file-notanumber)',
+            {getOriginLock: () => ({status: 'ESTABLISHED_ORIGIN', origin})},
+        );
+        assert.isNull(elInvalidId.querySelector('devtools-link'));
+      });
+
+      it('works for links inside codespan', () => {
+        const request = createNetworkRequest({
+          url: 'https://example.com/',
+          requestId: 'requestId',
+          statusCode: 200,
+        });
+
+        sinon.stub(Logs.NetworkLog.NetworkLog.instance(), 'requests').returns([request]);
 
         const el = renderToElem('`[text](#req-requestId)`');
-
         const link = el.querySelector('devtools-link');
         assert.exists(link);
         assert.isNull(link.getAttribute('href'));
@@ -146,12 +192,8 @@ color: red;
       });
 
       it('linkifies nodes using #node-ID', async () => {
-        const mockDocument = {
-          documentURL: 'https://example.com',
-        } as SDK.DOMModel.DOMDocument;
-        const mockNode = {
-          ownerDocument: mockDocument,
-        } as SDK.DOMModel.DOMNode;
+        const mockNode = sinon.createStubInstance(SDK.DOMModel.DOMNode);
+        mockNode.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://example.com'));
 
         mockDomModel.pushNodesByBackendIdsToFrontend.resolves(new Map([
           [23 as Protocol.DOM.BackendNodeId, mockNode],
@@ -162,7 +204,7 @@ color: red;
 
         const el = renderToElem('[text](#node-23)', {mainDocumentURL: urlString`https://example.com`});
 
-        // Wait for async rendering
+        // Wait for async rendering.
         await new Promise(resolve => setTimeout(resolve, 0));
 
         sinon.assert.calledOnce(mockDomModel.pushNodesByBackendIdsToFrontend);
@@ -171,12 +213,8 @@ color: red;
       });
 
       it('does not linkify nodes if the node belongs to a different origin', async () => {
-        const mockDocument = {
-          documentURL: 'https://cross-origin.com',
-        } as SDK.DOMModel.DOMDocument;
-        const mockNode = {
-          ownerDocument: mockDocument,
-        } as SDK.DOMModel.DOMNode;
+        const mockNode = sinon.createStubInstance(SDK.DOMModel.DOMNode);
+        mockNode.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://cross-origin.com'));
 
         mockDomModel.pushNodesByBackendIdsToFrontend.resolves(new Map([
           [23 as Protocol.DOM.BackendNodeId, mockNode],
@@ -196,13 +234,9 @@ color: red;
       });
 
       it('restricts linkification by frameId if mainFrameId is provided', async () => {
-        const mockDocument = {
-          documentURL: 'https://example.com',
-        } as SDK.DOMModel.DOMDocument;
-        const mockNode = {
-          ownerDocument: mockDocument,
-          frameId: () => 'frame-123',
-        } as unknown as SDK.DOMModel.DOMNode;
+        const mockNode = sinon.createStubInstance(SDK.DOMModel.DOMNode);
+        mockNode.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://example.com'));
+        mockNode.frameId.returns('frame-123' as Protocol.Page.FrameId);
 
         mockDomModel.pushNodesByBackendIdsToFrontend.resolves(new Map([
           [23 as Protocol.DOM.BackendNodeId, mockNode],
@@ -221,12 +255,8 @@ color: red;
       });
 
       it('linkifies paths using #path-PATH', async () => {
-        const mockDocument = {
-          documentURL: 'https://example.com',
-        } as SDK.DOMModel.DOMDocument;
-        const mockNode = {
-          ownerDocument: mockDocument,
-        } as SDK.DOMModel.DOMNode;
+        const mockNode = sinon.createStubInstance(SDK.DOMModel.DOMNode);
+        mockNode.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://example.com'));
 
         mockDomModel.pushNodeByPathToFrontend.resolves(42 as Protocol.DOM.NodeId);
         mockDomModel.nodeForId.returns(mockNode);
@@ -244,12 +274,8 @@ color: red;
       });
 
       it('linkifies paths using #1,HTML (without #path- prefix)', async () => {
-        const mockDocument = {
-          documentURL: 'https://example.com',
-        } as SDK.DOMModel.DOMDocument;
-        const mockNode = {
-          ownerDocument: mockDocument,
-        } as SDK.DOMModel.DOMNode;
+        const mockNode = sinon.createStubInstance(SDK.DOMModel.DOMNode);
+        mockNode.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://example.com'));
 
         mockDomModel.pushNodeByPathToFrontend.resolves(42 as Protocol.DOM.NodeId);
         mockDomModel.nodeForId.returns(mockNode);
@@ -268,12 +294,8 @@ color: red;
       });
 
       it('works for nodes inside codespan', async () => {
-        const mockDocument = {
-          documentURL: 'https://example.com',
-        } as SDK.DOMModel.DOMDocument;
-        const mockNode = {
-          ownerDocument: mockDocument,
-        } as SDK.DOMModel.DOMNode;
+        const mockNode = sinon.createStubInstance(SDK.DOMModel.DOMNode);
+        mockNode.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://example.com'));
 
         mockDomModel.pushNodesByBackendIdsToFrontend.resolves(new Map([
           [23 as Protocol.DOM.BackendNodeId, mockNode],

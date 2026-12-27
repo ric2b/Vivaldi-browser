@@ -190,6 +190,7 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
                          browser:self.browser];
   _pickerPresenter.delegate = self;
   _pickerPresenter.dataSource = self;
+  _pickerPresenter.metricsRecorder = _metricsRecorder;
 
   if (_entrypoint == ComposeboxEntrypoint::kNTPAIMButton) {
     [_metricsRecorder
@@ -199,26 +200,23 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
   _voiceSearchController =
       ios::provider::CreateVoiceSearchController(self.browser);
 
+  auto query_controller_config_params = std::make_unique<
+      contextual_search::ContextualSearchContextController::ConfigParams>();
+  query_controller_config_params->send_lns_surface = false;
+  query_controller_config_params->enable_viewport_images = true;
+  query_controller_config_params
+      ->prioritize_suggestions_for_the_first_attached_document = true;
+
+  _contextualService =
+      ContextualSearchServiceFactory::GetForProfile(self.profile);
+
   std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
-      contextualSearchSession = nullptr;
-  if (!IsComposeboxAIMDisabled()) {
-    auto query_controller_config_params = std::make_unique<
-        contextual_search::ContextualSearchContextController::ConfigParams>();
-    query_controller_config_params->send_lns_surface = false;
-    query_controller_config_params->enable_viewport_images = true;
-    query_controller_config_params
-        ->prioritize_suggestions_for_the_first_attached_document = true;
-
-    _contextualService =
-        ContextualSearchServiceFactory::GetForProfile(self.profile);
-
-    contextualSearchSession = _contextualService->CreateSession(
-        std::move(query_controller_config_params),
-        ContextualSearchSourceFromEntrypoint(_entrypoint),
-        lens::LensOverlayInvocationSource::kOmniboxContextualQuery);
-    _metricsRecorder.contextualSearchMetricsRecorder =
-        contextualSearchSession->GetMetricsRecorder();
-  }
+      contextualSearchSession = _contextualService->CreateSession(
+          std::move(query_controller_config_params),
+          ContextualSearchSourceFromEntrypoint(_entrypoint),
+          lens::LensOverlayInvocationSource::kOmniboxContextualQuery);
+  _metricsRecorder.contextualSearchMetricsRecorder =
+      contextualSearchSession->GetMetricsRecorder();
 
   FaviconLoader* faviconLoader =
       IOSChromeFaviconLoaderFactory::GetForProfile(self.profile);
@@ -358,11 +356,19 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 }
 
 - (void)hideComposeboxMenu {
-  [_menuCoorinator stop];
-  _menuCoorinator = nil;
+  if (IsComposeboxPlusButtonBottomSheet()) {
+    [_menuCoorinator stop];
+    _menuCoorinator = nil;
+  } else {
+    [_viewController dismissContextMenu];
+  }
 }
 
 - (void)focusComposebox {
+  if (_entrypoint == ComposeboxEntrypoint::kCobrowse &&
+      _viewController.view.hidden) {
+    return;
+  }
   [_omniboxCoordinator focusOmnibox];
 }
 
@@ -370,6 +376,11 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
                                             title:(NSString*)title {
   CHECK(_entrypoint == ComposeboxEntrypoint::kCobrowse);
   [_mediator processContextLibraryWebpageSignalWithURL:url title:title];
+}
+
+- (void)updateTheme:(ComposeboxTheme*)theme {
+  _theme = theme;
+  [_viewController updateTheme:theme];
 }
 
 #pragma mark - ComposeboxInputPlateViewControllerDelegate
@@ -725,7 +736,7 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 - (void)showMaxAttachmentSnackbarError {
   [self createSnackbarPresenterIfNeeded];
   CGFloat offset = _viewController.keyboardHeight;
-  if (!_theme.isTopInputPlate) {
+  if (_theme.isBottomInputPlate) {
     offset += _viewController.inputHeight + kSnackbarBottomMargin;
   }
   [_snackbarPresenter
@@ -737,7 +748,7 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 - (void)showUnableToAddAttachmentSnackbarError {
   [self createSnackbarPresenterIfNeeded];
   CGFloat offset = _viewController.keyboardHeight;
-  if (!_theme.isTopInputPlate) {
+  if (_theme.isBottomInputPlate) {
     offset += _viewController.inputHeight + kSnackbarBottomMargin;
   }
   [_snackbarPresenter showUnableToAddAttachmentSnackbarWithBottomOffset:offset];
@@ -748,7 +759,7 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 - (void)showMaxAttachmentForImageGenerationSnackbarError {
   [self createSnackbarPresenterIfNeeded];
   CGFloat offset = _viewController.keyboardHeight;
-  if (!_theme.isTopInputPlate) {
+  if (_theme.isBottomInputPlate) {
     offset += _viewController.inputHeight + kSnackbarBottomMargin;
   }
   [_snackbarPresenter showAttachmentLimitForImageGenerationSnackbar:
@@ -769,6 +780,8 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 - (void)composeboxPickerPresenter:(ComposeboxPickerPresenter*)presenter
                     didPickImages:
                         (NSArray<ComposeboxPickerImageResult*>*)results {
+  [presenter dismissPicker];
+
   // Gallery picker results (PHPickerViewController) return the complete set of
   // selected gallery items. Reconcile preselected asset IDs so that any gallery
   // photo deselected by the user is removed from attachments. Camera picker
@@ -857,7 +870,17 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
                  completion:stopAccessScopedResourcesIfNeeded];
 }
 
-- (void)composeboxPickerPresenterDidDissmissCamera:
+- (void)composeboxPickerPresenterDidDismissCamera:
+    (ComposeboxPickerPresenter*)presenter {
+  [self focusComposebox];
+}
+
+- (void)composeboxPickerPresenterDidCancelDrivePicker:
+    (ComposeboxPickerPresenter*)presenter {
+  [self focusComposebox];
+}
+
+- (void)composeboxPickerPresenterDidCancelTabPicker:
     (ComposeboxPickerPresenter*)presenter {
   [self focusComposebox];
 }
@@ -907,6 +930,11 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 - (NSUInteger)maxTabAttachmentCountForPresenter:
     (ComposeboxPickerPresenter*)presenter {
   return [_mediator maxTabAttachmentCount];
+}
+
+- (NSUInteger)maxDriveAttachmentCountForPresenter:
+    (ComposeboxPickerPresenter*)presenter {
+  return [_mediator remainingAttachmentCapacity];
 }
 
 - (NSArray<NSString*>*)attachedImageAssetIDsForPresenter:

@@ -2,26 +2,31 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/ui/views/media_router/media_router_dialog_controller_views.h"
+
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "build/build_config.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/top_container_view.h"
 #include "chrome/browser/ui/views/global_media_controls/media_dialog_view.h"
 #include "chrome/browser/ui/views/media_router/cast_dialog_coordinator.h"
 #include "chrome/browser/ui/views/media_router/cast_dialog_view.h"
-#include "chrome/browser/ui/views/media_router/media_router_dialog_controller_views.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/media_router/browser/media_router_metrics.h"
 #include "components/media_router/browser/presentation/start_presentation_context.h"
 #include "components/media_router/common/mojom/media_router.mojom.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/widget/native_widget_private.h"
 #include "ui/views/widget/widget.h"
@@ -72,10 +77,10 @@ class MediaRouterDialogControllerViewsTest : public InProcessBrowserTest {
 
 void MediaRouterDialogControllerViewsTest::CreateDialogController() {
   // Start with one window with one tab.
-  EXPECT_EQ(1, browser()->tab_strip_model()->count());
+  EXPECT_EQ(1, browser()->GetTabStripModel()->count());
 
   // Create a reference to initiator contents.
-  initiator_ = browser()->tab_strip_model()->GetActiveWebContents();
+  initiator_ = browser()->GetTabStripModel()->GetActiveWebContents();
 
   dialog_controller_ = static_cast<MediaRouterDialogControllerViews*>(
       MediaRouterDialogController::GetOrCreateForWebContents(initiator_));
@@ -103,6 +108,12 @@ IN_PROC_BROWSER_TEST_F(MediaRouterDialogControllerViewsTest,
           .GetCastDialogWidget();
   ASSERT_TRUE(widget);
   EXPECT_TRUE(widget->HasObserver(dialog_controller_));
+  FullscreenController* fullscreen_controller =
+      ExclusiveAccessManager::From(browser())->fullscreen_controller();
+  // While the dialog is showing, tab fullscreen cannot be entered.
+  EXPECT_FALSE(content::ExecJs(initiator_,
+                               "document.documentElement.requestFullscreen()"));
+  EXPECT_FALSE(fullscreen_controller->IsTabFullscreen());
   dialog_controller_->CloseMediaRouterDialog();
   EXPECT_FALSE(dialog_controller_->IsShowingMediaRouterDialog());
   EXPECT_EQ(dialog_controller_->GetCastDialogCoordinatorForTesting()
@@ -187,11 +198,57 @@ IN_PROC_BROWSER_TEST_F(GlobalMediaControlsDialogTest,
   ui_test_utils::NavigateToURLWithDisposition(
       browser(), url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
-  ASSERT_NE(initiator_, browser()->tab_strip_model()->GetActiveWebContents());
+  ASSERT_NE(initiator_, browser()->GetTabStripModel()->GetActiveWebContents());
 
   ShowDialogForPresentation();
   // |initiator_| should become active after the GMC dialog is open.
-  ASSERT_EQ(initiator_, browser()->tab_strip_model()->GetActiveWebContents());
+  ASSERT_EQ(initiator_, browser()->GetTabStripModel()->GetActiveWebContents());
+}
+
+IN_PROC_BROWSER_TEST_F(GlobalMediaControlsDialogTest,
+                       FullscreenExitedOnGMCDialogOpen) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/simple_page.html")));
+  CreateDialogController();
+
+  FullscreenController* fullscreen_controller =
+      ExclusiveAccessManager::From(browser())->fullscreen_controller();
+
+  // Enter tab fullscreen.
+  ui_test_utils::FullscreenWaiter enter_waiter(browser(),
+                                               {.tab_fullscreen = true});
+  EXPECT_TRUE(content::ExecJs(initiator_,
+                              "document.documentElement.requestFullscreen()"));
+  enter_waiter.Wait();
+  EXPECT_TRUE(fullscreen_controller->IsTabFullscreen());
+
+  // Show GMC dialog for presentation.
+  ShowDialogForPresentation();
+
+  // Dialog should be showing and tab fullscreen should be exited.
+  EXPECT_TRUE(MediaDialogView::IsShowing());
+  EXPECT_FALSE(fullscreen_controller->IsTabFullscreen());
+
+  // While the dialog is showing, tab fullscreen cannot be entered.
+  EXPECT_FALSE(content::ExecJs(initiator_,
+                               "document.documentElement.requestFullscreen()"));
+  EXPECT_FALSE(fullscreen_controller->IsTabFullscreen());
+
+  // Close the dialog.
+  views::Widget* widget =
+      MediaDialogView::GetDialogViewForTesting()->GetWidget();
+  views::test::WidgetDestroyedWaiter waiter(widget);
+  MediaDialogView::HideDialog();
+  waiter.Wait();
+  EXPECT_FALSE(MediaDialogView::IsShowing());
+
+  // Now we should be able to enter tab fullscreen again.
+  ui_test_utils::FullscreenWaiter reenter_waiter(browser(),
+                                                 {.tab_fullscreen = true});
+  EXPECT_TRUE(content::ExecJs(initiator_,
+                              "document.documentElement.requestFullscreen()"));
+  reenter_waiter.Wait();
+  EXPECT_TRUE(fullscreen_controller->IsTabFullscreen());
 }
 
 #endif

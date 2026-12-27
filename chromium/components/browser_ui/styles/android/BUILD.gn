@@ -9,6 +9,8 @@ android_library("java") {
   sources = [
     "java/src/org/chromium/components/browser_ui/styles/ChromeColors.java",
     "java/src/org/chromium/components/browser_ui/styles/IncognitoColors.java",
+    "java/src/org/chromium/components/browser_ui/styles/NewLabelSpan.java",
+    "java/src/org/chromium/components/browser_ui/styles/NewLabelUtils.java",
     "java/src/org/chromium/components/browser_ui/styles/SemanticColorUtils.java",
   ]
   deps = [
@@ -24,6 +26,30 @@ android_library("java") {
   resources_package = "org.chromium.components.browser_ui.styles"
 }
 
+robolectric_library("junit") {
+  testonly = true
+
+  sources = [
+    "junit/src/org/chromium/components/browser_ui/styles/NewLabelSpanUnitTest.java",
+    "junit/src/org/chromium/components/browser_ui/styles/NewLabelUtilsUnitTest.java",
+  ]
+
+  deps = [
+    ":java",
+    ":java_resources",
+    "//base:base_java",
+    "//base:base_junit_test_support",
+
+    # For R.style.Theme_BrowserUI_DayNight, which SemanticColorUtils needs a
+    # theme for.
+    "//components/browser_ui/theme/android:java_resources",
+    "//third_party/junit",
+    "//third_party/mockito:mockito_java",
+  ]
+
+  resources_package = "org.chromium.components.browser_ui.styles"
+}
+
 android_resources("java_resources") {
   sources = [
     "java/res/anim-v33/shared_x_axis_close_enter.xml",
@@ -34,6 +60,10 @@ android_resources("java_resources") {
     "java/res/anim/shared_x_axis_close_exit.xml",
     "java/res/anim/shared_x_axis_open_enter.xml",
     "java/res/anim/shared_x_axis_open_exit.xml",
+    "java/res/anim/slide_in_down.xml",
+    "java/res/anim/slide_in_left.xml",
+    "java/res/anim/slide_out_down.xml",
+    "java/res/anim/slide_out_left.xml",
     "java/res/animator/shared_x_axis_close_enter.xml",
     "java/res/animator/shared_x_axis_close_exit.xml",
     "java/res/animator/shared_x_axis_open_enter.xml",
@@ -41,9 +71,12 @@ android_resources("java_resources") {
     "java/res/color-night/bottom_sheet_bg_color.xml",
     "java/res/color-night/dialog_bg_color.xml",
     "java/res/color-night/divider_color.xml",
+    "java/res/color-night/fake_search_box_base_color.xml",
     "java/res/color-night/interactable_chip_bg_color.xml",
     "java/res/color/bottom_sheet_bg_color.xml",
     "java/res/color/chip_text_color_secondary_list.xml",
+    "java/res/color/color_on_primary_with_alpha_12.xml",
+    "java/res/color/color_on_primary_with_alpha_8.xml",
     "java/res/color/color_on_surface_with_alpha_10.xml",
     "java/res/color/color_on_surface_with_alpha_12.xml",
     "java/res/color/color_on_surface_with_alpha_16.xml",
@@ -52,6 +85,7 @@ android_resources("java_resources") {
     "java/res/color/color_primary_with_alpha_10.xml",
     "java/res/color/color_primary_with_alpha_15.xml",
     "java/res/color/color_primary_with_alpha_16.xml",
+    "java/res/color/color_primary_with_alpha_2.xml",
     "java/res/color/color_primary_with_alpha_20.xml",
     "java/res/color/color_primary_with_alpha_5.xml",
     "java/res/color/color_primary_with_alpha_50.xml",
@@ -77,11 +111,14 @@ android_resources("java_resources") {
     "java/res/color/dialog_bg_color.xml",
     "java/res/color/dialog_selected_item_bg_color_list.xml",
     "java/res/color/divider_color.xml",
+    "java/res/color/fake_search_box_base_color.xml",
     "java/res/color/filled_button_bg_dynamic_list.xml",
     "java/res/color/icon_animated_faded_color_list.xml",
     "java/res/color/interactable_chip_bg_color.xml",
     "java/res/color/progress_bar_bg_color_list.xml",
     "java/res/color/selection_control_button_tint_list.xml",
+    "java/res/color/task_manager_category_chip_bg_color.xml",
+    "java/res/color/task_manager_category_chip_text_color.xml",
     "java/res/color/text_button_ripple_color_list.xml",
     "java/res/color/text_highlight_color.xml",
     "java/res/color/tonal_button_bg_list.xml",
@@ -150,13 +187,11 @@ android_resources("java_resources") {
     "java/res/drawable/circle_white.xml",
     "java/res/drawable/divider_line_bg.xml",
     "java/res/drawable/facilitated_payments_success_icon.xml",
-    "java/res/drawable/gm_ads_click_24.xml",
     "java/res/drawable/ic_account_circle.xml",
     "java/res/drawable/ic_account_circle_24dp.xml",
     "java/res/drawable/ic_add_24dp.xml",
     "java/res/drawable/ic_all_bookmarks_icon_16dp.xml",
     "java/res/drawable/ic_android_messages_icon.xml",
-    "java/res/drawable/ic_arrow_selector_spark_14dp.xml",
     "java/res/drawable/ic_arrow_selector_spark_16dp.xml",
     "java/res/drawable/ic_arrow_selector_spark_24dp.xml",
     "java/res/drawable/ic_back_to_tab_20dp.xml",
@@ -182,11 +217,13 @@ android_resources("java_resources") {
     "java/res/drawable/ic_drive_file_24dp.xml",
     "java/res/drawable/ic_drive_image_24dp.xml",
     "java/res/drawable/ic_edit_24dp.xml",
+    "java/res/drawable/ic_error.xml",
     "java/res/drawable/ic_extension_24dp.xml",
     "java/res/drawable/ic_fast_forward_white_24dp.xml",
     "java/res/drawable/ic_fast_rewind_white_24dp.xml",
     "java/res/drawable/ic_file_download_24dp.xml",
     "java/res/drawable/ic_file_download_36dp.xml",
+    "java/res/drawable/ic_filter_list_24dp.xml",
     "java/res/drawable/ic_flash_on_24dp.xml",
     "java/res/drawable/ic_folder_blue_24dp.xml",
     "java/res/drawable/ic_gshield.xml",
@@ -243,6 +280,7 @@ android_resources("java_resources") {
     "java/res/drawable/ic_star_filled_24dp.xml",
     "java/res/drawable/ic_stop_white_24dp.xml",
     "java/res/drawable/ic_sync_saved_locally_24dp.xml",
+    "java/res/drawable/ic_tab_24dp.xml",
     "java/res/drawable/ic_tab_group_24dp.xml",
     "java/res/drawable/ic_text_analysis_24dp.xml",
     "java/res/drawable/ic_tune_24dp.xml",
@@ -264,6 +302,7 @@ android_resources("java_resources") {
     "java/res/drawable/list_item_ripple.xml",
     "java/res/drawable/material_ic_close_24dp.xml",
     "java/res/drawable/open_in_new.xml",
+    "java/res/drawable/pill_background.xml",
     "java/res/drawable/report_octagon.xml",
     "java/res/drawable/search_spark.xml",
     "java/res/drawable/secured_by_brand_shield_24.xml",

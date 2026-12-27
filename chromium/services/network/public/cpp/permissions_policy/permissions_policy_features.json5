@@ -372,6 +372,11 @@
       permissions_policy_name: "gyroscope",
     },
     {
+      name: "Haptics",
+      permissions_policy_name: "haptics",
+      depends_on: ["WebHaptics"],
+    },
+    {
       name: "Hid",
       permissions_policy_name: "hid",
       depends_on: ["WebHID"],
@@ -383,12 +388,6 @@
     {
       name: "IdleDetection",
       permissions_policy_name: "idle-detection",
-    },
-    {
-      name: "JoinAdInterestGroup",
-      permissions_policy_name: "join-ad-interest-group",
-      feature_default: "EnableForAll",
-      depends_on: ["AdInterestGroupAPI"],
     },
     {
       name: "KeyboardMap",
@@ -483,12 +482,6 @@
       feature_default: "EnableForAll",
     },
     {
-      name: "PrivateAggregation",
-      permissions_policy_name: "private-aggregation",
-      feature_default: "EnableForAll",
-      depends_on: ["SharedStorageAPI", "Fledge"],
-    },
-    {
       name: "PrivateStateTokenIssuance",
       permissions_policy_name: "private-state-token-issuance",
       feature_default: "EnableForAll",
@@ -503,21 +496,16 @@
       permissions_policy_name: "publickey-credentials-get",
     },
     {
-      name: "RecordAdAuctionEvents",
-      permissions_policy_name: "record-ad-auction-events",
-      feature_default: "EnableForAll",
-      depends_on: ["FledgeClickiness"],
+      // TODO(crbug.com/506062130): Use EnableForNone when it is standardized.
+      name: "PublicKeyCredentialsRemoteClientDataJson",
+      permissions_policy_name: "publickey-credentials-remote-client-data-json",
+      feature_default: "EnableForSelf",
+      depends_on: ["WebAuthenticationRemoteClientDataJson"],
     },
     {
       name: "Rewriter",
       permissions_policy_name: "rewriter",
       depends_on: ["AIRewriterAPI"],
-    },
-    {
-      name: "RunAdAuction",
-      permissions_policy_name: "run-ad-auction",
-      feature_default: "EnableForAll",
-      depends_on: ["AdInterestGroupAPI"],
     },
     {
       name: "ScreenWakeLock",
@@ -530,14 +518,16 @@
       depends_on: ["Serial"],
       privacy_sensitive: true,
     },
+    // Deprecated. TODO(crbug.com/462465887): Remove when no longer needed.
     {
-      name: "SharedStorage",
+      name: "Deprecated_SharedStorage",
       permissions_policy_name: "shared-storage",
       feature_default: "EnableForAll",
       depends_on: ["SharedStorageAPI"],
     },
+    // Deprecated. TODO(crbug.com/462465887): Remove when no longer needed.
     {
-      name: "SharedStorageSelectUrl",
+      name: "Deprecated_SharedStorageSelectUrl",
       permissions_policy_name: "shared-storage-select-url",
       feature_default: "EnableForAll",
       depends_on: ["SharedStorageAPI"],
@@ -551,7 +541,6 @@
     {
       name: "SpeakerSelection",
       permissions_policy_name: "speaker-selection",
-      depends_on: ["SpeakerSelection"],
     },
     {
       name: "StorageAccessAPI",

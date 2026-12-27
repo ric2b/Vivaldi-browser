@@ -29,7 +29,6 @@ import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.ThreadUtils;
-import org.chromium.base.Token;
 import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Criteria;
@@ -55,6 +54,7 @@ import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.components.embedder_support.util.UrlConstants;
+import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 
@@ -72,8 +72,6 @@ import java.util.Set;
 @MinAndroidSdkLevel(VERSION_CODES.S)
 public class MultiInstanceManagerApi31Test {
     private static final int TAB1_ID = 456;
-    private static final Token TAB_GROUP_ID1 = new Token(2L, 2L);
-    private static final String TAB_GROUP_TITLE = "Regrouped tabs";
     private static final ArrayList<Map.Entry<Integer, String>> TAB_IDS_TO_URLS =
             new ArrayList<>(List.of(Map.entry(TAB1_ID, "https://www.youtube.com/")));
 
@@ -394,6 +392,92 @@ public class MultiInstanceManagerApi31Test {
         entries = recentlyClosedEntriesManager.getRecentlyClosedEntries();
         assertEquals("There should be 0 recently closed entry", 0, entries.size());
         verifyInstanceState(/* expectedActiveInstances= */ 3, /* expectedTotalInstances= */ 3);
+    }
+
+    @Test
+    @MediumTest
+    public void testOpenUrlsInOtherWindow_RegularWindow_CreatesSingleWindowWithMultipleTabs() {
+        ChromeTabbedActivity targetActivity =
+                openUrlsInOtherWindowForTesting(
+                        /* isIncognito= */ false, /* openInTabGroup= */ false);
+
+        CriteriaHelper.pollUiThread(
+                () ->
+                        Criteria.checkThat(
+                                "Target activity tab model should contain 3 tabs",
+                                targetActivity.getCurrentTabModel().getCount(),
+                                is(3)));
+        Assert.assertFalse(
+                "Target activity should not be Incognito", targetActivity.isIncognitoWindow());
+    }
+
+    @Test
+    @MediumTest
+    public void testOpenUrlsInOtherWindow_RegularWindow_WithTabGroup_CreatesSingleWindow() {
+        ChromeTabbedActivity targetActivity =
+                openUrlsInOtherWindowForTesting(
+                        /* isIncognito= */ false, /* openInTabGroup= */ true);
+
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    var tabModel = targetActivity.getCurrentTabModel();
+                    Criteria.checkThat(
+                            "Target activity tab model should contain 3 tabs",
+                            tabModel.getCount(),
+                            is(3));
+                    Tab tab0 = tabModel.getTabAt(0);
+                    Criteria.checkThat("Tab 0 should be non-null", tab0, notNullValue());
+                    Tab tab1 = tabModel.getTabAt(1);
+                    Criteria.checkThat("Tab 1 should be non-null", tab1, notNullValue());
+                    Tab tab2 = tabModel.getTabAt(2);
+                    Criteria.checkThat("Tab 2 should be non-null", tab2, notNullValue());
+                    Criteria.checkThat(
+                            "Tab 0 should have a tab group ID",
+                            tab0.getTabGroupId(),
+                            notNullValue());
+                    Criteria.checkThat(
+                            "Tab 1 should be in the same tab group as Tab 0",
+                            tab1.getTabGroupId(),
+                            is(tab0.getTabGroupId()));
+                    Criteria.checkThat(
+                            "Tab 2 should be in the same tab group as Tab 0",
+                            tab2.getTabGroupId(),
+                            is(tab0.getTabGroupId()));
+                });
+        Assert.assertFalse(
+                "Target activity should not be Incognito", targetActivity.isIncognitoWindow());
+    }
+
+    private ChromeTabbedActivity openUrlsInOtherWindowForTesting(
+            boolean isIncognito, boolean openInTabGroup) {
+        ChromeTabbedActivity sourceActivity = mActivityTestRule.getActivity();
+        List<String> additionalUrls = List.of("https://www.google.com", "https://www.youtube.com");
+        LoadUrlParams loadUrlParams = new LoadUrlParams("https://www.example.com");
+
+        ChromeTabbedActivity targetActivity =
+                ApplicationTestUtils.waitForActivityWithClass(
+                        ChromeTabbedActivity.class,
+                        Stage.RESUMED,
+                        () ->
+                                ThreadUtils.runOnUiThreadBlocking(
+                                        () ->
+                                                MultiInstanceOrchestratorFactory.getInstance()
+                                                        .openUrlsInOtherWindow(
+                                                                sourceActivity,
+                                                                loadUrlParams,
+                                                                additionalUrls,
+                                                                Tab.INVALID_TAB_ID,
+                                                                /* preferNew= */ true,
+                                                                isIncognito,
+                                                                openInTabGroup)));
+        CriteriaHelper.pollUiThread(
+                () ->
+                        Criteria.checkThat(
+                                "Activity tab should be non-null.",
+                                targetActivity.getActivityTab(),
+                                notNullValue()));
+        mExtraActivities.add(targetActivity);
+        return targetActivity;
     }
 
     private ChromeTabbedActivity[] createNewWindows(

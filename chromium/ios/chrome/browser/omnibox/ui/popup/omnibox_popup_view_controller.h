@@ -80,6 +80,9 @@ class LargeIconService;
 /// Flag that controls whether the search results should be reversed.
 /// Only available when omnibox is at the bottom.
 @property(nonatomic, assign) BOOL shouldReverseSearchResults;
+
+/// Height of the keyboard overlapping the popup's window.
+@property(nonatomic, readonly) CGFloat visibleKeyboardHeight;
 // End Vivaldi
 
 @end

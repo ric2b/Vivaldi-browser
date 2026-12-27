@@ -3,20 +3,16 @@
 #ifndef EXTENSIONS_API_EXTENSION_ACTION_UTILS_EXTENSION_ACTION_UTILS_API_H_
 #define EXTENSIONS_API_EXTENSION_ACTION_UTILS_EXTENSION_ACTION_UTILS_API_H_
 
-#include <map>
 #include <memory>
-#include <set>
 #include <string>
 
 #include "base/memory/singleton.h"
 #include "chrome/browser/extensions/api/extension_action/extension_action_api.h"
-// #include "chrome/browser/extensions/commands/command_service.h"
 #include "chrome/browser/extensions/extension_error_ui.h"
 #include "chrome/browser/extensions/extension_uninstall_dialog.h"
 #include "chrome/browser/extensions/external_install_error.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/keyed_service/content/browser_context_keyed_service_factory.h"
-#include "components/sessions/core/session_id.h"
 #include "extensions/browser/extension_function.h"
 #include "extensions/browser/extension_icon_image.h"
 #include "extensions/browser/extension_registry.h"

@@ -37,16 +37,32 @@ public class UiAndroidFeatureList {
             newMutableFlagWithSafeDefault(
                     UiAndroidFeatures.ANDROID_UPDATE_DISPLAY_FOR_CONTEXT, true);
 
+    public static final MutableFlagWithSafeDefault sBottomSheetRemeasureFix =
+            newMutableFlagWithSafeDefault(UiAndroidFeatures.BOTTOM_SHEET_REMEASURE_FIX, true);
+
+    public static final MutableFlagWithSafeDefault sPointerLockMouseDensityCompensation =
+            newMutableFlagWithSafeDefault(
+                    UiAndroidFeatures.POINTER_LOCK_MOUSE_DENSITY_COMPENSATION, true);
+
+    public static final MutableFlagWithSafeDefault sPointerLockMouseScaling =
+            newMutableFlagWithSafeDefault(UiAndroidFeatures.POINTER_LOCK_MOUSE_SCALING, true);
+
     public static final CachedFlag sAndroidUseDisplayTopology =
             newCachedFlag(
                     UiAndroidFeatures.ANDROID_USE_DISPLAY_TOPOLOGY,
                     /* defaultValue= */ false,
                     /* defaultValueInTests= */ true);
 
+    public static final CachedFlag sConnectedDisplayDensityDebugLogs =
+            newCachedFlag(
+                    UiAndroidFeatures.CONNECTED_DISPLAY_DENSITY_DEBUG_LOGS,
+                    /* defaultValue= */ false,
+                    /* defaultValueInTests= */ false);
+
     public static final CachedFlag sAndroidWindowOcclusion =
             newCachedFlag(
                     UiAndroidFeatures.ANDROID_WINDOW_OCCLUSION,
-                    /* defaultValue= */ true,
+                    /* defaultValue= */ false,
                     /* defaultValueInTests= */ true);
 
     // Whether to apply optimizations to the window when it is occluded. When false, occlusion
@@ -121,10 +137,16 @@ public class UiAndroidFeatureList {
             newMutableFlagWithSafeDefault(
                     UiAndroidFeatures.SUPPORT_KEYBOARD, /* defaultValue= */ true);
 
+    public static final MutableFlagWithSafeDefault sAndroidResourceMemoryOptimization =
+            newMutableFlagWithSafeDefault(
+                    UiAndroidFeatures.ANDROID_RESOURCE_MEMORY_OPTIMIZATION,
+                    /* defaultValue= */ false);
+
     public static final List<CachedFlag> sFlagsCachedUiAndroid =
             List.of(
                     sAndroidUseDisplayTopology,
                     sAndroidWindowOcclusion,
+                    sConnectedDisplayDensityDebugLogs,
                     sRefactorMinWidthContextOverride,
                     sUpdatePaddingForDisplayCalculation,
                     sMaximumWindowForGestureNavDetection);

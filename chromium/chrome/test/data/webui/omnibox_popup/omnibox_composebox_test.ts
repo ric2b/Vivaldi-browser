@@ -7,7 +7,7 @@ import 'chrome://omnibox-popup.top-chrome/omnibox_popup.js';
 import {SearchboxBrowserProxy} from 'chrome://omnibox-popup.top-chrome/omnibox_popup.js';
 import type {OmniboxComposeboxElement} from 'chrome://omnibox-popup.top-chrome/omnibox_popup.js';
 import {ComposeboxProxyImpl} from 'chrome://omnibox-popup.top-chrome/omnibox_popup.js';
-import {ComposeboxFile, TabUploadOrigin} from 'chrome://resources/cr_components/composebox/common.js';
+import {ComposeboxFile} from 'chrome://resources/cr_components/composebox/common.js';
 import {PageHandlerRemote} from 'chrome://resources/cr_components/composebox/composebox.mojom-webui.js';
 import type {ComposeboxFaviconGroupElement} from 'chrome://resources/cr_components/composebox/composebox_favicon_group.js';
 import {ContextUploadErrorType, ContextUploadStatus, InputType, ToolMode} from 'chrome://resources/cr_components/composebox/composebox_query.mojom-webui.js';
@@ -16,8 +16,9 @@ import {WindowProxy} from 'chrome://resources/cr_components/composebox/window_pr
 import {GlowAnimationState} from 'chrome://resources/cr_components/search/constants.js';
 import {createAutocompleteResultForTesting, createSearchMatchForTesting} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+import {SuggestInventory} from 'chrome://resources/mojo/components/omnibox/browser/fusebox_action.mojom-webui.js';
 import type {PageCallbackRouter as SearchboxPageCallbackRouter, PageHandlerRemote as SearchboxPageHandlerRemote, SearchContext, SelectedFileInfo} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
-import {SuggestInventory, TabAttachmentSource} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import {RenderType, SideType, TabAttachmentSource} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestMock} from 'chrome://webui-test/test_mock.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
@@ -49,7 +50,7 @@ suite('OmniboxComposeboxTest', () => {
 
     loadTimeData.overrideValues({
       composeboxShowZps: true,
-      askGBlockZeroStateSuggestions: false,
+      askGBlockAutoTabZeroStateSuggestions: false,
     });
 
     testProxy = new TestSearchboxBrowserProxy();
@@ -79,6 +80,13 @@ suite('OmniboxComposeboxTest', () => {
       WindowProxy.setInstance(originalWindowProxy);
     }
   });
+
+  // The box grows and the dropdown fades, so an animation on either one means
+  // the load-in animation ran.
+  function loadInAnimationCount(): number {
+    return omniboxComposebox.$.composebox.getAnimations().length +
+        omniboxComposebox.$.matches.getAnimations().length;
+  }
 
   test(
       'Shift+Enter allows inserting a newline when input is focused and not empty',
@@ -208,7 +216,7 @@ suite('OmniboxComposeboxTest', () => {
   });
 
   test('Mojo callback router adds file context correctly', async () => {
-    assertEquals(0, omniboxComposebox.files.size);
+    assertEquals(0, omniboxComposebox.attachedContext.size);
     const testToken = '12345678901234567890123456789012';
     const testFileInfo = {
       fileName: 'test_file.png',
@@ -225,8 +233,8 @@ suite('OmniboxComposeboxTest', () => {
     await microtasksFinished();
 
     // Verify it reached the map.
-    assertEquals(1, omniboxComposebox.files.size);
-    const addedFile = omniboxComposebox.files.get(testToken);
+    assertEquals(1, omniboxComposebox.attachedContext.size);
+    const addedFile = omniboxComposebox.attachedContext.get(testToken);
     assertTrue(!!addedFile);
     assertEquals('test_file.png', addedFile.name);
   });
@@ -307,8 +315,8 @@ suite('OmniboxComposeboxTest', () => {
     await microtasksFinished();
 
     assertEquals('test unimodal', omniboxComposebox.input);
-    assertEquals(1, omniboxComposebox.files.size);
-    const addedFile = omniboxComposebox.files.get(mockToken);
+    assertEquals(1, omniboxComposebox.attachedContext.size);
+    const addedFile = omniboxComposebox.attachedContext.get(mockToken);
     assertTrue(!!addedFile);
     assertEquals('test.pdf', addedFile.name);
     assertEquals('application/pdf', addedFile.type);
@@ -345,12 +353,14 @@ suite('OmniboxComposeboxTest', () => {
     assertEquals(42, args[0]);
     assertFalse(args[1]);
     assertEquals(TabAttachmentSource.kContextMenu, args[2]);
-    assertEquals(1, omniboxComposebox.files.size);
-    const addedFile = omniboxComposebox.files.get(mockToken);
+    assertEquals(1, omniboxComposebox.attachedContext.size);
+    const addedFile = omniboxComposebox.attachedContext.get(mockToken);
     assertTrue(!!addedFile);
     assertEquals('Google Search', addedFile.name);
     assertEquals('tab', addedFile.type);
-    assertEquals(ContextUploadStatus.kUploadSuccessful, addedFile.status);
+    // The upload is still in flight at this point, so the tab reports
+    // `kUploadStarted` rather than optimistically claiming success.
+    assertEquals(ContextUploadStatus.kUploadStarted, addedFile.status);
     // Verify tab ID mapping.
     assertTrue(omniboxComposebox.addedTabsIds.has(42));
     assertEquals(mockToken, omniboxComposebox.addedTabsIds.get(42));
@@ -383,9 +393,10 @@ suite('OmniboxComposeboxTest', () => {
 
   test(
       'addSearchContext skips autocomplete query for tab when flag is enabled' +
-          ' and source is suggested',
+          ' and source is auto-added',
       async () => {
-        loadTimeData.overrideValues({askGBlockZeroStateSuggestions: true});
+        loadTimeData.overrideValues(
+            {askGBlockAutoTabZeroStateSuggestions: true});
 
         const initialCallCount =
             testProxy.handler.getCallCount('queryAutocomplete');
@@ -415,7 +426,8 @@ suite('OmniboxComposeboxTest', () => {
       'addSearchContext does NOT skip autocomplete query for tab when flag' +
           ' is disabled',
       async () => {
-        loadTimeData.overrideValues({askGBlockZeroStateSuggestions: false});
+        loadTimeData.overrideValues(
+            {askGBlockAutoTabZeroStateSuggestions: false});
 
         const initialCallCount =
             testProxy.handler.getCallCount('queryAutocomplete');
@@ -442,10 +454,88 @@ suite('OmniboxComposeboxTest', () => {
       });
 
   test(
-      'addSearchContext does NOT skip autocomplete query for tab when source' +
-          ' is NOT suggested',
+      'contextual suggestions animate in after a blocked zero state',
       async () => {
-        loadTimeData.overrideValues({askGBlockZeroStateSuggestions: true});
+        loadTimeData.overrideValues(
+            {askGBlockAutoTabZeroStateSuggestions: true});
+
+        const context = {
+          input: '',
+          attachments: [{
+            tabAttachment: {
+              tabId: 42,
+              title: 'Google',
+              url: 'https://google.com',
+              source: TabAttachmentSource.kAutoAdded,
+            },
+          }],
+          toolMode: 0,
+        };
+        omniboxComposebox.addSearchContext(context as unknown as SearchContext);
+        await microtasksFinished();
+
+        // The zero state query was skipped, so there is nothing to animate yet.
+        assertFalse(omniboxComposebox.showDropdown);
+        assertEquals(0, loadInAnimationCount());
+
+        testProxy.page.autocompleteResultChanged(
+            createAutocompleteResultForTesting({
+              queryId: omniboxComposebox.activeQueryId,
+              matches: [createSearchMatchForTesting({
+                allowedToBeDefaultMatch: false,
+              })],
+            }));
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+
+        assertTrue(omniboxComposebox.showDropdown);
+        assertNotEquals(0, loadInAnimationCount());
+      });
+
+  test(
+      'contextual suggestions do not animate when the zero state query was' +
+          ' not blocked',
+      async () => {
+        loadTimeData.overrideValues(
+            {askGBlockAutoTabZeroStateSuggestions: false});
+
+        const context = {
+          input: '',
+          attachments: [{
+            tabAttachment: {
+              tabId: 42,
+              title: 'Google',
+              url: 'https://google.com',
+              source: TabAttachmentSource.kAutoAdded,
+            },
+          }],
+          toolMode: 0,
+        };
+        omniboxComposebox.addSearchContext(context as unknown as SearchContext);
+        await microtasksFinished();
+
+        testProxy.page.autocompleteResultChanged(
+            createAutocompleteResultForTesting({
+              queryId: omniboxComposebox.activeQueryId,
+              matches: [createSearchMatchForTesting({
+                allowedToBeDefaultMatch: false,
+              })],
+            }));
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+
+        // Suggestions were never withheld, so the dropdown appearing is the
+        // ordinary zero state and must not animate.
+        assertTrue(omniboxComposebox.showDropdown);
+        assertEquals(0, loadInAnimationCount());
+      });
+
+  test(
+      'addSearchContext does NOT skip autocomplete query for tab when source' +
+          ' is NOT auto-added',
+      async () => {
+        loadTimeData.overrideValues(
+            {askGBlockAutoTabZeroStateSuggestions: true});
 
         const initialCallCount =
             testProxy.handler.getCallCount('queryAutocomplete');
@@ -480,10 +570,10 @@ suite('OmniboxComposeboxTest', () => {
         const mockToken = 'mock-file-token-2';
         const file = new ComposeboxFile(
             mockToken, 'test.png', 'image/png', InputType.kLensImage);
-        omniboxComposebox.files.set(mockToken, file);
+        omniboxComposebox.attachedContext.set(mockToken, file);
 
-        omniboxComposebox.files =
-            new Map(omniboxComposebox.files);  // Trigger Lit update
+        omniboxComposebox.attachedContext =
+            new Map(omniboxComposebox.attachedContext);  // Trigger Lit update
         await microtasksFinished();
 
         // Carousel should be visible.
@@ -493,8 +583,9 @@ suite('OmniboxComposeboxTest', () => {
         assertTrue(!!carousel);
 
         // Clear files.
-        omniboxComposebox.files.clear();
-        omniboxComposebox.files = new Map(omniboxComposebox.files);
+        omniboxComposebox.attachedContext.clear();
+        omniboxComposebox.attachedContext =
+            new Map(omniboxComposebox.attachedContext);
         await microtasksFinished();
 
         // Carousel should be hidden.
@@ -508,8 +599,9 @@ suite('OmniboxComposeboxTest', () => {
     const mockToken = 'mock-delete-file-token';
     const file = new ComposeboxFile(
         mockToken, 'delete_me.pdf', 'pdf', InputType.kLensFile);
-    omniboxComposebox.files.set(mockToken, file);
-    omniboxComposebox.files = new Map(omniboxComposebox.files);
+    omniboxComposebox.attachedContext.set(mockToken, file);
+    omniboxComposebox.attachedContext =
+        new Map(omniboxComposebox.attachedContext);
     await microtasksFinished();
     let queryAutocompleteCalled = false;
     let queryAutocompleteClearMatches = false;
@@ -522,7 +614,7 @@ suite('OmniboxComposeboxTest', () => {
     omniboxComposebox.deleteFile(mockToken, /*fromUserAction=*/ true);
     await microtasksFinished();
 
-    assertFalse(omniboxComposebox.files.has(mockToken));
+    assertFalse(omniboxComposebox.attachedContext.has(mockToken));
     const deleteArgs = testProxy.handler.getArgs('deleteContext')[0];
     assertEquals(mockToken, deleteArgs[0]);
     assertTrue(queryAutocompleteCalled);
@@ -533,15 +625,16 @@ suite('OmniboxComposeboxTest', () => {
     const mockToken = 'mock-delete-tab-token';
     const file = new ComposeboxFile(
         mockToken, 'tab.html', 'tab', InputType.kBrowserTab, {tabId: 100});
-    omniboxComposebox.files.set(mockToken, file);
+    omniboxComposebox.attachedContext.set(mockToken, file);
     omniboxComposebox.addedTabsIds.set(100, mockToken);
-    omniboxComposebox.files = new Map(omniboxComposebox.files);
+    omniboxComposebox.attachedContext =
+        new Map(omniboxComposebox.attachedContext);
     await microtasksFinished();
 
     omniboxComposebox.deleteFile(mockToken, /*fromUserAction=*/ true);
     await microtasksFinished();
 
-    assertFalse(omniboxComposebox.files.has(mockToken));
+    assertFalse(omniboxComposebox.attachedContext.has(mockToken));
     assertFalse(omniboxComposebox.addedTabsIds.has(100));
     const deleteArgs = testProxy.handler.getArgs('deleteContext')[0];
     assertEquals(mockToken, deleteArgs[0]);
@@ -564,8 +657,7 @@ suite('OmniboxComposeboxTest', () => {
     assertTrue(composebox!.hasAttribute('inert'));
 
     // Dismiss error scrim.
-    scrim.dispatchEvent(new CustomEvent(
-        'dismiss-error-scrim', {bubbles: true, composed: true}));
+    scrim.fire('dismiss-error-scrim');
     await microtasksFinished();
 
     // Error cleared.
@@ -598,7 +690,7 @@ suite('OmniboxComposeboxTest', () => {
     omniboxComposebox.addSearchContext(context);
     await microtasksFinished();
 
-    assertFalse(omniboxComposebox.files.has(mockToken));
+    assertFalse(omniboxComposebox.attachedContext.has(mockToken));
     // Verify errorMessage set (i18n lookup, will be blank in test if not
     // overridden but we verify the property is set to a string).
     assertTrue(omniboxComposebox.errorMessage.length > 0);
@@ -635,7 +727,7 @@ suite('OmniboxComposeboxTest', () => {
         omniboxComposebox.addSearchContext(context);
         await microtasksFinished();
 
-        assertFalse(omniboxComposebox.files.has(mockToken));
+        assertFalse(omniboxComposebox.attachedContext.has(mockToken));
         assertEquals(
             'Unsupported file type error', omniboxComposebox.errorMessage);
       });
@@ -644,8 +736,9 @@ suite('OmniboxComposeboxTest', () => {
     const mockToken = 'mock-delete-event-token';
     const file = new ComposeboxFile(
         mockToken, 'test.png', 'image/png', InputType.kLensImage);
-    omniboxComposebox.files.set(mockToken, file);
-    omniboxComposebox.files = new Map(omniboxComposebox.files);
+    omniboxComposebox.attachedContext.set(mockToken, file);
+    omniboxComposebox.attachedContext =
+        new Map(omniboxComposebox.attachedContext);
     await microtasksFinished();
     const carousel = omniboxComposebox.shadowRoot.querySelector(
         'cr-composebox-file-carousel');
@@ -659,11 +752,7 @@ suite('OmniboxComposeboxTest', () => {
       return null;
     };
 
-    carousel.dispatchEvent(new CustomEvent('delete-file', {
-      detail: {uuid: mockToken, fromUserAction: true},
-      bubbles: true,
-      composed: true,
-    }));
+    carousel.fire('delete-file', {uuid: mockToken, fromUserAction: true});
 
     assertTrue(deleteFileCalled);
     omniboxComposebox.deleteFile = originalDeleteFile;
@@ -677,18 +766,73 @@ suite('OmniboxComposeboxTest', () => {
       title: 'Tab 101',
       url: 'https://tab101.com',
       delayUpload: false,
-      origin: TabUploadOrigin.OTHER,
+      origin: TabAttachmentSource.kOther,
     };
 
     await omniboxComposebox.addTabContextHandleCallback(tabUpload);
     await microtasksFinished();
 
-    assertEquals(1, omniboxComposebox.files.size);
-    const addedFile = omniboxComposebox.files.get(testToken);
+    assertEquals(1, omniboxComposebox.attachedContext.size);
+    const addedFile = omniboxComposebox.attachedContext.get(testToken);
     assertTrue(!!addedFile);
     assertEquals('Tab 101', addedFile.name);
     assertEquals(101, addedFile.tabId);
   });
+
+  test(
+      'addTabContextHandleCallback attaches tab that uploaded early',
+      async () => {
+        // Must be a well-formed token: it is sent over a real Mojo pipe below.
+        const testToken = '12345678901234567890123456789102';
+        testProxy.handler.setPromiseResolveFor('addTabContext', testToken);
+        // The upload finishes before `addTabContext` resolves, so the status
+        // arrives while the token is still unknown to the composebox.
+        testProxy.page.onContextualInputStatusChanged(
+            testToken, ContextUploadStatus.kUploadSuccessful, null);
+        await testProxy.page.$.flushForTesting();
+
+        await omniboxComposebox.addTabContextHandleCallback({
+          tabId: 102,
+          title: 'Tab 102',
+          url: 'https://tab102.com',
+          delayUpload: false,
+          origin: TabAttachmentSource.kOther,
+        });
+        await omniboxComposebox.updateComplete;
+        await microtasksFinished();
+
+        const addedFile = omniboxComposebox.attachedContext.get(testToken);
+        assertTrue(!!addedFile);
+        assertEquals(ContextUploadStatus.kUploadSuccessful, addedFile.status);
+        // The buffered status is consumed, so nothing is left pending.
+        assertTrue(omniboxComposebox.fileUploadsComplete);
+      });
+
+  test(
+      'addTabContextHandleCallback drops tab whose upload already failed',
+      async () => {
+        const testToken = '12345678901234567890123456789103';
+        testProxy.handler.setPromiseResolveFor('addTabContext', testToken);
+        // The upload fails before `addTabContext` resolves.
+        testProxy.page.onContextualInputStatusChanged(
+            testToken, ContextUploadStatus.kUploadFailed, null);
+        await testProxy.page.$.flushForTesting();
+
+        const attachment = await omniboxComposebox.addTabContextHandleCallback({
+          tabId: 103,
+          title: 'Tab 103',
+          url: 'https://tab103.com',
+          delayUpload: false,
+          origin: TabAttachmentSource.kOther,
+        });
+        await omniboxComposebox.updateComplete;
+        await microtasksFinished();
+
+        // The failed upload must not be attached as if it had succeeded.
+        assertEquals(null, attachment);
+        assertEquals(0, omniboxComposebox.attachedContext.size);
+        assertFalse(omniboxComposebox.addedTabsIds.has(103));
+      });
 
   test('addTabContextHandleCallback failure sets errorMessage', async () => {
     testProxy.handler.setPromiseRejectFor(
@@ -699,7 +843,7 @@ suite('OmniboxComposeboxTest', () => {
       title: 'Tab 101',
       url: 'https://tab101.com',
       delayUpload: false,
-      origin: TabUploadOrigin.OTHER,
+      origin: TabAttachmentSource.kOther,
     };
     // Mock i18n for the error key.
     omniboxComposebox.i18n = (key: string) => {
@@ -712,7 +856,7 @@ suite('OmniboxComposeboxTest', () => {
     await omniboxComposebox.addTabContextHandleCallback(tabUpload);
     await microtasksFinished();
 
-    assertEquals(0, omniboxComposebox.files.size);
+    assertEquals(0, omniboxComposebox.attachedContext.size);
     assertEquals('File too large error', omniboxComposebox.errorMessage);
   });
 
@@ -818,8 +962,9 @@ suite('OmniboxComposeboxTest', () => {
             mockToken, 'test.png', 'image/png', InputType.kLensImage,
             {supportsUnimodal: false});
 
-        omniboxComposebox.files.set(mockToken, file);
-        omniboxComposebox.files = new Map(omniboxComposebox.files);
+        omniboxComposebox.attachedContext.set(mockToken, file);
+        omniboxComposebox.attachedContext =
+            new Map(omniboxComposebox.attachedContext);
         omniboxComposebox.input = '';
         await omniboxComposebox.updateComplete;
         await microtasksFinished();
@@ -973,8 +1118,9 @@ suite('OmniboxComposeboxTest', () => {
 
   test('Cancel button closes composebox when there is no content', async () => {
     omniboxComposebox.input = '';
-    omniboxComposebox.files.clear();
-    omniboxComposebox.files = new Map(omniboxComposebox.files);
+    omniboxComposebox.attachedContext.clear();
+    omniboxComposebox.attachedContext =
+        new Map(omniboxComposebox.attachedContext);
     await microtasksFinished();
     omniboxComposebox.suggestInventory = SuggestInventory.kTravel;
     assertEquals(SuggestInventory.kTravel, omniboxComposebox.suggestInventory);
@@ -1018,8 +1164,9 @@ suite('OmniboxComposeboxTest', () => {
     const mockToken = 'mock-file-token';
     const file = new ComposeboxFile(
         mockToken, 'test.png', 'image/png', InputType.kLensImage);
-    omniboxComposebox.files.set(mockToken, file);
-    omniboxComposebox.files = new Map(omniboxComposebox.files);
+    omniboxComposebox.attachedContext.set(mockToken, file);
+    omniboxComposebox.attachedContext =
+        new Map(omniboxComposebox.attachedContext);
     await microtasksFinished();
     let closeEventFired = false;
     omniboxComposebox.addEventListener('close-composebox', () => {
@@ -1032,7 +1179,7 @@ suite('OmniboxComposeboxTest', () => {
     cancelIcon.click();
     await microtasksFinished();
 
-    assertEquals(0, omniboxComposebox.files.size);
+    assertEquals(0, omniboxComposebox.attachedContext.size);
     assertEquals(1, testProxy.handler.getCallCount('clearFiles'));
     assertFalse(closeEventFired);
   });
@@ -1347,15 +1494,12 @@ suite('OmniboxComposeboxTest', () => {
 
   test('suggestion activity link triggers navigation', async () => {
     // Mock results to show the link.
-    const matches = [
-      createSearchMatchForTesting({
-        isNoncannedAimSuggestion: true,
-      }),
-    ];
+    const matches = [createSearchMatchForTesting()];
     testProxy.page.autocompleteResultChanged(
         createAutocompleteResultForTesting({
           queryId: omniboxComposebox.activeQueryId,
           matches: matches,
+          showAimActivityLink: true,
         }));
     await testProxy.page.$.flushForTesting();
     await microtasksFinished();
@@ -1394,15 +1538,12 @@ suite('OmniboxComposeboxTest', () => {
   test(
       'suggestion activity link hidden when suggestions are non canned',
       async () => {
-        const matches = [
-          createSearchMatchForTesting({
-            isNoncannedAimSuggestion: false,
-          }),
-        ];
+        const matches = [createSearchMatchForTesting()];
         testProxy.page.autocompleteResultChanged(
             createAutocompleteResultForTesting({
               queryId: omniboxComposebox.activeQueryId,
               matches: matches,
+              showAimActivityLink: false,
             }));
         await testProxy.page.$.flushForTesting();
         await microtasksFinished();
@@ -2139,7 +2280,17 @@ suite('OmniboxComposeboxTest', () => {
         metricSource: 'NTP_OMNIBOX_COMPOSEBOX',
       });
 
+      loadTimeData.overrideValues({
+        voiceSearchCoherenceComposeboxesEnabled: true,
+      });
+
+      // Recreate omniboxComposebox so updated loadTimeData and WindowProxy
+      // mock take effect.
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      omniboxComposebox = document.createElement('cr-omnibox-composebox');
       omniboxComposebox.showVoiceSearch = true;
+      document.body.appendChild(omniboxComposebox);
+      await microtasksFinished();
       await omniboxComposebox.updateComplete;
     });
 
@@ -2151,6 +2302,17 @@ suite('OmniboxComposeboxTest', () => {
       voiceSearchButton.click();
       await microtasksFinished();
       await omniboxComposebox.updateComplete;
+
+      const animatedGlow =
+          omniboxComposebox.shadowRoot.querySelector('search-animated-glow');
+      if (animatedGlow) {
+        await animatedGlow.updateComplete;
+      }
+      const voiceSearch = omniboxComposebox.shadowRoot.querySelector(
+          'cr-composebox-voice-search');
+      if (voiceSearch) {
+        await voiceSearch.updateComplete;
+      }
     }
 
     async function submitVoiceSearch() {
@@ -2282,7 +2444,7 @@ suite('OmniboxComposeboxTest', () => {
       removeImgButton!.click();
       await microtasksFinished();
       await omniboxComposebox.updateComplete;
-      assertEquals(0, omniboxComposebox.files.size);
+      assertEquals(0, omniboxComposebox.attachedContext.size);
 
       // Remove toolchip:
       omniboxComposebox.inToolMode = false;
@@ -2336,13 +2498,13 @@ suite('OmniboxComposeboxTest', () => {
       removeImgButton!.click();
       await microtasksFinished();
       await omniboxComposebox.updateComplete;
-      assertEquals(0, omniboxComposebox.files.size);
+      assertEquals(0, omniboxComposebox.attachedContext.size);
 
       // Submit:
       await submitVoiceSearch();
 
       assertTrue(omniboxComposebox.inToolMode);
-      assertEquals(0, omniboxComposebox.files.size);
+      assertEquals(0, omniboxComposebox.attachedContext.size);
     });
 
     test('remove toolchip but submit image in voice search mode', async () => {
@@ -2395,7 +2557,7 @@ suite('OmniboxComposeboxTest', () => {
       await submitVoiceSearch();
 
       assertFalse(omniboxComposebox.inToolMode);
-      assertEquals(1, omniboxComposebox.files.size);
+      assertEquals(1, omniboxComposebox.attachedContext.size);
     });
 
     test(
@@ -2451,7 +2613,7 @@ suite('OmniboxComposeboxTest', () => {
           removeImgButton!.click();
           await microtasksFinished();
           await omniboxComposebox.updateComplete;
-          assertEquals(0, omniboxComposebox.files.size);
+          assertEquals(0, omniboxComposebox.attachedContext.size);
 
           // Remove tool chip from voice tool chips container:
           const toolChip =
@@ -2483,7 +2645,7 @@ suite('OmniboxComposeboxTest', () => {
           await omniboxComposebox.updateComplete;
 
           assertFalse(omniboxComposebox.inToolMode);
-          assertEquals(0, omniboxComposebox.files.size);
+          assertEquals(0, omniboxComposebox.attachedContext.size);
         });
 
     test(
@@ -2572,8 +2734,8 @@ suite('OmniboxComposeboxTest', () => {
       const mockToken = 'mock-file-token';
       const file = new ComposeboxFile(
           mockToken, 'test.png', 'image/png', InputType.kLensImage);
-      omniboxComposebox.files.set(mockToken, file);
-      omniboxComposebox.files = new Map(omniboxComposebox.files);
+      omniboxComposebox.attachedContext.set(mockToken, file);
+      omniboxComposebox.attachedContext = new Map(omniboxComposebox.attachedContext);
       await microtasksFinished();
       assertFalse(!!getChip());
     });
@@ -2743,6 +2905,263 @@ suite('OmniboxComposeboxTest', () => {
         },
         configurable: true,
       });
+    });
+  });
+
+  suite('AskGComposeboxPlaceholder', () => {
+    setup(async () => {
+      loadTimeData.overrideValues({
+        askGComposeboxPlaceholderEnabled: true,
+        askAboutTab: 'Ask about this page',
+        searchboxComposePlaceholder: 'Ask AI Mode',
+        composeDeepSearchPlaceholder: 'Ask Deep Search',
+      });
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      omniboxComposebox = document.createElement('cr-omnibox-composebox');
+      document.body.appendChild(omniboxComposebox);
+      await microtasksFinished();
+    });
+
+    const addTabWithSource = async (source: TabAttachmentSource) => {
+      const mockToken = 'mock-tab-token';
+      testProxy.handler.setPromiseResolveFor('addTabContext', mockToken);
+      const context = {
+        input: '',
+        attachments: [{
+          tabAttachment: {
+            tabId: 42,
+            title: 'Google Search',
+            url: 'https://google.com',
+            source,
+          },
+        }],
+        toolMode: 0,
+      };
+      omniboxComposebox.addSearchContext(context as unknown as SearchContext);
+      await microtasksFinished();
+      await testProxy.handler.whenCalled('addTabContext');
+      await microtasksFinished();
+      return mockToken;
+    };
+
+    const addAutoAddedTab = () =>
+        addTabWithSource(TabAttachmentSource.kAutoAdded);
+
+    test('placeholder is default when flag enabled but no tab attached', () => {
+      assertEquals('Ask AI Mode', omniboxComposebox.inputPlaceholder);
+    });
+
+    test('placeholder is default when tab is manually added', async () => {
+      await addTabWithSource(TabAttachmentSource.kContextMenu);
+      assertEquals('Ask AI Mode', omniboxComposebox.inputPlaceholder);
+    });
+
+    test('placeholder becomes "Ask about this page" when auto-added tab is present', async () => {
+      await addAutoAddedTab();
+      assertEquals('Ask about this page', omniboxComposebox.inputPlaceholder);
+    });
+
+    test('placeholder stays "Ask about this page" after inputState update with auto-added tab', async () => {
+      await addAutoAddedTab();
+
+      const inputState = createDefaultInputState();
+      inputState.hintText = 'Ask anything';
+      omniboxComposebox.inputState = inputState;
+      await microtasksFinished();
+
+      assertEquals('Ask about this page', omniboxComposebox.inputPlaceholder);
+    });
+
+    test('placeholder resets to default when auto-added tab is deleted', async () => {
+      const token = await addAutoAddedTab();
+      assertEquals('Ask about this page', omniboxComposebox.inputPlaceholder);
+
+      omniboxComposebox.deleteFile(token);
+      await microtasksFinished();
+
+      assertEquals('Ask AI Mode', omniboxComposebox.inputPlaceholder);
+    });
+
+    test('tool mode overrides the placeholder when active even with auto-added tab', async () => {
+      await addAutoAddedTab();
+
+      const inputState = createDefaultInputState();
+      inputState.activeTool = ToolMode.kDeepSearch;
+      inputState.toolConfigs = [{
+        tool: ToolMode.kDeepSearch,
+        hintText: 'Ask Deep Search',
+        menuLabel: 'Deep Search',
+        chipLabel: '',
+        disableActiveModelSelection: false,
+        aimUrlParams: [],
+        menuTooltip: '',
+        icon: 0,
+      }];
+      omniboxComposebox.inputState = inputState;
+      await microtasksFinished();
+
+      assertEquals('Ask Deep Search', omniboxComposebox.inputPlaceholder);
+    });
+
+    test('uses default placeholder when flag is disabled even with auto-added tab', async () => {
+      loadTimeData.overrideValues({
+        askGComposeboxPlaceholderEnabled: false,
+      });
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      omniboxComposebox = document.createElement('cr-omnibox-composebox');
+      document.body.appendChild(omniboxComposebox);
+      await microtasksFinished();
+
+      await addAutoAddedTab();
+
+      assertEquals('Ask AI Mode', omniboxComposebox.inputPlaceholder);
+    });
+
+    test('passes richImageSuggestionsEnabled to matches dropdown', async () => {
+      loadTimeData.overrideValues({
+        composeboxRichImageSuggestionsEnabled: true,
+      });
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      omniboxComposebox = document.createElement('cr-omnibox-composebox');
+      document.body.appendChild(omniboxComposebox);
+      await microtasksFinished();
+
+      assertTrue(omniboxComposebox.$.matches.richImageSuggestionsEnabled);
+    });
+  });
+
+
+  suite('RichImageSuggestions', () => {
+    function createGridAutocompleteResult() {
+      return createAutocompleteResultForTesting({
+        queryId: omniboxComposebox.activeQueryId,
+        matches: [
+          createSearchMatchForTesting({
+            allowedToBeDefaultMatch: false,
+            suggestionGroupId: 100,
+          }),
+        ],
+        suggestionGroupsMap: {
+          100: {
+            header: 'Images',
+            renderType: RenderType.kGrid,
+            sideType: SideType.kDefaultPrimary,
+          },
+        },
+      });
+    }
+
+    setup(async () => {
+      testProxy.handler.setPromiseResolveFor('getPageClassification', {
+        metricSource: 'NTP_OMNIBOX_COMPOSEBOX',
+      });
+
+      loadTimeData.overrideValues({
+        composeboxRichImageSuggestionsEnabled: true,
+      });
+
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      omniboxComposebox = document.createElement('cr-omnibox-composebox');
+      document.body.appendChild(omniboxComposebox);
+      await microtasksFinished();
+    });
+
+    teardown(() => {
+      loadTimeData.overrideValues({
+        composeboxRichImageSuggestionsEnabled: false,
+      });
+    });
+
+    test('context element has flex column styling', () => {
+      const context =
+          omniboxComposebox.shadowRoot.querySelector<HTMLElement>('#context');
+      assertTrue(context !== null);
+      assertEquals('flex', window.getComputedStyle(context).display);
+      assertEquals('column', window.getComputedStyle(context).flexDirection);
+    });
+
+    test('divider-and-dropdown wraps dropdown', () => {
+      const container =
+          omniboxComposebox.shadowRoot.querySelector('.divider-and-dropdown');
+      assertTrue(container !== null);
+      const dropdown = container.querySelector('#matches');
+      assertTrue(dropdown !== null);
+    });
+
+    test('updates has-grid attribute accordingly', async () => {
+      assertFalse(omniboxComposebox.hasAttribute('has-grid'));
+
+      testProxy.page.autocompleteResultChanged(createGridAutocompleteResult());
+      await testProxy.page.$.flushForTesting();
+      await microtasksFinished();
+
+      assertTrue(omniboxComposebox.hasAttribute('has-grid'));
+
+      testProxy.page.autocompleteResultChanged(
+          createAutocompleteResultForTesting({
+            queryId: omniboxComposebox.activeQueryId,
+            matches: [],
+          }));
+      await testProxy.page.$.flushForTesting();
+      await microtasksFinished();
+
+      assertFalse(omniboxComposebox.hasAttribute('has-grid'));
+    });
+
+    test('does not set has-grid attribute when flag is disabled', async () => {
+      loadTimeData.overrideValues({
+        composeboxRichImageSuggestionsEnabled: false,
+      });
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      omniboxComposebox = document.createElement('cr-omnibox-composebox');
+      document.body.appendChild(omniboxComposebox);
+      await microtasksFinished();
+
+      testProxy.page.autocompleteResultChanged(createGridAutocompleteResult());
+      await testProxy.page.$.flushForTesting();
+      await microtasksFinished();
+
+      assertFalse(omniboxComposebox.hasAttribute('has-grid'));
+    });
+
+    test(
+        'does not set has-grid attribute for non-grid suggestions',
+        async () => {
+          testProxy.page.autocompleteResultChanged(
+              createAutocompleteResultForTesting({
+                queryId: omniboxComposebox.activeQueryId,
+                matches: [
+                  createSearchMatchForTesting({
+                    allowedToBeDefaultMatch: false,
+                    suggestionGroupId: 100,
+                  }),
+                ],
+                suggestionGroupsMap: {
+                  100: {
+                    header: 'Default',
+                    renderType: RenderType.kDefaultVertical,
+                    sideType: SideType.kDefaultPrimary,
+                  },
+                },
+              }));
+          await testProxy.page.$.flushForTesting();
+          await microtasksFinished();
+
+          assertFalse(omniboxComposebox.hasAttribute('has-grid'));
+        });
+
+    test('divider-and-dropdown has order 1 when has-grid is set', async () => {
+      const container = omniboxComposebox.shadowRoot.querySelector<HTMLElement>(
+          '.divider-and-dropdown');
+      assertTrue(container !== null);
+      assertEquals('0', window.getComputedStyle(container).order);
+
+      testProxy.page.autocompleteResultChanged(createGridAutocompleteResult());
+      await testProxy.page.$.flushForTesting();
+      await microtasksFinished();
+
+      assertTrue(omniboxComposebox.hasAttribute('has-grid'));
+      assertEquals('1', window.getComputedStyle(container).order);
     });
   });
 });

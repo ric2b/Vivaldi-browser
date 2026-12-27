@@ -122,11 +122,14 @@ VivaldiAccountManager::VivaldiAccountManager(
     PrefService* local_state,
     os_crypt_async::OSCryptAsync* os_crypt_async,
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-    scoped_refptr<password_manager::PasswordStoreInterface> password_store)
+    scoped_refptr<password_manager::PasswordStoreInterface> password_store,
+    scoped_refptr<password_manager::PasswordStoreInterface>
+        account_password_store)
     : prefs_(prefs),
       local_state_(local_state),
       url_loader_factory_(std::move(url_loader_factory)),
-      password_handler_(std::move(password_store), this) {
+      password_handler_(std::move(password_store), this),
+      account_password_store_(std::move(account_password_store)) {
 #if BUILDFLAG(IS_ANDROID)
   VivaldiAccountManagerAndroid::CreateNow();
 #endif
@@ -222,11 +225,19 @@ void VivaldiAccountManager::Login(const std::string& untrimmed_username,
     password_handler_.ForgetPassword();
   }
 
+  // VAB-13484: the check below is also false after a logout.
+  const bool is_different_account = username != account_info_.username;
+
   if (username == account_info_.username && !account_info_.account_id.empty()) {
     // Trying to re-login into the same account. Don't do a full reset.
     ClearTokens();
   } else {
     Reset();
+    // VAB-13484: don't leave the previous account's passwords behind.
+    if (is_different_account && account_password_store_) {
+      account_password_store_->RemoveLoginsCreatedBetween(
+          FROM_HERE, base::Time(), base::Time::Max());
+    }
   }
 
   account_info_.username = username;

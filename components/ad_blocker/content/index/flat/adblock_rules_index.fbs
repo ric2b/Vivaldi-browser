@@ -6,17 +6,39 @@
 
 namespace adblock_filter.flat;
 
+enum BlockingCategory: ushort (bit_flags) {
+  SECURITY,
+  INTERNAL,
+  AD_BLOCKING_1,
+  AD_BLOCKING_2,
+  AD_BLOCKING_3,
+  AD_BLOCKING_4,
+  AD_BLOCKING_5,
+  AD_BLOCKING_6,
+  AD_BLOCKING_7,
+  AD_BLOCKING_8,
+  AD_BLOCKING_9,
+  AD_BLOCKING_10,
+  AD_BLOCKING_11,
+  AD_BLOCKING_12,
+  AD_BLOCKING_13,
+}
+
 // Identifies a rule based on which source it comes from and its position in
 // the list of rules provided by that source
-table RuleId {
+table RuleIdForCategory {
+  category: BlockingCategory;
   source_id: uint;
-
   rule_nr: uint;
+}
+
+table RuleIdPerCategory {
+  per_category: [RuleIdForCategory];
 }
 
 table PrioritizedRuleList {
   // A list of Rules, Sorted in descending order of rule priority.
-  rules: [RuleId];
+  rules: [RuleIdPerCategory];
 }
 
 // Contains an N-gram (acting as a key in a hash table) and a list of rule IDs
@@ -58,10 +80,11 @@ table RulesMap {
   fallback_rules_by_modifier : [PrioritizedRuleList];
 }
 
-table SourceChecksum {
+table SourceInfo {
   id: uint (key);
 
   checksum: string;
+  enabled_for_categories: ubyte = 0;
 }
 
 enum ContentInjectionRuleType : ubyte {
@@ -69,11 +92,14 @@ enum ContentInjectionRuleType : ubyte {
   SCRIPTLET_INJECTION
 }
 
-
-table ContentInjectionRuleForDomain {
-  rule_id: RuleId;
+table ContentInjectionRuleForDomainAndCategory {
+  rule_id: RuleIdForCategory;
   rule_type: ContentInjectionRuleType;
-  allow_for_domain: bool;
+  allow: bool;
+}
+
+table ContentInjectionRuleForDomain{
+  per_category: [ContentInjectionRuleForDomainAndCategory];
 }
 
 table ContentInjectionRulesTreeNode {
@@ -84,6 +110,10 @@ table ContentInjectionRulesTreeNode {
 
 table ContentInjectionRuleRegex {
   regex: string;
+  // This can be the source if of any rule in rules. It should only be used to
+  // as a precomputed value for which of the rule sources the index should
+  // associate the cached resolved regex with.
+  associate_with_source_id: uint;
   rules: [ContentInjectionRuleForDomain];
 }
 
@@ -95,8 +125,14 @@ table ContentInjectionRulesTreeRoot {
   regexes: [ContentInjectionRuleRegex];
 }
 
+table DefaultStylesheetForCategory {
+  category: BlockingCategory;
+
+  stylesheet: string;
+}
+
 table RulesIndex {
-  sources_checksum: [SourceChecksum];
+  sources_info: [SourceInfo];
 
   // Activation rules are only checked for the frames of a page and the list of
   // all activation types found in matching rules should be extracted when
@@ -120,7 +156,7 @@ table RulesIndex {
   // before they're passed on.
   headers_received_map: RulesMap;
 
-  default_stylesheet : string;
+  default_stylesheet_per_category : [DefaultStylesheetForCategory];
   content_injection_rules_tree: ContentInjectionRulesTreeRoot;
 }
 

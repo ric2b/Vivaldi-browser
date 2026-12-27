@@ -46,7 +46,7 @@ TEST(AdBlockRuleParserTest, ParseMetadata) {
 
   EXPECT_EQ(GURL("https://vivaldi.com"), parse_result.metadata.homepage);
   EXPECT_EQ(GURL("http://www.wtfpl.net/"), parse_result.metadata.license);
-  EXPECT_EQ("Test filter", parse_result.metadata.title);
+  EXPECT_EQ("Test filter", parse_result.title);
   EXPECT_EQ(13u, parse_result.metadata.version);
   EXPECT_EQ(base::Days(2), parse_result.metadata.expires);
 
@@ -354,7 +354,9 @@ TEST(AdBlockRuleParserTest, NakedHostnameIsPureHost) {
 
 TEST(AdBlockRuleParserTest, NakedHostnameIsPureHostDisabled) {
   ParseResult parse_result;
-  RuleParser rule_parser(&parse_result, {.naked_hostname_is_pure_host = false});
+  RuleParser rule_parser(
+      &parse_result,
+      {.public_settings = {.naked_hostname_is_pure_host = false}});
 
   std::vector<RequestFilterRule> expected_rules;
 
@@ -628,7 +630,9 @@ TEST(AdBlockRuleParserTest, HostAnchorsAndStrictBlocking) {
 
 TEST(AdBlockRuleParserTest, StrictBlockingDisabled) {
   ParseResult parse_result;
-  RuleParser rule_parser(&parse_result, {.pure_host_is_document_block = false});
+  RuleParser rule_parser(
+      &parse_result,
+      {.public_settings = {.pure_host_is_document_block = false}});
 
   std::vector<RequestFilterRule> expected_rules;
 
@@ -1722,7 +1726,8 @@ TEST(AdBlockRuleParserTest, CosmeticRules) {
 
 TEST(AdBlockRuleParserTest, ScriptletRules) {
   ParseResult parse_result;
-  RuleParser rule_parser(&parse_result, {.allow_abp_snippets = true});
+  RuleParser rule_parser(&parse_result,
+                         {.public_settings = {.allow_abp_snippets = true}});
 
   ScriptletInjectionRules expected_rules;
 

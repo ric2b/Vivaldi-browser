@@ -19,6 +19,10 @@ namespace tabs {
 class TabModel;
 }
 
+namespace vivaldi {
+  struct TabDuplicateParams;
+}
+
 namespace vivaldi::tab_positioning {
 struct TabBarState;
 struct TabPosition {
@@ -42,7 +46,8 @@ std::optional<TabPosition> DetermineInsertionIndex(
 std::optional<int> DetermineDuplicateIndex(TabStripModel* tab_strip,
                                            content::WebContents* origin,
                                            content::WebContents* contents,
-                                           int add_types);
+                                           int add_types,
+                                           vivaldi::TabDuplicateParams *args);
 
 void HandleStacking(TabStripModel* tab_strip_model,
                     const TabStripModelChange& change);

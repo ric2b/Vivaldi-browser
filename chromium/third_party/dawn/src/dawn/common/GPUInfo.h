@@ -31,8 +31,8 @@
 #include <compare>
 #include <string>
 
-#include "absl/container/inlined_vector.h"
 #include "dawn/common/GPUInfo_autogen.h"
+#include "src/utils/heap_array.h"
 
 namespace dawn::gpu_info {
 
@@ -40,7 +40,7 @@ namespace dawn::gpu_info {
 // D3D12: AA.BB.CCC.DDDD
 // Vulkan: AAA.BBB.CCC.DDD on Nvidia, CCC.DDDD for Intel Windows, and AA.BB.CCC for others,
 // See https://vulkan.gpuinfo.org/
-inline constexpr uint32_t kMaxVersionFields = 4;
+inline constexpr size_t kMaxVersionFields = 4;
 
 class DriverVersion {
   public:
@@ -50,13 +50,13 @@ class DriverVersion {
     uint16_t& operator[](size_t i);
     const uint16_t& operator[](size_t i) const;
 
-    uint32_t size() const;
+    size_t size() const;
     std::string ToString() const;
 
     std::strong_ordering operator<=>(const DriverVersion& other) const;
 
   private:
-    absl::InlinedVector<uint16_t, kMaxVersionFields> mDriverVersion;
+    HeapArray<uint16_t> mDriverVersion;
 };
 
 class IntelWindowsDriverVersion {

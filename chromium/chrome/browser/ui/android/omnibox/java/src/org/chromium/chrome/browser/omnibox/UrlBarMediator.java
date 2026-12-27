@@ -4,35 +4,36 @@
 
 package org.chromium.chrome.browser.omnibox;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
-import android.text.Spanned;
 import android.text.TextUtils;
-import android.view.View.OnKeyListener;
 
 import androidx.annotation.ColorInt;
 import androidx.annotation.VisibleForTesting;
+import androidx.fragment.app.Fragment;
 
 import org.chromium.base.Callback;
-import org.chromium.base.ContextUtils;
 import org.chromium.build.annotations.EnsuresNonNullIf;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.omnibox.UrlBar.ScrollType;
 import org.chromium.chrome.browser.omnibox.UrlBar.UrlBarDelegate;
 import org.chromium.chrome.browser.omnibox.UrlBar.UrlBarTextContextMenuDelegate;
 import org.chromium.chrome.browser.omnibox.UrlBarProperties.AutocompleteText;
 import org.chromium.chrome.browser.omnibox.UrlBarProperties.UrlBarTextState;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
+import org.chromium.chrome.browser.search_engines.settings.SearchEngineSettings;
 import org.chromium.chrome.browser.search_engines.settings.SiteSearchSettings;
 import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.omnibox.AutocompleteInput;
+import org.chromium.components.omnibox.AutocompleteInput.DisplayState;
 import org.chromium.components.omnibox.OmniboxFeatures;
 import org.chromium.components.omnibox.OmniboxUrlEmphasizer.UrlEmphasisSpan;
 import org.chromium.components.omnibox.TextSelection;
+import org.chromium.ui.base.Clipboard;
+import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.GURL;
 
@@ -41,6 +42,8 @@ import java.util.Objects;
 /** Handles collecting and pushing state information to the UrlBar model. */
 @NullMarked
 class UrlBarMediator implements UrlBarTextContextMenuDelegate {
+    private static final String TAG = "UrlBarMediator";
+
     private final Context mContext;
     private final PropertyModel mModel;
 
@@ -53,64 +56,116 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
     // and we couldn't change it by the branded color scheme.
     private boolean mIsHintTextFixedForNtp;
     private boolean mShowOriginOnly;
+    private boolean mIsReparenting;
     private final @Nullable Callback<String> mTextChangeListener;
     private final @Nullable Callback<UrlBarTextChangeInfo> mRichTextChangeListener;
+    private final Callback<@DisplayState Integer> mDisplayStateObserver =
+            this::onDisplayStateChanged;
 
     /**
      * Creates a URLBarMediator.
      *
      * @param context The current Android's context.
      * @param model MVC property model to write changes to.
-     * @param focusChangeCallback The callback that will be notified when focus changes on the
-     *     UrlBar.
      * @param textChangeListener The listener for text changes.
      * @param richTextChangeListener The listener for rich text changes.
-     * @param keyDownListener The listener for key down events.
      */
     public UrlBarMediator(
             Context context,
             PropertyModel model,
             @Nullable Callback<String> textChangeListener,
-            @Nullable Callback<UrlBarTextChangeInfo> richTextChangeListener,
-            @Nullable OnKeyListener keyDownListener) {
+            @Nullable Callback<UrlBarTextChangeInfo> richTextChangeListener) {
         mContext = context;
         mModel = model;
         mTextChangeListener = textChangeListener;
         mRichTextChangeListener = richTextChangeListener;
 
         mModel.set(UrlBarProperties.TEXT_CONTEXT_MENU_DELEGATE, this);
+        mModel.set(UrlBarProperties.ALLOW_MULTILINE_INPUT, false);
         mModel.set(UrlBarProperties.HAS_URL_SUGGESTIONS, false);
         mModel.set(UrlBarProperties.TEXT_CHANGE_LISTENER, this::onTextChanged);
         mModel.set(UrlBarProperties.RICH_TEXT_CHANGE_LISTENER, this::onRichTextChanged);
-        mModel.set(UrlBarProperties.KEY_DOWN_LISTENER, keyDownListener);
         mModel.set(UrlBarProperties.SHOW_HINT_TEXT, true);
-        if (OmniboxFeatures.sOmniboxSiteSearch.isEnabled()) {
+        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(context)) {
             mModel.set(
                     UrlBarProperties.MANAGE_SEARCH_ENGINES_CALLBACK,
-                    this::onManageSiteSearchClicked);
+                    this::onManageSearchEnginesClicked);
         }
         setBrandedColorScheme(BrandedColorScheme.APP_DEFAULT);
         pushTextToModel(/* originChanged= */ false);
     }
 
     public void destroy() {
+        if (mCurrentInput != null) {
+            mCurrentInput.getDisplayStateSupplier().removeObserver(mDisplayStateObserver);
+        }
         mModel.set(UrlBarProperties.TEXT_CONTEXT_MENU_DELEGATE, null);
         mModel.set(UrlBarProperties.TEXT_CHANGE_LISTENER, null);
+        mModel.set(UrlBarProperties.RICH_TEXT_CHANGE_LISTENER, null);
         mModel.set(UrlBarProperties.MANAGE_SEARCH_ENGINES_CALLBACK, null);
     }
 
     /** Signals that the Omnibox input session has begun. */
-    void beginInput(AutocompleteInput input) {
-        mCurrentInput = input;
+    void beginInput(FuseboxSessionState sessionState) {
+        if (mCurrentInput != null) {
+            mCurrentInput.getDisplayStateSupplier().removeObserver(mDisplayStateObserver);
+        }
+        mCurrentInput = sessionState.getAutocompleteInput();
+        mCurrentInput
+                .getDisplayStateSupplier()
+                .addSyncObserverAndCallIfNonNull(mDisplayStateObserver);
         pushCurrentInputToModel();
     }
 
     /** Signals that the Omnibox input session has ended. */
     void endInput() {
         if (!isInInputSession()) return;
-        var data = UrlBarData.forUrl(mCurrentInput.getPageUrl());
-        setUrlBarData(data, ScrollType.SCROLL_TO_TLD, TextSelection.SELECT_END);
+        mCurrentInput.getDisplayStateSupplier().removeObserver(mDisplayStateObserver);
+        mModel.set(UrlBarProperties.ALLOW_MULTILINE_INPUT, false);
+        var pageUrl = mCurrentInput.getPageUrl();
         mCurrentInput = null;
+        var data = UrlBarData.forUrl(pageUrl);
+        setUrlBarData(data, ScrollType.SCROLL_TO_TLD, TextSelection.SELECT_END);
+    }
+
+    private void onDisplayStateChanged(@DisplayState int displayState) {
+        boolean allowMultiline = displayState == DisplayState.SUGGESTIONS;
+        mModel.set(UrlBarProperties.ALLOW_MULTILINE_INPUT, allowMultiline);
+    }
+
+    /** Sets the current selection for the active input session. */
+    void setSelection(TextSelection selection) {
+        if (mCurrentInput != null) {
+            mCurrentInput.setSelection(selection);
+        }
+        mSelection = selection;
+    }
+
+    /**
+     * Signals that the UrlBar is being relocated to a new parent.
+     *
+     * @param currentSelection The current text selection of the UrlBar prior to reparenting.
+     */
+    void startReparenting(TextSelection currentSelection) {
+        mIsReparenting = true;
+        setSelection(currentSelection);
+    }
+
+    /**
+     * Signals that the UrlBar has finished being relocated to a new parent.
+     *
+     * @param postReparentingFocus Whether the UrlBar should be focused.
+     */
+    void finishReparenting(boolean postReparentingFocus) {
+        mIsReparenting = false;
+        if (postReparentingFocus && !isInInputSession()) {
+            pushTextToModel(/* originChanged= */ false);
+        }
+    }
+
+    /** Returns whether the UrlBar is currently being reparented. */
+    boolean isReparenting() {
+        return mIsReparenting;
     }
 
     /* package */ void pushCurrentInputToModel() {
@@ -119,16 +174,41 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
         assert delegate != null;
         UrlBarData data = delegate.getUrlBarDataForCurrentInput();
         setUrlBarData(data, ScrollType.SCROLL_TO_BEGINNING, mCurrentInput.getSelection());
+        if (mCurrentInput.hasPreviewText()) {
+            String userText = mCurrentInput.getUserText();
+            String previewText = mCurrentInput.getPreviewText();
+            if (previewText.startsWith(userText)) {
+                String inlineAutocomplete = previewText.substring(userText.length());
+                setAutocompleteText(
+                        userText,
+                        inlineAutocomplete,
+                        /* additionalText= */ null,
+                        /* siteSearchLabel= */ null);
+            }
+        }
     }
 
     @EnsuresNonNullIf("mCurrentInput")
-    private boolean isInInputSession() {
+    /* package */ boolean isInInputSession() {
         return mCurrentInput != null;
     }
 
     private void onTextChanged(String text) {
+        // Keep mUrlBarData synchronized with user-typed text during an active input session.
+        // This ensures mUrlBarData accurately reflects the current editor content so that
+        // setUrlBarData() can safely deduplicate redundant updates without incorrectly dropping
+        // legitimate changes (e.g. when tapping the Delete button to clear typed text).
+        if (isInInputSession()) {
+            UrlBarData typedData = UrlBarData.forNonUrlText(text);
+            if (!isNewTextEquivalentToExistingText(mUrlBarData, typedData)) {
+                mUrlBarData = typedData;
+            }
+        }
         if (mTextChangeListener != null) {
             mTextChangeListener.onResult(text);
+        }
+        if (isInInputSession()) {
+            mSelection = mCurrentInput.getSelection();
         }
         updateShowHintText(text);
     }
@@ -145,9 +225,12 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
         mModel.set(UrlBarProperties.SHOW_HINT_TEXT, showHintText);
     }
 
-    private void onManageSiteSearchClicked() {
-        SettingsNavigationFactory.createSettingsNavigation()
-                .startSettings(mContext, SiteSearchSettings.class);
+    private void onManageSearchEnginesClicked() {
+        Class<? extends Fragment> fragment =
+                OmniboxFeatures.sOmniboxSiteSearch.isEnabled()
+                        ? SiteSearchSettings.class
+                        : SearchEngineSettings.class;
+        SettingsNavigationFactory.createSettingsNavigation().startSettings(mContext, fragment);
     }
 
     /**
@@ -176,9 +259,14 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
             }
         }
 
-        if (!isInInputSession()
-                && isNewTextEquivalentToExistingText(mUrlBarData, data)
-                && mScrollType == scrollType) {
+        boolean textEquivalent = isNewTextEquivalentToExistingText(mUrlBarData, data);
+        boolean scrollTypeEquivalent =
+                (mScrollType == scrollType)
+                        || (TextUtils.isEmpty(data.displayText)
+                                && TextUtils.isEmpty(mUrlBarData.displayText));
+        boolean selectionEquivalent = !isInInputSession() || mSelection.equals(selection);
+
+        if (textEquivalent && scrollTypeEquivalent && selectionEquivalent) {
             return false;
         }
 
@@ -248,30 +336,11 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
         if (TextUtils.isEmpty(newCharSequence)) return true;
 
         // When not focused, compare the emphasis spans applied to the text to determine
-        // equality.  Internally, TextView applies many additional spans that need to be
+        // equality. Internally, TextView applies many additional spans that need to be
         // ignored for this comparison to be useful, so this is scoped to only the span types
         // applied by our UI.
-        if (!(newCharSequence instanceof Spanned) || !(existingCharSequence instanceof Spanned)) {
-            return false;
-        }
-
-        Spanned currentText = (Spanned) existingCharSequence;
-        Spanned newText = (Spanned) newCharSequence;
-        UrlEmphasisSpan[] currentSpans =
-                currentText.getSpans(0, currentText.length(), UrlEmphasisSpan.class);
-        UrlEmphasisSpan[] newSpans = newText.getSpans(0, newText.length(), UrlEmphasisSpan.class);
-        if (currentSpans.length != newSpans.length) return false;
-        for (int i = 0; i < currentSpans.length; i++) {
-            UrlEmphasisSpan currentSpan = currentSpans[i];
-            UrlEmphasisSpan newSpan = newSpans[i];
-            if (!currentSpan.equals(newSpan)
-                    || currentText.getSpanStart(currentSpan) != newText.getSpanStart(newSpan)
-                    || currentText.getSpanEnd(currentSpan) != newText.getSpanEnd(newSpan)
-                    || currentText.getSpanFlags(currentSpan) != newText.getSpanFlags(newSpan)) {
-                return false;
-            }
-        }
-        return true;
+        return OmniboxViewUtil.haveEquivalentSpans(
+                existingCharSequence, newCharSequence, UrlEmphasisSpan.class);
     }
 
     /**
@@ -281,6 +350,7 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
      * @param autocompleteText The text to be appended to the user text.
      * @param additionalText This string is displayed adjacent to the omnibox if this match is the
      *     default. Will usually be URL when autocompleting a title, and empty otherwise.
+     * @param siteSearchLabel Text label displayed for site search in the URL bar.
      */
     public void setAutocompleteText(
             String userText,
@@ -330,16 +400,6 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
     /** Sets whether the view allows user focus. */
     public void setAllowFocus(boolean allowFocus) {
         mModel.set(UrlBarProperties.ALLOW_FOCUS, allowFocus);
-    }
-
-    /**
-     * Sets whether the view should *permit* multiline input.
-     *
-     * <p>The perimitted/allowed wrapping doesn't imply the wrapping will be applied. Only eligible
-     * input in focused state can wrap. This setting controls only whether wrapping is permitted.
-     */
-    public void setAllowMultilineInput(boolean allowMultilineInput) {
-        mModel.set(UrlBarProperties.ALLOW_MULTILINE_INPUT, allowMultilineInput);
     }
 
     /** Set the listener to be notified for URL direction changes. */
@@ -402,20 +462,8 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
 
     @Override
     public @Nullable String getTextToPaste() {
-        Context context = ContextUtils.getApplicationContext();
-
-        ClipboardManager clipboard =
-                (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-        ClipData clipData = clipboard.getPrimaryClip();
-        if (clipData == null) return null;
-
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < clipData.getItemCount(); i++) {
-            builder.append(clipData.getItemAt(i).coerceToText(context));
-        }
-
-        String stringToPaste = sanitizeTextForPaste(builder.toString());
-        return stringToPaste;
+        String text = Clipboard.getInstance().getCoercedText();
+        return text != null ? sanitizeTextForPaste(text) : null;
     }
 
     /**
@@ -458,15 +506,18 @@ class UrlBarMediator implements UrlBarTextContextMenuDelegate {
         setBrandedColorScheme(brandedColorScheme);
     }
 
-    /** Sets search box hint text color to be colorOnSurface for NTP's un-focus state. */
+    /** Sets search box hint text color for NTP's un-focus state. */
     void setUrlBarHintTextColorForNtp() {
         mIsHintTextFixedForNtp = true;
-        final @ColorInt int hintTextColor = SemanticColorUtils.getDefaultTextColor(mContext);
+        final @ColorInt int hintTextColor =
+                ChromeFeatureList.isEnabled(ChromeFeatureList.NTP_AURORA)
+                        ? SemanticColorUtils.getDefaultTextColorSecondary(mContext)
+                        : SemanticColorUtils.getDefaultTextColor(mContext);
         mModel.set(UrlBarProperties.HINT_TEXT_COLOR, hintTextColor);
     }
 
     /** Sets the search box hint text. */
-    void setUrlBarHintText(String hintText) {
+    void setUrlBarHintText(CharSequence hintText) {
         mModel.set(UrlBarProperties.HINT_TEXT, hintText);
     }
 

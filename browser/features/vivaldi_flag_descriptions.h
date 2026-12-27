@@ -27,6 +27,10 @@ extern const char kDoubleClickMenuInternalName[];
 extern const char kDoubleClickMenuName[];
 extern const char kDoubleClickMenuDescription[];
 
+extern const char kFollowThemeInternalName[];
+extern const char kFollowThemeName[];
+extern const char kFollowThemeDescription[];
+
 extern const char kHorizontalPinnedTabsInternalName[];
 extern const char kHorizontalPinnedTabsName[];
 extern const char kHorizontalPinnedTabsDescription[];
@@ -35,21 +39,21 @@ extern const char kInternalPageReaderModeInternalName[];
 extern const char kInternalPageReaderModeName[];
 extern const char kInternalPageReaderModeDescription[];
 
-extern const char kLocalCalculatorInternalName[];
-extern const char kLocalCalculatorName[];
-extern const char kLocalCalculatorDescription[];
-
 extern const char kNoteEditorName[];
 extern const char kNoteEditorOption[];
 extern const char kNoteEditorDescription[];
 
-extern const char kSettings20InternalName[];
-extern const char kSettings20Name[];
-extern const char kSettings20Description[];
+extern const char kSettings30InternalName[];
+extern const char kSettings30Name[];
+extern const char kSettings30Description[];
 
 extern const char kToolbarOverflowInternalName[];
 extern const char kToolbarOverflowName[];
 extern const char kToolbarOverflowDescription[];
+
+extern const char kVivaldiStackMappingInternalName[];
+extern const char kVivaldiStackMappingName[];
+extern const char kVivaldiStackMappingDescription[];
 
 #if BUILDFLAG(IS_IOS)
 // iOS specific feature flags should be delcared within this block.

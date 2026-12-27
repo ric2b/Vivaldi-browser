@@ -31,6 +31,7 @@
 #include "chrome/common/url_constants.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/primary_account_change_event.h"
+#include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_function_dispatcher.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/buildflags/buildflags.h"
@@ -69,10 +70,12 @@ IdentityAPI::IdentityAPI(content::BrowserContext* context)
 
 IdentityAPI::~IdentityAPI() = default;
 
-IdentityMintRequestQueue* IdentityAPI::mint_queue() { return &mint_queue_; }
+IdentityMintRequestQueue& IdentityAPI::mint_queue() {
+  return mint_queue_;
+}
 
-IdentityTokenCache* IdentityAPI::token_cache() {
-  return &token_cache_;
+IdentityTokenCache& IdentityAPI::token_cache() {
+  return token_cache_;
 }
 
 void IdentityAPI::SetGaiaIdForExtension(const std::string& extension_id,
@@ -199,12 +202,10 @@ void IdentityAPI::MaybeShowChromeSigninDialog(
   }
   on_chrome_signin_dialog_completed_.push_back(std::move(on_complete));
   is_chrome_signin_dialog_open_ = true;
-  browser->GetFeatures()
-      .signin_view_controller()
-      ->MaybeShowChromeSigninDialogForExtensions(
-          extension_name_for_display,
-          base::BindOnce(&IdentityAPI::OnChromeSigninDialogDestroyed,
-                         weak_ptr_factory_.GetWeakPtr()));
+  SigninViewController::From(browser)->MaybeShowChromeSigninDialogForExtensions(
+      extension_name_for_display,
+      base::BindOnce(&IdentityAPI::OnChromeSigninDialogDestroyed,
+                     weak_ptr_factory_.GetWeakPtr()));
 }
 
 void IdentityAPI::OnChromeSigninDialogDestroyed() {
@@ -278,16 +279,16 @@ void IdentityAPI::OnRefreshTokenUpdatedForAccount(
 
 void IdentityAPI::OnExtendedAccountInfoRemoved(
     const AccountInfo& account_info) {
-  DCHECK(!account_info.gaia.empty());
+  DCHECK(!account_info.GetGaiaId().empty());
   EraseStaleGaiaIdsForAllExtensions();
 
-  auto it = accounts_known_to_extensions_.find(account_info.gaia);
+  auto it = accounts_known_to_extensions_.find(account_info.GetGaiaId());
   if (it == accounts_known_to_extensions_.end()) {
     // Account unknown to Extensions.
     return;
   }
   accounts_known_to_extensions_.erase(it);
-  FireOnAccountSignInChanged(account_info.gaia, false);
+  FireOnAccountSignInChanged(account_info.GetGaiaId(), false);
 }
 
 void IdentityAPI::FireOnAccountSignInChanged(const GaiaId& gaia_id,

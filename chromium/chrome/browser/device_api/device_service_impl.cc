@@ -19,7 +19,6 @@
 #include "chrome/browser/permissions/permission_manager_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/web_applications/isolated_web_apps/isolated_web_app_features.h"
-#include "chrome/browser/web_applications/isolated_web_apps/policy/isolated_web_app_policy_constants.h"
 #include "chrome/browser/web_applications/policy/web_app_policy_constants.h"
 #include "chrome/browser/web_applications/web_app_filter.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
@@ -128,8 +127,8 @@ bool IsAffiliatedUser(Profile* profile) {
 
 bool IsTrustedContext(content::RenderFrameHost& host,
                       const url::Origin& origin) {
-  // Do not create the service for the incognito mode.
-  if (GetProfile(host)->IsIncognitoProfile()) {
+  // Do not create the service for incognito or enterprise isolated mode.
+  if (GetProfile(host)->IsPrimaryOTRProfileWithRegularParent()) {
     return false;
   }
 

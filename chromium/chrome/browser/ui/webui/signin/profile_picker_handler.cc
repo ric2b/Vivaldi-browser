@@ -37,6 +37,7 @@
 #include "chrome/browser/profiles/profile_statistics_factory.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
+#include "chrome/browser/signin/chrome_signin_helper.h"
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -72,8 +73,10 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/themes.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/base/webui/web_ui_util.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/color_utils.h"
@@ -165,32 +168,31 @@ std::pair<std::string, bool> GetAvatarIconUrlAndAvatarRingStatus(
     float scale) {
   int avatar_icon_size = avatar_icon_size_dip * scale;
   std::string icon_url;
-  bool has_ai_ring = false;
+  bool has_gradient_ring = false;
   if (base::FeatureList::IsEnabled(switches::kEnableAiSubscriptionAvatarRing) &&
       entry->GetAiSubscriptionTier() > 0 && color_provider) {
     // Note: For linear gradient ring to appear, the corresponding profile
     // needs to have been loaded at least once (with
     // kEnableAiSubscriptionAvatarRing), so that the corresponding profile
-    // attribute entry is written.
-    // TODO(crbug.com/516792698): Clarify if the picker needs to listen and
-    // react to updates in the AI subscription level.
-    has_ai_ring = true;
+    // attribute entry is written. Updates to the AI subscription tier trigger
+    // ProfileAttributesStorage::Observer::OnProfileAiSubscriptionTierUpdated
+    // which refreshes the picker UI list.
+    has_gradient_ring = true;
 
     gfx::ImageSkia avatar_skia = gfx::ImageSkia::CreateFromBitmap(
         entry->GetAvatarIcon(avatar_icon_size).AsBitmap(), scale);
     ui::ImageModel avatar_model = ui::ImageModel::FromImageSkia(avatar_skia);
 
-    avatar_skia = AddLinearGradientRingToAvatar(
-        avatar_model, *color_provider, avatar_icon_size_dip, kAvatarRingGapDip,
-        kAvatarRingThicknessDip);
+    avatar_skia = AddLinearGradientRingToAvatar(avatar_model, *color_provider,
+                                                avatar_icon_size_dip);
 
     SkBitmap bitmap = avatar_skia.GetRepresentation(scale).GetBitmap();
-    return {webui::GetBitmapDataUrl(bitmap), has_ai_ring};
+    return {webui::GetBitmapDataUrl(bitmap), has_gradient_ring};
   }
   gfx::Image icon =
       profiles::GetSizedAvatarIcon(entry->GetAvatarIcon(avatar_icon_size),
                                    avatar_icon_size, avatar_icon_size);
-  return {webui::GetBitmapDataUrl(icon.AsBitmap()), has_ai_ring};
+  return {webui::GetBitmapDataUrl(icon.AsBitmap()), has_gradient_ring};
 }
 
 // ProfileState is the dictionary used to map a `ProfileAttributesEntry` in JS.
@@ -223,19 +225,19 @@ base::DictValue CreateProfileState(const ProfileAttributesEntry* entry,
   } else if (entry->IsSupervised()) {
     profileCardButtonLabel = l10n_util::GetStringFUTF16(
         IDS_PROFILE_PICKER_PROFILE_CARD_LABEL_SUPERVISED, local_profile_name);
-    profile_entry.Set("avatarBadge", "cr:kite");
+    profile_entry.Set("avatarBadge", "cr:family-link");
 #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   } else {
     profile_entry.Set("avatarBadge", "");
   }
-  auto [icon_url, has_ai_ring] = GetAvatarIconUrlAndAvatarRingStatus(
+  auto [icon_url, has_gradient_ring] = GetAvatarIconUrlAndAvatarRingStatus(
       entry, avatar_icon_size_dip, color_provider, scale);
-  if (has_ai_ring && !profileCardButtonLabel.empty()) {
+  if (has_gradient_ring && !profileCardButtonLabel.empty()) {
     profileCardButtonLabel = l10n_util::GetStringFUTF16(
         IDS_PROFILE_AVATAR_NAME_WITH_AI_MEMBERSHIP, profileCardButtonLabel);
   }
   profile_entry.Set("profileCardButtonLabel", profileCardButtonLabel);
-  profile_entry.Set("hasAvatarRing", has_ai_ring);
+  profile_entry.Set("hasAvatarRing", has_gradient_ring);
   profile_entry.Set("avatarIcon", icon_url);
   return profile_entry;
 }
@@ -244,7 +246,8 @@ base::DictValue CreateProfileState(const ProfileAttributesEntry* entry,
 // from the user.
 // Either Sign in to Chrome if there are no eligible profiles.
 // Or add a new Profile if the existing profiles do not match the user's need.
-void OpenLearnMoreURL(bool is_profile_list_empty, Browser* browser) {
+void OpenLearnMoreURL(bool is_profile_list_empty,
+                      BrowserWindowInterface* browser) {
   // Browser may be closing if the Profile was locked after being loaded for
   // example.
   if (!browser || browser->IsDeleteScheduled()) {
@@ -252,12 +255,11 @@ void OpenLearnMoreURL(bool is_profile_list_empty, Browser* browser) {
   }
 
   browser->OpenURL(
-      content::OpenURLParams(
+      content::OpenURLParams::CreateBrowserInitiated(
           GURL(is_profile_list_empty
                    ? chrome::kSigninOnDesktopLearnMoreURL
                    : chrome::kAddNewProfileOnDesktopLearnMoreURL),
-          content::Referrer(), WindowOpenDisposition::NEW_FOREGROUND_TAB,
-          ui::PAGE_TRANSITION_LINK, false),
+          WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK),
       /*navigation_handle_callback=*/{});
 }
 
@@ -892,8 +894,9 @@ ProfilePickerHandler::GetProfilesAttributesForDisplay() {
   // Vector of nullptr entries.
   std::vector<ProfileAttributesEntry*> entries(number_of_profiles);
   for (ProfileAttributesEntry* entry : ordered_entries) {
-    DCHECK(profiles_order_.find(entry->GetPath()) != profiles_order_.end());
-    size_t index = profiles_order_[entry->GetPath()];
+    const auto it = profiles_order_.find(entry->GetPath());
+    DCHECK(it != profiles_order_.end());
+    size_t index = it->second;
     DCHECK_LT(index, number_of_profiles);
     DCHECK(!entries[index]);
     entries[index] = entry;
@@ -965,6 +968,9 @@ void ProfilePickerHandler::OnProfileAdded(const base::FilePath& profile_path) {
   if (entry->IsOmitted()) {
     return;
   }
+  if (is_glic_version_ && !entry->IsGlicEligible()) {
+    return;
+  }
 
   AddProfileToListAndPushUpdates(profile_path);
 }
@@ -983,7 +989,7 @@ void ProfilePickerHandler::OnProfileIsOmittedChanged(
           ->GetProfileAttributesStorage()
           .GetProfileAttributesWithPath(profile_path);
   CHECK(entry);
-  if (entry->IsOmitted()) {
+  if (entry->IsOmitted() || (is_glic_version_ && !entry->IsGlicEligible())) {
     RemoveProfileFromListAndPushUpdates(profile_path);
   } else {
     AddProfileToListAndPushUpdates(profile_path);
@@ -1014,6 +1020,34 @@ void ProfilePickerHandler::OnProfileIsManagedChanged(
 void ProfilePickerHandler::OnProfileSupervisedUserIdChanged(
     const base::FilePath& profile_path) {
   MaybeUpdateGuestMode();
+  PushProfilesList();
+}
+
+void ProfilePickerHandler::OnProfileIsGlicEligibleChanged(
+    const base::FilePath& profile_path) {
+  if (!is_glic_version_) {
+    return;
+  }
+
+  ProfileAttributesEntry* entry =
+      g_browser_process->profile_manager()
+          ->GetProfileAttributesStorage()
+          .GetProfileAttributesWithPath(profile_path);
+  CHECK(entry);
+  if (entry->IsOmitted()) {
+    return;
+  }
+
+  if (entry->IsGlicEligible()) {
+    AddProfileToListAndPushUpdates(profile_path);
+  } else {
+    RemoveProfileFromListAndPushUpdates(profile_path);
+  }
+}
+
+void ProfilePickerHandler::OnProfileAiSubscriptionTierUpdated(
+    const base::FilePath& profile_path,
+    int tier) {
   PushProfilesList();
 }
 

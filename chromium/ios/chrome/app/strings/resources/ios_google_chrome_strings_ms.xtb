@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="ms">
-<translation id="1035560095760914532">Letakkan Chrome pada bahagian bawah untuk mengakses Chrome pada bila-bila masa</translation>
 <translation id="1076643793026027628">Chrome membuka pautan Inkognito YouTube secara automatik dalam Inkognito.</translation>
 <translation id="1081114897601629648">Kata laluan yang berikut tidak diimport kepada Google Password Manager kerana kata laluan tersebut tidak sepadan dengan keperluan.</translation>
 <translation id="1086486568852410168">Cari dengan Google Lens</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Daripada Chrome</translation>
 <translation id="124228879633599436">Chrome anda sudah lapuk. Kemas kinikan Chromium untuk kekal selamat.</translation>
 <translation id="1258531953614971819">Petua Chrome: Alihkan Chrome kepada skrin utama anda</translation>
+<translation id="1333577334443425318">Tetapkan Chrome sebagai penyemak imbas lalai anda untuk berhenti menyalin pautan daripada apl lain.</translation>
 <translation id="1333745675627230582">Main Permainan Dino Chrome</translation>
 <translation id="1343830902827845050">Log masuk ke Chrome</translation>
 <translation id="1352919863522755794">Google Password Manager tidak dapat menyemak kata laluan anda. Cuba periksa sambungan Internet anda.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Tetapkan Chrome sebagai penyemak imbas lalai untuk menyegerakkan tab, kata laluan dan maklumat pembayaran anda pada semua peranti anda</translation>
 <translation id="1504372625950710826">Chrome tidak dapat menyemak kemaskinian. Cuba periksa sambungan internet anda.</translation>
 <translation id="1516692594929310090">Membuka Grid Tab Chrome.</translation>
-<translation id="152319127067424683">Akses Chrome dengan lebih pantas pada Dok iPhone anda.</translation>
 <translation id="1526327845902180576">Apabila dihidupkan:
 <ph name="BEGIN_INDENT" />  • Bantu jadikan Chrome lebih baik untuk orang yang menggunakan ciri ini seperti anda.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Perkara yang perlu dipertimbangkan:
 <translation id="1554731936187952550">Anda mempunyai keselamatan terkuat Chrome terhadap laman web berbahaya</translation>
 <translation id="155816064895200734">Tetapkan Chrome sebagai penyemak imbas lalai</translation>
 <translation id="1580570086594302477">Buka tab Inkognito Chrome baharu.</translation>
+<translation id="1605168141396675642">Elakkan kerumitan penyalinan. Lancarkan pautan terus dalam Chrome.</translation>
 <translation id="1646463005043273333">Buka Tetapan Chrome untuk menetapkan Chrome sebagai penyemak imbas lalai.</translation>
+<translation id="1665695109862533986">Tetapkan Chrome sebagai penyemak imbas lalai anda untuk membuka pautan dalam satu ketikan</translation>
+<translation id="1668930590094369898">Gunakan Chrome sebagai Lalai</translation>
 <translation id="1670609221633730681">Petua Chrome: Pilih kedudukan bar alamat anda</translation>
 <translation id="1683863426423719967">Untuk menerima Peringatan Tab daripada Chrome, hidupkan pemberitahuan dalam Tetapan iOS anda.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Simpan Kata Laluan Anda dalam Chrome</translation>
 <translation id="1790080846677398234">Menambahkan URL yang diinput pada penanda halaman anda dalam Chrome.</translation>
 <translation id="1799920918471566157">Petua Chrome</translation>
+<translation id="1802420021606590788">Chrome memproses tajuk halaman dan URL dalam ruang privasi pada awan</translation>
 <translation id="1830634592642484976">Alamat ini disimpan dalam Chrome pada masa ini. Untuk menggunakan alamat ini pada seluruh produk Google, simpan alamat ini dalam Google Account anda, <ph name="USER_EMAIL" />.</translation>
 <translation id="1891812034154776216">Sembunyikan tab Inkognito yang dibuka apabila anda meninggalkan Chrome</translation>
 <translation id="1894434821386148799">Anda boleh menemukan tetapan Chrome dan pelbagai lagi dalam menu ini</translation>
@@ -56,6 +59,7 @@ Perkara yang perlu dipertimbangkan:
 <translation id="1973910962341002002">Daripada tetapan "<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />", hidupkan "Chrome"</translation>
 <translation id="1984705450038014246">Segerakkan data Chrome anda</translation>
 <translation id="1987779152850321833">Lengkapkan tindakan yang dicadangkan di bawah untuk memanfaatkan Chrome sepenuhnya.</translation>
+<translation id="2049569996960148258">Sembunyikan Gunakan Chrome sebagai Lalai</translation>
 <translation id="2055826352861631739">Gunakan Chrome untuk iPad secara lalai</translation>
 <translation id="2056123005618757196">Selesaikan lebih banyak tugas dengan Google Chrome yang mudah, selamat dan lebih pantas berbanding dahulu.</translation>
 <translation id="2120238739383482109">Membuka penanda halaman Chrome.</translation>
@@ -64,7 +68,6 @@ Perkara yang perlu dipertimbangkan:
 <translation id="2212318912894837281">Masukkan ungkapan laluan untuk menyimpan kata laluan ini dan mendapatkan data Chrome pada semua peranti anda</translation>
 <translation id="2213327331203157297">Untuk melumpuhkan Mod Kunci Semua dalam Chrome, matikan mod tersebut pada iPhone anda.</translation>
 <translation id="2242467532204595597">Gunakan Chrome pada bila-bila masa anda mengetik pautan dalam mesej, dokumen dan apl lain.</translation>
-<translation id="2256384876478573507">Buka Chrome dengan lebih pantas apabila anda bersedia untuk menyemak imbas pada iPhone anda.</translation>
 <translation id="2270691132923135296">Ketahui perkara asas Chrome yang membantu anda untuk bermula</translation>
 <translation id="2311240109311056604">Buka Permainan Dino Chrome.</translation>
 <translation id="2339201583852607431">Kata laluan anda akan disimpan dalam Google Account anda (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Perkara yang perlu dipertimbangkan:
 <translation id="2423077901494354337">Kini anda boleh memanfaatkan Chrome sepenuhnya pada peranti anda.</translation>
 <translation id="2427791862912929107">Chrome mempunyai ciri yang membantu anda mengurus data Internet anda dan kepantasan anda dapat memuatkan halaman web.
 <ph name="BEGIN_LINK" />Ketahui lebih lanjut<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Buka pautan daripada mesej dan dokumen terus dalam Chrome.</translation>
+<translation id="2459400997522001951">Selesaikan tugas pantas dan temukan cara memanfaatkan Chrome sepenuhnya:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Perkara ini berlaku apabila Chrome tidak digunakan selama {THRESHOLD} minit. Hal ini mungkin termasuk sejarah dan autolengkap.}other{Perkara ini berlaku apabila Chrome tidak digunakan selama {THRESHOLD} minit. Hal ini mungkin termasuk sejarah dan autolengkap.}}</translation>
-<translation id="2531823184391665648">Buka Chrome dengan lebih pantas apabila anda bersedia untuk menyemak imbas pada iPad anda.</translation>
 <translation id="2561231791489583059">Gunakan Chrome sebagai penyemak imbas lalai anda untuk kekal dilindungi daripada laman berbahaya &amp; memastikan kata laluan anda selamat</translation>
 <translation id="2574249610672786438">Untuk melihat tab anda daripada mana-mana tempat anda menggunakan Chrome, log masuk ke semua peranti anda</translation>
 <translation id="2576431527583832481">Chrome telah dipertingkatkan! Versi baharu kini boleh didapati.</translation>
@@ -89,7 +93,6 @@ Perkara yang perlu dipertimbangkan:
 <translation id="288992067439702510">Anda telah mencapai had <ph name="LIMIT" /> penanda halaman Google Chrome, maka sesetengah penanda halaman anda belum disimpan dalam Google Account anda.
 
 Penanda halaman baharu tidak boleh disimpan dalam akaun anda sehingga anda memadamkan beberapa penanda halaman. Jika anda log keluar sekarang, penanda halaman yang tidak disimpan akan dipadamkan.</translation>
-<translation id="2901621928549457170">Buka Chrome dengan serta-merta apabila anda menggunakan iPad anda</translation>
 <translation id="2922914028977213693">Ketik di sini untuk memanfaatkan Chrome sepenuhnya pada iPad anda.</translation>
 <translation id="292371311537977079">Tetapan Chrome</translation>
 <translation id="2923827943290349720">Kunci tab Inkognito apabila anda menutup Chrome</translation>
@@ -107,10 +110,10 @@ Penanda halaman baharu tidak boleh disimpan dalam akaun anda sehingga anda memad
 <translation id="3140589780564632473">Cari visual dalam Chrome</translation>
 <translation id="314782365035065913">Akses Chrome lebih pantas daripada dok skrin utama anda</translation>
 <translation id="3167189358072330585">Akaun anda tidak berfungsi pada Google Chrome. Sila hubungi pentadbir domain anda atau gunakan Google Account biasa untuk log masuk.</translation>
-<translation id="320747600144551583">Petua Chrome: Penyemakan imbas selamat dipertingkat akan menyelamatkan hari anda</translation>
 <translation id="322254490661677575">Untuk menggunakan dan menyimpan data Chrome dalam Google Account anda, masukkan ungkapan laluan anda.</translation>
 <translation id="3303503998967553377">Gunakan tindakan Chrome pada iOS</translation>
 <translation id="3348862487678490430">Tambahkan item senarai bacaan pada Chrome</translation>
+<translation id="3350281376951945723">Buka pautan dengan lebih pantas apabila anda menetapkan Chrome sebagai lalai</translation>
 <translation id="3357827134511189025">Log masuk dengan kata laluan &amp; kunci laluan anda yang disimpan daripada mana-mana apl menggunakan Chrome untuk Autolengkap</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Perkara ini berlaku apabila Chrome tidak digunakan selama {THRESHOLD} minit}other{Perkara ini berlaku apabila Chrome tidak digunakan selama {THRESHOLD} minit}}</translation>
 <translation id="3367797402528056312">Selesaikan persediaan Chrome</translation>
@@ -131,26 +134,29 @@ Penanda halaman baharu tidak boleh disimpan dalam akaun anda sehingga anda memad
 <translation id="3827545470516145620">Anda mendapat perlindungan keselamatan standard pada peranti ini</translation>
 <translation id="384394811301901750">Google Chrome tidak dapat menggunakan kamera anda sekarang</translation>
 <translation id="3863841106411295595">Menambahkan URL yang diinput pada senarai bacaan anda dalam Chrome.</translation>
+<translation id="3878515067127964393">Elakkan penyalinan. Tetapkan Chrome sebagai penyemak imbas iOS lalai anda.</translation>
 <translation id="3901001113120561395">Manfaatkan Chrome sepenuhnya.</translation>
 <translation id="3913386780052199712">Dilog masuk ke Chrome</translation>
+<translation id="3913747277937572860">Jadikan Chrome sebagai penyemak imbas lalai anda dan buka kandungan web secara automatik.</translation>
 <translation id="3984746313391923992">Organisasi anda menghendaki anda kekal dilog keluar daripada Chrome.</translation>
 <translation id="3988789688219830639">Google Chrome tidak mempunyai akses ke foto atau video anda. Dayakan akses dalam Tetapan iOS &gt; Privasi &gt; Foto.</translation>
 <translation id="4064699917955374540">Untuk menggunakan dan menyimpan data Chrome dalam Google Account anda, sahkan identiti anda.</translation>
+<translation id="4093789416346364876">Jadikan Chrome sebagai penyemak imbas lalai anda untuk mendapatkan cerapan Gemini di mana-mana sahaja anda menyemak imbas</translation>
 <translation id="411154422556990518">Ikuti kemaskinian penjejakan harga dan petua Chrome.</translation>
-<translation id="4167555379306984168">Lihat ciri baharu dalam Chrome</translation>
 <translation id="417201473131094001">Tidak disokong pada Chrome Canary</translation>
 <translation id="424864128008805179">Log keluar daripada Chrome?</translation>
+<translation id="4314240881330431451">Anda boleh menggunakan Google Lens dalam Chrome untuk mencari apa-apa sahaja yang anda lihat</translation>
 <translation id="4409545895715116037">Kunci laluan yang berikut tidak diimport kepada Google Password Manager kerana kunci laluan tersebut tidak sepadan dengan keperluan.</translation>
 <translation id="4430797724889237570">Buka pautan daripada Gmail, Maps, YouTube dan apl lain dalam Chrome</translation>
 <translation id="447252321002412580">Bantu meningkatkan ciri dan prestasi Chrome</translation>
 <translation id="4523886039239821078">Beberapa tambahan menyebabkan Chrome ranap. Sila nyahpasang:</translation>
 <translation id="4568024439284012497">Akses Chrome dengan lebih pantas pada Skrin Utama iPhone anda.</translation>
 <translation id="4574806550936185355">Hidupkan "Kunci tab Inkognito apabila anda menutup Chrome"</translation>
+<translation id="457825396414281646">Jadikan Chrome penyemak imbas lalai anda untuk membuka pautan dalam satu ketikan</translation>
 <translation id="4633328489441962921">Chrome tidak dapat menyemak kemas kini</translation>
 <translation id="4636900170638246267">Log masuk ke laman ini dan Chrome.</translation>
 <translation id="4647910807533196601">Buka tab terbaharu saya dalam Chrome.</translation>
 <translation id="4693084815234024320">Anda dalam Inkognito Chrome</translation>
-<translation id="4708857722625759026">Akses Chrome dengan lebih pantas pada Dok iPad anda.</translation>
 <translation id="4713740144985377441">Kembali kepada Chrome untuk memuat naik fail anda</translation>
 <translation id="4724297637870447613">Gunakan Chrome di mana-mana sahaja</translation>
 <translation id="4738647308035481133">Halaman Google Chrome</translation>
@@ -164,17 +170,15 @@ Penanda halaman baharu tidak boleh disimpan dalam akaun anda sehingga anda memad
 <translation id="4903674399067644695">Kad ini menunjukkan cadangan tentang cara memanfaatkan Chrome sepenuhnya.</translation>
 <translation id="49200511069271369">Organisasi anda, <ph name="DOMAIN" />, mengurus akaun yang anda log masuk dan cara Chrome boleh digunakan. Pentadbir anda boleh menyediakan atau mengehadkan ciri tertentu.</translation>
 <translation id="4925322001044117929">Gunakan Chrome pada iPad secara Lalai</translation>
-<translation id="4934496192263958600">Log masuk ke Chrome untuk mendapatkan item anda</translation>
 <translation id="496747131578053942">Petua Chrome: Cari perkara yang anda lihat dengan Google Lens</translation>
 <translation id="498985224078955265">Untuk menghantar tab ini ke peranti lain, log masuk Chrome pada kedua-dua peranti.</translation>
 <translation id="5030102366287574140">Chrome dapat membantu untuk memastikan anda selamat daripada pelanggaran data, laman web yang tidak selamat dan pelbagai lagi.</translation>
 <translation id="5109169629909011627">Lihat penanda halaman Chrome</translation>
 <translation id="5112925986883715005">Lihat Senarai Bacaan Chrome</translation>
+<translation id="5116239826668864748">Anda boleh menggunakan Chrome pada bila-bila masa anda mengetik pautan dalam mesej, dokumen dan apl lain</translation>
 <translation id="5119391094379141756">Pilih Chrome</translation>
 <translation id="5123188916260706415">Cari dengan suara dalam Chrome</translation>
 <translation id="5162467219239570114">Chrome sudah lapuk. Jika tiada kemaskinian tersedia dalam <ph name="BEGIN_LINK" />Gedung Apl<ph name="END_LINK" />, mungkin peranti anda sudah tidak menyokong versi baharu Chrome lagi.</translation>
-<translation id="5172049865623113551">Buka Chrome dengan serta-merta apabila anda menggunakan iPhone anda</translation>
-<translation id="5179095426828744632">Akses Chrome dengan lebih pantas daripada dok anda</translation>
 <translation id="5184329579814168207">Buka dalam Chrome</translation>
 <translation id="5190139289262548459">Organisasi anda, <ph name="DOMAIN" />, mengurus akaun yang anda log masuk dan cara Chrome digunakan.</translation>
 <translation id="5209238444239954363">Chrome tidak dapat menyemak kemaskinian. Cuba sebentar lagi.</translation>
@@ -238,10 +242,10 @@ Tunggu beberapa minit sebelum menukar akaun. Jika anda menukar akaun sekarang, d
 <translation id="6484712497741564393">Log masuk sebagai <ph name="EMAIL" />.
 
 Data anda telah disulitkan dengan ungkapan laluan anda. Masukkan ungkapan laluan tersebut untuk menggunakan dan menyimpan data Chrome dalam Google Account anda.</translation>
-<translation id="6511034852811155835">Bawa Chrome bersama anda</translation>
 <translation id="6533470733797826516">Log masuk dengan lebih pantas menggunakan autolengkap Chrome</translation>
 <translation id="6536544321553662809">Tetapkan Chrome sebagai penyemak imbas lalai anda untuk berkongsi dan membuka pautan dengan mudah</translation>
 <translation id="6545449117344801102">Chrome mengesan alamat dan menggunakan Google Maps untuk memberi anda arah dan maklumat setempat.</translation>
+<translation id="660537754475262202">Jadikan Chrome penyemak imbas lalai anda untuk melancarkan pautan di sini dengan serta-merta.</translation>
 <translation id="6611692150236062461">Untuk mendapatkan kata laluan anda yang disimpan dalam apl lain dengan mudah, pilih Chrome untuk Autolengkap.</translation>
 <translation id="6636941099779251629">Organisasi anda menghendaki anda log masuk untuk menggunakan Chrome. <ph name="BEGIN_LINK" />Ketahui lebih lanjut<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">Menghantar bahagian pengeliruan URL kepada Google melalui pelayan privasi yang menyembunyikan alamat IP anda. Jika laman cuba mencuri kata laluan anda atau apabila anda memuat turun fail yang berbahaya, Chrome juga mungkin menghantar URL, termasuk sedikit kandungan halaman, kepada Google.</translation>
@@ -249,7 +253,6 @@ Data anda telah disulitkan dengan ungkapan laluan anda. Masukkan ungkapan laluan
 <translation id="6684809838922667136">Jadikan Chrome lebih baik</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Perkara ini berlaku apabila Chrome tidak digunakan selama {THRESHOLD} minit. Data yang disimpan hanya pada peranti ini semasa anda log masuk akan dipadamkan. Data ini boleh termasuk sejarah dan kata laluan.}other{Perkara ini berlaku apabila Chrome tidak digunakan selama {THRESHOLD} minit. Data yang disimpan hanya pada peranti ini semasa anda log masuk akan dipadamkan. Data ini boleh termasuk sejarah dan kata laluan.}}</translation>
 <translation id="6709398533399187136">Kata laluan anda terdedah dalam suatu pelanggaran data. Pengurus Kata Laluan Google mengesyorkan agar anda menukarnya sekarang.</translation>
-<translation id="6718973358446066955">Anda hampir selesai menyediakan Chrome!</translation>
 <translation id="6820553595690137150">Penyulitan ungkapan laluan tidak termasuk kaedah pembayaran dan alamat.
 
 Untuk menukar tetapan ini, <ph name="BEGIN_LINK" />padamkan data Chrome dalam akaun anda<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Untuk menukar tetapan ini, <ph name="BEGIN_LINK" />padamkan data Chrome dalam ak
 Untuk mendapatkan lebih banyak tetapan yang menggunakan data untuk meningkatkan pengalaman Chrome anda, akses <ph name="BEGIN_LINK" />Perkhidmatan Google<ph name="END_LINK" />.</translation>
 <translation id="6922332667202044570">Padamkan data semakan imbas dalam Chrome.</translation>
 <translation id="6924922227983877439">Buka pautan dalam Chrome secara Lalai</translation>
+<translation id="6926395711547387358">Tetapkan Chrome sebagai Lalai</translation>
 <translation id="6975725306479268850">Pilih Chrome untuk AutoLengkap</translation>
-<translation id="7001031184470316752">Alihkan Chrome kepada dok anda</translation>
 <translation id="7038674195294813388">Buka tetapan Apl Lalai dalam iOS, kemudian ketik "Apl Penyemak Imbas" dan pilih Chrome.</translation>
 <translation id="7056826488869329999">Buka dan Jalankan Pemeriksaan Keselamatan dalam Chrome.</translation>
 <translation id="7061455974939528301">Tekan dan tahan ikon Chrome dan klik "Edit skrin utama"</translation>
 <translation id="7095110968493193530">Kepada Google Password Manager untuk <ph name="EMAIL" /></translation>
 <translation id="7124339256045485976">Pastikan Chrome terkini</translation>
+<translation id="7135936755418321901">Untuk berkongsi lokasi anda dengan laman web, ketik Tetapan untuk membenarkan Chrome menggunakan lokasi anda.</translation>
 <translation id="7145599899567697473">Simpan dan autolengkap kata laluan dalam Chrome</translation>
 <translation id="7161390184744336561">Google Chrome sudah lapuk</translation>
 <translation id="7165736900384873061">Mula menggunakan pengimbas QR Google Chrome</translation>
@@ -277,9 +281,11 @@ Untuk mendapatkan lebih banyak tetapan yang menggunakan data untuk meningkatkan 
 <translation id="722167379782941918">Chrome mengesyorkan perlindungan dipertingkat</translation>
 <translation id="723787869754590019">Gunakan Chrome untuk Autolengkap</translation>
 <translation id="7261678641327190792">Chrome tidak dapat menyemak kata laluan anda</translation>
+<translation id="7272091023280308138">Buka pautan terus dalam Chrome selepas ini tanpa menyalin URL dahulu.</translation>
 <translation id="7272930098487145294">Untuk menyimpan imej, ketik Tetapan untuk membolehkan Chrome membuat penambahan pada foto anda.</translation>
 <translation id="7275945473750112644">Akaun anda diurus oleh <ph name="HOSTED_DOMAIN" />, oleh itu data Chrome anda akan dikosongkan daripada peranti ini</translation>
 <translation id="7284245284340063465">Jika anda terlupa ungkapan laluan anda atau mahu menukar tetapan ini, <ph name="BEGIN_LINK" />padamkan data Chrome dalam akaun anda<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Jika anda memilih atau mengabaikan cadangan, Chrome akan menyesuaikan diri untuk membantu anda memaparkan cadangan yang lebih berkaitan pada masa hadapan.</translation>
 <translation id="7296102444587051536">Chrome untuk iOS</translation>
 <translation id="7299681342915173313">Kini anda boleh menggunakan Chrome pada bila-bila masa anda mengetik pautan dalam e-mel, dokumen dan apl lain.</translation>
 <translation id="7334364820047587268">Anda sudah mempunyai kata laluan untuk akaun ini dalam Google Password Manager anda. Jika anda memilih untuk mengimport salah satu kata laluan di bawah, kata laluan itu akan menggantikan kata laluan sedia ada.</translation>
@@ -292,6 +298,7 @@ Untuk mendapatkan lebih banyak tetapan yang menggunakan data untuk meningkatkan 
 <translation id="7466693328838535498">Masukkan Chrome dalam kotak Widget Carian</translation>
 <translation id="7477056987201678345">Memadamkan data Chrome…</translation>
 <translation id="7492574581995589075">Organisasi anda mematikan keupayaan untuk menggunakan dan menyimpan data Chrome dalam Google Account anda. Penanda halaman, kata laluan baharu dan banyak lagi akan disimpan pada peranti ini sahaja.</translation>
+<translation id="752120807649195785">Tetapkan Chrome sebagai penyemak imbas lalai untuk membuka pautan dalam satu ketikan tanpa perlu menyalin pautan tersebut.</translation>
 <translation id="7540272326042438331">Kongsi Chrome</translation>
 <translation id="7575971113404272499">Petua Chrome: gunakan Chrome secara Lalai</translation>
 <translation id="7581063337314642333">Lawati Grid Tab dalam Chrome</translation>
@@ -331,13 +338,13 @@ Untuk mendapatkan lebih banyak tetapan yang menggunakan data untuk meningkatkan 
 <translation id="8245080522851805544">Pastikan penyemakan imbas anda sulit dengan pengesahan peranti apabila anda menutup Chrome</translation>
 <translation id="8248887045858762645">Petua Chrome</translation>
 <translation id="8265730590513812063">Buka menu Chrome</translation>
+<translation id="8276803169904409881">Tetapkan Chrome sebagai penyemak imbas lalai untuk membuka pautan dengan serta-merta daripada apl lain.</translation>
 <translation id="8284376267694582021">Untuk mendapatkan ciri keselamatan kanak-kanak, anda boleh menggunakan Google Account yang disediakan untuk kanak-kanak atau menggunakan Chrome tanpa akaun. <ph name="BEGIN_LINK" />Ketahui lebih lanjut<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Kaedah pembayaran dan alamat tidak akan disulitkan. Sejarah penyemakan imbas daripada Chrome tidak akan disegerakkan.
 
 Orang yang mengetahui ungkapan laluan anda sahaja yang dapat membaca data anda yang disulitkan. Ungkapan laluan tidak dihantar kepada atau disimpan oleh Google. Jika anda terlupa ungkapan laluan anda atau mahu menukar tetapan ini, <ph name="BEGIN_LINK" />padamkan data Chrome dalam akaun anda<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Hak Cipta <ph name="YEAR" /> Google LLC. Hak cipta terpelihara.</translation>
 <translation id="8371138994040262994">Buka tetapan dalam Chrome.</translation>
-<translation id="8375378038757507658">Gunakan Chrome dengan mudah pada bila-bila masa anda mengetik pautan dalam mesej atau apl lain.</translation>
 <translation id="8387459386171870978">Terus menggunakan Chrome</translation>
 <translation id="8392023217086447677">Dibuka dalam Chrome Inkognito</translation>
 <translation id="840168496893712993">Beberapa tambahan menyebabkan Chrome ranap. Sila cuba menyahpasang tambahan tersebut.</translation>
@@ -352,10 +359,12 @@ Data anda telah disulitkan dengan ungkapan laluan pada <ph name="TIME" />. Masuk
 <translation id="8544583291890527417">Makluman tentang sebarang masalah privasi atau keselamatan yang dikesan oleh Chrome untuk anda.</translation>
 <translation id="855027533751209304">Petua Chrome: Cari perkara yang anda lihat</translation>
 <translation id="8558480467877843976">Kini anda boleh menggunakan Chrome pada bila-bila masa anda menyemak imbas atau mengetik pautan dalam mesej, dokumen dan apl lain.</translation>
+<translation id="8589791109349384456">Tindakan mematikan cadangan tidak mengawal pemprosesan tajuk halaman dan URL Chrome untuk ciri lain. Anda boleh mengurus akses kepada data ini dalam <ph name="BEGIN_LINK" />tetapan penyegerakan<ph name="END_LINK" /> anda.</translation>
 <translation id="8603022514504485810">Google Password Manager tidak dapat menyemak semua kata laluan. Cuba lagi esok atau <ph name="BEGIN_LINK" />semak kata laluan dalam Google Account anda.<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">Gunakan kata laluan, sejarah, penanda halaman dan kad kredit Safari anda dalam Chrome</translation>
 <translation id="8630122478628016441">Hidupkan “Kunci tab Inkognito apabila anda menutup Chrome”.</translation>
 <translation id="8673726683583791503">Membeli-belah dengan Google Lens</translation>
+<translation id="869525545193934083">Video skrin penuh tentang cara menetapkan Chrome sebagai lalai: Buka tetapan Chrome dalam iOS, ketik "Apl Penyemak Imbas Lalai" dan pilih Chrome.</translation>
 <translation id="8765470054473112089">Apabila anda menaip dalam bar alamat atau kotak carian, Chrome menghantar perkara yang anda taip ke enjin carian lalai anda untuk mendapatkan cadangan yang lebih baik. Tetapan ini dimatikan dalam Inkognito.</translation>
 <translation id="8772179140489533211">Memaparkan gesaan untuk log masuk ke Chrome.</translation>
 <translation id="8788269841521769222">Anda tidak perlu mengingati kata laluan ini. Kata laluan ini akan disimpan pada Pengurus Kata Laluan Google untuk <ph name="EMAIL" /></translation>
@@ -369,6 +378,7 @@ Data anda telah disulitkan dengan ungkapan laluan pada <ph name="TIME" />. Masuk
 <translation id="8865415417596392024">Data Chrome dalam akaun anda</translation>
 <translation id="8874688701962049679">Petua tentang memanfaatkan Chrome sepenuhnya.</translation>
 <translation id="8897749957032330183">Kata laluan disimpan pada Google Password Manager pada peranti ini.</translation>
+<translation id="898288749595466683">Berhenti menyalin URL. Tetapkan Chrome sebagai penyemak imbas lalai untuk memuatkan halaman secara terus.</translation>
 <translation id="9004772704776174843">Chrome sudah dilog keluar</translation>
 <translation id="9068336935206019333">Buka dalam Inkognito Chrome</translation>
 <translation id="9082304295862405388">Gemini mungkin menggunakan lokasi tepat anda, bergantung pada kebenaran yang telah anda berikan kepada Chrome</translation>

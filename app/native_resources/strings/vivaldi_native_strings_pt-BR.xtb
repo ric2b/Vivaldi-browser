@@ -37,10 +37,8 @@
 <translation id="1985669426322966465">Atualização de Software</translation>
 <translation id="2079036669923635404">Clique aqui para atualizar o Vivaldi para a versão <ph name="VERSION" />.</translation>
 <translation id="2141974047387702305">Ocorreu um erro enquanto baixava a atualização. Por favor, cheque sua conexão com a internet e tente novamente mais tarde.</translation>
-<translation id="2225863440766607138">Rastreadores</translation>
 <translation id="2226825946708954262">⚠ Continuar com perda de dados</translation>
 <translation id="2339641773402824483">Procurando atualizações...</translation>
-<translation id="2429571091666452569">Da lista:</translation>
 <translation id="2441056087170876076">Monstro 2</translation>
 <translation id="2444387452209867610">Inserir &amp;nota</translation>
 <translation id="2486841023299517366">Animal 4</translation>
@@ -74,7 +72,6 @@
 <translation id="3259769196742189631">Validar na &amp;W3C</translation>
 <translation id="3291915639428159043">Autoplay bloqueado</translation>
 <translation id="3302905971452834934">Monstro 1</translation>
-<translation id="3308738399950580893">anúncios</translation>
 <translation id="3334610655141903168">(sem título)</translation>
 <translation id="3372505110412186107">Vivaldi <ph name="VERSION" /> é a versão mais recente disponível.</translation>
 <translation id="3383198080133834965">Você está atualizado!</translation>
@@ -90,7 +87,6 @@
 <translation id="3588820906588687999">Abrir imagem em nova &amp;aba</translation>
 <translation id="3601066750251199488">Monstro 3</translation>
 <translation id="3620979700683094848">Sites têm permissão para rodar vídeos automaticamente</translation>
-<translation id="3650023731264842343">Ao carregar a seguinte página:</translation>
 <translation id="3658651522139217005">Opera GX</translation>
 <translation id="3680031241659195730">Uma nova versão do Vivaldi está disponível!</translation>
 <translation id="3694122362646626770">Sites</translation>
@@ -102,7 +98,6 @@
 <translation id="3822431842304177896">Novo Separador</translation>
 <translation id="3832132597516774400">Paisagem 5</translation>
 <translation id="3861977424605124250">Mostrar na inicialização</translation>
-<translation id="3894751534882749287">Se você deseja visualizar a página de qualquer forma, você pode alterar o nível de proteção de rastreamento no pop-up do Bloqueador de Rastreador ou clicando no botão Permitir</translation>
 <translation id="3914946330804881301">Importado do Opera</translation>
 <translation id="3921292902397893431">Monstro 8</translation>
 <translation id="3943857333388298514">Colar</translation>
@@ -132,7 +127,6 @@
 <translation id="4582480609585453144">Abrir Link em Segundo Plano</translation>
 <translation id="4636708767492582204">Enviar por &amp;email</translation>
 <translation id="4677434526832593569">Animal 8</translation>
-<translation id="4736016046474602958">Bloqueador de Rastreador</translation>
 <translation id="474217410105706308">Silenciar Aba</translation>
 <translation id="4861715717329665002">Sessões Salvas Automaticamente</translation>
 <translation id="4881695831933465202">Abrir</translation>
@@ -169,7 +163,6 @@
 <translation id="6234173136417926046">Usar imagem como fundo da Discagem Rápida</translation>
 <translation id="630690498669249215">Arquivo de marcadores do Opera</translation>
 <translation id="6339818817272922368">Conta Local</translation>
-<translation id="6376435169746695498">O carregamento desta página foi bloqueado por um <ph name="BLOCKER_NAME" /> correspondente</translation>
 <translation id="6398710281890660037">Proteger meu perfil</translation>
 <translation id="6438786710866753178">Paisagem 4</translation>
 <translation id="6477028720702061455">Selecione a pasta do perfil do Opera para importar</translation>
@@ -191,12 +184,10 @@
 <translation id="7086554968911045110">Paisagem 7</translation>
 <translation id="7099506190679014195">Atualização segura do armazenamento de chaves</translation>
 <translation id="7111492742514999492">Paisagem 9</translation>
-<translation id="7113310725918019676">Permitir <ph name="BLOCKED_TYPE" /> de <ph name="DOMAIN" /></translation>
 <translation id="7277237102285741596">https://vivaldi.com/blog/manifest-v3-webrequest-and-ad-blockers/</translation>
 <translation id="7283555985781738399">Modo convidado</translation>
 <translation id="7321500017121629018">Ativado ontem</translation>
 <translation id="7337881442233988129">Chromium</translation>
-<translation id="7421665776469827022">Dados salvos</translation>
 <translation id="7454640759045234067">Rastreadores bloqueados</translation>
 <translation id="7515032462649518126">Selecionar uma imagem de avatar personalizada</translation>
 <translation id="7581266044164103589">Falha ao iniciar o instalador da atualização. Por favor, cheque se o computador tem memória ou espaço em disco suficiente e tente novamente mais tarde.</translation>
@@ -215,7 +206,6 @@
 <translation id="8034402064393340023">O nosso compromisso com a sua privacidade</translation>
 <translation id="8044382196220116469">Não permite que sites rodem vídeos automaticamente</translation>
 <translation id="8099620695029051217">&amp;Copiar endereço da página</translation>
-<translation id="8119307142152921512">rastreadores e anúncios</translation>
 <translation id="8197810018650377191">Adicionar página aos Marcadores</translation>
 <translation id="8248593573177859437">Relatório de privacidade</translation>
 <translation id="8261506727792406068">Excluir</translation>
@@ -240,7 +230,6 @@
 <translation id="8837256239226739065">Inspecionar trabalhador de serviço em segundo plano</translation>
 <translation id="8894900864683381599">Criar pai&amp;nel web deste link</translation>
 <translation id="8912720443398351457">Deseja realmente fechar o Vivaldi?</translation>
-<translation id="8940028675168378100">Bloqueado pelo <ph name="BLOCKER_NAME" /></translation>
 <translation id="8947109330183116400">Selecione um aquivo HTML de Marcadores</translation>
 <translation id="9017566390391482291">Selecione a pasta do perfil do Vivaldi para importar</translation>
 <translation id="9048058608784130603">Atualização pendente: <ph name="VERSION" /></translation>
@@ -253,7 +242,6 @@
 <translation id="9149866541089851383">Editar...</translation>
 <translation id="9157539936604258187">&amp;Abrir link</translation>
 <translation id="9169060351863393881">Opera 12.x</translation>
-<translation id="9180553614777056266">Bloqueador de Anúncios</translation>
 <translation id="9188210215803842004">Detalhes dos sites e rastreadores</translation>
 <translation id="939305735877869636">Brave</translation>
 <translation id="970294721402795299">Paisagem 16</translation>

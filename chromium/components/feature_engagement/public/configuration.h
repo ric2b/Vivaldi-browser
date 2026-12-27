@@ -10,6 +10,7 @@
 #include <ostream>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -49,9 +50,10 @@ enum StorageType {
 // verifying their relationship.
 struct Comparator {
  public:
-  Comparator();
-  Comparator(ComparatorType type, uint32_t value);
-  ~Comparator();
+  constexpr Comparator() : type(ANY), value(0) {}
+  constexpr Comparator(ComparatorType type, uint32_t value)
+      : type(type), value(value) {}
+  constexpr ~Comparator() = default;
 
   friend bool operator==(const Comparator&, const Comparator&) = default;
   friend auto operator<=>(const Comparator&, const Comparator&) = default;
@@ -64,6 +66,10 @@ struct Comparator {
   uint32_t value;
 };
 
+inline constexpr Comparator kAlwaysTrue(ANY, 0);
+inline constexpr Comparator kAlwaysAvailable(ANY, 0);
+inline constexpr Comparator kNoRestrictions(ANY, 0);
+
 std::ostream& operator<<(std::ostream& os, const Comparator& comparator);
 
 // A EventConfig contains all the information about how many times
@@ -72,10 +78,17 @@ std::ostream& operator<<(std::ostream& os, const Comparator& comparator);
 struct EventConfig {
  public:
   EventConfig();
-  EventConfig(const std::string& name,
+  // Takes std::string_view rather than const std::string& so that the many
+  // static-configuration call sites do not each materialize a temporary
+  // std::string inline.
+  EventConfig(std::string_view name,
               Comparator comparator,
               uint32_t window,
               uint32_t storage);
+  EventConfig(const EventConfig&);
+  EventConfig& operator=(const EventConfig&);
+  EventConfig(EventConfig&&) noexcept;
+  EventConfig& operator=(EventConfig&&) noexcept;
   ~EventConfig();
 
   friend bool operator==(const EventConfig&, const EventConfig&) = default;

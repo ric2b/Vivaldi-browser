@@ -597,7 +597,7 @@ bool MetadataIT35SampleEntry::Parse(BoxReader* reader) {
   RCHECK(reader->ReadVec(&it35_prefix, it35_identifier_length));
 
   if (gfx::HdrMetadataAgtm::IsEnabled() && MatchesAgtmT35(it35_prefix)) {
-    it35_prefix_type = IT35PrefixType::kSmpteSt2094App5;
+    it35_prefix_type = MetadataTrack::IT35PrefixType::kSmpteSt2094App5;
   }
   return true;
 }
@@ -1753,7 +1753,7 @@ bool AC4SpecificBox::Parse(BoxReader* reader) {
 }
 #endif  // BUILDFLAG(ENABLE_PLATFORM_AC4_AUDIO)
 
-#if BUILDFLAG(ENABLE_IAMF_AUDIO)
+#if BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || BUILDFLAG(ENABLE_IAMF_TOOLS)
 enum IamfConfigObuType {
   // The following enum values are mapped to their respective Config OBU
   // values in the IAMF specification.
@@ -1782,11 +1782,7 @@ bool IamfSpecificBox::Parse(BoxReader* reader) {
   uint32_t config_obus_size;
   RCHECK(ReadLeb128Value(reader, &config_obus_size));
 
-  base::span<const uint8_t> buffer =
-      reader->buffer().subspan(reader->pos(), config_obus_size);
-  ia_descriptors.assign(buffer.begin(), buffer.end());
-
-  RCHECK(reader->SkipBytes(config_obus_size));
+  RCHECK(reader->ReadVec(&ia_descriptors, config_obus_size));
 
   BufferReader config_reader(ia_descriptors);
 
@@ -1794,6 +1790,7 @@ bool IamfSpecificBox::Parse(BoxReader* reader) {
     RCHECK(ReadOBU(&config_reader));
   }
 
+  RCHECK(profile != AudioCodecProfile::kUnknown);
   return true;
 }
 
@@ -1808,15 +1805,27 @@ bool IamfSpecificBox::ReadOBU(BufferReader* reader) {
     case kIamfConfigObuTypeAudioElement:
     case kIamfConfigObuTypeMixPresentation:
       break;
-    case kIamfConfigObuTypeSequenceHeader:
+    case kIamfConfigObuTypeSequenceHeader: {
       uint32_t ia_code;
       RCHECK(reader->Read4(&ia_code));
       RCHECK(ia_code == FOURCC_IAMF);
 
-      RCHECK(reader->Read1(&profile));
-      RCHECK(profile <= 1);
-
+      uint8_t primary_profile;
+      RCHECK(reader->Read1(&primary_profile));
+      switch (primary_profile) {
+        case 0:
+          profile = AudioCodecProfile::kIAMF_SIMPLE;
+          break;
+        case 1:
+          profile = AudioCodecProfile::kIAMF_BASE;
+          break;
+        default:
+          DVLOG(1) << "Unhandled IAMF primary_profile "
+                   << static_cast<int>(primary_profile);
+          return false;
+      }
       break;
+    }
     default:
       DVLOG(1) << "Unhandled IAMF OBU type " << static_cast<int>(obu_type);
       return false;
@@ -1873,7 +1882,7 @@ bool IamfSpecificBox::ReadLeb128Value(BufferReader* reader,
 
   return !error;
 }
-#endif  // BUILDFLAG(ENABLE_IAMF_AUDIO)
+#endif  // BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || ...
 
 AudioSampleEntry::AudioSampleEntry()
     : format(FOURCC_NULL),
@@ -1977,13 +1986,13 @@ bool AudioSampleEntry::Parse(BoxReader* reader) {
   }
 #endif  // BUILDFLAG(ENABLE_PLATFORM_AC4_AUDIO)
 
-#if BUILDFLAG(ENABLE_IAMF_AUDIO)
+#if BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || BUILDFLAG(ENABLE_IAMF_TOOLS)
   if (format == FOURCC_IAMF ||
       (format == FOURCC_ENCA && sinf.format.format == FOURCC_IAMF)) {
     RCHECK_MEDIA_LOGGED(reader->ReadChild(&iacb), reader->media_log(),
                         "Failure parsing IamfSpecificBox (iacb)");
   }
-#endif  // BUILDFLAG(ENABLE_IAMF_AUDIO)
+#endif  // BUILDFLAG(ENABLE_PLATFORM_IAMF_AUDIO) || ...
 
   // Read the FLACSpecificBox, even if CENC is signalled.
   if (format == FOURCC_FLAC ||

@@ -29,10 +29,10 @@
 namespace {
 
 constexpr char kTransactionOutcomeHistogramName[] =
-    "SecurePaymentRequest.Transaction.Outcome";
+    "PaymentRequest.SecurePaymentConfirmation.Transaction.Outcome";
 
 constexpr char kFallbackOutcomeHistogramName[] =
-    "SecurePaymentRequest.Fallback.Outcome";
+    "PaymentRequest.SecurePaymentConfirmation.Fallback.Outcome";
 
 }  // namespace
 
@@ -127,7 +127,7 @@ void SecurePaymentConfirmationController::OnInitialized(
 void SecurePaymentConfirmationController::OnConfirm() {
   if (is_error_dialog_) {
     base::UmaHistogramEnumeration(kFallbackOutcomeHistogramName,
-                                  SecurePaymentRequestOutcome::kAccept);
+                                  SecurePaymentRequestOutcome::kAnotherWay);
 
     is_dialog_showing_ = false;
     // CloseDialog() -> Widget::Close() can potentially synchronously trigger
@@ -323,8 +323,7 @@ void SecurePaymentConfirmationController::
   model_.set_instrument_details_value(app->GetSublabel());
   model_.set_instrument_icon(app->icon_bitmap());
 
-  const mojom::PaymentItemPtr& total = request_->spec()->GetTotal(app);
-  std::u16string total_value = base::UTF8ToUTF16(total->amount->currency);
+  const mojom::PaymentItemPtr& total = app->GetTotalForSpc();
   model_.set_total_value(
       base::StrCat({base::UTF8ToUTF16(total->amount->currency), u" ",
                     CurrencyFormatter(total->amount->currency,

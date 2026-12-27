@@ -33,6 +33,8 @@ import static androidx.browser.trusted.LaunchHandlerClientMode.NAVIGATE_NEW;
 
 import static org.chromium.build.NullUtil.assumeNonNull;
 import static org.chromium.chrome.browser.app.tab_activity_glue.PopupCreatorImpl.EXTRA_REQUESTED_WINDOW_FEATURES;
+import static org.chromium.chrome.browser.flags.ChromeFeatureList.sCctTabSwitcherEnabledForChromeExperiment;
+import static org.chromium.chrome.browser.flags.ChromeFeatureList.sCctTabSwitcherEnabledForEmbedderExperiment;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
@@ -97,7 +99,6 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.CustomTabProfileType;
 import org.chromium.chrome.browser.share.ShareUtils;
 import org.chromium.chrome.browser.tab.Tab;
-import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarButtonVariant;
 import org.chromium.chrome.browser.ui.google_bottom_bar.GoogleBottomBarCoordinator;
 import org.chromium.chrome.browser.ui.google_bottom_bar.proto.IntentParams.GoogleBottomBarIntentParams;
 import org.chromium.chrome.browser.ui.web_app_header.WebAppHeaderUtils;
@@ -133,9 +134,6 @@ import org.vivaldi.browser.common.VivaldiIntentHandler;
 @NullMarked
 public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvider {
     private static final String TAG = "CustomTabIntentData";
-    // Special menu item title used to induce a Java crash for testing purposes.
-    // TODO (crbug.com/527591870): Remove before kSessionRestoreAfterCrash launches.
-    private static final String CRASH_MENU_TITLE = "Induce CCT Crash";
 
     @IntDef({LaunchSourceType.OTHER, LaunchSourceType.MEDIA_LAUNCHER_ACTIVITY})
     @Retention(RetentionPolicy.SOURCE)
@@ -180,6 +178,11 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     /** Indicates the type of UI Custom Tab should use. */
     public static final String EXTRA_UI_TYPE =
             "org.chromium.chrome.browser.customtabs.EXTRA_UI_TYPE";
+
+    public static final String EXTRA_CCT_TAB_SWITCHER_ENABLED_FOR_CHROME_EXPERIMENT =
+            "org.chromium.chrome.browser.customtabs.EXTRA_CCT_TAB_SWITCHER_ENABLED_FOR_CHROME_EXPERIMENT";
+    public static final String EXTRA_CCT_TAB_SWITCHER_ENABLED_FOR_EMBEDDER_EXPERIMENT =
+            "org.chromium.chrome.browser.customtabs.EXTRA_CCT_TAB_SWITCHER_ENABLED_FOR_EMBEDDER_EXPERIMENT";
 
     /** Extra that defines the initial background color (RGB color stored as an integer). */
     public static final String EXTRA_INITIAL_BACKGROUND_COLOR =
@@ -261,6 +264,18 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     public static final String EXPERIMENTS_DISABLE =
             "org.chromium.chrome.browser.customtabs.EXPERIMENTS_DISABLE";
 
+    /** Extra that contains the verified FileHandlingData bundle. */
+    public static final String EXTRA_VERIFIED_FILE_HANDLING_DATA =
+            "org.chromium.chrome.browser.customtabs.EXTRA_VERIFIED_FILE_HANDLING_DATA";
+
+    /** Extra that contains the boolean array indicating write permissions for verified files. */
+    public static final String EXTRA_VERIFIED_FILE_CAN_WRITE =
+            "org.chromium.chrome.browser.customtabs.EXTRA_VERIFIED_FILE_CAN_WRITE";
+
+    /** Extra that contains the verified ShareData bundle. */
+    public static final String EXTRA_VERIFIED_SHARE_DATA =
+            "org.chromium.chrome.browser.customtabs.EXTRA_VERIFIED_SHARE_DATA";
+
     /**
      * Extra that, if set, makes the Custom Tab Activity's height to be x pixels, the Custom Tab
      * will behave as a bottom sheet. x will be clamped between 50% and 100% of screen height.
@@ -330,12 +345,12 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     }
 
     private final Intent mIntent;
-    private final @Nullable SessionHolder<CustomTabsSessionToken> mSession;
+    private final SessionHolder.@Nullable CustomTab mSession;
     private final boolean mIsTrustedIntent;
     private final @Nullable Intent mKeepAliveServiceIntent;
     private final @Nullable Bundle mAnimationBundle;
 
-    private int mUiType;
+    private final int mUiType;
     private final int mTitleVisibilityState;
     private final @Nullable String mMediaViewerUrl;
     private final boolean mEnableEmbeddedMediaExperience;
@@ -392,6 +407,8 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
 
     private final boolean mIsPartialCustomTabFixedHeight;
     private final boolean mContentScrollMayResizeTab;
+    private final boolean mCctTabSwitcherEnabledForChromeExperiment;
+    private final boolean mCctTabSwitcherEnabledForEmbedderExperiment;
 
     /**
      * {@link Network} to be bound when launching a custom tab or tabs that have been pre-created.
@@ -418,14 +435,14 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
      * @param session The connected session for the custom tabs activity, or null.
      * @return True if the intent or session are trusted.
      */
-    public static boolean isTrustedCustomTab(Intent intent, @Nullable SessionHolder<?> session) {
+    public static boolean isTrustedCustomTab(Intent intent, @Nullable SessionHolder session) {
         if (IntentHandler.wasIntentSenderChrome(intent)) return true;
         String packageName = getClientPackageNameFromSessionOrCallingActivity(intent, session);
         return CustomTabsConnection.getInstance().isFirstParty(packageName);
     }
 
     static @Nullable String getClientPackageNameFromSessionOrCallingActivity(
-            Intent intent, @Nullable SessionHolder<?> session) {
+            Intent intent, @Nullable SessionHolder session) {
         String packageNameFromSession =
                 CustomTabsConnection.getInstance().getClientPackageNameForSession(session);
         if (!TextUtils.isEmpty(packageNameFromSession)) return packageNameFromSession;
@@ -439,7 +456,7 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     }
 
     public static void configureIntentForResizableCustomTab(Context context, Intent intent) {
-        SessionHolder<?> session = SessionHolder.getSessionHolderFromIntent(intent);
+        SessionHolder session = SessionHolder.getSessionHolderFromIntent(intent);
         boolean isTrustedCustomTab = isTrustedCustomTab(intent, session);
         String packageName = getClientPackageNameFromSessionOrCallingActivity(intent, session);
         @Px
@@ -584,7 +601,7 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
         mIntent = intent;
 
         CustomTabsSessionToken token = CustomTabsSessionToken.getSessionTokenFromIntent(intent);
-        mSession = token != null ? new SessionHolder<>(token) : null;
+        mSession = token != null ? SessionHolder.of(token) : null;
         mIsTrustedIntent = isTrustedCustomTab(intent, mSession);
 
         mAnimationBundle =
@@ -597,6 +614,39 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
 
         mIsOpenedByChrome = IntentHandler.wasIntentSenderChrome(intent);
 
+        boolean isTwa =
+                mSession != null
+                        && IntentUtils.safeGetBooleanExtra(
+                                intent,
+                                TrustedWebUtils.EXTRA_LAUNCH_AS_TRUSTED_WEB_ACTIVITY,
+                                false);
+
+        mActivityType =
+                isTwa
+                        ? ActivityType.TRUSTED_WEB_ACTIVITY
+                        : isAuthTab() ? ActivityType.AUTH_TAB : ActivityType.CUSTOM_TAB;
+        mTrustedWebActivityAdditionalOrigins =
+                IntentUtils.safeGetStringArrayListExtra(
+                        intent, TrustedWebActivityIntentBuilder.EXTRA_ADDITIONAL_TRUSTED_ORIGINS);
+
+        // Do not fill in `mAllTrustedWebActivityOrigins` yet, because we cannot `getUrlToLoad()`
+        // until native is loaded.
+
+        mTrustedWebActivityDisplayMode = resolveTwaDisplayMode();
+        mTrustedWebActivityDisplayOverrideMode = resolveTwaDisplayOverrideMode();
+
+        mBreakPointDp = getActivityBreakPointFromIntent(intent);
+        mInitialActivityHeight = getInitialActivityHeightFromIntent(intent);
+        mInitialActivityWidth = getInitialActivityWidthFromIntent(intent);
+        mPartialTabToolbarCornerRadius = getToolbarCornerRadiusFromIntent(context, intent);
+        // The default behavior is that the PCCT's height is resizable.
+        @ActivityHeightResizeBehavior
+        int activityHeightResizeBehavior =
+                IntentUtils.safeGetIntExtra(
+                        intent, EXTRA_ACTIVITY_HEIGHT_RESIZE_BEHAVIOR, ACTIVITY_HEIGHT_DEFAULT);
+        mIsPartialCustomTabFixedHeight = activityHeightResizeBehavior == ACTIVITY_HEIGHT_FIXED;
+
+        // Depends on the Trusted Web Activity state resolved above.
         final int requestedUiType =
                 IntentUtils.safeGetIntExtra(intent, EXTRA_UI_TYPE, CustomTabsUiType.DEFAULT);
         mUiType = getCustomTabsUiType(requestedUiType);
@@ -664,30 +714,6 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
         updateExtraMenuItems(menuItems);
         maybeAddShareOption(intent, context);
 
-        boolean isTwa =
-                mSession != null
-                        && IntentUtils.safeGetBooleanExtra(
-                                intent,
-                                TrustedWebUtils.EXTRA_LAUNCH_AS_TRUSTED_WEB_ACTIVITY,
-                                false);
-
-        mActivityType =
-                isTwa
-                        ? ActivityType.TRUSTED_WEB_ACTIVITY
-                        : isAuthTab() ? ActivityType.AUTH_TAB : ActivityType.CUSTOM_TAB;
-        mTrustedWebActivityAdditionalOrigins =
-                IntentUtils.safeGetStringArrayListExtra(
-                        intent, TrustedWebActivityIntentBuilder.EXTRA_ADDITIONAL_TRUSTED_ORIGINS);
-
-        // Do not fill in `mAllTrustedWebActivityOrigins` yet, because we cannot `getUrlToLoad()`
-        // until native is loaded.
-
-        mTrustedWebActivityDisplayMode = resolveTwaDisplayMode();
-        mTrustedWebActivityDisplayOverrideMode = resolveTwaDisplayOverrideMode();
-
-        // After TWA checks, update custom tabs ui types. Order seems to matter
-        // here.
-        mUiType = getCustomTabsUiType(requestedUiType);
         int intentVisibilityState =
                 IntentUtils.safeGetIntExtra(
                         intent,
@@ -737,16 +763,12 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
 
         mGsaExperimentIds = IntentUtils.safeGetIntArrayExtra(intent, EXPERIMENT_IDS);
 
-        mBreakPointDp = getActivityBreakPointFromIntent(intent);
-        mInitialActivityHeight = getInitialActivityHeightFromIntent(intent);
-        mInitialActivityWidth = getInitialActivityWidthFromIntent(intent);
-        mPartialTabToolbarCornerRadius = getToolbarCornerRadiusFromIntent(context, intent);
-        // The default behavior is that the PCCT's height is resizable.
-        @ActivityHeightResizeBehavior
-        int activityHeightResizeBehavior =
-                IntentUtils.safeGetIntExtra(
-                        intent, EXTRA_ACTIVITY_HEIGHT_RESIZE_BEHAVIOR, ACTIVITY_HEIGHT_DEFAULT);
-        mIsPartialCustomTabFixedHeight = activityHeightResizeBehavior == ACTIVITY_HEIGHT_FIXED;
+        mCctTabSwitcherEnabledForChromeExperiment =
+                IntentUtils.safeGetBooleanExtra(
+                        intent, EXTRA_CCT_TAB_SWITCHER_ENABLED_FOR_CHROME_EXPERIMENT, false);
+        mCctTabSwitcherEnabledForEmbedderExperiment =
+                IntentUtils.safeGetBooleanExtra(
+                        intent, EXTRA_CCT_TAB_SWITCHER_ENABLED_FOR_EMBEDDER_EXPERIMENT, false);
 
         mInteractWithBackground = CustomTabsIntent.isBackgroundInteractionEnabled(intent);
         if (IntentUtils.safeHasExtra(intent, EXTRA_ENABLE_BACKGROUND_INTERACTION)) {
@@ -825,10 +847,6 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
             if (TextUtils.isEmpty(title) || pendingIntent == null) {
                 continue;
             }
-            if (CRASH_MENU_TITLE.equals(title)
-                    && !ChromeFeatureList.sSessionRestoreAfterCrash.isEnabled()) {
-                continue;
-            }
             mMenuEntries.add(new Pair<>(title, pendingIntent));
         }
     }
@@ -851,10 +869,6 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
             // Media viewers pass in PendingIntents that contain CHOOSER Intents.  Setting the data
             // in these cases prevents the Intent from firing correctly.
             String menuTitle = mMenuEntries.get(menuIndex).first;
-            if (CRASH_MENU_TITLE.equals(menuTitle)
-                    && ChromeFeatureList.sSessionRestoreAfterCrash.isEnabled()) {
-                throw new RuntimeException("Intentional Java Crash via CCT Menu Option");
-            }
             PendingIntent pendingIntent = mMenuEntries.get(menuIndex).second;
             ActivityOptions options = ActivityOptions.makeBasic();
             ApiCompatibilityUtils.setActivityOptionsBackgroundActivityStartAllowAlways(options);
@@ -896,6 +910,9 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     @BrowserServicesIntentDataProvider.CustomTabsUiType
     private int getCustomTabsUiType(int requestedUiType) {
         if (mNetwork != null) return CustomTabsUiType.NETWORK_BOUND_TAB;
+        if (isTrustedIntent() && requestedUiType == CustomTabsUiType.POPUP) {
+            return CustomTabsUiType.POPUP;
+        }
         if (isTrustedWebActivity()) {
             return CustomTabsUiType.TRUSTED_WEB_ACTIVITY;
         }
@@ -1040,8 +1057,6 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     }
 
     private boolean canAddShareAction() {
-        if (!ChromeFeatureList.sCctAdaptiveButton.isEnabled()) return mToolbarButtons.isEmpty();
-
         if (!canAddMoreToolbarItems()) return false;
 
         if (mShareState == CustomTabsIntent.SHARE_STATE_OFF) {
@@ -1071,7 +1086,7 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
                     && IntentUtils.safeGetBooleanExtra(
                             intent, EXTRA_OPEN_IN_BROWSER_BUTTON_ALLOWED, false)) {
                 openInBrowserState = CustomTabsButtonState.BUTTON_STATE_ON;
-            } else if (!isCpaOnlyOpenInBrowserDefault()) {
+            } else {
                 openInBrowserState = CustomTabsButtonState.BUTTON_STATE_OFF;
             }
         }
@@ -1088,24 +1103,12 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     }
 
     private boolean canAddOpenInBrowserAction(int oibState) {
-        if (!ChromeFeatureList.sCctAdaptiveButton.isEnabled()
-                && oibState == CustomTabsButtonState.BUTTON_STATE_ON) {
-            return mToolbarButtons.isEmpty();
-        }
-
         if (!canAddMoreToolbarItems()) return false;
 
-        if (oibState == CustomTabsButtonState.BUTTON_STATE_OFF) {
-            return false;
-        } else if (oibState == CustomTabsButtonState.BUTTON_STATE_ON) {
+        if (oibState == CustomTabsButtonState.BUTTON_STATE_ON) {
             return mToolbarButtons.isEmpty() || mShareState != CustomTabsIntent.SHARE_STATE_ON;
-        } else { // oibState == CustomTabsButtonState.BUTTON_STATE_DEFAULT
-            // Give SHARE a higher precedence than OIB. OIB is visible only in CPA+OIB
-            // experiment arm where SHARE is explicitly off.
-            return mToolbarButtons.isEmpty()
-                    && isCpaOnlyOpenInBrowserDefault()
-                    && mShareState == CustomTabsIntent.SHARE_STATE_OFF;
         }
+        return false;
     }
 
     /**
@@ -1404,7 +1407,7 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     }
 
     @Override
-    public @Nullable SessionHolder<CustomTabsSessionToken> getSession() {
+    public SessionHolder.@Nullable CustomTab getSession() {
         return mSession;
     }
 
@@ -1694,7 +1697,7 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     @Override
     public @Nullable ShareData getShareData() {
         Bundle bundle =
-                IntentUtils.safeGetParcelableExtra(
+                IntentUtils.safeGetBundleExtra(
                         getIntent(), TrustedWebActivityIntentBuilder.EXTRA_SHARE_DATA);
         if (bundle == null) return null;
         try {
@@ -1905,9 +1908,7 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
 
     @Override
     public boolean isOptionalButtonSupported() {
-        return ChromeFeatureList.sCctAdaptiveButton.isEnabled()
-                && !isTrustedWebActivity()
-                && mUiType == CustomTabsUiType.DEFAULT;
+        return !isTrustedWebActivity() && mUiType == CustomTabsUiType.DEFAULT;
     }
 
     private static boolean isDisplayModeSupported(
@@ -1989,13 +1990,6 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
         return IntentUtils.safeGetIntExtra(getIntent(), EXTRA_ANDROID_BROWSER_HELPER_VERSION, 0);
     }
 
-    private boolean isCpaOnlyOpenInBrowserDefault() {
-        return ChromeFeatureList.sCctAdaptiveButton.isEnabled()
-                && ChromeFeatureList.sCctAdaptiveButtonContextualOnly.getValue()
-                && ChromeFeatureList.sCctAdaptiveButtonDefaultVariant.getValue()
-                        == AdaptiveToolbarButtonVariant.OPEN_IN_BROWSER;
-    }
-
     @Override
     public @Nullable WindowFeatures getRequestedWindowFeatures() {
         if (mUiType != CustomTabsUiType.POPUP) {
@@ -2017,6 +2011,19 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
                         tabProvider, this, outboundIntent, viewId);
     }
 
+    @Override
+    public boolean isCctTabSwitcherEnabled() {
+        boolean isEnabledForEmbedderExperiment =
+                sCctTabSwitcherEnabledForEmbedderExperiment.isEnabled()
+                        && mCctTabSwitcherEnabledForEmbedderExperiment;
+
+        boolean isEnabledForChromeExperiment =
+                sCctTabSwitcherEnabledForChromeExperiment.isEnabled()
+                        && mCctTabSwitcherEnabledForChromeExperiment;
+
+        return isEnabledForEmbedderExperiment || isEnabledForChromeExperiment;
+    }
+
     /**
      * Vivaldi OEM
      * Returns true if CCT can open in immersive fullscreen (cinema) mode.
@@ -2035,4 +2042,5 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     public float getInitialZoomFactor() {
         return mInitialZoomFactor;
     }
+    // End Vivaldi
 }

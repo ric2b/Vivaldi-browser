@@ -16,6 +16,7 @@
   --mwb-secondary-text-font-size: 11px;
 
   background-color: var(--toolbar-background-color);
+  box-sizing: border-box;
   color: var(--toolbar-text-color);
   display: flex;
   flex-direction: column;
@@ -24,12 +25,26 @@
   margin: 6px 4px 0 4px;
 }
 
+:host([is-side-panel-rearchitecture-enabled]) {
+  margin: 0;
+  padding: 9px 8px;
+}
+
+:host([is-side-panel-rearchitecture-enabled]) cr-icon-button {
+  --cr-icon-button-margin-end: 0;
+  margin-inline-end: 0;
+}
+
 #top-row {
   align-items: center;
   display: flex;
   flex-direction: row;
   height: 20px;
   width: 100%;
+}
+
+:host([is-side-panel-rearchitecture-enabled]) #top-row {
+  height: 28px;
 }
 
 .top-toolbar-title {
@@ -42,12 +57,28 @@
   white-space: nowrap;
 }
 
+permission-dashboard {
+  flex-shrink: 0;
+  margin-inline-end: 8px;
+}
+
 .top-toolbar-logo-container {
   flex: 0;
   height: 18px;
   margin-right: 8px;
   position: relative;
   width: 18px;
+}
+
+:host([is-side-panel-rearchitecture-enabled]) .top-toolbar-logo-container {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  height: auto;
+  justify-content: center;
+  margin-inline-end: 12px;
+  margin-right: 0;
+  width: auto;
 }
 
 .top-toolbar-logo-button {
@@ -64,22 +95,19 @@
   background: var(--toolbar-background-color, #FFF);
   border: none;
   border-radius: 100px;
-  box-shadow: 0 2px 6px 0 rgba(0, 0, 0, 0.2), 0 0 2px 0 rgba(0, 0, 0, 0.12);
+  box-shadow: 0 0 6px 0 rgba(0, 0, 0, 0.17);
   cursor: pointer;
   display: flex;
   height: 28px;
   justify-content: center;
-  left: -5px;
   min-width: 28px;
   padding: 0;
-  position: absolute;
-  top: -5px;
   width: 28px;
 }
 
 :host([dark-mode]) .top-toolbar-logo-button.clickable {
-  background: var(--toolbar-background-color, #292a2d);
-  box-shadow: 0 2px 8px 0 rgba(0, 0, 0, 0.6);
+  background: var(--toolbar-background-color, #22242a);
+  box-shadow: 0 0 6px 0 rgba(255, 255, 255, 0.25);
 }
 
 .top-toolbar-logo-button.clickable:focus-visible {
@@ -131,14 +159,6 @@
 cr-icon-button {
   --cr-icon-button-icon-size: 20px;
   --cr-icon-button-fill-color: var(--toolbar-button-icon-color);
-}
-
-#closeButton:not(:hover)[rounded-corner='true'] {
-  background-color: var(--cr-fallback-color-base-container);
-}
-
-#closeButton[rounded-corner='true'] {
-  border-radius: 6px;
 }
 
 cr-icon-button[hidden] {

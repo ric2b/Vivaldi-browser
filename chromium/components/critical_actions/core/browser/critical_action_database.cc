@@ -4,29 +4,144 @@
 
 #include "components/critical_actions/core/browser/critical_action_database.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/metrics/histogram_functions.h"
+#include "base/strings/cstring_view.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "sql/error_delegate_util.h"
+#include "sql/sqlite_result_code.h"
 #include "sql/statement.h"
+#include "sql/table_management_helpers.h"
 #include "sql/transaction.h"
-#include "url/gurl.h"
 
 namespace critical_actions {
 
 namespace {
 
-constexpr int kCurrentVersion = 1;
-constexpr int kCompatibleVersion = 1;
+// Batch size of 500 amortizes query overhead while staying safely below
+// SQLite's parameter limits (SQLITE_MAX_VARIABLE_NUMBER) and minimizing
+// parser memory.
+constexpr size_t kMaxBatchSize = 500;
+constexpr int kCurrentVersion = 3;
+constexpr int kCompatibleVersion = 3;
+
+constexpr std::string_view kTableNames[] = {
+    "CriticalActionConversations",
+    "CriticalActionVisits",
+    "CriticalActionEntries",
+};
 
 sql::DatabaseOptions GetDatabaseOptions() {
   sql::DatabaseOptions options;
   options.set_page_size(4096);
   options.set_cache_size(32);
   return options;
+}
+
+std::string BuildDeleteQuery(std::string_view table_name) {
+  return base::StrCat(
+      {"DELETE FROM ", table_name, " WHERE critical_action_id = ?"});
+}
+
+std::string BuildDeleteInTimeRangeQuery(std::string_view table_name) {
+  if (table_name == "CriticalActionEntries") {
+    return "DELETE FROM CriticalActionEntries WHERE timestamp >= ? AND "
+           "timestamp < ?";
+  }
+  return base::StrCat({
+      "DELETE FROM ",
+      table_name,
+      " WHERE critical_action_id IN ("
+      "  SELECT critical_action_id FROM CriticalActionEntries WHERE timestamp "
+      ">= ? AND timestamp < ?)",
+  });
+}
+
+std::string BuildDeleteByVisitIdsQuery(std::string_view table_name,
+                                       std::string_view placeholders) {
+  if (table_name == "CriticalActionVisits") {
+    return base::StrCat({"DELETE FROM CriticalActionVisits WHERE visit_id IN (",
+                         placeholders, ")"});
+  }
+  return base::StrCat({
+      "DELETE FROM ",
+      table_name,
+      " WHERE critical_action_id IN ("
+      "  SELECT critical_action_id FROM CriticalActionVisits WHERE visit_id "
+      "IN (",
+      placeholders,
+      "))",
+  });
+}
+
+// Schema definition for version 2. Kept frozen to support sequential
+// migration from version 1.
+bool InitSchemaV2(sql::Database& db) {
+  if (!db.Execute("CREATE TABLE IF NOT EXISTS CriticalActionEntries ("
+                  "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                  "  timestamp INTEGER NOT NULL,"
+                  "  actor_task_id TEXT,"
+                  "  action_type INTEGER NOT NULL,"
+                  "  url TEXT,"
+                  "  metadata TEXT"
+                  ")")) {
+    return false;
+  }
+
+  if (!db.Execute("CREATE INDEX IF NOT EXISTS idx_entries_timestamp ON "
+                  "CriticalActionEntries(timestamp)")) {
+    return false;
+  }
+
+  if (!db.Execute("CREATE INDEX IF NOT EXISTS idx_entries_action_type ON "
+                  "CriticalActionEntries(action_type)")) {
+    return false;
+  }
+
+  if (!db.Execute("CREATE INDEX IF NOT EXISTS idx_entries_actor_task_id ON "
+                  "CriticalActionEntries(actor_task_id)")) {
+    return false;
+  }
+
+  if (!db.Execute("CREATE INDEX IF NOT EXISTS idx_entries_url ON "
+                  "CriticalActionEntries(url)")) {
+    return false;
+  }
+
+  if (!db.Execute("CREATE TABLE IF NOT EXISTS CriticalActionVisits ("
+                  "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                  "  visit_id INTEGER NOT NULL"
+                  ")")) {
+    return false;
+  }
+
+  if (!db.Execute("CREATE INDEX IF NOT EXISTS idx_visits_visit_id ON "
+                  "CriticalActionVisits(visit_id)")) {
+    return false;
+  }
+
+  if (!db.Execute("CREATE TABLE IF NOT EXISTS CriticalActionConversations ("
+                  "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                  "  conversation_id TEXT NOT NULL"
+                  ")")) {
+    return false;
+  }
+
+  if (!db.Execute(
+          "CREATE INDEX IF NOT EXISTS idx_conversations_conversation_id ON "
+          "CriticalActionConversations(conversation_id)")) {
+    return false;
+  }
+
+  return true;
 }
 
 }  // namespace
@@ -65,86 +180,275 @@ bool CriticalActionDatabase::Init() {
     return false;
   }
 
+  if (!MigrateToCurrentVersion()) {
+    return false;
+  }
+
   if (!InitSchema()) {
     return false;
   }
 
-  return transaction.Commit();
+  if (!transaction.Commit()) {
+    return false;
+  }
+
+  if (std::exchange(needs_vacuum_, false)) {
+    DCHECK(!db_.HasActiveTransactions());
+    base::UmaHistogramBoolean("CriticalActions.Database.MigrationVacuumResult",
+                              db_.Vacuum());
+  }
+
+  return true;
 }
 
 bool CriticalActionDatabase::InitSchema() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
-  if (!db_.Execute("CREATE TABLE IF NOT EXISTS CriticalActions ("
+  if (!db_.Execute("CREATE TABLE IF NOT EXISTS CriticalActionEntries ("
                    "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
                    "  timestamp INTEGER NOT NULL,"
-                   "  visit_id INTEGER,"
-                   "  conversation_id TEXT,"
                    "  actor_task_id TEXT,"
                    "  action_type INTEGER NOT NULL,"
-                   "  url TEXT,"
                    "  metadata TEXT"
                    ")")) {
     return false;
   }
 
-  if (!db_.Execute("CREATE INDEX IF NOT EXISTS idx_criticalactions_visit_id ON "
-                   "CriticalActions(visit_id)")) {
+  if (!db_.Execute("CREATE INDEX IF NOT EXISTS idx_entries_timestamp ON "
+                   "CriticalActionEntries(timestamp)")) {
+    return false;
+  }
+
+  if (!db_.Execute("CREATE INDEX IF NOT EXISTS idx_entries_action_type ON "
+                   "CriticalActionEntries(action_type)")) {
+    return false;
+  }
+
+  if (!db_.Execute("CREATE INDEX IF NOT EXISTS idx_entries_actor_task_id ON "
+                   "CriticalActionEntries(actor_task_id)")) {
+    return false;
+  }
+
+  if (!db_.Execute("CREATE TABLE IF NOT EXISTS CriticalActionVisits ("
+                   "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                   "  visit_id INTEGER NOT NULL"
+                   ")")) {
+    return false;
+  }
+
+  if (!db_.Execute("CREATE INDEX IF NOT EXISTS idx_visits_visit_id ON "
+                   "CriticalActionVisits(visit_id)")) {
+    return false;
+  }
+
+  if (!db_.Execute("CREATE TABLE IF NOT EXISTS CriticalActionConversations ("
+                   "  critical_action_id TEXT PRIMARY KEY NOT NULL,"
+                   "  conversation_id TEXT NOT NULL"
+                   ")")) {
     return false;
   }
 
   if (!db_.Execute(
-          "CREATE INDEX IF NOT EXISTS idx_criticalactions_timestamp ON "
-          "CriticalActions(timestamp)")) {
-    return false;
-  }
-
-  if (!db_.Execute(
-          "CREATE INDEX IF NOT EXISTS idx_criticalactions_action_type ON "
-          "CriticalActions(action_type)")) {
-    return false;
-  }
-
-  if (!db_.Execute(
-          "CREATE INDEX IF NOT EXISTS idx_criticalactions_conversation_id ON "
-          "CriticalActions(conversation_id)")) {
-    return false;
-  }
-
-  if (!db_.Execute("CREATE INDEX IF NOT EXISTS idx_criticalactions_url ON "
-                   "CriticalActions(url)")) {
-    return false;
-  }
-
-  if (!db_.Execute(
-          "CREATE INDEX IF NOT EXISTS idx_criticalactions_actor_task_id ON "
-          "CriticalActions(actor_task_id)")) {
+          "CREATE INDEX IF NOT EXISTS idx_conversations_conversation_id ON "
+          "CriticalActionConversations(conversation_id)")) {
     return false;
   }
 
   return true;
 }
 
+bool CriticalActionDatabase::MigrateToCurrentVersion() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  for (int next_version = meta_table_.GetVersionNumber() + 1;
+       next_version <= kCurrentVersion; ++next_version) {
+    if (!MigrateToVersion(next_version)) {
+      LOG(ERROR) << "Failed to migrate to version " << next_version;
+      return false;
+    }
+    if (!meta_table_.SetVersionNumber(next_version)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool CriticalActionDatabase::MigrateToVersion(int version) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  switch (version) {
+    case 2:
+      return MigrateFromV1ToV2();
+    case 3:
+      return MigrateFromV2ToV3();
+    default:
+      return true;
+  }
+}
+
+bool CriticalActionDatabase::MigrateFromV1ToV2() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  sql::Transaction transaction(&db_);
+  if (!transaction.Begin()) {
+    return false;
+  }
+
+  if (!InitSchemaV2(db_)) {
+    return false;
+  }
+
+  if (db_.DoesTableExist("CriticalActions")) {
+    if (!db_.Execute(
+            "INSERT INTO CriticalActionEntries "
+            "(critical_action_id, timestamp, action_type, url, metadata, "
+            "actor_task_id) "
+            "SELECT critical_action_id, timestamp, action_type, url, metadata, "
+            "actor_task_id FROM CriticalActions")) {
+      return false;
+    }
+
+    if (!db_.Execute(
+            "INSERT INTO CriticalActionVisits (critical_action_id, visit_id) "
+            "SELECT critical_action_id, visit_id FROM CriticalActions "
+            "WHERE visit_id IS NOT NULL AND visit_id > 0")) {
+      return false;
+    }
+
+    if (!db_.Execute(
+            "INSERT INTO CriticalActionConversations (critical_action_id, "
+            "conversation_id) "
+            "SELECT critical_action_id, conversation_id FROM CriticalActions "
+            "WHERE conversation_id IS NOT NULL AND conversation_id != ''")) {
+      return false;
+    }
+
+    if (!db_.Execute("DROP TABLE CriticalActions")) {
+      return false;
+    }
+  }
+
+  return transaction.Commit();
+}
+
+bool CriticalActionDatabase::MigrateFromV2ToV3() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  sql::Transaction transaction(&db_);
+  if (!transaction.Begin()) {
+    return false;
+  }
+
+  // SQLite cannot drop an indexed column, so remove the (never-queried) index
+  // on `url` first.
+  if (!db_.Execute("DROP INDEX IF EXISTS idx_entries_url")) {
+    return false;
+  }
+  if (!sql::DropColumn(db_, "CriticalActionEntries", "url")) {
+    return false;
+  }
+
+  // Older clients SELECT/INSERT `url`, so they can no longer read this file.
+  // MetaTable::Init()'s compatible_version argument only applies to newly
+  // created databases, so existing ones must be updated explicitly.
+  if (!meta_table_.SetCompatibleVersionNumber(kCompatibleVersion)) {
+    return false;
+  }
+
+  // Dropping a column rewrites every row, freeing pages that SQLite will not
+  // return to the OS by itself. Init() vacuums once after committing, since
+  // VACUUM cannot run inside a transaction.
+  needs_vacuum_ = true;
+
+  return transaction.Commit();
+}
+
 bool CriticalActionDatabase::AddCriticalAction(
     const CriticalActionEntry& entry) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
-  sql::Statement statement(db_.GetCachedStatement(
+  sql::Transaction transaction(&db_);
+  if (!transaction.Begin()) {
+    return false;
+  }
+
+  sql::Statement stmt_entry(db_.GetCachedStatement(
       SQL_FROM_HERE,
-      "INSERT INTO CriticalActions (critical_action_id, timestamp, visit_id, "
-      "conversation_id, actor_task_id, action_type, url, metadata) "
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
+      "INSERT INTO CriticalActionEntries (critical_action_id, timestamp, "
+      "action_type, metadata, actor_task_id) "
+      "VALUES (?, ?, ?, ?, ?)"));
+  stmt_entry.BindString(0, entry.critical_action_id);
+  stmt_entry.BindTime(1, entry.timestamp);
+  stmt_entry.BindInt(2, static_cast<int>(entry.action_type));
+  stmt_entry.BindString(3, entry.metadata);
+  stmt_entry.BindString(4, entry.actor_task_id);
+  if (!stmt_entry.Run()) {
+    return false;
+  }
 
-  statement.BindString(0, entry.critical_action_id);
-  statement.BindTime(1, entry.timestamp);
-  statement.BindInt64(2, entry.visit_id);
-  statement.BindString(3, entry.conversation_id);
-  statement.BindString(4, entry.actor_task_id);
-  statement.BindInt(5, static_cast<int>(entry.action_type));
-  statement.BindString(6, entry.url.spec());
-  statement.BindString(7, entry.metadata);
+  if (entry.visit_id > 0) {
+    sql::Statement stmt_visit(db_.GetCachedStatement(
+        SQL_FROM_HERE,
+        "INSERT INTO CriticalActionVisits (critical_action_id, "
+        "visit_id) VALUES (?, ?)"));
+    stmt_visit.BindString(0, entry.critical_action_id);
+    stmt_visit.BindInt64(1, entry.visit_id);
+    if (!stmt_visit.Run()) {
+      return false;
+    }
+  }
 
-  return statement.Run();
+  if (!entry.conversation_id.empty()) {
+    sql::Statement stmt_conv(db_.GetCachedStatement(
+        SQL_FROM_HERE,
+        "INSERT INTO CriticalActionConversations "
+        "(critical_action_id, conversation_id) VALUES (?, ?)"));
+    stmt_conv.BindString(0, entry.critical_action_id);
+    stmt_conv.BindString(1, entry.conversation_id);
+    if (!stmt_conv.Run()) {
+      return false;
+    }
+  }
+
+  return transaction.Commit();
+}
+
+bool CriticalActionDatabase::SetCriticalActionsConversationId(
+    const std::vector<std::string>& critical_action_ids,
+    std::string_view conversation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (critical_action_ids.empty()) {
+    // No-op succeeds since nothing needs updating.
+    return true;
+  }
+  if (conversation_id.empty()) {
+    return false;
+  }
+
+  sql::Transaction transaction(&db_);
+  if (!transaction.Begin()) {
+    return false;
+  }
+
+  // Unlike DeleteCriticalActionsByVisitIds which runs rarely and in bulk, this
+  // is called often with only a few actor tasks per conversation, making
+  // GetCachedStatement preferred over dynamic statement compilation.
+  sql::Statement insert_stmt(db_.GetCachedStatement(
+      SQL_FROM_HERE,
+      "INSERT OR REPLACE INTO CriticalActionConversations "
+      "(critical_action_id, conversation_id) VALUES (?, ?) "));
+
+  for (const std::string& critical_action_id : critical_action_ids) {
+    insert_stmt.Reset(true);
+    insert_stmt.BindString(0, critical_action_id);
+    insert_stmt.BindString(1, conversation_id);
+    if (!insert_stmt.Run()) {
+      return false;
+    }
+  }
+
+  return transaction.Commit();
 }
 
 std::optional<CriticalActionEntry> CriticalActionDatabase::GetCriticalAction(
@@ -153,9 +457,15 @@ std::optional<CriticalActionEntry> CriticalActionDatabase::GetCriticalAction(
 
   sql::Statement statement(db_.GetCachedStatement(
       SQL_FROM_HERE,
-      "SELECT critical_action_id, timestamp, visit_id, conversation_id, "
-      "actor_task_id, action_type, url, metadata FROM CriticalActions "
-      "WHERE critical_action_id = ?"));
+      "SELECT e.critical_action_id, e.timestamp, v.visit_id, "
+      "c.conversation_id, "
+      "       e.actor_task_id, e.action_type, e.metadata "
+      "FROM CriticalActionEntries e "
+      "LEFT JOIN CriticalActionVisits v ON e.critical_action_id = "
+      "v.critical_action_id "
+      "LEFT JOIN CriticalActionConversations c ON e.critical_action_id = "
+      "c.critical_action_id "
+      "WHERE e.critical_action_id = ?"));
 
   statement.BindString(0, critical_action_id);
 
@@ -163,71 +473,104 @@ std::optional<CriticalActionEntry> CriticalActionDatabase::GetCriticalAction(
     return std::nullopt;
   }
 
-  CriticalActionEntry entry;
-  entry.critical_action_id = statement.ColumnString(0);
-  entry.timestamp = statement.ColumnTime(1);
-  entry.visit_id = statement.ColumnInt64(2);
-  entry.conversation_id = statement.ColumnString(3);
-  entry.actor_task_id = statement.ColumnString(4);
-  entry.action_type = static_cast<ActionType>(statement.ColumnInt(5));
-  entry.url = GURL(statement.ColumnString(6));
-  entry.metadata = statement.ColumnString(7);
-
-  return entry;
+  return StatementToEntry(statement);
 }
 
-std::vector<CriticalActionEntry> CriticalActionDatabase::GetCriticalActions(
-    const CriticalActionQueryOptions& options) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  std::vector<CriticalActionEntry> entries;
+// static
+std::string CriticalActionDatabase::CreatePlaceholders(size_t count) {
+  if (count == 0) {
+    return "";
+  }
+  std::string placeholders;
+  placeholders.reserve(count * 2);
+  for (size_t i = 0; i < count; ++i) {
+    if (i > 0) {
+      placeholders += ",";
+    }
+    placeholders += "?";
+  }
+  return placeholders;
+}
 
+// static
+std::string CriticalActionDatabase::BuildInCondition(
+    std::string_view column_name,
+    size_t count) {
+  if (count == 0) {
+    return "";
+  }
+  return base::StrCat({column_name, " IN (", CreatePlaceholders(count), ")"});
+}
+
+// static
+void CriticalActionDatabase::AddTimeRangeConditions(
+    std::vector<std::string>& conditions,
+    std::string_view column_name,
+    std::optional<base::Time> begin_time,
+    std::optional<base::Time> end_time) {
+  if (begin_time.has_value()) {
+    conditions.push_back(base::StrCat({column_name, " >= ?"}));
+  }
+  if (end_time.has_value()) {
+    conditions.push_back(base::StrCat({column_name, " < ?"}));
+  }
+}
+
+// static
+std::string CriticalActionDatabase::BuildGetCriticalActionsQuery(
+    const CriticalActionQueryOptions& options) {
   std::vector<std::string> conditions;
   std::string sql_query =
-      "SELECT critical_action_id, timestamp, visit_id, conversation_id, "
-      "actor_task_id, action_type, url, metadata FROM CriticalActions";
+      "SELECT e.critical_action_id, e.timestamp, v.visit_id, "
+      "c.conversation_id, "
+      "       e.actor_task_id, e.action_type, e.metadata "
+      "FROM CriticalActionEntries e "
+      "LEFT JOIN CriticalActionVisits v ON e.critical_action_id = "
+      "v.critical_action_id "
+      "LEFT JOIN CriticalActionConversations c ON e.critical_action_id = "
+      "c.critical_action_id";
 
-  if (options.begin_time.has_value()) {
-    conditions.push_back("timestamp >= ?");
-  }
-  if (options.end_time.has_value()) {
-    conditions.push_back("timestamp < ?");
-  }
+  AddTimeRangeConditions(conditions, "e.timestamp", options.begin_time,
+                         options.end_time);
+
   if (!options.action_types.empty()) {
-    std::string condition = "action_type IN (";
-    for (size_t i = 0; i < options.action_types.size(); ++i) {
-      if (i > 0) {
-        condition += ", ";
-      }
-      condition += "?";
-    }
-    condition += ")";
-    conditions.push_back(condition);
+    conditions.push_back(
+        BuildInCondition("e.action_type", options.action_types.size()));
+  }
+
+  // TODO(b/543797083): Critical actions are currently stored locally and
+  // not synced between devices. As a result, visits that occurred on
+  // other devices will not have matching critical actions in the local
+  // database.
+  if (!options.visit_ids.empty()) {
+    conditions.push_back(
+        BuildInCondition("v.visit_id", options.visit_ids.size()));
   }
   if (options.conversation_id.has_value()) {
-    conditions.push_back("conversation_id = ?");
+    conditions.push_back("c.conversation_id = ?");
   }
   if (options.actor_task_id.has_value()) {
-    conditions.push_back("actor_task_id = ?");
+    conditions.push_back("e.actor_task_id = ?");
   }
 
   if (!conditions.empty()) {
-    sql_query += " WHERE ";
-    for (size_t i = 0; i < conditions.size(); ++i) {
-      if (i > 0) {
-        sql_query += " AND ";
-      }
-      sql_query += conditions[i];
-    }
+    base::StrAppend(&sql_query,
+                    {" WHERE ", base::JoinString(conditions, " AND ")});
   }
 
-  sql_query += " ORDER BY timestamp DESC";
+  base::StrAppend(&sql_query, {" ORDER BY e.timestamp DESC"});
 
   if (options.max_count.has_value()) {
-    sql_query += " LIMIT ?";
+    base::StrAppend(&sql_query, {" LIMIT ?"});
   }
 
-  sql::Statement statement(db_.GetUniqueStatement(sql_query));
+  return sql_query;
+}
 
+// static
+void CriticalActionDatabase::BindQueryOptions(
+    sql::Statement& statement,
+    const CriticalActionQueryOptions& options) {
   int bind_index = 0;
   if (options.begin_time.has_value()) {
     statement.BindTime(bind_index++, *options.begin_time);
@@ -240,6 +583,11 @@ std::vector<CriticalActionEntry> CriticalActionDatabase::GetCriticalActions(
       statement.BindInt(bind_index++, static_cast<int>(type));
     }
   }
+  if (!options.visit_ids.empty()) {
+    for (int64_t visit_id : options.visit_ids) {
+      statement.BindInt64(bind_index++, visit_id);
+    }
+  }
   if (options.conversation_id.has_value()) {
     statement.BindString(bind_index++, *options.conversation_id);
   }
@@ -249,18 +597,34 @@ std::vector<CriticalActionEntry> CriticalActionDatabase::GetCriticalActions(
   if (options.max_count.has_value()) {
     statement.BindInt64(bind_index++, *options.max_count);
   }
+}
+
+// static
+CriticalActionEntry CriticalActionDatabase::StatementToEntry(
+    sql::Statement& statement) {
+  CriticalActionEntry entry;
+  entry.critical_action_id = statement.ColumnString(0);
+  entry.timestamp = statement.ColumnTime(1);
+  entry.visit_id = statement.ColumnInt64(2);
+  entry.conversation_id = statement.ColumnString(3);
+  entry.actor_task_id = statement.ColumnString(4);
+  entry.action_type = static_cast<ActionType>(statement.ColumnInt(5));
+  entry.metadata = statement.ColumnString(6);
+  return entry;
+}
+
+std::vector<CriticalActionEntry> CriticalActionDatabase::GetCriticalActions(
+    const CriticalActionQueryOptions& options) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::vector<CriticalActionEntry> entries;
+
+  std::string sql_query = BuildGetCriticalActionsQuery(options);
+  sql::Statement statement(db_.GetUniqueStatement(sql_query));
+
+  BindQueryOptions(statement, options);
 
   while (statement.Step()) {
-    CriticalActionEntry entry;
-    entry.critical_action_id = statement.ColumnString(0);
-    entry.timestamp = statement.ColumnTime(1);
-    entry.visit_id = statement.ColumnInt64(2);
-    entry.conversation_id = statement.ColumnString(3);
-    entry.actor_task_id = statement.ColumnString(4);
-    entry.action_type = static_cast<ActionType>(statement.ColumnInt(5));
-    entry.url = GURL(statement.ColumnString(6));
-    entry.metadata = statement.ColumnString(7);
-    entries.push_back(std::move(entry));
+    entries.push_back(StatementToEntry(statement));
   }
 
   return entries;
@@ -270,12 +634,20 @@ bool CriticalActionDatabase::DeleteCriticalAction(
     std::string_view critical_action_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
-  sql::Statement statement(db_.GetCachedStatement(
-      SQL_FROM_HERE,
-      "DELETE FROM CriticalActions WHERE critical_action_id = ?"));
+  sql::Transaction transaction(&db_);
+  if (!transaction.Begin()) {
+    return false;
+  }
 
-  statement.BindString(0, critical_action_id);
-  return statement.Run();
+  for (const auto& table_name : kTableNames) {
+    sql::Statement stmt(db_.GetUniqueStatement(BuildDeleteQuery(table_name)));
+    stmt.BindString(0, critical_action_id);
+    if (!stmt.Run()) {
+      return false;
+    }
+  }
+
+  return transaction.Commit();
 }
 
 bool CriticalActionDatabase::DeleteCriticalActionsInTimeRange(
@@ -283,13 +655,22 @@ bool CriticalActionDatabase::DeleteCriticalActionsInTimeRange(
     base::Time end_time) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
-  sql::Statement statement(db_.GetCachedStatement(
-      SQL_FROM_HERE,
-      "DELETE FROM CriticalActions WHERE timestamp >= ? AND timestamp < ?"));
+  sql::Transaction transaction(&db_);
+  if (!transaction.Begin()) {
+    return false;
+  }
 
-  statement.BindTime(0, start_time);
-  statement.BindTime(1, end_time);
-  return statement.Run();
+  for (const auto& table_name : kTableNames) {
+    sql::Statement stmt(
+        db_.GetUniqueStatement(BuildDeleteInTimeRangeQuery(table_name)));
+    stmt.BindTime(0, start_time);
+    stmt.BindTime(1, end_time);
+    if (!stmt.Run()) {
+      return false;
+    }
+  }
+
+  return transaction.Commit();
 }
 
 bool CriticalActionDatabase::DeleteCriticalActionsByVisitIds(
@@ -304,14 +685,31 @@ bool CriticalActionDatabase::DeleteCriticalActionsByVisitIds(
     return false;
   }
 
-  sql::Statement statement(db_.GetCachedStatement(
-      SQL_FROM_HERE, "DELETE FROM CriticalActions WHERE visit_id = ?"));
+  // Table deletion order matters, we must delete from the
+  // CriticalActionVisits table last to avoid foreign key constraint
+  // violations.
+  static constexpr std::string_view kDeleteByVisitIdsTableNames[] = {
+      "CriticalActionConversations",
+      "CriticalActionEntries",
+      "CriticalActionVisits",
+  };
 
-  for (int64_t visit_id : visit_ids) {
-    statement.Reset(true);
-    statement.BindInt64(0, visit_id);
-    if (!statement.Run()) {
-      return false;
+  for (size_t batch_start_index = 0; batch_start_index < visit_ids.size();
+       batch_start_index += kMaxBatchSize) {
+    const size_t batch_size =
+        std::min(kMaxBatchSize, visit_ids.size() - batch_start_index);
+
+    const std::string placeholders = CreatePlaceholders(batch_size);
+
+    for (const auto& table_name : kDeleteByVisitIdsTableNames) {
+      sql::Statement stmt(db_.GetUniqueStatement(
+          BuildDeleteByVisitIdsQuery(table_name, placeholders)));
+      for (size_t offset = 0; offset < batch_size; ++offset) {
+        stmt.BindInt64(offset, visit_ids[batch_start_index + offset]);
+      }
+      if (!stmt.Run()) {
+        return false;
+      }
     }
   }
 
@@ -326,6 +724,8 @@ void CriticalActionDatabase::Close() {
 void CriticalActionDatabase::DatabaseErrorCallback(int extended_error,
                                                    sql::Statement* statement) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  sql::UmaHistogramSqliteResult("CriticalActions.Database.SqliteError",
+                                extended_error);
   if (sql::IsErrorCatastrophic(extended_error)) {
     db_.RazeAndPoison();
   } else if (!sql::Database::IsExpectedSqliteError(extended_error)) {

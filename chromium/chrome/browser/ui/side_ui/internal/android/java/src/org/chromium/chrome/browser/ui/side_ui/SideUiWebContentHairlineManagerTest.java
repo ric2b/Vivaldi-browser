@@ -26,12 +26,16 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
+import org.chromium.chrome.browser.browser_controls.TopControlsStacker;
+import org.chromium.chrome.browser.browser_controls.TopControlsStacker.TopControlType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.AnchorSide;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.HeightType;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiId;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiSpecs;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiSpecs.SideUiSize;
+import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest;
 import org.chromium.ui.base.TestActivity;
 
 import java.util.Collections;
@@ -46,6 +50,10 @@ public class SideUiWebContentHairlineManagerTest {
 
     @Mock private BrowserControlsStateProvider mBrowserControlsStateProvider;
     @Mock private SideUiStateProvider mSideUiStateProvider;
+    @Mock private IncognitoStateProvider mIncognitoStateProvider;
+    @Mock private TopControlsStacker mTopControlsStacker;
+
+    private static final int HAIRLINE_HEIGHT = 1;
 
     private SideUiWebContentHairlineManager mManager;
 
@@ -81,7 +89,11 @@ public class SideUiWebContentHairlineManagerTest {
 
         mManager =
                 new SideUiWebContentHairlineManager(
-                        mBrowserControlsStateProvider, mSideUiStateProvider, hairlineContainer);
+                        mBrowserControlsStateProvider,
+                        mSideUiStateProvider,
+                        hairlineContainer,
+                        mIncognitoStateProvider,
+                        mTopControlsStacker);
     }
 
     @Test
@@ -94,9 +106,15 @@ public class SideUiWebContentHairlineManagerTest {
                 ArgumentCaptor.forClass(SideUiObserver.class);
         verify(mSideUiStateProvider).addObserver(sideUiObserverCaptor.capture());
 
+        ArgumentCaptor<IncognitoStateProvider.IncognitoStateObserver> incognitoObserverCaptor =
+                ArgumentCaptor.forClass(IncognitoStateProvider.IncognitoStateObserver.class);
+        verify(mIncognitoStateProvider)
+                .addIncognitoStateObserverAndTrigger(incognitoObserverCaptor.capture());
+
         mManager.destroy();
         verify(mBrowserControlsStateProvider).removeObserver(controlsObserverCaptor.getValue());
         verify(mSideUiStateProvider).removeObserver(sideUiObserverCaptor.getValue());
+        verify(mIncognitoStateProvider).removeObserver(incognitoObserverCaptor.getValue());
     }
 
     @Test
@@ -176,7 +194,9 @@ public class SideUiWebContentHairlineManagerTest {
         // 2. Show left SideUI.
         SideUiSpecs showLeftSpecs =
                 new SideUiSpecs(Map.of(AnchorSide.LEFT, new SideUiSize(100, HeightType.TOOLBAR)));
-        observer.onSideUiSpecsChanged(showLeftSpecs);
+        observer.onSideUiSpecsChanged(
+                showLeftSpecs,
+                UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
         assertEquals(View.VISIBLE, mLeftHairline.getVisibility());
         assertEquals(View.VISIBLE, mTopLeftRoundedCorner.getVisibility());
         assertEquals(View.INVISIBLE, mRightHairline.getVisibility());
@@ -186,7 +206,9 @@ public class SideUiWebContentHairlineManagerTest {
         // 3. Hide left SideUI and show right SideUI.
         SideUiSpecs showRightSpecs =
                 new SideUiSpecs(Map.of(AnchorSide.RIGHT, new SideUiSize(50, HeightType.TOOLBAR)));
-        observer.onSideUiSpecsChanged(showRightSpecs);
+        observer.onSideUiSpecsChanged(
+                showRightSpecs,
+                UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
         assertEquals(View.INVISIBLE, mLeftHairline.getVisibility());
         assertEquals(View.INVISIBLE, mTopLeftRoundedCorner.getVisibility());
         assertEquals(View.VISIBLE, mRightHairline.getVisibility());
@@ -195,7 +217,8 @@ public class SideUiWebContentHairlineManagerTest {
 
         // 4. Hide right SideUI.
         SideUiSpecs hideAllSpecs = new SideUiSpecs(Collections.emptyMap());
-        observer.onSideUiSpecsChanged(hideAllSpecs);
+        observer.onSideUiSpecsChanged(
+                hideAllSpecs, UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
         assertEquals(View.INVISIBLE, mLeftHairline.getVisibility());
         assertEquals(View.INVISIBLE, mTopLeftRoundedCorner.getVisibility());
         assertEquals(View.INVISIBLE, mRightHairline.getVisibility());
@@ -215,7 +238,9 @@ public class SideUiWebContentHairlineManagerTest {
 
         SideUiSpecs showLeftSpecs =
                 new SideUiSpecs(Map.of(AnchorSide.LEFT, new SideUiSize(100, HeightType.TOOLBAR)));
-        observer.onSideUiSpecsChanged(showLeftSpecs);
+        observer.onSideUiSpecsChanged(
+                showLeftSpecs,
+                UiUpdateRequest.getRequestForTesting(/* suppressAnimations= */ true));
 
         assertEquals(View.INVISIBLE, mLeftHairline.getVisibility());
         assertEquals(View.INVISIBLE, mTopLeftRoundedCorner.getVisibility());
@@ -240,5 +265,26 @@ public class SideUiWebContentHairlineManagerTest {
 
         assertEquals("Top margin should still be updated.", 100, mLayoutParams.topMargin);
         assertEquals(View.INVISIBLE, mTopHairline.getVisibility());
+    }
+
+    @Test
+    public void testControlsOffsetChangedUpdatesMargin_whenBookmarkBarIsShowing() {
+        ArgumentCaptor<BrowserControlsStateProvider.Observer> observerCaptor =
+                ArgumentCaptor.forClass(BrowserControlsStateProvider.Observer.class);
+        verify(mBrowserControlsStateProvider).addObserver(observerCaptor.capture());
+        BrowserControlsStateProvider.Observer observer = observerCaptor.getValue();
+
+        when(mSideUiStateProvider.isAnySideUiShowing()).thenReturn(true);
+        when(mTopControlsStacker.isLayerAtBottom(TopControlType.BOOKMARK_BAR)).thenReturn(true);
+        when(mBrowserControlsStateProvider.getTopControlsHairlineHeight())
+                .thenReturn(HAIRLINE_HEIGHT);
+        when(mBrowserControlsStateProvider.getTopVisibleContentOffset()).thenReturn(100f);
+        observer.onControlsOffsetChanged(0, 0, false, 0, 0, false, false, false);
+
+        assertEquals(
+                "Top margin should subtract hairline height when bookmark bar is showing.",
+                100 - HAIRLINE_HEIGHT,
+                mLayoutParams.topMargin);
+        assertEquals(View.VISIBLE, mTopHairline.getVisibility());
     }
 }

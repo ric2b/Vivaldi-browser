@@ -94,6 +94,7 @@ using base::UserMetricsAction;
 - (void)shutdown {
   _identityObserverBridge.reset();
   _provisionalPushNotificationService = nullptr;
+  _signinPromoConfigurator = nil;
   self.authenticationService = nullptr;
   self.identityManager = nullptr;
   self.prefService = nullptr;
@@ -123,7 +124,7 @@ using base::UserMetricsAction;
     (const signin::PrimaryAccountChangeEvent&)event {
   switch (event.GetEventTypeFor(signin::ConsentLevel::kSignin)) {
     case signin::PrimaryAccountChangeEvent::Type::kSet:
-      if (!self.signinPromoMediator.showSpinner) {
+      if (!self.signinPromoMediator.spinnerVisible) {
         // User has signed in, stop showing the promo.
         [self updateShouldShowPromo];
       }
@@ -139,10 +140,9 @@ using base::UserMetricsAction;
 #pragma mark - SigninPromoViewConsumer
 
 - (void)configureSigninPromoWithConfigurator:
-            (SigninPromoViewConfigurator*)configurator
-                             identityChanged:(BOOL)identityChanged {
-  // No-op: The NTP is always recreated when the identity changes, so this is
-  // not needed.
+    (SigninPromoViewConfigurator*)configurator {
+  _signinPromoConfigurator = configurator;
+  [self.consumer updateSigninPromoWithConfigurator:configurator];
 }
 
 - (void)signinPromoViewMediatorCloseButtonWasTapped:

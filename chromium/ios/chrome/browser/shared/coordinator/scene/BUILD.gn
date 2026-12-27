@@ -29,10 +29,11 @@ source_set("scene_activation_level") {
 source_set("scene_state_header") {
   sources = [
     "connection_information.h",
+    "scene_agent.h",
     "scene_controller.h",
     "scene_delegate.h",
     "scene_state.h",
-    "scene_state_options.h",
+    "scene_state_animator.h",
     "scene_state_prefs.h",
     "scene_ui_provider.h",
   ]
@@ -42,7 +43,6 @@ source_set("scene_state_header") {
     ":url_context",
     "//ios/chrome/app/application_delegate:tab_opening",
     "//ios/chrome/browser/scoped_ui_blocker/ui_bundled:protocols",
-    "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/public/commands",
     "//ios/chrome/browser/window_activities/model",
@@ -61,6 +61,7 @@ source_set("scene_state_header_for_otr_profile_deletion") {
 source_set("scene_testing") {
   sources = [ "scene_controller_testing.h" ]
   frameworks = [ "UIKit.framework" ]
+  deps = [ ":scene_state_header" ]
 }
 
 source_set("task_updater_scene_agent") {
@@ -91,6 +92,7 @@ source_set("scene") {
 
   deps = [
     ":scene_state_header_for_otr_profile_deletion",
+    ":scene_testing",
     ":tab_activity_utils",
     ":task_updater_scene_agent",
     "//base",
@@ -152,9 +154,7 @@ source_set("scene") {
     "//ios/chrome/browser/default_browser/model",
     "//ios/chrome/browser/default_browser/model:default_browser_interest_signals",
     "//ios/chrome/browser/default_browser/promo/public:features",
-    "//ios/chrome/browser/docking_promo/model",
-    "//ios/chrome/browser/enterprise/data_protection/model",
-    "//ios/chrome/browser/enterprise/data_protection/public:features",
+    "//ios/chrome/browser/enterprise/data_protection/coordinator",
     "//ios/chrome/browser/enterprise/model/idle",
     "//ios/chrome/browser/feature_engagement/model",
     "//ios/chrome/browser/first_run/coordinator",
@@ -164,6 +164,7 @@ source_set("scene") {
     "//ios/chrome/browser/incognito_reauth/ui_bundled:incognito_reauth_scene_agent",
     "//ios/chrome/browser/infobars/model",
     "//ios/chrome/browser/intelligence/bwg/coordinator",
+    "//ios/chrome/browser/intelligence/bwg/metrics",
     "//ios/chrome/browser/intelligence/bwg/model:tab_helper",
     "//ios/chrome/browser/intelligence/bwg/utils:constants",
     "//ios/chrome/browser/intelligence/bwg/utils:prefs",
@@ -173,7 +174,6 @@ source_set("scene") {
     "//ios/chrome/browser/lens/ui_bundled:lens_entrypoint",
     "//ios/chrome/browser/lens_overlay/model",
     "//ios/chrome/browser/level_up/model",
-    "//ios/chrome/browser/main/model",
     "//ios/chrome/browser/main/ui_bundled",
     "//ios/chrome/browser/main/ui_bundled:default_browser_scene_agent",
     "//ios/chrome/browser/main/ui_bundled:incognito_blocker_scene_agent",
@@ -252,15 +252,6 @@ source_set("scene") {
   frameworks = [ "UIKit.framework" ]
 }
 
-source_set("scene_util") {
-  sources = [
-    "scene_util.h",
-    "scene_util.mm",
-  ]
-  deps = [ "//base" ]
-  frameworks = [ "UIKit.framework" ]
-}
-
 source_set("tab_activity_utils") {
   sources = [
     "tab_activity_utils.h",
@@ -284,15 +275,14 @@ source_set("unit_tests") {
     "scene_controller_unittest.mm",
     "scene_delegate_unittests.mm",
     "scene_state_prefs_unittest.mm",
-    "scene_util_unittest.mm",
-    "state/layout_state_unittest.mm",
+    "state/browser_layout_state_unittest.mm",
+    "state/scene_layout_state_unittest.mm",
     "task_updater_scene_agent_unittest.mm",
   ]
   deps = [
     ":scene",
     ":scene_state_header",
     ":scene_testing",
-    ":scene_util",
     ":task_updater_scene_agent",
     "//base/test:test_support",
     "//components/signin/public/identity_manager:test_support",
@@ -308,11 +298,12 @@ source_set("unit_tests") {
     "//ios/chrome/app/profile:test_utils",
     "//ios/chrome/browser/authentication/ui_bundled/signin:signin_in_progress",
     "//ios/chrome/browser/bookmarks/model",
-    "//ios/chrome/browser/enterprise/data_protection/model",
-    "//ios/chrome/browser/enterprise/data_protection/public:features",
+    "//ios/chrome/browser/enterprise/data_protection/coordinator",
     "//ios/chrome/browser/favicon/model",
     "//ios/chrome/browser/history/model",
     "//ios/chrome/browser/incognito_reauth/ui_bundled:incognito_reauth_scene_agent",
+    "//ios/chrome/browser/intelligence/bwg/metrics",
+    "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/intents/model:constants",
     "//ios/chrome/browser/intents/model:user_activity_browser_agent",
     "//ios/chrome/browser/main/ui_bundled",
@@ -344,6 +335,7 @@ source_set("unit_tests") {
     "//ios/public/provider/chrome/browser/user_feedback:user_feedback_api",
     "//ios/testing:block_swizzler",
     "//ios/web/public/test",
+    "//ios/web/public/test/fakes",
     "//services/network:test_support",
     "//testing/gtest",
     "//third_party/ocmock",

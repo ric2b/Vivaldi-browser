@@ -4,9 +4,14 @@
 
 package org.chromium.base.version_info;
 
+import org.chromium.base.ApkInfo;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+
+// Vivaldi
+import org.chromium.build.BuildConfig;
+// End Vivaldi
 
 /**
  * A utility class for querying information about the current Chromium build. Intentionally doesn't
@@ -83,7 +88,10 @@ public class VersionInfo {
      * @return The version number.
      */
     public static String getProductVersion() {
-        return VersionConstants.PRODUCT_VERSION;
+        // Vivaldi
+        if (BuildConfig.IS_VIVALDI) return VersionConstants.PRODUCT_VERSION;
+        // End Vivaldi
+        return ApkInfo.getPackageVersionName();
     }
 
     /**

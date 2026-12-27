@@ -11,29 +11,32 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
+#include "base/notreached.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
 #include "chrome/browser/contextual_tasks/entry_point_eligibility_manager.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
 #include "chrome/browser/ui/layout_constants.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_ephemeral_button_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/branded_strings.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "components/contextual_tasks/public/features.h"
-#include "components/prefs/pref_member.h"
+#include "components/feature_engagement/public/feature_constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/vector_icons/vector_icons.h"
@@ -46,6 +49,7 @@
 #include "ui/base/models/image_model.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animator.h"
 #include "ui/compositor/layer_owner.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/skia_conversions.h"
@@ -72,15 +76,50 @@ const int kGLogoCircularShapeIconSize = 16;
 
 const int kGLogoPillShapeIconSize = 15;
 
-// The top-left radius is needed to avoid the toolbar upper left rounded corner.
-// This will translate to the top-right if the button is on that side.
-const float kTopLeftRadius = 5.0f;
+// The flat edge's top corner radius is needed to avoid the toolbar upper
+// rounded corner. This applies to the top-left corner when the flat edge is on
+// the left, or the top-right corner when the flat edge is on the right.
+const float kFlatEdgeTopRadius = 5.0f;
 
-// Like the above, this radius corresponds to the button's bottom left corner.
-const float kBottomLeftRadius = 0.0f;
+// The flat edge's bottom corner radius. This applies to the bottom-left corner
+// when the flat edge is on the left, or the bottom-right corner when the flat
+// edge is on the right.
+const float kFlatEdgeBottomRadius = 0.0f;
 
 // Margin to outset the background painted layer so the shadow is not clipped.
 const int kShadowOutset = 12;
+
+gfx::Insets GetPillShadowInsets(ContextualTasksButton::Shape shape) {
+  gfx::Insets shadow_insets =
+      gfx::Insets::VH(kPillShapeShadowInset, kPillShapeShadowInset);
+  if (shape == ContextualTasksButton::Shape::kFlatEdgeRight) {
+    shadow_insets.set_right(0);
+  } else {
+    shadow_insets.set_left(0);
+  }
+
+  return shadow_insets;
+}
+
+SkRRect GetPillRRect(const gfx::Rect& rect,
+                     ContextualTasksButton::Shape shape) {
+  const float radius = rect.height() / 2.0f;
+  SkVector radii[4];
+  if (shape == ContextualTasksButton::Shape::kFlatEdgeRight) {
+    radii[0] = {radius, radius};                                // top-left
+    radii[1] = {kFlatEdgeTopRadius, kFlatEdgeTopRadius};        // top-right
+    radii[2] = {kFlatEdgeBottomRadius, kFlatEdgeBottomRadius};  // bottom-right
+    radii[3] = {radius, radius};                                // bottom-left
+  } else {
+    radii[0] = {kFlatEdgeTopRadius, kFlatEdgeTopRadius};        // top-left
+    radii[1] = {radius, radius};                                // top-right
+    radii[2] = {radius, radius};                                // bottom-right
+    radii[3] = {kFlatEdgeBottomRadius, kFlatEdgeBottomRadius};  // bottom-left
+  }
+  SkRRect rrect;
+  rrect.setRectRadii(gfx::RectToSkRect(rect), radii);
+  return rrect;
+}
 
 // Helper class to paint the contextual tasks button shadow. The general
 // ViewShadow class doesn't work for the contextual tasks button because the
@@ -89,10 +128,8 @@ class ContextualTasksButtonBackgroundPainter : public views::Painter {
  public:
   ContextualTasksButtonBackgroundPainter(SkColor bg_color,
                                          SkColor shadow_color,
-                                         bool circle_shape)
-      : bg_color_(bg_color),
-        shadow_color_(shadow_color),
-        is_circle_shape_(circle_shape) {}
+                                         ContextualTasksButton::Shape shape)
+      : bg_color_(bg_color), shadow_color_(shadow_color), shape_(shape) {}
   ~ContextualTasksButtonBackgroundPainter() override = default;
 
   gfx::Size GetMinimumSize() const override { return gfx::Size(); }
@@ -115,41 +152,32 @@ class ContextualTasksButtonBackgroundPainter : public views::Painter {
     gfx::Rect button_rect(size);
     button_rect.Inset(gfx::Insets(kShadowOutset));
 
-    if (is_circle_shape_) {
-      gfx::Rect inset_rect = button_rect;
-      inset_rect.Inset(gfx::Insets(kCircleShadowInset));
-      gfx::RectF fill_rect(gfx::ScaleToEnclosedRect(inset_rect, scale));
-      gfx::PointF center = fill_rect.CenterPoint();
-      float scaled_radius =
-          std::min(fill_rect.width(), fill_rect.height()) / 2.0f;
-      canvas->DrawCircle(center, scaled_radius, flags);
-    } else {
-      gfx::Rect inset_rect = button_rect;
-      inset_rect.Inset(gfx::Insets::TLBR(kPillShapeShadowInset, 0,
-                                         kPillShapeShadowInset,
-                                         kPillShapeShadowInset));
-      gfx::Rect fill_rect = gfx::ScaleToEnclosingRect(inset_rect, scale);
-
-      float radius = fill_rect.height() / 2.0f;
-
-      const SkVector radii[4] = {
-          {kTopLeftRadius, kTopLeftRadius},       // top-left
-          {radius, radius},                       // top-right
-          {radius, radius},                       // bottom-right
-          {kBottomLeftRadius, kBottomLeftRadius}  // bottom-left
-      };
-
-      SkRRect rrect;
-      rrect.setRectRadii(gfx::RectToSkRect(fill_rect), radii);
-
-      canvas->sk_canvas()->drawRRect(rrect, flags);
+    switch (shape_) {
+      case ContextualTasksButton::Shape::kCircle: {
+        gfx::Rect inset_rect = button_rect;
+        inset_rect.Inset(gfx::Insets(kCircleShadowInset));
+        gfx::RectF fill_rect(gfx::ScaleToEnclosedRect(inset_rect, scale));
+        gfx::PointF center = fill_rect.CenterPoint();
+        float scaled_radius =
+            std::min(fill_rect.width(), fill_rect.height()) / 2.0f;
+        canvas->DrawCircle(center, scaled_radius, flags);
+        break;
+      }
+      case ContextualTasksButton::Shape::kFlatEdgeRight:
+      case ContextualTasksButton::Shape::kFlatEdgeLeft: {
+        gfx::Rect inset_rect = button_rect;
+        inset_rect.Inset(GetPillShadowInsets(shape_));
+        gfx::Rect fill_rect = gfx::ScaleToEnclosingRect(inset_rect, scale);
+        canvas->sk_canvas()->drawRRect(GetPillRRect(fill_rect, shape_), flags);
+        break;
+      }
     }
   }
 
  private:
   const SkColor bg_color_;
   const SkColor shadow_color_;
-  const bool is_circle_shape_;
+  const ContextualTasksButton::Shape shape_;
 };
 
 class ContextualTasksButtonHighlightPathGenerator
@@ -162,23 +190,15 @@ class ContextualTasksButtonHighlightPathGenerator
 
   SkPath GetHighlightPath(const views::View* view) override {
     gfx::Rect rect(view->size());
-    if (button_->ShouldApplyCircularBackgroundShadow()) {
-      rect.Inset(gfx::Insets(kCircleShadowInset));
-      return SkPath::Oval(gfx::RectToSkRect(rect));
-    } else {
-      rect.Inset(gfx::Insets::TLBR(kPillShapeShadowInset, 0,
-                                   kPillShapeShadowInset,
-                                   kPillShapeShadowInset));
-      const float radius = rect.height() / 2.0f;
-      const SkVector radii[4] = {
-          {kTopLeftRadius, kTopLeftRadius},       // top-left
-          {radius, radius},                       // top-right
-          {radius, radius},                       // bottom-right
-          {kBottomLeftRadius, kBottomLeftRadius}  // bottom-left
-      };
-      SkRRect rrect;
-      rrect.setRectRadii(gfx::RectToSkRect(rect), radii);
-      return SkPath::RRect(rrect);
+    const ContextualTasksButton::Shape shape = button_->GetShape();
+    switch (shape) {
+      case ContextualTasksButton::Shape::kCircle:
+        rect.Inset(gfx::Insets(kCircleShadowInset));
+        return SkPath::Oval(gfx::RectToSkRect(rect));
+      case ContextualTasksButton::Shape::kFlatEdgeRight:
+      case ContextualTasksButton::Shape::kFlatEdgeLeft:
+        rect.Inset(GetPillShadowInsets(shape));
+        return SkPath::RRect(GetPillRRect(rect, shape));
     }
   }
 
@@ -186,17 +206,46 @@ class ContextualTasksButtonHighlightPathGenerator
   const raw_ptr<ContextualTasksButton> button_;
 };
 
+enum ContextualTasksButtonMenuCommand {
+  kCommandRemoveForCurrentTask = 1,
+};
+
+std::unique_ptr<ui::SimpleMenuModel> CreateContextualTasksButtonMenuModel(
+    ui::SimpleMenuModel::Delegate* delegate) {
+  auto menu_model = std::make_unique<ui::SimpleMenuModel>(delegate);
+  menu_model->AddItemWithStringId(
+      kCommandRemoveForCurrentTask,
+      IDS_CONTEXTUAL_TASKS_EPHEMERAL_BUTTON_CONTEXT_MENU_REMOVE);
+  menu_model->SetElementIdentifierAt(
+      0,
+      ContextualTasksButton::
+          kContextualTasksEphemeralButtonRemoveForTaskMenuItem);
+  return menu_model;
+}
+
 }  // namespace
+
+DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(
+    ContextualTasksButton,
+    kContextualTasksEphemeralButtonRemoveForTaskMenuItem);
 
 ContextualTasksButton::ContextualTasksButton(
     BrowserWindowInterface* browser_window_interface)
-    : ToolbarButton(base::BindRepeating(&ContextualTasksButton::OnButtonPress,
-                                        base::Unretained(this)),
-                    nullptr,
-                    nullptr),
+    : ToolbarButton(
+          base::BindRepeating(&ContextualTasksButton::OnButtonPress,
+                              base::Unretained(this)),
+          base::FeatureList::IsEnabled(
+              contextual_tasks::kContextualTasksEphemeralButtonContextMenu)
+              ? CreateContextualTasksButtonMenuModel(this)
+              : nullptr,
+          nullptr,
+          /*trigger_menu_on_long_press=*/false),
       browser_window_interface_(browser_window_interface) {
   SetPaintToLayer();
   layer()->SetFillsBoundsOpaquely(false);
+  // The contextual tasks button is ephemeral and starts hidden until an active
+  // task requires it.
+  SetVisible(false);
   SetProperty(views::kElementIdentifierKey,
               kContextualTasksEphemeralToolbarButtonElementId);
   const std::u16string button_tooltip =
@@ -212,21 +261,21 @@ ContextualTasksButton::ContextualTasksButton(
   GetViewAccessibility().SetName(button_tooltip);
   SetTooltipText(button_tooltip);
 
-  side_panel_alignment_.Init(
-      prefs::kSidePanelHorizontalAlignment,
-      browser_window_interface->GetProfile()->GetPrefs(),
-      base::BindRepeating(&ContextualTasksButton::OnSidePanelAlignmentChanged,
-                          base::Unretained(this)));
-
   if (contextual_tasks::kShowEntryPoint.Get() ==
       contextual_tasks::EntryPointOption::kToolbarEphemeralBranded) {
     ContextualTasksEphemeralButtonController* const controller =
         ContextualTasksEphemeralButtonController::From(
             browser_window_interface_);
-    should_update_visibility_subscription_ =
-        controller->RegisterShouldUpdateButtonVisibility(base::BindRepeating(
-            &ContextualTasksButton::OnShouldUpdateVisibility,
-            base::Unretained(this)));
+    if (controller) {
+      should_update_visibility_subscription_ =
+          controller->RegisterShouldUpdateButtonVisibility(base::BindRepeating(
+              &ContextualTasksButton::OnShouldUpdateVisibility,
+              base::Unretained(this)));
+      should_update_position_subscription_ =
+          controller->RegisterShouldUpdateButtonPosition(base::BindRepeating(
+              &ContextualTasksButton::OnShouldUpdatePosition,
+              base::Unretained(this)));
+    }
   }
 
   eligibility_change_subscription_ =
@@ -260,7 +309,7 @@ ContextualTasksButton::ContextualTasksButton(
                 base::Unretained(this)));
   }
 
-  OnSidePanelAlignmentChanged();
+  OnShouldUpdatePosition();
   MaybeUpdateVisibility();
 
   if (contextual_tasks::kShowEntryPoint.Get() ==
@@ -272,23 +321,56 @@ ContextualTasksButton::ContextualTasksButton(
 }
 
 ContextualTasksButton::~ContextualTasksButton() {
-  if (drop_shadow_painted_layer_) {
-    views::View::RemoveLayerFromRegions(drop_shadow_painted_layer_->layer());
+  ClearDropShadow();
+}
+
+void ContextualTasksButton::ExecuteCommand(int command_id, int event_flags) {
+  if (!base::FeatureList::IsEnabled(
+          contextual_tasks::kContextualTasksEphemeralButtonContextMenu)) {
+    return;
+  }
+  auto* controller = ContextualTasksEphemeralButtonController::From(
+      browser_window_interface_);
+  if (!controller) {
+    return;
+  }
+  switch (command_id) {
+    case kCommandRemoveForCurrentTask:
+      controller->RemoveEphemeralButtonForCurrentTask();
+      break;
+    default:
+      NOTREACHED();
   }
 }
 
 float ContextualTasksButton::GetCornerRadiusFor(
     ToolbarButton::Edge edge) const {
   if (contextual_tasks::kShowEntryPoint.Get() ==
-          contextual_tasks::EntryPointOption::kToolbarEphemeralBranded &&
-      !ShouldApplyCircularBackgroundShadow()) {
+      contextual_tasks::EntryPointOption::kToolbarEphemeralBranded) {
+    const Shape button_shape = GetShape();
     switch (edge) {
       case ToolbarButton::Edge::kTopLeft:
-        return kTopLeftRadius;
+        if (button_shape == Shape::kFlatEdgeLeft) {
+          return kFlatEdgeTopRadius;
+        }
+        break;
+      case ToolbarButton::Edge::kTopRight:
+        if (button_shape == Shape::kFlatEdgeRight) {
+          return kFlatEdgeTopRadius;
+        }
+        break;
       case ToolbarButton::Edge::kBottomLeft:
-        return kBottomLeftRadius;
+        if (button_shape == Shape::kFlatEdgeLeft) {
+          return kFlatEdgeBottomRadius;
+        }
+        break;
+      case ToolbarButton::Edge::kBottomRight:
+        if (button_shape == Shape::kFlatEdgeRight) {
+          return kFlatEdgeBottomRadius;
+        }
+        break;
       default:
-        return GetRoundedCornerRadius();
+        break;
     }
   }
   // Toolbar buttons always have rounded corners for all its edges.
@@ -308,13 +390,28 @@ void ContextualTasksButton::OnImmersiveModeControllerDestroyed() {
 }
 
 void ContextualTasksButton::OnButtonPress() {
+  if (auto* const user_ed =
+          BrowserUserEducationInterface::From(browser_window_interface_);
+      user_ed && user_ed->IsFeaturePromoActive(
+                     feature_engagement::
+                         kIPHContextualTasksEphemeralToolbarButtonFeature)) {
+    user_ed->NotifyFeaturePromoFeatureUsed(
+        feature_engagement::kIPHContextualTasksEphemeralToolbarButtonFeature,
+        FeaturePromoFeatureUsedAction::kClosePromoIfPresent);
+  }
+
   auto* controller = contextual_tasks::ContextualTasksPanelController::From(
       browser_window_interface_);
   CHECK(controller);
-  // TODO(crbug.com/480218994): Clean up the ToggleContextualTasksSidePanel
-  // browser action, since the logic is now handled in this method.
-  bool is_pinned = contextual_tasks::GetEffectivePinState(
-      browser_window_interface_->GetProfile());
+
+  // When kEphemeralPinningVisibleWhenPermanentlyPinned is enabled, the
+  // ephemeral button remains visible alongside the pinned button, and presses
+  // on this button should always be logged as EphemeralToolbarButton actions.
+  bool is_pinned =
+      !base::FeatureList::IsEnabled(
+          contextual_tasks::kEphemeralPinningVisibleWhenPermanentlyPinned) &&
+      contextual_tasks::GetEffectivePinState(
+          browser_window_interface_->GetProfile());
 
   if (controller->IsPanelOpenForContextualTask()) {
     base::RecordAction(base::UserMetricsAction(
@@ -358,20 +455,21 @@ void ContextualTasksButton::OnButtonPress() {
   }
 }
 
+bool ContextualTasksButton::IsTrailing() const {
+  return IsSidePanelRightAligned() != base::i18n::IsRTL();
+}
 
-void ContextualTasksButton::OnSidePanelAlignmentChanged() {
+void ContextualTasksButton::OnShouldUpdatePosition() {
   if (contextual_tasks::kShowEntryPoint.Get() ==
       contextual_tasks::EntryPointOption::kToolbarEphemeralBranded) {
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
     UpdateColorsAndInsets();
+    UpdateDropShadow();
+    MaybeUpdateVisibility();
   } else {
-    PrefService* const pref_service =
-        browser_window_interface_->GetProfile()->GetPrefs();
-
     const gfx::VectorIcon& contextual_tasks_icon =
-        pref_service->GetBoolean(prefs::kSidePanelHorizontalAlignment)
-            ? kDockToRightSparkCustomIcon
-            : kDockToLeftSparkCustomIcon;
+        IsSidePanelRightAligned() ? kDockToRightSparkCustomIcon
+                                  : kDockToLeftSparkCustomIcon;
     SetVectorIcon(contextual_tasks_icon);
   }
 }
@@ -393,18 +491,33 @@ void ContextualTasksButton::UpdateColorsAndInsets() {
     return;
   }
 
-  const int icon_size = ShouldApplyCircularBackgroundShadow()
-                            ? kGLogoCircularShapeIconSize
-                            : kGLogoPillShapeIconSize;
-  const int icon_inset = (button_size - icon_size) / 2;
-  const int vertical_inset =
-      ShouldApplyCircularBackgroundShadow() ? icon_inset : 0;
-  const int icon_offset = ShouldApplyCircularBackgroundShadow() ? 0 : 2;
-  const gfx::Insets insets =
-      gfx::Insets::TLBR(vertical_inset, icon_inset - icon_offset,
-                        vertical_inset, icon_inset + icon_offset) +
-      *GetProperty(views::kInternalPaddingKey);
-  SetLayoutInsets(insets);
+  const Shape shape = GetShape();
+  if (shape == Shape::kCircle) {
+    ClearProperty(views::kMarginsKey);
+  } else {
+    SetProperty(views::kMarginsKey, gfx::Insets());
+  }
+  gfx::Insets insets;
+  switch (shape) {
+    case Shape::kCircle: {
+      const int icon_inset = (button_size - kGLogoCircularShapeIconSize) / 2;
+      insets = gfx::Insets(icon_inset);
+      break;
+    }
+    case Shape::kFlatEdgeRight:
+    case Shape::kFlatEdgeLeft: {
+      const int icon_inset = (button_size - kGLogoPillShapeIconSize) / 2;
+      constexpr int kIconOffset = 2;
+      const int rounded_edge_inset = icon_inset + kIconOffset;
+      const int flat_edge_inset = icon_inset - kIconOffset;
+      insets =
+          (shape == Shape::kFlatEdgeRight)
+              ? gfx::Insets::TLBR(0, rounded_edge_inset, 0, flat_edge_inset)
+              : gfx::Insets::TLBR(0, flat_edge_inset, 0, rounded_edge_inset);
+      break;
+    }
+  }
+  SetLayoutInsets(insets + *GetProperty(views::kInternalPaddingKey));
 
   UpdateDropShadow();
 }
@@ -417,6 +530,16 @@ void ContextualTasksButton::OnViewLayerBoundsSet(views::View* observed_view) {
   // behind the ContextualTasks button.
   if (drop_shadow_painted_layer_) {
     UpdateDropShadowLayerBounds();
+  }
+}
+
+void ContextualTasksButton::RemoveLayerFromRegions(ui::Layer* old_layer) {
+  const std::vector<ui::Layer*> region_layers =
+      GetLayersInOrder(views::ViewLayer::kExclude);
+  if (std::ranges::contains(region_layers, old_layer)) {
+    views::View::RemoveLayerFromRegions(old_layer);
+  } else {
+    ToolbarButton::RemoveLayerFromRegions(old_layer);
   }
 }
 
@@ -438,16 +561,51 @@ void ContextualTasksButton::OnControllerDestroyed() {
   panel_controller_observation_.Reset();
 }
 
-bool ContextualTasksButton::ShouldApplyCircularBackgroundShadow() const {
-  ImmersiveModeController* immersive_mode_controller =
+ContextualTasksButton::Shape ContextualTasksButton::GetShape() const {
+  ImmersiveModeController* const immersive_mode_controller =
       ImmersiveModeController::From(browser_window_interface_);
   if (immersive_mode_controller && immersive_mode_controller->IsEnabled()) {
-    return true;
+    return Shape::kCircle;
   }
 
-  auto* controller =
+  auto* const controller =
       tabs::VerticalTabStripStateController::From(browser_window_interface_);
-  return controller && controller->ShouldDisplayVerticalTabs();
+  if (controller && controller->ShouldDisplayVerticalTabs()) {
+    return Shape::kCircle;
+  }
+
+  if (contextual_tasks::kEnableCircularEphemeralButtonNextToBatterySaver
+          .Get() &&
+      IsSidePanelRightAligned()) {
+    return Shape::kCircle;
+  }
+
+  return IsSidePanelRightAligned() ? Shape::kFlatEdgeRight
+                                   : Shape::kFlatEdgeLeft;
+}
+
+ui::Layer* ContextualTasksButton::GetDropShadowLayerForTesting() const {
+  return drop_shadow_painted_layer_ ? drop_shadow_painted_layer_->layer()
+                                    : nullptr;
+}
+
+bool ContextualTasksButton::IsSidePanelRightAligned() const {
+  if (!browser_window_interface_ || !browser_window_interface_->GetProfile()) {
+    return false;
+  }
+  PrefService* const pref_service =
+      browser_window_interface_->GetProfile()->GetPrefs();
+  if (!pref_service) {
+    return false;
+  }
+  const base::DictValue& overrides =
+      pref_service->GetDict(prefs::kSidePanelAlignmentOverrides);
+  std::optional<bool> override_value = overrides.FindBool(
+      SidePanelEntryIdToString(SidePanelEntryId::kContextualTasks));
+  if (override_value.has_value()) {
+    return *override_value;
+  }
+  return pref_service->GetBoolean(prefs::kSidePanelHorizontalAlignment);
 }
 
 void ContextualTasksButton::MaybeUpdateVisibility() {
@@ -457,21 +615,28 @@ void ContextualTasksButton::MaybeUpdateVisibility() {
   }
 
   const bool is_button_eligible =
-      contextual_tasks::EntryPointEligibilityManager::From(
-          browser_window_interface_)
-          ->AreEntryPointsEligible();
+      contextual_tasks::IsContextualTasksUIEnabled();
 
   ContextualTasksEphemeralButtonController* const controller =
       ContextualTasksEphemeralButtonController::From(browser_window_interface_);
+  CHECK(controller);
+
+  const bool matches_dock =
+      (contextual_tasks::kEnableCircularEphemeralButtonNextToBatterySaver
+           .Get() &&
+       IsSidePanelRightAligned()) ||
+      !IsTrailing() ||
+      contextual_tasks::GetEnableRightHandContextualTasksEphemeralButton();
 
   const bool was_visible = GetVisible();
-  const bool will_be_visible = is_button_eligible && controller &&
+  const bool will_be_visible = matches_dock && is_button_eligible &&
                                controller->ShouldShowEphemeralButton();
 
   if (!was_visible && will_be_visible) {
     if (layer()) {
       layer()->SetOpacity(0.0f);  // Silence the flash before it becomes visible
     }
+    ClearDropShadow();
     SetVisible(true);
     AnimateShow();
     base::RecordAction(base::UserMetricsAction(
@@ -479,10 +644,34 @@ void ContextualTasksButton::MaybeUpdateVisibility() {
     base::UmaHistogramBoolean("ContextualTasks.EphemeralToolbarButton.Shown",
                               true);
   } else {
-    SetVisible(will_be_visible);
-    if (was_visible && !will_be_visible) {
+    if (!will_be_visible) {
+      if (layer() && layer()->GetAnimator()) {
+        layer()->GetAnimator()->AbortAllAnimations();
+      }
       ClearDropShadow();
+      if (was_visible) {
+        if (auto* const user_ed = BrowserUserEducationInterface::From(
+                browser_window_interface_)) {
+          user_ed->AbortFeaturePromo(
+              feature_engagement::
+                  kIPHContextualTasksEphemeralToolbarButtonFeature);
+        }
+      }
+    } else if (!drop_shadow_painted_layer_) {
+      UpdateDropShadow();
     }
+    SetVisible(will_be_visible);
+  }
+}
+
+void ContextualTasksButton::MaybeShowFeaturePromo() {
+  if (!GetVisible()) {
+    return;
+  }
+  if (auto* const user_ed =
+          BrowserUserEducationInterface::From(browser_window_interface_)) {
+    user_ed->MaybeShowFeaturePromo(
+        feature_engagement::kIPHContextualTasksEphemeralToolbarButtonFeature);
   }
 }
 
@@ -497,9 +686,17 @@ void ContextualTasksButton::UpdateDropShadow(bool force_paint,
     return;
   }
 
-  float target_opacity = drop_shadow_painted_layer_
-                             ? drop_shadow_painted_layer_->layer()->opacity()
-                             : initial_opacity;
+  if (drop_shadow_painted_layer_ &&
+      drop_shadow_painted_layer_->layer()->GetAnimator() &&
+      drop_shadow_painted_layer_->layer()->GetAnimator()->is_animating()) {
+    UpdateDropShadowLayerBounds();
+    return;
+  }
+
+  float target_opacity =
+      drop_shadow_painted_layer_
+          ? drop_shadow_painted_layer_->layer()->GetTargetOpacity()
+          : initial_opacity;
 
   ClearDropShadow();
 
@@ -507,7 +704,7 @@ void ContextualTasksButton::UpdateDropShadow(bool force_paint,
       std::make_unique<ContextualTasksButtonBackgroundPainter>(
           color_provider->GetColor(kColorToolbar),
           color_provider->GetColor(kColorToolbarContextualTasksButtonShadow),
-          ShouldApplyCircularBackgroundShadow());
+          GetShape());
 
   drop_shadow_painted_layer_ = views::Painter::CreatePaintedLayer(
       std::move(contextual_tasks_button_background_painter));
@@ -533,13 +730,17 @@ void ContextualTasksButton::UpdateDropShadowLayerBounds() {
 void ContextualTasksButton::AnimateShow() {
   UpdateDropShadow(/*force_paint=*/true, /*initial_opacity=*/0.0f);
   if (!layer()) {
+    MaybeShowFeaturePromo();
     return;
   }
   views::AnimationBuilder builder;
   auto& sequence =
-      builder.Once()
-          .SetDuration(
-              base::Milliseconds(features::kSidePanelFlyoverDurationMs.Get()))
+      builder
+          .OnEnded(base::BindOnce(&ContextualTasksButton::MaybeShowFeaturePromo,
+                                  weak_ptr_factory_.GetWeakPtr()))
+          .Once()
+          .SetDuration(base::Milliseconds(
+              features::kSidePanelFlyoverDurationMs.Get()))
           .SetOpacity(layer(), 1.0f);
 
   if (drop_shadow_painted_layer_) {
@@ -550,7 +751,12 @@ void ContextualTasksButton::AnimateShow() {
 
 void ContextualTasksButton::ClearDropShadow() {
   if (drop_shadow_painted_layer_) {
-    views::View::RemoveLayerFromRegions(drop_shadow_painted_layer_->layer());
+    if (auto* drop_shadow_layer = drop_shadow_painted_layer_->layer()) {
+      if (drop_shadow_layer->GetAnimator()) {
+        drop_shadow_layer->GetAnimator()->AbortAllAnimations();
+      }
+      views::View::RemoveLayerFromRegions(drop_shadow_layer);
+    }
     drop_shadow_painted_layer_.reset();
   }
 }
@@ -572,7 +778,7 @@ ui::ImageModel ContextualTasksButton::GetButtonImage() {
                                         : kBrowserLogoOldIcon;
 #endif
   return ui::ImageModel::FromVectorIcon(contextual_tasks_icon, ui::kColorIcon,
-                                        ShouldApplyCircularBackgroundShadow()
+                                        GetShape() == Shape::kCircle
                                             ? kGLogoCircularShapeIconSize
                                             : kGLogoPillShapeIconSize);
 }

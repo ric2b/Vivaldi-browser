@@ -27,7 +27,6 @@
 #include "third_party/blink/renderer/core/paint/rounded_inner_rect_clipper.h"
 #include "third_party/blink/renderer/core/paint/svg_mask_painter.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing_detector.h"
-#include "third_party/blink/renderer/core/paint/timing/paint_timing_utils.h"
 #include "third_party/blink/renderer/core/style/border_edge.h"
 #include "third_party/blink/renderer/core/style/computed_style.h"
 #include "third_party/blink/renderer/core/style/shadow_list.h"
@@ -133,12 +132,6 @@ Animation* GetCompositableBackgroundColorAnimation(Node* node) {
 
   Animation* animation = generator->GetAnimationIfCompositable(element);
   if (!animation) {
-    return nullptr;
-  }
-
-  if (animation->CheckCanStartAnimationOnCompositor(
-          nullptr, StartOnCompositorReason::kGeneric) !=
-      CompositorAnimations::kNoFailure) {
     return nullptr;
   }
 
@@ -372,9 +365,7 @@ void BoxPainterBase::PaintNormalBoxShadow(
       ContouredRect rounded_fill_rect(
           FloatRoundedRect(fill_rect, border.GetRadii()),
           border.GetCornerCurvature());
-      if (RuntimeEnabledFeatures::ShadowContourFollowsBorderEnabled()) {
-        rounded_fill_rect.SetOriginRect(border.GetOriginRect());
-      }
+      rounded_fill_rect.SetOriginRect(border.GetOriginRect());
       ApplySpreadToShadowShape(rounded_fill_rect, shadow.Spread());
       context.FillContouredRect(rounded_fill_rect, Color::kBlack,
                                 auto_dark_mode);
@@ -545,9 +536,7 @@ void BoxPainterBase::PaintInsetBoxShadow(const PaintInfo& info,
         FloatRoundedRect(inner_rect, bounds.GetRadii()),
         bounds.GetCornerCurvature());
     ApplySpreadToShadowShape(inner_contoured_rect, -shadow.Spread());
-    if (RuntimeEnabledFeatures::ShadowContourFollowsBorderEnabled()) {
-      inner_contoured_rect.SetOriginRect(bounds.GetOriginRect());
-    }
+    inner_contoured_rect.SetOriginRect(bounds.GetOriginRect());
     if (inner_contoured_rect.IsEmpty()) {
       // |AutoDarkMode::Disabled()| is used because |shadow_color| has already
       // been adjusted for dark mode.
@@ -591,7 +580,7 @@ std::pair<bool, const FillLayer*> BoxPainterBase::AnalyzeFillLayersForPainting(
     const FillLayer& fill_layer) {
   bool is_non_associative = false;
   const FillLayer* current_layer = &fill_layer;
-  for (; current_layer; current_layer = current_layer->Next()) {
+  for (; current_layer; current_layer = current_layer->NextForUsedValue()) {
     // Stop traversal when an opaque layer is encountered.
     // FIXME : It would be possible for the following occlusion culling test to
     // be more aggressive on layers with no repeat by testing whether the image
@@ -632,7 +621,7 @@ BoxPainterBase::FillLayerInfo::FillLayerInfo(
       color(bg_color),
       respect_image_orientation(style.ImageOrientation()),
       sides_to_include(sides_to_include),
-      is_bottom_layer(!layer.Next()),
+      is_bottom_layer(!layer.NextForUsedValue()),
       is_border_fill(layer.Clip() == EFillBox::kStrokeBox ||
                      layer.Clip() == EFillBox::kViewBox ||
                      layer.Clip() == EFillBox::kBorder),
@@ -819,7 +808,7 @@ void DrawTiledBackground(
     const BackgroundImageGeometry& geometry,
     SkBlendMode op,
     RespectImageOrientationEnum respect_orientation,
-    ImagePaintTimingInfo paint_timing_info,
+    ReportPaintTiming report_paint_timing,
     const ImageNodeAnimationInfo* image_node_animation_info) {
   DCHECK(!geometry.TileSize().IsEmpty());
 
@@ -837,7 +826,7 @@ void DrawTiledBackground(
     auto image_auto_dark_mode = ImageClassifierHelper::GetImageAutoDarkMode(
         *frame, style, dest_rect, *single_tile_src);
     context.DrawImage(image, Image::kSyncDecode, image_auto_dark_mode,
-                      paint_timing_info, dest_rect, &*single_tile_src, op,
+                      report_paint_timing, dest_rect, &*single_tile_src, op,
                       respect_orientation, Image::kClampImageToSourceRect,
                       image_node_animation_info);
     return;
@@ -885,7 +874,7 @@ void DrawTiledBackground(
   // it into the snapped_dest_rect using phase from one_tile_rect and the
   // given repeat spacing. Note the phase is already scaled.
   context.DrawImageTiled(image, dest_rect, tiling_info, image_auto_dark_mode,
-                         paint_timing_info, op, respect_orientation,
+                         report_paint_timing, op, respect_orientation,
                          image_node_animation_info);
 }
 
@@ -949,53 +938,49 @@ bool PaintBGColorWithPaintWorklet(const Document& document,
   // image creation must succeed.
   CHECK(paint_worklet_image) << "Failed to create paint worklet image";
   gfx::RectF src_rect(dest_rect.Rect().size());
-  context.DrawImageRRect(
-      *paint_worklet_image, Image::kSyncDecode, ImageAutoDarkMode::Disabled(),
-      ImagePaintTimingInfo(
-          /* image_may_be_lcp_candidate */ false,
-          /* report_paint_timing */ false),
-      dest_rect, src_rect, SkBlendMode::kSrcOver, kRespectImageOrientation,
-      Image::kClampImageToSourceRect);
+  context.DrawImageRRect(*paint_worklet_image, Image::kSyncDecode,
+                         ImageAutoDarkMode::Disabled(),
+                         ReportPaintTiming::kDoNotReport, dest_rect, src_rect,
+                         SkBlendMode::kSrcOver, kRespectImageOrientation,
+                         Image::kClampImageToSourceRect);
   animation->OnPaintWorkletImageCreated();
   return true;
 }
 
-bool NotifyImageTimingOnWillDrawImage(
-    Node* node,
+void NotifyImageTimingOnWillDrawImage(
+    Node* generating_node,
     const Image& image,
     const StyleImage& style_image,
     const PropertyTreeStateOrAlias& current_paint_chunk_properties,
     const gfx::RectF& image_rect) {
-  Node* generating_node = paint_timing::ImageGeneratingNode(node);
-
+  // `generating_node` is null for anonymous boxes with no originating element,
+  // which leaves nothing to attribute the image paint to.
+  //
   //  StyleFetchedImage and StyleImageSet are the only two that could be passed
   //  here that could have a non-null CachedImage.
   if (!generating_node || !style_image.CachedImage() ||
       (!style_image.IsImageResource() && !style_image.IsImageResourceSet())) {
-    return false;
+    return;
   }
 
   const gfx::Rect enclosing_rect = gfx::ToEnclosingRect(image_rect);
 
-  bool image_may_be_lcp_candidate =
-      PaintTimingDetector::NotifyBackgroundImagePaint(
-          *generating_node, image, style_image, current_paint_chunk_properties,
-          enclosing_rect);
-  return image_may_be_lcp_candidate;
+  PaintTimingDetector::NotifyBackgroundImagePaint(
+      *generating_node, image, style_image, current_paint_chunk_properties,
+      enclosing_rect);
 }
 
-ImagePaintTimingInfo ComputeImagePaintTimingInfo(Node* node,
-                                                 const Image& image,
-                                                 const StyleImage& style_image,
-                                                 const GraphicsContext& context,
-                                                 const gfx::RectF& rect) {
-  bool image_may_be_lcp_candidate = NotifyImageTimingOnWillDrawImage(
-      node, image, style_image,
+ReportPaintTiming ComputeReportPaintTiming(Node* generating_node,
+                                           const Image& image,
+                                           const StyleImage& style_image,
+                                           const GraphicsContext& context,
+                                           const gfx::RectF& rect) {
+  NotifyImageTimingOnWillDrawImage(
+      generating_node, image, style_image,
       context.GetPaintController().CurrentPaintChunkProperties(), rect);
 
-  bool report_paint_timing = style_image.IsContentful();
-
-  return ImagePaintTimingInfo(image_may_be_lcp_candidate, report_paint_timing);
+  return style_image.IsContentful() ? ReportPaintTiming::kReport
+                                    : ReportPaintTiming::kDoNotReport;
 }
 
 inline bool CanUseBottomLayerFastPath(
@@ -1037,6 +1022,7 @@ inline bool CanUseBottomLayerFastPath(
 
 inline bool PaintFastBottomLayer(const Document& document,
                                  Node* node,
+                                 Node* generating_node,
                                  const ComputedStyle& style,
                                  GraphicsContext& context,
                                  const BoxPainterBase::FillLayerInfo& info,
@@ -1149,8 +1135,8 @@ inline bool PaintFastBottomLayer(const Document& document,
 
   context.DrawImageRRect(
       *image, Image::kSyncDecode, image_auto_dark_mode,
-      ComputeImagePaintTimingInfo(node, *image, *info.image, context,
-                                  image_border.Rect()),
+      ComputeReportPaintTiming(generating_node, *image, *info.image, context,
+                               image_border.Rect()),
       image_border, src_rect, composite_op, info.respect_image_orientation,
       clamping_mode, &image_animation);
   return true;
@@ -1245,6 +1231,7 @@ void PaintFillLayerBackground(const Document& document,
                               GraphicsContext& context,
                               const BoxPainterBase::FillLayerInfo& info,
                               Node* node,
+                              Node* generating_node,
                               const ComputedStyle& style,
                               Image* image,
                               SkBlendMode composite_op,
@@ -1285,8 +1272,8 @@ void PaintFillLayerBackground(const Document& document,
     DrawTiledBackground(
         document.GetFrame(), context, style, *image, geometry, composite_op,
         info.respect_image_orientation,
-        ComputeImagePaintTimingInfo(node, *image, *info.image, context,
-                                    gfx::RectF(geometry.SnappedDestRect())),
+        ComputeReportPaintTiming(generating_node, *image, *info.image, context,
+                                 gfx::RectF(geometry.SnappedDestRect())),
         &image_animation);
   }
 }
@@ -1384,8 +1371,7 @@ void BoxPainterBase::PaintFillLayer(
   SkBlendMode composite_op = SkBlendMode::kSrcOver;
   std::optional<ScopedImageRenderingSettings> image_rendering_settings_context;
   std::optional<ScopedMaskLuminanceLayer> mask_luminance_scope;
-  if (fill_layer_info.should_paint_image &&
-      !fill_layer_info.image->IsPendingImage()) {
+  if (fill_layer_info.should_paint_image) {
     // Prepare compositing state first so that it's ready in case the layer
     // references an SVG <mask> element.
     if (ShouldApplyBlendOperation(fill_layer_info, bg_layer)) {
@@ -1447,6 +1433,11 @@ void BoxPainterBase::PaintFillLayer(
         bg_paint_context.ComputeBorderShapeReferenceRects(rect, *border_shape));
   }
 
+  // Resolved here rather than in the constructor: box painters are constructed
+  // for every box in every paint phase, and resolving the generating node walks
+  // the layout tree and dereferences the Node.
+  Node* const generating_node = image ? ImageGeneratingNode() : nullptr;
+
   const PhysicalBoxStrut border = ComputeSnappedBorders(bg_paint_context);
   const PhysicalBoxStrut padding = bg_paint_context.PaddingOutsets();
   const PhysicalBoxStrut border_padding_insets = -(border + padding);
@@ -1460,9 +1451,9 @@ void BoxPainterBase::PaintFillLayer(
   if (CanUseBottomLayerFastPath(fill_layer_info, bg_paint_context,
                                 bleed_avoidance, did_adjust_paint_rect) &&
       border_rect.HasRoundCurvature() && !border_shape &&
-      PaintFastBottomLayer(document_, node_, style_, context, fill_layer_info,
-                           rect, border_rect.AsRoundedRect(), geometry,
-                           image.get(), composite_op)) {
+      PaintFastBottomLayer(document_, node_, generating_node, style_, context,
+                           fill_layer_info, rect, border_rect.AsRoundedRect(),
+                           geometry, image.get(), composite_op)) {
     return;
   }
 
@@ -1558,9 +1549,9 @@ void BoxPainterBase::PaintFillLayer(
     }
   }
 
-  PaintFillLayerBackground(document_, context, fill_layer_info, node_, style_,
-                           image.get(), composite_op, geometry,
-                           scrolled_paint_rect);
+  PaintFillLayerBackground(document_, context, fill_layer_info, node_,
+                           generating_node, style_, image.get(), composite_op,
+                           geometry, scrolled_paint_rect);
 }
 
 void BoxPainterBase::PaintFillLayerTextFillBox(
@@ -1579,6 +1570,10 @@ void BoxPainterBase::PaintFillLayerTextFillBox(
 
   GraphicsContext& context = paint_info.context;
 
+  // Only resolved when a layer actually draws an image: resolving it walks
+  // the layout tree and dereferences the Node.
+  Node* const generating_node = image ? ImageGeneratingNode() : nullptr;
+
   // We draw the background into a separate layer, to be later masked with
   // yet another layer holding the text content.
   GraphicsContextStateSaver background_clip_state_saver(context, false);
@@ -1586,8 +1581,8 @@ void BoxPainterBase::PaintFillLayerTextFillBox(
   context.Clip(mask_rect);
   context.BeginLayer(composite_op);
 
-  PaintFillLayerBackground(document_, context, info, node_, style_, image,
-                           SkBlendMode::kSrcOver, geometry,
+  PaintFillLayerBackground(document_, context, info, node_, generating_node,
+                           style_, image, SkBlendMode::kSrcOver, geometry,
                            scrolled_paint_rect);
 
   // Create the text mask layer and draw the text into the mask. We do this by
@@ -1641,6 +1636,10 @@ void BoxPainterBase::PaintFillLayerBorderAreaFillBox(
     bool object_has_multiple_boxes) {
   GraphicsContext& context = paint_info.context;
 
+  // Only resolved when a layer actually draws an image: resolving it walks
+  // the layout tree and dereferences the Node.
+  Node* const generating_node = image ? ImageGeneratingNode() : nullptr;
+
   // Expand the paint rect to include border-shape outer bounds if needed.
   PhysicalRect background_paint_rect = scrolled_paint_rect;
   if (geometry.BorderShapeOuterBounds()) {
@@ -1669,8 +1668,8 @@ void BoxPainterBase::PaintFillLayerBorderAreaFillBox(
     context.Clip(clip_rect);
     context.BeginLayer(composite_op);
 
-    PaintFillLayerBackground(document_, context, info, node_, style_, image,
-                             SkBlendMode::kSrcOver, geometry,
+    PaintFillLayerBackground(document_, context, info, node_, generating_node,
+                             style_, image, SkBlendMode::kSrcOver, geometry,
                              background_paint_rect);
 
     context.BeginLayer(SkBlendMode::kDstIn);
@@ -1703,8 +1702,9 @@ void BoxPainterBase::PaintFillLayerBorderAreaFillBox(
     context.ClipContouredRect(outer);
     context.ClipOutContouredRect(inner);
 
-    PaintFillLayerBackground(document_, context, info, node_, style_, image,
-                             composite_op, geometry, background_paint_rect);
+    PaintFillLayerBackground(document_, context, info, node_, generating_node,
+                             style_, image, composite_op, geometry,
+                             background_paint_rect);
     return;
   }
 
@@ -1716,8 +1716,8 @@ void BoxPainterBase::PaintFillLayerBorderAreaFillBox(
   context.Clip(mask_rect);
   context.BeginLayer(composite_op);
 
-  PaintFillLayerBackground(document_, context, info, node_, style_, image,
-                           SkBlendMode::kSrcOver, geometry,
+  PaintFillLayerBackground(document_, context, info, node_, generating_node,
+                           style_, image, SkBlendMode::kSrcOver, geometry,
                            background_paint_rect);
 
   // Build a union mask: paint both border-area and text shapes as opaque

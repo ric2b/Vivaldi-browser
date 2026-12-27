@@ -33,6 +33,7 @@
 #include "third_party/blink/renderer/core/trustedtypes/trusted_type_policy_factory.h"
 #include "third_party/blink/renderer/core/xlink_names.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/weborigin/kurl.h"
 
 namespace blink {
@@ -130,6 +131,19 @@ Sanitizer::Sanitizer(std::unique_ptr<SanitizerNameSet> allow_elements,
     data_attrs_ = SanitizerBoolWithAbsence::kAbsent;
   }
   DCHECK(isValid());
+}
+
+bool Sanitizer::IsElementAllowed(const QualifiedName& name) const {
+  if (remove_elements_ && remove_elements_->Contains(name)) {
+    return false;
+  }
+  if (replace_elements_ && replace_elements_->Contains(name)) {
+    return false;
+  }
+  if (allow_elements_ && !allow_elements_->Contains(name)) {
+    return false;
+  }
+  return true;
 }
 
 bool Sanitizer::allowElement(
@@ -1097,17 +1111,11 @@ Sanitizer::Action Sanitizer::SanitizeSingleNode(Node* node, Mode safe) const {
   return action;
 }
 
-bool Sanitizer::ShouldReplaceNodeWithChildren(Node* node) const {
-  return replace_elements_ && node->IsElementNode() &&
-         !IsA<HTMLTemplateElement>(node) &&
-         replace_elements_->Contains(To<Element>(node)->TagQName());
-}
-
 bool Sanitizer::setFrom(const SanitizerConfig* config,
-                        bool allowCommentsAndDataAttributes) {
+                        bool allowCommentsPIsAndDataAttributes) {
   // https://wicg.github.io/sanitizer-api/#configuration-set
   //
-  // Since out internal representation is quite different from the external
+  // Since our internal representation is quite different from the external
   // one, the structure here is quite different from the spec text.
 
   // This method assumes a newly constructed instance.
@@ -1211,10 +1219,10 @@ bool Sanitizer::setFrom(const SanitizerConfig* config,
           remove_processing_instructions_->insert(target).is_new_entry;
     }
   }
-  setComments(config->getCommentsOr(allowCommentsAndDataAttributes));
+  setComments(config->getCommentsOr(allowCommentsPIsAndDataAttributes));
   if (allow_attrs_ || config->hasDataAttributes()) {
     setDataAttributes(
-        config->getDataAttributesOr(allowCommentsAndDataAttributes));
+        config->getDataAttributesOr(allowCommentsPIsAndDataAttributes));
   }
 
   // https://wicg.github.io/sanitizer-api/#sanitizer-canonicalize-the-configuration,
@@ -1225,8 +1233,15 @@ bool Sanitizer::setFrom(const SanitizerConfig* config,
   if (!config->hasAttributes() && !config->hasRemoveAttributes()) {
     remove_attrs_ = std::make_unique<SanitizerNameSet>();
   }
+  // step 3:
   if (!allow_processing_instructions_ && !remove_processing_instructions_) {
-    remove_processing_instructions_ = std::make_unique<HashSet<AtomicString>>();
+    if (allowCommentsPIsAndDataAttributes) {
+      remove_processing_instructions_ =
+          std::make_unique<HashSet<AtomicString>>();
+    } else {
+      allow_processing_instructions_ =
+          std::make_unique<HashSet<AtomicString>>();
+    }
   }
 
   return all_new_entries && isValid();
@@ -1503,6 +1518,24 @@ void StreamingSanitizer::DidParseDocument(Document* document) {
     case Sanitizer::Action::kKeep:
       NOTREACHED();
   }
+}
+
+// static
+StreamingSanitizer* StreamingSanitizer::SafeFor(StreamingSanitizer* parent) {
+  CHECK(RuntimeEnabledFeatures::DeclarativeFragmentEnabled());
+  if (!parent) {
+    return MakeGarbageCollected<StreamingSanitizer>(
+        SanitizerBuiltins::GetDefaultSafe(), Sanitizer::Mode::kSafe);
+  }
+
+  if (parent->mode_ == Sanitizer::Mode::kSafe) {
+    return parent;
+  }
+  Sanitizer* clone = MakeGarbageCollected<Sanitizer>();
+  clone->setFrom(*parent->sanitizer_);
+  clone->removeUnsafe();
+  return MakeGarbageCollected<StreamingSanitizer>(clone,
+                                                  Sanitizer::Mode::kSafe);
 }
 
 }  // namespace blink

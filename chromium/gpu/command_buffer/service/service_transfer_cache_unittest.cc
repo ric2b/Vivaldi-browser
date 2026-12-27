@@ -4,7 +4,10 @@
 
 #include "gpu/command_buffer/service/service_transfer_cache.h"
 
+#include "base/memory_coordinator/memory_coordinator_features.h"
+#include "base/memory_coordinator/utils.h"
 #include "base/test/bind.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/time/time_override.h"
 #include "cc/paint/raw_memory_transfer_cache_entry.h"
 #include "gpu/config/gpu_preferences.h"
@@ -23,7 +26,7 @@ std::unique_ptr<cc::ServiceTransferCacheEntry> CreateEntry(size_t size) {
   return entry;
 }
 
-TEST(ServiceTransferCacheTest, EnforcesOnPurgeMemory) {
+TEST(ServiceTransferCacheTest, EnforcesOnReleaseMemory) {
   ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
   uint32_t entry_id = 0u;
   size_t entry_size = 1024u;
@@ -33,7 +36,7 @@ TEST(ServiceTransferCacheTest, EnforcesOnPurgeMemory) {
       ServiceTransferCache::EntryKey(kDecoderId, kEntryType, ++entry_id),
       CreateEntry(entry_size));
   EXPECT_EQ(cache.cache_size_for_testing(), entry_size);
-  cache.PurgeMemory(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  cache.OnReleaseMemory(base::kCriticalMemoryPressureThreshold);
   EXPECT_EQ(cache.cache_size_for_testing(), 0u);
 
   cache.SetCacheSizeLimitForTesting(entry_size * number_of_entry);
@@ -52,9 +55,57 @@ TEST(ServiceTransferCacheTest, EnforcesOnPurgeMemory) {
       CreateEntry(entry_size));
   EXPECT_EQ(cache.cache_size_for_testing(), entry_size * 4);
 
-  cache.PurgeMemory(base::MEMORY_PRESSURE_LEVEL_MODERATE);
+  cache.OnReleaseMemory(base::kModerateMemoryPressureThreshold);
   // Only 1/4 of cache limits remains.
   EXPECT_EQ(cache.cache_size_for_testing(), entry_size);
+}
+
+TEST(ServiceTransferCacheTest, OnUpdateMemoryLimitStateful) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(base::kStatefulMemoryPressure);
+
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  uint32_t entry_id = 0u;
+  size_t entry_size = 1024u;
+  uint32_t number_of_entry = 4u;
+
+  cache.SetCacheSizeLimitForTesting(entry_size * number_of_entry);
+  for (uint32_t i = 0; i < number_of_entry; i++) {
+    cache.CreateLocalEntry(
+        ServiceTransferCache::EntryKey(kDecoderId, kEntryType, ++entry_id),
+        CreateEntry(entry_size));
+  }
+  EXPECT_EQ(cache.cache_size_for_testing(), entry_size * 4);
+
+  // Moderate memory limit (50%). OnUpdateMemoryLimit must NOT release memory,
+  // so existing usage remains 4 * entry_size.
+  cache.OnUpdateMemoryLimit(base::kModerateMemoryPressureThreshold);
+  EXPECT_EQ(cache.cache_size_for_testing(), entry_size * 4);
+
+  // OnReleaseMemory performs the actual eviction down to 1/4 (1024 bytes).
+  cache.OnReleaseMemory(base::kModerateMemoryPressureThreshold);
+  EXPECT_EQ(cache.cache_size_for_testing(), entry_size);
+
+  // Critical memory pressure (0%) purges all entries and persists limit = 0.
+  cache.OnReleaseMemory(base::kCriticalMemoryPressureThreshold);
+  EXPECT_EQ(cache.cache_size_for_testing(), 0u);
+  // Creating a new entry while critical pressure persists immediately evicts
+  // it.
+  cache.CreateLocalEntry(
+      ServiceTransferCache::EntryKey(kDecoderId, kEntryType, ++entry_id),
+      CreateEntry(entry_size));
+  EXPECT_EQ(cache.cache_size_for_testing(), 0u);
+
+  // Restore limit to 100%
+  cache.OnUpdateMemoryLimit(base::kNoMemoryPressureThreshold);
+  cache.OnReleaseMemory(base::kNoMemoryPressureThreshold);
+  // Now we can add up to 4 entries again
+  for (uint32_t i = 0; i < 4; i++) {
+    cache.CreateLocalEntry(
+        ServiceTransferCache::EntryKey(kDecoderId, kEntryType, ++entry_id),
+        CreateEntry(entry_size));
+  }
+  EXPECT_EQ(cache.cache_size_for_testing(), entry_size * 4);
 }
 
 TEST(ServiceTransferCache, MultipleDecoderUse) {
@@ -82,6 +133,34 @@ TEST(ServiceTransferCache, MultipleDecoderUse) {
                                      decoder1, kEntryType, entry_id)));
   EXPECT_EQ(decoder_2_entry_ptr, cache.GetEntry(ServiceTransferCache::EntryKey(
                                      decoder2, kEntryType, entry_id)));
+}
+
+TEST(ServiceTransferCache, EntryIdsBeyond32Bits) {
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  const size_t entry_size = 1024u;
+
+  // Two entry ids that only match in the low 32 bits address distinct
+  // entries.
+  const uint64_t low_entry_id = 7u;
+  const uint64_t high_entry_id = low_entry_id + (uint64_t{1} << 32);
+
+  auto low_entry = CreateEntry(entry_size);
+  auto* low_entry_ptr = low_entry.get();
+  cache.CreateLocalEntry(
+      ServiceTransferCache::EntryKey(kDecoderId, kEntryType, low_entry_id),
+      std::move(low_entry));
+
+  auto high_entry = CreateEntry(entry_size);
+  auto* high_entry_ptr = high_entry.get();
+  cache.CreateLocalEntry(
+      ServiceTransferCache::EntryKey(kDecoderId, kEntryType, high_entry_id),
+      std::move(high_entry));
+
+  EXPECT_EQ(cache.entries_count_for_testing(), 2u);
+  EXPECT_EQ(low_entry_ptr, cache.GetEntry(ServiceTransferCache::EntryKey(
+                               kDecoderId, kEntryType, low_entry_id)));
+  EXPECT_EQ(high_entry_ptr, cache.GetEntry(ServiceTransferCache::EntryKey(
+                                kDecoderId, kEntryType, high_entry_id)));
 }
 
 TEST(ServiceTransferCache, DeleteEntriesForDecoder) {

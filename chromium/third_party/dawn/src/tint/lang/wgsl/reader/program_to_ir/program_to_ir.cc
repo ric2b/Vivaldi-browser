@@ -31,6 +31,7 @@
 #include <variant>
 
 #include "src/tint/lang/core/fluent_types.h"
+#include "src/tint/lang/core/ir/array_count.h"
 #include "src/tint/lang/core/ir/builder.h"
 #include "src/tint/lang/core/ir/constant.h"
 #include "src/tint/lang/core/ir/exit_if.h"
@@ -42,7 +43,6 @@
 #include "src/tint/lang/core/ir/module.h"
 #include "src/tint/lang/core/ir/switch.h"
 #include "src/tint/lang/core/ir/swizzle.h"
-#include "src/tint/lang/core/ir/type/array_count.h"
 #include "src/tint/lang/core/ir/value.h"
 #include "src/tint/lang/core/type/memory_view.h"
 #include "src/tint/lang/core/type/pointer.h"
@@ -273,6 +273,7 @@ class Impl {
         if (entry_point_count > 1) {
             mod.properties.Add(core::ir::Property::kAllowMultipleEntryPoints);
         }
+        mod.properties.Add(core::ir::Property::kAllowSwizzleView);
 
         if (diagnostics_.ContainsErrors()) {
             return diag::Failure{std::move(diagnostics_)};
@@ -460,26 +461,6 @@ class Impl {
             return;
         }
 
-        auto b = builder_.Append(current_block_);
-        const auto* sem_swizzle = program_.Sem().Get<sem::Swizzle>(stmt->lhs);
-        if (sem_swizzle) {
-            sem::CollapsedSwizzle swizzle = sem::CollapseLhsSwizzle(sem_swizzle);
-            // Evaluate pointer to swizzled vector.
-            auto lhs_vec_ptr = EmitValueExpression(swizzle.vector->Declaration());
-            auto* rhs_val = EmitValueExpression(stmt->rhs);
-
-            if (swizzle.indices.Length() == 1) {
-                b.StoreVectorElement(lhs_vec_ptr, b.Constant(u32(swizzle.indices[0])), rhs_val);
-            } else {
-                // Load the lhs vector to a value after the rhs has been evaluated (because it may
-                // have had side effects on non-swizzled components).
-                auto* lhs_vec_val = Load(lhs_vec_ptr);
-                auto* inst = ConstructSwizzleAssignmentRhs(lhs_vec_val, rhs_val, swizzle.indices);
-                Store(lhs_vec_ptr, inst);
-            }
-            return;
-        }
-
         auto lhs = EmitExpression(stmt->lhs);
 
         auto rhs = EmitValueExpression(stmt->rhs);
@@ -499,44 +480,12 @@ class Impl {
                         : builder_.Constant(1_u);
 
         auto op = stmt->increment ? core::BinaryOp::kAdd : core::BinaryOp::kSubtract;
-        auto* inst = current_block_->Append(BinaryOp(lhs_val, one, op));
-        Store(lhs, inst->Result());
+        core::ir::Value* value = nullptr;
+        builder_.Append(current_block_, [&] { value = BinaryOp(lhs_val, one, op); });
+        Store(lhs, value);
     }
 
     void EmitCompoundAssignment(const ast::CompoundAssignmentStatement* stmt) {
-        const auto* sem_swizzle = program_.Sem().Get<sem::Swizzle>(stmt->lhs);
-        if (sem_swizzle && sem_swizzle->Type()->Is<core::type::SwizzleView>()) {
-            auto b = builder_.Append(current_block_);
-
-            sem::CollapsedSwizzle swizzle = sem::CollapseLhsSwizzle(sem_swizzle);
-            auto* lhs_vec_ptr = EmitValueExpression(swizzle.vector->Declaration());
-            auto* lhs_ty = sem_swizzle->Type()->As<core::type::SwizzleView>()->StoreType();
-
-            // Single element swizzles with a swizzle view type only result from chained swizzles,
-            // otherwise they're simply handled as vector element references below.
-            if (swizzle.indices.Length() == 1) {
-                auto* idx = b.Constant(u32(swizzle.indices[0]));
-                auto* lhs_val = b.LoadVectorElement(lhs_vec_ptr, idx);
-                auto* rhs_val = EmitValueExpression(stmt->rhs);
-                auto* inst = current_block_->Append(BinaryOp(lhs_val->Result(), rhs_val, stmt->op));
-                b.StoreVectorElement(lhs_vec_ptr, idx, inst);
-                return;
-            }
-
-            auto* lhs_vec_value = Load(lhs_vec_ptr);
-            auto* lhs_val =
-                b.Swizzle(lhs_ty->Clone(clone_ctx_.type_ctx), lhs_vec_value, swizzle.indices);
-            auto* rhs_val = EmitValueExpression(stmt->rhs);
-            auto* inst = current_block_->Append(BinaryOp(lhs_val->Result(), rhs_val, stmt->op));
-
-            // Re-load lhs vec after rhs has been evaluated, in case non-swizzled elements were
-            // modified.
-            lhs_vec_value = Load(lhs_vec_ptr);
-            Store(lhs_vec_ptr,
-                  ConstructSwizzleAssignmentRhs(lhs_vec_value, inst->Result(), swizzle.indices));
-            return;
-        }
-
         auto lhs = EmitExpression(stmt->lhs);
         auto* lhs_val = Load(lhs);
 
@@ -545,9 +494,10 @@ class Impl {
             return;
         }
 
-        auto* inst = current_block_->Append(BinaryOp(lhs_val, rhs_val, stmt->op));
+        core::ir::Value* value = nullptr;
+        builder_.Append(current_block_, [&] { value = BinaryOp(lhs_val, rhs_val, stmt->op); });
 
-        Store(lhs, inst->Result());
+        Store(lhs, value);
     }
 
     core::ir::Value* Load(ValueOrVecElAccess val) {
@@ -572,41 +522,6 @@ class Impl {
         } else if (auto ref = std::get_if<VectorRefElementAccess>(&lhs)) {
             b.StoreVectorElement(ref->vector, ref->index, rhs);
         }
-    }
-
-    core::ir::Value* ConstructSwizzleAssignmentRhs(core::ir::Value* lhs,
-                                                   core::ir::Value* rhs,
-                                                   VectorRef<uint32_t> indices) {
-        auto b = builder_.Append(current_block_);
-        auto* vec_ty = lhs->Type()->UnwrapPtrOrRef()->As<core::type::Vector>();
-        TINT_ASSERT(vec_ty);
-        auto* elem_ty = vec_ty->Type();
-
-        // Reserve the result vector which will eventually be stored.
-        tint::Vector<core::ir::Value*, 4> new_vec_args;
-        new_vec_args.Resize(vec_ty->Width());
-
-        // For indices that are referenced in the swizzle, use the appropriate new vals from the
-        // rhs to populate the result vector.
-        for (size_t i = 0; i < indices.Length(); i++) {
-            auto* access = b.Access(elem_ty->Clone(clone_ctx_.type_ctx), rhs, b.Constant(u32(i)));
-
-            uint32_t target_index = indices[i];
-            new_vec_args[target_index] = access->Result();
-        }
-
-        // For indices which were not referenced in the swizzle, fill in the old vals from the
-        // loaded lhs vector.
-        for (uint32_t i = 0; i < vec_ty->Width(); i++) {
-            if (new_vec_args[i] == nullptr) {
-                auto* access =
-                    b.Access(elem_ty->Clone(clone_ctx_.type_ctx), lhs, b.Constant(u32(i)));
-                new_vec_args[i] = access->Result();
-            }
-        }
-
-        // Construct the result vector.
-        return b.Construct(vec_ty->Clone(clone_ctx_.type_ctx), new_vec_args)->Result();
     }
 
     void EmitBlock(const ast::BlockStatement* block) {
@@ -905,10 +820,7 @@ class Impl {
 
             void Bind(const ast::Expression* expr, core::ir::Value* value) {
                 auto* sem = impl.program_.Sem().Get<sem::Load>(expr);
-                // If this expression maps to sem::Load, insert a load instruction to get the
-                // result, unless the source is a swizzle view. The swizzle view's Load sem node is
-                // just a temporary wrapper to satisfy early type checking and can now be ignored.
-                if (sem && !sem->Source()->Type()->Is<core::type::SwizzleView>()) {
+                if (sem) {
                     auto* load = impl.builder_.Load(value);
                     impl.current_block_->Append(load);
                     value = load->Result();
@@ -979,12 +891,10 @@ class Impl {
                 // The access result type should match the source result type.
                 const core::type::Type* ty =
                     sem->Type()->UnwrapRef()->Clone(impl.clone_ctx_.type_ctx);
-                // If the source is a swizzle view, generate the appropriate vector result type. If
-                // the source is a pointer, generate a pointer.
-                if (auto* swizzle_view = sem->Type()->As<core::type::SwizzleView>()) {
-                    ty = swizzle_view->StoreType()->Clone(impl.clone_ctx_.type_ctx);
-                } else if (auto* ptr = obj->Type()->As<core::type::Pointer>();
-                           ptr && !ty->Is<core::type::Pointer>()) {
+                // If the source is a pointer, generate a pointer, unless it's already a
+                // SwizzleView.
+                if (auto* ptr = obj->Type()->As<core::type::Pointer>();
+                    ptr && !ty->IsAnyOf<core::type::Pointer, core::type::SwizzleView>()) {
                     ty = impl.builder_.ir.Types().ptr(ptr->AddressSpace(), ty, ptr->Access());
                 }
 
@@ -1010,17 +920,12 @@ class Impl {
                             return impl.builder_.Constant(u32(indices[0]));
                         }
 
-                        core::ir::Swizzle* val;
-                        // First load the object being swizzled if it's a memory view.
-                        if (obj->Type()->Is<core::type::MemoryView>()) {
-                            auto* load = impl.builder_.Load(obj);
-                            impl.current_block_->Append(load);
-                            obj = load->Result();
-                        }
-                        val = impl.builder_.Swizzle(ty, obj, std::move(indices));
+                        auto* val = impl.builder_.Swizzle(ty, obj, std::move(indices));
 
-                        impl.current_block_->Append(val);
-                        Bind(expr, val->Result());
+                        if (auto* val_inst = val->AsInstruction()) {
+                            impl.current_block_->Append(val_inst);
+                        }
+                        Bind(expr, val);
                         return nullptr;
                     },  //
                     TINT_ICE_ON_NO_MATCH);
@@ -1032,26 +937,26 @@ class Impl {
                 // If the object is an unnamed value (a subexpression, not a let) and is the result
                 // of another access, then we can just append the index to that access.
                 if (!impl.mod.NameOf(obj).IsValid()) {
-                    if (auto* inst_res = obj->As<core::ir::InstructionResult>()) {
-                        if (auto* access = inst_res->Instruction()->As<core::ir::Access>()) {
-                            access->AddIndex(index);
-                            access->Result()->SetType(ty);
-                            bindings_.Remove(expr->object);
-                            // Move the access after the index expression.
-                            if (impl.current_block_->Back() != access) {
-                                impl.current_block_->Remove(access);
-                                impl.current_block_->Append(access);
-                            }
-                            Bind(expr, access->Result());
-                            return;
+                    if (auto* access = obj->AsInstruction<core::ir::Access>()) {
+                        access->AddIndex(index);
+                        access->Result()->SetType(ty);
+                        bindings_.Remove(expr->object);
+                        // Move the access after the index expression.
+                        if (impl.current_block_->Back() != access) {
+                            impl.current_block_->Remove(access);
+                            impl.current_block_->Append(access);
                         }
+                        Bind(expr, access->Result());
+                        return;
                     }
                 }
 
                 // Create a new access
                 auto* access = impl.builder_.Access(ty, obj, index);
-                impl.current_block_->Append(access);
-                Bind(expr, access->Result());
+                if (auto* access_inst = access->AsInstruction()) {
+                    impl.current_block_->Append(access_inst);
+                }
+                Bind(expr, access);
             }
 
             void EmitBinary(const ast::BinaryExpression* b) {
@@ -1063,12 +968,13 @@ class Impl {
                 if (!rhs) {
                     return;
                 }
-                auto* inst = impl.BinaryOp(lhs, rhs, b->op);
-                if (!inst) {
+                core::ir::Value* value = nullptr;
+                impl.builder_.Append(impl.current_block_,
+                                     [&] { value = impl.BinaryOp(lhs, rhs, b->op); });
+                if (!value) {
                     return;
                 }
-                impl.current_block_->Append(inst);
-                Bind(b, inst->Result());
+                Bind(b, value);
             }
 
             void EmitUnary(const ast::UnaryOpExpression* expr) {
@@ -1076,7 +982,7 @@ class Impl {
                 if (!val) {
                     return;
                 }
-                core::ir::Instruction* inst = nullptr;
+                core::ir::Value* value = nullptr;
                 switch (expr->op) {
                     case core::UnaryOp::kAddressOf:
                     case core::UnaryOp::kIndirection:
@@ -1085,20 +991,22 @@ class Impl {
                         Bind(expr, val);
                         return;
                     case core::UnaryOp::kComplement: {
-                        inst = impl.builder_.Complement(val);
+                        value = impl.builder_.Complement(val);
                         break;
                     }
                     case core::UnaryOp::kNegation: {
-                        inst = impl.builder_.Negation(val);
+                        value = impl.builder_.Negation(val);
                         break;
                     }
                     case core::UnaryOp::kNot: {
-                        inst = impl.builder_.Not(val);
+                        value = impl.builder_.Not(val);
                         break;
                     }
                 }
-                impl.current_block_->Append(inst);
-                Bind(expr, inst->Result());
+                if (auto* inst = value->AsInstruction()) {
+                    impl.current_block_->Append(inst);
+                }
+                Bind(expr, value);
             }
 
             void EmitCall(const ast::CallExpression* expr) {
@@ -1137,7 +1045,7 @@ class Impl {
                 // If this is a builtin function, emit the specific builtin value
                 if (auto* b = sem->Target()->As<sem::BuiltinFn>()) {
                     if (b->Fn() == wgsl::BuiltinFn::kBitcast) {
-                        inst = impl.builder_.Bitcast(ty, args[0]);
+                        inst = impl.builder_.Bitcast(ty, args[0])->AsInstruction();
                     } else {
                         auto* call =
                             impl.builder_.Call<wgsl::ir::BuiltinCall>(ty, b->Fn(), std::move(args));
@@ -1167,13 +1075,9 @@ class Impl {
                         inst = call;
                     }
                 } else if (sem->Target()->As<sem::ValueConstructor>()) {
-                    const core::type::SubgroupMatrix* sm = ty->As<core::type::SubgroupMatrix>();
-                    if (sm && sm->Type()->IsAnyOf<core::type::I8, core::type::U8>()) {
-                        impl.mod.properties.Add(core::ir::Property::kAllow8BitIntegers);
-                    }
-                    inst = impl.builder_.Construct(ty, std::move(args));
+                    inst = impl.builder_.Construct(ty, std::move(args))->AsInstruction();
                 } else if (sem->Target()->Is<sem::ValueConversion>()) {
-                    inst = impl.builder_.Convert(ty, args[0]);
+                    inst = impl.builder_.Convert(ty, args[0])->AsInstruction();
                 } else if (expr->target->identifier->Is<ast::TemplatedIdentifier>()) {
                     TINT_UNIMPLEMENTED() << "missing templated ident support";
                 } else {
@@ -1303,7 +1207,7 @@ class Impl {
 
             void EndShortCircuit(const ast::BinaryExpression* b) {
                 auto res = GetValue(b);
-                auto* src = res->As<core::ir::InstructionResult>()->Instruction();
+                auto* src = res->AsInstruction();
                 auto* if_ = src->As<core::ir::If>();
                 TINT_ASSERT(if_);
                 auto rhs = GetValue(b->rhs);
@@ -1373,7 +1277,7 @@ class Impl {
         TINT_ICE() << "expression did not resolve to a value";
     }
 
-    void EmitCall(const ast::CallStatement* stmt) { (void)EmitValueExpression(stmt->expr); }
+    void EmitCall(const ast::CallStatement* stmt) { std::ignore = EmitValueExpression(stmt->expr); }
 
     void EmitVariable(const ast::Variable* var) {
         auto* sem = program_.Sem().Get(var);
@@ -1417,11 +1321,6 @@ class Impl {
                 if (store_ty->Is<core::type::Buffer>()) {
                     mod.properties.Add(core::ir::Property::kAllowBufferTypes);
                 }
-
-                const core::type::SubgroupMatrix* sm = store_ty->As<core::type::SubgroupMatrix>();
-                if (sm && sm->Type()->IsAnyOf<core::type::I8, core::type::U8>()) {
-                    mod.properties.Add(core::ir::Property::kAllow8BitIntegers);
-                }
             },
             [&](const ast::Let* l) {
                 auto init = EmitValueExpression(l->initializer);
@@ -1435,12 +1334,6 @@ class Impl {
                 if (init->Type()->IsAnyOf<core::type::Texture, core::type::Sampler>()) {
                     scopes_.Set(l->name->symbol, init);
                     return;
-                }
-
-                const core::type::SubgroupMatrix* sm =
-                    init->Type()->As<core::type::SubgroupMatrix>();
-                if (sm && sm->Type()->IsAnyOf<core::type::I8, core::type::U8>()) {
-                    mod.properties.Add(core::ir::Property::kAllow8BitIntegers);
                 }
 
                 auto* let = current_block_->Append(builder_.Let(l->name->symbol.Name(), init));
@@ -1483,7 +1376,7 @@ class Impl {
             TINT_ICE_ON_NO_MATCH);
     }
 
-    core::ir::CoreBinary* BinaryOp(core::ir::Value* lhs, core::ir::Value* rhs, core::BinaryOp op) {
+    core::ir::Value* BinaryOp(core::ir::Value* lhs, core::ir::Value* rhs, core::BinaryOp op) {
         switch (op) {
             case core::BinaryOp::kAnd:
                 return builder_.And(lhs, rhs);

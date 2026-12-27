@@ -130,8 +130,8 @@ void SVGResources::UpdateEffects(LayoutObject& object,
     old_style->Filter().RemoveClient(*client);
 }
 
-void SVGResources::ClearEffects(const LayoutObject& object) {
-  const ComputedStyle* style = object.Style();
+void SVGResources::ClearEffects(const LayoutObject& object,
+                                const ComputedStyle* style) {
   if (!style)
     return;
   SVGElementResourceClient* client = GetClient(object);
@@ -256,7 +256,7 @@ class SVGElementResourceClient::FilterData final
 };
 
 SVGElementResourceClient::SVGElementResourceClient(SVGElement* element)
-    : element_(element), filter_data_dirty_(false) {}
+    : element_(element) {}
 
 namespace {
 
@@ -463,19 +463,34 @@ void SVGResourceInvalidator::InvalidateEffects() {
   }
 }
 
+namespace {
+
+LayoutSVGResourcePaintServer* GetPaintServerResource(const SVGPaint& paint) {
+  StyleSVGResource* style_resource = paint.Resource();
+  if (!style_resource) {
+    return nullptr;
+  }
+  SVGResource* resource = style_resource->Resource();
+  if (!resource) {
+    return nullptr;
+  }
+  return DynamicTo<LayoutSVGResourcePaintServer>(
+      resource->ResourceContainerNoCycleCheck(SVGResource::Usage::kElement));
+}
+
+}  // namespace
+
 void SVGResourceInvalidator::InvalidatePaints() {
   SVGElementResourceClient* client = SVGResources::GetClient(object_);
   if (!client)
     return;
   bool needs_invalidation = false;
   const ComputedStyle& style = object_.StyleRef();
-  if (auto* fill = GetSVGResourceAsType<LayoutSVGResourcePaintServer>(
-          *client, style.FillPaint().Resource())) {
+  if (auto* fill = GetPaintServerResource(style.FillPaint())) {
     fill->RemoveClientFromCache(*client);
     needs_invalidation = true;
   }
-  if (auto* stroke = GetSVGResourceAsType<LayoutSVGResourcePaintServer>(
-          *client, style.StrokePaint().Resource())) {
+  if (auto* stroke = GetPaintServerResource(style.StrokePaint())) {
     stroke->RemoveClientFromCache(*client);
     needs_invalidation = true;
   }

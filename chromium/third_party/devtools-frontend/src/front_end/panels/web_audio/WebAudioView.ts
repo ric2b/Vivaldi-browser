@@ -27,7 +27,7 @@ const UIStrings = {
   /**
    * @description Instructions displayed in the WebAudio tool when no audio context is active.
    */
-  openAPageThatUsesWebAudioApiTo: 'Open a page that uses Web Audio API to start monitoring.',
+  openAPageThatUsesWebAudioApiTo: 'Open a page that uses Web Audio API to start monitoring',
   /**
    * @description Text shown in the audio context selector when no recordings exist.
    */
@@ -49,6 +49,10 @@ const UIStrings = {
    * @description Label for the callback buffer size of an audio context.
    */
   callbackBufferSize: 'Callback buffer size',
+  /**
+   * @description Label for the render quantum size of an audio context.
+   */
+  renderQuantumSize: 'Render quantum size',
   /**
    * @description Label in the WebAudio tool for the maximum number of output channels of an audio context.
    */
@@ -72,14 +76,14 @@ const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 const WEBAUDIO_EXPLANATION_URL =
     'https://developer.chrome.com/docs/devtools/webaudio' as Platform.DevToolsPath.UrlString;
 
-interface ViewInput {
+export interface ViewInput {
   contexts: Protocol.WebAudio.BaseAudioContext[];
   selectedContextIndex: number;
   onContextSelectorSelectionChanged: (contextId: string) => void;
   contextRealtimeData: Protocol.WebAudio.ContextRealtimeData|null;
 }
 
-type View = (input: ViewInput, output: object, target: HTMLElement|DocumentFragment) => void;
+export type View = (input: ViewInput, output: object, target: HTMLElement|DocumentFragment) => void;
 
 export const DEFAULT_VIEW: View = (input, _output, target) => {
   const {
@@ -128,7 +132,7 @@ export const DEFAULT_VIEW: View = (input, _output, target) => {
             link: WEBAUDIO_EXPLANATION_URL,
           })}
         </div>` : html`<div class="web-audio-details-container vbox flex-auto">
-          <div class="context-detail-container">
+          <div class="context-detail-container" jslog=${VisualLogging.section('audio-context-details')}>
             <div class="context-detail-header">
               <div class="context-detail-title">
                 ${selectedContext.contextType === 'realtime' ? i18n.i18n.lockedString('AudioContext')
@@ -136,20 +140,24 @@ export const DEFAULT_VIEW: View = (input, _output, target) => {
               </div>
               <div class="context-detail-subtitle">${selectedContext.contextId}</div>
             </div>
-            <div class="context-detail-row">
+            <div class="context-detail-row" jslog=${VisualLogging.item('detail-row')}>
               <div class="context-detail-row-entry">${i18nString(UIStrings.state)}</div>
               <div class="context-detail-row-value">${selectedContext.contextState}</div>
             </div>
-            <div class="context-detail-row">
+            <div class="context-detail-row" jslog=${VisualLogging.item('detail-row')}>
               <div class="context-detail-row-entry">${i18nString(UIStrings.sampleRate)}</div>
               <div class="context-detail-row-value">${selectedContext.sampleRate} Hz</div>
             </div>
             ${selectedContext.contextType === 'realtime' ? html`
-              <div class="context-detail-row">
+              <div class="context-detail-row" jslog=${VisualLogging.item('detail-row')}>
                 <div class="context-detail-row-entry">${i18nString(UIStrings.callbackBufferSize)}</div>
                 <div class="context-detail-row-value">${selectedContext.callbackBufferSize} frames</div>
               </div>` : ''}
-            <div class="context-detail-row">
+            <div class="context-detail-row" jslog=${VisualLogging.item('detail-row')}>
+              <div class="context-detail-row-entry">${i18nString(UIStrings.renderQuantumSize)}</div>
+              <div class="context-detail-row-value">${selectedContext.renderQuantumSize} frames</div>
+            </div>
+            <div class="context-detail-row" jslog=${VisualLogging.item('detail-row')}>
               <div class="context-detail-row-entry">${i18nString(UIStrings.maxOutputChannels)}</div>
               <div class="context-detail-row-value">${selectedContext.maxOutputChannelCount} ch</div>
             </div>
@@ -157,7 +165,7 @@ export const DEFAULT_VIEW: View = (input, _output, target) => {
         </div>`}
       <div class="web-audio-summary-container">
         ${contextRealtimeData ?
-            html`<div class="context-summary-container">
+            html`<div class="context-summary-container" jslog=${VisualLogging.section('audio-context-summary')}>
             <span>${i18nString(UIStrings.currentTime)}: ${contextRealtimeData.currentTime.toFixed(3)} s</span>
             <span>\u2758</span>
             <span>${i18nString(UIStrings.callbackInterval)}: μ = ${
@@ -181,7 +189,7 @@ export class WebAudioView extends UI.Widget.VBox<ShadowRoot> implements
   private selectedContextIndex = -1;
   private readonly pollRealtimeDataThrottler: Common.Throttler.Throttler;
 
-  constructor(element?: HTMLElement, view = DEFAULT_VIEW) {
+  constructor(element?: HTMLElement, view: View = DEFAULT_VIEW) {
     super({useShadowDom: 'pure'});
     this.view = view;
 

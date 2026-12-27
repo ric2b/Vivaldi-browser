@@ -410,14 +410,6 @@ bool IsEncoderAv1BuiltInVideoType(const VideoType& type) {
 #endif  // BUILDFLAG(ENABLE_LIBAOM)
 }
 
-constexpr bool IsDecoderIamfBuiltInAudioType() {
-#if BUILDFLAG(ENABLE_IAMF_AUDIO)
-  return true;
-#else
-  return false;
-#endif  // BUILDFLAG(ENABLE_IAMF_AUDIO)
-}
-
 }  // namespace
 
 bool IsDecoderSupportedAudioType(const AudioType& type) {
@@ -427,6 +419,11 @@ bool IsDecoderSupportedAudioType(const AudioType& type) {
 }
 
 bool IsDecoderSupportedVideoType(const VideoType& type) {
+#if defined(OEM_MERCEDES_BUILD)
+  // Vivaldi AUTO-375
+  if (type.codec == VideoCodec::kAV1)
+    return false;
+#endif
   if (auto* media_client = GetMediaClient())
     return media_client->IsDecoderSupportedVideoType(type);
   return IsDefaultDecoderSupportedVideoType(type);
@@ -507,7 +504,7 @@ bool IsDefaultDecoderSupportedAudioType(const AudioType& type) {
     case AudioCodec::kUnknown:
       return false;
     case AudioCodec::kIAMF:
-      return IsDecoderIamfBuiltInAudioType();
+      return IsIamfAudioDecodingSupported();
     case AudioCodec::kDTS:
     case AudioCodec::kDTSXP2:
     case AudioCodec::kDTSE:

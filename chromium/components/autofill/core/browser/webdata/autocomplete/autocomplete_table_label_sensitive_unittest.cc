@@ -17,8 +17,10 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
+#include "components/autofill/core/browser/webdata/autocomplete/autocomplete_entry.h"
 #include "components/autofill/core/browser/webdata/autocomplete/autocomplete_entry_label_sensitive.h"
+#include "components/autofill/core/browser/webdata/autocomplete/autocomplete_table.h"
 #include "components/autofill/core/common/autofill_constants.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/webdata/common/web_database.h"
@@ -36,6 +38,7 @@ using AutocompleteEntryLabelSensitiveSet =
              bool (*)(const AutocompleteEntryLabelSensitive&,
                       const AutocompleteEntryLabelSensitive&)>;
 using ::base::Time;
+using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Optional;
@@ -59,18 +62,22 @@ bool CompareAutocompleteEntries(const AutocompleteEntryLabelSensitive& a,
                                      b.key().value(), b_created, b_used);
 }
 
+// Drops sub-second precision, as the database stores time with only
+// second-level precision.
+Time DropSubSecondPrecision(Time time) {
+  return Time::FromTimeT(time.ToTimeT());
+}
+
 AutocompleteEntryLabelSensitive MakeAutocompleteEntryLabelSensitiveForTest(
     const std::u16string& name,
     const std::u16string& label,
     const std::u16string& value,
     Time date_created,
     Time date_last_used) {
-  // Drop sub-second precision, as the database stores time with only
-  // second-level precision.
   return AutocompleteEntryLabelSensitive(
       AutocompleteKeyLabelSensitive(name, label, value),
-      Time::FromTimeT(date_created.ToTimeT()),
-      Time::FromTimeT(date_last_used.ToTimeT()));
+      DropSubSecondPrecision(date_created),
+      DropSubSecondPrecision(date_last_used));
 }
 
 // Checks that `actual` and `expected` contain the same elements.
@@ -107,6 +114,25 @@ auto EqualsSearchResult(std::u16string value,
                &AutocompleteSearchResultLabelSensitive::query_label, label));
 }
 
+auto EqualsSearchResult(std::u16string value,
+                        std::u16string name,
+                        std::u16string label,
+                        int count,
+                        base::Time date_last_used) {
+  return AllOf(
+      Property("AutocompleteSearchResultLabelSensitive::value",
+               &AutocompleteSearchResultLabelSensitive::value, value),
+      Property("AutocompleteSearchResultLabelSensitive::count",
+               &AutocompleteSearchResultLabelSensitive::count, count),
+      Property("AutocompleteSearchResultLabelSensitive::query_name",
+               &AutocompleteSearchResultLabelSensitive::query_name, name),
+      Property("AutocompleteSearchResultLabelSensitive::query_label",
+               &AutocompleteSearchResultLabelSensitive::query_label, label),
+      Property("AutocompleteSearchResultLabelSensitive::date_last_used",
+               &AutocompleteSearchResultLabelSensitive::date_last_used,
+               date_last_used));
+}
+
 class AutocompleteTableLabelSensitiveTest : public testing::Test {
  protected:
   const std::u16string kDefaultLabel = u"Your Name";
@@ -116,8 +142,10 @@ class AutocompleteTableLabelSensitiveTest : public testing::Test {
   void SetUp() override {
     ASSERT_TRUE(temp_dir_.CreateUniqueTempDir());
     file_ = temp_dir_.GetPath().AppendASCII("TestWebDatabase");
+    legacy_table_ = std::make_unique<AutocompleteTable>();
     table_ = std::make_unique<AutocompleteTableLabelSensitive>();
     db_ = std::make_unique<WebDatabase>();
+    db_->AddTable(legacy_table_.get());
     db_->AddTable(table_.get());
     ASSERT_EQ(db_->Init(file_), sql::INIT_OK);
   }
@@ -221,6 +249,7 @@ class AutocompleteTableLabelSensitiveTest : public testing::Test {
   }
 
   WebDatabase& db() { return *db_; }
+  AutocompleteTable& legacy_table() { return *legacy_table_; }
   AutocompleteTableLabelSensitive& table() { return *table_; }
 
  private:
@@ -228,8 +257,9 @@ class AutocompleteTableLabelSensitiveTest : public testing::Test {
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   base::FilePath file_;
   base::ScopedTempDir temp_dir_;
-  std::unique_ptr<AutocompleteTableLabelSensitive> table_;
-  std::unique_ptr<WebDatabase> db_;
+  std::unique_ptr<AutocompleteTable> legacy_table_ = nullptr;
+  std::unique_ptr<AutocompleteTableLabelSensitive> table_ = nullptr;
+  std::unique_ptr<WebDatabase> db_ = nullptr;
   test::AutofillUnitTestEnvironment autofill_test_environment_;
 };
 
@@ -442,7 +472,7 @@ TEST_F(AddFormFieldValuesTest, InsertsWithCorrectNormalizedLabel) {
 using GetFormValuesForElementNameAndLabelTest =
     AutocompleteTableLabelSensitiveTest;
 
-// GetFormValuesForElementNameAndLabel returns the correct set of suggestions
+// `GetFormValuesForElementNameAndLabel` returns the correct set of suggestions
 // for a given name/label and empty value prefix.
 TEST_F(GetFormValuesForElementNameAndLabelTest, ReturnsSuggestion) {
   ASSERT_TRUE(CreateAndSubmitDefaultField().has_value());
@@ -568,6 +598,118 @@ TEST_F(GetFormValuesForElementNameAndLabelTest, NormalizesLabelBeforeQuerying) {
 
   EXPECT_THAT(entries, ElementsAre(EqualsSearchResult(
                            kDefaultValue, kDefaultName, field.label(), 1)));
+}
+
+// GetFormValuesForElementNameAndLabel returns the most recent date_last_used
+// (minimum age) among matching entries for the suggestion.
+TEST_F(GetFormValuesForElementNameAndLabelTest, ReturnsMostRecentDateLastUsed) {
+  FormFieldData field = CreateDefaultField();
+  ASSERT_TRUE(SubmitFormField(field));
+
+  // Advance time and reinforce the field.
+  AdvanceClock(base::Seconds(1000));
+  ASSERT_TRUE(SubmitFormField(field));
+
+  const base::Time expected_date_last_used =
+      DropSubSecondPrecision(base::Time::Now());
+
+  std::vector<AutocompleteSearchResultLabelSensitive> entries;
+  ASSERT_TRUE(table().GetFormValuesForElementNameAndLabel(
+      kDefaultName, kDefaultLabel, /*prefix=*/std::u16string(),
+      /*limit=*/10, entries));
+
+  EXPECT_THAT(entries, ElementsAre(EqualsSearchResult(
+                           kDefaultValue, kDefaultName, kDefaultLabel, 2,
+                           expected_date_last_used)));
+}
+
+// Prefix matching properly escapes SQL LIKE wildcards like '%', '_', and '\'.
+TEST_F(GetFormValuesForElementNameAndLabelTest, LikePatternEscaping) {
+  FormFieldData field_percent =
+      test::CreateTestFormField(kDefaultLabel, kDefaultName, u"100% discount",
+                                FormControlType::kInputText);
+  FormFieldData field_thousand = test::CreateTestFormField(
+      kDefaultLabel, kDefaultName, u"1000 items", FormControlType::kInputText);
+  FormFieldData field_underscore = test::CreateTestFormField(
+      kDefaultLabel, kDefaultName, u"_special", FormControlType::kInputText);
+  FormFieldData field_letter = test::CreateTestFormField(
+      kDefaultLabel, kDefaultName, u"aspecial", FormControlType::kInputText);
+  FormFieldData field_backslash = test::CreateTestFormField(
+      kDefaultLabel, kDefaultName, u"\\special", FormControlType::kInputText);
+
+  ASSERT_TRUE(SubmitFormField(field_percent));
+  ASSERT_TRUE(SubmitFormField(field_thousand));
+  ASSERT_TRUE(SubmitFormField(field_underscore));
+  ASSERT_TRUE(SubmitFormField(field_letter));
+  ASSERT_TRUE(SubmitFormField(field_backslash));
+
+  std::vector<AutocompleteSearchResultLabelSensitive> entries;
+
+  // Searching for "100%" should only match "100% discount", not "1000 items".
+  ASSERT_TRUE(table().GetFormValuesForElementNameAndLabel(
+      kDefaultName, kDefaultLabel, u"100%", /*limit=*/10, entries));
+  EXPECT_THAT(entries, ElementsAre(EqualsSearchResult(
+                           u"100% discount", kDefaultName, kDefaultLabel, 1)));
+
+  // Searching for "_" should only match "_special", not "aspecial".
+  ASSERT_TRUE(table().GetFormValuesForElementNameAndLabel(
+      kDefaultName, kDefaultLabel, u"_", /*limit=*/10, entries));
+  EXPECT_THAT(entries, ElementsAre(EqualsSearchResult(u"_special", kDefaultName,
+                                                      kDefaultLabel, 1)));
+
+  // Searching for "\" should only match "\special", not other entries.
+  ASSERT_TRUE(table().GetFormValuesForElementNameAndLabel(
+      kDefaultName, kDefaultLabel, u"\\", /*limit=*/10, entries));
+  EXPECT_THAT(entries, ElementsAre(EqualsSearchResult(
+                           u"\\special", kDefaultName, kDefaultLabel, 1)));
+}
+
+// When multiple entries exist with the same value, query results are
+// deduplicated and prefer the highest priority MatchingType (kNameAndLabel >
+// kName / kLabel).
+TEST_F(GetFormValuesForElementNameAndLabelTest,
+       QueryDeduplication_PrefersNameAndLabel) {
+  FormFieldData field_both = test::CreateTestFormField(
+      u"Email Address", u"email_field", u"user@example.com",
+      FormControlType::kInputText);
+  FormFieldData field_name_only = test::CreateTestFormField(
+      u"Different Label", u"email_field", u"user@example.com",
+      FormControlType::kInputText);
+
+  ASSERT_TRUE(SubmitFormField(field_both));
+  ASSERT_TRUE(SubmitFormField(field_name_only));
+
+  std::vector<AutocompleteSearchResultLabelSensitive> entries;
+  ASSERT_TRUE(table().GetFormValuesForElementNameAndLabel(
+      u"email_field", u"Email Address", /*prefix=*/u"user", /*limit=*/10,
+      entries));
+
+  EXPECT_THAT(
+      entries,
+      ElementsAre(
+          AllOf(Property(&AutocompleteSearchResultLabelSensitive::value,
+                         u"user@example.com"),
+                Property(&AutocompleteSearchResultLabelSensitive::matching_type,
+                         MatchingType::kNameAndLabel))));
+}
+
+// When queried with an empty label, suggestions are matched by name only
+// and assign MatchingType::kName.
+TEST_F(GetFormValuesForElementNameAndLabelTest, QueryWithEmptyLabel) {
+  FormFieldData field = test::CreateTestFormField(
+      u"Some Label", u"user_name", u"Alice", FormControlType::kInputText);
+  ASSERT_TRUE(SubmitFormField(field));
+
+  std::vector<AutocompleteSearchResultLabelSensitive> entries;
+  ASSERT_TRUE(table().GetFormValuesForElementNameAndLabel(
+      u"user_name", /*label=*/u"", /*prefix=*/u"Al", /*limit=*/10, entries));
+
+  EXPECT_THAT(
+      entries,
+      ElementsAre(AllOf(
+          Property(&AutocompleteSearchResultLabelSensitive::value, u"Alice"),
+          Property(&AutocompleteSearchResultLabelSensitive::matching_type,
+                   MatchingType::kName))));
 }
 
 using GetCountOfValuesContainedBetweenTest =
@@ -1054,8 +1196,7 @@ TEST_F(RemoveFormElementTest, RemovesEntry) {
 TEST_F(RemoveFormElementTest, DoesNothingIfEntryDoesNotExist) {
   // The database stores timestamps with second precision. The test needs to
   // do the same to be able to compare entries.
-  base::Time seconds_precision_now = base::Time::FromSecondsSinceUnixEpoch(
-      base::Time::Now().InMillisecondsSinceUnixEpoch() / 1000);
+  base::Time seconds_precision_now = DropSubSecondPrecision(base::Time::Now());
 
   ASSERT_TRUE(CreateAndSubmitDefaultField().has_value());
 
@@ -1222,8 +1363,7 @@ using GetAutocompleteEntryLabelSensitiveTest =
 TEST_F(GetAutocompleteEntryLabelSensitiveTest, ReturnsEntry) {
   // The database stores timestamps with second precision. The test needs to
   // do the same to be able to compare entries.
-  base::Time seconds_precision_now = base::Time::FromSecondsSinceUnixEpoch(
-      base::Time::Now().InMillisecondsSinceUnixEpoch() / 1000);
+  base::Time seconds_precision_now = DropSubSecondPrecision(base::Time::Now());
 
   ASSERT_TRUE(CreateAndSubmitDefaultField().has_value());
 
@@ -1288,6 +1428,76 @@ TEST_F(AutocompleteTableLabelSensitiveTest,
   // Simulates the submission of a form.
   FormFieldData field = CreateDefaultField();
   EXPECT_FALSE(table().AddFormFieldValues({field}));
+}
+
+using MigrateDataFromLegacyTableTest = AutocompleteTableLabelSensitiveTest;
+
+// When the legacy "autofill" table does not exist in the database,
+// MigrateDataFromLegacyTable should return true without performing migration.
+TEST_F(MigrateDataFromLegacyTableTest, ReturnTrueIfLegacyTableDoesNotExist) {
+  ASSERT_TRUE(db().GetSQLConnection()->Execute("DROP TABLE autofill"));
+  EXPECT_TRUE(table().MigrateDataFromLegacyTable());
+}
+
+// MigrateDataFromLegacyTable copies historical entries from the legacy
+// "autofill" table into the new label-sensitive "autocomplete" table.
+TEST_F(MigrateDataFromLegacyTableTest, CopiesLegacyEntries) {
+  base::Time now = base::Time::Now();
+  AutocompleteEntry legacy_entry(AutocompleteKey(kDefaultName, kDefaultValue),
+                                 now, now);
+  ASSERT_TRUE(legacy_table().UpdateAutocompleteEntries({legacy_entry}));
+
+  EXPECT_FALSE(DoesAutocompleteEntryExist(kDefaultName, u"", kDefaultValue));
+
+  ASSERT_TRUE(table().MigrateDataFromLegacyTable());
+
+  EXPECT_TRUE(DoesAutocompleteEntryExist(kDefaultName, u"", kDefaultValue));
+  EXPECT_EQ(
+      GetAutocompleteEntryLabelSensitiveCount(kDefaultName, u"", kDefaultValue),
+      1);
+}
+
+// MigrateDataFromLegacyTable wipes existing entries in the label-sensitive
+// table before copying from the legacy table.
+TEST_F(MigrateDataFromLegacyTableTest, WipesExistingEntriesBeforeMigration) {
+  // Add a pre-existing entry to the new label-sensitive table.
+  ASSERT_TRUE(CreateAndSubmitDefaultField().has_value());
+  ASSERT_TRUE(
+      DoesAutocompleteEntryExist(kDefaultName, kDefaultLabel, kDefaultValue));
+
+  // Add a legacy entry to the legacy "autofill" table.
+  std::u16string legacy_name = u"legacy_name";
+  std::u16string legacy_value = u"legacy_val";
+  base::Time now = base::Time::Now();
+  AutocompleteEntry legacy_entry(AutocompleteKey(legacy_name, legacy_value),
+                                 now, now);
+  ASSERT_TRUE(legacy_table().UpdateAutocompleteEntries({legacy_entry}));
+
+  ASSERT_TRUE(table().MigrateDataFromLegacyTable());
+
+  // The pre-existing label-sensitive entry should be wiped.
+  EXPECT_FALSE(
+      DoesAutocompleteEntryExist(kDefaultName, kDefaultLabel, kDefaultValue));
+
+  // The migrated legacy entry should exist with empty label.
+  EXPECT_TRUE(DoesAutocompleteEntryExist(legacy_name, u"", legacy_value));
+}
+
+// Tests ToSafeMatchingType correctly converts valid matching types and returns
+// kUnknown for out-of-bounds integer values.
+TEST_F(AutocompleteTableLabelSensitiveTest, ToSafeMatchingType_Bounds) {
+  EXPECT_EQ(ToSafeMatchingType(-1), MatchingType::kUnknown);
+  EXPECT_EQ(ToSafeMatchingType(static_cast<int>(MatchingType::kUnknown)),
+            MatchingType::kUnknown);
+  EXPECT_EQ(ToSafeMatchingType(static_cast<int>(MatchingType::kLabel)),
+            MatchingType::kLabel);
+  EXPECT_EQ(ToSafeMatchingType(static_cast<int>(MatchingType::kName)),
+            MatchingType::kName);
+  EXPECT_EQ(ToSafeMatchingType(static_cast<int>(MatchingType::kNameAndLabel)),
+            MatchingType::kNameAndLabel);
+  EXPECT_EQ(ToSafeMatchingType(static_cast<int>(MatchingType::kMaxValue) + 1),
+            MatchingType::kUnknown);
+  EXPECT_EQ(ToSafeMatchingType(100), MatchingType::kUnknown);
 }
 
 }  // namespace

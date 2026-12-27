@@ -554,7 +554,7 @@ void DocumentProvider::AddProviderInfo(ProvidersInfo* provider_info) const {
 
 DocumentProvider::DocumentProvider(AutocompleteProviderClient* client,
                                    AutocompleteProviderListener* listener)
-    : AutocompleteProvider(AutocompleteProvider::TYPE_DOCUMENT),
+    : AutocompleteProvider(AutocompleteProvider::Type::kDocument),
       client_(client),
       debouncer_(std::make_unique<AutocompleteProviderDebouncer>(
           true,
@@ -776,14 +776,23 @@ ACMatches DocumentProvider::ParseDocumentSearchResults(
       score = 0;
     }
 
-    AutocompleteMatch match(this, score, false,
-                            AutocompleteMatchType::DOCUMENT_SUGGESTION);
+    AutocompleteMatch match(
+        this, score, false,
+        omnibox::AutocompleteMatchType::kDocumentSuggestion);
+    // Only allow valid HTTP or HTTPS URLs.
+    GURL destination_url = GURL(url);
+    if (!destination_url.is_valid() ||
+        !destination_url.SchemeIsHTTPOrHTTPS()) {
+      continue;
+    }
+    match.destination_url = destination_url;
+
     // Use full URL for navigation. If present, use "originalUrl" for display &
     // deduping, as it's shorter.
     const std::string short_url =
         FindStringKeyOrFallback(result, "originalUrl", url);
     match.fill_into_edit = base::UTF8ToUTF16(short_url);
-    match.destination_url = GURL(url);
+
     // `AutocompleteMatch::GURLToStrippedGURL()` will try to use
     // `GetURLForDeduping()` to extract a doc ID and generate a canonical doc
     // URL; this is ideal as it handles different URL formats pointing to the

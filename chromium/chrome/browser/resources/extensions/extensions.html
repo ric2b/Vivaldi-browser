@@ -1,8 +1,12 @@
 <!doctype html>
 <html dir="$i18n{textdirection}" lang="$i18n{language}"
-    class="loading $i18n{loadTimeClasses}" $i18n{webuiRefresh2026} $i18n{roundedIconsAttribute}>
+    class="loading $i18n{loadTimeClasses}" $i18n{webuiRefresh2026} $i18n{roundedIconsAttribute} $i18n{webuiRoundedIconsAttribute}>
 <head>
   <meta charset="utf8">
+<if expr="is_android">
+  <!-- Vivaldi VAB-13431 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+</if>
   <meta name="color-scheme" content="light dark">
   <title>$i18n{title}</title>
   <base href="chrome://extensions">
@@ -41,6 +45,13 @@
     html[webui-refresh-2026] {
       background: var(--color-webui-page-background);
     }
+
+<if expr="is_android">
+    /* Vivaldi VAB-13530 */
+    html {
+      --cr-dialog-width: min(512px, calc(100vw - 32px));
+    }
+</if>
   </style>
   <script type="module" src="extensions.js"></script>
 </head>

@@ -23,5 +23,10 @@ include_rules = [
   "+chrome/browser/policy",
   "+chrome/browser/profiles",
   "+chrome/test/base",
-  "+components/invalidation",
 ]
+
+specific_include_rules = {
+  "cert_provisioning_test_helpers\\.cc": [
+    "+chrome/browser/ash/login/test/chrome_user_session_test_environment_delegate.h",
+  ]
+}

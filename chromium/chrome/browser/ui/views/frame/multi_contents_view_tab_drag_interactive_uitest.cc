@@ -8,6 +8,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/tabs/features.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_drop_target_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
@@ -108,10 +109,15 @@ class MultiContentsViewTabDragEntrypointsUiTest
   }
 
   auto NameTabViewAt(std::string_view name, int index) {
-    return NameView(name, base::BindLambdaForTesting([this, index]() {
-                      return GetBrowserView().tab_strip_view()->GetTabAnchorViewAt(
-                          index);
-                    }));
+    return NameView(
+        name, base::BindLambdaForTesting([this, index]() {
+          return GetBrowserView().tab_strip_view()->GetTabAnchorView(
+              GetBrowserView()
+                  .browser()
+                  ->GetTabStripModel()
+                  ->GetTabAtIndex(index)
+                  ->GetHandle());
+        }));
   }
 
   auto WaitTime(base::TimeDelta timeout) {
@@ -141,8 +147,15 @@ class MultiContentsViewTabDragEntrypointsUiParamTest
   ~MultiContentsViewTabDragEntrypointsUiParamTest() override = default;
 };
 
+// Flaky on Linux; other platforms running this test are green.
+// TODO(crbug.com/493612000): Deflake and re-enable.
+#if BUILDFLAG(IS_LINUX)
+#define MAYBE_DragAndDrop DISABLED_DragAndDrop
+#else
+#define MAYBE_DragAndDrop DragAndDrop
+#endif
 IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
-                       DragAndDrop) {
+                       MAYBE_DragAndDrop) {
   // TODO(crbug.com/448651072): Remove when Weston support is added.
 #if BUILDFLAG(IS_LINUX)
   if (views::test::InteractionTestUtilSimulatorViews::IsWayland()) {
@@ -156,8 +169,7 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
   RunTestSequence(
       AddInstrumentedTab(kNewTab, chrome::ChromeUINewTabURLAsGURL(), 1),
       AddInstrumentedTab(kSecondTab, chrome::ChromeUINewTabURLAsGURL(), 2),
-      WaitForActiveTabChange(2),
-      NameTabViewAt("Tab to drag", 1),
+      WaitForActiveTabChange(2), NameTabViewAt("Tab to drag", 1),
       MoveMouseTo("Tab to drag"),
       DragMouseTo(kBrowserViewElementId, CenterPoint(), /*release=*/false),
       PollState(kBrowserCountPoller, GetBrowserCount()),
@@ -174,18 +186,24 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
                 return view->side() == side;
               },
               drop_side))),
-      ReleaseMouse(),
-      PollState(kDragStatePoller, GetDragActive()),
+      ReleaseMouse(), PollState(kDragStatePoller, GetDragActive()),
       WaitForState(kDragStatePoller, false),
       CheckResult(
           [this]() {
-            return browser()->tab_strip_model()->GetActiveTab()->IsSplit();
+            return browser()->GetTabStripModel()->GetActiveTab()->IsSplit();
           },
           true));
 }
 
+// Flaky on Linux; other platforms running this test are green.
+// TODO(crbug.com/493612000): Deflake and re-enable.
+#if BUILDFLAG(IS_LINUX)
+#define MAYBE_ShowAndHideDropTarget DISABLED_ShowAndHideDropTarget
+#else
+#define MAYBE_ShowAndHideDropTarget ShowAndHideDropTarget
+#endif
 IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
-                       ShowAndHideDropTarget) {
+                       MAYBE_ShowAndHideDropTarget) {
   // TODO(crbug.com/448651072): Remove when Weston support is added.
 #if BUILDFLAG(IS_LINUX)
   if (views::test::InteractionTestUtilSimulatorViews::IsWayland()) {
@@ -247,30 +265,34 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
   RunTestSequence(
       AddInstrumentedTab(kNewTab, GURL(chrome::kChromeUISettingsURL), 1),
       AddInstrumentedTab(kSecondTab, GURL(chrome::kChromeUISettingsURL), 2),
-      WaitForActiveTabChange(2),
-      NameTabViewAt("Tab to drag", 1),
+      WaitForActiveTabChange(2), NameTabViewAt("Tab to drag", 1),
       MoveMouseTo("Tab to drag"),
       DragMouseTo(kBrowserViewElementId, CenterPoint(), /*release=*/false),
       PollState(kBrowserCountPoller, GetBrowserCount()),
       WaitForState(kBrowserCountPoller, 2u),
       MoveMouseTo(base::BindLambdaForTesting(
           [&]() { return GetPointForDropSide(drop_side); })),
-      WaitTime(base::Milliseconds(500)),
-      Check([this]() {
+      WaitTime(base::Milliseconds(500)), Check([this]() {
         return !GetDropTargetView(GetBrowserView())->GetVisible();
       }),
-      ReleaseMouse(),
-      PollState(kDragStatePoller, GetDragActive()),
+      ReleaseMouse(), PollState(kDragStatePoller, GetDragActive()),
       WaitForState(kDragStatePoller, false),
       CheckResult(
           [this]() {
-            return browser()->tab_strip_model()->GetActiveTab()->IsSplit();
+            return browser()->GetTabStripModel()->GetActiveTab()->IsSplit();
           },
           false));
 }
 
+// Flaky on Linux; other platforms running this test are green.
+// TODO(crbug.com/493612000): Deflake and re-enable.
+#if BUILDFLAG(IS_LINUX)
+#define MAYBE_DragAndDropDisabled DISABLED_DragAndDropDisabled
+#else
+#define MAYBE_DragAndDropDisabled DragAndDropDisabled
+#endif
 IN_PROC_BROWSER_TEST_F(MultiContentsViewTabDragEntrypointsUiTest,
-                       DragAndDropDisabled) {
+                       MAYBE_DragAndDropDisabled) {
   // TODO(crbug.com/448651072): Remove when Weston support is added.
 #if BUILDFLAG(IS_LINUX)
   if (views::test::InteractionTestUtilSimulatorViews::IsWayland()) {

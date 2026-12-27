@@ -7,10 +7,10 @@ include_rules = [
   "+components/content_settings/core/common",
   "+components/discardable_memory/client",
   "+components/metrics",
-  "+components/metrics:single_sample_metrics",
   "+components/url_formatter",
   "+components/viz/client",
   "+components/viz/common",
+  "+components/vrp_flags",
   # *********************************** NOTE ***********************************
   # If adding a new component dependency, email content/OWNERS first.
   # ****************************************************************************
@@ -49,7 +49,6 @@ specific_include_rules = {
   ],
   "render_thread_impl_discardable_memory_browsertest\\.cc": [
     "+components/discardable_memory/service",
-    "+content/browser/browser_main_loop.h",
   ],
   ".*_(unit|pixel|perf)test.*\\.cc": [
     "+components/viz/test",

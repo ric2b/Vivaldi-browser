@@ -26,8 +26,6 @@ import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaym
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplTosHeaderProperties.ICON_CONTENT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplTosHeaderProperties.ISSUER_IMAGE_DRAWABLE_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplTosHeaderProperties.ISSUER_TITLE_STRING;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ButtonProperties.ON_CLICK_ACTION;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ButtonProperties.TEXT_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.CURRENT_SCREEN;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.CreditCardSuggestionProperties.APPLY_DEACTIVATED_STYLE;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.CreditCardSuggestionProperties.CARD_ART_URL;
@@ -47,10 +45,6 @@ import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaym
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.FooterProperties.OPEN_MANAGEMENT_UI_TITLE_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.FooterProperties.SCAN_CREDIT_CARD_CALLBACK;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.FooterProperties.SHOULD_SHOW_SCAN_CREDIT_CARD;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.IMAGE_DRAWABLE_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.SUBTITLE_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.TITLE_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.TITLE_STRING;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.IbanProperties.IBAN_NICKNAME;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.IbanProperties.IBAN_VALUE;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.IbanProperties.ON_IBAN_CLICK_ACTION;
@@ -60,7 +54,6 @@ import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaym
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ProgressIconProperties.PROGRESS_CONTENT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SELECTED_TAB_INDEX;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_CLOSED_DESCRIPTION_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_CONTENT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_FULL_HEIGHT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_HALF_HEIGHT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_ITEMS;
@@ -89,9 +82,9 @@ import androidx.appcompat.content.res.AppCompatResources;
 
 import org.chromium.chrome.browser.autofill.AutofillUiUtils;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.touch_to_fill.R;
 import org.chromium.chrome.browser.touch_to_fill.common.FillableItemCollectionInfo;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.AllLoyaltyCardsItemProperties;
-import org.chromium.components.autofill.AutofillFeatures;
 import org.chromium.components.autofill.LoyaltyCard;
 import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -100,7 +93,7 @@ import org.chromium.ui.modelutil.PropertyModel;
  * Provides functions that map {@link TouchToFillPaymentMethodProperties} changes in a {@link
  * PropertyModel} to the suitable method in {@link TouchToFillPaymentMethodView}.
  */
-class TouchToFillPaymentMethodViewBinder {
+final class TouchToFillPaymentMethodViewBinder {
     static final float GRAYED_OUT_OPACITY_ALPHA = 0.38f;
     static final float COMPLETE_OPACITY_ALPHA = 1.0f;
 
@@ -166,10 +159,8 @@ class TouchToFillPaymentMethodViewBinder {
         } else if (propertyKey == CURRENT_SCREEN
                 || propertyKey == FOCUSED_VIEW_ID_FOR_ACCESSIBILITY) {
             // Intentionally ignored.
-        } else if (propertyKey == SHEET_CONTENT_DESCRIPTION_ID) {
-            view.setSheetContentDescriptionId(model.get(SHEET_CONTENT_DESCRIPTION_ID));
         } else if (propertyKey == SHEET_HALF_HEIGHT_DESCRIPTION_ID) {
-            view.setSheetHalfHeigthDescriptionId(model.get(SHEET_HALF_HEIGHT_DESCRIPTION_ID));
+            view.setSheetHalfHeightDescriptionId(model.get(SHEET_HALF_HEIGHT_DESCRIPTION_ID));
         } else if (propertyKey == SHEET_FULL_HEIGHT_DESCRIPTION_ID) {
             view.setSheetFullHeightDescriptionId(model.get(SHEET_FULL_HEIGHT_DESCRIPTION_ID));
         } else if (propertyKey == SHEET_CLOSED_DESCRIPTION_ID) {
@@ -187,13 +178,13 @@ class TouchToFillPaymentMethodViewBinder {
         } else if (propertyKey == TABBED_HEADER_TITLE_ID) {
             View headerView = view.getContentView().findViewById(R.id.tabbed_header);
             if (headerView != null) {
-                TextView title = headerView.findViewById(R.id.touch_to_fill_sheet_title);
+                TextView title = headerView.findViewById(R.id.touch_to_fill_sheet_header_title);
                 if (title != null) {
                     title.setText(model.get(TABBED_HEADER_TITLE_ID));
                 }
             }
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -307,7 +298,7 @@ class TouchToFillPaymentMethodViewBinder {
         } else if (propertyKey == CARD_ART_URL || propertyKey == CARD_ICON_ID) {
             // Intentionally ignored. These are used by the mediator to match fetched images.
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -331,7 +322,7 @@ class TouchToFillPaymentMethodViewBinder {
         } else if (propertyKey == ON_IBAN_CLICK_ACTION) {
             view.setOnClickListener(_ -> model.get(ON_IBAN_CLICK_ACTION).run());
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -351,7 +342,7 @@ class TouchToFillPaymentMethodViewBinder {
         } else if (propertyKey == ON_LOYALTY_CARD_CLICK_ACTION) {
             view.setOnClickListener(_ -> model.get(ON_LOYALTY_CARD_CLICK_ACTION).run());
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -370,45 +361,6 @@ class TouchToFillPaymentMethodViewBinder {
                     _ -> model.get(AllLoyaltyCardsItemProperties.ON_CLICK_ACTION).run());
         } else {
             assert false : "Unhandled update to property: " + propertyKey;
-        }
-    }
-
-    /**
-     * Factory used to create a new header inside the ListView inside the {@link
-     * TouchToFillPaymentMethodView}.
-     *
-     * @param parent The parent {@link ViewGroup} of the new item.
-     */
-    static View createHeaderItemView(ViewGroup parent) {
-        return LayoutInflater.from(parent.getContext())
-                .inflate(R.layout.touch_to_fill_payment_method_header_item, parent, false);
-    }
-
-    /**
-     * Called whenever a property in the given model changes. It updates the given view accordingly.
-     *
-     * @param model The observed {@link PropertyModel}. Its data need to be reflected in the view.
-     * @param view The {@link View} of the header to update.
-     * @param key The {@link PropertyKey} which changed.
-     */
-    static void bindHeaderView(PropertyModel model, View view, PropertyKey propertyKey) {
-        ImageView sheetHeaderImage = view.findViewById(R.id.branding_icon);
-        TextView sheetHeaderTitle = view.findViewById(R.id.touch_to_fill_sheet_title);
-        TextView sheetHeaderSubtitle = view.findViewById(R.id.touch_to_fill_sheet_subtitle);
-
-        if (propertyKey == IMAGE_DRAWABLE_ID) {
-            sheetHeaderImage.setImageDrawable(
-                    AppCompatResources.getDrawable(
-                            view.getContext(), model.get(IMAGE_DRAWABLE_ID)));
-        } else if (propertyKey == TITLE_ID) {
-            sheetHeaderTitle.setText(view.getContext().getString(model.get(TITLE_ID)));
-        } else if (propertyKey == SUBTITLE_ID) {
-            sheetHeaderSubtitle.setVisibility(View.VISIBLE);
-            sheetHeaderSubtitle.setText(view.getContext().getString(model.get(SUBTITLE_ID)));
-        } else if (propertyKey == TITLE_STRING) {
-            sheetHeaderTitle.setText(model.get(TITLE_STRING));
-        } else {
-            assert false : "Unhandled update to property:" + propertyKey;
         }
     }
 
@@ -435,18 +387,17 @@ class TouchToFillPaymentMethodViewBinder {
         TextView sheetHeaderTitle = view.findViewById(R.id.bnpl_tos_title);
 
         if (propertyKey == ISSUER_IMAGE_DRAWABLE_ID) {
-            // When AUTOFILL_ENABLE_WALLET_BRANDING is enabled, GPay gets removed from the BNPL
-            // issuer icon and the resulting icon appears larger. Because of this, when
-            // AUTOFILL_ENABLE_WALLET_BRANDING is enabled the icon height is reduced.
-            if (ChromeFeatureList.isEnabled(AutofillFeatures.AUTOFILL_ENABLE_WALLET_BRANDING)) {
-                Resources res = view.getContext().getResources();
-                int newHeight =
-                        res.getDimensionPixelSize(
-                                R.dimen.bnpl_tos_header_item_icon_wallet_branding_height);
-                ViewGroup.LayoutParams params = sheetHeaderImage.getLayoutParams();
-                params.height = newHeight;
-                sheetHeaderImage.setLayoutParams(params);
-            }
+            // TODO(crbug.com/558896152): Changes from the Wallet Branding project resulted in
+            //     reducing the icon height of this resource after fetching it. Instead, we should
+            //     reduce the resource itself to the desired final height and remove this
+            //     modification.
+            Resources res = view.getContext().getResources();
+            int newHeight =
+                    res.getDimensionPixelSize(
+                            R.dimen.bnpl_tos_header_item_icon_wallet_branding_height);
+            ViewGroup.LayoutParams params = sheetHeaderImage.getLayoutParams();
+            params.height = newHeight;
+            sheetHeaderImage.setLayoutParams(params);
             sheetHeaderImage.setImageDrawable(
                     AppCompatResources.getDrawable(
                             view.getContext(), model.get(ISSUER_IMAGE_DRAWABLE_ID)));
@@ -457,7 +408,7 @@ class TouchToFillPaymentMethodViewBinder {
             sheetHeaderImage.setContentDescription(
                     view.getContext().getString(model.get(ICON_CONTENT_DESCRIPTION_ID)));
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -493,37 +444,8 @@ class TouchToFillPaymentMethodViewBinder {
         } else if (propertyKey == BNPL_ON_BACK_BUTTON_CLICKED) {
             backButton.setOnClickListener(_ -> model.get(BNPL_ON_BACK_BUTTON_CLICKED).run());
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
-    }
-
-    /**
-     * Factory used to create a new "Continue" or "Autofill" button that fills in data into the
-     * focused field.
-     *
-     * @param parent The parent {@link ViewGroup} of the new item.
-     */
-    static Button createFillButtonView(ViewGroup parent) {
-        Button buttonView =
-                (Button)
-                        LayoutInflater.from(parent.getContext())
-                                .inflate(R.layout.touch_to_fill_fill_button, parent, false);
-        AutofillUiUtils.setFilterTouchForSecurity(buttonView);
-        return buttonView;
-    }
-
-    /**
-     * Factory used to create a new "Cancel" button that dismiss the current screen.
-     *
-     * @param parent The parent {@link ViewGroup} of the new item.
-     */
-    static Button createTextButtonView(ViewGroup parent) {
-        Button buttonView =
-                (Button)
-                        LayoutInflater.from(parent.getContext())
-                                .inflate(R.layout.touch_to_fill_text_button, parent, false);
-        AutofillUiUtils.setFilterTouchForSecurity(buttonView);
-        return buttonView;
     }
 
     /**
@@ -542,23 +464,6 @@ class TouchToFillPaymentMethodViewBinder {
                                         false);
         AutofillUiUtils.setFilterTouchForSecurity(buttonView);
         return buttonView;
-    }
-
-    /**
-     * Called whenever a property in the given model changes. It updates the given view accordingly.
-     *
-     * @param model The observed {@link PropertyModel}. Its data need to be reflected in the view.
-     * @param button The {@link Button} from the bottom sheet to update.
-     * @param key The {@link PropertyKey} which changed.
-     */
-    static void bindButtonView(PropertyModel model, Button button, PropertyKey propertyKey) {
-        if (propertyKey == TEXT_ID) {
-            button.setText(model.get(TEXT_ID));
-        } else if (propertyKey == ON_CLICK_ACTION) {
-            button.setOnClickListener(_ -> model.get(ON_CLICK_ACTION).run());
-        } else {
-            assert false : "Unhandled update to property:" + propertyKey;
-        }
     }
 
     /**
@@ -584,7 +489,7 @@ class TouchToFillPaymentMethodViewBinder {
             TextView termsLabelTextView = view.findViewById(R.id.touch_to_fill_terms_label);
             termsLabelTextView.setText(model.get(TERMS_LABEL_TEXT_ID));
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -639,7 +544,7 @@ class TouchToFillPaymentMethodViewBinder {
                         new TextViewCollectionInfoAccessibilityDelegate(collectionInfo));
             }
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -680,7 +585,7 @@ class TouchToFillPaymentMethodViewBinder {
                 issuerIcon.setAlpha(COMPLETE_OPACITY_ALPHA);
             }
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -710,7 +615,7 @@ class TouchToFillPaymentMethodViewBinder {
             progressSpinner.setContentDescription(
                     view.getContext().getString(model.get(PROGRESS_CONTENT_DESCRIPTION_ID)));
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -739,7 +644,7 @@ class TouchToFillPaymentMethodViewBinder {
                     view.findViewById(R.id.touch_to_fill_error_description);
             errorDescriptionTextView.setText(model.get(ERROR_DESCRIPTION_STRING));
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -760,7 +665,7 @@ class TouchToFillPaymentMethodViewBinder {
             textView.setText(model.get(DESCRIPTION_TEXT), TextView.BufferType.SPANNABLE);
             textView.setMovementMethod(LinkMovementMethod.getInstance());
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -793,7 +698,7 @@ class TouchToFillPaymentMethodViewBinder {
             setCallbackForButton(
                     view, R.id.open_management_ui, model.get(OPEN_MANAGEMENT_UI_CALLBACK));
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -828,7 +733,7 @@ class TouchToFillPaymentMethodViewBinder {
                             }));
             textView.setMovementMethod(LinkMovementMethod.getInstance());
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 
@@ -866,7 +771,7 @@ class TouchToFillPaymentMethodViewBinder {
             }
             termsLabel.setLongClickable(false);
         } else {
-            assert false : "Unhandled update to property:" + propertyKey;
+            assert false : "Unhandled update to property: " + propertyKey;
         }
     }
 

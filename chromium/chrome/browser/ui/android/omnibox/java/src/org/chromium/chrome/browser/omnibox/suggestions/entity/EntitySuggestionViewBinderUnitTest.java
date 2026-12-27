@@ -18,6 +18,7 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.omnibox.R;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
 import org.chromium.chrome.browser.omnibox.styles.SuggestionSpannable;
+import org.chromium.chrome.browser.omnibox.suggestions.SuggestionCommonProperties;
 import org.chromium.chrome.browser.omnibox.suggestions.base.BaseSuggestionView;
 import org.chromium.chrome.browser.omnibox.suggestions.basic.SuggestionViewProperties;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
@@ -35,16 +36,30 @@ public class EntitySuggestionViewBinderUnitTest {
         mView =
                 new BaseSuggestionView<>(
                         ContextUtils.getApplicationContext(), R.layout.omnibox_basic_suggestion);
-        mModel = new PropertyModel(EntitySuggestionViewProperties.ALL_KEYS);
         OmniboxResourceProvider resourceProvider =
                 new OmniboxResourceProvider(mView.getContext(), BrandedColorScheme.APP_DEFAULT);
-        PropertyModelChangeProcessor.create(
-                mModel, mView, new EntitySuggestionViewBinder(resourceProvider));
+        mModel =
+                new PropertyModel.Builder(EntitySuggestionViewProperties.ALL_KEYS)
+                        .with(SuggestionCommonProperties.RESOURCE_PROVIDER, resourceProvider)
+                        .build();
+        PropertyModelChangeProcessor.create(mModel, mView, new EntitySuggestionViewBinder());
     }
 
     @Test
     public void bind_passesCallsToSuggestionViewBinder() {
         mModel.set(SuggestionViewProperties.TEXT_LINE_1_TEXT, new SuggestionSpannable("abc"));
         assertEquals("abc", mView.<TextView>findViewById(R.id.line_1).getText().toString());
+    }
+
+    @Test
+    public void bind_line2MaxLines() {
+        TextView line2 = mView.findViewById(R.id.line_2);
+        assertEquals(1, line2.getMaxLines());
+
+        mModel.set(SuggestionViewProperties.TEXT_LINE_2_WRAP, true);
+        assertEquals(2, line2.getMaxLines());
+
+        mModel.set(SuggestionViewProperties.TEXT_LINE_2_WRAP, false);
+        assertEquals(1, line2.getMaxLines());
     }
 }

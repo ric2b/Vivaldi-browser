@@ -11,6 +11,7 @@ import("//testing/test.gni")
 import("//third_party/blink/renderer/build/scripts/scripts.gni")  # TODO(crbug.com/397934758)
 
 _is_directory_transfer_required = is_fuchsia
+
 buildflag_header("buildflags") {
   header = "network_service_buildflags.h"
   flags = [
@@ -59,8 +60,8 @@ component("cpp") {
   sources = [
     "avail_language_header_parser.cc",
     "avail_language_header_parser.h",
-    "browsing_topics_parser.cc",
-    "browsing_topics_parser.h",
+    "basic_data_buffer_factory.cc",
+    "basic_data_buffer_factory.h",
     "connection_allowlist_metrics.h",
     "connection_allowlist_parser.cc",
     "connection_allowlist_parser.h",
@@ -68,6 +69,8 @@ component("cpp") {
     "constants.h",
     "content_decoding_interceptor.cc",
     "content_decoding_interceptor.h",
+    "content_decoding_util.cc",
+    "content_decoding_util.h",
     "content_language_parser.cc",
     "content_language_parser.h",
     "cookie_encryption_provider_impl.cc",
@@ -84,6 +87,8 @@ component("cpp") {
     "cross_origin_resource_policy.h",
     "cross_thread_pending_shared_url_loader_factory.cc",
     "cross_thread_pending_shared_url_loader_factory.h",
+    "data_buffer_factory.cc",
+    "data_buffer_factory.h",
     "data_pipe_to_source_stream.cc",
     "data_pipe_to_source_stream.h",
     "declarative_performance_observer_parser.cc",
@@ -121,7 +126,14 @@ component("cpp") {
     "no_vary_search_header_parser.h",
     "not_implemented_url_loader_factory.cc",
     "not_implemented_url_loader_factory.h",
+    "orb/orb_api.cc",
     "orb/orb_api.h",
+    "orb/orb_impl.cc",
+    "orb/orb_impl.h",
+    "orb/orb_mimetypes.cc",
+    "orb/orb_mimetypes.h",
+    "orb/orb_sniffers.cc",
+    "orb/orb_sniffers.h",
     "origin_agent_cluster_parser.cc",
     "origin_agent_cluster_parser.h",
     "parsed_headers.cc",
@@ -138,6 +150,9 @@ component("cpp") {
     "self_deleting_url_loader_factory.cc",
     "self_deleting_url_loader_factory.h",
     "session_cookie_delete_predicate.h",
+    "shared_http_cache_client.h",
+    "shared_http_cache_util.cc",
+    "shared_http_cache_util.h",
     "shared_url_loader_factory.cc",
     "shared_url_loader_factory.h",
     "simple_host_resolver.cc",
@@ -198,14 +213,21 @@ component("cpp") {
   deps = [
     "//base",
     "//components/link_header_util",
-    "//components/os_crypt/async/browser",
-    "//components/os_crypt/async/common",
+    "//components/os_crypt/browser",
+    "//components/os_crypt/common",
     "//components/prefs",
     "//components/url_pattern",
     "//ipc",
     "//net",
     "//services/proxy_resolver/public/mojom",
   ]
+
+  if (enable_disk_cache_sql_backend) {
+    sources += [ "shared_http_cache_client.cc" ]
+    deps += [ "//components/sqlite_vfs" ]
+  } else {
+    sources += [ "shared_http_cache_client_stub.cc" ]
+  }
 
   defines = [ "IS_NETWORK_CPP_IMPL" ]
 }
@@ -324,7 +346,6 @@ component("cookies_mojom_support") {
   ]
   deps = [
     ":crash_keys",
-    ":first_party_sets_mojom_support",
     ":schemeful_site_mojom_support",
     "//net",
     "//services/network/public/mojom:cookies_mojom_shared",
@@ -428,11 +449,8 @@ component("flags_and_switches") {
   defines = [ "IS_NETWORK_CPP_FLAGS_AND_SWITCHES_IMPL" ]
 }
 
-component("is_potentially_trustworthy") {
-  sources = [
-    "is_potentially_trustworthy.cc",
-    "is_potentially_trustworthy.h",
-  ]
+source_set("is_potentially_trustworthy") {
+  sources = [ "is_potentially_trustworthy.h" ]
   public_deps = [
     ":flags_and_switches",
     "//base",
@@ -514,6 +532,11 @@ component("cross_origin_embedder_policy") {
   defines = [ "IS_NETWORK_CPP_CROSS_ORIGIN_IMPL" ]
 }
 
+source_set("cache_storage_side_data_writer_mojom_traits") {
+  sources = [ "cache_storage_side_data_writer_mojom_traits.h" ]
+  public_deps = [ "//mojo/public/cpp/bindings" ]
+}
+
 # This component is separate from cpp_base as it is a dependency of
 # //services/network/public/mojom:url_loader_base.
 component("document_isolation_policy") {
@@ -558,29 +581,6 @@ source_set("ip_address_space_overrides_test_utils") {
   configs += [ "//build/config/compiler:wexit_time_destructors" ]
 }
 
-component("shared_storage_support") {
-  sources = [
-    "shared_storage_mojom_traits.cc",
-    "shared_storage_mojom_traits.h",
-    "shared_storage_utils.cc",
-    "shared_storage_utils.h",
-  ]
-  public_deps = [
-    ":flags_and_switches",
-    "//base",
-    "//mojo/public/mojom/base",
-    "//services/network/public/mojom:mojom_shared_storage",
-  ]
-
-  # TODO(crbug.com/40915226): Remove the need to ignore this warning.
-  if (is_win && is_component_build) {
-    ldflags = [ "/IGNORE:4217" ]
-  }
-
-  configs += [ "//build/config/compiler:wexit_time_destructors" ]
-  defines = [ "IS_NETWORK_CPP_SHARED_STORAGE_IMPL" ]
-}
-
 # This component is separate from cpp_base as it is a dependency of
 # //services/network/public/mojom:cookies_mojom.
 component("schemeful_site_mojom_support") {
@@ -595,23 +595,6 @@ component("schemeful_site_mojom_support") {
   ]
   configs += [ "//build/config/compiler:wexit_time_destructors" ]
   defines = [ "IS_NETWORK_CPP_SCHEMEFUL_IMPL" ]
-}
-
-# This component is separate from cpp_base as it is a dependency of
-# //services/network/public/mojom:cookies_mojom.
-component("first_party_sets_mojom_support") {
-  sources = [
-    "first_party_sets_mojom_traits.cc",
-    "first_party_sets_mojom_traits.h",
-  ]
-  deps = [
-    ":schemeful_site_mojom_support",
-    "//mojo/public/cpp/base:shared_typemap_traits",
-    "//net",
-    "//services/network/public/mojom:mojom_first_party_sets_shared",
-  ]
-  configs += [ "//build/config/compiler:wexit_time_destructors" ]
-  defines = [ "IS_FIRST_PARTY_SETS_MOJOM_TRAITS_IMPL" ]
 }
 
 # This component is separate from cpp_base as it is a dependency of
@@ -691,6 +674,8 @@ component("cpp_base") {
     "url_request_param_mojom_traits.h",
     "web_transport_error_mojom_traits.cc",
     "web_transport_error_mojom_traits.h",
+    "web_transport_http_request_headers_mojom_traits.cc",
+    "web_transport_http_request_headers_mojom_traits.h",
   ]
 
   configs += [ "//build/config/compiler:wexit_time_destructors" ]
@@ -708,7 +693,6 @@ component("cpp_base") {
     ":network_param_mojom_support",
     ":proxy_config_mojom_support",
     ":schemeful_site_mojom_support",
-    ":shared_storage_support",
     ":storage_access_api_mojom_support",
     ":structured_headers_mojom_support",
     ":web_platform",
@@ -719,13 +703,11 @@ component("cpp_base") {
   ]
   deps = [
     ":buildflags",
-    ":first_party_sets_mojom_support",
     "//base",
     "//ipc",
     "//mojo/public/mojom/base",
     "//net",
     "//services/network/public/mojom:cookies_mojom",
-    "//services/network/public/mojom:mojom_first_party_sets",
     "//services/network/public/mojom:mojom_network_isolation_key",
     "//services/network/public/mojom:mojom_storage_access_api",
     "//services/network/public/mojom:url_loader_base",
@@ -780,7 +762,10 @@ mojom("test_interfaces") {
 source_set("test_support") {
   testonly = true
 
-  sources = [ "is_potentially_trustworthy_unittest.h" ]
+  sources = [
+    "data_buffer_factory_test_util.h",
+    "is_potentially_trustworthy_unittest.h",
+  ]
 
   public_deps = [
     ":cpp",
@@ -801,10 +786,11 @@ source_set("tests") {
 
   sources = [
     "avail_language_header_parser_unittest.cc",
-    "browsing_topics_parser_unittest.cc",
+    "basic_data_buffer_factory_unittest.cc",
     "client_hints_unittest.cc",
     "connection_allowlist_unittest.cc",
     "content_decoding_interceptor_unittest.cc",
+    "content_decoding_util_unittest.cc",
     "content_language_parser_unittest.cc",
     "content_security_policy/content_security_policy_unittest.cc",
     "content_security_policy/csp_context_unittest.cc",
@@ -830,7 +816,6 @@ source_set("tests") {
     "empty_url_loader_client_unittest.cc",
     "fence_event_reporting_parser_unittest.cc",
     "file_enumeration_entry_mojom_traits_unittest.cc",
-    "first_party_sets_mojom_traits_unittest.cc",
     "hash_value_mojom_traits_unittest.cc",
     "header_util_unittest.cc",
     "headers_matcher_unittest.cc",
@@ -856,6 +841,9 @@ source_set("tests") {
     "network_quality_tracker_unittest.cc",
     "no_vary_search_header_parser_unittest.cc",
     "optional_trust_token_params_unittest.cc",
+    "orb/orb_impl_unittest.cc",
+    "orb/orb_mimetypes_unittest.cc",
+    "orb/orb_sniffers_unittest.cc",
     "origin_agent_cluster_parser_unittest.cc",
     "originating_process_id_mojom_traits_unittest.cc",
     "parsed_headers_unittest.cc",
@@ -873,7 +861,7 @@ source_set("tests") {
     "self_deleting_url_loader_factory_unittest.cc",
     "shared_dictionary_isolation_key_mojom_traits_unittest.cc",
     "shared_dictionary_usage_info_mojom_traits_unittest.cc",
-    "shared_storage_mojom_traits_unittest.cc",
+    "shared_http_cache_util_unittest.cc",
     "signed_certificate_timestamp_mojom_traits_unittest.cc",
     "simple_host_resolver_unittest.cc",
     "simple_url_loader_unittest.cc",
@@ -894,6 +882,7 @@ source_set("tests") {
     "url_request_mojom_traits_unittest.cc",
     "url_util_unittest.cc",
     "web_sandbox_flags_unittest.cc",
+    "web_transport_http_request_headers_mojom_traits_unittest.cc",
     "websocket_utils_unittest.cc",
     "x_frame_options_parser_unittest.cc",
   ]
@@ -902,9 +891,12 @@ source_set("tests") {
     sources += [ "network_interface_change_listener_mojom_traits_unittest.cc" ]
   }
 
+  if (enable_disk_cache_sql_backend) {
+    sources += [ "shared_http_cache_client_unittest.cc" ]
+  }
+
   deps = [
     ":cpp",
-    ":shared_storage_support",
     ":test_interfaces",
     ":test_support",
     "//base",

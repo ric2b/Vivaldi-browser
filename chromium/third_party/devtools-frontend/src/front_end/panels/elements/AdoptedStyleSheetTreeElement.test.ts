@@ -8,7 +8,7 @@ import sinon from 'sinon';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
 import * as Bindings from '../../models/bindings/bindings.js';
-import {renderElementIntoDOM} from '../../testing/DOMHelpers.js';
+import {renderElementIntoDOM, setTestUniverseForWidgets} from '../../testing/DOMHelpers.js';
 import {createTarget, describeWithEnvironment} from '../../testing/EnvironmentHelpers.js';
 import {TestUniverse} from '../../testing/TestUniverse.js';
 
@@ -16,7 +16,7 @@ import * as Elements from './elements.js';
 
 describeWithEnvironment('AdoptedStyleSheetTreeElement highlighting', () => {
   let domModel: SDK.DOMModel.DOMModel;
-  let treeOutline: Elements.ElementsTreeOutline.ElementsTreeOutline;
+  let treeOutline: Elements.DOMTreeWidget.ElementsTreeOutline;
   let containerNode: SDK.DOMModel.DOMNode;
   let shadowRootNode: SDK.DOMModel.DOMNode;
   let shadowRootTreeElement: Elements.ElementsTreeElement.ElementsTreeElement;
@@ -24,6 +24,7 @@ describeWithEnvironment('AdoptedStyleSheetTreeElement highlighting', () => {
 
   beforeEach(async () => {
     const universe = new TestUniverse();
+    setTestUniverseForWidgets(universe);
     sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
         .returns(universe.debuggerWorkspaceBinding);
     sinon.stub(Bindings.CSSWorkspaceBinding.CSSWorkspaceBinding, 'instance').returns(universe.cssWorkspaceBinding);
@@ -55,10 +56,11 @@ describeWithEnvironment('AdoptedStyleSheetTreeElement highlighting', () => {
     containerNode = SDK.DOMModel.DOMNode.create(domModel, null, false, containerPayload);
     shadowRootNode = containerNode.shadowRoots()![0];
 
-    treeOutline = new Elements.ElementsTreeOutline.ElementsTreeOutline();
+    treeOutline = new Elements.DOMTreeWidget.ElementsTreeOutline();
     treeOutline.wireToDOMModel(domModel);
 
     const containerTreeElement = new Elements.ElementsTreeElement.ElementsTreeElement(containerNode);
+    treeOutline.appendChild(containerTreeElement);
     shadowRootTreeElement = new Elements.ElementsTreeElement.ElementsTreeElement(shadowRootNode);
     containerTreeElement.appendChild(shadowRootTreeElement);
 
@@ -70,6 +72,19 @@ describeWithEnvironment('AdoptedStyleSheetTreeElement highlighting', () => {
   afterEach(() => {
     treeOutline.removeChildren();
     treeOutline.setVisible(false);
+  });
+
+  it('adds a .selection div for the highlight', async () => {
+    const adoptedSheet = shadowRootNode.adoptedStyleSheetsForNode[0];
+    const adoptedStyleSheetSetTreeElement =
+        new Elements.AdoptedStyleSheetTreeElement.AdoptedStyleSheetSetTreeElement([adoptedSheet]);
+    shadowRootTreeElement.appendChild(adoptedStyleSheetSetTreeElement);
+    await shadowRootTreeElement.onpopulate();
+    shadowRootTreeElement.expand();
+
+    // Assert .selection div exists
+    const selectionDiv = adoptedStyleSheetSetTreeElement.listItemElement.querySelector('.selection');
+    assert.exists(selectionDiv, 'selection div must exist to show highlight');
   });
 
   it('edits an adopted style sheet', async () => {

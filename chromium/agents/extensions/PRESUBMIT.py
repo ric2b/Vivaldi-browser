@@ -12,6 +12,8 @@ PRESUBMIT_VERSION = '2.0.0'
 
 
 def CheckPythonTests(input_api, output_api):
+    if not input_api.HasAffectedFiles(extensions='.py'):
+        return []
     repo_root = input_api.change.RepositoryRoot()
     if repo_root not in input_api.sys.path:
         input_api.sys.path.insert(0, repo_root)
@@ -24,4 +26,6 @@ def CheckPythonTests(input_api, output_api):
             output_api,
             input_api.PresubmitLocalPath(),
             files_to_check=[r'.+_(?:unit)?test\.py$'],
-            env=presubmit_support.get_agents_env(input_api)))
+            env=presubmit_support.get_agents_env(input_api),
+        )
+    )

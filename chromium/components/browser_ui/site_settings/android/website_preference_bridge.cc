@@ -689,7 +689,7 @@ static void JNI_WebsitePreferenceBridge_GetChosenObjects(
     ScopedJavaLocalRef<jstring> jorigin = ConvertUTF8ToJavaString(env, origin);
 
     ScopedJavaLocalRef<jstring> jname = ConvertUTF16ToJavaString(
-        env, context->GetObjectDisplayName(object->value));
+        env, context->GetObjectDisplayNameForUI(object->value));
 
     std::string serialized;
     bool written = base::JSONWriter::Write(object->value, &serialized);
@@ -1067,6 +1067,7 @@ static void JNI_WebsitePreferenceBridge_SetContentSettingEnabled(
       case ContentSettingsType::GEOLOCATION:
       case ContentSettingsType::GEOLOCATION_WITH_OPTIONS:
       case ContentSettingsType::HAND_TRACKING:
+      case ContentSettingsType::HID_GUARD:
       case ContentSettingsType::IDLE_DETECTION:
       case ContentSettingsType::LOCAL_NETWORK:
       case ContentSettingsType::LOOPBACK_NETWORK:

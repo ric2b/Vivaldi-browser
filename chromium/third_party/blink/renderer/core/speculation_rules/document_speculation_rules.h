@@ -13,6 +13,7 @@
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
 #include "third_party/blink/renderer/platform/supplementable.h"
+#include "third_party/blink/renderer/platform/wtf/hash_map.h"
 
 namespace blink {
 
@@ -23,7 +24,7 @@ class SpeculationRuleLoader;
 // This corresponds to the document's list of speculation rule sets.
 //
 // Updates are pushed asynchronously.
-class CORE_EXPORT DocumentSpeculationRules
+class CORE_EXPORT DocumentSpeculationRules final
     : public GarbageCollected<DocumentSpeculationRules>,
       public Supplement<Document> {
  public:
@@ -84,15 +85,26 @@ class CORE_EXPORT DocumentSpeculationRules
     return sent_candidates_;
   }
 
-  // Renderer-driven enactment (SpeculationRulesRendererSideHeuristics).
-  //
-  // Called when the pointerdown link-selection heuristic fires for `url`
-  // (from AnchorElementInteractionTracker). Selects the matching
-  // non-immediate candidate(s) previously sent to the browser and asks the
-  // browser to enact them via SpeculationHost::EnactCandidate. No-op unless
-  // the feature is enabled. Immediate-eagerness candidates are excluded (they
-  // are enacted at rule-parse time via UpdateSpeculationCandidates).
-  void OnPointerDownHeuristic(const KURL& url);
+  // Returns the speculation candidates the renderer has actually activated: a
+  // superset-free view of what was prefetched/prerendered, rather than merely
+  // proposed. Contains immediate-eagerness candidates (enacted as soon as they
+  // are sent) plus non-immediate candidates enacted by the renderer-side
+  // link-selection heuristics (pointerdown/hover/viewport). Used by
+  // performance.getSpeculations() to report the enacted navigation set.
+  const HeapVector<Member<SpeculationCandidate>>& activated_candidates() const {
+    return activated_candidates_;
+  }
+
+  // Renderer-driven enactment. Each returns whether a candidate was enacted,
+  // which the caller reports to the browser so that it doesn't handle the same
+  // interaction as well.
+  [[nodiscard]] bool OnPointerDownHeuristic(const KURL& url);
+  [[nodiscard]] bool OnHoverHeuristic(
+      const KURL& url,
+      mojom::blink::SpeculationEagerness triggered_eagerness);
+  [[nodiscard]] bool OnViewportHeuristic(
+      const KURL& url,
+      mojom::blink::SpeculationEagerness triggered_eagerness);
 
   // Requests a future call to UpdateSpeculationCandidates, if none is yet
   // scheduled.
@@ -106,6 +118,19 @@ class CORE_EXPORT DocumentSpeculationRules
   // Retrieves a valid proxy to the speculation host in the browser.
   // May be null if the execution context does not exist.
   mojom::blink::SpeculationHost* GetHost();
+
+  // Shared implementation for the renderer-driven heuristics above: asks the
+  // browser to enact every sent candidate whose URL equals `url` and whose
+  // eagerness is in `eagernesses`, attributing the enactment to `heuristic`.
+  // Returns whether any candidate was enacted.
+  [[nodiscard]] bool EnactMatchingCandidates(
+      const KURL& url,
+      const Vector<mojom::blink::SpeculationEagerness>& eagernesses,
+      mojom::blink::SpeculationHeuristic heuristic);
+
+  // Records `candidate` as activated for the SpeculationMeasurement API,
+  // deduplicating against already-recorded candidates.
+  void MarkCandidateActivated(SpeculationCandidate* candidate);
 
   // Executes in a microtask after QueueUpdateSpeculationCandidates.
   void UpdateSpeculationCandidatesMicrotask();
@@ -210,6 +235,18 @@ class CORE_EXPORT DocumentSpeculationRules
   // sent to the browser and represent what the page has requested via
   // speculation rules.
   HeapVector<Member<SpeculationCandidate>> sent_candidates_;
+
+  // Subset of `sent_candidates_` that the renderer has actually activated
+  // (immediate candidates + heuristic-enacted candidates). See
+  // activated_candidates(). Deduplicated the same way as `sent_candidates_`.
+  HeapVector<Member<SpeculationCandidate>> activated_candidates_;
+
+  // Indexes `sent_candidates_` by each candidate's URL with the query and
+  // fragment removed. An exact or No-Vary-Search match requires an identical
+  // scheme/host/port/path, so EnactMatchingCandidates only has to look at the
+  // bucket for the interaction URL instead of scanning every candidate. The
+  // stored indices stay valid because `sent_candidates_` is append-only.
+  HashMap<String, Vector<wtf_size_t>> sent_candidates_by_match_key_;
 };
 
 }  // namespace blink

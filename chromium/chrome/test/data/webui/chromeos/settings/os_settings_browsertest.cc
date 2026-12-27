@@ -23,7 +23,6 @@
 #include "components/user_manager/user_names.h"
 #include "content/public/test/browser_test.h"
 #include "ui/accessibility/accessibility_features.h"
-#include "ui/base/ui_base_features.h"
 
 namespace ash::settings {
 
@@ -98,36 +97,12 @@ class OSSettingsCrostiniTest : public OSSettingsMochaTest {
   crostini::FakeCrostiniFeatures fake_crostini_features_;
 };
 
-class OSSettingsMochaTestReducedAnimationsEnabled : public OSSettingsMochaTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      ::features::kAccessibilityReducedAnimations};
-};
-
-class OSSettingsMochaTestMagnifierFollowsChromeVoxEnabled
-    : public OSSettingsMochaTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      ::features::kAccessibilityMagnifierFollowsChromeVox};
-};
-
-class OSSettingsMochaTestMouseKeysEnabled : public OSSettingsMochaTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      ::features::kAccessibilityMouseKeys};
-};
-
 class OSSettingsMochaTestGraduationEnabled : public OSSettingsMochaTest {
  private:
   base::test::ScopedFeatureList scoped_feature_list_{features::kGraduation};
 };
 
-class OSSettingsMochaTestFlashNotificationsEnabled
-    : public OSSettingsMochaTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      ::features::kAccessibilityFlashScreenFeature};
-};
+using OSSettingsMochaTestFlashNotificationsEnabled = OSSettingsMochaTest;
 
 class OSSettingsMochaTestAppParentalControlsEnabled
     : public OSSettingsMochaTest {
@@ -143,21 +118,7 @@ class OSSettingsMochaTestAppParentalControlsEnabled
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
-class OSSettingsDeviceTestPeripheralAndSplitEnabled
-    : public OSSettingsMochaTest {
- protected:
-  OSSettingsDeviceTestPeripheralAndSplitEnabled() {
-    scoped_feature_list_.InitWithFeatures(
-        /*enabled=*/
-        {
-            ash::features::kPeripheralCustomization,
-        },
-        /*disabled=*/{});
-  }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
+using OSSettingsDeviceTestPeripheralAndSplitEnabled = OSSettingsMochaTest;
 
 class OSSettingsDeviceTestSplitAndAltAndFKeyEnabled
     : public OSSettingsMochaTest {
@@ -165,10 +126,7 @@ class OSSettingsDeviceTestSplitAndAltAndFKeyEnabled
   OSSettingsDeviceTestSplitAndAltAndFKeyEnabled() {
     scoped_feature_list_.InitWithFeatures(
         /*enabled=*/
-        {
-            ash::features::kAltClickAndSixPackCustomization,
-            ::features::kSupportF11AndF12KeyShortcuts,
-        },
+        {ash::features::kAltClickAndSixPackCustomization},
         /*disabled=*/{});
   }
 
@@ -696,11 +654,6 @@ IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest, InternetPagePasspointRemoveDialog) {
 }
 
 IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest,
-                       InternetPageSettingsTrafficCounters) {
-  RunSettingsTest("internet_page/settings_traffic_counters_test.js");
-}
-
-IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest,
                        InternetPageTetherConnectionDialog) {
   RunSettingsTest("internet_page/tether_connection_dialog_test.js");
 }
@@ -861,13 +814,7 @@ IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest, OsA11yPageCursorAndTouchpadPage) {
   RunSettingsTest("os_a11y_page/cursor_and_touchpad_page_test.js");
 }
 
-IN_PROC_BROWSER_TEST_F(OSSettingsMochaTestMouseKeysEnabled,
-                       OsA11yPageCursorAndTouchpadPage) {
-  RunSettingsTest("os_a11y_page/cursor_and_touchpad_page_test.js");
-}
-
-IN_PROC_BROWSER_TEST_F(OSSettingsMochaTestMouseKeysEnabled,
-                       OsA11yPageMouseKeysSubpage) {
+IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest, OsA11yPageMouseKeysSubpage) {
   RunSettingsTest("os_a11y_page/mouse_keys_subpage_test.js");
 }
 
@@ -894,16 +841,6 @@ IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest,
 }
 
 IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest,
-                       OsA11yPageDisplayAndMagnificationSubpage) {
-  RunSettingsTest("os_a11y_page/display_and_magnification_subpage_test.js");
-}
-
-IN_PROC_BROWSER_TEST_F(OSSettingsMochaTestReducedAnimationsEnabled,
-                       OsA11yPageDisplayAndMagnificationSubpage) {
-  RunSettingsTest("os_a11y_page/display_and_magnification_subpage_test.js");
-}
-
-IN_PROC_BROWSER_TEST_F(OSSettingsMochaTestMagnifierFollowsChromeVoxEnabled,
                        OsA11yPageDisplayAndMagnificationSubpage) {
   RunSettingsTest("os_a11y_page/display_and_magnification_subpage_test.js");
 }
@@ -1426,10 +1363,6 @@ IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest, OsSettingsSubpage) {
 
 IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest, OsSettingsUi) {
   RunSettingsTest("os_settings_ui/os_settings_ui_test.js");
-}
-
-IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest, OsSettingsUiHats) {
-  RunSettingsTest("os_settings_ui/os_settings_ui_hats_test.js");
 }
 
 IN_PROC_BROWSER_TEST_F(OSSettingsMochaTest, OsSettingsUiMenu) {

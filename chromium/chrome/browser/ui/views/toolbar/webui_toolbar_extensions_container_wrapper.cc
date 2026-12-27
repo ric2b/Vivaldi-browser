@@ -161,6 +161,17 @@ void WebUIToolbarExtensionsContainerWrapper::OnActionsAddedOrUpdated(
     std::vector<toolbar_ui_api::mojom::IconUpdatePtr> icons,
     std::vector<extensions_bar::mojom::ExtensionActionInfoPtr> actions) {
   bool changed = false;
+
+  std::vector<std::string> new_ids;
+  for (const auto& action : actions) {
+    if (action->is_visible) {
+      new_ids.push_back(action->id);
+    }
+  }
+  if (new_ids != last_sent_extension_ids_) {
+    changed = true;
+  }
+
   for (auto& action : actions) {
     auto it = cached_actions_.find(action->id);
     if (it == cached_actions_.end() || !mojo::Equals(it->second, action)) {
@@ -228,12 +239,14 @@ void WebUIToolbarExtensionsContainerWrapper::OnElementShown(
 
 void WebUIToolbarExtensionsContainerWrapper::SendExtensionsState() {
   std::vector<extensions_bar::mojom::ExtensionActionInfoPtr> state;
+  std::vector<std::string> sent_ids;
   if (extensions_container_) {
     for (const auto& id : extensions_container_->GetOrderedActionIds()) {
       auto it = cached_actions_.find(id);
       if (it != cached_actions_.end()) {
         if (it->second->is_visible) {
           state.push_back(mojo::Clone(it->second));
+          sent_ids.push_back(id);
         }
       }
     }
@@ -241,16 +254,30 @@ void WebUIToolbarExtensionsContainerWrapper::SendExtensionsState() {
   if (!cached_actions_.empty()) {
     state.push_back(GetExtensionsButton());
   }
+  last_sent_extension_ids_ = std::move(sent_ids);
   delegate_->OnExtensionsStateChanged(std::move(state));
 }
 
 void WebUIToolbarExtensionsContainerWrapper::ExecuteUserAction(
+    const std::string& extension_id,
+    bool is_pointer_interaction) {
+  if (extensions_container_) {
+    if (extension_id == kExtensionsButtonId) {
+      extensions_container_->ToggleExtensionsMenu(is_pointer_interaction);
+    } else {
+      extensions_container_->ExecuteUserAction(extension_id,
+                                               is_pointer_interaction);
+    }
+  }
+}
+
+void WebUIToolbarExtensionsContainerWrapper::OnPointerDown(
     const std::string& extension_id) {
   if (extensions_container_) {
     if (extension_id == kExtensionsButtonId) {
-      extensions_container_->ToggleExtensionsMenu();
+      extensions_container_->OnPointerDown("");
     } else {
-      extensions_container_->ExecuteUserAction(extension_id);
+      extensions_container_->OnPointerDown(extension_id);
     }
   }
 }

@@ -33,14 +33,14 @@
 #include "chrome/browser/new_tab_page/modules/modules_constants.h"
 #include "chrome/browser/new_tab_page/modules/new_tab_page_modules.h"
 #include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
-#include "chrome/browser/new_tab_page/promos/promo_data.h"
-#include "chrome/browser/new_tab_page/promos/promo_service.h"
-#include "chrome/browser/new_tab_page/promos/promo_service_factory.h"
-#include "chrome/browser/new_tab_page/promos/promo_service_observer.h"
 #include "chrome/browser/optimization_guide/mock_optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
 #include "chrome/browser/search/background/ntp_custom_background_service.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/browser/themes/theme_helper.h"
+#include "chrome/browser/themes/theme_properties.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_observer.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/webui/new_tab_page/new_tab_page.mojom.h"
 #include "chrome/common/chrome_features.h"
@@ -85,21 +85,17 @@
 #include "ui/color/color_transform.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/color_palette.h"
+#include "ui/native_theme/os_settings_provider.h"
 #include "url/gurl.h"
 
 // TODO(b/502297163): Remove this guard once these desktop-only features are
 // enabled on Android.
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/themes/theme_helper.h"
-#include "chrome/browser/themes/theme_properties.h"
-#include "chrome/browser/themes/theme_service.h"
-#include "chrome/browser/themes/theme_service_observer.h"
 #include "chrome/browser/ui/hats/hats_service_factory.h"
 #include "chrome/browser/ui/hats/mock_hats_service.h"
 #include "chrome/browser/ui/views/side_panel/customize_chrome/side_panel_controller_views.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_section.h"
 #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
-#include "chrome/test/base/browser_with_test_window_test.h"
 #endif
 
 namespace {
@@ -132,7 +128,6 @@ class MockPage : public new_tab_page::mojom::Page {
   MOCK_METHOD(void, SetCustomizeChromeSidePanelVisibility, (bool));
 #endif
   MOCK_METHOD(void, SetActionChipsVisibility, (bool));
-  MOCK_METHOD(void, SetPromo, (new_tab_page::mojom::PromoPtr));
   MOCK_METHOD(void, ShowWebstoreToast, ());
   MOCK_METHOD(void, SetWallpaperSearchButtonVisibility, (bool));
   MOCK_METHOD(void, FooterVisibilityUpdated, (bool));
@@ -198,17 +193,6 @@ class MockNtpCustomBackgroundService : public NtpCustomBackgroundService {
   MOCK_METHOD(void, AddObserver, (NtpCustomBackgroundServiceObserver*));
 };
 
-class MockPromoService : public PromoService {
- public:
-  MockPromoService() : PromoService(nullptr, nullptr) {}
-  MOCK_METHOD(const std::optional<PromoData>&,
-              promo_data,
-              (),
-              (const, override));
-  MOCK_METHOD(void, AddObserver, (PromoServiceObserver*), (override));
-  MOCK_METHOD(void, Refresh, (), (override));
-};
-
 class MockMicrosoftAuthService : public MicrosoftAuthService {
  public:
   MOCK_METHOD0(GetAuthState, MicrosoftAuthService::AuthState());
@@ -218,12 +202,6 @@ class MockMicrosoftAuthService : public MicrosoftAuthService {
 std::unique_ptr<TestingProfile> MakeTestingProfile(
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory) {
   TestingProfile::Builder profile_builder;
-  profile_builder.AddTestingFactory(
-      PromoServiceFactory::GetInstance(),
-      base::BindRepeating([](content::BrowserContext* context)
-                              -> std::unique_ptr<KeyedService> {
-        return std::make_unique<testing::NiceMock<MockPromoService>>();
-      }));
   profile_builder.AddTestingFactory(
       MicrosoftAuthServiceFactory::GetInstance(),
       base::BindRepeating([](content::BrowserContext* context)
@@ -245,17 +223,18 @@ std::unique_ptr<TestingProfile> MakeTestingProfile(
   return profile;
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 class MockThemeProvider : public ui::ThemeProvider {
  public:
-  MOCK_CONST_METHOD1(GetImageSkiaNamed, gfx::ImageSkia*(int));
-  MOCK_CONST_METHOD1(GetColor, SkColor(int));
   MOCK_CONST_METHOD1(GetTint, color_utils::HSL(int));
   MOCK_CONST_METHOD1(GetDisplayProperty, int(int));
+#if !BUILDFLAG(IS_ANDROID)
+  MOCK_CONST_METHOD1(GetImageSkiaNamed, gfx::ImageSkia*(int));
   MOCK_CONST_METHOD0(ShouldUseNativeFrame, bool());
   MOCK_CONST_METHOD1(HasCustomImage, bool(int));
-  MOCK_CONST_METHOD2(GetRawData,
-                     base::RefCountedMemory*(int, ui::ResourceScaleFactor));
+  MOCK_CONST_METHOD2(
+      GetRawData,
+      scoped_refptr<base::RefCountedMemory>(int, ui::ResourceScaleFactor));
+#endif  // !BUILDFLAG(IS_ANDROID)
 };
 
 class MockThemeService : public ThemeService {
@@ -274,6 +253,7 @@ class MockThemeService : public ThemeService {
   ThemeHelper theme_helper_;
 };
 
+#if !BUILDFLAG(IS_ANDROID)
 class MockCustomizeChromeTabHelper
     : public customize_chrome::SidePanelController {
  public:
@@ -290,10 +270,6 @@ class MockCustomizeChromeTabHelper
               (SidePanelOpenTrigger, std::optional<CustomizeChromeSection>),
               (override));
   MOCK_METHOD(void, CloseSidePanel, (), (override));
-
- protected:
-  MOCK_METHOD(void, CreateAndRegisterEntry, (), (override));
-  MOCK_METHOD(void, DeregisterEntry, (), (override));
 };
 
 int GetDictPrefKeyCount(Profile* profile,
@@ -313,8 +289,6 @@ class NewTabPageHandlerTest : public testing::Test {
       : profile_(
             MakeTestingProfile(test_url_loader_factory_.GetSafeWeakWrapper())),
         mock_ntp_custom_background_service_(profile_.get()),
-        mock_promo_service_(*static_cast<MockPromoService*>(
-            PromoServiceFactory::GetForProfile(profile_.get()))),
         web_contents_(factory_.CreateWebContents(profile_.get()))
 #if !BUILDFLAG(IS_ANDROID)
         ,
@@ -334,24 +308,19 @@ class NewTabPageHandlerTest : public testing::Test {
   ~NewTabPageHandlerTest() override = default;
 
   void SetUp() override {
-#if !BUILDFLAG(IS_ANDROID)
     EXPECT_CALL(mock_theme_service_, AddObserver)
         .Times(1)
         .WillOnce(testing::SaveArg<0>(&theme_service_observer_));
-#endif
     EXPECT_CALL(mock_ntp_custom_background_service_, AddObserver)
         .Times(1)
         .WillOnce(
             testing::SaveArg<0>(&ntp_custom_background_service_observer_));
-    EXPECT_CALL(*mock_promo_service_, AddObserver)
-        .Times(1)
-        .WillOnce(testing::SaveArg<0>(&promo_service_observer_));
     if (!base::FeatureList::IsEnabled(
             ntp_features::kNtpBackgroundImageErrorDetection)) {
-      EXPECT_CALL(mock_page_, SetTheme).Times(1);
+      EXPECT_CALL(mock_page_, SetTheme).Times(testing::AtLeast(1));
       EXPECT_CALL(mock_ntp_custom_background_service_,
                   RefreshBackgroundIfNeeded)
-          .Times(1);
+          .Times(testing::AtLeast(1));
     } else {
       EXPECT_CALL(mock_ntp_custom_background_service_,
                   VerifyCustomBackgroundImageURL)
@@ -367,19 +336,12 @@ class NewTabPageHandlerTest : public testing::Test {
     handler_ = std::make_unique<NewTabPageHandler>(
         mojo::PendingReceiver<new_tab_page::mojom::PageHandler>(),
         mock_page_.BindAndGetRemote(), profile_.get(),
-        &mock_ntp_custom_background_service_,
-#if !BUILDFLAG(IS_ANDROID)
-        &mock_theme_service_,
-#else
-        nullptr,
-#endif
+        &mock_ntp_custom_background_service_, &mock_theme_service_,
         &mock_logo_service_, &test_sync_service_,
         &mock_segmentation_platform_service_, web_contents_, base::Time::Now(),
         base::TimeTicks::Now(), &module_id_details);
     mock_page_.FlushForTesting();
-#if !BUILDFLAG(IS_ANDROID)
     EXPECT_EQ(handler_.get(), theme_service_observer_);
-#endif
     EXPECT_EQ(handler_.get(), ntp_custom_background_service_observer_);
     testing::Mock::VerifyAndClearExpectations(&mock_page_);
     testing::Mock::VerifyAndClearExpectations(
@@ -414,6 +376,8 @@ class NewTabPageHandlerTest : public testing::Test {
   }
 
  protected:
+  ui::OsSettingsProvider os_settings_provider_{
+      ui::OsSettingsProvider::PriorityLevel::kTesting};
   testing::NiceMock<MockPage> mock_page_;
   // NOTE: The initialization order of these members matters.
   content::BrowserTaskEnvironment task_environment_;
@@ -426,26 +390,22 @@ class NewTabPageHandlerTest : public testing::Test {
   segmentation_platform::MockSegmentationPlatformService
       mock_segmentation_platform_service_;
   MockColorProviderSource mock_color_provider_source_;
-  const raw_ref<MockPromoService> mock_promo_service_;
   content::TestWebContentsFactory factory_;
   raw_ptr<content::WebContents> web_contents_;  // Weak. Owned by factory_.
   base::HistogramTester histogram_tester_;
 
-#if !BUILDFLAG(IS_ANDROID)
-  MockHatsService* mock_hats_service() { return mock_hats_service_; }
   testing::NiceMock<MockThemeService> mock_theme_service_;
   testing::NiceMock<MockThemeProvider> mock_theme_provider_;
+#if !BUILDFLAG(IS_ANDROID)
+  MockHatsService* mock_hats_service() { return mock_hats_service_; }
   std::unique_ptr<MockCustomizeChromeTabHelper>
       mock_customize_chrome_tab_helper_;
 #endif
 
   std::unique_ptr<NewTabPageHandler> handler_;
-#if !BUILDFLAG(IS_ANDROID)
   raw_ptr<ThemeServiceObserver> theme_service_observer_;
-#endif
   raw_ptr<NtpCustomBackgroundServiceObserver>
       ntp_custom_background_service_observer_;
-  raw_ptr<PromoServiceObserver> promo_service_observer_;
 
  private:
   const std::vector<ntp::ModuleIdDetail> module_id_details = {
@@ -832,8 +792,6 @@ INSTANTIATE_TEST_SUITE_P(All, NewTabPageHandlerThemeTest, ::testing::Bool());
 TEST_F(NewTabPageHandlerTest, Histograms) {
   histogram_tester_.ExpectTotalCount(
       NewTabPageHandler::kModuleDismissedHistogram, 0);
-  histogram_tester_.ExpectTotalCount(
-      NewTabPageHandler::kModuleRestoredHistogram, 0);
 
   handler_->OnDismissModule("shopping_tasks");
   histogram_tester_.ExpectTotalCount(
@@ -841,14 +799,6 @@ TEST_F(NewTabPageHandlerTest, Histograms) {
   histogram_tester_.ExpectTotalCount(
       std::string(NewTabPageHandler::kModuleDismissedHistogram) +
           ".shopping_tasks",
-      1);
-
-  handler_->OnRestoreModule("kaleidoscope");
-  histogram_tester_.ExpectTotalCount(
-      NewTabPageHandler::kModuleRestoredHistogram, 1);
-  histogram_tester_.ExpectTotalCount(
-      std::string(NewTabPageHandler::kModuleRestoredHistogram) +
-          ".kaleidoscope",
       1);
 }
 
@@ -951,60 +901,6 @@ TEST_F(NewTabPageHandlerTest, GetAnimatedDoodle) {
   EXPECT_EQ("https://doodle.com/on_click_url", doodle->image->on_click_url);
   EXPECT_EQ("https://doodle.com/short_link", doodle->image->share_url);
   EXPECT_EQ("alt text", doodle->description);
-}
-
-TEST_F(NewTabPageHandlerTest, UpdatePromoData) {
-  PromoData promo_data;
-  promo_data.middle_slot_json = R"({
-    "part": [{
-      "image": {
-        "image_url": "https://image.com/image",
-        "target": "https://image.com/target"
-      }
-    }, {
-      "link": {
-        "url": "https://link.com",
-        "text": "bar",
-        "color": "red"
-      }
-    }, {
-      "text": {
-        "text": "blub",
-        "color": "green"
-      }
-    }]
-  })";
-  promo_data.promo_log_url = GURL("https://foo.com");
-  promo_data.promo_id = "foo";
-  auto promo_data_optional = std::make_optional(promo_data);
-  ON_CALL(*mock_promo_service_, promo_data())
-      .WillByDefault(testing::ReturnRef(promo_data_optional));
-  EXPECT_CALL(*mock_promo_service_, Refresh).Times(1);
-
-  new_tab_page::mojom::PromoPtr promo;
-  EXPECT_CALL(mock_page_, SetPromo)
-      .Times(1)
-      .WillOnce([&promo](new_tab_page::mojom::PromoPtr arg) {
-        promo = std::move(arg);
-      });
-  handler_->UpdatePromoData();
-  mock_page_.FlushForTesting();
-
-  ASSERT_TRUE(promo);
-  EXPECT_EQ("foo", promo->id);
-  EXPECT_EQ("https://foo.com/", promo->log_url);
-  ASSERT_EQ(3lu, promo->middle_slot_parts.size());
-  ASSERT_TRUE(promo->middle_slot_parts[0]->is_image());
-  const auto& image = promo->middle_slot_parts[0]->get_image();
-  EXPECT_EQ("https://image.com/image", image->image_url);
-  EXPECT_EQ("https://image.com/target", image->target);
-  ASSERT_TRUE(promo->middle_slot_parts[1]->is_link());
-  const auto& link = promo->middle_slot_parts[1]->get_link();
-  EXPECT_EQ("bar", link->text);
-  EXPECT_EQ("https://link.com/", link->url);
-  ASSERT_TRUE(promo->middle_slot_parts[2]->is_text());
-  const auto& text = promo->middle_slot_parts[2]->get_text();
-  EXPECT_EQ("blub", text->text);
 }
 
 TEST_F(NewTabPageHandlerTest, OnStaticDoodleImageClicked) {
@@ -1218,20 +1114,14 @@ TEST_F(NewTabPageHandlerTest, GetModulesOrder) {
   base::test::ScopedFeatureList features;
   features.InitWithFeaturesAndParameters(
       {{ntp_features::kNtpModulesOrder,
-        {{ntp_features::kNtpModulesOrderParam, "bar,baz,drive"}}},
-       {ntp_features::kNtpModulesDragAndDrop, {}}},
+        {{ntp_features::kNtpModulesOrderParam, "bar,baz,drive"}}}},
       {});
-  base::ListValue module_ids_value;
-  module_ids_value.Append("foo");
-  module_ids_value.Append("bar");
-  profile_->GetPrefs()->SetList(prefs::kNtpModulesOrder,
-                                std::move(module_ids_value));
 
   handler_->GetModulesOrder(callback.Get());
-  EXPECT_THAT(module_ids, ElementsAre("foo", "bar", "baz", "drive",
-                                      "microsoft_authentication",
-                                      "outlook_calendar", "microsoft_files",
-                                      "google_calendar", "tab_resumption"));
+  EXPECT_THAT(module_ids,
+              ElementsAre("bar", "baz", "drive", "microsoft_authentication",
+                          "outlook_calendar", "microsoft_files",
+                          "google_calendar", "tab_resumption"));
 }
 
 class NewTabPageHandlerModuleRemovalTest : public NewTabPageHandlerTest {
@@ -1996,12 +1886,14 @@ TEST_F(NewTabPageHandlerTest, RealboxContextMenuAnimation) {
 
   // 2. Record 1st impression.
   {
-    handler_->RecordRealboxContextMenuAnimationImpression();
+    handler_->RecordRealboxContextMenuAnimationImpression(/*shown=*/true);
 
     const base::DictValue& dict =
         prefs->GetDict(prefs::kContextMenuAnimationState);
     EXPECT_THAT(dict.FindInt("realbox_daily_count"), testing::Optional(1));
     EXPECT_THAT(dict.FindInt("realbox_lifetime_count"), testing::Optional(1));
+    histogram_tester_.ExpectBucketCount(
+        "Omnibox.ContextMenu.AnimationShown.NTP", true, 1);
   }
 
   // 3. Play 4 more times (total 5 daily impressions recorded).
@@ -2009,7 +1901,7 @@ TEST_F(NewTabPageHandlerTest, RealboxContextMenuAnimation) {
     base::test::TestFuture<bool> future;
     handler_->CanShowRealboxContextMenuAnimation(future.GetCallback());
     EXPECT_TRUE(future.Take());
-    handler_->RecordRealboxContextMenuAnimationImpression();
+    handler_->RecordRealboxContextMenuAnimationImpression(/*shown=*/true);
   }
 
   // Verify counts are now 5 daily and 5 lifetime.
@@ -2018,20 +1910,25 @@ TEST_F(NewTabPageHandlerTest, RealboxContextMenuAnimation) {
         prefs->GetDict(prefs::kContextMenuAnimationState);
     EXPECT_THAT(dict.FindInt("realbox_daily_count"), testing::Optional(5));
     EXPECT_THAT(dict.FindInt("realbox_lifetime_count"), testing::Optional(5));
+    histogram_tester_.ExpectBucketCount(
+        "Omnibox.ContextMenu.AnimationShown.NTP", true, 5);
   }
 
-  // 4. The 6th time, it should not be allowed and record should do nothing.
+  // 4. The 6th time, it should not be allowed and record should do nothing to
+  // prefs.
   {
     base::test::TestFuture<bool> future;
     handler_->CanShowRealboxContextMenuAnimation(future.GetCallback());
     EXPECT_FALSE(future.Take());
 
-    handler_->RecordRealboxContextMenuAnimationImpression();
+    handler_->RecordRealboxContextMenuAnimationImpression(/*shown=*/false);
 
     const base::DictValue& dict =
         prefs->GetDict(prefs::kContextMenuAnimationState);
     EXPECT_THAT(dict.FindInt("realbox_daily_count"), testing::Optional(5));
     EXPECT_THAT(dict.FindInt("realbox_lifetime_count"), testing::Optional(5));
+    histogram_tester_.ExpectBucketCount(
+        "Omnibox.ContextMenu.AnimationShown.NTP", false, 1);
   }
 
   // 5. Simulate a new day (change the date string in prefs).
@@ -2048,12 +1945,14 @@ TEST_F(NewTabPageHandlerTest, RealboxContextMenuAnimation) {
     handler_->CanShowRealboxContextMenuAnimation(future.GetCallback());
     EXPECT_TRUE(future.Take());
 
-    handler_->RecordRealboxContextMenuAnimationImpression();
+    handler_->RecordRealboxContextMenuAnimationImpression(/*shown=*/true);
 
     const base::DictValue& dict =
         prefs->GetDict(prefs::kContextMenuAnimationState);
     EXPECT_THAT(dict.FindInt("realbox_daily_count"), testing::Optional(1));
     EXPECT_THAT(dict.FindInt("realbox_lifetime_count"), testing::Optional(6));
+    histogram_tester_.ExpectBucketCount(
+        "Omnibox.ContextMenu.AnimationShown.NTP", true, 6);
   }
 
   // 7. Bring lifetime count to 19 and verify it caps after 20.
@@ -2071,12 +1970,14 @@ TEST_F(NewTabPageHandlerTest, RealboxContextMenuAnimation) {
     handler_->CanShowRealboxContextMenuAnimation(future.GetCallback());
     EXPECT_TRUE(future.Take());
 
-    handler_->RecordRealboxContextMenuAnimationImpression();
+    handler_->RecordRealboxContextMenuAnimationImpression(/*shown=*/true);
 
     const base::DictValue& dict =
         prefs->GetDict(prefs::kContextMenuAnimationState);
     EXPECT_THAT(dict.FindInt("realbox_daily_count"), testing::Optional(1));
     EXPECT_THAT(dict.FindInt("realbox_lifetime_count"), testing::Optional(20));
+    histogram_tester_.ExpectBucketCount(
+        "Omnibox.ContextMenu.AnimationShown.NTP", true, 7);
   }
 
   // 21st lifetime impression should be blocked.
@@ -2085,11 +1986,13 @@ TEST_F(NewTabPageHandlerTest, RealboxContextMenuAnimation) {
     handler_->CanShowRealboxContextMenuAnimation(future.GetCallback());
     EXPECT_FALSE(future.Take());
 
-    handler_->RecordRealboxContextMenuAnimationImpression();
+    handler_->RecordRealboxContextMenuAnimationImpression(/*shown=*/false);
 
     const base::DictValue& dict =
         prefs->GetDict(prefs::kContextMenuAnimationState);
     EXPECT_THAT(dict.FindInt("realbox_daily_count"), testing::Optional(1));
     EXPECT_THAT(dict.FindInt("realbox_lifetime_count"), testing::Optional(20));
+    histogram_tester_.ExpectBucketCount(
+        "Omnibox.ContextMenu.AnimationShown.NTP", false, 2);
   }
 }

@@ -1,3 +1,5 @@
+assert(!is_android)
+
 static_library("app_helper") {
   deps = [
     "//components/services/filesystem/public/mojom",

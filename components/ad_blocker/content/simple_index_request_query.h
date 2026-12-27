@@ -13,18 +13,18 @@ class SimpleIndexRequestQuery : public SimpleIndexBaseQuery,
   SimpleIndexRequestQuery(GURL url,
                           url::Origin origin,
                           std::string method,
-                          bool disable_generic_rules);
+                          BlockingCategories disable_generic_rules);
   ~SimpleIndexRequestQuery() override;
 
   SimpleIndexRequestQuery(SimpleIndexRequestQuery&&);
   SimpleIndexRequestQuery& operator=(SimpleIndexRequestQuery&&);
 
   std::string_view GetMethod() const override;
-  bool WantsDisableGenericRules() const override;
+  BlockingCategories WantsDisableGenericRules() const override;
 
  private:
   std::string method_;
-  bool disable_generic_rules_;
+  BlockingCategories disable_generic_rules_;
 };
 }  // namespace adblock_filter
 

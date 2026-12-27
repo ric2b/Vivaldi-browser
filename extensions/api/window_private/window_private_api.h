@@ -73,6 +73,20 @@ class WindowPrivateSetStateFunction : public ExtensionFunction {
   ResponseAction Run() override;
 };
 
+class WindowPrivateToggleFullscreenFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("windowPrivate.toggleFullscreen",
+                             WINDOW_PRIVATE_TOGGLE_FULLSCREEN)
+
+  WindowPrivateToggleFullscreenFunction() = default;
+
+ protected:
+  ~WindowPrivateToggleFullscreenFunction() override = default;
+
+ private:
+  ResponseAction Run() override;
+};
+
 class WindowPrivateUpdateMaximizeButtonPositionFunction
     : public ExtensionFunction {
  public:

@@ -1,11 +1,11 @@
-### [DevTools for agents](devtools-for-agents)
+### [DevTools for agents](mcp)
 
-DevTools for agents 1.7 improves memory profiling with the `get_heapsnapshot_object_details` tool and native V8 context filtering.
+Inspect matched rules, inherited styles, pseudo-elements, and `@` rules with the `get_css_styles` tool in Chrome DevTools for agents. You can also manage server flags with a configuration file and parse large performance traces with chunked trace buffer parsing.
 
-### [Soft navigation metrics in Live Metrics](performance)
+### [Visual position-area editor for CSS anchor positioning](sources)
 
-The Live Metrics view in the Performance panel now captures and reports metrics like LCP and INP for client-side soft navigations in single-page applications by default.
+Click the inline swatch next to a `position-area` declaration in the **Styles** tab to visually select anchor grid regions, configure axis modes, and toggle the `self` keyword. Right-click **popover** adorners in the DOM tree to disambiguate multiple implicit anchors.
 
-### [Nested CSS parent selector interactions](nested-selectors)
+### [Web Install manifest diagnostics and ad script provenance](web-install-manifest-diagnosti)
 
-Hovering over parent selectors highlights matching elements on the page, nested rules respond to Styles tab filtering, and `@nested-declarations` include specificity tooltips.
+Diagnose Web Install (`navigator.install` and `<install>`) manifest errors in the **Issues** panel with direct links to affected manifests. In the **Application** panel's **Ads** section, use the new **Ad provenance** column to see whether script ancestry or a filter list rule tagged an ad script.

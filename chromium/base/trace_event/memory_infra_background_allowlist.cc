@@ -167,6 +167,9 @@ constexpr auto kAllocatorDumpNameAllowlist =
         "font_caches/font_platform_data_cache",
         "font_caches/shape_caches",
         "frame_evictor",
+#if BUILDFLAG(IS_MAC)
+        "gpu/angle/metal",
+#endif
         "gpu/command_buffer_memory/buffer_0x?",
         "gpu/dawn",
         "gpu/dawn/textures",
@@ -207,6 +210,7 @@ constexpr auto kAllocatorDumpNameAllowlist =
         "malloc",
         "malloc/allocated_objects",
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+        "malloc/allocated_objects/partitions",
         "malloc/extreme_lud",
         "malloc/extreme_lud/small_objects",
         "malloc/extreme_lud/large_objects",

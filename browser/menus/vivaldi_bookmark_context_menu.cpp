@@ -54,7 +54,7 @@ SkColor TextColorForMenu(views::MenuItemView* menu, views::Widget* widget) {
 void BuildBookmarkContextMenu(Profile* profile,
                               ui::SimpleMenuModel* menu_model) {
   const auto incognito_mode_availability =
-      IncognitoModePrefs::GetAvailability(profile->GetPrefs());
+      IncognitoModePrefs::GetAvailability(profile);
   menu_model->AddItemWithStringId(IDC_VIV_BOOKMARK_BAR_OPEN_NEW_TAB,
                                   IDS_VIV_BOOKMARK_BAR_OPEN_NEW_TAB);
   if (!profile->GetPrefs()->GetBoolean(
@@ -108,7 +108,7 @@ void MoveToTrash(bookmarks::BookmarkModel* model, int64_t id) {
   }
 }
 
-void ExecuteBookmarkContextMenuCommand(Browser* browser,
+void ExecuteBookmarkContextMenuCommand(BrowserWindowInterface* browser,
                                        bookmarks::BookmarkModel* model,
                                        int64_t bookmark_id,
                                        int menu_id) {
@@ -135,7 +135,7 @@ void ExecuteBookmarkContextMenuCommand(Browser* browser,
   }
 }
 
-void ExecuteBookmarkMenuCommand(Browser* browser,
+void ExecuteBookmarkMenuCommand(BrowserWindowInterface* browser,
                                 int menu_id,
                                 int64_t bookmark_id,
                                 int mouse_event_flags) {
@@ -150,7 +150,7 @@ void ExecuteBookmarkMenuCommand(Browser* browser,
   }
 }
 
-void HandleHoverUrl(Browser* browser, const std::string& url) {
+void HandleHoverUrl(BrowserWindowInterface* browser, const std::string& url) {
   container->delegate->OnHover(url);
 }
 

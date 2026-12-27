@@ -22,9 +22,9 @@ from unittest import mock
 DEPOT_TOOLS_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, DEPOT_TOOLS_ROOT)
 
-import subprocess2
-from testing_support import coverage_utils
-from testing_support import git_test_utils
+import subprocess2  # noqa: E402
+from testing_support import coverage_utils  # noqa: E402
+from testing_support import git_test_utils  # noqa: E402
 
 GitRepo = git_test_utils.GitRepo
 
@@ -48,8 +48,6 @@ class Support(GitCommonTestBase):
             calls[val] += 1
             return val * 2 if val % 2 == 0 else None
 
-        # Use this explicitly as a wrapper fn instead of a decorator. Otherwise
-        # pylint crashes (!!)
         double_if_even = self.gc.memoize_one(threadsafe=threadsafe)(
             double_if_even
         )
@@ -81,7 +79,6 @@ class Support(GitCommonTestBase):
     def testOnce(self):
         testlist = []
 
-        # This works around a bug in pylint
         once = self.gc.once
 
         @once
@@ -320,21 +317,21 @@ class GitReadOnlyFunctionsTest(
             return info.split("\n")
 
         # Expect to blame line 1 on C, line 2 on E.
+        # Older Git had an off-by-one quirk producing 1 + ABBREV_LEN characters.
         ABBREV_LEN = 7
-        c_short = self.repo["C"][: 1 + ABBREV_LEN]
         c_author = self.repo.show_commit("C", format_string="%an %ai")
-        e_short = self.repo["E"][: 1 + ABBREV_LEN]
         e_author = self.repo.show_commit("E", format_string="%an %ai")
-        expected_output = [
-            "%s (%s 1) file2 - vanilla" % (c_short, c_author),
-            "%s (%s 2) file2 - merged" % (e_short, e_author),
+        actual_output = self.repo.run(
+            self.gc.blame, "some/files/file2", "tag_D", abbrev=ABBREV_LEN
+        ).split("\n")
+        expected_outputs = [
+            [
+                f"{self.repo['C'][:length]} ({c_author} 1) file2 - vanilla",
+                f"{self.repo['E'][:length]} ({e_author} 2) file2 - merged",
+            ]
+            for length in (ABBREV_LEN, 1 + ABBREV_LEN)
         ]
-        self.assertEqual(
-            expected_output,
-            self.repo.run(
-                self.gc.blame, "some/files/file2", "tag_D", abbrev=ABBREV_LEN
-            ).split("\n"),
-        )
+        self.assertIn(actual_output, expected_outputs)
 
         # Test porcelain.
         expected_output = []
@@ -390,7 +387,8 @@ class GitReadOnlyFunctionsTest(
 
     def testTags(self):
         self.assertEqual(
-            set(self.repo.run(self.gc.tags)), {"tag_" + l for l in "ABCDE"}
+            set(self.repo.run(self.gc.tags)),
+            {"tag_" + l for l in "ABCDE"},  # noqa: E741
         )
 
     def testTree(self):
@@ -563,24 +561,25 @@ class GitMutableFunctionsTest(
 
         self.repo.git("checkout", "-t", "-b", "to_delete", "main")
         self.repo.git("checkout", "-t", "-b", "parent_gone", "to_delete")
+        with self.repo.open("parent_gone_file", "w") as f:
+            f.write("real work")
+        self.repo.git("add", "parent_gone_file")
+        self.repo.git_commit("real commit on parent_gone")
         self.repo.git("branch", "-D", "to_delete")
 
         self.repo.git("checkout", "-t", "-b", "frozen_branch", "main")
         self.repo.git("commit", "--allow-empty", "-m", "FREEZE.indexed")
 
-        supports_track = (
-            self.repo.run(self.gc.get_git_version)
-            >= self.gc.MIN_UPSTREAM_TRACK_GIT_VERSION
-        )
-        actual = self.repo.run(self.gc.get_branches_info, supports_track, True)
+        actual = self.repo.run(self.gc.get_branches_info, True, True)
 
         expected = {
             "happybranch": (
                 self.repo.run(self.gc.hash_one, "happybranch", short=True),
                 "main",
-                1 if supports_track else None,
+                1,
                 None,
                 False,
+                "foooooo",
             ),
             "child": (
                 self.repo.run(self.gc.hash_one, "child", short=True),
@@ -588,6 +587,7 @@ class GitMutableFunctionsTest(
                 None,
                 None,
                 False,
+                "foooooo",
             ),
             "main": (
                 self.repo.run(self.gc.hash_one, "main", short=True),
@@ -595,13 +595,15 @@ class GitMutableFunctionsTest(
                 None,
                 None,
                 False,
+                "foooooo",
             ),
             "frozen_branch": (
                 self.repo.run(self.gc.hash_one, "frozen_branch", short=True),
                 "main",
-                1 if supports_track else None,
+                1,
                 None,
                 True,
+                "FREEZE.indexed",
             ),
             "": None,
             "parent_gone": (
@@ -610,10 +612,15 @@ class GitMutableFunctionsTest(
                 None,
                 None,
                 False,
+                "real commit on parent_gone",
             ),
             "to_delete": None,
         }
         self.assertEqual(expected, actual)
+
+        skipped, tree = self.repo.run(self.gc.get_branch_tree)
+        self.assertIn("parent_gone", skipped)
+        self.assertNotIn("parent_gone", tree)
 
     def testGetBranchesInfoWithReset(self):
         self.repo.git("commit", "--allow-empty", "-am", "foooooo")
@@ -658,13 +665,15 @@ class GitMutableFunctionsTest(
                 2,
                 None,
                 False,
+                "",
             ),
             "foobarB": (
                 self.repo.run(self.gc.hash_one, "foobarB", short=True),
                 "foobarA",
-                None,
+                1,
                 1,
                 False,
+                "",
             ),
             "main": (
                 self.repo.run(self.gc.hash_one, "main", short=True),
@@ -672,6 +681,7 @@ class GitMutableFunctionsTest(
                 None,
                 None,
                 False,
+                "",
             ),
             "": None,
         }
@@ -886,15 +896,18 @@ class GitMutableStructuredTest(
         self.assertEqual(diverged_branches, ["branch_K", "branch_L"])
 
     def testIsGitTreeDirty(self):
+        # 1. Clean repo is not dirty.
         retval = []
         self.repo.capture_stdio(
             lambda: retval.append(
                 self.repo.run(self.gc.is_dirty_git_tree, "foo")
             )
         )
-
         self.assertEqual(False, retval[0])
-        self.repo.open("test.file", "w").write("test data")
+
+        # 2. Staged file marks tree as dirty.
+        with self.repo.open("test.file", "w") as f:
+            f.write("test data")
         self.repo.git("add", "test.file")
 
         retval = []
@@ -905,15 +918,100 @@ class GitMutableStructuredTest(
         )
         self.assertEqual(True, retval[0])
 
+        # 3. Commit staged file; tree is clean again.
+        self.repo.git("commit", "-m", "commit test.file")
+        retval = []
+        self.repo.capture_stdio(
+            lambda: retval.append(
+                self.repo.run(self.gc.is_dirty_git_tree, "foo")
+            )
+        )
+        self.assertEqual(False, retval[0])
+
+        # 4. Unstaged modification marks tree as dirty.
+        with self.repo.open("test.file", "w") as f:
+            f.write("modified test data")
+        retval = []
+        self.repo.capture_stdio(
+            lambda: retval.append(
+                self.repo.run(self.gc.is_dirty_git_tree, "foo")
+            )
+        )
+        self.assertEqual(True, retval[0])
+
+        # 5. Untracked file does NOT mark tree as dirty (per -uno).
+        self.repo.git("checkout", "HEAD", "--", "test.file")
+        with self.repo.open("untracked.file", "w") as f:
+            f.write("untracked")
+        retval = []
+        self.repo.capture_stdio(
+            lambda: retval.append(
+                self.repo.run(self.gc.is_dirty_git_tree, "foo")
+            )
+        )
+        self.assertEqual(False, retval[0])
+
+    def testAsyncIsGitTreeDirty(self):
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(self.repo.repo_path)
+            # 1. Clean repo returns False asynchronously.
+            checker = self.gc.async_is_dirty_git_tree("foo")
+            self.assertFalse(checker())
+
+            # 2. Staged modification returns True asynchronously.
+            with self.repo.open("async_test.file", "w") as f:
+                f.write("test data")
+            self.repo.git("add", "async_test.file")
+
+            with mock.patch("sys.stderr", new_callable=StringIO):
+                checker = self.gc.async_is_dirty_git_tree("foo")
+                self.assertTrue(checker())
+        finally:
+            os.chdir(old_cwd)
+
+    def testAsyncIsGitTreeDirty_ExceptionPropagated(self):
+        with mock.patch.object(
+            self.gc,
+            "get_dirty_files",
+            side_effect=RuntimeError("simulated error"),
+        ):
+            checker = self.gc.async_is_dirty_git_tree("foo")
+            with self.assertRaises(RuntimeError) as ctx:
+                checker()
+            self.assertEqual("simulated error", str(ctx.exception))
+
+    def testIsGitTreeDirty_UnbornBranch(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo_path = os.path.realpath(td)
+            subprocess2.check_call(["git", "init", "-q"], cwd=repo_path)
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(repo_path)
+                with mock.patch("sys.stderr", new_callable=StringIO):
+                    # Empty repo on unborn branch is clean.
+                    self.assertFalse(self.gc.is_dirty_git_tree("foo"))
+
+                    # Adding a staged file marks unborn branch as dirty.
+                    with open(os.path.join(repo_path, "new.txt"), "w") as f:
+                        f.write("data")
+                    subprocess2.check_call(
+                        ["git", "add", "new.txt"], cwd=repo_path
+                    )
+                    self.assertTrue(self.gc.is_dirty_git_tree("foo"))
+            finally:
+                os.chdir(old_cwd)
+
     def testSquashBranch(self):
         self.repo.git("checkout", "branch_K")
 
         self.assertEqual(
-            True, self.repo.run(self.gc.squash_current_branch, "✔ cool message")
+            True,
+            self.repo.run(self.gc.squash_current_branch, "✔ cool message"),
         )
 
         lines = ["✔ cool message", ""]
-        for l in "HIJK":
+        for l in "HIJK":  # noqa: E741
             lines.extend((self.repo[l], l, ""))
         lines.pop()
         msg = "\n".join(lines)
@@ -943,6 +1041,76 @@ class GitMutableStructuredTest(
         self.assertEqual(
             stdout, "Nothing to commit; squashed branch is empty\n"
         )
+
+    def testGetGpgSignArgs(self):
+        with mock.patch("git_common.get_config") as mock_get_config:
+            mock_get_config.side_effect = lambda opt, *args: {
+                "commit.gpgsign": "true",
+                "user.signingkey": "1234ABCD",
+            }.get(opt)
+            self.assertEqual(self.gc.get_gpg_sign_args(), ["-S1234ABCD"])
+
+            for val in ("true", "yes", "1", "on"):
+                mock_get_config.side_effect = lambda opt, *args, v=val: {
+                    "commit.gpgsign": v,
+                }.get(opt)
+                self.assertEqual(self.gc.get_gpg_sign_args(), ["-S"])
+
+            for val in ("false", "0", "no", "off", None):
+                mock_get_config.side_effect = lambda opt, *args, v=val: {
+                    "commit.gpgsign": v,
+                }.get(opt)
+                self.assertEqual(self.gc.get_gpg_sign_args(), [])
+
+    def testCreateSquashCommitGpgSign(self):
+        self.repo.git("checkout", "branch_K")
+        recorded_calls = []
+        real_run = self.gc.run
+
+        def intercept_run(*args, **kwargs):
+            if args and args[0] == "commit-tree":
+                recorded_calls.append(args)
+                return "0" * 40
+            return real_run(*args, **kwargs)
+
+        with mock.patch.object(
+            self.gc, "get_gpg_sign_args", return_value=["-SKEY123"]
+        ):
+            with mock.patch.object(self.gc, "run", side_effect=intercept_run):
+                self.repo.run(self.gc.squash_current_branch)
+
+        self.assertTrue(any("-SKEY123" in cmd for cmd in recorded_calls))
+
+    def testUpdateRefsAtomic(self):
+        recorded_calls = []
+        real_run = self.gc.run
+
+        def intercept_run(*args, **kwargs):
+            if args and args[0] == "update-ref":
+                recorded_calls.append((args, kwargs))
+                return ""
+            return real_run(*args, **kwargs)
+
+        with mock.patch.object(self.gc, "run", side_effect=intercept_run):
+            self.gc.update_refs_atomic(
+                [("branch_K", "1" * 40, "2" * 40)],
+                reflog_message="custom-reflog-action",
+            )
+
+        self.assertEqual(len(recorded_calls), 1)
+        cmd, kwargs = recorded_calls[0]
+        self.assertIn("-m", cmd)
+        self.assertIn("custom-reflog-action", cmd)
+        self.assertIn("-z", cmd)
+        self.assertIn("--stdin", cmd)
+        self.assertIn(
+            b"update refs/heads/branch_K\0", kwargs.get("indata", b"")
+        )
+
+        with self.assertRaises(AssertionError):
+            self.gc.update_refs_atomic(
+                [("branch_K", "1" * 40, "2" * 40)], reflog_message=""
+            )
 
     def testRebase(self):
         self.assertSchema("""
@@ -1000,9 +1168,8 @@ class GitMutableStructuredTest(
 
     def testStatus(self):
         def inner():
-            dictified_status = lambda: {
-                k: dict(v._asdict())  # pylint: disable=protected-access
-                for k, v in self.repo.run(self.gc.status)
+            dictified_status = lambda: {  # noqa: E731
+                k: dict(v._asdict()) for k, v in self.repo.run(self.gc.status)
             }
             self.repo.git("mv", "file", "cat")
             with open("COOL", "w") as f:
@@ -1523,6 +1690,95 @@ class ExtractGitPathFromGitBatTest(GitCommonTestBase):
             "Relative\\Path\\To\\Git\\cmd\\git.exe",
         )
         self.assertEqual(actual, expected)
+
+
+class GitRepoFastImportTest(unittest.TestCase):
+    def testComplexSchema(self):
+        schema = git_test_utils.GitRepoSchema(
+            """
+            A B C D
+              B E
+            X Y
+            """,
+            content_fn=lambda c: {
+                "file1": {"data": f"content_{c}".encode("utf-8")},
+                "exec.sh": (
+                    {"data": b"#!/bin/sh\n", "mode": 0o755}
+                    if c == "A"
+                    else {"data": None}
+                ),
+            },
+        )
+        repo = schema.reify()
+        self.addCleanup(repo.nuke)
+
+        # Verify branches and roots
+        branches = set(
+            repo.git(
+                "for-each-ref", "--format=%(refname:short)", "refs/heads"
+            ).stdout.splitlines()
+        )
+        self.assertEqual(
+            branches,
+            {
+                "branch_D",
+                "branch_E",
+                "branch_Y",
+                "main",
+                "root_A",
+                "root_X",
+            },
+        )
+
+        # Verify tags
+        tags = set(repo.git("tag").stdout.split())
+        self.assertEqual(
+            tags,
+            {
+                "tag_A",
+                "tag_B",
+                "tag_C",
+                "tag_D",
+                "tag_E",
+                "tag_X",
+                "tag_Y",
+            },
+        )
+
+        # Verify file deletion and mode
+        self.assertEqual(
+            repo.git("ls-tree", "tag_A", "exec.sh").stdout.split()[0], "100755"
+        )
+        self.assertEqual(
+            repo.git("ls-tree", "tag_B", "exec.sh").stdout.strip(), ""
+        )
+
+    def testMergeSchema(self):
+        schema = git_test_utils.GitRepoSchema(
+            """
+            A B D
+              C D
+            """,
+            content_fn=lambda c: {
+                f"file_{c}": {"data": f"content_{c}".encode("utf-8")},
+            },
+        )
+        repo = schema.reify()
+        self.addCleanup(repo.nuke)
+
+        # Verify tag_D contains files from primary parent (B) and D's explicit data
+        files = set(
+            repo.git("ls-tree", "--name-only", "tag_D").stdout.splitlines()
+        )
+        self.assertEqual(files, {"file_A", "file_B", "file_D"})
+
+        # Verify parents of D
+        parents = (
+            repo.git("log", "-1", "--format=%P", "tag_D").stdout.strip().split()
+        )
+        self.assertEqual(len(parents), 2)
+        self.assertEqual(parents[0], repo["B"])
+        self.assertEqual(parents[1], repo["C"])
 
 
 if __name__ == "__main__":

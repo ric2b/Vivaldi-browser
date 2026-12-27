@@ -15,9 +15,14 @@
   -webkit-app-region: drag;
   /* Embedders should define --cr-searchbox-min-width. */
   --cr-searchbox-width: var(--cr-searchbox-min-width);
-  --cr-searchbox-border-radius: calc(0.5 * var(--cr-searchbox-height));
+  --cr-searchbox-border-radius: 16px;
+  --cr-searchbox-icon-size-in-searchbox: 18px;
+  --cr-searchbox-icon-container-size: 32px;
+  --cr-searchbox-icon-left-position: 16px;
+  --cr-searchbox-icon-right-position: 0px;
   --cr-searchbox-icon-width: 26px;
-  --cr-searchbox-inner-icon-margin: 8px;
+  --cr-searchbox-match-padding-inline-start: 16px;
+  --cr-searchbox-match-text-padding-inline-start: 8px;
   --cr-searchbox-voice-icon-offset: 16px;
   --cr-searchbox-voice-search-button-width: 0px;
   --cr-compose-button-width: 104px;
@@ -29,11 +34,13 @@
   --color-searchbox-selection-background: rgba(26, 115, 232, 0.2);
   --color-searchbox-selection-foreground: #1f1f1f;
   --cr-composebox-background-color: var(--color-searchbox-background);
-  border: var(--cr-searchbox-border, none);
+  border: var(--cr-searchbox-border, 2px solid transparent);
+  box-sizing: border-box;
 
   border-radius: var(--cr-searchbox-border-radius);
   font-size: var(--cr-searchbox-font-size, 16px);
-  height: var(--cr-searchbox-height);
+  height: auto;
+  min-height: var(--cr-searchbox-height);
   width: var(--cr-searchbox-width);
   z-index: 99;
 }
@@ -90,13 +97,17 @@
 }
 
 #inputWrapper {
-  background-color: var(--color-searchbox-background);
+  background: linear-gradient(
+          var(--omnibox-inactive-hover-overlay, transparent),
+          var(--omnibox-inactive-hover-overlay, transparent)),
+      var(--color-searchbox-background);
   border-radius: var(--cr-searchbox-border-radius);
   box-shadow: 0 4px 20px 2px rgba(0, 0, 0, 0.25);
   display: flex;
   flex-direction: column;
   height: auto;
   min-height: var(--cr-searchbox-height);
+  padding-top: 6px;
   position: relative;
   width: 100%;
 }
@@ -111,9 +122,7 @@
 }
 
 :host([is-fusebox-enabled]) .dropdownContainer {
-  border-radius: 0 0 var(--cr-searchbox-border-radius)
-      var(--cr-searchbox-border-radius);
-  overflow: hidden;
+  overflow: visible;
 }
 
 :host([is-fusebox-enabled]) .contextualEntrypointContainer {
@@ -127,32 +136,33 @@
 
 cr-searchbox-input::part(searchbox-input) {
   align-self: center;
+  padding-inline-end: 64px;
+  padding-inline-start: 7px;
   padding-top: 2px;
 }
 
+#inputWrapper:has(#profileIcon[is-enterprise-profile]):not(:has(#composeButton))
+    cr-searchbox-input::part(searchbox-input),
+:host:has(#profileIcon[is-enterprise-profile]):not(:has(#composeButton))
+    cr-searchbox-input::part(searchbox-input) {
+  padding-inline-end: 88px;
+}
+
 :host([compose-button-enabled]) cr-searchbox-input::part(searchbox-input) {
-  padding-inline-end: 16px;
+  padding-inline-end: 8px;
 }
 
-:host([is-fusebox-enabled]) cr-searchbox-input::part(searchbox-input) {
-  padding-inline-start: 24px;
-  padding-inline-end: 64px;
-}
-
-:host cr-searchbox-input::part(searchbox-input) {
-  padding-inline-end: 110px;
-}
-
-:host([multi-line-enabled][is-fusebox-enabled])
+:host([multi-line-enabled])
     cr-searchbox-input::part(searchbox-input) {
   padding-bottom: 10px;
-  padding-top: 16px;
+  padding-top: 12px;
 }
 
-:host([searchbox-chrome-refresh-theming])
-    cr-searchbox-input::part(searchbox-input)::selection {
+cr-searchbox-input::part(searchbox-input)::selection {
   background-color: var(--color-searchbox-selection-background);
-  color: var(--color-searchbox-selection-foreground);
+  color: var(
+      --color-searchbox-selection-foreground,
+      var(--color-searchbox-foreground));
 }
 
 :host(:not([is-fusebox-enabled])) cr-searchbox-input::part(icon) {
@@ -164,45 +174,8 @@ cr-searchbox-input::part(searchbox-input) {
   width: var(--cr-searchbox-icon-width);
 }
 
-/* When voice/lens icons are monochrome, they are webkit mask images.
- * Webkit mask images hide borders so container rules are created to
- * show focus borders on these icons. */
-.searchbox-icon-button-container {
-  align-items: center;
-  border-radius: 50%;
-  display: flex;
-  flex-shrink: 0;
-  height: 36px;
-  justify-content: center;
-  position: relative;
-  width: 36px;
-  z-index: 100;
-}
-
 :host(:not([is-fusebox-enabled])) .searchbox-icon-button-container {
   align-self: center;
-}
-
-:host([use-webkit-search-icons_]) #voiceSearchButton {
-  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/mic.svg);
-}
-
-:host([use-webkit-search-icons_]) #lensSearchButton {
-  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/camera.svg);
-}
-
-:host([use-webkit-search-icons_]) #voiceSearchButton,
-:host([use-webkit-search-icons_]) #lensSearchButton {
-  -webkit-mask-position: center;
-  -webkit-mask-repeat: no-repeat;
-  -webkit-mask-size: 21px 21px;
-  background-color: var(--color-searchbox-lens-voice-icon-background);
-  background-image: none;
-}
-
-:host([use-webkit-search-icons_][compose-button-enabled]) #voiceSearchButton,
-:host([use-webkit-search-icons_][compose-button-enabled]) #lensSearchButton {
-  background-color: #1F1F1F;
 }
 
 :host([compose-button-enabled][searchbox-lens-search-enabled_]) {
@@ -223,10 +196,10 @@ cr-searchbox-input::part(searchbox-input):focus::placeholder {
 }
 
 :host([is-fusebox-enabled]) {
-  --cr-searchbox-border-radius: 30px;
+  --cr-searchbox-border-radius: 16px;
   --cr-searchbox-dropdown-padding-bottom: 10px;
   --cr-searchbox-dropdown-padding-top: 10px;
-  --cr-searchbox-height: 56px;
+  --cr-searchbox-height: 48px;
   /* Cannot touch this searchbox icon size var;
     it's used by the rainbow outline AI button class in
     searchbox_compose_button.css. Should be different
@@ -236,14 +209,15 @@ cr-searchbox-input::part(searchbox-input):focus::placeholder {
 --contextual-entrypoint-and-carousel-context-menu-container-padding-inline-start
   : 0px;
   --text-input-inline-start-spacing: 16px;
-  --cr-searchbox-match-padding-inline-start: 24px;
+  --cr-searchbox-match-padding-inline-start: 16px;
 
   /* Used in search-animated-glow-element. */
   --search-animated-glow-drag-drop-placeholder-top: 16px;
+  --omnibox-everywhere-top-actions-top: 16px;
 }
 
 :host-context([energy-effect-enabled_]):host([is-fusebox-enabled]) {
-  --cr-searchbox-border-radius: 28px;
+  --cr-searchbox-border-radius: 16px;
   --cr-searchbox-border: 1px solid var(--color-searchbox-border);
 }
 
@@ -254,46 +228,33 @@ cr-searchbox-dropdown::part(dropdown-content) {
   gap: unset;
   margin-bottom: unset;
   overflow: unset;
+  padding-bottom: 0;
   padding-top: unset;
 }
 
-:host([is-fusebox-enabled])
-    cr-composebox-contextual-entrypoint-and-menu::part(
-        context-menu-entrypoint-icon) {
-  --cr-icon-button-icon-size: 24px;
-  --cr-icon-button-margin-start: 2px;
-  --cr-icon-button-size: 36px;
-}
-
-:host([is-fusebox-enabled]:not(
-    [context-menu-glif-animation-state='ineligible']))
-    cr-composebox-contextual-entrypoint-and-menu::part(
-        context-menu-entrypoint-icon) {
-  /* Account for the margin of the glow container */
-  --cr-icon-button-margin-start: 0px;
+.contextualEntrypointContainer,
+.context-menu-container,
+cr-composebox-contextual-entrypoint-and-menu,
+#context {
+  position: relative;
+  z-index: var(--cr-composebox-context-menu-z-index, 1001);
 }
 
 :host([is-fusebox-enabled]) .context-menu-container {
-  padding-block: 10px;
+  padding-block: 0;
 }
 
-:host([is-fusebox-enabled]) cr-composebox-contextual-entrypoint-and-menu {
-  color: var(--color-searchbox-results-foreground);
-  padding-inline-end: 6px;
-  padding-inline-start: 8px;
-  position: relative;
-  z-index: 100;
-}
-
-:host-context(
-    [is-fusebox-enabled][context-menu-glif-animation-state='ineligible'])
-    cr-composebox-contextual-entrypoint-and-menu {
-  padding-inline-end: 14px;
+:host([is-fusebox-enabled]) .contextualEntrypointContainerCompact {
+  box-shadow: none;
+  width: auto;
 }
 
 #inputContainer {
-  background-color: var(--color-searchbox-background);
-  border-radius: 26px;
+  background: linear-gradient(
+          var(--omnibox-inactive-hover-overlay, transparent),
+          var(--omnibox-inactive-hover-overlay, transparent)),
+      var(--color-searchbox-background);
+  border-radius: 16px;
   box-shadow: var(--cr-searchbox-shadow);
   display: flex;
   flex-direction: column;
@@ -305,22 +266,19 @@ cr-searchbox-dropdown::part(dropdown-content) {
   box-shadow: none;
 }
 
-.searchbox-icon-button-container.lens {
-  margin-inline-end: 10px;
-}
-
-.searchbox-icon-button-container.voice {
-  margin-inline-end: 4px;
-}
-
 :host([is-fusebox-enabled]) .searchbox-icon-button-container.lens:hover,
-:host([is-fusebox-enabled]) .searchbox-icon-button-container.voice:hover {
+:host([is-fusebox-enabled]) .searchbox-icon-button-container.voice:hover,
+:host([is-fusebox-enabled]) .searchbox-icon-button-container.lens.menu-open,
+:host([is-fusebox-enabled])
+    .searchbox-icon-button-container.lens.help-bubble-open {
   background-color: var(--color-new-tab-page-realbox-next-icon-hover);
   border-radius: 50%;
 }
 
 :host([is-fusebox-enabled]) cr-searchbox-input {
-  --cr-searchbox-icon-left-position: 20px;
+  --cr-searchbox-icon-container-size: 32px;
+  --cr-searchbox-icon-left-position: 16px;
+  --cr-searchbox-icon-right-position: 0px;
 }
 
 :host([is-fusebox-enabled]) cr-searchbox-input::part(icon) {
@@ -329,18 +287,6 @@ cr-searchbox-dropdown::part(dropdown-content) {
 
 :host([is-fusebox-enabled]) .searchbox-icon-button-container {
   top: 10px;
-}
-
-:host([is-fusebox-enabled][compose-button-enabled]
-    [searchbox-lens-search-enabled_]) .searchbox-icon-button-container.lens {
-  inset-inline-end: calc(
-      var(--cr-searchbox-icon-spacing) + var(--cr-compose-button-width));
-}
-
-:host([is-fusebox-enabled][compose-button-enabled]
-    [searchbox-lens-search-enabled_]) .searchbox-icon-button-container.voice {
-  inset-inline-end: calc(var(--cr-searchbox-voice-lens-size)
-      + var(--cr-searchbox-icon-spacing) + var(--cr-compose-button-width));
 }
 
 :host([is-fusebox-enabled][is-dragging-file]) {
@@ -357,22 +303,34 @@ cr-searchbox-dropdown::part(dropdown-content) {
   opacity: 0;
 }
 
-:host([is-fusebox-enabled][dropdown-is-visible]) .dropdownContainer {
-  padding-bottom: 10px;
-}
-
-:host([is-fusebox-enabled]) .contextualEntrypointContainerCompact {
-  box-shadow: none;
-  width: auto;
-}
-
 :host([is-fusebox-enabled]) #composeButton {
+  --cr-button-height: 28px;
+  margin-inline-end: 36px;
+}
+
+:host([is-fusebox-enabled]) #composeButton::part(glow-container) {
+  height: 28px;
   top: 10px;
-  margin-inline-end: 58px;
+}
+
+:host([is-fusebox-enabled]) #composeButton::part(compose-button) {
+  font-size: 12px;
+}
+
+:host([is-fusebox-enabled]) #composeButton::part(compose-icon) {
+  height: 16px;
+  padding-top: 0;
+  width: 16px;
+}
+
+:host([is-fusebox-enabled]):has(#profileIcon[is-enterprise-profile])
+    #composeButton {
+  margin-inline-end: 64px;
 }
 
 #bottomControls {
-  padding-block: 8px;
+  padding-block-start: 4px;
+  padding-block-end: 12px;
 }
 
 #bottomControls #context {
@@ -393,7 +351,6 @@ cr-searchbox-dropdown::part(dropdown-content) {
 cr-searchbox-input::part(searchbox-input),
 cr-searchbox-dropdown::part(dropdown-content),
 cr-searchbox-compose-button::part(compose-button),
-#composeButton,
 #context,
 #contextEntrypoint,
 cr-composebox-contextual-entrypoint-and-menu,
@@ -401,6 +358,19 @@ cr-composebox-contextual-entrypoint-button,
 .searchbox-icon-button,
 #voiceSearchButton,
 #lensSearchButton,
-#profileIcon {
+#profileIcon,
+#screenshotMenu {
   -webkit-app-region: no-drag;
 }
+
+cr-searchbox-input::part(icon),
+#composeButton {
+  -webkit-app-region: drag;
+  -webkit-user-drag: none;
+}
+
+:host([multi-line-enabled]) cr-searchbox-input::part(icon) {
+  align-self: flex-start;
+  height: var(--cr-searchbox-height, 48px);
+}
+

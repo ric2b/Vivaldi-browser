@@ -18,10 +18,8 @@
 #include "update/vivaldi_update_model_observer.h"
 #include "vivaldi/extensions/schema/autoupdate.h"
 
-#if !BUILDFLAG(IS_ANDROID)
 #include "base/scoped_observation.h"
 #include "components/component_updater/component_updater_service.h"
-#endif
 
 // Forward for friendship.
 namespace drm_helper {
@@ -100,9 +98,7 @@ class AutoUpdateAPI : public BrowserContextKeyedAPI,
   // EventRouter::Observer implementation.
   void OnListenerAdded(const EventListenerInfo& details) override;
 
-#if !BUILDFLAG(IS_ANDROID)
   bool WasWidevineAvailable() { return widevine_was_available_; }
-#endif
 
  private:
   friend class BrowserContextKeyedAPIFactory<AutoUpdateAPI>;
@@ -116,7 +112,6 @@ class AutoUpdateAPI : public BrowserContextKeyedAPI,
   static const char* service_name() { return "AutoUpdateAPI"; }
   const raw_ptr<content::BrowserContext> browser_context_;
 
-#if !BUILDFLAG(IS_ANDROID)
   void InitWidevineMonitoring();
   void HandleWidevineRequested();
   void HandleWidevineUpdated();
@@ -136,7 +131,6 @@ class AutoUpdateAPI : public BrowserContextKeyedAPI,
   base::ScopedObservation<component_updater::ComponentUpdateService,
                           component_updater::ComponentUpdateService::Observer>
       observer_{this};
-#endif
 
 #if BUILDFLAG(IS_LINUX)
   void InitUpgradeDetection();

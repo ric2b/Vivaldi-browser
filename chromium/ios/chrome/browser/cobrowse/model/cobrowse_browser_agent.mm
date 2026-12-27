@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/cobrowse/model/cobrowse_browser_agent.h"
 
 #import "base/functional/bind.h"
+#import "base/memory/raw_ptr.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/values.h"
 #import "components/omnibox/browser/aim_eligibility_service.h"
@@ -22,7 +23,45 @@
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
+#import "ios/chrome/browser/start_surface/ui_bundled/start_surface_util.h"
+#import "ios/web/public/navigation/navigation_item.h"
+#import "ios/web/public/navigation/navigation_manager.h"
 #import "ios/web/public/web_state.h"
+#import "net/base/url_util.h"
+
+// Observes SceneState transitions to terminate cobrowse when returning to the
+// foreground after the Start Surface inactivity timeout.
+@interface CobrowseSceneStateObserver : NSObject <SceneStateObserver>
+- (instancetype)initWithBrowserAgent:(CobrowseBrowserAgent*)browserAgent;
+@end
+
+@implementation CobrowseSceneStateObserver {
+  raw_ptr<CobrowseBrowserAgent> _browserAgent;
+}
+
+- (instancetype)initWithBrowserAgent:(CobrowseBrowserAgent*)browserAgent {
+  self = [super init];
+  if (self) {
+    _browserAgent = browserAgent;
+  }
+  return self;
+}
+
+#pragma mark - SceneStateObserver
+
+- (void)sceneState:(SceneState*)sceneState
+    transitionedToActivationLevel:(SceneActivationLevel)level {
+  if (level >= SceneActivationLevelForegroundActive) {
+    // If the scene returns to foreground after the Start Surface timeout has
+    // elapsed, terminate the active cobrowse session so it is not restored with
+    // stale context.
+    if (ShouldShowStartSurfaceForSceneState(sceneState)) {
+      _browserAgent->TerminateSession();
+    }
+  }
+}
+
+@end
 
 CobrowseBrowserAgent::CobrowseBrowserAgent(Browser* browser)
     : BrowserUserData<CobrowseBrowserAgent>(browser) {
@@ -40,27 +79,129 @@ CobrowseBrowserAgent::CobrowseBrowserAgent(Browser* browser)
   }
 
   SceneState* scene_state = browser_->GetSceneState();
-  if (scene_state && !scene_state.sceneSessionID.empty()) {
-    const auto& map = browser_->GetProfile()->GetPrefs()->GetDict(
-        prefs::kCobrowseSessionActiveMap);
-    is_session_active_ =
-        map.FindBool(scene_state.sceneSessionID).value_or(false);
-    if (is_session_active_ && !IsAimCobrowseEligible(browser_->GetProfile())) {
-      SetSessionActive(false);
-    }
+  if (scene_state) {
+    scene_state_observer_ =
+        [[CobrowseSceneStateObserver alloc] initWithBrowserAgent:this];
+    [scene_state addObserver:scene_state_observer_];
   }
+
+  if (!scene_state || scene_state.sceneSessionID.empty()) {
+    return;
+  }
+
+  // Check if the Start Surface should be shown on cold start. If the inactivity
+  // timeout threshold has elapsed since last backgrounding, discard any saved
+  // session pref to avoid restoring a stale cobrowse session.
+  if (ShouldShowStartSurfaceForSceneState(scene_state)) {
+    TerminateSession();
+    return;
+  }
+
+  const auto& map = browser_->GetProfile()->GetPrefs()->GetDict(
+      prefs::kCobrowseSessionActiveMap);
+  const std::string* server_id = map.FindString(scene_state.sceneSessionID);
+
+  if (!server_id || server_id->empty()) {
+    is_session_active_ = false;
+    return;
+  }
+
+  is_session_active_ = true;
+
+  if (!IsAimCobrowseEligible(browser_->GetProfile())) {
+    SetSessionActive(false);
+    return;
+  }
+
+  CobrowseContext* default_context = [CobrowseContext defaultContext];
+  GURL url = net::AppendOrReplaceQueryParameter(default_context.url, "mtid",
+                                                *server_id);
+  context_ = [[CobrowseContext alloc] initWithURL:url];
 }
 
 CobrowseBrowserAgent::~CobrowseBrowserAgent() {
   StopObserving();
+  SceneState* scene_state = browser_->GetSceneState();
+  if (scene_state && scene_state_observer_) {
+    [scene_state removeObserver:scene_state_observer_];
+    scene_state_observer_ = nil;
+  }
 }
 
 CobrowseContext* CobrowseBrowserAgent::GetCobrowseContext() {
   return context_;
 }
 
+bool CobrowseBrowserAgent::ShouldAcceptContextUpdate(
+    CobrowseContext* context) const {
+  // Nil/invalid contexts are always accepted (wipes the session).
+  if (!context || !context.url.is_valid()) {
+    return true;
+  }
+
+  // Reject contexts that are not AIM URLs.
+  if (!IsAimURL(context.url) && !IsAimZeroStateURL(context.url)) {
+    return false;
+  }
+
+  // Allow contexts that have an explicit text query, or lack a query entirely.
+  // Only reject if the query is explicitly empty (e.g. `q=&`).
+  if (!context.searchQuery || context.searchQuery.length > 0) {
+    return true;
+  }
+
+  // Allow contexts that have attached items in memory.
+  if (context.attachedItems.count > 0) {
+    return true;
+  }
+
+  // Reject buggy fallback navigations (e.g., tapping a chip incorrectly resets
+  // the URL to an empty query). This bug is identified if the new context has
+  // an empty query and no attachments, but the current context had a valid
+  // query.
+  if ((!context.searchQuery || context.searchQuery.length == 0) &&
+      context.attachedItems.count == 0 && context_ &&
+      context_.searchQuery.length > 0) {
+    return false;
+  }
+
+  // Allow contexts that contain valid server session tokens.
+  if (context.hasServerSessionTokens) {
+    return true;
+  }
+
+  // Reject all other empty queries without attachments or tokens.
+  return false;
+}
+
 void CobrowseBrowserAgent::SetCobrowseContext(CobrowseContext* context) {
+  if (!ShouldAcceptContextUpdate(context)) {
+    return;
+  }
+
+  if (context_ == context || [context_ isEqual:context]) {
+    return;
+  }
+
   context_ = context;
+
+  if (!is_session_active_) {
+    return;
+  }
+
+  SceneState* scene_state = browser_->GetSceneState();
+  if (!scene_state || scene_state.sceneSessionID.empty()) {
+    return;
+  }
+
+  ScopedDictPrefUpdate update(browser_->GetProfile()->GetPrefs(),
+                              prefs::kCobrowseSessionActiveMap);
+  std::string server_id = "";
+  if (context_ && context_.serverID) {
+    server_id = base::SysNSStringToUTF8(context_.serverID);
+  }
+  update->Set(scene_state.sceneSessionID, server_id);
+  browser_->GetProfile()->GetPrefs()->CommitPendingWrite();
 }
 
 void CobrowseBrowserAgent::SetUIStateProvider(UIStateProvider* provider) {
@@ -77,13 +218,17 @@ bool CobrowseBrowserAgent::CanShowAssistantForWebState(
   // A WebState is loaded when it becomes the active WebState while the Tab
   // Grid is visible, which triggers DidStartNavigation. To avoid UI conflicts
   // or crashes, do not show the assistant if the Tab Grid is currently
-  // displayed.
-  if (ui_state_provider_ && ui_state_provider_->IsTabGridVisible()) {
+  // displayed. Also check if the Start Surface is visible.
+  if (ShouldHideAssistantForWebState(web_state)) {
     return false;
   }
 
   if (IsSessionActive()) {
     return true;
+  }
+
+  if (!base::FeatureList::IsEnabled(kEnableCobrowseOnAimSrpTap)) {
+    return false;
   }
 
   WebStateList* web_state_list = browser_->GetWebStateList();
@@ -104,8 +249,34 @@ void CobrowseBrowserAgent::ConfigureAssistantContextForWebState(
   }
   web::WebState* opener = web_state_list->GetOpenerOfWebStateAt(index).opener;
   if (opener) {
-    SetCobrowseContext(
-        [[CobrowseContext alloc] initWithURL:opener->GetLastCommittedURL()]);
+    GURL opener_url = opener->GetLastCommittedURL();
+    if (IsAimURL(opener_url) || IsAimZeroStateURL(opener_url)) {
+      CobrowseContext* new_context =
+          [[CobrowseContext alloc] initWithURL:opener_url];
+
+      // If the opener's current URL is empty (e.g., q=& without attachments),
+      // it will be rejected. This happens due to a bug when opening a chip with
+      // multiple links: the URL is incorrectly reset to an empty one. In this
+      // case, it is filtered out and traverse the history to keep the parent's
+      // actual contextual URL.
+      if (!ShouldAcceptContextUpdate(new_context)) {
+        web::NavigationManager* nav_manager = opener->GetNavigationManager();
+        int last_index = nav_manager->GetLastCommittedItemIndex();
+        if (last_index > 0) {
+          web::NavigationItem* prev_item =
+              nav_manager->GetItemAtIndex(last_index - 1);
+          if (prev_item) {
+            CobrowseContext* prev_context =
+                [[CobrowseContext alloc] initWithURL:prev_item->GetURL()];
+            if (ShouldAcceptContextUpdate(prev_context)) {
+              new_context = prev_context;
+            }
+          }
+        }
+      }
+
+      SetCobrowseContext(new_context);
+    }
   }
 }
 
@@ -114,29 +285,74 @@ bool CobrowseBrowserAgent::IsSessionActive() {
 }
 
 void CobrowseBrowserAgent::SetSessionActive(bool active) {
+  if (is_session_active_ == active) {
+    return;
+  }
   is_session_active_ = active;
+
+  SceneState* scene_state = browser_->GetSceneState();
+  if (!scene_state || scene_state.sceneSessionID.empty()) {
+    return;
+  }
+
+  ScopedDictPrefUpdate update(browser_->GetProfile()->GetPrefs(),
+                              prefs::kCobrowseSessionActiveMap);
+  if (!active) {
+    update->Remove(scene_state.sceneSessionID);
+    browser_->GetProfile()->GetPrefs()->CommitPendingWrite();
+    return;
+  }
+
+  std::string server_id = "";
+  if (context_ && context_.serverID) {
+    server_id = base::SysNSStringToUTF8(context_.serverID);
+  }
+  update->Set(scene_state.sceneSessionID, server_id);
+  browser_->GetProfile()->GetPrefs()->CommitPendingWrite();
+}
+
+void CobrowseBrowserAgent::TerminateSession() {
+  if (is_session_active_) {
+    CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
+    if ([dispatcher dispatchingForProtocol:@protocol(SceneCommands)]) {
+      id<SceneCommands> scene_commands_handler =
+          HandlerForProtocol(dispatcher, SceneCommands);
+      [scene_commands_handler closeAssistant];
+    }
+  }
+
+  SetSessionActive(false);
+  context_ = nil;
+
   SceneState* scene_state = browser_->GetSceneState();
   if (scene_state && !scene_state.sceneSessionID.empty()) {
     ScopedDictPrefUpdate update(browser_->GetProfile()->GetPrefs(),
                                 prefs::kCobrowseSessionActiveMap);
-    update->Set(scene_state.sceneSessionID, active);
+    update->Remove(scene_state.sceneSessionID);
     browser_->GetProfile()->GetPrefs()->CommitPendingWrite();
   }
 }
 
 void CobrowseBrowserAgent::OnEligibilityChanged() {
   if (!IsAimCobrowseEligible(browser_->GetProfile())) {
-    if (is_session_active_) {
-      id<SceneCommands> scene_commands_handler =
-          HandlerForProtocol(browser_->GetCommandDispatcher(), SceneCommands);
-      [scene_commands_handler hideAssistant];
-      SetSessionActive(false);
-    }
+    TerminateSession();
   }
 }
 
-bool CobrowseBrowserAgent::IsTabGridVisible() {
-  return ui_state_provider_ && ui_state_provider_->IsTabGridVisible();
+bool CobrowseBrowserAgent::ShouldHideAssistantForWebState(
+    web::WebState* web_state) {
+  if (ui_state_provider_ &&
+      ui_state_provider_->IsAssistantHiddenByUIState(web_state)) {
+    return true;
+  }
+  return false;
+}
+
+bool CobrowseBrowserAgent::IsWebStateActive(web::WebState* web_state) {
+  if (!browser_ || !browser_->GetWebStateList()) {
+    return false;
+  }
+  return browser_->GetWebStateList()->GetActiveWebState() == web_state;
 }
 
 #pragma mark - TabsDependencyInstaller

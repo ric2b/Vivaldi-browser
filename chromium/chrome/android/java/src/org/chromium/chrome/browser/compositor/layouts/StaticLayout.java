@@ -48,7 +48,6 @@ import java.util.function.Supplier;
 
 // Vivaldi
 import org.vivaldi.browser.preferences.VivaldiPreferences;
-import org.chromium.build.BuildConfig;
 
 // TODO(meiliang): Rename to StaticLayoutMediator.
 /**
@@ -219,15 +218,7 @@ public class StaticLayout extends Layout {
                             boolean bottomControlsMinHeightChanged,
                             boolean requestNewFrame,
                             boolean isVisibilityForced) {
-                        if (requestNewFrame || isVisibilityForced
-                                // Vivaldi VAB-12649 Temporary fix
-                                || (BuildConfig.IS_VIVALDI
-                                        && DeviceFormFactor.isNonMultiDisplayContextOnTablet(
-                                                mContext)
-                                        && !VivaldiPreferences.getSharedPreferencesManager()
-                                                    .readBoolean(VivaldiPreferences
-                                                                         .ADDRESS_BAR_TO_BOTTOM,
-                                                            false))) { // Vivaldi VAB-12574
+                        if (requestNewFrame || isVisibilityForced) {
                             int contentOffset = mBrowserControlsStateProvider.getContentOffset();
                             mModel.set(LayoutTab.CONTENT_OFFSET_Y, contentOffset);
                         } else {

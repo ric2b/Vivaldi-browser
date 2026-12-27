@@ -11,43 +11,48 @@ option optimize_for = LITE_RUNTIME;
 
 package sync_pb;
 
+// keep-sorted start
+import "components/sync/protocol/account_setting_specifics.proto";
 import "components/sync/protocol/ai_thread_specifics.proto";
-import "components/sync/protocol/contextual_task_specifics.proto";
-import "components/sync/protocol/encryption.proto";
 import "components/sync/protocol/app_list_specifics.proto";
 import "components/sync/protocol/app_setting_specifics.proto";
 import "components/sync/protocol/app_specifics.proto";
 import "components/sync/protocol/arc_package_specifics.proto";
-import "components/sync/protocol/autofill_specifics.proto";
+import "components/sync/protocol/autofill_entity_suppression_specifics.proto";
 import "components/sync/protocol/autofill_offer_specifics.proto";
-import "components/sync/protocol/autofill_valuable_specifics.proto";
+import "components/sync/protocol/autofill_specifics.proto";
 import "components/sync/protocol/autofill_valuable_metadata_specifics.proto";
-import "components/sync/protocol/account_setting_specifics.proto";
+import "components/sync/protocol/autofill_valuable_specifics.proto";
 import "components/sync/protocol/autofill_wallet_credential_specifics.proto";
 import "components/sync/protocol/autofill_wallet_usage_specifics.proto";
 import "components/sync/protocol/bookmark_specifics.proto";
 import "components/sync/protocol/collaboration_group_specifics.proto";
-import "components/sync/protocol/product_comparison_specifics.proto";
 import "components/sync/protocol/contact_info_specifics.proto";
+import "components/sync/protocol/contextual_task_specifics.proto";
 import "components/sync/protocol/cookie_specifics.proto";
 import "components/sync/protocol/device_info_specifics.proto";
 import "components/sync/protocol/dictionary_specifics.proto";
+import "components/sync/protocol/encrypted_tab_context_container_specifics.proto";
+import "components/sync/protocol/encrypted_tab_context_item_specifics.proto";
+import "components/sync/protocol/encryption.proto";
 import "components/sync/protocol/extension_setting_specifics.proto";
 import "components/sync/protocol/extension_specifics.proto";
+import "components/sync/protocol/gemini_thread_specifics.proto";
 import "components/sync/protocol/history_delete_directive_specifics.proto";
 import "components/sync/protocol/history_specifics.proto";
+import "components/sync/protocol/journey_specifics.proto";
 import "components/sync/protocol/managed_user_setting_specifics.proto";
 import "components/sync/protocol/nigori_specifics.proto";
+import "components/sync/protocol/notebook_specifics.proto";
 import "components/sync/protocol/os_preference_specifics.proto";
 import "components/sync/protocol/os_priority_preference_specifics.proto";
 import "components/sync/protocol/password_sharing_invitation_specifics.proto";
 import "components/sync/protocol/password_specifics.proto";
-import "components/sync/protocol/plus_address_setting_specifics.proto";
-import "components/sync/protocol/plus_address_specifics.proto";
 import "components/sync/protocol/preference_specifics.proto";
 import "components/sync/protocol/printer_specifics.proto";
 import "components/sync/protocol/printers_authorization_server_specifics.proto";
 import "components/sync/protocol/priority_preference_specifics.proto";
+import "components/sync/protocol/product_comparison_specifics.proto";
 import "components/sync/protocol/reading_list_specifics.proto";
 import "components/sync/protocol/saved_tab_group_specifics.proto";
 import "components/sync/protocol/search_engine_specifics.proto";
@@ -55,25 +60,21 @@ import "components/sync/protocol/security_event_specifics.proto";
 import "components/sync/protocol/send_tab_to_self_specifics.proto";
 import "components/sync/protocol/session_specifics.proto";
 import "components/sync/protocol/shared_comment_specifics.proto";
+import "components/sync/protocol/shared_tab_group_account_data_specifics.proto";
 import "components/sync/protocol/shared_tab_group_data_specifics.proto";
 import "components/sync/protocol/sharing_message_specifics.proto";
+import "components/sync/protocol/skill_specifics.proto";
+import "components/sync/protocol/theme_android_specifics.proto";
+import "components/sync/protocol/theme_ios_specifics.proto";
 import "components/sync/protocol/theme_specifics.proto";
 import "components/sync/protocol/typed_url_specifics.proto";
 import "components/sync/protocol/user_consent_specifics.proto";
 import "components/sync/protocol/user_event_specifics.proto";
-import "components/sync/protocol/web_apk_specifics.proto";
 import "components/sync/protocol/web_app_specifics.proto";
 import "components/sync/protocol/webauthn_credential_specifics.proto";
 import "components/sync/protocol/wifi_configuration_specifics.proto";
 import "components/sync/protocol/workspace_desk_specifics.proto";
-import "components/sync/protocol/shared_tab_group_account_data_specifics.proto";
-import "components/sync/protocol/skill_specifics.proto";
-import "components/sync/protocol/gemini_thread_specifics.proto";
-import "components/sync/protocol/theme_android_specifics.proto";
-import "components/sync/protocol/theme_ios_specifics.proto";
-import "components/sync/protocol/encrypted_tab_context_item_specifics.proto";
-import "components/sync/protocol/encrypted_tab_context_container_specifics.proto";
-import "components/sync/protocol/notebook_specifics.proto";
+// keep-sorted end
 
 import "components/sync/protocol/notes_specifics.proto";
 
@@ -145,13 +146,11 @@ message EntitySpecifics {
     UserConsentSpecifics user_consent = 556014;
     SendTabToSelfSpecifics send_tab_to_self = 601980;
     SecurityEventSpecifics security_event = 600372;
-    WebApkSpecifics web_apk = 1117170;
     WebAppSpecifics web_app = 673225;
     WifiConfigurationSpecifics wifi_configuration = 662827;
     OsPreferenceSpecifics os_preference = 702141;
     OsPriorityPreferenceSpecifics os_priority_preference = 703915;
     SharingMessageSpecifics sharing_message = 728866;
-    AutofillOfferSpecifics autofill_offer = 774329;
     WorkspaceDeskSpecifics workspace_desk = 874841;
     WebauthnCredentialSpecifics webauthn_credential = 895275;
     HistorySpecifics history = 963985;
@@ -167,9 +166,7 @@ message EntitySpecifics {
     SharedTabGroupDataSpecifics shared_tab_group_data = 1239418;
     CollaborationGroupSpecifics collaboration_group = 1259076;
     ProductComparisonSpecifics product_comparison = 1329438;
-    PlusAddressSpecifics plus_address = 1267844;
     CookieSpecifics cookie = 1281100;
-    PlusAddressSettingSpecifics plus_address_setting = 1303742;
     AutofillValuableSpecifics autofill_valuable = 1419865;
     SharedTabGroupAccountDataSpecifics shared_tab_group_account_data = 1429255;
     SharedCommentSpecifics shared_comment = 1484017;
@@ -183,6 +180,8 @@ message EntitySpecifics {
         1656053;
     EncryptedTabContextItemSpecifics encrypted_tab_context_item = 1661069;
     NotebookSpecifics notebook = 1670544;
+    JourneySpecifics journey = 1670131;
+    AutofillEntitySuppressionSpecifics autofill_entity_suppression = 1688594;
     // When adding a new type, follow the docs below and keep this comment as
     // the last entry.
     // https://www.chromium.org/developers/design-documents/sync/integration-checklist/
@@ -200,6 +199,8 @@ message EntitySpecifics {
     EmptySpecifics managed_user_shared_setting = 202026 [deprecated = true];
     EmptySpecifics managed_user_allowlist = 306060 [deprecated = true];
     EmptySpecifics accessibility_annotation = 1588764 [deprecated = true];
+    AutofillOfferSpecifics autofill_offer = 774329 [deprecated = true];
+    EmptySpecifics web_apk = 1117170 [deprecated = true];
     TypedUrlSpecifics typed_url = 40781 [deprecated = true];
   }
   reserved 161496;
@@ -218,6 +219,10 @@ message EntitySpecifics {
   reserved "segmentation";
   reserved 1073150;
   reserved "power_bookmark";
+  reserved 1267844;
+  reserved "plus_address";
+  reserved 1303742;
+  reserved "plus_address_setting";
 }
 
 message EmptySpecifics {}

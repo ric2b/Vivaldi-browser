@@ -38,6 +38,7 @@ generate_jni("cronet_jni_headers") {
     "java/src/org/chromium/net/impl/CronetBidirectionalStream.java",
     "java/src/org/chromium/net/impl/CronetLibraryLoader.java",
     "java/src/org/chromium/net/impl/CronetMetrics.java",
+    "java/src/org/chromium/net/impl/CronetPccAuditLogger.java",
     "java/src/org/chromium/net/impl/CronetUmaRecorder.java",
     "java/src/org/chromium/net/impl/CronetUploadDataStream.java",
     "java/src/org/chromium/net/impl/CronetUrlRequest.java",
@@ -46,16 +47,12 @@ generate_jni("cronet_jni_headers") {
   ]
 }
 
-generate_jni_registration("cronet_jni_registration") {
+generate_final_jni("cronet_final_jni") {
   java_targets = [ ":cronet_impl_native_java" ]
   manual_jni_registration = true
 
   # JNI generated is used for test and non-test apks.
   include_testonly = true
-
-  _subdir = rebase_path(target_gen_dir, root_gen_dir)
-  cpp_codegen_output =
-      "$jni_headers_dir/$_subdir/cronet_jni_registration_generated.h"
 }
 
 generate_build_config_srcjar("cronet_build_config_srcjar") {
@@ -67,9 +64,9 @@ android_library("cronet_build_config_java") {
 }
 
 # Use java_library instead of android_library to avoid stripping GEN_JNI.java
-java_library("cronet_jni_registration_java") {
+java_library("cronet_final_jni_java") {
   supports_android = true
-  srcjar_deps = [ ":cronet_jni_registration" ]
+  srcjar_deps = [ ":cronet_final_jni" ]
 }
 
 java_cpp_enum("effective_connection_type_java") {
@@ -186,8 +183,8 @@ source_set("cronet_static") {
   deps = [
     ":base_feature_overrides_proto",
     ":cronet_base_feature",
+    ":cronet_final_jni_source_set",
     ":cronet_jni_headers",
-    ":cronet_jni_registration",
     "//base",
     "//components/cronet:cronet_common",
     "//components/cronet:cronet_version_header",
@@ -316,6 +313,7 @@ android_library("cronet_shared_api_dependencies_java") {
   srcjar_deps = [ ":url_request_close_source_java" ]
   sources = [
     "java/src/org/chromium/net/httpflags/BaseFeature.java",
+    "java/src/org/chromium/net/httpflags/ExperimentalOptionsFlags.java",
     "java/src/org/chromium/net/httpflags/HttpFlagsLoader.java",
     "java/src/org/chromium/net/httpflags/ResolvedFlags.java",
     "java/src/org/chromium/net/impl/CronetLogger.java",
@@ -648,8 +646,8 @@ android_library("cronet_impl_native_java") {
     "java/src/org/chromium/net/impl/CronetUploadDataStream.java",
     "java/src/org/chromium/net/impl/CronetUrlRequest.java",
     "java/src/org/chromium/net/impl/CronetUrlRequestContext.java",
+    "java/src/org/chromium/net/impl/DebugFlags.java",
     "java/src/org/chromium/net/impl/NativeCronetEngineBuilderImpl.java",
-    "java/src/org/chromium/net/impl/NativeCronetEngineBuilderWithLibraryLoaderImpl.java",
     "java/src/org/chromium/net/impl/NativeCronetProvider.java",
     "java/src/org/chromium/net/impl/ProxyCallbackRequestImpl.java",
   ]
@@ -821,11 +819,35 @@ android_resource_sizes_test("resource_sizes_cronet_sample_apk") {
   data_deps = [ ":cronet_sample_apk" ]
 }
 
+template("proguard_flags_golden_test") {
+  action(target_name) {
+    forward_variables_from(invoker, TESTONLY_AND_VISIBILITY)
+    forward_variables_from(invoker, [ "deps" ])
+    script = "//components/cronet/tools/check_combined_proguard_file.py"
+    sources = [
+      invoker.generated_file,
+      invoker.golden_file,
+    ]
+    outputs = [ "$target_gen_dir/$target_name.stamp" ]
+    args = [
+      "--input_generated_file",
+      rebase_path(sources[0], root_build_dir),
+      "--input_golden_file",
+      rebase_path(sources[1], root_build_dir),
+      "--target_name",
+      "$target_name",
+      "--stamp",
+      rebase_path(outputs[0], root_build_dir),
+    ]
+  }
+}
+
 # This will combine all the proguard configs found through the
 # dependencies of those targets.
 template("collect_proguard_configs") {
   _build_config_target = "${target_name}__build_config"
   _build_config = "$target_gen_dir/${target_name}.build_config.json"
+  _target_name = target_name
 
   write_build_config(_build_config_target) {
     type = "dist_jar"
@@ -836,7 +858,7 @@ template("collect_proguard_configs") {
     forward_variables_from(invoker, [ "direct_deps_only" ])
   }
 
-  action(target_name) {
+  action(_target_name + "_generate") {
     script = "//components/cronet/tools/generate_proguard_file.py"
 
     outputs = [ invoker.output ]
@@ -859,10 +881,27 @@ template("collect_proguard_configs") {
     }
     args += [ rebase_path(_build_config, root_build_dir) ]
   }
+
+  if (defined(invoker.golden_file)) {
+    proguard_flags_golden_test(target_name + "_golden_test") {
+      deps = [ ":${_target_name}_generate" ]
+      generated_file = invoker.output
+      golden_file = invoker.golden_file
+    }
+  }
+
+  group(_target_name) {
+    public_deps = [ ":${_target_name}_generate" ]
+    if (defined(invoker.golden_file) && !use_jacoco_coverage) {
+      deps = [ ":${_target_name}_golden_test" ]
+    }
+  }
 }
 
 collect_proguard_configs("httpengine_combine_proguard_flags") {
   output = "$target_gen_dir/httpengine_combined_proguard.cfg"
+  golden_file =
+      "//components/cronet/android/httpengine_combined_proguard_golden.cfg"
   rename_rules = [
     "org.chromium=android.net.http.internal.org.chromium",
     "com.google.protobuf=android.net.http.internal.com.google.protobuf",
@@ -871,7 +910,7 @@ collect_proguard_configs("httpengine_combine_proguard_flags") {
   ]
   deps = [
     ":cronet_build_config_java",
-    ":cronet_jni_registration_java",
+    ":cronet_final_jni_java",
     ":repackage_api",
     ":repackage_native_impl",
   ]
@@ -910,6 +949,8 @@ _package_proguard_dir = "$target_gen_dir/package_proguard"
 
 collect_proguard_configs("package_shared_proguard_flags") {
   output = "$_package_proguard_dir/cronet_shared_proguard.cfg"
+  golden_file =
+      "//components/cronet/android/cronet_combined_shared_proguard_golden.cfg"
   deps = cronet_shared_api_dependencies_java_deps_to_package +
          cronet_shared_java_deps_to_package +
          [
@@ -926,6 +967,7 @@ collect_proguard_configs("package_shared_proguard_flags") {
 
 collect_proguard_configs("package_impl_common_proguard_flags") {
   output = "$_package_proguard_dir/cronet_impl_common_proguard.cfg"
+  golden_file = "//components/cronet/android/cronet_combined_impl_common_proguard_golden.cfg"
   deps =
       cronet_impl_common_java_deps_to_package + [ ":cronet_impl_common_java" ]
   direct_deps_only = true
@@ -934,9 +976,10 @@ collect_proguard_configs("package_impl_common_proguard_flags") {
 
 collect_proguard_configs("package_impl_native_proguard_flags") {
   output = "$_package_proguard_dir/cronet_impl_native_proguard.cfg"
+  golden_file = "//components/cronet/android/cronet_combined_impl_native_proguard_golden.cfg"
   deps = cronet_impl_native_java_deps_to_package + [
+           ":cronet_final_jni_java",
            ":cronet_impl_native_java",
-           ":cronet_jni_registration_java",
          ]
   direct_deps_only = true
   rename_rules = _cronet_proguard_rename_rules
@@ -944,6 +987,7 @@ collect_proguard_configs("package_impl_native_proguard_flags") {
 
 collect_proguard_configs("package_impl_platform_proguard_flags") {
   output = "$_package_proguard_dir/cronet_impl_platform_proguard.cfg"
+  golden_file = "//components/cronet/android/cronet_combined_impl_platform_proguard_golden.cfg"
   deps = [ ":cronet_impl_platform_java" ]
   direct_deps_only = true
   rename_rules = _cronet_proguard_rename_rules
@@ -951,6 +995,7 @@ collect_proguard_configs("package_impl_platform_proguard_flags") {
 
 collect_proguard_configs("package_impl_fake_proguard_flags") {
   output = "$_package_proguard_dir/cronet_impl_fake_proguard.cfg"
+  golden_file = "//components/cronet/android/cronet_combined_impl_fake_proguard_golden.cfg"
   deps = [ ":cronet_impl_fake_java" ]
   direct_deps_only = true
   rename_rules = _cronet_proguard_rename_rules
@@ -958,49 +1003,10 @@ collect_proguard_configs("package_impl_fake_proguard_flags") {
 
 collect_proguard_configs("package_httpengine_native_provider_proguard_flags") {
   output = "$_package_proguard_dir/httpengine_native_provider_proguard.cfg"
+  golden_file = "//components/cronet/android/cronet_combined_httpengine_native_provider_proguard_golden.cfg"
   deps = [ ":httpengine_native_provider_java" ]
   direct_deps_only = true
   rename_rules = _cronet_proguard_rename_rules
-}
-
-action("httpengine_combined_proguard_flags_golden_test") {
-  script = "//components/cronet/tools/check_combined_proguard_file.py"
-  deps = [ ":httpengine_combine_proguard_flags" ]
-  sources = [
-    "$target_gen_dir/httpengine_combined_proguard.cfg",
-    "//components/cronet/android/httpengine_combined_proguard_golden.cfg",
-  ]
-  outputs = [ "$target_gen_dir/$target_name.stamp" ]
-  args = [
-    "--input_generated_file",
-    rebase_path(sources[0], root_build_dir),
-    "--input_golden_file",
-    rebase_path(sources[1], root_build_dir),
-    "--target_name",
-    "$target_name",
-    "--stamp",
-    rebase_path(outputs[0], root_build_dir),
-  ]
-}
-
-action("cronet_combined_proguard_flags_golden_test") {
-  script = "//components/cronet/tools/check_combined_proguard_file.py"
-  deps = [ ":package_impl_native_proguard_flags" ]
-  sources = [
-    "$_package_proguard_dir/cronet_impl_native_proguard.cfg",
-    "//components/cronet/android/cronet_combined_impl_native_proguard_golden.cfg",
-  ]
-  outputs = [ "$target_gen_dir/$target_name.stamp" ]
-  args = [
-    "--input_generated_file",
-    rebase_path(sources[0], root_build_dir),
-    "--input_golden_file",
-    rebase_path(sources[1], root_build_dir),
-    "--target_name",
-    "$target_name",
-    "--stamp",
-    rebase_path(outputs[0], root_build_dir),
-  ]
 }
 
 _package_dir = "$root_out_dir/cronet"
@@ -1359,6 +1365,7 @@ template("repackage_jars") {
   if (defined(invoker.jar_excluded_patterns)) {
     _excludes += invoker.jar_excluded_patterns
   }
+
   dist_jar(target_name) {
     requires_android = true
     direct_deps_only = true
@@ -1431,7 +1438,7 @@ repackage_jars("repackage_httpengine_native_provider") {
 repackage_jars("repackage_native") {
   output = "$_package_dir/cronet_impl_native_java.jar"
   deps = [
-    ":cronet_jni_registration_java",
+    ":cronet_final_jni_java",
     ":repackage_native_java",
   ]
   jar_excluded_patterns = _jar_excluded_patterns
@@ -1511,6 +1518,7 @@ instrumentation_test_apk("cronet_sample_test_apk") {
 
 _cronet_shared_library_for_testing_name =
     "${_cronet_shared_lib_name}_for_testing"
+
 shared_library("cronet_tests") {
   output_name = _cronet_shared_library_for_testing_name
   testonly = true
@@ -1764,7 +1772,6 @@ android_library("cronet_javatests") {
     "test/javatests/src/org/chromium/net/CronetStressTest.java",
     "test/javatests/src/org/chromium/net/CronetTestRuleTest.java",
     "test/javatests/src/org/chromium/net/CronetUploadTest.java",
-    "test/javatests/src/org/chromium/net/CronetUrlRequestContextNoTestRuleTest.java",
     "test/javatests/src/org/chromium/net/CronetUrlRequestContextTest.java",
     "test/javatests/src/org/chromium/net/CronetUrlRequestH2Test.java",
     "test/javatests/src/org/chromium/net/CronetUrlRequestHTTPSTest.java",
@@ -1798,6 +1805,7 @@ android_library("cronet_javatests") {
     "test/javatests/src/org/chromium/net/apihelpers/ContentTypeParametersParserTest.java",
     "test/javatests/src/org/chromium/net/apihelpers/UploadDataProvidersTest.java",
     "test/javatests/src/org/chromium/net/httpflags/BaseFeatureTest.java",
+    "test/javatests/src/org/chromium/net/httpflags/ExperimentalOptionsFlagsTest.java",
     "test/javatests/src/org/chromium/net/httpflags/HttpFlagsLoaderTest.java",
     "test/javatests/src/org/chromium/net/httpflags/ResolvedFlagsTest.java",
     "test/javatests/src/org/chromium/net/impl/AdaptiveBidirectionalStreamTest.java",
@@ -1929,8 +1937,8 @@ cronet_instrumentation_test_apk("cronet_test_instrumentation_apk") {
     proguard_configs = [ "test/proguard.cfg" ]
   }
   srcjar_deps = [
-    ":cronet_jni_registration",
-    ":cronet_tests_jni_registration",
+    ":cronet_final_jni",
+    ":cronet_tests_final_jni",
   ]
 }
 
@@ -1969,7 +1977,7 @@ instrumentation_test_apk(
     ]
   }
 
-  srcjar_deps = [ ":cronet_jni_registration" ]
+  srcjar_deps = [ ":cronet_final_jni" ]
 }
 
 instrumentation_test_apk(
@@ -2002,8 +2010,8 @@ instrumentation_test_apk(
   }
 
   srcjar_deps = [
-    ":cronet_jni_registration",
-    ":cronet_tests_jni_registration",
+    ":cronet_final_jni",
+    ":cronet_tests_final_jni",
   ]
 }
 
@@ -2048,8 +2056,8 @@ cronet_instrumentation_test_apk("cronet_smoketests_apk") {
   proguard_enabled = true
   proguard_configs = [ "test/proguard.cfg" ]
   srcjar_deps = [
-    ":cronet_jni_registration",
-    ":cronet_tests_jni_registration",
+    ":cronet_final_jni",
+    ":cronet_tests_final_jni",
   ]
 }
 
@@ -2073,9 +2081,7 @@ cronet_test("cronet_unittests_android") {
 
   data = [ "//components/cronet/android/test/test_server/data/" ]
 
-  if (is_android) {
-    shard_timeout = 180
-  }
+  shard_timeout = 180
 }
 
 _test_deps = cronet_javatests_deps_to_package + [
@@ -2105,20 +2111,16 @@ android_java_prebuilt("repackage_test_jars_without_jni_java") {
 }
 
 # ...then, generate the final, merged GEN_JNI class...
-generate_jni_registration("cronet_tests_jni_registration") {
+generate_final_jni("cronet_tests_final_jni") {
   java_targets = _test_deps
-  manual_jni_registration = true
   testonly = true
   module_name = "cronet_tests"
-  _subdir = rebase_path(target_gen_dir, root_gen_dir)
-  cpp_codegen_output =
-      "$jni_headers_dir/$_subdir/cronet_tests_jni_registration_generated.h"
 }
 
 # Use java_library instead of android_library to avoid stripping GEN_JNI.java
-java_library("cronet_tests_jni_registration_java") {
+java_library("cronet_tests_final_jni_java") {
   supports_android = true
-  srcjar_deps = [ ":cronet_tests_jni_registration" ]
+  srcjar_deps = [ ":cronet_tests_final_jni" ]
   testonly = true
 }
 
@@ -2127,7 +2129,7 @@ repackage_jars("repackage_test_jars") {
   output = "$_test_package_dir/cronet_tests_java.jar"
   testonly = true
   deps = [
-    ":cronet_tests_jni_registration_java",
+    ":cronet_tests_final_jni_java",
     ":repackage_test_jars_without_jni_java",
   ]
 }
@@ -2180,7 +2182,7 @@ jar_src("jar_cronet_impl_native_java_source") {
 
   srcjar_deps = cronet_impl_native_java_srcjar_deps
   srcjar_deps += [
-    ":cronet_jni_registration",
+    ":cronet_final_jni",
     "//base:base_android_java_enums_srcjar",
     "//net/android:net_android_java_enums_srcjar",
     "//net/android:net_errors_java",
@@ -2535,12 +2537,6 @@ group("cronet_package_android") {
   ]
   if (!using_sanitizer && !use_jacoco_coverage) {
     deps += [ ":dependencies_checks" ]
-  }
-  if (!use_jacoco_coverage) {
-    deps += [
-      ":cronet_combined_proguard_flags_golden_test",
-      ":httpengine_combined_proguard_flags_golden_test",
-    ]
   }
 }
 

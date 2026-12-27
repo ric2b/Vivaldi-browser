@@ -35,6 +35,7 @@
 #import "ios/ui/translate/vivaldi_translate_constants.h"
 #import "ios/ui/translate/vivaldi_translate_coordinator.h"
 #import "ios/ui/vivaldi_overflow_menu/vivaldi_oveflow_menu_constants.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 #import "prefs/ios/vivaldi_ios_pref_names.h"
 
 using vivaldi::IsVivaldiRunning;
@@ -288,8 +289,8 @@ const NSUInteger kPartialTranslateCharactersLimit = 1000;
   } // End Vivaldi
 
   return [UIAction actionWithTitle:title
-                             image:CustomSymbolWithPointSize(
-                                       kTranslateSymbol, kSymbolActionPointSize)
+                             image:SymbolWithPointSize(SymbolTranslate,
+                                                       kSymbolActionPointSize)
                         identifier:partialTranslateId
                            handler:handler];
 }

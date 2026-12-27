@@ -6,6 +6,8 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <vector>
+
 #import "base/apple/foundation_util.h"
 #import "base/apple/scoped_objc_class_swizzler.h"
 #include "base/functional/bind.h"
@@ -19,6 +21,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/test_timeouts.h"
 #include "build/build_config.h"
 #import "components/remote_cocoa/app_shim/bridged_content_view.h"
@@ -38,12 +41,17 @@
 #include "ui/base/mojom/window_show_state.mojom.h"
 #import "ui/base/test/scoped_fake_full_keyboard_access.h"
 #import "ui/base/test/windowed_nsnotification_observer.h"
+#include "ui/base/ui_base_features.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/recyclable_compositor_mac.h"
 #import "ui/events/test/cocoa_test_event_utils.h"
 #include "ui/events/test/event_generator.h"
 #import "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/gfx/native_ui_types.h"
+#include "ui/native_theme/mock_os_settings_provider.h"
+#include "ui/native_theme/native_theme.h"
+#include "ui/native_theme/native_theme_observer.h"
+#include "ui/native_theme/os_settings_provider_mac.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/cocoa/native_widget_mac_event_monitor.h"
 #include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
@@ -56,6 +64,7 @@
 #include "ui/views/test/test_widget_observer.h"
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/test/widget_test.h"
+#include "ui/views/views_features.h"
 #include "ui/views/widget/native_widget_mac.h"
 #include "ui/views/widget/native_widget_private.h"
 #include "ui/views/widget/widget_observer.h"
@@ -148,9 +157,16 @@ class BridgedNativeWidgetTestApi {
     bridge_->CheckAndNotifyAllWorkspacesStateChanged();
   }
 
+  void OnSystemColorsChanged() { bridge_->OnSystemColorsChanged(); }
+
   remote_cocoa::NativeWidgetNSWindowBridge* bridge() { return &*bridge_; }
   void set_wants_to_be_visible(bool visible) {
     bridge_->wants_to_be_visible_ = visible;
+  }
+
+  void SetCaptureExclusionApplier(
+      base::RepeatingCallback<void(NSWindow*, bool)> applier) {
+    bridge_->capture_exclusion_applier_for_testing_ = std::move(applier);
   }
 
   static std::unique_ptr<remote_cocoa::NativeWidgetNSWindowBridge>
@@ -218,6 +234,14 @@ class NativeWidgetMacTest : public WidgetTest {
     return dialog.release();
   }
 
+  // Waits for the widget's minimized state to match `minimized`.
+  static void WaitForMinimized(Widget* widget, bool minimized = true) {
+    views::test::PropertyWaiter waiter(
+        base::BindRepeating(&Widget::IsMinimized, base::Unretained(widget)),
+        minimized, base::Seconds(5));
+    EXPECT_TRUE(waiter.Wait());
+  }
+
   // Make an NSWindow with a close button and a title bar to use as a parent.
   // This NSWindow is backed by a widget that is not exposed to the caller.
   // To destroy the Widget, the native NSWindow must be closed.
@@ -258,6 +282,164 @@ class NativeWidgetMacTest : public WidgetTest {
     return native_widget->focus_manager_;
   }
 };
+
+TEST_F(NativeWidgetMacTest, ScreenshotProtectionTracksWindowSize) {
+  struct CaptureExclusionCall {
+    NSRect frame;
+    bool allow;
+  };
+
+  NativeWidgetMacTestWindow* window;
+  Widget::InitParams params =
+      CreateParams(Widget::InitParams::TYPE_WINDOW_FRAMELESS);
+  params.bounds = gfx::Rect(100, 100, 200, 150);
+  Widget* widget = CreateWidgetWithTestWindow(std::move(params), &window);
+
+  std::vector<CaptureExclusionCall> calls;
+  BridgedNativeWidgetTestApi(widget).SetCaptureExclusionApplier(
+      base::BindRepeating(
+          [](std::vector<CaptureExclusionCall>* calls, NSWindow* window,
+             bool allow) { calls->push_back({window.frame, allow}); },
+          &calls));
+
+  const NSRect initial_frame = window.frame;
+  widget->SetAllowScreenshots(false);
+  ASSERT_EQ(1u, calls.size());
+  EXPECT_FALSE(calls.back().allow);
+  EXPECT_TRUE(NSEqualRects(initial_frame, calls.back().frame));
+
+  const NSRect expanded_frame = NSMakeRect(
+      initial_frame.origin.x, initial_frame.origin.y,
+      initial_frame.size.width + 100, initial_frame.size.height + 100);
+  [window setFrame:expanded_frame display:NO];
+  const NSRect resized_frame = window.frame;
+  EXPECT_GT(resized_frame.size.width, initial_frame.size.width);
+  EXPECT_GT(resized_frame.size.height, initial_frame.size.height);
+  ASSERT_EQ(2u, calls.size());
+  EXPECT_FALSE(calls.back().allow);
+  EXPECT_TRUE(NSEqualRects(resized_frame, calls.back().frame));
+
+  widget->SetAllowScreenshots(true);
+  ASSERT_EQ(3u, calls.size());
+  EXPECT_TRUE(calls.back().allow);
+
+  [window setFrame:initial_frame display:NO];
+  EXPECT_EQ(3u, calls.size());
+
+  widget->CloseNow();
+}
+
+TEST_F(NativeWidgetMacTest, ExcludeOwnedWindowsFromCapture) {
+  struct CaptureExclusionCall {
+    NSRect frame;
+    bool allow;
+  };
+
+  NativeWidgetMacTestWindow* parent_window = nil;
+  Widget::InitParams parent_params =
+      CreateParams(Widget::InitParams::TYPE_WINDOW);
+  parent_params.bounds = gfx::Rect(100, 100, 400, 300);
+  Widget* parent_widget =
+      CreateWidgetWithTestWindow(std::move(parent_params), &parent_window);
+
+  std::vector<CaptureExclusionCall> parent_calls;
+  BridgedNativeWidgetTestApi(parent_widget).SetCaptureExclusionApplier(
+      base::BindRepeating(
+          [](std::vector<CaptureExclusionCall>* calls, NSWindow* window,
+             bool allow) { calls->push_back({window.frame, allow}); },
+          &parent_calls));
+
+  // Exclude parent from capture.
+  parent_widget->SetAllowScreenshots(false);
+  EXPECT_FALSE(parent_widget->AreScreenshotsAllowed());
+  ASSERT_EQ(1u, parent_calls.size());
+  EXPECT_FALSE(parent_calls.back().allow);
+
+  // Create a child widget and install a capture exclusion test applier.
+  NativeWidgetMacTestWindow* child_window = nil;
+  Widget::InitParams child_params =
+      CreateParams(Widget::InitParams::TYPE_WINDOW_FRAMELESS);
+  child_params.bounds = gfx::Rect(150, 150, 200, 150);
+  Widget* child_widget =
+      CreateWidgetWithTestWindow(std::move(child_params), &child_window);
+
+  std::vector<CaptureExclusionCall> child_calls;
+  BridgedNativeWidgetTestApi(child_widget).SetCaptureExclusionApplier(
+      base::BindRepeating(
+          [](std::vector<CaptureExclusionCall>* calls, NSWindow* window,
+             bool allow) { calls->push_back({window.frame, allow}); },
+          &child_calls));
+
+  NativeWidgetMacNSWindowHost* child_host =
+      NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+          child_widget->GetNativeWindow());
+  NativeWidgetMacNSWindowHost* parent_host =
+      NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+          parent_widget->GetNativeWindow());
+  ASSERT_TRUE(child_host);
+  ASSERT_TRUE(parent_host);
+
+  // When attached to the excluded parent, the child window should inherit
+  // screenshot exclusion at the bridge level.
+  child_host->SetParent(parent_host);
+  EXPECT_EQ(parent_host, child_host->parent());
+  ASSERT_EQ(1u, child_calls.size());
+  EXPECT_FALSE(child_calls.back().allow);
+  EXPECT_TRUE(NSEqualRects(child_window.frame, child_calls.back().frame));
+
+  // Resizing the child while exclusion is active updates the exclusion shape to
+  // the new frame.
+  const NSRect child_initial_frame = child_window.frame;
+  const NSRect child_expanded_frame =
+      NSMakeRect(child_initial_frame.origin.x, child_initial_frame.origin.y,
+                 child_initial_frame.size.width + 50,
+                 child_initial_frame.size.height + 50);
+  [child_window setFrame:child_expanded_frame display:NO];
+  ASSERT_EQ(2u, child_calls.size());
+  EXPECT_FALSE(child_calls.back().allow);
+  EXPECT_TRUE(NSEqualRects(child_window.frame, child_calls.back().frame));
+
+  // Setting parent to true propagates to child.
+  parent_widget->SetAllowScreenshots(true);
+  EXPECT_TRUE(parent_widget->AreScreenshotsAllowed());
+  ASSERT_EQ(2u, parent_calls.size());
+  EXPECT_TRUE(parent_calls.back().allow);
+  ASSERT_EQ(3u, child_calls.size());
+  EXPECT_TRUE(child_calls.back().allow);
+
+  // Reparenting when both parent and child allow screenshots does not trigger
+  // capture exclusion updates.
+  child_host->SetParent(nullptr);
+  child_host->SetParent(parent_host);
+  EXPECT_EQ(3u, child_calls.size());
+
+  // Setting parent to false sets child to false as well.
+  parent_widget->SetAllowScreenshots(false);
+  EXPECT_FALSE(parent_widget->AreScreenshotsAllowed());
+  ASSERT_EQ(3u, parent_calls.size());
+  EXPECT_FALSE(parent_calls.back().allow);
+  ASSERT_EQ(4u, child_calls.size());
+  EXPECT_FALSE(child_calls.back().allow);
+
+  // A child that is false still is false once removed from a true parent.
+  child_widget->SetAllowScreenshots(false);
+  EXPECT_FALSE(child_widget->AreScreenshotsAllowed());
+  ASSERT_EQ(5u, child_calls.size());
+  EXPECT_FALSE(child_calls.back().allow);
+
+  parent_widget->SetAllowScreenshots(true);
+  ASSERT_EQ(4u, parent_calls.size());
+  EXPECT_TRUE(parent_calls.back().allow);
+  ASSERT_EQ(6u, child_calls.size());
+  EXPECT_FALSE(child_calls.back().allow);
+
+  child_host->SetParent(nullptr);
+  ASSERT_EQ(7u, child_calls.size());
+  EXPECT_FALSE(child_calls.back().allow);
+
+  child_widget->CloseNow();
+  parent_widget->CloseNow();
+}
 
 class WidgetChangeObserver : public TestWidgetObserver {
  public:
@@ -777,6 +959,215 @@ TEST_F(NativeWidgetMacTest, MinimizeByNativeShow) {
   }
 
   EXPECT_TRUE(widget->IsMinimized());
+}
+
+class NativeWidgetMacCompositorVisibilityTest
+    : public NativeWidgetMacTest,
+      public ::testing::WithParamInterface<bool> {
+ public:
+  NativeWidgetMacCompositorVisibilityTest() {
+    feature_list_.InitWithFeatureState(
+        features::kNotifyCompositorOfWindowVisibilityOnMacOs,
+        NotifyCompositorOfVisibility());
+  }
+
+  bool NotifyCompositorOfVisibility() const { return GetParam(); }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Tests that minimizing a window updates compositor visibility according to
+// whether kNotifyCompositorOfWindowVisibilityOnMacOs is enabled, and restoring
+// it marks the compositor as visible again and resumes painting.
+TEST_P(NativeWidgetMacCompositorVisibilityTest,
+       CompositorVisibilityOnMiniaturize) {
+  const bool notify_enabled = NotifyCompositorOfVisibility();
+
+  auto widget = std::make_unique<Widget>();
+  Widget::InitParams init_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  widget->Init(std::move(init_params));
+
+  auto* view = widget->GetContentsView()->AddChildView(
+      std::make_unique<PaintCountView>());
+  NSWindow* ns_window = widget->GetNativeWindow().GetNativeNSWindow();
+
+  widget->SetBounds(gfx::Rect(100, 100, 300, 300));
+  {
+    views::test::PropertyWaiter visibility_waiter(
+        base::BindRepeating(&Widget::IsVisible, base::Unretained(widget.get())),
+        true);
+    widget->Show();
+    EXPECT_TRUE(visibility_waiter.Wait());
+  }
+
+  ASSERT_NE(nullptr, widget->GetCompositor());
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  view->WaitForPaintCount(1);
+
+  // 1. Minimize externally via Cocoa AppKit (performMiniaturize:).
+  [ns_window performMiniaturize:nil];
+  WaitForMinimized(widget.get());
+  EXPECT_TRUE(widget->IsMinimized());
+  EXPECT_EQ(widget->GetCompositor()->IsVisible(), !notify_enabled);
+
+  // Deminiaturize and verify compositor resumes and paints successfully.
+  [ns_window deminiaturize:nil];
+  WaitForMinimized(widget.get(), /*minimized=*/false);
+  EXPECT_FALSE(widget->IsMinimized());
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  view->WaitForPaintCount(2);
+
+  // 2. Also test views::Widget::Minimize() and views::Widget::Restore().
+  widget->Minimize();
+  WaitForMinimized(widget.get());
+  EXPECT_TRUE(widget->IsMinimized());
+  EXPECT_EQ(widget->GetCompositor()->IsVisible(), !notify_enabled);
+
+  widget->Restore();
+  WaitForMinimized(widget.get(), /*minimized=*/false);
+  EXPECT_FALSE(widget->IsMinimized());
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  view->WaitForPaintCount(3);
+}
+
+// Tests that a video capture lock keeps the compositor visible and unsuspended
+// while the window is minimized, both when acquired before and while minimized,
+// and that the lock is reference counted.
+TEST_P(NativeWidgetMacCompositorVisibilityTest, VideoCaptureLock) {
+  const bool notify_enabled = NotifyCompositorOfVisibility();
+
+  auto widget = std::make_unique<Widget>();
+  Widget::InitParams init_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  widget->Init(std::move(init_params));
+
+  NativeWidgetMacNSWindowHost* host =
+      NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+          widget->GetNativeWindow());
+  ASSERT_NE(nullptr, host);
+
+  widget->SetBounds(gfx::Rect(100, 100, 300, 300));
+  {
+    views::test::PropertyWaiter visibility_waiter(
+        base::BindRepeating(&Widget::IsVisible, base::Unretained(widget.get())),
+        true);
+    widget->Show();
+    EXPECT_TRUE(visibility_waiter.Wait());
+  }
+
+  ASSERT_NE(nullptr, widget->GetCompositor());
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  EXPECT_FALSE(widget->GetCompositor()->IsLocked());
+
+  // Acquire a lock while the window is still visible. Note that this test
+  // deliberately performs a single minimize and never restores: a
+  // restore-then-minimize sequence races with the AppKit deminiaturize
+  // animation, which causes the subsequent miniaturize request to be dropped.
+  base::ScopedClosureRunner lock1 = host->CreateVideoCaptureLock();
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  EXPECT_FALSE(widget->GetCompositor()->IsLocked());
+
+  // Minimizing while the lock is held keeps the compositor visible and
+  // unsuspended, even when the window visibility notification feature is
+  // enabled.
+  widget->Minimize();
+  WaitForMinimized(widget.get());
+  EXPECT_TRUE(widget->IsMinimized());
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  EXPECT_FALSE(widget->GetCompositor()->IsLocked());
+
+  // Releasing the last lock while minimized suspends and hides the compositor.
+  lock1.RunAndReset();
+  EXPECT_EQ(widget->GetCompositor()->IsVisible(), !notify_enabled);
+  EXPECT_TRUE(widget->GetCompositor()->IsLocked());
+
+  // Acquiring a lock while already minimized unsuspends the compositor and
+  // makes it visible.
+  base::ScopedClosureRunner lock2 = host->CreateVideoCaptureLock();
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  EXPECT_FALSE(widget->GetCompositor()->IsLocked());
+
+  // Locks are reference counted: a second lock, then releasing only one of
+  // them, keeps the compositor visible and unsuspended.
+  base::ScopedClosureRunner lock3 = host->CreateVideoCaptureLock();
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  EXPECT_FALSE(widget->GetCompositor()->IsLocked());
+  lock2.RunAndReset();
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+  EXPECT_FALSE(widget->GetCompositor()->IsLocked());
+
+  // Releasing the final lock returns the compositor to its suspended state.
+  lock3.RunAndReset();
+  EXPECT_EQ(widget->GetCompositor()->IsVisible(), !notify_enabled);
+  EXPECT_TRUE(widget->GetCompositor()->IsLocked());
+}
+
+// Tests that destroying the Widget while a video capture lock is still held
+// does not crash, and that releasing the stale lock afterwards is a safe no-op.
+TEST_P(NativeWidgetMacCompositorVisibilityTest, WidgetDestroyedWhileLockHeld) {
+  auto widget = std::make_unique<Widget>();
+  Widget::InitParams init_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  widget->Init(std::move(init_params));
+
+  NativeWidgetMacNSWindowHost* host =
+      NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+          widget->GetNativeWindow());
+  ASSERT_NE(nullptr, host);
+
+  widget->SetBounds(gfx::Rect(100, 100, 300, 300));
+  {
+    views::test::PropertyWaiter visibility_waiter(
+        base::BindRepeating(&Widget::IsVisible, base::Unretained(widget.get())),
+        true);
+    widget->Show();
+    EXPECT_TRUE(visibility_waiter.Wait());
+  }
+
+  // Hold a lock across the destruction of the widget and its window host.
+  base::ScopedClosureRunner lock = host->CreateVideoCaptureLock();
+  EXPECT_TRUE(lock);
+
+  widget->CloseNow();
+  widget.reset();
+
+  // The lock now refers to a destroyed NativeWidgetMacNSWindowHost. Running it
+  // must be a safe no-op thanks to the weak pointer bound into the closure.
+  lock.RunAndReset();
+}
+
+INSTANTIATE_TEST_SUITE_P(,
+                         NativeWidgetMacCompositorVisibilityTest,
+                         ::testing::Bool());
+
+// Tests that closing a window while it is minimized with an invisible
+// compositor cleans up cleanly without assertions or crashes.
+TEST_F(NativeWidgetMacTest, CloseWhileMinimized) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kNotifyCompositorOfWindowVisibilityOnMacOs);
+
+  auto widget = std::make_unique<Widget>();
+  Widget::InitParams init_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  widget->Init(std::move(init_params));
+
+  NSWindow* ns_window = widget->GetNativeWindow().GetNativeNSWindow();
+  widget->SetBounds(gfx::Rect(100, 100, 300, 300));
+  widget->Show();
+
+  ASSERT_NE(nullptr, widget->GetCompositor());
+  EXPECT_TRUE(widget->GetCompositor()->IsVisible());
+
+  [ns_window performMiniaturize:nil];
+  WaitForMinimized(widget.get());
+  EXPECT_TRUE(widget->IsMinimized());
+  EXPECT_FALSE(widget->GetCompositor()->IsVisible());
+
+  // Close the widget while minimized and invisible.
+  widget->CloseNow();
 }
 
 TEST_F(NativeWidgetMacTest, MiniaturizeFramelessWindow) {
@@ -2180,7 +2571,8 @@ TEST_F(NativeWidgetMacTest, InvalidateShadow) {
   widget->CloseNow();
 }
 
-// Test that the contentView opacity corresponds to the window type.
+// Test that the contentView opacity corresponds to the window type and reflects
+// dynamic changes to the hosting window's opacity after creation.
 TEST_F(NativeWidgetMacTest, ContentOpacity) {
   NativeWidgetMacTestWindow* window;
   Widget::InitParams init_params =
@@ -2196,6 +2588,11 @@ TEST_F(NativeWidgetMacTest, ContentOpacity) {
   init_params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
   widget = CreateWidgetWithTestWindow(std::move(init_params), &window);
   EXPECT_FALSE([[window contentView] isOpaque]);
+
+  // Updating the NSWindow opaqueness directly should dynamically update the
+  // contentView's isOpaque reporting.
+  [window setOpaque:YES];
+  EXPECT_TRUE([[window contentView] isOpaque]);
   widget->CloseNow();
 
   // Test opaque explicitly.
@@ -2237,6 +2634,114 @@ TEST_F(NativeWidgetMacTest, ChangeOpacity) {
   EXPECT_DOUBLE_EQ(.7f, [ns_window alphaValue]);
 
   widget->CloseNow();
+}
+
+// Test that hiding and showing a window with kAlphaInsteadOfCATransaction
+// restores the configured opacity when hidden, and triggers opacity fix on
+// subsequent show only when `prevent_stale_content_after_hide` is set.
+TEST_F(NativeWidgetMacTest, HideAndShowOpacityWithAlphaFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(::features::kAlphaInsteadOfCATransaction);
+
+  // Case 1: Window without prevent_stale_content_after_hide (default).
+  // Once the first frame arrives, subsequent hide-then-show does not reset
+  // alpha.
+  {
+    Widget* widget = CreateTopLevelPlatformWidget();
+    NSWindow* ns_window = widget->GetNativeWindow().GetNativeNSWindow();
+
+    widget->SetOpacity(0.7f);
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    // Showing the widget should set alphaValue to 0 until a compositor frame
+    // arrives.
+    widget->Show();
+    EXPECT_FLOAT_EQ(0.0f, [ns_window alphaValue]);
+
+    // Frame arrives, restoring opacity.
+    BridgedNativeWidgetTestApi(widget).SimulateFrameSwap(
+        widget->GetClientAreaBoundsInScreen().size());
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    // Hiding the widget.
+    widget->Hide();
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    // Showing it again does not reset alpha to 0 since
+    // prevent_stale_content_after_hide is false and frame size didn't change.
+    widget->Show();
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    widget->CloseNow();
+  }
+
+  // Case 2: Window with prevent_stale_content_after_hide = true.
+  // Hide-then-show sets alpha to 0 until a new compositor frame arrives.
+  {
+    auto widget = std::make_unique<Widget>();
+    Widget::InitParams params =
+        CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                     Widget::InitParams::TYPE_WINDOW);
+    params.prevent_stale_content_after_hide = true;
+    params.native_widget = new TestWindowNativeWidgetMac(widget.get());
+    widget->Init(std::move(params));
+    NSWindow* ns_window = widget->GetNativeWindow().GetNativeNSWindow();
+
+    widget->SetOpacity(0.7f);
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    // Showing the widget should set alphaValue to 0 until a compositor frame
+    // arrives.
+    widget->Show();
+    EXPECT_FLOAT_EQ(0.0f, [ns_window alphaValue]);
+
+    // Initial frame arrives.
+    BridgedNativeWidgetTestApi(widget.get())
+        .SimulateFrameSwap(widget->GetClientAreaBoundsInScreen().size());
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    // Hiding the widget.
+    widget->Hide();
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    // Showing it again sets alphaValue to 0 because
+    // prevent_stale_content_after_hide is true.
+    widget->Show();
+    EXPECT_FLOAT_EQ(0.0f, [ns_window alphaValue]);
+
+    // Fresh frame arrives, restoring opacity.
+    BridgedNativeWidgetTestApi(widget.get())
+        .SimulateFrameSwap(widget->GetClientAreaBoundsInScreen().size());
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    widget->CloseNow();
+  }
+
+  // Case 3: Window hidden before initial frame arrives.
+  {
+    Widget* widget = CreateTopLevelPlatformWidget();
+    NSWindow* ns_window = widget->GetNativeWindow().GetNativeNSWindow();
+
+    widget->SetOpacity(0.7f);
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    widget->Show();
+    EXPECT_FLOAT_EQ(0.0f, [ns_window alphaValue]);
+
+    // Hide before any frame arrives.
+    widget->Hide();
+    EXPECT_FLOAT_EQ(0.0f, [ns_window alphaValue]);
+
+    // Showing it again and receiving a frame restores opacity.
+    widget->Show();
+    EXPECT_FLOAT_EQ(0.0f, [ns_window alphaValue]);
+
+    BridgedNativeWidgetTestApi(widget).SimulateFrameSwap(
+        widget->GetClientAreaBoundsInScreen().size());
+    EXPECT_FLOAT_EQ(0.7f, [ns_window alphaValue]);
+
+    widget->CloseNow();
+  }
 }
 
 // Ensure traversing NSView focus correctly updates the views::FocusManager.
@@ -2873,6 +3378,167 @@ TEST_F(NativeWidgetMacTest, RemoveEventMonitorAfterBridgeGone) {
   // Restore the bridge so the host tears down normally.
   BridgedNativeWidgetTestApi::RestoreInProcessBridge(host, std::move(bridge));
   ASSERT_TRUE(host->GetNSWindowMojo());
+  widget->CloseNow();
+}
+
+namespace {
+
+class ThemeChangeCountingWidgetObserver : public WidgetObserver {
+ public:
+  explicit ThemeChangeCountingWidgetObserver(Widget* widget) {
+    observation_.Observe(widget);
+  }
+
+  void OnWidgetThemeChanged(Widget* widget) override { ++theme_changed_count_; }
+  void OnWidgetDestroying(Widget* widget) override { observation_.Reset(); }
+
+  int theme_changed_count() const { return theme_changed_count_; }
+
+ private:
+  int theme_changed_count_ = 0;
+  base::ScopedObservation<Widget, WidgetObserver> observation_{this};
+};
+
+class TestNativeThemeObserver : public ui::NativeThemeObserver {
+ public:
+  explicit TestNativeThemeObserver(ui::NativeTheme* theme) {
+    observation_.Observe(theme);
+  }
+
+  void OnNativeThemeUpdated(ui::NativeTheme* theme) override {
+    ++theme_updated_count_;
+  }
+
+  int theme_updated_count() const { return theme_updated_count_; }
+
+ private:
+  int theme_updated_count_ = 0;
+  base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver>
+      observation_{this};
+};
+
+}  // namespace
+
+// Tests that OnWindowNativeThemeChanged() on a window host only triggers
+// theme change on the target widget and does not notify the global NativeTheme.
+TEST_F(NativeWidgetMacTest, OnWindowNativeThemeChangedScopesToTargetWidget) {
+  base::test::ScopedFeatureList feature_list(
+      ::features::kThemeChangeOptimization);
+  ui::MockOsSettingsProvider os_settings_provider;
+
+  Widget* widget1 = CreateTopLevelPlatformWidget();
+  widget1->Show();
+  widget1->ThemeChanged();
+  Widget* widget2 = CreateTopLevelPlatformWidget();
+  widget2->Show();
+  widget2->ThemeChanged();
+
+  {
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
+  ThemeChangeCountingWidgetObserver observer1(widget1);
+  ThemeChangeCountingWidgetObserver observer2(widget2);
+  TestNativeThemeObserver global_theme_observer(
+      ui::NativeTheme::GetInstanceForNativeUi());
+
+  BridgedNativeWidgetTestApi(widget1).OnSystemColorsChanged();
+  {
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
+  // Widget1 should have received a theme change, while Widget2 and process-wide
+  // NativeTheme should NOT have received notifications.
+  EXPECT_EQ(1, observer1.theme_changed_count());
+  EXPECT_EQ(0, observer2.theme_changed_count());
+  EXPECT_EQ(0, global_theme_observer.theme_updated_count());
+
+  // Subsequent OnSystemColorsChanged() should also trigger a theme change on
+  // widget1 even after last_color_provider_key_ is populated.
+  BridgedNativeWidgetTestApi(widget1).OnSystemColorsChanged();
+  {
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+  EXPECT_EQ(2, observer1.theme_changed_count());
+
+  widget1->CloseNow();
+  widget2->CloseNow();
+}
+
+TEST_F(NativeWidgetMacTest,
+       SystemColorsNotificationUpdatesGlobalThemeWhenEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      ::features::kThemeChangeOptimization);
+  {
+    ui::OsSettingsProviderMac os_settings_provider(
+        ui::OsSettingsProvider::PriorityLevel::kTesting);
+
+    auto* const native_theme = ui::NativeTheme::GetInstanceForNativeUi();
+    TestNativeThemeObserver global_theme_observer(native_theme);
+    const size_t initial_version = native_theme->system_color_version();
+
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:NSSystemColorsDidChangeNotification
+                      object:nil];
+
+    EXPECT_GT(global_theme_observer.theme_updated_count(), 0);
+    EXPECT_GT(native_theme->system_color_version(), initial_version);
+  }
+  // Restore default test settings on NativeTheme for subsequent tests.
+  ui::MockOsSettingsProvider reset_settings_provider;
+}
+
+TEST_F(NativeWidgetMacTest,
+       OnWindowNativeThemeChangedNotifiesGlobalWhenDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(::features::kThemeChangeOptimization);
+
+  Widget* widget = CreateTopLevelPlatformWidget();
+  widget->Show();
+
+  TestNativeThemeObserver global_theme_observer(
+      ui::NativeTheme::GetInstanceForNativeUi());
+
+  BridgedNativeWidgetTestApi(widget).OnSystemColorsChanged();
+
+  EXPECT_GT(global_theme_observer.theme_updated_count(), 0);
+
+  widget->CloseNow();
+}
+
+// Verifies that when a window moves and resizes simultaneously, the size change
+// is notified before the move change so that observers do not observe the new
+// window bounds with an outdated root view size.
+TEST_F(NativeWidgetMacTest, SizeChangeNotifiedBeforeMoveChange) {
+  Widget* widget = CreateTopLevelPlatformWidget();
+  widget->SetBounds(gfx::Rect(100, 100, 300, 300));
+  widget->Show();
+
+  class TestBoundsObserver : public WidgetObserver {
+   public:
+    void OnWidgetBoundsChanged(Widget* widget,
+                               const gfx::Rect& new_bounds) override {
+      EXPECT_EQ(widget->GetRootView()->size(),
+                widget->GetClientAreaBoundsInScreen().size());
+    }
+  };
+
+  TestBoundsObserver observer;
+  widget->AddObserver(&observer);
+
+  // Move and resize simultaneously.
+  widget->SetBounds(gfx::Rect(200, 200, 400, 400));
+
+  widget->RemoveObserver(&observer);
   widget->CloseNow();
 }
 

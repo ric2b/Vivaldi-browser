@@ -4,9 +4,12 @@
 
 import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 
+import {getUrlForCss} from '//resources/js/icon.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
+import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import type {AutocompleteMatch, PageHandlerRemote as SearchboxPageHandlerRemote} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import {SuggestStyle} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {ToolMode} from '//resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 
 import {getCss} from './composebox_match.css.js';
@@ -15,6 +18,8 @@ import {ComposeboxProxyImpl, createAutocompleteMatch} from './composebox_proxy.j
 
 export interface ComposeboxMatchElement {
   $: {
+    iconContainer: HTMLElement,
+    image: HTMLElement,
     remove: HTMLElement,
     textContainer: HTMLElement,
   };
@@ -40,6 +45,17 @@ export class ComposeboxMatchElement extends CrLitElement {
       // Public properties
       //========================================================================
 
+      /**
+       * Whether the match should be rendered in a two-row layout, i.e. with the
+       * description (secondary text) rendered below the contents (primary
+       * text). Mirrors `AutocompleteMatch::is_two_row_suggestion`, which the
+       * handler derives from `SuggestTemplateInfo::secondary_text_placement`.
+       */
+      isTwoRowSuggestion: {
+        type: Boolean,
+        reflect: true,
+      },
+
       match: {type: Object},
       overrideClampLineNum: {
         type: Number,
@@ -52,23 +68,39 @@ export class ComposeboxMatchElement extends CrLitElement {
        */
       matchIndex: {type: Number},
 
+      resultSequenceId: {type: Number},
+
       toolMode: {
         type: Number,
         reflect: true,
       },
 
       removeButtonTitle_: {type: String},
+      richImageSuggestionsEnabled: {type: Boolean},
+      suggestStyle: {
+        type: String,
+        reflect: true,
+        attribute: 'suggest-style',
+      },
     };
   }
 
+  accessor isTwoRowSuggestion: boolean = false;
   accessor match: AutocompleteMatch = createAutocompleteMatch();
   accessor overrideClampLineNum: number = -1;
 
   accessor matchIndex: number = -1;
+  accessor resultSequenceId: number = 0;
   accessor toolMode: ToolMode = ToolMode.kUnspecified;
+  accessor richImageSuggestionsEnabled: boolean = false;
+  accessor suggestStyle: string = 'default';
   private searchboxHandler_: SearchboxPageHandlerRemote;
   protected accessor removeButtonTitle_: string =
       loadTimeData.getString('removeSuggestion');
+
+  get isRichImage(): boolean {
+    return this.suggestStyle === 'rich-image';
+  }
 
   constructor() {
     super();
@@ -83,15 +115,55 @@ export class ComposeboxMatchElement extends CrLitElement {
 
     // Prevent default mousedown behavior (e.g., focus) to avoid layout shifts
     // that could interfere with click events, especially for ZPS suggestions.
-    this.addEventListener('mousedown', (event) => event.preventDefault());
+    this.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+    });
 
-    this.style.setProperty(
-        '--clamp-line-num',
-        `${this.overrideClampLineNum > -1 ? this.overrideClampLineNum : 2}`);
+    this.style.setProperty('--clamp-line-num', `${this.overrideClampLineNum}`);
+  }
+
+  private computeSuggestStyle_(): string {
+    switch (this.match.suggestStyle) {
+      case SuggestStyle.kRichImage:
+        return (this.richImageSuggestionsEnabled &&
+                Boolean(this.match.imageUrl)) ?
+            'rich-image' :
+            'default';
+      case SuggestStyle.kDefault:
+      default:
+        return 'default';
+    }
+  }
+
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    super.willUpdate(changedProperties);
+    if (changedProperties.has('match') ||
+        changedProperties.has('richImageSuggestionsEnabled')) {
+      this.suggestStyle = this.computeSuggestStyle_();
+      this.isTwoRowSuggestion = this.match.isTwoRowSuggestion;
+    }
   }
 
   protected iconPath_(): string {
     return this.match.iconPath || '';
+  }
+
+  // Returns a CSP-safe image URL using Chrome's SanitizedImageSource
+  // (//image?...).
+  protected computeImageUrl_(url: string|undefined): string {
+    if (!url) {
+      return '';
+    }
+    return `//image?staticEncode=true&encodeType=webp&url=${
+        encodeURIComponent(url)}`;
+  }
+
+  protected imageStyle_(): string {
+    if (!this.isRichImage) {
+      return '';
+    }
+    const src = this.computeImageUrl_(this.match.imageUrl);
+    return src ? `background-image: ${getUrlForCss(src)};` : '';
   }
 
   private onMatchFocusin_() {
@@ -108,8 +180,19 @@ export class ComposeboxMatchElement extends CrLitElement {
 
     e.preventDefault();  // Prevents default browser action (navigation).
 
+    const event = new CustomEvent('match-pre-accept', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      detail: {match: this.match},
+    });
+    this.dispatchEvent(event);
+    if (event.defaultPrevented) {
+      return;
+    }
+
     this.searchboxHandler_.openAutocompleteMatch(
-        this.matchIndex, this.match.destinationUrl,
+        this.resultSequenceId, this.matchIndex, this.match.destinationUrl,
         /*areMatchesShowing=*/ true,
         /*mouseButton=*/ e.button || 0, {
           altKey: e.altKey,

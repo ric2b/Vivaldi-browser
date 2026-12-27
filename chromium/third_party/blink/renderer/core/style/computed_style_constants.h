@@ -98,6 +98,7 @@ enum PseudoId : uint8_t {
   kPseudoIdViewTransitionOld,
   kPseudoIdViewTransitionNew,
 
+  kPseudoIdSkeleton,
   kPseudoIdOverscrollAreaParent,
 
   // Internal IDs follow:
@@ -121,7 +122,6 @@ enum PseudoId : uint8_t {
   kPseudoIdPickerSelect,
   kPseudoIdSelectListbox,
   kPseudoIdPermissionIcon,
-  kPseudoIdSkeleton,
 
   // Special values follow:
   kAfterLastInternalPseudoId,
@@ -329,7 +329,6 @@ enum class EFillSizeType : unsigned {
   kContain,
   kCover,
   kSizeLength,
-  kSizeNone
 };
 
 // CSS3 Background Position
@@ -404,11 +403,8 @@ typedef unsigned MarginTrimMask;
 enum EMarginTrim {
   kMarginTrimNone = 0x0,
   kMarginTrimBlockStart = 0x1,
-  kMarginTrimInlineStart = 0x2,
-  kMarginTrimBlockEnd = 0x4,
-  kMarginTrimInlineEnd = 0x8,
+  kMarginTrimBlockEnd = 0x2,
   kMarginTrimBlock = kMarginTrimBlockStart | kMarginTrimBlockEnd,
-  kMarginTrimInline = kMarginTrimInlineStart | kMarginTrimInlineEnd,
 };
 inline EMarginTrim operator|(EMarginTrim a, EMarginTrim b) {
   return EMarginTrim(int(a) | int(b));
@@ -445,6 +441,8 @@ enum class ItemPosition : unsigned {
   kCenter,
   kStart,
   kEnd,
+  kFlowStart,
+  kFlowEnd,
   kSelfStart,
   kSelfEnd,
   kFlexStart,
@@ -464,6 +462,8 @@ enum class ContentPosition : unsigned {
   kCenter,
   kStart,
   kEnd,
+  kFlowStart,
+  kFlowEnd,
   kFlexStart,
   kFlexEnd,
   kLeft,
@@ -632,11 +632,11 @@ enum class TryTactic : uint8_t {
 
 typedef V8AnimationTriggerBehavior::Enum EAnimationTriggerBehavior;
 
-// TODO(crbug.com/332933527): Support anchors-valid.
+// TODO(crbug.com/332933527): Support anchor-valid.
 static const size_t kPositionVisibilityBits = 2;
 enum class PositionVisibility : uint8_t {
   kAlways = 0x0,
-  kAnchorsVisible = 0x1,
+  kAnchorVisible = 0x1,
   kNoOverflow = 0x2,
 };
 inline PositionVisibility operator|(PositionVisibility a,

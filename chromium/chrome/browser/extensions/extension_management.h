@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
@@ -44,6 +45,7 @@ enum class ManagedToolbarPinMode;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
 BASE_DECLARE_FEATURE(
     kDisableForceInstalledExtensionsInLowTrustEnviromentWhenGreylisted);
+BASE_DECLARE_FEATURE(kBlockPolicyDseNtpOverridesInLowTrust);
 #endif
 
 namespace internal {
@@ -56,6 +58,7 @@ struct GlobalSettings;
 class APIPermissionSet;
 class CWSInfoServiceInterface;
 class Extension;
+class LowTrustPolicyInstallBlockManager;
 class PermissionSet;
 
 // Tracks the management policies that affect extensions and provides interfaces
@@ -97,11 +100,6 @@ class ExtensionManagement : public KeyedService,
   GURL GetEffectiveUpdateURL(const Extension& extension) override;
   bool IsAllowedManifestType(Manifest::Type manifest_type,
                              const std::string& extension_id) const override;
-  ManagedInstallationMode GetInstallationMode(
-      const Extension* extension) override;
-  ManagedInstallationMode GetInstallationMode(
-      const ExtensionId& extension_id,
-      const std::string& update_url) override;
   bool IsInstallationExplicitlyBlocked(const ExtensionId& id) override;
   const std::string BlockedInstallMessage(const ExtensionId& id) override;
   bool IsPermissionSetAllowed(const Extension* extension,
@@ -117,14 +115,6 @@ class ExtensionManagement : public KeyedService,
   // management policy settings.
   const std::vector<std::unique_ptr<ManagementPolicy::Provider>>& GetProviders()
       const;
-
-#if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
-  // Checks if extensions are enabled for Desktop Android for the current
-  // profile. This is temporary for until extensions are ready for dogfooding.
-  // TODO(crbug.com/422307625): Remove this check once extensions are ready for
-  // dogfooding.
-  bool ExtensionsEnabledForDesktopAndroid() const;
-#endif  // BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
 
   // Returns the force install list, in format specified by
   // ExternalPolicyLoader::AddExtension().
@@ -152,6 +142,19 @@ class ExtensionManagement : public KeyedService,
   // is OFF.
   bool IsAllowedByUnpackedDeveloperModePolicy(const Extension& extension);
 
+  // Allows unpacked extensions to be enabled without developer mode. Used in
+  // testing environments where developer mode is not explicitly enabled.
+  // The returned AutoReset restores the previous value when it goes out of
+  // scope.
+  [[nodiscard]] static base::AutoReset<bool>
+  AllowUnpackedWithoutDeveloperModeForTesting(bool allow = true);
+
+  // Directly sets whether unpacked extensions are allowed without developer
+  // mode for testing without RAII scoping. Intended for JNI / Java test callers
+  // or environments where AutoReset cannot cross boundaries; callers should
+  // ensure the value is reset after the test.
+  static void SetAllowUnpackedWithoutDeveloperModeForTesting(bool allow);
+
   // Returns true if a greylisted extension is force-installed in a low-trust
   // environment. Only applies to Windows and MacOS.
   bool IsGreylistedForceInstalledInLowTrustEnvironment(
@@ -163,6 +166,68 @@ class ExtensionManagement : public KeyedService,
   // extensions. All other devices and users may still install policy extensions
   // but they must be hosted within the web store. See https://b/283274398.
   bool ShouldBlockForceInstalledOffstoreExtension(const Extension& extension);
+
+  // Returns true if low-trust policy enforcement is active for this browser
+  // instance (Windows or Mac without trusted enterprise management).
+  bool IsLowTrustEnforcementActive() const;
+
+  // Returns true if low-trust DSE/NTP policy install blocking is active
+  // (the feature is enabled and low-trust enforcement is active).
+  bool IsDseNtpOverrideBlockingActive() const;
+
+  // Returns true if the policy-installed extension should be blocked because
+  // it overrides DSE/NTP settings in a low-trust environment (where neither
+  // the device nor the browser profile is managed by a trusted authority).
+  bool ShouldBlockPolicyInstalledDseNtpOverrideExtension(
+      const Extension& extension);
+
+  // Returns true if the policy-installed extension is recorded as blocked in
+  // preferences in a low-trust environment (where neither the device nor the
+  // browser profile is managed by a trusted authority).
+  bool IsExtensionBlockedByLowTrust(const ExtensionId& extension_id) const;
+  // Installation mode.
+  // These return run-time (effective) values which can be different from
+  // the configured policy. For example, if a force-install policy is blocked
+  // in a low-trust environment and a user installs the same extension
+  // manually, then these variants would return values reflecting user install.
+  // Use these methods for UI and general runtime checks.
+  ManagedInstallationMode GetInstallationMode(
+      const Extension* extension) override;
+  ManagedInstallationMode GetInstallationMode(
+      const ExtensionId& extension_id,
+      const std::string& update_url) override;
+
+  // Configured variants:
+  // Use these to retrieve the raw policy configuration values set by the
+  // administrator, rather than the active runtime states.
+  //
+  // The configured value and the operational runtime value can differ when
+  // Chrome overrides the policy (e.g., when a forced or recommended policy
+  // installation of a search extension is blocked in a low-trust management
+  // environment, in which case the effective mode is overridden to kAllowed).
+  //
+  // These raw values are used for security functions like intercepting and
+  // blocking policy installs.
+  ManagedInstallationMode GetConfiguredInstallationMode(
+      const Extension& extension);
+  ManagedInstallationMode GetConfiguredInstallationMode(
+      const ExtensionId& extension_id,
+      const std::string& update_url);
+
+  // Returns true if the policy configuration targets this extension for
+  // automated installation (either forced or recommended), ignoring runtime
+  // overrides.
+  bool IsForcedOrRecommendedInstallConfigured(const Extension& extension);
+
+  // Use this variant as a best-effort check when only the ID is available.
+  // Note that this will miss policies that target extensions by update URL.
+  bool IsForcedOrRecommendedInstallConfigured(const ExtensionId& extension_id);
+
+  // Use this variant when the extension is not installed (e.g. blocked) but
+  // we have cached metadata (like update URL) available, to ensure update-URL
+  // policies are correctly resolved.
+  bool IsForcedOrRecommendedInstallConfigured(const ExtensionId& extension_id,
+                                              const std::string& update_url);
 
   // Returns the list of blocked API permissions for `extension`.
   APIPermissionSet GetBlockedAPIPermissions(const Extension* extension);
@@ -205,6 +270,12 @@ class ExtensionManagement : public KeyedService,
   // Returns the toolbar pin mode for `extension_id`.
   extensions::ManagedToolbarPinMode GetToolbarPinMode(
       const ExtensionId& extension_id);
+
+  // Returns the manager for tracking policy extensions blocked in low-trust
+  // environments.
+  LowTrustPolicyInstallBlockManager* low_trust_block_manager() const {
+    return low_trust_block_manager_.get();
+  }
 
  private:
   using SettingsIdMap =
@@ -323,6 +394,8 @@ class ExtensionManagement : public KeyedService,
   // profile. The service provides information about CWS publish status for
   // extensions.
   raw_ptr<CWSInfoServiceInterface> cws_info_service_ = nullptr;
+
+  std::unique_ptr<LowTrustPolicyInstallBlockManager> low_trust_block_manager_;
 };
 
 class ExtensionManagementFactory : public ProfileKeyedServiceFactory {

@@ -56,27 +56,6 @@
     ],
     "functions": [
       {
-        "name": "hide",
-        "type": "function",
-        "description": "Hides direct match so it will not show up in omnibox.",
-        "parameters": [
-          {
-            "name": "url",
-            "type": "string",
-            "description": "The url of a direct match provider to hide."
-          }
-        ],
-        "returns_async": {
-          "name": "callback",
-          "parameters": [
-            {
-              "name": "result",
-              "type": "boolean"
-            }
-          ]
-        }
-      },
-      {
         "name": "getPopularSites",
         "type": "function",
         "description": "Fetch popular sites from DM units sorted asc by `position` where sd_dialog=true",

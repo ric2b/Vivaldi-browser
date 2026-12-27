@@ -164,17 +164,19 @@ class VivaldiBrowserComponentWrapperImpl
   int BrowserListGetCount() override;
   bool BrowserListHasActive(Profile* profile) override;
   void BrowserListInitVivaldiCommandState() override;
-  Browser* FindBrowserWithTab(content::WebContents* tab) override;
-  Browser* FindLastActiveBrowserWithProfile(Profile* profile) override;
+  BrowserWindowInterface* FindBrowserWithTab(
+      content::WebContents* tab) override;
+  BrowserWindowInterface* FindLastActiveBrowserWithProfile(
+      Profile* profile) override;
   void BrowserDoCloseContents(content::WebContents* tab) override;
-  Browser* FindBrowserForEmbedderWebContents(
+  BrowserWindowInterface* FindBrowserForEmbedderWebContents(
       content::WebContents* web_contents) override;
   void ShowExtensionErrorDialog(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       extensions::ExternalInstallError* error) override;
   void EnsureTabDialogsCreated(content::WebContents* web_contents) override;
   content::WebContents* BrowserAddNewContents(
-      Browser*,
+      BrowserWindowInterface*,
       content::WebContents* source,
       std::unique_ptr<content::WebContents> new_contents,
       const GURL& target_url,
@@ -224,15 +226,16 @@ class VivaldiBrowserComponentWrapperImpl
       std::string content_type_string,
       std::string content_setting_string) override;
 
-  Browser* GetWorkspaceBrowser(const double workspace_id) override;
+  BrowserWindowInterface* GetWorkspaceBrowser(
+      const double workspace_id) override;
   content::WebContents* GetFollowerTab(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       const std::string follower_ext_id) override;
   int CountTabsInWorkspace(TabStripModel* tab_strip,
                            const double workspace_id) override;
   VivaldiBrowserWindow* VivaldiBrowserWindowFromId(int id) override;
   VivaldiBrowserWindow* VivaldiBrowserWindowFromBrowser(
-      Browser* browser) override;
+      BrowserWindowInterface* browser) override;
   VivaldiBrowserWindow* FindWindowForEmbedderWebContents(
       content::WebContents* contents) override;
   int WindowPrivateCreate(
@@ -245,7 +248,7 @@ class VivaldiBrowserComponentWrapperImpl
       const std::string& tab_url,
       base::OnceCallback<void(VivaldiBrowserWindow* window)> callback) override;
 
-  Browser* FindBrowserByWindowId(int32_t window_id) override;
+  BrowserWindowInterface* FindBrowserByWindowId(int32_t window_id) override;
   BrowserWindowInterface* FindBrowserWindowInterfaceByWindowId(
       int32_t window_id) override;
   content::WebContents* FindActiveTabContentsInThisProfile(
@@ -407,8 +410,11 @@ class VivaldiBrowserComponentWrapperImpl
   VivaldiPrivateTabObserverFromWebContents(
       content::WebContents* contents) override;
 
+  BrowserWebContentsDelegate* GetBrowserWebContentsDelegate(
+      BrowserWindowInterface* browser) override;
+
   void OpenExtensionOptionPage(const extensions::Extension* extension,
-                               Browser* browser) override;
+                               BrowserWindowInterface* browser) override;
 
   const std::vector<std::unique_ptr<extensions::MenuItem>>*
   GetExtensionMenuItems(content::BrowserContext* context,
@@ -420,11 +426,26 @@ class VivaldiBrowserComponentWrapperImpl
                               std::string menu_id) override;
 
   void VivaldiForBrowserShowWebsiteSettingsAt(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       Profile* profile,
       content::WebContents* web_contents,
       const GURL& url,
       gfx::Point pos) override;
+
+  void SetFullscreen(BrowserWindowInterface* browser,
+                     bool enable,
+                     int64_t display_id)
+      override;
+
+  security_state::SecurityLevel VivaldiGetBrowserSecurityLevel(
+      content::WebContents* web_contents) override;
+
+  std::unique_ptr<security_state::VisibleSecurityState>
+  VivaldiGetBrowserVisibleSecurityState(content::WebContents* web_contents) override;
+
+  security_state::MaliciousContentStatus
+  VivaldiGetBrowserMaliciousContentStatus(
+      content::WebContents* web_contents) override;
 
   //<..>
 };

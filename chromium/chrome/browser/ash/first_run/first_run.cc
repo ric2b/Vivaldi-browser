@@ -16,10 +16,8 @@
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
-#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/ui/ash/login/login_display_host.h"
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
-#include "chrome/common/chrome_switches.h"
 #include "chromeos/ash/components/login/login_state/login_state.h"
 #include "chromeos/ash/experiences/arc/arc_prefs.h"
 #include "chromeos/ash/experiences/arc/session/arc_service_manager.h"
@@ -27,8 +25,6 @@
 #include "components/prefs/pref_service.h"
 #include "components/session_manager/core/session_manager.h"
 #include "components/session_manager/core/session_manager_observer.h"
-#include "components/signin/public/identity_manager/account_info.h"
-#include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/sync_preferences/pref_service_syncable.h"
 #include "components/user_manager/user_manager.h"
 #include "content/public/common/content_switches.h"
@@ -80,7 +76,7 @@ class AppLauncher final : public ProfileObserver {
   // App launcher owns itself and will be deleted when the app is launched or
   // the profile is destroyed.
   static void LaunchHelpAfterSWALoad(Profile* profile) {
-    DCHECK(ShouldLaunchHelpApp(profile));
+    CHECK(ShouldLaunchHelpApp(profile), base::NotFatalUntil::M160);
     new AppLauncher(profile);
   }
   // ProfileObserver:

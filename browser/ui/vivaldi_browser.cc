@@ -6,13 +6,15 @@
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 
 // static
-Browser::CreateParams Browser::CreateParams::CreateForDevToolsForVivaldi(
+BrowserWindowCreateParams
+BrowserWindowCreateParams::CreateForDevToolsForVivaldi(
     Profile* profile) {
-  CreateParams params(TYPE_DEVTOOLS, profile, true);
+  BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_DEVTOOLS, profile, true);
   params.app_name = DevToolsWindow::kDevToolsApp;
-  params.trusted_source = true;
+  params.is_trusted_source = true;
   params.is_vivaldi = true;
   return params;
 }
@@ -20,11 +22,12 @@ Browser::CreateParams Browser::CreateParams::CreateForDevToolsForVivaldi(
 void Browser::DoBeforeUnloadFired(content::WebContents* web_contents,
                                   bool proceed,
                                   bool* proceed_to_fire_unload) {
-  BeforeUnloadFired(web_contents, proceed, proceed_to_fire_unload);
+  BrowserWebContentsDelegate::From(this)
+      ->BeforeUnloadFired(web_contents, proceed, proceed_to_fire_unload);
 }
 
 void Browser::DoCloseContents(content::WebContents* source) {
-  CloseContents(source);
+  BrowserWebContentsDelegate::From(this)->CloseContents(source);
 }
 
 content::WebContents* Browser::AddNewContentsVivaldi(
@@ -35,12 +38,7 @@ content::WebContents* Browser::AddNewContentsVivaldi(
     const blink::mojom::WindowFeatures& window_features,
     bool user_gesture,
     bool* was_blocked) {
-  return AddNewContents(source, std::move(new_contents), target_url,
-                        disposition, window_features, user_gesture,
-                        was_blocked);
-}
-
-// Overrides WebContentsDelegate::IsWebApp.
-bool Browser::IsWebApp() {
-  return is_type_app();
+  return BrowserWebContentsDelegate::From(this)->AddNewContents(
+      source, std::move(new_contents), target_url, disposition, window_features,
+      user_gesture, was_blocked);
 }

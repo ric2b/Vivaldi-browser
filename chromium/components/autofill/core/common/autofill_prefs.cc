@@ -7,6 +7,7 @@
 #include "base/feature_list.h"
 #include "base/json/values_util.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -102,8 +103,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterDictionaryPref(kAutofillAiOptInStatus);
   registry->RegisterTimePref(
       kAutofillAiPrivateInferenceNoticeAcknowledgedTimestamp, base::Time());
-  registry->RegisterTimePref(
-      kAutofillAiPrivateInferenceNoticeFirstShownTimestamp, base::Time());
+  registry->RegisterTimePref(kAutofillAiPrivateInferenceNoticeShownTimestamp,
+                             base::Time());
   registry->RegisterBooleanPref(kAutofillEmailVerificationEnabled, true);
   registry->RegisterDictionaryPref(kAutofillEmailVerificationState);
   registry->RegisterBooleanPref(kAutofillCreditCardFidoAuthEnabled, false);
@@ -148,6 +149,11 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(
       kFacilitatedPaymentsEwallet, /*default_value=*/true,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+  // The eWallet account linking pref is a profile pref but not synced across
+  // devices since users may prefer to have a different value for it on
+  // different devices.
+  registry->RegisterBooleanPref(kFacilitatedPaymentsEwalletAccountLinking,
+                                /*default_value=*/true);
   registry->RegisterBooleanPref(
       kFacilitatedPaymentsPix, /*default_value=*/true,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
@@ -175,10 +181,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
       kAutofillAmountExtractionAiTermsSeen, false,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
 
-  registry->RegisterDictionaryPref(
-      kAutofillAtMemoryTriggerInfo,
-      base::DictValue().Set("trigger", "@@").Set("is_shortcut", false),
+  registry->RegisterBooleanPref(
+      kAutofillAtMemoryDoubleCtrlTriggerEnabled,
+      features::kAutofillAtMemoryDoubleCtrlDefaultPref.Get(),
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+  registry->RegisterStringPref(kAutofillAtMemoryShortcut, "",
+                               user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
 
   registry->RegisterDictionaryPref(
       kAutofillHomeMetadata,
@@ -188,6 +196,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
       user_prefs::PrefRegistrySyncable::SYNCABLE_PRIORITY_PREF);
   registry->RegisterIntegerPref(kAutofillSilentUpdatesToHomeAddress, 0);
   registry->RegisterIntegerPref(kAutofillSilentUpdatesToWorkAddress, 0);
+  registry->RegisterIntegerPref(
+      kAutofillAutocompleteLabelSensitiveMigrationGeneration, 0);
+
+  registry->RegisterBooleanPref(
+      kAutofillWalletReminderNoticeShown, false,
+      user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
 
   // Deprecated prefs registered for migration.
   registry->RegisterBooleanPref(kAutofillEnabledDeprecated, true);
@@ -212,6 +226,8 @@ void MigrateDeprecatedAutofillPrefs(PrefService* pref_service) {
   pref_service->ClearPref(kAutofillRanExtraDeduplication);
   // Added 06/2026
   pref_service->ClearPref(kAutofillAiSyncedOptInStatusDeprecated);
+  // Added 08/2026
+  DeduplicateEmailVerificationState(pref_service);
 }
 
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
@@ -254,10 +270,6 @@ bool IsAutofillProfileManaged(const PrefService* prefs) {
 
 bool IsAutofillCreditCardManaged(const PrefService* prefs) {
   return prefs->IsManagedPreference(kAutofillCreditCardEnabled);
-}
-
-bool IsAutofillTypesBlockedManaged(const PrefService* prefs) {
-  return prefs->IsManagedPreference(kAutofillTypesBlocked);
 }
 
 bool IsAutofillProfileEnabled(const PrefService* prefs) {
@@ -442,6 +454,68 @@ void ClearEmailVerificationState(PrefService* prefs,
   }
 }
 
+void DeduplicateEmailVerificationState(PrefService* prefs) {
+  const base::DictValue& state =
+      prefs->GetDict(kAutofillEmailVerificationState);
+  if (state.empty()) {
+    return;
+  }
+
+  base::DictValue migrated_state;
+  bool needs_update = false;
+
+  // Iterate through each entry in current `state`, and build `migrated_state`
+  // by making sure duplicate emails are correctly merged.
+  for (auto [email, email_data_value] : state) {
+    if (!email_data_value.is_dict()) {
+      needs_update = true;
+      continue;
+    }
+
+    const std::string lower_email = base::ToLowerASCII(email);
+    base::DictValue* migrated_entry = migrated_state.FindDict(lower_email);
+    // No existing entry for `lower_email`, so add the current entry.
+    if (!migrated_entry) {
+      // Flag `needs_update` if current email is not in lower case.
+      if (lower_email != email) {
+        needs_update = true;
+      }
+      migrated_state.Set(lower_email, email_data_value.Clone());
+      continue;
+    }
+
+    // Duplicate entry detected due to case difference (e.g. "user@example.com"
+    // and "USER@example.com"). Merge `current_entry` into `migrated_entry`.
+    needs_update = true;
+    const base::DictValue& current_entry = email_data_value.GetDict();
+
+    // Merge: prefer allowed == true if either entry was allowed.
+    const bool existing_allowed =
+        migrated_entry->FindBool("allowed").value_or(false);
+    const bool current_allowed =
+        current_entry.FindBool("allowed").value_or(false);
+    migrated_entry->Set("allowed", existing_allowed || current_allowed);
+
+    // Keep the newer timestamp and its corresponding issuer_site.
+    const std::optional<base::Time> existing_time =
+        base::ValueToTime(migrated_entry->Find("timestamp"));
+    const std::optional<base::Time> current_time =
+        base::ValueToTime(current_entry.Find("timestamp"));
+    if (!existing_time || (current_time && *current_time > *existing_time)) {
+      if (const std::string* issuer = current_entry.FindString("issuer_site")) {
+        migrated_entry->Set("issuer_site", *issuer);
+      }
+      if (current_time) {
+        migrated_entry->Set("timestamp", base::TimeToValue(*current_time));
+      }
+    }
+  }
+
+  if (needs_update) {
+    prefs->SetDict(kAutofillEmailVerificationState, std::move(migrated_state));
+  }
+}
+
 void SetFacilitatedPaymentsEwallet(PrefService* prefs, bool value) {
 #if BUILDFLAG(IS_ANDROID)
   prefs->SetBoolean(kFacilitatedPaymentsEwallet, value);
@@ -451,6 +525,22 @@ void SetFacilitatedPaymentsEwallet(PrefService* prefs, bool value) {
 bool IsFacilitatedPaymentsEwalletEnabled(const PrefService* prefs) {
 #if BUILDFLAG(IS_ANDROID)
   return prefs->GetBoolean(kFacilitatedPaymentsEwallet);
+#else
+  return false;
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
+void SetFacilitatedPaymentsEwalletAccountLinking(PrefService* prefs,
+                                                 bool value) {
+#if BUILDFLAG(IS_ANDROID)
+  prefs->SetBoolean(kFacilitatedPaymentsEwalletAccountLinking, value);
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
+bool IsFacilitatedPaymentsEwalletAccountLinkingEnabled(
+    const PrefService* prefs) {
+#if BUILDFLAG(IS_ANDROID)
+  return prefs->GetBoolean(kFacilitatedPaymentsEwalletAccountLinking);
 #else
   return false;
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -532,4 +622,15 @@ bool AmountExtractionAiTermsSeen(const PrefService* prefs) {
              features::kAutofillEnableAiBasedAmountExtraction) &&
          prefs->GetBoolean(kAutofillAmountExtractionAiTermsSeen);
 }
+
+void SetHasShownWalletReminderNotice(PrefService* prefs) {
+  if (prefs) {
+    prefs->SetBoolean(kAutofillWalletReminderNoticeShown, true);
+  }
+}
+
+bool HasShownWalletReminderNotice(const PrefService* prefs) {
+  return prefs && prefs->GetBoolean(kAutofillWalletReminderNoticeShown);
+}
+
 }  // namespace autofill::prefs

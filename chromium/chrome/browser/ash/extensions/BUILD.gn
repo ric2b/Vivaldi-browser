@@ -44,7 +44,11 @@ static_library("extensions") {
     "signin_screen_policy_provider.h",
   ]
 
-  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+  public_deps = [
+    "//chrome/browser:browser_public_dependencies",
+    "//chrome/browser/extensions/api/input_ime",
+    "//chromeos/ash/experiences/extensions/common/api",
+  ]
 
   deps = [
     "//ash",
@@ -65,7 +69,6 @@ static_library("extensions") {
     "//chrome/browser/ash/policy/core",
     "//chrome/browser/ash/profiles",
     "//chrome/browser/extensions:external_loader",
-    "//chrome/browser/extensions/api/input_ime",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/resources/chromeos:app_icon_resources",
@@ -100,8 +103,20 @@ static_library("extensions") {
   allow_circular_includes_from = [
     "//chrome/browser/ash/app_list",
     "//chrome/browser/ash/app_list/search",
-    "//chrome/browser/ash/login/demo_mode",
     "//chrome/browser/ash/policy/core",
+  ]
+}
+
+static_library("browser_api_provider") {
+  sources = [
+    "chromeos_extensions_browser_api_provider.cc",
+    "chromeos_extensions_browser_api_provider.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/ash/extensions/api:api_registration",
+    "//extensions/browser",
+    "//extensions/buildflags",
   ]
 }
 
@@ -150,6 +165,7 @@ source_set("unit_tests") {
     "//chrome/browser/extensions:test_support",
     "//chrome/common",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//chromeos/ash/components/install_attributes:test_support",
     "//chromeos/ash/components/login/login_state:test_support",
     "//chromeos/ash/experiences/arc:arc_test_support",
@@ -190,6 +206,7 @@ source_set("browser_tests") {
     "//chrome/browser/policy:extension_force_install_mixin",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui/ash/keyboard",
     "//chrome/common",
     "//chrome/test:test_support",

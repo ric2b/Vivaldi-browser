@@ -22,6 +22,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "components/content_settings/core/common/content_settings.h"
+#include "components/permissions/embedded_permission_prompt_flow_model.h"
 #include "components/permissions/features.h"
 #include "components/permissions/permission_prompt.h"
 #include "components/permissions/permission_request_queue.h"
@@ -48,6 +49,7 @@ class MockPermissionRequestManager;
 }  // namespace test
 
 namespace permissions {
+class EmbeddedPermissionPromptFlowModel;
 class PermissionRequest;
 enum class PermissionAction;
 enum class PermissionPromptDisposition;
@@ -182,9 +184,12 @@ class PermissionRequestManager
   void DOMContentLoaded(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
   void OnVisibilityChanged(content::Visibility visibility) override;
+  void DidToggleFullscreenModeForTab(bool entered_fullscreen,
+                                     bool will_cause_resize) override;
 
   // PermissionPrompt::Delegate:
-  const std::vector<std::unique_ptr<PermissionRequest>>& Requests() override;
+  const std::vector<std::unique_ptr<PermissionRequest>>& Requests()
+      const override;
   GURL GetRequestingOrigin() const override;
   GURL GetEmbeddingOrigin() const override;
   void Accept(const PromptOptions& prompt_options) override;
@@ -212,9 +217,10 @@ class PermissionRequestManager
   content::WebContents* GetAssociatedWebContents() override;
   bool RecreateView() override;
   const PermissionPrompt* GetCurrentPrompt() const override;
-  // Returns true if there is a request in progress that is initiated by an
-  // embedded permission element.
-  bool IsCurrentRequestEmbeddedPermissionElementInitiated() const;
+  EmbeddedPermissionPromptFlowModel* GetEmbeddedPromptFlowModel()
+      const override;
+  void CalculateCurrentVariantForEmbeddedPrompt() override;
+  void AdvanceOrFinalizeEmbeddedPromptFlow() override;
 
   // Returns the bounds of the active permission prompt view if we're
   // displaying one.
@@ -306,6 +312,10 @@ class PermissionRequestManager
 
   void set_embedding_origin_for_testing(const GURL& embedding_origin) {
     embedding_origin_for_testing_ = embedding_origin;
+  }
+
+  void set_requesting_origin_for_testing(const GURL& requesting_origin) {
+    requesting_origin_for_testing_ = requesting_origin;
   }
 
   base::ObserverList<
@@ -416,9 +426,8 @@ class PermissionRequestManager
   void ResetViewStateForCurrentRequest();
 
   // Records metrics and informs embargo and autoblocker about the requests
-  // being decided. Based on |view_->ShouldFinalizeRequestAfterDecided()| it
-  // will also call |FinalizeCurrentRequests()|. Otherwise a separate
-  // |FinalizeCurrentRequests()| call must be made to release the |view_|.
+  // being decided and calls |FinalizeCurrentRequests()| or advances embedded
+  // flow.
   void CurrentRequestsDecided(PermissionAction permission_action,
                               const PromptOptions& prompt_options);
 
@@ -493,10 +502,6 @@ class PermissionRequestManager
   // access.
   bool IsCurrentRequestExclusiveAccess() const;
 
-  // Returns true when the current request should be finalized together with the
-  // permission decision.
-  bool ShouldFinalizeRequestAfterDecided(PermissionAction action) const;
-
   // Calculate and record the PermissionEmbargoStatus.
   PermissionEmbargoStatus RecordActionAndGetEmbargoStatus(
       content::BrowserContext* browser_context,
@@ -537,6 +542,8 @@ class PermissionRequestManager
   // the object alive. The infobar system hides the actual infobar UI and modals
   // prevent tab switching.
   std::unique_ptr<PermissionPrompt> view_;
+  std::unique_ptr<EmbeddedPermissionPromptFlowModel>
+      embedded_prompt_flow_model_;
 
   // The disposition for the currently active permission prompt, if any.
   // Recorded separately because the `view_` might not be available at prompt
@@ -687,6 +694,8 @@ class PermissionRequestManager
   std::optional<bool> enabled_app_level_notification_permission_for_testing_;
 
   std::optional<GURL> embedding_origin_for_testing_;
+
+  std::optional<GURL> requesting_origin_for_testing_;
 
   // A timer is used to pre-ignore the permission request if it's been displayed
   // as a quiet chip.

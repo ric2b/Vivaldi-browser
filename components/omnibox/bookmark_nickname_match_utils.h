@@ -12,12 +12,11 @@
 #include <string>
 
 #include "components/bookmarks/browser/titled_url_match.h"
-#include "components/omnibox/browser/autocomplete_match_type.h"
+#include "components/omnibox/browser/autocomplete_match.h"
 
 class AutocompleteInput;
 class AutocompleteProvider;
 class AutocompleteSchemeClassifier;
-struct AutocompleteMatch;
 
 namespace bookmarks {
 
@@ -26,7 +25,7 @@ namespace bookmarks {
 // compute the match's inline_autocompletion.
 AutocompleteMatch NicknameMatchToAutocompleteMatch(
     const TitledUrlMatch& match,
-    AutocompleteMatchType::Type type,
+    AutocompleteMatch::Type type,
     int relevance,
     int bookmark_count,
     AutocompleteProvider* provider,

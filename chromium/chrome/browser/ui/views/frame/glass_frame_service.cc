@@ -13,8 +13,14 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
+#include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
@@ -22,12 +28,6 @@
 #if BUILDFLAG(IS_MAC)
 #include "base/mac/mac_util.h"
 #endif
-
-namespace {
-// The maximum number of windows tracked by this service that can be eligible
-// for the glass frame.
-constexpr size_t kMaxWindowsTrackedForGlassFrame = 50;
-}  // namespace
 
 DEFINE_USER_DATA(GlassFrameService);
 
@@ -38,7 +38,11 @@ GlassFrameService* GlassFrameService::GetInstance() {
 
 // static
 void GlassFrameService::RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
-  registry->RegisterBooleanPref(prefs::kGlassFrameEnabled, true);
+  bool default_enabled = true;
+#if defined(ARCH_CPU_X86_FAMILY)
+  default_enabled = false;
+#endif  // defined (ARCH_CPU_X86_FAMILY)
+  registry->RegisterBooleanPref(prefs::kGlassFrameEnabled, default_enabled);
 }
 
 GlassFrameService::GlassFrameService(BrowserProcess& process)
@@ -51,6 +55,7 @@ GlassFrameService::GlassFrameService(BrowserProcess& process)
   CHECK(g_browser_process);
   PrefService* const pref_service = g_browser_process->local_state();
   CHECK(pref_service);
+  is_glass_frame_enabled_ = pref_service->GetBoolean(prefs::kGlassFrameEnabled);
   pref_change_registrar_.Init(pref_service);
   pref_change_registrar_.Add(
       prefs::kGlassFrameEnabled,
@@ -66,16 +71,7 @@ GlassFrameService::GlassFrameService(BrowserProcess& process)
   // Pre-populate the deque with the most recently activated browsers.
   browser_collection->ForEach(
       [this](BrowserWindowInterface* browser) {
-        // Break out of ForEach early when we reached the maximum number of
-        // tracked windows.
-        if (activated_browsers_.size() >= kMaxWindowsTrackedForGlassFrame) {
-          return false;
-        }
-
-        activated_browsers_.push_back(browser);
-
-        // Keep iterating if we haven't hit the maximum number of tracked
-        // windows.
+        MaybeTrackBrowser(browser);
         return true;
       },
       BrowserCollection::Order::kActivation);
@@ -89,13 +85,7 @@ base::CallbackListSubscription
 GlassFrameService::RegisterGlassFrameEligibilityChangedCallback(
     BrowserWindowInterface* browser_window_interface,
     GlassFrameEligibilityChangedCallback callback) {
-  return callbacks_.Add(base::BindRepeating(
-      [](BrowserWindowInterface* target_browser,
-         GlassFrameEligibilityChangedCallback target_callback,
-         const base::flat_set<BrowserWindowInterface*>& eligible) {
-        target_callback.Run(eligible.contains(target_browser));
-      },
-      browser_window_interface, std::move(callback)));
+  return window_callbacks_[browser_window_interface].Add(std::move(callback));
 }
 
 bool GlassFrameService::IsBrowserWindowEligible(
@@ -104,41 +94,13 @@ bool GlassFrameService::IsBrowserWindowEligible(
 }
 
 void GlassFrameService::OnBrowserActivated(BrowserWindowInterface* browser) {
-  // If the browser is already in the list, remove it since it
-  // needs to be re-added to the front of the list.
-  auto it = std::find(activated_browsers_.begin(), activated_browsers_.end(),
-                      browser);
-  if (it != activated_browsers_.end()) {
-    activated_browsers_.erase(it);
-  }
-
-  // If the list size has exceeded the maximum, remove the oldest browser.
-  if (activated_browsers_.size() >= kMaxWindowsTrackedForGlassFrame) {
-    activated_browsers_.pop_back();
-  }
-
-  activated_browsers_.push_front(browser);
-
-  const base::flat_set<BrowserWindowInterface*> new_eligible =
-      GetEligibleBrowserWindowInterfaces();
-  callbacks_.Notify(new_eligible);
+  MaybeTrackBrowser(browser);
+  OnEligibleStateChanged();
 }
 
 void GlassFrameService::OnBrowserClosed(BrowserWindowInterface* browser) {
-  const base::flat_set<BrowserWindowInterface*> old_eligible =
-      GetEligibleBrowserWindowInterfaces();
-
-  auto it = std::find(activated_browsers_.begin(), activated_browsers_.end(),
-                      browser);
-  if (it != activated_browsers_.end()) {
-    activated_browsers_.erase(it);
-  }
-
-  const base::flat_set<BrowserWindowInterface*> new_eligible =
-      GetEligibleBrowserWindowInterfaces();
-  if (old_eligible != new_eligible) {
-    callbacks_.Notify(new_eligible);
-  }
+  StopTrackingBrowser(browser);
+  OnEligibleStateChanged();
 }
 
 void GlassFrameService::OnBatterySaverActiveChanged(bool is_active) {
@@ -146,7 +108,7 @@ void GlassFrameService::OnBatterySaverActiveChanged(bool is_active) {
     return;
   }
   is_battery_saver_mode_active_ = is_active;
-  callbacks_.Notify(GetEligibleBrowserWindowInterfaces());
+  OnEligibleStateChanged();
 }
 
 void GlassFrameService::OnBatterySaverModeManagerDestroyed() {
@@ -154,23 +116,52 @@ void GlassFrameService::OnBatterySaverModeManagerDestroyed() {
   // a dangling pointer to the BatterySaverModeManager on destruction.
   battery_saver_observation_.Reset();
   is_battery_saver_mode_active_ = false;
+  OnEligibleStateChanged();
+}
+
+void GlassFrameService::OnThemeChanged() {
+  OnEligibleStateChanged();
 }
 
 base::flat_set<BrowserWindowInterface*>
-GlassFrameService::MostRecentActivatedBrowsers() {
-  base::flat_set<BrowserWindowInterface*> eligible;
-  const size_t max_eligible_count =
-      std::min(activated_browsers_.size(), kMaxGlassWindows);
-  for (size_t i = 0; i < max_eligible_count; i++) {
-    eligible.insert(activated_browsers_[i]);
-  }
-  return eligible;
+GlassFrameService::ActivationOrderedEligibleBrowsers() {
+  base::flat_set<BrowserWindowInterface*> activation_ordered_eligible_browsers;
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&activation_ordered_eligible_browsers,
+       this](BrowserWindowInterface* browser) {
+        // Stop iterating once the maximum number of glass windows is reached.
+        if (activation_ordered_eligible_browsers.size() >= kMaxGlassWindows) {
+          return false;
+        }
+        // Skip untracked windows (e.g. non-normal windows or background windows
+        // that have not yet been activated).
+        if (!tracked_browsers_.contains(browser)) {
+          return true;
+        }
+        // Skip windows currently in fullscreen mode.
+        if (SafeInvoke(ExclusiveAccessManager::From(browser))
+                .Then(&ExclusiveAccessManager::fullscreen_controller)
+                .Then(&FullscreenController::IsFullscreenForBrowser)
+                .value_or(false)) {
+          return true;
+        }
+        // Skip windows using an extension theme, which disables glass.
+        if (SafeInvoke(
+                ThemeServiceFactory::GetForProfile(browser->GetProfile()))
+                .Then(&ThemeService::UsingExtensionTheme)
+                .value_or(false)) {
+          return true;
+        }
+        activation_ordered_eligible_browsers.insert(browser);
+        return activation_ordered_eligible_browsers.size() < kMaxGlassWindows;
+      },
+      BrowserCollection::Order::kActivation);
+  return activation_ordered_eligible_browsers;
 }
 
 base::flat_set<BrowserWindowInterface*>
 GlassFrameService::GetEligibleBrowserWindowInterfaces() {
-  if (!g_browser_process->local_state()->GetBoolean(
-          prefs::kGlassFrameEnabled)) {
+  if (!is_glass_frame_enabled_) {
     return {};
   }
 
@@ -178,11 +169,74 @@ GlassFrameService::GetEligibleBrowserWindowInterfaces() {
     return {};
   }
 
-  return MostRecentActivatedBrowsers();
+  return ActivationOrderedEligibleBrowsers();
 }
 
 void GlassFrameService::OnGlassFrameEnabledPrefChanged() {
-  callbacks_.Notify(GetEligibleBrowserWindowInterfaces());
+  PrefService* const pref_service = g_browser_process->local_state();
+  CHECK(pref_service);
+  const bool is_enabled = pref_service->GetBoolean(prefs::kGlassFrameEnabled);
+  if (is_glass_frame_enabled_ == is_enabled) {
+    return;
+  }
+  is_glass_frame_enabled_ = is_enabled;
+  OnEligibleStateChanged();
+}
+
+void GlassFrameService::OnEligibleStateChanged() {
+  const base::flat_set<BrowserWindowInterface*> eligible =
+      GetEligibleBrowserWindowInterfaces();
+  for (auto& [browser, callback_list] : window_callbacks_) {
+    callback_list.Notify(eligible.contains(browser));
+  }
+}
+
+void GlassFrameService::MaybeTrackBrowser(BrowserWindowInterface* browser) {
+  if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+    return;
+  }
+  if (!fullscreen_subscriptions_.contains(browser)) {
+    if (auto* const exclusive_access_manager =
+            ExclusiveAccessManager::From(browser)) {
+      if (auto* const fullscreen_controller =
+              exclusive_access_manager->fullscreen_controller()) {
+        fullscreen_subscriptions_[browser] =
+            fullscreen_controller->RegisterOnFullscreenStateChanged(
+                base::BindRepeating(&GlassFrameService::OnEligibleStateChanged,
+                                    base::Unretained(this)));
+      }
+    }
+  }
+  if (auto* const theme_service =
+          ThemeServiceFactory::GetForProfile(browser->GetProfile())) {
+    if (!theme_observations_.IsObservingSource(theme_service)) {
+      theme_observations_.AddObservation(theme_service);
+    }
+  }
+
+  tracked_browsers_.insert(browser);
+}
+
+void GlassFrameService::StopTrackingBrowser(BrowserWindowInterface* browser) {
+  fullscreen_subscriptions_.erase(browser);
+  window_callbacks_.erase(browser);
+  tracked_browsers_.erase(browser);
+
+  if (auto* const theme_service =
+          ThemeServiceFactory::GetForProfile(browser->GetProfile())) {
+    bool is_still_used = false;
+    for (BrowserWindowInterface* tracked : tracked_browsers_) {
+      if (ThemeServiceFactory::GetForProfile(tracked->GetProfile()) ==
+          theme_service) {
+        is_still_used = true;
+        break;
+      }
+    }
+    if (!is_still_used &&
+        theme_observations_.IsObservingSource(theme_service)) {
+      theme_observations_.RemoveObservation(theme_service);
+    }
+  }
 }
 
 void GlassFrameService::LogGlassFramePreferredLook() {

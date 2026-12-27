@@ -11,6 +11,9 @@
 #include <cassert>
 #include <type_traits>
 
+#include "third_party/jni_zero/generate_jni/JniPtrImpl_jni.h"
+#include "third_party/jni_zero/generate_jni/JniRawPtrImpl_jni.h"
+#include "third_party/jni_zero/generate_jni/JniUniquePtrImpl_jni.h"
 #include "third_party/jni_zero/generate_jni/JniZero_jni.h"
 #include "third_party/jni_zero/jni_methods.h"
 #include "third_party/jni_zero/jni_zero_internal.h"
@@ -39,6 +42,16 @@ static_assert(std::is_same<JArray<jobject>, jobjectArray>::value);
 static_assert(std::is_same<JArray<bool>, jbooleanArray>::value);
 
 namespace jni_zero {
+namespace internal {
+RawPtrWrapFn g_raw_ptr_wrap_fn = nullptr;
+RawPtrReleaseFn g_raw_ptr_release_fn = nullptr;
+}  // namespace internal
+
+void SetRawPtrHooks(RawPtrWrapFn wrap_fn, RawPtrReleaseFn release_fn) {
+  internal::g_raw_ptr_wrap_fn = wrap_fn;
+  internal::g_raw_ptr_release_fn = release_fn;
+}
+
 namespace {
 
 
@@ -144,7 +157,8 @@ void InitVM(JavaVM* vm) {
   // Mark as used when multiplexing not enabled.
   (void)&Java_JniZero_crashIfMultiplexingMisaligned;
 #endif
-  ScopedJavaLocalRef<JArray<jobject>> globals = JniZeroJni::init(env);
+  ScopedJavaLocalRef<JArray<jobject>> globals =
+      JniZeroJni::init(env, internal::g_raw_ptr_release_fn != nullptr);
   jobject empty_list = env->GetObjectArrayElement(globals.obj(), 0);
   jobject empty_map = env->GetObjectArrayElement(globals.obj(), 1);
   jobject jni_class_loader = env->GetObjectArrayElement(globals.obj(), 2);
@@ -217,7 +231,10 @@ void SetClassResolver(jclass (*resolver)(JNIEnv*, const char*)) {
 
 void SetClassLoader(JNIEnv* env, const JavaRef<jobject>& class_loader) {
   JNI_ZERO_DCHECK(class_loader);
-  g_class_loader.Reset(env, class_loader);
+  // g_class_loader is used by codegen to resolve classes. Rather than
+  // introduce a lock when resolving classes, leak the old ref.
+  // https://crbug.com/542753540
+  g_class_loader.ResetAndLeak(env, class_loader);
 }
 
 ScopedJavaLocalRef<jclass> GetClass(JNIEnv* env, const char* class_name) {
@@ -372,6 +389,56 @@ jclass LazyGetClass(JNIEnv* env,
     }
   }
   return ret;
+}
+
+ScopedJavaLocalRef<jobject> CreateJavaJniPtr(JNIEnv* env, jlong ptr) {
+  if (!ptr) {
+    return nullptr;
+  }
+  return Java_JniPtrImpl_Constructor(env, ptr);
+}
+
+ScopedJavaLocalRef<jobject> CreateJavaJniUniquePtr(JNIEnv* env,
+                                                   jlong ptr,
+                                                   jlong deleter) {
+  if (!ptr) {
+    return nullptr;
+  }
+  return Java_JniUniquePtrImpl_Constructor(env, ptr, deleter);
+}
+
+ScopedJavaLocalRef<jobject> CreateJavaJniRawPtr(JNIEnv* env, jlong ptr) {
+  if (!ptr) {
+    return nullptr;
+  }
+  if (internal::g_raw_ptr_wrap_fn) {
+    internal::g_raw_ptr_wrap_fn(static_cast<uintptr_t>(ptr));
+  }
+  return Java_JniRawPtrImpl_Constructor(env, ptr);
+}
+
+void ReleaseJavaJniPtr(JNIEnv* env, const JavaRef<jobject>& obj) {
+  if (obj.is_null()) {
+    return;
+  }
+  // Called straight after the Java method returns, so an exception may still be
+  // pending. Generated calls treat a pending exception as fatal, so stash it.
+  ScopedJavaLocalRef<jthrowable> pending;
+  if (env->ExceptionCheck()) {
+    pending = AdoptRef(env, env->ExceptionOccurred());
+    env->ExceptionClear();
+  }
+  Java_JniPtrImpl_release(env, obj);
+  if (pending) {
+    env->Throw(pending.obj());
+  }
+}
+
+jlong GetJavaJniPtrRawValue(JNIEnv* env, const JavaRef<jobject>& obj) {
+  if (obj.is_null()) {
+    return 0;
+  }
+  return Java_JniZero_getNativePtr(env, obj);
 }
 
 }  // namespace internal

@@ -9,7 +9,6 @@ source_set("infobars") {
   public = [
     "confirm_infobar_creator.h",
     "infobar_features.h",
-    "infobar_responder.h",
     "infobar_spec.h",
     "simple_alert_infobar_creator.h",
   ]
@@ -17,7 +16,6 @@ source_set("infobars") {
   sources = [
     "confirm_infobar_creator.cc",
     "infobar_features.cc",
-    "infobar_responder.cc",
     "infobar_spec.cc",
     "simple_alert_infobar_creator.cc",
   ]
@@ -38,10 +36,22 @@ source_set("infobars") {
 
   deps = [
     "//chrome/app:generated_resources",
+    "//chrome/app:generated_resources_grit",
     "//chrome/browser/ui:ui_features",
+    "//components/omnibox/browser:vector_icons",
     "//components/strings:components_strings",
+    "//components/vector_icons",
+    "//content/public/browser",
     "//ui/base",
   ]
+
+  if (is_win || is_mac) {
+    deps += [ "//chrome/browser/ui/startup/default_browser_prompt/pin_infobar" ]
+  }
+
+  if (!is_android) {
+    deps += [ "//chrome/browser/ui/tabs:tab_strip" ]
+  }
 
   if (toolkit_views) {
     deps += [ "//chrome/browser/ui/views/infobars" ]
@@ -54,10 +64,13 @@ source_set("test_support") {
   sources = [
     "test_support/infobar_observer.cc",
     "test_support/infobar_observer.h",
+    "test_support/infobar_responder.cc",
+    "test_support/infobar_responder.h",
   ]
 
   deps = [
     "//base",
+    "//components/infobars/content",
     "//components/infobars/core",
   ]
 }
@@ -93,15 +106,19 @@ if (!is_android) {
       "//base",
       "//chrome/browser/devtools",
       "//chrome/browser/infobars:test_support",
+      "//chrome/browser/omnibox",
       "//chrome/browser/ui",
       "//chrome/browser/ui:collected_cookies_infobar_delegate",
       "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/omnibox",
       "//chrome/browser/ui/page_info",
       "//chrome/browser/ui/select_file_policy",
       "//chrome/browser/ui/startup",
       "//chrome/browser/ui/tab_sharing",
       "//chrome/browser/ui/tab_sharing:test_support",
       "//chrome/browser/ui/test:test_support",
+      "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/test:test_support",
       "//chrome/test:test_support_ui",
       "//components/infobars/content",
@@ -113,7 +130,10 @@ if (!is_android) {
     ]
 
     if (is_win || is_mac || is_linux) {
-      deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
+      deps += [
+        "//chrome/browser/ui/startup/default_browser_prompt",
+        "//chrome/browser/ui/views/session_restore_infobar",
+      ]
     }
 
     if (toolkit_views) {

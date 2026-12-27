@@ -20,19 +20,18 @@ import android.text.TextUtils;
 import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.ContextUtils;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ScreenStateReceiver;
 import org.chromium.base.SysUtils;
 import org.chromium.base.TimeUtils;
 import org.chromium.base.metrics.RecordHistogram;
-import org.chromium.build.BuildConfig;
 import org.chromium.build.annotations.EnsuresNonNullIf;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.build.annotations.RequiresNonNull;
 import org.chromium.components.browser_ui.media.MediaSessionUma.MediaSessionActionSource;
 import org.chromium.components.favicon.LargeIconBridge;
-import org.chromium.components.url_formatter.UrlFormatter;
 import org.chromium.content_public.browser.MediaSession;
 import org.chromium.content_public.browser.MediaSessionObserver;
 import org.chromium.content_public.browser.NavigationHandle;
@@ -56,6 +55,7 @@ import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
 import org.chromium.build.BuildConfig;
 import org.vivaldi.browser.common.VivaldiIntentHandler;
+import org.vivaldi.browser.common.VivaldiStoppedMediaController;
 
 /**
  * Glue code that relays events from the {@link org.chromium.content.browser.MediaSession} for a
@@ -76,7 +76,9 @@ public class MediaSessionHelper implements MediaImageCallback {
     private @Nullable Bitmap mPageMediaImage;
     @VisibleForTesting public @Nullable Bitmap mFavicon;
     private @Nullable Bitmap mCurrentMediaImage;
-    private @Nullable String mOrigin;
+    // The origin of the media session. Defaults to an empty string to guarantee
+    // a non-null origin when constructing MediaNotificationInfo before the origin is resolved.
+    private String mOrigin = "";
     private int mPreviousVolumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE;
     @VisibleForTesting public MediaNotificationInfo.@Nullable Builder mNotificationInfoBuilder;
     // The fallback title if |mPageMetadata| is null or its title is empty.
@@ -107,10 +109,13 @@ public class MediaSessionHelper implements MediaImageCallback {
         }
     }
 
-    public static @Nullable MediaSessionHelper sInstanceForTesting;
-
     public ScreenStateReceiver.ScreenStateObserver getScreenStateObserverForTesting() {
         return mScreenStateObserver;
+    }
+
+    public AudioBecomingNoisyReceiver.AudioBecomingNoisyObserver
+            getAudioBecomingNoisyObserverForTesting() {
+        return mAudioBecomingNoisyObserver;
     }
 
     // To track deep sleep duration between screen off and screen on.
@@ -118,12 +123,25 @@ public class MediaSessionHelper implements MediaImageCallback {
     private boolean mIsPaused;
     private long mTimeOfLastUnplugPauseMs;
 
+    // Vivaldi VAB-13569
+    private static final int VIVALDI_HIDE_NOTIFICATION_DELAY_MILLIS = 5000;
+    private static final int VIVALDI_TRACK_CHANGE_HIDE_DELAY_MILLIS = 15000;
+    private static final long VIVALDI_TRACK_CHANGE_WINDOW_MILLIS = 2000L;
+    private long mTimeOfLastTrackChangeMs;
+
+    // Vivaldi VAB-13716
+    private final VivaldiStoppedMediaController mVivaldiStopped = createVivaldiStoppedController();
+    // End Vivaldi
+
     // Handles actions when the screen turns off/on, such as hiding the notification or pausing
     // media.
     private final ScreenStateReceiver.ScreenStateObserver mScreenStateObserver =
             new ScreenStateReceiver.ScreenStateObserver() {
                 @Override
                 public void onScreenOff(Context context, Intent intent) {
+                    // Vivaldi VAB-13716
+                    if (BuildConfig.IS_VIVALDI) mVivaldiStopped.onScreenOff();
+
                     // Hide the notification immediately if we are currently waiting to hide it
                     // (e.g. because the media became uncontrollable). This is safe because
                     // `mHideNotificationDelayedTask` is cleared when media becomes controllable
@@ -140,9 +158,9 @@ public class MediaSessionHelper implements MediaImageCallback {
 
                 @Override
                 public void onScreenOn(Context context, Intent intent) {
-                    // Only pause if the feature is enabled to avoid regressing background audio
-                    // on standard Android phones.
-                    if (!MediaFeatureList.sPauseMediaOnSystemSleepAndroid.isEnabled()) return;
+                    // Only pause on desktop devices (e.g. laptop lid close) to avoid regressing
+                    // background audio on standard Android phones.
+                    if (!DeviceInfo.isDesktop()) return;
 
                     // If the baseline is INVALID_DEEP_SLEEP_TIME, we didn't observe a Screen Off
                     // event first.
@@ -175,13 +193,9 @@ public class MediaSessionHelper implements MediaImageCallback {
                         public void onAudioBecomingNoisy() {
                             if (mIsPaused) return;
 
-                            // Query native flag directly via JNI.
-                            boolean noPause =
-                                    MediaFeatureMap.getInstance()
-                                            .isEnabledInNative(
-                                                    MediaFeatureList
-                                                            .NO_PAUSE_MEDIA_ON_HEADPHONE_UNPLUG);
-                            boolean shouldPause = !noPause;
+                            // On desktop devices, do not pause media when headphones are unplugged
+                            // to align with standard desktop behavior.
+                            boolean shouldPause = !DeviceInfo.isDesktop();
 
                             if (mMediaSessionObserver != null
                                     && mMediaSessionObserver.getMediaSession() != null) {
@@ -209,6 +223,9 @@ public class MediaSessionHelper implements MediaImageCallback {
                             MediaSessionHelper.convertMediaActionSourceToUMA(actionSource));
 
                     if (mMediaSessionObserver.getMediaSession() == null) return;
+
+                    // Vivaldi VAB-13716
+                    if (BuildConfig.IS_VIVALDI) mVivaldiStopped.onPlayRequested();
 
                     mMediaSessionObserver.getMediaSession().resume(SuspendType.UI);
                 }
@@ -243,6 +260,12 @@ public class MediaSessionHelper implements MediaImageCallback {
                 @Override
                 public void onMediaSessionAction(int action) {
                     if (!MediaSessionAction.isKnownValue(action)) return;
+                    // Vivaldi VAB-13569
+                    if (BuildConfig.IS_VIVALDI
+                            && (action == MediaSessionAction.NEXT_TRACK
+                                    || action == MediaSessionAction.PREVIOUS_TRACK)) {
+                        mTimeOfLastTrackChangeMs = TimeUtils.elapsedRealtimeMillis();
+                    } // End Vivaldi
                     if (mMediaSessionObserver != null) {
                         assumeNonNull(mMediaSessionObserver.getMediaSession())
                                 .didReceiveAction(action);
@@ -261,14 +284,12 @@ public class MediaSessionHelper implements MediaImageCallback {
         if (mHideNotificationDelayedTask != null) return;
 
         mHideNotificationDelayedTask =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        mHideNotificationDelayedTask = null;
-                        hideNotificationInternal();
-                    }
+                () -> {
+                    mHideNotificationDelayedTask = null;
+                    hideNotificationInternal();
                 };
-        mHandler.postDelayed(mHideNotificationDelayedTask, HIDE_NOTIFICATION_DELAY_MILLIS);
+        // Vivaldi VAB-13569
+        mHandler.postDelayed(mHideNotificationDelayedTask, getHideNotificationDelayMillis());
 
         mNotificationInfoBuilder = null;
         mFavicon = null;
@@ -290,6 +311,9 @@ public class MediaSessionHelper implements MediaImageCallback {
      * by {@link #hideNotificationDelayed()} and {@link #hideNotificationImmediately()}.
      */
     private void hideNotificationInternal() {
+        // Vivaldi VAB-13716
+        mVivaldiStopped.onNotificationHidden();
+        // End Vivaldi
         mDelegate.hideMediaNotification();
         Activity activity = getActivity();
         if (activity != null) {
@@ -325,6 +349,15 @@ public class MediaSessionHelper implements MediaImageCallback {
                 }
                 if (!isControllable) {
                     mTimeOfLastUnplugPauseMs = 0;
+                    // Vivaldi VAB-13716
+                    if (BuildConfig.IS_VIVALDI && mVivaldiStopped.onSessionUncontrollable()) {
+                        return;
+                    } // End Vivaldi
+                    // Vivaldi VAB-13569
+                    if (BuildConfig.IS_VIVALDI) {
+                        hideNotificationDelayed();
+                        return;
+                    } // End Vivaldi
                     if (isDeviceLocked()) {
                         hideNotificationImmediately();
                     } else {
@@ -332,10 +365,18 @@ public class MediaSessionHelper implements MediaImageCallback {
                     }
                     return;
                 }
+                // Vivaldi VAB-13716
+                if (BuildConfig.IS_VIVALDI) mVivaldiStopped.onSessionControllable();
                 assumeNonNull(mWebContents);
-                assumeNonNull(mOrigin);
 
+                // Initialize fallback title from origin if no page title was set yet.
+                maybeSetFallbackTitleFromOrigin(null);
+
+                mCurrentMetadata = getMetadata();
+                mCurrentMediaImage = getCachedNotificationImage();
+                rebaseMediaPosition(isPaused);
                 Intent contentIntent = mDelegate.createBringTabToFrontIntent();
+
                 // Vivaldi
                 if (BuildConfig.IS_OEM_MERCEDES_BUILD) {
                     if (!isPaused) {
@@ -358,13 +399,8 @@ public class MediaSessionHelper implements MediaImageCallback {
                             }
                         }
                     }
-                }
+                } // End Vivaldi
 
-                if (mFallbackTitle == null) mFallbackTitle = sanitizeMediaTitle(mOrigin);
-
-                mCurrentMetadata = getMetadata();
-                mCurrentMediaImage = getCachedNotificationImage();
-                rebaseMediaPosition(isPaused);
                 mNotificationInfoBuilder =
                         mDelegate
                                 .createMediaNotificationInfoBuilder()
@@ -372,7 +408,6 @@ public class MediaSessionHelper implements MediaImageCallback {
                                 .setPaused(isPaused)
                                 .setOrigin(mOrigin)
                                 .setPrivate(mWebContents.isIncognito())
-                                .setNotificationSmallIcon(R.drawable.chrome_product_vd_24)
                                 .setNotificationLargeIcon(mCurrentMediaImage)
                                 .setMediaSessionImage(mPageMediaImage)
                                 .setActions(
@@ -384,16 +419,15 @@ public class MediaSessionHelper implements MediaImageCallback {
                                 .setMediaSessionActions(mMediaSessionActions)
                                 .setMediaPosition(mMediaPosition);
 
-                // Show a default icon in incognito contents, as they don't show the media icon.
-                // Also show a default icon if we won't get a favicon from {@link mDelegate}. If the
-                // delegate will pass a favicon later, show nothing for now; we expect the favicon
-                // to arrive quickly.
-                if (mWebContents.isIncognito()
-                        || (mCurrentMediaImage == null && !fetchLargeFaviconImage())) {
-                    mNotificationInfoBuilder.setDefaultNotificationLargeIcon(
-                            R.drawable.chrome_product_vd_24);
+                // Kick off a favicon fetch to use as fallback artwork, except in incognito
+                // contents, which don't show the media icon. If a favicon arrives later, the
+                // notification is updated with it; until then no artwork is shown.
+                if (!mWebContents.isIncognito() && mCurrentMediaImage == null) {
+                    fetchLargeFaviconImage();
                 }
                 showNotification();
+                // Vivaldi VAB-13716
+                if (BuildConfig.IS_VIVALDI) mVivaldiStopped.updatePausedLiveStream();
                 Activity activity = getActivity();
                 if (activity != null) {
                     activity.setVolumeControlStream(AudioManager.STREAM_MUSIC);
@@ -401,14 +435,25 @@ public class MediaSessionHelper implements MediaImageCallback {
             }
 
             @Override
-            public void mediaSessionMetadataChanged(MediaMetadata metadata) {
+            public void mediaSessionMetadataChanged(@Nullable MediaMetadata metadata) {
                 mPageMetadata = metadata;
+                String previousOrigin = mOrigin;
+                mOrigin = (metadata != null) ? metadata.getSourceTitle() : "";
+                // If mFallbackTitle was previously tracking the old origin, update it to
+                // the new origin without overriding any page title set via titleWasSet().
+                maybeSetFallbackTitleFromOrigin(previousOrigin);
                 updateNotificationMetadata();
             }
 
             @Override
             public void mediaSessionActionsChanged(Set<Integer> actions) {
                 mMediaSessionActions = actions;
+                // Vivaldi VAB-13716
+                if (BuildConfig.IS_VIVALDI
+                        && mVivaldiStopped.onActionsChanged(
+                                actions.contains(MediaSessionAction.PLAY))) {
+                    return;
+                } // End Vivaldi
                 updateNotificationActions();
             }
 
@@ -421,6 +466,8 @@ public class MediaSessionHelper implements MediaImageCallback {
             @Override
             public void mediaSessionPositionChanged(@Nullable MediaPosition position) {
                 mMediaPosition = position;
+                // Vivaldi VAB-13716
+                if (BuildConfig.IS_VIVALDI) mVivaldiStopped.updatePausedLiveStream();
                 updateNotificationPosition();
             }
 
@@ -475,9 +522,7 @@ public class MediaSessionHelper implements MediaImageCallback {
                             return;
                         }
 
-                        mOrigin =
-                                UrlFormatter.formatUrlForDisplayOmitSchemeOmitTrivialSubdomains(
-                                        webContents.getVisibleUrl().getOrigin().getSpec());
+                        mOrigin = "";
                         mFavicon = null;
                         mPageMediaImage = null;
                         mPageMetadata = null;
@@ -489,6 +534,12 @@ public class MediaSessionHelper implements MediaImageCallback {
                         // changed.
                         mCurrentMetadata = getMetadata();
                         mMediaSessionActions = Collections.emptySet();
+
+                        // Vivaldi VAB-13716
+                        if (BuildConfig.IS_VIVALDI && mVivaldiStopped.isKeepingStopped()) {
+                            hideNotificationImmediately();
+                            return;
+                        } // End Vivaldi
 
                         if (isNotificationHidingOrHidden()) return;
 
@@ -511,6 +562,10 @@ public class MediaSessionHelper implements MediaImageCallback {
 
                     @Override
                     public void onVisibilityChanged(@Visibility int visibility) {
+                        // Vivaldi VAB-13716
+                        if (BuildConfig.IS_VIVALDI) {
+                            mVivaldiStopped.onVisibilityChanged(visibility == Visibility.VISIBLE);
+                        } // End Vivaldi
                         // We should activate back the MediaSession eagerly when the WC is visible
                         // again because some old versions of Android will only notify the latest
                         // activated MediaSession. However, we shouldn't attempt to activate a
@@ -548,6 +603,8 @@ public class MediaSessionHelper implements MediaImageCallback {
         mMediaSessionObserver.stopObserving();
         mMediaSessionObserver = null;
         mMediaSessionActions = Collections.emptySet();
+        // Vivaldi VAB-13716
+        mVivaldiStopped.cancelPausedLiveStream();
     }
 
     /** An interface for dispatching embedder-specific behavior. */
@@ -555,8 +612,12 @@ public class MediaSessionHelper implements MediaImageCallback {
         /** Returns an intent that brings the associated web contents to the front. */
         Intent createBringTabToFrontIntent();
 
-        /** Returns the {@link LargeIconBridge} to be used while obtaining icons. */
-        LargeIconBridge getLargeIconBridge();
+        /**
+         * Returns the {@link LargeIconBridge} to be used while obtaining icons, or null if the
+         * embedder doesn't provide a LargeIconService (e.g. WebView), in which case favicons won't
+         * be used as fallback artwork.
+         */
+        @Nullable LargeIconBridge getLargeIconBridge();
 
         /**
          * Creates a {@link MediaNotificationInfo.Builder} with basic embedder-specific
@@ -590,11 +651,6 @@ public class MediaSessionHelper implements MediaImageCallback {
 
         ScreenStateReceiver.addObserver(mScreenStateObserver);
         AudioBecomingNoisyReceiver.addObserver(mAudioBecomingNoisyObserver);
-
-        if (BuildConfig.IS_FOR_TEST) {
-            sInstanceForTesting = this;
-            ResettersForTesting.register(() -> sInstanceForTesting = null);
-        }
     }
 
     /**
@@ -673,6 +729,7 @@ public class MediaSessionHelper implements MediaImageCallback {
         int size = MediaNotificationImageUtils.MINIMAL_MEDIA_IMAGE_SIZE_PX;
         if (mLargeIconBridge == null) {
             mLargeIconBridge = mDelegate.getLargeIconBridge();
+            if (mLargeIconBridge == null) return false;
         }
         LargeIconBridge.LargeIconCallback callback =
                 new LargeIconBridge.LargeIconCallback() {
@@ -720,14 +777,22 @@ public class MediaSessionHelper implements MediaImageCallback {
     public void setLargeIcon(@Nullable Bitmap icon) {
         if (isNotificationHidingOrHidden()) return;
 
-        if (icon == null) {
-            // If we do not have any favicon then make sure we show default sound icon. This
-            // icon is used by notification manager only if we do not show any icon.
-            mNotificationInfoBuilder.setDefaultNotificationLargeIcon(
-                    R.drawable.chrome_product_vd_24);
-            showNotification();
-        } else {
+        // A null icon means no favicon is available; the notification simply keeps showing
+        // no artwork.
+        if (icon != null) {
             updateFavicon(icon);
+        }
+    }
+
+    /**
+     * Updates {@link #mFallbackTitle} to track {@link #mOrigin} if uninitialized or if previously
+     * derived from {@code previousOrigin}. Preserves real page titles set via {@link #titleWasSet}.
+     */
+    private void maybeSetFallbackTitleFromOrigin(@Nullable String previousOrigin) {
+        if (TextUtils.isEmpty(mFallbackTitle)
+                || (!TextUtils.isEmpty(previousOrigin)
+                        && TextUtils.equals(mFallbackTitle, sanitizeMediaTitle(previousOrigin)))) {
+            mFallbackTitle = sanitizeMediaTitle(mOrigin);
         }
     }
 
@@ -743,6 +808,7 @@ public class MediaSessionHelper implements MediaImageCallback {
 
         mCurrentMetadata = newMetadata;
         mNotificationInfoBuilder.setMetadata(mCurrentMetadata);
+        mNotificationInfoBuilder.setOrigin(mOrigin);
         showNotification();
     }
 
@@ -754,7 +820,11 @@ public class MediaSessionHelper implements MediaImageCallback {
     private MediaMetadata getMetadata() {
         String artist = "";
         String album = "";
+        String sourceTitle = mOrigin;
         if (mPageMetadata != null) {
+            if (!TextUtils.isEmpty(mPageMetadata.getSourceTitle())) {
+                sourceTitle = mPageMetadata.getSourceTitle();
+            }
             if (!TextUtils.isEmpty(mPageMetadata.getTitle())) return mPageMetadata;
 
             artist = mPageMetadata.getArtist();
@@ -764,11 +834,12 @@ public class MediaSessionHelper implements MediaImageCallback {
         if (mCurrentMetadata != null
                 && TextUtils.equals(mFallbackTitle, mCurrentMetadata.getTitle())
                 && TextUtils.equals(artist, mCurrentMetadata.getArtist())
-                && TextUtils.equals(album, mCurrentMetadata.getAlbum())) {
+                && TextUtils.equals(album, mCurrentMetadata.getAlbum())
+                && TextUtils.equals(sourceTitle, mCurrentMetadata.getSourceTitle())) {
             return mCurrentMetadata;
         }
 
-        return new MediaMetadata(mFallbackTitle, artist, album);
+        return new MediaMetadata(mFallbackTitle, artist, album, sourceTitle);
     }
 
     private void updateNotificationActions() {
@@ -825,4 +896,100 @@ public class MediaSessionHelper implements MediaImageCallback {
                 ? sOverriddenMediaSession
                 : MediaSession.fromWebContents(contents);
     }
+
+    // Vivaldi VAB-13569
+    private int getHideNotificationDelayMillis() {
+        if (!BuildConfig.IS_VIVALDI) return HIDE_NOTIFICATION_DELAY_MILLIS;
+        long sinceTrackChangeMs =
+                TimeUtils.elapsedRealtimeMillis() - mTimeOfLastTrackChangeMs;
+        return sinceTrackChangeMs <= VIVALDI_TRACK_CHANGE_WINDOW_MILLIS
+                ? VIVALDI_TRACK_CHANGE_HIDE_DELAY_MILLIS
+                : VIVALDI_HIDE_NOTIFICATION_DELAY_MILLIS;
+    }
+
+    // Vivaldi VAB-13716
+    /** A closed tab stays alive until its closure is committed, so it hides the notification. */
+    public void hideNotificationForClosingTab() {
+        hideNotificationImmediately();
+    }
+
+    private VivaldiStoppedMediaController createVivaldiStoppedController() {
+        return new VivaldiStoppedMediaController(
+                new VivaldiStoppedMediaController.Host() {
+                    @Override
+                    public boolean isNotificationHidingOrHidden() {
+                        return MediaSessionHelper.this.isNotificationHidingOrHidden();
+                    }
+
+                    @Override
+                    public boolean isPaused() {
+                        return mIsPaused;
+                    }
+
+                    @Override
+                    public boolean hasPlayAction() {
+                        return mMediaSessionActions.contains(MediaSessionAction.PLAY);
+                    }
+
+                    @Override
+                    public boolean hasLiveStreamPosition() {
+                        // A negative duration is how an infinite one is passed to Java.
+                        return mMediaPosition != null && mMediaPosition.getDuration() < 0;
+                    }
+
+                    @Override
+                    public boolean isTabVisible() {
+                        return mWebContents != null
+                                && mWebContents.getVisibility() == Visibility.VISIBLE;
+                    }
+
+                    @Override
+                    public long getHideDelayMillis() {
+                        return getHideNotificationDelayMillis();
+                    }
+
+                    @Override
+                    public void postDelayed(Runnable task, long delayMillis) {
+                        mHandler.postDelayed(task, delayMillis);
+                    }
+
+                    @Override
+                    public void removeCallbacks(Runnable task) {
+                        mHandler.removeCallbacks(task);
+                    }
+
+                    @Override
+                    public void showStoppedPresentation() {
+                        mIsPaused = true;
+                        mMediaPosition = null;
+                        mCurrentMetadata = getMetadata();
+                        mCurrentMediaImage = getCachedNotificationImage();
+
+                        assumeNonNull(mNotificationInfoBuilder)
+                                .setPaused(true)
+                                .setMetadata(mCurrentMetadata)
+                                .setNotificationLargeIcon(mCurrentMediaImage)
+                                .setMediaSessionImage(mPageMediaImage)
+                                .setMediaPosition(null)
+                                .setMediaSessionActions(mMediaSessionActions)
+                                .setActions(
+                                        MediaNotificationInfo.ACTION_PLAY_PAUSE
+                                                | MediaNotificationInfo.ACTION_SWIPEAWAY);
+                        showNotification();
+                    }
+
+                    @Override
+                    public void showPlayRequestedPresentation() {
+                        mIsPaused = false;
+                        assumeNonNull(mNotificationInfoBuilder).setPaused(false);
+                        showNotification();
+                    }
+
+                    @Override
+                    public void hideNotification() {
+                        hideNotificationImmediately();
+                    }
+                });
+    }
+    // End Vivaldi
 }

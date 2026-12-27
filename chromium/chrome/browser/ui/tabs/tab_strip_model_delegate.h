@@ -10,13 +10,13 @@
 #include <vector>
 
 #include "base/functional/callback_forward.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/common/buildflags.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
 
-class Browser;
 class BrowserWindowInterface;
 class GURL;
 
@@ -59,8 +59,8 @@ class TabStripModelDelegate {
 
   virtual ~TabStripModelDelegate() = default;
 
-  // Adds a tab to the model and loads |url| in the tab. If |url| is an empty
-  // URL, then the new tab-page is loaded instead. An |index| value of -1
+  // Adds a tab to the model and loads `url` in the tab. If `url` is an empty
+  // URL, then the new tab-page is loaded instead. An `index` value of -1
   // means to append the contents to the end of the tab strip.
   virtual void AddTabAt(
       const GURL& url,
@@ -70,7 +70,7 @@ class TabStripModelDelegate {
       bool pinned = false) = 0;
 
   // Asks for a new TabStripModel to be created and the given web contentses to
-  // be added to it. Its size and position are reflected in |window_bounds|.
+  // be added to it. Its size and position are reflected in `window_bounds`.
   // Returns the Browser object representing the newly created window and tab
   // strip. This does not show the window; it's up to the caller to do so.
   //
@@ -88,9 +88,10 @@ class TabStripModelDelegate {
     // A bitmask of TabStripModel::AddTabTypes to apply to the added contents.
     int add_types = 0;
   };
-  virtual Browser* CreateNewStripWithTabs(std::vector<NewStripContents> tabs,
-                                          const gfx::Rect& window_bounds,
-                                          bool maximize) = 0;
+  virtual BrowserWindowInterface* CreateNewStripWithTabs(
+      std::vector<NewStripContents> tabs,
+      const gfx::Rect& window_bounds,
+      bool maximize) = 0;
 
   // Notifies the delegate that the specified WebContents will be added to the
   // tab strip (via insertion/appending/replacing existing) and allows it to do
@@ -118,17 +119,17 @@ class TabStripModelDelegate {
   virtual void MoveToExistingWindow(const std::vector<int>& indices,
                                     int browser_index) = 0;
 
-  // Returns whether the contents at |indices| can be moved from the current
+  // Returns whether the contents at `indices` can be moved from the current
   // tabstrip to a different window.
   virtual bool CanMoveTabsToWindow(const std::vector<int>& indices) = 0;
 
-  // Removes the contents at |indices| from this tab strip and places it into a
+  // Removes the contents at `indices` from this tab strip and places it into a
   // new window.
   virtual void MoveTabsToNewWindow(const std::vector<int>& indices) = 0;
 
-  // Moves all the tabs in the specified |group| to a new window, keeping them
+  // Moves all the tabs in the specified `group` to a new window, keeping them
   // grouped. The group in the new window will have the same appearance as
-  // |group| but a different ID, since IDs can't be shared across windows.
+  // `group` but a different ID, since IDs can't be shared across windows.
   virtual void MoveGroupToNewWindow(const tab_groups::TabGroupId& group) = 0;
 
   // Creates an entry in the historical tab database for the specified
@@ -138,11 +139,11 @@ class TabStripModelDelegate {
       content::WebContents* contents) = 0;
 
   // Creates an entry in the historical group database for the specified
-  // |group|.
+  // `group`.
   virtual void CreateHistoricalGroup(const tab_groups::TabGroupId& group) = 0;
 
   // Creates an entry in the historical split database for the specified
-  // |split_id|.
+  // `split_id`.
   virtual void CreateHistoricalSplit(
       const split_tabs::SplitTabId& split_id) = 0;
 
@@ -175,7 +176,7 @@ class TabStripModelDelegate {
       content::WebContents* contents) = 0;
 
   // Returns true if we should run unload listeners before attempts
-  // to close |contents|.
+  // to close `contents`.
   virtual bool ShouldRunUnloadListenerBeforeClosing(
       content::WebContents* contents) = 0;
 
@@ -238,6 +239,19 @@ class TabStripModelDelegate {
   virtual void GlicUnpinTabsFromAllConversations(
       base::span<const tabs::TabHandle> tab_handles);
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
+  // Requests closing the specified tab, performing all closability checks,
+  // user prompts (e.g. UnloadController, group deletion dialogs), and fallback
+  // tab creation. If `on_approved` is provided, it is executed once all checks
+  // and prompts pass, before performing default tab destruction.
+  virtual void CloseTab(
+      const tabs::TabInterface* tab,
+      CloseTabSource source,
+      base::OnceCallback<void(CloseTabSource)> on_approved) = 0;
+
+  void CloseTab(const tabs::TabInterface* tab, CloseTabSource source) {
+    CloseTab(tab, source, base::OnceCallback<void(CloseTabSource)>());
+  }
 };
 
 #endif  // CHROME_BROWSER_UI_TABS_TAB_STRIP_MODEL_DELEGATE_H_

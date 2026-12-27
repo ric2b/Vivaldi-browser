@@ -7,24 +7,26 @@
 #include <optional>
 
 #include "base/callback_list.h"
+#include "base/feature_list.h"
 #include "base/logging.h"
 #include "base/notimplemented.h"
 #include "base/numerics/checked_math.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/extensions/extension_view_host.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
-#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/extensions/extension_action_view_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/views/extensions/extension_action_delegate_desktop.h"
 #include "chrome/browser/ui/views/extensions/extensions_menu_coordinator.h"
+#include "chrome/browser/ui/views/extensions/extensions_menu_view.h"
 #include "chrome/browser/ui/webui/util/image_util.h"
 #include "chrome/browser/ui/webui/webui_toolbar/icon_table.h"
 #include "components/browser_apis/ui_controllers/toolbar/icon_handle.h"
 #include "content/public/browser/web_ui.h"
+#include "extensions/common/extension_features.h"
 #include "mojo/public/cpp/bindings/clone_traits.h"
 #include "ui/base/models/image_model_utils.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
@@ -52,6 +54,10 @@ class WebUIToolbarExtensionsContainer::ActionInfo {
   }
 
   ExtensionActionViewModel* model() { return model_.get(); }
+
+  WebUIBubbleReopenSuppressor& reopen_suppressor() {
+    return reopen_suppressor_;
+  }
 
   extensions_bar::mojom::ExtensionActionInfoPtr ToMojo() {
     content::WebContents* web_contents =
@@ -87,6 +93,7 @@ class WebUIToolbarExtensionsContainer::ActionInfo {
   std::unique_ptr<ExtensionActionViewModel> model_;
   base::CallbackListSubscription model_subscription_;
   toolbar_ui_api::IconHandle icon_handle_;
+  WebUIBubbleReopenSuppressor reopen_suppressor_;
 };
 
 // This is based on ExtensionContextMenuController.
@@ -187,7 +194,10 @@ WebUIToolbarExtensionsContainer::WebUIToolbarExtensionsContainer(
       icon_table_(icon_table),
       model_(*ToolbarActionsModel::Get(browser.GetProfile())),
       extensions_menu_coordinator_(
-          std::make_unique<ExtensionsMenuCoordinator>(&browser, this)) {
+          base::FeatureList::IsEnabled(
+              extensions_features::kExtensionsMenuAccessControl)
+              ? std::make_unique<ExtensionsMenuCoordinator>(&browser, this)
+              : nullptr) {
   CreateActions();
   observe_actions_.Observe(&model_.get());
 }
@@ -233,8 +243,11 @@ void WebUIToolbarExtensionsContainer::HideActivePopup() {
 }
 
 void WebUIToolbarExtensionsContainer::CloseExtensionsMenuIfOpen() {
-  if (extensions_menu_coordinator_->IsShowing()) {
+  if (extensions_menu_coordinator_ &&
+      extensions_menu_coordinator_->IsShowing()) {
     extensions_menu_coordinator_->Hide();
+  } else if (ExtensionsMenuView::IsShowing()) {
+    ExtensionsMenuView::Hide();
   }
 }
 
@@ -246,11 +259,37 @@ bool WebUIToolbarExtensionsContainer::ShowToolbarActionPopupForAPICall(
 }
 
 void WebUIToolbarExtensionsContainer::ToggleExtensionsMenu() {
-  if (extensions_menu_coordinator_->IsShowing()) {
+  ToggleExtensionsMenu(/*is_pointer_interaction=*/false);
+}
+
+void WebUIToolbarExtensionsContainer::ToggleExtensionsMenu(
+    bool is_pointer_interaction) {
+  if (extensions_menu_coordinator_ &&
+      extensions_menu_coordinator_->IsShowing()) {
     extensions_menu_coordinator_->Hide();
-  } else {
+    return;
+  } else if (ExtensionsMenuView::IsShowing()) {
+    ExtensionsMenuView::Hide();
+    return;
+  }
+
+  if (extensions_menu_reopen_suppressor_.ShouldSuppressBubbleShow(
+          is_pointer_interaction)) {
+    return;
+  }
+
+  views::Widget* menu_widget = nullptr;
+  if (extensions_menu_coordinator_) {
     extensions_menu_coordinator_->Show(
         views::BubbleAnchor(GetExtensionsMenuButtonAnchor()), this);
+    menu_widget = extensions_menu_coordinator_->GetExtensionsMenuWidget();
+  } else {
+    menu_widget = ExtensionsMenuView::ShowBubble(
+        views::BubbleAnchor(GetExtensionsMenuButtonAnchor()), &browser_.get(),
+        this, this);
+  }
+  if (menu_widget) {
+    extensions_menu_reopen_suppressor_.Observe(menu_widget);
   }
 }
 
@@ -325,7 +364,18 @@ void WebUIToolbarExtensionsContainer::ShowContextMenuAsFallback(
 
 void WebUIToolbarExtensionsContainer::OnPopupShown(
     const extensions::ExtensionId& action_id,
-    bool by_user) {}
+    bool by_user) {
+  auto it = actions_.find(action_id);
+  if (it != actions_.end()) {
+    gfx::NativeView native_view = it->second->model()->GetPopupNativeView();
+    if (native_view) {
+      if (views::Widget* widget =
+              views::Widget::GetTopLevelWidgetForNativeView(native_view)) {
+        it->second->reopen_suppressor().Observe(widget);
+      }
+    }
+  }
+}
 
 void WebUIToolbarExtensionsContainer::OnPopupClosed(
     const extensions::ExtensionId& action_id) {}
@@ -349,6 +399,11 @@ WebUIToolbarExtensionsContainer::GetExtensionsButtonAnchor() {
     return views::BubbleAnchor(anchor);
   }
   return views::BubbleAnchor(GetWidget()->GetRootView());
+}
+
+views::BubbleBorder::Arrow WebUIToolbarExtensionsContainer::GetPopupArrow()
+    const {
+  return views::BubbleBorder::TOP_RIGHT;
 }
 
 void WebUIToolbarExtensionsContainer::CollapseConfirmation() {
@@ -490,9 +545,7 @@ ui::TrackedElement* WebUIToolbarExtensionsContainer::GetExtensionAnchor(
        ui::ElementTracker::GetElementTracker()->GetAllMatchingElements(
            GetElementId(extension_id),
            views::ElementTrackerViews::GetContextForWidget(GetWidget()))) {
-    auto* webui_element = element->AsA<ui::TrackedElementWebUI>();
-    if (webui_element &&
-        webui_element->secondary_identifier() == secondary_id) {
+    if (element->GetSecondaryIdentifier() == secondary_id) {
       return element;
     }
   }
@@ -514,11 +567,28 @@ void WebUIToolbarExtensionsContainer::NotifyActionPoppedOut(
   }
 }
 
-void WebUIToolbarExtensionsContainer::ExecuteUserAction(const std::string& id) {
+void WebUIToolbarExtensionsContainer::ExecuteUserAction(
+    const std::string& id,
+    bool is_pointer_interaction) {
   auto it = actions_.find(id);
   CHECK(it != actions_.end());
+  if (it->second->reopen_suppressor().ShouldSuppressBubbleShow(
+          is_pointer_interaction)) {
+    return;
+  }
   it->second->model()->ExecuteUserAction(
       ToolbarActionViewModel::InvocationSource::kToolbarButton);
+}
+
+void WebUIToolbarExtensionsContainer::OnPointerDown(const std::string& id) {
+  if (id.empty()) {
+    extensions_menu_reopen_suppressor_.OnMousePressed();
+    return;
+  }
+  auto it = actions_.find(id);
+  if (it != actions_.end()) {
+    it->second->reopen_suppressor().OnMousePressed();
+  }
 }
 
 void WebUIToolbarExtensionsContainer::ShowContextMenu(
@@ -530,8 +600,9 @@ void WebUIToolbarExtensionsContainer::ShowContextMenu(
   }
 }
 
-void WebUIToolbarExtensionsContainer::ToggleExtensionsMenuFromWebUI() {
-  ToggleExtensionsMenu();
+void WebUIToolbarExtensionsContainer::ToggleExtensionsMenuFromWebUI(
+    bool is_pointer_interaction) {
+  ToggleExtensionsMenu(is_pointer_interaction);
 }
 
 void WebUIToolbarExtensionsContainer::MoveExtensionAction(
@@ -613,8 +684,25 @@ void WebUIToolbarExtensionsContainer::CreateActionForId(
           action_id, &browser_.get(),
           std::make_unique<ExtensionActionDelegateDesktop>(&browser_.get(),
                                                            this, this)));
+  if (suppression_threshold_for_testing_) {
+    action_info->reopen_suppressor()
+        .SetSuppressionThresholdForTesting(  // IN-TEST
+            *suppression_threshold_for_testing_);
+  }
   action_info->model()->RegisterCommand();
   actions_[action_id] = std::move(action_info);
+}
+
+void WebUIToolbarExtensionsContainer::SetSuppressionThresholdForTesting(
+    base::TimeDelta threshold) {
+  suppression_threshold_for_testing_ = threshold;
+  extensions_menu_reopen_suppressor_
+      .SetSuppressionThresholdForTesting(  // IN-TEST
+          threshold);
+  for (const auto& [_, action] : actions_) {
+    action->reopen_suppressor().SetSuppressionThresholdForTesting(  // IN-TEST
+        threshold);
+  }
 }
 
 void WebUIToolbarExtensionsContainer::ShowWidgetForExtension(

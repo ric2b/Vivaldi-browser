@@ -1,6 +1,27 @@
 // Copyright 2024 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
+//
+// This class is used to construct and hold tab-scoped state associated with a
+// WebContents. When a WebContents is transformed into a tab, and instance of
+// this class is created. When the tab is destroyed, this instance is destroyed.
+//
+// This class exists for 3 reasons:
+//  (1) It provides explicit construction and destruction ordering.
+//  (2) It allows for dependency-injection at construction time of tab features.
+//  (3) It pairs with the UnownedUserData design pattern to ensure dependencies
+//      are precisely specified by BUILD.gn files. This prevents circular
+//      dependencies.
+//
+// If you want to make a new TabFeature, following these steps:
+//  (1) Make a regular C++ class. It should NOT inherit from SupportsUserData.
+//  (2) Forward declare the class, and add a std::unique_ptr member to this
+//      header file.
+//  (3) Construct the member in tab_features.cc.
+//  (4) If tab-consumers need to access the feature, expose it via TabInterface
+//      and UnownedUserData.
+//
+// For more details on UnownedUserData, see ui/base/unowned_user_data/README.md.
 
 #ifndef CHROME_BROWSER_UI_TABS_PUBLIC_TAB_FEATURES_H_
 #define CHROME_BROWSER_UI_TABS_PUBLIC_TAB_FEATURES_H_
@@ -11,48 +32,84 @@
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/common/buildflags.h"
+#include "components/safe_browsing/buildflags.h"
+#include "components/signin/public/base/signin_buildflags.h"
+#include "content/public/common/buildflags.h"
+#include "extensions/buildflags/buildflags.h"
+#include "rlz/buildflags/buildflags.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
 
+class AboutThisSiteTabHelper;
 class AskBeforeHttpDialogController;
+class BookmarkBarPreloadPipelineManager;
 class BookmarkPageActionController;
+class BrowserSyncedTabDelegate;
 class CollaborationMessagingPageActionController;
+class CommitLimitOOMRecoveryTracker;
+class ConnectionHelpTabHelper;
 class CookieControlsPageActionController;
+class ExternalProtocolObserver;
 class FileSystemAccessPageActionController;
+class FocusTabAfterNavigationHelper;
+class FontPrewarmerTabHelper;
+class FramebustBlockTabHelper;
+
+class FormInteractionTabHelper;
 class FromGWSNavigationAndKeepAliveRequestObserver;
+class HatsHelper;
+class HistoryEmbeddingsTabHelper;
+class HttpAuthCacheStatus;
+class IntentPickerTabHelper;
 class IntentPickerViewPageActionController;
+class JsOptimizationsPageActionController;
 class LensOverlayController;
 class LensOverlayHomeworkPageActionController;
 class LensSearchController;
+class ManagePasswordsPageActionController;
 class MemorySaverChipTabHelper;
+class NavigationMetricsRecorder;
+class NavigationPredictorPreconnectClient;
+class NewTabPagePreloadPipelineManager;
 class PinnedTranslateActionListener;
 class Profile;
 class PwaInstallPageActionController;
-class RecordReplayPageActionController;
-class JsOptimizationsPageActionController;
+class QwacWebContentsObserver;
 class ReadAnythingController;
 class ReadAnythingSidePanelController;
-class RollBackModeBInfoBarController;
+class RecordReplayPageActionController;
+class RevokedPermissionsTabHelper;
+class SadTabHelper;
+class SearchEngineChoiceTabHelper;
+class SearchPromotionNavigationObserver;
+class SecurityStateEventObserver;
+class SharedHighlightingPromo;
 class SidePanelRegistry;
+class SoundContentSettingObserver;
+class StorageAccessAPITabHelper;
+class TabCaptureContentsBorderHelper;
+class TabContextDecryptionTokenTabHelper;
 class TabResourceUsageTabHelper;
 class TabUIHelper;
+class ThumbnailTabHelper;
 class TranslatePageActionController;
-class QwacWebContentsObserver;
-class ManagePasswordsPageActionController;
-class BookmarkBarPreloadPipelineManager;
-class NewTabPagePreloadPipelineManager;
-class SearchPromotionNavigationObserver;
+class UMABrowsingActivityTabHelper;
+class ZeroSuggestPrefetchTabHelper;
 
 namespace skills {
 class SkillsUiTabControllerInterface;
 }  // namespace skills
 
+namespace site_protection {
+class SiteProtectionMetricsObserver;
+}  // namespace site_protection
+
+namespace selection {
+class SuggestionService;
+}  // namespace selection
+
 namespace back_to_opener {
 class BackToOpenerController;
 }  // namespace back_to_opener
-
-namespace accessibility_annotator {
-class ContentAnnotatorTabHelper;
-}  // namespace accessibility_annotator
 
 namespace autofill {
 class BubbleManager;
@@ -60,6 +117,8 @@ class OmniboxAutofillBubbleController;
 class OmniboxAutofillPageActionController;
 class PaymentsChurnedUsersBubbleController;
 class PaymentsChurnedUsersPageActionController;
+class WalletReminderNoticeBubbleController;
+class WalletReminderNoticePageActionController;
 }  // namespace autofill
 
 namespace actor {
@@ -81,6 +140,10 @@ namespace enterprise_data_protection {
 class DataProtectionNavigationController;
 }  // namespace enterprise_data_protection
 
+namespace enterprise_net {
+class EnterpriseProxyTabHelper;
+}  // namespace enterprise_net
+
 namespace enterprise_reporting {
 class SaasUsageNavigationObserver;
 }  // namespace enterprise_reporting
@@ -96,19 +159,33 @@ class ContextualCueingWebContentsObserver;
 
 namespace contextual_tasks {
 class ContextualTasksTabVisitTracker;
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+class SearchAiModePromoTabHelper;
+#endif
 }  // namespace contextual_tasks
 
 namespace customize_chrome {
 class SidePanelController;
 }  // namespace customize_chrome
 
+namespace download {
+class DownloadNavigationObserver;
+}  // namespace download
+
 namespace extensions {
 class ExtensionSidePanelManager;
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+class NavigationExtensionEnabler;
+#endif
 }  // namespace extensions
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 namespace glic {
+class ContextualCueingHelper;
+class GlicCueTabState;
 class GlicInstanceHelper;
+class GlicMarketingPageTabHelper;
+class GlicPromotionSourceNavigationObserver;
 class GlicTabIndicatorHelper;
 class GlicSidePanelCoordinator;
 class GlicSelectionObserver;
@@ -129,6 +206,22 @@ namespace permissions {
 class PermissionIndicatorsTabData;
 }  // namespace permissions
 
+namespace prerender {
+class NoStatePrefetchTabHelper;
+}  // namespace prerender
+
+namespace v8_compile_hints {
+class V8CompileHintsTabHelper;
+}  // namespace v8_compile_hints
+
+namespace webapps {
+class AppBannerManagerDesktop;
+}  // namespace webapps
+
+namespace web_app {
+class WindowManagementContentSettingObserver;
+}  // namespace web_app
+
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_ANDROID)  // Vivaldi keep disabled
 namespace skills {
 class SkillsUpdateObserver;
@@ -148,9 +241,17 @@ namespace page_actions {
 class PageActionController;
 }  // namespace page_actions
 
+namespace payments {
+class WebPaymentsObserver;
+}  // namespace payments
+
 namespace tab_groups {
 class CollaborationMessagingTabData;
 }  // namespace tab_groups
+
+namespace tasks {
+class TaskTabHelper;
+}  // namespace tasks
 
 #if !BUILDFLAG(IS_ANDROID)
 namespace record_replay {
@@ -162,6 +263,12 @@ namespace lens {
 class TabContextualizationController;
 }  // namespace lens
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+namespace metrics {
+class DesktopSessionDurationObserver;
+}  // namespace metrics
+#endif
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
 namespace wallet {
@@ -170,9 +277,35 @@ class ChromeWalletablePassClient;
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
+class CampaignsManagerSessionTabHelper;
+class GeminiAppTabHelper;
+class GoogleOneOfferIphTabHelper;
+namespace ash {
+class CrosIsolatedWebAppEnabler;
+}  // namespace ash
+namespace ash::app_time {
+class WebTimeNavigationObserver;
+}  // namespace ash::app_time
+namespace mahi {
+class MahiTabHelper;
+}  // namespace mahi
 namespace web_app {
 class ProtocolHandlerPickerCoordinator;
 }  // namespace web_app
+#endif
+
+#if BUILDFLAG(ENABLE_RLZ)
+class ChromeRLZTrackerWebContentsObserver;
+#endif
+
+#if BUILDFLAG(ENABLE_PLUGINS)
+class PluginObserver;
+#endif
+
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+namespace safe_browsing {
+class TailoredSecurityUrlObserver;
+}  // namespace safe_browsing
 #endif
 
 namespace indigo {
@@ -218,23 +351,12 @@ class TabFeatures {
     return permission_indicators_tab_data_.get();
   }
 
-  customize_chrome::SidePanelController*
-  customize_chrome_side_panel_controller() {
-    return customize_chrome_side_panel_controller_.get();
-  }
-
   // Note: Temporary until there is a more uniform way to swap out features for
   // testing.
   customize_chrome::SidePanelController*
   SetCustomizeChromeSidePanelControllerForTesting(
       std::unique_ptr<customize_chrome::SidePanelController>
           customize_chrome_side_panel_controller);
-
-  // TODO(crbug.com/447418049): This will be removed in the future when
-  // ownership of this controller is migrated to ReadAnythingController.
-  ReadAnythingSidePanelController* read_anything_side_panel_controller() {
-    return read_anything_side_panel_controller_.get();
-  }
 
   commerce::CommerceUiTabHelper* commerce_ui_tab_helper() {
     return commerce_ui_tab_helper_.get();
@@ -393,9 +515,6 @@ class TabFeatures {
   // Responsible for managing the read anything (Reading mode) feature.
   std::unique_ptr<ReadAnythingController> read_anything_controller_;
 
-  std::unique_ptr<ReadAnythingSidePanelController>
-      read_anything_side_panel_controller_;
-
   // Responsible for commerce related features.
   std::unique_ptr<commerce::CommerceUiTabHelper> commerce_ui_tab_helper_;
   std::unique_ptr<commerce::InStockNotificationManager>
@@ -410,9 +529,16 @@ class TabFeatures {
   std::unique_ptr<extensions::ExtensionSidePanelManager>
       extension_side_panel_manager_;
 
+  // Security-state-driven side effects (known-interception disclosure,
+  // form-submission UKM).
+  std::unique_ptr<SecurityStateEventObserver> security_state_event_observer_;
+
   // Forwards tab-related events to sync.
   std::unique_ptr<sync_sessions::SyncSessionsRouterTabHelper>
       sync_sessions_router_;
+
+  // Provides this tab's session identity to sync.
+  std::unique_ptr<BrowserSyncedTabDelegate> browser_synced_tab_delegate_;
 
   // Responsible for keeping a tab within a tab group in sync with its remote
   // tab counterpart from sync.
@@ -436,6 +562,9 @@ class TabFeatures {
       enterprise_data_protection::DataProtectionNavigationController>
       data_protection_tab_controller_;
 
+  std::unique_ptr<enterprise_net::EnterpriseProxyTabHelper>
+      enterprise_proxy_tab_helper_;
+
   // Holds subscriptions for TabInterface callbacks.
   std::vector<base::CallbackListSubscription> tab_subscriptions_;
 
@@ -446,6 +575,12 @@ class TabFeatures {
   // Responsible for managing the "File System Access" page action.
   std::unique_ptr<FileSystemAccessPageActionController>
       file_system_access_page_action_controller_;
+
+  // Manages web app banners. Null when web apps are not user-installable in
+  // this profile. Declared before the page-action controllers because
+  // PwaInstallPageAction observes the AppBannerManager, so the manager must
+  // outlive it.
+  std::unique_ptr<webapps::AppBannerManagerDesktop> app_banner_manager_;
 
   // Responsible for managing all page actions of a tab. Other controllers
   // interact with this to have their feature's page action shown.
@@ -507,10 +642,22 @@ class TabFeatures {
   std::unique_ptr<glic::GlicTabIndicatorHelper> glic_tab_indicator_helper_;
   std::unique_ptr<glic::GlicSidePanelCoordinator> glic_side_panel_coordinator_;
   std::unique_ptr<glic::GlicSelectionObserver> glic_selection_observer_;
+  std::unique_ptr<selection::SuggestionService>
+      selection_suggestion_service_;
   std::unique_ptr<glic::SelectionOverlayController>
       glic_selection_overlay_controller_;
 
   std::unique_ptr<glic::GlicPageFeaturesManager> glic_page_features_manager_;
+  std::unique_ptr<glic::GlicMarketingPageTabHelper>
+      glic_marketing_page_tab_helper_;
+  std::unique_ptr<glic::GlicPromotionSourceNavigationObserver>
+      glic_promotion_source_navigation_observer_;
+
+  // Observes page loads to decide when to offer glic contextual cueing.
+  std::unique_ptr<glic::ContextualCueingHelper> contextual_cueing_helper_;
+
+  // Per-tab eligibility state for the glic contextual cue.
+  std::unique_ptr<glic::GlicCueTabState> glic_cue_tab_state_;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) // Vivaldi keep disabled
 
   std::unique_ptr<memory_saver::MemorySaverChipController>
@@ -519,8 +666,26 @@ class TabFeatures {
   std::unique_ptr<InactiveWindowMouseEventController>
       inactive_window_mouse_event_controller_;
 
+  // Focuses the tab contents after browser-initiated and NTP-leaving
+  // navigations.
+  std::unique_ptr<FocusTabAfterNavigationHelper>
+      focus_tab_after_navigation_helper_;
+
+  // Tracks blocked framebusts on the current page for the omnibox UI.
+  std::unique_ptr<FramebustBlockTabHelper> framebust_block_tab_helper_;
+
+  // Redirects cert-error loads of the help center to bundled help content.
+  std::unique_ptr<ConnectionHelpTabHelper> connection_help_tab_helper_;
+
+  // Indicates if the tab contains forms that have been interacted with.
+  std::unique_ptr<FormInteractionTabHelper> form_interaction_tab_helper_;
+
   std::unique_ptr<FromGWSNavigationAndKeepAliveRequestObserver>
       from_gws_navigation_and_keep_alive_request_observer_;
+
+  // Records use counters for cross-partition subresource loads that used
+  // server HTTP auth.
+  std::unique_ptr<HttpAuthCacheStatus> http_auth_cache_status_;
 
   std::unique_ptr<TabResourceUsageTabHelper> resource_usage_helper_;
 
@@ -566,6 +731,15 @@ class TabFeatures {
   std::unique_ptr<autofill::PaymentsChurnedUsersBubbleController>
       payments_churned_users_bubble_controller_;
 
+  // Responsible for managing the bubble that displays the Wallet reminder
+  // notice.
+  std::unique_ptr<autofill::WalletReminderNoticeBubbleController>
+      wallet_reminder_notice_bubble_controller_;
+
+  // Responsible for managing the "Wallet Reminder Notice" page action.
+  std::unique_ptr<autofill::WalletReminderNoticePageActionController>
+      wallet_reminder_notice_page_action_controller_;
+
   std::unique_ptr<AskBeforeHttpDialogController>
       ask_before_http_dialog_controller_;
 
@@ -578,8 +752,13 @@ class TabFeatures {
   std::unique_ptr<lens::TabContextualizationController>
       tab_contextualization_controller_;
 
-  std::unique_ptr<RollBackModeBInfoBarController>
-      roll_back_mode_b_infobar_controller_;
+  // Manages the sad tab view shown when the tab's main frame has crashed.
+  // Null when the WebUI browser is enabled.
+  std::unique_ptr<SadTabHelper> sad_tab_helper_;
+
+  // Watches for an opportunity to show the search engine choice dialog.
+  // Only created when SearchEngineChoiceTabHelper::IsHelperNeeded().
+  std::unique_ptr<SearchEngineChoiceTabHelper> search_engine_choice_tab_helper_;
 
   std::unique_ptr<BookmarkBarPreloadPipelineManager>
       bookmarkbar_preload_pipeline_manager_;
@@ -608,19 +787,57 @@ class TabFeatures {
   std::unique_ptr<skills::SkillsUpdateObserver> skills_update_observer_;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_ANDROID) // Vivaldi keep disabled
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  std::unique_ptr<metrics::DesktopSessionDurationObserver>
+      desktop_session_duration_observer_;
+#endif
+
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
     BUILDFLAG(IS_CHROMEOS)
   std::unique_ptr<enterprise_reporting::SaasUsageNavigationObserver>
       saas_usage_navigation_observer_;
+  std::unique_ptr<HatsHelper> hats_helper_;
+  std::unique_ptr<SharedHighlightingPromo> shared_highlighting_promo_;
 #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
 #if BUILDFLAG(IS_WIN)
   std::unique_ptr<SearchPromotionNavigationObserver>
       search_promotion_navigation_observer_;
+  std::unique_ptr<CommitLimitOOMRecoveryTracker>
+      commit_limit_oom_recovery_tracker_;
+  std::unique_ptr<FontPrewarmerTabHelper> font_prewarmer_tab_helper_;
 #endif
 
-  std::unique_ptr<accessibility_annotator::ContentAnnotatorTabHelper>
-      content_annotator_tab_helper_;
+#if BUILDFLAG(IS_CHROMEOS)
+  std::unique_ptr<GoogleOneOfferIphTabHelper> google_one_offer_iph_tab_helper_;
+  std::unique_ptr<CampaignsManagerSessionTabHelper>
+      campaigns_manager_session_tab_helper_;
+  std::unique_ptr<ash::CrosIsolatedWebAppEnabler>
+      cros_isolated_web_app_enabler_;
+  std::unique_ptr<GeminiAppTabHelper> gemini_app_tab_helper_;
+  std::unique_ptr<mahi::MahiTabHelper> mahi_tab_helper_;
+  std::unique_ptr<ash::app_time::WebTimeNavigationObserver>
+      web_time_navigation_observer_;
+#endif
+
+#if BUILDFLAG(ENABLE_RLZ)
+  std::unique_ptr<ChromeRLZTrackerWebContentsObserver>
+      chrome_rlz_tracker_web_contents_observer_;
+#endif
+
+#if BUILDFLAG(ENABLE_PLUGINS)
+  std::unique_ptr<PluginObserver> plugin_observer_;
+#endif
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  std::unique_ptr<contextual_tasks::SearchAiModePromoTabHelper>
+      search_ai_mode_promo_tab_helper_;
+#endif
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  std::unique_ptr<extensions::NavigationExtensionEnabler>
+      navigation_extension_enabler_;
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<indigo::IndigoPageActionController>
@@ -632,6 +849,68 @@ class TabFeatures {
       filter_navigation_observer_;
 
   std::unique_ptr<TabAttachmentTracker> tab_attachment_tracker_;
+
+  // Prefetches zero-prefix suggestions on opening or switching to an NTP.
+  std::unique_ptr<ZeroSuggestPrefetchTabHelper>
+      zero_suggest_prefetch_tab_helper_;
+
+  // Controls the visibility of the intent picker page action.
+  std::unique_ptr<IntentPickerTabHelper> intent_picker_tab_helper_;
+
+  // Maintains the thumbnail shown in e.g. tab hover cards. Null when no
+  // feature that needs thumbnails is enabled.
+  std::unique_ptr<ThumbnailTabHelper> thumbnail_tab_helper_;
+
+  // Observes changes in web contents for web payments.
+  std::unique_ptr<payments::WebPaymentsObserver> web_payments_observer_;
+
+  std::unique_ptr<UMABrowsingActivityTabHelper>
+      uma_browsing_activity_tab_helper_;
+
+  std::unique_ptr<web_app::WindowManagementContentSettingObserver>
+      window_management_content_setting_observer_;
+
+  std::unique_ptr<TabCaptureContentsBorderHelper>
+      tab_capture_contents_border_helper_;
+
+  std::unique_ptr<TabContextDecryptionTokenTabHelper>
+      tab_context_decryption_token_tab_helper_;
+
+  std::unique_ptr<v8_compile_hints::V8CompileHintsTabHelper>
+      v8_compile_hints_tab_helper_;
+
+  std::unique_ptr<StorageAccessAPITabHelper> storage_access_api_tab_helper_;
+
+  std::unique_ptr<RevokedPermissionsTabHelper> revoked_permissions_tab_helper_;
+
+  std::unique_ptr<ExternalProtocolObserver> external_protocol_observer_;
+
+  std::unique_ptr<prerender::NoStatePrefetchTabHelper>
+      no_state_prefetch_tab_helper_;
+
+  std::unique_ptr<NavigationPredictorPreconnectClient>
+      navigation_predictor_preconnect_client_;
+
+  std::unique_ptr<NavigationMetricsRecorder> navigation_metrics_recorder_;
+
+  std::unique_ptr<site_protection::SiteProtectionMetricsObserver>
+      site_protection_metrics_observer_;
+
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+  std::unique_ptr<safe_browsing::TailoredSecurityUrlObserver>
+      tailored_security_url_observer_;
+#endif
+
+  std::unique_ptr<AboutThisSiteTabHelper> about_this_site_tab_helper_;
+
+  std::unique_ptr<SoundContentSettingObserver> sound_content_setting_observer_;
+
+  std::unique_ptr<tasks::TaskTabHelper> task_tab_helper_;
+
+  std::unique_ptr<HistoryEmbeddingsTabHelper> history_embeddings_tab_helper_;
+
+  std::unique_ptr<download::DownloadNavigationObserver>
+      download_navigation_observer_;
 
   // Must be the last member.
   base::WeakPtrFactory<TabFeatures> weak_factory_{this};

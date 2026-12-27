@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
+
 #include <optional>
 
 #include "base/callback_list.h"
@@ -14,31 +16,32 @@
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
 #include "chrome/browser/performance_manager/test_support/page_discarding_utils.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/performance_controls/test_support/memory_saver_interactive_test_mixin.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/thumbnails/thumbnail_image.h"
-#include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/test/browser_test.h"
 #include "ui/base/interaction/state_observer.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
 namespace {
 class ThumbnailObserver : public ui::test::StateObserver<bool> {
  public:
   explicit ThumbnailObserver(content::WebContents* web_contents) {
-    auto* const thumbnail_tab_helper =
-        ThumbnailTabHelper::FromWebContents(web_contents);
+    auto* const thumbnail_tab_helper = ThumbnailTabHelper::From(
+        tabs::TabInterface::GetFromContents(web_contents));
     auto* thumbnail = thumbnail_tab_helper->thumbnail().get();
 
     subscription_ = thumbnail->Subscribe();
@@ -118,8 +121,8 @@ class ThumbnailTabHelperUpdatedInteractiveTest
   auto CheckTabHasThumbnailData(int tab_index, bool has_data) {
     return CheckResult(
         [=, this]() {
-          return ThumbnailTabHelper::FromWebContents(
-                     target_browser_->GetTabStripModel()->GetWebContentsAt(
+          return ThumbnailTabHelper::From(
+                     target_browser_->GetTabStripModel()->GetTabAtIndex(
                          tab_index))
               ->thumbnail()
               ->has_data();
@@ -252,4 +255,27 @@ IN_PROC_BROWSER_TEST_F(ThumbnailTabHelperUpdatedInteractiveTest,
       CheckTabCountInBrowser(4), CheckActiveTabInBrowser(3),
       VerifyTabIsNotLoadedAndNeedsReloading(1),
       VerifyTabIsNotLoadedAndNeedsReloading(2), WaitForAndVerifyThumbnail(1));
+}
+
+IN_PROC_BROWSER_TEST_F(ThumbnailTabHelperUpdatedInteractiveTest,
+                       CloseObservedTabThenObserveAnotherTab) {
+  std::unique_ptr<ThumbnailImage::Subscription> first_subscription;
+  std::unique_ptr<ThumbnailImage::Subscription> second_subscription;
+
+  RunTestSequence(
+      AddInstrumentedTab(kFirstTab, chrome::ChromeUINewTabURLAsGURL(), 0),
+      WaitForWebContentsReady(kFirstTab),
+      AddInstrumentedTab(kSecondTab, chrome::ChromeUINewTabURLAsGURL(), 1),
+      WaitForWebContentsReady(kSecondTab), Do([&]() {
+        auto* tab_strip = browser()->GetTabStripModel();
+        first_subscription =
+            ThumbnailTabHelper::From(tab_strip->GetTabAtIndex(0))
+                ->thumbnail()
+                ->Subscribe();
+        tab_strip->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
+        second_subscription =
+            ThumbnailTabHelper::From(tab_strip->GetTabAtIndex(0))
+                ->thumbnail()
+                ->Subscribe();
+      }));
 }

@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="fi">
-<translation id="1035560095760914532">Sijoita Chrome alaosaan, niin voit käyttää sitä milloin tahansa</translation>
 <translation id="1076643793026027628">Chrome avaa YouTuben incognito-linkit automaattisesti incognito-tilassa.</translation>
 <translation id="1081114897601629648">Seuraavia salasanoja ei tuotu Google Salasanoihin, koska ne eivät täytä vaatimuksia.</translation>
 <translation id="1086486568852410168">Hae Google Lensilla</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chromesta</translation>
 <translation id="124228879633599436">Chrome on vanhentunut. Päivitä se, jotta pysyt turvassa.</translation>
 <translation id="1258531953614971819">Chrome-vinkki: Siirrä Chrome aloitusnäytölle</translation>
+<translation id="1333577334443425318">Tee Chromesta oletusselain, niin linkkejä ei enää kopioida muista sovelluksista.</translation>
 <translation id="1333745675627230582">Pelaa Chromen Dino-peliä</translation>
 <translation id="1343830902827845050">Chromeen kirjautuminen</translation>
 <translation id="1352919863522755794">Google Salasanat ei voinut tarkistaa salasanojasi. Tarkista internetyhteytesi.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Aseta Chrome oletusselaimeksi, niin voit synkronoida välilehdet, salasanat ja maksutiedot kaikilla laitteillasi</translation>
 <translation id="1504372625950710826">Chrome ei voinut tarkistaa, onko päivityksiä saatavilla. Tarkista internetyhteytesi.</translation>
 <translation id="1516692594929310090">Avaa Chromen välilehtiruudukon.</translation>
-<translation id="152319127067424683">Avaa Chrome nopeammin iPhonen alapalkista.</translation>
 <translation id="1526327845902180576">Kun se on päällä:
 <ph name="BEGIN_INDENT" />  • Auta tekemään Chromesta parempi muille, jotka käyttävät sitä samoin kuin sinä.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Huomioitavaa:
 <translation id="1554731936187952550">Käytössäsi on Chromen vahvin suojaus haitallisia verkkosivustoja vastaan</translation>
 <translation id="155816064895200734">Valitse Chrome oletusselaimeksi</translation>
 <translation id="1580570086594302477">Avaa uuden incognito-välilehden Chromessa.</translation>
+<translation id="1605168141396675642">Vältä kopioinnin vaiva. Avaa linkit suoraan Chromessa.</translation>
 <translation id="1646463005043273333">Avaa asetuksen, jolla voi valita Chromen oletusselaimeksi.</translation>
+<translation id="1665695109862533986">Valitse Chrome oletusselaimeksi, niin voit avata linkit yhdellä napautuksella</translation>
+<translation id="1668930590094369898">Käytä Chromea oletuksena</translation>
 <translation id="1670609221633730681">Chrome-vinkki: Valitse osoitepalkin sijainti</translation>
 <translation id="1683863426423719967">Jos haluat saada Chromen välilehtimuistutuksia, laita ilmoitukset päälle iOS-asetuksista.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Salasanojen tallentaminen Chromeen</translation>
 <translation id="1790080846677398234">Lisää URL-osoitteet Chromen kirjanmerkkeihin.</translation>
 <translation id="1799920918471566157">Vinkkejä Chromen käyttöön</translation>
+<translation id="1802420021606590788">Chrome käsittelee sivujen otsikoita ja URL-osoitteita yksityisessä tilassa pilvessä</translation>
 <translation id="1830634592642484976">Tämä osoite on tällä hetkellä tallennettu Chromeen. Jos haluat käyttää sitä Googlen tuotteissa, tallenna se Google-tilillesi (<ph name="USER_EMAIL" />).</translation>
 <translation id="1891812034154776216">Piilota avoimet incognito-välilehdet, kun poistut Chromesta</translation>
 <translation id="1894434821386148799">Löydät täältä Chromen asetukset ja muuta</translation>
@@ -56,6 +59,7 @@ Huomioitavaa:
 <translation id="1973910962341002002">Laita "Chrome" päälle asetuksista (<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />)</translation>
 <translation id="1984705450038014246">Chrome-datan synkronointi</translation>
 <translation id="1987779152850321833">Näillä ehdotuksilla saat Chromesta mahdollisimman paljon irti.</translation>
+<translation id="2049569996960148258">Piilota "Käytä Chromea oletuksena"</translation>
 <translation id="2055826352861631739">Käytä oletuksena iPadin Chromea</translation>
 <translation id="2056123005618757196">Helppokäyttöisellä, turvallisella ja entistäkin nopeammalla Google Chromella saat enemmän aikaan.</translation>
 <translation id="2120238739383482109">Avaa Chrome-kirjanmerkit.</translation>
@@ -64,7 +68,6 @@ Huomioitavaa:
 <translation id="2212318912894837281">Lisää tunnuslause, niin voit tallentaa salasanan ja käyttää Chrome-dataa kaikilla laitteilla</translation>
 <translation id="2213327331203157297">Voit poistaa lukitustilan käytöstä Chromessa laittamalla sen pois päältä iPhonellasi.</translation>
 <translation id="2242467532204595597">Käytä Chromea, kun napautat linkkejä viesteissä, dokumenteissa ja muissa sovelluksissa.</translation>
-<translation id="2256384876478573507">Avaa Chrome nopeammin, kun olet valmis selaamaan iPhonella.</translation>
 <translation id="2270691132923135296">Aloita tutustumalla Chromen perusteisiin</translation>
 <translation id="2311240109311056604">Avaa Chromen Dino-pelin.</translation>
 <translation id="2339201583852607431">Salasana tallennetaan Google-tilillesi (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Huomioitavaa:
 <translation id="2423077901494354337">Saat nyt enemmän irti Chromesta laitteellasi.</translation>
 <translation id="2427791862912929107">Chrome sisältää ominaisuuksia, joiden avulla voit hallita datansiirtoa ja verkkosivujen latausnopeutta.
 <ph name="BEGIN_LINK" />Lue lisää<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Avaa viestien ja dokumenttien linkit suoraan Chromessa.</translation>
+<translation id="2459400997522001951">Tee tehtäviä nopeasti ja tutustu tapoihin hyödyntää Chromea parhaalla mahdollisella tavalla:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Näin käy, kun Chromea ei ole käytetty {THRESHOLD} minuuttiin. Tämä koskee esimerkiksi historiaa ja automaattista täyttöä.}other{Näin käy, kun Chromea ei ole käytetty {THRESHOLD} minuuttiin. Tämä koskee esimerkiksi historiaa ja automaattista täyttöä.}}</translation>
-<translation id="2531823184391665648">Avaa Chrome nopeammin, kun olet valmis selaamaan iPadilla.</translation>
 <translation id="2561231791489583059">Käytä Chromea oletusselaimena, niin pysyt turvassa vaarallisilta sivustoilta ja pidät salasanasi turvassa</translation>
 <translation id="2574249610672786438">Kirjaudu sisään kaikilla laitteillasi, jotta voit nähdä Chrome-välilehtesi missä tahansa</translation>
 <translation id="2576431527583832481">Chromesta tuli juuri entistä parempi! Uusi versio on saatavilla.</translation>
@@ -89,7 +93,6 @@ Huomioitavaa:
 <translation id="288992067439702510">Olet saavuttanut Google Chromen <ph name="LIMIT" /> kirjanmerkin rajan, joten kaikkia kirjanmerkkejäsi ei ole vielä tallennettu Google-tilillesi.
 
 Uusia kirjanmerkkejä ei voi tallentaa tilillesi, ennen kuin poistat joitakin. Jos kirjaudut ulos nyt, tallentamattomat kirjanmerkit poistetaan.</translation>
-<translation id="2901621928549457170">Avaa Chrome heti, kun käytät iPadia</translation>
 <translation id="2922914028977213693">Napauta tästä, niin saat parhaan hyödyn Chromesta iPadilla.</translation>
 <translation id="292371311537977079">Chromen asetukset</translation>
 <translation id="2923827943290349720">Lukitse incognito-välilehdet, kun suljet Chromen</translation>
@@ -107,10 +110,10 @@ Uusia kirjanmerkkejä ei voi tallentaa tilillesi, ennen kuin poistat joitakin. J
 <translation id="3140589780564632473">Visuaalinen haku Chromessa</translation>
 <translation id="314782365035065913">Käytä Chromea nopeammin aloitusnäytön alapalkista</translation>
 <translation id="3167189358072330585">Tilisi ei toimi Google Chromen kanssa. Ota yhteyttä verkkotunnuksesi järjestelmänvalvojaan tai kirjaudu sisään tavallisella Google-tilillä.</translation>
-<translation id="320747600144551583">Chrome-vinkki: Parannettu selaussuoja pelastaa päiväsi</translation>
 <translation id="322254490661677575">Chrome-datan käyttö ja tallennus Google-tilillä edellyttää, että lisäät tunnuslauseesi.</translation>
 <translation id="3303503998967553377">Käytä Chrome-pikavalintoja iOS:ssä</translation>
 <translation id="3348862487678490430">Lukulistakohteen lisääminen Chromeen</translation>
+<translation id="3350281376951945723">Avaa linkit nopeammin asettamalla Chrome oletusselaimeksi</translation>
 <translation id="3357827134511189025">Kirjaudu sisään minka tahansa sovelluksen tallennetuilla salasanoilla ja avainkoodeilla käyttämällä Chromea automaattiseen täyttöön</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Näin käy, kun Chromea ei ole käytetty {THRESHOLD} minuuttiin.}other{Näin käy, kun Chromea ei ole käytetty {THRESHOLD} minuuttiin.}}</translation>
 <translation id="3367797402528056312">Viimeistele Chromen käyttöönotto</translation>
@@ -131,26 +134,29 @@ Uusia kirjanmerkkejä ei voi tallentaa tilillesi, ennen kuin poistat joitakin. J
 <translation id="3827545470516145620">Tällä laitteella on perustason suojaus</translation>
 <translation id="384394811301901750">Google Chrome ei voi käyttää kameraa tällä hetkellä.</translation>
 <translation id="3863841106411295595">Lisää URL-osoitteet Chromen lukulistalle.</translation>
+<translation id="3878515067127964393">Vältä kopiointia. Valitse Chrome oletusselaimeksi iOS:ssä.</translation>
 <translation id="3901001113120561395">Paras hyöty Chromesta</translation>
 <translation id="3913386780052199712">Kirjautunut Chromeen</translation>
+<translation id="3913747277937572860">Tee Chromesta oletusselain, niin verkkosisältö avautuu automaattisesti.</translation>
 <translation id="3984746313391923992">Organisaatiosi edellyttää, että et kirjaudu sisään Chromeen.</translation>
 <translation id="3988789688219830639">Google Chrome ei voi käyttää kuviasi tai videoitasi. Anna käyttöoikeus kohdassa iOS-asetukset &gt; Tietosuoja &gt; Kuvat.</translation>
 <translation id="4064699917955374540">Chrome-datan käyttö ja tallennus Google-tilillä edellyttää, että vahvistat henkilöllisyytesi.</translation>
+<translation id="4093789416346364876">Tee Chromesta oletusselain, niin saat Gemini-vinkkejä mitä tahansa selaatkin</translation>
 <translation id="411154422556990518">Pysy ajan tasalla hintaseurannan päivityksistä ja Chrome-vinkeistä.</translation>
-<translation id="4167555379306984168">Tutustu Chromen uutuuksiin</translation>
 <translation id="417201473131094001">Ei tueta Chrome Canaryssa</translation>
 <translation id="424864128008805179">Kirjaudutaanko ulos Chromesta?</translation>
+<translation id="4314240881330431451">Google Lens in Chromella voit hakea mitä tahansa näkemiäsi asioita</translation>
 <translation id="4409545895715116037">Seuraavia avainkoodeja ei tuotu Google Salasanoihin, koska ne eivät täytä vaatimuksia.</translation>
 <translation id="4430797724889237570">Avaa Gmailin, Mapsin, YouTuben ja muiden sovellusten linkit Chromessa</translation>
 <translation id="447252321002412580">Auta parantamaan Chromen ominaisuuksia ja suorituskykyä</translation>
 <translation id="4523886039239821078">Jokin laajennus kaataa Chromen. Kokeile poistaa seuraavat:</translation>
 <translation id="4568024439284012497">Avaa Chrome nopeammin iPhonen aloitusnäytöltä.</translation>
 <translation id="4574806550936185355">Laita "Lukitse incognito-välilehdet, kun suljet Chromen" päälle</translation>
+<translation id="457825396414281646">Valitse Chrome oletusselaimeksi, niin voit avata linkit yhdellä napautuksella</translation>
 <translation id="4633328489441962921">Chrome ei voi tarkistaa päivityksiä</translation>
 <translation id="4636900170638246267">Kirjaudu tälle sivustolle ja Chromeen.</translation>
 <translation id="4647910807533196601">Avaa edellinen välilehti Chromessa.</translation>
 <translation id="4693084815234024320">Olet Chromen incognito-tilassa</translation>
-<translation id="4708857722625759026">Avaa Chrome nopeammin iPadin alapalkista.</translation>
 <translation id="4713740144985377441">Palaa Chromeen ja lataa tiedosto</translation>
 <translation id="4724297637870447613">Käytä Chromea missä tahansa</translation>
 <translation id="4738647308035481133">Google Chrome ‑sivu</translation>
@@ -164,17 +170,15 @@ Uusia kirjanmerkkejä ei voi tallentaa tilillesi, ennen kuin poistat joitakin. J
 <translation id="4903674399067644695">Tässä kortissa on ehdotuksia Chromen hyödyntämiseen parhaalla mahdollisella tavalla.</translation>
 <translation id="49200511069271369">Organisaatiosi (<ph name="DOMAIN" />) hallinnoi tiliä, jolle kirjaudut, ja Chromen käyttöä. Järjestelmänvalvoja voi ottaa tiettyjä ominaisuuksia käyttöön tai rajoittaa niitä.</translation>
 <translation id="4925322001044117929">Käytä Chromea oletuksena iPadilla</translation>
-<translation id="4934496192263958600">Kirjaudu sisään Chromeen, niin saat sisältösi</translation>
 <translation id="496747131578053942">Chrome-vinkki: Hae näkemiäsi asioita Google Lensillä</translation>
 <translation id="498985224078955265">Jos haluat lähettää välilehden toiselle laitteelle, kirjaudu Chromeen molemmilla laitteilla.</translation>
 <translation id="5030102366287574140">Chrome voi auttaa suojaamaan sinua esim. tietosuojaloukkauksilta ja riskialttiilta verkkosivustoilta.</translation>
 <translation id="5109169629909011627">Chrome-kirjanmerkkien näyttäminen</translation>
 <translation id="5112925986883715005">Näytä Chromen lukulista</translation>
+<translation id="5116239826668864748">Voit käyttää Chromea aina, kun napautat linkkejä viesteissä, dokumenteissa tai muissa sovelluksissa</translation>
 <translation id="5119391094379141756">Valitse Chrome</translation>
 <translation id="5123188916260706415">Hae puhumalla Chromesta</translation>
 <translation id="5162467219239570114">Chrome on vanhentunut. Jos päivitystä ei ole saatavilla <ph name="BEGIN_LINK" />sovelluskaupasta<ph name="END_LINK" />, laitteesi ei välttämättä enää tue Chromen uusia versioita.</translation>
-<translation id="5172049865623113551">Avaa Chrome heti, kun käytät iPhonea</translation>
-<translation id="5179095426828744632">Käytä Chromea nopeammin alapalkista</translation>
 <translation id="5184329579814168207">Avaa Chromessa</translation>
 <translation id="5190139289262548459">Organisaatiosi (<ph name="DOMAIN" />) ylläpitää tiliä, jolla olet kirjautuneena sisään ja sitä, miten Chromea käytetään.</translation>
 <translation id="5209238444239954363">Chrome ei voinut tarkistaa, onko päivityksiä saatavilla. Yritä myöhemmin uudelleen.</translation>
@@ -238,10 +242,10 @@ Odota muutama minuutti ennen tilin vaihtamista. Jos vaihdat tiliä nyt, tämä d
 <translation id="6484712497741564393">Kirjautuneena tilillä <ph name="EMAIL" />.
 
 Datasi salataan tunnuslauseella. Lisää se, niin voit käyttää ja tallentaa Chrome-dataa Google-tililläsi.</translation>
-<translation id="6511034852811155835">Ota Chrome mukaasi</translation>
 <translation id="6533470733797826516">Kirjaudu sisään nopeammin Chromen automaattisen täytön avulla</translation>
 <translation id="6536544321553662809">Valitse Chrome oletusselaimeksi, niin voit helposti jakaa ja avata linkkejä</translation>
 <translation id="6545449117344801102">Chrome tunnistaa osoitteet ja tarjoaa Google Mapsin avulla reittiohjeita ja paikallisia tietoja.</translation>
+<translation id="660537754475262202">Valitse Chrome oletusselaimeksi, niin voit avata linkkejä täällä heti.</translation>
 <translation id="6611692150236062461">Löydät muiden sovellusten tallennetut salasanat helposti käyttämällä Chromea automaattiseen täyttöön.</translation>
 <translation id="6636941099779251629">Organisaatiosi edellyttää sisäänkirjautumista, jotta voit käyttää Chromea. <ph name="BEGIN_LINK" />Lue lisää<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">Lähettää osan URL-osoitteesta obfuskoituna Googlelle yksityisen palvelimen kautta, jolloin IP-osoitteesi piilotetaan. Jos sivusto yrittää varastaa salasanaasi tai jos lataat haitallisen tiedoston, Chrome voi myös lähettää Googlelle URL-osoitteita, mukaan lukien osia sivujen sisällöstä</translation>
@@ -249,7 +253,6 @@ Datasi salataan tunnuslauseella. Lisää se, niin voit käyttää ja tallentaa C
 <translation id="6684809838922667136">Entistä parempi Chrome</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Näin käy, kun Chromea ei ole käytetty {THRESHOLD} minuuttiin. Data, joka on tallennettu vain tälle laitteelle ollessasi kirjautuneena sisään, poistetaan. Tämä koskee esimerkiksi historiaa ja salasanoja.}other{Näin käy, kun Chromea ei ole käytetty {THRESHOLD} minuuttiin. Data, joka on tallennettu vain tälle laitteelle ollessasi kirjautuneena sisään, poistetaan. Tämä koskee esimerkiksi historiaa ja salasanoja.}}</translation>
 <translation id="6709398533399187136">Salasanasi vaarantui tietosuojaloukkauksessa. Googlen Salasanojen ylläpito suosittelee, että vaihdat sen heti.</translation>
-<translation id="6718973358446066955">Melkein valmista Chromen käyttöönotossa!</translation>
 <translation id="6820553595690137150">Tunnuslauseella ei salata maksutapoja ja osoitteita.
 
 Jos haluat muuttaa tätä asetusta, <ph name="BEGIN_LINK" />poista tilin Chrome-data<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Jos haluat muuttaa tätä asetusta, <ph name="BEGIN_LINK" />poista tilin Chrome-
 Siirry <ph name="BEGIN_LINK" />Googlen palveluihin<ph name="END_LINK" />, jos haluat nähdä lisää asetuksia, jotka käyttävät dataa Chromen käyttökokemuksen parantamiseen.</translation>
 <translation id="6922332667202044570">Poista selausdata Chromessa.</translation>
 <translation id="6924922227983877439">Avaa linkit oletuksena Chromessa</translation>
+<translation id="6926395711547387358">Aseta Chrome oletukseksi</translation>
 <translation id="6975725306479268850">Chromen valinta automaattiseen täyttöön</translation>
-<translation id="7001031184470316752">Siirrä Chrome alapalkkiin</translation>
 <translation id="7038674195294813388">Avaa Oletussovellukset-asetukset iOS:llä, napauta sitten "Selainsovellus" ja valitse Chrome.</translation>
 <translation id="7056826488869329999">Avaa ja suorittaa turvatarkistuksen Chromessa.</translation>
 <translation id="7061455974939528301">Paina Chrome-kuvaketta pitkään ja klikkaa "Muokkaa aloitusnäyttöä"</translation>
 <translation id="7095110968493193530">Googlen Salasanojen ylläpitoon: <ph name="EMAIL" /></translation>
 <translation id="7124339256045485976">Pidä Chrome ajan tasalla</translation>
+<translation id="7135936755418321901">Jos haluat jakaa sijaintisi verkkosivustoille, valitse Asetukset ja anna Chromelle lupa käyttää sijaintiasi.</translation>
 <translation id="7145599899567697473">Tallenna ja täytä salasanoja automaattisesti Chromessa</translation>
 <translation id="7161390184744336561">Google Chrome on vanhentunut</translation>
 <translation id="7165736900384873061">Aloita Google Chromen QR-lukijan käyttö</translation>
@@ -277,9 +281,11 @@ Siirry <ph name="BEGIN_LINK" />Googlen palveluihin<ph name="END_LINK" />, jos ha
 <translation id="722167379782941918">Chrome suosittelee parannettua suojausta</translation>
 <translation id="723787869754590019">Käytä Chromea automaattisessa täytössä</translation>
 <translation id="7261678641327190792">Chrome ei voi tarkistaa salasanojasi</translation>
+<translation id="7272091023280308138">Avaa linkit suoraan Chromessa seuraavalla kerralla kopioimatta URL-osoitteita ensin.</translation>
 <translation id="7272930098487145294">Anna Chromen lisätä uusia kuvia valitsemalla Asetukset, niin voit tallentaa kuvia.</translation>
 <translation id="7275945473750112644"><ph name="HOSTED_DOMAIN" /> ylläpitää tiliäsi, joten Chrome-datasi poistetaan tältä laitteelta</translation>
 <translation id="7284245284340063465">Jos unohdit tunnuslauseen tai haluat muuttaa asetusta, <ph name="BEGIN_LINK" />poista tilin Chrome-data<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Jos valitset ehdotuksen tai ohitat sen, Chrome mukautuu näyttämään sinulle osuvampia ehdotuksia jatkossa.</translation>
 <translation id="7296102444587051536">Chrome iOS:lle</translation>
 <translation id="7299681342915173313">Voit nyt käyttää Chromea aina, kun napautat linkkejä sähköpostiviesteissä, dokumenteissa tai muissa sovelluksissa</translation>
 <translation id="7334364820047587268">Sinulla on jo salasanoja näillä tileillä Googlen Salasanoissa. Jos päätät viedä alla olevan salasanan, se korvaa aiemman salasanan.</translation>
@@ -292,6 +298,7 @@ Siirry <ph name="BEGIN_LINK" />Googlen palveluihin<ph name="END_LINK" />, jos ha
 <translation id="7466693328838535498">Kirjoita widgetien hakukenttään "Chrome"</translation>
 <translation id="7477056987201678345">Poistetaan Chrome-dataa…</translation>
 <translation id="7492574581995589075">Organisaatiosi on laittanut Chrome-datan käyttämisen ja tallentamisen Google-tilillä pois päältä. Uudet kirjanmerkit, salasanat ja muut tiedot tallennetaan vain tälle laitteelle.</translation>
+<translation id="752120807649195785">Valitse Chrome oletusselaimeksi, niin voit avata linkit yhdellä napautuksella kopioimisen sijaan.</translation>
 <translation id="7540272326042438331">Jaa Chrome</translation>
 <translation id="7575971113404272499">Chrome-vinkki: Käytä Chromea oletuksena</translation>
 <translation id="7581063337314642333">Siirry Chromen älilehtiruudukkoon</translation>
@@ -331,13 +338,13 @@ Siirry <ph name="BEGIN_LINK" />Googlen palveluihin<ph name="END_LINK" />, jos ha
 <translation id="8245080522851805544">Pidä selaaminen yksityisenä laitteen todennuksella, kun suljet Chromen</translation>
 <translation id="8248887045858762645">Chrome-vinkki</translation>
 <translation id="8265730590513812063">Avaa Chrome-valikko</translation>
+<translation id="8276803169904409881">Aseta Chrome oletusselaimeksi, niin voit avata linkkejä muista sovelluksista välittömästi.</translation>
 <translation id="8284376267694582021">Jos haluat käyttää lapsille tarkoitettuja turvaominaisuuksia, voit käyttää lapselle luotua Google-tiliä tai Chromea ilman tiliä. <ph name="BEGIN_LINK" />Lue lisää<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Maksutapoja ja osoitteita ei salata. Chromen selaushistoriaa ei synkronoida.
 
 Salattua dataa voi lukea vain tunnuslauseen avulla. Tunnuslausetta ei lähetetä Googlelle eikä Google tallenna sitä. Jos unohdat tunnuslauseen tai haluat muuttaa asetusta, <ph name="BEGIN_LINK" />poista tilin Chrome-data<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Copyright <ph name="YEAR" /> Google LLC. Kaikki oikeudet pidätetään.</translation>
 <translation id="8371138994040262994">Avaa asetukset Chromessa.</translation>
-<translation id="8375378038757507658">Käytä Chromea helposti, kun napautat linkkejä viesteissä tai muissa sovelluksissa.</translation>
 <translation id="8387459386171870978">Jatka Chromen käyttöä</translation>
 <translation id="8392023217086447677">Avattiin Chromen incognito-tilassa</translation>
 <translation id="840168496893712993">Jokin laajennus kaataa Chromen. Kokeile poistaa laajennuksia.</translation>
@@ -352,10 +359,12 @@ Datasi salataan tunnuslauseella <ph name="TIME" />. Lisää se, niin voit käytt
 <translation id="8544583291890527417">Ilmoittaa yksityisyys- tai tietoturvaongelmista, jotka Chrome havaitsee puolestasi.</translation>
 <translation id="855027533751209304">Chrome-vinkki: Hae näkemiäsi asioita</translation>
 <translation id="8558480467877843976">Voit nyt käyttää Chromea aina selatessasi ja kun napautat linkkejä viesteissä, dokumenteissa tai muissa sovelluksissa.</translation>
+<translation id="8589791109349384456">Ehdotusten laittaminen pois päältä ei vaikuta siihen, miten Chrome käsittelee sivujen otsikoita ja URL-osoitteita muiden ominaisuuksien osalta. Voit muuttaa pääsyä tähän dataan <ph name="BEGIN_LINK" />synkronointiasetuksista<ph name="END_LINK" />.</translation>
 <translation id="8603022514504485810">Google Salasanat ei voinut tarkistaa kaikkia salasanoja. Yritä uudelleen huomenna tai <ph name="BEGIN_LINK" />tarkista salasanat Google-tililtä<ph name="END_LINK" />.</translation>
 <translation id="8610372330814566250">Käytä Safarin salasanoja, historiaa, kirjanmerkkejä ja credit-kortteja Chromessa</translation>
 <translation id="8630122478628016441">Laita päälle "Lukitse incognito-välilehdet, kun suljet Chromen".</translation>
 <translation id="8673726683583791503">Osta Google Lensin avulla</translation>
+<translation id="869525545193934083">Koko näytön video Chromen asettamisesta oletusselaimeksi: Avaa Chromen asetukset iOS:lla, napauta "Oletusselainsovellus" ja valitse Chrome.</translation>
 <translation id="8765470054473112089">Kun kirjoitat osoitepalkkiin tai hakukenttään, Chrome lähettää kirjoittamasi tekstin oletushakukoneellesi, niin saat parempia ehdotuksia. Tämä on poissa päältä incognito-tilassa.</translation>
 <translation id="8772179140489533211">Näytä kehotteet kirjautua Chromeen.</translation>
 <translation id="8788269841521769222">Sinun ei tarvitse muistaa tätä salasanaa. Se tallennetaan Googlen Salasanojen ylläpitoon sähköpostiosoitteella <ph name="EMAIL" /></translation>
@@ -369,6 +378,7 @@ Datasi salataan tunnuslauseella <ph name="TIME" />. Lisää se, niin voit käytt
 <translation id="8865415417596392024">Tilisi Chrome-data</translation>
 <translation id="8874688701962049679">Näillä vinkeillä saat Chromesta mahdollisimman paljon irti.</translation>
 <translation id="8897749957032330183">Salasanat tallennetaan Google Salasanoihin tällä laitteella.</translation>
+<translation id="898288749595466683">Lopeta URL-osoitteiden kopiointi. Valitse Chrome oletusselaimeksi, niin sivut latautuvat suoraan.</translation>
 <translation id="9004772704776174843">Olet kirjautunut ulos Chromesta</translation>
 <translation id="9068336935206019333">Avaa Chromen incognito-tilassa</translation>
 <translation id="9082304295862405388">Gemini voi käyttää tarkkaa sijaintia riippuen Chromelle jo antamastasi luvasta</translation>

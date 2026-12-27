@@ -29,6 +29,8 @@ namespace blink {
 
 BASE_FEATURE(kSoftNavigationTraceEvents, base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kLcpEntropyGatedOnCors, base::FEATURE_ENABLED_BY_DEFAULT);
+
 namespace {
 
 constexpr const char kTraceCategories[] = "loading,rail,devtools.timeline";
@@ -366,13 +368,14 @@ bool LargestContentfulPaintCalculator::
       image_record.RequestPriority();
   UpdateLatestLcpDetailsTypeIfNeeded();
 
-  // TODO(crbug.com/449779010): Consider removing this IsLoaded(), since we
-  // having presentation time is the only thing that matters for metrics.  When
-  // ReportFirstFrameTimeAsRenderTime ships, we will emit some performance
+  // TODO(crbug.com/449779010): Presentation time is the only thing that matters
+  // for metrics, so consider removing this IsSufficientlyLoadedForReporting().
+  // When ReportFirstFrameTimeAsRenderTime ships, we will emit some performance
   // entries before they are considered fully loaded, so this should probably be
   // removed along with shipping that feature.
   if (delegate_->IsHardNavigation() && PaintTimingDetector::IsTracing()) {
-    if (!image_paint_time.is_null() && image_record.IsLoaded()) {
+    if (!image_paint_time.is_null() &&
+        image_record.IsSufficientlyLoadedForReporting()) {
       ReportMetricsCandidateToTrace(image_record, image_paint_time);
     } else {
       ReportNoMetricsImageCandidateToTrace();
@@ -495,8 +498,9 @@ LargestContentfulPaintCalculator::CreateWebExposedCandidateTraceDataCommon(
     value->SetString("navigationId", IdentifiersFactory::LoaderId(
                                          window->document()->Loader()));
   }
-  value->SetInteger("performanceTimelineNavigationId",
-                    static_cast<int>(window_performance_->NavigationId()));
+  value->SetInteger(
+      "performanceTimelineNavigationId",
+      static_cast<int>(window_performance_->NavigationId().web_exposed_id));
   if (Node* node = record.GetNode()) {
     value->SetString("nodeName", node->DebugName());
   }
@@ -568,8 +572,9 @@ void LargestContentfulPaintCalculator::OnImageFirstPaint(ImageRecord* record) {
   }
 }
 
-void LargestContentfulPaintCalculator::OnPendingImageRemoved(
-    ImageRecord* record) {
+void LargestContentfulPaintCalculator::OnImageRemoved(
+    const LayoutObject& object,
+    const MediaTiming* timing) {
   // TODO(crbug.com/457794552): This causes metrics to fall back to the
   // `largest_painted_image_`, but there are a couple problems with this:
   //  - What if there's a larger pending image and the page unloads? We might
@@ -578,7 +583,11 @@ void LargestContentfulPaintCalculator::OnPendingImageRemoved(
   //  - Metrics won't be updated until something else triggers calling
   //    `NotifyMetricsIfLargestImagePaintChanged()`, e.g. a new largest text
   //    or image paint. We should probably metrics sooner and not rely on this.
-  if (largest_pending_image_ == record) {
+  if (!largest_pending_image_) {
+    return;
+  }
+  if (largest_pending_image_->GetMediaTiming() == timing &&
+      largest_pending_image_->GetLayoutObject() == &object) {
     largest_pending_image_ = nullptr;
   }
 }
@@ -646,6 +655,13 @@ bool LargestContentfulPaintCalculator::IsEligibleForLcp(
 
   if (record.GetEffectiveVisualSizeResult().is_viewport_covered) {
     return false;
+  }
+
+  // Only apply the minimum entropy check to CORS-same-origin resources to
+  // prevent cross-origin size leaks (crbug.com/502288792).
+  if (base::FeatureList::IsEnabled(kLcpEntropyGatedOnCors) &&
+      !record.IsCorsSameOrigin()) {
+    return true;
   }
 
   // The first video frame often fails to meet the entropy check, e.g. due to

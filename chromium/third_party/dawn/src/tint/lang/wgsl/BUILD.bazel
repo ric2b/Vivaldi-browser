@@ -90,15 +90,13 @@ cc_library(
     "//src/tint/api/common",
     "//src/tint/lang/core",
     "//src/tint/lang/core/constant",
+    "//src/tint/lang/core/intrinsic",
     "//src/tint/lang/core/ir",
     "//src/tint/lang/core/type",
     "//src/tint/lang/wgsl",
     "//src/tint/lang/wgsl/ast",
     "//src/tint/lang/wgsl/program",
     "//src/tint/lang/wgsl/sem",
-    "//src/tint/lang/wgsl/writer/common",
-    "//src/tint/lang/wgsl/writer/ir_to_program",
-    "//src/tint/lang/wgsl/writer/raise",
     "//src/tint/utils",
     "//src/tint/utils/containers",
     "//src/tint/utils/diagnostic",
@@ -122,6 +120,9 @@ cc_library(
   }) + select({
     ":tint_build_wgsl_writer": [
       "//src/tint/lang/wgsl/writer",
+      "//src/tint/lang/wgsl/writer/common",
+      "//src/tint/lang/wgsl/writer/ir_to_program",
+      "//src/tint/lang/wgsl/writer/raise",
     ],
     "//conditions:default": [],
   }),
@@ -137,6 +138,14 @@ alias(
 alias(
   name = "tint_build_wgsl_writer",
   actual = "//src/tint:tint_build_wgsl_writer_true",
+)
+
+selects.config_setting_group(
+    name = "tint_build_wgsl_reader_or_tint_build_wgsl_writer",
+    match_any = [
+        ":tint_build_wgsl_reader",
+        ":tint_build_wgsl_writer",
+    ],
 )
 
 selects.config_setting_group(

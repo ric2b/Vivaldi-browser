@@ -7,9 +7,12 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/callback_list.h"
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
@@ -19,15 +22,25 @@
 #include "chrome/browser/extensions/extension_apitest.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/webui/omnibox/aim_eligibility_extension/aim_eligibility_extension_bridge.h"
+#include "chrome/browser/ui/webui/omnibox/aim_eligibility_extension/aim_eligibility_extension_frame_page_handler_factory.h"
+#include "chrome/browser/ui/webui/omnibox/aim_eligibility_extension/aim_eligibility_extension_service_worker_page_handler_factory.h"
 #include "chrome/common/extensions/extension_constants.h"
+#include "components/crash/content/browser/error_reporting/javascript_error_report.h"
+#include "components/crash/content/browser/error_reporting/js_error_report_processor.h"
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
 #include "components/omnibox/browser/aim_eligibility_service.h"
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/common/url_constants.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_navigation_observer.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/common/switches.h"
 #include "extensions/test/test_extension_dir.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
@@ -37,6 +50,31 @@
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace extensions {
+
+namespace {
+
+class MockJsErrorReportProcessor : public JsErrorReportProcessor {
+ public:
+  void SendErrorReport(JavaScriptErrorReport error_report,
+                       base::OnceClosure completion_callback,
+                       content::BrowserContext* browser_context) override {
+    last_report_ = std::move(error_report);
+    std::move(completion_callback).Run();
+  }
+
+  void SetAsDefault() { JsErrorReportProcessor::SetDefault(this); }
+  static void ResetDefault() { JsErrorReportProcessor::SetDefault(nullptr); }
+
+  const JavaScriptErrorReport& last_report() const { return last_report_; }
+
+ protected:
+  ~MockJsErrorReportProcessor() override = default;
+
+ private:
+  JavaScriptErrorReport last_report_;
+};
+
+}  // namespace
 
 class AimEligibilityExtensionBrowserTest : public ExtensionApiTest {
  public:
@@ -48,6 +86,12 @@ class AimEligibilityExtensionBrowserTest : public ExtensionApiTest {
   ~AimEligibilityExtensionBrowserTest() override = default;
 
  protected:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ExtensionApiTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitch(
+        switches::kDisableCrashOnComponentExtensionJsError);
+  }
+
   void SetUpInProcessBrowserTestFixture() override {
     create_services_subscription_ =
         BrowserContextDependencyManager::GetInstance()
@@ -56,10 +100,6 @@ class AimEligibilityExtensionBrowserTest : public ExtensionApiTest {
                                         OnWillCreateBrowserContextServices,
                                     base::Unretained(this)));
     ExtensionApiTest::SetUpInProcessBrowserTestFixture();
-  }
-
-  void TearDownOnMainThread() override {
-    ExtensionApiTest::TearDownOnMainThread();
   }
 
   virtual void OnWillCreateBrowserContextServices(
@@ -73,39 +113,116 @@ class AimEligibilityExtensionBrowserTest : public ExtensionApiTest {
   std::unique_ptr<KeyedService> CreateMockService(
       content::BrowserContext* context) {
     Profile* profile = Profile::FromBrowserContext(context);
-    return std::make_unique<testing::NiceMock<MockAimEligibilityService>>(
-        *profile->GetPrefs(),
-        /*template_url_service=*/nullptr,
-        /*url_loader_factory=*/nullptr,
-        /*identity_manager=*/nullptr);
+    auto service =
+        std::make_unique<testing::NiceMock<MockAimEligibilityService>>(
+            *profile->GetPrefs(),
+            /*template_url_service=*/nullptr,
+            /*url_loader_factory=*/nullptr,
+            /*identity_manager=*/nullptr);
+    ON_CALL(*service, IsServerEligibilityEnabled())
+        .WillByDefault(testing::Return(false));
+    ON_CALL(*service, IsAimEligible())
+        .WillByDefault(testing::ReturnPointee(&aim_eligible_));
+    ON_CALL(*service, GetMostRecentResponse())
+        .WillByDefault(testing::ReturnRef(default_response_));
+    return service;
   }
 
   base::CallbackListSubscription create_services_subscription_;
   base::test::ScopedFeatureList scoped_feature_list_;
   bool aim_eligible_ = true;
+  omnibox::AimEligibilityResponse default_response_;
 };
+
+// Tests multiple scenarios of navigating to target URL and validating the
+// expected virtual and actual URL.
+IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest, NavigationURLs) {
+  const GURL extension_url = Extension::ResolveExtensionURL(
+      Extension::GetBaseURLFromExtensionId(
+          extension_misc::kAimEligibilityExtensionId),
+      "aim_eligibility.html");
+  const GURL chrome_url("chrome://aim/");
+
+  // Mapped root path: chrome://aim/ loads /aim_eligibility.html and displays
+  // chrome://aim/.
+  // `GetLastCommittedURL()` returns the user-visible virtual URL (`chrome://`),
+  // whereas `GetLastCommittedEntry()->GetURL()` returns the underlying
+  // `chrome-extension://` URL that was actually loaded after the
+  // `BrowserURLHandler` rewrite.
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), chrome_url, chrome_url));
+  EXPECT_EQ(chrome_url, web_contents()->GetLastCommittedURL());
+  EXPECT_EQ(extension_url,
+            web_contents()->GetController().GetLastCommittedEntry()->GetURL());
+
+  // Mapped sub-path: chrome://aim/eligibility loads /aim_eligibility.html.
+  // Reverse handler canonicalizes display URL to chrome://aim/.
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(), GURL("chrome://aim/eligibility"), chrome_url));
+  EXPECT_EQ(chrome_url, web_contents()->GetLastCommittedURL());
+  EXPECT_EQ(extension_url,
+            web_contents()->GetController().GetLastCommittedEntry()->GetURL());
+
+  // Unmapped sub-path fallback: chrome://aim/aim_eligibility.html loads
+  // /aim_eligibility.html. Reverse handler canonicalizes display URL to
+  // chrome://aim/.
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(), GURL("chrome://aim/aim_eligibility.html"), chrome_url));
+  EXPECT_EQ(chrome_url, web_contents()->GetLastCommittedURL());
+  EXPECT_EQ(extension_url,
+            web_contents()->GetController().GetLastCommittedEntry()->GetURL());
+
+  // Direct browser-initiated extension URL: no chrome:// rewrite.
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), extension_url, extension_url));
+  EXPECT_EQ(extension_url, web_contents()->GetLastCommittedURL());
+  EXPECT_EQ(extension_url,
+            web_contents()->GetController().GetLastCommittedEntry()->GetURL());
+
+  // Same-document navigation (e.g. history.pushState with hash) triggers
+  // ReverseURLRewrite and preserves the chrome:// virtual URL.
+  ASSERT_TRUE(NavigateToURL(web_contents(), chrome_url));
+  {
+    content::TestNavigationObserver same_doc_observer(web_contents());
+    ASSERT_TRUE(content::ExecJs(web_contents(),
+                                "history.pushState({}, '', '#section');"));
+    same_doc_observer.Wait();
+    EXPECT_EQ(GURL("chrome://aim/#section"),
+              web_contents()->GetLastCommittedURL());
+    EXPECT_EQ(
+        extension_url.Resolve("#section"),
+        web_contents()->GetController().GetLastCommittedEntry()->GetURL());
+  }
+
+  // Cross-document renderer-initiated relative navigation resolves against the
+  // underlying chrome-extension:// document origin.
+  ASSERT_TRUE(NavigateToURL(web_contents(), chrome_url));
+  {
+    content::TestNavigationObserver cross_doc_observer(web_contents());
+    ASSERT_TRUE(content::ExecJs(
+        web_contents(), "window.location.href = '/aim_eligibility.html';"));
+    cross_doc_observer.Wait();
+    EXPECT_EQ(extension_url, web_contents()->GetLastCommittedURL());
+    EXPECT_EQ(
+        extension_url,
+        web_contents()->GetController().GetLastCommittedEntry()->GetURL());
+  }
+}
 
 // Tests that multiple page handler instances can exist and that disconnecting
 // a pipe cleans up the handler in the bridge.
 IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest,
                        PageHandlersAndDisconnect) {
-  auto* mock_service = static_cast<MockAimEligibilityService*>(
-      AimEligibilityServiceFactory::GetForProfile(profile()));
-  EXPECT_CALL(*mock_service, IsServerEligibilityEnabled())
-      .WillRepeatedly(testing::Return(false));
-  EXPECT_CALL(*mock_service, IsAimEligible())
-      .WillRepeatedly(testing::Return(true));
-
   auto* bridge = AimEligibilityExtensionBridge::Get(profile());
   ASSERT_TRUE(bridge);
-  EXPECT_EQ(0u, bridge->page_handlers_size_for_testing());
+  auto& factory = bridge->service_worker_page_handler_factory();
+  EXPECT_EQ(0u, factory.page_handlers_size_for_testing());
 
   // Create a first page handler.
   mojo::Remote<aim_eligibility::mojom::PageHandler> page_handler_remote_1;
   mojo::PendingReceiver<aim_eligibility::mojom::Page> page_receiver_1;
-  bridge->CreatePageHandler(page_receiver_1.InitWithNewPipeAndPassRemote(),
+  factory.CreatePageHandler(page_receiver_1.InitWithNewPipeAndPassRemote(),
                             page_handler_remote_1.BindNewPipeAndPassReceiver());
-  EXPECT_EQ(1u, bridge->page_handlers_size_for_testing());
+  EXPECT_EQ(1u, factory.page_handlers_size_for_testing());
 
   // Verify it works.
   base::test::TestFuture<aim_eligibility::mojom::EligibilityStatePtr> future_1;
@@ -115,9 +232,9 @@ IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest,
   // Create a second page handler.
   mojo::Remote<aim_eligibility::mojom::PageHandler> page_handler_remote_2;
   mojo::PendingReceiver<aim_eligibility::mojom::Page> page_receiver_2;
-  bridge->CreatePageHandler(page_receiver_2.InitWithNewPipeAndPassRemote(),
+  factory.CreatePageHandler(page_receiver_2.InitWithNewPipeAndPassRemote(),
                             page_handler_remote_2.BindNewPipeAndPassReceiver());
-  EXPECT_EQ(2u, bridge->page_handlers_size_for_testing());
+  EXPECT_EQ(2u, factory.page_handlers_size_for_testing());
 
   // Verify it also works.
   base::test::TestFuture<aim_eligibility::mojom::EligibilityStatePtr> future_2;
@@ -129,12 +246,12 @@ IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest,
 
   // Wait for the disconnect handler callback to execute.
   ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return bridge->page_handlers_size_for_testing() == 1u; }));
+      [&]() { return factory.page_handlers_size_for_testing() == 1u; }));
 
   // Disconnect the second page handler.
   page_handler_remote_2.reset();
   ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return bridge->page_handlers_size_for_testing() == 0u; }));
+      [&]() { return factory.page_handlers_size_for_testing() == 0u; }));
 }
 
 // Tests that the component extension's UI loads, resolves Mojo JS, and updates
@@ -142,20 +259,14 @@ IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest,
 IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest, UiParity) {
   auto* mock_service = static_cast<MockAimEligibilityService*>(
       AimEligibilityServiceFactory::GetForProfile(profile()));
-  EXPECT_CALL(*mock_service, IsServerEligibilityEnabled())
-      .WillRepeatedly(testing::Return(false));
-  aim_eligible_ = true;
-  EXPECT_CALL(*mock_service, IsAimEligible())
-      .WillRepeatedly(testing::ReturnPointee(&aim_eligible_));
 
-  // Intercept the registration of eligibility changed callbacks to invoke it
+  // Intercept the registration of eligibility changed callbacks to invoke them
   // manually.
-  base::RepeatingClosure eligibility_changed_callback;
+  base::RepeatingClosureList eligibility_changed_callbacks;
   EXPECT_CALL(*mock_service, RegisterEligibilityChangedCallback(testing::_))
       .WillRepeatedly(
-          [&eligibility_changed_callback](base::RepeatingClosure callback) {
-            eligibility_changed_callback = callback;
-            return base::CallbackListSubscription();
+          [&eligibility_changed_callbacks](base::RepeatingClosure callback) {
+            return eligibility_changed_callbacks.Add(std::move(callback));
           });
 
   // Verify the component extension is loaded.
@@ -193,8 +304,7 @@ IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest, UiParity) {
 
   // Change state to Ineligible.
   aim_eligible_ = false;
-  ASSERT_TRUE(eligibility_changed_callback);
-  eligibility_changed_callback.Run();
+  eligibility_changed_callbacks.Notify();
 
   // Wait for the UI checklist to update.
   ASSERT_TRUE(base::test::RunUntil([&]() {
@@ -206,13 +316,6 @@ IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest, UiParity) {
 
 IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest,
                        LoadTimeDataInterception) {
-  auto* mock_service = static_cast<MockAimEligibilityService*>(
-      AimEligibilityServiceFactory::GetForProfile(profile()));
-  EXPECT_CALL(*mock_service, IsServerEligibilityEnabled())
-      .WillRepeatedly(testing::Return(false));
-  EXPECT_CALL(*mock_service, IsAimEligible())
-      .WillRepeatedly(testing::Return(true));
-
   // Verify the component extension is loaded.
   auto* registry = ExtensionRegistry::Get(profile());
   const Extension* extension = registry->enabled_extensions().GetByID(
@@ -269,22 +372,61 @@ IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest,
 
   // Try to fetch the strings.m.js of the AIM eligibility component extension
   // (Extension B).
-  static constexpr char kScript[] = R"(
+  static constexpr char kScriptTemplate[] = R"(
     (async () => {
       try {
-        let response = await fetch('chrome-extension://kgjeljgkbckpoekmgjfplammhcggiiaf/strings.m.js');
+        let response = await fetch('chrome-extension://%s/strings.m.js');
         return response.status.toString();
       } catch (e) {
         return 'failed: ' + e.toString();
       }
     })()
   )";
-
-  std::string result = content::EvalJs(web_contents(), kScript).ExtractString();
+  std::string script = base::StringPrintf(
+      kScriptTemplate, extension_misc::kAimEligibilityExtensionId);
+  std::string result = content::EvalJs(web_contents(), script).ExtractString();
   // Fetch should either fail completely due to CORS/network errors, or return
   // 404.
   EXPECT_TRUE(base::StartsWith(result, "failed:") || result == "404")
       << "Actual: " << result;
+}
+
+#if BUILDFLAG(IS_ANDROID)
+#define MAYBE_JavaScriptErrorReportingCapturesConsoleError \
+  DISABLED_JavaScriptErrorReportingCapturesConsoleError
+#else
+#define MAYBE_JavaScriptErrorReportingCapturesConsoleError \
+  JavaScriptErrorReportingCapturesConsoleError
+#endif
+IN_PROC_BROWSER_TEST_F(AimEligibilityExtensionBrowserTest,
+                       MAYBE_JavaScriptErrorReportingCapturesConsoleError) {
+  auto mock_processor = base::MakeRefCounted<MockJsErrorReportProcessor>();
+  mock_processor->SetAsDefault();
+
+  auto* registry = ExtensionRegistry::Get(profile());
+  const Extension* extension = registry->enabled_extensions().GetByID(
+      extension_misc::kAimEligibilityExtensionId);
+  ASSERT_TRUE(extension);
+
+  auto* bridge = AimEligibilityExtensionBridge::Get(profile());
+  ASSERT_TRUE(bridge);
+
+  GURL popup_url = extension->GetResourceURL("aim_eligibility.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), popup_url));
+
+  // Trigger an artificial JS error in the component extension frame.
+  ASSERT_TRUE(content::ExecJs(web_contents(),
+                              "console.error('Artificial JS console error in "
+                              "AIM eligibility extension');"));
+
+  const JavaScriptErrorReport& report = mock_processor->last_report();
+  EXPECT_EQ(report.message,
+            "Artificial JS console error in AIM eligibility extension");
+  EXPECT_EQ(report.url, popup_url.spec());
+  EXPECT_EQ(report.source_system,
+            JavaScriptErrorReport::SourceSystem::kExtensionObserver);
+
+  MockJsErrorReportProcessor::ResetDefault();
 }
 
 }  // namespace extensions

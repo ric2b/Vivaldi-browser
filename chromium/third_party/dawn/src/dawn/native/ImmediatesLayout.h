@@ -41,7 +41,7 @@ namespace dawn::native {
 // inheritance for RenderImmediates and ComputeImmediates.
 DAWN_ENABLE_STRUCT_PADDING_WARNINGS
 struct UserImmediates {
-    uint32_t userImmediateData[kMaxExternalImmediatesPerPipeline];
+    uint32_t userImmediateData[kMaxExternalImmediatesPerPipeline]{};
 };
 
 // 8 bytes of immediate data data to be used by the ClampFragDepth Tint transform.
@@ -55,6 +55,12 @@ struct NumWorkgroupsDimensions {
     uint32_t numWorkgroupsY = 0;
     uint32_t numWorkgroupsZ = 0;
 };
+
+// A non-constant zero value that is used to workaround buggy optimizations in downstream compilers.
+struct NonConstantZero {
+    uint32_t zero = 0;
+};
+
 DAWN_DISABLE_STRUCT_PADDING_WARNINGS
 
 // Convert byte sizes and offsets into immediate indices and offsets
@@ -64,7 +70,7 @@ constexpr ImmediateMask GetImmediateBlockBits(size_t byteOffset, size_t byteSize
     static_assert(ImmediateMask{}.size() <= 64);
     uint64_t firstIndex = byteOffset / kImmediateElementByteSize;
     uint64_t constantCount = byteSize / kImmediateElementByteSize;
-    return ((1u << constantCount) - 1u) << firstIndex;
+    return ((uint64_t{1} << constantCount) - uint64_t{1}) << firstIndex;
 }
 
 // Returns the offset of the member in the packed immediates of the pipeline.
@@ -79,9 +85,10 @@ uint32_t GetImmediateByteOffsetInPipeline(Member Object::* ptr,
     Object obj = {};
     size_t offset = sign_cast(reinterpret_cast<char*>(&(obj.*ptr)) - reinterpret_cast<char*>(&obj));
 
-    const ImmediateMask prefixBits = (1u << (offset / kImmediateElementByteSize)) - 1u;
+    const ImmediateMask prefixBits = (uint64_t{1} << (offset / kImmediateElementByteSize)) - 1u;
 
-    return (prefixBits & pipelineImmediateMask).count() * kImmediateElementByteSize;
+    return static_cast<uint32_t>((prefixBits & pipelineImmediateMask).count() *
+                                 kImmediateElementByteSize);
 }
 
 template <typename Object, typename Member>
@@ -90,7 +97,7 @@ bool HasImmediates(Member Object::* ptr, const ImmediateMask& pipelineImmediateM
     size_t offset = sign_cast(reinterpret_cast<char*>(&(obj.*ptr)) - reinterpret_cast<char*>(&obj));
     size_t size = sizeof(Member);
 
-    return pipelineImmediateMask.to_ulong() & GetImmediateBlockBits(offset, size).to_ulong();
+    return (pipelineImmediateMask & GetImmediateBlockBits(offset, size)).any();
 }
 
 template <typename Object, typename Member>

@@ -81,6 +81,8 @@ static_library("performance_manager") {
     "execution_context_priority/priority_voting_system.cc",
     "execution_context_priority/root_vote_observer.cc",
     "execution_context_priority/root_vote_observer.h",
+    "execution_context_priority/withheld_from_view_voter.cc",
+    "execution_context_priority/withheld_from_view_voter.h",
     "features.cc",
     "frame_node_source.h",
     "freezing/cannot_freeze_reason.cc",
@@ -243,7 +245,6 @@ static_library("performance_manager") {
     "public/v8_memory/v8_detailed_memory.h",
     "public/v8_memory/web_memory.h",
     "public/viewport_intersection.h",
-    "public/voting/optional_voting_channel.h",
     "public/voting/voting.h",
     "registered_objects.h",
     "render_frame_host_proxy.cc",
@@ -360,6 +361,10 @@ static_library("performance_manager") {
       "power/dbus_power_manager_sampling_event_source.h",
     ]
   }
+
+  if (is_win) {
+    deps += [ "//components/memory_pressure" ]
+  }
 }
 
 source_set("unit_tests") {
@@ -395,6 +400,7 @@ source_set("unit_tests") {
     "execution_context_priority/max_vote_aggregator_unittest.cc",
     "execution_context_priority/override_vote_aggregator_unittest.cc",
     "execution_context_priority/root_vote_observer_unittest.cc",
+    "execution_context_priority/withheld_from_view_voter_unittest.cc",
     "freezing/frozen_frame_aggregator_unittest.cc",
     "graph/frame_node_impl_unittest.cc",
     "graph/graph_impl_operations_unittest.cc",
@@ -446,7 +452,6 @@ source_set("unit_tests") {
     "v8_memory/v8_memory_test_helpers.h",
     "v8_memory/web_memory_aggregator_unittest.cc",
     "v8_memory/web_memory_impl_unittest.cc",
-    "voting/optional_voting_channel_unittest.cc",
     "voting/voting_unittest.cc",
     "worker_watcher_unittest.cc",
   ]

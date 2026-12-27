@@ -2,12 +2,12 @@ Name: Tiny CBOR
 Short Name: tinycbor
 URL: https://chromium.googlesource.com/external/github.com/intel/tinycbor.git
 License: MIT
-License File: src/LICENSE
+License File: LICENSE
 Security Critical: yes
-Update Mechanism: Manual
+Update Mechanism: Autoroll
 Shipped: yes
-Version: 0.6.0
-Revision: d393c16f3eb30d0c47e6f9d92db62272f0ec4dc7
+Version: N/A
+Revision: bac6648fed8c0ff3d34616e4fff7cdcca634a18e
 
 Description:
 This directory contains the source code of TinyCBOR, which is a binary object

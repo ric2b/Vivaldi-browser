@@ -24,7 +24,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.Callback;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -38,6 +37,7 @@ import org.chromium.chrome.browser.search_engines.settings.common.SiteSearchProp
 import org.chromium.components.favicon.LargeIconBridgeJni;
 import org.chromium.components.omnibox.OmniboxFeatureList;
 import org.chromium.components.prefs.PrefService;
+import org.chromium.components.search_engines.SearchEngineSettingsDataProvider;
 import org.chromium.components.search_engines.StarterPackId;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlCategory;
@@ -58,13 +58,13 @@ import java.util.List;
 
 /** Unit tests for {@link CustomSiteSearchMediator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @EnableFeatures(OmniboxFeatureList.STARTER_PACK_EXPANSION)
 public class CustomSiteSearchMediatorUnitTest {
     @Rule public MockitoRule mockitoRule = MockitoJUnit.rule();
 
     @Mock private Profile mProfile;
     @Mock private TemplateUrlService mTemplateUrlService;
+    @Mock private SearchEngineSettingsDataProvider mSettingsDataProvider;
     @Mock private LargeIconBridgeJni mLargeIconBridgeJni;
     @Mock private AimEligibilityServiceFactory.Natives mAimEligibilityNativesMock;
     @Mock private UserPrefs.Natives mUserPrefsJniMock;
@@ -111,7 +111,8 @@ public class CustomSiteSearchMediatorUnitTest {
         for (int i = 0; i < searchEngineCount; i++) {
             urls.add(createMockTemplateUrl("keyword" + i, "test site " + i));
         }
-        when(mTemplateUrlService.getTemplateUrlsByCategory(TemplateUrlCategory.ACTIVE_SITE_SEARCH))
+        when(mSettingsDataProvider.getTemplateUrlsByCategory(
+                        TemplateUrlCategory.ACTIVE_SITE_SEARCH))
                 .thenReturn(urls);
     }
 
@@ -120,6 +121,7 @@ public class CustomSiteSearchMediatorUnitTest {
                 mContext,
                 mModelList,
                 mProfile,
+                mSettingsDataProvider,
                 mOnAddSearchEngine,
                 mOnEditSearchEngine,
                 mOnRemoveSearchEngine);
@@ -198,7 +200,8 @@ public class CustomSiteSearchMediatorUnitTest {
     @Test
     public void testMenuDelegate_NormalUrl() {
         TemplateUrl templateUrl = createMockTemplateUrl("keyword", "shortName");
-        when(mTemplateUrlService.getTemplateUrlsByCategory(TemplateUrlCategory.ACTIVE_SITE_SEARCH))
+        when(mSettingsDataProvider.getTemplateUrlsByCategory(
+                        TemplateUrlCategory.ACTIVE_SITE_SEARCH))
                 .thenReturn(List.of(templateUrl));
         when(templateUrl.getStarterPackId()).thenReturn(StarterPackId.NONE);
 
@@ -236,7 +239,8 @@ public class CustomSiteSearchMediatorUnitTest {
     @Test
     public void testMenuDelegate_StarterPackUrl() {
         TemplateUrl templateUrl = createMockTemplateUrl("keyword", "shortName");
-        when(mTemplateUrlService.getTemplateUrlsByCategory(TemplateUrlCategory.ACTIVE_SITE_SEARCH))
+        when(mSettingsDataProvider.getTemplateUrlsByCategory(
+                        TemplateUrlCategory.ACTIVE_SITE_SEARCH))
                 .thenReturn(List.of(templateUrl));
         when(templateUrl.getStarterPackId()).thenReturn(StarterPackId.GEMINI);
 

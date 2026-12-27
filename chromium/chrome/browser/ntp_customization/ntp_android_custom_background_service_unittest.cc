@@ -6,7 +6,9 @@
 
 #include <memory>
 
+#include "base/files/scoped_temp_dir.h"
 #include "base/memory/raw_ptr.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "chrome/browser/ntp_customization/ntp_android_background_service_factory.h"
 #include "chrome/browser/ntp_customization/ntp_synced_theme_bridge.h"
@@ -16,6 +18,10 @@
 #include "components/application_locale_storage/application_locale_storage.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/sync/base/features.h"
+#include "components/sync/model/data_type_store.h"
+#include "components/sync/protocol/theme_android_specifics.pb.h"
+#include "components/sync/test/data_type_store_test_util.h"
 #include "components/themes/ntp_background_service.h"
 #include "components/themes/ntp_custom_background_service_constants.h"
 #include "components/themes/ntp_custom_background_service_observer.h"
@@ -36,12 +42,14 @@ constexpr char kTestAttribution2[] = "Attribution 2";
 constexpr char kTestActionUrl[] = "https://example.com/action";
 constexpr char kTestCollectionId[] = "collection_id";
 constexpr char kTestInvalidUrl[] = "foo";
-constexpr char kTestValidUrl[] = "https://example.com/valid.png";
 constexpr char kTestPrefUrl[] = "https://example.com/pref.png";
 constexpr char kTestSomeId[] = "some_id";
 constexpr char kTestBackdropCollectionId[] = "backdrop_collection";
+constexpr char kTestValidUrl[] = "https://example.com/valid.png";
 constexpr char kTestValidUrl2[] = "https://example.com/2.png";
 constexpr char kTestCollectionIdA[] = "collection_A";
+constexpr char kAndroidThemeStorageKey[] = "current_android_theme";
+constexpr char kTestImageFileName[] = "test.png";
 
 class MockThemeCollectionBridge : public NtpThemeCollectionBridge {
  public:
@@ -55,6 +63,8 @@ class MockSyncedThemeBridge : public NtpSyncedThemeBridge {
   MockSyncedThemeBridge() = default;
   ~MockSyncedThemeBridge() override = default;
   MOCK_METHOD(void, OnCustomBackgroundImageUpdated, (), (override));
+  MOCK_METHOD(void, OnChromeColorSynced, (int), (override));
+  MOCK_METHOD(void, OnDefaultThemeSynced, (), (override));
 };
 
 class MockObserver : public NtpCustomBackgroundServiceObserver {
@@ -97,7 +107,8 @@ std::unique_ptr<TestingProfile> MakeTestingProfile(
 
 class NtpAndroidCustomBackgroundServiceTest : public testing::Test {
  protected:
-  NtpAndroidCustomBackgroundServiceTest() = default;
+  NtpAndroidCustomBackgroundServiceTest()
+      : store_(syncer::DataTypeStoreTestUtil::CreateInMemoryStoreForTest()) {}
   ~NtpAndroidCustomBackgroundServiceTest() override = default;
 
   void SetUp() override {
@@ -109,8 +120,9 @@ class NtpAndroidCustomBackgroundServiceTest : public testing::Test {
     mock_background_service_ = static_cast<MockNtpBackgroundService*>(
         NtpAndroidBackgroundServiceFactory::GetForProfile(profile_.get()));
 
-    service_ =
-        std::make_unique<NtpAndroidCustomBackgroundService>(profile_.get());
+    service_ = std::make_unique<NtpAndroidCustomBackgroundService>(
+        profile_.get(),
+        syncer::DataTypeStoreTestUtil::FactoryForForwardingStore(store_.get()));
     service_->AddObserver(&observer_);
 
     mock_background_service_->AddValidBackdropUrlForTesting(
@@ -124,11 +136,75 @@ class NtpAndroidCustomBackgroundServiceTest : public testing::Test {
 
   void TearDown() override { service_->RemoveObserver(&observer_); }
 
+  sync_pb::ThemeAndroidSpecifics CreateTestThemeSpecifics(
+      const std::string& url = kTestValidUrl,
+      const std::string& collection_id = kTestCollectionId) {
+    sync_pb::ThemeAndroidSpecifics specifics;
+    specifics.mutable_ntp_background()->set_url(url);
+    specifics.mutable_ntp_background()->set_collection_id(collection_id);
+    return specifics;
+  }
+
+  std::unique_ptr<NtpAndroidCustomBackgroundService>
+  CreateServiceWithThemeSyncEnabled() {
+    scoped_feature_list_.Reset();
+    scoped_feature_list_.InitAndEnableFeature(
+        syncer::kNewTabPageCustomizationThemeSync);
+    return std::make_unique<NtpAndroidCustomBackgroundService>(
+        profile_.get(),
+        syncer::DataTypeStoreTestUtil::FactoryForForwardingStore(store_.get()));
+  }
+
+  std::map<std::string, sync_pb::ThemeAndroidSpecifics> ReadAllSyncData() {
+    return syncer::DataTypeStoreTestUtil::ReadAllDataAsProtoAndWait<
+        sync_pb::ThemeAndroidSpecifics>(*store_);
+  }
+
+  // Returns the single theme the service has handed to the sync bridge.
+  sync_pb::ThemeAndroidSpecifics ReadSyncedTheme() {
+    std::map<std::string, sync_pb::ThemeAndroidSpecifics> specifics_map =
+        ReadAllSyncData();
+    EXPECT_EQ(1u, specifics_map.size());
+    return specifics_map[kAndroidThemeStorageKey];
+  }
+
+  // Returns the preference dictionary describing the current custom
+  // background.
+  const base::DictValue& GetCustomBackgroundDict() {
+    return profile_->GetPrefs()->GetDict(
+        prefs::kNtpAndroidCustomBackgroundDict);
+  }
+
+  void AssertSyncResetsToDefault(
+      const sync_pb::ThemeAndroidSpecifics& specifics) {
+    // Valid theme color ID (NtpThemeColorId.NTP_COLORS_BLUE).
+    constexpr int kTestColorId = 1;
+    service_->SetChromeColor(kTestColorId);
+
+    MockSyncedThemeBridge mock_synced_bridge;
+    service_->SetSyncedThemeBridge(&mock_synced_bridge);
+
+    EXPECT_CALL(mock_synced_bridge, OnDefaultThemeSynced()).Times(1);
+    EXPECT_CALL(mock_synced_bridge, OnChromeColorSynced).Times(0);
+
+    service_->OnThemeChangedFromSync(specifics);
+
+    EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+    EXPECT_TRUE(profile_->GetPrefs()
+                    ->GetDict(prefs::kNtpAndroidChromeColorDict)
+                    .empty());
+    EXPECT_FALSE(service_->GetCustomBackground().has_value());
+
+    service_->SetSyncedThemeBridge(nullptr);
+  }
+
   content::BrowserTaskEnvironment task_environment_;
+  base::test::ScopedFeatureList scoped_feature_list_;
   MockObserver observer_;
   ApplicationLocaleStorage locale_storage_;
   network::TestURLLoaderFactory test_url_loader_factory_;
   std::unique_ptr<TestingProfile> profile_;
+  std::unique_ptr<syncer::DataTypeStore> store_;
   raw_ptr<MockNtpBackgroundService> mock_background_service_;
   std::unique_ptr<NtpAndroidCustomBackgroundService> service_;
 };
@@ -138,6 +214,10 @@ TEST_F(NtpAndroidCustomBackgroundServiceTest, RegisterAllPrefs) {
       prefs::kNtpAndroidCustomBackgroundDict));
   EXPECT_TRUE(profile_->GetPrefs()->FindPreference(
       prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+  const PrefService::Preference* pref =
+      profile_->GetPrefs()->FindPreference(prefs::kNtpAndroidChromeColorDict);
+  EXPECT_TRUE(pref);
+  EXPECT_TRUE(pref->GetValue()->is_dict());
 }
 
 TEST_F(NtpAndroidCustomBackgroundServiceTest, SetCustomBackgroundInfo) {
@@ -394,6 +474,655 @@ TEST_F(NtpAndroidCustomBackgroundServiceTest,
   service_->SelectLocalBackgroundImage(base::FilePath());
   // Local selection should clear theme collection background.
   EXPECT_FALSE(service_->GetCustomBackground().has_value());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest, GetNextRefreshTimestamp) {
+  EXPECT_EQ(INT_MAX, service_->GetNextRefreshTimestamp());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_WithValidBackgroundSpecifics) {
+  sync_pb::ThemeAndroidSpecifics specifics;
+  specifics.mutable_ntp_background()->set_url(kTestValidUrl);
+  specifics.mutable_ntp_background()->set_collection_id(kTestCollectionId);
+  specifics.mutable_ntp_background()->set_attribution_line_1(kTestAttribution1);
+  specifics.mutable_ntp_background()->set_attribution_line_2(kTestAttribution2);
+  specifics.mutable_ntp_background()->set_attribution_action_url(
+      kTestActionUrl);
+
+  EXPECT_CALL(observer_, OnCustomBackgroundImageUpdated()).Times(1);
+
+  service_->OnThemeChangedFromSync(specifics);
+
+  EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+  std::optional<CustomBackground> bg = service_->GetCustomBackground();
+  ASSERT_TRUE(bg.has_value());
+  EXPECT_EQ(bg->custom_background_url, GURL(kTestValidUrl));
+  EXPECT_EQ(bg->collection_id, kTestCollectionId);
+  EXPECT_EQ(bg->custom_background_attribution_line_1, kTestAttribution1);
+  EXPECT_EQ(bg->custom_background_attribution_line_2, kTestAttribution2);
+  EXPECT_EQ(bg->custom_background_attribution_action_url, GURL(kTestActionUrl));
+  EXPECT_FALSE(bg->daily_refresh_enabled);
+
+  const base::Value* pref = profile_->GetPrefs()->GetUserPrefValue(
+      prefs::kNtpAndroidCustomBackgroundDict);
+  ASSERT_TRUE(pref != nullptr && pref->is_dict());
+  EXPECT_EQ(kTestValidUrl,
+            *pref->GetDict().FindString(kNtpCustomBackgroundURL));
+  EXPECT_EQ(kTestCollectionId,
+            *pref->GetDict().FindString(kNtpCustomBackgroundCollectionId));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_WithEmptyBackgroundSpecifics_ClearsPref) {
+  service_->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                    kTestCollectionId);
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+
+  EXPECT_CALL(observer_, OnCustomBackgroundImageUpdated()).Times(1);
+
+  sync_pb::ThemeAndroidSpecifics empty_specifics;
+  service_->OnThemeChangedFromSync(empty_specifics);
+
+  EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+  const base::Value* pref = profile_->GetPrefs()->GetUserPrefValue(
+      prefs::kNtpAndroidCustomBackgroundDict);
+  EXPECT_TRUE(pref == nullptr || pref->GetDict().empty());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       NotifyAboutBackgrounds_RoutesToSyncedThemeBridge_OnSyncUpdate) {
+  MockThemeCollectionBridge mock_theme_bridge;
+  MockSyncedThemeBridge mock_synced_bridge;
+  service_->SetThemeCollectionBridge(&mock_theme_bridge);
+  service_->SetSyncedThemeBridge(&mock_synced_bridge);
+
+  EXPECT_CALL(mock_theme_bridge, OnCustomBackgroundImageUpdated()).Times(0);
+  EXPECT_CALL(mock_synced_bridge, OnCustomBackgroundImageUpdated()).Times(1);
+
+  service_->OnThemeChangedFromSync(CreateTestThemeSpecifics());
+
+  service_->SetThemeCollectionBridge(nullptr);
+  service_->SetSyncedThemeBridge(nullptr);
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    SetSyncedThemeBridge_NotifiesBridge_WhenExistingSyncedBackgroundPresent) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(syncer::kNewTabPageCustomizationThemeSync);
+
+  // Simulate an existing synced background already saved in preferences.
+  service_->OnThemeChangedFromSync(CreateTestThemeSpecifics());
+
+  MockSyncedThemeBridge mock_synced_bridge;
+  EXPECT_CALL(mock_synced_bridge, OnCustomBackgroundImageUpdated()).Times(1);
+
+  // Attaching the bridge should asynchronously notify it of the existing synced
+  // theme.
+  service_->SetSyncedThemeBridge(&mock_synced_bridge);
+  task_environment_.RunUntilIdle();
+
+  service_->SetSyncedThemeBridge(nullptr);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SetSyncedThemeBridge_DoesNotNotifyBridge_WhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(syncer::kNewTabPageCustomizationThemeSync);
+
+  // Simulate an existing synced background already saved in preferences.
+  service_->OnThemeChangedFromSync(CreateTestThemeSpecifics());
+
+  MockSyncedThemeBridge mock_synced_bridge;
+  EXPECT_CALL(mock_synced_bridge, OnCustomBackgroundImageUpdated()).Times(0);
+
+  service_->SetSyncedThemeBridge(&mock_synced_bridge);
+  task_environment_.RunUntilIdle();
+
+  service_->SetSyncedThemeBridge(nullptr);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SyncBridgeIntegration_FeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(syncer::kNewTabPageCustomizationThemeSync);
+
+  auto service = std::make_unique<NtpAndroidCustomBackgroundService>(
+      profile_.get(),
+      syncer::DataTypeStoreTestUtil::FactoryForForwardingStore(store_.get()));
+  EXPECT_EQ(nullptr, service->GetSyncControllerDelegate());
+  EXPECT_FALSE(service->IsProcessingSyncUpdate());
+
+  service->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                   kTestCollectionId);
+  service->SelectLocalBackgroundImage(base::FilePath());
+  service->ResetCustomBackgroundInfo();
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SyncBridgeIntegration_FeatureEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(syncer::kNewTabPageCustomizationThemeSync);
+
+  auto service = std::make_unique<NtpAndroidCustomBackgroundService>(
+      profile_.get(),
+      syncer::DataTypeStoreTestUtil::FactoryForForwardingStore(store_.get()));
+  EXPECT_NE(nullptr, service->GetSyncControllerDelegate());
+  EXPECT_FALSE(service->IsProcessingSyncUpdate());
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    SelectLocalBackgroundImage_ResetsProcessingSyncUpdateAndSetsLocalToDevice) {
+  service_->OnThemeChangedFromSync(CreateTestThemeSpecifics());
+  EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+
+  service_->SelectLocalBackgroundImage(base::FilePath());
+  EXPECT_FALSE(service_->IsProcessingSyncUpdate());
+  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    ResetCustomBackgroundInfo_ResetsProcessingSyncUpdateAndClearsBackground) {
+  service_->OnThemeChangedFromSync(CreateTestThemeSpecifics());
+  EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+
+  service_->ResetCustomBackgroundInfo();
+  EXPECT_FALSE(service_->IsProcessingSyncUpdate());
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+  EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SetCustomBackgroundInfo_ResetsProcessingSyncUpdate) {
+  service_->OnThemeChangedFromSync(CreateTestThemeSpecifics());
+  EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+
+  service_->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                    kTestCollectionId);
+  EXPECT_FALSE(service_->IsProcessingSyncUpdate());
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SetCustomBackgroundInfo_DoesNotImmediatelyNotifySyncBridge) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  service->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                   kTestCollectionId);
+
+  std::optional<CustomBackground> bg = service->GetCustomBackground();
+  ASSERT_TRUE(bg.has_value());
+  EXPECT_EQ(bg->custom_background_url, GURL(kTestValidUrl));
+  EXPECT_EQ(bg->collection_id, kTestCollectionId);
+
+  // Sync bridge should not be notified yet because color extraction is
+  // deferred.
+  std::map<std::string, sync_pb::ThemeAndroidSpecifics> specifics_map =
+      ReadAllSyncData();
+  EXPECT_TRUE(specifics_map.empty());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       UpdateThemeCollectionPrefsWithColor_UpdatesPrefAndSyncBridge) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  service->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                   kTestCollectionId);
+
+  constexpr SkColor kTestColor = SK_ColorRED;
+  service->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestValidUrl), kTestCollectionId, /*attribution=*/std::string(),
+      kTestColor,
+      /*is_daily_refresh=*/false);
+
+  const base::Value* pref = profile_->GetPrefs()->GetUserPrefValue(
+      prefs::kNtpAndroidCustomBackgroundDict);
+  ASSERT_TRUE(pref != nullptr && pref->is_dict());
+  EXPECT_EQ(static_cast<int>(kTestColor),
+            pref->GetDict().FindInt(kNtpCustomBackgroundMainColor));
+
+  std::map<std::string, sync_pb::ThemeAndroidSpecifics> specifics_map =
+      ReadAllSyncData();
+  ASSERT_EQ(1u, specifics_map.size());
+  const sync_pb::ThemeAndroidSpecifics& specifics =
+      specifics_map[kAndroidThemeStorageKey];
+  EXPECT_TRUE(specifics.has_ntp_background());
+  EXPECT_EQ(kTestValidUrl, specifics.ntp_background().url());
+  EXPECT_EQ(kTestCollectionId, specifics.ntp_background().collection_id());
+  EXPECT_EQ(kTestColor, specifics.ntp_background().main_color());
+  EXPECT_TRUE(specifics.has_user_color_theme());
+  EXPECT_EQ(kTestColor, specifics.user_color_theme().color());
+  EXPECT_EQ(sync_pb::UserColorTheme::TONAL_SPOT,
+            specifics.user_color_theme().browser_color_variant());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       UpdateThemeCollectionPrefsWithColor_ZeroColor_DoesNotSyncColor) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  service->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                   kTestCollectionId);
+  // Set up the test so that the theme collection has no primary color. When the
+  // Java primary color is null, NtpSyncedThemeBridge passes 0 across JNI, so
+  // this is what the service receives.
+  service->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestValidUrl), kTestCollectionId, /*attribution=*/std::string(),
+      /*color=*/0, /*is_daily_refresh=*/false);
+
+  // The 0 is stored in the local pref as is.
+  const base::DictValue& dict =
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidCustomBackgroundDict);
+  EXPECT_EQ(dict.FindInt(kNtpCustomBackgroundMainColor), 0);
+
+  // But the outgoing sync data treats 0 as "no color": both color fields are
+  // left unset (as iOS does), so other devices don't use 0 as a real seed
+  // color.
+  std::map<std::string, sync_pb::ThemeAndroidSpecifics> specifics_map =
+      ReadAllSyncData();
+  ASSERT_EQ(1u, specifics_map.size());
+  const sync_pb::ThemeAndroidSpecifics& specifics =
+      specifics_map[kAndroidThemeStorageKey];
+  ASSERT_TRUE(specifics.has_ntp_background());
+  EXPECT_FALSE(specifics.ntp_background().has_main_color());
+  EXPECT_FALSE(specifics.has_user_color_theme());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       UpdateThemeCollectionPrefsWithColor_DoesNotNotifyObserversOrBridge) {
+  MockThemeCollectionBridge bridge;
+  MockObserver observer;
+  service_->SetThemeCollectionBridge(&bridge);
+  service_->AddObserver(&observer);
+
+  // Initial background selection notifies both the bridge and observers.
+  EXPECT_CALL(bridge, OnCustomBackgroundImageUpdated).Times(1);
+  EXPECT_CALL(observer, OnCustomBackgroundImageUpdated).Times(1);
+  service_->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                    kTestCollectionId);
+  testing::Mock::VerifyAndClearExpectations(&bridge);
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  // Updating the primary color suppresses re-entrant notifications so observers
+  // and the bridge should NOT be called.
+  EXPECT_CALL(bridge, OnCustomBackgroundImageUpdated).Times(0);
+  EXPECT_CALL(observer, OnCustomBackgroundImageUpdated).Times(0);
+  constexpr SkColor kTestColor = SK_ColorRED;
+  service_->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestValidUrl), kTestCollectionId, /*attribution=*/std::string(),
+      kTestColor,
+      /*is_daily_refresh=*/false);
+
+  service_->RemoveObserver(&observer);
+  service_->SetThemeCollectionBridge(nullptr);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SetChromeColor_StoresInSeparatePrefAndClearsBackground) {
+  // Set an image background first.
+  service_->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                    kTestCollectionId);
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+
+  constexpr int kTestColorId = 42;
+  service_->SetChromeColor(kTestColorId);
+
+  const base::DictValue& color_dict =
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict);
+  EXPECT_EQ(color_dict.FindInt(kNtpAndroidThemeColorIdKey), kTestColorId);
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+  const base::Value* pref = profile_->GetPrefs()->GetUserPrefValue(
+      prefs::kNtpAndroidCustomBackgroundDict);
+  EXPECT_TRUE(pref == nullptr || pref->GetDict().empty());
+  EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SetCustomBackgroundInfo_ClearsChromeColorPref) {
+  service_->SetChromeColor(42);
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+
+  service_->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                    kTestCollectionId);
+
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SelectLocalBackgroundImage_ClearsChromeColorPref) {
+  service_->SetChromeColor(42);
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath test_file = temp_dir.GetPath().AppendASCII(kTestImageFileName);
+  service_->SelectLocalBackgroundImage(test_file);
+
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       ResetCustomBackgroundInfo_ClearsBothPrefs) {
+  constexpr int kTestColorId = 42;
+  service_->SetChromeColor(kTestColorId);
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+
+  service_->ResetCustomBackgroundInfo();
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+  const base::Value* pref = profile_->GetPrefs()->GetUserPrefValue(
+      prefs::kNtpAndroidCustomBackgroundDict);
+  EXPECT_TRUE(pref == nullptr || pref->GetDict().empty());
+
+  // Also test when image background was set.
+  service_->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                    kTestCollectionId);
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+  service_->ResetCustomBackgroundInfo();
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       NotifySyncBridge_SerializesChromeColorInfo) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  constexpr int kTestColorId = 15;
+  service->SetChromeColor(kTestColorId);
+
+  std::map<std::string, sync_pb::ThemeAndroidSpecifics> specifics_map =
+      ReadAllSyncData();
+  ASSERT_EQ(1u, specifics_map.size());
+  const sync_pb::ThemeAndroidSpecifics& specifics =
+      specifics_map[kAndroidThemeStorageKey];
+  EXPECT_TRUE(specifics.has_chrome_color_info());
+  EXPECT_EQ(specifics.chrome_color_info().theme_color_id(), kTestColorId);
+  EXPECT_FALSE(specifics.has_ntp_background());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       NotifySyncBridge_SerializesDefaultTheme) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  service->SetChromeColor(15);
+  service->ResetCustomBackgroundInfo();
+
+  std::map<std::string, sync_pb::ThemeAndroidSpecifics> specifics_map =
+      ReadAllSyncData();
+  ASSERT_EQ(1u, specifics_map.size());
+  const sync_pb::ThemeAndroidSpecifics& specifics =
+      specifics_map[kAndroidThemeStorageKey];
+  EXPECT_FALSE(specifics.has_chrome_color_info());
+  EXPECT_FALSE(specifics.has_ntp_background());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       SelectLocalBackgroundImage_DoesNotNotifySyncBridge) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  service->SelectLocalBackgroundImage(base::FilePath());
+
+  std::map<std::string, sync_pb::ThemeAndroidSpecifics> specifics_map =
+      ReadAllSyncData();
+  EXPECT_TRUE(specifics_map.empty());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_WithChromeColorSpecifics) {
+  // Set an image background first.
+  service_->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                    kTestCollectionId);
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+
+  MockSyncedThemeBridge mock_synced_bridge;
+  service_->SetSyncedThemeBridge(&mock_synced_bridge);
+
+  // Valid theme color ID (NtpThemeColorId.NTP_COLORS_BLUE).
+  constexpr int kSyncedColorId = 1;
+  EXPECT_CALL(mock_synced_bridge, OnChromeColorSynced(kSyncedColorId)).Times(1);
+  EXPECT_CALL(mock_synced_bridge, OnDefaultThemeSynced()).Times(0);
+
+  sync_pb::ThemeAndroidSpecifics specifics;
+  specifics.mutable_chrome_color_info()->set_theme_color_id(kSyncedColorId);
+
+  service_->OnThemeChangedFromSync(specifics);
+
+  EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+  const base::DictValue& color_dict =
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict);
+  EXPECT_EQ(color_dict.FindInt(kNtpAndroidThemeColorIdKey), kSyncedColorId);
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+  const base::Value* pref = profile_->GetPrefs()->GetUserPrefValue(
+      prefs::kNtpAndroidCustomBackgroundDict);
+  EXPECT_TRUE(pref == nullptr || pref->GetDict().empty());
+
+  service_->SetSyncedThemeBridge(nullptr);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_WithNtpBackground_ClearsChromeColor) {
+  // Valid theme color ID (NtpThemeColorId.NTP_COLORS_BLUE).
+  constexpr int kTestColorId = 1;
+  service_->SetChromeColor(kTestColorId);
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+
+  sync_pb::ThemeAndroidSpecifics specifics;
+  sync_pb::NtpCustomBackground* bg = specifics.mutable_ntp_background();
+  bg->set_url(kTestValidUrl);
+  bg->set_collection_id(kTestCollectionId);
+
+  service_->OnThemeChangedFromSync(specifics);
+
+  EXPECT_TRUE(service_->IsProcessingSyncUpdate());
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_WithEmptySpecifics_ResetsToDefault) {
+  sync_pb::ThemeAndroidSpecifics empty_specifics;
+  AssertSyncResetsToDefault(empty_specifics);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_WithZeroOrMissingColorId_ResetsToDefault) {
+  sync_pb::ThemeAndroidSpecifics specifics;
+  specifics.mutable_chrome_color_info()->set_theme_color_id(0);
+  AssertSyncResetsToDefault(specifics);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_ResetsLocalToDevicePref) {
+  service_->SelectLocalBackgroundImage(base::FilePath());
+  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+
+  sync_pb::ThemeAndroidSpecifics specifics;
+  specifics.mutable_chrome_color_info()->set_theme_color_id(10);
+  service_->OnThemeChangedFromSync(specifics);
+
+  EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+
+  service_->SelectLocalBackgroundImage(base::FilePath());
+  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+
+  sync_pb::ThemeAndroidSpecifics empty_specifics;
+  service_->OnThemeChangedFromSync(empty_specifics);
+
+  EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       UpdateThemeCollectionPrefsWithColor_HistoryFlow_SetsDictAndSyncs) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  // Start with a Chrome color selected.
+  service->SetChromeColor(5);
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+
+  // Re-selecting a theme collection from history updates preferences and sync.
+  service->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestValidUrl), kTestCollectionId, /*attribution=*/std::string(),
+      SK_ColorBLUE,
+      /*is_daily_refresh=*/false);
+
+  EXPECT_TRUE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+
+  std::optional<CustomBackground> bg = service->GetCustomBackground();
+  ASSERT_TRUE(bg.has_value());
+  EXPECT_EQ(bg->custom_background_url, GURL(kTestValidUrl));
+  EXPECT_EQ(bg->collection_id, kTestCollectionId);
+  EXPECT_FALSE(bg->daily_refresh_enabled);
+  EXPECT_EQ(SK_ColorBLUE, bg->custom_background_main_color);
+
+  const sync_pb::ThemeAndroidSpecifics specifics = ReadSyncedTheme();
+  EXPECT_TRUE(specifics.has_ntp_background());
+  EXPECT_EQ(kTestValidUrl, specifics.ntp_background().url());
+  EXPECT_EQ(kTestCollectionId, specifics.ntp_background().collection_id());
+  EXPECT_EQ(SK_ColorBLUE, specifics.ntp_background().main_color());
+  EXPECT_TRUE(specifics.has_user_color_theme());
+  EXPECT_EQ(SK_ColorBLUE, specifics.user_color_theme().color());
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    UpdateThemeCollectionPrefsWithColor_HistoryFlow_WritesAttributionAndRefreshKeys) {
+  service_->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestValidUrl), kTestCollectionId, kTestAttribution1, SK_ColorBLUE,
+      /*is_daily_refresh=*/false);
+
+  const base::DictValue& dict = GetCustomBackgroundDict();
+
+  // The attribution provided by the local theme history entry is stored as the
+  // first attribution line.
+  EXPECT_EQ(kTestAttribution1,
+            *dict.FindString(kNtpCustomBackgroundAttributionLine1));
+
+  // RefreshBackgroundIfNeeded() dereferences these two without a null check,
+  // so they must always be present.
+  ASSERT_TRUE(dict.FindString(kNtpCustomBackgroundCollectionId));
+  ASSERT_TRUE(dict.FindString(kNtpCustomBackgroundResumeToken));
+  EXPECT_EQ(kTestCollectionId,
+            *dict.FindString(kNtpCustomBackgroundCollectionId));
+  EXPECT_EQ("", *dict.FindString(kNtpCustomBackgroundResumeToken));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       UpdateThemeCollectionPrefsWithColor_MatchingUrl_PreservesAttributions) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  // The online gallery flow stores the attributions coming from the backdrop
+  // server first; the color only arrives once it has been extracted from the
+  // downloaded image.
+  service->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(),
+                                   kTestAttribution1, kTestAttribution2,
+                                   GURL(kTestActionUrl), kTestCollectionId);
+
+  service->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestValidUrl), kTestCollectionId, /*attribution=*/std::string(),
+      SK_ColorGREEN,
+      /*is_daily_refresh=*/false);
+
+  // The empty attribution must patch in the color instead of replacing what
+  // the gallery flow stored.
+  const base::DictValue& dict = GetCustomBackgroundDict();
+  EXPECT_EQ(kTestAttribution1,
+            *dict.FindString(kNtpCustomBackgroundAttributionLine1));
+  EXPECT_EQ(kTestAttribution2,
+            *dict.FindString(kNtpCustomBackgroundAttributionLine2));
+  EXPECT_EQ(kTestActionUrl,
+            *dict.FindString(kNtpCustomBackgroundAttributionActionURL));
+  EXPECT_EQ(static_cast<int>(SK_ColorGREEN),
+            dict.FindInt(kNtpCustomBackgroundMainColor));
+
+  const sync_pb::ThemeAndroidSpecifics specifics = ReadSyncedTheme();
+  EXPECT_TRUE(specifics.has_ntp_background());
+  EXPECT_EQ(kTestAttribution1, specifics.ntp_background().attribution_line_1());
+  EXPECT_EQ(kTestAttribution2, specifics.ntp_background().attribution_line_2());
+  EXPECT_EQ(kTestActionUrl,
+            specifics.ntp_background().attribution_action_url());
+  EXPECT_EQ(SK_ColorGREEN, specifics.ntp_background().main_color());
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    UpdateThemeCollectionPrefsWithColor_AfterLocalImageSelection_ClearsLocalAndSyncs) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  // 1. Initial online theme collection selection.
+  service->SetCustomBackgroundInfo(GURL(kTestValidUrl), GURL(), "", "", GURL(),
+                                   kTestCollectionId);
+  EXPECT_TRUE(service->GetCustomBackground().has_value());
+
+  // 2. User selects local photo.
+  service->SelectLocalBackgroundImage(base::FilePath());
+  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+  EXPECT_FALSE(service->GetCustomBackground().has_value());
+
+  // 3. Re-selecting the same URL from history clears local_to_device and syncs.
+  service->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestValidUrl), kTestCollectionId, /*attribution=*/std::string(),
+      SK_ColorBLUE,
+      /*is_daily_refresh=*/false);
+
+  EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+  std::optional<CustomBackground> bg = service->GetCustomBackground();
+  ASSERT_TRUE(bg.has_value());
+  EXPECT_EQ(bg->custom_background_url, GURL(kTestValidUrl));
+
+  EXPECT_TRUE(ReadSyncedTheme().has_ntp_background());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       UpdateThemeCollectionPrefsWithColor_InvalidUrl_DoesNothing) {
+  auto service = CreateServiceWithThemeSyncEnabled();
+
+  // A Chrome color is active, so any of the unconditional writes at the top of
+  // UpdateThemeCollectionPrefsWithColor() would be observable.
+  service->SetChromeColor(5);
+  ASSERT_FALSE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  ASSERT_EQ(1u, ReadAllSyncData().size());
+
+  service->UpdateThemeCollectionPrefsWithColor(
+      GURL(kTestInvalidUrl), kTestCollectionId, kTestAttribution1, SK_ColorBLUE,
+      /*is_daily_refresh=*/false);
+
+  // Neither the preferences nor sync were touched.
+  EXPECT_FALSE(
+      profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict).empty());
+  EXPECT_EQ(nullptr, profile_->GetPrefs()->GetUserPrefValue(
+                         prefs::kNtpAndroidCustomBackgroundDict));
+  EXPECT_FALSE(service->GetCustomBackground().has_value());
+  EXPECT_TRUE(ReadSyncedTheme().has_chrome_color_info());
 }
 
 }  // namespace

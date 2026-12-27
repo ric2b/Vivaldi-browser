@@ -12,10 +12,10 @@
 #import "components/send_tab_to_self/send_tab_to_self_sync_service.h"
 #import "ios/chrome/browser/find_in_page/model/find_tab_helper.h"
 #import "ios/chrome/browser/reader_mode/model/reader_mode_tab_helper.h"
+#import "ios/chrome/browser/reader_mode/model/reader_mode_web_state_utils.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/url_with_title.h"
-#import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/chrome_activity_item_thumbnail_generator.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/share_to_data.h"
 #import "ios/chrome/browser/snapshots/model/snapshot_tab_helper.h"
 #import "ios/chrome/browser/sync/model/send_tab_to_self_sync_service_factory.h"
@@ -53,13 +53,6 @@ ShareToData* ShareToDataForWebState(web::WebState* web_state,
 
   BOOL is_page_printable = [web_state->GetView() viewPrintFormatter] != nil;
 
-  // Thumbnail should not be generated for incognito tabs.
-  ChromeActivityItemThumbnailGenerator* thumbnail_generator =
-      web_state->GetBrowserState()->IsOffTheRecord()
-          ? nil
-          : [[ChromeActivityItemThumbnailGenerator alloc]
-                initWithWebState:web_state];
-
   const GURL& final_url_to_share =
       share_url.is_valid() ? share_url : web_state->GetVisibleURL();
   web::NavigationItem* visible_item =
@@ -69,9 +62,7 @@ ShareToData* ShareToDataForWebState(web::WebState* web_state,
     user_agent = visible_item->GetUserAgentType();
   }
 
-  BOOL in_reader_mode = YES;
-  auto* reader_mode_tab_helper = ReaderModeTabHelper::FromWebState(web_state);
-  in_reader_mode = reader_mode_tab_helper && reader_mode_tab_helper->IsActive();
+  BOOL in_reader_mode = IsReaderModeActiveInWebState(web_state);
   FindTabHelper* find_tab_helper = FindTabHelper::FromWebState(web_state);
   BOOL is_page_searchable =
       !in_reader_mode &&
@@ -97,9 +88,10 @@ ShareToData* ShareToDataForWebState(web::WebState* web_state,
   metadata.URL = net::NSURLWithGURL(final_url_to_share);
   metadata.title = tab_title;
   metadata.originalURL = net::NSURLWithGURL(web_state->GetVisibleURL());
+  UIImage* thumbnail = nil;
   if (!web_state->GetBrowserState()->IsOffTheRecord()) {
-    UIImage* thumbnail = SnapshotTabHelper::FromWebState(web_state)
-                             ->GenerateSnapshotWithoutOverlays();
+    thumbnail = SnapshotTabHelper::FromWebState(web_state)
+                    ->GenerateSnapshotWithoutOverlays();
     if (thumbnail) {
 
 #if defined(VIVALDI_BUILD)
@@ -125,6 +117,7 @@ ShareToData* ShareToDataForWebState(web::WebState* web_state,
         initWithObject:favicon_status.image.ToUIImage()];
 #endif // End Vivaldi
   }
+
   return [[ShareToData alloc] initWithShareURL:final_url_to_share
                                     visibleURL:web_state->GetVisibleURL()
                                          title:tab_title
@@ -134,14 +127,20 @@ ShareToData* ShareToDataForWebState(web::WebState* web_state,
                               isPageSearchable:is_page_searchable
                               canSendTabToSelf:can_send_tab_to_self
                                      userAgent:user_agent
-                            thumbnailGenerator:thumbnail_generator
+                                     thumbnail:thumbnail
                                   linkMetadata:metadata];
 }
 
-ShareToData* ShareToDataForURL(const GURL& url,
-                               NSString* title,
-                               NSString* additional_text,
-                               LPLinkMetadata* link_metadata) {
+ShareToData* ShareToDataForURL(
+    const GURL& url,
+    NSString* title,
+    NSString* additional_text,
+    LPLinkMetadata* link_metadata,
+    send_tab_to_self::SendTabToSelfSyncService* send_tab_to_self_service) {
+  const BOOL can_send_tab_to_self =
+      send_tab_to_self_service &&
+      send_tab_to_self_service->GetEntryPointDisplayReason(url).has_value();
+
   return [[ShareToData alloc] initWithShareURL:url
                                     visibleURL:url
                                          title:title
@@ -149,14 +148,17 @@ ShareToData* ShareToDataForURL(const GURL& url,
                                isOriginalTitle:YES
                                isPagePrintable:NO
                               isPageSearchable:NO
-                              canSendTabToSelf:NO
+                              canSendTabToSelf:can_send_tab_to_self
                                      userAgent:web::UserAgentType::NONE
-                            thumbnailGenerator:nil
+                                     thumbnail:nil
                                   linkMetadata:link_metadata];
 }
 
-ShareToData* ShareToDataForURLWithTitle(URLWithTitle* url_with_title) {
-  return ShareToDataForURL(url_with_title.URL, url_with_title.title, nil, nil);
+ShareToData* ShareToDataForURLWithTitle(
+    URLWithTitle* url_with_title,
+    send_tab_to_self::SendTabToSelfSyncService* send_tab_to_self_service) {
+  return ShareToDataForURL(url_with_title.URL, url_with_title.title, nil, nil,
+                           send_tab_to_self_service);
 }
 
 // Vivaldi
@@ -175,7 +177,7 @@ ShareToData* ShareToDataForURL(const GURL& url,
                               isPageSearchable:NO
                               canSendTabToSelf:can_send_tab_to_self
                                      userAgent:web::UserAgentType::NONE
-                            thumbnailGenerator:nil
+                                     thumbnail:nil
                                   linkMetadata:link_metadata];
 }
 

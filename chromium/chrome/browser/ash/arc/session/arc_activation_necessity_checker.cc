@@ -93,7 +93,7 @@ void ArcActivationNecessityChecker::OnChecked(CheckCallback callback,
                                               bool result) {
   // Check if the user installed any apps and the last launch time if any.
   ArcAppListPrefs* app_list = ArcAppListPrefs::Get(profile_);
-  DCHECK(app_list);
+  CHECK(app_list, base::NotFatalUntil::M160);
   std::optional<base::Time> last_launch;
   bool is_app_installed = false;
   const auto app_ids = app_list->GetAppIds();
@@ -123,7 +123,7 @@ void ArcActivationNecessityChecker::OnChecked(CheckCallback callback,
     is_app_recently_launched = last_launch.has_value();
   } else if (last_launch.has_value()) {
     base::ByteSize ram_size = base::SysInfo::AmountOfTotalPhysicalMemory();
-    bool is_4gb_device = ram_size < base::GiBU(4.5);
+    bool is_4gb_device = ram_size < base::GiB(4.5);
 
     base::TimeDelta inactive_interval =
         is_4gb_device ? kArcOnDemandInactiveIntervalFor4GiB.Get()

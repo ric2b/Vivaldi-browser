@@ -134,22 +134,6 @@ bool V8ScriptValueSerializer::ExtractTransferable(
     transferables.array_buffers.push_back(array_buffer);
     return true;
   }
-  if (object->IsSharedArrayBuffer()) {
-    DOMSharedArrayBuffer* shared_array_buffer =
-        NativeValueTraits<IDLAllowResizable<DOMSharedArrayBuffer>>::NativeValue(
-            isolate, object, exception_state);
-    if (exception_state.HadException())
-      return false;
-    if (transferables.array_buffers.Contains(shared_array_buffer)) {
-      exception_state.ThrowDOMException(
-          DOMExceptionCode::kDataCloneError,
-          StrCat({"SharedArrayBuffer at index ", String::Number(object_index),
-                  " is a duplicate of an earlier SharedArrayBuffer."}));
-      return false;
-    }
-    transferables.array_buffers.push_back(shared_array_buffer);
-    return true;
-  }
   if (ElementImage* element_image =
           V8ElementImage::ToWrappable(isolate, object)) {
     if (transferables.element_images.Contains(element_image)) {
@@ -226,7 +210,14 @@ V8ScriptValueSerializer::V8ScriptValueSerializer(ScriptState* script_state,
                                                  const Options& options)
     : script_state_(script_state),
       serialized_script_value_(SerializedScriptValue::Create()),
-      serializer_(script_state_->GetIsolate(), this),
+      serializer_(
+          script_state_->GetIsolate(),
+          this,
+          (options.for_storage == SerializedScriptValue::kForStorage ||
+           !ExecutionContext::From(script_state_)
+                ->SharedArrayBufferTransferAllowed())
+              ? v8::ValueSerializer::SharedImmutableArrayBufferMode::kDisabled
+              : v8::ValueSerializer::SharedImmutableArrayBufferMode::kEnabled),
       transferables_(options.transferables),
       blob_info_array_(options.blob_info),
       wasm_policy_(options.wasm_policy),
@@ -301,6 +292,8 @@ scoped_refptr<SerializedScriptValue> V8ScriptValueSerializer::Serialize(
   }
 
   // Finalize the results.
+  serialized_script_value_->MoveSharedImmutableBackingStores(
+      serializer_.ReleaseSharedImmutableBackingStores());
   auto [buffer_ptr, buffer_size] = serializer_.Release();
   auto buffer =
       // SAFETY: The size from Release() is promised to be the size of the
@@ -328,18 +321,10 @@ void V8ScriptValueSerializer::PrepareTransfer(ExceptionState& exception_state) {
 
   // Transfer array buffers.
   for (uint32_t i = 0; i < transferables_->array_buffers.size(); i++) {
-    DOMArrayBufferBase* array_buffer = transferables_->array_buffers[i].Get();
-    if (!array_buffer->IsShared()) {
-      v8::Local<v8::Value> wrapper = ToV8Traits<DOMArrayBuffer>::ToV8(
-          script_state_, static_cast<DOMArrayBuffer*>(array_buffer));
-      serializer_.TransferArrayBuffer(
-          i, v8::Local<v8::ArrayBuffer>::Cast(wrapper));
-    } else {
-      exception_state.ThrowDOMException(
-          DOMExceptionCode::kDataCloneError,
-          "SharedArrayBuffer can not be in transfer list.");
-      return;
-    }
+    v8::Local<v8::Value> wrapper = ToV8Traits<DOMArrayBuffer>::ToV8(
+        script_state_, transferables_->array_buffers[i].Get());
+    serializer_.TransferArrayBuffer(i,
+                                    v8::Local<v8::ArrayBuffer>::Cast(wrapper));
   }
 }
 
@@ -351,64 +336,57 @@ void V8ScriptValueSerializer::FinalizeTransfer(
 
   v8::Isolate* isolate = script_state_->GetIsolate();
 
-  ArrayBufferArray array_buffers;
-  // The scope object to promptly free the backing store to avoid memory
-  // regressions.
-  // TODO(bikineev): Revisit after young generation is there.
-  struct PromptlyFreeArrayBuffers {
-    // The void* is to avoid blink-gc-plugin error.
-    void* buffer;
-    ~PromptlyFreeArrayBuffers() {
-      static_cast<ArrayBufferArray*>(buffer)->clear();
-    }
-  } promptly_free_array_buffers{&array_buffers};
-  if (transferables_)
-    array_buffers.append_range(transferables_->array_buffers);
-
-  if (!array_buffers.empty()) {
-    serialized_script_value_->TransferArrayBuffers(isolate, array_buffers,
-                                                   exception_state);
-    if (exception_state.HadException())
-      return;
+  if (!transferables_) {
+    return;
   }
 
-  if (transferables_) {
-    serialized_script_value_->TransferElementImages(
-        isolate, transferables_->element_images, exception_state);
+  serialized_script_value_->TransferArrayBuffers(
+      isolate, transferables_->array_buffers, exception_state);
+  if (exception_state.HadException()) {
+    return;
+  }
+
+  serialized_script_value_->TransferElementImages(
+      isolate, transferables_->element_images, exception_state);
+  if (exception_state.HadException()) {
+    return;
+  }
+
+  serialized_script_value_->TransferImageBitmaps(
+      isolate, transferables_->image_bitmaps, exception_state);
+  if (exception_state.HadException()) {
+    return;
+  }
+
+  serialized_script_value_->TransferOffscreenCanvas(
+      isolate, transferables_->offscreen_canvases, exception_state);
+  if (exception_state.HadException()) {
+    return;
+  }
+
+  // Order matters here, because the order in which streams are added to the
+  // |stream_ports_| array must match the indexes which are calculated in
+  // WriteDOMObject().
+  serialized_script_value_->TransferReadableStreams(
+      script_state_, transferables_->readable_streams, exception_state);
+  if (exception_state.HadException()) {
+    return;
+  }
+  serialized_script_value_->TransferWritableStreams(
+      script_state_, transferables_->writable_streams, exception_state);
+  if (exception_state.HadException()) {
+    return;
+  }
+  serialized_script_value_->TransferTransformStreams(
+      script_state_, transferables_->transform_streams, exception_state);
+  if (exception_state.HadException()) {
+    return;
+  }
+
+  for (auto& transfer_list : transferables_->transfer_lists.Values()) {
+    transfer_list->FinalizeTransfer(exception_state);
     if (exception_state.HadException()) {
       return;
-    }
-
-    serialized_script_value_->TransferImageBitmaps(
-        isolate, transferables_->image_bitmaps, exception_state);
-    if (exception_state.HadException())
-      return;
-
-    serialized_script_value_->TransferOffscreenCanvas(
-        isolate, transferables_->offscreen_canvases, exception_state);
-    if (exception_state.HadException())
-      return;
-
-    // Order matters here, because the order in which streams are added to the
-    // |stream_ports_| array must match the indexes which are calculated in
-    // WriteDOMObject().
-    serialized_script_value_->TransferReadableStreams(
-        script_state_, transferables_->readable_streams, exception_state);
-    if (exception_state.HadException())
-      return;
-    serialized_script_value_->TransferWritableStreams(
-        script_state_, transferables_->writable_streams, exception_state);
-    if (exception_state.HadException())
-      return;
-    serialized_script_value_->TransferTransformStreams(
-        script_state_, transferables_->transform_streams, exception_state);
-    if (exception_state.HadException())
-      return;
-
-    for (auto& transfer_list : transferables_->transfer_lists.Values()) {
-      transfer_list->FinalizeTransfer(exception_state);
-      if (exception_state.HadException())
-        return;
     }
   }
 }
@@ -432,15 +410,12 @@ bool V8ScriptValueSerializer::WriteDOMObject(ScriptWrappable* wrappable,
     if (blob_info_array_) {
       size_t index = blob_info_array_->size();
       DCHECK_LE(index, std::numeric_limits<uint32_t>::max());
-      blob_info_array_->emplace_back(blob->GetBlobDataHandle(), blob->type(),
-                                     blob->size());
+      blob_info_array_->emplace_back(blob->GetBlobDataHandle());
       WriteAndRequireInterfaceTag(kBlobIndexTag);
       WriteUint32(static_cast<uint32_t>(index));
     } else {
-      serialized_script_value_->BlobDataHandles().Set(
-          blob->Uuid(), blob->GetBlobDataHandle());
       WriteAndRequireInterfaceTag(kBlobTag);
-      WriteUTF8String(blob->Uuid());
+      WriteUTF8String(AttachBlob(blob->GetBlobDataHandle()));
       WriteUTF8String(blob->type());
       WriteUint64(blob->size());
     }
@@ -881,14 +856,6 @@ bool V8ScriptValueSerializer::WriteDOMObject(ScriptWrappable* wrappable,
     std::optional<KURL> urn_uuid = config->urn_uuid(PassKey());
     WriteUTF8String(urn_uuid ? urn_uuid->GetString() : g_empty_string);
 
-    // The serialization process does not distinguish between null and empty
-    // strings. Storing whether the current string is null or not allows us to
-    // get this functionality back, which is needed for Shared Storage.
-    WriteUint32(!config->GetSharedStorageContext().IsNull());
-    if (!config->GetSharedStorageContext().IsNull()) {
-      WriteUTF8String(config->GetSharedStorageContext());
-    }
-
     std::optional<gfx::Size> container_size = config->container_size(PassKey());
     WriteUint32(container_size.has_value());
     if (container_size.has_value()) {
@@ -918,12 +885,10 @@ bool V8ScriptValueSerializer::WriteFile(File* file,
         file->LastModifiedTimeForSerialization(), file->size());
     WriteUint32(static_cast<uint32_t>(index));
   } else {
-    serialized_script_value_->BlobDataHandles().Set(file->Uuid(),
-                                                    file->GetBlobDataHandle());
     WriteUTF8String(file->HasBackingFile() ? file->GetPath() : g_empty_string);
     WriteUTF8String(file->name());
     WriteUTF8String(file->webkitRelativePath());
-    WriteUTF8String(file->Uuid());
+    WriteUTF8String(AttachBlob(file->GetBlobDataHandle()));
     WriteUTF8String(file->type());
     // Historically we sometimes wouldn't write metadata. This next integer was
     // 1 or 0 to indicate if metadata is present. Now we always write metadata,
@@ -1125,6 +1090,28 @@ bool V8ScriptValueSerializer::AdoptSharedValueConveyor(
   }
   serialized_script_value_->shared_value_conveyor_.emplace(std::move(conveyor));
   return true;
+}
+
+String V8ScriptValueSerializer::AttachBlob(
+    scoped_refptr<BlobDataHandle> blob_data) {
+  // The blob used to be keyed on its UUID from the BlobRegistry/
+  // BlobStorageContext, however there was no actual connection to that
+  // system here. Now the blob "key" is simply an index into an array. This
+  // is not backwards-compatible, however the only feature that actually
+  // stores blobs to disk and successfully reads them back is IndexedDB,
+  // which uses `blob_info_array_` (above). The features that use
+  // `BlobDataHandles()` code path for disk [de]serialization never
+  // succeeded with blobs because there was no code that re-created
+  // `BlobDataHandles()` before deserialization. (This does work for
+  // in-memory serialization/deserialization, such as broadcast channels.)
+  //
+  // To avoid complicated updates to serialization/deserialization code and
+  // SerializedScriptValue::kWireFormatVersion, we keep storing the key as a
+  // string.
+  BlobDataHandleArray& handles = serialized_script_value_->BlobDataHandles();
+  String blob_key = String::Number(handles.size());
+  handles.push_back(std::move(blob_data));
+  return blob_key;
 }
 
 }  // namespace blink

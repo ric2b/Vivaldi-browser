@@ -14,7 +14,6 @@ import android.view.View.OnClickListener;
 import android.widget.TextView;
 
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -22,7 +21,6 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.CallbackHelper;
@@ -38,7 +36,6 @@ import java.util.concurrent.TimeoutException;
 
 /** Unit tests for {@link TipsPromoViewBinder}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class TipsPromoViewBinderUnitTest {
     private static final String POSITIVE_BUTTON_TEXT = "button_text";
     private static final String PROMO_TITLE = "title";
@@ -82,7 +79,6 @@ public class TipsPromoViewBinderUnitTest {
         mActivity = activity;
     }
 
-    @SmallTest
     @Test
     public void testFeatureTipPromoData() {
         FeatureTipPromoData promoData =
@@ -101,7 +97,6 @@ public class TipsPromoViewBinderUnitTest {
         assertEquals(DETAILS_TITLE, mDetailsTitleView.getText());
     }
 
-    @SmallTest
     @Test
     public void testDetailsButtonClickListener() throws TimeoutException {
         CallbackHelper callbackHelper = new CallbackHelper();
@@ -117,7 +112,6 @@ public class TipsPromoViewBinderUnitTest {
         callbackHelper.waitForOnly();
     }
 
-    @SmallTest
     @Test
     public void testSettingsButtonClickListener() throws TimeoutException {
         CallbackHelper callbackHelper = new CallbackHelper();
@@ -136,7 +130,6 @@ public class TipsPromoViewBinderUnitTest {
         callbackHelper.waitForNext();
     }
 
-    @SmallTest
     @Test
     public void testBackButtonClickListener() throws TimeoutException {
         CallbackHelper callbackHelper = new CallbackHelper();

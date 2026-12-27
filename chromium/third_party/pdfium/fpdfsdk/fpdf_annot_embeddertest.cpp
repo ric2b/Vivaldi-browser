@@ -18,6 +18,7 @@
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fxcrt/compiler_specific.h"
 #include "core/fxcrt/containers/contains.h"
+#include "core/fxcrt/fx_coordinates.h"
 #include "core/fxcrt/fx_memcpy_wrappers.h"
 #include "core/fxcrt/fx_system.h"
 #include "core/fxcrt/span.h"
@@ -33,6 +34,7 @@
 #include "testing/fx_string_testhelpers.h"
 #include "testing/gmock/include/gmock/gmock-matchers.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "testing/utils/compare_coordinates.h"
 #include "testing/utils/hash.h"
 
 using pdfium::kAnnotationStampWithApPng;
@@ -169,6 +171,47 @@ TEST_F(FPDFAnnotEmbedderTest, SetAP) {
             FPDFAnnot_GetAP(annot.get(), FPDF_ANNOT_APPEARANCEMODE_NORMAL,
                             buf.data(), normal_length_bytes));
   EXPECT_EQ(kStreamData, GetPlatformWString(buf.data()));
+}
+
+TEST_F(FPDFAnnotEmbedderTest, SetRectKeepsAPBBox) {
+  ScopedFPDFDocument doc(FPDF_CreateNewDocument());
+  ASSERT_TRUE(doc);
+  ScopedFPDFPage page(FPDFPage_New(doc.get(), 0, 100, 100));
+  ASSERT_TRUE(page);
+  ScopedFPDFWideString ap_stream = GetFPDFWideString(kStreamData);
+  ASSERT_TRUE(ap_stream);
+
+  ScopedFPDFAnnotation annot(
+      FPDFPage_CreateAnnot(page.get(), FPDF_ANNOT_STAMP));
+  ASSERT_TRUE(annot);
+
+  constexpr FS_RECTF kRect{0.0f, 40.0f, 100.0f, 0.0f};
+  ASSERT_TRUE(FPDFAnnot_SetRect(annot.get(), &kRect));
+  ASSERT_TRUE(FPDFAnnot_SetAP(annot.get(), FPDF_ANNOT_APPEARANCEMODE_NORMAL,
+                              ap_stream.get()));
+
+  CPDF_AnnotContext* context = CPDFAnnotContextFromFPDFAnnotation(annot.get());
+  ASSERT_TRUE(context);
+  const CPDF_Dictionary* annot_dict = context->GetAnnotDict();
+  ASSERT_TRUE(annot_dict);
+  RetainPtr<const CPDF_Dictionary> ap_dict =
+      annot_dict->GetDictFor(pdfium::annotation::kAP);
+  ASSERT_TRUE(ap_dict);
+  RetainPtr<const CPDF_Dictionary> stream_dict = ap_dict->GetDictFor("N");
+  ASSERT_TRUE(stream_dict);
+
+  CompareFS_RECTF(kRect,
+                  FSRectFFromCFXFloatRect(stream_dict->GetRectFor("BBox")));
+
+  constexpr FS_RECTF kLargerRect{0.0f, 120.0f, 300.0f, 0.0f};
+  ASSERT_TRUE(FPDFAnnot_SetRect(annot.get(), &kLargerRect));
+
+  FS_RECTF updated_rect;
+  ASSERT_TRUE(FPDFAnnot_GetRect(annot.get(), &updated_rect));
+  CompareFS_RECTF(kLargerRect, updated_rect);
+
+  CompareFS_RECTF(kRect,
+                  FSRectFFromCFXFloatRect(stream_dict->GetRectFor("BBox")));
 }
 
 TEST_F(FPDFAnnotEmbedderTest, SetAPWithOpacity) {
@@ -539,8 +582,8 @@ TEST_F(FPDFAnnotEmbedderTest, ExtractInkMultiple) {
   }
   {
     ScopedFPDFBitmap bitmap = RenderLoadedPageWithFlags(page, FPDF_ANNOT);
-    CompareBitmapWithFuzzyExpectationSuffix(bitmap.get(),
-                                            "annotation_ink_multiple");
+    CompareBitmapWithExpectationSuffix(bitmap.get(), "annotation_ink_multiple",
+                                       kFuzzyDiffOptions);
   }
   UnloadPageNoEvents(page);
 }
@@ -755,8 +798,9 @@ TEST_F(FPDFAnnotEmbedderTest, AddAndSaveUnderlineAnnotation) {
     ASSERT_TRUE(saved_doc);
     ScopedSavedPage saved_page = LoadScopedSavedPage(0);
     ASSERT_TRUE(saved_page);
-    VerifySavedRenderingWithFuzzyExpectationSuffix(
-        saved_page.get(), "annotation_highlight_long_content_added_underline");
+    VerifySavedRenderingWithExpectationSuffix(
+        saved_page.get(), "annotation_highlight_long_content_added_underline",
+        kFuzzyDiffOptions);
 
     // Check that the saved document has 2 annotations on the first page
     EXPECT_EQ(2, FPDFPage_GetAnnotCount(saved_page.get()));
@@ -871,8 +915,8 @@ TEST_F(FPDFAnnotEmbedderTest, ModifyRectQuadpointsWithAP) {
       "annotation_highlight_square_with_ap";
   {
     ScopedFPDFBitmap bitmap = RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-    CompareBitmapWithFuzzyExpectationSuffix(
-        bitmap.get(), kAnnotationHighlightSquareWithApPng);
+    CompareBitmapWithExpectationSuffix(
+        bitmap.get(), kAnnotationHighlightSquareWithApPng, kFuzzyDiffOptions);
   }
 
   FS_RECTF rect;
@@ -913,8 +957,8 @@ TEST_F(FPDFAnnotEmbedderTest, ModifyRectQuadpointsWithAP) {
     {
       ScopedFPDFBitmap bitmap =
           RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-      CompareBitmapWithFuzzyExpectationSuffix(
-          bitmap.get(), kAnnotationHighlightSquareWithApPng);
+      CompareBitmapWithExpectationSuffix(
+          bitmap.get(), kAnnotationHighlightSquareWithApPng, kFuzzyDiffOptions);
     }
 
     // Verify its annotation rectangle.
@@ -935,8 +979,9 @@ TEST_F(FPDFAnnotEmbedderTest, ModifyRectQuadpointsWithAP) {
   // Check that updating the rectangle changes the annotation's position.
   {
     ScopedFPDFBitmap bitmap = RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-    CompareBitmapWithFuzzyExpectationSuffix(
-        bitmap.get(), "annotation_highlight_square_with_ap_modified_highlight");
+    CompareBitmapWithExpectationSuffix(
+        bitmap.get(), "annotation_highlight_square_with_ap_modified_highlight",
+        kFuzzyDiffOptions);
   }
 
   {
@@ -956,8 +1001,9 @@ TEST_F(FPDFAnnotEmbedderTest, ModifyRectQuadpointsWithAP) {
     // Check that updating the rectangle changes the square annotation's
     // position.
     ScopedFPDFBitmap bitmap = RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-    CompareBitmapWithFuzzyExpectationSuffix(
-        bitmap.get(), "annotation_highlight_square_with_ap_modified_square");
+    CompareBitmapWithExpectationSuffix(
+        bitmap.get(), "annotation_highlight_square_with_ap_modified_square",
+        kFuzzyDiffOptions);
   }
 }
 
@@ -1296,8 +1342,8 @@ TEST_F(FPDFAnnotEmbedderTest, AddAndModifyImage) {
   // Check that the page renders correctly with the new image object.
   {
     ScopedFPDFBitmap bitmap = RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-    CompareBitmapWithFuzzyExpectationSuffix(
-        bitmap.get(), "annotation_stamp_with_ap_new_image");
+    CompareBitmapWithExpectationSuffix(
+        bitmap.get(), "annotation_stamp_with_ap_new_image", kFuzzyDiffOptions);
   }
 
   {
@@ -1366,8 +1412,8 @@ TEST_F(FPDFAnnotEmbedderTest, AddAndModifyText) {
   // Check that the page renders correctly with the new text object.
   {
     ScopedFPDFBitmap bitmap = RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-    CompareBitmapWithFuzzyExpectationSuffix(
-        bitmap.get(), "annotation_stamp_with_ap_new_text");
+    CompareBitmapWithExpectationSuffix(
+        bitmap.get(), "annotation_stamp_with_ap_new_text", kFuzzyDiffOptions);
   }
 
   {
@@ -1387,8 +1433,9 @@ TEST_F(FPDFAnnotEmbedderTest, AddAndModifyText) {
   // Check that the page renders correctly with the modified text object.
   {
     ScopedFPDFBitmap bitmap = RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-    CompareBitmapWithFuzzyExpectationSuffix(
-        bitmap.get(), "annotation_stamp_with_ap_modified_text");
+    CompareBitmapWithExpectationSuffix(bitmap.get(),
+                                       "annotation_stamp_with_ap_modified_text",
+                                       kFuzzyDiffOptions);
   }
 
   // Remove the new annotation, and check that the page renders as before.

@@ -28,28 +28,6 @@ namespace {
 OmniboxSuggestionIconType IconTypeFromMatch(const AutocompleteMatch& match) {
   // Some suggestions have custom icons. Others fallback to the icon from the
   // overall match type.
-  omnibox::AnswerType answer_type = match.answer_type;
-  if (answer_type != omnibox::ANSWER_TYPE_UNSPECIFIED) {
-    switch (answer_type) {
-      case omnibox::ANSWER_TYPE_DICTIONARY:
-        return OmniboxSuggestionIconType::kDictionary;
-      case omnibox::ANSWER_TYPE_FINANCE:
-        return OmniboxSuggestionIconType::kStock;
-      case omnibox::ANSWER_TYPE_TRANSLATION:
-        return OmniboxSuggestionIconType::kTranslation;
-      case omnibox::ANSWER_TYPE_CURRENCY:
-        return OmniboxSuggestionIconType::kConversion;
-      case omnibox::ANSWER_TYPE_SUNRISE_SUNSET:
-        return OmniboxSuggestionIconType::kSunrise;
-      case omnibox::ANSWER_TYPE_GENERIC_ANSWER:
-      case omnibox::ANSWER_TYPE_LOCAL_TIME:
-      case omnibox::ANSWER_TYPE_SPORTS:
-      case omnibox::ANSWER_TYPE_WEATHER:
-        return OmniboxSuggestionIconType::kFallbackAnswer;
-      case omnibox::ANSWER_TYPE_UNSPECIFIED:
-        NOTREACHED();
-    }
-  }
 
   if (match.suggest_template && match.suggest_template->has_type_icon()) {
     return GetOmniboxSuggestionIconTypeForSuggestTemplateInfoIconType(
@@ -61,7 +39,7 @@ OmniboxSuggestionIconType IconTypeFromMatch(const AutocompleteMatch& match) {
   }
 
   if (vivaldi::IsVivaldiRunning() &&
-      match.type == AutocompleteMatchType::DIRECT_MATCH) {
+      match.type == omnibox::AutocompleteMatchType::kDirectMatch) {
     return OmniboxSuggestionIconType::kDirectMatch;
   } // End Vivaldi
 
@@ -73,12 +51,11 @@ OmniboxSuggestionIconType IconTypeFromMatch(const AutocompleteMatch& match) {
 @implementation OmniboxIconFormatter
 
 - (instancetype)initWithMatch:(const AutocompleteMatch&)match {
-  BOOL isAnswer = match.answer_template.has_value();
   OmniboxIconType iconType = OmniboxIconTypeSuggestionIcon;
   GURL imageURL = GURL();
 
   if (vivaldi::IsVivaldiRunning() &&
-      match.type == AutocompleteMatchType::DIRECT_MATCH) {
+      match.type == omnibox::AutocompleteMatchType::kDirectMatch) {
 
     iconType = OmniboxIconTypeSuggestionIcon;
     imageURL = GURL();
@@ -88,7 +65,7 @@ OmniboxSuggestionIconType IconTypeFromMatch(const AutocompleteMatch& match) {
     OmniboxIconFormatter* formatter =
         [self initWithIconType:iconType
             suggestionIconType:suggestionIconType
-                      isAnswer:isAnswer
+                      isAnswer:NO
                       imageURL:[[CrURL alloc] initWithGURL:imageURL]];
 
     NSString* localPath = base::SysUTF16ToNSString(match.local_favicon_path);
@@ -105,15 +82,11 @@ OmniboxSuggestionIconType IconTypeFromMatch(const AutocompleteMatch& match) {
                                                           kFaviconSize),
                                                ProjectionMode::kAspectFit);
     return formatter;
-  } else {
-  if (isAnswer &&
-      GURL(match.answer_template->answers(0).image().url()).is_valid()) {
-    imageURL = GURL(match.answer_template->answers(0).image().url());
-    iconType = OmniboxIconTypeImage;
-  } else if (match.suggest_template &&
-             match.suggest_template->has_type_icon() &&
-             match.suggest_template->type_icon() !=
-                 omnibox::SuggestTemplateInfo_IconType_ICON_TYPE_UNSPECIFIED) {
+  } // End Vivaldi
+
+  if (match.suggest_template && match.suggest_template->has_type_icon() &&
+      match.suggest_template->type_icon() !=
+          omnibox::SuggestTemplateInfo_IconType_ICON_TYPE_UNSPECIFIED) {
     iconType = OmniboxIconTypeSuggestionIcon;
     imageURL = GURL();
   } else if (!match.image_url.is_empty()) {
@@ -132,10 +105,8 @@ OmniboxSuggestionIconType IconTypeFromMatch(const AutocompleteMatch& match) {
 
   return [self initWithIconType:iconType
              suggestionIconType:suggestionIconType
-                       isAnswer:isAnswer
+                       isAnswer:NO
                        imageURL:[[CrURL alloc] initWithGURL:imageURL]];
-  } // End Vivaldi
-
 }
 
 @end

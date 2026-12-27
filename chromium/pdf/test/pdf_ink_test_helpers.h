@@ -78,7 +78,7 @@ base::DictValue SampleTextBoxRectDict();
 
 InkTextBoxAttributes SampleInkTextBoxAttributes();
 
-InkTextBoxAttributes SampleInkTextBoxAttributesWithText(std::string_view text);
+InkTextBoxAttributes SampleInkTextBoxAttributesWithText(std::string text);
 
 // Matches `SampleTextAttributesDict()`, `SampleTextBoxRectDict()`, and
 // `SampleFinishTextAnnotationData()`.
@@ -94,6 +94,10 @@ base::BlobStorage SampleInkTextInfoBlob(FontId typeface_id);
 
 // Matches `SampleInkTextInfoBlob()`.
 testing::Matcher<const InkTextInfo&> SampleInkTextInfoMatcher(
+    FontId typeface_id);
+
+// Matches `SampleInkTextInfoBlob()` when converted into an `InkTextLine`.
+testing::Matcher<const InkTextLine&> SampleInkTextLineMatcher(
     FontId typeface_id);
 
 base::DictValue SampleSerializedTypeface(FontId font_id,
@@ -112,69 +116,47 @@ base::DictValue SampleFinishTextAnnotationDataWithSource(
     std::string_view source);
 
 MATCHER_P6(InkAffineTransformEq,
-           expected_a,
-           expected_b,
-           expected_c,
-           expected_d,
-           expected_e,
-           expected_f,
+           expected_m00,
+           expected_m10,
+           expected_m20,
+           expected_m01,
+           expected_m11,
+           expected_m21,
            "") {
   using testing::FloatEq;
   using testing::Matches;
-  return Matches(FloatEq(expected_a))(arg.A()) &&
-         Matches(FloatEq(expected_b))(arg.B()) &&
-         Matches(FloatEq(expected_c))(arg.C()) &&
-         Matches(FloatEq(expected_d))(arg.D()) &&
-         Matches(FloatEq(expected_e))(arg.E()) &&
-         Matches(FloatEq(expected_f))(arg.F());
-}
-
-MATCHER_P10(InkTextBoxAttributesEq,
-            rect,
-            color,
-            css_font_size,
-            typeface,
-            alignment,
-            orientation,
-            viewport_orientation,
-            is_bold,
-            is_italic,
-            text,
-            testing::PrintToString(InkTextBoxAttributes(rect,
-                                                        color,
-                                                        css_font_size,
-                                                        typeface,
-                                                        alignment,
-                                                        orientation,
-                                                        viewport_orientation,
-                                                        /*is_bold=*/is_bold,
-                                                        /*is_italic=*/is_italic,
-                                                        text))) {
-  return arg.rect == rect && arg.color == color &&
-         arg.css_font_size == css_font_size && arg.typeface == typeface &&
-         arg.alignment == alignment && arg.orientation == orientation &&
-         arg.viewport_orientation == viewport_orientation &&
-         arg.is_bold == is_bold && arg.is_italic == is_italic &&
-         arg.text == text;
+  return Matches(FloatEq(expected_m00))(arg.M00()) &&
+         Matches(FloatEq(expected_m10))(arg.M10()) &&
+         Matches(FloatEq(expected_m20))(arg.M20()) &&
+         Matches(FloatEq(expected_m01))(arg.M01()) &&
+         Matches(FloatEq(expected_m11))(arg.M11()) &&
+         Matches(FloatEq(expected_m21))(arg.M21());
 }
 
 bool InkTextInfoEquals(const InkTextInfo& lhs, const InkTextInfo& rhs);
 
-MATCHER_P6(InkTextInfoWithTextEq,
+MATCHER_P7(InkTextInfoWithTextEq,
            font_id,
            glyphs,
            glyph_positions,
            location,
            is_horizontal,
            text,
+           join_prev_actualtext,
            testing::PrintToString(InkTextInfo(font_id,
                                               glyphs,
                                               glyph_positions,
                                               location,
                                               is_horizontal,
-                                              text))) {
-  return InkTextInfoEquals(arg, InkTextInfo(font_id, glyphs, glyph_positions,
-                                            location, is_horizontal, text));
+                                              /*is_synthetic_bold=*/false,
+                                              /*is_synthetic_italic=*/false,
+                                              text,
+                                              join_prev_actualtext))) {
+  return InkTextInfoEquals(
+      arg,
+      InkTextInfo(font_id, glyphs, glyph_positions, location, is_horizontal,
+                  /*is_synthetic_bold=*/false, /*is_synthetic_italic=*/false,
+                  text, join_prev_actualtext));
 }
 
 MATCHER_P5(InkTextInfoEq,

@@ -27,7 +27,7 @@
 #include "ui/views/view_targeter_delegate.h"
 
 class TabSlotController;
-class TabGroupStyle;
+class TabGroupStyleViews;
 struct TabSizeInfo;
 class TabStyle;
 
@@ -53,7 +53,7 @@ class TabGroupHeader : public TabSlotView,
  public:
   TabGroupHeader(TabSlotController& tab_slot_controller,
                  const tab_groups::TabGroupId& group,
-                 const TabGroupStyle& style);
+                 const TabGroupStyleViews& style);
   TabGroupHeader(const TabGroupHeader&) = delete;
   TabGroupHeader& operator=(const TabGroupHeader&) = delete;
   ~TabGroupHeader() override;
@@ -137,8 +137,6 @@ class TabGroupHeader : public TabSlotView,
   // selected.
   void CreateHeaderWithTitle();
 
-  void UpdateTooltipText();
-
   void UpdateAccessibleName();
 
   void OnTabGroupDataChanged();
@@ -162,7 +160,7 @@ class TabGroupHeader : public TabSlotView,
   // needs_attention_ set to true.
   const raw_ptr<views::ImageView> attention_indicator_;
 
-  const raw_ref<const TabGroupStyle> group_style_;
+  const raw_ref<const TabGroupStyleViews> group_style_;
   const raw_ptr<const TabStyle> tab_style_;
 
   // The current title of the group.
@@ -182,8 +180,6 @@ class TabGroupHeader : public TabSlotView,
   // Determines whether the header UI should show the attention indicator needed
   // for collaboration messaging.
   bool needs_attention_ = false;
-
-  base::CallbackListSubscription title_text_changed_subscription_;
 
   TabGroupEditorBubbleTracker editor_bubble_tracker_;
   base::CallbackListSubscription editor_bubble_opened_subscription_;

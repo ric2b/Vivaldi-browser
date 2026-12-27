@@ -10,12 +10,13 @@
 #include "ios/chrome/browser/location_bar/ui_bundled/location_bar_placeholder_type.h"
 
 // Vivaldi
+#import "ios/adblocker/vivaldi_atb_blocking_option.h"
 #import "ios/chrome/browser/sharing/ui_bundled/sharing_positioner.h"
-#import "ios/ui/ad_tracker_blocker/vivaldi_atb_setting_type.h"
 // End Vivaldi
 
 @protocol BadgeViewVisibilityDelegate;
 @protocol IncognitoBadgeViewVisibilityDelegate;
+@protocol LocationBarContentSizeDelegate;
 @protocol PageActionMenuCommands;
 @protocol ReaderModeChipVisibilityDelegate;
 @protocol ContextualPanelEntrypointVisibilityDelegate;
@@ -41,8 +42,8 @@
                                         // Vivaldi
                                         <SharingPositioner>
                                         // End Vivaldi
-
-- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithTextOnly:(BOOL)textOnly NS_DESIGNATED_INITIALIZER;
+- (instancetype)init;
 - (instancetype)initWithFrame:(CGRect)frame NS_UNAVAILABLE;
 - (instancetype)initWithCoder:(NSCoder*)aDecoder NS_UNAVAILABLE;
 
@@ -136,6 +137,11 @@
 @property(nonatomic, weak) id<PageActionMenuCommands> pageActionMenuHandler;
 // Whether the browser is in incognito mode.
 @property(nonatomic, assign, getter=isIncognito) BOOL incognito;
+// Delegate notified when the content of this view changed, as this changes the
+// width the location bar needs. This view also re-publishes the changes coming
+// from its badges container.
+@property(nonatomic, weak) id<LocationBarContentSizeDelegate>
+    contentSizeDelegate;
 
 // Vivaldi
 // The button displayed in the leading button view, i.e. site info button.
@@ -152,7 +158,9 @@
                   clipTail:(BOOL)clipTail;
 - (void)fadeSteadyViewContentsWithAlpha:(CGFloat)alpha;
 - (void)setLeadingButtonEnabled:(BOOL)enabled;
-- (void)setLeadingButtonIconFromATBSetting:(ATBSettingType)setting;
+- (void)setLeadingButtonIconFromATBOption:(VivaldiATBBlockingOption*)option;
+// Updates the leading button and connection icon for Vivaldi Reader Mode.
+- (void)setVivaldiReaderModeActive:(BOOL)active;
 // End Vivaldi
 
 @end

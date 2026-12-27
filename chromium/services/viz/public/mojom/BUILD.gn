@@ -3,7 +3,9 @@
 # found in the LICENSE file.
 import("//build/config/ui.gni")
 import("//mojo/public/tools/bindings/mojom.gni")
+
 mojom("mojom") {
+  generate_blink = true
   generate_java = true
   sources = [
     "compositing/animation.mojom",
@@ -77,9 +79,6 @@ mojom("mojom") {
     "//ui/gl/mojom",
     "//ui/latency/mojom",
   ]
-  if (is_chromeos) {
-    public_deps += [ "//components/chromeos_camera/common" ]
-  }
   export_class_attribute_blink = "BLINK_PLATFORM_EXPORT"
   export_define_blink = "BLINK_PLATFORM_IMPLEMENTATION=1"
   export_header_blink = "third_party/blink/public/platform/web_common.h"
@@ -137,6 +136,16 @@ mojom("mojom") {
       ]
       traits_headers =
           [ "//services/viz/public/cpp/compositing/selection_mojom_traits.h" ]
+    },
+    {
+      types = [
+        {
+          mojom = "viz.mojom.SurfaceIdAndDeadline"
+          cpp = "::viz::SurfaceIdAndDeadline"
+        },
+      ]
+      traits_headers = [ "//services/viz/public/cpp/compositing/compositor_frame_metadata_mojom_traits.h" ]
+      traits_public_deps = [ "//components/viz/common" ]
     },
     {
       types = [
@@ -214,10 +223,7 @@ mojom("mojom") {
       traits_private_headers = [
         "//services/viz/public/cpp/compositing/compositor_frame_mojom_traits.h",
       ]
-      traits_public_deps = [
-        "//components/viz/common",
-        "//services/viz/public/cpp:crash_keys",
-      ]
+      traits_public_deps = [ "//components/viz/common" ]
     },
     {
       types = [
@@ -397,7 +403,6 @@ mojom("mojom") {
       traits_sources = [ "//services/viz/public/cpp/hit_test/hit_test_region_list_mojom_traits.cc" ]
       traits_public_deps = [
         "//components/viz/common",
-        "//services/viz/public/cpp:crash_keys",
         "//ui/gfx/geometry/mojom",
       ]
     },
@@ -448,7 +453,6 @@ mojom("mojom") {
         "//services/viz/public/cpp/compositing/compositor_render_pass_mojom_traits.h",
         "//services/viz/public/cpp/compositing/quads_mojom_traits.h",
       ]
-      traits_public_deps = [ "//ui/gl" ]
     },
     {
       types = [
@@ -552,7 +556,6 @@ mojom("mojom") {
       traits_headers = [ "//services/viz/public/cpp/hit_test/hit_test_region_list_mojom_traits.h" ]
       traits_public_deps = [
         "//components/viz/common",
-        "//services/viz/public/cpp:crash_keys",
         "//ui/gfx/geometry/mojom",
       ]
     },
@@ -656,6 +659,7 @@ mojom("mojom") {
 }
 
 mojom("surfaces") {
+  generate_blink = true
   generate_java = true
   sources = [
     "compositing/frame_sink_id.mojom",

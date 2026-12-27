@@ -28,7 +28,6 @@
 <translation id="1588870296199743671">Opna lenkja med …</translation>
 <translation id="159359590073980872">Bildemellomlager</translation>
 <translation id="1601560923496285236">Ta i bruk</translation>
-<translation id="1603914832182249871">(Privat)</translation>
 <translation id="1627276047960621195">Fildeskriptorar</translation>
 <translation id="1682548588986054654">Nytt privatvindauge</translation>
 <translation id="1708338024780164500">(Ikkje i bruk)</translation>
@@ -36,7 +35,6 @@
 <translation id="1729533290416704613">Ho kontrollerer ogso kva side som vert vist når du søkjer frå Omnibox.</translation>
 <translation id="174123615272205933">Tilpassa</translation>
 <translation id="1744108098763830590">bakgrunnsside</translation>
-<translation id="176587472219019965">Nytt &amp;vindauge</translation>
 <translation id="1769104665586091481">Opna lenkja i eit nytt &amp;vindauge</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1815083418640426271">Lim inn som rein tekst</translation>
@@ -64,7 +62,6 @@
 <translation id="2318143611928805047">Papirstorleik</translation>
 <translation id="2322193970951063277">Topp- og botntekst</translation>
 <translation id="2326931316514688470">Last om att &amp;appen</translation>
-<translation id="2327492829706409234">Ta appen i bruk</translation>
 <translation id="2348176352564285430">App: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Vel utvidingsmappa.</translation>
 <translation id="2379281330731083556">Skriv ut frå systemvindauget … <ph name="SHORTCUT_KEY" /></translation>
@@ -78,10 +75,8 @@
 <translation id="2550212893339833758">Brukt vekselminne</translation>
 <translation id="2553440850688409052">Gøym dette programtillegget</translation>
 <translation id="26224892172169984">La ingen nettstad få lov til å handtera protokollar</translation>
-<translation id="2678063897982469759">Slå på att</translation>
 <translation id="2721037002783622288">Søk hos <ph name="SEARCH_ENGINE" /> etter &amp;bilde</translation>
 <translation id="2785873697295365461">Fildeskriptorar</translation>
-<translation id="2850541429955027218">Legg til drakta</translation>
 <translation id="2881076733170862447">Når du vel utvidinga</translation>
 <translation id="2889064240420137087">Opna lenkja med …</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> klarte ikkje å kommunisera med denne skrivaren. Sjå til at skrivaren er tilkopla og prøv igjen.</translation>
@@ -104,7 +99,6 @@
 <translation id="3222066309010235055">Førehandsoppteikning: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3241680850019875542">Vel rotkatalogen til utvidinga som skal pakkast. For å oppdatera utvidinga må du ogso velja den private nøkkelen som skal brukast på nytt.</translation>
 <translation id="3280237271814976245">Lagra &amp;som …</translation>
-<translation id="3285322247471302225">Ny &amp;fane</translation>
 <translation id="329838636886466101">Reparer</translation>
 <translation id="33022249435934718">GDI-referansar</translation>
 <translation id="3303818374450886607">Tal</translation>
@@ -131,10 +125,7 @@
 <translation id="3838085852053358637">Klarte ikkje å lasta utvidinga</translation>
 <translation id="383891835335927981">Ingen nettstadar er vortne skalerte</translation>
 <translation id="385051799172605136">Attende</translation>
-<translation id="3905761538810670789">Reparer appen</translation>
-<translation id="3908501907586732282">Ta utvidinga i bruk</translation>
 <translation id="3909701002594999354">Vis &amp;alle kontrollane</translation>
-<translation id="3927932062596804919">Avslå</translation>
 <translation id="3936390757709632190">Opna ly&amp;dfila i ei ny fane</translation>
 <translation id="3948116654032448504">Søk hos <ph name="SEARCH_ENGINE" /> etter &amp;bilde</translation>
 <translation id="3979395879372752341">Lagt til utvidinga (<ph name="EXTENSION_NAME" />)</translation>
@@ -178,7 +169,6 @@
 <translation id="4988526792673242964">Sider</translation>
 <translation id="49896407730300355">Roter mo&amp;t klokka</translation>
 <translation id="4989966318180235467">Inspiser &amp;bakgrunnssida</translation>
-<translation id="5027562294707732951">Legg til utvidinga</translation>
 <translation id="5039804452771397117">Tillat</translation>
 <translation id="5057110919553308744">Når du vel utvidinga</translation>
 <translation id="5059526285558225588">Vel kva du vil dela</translation>
@@ -201,7 +191,6 @@
 <translation id="5425042808445046667">Hald fram med nedlastinga</translation>
 <translation id="5427459444770871191">Roter me&amp;d klokka</translation>
 <translation id="5431318178759467895">Farge</translation>
-<translation id="5485102783864353244">Legg til app</translation>
 <translation id="5486561344817861625">Simuler nettlesaromstart</translation>
 <translation id="5509693895992845810">Lagra &amp;som …</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -263,7 +252,6 @@
 <translation id="6900284862687837908">Bakgrunnsapp: <ph name="BACKGROUND_APP_URL" /></translation>
 <translation id="6945221475159498467">Vel</translation>
 <translation id="6955446738988643816">Inspeksjonsmeny</translation>
-<translation id="6970856801391541997">Skriv ut bestemte sider</translation>
 <translation id="6991665348624301627">Vel eit mål</translation>
 <translation id="7005848115657603926">Ugyldig sideomfang, bruk <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Botnmarg</translation>
@@ -354,7 +342,6 @@ Ta godt vare på nøkkelfila. Du treng ho for å kunna laga nye utgåver av utvi
 <translation id="916607977885256133">Bilde-i-bilde</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" er lagt til</translation>
 <translation id="9218430445555521422">Bruk som standard</translation>
-<translation id="93766956588638423">Reparer utvidinga</translation>
 <translation id="961012016278832836">Microsoft Edge (eldre)</translation>
 <translation id="998747458861718449">&amp;Inspiser</translation>
 </translationbundle>

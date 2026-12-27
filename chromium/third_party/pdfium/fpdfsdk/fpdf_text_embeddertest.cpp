@@ -2482,6 +2482,28 @@ TEST_F(FPDFTextEmbedderTest, Bug491516663) {
               ElementsAreArray(kHelloWorldText));
 }
 
+TEST_F(FPDFTextEmbedderTest, Bug554790604) {
+  // The document's ToUnicode CMap is a catch-all bfrange followed by overrides
+  // for individual codes. Per Adobe TN #5014 the later entries win, so the page
+  // reads as accented characters rather than the range's identity mapping.
+  static constexpr std::array<unsigned short, 11> kExpectedChars = {
+      0x00f3, 0x00ba, 0x20ac, 0x00ed, 0x00ba, 'X', 'A', 'B', 0x00e9, 0x00ea, 0};
+
+  ASSERT_TRUE(OpenDocument("bug_554790604.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  ScopedFPDFTextPage textpage(FPDFText_LoadPage(page.get()));
+  ASSERT_TRUE(textpage);
+
+  std::array<unsigned short, 128> buffer = {};
+  int num_chars =
+      FPDFText_GetText(textpage.get(), 0, buffer.size(), buffer.data());
+  ASSERT_EQ(static_cast<int>(kExpectedChars.size()), num_chars);
+  EXPECT_THAT(pdfium::span(buffer).first<kExpectedChars.size()>(),
+              ElementsAreArray(kExpectedChars));
+}
+
 TEST_F(FPDFTextEmbedderTest, ActualTextRtl) {
   ASSERT_TRUE(OpenDocument("actual_text_rtl.pdf"));
   ScopedPage page = LoadScopedPage(0);
@@ -2490,62 +2512,82 @@ TEST_F(FPDFTextEmbedderTest, ActualTextRtl) {
   ScopedFPDFTextPage text_page(FPDFText_LoadPage(page.get()));
   ASSERT_TRUE(text_page);
 
-  // TODO(crbug.com/525087036): `kExpectedText` is wrong. RTL text is backwards.
   static constexpr auto kExpectedText = std::to_array<unsigned short>(
       {'H', 'e', 'l', 'l', 'o', ' ', 'i', 's', ' ',
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, '\r', '\n',
        // Second line:
        'W', 'a', 't', 'e', 'r', ' ', 'i', 's', ' ', 'w', 'a', 't', 'e', 'r',
        ' ',
-       // םימ:
-       0x05dd, 0x05d9, 0x05de, '\r', '\n',
+       // מים (logical order):
+       0x05de, 0x05d9, 0x05dd, '\r', '\n',
        // Third line:
        'M', 'i', 'r', 'r', 'o', 'r', 'e', 'd', ' ',
        // ם:
-       0x05dd, '(', ']', '\r', '\n',
+       0x05dd, ']', '(', '\r', '\n',
        // Pure RTL case:
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, '\r', '\n',
        // Predominantly RTL case:
-       // םימ:
-       0x05dd, 0x05d9, 0x05de, ' ', 'H', 'a', ' ',
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, '\r', '\n',
+       // TODO(crbug.com/525087036): The two RTL segments should trade places.
+       // מים (logical order):
+       0x05de, 0x05d9, 0x05dd, ' ', 'H', 'a', ' ',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, '\r', '\n',
        // Tie-Breaker case:
        'H', 'e', ' ',
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, '\r', '\n',
        // Pure LTR text in /ActualText case:
        'P', 'u', 'r', 'e', ' ', 'p', 'd', 'f', '\r', '\n',
        // RTL followed by LTR in /ActualText case:
        'H', 'i', ' ',
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, ' ', 'h', 'i', '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, ' ', 'h', 'i', '\r', '\n',
        // LTR followed by RTL in /ActualText case:
        'H', 'o', ' ', 'h', 'o', ' ',
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, '\r', '\n',
        // RTL, LTR, RTL in /ActualText case:
        'H', 'u', ' ',
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, ' ', 'H', 'a', ' ',
-       // םימ:
-       0x05dd, 0x05d9, 0x05de, '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, ' ', 'H', 'a', ' ',
+       // מים (logical order):
+       0x05de, 0x05d9, 0x05dd, '\r', '\n',
        // LTR, RTL, LTR in /ActualText case:
        'N', 'a', ' ', 'H', 'i', ' ',
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, ' ', 'G', 'o', '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, ' ', 'G', 'o', '\r', '\n',
        // Pure LTR /ActualText mixed with surrounding RTL text segments case:
-       // םולש:
-       0x05dd, 0x05d5, 0x05dc, 0x05e9, ' ', 'N', 'e', ' ', 'L', 'T', 'R', ' ',
-       // םימ:
-       0x05dd, 0x05d9, 0x05de, '\r', '\n',
+       // שלום (logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd, ' ', 'N', 'e', ' ', 'L', 'T', 'R', ' ',
+       // מים (logical order):
+       0x05de, 0x05d9, 0x05dd, '\r', '\n',
        // Literal RTL text followed by RTL /ActualText case:
-       // םולש (/ActualText):
-       0x05dd, 0x05d5, 0x05dc, 0x05e9,
+       // שלום (/ActualText, logical order):
+       0x05e9, 0x05dc, 0x05d5, 0x05dd,
        // בן (literal text):
        0x05d1, 0x05df, '\0'});
+  static constexpr int kExpectedTextSize = std::size(kExpectedText);
+
+  unsigned short buffer[256] = {};
+  EXPECT_EQ(kExpectedTextSize,
+            FPDFText_GetText(text_page.get(), 0, std::size(buffer), buffer));
+  EXPECT_THAT(pdfium::span(buffer).first<kExpectedTextSize>(),
+              ElementsAreArray(kExpectedText));
+}
+
+TEST_F(FPDFTextEmbedderTest, Arabic) {
+  ASSERT_TRUE(OpenDocument("arabic.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+
+  ScopedFPDFTextPage text_page(FPDFText_LoadPage(page.get()));
+  ASSERT_TRUE(text_page);
+
+  static constexpr auto kExpectedText = std::to_array<unsigned short>(
+      {0x0627, 0x0644, 0x0628, 0x062d, 0x0631, ' ', 0x0627, 0x0644, 0x0623,
+       0x0632, 0x0631, 0x0642, '\0'});
   static constexpr int kExpectedTextSize = std::size(kExpectedText);
 
   unsigned short buffer[256] = {};

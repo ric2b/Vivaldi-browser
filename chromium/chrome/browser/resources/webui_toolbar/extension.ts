@@ -48,14 +48,39 @@ export class ExtensionElement extends ExtensionElementBase {
     return 'ext:' + this.state.id;
   }
 
-  protected onClick_() {
-    this.browserProxy_.toolbarUIHandler.executeExtensionAction(this.state.id);
+  protected onClick_(e: PointerEvent) {
+    this.browserProxy_.toolbarUIHandler.executeExtensionAction(
+        this.state.id, e.pointerType !== '');
+  }
+
+  protected onPointerdown_(e: PointerEvent) {
+    if (e.button === 0) {
+      this.browserProxy_.toolbarUIHandler.onExtensionActionPointerDown(
+          this.state.id);
+    }
   }
 
   protected onContextmenu_(e: Event) {
     e.preventDefault();
     this.browserProxy_.toolbarUIHandler.showExtensionContextMenu(
         this.state.id, getContextMenuSourceType(e));
+  }
+
+  override getMimeType() {
+    return 'application/x-webui-extension-action';
+  }
+
+  override getItemId() {
+    return this.state.id;
+  }
+
+  override isDraggable() {
+    return this.state.id !== '';
+  }
+
+  override moveItemBy(delta: number) {
+    this.browserProxy_.toolbarUIHandler.moveExtensionActionBy(
+        this.state.id, delta);
   }
 }
 

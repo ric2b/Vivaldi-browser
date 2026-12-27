@@ -36,6 +36,7 @@ bool BASE_EXPORT IsVivaldiExtraLocale(std::string_view locale);
 
 bool BASE_EXPORT IsVivaldiRunning();
 bool BASE_EXPORT IsVivaldiRunning(const base::CommandLine& cmd_line);
+
 void BASE_EXPORT ForceVivaldiRunning(bool status);
 bool BASE_EXPORT ForcedVivaldiRunning();
 

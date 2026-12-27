@@ -55,6 +55,7 @@
 #include "net/log/net_log_capture_mode.h"
 #include "net/log/net_log_event_type.h"
 #include "net/log/net_log_source_type.h"
+#include "net/nqe/network_quality_estimator.h"
 #include "net/quic/address_utils.h"
 #include "net/quic/crypto/proof_verifier_chromium.h"
 #include "net/quic/properties_based_quic_server_info.h"
@@ -68,6 +69,7 @@
 #include "net/quic/quic_server_info.h"
 #include "net/quic/quic_session_attempt_manager.h"
 #include "net/quic/quic_session_key.h"
+#include "net/quic/quic_session_pool_async_dns_job.h"
 #include "net/quic/quic_session_pool_direct_job.h"
 #include "net/quic/quic_session_pool_job.h"
 #include "net/quic/quic_session_pool_proxy_job.h"
@@ -388,6 +390,19 @@ base::TimeDelta GetAdditionalDelayForMainJob() {
   return features::kAdditionalDelay.Get();
 }
 
+std::optional<int> GetQuicSocketSendBufferSize() {
+  if (base::FeatureList::IsEnabled(features::kQuicSocketSendBufferSize)) {
+    int size = features::kQuicSocketSendBufferSizeParam.Get();
+    if (size == -1) {
+      // The default OS value for the send buffer size will be used in this
+      // case.
+      return std::nullopt;
+    }
+    return size;
+  }
+  return quic::kMaxOutgoingPacketSize * 20;
+}
+
 }  // namespace
 
 QuicSessionRequest::QuicSessionRequest(QuicSessionPool* pool) : pool_(pool) {}
@@ -528,6 +543,10 @@ base::TimeDelta QuicSessionRequest::GetTimeDelayForWaitingJob() const {
   return pool_->GetTimeDelayForWaitingJob(session_key_);
 }
 
+base::WeakPtr<QuicSessionRequest> QuicSessionRequest::GetWeakPtr() {
+  return weak_factory_.GetWeakPtr();
+}
+
 void QuicSessionRequest::SetPriority(RequestPriority priority) {
   if (pool_) {
     pool_->SetRequestPriority(this, priority);
@@ -621,7 +640,7 @@ void QuicSessionPool::QuicCryptoClientConfigOwner::OnMemoryPressure(
   if (base::FeatureList::IsEnabled(base::kStatefulMemoryPressure)) {
     // The memory pressure level might have changed, which potentially changed
     // the memory limit. Enforce the new limit.
-    session_cache->UpdateMaxSize(max_cache_entries_ * GetMemoryLimitRatio());
+    session_cache->UpdateMaxSize(GetMemoryLimit().Scale(max_cache_entries_));
     return;
   }
 
@@ -688,12 +707,14 @@ QuicSessionPool::QuicSessionPool(
     SCTAuditingDelegate* sct_auditing_delegate,
     SocketPerformanceWatcherFactory* socket_performance_watcher_factory,
     QuicCryptoClientStreamFactory* quic_crypto_client_stream_factory,
+    NetworkQualityEstimator* network_quality_estimator,
     QuicContext* quic_context)
     : net_log_(
           NetLogWithSource::Make(net_log, NetLogSourceType::QUIC_SESSION_POOL)),
       host_resolver_(host_resolver),
       client_socket_factory_(client_socket_factory),
       http_server_properties_(http_server_properties),
+      network_quality_estimator_(network_quality_estimator),
       cert_verifier_(cert_verifier),
       transport_security_state_(transport_security_state),
       proxy_delegate_(proxy_delegate),
@@ -747,12 +768,13 @@ QuicSessionPool::QuicSessionPool(
 QuicSessionPool::~QuicSessionPool() {
   UMA_HISTOGRAM_COUNTS_1000("Net.NumQuicSessionsAtShutdown",
                             all_sessions_.size());
+
+  // Destroy attempts before sessions because attempts can hold non-owning
+  // session pointers. This also ensures there is no active crypto config map.
+  session_attempt_manager_.reset();
+
   CloseAllSessions(ERR_ABORTED, quic::QUIC_CONNECTION_CANCELLED);
   all_sessions_.clear();
-
-  // Reset session attempt manager to ensure there is no active crypto config
-  // map.
-  session_attempt_manager_.reset();
 
   // Clear the active jobs, first moving out of the instance variable so that
   // calls to CancelRequest for any pending requests do not cause recursion.
@@ -849,15 +871,16 @@ QuicSessionPool::HasMatchingIpSessionForServiceEndpoint(
     const QuicSessionAliasKey& session_alias_key,
     const ServiceEndpoint& service_endpoint,
     const std::set<std::string>& dns_aliases,
-    bool use_dns_aliases) {
+    bool use_dns_aliases,
+    bool log_negative_result) {
   if (QuicChromiumClientSession* session = HasMatchingIpSession(
           session_alias_key, service_endpoint.ipv6_endpoints, dns_aliases,
-          use_dns_aliases)) {
+          use_dns_aliases, log_negative_result)) {
     return session;
   }
   return HasMatchingIpSession(session_alias_key,
                               service_endpoint.ipv4_endpoints, dns_aliases,
-                              use_dns_aliases);
+                              use_dns_aliases, log_negative_result);
 }
 
 int QuicSessionPool::RequestSession(
@@ -956,21 +979,35 @@ int QuicSessionPool::RequestSession(
   std::unique_ptr<Job> job;
   // Connect start time, but only for direct connections to a proxy.
   std::optional<base::TimeTicks> proxy_connect_start_time = std::nullopt;
+  QuicConnectionReuseDetails quic_connection_reuse_details =
+      DetermineQuicConnectionReuseDetails(session_key);
+
   if (session_key.proxy_chain().is_direct()) {
     if (session_key.session_usage() == SessionUsage::kProxy) {
       proxy_connect_start_time = base::TimeTicks::Now();
     }
-    job = std::make_unique<DirectJob>(
-        this, quic_version, host_resolver_, std::move(key),
-        CreateCryptoConfigHandle(QuicCryptoClientConfigKey(session_key)),
-        params_.retry_on_alternate_network_before_handshake, priority,
-        use_dns_aliases, session_key.require_dns_https_alpn(),
-        cert_verify_flags, session_creation_initiator, management_config,
-        net_log);
+    if (base::FeatureList::IsEnabled(features::kAsyncDnsQuicJob)) {
+      job = std::make_unique<AsyncDnsJob>(
+          this, quic_version, host_resolver_, std::move(key),
+          CreateCryptoConfigHandle(QuicCryptoClientConfigKey(session_key)),
+          params_.retry_on_alternate_network_before_handshake, priority,
+          use_dns_aliases, session_key.require_dns_https_alpn(),
+          cert_verify_flags, session_creation_initiator,
+          quic_connection_reuse_details, management_config, net_log);
+    } else {
+      job = std::make_unique<DirectJob>(
+          this, quic_version, host_resolver_, std::move(key),
+          CreateCryptoConfigHandle(QuicCryptoClientConfigKey(session_key)),
+          params_.retry_on_alternate_network_before_handshake, priority,
+          use_dns_aliases, session_key.require_dns_https_alpn(),
+          cert_verify_flags, session_creation_initiator,
+          quic_connection_reuse_details, management_config, net_log);
+    }
   } else {
     job = std::make_unique<ProxyJob>(
         this, quic_version, std::move(key), *proxy_annotation_tag,
-        session_creation_initiator, management_config, http_user_agent_settings,
+        session_creation_initiator, quic_connection_reuse_details,
+        management_config, http_user_agent_settings,
         CreateCryptoConfigHandle(QuicCryptoClientConfigKey(session_key)),
         priority, cert_verify_flags, net_log);
   }
@@ -1006,9 +1043,13 @@ std::unique_ptr<QuicSessionAttempt> QuicSessionPool::CreateSessionAttempt(
     bool use_dns_aliases,
     std::set<std::string> dns_aliases,
     MultiplexedSessionCreationInitiator session_creation_initiator,
-    std::optional<ConnectionManagementConfig> connection_management_config) {
+    std::optional<ConnectionManagementConfig> connection_management_config,
+    bool is_stale) {
   CHECK(!HasActiveSession(session_key));
   CHECK(!HasActiveJob(session_key));
+
+  QuicConnectionReuseDetails quic_connection_reuse_details =
+      DetermineQuicConnectionReuseDetails(session_key);
 
   return std::make_unique<QuicSessionAttempt>(
       delegate, quic_endpoint.ip_endpoint, std::move(quic_endpoint.metadata),
@@ -1017,7 +1058,8 @@ std::unique_ptr<QuicSessionAttempt> QuicSessionPool::CreateSessionAttempt(
       params_.retry_on_alternate_network_before_handshake, use_dns_aliases,
       std::move(dns_aliases),
       CreateCryptoConfigHandle(QuicCryptoClientConfigKey(session_key)),
-      session_creation_initiator, connection_management_config);
+      session_creation_initiator, quic_connection_reuse_details,
+      connection_management_config, is_stale);
 }
 
 void QuicSessionPool::OnSessionGoingAway(QuicChromiumClientSession* session) {
@@ -1231,14 +1273,14 @@ void QuicSessionPool::FinishConnectAndConfigureSocket(
     return;
   }
 
-  // Set a buffer large enough to contain the initial CWND's worth of packet
-  // to work around the problem with CHLO packets being sent out with the
-  // wrong encryption level, when the send buffer is full.
-  rv = socket->SetSendBufferSize(quic::kMaxOutgoingPacketSize * 20);
-  if (rv != OK) {
-    OnFinishConnectAndConfigureSocketError(
-        std::move(callback), CREATION_ERROR_SETTING_SEND_BUFFER, rv);
-    return;
+  std::optional<int> send_buffer_size = GetQuicSocketSendBufferSize();
+  if (send_buffer_size.has_value()) {
+    rv = socket->SetSendBufferSize(send_buffer_size.value());
+    if (rv != OK) {
+      OnFinishConnectAndConfigureSocketError(
+          std::move(callback), CREATION_ERROR_SETTING_SEND_BUFFER, rv);
+      return;
+    }
   }
 
   if (params_.ios_network_service_type > 0) {
@@ -1343,13 +1385,13 @@ int QuicSessionPool::ConfigureSocket(DatagramClientSocket* socket,
     return rv;
   }
 
-  // Set a buffer large enough to contain the initial CWND's worth of packet
-  // to work around the problem with CHLO packets being sent out with the
-  // wrong encryption level, when the send buffer is full.
-  rv = socket->SetSendBufferSize(quic::kMaxOutgoingPacketSize * 20);
-  if (rv != OK) {
-    HistogramCreateSessionFailure(CREATION_ERROR_SETTING_SEND_BUFFER);
-    return rv;
+  std::optional<int> send_buffer_size = GetQuicSocketSendBufferSize();
+  if (send_buffer_size.has_value()) {
+    rv = socket->SetSendBufferSize(send_buffer_size.value());
+    if (rv != OK) {
+      HistogramCreateSessionFailure(CREATION_ERROR_SETTING_SEND_BUFFER);
+      return rv;
+    }
   }
 
   if (params_.ios_network_service_type > 0) {
@@ -1670,7 +1712,8 @@ QuicChromiumClientSession* QuicSessionPool::HasMatchingIpSession(
     const QuicSessionAliasKey& key,
     const std::vector<IPEndPoint>& ip_endpoints,
     const std::set<std::string>& aliases,
-    bool use_dns_aliases) {
+    bool use_dns_aliases,
+    bool log_negative_result) {
   const quic::QuicServerId& server_id(key.server_id());
 
   // There could be an existing session when HappyEyeballsV3 is enabled because
@@ -1733,6 +1776,9 @@ QuicChromiumClientSession* QuicSessionPool::HasMatchingIpSession(
       return session;
     }
   }
+  if (!log_negative_result) {
+    return nullptr;
+  }
   if (can_pool) {
     LogFindMatchingIpSessionResult(net_log_, CAN_POOL_BUT_DIFFERENT_IP,
                                    /*session=*/nullptr, key.destination());
@@ -1792,6 +1838,13 @@ void QuicSessionPool::OnJobComplete(
   }
 }
 
+bool QuicSessionPool::IsSessionActive(
+    const QuicChromiumClientSession* session) const {
+  return std::ranges::any_of(active_sessions_, [session](const auto& entry) {
+    return entry.second.get() == session;
+  });
+}
+
 bool QuicSessionPool::HasActiveSession(
     const QuicSessionKey& session_key) const {
   return active_sessions_.contains(session_key);
@@ -1799,6 +1852,255 @@ bool QuicSessionPool::HasActiveSession(
 
 bool QuicSessionPool::HasActiveJob(const QuicSessionKey& session_key) const {
   return active_jobs_.contains(session_key);
+}
+
+QuicConnectionReuseDetails QuicSessionPool::DetermineQuicConnectionReuseDetails(
+    const QuicSessionKey& session_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  QuicConnectionReuseDetails details;
+  bool has_preconnect = false;
+  bool has_non_preconnect = false;
+  bool has_goaway = false;
+  bool has_disconnected = false;
+  bool has_other_going_away = false;
+
+  // Step 1: Check if one or more established sessions with the exact matching
+  // `quic_session_key()` already exist in `all_sessions_`.
+  // Note: Since `DetermineQuicConnectionReuseDetails()` is only called when no
+  // active session could be reused directly from `active_sessions_`, any
+  // matching session found here must be in a non-active state (e.g. draining,
+  // disconnected, or received a GOAWAY frame).
+  for (const auto& session : all_sessions_) {
+    if (session_key == session->quic_session_key()) {
+      if (!session->OneRttKeysAvailable()) {
+        continue;
+      }
+      if (session->session_creation_initiator() ==
+          MultiplexedSessionCreationInitiator::kPreconnect) {
+        has_preconnect = true;
+      } else {
+        has_non_preconnect = true;
+      }
+      if (session->goaway_received()) {
+        has_goaway = true;
+      } else if (!session->connection() ||
+                 !session->connection()->connected()) {
+        has_disconnected = true;
+      } else {
+        has_other_going_away = true;
+      }
+    }
+  }
+
+  int distinct_reasons = (has_goaway ? 1 : 0) + (has_disconnected ? 1 : 0) +
+                         (has_other_going_away ? 1 : 0);
+  if (distinct_reasons > 1) {
+    details.non_reuse_reason =
+        QuicSessionNonReuseReason::kSessionExisted_MultipleReasons;
+  } else if (has_goaway) {
+    details.non_reuse_reason =
+        QuicSessionNonReuseReason::kSessionExisted_ServerGoaway;
+  } else if (has_disconnected) {
+    details.non_reuse_reason =
+        QuicSessionNonReuseReason::kSessionExisted_Disconnected;
+  } else if (has_other_going_away) {
+    details.non_reuse_reason =
+        QuicSessionNonReuseReason::kSessionExisted_OtherGoingAway;
+  }
+
+  if (has_preconnect && has_non_preconnect) {
+    details.establishment_reason =
+        QuicSessionEstablishmentReason::kSessionExistedBoth;
+  } else if (has_preconnect) {
+    details.establishment_reason =
+        QuicSessionEstablishmentReason::kSessionExistedAndWasPreconnect;
+  } else if (has_non_preconnect) {
+    details.establishment_reason =
+        QuicSessionEstablishmentReason::kSessionExistedButNotPreconnect;
+  }
+
+  // If established session(s) existed in `all_sessions_`, we have already
+  // determined the establishment reason and non-reuse reason.
+  if (details.establishment_reason.has_value()) {
+    return details;
+  }
+
+  struct MismatchResult {
+    int mismatch_count = 0;
+    std::optional<QuicSessionNonReuseReason> reason;
+  };
+
+  auto analyze_mismatch =
+      [&](const QuicSessionKey& target_key) -> MismatchResult {
+    if (session_key == target_key) {
+      return {0, std::nullopt};
+    }
+
+    int mismatch_count = 0;
+    std::optional<QuicSessionNonReuseReason> single_mismatch_reason;
+
+    auto check_mismatch = [&](bool differs, QuicSessionNonReuseReason reason) {
+      if (differs) {
+        mismatch_count++;
+        single_mismatch_reason = reason;
+      }
+    };
+
+    check_mismatch(
+        session_key.socket_tag() != target_key.socket_tag(),
+        QuicSessionNonReuseReason::kNoSessionExisted_KeyMismatch_SocketTag);
+    check_mismatch(session_key.network_anonymization_key() !=
+                       target_key.network_anonymization_key(),
+                   QuicSessionNonReuseReason::
+                       kNoSessionExisted_KeyMismatch_NetworkAnonymizationKey);
+    check_mismatch(
+        session_key.privacy_mode() != target_key.privacy_mode(),
+        QuicSessionNonReuseReason::kNoSessionExisted_KeyMismatch_PrivacyMode);
+    check_mismatch(
+        session_key.secure_dns_policy() != target_key.secure_dns_policy(),
+        QuicSessionNonReuseReason::
+            kNoSessionExisted_KeyMismatch_SecureDnsPolicy);
+    check_mismatch(
+        session_key.proxy_chain() != target_key.proxy_chain(),
+        QuicSessionNonReuseReason::kNoSessionExisted_KeyMismatch_Other);
+    check_mismatch(
+        session_key.session_usage() != target_key.session_usage(),
+        QuicSessionNonReuseReason::kNoSessionExisted_KeyMismatch_Other);
+    check_mismatch(
+        session_key.require_dns_https_alpn() !=
+            target_key.require_dns_https_alpn(),
+        QuicSessionNonReuseReason::kNoSessionExisted_KeyMismatch_Other);
+    check_mismatch(
+        session_key.disable_cert_verification_network_fetches() !=
+            target_key.disable_cert_verification_network_fetches(),
+        QuicSessionNonReuseReason::kNoSessionExisted_KeyMismatch_Other);
+    check_mismatch(
+        session_key.target_network() != target_key.target_network(),
+        QuicSessionNonReuseReason::kNoSessionExisted_KeyMismatch_Other);
+
+    // If multiple key fields differ, categorize as MultipleFields rather than
+    // attributing arbitrarily to a single field.
+    if (mismatch_count > 1) {
+      return {mismatch_count, QuicSessionNonReuseReason::
+                                  kNoSessionExisted_KeyMismatch_MultipleFields};
+    }
+    if (mismatch_count == 1) {
+      return {1, *single_mismatch_reason};
+    }
+    // `session_key != target_key` guarantees `mismatch_count >= 1`.
+    NOTREACHED();
+  };
+
+  // Step 2: No exact matching established session existed in `all_sessions_`.
+  // Evaluate candidates targeting `session_key.server_id()` across active
+  // sessions (`active_sessions_`), active jobs (`active_jobs_`), and
+  // handshaking sessions (`all_sessions_`). Select the candidate with the
+  // fewest mismatched key fields, breaking ties in favor of established active
+  // sessions first, and then preconnect over non-preconnect for in-flight
+  // attempts.
+  struct CandidateMatch {
+    int mismatch_count;
+    bool is_established;
+    bool is_preconnect;
+    QuicSessionEstablishmentReason establishment_reason;
+    std::optional<QuicSessionNonReuseReason> non_reuse_reason;
+
+    bool IsBetterThan(const CandidateMatch& other) const {
+      if (mismatch_count != other.mismatch_count) {
+        return mismatch_count < other.mismatch_count;
+      }
+      if (is_established != other.is_established) {
+        return is_established;
+      }
+      if (is_preconnect != other.is_preconnect) {
+        return is_preconnect;
+      }
+      return false;
+    }
+  };
+
+  std::optional<CandidateMatch> best_candidate;
+
+  auto record_candidate = [&](const QuicSessionKey& candidate_key,
+                              bool is_established, bool is_preconnect) {
+    DCHECK(session_key.server_id() == candidate_key.server_id());
+    MismatchResult mismatch = analyze_mismatch(candidate_key);
+    QuicSessionEstablishmentReason establishment_reason;
+    if (is_established) {
+      establishment_reason = QuicSessionEstablishmentReason::kNoSessionExisted;
+    } else if (is_preconnect) {
+      establishment_reason =
+          QuicSessionEstablishmentReason::kInflightSessionAndWasPreconnect;
+    } else {
+      establishment_reason =
+          QuicSessionEstablishmentReason::kInflightSessionButNotPreconnect;
+    }
+
+    CandidateMatch candidate{
+        .mismatch_count = mismatch.mismatch_count,
+        .is_established = is_established,
+        .is_preconnect = is_preconnect,
+        .establishment_reason = establishment_reason,
+        .non_reuse_reason = mismatch.reason,
+    };
+    if (!best_candidate || candidate.IsBetterThan(*best_candidate)) {
+      best_candidate = candidate;
+    }
+  };
+
+  for (const auto& [active_key, session] : active_sessions_) {
+    if (active_key.server_id() == session_key.server_id() &&
+        session_key != active_key) {
+      record_candidate(
+          active_key, /*is_established=*/true,
+          /*is_preconnect=*/session->session_creation_initiator() ==
+              MultiplexedSessionCreationInitiator::kPreconnect);
+    }
+  }
+
+  for (const auto& [job_key, job] : active_jobs_) {
+    CHECK(job);
+    if (job_key.server_id() == session_key.server_id()) {
+      record_candidate(job_key, /*is_established=*/false,
+                       /*is_preconnect=*/job->session_creation_initiator() ==
+                           MultiplexedSessionCreationInitiator::kPreconnect);
+    }
+  }
+
+  // Also check `all_sessions_` for sessions still in the process of
+  // handshaking (e.g. when attempts are managed via QuicSessionAttemptManager
+  // under HEv3 / HttpStreamPool). Check O(1) connection liveness and server_id
+  // match before calling `IsSessionActive()` (which performs a linear scan over
+  // `active_sessions_`).
+  // Note: If multiple handshaking sessions in `all_sessions_` tie on
+  // `mismatch_count` and `is_preconnect` but differ in which field mismatches,
+  // the reported `non_reuse_reason` retains the first encountered candidate
+  // (arbitrarily determined by pointer address order in `all_sessions_`).
+  for (const auto& session : all_sessions_) {
+    if (session->server_id() == session_key.server_id() &&
+        !session->OneRttKeysAvailable() && !session->goaway_received() &&
+        session->connection() && session->connection()->connected() &&
+        !IsSessionActive(session.get())) {
+      record_candidate(
+          session->quic_session_key(), /*is_established=*/false,
+          /*is_preconnect=*/session->session_creation_initiator() ==
+              MultiplexedSessionCreationInitiator::kPreconnect);
+    }
+  }
+
+  if (best_candidate) {
+    details.establishment_reason = best_candidate->establishment_reason;
+    details.non_reuse_reason = best_candidate->non_reuse_reason;
+    return details;
+  }
+
+  // Step 3: No active session or job exists for this server at all (cold
+  // start).
+  details.establishment_reason =
+      QuicSessionEstablishmentReason::kNoSessionExisted;
+  details.non_reuse_reason =
+      QuicSessionNonReuseReason::kNoSessionExisted_TrueColdStart;
+  return details;
 }
 
 void QuicSessionPool::NotifyOnNetworkEvent(net::NetworkChangeEvent event) {
@@ -1837,6 +2139,7 @@ int QuicSessionPool::CreateSessionSync(
     raw_ptr<QuicChromiumClientSession>* session,
     handles::NetworkHandle* network,
     MultiplexedSessionCreationInitiator session_creation_initiator,
+    QuicConnectionReuseDetails quic_connection_reuse_details,
     std::optional<ConnectionManagementConfig> connection_management_config) {
   *session = nullptr;
   // TODO(crbug.com/40256842): This logic only knows how to try one IP
@@ -1866,7 +2169,7 @@ int QuicSessionPool::CreateSessionSync(
           // TODO(crbug.com/518753285): Stop passing the network explicitly,
           // instead rely on socket being already bound to the correct network.
           *network, std::move(socket), session_creation_initiator,
-          connection_management_config);
+          quic_connection_reuse_details, connection_management_config);
   if (!result.has_value()) {
     return result.error();
   }
@@ -1890,6 +2193,7 @@ int QuicSessionPool::CreateSessionAsync(
     const NetLogWithSource& net_log,
     handles::NetworkHandle network,
     MultiplexedSessionCreationInitiator session_creation_initiator,
+    QuicConnectionReuseDetails quic_connection_reuse_details,
     std::optional<ConnectionManagementConfig> connection_management_config) {
   // TODO(crbug.com/40256842): This logic only knows how to try one IP
   // endpoint.
@@ -1907,7 +2211,7 @@ int QuicSessionPool::CreateSessionAsync(
       // due to connection migration via ConnectAndConfigureSocket. Instead,
       // rely on the new parameter in `CreateSocket`.
       network, std::move(socket), session_creation_initiator,
-      connection_management_config);
+      quic_connection_reuse_details, connection_management_config);
 
   // If migrate_sessions_on_network_change_v2 is on, passing in
   // handles::kInvalidNetworkHandle will bind the socket to the default network.
@@ -1932,7 +2236,9 @@ int QuicSessionPool::CreateSessionOnProxyStream(
     std::unique_ptr<QuicChromiumClientStream::Handle> proxy_stream,
     std::string user_agent,
     const NetLogWithSource& net_log,
-    handles::NetworkHandle network) {
+    handles::NetworkHandle network,
+    MultiplexedSessionCreationInitiator session_creation_initiator,
+    QuicConnectionReuseDetails quic_connection_reuse_details) {
   // Use the host and port from the proxy server along with the example URI
   // template in https://datatracker.ietf.org/doc/html/rfc9298#section-2.
   const ProxyChain& proxy_chain = key.session_key().proxy_chain();
@@ -1987,8 +2293,8 @@ int QuicSessionPool::CreateSessionOnProxyStream(
           // network that should be used due to connection
           // migration via ConnectViaStream. Instead,
           // rely on the new parameter in `CreateSocket`.
-          network, std::move(socket),
-          MultiplexedSessionCreationInitiator::kUnknown,
+          network, std::move(socket), session_creation_initiator,
+          quic_connection_reuse_details,
           /*connection_management_config=*/std::nullopt));
 
   int rv = socket_ptr->ConnectViaStream(
@@ -2020,6 +2326,7 @@ void QuicSessionPool::FinishCreateSession(
     handles::NetworkHandle network,
     std::unique_ptr<DatagramClientSocket> socket,
     MultiplexedSessionCreationInitiator session_creation_initiator,
+    QuicConnectionReuseDetails quic_connection_reuse_details,
     std::optional<ConnectionManagementConfig> connection_management_config,
     int rv) {
   if (rv != OK) {
@@ -2036,7 +2343,7 @@ void QuicSessionPool::FinishCreateSession(
           // TODO(crbug.com/518753285): Stop passing the network explicitly,
           // instead rely on socket being already bound to the correct network.
           network, std::move(socket), session_creation_initiator,
-          connection_management_config);
+          quic_connection_reuse_details, connection_management_config);
   std::move(callback).Run(std::move(result));
 }
 
@@ -2056,6 +2363,7 @@ QuicSessionPool::CreateSessionHelper(
     handles::NetworkHandle network,
     std::unique_ptr<DatagramClientSocket> socket,
     MultiplexedSessionCreationInitiator session_creation_initiator,
+    QuicConnectionReuseDetails quic_connection_reuse_details,
     std::optional<ConnectionManagementConfig> connection_management_config) {
   const quic::QuicServerId& server_id = key.server_id();
 
@@ -2195,7 +2503,7 @@ QuicSessionPool::CreateSessionHelper(
       dns_resolution_end_time, std::move(resolution_details), tick_clock_,
       task_runner_.get(), std::move(socket_performance_watcher), metadata,
       params_.enable_origin_frame, params_.allow_server_migration,
-      session_creation_initiator, net_log);
+      session_creation_initiator, net_log, quic_connection_reuse_details);
   QuicChromiumClientSession* session = new_session.get();
 
   all_sessions_.insert(std::move(new_session));
@@ -2318,6 +2626,21 @@ const base::TimeDelta* QuicSessionPool::GetServerNetworkStatsSmoothedRtt(
     return nullptr;
   }
   return &(stats->srtt);
+}
+
+std::optional<base::TimeDelta> QuicSessionPool::GetSmoothedRtt(
+    const quic::QuicServerId& server_id,
+    const NetworkAnonymizationKey& network_anonymization_key,
+    const ProxyChain& proxy_chain) const {
+  const base::TimeDelta* srtt = GetServerNetworkStatsSmoothedRtt(
+      server_id, network_anonymization_key, proxy_chain);
+  if (srtt && srtt->is_positive()) {
+    return *srtt;
+  }
+  if (network_quality_estimator_) {
+    return network_quality_estimator_->GetTransportRTT();
+  }
+  return std::nullopt;
 }
 
 bool QuicSessionPool::WasQuicRecentlyBroken(

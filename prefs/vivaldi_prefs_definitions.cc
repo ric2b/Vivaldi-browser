@@ -78,10 +78,6 @@ constexpr int kLowestIdForPrefsDefinitions = 1500000;
 const char kPrefsDefinitionFileName[] = "prefs_definitions.json";
 
 const char kVivaldiKeyName[] = "vivaldi";
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-const char kPolicyPrefsFileName[] = "policy_prefs.json";
-const char kPoliciesKeyName[] = "policies";
-#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
 #if !BUILDFLAG(IS_ANDROID)
 const char kChromiumKeyName[] = "chromium";
@@ -411,11 +407,6 @@ VivaldiPrefsDefinitions::VivaldiPrefsDefinitions() {
   AddChromiumProperties(prefs_definitions, kChromiumKeyName, false);
   AddChromiumProperties(prefs_definitions, kChromiumLocalKeyName, true);
 #endif  // !BUILDFLAG(IS_ANDROID)
-
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-  base::DictValue policy_prefs = ReadPrefsFile(kPolicyPrefsFileName);
-  AddChromiumProperties(policy_prefs, kPoliciesKeyName, false);
-#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 }
 
 VivaldiPrefsDefinitions::~VivaldiPrefsDefinitions() = default;
@@ -626,6 +617,8 @@ void VivaldiPrefsDefinitions::RegisterProfilePrefs(
   registry->RegisterInt64Pref(vivaldiprefs::kVivaldiLastTopSitesVacuumDate, 0);
   registry->RegisterStringPref(vivaldiprefs::kVivaldiSearchEnginesKagiToken,
                                "");
+  registry->RegisterBooleanPref(vivaldiprefs::kPolicyEnableDefaultBookmarks,
+                                true);
 
 #if BUILDFLAG(IS_ANDROID)
   registry->RegisterBooleanPref(vivaldiprefs::kPWADisabled, true);
@@ -791,9 +784,9 @@ void VivaldiPrefsDefinitions::MigrateObsoleteProfilePrefs(
   }
 }
 
-std::optional<sync_preferences::SyncablePrefMetadata>
+const sync_preferences::SyncablePrefMetadata*
 VivaldiPrefsDefinitions::GetSyncablePrefMetadata(
-    const std::string_view pref_name) const {
+    std::string_view pref_name) const {
   // If you need to register more syncable prefs, you will need to add a way to
   // look them up from here. See chrome_syncable_prefs_database.cc for a way to
   // do this. See the commented out enum at the top for details about which ids
@@ -801,23 +794,24 @@ VivaldiPrefsDefinitions::GetSyncablePrefMetadata(
 
 #if BUILDFLAG(IS_IOS)
   if (auto ios_pref = GetIOSSyncablePrefMetadata(pref_name)) {
-    return *ios_pref;
+    return ios_pref;
   }
 #endif  // IS_IOS
 
   const auto& item = pref_properties_.find(std::string(pref_name));
   if (item == pref_properties_.end() || !item->second.definition ||
       !item->second.definition->sync_properties) {
-    return std::nullopt;
+    return nullptr;
   }
   const SyncedPrefProperties& sync_properties =
       *(item->second.definition->sync_properties);
 
   // See prefs/prefs_sync_ids.md for Vivaldi syncable ID ranges.
-  return sync_preferences::SyncablePrefMetadata(
+  return new sync_preferences::SyncablePrefMetadata(
       sync_properties.id + syncable_prefs_ids::kLowestIdForPrefsDefinitions,
       syncer::PREFERENCES, sync_preferences::PrefSensitivity::kNone,
-      sync_properties.merge_behavior);
+      sync_properties.merge_behavior,
+      sync_preferences::WriteBehavior::kWriteToBoth);
 }
 
 }  // namespace vivaldi

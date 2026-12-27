@@ -8,7 +8,7 @@
 
 #include "base/memory/raw_ptr.h"
 
-class Browser;
+class BrowserWindowInterface;
 
 namespace ui {
 class SimpleMenuModel;
@@ -19,7 +19,7 @@ namespace vivaldi {
 // Menu controller that deals with Progressive Web Apps.
 class PWAMenuController {
  public:
-  PWAMenuController(Browser* browser);
+  PWAMenuController(BrowserWindowInterface* browser);
 
   void PopulateModel(ui::SimpleMenuModel* menu_model);
   bool HandleCommand(int command_id);
@@ -30,7 +30,7 @@ class PWAMenuController {
   std::u16string GetLabelForCommandId(int command_id) const;
 
  private:
-  const raw_ptr<Browser> browser_;
+  const raw_ptr<BrowserWindowInterface> browser_;
 };
 
 }  // namespace vivaldi

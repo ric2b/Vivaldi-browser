@@ -2,25 +2,43 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
+
+#include "base/check_deref.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/time/time.h"
+#include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_composebox_handler.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_interactive_test_base.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_web_view.h"
+#include "chrome/browser/contextual_tasks/entry_point_eligibility_manager.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere_service.h"
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/side_panel/side_panel.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/interactive_test_utils.h"
@@ -29,9 +47,14 @@
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/contextual_tasks/public/contextual_tasks_service.h"
 #include "components/contextual_tasks/public/features.h"
+#include "components/lens/lens_features.h"
+#include "components/omnibox/browser/mock_aim_eligibility_service.h"
+#include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -40,6 +63,8 @@
 #include "net/dns/mock_host_resolver.h"
 #include "ui/actions/actions.h"
 #include "ui/base/models/dialog_model.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/widget/widget_deletion_observer.h"
 
 using testing::AtLeast;
@@ -98,6 +123,7 @@ class ContextualTasksSidePanelCoordinatorInteractiveUiTest
   ContextualTasksSidePanelCoordinatorInteractiveUiTest() {
     scoped_feature_list_.InitWithFeaturesAndParameters(
         {{kContextualTasks, {}},
+         {kContextualTasksForceEntryPointEligibility, {}},
          {kContextualTasksEphemeralBrandedEntryPoint,
           {{"ContextualTasksEntryPoint", "toolbar-ephemeral-branded"}}}},
         {});
@@ -107,6 +133,8 @@ class ContextualTasksSidePanelCoordinatorInteractiveUiTest
   void SetPanelSuppressed(bool suppressed) {
     GetCoordinator()->SetPanelSuppressedForTesting(suppressed);
   }
+
+  void HidePanel() { GetCoordinator()->Hide(); }
 
   void SetUpTasks() {
     ActiveTaskContextProvider::From(browser())->AddObserver(
@@ -156,11 +184,12 @@ class ContextualTasksSidePanelCoordinatorInteractiveUiTest
     coordinator->CreateCachedWebContentsForTesting(task_id1_, /*is_open=*/true);
     coordinator->CreateCachedWebContentsForTesting(task_id2_, /*is_open=*/true);
 
-    browser()->GetFeatures().side_panel_ui()->DisableAnimationsForTesting();
+    SidePanelUI::From(browser())->DisableAnimationsForTesting();
   }
 
   void SetUpOnMainThread() override {
     InteractiveBrowserTest::SetUpOnMainThread();
+    SidePanelUI::From(browser())->DisableAnimationsForTesting();
     host_resolver()->AddRule("*", "127.0.0.1");
     ASSERT_TRUE(embedded_test_server()->Start());
     url_loader_interceptor_ = std::make_unique<content::URLLoaderInterceptor>(
@@ -206,9 +235,9 @@ class ContextualTasksSidePanelCoordinatorInteractiveUiTest
   base::Uuid task_id2_;
   MockActiveTaskContextProviderObserver
       mock_active_task_context_provider_observer_;
+  base::test::ScopedFeatureList scoped_feature_list_;
 
  private:
-  base::test::ScopedFeatureList scoped_feature_list_;
   std::unique_ptr<content::URLLoaderInterceptor> url_loader_interceptor_;
 };
 
@@ -427,21 +456,15 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
       }));
 }
 
-// TODO(crbug.com/478095504): Flakily fails on ASan/LSan
-#if defined(ADDRESS_SANITIZER) || defined(LEAK_SANITIZER)
-#define MAYBE_SidePanelOpenByTransferWebContentsFromTab \
-  DISABLED_SidePanelOpenByTransferWebContentsFromTab
-#else
-#define MAYBE_SidePanelOpenByTransferWebContentsFromTab \
-  SidePanelOpenByTransferWebContentsFromTab
-#endif
 IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
-                       MAYBE_SidePanelOpenByTransferWebContentsFromTab) {
+                       SidePanelOpenByTransferWebContentsFromTab) {
   SetUpTasks();
   // Add tab4 with contextual task side panel tab.
   TabStripModel* tab_strip_model = browser()->tab_strip_model();
   chrome::AddTabAt(browser(), GURL(chrome::kChromeUIContextualTasksURL), -1,
                    true);
+  ASSERT_TRUE(
+      content::WaitForLoadStop(tab_strip_model->GetActiveWebContents()));
   int detach_index = tab_strip_model->GetIndexOfWebContents(
       tab_strip_model->GetActiveWebContents());
   EXPECT_EQ(4, detach_index);
@@ -694,9 +717,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
       }));
 }
 
-// TODO(crbug.com/470086449): Disabled due to flakiness.
 IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
-                       DISABLED_UpdateActiveTabContextStatusOnTabSwitch) {
+                       UpdateActiveTabContextStatusOnTabSwitch) {
   SetUpTasks();
   ContextualTasksSidePanelCoordinator* coordinator = GetCoordinator();
   GURL foo("https://foo.com");
@@ -738,11 +760,15 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
   // Define expectations on the mock handler.
   using SuggestedTabInfo = contextual_tasks::SuggestedTabInfo;
 
-  // Expectations are set before running the sequence.
-  // This should trigger UpdateSuggestedTabContext with valid tab info.
+  base::RunLoop initial_run_loop;
   EXPECT_CALL(*mock_handler, UpdateSuggestedTabContext(
                                  Pointee(Field(&SuggestedTabInfo::url, foo))))
-      .Times(1);
+      .WillRepeatedly(
+          [&](const SuggestedTabInfo* tab_info) { initial_run_loop.Quit(); });
+
+  base::RunLoop tab_switch_run_loop;
+  EXPECT_CALL(*mock_handler, UpdateSuggestedTabContext(testing::IsNull()))
+      .WillOnce([&]() { tab_switch_run_loop.Quit(); });
 
   RunTestSequence(
       // 1. Open side panel.
@@ -751,19 +777,22 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
             false, omnibox::ChromeAimEntryPoint::UNKNOWN_AIM_ENTRY_POINT);
       }),
       WaitForShow(kContextualTasksSidePanelWebViewElementId),
-      // Verify that `OnActiveTabContextStatusChanged` is called on the UI.
-      Check([&]() {
-        Mock::VerifyAndClearExpectations(mock_handler);
-        // Set next expectation. Because the other tab has a chrome:// URL,
-        // `UpdateSuggestedTabContext` will be called with a nullptr.
-        EXPECT_CALL(*mock_handler, UpdateSuggestedTabContext(testing::IsNull()))
-            .Times(1);
-        return true;
-      }),
+      // Trigger update on open now that panel is showing.
+      Do([&]() { ui->OnActiveTabContextStatusChanged(); }),
+      // Wait for UpdateSuggestedTabContext to be called with foo.
+      Do([&]() { initial_run_loop.Run(); }),
+      // Verify that active tab context suggestion is showing.
+      Check([&]() { return ui->IsActiveTabContextSuggestionShowing(); }),
       // 2. Switch tabs to another tab.
       Do([&]() {
         TabListInterface* tab_list = TabListInterface::From(browser());
         tab_list->ActivateTab(tab_list->GetTab(2)->GetHandle());
+      }),
+      // 3. Wait for UpdateSuggestedTabContext(nullptr) before resetting
+      // handler.
+      Do([&]() {
+        tab_switch_run_loop.Run();
+        EXPECT_FALSE(ui->IsActiveTabContextSuggestionShowing());
         ui->SetComposeboxHandlerForTesting(nullptr);
       }));
 }
@@ -882,6 +911,39 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
+                       OpenNewBackgroundTabWithLinkClick_InheritsOpenerTask) {
+  SetUpTasks();
+  // Set tab1 as active tab and create a new background tab through link click.
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(1)->GetHandle());
+  NavigateParams params(browser(), GURL(chrome::kChromeUISettingsURL),
+                        ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  Navigate(&params);
+  EXPECT_EQ(5, tab_list->GetTabCount());
+
+  // Verify tab 2 (background tab) inherits the task from tab 1.
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  std::optional<ContextualTask> task1 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(1)->GetContents()));
+  std::optional<ContextualTask> task1_2 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(2)->GetContents()));
+  ASSERT_TRUE(task1);
+  ASSERT_TRUE(task1_2);
+  ASSERT_EQ(task1->GetTaskId(), task1_2->GetTaskId());
+
+  // Switch to the newly opened tab and verify the side panel remains open.
+  tab_list->ActivateTab(tab_list->GetTab(2)->GetHandle());
+  ContextualTasksSidePanelCoordinator* coordinator = GetCoordinator();
+  EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask());
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
                        OpenNewTabWithLinkClick_InheritsOpenerTask) {
   SetUpTasks();
   // Set tab1 as active tab and create a new tab through link click.
@@ -906,6 +968,223 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
   ASSERT_TRUE(task1);
   ASSERT_TRUE(task1_2);
   ASSERT_EQ(task1->GetTaskId(), task1_2->GetTaskId());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksSidePanelCoordinatorInteractiveUiTest,
+    OpenNewTabWithLinkClick_WhenPanelClosed_DoesNotInheritOpenerTask) {
+  SetUpTasks();
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(1)->GetHandle());
+  ContextualTasksSidePanelCoordinator* coordinator = GetCoordinator();
+  ASSERT_TRUE(coordinator->IsPanelOpenForContextualTask());
+
+  // Close the side panel on tab1 (under ephemeral button mode, tab1 remains
+  // associated with task1).
+  coordinator->Close();
+  ASSERT_FALSE(coordinator->IsPanelOpenForContextualTask());
+
+  chrome::AddSelectedTabWithURL(browser(), GURL(chrome::kChromeUISettingsURL),
+                                ui::PAGE_TRANSITION_LINK);
+  EXPECT_EQ(5, tab_list->GetTabCount());
+
+  // Because the side panel was closed on tab1, tab2 must NOT inherit task1.
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  std::optional<ContextualTask> task1 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(1)->GetContents()));
+  std::optional<ContextualTask> task1_2 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(2)->GetContents()));
+  ASSERT_TRUE(task1);
+  ASSERT_FALSE(task1_2);
+  EXPECT_FALSE(coordinator->IsPanelOpenForContextualTask());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksSidePanelCoordinatorInteractiveUiTest,
+    OpenNewTabWithLinkClick_WhenPanelHidden_DoesNotInheritOpenerTask) {
+  SetUpTasks();
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(1)->GetHandle());
+  ContextualTasksSidePanelCoordinator* coordinator = GetCoordinator();
+  ASSERT_TRUE(coordinator->IsPanelOpenForContextualTask());
+
+  // Hide the side panel without closing the task (e.g. as happens when viewing
+  // a full-tab Contextual Tasks page, where cache_item->is_open remains true).
+  HidePanel();
+  ASSERT_FALSE(coordinator->IsPanelOpenForContextualTask());
+
+  chrome::AddSelectedTabWithURL(browser(), GURL(chrome::kChromeUISettingsURL),
+                                ui::PAGE_TRANSITION_LINK);
+  EXPECT_EQ(5, tab_list->GetTabCount());
+
+  // Because the side panel was hidden on tab1, tab2 must NOT inherit task1 and
+  // must NOT automatically open the side panel.
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  std::optional<ContextualTask> task1 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(1)->GetContents()));
+  std::optional<ContextualTask> task1_2 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(2)->GetContents()));
+  ASSERT_TRUE(task1);
+  ASSERT_FALSE(task1_2);
+  EXPECT_FALSE(coordinator->IsPanelOpenForContextualTask());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksSidePanelCoordinatorInteractiveUiTest,
+    OpenUrlFromOmniboxEverywhere_DoesNotInheritOpenerTask) {
+  SetUpTasks();
+  // Set tab1 (which is associated with a contextual task and open side panel)
+  // as the active tab.
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(1)->GetHandle());
+  ASSERT_EQ(4, tab_list->GetTabCount());
+
+  OmniboxEverywhereService omnibox_everywhere_service(browser()->GetProfile());
+  omnibox_everywhere_service.OpenUrl(GURL(chrome::kChromeUISettingsURL),
+                                     WindowOpenDisposition::CURRENT_TAB,
+                                     ui::PAGE_TRANSITION_GENERATED);
+  EXPECT_EQ(5, tab_list->GetTabCount());
+
+  tabs::TabInterface* new_tab = tab_list->GetActiveTab();
+  ASSERT_TRUE(new_tab);
+  EXPECT_NE(tab_list->GetTab(1), new_tab);
+
+  // Because the navigation uses PAGE_TRANSITION_GENERATED rather than
+  // PAGE_TRANSITION_LINK, the newly opened tab must not inherit the previous
+  // tab's contextual task or side panel.
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  std::optional<ContextualTask> opener_task =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(1)->GetContents()));
+  std::optional<ContextualTask> new_tab_task =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(new_tab->GetContents()));
+  EXPECT_TRUE(opener_task.has_value());
+  EXPECT_FALSE(new_tab_task.has_value());
+  EXPECT_FALSE(GetCoordinator()->IsPanelOpenForContextualTask());
+}
+
+class ContextualTasksSidePanelCoordinatorFeatureDisabledInteractiveUiTest
+    : public ContextualTasksSidePanelCoordinatorInteractiveUiTest {
+ public:
+  ContextualTasksSidePanelCoordinatorFeatureDisabledInteractiveUiTest() {
+    scoped_feature_list_.Reset();
+    scoped_feature_list_.InitWithFeatures(
+        /*enabled_features=*/{kContextualTasksSidePanel},
+        /*disabled_features=*/{kContextualTasks});
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksSidePanelCoordinatorFeatureDisabledInteractiveUiTest,
+    OpenNewBackgroundTabWithLinkClick_ContextualTasksDisabled_InheritsOpenerTask) {
+  SetUpTasks();
+  // Set tab1 as active tab and create a new background tab through link click.
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(1)->GetHandle());
+  NavigateParams params(browser(), GURL(chrome::kChromeUISettingsURL),
+                        ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  Navigate(&params);
+  EXPECT_EQ(5, tab_list->GetTabCount());
+
+  // Verify tab 2 (background tab) inherits the task from tab 1.
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  std::optional<ContextualTask> task1 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(1)->GetContents()));
+  std::optional<ContextualTask> task1_2 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(2)->GetContents()));
+  ASSERT_TRUE(task1);
+  ASSERT_TRUE(task1_2);
+  ASSERT_EQ(task1->GetTaskId(), task1_2->GetTaskId());
+
+  // Switch to the newly opened tab and verify the side panel remains open.
+  tab_list->ActivateTab(tab_list->GetTab(2)->GetHandle());
+  ContextualTasksSidePanelCoordinator* coordinator = GetCoordinator();
+  EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksSidePanelCoordinatorFeatureDisabledInteractiveUiTest,
+    OpenNewForegroundTabWithLinkClick_ContextualTasksDisabled_InheritsOpenerTask) {
+  SetUpTasks();
+  // Set tab1 as active tab and create a new foreground tab through link click
+  // (e.g. target="_blank").
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(1)->GetHandle());
+  chrome::AddSelectedTabWithURL(browser(), GURL(chrome::kChromeUISettingsURL),
+                                ui::PAGE_TRANSITION_LINK);
+  EXPECT_EQ(5, tab_list->GetTabCount());
+
+  // Verify tab 2 (foreground tab) inherits the task from tab 1.
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  std::optional<ContextualTask> task1 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(1)->GetContents()));
+  std::optional<ContextualTask> task1_2 =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(
+              tab_list->GetTab(2)->GetContents()));
+  ASSERT_TRUE(task1);
+  ASSERT_TRUE(task1_2);
+  ASSERT_EQ(task1->GetTaskId(), task1_2->GetTaskId());
+
+  // Verify the side panel is open for the new foreground tab.
+  ContextualTasksSidePanelCoordinator* coordinator = GetCoordinator();
+  EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksSidePanelCoordinatorFeatureDisabledInteractiveUiTest,
+    OnThreadLinkClicked_ContextualTasksDisabled_AssociatesNewTab) {
+  SetUpTasks();
+  TabListInterface* tab_list = TabListInterface::From(browser());
+  tab_list->ActivateTab(tab_list->GetTab(1)->GetHandle());
+
+  ContextualTasksUiService* ui_service =
+      ContextualTasksUiServiceFactory::GetForBrowserContext(
+          browser()->GetProfile());
+  ASSERT_TRUE(ui_service);
+
+  ui_service->OnThreadLinkClicked(GURL(chrome::kChromeUISettingsURL), task_id2_,
+                                  /*tab=*/nullptr, browser()->GetWeakPtr(),
+                                  url::Origin());
+  EXPECT_EQ(5, tab_list->GetTabCount());
+
+  // Verify the newly active tab opened from the panel is associated with
+  // the task.
+  ContextualTasksService* contextual_tasks_service =
+      ContextualTasksServiceFactory::GetForProfile(browser()->GetProfile());
+  content::WebContents* active_contents =
+      tab_list->GetActiveTab()->GetContents();
+  std::optional<ContextualTask> active_task =
+      contextual_tasks_service->GetContextualTaskForTab(
+          sessions::SessionTabHelper::IdForTab(active_contents));
+  ASSERT_TRUE(active_task.has_value());
+  EXPECT_EQ(task_id2_, active_task->GetTaskId());
+
+  // Verify the side panel is open for the new tab.
+  ContextualTasksSidePanelCoordinator* coordinator = GetCoordinator();
+  EXPECT_TRUE(coordinator->IsPanelOpenForContextualTask());
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
@@ -1078,6 +1357,7 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
 DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kElementExistsEvent);
 DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kFrameLoadedEvent);
 DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kComposeboxFocusedEvent);
+DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kHasFinishedTopLevelNavigationEvent);
 
 IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
                        ComposeboxFocusOnBoundsUpdateWhenComposeboxHidden) {
@@ -1105,6 +1385,14 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
       "(app) => app.shadowRoot.activeElement && "
       "app.shadowRoot.activeElement.id === 'composebox'";
   composebox_focused.event = kComposeboxFocusedEvent;
+
+  StateChange has_finished_top_level_navigation;
+  has_finished_top_level_navigation.type =
+      StateChange::Type::kExistsAndConditionTrue;
+  has_finished_top_level_navigation.where = {"contextual-tasks-app"};
+  has_finished_top_level_navigation.test_function =
+      "(app) => app.getHasFinishedTopLevelNavigationForTesting()";
+  has_finished_top_level_navigation.event = kHasFinishedTopLevelNavigationEvent;
 
   RunTestSequence(
       Do([&]() {
@@ -1168,10 +1456,20 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
             "  app.forcedComposeboxBounds_ = null;"
             "})()"));
       }),
+      WaitForStateChange(kSidePanelWebContentsId,
+                         has_finished_top_level_navigation),
       WaitForStateChange(kSidePanelWebContentsId, frame_loaded), Do([&]() {
         content::WebContents* side_panel_contents =
             coordinator->GetActiveWebContents();
         ASSERT_NE(side_panel_contents, nullptr);
+        // Isolate jump fix visibility from unrelated initial load CSS gating.
+        EXPECT_TRUE(content::ExecJs(
+            side_panel_contents,
+            "(async () => {"
+            "  const app = document.querySelector('contextual-tasks-app');"
+            "  app.setIsInitialFrameLoadForTesting(false);"
+            "  await app.updateComplete;"
+            "})()"));
         EXPECT_EQ(
             true,
             content::EvalJs(
@@ -1181,7 +1479,7 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
                 "  return app.isComposeboxHidden_();"
                 "})()"));
       }),
-      Do([&]() {
+      FocusWebContents(kSidePanelWebContentsId), Do([&]() {
         content::WebContents* side_panel_contents =
             coordinator->GetActiveWebContents();
         ASSERT_NE(side_panel_contents, nullptr);
@@ -1207,6 +1505,106 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksSidePanelCoordinatorInteractiveUiTest,
                 "  const app = document.querySelector('contextual-tasks-app');"
                 "  return app.isComposeboxHidden_();"
                 "})()"));
+      }));
+}
+
+class ContextualTasksSignedOutAlignmentInteractiveUiTest
+    : public ContextualTasksInteractiveTestBase {
+ public:
+  ContextualTasksSignedOutAlignmentInteractiveUiTest() = default;
+  ~ContextualTasksSignedOutAlignmentInteractiveUiTest() override = default;
+
+  void SetUpFeatureList() override {
+    std::vector<base::test::FeatureRefAndParams> enabled_features;
+    for (const auto& feature : GetDefaultEnabledFeatures()) {
+      if (feature.feature == lens::features::kLensSidePanelUnification) {
+        base::FieldTrialParams params = feature.params;
+        params["allow-signed-out"] = "true";
+        enabled_features.emplace_back(lens::features::kLensSidePanelUnification,
+                                      params);
+      } else {
+        enabled_features.push_back(feature);
+      }
+    }
+    std::vector<base::test::FeatureRef> disabled_features =
+        GetDefaultDisabledFeatures();
+    disabled_features.push_back(kContextualTasksForceEntryPointEligibility);
+    disabled_features.push_back(kEnableContextualTasksPinButtonInToolbar);
+    feature_list_.InitWithFeaturesAndParameters(enabled_features,
+                                                disabled_features);
+  }
+
+  std::unique_ptr<KeyedService> BuildMockContextualTasksUiServiceInstance(
+      content::BrowserContext* context) override {
+    Profile* profile = Profile::FromBrowserContext(context);
+    return std::make_unique<TestContextualTasksUiService>(
+        profile, ContextualTasksServiceFactory::GetForProfile(profile),
+        AimEligibilityServiceFactory::GetForProfile(profile),
+        IdentityManagerFactory::GetForProfile(profile),
+        /*is_signed_in=*/false);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksSignedOutAlignmentInteractiveUiTest,
+                       SignedOutUserCanChangeSidePanelAlignmentInSettings) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSettingsTabId);
+  const WebContentsInteractionTestUtil::DeepQuery
+      kContextualTasksAlignmentSelect = {
+          "settings-ui",
+          "settings-main",
+          "settings-appearance-page-index",
+          "settings-appearance-page",
+          "settings-dropdown-menu[data-entry-id=\"kContextualTasks\"]",
+          "select#dropdownMenu"};
+
+  Profile* profile = browser()->GetProfile();
+  ASSERT_FALSE(EntryPointEligibilityManager::IsPinningEligible(profile));
+  auto* eligibility_manager =
+      ContextualTasksEligibilityManager::GetForProfile(profile);
+  ASSERT_TRUE(eligibility_manager &&
+              eligibility_manager->IsSidePanelAvailable());
+
+  actions::ActionItem* root_action_item =
+      BrowserActions::From(browser())->root_action_item();
+  actions::ActionItem* contextual_tasks_action =
+      actions::ActionManager::Get().FindAction(
+          kActionSidePanelShowContextualTasks, root_action_item);
+  ASSERT_NE(contextual_tasks_action, nullptr);
+  EXPECT_FALSE(contextual_tasks_action->GetVisible());
+
+  SidePanel* side_panel =
+      BrowserView::GetBrowserViewForBrowser(browser())->side_panel();
+  side_panel->UpdateHorizontalAlignment(SidePanelEntryId::kContextualTasks);
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+
+  RunTestSequence(
+      InstrumentTab(kSettingsTabId),
+      NavigateWebContents(kSettingsTabId, GURL("chrome://settings/appearance")),
+      WaitForJsResultAt(kSettingsTabId, kContextualTasksAlignmentSelect,
+                        "el => !!el"),
+      ScrollIntoView(kSettingsTabId, kContextualTasksAlignmentSelect),
+      WaitForElementVisible(kSettingsTabId, kContextualTasksAlignmentSelect),
+      CheckJsResultAt(kSettingsTabId, kContextualTasksAlignmentSelect,
+                      "el => el.value", "false"),
+      ExecuteJsAt(kSettingsTabId, kContextualTasksAlignmentSelect,
+                  "el => { el.value = 'true'; el.dispatchEvent(new "
+                  "Event('change')); }"),
+      CheckResult(
+          [&]() {
+            const base::DictValue& overrides = profile->GetPrefs()->GetDict(
+                prefs::kSidePanelAlignmentOverrides);
+            return overrides
+                .FindBool(SidePanelEntryIdToString(
+                    SidePanelEntryId::kContextualTasks))
+                .value_or(false);
+          },
+          true),
+      Do([&]() {
+        side_panel->UpdateHorizontalAlignment(
+            SidePanelEntryId::kContextualTasks);
+        EXPECT_EQ(side_panel->horizontal_alignment(),
+                  SidePanel::HorizontalAlignment::kRight);
       }));
 }
 

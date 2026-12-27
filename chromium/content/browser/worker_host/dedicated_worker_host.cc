@@ -29,6 +29,7 @@
 #include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/renderer_host/local_network_access_util.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
+#include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/service_worker/service_worker_client.h"
 #include "content/browser/service_worker/service_worker_context_core.h"
 #include "content/browser/service_worker/service_worker_main_resource_handle.h"
@@ -116,10 +117,11 @@ DedicatedWorkerHost::DedicatedWorkerHost(
       network_restrictions_id_(base::UnguessableToken::Create()),
       creator_network_restrictions_id_(creator_network_restrictions_id),
       creator_policies_(creator_policies.Clone()) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  DCHECK(worker_process_host_);
-  DCHECK(worker_process_host_->IsInitializedAndNotDead());
-  DCHECK(creator_client_security_state_);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
+  CHECK(worker_process_host_, base::NotFatalUntil::M160);
+  CHECK(worker_process_host_->IsInitializedAndNotDead(),
+        base::NotFatalUntil::M160);
+  CHECK(creator_client_security_state_, base::NotFatalUntil::M160);
 
   // This function is known to be heap allocation heavy and performance
   // critical. Extra memory safety checks can introduce regression
@@ -200,8 +202,8 @@ RenderFrameHostImpl* DedicatedWorkerHost::GetAncestorRenderFrameHost() const {
 
 void DedicatedWorkerHost::BindBrowserInterfaceBrokerReceiver(
     mojo::PendingReceiver<blink::mojom::BrowserInterfaceBroker> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  DCHECK(receiver.is_valid());
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
+  CHECK(receiver.is_valid(), base::NotFatalUntil::M160);
   broker_receiver_.Bind(std::move(receiver));
   broker_receiver_.set_disconnect_handler(base::BindOnce(
       &DedicatedWorkerHost::OnMojoDisconnect, base::Unretained(this)));
@@ -209,7 +211,7 @@ void DedicatedWorkerHost::BindBrowserInterfaceBrokerReceiver(
 
 void DedicatedWorkerHost::CreateContentSecurityNotifier(
     mojo::PendingReceiver<blink::mojom::ContentSecurityNotifier> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   auto* ancestor_render_frame_host = GetAncestorRenderFrameHost();
   if (!ancestor_render_frame_host) {
     // The ancestor frame may have already been closed. In that case, the worker
@@ -262,7 +264,8 @@ void DedicatedWorkerHost::RenderProcessExited(
   // (https://crbug.com/414710225) and these are disabled here.
   base::ScopedSafetyChecksExclusion scoped_unsafe;
 
-  DCHECK_EQ(worker_process_host_, render_process_host);
+  CHECK_EQ(worker_process_host_, render_process_host,
+           base::NotFatalUntil::M160);
 
   delete this;
 }
@@ -274,7 +277,8 @@ void DedicatedWorkerHost::InProcessRendererExiting(
   // (https://crbug.com/414710225) and these are disabled here.
   base::ScopedSafetyChecksExclusion scoped_unsafe;
 
-  DCHECK_EQ(worker_process_host_, render_process_host);
+  CHECK_EQ(worker_process_host_, render_process_host,
+           base::NotFatalUntil::M160);
 
   delete this;
 }
@@ -298,10 +302,10 @@ void DedicatedWorkerHost::StartScriptLoad(
   script_request_url_ = script_url;
   TRACE_EVENT("loading", "DedicatedWorkerHost::StartScriptLoad", "script_url",
               script_url);
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
-  DCHECK(!client_);
-  DCHECK(client);
+  CHECK(!client_, base::NotFatalUntil::M160);
+  CHECK(client, base::NotFatalUntil::M160);
   client_ = std::move(client);
 
   auto* storage_partition_impl = GetStoragePartitionImpl();
@@ -356,7 +360,8 @@ void DedicatedWorkerHost::StartScriptLoad(
   // following invariant holds. If and when this changes, conditionals below
   // should be revisited to account for the novel possibility of a creator
   // shared worker.
-  DCHECK_NE(creator_render_frame_host == nullptr, creator_worker == nullptr);
+  CHECK_NE(creator_render_frame_host == nullptr, creator_worker == nullptr,
+           base::NotFatalUntil::M160);
 
   // Set if the subresource loader factories support file URLs so that we can
   // recreate the factories after Network Service crashes.
@@ -381,8 +386,7 @@ void DedicatedWorkerHost::StartScriptLoad(
     parent_service_worker_client =
         creator_render_frame_host->GetLastCommittedServiceWorkerClient();
   } else {
-    parent_service_worker_client =
-        creator_worker->service_worker_handle()->service_worker_client();
+    parent_service_worker_client = creator_worker->GetServiceWorkerClient();
   }
   std::string fetch_event_client_id;
   if (parent_service_worker_client) {
@@ -437,7 +441,7 @@ void DedicatedWorkerHost::ReportNoBinderForInterface(const std::string& error) {
 
 void DedicatedWorkerHost::DidStartScriptLoad(
     std::optional<WorkerScriptFetcherResult> result) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // WorkerScriptFetcher CreateAndStart
   TRACE_EVENT_END("loading", perfetto::NamedTrack::FromPointer(
                                  "content::DedicatedWorkerHost", this));
@@ -454,8 +458,25 @@ void DedicatedWorkerHost::DidStartScriptLoad(
     return;
   }
 
-  // TODO(crbug.com/41471904): Check if the main script's final response
-  // URL is committable.
+  // The final response URL is derived from data that may have been supplied by
+  // a renderer (e.g., via the URL list of a service worker provided response),
+  // so make sure the worker process is allowed to commit it before adopting it
+  // as this worker's URL.
+  //
+  // Only grant commit permissions if the URL is same-origin with the worker's
+  // expected origin (e.g. for Isolated Web Apps or extensions).
+  if (url::Origin::Create(result->final_response_url)
+          .IsSameOriginWith(worker_storage_key_.origin())) {
+    ChildProcessSecurityPolicyImpl::GetInstance()->GrantCommitURL(
+        worker_process_host_->GetDeprecatedID(), result->final_response_url);
+  }
+  if (!ChildProcessSecurityPolicyImpl::GetInstance()->CanCommitURL(
+          worker_process_host_->GetDeprecatedID(),
+          result->final_response_url)) {
+    ScriptLoadStartFailed(network::URLLoaderCompletionStatus(net::ERR_ABORTED));
+    return;
+  }
+
   final_response_url_ = result->final_response_url;
   service_->NotifyWorkerFinalResponseURLDetermined(token_,
                                                    result->final_response_url);
@@ -476,8 +497,10 @@ void DedicatedWorkerHost::DidStartScriptLoad(
     worker_client_security_state_ = creator_client_security_state_->Clone();
   } else {
     CHECK(result->main_script_load_params);
-    DCHECK(result->main_script_load_params->response_head);
-    DCHECK(result->main_script_load_params->response_head->parsed_headers);
+    CHECK(result->main_script_load_params->response_head,
+          base::NotFatalUntil::M160);
+    CHECK(result->main_script_load_params->response_head->parsed_headers,
+          base::NotFatalUntil::M160);
 
     if (SiteIsolationPolicy::ShouldUrlUseApplicationIsolationLevel(
             ancestor_render_frame_host->GetBrowserContext(),
@@ -497,18 +520,11 @@ void DedicatedWorkerHost::DidStartScriptLoad(
     worker_client_security_state_->is_web_secure_context =
         network::IsUrlPotentiallyTrustworthy(result->final_response_url) &&
         creator_client_security_state_->is_web_secure_context;
-    // Deprecation trial status allowing LNA requests on non-http
-    bool allow_non_secure_local_network_access =
-        ancestor_render_frame_host->policy_container_host() &&
-        ancestor_render_frame_host->policy_container_host()
-            ->policies()
-            .allow_non_secure_local_network_access;
 
     worker_client_security_state_->local_network_access_request_policy =
         DeriveLocalNetworkAccessRequestPolicy(
             worker_client_security_state_->ip_address_space,
             worker_client_security_state_->is_web_secure_context,
-            allow_non_secure_local_network_access,
             LocalNetworkAccessRequestContext::kWorker);
 
     // Check for policy overrides on LNA. For dedicated workers, we apply
@@ -595,7 +611,7 @@ void DedicatedWorkerHost::DidStartScriptLoad(
 
   blink::mojom::ServiceWorkerContainerInfoForClientPtr container_info;
   blink::mojom::ControllerServiceWorkerInfoPtr controller;
-  if (service_worker_handle_->service_worker_client()) {
+  if (GetServiceWorkerClient()) {
     // TODO(crbug.com/40153087): Propagate dedicated worker ukm::SourceId
     // here.
     mojo::PendingRemote<network::mojom::CrossOriginEmbedderPolicyReporter>
@@ -626,8 +642,8 @@ void DedicatedWorkerHost::DidStartScriptLoad(
       BindAndPassRemoteForBackForwardCacheControllerHost(),
       policy_container_host->CreatePolicyContainerForBlink(),
       std::move(coep_reporting_observer), std::move(dip_reporting_observer));
-  if (service_worker_handle_->service_worker_client()) {
-    service_worker_handle_->service_worker_client()->SetContainerReady();
+  if (auto service_worker_client = GetServiceWorkerClient()) {
+    service_worker_client->SetContainerReady();
   }
 }
 
@@ -656,9 +672,9 @@ mojo::PendingRemote<network::mojom::URLLoaderFactory>
 DedicatedWorkerHost::CreateNetworkFactoryForSubresources(
     RenderFrameHostImpl* ancestor_render_frame_host,
     bool* bypass_redirect_checks) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  DCHECK(ancestor_render_frame_host);
-  DCHECK(bypass_redirect_checks);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
+  CHECK(ancestor_render_frame_host, base::NotFatalUntil::M160);
+  CHECK(bypass_redirect_checks, base::NotFatalUntil::M160);
 
   mojo::PendingRemote<network::mojom::CrossOriginEmbedderPolicyReporter>
       coep_reporter;
@@ -694,6 +710,7 @@ DedicatedWorkerHost::CreateNetworkFactoryForSubresources(
               : network::mojom::TrustTokenOperationPolicyVerdict::kForbid,
           ancestor_render_frame_host->GetCookieSettingOverrides(),
           network_restrictions_id_,
+          /*renderer_accessible_http_cache_write_enabled=*/false,
           "DedicatedWorkerHost::CreateNetworkFactoryForSubresources");
   // Worker subresources are not outermost-main-frame requests even when their
   // creator frame is outermost.
@@ -730,7 +747,7 @@ DedicatedWorkerHost::CreateNetworkFactoryForSubresources(
 // [spec]
 // https://html.spec.whatwg.org/C/#check-a-global-object's-embedder-policy
 bool DedicatedWorkerHost::CheckCOEP() {
-  DCHECK(final_response_url_);
+  CHECK(final_response_url_, base::NotFatalUntil::M160);
 
   if (!creator_coep_reporter_) {
     return false;
@@ -779,7 +796,7 @@ bool DedicatedWorkerHost::CheckCOEP() {
 #if !BUILDFLAG(IS_ANDROID)
 void DedicatedWorkerHost::CreateDirectSocketsService(
     mojo::PendingReceiver<blink::mojom::DirectSocketsService> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHostImpl* ancestor_render_frame_host =
       GetAncestorRenderFrameHost();
   // The ancestor frame may have already been closed. In that case, the worker
@@ -795,7 +812,7 @@ void DedicatedWorkerHost::CreateDirectSocketsService(
 
 void DedicatedWorkerHost::CreateWebUsbService(
     mojo::PendingReceiver<blink::mojom::WebUsbService> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHostImpl* ancestor_render_frame_host =
       GetAncestorRenderFrameHost();
   // The ancestor frame may have already been closed. In that case, the worker
@@ -809,7 +826,7 @@ void DedicatedWorkerHost::CreateWebUsbService(
 
 void DedicatedWorkerHost::CreateWebSocketConnector(
     mojo::PendingReceiver<blink::mojom::WebSocketConnector> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHostImpl* ancestor_render_frame_host =
       GetAncestorRenderFrameHost();
   if (!ancestor_render_frame_host) {
@@ -824,14 +841,14 @@ void DedicatedWorkerHost::CreateWebSocketConnector(
           ancestor_render_frame_host->GetGlobalId(), ancestor_document_,
           GetWorkerStorageKey().origin(),
           ancestor_render_frame_host->GetIsolationInfoForSubresources(),
-          worker_client_security_state_->Clone(), network_restrictions_id_,
-          GetToken().value()),
+          worker_client_security_state_->Clone(), storage_access_api_status_,
+          network_restrictions_id_, GetToken().value()),
       std::move(receiver));
 }
 
 void DedicatedWorkerHost::CreateWebTransportConnector(
     mojo::PendingReceiver<blink::mojom::WebTransportConnector> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHostImpl* ancestor_render_frame_host =
       GetAncestorRenderFrameHost();
   if (!ancestor_render_frame_host) {
@@ -852,7 +869,7 @@ void DedicatedWorkerHost::CreateWebTransportConnector(
 
 void DedicatedWorkerHost::CreateWakeLockService(
     mojo::PendingReceiver<blink::mojom::WakeLockService> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Unconditionally disallow wake locks from workers until
   // WakeLockPermissionContext has been updated to no longer force the
   // permission to "denied" and WakeLockServiceImpl checks permissions on
@@ -862,7 +879,7 @@ void DedicatedWorkerHost::CreateWakeLockService(
 
 void DedicatedWorkerHost::BindCacheStorage(
     mojo::PendingReceiver<blink::mojom::CacheStorage> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   BindCacheStorageInternal(
       std::move(receiver),
       storage::BucketLocator::ForDefaultBucket(GetWorkerStorageKey()));
@@ -870,7 +887,7 @@ void DedicatedWorkerHost::BindCacheStorage(
 
 void DedicatedWorkerHost::CreateNestedDedicatedWorker(
     mojo::PendingReceiver<blink::mojom::DedicatedWorkerHostFactory> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHost* ancestor_render_frame_host =
       ancestor_document_.AsRenderFrameHostIfValid();
   if (!ancestor_render_frame_host) {
@@ -892,7 +909,7 @@ void DedicatedWorkerHost::CreateNestedDedicatedWorker(
 
 void DedicatedWorkerHost::CreateIdleManager(
     mojo::PendingReceiver<blink::mojom::IdleManager> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHostImpl* ancestor_render_frame_host =
       GetAncestorRenderFrameHost();
   if (!ancestor_render_frame_host) {
@@ -906,7 +923,7 @@ void DedicatedWorkerHost::CreateIdleManager(
 
 void DedicatedWorkerHost::CreateBroadcastChannelProvider(
     mojo::PendingReceiver<blink::mojom::BroadcastChannelProvider> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   auto* storage_partition_impl = GetStoragePartitionImpl();
 
@@ -929,7 +946,7 @@ bool DedicatedWorkerHost::WasStorageAccessGranted() {
 
 void DedicatedWorkerHost::CreateBlobUrlStoreProvider(
     mojo::PendingReceiver<blink::mojom::BlobURLStore> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   auto* storage_partition_impl = GetStoragePartitionImpl();
 
   storage_partition_impl->GetBlobUrlRegistry()->AddReceiver(
@@ -954,10 +971,12 @@ void DedicatedWorkerHost::CreateBlobUrlStoreProvider(
           weak_factory_.GetWeakPtr()),
       !(GetContentClient()->browser()->IsBlobUrlPartitioningEnabled(
           GetProcessHost()->GetBrowserContext())),
-      base::FeatureList::IsEnabled(blink::features::kDataUrlWorkerOpaqueOrigin)
-          ? storage::BlobURLValidityCheckBehavior::DEFAULT
-          : storage::BlobURLValidityCheckBehavior::
-                ALLOW_OPAQUE_ORIGIN_STORAGE_KEY_MISMATCH);
+      (!base::FeatureList::IsEnabled(
+           blink::features::kDataUrlWorkerOpaqueOrigin) &&
+       renderer_origin_.opaque())
+          ? storage::BlobURLValidityCheckBehavior::
+                ALLOW_OPAQUE_ORIGIN_STORAGE_KEY_MISMATCH
+          : storage::BlobURLValidityCheckBehavior::DEFAULT);
 }
 
 void DedicatedWorkerHost::CreateCodeCacheHost(
@@ -971,7 +990,7 @@ void DedicatedWorkerHost::CreateCodeCacheHost(
 
 void DedicatedWorkerHost::BindSerialService(
     mojo::PendingReceiver<blink::mojom::SerialService> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHostImpl* ancestor_render_frame_host =
       GetAncestorRenderFrameHost();
   if (!ancestor_render_frame_host) {
@@ -983,10 +1002,9 @@ void DedicatedWorkerHost::BindSerialService(
   ancestor_render_frame_host->BindSerialService(std::move(receiver));
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void DedicatedWorkerHost::BindHidService(
     mojo::PendingReceiver<blink::mojom::HidService> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   RenderFrameHostImpl* ancestor_render_frame_host =
       GetAncestorRenderFrameHost();
   // The ancestor frame may have already been closed. In that case, the worker
@@ -997,7 +1015,6 @@ void DedicatedWorkerHost::BindHidService(
 
   ancestor_render_frame_host->GetHidService(std::move(receiver));
 }
-#endif
 
 void DedicatedWorkerHost::CreateBucketManagerHost(
     mojo::PendingReceiver<blink::mojom::BucketManagerHost> receiver) {
@@ -1006,7 +1023,7 @@ void DedicatedWorkerHost::CreateBucketManagerHost(
 
 void DedicatedWorkerHost::GetFileSystemAccessManager(
     mojo::PendingReceiver<blink::mojom::FileSystemAccessManager> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   auto* storage_partition_impl = GetStoragePartitionImpl();
   auto* manager = storage_partition_impl->GetFileSystemAccessManager();
   manager->BindReceiver(FileSystemAccessManagerImpl::BindingContext(
@@ -1024,7 +1041,7 @@ void DedicatedWorkerHost::GetFileSystemAccessManager(
 #if BUILDFLAG(ENABLE_COMPUTE_PRESSURE)
 void DedicatedWorkerHost::BindPressureService(
     mojo::PendingReceiver<blink::mojom::WebPressureManager> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   if (!network::IsOriginPotentiallyTrustworthy(
           GetWorkerStorageKey().origin())) {
@@ -1074,10 +1091,12 @@ void DedicatedWorkerHost::ObserveNetworkServiceCrash(
 }
 
 void DedicatedWorkerHost::OnNetworkServiceCrash() {
-  DCHECK(IsOutOfProcessNetworkService());
-  DCHECK(subresource_loader_updater_.is_bound());
-  DCHECK(network_service_connection_error_handler_holder_);
-  DCHECK(!network_service_connection_error_handler_holder_.is_connected());
+  CHECK(IsOutOfProcessNetworkService(), base::NotFatalUntil::M160);
+  CHECK(subresource_loader_updater_.is_bound(), base::NotFatalUntil::M160);
+  CHECK(network_service_connection_error_handler_holder_,
+        base::NotFatalUntil::M160);
+  CHECK(!network_service_connection_error_handler_holder_.is_connected(),
+        base::NotFatalUntil::M160);
 
   auto* storage_partition_impl = GetStoragePartitionImpl();
   // Start observing Network Service crash again.
@@ -1136,7 +1155,7 @@ void DedicatedWorkerHost::UpdateSubresourceLoaderFactories() {
 
 base::WeakPtr<CrossOriginEmbedderPolicyReporter>
 DedicatedWorkerHost::GetWorkerCoepReporter() {
-  DCHECK(coep_reporter_);
+  CHECK(coep_reporter_, base::NotFatalUntil::M160);
   return coep_reporter_->GetWeakPtr();
 }
 
@@ -1183,7 +1202,7 @@ blink::mojom::PermissionStatus DedicatedWorkerHost::GetPermissionStatus(
 void DedicatedWorkerHost::BindCacheStorageForBucket(
     const storage::BucketInfo& bucket,
     mojo::PendingReceiver<blink::mojom::CacheStorage> receiver) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   BindCacheStorageInternal(std::move(receiver), bucket.ToBucketLocator());
 }
 

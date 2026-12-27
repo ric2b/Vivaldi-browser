@@ -4,10 +4,139 @@
 
 import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
-import type * as Platform from '../../core/platform/platform.js';
+import * as i18n from '../../core/i18n/i18n.js';
 import * as Root from '../../core/root/root.js';
 
 import {debugLog} from './debug.js';
+
+export const enum DisabledReason {
+  GEO_RESTRICTED = 'geo-restricted',
+  POLICY_RESTRICTED = 'policy-restricted',
+  WRONG_LOCALE = 'wrong-locale',
+  NOT_SUPPORTED = 'not-supported',
+}
+
+function isLocaleRestricted(): boolean {
+  try {
+    const devtoolsLocale = i18n.DevToolsLocale.DevToolsLocale.instance();
+    return !devtoolsLocale.locale.startsWith('en-');
+  } catch {
+    return false;
+  }
+}
+
+function isGeoRestricted(config?: Root.Runtime.HostConfig): boolean {
+  return config?.aidaAvailability?.blockedByGeo === true;
+}
+
+function isPolicyRestricted(config?: Root.Runtime.HostConfig): boolean {
+  return config?.aidaAvailability?.blockedByEnterprisePolicy === true;
+}
+
+function isConsoleInsightsFeatureEnabled(config?: Root.Runtime.HostConfig): boolean {
+  return config?.aidaAvailability?.enabled !== false && config?.devToolsConsoleInsights?.enabled === true;
+}
+
+export const consoleInsightsEnabledSettingDescriptor:
+    Common.Settings.ConditionalSettingDescriptor<boolean, DisabledReason[]> = {
+  name: 'console-insights-enabled',
+  type: Common.Settings.SettingType.BOOLEAN,
+  defaultValue: false,
+  isAvailable: (config?: Root.Runtime.HostConfig): Common.Settings.SettingAvailabilityStatus<DisabledReason[]> => {
+    if (!isConsoleInsightsFeatureEnabled(config)) {
+      return {
+        status: Common.Settings.SettingAvailability.UNAVAILABLE,
+        reason: [DisabledReason.NOT_SUPPORTED],
+      };
+    }
+    const reasons: DisabledReason[] = [];
+    if (isGeoRestricted(config)) {
+      reasons.push(DisabledReason.GEO_RESTRICTED);
+    }
+    if (isPolicyRestricted(config)) {
+      reasons.push(DisabledReason.POLICY_RESTRICTED);
+    }
+    if (isLocaleRestricted()) {
+      reasons.push(DisabledReason.WRONG_LOCALE);
+    }
+    if (reasons.length > 0) {
+      return {
+        status: Common.Settings.SettingAvailability.DISABLED,
+        reason: reasons,
+      };
+    }
+    return {
+      status: Common.Settings.SettingAvailability.AVAILABLE,
+    };
+  },
+};
+
+function isAiAssistanceFeatureAvailable(config?: Root.Runtime.HostConfig): boolean {
+  return Boolean(config?.aidaAvailability?.enabled &&
+                 (config?.devToolsFreestyler?.enabled || config?.devToolsAiAssistanceNetworkAgent?.enabled ||
+                  config?.devToolsAiAssistancePerformanceAgent?.enabled ||
+                  config?.devToolsAiAssistanceFileAgent?.enabled || config?.devToolsAiAssistanceStorageAgent?.enabled));
+}
+
+export const aiAssistanceEnabledSettingDescriptor:
+    Common.Settings.ConditionalSettingDescriptor<boolean, DisabledReason[]> = {
+  name: 'ai-assistance-enabled',
+  type: Common.Settings.SettingType.BOOLEAN,
+  defaultValue: false,
+  isAvailable: (config?: Root.Runtime.HostConfig): Common.Settings.SettingAvailabilityStatus<DisabledReason[]> => {
+    if (!isAiAssistanceFeatureAvailable(config)) {
+      return {
+        status: Common.Settings.SettingAvailability.UNAVAILABLE,
+        reason: [DisabledReason.NOT_SUPPORTED],
+      };
+    }
+    const reasons: DisabledReason[] = [];
+    if (isGeoRestricted(config)) {
+      reasons.push(DisabledReason.GEO_RESTRICTED);
+    }
+    if (isPolicyRestricted(config)) {
+      reasons.push(DisabledReason.POLICY_RESTRICTED);
+    }
+    if (isLocaleRestricted()) {
+      reasons.push(DisabledReason.WRONG_LOCALE);
+    }
+    if (reasons.length > 0) {
+      return {
+        status: Common.Settings.SettingAvailability.DISABLED,
+        reason: reasons,
+      };
+    }
+    return {
+      status: Common.Settings.SettingAvailability.AVAILABLE,
+    };
+  },
+};
+
+export const aiAssistanceV2OptInChangeDialogSeenSettingDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+  name: 'ai-assistance-v2-opt-in-change-dialog-seen',
+  type: Common.Settings.SettingType.BOOLEAN,
+  defaultValue: false,
+};
+
+export function isGeminiBranding(): boolean {
+  return !!Root.Runtime.hostConfig.devToolsGeminiRebranding?.enabled;
+}
+
+/**
+ * Returns true if context selection / dynamic context switching is enabled.
+ *
+ * In the legacy V1 architecture, this corresponds to the `ContextSelectionAgent`,
+ * which dynamically routes conversations and allows changing the active context.
+ * In the unified V2 architecture (`AiAgent2`), dynamic context selection is natively
+ * supported across the single agent instance.
+ *
+ * This bridge function checks either flag during the transition phase and can be
+ * removed in the future when V2 ships permanently and the V1 architecture is removed.
+ */
+export function isContextSelectionEnabled(): boolean {
+  return Boolean(Root.Runtime.hostConfig.devToolsAiAssistanceContextSelectionAgent?.enabled) ||
+      Boolean(Root.Runtime.hostConfig.devToolsAiV2Architecture?.enabled);
+}
 
 /**
  * Preconditions determined entirely on the DevTools frontend side (e.g. Incognito
@@ -53,21 +182,8 @@ export function getDisabledReasons(aidaAvailability: Host.AidaClient.AidaAccessP
   return reasons;
 }
 
-export function isGeminiBranding(): boolean {
-  return !!Root.Runtime.hostConfig.devToolsGeminiRebranding?.enabled;
-}
-
 export function getIconName(): string {
   return isGeminiBranding() ? 'spark' : 'smart-assistant';
-}
-
-export function isSameOrigin(url1: Platform.DevToolsPath.UrlString, url2: Platform.DevToolsPath.UrlString): boolean {
-  if (url1.startsWith('data:') || url2.startsWith('data:')) {
-    return url1 === url2;
-  }
-  const origin1 = Common.ParsedURL.ParsedURL.extractOrigin(url1);
-  const origin2 = Common.ParsedURL.ParsedURL.extractOrigin(url2);
-  return origin1 !== '' && origin1 === origin2;
 }
 
 export interface OneShotPromptRequest {

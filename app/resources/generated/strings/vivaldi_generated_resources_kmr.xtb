@@ -30,15 +30,12 @@
 <translation id="1588870296199743671">Girêdanê veke bi...</translation>
 <translation id="159359590073980872">Pêşbîra wêneyê</translation>
 <translation id="1601560923496285236">Bisepîne</translation>
-<translation id="1603914832182249871">(Veşartî)</translation>
 <translation id="1627276047960621195">Danasînerên pelê</translation>
 <translation id="1682548588986054654">Çarçoveya nû ya veşartî</translation>
 <translation id="1708338024780164500">(Neçalak)</translation>
-<translation id="1723824996674794290">&amp;Çarçoveya nû</translation>
 <translation id="1729533290416704613">Bi ser de, dema ku tu li ser Omnibox-ê lêgerînê dikî, rûpela ku xuya dikî, kontrol dike.</translation>
 <translation id="174123615272205933">Kesanekirî</translation>
 <translation id="1744108098763830590">rûpela paşrûyê</translation>
-<translation id="176587472219019965">&amp;Çarçoveya nû</translation>
 <translation id="1769104665586091481">Girêdanê di çarçoveyekê nû de veke</translation>
 <translation id="1779468444204342338">Mînîmum</translation>
 <translation id="1815083418640426271">Wekî nivîsekê normal pêve bike</translation>
@@ -67,7 +64,6 @@
 <translation id="2318143611928805047">Mezinahiya pelê</translation>
 <translation id="2322193970951063277">Sernav û binnav</translation>
 <translation id="2326931316514688470">&amp;Sepanê ji nû ve bar bike</translation>
-<translation id="2327492829706409234">Sepanê çalak bike</translation>
 <translation id="2348176352564285430">Sepan: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Peldanka pêvekê hilbijêre.</translation>
 <translation id="2379281330731083556">Bi riya gotûbeja pergalê çap bike ...	 <ph name="SHORTCUT_KEY" /></translation>
@@ -85,10 +81,8 @@
 <translation id="2653275834716714682">Guhertina nivîsê</translation>
 <translation id="265390580714150011">Nirxa qadê</translation>
 <translation id="2662876636500006917">Marketa Tevnê ya Chrome</translation>
-<translation id="2678063897982469759">Ji nû ve çalak bike</translation>
 <translation id="2721037002783622288"><ph name="SEARCH_ENGINE" /> &amp;li nav wêneyan bigere</translation>
 <translation id="2785873697295365461">Danasînerên pelê</translation>
-<translation id="2850541429955027218">Rûkarê tevlî bike</translation>
 <translation id="2881076733170862447">Dema tu li pêvekê bitikînî</translation>
 <translation id="2889064240420137087">Girêdanê veke bi...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> nikare bi vê çapkerê re girê bide. Piştrast bike ku çapker girêdayî ye û careke din biceribîne.</translation>
@@ -115,7 +109,6 @@
 <translation id="3241680850019875542">Ji bo bapêçkirina pêvekê rêbera rehê hilbijêre. Di heman demê de pelê kilîda taybet jî hilbijêre ya ku dê ji bo rojanekirina pêvekê dîsa were bikaranîn.</translation>
 <translation id="3275778913554317645">Wekî çarçove veke</translation>
 <translation id="3280237271814976245">Tomar bike wekî...</translation>
-<translation id="3285322247471302225">&amp;Rûgera nû</translation>
 <translation id="329838636886466101">Çê bike</translation>
 <translation id="33022249435934718">Destikên GDI-yê</translation>
 <translation id="3303818374450886607">Jêgirtin</translation>
@@ -146,11 +139,8 @@
 <translation id="383891835335927981">Tu malper nehatine nêzîkkirin an jî dûrxistin</translation>
 <translation id="385051799172605136">Vegere</translation>
 <translation id="3858860766373142691">Nav</translation>
-<translation id="3905761538810670789">Sepanê çê bike</translation>
-<translation id="3908501907586732282">Pêvekê çalak bike</translation>
 <translation id="3909701002594999354">Hemû &amp;kontrolan nîşan</translation>
 <translation id="3909791450649380159">&amp;Jê bike</translation>
-<translation id="3927932062596804919">Guh nede</translation>
 <translation id="3936390757709632190">&amp;Di rûgera nû de deng veke</translation>
 <translation id="3943582379552582368">&amp;Vegere</translation>
 <translation id="3948116654032448504"><ph name="SEARCH_ENGINE" /> &amp;li nav wêneyan bigere</translation>
@@ -168,7 +158,6 @@
 <translation id="4109898769411476438">Gerokê bigire berî têxistinê</translation>
 <translation id="4131410914670010031">Reş û spî</translation>
 <translation id="4165986682804962316">Sazkariyên malperê</translation>
-<translation id="4200983522494130825">&amp;Rûgera nû</translation>
 <translation id="4225397296022057997">Li ser tevahiya malperan</translation>
 <translation id="4256316378292851214">Vîdyoyê tomar bike wekî...</translation>
 <translation id="4278390842282768270">Mafdayî</translation>
@@ -195,7 +184,6 @@
 <translation id="4839303808932127586">Vîdyoyê tomar bike wekî ...</translation>
 <translation id="4840096453115567876">Tu dixwazî moda veşartî rawestînî bi her awayî?</translation>
 <translation id="488785315393301722">Hûrguliyan nîşan bide</translation>
-<translation id="4895799941222633551">&amp;Kurterê biafrîne…</translation>
 <translation id="4912643508233590958">Ji bêkêrî radibe</translation>
 <translation id="49265687513387605">Wêşana dîmenderê nayê pêkanîn. Kontrol bike ku te mafê parvekirina dîmenerê pejirandiye an na.</translation>
 <translation id="4927753642311223124">Li vir tiştek nayê dîtin, bidome.</translation>
@@ -204,7 +192,6 @@
 <translation id="4988526792673242964">Rûpel</translation>
 <translation id="49896407730300355">Bizivirîne ber berevajiya aliyê demjimêrê ve</translation>
 <translation id="4989966318180235467">Li rûpela paşrûyê &amp;vekole</translation>
-<translation id="5027562294707732951">Pêvek tevlî bike</translation>
 <translation id="5039804452771397117">Mafê bide</translation>
 <translation id="5057110919553308744">Dema tu li pêvekê bitikînî</translation>
 <translation id="5059526285558225588">Tiştên tu dixwazî parve bikî hilbijêre</translation>
@@ -227,11 +214,9 @@
 <translation id="536638840841140142">Ne yek</translation>
 <translation id="5370819323174483825">&amp;Ji nû ve bar bike</translation>
 <translation id="5398572795982417028">Derveyî refransa rûpelê ye, sînor ev e <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">&amp;Kurterê biafrîne…</translation>
 <translation id="5425042808445046667">Daxistinê bidomîne</translation>
 <translation id="5427459444770871191">Bizivirîne ber bi aliyê demjmêrê ve</translation>
 <translation id="5431318178759467895">Reng</translation>
-<translation id="5485102783864353244">Sepanekê tevlî bike</translation>
 <translation id="5486561344817861625">Ji nû ve gerokê sîmule bike</translation>
 <translation id="5509693895992845810">Tomar bike wekî...</translation>
 <translation id="5542132724887566711">Profîl</translation>
@@ -299,10 +284,8 @@
 <translation id="6886871292305414135">Girêdanê di rûgerekê nû de veke</translation>
 <translation id="6892812721183419409">Girêdanê veke wekî <ph name="USER" /></translation>
 <translation id="6900284862687837908">Sepana paşrûyê: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Pêvekan bi rê ve bibe</translation>
 <translation id="6945221475159498467">Hilbijêre</translation>
 <translation id="6955446738988643816">Hilpekokê vekole</translation>
-<translation id="6970856801391541997">Rûpelên diyarkirî çap bike</translation>
 <translation id="6991665348624301627">Berokekê hilbijêre</translation>
 <translation id="7005848115657603926">Rêjeya rûpelê ne derbasdar e, vê bi kar bîne<ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Qeraxa jêrîn</translation>
@@ -310,7 +293,6 @@
 <translation id="7070484045139057854">Ev dikare daneyên malperê bixwîne û biguherîne</translation>
 <translation id="708060913198414444">Navnîşana dengê j&amp;ê bigire</translation>
 <translation id="7121728544325372695">Xêzikên jîr</translation>
-<translation id="7144856456372460176"><ph name="APP" /> saz bike...</translation>
 <translation id="7175353351958621980">Cihê hat barkirin:</translation>
 <translation id="7186088072322679094">Di alavbendê de bihêle</translation>
 <translation id="7288676996127329262"><ph name="HORIZONTAL_DPI" /><ph name="VERTICAL_DPI" /> dpi</translation>
@@ -406,7 +388,6 @@ Pelê xwe yê kilîdê li cihekî ewle biparêze. Ji bo afirandina gohertoyekê 
 <translation id="9170848237812810038">&amp;Vegerîne</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" tevlî bû</translation>
 <translation id="9218430445555521422">Wekî berdest saz bike</translation>
-<translation id="93766956588638423">Pêvekê çê bike</translation>
 <translation id="961012016278832836">Piştgiriya Microsoft Edge</translation>
 <translation id="994289308992179865">&amp;Gilover</translation>
 <translation id="998747458861718449">L&amp;ê vekole</translation>

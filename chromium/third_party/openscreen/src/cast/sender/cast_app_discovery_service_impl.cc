@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "cast/sender/public/cast_media_source.h"
@@ -98,12 +100,13 @@ void CastAppDiscoveryServiceImpl::RequestAppAvailability(
     const std::string& receiver_id,
     const std::string& app_id) {
   if (ShouldRefreshAppAvailability(receiver_id, app_id, clock_())) {
-    platform_client_.RequestAppAvailability(
+    platform_client_->RequestAppAvailability(
         receiver_id, app_id,
         [self = weak_factory_.GetWeakPtr(), receiver_id](
-            const std::string& id, AppAvailabilityResult availability) {
+            std::string_view id, AppAvailabilityResult availability) {
           if (self) {
-            self->UpdateAppAvailability(receiver_id, id, availability);
+            self->UpdateAppAvailability(receiver_id, std::string(id),
+                                        availability);
           }
         });
   }

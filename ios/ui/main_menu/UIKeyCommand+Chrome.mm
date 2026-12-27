@@ -71,8 +71,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_reopenLastClosedTab {
-  UIImage* image =
-      DefaultSymbolWithConfiguration(kArrowUTurnForwardSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowUTurnForward, nil);
   return [self cr_commandWithInput:@"t"
                      modifierFlags:ShiftCommand
                             action:@selector(keyCommand_reopenLastClosedTab)
@@ -102,7 +101,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_openLocation {
-  UIImage* image = DefaultSymbolWithConfiguration(kGlobeSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolGlobe, nil);
   return [self cr_commandWithInput:@"l"
                      modifierFlags:Command
                             action:@selector(keyCommand_openLocation)
@@ -120,7 +119,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_showNextTab {
-  UIImage* image = DefaultSymbolWithConfiguration(kArrowRightSquareSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowRightSquare, nil);
   UIKeyCommand* keyCommand =
       [self cr_commandWithInput:@"\t"
                   modifierFlags:Control
@@ -132,7 +131,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_showPreviousTab {
-  UIImage* image = DefaultSymbolWithConfiguration(kArrowLeftSquareSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowLeftSquare, nil);
   UIKeyCommand* keyCommand =
       [self cr_commandWithInput:@"\t"
                   modifierFlags:ControlShift
@@ -194,7 +193,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_reload {
-  UIImage* image = CustomSymbolWithConfiguration(kArrowClockWiseSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowClockWise, nil);
   return [self cr_commandWithInput:@"r"
                      modifierFlags:Command
                             action:@selector(keyCommand_reload)
@@ -205,7 +204,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 + (UIKeyCommand*)cr_back {
   // iOS 15+ supports -[UIKeyCommand allowsAutomaticMirroring], which is true
   // by default. It handles flipping the direction of brackets.
-  UIImage* image = DefaultSymbolWithConfiguration(kArrowLeftSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowLeft, nil);
   return [self cr_commandWithInput:@"["
                      modifierFlags:Command
                             action:@selector(keyCommand_back)
@@ -216,7 +215,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 + (UIKeyCommand*)cr_forward {
   // iOS 15+ supports -[UIKeyCommand allowsAutomaticMirroring], which is true
   // by default. It handles flipping the direction of brackets.
-  UIImage* image = DefaultSymbolWithConfiguration(kArrowRightSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowRight, nil);
   return [self cr_commandWithInput:@"]"
                      modifierFlags:Command
                             action:@selector(keyCommand_forward)
@@ -243,8 +242,8 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 + (UIKeyCommand*)cr_showHistory {
   UIImage* image = nil;
   if (@available(iOS 18, *)) {
-    image = DefaultSymbolWithConfiguration(
-        kClockArrowTriangleheadCounterclockwiseRotate90Symbol, nil);
+    image = SymbolWithConfiguration(
+        SymbolClockArrowTriangleheadCounterclockwiseRotate90, nil);
   }
   return [self cr_commandWithInput:@"y"
                      modifierFlags:Command
@@ -254,7 +253,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_voiceSearch {
-  UIImage* image = DefaultSymbolWithConfiguration(kMicrophoneSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolMicrophone, nil);
   return [self cr_commandWithInput:@"."
                      modifierFlags:ShiftCommand
                             action:@selector(keyCommand_voiceSearch)
@@ -282,7 +281,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_stop {
-  UIImage* image = DefaultSymbolWithConfiguration(kXMarkSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolXMark, nil);
   return [self cr_commandWithInput:@"."
                      modifierFlags:Command
                             action:@selector(keyCommand_stop)
@@ -291,7 +290,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_showHelp {
-  UIImage* image = DefaultSymbolWithConfiguration(kHelpSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolHelp, nil);
   return [self cr_commandWithInput:@"?"
                      modifierFlags:AltCommand
                             action:@selector(keyCommand_showHelp)
@@ -315,8 +314,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_select1 {
-  UIImage* image =
-      DefaultSymbolWithConfiguration(kArrowLeftToLineSquareSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowLeftToLineSquare, nil);
   UIKeyCommand* keyCommand =
       [self cr_commandWithInput:@"1"
                   modifierFlags:Command
@@ -376,8 +374,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_select9 {
-  UIImage* image =
-      DefaultSymbolWithConfiguration(kArrowRightToLineSquareSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolArrowRightToLineSquare, nil);
   return [self cr_commandWithInput:@"9"
                      modifierFlags:Command
                             action:@selector(keyCommand_select9)
@@ -386,8 +383,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_reportAnIssue {
-  UIImage* image =
-      DefaultSymbolWithConfiguration(kExclamationMarkBubbleSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolExclamationMarkBubble, nil);
   return [self cr_commandWithInput:@"i"
                      modifierFlags:ShiftCommand
                             action:@selector(keyCommand_reportAnIssue)
@@ -420,7 +416,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_goToTabGrid {
-  UIImage* image = DefaultSymbolWithConfiguration(kTabsSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolTabs, nil);
   return [self cr_commandWithInput:@"\\"
                      modifierFlags:ShiftCommand
                             action:@selector(keyCommand_goToTabGrid)
@@ -438,7 +434,7 @@ const char kMobileKeyCommandClose[] = "MobileKeyCommandClose";
 }
 
 + (UIKeyCommand*)cr_closeAll {
-  UIImage* image = DefaultSymbolWithConfiguration(kXMarkSquareFillSymbol, nil);
+  UIImage* image = SymbolWithConfiguration(SymbolXMarkSquareFill, nil);
   return [self cr_commandWithInput:@"w"
                      modifierFlags:ShiftCommand
                             action:@selector(keyCommand_closeAll)

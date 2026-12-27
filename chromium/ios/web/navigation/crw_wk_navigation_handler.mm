@@ -17,6 +17,7 @@
 #import "base/strings/sys_string_conversions.h"
 #import "base/task/thread_pool.h"
 #import "base/timer/timer.h"
+#import "components/enterprise/net/core/features.h"
 #import "components/security_interstitials/core/insecure_form_util.h"
 #import "ios/components/security_interstitials/https_only_mode/feature.h"
 #import "ios/net/protocol_handler_util.h"
@@ -58,6 +59,7 @@
 #import "net/cert/x509_util_apple.h"
 #import "net/http/http_content_disposition.h"
 #import "url/gurl.h"
+#import "url/origin.h"
 
 // Vivaldi
 #import "app/vivaldi_apptools.h"
@@ -75,6 +77,13 @@ namespace {
 // Cache holds errors only for pending navigations, so the actual number of
 // stored errors is not expected to be high.
 const web::CertVerificationErrorsCacheType::size_type kMaxCertErrorsCount = 100;
+
+// Maximum number of previous proxy authentication failures allowed before
+// cancelling authentication. This guards against unbounded retries for
+// unsuccessful authentication attempts when credentials are supplied
+// programmatically. Although WebKit appears to stop after ~60 retries, this
+// check provides an extra safety guard.
+constexpr NSInteger kMaxProxyAuthFailureCount = 100;
 
 // Returns true if the navigation was upgraded to HTTPS but failed due to an
 // SSL or net error. This can happen when HTTPS-Only Mode feature automatically
@@ -161,6 +170,44 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
                                 failure_type);
 }
 
+// Returns a sanitized copy of `error` where `NSURLErrorFailingURLErrorKey` is
+// rewritten to match `navigation_context->GetUrl()` if they differ. Otherwise,
+// returns `error` unchanged.
+//
+// This handles cases where the failing URL in `error` diverges from the
+// navigation context URL:
+// - Redirects: When a provisional navigation fails after a redirect, WebKit
+//   reports the redirect target URL in `NSURLErrorFailingURLErrorKey`.
+//   Rewriting preserves the original requested URL for the error page and
+//   navigation item.
+// - Security: A compromised WebContent process can forge
+//   `NSURLErrorFailingURLErrorKey` with an app-specific URL to gain WebUI
+//   access via `allowedErrorPageFileURL` or manipulate navigation cancellation.
+NSError* SanitizeNavigationError(
+    NSError* error,
+    web::NavigationContextImpl* navigation_context) {
+  if (!error || !navigation_context) {
+    return error;
+  }
+
+  GURL reported_failing_url =
+      net::GURLWithNSURL(error.userInfo[NSURLErrorFailingURLErrorKey]);
+  if (reported_failing_url != navigation_context->GetUrl()) {
+    NSMutableDictionary* user_info = [error.userInfo mutableCopy];
+    NSURL* context_url = net::NSURLWithGURL(navigation_context->GetUrl());
+    if (context_url) {
+      user_info[NSURLErrorFailingURLErrorKey] = context_url;
+    } else {
+      [user_info removeObjectForKey:NSURLErrorFailingURLErrorKey];
+    }
+    return [NSError errorWithDomain:error.domain
+                               code:error.code
+                           userInfo:user_info];
+  }
+
+  return error;
+}
+
 }  // namespace
 
 @interface CRWWKNavigationHandler () <DownloadNativeTaskBridgeDelegate> {
@@ -185,9 +232,18 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
   // Stores navigation policy state of download task to indicate if a download
   // should be performed.
   BOOL _shouldPerformDownload;
+
+  // The URL of the failed navigation for which the browser last displayed an
+  // error page in the web view, recorded by `displayErrorPageWithError:`. The
+  // document URL taking the shape of an error page file URL is not sufficient
+  // on its own to establish that the browser presented an error page, as the
+  // web view URL is also updated from URL changes reported by the web content
+  // process outside of any policy-checked navigation.
+  GURL _displayedErrorPageFailedNavigationURL;
 }
 
 @property(nonatomic, weak) id<CRWWKNavigationHandlerDelegate> delegate;
+@property(nonatomic, copy) NSURL* allowedErrorPageFileURL;
 
 // Returns the WebStateImpl from self.delegate.
 @property(nonatomic, readonly, assign) web::WebStateImpl* webStateImpl;
@@ -318,6 +374,12 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
   BOOL forceBlockUniversalLinks = self.blockUniversalLinksOnNextDecidePolicy;
   self.blockUniversalLinksOnNextDecidePolicy = NO;
 
+  if (!forceBlockUniversalLinks && self.webStateImpl) {
+    forceBlockUniversalLinks =
+        web::GetWebClient()->ShouldBlockUniversalLinksForURL(
+            self.webStateImpl->GetBrowserState(), requestURL);
+  }
+
   _webProcessCrashed = NO;
   if (self.beingDestroyed) {
     decisionHandler(WKNavigationActionPolicyCancel);
@@ -340,9 +402,58 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
     }
   }
 
-  // If this is a error navigation, pass through.
+  // Error pages must only be loaded in the main frame. Unconditionally clear
+  // the allowed error page URL on any main frame navigation to prevent dangling
+  // states (e.g., if a load HTML string request was made instead of a
+  // file URL load).
+  NSURL* allowedErrorPageFileURL = self.allowedErrorPageFileURL;
+  if (action.targetFrame.mainFrame) {
+    self.allowedErrorPageFileURL = nil;
+  }
+
+  // If this is an error navigation, pass through only if initiated by the
+  // browser, or if it is a back/forward or reload of an already committed page.
   if ([CRWErrorPageHelper isErrorPageFileURL:requestURL]) {
-    decisionHandler(WKNavigationActionPolicyAllow);
+    // Error pages must never load in subframes.
+    if (!action.targetFrame.mainFrame) {
+      decisionHandler(WKNavigationActionPolicyCancel);
+      return;
+    }
+    // Browser-initiated error page load (one-shot token).
+    BOOL isExpectedErrorPage =
+        allowedErrorPageFileURL &&
+        requestURL == net::GURLWithNSURL(allowedErrorPageFileURL);
+    if (isExpectedErrorPage) {
+      decisionHandler(WKNavigationActionPolicyAllow);
+      return;
+    }
+    // Tab/Session restore in progress.
+    if (self.navigationManagerImpl->IsRestoreSessionInProgress()) {
+      decisionHandler(WKNavigationActionPolicyAllow);
+      return;
+    }
+    // Reload or Back/Forward is only valid if this exact error-page URL is
+    // currently active in the session history, i.e. it was previously committed
+    // via a browser-initiated loadFileURL:. Note that for back/forward
+    // navigations, WebKit updates `currentItem` to the destination item before
+    // calling this delegate method.
+    // Check against NavigationItem in case history.replaceState altered
+    // currentItem.
+    WKBackForwardListItem* currentItem = webView.backForwardList.currentItem;
+    if (currentItem && (action.navigationType == WKNavigationTypeReload ||
+                        action.navigationType == WKNavigationTypeBackForward)) {
+      if (requestURL == net::GURLWithNSURL(currentItem.URL)) {
+        web::NavigationItem* item = [[CRWNavigationItemHolder
+            holderForBackForwardListItem:currentItem] navigationItem];
+        GURL failedURL = [CRWErrorPageHelper
+            failedNavigationURLFromErrorPageFileURL:requestURL];
+        if (item && item->GetVirtualURL() == failedURL) {
+          decisionHandler(WKNavigationActionPolicyAllow);
+          return;
+        }
+      }
+    }
+    decisionHandler(WKNavigationActionPolicyCancel);
     return;
   }
 
@@ -684,10 +795,6 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
   // navigation. WKWebView allows multiple provisional navigations, while
   // Navigation Manager has only one pending navigation.
   if (item) {
-    if (!self.pendingNavigationInfo.unsafeRedirect) {
-      item->SetVirtualURL(webViewURL);
-      item->SetURL(webViewURL);
-    }
     // Redirects (3xx response code), must change POST requests to GETs.
     item->SetPostData(nil);
     item->ResetHttpRequestHeaders();
@@ -702,9 +809,6 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
                        withError:(NSError*)error {
   [self didReceiveWKNavigationDelegateCallback];
 
-  BOOL wasRedirected = [self.navigationStates stateForNavigation:navigation] ==
-                       web::WKNavigationState::REDIRECTED;
-
   [self.navigationStates setState:web::WKNavigationState::PROVISIONALY_FAILED
                     forNavigation:navigation];
 
@@ -717,16 +821,9 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
 
   web::NavigationContextImpl* navigationContext =
       [self.navigationStates contextForNavigation:navigation];
-  if (wasRedirected && navigationContext) {
-    // If there was a redirect, change the URL to have the URL of the first
-    // page.
-    NSMutableDictionary* userInfo = [error.userInfo mutableCopy];
-    userInfo[NSURLErrorFailingURLErrorKey] =
-        net::NSURLWithGURL(navigationContext->GetUrl());
-    error = [NSError errorWithDomain:error.domain
-                                code:error.code
-                            userInfo:userInfo];
-  }
+  // If there was a redirect, or if a compromised WebContent process forged the
+  // failing URL, ensure the error reports the actual navigation target URL.
+  error = SanitizeNavigationError(error, navigationContext);
 
   if (@available(iOS 26, *)) {
     if ([error.domain isEqualToString:@(web::kWebKitErrorDomain)] &&
@@ -877,15 +974,16 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
               ->mime_type());
     }
 
-    if ((pendingURL == webViewURL) || (context->IsLoadingHtmlString())) {
+    if (context->IsLoadingHtmlString() ||
+        (pendingItem &&
+         ((pendingURL == webViewURL) || (context->GetUrl() == webViewURL)))) {
       // Commit navigation if at least one of these is true:
-      //  - Navigation has pending item (this should always be true, but
-      //    pending item may not exist due to crbug.com/925304).
-      //  - Navigation is loadHTMLString:baseURL: navigation, which does not
-      //    create a pending item, but modifies committed item instead.
-      //  - Transition type is reload with Legacy Navigation Manager (Legacy
-      //    Navigation Manager does not create pending item for reload due to
-      //    crbug.com/676129)
+      //  - Navigation is a `loadHTMLString:baseURL:` navigation, which does not
+      //    create a pending item, but modifies the committed item instead.
+      //  - Navigation has a pending item (this should always be true, but
+      //    pending item may not exist due to crbug.com/925304) whose initial
+      //    URL (`pendingURL`) or redirected URL (`context->GetUrl()`) matches
+      //    `webViewURL`.
       context->SetHasCommitted(true);
     }
     self.webStateImpl->SetContentsMimeType(
@@ -1027,8 +1125,8 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
     if (currentWKItemURL == webViewURL &&
         currentWKItemURL != context->GetUrl() &&
         item == self.navigationManagerImpl->GetLastCommittedItem() &&
-        item->GetURL().DeprecatedGetOriginAsURL() ==
-            currentWKItemURL.DeprecatedGetOriginAsURL()) {
+        item->GetURL().SchemeIs(currentWKItemURL.scheme()) &&
+        url::IsSameOriginWith(item->GetURL(), currentWKItemURL)) {
       // WKWebView sometimes changes URL on the same navigation, likely due to
       // location.replace() or history.replaceState in onload handler that does
       // not change the origin. It's safe to update `item` and `context` URL
@@ -1070,6 +1168,10 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
             withError:(NSError*)error {
   [self didReceiveWKNavigationDelegateCallback];
 
+  web::NavigationContextImpl* navigationContext =
+      [self.navigationStates contextForNavigation:navigation];
+  error = SanitizeNavigationError(error, navigationContext);
+
   // `webView:didFailNavigation:withError:` may be called after the document has
   // already loaded which should be ignored. This can happen when navigating
   // back to a page which loads from the back forward cache. See
@@ -1099,8 +1201,6 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
       error.code == web::kWebKitErrorPlugInLoadFailed) {
     // In cases where a Plug-in handles the load, mark the navigation as
     // successful even though it is reported as a failed navigation.
-    web::NavigationContextImpl* navigationContext =
-        [self.navigationStates contextForNavigation:navigation];
     [self updateStateForNavigation:navigation
              toFinishedWithContext:navigationContext];
     return;
@@ -1492,14 +1592,21 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
     }
   }
 
-  // Allow navigation to WebUI pages from error pages.
+  // Allow navigation from an error page to the failed URL it represents so
+  // that error pages for app-specific URLs can retry the original navigation.
+  // Only honor the retry if the browser displayed an error page for that URL,
+  // as the document URL alone can take the shape of an error page file URL
+  // without any error page having been presented by the browser.
   if ([CRWErrorPageHelper isErrorPageFileURL:self.documentURL]) {
-    return YES;
+    const GURL failedNavigationURL = [CRWErrorPageHelper
+        failedNavigationURLFromErrorPageFileURL:self.documentURL];
+    return requestURL == failedNavigationURL &&
+           failedNavigationURL == _displayedErrorPageFailedNavigationURL;
   }
 
-  if (!action.sourceFrame.mainFrame) {
-    // AppSpecific URLs are allowed inside iframe if the main frame is also
-    // app specific page.
+  if (action.targetFrame && !action.targetFrame.mainFrame) {
+    // AppSpecific URLs are allowed inside an iframe only if the containing
+    // main document is also an app specific page.
     GURL mainDocumentURL = net::GURLWithNSURL(action.request.mainDocumentURL);
     if (web::GetWebClient()->IsAppSpecificURL(mainDocumentURL)) {
       return YES;
@@ -1574,11 +1681,9 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
 - (BOOL)shouldRenderResponse:(WKNavigationResponse*)WKResponse
                  HTTPHeaders:(net::HttpResponseHeaders*)headers {
   if (headers) {
-    std::string contentDisposition =
-        headers->GetNormalizedHeader("content-disposition")
-            .value_or(std::string());
-    net::HttpContentDisposition parsedContentDisposition(contentDisposition,
-                                                         std::string());
+    net::HttpContentDisposition parsedContentDisposition(
+        *headers,
+        /*referrer_charset=*/std::string());
     if (parsedContentDisposition.is_attachment()) {
       return NO;
     }
@@ -1874,6 +1979,32 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
          [space.authenticationMethod
              isEqualToString:NSURLAuthenticationMethodHTTPDigest]);
 
+  if (@available(iOS 18.1, *)) {
+    if (space.isProxy && base::FeatureList::IsEnabled(
+                             enterprise_net::kEnableDynamicRouteFetching)) {
+      if (challenge.previousFailureCount >= kMaxProxyAuthFailureCount) {
+        completionHandler(
+            NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+        return;
+      }
+
+      __weak CRWWKNavigationHandler* weakSelf = self;
+      auto callback =
+          base::BindOnce(^(NSString* user, NSString* password, NSError* error) {
+            [CRWWKNavigationHandler processProxyAuthForUser:user
+                                                   password:password
+                                                      error:error
+                                          navigationHandler:weakSelf
+                                          completionHandler:completionHandler];
+          });
+
+      self.webStateImpl->OnProxyAuthChallenge(
+          space, challenge.proposedCredential, challenge.failureResponse,
+          std::move(callback));
+      return;
+    }
+  }
+
   self.webStateImpl->OnAuthRequired(
       space, challenge.proposedCredential,
       base::BindRepeating(^(NSString* user, NSString* password) {
@@ -1881,6 +2012,26 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
                                               password:password
                                      completionHandler:completionHandler];
       }));
+}
+
+// Used in webView:didReceiveAuthenticationChallenge:completionHandler: to reply
+// with NSURLSessionAuthChallengeDisposition and credentials, or cancel with
+// `error` if non-nil.
++ (void)processProxyAuthForUser:(NSString*)user
+                       password:(NSString*)password
+                          error:(NSError*)error
+              navigationHandler:(CRWWKNavigationHandler*)navigationHandler
+              completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition,
+                                          NSURLCredential*))completionHandler {
+  if (error) {
+    navigationHandler.pendingNavigationInfo.cancellationError = error;
+    completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge,
+                      nil);
+    return;
+  }
+  [CRWWKNavigationHandler processHTTPAuthForUser:user
+                                        password:password
+                               completionHandler:completionHandler];
 }
 
 // Used in webView:didReceiveAuthenticationChallenge:completionHandler: to reply
@@ -1926,6 +2077,21 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
           forNavigation:(WKNavigation*)navigation
                 webView:(WKWebView*)webView
         provisionalLoad:(BOOL)provisionalLoad {
+  if (!navigation) {
+    base::RecordAction(base::UserMetricsAction("IOS.NilWKNavigationOnError"));
+    return;
+  }
+
+  web::NavigationContextImpl* navigationContext =
+      [self.navigationStates contextForNavigation:navigation];
+  if (!navigationContext) {
+    base::RecordAction(
+        base::UserMetricsAction("IOS.NilNavigationContextOnError"));
+    return;
+  }
+
+  error = SanitizeNavigationError(error, navigationContext);
+
   NSError* policyDecisionCancellationError =
       self.pendingNavigationInfo.cancellationError;
   if (!policyDecisionCancellationError && error.code == NSURLErrorCancelled) {
@@ -1941,19 +2107,6 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
   if (policyDecisionCancellationError) {
     contextError = base::ios::ErrorWithAppendedUnderlyingError(
         contextError, policyDecisionCancellationError);
-  }
-
-  if (!navigation) {
-    base::RecordAction(base::UserMetricsAction("IOS.NilWKNavigationOnError"));
-    return;
-  }
-
-  web::NavigationContextImpl* navigationContext =
-      [self.navigationStates contextForNavigation:navigation];
-  if (!navigationContext) {
-    base::RecordAction(
-        base::UserMetricsAction("IOS.NilNavigationContextOnError"));
-    return;
   }
 
   web::HttpsUpgradeType failed_upgrade_type = GetFailedHttpsUpgradeType(
@@ -2142,12 +2295,14 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
                          isProvisionalLoad:(BOOL)provisionalLoad {
   CRWErrorPageHelper* errorPage =
       [[CRWErrorPageHelper alloc] initWithError:error];
+  _displayedErrorPageFailedNavigationURL =
+      net::GURLWithNSURL(errorPage.failedNavigationURL);
   WKBackForwardListItem* backForwardItem = webView.backForwardList.currentItem;
   GURL backForwardGURL = net::GURLWithNSURL(backForwardItem.URL);
   GURL failedURL = [CRWErrorPageHelper
       failedNavigationURLFromErrorPageFileURL:backForwardGURL];
   bool isSameURLFromWebClient = web::GetWebClient()->IsPointingToSameDocument(
-      failedURL, net::GURLWithNSURL(errorPage.failedNavigationURL));
+      failedURL, _displayedErrorPageFailedNavigationURL);
   // There are 3 possible scenarios here:
   //   1. Current nav item is an error page for failed URL;
   //   2. Current nav item has a failed URL. This may happen when
@@ -2165,11 +2320,25 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
           isErrorPageFileURLForFailedNavigationURL:backForwardItem.URL] &&
       !isSameURLFromWebClient &&
       ![backForwardItem.URL isEqual:errorPage.failedNavigationURL]) {
+    self.allowedErrorPageFileURL = errorPage.errorPageFileURL;
     errorNavigation = [webView loadFileURL:errorPage.errorPageFileURL
                    allowingReadAccessToURL:errorPage.errorPageFileURL];
   } else {
-    errorNavigation = [webView loadHTMLString:@""
-                                      baseURL:errorPage.failedNavigationURL];
+    // SECURITY: Use the error page file URL as the `baseURL` so the committed
+    // error page document gets a `file:` origin instead of the web origin of
+    // the failed URL. Committing the document at `failedNavigationURL` lets a
+    // same-origin window (e.g. an opener) script the interstitial document,
+    // intercept/suppress the injected warning HTML, and post
+    // `IOSInterstitialMessage` commands (e.g. `CMD_PROCEED`) with no user
+    // interaction.
+    // Use `errorPageFileURLWithoutDontLoad` without `dontLoad` so that if this
+    // error page is later restored from session history,
+    // `error_page_loaded.html` will immediately reload the failed navigation
+    // URL.
+    self.allowedErrorPageFileURL = errorPage.errorPageFileURLWithoutDontLoad;
+    errorNavigation =
+        [webView loadHTMLString:@""
+                        baseURL:errorPage.errorPageFileURLWithoutDontLoad];
   }
   [self.navigationStates setState:web::WKNavigationState::REQUESTED
                     forNavigation:errorNavigation];
@@ -2181,9 +2350,12 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
 - (void)handleCancelledError:(NSError*)error
                forNavigation:(WKNavigation*)navigation
              provisionalLoad:(BOOL)provisionalLoad {
+  web::NavigationContextImpl* context =
+      [self.navigationStates contextForNavigation:navigation];
+  error = SanitizeNavigationError(error, context);
+
   web::HttpsUpgradeType failed_upgrade_type = GetFailedHttpsUpgradeType(
-      error, [self.navigationStates contextForNavigation:navigation],
-      self.pendingNavigationInfo.cancellationError);
+      error, context, self.pendingNavigationInfo.cancellationError);
   if (failed_upgrade_type == web::HttpsUpgradeType::kNone &&
       ![self shouldCancelLoadForCancelledError:error
                                provisionalLoad:provisionalLoad]) {
@@ -2561,7 +2733,14 @@ void LogPresentingErrorPageFailedWithError(NSError* error) {
   [self resetDocumentSpecificState];
 
   [self.delegate navigationHandlerDidStartLoading:self];
-  self.navigationManagerImpl->CommitPendingItem(context->ReleaseItem());
+  std::unique_ptr<web::NavigationItemImpl> item = context->ReleaseItem();
+  if (item && item->GetURL() != context->GetUrl()) {
+    if (item->GetVirtualURL() == item->GetURL()) {
+      item->SetVirtualURL(context->GetUrl());
+    }
+    item->SetURL(context->GetUrl());
+  }
+  self.navigationManagerImpl->CommitPendingItem(std::move(item));
   if (context->IsLoadingHtmlString()) {
     self.navigationManagerImpl->GetLastCommittedItem()->SetURL(
         context->GetUrl());

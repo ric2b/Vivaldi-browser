@@ -26,6 +26,7 @@
 #include "content/browser/idle/idle_manager_impl.h"
 #include "content/browser/renderer_host/input/touch_emulator_impl.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
+#include "content/browser/renderer_host/render_view_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/screen_orientation/screen_orientation_provider.h"
 #include "content/browser/web_contents/web_contents_impl.h"
@@ -146,6 +147,19 @@ void EmulationHandler::SetRenderer(int process_host_id,
                                    RenderFrameHostImpl* frame_host) {
   if (host_ == frame_host)
     return;
+  RenderWidgetHostImpl* old_render_widget_host =
+      host_ ? host_->render_view_host()->GetWidget() : nullptr;
+  RenderWidgetHostImpl* new_render_widget_host =
+      frame_host ? frame_host->render_view_host()->GetWidget() : nullptr;
+  if (focus_emulation_enabled_) {
+    if (old_render_widget_host &&
+        old_render_widget_host != new_render_widget_host) {
+      old_render_widget_host->SetFocusEmulationEnabled(false);
+    }
+    if (new_render_widget_host) {
+      new_render_widget_host->SetFocusEmulationEnabled(true);
+    }
+  }
   if (!frame_host) {
     sensor_overrides_.clear();
 #if BUILDFLAG(ENABLE_COMPUTE_PRESSURE)
@@ -180,6 +194,16 @@ Response EmulationHandler::Disable() {
   user_agent_ = std::string();
   if (device_emulation_enabled_) {
     device_emulation_enabled_ = false;
+    // Restore the view size changed by SetDeviceMetricsOverride(), as
+    // ClearDeviceMetricsOverride() does. Otherwise a client that disconnects
+    // without clearing its override leaves the view at the emulated size, and
+    // WebContentsImpl::GetSizeForMainFrame() keeps applying it.
+    if (host_) {
+      WebContentsImpl* web_contents = GetWebContents();
+      if (web_contents && !web_contents->IsBeingDestroyed()) {
+        web_contents->ClearDeviceEmulationSize();
+      }
+    }
     if (screen_orientation_lock_emulation_enabled_) {
       screen_orientation_lock_emulation_enabled_ = false;
       UpdateScreenOrientationEmulation(false);
@@ -664,7 +688,9 @@ Response EmulationHandler::SetDeviceMetricsOverride(
     std::unique_ptr<protocol::Emulation::DisplayFeature> display_feature,
     std::unique_ptr<protocol::Emulation::DevicePosture> device_posture,
     std::optional<std::string> scrollbar_type,
-    std::optional<bool> screen_orientation_lock_emulation) {
+    std::optional<bool> screen_orientation_lock_emulation,
+    std::optional<std::string> viewport_meta,
+    std::optional<std::string> text_layout_mode) {
   const static int max_size = 10000000;
   const static double max_scale = 10;
   const static int max_orientation_angle = 360;
@@ -790,6 +816,18 @@ Response EmulationHandler::SetDeviceMetricsOverride(
   } else {
     params.force_android_overlay_scrollbar = false;
   }
+
+  params.force_viewport_meta =
+      mobile ||
+      (viewport_meta &&
+       *viewport_meta ==
+           Emulation::SetDeviceMetricsOverride::ViewportMetaEnum::Enable);
+
+  params.force_text_size_adjust =
+      mobile ||
+      (text_layout_mode &&
+       *text_layout_mode ==
+           Emulation::SetDeviceMetricsOverride::TextLayoutModeEnum::Mobile);
 
   if (viewport) {
     params.viewport_offset.SetPoint(viewport->GetX(), viewport->GetY());
@@ -1004,6 +1042,9 @@ Response EmulationHandler::SetUserAgentOverride(
 }
 
 Response EmulationHandler::SetFocusEmulationEnabled(bool enabled) {
+  if (host_) {
+    host_->render_view_host()->GetWidget()->SetFocusEmulationEnabled(enabled);
+  }
   if (enabled == focus_emulation_enabled_)
     return Response::FallThrough();
   focus_emulation_enabled_ = enabled;
@@ -1056,9 +1097,9 @@ blink::DeviceEmulationParams EmulationHandler::GetDeviceEmulationParams() {
 
 void EmulationHandler::SetDeviceEmulationParams(
     const blink::DeviceEmulationParams& params) {
-  DCHECK(host_);
+  CHECK(host_, base::NotFatalUntil::M159);
   // Device emulation only happens on the outermost main frame.
-  DCHECK(!host_->GetParentOrOuterDocument());
+  CHECK(!host_->GetParentOrOuterDocument(), base::NotFatalUntil::M159);
 
   bool enabled = params != blink::DeviceEmulationParams();
   bool enable_changed = enabled != device_emulation_enabled_;
@@ -1073,7 +1114,7 @@ void EmulationHandler::SetDeviceEmulationParams(
 }
 
 WebContentsImpl* EmulationHandler::GetWebContents() {
-  DCHECK(host_);  // Only call if |host_| is set.
+  CHECK(host_, base::NotFatalUntil::M159);  // Only call if |host_| is set.
   return static_cast<WebContentsImpl*>(WebContents::FromRenderFrameHost(host_));
 }
 
@@ -1083,7 +1124,7 @@ void EmulationHandler::UpdateTouchEventEmulationState() {
 
   // We only have a single TouchEmulator for all frames, so let the main frame's
   // EmulationHandler enable/disable it.
-  DCHECK(!host_->GetParentOrOuterDocument());
+  CHECK(!host_->GetParentOrOuterDocument(), base::NotFatalUntil::M159);
 
   if (touch_emulation_enabled_) {
     if (auto* touch_emulator = host_->GetRenderWidgetHost()->GetTouchEmulator(
@@ -1112,7 +1153,7 @@ void EmulationHandler::UpdateDeviceEmulationState(
     return;
 
   // Device emulation only happens on the outermost main frame.
-  DCHECK(!host_->GetParentOrOuterDocument());
+  CHECK(!host_->GetParentOrOuterDocument(), base::NotFatalUntil::M159);
 
   // TODO(eseckler): Once we change this to mojo, we should wait for an ack to
   // these messages from the renderer. The renderer should send the ack once the

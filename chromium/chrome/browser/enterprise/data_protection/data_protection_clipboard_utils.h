@@ -5,16 +5,24 @@
 #ifndef CHROME_BROWSER_ENTERPRISE_DATA_PROTECTION_DATA_PROTECTION_CLIPBOARD_UTILS_H_
 #define CHROME_BROWSER_ENTERPRISE_DATA_PROTECTION_DATA_PROTECTION_CLIPBOARD_UTILS_H_
 
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
+#include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils_types.h"
 #include "components/enterprise/buildflags/buildflags.h"
 #include "components/enterprise/common/files_scan_data.h"
 #include "content/public/browser/content_browser_client.h"
 #include "ui/base/clipboard/clipboard_buffer.h"
 #include "ui/base/clipboard/clipboard_metadata.h"
+#include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 
+static_assert(BUILDFLAG(ENTERPRISE_DATA_CONTROLS));
+
+class GURL;
 class Profile;
+class SkBitmap;
 
 namespace content {
 class ClipboardEndpoint;
@@ -44,6 +52,13 @@ void PasteIfAllowedByPolicy(
     content::ClipboardPasteData clipboard_paste_data,
     content::ContentBrowserClient::IsClipboardPasteAllowedCallback callback);
 
+void PasteIfAllowedByPolicy(
+    const FullPasteSource& source,
+    const content::ClipboardEndpoint& destination,
+    const ui::ClipboardMetadata& metadata,
+    content::ClipboardPasteData clipboard_paste_data,
+    content::ContentBrowserClient::IsClipboardPasteAllowedCallback callback);
+
 // This function checks if a paste originating from Gemini in Chrome is allowed
 // to proceed according to the following policies:
 // - DataControlsRules (specifically the "gemini_in_chrome" source)
@@ -63,6 +78,10 @@ void PasteFromGeminiIfAllowedByPolicy(content::RenderFrameHost* destination,
 // convenience for caller code that wants to keep code synchronous when no
 // enterprise restrictions are to be applied.
 bool IsPastePolicyCheckRequired(const content::ClipboardEndpoint& source,
+                                const content::ClipboardEndpoint& destination,
+                                const ui::ClipboardMetadata& metadata);
+
+bool IsPastePolicyCheckRequired(const BasicPasteSource& source,
                                 const content::ClipboardEndpoint& destination,
                                 const ui::ClipboardMetadata& metadata);
 
@@ -185,10 +204,28 @@ void ShouldAllowSearchWith(content::WebContents* web_contents,
 // long-running content analysis or asynchronous dialogs.
 bool IsClipboardCopyAllowedByPolicyForUI(content::WebContents* web_contents);
 
-// Copies `text` to the user's clipboard. This checks the Data Controls rules to
-// ensure the copy is allowed.
+// Copies `text` to the OS clipboard. This routes the data to
+// `IsClipboardCopyAllowedByPolicy` to check if the copy is allowed.
 void CopyTextToClipboard(content::RenderFrameHost* rfh,
                          const std::u16string& text);
+
+// Copies `bitmap` to the OS clipboard. This routes the data to
+// `IsClipboardCopyAllowedByPolicy` to check if the copy is allowed.
+void CopyImageToClipboard(content::RenderFrameHost& rfh,
+                          const SkBitmap& bitmap);
+
+// Returns the URL to use for data protection checks for `rfh`. If the main
+// frame's last committed URL is invalid, about:blank, or about:srcdoc, this
+// falls back to the main frame's precursor/tuple origin URL (or about:blank if
+// no valid origin tuple exists), and unwraps distilled page URLs.
+GURL GetUrlFromRenderFrameHost(content::RenderFrameHost* rfh);
+
+// Returns the desired URL for clipboard source/destination reporting for
+// `render_frame_host`, including resolving the initiator URL when
+// `original_url` is a Print Preview URL.
+std::optional<GURL> MaybeOverrideSourceURLForClipboardAccess(
+    content::RenderFrameHost* render_frame_host,
+    const GURL& original_url);
 
 }  // namespace enterprise_data_protection
 

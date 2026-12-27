@@ -80,7 +80,8 @@ bool AutocompleteProviderClient::in_background_state() const {
   return false;
 }
 
-bool AutocompleteProviderClient::IsOmniboxNextLensSearchChipEnabled() const {
+
+bool AutocompleteProviderClient::IsAskGShowChipEnabled() const {
   return false;
 }
 

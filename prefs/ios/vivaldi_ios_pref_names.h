@@ -77,6 +77,9 @@ inline constexpr char kVivaldiSwipeToCloseTabEnabled[] =
 inline constexpr char kVivaldiNewTabURL[] = "vivaldi.tabs.newtab.url";
 // New Tab Setting.
 inline constexpr char kVivaldiNewTabSetting[] = "vivaldi.tabs.newtab.setting";
+// New Tab Position
+inline constexpr char kVivaldiNewTabPosition[] =
+    "vivaldi.tabs.newtab.position";
 
 // General Settings
 // Homepage URL.

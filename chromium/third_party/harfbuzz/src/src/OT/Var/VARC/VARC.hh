@@ -36,6 +36,9 @@ struct hb_varc_context_t
   mutable hb_decycler_t decycler;
   mutable signed edges_left;
   mutable signed depth_left;
+  /* Renderer-owned live budget, shared by VARC record processing and
+   * every leaf loaded from glyf/CFF/CFF2. */
+  int64_t &budget;
   hb_varc_scratch_t &scratch;
 };
 
@@ -114,12 +117,14 @@ struct VARC
 	    hb_draw_session_t &draw_session,
 	    hb_varc_scratch_t &scratch) const
   {
+    int64_t &budget = draw_session.get_budget ();
     hb_varc_context_t c {font,
 			 &draw_session,
 			 nullptr,
 			 hb_decycler_t {},
 			 HB_MAX_GRAPH_EDGE_COUNT,
 			 HB_MAX_NESTING_LEVEL,
+			 budget,
 			 scratch};
 
     return get_path_at (c, gid,
@@ -132,12 +137,14 @@ struct VARC
 	       hb_extents_t<> *extents,
 	       hb_varc_scratch_t &scratch) const
   {
+    int64_t budget = HB_BUDGET_GLYPH;
     hb_varc_context_t c {font,
 			 nullptr,
 			 extents,
 			 hb_decycler_t {},
 			 HB_MAX_GRAPH_EDGE_COUNT,
 			 HB_MAX_NESTING_LEVEL,
+			 budget,
 			 scratch};
 
     return get_path_at (c, gid,

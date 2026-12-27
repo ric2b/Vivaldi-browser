@@ -11,18 +11,10 @@ found in the LICENSE file.
     <!-- Signin promo dimensions -->
     <dimen name="sync_promo_account_image_size">44dp</dimen>
     <dimen name="seamless_signin_promo_account_image_size_compact">40dp</dimen>
-    <dimen name="signin_promo_cold_state_image_size">24dp</dimen>
-    <dimen name="seamless_signin_promo_cold_state_image_size">36dp</dimen>
     <dimen name="signin_promo_desc_margin_top_signed_in_compact">6dp</dimen>
     <dimen name="signin_promo_button_margin_two_buttons">20dp</dimen>
     <dimen name="signin_promo_button_margin_compact">16dp</dimen>
     <dimen name="signin_promo_dismiss_button_touch_target_increase">12dp</dimen>
-    <dimen name="signin_promo_two_buttons_container_vertical_padding">16dp</dimen>
-    <dimen name="signin_promo_two_buttons_container_horizontal_padding">20dp</dimen>
-    <dimen name="signin_promo_two_buttons_title_horizontal_padding">32dp</dimen>
-    <dimen name="signin_promo_two_buttons_space_between_title_and_description">12dp</dimen>
-    <dimen name="signin_promo_two_buttons_space_between_buttons_and_description">12dp</dimen>
-    <dimen name="signin_promo_two_buttons_dismiss_button_size">24dp</dimen>
     <!-- Signin fre uma dialog dimensions -->
     <dimen name="signin_fre_uma_dialog_padding">24dp</dimen>
     <dimen name="signin_fre_uma_dialog_button_padding">16dp</dimen>
@@ -32,6 +24,17 @@ found in the LICENSE file.
     <dimen name="web_signin_loading_dialog_padding_small">16dp</dimen>
     <dimen name="web_signin_loading_dialog_margin">12dp</dimen>
     <dimen name="web_signin_loading_dialog_spinner_size">24dp</dimen>
+
+    <!-- Account picker dialog & bottom sheet dimensions -->
+    <dimen name="account_picker_dialog_padding_top">20dp</dimen>
+    <dimen name="account_picker_dialog_padding_bottom">16dp</dimen>
+    <dimen name="account_picker_dialog_close_button_margin_end">12dp</dimen>
+    <dimen name="account_picker_bottom_sheet_padding_bottom">16dp</dimen>
+    <dimen name="account_picker_bottom_sheet_drag_handle_margin_top">8dp</dimen>
+    <dimen name="account_picker_bottom_sheet_drag_handle_margin_bottom">12dp</dimen>
+
+    <!-- Account picker button IDs -->
+    <item type="id" name="confirm_management_cancel_button" />
 
     <!-- Defaults for fullscreen promo dialog mode values. -->
     <item type="dimen" name="dialog_fixed_width_major">100%</item>

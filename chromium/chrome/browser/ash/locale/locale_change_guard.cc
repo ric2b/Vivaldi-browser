@@ -12,6 +12,7 @@
 #include "base/containers/fixed_flat_set.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/i18n/legacy_language_tag_helpers.h"
 #include "base/metrics/user_metrics.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -62,8 +63,9 @@ void LocaleChangeGuard::OnLogin() {
     Check();
   } else {
     if (session_observation_.IsObserving()) {
-      DCHECK(session_observation_.IsObservingSource(
-          session_manager::SessionManager::Get()));
+      CHECK(session_observation_.IsObservingSource(
+                session_manager::SessionManager::Get()),
+            base::NotFatalUntil::M160);
       return;
     }
     session_observation_.Observe(session_manager::SessionManager::Get());
@@ -94,7 +96,7 @@ void LocaleChangeGuard::OwnershipStatusChanged() {
   }
 
   PrefService* prefs = profile_->GetPrefs();
-  DCHECK(prefs);
+  CHECK(prefs, base::NotFatalUntil::M160);
   std::string owner_locale =
       prefs->GetString(language::prefs::kApplicationLocale);
   language::ConvertToActualUILocale(&owner_locale);
@@ -104,7 +106,7 @@ void LocaleChangeGuard::OwnershipStatusChanged() {
 }
 
 void LocaleChangeGuard::Check() {
-  std::string cur_locale = application_locale_storage_->Get();
+  std::string cur_locale(application_locale_storage_->GetTag().tag_string());
   if (cur_locale.empty()) {
     NOTREACHED();
   }
@@ -215,8 +217,10 @@ bool LocaleChangeGuard::RequiresUserConfirmation(
 bool LocaleChangeGuard::ShouldShowLocaleChangeNotification(
     std::string_view from_locale,
     std::string_view to_locale) {
-  const std::string_view from_lang = l10n_util::GetLanguage(from_locale);
-  const std::string_view to_lang = l10n_util::GetLanguage(to_locale);
+  const std::string from_lang =
+      base::i18n::GetLanguageSubtagUsingLanguageTag(from_locale);
+  const std::string to_lang =
+      base::i18n::GetLanguageSubtagUsingLanguageTag(to_locale);
 
   if (from_locale == to_locale)
     return false;

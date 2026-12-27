@@ -9,17 +9,21 @@
 #include "build/buildflag.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/tabs/tab_group_data.h"
 #include "chrome/browser/ui/tabs/tab_group_theme.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/event_utils.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_style.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_tracker.h"
+#include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/data_sharing/public/features.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/vector_icons/vector_icons.h"
@@ -47,8 +51,6 @@
 #include "ui/views/widget/widget.h"
 
 namespace {
-constexpr int kGroupHeaderCornerRadius = 8;
-constexpr int kGroupHeaderHorizontalInset = 8;
 constexpr int kIconSize = 16;
 constexpr int kFocusRingInset = 2;
 constexpr int kAttentionIndicatorWidth = 8;
@@ -160,6 +162,7 @@ TabGroupHeaderView::TabGroupHeaderView(
 
   if (editor_bubble_button_) {
     ConfigureEditorBubbleButton(editor_bubble_button_);
+    editor_bubble_button_->SetVisible(delegate_->IsGroupFocused());
   }
   editor_bubble_opened_subscription_ =
       editor_bubble_tracker_.RegisterOnBubbleOpened(base::BindRepeating(
@@ -169,7 +172,7 @@ TabGroupHeaderView::TabGroupHeaderView(
           &TabGroupHeaderView::OnBubbleClosed, base::Unretained(this)));
 
   SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
-  SetInteriorMargin(gfx::Insets::VH(0, kGroupHeaderHorizontalInset));
+  SetInteriorMargin(gfx::Insets::VH(0, GetHorizontalInset()));
   SetDefault(views::kFlexBehaviorKey,
              views::FlexSpecification(
                  views::MinimumFlexSizeRule::kScaleToMinimumSnapToZero,
@@ -188,7 +191,7 @@ TabGroupHeaderView::TabGroupHeaderView(
           /*adjust_height_for_width=*/false,
           views::MinimumFlexSizeRule::kScaleToZero)
           .WithOrder(2));
-  // The collapse icon should always be seen.
+  // The collapse icon should be seen when not in focus mode.
   // Let the collapse icon grow to fill the remaining available space while
   // keeping the icon trailing aligned.
   if (collapse_icon_) {
@@ -198,6 +201,7 @@ TabGroupHeaderView::TabGroupHeaderView(
         views::kFlexBehaviorKey,
         views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
                                  views::MaximumFlexSizeRule::kPreferred));
+    collapse_icon_->SetVisible(!delegate_->IsGroupFocused());
   }
 
   sync_icon_->SetProperty(views::kMarginsKey,
@@ -216,7 +220,7 @@ TabGroupHeaderView::TabGroupHeaderView(
   // Rounds the corners of the focus ring to match the header's shape
   views::HighlightPathGenerator::Install(
       this, std::make_unique<views::RoundRectHighlightPathGenerator>(
-                gfx::Insets(kFocusRingInset), kGroupHeaderCornerRadius));
+                gfx::Insets(kFocusRingInset), GetCornerRadius()));
 }
 
 TabGroupHeaderView::~TabGroupHeaderView() = default;
@@ -247,7 +251,7 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
     non_label_width += attention_indicator_->GetPreferredSize().width() +
                        (margins ? margins->width() : 0);
   }
-  non_label_width += 2 * kGroupHeaderHorizontalInset;
+  non_label_width += 2 * GetHorizontalInset();
 
   int label_width =
       group_header_label_ ? group_header_label_->GetPreferredSize().width() : 0;
@@ -258,13 +262,16 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
                              sync_icon_width_with_margin;
   label_width = std::min(label_width, text_max_width);
 
-  size.set_width(non_label_width + label_width);
+  const int empty_chip_size = TabGroupStyle::GetEmptyChipSize();
+  size.set_width(std::max(empty_chip_size, non_label_width + label_width));
+  size.set_height(empty_chip_size);
   return size;
 }
 
 bool TabGroupHeaderView::OnKeyPressed(const ui::KeyEvent& event) {
-  if (event.key_code() == ui::VKEY_SPACE ||
-      event.key_code() == ui::VKEY_RETURN) {
+  if ((event.key_code() == ui::VKEY_SPACE ||
+       event.key_code() == ui::VKEY_RETURN) &&
+      !delegate_->IsGroupFocused()) {
     delegate_->ToggleCollapsedState(
         ToggleTabGroupCollapsedStateOrigin::kKeyboard);
     views::ElementTrackerViews::GetInstance()->NotifyViewActivated(
@@ -326,7 +333,8 @@ void TabGroupHeaderView::OnMouseReleased(const ui::MouseEvent& event) {
 
   bool open_editor_bubble =
       event.IsRightMouseButton() && !editor_bubble_tracker_.is_open();
-  bool toggle_collapse = event.IsLeftMouseButton();
+  bool toggle_collapse =
+      event.IsLeftMouseButton() && !delegate_->IsGroupFocused();
   if (open_editor_bubble) {
     ShowEditorBubble();
   } else if (toggle_collapse) {
@@ -347,10 +355,12 @@ void TabGroupHeaderView::OnGestureEvent(ui::GestureEvent* event) {
       break;
 
     case ui::EventType::kGestureTap:
-      delegate_->ToggleCollapsedState(
-          ToggleTabGroupCollapsedStateOrigin::kGesture);
-      views::ElementTrackerViews::GetInstance()->NotifyViewActivated(
-          kTabGroupHeaderElementId, this);
+      if (!delegate_->IsGroupFocused()) {
+        delegate_->ToggleCollapsedState(
+            ToggleTabGroupCollapsedStateOrigin::kGesture);
+        views::ElementTrackerViews::GetInstance()->NotifyViewActivated(
+            kTabGroupHeaderElementId, this);
+      }
       event->SetHandled();
       break;
 
@@ -376,11 +386,7 @@ void TabGroupHeaderView::OnMouseMoved(const ui::MouseEvent& event) {
 }
 
 void TabGroupHeaderView::OnMouseEntered(const ui::MouseEvent& event) {
-  if (features::IsTabGroupHoverCardsEnabled()) {
-    delegate_->UpdateHoverCard(TabSlotController::HoverCardUpdateType::kHover);
-  } else {
-    delegate_->HideHoverCard(TabSlotController::HoverCardUpdateType::kHover);
-  }
+  delegate_->UpdateHoverCard(TabSlotController::HoverCardUpdateType::kHover);
   UpdateEditorBubbleButtonVisibility();
 }
 
@@ -396,15 +402,12 @@ void TabGroupHeaderView::OnMouseExited(const ui::MouseEvent& event) {
 
 void TabGroupHeaderView::OnFocus() {
   UpdateEditorBubbleButtonVisibility();
-  if (features::IsTabGroupHoverCardsEnabled()) {
-    delegate_->UpdateHoverCard(TabSlotController::HoverCardUpdateType::kFocus);
-  }
+  delegate_->UpdateHoverCard(TabSlotController::HoverCardUpdateType::kFocus);
 }
 
 void TabGroupHeaderView::OnBlur() {
   UpdateEditorBubbleButtonVisibility();
-  if (features::IsTabGroupHoverCardsEnabled() &&
-      !delegate_->IsFocusInTabStrip()) {
+  if (!delegate_->IsFocusInTabStrip()) {
     delegate_->HideHoverCard(TabSlotController::HoverCardUpdateType::kFocus);
   }
 }
@@ -515,55 +518,14 @@ void TabGroupHeaderView::OnDataChanged(
   tab_group_visual_data_ = tab_group_data.visual_data;
   is_shared_ = tab_group_data.is_sharing_group;
 
-  group_header_label_->SetText(tab_group_visual_data_.title());
+  if (delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral()) {
+    OnTabCountChanged();
+  } else {
+    group_header_label_->SetText(tab_group_visual_data_.title());
+  }
+
+  UpdateColors();
   if (GetColorProvider()) {
-    SkColor background_color = GetColorProvider()->GetColor(
-        GetTabGroupTabStripColorId(tab_group_visual_data_.color(),
-                                   GetWidget()->ShouldPaintAsActive()));
-    SkColor foreground_color = GetForegroundColor();
-
-    // Update label.
-    group_header_label_->SetEnabledColor(foreground_color);
-
-    // Update save tab group related items, the sync icon and attention
-    // indicator.
-    sync_icon_->SetVisible(is_shared_);
-    if (is_shared_) {
-      sync_icon_->SetImage(ui::ImageModel::FromVectorIcon(
-          features::IsRoundedIconsEnabled() ? kGroupCustomIcon
-                                            : kPeopleGroupOldIcon,
-          foreground_color, kIconSize));
-    }
-    if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
-      attention_indicator_->SetVisible(true);
-      attention_indicator_->SetImage(ui::ImageModel::FromVectorIcon(
-          kDefaultTouchFaviconMaskCustomIcon, foreground_color,
-          kAttentionIndicatorWidth));
-    } else {
-      attention_indicator_->SetVisible(false);
-    }
-
-    // Update editor bubble button.
-    if (editor_bubble_button_) {
-      UpdateEditorButtonColors(editor_bubble_button_, foreground_color);
-    }
-
-    // Update collapse icon.
-    if (collapse_icon_) {
-      collapse_icon_->SetImage(ui::ImageModel::FromVectorIcon(
-          tab_group_visual_data_.is_collapsed()
-              ? features::IsRoundedIconsEnabled()
-                    ? kKeyboardArrowDownIcon
-                    : kKeyboardArrowDownChromeRefreshOldIcon
-          : features::IsRoundedIconsEnabled()
-              ? vector_icons::kKeyboardArrowUpIcon
-              : kKeyboardArrowUpChromeRefreshOldIcon,
-          foreground_color, kIconSize));
-    }
-
-    // Update background.
-    SetBackground(views::CreateRoundedRectBackground(background_color,
-                                                     kGroupHeaderCornerRadius));
     UpdateAttentionState(
         data_sharing::features::IsDataSharingFunctionalityEnabled() &&
         tab_group_data.needs_attention);
@@ -571,24 +533,14 @@ void TabGroupHeaderView::OnDataChanged(
 
   UpdateIsCollapsed();
   UpdateAccessibleName();
-
-  if (features::IsTabGroupHoverCardsEnabled()) {
-    SetHoverCardDataFrom(tab_group_data);
-  } else {
-    UpdateTooltipText();
-  }
+  SetHoverCardDataFrom(tab_group_data);
 }
 
-void TabGroupHeaderView::UpdateTooltipText() {
-  if (group_header_label_->GetText().empty()) {
-    SetTooltipText(
-        l10n_util::GetStringFUTF16(IDS_TAB_GROUPS_UNNAMED_GROUP_TOOLTIP,
-                                   delegate_->GetGroupContentString()));
-  } else {
-    SetTooltipText(l10n_util::GetStringFUTF16(
-        IDS_TAB_GROUPS_NAMED_GROUP_TOOLTIP,
-        std::u16string(group_header_label_->GetText()),
-        delegate_->GetGroupContentString()));
+void TabGroupHeaderView::OnTabCountChanged() {
+  if (delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral()) {
+    const int tab_count = delegate_->GetTabGroup().tab_count();
+    group_header_label_->SetText(l10n_util::GetPluralStringFUTF16(
+        IDS_TAB_GROUP_HEADER_EPHEMERAL_TAB_COUNT, tab_count));
   }
 }
 
@@ -620,57 +572,94 @@ void TabGroupHeaderView::UpdateAttentionState(bool needs_attention) {
 }
 
 void TabGroupHeaderView::UpdateAccessibleName() {
-  if (features::IsTabGroupHoverCardsEnabled()) {
-    GetViewAccessibility().SetName(tab_groups::GetHoverCardAccessibilityText(
-        delegate_->GetTabGroupData()));
-    return;
+  GetViewAccessibility().SetName(
+      tab_groups::GetHoverCardAccessibilityText(delegate_->GetTabGroupData()));
+}
+
+SkColor TabGroupHeaderView::GetBackgroundColor() const {
+  if (!GetColorProvider()) {
+    return SK_ColorBLACK;
   }
-
-  const std::u16string title = tab_group_visual_data_.title();
-
-  const std::u16string contents = delegate_->GetGroupContentString();
-  std::u16string group_status = std::u16string();
-
-  // Windows screen readers reads out the collapsed state based on the
-  // accessibility node data information.
-#if !BUILDFLAG(IS_WIN)
-  const bool is_collapsed = tab_group_visual_data_.is_collapsed();
-  group_status = is_collapsed
-                     ? l10n_util::GetStringUTF16(IDS_GROUP_AX_LABEL_COLLAPSED)
-                     : l10n_util::GetStringUTF16(IDS_GROUP_AX_LABEL_EXPANDED);
-#endif
-
-  std::u16string shared_state = u"";
-  if (is_shared_) {
-    shared_state = l10n_util::GetStringUTF16(IDS_SAVED_GROUP_AX_LABEL_SHARED);
-    if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
-      shared_state += u", " + l10n_util::GetStringUTF16(
-                                  DATA_SHARING_GROUP_LABEL_NEW_ACTIVITY);
+  const bool frame_active = GetWidget() && GetWidget()->ShouldPaintAsActive();
+  if (delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral()) {
+    const SkColor normal_bg = GetColorProvider()->GetColor(
+        frame_active ? ui::kColorSysOnHeaderDivider
+                     : ui::kColorSysOnHeaderDividerInactive);
+    if (editor_bubble_tracker_.is_open()) {
+      const SkColor press_ink =
+          GetColorProvider()->GetColor(ui::kColorSysStateHoverOnSubtle);
+      return color_utils::GetResultingPaintColor(press_ink, normal_bg);
     }
+    return normal_bg;
   }
-
-  std::u16string final_name;
-  if (title.empty()) {
-    final_name =
-        l10n_util::GetStringFUTF16(IDS_GROUP_AX_LABEL_UNNAMED_GROUP_FORMAT,
-                                   shared_state, contents, group_status);
-  } else {
-    final_name =
-        l10n_util::GetStringFUTF16(IDS_GROUP_AX_LABEL_NAMED_GROUP_FORMAT,
-                                   shared_state, title, contents, group_status);
-  }
-
-  GetViewAccessibility().SetName(final_name);
+  return GetColorProvider()->GetColor(
+      GetTabGroupTabStripColorId(tab_group_visual_data_.color(), frame_active));
 }
 
 SkColor TabGroupHeaderView::GetForegroundColor() const {
-  if (GetColorProvider()) {
-    SkColor background_color = GetColorProvider()->GetColor(
-        GetTabGroupTabStripColorId(tab_group_visual_data_.color(),
-                                   GetWidget()->ShouldPaintAsActive()));
-    return color_utils::GetColorWithMaxContrast(background_color);
+  if (!GetColorProvider()) {
+    return SK_ColorBLACK;
   }
-  return SK_ColorBLACK;
+  if (delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral()) {
+    const bool frame_active = GetWidget() && GetWidget()->ShouldPaintAsActive();
+    return GetColorProvider()->GetColor(
+        frame_active ? ui::kColorSysOnSurfacePrimary
+                     : ui::kColorSysOnSurfacePrimaryInactive);
+  }
+  return color_utils::GetColorWithMaxContrast(GetBackgroundColor());
+}
+
+void TabGroupHeaderView::UpdateColors() {
+  if (!GetColorProvider()) {
+    return;
+  }
+  const SkColor background_color = GetBackgroundColor();
+  const SkColor foreground_color = GetForegroundColor();
+
+  // Update label.
+  group_header_label_->SetEnabledColor(foreground_color);
+
+  // Update save tab group related items, the sync icon and attention
+  // indicator.
+  sync_icon_->SetVisible(is_shared_);
+  if (is_shared_) {
+    sync_icon_->SetImage(ui::ImageModel::FromVectorIcon(
+        features::IsRoundedIconsEnabled() ? kGroupCustomIcon
+                                          : kPeopleGroupOldIcon,
+        foreground_color, kIconSize));
+  }
+  if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
+    attention_indicator_->SetVisible(true);
+    attention_indicator_->SetImage(ui::ImageModel::FromVectorIcon(
+        kDefaultTouchFaviconMaskCustomIcon, foreground_color,
+        kAttentionIndicatorWidth));
+  } else {
+    attention_indicator_->SetVisible(false);
+  }
+
+  // Update editor bubble button.
+  if (editor_bubble_button_) {
+    UpdateEditorButtonColors(editor_bubble_button_, foreground_color);
+    UpdateEditorBubbleButtonVisibility();
+  }
+
+  // Update collapse icon.
+  if (collapse_icon_) {
+    collapse_icon_->SetVisible(!delegate_->IsGroupFocused());
+    collapse_icon_->SetImage(ui::ImageModel::FromVectorIcon(
+        tab_group_visual_data_.is_collapsed()
+            ? features::IsRoundedIconsEnabled()
+                  ? kKeyboardArrowDownIcon
+                  : kKeyboardArrowDownChromeRefreshOldIcon
+        : features::IsRoundedIconsEnabled()
+            ? vector_icons::kKeyboardArrowUpIcon
+            : kKeyboardArrowUpChromeRefreshOldIcon,
+        foreground_color, kIconSize));
+  }
+
+  // Update background.
+  SetBackground(
+      views::CreateRoundedRectBackground(background_color, GetCornerRadius()));
 }
 
 void TabGroupHeaderView::UpdateEditorBubbleButtonVisibility() {
@@ -691,13 +680,21 @@ void TabGroupHeaderView::OnBubbleOpened() {
   if (!expand_on_hover_lock_) {
     expand_on_hover_lock_ = delegate_->AcquireExpandOnHoverLock();
   }
+  if (auto* closing_helper = delegate_->GetTabClosingHelper()) {
+    closing_helper->PauseMouseWatcher();
+  }
 
   UpdateEditorBubbleButtonVisibility();
+  UpdateColors();
 }
 
 void TabGroupHeaderView::OnBubbleClosed() {
   expand_on_hover_lock_.reset();
+  if (auto* closing_helper = delegate_->GetTabClosingHelper()) {
+    closing_helper->ResumeMouseWatcher();
+  }
   UpdateEditorBubbleButtonVisibility();
+  UpdateColors();
 }
 
 void TabGroupHeaderView::SetEditorBubbleButtonVisibilityOnHover(
@@ -705,10 +702,9 @@ void TabGroupHeaderView::SetEditorBubbleButtonVisibilityOnHover(
   if (!editor_bubble_button_) {
     return;
   }
-  if (editor_bubble_button_) {
-    editor_bubble_button_->SetVisible(editor_bubble_tracker_.is_open() ||
-                                      is_hovered);
-  }
+  editor_bubble_button_->SetVisible(delegate_->IsGroupFocused() ||
+                                    editor_bubble_tracker_.is_open() ||
+                                    is_hovered);
 }
 
 void TabGroupHeaderView::ShowEditorBubble() {
@@ -721,6 +717,14 @@ void TabGroupHeaderView::ShowEditorBubble() {
 
   editor_bubble_tracker_.Opened(delegate_->ShowGroupEditorBubble(
       /*stop_context_menu_propagation=*/false));
+}
+
+int TabGroupHeaderView::GetCornerRadius() const {
+  return TabGroupStyle::GetChipCornerRadius(orientation_);
+}
+
+int TabGroupHeaderView::GetHorizontalInset() const {
+  return TabGroupStyle::GetInsetsForHeaderChip(orientation_).left();
 }
 
 BEGIN_METADATA(TabGroupHeaderView)

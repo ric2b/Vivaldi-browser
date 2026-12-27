@@ -18,6 +18,7 @@ browser_exposed_mojom_targets = [
   "//cc/mojom:mojom_browser_controls",
   "//cc/mojom:mojom_layer_trees",
   "//chrome/browser/actor/ui:mojo_bindings",
+  "//chrome/browser/browser_actuator/internals:mojo_bindings",
   "//chrome/browser/contextual_cueing/internals:mojo_bindings",
   "//chrome/browser/contextual_tasks:mojo_bindings",
   "//chrome/browser/glic:mojo_bindings",
@@ -32,8 +33,9 @@ browser_exposed_mojom_targets = [
   "//chrome/browser/ui/webui/app_home:mojo_bindings",
   "//chrome/browser/ui/webui/app_service_internals:mojo_bindings",
   "//chrome/browser/ui/webui/bluetooth_internals:mojo_bindings",
-  "//chrome/browser/ui/webui/chrome_finds_internals:mojo_bindings",
   "//chrome/browser/ui/webui/context_hub:mojo_bindings",
+  "//chrome/browser/ui/webui/content_settings:mojo_bindings",
+  "//chrome/browser/ui/webui/critical_actions:mojo_bindings",
   "//chrome/browser/ui/webui/customize_buttons:mojo_bindings",
   "//chrome/browser/ui/webui/default_browser:modal_mojo_bindings",
   "//chrome/browser/ui/webui/discards:mojo_bindings",
@@ -54,9 +56,8 @@ browser_exposed_mojom_targets = [
   "//chrome/browser/ui/webui/omnibox_popup/mojom:mojom",
   "//chrome/browser/ui/webui/on_device_internals:mojom",
   "//chrome/browser/ui/webui/on_device_translation_internals:mojo_bindings",
+  "//chrome/browser/ui/webui/page_action_internals:mojo_bindings",
   "//chrome/browser/ui/webui/password_manager:mojo_bindings",
-  "//chrome/browser/ui/webui/personal_context:mojo_bindings",
-  "//chrome/browser/ui/webui/personal_context_internals:mojo_bindings",
   "//components/private_ai/private_ai_internals/webui:mojo_bindings",
   "//chrome/browser/ui/webui/reset_password:mojo_bindings",
   "//chrome/browser/ui/webui/search_engine_choice:mojo_bindings",
@@ -90,14 +91,14 @@ browser_exposed_mojom_targets = [
   "//components/record_replay/core/common:mojom",
   "//chrome/common/search:mojo_bindings",
   "//chrome/services/file_util/public/mojom:mojom",
-  "//chrome/services/media_gallery_util/public/mojom:mojom",
+  "//components/media_gallery_util/public/mojom:mojom",
   "//chrome/services/printing/public/mojom:mojom",
   "//chrome/services/removable_storage_writer/public/mojom:mojom",
-  "//components/accessibility_annotator/core/logging:mojo_bindings",
   "//components/actor/public/mojom:mojo_bindings",
   "//components/autofill/content/common/mojom:mojom",
   "//components/autofill/core/browser/ml_model/logging:mojo_bindings",
   "//components/autofill/core/common/mojom:mojo_types",
+  "//components/browser_apis/bookmarks:mojom",
   "//components/browser_apis/tab_strip:mojom",
   "//components/commerce/core/internals/mojom:mojo_bindings",
   "//components/commerce/core/mojom:mojo_bindings",
@@ -117,7 +118,7 @@ browser_exposed_mojom_targets = [
   "//components/dom_distiller/core/mojom:mojom",
   "//components/download/public/common:interfaces",
   "//components/enterprise/connectors:mojom",
-  "//components/facilitated_payments/core/mojom:pix_code_validator_mojom",
+  "//components/facilitated_payments/core/mojom:facilitated_payments_agent_mojom",
   "//components/global_media_controls/public/mojom:device_service",
   "//components/guest_contents/common:mojom",
   "//components/guest_view/common:mojom",
@@ -140,6 +141,7 @@ browser_exposed_mojom_targets = [
   "//components/mirroring/mojom:service",
   "//components/network_hints/common:mojo_bindings",
   "//components/no_state_prefetch/common:mojo_bindings",
+  "//components/notebooks/internals/webui:mojo_bindings",
   "//components/omnibox/browser:mojo_bindings",
   "//components/omnibox/composebox:mojo_bindings",
   "//components/optimization_guide/content/mojom:mojo_interfaces",
@@ -164,7 +166,6 @@ browser_exposed_mojom_targets = [
   "//components/security_interstitials/core/common/mojom:mojom",
   "//components/services/filesystem/public/mojom:mojom",
   "//components/services/font/public/mojom:mojom",
-  "//components/services/heap_profiling/public/mojom:mojom",
   "//components/services/paint_preview_compositor/public/mojom:mojom",
   "//components/services/patch/public/mojom:mojom",
   "//components/services/print_compositor/public/mojom:mojom",
@@ -181,6 +182,7 @@ browser_exposed_mojom_targets = [
   "//components/surface_embed/common:mojom",
   "//components/tab_groups/public/mojom:mojo_bindings",
   "//components/translate/content/common:common",
+  "//components/user_education/webui:mojo_bindings",
   "//components/variations:variations_mojom",
   "//components/visitedlink/common:interfaces",
   "//components/viz/service/debugger/mojom:mojom",
@@ -253,7 +255,6 @@ browser_exposed_mojom_targets = [
   "//services/media_session/public/mojom:mojom",
   "//services/metrics/public/mojom:mojom",
   "//services/network/public/mojom:cookies_mojom",
-  "//services/network/public/mojom:mojom_first_party_sets",
   "//services/network/public/mojom:mojom_host_resolver",
   "//services/network/public/mojom:mojom_ip_address",
   "//services/network/public/mojom:mojom_network_anonymization_key",
@@ -356,7 +357,14 @@ if (!is_android) {
   browser_exposed_mojom_targets += [
     "//chrome/browser/ui/webui/feedback/report_unsafe_site:mojo_bindings",
     "//chrome/browser/ui/webui/iwa_dev:mojo_bindings",
+    "//chrome/browser/ui/webui/omnibox_everywhere/debug:mojo_bindings",
+    "//chrome/browser/ui/webui/omnibox_everywhere/mojom:mojo_bindings",
   ]
+}
+
+if (!is_chromeos) {
+  browser_exposed_mojom_targets +=
+      [ "//ui/webui/resources/cr_components/signin:mojo_bindings" ]
 }
 
 if (enable_webui_ntp) {

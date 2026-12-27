@@ -14,6 +14,11 @@ source_set("background_audio") {
     ":background_audio_js",
     "//base",
     "//components/prefs",
+    "//ios/chrome/browser/shared/model/prefs",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/model/utils",
+    "//ios/web/public",
+    "//ios/web/web_state/ui",
   ]
 }
 

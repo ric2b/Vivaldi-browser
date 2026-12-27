@@ -199,16 +199,17 @@ std::unique_ptr<net::test_server::HttpResponse> HandleReaderModeTestRequests(
 
   config.iph_feature_enabled =
       feature_engagement::kIPHiOSReaderModeLargeOmniboxEntrypointFeature.name;
-  config.features_enabled.push_back(kEnableReaderModeInUS);
 
   if ([self isRunningTest:@selector(testTurnOnReaderModeViaPageActionMenu)] ||
       [self isRunningTest:@selector(testReaderModeChipShowsAIHubIfAvailable)] ||
+      [self isRunningTest:@selector(
+                              testPageActionMenuDismissedOnReaderModeHide)] ||
 #if TARGET_OS_SIMULATOR
-      [self isRunningTest:@selector
-            (testSampleContextualChipVisibleInReaderMode)] ||
+      [self isRunningTest:@selector(
+                              testSampleContextualChipVisibleInReaderMode)] ||
 #else
-      [self isRunningTest:@selector
-            (FLAKY_testSampleContextualChipVisibleInReaderMode)] ||
+      [self isRunningTest:
+                @selector(FLAKY_testSampleContextualChipVisibleInReaderMode)] ||
 #endif
       [self isRunningTest:@selector(testReaderModeChipHiddenInReaderMode)]) {
     config.features_enabled.push_back(kPageActionMenu);
@@ -226,13 +227,6 @@ std::unique_ptr<net::test_server::HttpResponse> HandleReaderModeTestRequests(
     config.features_disabled.push_back(kEnableReaderModeOmniboxEntryPointInUS);
   } else {
     config.features_enabled.push_back(kEnableReaderModeOmniboxEntryPointInUS);
-  }
-
-  if ([self isRunningTest:@selector(testReaderModeContentSettingsOldToggle)]) {
-    config.features_disabled.push_back(kEnableContentSettingsOptionForLinks);
-  }
-  if ([self isRunningTest:@selector(testReaderModeContentSettingsNewOptions)]) {
-    config.features_enabled.push_back(kEnableContentSettingsOptionForLinks);
   }
 
   // TODO(crbug.com/517120013): Fix or clean up legacy contextual panel and
@@ -1160,6 +1154,45 @@ std::unique_ptr<net::test_server::HttpResponse> HandleReaderModeTestRequests(
   [self assertReaderModePageIsHidden];
 }
 
+// Tests that opening the Page Action Menu while in Reader Mode and then
+// programmatically hiding Reader Mode automatically dismisses the Page Action
+// Menu.
+- (void)testPageActionMenuDismissedOnReaderModeHide {
+  [SigninEarlGrey signinWithFakeIdentity:self.fakeIdentity];
+  [ChromeEarlGrey loadURL:self.testServer->GetURL("/article.html")];
+
+  // Open Reader Mode UI.
+  GREYAssertTrue(
+      [ChromeEarlGrey showReaderModeAndWaitUntilReaderModeWebStateIsReady],
+      @"Reader mode content could not be loaded");
+  [self assertReaderModePageIsVisible];
+
+  // Tap the Reader mode customization badge to open the Page Action Menu.
+  [[EarlGrey selectElementWithMatcher:grey_allOf(ReaderModeBadge(),
+                                                 grey_interactable(), nil)]
+      performAction:grey_tap()];
+
+  // Verify the Page Action Menu bottom sheet appears and is interactable.
+  id<GREYMatcher> bottomSheet =
+      grey_accessibilityID(kAIHubBottomSheetAccessibilityIdentifier);
+  id<GREYMatcher> readingModeOptionsButton =
+      chrome_test_util::ButtonWithAccessibilityLabelId(
+          IDS_IOS_AI_HUB_READER_MODE_OPTIONS_BUTTON_TITLE);
+  [ChromeEarlGrey
+      waitForSufficientlyVisibleElementWithMatcher:grey_allOf(
+                                                       grey_ancestor(
+                                                           bottomSheet),
+                                                       readingModeOptionsButton,
+                                                       grey_interactable(),
+                                                       nil)];
+
+  // Programmatically hide Reader mode.
+  [ChromeEarlGrey hideReaderMode];
+
+  // Verify the Page Action Menu bottom sheet automatically disappears.
+  [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:bottomSheet];
+}
+
 // Tests that the text zoom UI can be opened from reader mode and that it
 // controls the reader mode font size.
 - (void)testTextZoomInReaderMode {
@@ -1362,46 +1395,8 @@ std::unique_ptr<net::test_server::HttpResponse> HandleReaderModeTestRequests(
                       ContextualPanelEntrypointImageViewMatcher()];
 }
 
-// Tests that disabling kEnableContentSettingsOptionForLinks shows the old
-// Reading Mode toggle in Content Settings.
-- (void)testReaderModeContentSettingsOldToggle {
-  [self loadURLWithOptimizationGuideHints:self.testServer->GetURL(
-                                              "/article.html")];
-
-  // Wait for the contextual panel entrypoint to appear.
-  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
-                      ContextualPanelEntrypointImageViewMatcher()];
-
-  // Open Content Settings.
-  [ChromeEarlGreyUI openSettingsMenu];
-  [ChromeEarlGreyUI
-      tapSettingsMenuButton:chrome_test_util::ContentSettingsButton()];
-
-  // Check that the Reading Mode toggle is visible.
-  id<GREYMatcher> readingModeToggleMatcher =
-      chrome_test_util::TableViewSwitchCell(
-          kSettingsShowReadingModeAvailableCellId, YES);
-  [[EarlGrey selectElementWithMatcher:readingModeToggleMatcher]
-      assertWithMatcher:grey_sufficientlyVisible()];
-
-  // Toggle it OFF.
-  [[EarlGrey selectElementWithMatcher:readingModeToggleMatcher]
-      performAction:chrome_test_util::TurnTableViewSwitchOn(NO)];
-
-  // Go back to the page.
-  [[EarlGrey selectElementWithMatcher:chrome_test_util::SettingsDoneButton()]
-      performAction:grey_tap()];
-
-  // Reload the page to ensure the contextual panel entrypoint is updated.
-  [ChromeEarlGrey reload];
-
-  // The contextual panel entrypoint should be hidden.
-  [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:
-                      ContextualPanelEntrypointImageViewMatcher()];
-}
-
-// Tests that enabling kEnableContentSettingsOptionForLinks shows the new
-// Reading Mode section in Content Settings with multiple options.
+// Tests that the Reading Mode section in Content Settings shows multiple
+// options.
 - (void)testReaderModeContentSettingsNewOptions {
   [self loadURLWithOptimizationGuideHints:self.testServer->GetURL(
                                               "/article.html")];

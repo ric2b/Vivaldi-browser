@@ -5,7 +5,7 @@
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/inactive_tabs/inactive_tabs_view_controller.h"
 
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/inactive_tabs/inactive_tabs_grid_view_controller.h"
@@ -22,7 +22,7 @@
 using vivaldi::IsVivaldiRunning;
 // End Vivaldi
 
-@interface InactiveTabsViewController () <LayoutStateObserver,
+@interface InactiveTabsViewController () <SceneLayoutStateObserver,
                                           UINavigationBarDelegate>
 
 // The embedded navigation bar.
@@ -44,7 +44,7 @@ using vivaldi::IsVivaldiRunning;
   TabGridToolbarBackgroundView* _gradientBackgroundView;
 }
 
-- (void)setLayoutState:(LayoutState*)layoutState {
+- (void)setLayoutState:(SceneLayoutState*)layoutState {
   if (_layoutState == layoutState) {
     return;
   }
@@ -54,9 +54,9 @@ using vivaldi::IsVivaldiRunning;
   [self updateBottomBarConstraints];
 }
 
-#pragma mark - LayoutStateObserver
+#pragma mark - SceneLayoutStateObserver
 
-- (void)layoutState:(LayoutState*)layoutState
+- (void)layoutState:(SceneLayoutState*)layoutState
     didChangeAppBarPosition:(AppBarPosition)appBarPosition {
   [self updateBottomBarConstraints];
 }
@@ -169,11 +169,24 @@ using vivaldi::IsVivaldiRunning;
   [_bottomBar layoutIfNeeded];
   NSString* buttonTitle =
       l10n_util::GetNSString(IDS_IOS_INACTIVE_TABS_CLOSE_ALL_BUTTON);
-  _closeAllInactiveButton = [[UIBarButtonItem alloc]
-      initWithTitle:buttonTitle
-              style:UIBarButtonItemStylePlain
-             target:self
-             action:@selector(didTapCloseAllInactive)];
+  UIButton* closeAllButton;
+  if (@available(iOS 26, *)) {
+    UIButtonConfiguration* buttonConfiguration =
+        [UIButtonConfiguration plainButtonConfiguration];
+    buttonConfiguration.baseForegroundColor =
+        [UIColor colorNamed:kTextPrimaryColor];
+    buttonConfiguration.title = buttonTitle;
+    closeAllButton = [UIButton buttonWithConfiguration:buttonConfiguration
+                                         primaryAction:nil];
+  } else {
+    closeAllButton = [UIButton systemButtonWithPrimaryAction:nil];
+    [closeAllButton setTitle:buttonTitle forState:UIControlStateNormal];
+  }
+  [closeAllButton addTarget:self
+                     action:@selector(didTapCloseAllInactive:)
+           forControlEvents:UIControlEventTouchUpInside];
+  _closeAllInactiveButton =
+      [[UIBarButtonItem alloc] initWithCustomView:closeAllButton];
   _closeAllInactiveButton.accessibilityIdentifier =
       kInactiveTabGridCloseAllButtonIdentifier;
   UIBarButtonItem* flexibleSpace = [[UIBarButtonItem alloc]
@@ -230,9 +243,9 @@ using vivaldi::IsVivaldiRunning;
 #pragma mark - Private
 
 // Called when the user tapped the Close All Inactive button.
-- (void)didTapCloseAllInactive {
+- (void)didTapCloseAllInactive:(UIButton*)sender {
   [self.delegate inactiveTabsViewController:self
-        didTapCloseAllInactiveBarButtonItem:self.closeAllInactiveButton];
+       didTapCloseAllInactiveFromSourceView:sender];
 }
 
 // Updates the bottom bar constraints based on the App Bar position.

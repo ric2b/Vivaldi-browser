@@ -251,6 +251,9 @@ if (enable_printing) {
     } else {
       sources += [ "print_view_manager_basic.cc" ]
     }
+    if (!is_android) {
+      deps += [ "//chrome/browser/ui:browser_window_header" ]
+    }
   }
 
   source_set("unit_tests") {
@@ -261,6 +264,7 @@ if (enable_printing) {
     deps = [
       ":printing",
       "//base",
+      "//chrome/test/base:chrome_render_view_host_test_harness",
       "//content/public/browser",
       "//content/test:test_support",
       "//printing",
@@ -277,7 +281,6 @@ if (enable_printing) {
       ]
       deps += [
         ":test_support",
-        "//chrome/browser/ui",
         "//chrome/browser/ui/webui/print_preview:unit_tests",
         "//chrome/test:test_support",
         "//components/printing/common",
@@ -304,6 +307,8 @@ if (enable_printing) {
       deps = [
         ":printing",
         "//base",
+        "//chrome/browser/ui:browser_commands",
+        "//chrome/browser/ui:browser_window_header",
         "//chrome/common:constants",
         "//chrome/test:test_support",
         "//chrome/test:test_support_ui",
@@ -354,6 +359,27 @@ if (enable_printing) {
           "//chrome/browser/ui",
           "//pdf",
         ]
+      }
+
+      if (enable_print_preview) {
+        sources += [
+          "print_browsertest.cc",
+          "print_browsertest.h",
+          "print_preview_browsertest.cc",
+          "print_preview_browsertest.h",
+          "print_preview_dialog_controller_browsertest.cc",
+        ]
+        deps += [
+          ":test_support",
+          "//chrome/browser/ui:browser_manager_service",
+          "//chrome/browser/ui/webui/print_preview",
+          "//chrome/browser/ui/webui/print_preview:browser_tests",
+          "//printing:test_support",
+        ]
+
+        if (!is_chromeos) {
+          sources += [ "system_access_process_print_browsertest.cc" ]
+        }
       }
     }
   }
@@ -412,6 +438,8 @@ if (enable_print_preview) {
       "test_print_preview_dialog_cloned_observer.h",
       "test_print_preview_observer.cc",
       "test_print_preview_observer.h",
+      "test_print_view_manager.cc",
+      "test_print_view_manager.h",
       "test_print_view_manager_for_request_preview.cc",
       "test_print_view_manager_for_request_preview.h",
     ]
@@ -419,14 +447,14 @@ if (enable_print_preview) {
     public_deps = [
       "//chrome/browser/ui/webui/print_preview",
       "//chrome/test:test_support",
+      "//chrome/test/base:chrome_render_view_host_test_harness",
+      "//ui/base/idle:test_support",
     ]
 
     deps = [
       ":printing",
       "//base",
-      "//chrome/browser",
       "//chrome/browser:test_support",
-      "//chrome/browser/ui",
       "//chrome/services/printing/public/mojom",
       "//content/public/browser",
       "//content/test:test_support",

@@ -40,7 +40,11 @@
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #include "app/vivaldi_apptools.h"
+// Vivaldi VAB-12623: browser finder pulls in desktop-only browser.h; unused here and
+// unavailable on (desktop-)Android.
+#if !BUILDFLAG(IS_ANDROID)
 #include "browser/vivaldi_browser_finder.h"
+#endif
 
 namespace extensions {
 

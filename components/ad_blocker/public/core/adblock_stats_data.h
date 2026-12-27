@@ -6,54 +6,46 @@
 #include <string>
 #include <vector>
 #include "base/time/time.h"
+#include "components/ad_blocker/public/core/adblock_rule_source.h"
 
 namespace adblock_filter {
 
+// Data used to report on number of blocked requests.
 class StatsData {
  public:
-  // Tracked types for Privacy Dashboard stats.
-  enum class EntryType {
-    WEBSITE,
-    TRACKER_AND_ADS,
-  };
   struct Entry {
-    std::string host;
-    int64_t ad_count{0};
-    int64_t tracker_count{0};
+    bool operator<(const Entry& other) const;
 
-    bool operator<(const Entry& other) const {
-      return (tracker_count + ad_count) <
-                 (other.tracker_count + other.ad_count) &&
-             host < other.host;
-    }
+    // Total number of requests blocked for `host`
+    int64_t total_count = 0;
+
+    // Either the host that was blocked, or the host of the website under which
+    // the request was blocked.
+    std::string host;
+
+    // Number of request blocked for `hosts`, separated by the purpose of the
+    // request.
+    RuleSource::PurposeArray<int64_t> counts{};
   };
   using Entries = std::vector<Entry>;
 
-  StatsData();
-  ~StatsData();
+  virtual ~StatsData();
 
-  StatsData(StatsData&& other);
-  StatsData& operator=(StatsData&& other);
+  // Returns the first point in time from which we have recorded data that we
+  // can report. This is the time at which the counters were first initialized,
+  // or the last time they were reset.
+  virtual base::Time ReportingStart() const = 0;
 
-  StatsData(const StatsData&) = delete;
-  StatsData& operator=(const StatsData&) = delete;
+  // Counts of how many requests were blocked when loading a given website.
+  virtual const Entries& ForDomainEntries() const = 0;
 
-  void AddEntry(const Entry& entry, EntryType type);
-  void SetReportingStart(base::Time timestamp);
+  // Count of how many requests from a host domain were blocked.
+  virtual const Entries& HostEntries() const = 0;
 
-  base::Time ReportingStart() const { return reporting_start_timestamp_; }
-  const Entries& WebsiteEntries() const { return website_entries_; }
-  const Entries& TrackerEntries() const { return tracker_entries_; }
-
-  int64_t TotalAdsBlocked() const { return total_ads_blocked_; }
-  int64_t TotalTrackersBlocked() const { return total_trackers_blocked_; }
-
- private:
-  base::Time reporting_start_timestamp_;
-  Entries website_entries_;
-  Entries tracker_entries_;
-  int64_t total_ads_blocked_{0};
-  int64_t total_trackers_blocked_{0};
+  // Grand total of how many requests were blocked, separated by the purpose of
+  // the blocked request.
+  virtual const RuleSource::PurposeArray<int64_t>& TotalRequestsBlocked()
+      const = 0;
 };
 
 }  // namespace adblock_filter

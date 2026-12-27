@@ -60,9 +60,12 @@
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/web_contents.h"
+#include "extensions/buildflags/buildflags.h"
 #include "net/base/url_util.h"
 #include "net/cert/x509_util.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/extensions/api/safe_browsing_private/safe_browsing_private_event_router.h"
@@ -83,8 +86,6 @@ namespace {
 
 constexpr int kDownloadAttributionUserGestureLimit = 2;
 constexpr int kDownloadAttributionUserGestureLimitForExtendedReporting = 5;
-
-constexpr base::TimeDelta kDownloadRequestTimeoutMs = base::Milliseconds(7000);
 
 bool IsDownloadSecuritySensitive(safe_browsing::DownloadCheckResult result) {
   using Result = safe_browsing::DownloadCheckResult;
@@ -400,9 +401,9 @@ void DownloadProtectionService::ShowDetailsForDownload(
   }
 
   navigator->OpenURL(
-      content::OpenURLParams(learn_more_url, content::Referrer(),
-                             WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                             ui::PAGE_TRANSITION_LINK, false),
+      content::OpenURLParams::CreateBrowserInitiated(
+          learn_more_url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+          ui::PAGE_TRANSITION_LINK),
       /*navigation_handle_callback=*/{});
 }
 
@@ -634,9 +635,11 @@ void DownloadProtectionService::OnDangerousDownloadOpened(
     referrer_chain = GetOrIdentifyReferrerChainForEnterprise(*item);
   }
 
-  google::protobuf::RepeatedPtrField<std::string> frame_urls =
-      CollectFrameUrls(content::DownloadItemUtils::GetWebContents(item),
-                       enterprise_connectors::DeepScanAccessPoint::DOWNLOAD);
+  google::protobuf::RepeatedPtrField<std::string> frame_urls = CollectFrameUrls(
+      content::DownloadItemUtils::GetWebContents(item),
+      enterprise_connectors::DeepScanAccessPoint::DOWNLOAD,
+      std::make_optional(
+          content::DownloadItemUtils::GetRenderFrameHostId(item)));
 
   // A download with a verdict of "sensitive data warning" can be opened and
   // |item->IsDangerous()| will return |true| for it but the reported event
@@ -677,8 +680,13 @@ const GURL& DownloadProtectionService::GetDownloadRequestUrl() const {
   return delegate_->GetDownloadRequestUrl();
 }
 
+void DownloadProtectionService::SetDownloadRequestTimeoutForTesting(
+    base::TimeDelta timeout) {
+  download_request_timeout_ = timeout;
+}
+
 base::TimeDelta DownloadProtectionService::GetDownloadRequestTimeout() const {
-  return kDownloadRequestTimeoutMs;
+  return download_request_timeout_;
 }
 
 bool DownloadProtectionService::MaybeBeginFeedbackForDownload(

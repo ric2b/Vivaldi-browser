@@ -11,13 +11,19 @@
 #include <variant>
 #include <vector>
 
+#include "base/check.h"
 #include "base/check_op.h"
+#include "base/containers/to_vector.h"
+#include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
+#include "base/types/optional_ref.h"
 #include "chrome/browser/android/preferences/autofill/settings_navigation_helper.h"
 #include "chrome/browser/autofill/personal_data_manager_factory.h"
 #include "chrome/browser/autofill/ui/ui_util.h"
@@ -30,24 +36,36 @@
 #include "chrome/browser/ui/autofill/autofill_suggestion_controller_utils.h"
 #include "chrome/browser/ui/autofill/chrome_autofill_client.h"
 #include "chrome/browser/ui/autofill/next_idle_barrier.h"
+#include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/renderer_forms_from_browser_form.h"
 #include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
+#include "components/autofill/core/browser/data_manager/autofill_ai/entity_data_manager.h"
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
+#include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type.h"
 #include "components/autofill/core/browser/filling/filling_product.h"
+#include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_labels.h"
+#include "components/autofill/core/browser/metrics/autofill_metrics_util.h"
 #include "components/autofill/core/browser/suggestions/suggestion_hiding_reason.h"
 #include "components/autofill/core/browser/suggestions/suggestion_type.h"
+#include "components/autofill/core/browser/suggestions/suggestion_util.h"
 #include "components/autofill/core/browser/ui/autofill_suggestion_delegate.h"
 #include "components/autofill/core/browser/ui/popup_open_enums.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_util.h"
+#include "components/input/native_web_keyboard_event.h"
 #include "components/password_manager/core/browser/password_manager_metrics_util.h"
 #include "components/strings/grit/components_strings.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/pointer/pointer_device.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "url/gurl.h"
 
 namespace autofill {
 
@@ -57,8 +75,16 @@ using FillingSource = ManualFillingController::FillingSource;
 using RemovalConfirmationText =
     AutofillKeyboardAccessoryController::RemovalConfirmationText;
 
-constexpr std::u16string_view kLabelSeparator = u" ";
+bool HasPointerAndHoverSupport() {
+  const auto [pointer_types, hover_types] =
+      ui::GetAvailablePointerAndHoverTypes();
+  return (pointer_types & ui::POINTER_TYPE_FINE) &&
+         (hover_types & ui::HOVER_TYPE_HOVER);
+}
+
+constexpr std::u16string_view kPasswordLabelSeparator = u" ";
 constexpr size_t kMaxBulletCount = 8;
+constexpr size_t kMaxDisplayedSources = 5;
 
 constexpr std::u16string_view kHomeAddressManagementUrl =
     u"https://myaccount.google.com/address/"
@@ -86,7 +112,7 @@ Suggestion::Text FormatLabelsByFillingProduct(
       return Suggestion::Text(
           additional_label.empty()
               ? ExtractPassword(label)
-              : base::StrCat({additional_label, kLabelSeparator,
+              : base::StrCat({additional_label, kPasswordLabelSeparator,
                               ExtractPassword(label)}));
     case FillingProduct::kAddress:
     case FillingProduct::kCreditCard:
@@ -132,7 +158,7 @@ std::u16string GetAccountEmail(content::WebContents* web_contents) {
   const std::optional<AccountInfo> account =
       GetPrimaryAccountInfoFromBrowserContext(
           web_contents->GetBrowserContext());
-  return account ? base::UTF8ToUTF16(account->email) : std::u16string();
+  return account ? base::UTF8ToUTF16(account->GetEmail()) : std::u16string();
 }
 
 // Gets the text for a dialog to confirm removing an autocomplete suggestion.
@@ -247,15 +273,94 @@ std::u16string GetAccountEmail(content::WebContents* web_contents) {
   return true;
 }
 
-}  // namespace
+struct AutofillAiSuggestionDetailsText {
+  std::u16string title;
+  std::u16string body;
+  std::u16string confirm_button_text;
+  std::u16string primary_button_text;
+};
 
+std::u16string GetAutofillAiSuggestionTitle(const EntityInstance& entity,
+                                            std::string_view app_locale) {
+  const std::vector<EntityLabel> labels =
+      GetLabelsForEntities({&entity},
+                           /*attribute_types_to_ignore=*/{},
+                           /*only_disambiguating_types=*/true,
+                           /*obfuscate_sensitive_types=*/false, app_locale);
+  const std::u16string first_disambiguating_label =
+      (!labels.empty() && !labels[0].empty()) ? labels[0][0] : std::u16string();
+
+  if (first_disambiguating_label.empty()) {
+    return entity.type().GetNameForI18n();
+  }
+  if (base::i18n::IsRTL()) {
+    return base::StrCat({first_disambiguating_label, autofill::kLabelSeparator,
+                         entity.type().GetNameForI18n()});
+  }
+  return base::StrCat({entity.type().GetNameForI18n(),
+                       autofill::kLabelSeparator, first_disambiguating_label});
+}
+
+// Gets the text for a dialog to confirm suppressing an Autofill AI suggestion.
+[[nodiscard]] AutofillAiSuggestionDetailsText
+GetAutofillAiSuggestionDetailsText(
+    const EntityInstance& entity,
+    std::string_view app_locale,
+    const std::vector<EntityInstance::PersonalContextRecordTypePayload::Source>&
+        sources) {
+  CHECK(!sources.empty());
+  return AutofillAiSuggestionDetailsText{
+      .title = GetAutofillAiSuggestionTitle(entity, app_locale),
+      .body =
+          l10n_util::GetStringUTF16(IDS_AUTOFILL_AI_SUPPRESSION_DIALOG_BODY),
+      .confirm_button_text = l10n_util::GetStringUTF16(
+          IDS_AUTOFILL_AI_SUPPRESSION_DIALOG_SECONDARY_BUTTON),
+      .primary_button_text = l10n_util::GetStringUTF16(
+          IDS_AUTOFILL_AI_SUPPRESSION_DIALOG_PRIMARY_BUTTON),
+  };
+}
+
+base::optional_ref<const EntityInstance> GetPersonalContextEntityForSuggestion(
+    const Suggestion& suggestion,
+    const ContentAutofillClient& client) {
+  const EntityDataManager* edm = client.GetEntityDataManager();
+  if (!edm) {
+    return std::nullopt;
+  }
+  const auto* ai_payload =
+      std::get_if<Suggestion::AutofillAiPayload>(&suggestion.payload);
+  if (!ai_payload) {
+    return std::nullopt;
+  }
+  base::optional_ref<const EntityInstance> entity =
+      edm->GetEntityInstance(ai_payload->guid);
+  if (!entity.has_value()) {
+    return std::nullopt;
+  }
+  switch (entity->record_type()) {
+    case EntityInstance::RecordType::kPersonalContext:
+      return entity;
+    case EntityInstance::RecordType::kLocal:
+    case EntityInstance::RecordType::kServerWallet:
+      // Suppression confirmation is only supported for ambient Personal
+      // Context entities suggested by Gemini. Local entities and Wallet
+      // passes are managed through settings/Wallet and do not support
+      // suppression.
+      return std::nullopt;
+  }
+  NOTREACHED();
+}
+
+}  // namespace
 
 bool AutofillKeyboardAccessoryControllerImpl::MayRecycle(
     base::WeakPtr<AutofillSuggestionDelegate> delegate,
     content::WebContents* web_contents,
+    const LocalFrameToken& anchor_frame_token,
     AutofillSuggestionTriggerSource trigger_source) const {
   return delegate_.get() == delegate.get() &&
          container_view() == web_contents->GetNativeView() &&
+         GetAnchorFrameToken() == anchor_frame_token &&
          GetSuggestionTriggerSource() == trigger_source;
 }
 
@@ -267,6 +372,8 @@ void AutofillKeyboardAccessoryControllerImpl::Recycle(
   }
   controller_common_ = std::move(controller_common);
   suggestions_.clear();
+  key_press_registration_.Unregister();
+  mouse_metrics_recorder_.reset();
 }
 
 AutofillKeyboardAccessoryControllerImpl::
@@ -298,6 +405,7 @@ void AutofillKeyboardAccessoryControllerImpl::Hide(
     delegate_->ClearPreviewedForm();
     delegate_->OnSuggestionsHidden(reason);
   }
+  key_press_registration_.Unregister();
   popup_hide_helper_.reset();
   AutofillMetrics::LogAutofillSuggestionHidingReason(
       suggestions_filling_product_, reason);
@@ -305,6 +413,8 @@ void AutofillKeyboardAccessoryControllerImpl::Hide(
 }
 
 void AutofillKeyboardAccessoryControllerImpl::HideViewAndDie() {
+  mouse_metrics_recorder_.reset();
+
   // Invalidates in particular ChromeAutofillClient's WeakPtr to `this`, which
   // prevents recursive calls triggered by `view_->Hide()`
   // (crbug.com/40204318).
@@ -313,13 +423,11 @@ void AutofillKeyboardAccessoryControllerImpl::HideViewAndDie() {
   // Mark the popup-like filling sources as unavailable.
   // Note: We don't invoke ManualFillingController::Hide() here, as we might
   // switch between text input fields.
-  if (web_contents_) {
-    if (base::WeakPtr<ManualFillingController> manual_filling_controller =
-            ManualFillingController::GetOrCreate(web_contents_.get())) {
-      manual_filling_controller->UpdateSourceAvailability(
-          FillingSource::AUTOFILL,
-          /*has_suggestions=*/false);
-    }
+  if (base::WeakPtr<ManualFillingController> manual_filling_controller =
+          GetManualFillingController()) {
+    manual_filling_controller->UpdateSourceAvailability(
+        FillingSource::AUTOFILL,
+        /*has_suggestions=*/false);
   }
 
   // TODO(crbug.com/40230669, crbug.com/40207703): Move this into the
@@ -342,6 +450,39 @@ void AutofillKeyboardAccessoryControllerImpl::HideViewAndDie() {
             delete weak_this.get();
           },
           self_deletion_weak_ptr_factory_.GetWeakPtr()));
+}
+
+void AutofillKeyboardAccessoryWithMouseMetricsRecorder::RecordShown(
+    FillingProduct filling_product) {
+  if (has_logged_shown_) {
+    return;
+  }
+  has_logged_shown_ = true;
+  AutofillMetrics::LogKeyboardAccessoryInteractionWithMouse(
+      filling_product,
+      AutofillMetrics::AutofillKeyboardAccessoryInteraction::kAccessoryShown);
+}
+
+void AutofillKeyboardAccessoryWithMouseMetricsRecorder::RecordSelected(
+    FillingProduct filling_product) {
+  if (has_logged_selected_) {
+    return;
+  }
+  has_logged_selected_ = true;
+  AutofillMetrics::LogKeyboardAccessoryInteractionWithMouse(
+      filling_product, AutofillMetrics::AutofillKeyboardAccessoryInteraction::
+                           kSuggestionSelected);
+}
+
+void AutofillKeyboardAccessoryWithMouseMetricsRecorder::RecordAccepted(
+    FillingProduct filling_product) {
+  if (has_logged_accepted_) {
+    return;
+  }
+  has_logged_accepted_ = true;
+  AutofillMetrics::LogKeyboardAccessoryInteractionWithMouse(
+      filling_product, AutofillMetrics::AutofillKeyboardAccessoryInteraction::
+                           kSuggestionAccepted);
 }
 
 void AutofillKeyboardAccessoryControllerImpl::ViewDestroyed() {
@@ -373,10 +514,12 @@ AutofillKeyboardAccessoryControllerImpl::GetElementTextDirection() const {
 }
 
 void AutofillKeyboardAccessoryControllerImpl::OnSuggestionsChanged() {
+  SetSelectedSuggestionIndex(std::nullopt);
+
   // Assume that suggestions are (still) available. If this is wrong, the method
   // `HideViewAndDie` will be called soon after and will hide all suggestions.
   if (base::WeakPtr<ManualFillingController> manual_filling_controller =
-          ManualFillingController::GetOrCreate(web_contents_.get())) {
+          GetManualFillingController()) {
     manual_filling_controller->UpdateSourceAvailability(
         FillingSource::AUTOFILL,
         /*has_suggestions=*/true);
@@ -396,10 +539,12 @@ void AutofillKeyboardAccessoryControllerImpl::OnSuggestionsChanged() {
 
 void AutofillKeyboardAccessoryControllerImpl::AcceptSuggestion(
     int index,
-    AutofillMetrics::SuggestionAcceptedMethod accept_method) {
+    AutofillMetrics::SuggestionAcceptedMethod accept_method,
+    bool was_obscured) {
   // Ignore clicks immediately after the popup was shown. This is to prevent
   // users accidentally accepting suggestions (crbug.com/40058217).
-  if (!barrier_for_accepting_.value() && !disable_threshold_for_testing_) {
+  if ((!barrier_for_accepting_ || !barrier_for_accepting_->value()) &&
+      !disable_threshold_for_testing_) {
     return;
   }
 
@@ -423,8 +568,10 @@ void AutofillKeyboardAccessoryControllerImpl::AcceptSuggestion(
     return;
   }
 
+  SetSelectedSuggestionIndex(std::nullopt);
+
   if (base::WeakPtr<ManualFillingController> manual_filling_controller =
-          ManualFillingController::GetOrCreate(web_contents_.get())) {
+          GetManualFillingController()) {
     bool is_loading = false;
     if (const auto* ai_payload =
             std::get_if<Suggestion::AutofillAiPayload>(&suggestion.payload)) {
@@ -450,22 +597,27 @@ void AutofillKeyboardAccessoryControllerImpl::AcceptSuggestion(
 
   base::UmaHistogramEnumeration("Autofill.SuggestionAccepted.Method",
                                 accept_method);
+  if (mouse_metrics_recorder_) {
+    mouse_metrics_recorder_->RecordAccepted(suggestions_filling_product_);
+  }
   delegate_->DidAcceptSuggestion(
-      suggestion, AutofillSuggestionDelegate::SuggestionMetadata{
-                      .multi_index = {static_cast<size_t>(index)}});
+      suggestion,
+      AutofillSuggestionDelegate::SuggestionMetadata{
+          .multi_index = {static_cast<size_t>(index)},
+          .was_obscured = was_obscured},
+      controller_common_.form_id, controller_common_.field_id);
 }
 
-bool AutofillKeyboardAccessoryControllerImpl::RemoveSuggestion(
-    int index,
-    AutofillMetrics::SingleEntryRemovalMethod removal_method) {
-  CHECK_EQ(removal_method,
-           AutofillMetrics::SingleEntryRemovalMethod::kKeyboardAccessory);
+bool AutofillKeyboardAccessoryControllerImpl::RemoveSuggestion(int index) {
   if (base::checked_cast<size_t>(index) >= suggestions_.size()) {
     return false;
   }
   RemovalConfirmationText removal_text;
   if (!GetRemovalConfirmationText(index, &removal_text)) {
     return false;
+  }
+  if (selected_suggestion_index_) {
+    UnselectSuggestion();
   }
 
   view_->ConfirmDeletion(
@@ -518,8 +670,9 @@ void AutofillKeyboardAccessoryControllerImpl::OnDeletionDialogClosed(
       // recorded even if user canceled the dialog.
       break;
     case FillingProduct::kAutocomplete:
-      AutofillMetrics::OnAutocompleteSuggestionDeleted(
-          AutofillMetrics::SingleEntryRemovalMethod::kKeyboardAccessory);
+      AutofillMetrics::LogAutocompleteEvent(
+          AutofillMetrics::AutocompleteEvent::AUTOCOMPLETE_SUGGESTION_DELETED,
+          suggestion);
       break;
     case FillingProduct::kCreditCard:
       // TODO(crbug.com/41482065): Add metrics for credit cards.
@@ -581,41 +734,34 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
     std::vector<Suggestion> suggestions,
     AutofillSuggestionTriggerSource trigger_source,
     AutoselectFirstSuggestion autoselect_first_suggestion,
-    AutofillSuggestionsIgnoreFocusLoss ignore_focus_loss) {
+    AutofillSuggestionsIgnoreFocusLoss ignore_focus_loss,
+    std::u16string search_bar_initial_value) {
+  if (!mouse_metrics_recorder_ && HasPointerAndHoverSupport()) {
+    mouse_metrics_recorder_.emplace();
+  }
+  // TODO(crbug.com/535486238): Plumb search_bar_initial_value through to the
+  // UI.
+  SetSelectedSuggestionIndex(std::nullopt);
   ui_session_id_ = ui_session_id;
-  suggestions_filling_product_ =
-      !suggestions.empty() && IsStandaloneSuggestionType(suggestions[0].type)
-          ? GetFillingProductFromSuggestionType(suggestions[0].type)
-          : FillingProduct::kNone;
+  suggestions_filling_product_ = GetFillingProductFromSuggestionTypes(
+      base::ToVector(suggestions, &Suggestion::type), trigger_source);
   if (auto* rwhv = web_contents_->GetRenderWidgetHostView();
       !rwhv || !rwhv->HasFocus()) {
     Hide(SuggestionHidingReason::kNoFrameHasFocus);
     return;
   }
 
-  content::RenderFrameHost* rfh = nullptr;
-  if (base::FeatureList::IsEnabled(features::kAutofillSimplifyFocusCheck)) {
-    rfh = FindRenderFrameHostByToken(*web_contents_,
-                                     controller_common_.frame_token);
-  } else {
-    // The focused frame may be different from the one one the controller is
-    // anchored to. This happens in two scenarios:
-    // - With frame-transcending forms: the focused frame is subframe, whose
-    //   form has been flattened into an ancestor form.
-    // - With race conditions: while Autofill parsed the form, the focused may
-    //   have moved to another frame.
-    // We support the case where the focused frame is a descendant of the
-    // `delegate_`'s frame. We observe the focused frame's RenderFrameDeleted()
-    // event.
-    rfh = web_contents_->GetFocusedFrame();
-    content::RenderFrameHost* anchor_rfh = FindRenderFrameHostByToken(
-        *web_contents_, controller_common_.frame_token);
-    if (!rfh || !delegate_ || !IsAncestorOf(anchor_rfh, rfh)) {
-      rfh = nullptr;
-    }
-  }
-
+  content::RenderFrameHost* rfh = FindRenderFrameHostByToken(
+      *web_contents_, controller_common_.field_id.frame_token);
   if (!rfh) {
+    Hide(SuggestionHidingReason::kNoFrameHasFocus);
+    return;
+  }
+  if (rfh != web_contents_->GetFocusedFrame() &&
+      base::FeatureList::IsEnabled(
+          features::kAutofillRequireFocusInFrameForSuggestions)) {
+    base::UmaHistogramEnumeration("Autofill.SuggestionSuppressionDueToNoFocus",
+                                  trigger_source);
     Hide(SuggestionHidingReason::kNoFrameHasFocus);
     return;
   }
@@ -660,7 +806,7 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
       view_->Show();
     }
     if (base::WeakPtr<ManualFillingController> manual_filling_controller =
-            ManualFillingController::GetOrCreate(web_contents_.get())) {
+            GetManualFillingController()) {
       manual_filling_controller->UpdateSourceAvailability(
           FillingSource::AUTOFILL, !suggestions_.empty());
     }
@@ -669,10 +815,31 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
     }
   }
 
-  barrier_for_accepting_ = NextIdleBarrier::CreateNextIdleBarrierWithDelay(
-      kIgnoreEarlyClicksOnSuggestionsDuration);
+  if (base::FeatureList::IsEnabled(
+          features::kAutofillAndroidKeyboardAccessoryHoverPreview)) {
+    key_press_registration_.Register(
+        rfh,
+        base::BindRepeating(
+            // Cannot bind HandleKeyPressEvent() directly because of its
+            // return value.
+            [](base::WeakPtr<AutofillKeyboardAccessoryControllerImpl> weak_this,
+               const input::NativeWebKeyboardEvent& event) {
+              return weak_this && weak_this->HandleKeyPressEvent(event);
+            },
+            weak_ptr_factory_.GetWeakPtr()));
+  }
+
+  if (!barrier_for_accepting_ || ShouldResetIdleBarrier(trigger_source_)) {
+    barrier_for_accepting_ = NextIdleBarrier::CreateNextIdleBarrierWithDelay(
+        kIgnoreEarlyClicksOnSuggestionsDuration);
+  }
   // TODO(crbug.com/364165357): Use actually shown suggestions.
-  delegate_->OnSuggestionsShown(suggestions_, std::nullopt);
+  delegate_->OnSuggestionsShown(suggestions_, /*metadata=*/{});
+
+  if (mouse_metrics_recorder_ && view_ && HasSuggestions() &&
+      autofill_metrics::ShouldLogAutofillSuggestionShown(trigger_source_)) {
+    mouse_metrics_recorder_->RecordShown(suggestions_filling_product_);
+  }
 }
 
 std::optional<AutofillSuggestionController::UiSessionId>
@@ -695,6 +862,11 @@ void AutofillKeyboardAccessoryControllerImpl::UpdateDataListValues(
   } else {
     Hide(SuggestionHidingReason::kNoSuggestions);
   }
+}
+
+const LocalFrameToken&
+AutofillKeyboardAccessoryControllerImpl::GetAnchorFrameToken() const {
+  return controller_common_.field_id.frame_token;
 }
 
 bool AutofillKeyboardAccessoryControllerImpl::HasSuggestions() const {
@@ -734,6 +906,82 @@ bool AutofillKeyboardAccessoryControllerImpl::GetRemovalConfirmationText(
   return false;
 }
 
+bool AutofillKeyboardAccessoryControllerImpl::ShowAutofillAiSuggestionDetails(
+    size_t index) {
+  if (!base::FeatureList::IsEnabled(
+          features::kAutofillAmbientAutofillSuppression)) {
+    return false;
+  }
+  if (index >= suggestions_.size()) {
+    return false;
+  }
+  if (!std::holds_alternative<Suggestion::AutofillAiPayload>(
+          suggestions_[index].payload)) {
+    return false;
+  }
+  ContentAutofillClient* client =
+      ContentAutofillClient::FromWebContents(web_contents_.get());
+  if (!client) {
+    return false;
+  }
+  if (base::optional_ref<const EntityInstance> entity =
+          GetPersonalContextEntityForSuggestion(suggestions_[index], *client)) {
+    SetSelectedSuggestionIndex(std::nullopt);
+    const EntityInstance::PersonalContextRecordTypePayload& payload =
+        std::get<EntityInstance::PersonalContextRecordTypePayload>(
+            entity->record_type_data());
+    CHECK(std::ranges::all_of(
+        payload.sources, &GURL::is_valid,
+        &EntityInstance::PersonalContextRecordTypePayload::Source::url));
+    const size_t count = std::min(payload.sources.size(), kMaxDisplayedSources);
+    std::vector<EntityInstance::PersonalContextRecordTypePayload::Source>
+        sources(payload.sources.begin(), payload.sources.begin() + count);
+    AutofillAiSuggestionDetailsText details_text =
+        GetAutofillAiSuggestionDetailsText(*entity, client->GetAppLocale(),
+                                           sources);
+    view_->ShowAutofillAiSuggestionDetails(
+        details_text.title, details_text.body, details_text.confirm_button_text,
+        details_text.primary_button_text, std::move(sources),
+        base::BindOnce(&AutofillKeyboardAccessoryControllerImpl::
+                           OnAutofillAiSuppressionDialogClosed,
+                       GetWeakPtr(), suggestions_[index]));
+    return true;
+  }
+  return false;
+}
+
+void AutofillKeyboardAccessoryControllerImpl::
+    OnAutofillAiSuppressionDialogClosed(const Suggestion& suggestion,
+                                        bool confirmed) {
+  if (!confirmed) {
+    return;
+  }
+  auto it = std::ranges::find(suggestions_, suggestion);
+  if (it == suggestions_.end()) {
+    return;
+  }
+  CHECK_EQ(suggestions_.size(), labels_.size());
+
+  // Suppress suggestion in data model & clear if already previewing.
+  if (!delegate_ || !delegate_->RemoveSuggestion(suggestion)) {
+    return;
+  }
+  delegate_->ClearPreviewedForm();
+
+  // Remove the suppressed element visually.
+  const size_t index = std::distance(suggestions_.begin(), it);
+  suggestions_.erase(it);
+  labels_.erase(labels_.begin() + index);
+
+  // Update the accessory to remove the item from the view or hide it if nothing
+  // worth showing is left.
+  if (HasSuggestions()) {
+    OnSuggestionsChanged();
+  } else {
+    Hide(SuggestionHidingReason::kNoSuggestions);
+  }
+}
+
 void AutofillKeyboardAccessoryControllerImpl::OpenSettingsForEntityType(
     int32_t entity_type) {
   if (!web_contents_) {
@@ -769,10 +1017,100 @@ void AutofillKeyboardAccessoryControllerImpl::OpenSettingsForEntityType(
   }
 }
 
+void AutofillKeyboardAccessoryControllerImpl::SelectSuggestion(int index) {
+  if (!base::FeatureList::IsEnabled(
+          autofill::features::kAutofillAndroidKeyboardAccessoryHoverPreview)) {
+    return;
+  }
+
+  if (!delegate_) {
+    return;
+  }
+
+  if (base::checked_cast<size_t>(index) >= suggestions_.size()) {
+    return;
+  }
+
+  if (selected_suggestion_index_ == index) {
+    return;
+  }
+
+  // If the mouse pointer is locked by the webpage, hide the suggestions to
+  // prevent unexpected or untrusted interactions.
+  if (IsPointerLocked(web_contents_.get())) {
+    Hide(SuggestionHidingReason::kMouseLocked);
+    return;
+  }
+
+  SetSelectedSuggestionIndex(index);
+
+  const Suggestion& suggestion = GetSuggestionAt(index);
+
+  if (suggestion.IsSelectable()) {
+    if (mouse_metrics_recorder_) {
+      mouse_metrics_recorder_->RecordSelected(suggestions_filling_product_);
+    }
+    delegate_->DidSelectSuggestion(suggestion, controller_common_.form_id,
+                                   controller_common_.field_id);
+  } else {
+    delegate_->ClearPreviewedForm();
+  }
+}
+
+void AutofillKeyboardAccessoryControllerImpl::UnselectSuggestion() {
+  if (!base::FeatureList::IsEnabled(
+          autofill::features::kAutofillAndroidKeyboardAccessoryHoverPreview)) {
+    return;
+  }
+
+  SetSelectedSuggestionIndex(std::nullopt);
+
+  if (delegate_) {
+    delegate_->ClearPreviewedForm();
+  }
+}
+
+void AutofillKeyboardAccessoryControllerImpl::UnselectSuggestionIfSelected(
+    int index) {
+  if (selected_suggestion_index_ != index) {
+    return;
+  }
+  UnselectSuggestion();
+}
+
+void AutofillKeyboardAccessoryControllerImpl::SetSelectedSuggestionIndex(
+    std::optional<int> index) {
+  is_suggestion_navigation_active_ = index.has_value();
+  if (selected_suggestion_index_ == index) {
+    return;
+  }
+  selected_suggestion_index_ = index;
+  if (base::WeakPtr<ManualFillingController> manual_filling_controller =
+          GetManualFillingController()) {
+    manual_filling_controller->SetSelectedSuggestion(index);
+  }
+}
+
+base::WeakPtr<ManualFillingController>
+AutofillKeyboardAccessoryControllerImpl::GetManualFillingController() {
+  if (!web_contents_) {
+    return nullptr;
+  }
+  return ManualFillingController::GetOrCreate(web_contents_.get());
+}
+
+bool AutofillKeyboardAccessoryControllerImpl::TryNavigateSuggestions(
+    NavigationDirection direction) {
+  base::WeakPtr<ManualFillingController> manual_filling_controller =
+      GetManualFillingController();
+  return manual_filling_controller &&
+         manual_filling_controller->NavigateSuggestions(direction);
+}
+
 void AutofillKeyboardAccessoryControllerImpl::
     OrderSuggestionsAndCreateLabels() {
   // If there is an Undo suggestion, move it to the front.
-  if (auto it = std::ranges::find(suggestions_, SuggestionType::kUndoOrClear,
+  if (auto it = std::ranges::find(suggestions_, SuggestionType::kUndo,
                                   &Suggestion::type);
       it != suggestions_.end()) {
     std::rotate(suggestions_.begin(), it, it + 1);
@@ -782,6 +1120,99 @@ void AutofillKeyboardAccessoryControllerImpl::
   labels_.reserve(suggestions_.size());
   for (const Suggestion& suggestion : suggestions_) {
     labels_.push_back(CreateLabel(suggestion));
+  }
+}
+
+bool AutofillKeyboardAccessoryControllerImpl::HandleKeyPressEvent(
+    const input::NativeWebKeyboardEvent& event) {
+  if (!base::FeatureList::IsEnabled(
+          autofill::features::kAutofillAndroidKeyboardAccessoryHoverPreview)) {
+    return false;
+  }
+
+  const std::optional<int> selected_index =
+      selected_suggestion_index_.has_value() &&
+              base::checked_cast<size_t>(*selected_suggestion_index_) <
+                  suggestions_.size()
+          ? selected_suggestion_index_
+          : std::nullopt;
+
+  switch (event.windows_key_code) {
+    case ui::VKEY_UP:
+    case ui::VKEY_DOWN: {
+      // Arrow Up/Down toggles the suggestion navigation mode. This way arrow
+      // Left/Right keep their default behavior (moving the text caret between
+      // the characters of the typed text) until the user explicitly asks to
+      // navigate the suggestions.
+      if (event.GetModifiers() & blink::WebInputEvent::kKeyModifiers) {
+        return false;
+      }
+      if (suggestions_.empty()) {
+        return false;
+      }
+      if (is_suggestion_navigation_active_) {
+        // Leave the navigation mode and restore the caret movement behavior.
+        UnselectSuggestion();
+        return true;
+      }
+      // Enter the navigation mode and select the first suggestion. If the
+      // accessory bar has nothing to navigate, the mode is not entered and the
+      // event is propagated so that it keeps its default behavior.
+      is_suggestion_navigation_active_ =
+          TryNavigateSuggestions(NavigationDirection::kForward);
+      return is_suggestion_navigation_active_;
+    }
+    case ui::VKEY_LEFT:
+    case ui::VKEY_RIGHT: {
+      // Outside of the navigation mode, arrow Left/Right must move the text
+      // caret instead of the suggestion selection.
+      if (!is_suggestion_navigation_active_) {
+        return false;
+      }
+      return TryNavigateSuggestions(event.windows_key_code == ui::VKEY_RIGHT
+                                        ? NavigationDirection::kForward
+                                        : NavigationDirection::kBackward);
+    }
+    case ui::VKEY_TAB: {
+      // We want TAB or Shift+TAB press to cause the selected suggestion to be
+      // accepted, but still return false so the tab key press propagates and
+      // changes the cursor location.
+      // We do not want to handle Mod+TAB for other modifiers because this may
+      // have other purposes (e.g., change the tab).
+      const bool has_non_shift_modifier =
+          (event.GetModifiers() & blink::WebInputEvent::kKeyModifiers &
+           ~blink::WebInputEvent::kShiftKey);
+      if (!has_non_shift_modifier && selected_index) {
+        // TODO(crbug.com/561395976): Pass `was_obscured` from Java.
+        AcceptSuggestion(*selected_index,
+                         AutofillMetrics::SuggestionAcceptedMethod::kKeyboard,
+                         /*was_obscured=*/false);
+      }
+      return false;
+    }
+    case ui::VKEY_RETURN: {
+      const bool has_modifier =
+          event.GetModifiers() & blink::WebInputEvent::kKeyModifiers;
+      if (!has_modifier && selected_index) {
+        // TODO(crbug.com/561395976): Pass `was_obscured` from Java.
+        AcceptSuggestion(*selected_index,
+                         AutofillMetrics::SuggestionAcceptedMethod::kKeyboard,
+                         /*was_obscured=*/false);
+        return true;
+      }
+      return false;
+    }
+    case ui::VKEY_ESCAPE: {
+      base::WeakPtr<ManualFillingController> manual_filling_controller =
+          GetManualFillingController();
+      Hide(SuggestionHidingReason::kUserAborted);
+      if (manual_filling_controller) {
+        manual_filling_controller->Hide();
+      }
+      return true;
+    }
+    default:
+      return false;
   }
 }
 

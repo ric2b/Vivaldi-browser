@@ -4,7 +4,9 @@
 
 #include "gpu/command_buffer/service/dawn_context_provider.h"
 
+#include <atomic>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/check_op.h"
@@ -30,7 +32,6 @@
 #include "base/trace_event/memory_dump_manager.h"
 #include "base/trace_event/memory_dump_provider.h"
 #include "base/trace_event/process_memory_dump.h"
-#include "base/trace_event/trace_arguments.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "components/crash/core/common/crash_key.h"
@@ -129,11 +130,25 @@ NOINLINE NOOPT void DumpWithoutCrashingOnGenericError(
   base::debug::DumpWithoutCrashing();
 }
 
-void DumpWithoutCrashingOnError(wgpu::ErrorType error_type,
-                                std::string_view message) {
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+//
+// LINT.IfChange(GraphiteDawnError)
+enum class GraphiteDawnError {
+  kOther = 0,
+  kDXGIError = 1,
+  kOutOfMemory = 2,
+  kValidation = 3,
+  kMaxValue = kValidation,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/gpu/enums.xml:GraphiteDawnError)
+
+void EmitErrorReport(wgpu::ErrorType error_type, std::string_view message) {
   AppendDawnErrorCrashKey(message);
+  std::optional<GraphiteDawnError> uma_error;
 #if BUILDFLAG(IS_WIN)
   if (message.find("DXGI_ERROR") != std::string_view::npos) {
+    uma_error = GraphiteDawnError::kDXGIError;
     DumpWithoutCrashingOnDXGIError(error_type, message);
   } else if (message.find("The D3D11 debug layer") != std::string_view::npos) {
     DumpWithoutCrashingOnD3D11DebugLayerError(error_type, message);
@@ -142,6 +157,27 @@ void DumpWithoutCrashingOnError(wgpu::ErrorType error_type,
   {
     DumpWithoutCrashingOnGenericError(error_type, message);
   }
+
+  // Emit only the 1st error to UMA.
+  static std::atomic_flag uma_error_emitted = ATOMIC_FLAG_INIT;
+  if (uma_error_emitted.test_and_set()) {
+    return;
+  }
+
+  if (!uma_error.has_value()) {
+    switch (error_type) {
+      case wgpu::ErrorType::OutOfMemory:
+        uma_error = GraphiteDawnError::kOutOfMemory;
+        break;
+      case wgpu::ErrorType::Validation:
+        uma_error = GraphiteDawnError::kValidation;
+        break;
+      default:
+        uma_error = GraphiteDawnError::kOther;
+        break;
+    }
+  }
+  base::UmaHistogramEnumeration("GPU.GraphiteDawn.Error", *uma_error);
 }
 
 // NOTE: Update the toggles in GpuInfoCollector whenever a toggle is disabled
@@ -290,6 +326,7 @@ std::vector<wgpu::FeatureName> GetRequiredFeatures(
   constexpr wgpu::FeatureName kOptionalFeatures[] = {
       wgpu::FeatureName::BGRA8UnormStorage,
       wgpu::FeatureName::BufferMapExtendedUsages,
+      wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp,
       wgpu::FeatureName::DawnMultiPlanarFormats,
       wgpu::FeatureName::DualSourceBlending,
       wgpu::FeatureName::FramebufferFetch,
@@ -350,19 +387,6 @@ std::vector<wgpu::FeatureName> GetRequiredFeatures(
 
   return features;
 }
-
-class Platform : public webgpu::DawnPlatform {
- public:
-  using webgpu::DawnPlatform::DawnPlatform;
-
-  ~Platform() override = default;
-
-  const unsigned char* GetTraceCategoryEnabledFlag(
-      dawn::platform::TraceCategory category) override {
-    return TRACE_EVENT_API_GET_CATEGORY_GROUP_ENABLED(
-        TRACE_DISABLED_BY_DEFAULT("gpu.graphite.dawn"));
-  }
-};
 
 #if BUILDFLAG(IS_WIN)
 bool GetANGLED3D11DeviceLUID(LUID* luid) {
@@ -459,9 +483,7 @@ wgpu::BackendType DawnContextProvider::GetDefaultBackendType() {
     return wgpu::BackendType::Vulkan;
   }
 #if BUILDFLAG(IS_WIN)
-  return base::FeatureList::IsEnabled(features::kSkiaGraphiteDawnUseD3D12)
-             ? wgpu::BackendType::D3D12
-             : wgpu::BackendType::D3D11;
+  return wgpu::BackendType::D3D11;
 #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
   return wgpu::BackendType::Vulkan;
 #elif BUILDFLAG(IS_APPLE)
@@ -605,6 +627,7 @@ class DawnSharedContext : public base::RefCountedThreadSafe<DawnSharedContext>,
     return std::make_unique<GraphiteSharedContext>(
         std::move(graphite_context), use_shader_cache_shm_count, is_thread_safe,
         features::SkiaGraphiteMaxPendingRecordings(),
+        features::SkiaGraphiteMaxTimeBetweenSubmits(),
         // DawnSharedContext is guaranteed to outlive GraphiteSharedContext.
         this);
   }
@@ -732,7 +755,7 @@ class DawnSharedContext : public base::RefCountedThreadSafe<DawnSharedContext>,
   scoped_refptr<GpuPersistentCache> persistent_cache_;
   raw_ptr<dawn::platform::CachingInterface> caching_interface_ = nullptr;
 
-  Platform platform_;
+  webgpu::DawnPlatform platform_;
   std::unique_ptr<webgpu::DawnInstance> instance_;
   wgpu::Adapter adapter_;
   wgpu::Device device_;
@@ -1137,8 +1160,7 @@ void DawnSharedContext::OnError(wgpu::ErrorType error_type,
   }
 #endif
 
-  DumpWithoutCrashingOnError(error_type,
-                             static_cast<std::string_view>(message));
+  EmitErrorReport(error_type, static_cast<std::string_view>(message));
 
   error::ContextLostReason reason = error::kUnknown;
   switch (error_type) {

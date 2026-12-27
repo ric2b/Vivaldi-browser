@@ -45,7 +45,8 @@
 #include "src/dawn/native/InternalPipelineStore.h"
 #include "src/dawn/native/PassResourceUsageTracker.h"
 #include "src/dawn/native/QuerySet.h"
-#include "src/dawn/native/utils/WGPUHelpers.h"
+#include "src/dawn/native/ResourceTable.h"
+#include "src/dawn/native/utils/NativeHelpers.h"
 #include "src/utils/compiler.h"
 
 namespace dawn::native {
@@ -184,6 +185,7 @@ Ref<ComputePassEncoder> ComputePassEncoder::MakeError(DeviceBase* device,
 
 void ComputePassEncoder::DestroyImpl(DestroyReason reason) {
     mCommandBufferState.End();
+    mUsageTracker = {};
 
     // Ensure that the pass has exited. This is done for passes only since validation requires
     // they exit before destruction while bundles do not.
@@ -224,7 +226,7 @@ void ComputePassEncoder::APIDispatchWorkgroups(uint32_t workgroupCountX,
                                                uint32_t workgroupCountZ) {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 if (workgroupCountX == 0 || workgroupCountY == 0 || workgroupCountZ == 0) {
                     GetDevice()->EmitWarningOnce(absl::StrFormat(
@@ -409,14 +411,14 @@ ComputePassEncoder::TransformIndirectDispatchBuffer(Ref<BufferBase> indirectBuff
     RestoreCommandBufferState(std::move(previousState));
 
     // Return the new indirect buffer and indirect buffer offset.
-    return std::make_pair(std::move(validatedIndirectBuffer), uint64_t(0));
+    return std::make_pair(std::move(validatedIndirectBuffer), uint64_t{0});
 }
 
 void ComputePassEncoder::APIDispatchWorkgroupsIndirect(BufferBase* indirectBuffer,
                                                        uint64_t indirectOffset) {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
+        [&](CommandAllocator* allocator) -> MaybeValError {
             if (IsValidationEnabled()) {
                 DAWN_TRY(GetDevice()->ValidateObject(indirectBuffer));
                 DAWN_TRY(ValidateCanUseAs(indirectBuffer, wgpu::BufferUsage::Indirect));
@@ -512,14 +514,27 @@ void ComputePassEncoder::APISetPipeline(ComputePipelineBase* pipeline) {
 void ComputePassEncoder::APISetResourceTable(ResourceTableBase* table) {
     mEncodingContext->TryEncode(
         this,
-        [&](CommandAllocator* allocator) -> MaybeError {
-            DAWN_TRY(ProgrammableEncoder::SetResourceTable(table, allocator));
+        [&](CommandAllocator* allocator) -> MaybeValError {
+            if (GetDevice()->IsValidationEnabled()) {
+                DAWN_INVALID_IF(
+                    !GetDevice()->HasFeature(Feature::ChromiumExperimentalSamplingResourceTable),
+                    "setResourceTable requires the %s feature enabled.",
+                    wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable);
+                if (table) {
+                    DAWN_TRY(GetDevice()->ValidateObject(table));
+                }
+            }
+
             mCommandBufferState.SetResourceTable(table);
             if (table) {
                 // Add table for submit validation. Note that we add the currently used table to the
                 // usage tracker in AddDispatchSyncScope for command processing.
                 mUsageTracker.AddReferencedResourceTable(table);
             }
+
+            SetResourceTableCmd* cmd =
+                allocator->Allocate<SetResourceTableCmd>(Command::SetResourceTable);
+            cmd->table = table;
             return {};
         },
         "encoding %s.SetResourceTable(%s).", this, table);
@@ -595,8 +610,10 @@ void ComputePassEncoder::AddDispatchSyncScope(SyncScopeUsageTracker scope) {
     for (BindGroupIndex i : layout->GetBindGroupLayoutsMask()) {
         scope.AddBindGroup(mCommandBufferState.GetBindGroup(i));
     }
-    if (auto* table = mCommandBufferState.GetResourceTable()) {
-        scope.AddResourceTableUsage(table);
+    if (mCommandBufferState.GetPipelineLayout()->UsesResourceTable()) {
+        ResourceTableBase* table = mCommandBufferState.GetResourceTable();
+        DAWN_ASSERT(table != nullptr);
+        scope.SetUsedResourceTable(table);
     }
     mUsageTracker.AddDispatch(scope.AcquireSyncScopeUsage());
 }

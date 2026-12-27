@@ -306,9 +306,11 @@ void CentipedeCallbacks::PopulateBinaryInfo(BinaryInfo& binary_info) {
   // Check the PC table.
   if (binary_info.pc_table.empty()) {
     if (env_.require_pc_table) {
-      FUZZTEST_LOG(ERROR) << "Could not get PC table; exiting (override with "
-                             "--require_pc_table=false)";
-      exit(EXIT_FAILURE);
+      FUZZTEST_LOG(ERROR)
+          << "Could not get PC table; requesting to stop (override with "
+             "--require_pc_table=false)";
+      stop_condition_.RequestStop(EXIT_FAILURE, "Could not get PC table");
+      return;
     }
     FUZZTEST_LOG(WARNING)
         << "Could not get PC table; CF table and debug symbols will "
@@ -358,11 +360,12 @@ std::string CentipedeCallbacks::ConstructRunnerFlags(
     if (env_.use_dataflow_features) flags.emplace_back("use_dataflow_features");
   }
   if (!env_.runner_dl_path_suffix.empty()) {
-    flags.emplace_back(
-        absl::StrCat("dl_path_suffix=", env_.runner_dl_path_suffix));
+    flags.emplace_back(absl::StrCat(
+        "dl_path_suffix=", EscapeEngineFlag(env_.runner_dl_path_suffix)));
   }
   if (!env_.pcs_file_path.empty())
-    flags.emplace_back(absl::StrCat("pcs_file_path=", env_.pcs_file_path));
+    flags.emplace_back(
+        absl::StrCat("pcs_file_path=", EscapeEngineFlag(env_.pcs_file_path)));
   if (!extra_flags.empty()) flags.emplace_back(extra_flags);
   flags.emplace_back("");
   return absl::StrJoin(flags, ":");
@@ -397,15 +400,20 @@ CentipedeCallbacks::GetOrCreateCommandContextForBinary(
   }
   std::vector<std::string> env_diff = env_.env_diff_for_binaries;
   env_diff.push_back(ConstructRunnerFlags(
-      absl::StrCat(":shmem:test=", env_.test_name, ":arg1=",
-                   inputs_blobseq_.path(), ":arg2=", outputs_blobseq_.path(),
-                   ":failure_description_path=", failure_description_path_,
-                   ":failure_signature_path=", failure_signature_path_,
-                   persistent_mode_server == nullptr
-                       ? ""
-                       : absl::StrCat(":persistent_mode_socket=",
-                                      persistent_mode_server->server_path()),
-                   ":"),
+      absl::StrCat(
+          ":shmem_size_mb=", env_.shmem_size_mb,
+          ":test=", EscapeEngineFlag(env_.test_name),
+          ":arg1=", EscapeEngineFlag(inputs_blobseq_.path()),
+          ":arg2=", EscapeEngineFlag(outputs_blobseq_.path()),
+          ":failure_description_path=",
+          EscapeEngineFlag(failure_description_path_),
+          ":failure_signature_path=", EscapeEngineFlag(failure_signature_path_),
+          persistent_mode_server == nullptr
+              ? ""
+              : absl::StrCat(
+                    ":persistent_mode_socket=",
+                    EscapeEngineFlag(persistent_mode_server->server_path())),
+          ":"),
       disable_coverage));
 
   if (env_.clang_coverage_binary == binary) {
@@ -609,12 +617,12 @@ int CentipedeCallbacks::ExecuteCentipedeSancovBinaryWithShmem(
       ReadFromLocalFile(failure_description_path_,
                         batch_result.failure_description());
       if (std::filesystem::exists(failure_signature_path_)) {
-        ReadFromLocalFile(failure_signature_path_,
-                          batch_result.failure_signature());
+        std::string plain_signature;
+        ReadFromLocalFile(failure_signature_path_, plain_signature);
+        batch_result.failure_signature() = Hash(plain_signature);
       } else {
-        // TODO(xinhaoyuan): Refactor runner to use dispatcher so this branch
-        // can be removed. Crash deduplication assumes that the failure
-        // signature contains no dashes and that it can be used as a file name.
+        // Crash deduplication assumes that the failure signature contains no
+        // dashes and that it can be used as a file name.
         batch_result.failure_signature() =
             Hash(batch_result.failure_description());
       }
@@ -647,12 +655,13 @@ bool CentipedeCallbacks::GetSeedsViaExternalBinary(
   FUZZTEST_CHECK(!error) << "Failed to create seed inputs directory "
                          << output_dir << ": " << error.message();
 
-  std::string centipede_runner_flags = absl::StrCat(
-      "CENTIPEDE_RUNNER_FLAGS=:dump_seed_inputs:test=", env_.test_name,
-      ":arg1=", output_dir.string(), ":");
+  std::string centipede_runner_flags =
+      absl::StrCat("CENTIPEDE_RUNNER_FLAGS=:dump_seed_inputs:test=",
+                   EscapeEngineFlag(env_.test_name),
+                   ":arg1=", EscapeEngineFlag(output_dir.string()), ":");
   if (!env_.runner_dl_path_suffix.empty()) {
-    absl::StrAppend(&centipede_runner_flags,
-                    "dl_path_suffix=", env_.runner_dl_path_suffix, ":");
+    absl::StrAppend(&centipede_runner_flags, "dl_path_suffix=",
+                    EscapeEngineFlag(env_.runner_dl_path_suffix), ":");
   }
   Command::Options cmd_options;
   cmd_options.env_diff = env_.env_diff_for_binaries;
@@ -715,10 +724,10 @@ bool CentipedeCallbacks::GetSerializedTargetConfigViaExternalBinary(
       std::filesystem::path{temp_dir_} / "configuration";
   std::string centipede_runner_flags =
       absl::StrCat("CENTIPEDE_RUNNER_FLAGS=:dump_configuration:arg1=",
-                   config_file_path.string(), ":");
+                   EscapeEngineFlag(config_file_path.string()), ":");
   if (!env_.runner_dl_path_suffix.empty()) {
-    absl::StrAppend(&centipede_runner_flags,
-                    "dl_path_suffix=", env_.runner_dl_path_suffix, ":");
+    absl::StrAppend(&centipede_runner_flags, "dl_path_suffix=",
+                    EscapeEngineFlag(env_.runner_dl_path_suffix), ":");
   }
   Command::Options cmd_options;
   cmd_options.env_diff = env_.env_diff_for_binaries;

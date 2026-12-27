@@ -59,18 +59,22 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.tab.MediaState;
 import org.chromium.chrome.browser.tab.state.ShoppingPersistedTabData;
 import org.chromium.chrome.browser.tab.state.ShoppingPersistedTabData.PriceDrop;
 import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider.TabFavicon;
 import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider.TabFaviconFetcher;
 import org.chromium.chrome.browser.tab_ui.TabThumbnailView;
+import org.chromium.chrome.browser.tab_ui.ThumbnailFetcher;
 import org.chromium.chrome.browser.tasks.tab_management.TabActionButtonData.TabActionButtonType;
 import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.ShoppingPersistedTabDataFetcher;
 import org.chromium.chrome.browser.tasks.tab_management.TabProperties.TabActionState;
 import org.chromium.chrome.browser.tasks.tab_management.TabProperties.TabCardHighlightState;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabCardLabelData;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabCardLabelType;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabCardLabelView;
 import org.chromium.components.browser_ui.util.motion.MotionEventInfo;
 import org.chromium.components.browser_ui.util.motion.OnPeripheralClickListener;
+import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.modelutil.PropertyModel;
 
 /** Junit Tests for {@link TabGridViewBinder}. */
@@ -87,7 +91,7 @@ public final class TabGridViewBinderUnitTest {
     @Mock private TabThumbnailView mThumbnailView;
     @Mock private FrameLayout mTabGroupColorViewContainer;
     @Mock private ImageView mFaviconView;
-    @Mock private ImageView mMediaIndicatorView;
+    @Mock private ImageView mAlertIndicatorView;
     @Mock private ViewStub mTabCardLabelStub;
     @Mock private TabCardLabelView mTabCardLabelView;
     @Mock private ImageView mActionButton;
@@ -128,8 +132,8 @@ public final class TabGridViewBinderUnitTest {
         when(mViewGroup.fastFindViewById(R.id.tab_group_color_view_container))
                 .thenReturn(mTabGroupColorViewContainer);
         when(mViewGroup.fastFindViewById(R.id.tab_favicon)).thenReturn(mFaviconView);
-        when(mViewGroup.fastFindViewById(R.id.media_indicator_icon))
-                .thenReturn(mMediaIndicatorView);
+        when(mViewGroup.fastFindViewById(R.id.alert_indicator_icon))
+                .thenReturn(mAlertIndicatorView);
         when(mViewGroup.fastFindViewById(R.id.price_info_box_outer)).thenReturn(mPriceCardView);
         when(mViewGroup.fastFindViewById(R.id.tab_card_label_stub)).thenReturn(mTabCardLabelStub);
         when(mViewGroup.fastFindViewById(R.id.action_button)).thenReturn(mActionButton);
@@ -145,7 +149,7 @@ public final class TabGridViewBinderUnitTest {
                 .when(mTabCardLabelStub)
                 .inflate();
         when(mFaviconView.getContext()).thenReturn(mContext);
-        when(mMediaIndicatorView.getContext()).thenReturn(mContext);
+        when(mAlertIndicatorView.getContext()).thenReturn(mContext);
         when(mViewGroup.getContext()).thenReturn(mContext);
         when(mViewGroup.getResources()).thenReturn(mContext.getResources());
 
@@ -489,6 +493,8 @@ public final class TabGridViewBinderUnitTest {
 
         verify(mTabGroupColorViewContainer).removeAllViews();
         verify(mTabGroupColorViewContainer).setVisibility(View.GONE);
+        verify(mViewGroup).setThumbnailSpinnerVisibility(eq(false));
+        verify(mViewGroup).updateActionButtonBackground(eq(false), eq(false));
     }
 
     @Test
@@ -497,6 +503,7 @@ public final class TabGridViewBinderUnitTest {
         TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.TAB_ACTION_BUTTON_DATA);
 
         verify(mViewGroup).setTabActionButtonTint(any());
+        verify(mViewGroup).updateActionButtonBackground(eq(true), eq(false));
     }
 
     @Test
@@ -555,22 +562,22 @@ public final class TabGridViewBinderUnitTest {
     }
 
     @Test
-    public void testMediaIndicator() {
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.RECORDING);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
-        verify(mViewGroup).setMediaIndicator(eq(MediaState.RECORDING));
+    public void testAlertState() {
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.MEDIA_RECORDING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
+        verify(mViewGroup).setAlertState(eq(TabAlert.MEDIA_RECORDING));
 
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.AUDIBLE);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
-        verify(mViewGroup).setMediaIndicator(eq(MediaState.AUDIBLE));
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.AUDIO_PLAYING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
+        verify(mViewGroup).setAlertState(eq(TabAlert.AUDIO_PLAYING));
 
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.MUTED);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
-        verify(mViewGroup).setMediaIndicator(eq(MediaState.MUTED));
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.AUDIO_MUTING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
+        verify(mViewGroup).setAlertState(eq(TabAlert.AUDIO_MUTING));
 
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.NONE);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
-        verify(mViewGroup).setMediaIndicator(eq(MediaState.NONE));
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.NONE);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
+        verify(mViewGroup).setAlertState(eq(TabAlert.NONE));
     }
 
     @Test
@@ -614,81 +621,98 @@ public final class TabGridViewBinderUnitTest {
         // Unpinned state.
         mModel.set(TabProperties.IS_PINNED, false);
 
-        // MediaState NONE.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.NONE);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert NONE.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.NONE);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(R.string.accessibility_tabstrip_tab, title));
 
-        // MediaState AUDIBLE.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.AUDIBLE);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert AUDIO_PLAYING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.AUDIO_PLAYING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(R.string.accessibility_tabstrip_tab_audible, title));
 
-        // MediaState MUTED.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.MUTED);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert AUDIO_MUTING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.AUDIO_MUTING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(R.string.accessibility_tabstrip_tab_muted, title));
 
-        // MediaState RECORDING.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.RECORDING);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert MEDIA_RECORDING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.MEDIA_RECORDING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(R.string.accessibility_tabstrip_tab_recording, title));
 
-        // MediaState SHARING.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.SHARING);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert TAB_CAPTURING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.TAB_CAPTURING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(R.string.accessibility_tabstrip_tab_sharing, title));
 
+        // TabAlert PIP_PLAYING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.PIP_PLAYING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
+        verify(mTabTitleView)
+                .setContentDescription(
+                        mContext.getString(
+                                R.string.accessibility_tabstrip_tab_picture_in_picture, title));
+
         // Pinned state.
         mModel.set(TabProperties.IS_PINNED, true);
 
-        // MediaState NONE.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.NONE);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert NONE.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.NONE);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(R.string.accessibility_tabstrip_tab_pinned, title));
 
-        // MediaState AUDIBLE.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.AUDIBLE);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert AUDIO_PLAYING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.AUDIO_PLAYING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(
                                 R.string.accessibility_tabstrip_tab_pinned_audible, title));
 
-        // MediaState MUTED.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.MUTED);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert AUDIO_MUTING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.AUDIO_MUTING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(
                                 R.string.accessibility_tabstrip_tab_pinned_muted, title));
 
-        // MediaState RECORDING.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.RECORDING);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert MEDIA_RECORDING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.MEDIA_RECORDING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(
                                 R.string.accessibility_tabstrip_tab_pinned_recording, title));
 
-        // MediaState SHARING.
-        mModel.set(TabProperties.MEDIA_INDICATOR, MediaState.SHARING);
-        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.MEDIA_INDICATOR);
+        // TabAlert TAB_CAPTURING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.TAB_CAPTURING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
         verify(mTabTitleView)
                 .setContentDescription(
                         mContext.getString(
                                 R.string.accessibility_tabstrip_tab_pinned_sharing, title));
+
+        // TabAlert PIP_PLAYING.
+        mModel.set(TabProperties.ALERT_STATE, TabAlert.PIP_PLAYING);
+        TabGridViewBinder.bindTab(mModel, mViewGroup, TabProperties.ALERT_STATE);
+        verify(mTabTitleView)
+                .setContentDescription(
+                        mContext.getString(
+                                R.string.accessibility_tabstrip_tab_pinned_picture_in_picture,
+                                title));
     }
 }

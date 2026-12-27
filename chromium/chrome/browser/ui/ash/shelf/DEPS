@@ -1,6 +1,4 @@
 include_rules = [
-  "+chromeos/ash/experiences/system_web_apps/types",
-  "+components/services/app_service/public",
   "+components/app_icon_loader",
 
   # Existing dependencies within //chrome. There is an active effort to
@@ -11,7 +9,6 @@ include_rules = [
   "+chrome/browser/apps/app_preload_service/app_preload_service.h",
   "+chrome/browser/apps/app_service",
   "+chrome/browser/apps/browser_instance",
-  "+chrome/browser/apps/icon_standardizer.h",
   "+chrome/browser/apps/platform_apps",
   "+chrome/browser/ash/accessibility",
   "+chrome/browser/ash/app_list",
@@ -38,22 +35,17 @@ include_rules = [
   "+chrome/browser/extensions/launch_util.h",
   "+chrome/browser/extensions/menu_manager.h",
   "+chrome/browser/media/router",
-  "+chrome/browser/prefs",
   "+chrome/browser/profiles",
-  "+chrome/browser/sync",
   "+chrome/browser/ui/apps",
   "+chrome/browser/ui/ash/app_icon_color_cache",
   "+chrome/browser/ui/ash/keyboard",
   "+chrome/browser/ui/ash/multi_user",
   "+chrome/browser/ui/ash/session",
   "+chrome/browser/ui/ash/system_web_apps",
-  "+chrome/browser/ui/browser_tab_strip_tracker.h",
   "+chrome/browser/ui/browser_window/public",
-  "+chrome/browser/ui/chrome_pages.h",
   "+chrome/browser/ui/dialogs/browser_dialogs.h",
   "+chrome/browser/ui/extensions",
   "+chrome/browser/ui/tabs/tab_strip_model.h",
-  "+chrome/browser/ui/tabs/tab_strip_model_observer.h",
   "+chrome/browser/ui/views/frame",
   "+chrome/browser/ui/web_applications",
   "+chrome/browser/ui/window_metadata/window_metadata_controller.h",
@@ -63,24 +55,48 @@ include_rules = [
 ]
 
 specific_include_rules = {
+  # ChromeShelfPrefs reads the SyncService to decide when app sync has
+  # settled; the //chrome factory is how it is resolved.
+  "chrome_shelf_prefs\\.cc": [
+    "+chrome/browser/sync/sync_service_factory.h",
+  ],
+  # Reads the incognito availability preference.
+  "extension_shelf_context_menu\\.cc": [
+    "+chrome/browser/prefs/incognito_mode_prefs.h",
+  ],
+  # PrefServiceSyncableFromProfile() narrows the profile PrefService to the
+  # syncable one; everything after that is //components API.
+  "(chrome_shelf_controller|chrome_shelf_prefs)\\.cc": [
+    "+chrome/browser/prefs/pref_service_syncable_util.h",
+  ],
   ".*_(browser|unit)test\\.cc": [
+    "+chrome/browser/prefs/browser_prefs.h",
+    "+chrome/browser/prefs/incognito_mode_prefs.h",
     "+chrome/browser/ash/login/test/guest_session_mixin.h",
     "+chrome/browser/ash/system_web_apps/test_support",
     "+chrome/browser/extensions/extension_apitest.h",
     "+chrome/browser/extensions/extension_browsertest.h",
     "+chrome/browser/extensions/test_extension_system.h",
-    "+chrome/browser/ui/browser.h",
     "+chrome/browser/ui/browser_commands.h",
     "+chrome/browser/ui/browser_tabstrip.h",
     "+chrome/browser/ui/browser_window.h",
+    "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
     "+chrome/browser/ui/settings_window_manager_chromeos.h",
     "+chrome/browser/ui/tabs/tab_enums.h",
     "+chrome/browser/ui/tabs/tab_model.h",
     "+chrome/browser/ui/test",
     "+chrome/test",
   ],
+  "arc_app_shelf_browsertest\\.cc": [
+    "+chrome/browser/consent_auditor/consent_auditor_factory.h",
+  ],
+  "chrome_shelf_controller_browsertest\\.cc": [
+    "+chrome/browser/ui/browser_init_state.h",
+  ],
   "chrome_shelf_controller_unittest\\.cc": [
+    "+chrome/browser/sync/sync_service_factory.h",
     "+chrome/browser/ash/browser_delegate/browser_controller_impl.h",
+    "+chrome/browser/ash/browser_delegate/keyed_service_provider",
     "+chrome/browser/ash/wallpaper_handlers/wallpaper_fetcher_delegate.h",
     "+chrome/browser/ui/ash/wallpaper/wallpaper_controller_client_impl.h",
     "+chrome/browser/ui/web_applications/test",

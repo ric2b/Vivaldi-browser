@@ -4,6 +4,7 @@
 
 #include "services/on_device_model/fake/fake_chrome_ml_api.h"
 
+#include "base/check.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/logging.h"
@@ -49,6 +50,10 @@ std::string PieceToString(const ml::InputPiece& piece) {
           [](const ml::AudioBuffer&) -> std::string { return "<audio>"; },
           [](const ml::ToolDeclaration& decl) -> std::string {
             return base::StrCat({kToolDeclPrefix, decl.name, "]"});
+          },
+          [](const ml::ToolCall& call) -> std::string {
+            return base::StrCat({kToolCallPrefix, call.call_id, ":", call.name,
+                                 "=", call.arguments_json, "]"});
           },
           [](const ml::ToolResponse& resp) -> std::string {
             return base::StrCat(
@@ -128,6 +133,10 @@ size_t TokenizeBytes(const void* user_data,
   return bytes_len;
 }
 
+// TODO(crbug.com/540118700): Remove once the legacy engine has been removed and
+// all of these unittests use context_usage by default.
+bool g_calculate_tokens_decoded = false;
+
 }  // namespace
 
 void InitDawnProcs(const DawnProcTable& procs) {}
@@ -172,6 +181,7 @@ struct FakeSessionInstance {
   bool enable_audio_input;
   uint32_t top_k;
   float temperature;
+  bool allow_speculative_decoding = false;
   // Whether tool declarations have been appended in a system prompt.
   bool has_tool_declarations = false;
   // Whether tool calls have been emitted and tool responses are expected.
@@ -206,6 +216,8 @@ ChromeMLSession CreateSession(ChromeMLModel model,
     instance->enable_audio_input = descriptor->enable_audio_input;
     instance->top_k = descriptor->top_k;
     instance->temperature = descriptor->temperature;
+    instance->allow_speculative_decoding =
+        descriptor->allow_speculative_decoding;
     if (descriptor->model_data) {
       instance->adaptation_file_id = descriptor->model_data->file_id;
       if (model_instance->backend_type == ml::ModelBackendType::kGpuBackend) {
@@ -234,6 +246,7 @@ ChromeMLSession CloneSession(ChromeMLSession session) {
       .enable_audio_input = instance->enable_audio_input,
       .top_k = instance->top_k,
       .temperature = instance->temperature,
+      .allow_speculative_decoding = instance->allow_speculative_decoding,
       .has_tool_declarations = instance->has_tool_declarations,
       .awaiting_tool_responses = instance->awaiting_tool_responses,
   });
@@ -276,6 +289,7 @@ bool SessionAppend(ChromeMLSession session,
                     << "Tool declaration ignored outside system prompt.";
               }
             },
+            [](const ml::ToolCall&) {},
             [&](const ml::ToolResponse&) {
               instance->awaiting_tool_responses = false;
             },
@@ -302,17 +316,22 @@ bool SessionGenerate(ChromeMLSession session,
                      const ChromeMLGenerateOptions* options,
                      ChromeMLCancel cancel) {
   auto* instance = reinterpret_cast<FakeSessionInstance*>(session);
-  auto OutputChunk = [output_fn =
-                          *options->output_fn](const std::string& chunk) {
+  int output_chunks = 0;
+  auto OutputChunk = [&](const std::string& chunk) {
     ChromeMLExecutionOutput output = {};
     if (chunk.empty()) {
       output.status = ChromeMLExecutionStatus::kComplete;
-      output_fn(&output);
+      if (g_calculate_tokens_decoded) {
+        constexpr int kEosTokenCount = 1;
+        output.tokens_decoded = output_chunks + kEosTokenCount;
+      }
+      (*options->output_fn)(&output);
       return;
     }
     output.status = ChromeMLExecutionStatus::kInProgress;
     output.text = chunk.c_str();
-    output_fn(&output);
+    output_chunks++;
+    (*options->output_fn)(&output);
   };
 
   if (instance->model_instance->backend_type ==
@@ -337,6 +356,10 @@ bool SessionGenerate(ChromeMLSession session,
     OutputChunk(base::StrCat(
         {"TopK: ", base::NumberToString(instance->top_k),
          ", Temp: ", base::NumberToString(instance->temperature)}));
+  }
+
+  if (instance->allow_speculative_decoding) {
+    OutputChunk("SpeculativeDecodingAllowed");
   }
 
   if (!instance->context.empty()) {
@@ -404,7 +427,10 @@ void SessionSizeInTokensInputPiece(ChromeMLSession session,
     // SAFETY: `input_size` describes how big `input` is.
     const ml::InputPiece& piece = UNSAFE_BUFFERS(input[i]);
     if (!std::holds_alternative<std::string>(piece) &&
-        !std::holds_alternative<ml::Token>(piece)) {
+        !std::holds_alternative<ml::Token>(piece) &&
+        !std::holds_alternative<ml::ToolDeclaration>(piece) &&
+        !std::holds_alternative<ml::ToolCall>(piece) &&
+        !std::holds_alternative<ml::ToolResponse>(piece)) {
       continue;
     }
 
@@ -503,18 +529,41 @@ TfLiteDelegate* CreateGpuDelegateWithPrecision(GpuDelegatePrecision precision) {
 
 void DestroyGpuDelegate(TfLiteDelegate* delegate) {}
 
+struct FakeASRStream {
+  ChromeMLASRStreamOutputFn output_fn;
+};
+
 ChromeMLASRStream ASRCreateStream(ChromeMLSession session,
                                   const ChromeMLASRStreamOptions* options) {
   if (options->sample_rate_hz == 0) {
     return 0;
   }
-  return 1;
+  auto* stream = new FakeASRStream();
+  if (options->output_fn) {
+    stream->output_fn = *options->output_fn;
+  }
+  return reinterpret_cast<ChromeMLASRStream>(stream);
 }
 
 void ASRAddAudioChunk(ChromeMLASRStream stream, ml::AudioBuffer* audio_buffer) {
+  auto* fake_stream = reinterpret_cast<FakeASRStream*>(stream);
+  CHECK(fake_stream);
+  if (fake_stream->output_fn) {
+    ChromeMLASRStreamOutput output;
+    ChromeMLASRStreamOutputTranscript transcript{
+        .transcript = kFakeAsrTranscript,
+        .is_final = true,
+        .from_timestamp_micros = kFakeAsrStartTimeMicros,
+        .to_timestamp_micros = kFakeAsrEndTimeMicros,
+    };
+    output.push_back(transcript);
+    fake_stream->output_fn(output);
+  }
 }
 
-void ASRDestroyStream(ChromeMLASRStream stream) {}
+void ASRDestroyStream(ChromeMLASRStream stream) {
+  delete reinterpret_cast<FakeASRStream*>(stream);
+}
 
 const ChromeMLAPI g_api = {
     .InitDawnProcs = &InitDawnProcs,
@@ -555,6 +604,10 @@ const ChromeMLAPI g_api = {
 const ChromeMLAPI* GetFakeMlApi() {
   g_api.SetConstraintFns(ml::GetConstraintFns());
   return &g_api;
+}
+
+base::AutoReset<bool> EnableCalculateTokensDecodedForTesting() {
+  return {&g_calculate_tokens_decoded, true};
 }
 
 }  // namespace fake_ml

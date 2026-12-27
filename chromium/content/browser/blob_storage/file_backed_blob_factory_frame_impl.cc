@@ -5,7 +5,6 @@
 #include "content/browser/blob_storage/file_backed_blob_factory_frame_impl.h"
 
 #include "content/browser/blob_storage/chrome_blob_storage_context.h"
-#include "content/public/browser/browser_context.h"
 #include "content/public/browser/render_process_host.h"
 #include "url/gurl.h"
 
@@ -18,8 +17,7 @@ FileBackedBlobFactoryFrameImpl::FileBackedBlobFactoryFrameImpl(
     mojo::PendingAssociatedReceiver<blink::mojom::FileBackedBlobFactory>
         receiver)
     : DocumentUserData<FileBackedBlobFactoryFrameImpl>(rfh),
-      content::FileBackedBlobFactoryBase(
-          render_frame_host().GetProcess()->GetDeprecatedID()),
+      FileBackedBlobFactoryBase(render_frame_host().GetProcess()->GetID()),
       receiver_(this, std::move(receiver)) {
   blob_storage_context_ = base::WrapRefCounted(ChromeBlobStorageContext::GetFor(
       render_frame_host().GetBrowserContext()));
@@ -28,8 +26,8 @@ FileBackedBlobFactoryFrameImpl::FileBackedBlobFactoryFrameImpl(
 
 GURL FileBackedBlobFactoryFrameImpl::GetCurrentUrl() {
   // TODO(b/276857839): handling of fenced frames is still in discussion. For
-  // now we use an invalid GURL as destination URL. This will allow access to
-  // unrestricted files but block access to restricted ones.
+  // now we use an invalid GURL as destination URL, which causes file access to
+  // be denied when a ScopedFileAccessDelegate is installed.
   if (render_frame_host().IsNestedWithinFencedFrame()) {
     return GURL();
   }

@@ -2,6 +2,7 @@
 
 #include "renderer/vivaldi_frame_service_impl.h"
 
+#include "base/i18n/language_tag.h"
 #include "components/translate/core/common/translate_util.h"
 #include "components/translate/core/language_detection/language_detection_util.h"
 #include "content/public/common/buildflags.h"
@@ -261,8 +262,11 @@ void VivaldiFrameServiceImpl::DetermineTextLanguage(
     // Implement when relevant
     NOTREACHED();
   } else {
-    language = translate::DetermineTextLanguage(text, &is_model_reliable,
+    auto language_tag = translate::DetermineTextLanguage(text, &is_model_reliable,
                                                 model_reliability_score);
+    if (language_tag.has_value()) {
+      language = language_tag->tag_string();
+    }
   }
   std::move(callback).Run(std::move(language));
 }

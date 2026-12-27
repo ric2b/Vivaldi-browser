@@ -9,6 +9,7 @@ import * as Host from '../../core/host/host.js';
 import type * as Platform from '../../core/platform/platform.js';
 import {renderElementIntoDOM} from '../../testing/DOMHelpers.js';
 import {describeWithEnvironment} from '../../testing/EnvironmentHelpers.js';
+import {setupUserMetricHooks} from '../../testing/UserMetricsHelpers.js';
 
 import * as UI from './legacy.js';
 
@@ -101,6 +102,7 @@ function makeContext(overrides: Partial<UI.PlusButton.PlusButtonMenuContext>&{ta
 }
 
 describeWithEnvironment('PlusButton', () => {
+  setupUserMetricHooks();
   describe('populatePlusButtonMenu', () => {
     it('lists addable views (not currently shown as tabs) sorted alphabetically', () => {
       const tabbedPane = makeStubTabbedPane({visible: ['shown']});
@@ -476,7 +478,7 @@ describeWithEnvironment('PlusButton', () => {
       assert.strictEqual(button.parentElement, tabbedPane.element);
     });
 
-    it('falls back to the default tooltip when no title is provided', () => {
+    it('falls back to the default label when no title is provided', () => {
       const tabbedPane = new UI.TabbedPane.TabbedPane();
       tabbedPane.markAsRoot();
       renderElementIntoDOM(tabbedPane);
@@ -493,7 +495,7 @@ describeWithEnvironment('PlusButton', () => {
 
       // Tests run only against the en-US locale, so the literal English
       // string is the source of truth here.
-      assert.strictEqual(button.title, 'More tools');
+      assert.strictEqual(button.accessibleLabel, 'More tools');
     });
 
     it('attaches itself synchronously inside installPlusButton (no microtask deferral)', () => {

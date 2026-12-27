@@ -4,14 +4,14 @@
 
 import * as Host from '../../../core/host/host.js';
 import * as SDK from '../../../core/sdk/sdk.js';
-import type {FunctionCallHandlerResult} from '../agents/AiAgent.js';
-import {DOMNodeContext} from '../contexts/DOMNodeContext.js';
 
 import {
   type BaseToolCapability,
+  type DataHandlerResult,
+  type DataTool,
+  isOriginAllowedByLock,
   type OriginLockCapability,
   type TargetCapability,
-  type Tool,
   type ToolArgs,
   ToolName,
 } from './Tool.js';
@@ -36,10 +36,11 @@ export interface ResolveDevtoolsNodePathArgs extends ToolArgs {
  * Lighthouse reports or other sources using node paths. It ensures the resolved node
  * belongs to the locked origin.
  */
-export class ResolveDevtoolsNodePathTool implements Tool<ResolveDevtoolsNodePathArgs, {backendNodeId: number},
-                                                         BaseToolCapability&TargetCapability&OriginLockCapability> {
-  readonly name = ToolName.RESOLVE_DEVTOOLS_NODE_PATH;
-  readonly description = 'Resolves a DevTools node path to a backend node ID.';
+export class ResolveDevtoolsNodePathTool implements DataTool<ResolveDevtoolsNodePathArgs, {backendNodeId: number},
+                                                             BaseToolCapability&TargetCapability&OriginLockCapability> {
+  readonly name: ToolName = ToolName.RESOLVE_DEVTOOLS_NODE_PATH;
+  readonly description: string =
+      'Resolves a DevTools node path (e.g. from a Lighthouse audit snippet) to an element backend node ID for further DOM, style, or accessibility inspection.';
 
   readonly parameters: Host.AidaClient.FunctionObjectParam<keyof ResolveDevtoolsNodePathArgs> = {
     type: Host.AidaClient.ParametersTypes.OBJECT,
@@ -53,7 +54,7 @@ export class ResolveDevtoolsNodePathTool implements Tool<ResolveDevtoolsNodePath
       },
       path: {
         type: Host.AidaClient.ParametersTypes.STRING,
-        description: 'DevTools node path string.',
+        description: 'DevTools node path string (e.g. "1,HTML,1,BODY,2,DIV").',
         nullable: false,
       },
     },
@@ -82,12 +83,7 @@ export class ResolveDevtoolsNodePathTool implements Tool<ResolveDevtoolsNodePath
   async handler(
       params: ResolveDevtoolsNodePathArgs,
       context: BaseToolCapability&TargetCapability&OriginLockCapability,
-      ): Promise<FunctionCallHandlerResult<{backendNodeId: number}>> {
-    const establishedOrigin = context.getEstablishedOrigin();
-    if (!establishedOrigin) {
-      return {error: 'Error: Origin lock is not established.'};
-    }
-
+      ): Promise<DataHandlerResult<{backendNodeId: number}>> {
     const target = context.getTarget();
     const domModel = target?.model(SDK.DOMModel.DOMModel);
     if (!domModel) {
@@ -100,7 +96,8 @@ export class ResolveDevtoolsNodePathTool implements Tool<ResolveDevtoolsNodePath
       // and ensures the node is loaded into the frontend DOM model, returning its ID.
       nodeId = await domModel.pushNodeByPathToFrontend(params.path);
     } catch {
-      // pushNodeByPathToFrontend can fail or return undefined
+      // pushNodeByPathToFrontend throws when the path is invalid or the node cannot be found.
+      // Swallow the error here so execution falls through to the structured error response below.
     }
     if (!nodeId) {
       return {error: 'Error: Could not find node by path.'};
@@ -111,11 +108,10 @@ export class ResolveDevtoolsNodePathTool implements Tool<ResolveDevtoolsNodePath
       return {error: 'Error: Could not retrieve resolved node.'};
     }
 
-    const nodeContext = new DOMNodeContext(node);
     // Security check: Ensure the resolved node belongs to the same origin
     // that this AI assistance session is locked to, preventing cross-origin access.
-    if (!nodeContext.isOriginAllowed(establishedOrigin)) {
-      return {error: 'Error: Node does not belong to the locked origin.'};
+    if (!isOriginAllowedByLock(context.getOriginLock(), node.securityOrigin())) {
+      return {error: 'Error: Node does not belong to the current origin.'};
     }
 
     return {

@@ -10,17 +10,17 @@ import {ActionChipsHandlerRemote, ActionChipsPageCallbackRouter as PageCallbackR
 import type {ActionChip, ActionChipsPageRemote as PageRemote, TabInfo} from 'chrome://new-tab-page/new_tab_page.js';
 import {WindowProxy} from 'chrome://new-tab-page/new_tab_page.js';
 import type {TabUpload} from 'chrome://resources/cr_components/composebox/common.js';
-import {TabUploadOrigin} from 'chrome://resources/cr_components/composebox/common.js';
 import {ModelMode, ToolMode} from 'chrome://resources/cr_components/composebox/composebox_query.mojom-webui.js';
 import type {CrActionMenuElement} from 'chrome://resources/cr_elements/cr_action_menu/cr_action_menu.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+import {TabAttachmentSource} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
 import {fakeMetricsPrivate} from 'chrome://webui-test/metrics_test_support.js';
 import type {TestMock} from 'chrome://webui-test/test_mock.js';
 import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
-import {installMock} from '../test_support.js';
+import {createFuseboxAction, installMock} from '../test_support.js';
 
 type ActionChipClickEvent = CustomEvent<ActionChipClickDetail>;
 
@@ -121,16 +121,13 @@ suite('NewTabPageActionChipsTest', () => {
           ...chip,
           suggestTemplateInfo: {
             ...chip.suggestTemplateInfo,
-            fuseboxAction: chip.suggestTemplateInfo.fuseboxAction ? {
-              preselectedTool: ToolMode.kUnspecified,
-              preferredInventory: null,
-              preselectedModel: ModelMode.kUnspecified,
-              queryActionOverride: null,
-              searchboxOverride: null,
-              preselectedInputSource: null,
-              ...chip.suggestTemplateInfo.fuseboxAction,
-            } :
-                                                                    null,
+            fuseboxAction: chip.suggestTemplateInfo.fuseboxAction ?
+                createFuseboxAction({
+                  preselectedTool: ToolMode.kUnspecified,
+                  preselectedModel: ModelMode.kUnspecified,
+                  ...chip.suggestTemplateInfo.fuseboxAction,
+                }) :
+                null,
           },
         }));
     handler.setResultMapperFor('startActionChipsRetrieval', () => {
@@ -215,7 +212,7 @@ suite('NewTabPageActionChipsTest', () => {
       url: fakeTab.url,
       title: fakeTab.title,
       delayUpload: true,
-      origin: TabUploadOrigin.ACTION_CHIP,
+      origin: TabAttachmentSource.kActionChip,
     };
 
     assertEquals('Suggestion for recent tab', event.detail.suggestion);
@@ -283,6 +280,53 @@ suite('NewTabPageActionChipsTest', () => {
     const deepDiveChipTitle =
         chips.shadowRoot.querySelector<HTMLImageElement>('.chip-title');
     assertEquals(null, deepDiveChipTitle);
+  });
+
+  test('click routing based on queryActionOverride', async () => {
+    const chipsData = [
+      {
+        suggestTemplateInfo: {
+          typeIcon: IconType.kBanana,
+          primaryText: {text: 'Click fulfillment', a11yText: null},
+          secondaryText: {text: '', a11yText: null},
+          fuseboxAction: {
+            queryActionOverride: QueryActionOverride.kDefault,
+          },
+        },
+        suggestion: 'click-direct',
+        tab: null,
+      },
+      {
+        suggestTemplateInfo: {
+          typeIcon: IconType.kBanana,
+          primaryText: {text: 'Click paste', a11yText: null},
+          secondaryText: {text: '', a11yText: null},
+          fuseboxAction: {
+            queryActionOverride: QueryActionOverride.kPaste,
+          },
+        },
+        suggestion: 'click-paste',
+        tab: null,
+      },
+    ];
+
+    await initializeChips({actionChips: chipsData});
+    const chipElements =
+        chips.shadowRoot.querySelectorAll<HTMLDivElement>('.icon-type-banana');
+    assertEquals(2, chipElements.length);
+
+    const chip0 = chipElements[0] as HTMLDivElement;
+    const chip1 = chipElements[1] as HTMLDivElement;
+
+    chip0.click();
+    assertEquals(
+        'click-direct', (await handler.whenCalled('navigateToAim'))[0]);
+
+    const whenActionChipClicked = eventToPromise<ActionChipClickEvent>(
+        'action-chip-click', document.body);
+    chip1.click();
+    const event = await whenActionChipClicked;
+    assertEquals('click-paste', event.detail.suggestion);
   });
 
   suite('metrics collection', () => {
@@ -409,15 +453,11 @@ suite('NewTabPageActionChipsTest', () => {
      },
     ].forEach(({name, iconType, iconClass, fuseboxAction, suggestion}) => {
       test(`${name} chip triggers chip click event`, async () => {
-        const expectedFuseboxAction = fuseboxAction ? {
+        const expectedFuseboxAction = fuseboxAction ? createFuseboxAction({
           preselectedTool: ToolMode.kUnspecified,
-          preferredInventory: null,
           preselectedModel: ModelMode.kUnspecified,
-          queryActionOverride: null,
-          preselectedInputSource: null,
-          searchboxOverride: null,
           ...fuseboxAction,
-        } :
+        }) :
                                                       null;
         await initializeChips({
           actionChips: [{

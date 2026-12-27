@@ -24,10 +24,10 @@
 #include "quiche/quic/moqt/moqt_framer.h"
 #include "quiche/quic/moqt/moqt_messages.h"
 #include "quiche/quic/moqt/moqt_object.h"
+#include "quiche/quic/moqt/moqt_object_subscriber.h"
 #include "quiche/quic/moqt/moqt_priority.h"
 #include "quiche/quic/moqt/moqt_publisher.h"
 #include "quiche/quic/moqt/moqt_trace_recorder.h"
-#include "quiche/quic/moqt/moqt_track.h"
 #include "quiche/quic/moqt/moqt_types.h"
 #include "quiche/common/platform/api/quiche_bug_tracker.h"
 #include "quiche/common/quiche_buffer_allocator.h"
@@ -52,7 +52,7 @@ bool OutgoingUniStream::WriteObjectToStream(PublishedObject& object,
   header.subgroup_id = object.metadata.subgroup;
   header.object_id = object.metadata.location.object;
   header.publisher_priority = object.metadata.publisher_priority;
-  header.extension_headers = object.metadata.extensions;
+  header.properties = object.metadata.properties;
   header.object_status = object.metadata.status;
   header.payload_length = object.metadata.payload_length;
 
@@ -84,14 +84,13 @@ bool OutgoingUniStream::WriteObjectToStream(PublishedObject& object,
 OutgoingSubgroupStream::OutgoingSubgroupStream(
     MoqtFramer framer, webtransport::Stream* absl_nonnull stream,
     DataStreamIndex index, uint64_t first_object,
-    quiche::QuicheWeakPtr<SubscriptionPublisherInterface> visitor,
+    quiche::QuicheWeakPtr<LivePublisherInterface> visitor,
     std::shared_ptr<MoqtTrackPublisher> absl_nonnull track_publisher,
     webtransport::StreamPriority priority, uint64_t track_alias,
     MoqtTraceRecorder* absl_nonnull trace_recorder)
     : OutgoingUniStream(framer, stream, priority, track_alias),
       index_(index),
       visitor_(std::move(visitor)),
-
       track_alias_(track_alias),
       publisher_(track_publisher),
       next_object_(first_object) {
@@ -110,7 +109,7 @@ OutgoingSubgroupStream::~OutgoingSubgroupStream() {
   if (delivery_timeout_alarm_ != nullptr) {
     delivery_timeout_alarm_->PermanentCancel();
   }
-  SubscriptionPublisherInterface* visitor = visitor_.GetIfAvailable();
+  LivePublisherInterface* visitor = visitor_.GetIfAvailable();
   if (visitor != nullptr) {
     visitor->OnDataStreamDestroyed(index_);
   }
@@ -120,14 +119,14 @@ void OutgoingSubgroupStream::OnCanWrite() { SendObjects(); }
 
 void OutgoingSubgroupStream::OnStopSendingReceived(
     webtransport::StreamErrorCode error_code) {
-  SubscriptionPublisherInterface* visitor = visitor_.GetIfAvailable();
+  LivePublisherInterface* visitor = visitor_.GetIfAvailable();
   if (visitor != nullptr) {
     visitor->OnSubgroupAbandoned(index_.group, index_.subgroup, error_code);
   }
 }
 
 void OutgoingSubgroupStream::DeliveryTimeoutDelegate::OnAlarm() {
-  SubscriptionPublisherInterface* visitor = stream_->visitor_.GetIfAvailable();
+  LivePublisherInterface* visitor = stream_->visitor_.GetIfAvailable();
   if (visitor != nullptr) {
     visitor->OnStreamTimeout(stream_->index_);
   }
@@ -135,7 +134,7 @@ void OutgoingSubgroupStream::DeliveryTimeoutDelegate::OnAlarm() {
 }
 
 void OutgoingSubgroupStream::SendObjects() {
-  SubscriptionPublisherInterface* visitor = visitor_.GetIfAvailable();
+  LivePublisherInterface* visitor = visitor_.GetIfAvailable();
   if (visitor == nullptr) {
     return;
   }
@@ -174,13 +173,13 @@ void OutgoingSubgroupStream::SendObjects() {
       // No class access below this line.
       return;
     }
-    // Always include extension header length, because it's difficult to know
+    // Always include property header length, because it's difficult to know
     // a priori if they're going to appear on a stream.
     if (!last_object().has_value()) {
       type_ = MoqtDataStreamType::Subgroup(
           index_.subgroup, next_object_, false,
           object->metadata.publisher_priority ==
-              publisher_->extensions().default_publisher_priority(),
+              publisher_->properties().default_publisher_priority(),
           object->metadata.first_object_in_subgroup.value_or(true));
     }
     uint64_t start_offset = already_delivered_;
@@ -241,7 +240,7 @@ void OutgoingSubgroupStream::Fin(Location last_object) {
   absl::Status status = webtransport::SendFinOnStream(stream());
   QUICHE_BUG_IF(OutgoingSubgroupStream_fin_failed, !status.ok())
       << "Writing pure FIN failed.";
-  SubscriptionPublisherInterface* visitor = visitor_.GetIfAvailable();
+  LivePublisherInterface* visitor = visitor_.GetIfAvailable();
   if (visitor == nullptr) {
     return;
   }
@@ -255,7 +254,7 @@ void OutgoingSubgroupStream::CreateAndSetAlarm(quic::QuicTime deadline) {
   if (delivery_timeout_alarm_ != nullptr) {
     return;
   }
-  SubscriptionPublisherInterface* visitor = visitor_.GetIfAvailable();
+  LivePublisherInterface* visitor = visitor_.GetIfAvailable();
   if (visitor == nullptr) {
     return;
   }
@@ -273,21 +272,28 @@ OutgoingFetchStream::OutgoingFetchStream(
     : OutgoingUniStream(framer, stream, priority, request_id),
       incoming_objects_(std::move(incoming_objects)),
       close_callback_(std::move(close_callback)) {
-  incoming_objects_->SetObjectAvailableCallback(
-      [this]() { this->OnCanWrite(); });
   trace_recorder->RecordFetchStreamCreated(stream->GetStreamId());
 }
 
-OutgoingFetchStream::~OutgoingFetchStream() {
-  if (close_callback_ != nullptr) {
-    std::move(close_callback_)();
+void OutgoingFetchStream::Init() {
+  if (incoming_objects_ != nullptr) {
+    incoming_objects_->SetObjectAvailableCallback(
+        [this]() { this->OnCanWrite(); });
   }
-  close_callback_ = nullptr;
+}
+
+OutgoingFetchStream::~OutgoingFetchStream() {
+  // If Detach() has not been called, this was not FINed and there should be a
+  // non-OK status.
+  if (status_.ok()) {
+    status_ = absl::CancelledError("stream destroyed");
+  }
+  Detach();
 }
 
 void OutgoingFetchStream::OnCanWrite() {
   PublishedObject object;
-  while (stream().CanWrite()) {
+  while (stream().CanWrite() && incoming_objects_ != nullptr) {
     MoqtFetchTask::GetNextObjectResult result =
         incoming_objects_->GetNextObject(object);
     switch (result) {
@@ -323,22 +329,36 @@ void OutgoingFetchStream::OnCanWrite() {
       case MoqtFetchTask::GetNextObjectResult::kEof:
         // TODO(martinduke): Either prefetch the next object, or alter the API
         // so that we're not sending FIN in a separate frame.
-        if (!webtransport::SendFinOnStream(stream()).ok()) {
+        status_ = webtransport::SendFinOnStream(stream());
+        if (!status_.ok()) {
           QUICHE_DVLOG(1) << "Sending FIN onStream " << stream().GetStreamId()
                           << " failed";
         }
+        Detach();
         return;
-      case MoqtFetchTask::GetNextObjectResult::kError:
-        stream().ResetWithUserCode(static_cast<webtransport::StreamErrorCode>(
-            incoming_objects_->GetStatus().code()));
+      case MoqtFetchTask::GetNextObjectResult::kError: {
+        status_ = incoming_objects_->GetStatus();
+        stream().ResetWithUserCode(StatusToMoqtStreamError(status_));
+        Detach();
         return;
+      }
     }
   }
 }
 
 void OutgoingFetchStream::OnStopSendingReceived(
     webtransport::StreamErrorCode error_code) {
+  status_ = MoqtStreamErrorToStatus(error_code, "stop sending");
   stream().ResetWithUserCode(error_code);
+  Detach();
+}
+
+void OutgoingFetchStream::Detach() {
+  if (close_callback_ != nullptr) {
+    std::move(close_callback_)(status_);
+    close_callback_ = nullptr;
+  }
+  incoming_objects_.reset();
 }
 
 IncomingDataStream::~IncomingDataStream() {
@@ -349,23 +369,11 @@ IncomingDataStream::~IncomingDataStream() {
                      "learning track alias";
     return;
   }
-  if (!track_.IsValid()) {
-    return;
+  if (status_.ok()) {
+    // Notify counterparts that the stream was not cleanly closed.
+    status_ = absl::CancelledError("stream destroyed");
   }
-  if (IsFetch()) {
-    auto fetch = absl::down_cast<UpstreamFetch*>(track_.GetIfAvailable());
-    if (fetch != nullptr) {
-      fetch->OnStreamClosed();
-    }
-    return;
-  }
-  // It's a subscribe.
-  auto subscribe =
-      absl::down_cast<SubscribeRemoteTrack*>(track_.GetIfAvailable());
-  if (subscribe == nullptr) {
-    return;
-  }
-  subscribe->OnStreamClosed(fin_received_, index_);
+  Detach();
 }
 
 void IncomingDataStream::OnObjectMessage(const MoqtObject& message,
@@ -412,7 +420,7 @@ void IncomingDataStream::OnObjectMessage(const MoqtObject& message,
     return;
   }
   Location location(message.group_id, message.object_id);
-  RemoteTrack* track = track_.GetIfAvailable();
+  ObjectSubscriber* track = track_.GetIfAvailable();
   if (track == nullptr ||
       !track->InWindow(Location(message.group_id, message.object_id))) {
     // This is not an error. It can be the result of a recent REQUEST_UPDATE or
@@ -442,14 +450,13 @@ void IncomingDataStream::OnObjectMessage(const MoqtObject& message,
         no_more_objects_ = true;
       }
     }
-    SubscribeRemoteTrack* subscribe =
-        absl::down_cast<SubscribeRemoteTrack*>(track);
+    LiveSubscriber* subscribe = absl::down_cast<LiveSubscriber*>(track);
     subscribe->OnObjectOrOk();
     if (visitor_ != nullptr) {
       PublishedObjectMetadata metadata;
       metadata.location = Location(message.group_id, message.object_id);
       metadata.subgroup = message.subgroup_id;
-      metadata.extensions = message.extension_headers;
+      metadata.properties = message.properties;
       metadata.status = message.object_status;
       metadata.publisher_priority = message.publisher_priority;
       metadata.first_object_in_subgroup = message.first_object_in_subgroup;
@@ -459,19 +466,14 @@ void IncomingDataStream::OnObjectMessage(const MoqtObject& message,
                                  bytes_received_this_object_);
     }
   } else {  // FETCH
-    track->OnObjectOrOk();
-    UpstreamFetch* fetch = absl::down_cast<UpstreamFetch*>(track);
-    UpstreamFetch::UpstreamFetchTask* task = fetch->task();
-    if (task == nullptr) {
-      // The application killed the FETCH.
-      stream_->SendStopSending(kResetCodeCancelled);
+    if (fetch_task_ == nullptr) {
       return;
     }
-    if (!task->HasObject()) {
-      task->NewObject(message);
+    if (!fetch_task_->HasObject()) {
+      fetch_task_->NewObject(message);
     }
-    if (task->NeedsMorePayload() && !payload.empty()) {
-      task->AppendPayloadToObject(payload);
+    if (fetch_task_->NeedsMorePayload() && !payload.empty()) {
+      fetch_task_->AppendPayloadToObject(payload);
     }
   }
   if (end_of_message) {
@@ -488,37 +490,60 @@ void IncomingDataStream::MaybeReadOneObject() {
     QUICHE_BUG(quic_bug_read_one_object_parser_unexpected_state)
         << "Requesting object, parser in unexpected state";
   }
-  if (!track_.IsValid()) {
+  if (fetch_task_ == nullptr) {
     return;
   }
-  UpstreamFetch* fetch =
-      absl::down_cast<UpstreamFetch*>(track_.GetIfAvailable());
-  UpstreamFetch::UpstreamFetchTask* task = fetch->task();
-  if (task == nullptr) {
-    return;
-  }
-  if (task->HasObject() && !task->NeedsMorePayload()) {
+  if (fetch_task_->HasObject() && !fetch_task_->NeedsMorePayload()) {
     return;  // The message is complete. Do not read more.
   }
-  uint64_t start_length = task->payload_length();
+  uint64_t start_length = fetch_task_->payload_length();
   parser_.ReadAtMostOneObject();
   // If it read an object, it called OnObjectMessage and may have altered the
   // task's object state.
-  if (task->payload_length() > start_length) {
-    task->NotifyNewObject();
+  if (fetch_task_ != nullptr && fetch_task_->payload_length() > start_length) {
+    fetch_task_->NotifyNewObject();
+  }
+}
+
+void IncomingDataStream::set_fetch_task(UpstreamFetchTask* fetch_task) {
+  fetch_task_ = fetch_task;
+  // Replace the bidi stream's callback with a new one.
+  fetch_task_->set_task_destroyed_callback([this]() {
+    fetch_task_ = nullptr;
+    stream_->SendStopSending(kResetCodeCancelled);
+    ObjectSubscriber* track = track_.GetIfAvailable();
+    if (track != nullptr) {
+      // Inform the bidi stream, since its callback was overwritten.
+      track->OnStreamClosed(
+          MoqtStreamErrorToStatus(kResetCodeCancelled, "canceled"),
+          std::nullopt);
+    }
+  });
+  fetch_task_->set_can_read_callback([this]() { MaybeReadOneObject(); });
+}
+
+void IncomingDataStream::Detach() {
+  if (fetch_task_ != nullptr) {
+    UpstreamFetchTask* fetch_task = fetch_task_;
+    fetch_task_ = nullptr;
+    fetch_task->set_can_read_callback(nullptr);
+    fetch_task->set_task_destroyed_callback(nullptr);
+    fetch_task->OnStreamAndFetchClosed(status_);
+  }
+  ObjectSubscriber* track = track_.GetIfAvailable();
+  if (track != nullptr) {
+    track->OnStreamClosed(status_, index_);
+    track_ = quiche::QuicheWeakPtr<ObjectSubscriber>();
   }
 }
 
 void IncomingDataStream::OnCanRead() {
   if (!parser_.stream_type().has_value()) {
+    // This only happens in test.
     parser_.ReadStreamType();
     if (!parser_.stream_type().has_value()) {
       return;
     }
-  }
-  if (parser_.stream_type()->IsPadding()) {
-    (void)stream_->SkipBytes(stream_->ReadableBytes());
-    return;
   }
   bool knew_track_alias = parser_.track_alias().has_value();
   if (!knew_track_alias) {
@@ -533,13 +558,13 @@ void IncomingDataStream::OnCanRead() {
     if (!knew_track_alias) {
       track_ = session_->GetSubscribe(*parser_.track_alias());
       // This is a new stream for a subscribe. Notify the subscription.
-      SubscribeRemoteTrack* subscribe =
-          absl::down_cast<SubscribeRemoteTrack*>(track_.GetIfAvailable());
+      LiveSubscriber* subscribe =
+          absl::down_cast<LiveSubscriber*>(track_.GetIfAvailable());
       if (subscribe == nullptr) {
         stream_->SendStopSending(kResetCodeCancelled);
         return;
       }
-      subscribe->OnStreamOpened();
+      subscribe->OnStreamOpened(this);
       parser_.set_default_publisher_priority(
           subscribe->default_publisher_priority());
       visitor_ = subscribe->visitor();
@@ -555,13 +580,19 @@ void IncomingDataStream::OnCanRead() {
     stream_->SendStopSending(kResetCodeCancelled);
     return;
   }
-  UpstreamFetch* fetch =
-      absl::down_cast<UpstreamFetch*>(track_.GetIfAvailable());
   if (!knew_track_alias) {
     // If the task already exists (FETCH_OK has arrived), the callback will
     // immediately execute to read the first object. Otherwise, it will only
-    // execute when the task is created or a cached object is read.
-    fetch->OnStreamOpened([this]() { MaybeReadOneObject(); });
+    // execute when the task is created or a cached object is read. Note that
+    // if the entire stream is delivered and closed synchronously during this
+    // call, fetch_task_ may already be null here.
+    auto track = track_.GetIfAvailable();
+    if (track == nullptr) {
+      QUICHE_BUG(quic_bug_fetch_stream_destroyed_before_track_alias_read)
+          << "Fetch stream destroyed before track alias was read";
+      return;
+    }
+    track->OnStreamOpened(this);
     return;
   }
   MaybeReadOneObject();
@@ -570,6 +601,14 @@ void IncomingDataStream::OnCanRead() {
 void IncomingDataStream::OnParsingError(MoqtError error_code,
                                         absl::string_view reason) {
   session_->Error(error_code, absl::StrCat("Parse error: ", reason));
+}
+
+IncomingPaddingStream::IncomingPaddingStream(
+    webtransport::Stream* absl_nonnull stream)
+    : stream_(stream) {}
+
+void IncomingPaddingStream::OnCanRead() {
+  (void)stream_->SkipBytes(stream_->ReadableBytes());
 }
 
 }  // namespace moqt

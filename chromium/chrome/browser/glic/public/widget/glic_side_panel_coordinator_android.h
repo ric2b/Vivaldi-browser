@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_PUBLIC_WIDGET_GLIC_SIDE_PANEL_COORDINATOR_ANDROID_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_PUBLIC_WIDGET_GLIC_SIDE_PANEL_COORDINATOR_ANDROID_H_
 #define CHROME_BROWSER_GLIC_PUBLIC_WIDGET_GLIC_SIDE_PANEL_COORDINATOR_ANDROID_H_
 
 #include "base/android/scoped_java_ref.h"
@@ -46,6 +46,7 @@ class GlicSidePanelCoordinatorAndroid
   int GetPreferredWidth() override;
   bool IsGlicSidePanelActive() override;
   void SuppressBottomSheetForTesting(bool suppress);
+  bool GetRestoreExpandedOnRecreationForTesting() const;
 
   // context_sharing::TabBottomSheetBridge::Observer:
   void OnClosed() override;
@@ -54,6 +55,7 @@ class GlicSidePanelCoordinatorAndroid
 
  private:
   void SetState(State state);
+  void SaveStateBeforeDeactivation();
   void OnTabDidActivate(tabs::TabInterface* tab);
   void OnTabWillDeactivate(tabs::TabInterface* tab);
   void OnTabWillDetach(tabs::TabInterface* tab,
@@ -64,6 +66,10 @@ class GlicSidePanelCoordinatorAndroid
   base::android::ScopedJavaLocalRef<jobject> CreateBottomSheetContentProvider();
 
   State state_ = State::kClosed;
+  // True if the bottom sheet was expanded when the tab began deactivating or
+  // detaching. Used to upgrade the initial state back to expanded when
+  // TabBottomSheetManager is re-initialized during activity recreation/restart.
+  bool restore_expanded_on_recreation_ = false;
   // Non-null if Glic requested to show while waiting for the Java bottom sheet
   // manager layout initialization.
   std::optional<ShowOptions> pending_show_options_;

@@ -33,6 +33,8 @@ static_library("enterprise") {
     "browser/reporting/policy_info.h",
     "browser/reporting/pref_url_list_matcher.cc",
     "browser/reporting/pref_url_list_matcher.h",
+    "browser/reporting/prefs.cc",
+    "browser/reporting/prefs.h",
     "browser/reporting/profile_report_generator.cc",
     "browser/reporting/profile_report_generator.h",
     "browser/reporting/real_time_report_controller.cc",
@@ -117,12 +119,14 @@ static_library("enterprise") {
     "//components/policy/core/browser",
     "//components/policy/core/common",
     "//components/policy/proto",
+    "//components/pref_registry",
     "//components/prefs",
     "//components/reporting/client:report_queue_provider",
     "//components/strings",
     "//components/url_matcher",
     "//components/version_info",
     "//crypto",
+    "//extensions/buildflags",
     "//google_apis",
     "//net",
     "//services/network/public/cpp",
@@ -140,11 +144,11 @@ static_library("enterprise") {
     sources += [
       "browser/controller/chrome_browser_cloud_management_controller.cc",
       "browser/controller/chrome_browser_cloud_management_controller.h",
-      "browser/device_trust/device_trust_key_manager.h",
     ]
 
     deps += [
       "//components/enterprise/browser/groups",
+      "//components/enterprise/device_trust/core",
       "//third_party/abseil-cpp:absl",
     ]
   }
@@ -289,10 +293,14 @@ source_set("unit_tests") {
       "device_attestation/android/device_attestation_service_android_unittest.cc",
     ]
     deps += [
-      "//components/enterprise/device_attestation:test_support",
       "//components/enterprise/device_attestation/android",
       "//components/enterprise/device_attestation/android:jni_headers",
     ]
+  }
+
+  if (is_ios) {
+    sources +=
+        [ "device_attestation/ios/device_attestation_service_ios_unittest.mm" ]
   }
 
   if (is_win || is_linux || is_chromeos || is_mac) {
@@ -302,5 +310,8 @@ source_set("unit_tests") {
 
   if (enterprise_proxy) {
     deps += [ "//components/enterprise/net/core:unit_tests" ]
+    if (!is_ios) {
+      deps += [ "//components/enterprise/net/content:unit_tests" ]
+    }
   }
 }

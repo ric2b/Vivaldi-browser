@@ -203,8 +203,7 @@ void IncomingStream::ProcessClose() {
   {
     ScriptState::Scope scope(script_state_);
     DOMExceptionCode code = DOMExceptionCode::kNetworkError;
-    String message =
-        String::Format("The stream was aborted by the remote server");
+    String message = "The stream was aborted by the remote server";
 
     error = ScriptValue(script_state_->GetIsolate(),
                         V8ThrowDOMException::CreateOrEmpty(
@@ -244,6 +243,7 @@ void IncomingStream::ReadFromPipeAndEnqueue(ExceptionState& exception_state) {
       // Casting back to `uint32_t` is safe because `read_bytes` cannot be
       // greater than `buffer_num_bytes`.
       data_pipe_->EndReadData(read_bytes);
+      bytes_received_ += read_bytes;
       in_two_phase_read_ = false;
       if (read_pending_) {
         read_pending_ = false;

@@ -8,6 +8,7 @@ import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import * as Root from '../../core/root/root.js';
+import * as SDK from '../../core/sdk/sdk.js';
 import * as SettingsUI from '../../ui/legacy/components/settings_ui/settings_ui.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
@@ -44,7 +45,7 @@ const UIStrings = {
   /**
    * @description Explanation text for the 'Layer borders' setting in the Rendering panel.
    */
-  showsLayerBordersOrangeoliveAnd: 'Shows layer borders (orange/olive) and tiles (cyan).',
+  showsLayerBordersOrangeoliveAnd: 'Shows layer borders (orange/olive) and tiles (cyan)',
   /**
    * @description The name of a checkbox setting in the Rendering panel. This setting shows the
    * rendering statistics for frames e.g. frames per second. Frame is a noun.
@@ -54,7 +55,7 @@ const UIStrings = {
    * @description Explanation text for the 'Frame rendering stats' setting in the Rendering panel.
    * Plots is a verb. GPU = Graphics Processing Unit.
    */
-  plotsFrameThroughputDropped: 'Plots frame throughput, dropped frames distribution, and GPU memory.',
+  plotsFrameThroughputDropped: 'Plots frame throughput, dropped frames distribution, and GPU memory',
   /**
    * @description The name of a checkbox setting in the Rendering panel. This setting highlights
    * elements that can slow down scrolling on the page.
@@ -64,7 +65,7 @@ const UIStrings = {
    * @description Explanation text for the 'Scrolling performance issues' setting in the Rendering panel.
    */
   highlightsElementsTealThatCan:
-      'Highlights elements (teal) that can slow down scrolling, including touch & wheel event handlers and other main-thread scrolling situations.',
+      'Highlights elements (teal) that can slow down scrolling, including touch & wheel event handlers and other main-thread scrolling situations',
   /**
    * @description The name of a checkbox setting in the Rendering panel. This setting highlights the
    * rendering elements for ads that are found on the page.
@@ -73,7 +74,7 @@ const UIStrings = {
   /**
    * @description Explanation text for the 'Highlight ads' setting in the Rendering panel.
    */
-  highlightsElementsRedDetectedToBe: 'Highlights elements (red) detected to be ads.',
+  highlightsElementsRedDetectedToBe: 'Highlights elements (red) detected to be ads',
   /**
    * @description The name of a checkbox setting in the Rendering panel. This setting prevents the
    * webpage from loading 'local' fonts. Local fonts are fonts that are installed on the user's
@@ -101,7 +102,7 @@ const UIStrings = {
   /**
    * @description Explanation text for the 'Emulate automatic dark mode' setting in the Rendering panel.
    */
-  emulatesAutoDarkMode: 'Enables automatic dark mode and sets `prefers-color-scheme` to `dark`.',
+  emulatesAutoDarkMode: 'Enables automatic dark mode and sets `prefers-color-scheme` to `dark`',
   /**
    * @description Explanation text for the 'Emulate CSS media type' setting in the Rendering panel.
    * This setting overrides the CSS media type on the page (https://developer.mozilla.org/en-US/docs/Web/CSS/@media#media_types).
@@ -147,7 +148,7 @@ const UIStrings = {
   /**
    * @description Explanation text for the image format disabling settings in the Rendering panel.
    */
-  requiresAPageReloadToApplyAnd: 'Requires a page reload to apply and disables caching for image requests.',
+  requiresAPageReloadToApplyAnd: 'Requires a page reload to apply and disables caching for image requests',
   /**
    * @description The name of a checkbox setting in the Rendering panel. This setting disables the
    * page from loading images with the JPEG XL format.
@@ -201,89 +202,91 @@ export class RenderingOptionsView extends UI.Widget.VBox {
 
     this.element.setAttribute('jslog', `${VisualLogging.panel('rendering').track({resize: true})}`);
 
-    this.#appendCheckbox(
-        i18nString(UIStrings.paintFlashing), i18nString(UIStrings.highlightsAreasOfThePageGreen),
-        Common.Settings.Settings.instance().moduleSetting('show-paint-rects'));
+    this.#appendCheckbox(i18nString(UIStrings.paintFlashing), i18nString(UIStrings.highlightsAreasOfThePageGreen),
+                         Common.Settings.Settings.instance().resolve(SDK.SDKSettings.showPaintRectsSettingDescriptor));
     this.#appendCheckbox(
         i18nString(UIStrings.layoutShiftRegions), i18nString(UIStrings.highlightsAreasOfThePageBlueThat),
-        Common.Settings.Settings.instance().moduleSetting('show-layout-shift-regions'));
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.showLayoutShiftRegionsSettingDescriptor));
     this.#appendCheckbox(
         i18nString(UIStrings.layerBorders), i18nString(UIStrings.showsLayerBordersOrangeoliveAnd),
-        Common.Settings.Settings.instance().moduleSetting('show-debug-borders'));
-    this.#appendCheckbox(
-        i18nString(UIStrings.frameRenderingStats), i18nString(UIStrings.plotsFrameThroughputDropped),
-        Common.Settings.Settings.instance().moduleSetting('show-fps-counter'));
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.showDebugBordersSettingDescriptor));
+    this.#appendCheckbox(i18nString(UIStrings.frameRenderingStats), i18nString(UIStrings.plotsFrameThroughputDropped),
+                         Common.Settings.Settings.instance().resolve(SDK.SDKSettings.showFPSCounterSettingDescriptor));
     this.#appendCheckbox(
         i18nString(UIStrings.scrollingPerformanceIssues), i18nString(UIStrings.highlightsElementsTealThatCan),
-        Common.Settings.Settings.instance().moduleSetting('show-scroll-bottleneck-rects'));
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.showScrollBottleneckRectsSettingDescriptor));
 
     // The 'Highlight ads' setting now lives in the Ads panel under Application.
     // We display this legacy setting only when the Ads panel isn't enabled.
     if (!Root.Runtime.hostConfig.devToolsAdsPanel?.enabled) {
-      this.#appendCheckbox(i18nString(UIStrings.highlightAds), i18nString(UIStrings.highlightsElementsRedDetectedToBe),
-                           Common.Settings.Settings.instance().moduleSetting('show-ad-highlights'));
+      this.#appendCheckbox(
+          i18nString(UIStrings.highlightAds), i18nString(UIStrings.highlightsElementsRedDetectedToBe),
+          Common.Settings.Settings.instance().resolve(SDK.SDKSettings.showAdHighlightsSettingDescriptor));
     }
 
     this.#appendCheckbox(
         i18nString(UIStrings.disableLocalFonts), i18nString(UIStrings.disablesLocalSourcesInFontface),
-        Common.Settings.Settings.instance().moduleSetting('local-fonts-disabled'));
-    this.#appendCheckbox(
-        i18nString(UIStrings.emulateAFocusedPage), i18nString(UIStrings.emulatesAFocusedPage),
-        Common.Settings.Settings.instance().moduleSetting('emulate-page-focus'),
-        {toggle: Host.UserMetrics.Action.ToggleEmulateFocusedPageFromRenderingTab});
-    this.#appendCheckbox(
-        i18nString(UIStrings.emulateAutoDarkMode), i18nString(UIStrings.emulatesAutoDarkMode),
-        Common.Settings.Settings.instance().moduleSetting('emulate-auto-dark-mode'));
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.localFontsDisabledSettingDescriptor));
+    this.#appendCheckbox(i18nString(UIStrings.emulateAFocusedPage), i18nString(UIStrings.emulatesAFocusedPage),
+                         Common.Settings.Settings.instance().resolve(SDK.SDKSettings.emulatePageFocusSettingDescriptor),
+                         {toggle: Host.UserMetrics.Action.ToggleEmulateFocusedPageFromRenderingTab});
+    const autoDarkModeSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.emulateAutoDarkModeSettingDescriptor);
+    this.#appendCheckbox(i18nString(UIStrings.emulateAutoDarkMode), i18nString(UIStrings.emulatesAutoDarkMode),
+                         autoDarkModeSetting);
 
     this.contentElement.createChild('div').classList.add('panel-section-separator');
 
-    this.#appendSelect(
-        i18nString(UIStrings.forcesCssPreferscolorschemeMedia),
-        Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-prefers-color-scheme'));
-    this.#appendSelect(
-        i18nString(UIStrings.forcesMediaTypeForTestingPrint),
-        Common.Settings.Settings.instance().moduleSetting('emulated-css-media'));
-    this.#appendSelect(
-        i18nString(UIStrings.forcesCssForcedColors),
-        Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-forced-colors'));
+    this.#appendSelect(i18nString(UIStrings.forcesCssPreferscolorschemeMedia),
+                       Common.Settings.Settings.instance().resolve(
+                           SDK.SDKSettings.emulatedCSSMediaFeaturePrefersColorSchemeSettingDescriptor),
+                       autoDarkModeSetting.get());
+    this.#appendSelect(i18nString(UIStrings.forcesMediaTypeForTestingPrint),
+                       Common.Settings.Settings.instance().resolve(SDK.SDKSettings.emulatedCSSMediaSettingDescriptor));
+    this.#appendSelect(i18nString(UIStrings.forcesCssForcedColors),
+                       Common.Settings.Settings.instance().resolve(
+                           SDK.SDKSettings.emulatedCSSMediaFeatureForcedColorsSettingDescriptor));
     if (supportsPrefersContrast()) {
-      this.#appendSelect(
-          i18nString(UIStrings.forcesCssPreferscontrastMedia),
-          Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-prefers-contrast'));
+      this.#appendSelect(i18nString(UIStrings.forcesCssPreferscontrastMedia),
+                         Common.Settings.Settings.instance().resolve(
+                             SDK.SDKSettings.emulatedCSSMediaFeaturePrefersContrastSettingDescriptor));
     }
-    this.#appendSelect(
-        i18nString(UIStrings.forcesCssPrefersreducedmotion),
-        Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-prefers-reduced-motion'));
+    this.#appendSelect(i18nString(UIStrings.forcesCssPrefersreducedmotion),
+                       Common.Settings.Settings.instance().resolve(
+                           SDK.SDKSettings.emulatedCSSMediaFeaturePrefersReducedMotionSettingDescriptor));
     if (supportsPrefersReducedData()) {
-      this.#appendSelect(
-          i18nString(UIStrings.forcesCssPrefersreduceddataMedia),
-          Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-prefers-reduced-data'));
+      this.#appendSelect(i18nString(UIStrings.forcesCssPrefersreduceddataMedia),
+                         Common.Settings.Settings.instance().resolve(
+                             SDK.SDKSettings.emulatedCSSMediaFeaturePrefersReducedDataSettingDescriptor));
     }
     if (supportsPrefersReducedTransparency()) {
-      this.#appendSelect(
-          i18nString(UIStrings.forcesCssPrefersreducedtransparencyMedia),
-          Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-prefers-reduced-transparency'));
+      this.#appendSelect(i18nString(UIStrings.forcesCssPrefersreducedtransparencyMedia),
+                         Common.Settings.Settings.instance().resolve(
+                             SDK.SDKSettings.emulatedCSSMediaFeaturePrefersReducedTransparencySettingDescriptor));
     }
-    this.#appendSelect(
-        i18nString(UIStrings.forcesCssColorgamutMediaFeature),
-        Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-color-gamut'));
+    this.#appendSelect(i18nString(UIStrings.forcesCssColorgamutMediaFeature),
+                       Common.Settings.Settings.instance().resolve(
+                           SDK.SDKSettings.emulatedCSSMediaFeatureColorGamutSettingDescriptor));
     this.contentElement.createChild('div').classList.add('panel-section-separator');
 
     this.#appendSelect(
         i18nString(UIStrings.forcesVisionDeficiencyEmulation),
-        Common.Settings.Settings.instance().moduleSetting('emulated-vision-deficiency'));
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.emulatedVisionDeficiencySettingDescriptor));
 
     this.contentElement.createChild('div').classList.add('panel-section-separator');
 
     this.#appendSelect(
         i18nString(UIStrings.forcesOsTextScaleEmulation),
-        Common.Settings.Settings.instance().moduleSetting('emulated-os-text-scale'));
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.emulatedOSTextScaleSettingDescriptor));
 
     this.contentElement.createChild('div').classList.add('panel-section-separator');
 
-    const avifFormatDisabledSetting = Common.Settings.Settings.instance().moduleSetting('avif-format-disabled');
-    const jpegXlFormatDisabledSetting = Common.Settings.Settings.instance().moduleSetting('jpeg-xl-format-disabled');
-    const webpFormatDisabledSetting = Common.Settings.Settings.instance().moduleSetting('webp-format-disabled');
+    const avifFormatDisabledSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.avifFormatDisabledSettingDescriptor);
+    const jpegXlFormatDisabledSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.jpegXlFormatDisabledSettingDescriptor);
+    const webpFormatDisabledSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.webpFormatDisabledSettingDescriptor);
 
     this.#appendCheckbox(
         i18nString(UIStrings.disableAvifImageFormat), i18nString(UIStrings.requiresAPageReloadToApplyAnd),
@@ -319,8 +322,8 @@ export class RenderingOptionsView extends UI.Widget.VBox {
         jpegXlFormatDisabledSetting));
   }
 
-  #appendSelect(label: string, setting: Common.Settings.Setting<unknown>): void {
-    const control = SettingsUI.SettingsUI.createControlForSetting(setting, label);
+  #appendSelect(label: string, setting: Common.Settings.Setting<unknown>, disabled?: boolean): void {
+    const control = SettingsUI.SettingsUI.createControlForSetting(setting, label, disabled);
     if (control) {
       this.contentElement.appendChild(control);
     }
@@ -329,8 +332,8 @@ export class RenderingOptionsView extends UI.Widget.VBox {
 
 export class ReloadActionDelegate implements UI.ActionRegistration.ActionDelegate {
   handleAction(_context: UI.Context.Context, actionId: string): boolean {
-    const emulatedCSSMediaFeaturePrefersColorSchemeSetting =
-        Common.Settings.Settings.instance().moduleSetting('emulated-css-media-feature-prefers-color-scheme');
+    const emulatedCSSMediaFeaturePrefersColorSchemeSetting = Common.Settings.Settings.instance().resolve(
+        SDK.SDKSettings.emulatedCSSMediaFeaturePrefersColorSchemeSettingDescriptor);
 
     switch (actionId) {
       case 'rendering.toggle-prefers-color-scheme': {

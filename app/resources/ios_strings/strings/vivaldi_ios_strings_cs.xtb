@@ -8,6 +8,7 @@
 <translation id="1310184829257917508">Ptát se na otevření odkazů z jiných aplikací v soukromém okně</translation>
 <translation id="1624481300475123200">Automaticky vyplňovat hesla</translation>
 <translation id="1743244221910283364">Zahodit změny</translation>
+<translation id="1972589975368876259">Upravit seskupení</translation>
 <translation id="2010481384079864967">{count, plural,
         =1 {Přidat list do skupiny}
         other {Přidat listy do skupiny}}</translation>
@@ -34,7 +35,6 @@
 <translation id="3607792383367580513">Přeložit</translation>
 <translation id="3692650606013198282">Otevřít v soukromí</translation>
 <translation id="3873885181515160073">Vytvořte si novou skupinu listů tak, že jí zadáte název a barvu</translation>
-<translation id="3922395466317605522">Přizpůsobit nabídku</translation>
 <translation id="3981599532037327317">Otevřít ${url} v soukromí</translation>
 <translation id="398477389655464998">Kopírovat odkaz do zvýraznění</translation>
 <translation id="3993429087389909418">Listy zůstanou na tomto zařízení otevřené, ale skupina bude smazána ze všech zařízení přihlášených k účtu <ph name="USER_EMAIL" />.</translation>
@@ -84,7 +84,6 @@ Handoff musí být zapnut také v části Obecné v Nastavení a vaše zaří
 <translation id="6636411080833380839">Odebrat ze skupiny</translation>
 <translation id="6644512095122093795">Nabízet ukládání hesel</translation>
 <translation id="6666425778700353369">Tímto se smaže skupina ze všech zařízení přihlášených k účtu <ph name="USER_EMAIL" />.</translation>
-<translation id="6680416467695217368">Upravit nabídku</translation>
 <translation id="6695835495840050460">Klepněte na „Přidat list do nové skupiny“</translation>
 <translation id="6708694844902784277">Smazat skupinu</translation>
 <translation id="6827597288286078054">Soukromé vyhledávání</translation>

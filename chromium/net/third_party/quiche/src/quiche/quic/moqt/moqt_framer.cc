@@ -277,32 +277,28 @@ quiche::QuicheBuffer SerializeLocation(const Location& location) {
 
 }  // namespace
 
-KeyValuePairList SetupParameters::ToKeyValuePairList() const {
+KeyValuePairList SetupOptions::ToKeyValuePairList() const {
   KeyValuePairList out;
-  if (max_request_id.has_value()) {
-    out.insert(static_cast<uint64_t>(SetupParameter::kMaxRequestId),
-               *max_request_id);
-  }
   if (max_auth_token_cache_size.has_value()) {
-    out.insert(static_cast<uint64_t>(SetupParameter::kMaxAuthTokenCacheSize),
+    out.insert(static_cast<uint64_t>(SetupOption::kMaxAuthTokenCacheSize),
                *max_auth_token_cache_size);
   }
   if (path.has_value()) {
-    out.insert(static_cast<uint64_t>(SetupParameter::kPath), *path);
+    out.insert(static_cast<uint64_t>(SetupOption::kPath), *path);
   }
   for (const AuthToken& token : authorization_tokens) {
-    out.insert(static_cast<uint64_t>(SetupParameter::kAuthorizationToken),
+    out.insert(static_cast<uint64_t>(SetupOption::kAuthorizationToken),
                SerializeAuthToken(token).AsStringView());
   }
   if (authority.has_value()) {
-    out.insert(static_cast<uint64_t>(SetupParameter::kAuthority), *authority);
+    out.insert(static_cast<uint64_t>(SetupOption::kAuthority), *authority);
   }
   if (moqt_implementation.has_value()) {
-    out.insert(static_cast<uint64_t>(SetupParameter::kMoqtImplementation),
+    out.insert(static_cast<uint64_t>(SetupOption::kMoqtImplementation),
                *moqt_implementation);
   }
   if (support_object_acks.has_value()) {
-    out.insert(static_cast<uint64_t>(SetupParameter::kSupportObjectAcks),
+    out.insert(static_cast<uint64_t>(SetupOption::kSupportObjectAcks),
                *support_object_acks ? 1ULL : 0ULL);
   }
   return out;
@@ -373,7 +369,7 @@ quiche::QuicheBuffer MoqtFramer::SerializeObjectHeader(
   std::optional<uint64_t> subgroup_id;
   std::optional<uint64_t> object_id;
   std::optional<uint8_t> publisher_priority;
-  std::optional<absl::string_view> extension_headers;
+  std::optional<absl::string_view> properties;
   uint64_t payload_length = message.payload_length;
   bool is_first_in_stream = !previous_object_in_stream.has_value();
   if (is_first_in_stream) {
@@ -400,19 +396,18 @@ quiche::QuicheBuffer MoqtFramer::SerializeObjectHeader(
     if (serialization.has_priority()) {
       publisher_priority = message.publisher_priority;
     }
-    if (serialization.has_extensions()) {
-      extension_headers = message.extension_headers;
+    if (serialization.has_properties()) {
+      properties = message.properties;
     }
-    return Serialize(
-        WireOptional<WireMoqVarInt>(stream_type),
-        WireOptional<WireMoqVarInt>(track_id),
-        WireMoqVarInt(serialization.value()),
-        WireOptional<WireMoqVarInt>(group_id),
-        WireOptional<WireMoqVarInt>(subgroup_id),
-        WireOptional<WireMoqVarInt>(object_id),
-        WireOptional<WireUint8>(publisher_priority),
-        WireOptional<WireStringWithMoqVarIntLength>(extension_headers),
-        WireMoqVarInt(payload_length));
+    return Serialize(WireOptional<WireMoqVarInt>(stream_type),
+                     WireOptional<WireMoqVarInt>(track_id),
+                     WireMoqVarInt(serialization.value()),
+                     WireOptional<WireMoqVarInt>(group_id),
+                     WireOptional<WireMoqVarInt>(subgroup_id),
+                     WireOptional<WireMoqVarInt>(object_id),
+                     WireOptional<WireUint8>(publisher_priority),
+                     WireOptional<WireStringWithMoqVarIntLength>(properties),
+                     WireMoqVarInt(payload_length));
   }
   // Subgroup stream.
   if (!message.subgroup_id.has_value()) {
@@ -433,22 +428,22 @@ quiche::QuicheBuffer MoqtFramer::SerializeObjectHeader(
   if (!is_first_in_stream) {
     *object_id -= (previous_object_in_stream->location.object + 1);
   }
-  if (message_type.AreExtensionHeadersPresent()) {
-    extension_headers = message.extension_headers;
+  if (message_type.ArePropertiesPresent()) {
+    properties = message.properties;
   }
   std::optional<uint64_t> object_status;
   if (payload_length == 0) {
     object_status = static_cast<uint64_t>(message.object_status);
   }
-  return Serialize(
-      WireOptional<WireMoqVarInt>(stream_type),
-      WireOptional<WireMoqVarInt>(track_id),
-      WireOptional<WireMoqVarInt>(group_id),
-      WireOptional<WireMoqVarInt>(subgroup_id),
-      WireOptional<WireUint8>(publisher_priority), WireMoqVarInt(*object_id),
-      WireOptional<WireStringWithMoqVarIntLength>(extension_headers),
-      WireMoqVarInt(message.payload_length),
-      WireOptional<WireMoqVarInt>(object_status));
+  return Serialize(WireOptional<WireMoqVarInt>(stream_type),
+                   WireOptional<WireMoqVarInt>(track_id),
+                   WireOptional<WireMoqVarInt>(group_id),
+                   WireOptional<WireMoqVarInt>(subgroup_id),
+                   WireOptional<WireUint8>(publisher_priority),
+                   WireMoqVarInt(*object_id),
+                   WireOptional<WireStringWithMoqVarIntLength>(properties),
+                   WireMoqVarInt(message.payload_length),
+                   WireOptional<WireMoqVarInt>(object_status));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeObjectDatagram(
@@ -465,7 +460,7 @@ quiche::QuicheBuffer MoqtFramer::SerializeObjectDatagram(
     return quiche::QuicheBuffer();
   }
   MoqtDatagramType datagram_type(
-      !payload.empty(), !message.extension_headers.empty(),
+      !payload.empty(), !message.properties.empty(),
       message.object_status == MoqtObjectStatus::kEndOfGroup,
       message.publisher_priority == default_priority, message.object_id == 0);
   std::optional<uint64_t> object_id =
@@ -475,9 +470,9 @@ quiche::QuicheBuffer MoqtFramer::SerializeObjectDatagram(
       datagram_type.has_default_priority()
           ? std::nullopt
           : std::optional<uint8_t>(message.publisher_priority);
-  std::optional<absl::string_view> extensions =
-      datagram_type.has_extension()
-          ? std::optional<absl::string_view>(message.extension_headers)
+  std::optional<absl::string_view> properties =
+      datagram_type.has_properties()
+          ? std::optional<absl::string_view>(message.properties)
           : std::nullopt;
   std::optional<uint64_t> object_status =
       payload.empty() ? std::optional<uint64_t>(
@@ -490,25 +485,26 @@ quiche::QuicheBuffer MoqtFramer::SerializeObjectDatagram(
       WireMoqVarInt(datagram_type.value()), WireMoqVarInt(message.track_alias),
       WireMoqVarInt(message.group_id), WireOptional<WireMoqVarInt>(object_id),
       WireOptional<WireUint8>(publisher_priority),
-      WireOptional<WireStringWithMoqVarIntLength>(extensions),
+      WireOptional<WireStringWithMoqVarIntLength>(properties),
       WireOptional<WireMoqVarInt>(object_status),
       WireOptional<WireBytes>(raw_payload));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeSetup(const MoqtSetup& message) {
-  KeyValuePairList parameters;
-  if (!FillAndValidateSetupParameters(message.parameters, parameters)) {
+  KeyValuePairList options;
+  if (!FillAndValidateSetupOptions(message.options, options)) {
     return quiche::QuicheBuffer();
   }
   return SerializeControlMessage(MoqtMessageType::kSetup,
-                                 WireKeyValuePairList(parameters));
+                                 WireKeyValuePairList(options));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeRequestOk(
     const MoqtRequestOk& message) {
   return SerializeControlMessage(
-      MoqtMessageType::kRequestOk, WireMoqVarInt(message.request_id),
-      WireKeyValuePairList(message.parameters.ToKeyValuePairList()));
+      MoqtMessageType::kRequestOk,
+      WireKeyValuePairList(message.parameters.ToKeyValuePairList()),
+      WireKeyValuePairList(message.properties, false));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeSubscribe(
@@ -521,33 +517,25 @@ quiche::QuicheBuffer MoqtFramer::SerializeSubscribe(
 
 quiche::QuicheBuffer MoqtFramer::SerializeSubscribeOk(
     const MoqtSubscribeOk& message, MoqtMessageType message_type) {
-  if (!message.extensions.Validate()) {
+  if (!message.properties.Validate()) {
     QUICHE_BUG(QUICHE_BUG_serialize_subscribe_ok_01)
-        << "Subscribe OK extensions are ill-formed";
+        << "Subscribe OK properties are ill-formed";
     return quiche::QuicheBuffer();
   }
   return SerializeControlMessage(
-      message_type, WireMoqVarInt(message.request_id),
-      WireMoqVarInt(message.track_alias),
+      message_type, WireMoqVarInt(message.track_alias),
       WireKeyValuePairList(message.parameters.ToKeyValuePairList()),
-      WireKeyValuePairList(message.extensions, false));
+      WireKeyValuePairList(message.properties, false));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeRequestError(
     const MoqtRequestError& message) {
   return SerializeControlMessage(
-      MoqtMessageType::kRequestError, WireMoqVarInt(message.request_id),
-      WireMoqVarInt(message.error_code),
+      MoqtMessageType::kRequestError, WireMoqVarInt(message.error_code),
       WireMoqVarInt(message.retry_interval.has_value()
                         ? message.retry_interval->ToMilliseconds() + 1
                         : 0),
       WireStringWithMoqVarIntLength(message.reason_phrase));
-}
-
-quiche::QuicheBuffer MoqtFramer::SerializeUnsubscribe(
-    const MoqtUnsubscribe& message) {
-  return SerializeControlMessage(MoqtMessageType::kUnsubscribe,
-                                 WireMoqVarInt(message.request_id));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializePublishDone(
@@ -574,12 +562,6 @@ quiche::QuicheBuffer MoqtFramer::SerializePublishNamespace(
       WireKeyValuePairList(message.parameters.ToKeyValuePairList()));
 }
 
-quiche::QuicheBuffer MoqtFramer::SerializePublishNamespaceDone(
-    const MoqtPublishNamespaceDone& message) {
-  return SerializeControlMessage(MoqtMessageType::kPublishNamespaceDone,
-                                 WireMoqVarInt(message.request_id));
-}
-
 quiche::QuicheBuffer MoqtFramer::SerializeNamespace(
     const MoqtNamespace& message) {
   return SerializeControlMessage(
@@ -592,14 +574,6 @@ quiche::QuicheBuffer MoqtFramer::SerializeNamespaceDone(
   return SerializeControlMessage(
       MoqtMessageType::kNamespaceDone,
       WireTrackNamespace(message.track_namespace_suffix));
-}
-
-quiche::QuicheBuffer MoqtFramer::SerializePublishNamespaceCancel(
-    const MoqtPublishNamespaceCancel& message) {
-  return SerializeControlMessage(
-      MoqtMessageType::kPublishNamespaceCancel,
-      WireMoqVarInt(message.request_id), WireMoqVarInt(message.error_code),
-      WireStringWithMoqVarIntLength(message.error_reason));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeTrackStatus(
@@ -618,14 +592,15 @@ quiche::QuicheBuffer MoqtFramer::SerializeSubscribeNamespace(
   return SerializeControlMessage(
       MoqtMessageType::kSubscribeNamespace, WireMoqVarInt(message.request_id),
       WireTrackNamespace(message.track_namespace_prefix),
-      WireMoqVarInt(message.subscribe_options),
       WireKeyValuePairList(message.parameters.ToKeyValuePairList()));
 }
 
-quiche::QuicheBuffer MoqtFramer::SerializeMaxRequestId(
-    const MoqtMaxRequestId& message) {
-  return SerializeControlMessage(MoqtMessageType::kMaxRequestId,
-                                 WireMoqVarInt(message.max_request_id));
+quiche::QuicheBuffer MoqtFramer::SerializeSubscribeTracks(
+    const MoqtSubscribeTracks& message) {
+  return SerializeControlMessage(
+      MoqtMessageType::kSubscribeTracks, WireMoqVarInt(message.request_id),
+      WireTrackNamespace(message.track_namespace_prefix),
+      WireKeyValuePairList(message.parameters.ToKeyValuePairList()));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeFetch(const MoqtFetch& message) {
@@ -673,27 +648,15 @@ quiche::QuicheBuffer MoqtFramer::SerializeFetch(const MoqtFetch& message) {
 
 quiche::QuicheBuffer MoqtFramer::SerializeFetchOk(const MoqtFetchOk& message) {
   return SerializeControlMessage(
-      MoqtMessageType::kFetchOk, WireMoqVarInt(message.request_id),
-      WireBoolean(message.end_of_track),
+      MoqtMessageType::kFetchOk, WireBoolean(message.end_of_track),
       WireMoqVarInt(message.end_location.group),
       WireMoqVarInt(message.end_location.object == kMaxObjectId
                         ? 0
                         : (message.end_location.object + 1)),
       WireKeyValuePairList(message.parameters.ToKeyValuePairList()),
-      WireKeyValuePairList(message.extensions, false));
+      WireKeyValuePairList(message.properties, false));
 }
 
-quiche::QuicheBuffer MoqtFramer::SerializeFetchCancel(
-    const MoqtFetchCancel& message) {
-  return SerializeControlMessage(MoqtMessageType::kFetchCancel,
-                                 WireMoqVarInt(message.request_id));
-}
-
-quiche::QuicheBuffer MoqtFramer::SerializeRequestsBlocked(
-    const MoqtRequestsBlocked& message) {
-  return SerializeControlMessage(MoqtMessageType::kRequestsBlocked,
-                                 WireMoqVarInt(message.max_request_id));
-}
 
 quiche::QuicheBuffer MoqtFramer::SerializePublish(const MoqtPublish& message) {
   return SerializeControlMessage(
@@ -701,28 +664,28 @@ quiche::QuicheBuffer MoqtFramer::SerializePublish(const MoqtPublish& message) {
       WireFullTrackName(message.full_track_name),
       WireMoqVarInt(message.track_alias),
       WireKeyValuePairList(message.parameters.ToKeyValuePairList()),
-      WireKeyValuePairList(message.extensions, false));
+      WireKeyValuePairList(message.properties, false));
 }
 
 quiche::QuicheBuffer MoqtFramer::SerializeObjectAck(
     const MoqtObjectAck& message) {
   return SerializeControlMessage(
-      MoqtMessageType::kObjectAck, WireMoqVarInt(message.subscribe_id),
-      WireMoqVarInt(message.group_id), WireMoqVarInt(message.object_id),
+      MoqtMessageType::kObjectAck, WireMoqVarInt(message.group_id),
+      WireMoqVarInt(message.object_id),
       WireMoqVarInt(SignedVarintSerializedForm(
           message.delta_from_deadline.ToMicroseconds())));
 }
 
-bool MoqtFramer::FillAndValidateSetupParameters(
-    const SetupParameters& parameters, KeyValuePairList& out) {
-  if (SetupParametersAllowedByMessage(parameters, perspective_,
-                                      using_webtrans_) != MoqtError::kNoError) {
-    QUICHE_BUG(QUICHE_BUG_invalid_setup_parameters)
-        << "Invalid setup parameters for "
+bool MoqtFramer::FillAndValidateSetupOptions(const SetupOptions& options,
+                                             KeyValuePairList& out) {
+  if (SetupOptionsAllowedByMessage(options, perspective_, using_webtrans_) !=
+      MoqtError::kNoError) {
+    QUICHE_BUG(QUICHE_BUG_invalid_setup_options)
+        << "Invalid setup options for "
         << MoqtMessageTypeToString(MoqtMessageType::kSetup);
     return false;
   }
-  out = parameters.ToKeyValuePairList();
+  out = options.ToKeyValuePairList();
   return true;
 }
 

@@ -722,11 +722,49 @@ Tensor<Mixins...> Squeeze(Tensor<Mixins...> input,
   return output;
 }
 
+// Placeholder extent for dimensions that should be inferred.
+inline constexpr int kInferredDim = -1;
+
+// Reshapes `input` to `new_shape`.
+//
+// - `new_shape` may have exactly one of its dimensions set as `kInferredDim`.
 template <class... Mixins>
 Tensor<Mixins...> Reshape(Tensor<Mixins...> input, std::vector<int> new_shape,
                           source_location loc = source_location::current()) {
   auto op = std::make_shared<graph::ReshapeOperation>();
   RegisterMixins<Mixins...>(op);
+  const graph::TensorInformation& input_info = *GetInfo(input.GetRaw());
+
+  size_t known_size = 1;
+  for (size_t i = 0; i < new_shape.size(); ++i) {
+    if (new_shape[i] == kInferredDim) {
+      if (op->inferred_axis >= 0) {
+        return absl::InvalidArgumentError(
+            absl::StrCat("At most one dimension may be inferred. Found ",
+                         op->inferred_axis, " and ", i, "."));
+      }
+      op->inferred_axis = static_cast<int>(i);
+      continue;
+    }
+    if (new_shape[i] < 0) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "Negative dimensions in the new shape are unsupported. Got ",
+          new_shape[i], " for dimension ", i, "."));
+    }
+    known_size *= new_shape[i];
+  }
+  if (op->inferred_axis >= 0) {
+    if (known_size == 0 || input_info.GetSize() % known_size != 0) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "The inferred dimension must divide the input size. "
+          "input_size: ",
+          input_info.GetSize(), " size of the other dimensions: ", known_size,
+          " input_name: ", input.GetName()));
+    }
+    new_shape[op->inferred_axis] =
+        static_cast<int>(input_info.GetSize() / known_size);
+  }
+
   op->new_shape = new_shape;
   Tensor<Mixins...> shape_tensor(
       {.type = Type::kI32,
@@ -734,7 +772,6 @@ Tensor<Mixins...> Reshape(Tensor<Mixins...> input, std::vector<int> new_shape,
        .buffer = OwningCpuBuffer::Copy<Type::kI32>(new_shape)});
   AddInputs(op, input, shape_tensor);
   Tensor<Mixins...> output = AddOutput(op, loc);
-  const graph::TensorInformation& input_info = *GetInfo(input.GetRaw());
   graph::TensorInformation& output_info = *GetInfo(output.GetRaw());
   output_info.shape = op->new_shape;
   output_info.type = input_info.type;
@@ -805,31 +842,39 @@ Tensor<Mixins...> Sum(Tensor<Mixins...> a, Tensor<Mixins...> b, bool keep_dims,
   const LockedBufferSpan<const int32_t> b_lock =
       b_info.buffer->Lock().As<const int32_t>();
   const int32_t* b_data = b_lock.data();
+  int rank = static_cast<int>(a_info.shape.size());
   if (op->keep_dims) {
     o_info.shape = a_info.shape;
     if (b_info.shape.empty()) {
-      if (b_data[0] < 0 ||
-          static_cast<size_t>(b_data[0]) >= o_info.shape.size()) {
+      int axis = b_data[0] < 0 ? b_data[0] + rank : b_data[0];
+      if (axis < 0 || axis >= rank) {
         return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
             "The reduction axis is out of range.")));
       }
-      o_info.shape.push_back(o_info.shape[b_data[0]]);
+      o_info.shape.push_back(o_info.shape[axis]);
     } else {
       for (int i = 0; i < b_info.shape[0]; ++i) {
-        if (b_data[i] < 0 ||
-            static_cast<size_t>(b_data[i]) >= o_info.shape.size()) {
-          return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
-              "The reduction axis is out of range.")));
+        int axis = b_data[i] < 0 ? b_data[i] + rank : b_data[i];
+        if (axis < 0 || axis >= rank) {
+          return Tensor<Mixins...>(
+              graph::ErrorTensor(absl::InvalidArgumentError(
+                  "The reduction axis is out of range.")));
         }
-        o_info.shape[b_data[i]] = 1;
+        o_info.shape[axis] = 1;
       }
     }
   } else {
     o_info.shape = {};
-    for (int i = 0; i < a_info.shape.size(); ++i) {
+    for (int i = 0; i < rank; ++i) {
       bool found = false;
       for (int j = 0; j < b_info.shape[0]; ++j) {
-        if (i == b_data[j]) {
+        int axis = b_data[j] < 0 ? b_data[j] + rank : b_data[j];
+        if (axis < 0 || axis >= rank) {
+          return Tensor<Mixins...>(
+              graph::ErrorTensor(absl::InvalidArgumentError(
+                  "The reduction axis is out of range.")));
+        }
+        if (i == axis) {
           found = true;
           break;
         }
@@ -875,31 +920,38 @@ Tensor<Mixins...> ReduceMax(Tensor<Mixins...> a, Tensor<Mixins...> b,
   const LockedBufferSpan<const int32_t> b_lock =
       b_info.buffer->Lock().As<const int32_t>();
   const int32_t* b_data = b_lock.data();
+  int rank = static_cast<int>(a_info.shape.size());
   if (op->keep_dims) {
     o_info.shape = a_info.shape;
     if (b_info.shape.empty()) {
-      if (b_data[0] < 0 ||
-          static_cast<size_t>(b_data[0]) >= o_info.shape.size()) {
+      int axis = b_data[0] < 0 ? b_data[0] + rank : b_data[0];
+      if (axis < 0 || axis >= rank) {
         return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
             "The reduction axis is out of range.")));
       }
-      o_info.shape.push_back(o_info.shape[b_data[0]]);
+      o_info.shape.push_back(o_info.shape[axis]);
     } else {
       for (int i = 0; i < b_info.shape[0]; ++i) {
-        if (b_data[i] < 0 ||
-            static_cast<size_t>(b_data[i]) >= o_info.shape.size()) {
+        int axis = b_data[i] < 0 ? b_data[i] + rank : b_data[i];
+        if (axis < 0 || axis >= rank) {
           return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
               "The reduction axis is out of range.")));
         }
-        o_info.shape[b_data[i]] = 1;
+        o_info.shape[axis] = 1;
       }
     }
   } else {
     o_info.shape = {};
-    for (int i = 0; i < a_info.shape.size(); ++i) {
+    for (int i = 0; i < rank; ++i) {
       bool found = false;
       for (int j = 0; j < b_info.shape[0]; ++j) {
-        if (i == b_data[j]) {
+        int axis = b_data[j] < 0 ? b_data[j] + rank : b_data[j];
+        if (axis < 0 || axis >= rank) {
+          return Tensor<Mixins...>(
+              graph::ErrorTensor(absl::InvalidArgumentError(
+                  "The reduction axis is out of range.")));
+        }
+        if (i == axis) {
           found = true;
           break;
         }
@@ -944,31 +996,38 @@ Tensor<Mixins...> Mean(Tensor<Mixins...> a, Tensor<Mixins...> b, bool keep_dims,
   const LockedBufferSpan<const int32_t> b_lock =
       b_info.buffer->Lock().As<const int32_t>();
   const int32_t* b_data = b_lock.data();
+  int rank = static_cast<int>(a_info.shape.size());
   if (op->keep_dims) {
     o_info.shape = a_info.shape;
     if (b_info.shape.empty()) {
-      if (b_data[0] < 0 ||
-          static_cast<size_t>(b_data[0]) >= o_info.shape.size()) {
+      int axis = b_data[0] < 0 ? b_data[0] + rank : b_data[0];
+      if (axis < 0 || axis >= rank) {
         return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
             "The reduction axis is out of range.")));
       }
-      o_info.shape.push_back(o_info.shape[b_data[0]]);
+      o_info.shape.push_back(o_info.shape[axis]);
     } else {
       for (int i = 0; i < b_info.shape[0]; ++i) {
-        if (b_data[i] < 0 ||
-            static_cast<size_t>(b_data[i]) >= o_info.shape.size()) {
+        int axis = b_data[i] < 0 ? b_data[i] + rank : b_data[i];
+        if (axis < 0 || axis >= rank) {
           return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
               "The reduction axis is out of range.")));
         }
-        o_info.shape[b_data[i]] = 1;
+        o_info.shape[axis] = 1;
       }
     }
   } else {
     o_info.shape = {};
-    for (int i = 0; i < a_info.shape.size(); ++i) {
+    for (int i = 0; i < rank; ++i) {
       bool found = false;
       for (int j = 0; j < b_info.shape[0]; ++j) {
-        if (i == b_data[j]) {
+        int axis = b_data[j] < 0 ? b_data[j] + rank : b_data[j];
+        if (axis < 0 || axis >= rank) {
+          return Tensor<Mixins...>(
+              graph::ErrorTensor(absl::InvalidArgumentError(
+                  "The reduction axis is out of range.")));
+        }
+        if (i == axis) {
           found = true;
           break;
         }
@@ -1127,6 +1186,14 @@ Tensor<Mixins...> FullyConnected(
   const graph::TensorInformation& input_info = *GetInfo(input.GetRaw());
   const graph::TensorInformation& weights_info = *GetInfo(weights.GetRaw());
   graph::TensorInformation& output_info = *GetInfo(output.GetRaw());
+  if (input_info.shape.empty()) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "FullyConnected input must have rank >= 1.")));
+  }
+  if (weights_info.shape.empty()) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "FullyConnected weights must have rank >= 1.")));
+  }
   if (keep_num_dims) {
     output_info.shape = input_info.shape;
     output_info.shape.back() = weights_info.shape[0];
@@ -1187,6 +1254,10 @@ Tensor<Mixins...> AveragePool2D(
   graph::TensorInformation& output_info = *GetInfo(output.GetRaw());
   output_info.type = input_info.type;
 
+  if (input_info.shape.size() < 4) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "AveragePool2D input must be rank 4 (NHWC).")));
+  }
   const int input_h = input_info.shape[1];
   const int input_w = input_info.shape[2];
 
@@ -1227,6 +1298,10 @@ Tensor<Mixins...> MaxPool2D(Tensor<Mixins...> input, int filter_height,
   graph::TensorInformation& output_info = *GetInfo(output.GetRaw());
   output_info.type = input_info.type;
 
+  if (input_info.shape.size() < 4) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "MaxPool2D input must be rank 4 (NHWC).")));
+  }
   const int input_h = input_info.shape[1];
   const int input_w = input_info.shape[2];
 
@@ -1272,6 +1347,10 @@ TensorHandle Conv2DImpl(Tensor<Mixins...> input, Tensor<Mixins...> filter,
   graph::TensorInformation& output_info = *GetInfo(output.GetRaw());
   output_info.type = input_info.type;
 
+  if (input_info.shape.size() < 4 || filter_info.shape.size() < 4) {
+    return TensorHandle(graph::ErrorTensor(absl::InvalidArgumentError(
+        "Conv2D input and filter must be rank 4 (NHWC).")));
+  }
   const int input_h = input_info.shape[1];
   const int input_w = input_info.shape[2];
   const int filter_h = filter_info.shape[1];
@@ -1346,6 +1425,10 @@ Tensor<Mixins...> DepthwiseConv2DImpl(
   graph::TensorInformation& output_info = *GetInfo(output.GetRaw());
   output_info.type = input_info.type;
 
+  if (input_info.shape.size() < 4 || filter_info.shape.size() < 4) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "DepthwiseConv2D input and filter must be rank 4 (NHWC).")));
+  }
   const int input_h = input_info.shape[1];
   const int input_w = input_info.shape[2];
   const int filter_h = filter_info.shape[1];
@@ -1532,6 +1615,11 @@ std::vector<Tensor<Mixins...>> Split(
     axis_val += input_info.shape.size();
   }
 
+  if (axis_val < 0 || static_cast<size_t>(axis_val) >= input_info.shape.size()) {
+    return {Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "The Split axis is out of range.")))};
+  }
+
   if (input_info.shape[axis_val] % num_splits != 0) {
     return {Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
         "Number of splits must evenly divide the dimension.")))};
@@ -1715,6 +1803,10 @@ Tensor<Mixins...> Tile(Tensor<Mixins...> input, Tensor<Mixins...> multiples,
     const auto multiples_data =
         multiples_info.buffer->Lock().As<const int32_t>();
     const auto& input_shape = input_info.shape;
+    if (multiples_data.size() != input_shape.size()) {
+      return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+          "Tile multiples length must equal input rank.")));
+    }
     output_info.shape.resize(input_shape.size());
     for (size_t i = 0; i < multiples_data.size(); ++i) {
       output_info.shape[i] = input_shape[i] * multiples_data.data()[i];
@@ -1825,6 +1917,7 @@ Tensor<Mixins...> Select(Tensor<Mixins...> condition, Tensor<Mixins...> a,
   // first dimension of the inputs, or match the inputs completely.
   if (condition_info.shape != a_info.shape) {
     if (condition_info.shape.size() != 1 ||
+        a_info.shape.empty() ||
         condition_info.shape[0] != a_info.shape[0]) {
       return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
           absl::StrCat("Shape of condition must match a and b or be 1D with "
@@ -1884,6 +1977,10 @@ Tensor<Mixins...> Slice(Tensor<Mixins...> input, Tensor<Mixins...> begin,
   output_info.type = input_info.type;
   if (size_info.buffer) {
     const auto size_data = size_info.buffer->Lock().As<const int32_t>();
+    if (size_data.size() != input_info.shape.size()) {
+      return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+          "Slice size tensor length must equal input rank.")));
+    }
     output_info.shape.assign(size_data.begin(), size_data.end());
     for (size_t i = 0; i < output_info.shape.size(); ++i) {
       if (output_info.shape[i] == -1) {
@@ -1931,6 +2028,10 @@ Tensor<Mixins...> EmbeddingLookup(
 
   output_info.type = output_type;
 
+  if (value_info.shape.empty()) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "EmbeddingLookup value must have rank >= 1.")));
+  }
   output_info.shape = ids_info.shape;
   output_info.shape.push_back(value_info.shape.back());
 
@@ -2086,8 +2187,25 @@ std::vector<Tensor<Mixins...>> TopK(
   graph::TensorInformation& values_info = *GetInfo(values.GetRaw());
   values_info.type = input_info.type;
   values_info.shape = input_info.shape;
+  if (values_info.shape.empty()) {
+    auto error = absl::InvalidArgumentError("TopK input must have rank >= 1.");
+    return {Tensor<Mixins...>(graph::ErrorTensor(error)),
+            Tensor<Mixins...>(graph::ErrorTensor(error))};
+  }
+  if (GetInfo(k.GetRaw())->buffer == nullptr) {
+    auto error = absl::InvalidArgumentError(
+        "TopK k tensor must have a buffer.");
+    return {Tensor<Mixins...>(graph::ErrorTensor(error)),
+            Tensor<Mixins...>(graph::ErrorTensor(error))};
+  }
   LockedBufferSpan<const int32_t> k_lock =
       GetInfo(k.GetRaw())->buffer->Lock().template As<const int32_t>();
+  if (k_lock.size() < 1) {
+    auto error = absl::InvalidArgumentError(
+        "TopK k tensor buffer must contain at least one element.");
+    return {Tensor<Mixins...>(graph::ErrorTensor(error)),
+            Tensor<Mixins...>(graph::ErrorTensor(error))};
+  }
   const int k_val = k_lock.data()[0];
   values_info.shape.back() = k_val;
   outputs.push_back(values);
@@ -2175,14 +2293,30 @@ Tensor<Mixins...> Gather(Tensor<Mixins...> input, Tensor<Mixins...> indices,
   graph::TensorInformation& output_info = *GetInfo(output.GetRaw());
   output_info.type = input_info.type;
   output_info.shape.clear();
+  int resolved_axis = axis;
+  if (resolved_axis < 0) {
+    resolved_axis += static_cast<int>(input_info.shape.size());
+  }
+  if (resolved_axis < 0 ||
+      resolved_axis >= static_cast<int>(input_info.shape.size())) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "The Gather axis is out of range.")));
+  }
+  op->axis = resolved_axis;
+  if (batch_dims < 0 ||
+      batch_dims > static_cast<int>(indices_info.shape.size())) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "The Gather batch_dims is out of range.")));
+  }
   int i = 0;
-  for (; i < axis; ++i) {
+  for (; i < resolved_axis; ++i) {
     output_info.shape.push_back(input_info.shape[i]);
   }
   output_info.shape.insert(output_info.shape.end(),
                            indices_info.shape.begin() + batch_dims,
                            indices_info.shape.end());
-  for (i = axis + 1; i < input_info.shape.size(); ++i) {
+  for (i = resolved_axis + 1;
+       i < static_cast<int>(input_info.shape.size()); ++i) {
     output_info.shape.push_back(input_info.shape[i]);
   }
 
@@ -2248,7 +2382,15 @@ Tensor<Mixins...> GatherNd(Tensor<Mixins...> input, Tensor<Mixins...> indices,
 
   int indices_ndims = indices_info.shape.size();
   int input_ndims = input_info.shape.size();
+  if (indices_info.shape.empty()) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "GatherNd indices must have rank >= 1.")));
+  }
   int index_depth = indices_info.shape.back();
+  if (index_depth < 0 || index_depth > input_ndims) {
+    return Tensor<Mixins...>(graph::ErrorTensor(absl::InvalidArgumentError(
+        "GatherNd index depth is out of range.")));
+  }
   int outer_dims = indices_ndims - 1;
 
   for (int i = 0; i < outer_dims; ++i) {
@@ -2312,6 +2454,7 @@ Tensor<Mixins...> Dequantize(Tensor<Mixins...> a,
   auto& a_info = graph::GetInfo(a.GetRaw()).value();
   out_info = a_info;
   out_info.type = Type::kFP32;
+  out_info.quantization = nullptr;
 
   graph::OpDebugger::DebugOp(*out_group->producer);
   a_info.consumers.push_back(out_group->producer);

@@ -5,9 +5,11 @@
 #include "third_party/blink/renderer/modules/accessibility/ax_node_object.h"
 
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/renderer/core/html/html_element.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object-inl.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.h"
 #include "third_party/blink/renderer/modules/accessibility/testing/accessibility_test.h"
+#include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/graphics/color.h"
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "ui/accessibility/ax_mode.h"
@@ -15,6 +17,29 @@
 
 namespace blink {
 namespace test {
+
+namespace {
+
+void ExpectNativeLabelNameAndSourceText(const AXObject* ax_object,
+                                        const String& expected_name) {
+  ax::mojom::blink::NameFrom name_from;
+  AXObject::NameSources name_sources;
+  EXPECT_EQ(expected_name,
+            ax_object->GetName(name_from, nullptr, &name_sources));
+
+  const NameSource* native_label_source = nullptr;
+  for (const NameSource& source : name_sources) {
+    if (source.native_source == kAXTextFromNativeHTMLLabelFor ||
+        source.native_source == kAXTextFromNativeHTMLLabelWrapped) {
+      native_label_source = &source;
+      break;
+    }
+  }
+  ASSERT_NE(nullptr, native_label_source);
+  EXPECT_EQ(expected_name, native_label_source->text);
+}
+
+}  // namespace
 
 TEST_F(AccessibilityTest, ColorValueSupportsCSSColorSyntax) {
   ScopedInputTypeColorEnhancementsForTest color_enhancements(true);
@@ -130,6 +155,50 @@ TEST_F(AccessibilityTest, TextAlternativeFromInterestForAttribute) {
   ASSERT_EQ("Button", ax_button->ComputedName());
 }
 
+TEST_F(AccessibilityTest, NativeLabelNameStripsLeadingAndTrailingWhitespace) {
+  SetBodyInnerHTML(R"HTML(
+      <label><input id="leading"> foo</label>
+      <label>bar <input id="trailing"> </label>
+      <label><input id="internal">ok go</label>)HTML");
+
+  const AXObject* leading = GetAXObjectByElementId("leading");
+  EXPECT_EQ("foo", leading->ComputedName());
+  ExpectNativeLabelNameAndSourceText(leading, "foo");
+
+  const AXObject* trailing = GetAXObjectByElementId("trailing");
+  EXPECT_EQ("bar", trailing->ComputedName());
+  ExpectNativeLabelNameAndSourceText(trailing, "bar");
+
+  const AXObject* internal = GetAXObjectByElementId("internal");
+  EXPECT_EQ("ok go", internal->ComputedName());
+  ExpectNativeLabelNameAndSourceText(internal, "ok go");
+}
+
+TEST_F(AccessibilityTest, NativeLabelNameStripsASCIIWhitespace) {
+  SetBodyInnerHTML(R"HTML(
+      <label><input id="input">&#9;&#10;&#12;&#13;foo&#9;&#10;&#12;&#13;</label>
+  )HTML");
+
+  const AXObject* input = GetAXObjectByElementId("input");
+  EXPECT_EQ("foo", input->ComputedName());
+  ExpectNativeLabelNameAndSourceText(input, "foo");
+}
+
+TEST_F(AccessibilityTest, NativeLabelNamePreservesNonASCIIWhitespace) {
+  SetBodyInnerHTML(R"HTML(
+      <label><input id="nbsp">&nbsp;foo&nbsp;</label>
+      <label><input id="ideographic">&#x3000;foo&#x3000;</label>
+  )HTML");
+
+  const AXObject* nbsp = GetAXObjectByElementId("nbsp");
+  EXPECT_EQ(String(u"\u00A0foo\u00A0"), nbsp->ComputedName());
+  ExpectNativeLabelNameAndSourceText(nbsp, String(u"\u00A0foo\u00A0"));
+
+  const AXObject* ideographic = GetAXObjectByElementId("ideographic");
+  EXPECT_EQ(String(u"\u3000foo\u3000"), ideographic->ComputedName());
+  ExpectNativeLabelNameAndSourceText(ideographic, String(u"\u3000foo\u3000"));
+}
+
 TEST_F(AccessibilityTest, TextAlternativeFromPopoverTargetAttribute) {
   SetBodyInnerHTML(R"HTML(
       <div id="hint" popover="hint">Tooltip text</div>
@@ -141,6 +210,48 @@ TEST_F(AccessibilityTest, TextAlternativeFromPopoverTargetAttribute) {
 
   // Verify the button's computed name doesn't include the tooltip
   ASSERT_EQ("Button", ax_button->ComputedName());
+}
+
+// Regression test for the symbols() function in the counter() alt-text path.
+// The CSS alt text uses the inline symbols() counter style, not the 'decimal'
+// fallback.
+TEST_F(AccessibilityTest, CSSAltTextCounterWithSymbolsFunction) {
+  ScopedCSSCounterStyleSymbolsFunctionForTest scoped_feature(true);
+  SetBodyInnerHTML(R"HTML(
+      <style>
+        #target { counter-reset: c 1; }
+        #target::before {
+          content: "x" / counter(c, symbols('A' 'B' 'C'));
+        }
+      </style>
+      <div id="target"></div>)HTML");
+
+  const AXObject* before = GetAXObjectByElementId("target", kPseudoIdBefore);
+  ASSERT_NE(nullptr, before);
+  // With counter value 1 and the symbolic system, the alt text is "A". If the
+  // symbols() style were ignored (resolving to 'decimal'), it would be "1".
+  EXPECT_EQ("A", before->ComputedName());
+}
+
+// Regression test for the symbols() function in the counters() alt-text path.
+// counters() (with a separator) also uses the inline symbols() counter style,
+// not the 'decimal' fallback.
+TEST_F(AccessibilityTest, CSSAltTextCountersWithSymbolsFunction) {
+  ScopedCSSCounterStyleSymbolsFunctionForTest scoped_feature(true);
+  SetBodyInnerHTML(R"HTML(
+      <style>
+        #target { counter-reset: c 2; }
+        #target::before {
+          content: "x" / counters(c, '.', symbols('A' 'B' 'C'));
+        }
+      </style>
+      <div id="target"></div>)HTML");
+
+  const AXObject* before = GetAXObjectByElementId("target", kPseudoIdBefore);
+  ASSERT_NE(nullptr, before);
+  // With counter value 2 and the symbolic system, the alt text is "B". If the
+  // symbols() style were ignored (resolving to 'decimal'), it would be "2".
+  EXPECT_EQ("B", before->ComputedName());
 }
 
 TEST_F(AccessibilityTest, TextOffsetInFormattingContextWithLayoutBr) {
@@ -191,6 +302,74 @@ TEST_F(AccessibilityTest, FocusgroupOwnerImpliedRoleGenericContainer) {
   // A generic container with focusgroup behavior should be promoted to the
   // minimum ARIA role for its behavior (toolbar).
   EXPECT_EQ(ax::mojom::Role::kToolbar, fg->RoleValue());
+}
+
+TEST_F(AccessibilityTest, FocusgroupOwnerImpliedRolePopover) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="fg" focusgroup="menu" popover="manual">
+        <button id="child">Item</button>
+      </div>)HTML");
+  auto* popover = To<HTMLElement>(GetElementById("fg"));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  const AXObject* fg = GetAXObjectByElementId("fg");
+  ASSERT_NE(nullptr, fg);
+  EXPECT_EQ(ax::mojom::Role::kMenu, fg->RoleValue());
+
+  const AXObject* child = GetAXObjectByElementId("child");
+  ASSERT_NE(nullptr, child);
+  EXPECT_EQ(ax::mojom::Role::kMenuItem,
+            child->ComputeFinalRoleForSerialization());
+}
+
+TEST_F(AccessibilityTest, FocusgroupDisabledPopoverUsesGroupFallback) {
+  ScopedFocusgroupForTest focusgroup_disabled(/*enabled=*/false);
+  SetBodyInnerHTML(R"HTML(
+      <div id="fg" focusgroup="menu" popover="manual">
+        <button>Item</button>
+      </div>)HTML");
+  auto* popover = To<HTMLElement>(GetElementById("fg"));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  const AXObject* fg = GetAXObjectByElementId("fg");
+  ASSERT_NE(nullptr, fg);
+  EXPECT_EQ(ax::mojom::Role::kGroup, fg->RoleValue());
+}
+
+TEST_F(AccessibilityTest, FocusgroupListboxPopoverIsNotClickable) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="fg" focusgroup="listbox" popover="manual">
+        <button>Item</button>
+      </div>)HTML");
+  auto* popover = To<HTMLElement>(GetElementById("fg"));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  const AXObject* fg = GetAXObjectByElementId("fg");
+  ASSERT_NE(nullptr, fg);
+  EXPECT_EQ(ax::mojom::Role::kListBox, fg->RoleValue());
+  EXPECT_FALSE(fg->IsClickable());
+}
+
+TEST_F(AccessibilityTest, FocusgroupPopoverPreservesNativeGroupRole) {
+  SetBodyInnerHTML(R"HTML(
+      <fieldset id="fg" focusgroup="menu" popover="manual">
+        <button id="child">Item</button>
+      </fieldset>)HTML");
+  auto* popover = To<HTMLElement>(GetElementById("fg"));
+  popover->showPopover(ASSERT_NO_EXCEPTION);
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  const AXObject* fg = GetAXObjectByElementId("fg");
+  ASSERT_NE(nullptr, fg);
+  EXPECT_EQ(ax::mojom::Role::kGroup, fg->RoleValue());
+
+  const AXObject* child = GetAXObjectByElementId("child");
+  ASSERT_NE(nullptr, child);
+  EXPECT_EQ(ax::mojom::Role::kButton,
+            child->ComputeFinalRoleForSerialization());
 }
 
 TEST_F(AccessibilityTest, FocusgroupOwnerDoesNotOverrideExplicitRole) {
@@ -586,6 +765,51 @@ TEST_F(AccessibilityTest, ScrollButtonAndMarkerGroupParent) {
   EXPECT_EQ(marker_group_parent, wrapper->GetNode());
 }
 
+TEST_F(AccessibilityTest, ScrollMarkerGroupModeChangeUpdatesRoles) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+    #carousel {
+      scroll-marker-group: before tabs;
+      overflow: scroll;
+    }
+    #item::scroll-marker {
+      content: '';
+    }
+    </style>
+    <div id=carousel><div id=item>One</div></div>)HTML");
+
+  auto expect_roles = [&](ax::mojom::Role group_role,
+                          ax::mojom::Role marker_role,
+                          ax::mojom::Role item_role) {
+    UpdateAllLifecyclePhasesForTest();
+    const AXObject* group =
+        GetAXObjectByElementId("carousel", kPseudoIdScrollMarkerGroupBefore);
+    const AXObject* marker =
+        GetAXObjectByElementId("item", kPseudoIdScrollMarker);
+    const AXObject* item = GetAXObjectByElementId("item");
+    ASSERT_NE(nullptr, group);
+    ASSERT_NE(nullptr, marker);
+    ASSERT_NE(nullptr, item);
+    EXPECT_EQ(group_role, group->RoleValue());
+    EXPECT_EQ(marker_role, marker->RoleValue());
+    EXPECT_EQ(item_role, item->RoleValue());
+  };
+
+  Element* carousel = GetElementById("carousel");
+  expect_roles(ax::mojom::Role::kTabList, ax::mojom::Role::kTab,
+               ax::mojom::Role::kTabPanel);
+
+  carousel->SetInlineStyleProperty(CSSPropertyID::kScrollMarkerGroup,
+                                   "before links");
+  expect_roles(ax::mojom::Role::kNavigation, ax::mojom::Role::kLink,
+               ax::mojom::Role::kGenericContainer);
+
+  carousel->SetInlineStyleProperty(CSSPropertyID::kScrollMarkerGroup,
+                                   "before tabs");
+  expect_roles(ax::mojom::Role::kTabList, ax::mojom::Role::kTab,
+               ax::mojom::Role::kTabPanel);
+}
+
 TEST_F(AccessibilityTest,
        TreeItemWithAriaCheckedShouldNotHaveImplicitAriaSelected) {
   SetBodyInnerHTML(R"HTML(
@@ -734,6 +958,38 @@ TEST_F(AccessibilityTest, RadioButtonsInGroupInTableRows) {
   EXPECT_EQ(6u, radio_group_ids.size());
 }
 
+// ARIA (role=radio/radiogroup) radio buttons need not be direct siblings of
+// one another: RadioButtonsInGroup() walks up to the nearest enclosing
+// radiogroup ancestor, then collects role=radio descendants without crossing
+// into a nested radiogroup's own boundary.
+TEST_F(AccessibilityTest, AriaRadioButtonsInGroupNotCrossingNestedRadiogroups) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="outer" role="radiogroup">
+        <div role="radio" id="r1"></div>
+        <div id="wrapper">
+          <div role="radio" id="r2"></div>
+        </div>
+        <div role="radiogroup" id="inner">
+          <div role="radio" id="r3"></div>
+        </div>
+      </div>
+  )HTML");
+
+  const AXObject* r1 = GetAXObjectByElementId("r1");
+  ASSERT_NE(nullptr, r1);
+  ASSERT_EQ(ax::mojom::Role::kRadioButton, r1->RoleValue());
+  ScopedFreezeAXCache freeze(GetAXObjectCache());
+  AXObject::AXObjectVector outer_group =
+      To<AXNodeObject>(r1)->RadioButtonsInGroup();
+  EXPECT_EQ(2u, outer_group.size());
+
+  const AXObject* r3 = GetAXObjectByElementId("r3");
+  ASSERT_NE(nullptr, r3);
+  AXObject::AXObjectVector inner_group =
+      To<AXNodeObject>(r3)->RadioButtonsInGroup();
+  EXPECT_EQ(1u, inner_group.size());
+}
+
 // Regression test for crbug.com/501371770. Verifies that an aria-owned element
 // is not pruned via RemoveSubtree while its own AddChildren() is in progress.
 // The exact crash requires a deeply nested cascade during tree building (found
@@ -770,6 +1026,66 @@ TEST_F(AccessibilityTest, NoDetachDuringAddChildrenViaAriaOwns) {
   target = GetAXObjectByElementId("target");
   ASSERT_NE(nullptr, target);
   EXPECT_FALSE(target->IsDetached());
+}
+
+// Regression test for crbug.com/495481395. Verifies that content inside an SVG
+// foreignObject (including text and image alt text) contributes to an ancestor
+// button's accessible name calculation when computed recursively.
+TEST_F(AccessibilityTest, ButtonWithSVGForeignObject) {
+  SetBodyInnerHTML(R"HTML(
+    <button id="btn-text">
+      <svg>
+        <foreignObject>
+          <div>
+            <span>Promo Headline</span>
+            <p>Offer details</p>
+          </div>
+        </foreignObject>
+      </svg>
+    </button>
+    <button id="btn-img">
+      <svg>
+        <foreignObject>
+          <div>
+            <img alt="Brand Logo" src="logo.png">
+            <span>Special Deal</span>
+          </div>
+        </foreignObject>
+      </svg>
+    </button>
+    <svg id="standalone-svg">
+      <foreignObject>
+        <div><span>Inner text</span></div>
+      </foreignObject>
+    </svg>
+    <button id="btn-svg-title">
+      <svg>
+        <title>SVG Title Override</title>
+        <foreignObject>
+          <div><span>Inner text</span></div>
+        </foreignObject>
+      </svg>
+    </button>
+  )HTML");
+
+  const AXObject* btn_text = GetAXObjectByElementId("btn-text");
+  ASSERT_NE(nullptr, btn_text);
+  EXPECT_EQ("Promo Headline Offer details", btn_text->ComputedName());
+
+  const AXObject* btn_img = GetAXObjectByElementId("btn-img");
+  ASSERT_NE(nullptr, btn_img);
+  EXPECT_EQ("Brand Logo Special Deal", btn_img->ComputedName());
+
+  // Standalone SVG without title or aria-label should not compute name from
+  // contents.
+  const AXObject* standalone_svg = GetAXObjectByElementId("standalone-svg");
+  ASSERT_NE(nullptr, standalone_svg);
+  EXPECT_EQ("", standalone_svg->ComputedName());
+
+  // Explicit title on SVG takes precedence.
+  const AXObject* btn_svg_title = GetAXObjectByElementId("btn-svg-title");
+  ASSERT_NE(nullptr, btn_svg_title);
+  EXPECT_EQ("SVG Title Override", btn_svg_title->ComputedName());
 }
 
 }  // namespace blink

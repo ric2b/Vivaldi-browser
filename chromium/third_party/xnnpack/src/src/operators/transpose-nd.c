@@ -762,7 +762,8 @@ enum xnn_status create_depth_to_space_nchw2nhwc(
   if (!transpose_config) {
     xnn_log_error(
       "failed to create transpose config: unsupported hardware configuration");
-    return xnn_status_unsupported_hardware;
+    status = xnn_status_unsupported_hardware;
+    goto error;
   }
 
   depth_to_space_op->depth_to_space.block_size = block_size;
@@ -826,16 +827,24 @@ enum xnn_status reshape_depth_to_space_nchw2nhwc(
   }
 
   const uint32_t block_size = depth_to_space_op->depth_to_space.block_size;
-  if (input_channels % (block_size * block_size) != 0) {
+  size_t block_size_sq = 0;
+  if (!xnn_safe_mul((size_t)block_size, (size_t)block_size, &block_size_sq)) {
     xnn_log_error(
-        "failed to reshape %s operator with %zu input_channels and %zu "
-        "block_sizex: input channels must be divisible by block_size * "
+        "failed to reshape %s operator with %u block size: "
+        "block_size * block_size overflows size_t",
+        xnn_operator_type_to_string(operator_type), block_size);
+    return xnn_status_invalid_parameter;
+  }
+  if (input_channels % block_size_sq != 0) {
+    xnn_log_error(
+        "failed to reshape %s operator with %zu input channels and %u "
+        "block_size: input channels must be divisible by block_size * "
         "block_size",
-        xnn_operator_type_to_string(operator_type), input_width, input_height);
+        xnn_operator_type_to_string(operator_type), input_channels, block_size);
     return xnn_status_invalid_parameter;
   }
 
-  const size_t output_channels = input_channels / block_size / block_size;
+  const size_t output_channels = input_channels / block_size_sq;
 
   if (batch_size == 0) {
     depth_to_space_op->state = xnn_run_state_skip;
@@ -1030,7 +1039,8 @@ static enum xnn_status create_depth_to_space_nhwc(
   if (!transpose_config) {
     xnn_log_error(
       "failed to create transpose config: unsupported hardware configuration");
-    return xnn_status_unsupported_hardware;
+    status = xnn_status_unsupported_hardware;
+    goto error;
   }
 
   depth_to_space_op->depth_to_space.block_size = block_size;
@@ -1119,9 +1129,17 @@ static enum xnn_status reshape_depth_to_space_nhwc(
   }
 
   const uint32_t block_size = depth_to_space_op->depth_to_space.block_size;
-  if (input_channels % (block_size * block_size) != 0) {
+  size_t block_size_sq = 0;
+  if (!xnn_safe_mul((size_t)block_size, (size_t)block_size, &block_size_sq)) {
     xnn_log_error(
-        "failed to reshape %s operator with %zu input_channels and %u "
+        "failed to reshape %s operator with %u block size: "
+        "block_size * block_size overflows size_t",
+        xnn_operator_type_to_string(expected_operator_type), block_size);
+    return xnn_status_invalid_parameter;
+  }
+  if (input_channels % block_size_sq != 0) {
+    xnn_log_error(
+        "failed to reshape %s operator with %zu input channels and %u "
         "block_size: input channels must be divisible by block_size * "
         "block_size",
         xnn_operator_type_to_string(expected_operator_type), input_channels,
@@ -1129,38 +1147,70 @@ static enum xnn_status reshape_depth_to_space_nhwc(
     return xnn_status_invalid_parameter;
   }
 
-  const size_t output_channels = input_channels / block_size / block_size;
+  const size_t output_channels = input_channels / block_size_sq;
 
   if (batch_size == 0) {
     depth_to_space_op->state = xnn_run_state_skip;
     return xnn_status_success;
   }
 
-  const size_t block_output_pixel_stride = block_size * output_channels;
+  size_t block_output_pixel_stride;
+  if (!xnn_safe_mul((size_t)block_size, output_channels, &block_output_pixel_stride)) {
+    xnn_log_error("failed to reshape %s operator: overflow in block_output_pixel_stride",
+        xnn_operator_type_to_string(expected_operator_type));
+    return xnn_status_invalid_parameter;
+  }
 
-  const size_t input_shape[5] = {batch_size * input_height, input_width, block_size, block_size, output_channels};
+  size_t batch_height;
+  if (!xnn_safe_mul(batch_size, input_height, &batch_height)) {
+    xnn_log_error("failed to reshape %s operator: overflow in batch_size * input_height",
+        xnn_operator_type_to_string(expected_operator_type));
+    return xnn_status_invalid_parameter;
+  }
+
+  size_t input_row_stride;
+  if (!xnn_safe_mul(input_width, input_channels, &input_row_stride)) {
+    xnn_log_error("failed to reshape %s operator: overflow in input_width * input_channels",
+        xnn_operator_type_to_string(expected_operator_type));
+    return xnn_status_invalid_parameter;
+  }
+
+  size_t output_stride_0, output_stride_1;
+  if (!xnn_safe_mul((size_t)block_size, input_width, &output_stride_0) ||
+      !xnn_safe_mul(output_stride_0, block_output_pixel_stride, &output_stride_0)) {
+    xnn_log_error("failed to reshape %s operator: overflow in output_stride[0]",
+        xnn_operator_type_to_string(expected_operator_type));
+    return xnn_status_invalid_parameter;
+  }
+  if (!xnn_safe_mul(input_width, block_output_pixel_stride, &output_stride_1)) {
+    xnn_log_error("failed to reshape %s operator: overflow in output_stride[1]",
+        xnn_operator_type_to_string(expected_operator_type));
+    return xnn_status_invalid_parameter;
+  }
+
+  const size_t input_shape[5] = {batch_height, input_width, block_size, block_size, output_channels};
   const size_t perm[5] = {0, 2, 1, 3, 4};
   const size_t input_stride[5] = {
-    input_width * input_channels,
+    input_row_stride,
     input_channels,
-    block_size * output_channels,
+    block_output_pixel_stride,
     output_channels,
     1
   };
 
   if (output_height_out != NULL) {
-    *output_height_out = input_height * block_size;
+    *output_height_out = input_height * (size_t)block_size;
   }
   if (output_width_out != NULL) {
-    *output_width_out = input_width * block_size;
+    *output_width_out = input_width * (size_t)block_size;
   }
   if (output_channels_out != NULL) {
     *output_channels_out = output_channels;
   }
 
   const size_t output_stride[5] = {
-    block_size * input_width * block_output_pixel_stride,
-    input_width * block_output_pixel_stride,
+    output_stride_0,
+    output_stride_1,
     block_output_pixel_stride,
     output_channels,
     1
@@ -1326,7 +1376,8 @@ static enum xnn_status create_space_to_depth_nhwc(
   if (!transpose_config) {
     xnn_log_error(
       "failed to create transpose config: unsupported hardware configuration");
-    return xnn_status_unsupported_hardware;
+    status = xnn_status_unsupported_hardware;
+    goto error;
   }
 
   space_to_depth_op->depth_to_space.block_size = block_size;
@@ -1416,7 +1467,16 @@ static enum xnn_status reshape_space_to_depth_nhwc(
   }
 
   const uint32_t block_size = space_to_depth_op->depth_to_space.block_size;
-  const size_t output_channels = input_channels * block_size * block_size;
+  size_t output_channels = 0;
+  if (!xnn_safe_mul(input_channels, block_size, &output_channels) ||
+      !xnn_safe_mul(output_channels, block_size, &output_channels)) {
+    xnn_log_error(
+        "failed to reshape %s operator with %zu input channels and %u "
+        "block size: output channels overflows size_t",
+        xnn_operator_type_to_string(expected_operator_type), input_channels,
+        block_size);
+    return xnn_status_invalid_parameter;
+  }
 
   if (input_width % block_size != 0) {
     xnn_log_error(

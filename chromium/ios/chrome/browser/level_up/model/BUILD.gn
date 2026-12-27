@@ -9,6 +9,7 @@ source_set("task_info") {
     "task_types.h",
     "task_types.mm",
   ]
+  public_deps = [ "//ios/chrome/browser/shared/ui/symbols" ]
   deps = [ "//base" ]
 }
 
@@ -21,7 +22,10 @@ source_set("model") {
     "level_up_service_factory.h",
     "level_up_service_factory.mm",
   ]
-  public_deps = [ ":task_info" ]
+  public_deps = [
+    ":task_info",
+    "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
+  ]
   deps = [
     "//base",
     "//components/keyed_service/core",
@@ -30,14 +34,16 @@ source_set("model") {
     "//ios/chrome/app/profile",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/level_up/model/tasks",
+    "//ios/chrome/browser/ntp/model:util",
+    "//ios/chrome/browser/passwords/model:password_check_manager",
     "//ios/chrome/browser/sessions/model:restoration_observer",
     "//ios/chrome/browser/sessions/model:session_restoration_service",
     "//ios/chrome/browser/sessions/model:session_restoration_service_factory",
     "//ios/chrome/browser/shared/coordinator/scene:observing_scene_agent",
+    "//ios/chrome/browser/shared/coordinator/scene/state",
     "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/browser/shared/model/profile",
-    "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/public/commands",
     "//ios/chrome/browser/shared/public/features",
@@ -59,15 +65,43 @@ source_set("unit_tests") {
     "//ios/chrome/app/application_delegate:app_state",
     "//ios/chrome/app/application_delegate:test_support",
     "//ios/chrome/app/profile",
+    "//ios/chrome/browser/content_suggestions/tips/model",
+    "//ios/chrome/browser/passwords/model",
     "//ios/chrome/browser/shared/coordinator/scene",
+    "//ios/chrome/browser/shared/coordinator/scene/test",
     "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/browser/test:test_support",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/browser/shared/model/profile/test",
     "//ios/chrome/browser/shared/model/web_state_list",
+    "//ios/chrome/browser/shared/public/commands",
     "//ios/chrome/browser/shared/public/features",
     "//ios/web/public/test",
     "//ios/web/public/test/fakes",
     "//testing/gtest",
+    "//third_party/ocmock",
+  ]
+}
+
+source_set("promo") {
+  sources = [
+    "level_up_promo_display_handler.h",
+    "level_up_promo_display_handler.mm",
+    "level_up_promo_profile_agent.h",
+    "level_up_promo_profile_agent.mm",
+  ]
+  public_deps = [ "//ios/chrome/browser/promos_manager/coordinator:promos" ]
+  deps = [
+    "//base",
+    "//components/feature_engagement/public:feature_constants",
+    "//components/prefs",
+    "//ios/chrome/app/profile",
+    "//ios/chrome/browser/promos_manager/model",
+    "//ios/chrome/browser/promos_manager/model:constants",
+    "//ios/chrome/browser/promos_manager/model:factory",
+    "//ios/chrome/browser/promos_manager/model:types",
+    "//ios/chrome/browser/shared/model/prefs:pref_names",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/public/commands",
   ]
 }

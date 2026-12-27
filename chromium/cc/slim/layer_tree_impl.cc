@@ -27,6 +27,7 @@
 #include "cc/slim/layer.h"
 #include "cc/slim/layer_tree_client.h"
 #include "cc/slim/surface_layer.h"
+#include "components/viz/common/features.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
 #include "components/viz/common/hit_test/hit_test_region_list.h"
 #include "components/viz/common/quads/compositor_frame.h"
@@ -578,7 +579,8 @@ void LayerTreeImpl::GenerateCompositorFrame(
        /*parent_transform_to_target=*/gfx::Transform(),
        /*parent_clip_in_target=*/nullptr, gfx::RectF(device_viewport_rect_),
        /*opacity=*/1.0f);
-  render_pass->filters = root_->GetFilters();
+  // The root layer should not have any filters applied.
+  CHECK(root_->GetFilters().IsEmpty());
 
   bool background_opaque = background_color_.isOpaque();
   bool viewport_fully_occluded =
@@ -621,8 +623,7 @@ void LayerTreeImpl::GenerateCompositorFrame(
   copy_requests_for_next_frame_.clear();
   out_frame.render_pass_list.push_back(std::move(render_pass));
   out_frame.metadata.activation_dependencies =
-      std::vector<viz::SurfaceId>(frame_data.activation_dependencies.begin(),
-                                  frame_data.activation_dependencies.end());
+      std::move(frame_data.activation_dependencies);
   out_frame.metadata.deadline = viz::FrameDeadline(
       args.frame_time, frame_data.deadline_in_frames.value_or(0u),
       args.interval, frame_data.use_default_lower_bound_deadline);

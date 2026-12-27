@@ -10,15 +10,21 @@ Microsoft YaHei UI
 MS UI Gothic
 Nirmala UI
 Noto Sans Arabic UI
+Noto Sans Armenian UI
 Noto Sans Bengali UI
 Noto Sans Devanagari UI
+Noto Sans Ethiopic UI
+Noto Sans Georgian UI
 Noto Sans Gujarati UI
 Noto Sans Gurmukhi UI
+Noto Sans Hebrew UI
 Noto Sans Kannada UI
 Noto Sans Khmer UI
 Noto Sans Lao UI
 Noto Sans Malayalam UI
 Noto Sans Myanmar UI
+Noto Looped Lao UI
+Noto Looped Thai UI
 Noto Sans Oriya UI
 Noto Sans Sinhala UI
 Noto Sans Tamil UI
@@ -26,8 +32,6 @@ Noto Sans Telugu UI
 Noto Sans Thai UI
 Noto Sans UI
 Segoe UI
-Segoe UI Historic
-Segoe UI Symbol
 Yu Gothic UI
 Khmer OS System
 Ume UI Gothic

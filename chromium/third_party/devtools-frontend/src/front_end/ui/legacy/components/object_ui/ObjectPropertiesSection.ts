@@ -1,7 +1,6 @@
 // Copyright 2020 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-/* eslint-disable @devtools/no-imperative-dom-api */
 
 /*
  * Copyright (C) 2008 Apple Inc. All Rights Reserved.
@@ -29,6 +28,8 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+import '../../../components/highlighting/highlighting.js';
+
 import * as Common from '../../../../core/common/common.js';
 import * as Host from '../../../../core/host/host.js';
 import * as i18n from '../../../../core/i18n/i18n.js';
@@ -37,7 +38,6 @@ import * as SDK from '../../../../core/sdk/sdk.js';
 import * as TextUtils from '../../../../core/text_utils/text_utils.js';
 import type * as Protocol from '../../../../generated/protocol.js';
 import * as uiI18n from '../../../../ui/i18n/i18n.js';
-import * as Highlighting from '../../../components/highlighting/highlighting.js';
 import * as TextEditor from '../../../components/text_editor/text_editor.js';
 import {
   type DirectiveResult,
@@ -46,6 +46,7 @@ import {
   type LitTemplate,
   nothing,
   render,
+  type TemplateResult,
 } from '../../../lit/lit.js';
 import * as VisualLogging from '../../../visual_logging/visual_logging.js';
 import * as UI from '../../legacy.js';
@@ -63,111 +64,94 @@ export interface ObjectPropertySearchResult extends UI.TreeOutline.TreeSearchRes
   matchType: 'name'|'value';
   range: TextUtils.TextRange.SourceRange;
 }
-const {widget} = UI.Widget;
-const {ref, repeat, ifDefined, classMap, until} = Directives;
+const {widget, widgetRef} = UI.Widget;
+const {ifExpanded} = UI.TreeOutline;
+const {ref, repeat, ifDefined, classMap} = Directives;
 const UIStrings = {
   /**
-   * @description Text in Object Properties Section
+   * @description Text shown in an object properties tree when evaluating a property throws an exception.
    * @example {function alert()  [native code] } PH1
    */
   exceptionS: '[Exception: {PH1}]',
   /**
-   * @description Text in Object Properties Section
+   * @description Placeholder text shown for a property value whose type or value is unknown.
    */
   unknown: 'unknown',
   /**
-   * @description Text to expand something recursively
+   * @description Context menu item to expand an object and all of its child properties recursively.
    */
   expandRecursively: 'Expand recursively',
   /**
-   * @description Text to collapse children of a parent group
+   * @description Context menu item to collapse all child properties of an object.
    */
   collapseChildren: 'Collapse children',
   /**
-   * @description A context menu item in the Object Properties Section to choose property ordering.
+   * @description Context menu item to sort object properties alphabetically.
    */
   sortPropertiesAlphabetically: 'Sort properties alphabetically',
   /**
-   * @description Text in Object Properties Section
+   * @description Message displayed in an object properties tree when an object has no properties.
    */
   noProperties: 'No properties',
   /**
-   * @description Element text content in Object Properties Section
+   * @description Placeholder text indicating more content or an invocable getter in an object properties tree.
    */
   dots: '(...)',
   /**
-   * @description Element title in Object Properties Section
+   * @description Tooltip text for the button that invokes an object property getter.
    */
   invokePropertyGetter: 'Invoke property getter',
   /**
-   * @description Show all text content in Show More Data Grid Node of a data grid
+   * @description Tooltip text on a button to expand and show all hidden child properties.
    * @example {50} PH1
    */
   showAllD: 'Show all {PH1}',
   /**
-   * @description Show all properties including those with null or undefined values
+   * @description Context menu checkbox item to show all properties, including null and undefined values.
    */
   showAll: 'Show all',
   /**
-   * @description Value element text content in Object Properties Section. Shown when the developer is
-   * viewing a variable in the Scope view, whose value is not available (i.e. because it was optimized
-   * out) by the JavaScript engine, or inspecting a JavaScript object accessor property, which has no
-   * getter. This string should be translated.
+   * @description Text shown when a variable or property value is unavailable, such as when optimized out by the JavaScript engine or missing a getter.
    */
   valueUnavailable: '<value unavailable>',
   /**
-   * @description Tooltip for value elements in the Scope view that refer to variables whose values
-   * aren't accessible to the debugger (potentially due to being optimized out by the JavaScript
-   * engine), or for JavaScript object accessor properties which have no getter.
+   * @description Tooltip text for property values that aren't accessible to the debugger.
    */
-  valueNotAccessibleToTheDebugger: 'Value is not accessible to the debugger',
+  valueNotAccessibleToTheDebugger: 'Value isn’t accessible to the debugger',
   /**
-   * @description A context menu item in the Watch Expressions Sidebar Pane of the Sources panel and Network pane request.
+   * @description Context menu item to copy the value of a property to the clipboard.
    */
   copyValue: 'Copy value',
   /**
-   * @description A context menu item in the Object Properties Section
+   * @description Context menu item to copy the property path of an object property to the clipboard.
    */
   copyPropertyPath: 'Copy property path',
   /**
-   * @description Text shown when displaying a JavaScript object that has a string property that is
-   * too large for DevTools to properly display a text editor. This is shown instead of the string in
-   * question. Should be translated.
+   * @description Placeholder text shown when a string property is too large to display in a text editor.
    */
   stringIsTooLargeToEdit: '<string is too large to edit>',
   /**
-   * @description Text of attribute value when text is too long
+   * @description Context menu item and button text to expand truncated long text and show the remaining size.
    * @example {30 MB} PH1
    */
   showMoreS: 'Show more ({PH1})',
   /**
-   * @description Text of attribute value when text is too long
+   * @description Button text indicating that a long text string was truncated and showing its total size.
    * @example {30 MB} PH1
    */
-  longTextWasTruncatedS: 'long text was truncated ({PH1})',
+  longTextWasTruncatedS: 'Long text was truncated ({PH1})',
   /**
-   * @description Text for copying
+   * @description Button and context menu item to copy text to the clipboard.
    */
   copy: 'Copy',
   /**
-   * @description A tooltip text that shows when hovering over a button next to value objects,
-   * which are based on bytes and can be shown in a hexadecimal viewer.
-   * Clicking on the button will display that object in the Memory inspector panel.
+   * @description Tooltip text for the button to open a memory buffer object in the Memory inspector panel.
    */
-  openInMemoryInpector: 'Open in Memory inspector panel',
+  openInMemoryInspector: 'Open in Memory inspector panel',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('ui/legacy/components/object_ui/ObjectPropertiesSection.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 export const EXPANDABLE_MAX_DEPTH = 100;
-
-const objectPropertiesSectionMap = new WeakMap<Element, ObjectPropertiesSection>();
-// TODO(crbug.com/457388389): This cache is a temporary workaround for the <devtools-tree> migration.
-// It can be removed once the entire ObjectPropertiesSection is fully migrated to Lit and
-// the legacy TreeOutline/TreeElement dependencies are removed.
-const topLevelNodesCache = new WeakMap<ObjectTreeNodeBase, {
-  nodes: UI.TreeOutline.TreeElement[],
-  linkifier?: Components.Linkifier.Linkifier,
-}>();
 
 interface NodeChildren {
   properties?: ObjectTreeNode[];
@@ -176,7 +160,7 @@ interface NodeChildren {
   accessors?: ObjectTreeNode[];
 }
 
-export interface ObjectTreeOptions {
+interface ObjectTreeOptions {
   readonly propertiesMode: ObjectPropertiesMode;
   readonly readOnly: boolean;
   readonly expansionTracker?: ObjectTreeExpansionTracker;
@@ -186,7 +170,7 @@ export interface ObjectTreeOptions {
 // WASM properties are index-based (e.g. locals[0], globals[1]); alphabetical
 // reordering would break the correspondence between displayed index and actual
 // index, so WASM objects are always shown in insertion order.
-export function isWasmObject(object: SDK.RemoteObject.RemoteObject|undefined): boolean {
+function isWasmObject(object: SDK.RemoteObject.RemoteObject|undefined): boolean {
   return object?.subtype === 'webassemblymemory' || object?.subtype === 'wasmvalue';
 }
 
@@ -395,6 +379,143 @@ export class ObjectTreeExpansionTracker {
   }
 }
 
+const ARRAY_LOAD_THRESHOLD = 100;
+const ARRAY_BUCKET_THRESHOLD = 100;
+const ARRAY_SPARSE_ITERATION_THRESHOLD = 250000;
+
+async function arrayRangeGroups(object: SDK.RemoteObject.RemoteObject, fromIndex: number,
+                                toIndex: number): Promise<{ranges: number[][]}|null|undefined> {
+  return await object.callFunctionJSON(packArrayRanges, [
+    {value: fromIndex},
+    {value: toIndex},
+    {value: ARRAY_BUCKET_THRESHOLD},
+    {value: ARRAY_SPARSE_ITERATION_THRESHOLD},
+  ]);
+
+  /**
+   * This function is called on the RemoteObject.
+   * Note: must declare params as optional.
+   */
+  function packArrayRanges(this: Object, fromIndex?: number, toIndex?: number, bucketThreshold?: number,
+                           sparseIterationThreshold?: number): {
+    ranges: number[][],
+  }|undefined {
+    if (fromIndex === undefined || toIndex === undefined || sparseIterationThreshold === undefined ||
+        bucketThreshold === undefined) {
+      return;
+    }
+    let ownPropertyNames: string[]|null = null;
+    const consecutiveRange = (toIndex - fromIndex >= sparseIterationThreshold) && ArrayBuffer.isView(this);
+
+    function* arrayIndexes(object: Object): Generator<number, void, unknown> {
+      if (fromIndex === undefined || toIndex === undefined || sparseIterationThreshold === undefined) {
+        return;
+      }
+
+      if (toIndex - fromIndex < sparseIterationThreshold) {
+        for (let i = fromIndex; i <= toIndex; ++i) {
+          if (i in object) {
+            yield i;
+          }
+        }
+      } else {
+        ownPropertyNames = ownPropertyNames || Object.getOwnPropertyNames(object);
+        for (let i = 0; i < ownPropertyNames.length; ++i) {
+          const name = ownPropertyNames[i];
+
+          const index = Number(name) >>> 0;
+          if ((String(index)) === name && fromIndex <= index && index <= toIndex) {
+            yield index;
+          }
+        }
+      }
+    }
+
+    let count = 0;
+    if (consecutiveRange) {
+      count = toIndex - fromIndex + 1;
+    } else {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      for (const ignored of arrayIndexes(this)) {
+        ++count;
+      }
+    }
+
+    let bucketSize: number = count;
+    if (count <= bucketThreshold) {
+      bucketSize = count;
+    } else {
+      bucketSize = Math.pow(bucketThreshold, Math.ceil(Math.log(count) / Math.log(bucketThreshold)) - 1);
+    }
+
+    const ranges = [];
+    if (consecutiveRange) {
+      for (let i = fromIndex; i <= toIndex; i += bucketSize) {
+        const groupStart = i;
+        let groupEnd: number = groupStart + bucketSize - 1;
+        if (groupEnd > toIndex) {
+          groupEnd = toIndex;
+        }
+        ranges.push([groupStart, groupEnd, groupEnd - groupStart + 1]);
+      }
+    } else {
+      count = 0;
+      let groupStart = -1;
+      let groupEnd = 0;
+      for (const i of arrayIndexes(this)) {
+        if (groupStart === -1) {
+          groupStart = i;
+        }
+        groupEnd = i;
+        if (++count === bucketSize) {
+          ranges.push([groupStart, groupEnd, count]);
+          count = 0;
+          groupStart = -1;
+        }
+      }
+      if (count > 0) {
+        ranges.push([groupStart, groupEnd, count]);
+      }
+    }
+
+    return {ranges};
+  }
+}
+
+/**
+ * This function is called on the RemoteObject.
+ */
+function buildArrayFragment(
+    this: Record<number, Object>,
+    fromIndex?: number,
+    toIndex?: number,
+    sparseIterationThreshold?: number,
+    ): unknown {
+  const result = Object.create(null);
+
+  if (fromIndex === undefined || toIndex === undefined || sparseIterationThreshold === undefined) {
+    return;
+  }
+
+  if (toIndex - fromIndex < sparseIterationThreshold) {
+    for (let i = fromIndex; i <= toIndex; ++i) {
+      if (i in this) {
+        result[i] = this[i];
+      }
+    }
+  } else {
+    const ownPropertyNames = Object.getOwnPropertyNames(this);
+    for (let i = 0; i < ownPropertyNames.length; ++i) {
+      const name = ownPropertyNames[i];
+      const index = Number(name) >>> 0;
+      if (String(index) === name && fromIndex <= index && index <= toIndex) {
+        result[index] = this[index];
+      }
+    }
+  }
+  return result;
+}
+
 export abstract class ObjectTreeNodeBase extends Common.ObjectWrapper.ObjectWrapper<ObjectTreeNodeBase.EventTypes> {
   #children?: NodeChildren;
   protected readonly options: ObjectTreeOptions;
@@ -415,6 +536,7 @@ export abstract class ObjectTreeNodeBase extends Common.ObjectWrapper.ObjectWrap
   get isWasm(): boolean {
     return isWasmObject(this.object);
   }
+
   get expanded(): boolean {
     return this.#expanded;
   }
@@ -442,6 +564,7 @@ export abstract class ObjectTreeNodeBase extends Common.ObjectWrapper.ObjectWrap
   get search(): UI.TreeOutline.TreeSearch<ObjectTreeNodeBase>|undefined {
     return this.options.search;
   }
+
   get includeNullOrUndefinedValues(): boolean {
     return this.filter?.includeNullOrUndefinedValues ?? true;
   }
@@ -487,7 +610,7 @@ export abstract class ObjectTreeNodeBase extends Common.ObjectWrapper.ObjectWrap
         yield* child.#walk(Math.max(-1, maxDepth - 1), filter);
       }
     }
-    }
+  }
 
   async expandRecursively(maxDepth: number): Promise<void> {
     for (const node of this.#walk(maxDepth, n => n.canExpandRecursively)) {
@@ -503,8 +626,6 @@ export abstract class ObjectTreeNodeBase extends Common.ObjectWrapper.ObjectWrap
   }
 
   setFilter(filter: {includeNullOrUndefinedValues: boolean, regex: RegExp|null}|null): void {
-    this.filter = filter;
-    this.dispatchEventToListeners(ObjectTreeNodeBase.Events.FILTER_CHANGED);
     this.#walk().forEach(c => {
       c.filter = filter;
       c.dispatchEventToListeners(ObjectTreeNodeBase.Events.FILTER_CHANGED);
@@ -617,7 +738,7 @@ export abstract class ObjectTreeNodeBase extends Common.ObjectWrapper.ObjectWrap
                                                propertiesMode: ObjectPropertiesMode.OWN_AND_INTERNAL_AND_INHERITED,
                                              }));
     properties?.push(...this.extraProperties);
-    properties?.sort((a, b) => ObjectPropertiesSection.compareProperties(a, b, this.sortPropertiesAlphabetically));
+    properties?.sort((a, b) => compareProperties(a, b, this.sortPropertiesAlphabetically));
     const accessors = properties && ObjectTreeNodeBase.getGettersAndSetters(properties, this.options);
 
     const internalProperties =
@@ -709,7 +830,7 @@ interface ArrayGroupRange {
   count: number;
 }
 
-export class ArrayGroupTreeNode extends ObjectTreeNodeBase {
+class ArrayGroupTreeNode extends ObjectTreeNodeBase {
   readonly #object: SDK.RemoteObject.RemoteObject;
   readonly #range: ArrayGroupRange;
   constructor(object: SDK.RemoteObject.RemoteObject, range: ArrayGroupRange, parent: ObjectTreeNodeBase,
@@ -720,7 +841,7 @@ export class ArrayGroupTreeNode extends ObjectTreeNodeBase {
   }
 
   override async populateChildrenIfNeededImpl(): Promise<NodeChildren> {
-    if (this.#range.count > ArrayGroupingTreeElement.bucketThreshold) {
+    if (this.#range.count > ARRAY_BUCKET_THRESHOLD) {
       const ranges = await arrayRangeGroups(this.object, this.#range.fromIndex, this.#range.toIndex);
       const arrayRanges = ranges?.ranges.map(
           ([fromIndex, toIndex, count]) => new ArrayGroupTreeNode(this.object, {fromIndex, toIndex, count}, this, {
@@ -734,7 +855,7 @@ export class ArrayGroupTreeNode extends ObjectTreeNodeBase {
     const result = await this.#object.callFunction(buildArrayFragment, [
       {value: this.#range.fromIndex},
       {value: this.#range.toIndex},
-      {value: ArrayGroupingTreeElement.sparseIterationThreshold},
+      {value: ARRAY_SPARSE_ITERATION_THRESHOLD},
     ]);
     if (!result.object || result.wasThrown) {
       return {};
@@ -747,7 +868,7 @@ export class ArrayGroupTreeNode extends ObjectTreeNodeBase {
                                                        ...this.options,
                                                      }));
     properties?.push(...this.extraProperties);
-    properties?.sort((a, b) => ObjectPropertiesSection.compareProperties(a, b, this.sortPropertiesAlphabetically));
+    properties?.sort((a, b) => compareProperties(a, b, this.sortPropertiesAlphabetically));
     const accessors = properties && ObjectTreeNodeBase.getGettersAndSetters(properties, this.options);
     return {properties, accessors};
   }
@@ -767,11 +888,11 @@ export class ArrayGroupTreeNode extends ObjectTreeNodeBase {
 
 export class ObjectTreeNode extends ObjectTreeNodeBase {
   #path?: string;
+  showAllChildren: boolean = false;
   constructor(
       readonly property: SDK.RemoteObject.RemoteObjectProperty,
       parent: ObjectTreeNodeBase|undefined,
       options: ObjectTreeOptions,
-      readonly nonSyntheticParent?: SDK.RemoteObject.RemoteObject,
   ) {
     super(parent, options);
   }
@@ -925,453 +1046,356 @@ export class ObjectTreeNode extends ObjectTreeNodeBase {
   }
 }
 
-export const getObjectPropertiesSectionFrom = (element: Element): ObjectPropertiesSection|undefined => {
-  return objectPropertiesSectionMap.get(element);
-};
-
-export class ObjectPropertiesSection extends UI.TreeOutline.TreeOutlineInShadow {
-  readonly root: ObjectTree;
-  readonly #objectTreeElement: RootElement;
-  titleElement: Element;
-  skipProtoInternal?: boolean;
-
-  constructor(object: SDK.RemoteObject.RemoteObject, title?: string|Element|null,
-              linkifier?: Components.Linkifier.Linkifier, showOverflow?: boolean, editable = true,
-              search?: UI.TreeOutline.TreeSearch<ObjectTreeNodeBase>) {
-    super();
-    this.root = new ObjectTree(object, {
-      readOnly: !editable,
-      propertiesMode: ObjectPropertiesMode.OWN_AND_INTERNAL_AND_INHERITED,
-      search,
-    });
-    if (!showOverflow) {
-      this.setHideOverflow(true);
-    }
-    this.setFocusable(true);
-    this.setShowSelectionOnKeyboardFocus(true);
-    this.#objectTreeElement = new RootElement(this.root, linkifier);
-    this.appendChild(this.#objectTreeElement);
-    if (typeof title === 'string' || !title) {
-      this.titleElement = this.element.createChild('span');
-      this.titleElement.textContent = title ? Platform.StringUtilities.escapeUnicodeAsText(title) : '';
-    } else {
-      this.titleElement = title;
-      this.element.appendChild(title);
-    }
-    if (this.titleElement instanceof HTMLElement && !this.titleElement.hasAttribute('tabIndex')) {
-      this.titleElement.tabIndex = -1;
-    }
-
-    objectPropertiesSectionMap.set(this.element, this);
-    this.registerRequiredCSS(objectValueStyles, objectPropertiesSectionStyles);
-    this.rootElement().childrenListElement.classList.add('source-code', 'object-properties-section');
+// The RemoteObjectProperty overload is kept for web test compatibility for now.
+export function compareProperties(propertyA: ObjectTreeNode|SDK.RemoteObject.RemoteObjectProperty,
+                                  propertyB: ObjectTreeNode|SDK.RemoteObject.RemoteObjectProperty,
+                                  sortPropertiesAlphabetically = true): number {
+  if (propertyA instanceof ObjectTreeNode) {
+    propertyA = propertyA.property;
+  }
+  if (propertyB instanceof ObjectTreeNode) {
+    propertyB = propertyB.property;
   }
 
-  static defaultObjectPresentation(object: SDK.RemoteObject.RemoteObject, linkifier?: Components.Linkifier.Linkifier,
-                                   skipProto?: boolean, readOnly?: boolean): Element {
-    const objectPropertiesSection =
-        ObjectPropertiesSection.defaultObjectPropertiesSection(object, linkifier, skipProto, readOnly);
-    if (!object.hasChildren) {
-      return objectPropertiesSection.titleElement;
-    }
-    return objectPropertiesSection.element;
+  if (!propertyA.synthetic && propertyB.synthetic) {
+    return 1;
+  }
+  if (!propertyB.synthetic && propertyA.synthetic) {
+    return -1;
+  }
+  if (!propertyA.isOwn && propertyB.isOwn) {
+    return 1;
+  }
+  if (!propertyB.isOwn && propertyA.isOwn) {
+    return -1;
+  }
+  if (!propertyA.enumerable && propertyB.enumerable) {
+    return 1;
+  }
+  if (!propertyB.enumerable && propertyA.enumerable) {
+    return -1;
+  }
+  if (propertyA.symbol && !propertyB.symbol) {
+    return 1;
+  }
+  if (propertyB.symbol && !propertyA.symbol) {
+    return -1;
+  }
+  if (propertyA.private && !propertyB.private) {
+    return 1;
+  }
+  if (propertyB.private && !propertyA.private) {
+    return -1;
   }
 
-  static defaultObjectPropertiesSection(object: SDK.RemoteObject.RemoteObject,
-                                        linkifier?: Components.Linkifier.Linkifier, skipProto?: boolean,
-                                        readOnly?: boolean): ObjectPropertiesSection {
-    const titleElement = document.createElement('span');
-    titleElement.classList.add('source-code');
-    const shadowRoot = UI.UIUtils.createShadowRootWithCoreStyles(titleElement, {cssFile: objectValueStyles});
-    const propertyValue =
-        ObjectPropertiesSection.createPropertyValue(object, /* wasThrown */ false, /* showPreview */ true);
-    shadowRoot.appendChild(propertyValue);
-    const objectPropertiesSection = new ObjectPropertiesSection(object, titleElement, linkifier, undefined, !readOnly);
-    if (skipProto) {
-      objectPropertiesSection.skipProto();
-    }
-
-    return objectPropertiesSection;
-  }
-
-  // The RemoteObjectProperty overload is kept for web test compatibility for now.
-  static compareProperties(propertyA: ObjectTreeNode|SDK.RemoteObject.RemoteObjectProperty,
-                           propertyB: ObjectTreeNode|SDK.RemoteObject.RemoteObjectProperty,
-                           sortPropertiesAlphabetically = true): number {
-    if (propertyA instanceof ObjectTreeNode) {
-      propertyA = propertyA.property;
-    }
-    if (propertyB instanceof ObjectTreeNode) {
-      propertyB = propertyB.property;
-    }
-
-    if (!propertyA.synthetic && propertyB.synthetic) {
+  if (sortPropertiesAlphabetically) {
+    const nameA = propertyA.name;
+    const nameB = propertyB.name;
+    if (nameA.startsWith('_') && !nameB.startsWith('_')) {
       return 1;
     }
-    if (!propertyB.synthetic && propertyA.synthetic) {
+    if (nameB.startsWith('_') && !nameA.startsWith('_')) {
       return -1;
     }
-    if (!propertyA.isOwn && propertyB.isOwn) {
-      return 1;
-    }
-    if (!propertyB.isOwn && propertyA.isOwn) {
-      return -1;
-    }
-    if (!propertyA.enumerable && propertyB.enumerable) {
-      return 1;
-    }
-    if (!propertyB.enumerable && propertyA.enumerable) {
-      return -1;
-    }
-    if (propertyA.symbol && !propertyB.symbol) {
-      return 1;
-    }
-    if (propertyB.symbol && !propertyA.symbol) {
-      return -1;
-    }
-    if (propertyA.private && !propertyB.private) {
-      return 1;
-    }
-    if (propertyB.private && !propertyA.private) {
-      return -1;
-    }
+    return Platform.StringUtilities.naturalOrderComparator(nameA, nameB);
+  }
 
-    if (sortPropertiesAlphabetically) {
-      const nameA = propertyA.name;
-      const nameB = propertyB.name;
-      if (nameA.startsWith('_') && !nameB.startsWith('_')) {
-        return 1;
+  return 0;
+}
+
+export function valueElementForFunctionDescription(description?: string, includePreview?: boolean, defaultName?: string,
+                                                   details?: SDK.DebuggerModel.FunctionDetails|null,
+                                                   linkify?: boolean): LitTemplate {
+  const contents = (description: string, defaultName: string): {prefix: string, abbreviation: string, body: string} => {
+    const text = description.replace(/^function [gs]et /, 'function ')
+                     .replace(/^function [gs]et\(/, 'function\(')
+                     .replace(/^[gs]et /, '');
+
+    // This set of best-effort regular expressions captures common function descriptions.
+    // Ideally, some parser would provide prefix, arguments, function body text separately.
+    const asyncMatch = text.match(/^(async\s+function)/);
+    const isGenerator = text.startsWith('function*');
+    const isGeneratorShorthand = text.startsWith('*');
+    const isBasic = !isGenerator && text.startsWith('function');
+    const isClass = text.startsWith('class ') || text.startsWith('class{');
+    const firstArrowIndex = text.indexOf('=>');
+    const isArrow = !asyncMatch && !isGenerator && !isBasic && !isClass && firstArrowIndex > 0;
+
+    if (isClass) {
+      const body = text.substring('class'.length);
+      const classNameMatch = /^[^{\s]+/.exec(body.trim());
+      let className: string = defaultName;
+      if (classNameMatch) {
+        className = classNameMatch[0].trim() || defaultName;
       }
-      if (nameB.startsWith('_') && !nameA.startsWith('_')) {
-        return -1;
+      return {prefix: 'class', body, abbreviation: className};
+    }
+    if (asyncMatch) {
+      const body = text.substring(asyncMatch[1].length);
+      return {prefix: 'async \u0192', body, abbreviation: nameAndArguments(body)};
+    }
+    if (isGenerator) {
+      const body = text.substring('function*'.length);
+      return {prefix: '\u0192*', body, abbreviation: nameAndArguments(body)};
+    }
+    if (isGeneratorShorthand) {
+      const body = text.substring('*'.length);
+      return {prefix: '\u0192*', body, abbreviation: nameAndArguments(body)};
+    }
+    if (isBasic) {
+      const body = text.substring('function'.length);
+      return {prefix: '\u0192', body, abbreviation: nameAndArguments(body)};
+    }
+    if (isArrow) {
+      const maxArrowFunctionCharacterLength = 60;
+      let abbreviation: string = text;
+      if (defaultName) {
+        abbreviation = defaultName + '()';
+      } else if (text.length > maxArrowFunctionCharacterLength) {
+        abbreviation = text.substring(0, firstArrowIndex + 2) + ' {…}';
       }
-      return Platform.StringUtilities.naturalOrderComparator(nameA, nameB);
+      return {prefix: '', body: text, abbreviation};
     }
+    return {prefix: '\u0192', body: text, abbreviation: nameAndArguments(text)};
+  };
 
-    return 0;
-  }
+  const {prefix, body, abbreviation} = contents(description ?? '', defaultName ?? '');
+  const maxFunctionBodyLength = 200;
 
-  static createNameElement(name: string|null, isPrivate?: boolean): Element {
-    const element = document.createElement('span');
-    element.classList.add('name');
-    if (name === null) {
-      return element;
+  const location = details?.location;
+  const clickHandler = linkify && location ? (event: Event) => {
+    void Common.Revealer.reveal(location);
+    event.consume(true);
+  } : undefined;
+
+  const classes = classMap({
+    'object-value-function': true,
+    linkified: Boolean(linkify && location),
+  });
+  const title = description ? Platform.StringUtilities.trimEndWithMaxLength(description, 500) : undefined;
+
+  return html`<span
+    class=${classes}
+    @click=${clickHandler || nothing}
+    title=${ifDefined(title)}>${prefix && html`<span class=object-value-function-prefix>${prefix} </span>`}${
+      includePreview ? Platform.StringUtilities.trimEndWithMaxLength(body.trim(), maxFunctionBodyLength) :
+                       abbreviation.replace(/\n/g, ' ')}</span>`;
+
+  function nameAndArguments(contents: string): string {
+    const startOfArgumentsIndex = contents.indexOf('(');
+    const endOfArgumentsMatch = contents.match(/\)\s*{/);
+    if (startOfArgumentsIndex !== -1 && endOfArgumentsMatch?.index !== undefined &&
+        endOfArgumentsMatch.index > startOfArgumentsIndex) {
+      const name = contents.substring(0, startOfArgumentsIndex).trim() || (defaultName ?? '');
+      const args = contents.substring(startOfArgumentsIndex, endOfArgumentsMatch.index + 1);
+      return name + args;
     }
-    const escapedName = Platform.StringUtilities.escapeUnicodeAsText(name);
-    if (/^\s|\s$|^$|\n/.test(escapedName)) {
-      element.textContent = `"${escapedName.replace(/\n/g, '\u21B5')}"`;
-      return element;
-    }
-    if (isPrivate) {
-      const privatePropertyHash = document.createElement('span');
-      privatePropertyHash.classList.add('private-property-hash');
-      privatePropertyHash.textContent = escapedName[0];
-      element.appendChild(privatePropertyHash);
-      element.appendChild(document.createTextNode(escapedName.substring(1)));
-      return element;
-    }
-    element.textContent = escapedName;
-    return element;
-  }
-
-  static valueElementForFunctionDescription(description?: string, includePreview?: boolean, defaultName?: string,
-                                            className?: string): LitTemplate {
-    const contents =
-        (description: string, defaultName: string): {prefix: string, abbreviation: string, body: string} => {
-          const text = description.replace(/^function [gs]et /, 'function ')
-                           .replace(/^function [gs]et\(/, 'function\(')
-                           .replace(/^[gs]et /, '');
-
-          // This set of best-effort regular expressions captures common function descriptions.
-          // Ideally, some parser would provide prefix, arguments, function body text separately.
-          const asyncMatch = text.match(/^(async\s+function)/);
-          const isGenerator = text.startsWith('function*');
-          const isGeneratorShorthand = text.startsWith('*');
-          const isBasic = !isGenerator && text.startsWith('function');
-          const isClass = text.startsWith('class ') || text.startsWith('class{');
-          const firstArrowIndex = text.indexOf('=>');
-          const isArrow = !asyncMatch && !isGenerator && !isBasic && !isClass && firstArrowIndex > 0;
-
-          if (isClass) {
-            const body = text.substring('class'.length);
-            const classNameMatch = /^[^{\s]+/.exec(body.trim());
-            let className: string = defaultName;
-            if (classNameMatch) {
-              className = classNameMatch[0].trim() || defaultName;
-            }
-            return {prefix: 'class', body, abbreviation: className};
-          }
-          if (asyncMatch) {
-            const body = text.substring(asyncMatch[1].length);
-            return {prefix: 'async \u0192', body, abbreviation: nameAndArguments(body)};
-          }
-          if (isGenerator) {
-            const body = text.substring('function*'.length);
-            return {prefix: '\u0192*', body, abbreviation: nameAndArguments(body)};
-          }
-          if (isGeneratorShorthand) {
-            const body = text.substring('*'.length);
-            return {prefix: '\u0192*', body, abbreviation: nameAndArguments(body)};
-          }
-          if (isBasic) {
-            const body = text.substring('function'.length);
-            return {prefix: '\u0192', body, abbreviation: nameAndArguments(body)};
-          }
-          if (isArrow) {
-            const maxArrowFunctionCharacterLength = 60;
-            let abbreviation: string = text;
-            if (defaultName) {
-              abbreviation = defaultName + '()';
-            } else if (text.length > maxArrowFunctionCharacterLength) {
-              abbreviation = text.substring(0, firstArrowIndex + 2) + ' {…}';
-            }
-            return {prefix: '', body: text, abbreviation};
-          }
-          return {prefix: '\u0192', body: text, abbreviation: nameAndArguments(text)};
-        };
-
-    const {prefix, body, abbreviation} = contents(description ?? '', defaultName ?? '');
-    const maxFunctionBodyLength = 200;
-    return html`<span
-      class="object-value-function ${className ?? ''}"
-      title=${Platform.StringUtilities.trimEndWithMaxLength(description ?? '', 500)}>${
-        prefix && html`<span class=object-value-function-prefix>${prefix} </span>`}${
-        includePreview ? Platform.StringUtilities.trimEndWithMaxLength(body.trim(), maxFunctionBodyLength) :
-                         abbreviation.replace(/\n/g, ' ')}</span>`;
-
-    function nameAndArguments(contents: string): string {
-      const startOfArgumentsIndex = contents.indexOf('(');
-      const endOfArgumentsMatch = contents.match(/\)\s*{/);
-      if (startOfArgumentsIndex !== -1 && endOfArgumentsMatch?.index !== undefined &&
-          endOfArgumentsMatch.index > startOfArgumentsIndex) {
-        const name = contents.substring(0, startOfArgumentsIndex).trim() || (defaultName ?? '');
-        const args = contents.substring(startOfArgumentsIndex, endOfArgumentsMatch.index + 1);
-        return name + args;
-      }
-      return defaultName + '()';
-    }
-  }
-
-  static createPropertyValueWithCustomSupport(value: SDK.RemoteObject.RemoteObject, wasThrown: boolean,
-                                              showPreview: boolean, linkifier?: Components.Linkifier.Linkifier,
-                                              isSyntheticProperty?: boolean, variableName?: string,
-                                              includeNullOrUndefined?: boolean): HTMLElement {
-    if (value.customPreview()) {
-      const result = (new CustomPreviewComponent(value)).element;
-      result.classList.add('object-properties-section-custom-section');
-      return result;
-    }
-    return ObjectPropertiesSection.createPropertyValue(value, wasThrown, showPreview, linkifier, isSyntheticProperty,
-                                                       variableName, includeNullOrUndefined);
-  }
-
-  static getMemoryIcon(object: SDK.RemoteObject.RemoteObject, expression?: string): LitTemplate {
-    // Directly set styles on memory icon, so that the memory icon is also
-    // styled within the context of code mirror.
-    // clang-format off
-    return !object.isLinearMemoryInspectable() ? nothing : html`<devtools-icon
-      name=memory
-      style="width: var(--sys-size-8); height: 13px; vertical-align: sub; cursor: pointer;"
-      @click=${(event: Event) => {
-        event.consume();
-        void Common.Revealer.reveal(new SDK.RemoteObject.LinearMemoryInspectable(object, expression));
-      }}
-      jslog=${VisualLogging.action('open-memory-inspector').track({click: true})}
-      title=${i18nString(UIStrings.openInMemoryInpector)}
-      aria-label=${i18nString(UIStrings.openInMemoryInpector)}></devtools-icon>`;
-    // clang-format on
-  }
-
-  static appendMemoryIcon(element: Element, object: SDK.RemoteObject.RemoteObject, expression?: string): void {
-    const fragment = document.createDocumentFragment();
-    // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
-    render(ObjectPropertiesSection.getMemoryIcon(object, expression), fragment);
-    element.appendChild(fragment);
-  }
-
-  static createPropertyValue(value: SDK.RemoteObject.RemoteObject, wasThrown: boolean, showPreview: boolean,
-                             linkifier?: Components.Linkifier.Linkifier, isSyntheticProperty = false,
-                             variableName?: string, includeNullOrUndefined?: boolean): HTMLElement {
-    const propertyValue = document.createDocumentFragment();
-    const type = value.type;
-    const subtype = value.subtype;
-    const description = value.description || '';
-    const className = value.className;
-
-    const contents = (): LitTemplate => {
-      if (type === 'object' && subtype === 'internal#location') {
-        const rawLocation = value.debuggerModel().createRawLocationByScriptId(
-            value.value.scriptId, value.value.lineNumber, value.value.columnNumber);
-        if (rawLocation && linkifier) {
-          return html`${linkifier.linkifyRawLocation(rawLocation, Platform.DevToolsPath.EmptyUrlString, 'value')}`;
-        }
-        const title = description || undefined;
-        return html`<span class=value title=${ifDefined(title)}>${'<' + i18nString(UIStrings.unknown) + '>'}</span>`;
-      }
-      if (type === 'string' && typeof description === 'string') {
-        const text = Platform.StringUtilities.escapeUnicodeAsText(JSON.stringify(description));
-        const tooLong = description.length > maxRenderableStringLength;
-        return html`<span class="value object-value-string" title=${ifDefined(tooLong ? undefined : description)}>${
-            tooLong ? widget(ExpandableTextPropertyValue, {text}) : text}</span>`;
-      }
-      if (type === 'object' && subtype === 'trustedtype') {
-        const text = `${className} "${description}"`;
-        const tooLong = text.length > maxRenderableStringLength;
-        return html`<span class="value object-value-trustedtype" title=${ifDefined(tooLong ? undefined : text)}>${
-            tooLong ? widget(ExpandableTextPropertyValue, {text}) : renderTrustedType(description, className)}</span>`;
-      }
-      if (type === 'function') {
-        return ObjectPropertiesSection.valueElementForFunctionDescription(description, undefined, undefined, 'value');
-      }
-      if (type === 'object' && subtype === 'node' && description) {
-        return html`<span class="value object-value-node"
-            @click=${(event: Event) => {
-          void Common.Revealer.reveal(value);
-          event.consume(true);
-        }}
-            @mousemove=${() => SDK.OverlayModel.OverlayModel.highlightObjectAsDOMNode(value)}
-            @mouseleave=${
-            () => SDK.OverlayModel.OverlayModel.hideDOMNodeHighlight(SDK.TargetManager.TargetManager.instance())}
-          >${renderNodeTitle(description)}</span>`;
-      }
-      if (description.length > maxRenderableStringLength) {
-        // clang-format off
-        return html`<span class="value object-value-${subtype || type}" title=${description}>
-          ${widget(ExpandableTextPropertyValue, {text: description})}
-        </span>`;
-        // clang-format on
-      }
-      const hasPreview = value.preview && showPreview;
-      return html`<span class="value object-value-${subtype || type}" title=${description}>${
-          hasPreview ? new RemoteObjectPreviewFormatter().renderObjectPreview(value.preview, includeNullOrUndefined) :
-                       description}${isSyntheticProperty ? nothing : this.getMemoryIcon(value, variableName)}</span>`;
-    };
-
-    if (wasThrown) {
-      // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
-      render(html`<span class="error value">${
-                 uiI18n.getFormatLocalizedStringTemplate(str_, UIStrings.exceptionS, {PH1: contents()})}</span>`,
-             propertyValue);
-    } else {
-      // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
-      render(contents(), propertyValue);
-    }
-    const child = propertyValue.firstElementChild;
-    if (!(child instanceof HTMLElement)) {
-      throw new Error('Expected an HTML element');
-    }
-    return child;
-  }
-
-  static formatObjectAsFunction(func: SDK.RemoteObject.RemoteObject, element: Element, linkify: boolean,
-                                includePreview?: boolean): Promise<void> {
-    return func.debuggerModel().functionDetailsPromise(func).then(didGetDetails);
-
-    function didGetDetails(response: SDK.DebuggerModel.FunctionDetails|null): void {
-      if (linkify && response?.location) {
-        element.classList.add('linkified');
-        element.addEventListener('click', () => {
-          void Common.Revealer.reveal(response.location);
-          return false;
-        });
-      }
-
-      // The includePreview flag is false for formats such as console.dir().
-      let defaultName: string|('' | 'anonymous') = includePreview ? '' : 'anonymous';
-      if (response?.functionName) {
-        defaultName = response.functionName;
-      }
-      const valueElement = document.createDocumentFragment();
-      // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
-      render(ObjectPropertiesSection.valueElementForFunctionDescription(func.description, includePreview, defaultName),
-             valueElement);
-      element.appendChild(valueElement);
-    }
-  }
-
-  static isDisplayableProperty(property: SDK.RemoteObject.RemoteObjectProperty,
-                               parentProperty?: SDK.RemoteObject.RemoteObjectProperty): boolean {
-    if (!parentProperty?.synthetic) {
-      return true;
-    }
-    const name = property.name;
-    const useless = (parentProperty.name === '[[Entries]]' && (name === 'length' || name === '__proto__'));
-    return !useless;
-  }
-
-  skipProto(): void {
-    this.skipProtoInternal = true;
-  }
-
-  expand(): void {
-    this.#objectTreeElement.expand();
-  }
-
-  objectTreeElement(): UI.TreeOutline.TreeElement {
-    return this.#objectTreeElement;
-  }
-
-  enableContextMenu(): void {
-    this.element.addEventListener('contextmenu', this.contextMenuEventFired.bind(this), false);
-  }
-
-  private contextMenuEventFired(event: Event): void {
-    const contextMenu = new UI.ContextMenu.ContextMenu(event);
-    contextMenu.appendApplicableItems(this.root);
-    if (this.root.object instanceof SDK.RemoteObject.LocalJSONObject) {
-      contextMenu.viewSection().appendItem(
-          i18nString(UIStrings.expandRecursively),
-          this.#objectTreeElement.expandRecursively.bind(this.#objectTreeElement, EXPANDABLE_MAX_DEPTH),
-          {jslogContext: 'expand-recursively'});
-      contextMenu.viewSection().appendItem(i18nString(UIStrings.collapseChildren),
-                                           this.#objectTreeElement.collapseChildren.bind(this.#objectTreeElement),
-                                           {jslogContext: 'collapse-children'});
-    }
-    void contextMenu.show();
-  }
-
-  titleLessMode(): void {
-    this.#objectTreeElement.listItemElement.classList.add('hidden');
-    this.#objectTreeElement.childrenListElement.classList.add('title-less-mode');
-    this.#objectTreeElement.expand();
+    return defaultName + '()';
   }
 }
 
-/** @constant */
-const ARRAY_LOAD_THRESHOLD = 100;
+export function getMemoryIcon(object: SDK.RemoteObject.RemoteObject, expression?: string): LitTemplate {
+  // Directly set styles on memory icon, so that the memory icon is also
+  // styled within the context of code mirror.
+  // clang-format off
+  return !object.isLinearMemoryInspectable() ? nothing : html`<devtools-icon
+    name=memory
+    style="width: var(--sys-size-8); height: 13px; vertical-align: sub; cursor: pointer;"
+    @click=${(event: Event) => {
+      event.consume();
+      void Common.Revealer.reveal(new SDK.RemoteObject.LinearMemoryInspectable(object, expression));
+    }}
+    jslog=${VisualLogging.action('open-memory-inspector').track({click: true})}
+    title=${i18nString(UIStrings.openInMemoryInspector)}
+    aria-label=${i18nString(UIStrings.openInMemoryInspector)}></devtools-icon>`;
+  // clang-format on
+}
+
+function isDisplayableProperty(property: SDK.RemoteObject.RemoteObjectProperty,
+                               parentProperty?: SDK.RemoteObject.RemoteObjectProperty): boolean {
+  if (!parentProperty?.synthetic) {
+    return true;
+  }
+  const name = property.name;
+  const useless = (parentProperty.name === '[[Entries]]' && (name === 'length' || name === '__proto__'));
+  return !useless;
+}
+
+export class ObjectPropertiesSectionWidget extends UI.Widget.Widget {
+  #root?: ObjectTree;
+  #title?: Element|TemplateResult;
+  #skipProto = false;
+  #linkifier?: Components.Linkifier.Linkifier;
+  #showOverflow = true;
+  readonly #view: ObjectPropertiesSectionView = OBJECT_PROPERTIES_SECTION_DEFAULT_VIEW;
+
+  constructor(element?: HTMLElement, view: ObjectPropertiesSectionView = OBJECT_PROPERTIES_SECTION_DEFAULT_VIEW) {
+    super(element);
+    this.#view = view;
+  }
+
+  get root(): SDK.RemoteObject.RemoteObject|undefined {
+    return this.#root?.object;
+  }
+
+  set root(val: SDK.RemoteObject.RemoteObject) {
+    if (val === this.#root?.object) {
+      return;
+    }
+    this.objectTree = new ObjectTree(val, {
+      readOnly: false,
+      propertiesMode: ObjectPropertiesMode.OWN_AND_INTERNAL_AND_INHERITED,
+    });
+  }
+
+  get objectTree(): ObjectTree|undefined {
+    return this.#root;
+  }
+
+  set objectTree(val: ObjectTree|undefined) {
+    if (val === this.#root) {
+      return;
+    }
+    this.#root?.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#root?.removeEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+    this.#root = val;
+    this.#root?.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#root?.addEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+    this.requestUpdate();
+  }
+
+  get title(): Element|TemplateResult|undefined {
+    return this.#title;
+  }
+
+  set title(val: Element|TemplateResult|undefined) {
+    if (val === this.#title) {
+      return;
+    }
+    this.#title = val;
+    this.requestUpdate();
+  }
+
+  get skipProto(): boolean {
+    return this.#skipProto;
+  }
+
+  set skipProto(val: boolean) {
+    if (val === this.#skipProto) {
+      return;
+    }
+    this.#skipProto = val;
+    this.requestUpdate();
+  }
+
+  get linkifier(): Components.Linkifier.Linkifier|undefined {
+    return this.#linkifier;
+  }
+
+  set linkifier(val: Components.Linkifier.Linkifier) {
+    if (val === this.#linkifier) {
+      return;
+    }
+    this.#linkifier = val;
+    this.requestUpdate();
+  }
+
+  get showOverflow(): boolean {
+    return this.#showOverflow;
+  }
+
+  set showOverflow(val: boolean) {
+    if (val === this.#showOverflow) {
+      return;
+    }
+    this.#showOverflow = val;
+    this.requestUpdate();
+  }
+
+  onExpand = (expanded: boolean): void => {
+    if (this.#root) {
+      this.#root.expanded = expanded;
+    }
+  };
+  override performUpdate(): void {
+    if (!this.#root) {
+      return;
+    }
+    this.#view({
+      objectTree: this.#root,
+      title: this.#title,
+      linkifier: this.#linkifier,
+      skipProto: this.#skipProto,
+      showOverflow: this.#showOverflow,
+      onRootItemContextMenu: this.onRootItemContextMenu,
+      onExpand: this.onExpand,
+    },
+               {}, this.contentElement);
+  }
+
+  override onDetach(): void {
+    this.#root?.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#root?.removeEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+  }
+
+  override wasShown(): void {
+    super.wasShown();
+    this.#root?.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#root?.removeEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+    this.#root?.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#root?.addEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+  }
+
+  private onRootItemContextMenu = (contextMenu: UI.ContextMenu.ContextMenu): void => {
+    const root = this.#root;
+    if (!root) {
+      return;
+    }
+    populateObjectTreeContextMenu(
+        contextMenu,
+        root,
+        {
+          expandRecursively: root.expandRecursively.bind(root, EXPANDABLE_MAX_DEPTH),
+          collapseChildren: root.collapseRecursively.bind(root),
+          sortPropertiesAlphabetically: root => {
+            root.sortPropertiesAlphabetically = !root.sortPropertiesAlphabetically;
+          },
+          onShowAllToggled: root => {
+            root.includeNullOrUndefinedValues = !root.includeNullOrUndefinedValues;
+          },
+        },
+    );
+  };
+}
 
 const maxRenderableStringLength = 10000;
-
-export interface TreeOutlineOptions {
-  readOnly?: boolean;
-}
-
-export class ObjectPropertiesSectionsTreeOutline extends UI.TreeOutline.TreeOutlineInShadow {
-  constructor() {
-    super();
-    this.registerRequiredCSS(objectValueStyles, objectPropertiesSectionStyles);
-    this.contentElement.classList.add('source-code');
-    this.contentElement.classList.add('object-properties-section');
-  }
-}
 
 export const enum ObjectPropertiesMode {
   ALL = 0,                             // All properties, including prototype properties
   OWN_AND_INTERNAL_AND_INHERITED = 1,  // Own, internal, and inherited properties
 }
 
-export function populateObjectTreeContextMenu(
-    contextMenu: UI.ContextMenu.ContextMenu,
-    object: ObjectTree,
-    expandRecursively: () => void,
-    collapseChildren: () => void,
-    sortPropertiesAlphabetically: () => void,
-    onShowAllToggled: () => void,
-    ): void {
-  contextMenu.appendApplicableItems(object.object);
+export interface ContextMenuHandlers {
+  expandRecursively: (node: ObjectTreeNodeBase) => void;
+  collapseChildren: (node: ObjectTreeNodeBase) => void;
+  sortPropertiesAlphabetically: (node: ObjectTreeNodeBase) => void;
+  onShowAllToggled: (node: ObjectTreeNodeBase) => void;
+}
 
-  if (object.object instanceof SDK.RemoteObject.LocalJSONObject) {
-    const {value} = object.object;
+export function populateObjectTreeContextMenu(contextMenu: UI.ContextMenu.ContextMenu,
+                                              objectOrProperty: ObjectTree|ObjectTreeNode,
+                                              handlers: ContextMenuHandlers): void {
+  contextMenu.appendApplicableItems(objectOrProperty);
+  if (objectOrProperty instanceof ObjectTreeNode && objectOrProperty.property.symbol) {
+    contextMenu.appendApplicableItems(objectOrProperty.property.symbol);
+  }
+  if (objectOrProperty.object) {
+    contextMenu.appendApplicableItems(objectOrProperty.object);
+  }
+
+  const object = objectOrProperty instanceof ObjectTree ? objectOrProperty.object : objectOrProperty.parent?.object;
+  if (objectOrProperty.object && object instanceof SDK.RemoteObject.LocalJSONObject) {
+    const {value} = objectOrProperty.object;
     const propertyValue = typeof value === 'object' ?
         Platform.StringUtilities.escapeUnicodeAsText(JSON.stringify(value, null, 2)) :
         value;
@@ -1383,160 +1407,617 @@ export function populateObjectTreeContextMenu(
                                               {jslogContext: 'copy-value'});
   }
 
-  contextMenu.viewSection().appendItem(i18nString(UIStrings.expandRecursively), expandRecursively,
-                                       {jslogContext: 'expand-recursively'});
-  contextMenu.viewSection().appendItem(i18nString(UIStrings.collapseChildren), collapseChildren,
-                                       {jslogContext: 'collapse-children'});
-  if (!object.isWasm) {
+  if (objectOrProperty instanceof ObjectTreeNode && !objectOrProperty.property.synthetic && objectOrProperty.path) {
+    const copyPathHandler = Host.InspectorFrontendHost.InspectorFrontendHostInstance.copyText.bind(
+        Host.InspectorFrontendHost.InspectorFrontendHostInstance, objectOrProperty.path);
+    contextMenu.clipboardSection().appendItem(i18nString(UIStrings.copyPropertyPath), copyPathHandler,
+                                              {jslogContext: 'copy-property-path'});
+  }
+
+  if (objectOrProperty instanceof ObjectTree || object instanceof SDK.RemoteObject.LocalJSONObject) {
+    contextMenu.viewSection().appendItem(i18nString(UIStrings.expandRecursively),
+                                         () => handlers.expandRecursively(objectOrProperty),
+                                         {jslogContext: 'expand-recursively'});
+    contextMenu.viewSection().appendItem(i18nString(UIStrings.collapseChildren),
+                                         () => handlers.collapseChildren(objectOrProperty),
+                                         {jslogContext: 'collapse-children'});
+  }
+
+  let root: ObjectTreeNodeBase = objectOrProperty;
+  while (root.parent) {
+    root = root.parent;
+  }
+  if (!root.isWasm) {
     contextMenu.viewSection().appendCheckboxItem(i18nString(UIStrings.sortPropertiesAlphabetically),
-                                                 sortPropertiesAlphabetically, {
-                                                   checked: object.sortPropertiesAlphabetically,
+                                                 () => handlers.sortPropertiesAlphabetically(root), {
+                                                   checked: objectOrProperty.sortPropertiesAlphabetically,
                                                    jslogContext: 'sort-properties-alphabetically',
                                                  });
   }
   contextMenu.viewSection().appendCheckboxItem(
-      i18nString(UIStrings.showAll), onShowAllToggled,
-      {checked: object.includeNullOrUndefinedValues, jslogContext: 'show-all'});
+      i18nString(UIStrings.showAll), () => handlers.onShowAllToggled(root),
+      {checked: objectOrProperty.includeNullOrUndefinedValues, jslogContext: 'show-all'});
 }
 
-function renderObjectTreeInternal(
-    objectTree: ObjectTree,
-    linkifier?: Components.Linkifier.Linkifier,
-    emptyPlaceholder?: string|null,
-    classes: Record<string, boolean> = {},
-    ): LitTemplate|DirectiveResult {
-  const entry = topLevelNodesCache.get(objectTree);
-  if (entry && entry.linkifier === linkifier) {
-    return html`
-      <ul class=${classMap(classes)} role="group">
-        ${entry.nodes.map(node => html`<devtools-tree-wrapper .treeElement=${node}></devtools-tree-wrapper>`)}
-      </ul>
-    `;
+interface ObjectTreeViewInput extends ContextMenuHandlers {
+  onShowAllProperties: (node: ObjectTreeNode) => void;
+  onExpand: (node: ObjectTreeNodeBase, expanded: boolean) => void;
+  renderAsSubtree: boolean;
+  objectTree?: ObjectTree;
+  linkifier?: Components.Linkifier.Linkifier;
+  emptyPlaceholder?: LitTemplate;
+  skipProto: boolean;
+  skipGettersAndSetters: boolean;
+}
+type ObjectTreeView = (input: ObjectTreeViewInput, output: object, target: HTMLElement) => void;
+const OBJECT_TREE_DEFAULT_VIEW: ObjectTreeView = (input, output, target) => {
+  const objectTree = input.objectTree;
+  if (!objectTree) {
+    render(nothing, target);
+    return;
   }
 
-  const promise = (async () => {
-    await ObjectPropertyTreeElement.populateChildrenIfNeeded(objectTree);
-    const nodes = Array.from(ObjectPropertyTreeElement.createNodes(
-        objectTree, /* skipProto= */ false, /* skipGettersAndSetters= */ false, linkifier, emptyPlaceholder));
-    topLevelNodesCache.set(objectTree, {linkifier, nodes});
-    const listener = (): void => {
-      topLevelNodesCache.delete(objectTree);
-      objectTree.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, listener);
+  function renderProperty(property: ObjectTreeNode): LitTemplate {
+    const onContextMenu = (e: Event): void => {
+      const contextMenu = new UI.ContextMenu.ContextMenu(e);
+      populateObjectTreeContextMenu(contextMenu, property, input);
+      void contextMenu.show();
     };
-    objectTree.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, listener);
 
-    return html`
-      <ul class=${classMap(classes)} role="group">
-        ${nodes.map(node => html`<devtools-tree-wrapper .treeElement=${node}></devtools-tree-wrapper>`)}
-      </ul>
-    `;
-  })();
+    const onExpand = (e: UI.TreeOutline.TreeViewElement.ExpandEvent): void => {
+      input.onExpand(property, e.detail.expanded);
+      e.consume(true);
+    };
+    const childCount = (property.children?.properties?.length ?? 0) +
+        (property.children?.internalProperties?.length ?? 0) + (property.children?.accessors?.length ?? 0) +
+        (property.children?.arrayRanges?.length ?? 0);
 
-  return until(promise, html`<ul class=${classMap(classes)} role="group"></ul>`);
+    const showAllChildren = childCount <= InitialVisibleChildrenLimit || property.showAllChildren;
+    const children = (): Iterable<LitTemplate> => {
+      const nodes = createNodes(property, false, false, undefined, p => !isDisplayableProperty(p, property.property));
+      return showAllChildren ? nodes : nodes.take(InitialVisibleChildrenLimit);
+    };
+
+    const expandable = property.object && !property.object.customPreview() && property.object.hasChildren &&
+        !property.property.wasThrown;
+
+    // clang-format off
+    return html`<li
+      ?hidden=${property.isFiltered}
+      ?open=${property.expanded}
+      @contextmenu=${onContextMenu}
+      @expand=${onExpand}
+      data-object-property-name-for-test=${property.name}
+      toggle-on-click
+      role=treeitem>
+        ${widget(ObjectPropertyWidget, {property, linkifier: input.linkifier, editable: !property.readOnly, expanded: property.expanded})}
+        ${expandable ? html`
+          <ul role=group>
+            ${children()}
+            ${showAllChildren ? nothing : html`
+              <li role=treeitem @select=${() => input.onShowAllProperties(property)}>
+                <div
+                    class=object-value-calculate-value-button
+                    title=${i18nString(UIStrings.showAllD, {PH1: childCount})}>
+                  ${i18nString(UIStrings.dots)}
+                </div>
+              </li>`}
+          </ul>` : nothing}
+      </li>`;
+    // clang-format on
+  }
+
+  function renderArrayGroup(child: ArrayGroupTreeNode): LitTemplate {
+    const onExpand = (e: UI.TreeOutline.TreeViewElement.ExpandEvent): void => {
+      input.onExpand(child, e.detail.expanded);
+      e.consume(true);
+    };
+
+    // clang-format off
+    return html`<li
+      class=object-properties-section-name
+      role=treeitem
+      toggle-on-click
+      ?open=${child.expanded}
+      @expand=${onExpand}>
+        ${Platform.StringUtilities.sprintf('[%d … %d]', child.range.fromIndex, child.range.toIndex)}
+        <ul role=group>
+          ${ifExpanded(() => createNodes(child, false, false))}
+        </ul>
+      </li>`;
+    // clang-format on
+  }
+
+  function*
+      createNodes(
+          value: ObjectTreeNodeBase,
+          skipProto: boolean,
+          skipGettersAndSetters: boolean,
+          emptyPlaceholder?: LitTemplate,
+          isNotDisplayablePropertyCallback?: (property: SDK.RemoteObject.RemoteObjectProperty) => boolean,
+          ): Generator<LitTemplate> {
+    const properties = value.children;
+    if (!properties) {
+      return;
+    }
+    if (properties.arrayRanges) {
+      if (properties.arrayRanges.length === 1) {
+        yield* createNodes(properties.arrayRanges[0], false, false, undefined, isNotDisplayablePropertyCallback);
+      } else {
+        for (const child of properties.arrayRanges) {
+          if (child.singular) {
+            yield* createNodes(child, false, false, undefined, isNotDisplayablePropertyCallback);
+          } else {
+            yield renderArrayGroup(child);
+          }
+        }
+      }
+
+      yield* createPropertyNodes(properties, false, false, undefined, isNotDisplayablePropertyCallback);
+    } else {
+      yield*
+          createPropertyNodes(properties, skipProto, skipGettersAndSetters, emptyPlaceholder,
+                              isNotDisplayablePropertyCallback);
+    }
+  }
+
+  function*
+      createPropertyNodes({properties, internalProperties, accessors, arrayRanges}: NodeChildren, skipProto: boolean,
+                          skipGettersAndSetters: boolean, emptyPlaceholder?: LitTemplate,
+                          isNotDisplayablePropertyCallback?: (property: SDK.RemoteObject.RemoteObjectProperty) =>
+                              boolean): Generator<LitTemplate> {
+    let empty = true;
+    // Arrays with large numbers of elements are paginated into arrayRanges.
+    // If we have array ranges, the object is not empty.
+    if (arrayRanges && arrayRanges.length > 0) {
+      empty = false;
+    }
+
+    const entriesProperty = internalProperties?.find(({property}) => property.name === '[[Entries]]');
+    if (entriesProperty) {
+      yield renderProperty(entriesProperty);
+      empty = false;
+    }
+
+    for (const property of properties ?? []) {
+      if (isNotDisplayablePropertyCallback?.(property.property)) {
+        continue;
+      }
+
+      const canShowProperty = property.property.getter || !property.property.isAccessorProperty();
+      if (canShowProperty) {
+        yield renderProperty(property);
+        empty = false;
+      }
+    }
+
+    if (!skipGettersAndSetters) {
+      for (const accessor of accessors ?? []) {
+        yield renderProperty(accessor);
+      }
+    }
+
+    for (const property of internalProperties ?? []) {
+      if (property.property.name === '[[Entries]]') {
+        continue;
+      }
+      if (property.property.name === '[[Prototype]]' && skipProto) {
+        continue;
+      }
+      yield renderProperty(property);
+      empty = false;
+    }
+
+    if (empty) {
+      yield html`<li role=treeitem>
+          <div class=gray-info-message>${emptyPlaceholder || i18nString(UIStrings.noProperties)}</div>
+        </li>`;
+    }
+  }
+
+  const nodes =
+      Array.from(createNodes(objectTree, input.skipProto, input.skipGettersAndSetters, input.emptyPlaceholder));
+  nodes.forEach(UI.UIUtils.HTMLElementWithLightDOMTemplate.patchLitTemplate);
+
+  render(nodes, target, {
+    container: {classes: input.renderAsSubtree ? ['source-code', 'object-properties-section'] : []},
+  });
+};
+
+export class ObjectTreeWidget extends UI.Widget.Widget {
+  #objectTree: ObjectTree|undefined = undefined;
+  #linkifier: Components.Linkifier.Linkifier|undefined = undefined;
+  #emptyPlaceholder?: LitTemplate;
+  #renderAsSubtree = false;
+  #skipProto = false;
+  #skipGettersAndSetters = false;
+  readonly #view: ObjectTreeView;
+
+  constructor(element?: HTMLElement, view: ObjectTreeView = OBJECT_TREE_DEFAULT_VIEW) {
+    super(element);
+    this.#view = view;
+  }
+
+  async #populateChildrenIfNeeded(node: ObjectTreeNodeBase): Promise<void> {
+    const isFirstPopulation = !node.children;
+    const children = await node.populateChildrenIfNeeded();
+
+    if (isFirstPopulation) {
+      const entriesProperty = children.internalProperties?.find(({property}) => property.name === '[[Entries]]');
+      if (entriesProperty) {
+        entriesProperty.expanded = true;
+      }
+
+      for (const property of children.properties ?? []) {
+        const canShowProperty = property.property.getter || !property.property.isAccessorProperty();
+        if (canShowProperty) {
+          if (property.property.name === 'memories' && property.object?.className === 'Memories') {
+            property.expanded = true;
+          }
+        }
+      }
+    }
+
+    for (const child of node.treeNodeChildren()) {
+      child.removeEventListener(ObjectTreeNodeBase.Events.FILTER_CHANGED, this.requestUpdate, this);
+      child.removeEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+      child.removeEventListener(ObjectTreeNodeBase.Events.VALUE_CHANGED, this.requestUpdate, this);
+      child.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+      child.addEventListener(ObjectTreeNodeBase.Events.FILTER_CHANGED, this.requestUpdate, this);
+      child.addEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+      child.addEventListener(ObjectTreeNodeBase.Events.VALUE_CHANGED, this.requestUpdate, this);
+      child.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+      if (child.expanded) {
+        await this.#populateChildrenIfNeeded(child);
+      }
+    }
+
+    if (!children.arrayRanges) {
+      return;
+    }
+    if (children.arrayRanges.length === 1) {
+      await this.#populateChildrenIfNeeded(children.arrayRanges[0]);
+    } else {
+      await Promise.all(
+          children.arrayRanges.filter(child => child.singular).map(child => this.#populateChildrenIfNeeded(child)));
+    }
+  }
+
+  onExpand = (node: ObjectTreeNodeBase, expanded: boolean): void => {
+    if (node.expanded !== expanded) {
+      node.expanded = expanded;
+      this.requestUpdate();
+    }
+  };
+  expandRecursively = (node: ObjectTreeNodeBase): void => {
+    void node.expandRecursively(EXPANDABLE_MAX_DEPTH);
+    this.requestUpdate();
+  };
+  collapseChildren = (node: ObjectTreeNodeBase): void => {
+    node.collapseRecursively();
+    this.requestUpdate();
+  };
+  sortPropertiesAlphabetically = (node: ObjectTreeNodeBase): void => {
+    node.sortPropertiesAlphabetically = !node.sortPropertiesAlphabetically;
+    this.requestUpdate();
+  };
+  onShowAllToggled = (node: ObjectTreeNodeBase): void => {
+    node.includeNullOrUndefinedValues = !node.includeNullOrUndefinedValues;
+    this.requestUpdate();
+  };
+  onShowAllProperties = (node: ObjectTreeNode): void => {
+    if (!node.showAllChildren) {
+      node.showAllChildren = true;
+      this.requestUpdate();
+    }
+  };
+
+  get skipProto(): boolean {
+    return this.#skipProto;
+  }
+
+  set skipProto(val: boolean) {
+    this.#skipProto = val;
+    this.requestUpdate();
+  }
+
+  get skipGettersAndSetters(): boolean {
+    return this.#skipGettersAndSetters;
+  }
+
+  set skipGettersAndSetters(val: boolean) {
+    this.#skipGettersAndSetters = val;
+    this.requestUpdate();
+  }
+
+  get objectTree(): ObjectTree|undefined {
+    return this.#objectTree;
+  }
+
+  set objectTree(val: ObjectTree) {
+    if (val === this.#objectTree) {
+      return;
+    }
+    this.#objectTree?.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#objectTree?.removeEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+    this.#objectTree = val;
+    this.#objectTree?.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#objectTree?.addEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+    this.requestUpdate();
+  }
+
+  get linkifier(): Components.Linkifier.Linkifier|undefined {
+    return this.#linkifier;
+  }
+
+  set linkifier(val: Components.Linkifier.Linkifier) {
+    if (val === this.#linkifier) {
+      return;
+    }
+    this.#linkifier = val;
+    this.requestUpdate();
+  }
+
+  get emptyPlaceholder(): LitTemplate|undefined {
+    return this.#emptyPlaceholder;
+  }
+
+  set emptyPlaceholder(val: LitTemplate) {
+    if (val === this.#emptyPlaceholder) {
+      return;
+    }
+    this.#emptyPlaceholder = val;
+    this.requestUpdate();
+  }
+
+  get renderAsSubtree(): boolean {
+    return this.#renderAsSubtree;
+  }
+
+  set renderAsSubtree(val: boolean) {
+    if (val === this.#renderAsSubtree) {
+      return;
+    }
+    this.#renderAsSubtree = val;
+    this.requestUpdate();
+  }
+
+  override async performUpdate(): Promise<void> {
+    if (this.#objectTree?.expanded) {
+      await this.#populateChildrenIfNeeded(this.#objectTree);
+    }
+    this.#view(this, {}, this.contentElement);
+  }
+
+  override onDetach(): void {
+    this.#objectTree?.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#objectTree?.removeEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+  }
+
+  override wasShown(): void {
+    super.wasShown();
+    this.#objectTree?.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#objectTree?.removeEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+    this.#objectTree?.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#objectTree?.addEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.requestUpdate, this);
+  }
 }
 
 export function renderObjectTree(
     objectTree: ObjectTree,
     linkifier?: Components.Linkifier.Linkifier,
-    emptyPlaceholder?: string|null,
+    emptyPlaceholder?: LitTemplate,
     ): LitTemplate|DirectiveResult {
-  return renderObjectTreeInternal(objectTree, linkifier, emptyPlaceholder, {
-    'source-code': true,
-    'object-properties-section': true,
-  });
+  return html`<ul role="group" ${
+      widget(ObjectTreeWidget, {objectTree, linkifier, emptyPlaceholder, renderAsSubtree: true})} ${
+      /* The empty widgetRef forces the widget to be materialized in the template DOM */
+      widgetRef(ObjectTreeWidget, () => {})}></ul>`;
 }
 
-export function renderObjectPropertiesSection(
-    objectTree: ObjectTree,
-    title: LitTemplate,
-    linkifier?: Components.Linkifier.Linkifier,
-    ): LitTemplate {
-  const treeContent = renderObjectTreeInternal(objectTree, linkifier, undefined, {});
-
-  return html`<devtools-tree class="object-properties-section" show-selection-on-keyboard-focus .template=${html`
-    <ul role="tree" class="source-code object-properties-section">
-      <style>${objectValueStyles}</style>
-      <style>${objectPropertiesSectionStyles}</style>
-      <li role="treeitem" class="object-properties-section-root-element" ?open=${objectTree.expanded}>
-        ${title}
-        ${treeContent}
-      </li>
-    </ul>
-  `}></devtools-tree>`;
+interface ObjectPropertiesSectionViewInput {
+  objectTree: ObjectTree;
+  title?: Element|TemplateResult;
+  linkifier?: Components.Linkifier.Linkifier;
+  skipProto: boolean;
+  showOverflow: boolean;
+  onRootItemContextMenu: (menu: UI.ContextMenu.ContextMenu) => void;
+  onExpand: (expanded: boolean) => void;
 }
-class RootElement extends UI.TreeOutline.TreeElement {
-  private readonly object: ObjectTree;
-  private readonly linkifier: Components.Linkifier.Linkifier|undefined;
-  private readonly emptyPlaceholder: string|null|undefined;
-  override toggleOnClick: boolean;
-  constructor(object: ObjectTree, linkifier?: Components.Linkifier.Linkifier, emptyPlaceholder?: string|null) {
-    const contentElement = document.createElement('slot');
-    super(contentElement);
 
-    this.object = object;
-    this.object.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.onpopulate, this);
-    this.linkifier = linkifier;
-    this.emptyPlaceholder = emptyPlaceholder;
+type ObjectPropertiesSectionView = (input: ObjectPropertiesSectionViewInput, output: object, target: HTMLElement) =>
+    void;
 
-    this.setExpandable(true);
-    this.selectable = true;
-    this.toggleOnClick = true;
-    this.listItemElement.classList.add('object-properties-section-root-element');
-    this.listItemElement.addEventListener('contextmenu', this.onContextMenu.bind(this), false);
-    if (object.expanded) {
-      this.expand();
-    }
-  }
-
-  override onexpand(): void {
-    this.object.expanded = true;
-    if (this.treeOutline) {
-      this.treeOutline.element.classList.add('expanded');
-    }
-  }
-
-  override oncollapse(): void {
-    this.object.expanded = false;
-    if (this.treeOutline) {
-      this.treeOutline.element.classList.remove('expanded');
-    }
-  }
-
-  override ondblclick(_e: Event): boolean {
-    return true;
-  }
-
-  private onContextMenu(event: Event): void {
+export const OBJECT_PROPERTIES_SECTION_DEFAULT_VIEW: ObjectPropertiesSectionView = (input, _output, target) => {
+  const onRootItemContextMenuHandler = (event: Event): void => {
+    event.consume(true);
     const contextMenu = new UI.ContextMenu.ContextMenu(event);
-    populateObjectTreeContextMenu(
-        contextMenu,
-        this.object,
-        this.expandRecursively.bind(this, EXPANDABLE_MAX_DEPTH),
-        this.collapseChildren.bind(this),
-        () => {
-          this.object.sortPropertiesAlphabetically = !this.object.sortPropertiesAlphabetically;
-        },
-        () => {
-          this.object.includeNullOrUndefinedValues = !this.object.includeNullOrUndefinedValues;
-        },
-    );
+    input.onRootItemContextMenu(contextMenu);
     void contextMenu.show();
+  };
+
+  render(html`
+    <devtools-tree
+        class="object-properties-section"
+        ?hide-overflow=${!input.showOverflow}
+        show-selection-on-keyboard-focus
+        .template=${
+             input.title ?
+                 html`
+      <ul role="tree" class="source-code object-properties-section">
+        <style>${objectValueStyles}</style>
+        <style>${objectPropertiesSectionStyles}</style>
+        <li role="treeitem" class="object-properties-section-root-element" toggle-on-click ?open=${
+                     input.objectTree.expanded} @expand=${
+                     (e: Event) => input.onExpand((e as UI.TreeOutline.TreeViewElement.ExpandEvent)
+                                                      .detail.expanded)} @contextmenu=${onRootItemContextMenuHandler}>
+          ${input.title}
+          <ul role="group" ${widget(ObjectTreeWidget, {
+                   objectTree: input.objectTree,
+                   linkifier: input.linkifier,
+                   skipProto: input.skipProto,
+                 })} ${widgetRef(ObjectTreeWidget, () => {})}></ul>
+        </li>
+      </ul>` :
+                 html`
+      <ul role="tree" class="source-code object-properties-section title-less-mode" open ${
+                     widget(ObjectTreeWidget,
+                            {objectTree: input.objectTree, linkifier: input.linkifier, skipProto: input.skipProto})} ${
+                     /* The empty widgetRef forces the widget to be materialized in the template DOM */
+                     widgetRef(ObjectTreeWidget, () => {})}>
+        <style>${objectValueStyles}</style>
+        <style>${objectPropertiesSectionStyles}</style>
+      </ul>`}>
+    </devtools-tree>`,
+         target);
+};
+
+export function renderPropertyName(name: string|null, isPrivate?: boolean, title?: string): TemplateResult {
+  if (name === null) {
+    return html`<span class="name" title=${ifDefined(title)}></span>`;
+  }
+  const escapedName = Platform.StringUtilities.escapeUnicodeAsText(name);
+  if (/^\s|\s$|^$|\n/.test(escapedName)) {
+    return html`<span class="name" title=${ifDefined(title)}>"${escapedName.replace(/\n/g, '\u21B5')}"</span>`;
+  }
+  if (isPrivate) {
+    return html`<span class="name" title=${ifDefined(title)}><span class="private-property-hash">${
+        escapedName[0]}</span>${escapedName.substring(1)}</span>`;
+  }
+  return html`<span class="name" title=${ifDefined(title)}>${escapedName}</span>`;
+}
+
+export async function formatObjectAsFunction(func: SDK.RemoteObject.RemoteObject, linkify: boolean,
+                                             includePreview?: boolean): Promise<LitTemplate> {
+  const details = await func.debuggerModel().functionDetailsPromise(func);
+
+  // The includePreview flag is false for formats such as console.dir().
+  const defaultName = details?.functionName ?? (includePreview ? '' : 'anonymous');
+
+  return valueElementForFunctionDescription(func.description, includePreview, defaultName, details, linkify);
+}
+
+export function renderPropertyValue(value: SDK.RemoteObject.RemoteObject, wasThrown: boolean, showPreview: boolean,
+                                    linkifier?: Components.Linkifier.Linkifier, isSyntheticProperty = false,
+                                    variableName?: string, includeNullOrUndefined?: boolean, useCustomPreview = false,
+                                    valueRef?: (element: Element|undefined) => void): LitTemplate {
+  if (useCustomPreview && value.customPreview()) {
+    return html`<devtools-widget class="object-properties-section-custom-section" ${
+        UI.Widget.widget(CustomPreviewComponent,
+                         {object: value})} ${valueRef ? Directives.ref(valueRef) : nothing}></devtools-widget>`;
   }
 
-  override async onpopulate(): Promise<void> {
-    this.removeChildren();
-    const treeOutline = (this.treeOutline as ObjectPropertiesSection | null);
-    const skipProto = treeOutline ? Boolean(treeOutline.skipProtoInternal) : false;
-    return await ObjectPropertyTreeElement.populate(this, this.object, skipProto, false, this.linkifier,
-                                                    this.emptyPlaceholder);
+  const type = value.type;
+  const subtype = value.subtype;
+  const description = value.description || '';
+  const className = value.className;
+
+  const isInternalLocation = type === 'object' && subtype === 'internal#location';
+  const isString = type === 'string' && typeof description === 'string';
+  const isTrustedType = type === 'object' && subtype === 'trustedtype';
+  const isFunction = type === 'function';
+  const isNode = type === 'object' && subtype === 'node' && Boolean(description);
+  const isDefault = !isInternalLocation && !isString && !isTrustedType && !isFunction && !isNode;
+  const classes = classMap({
+    value: true,
+    [`object-value-${subtype || type}`]: isDefault,
+    'object-value-string': isString,
+    'object-value-trustedtype': isTrustedType,
+    'object-value-node': isNode,
+  });
+
+  const onNodeClick = (event: Event): void => {
+    void Common.Revealer.reveal(value);
+    event.consume(true);
+  };
+  const onNodeMouseMove = (): void => SDK.OverlayModel.OverlayModel.highlightObjectAsDOMNode(value);
+  const onNodeMouseLeave = (): void =>
+      SDK.OverlayModel.OverlayModel.hideDOMNodeHighlight(SDK.TargetManager.TargetManager.instance());
+
+  let title: string|undefined;
+  let content: LitTemplate|string|Element|DirectiveResult|null = description;
+  if (isNode) {
+    content = renderNodeTitle(description);
+  } else if (isInternalLocation) {
+    const rawLocation = value.debuggerModel().createRawLocationByScriptId(value.value.scriptId, value.value.lineNumber,
+                                                                          value.value.columnNumber);
+    const linkifiedLocation = rawLocation && linkifier ?
+        linkifier.linkifyRawLocation(rawLocation, Platform.DevToolsPath.EmptyUrlString, 'value') :
+        null;
+    if (linkifiedLocation) {
+      valueRef?.(linkifiedLocation);
+      return html`${linkifiedLocation}`;
+    }
+    title = description || undefined;
+    content = '<' + i18nString(UIStrings.unknown) + '>';
+  } else if (isString) {
+    const text = Platform.StringUtilities.escapeUnicodeAsText(JSON.stringify(description));
+    const tooLong = description.length > maxRenderableStringLength;
+    title = tooLong ? undefined : description;
+    content = tooLong ? widget(ExpandableTextPropertyValue, {text}) : text;
+  } else if (isTrustedType) {
+    const text = `${className} "${description}"`;
+    const tooLong = text.length > maxRenderableStringLength;
+    title = tooLong ? undefined : text;
+    content = tooLong ? widget(ExpandableTextPropertyValue, {text}) : renderTrustedType(description, className);
+  } else if (isFunction) {
+    content = valueElementForFunctionDescription(description);
+  } else if (description.length > maxRenderableStringLength) {
+    title = description;
+    content = widget(ExpandableTextPropertyValue, {text: description});
+  } else {
+    title = description;
+    const hasPreview = value.preview && showPreview;
+    const previewContent = hasPreview ?
+        new RemoteObjectPreviewFormatter().renderObjectPreview(value.preview, includeNullOrUndefined) :
+        description;
+    content = html`${previewContent}${isSyntheticProperty ? nothing : getMemoryIcon(value, variableName)}`;
   }
+
+  if (wasThrown) {
+    return html`<span ${valueRef ? ref(valueRef) : nothing} class="error value">${
+        uiI18n.getFormatLocalizedStringTemplate(str_, UIStrings.exceptionS, {
+          PH1: html`<span
+        class=${classes}
+        title=${ifDefined(title)}
+        @click=${isNode ? onNodeClick : nothing}
+        @mousemove=${isNode ? onNodeMouseMove : nothing}
+        @mouseleave=${isNode ? onNodeMouseLeave : nothing}>${content}</span>`,
+        })}</span>`;
+  }
+  return html`<span
+      ${valueRef ? ref(valueRef) : nothing}
+      class=${classes}
+      title=${ifDefined(title)}
+      @click=${isNode ? onNodeClick : nothing}
+      @mousemove=${isNode ? onNodeMouseMove : nothing}
+      @mouseleave=${isNode ? onNodeMouseLeave : nothing}>${content}</span>`;
+}
+
+export function defaultObjectPresentation(objectOrTree: SDK.RemoteObject.RemoteObject|ObjectTree,
+                                          linkifier?: Components.Linkifier.Linkifier, skipProto?: boolean,
+                                          readOnly?: boolean, extraClasses?: Record<string, boolean>): LitTemplate {
+  const objectTree = objectOrTree instanceof ObjectTree ? objectOrTree : new ObjectTree(objectOrTree, {
+    readOnly: Boolean(readOnly),
+    propertiesMode: ObjectPropertiesMode.OWN_AND_INTERNAL_AND_INHERITED,
+  });
+  const object = objectTree.object;
+  const title = html`<span class=${
+      classMap({'source-code': true, ...(!object.hasChildren ? extraClasses : undefined)})}><style>${
+      objectValueStyles}</style>${renderPropertyValue(object, /* wasThrown= */ false, /* showPreview= */ true)}</span>`;
+  if (!object.hasChildren) {
+    return title;
+  }
+  return html`<devtools-widget class=${classMap(extraClasses ?? {})} ${
+      widget(
+          ObjectPropertiesSectionWidget,
+          {objectTree, title, linkifier, skipProto: Boolean(skipProto), showOverflow: !readOnly})}></devtools-widget>`;
 }
 
 /**
  * Number of initially visible children in an ObjectPropertyTreeElement.
  * Remaining children are shown as soon as requested via a show more properties button.
  **/
-export const InitialVisibleChildrenLimit = 200;
+const InitialVisibleChildrenLimit = 200;
 
 export interface ObjectPropertyViewInput {
   editable: boolean;
@@ -1552,13 +2033,10 @@ export interface ObjectPropertyViewInput {
   node: ObjectTreeNode;
   search?: UI.TreeOutline.TreeSearch<ObjectTreeNodeBase>;
 }
-interface ObjectPropertyViewOutput {
-  valueElement: Element|undefined;
-  nameElement: Element|undefined;
-}
+type ObjectPropertyViewOutput = undefined;
 type ObjectPropertyView = (input: ObjectPropertyViewInput, output: ObjectPropertyViewOutput, target: HTMLElement) =>
     void;
-export const OBJECT_PROPERTY_DEFAULT_VIEW: ObjectPropertyView = (input, output, target) => {
+export const OBJECT_PROPERTY_DEFAULT_VIEW: ObjectPropertyView = (input, _output, target) => {
   const {property} = input.node;
   const isInternalEntries = property.synthetic && input.node.name === '[[Entries]]';
   const completionsId = `completions-${input.node.parent?.object?.objectId?.replaceAll('.', '-')}-${input.node.name}`;
@@ -1591,20 +2069,15 @@ export const OBJECT_PROPERTY_DEFAULT_VIEW: ObjectPropertyView = (input, output, 
       (entries ?? []).filter(e => e !== currentMatch && e.matchType === 'name').map(e => e.range.cssValue()).join(' ');
   const valueRanges =
       (entries ?? []).filter(e => e !== currentMatch && e.matchType === 'value').map(e => e.range.cssValue()).join(' ');
-  const value = (): LitTemplate|HTMLElement => {
-    const valueRef = ref(e => {
-      output.valueElement = e;
-    });
+  const value = (): LitTemplate => {
     if (isInternalEntries) {
-      return html`<span ${valueRef} class=value></span>`;
+      return html`<span class=value></span>`;
     }
     if (property.value) {
       const showPreview = property.name !== '[[Prototype]]';
-      const value = ObjectPropertiesSection.createPropertyValueWithCustomSupport(
-          property.value, property.wasThrown, showPreview, input.linkifier, property.synthetic,
-          input.node.path /* variableName */, input.node.includeNullOrUndefinedValues);
-      output.valueElement = value;
-      return value;
+      return renderPropertyValue(property.value, property.wasThrown, showPreview, input.linkifier, property.synthetic,
+                                 input.node.path /* variableName */, input.node.includeNullOrUndefinedValues,
+                                 /* useCustomPreview */ true);
     }
     if (property.getter) {
       const getter = property.getter;
@@ -1612,13 +2085,13 @@ export const OBJECT_PROPERTY_DEFAULT_VIEW: ObjectPropertyView = (input, output, 
         event.consume();
         input.invokeGetter(getter);
       };
-      return html`<span ${valueRef}><span
+      return html`<span><span
         class=object-value-calculate-value-button
         title=${i18nString(UIStrings.invokePropertyGetter)}
         @click=${invokeGetter}
         >${i18nString(UIStrings.dots)}</span></span>`;
     }
-    return html`<span ${valueRef}
+    return html`<span
         class=object-value-unavailable
         title=${i18nString(UIStrings.valueNotAccessibleToTheDebugger)}>${
         i18nString(UIStrings.valueUnavailable)}</span>`;
@@ -1637,7 +2110,6 @@ export const OBJECT_PROPERTY_DEFAULT_VIEW: ObjectPropertyView = (input, output, 
   // clang-format off
   render(
         html`<span class=name-and-value><span
-          ${ref(e => { output.nameElement = e; })}
           class=${nameClasses}
           title=${input.node.path}><devtools-highlight ranges=${nameRanges} current-range=${nameCurrent}>${property.private ?
             html`<span class="private-property-hash">${property.name[0]}</span>${
@@ -1661,7 +2133,7 @@ export const OBJECT_PROPERTY_DEFAULT_VIEW: ObjectPropertyView = (input, output, 
                           Platform.StringUtilities.trimMiddle(property.value.description ?? '',
                                                               maxRenderableStringLength)}${
                       property.synthetic ? nothing :
-                        ObjectPropertiesSection.getMemoryIcon(property.value)}</span>` :
+                        getMemoryIcon(property.value)}</span>` :
                     value()
                   }</devtools-highlight>
                   <datalist id=${completionsId}>${repeat(input.completions, c => html`<option>${c}</option>`)}</datalist>
@@ -1671,10 +2143,7 @@ export const OBJECT_PROPERTY_DEFAULT_VIEW: ObjectPropertyView = (input, output, 
 };
 
 export class ObjectPropertyWidget extends UI.Widget.Widget {
-  #highlightChanges: Highlighting.HighlightChange[] = [];
   #property?: ObjectTreeNode;
-  #nameElement?: Element;
-  #valueElement?: Element;
   #completions: string[] = [];
   #editing = false;
   readonly #view: ObjectPropertyView;
@@ -1683,7 +2152,7 @@ export class ObjectPropertyWidget extends UI.Widget.Widget {
   #editable = false;
   #search?: UI.TreeOutline.TreeSearch<ObjectTreeNodeBase>;
 
-  constructor(target?: HTMLElement, view = OBJECT_PROPERTY_DEFAULT_VIEW) {
+  constructor(target?: HTMLElement, view: ObjectPropertyView = OBJECT_PROPERTY_DEFAULT_VIEW) {
     super(target);
     this.#view = view;
   }
@@ -1691,25 +2160,46 @@ export class ObjectPropertyWidget extends UI.Widget.Widget {
   get property(): ObjectTreeNode|undefined {
     return this.#property;
   }
+
   set property(property: ObjectTreeNode) {
-    if (this.#property) {
-      this.#property.removeEventListener(ObjectTreeNodeBase.Events.VALUE_CHANGED, this.requestUpdate, this);
-      this.#property.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
-      this.#property.removeEventListener(ObjectTreeNodeBase.Events.FILTER_CHANGED, this.requestUpdate, this);
+    if (property === this.#property) {
+      return;
     }
-    this.#search?.removeEventListener(UI.TreeOutline.TreeSearch.Events.SEARCH_CHANGED, this.requestUpdate, this);
+    this.#removePropertyListeners();
     this.#property = property;
-    this.#property.addEventListener(ObjectTreeNodeBase.Events.VALUE_CHANGED, this.requestUpdate, this);
-    this.#property.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
-    this.#property.addEventListener(ObjectTreeNodeBase.Events.FILTER_CHANGED, this.requestUpdate, this);
     this.#search = property.search;
-    this.#search?.addEventListener(UI.TreeOutline.TreeSearch.Events.SEARCH_CHANGED, this.requestUpdate, this);
+    this.#addPropertyListeners();
     this.requestUpdate();
+  }
+
+  #addPropertyListeners(): void {
+    this.#property?.addEventListener(ObjectTreeNodeBase.Events.VALUE_CHANGED, this.requestUpdate, this);
+    this.#property?.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#property?.addEventListener(ObjectTreeNodeBase.Events.FILTER_CHANGED, this.requestUpdate, this);
+    this.#search?.addEventListener(UI.TreeOutline.TreeSearch.Events.SEARCH_CHANGED, this.requestUpdate, this);
+  }
+
+  #removePropertyListeners(): void {
+    this.#property?.removeEventListener(ObjectTreeNodeBase.Events.VALUE_CHANGED, this.requestUpdate, this);
+    this.#property?.removeEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.requestUpdate, this);
+    this.#property?.removeEventListener(ObjectTreeNodeBase.Events.FILTER_CHANGED, this.requestUpdate, this);
+    this.#search?.removeEventListener(UI.TreeOutline.TreeSearch.Events.SEARCH_CHANGED, this.requestUpdate, this);
+  }
+
+  override onDetach(): void {
+    this.#removePropertyListeners();
+  }
+
+  override wasShown(): void {
+    super.wasShown();
+    this.#removePropertyListeners();
+    this.#addPropertyListeners();
   }
 
   get expanded(): boolean {
     return this.#expanded;
   }
+
   set expanded(expanded: boolean) {
     this.#expanded = expanded;
     this.requestUpdate();
@@ -1718,6 +2208,7 @@ export class ObjectPropertyWidget extends UI.Widget.Widget {
   get linkifier(): Components.Linkifier.Linkifier|undefined {
     return this.#linkifier;
   }
+
   set linkifier(linkifier: Components.Linkifier.Linkifier|undefined) {
     this.#linkifier = linkifier;
     this.requestUpdate();
@@ -1726,6 +2217,7 @@ export class ObjectPropertyWidget extends UI.Widget.Widget {
   get editable(): boolean {
     return this.#editable;
   }
+
   set editable(val: boolean) {
     this.#editable = val;
     this.requestUpdate();
@@ -1749,55 +2241,7 @@ export class ObjectPropertyWidget extends UI.Widget.Widget {
       startEditing: this.startEditing.bind(this),
       search: this.#search,
     };
-    const that = this;
-    const output: ObjectPropertyViewOutput = {
-      set nameElement(e: Element|undefined) {
-        that.#nameElement = e;
-      },
-      set valueElement(e: Element|undefined) {
-        that.#valueElement = e;
-      },
-    };
-    this.#view(input, output, this.element);
-  }
-
-  setSearchRegex(regex: RegExp, additionalCssClassName?: string): boolean {
-    let cssClasses = Highlighting.highlightedSearchResultClassName;
-    if (additionalCssClassName) {
-      cssClasses += ' ' + additionalCssClassName;
-    }
-    this.revertHighlightChanges();
-
-    if (this.#nameElement) {
-      this.#applySearch(regex, this.#nameElement, cssClasses);
-    }
-    if (this.property?.object) {
-      const valueType = this.property?.object.type;
-      if (valueType !== 'object' && this.#valueElement) {
-        this.#applySearch(regex, this.#valueElement, cssClasses);
-      }
-    }
-
-    return Boolean(this.#highlightChanges.length);
-  }
-
-  #applySearch(regex: RegExp, element: Element, cssClassName: string): void {
-    const ranges = [];
-    const content = element.textContent || '';
-    regex.lastIndex = 0;
-    let match = regex.exec(content);
-    while (match) {
-      ranges.push(new TextUtils.TextRange.SourceRange(match.index, match[0].length));
-      match = regex.exec(content);
-    }
-    if (ranges.length) {
-      Highlighting.highlightRangesWithStyleClass(element, ranges, cssClassName, this.#highlightChanges);
-    }
-  }
-
-  revertHighlightChanges(): void {
-    Highlighting.revertDomChanges(this.#highlightChanges);
-    this.#highlightChanges = [];
+    this.#view(input, undefined, this.element);
   }
 
   async #updateCompletions(expression: string, filter: string, force: boolean): Promise<void> {
@@ -1831,606 +2275,6 @@ export class ObjectPropertyWidget extends UI.Widget.Widget {
   }
 }
 
-export class ObjectPropertyTreeElement extends UI.TreeOutline.TreeElement {
-  property: ObjectTreeNode;
-  override toggleOnClick: boolean;
-  private linkifier: Components.Linkifier.Linkifier|undefined;
-  private readonly maxNumPropertiesToShow: number;
-  readonly #widget: ObjectPropertyWidget;
-  constructor(property: ObjectTreeNode, linkifier?: Components.Linkifier.Linkifier) {
-    // Pass an empty title, the title gets made later in onattach.
-    super();
-
-    this.#widget = new ObjectPropertyWidget();
-    this.#widget.markAsRoot();
-    this.property = property;
-    this.hidden = property.isFiltered;
-    this.property.addEventListener(ObjectTreeNodeBase.Events.VALUE_CHANGED, this.#updateValue, this);
-    this.property.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.#updateChildren, this);
-    this.property.addEventListener(ObjectTreeNodeBase.Events.FILTER_CHANGED, this.#updateFilter, this);
-    this.property.addEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.#onExpandedChanged, this);
-    this.toggleOnClick = true;
-    this.linkifier = linkifier;
-    this.maxNumPropertiesToShow = InitialVisibleChildrenLimit;
-    this.listItemElement.addEventListener('contextmenu', this.contextMenuFired.bind(this), false);
-    this.listItemElement.dataset.objectPropertyNameForTest = property.name;
-    this.updateExpandable();
-    this.setExpandRecursively(property.name !== '[[Prototype]]');
-    if (property.expanded) {
-      this.expand();
-    }
-  }
-
-  static async populate(
-      treeElement: UI.TreeOutline.TreeElement,
-      value: ObjectTreeNodeBase,
-      skipProto: boolean,
-      skipGettersAndSetters: boolean,
-      linkifier?: Components.Linkifier.Linkifier,
-      emptyPlaceholder?: string|null,
-      ): Promise<void> {
-    await ObjectPropertyTreeElement.populateChildrenIfNeeded(value);
-    ObjectPropertyTreeElement.populateImpl(treeElement, value, skipProto, skipGettersAndSetters, linkifier,
-                                           emptyPlaceholder);
-  }
-
-  static async populateChildrenIfNeeded(value: ObjectTreeNodeBase): Promise<void> {
-    const children = await value.populateChildrenIfNeeded();
-    await ArrayGroupingTreeElement.populateChildrenIfNeeded(children);
-  }
-
-  static populateImpl(
-      treeElement: UI.TreeOutline.TreeElement,
-      value: ObjectTreeNodeBase,
-      skipProto: boolean,
-      skipGettersAndSetters: boolean,
-      linkifier?: Components.Linkifier.Linkifier,
-      emptyPlaceholder?: string|null,
-      ): void {
-    for (const childNode of ObjectPropertyTreeElement.createNodes(
-             value, skipProto, skipGettersAndSetters, linkifier, emptyPlaceholder,
-             property => treeElement instanceof ObjectPropertyTreeElement &&
-                 !ObjectPropertiesSection.isDisplayableProperty(property, treeElement.property?.property))) {
-      treeElement.appendChild(childNode);
-    }
-  }
-
-  static *
-      createNodes(
-          value: ObjectTreeNodeBase,
-          skipProto: boolean,
-          skipGettersAndSetters: boolean,
-          linkifier?: Components.Linkifier.Linkifier,
-          emptyPlaceholder?: string|null,
-          isNotDisplayablePropertyCallback?: (property: SDK.RemoteObject.RemoteObjectProperty) => boolean,
-          ): Generator<UI.TreeOutline.TreeElement> {
-    const properties = value.children;
-    if (!properties) {
-      return;
-    }
-    if (properties.arrayRanges) {
-      yield* ArrayGroupingTreeElement.createNodes(properties, linkifier, isNotDisplayablePropertyCallback);
-    } else {
-      yield*
-          ObjectPropertyTreeElement.createPropertyNodes(properties, skipProto, skipGettersAndSetters, linkifier,
-                                                        emptyPlaceholder, isNotDisplayablePropertyCallback);
-    }
-  }
-
-  static *
-      createPropertyNodes(
-          {properties, internalProperties, accessors, arrayRanges}: NodeChildren, skipProto: boolean,
-          skipGettersAndSetters: boolean, linkifier?: Components.Linkifier.Linkifier, emptyPlaceholder?: string|null,
-          isNotDisplayablePropertyCallback?: (property: SDK.RemoteObject.RemoteObjectProperty) => boolean):
-          Generator<UI.TreeOutline.TreeElement> {
-    let empty = true;
-    // Arrays with large numbers of elements are paginated into arrayRanges.
-    // If we have array ranges, the object is not empty.
-    if (arrayRanges && arrayRanges.length > 0) {
-      empty = false;
-    }
-    const sortPropertiesAlphabetically = properties?.[0]?.parent?.sortPropertiesAlphabetically ?? true;
-    properties?.sort((a, b) => ObjectPropertiesSection.compareProperties(a, b, sortPropertiesAlphabetically));
-
-    const entriesProperty = internalProperties?.find(({property}) => property.name === '[[Entries]]');
-    if (entriesProperty) {
-      const treeElement = new ObjectPropertyTreeElement(entriesProperty, linkifier);
-      treeElement.setExpandable(true);
-      treeElement.expand();
-      empty = false;
-      yield treeElement;
-    }
-
-    for (const property of properties ?? []) {
-      if (isNotDisplayablePropertyCallback?.(property.property)) {
-        continue;
-      }
-
-      const canShowProperty = property.property.getter || !property.property.isAccessorProperty();
-      if (canShowProperty) {
-        const element = new ObjectPropertyTreeElement(property, linkifier);
-        if (property.property.name === 'memories' && property.object?.className === 'Memories') {
-          element.updateExpandable();
-          if (element.isExpandable()) {
-            element.expand();
-          }
-        }
-        empty = false;
-        yield element;
-      }
-    }
-
-    for (const accessor of accessors ?? []) {
-      yield new ObjectPropertyTreeElement(accessor, linkifier);
-    }
-
-    for (const property of internalProperties ?? []) {
-      const treeElement = new ObjectPropertyTreeElement(property, linkifier);
-      if (property.property.name === '[[Entries]]') {
-        continue;
-      }
-      if (property.property.name === '[[Prototype]]' && skipProto) {
-        continue;
-      }
-      empty = false;
-      yield treeElement;
-    }
-
-    if (empty) {
-      const title = document.createElement('div');
-      title.classList.add('gray-info-message');
-      title.textContent = emptyPlaceholder || i18nString(UIStrings.noProperties);
-      const infoElement = new UI.TreeOutline.TreeElement(title);
-      yield infoElement;
-    }
-  }
-
-  static populateWithProperties(
-      treeNode: UI.TreeOutline.TreeElement, children: NodeChildren, skipProto: boolean, skipGettersAndSetters: boolean,
-      linkifier?: Components.Linkifier.Linkifier, emptyPlaceholder?: string|null): void {
-    for (const childNode of this.createPropertyNodes(
-             children, skipProto, skipGettersAndSetters, linkifier, emptyPlaceholder,
-             property => treeNode instanceof ObjectPropertyTreeElement &&
-                 !ObjectPropertiesSection.isDisplayableProperty(property, treeNode.property?.property))) {
-      treeNode.appendChild(childNode);
-    }
-  }
-
-  revertHighlightChanges(): void {
-    this.#widget.revertHighlightChanges();
-  }
-
-  setSearchRegex(regex: RegExp, additionalCssClassName?: string): boolean {
-    return this.#widget.setSearchRegex(regex, additionalCssClassName);
-  }
-
-  // This is called by layout tests
-  startEditing(): void {
-    this.#widget.startEditing();
-  }
-
-  // This is called by layout tests
-  get editing(): boolean {
-    return this.#widget.editing;
-  }
-
-  get editable(): boolean {
-    return this.#widget.editable;
-  }
-  set editable(val: boolean) {
-    this.#widget.editable = val;
-  }
-
-  // This is called by layout tests
-  async applyExpression(expression: string): Promise<void> {
-    await this.property.setValue(expression);
-  }
-
-  private showAllPropertiesElementSelected(element: UI.TreeOutline.TreeElement): boolean {
-    this.removeChild(element);
-    this.children().forEach(x => {
-      x.hidden = false;
-    });
-    return false;
-  }
-
-  private createShowAllPropertiesButton(): void {
-    const element = document.createElement('div');
-    element.classList.add('object-value-calculate-value-button');
-    element.textContent = i18nString(UIStrings.dots);
-    UI.Tooltip.Tooltip.install(element, i18nString(UIStrings.showAllD, {PH1: this.childCount()}));
-    const children = this.children();
-    for (let i = this.maxNumPropertiesToShow; i < this.childCount(); ++i) {
-      children[i].hidden = true;
-    }
-    const showAllPropertiesButton = new UI.TreeOutline.TreeElement(element);
-    showAllPropertiesButton.onselect = this.showAllPropertiesElementSelected.bind(this, showAllPropertiesButton);
-    this.appendChild(showAllPropertiesButton);
-  }
-
-  override async onpopulate(): Promise<void> {
-    const treeOutline = (this.treeOutline as ObjectPropertiesSection | null);
-    const skipProto = treeOutline ? Boolean(treeOutline.skipProtoInternal) : false;
-    this.removeChildren();
-
-    if (this.property.object) {
-      await ObjectPropertyTreeElement.populate(this, this.property, skipProto, false, this.linkifier);
-      if (this.childCount() > this.maxNumPropertiesToShow) {
-        this.createShowAllPropertiesButton();
-      }
-    }
-  }
-
-  override onattach(): void {
-    this.updateExpandable();
-    this.#widget.show(this.listItemElement);
-    this.#widget.property = this.property;
-    this.#widget.linkifier = this.linkifier;
-    this.#widget.editable = !this.property.readOnly;
-  }
-
-  override onexpand(): void {
-    this.property.expanded = true;
-    this.#widget.expanded = true;
-  }
-
-  override oncollapse(): void {
-    this.property.expanded = false;
-    this.#widget.expanded = false;
-  }
-
-  #updateValue(): void {
-    this.updateExpandable();
-  }
-
-  #updateChildren(): void {
-    this.removeChildren();
-    void this.onpopulate();
-  }
-
-  #updateFilter(): void {
-    this.hidden = this.property.isFiltered;
-  }
-
-  #onExpandedChanged(event: Common.EventTarget.EventTargetEvent<boolean>): void {
-    const expanded = event.data;
-    if (expanded) {
-      this.expand();
-    } else {
-      this.collapse();
-    }
-  }
-
-  getContextMenu(event: Event): UI.ContextMenu.ContextMenu {
-    const contextMenu = new UI.ContextMenu.ContextMenu(event);
-    contextMenu.appendApplicableItems(this);
-    if (this.property.property.symbol) {
-      contextMenu.appendApplicableItems(this.property.property.symbol);
-    }
-    if (this.property.object) {
-      contextMenu.appendApplicableItems(this.property.object);
-      if (this.property.parent?.object instanceof SDK.RemoteObject.LocalJSONObject) {
-        const {object: {value}} = this.property;
-        const propertyValue = typeof value === 'object' ?
-            Platform.StringUtilities.escapeUnicodeAsText(JSON.stringify(value, null, 2)) :
-            value;
-        const copyValueHandler = (): void => {
-          Host.userMetrics.actionTaken(Host.UserMetrics.Action.NetworkPanelCopyValue);
-          Host.InspectorFrontendHost.InspectorFrontendHostInstance.copyText((propertyValue as string | undefined));
-        };
-        contextMenu.clipboardSection().appendItem(
-            i18nString(UIStrings.copyValue), copyValueHandler, {jslogContext: 'copy-value'});
-      }
-    }
-    if (!this.property.property.synthetic && this.property.path) {
-      const copyPathHandler = Host.InspectorFrontendHost.InspectorFrontendHostInstance.copyText.bind(
-          Host.InspectorFrontendHost.InspectorFrontendHostInstance, this.property.path);
-      contextMenu.clipboardSection().appendItem(
-          i18nString(UIStrings.copyPropertyPath), copyPathHandler, {jslogContext: 'copy-property-path'});
-    }
-    if (this.property.parent?.object instanceof SDK.RemoteObject.LocalJSONObject) {
-      contextMenu.viewSection().appendItem(
-          i18nString(UIStrings.expandRecursively), this.expandRecursively.bind(this, EXPANDABLE_MAX_DEPTH),
-          {jslogContext: 'expand-recursively'});
-      contextMenu.viewSection().appendItem(
-          i18nString(UIStrings.collapseChildren), this.collapseChildren.bind(this),
-          {jslogContext: 'collapse-children'});
-    }
-    let root: ObjectTreeNodeBase = this.property;
-    while (root.parent) {
-      root = root.parent;
-    }
-    if (!root.isWasm) {
-      contextMenu.viewSection().appendCheckboxItem(i18nString(UIStrings.sortPropertiesAlphabetically), () => {
-        root.sortPropertiesAlphabetically = !root.sortPropertiesAlphabetically;
-      }, {
-        checked: root.sortPropertiesAlphabetically,
-        jslogContext: 'sort-properties-alphabetically',
-      });
-    }
-    contextMenu.viewSection().appendCheckboxItem(i18nString(UIStrings.showAll), () => {
-      root.includeNullOrUndefinedValues = !root.includeNullOrUndefinedValues;
-    }, {checked: root.includeNullOrUndefinedValues, jslogContext: 'show-all'});
-    return contextMenu;
-  }
-
-  private contextMenuFired(event: Event): void {
-    const contextMenu = this.getContextMenu(event);
-    void contextMenu.show();
-  }
-
-  private updateExpandable(): void {
-    if (this.property.object) {
-      this.setExpandable(
-          !this.property.object.customPreview() && this.property.object.hasChildren &&
-          !this.property.property.wasThrown);
-    } else {
-      this.setExpandable(false);
-    }
-  }
-
-  path(): string {
-    return this.property.path;
-  }
-}
-
-async function arrayRangeGroups(object: SDK.RemoteObject.RemoteObject, fromIndex: number, toIndex: number):
-    Promise<{ranges: number[][]}|null|undefined> {
-  return await object.callFunctionJSON(packArrayRanges, [
-    {value: fromIndex},
-    {value: toIndex},
-    {value: ArrayGroupingTreeElement.bucketThreshold},
-    {value: ArrayGroupingTreeElement.sparseIterationThreshold},
-  ]);
-
-  /**
-   * This function is called on the RemoteObject.
-   * Note: must declare params as optional.
-   */
-  function packArrayRanges(
-      this: Object, fromIndex?: number, toIndex?: number, bucketThreshold?: number,
-      sparseIterationThreshold?: number): {
-    ranges: number[][],
-  }|undefined {
-    if (fromIndex === undefined || toIndex === undefined || sparseIterationThreshold === undefined ||
-        bucketThreshold === undefined) {
-      return;
-    }
-    let ownPropertyNames: string[]|null = null;
-    const consecutiveRange = (toIndex - fromIndex >= sparseIterationThreshold) && ArrayBuffer.isView(this);
-
-    function* arrayIndexes(object: Object): Generator<number, void, unknown> {
-      if (fromIndex === undefined || toIndex === undefined || sparseIterationThreshold === undefined) {
-        return;
-      }
-
-      if (toIndex - fromIndex < sparseIterationThreshold) {
-        for (let i = fromIndex; i <= toIndex; ++i) {
-          if (i in object) {
-            yield i;
-          }
-        }
-      } else {
-        ownPropertyNames = ownPropertyNames || Object.getOwnPropertyNames(object);
-        for (let i = 0; i < ownPropertyNames.length; ++i) {
-          const name = ownPropertyNames[i];
-
-          const index = Number(name) >>> 0;
-          if ((String(index)) === name && fromIndex <= index && index <= toIndex) {
-            yield index;
-          }
-        }
-      }
-    }
-
-    let count = 0;
-    if (consecutiveRange) {
-      count = toIndex - fromIndex + 1;
-    } else {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      for (const ignored of arrayIndexes(this)) {
-        ++count;
-      }
-    }
-
-    let bucketSize: number = count;
-    if (count <= bucketThreshold) {
-      bucketSize = count;
-    } else {
-      bucketSize = Math.pow(bucketThreshold, Math.ceil(Math.log(count) / Math.log(bucketThreshold)) - 1);
-    }
-
-    const ranges = [];
-    if (consecutiveRange) {
-      for (let i = fromIndex; i <= toIndex; i += bucketSize) {
-        const groupStart = i;
-        let groupEnd: number = groupStart + bucketSize - 1;
-        if (groupEnd > toIndex) {
-          groupEnd = toIndex;
-        }
-        ranges.push([groupStart, groupEnd, groupEnd - groupStart + 1]);
-      }
-    } else {
-      count = 0;
-      let groupStart = -1;
-      let groupEnd = 0;
-      for (const i of arrayIndexes(this)) {
-        if (groupStart === -1) {
-          groupStart = i;
-        }
-        groupEnd = i;
-        if (++count === bucketSize) {
-          ranges.push([groupStart, groupEnd, count]);
-          count = 0;
-          groupStart = -1;
-        }
-      }
-      if (count > 0) {
-        ranges.push([groupStart, groupEnd, count]);
-      }
-    }
-
-    return {ranges};
-  }
-}
-
-/**
- * This function is called on the RemoteObject.
- */
-function buildArrayFragment(
-    this: Record<number, Object>,
-    fromIndex?: number,
-    toIndex?: number,
-    sparseIterationThreshold?: number,
-    ): unknown {
-  const result = Object.create(null);
-
-  if (fromIndex === undefined || toIndex === undefined || sparseIterationThreshold === undefined) {
-    return;
-  }
-
-  if (toIndex - fromIndex < sparseIterationThreshold) {
-    for (let i = fromIndex; i <= toIndex; ++i) {
-      if (i in this) {
-        result[i] = this[i];
-      }
-    }
-  } else {
-    const ownPropertyNames = Object.getOwnPropertyNames(this);
-    for (let i = 0; i < ownPropertyNames.length; ++i) {
-      const name = ownPropertyNames[i];
-      const index = Number(name) >>> 0;
-      if (String(index) === name && fromIndex <= index && index <= toIndex) {
-        result[index] = this[index];
-      }
-    }
-  }
-  return result;
-}
-
-export class ArrayGroupingTreeElement extends UI.TreeOutline.TreeElement {
-  override toggleOnClick: boolean;
-  private readonly linkifier: Components.Linkifier.Linkifier|undefined;
-  readonly #child: ArrayGroupTreeNode;
-  constructor(child: ArrayGroupTreeNode, linkifier?: Components.Linkifier.Linkifier) {
-    super(Platform.StringUtilities.sprintf('[%d … %d]', child.range.fromIndex, child.range.toIndex), true);
-    this.#child = child;
-    this.#child.addEventListener(ObjectTreeNodeBase.Events.CHILDREN_CHANGED, this.onpopulate, this);
-    this.#child.addEventListener(ObjectTreeNodeBase.Events.EXPANDED_CHANGED, this.#onExpandedChanged, this);
-    this.toggleOnClick = true;
-    this.linkifier = linkifier;
-    if (child.expanded) {
-      this.expand();
-    }
-  }
-
-  #onExpandedChanged(event: Common.EventTarget.EventTargetEvent<boolean>): void {
-    const expanded = event.data;
-    if (expanded) {
-      this.expand();
-    } else {
-      this.collapse();
-    }
-  }
-
-  static *
-      createNodes(children: NodeChildren, linkifier?: Components.Linkifier.Linkifier,
-                  isNotDisplayablePropertyCallback?: (property: SDK.RemoteObject.RemoteObjectProperty) => boolean):
-          Generator<UI.TreeOutline.TreeElement> {
-    if (!children.arrayRanges) {
-      return;
-    }
-    if (children.arrayRanges.length === 1) {
-      yield*
-          ObjectPropertyTreeElement.createNodes(children.arrayRanges[0], false, false, linkifier, null,
-                                                isNotDisplayablePropertyCallback);
-    } else {
-      for (const child of children.arrayRanges) {
-        if (child.singular) {
-          yield*
-              ObjectPropertyTreeElement.createNodes(child, false, false, linkifier, null,
-                                                    isNotDisplayablePropertyCallback);
-        } else {
-          yield new ArrayGroupingTreeElement(child, linkifier);
-        }
-      }
-    }
-
-    yield*
-        ObjectPropertyTreeElement.createPropertyNodes(children, false, false, linkifier, null,
-                                                      isNotDisplayablePropertyCallback);
-  }
-
-  static async populateChildrenIfNeeded(children: NodeChildren): Promise<void> {
-    if (!children.arrayRanges) {
-      return;
-    }
-    if (children.arrayRanges.length === 1) {
-      await ObjectPropertyTreeElement.populateChildrenIfNeeded(children.arrayRanges[0]);
-    } else {
-      await Promise.all(children.arrayRanges.filter(child => child.singular)
-                            .map(child => ObjectPropertyTreeElement.populateChildrenIfNeeded(child)));
-    }
-  }
-
-  override onexpand(): void {
-    this.#child.expanded = true;
-  }
-
-  override oncollapse(): void {
-    this.#child.expanded = false;
-  }
-
-  override async onpopulate(): Promise<void> {
-    this.removeChildren();
-    await ObjectPropertyTreeElement.populate(this, this.#child, false, false, this.linkifier);
-  }
-
-  override onattach(): void {
-    this.listItemElement.classList.add('object-properties-section-name');
-  }
-
-  // These should be module constants but they are modified by layout tests.
-  static bucketThreshold = 100;
-  static sparseIterationThreshold = 250000;
-}
-
-let rendererInstance: Renderer;
-
-export class Renderer implements UI.UIUtils.Renderer {
-  static instance(opts: {forceNew: boolean} = {forceNew: false}): Renderer {
-    const {forceNew} = opts;
-    if (!rendererInstance || forceNew) {
-      rendererInstance = new Renderer();
-    }
-    return rendererInstance;
-  }
-
-  async render(object: Object, options?: UI.UIUtils.Options): Promise<UI.UIUtils.RenderedObject|null> {
-    if (!(object instanceof SDK.RemoteObject.RemoteObject)) {
-      throw new Error('Can\'t render ' + object);
-    }
-    const title = options?.title;
-    const section = new ObjectPropertiesSection(object, title, undefined, undefined, Boolean(options?.editable));
-    if (!title) {
-      section.titleLessMode();
-    }
-    if (options?.expand) {
-      section.firstChild()?.expand();
-    }
-    const dispatchDimensionChange = (): void => {
-      section.element.dispatchEvent(new CustomEvent('dimensionschanged'));
-    };
-    section.addEventListener(UI.TreeOutline.Events.ElementAttached, dispatchDimensionChange);
-    section.addEventListener(UI.TreeOutline.Events.ElementExpanded, dispatchDimensionChange);
-    section.addEventListener(UI.TreeOutline.Events.ElementCollapsed, dispatchDimensionChange);
-    return {
-      element: section.element,
-      forceSelect: section.forceSelect.bind(section),
-    };
-  }
-}
-
 interface ExpandableTextViewInput {
   copyText: () => void;
   expandText: () => void;
@@ -2440,34 +2284,14 @@ interface ExpandableTextViewInput {
   text: string;
 }
 type ExpandableTextView = (input: ExpandableTextViewInput, output: object, target: HTMLElement) => void;
-export const EXPANDABLE_TEXT_DEFAULT_VIEW: ExpandableTextView = (input, output, target) => {
+const EXPANDABLE_TEXT_DEFAULT_VIEW: ExpandableTextView = (input, output, target) => {
   const totalBytesText = i18n.ByteUtilities.bytesToString(input.byteCount);
   const canExpand = input.text.length < ExpandableTextPropertyValue.MAX_DISPLAYABLE_TEXT_LENGTH;
-  const onContextMenu = (e: Event): void => {
-    const {target} = e;
-    if (!(target instanceof Element)) {
-      return;
-    }
-    const listItem = target.closest('li');
-    const element = listItem && UI.TreeOutline.TreeElement.getTreeElementBylistItemNode(listItem);
-    if (!(element instanceof ObjectPropertyTreeElement)) {
-      return;
-    }
-    const contextMenu = element.getContextMenu(e);
-    if (canExpand && !input.expanded) {
-      contextMenu.clipboardSection().appendItem(
-          i18nString(UIStrings.showMoreS, {PH1: totalBytesText}), input.expandText, {jslogContext: 'show-more'});
-    }
-    contextMenu.clipboardSection().appendItem(i18nString(UIStrings.copy), input.copyText, {jslogContext: 'copy'});
-    void contextMenu.show();
-    e.consume(true);
-  };
-
   const croppedText = input.text.slice(0, input.maxLength);
 
   render(
       // clang-format off
-        html`<span title=${croppedText + '…'} @contextmenu=${onContextMenu}>
+        html`<span title=${croppedText + '…'}>
                ${input.expanded ? input.text : croppedText}
                <button
                  ?hidden=${input.expanded}
@@ -2485,7 +2309,7 @@ export const EXPANDABLE_TEXT_DEFAULT_VIEW: ExpandableTextView = (input, output, 
                  ></button>
               </span>`,
       // clang-format on
-      target);
+      target, {container: {classes: ['expandable-text-property-value']}});
 };
 
 export class ExpandableTextPropertyValue extends UI.Widget.Widget {
@@ -2497,7 +2321,7 @@ export class ExpandableTextPropertyValue extends UI.Widget.Widget {
   #maxLength = ExpandableTextPropertyValue.EXPANDABLE_MAX_LENGTH;
   readonly #view: ExpandableTextView;
 
-  constructor(target?: HTMLElement, view = EXPANDABLE_TEXT_DEFAULT_VIEW) {
+  constructor(target?: HTMLElement, view: ExpandableTextView = EXPANDABLE_TEXT_DEFAULT_VIEW) {
     super(target);
     this.#view = view;
   }
@@ -2513,15 +2337,31 @@ export class ExpandableTextPropertyValue extends UI.Widget.Widget {
     this.requestUpdate();
   }
 
+  #copyText = (): void => {
+    Host.InspectorFrontendHost.InspectorFrontendHostInstance.copyText(this.#text);
+  };
+
+  #expandText = (): void => {
+    if (!this.#expanded) {
+      this.#expanded = true;
+      this.requestUpdate();
+    }
+  };
+
+  appendApplicableItems(contextMenu: UI.ContextMenu.ContextMenu): void {
+    const totalBytesText = i18n.ByteUtilities.bytesToString(this.#byteCount);
+    const canExpand = this.#text.length < ExpandableTextPropertyValue.MAX_DISPLAYABLE_TEXT_LENGTH;
+    if (canExpand && !this.#expanded) {
+      contextMenu.clipboardSection().appendItem(i18nString(UIStrings.showMoreS, {PH1: totalBytesText}),
+                                                this.#expandText, {jslogContext: 'show-more'});
+    }
+    contextMenu.clipboardSection().appendItem(i18nString(UIStrings.copy), this.#copyText, {jslogContext: 'copy'});
+  }
+
   override performUpdate(): void {
     const input: ExpandableTextViewInput = {
-      copyText: () => Host.InspectorFrontendHost.InspectorFrontendHostInstance.copyText(this.#text),
-      expandText: () => {
-        if (!this.#expanded) {
-          this.#expanded = true;
-          this.requestUpdate();
-        }
-      },
+      copyText: this.#copyText,
+      expandText: this.#expandText,
       expanded: this.#expanded,
       byteCount: this.#byteCount,
       maxLength: this.#maxLength,
@@ -2530,3 +2370,20 @@ export class ExpandableTextPropertyValue extends UI.Widget.Widget {
     this.#view(input, {}, this.contentElement);
   }
 }
+
+UI.ContextMenu.registerProvider({
+  contextTypes() {
+    return [ObjectTreeNodeBase];
+  },
+  async loadProvider() {
+    return {
+      appendApplicableItems(event: Event, contextMenu: UI.ContextMenu.ContextMenu): void {
+        const widgetElement = (event.target as Element | null)?.closest('.expandable-text-property-value');
+        const widget = widgetElement && UI.Widget.Widget.get(widgetElement);
+        if (widget instanceof ExpandableTextPropertyValue) {
+          widget.appendApplicableItems(contextMenu);
+        }
+      },
+    };
+  },
+});

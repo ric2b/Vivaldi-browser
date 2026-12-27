@@ -81,7 +81,7 @@ bool IsPunctuation(uint32_t word) {
   if (word >= 0x0080 && word <= 0x00FF) {
     return (word == 0x0082 || word == 0x0084 || word == 0x0085 ||
             word == 0x0091 || word == 0x0092 || word == 0x0093 ||
-            word <= 0x0094 || word == 0x0096 || word == 0x00B4 ||
+            word == 0x0094 || word == 0x0096 || word == 0x00B4 ||
             word == 0x00B8);
   }
   if (word >= 0x2000 && word <= 0x206F) {
@@ -723,17 +723,14 @@ CPVT_FloatRect CPVT_Section::OutputLines(const CPVT_FloatRect& rect) const {
     line->line_info_.fLineX = fPosX - fMinX;
     line->line_info_.fLineY = fPosY - fMinY;
 
-    if (!bidi_resolver) {
+    int32_t line_start = line->line_info_.nBeginWordIndex;
+    if (line_start < 0) {
       fPosY -= line->line_info_.fLineDescent;
       continue;
     }
 
-    int32_t line_start = line->line_info_.nBeginWordIndex;
     // `nEndWordIndex` is inclusive. Thus, `line_start == nEndWordIndex` implies
-    // a single-word line (length 1), except for the special case where both are
-    // -1 (representing an empty line), which also computes to length 1 but
-    // safely yields an empty span due to internal clamping in
-    // GetWordRangeIteratorPair().
+    // a single-word line (length 1).
     int32_t line_length = line->line_info_.nEndWordIndex - line_start + 1;
 
     auto position_word = [&fPosX, fMinX, fPosY, fMinY, this](
@@ -744,8 +741,12 @@ CPVT_FloatRect CPVT_Section::OutputLines(const CPVT_FloatRect& rect) const {
       fPosX += vt_->GetWordWidth(word);
     };
 
+    CHECK(bidi_resolver);
     std::vector<CFX_BidiResolver::ResolvedRun> visual_runs =
         bidi_resolver->GetVisualRunsForLine(line_start, line_length);
+    if (visual_runs.empty()) {
+      visual_runs.push_back({line_start, line_length, /*is_rtl=*/false});
+    }
 
     for (const CFX_BidiResolver::ResolvedRun& run : visual_runs) {
       pdfium::span<const std::unique_ptr<CPVT_WordInfo>> run_words =

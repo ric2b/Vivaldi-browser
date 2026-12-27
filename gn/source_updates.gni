@@ -7,13 +7,20 @@ import("//vivaldi/base/source_updates_all.gni")
 import("//vivaldi/components/source_update_all.gni")
 import("//vivaldi/installer/source_updates.gni")
 import("//vivaldi/sync/source_updates.gni")
+# Vivaldi VAB-12623: for is_desktop_android (a declare_arg, not a global var).
+import("//build/config/chrome_build.gni")
+
+import("//vivaldi/gn/disable_ai/source_updates.gni")
 
 if (!is_ios) {
   import("//vivaldi/app/source_updates.gni")
   import("//vivaldi/base/source_updates.gni")
   import("//vivaldi/browser/source_updates.gni")
   import("//vivaldi/components/source_updates.gni")
-  if (!is_android) {
+  # Vivaldi VAB-12623: also inject the Vivaldi extension sources on
+  # desktop-android (extensions are enabled there via
+  # enable_desktop_android_extensions).
+  if (!is_android || is_desktop_android) {
     import("//vivaldi/extensions/source_updates.gni")
   }
   import("//vivaldi/extraparts/source_updates.gni")
@@ -24,7 +31,6 @@ if (!is_ios) {
   import("//vivaldi/ui/source_updates.gni")
   import("//vivaldi/vivapp/source_updates.gni")
 
-  import("//vivaldi/gn/disable_ai/source_updates.gni")
 
   if (is_android) {
     import("//vivaldi/android/source_updates.gni")
@@ -144,8 +150,6 @@ if (vivaldi_build_tests) {
       "test_search_engines_browser_proxy.ts",
       "test_search_manager.ts",
       "travel_page_test.ts",
-      "your_saved_info_page_index_test.ts",
-      "your_saved_info_page_test.ts",
     ]
   }
 

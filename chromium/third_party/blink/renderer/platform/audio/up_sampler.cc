@@ -31,7 +31,9 @@
 #include "third_party/blink/renderer/platform/audio/up_sampler.h"
 
 #include <memory>
+#include <numbers>
 
+#include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
 #include "third_party/blink/renderer/platform/wtf/math_extras.h"
 #include "third_party/fdlibm/ieee754.h"
 
@@ -60,7 +62,7 @@ std::unique_ptr<AudioFloatArray> MakeKernel(size_t size) {
 
   for (int i = 0; i < n; ++i) {
     // Compute the sinc() with offset.
-    double s = kPiDouble * (i - half_size - subsample_offset);
+    double s = std::numbers::pi * (i - half_size - subsample_offset);
     double sinc = !s ? 1.0 : fdlibm::sin(s) / s;
 
     // Compute Blackman window, matching the offset of the sinc().
@@ -98,6 +100,8 @@ UpSampler::UpSampler(unsigned input_block_size)
 
 void UpSampler::Process(base::span<const float> source,
                         base::span<float> dest) {
+  TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("webaudio.audionode"),
+               "UpSampler::Process");
   const size_t source_frames_to_process = source.size();
   const size_t convolution_kernel_size =
       direct_convolver_ ? direct_convolver_->ConvolutionKernelSize()

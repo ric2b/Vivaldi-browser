@@ -43,7 +43,7 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.Process;
 import android.util.Pair;
-import android.view.ViewTreeObserver.OnGlobalLayoutListener;
+import android.view.View.OnLayoutChangeListener;
 import android.view.WindowMetrics;
 
 import org.junit.Assert;
@@ -58,7 +58,6 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowRoleManager;
 
-import org.chromium.base.AconfigFlaggedApiDelegate;
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ContextUtils;
@@ -82,6 +81,7 @@ import org.chromium.chrome.browser.tabmodel.IncognitoTabModelObserver;
 import org.chromium.chrome.browser.tabmodel.SupportedProfileType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.ui.browser_window.AndroidBrowserWindowObserver.AndroidBrowserWindowInfo;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask.ActivityScopedObjects;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTaskFeature.InitInfo;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTaskImpl.State;
@@ -200,17 +200,13 @@ public class ChromeAndroidTaskImplUnitTest {
         if (assertListenerRegistration) {
             verify(activityLifecycleDispatcher, times(expectedNumberOfInvocations))
                     .register(isA(TopResumedActivityChangedWithNativeObserver.class));
-            verify(
-                            activity.findViewById(android.R.id.content).getViewTreeObserver(),
-                            times(expectedNumberOfInvocations))
-                    .addOnGlobalLayoutListener(isA(OnGlobalLayoutListener.class));
+            verify(activity.getWindow().getDecorView(), times(expectedNumberOfInvocations))
+                    .addOnLayoutChangeListener(isA(OnLayoutChangeListener.class));
         } else {
             verify(activityLifecycleDispatcher, times(expectedNumberOfInvocations))
                     .unregister(isA(TopResumedActivityChangedWithNativeObserver.class));
-            verify(
-                            activity.findViewById(android.R.id.content).getViewTreeObserver(),
-                            times(expectedNumberOfInvocations))
-                    .removeOnGlobalLayoutListener(isA(OnGlobalLayoutListener.class));
+            verify(activity.getWindow().getDecorView(), times(expectedNumberOfInvocations))
+                    .removeOnLayoutChangeListener(isA(OnLayoutChangeListener.class));
         }
     }
 
@@ -335,7 +331,6 @@ public class ChromeAndroidTaskImplUnitTest {
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
         var activityScopedObjects1 = chromeAndroidTaskWithMockDeps.mActivityScopedObjects;
         var activityScopedObjects2 = createActivityScopedObjects(taskId);
-        var tabModel1 = activityScopedObjects1.mTabModelSelector.getCurrentModel();
 
         // Act.
         chromeAndroidTask.addActivityScopedObjects(activityScopedObjects2);
@@ -392,13 +387,13 @@ public class ChromeAndroidTaskImplUnitTest {
                         never().description(
                                         "Window should not be removed when re-adding the same"
                                                 + " activity"))
-                .onBrowserWindowRemoved(any(Long.class));
+                .onBrowserWindowRemoved(any());
         verify(
                         observer,
                         never().description(
                                         "A new window should not be added when re-adding the same"
                                                 + " activity"))
-                .onBrowserWindowAdded(any(Long.class));
+                .onBrowserWindowAdded(any());
 
         // Final check: Ensure the task still has exactly 1 window and 1 activity.
         assertEquals(1, chromeAndroidTask.getActivityScopedObjectsListForTesting().size());
@@ -877,7 +872,10 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.removeActivityScopedObjects(activityScopedObjects.mActivityWindowAndroid);
 
         // Assert.
-        verify(observer, times(1)).onBrowserWindowRemoved(nativePtr);
+        verify(observer, times(1))
+                .onBrowserWindowRemoved(
+                        new AndroidBrowserWindowInfo(
+                                nativePtr, profile, activityScopedObjects.mActivityWindowAndroid));
         verify(chromeAndroidTaskWithMockDeps.mMockAndroidBrowserWindowNatives, times(1))
                 .destroy(nativePtr);
     }
@@ -1109,6 +1107,28 @@ public class ChromeAndroidTaskImplUnitTest {
         assertThrows(
                 AssertionError.class,
                 () -> chromeAndroidTask.addFeature(featureKey, () -> testFeature));
+    }
+
+    @Test
+    public void addFeature_whenPendingUpdate_addsFeature() {
+        // Arrange: put the Task in PENDING_UPDATE by starting a minimize that hasn't settled yet.
+        var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
+        var chromeAndroidTask =
+                (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
+        var profile = chromeAndroidTaskWithMockDeps.mMockProfile;
+
+        chromeAndroidTask.minimize();
+        assertEquals(State.PENDING_UPDATE, chromeAndroidTask.getState());
+
+        // Act.
+        var testFeature = new TestChromeAndroidTaskFeature(chromeAndroidTask);
+        ChromeAndroidTaskFeatureKey featureKey =
+                new ChromeAndroidTaskFeatureKey(TestChromeAndroidTaskFeature.class, profile);
+        var returnedFeature = chromeAndroidTask.addFeature(featureKey, () -> testFeature);
+
+        // Assert.
+        assertEquals(testFeature, returnedFeature);
+        assertEquals(testFeature, chromeAndroidTask.getFeatureForTesting(featureKey));
     }
 
     @Test
@@ -1468,8 +1488,44 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
+    public void onProfileDestroyed_removesProfileScopedFeaturesInLifoOrder() throws Exception {
+        var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
+        var chromeAndroidTask =
+                (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
+        var profile = chromeAndroidTaskWithMockDeps.mMockProfile;
+        var activityScopedObjects1 = chromeAndroidTaskWithMockDeps.mActivityScopedObjects;
+        var activityScopedObjects2 = createActivityScopedObjects(/* taskId= */ 1);
+        chromeAndroidTask.addActivityScopedObjects(activityScopedObjects2);
+
+        List<String> removalOrder = new ArrayList<>();
+
+        var feature1 = new TestChromeAndroidTaskFeature(chromeAndroidTask);
+        feature1.mOnFeatureRemovedCallback = () -> removalOrder.add("feature1");
+        var featureKey1 =
+                new ChromeAndroidTaskFeatureKey(
+                        TestChromeAndroidTaskFeature.class,
+                        profile,
+                        activityScopedObjects1.mActivityWindowAndroid);
+        chromeAndroidTask.addFeature(featureKey1, () -> feature1);
+
+        var feature2 = new TestChromeAndroidTaskFeature(chromeAndroidTask);
+        feature2.mOnFeatureRemovedCallback = () -> removalOrder.add("feature2");
+        var featureKey2 =
+                new ChromeAndroidTaskFeatureKey(
+                        TestChromeAndroidTaskFeature.class,
+                        profile,
+                        activityScopedObjects2.mActivityWindowAndroid);
+        chromeAndroidTask.addFeature(featureKey2, () -> feature2);
+
+        ProfileManager.onProfileDestroyed(profile);
+
+        // Check feature2 (added 2nd) is removed before feature1 (added 1st).
+        assertEquals(List.of("feature2", "feature1"), removalOrder);
+    }
+
+    @Test
     @SuppressLint("NewApi" /* @Config already specifies the required SDK */)
-    public void onGlobalLayout_windowBoundsChanged_invokesOnTaskBoundsChangedForFeature() {
+    public void onDecorViewLayoutChange_windowResized_invokesOnTaskBoundsChangedForFeature() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
         var chromeAndroidTask =
@@ -1481,17 +1537,122 @@ public class ChromeAndroidTaskImplUnitTest {
                         TestChromeAndroidTaskFeature.class, /* profile= */ null);
         chromeAndroidTask.addFeature(featureKey, () -> testFeature);
 
-        var mockWindowManager =
-                chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockWindowManager;
+        var activityWindowAndroidMocks = chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks;
+        var mockWindowManager = activityWindowAndroidMocks.mMockWindowManager;
         var taskBounds0 = new Rect(0, 0, 500, 600);
         var taskBounds1 = new Rect(0, 0, 800, 600);
 
         // Act.
         ChromeAndroidTaskUnitTestSupport.mockCurrentWindowMetrics(mockWindowManager, taskBounds0);
-        chromeAndroidTask.onGlobalLayout();
+        var mockDecorView =
+                ChromeAndroidTaskUnitTestSupport.mockDecorViewBounds(
+                        activityWindowAndroidMocks, taskBounds0);
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        /* oldLeft= */ 0,
+                        /* oldTop= */ 0,
+                        /* oldRight= */ 0,
+                        /* oldBottom= */ 0);
 
+        int oldLeft = mockDecorView.getLeft();
+        int oldTop = mockDecorView.getTop();
+        int oldRight = mockDecorView.getRight();
+        int oldBottom = mockDecorView.getBottom();
         ChromeAndroidTaskUnitTestSupport.mockCurrentWindowMetrics(mockWindowManager, taskBounds1);
-        chromeAndroidTask.onGlobalLayout();
+        mockDecorView =
+                ChromeAndroidTaskUnitTestSupport.mockDecorViewBounds(
+                        activityWindowAndroidMocks, taskBounds1);
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        oldLeft,
+                        oldTop,
+                        oldRight,
+                        oldBottom);
+
+        // Assert.
+        assertEquals(2, testFeature.mTaskBoundsChangeDpHistory.size());
+        assertEquals(taskBounds0, testFeature.mTaskBoundsChangeDpHistory.get(0));
+        assertEquals(taskBounds1, testFeature.mTaskBoundsChangeDpHistory.get(1));
+
+        assertEquals(2, testFeature.mTaskBoundsChangeDisplayIdHistory.size());
+        assertEquals(0, (int) testFeature.mTaskBoundsChangeDisplayIdHistory.get(0));
+        assertEquals(0, (int) testFeature.mTaskBoundsChangeDisplayIdHistory.get(1));
+
+        assertEquals(2, testFeature.mTaskBoundsChangePxHistory.size());
+        assertEquals(taskBounds0, testFeature.mTaskBoundsChangePxHistory.get(0));
+        assertEquals(taskBounds1, testFeature.mTaskBoundsChangePxHistory.get(1));
+    }
+
+    @Test
+    @SuppressLint("NewApi" /* @Config already specifies the required SDK */)
+    public void onDecorViewLayoutChange_windowMoved_invokesOnTaskBoundsChangedForFeature() {
+        // Arrange.
+        var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
+        var chromeAndroidTask =
+                (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
+
+        var testFeature = new TestChromeAndroidTaskFeature(chromeAndroidTask);
+        var featureKey =
+                new ChromeAndroidTaskFeatureKey(
+                        TestChromeAndroidTaskFeature.class, /* profile= */ null);
+        chromeAndroidTask.addFeature(featureKey, () -> testFeature);
+
+        var activityWindowAndroidMocks = chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks;
+        var mockWindowManager = activityWindowAndroidMocks.mMockWindowManager;
+        var taskBounds0 = new Rect(0, 0, 500, 600);
+        var taskBounds1 = new Rect(taskBounds0);
+        taskBounds1.offset(10, 10);
+
+        // Act.
+        ChromeAndroidTaskUnitTestSupport.mockCurrentWindowMetrics(mockWindowManager, taskBounds0);
+        var mockDecorView =
+                ChromeAndroidTaskUnitTestSupport.mockDecorViewBounds(
+                        activityWindowAndroidMocks, taskBounds0);
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        /* oldLeft= */ 0,
+                        /* oldTop= */ 0,
+                        /* oldRight= */ 0,
+                        /* oldBottom= */ 0);
+
+        int oldLeft = mockDecorView.getLeft();
+        int oldTop = mockDecorView.getTop();
+        int oldRight = mockDecorView.getRight();
+        int oldBottom = mockDecorView.getBottom();
+        ChromeAndroidTaskUnitTestSupport.mockCurrentWindowMetrics(mockWindowManager, taskBounds1);
+        mockDecorView =
+                ChromeAndroidTaskUnitTestSupport.mockDecorViewBounds(
+                        activityWindowAndroidMocks, taskBounds1);
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        oldLeft,
+                        oldTop,
+                        oldRight,
+                        oldBottom);
 
         // Assert.
         assertEquals(2, testFeature.mTaskBoundsChangeDpHistory.size());
@@ -1510,7 +1671,7 @@ public class ChromeAndroidTaskImplUnitTest {
     @Test
     @SuppressLint("NewApi" /* @Config already specifies the required SDK */)
     public void
-            onGlobalLayout_windowBoundsDoesNotChangeInPxOrDp_doesNotInvokeOnTaskBoundsChangedForFeature() {
+            onDecorViewLayoutChange_windowBoundsDoesNotChangeInPxOrDp_doesNotInvokeOnTaskBoundsChangedForFeature() {
         // Arrange: Set up ChromeAndroidTask.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
         var chromeAndroidTask =
@@ -1523,24 +1684,50 @@ public class ChromeAndroidTaskImplUnitTest {
                         TestChromeAndroidTaskFeature.class, /* profile= */ null);
         chromeAndroidTask.addFeature(featureKey, () -> testFeature);
 
-        // Arrange: Set up window metrics for next global layout.
+        // Arrange: Set up window metrics for next layout change.
         float dipScale = 2.0f;
-        var mockDisplayAndroid =
-                chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockDisplayAndroid;
-        when(mockDisplayAndroid.getDipScale()).thenReturn(dipScale);
-        var mockWindowManager =
-                chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockWindowManager;
         var taskBoundsInPx = new Rect(0, 0, 800, 600);
+
+        var activityWindowAndroidMocks = chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks;
+        var mockDisplayAndroid = activityWindowAndroidMocks.mMockDisplayAndroid;
+        var mockWindowManager = activityWindowAndroidMocks.mMockWindowManager;
+
+        when(mockDisplayAndroid.getDipScale()).thenReturn(dipScale);
         ChromeAndroidTaskUnitTestSupport.mockCurrentWindowMetrics(
                 mockWindowManager, taskBoundsInPx);
+        var mockDecorView =
+                ChromeAndroidTaskUnitTestSupport.mockDecorViewBounds(
+                        activityWindowAndroidMocks, taskBoundsInPx);
 
         // Act.
-        chromeAndroidTask.onGlobalLayout();
-        chromeAndroidTask.onGlobalLayout();
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        /* oldLeft= */ 0,
+                        /* oldTop= */ 0,
+                        /* oldRight= */ 0,
+                        /* oldBottom= */ 0);
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom());
 
         // Assert:
-        // Only the first onGlobalLayout() should trigger onTaskBoundsChanged() as the
-        // second onGlobalLayout() doesn't include a change in window bounds.
+        // Only the first onLayoutChange() should trigger onTaskBoundsChanged() as the
+        // second onLayoutChange() doesn't include a change in window bounds.
         assertEquals(1, testFeature.mTaskBoundsChangeDpHistory.size());
         assertEquals(
                 DisplayUtil.scaleToEnclosingRect(taskBoundsInPx, 1.0f / dipScale),
@@ -1550,7 +1737,7 @@ public class ChromeAndroidTaskImplUnitTest {
     @Test
     @SuppressLint("NewApi" /* @Config already specifies the required SDK */)
     public void
-            onGlobalLayout_windowBoundsChangesInPxButNotInDp_doesNotInvokeOnTaskBoundsChangedForFeature() {
+            onDecorViewLayoutChange_windowBoundsChangesInPxButNotInDp_doesNotInvokeOnTaskBoundsChangedForFeature() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
         var chromeAndroidTask =
@@ -1562,31 +1749,65 @@ public class ChromeAndroidTaskImplUnitTest {
                         TestChromeAndroidTaskFeature.class, /* profile= */ null);
         chromeAndroidTask.addFeature(featureKey, () -> testFeature);
 
-        var mockWindowManager =
-                chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockWindowManager;
+        var activityWindowAndroidMocks = chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks;
+        var mockDisplayAndroid = activityWindowAndroidMocks.mMockDisplayAndroid;
+        var mockWindowManager = activityWindowAndroidMocks.mMockWindowManager;
 
         float dipScale1 = 1.0f;
         float dipScale2 = 2.0f;
-        var mockDisplayAndroid =
-                chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockDisplayAndroid;
 
         var taskBoundsInPx1 = new Rect(0, 0, 800, 600);
         var taskBoundsInPx2 = DisplayUtil.scaleToEnclosingRect(taskBoundsInPx1, dipScale2);
 
-        // Act.
         when(mockDisplayAndroid.getDipScale()).thenReturn(dipScale1);
         ChromeAndroidTaskUnitTestSupport.mockCurrentWindowMetrics(
                 mockWindowManager, taskBoundsInPx1);
-        chromeAndroidTask.onGlobalLayout();
+        var mockDecorView =
+                ChromeAndroidTaskUnitTestSupport.mockDecorViewBounds(
+                        activityWindowAndroidMocks, taskBoundsInPx1);
+
+        // Act.
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        /* oldLeft= */ 0,
+                        /* oldTop= */ 0,
+                        /* oldRight= */ 0,
+                        /* oldBottom= */ 0);
+
+        int oldLeft = mockDecorView.getLeft();
+        int oldTop = mockDecorView.getTop();
+        int oldRight = mockDecorView.getRight();
+        int oldBottom = mockDecorView.getBottom();
 
         when(mockDisplayAndroid.getDipScale()).thenReturn(dipScale2);
         ChromeAndroidTaskUnitTestSupport.mockCurrentWindowMetrics(
                 mockWindowManager, taskBoundsInPx2);
-        chromeAndroidTask.onGlobalLayout();
+        mockDecorView =
+                ChromeAndroidTaskUnitTestSupport.mockDecorViewBounds(
+                        activityWindowAndroidMocks, taskBoundsInPx2);
+
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        oldLeft,
+                        oldTop,
+                        oldRight,
+                        oldBottom);
 
         // Assert:
-        // Only the first onGlobalLayout() should trigger onTaskBoundsChanged() as the
-        // second onGlobalLayout() doesn't include a DP change in window bounds.
+        // Only the first onLayoutChange() should trigger onTaskBoundsChanged() as the
+        // second onLayoutChange() doesn't include a DP change in window bounds.
         assertEquals(1, testFeature.mTaskBoundsChangeDpHistory.size());
         assertEquals(
                 DisplayUtil.scaleToEnclosingRect(taskBoundsInPx1, 1.0f / dipScale1),
@@ -1692,7 +1913,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void canResize_noRestrictions() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
@@ -1714,7 +1935,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void canResize_notBrowserRole_returnsBrowserRoleNotHeld() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
@@ -1732,7 +1953,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void canResize_notInDesktopWindow_returnsNotAFreeformWindow() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
@@ -1746,7 +1967,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void canResize_nullAppTask_returnsNullAppTask() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
@@ -1760,26 +1981,11 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
-    public void canResize_nullAconfigFlaggedApiDelegate_returnsNullAconfigFlaggedApiDelegate() {
-        // Arrange.
-        var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
-        var chromeAndroidTask = chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
-
-        AconfigFlaggedApiDelegate.setInstanceForTesting(null);
-
-        // Act & Assert.
-        assertEquals(
-                WindowResizePrecheckResult.NULL_ACONFIG_FLAGGED_API_DELEGATE,
-                chromeAndroidTask.canResize());
-    }
-
-    @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void maximize_maximizeToMaximizedBounds() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask = chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
 
         // Act.
@@ -1797,11 +2003,11 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void maximize_cannotSetBounds_noOp() {
         // Arrange: Set up ChromeAndroidTask and its mock dependencies.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
 
@@ -1817,11 +2023,11 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void maximize_whenWindowMinimized_shouldActivateWindow() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var mockActivity = chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockActivity;
         var mockActivityManager =
                 (ActivityManager) mockActivity.getSystemService(Context.ACTIVITY_SERVICE);
@@ -1870,13 +2076,25 @@ public class ChromeAndroidTaskImplUnitTest {
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
 
-        // Arrange: scaling factor
-        // Note that changing the scaling factor should trigger onGlobalLayout().
+        // Arrange: scaling factor.
+        // Note that changing the scaling factor should trigger the decor View's onLayoutChange().
         float dipScale = 2.0f;
-        var mockDisplayAndroid =
-                chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockDisplayAndroid;
+        var activityWindowAndroidMocks = chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks;
+        var mockDisplayAndroid = activityWindowAndroidMocks.mMockDisplayAndroid;
+        var mockDecorView = activityWindowAndroidMocks.mMockDecorView;
         when(mockDisplayAndroid.getDipScale()).thenReturn(dipScale);
-        chromeAndroidTask.onGlobalLayout();
+        chromeAndroidTask
+                .getDecorViewLayoutChangeListenerForTesting()
+                .onLayoutChange(
+                        mockDecorView,
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom(),
+                        mockDecorView.getLeft(),
+                        mockDecorView.getTop(),
+                        mockDecorView.getRight(),
+                        mockDecorView.getBottom());
 
         // Act
         Rect boundsInDp = chromeAndroidTask.getBoundsInDp();
@@ -1922,12 +2140,12 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void setBoundsInDp_setsNewBoundsInPx() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
         var chromeAndroidTask = chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var displayAndroid =
                 chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockDisplayAndroid;
         float dipScale = 2.0f;
@@ -1951,12 +2169,12 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void setBoundsInDp_clampsBoundsThatAreTooLarge() {
         // Arrange
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
         var chromeAndroidTask = chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var displayAndroid =
                 chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockDisplayAndroid;
         float dipScale = 2.0f;
@@ -1979,12 +2197,12 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void setBoundsInDp_clampsBoundsThatAreTooSmall() {
         // Arrange
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
         var chromeAndroidTask = chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var displayAndroid =
                 chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockDisplayAndroid;
         float dipScale = 2.0f;
@@ -2025,13 +2243,13 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void setBoundsInDp_cannotSetBounds_noOp() {
         // Arrange: Set up ChromeAndroidTask and its dependencies.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var displayAndroid =
                 chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockDisplayAndroid;
         float dipScale = 2.0f;
@@ -2053,11 +2271,11 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void restore_restoresToPreviousBounds() {
         // Arrange
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
 
@@ -2088,12 +2306,12 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     @SuppressLint("NewApi" /* @Config already specifies the required SDK */)
     public void restore_whenMinimized_activateFirstBeforeSettingBounds() {
         // Arrange
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
         var mockActivity = chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockActivity;
@@ -2136,11 +2354,11 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void restore_cannotSetBounds_noOp() {
         // Arrange: Set up ChromeAndroidTask and its mock dependencies.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
 
@@ -2543,7 +2761,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void maximize_whenPendingUpdate_isMaximizeReturnsTrue() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
@@ -2553,7 +2771,7 @@ public class ChromeAndroidTaskImplUnitTest {
                 chromeAndroidTaskWithMockDeps
                         .mActivityWindowAndroidMocks
                         .mMockActivityWindowAndroid;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var promise = new Promise<Pair<Integer, Rect>>();
         when(apiDelegate.moveTaskToWithPromise(any(), anyInt(), any())).thenReturn(promise);
 
@@ -2584,7 +2802,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void maximize_whenPendingUpdate_notAffectIsActive() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
@@ -2594,7 +2812,7 @@ public class ChromeAndroidTaskImplUnitTest {
                 chromeAndroidTaskWithMockDeps
                         .mActivityWindowAndroidMocks
                         .mMockActivityWindowAndroid;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var promise = new Promise<Pair<Integer, Rect>>();
         when(apiDelegate.moveTaskToWithPromise(any(), anyInt(), any())).thenReturn(promise);
         when(mockWindowAndroid.isTopResumedActivity()).thenReturn(false);
@@ -2648,7 +2866,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void restore_whenPendingCreate_enqueuesPendingAction() {
         // Arrange.
         var task =
@@ -2673,7 +2891,7 @@ public class ChromeAndroidTaskImplUnitTest {
                 chromeAndroidTaskWithMockDeps
                         .mActivityWindowAndroidMocks
                         .mMockActivityWindowAndroid;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var promise = new Promise<Pair<Integer, Rect>>();
         when(apiDelegate.moveTaskToWithPromise(any(), anyInt(), any())).thenReturn(promise);
 
@@ -2860,7 +3078,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void isMaximized_whenSetBoundsPending_returnsBasedOnFutureBounds() {
         // Arrange.
         var chromeAndroidTaskWithMockDeps = createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
@@ -2868,7 +3086,7 @@ public class ChromeAndroidTaskImplUnitTest {
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
         var mockWindowManager =
                 chromeAndroidTaskWithMockDeps.mActivityWindowAndroidMocks.mMockWindowManager;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var promise = new Promise<Pair<Integer, Rect>>();
         when(apiDelegate.moveTaskToWithPromise(any(), anyInt(), any())).thenReturn(promise);
 
@@ -3252,7 +3470,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void addActivityScopedObjects_fromPendingState_dispatchesPendingMaximize() {
         int unusedTaskId = 3;
 
@@ -3261,7 +3479,7 @@ public class ChromeAndroidTaskImplUnitTest {
         // Arrange: Create pending task.
         var chromeAndroidTaskWithMockDeps =
                 createChromeAndroidTaskWithMockDeps(/* taskId= */ 1, /* isPendingTask= */ true);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
         // Arrange: Request MAXIMIZE on a pending task.
@@ -3307,7 +3525,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void
             addActivityScopedObjects_fromPendingState_withNonEmptyPendingBounds_dispatchesPendingRestore() {
         int unusedTaskId = 3;
@@ -3317,7 +3535,7 @@ public class ChromeAndroidTaskImplUnitTest {
         // Arrange: Create pending task.
         var chromeAndroidTaskWithMockDeps =
                 createChromeAndroidTaskWithMockDeps(/* taskId= */ 1, /* isPendingTask= */ true);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
         // Arrange: Setup display parameters.
@@ -3344,7 +3562,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void
             addActivityScopedObjects_fromPendingState_withEmptyPendingBounds_ignoresPendingRestore() {
         int unusedTaskId = 3;
@@ -3354,7 +3572,7 @@ public class ChromeAndroidTaskImplUnitTest {
         // Arrange: Create pending task.
         var chromeAndroidTaskWithMockDeps =
                 createChromeAndroidTaskWithMockDeps(/* taskId= */ 1, /* isPendingTask= */ true);
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
         var chromeAndroidTask = chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
         // Arrange: Request RESTORE on a pending task.
         chromeAndroidTask.restore();
@@ -3368,7 +3586,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    @Config(sdk = Build.VERSION_CODES.BAKLAVA)
+    @Config(sdk = Build.VERSION_CODES.CINNAMON_BUN)
     public void addActivityScopedObjects_fromPendingState_dispatchesPendingPushBounds() {
         int unusedTaskId = 3;
 
@@ -3379,7 +3597,7 @@ public class ChromeAndroidTaskImplUnitTest {
                 createChromeAndroidTaskWithMockDeps(/* taskId= */ 1, /* isPendingTask= */ true);
         var chromeAndroidTask =
                 (ChromeAndroidTaskImpl) chromeAndroidTaskWithMockDeps.mChromeAndroidTask;
-        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockAconfigFlaggedApiDelegate;
+        var apiDelegate = chromeAndroidTaskWithMockDeps.mMockMoveTaskDelegate;
 
         // Arrange: Setup display parameters.
         var displayAndroid =
@@ -3743,7 +3961,7 @@ public class ChromeAndroidTaskImplUnitTest {
     }
 
     @Test
-    public void onProfileDestroyed_whenTaskIsPendingCreate_destroysPendingBrowserWindow() {
+    public void onProfileDestroyed_whenTaskIsPendingCreate_throwsException() {
         // TODO(crbug.com/479566813): Re-enable for Desktop Android when fixed.
         assumeFalse(BuildConfig.IS_DESKTOP_ANDROID);
 
@@ -3753,29 +3971,10 @@ public class ChromeAndroidTaskImplUnitTest {
         // Arrange: Create the pending task.
         var pendingTaskWithDeps =
                 createChromeAndroidTaskWithMockDeps(/* taskId= */ 2, /* isPendingTask= */ true);
-        var pendingTask = (ChromeAndroidTaskImpl) pendingTaskWithDeps.mChromeAndroidTask;
         var profile = pendingTaskWithDeps.mMockProfile;
-        var mockNatives = pendingTaskWithDeps.mMockAndroidBrowserWindowNatives;
 
-        assertEquals(
-                "Pending task should track exactly 1 native window pointer",
-                1,
-                pendingTask.getAllNativeBrowserWindowPtrs().size());
-
-        // Extract the created native pointer to verify it gets destroyed.
-        long pendingWindowPtr = pendingTask.getAllNativeBrowserWindowPtrs().get(0);
-
-        // Act: Destroy the profile before the task attaches to an Activity.
-        ProfileManager.onProfileDestroyed(profile);
-
-        // Assert: The pending window should be destroyed and cleared.
-        assertEquals(
-                "Pending window should be cleared",
-                0,
-                pendingTask.getAllNativeBrowserWindowPtrs().size());
-
-        // Verify native destroy was actually called.
-        verify(mockNatives, times(1)).destroy(pendingWindowPtr);
+        // Act & Assert: Destroying the profile while a browser window is pending should throw.
+        assertThrows(IllegalStateException.class, () -> ProfileManager.onProfileDestroyed(profile));
     }
 
     @Test
@@ -3814,7 +4013,7 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.addAndroidBrowserWindowObserver(observer);
 
         // Assert.
-        verify(observer, never()).onBrowserWindowAdded(any(Long.class));
+        verify(observer, never()).onBrowserWindowAdded(any());
     }
 
     @Test
@@ -3830,7 +4029,35 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.destroy();
 
         // Assert.
-        verify(observer, times(1)).onBrowserWindowRemoved(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(1))
+                .onBrowserWindowRemoved(
+                        new AndroidBrowserWindowInfo(
+                                FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                                chromeAndroidTaskWithMockDeps.mMockProfile,
+                                chromeAndroidTaskWithMockDeps
+                                        .mActivityScopedObjects
+                                        .mActivityWindowAndroid));
+    }
+
+    @Test
+    public void
+            androidBrowserWindowObserver_whenPendingTaskDestroyed_notifiesRemovedOncePerWindow() {
+        // Arrange: Creating a pending task requires an existing task to generate the Intent.
+        createChromeAndroidTaskWithMockDeps(/* taskId= */ 1);
+
+        var pendingTaskWithDeps =
+                createChromeAndroidTaskWithMockDeps(/* taskId= */ 2, /* isPendingTask= */ true);
+        var pendingTask = (ChromeAndroidTaskImpl) pendingTaskWithDeps.mChromeAndroidTask;
+        pendingTask.getOrCreateNativeBrowserWindowPtr(pendingTaskWithDeps.mMockProfile);
+
+        var observer = mock(AndroidBrowserWindowObserver.class);
+        pendingTask.addAndroidBrowserWindowObserver(observer);
+
+        // Act.
+        pendingTask.destroy();
+
+        // Assert: Observer should be notified exactly once for the pending window.
+        verify(observer, times(1)).onBrowserWindowRemoved(any());
     }
 
     @Test
@@ -3864,8 +4091,13 @@ public class ChromeAndroidTaskImplUnitTest {
         // Assert
         verify(observer, times(1))
                 .onBrowserWindowAdded(
-                        ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+                        new AndroidBrowserWindowInfo(
+                                ChromeAndroidTaskUnitTestSupport
+                                        .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                                incognitoProfile,
+                                chromeAndroidTaskWithMockDeps
+                                        .mActivityScopedObjects
+                                        .mActivityWindowAndroid));
     }
 
     @Test
@@ -3882,7 +4114,7 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.destroy();
 
         // Assert.
-        verify(observer, never()).onBrowserWindowRemoved(any(Long.class));
+        verify(observer, never()).onBrowserWindowRemoved(any());
     }
 
     @Test
@@ -3925,11 +4157,24 @@ public class ChromeAndroidTaskImplUnitTest {
         when(tabModelSelector.getCurrentModel()).thenReturn(incognitoTabModel);
         incognitoObserverCaptor.getValue().onIncognitoModelCreated();
 
-        // Assert activated incognito window
-        verify(observer, times(1))
-                .onBrowserWindowActivated(
+        var normalWindowInfo =
+                new AndroidBrowserWindowInfo(
+                        FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        chromeAndroidTaskWithMockDeps.mMockProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+        var incognitoWindowInfo =
+                new AndroidBrowserWindowInfo(
                         ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        incognitoProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+
+        // Assert activated incognito window
+        verify(observer, times(1)).onBrowserWindowActivated(incognitoWindowInfo);
 
         // Act: Switch back to normal tab model
         var normalTabModel = mock(TabModel.class);
@@ -3940,11 +4185,8 @@ public class ChromeAndroidTaskImplUnitTest {
                 .set(normalTabModel);
 
         // Assert deactivated incognito window and activated normal window
-        verify(observer, times(1))
-                .onBrowserWindowDeactivated(
-                        ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
-        verify(observer, times(2)).onBrowserWindowActivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(1)).onBrowserWindowDeactivated(incognitoWindowInfo);
+        verify(observer, times(2)).onBrowserWindowActivated(normalWindowInfo);
     }
 
     @Test
@@ -3982,10 +4224,23 @@ public class ChromeAndroidTaskImplUnitTest {
         when(tabModelSelector.getCurrentModel()).thenReturn(incognitoTabModel);
         incognitoObserverCaptor.getValue().onIncognitoModelCreated();
 
-        verify(observer, times(1))
-                .onBrowserWindowActivated(
+        var normalWindowInfo =
+                new AndroidBrowserWindowInfo(
+                        FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        chromeAndroidTaskWithMockDeps.mMockProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+        var incognitoWindowInfo =
+                new AndroidBrowserWindowInfo(
                         ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        incognitoProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+
+        verify(observer, times(1)).onBrowserWindowActivated(incognitoWindowInfo);
 
         // Simulate switching getCurrentModel back to normal tab model when incognito profile is
         // destroyed.
@@ -3997,11 +4252,8 @@ public class ChromeAndroidTaskImplUnitTest {
 
         // Assert: incognito window removed (no deactivation event), normal window activated
         InOrder inOrder = inOrder(observer);
-        inOrder.verify(observer)
-                .onBrowserWindowRemoved(
-                        ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
-        inOrder.verify(observer).onBrowserWindowActivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        inOrder.verify(observer).onBrowserWindowRemoved(incognitoWindowInfo);
+        inOrder.verify(observer).onBrowserWindowActivated(normalWindowInfo);
     }
 
     @Test
@@ -4040,10 +4292,23 @@ public class ChromeAndroidTaskImplUnitTest {
         when(tabModelSelector.getCurrentModel()).thenReturn(incognitoTabModel);
         incognitoObserverCaptor.getValue().onIncognitoModelCreated();
 
-        verify(observer, times(1))
-                .onBrowserWindowActivated(
+        var normalWindowInfo =
+                new AndroidBrowserWindowInfo(
+                        FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        chromeAndroidTaskWithMockDeps.mMockProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+        var incognitoWindowInfo =
+                new AndroidBrowserWindowInfo(
                         ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        incognitoProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+
+        verify(observer, times(1)).onBrowserWindowActivated(incognitoWindowInfo);
 
         // Simulate switching getCurrentModel back to normal tab model when incognito tabs become
         // empty.
@@ -4055,11 +4320,8 @@ public class ChromeAndroidTaskImplUnitTest {
 
         // Assert: incognito window removed (no deactivation event), normal window activated
         InOrder inOrder = inOrder(observer);
-        inOrder.verify(observer)
-                .onBrowserWindowRemoved(
-                        ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
-        inOrder.verify(observer).onBrowserWindowActivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        inOrder.verify(observer).onBrowserWindowRemoved(incognitoWindowInfo);
+        inOrder.verify(observer).onBrowserWindowActivated(normalWindowInfo);
     }
 
     @Test
@@ -4097,18 +4359,21 @@ public class ChromeAndroidTaskImplUnitTest {
         var normalTabModel = tabModelSelector.getModel(false);
         when(tabModelSelector.getCurrentModel()).thenReturn(normalTabModel);
 
+        var incognitoWindowInfo =
+                new AndroidBrowserWindowInfo(
+                        ChromeAndroidTaskUnitTestSupport
+                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        incognitoProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+
         // Act
         incognitoObserverCaptor.getValue().onIncognitoModelCreated();
 
         // Assert: incognito window added but NOT activated
-        verify(observer, times(1))
-                .onBrowserWindowAdded(
-                        ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
-        verify(observer, never())
-                .onBrowserWindowActivated(
-                        ChromeAndroidTaskUnitTestSupport
-                                .FAKE_INCOGNITO_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(1)).onBrowserWindowAdded(incognitoWindowInfo);
+        verify(observer, never()).onBrowserWindowActivated(incognitoWindowInfo);
     }
 
     @Test
@@ -4128,13 +4393,21 @@ public class ChromeAndroidTaskImplUnitTest {
         var observer = mock(AndroidBrowserWindowObserver.class);
         chromeAndroidTask.addAndroidBrowserWindowObserver(observer);
 
+        var normalWindowInfo =
+                new AndroidBrowserWindowInfo(
+                        FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        chromeAndroidTaskWithMockDeps.mMockProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+
         // 1. Start in foreground/active state.
         when(activityWindowAndroidMocks.mMockActivityWindowAndroid.isTopResumedActivity())
                 .thenReturn(true);
         chromeAndroidTask.onTopResumedActivityChangedWithNative(true);
 
         // Verify normal window is immediately activated since it's in the foreground.
-        verify(observer, times(1)).onBrowserWindowActivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(1)).onBrowserWindowActivated(normalWindowInfo);
 
         // 2. Act: Move task to background.
         when(activityWindowAndroidMocks.mMockActivityWindowAndroid.isTopResumedActivity())
@@ -4142,8 +4415,7 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.onTopResumedActivityChangedWithNative(false);
 
         // Assert: normal window is deactivated.
-        verify(observer, times(1))
-                .onBrowserWindowDeactivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(1)).onBrowserWindowDeactivated(normalWindowInfo);
 
         // 3. Act: Move task back to foreground.
         when(activityWindowAndroidMocks.mMockActivityWindowAndroid.isTopResumedActivity())
@@ -4151,7 +4423,7 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.onTopResumedActivityChangedWithNative(true);
 
         // Assert: normal window is activated again.
-        verify(observer, times(2)).onBrowserWindowActivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(2)).onBrowserWindowActivated(normalWindowInfo);
     }
 
     @Test
@@ -4172,13 +4444,21 @@ public class ChromeAndroidTaskImplUnitTest {
         var observer = mock(AndroidBrowserWindowObserver.class);
         chromeAndroidTask.addAndroidBrowserWindowObserver(observer);
 
+        var normalWindowInfo =
+                new AndroidBrowserWindowInfo(
+                        FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR,
+                        chromeAndroidTaskWithMockDeps.mMockProfile,
+                        chromeAndroidTaskWithMockDeps
+                                .mActivityScopedObjects
+                                .mActivityWindowAndroid);
+
         // 1. Start in foreground/active state.
         when(activityWindowAndroidMocks.mMockActivityWindowAndroid.isTopResumedActivity())
                 .thenReturn(true);
         chromeAndroidTask.onTopResumedActivityChangedWithNative(true);
 
         // Verify normal window is immediately activated since it's in the foreground.
-        verify(observer, times(1)).onBrowserWindowActivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(1)).onBrowserWindowActivated(normalWindowInfo);
 
         // 2. Act: Move task to background. Event ordering is important.
         when(activityWindowAndroidMocks.mMockActivityWindowAndroid.isTopResumedActivity())
@@ -4186,8 +4466,7 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.onTopResumedActivityChangedWithNative(false);
 
         // Assert: normal window is deactivated correctly.
-        verify(observer, times(1))
-                .onBrowserWindowDeactivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(1)).onBrowserWindowDeactivated(normalWindowInfo);
 
         // 3. Act: Move task back to foreground. Event ordering is important.
         when(activityWindowAndroidMocks.mMockActivityWindowAndroid.isTopResumedActivity())
@@ -4195,7 +4474,7 @@ public class ChromeAndroidTaskImplUnitTest {
         chromeAndroidTask.onTopResumedActivityChangedWithNative(true);
 
         // Assert: normal window is activated again correctly.
-        verify(observer, times(2)).onBrowserWindowActivated(FAKE_NATIVE_ANDROID_BROWSER_WINDOW_PTR);
+        verify(observer, times(2)).onBrowserWindowActivated(normalWindowInfo);
     }
 
     private static final class TestChromeAndroidTaskFeature implements ChromeAndroidTaskFeature {
@@ -4240,9 +4519,15 @@ public class ChromeAndroidTaskImplUnitTest {
             mInitInfoHistory.add(initInfo);
         }
 
+        Runnable mOnFeatureRemovedCallback;
+
         @Override
         public void onFeatureRemoved() {
             mOnFeatureRemovedHelper.notifyCalled();
+
+            if (mOnFeatureRemovedCallback != null) {
+                mOnFeatureRemovedCallback.run();
+            }
 
             if (mShouldRefuseToBeRemoved) {
                 var featureKey =

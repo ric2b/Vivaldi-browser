@@ -928,11 +928,11 @@ std::optional<int> AXPlatformNodeBase::GetTableCellIndex() const {
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableColumn() const {
-  return GetDelegate()->GetTableCellColIndex();
+  return GetDelegate()->GetTableCellDomColIndex();
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableColumnCount() const {
-  return GetDelegate()->GetTableColCount();
+  return GetDelegate()->GetTableDomColCount();
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableAriaColumnCount() const {
@@ -940,7 +940,7 @@ std::optional<int> AXPlatformNodeBase::GetTableAriaColumnCount() const {
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableColumnSpan() const {
-  return GetDelegate()->GetTableCellColSpan();
+  return GetDelegate()->GetTableCellDomColSpan();
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableRow() const {
@@ -949,13 +949,13 @@ std::optional<int> AXPlatformNodeBase::GetTableRow() const {
     return delegate->GetTableRowRowIndex();
   }
   if (delegate->IsTableCellOrHeader()) {
-    return delegate->GetTableCellRowIndex();
+    return delegate->GetTableCellDomRowIndex();
   }
   return std::nullopt;
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableRowCount() const {
-  return GetDelegate()->GetTableRowCount();
+  return GetDelegate()->GetTableDomRowCount();
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableAriaRowCount() const {
@@ -963,7 +963,7 @@ std::optional<int> AXPlatformNodeBase::GetTableAriaRowCount() const {
 }
 
 std::optional<int> AXPlatformNodeBase::GetTableRowSpan() const {
-  return GetDelegate()->GetTableCellRowSpan();
+  return GetDelegate()->GetTableCellDomRowSpan();
 }
 
 std::optional<float> AXPlatformNodeBase::GetFontSizeInPoints() const {
@@ -1345,8 +1345,8 @@ void AXPlatformNodeBase::ComputeAttributes(PlatformAttributeList* attributes) {
   // Expose aria-colcount and aria-rowcount in a table, grid or treegrid if they
   // are different from its physical dimensions.
   if (IsTableLike(GetRole()) &&
-      (delegate->GetTableAriaRowCount() != delegate->GetTableRowCount() ||
-       delegate->GetTableAriaColCount() != delegate->GetTableColCount())) {
+      (delegate->GetTableAriaRowCount() != delegate->GetTableDomRowCount() ||
+       delegate->GetTableAriaColCount() != delegate->GetTableDomColCount())) {
     AddAttributeToList(ax::mojom::IntAttribute::kAriaColumnCount, "colcount",
                        attributes);
     AddAttributeToList(ax::mojom::IntAttribute::kAriaRowCount, "rowcount",
@@ -1360,9 +1360,9 @@ void AXPlatformNodeBase::ComputeAttributes(PlatformAttributeList* attributes) {
     // are 0 based, so we subtract aria-col/rowindex by 1 to compare with
     // table's physical coordinates.
     std::optional<int> aria_rowindex = delegate->GetTableCellAriaRowIndex();
-    std::optional<int> physical_rowindex = delegate->GetTableCellRowIndex();
+    std::optional<int> physical_rowindex = delegate->GetTableCellDomRowIndex();
     std::optional<int> aria_colindex = delegate->GetTableCellAriaColIndex();
-    std::optional<int> physical_colindex = delegate->GetTableCellColIndex();
+    std::optional<int> physical_colindex = delegate->GetTableCellDomColIndex();
 
     if (aria_rowindex && physical_rowindex &&
         aria_rowindex.value() - 1 != physical_rowindex.value()) {
@@ -1979,6 +1979,152 @@ AXPlatformNodeBase::AXPosition AXPlatformNodeBase::HypertextOffsetToEndpoint(
     current_hypertext_offset -= child_text_len;
   }
   return AXNodePosition::CreateNullPosition();
+}
+
+AXPlatformNodeBase::TextSelectionResult AXPlatformNodeBase::GetTextSelection(
+    TextSelection* selection) {
+  DCHECK(selection);
+
+  AXSelection unignored_selection = GetDelegate()->GetUnignoredSelection();
+
+  AXNodeID anchor_id = unignored_selection.anchor_object_id;
+  if (unignored_selection.anchor_offset == ax::mojom::kNoSelectionOffset) {
+    // This indicates there is no selection.
+    return TextSelectionResult::kNoSelection;
+  }
+
+  auto* anchor_node =
+      static_cast<AXPlatformNodeBase*>(GetDelegate()->GetFromNodeID(anchor_id));
+  if (!anchor_node) {
+    return TextSelectionResult::kFailure;
+  }
+
+  // IAccessibleTextSelectionContainer::get_selections requires selections to
+  // be cropped to the subtree on which the method is called. If an endpoint is
+  // inside this object, convert it to a hypertext offset within the endpoint
+  // object. Otherwise, crop it to this object. Callers implementing other
+  // platform APIs, including ATK/AT-SPI Document text selections, must decide
+  // whether this IA2 subtree-cropping behavior is appropriate before using
+  // this helper. `AXPlatformNodeBase::GetHypertextOffsetFromEndpoint` handles
+  // an endpoint outside this object by returning either 0 or the hypertext
+  // length; see the related comment in that method's declaration.
+
+  // TODO(accessibility): IA2 also requires no selection to be returned when
+  // the physical selection is entirely outside this subtree. The current
+  // implementation instead crops both endpoints to the same subtree boundary
+  // and returns a collapsed selection.
+
+  int anchor_offset = unignored_selection.anchor_offset;
+  if (anchor_node->IsDescendantOf(this)) {
+    anchor_offset =
+        anchor_node->GetHypertextOffsetFromEndpoint(anchor_node, anchor_offset);
+  } else {
+    anchor_offset = GetHypertextOffsetFromEndpoint(anchor_node, anchor_offset);
+    anchor_node = this;
+  }
+  DCHECK_GE(anchor_offset, 0)
+      << "This value is unexpected here, since we have already determined in "
+         "this method that anchor_object is in the accessibility tree.";
+
+  AXNodeID focus_id = unignored_selection.focus_object_id;
+  auto* focus_node =
+      static_cast<AXPlatformNodeBase*>(GetDelegate()->GetFromNodeID(focus_id));
+  if (!focus_node) {
+    return TextSelectionResult::kFailure;
+  }
+
+  int focus_offset = unignored_selection.focus_offset;
+  if (focus_node->IsDescendantOf(this)) {
+    focus_offset =
+        focus_node->GetHypertextOffsetFromEndpoint(focus_node, focus_offset);
+  } else {
+    focus_offset = GetHypertextOffsetFromEndpoint(focus_node, focus_offset);
+    focus_node = this;
+  }
+  DCHECK_GE(focus_offset, 0)
+      << "This value is unexpected here, since we have already determined in "
+         "this method that focus_object is in the accessibility tree.";
+
+  if (unignored_selection.is_backward) {
+    selection->start_object = focus_node;
+    selection->start_offset = focus_offset;
+    selection->end_object = anchor_node;
+    selection->end_offset = anchor_offset;
+    selection->start_is_active = true;
+  } else {
+    selection->start_object = anchor_node;
+    selection->start_offset = anchor_offset;
+    selection->end_object = focus_node;
+    selection->end_offset = focus_offset;
+    selection->start_is_active = false;
+  }
+
+  return TextSelectionResult::kSuccess;
+}
+
+AXPlatformNodeBase::TextSelectionResult AXPlatformNodeBase::SetTextSelection(
+    const TextSelection& selection) {
+  // TODO(accessibility): IA2 requires the endpoint objects to be descendants
+  // of the object on which the operation is called. The existing Windows
+  // behavior does not validate that requirement.
+  AXPosition start_position =
+      selection.start_object->HypertextOffsetToEndpoint(selection.start_offset)
+          ->AsDomSelectionPosition();
+  AXPosition end_position =
+      selection.end_object->HypertextOffsetToEndpoint(selection.end_offset)
+          ->AsDomSelectionPosition();
+  if (start_position->IsNullPosition() || end_position->IsNullPosition()) {
+    return TextSelectionResult::kInvalidSelection;
+  }
+  if (selection.start_is_active) {
+    std::swap(start_position, end_position);
+  }
+  return GetDelegate()->AccessibilityPerformAction(
+             CreateTextSelectionAction(start_position, end_position))
+             ? TextSelectionResult::kSuccess
+             : TextSelectionResult::kFailure;
+}
+
+AXActionData AXPlatformNodeBase::CreateTextSelectionAction(
+    const AXPosition& anchor,
+    const AXPosition& focus) {
+  DCHECK(!anchor->IsNullPosition());
+  DCHECK(!focus->IsNullPosition());
+  AXActionData action_data;
+  action_data.action = ax::mojom::Action::kSetSelection;
+  action_data.target_tree_id = anchor->tree_id();
+  action_data.anchor_node_id = anchor->anchor_id();
+  action_data.anchor_offset =
+      anchor->IsTextPosition() ? anchor->text_offset() : anchor->child_index();
+  action_data.focus_node_id = focus->anchor_id();
+  action_data.focus_offset =
+      focus->IsTextPosition() ? focus->text_offset() : focus->child_index();
+  return action_data;
+}
+
+AXPlatformNodeBase::TextSelectionResult
+AXPlatformNodeBase::ClearTextSelection() {
+  // Clear the selection by using an anchor offset of
+  // kNoSelectionOffset. If it's a plain textfield, this will
+  // collapse the selection to the caret, as plain textfields always need to
+  // have some selection.
+  AXActionData clear_action;
+  clear_action.action = ax::mojom::Action::kSetSelection;
+  clear_action.target_tree_id = GetDelegate()->GetTreeData().tree_id;
+  clear_action.anchor_node_id = GetData().id;
+  clear_action.focus_node_id = GetData().id;
+  if (GetData().IsAtomicTextField()) {
+    int caret_offset = GetCaretOffset();
+    clear_action.anchor_offset = caret_offset;
+    clear_action.focus_offset = caret_offset;
+  } else {
+    clear_action.anchor_offset = ax::mojom::kNoSelectionOffset;
+    clear_action.focus_offset = ax::mojom::kNoSelectionOffset;
+  }
+
+  return GetDelegate()->AccessibilityPerformAction(clear_action)
+             ? TextSelectionResult::kSuccess
+             : TextSelectionResult::kFailure;
 }
 
 int AXPlatformNodeBase::GetSelectionAnchor(const AXSelection* selection) {

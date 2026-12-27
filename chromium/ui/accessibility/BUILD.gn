@@ -20,11 +20,13 @@ if (is_android) {
 }
 
 mojom("ax_constants_mojo") {
+  generate_blink = true
   generate_java = true
   sources = [ "ax_constants.mojom" ]
 }
 
 mojom_component("ax_enums_mojo") {
+  generate_blink = true
   generate_java = true
   sources = [ "ax_enums.mojom" ]
 
@@ -223,7 +225,6 @@ component("accessibility_internal") {
   deps = [
     "//base",
     "//components/crash/core/common:crash_key",
-    "//third_party/cld_3/src/src:cld_3",
   ]
 
   public_deps = [
@@ -576,40 +577,44 @@ if (is_android) {
     sources = [
       "android/java/src/org/chromium/ui/accessibility/AccessibilityAutofillHelper.java",
       "android/java/src/org/chromium/ui/accessibility/AccessibilityState.java",
+      "android/java/src/org/chromium/ui/accessibility/AccessibilityStateDelegate.java",
       "android/java/src/org/chromium/ui/accessibility/AccessibilityStateDelegateImpl.java",
+      "android/java/src/org/chromium/ui/accessibility/AccessibilityStateVisibilityManager.java",
+      "android/java/src/org/chromium/ui/accessibility/ApplicationStatusAccessibilityStateVisibilityManager.java",
     ]
     deps = [
       "//base:base_java",
-      "//base:flagged_apis_java",
-      "//base:service_loader_java",
       "//build/android:build_java",
       "//third_party/androidx:androidx_annotation_annotation_jvm_java",
       "//third_party/jni_zero:jni_zero_java",
     ]
   }
 
-  robolectric_library("ui_accessibility_junit_test_support") {
+  android_library("ui_accessibility_test_support_java") {
     testonly = true
-    sources = [ "android/javatests/src/org/chromium/ui/accessibility/AccessibilityStateTestHelper.java" ]
+    sources = [
+      "android/java/src/org/chromium/ui/accessibility/FakeAccessibilityStateDelegate.java",
+      "android/javatests/src/org/chromium/ui/accessibility/AccessibilityStateTestHelper.java",
+    ]
     deps = [
       ":ax_base_java",
       "//base:base_java",
-      "//base:base_junit_test_support",
-      "//third_party/mockito:mockito_java",
+      "//build/android:build_java",
     ]
   }
 
   robolectric_library("ui_accessibility_junit_tests") {
     testonly = true
-    sources = [ "android/javatests/src/org/chromium/ui/accessibility/AccessibilityStateTest.java" ]
+    sources = [
+      "android/javatests/src/org/chromium/ui/accessibility/AccessibilityStateJUnitTestHelper.java",
+      "android/javatests/src/org/chromium/ui/accessibility/AccessibilityStateTest.java",
+    ]
     deps = [
       ":ax_base_java",
-      ":ui_accessibility_junit_test_support",
       "//base:activity_state_java",
       "//base:base_java_test_support",
       "//base:base_junit_test_support",
       "//third_party/android_deps:guava_android_java",
-      "//third_party/androidx:androidx_test_runner_java",
       "//third_party/google-truth:google_truth_java",
       "//third_party/junit",
       "//third_party/mockito:mockito_java",

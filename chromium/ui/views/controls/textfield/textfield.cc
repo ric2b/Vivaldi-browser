@@ -44,7 +44,7 @@
 #include "ui/color/color_provider.h"
 #include "ui/compositor/canvas_painter.h"
 #include "ui/compositor/compositor.h"
-#include "ui/compositor/layer.h"
+#include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/layer_tree_owner.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
@@ -228,7 +228,7 @@ Textfield::Textfield()
   GetViewAccessibility().set_needs_ax_tree_manager(true);
   auto cursor_view = std::make_unique<View>();
   cursor_view->SetPaintToLayer(ui::LAYER_SOLID_COLOR);
-  cursor_view->layer()->SetName("Textfield::CursorView");
+  cursor_view->layer()->SetName("Textfield:CursorView");
   cursor_view->GetViewAccessibility().SetIsIgnored(true);
   cursor_view_ = AddChildView(std::move(cursor_view));
   GetRenderText()->SetFontList(GetDefaultFontList());
@@ -428,6 +428,10 @@ bool Textfield::HasSelection(bool primary_only) const {
 }
 
 SkColor Textfield::GetTextColor() const {
+  if (!GetEnabled() && disabled_text_color_id_.has_value()) {
+    return GetColorProvider()->GetColor(disabled_text_color_id_.value());
+  }
+
   if (text_color_id_.has_value()) {
     return GetColorProvider()->GetColor(text_color_id_.value());
   }
@@ -438,11 +442,15 @@ SkColor Textfield::GetTextColor() const {
 
 void Textfield::SetTextColorId(std::optional<ui::ColorId> color_id) {
   text_color_id_ = color_id;
-  if (GetWidget() && color_id.has_value()) {
-    SetColor(GetColorProvider()->GetColor(color_id.value()));
-  } else if (GetWidget() && !color_id.has_value()) {
-    SetColor(GetColorProvider()->GetColor(TypographyProvider::Get().GetColorId(
-        style::CONTEXT_TEXTFIELD, GetTextStyle())));
+  if (GetWidget()) {
+    SetColor(GetTextColor());
+  }
+}
+
+void Textfield::SetDisabledTextColorId(std::optional<ui::ColorId> color_id) {
+  disabled_text_color_id_ = color_id;
+  if (GetWidget()) {
+    SetColor(GetTextColor());
   }
 }
 
@@ -473,7 +481,13 @@ bool Textfield::GetBackgroundEnabled() const {
 }
 
 void Textfield::SetBackgroundEnabled(bool enabled) {
+  if (is_background_enabled_ == enabled) {
+    return;
+  }
   is_background_enabled_ = enabled;
+  if (GetWidget()) {
+    UpdateBackgroundColor();
+  }
 }
 
 SkColor Textfield::GetSelectionTextColor() const {
@@ -2841,7 +2855,14 @@ void Textfield::UpdateDefaultBorder() {
     return;
   }
 
-  auto border = std::make_unique<views::FocusableBorder>();
+  auto border_color_id = ui::kColorTextfieldOutline;
+  if (invalid_) {
+    border_color_id = ui::kColorTextfieldOutlineInvalid;
+  } else if (!GetEnabledInViewsSubtree() || GetReadOnly()) {
+    border_color_id = ui::kColorTextfieldOutlineDisabled;
+  }
+
+  auto border = std::make_unique<views::FocusableBorder>(border_color_id);
   const LayoutProvider* provider = LayoutProvider::Get();
   border->SetInsets(gfx::Insets::TLBR(
       extra_insets_.top() +
@@ -2852,15 +2873,6 @@ void Textfield::UpdateDefaultBorder() {
           provider->GetDistanceMetric(DISTANCE_CONTROL_VERTICAL_TEXT_PADDING),
       extra_insets_.right() + provider->GetDistanceMetric(
                                   DISTANCE_TEXTFIELD_HORIZONTAL_TEXT_PADDING)));
-
-  auto border_color_id = ui::kColorTextfieldOutline;
-  if (invalid_) {
-    border_color_id = ui::kColorTextfieldOutlineInvalid;
-  } else if (!GetEnabledInViewsSubtree() || GetReadOnly()) {
-    border_color_id = ui::kColorTextfieldOutlineDisabled;
-  }
-
-  border->SetColor(border_color_id);
 
   border->SetCornerRadius(GetCornerRadius());
   View::SetBorder(std::move(border));
@@ -3323,6 +3335,10 @@ void Textfield::OnEnabledChanged() {
   }
   UpdateDefaultBorder();
 
+  if (GetWidget()) {
+    SetColor(GetTextColor());
+  }
+
   // Only expose readonly if enabled. Don't overwrite the disabled restriction.
   // However, if we re-enable a textfield that was already set to readonly,
   // we need to update the readonly state, since the disabled restriction would
@@ -3367,9 +3383,25 @@ void Textfield::DropDraggedText(
   output_drag_op = move ? DragOperation::kMove : DragOperation::kCopy;
 }
 
-float Textfield::GetCornerRadius() {
+float Textfield::GetCornerRadius() const {
+  if (corner_radius_.has_value()) {
+    return *corner_radius_;
+  }
   return LayoutProvider::Get()->GetCornerRadiusMetric(
       ShapeContextTokens::kTextfieldRadius, size());
+}
+
+void Textfield::SetCornerRadius(std::optional<float> corner_radius) {
+  if (corner_radius_ == corner_radius) {
+    return;
+  }
+  corner_radius_ = corner_radius;
+  views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
+                                                GetCornerRadius());
+  UpdateDefaultBorder();
+  if (GetWidget()) {
+    UpdateBackgroundColor();
+  }
 }
 
 void Textfield::OnGestureScrollBegin(int drag_start_location_x) {

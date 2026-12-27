@@ -14,6 +14,7 @@
 #include "app/vivaldi_resources.h"
 #include "chrome/browser/ui/browser.h"
 #include "components/infobars/content/content_infobar_manager.h"
+#include "content/public/browser/navigation_controller.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/vivaldi_infobar_delegate.h"
 #endif

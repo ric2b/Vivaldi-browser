@@ -16,6 +16,10 @@
 #include "chrome/browser/ui/android/extensions/windowing/internal/window_controller_list_observer_for_testing.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 
+// Vivaldi
+#include "chrome/browser/profiles/profile.h"
+#include "extensions/browser/process_manager.h"
+
 namespace {
 using base::android::AttachCurrentThread;
 using base::android::JavaRef;
@@ -72,6 +76,14 @@ ExtensionWindowControllerBridge::ExtensionWindowControllerBridge(
           BrowserExtensionWindowController(browser_window)) {
   java_extension_window_controller_bridge_.Reset(
       env, java_extension_window_controller_bridge);
+
+  // Vivaldi VAB-13742
+  Profile* profile = browser_window->GetProfile();
+  if (profile->IsOffTheRecord()) {
+    if (auto* process_manager = extensions::ProcessManager::Get(profile)) {
+      process_manager->MaybeCreateStartupBackgroundHosts();
+    }
+  }
 }
 
 ExtensionWindowControllerBridge::~ExtensionWindowControllerBridge() {

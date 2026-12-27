@@ -13,6 +13,7 @@
 
 #include <string>
 
+#include "base/allocator/partition_alloc_support.h"
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/functional/bind.h"
@@ -69,6 +70,15 @@ class ExitHandler {
 void ExitHandler::ExitWhenPossibleOnUIThread(int signal) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
 
+#if BUILDFLAG(IS_CHROMEOS)
+  // On ChromeOS, many shut down hangs have been seen in certain PartitionAlloc
+  // features. Make Free a Noop to prevent that. This was originally done for
+  // normal shutdowns and Googlers can read the report at
+  // go/cros-no-op-free-2024, however this was added after it was discovered
+  // signal handlers don't hit that path. See crbug.com/561483162.
+  base::allocator::MakeFreeNoOp();
+#endif
+
   // DevTools delegate's browser keeplive may prevent browser from closing so
   // remove it before proceeding because we have an explicit shutdown request.
   ChromeDevToolsManagerDelegate::AllowBrowserToClose();
@@ -77,7 +87,7 @@ void ExitHandler::ExitWhenPossibleOnUIThread(int signal) {
     // ExitHandler takes care of deleting itself.
     new ExitHandler();
   } else {
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
     switch (signal) {
       case SIGINT:
       case SIGHUP:
@@ -90,9 +100,11 @@ void ExitHandler::ExitWhenPossibleOnUIThread(int signal) {
       case SIGTERM:
         // SIGTERM is usually sent instead of SIGKILL to gracefully shutdown
         // processes.  But most systems use it as a shutdown warning, so
-        // conservatively assume that the session is ending.  If the process
-        // still doesn't quit within a bounded time, most systems will finally
-        // send SIGKILL, which we're unable to install a signal handler for.
+        // conservatively assume that the session is ending. On macOS, launchd
+        // delivers SIGTERM at logout, shutdown, reboot, or update. If the
+        // process still doesn't quit within a bounded time, most systems will
+        // finally send SIGKILL, which we're unable to install a signal handler
+        // for.
         // TODO(thomasanderson): Try to distinguish if the session is really
         // ending or not.  Maybe there's a systemd or DBus API to query.
         chrome::SessionEnding();

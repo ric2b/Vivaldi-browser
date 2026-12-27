@@ -83,20 +83,10 @@ void ChromiumImporter::StartImport(
   }
 
   if ((items & user_data_importer::FAVORITES) && !cancelled()) {
-    base::FilePath bookmarkFilePath = profile_dir_.AppendASCII("Bookmarks");
-
-    bookmarkfilename_ = bookmarkFilePath.value();
-    if (!base::PathExists(bookmarkFilePath)) {
-      // Just notify about start and end if the file doesn't exist, otherwise
-      // the end of import detection won't work.
-      bridge_->NotifyItemStarted(user_data_importer::FAVORITES);
-      bridge_->NotifyItemEnded(user_data_importer::FAVORITES);
-    } else {
-      bridge_->NotifyItemStarted(user_data_importer::FAVORITES);
-      const auto res = ImportBookMarks();
-      import_result::NotifyBridge(res, bridge_.get(),
-                                  user_data_importer::FAVORITES);
-    }
+    bridge_->NotifyItemStarted(user_data_importer::FAVORITES);
+    const auto res = ImportBookMarks();
+    import_result::NotifyBridge(res, bridge_.get(),
+                                user_data_importer::FAVORITES);
   }
 
   if ((items & user_data_importer::PASSWORDS) && !cancelled()) {

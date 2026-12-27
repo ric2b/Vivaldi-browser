@@ -38,12 +38,14 @@
 #include "components/sessions/content/content_live_tab.h"
 #include "components/sessions/core/live_tab_context.h"
 #include "components/sessions/core/serialized_navigation_entry.h"
+#include "components/sessions/core/session_id.h"
 #include "components/sessions/core/tab_restore_service.h"
 #include "components/sync_sessions/open_tabs_ui_delegate.h"
 #include "components/sync_sessions/session_sync_service.h"
 #include "components/sync_sessions/synced_session.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/url_formatter/url_formatter.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_function_dispatcher.h"
 #include "extensions/browser/extension_function_registry.h"
@@ -52,6 +54,7 @@
 #include "extensions/common/error_utils.h"
 #include "extensions/common/mojom/context_type.mojom.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/callback_android.h"
@@ -387,9 +390,13 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
     if (entry->type == sessions::tab_restore::Type::GROUP) {
       auto& group = static_cast<const sessions::tab_restore::Group&>(*entry);
       for (const auto& tab : group.tabs) {
+        // Vivaldi VAB-12623: IsRestorableInVivaldi is in the desktop-only
+        // vivaldi_session_utils; skip the filter on Android.
+#if !BUILDFLAG(IS_ANDROID)
         if (!sessions::IsRestorableInVivaldi(*tab)) {
             continue;
         } // End Vivaldi
+#endif
 
         if (result_.size() < max_results_) {
           result_.push_back(CreateSessionModel(*tab));
@@ -398,9 +405,12 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
         }
       }
     } else {
+      // Vivaldi VAB-12623: desktop-only filter; skip on Android.
+#if !BUILDFLAG(IS_ANDROID)
       if (!sessions::IsRestorableInVivaldi(*entry)) {
         continue;
       } // End Vivaldi
+#endif
 
       if (result_.size() < max_results_) {
         result_.push_back(CreateSessionModel(*entry));
@@ -479,7 +489,8 @@ void SessionsGetRecentlyClosedFunction::OnGetRecentlyClosedWindow(
     api::tabs::Tab api_tab = CreateTabModelHelper(
         tab->GetURL(), tab->GetTitle(), /*favicon_url=*/GURL(),
         base::NumberToString(tab->GetWindowId().id()), index, tab->IsPinned(),
-        tab->IsActivated(), extension(), source_context_type());
+        tab->IsActivated(), /*viv_ext_data=*/std::string(), extension(),
+        source_context_type());
     api_tabs.push_back(std::move(api_tab));
   }
 
@@ -490,7 +501,7 @@ void SessionsGetRecentlyClosedFunction::OnGetRecentlyClosedWindow(
   std::string session_id = base::NumberToString(instance_id);
   api::windows::Window window = CreateWindowModelHelper(
       std::move(api_tabs), session_id, api::windows::WindowType::kNormal,
-      api::windows::WindowState::kNormal);
+      api::windows::WindowState::kNormal, /*viv_ext_data=*/std::string());
 
   // The timestamp from Java is in milliseconds, last_modified is in seconds.
   int last_modified = window_last_modified_for_test_
@@ -831,7 +842,9 @@ SessionsRestoreFunction::RestoreMostRecentlyClosed(
   }
   std::vector<sessions::LiveTab*> restored_tabs =
       tab_restore_service->RestoreMostRecentEntry(context);
-  DCHECK(restored_tabs.size());
+  if (restored_tabs.empty()) {
+    return RespondNow(Error(kNoActiveTabError));
+  }
 
   sessions::ContentLiveTab* first_tab =
       static_cast<sessions::ContentLiveTab*>(restored_tabs[0]);
@@ -1008,17 +1021,19 @@ ExtensionFunction::ResponseAction SessionsRestoreFunction::RestoreLocalSession(
   if (!context) {
     return RespondNow(Error(kNoLiveTabContextError));
   }
-  std::vector<sessions::LiveTab*> restored_tabs =
+  std::optional<std::vector<sessions::LiveTab*>> restored_tabs =
       tab_restore_service->RestoreEntryById(
           context, SessionID::FromSerializedValue(session_id.id()),
           WindowOpenDisposition::UNKNOWN);
-  // If the ID is invalid, restored_tabs will be empty.
-  if (restored_tabs.empty()) {
+  if (!restored_tabs.has_value()) {
     return RespondNow(Error(kInvalidSessionIdError, session_id.ToString()));
+  }
+  if (restored_tabs->empty()) {
+    return RespondNow(Error(kNoActiveTabError));
   }
 
   sessions::ContentLiveTab* first_tab =
-      static_cast<sessions::ContentLiveTab*>(restored_tabs[0]);
+      static_cast<sessions::ContentLiveTab*>((*restored_tabs)[0]);
 
   // Retrieve the window through any of the tabs in restored_tabs.
   if (is_window) {

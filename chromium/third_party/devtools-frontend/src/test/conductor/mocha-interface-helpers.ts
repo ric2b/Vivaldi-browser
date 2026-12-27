@@ -6,7 +6,6 @@ import type * as Mocha from 'mocha';
 
 import {AsyncScope} from './async-scope.js';
 import {dumpCollectedErrors} from './events.js';
-import {getBrowserAndPages} from './puppeteer-state.js';
 import {ScreenshotError} from './screenshot-error.js';
 import {TestConfig} from './test_config.js';
 
@@ -44,12 +43,12 @@ export class InstrumentedTestFunction<TState = unknown> {
    * the test.
    * https://github.com/mochajs/mocha/blob/main/lib/runnable.js#L307
    */
-  static timeoutByContext = new WeakMap<Mocha.Context, number>();
+  static timeoutByContext: WeakMap<Mocha.Context, number> = new WeakMap<Mocha.Context, number>();
   /**
    * We track the initial timeouts for each functions because mocha
    * does not reset test timeout for retries.
    */
-  static timeoutByTestFunction = new WeakMap<object, number>();
+  static timeoutByTestFunction: WeakMap<object, number> = new WeakMap<object, number>();
 
   #abortController = new AbortController();
   state: TState|undefined;
@@ -184,7 +183,7 @@ export class InstrumentedTestFunction<TState = unknown> {
  * on test failures or timeouts if active pages are registered.
  */
 export class DefaultPuppeteerStateProvider implements TestStateProvider<unknown, unknown> {
-  static instance = new DefaultPuppeteerStateProvider();
+  static instance: DefaultPuppeteerStateProvider = new DefaultPuppeteerStateProvider();
 
   async createState(): Promise<unknown> {
     return undefined;
@@ -194,21 +193,11 @@ export class DefaultPuppeteerStateProvider implements TestStateProvider<unknown,
     if (error instanceof ScreenshotError || TestConfig.debug) {
       return error;
     }
-    try {
-      const {target, frontend} = getBrowserAndPages();
-      if (!target && !frontend) {
-        return error;
-      }
-      const opts = {encoding: 'base64' as 'base64'};
-      const targetScreenshot = target ? await target.screenshot(opts) : undefined;
-      const frontendScreenshot = frontend ? await frontend.screenshot(opts) : undefined;
-      return ScreenshotError.fromBase64Images(error, targetScreenshot, frontendScreenshot);
-    } catch {
-      return error;
-    }
+    // TODO: Capture frontend and target screenshots.
+    return error;
   }
 }
 
-export function makeInstrumentedTestFunction(fn: Mocha.AsyncFunc, label: string) {
+export function makeInstrumentedTestFunction(fn: Mocha.AsyncFunc, label: string): Mocha.AsyncFunc {
   return InstrumentedTestFunction.instrument(fn, label, undefined, DefaultPuppeteerStateProvider.instance);
 }

@@ -24,7 +24,7 @@
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type.h"
 #include "components/autofill/core/browser/field_types.h"
-#include "components/autofill/core/browser/webdata/autofill_table_utils.h"
+#include "components/autofill/core/browser/webdata/autofill_table_util.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/dense_set.h"
 #include "components/os_crypt/async/common/encryptor.h"
@@ -143,7 +143,7 @@ bool EntityTable::CreateTablesIfNecessary() {
 //
 // Type 1 migration can usually be handled with the functions from
 // sql/table_management_helpers.h (e.g., sql::AddColumn() or sql::DropColumn())
-// or autofill_table_utils.h.
+// or autofill_table_util.h.
 //
 // Type 2 migration may need to migrate the database's tuples. This can follow
 // the pattern
@@ -217,6 +217,14 @@ bool EntityTable::MigrateToVersion(int version,
       *update_compatible_version = true;
       return true;
     }
+    case 157: {
+      // In this version, orphaned entries in child tables
+      // (`autofill_ai_attributes` and `autofill_ai_entities_metadata`)
+      // left behind by previous non-cascading deletions are cleaned up.
+      // `*update_compatible_version` is not set because this data cleanup
+      // does not introduce any backwards-incompatible schema changes.
+      return MigrateToVersion157CleanupOrphanedEntityChildData();
+    }
   }
   return true;
 }
@@ -243,6 +251,22 @@ bool EntityTable::MigrateToVersion147AddEntitiesMetadataTable() {
                          entities_metadata::kUseDate) &&
          sql::DropColumn(*db(), entities::kTableName,
                          entities_metadata::kDateModified) &&
+         transaction.Commit();
+}
+
+bool EntityTable::MigrateToVersion157CleanupOrphanedEntityChildData() {
+  sql::Transaction transaction(db());
+  return transaction.Begin() &&
+         sql::DeleteFromTable(
+             *db(), attributes::kTableName,
+             base::StrCat({attributes::kEntityGuid, " NOT IN (SELECT ",
+                           entities::kGuid, " FROM ", entities::kTableName,
+                           ")"})) &&
+         sql::DeleteFromTable(
+             *db(), entities_metadata::kTableName,
+             base::StrCat({entities_metadata::kEntityGuid, " NOT IN (SELECT ",
+                           entities::kGuid, " FROM ", entities::kTableName,
+                           ")"})) &&
          transaction.Commit();
 }
 
@@ -351,11 +375,24 @@ bool EntityTable::AddOrUpdateEntityInstance(const EntityInstance& entity) {
 
 bool EntityTable::DeleteEntityInstances(
     EntityInstance::RecordType record_type) {
+  sql::Statement s;
+  sql::SelectBuilder(*db(), s, entities::kTableName, {entities::kGuid},
+                     /*modifiers=*/"WHERE record_type = ?");
+  s.BindInt(0, std::to_underlying(record_type));
+  std::vector<EntityInstance::EntityId> guids;
+  while (s.Step()) {
+    guids.emplace_back(s.ColumnString(0));
+  }
+  if (!s.Succeeded()) {
+    return false;
+  }
+
   sql::Transaction transaction(db());
   return transaction.Begin() &&
-         sql::DeleteWhereColumnEq(*db(), entities::kTableName,
-                                  entities::kRecordType,
-                                  static_cast<int>(record_type)) &&
+         std::ranges::all_of(guids,
+                             [this](const EntityInstance::EntityId& guid) {
+                               return RemoveEntityInstance(guid);
+                             }) &&
          transaction.Commit();
 }
 
@@ -686,9 +723,22 @@ std::optional<EntityInstance> EntityTable::ValidateInstance(
     return std::nullopt;
   }
 
+  auto record_type_data = [&] -> EntityInstance::RecordTypeData {
+    switch (*record_type) {
+      case EntityInstance::RecordType::kLocal:
+        return EntityInstance::LocalRecordTypePayload{};
+      case EntityInstance::RecordType::kServerWallet:
+        // TODO(crbug.com/560061580): Read the management URL from the DB.
+        return EntityInstance::WalletRecordTypePayload{.management_url = ""};
+      case EntityInstance::RecordType::kPersonalContext:
+        // pContext entities are not stored in `EntityTable`.
+        NOTREACHED();
+    }
+    NOTREACHED();
+  }();
   return EntityInstance(*entity_type, std::move(attributes), std::move(guid),
                         std::move(nickname), date_modified, use_count, use_date,
-                        *record_type, are_attributes_read_only,
+                        std::move(record_type_data), are_attributes_read_only,
                         frecency_override);
 }
 

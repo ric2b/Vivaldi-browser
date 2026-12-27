@@ -58,7 +58,6 @@ void DeviceMutex::Lock() {
 
     if (mRecursionStackDepth == 0) {
         DAWN_ASSERT(!isRecursive);
-        mDefer.emplace();
         mOwningThread = currentThread;
 
         double endTime = mPlatform->MonotonicallyIncreasingTime();
@@ -70,7 +69,7 @@ void DeviceMutex::Lock() {
 
         static constexpr uint64_t kAcquireTimeMetricSampleCount = 100;
         if (mAcquireCount >= kAcquireTimeMetricSampleCount) {
-            double avgTimeUs = (mAcquireTimeSum / mAcquireCount) * 1'000'000.0;
+            double avgTimeUs = (mAcquireTimeSum / static_cast<double>(mAcquireCount)) * 1'000'000.0;
             double maxTimeUs = mAcquireTimeMax * 1'000'000.0;
 
             DAWN_HISTOGRAM_CUSTOM_MICROSECOND_TIMES(mPlatform, "DeviceLockAcquireTimeAvgUs",
@@ -87,13 +86,9 @@ void DeviceMutex::Lock() {
 }
 
 void DeviceMutex::Unlock() {
-    // Optional Defer here is used to destroy the Defer object after releasing the lock.
-    std::optional<class Defer> defer;
-
     mRecursionStackDepth--;
     if (mRecursionStackDepth == 0) {
         mOwningThread = std::thread::id();
-        defer.swap(mDefer);
     }
     RecursiveMutex::Unlock();
 }

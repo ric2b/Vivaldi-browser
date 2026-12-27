@@ -3066,6 +3066,10 @@ fn main() {
 TEST_P(ShaderTests, SkiaGraphiteVertexShaderBugOnIntelGen9) {
     DAWN_TEST_UNSUPPORTED_IF(IsCompatibilityMode());
 
+    // TODO(crbug.com/563423066): On D3D12 WARP with DXC (DXIL), WARP's ShaderJIT crashes in
+    // Implement_DXIL_ShuffleVector.
+    DAWN_SUPPRESS_TEST_IF(IsD3D12() && IsWARP());
+
     // This test uses a shader derived from Skia's analytic rrect rendering.
     // It is complex and uses a large number of vertex attributes.
     // The vertex shader calculates the position and other data needed for the rounded rectangle.
@@ -3522,7 +3526,7 @@ fn main(in : FSIn) -> @location(0) vec4f {
         float mat1[3];
         float mat2[3];
     };
-    static_assert(sizeof(Vertex) == 136, "");
+    static_assert(sizeof(Vertex) == 136);
 
     std::vector<Vertex> vertexData = {
         {/*cornerID*/ 0,
@@ -3728,6 +3732,65 @@ fn main(in : FSIn) -> @location(0) vec4f {
     readbackBuffer.Unmap();
 }
 
+// Regression test for a bug on Xclipse GPUs that affects certain combinations of bitwise operations
+// and select builtins.
+// https://crbug.com/542268656
+TEST_P(ShaderTests, XclipseBitwiseAndSelectBuiltinBug) {
+    wgpu::ComputePipelineDescriptor pDesc;
+    pDesc.compute.module = utils::CreateShaderModule(device, R"(
+@group(0) @binding(0) var<storage> inputs: array<u32>;
+@group(0) @binding(1) var<storage, read_write> outputs: array<u32>;
+
+@compute @workgroup_size(16)
+fn main(@builtin(global_invocation_id) global_invocation_id: vec3u) {
+    let in_index = global_invocation_id.x;
+    if (in_index >= 3) {
+        return;
+    }
+
+    let value = (inputs[in_index] >> 24u) & 0xff;
+    let edge = value & 0xfu;
+
+    let out_index = select(
+      select(0u, 1u, edge == 0u),
+      2u,
+      edge == 8u
+    );
+
+    outputs[out_index] = in_index;
+}
+)");
+    wgpu::ComputePipeline pipeline = device.CreateComputePipeline(&pDesc);
+
+    std::vector<uint32_t> inputValues = {
+        0u << 24u,  // edge=0 -> out_index=1 -> writes 0 at outputs[1]
+        3u << 24u,  // edge=3 -> out_index=0 -> writes 1 at outputs[0]
+        8u << 24u,  // edge=8 -> out_index=2 -> writes 2 at outputs[2]
+    };
+    wgpu::Buffer inputBuffer = utils::CreateBufferFromData(device, inputValues.data(),
+                                                           inputValues.size() * sizeof(uint32_t),
+                                                           wgpu::BufferUsage::Storage);
+
+    wgpu::Buffer outputBuffer = CreateBuffer(inputValues.size());
+
+    wgpu::BindGroup bg = utils::MakeBindGroup(device, pipeline.GetBindGroupLayout(0),
+                                              {{0, inputBuffer}, {1, outputBuffer}});
+
+    wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+    wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+    pass.SetBindGroup(0, bg);
+    pass.SetPipeline(pipeline);
+    pass.DispatchWorkgroups(1);
+    pass.End();
+
+    wgpu::CommandBuffer commands = encoder.Finish();
+    queue.Submit(1, &commands);
+
+    EXPECT_BUFFER_U32_EQ(1u, outputBuffer, 0);
+    EXPECT_BUFFER_U32_EQ(0u, outputBuffer, 4);
+    EXPECT_BUFFER_U32_EQ(2u, outputBuffer, 8);
+}
+
 DAWN_INSTANTIATE_TEST(ShaderTests,
                       D3D11Backend(),
                       D3D12Backend(),
@@ -3737,7 +3800,7 @@ DAWN_INSTANTIATE_TEST(ShaderTests,
                       OpenGLESBackend(),
                       OpenGLBackend({"disable_symbol_renaming"}),
                       OpenGLESBackend({"disable_symbol_renaming"}),
-                      OpenGLESBackend({"gl_use_array_length_from_uniform"}),
+                      OpenGLESBackend({"gl_use_array_length_from_immediate"}),
                       VulkanBackend(),
                       WebGPUBackend());
 

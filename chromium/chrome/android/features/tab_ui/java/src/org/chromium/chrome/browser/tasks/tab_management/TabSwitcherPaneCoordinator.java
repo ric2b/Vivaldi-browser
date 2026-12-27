@@ -67,7 +67,9 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabFavicon;
 import org.chromium.chrome.browser.tab.TabId;
+import org.chromium.chrome.browser.tab_ui.MultiThumbnailCardProvider;
 import org.chromium.chrome.browser.tab_ui.RecyclerViewPosition;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tab_ui.TabListMode;
@@ -84,9 +86,13 @@ import org.chromium.chrome.browser.tasks.tab_management.TabGridItemLongPressOrch
 import org.chromium.chrome.browser.tasks.tab_management.TabListCoordinator.DragObserver;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator.TabListEditorController;
 import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.TabListItemOnClickListenerProvider;
+import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.TabListLayoutType;
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherMessageManager.MessageUpdateObserver;
-import org.chromium.chrome.browser.tasks.tab_management.pinned_tabs_strip.PinnedTabStripCoordinator;
+import org.chromium.chrome.browser.tasks.tab_management.labels.SendTabToSelfTabLabeller;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabGroupLabeller;
+import org.chromium.chrome.browser.tasks.tab_management.pinned_tabs.PinnedTabStripCoordinator;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
+import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.undo_tab_close_snackbar.UndoBarThrottle;
 import org.chromium.chrome.tab_ui.R;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
@@ -172,9 +178,6 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             new TabModelObserver() {
                 @Override
                 public void didChangePinState(Tab tab) {
-                    if (mPinnedTabsCoordinator == null) {
-                        return;
-                    }
                     if (isAnyTabPinned()) {
                         if (mHubSearchBoxVisibilitySupplier.get()) {
                             // If search box is visible either we are at the start of the recycler
@@ -194,16 +197,14 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                 @Override
                 public void onLayoutChange(
                         View view, int i, int i1, int i2, int i3, int i4, int i5, int i6, int i7) {
-                    if (mPinnedTabsCoordinator != null) {
-                        updatePinnedTabsStripOnScroll(
-                                /* shouldShowSearchBox= */ true, /* forced= */ true);
-                    }
                     mTabListCoordinator.getContainerView().removeOnLayoutChangeListener(this);
+                    view.post(
+                            () ->
+                                    updatePinnedTabsStripOnScroll(
+                                            /* shouldShowSearchBox= */ true, /* forced= */ true));
                 }
             };
 
-    private final TabGridItemLongPressOrchestrator.OnLongPressTabItemEventListener
-            mLongPressItemEventListener = this::onLongPressOnTabCard;
     private final Activity mActivity;
     private final ProfileProvider mProfileProvider;
     private final Callback<Boolean> mOnVisibilityChanged = this::onVisibilityChanged;
@@ -245,8 +246,8 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
     private final SettableNonNullObservableSupplier<Float> mSearchBoxVisibilityFractionSupplier =
             ObservableSuppliers.createNonNull(0.0f);
     private final @Nullable ImageView mPaneHairline;
-    private final @Nullable PinnedTabStripCoordinator mPinnedTabsCoordinator;
-    private final @Nullable DirectionalScrollListener mSearchBoxVisibilityScrollListener;
+    private final @Nullable DataSharingTabManager mDataSharingTabManager;
+    private final PinnedTabStripCoordinator mPinnedTabsCoordinator;
     private @Nullable TabGridContextMenuCoordinator mContextMenuCoordinator;
     private @Nullable TabGroupListBottomSheetCoordinator mTabGroupListBottomSheetCoordinator;
 
@@ -267,6 +268,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
      * @param tabContentManager For management of thumbnails.
      * @param browserControlsStateProvider For determining thumbnail size.
      * @param scrimManager The scrim component to use for the tab grid dialog.
+     * @param snackbarManager The activity-level {@link SnackbarManager}.
      * @param modalDialogManager The modal dialog manager for the activity.
      * @param bottomSheetController The {@link BottomSheetController} for the current activity.
      * @param dataSharingTabManager The {@link} DataSharingTabManager managing communication between
@@ -298,6 +300,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             TabContentManager tabContentManager,
             BrowserControlsStateProvider browserControlsStateProvider,
             ScrimManager scrimManager,
+            SnackbarManager snackbarManager,
             ModalDialogManager modalDialogManager,
             BottomSheetController bottomSheetController,
             DataSharingTabManager dataSharingTabManager,
@@ -319,13 +322,14 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             Callback<@Nullable View> setOverlayViewCallback,
             @Nullable TabSwitcherDragHandler tabSwitcherDragHandler,
             SettableNonNullObservableSupplier<Boolean> hubSearchBoxVisibilitySupplier) {
-        try (TraceEvent e = TraceEvent.scoped("TabSwitcherPaneCoordinator.constructor")) {
+        try (TraceEvent _ = TraceEvent.scoped("TabSwitcherPaneCoordinator.constructor")) {
             mProfileProvider = profileProvider;
             mIsVisibleSupplier = isVisibleSupplier;
             mIsAnimatingSupplier = isAnimatingSupplier;
             mActivity = activity;
             mModalDialogManager = modalDialogManager;
             mBottomSheetController = bottomSheetController;
+            mDataSharingTabManager = dataSharingTabManager;
             mParentView = parentView;
             mOnDestroyed = onDestroyed;
             mEdgeToEdgeSupplier = edgeToEdgeSupplier;
@@ -345,9 +349,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                             .with(MODE, mode)
                             .with(FETCH_VIEW_BY_INDEX_CALLBACK, (f) -> mFetchViewByIndex = f)
                             .with(GET_VISIBLE_RANGE_CALLBACK, (f) -> mGetVisibleIndex = f)
-                            .with(
-                                    IS_SCROLLING_SUPPLIER_CALLBACK,
-                                    (f) -> mIsScrollingSupplier.set(f))
+                            .with(IS_SCROLLING_SUPPLIER_CALLBACK, mIsScrollingSupplier::set)
                             .with(
                                     PAGE_KEY_LISTENER,
                                     event ->
@@ -380,7 +382,6 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                                                 dataSharingTabManager,
                                                 tabModelSupplier,
                                                 tabContentManager,
-                                                resetHandler,
                                                 getTabListItemOnClickListenerProvider(),
                                                 TabSwitcherPaneCoordinator.this
                                                         ::getTabGridDialogAnimationSourceView,
@@ -422,7 +423,8 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                             activity,
                             browserControlsStateProvider,
                             tabContentManager,
-                            tabModelSupplier);
+                            tabModelSupplier,
+                            TabFavicon::getBitmap);
 
             var recyclerViewTimer = new UptimeMillisTimer();
 
@@ -439,10 +441,10 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                             mModalDialogManager,
                             tabModelSupplier,
                             mMultiThumbnailCardProvider,
-                            /* actionOnRelatedTabs= */ true,
+                            TabListLayoutType.GROUPED,
                             dataSharingTabManager,
                             getTabListItemOnClickListenerProvider(),
-                            /* dialogHandler= */ null,
+                            /* ungroupBarStatusHandler= */ null,
                             TabProperties.TabActionState.CLOSABLE,
                             /* selectionDelegateProvider= */ null,
                             this::getPriceWelcomeMessageController,
@@ -466,7 +468,9 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                             TabListEditorCoordinator.UNLIMITED_SELECTION,
                             false);
             mTabListCoordinator = tabListCoordinator;
-            tabListCoordinator.setOnLongPressTabItemEventListener(mLongPressItemEventListener);
+            TabGridItemLongPressOrchestrator.OnLongPressTabItemEventListener
+                    longPressItemEventListener = this::onLongPressOnTabCard;
+            tabListCoordinator.setOnLongPressTabItemEventListener(longPressItemEventListener);
 
             TabListRecyclerView recyclerView = tabListCoordinator.getContainerView();
             // Create a `FrameLayout` to hold both the pinned tab strip and the regular tab
@@ -483,9 +487,6 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             FrameLayout tabListContainer = layout.findViewById(R.id.tab_list_container);
             tabListContainer.addView(recyclerView);
             mPaneHairline = layout.findViewById(R.id.pane_hairline);
-
-            maybeMakeSpaceForSearchBar();
-            mActivity.registerComponentCallbacks(mComponentsCallbacks);
 
             // TODO(crbug.com/436614730): Inline the view construction once feature is launched.
             // Create and set up the pinned tab strip, and add it as a sibling of the regular tab
@@ -511,6 +512,9 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             FrameLayout pinnedTabsContainer = layout.findViewById(R.id.pinned_tabs_container);
             pinnedTabsContainer.addView(pinnedTabStripRecyclerView);
 
+            maybeMakeSpaceForSearchBar();
+            mActivity.registerComponentCallbacks(mComponentsCallbacks);
+
             if (DeviceInfo.isXr()) {
                 recyclerView.setVerticalFadingEdgeEnabled(true);
                 recyclerView.setFadingEdgeLength(XR_FADING_EDGE_LENGTH_PX);
@@ -524,7 +528,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             recyclerView.setBackgroundColor(Color.TRANSPARENT);
             recyclerView.addOnScrollListener(mTabListOnScrollListener);
 
-            mSearchBoxVisibilityScrollListener =
+            @Nullable DirectionalScrollListener searchBoxVisibilityScrollListener =
                     new DirectionalScrollListener(
                             () -> {
                                 // Swipe down -> Moving towards top of list.
@@ -546,14 +550,13 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                             super.onScrollStateChanged(recyclerView, newState);
 
                             if (newState == RecyclerView.SCROLL_STATE_IDLE) {
-                                assert mPinnedTabsCoordinator != null;
                                 if (isAnyTabPinned()) {
                                     mPinnedTabsCoordinator.onScrolled();
                                 }
                             }
                         }
                     };
-            recyclerView.addOnScrollListener(mSearchBoxVisibilityScrollListener);
+            recyclerView.addOnScrollListener(searchBoxVisibilityScrollListener);
             recyclerView.addOnScrollListener(scrollStateChangedListener);
 
             // TODO(agrieve): mTabModelSupplier can be changed to be NonNull assuming
@@ -586,22 +589,24 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                     "Android.TabSwitcher.SetupRecyclerView.Time",
                     recyclerViewTimer.getElapsedMillis());
 
-            TabListEditorManager tabListEditorManager =
+            mTabListEditorManager =
                     new TabListEditorManager(
                             activity,
                             mModalDialogManager,
                             coordinatorView,
-                            /* rootView= */ parentView,
+                            snackbarManager,
                             browserControlsStateProvider,
                             tabModelSupplier,
                             tabContentManager,
                             tabListCoordinator,
                             bottomSheetController,
-                            mode,
                             onTabGroupCreation,
                             desktopWindowStateManager,
-                            mEdgeToEdgeSupplier);
-            mTabListEditorManager = tabListEditorManager;
+                            mEdgeToEdgeSupplier,
+                            () ->
+                                    mDataSharingTabManager != null
+                                            ? mDataSharingTabManager.getTabGroupUiActionHandler()
+                                            : null);
             mMediator.setTabListEditorControllerSupplier(
                     mTabListEditorManager.getControllerSupplier());
 
@@ -714,9 +719,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             mTabModelSupplier.get().removeObserver(mTabModelObserver);
         }
 
-        if (mPinnedTabsCoordinator != null) {
-            mPinnedTabsCoordinator.destroy();
-        }
+        mPinnedTabsCoordinator.destroy();
         mActivity.unregisterComponentCallbacks(mComponentsCallbacks);
     }
 
@@ -734,13 +737,8 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             return true;
         }
 
-        if (mPinnedTabsCoordinator != null) {
-            TabListRecyclerView pinnedRecyclerView =
-                    mPinnedTabsCoordinator.getPinnedTabsRecyclerView();
-            return isTouchOnRecyclerViewItem(pinnedRecyclerView, x, y);
-        }
-
-        return false;
+        TabListRecyclerView pinnedRecyclerView = mPinnedTabsCoordinator.getPinnedTabsRecyclerView();
+        return isTouchOnRecyclerViewItem(pinnedRecyclerView, x, y);
     }
 
     private boolean isTouchOnRecyclerViewItem(TabListRecyclerView recyclerView, float x, float y) {
@@ -775,7 +773,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
 
     /** Post native initialization. */
     public void initWithNative() {
-        try (TraceEvent e = TraceEvent.scoped("TabSwitcherPaneCoordinator.initWithNative")) {
+        try (TraceEvent _ = TraceEvent.scoped("TabSwitcherPaneCoordinator.initWithNative")) {
             Profile originalProfile = mProfileProvider.getOriginalProfile();
             mTabListCoordinator.initWithNative(originalProfile);
             mMultiThumbnailCardProvider.initWithNative(originalProfile);
@@ -881,11 +879,6 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
     /** Set the tab switcher's RecyclerViewPosition. */
     public void setTabSwitcherRecyclerViewPosition(RecyclerViewPosition position) {
         mTabListCoordinator.setRecyclerViewPosition(position);
-    }
-
-    /** Returns the {@link Rect} of the recyclerview in global coordinates. */
-    public Rect getRecyclerViewRect() {
-        return mTabListCoordinator.getRecyclerViewLocation();
     }
 
     /**
@@ -1073,7 +1066,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
         if (tabId == Tab.INVALID_TAB_ID) return null;
 
         TabListCoordinator coordinator = mTabListCoordinator;
-        int index = coordinator.getIndexForTabIdWithRelatedTabs(tabId);
+        int index = coordinator.getIndexFromTabId(tabId);
         ViewHolder sourceViewHolder =
                 coordinator.getContainerView().findViewHolderForAdapterPosition(index);
         // TODO(crbug.com/41479135): This is band-aid fix that will show basic fade-in/fade-out
@@ -1091,13 +1084,13 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                     mTabListCoordinator,
                     mParentView,
                     /* priceWelcomeMessageReviewActionProvider= */ mMediator,
-                    (tabId) -> mMediator.onTabSelecting(tabId, false));
+                    mMediator::onTabSelecting);
             mMessageManager.addObserver(mMessageUpdateObserver);
             if (priceWelcomeMessageController != null) {
                 priceWelcomeMessageController.addObserver(mPriceMessageUpdateObserver);
             }
             updateBottomPadding();
-            mTabListCoordinator.prepareTabSwitcherPaneView();
+            mTabListCoordinator.prepareTabListView();
         } else {
             mMessageManager.removeObserver(mMessageUpdateObserver);
             if (priceWelcomeMessageController != null) {
@@ -1141,35 +1134,9 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
         }
     }
 
-    /** Returns the container view property model for testing. */
-    PropertyModel getContainerViewModelForTesting() {
-        return mContainerViewModel;
-    }
-
-    /** Returns the dialog controller for testing. */
-    @Nullable DialogController getTabGridDialogControllerForTesting() {
-        return mDialogControllerSupplier.get();
-    }
-
-    /** Return the Edge to edge pad adjuster. */
-    EdgeToEdgePadAdjuster getEdgeToEdgePadAdjusterForTesting() {
-        return mEdgeToEdgePadAdjuster;
-    }
-
-    @Nullable PinnedTabStripCoordinator getPinnedTabsCoordinatorForTesting() {
-        return mPinnedTabsCoordinator;
-    }
-
-    public @Nullable DirectionalScrollListener getDirectionalScrollListenerForTesting() {
-        return mSearchBoxVisibilityScrollListener;
-    }
-
-    /* package */ @Nullable TabGridDialogCoordinator getTabGridDialogCoordinatorForTesting() {
-        return mTabGridDialogCoordinator;
-    }
-
-    public ComponentCallbacks getComponentsCallbacksForTesting() {
-        return mComponentsCallbacks;
+    /** Prepares the tab switcher for hiding by detaching observers before exit animation. */
+    void prepareHiding() {
+        mTabListCoordinator.prepareHiding();
     }
 
     void showQuickDeleteAnimation(Runnable onAnimationEnd, List<Tab> tabs) {
@@ -1178,14 +1145,12 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                     onAnimationEnd.run();
                     // Update the pinned tabs bar, as there might be movement of items in the
                     // recycler view.
-                    if (mPinnedTabsCoordinator != null) mPinnedTabsCoordinator.onScrolled();
+                    mPinnedTabsCoordinator.onScrolled();
                 };
         mTabListCoordinator.showQuickDeleteAnimation(onAnimEnd, tabs);
 
         // Reveal the search bar if needed.
-        if (mPinnedTabsCoordinator != null) {
-            updatePinnedTabsStripOnScroll(/* shouldShowSearchBox= */ true, /* forced= */ false);
-        }
+        updatePinnedTabsStripOnScroll(/* shouldShowSearchBox= */ true, /* forced= */ false);
     }
 
     /** Returns the filter index of a tab from its view index. */
@@ -1231,7 +1196,11 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                         tabModel,
                         mBottomSheetController,
                         /* supportsShowNewGroup= */ true,
-                        /* destroyOnHide= */ false);
+                        /* destroyOnHide= */ false,
+                        /* windowAndroid= */ null,
+                        mDataSharingTabManager != null
+                                ? mDataSharingTabManager.getTabGroupUiActionHandler()
+                                : null);
 
         ShowTabListEditor showTabListEditor =
                 tabId -> {
@@ -1261,13 +1230,15 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
     }
 
     private void addOnLayoutChangedAfterInitialScrollListener() {
-        mTabListCoordinator
-                .getContainerView()
-                .addOnLayoutChangeListener(mOnLayoutChangedAfterInitialScrollListener);
+        TabListRecyclerView containerView = mTabListCoordinator.getContainerView();
+        containerView.addOnLayoutChangeListener(mOnLayoutChangedAfterInitialScrollListener);
+        containerView.post(
+                () ->
+                        updatePinnedTabsStripOnScroll(
+                                /* shouldShowSearchBox= */ true, /* forced= */ true));
     }
 
     private void updatePinnedTabsStripOnScroll(boolean shouldShowSearchBox, boolean forced) {
-        assert mPinnedTabsCoordinator != null;
         mPinnedTabsCoordinator.onScrolled();
         if (shouldShowSearchBox || mPinnedTabsCoordinator.isPinnedTabsBarVisible()) {
             mMediator.maybeTranslatePinnedStrip(shouldShowSearchBox, forced);
@@ -1279,15 +1250,11 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
         boolean isTabletOrLandscape = HubUtils.isScreenWidthTablet(config.screenWidthDp);
         mMediator.setIsTabletOrLandscape(isTabletOrLandscape);
         if (isTabletOrLandscape) {
-            if (mPinnedTabsCoordinator != null) {
-                mMediator.maybeTranslatePinnedStrip(
-                        /* shouldShowSearchBox= */ false, /* forced= */ true);
-            }
+            mMediator.maybeTranslatePinnedStrip(
+                    /* shouldShowSearchBox= */ false, /* forced= */ true);
         } else {
-            if (mPinnedTabsCoordinator != null) {
-                mMediator.maybeTranslatePinnedStrip(
-                        /* shouldShowSearchBox= */ true, /* forced= */ true);
-            }
+            mMediator.maybeTranslatePinnedStrip(
+                    /* shouldShowSearchBox= */ true, /* forced= */ true);
         }
     }
 
@@ -1300,5 +1267,32 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             mContainerViewModel.set(
                     TabListContainerProperties.IS_NON_ZERO_Y_OFFSET, isYOffsetNonZero);
         }
+    }
+
+    /** Returns the container view property model for testing. */
+    PropertyModel getContainerViewModelForTesting() {
+        return mContainerViewModel;
+    }
+
+    /** Returns the dialog controller for testing. */
+    @Nullable DialogController getTabGridDialogControllerForTesting() {
+        return mDialogControllerSupplier.get();
+    }
+
+    /** Return the Edge to edge pad adjuster. */
+    EdgeToEdgePadAdjuster getEdgeToEdgePadAdjusterForTesting() {
+        return mEdgeToEdgePadAdjuster;
+    }
+
+    PinnedTabStripCoordinator getPinnedTabsCoordinatorForTesting() {
+        return mPinnedTabsCoordinator;
+    }
+
+    /* package */ @Nullable TabGridDialogCoordinator getTabGridDialogCoordinatorForTesting() {
+        return mTabGridDialogCoordinator;
+    }
+
+    public ComponentCallbacks getComponentsCallbacksForTesting() {
+        return mComponentsCallbacks;
     }
 }

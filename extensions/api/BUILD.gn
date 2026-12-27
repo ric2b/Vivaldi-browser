@@ -5,6 +5,8 @@ import("//chromium/build/config/features.gni")
 import("//build/config/compiler/compiler.gni")
 import("//build/config/ui.gni")
 
+assert(!is_android)
+
 config("delay_load_mf") {
   ldflags = [ "/DELAYLOAD:mfplat.dll" ]
 }
@@ -85,6 +87,7 @@ static_library("apis") {
     "//chrome/browser/ui/zoom",
     "//chrome/common:actor_webui_mojom",
     "//chrome/common:buildflags",
+    "//chrome/common/apps/platform_apps",
     "//chrome/common/extensions/api",
     "//components/autofill/content/common/mojom",
     "//components/autofill/core/common",
@@ -96,6 +99,7 @@ static_library("apis") {
     "//components/browser_sync",
     "//components/infobars/core",
     "//components/javascript_dialogs",
+    "//components/keep_alive_registry",
     "//components/keyed_service/content",
     "//components/language/core/browser",
     "//components/media_router/common/mojom:media_router",
@@ -110,6 +114,7 @@ static_library("apis") {
     "//components/sync",
     "//components/sync_device_info",
     "//components/version_info",
+    "//components/web_modal",
     "//components/webapps/common:mojo_bindings",
     "//components/zoom",
 
@@ -124,6 +129,7 @@ static_library("apis") {
     "//printing/buildflags",
     "//skia",
     "//third_party/blink/public:blink_headers",
+    "//third_party/re2",
 
     #"//third_party/blink/renderer/platform",
     "//ui/shell_dialogs",
@@ -137,6 +143,7 @@ static_library("apis") {
     "//vivaldi/components/datasource:resource_reader",
     "//vivaldi/components/direct_match:browser",
     "//vivaldi/components/ext_data",
+    "//vivaldi/extensions/ext_data",
 
     #"//vivaldi/menus",
     "//vivaldi/components/notes",
@@ -144,6 +151,7 @@ static_library("apis") {
     "//vivaldi/components/page_actions",
     "//vivaldi/contact",
     "//vivaldi/extensions:vivaldi_extension_component_wrapper",
+    "//vivaldi/extensions/api/protonvpn",
     "//vivaldi/extensions/helper",
     "//vivaldi/extensions/helper:app_helper",
     "//vivaldi/extensions/schema",
@@ -229,8 +237,6 @@ static_library("apis") {
     "pip_private/pip_private_api.h",
     "prefs/prefs_api.cc",
     "prefs/prefs_api.h",
-    "protonvpn/protonvpn_api.cc",
-    "protonvpn/protonvpn_api.h",
     "reading_list_private/reading_list_private_api.cc",
     "reading_list_private/reading_list_private_api.h",
     "runtime_private/runtime_private_api.cpp",
@@ -251,6 +257,8 @@ static_library("apis") {
     "tabs_private/tabs_motion_helper.h",
     "tabs_private/tabs_private_api.cc",
     "tabs_private/tabs_private_api.h",
+    "tabs_private/tabs_private_api_helper.cc",
+    "tabs_private/tabs_private_api_helper.h",
     "theme_private/theme_private_api.cc",
     "theme_private/theme_private_api.h",
     "thumbnails/thumbnails_api.cc",

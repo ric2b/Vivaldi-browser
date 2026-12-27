@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use crate::encoder::*;
+use crate::internal_utils::u32_from_usize;
 
 // Implementation for ISO/IEC 23008-12 3rd edition AMD 2 Low-overhead image file format.
 // See drafts at https://www.mpeg.org/standards/MPEG-H/12/.
@@ -24,9 +25,14 @@ pub fn is_mini_compatible(enc: &Encoder) -> bool {
         return false;
     }
 
-    // TODO: b/456440247 - Implement with JPEG XL.
-    if enc.settings.codec_choice.actual() != CodecChoice::Aom {
-        return false;
+    match enc.settings.codec_choice.actual() {
+        // Supported codecs and formats:
+        CodecChoice::Aom => {}
+        #[cfg(feature = "avm")]
+        CodecChoice::Avm => {}
+
+        // TODO: b/456440247 - Implement with JPEG XL.
+        _ => return false,
     }
 
     // TODO: b/434944440 - Return false if there is any sample transform recipe.
@@ -57,7 +63,9 @@ pub fn is_mini_compatible(enc: &Encoder) -> bool {
     let tmap = &enc.items.iter().find(|item| item.item_type == "tmap");
     if let Some(tmap) = tmap {
         // Minus one because of the prepended version field which is not part of the MinimizedImageBox syntax.
-        let metadata_payload_size = tmap.metadata_payload.len().checked_sub(1).unwrap();
+        let Some(metadata_payload_size) = tmap.metadata_payload.len().checked_sub(1) else {
+            return false;
+        };
         if metadata_payload_size >= (1 << 20) {
             return false;
         }
@@ -117,31 +125,40 @@ pub fn is_mini_compatible(enc: &Encoder) -> bool {
             assert!(color_item.is_none());
             color_item = Some(item);
             // main_item_data_size_minus1
-            if item.samples.len() != 1 || item.samples[0].data.len() > (1 << 28) {
+            if item.samples.len() != 1 || item.samples[0].sample_data().len() > (1 << 28) {
                 return false;
             }
-            if !matches!(item.codec_configuration, Some(CodecConfiguration::Av1(_))) {
-                return false;
+            match item.codec_configuration {
+                Some(CodecConfiguration::Av1(_)) => {}
+                #[cfg(feature = "avm")]
+                Some(CodecConfiguration::Av2(_)) => {}
+                _ => return false,
             }
             continue; // The primary item can be stored in the MinimizedImageBox.
         }
         if item.category == Category::Alpha && item.iref_to_id == Some(enc.primary_item_id) {
             // alpha_item_data_size
-            if item.samples.len() != 1 || item.samples[0].data.len() >= (1 << 28) {
+            if item.samples.len() != 1 || item.samples[0].sample_data().len() >= (1 << 28) {
                 return false;
             }
-            if !matches!(item.codec_configuration, Some(CodecConfiguration::Av1(_))) {
-                return false;
+            match item.codec_configuration {
+                Some(CodecConfiguration::Av1(_)) => {}
+                #[cfg(feature = "avm")]
+                Some(CodecConfiguration::Av2(_)) => {}
+                _ => return false,
             }
             continue; // The alpha auxiliary item can be stored in the MinimizedImageBox.
         }
         if item.category == Category::Gainmap {
             // gainmap_item_data_size
-            if item.samples.len() != 1 || item.samples[0].data.len() >= (1 << 28) {
+            if item.samples.len() != 1 || item.samples[0].sample_data().len() >= (1 << 28) {
                 return false;
             }
-            if !matches!(item.codec_configuration, Some(CodecConfiguration::Av1(_))) {
-                return false;
+            match item.codec_configuration {
+                Some(CodecConfiguration::Av1(_)) => {}
+                #[cfg(feature = "avm")]
+                Some(CodecConfiguration::Av2(_)) => {}
+                _ => return false,
             }
             continue; // The gainmap input image item can be stored in the MinimizedImageBox.
         }
@@ -186,7 +203,12 @@ impl Encoder {
     pub(crate) fn write_ftyp_and_mini(&self, stream: &mut OStream) -> AvifResult<()> {
         stream.start_box("ftyp")?;
         stream.write_string(&String::from("mif3"))?; // unsigned int(32) major_brand;
-        stream.write_string(&String::from("avif"))?; // unsigned int(32) minor_version;
+        stream.write_string(&String::from(match self.settings.codec_choice.actual() {
+            CodecChoice::Aom => "avif",
+            #[cfg(feature = "avm")]
+            CodecChoice::Avm => "av2f",
+            _ => return AvifError::not_implemented(),
+        }))?; // unsigned int(32) minor_version;
         stream.finish_box()?;
         self.write_mini(stream)
     }
@@ -196,7 +218,7 @@ impl Encoder {
             .items
             .iter()
             .find(|item| item.id == self.primary_item_id)
-            .unwrap();
+            .ok_or(AvifError::UnknownError("primary item not found".into()))?;
         let alpha_item = self.items.iter().find(|item| {
             item.category == Category::Alpha && item.iref_to_id == Some(self.primary_item_id)
         });
@@ -205,9 +227,29 @@ impl Encoder {
             .iter()
             .find(|item| item.category == Category::Gainmap);
 
-        let color_data = &color_item.samples.first().unwrap().data;
-        let alpha_data = alpha_item.map(|item| &item.samples.first().unwrap().data);
-        let gainmap_data = gainmap_item.map(|item| &item.samples.first().unwrap().data);
+        let color_data = color_item
+            .samples
+            .first()
+            .ok_or(AvifError::UnknownError("color item has no sample".into()))?
+            .sample_data();
+        let alpha_data = match alpha_item {
+            Some(item) => Some(
+                item.samples
+                    .first()
+                    .ok_or(AvifError::UnknownError("alpha item has no sample".into()))?
+                    .sample_data(),
+            ),
+            None => None,
+        };
+        let gainmap_data = match gainmap_item {
+            Some(item) => Some(
+                item.samples
+                    .first()
+                    .ok_or(AvifError::UnknownError("gainmap item has no sample".into()))?
+                    .sample_data(),
+            ),
+            None => None,
+        };
 
         let image = &self.image_metadata;
         let gainmap_image = &self.gainmap_image_metadata;
@@ -256,20 +298,23 @@ impl Encoder {
 
         let orientation_minus1 = image_irot_imir_to_exif_orientation(image)? - 1;
 
-        let infe_type;
-        let codec_config_type;
-        let has_explicit_codec_types;
-        if matches!(
-            color_item.codec_configuration,
-            Some(CodecConfiguration::Av1(_))
-        ) {
-            infe_type = "av01";
-            codec_config_type = "av1C";
-            has_explicit_codec_types = false;
-        } else {
-            // TODO: b/437292541 - Support AVM (av02/av2C)
-            return AvifError::not_implemented();
-        }
+        let (infe_type, codec_config_type, has_explicit_codec_types, codec_config) =
+            match &color_item.codec_configuration {
+                Some(CodecConfiguration::Av1(config)) => ("av01", "av1C", false, {
+                    let mut codec_config_stream = OStream::default();
+                    codec_config_stream.try_reserve(4)?;
+                    Item::write_av1_codec_config(config, &mut codec_config_stream)?;
+                    assert_eq!(codec_config_stream.offset(), 4); // 'av1C' is always 4 byte long.
+                    codec_config_stream.data
+                }),
+                #[cfg(feature = "avm")]
+                Some(CodecConfiguration::Av2(config)) => ("av02", "av2C", false, {
+                    let mut codec_config_stream = OStream::default();
+                    Item::write_av2_codec_config(config, &mut codec_config_stream)?;
+                    codec_config_stream.data
+                }),
+                _ => return AvifError::not_implemented(),
+            };
 
         // _minus1 is encoded for these fields.
         assert_ne!(image.width, 0);
@@ -277,7 +322,7 @@ impl Encoder {
         assert_ne!(color_data.len(), 0);
 
         let mut large_dimensions_flag = image.width > (1 << 7) || image.height > (1 << 7);
-        let codec_config_size = 4; // 'av1_c' always uses 4 bytes.
+        let codec_config_size = u32_from_usize(codec_config.len())?;
         let mut alpha_codec_config_size = 0; // 0 if same codec config as main. Equal to codec_config_size otherwise.
         let mut gainmap_codec_config_size = 0; // 0 if same codec config as main. Equal to codec_config_size otherwise.
         let mut gainmap_metadata_size = 0;
@@ -294,15 +339,18 @@ impl Encoder {
                 .items
                 .iter()
                 .find(|item| item.item_type == "tmap")
-                .unwrap()
+                .ok_or(AvifError::UnknownError("tmap item not found".into()))?
                 .metadata_payload
                 .len()
                 .checked_sub(1)
-                .unwrap();
+                .ok_or(AvifError::UnknownError(
+                    "tmap metadata payload is empty".into(),
+                ))?;
 
             // _minus1 is encoded for these fields.
-            assert_ne!(gainmap_image.width, 0);
-            assert_ne!(gainmap_image.height, 0);
+            if gainmap_image.width == 0 || gainmap_image.height == 0 {
+                return AvifError::invalid_argument();
+            }
 
             large_dimensions_flag = large_dimensions_flag
                 || gainmap_image.width > (1 << 7)
@@ -453,31 +501,49 @@ impl Encoder {
 
         if has_icc {
             stream.write_bits(
-                (image.icc.len() - 1).try_into().unwrap(),
+                u32_from_usize(
+                    image
+                        .icc
+                        .len()
+                        .checked_sub(1)
+                        .ok_or(AvifError::InvalidArgument)?,
+                )?,
                 if large_metadata_flag { 20 } else { 10 },
             )?; // unsigned int(large_metadata_flag ? 20 : 10) icc_data_size_minus1;
         }
         if has_hdr && has_gainmap && tmap_icc_size != 0 {
             stream.write_bits(
-                (tmap_icc_size - 1).try_into().unwrap(),
+                u32_from_usize(
+                    tmap_icc_size
+                        .checked_sub(1)
+                        .ok_or(AvifError::InvalidArgument)?,
+                )?,
                 if large_metadata_flag { 20 } else { 10 },
             )?; // unsigned int(large_metadata_flag ? 20 : 10) tmap_icc_data_size_minus1;
         }
 
         if has_hdr && has_gainmap {
             stream.write_bits(
-                gainmap_metadata_size.try_into().unwrap(),
+                u32_from_usize(gainmap_metadata_size)?,
                 if large_metadata_flag { 20 } else { 10 },
             )?; // unsigned int(large_metadata_flag ? 20 : 10) gainmap_metadata_size;
         }
         if has_hdr && has_gainmap {
             stream.write_bits(
-                gainmap_data.unwrap().len().try_into().unwrap(),
+                u32_from_usize(
+                    gainmap_data
+                        .ok_or(AvifError::UnknownError("gainmap data missing".into()))?
+                        .len(),
+                )?,
                 if large_item_data_flag { 28 } else { 15 },
             )?; // unsigned int(large_item_data_flag ? 28 : 15) gainmap_item_data_size;
         }
-        if has_hdr && has_gainmap && !gainmap_data.unwrap().is_empty() {
-            if gainmap_item.unwrap().codec_configuration == color_item.codec_configuration {
+        if has_hdr && has_gainmap && !gainmap_data.unwrap_or(&[]).is_empty() {
+            if gainmap_item
+                .ok_or(AvifError::UnknownError("gainmap item not found".into()))?
+                .codec_configuration
+                == color_item.codec_configuration
+            {
                 // The gainmap codec config is copied from the main codec config.
                 // This is signaled by a size of 0.
                 gainmap_codec_config_size = 0;
@@ -495,18 +561,31 @@ impl Encoder {
             if large_codec_config_flag { 12 } else { 3 },
         )?; // unsigned int(large_codec_config_flag ? 12 : 3) main_item_codec_config_size;
         stream.write_bits(
-            (color_data.len() - 1).try_into().unwrap(),
+            u32_from_usize(
+                color_data
+                    .len()
+                    .checked_sub(1)
+                    .ok_or(AvifError::InvalidArgument)?,
+            )?,
             if large_item_data_flag { 28 } else { 15 },
         )?; // unsigned int(large_item_data_flag ? 28 : 15) main_item_data_size_minus1;
 
         if has_alpha {
             stream.write_bits(
-                alpha_data.unwrap().len().try_into().unwrap(),
+                u32_from_usize(
+                    alpha_data
+                        .ok_or(AvifError::UnknownError("alpha data missing".into()))?
+                        .len(),
+                )?,
                 if large_item_data_flag { 28 } else { 15 },
             )?; // unsigned int(large_item_data_flag ? 28 : 15) alpha_item_data_size;
         }
-        if has_alpha && !alpha_data.unwrap().is_empty() {
-            if alpha_item.unwrap().codec_configuration == color_item.codec_configuration {
+        if has_alpha && !alpha_data.unwrap_or(&[]).is_empty() {
+            if alpha_item
+                .ok_or(AvifError::UnknownError("alpha item not found".into()))?
+                .codec_configuration
+                == color_item.codec_configuration
+            {
                 // The alpha codec config is copied from the main codec config.
                 // This is signaled by a size of 0.
                 alpha_codec_config_size = 0;
@@ -524,13 +603,25 @@ impl Encoder {
         }
         if !image.exif.is_empty() {
             stream.write_bits(
-                (image.exif.len() - 1).try_into().unwrap(),
+                u32_from_usize(
+                    image
+                        .exif
+                        .len()
+                        .checked_sub(1)
+                        .ok_or(AvifError::InvalidArgument)?,
+                )?,
                 if large_metadata_flag { 20 } else { 10 },
             )?; // unsigned int(large_metadata_flag ? 20 : 10) exif_data_size_minus_one;
         }
         if !image.xmp.is_empty() {
             stream.write_bits(
-                (image.xmp.len() - 1).try_into().unwrap(),
+                u32_from_usize(
+                    image
+                        .xmp
+                        .len()
+                        .checked_sub(1)
+                        .ok_or(AvifError::InvalidArgument)?,
+                )?,
                 if large_metadata_flag { 20 } else { 10 },
             )?; // unsigned int(large_metadata_flag ? 20 : 10) xmp_data_size_minus_one;
         }
@@ -541,64 +632,88 @@ impl Encoder {
 
         // Chunks
         if codec_config_size > 0 {
-            if let Some(CodecConfiguration::Av1(config)) = &color_item.codec_configuration {
-                Item::write_av1_codec_config(config, stream)?; // unsigned int(8) main_item_codec_config[main_item_codec_config_size];
-            } else {
-                return AvifError::unknown_error("Unexpected codec configuration");
-            }
+            // unsigned int(8) main_item_codec_config[main_item_codec_config_size];
+            stream.write_slice(&codec_config)?;
         }
-        if has_alpha && !alpha_data.unwrap().is_empty() && alpha_codec_config_size != 0 {
-            if let Some(CodecConfiguration::Av1(config)) = &alpha_item.unwrap().codec_configuration
+        if has_alpha && !alpha_data.unwrap_or(&[]).is_empty() && alpha_codec_config_size != 0 {
+            // unsigned int(8) alpha_item_codec_config[alpha_item_codec_config_size];
+            match &alpha_item
+                .ok_or(AvifError::UnknownError("alpha item not found".into()))?
+                .codec_configuration
             {
-                Item::write_av1_codec_config(config, stream)?; // unsigned int(8) alpha_item_codec_config[alpha_item_codec_config_size];
-            } else {
-                return AvifError::unknown_error("Unexpected codec configuration");
+                Some(CodecConfiguration::Av1(config)) => {
+                    Item::write_av1_codec_config(config, stream)?;
+                }
+                #[cfg(feature = "avm")]
+                Some(CodecConfiguration::Av2(config)) => {
+                    Item::write_av2_codec_config(config, stream)?;
+                }
+                _ => return AvifError::unknown_error("Unexpected codec configuration"),
             }
         }
         if has_hdr && has_gainmap && gainmap_codec_config_size != 0 {
-            if let Some(CodecConfiguration::Av1(config)) =
-                &gainmap_item.unwrap().codec_configuration
+            // unsigned int(8) gainmap_item_codec_config[gainmap_item_codec_config_size];
+            match &gainmap_item
+                .ok_or(AvifError::UnknownError("gainmap item not found".into()))?
+                .codec_configuration
             {
-                Item::write_av1_codec_config(config, stream)?; // unsigned int(8) gainmap_item_codec_config[gainmap_item_codec_config_size];
-            } else {
-                return AvifError::unknown_error("Unexpected codec configuration");
+                Some(CodecConfiguration::Av1(config)) => {
+                    Item::write_av1_codec_config(config, stream)?;
+                }
+                #[cfg(feature = "avm")]
+                Some(CodecConfiguration::Av2(config)) => {
+                    Item::write_av2_codec_config(config, stream)?;
+                }
+                _ => return AvifError::unknown_error("Unexpected codec configuration"),
             }
         }
 
         if has_icc {
-            stream.write_slice(image.icc.as_slice())?; // unsigned int(8) icc_data[icc_data_size_minus1 + 1];
+            stream.write_slice(&image.icc)?; // unsigned int(8) icc_data[icc_data_size_minus1 + 1];
         }
         if has_hdr && has_gainmap && tmap_icc_size != 0 {
-            assert_eq!(self.alt_image_metadata.icc.len(), tmap_icc_size);
-            stream.write_slice(self.alt_image_metadata.icc.as_slice())?; // unsigned int(8) tmap_icc_data[tmap_icc_data_size_minus1 + 1];
+            if self.alt_image_metadata.icc.len() != tmap_icc_size {
+                return AvifError::unknown_error("tmap icc size mismatch");
+            }
+            stream.write_slice(&self.alt_image_metadata.icc)?; // unsigned int(8) tmap_icc_data[tmap_icc_data_size_minus1 + 1];
         }
         if has_hdr && has_gainmap && gainmap_metadata_size != 0 {
             // Minus one because of the prepended version field which is not part of the MinimizedImageBox syntax.
-            let gainmap_metadata = &self
+            let gainmap_metadata = self
                 .items
                 .iter()
                 .find(|item| item.item_type == "tmap")
-                .unwrap()
+                .ok_or(AvifError::UnknownError("tmap item not found".into()))?
                 .metadata_payload
-                .as_slice()[1..];
-            assert_eq!(gainmap_metadata.len(), gainmap_metadata_size);
+                .get(1..)
+                .ok_or(AvifError::UnknownError(
+                    "tmap metadata payload missing".into(),
+                ))?;
+            if gainmap_metadata.len() != gainmap_metadata_size {
+                return AvifError::unknown_error("gainmap metadata size mismatch");
+            }
             stream.write_slice(gainmap_metadata)?; // unsigned int(8) gainmap_metadata[gainmap_metadata_size];
         }
 
-        if has_alpha && !alpha_data.unwrap().is_empty() {
-            stream.write_slice(alpha_data.unwrap().as_slice())?; // unsigned int(8) alpha_item_data[alpha_item_data_size];
+        if has_alpha && !alpha_data.unwrap_or(&[]).is_empty() {
+            stream.write_slice(
+                alpha_data.ok_or(AvifError::UnknownError("alpha data missing".into()))?,
+            )?; // unsigned int(8) alpha_item_data[alpha_item_data_size];
         }
-        if has_hdr && has_gainmap && !gainmap_data.unwrap().is_empty() {
-            stream.write_slice(gainmap_data.unwrap().as_slice())?; // unsigned int(8) gainmap_item_data[gainmap_item_data_size];
+        if has_hdr && has_gainmap && !gainmap_data.unwrap_or(&[]).is_empty() {
+            stream.write_slice(
+                gainmap_data.ok_or(AvifError::UnknownError("gainmap data missing".into()))?,
+            )?;
+            // unsigned int(8) gainmap_item_data[gainmap_item_data_size];
         }
 
-        stream.write_slice(color_data.as_slice())?; // unsigned int(8) main_item_data[main_item_data_size_minus1 + 1];
+        stream.write_slice(color_data)?; // unsigned int(8) main_item_data[main_item_data_size_minus1 + 1];
 
         if !image.exif.is_empty() {
-            stream.write_slice(image.exif.as_slice())?; // unsigned int(8) exif_data[exif_data_size_minus1 + 1];
+            stream.write_slice(&image.exif)?; // unsigned int(8) exif_data[exif_data_size_minus1 + 1];
         }
         if !image.xmp.is_empty() {
-            stream.write_slice(image.xmp.as_slice())?; // unsigned int(8) xmp_data[xmp_data_size_minus1 + 1];
+            stream.write_slice(&image.xmp)?; // unsigned int(8) xmp_data[xmp_data_size_minus1 + 1];
         }
 
         let expected_chunk_bytes = codec_config_size as usize
@@ -607,12 +722,14 @@ impl Encoder {
             + image.icc.len()
             + tmap_icc_size
             + gainmap_metadata_size
-            + if has_alpha { alpha_data.unwrap().len() } else { 0 }
-            + if has_gainmap { gainmap_data.unwrap().len() } else { 0 }
+            + alpha_data.map_or(0, |d| d.len())
+            + gainmap_data.map_or(0, |d| d.len())
             + color_data.len()
             + image.exif.len()
             + image.xmp.len();
-        assert_eq!(stream.offset(), header_bytes + expected_chunk_bytes);
+        if stream.offset() != header_bytes + expected_chunk_bytes {
+            return AvifError::unknown_error("offset mismatch");
+        }
         stream.finish_box()?;
 
         Ok(())

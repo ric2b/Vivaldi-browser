@@ -3,7 +3,11 @@
 #include "extensions/browser/guest_view/web_view/web_view_permission_helper_delegate.h"
 
 #include "base/values.h"
+#include "build/build_config.h"
+// Vivaldi VAB-12623: desktop-only permission-request UI header, unused here.
+#if !BUILDFLAG(IS_ANDROID)
 #include "components/custom_handlers/register_protocol_handler_permission_request.h"
+#endif
 #include "components/guest_view/vivaldi_guest_view_constants.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "extensions/browser/guest_view/web_view/web_view_guest.h"

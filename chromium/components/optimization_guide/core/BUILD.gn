@@ -79,8 +79,6 @@ component("features") {
     "model_execution/on_device_features.h",
 
     # TODO(crbug.com/514743962): These should all be broken up and removed.
-    "optimization_guide_constants.cc",
-    "optimization_guide_constants.h",
     "optimization_guide_enums.h",
     "optimization_guide_features.cc",
     "optimization_guide_features.h",
@@ -102,7 +100,6 @@ component("features") {
     "//components/variations",
     "//google_apis",
     "//net",
-    "//services/preferences/public/cpp",
     "//third_party/metrics_proto",
     "//ui/base",
   ]
@@ -205,6 +202,8 @@ source_set("core_util") {
 source_set("model_execution") {
   # TODO: crbug.com/421262905 - Should not need these without model_execution
   sources = [
+    "model_execution/component_download_observer.cc",
+    "model_execution/component_download_observer.h",
     "model_execution/optimization_guide_model_execution_error.cc",
     "model_execution/optimization_guide_model_execution_error.h",
     "model_execution/remote_model_executor.cc",
@@ -222,13 +221,16 @@ source_set("model_execution") {
     ":features",
     "//base",
     "//base/version_info",
+    "//components/component_updater",
     "//components/optimization_guide:optimization_guide_buildflags",
     "//components/optimization_guide/optimization_guide_internals/webui:mojo_bindings",
     "//components/optimization_guide/proto:optimization_guide_proto",
     "//components/optimization_guide/public/mojom",
     "//components/policy/core/common",
     "//components/prefs",
+    "//components/update_client",
     "//components/variations/net",
+    "//google_apis",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//services/on_device_model/public/mojom",
@@ -245,6 +247,10 @@ source_set("model_execution") {
       "model_execution/model_execution_fetcher_impl.h",
       "model_execution/model_execution_manager.cc",
       "model_execution/model_execution_manager.h",
+      "model_execution/remote_model_execution_common.cc",
+      "model_execution/remote_model_execution_common.h",
+      "model_execution/remote_model_execution_session_impl.cc",
+      "model_execution/remote_model_execution_session_impl.h",
       "model_execution/settings_enabled_observer.cc",
       "model_execution/settings_enabled_observer.h",
     ]
@@ -253,9 +259,9 @@ source_set("model_execution") {
       "//components/optimization_guide/proto:optimization_guide_proto",
       "//components/prefs",
       "//components/signin/public/identity_manager",
+      "//components/streaming_client",
       "//components/variations/net",
       "//components/version_info",
-      "//google_apis",
       "//services/network/public/cpp",
     ]
     sources += [
@@ -294,6 +300,7 @@ source_set("ondevice") {
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//services/on_device_model/public/mojom",
+    "//services/preferences/public/cpp",
   ]
   if (build_with_model_execution) {
     sources += [
@@ -307,26 +314,16 @@ source_set("ondevice") {
       "model_execution/model_broker_client.h",
       "model_execution/model_broker_impl.cc",
       "model_execution/model_broker_impl.h",
-      "model_execution/model_broker_state.cc",
-      "model_execution/model_broker_state.h",
       "model_execution/model_execution_util.cc",
       "model_execution/model_execution_util.h",
       "model_execution/multimodal_message.cc",
       "model_execution/multimodal_message.h",
-      "model_execution/on_device_asset_manager.cc",
-      "model_execution/on_device_asset_manager.h",
       "model_execution/on_device_context.cc",
       "model_execution/on_device_context.h",
       "model_execution/on_device_execution.cc",
       "model_execution/on_device_execution.h",
       "model_execution/on_device_model_access_controller.cc",
       "model_execution/on_device_model_access_controller.h",
-      "model_execution/on_device_model_adaptation_controller.cc",
-      "model_execution/on_device_model_adaptation_controller.h",
-      "model_execution/on_device_model_adaptation_loader.cc",
-      "model_execution/on_device_model_adaptation_loader.h",
-      "model_execution/on_device_model_component.cc",
-      "model_execution/on_device_model_component.h",
       "model_execution/on_device_model_download_progress_manager.cc",
       "model_execution/on_device_model_download_progress_manager.h",
       "model_execution/on_device_model_execution_proto_descriptors.h",
@@ -335,12 +332,8 @@ source_set("ondevice") {
       "model_execution/on_device_model_execution_proto_value_utils.h",
       "model_execution/on_device_model_feature_adapter.cc",
       "model_execution/on_device_model_feature_adapter.h",
-      "model_execution/on_device_model_metadata.cc",
-      "model_execution/on_device_model_metadata.h",
       "model_execution/on_device_model_names.cc",
       "model_execution/on_device_model_names.h",
-      "model_execution/on_device_model_service_controller.cc",
-      "model_execution/on_device_model_service_controller.h",
       "model_execution/on_device_model_validator.cc",
       "model_execution/on_device_model_validator.h",
       "model_execution/on_device_telemetry_logger.cc",
@@ -395,6 +388,8 @@ source_set("ondevice") {
       sources += [
         "model_execution/android/model_broker_android.cc",
         "model_execution/android/model_broker_android.h",
+        "model_execution/on_device_model_adaptation_loader.cc",
+        "model_execution/on_device_model_adaptation_loader.h",
       ]
       deps += [
         "//build:branding_buildflags",
@@ -425,53 +420,49 @@ if (build_with_model_execution) {
       "model_execution/manifest_broker/override_manifest_asset_manager_delegate.h",
     ]
     deps = [
+      ":core_util",
       ":features",
+      ":model_execution",
       ":ondevice",
       "//base",
+      "//build:branding_buildflags",
       "//components/component_updater",
       "//components/crx_file",
       "//components/optimization_guide/core:features",
       "//components/optimization_guide/proto:optimization_guide_proto",
       "//components/optimization_guide/public/mojom",
       "//components/prefs",
+      "//components/update_client",
       "//services/on_device_model/public/cpp",
-    ]
-  }
-
-  static_library("manifest_broker_dev_support") {
-    sources = [
-      "model_execution/manifest_broker/test/example_manifest.cc",
-      "model_execution/manifest_broker/test/example_manifest.h",
-      "model_execution/manifest_broker/test/manifest_builder.cc",
-      "model_execution/manifest_broker/test/manifest_builder.h",
-    ]
-    deps = [
-      ":manifest_broker",
-      "//base",
-      "//components/optimization_guide/proto:optimization_guide_proto",
-      "//components/optimization_guide/public/mojom",
     ]
   }
 
   static_library("manifest_broker_test_support") {
     testonly = true
     sources = [
+      "model_execution/manifest_broker/test/example_manifest.cc",
+      "model_execution/manifest_broker/test/example_manifest.h",
       "model_execution/manifest_broker/test/fake_manifest_broker.cc",
       "model_execution/manifest_broker/test/fake_manifest_broker.h",
+      "model_execution/manifest_broker/test/manifest_component_directory.cc",
+      "model_execution/manifest_broker/test/manifest_component_directory.h",
       "model_execution/manifest_broker/test/scenario_builder.cc",
       "model_execution/manifest_broker/test/scenario_builder.h",
       "model_execution/manifest_broker/test/test_manifest_asset_manager_component_state.cc",
       "model_execution/manifest_broker/test/test_manifest_asset_manager_component_state.h",
     ]
+    public_deps =
+        [ "//components/optimization_guide/core/model_execution/configs" ]
     deps = [
       ":manifest_broker",
-      ":manifest_broker_dev_support",
       ":model_execution_test_support",
       ":ondevice",
       "//base",
       "//base/test:test_support",
+      "//components/crx_file",
       "//components/optimization_guide/proto:optimization_guide_proto",
       "//components/optimization_guide/public/mojom",
+      "//components/prefs:test_support",
       "//services/on_device_model/public/cpp/test_support",
       "//testing/gmock",
     ]
@@ -606,8 +597,8 @@ static_library("hints_test_support") {
     "proto_database_provider_test_base.cc",
     "proto_database_provider_test_base.h",
   ]
+  public_deps = [ ":hints" ]
   deps = [
-    ":hints",
     "//base",
     "//components/leveldb_proto",
     "//components/optimization_guide/proto:optimization_guide_proto",
@@ -658,8 +649,6 @@ static_library("model_execution_test_support") {
       "model_execution/test/fake_component_update_service.h",
       "model_execution/test/fake_model_assets.cc",
       "model_execution/test/fake_model_assets.h",
-      "model_execution/test/fake_model_broker.cc",
-      "model_execution/test/fake_model_broker.h",
       "model_execution/test/feature_config_builder.cc",
       "model_execution/test/feature_config_builder.h",
       "model_execution/test/mock_download_progress_observer.cc",
@@ -672,11 +661,9 @@ static_library("model_execution_test_support") {
       "model_execution/test/request_builder.h",
       "model_execution/test/response_holder.cc",
       "model_execution/test/response_holder.h",
-      "model_execution/test/substitution_builder.cc",
-      "model_execution/test/substitution_builder.h",
-      "model_execution/test/test_on_device_model_component_state_manager.cc",
-      "model_execution/test/test_on_device_model_component_state_manager.h",
     ]
+    public_deps =
+        [ "//components/optimization_guide/core/model_execution/configs" ]
     deps += [
       "//components/component_updater:test_support",
       "//components/optimization_guide/public/mojom",
@@ -710,8 +697,8 @@ group("test_support") {
   ]
   if (build_with_model_execution) {
     public_deps += [
-      ":manifest_broker_dev_support",
       ":manifest_broker_test_support",
+      "//components/optimization_guide/core/model_execution/configs",
     ]
   }
 }
@@ -720,13 +707,14 @@ if (is_ios) {
   source_set("eg_test_support+eg2") {
     testonly = true
     sources = [
-      "optimization_guide_constants.cc",
-      "optimization_guide_constants.h",
       "optimization_guide_enums.h",
       "optimization_guide_switches.cc",
       "optimization_guide_switches.h",
     ]
-    public_deps = [ ":hints_test_support" ]
+    public_deps = [
+      ":core_util",
+      ":hints_test_support",
+    ]
     deps = [
       "//base",
       "//components/optimization_guide/proto:optimization_guide_proto",
@@ -854,6 +842,7 @@ source_set("model_execution_unit_tests") {
     "//components/variations:test_support",
     "//services/network:network_service",
     "//services/network:test_support",
+    "//services/preferences/public/cpp",
     "//testing/gtest",
   ]
 
@@ -877,32 +866,31 @@ source_set("model_execution_unit_tests") {
       "model_execution/model_execution_fetcher_impl_unittest.cc",
       "model_execution/model_execution_manager_unittest.cc",
       "model_execution/multimodal_message_unittest.cc",
-      "model_execution/on_device_asset_manager_unittest.cc",
-      "model_execution/on_device_model_adaptation_loader_unittest.cc",
-      "model_execution/on_device_model_component_unittest.cc",
       "model_execution/on_device_model_download_progress_manager_unittest.cc",
       "model_execution/on_device_model_execution_proto_descriptors_unittest.cc",
       "model_execution/on_device_model_execution_proto_value_utils_unittest.cc",
       "model_execution/on_device_model_feature_adapter_unittest.cc",
-      "model_execution/on_device_model_metadata_unittest.cc",
-      "model_execution/on_device_model_service_controller_unittest.cc",
       "model_execution/on_device_model_validator_unittest.cc",
       "model_execution/optimization_guide_model_execution_error_unittest.cc",
       "model_execution/performance_class_unittest.cc",
+      "model_execution/remote_model_execution_common_unittest.cc",
+      "model_execution/remote_model_execution_session_impl_unittest.cc",
       "model_execution/repetition_checker_unittest.cc",
       "model_execution/response_parser_factory_unittest.cc",
       "model_execution/safety_checker_unittest.cc",
+      "model_execution/session_impl_unittest.cc",
       "model_execution/simple_response_parser_unittest.cc",
       "model_execution/substitution_unittest.cc",
+      "model_execution/usage_tracker_unittest.cc",
       "model_quality/model_execution_logging_wrappers_unittest.cc",
     ]
     deps += [
       ":manifest_broker",
-      ":manifest_broker_dev_support",
       ":manifest_broker_test_support",
       ":prediction",
       "//components/component_updater",
       "//components/crx_file",
+      "//components/optimization_guide/core/model_execution/configs",
       "//components/optimization_guide/public/mojom",
       "//components/signin/public/identity_manager:test_support",
       "//components/sync_preferences:test_support",
@@ -942,7 +930,6 @@ source_set("unit_tests") {
     "optimization_guide_logger_unittest.cc",
     "optimization_guide_permissions_util_unittest.cc",
     "optimization_guide_proto_util_unittest.cc",
-    "optimization_guide_switches_unittest.cc",
     "optimization_guide_util_unittest.cc",
   ]
   deps = [

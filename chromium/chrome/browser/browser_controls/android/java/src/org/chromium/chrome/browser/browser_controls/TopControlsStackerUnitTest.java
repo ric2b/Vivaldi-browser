@@ -20,14 +20,10 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
-import org.chromium.base.Callback;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.build.annotations.Nullable;
@@ -39,7 +35,6 @@ import org.chromium.components.browser_ui.util.BrowserControlsVisibilityDelegate
 
 /** Unit tests for {@link TopControlsStacker}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class TopControlsStackerUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
     private static final int OFFSET_NOT_OBSERVED = -1024;
@@ -52,6 +47,7 @@ public class TopControlsStackerUnitTest {
         private static final int LAYER_HEIGHT_BOOKMARK_BAR = 120;
         private static final int LAYER_HEIGHT_HAIRLINE = 1;
         private static final int LAYER_HEIGHT_PROGRESS_BAR = 5;
+        private static final int LAYER_HEIGHT_TAB_SHARING_TOOLBAR = 48;
 
         private final String mName;
         private final @TopControlType int mType;
@@ -215,10 +211,29 @@ public class TopControlsStackerUnitTest {
                     /* contributesToTotalHeight= */ false,
                     LAYER_HEIGHT_PROGRESS_BAR);
         }
+
+        /**
+         * Returns a mock layer for {@link TopControlType#TAB_SHARING_TOOLBAR}.
+         *
+         * <p>Note: Because the tab sharing toolbar sits beneath scrollable controls like {@link
+         * TopControlType#TOOLBAR} in {@code STACK_ORDER}, it MUST be configured as {@link
+         * ScrollBehavior#DEFAULT_SCROLLABLE}. Placing a non-scrollable (fixed minHeight) banner
+         * beneath a scrollable toolbar violates {@link TopControlsStacker} geometrical rules, as
+         * scrolling would cause upper toolbars to collapse into or telescope over the lower fixed
+         * banner.
+         */
+        static TestLayer tabSharingToolbarLayer() {
+            return new TestLayer(
+                    "TAB_SHARING_TOOLBAR",
+                    TopControlType.TAB_SHARING_TOOLBAR,
+                    TopControlVisibility.VISIBLE,
+                    ScrollBehavior.DEFAULT_SCROLLABLE,
+                    /* contributesToTotalHeight= */ true,
+                    LAYER_HEIGHT_TAB_SHARING_TOOLBAR);
+        }
     }
 
     @Mock private BrowserControlsSizer mBrowserControlsSizer;
-    @Captor private ArgumentCaptor<Callback<Integer>> mVisibilityCallbackCaptor;
 
     private BrowserControlsVisibilityDelegate mVisibilityDelegate;
     private TopControlsStacker mTopControlsStacker;
@@ -440,6 +455,52 @@ public class TopControlsStackerUnitTest {
         assertEquals(100, mTopControlsStacker.getHeightFromLayerToTop(TopControlType.BOOKMARK_BAR));
         assertEquals(220, mTopControlsStacker.getHeightFromLayerToTop(TopControlType.HAIRLINE));
         assertEquals(220, mTopControlsStacker.getHeightFromLayerToTop(TopControlType.PROGRESS_BAR));
+    }
+
+    @Test
+    public void getHeightFromLayerBottomToTop() {
+        TestLayer tabStrip = TestLayer.tabStripLayer();
+        TestLayer toolbar = TestLayer.toolbarLayer();
+        TestLayer bookmarkBar = TestLayer.bookmarkLayer();
+        TestLayer hairline = TestLayer.hairlineLayer();
+        TestLayer progressBar = TestLayer.progressBarLayer();
+
+        tabStrip.mVisibility = TopControlVisibility.HIDDEN;
+
+        mTopControlsStacker.addControl(tabStrip);
+        mTopControlsStacker.addControl(toolbar);
+        mTopControlsStacker.addControl(bookmarkBar);
+        mTopControlsStacker.addControl(hairline);
+        mTopControlsStacker.addControl(progressBar);
+
+        mTopControlsStacker.requestLayerUpdateSync(false);
+
+        assertControlsHeight(220, 0);
+
+        assertEquals(0, mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.TABSTRIP));
+        assertEquals(
+                100, mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.TOOLBAR));
+        assertEquals(
+                220,
+                mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.BOOKMARK_BAR));
+        assertEquals(
+                220, mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.HAIRLINE));
+        assertEquals(
+                220,
+                mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.PROGRESS_BAR));
+
+        // When tabStrip is visible, its height (50) is included.
+        tabStrip.mVisibility = TopControlVisibility.VISIBLE;
+        mTopControlsStacker.requestLayerUpdateSync(false);
+        assertControlsHeight(270, 0);
+
+        assertEquals(
+                50, mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.TABSTRIP));
+        assertEquals(
+                150, mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.TOOLBAR));
+        assertEquals(
+                270,
+                mTopControlsStacker.getHeightFromLayerBottomToTop(TopControlType.BOOKMARK_BAR));
     }
 
     @Test
@@ -1445,5 +1506,54 @@ public class TopControlsStackerUnitTest {
                     /* requestNewFrame= */ mRequestNewFrame,
                     /* isVisibilityForced= */ false);
         }
+    }
+
+    /**
+     * Verifies that when {@link TopControlType#TAB_SHARING_TOOLBAR} is added to the stacker, it
+     * properly contributes its height to the browser's total top controls height (shifting web
+     * content downwards without clipping) and settles at its proper vertical offset beneath the
+     * primary URL toolbar according to {@code STACK_ORDER}.
+     */
+    @Test
+    public void testTabSharingToolbar_StackingAndGeometry() {
+        TestLayer tabStrip = TestLayer.tabStripLayer();
+        TestLayer toolbar = TestLayer.toolbarLayer();
+        TestLayer tabSharingToolbar = TestLayer.tabSharingToolbarLayer();
+        TestLayer progressBar = TestLayer.progressBarLayer();
+
+        mTopControlsStacker.addControl(tabStrip);
+        mTopControlsStacker.addControl(toolbar);
+        mTopControlsStacker.addControl(tabSharingToolbar);
+        mTopControlsStacker.addControl(progressBar);
+
+        mTopControlsStacker.requestLayerUpdateSync(false);
+
+        // TabStrip (50) + Toolbar (100) + TabSharingToolbar (48) = 198 total height.
+        assertControlsHeight(198, 0);
+
+        assertEquals(0, mTopControlsStacker.getHeightFromLayerToTop(TopControlType.TABSTRIP));
+        // Toolbar sits directly beneath TabStrip (height 50).
+        assertEquals(50, mTopControlsStacker.getHeightFromLayerToTop(TopControlType.TOOLBAR));
+        // TabSharingToolbar sits beneath both TabStrip (50) and Toolbar (100) = 150 total offset.
+        assertEquals(
+                150,
+                mTopControlsStacker.getHeightFromLayerToTop(TopControlType.TAB_SHARING_TOOLBAR));
+        // The progress bar now sits below the tab sharing toolbar (bottom-most), beneath
+        // TabStrip (50) + Toolbar (100) + TabSharingToolbar (48) = 198 total offset.
+        assertEquals(198, mTopControlsStacker.getHeightFromLayerToTop(TopControlType.PROGRESS_BAR));
+    }
+
+    @Test
+    public void testIsLayerAtTop() {
+        Assert.assertFalse(mTopControlsStacker.isLayerAtTop(TopControlType.TAB_SHARING_TOOLBAR));
+        mTopControlsStacker.addControl(TestLayer.toolbarLayer());
+        Assert.assertTrue(mTopControlsStacker.isLayerAtTop(TopControlType.TOOLBAR));
+    }
+
+    @Test
+    public void testLifecycleAndOffsetTagsInfo() {
+        mTopControlsStacker.addControl(TestLayer.toolbarLayer());
+        mTopControlsStacker.onTopControlsHeightChanged(100, 50);
+        mTopControlsStacker.destroy();
     }
 }

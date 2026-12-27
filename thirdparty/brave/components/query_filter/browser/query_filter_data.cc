@@ -17,9 +17,6 @@ namespace query_filter {
 // QueryFilterData implementation.
 // static
 QueryFilterData* QueryFilterData::GetInstance() {
-  if (!base::FeatureList::IsEnabled(features::kQueryFilterComponent)) {
-    return nullptr;
-  }
   static base::NoDestructor<QueryFilterData> instance;
   return instance.get();
 }

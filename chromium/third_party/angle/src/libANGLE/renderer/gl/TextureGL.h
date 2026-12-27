@@ -68,7 +68,7 @@ class TextureGL : public TextureImpl
     void onDestroy(const gl::Context *context) override;
 
     angle::Result setImage(const gl::Context *context,
-                           const gl::OwnImageIndex &ownIndex,
+                           const gl::ImageIndex &index,
                            GLenum internalFormat,
                            const gl::Extents &size,
                            GLenum format,
@@ -77,7 +77,7 @@ class TextureGL : public TextureImpl
                            gl::Buffer *unpackBuffer,
                            const uint8_t *pixels) override;
     angle::Result setSubImage(const gl::Context *context,
-                              const gl::OwnImageIndex &ownIndex,
+                              const gl::ImageIndex &index,
                               const gl::Box &area,
                               GLenum format,
                               GLenum type,
@@ -86,14 +86,14 @@ class TextureGL : public TextureImpl
                               const uint8_t *pixels) override;
 
     angle::Result setCompressedImage(const gl::Context *context,
-                                     const gl::OwnImageIndex &ownIndex,
+                                     const gl::ImageIndex &index,
                                      GLenum internalFormat,
                                      const gl::Extents &size,
                                      const gl::PixelUnpackState &unpack,
                                      size_t imageSize,
                                      const uint8_t *pixels) override;
     angle::Result setCompressedSubImage(const gl::Context *context,
-                                        const gl::OwnImageIndex &ownIndex,
+                                        const gl::ImageIndex &index,
                                         const gl::Box &area,
                                         GLenum format,
                                         const gl::PixelUnpackState &unpack,
@@ -101,29 +101,29 @@ class TextureGL : public TextureImpl
                                         const uint8_t *pixels) override;
 
     angle::Result copyImage(const gl::Context *context,
-                            const gl::OwnImageIndex &ownIndex,
+                            const gl::ImageIndex &index,
                             const gl::Rectangle &sourceArea,
                             GLenum internalFormat,
                             gl::Framebuffer *source) override;
     angle::Result copySubImage(const gl::Context *context,
-                               const gl::OwnImageIndex &ownIndex,
+                               const gl::ImageIndex &index,
                                const gl::Offset &destOffset,
                                const gl::Rectangle &sourceArea,
                                gl::Framebuffer *source) override;
 
     angle::Result copyTexture(const gl::Context *context,
-                              const gl::OwnImageIndex &ownIndex,
+                              const gl::ImageIndex &index,
                               GLenum internalFormat,
                               GLenum type,
-                              gl::OwnLevel ownSourceLevel,
+                              gl::LevelIndex sourceLevel,
                               bool unpackFlipY,
                               bool unpackPremultiplyAlpha,
                               bool unpackUnmultiplyAlpha,
                               const gl::Texture *source) override;
     angle::Result copySubTexture(const gl::Context *context,
-                                 const gl::OwnImageIndex &ownIndex,
+                                 const gl::ImageIndex &index,
                                  const gl::Offset &destOffset,
-                                 gl::OwnLevel ownSourceLevel,
+                                 gl::LevelIndex sourceLevel,
                                  const gl::Box &sourceBox,
                                  bool unpackFlipY,
                                  bool unpackPremultiplyAlpha,
@@ -173,12 +173,12 @@ class TextureGL : public TextureImpl
     angle::Result generateMipmap(const gl::Context *context) override;
 
     angle::Result clearImage(const gl::Context *context,
-                             gl::OwnLevel ownLevel,
+                             gl::LevelIndex level,
                              GLenum format,
                              GLenum type,
                              const uint8_t *data) override;
     angle::Result clearSubImage(const gl::Context *context,
-                                gl::OwnLevel ownLevel,
+                                gl::LevelIndex level,
                                 const gl::Box &area,
                                 GLenum format,
                                 GLenum type,
@@ -205,7 +205,7 @@ class TextureGL : public TextureImpl
 
     angle::Result initializeContents(const gl::Context *context,
                                      GLenum binding,
-                                     const gl::OwnImageIndex &ownImageIndex) override;
+                                     const gl::ImageIndex &imageIndex) override;
 
     GLint getRequiredExternalTextureImageUnits(const gl::Context *context) override;
 
@@ -231,6 +231,11 @@ class TextureGL : public TextureImpl
     angle::Result recreateNativeStoragePreservingLevels(const gl::Context *context);
     angle::Result useTempForNonZeroBaseLevelGenmipmap(const gl::Context *context);
 
+    angle::Result recreateTextureOnTexImage3DDepthIncreaseWorkaround(const gl::Context *context,
+                                                                     gl::TextureTarget target,
+                                                                     size_t level,
+                                                                     const gl::Extents &size);
+
     angle::Result setImageHelper(const gl::Context *context,
                                  gl::TextureTarget target,
                                  size_t level,
@@ -239,6 +244,17 @@ class TextureGL : public TextureImpl
                                  GLenum format,
                                  GLenum type,
                                  const uint8_t *pixels);
+    angle::Result setImageViaScratchUnpackBuffer(const gl::Context *context,
+                                                 gl::TextureTarget target,
+                                                 size_t level,
+                                                 GLenum internalFormat,
+                                                 const gl::Extents &size,
+                                                 GLenum format,
+                                                 GLenum type,
+                                                 const gl::PixelUnpackState &unpack,
+                                                 bool isCompressed,
+                                                 size_t imageSize,
+                                                 const uint8_t *pixels);
     // This changes the current pixel unpack state that will have to be reapplied.
     angle::Result reserveTexImageToBeFilled(const gl::Context *context,
                                             gl::TextureTarget target,

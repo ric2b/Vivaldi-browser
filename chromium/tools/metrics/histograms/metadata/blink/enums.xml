@@ -105,27 +105,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//third_party/blink/renderer/platform/graphics/canvas_hibernation_handler.h:CanvasHibernationEvent) -->
 
-<enum name="CanvasOverdrawOp">
-  <int value="0" label="None (should have 0 counts)"/>
-  <int value="1" label="Total ops"/>
-  <int value="2" label="ClearRect op"/>
-  <int value="3" label="(Obsolete) FillRect op. Deprecated as of 2021-10."/>
-  <int value="4" label="(Obsolete) PutImageData op. Deprecated as of 2021-10."/>
-  <int value="5" label="DrawImage op"/>
-  <int value="6" label="ContextReset op"/>
-  <int value="7"
-      label="(Obsolete) ClearForSrcBlendMode op. Deprecated as of 2021-10."/>
-  <int value="8"
-      label="(Obsolete) Has opaque shader. Deprecated as of 2021-10."/>
-  <int value="9" label="Has transform"/>
-  <int value="10"
-      label="(Obsolete) Has source-over blend mode. Deprecated as of 2021-10."/>
-  <int value="11"
-      label="(Obsolete) Has clear blend mode. Deprecated as of 2021-10."/>
-  <int value="13" label="Has clip"/>
-  <int value="14" label="Has transform and clip"/>
-</enum>
-
 <enum name="CanvasResourceProviderType">
   <int value="0" label="Texture"/>
   <int value="1" label="Bitmap"/>
@@ -149,6 +128,25 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="Accelerated Direct 3D"/>
   <int value="6" label="Software Composited Direct 2D (deprecated)"/>
 </enum>
+
+<!-- LINT.IfChange(CapabilityElementGeolocationPositionErrorReason) -->
+
+<enum name="CapabilityElementGeolocationPositionErrorReason">
+  <int value="0" label="Permission Denied"/>
+  <int value="1" label="Position Unavailable"/>
+  <int value="2" label="Timeout"/>
+</enum>
+
+<!-- LINT.ThenChange(//third_party/blink/renderer/core/html/html_capability_element_metrics_util.h:CapabilityElementGeolocationPositionErrorReason) -->
+
+<!-- LINT.IfChange(CapabilityElementGeolocationResult) -->
+
+<enum name="CapabilityElementGeolocationResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="Error"/>
+</enum>
+
+<!-- LINT.ThenChange(//third_party/blink/renderer/core/html/html_capability_element_metrics_util.h:CapabilityElementGeolocationResult) -->
 
 <enum name="CompositorAnimationsFailureReason">
   <int value="0" label="No failure"/>
@@ -181,6 +179,9 @@ chromium-metrics-reviews@google.com.
       label="Target SVG element uses an individual transform property"/>
   <int value="21"
       label="Effect has an iteration composite mode other than 'replace'"/>
+  <int value="22"
+      label="Unsupported inheritance: a descendant inherits the animated
+             value"/>
 </enum>
 
 <enum name="CompressionStreamsFormat">
@@ -261,7 +262,7 @@ Called by update_document_policy_enum.py.-->
 <!-- LINT.IfChange(EvpAutofillFlowResult) -->
 
 <enum name="EvpAutofillFlowResult">
-  <int value="0" label="Success"/>
+  <int value="0" label="Success (obsolete)"/>
   <int value="1" label="TokenFieldHasNoNonce"/>
   <int value="2" label="UserPrefDisabled"/>
   <int value="3" label="StrikeDatabaseBlock"/>
@@ -274,6 +275,8 @@ Called by update_document_policy_enum.py.-->
   <int value="10" label="TokenSentToRenderer"/>
   <int value="11" label="DriverInactive"/>
   <int value="12" label="PageNavigatedDuringVerification"/>
+  <int value="13" label="PageNavigatedDuringCheckIfVerifiable"/>
+  <int value="14" label="NotSignedInStrikeDatabaseBlock"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/autofill/content/browser/integrators/email_verifier/email_verifier_delegate.h:EvpAutofillFlowResult) -->
@@ -292,7 +295,7 @@ Called by update_document_policy_enum.py.-->
   <int value="8" label="ViewDestroyedDirectly"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/ui/autofill/email_verification_popup_controller.h:EvpPermissionUiStatus) -->
+<!-- LINT.ThenChange(//components/autofill/core/browser/foundations/autofill_client.h:EvpPermissionUiStatus) -->
 
 <!-- LINT.IfChange(EvpRequestStatus) -->
 
@@ -355,6 +358,7 @@ Called by update_document_policy_enum.py.-->
   <int value="55" label="TokenVerificationKbMissingCnf"/>
   <int value="56" label="TokenVerificationKbSignatureFailed"/>
   <int value="57" label="TokenVerificationSdJwtInvalidTyp"/>
+  <int value="58" label="CrossOriginIframeNotSupported"/>
 </enum>
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/webid/email_verification_request.mojom:EmailVerificationRequestResult) -->
@@ -1492,8 +1496,8 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="1101" label="SVG1DOMUriReference"/>
   <int value="1102" label="SVG1DOMZoomAndPan"/>
   <int value="1103" label="V8SVGGraphicsElement_Transform_AttributeGetter"/>
-  <int value="1104" label="MenuItemElement"/>
-  <int value="1105" label="MenuItemCloseTag"/>
+  <int value="1104" label="OBSOLETE_MenuItemElement"/>
+  <int value="1105" label="OBSOLETE_MenuItemCloseTag"/>
   <int value="1106" label="SVG1DOMMarkerElement"/>
   <int value="1107" label="SVG1DOMUseElement"/>
   <int value="1108" label="SVG1DOMMaskElement"/>
@@ -2317,7 +2321,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="1908" label="OrientationSensorPopulateMatrix"/>
   <int value="1909" label="WindowOpenWithInvalidURL"/>
   <int value="1910" label="CrossOriginMainFrameNulledNameAccessed"/>
-  <int value="1911" label="MenuItemElementIconAttribute"/>
+  <int value="1911" label="OBSOLETE_MenuItemElementIconAttribute"/>
   <int value="1912" label="WebkitCSSMatrixSetMatrixValue"/>
   <int value="1913" label="WebkitCSSMatrixConstructFromString"/>
   <int value="1914" label="CanRequestURLHTTPContainingNewline"/>
@@ -2710,7 +2714,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="2277" label="V8DeoptimizerDisableSpeculation"/>
   <int value="2278" label="CSSSelectorCue"/>
   <int value="2279" label="CSSSelectorWebkitCalendarPickerIndicator"/>
-  <int value="2280" label="CSSSelectorWebkitClearButton"/>
+  <int value="2280" label="OBSOLETE_CSSSelectorWebkitClearButton"/>
   <int value="2281" label="CSSSelectorWebkitColorSwatch"/>
   <int value="2282" label="CSSSelectorWebkitColorSwatchWrapper"/>
   <int value="2283" label="CSSSelectorWebkitDateAndTimeValue"/>
@@ -4276,9 +4280,9 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="3743" label="ReadableStreamWithByteSource"/>
   <int value="3744" label="ReadableStreamBYOBReader"/>
   <int value="3745" label="EmbedElementWithoutTypeSrcChanged_Deleted"/>
-  <int value="3746" label="SamePartyCookieAttribute"/>
-  <int value="3747" label="SamePartyCookieExclusionOverruledSameSite"/>
-  <int value="3748" label="SamePartyCookieInclusionOverruledSameSite"/>
+  <int value="3746" label="OBSOLETE_SamePartyCookieAttribute"/>
+  <int value="3747" label="OBSOLETE_SamePartyCookieExclusionOverruledSameSite"/>
+  <int value="3748" label="OBSOLETE_SamePartyCookieInclusionOverruledSameSite"/>
   <int value="3749" label="EmbedElementWithoutTypeSrcChanged"/>
   <int value="3750" label="PaymentHandlerStandardizedPaymentMethodIdentifier"/>
   <int value="3751" label="WebCodecsAudioEncoder"/>
@@ -4900,9 +4904,9 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="4330" label="FlexboxAbsPosJustifyContent"/>
   <int value="4331" label="MultipleFetchHandlersInServiceWorker"/>
   <int value="4332" label="StorageAccessAPI_requestStorageAccessFor_Method"/>
-  <int value="4333" label="PrivateAggregationApiAll"/>
-  <int value="4334" label="PrivateAggregationApiFledge"/>
-  <int value="4335" label="PrivateAggregationApiSharedStorage"/>
+  <int value="4333" label="OBSOLETE_PrivateAggregationApiAll"/>
+  <int value="4334" label="OBSOLETE_PrivateAggregationApiFledge"/>
+  <int value="4335" label="OBSOLETE_PrivateAggregationApiSharedStorage"/>
   <int value="4336" label="OBSOLETE_DeferredShaping2ReshapedByComputedStyle"/>
   <int value="4337"
       label="OBSOLETE_DeferredShaping2ReshapedByDomContentLoaded"/>
@@ -5075,7 +5079,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="4485"
       label="OBSOLETE_ServiceWorkerBypassFetchHandlerForSubResource"/>
   <int value="4486" label="CSSAtRuleStartingStyle"/>
-  <int value="4487" label="PrivateAggregationApiFledgeExtensions"/>
+  <int value="4487" label="OBSOLETE_PrivateAggregationApiFledgeExtensions"/>
   <int value="4488" label="DeprecatedInterestGroupDailyUpdateUrl"/>
   <int value="4489" label="CSSColorGradientColorSpace"/>
   <int value="4490" label="DanglingMarkupInWindowName"/>
@@ -5252,7 +5256,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="4653" label="FetchLaterErrorUnknownBodyLength"/>
   <int value="4654" label="FetchLaterErrorQuotaExceeded"/>
   <int value="4655" label="V8FileSystemHandle_GetCloudIdentifiers_Method"/>
-  <int value="4656" label="PrivateAggregationApiEnableDebugMode"/>
+  <int value="4656" label="OBSOLETE_PrivateAggregationApiEnableDebugMode"/>
   <int value="4657" label="LineBreakPhrase"/>
   <int value="4658"
       label="OBSOLETE_AttributionReportingUnderscorePrefixedFilterKey"/>
@@ -5626,7 +5630,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="4964" label="ScriptingMediaFeature"/>
   <int value="4965" label="InvertedColorsMediaFeature"/>
   <int value="4966" label="CSSLightDark"/>
-  <int value="4967" label="PrivateAggregationApiFilteringIds"/>
+  <int value="4967" label="OBSOLETE_PrivateAggregationApiFilteringIds"/>
   <int value="4968" label="HTMLInputInSelect"/>
   <int value="4969" label="Canvas2DMesh"/>
   <int value="4970" label="CaretPositionFromPoint"/>
@@ -5665,7 +5669,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5003" label="ZstdContentEncodingForSubFrameNavigation"/>
   <int value="5004" label="ZstdContentEncodingForSubresource"/>
   <int value="5005" label="OBSOLETE_EventTimingOrphanPointerupWithClick"/>
-  <int value="5006" label="DisableReduceAcceptLanguage"/>
+  <int value="5006" label="OBSOLETE_DisableReduceAcceptLanguage"/>
   <int value="5007"
       label="SharedStorageAPI_CreateWorklet_CrossOriginScriptDefaultDataOrigin"/>
   <int value="5008" label="DeprecatedAIModel"/>
@@ -5733,7 +5737,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5069" label="OBSOLETE_V8AIRewriter_Rewrite_Method"/>
   <int value="5070" label="OBSOLETE_V8AIRewriter_RewriteStreaming_Method"/>
   <int value="5071" label="OBSOLETE_V8AIRewriter_Destroy_Method"/>
-  <int value="5072" label="FencedFrameCanLoadOpaqueURL"/>
+  <int value="5072" label="OBSOLETE_FencedFrameCanLoadOpaqueURL"/>
   <int value="5073"
       label="V8Performance_Memory_AttributeGetter_NotLockedToSite"/>
   <int value="5074" label="OBSOLETE_PartitionedPopin_OpenAttempt"/>
@@ -6029,7 +6033,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5316" label="CSSEnvironmentVariable_SafeAreaMaxInsetBottom"/>
   <int value="5317"
       label="OBSOLETE_V8AILanguageModel_ExpectedInputLanguages_AttributeGetter"/>
-  <int value="5318" label="V8AnimationTrigger_Constructor"/>
+  <int value="5318" label="V8TimelineTrigger_Constructor"/>
   <int value="5319"
       label="PrivateNetworkAccessInsecureResourceNotKnownPrivate"/>
   <int value="5320" label="GeolocationGetCurrentPositionHighAccuracy"/>
@@ -6208,7 +6212,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5483" label="NonPhrasingContentOptionChild"/>
   <int value="5484" label="InteractiveContentOptionChild"/>
   <int value="5485" label="InteractiveContentLegendChild"/>
-  <int value="5486" label="PrivateAggregationApiErrorReporting"/>
+  <int value="5486" label="OBSOLETE_PrivateAggregationApiErrorReporting"/>
   <int value="5487" label="LanguageModel_Prompt_Input_Image"/>
   <int value="5488" label="LanguageModel_Prompt_Input_Audio"/>
   <int value="5489" label="Http3"/>
@@ -6344,7 +6348,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5615" label="MessageEventDataBeforeCrossSiteOrigin"/>
   <int value="5616" label="MessageEventDataBeforeOpaqueOrigin"/>
   <int value="5617"
-      label="LocalNetworkAccessNonSecureContextAllowedDeprecationTrial"/>
+      label="OBSOLETE_LocalNetworkAccessNonSecureContextAllowedDeprecationTrial"/>
   <int value="5618" label="CSPUrlHashes"/>
   <int value="5619" label="CSPEvalHashes"/>
   <int value="5620" label="OBSOLETE_WebAppManifestNameLocalized"/>
@@ -6482,8 +6486,8 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5741" label="V8Element_ContainerTiming_AttributeSetter"/>
   <int value="5742" label="V8Element_ContainerTimingIgnore_AttributeGetter"/>
   <int value="5743" label="V8Element_ContainerTimingIgnore_AttributeSetter"/>
-  <int value="5744" label="ContainerTimingObserverRegistered"/>
-  <int value="5745" label="ContainerTimingObserverReportedEntries"/>
+  <int value="5744" label="ContainerTimingExplicitlyRequested"/>
+  <int value="5745" label="ContainerTimingObserved"/>
   <int value="5746" label="CookieStoreMaxAge"/>
   <int value="5747" label="SVGFEBlendElement"/>
   <int value="5748" label="SVGFEColorMatrixElement"/>
@@ -6725,10 +6729,64 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5972" label="V8Navigator_GlobalPrivacyControl_AttributeGetter"/>
   <int value="5973" label="XmlCAPAlert"/>
   <int value="5974" label="XmlCAPAlertWithXSLT"/>
+  <int value="5975" label="SingleAxisScrollerPositionSticky"/>
+  <int value="5976" label="SingleAxisScrollerOverscrollBehavior"/>
+  <int value="5977" label="SingleAxisScrollerAutoMinSize"/>
   <int value="5978"
       label="V8HTMLImageElement_ReplacedByUserAgent_AttributeGetter"/>
   <int value="5979" label="UAReplaceStartAddListener"/>
   <int value="5980" label="UAReplaceEndAddListener"/>
+  <int value="5981" label="AdImageHDR"/>
+  <int value="5982" label="AdVideoHDR"/>
+  <int value="5983" label="LocalNetworkAccessShouldTreatAsPublicAddressCsp"/>
+  <int value="5984" label="CreateBytesModuleScript"/>
+  <int value="5985" label="V8ModuleNamespaceMissingDefaultWithStarExport"/>
+  <int value="5986" label="V8WasmGCAllocation"/>
+  <int value="5987" label="OffscreenCanvasTransferToWorker"/>
+  <int value="5988" label="DeclarativeShadowDomRejectedByNormalParser"/>
+  <int value="5989" label="DeclarativeShadowDomRejectedByFragmentParser"/>
+  <int value="5990" label="PopoverTypeAutoShown"/>
+  <int value="5991" label="PopoverTypeHintShown"/>
+  <int value="5992" label="PopoverTypeManualShown"/>
+  <int value="5993" label="CSSAtPrivate"/>
+  <int value="5994" label="ConnectionAllowlistEmbeddedEnforcement"/>
+  <int value="5995"
+      label="ConnectionAllowlistEmbeddedEnforcementAllowedByOptIn"/>
+  <int value="5996"
+      label="ConnectionAllowlistEmbeddedEnforcementAllowedByDeliveredAllowlist"/>
+  <int value="5997" label="ConnectionAllowlistEmbeddedEnforcementBlocked"/>
+  <int value="5998" label="WebTransportDatagramDuplexStreamCreateWritable"/>
+  <int value="5999" label="V8RTCPeerConnection_Onaddstream_AttributeGetter"/>
+  <int value="6000" label="V8RTCPeerConnection_Onaddstream_AttributeSetter"/>
+  <int value="6001" label="V8RTCPeerConnection_Onremovestream_AttributeGetter"/>
+  <int value="6002" label="V8RTCPeerConnection_Onremovestream_AttributeSetter"/>
+  <int value="6003" label="SingleAxisScrollerPropagateSnapAxis"/>
+  <int value="6004" label="HTMLMenuElement"/>
+  <int value="6005" label="HTMLMenuBarElement"/>
+  <int value="6006" label="HTMLMenuItemElement"/>
+  <int value="6007" label="HTMLMenuListElement"/>
+  <int value="6008" label="HTMLMenuItemInMenu"/>
+  <int value="6009" label="SoftNavigationEntryEmitted"/>
+  <int value="6010" label="SoftNavigationExplicitlyRequested"/>
+  <int value="6011" label="SoftNavigationObserved"/>
+  <int value="6012" label="InteractionContentfulPaintEntryEmitted"/>
+  <int value="6013" label="InteractionContentfulPaintExplicitlyRequested"/>
+  <int value="6014" label="InteractionContentfulPaintObserved"/>
+  <int value="6015" label="VideoAdDetected"/>
+  <int value="6016" label="ElementTimingEntryEmitted"/>
+  <int value="6017" label="ContainerTimingEntryEmitted"/>
+  <int value="6018" label="BeforeUnloadShowedDialog"/>
+  <int value="6019" label="BeforeUnloadDialogBlockedUnload"/>
+  <int value="6020" label="SRIModuleMapIntegrityMismatch"/>
+  <int value="6021" label="EventTimingCreationTimeInFuture"/>
+  <int value="6022" label="AttributionReportingWindowOpen"/>
+  <int value="6023" label="StickyVideoAdDetected"/>
+  <int value="6024" label="CSSTimelineTreeScopeMismatch"/>
+  <int value="6025" label="WorkerScriptURLFetchBlockedByCrossOrigin"/>
+  <int value="6026" label="CSSValuePositionVisibilityAnchorVisible"/>
+  <int value="6027" label="CSSValuePositionVisibilityAnchorsVisible"/>
+  <int value="6028" label="CSSValuePositionVisibilityAnchorValid"/>
+  <int value="6032" label="CSPModuleMapMismatch"/>
 </enum>
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom:WebFeature) -->
@@ -6830,8 +6888,8 @@ Called by update_permissions_policy_enum.py.-->
   <int value="88" label="ClientHintUAReduced"/>
   <int value="89" label="ClientHintViewportHeight"/>
   <int value="90" label="KeyboardMap"/>
-  <int value="91" label="RunAdAuction"/>
-  <int value="92" label="JoinAdInterestGroup"/>
+  <int value="91" label="Deprecated: RunAdAuction"/>
+  <int value="92" label="Deprecated: JoinAdInterestGroup"/>
   <int value="93" label="ClientHintUAFullVersionList"/>
   <int value="94" label="ClientHintUAFull"/>
   <int value="95" label="ClientHintUAWoW64"/>
@@ -6842,13 +6900,13 @@ Called by update_permissions_policy_enum.py.-->
   <int value="100" label="LocalFonts"/>
   <int value="101" label="Bluetooth"/>
   <int value="102" label="IdentityCredentialsGet"/>
-  <int value="103" label="SharedStorage"/>
+  <int value="103" label="Deprecated_SharedStorage"/>
   <int value="104" label="Unload"/>
   <int value="105" label="ClientHintPrefersReducedMotion"/>
   <int value="106" label="ComputePressure"/>
   <int value="107" label="SmartCard"/>
-  <int value="108" label="SharedStorageSelectUrl"/>
-  <int value="109" label="PrivateAggregation"/>
+  <int value="108" label="Deprecated_SharedStorageSelectUrl"/>
+  <int value="109" label="Deprecated: PrivateAggregation"/>
   <int value="110" label="PrivateStateTokenIssuance"/>
   <int value="111" label="ClientHintUAFormFactors"/>
   <int value="112" label="ClientHintPrefersReducedTransparency"/>
@@ -6865,7 +6923,7 @@ Called by update_permissions_policy_enum.py.-->
   <int value="123" label="Deprecated: PartitionedPopins"/>
   <int value="124" label="WebAppInstallation"/>
   <int value="125" label="ControlledFrame"/>
-  <int value="126" label="DirectSocketsPrivate"/>
+  <int value="126" label="Deprecated: DirectSocketsPrivate"/>
   <int value="127" label="FencedUnpartitionedStorageRead"/>
   <int value="128" label="DeferredFetchMinimal"/>
   <int value="129" label="ClientHintUAHighEntropyValues"/>
@@ -6876,7 +6934,7 @@ Called by update_permissions_policy_enum.py.-->
   <int value="134" label="LanguageDetector"/>
   <int value="135" label="DeviceAttributes"/>
   <int value="136" label="LocalNetworkAccess"/>
-  <int value="137" label="RecordAdAuctionEvents"/>
+  <int value="137" label="Deprecated: RecordAdAuctionEvents"/>
   <int value="138" label="OnDeviceSpeechRecognition"/>
   <int value="139" label="LanguageModel"/>
   <int value="140" label="AriaNotify"/>
@@ -6887,6 +6945,8 @@ Called by update_permissions_policy_enum.py.-->
   <int value="145" label="LoopbackNetwork"/>
   <int value="146" label="Tools"/>
   <int value="147" label="WebNN"/>
+  <int value="148" label="Haptics"/>
+  <int value="149" label="PublicKeyCredentialsRemoteClientDataJson"/>
 </enum>
 
 <!-- LINT.IfChange(FedCmAccountChooserResult) -->
@@ -6924,6 +6984,7 @@ Called by update_permissions_policy_enum.py.-->
   <int value="3" label="Account is not dict"/>
   <int value="4" label="Account misses required field"/>
   <int value="5" label="Accounts share the same id"/>
+  <int value="6" label="Use native UI delegation"/>
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/webid/idp_network_request_manager.h:AccountsResponseInvalidReason) -->
@@ -7072,6 +7133,9 @@ Called by update_permissions_policy_enum.py.-->
   <int value="17" label="WellKnownInvalidContentType"/>
   <int value="18" label="ConfigInvalidContentType"/>
   <int value="19" label="IdpNotPotentiallyTrustworthy"/>
+  <int value="20" label="WellKnownBlockedByConnectionAllowlist"/>
+  <int value="21" label="ConfigBlockedByConnectionAllowlist"/>
+  <int value="22" label="DisconnectBlockedByConnectionAllowlist"/>
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/webid/metrics.h:DisconnectStatus) -->
@@ -7150,21 +7214,12 @@ Called by update_permissions_policy_enum.py.-->
   <int value="7"
       label="Browser has signed-out IDP status, accounts endpoint returned
              accounts."/>
+  <int value="8"
+      label="Browser has signed-in IDP status, accounts endpoint was blocked
+             by connection allowlist."/>
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/webid/metrics.h:IdpSigninMatchStatus) -->
-
-<!-- LINT.IfChange(FedCmJavaObjectCreationOutcome) -->
-
-<enum name="FedCmJavaObjectCreationOutcome">
-  <int value="0" label="New Java object created"/>
-  <int value="1" label="Existing Java object reused"/>
-  <int value="2" label="New Java object creation failed"/>
-  <int value="3" label="No native view"/>
-  <int value="4" label="No window"/>
-</enum>
-
-<!-- LINT.ThenChange(//chrome/browser/ui/android/webid/account_selection_view_android.cc:FedCmJavaObjectCreationOutcome) -->
 
 <!-- LINT.IfChange(FedCmLifecycleStateFailureReason) -->
 
@@ -7336,6 +7391,11 @@ Called by update_permissions_policy_enum.py.-->
   <int value="51" label="LoginPopupClosedWithoutSignin"/>
   <int value="52" label="SuppressedBySegmentationPlatform"/>
   <int value="53" label="SuccessUsingRedirectTo"/>
+  <int value="54" label="WellKnownBlockedByConnectionAllowlist"/>
+  <int value="55" label="ConfigBlockedByConnectionAllowlist"/>
+  <int value="56" label="AccountsBlockedByConnectionAllowlist"/>
+  <int value="57" label="IdTokenBlockedByConnectionAllowlist"/>
+  <int value="58" label="PopupBlockedByConnectionAllowlist"/>
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/webid/metrics.h:RequestIdTokenStatus) -->
@@ -7369,16 +7429,6 @@ Called by update_permissions_policy_enum.py.-->
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/webid/metrics.h:RpParameters) -->
-
-<!-- LINT.IfChange(FedCmSetLoginStatusIgnoredReason) -->
-
-<enum name="FedCmSetLoginStatusIgnoredReason">
-  <int value="0" label="Looking up the FrameTreeNode by ID failed"/>
-  <int value="1" label="Request came from within a fenced frame tree"/>
-  <int value="2" label="Request came from a cross-origin context"/>
-</enum>
-
-<!-- LINT.ThenChange(//content/browser/webid/metrics.h:SetLoginStatusIgnoredReason) -->
 
 <!-- LINT.IfChange(FedCmSheetType) -->
 
@@ -7510,12 +7560,12 @@ Called by update_permissions_policy_enum.py.-->
 <!-- LINT.ThenChange(//content/browser/webid/metrics.h:VerifyingDialogResult) -->
 
 <enum name="FencedFrameCreationOutcome">
-  <int value="0" label="Success (default mode)"/>
+  <int value="0" label="(Obsolete) Success (default mode)"/>
   <int value="1" label="Success (opaque ads mode)"/>
   <int value="2" label="Required sandbox flags not set"/>
-  <int value="3" label="Mode incompatible with parent's mode"/>
+  <int value="3" label="(Obsolete) Mode incompatible with parent's mode"/>
   <int value="4" label="Load in an insecure context"/>
-  <int value="5" label="URL is incompatible with mode=default"/>
+  <int value="5" label="(Obsolete) URL is incompatible with mode=default"/>
   <int value="6" label="URL is incompatible with mode=opaque ads"/>
   <int value="7"
       label="Supports-Loading-Mode response header 'fenced-frame' not
@@ -7616,7 +7666,8 @@ Called by update_permissions_policy_enum.py.-->
              enabled."/>
   <int value="27" label="(Deliberately skipped due to C++/enums.xml mismatch)"/>
   <int value="28" label="Failed because a deep hierarchy was encountered."/>
-  <int value="29" label="Failed because a long text string was encountered."/>
+  <int value="29"
+      label="(Obsolete) Failed because a long text string was encountered."/>
 </enum>
 
 <enum name="InnerHTMLFastPathParserUnsupportedTagType">
@@ -8627,6 +8678,10 @@ Called by update_use_counter_css.py.-->
   <int value="960" label="corner-inline-start"/>
   <int value="961" label="corner-inline-end"/>
   <int value="962" label="window-drag"/>
+  <int value="963" label="max-content-sizing"/>
+  <int value="964" label="text-decoration-inset"/>
+  <int value="965" label="overscroll-container-type"/>
+  <int value="966" label="link-parameters"/>
 </enum>
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/use_counter/metrics/css_property_id.mojom:CSSSampleId) -->
@@ -8692,17 +8747,6 @@ Called by update_use_counter_css.py.-->
   <int value="1" label="NormalPriority"/>
 </enum>
 
-<enum name="RequestedImageMimeType">
-  <int value="0" label="Png"/>
-  <int value="1" label="Jpeg"/>
-  <int value="2" label="Webp"/>
-  <int value="3" label="Gif"/>
-  <int value="4" label="Bmp"/>
-  <int value="5" label="Ico"/>
-  <int value="6" label="Tiff"/>
-  <int value="7" label="Unknown"/>
-</enum>
-
 <enum name="RevalidationPolicy">
   <int value="0" label="Use"/>
   <int value="1" label="Revalidate"/>
@@ -8750,6 +8794,28 @@ Called by update_use_counter_css.py.-->
   <int value="7" label="Fetched speculation rules failed parsing"/>
   <int value="8" label="Inline speculation rules failed parsing"/>
   <int value="9" label="Browser injected speculation rules failed parsing"/>
+</enum>
+
+<enum name="ViewTransitionSkipReason">
+  <int value="0" label="Expected"/>
+  <int value="1" label="UserSkipped"/>
+  <int value="2" label="NewTransitionStarted"/>
+  <int value="3" label="DocumentHidden"/>
+  <int value="4" label="NoView"/>
+  <int value="5" label="Timeout"/>
+  <int value="6" label="UnsupportedCapture"/>
+  <int value="7" label="CaptureFailed"/>
+  <int value="8" label="StartFailed"/>
+  <int value="9" label="SnapshotRootChangedSize"/>
+  <int value="10" label="ContextDestroyed"/>
+  <int value="11" label="CompositorCommit"/>
+  <int value="12" label="NavigationAborted"/>
+  <int value="13" label="OptInDisabled"/>
+  <int value="14" label="PageAlreadyRevealed"/>
+  <int value="15" label="IncompatibleStyle"/>
+  <int value="16" label="PostPrePaintFailed"/>
+  <int value="17" label="DuplicateTag"/>
+  <int value="18" label="NavigationTransitionActive"/>
 </enum>
 
 <!-- LINT.IfChange(WebDXFeatureObserver) -->
@@ -9178,12 +9244,12 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="417" label="MetaTextScale"/>
   <int value="418" label="Jpegxl"/>
   <int value="419" label="PartitionedCookies"/>
-  <int value="420" label="LanguageModel"/>
+  <int value="420" label="Languagemodel"/>
   <int value="421" label="Proofreader"/>
   <int value="422" label="Rewriter"/>
   <int value="423" label="Writer"/>
   <int value="424" label="DRAFT_InstallElement"/>
-  <int value="425" label="LanguageDetector"/>
+  <int value="425" label="Languagedetector"/>
   <int value="426" label="Translator"/>
   <int value="427" label="DocumentModelcontext"/>
   <int value="428" label="LoadingLazyMedia"/>
@@ -9199,11 +9265,23 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="438" label="FlexWrapBalance"/>
   <int value="439" label="TextFit"/>
   <int value="440" label="TextModules"/>
-  <int value="441" label="DRAFT_TemplateFor"/>
-  <int value="442" label="DRAFT_HTMLProcessingInstructions"/>
+  <int value="441" label="TemplateFor"/>
+  <int value="442" label="HtmlProcessingInstructions"/>
   <int value="443" label="DRAFT_HTMLSetterMethods"/>
   <int value="444" label="DRAFT_HTMLStreamMethods"/>
   <int value="445" label="CanvasHtml"/>
+  <int value="446" label="SymbolsFunction"/>
+  <int value="447" label="JSSelfProfilingMarkers"/>
+  <int value="448" label="DRAFT_Haptics"/>
+  <int value="449" label="LargestContentfulPaint"/>
+  <int value="450" label="EventTiming"/>
+  <int value="451" label="SoftNavigations"/>
+  <int value="452" label="InteractionContentfulPaint"/>
+  <int value="453" label="ElementTiming"/>
+  <int value="454" label="ContainerTiming"/>
+  <int value="455"
+      label="SameSiteCookieInclusionChangedByCrossSiteRedirectNoInitiator"/>
+  <int value="456" label="DRAFT_GeolocationAccuracyModeApproximate"/>
 </enum>
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/use_counter/metrics/webdx_feature.mojom:WebDXFeature) -->

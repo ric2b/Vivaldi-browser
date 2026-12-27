@@ -240,6 +240,7 @@ fontVariantPosition
 fontVariationSettings
 fontWeight
 forcedColorAdjust
+frameSizing
 gap
 getPropertyPriority
 getPropertyValue
@@ -310,6 +311,7 @@ marginInlineStart
 marginLeft
 marginRight
 marginTop
+marginTrim
 marker
 markerEnd
 markerMid
@@ -449,6 +451,7 @@ ruleWidth
 rx
 ry
 scale
+scrollAxisLock
 scrollBehavior
 scrollInitialTarget
 scrollMargin

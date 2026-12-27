@@ -145,6 +145,9 @@ if (!is_android) {
       "//base",
       "//chrome/browser",
       "//chrome/browser/infobars",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui/views/exclusive_access",
+      "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/common:constants",
       "//chrome/test:test_support",
       "//components/headless/clipboard",
@@ -159,6 +162,7 @@ if (!is_android) {
       deps += [
         "//chrome/browser/profiles",
         "//chrome/browser/ui",
+        "//chrome/browser/ui/browser_window",
         "//chrome/browser/ui/views/frame:toolbar_button_provider",
         "//components/devtools/simple_devtools_protocol_client",
         "//components/headless/command_handler",
@@ -208,13 +212,11 @@ source_set("interactive_ui_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
   sources = []
-  if (is_win) {
-    sources += [ "test/headless_mode_interactive_uitest_win.cc" ]
-  }
   deps = [
     ":initializer",
     "//base",
     "//chrome/browser",
+    "//chrome/browser/ui/browser_window",
     "//chrome/test:test_support",
     "//content/test:test_support",
     "//skia",
@@ -222,10 +224,19 @@ source_set("interactive_ui_tests") {
     "//testing/gtest",
     "//ui/gfx",
   ]
+
+  if (is_win) {
+    deps += [ "//chrome/browser/ui:browser_window_header" ]
+    sources += [ "test/headless_mode_interactive_uitest_win.cc" ]
+  }
   if (use_aura && is_win) {
     deps += [
       "//ui/aura",
       "//ui/compositor",
     ]
+  }
+
+  if (!is_android) {
+    deps += [ "//chrome/browser/ui/views/frame:browser_view_header" ]
   }
 }

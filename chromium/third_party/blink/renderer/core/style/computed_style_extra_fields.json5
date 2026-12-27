@@ -290,6 +290,19 @@
       reset_on_new_style: true,
       custom_compare: true,
     },
+    // Whether any ::highlight(*) universal selectors were found when
+    // collecting rules for the originating element. Stored in the
+    // *originating* style, and needs to be restored *non-monotonically* in
+    // ApplyMatchedCache.
+    {
+      name: "HasCustomHighlightUniversalSelector",
+      field_template: "primitive",
+      field_group: "*",
+      default_value: "false",
+      type_name: "bool",
+      reset_on_new_style: true,
+      custom_compare: true,
+    },
     // Whether any highlight pseudo selectors were found within container
     // query blocks.
     {
@@ -478,6 +491,26 @@
     // descendent of a sticky element changes some document lifecycle logic.
     {
       name: "SubtreeIsSticky",
+      inherited: true,
+      field_template: "primitive",
+      type_name: "bool",
+      default_value: "false",
+      field_group: "*",
+    },
+    // Though overscroll container properties are not themselves inherited,
+    // this flag is set on the overscroll container itself and inherited by
+    // its descendants, which participate in overscroll inertness and gesture
+    // behavior.
+    {
+      name: "IsInOverscrollContainer",
+      inherited: true,
+      field_template: "primitive",
+      type_name: "bool",
+      default_value: "false",
+      field_group: "*",
+    },
+    {
+      name: "IsInShrinkToFitSubtree",
       inherited: true,
       field_template: "primitive",
       type_name: "bool",
@@ -1034,13 +1067,6 @@
       custom_compare: true,
     },
     {
-      name: "IsEnsuredOutsideFlatTree",
-      field_template: "monotonic_flag",
-      default_value: "false",
-      custom_compare: true,
-      inherited: true,
-    },
-    {
       name: "IsInsideDisplayIgnoringFloatingChildren",
       field_template: "monotonic_flag",
       default_value: "false",
@@ -1240,9 +1266,18 @@
       invalidate: ["layout"],
     },
     {
+      name: "HasLayoutContainmentForViewTransitionScope",
+      field_template: "primitive",
+      type_name: "bool",
+      field_group: "*",
+      default_value: "false",
+      invalidate: ["layout"],
+    },
+    {
       name: "HasSizeContainmentForViewTransitionScope",
       field_template: "primitive",
       type_name: "bool",
+      field_group: "*",
       default_value: "false",
       invalidate: ["layout"],
     },
@@ -1267,6 +1302,18 @@
       type_name: "bool",
       default_value: "false",
       invalidate: ["inert"],
+    },
+    {
+      // True when the current HTML inertness was established solely by a single
+      // closed overscroll area, allowing a toggle-overscroll command invoker
+      // inside that area to escape inertness. Reset to false if an
+      // already-inert subtree is inerted again (e.g. a nested closed area).
+      name: "CanEscapeOverscrollInertness",
+      inherited: true,
+      field_template: "primitive",
+      type_name: "bool",
+      default_value: "false",
+      field_group: "*",
     },
     {
       // We need to go through LayoutObject::SetStyle with
@@ -1477,6 +1524,25 @@
       type_name: "EBlockEllipsis",
       default_value: "no-ellipsis",
       invalidate: ["layout", "paint"],
+    },
+    {
+      // Tracks animation sources for inherited properties.
+      name: "InheritedAnimatedSources",
+      inherited: true,
+      field_group: "misc-inherited->inherited-animated-sources",
+      field_template: "external",
+      type_name: "StyleAnimatedSources",
+      include_paths: ["third_party/blink/renderer/core/style/style_animated_sources.h"],
+      default_value: "StyleAnimatedSources()",
+    },
+    {
+      // Tracks animation sources for non-inherited properties.
+      name: "NonInheritedAnimatedSources",
+      field_group: "misc->animated-sources",
+      field_template: "external",
+      type_name: "StyleAnimatedSources",
+      include_paths: ["third_party/blink/renderer/core/style/style_animated_sources.h"],
+      default_value: "StyleAnimatedSources()",
     }
   ],
 }

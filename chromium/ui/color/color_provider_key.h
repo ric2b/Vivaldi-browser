@@ -68,6 +68,8 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
     kDefault,
     // Paints an emulated system style frame.
     kSystem,
+    // Paints a glass style frame (e.g. macOS Liquid Glass).
+    kGlass,
   };
   // The type of color palette that is generated.
   enum class SchemeVariant {
@@ -146,6 +148,8 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
   // compare addresses during lookup.
   raw_ptr<InitializerSupplier, AcrossTasksDanglingUntriaged> app_controller =
       nullptr;  // unowned
+  std::optional<SkColor> app_background_color = std::nullopt;
+  size_t system_theme_version = 0;
 
   // TODO(crbug.com/537023567): Populate the hash and context from
   // WindowAndroid.
@@ -154,6 +158,34 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
   JavaObjectWeakGlobalRef context;
 #endif
 
+  bool operator==(const ColorProviderKey& other) const {
+    auto* lhs_app_controller = app_controller.get();
+    auto* rhs_app_controller = other.app_controller.get();
+#if BUILDFLAG(IS_ANDROID)
+    return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                    frame_type, frame_style, user_color_source, user_color,
+                    scheme_variant, custom_theme, lhs_app_controller,
+                    app_background_color, system_theme_version, context_hash) ==
+           std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                    other.system_theme, other.frame_type, other.frame_style,
+                    other.user_color_source, other.user_color,
+                    other.scheme_variant, other.custom_theme,
+                    rhs_app_controller, other.app_background_color,
+                    other.system_theme_version, other.context_hash);
+#else
+    return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                    frame_type, frame_style, user_color_source, user_color,
+                    scheme_variant, custom_theme, lhs_app_controller,
+                    app_background_color, system_theme_version) ==
+           std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                    other.system_theme, other.frame_type, other.frame_style,
+                    other.user_color_source, other.user_color,
+                    other.scheme_variant, other.custom_theme,
+                    rhs_app_controller, other.app_background_color,
+                    other.system_theme_version);
+#endif
+  }
+
   bool operator<(const ColorProviderKey& other) const {
     auto* lhs_app_controller = app_controller.get();
     auto* rhs_app_controller = other.app_controller.get();
@@ -161,21 +193,24 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
     return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
                     frame_type, frame_style, user_color_source, user_color,
                     scheme_variant, custom_theme, lhs_app_controller,
-                    context_hash) <
+                    app_background_color, system_theme_version, context_hash) <
            std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
                     other.system_theme, other.frame_type, other.frame_style,
                     other.user_color_source, other.user_color,
                     other.scheme_variant, other.custom_theme,
-                    rhs_app_controller, other.context_hash);
+                    rhs_app_controller, other.app_background_color,
+                    other.system_theme_version, other.context_hash);
 #else
     return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
                     frame_type, frame_style, user_color_source, user_color,
-                    scheme_variant, custom_theme, lhs_app_controller) <
+                    scheme_variant, custom_theme, lhs_app_controller,
+                    app_background_color, system_theme_version) <
            std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
                     other.system_theme, other.frame_type, other.frame_style,
                     other.user_color_source, other.user_color,
                     other.scheme_variant, other.custom_theme,
-                    rhs_app_controller);
+                    rhs_app_controller, other.app_background_color,
+                    other.system_theme_version);
 #endif
   }
 };

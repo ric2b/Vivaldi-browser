@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.refEq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -64,14 +65,17 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowProcess;
 
+import org.chromium.base.ActivityState;
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ContextUtils;
+import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.browserservices.PostMessageHandler;
 import org.chromium.chrome.browser.browserservices.SessionDataHolder;
 import org.chromium.chrome.browser.browserservices.SessionHandler;
+import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider;
 import org.chromium.chrome.browser.browserservices.intents.SessionHolder;
 import org.chromium.chrome.browser.browserservices.ui.splashscreen.trustedwebactivity.SplashImageHolder;
 import org.chromium.chrome.browser.customtabs.content.EngagementSignalsHandler;
@@ -86,8 +90,6 @@ import java.io.IOException;
 
 /** Tests for some parts of {@link CustomTabsConnection}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Batch(Batch.UNIT_TESTS)
-@Config(manifest = Config.NONE)
 public class CustomTabsConnectionUnitTest {
 
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
@@ -100,7 +102,7 @@ public class CustomTabsConnectionUnitTest {
     @Mock private Tab mTab;
 
     private CustomTabsConnection mConnection;
-    private SessionHolder<?> mSessionHolder;
+    private SessionHolder mSessionHolder;
     private CustomTabsSessionToken mSession;
     private PostMessageServiceConnection mPostMessageServiceConnection;
     private PostMessageHandler mPostMessageHandler;
@@ -110,7 +112,7 @@ public class CustomTabsConnectionUnitTest {
         CustomTabsConnection.setInstanceForTesting(null);
         mConnection = CustomTabsConnection.getInstance();
         mSession = spy(CustomTabsSessionToken.createMockSessionTokenForTesting());
-        mSessionHolder = new SessionHolder<>(mSession);
+        mSessionHolder = SessionHolder.of(mSession);
         when(mSession.getCallback()).thenReturn(mCallback);
         doReturn(mSessionHolder).when(mSessionHandler).getSession();
         SessionDataHolder.getInstance().setActiveHandler(mSessionHandler);
@@ -160,9 +162,9 @@ public class CustomTabsConnectionUnitTest {
         initSession();
         when(mPrivacyPreferencesManager.isUsageAndCrashReportingPermitted()).thenReturn(true);
         // Test the supplier takes precedence.
-        mConnection.setEngagementSignalsAvailableSupplier(mSession, () -> true);
+        mConnection.setEngagementSignalsAvailableSupplier(mSession, SupplierUtils.alwaysTrue());
         assertTrue(mConnection.isEngagementSignalsApiAvailable(mSession, Bundle.EMPTY));
-        mConnection.setEngagementSignalsAvailableSupplier(mSession, () -> false);
+        mConnection.setEngagementSignalsAvailableSupplier(mSession, SupplierUtils.alwaysFalse());
         assertFalse(mConnection.isEngagementSignalsApiAvailable(mSession, Bundle.EMPTY));
     }
 
@@ -403,5 +405,75 @@ public class CustomTabsConnectionUnitTest {
         assertFalse(TestSplashImageContentProvider.sOpened);
         assertNull(SplashImageHolder.getInstance().takeImage(mSessionHolder));
     }
+
     // TODO(https://crrev.com/c/4118209) Add more tests for Feature enabling/disabling.
+
+    private BaseCustomTabActivity createMockCustomTabActivity(
+            boolean hasTargetNetwork, SessionHolder session, boolean finishing) {
+        BaseCustomTabActivity activity = mock(BaseCustomTabActivity.class);
+        BrowserServicesIntentDataProvider provider = mock(BrowserServicesIntentDataProvider.class);
+        when(activity.getIntentDataProvider()).thenReturn(provider);
+        when(provider.hasTargetNetwork()).thenReturn(hasTargetNetwork);
+        doReturn(session).when(provider).getSession();
+        when(activity.isFinishing()).thenReturn(finishing);
+        return activity;
+    }
+
+    @Test
+    public void testCleanUpSession_matchingSessionWithTargetNetwork_finishesAndRemovesTask() {
+        BaseCustomTabActivity activity =
+                createMockCustomTabActivity(
+                        /* hasTargetNetwork= */ true, mSessionHolder, /* finishing= */ false);
+        ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
+        try {
+            mConnection.cleanUpSession(mSession);
+            verify(activity).finishAndRemoveTask();
+        } finally {
+            ApplicationStatus.onStateChangeForTesting(activity, ActivityState.DESTROYED);
+        }
+    }
+
+    @Test
+    public void testCleanUpSession_withoutTargetNetwork_doesNotFinish() {
+        BaseCustomTabActivity activity =
+                createMockCustomTabActivity(
+                        /* hasTargetNetwork= */ false, mSessionHolder, /* finishing= */ false);
+        ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
+        try {
+            mConnection.cleanUpSession(mSession);
+            verify(activity, never()).finishAndRemoveTask();
+        } finally {
+            ApplicationStatus.onStateChangeForTesting(activity, ActivityState.DESTROYED);
+        }
+    }
+
+    @Test
+    public void testCleanUpSession_differentSession_doesNotFinish() {
+        SessionHolder otherSession =
+                SessionHolder.of(CustomTabsSessionToken.createMockSessionTokenForTesting());
+        BaseCustomTabActivity activity =
+                createMockCustomTabActivity(
+                        /* hasTargetNetwork= */ true, otherSession, /* finishing= */ false);
+        ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
+        try {
+            mConnection.cleanUpSession(mSession);
+            verify(activity, never()).finishAndRemoveTask();
+        } finally {
+            ApplicationStatus.onStateChangeForTesting(activity, ActivityState.DESTROYED);
+        }
+    }
+
+    @Test
+    public void testCleanUpSession_alreadyFinishing_doesNotFinishAgain() {
+        BaseCustomTabActivity activity =
+                createMockCustomTabActivity(
+                        /* hasTargetNetwork= */ true, mSessionHolder, /* finishing= */ true);
+        ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
+        try {
+            mConnection.cleanUpSession(mSession);
+            verify(activity, never()).finishAndRemoveTask();
+        } finally {
+            ApplicationStatus.onStateChangeForTesting(activity, ActivityState.DESTROYED);
+        }
+    }
 }

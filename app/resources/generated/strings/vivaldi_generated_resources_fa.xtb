@@ -34,16 +34,14 @@
 <translation id="1589055389569595240">نمایش املا و دستور زبان</translation>
 <translation id="159359590073980872">حافظه‌ی نهان تصویر</translation>
 <translation id="1601560923496285236">اعمال</translation>
-<translation id="1603914832182249871">(حالت ناشناس)</translation>
 <translation id="1627276047960621195">توصیف‌گرهای فایل</translation>
 <translation id="166278006618318542">الگوریتم کلید عمومی موضوع</translation>
 <translation id="1682548588986054654">پنجره جدید حالت ناشناس</translation>
 <translation id="1708338024780164500">(غیرفعال)</translation>
-<translation id="1723824996674794290">&amp;پنجره جدید</translation>
+<translation id="1723824996674794290">پنجره &amp;جدید</translation>
 <translation id="1729533290416704613">‏این برنامه صفحه‌ای را که هنگام جستجو از Omnibox نشان داده می‌شود، کنترل می‌کند.</translation>
 <translation id="174123615272205933">سفارشی</translation>
 <translation id="1744108098763830590">صفحه‌ی پس‌زمینه</translation>
-<translation id="176587472219019965">&amp;پنجره جدید</translation>
 <translation id="1769104665586091481">گشودن پیوند در &amp;پنجره‌ی جدید</translation>
 <translation id="1779468444204342338">حداقل</translation>
 <translation id="1815083418640426271">جای‌گذاری به‌عنوان نوشتار ساده</translation>
@@ -74,7 +72,6 @@
 <translation id="2318143611928805047">اندازه کاغذ</translation>
 <translation id="2322193970951063277">سرصفحه‌ها و پانویس‌ها</translation>
 <translation id="2326931316514688470">&amp;تازه‌سازی برنامه</translation>
-<translation id="2327492829706409234">فعال کردن برنامه</translation>
 <translation id="2348176352564285430">برنامه: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">دایرکتوری برنامهٔ افزودنی را انتخاب کنید.</translation>
 <translation id="2379281330731083556">چاپ با استفاده از گفتگوی سیستم... <ph name="SHORTCUT_KEY" /></translation>
@@ -92,13 +89,11 @@
 <translation id="2653275834716714682">جایگزینی متن</translation>
 <translation id="265390580714150011">مقدار قسمت</translation>
 <translation id="2662876636500006917">فروشگاه وب کروم</translation>
-<translation id="2678063897982469759">فعال کردن مجدد</translation>
 <translation id="2719936478972253983">کوکی‌های زیر مسدود شدند</translation>
 <translation id="2721037002783622288">&amp;جستجوی <ph name="SEARCH_ENGINE" /> برای تصویر</translation>
 <translation id="2749881179542288782">بررسی املا و دستور زبان</translation>
 <translation id="2785873697295365461">توصیف‌گرهای فایل</translation>
 <translation id="2825758591930162672">کلید عمومی موضوع</translation>
-<translation id="2850541429955027218">افزودن قالب</translation>
 <translation id="2881076733170862447">وقتی روی افزونه کلیک می‌کنید</translation>
 <translation id="2889064240420137087">گشودن پیوند با...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> نتوانست با این چاپگر ارتباط برقرار کند. مطمئن شوید چاپگر روشن است و دوباره امتحان کنید.</translation>
@@ -125,7 +120,6 @@
 <translation id="3241680850019875542">دایرکتوری ریشه برنامهٔ افزودنی را برای فشرده کردن انتخاب کنید. همچنین برای به‌روزرسانی برنامهٔ افزودنی، فایل کلید خصوصی را برای استفاده مجدد انتخاب کنید.</translation>
 <translation id="3275778913554317645">باز کردن به‌عنوان پنجره</translation>
 <translation id="3280237271814976245">ذخیره &amp;به‌عنوان...</translation>
-<translation id="3285322247471302225">&amp;زبانه‌ی جدید</translation>
 <translation id="329838636886466101">تعمیر</translation>
 <translation id="33022249435934718">‏کنترل‌کننده‌های GDI</translation>
 <translation id="3303818374450886607">کپی‌ها</translation>
@@ -159,11 +153,8 @@
 <translation id="383891835335927981">هیچ سایتی بزرگ‌نمایی یا کوچک‌نمایی نشده است</translation>
 <translation id="385051799172605136">بازگشت</translation>
 <translation id="3867944738977021751">بخش‌های گواهینامه</translation>
-<translation id="3905761538810670789">تعمیر برنامه</translation>
-<translation id="3908501907586732282">فعال کردن برنامه افزودنی</translation>
 <translation id="3909701002594999354">نمایش همه &amp;کنترل‌ها</translation>
 <translation id="3909791450649380159">&amp;برش</translation>
-<translation id="3927932062596804919">ردکردن</translation>
 <translation id="3936390757709632190">&amp;باز کردن فایل صوتی در زبانه جدید</translation>
 <translation id="3943582379552582368">&amp;صفحه‌ی قبل</translation>
 <translation id="3948116654032448504">&amp;جستجوی <ph name="SEARCH_ENGINE" /> برای تصویر</translation>
@@ -183,7 +174,7 @@
 <translation id="4131410914670010031">سیاه و سفید</translation>
 <translation id="4165986682804962316">تنظیمات سایت</translation>
 <translation id="4170314459383239649">پاک‌سازی در هنگام خروج</translation>
-<translation id="4200983522494130825">&amp;زبانه‌ی جدید</translation>
+<translation id="4200983522494130825">&amp;برگه جدید</translation>
 <translation id="4225397296022057997">در همه‌ی سایت‌ها</translation>
 <translation id="4256316378292851214">ذ&amp;خیره‌ی فایل ویدیویی به‌عنوان...</translation>
 <translation id="4270393598798225102">نسخه <ph name="NUMBER" /></translation>
@@ -216,7 +207,6 @@
 <translation id="4839303808932127586">ذ&amp;خیره‌ی ویدیو به‌عنوان...</translation>
 <translation id="4840096453115567876">درهر صورت از حالت ناشناس خارج می‌شوید؟</translation>
 <translation id="488785315393301722">نمایش جزئیات</translation>
-<translation id="4895799941222633551">ایجاد میان‌بر…</translation>
 <translation id="4912643508233590958">خروج از حالت بیکار</translation>
 <translation id="49265687513387605">اشتراک‌گذاری محتوای صفحه نمایش ممکن نیست. برای شروع اشتراک‌گذاری صفحه، از تأیید پیام مربوط به آن اطمینان حاصل کنید.</translation>
 <translation id="4927753642311223124">در اینجا چیزی برای مشاهده وجود ندارد، به حرکت ادامه دهید.</translation>
@@ -225,7 +215,6 @@
 <translation id="4988526792673242964">صفحات</translation>
 <translation id="49896407730300355">چرخش &amp;خلاف جهت عقربه‌های ساعت</translation>
 <translation id="4989966318180235467">بازرسی صفحه‌ی &amp;پس‌زمینه</translation>
-<translation id="5027562294707732951">افزودن افزونه</translation>
 <translation id="5039804452771397117">اجازه</translation>
 <translation id="5057110919553308744">وقتی روی افزونه کلیک می‌کنید</translation>
 <translation id="5059526285558225588">انتخاب موارد قابل اشتراک‌گذاری</translation>
@@ -248,11 +237,9 @@
 <translation id="536638840841140142">هیچکدام</translation>
 <translation id="5370819323174483825">&amp;بارگذاری مجدد</translation>
 <translation id="5398572795982417028">محدوده‌ی تعیین شده بیش از حد مجاز است، حداکثر مجاز <ph name="MAXIMUM_PAGE" /> است</translation>
-<translation id="5423753908060469325">ایجاد میان‌بر...</translation>
 <translation id="5425042808445046667">ادامه‌ی دانلود</translation>
 <translation id="5427459444770871191">چرخش در جهت &amp;عقربه‌های ساعت</translation>
 <translation id="5431318178759467895">رنگ</translation>
-<translation id="5485102783864353244">افزودن برنامه</translation>
 <translation id="5486561344817861625">شبیه‌سازی راه‌اندازی مجدد مرورگر</translation>
 <translation id="5509693895992845810">ذخیره &amp;به‌عنوان...</translation>
 <translation id="5542132724887566711">پروفایل</translation>
@@ -328,10 +315,8 @@
 <translation id="6886871292305414135">گشودن پیوند در &amp;زبانه‌ی جدید</translation>
 <translation id="6892812721183419409">گشودن پیوند به‌عنوان <ph name="USER" /></translation>
 <translation id="6900284862687837908">برنامه پس‌زمینه: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">مدیریت افزونه‌ها</translation>
 <translation id="6945221475159498467">انتخاب</translation>
 <translation id="6955446738988643816">بررسی پنجره‌های بازشو</translation>
-<translation id="6970856801391541997">چاپ صفحات خاص</translation>
 <translation id="6991665348624301627">انتخاب مقصد</translation>
 <translation id="7005848115657603926">محدوده صفحه معتبر نیست، از <ph name="EXAMPLE_PAGE_RANGE" /> استفاده کنید</translation>
 <translation id="7006634003215061422">حاشیه پایین</translation>
@@ -437,7 +422,6 @@
 <translation id="9170848237812810038">&amp;بازگردانی تغییرات</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" افزوده شد</translation>
 <translation id="9218430445555521422">تنظیم به‌عنوان پیش‌فرض</translation>
-<translation id="93766956588638423">تعمیر افزونه</translation>
 <translation id="961012016278832836">نسخه‌ی قدیمی مایکروسافت اِج</translation>
 <translation id="994289308992179865">&amp;تکرار پخش</translation>
 <translation id="998747458861718449">بازرسی</translation>

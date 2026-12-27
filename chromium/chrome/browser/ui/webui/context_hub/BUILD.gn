@@ -11,6 +11,62 @@ mojom("mojo_bindings") {
     "//mojo/public/mojom/base",
     "//url/mojom:url_mojom_gurl",
   ]
+  cpp_typemaps = [
+    {
+      types = [
+        {
+          mojom = "browser.context_hub.mojom.AutoTodoStatus"
+          cpp = "::context_hub::AutoTodoEntry::Status"
+        },
+        {
+          mojom = "browser.context_hub.mojom.AutoTodoGroup"
+          cpp = "::context_hub::ThirdPartyData::GroupType"
+        },
+        {
+          mojom = "browser.context_hub.mojom.GmailReference"
+          cpp = "::context_hub::SourceReference"
+        },
+        {
+          mojom = "browser.context_hub.mojom.SourceReference"
+          cpp = "::context_hub::SourceReference"
+        },
+        {
+          mojom = "browser.context_hub.mojom.FirstPartyData"
+          cpp = "::context_hub::FirstPartyData"
+        },
+        {
+          mojom = "browser.context_hub.mojom.ThirdPartyData"
+          cpp = "::context_hub::ThirdPartyData"
+        },
+        {
+          mojom = "browser.context_hub.mojom.AutoTodoData"
+          cpp = "::std::variant<::context_hub::FirstPartyData, ::context_hub::ThirdPartyData>"
+        },
+        {
+          mojom = "browser.context_hub.mojom.AutoTodoItem"
+          cpp = "::context_hub::AutoTodoEntry"
+        },
+        {
+          mojom = "browser.context_hub.mojom.AutoTodosGenerationMetadata"
+          cpp = "::context_hub::AutoTodosGenerationMetadata"
+        },
+        {
+          mojom = "browser.context_hub.mojom.SmartSearchResult"
+          cpp = "::personal_context::proto::SmartSearchItem"
+        },
+      ]
+      traits_headers = [ "context_hub_mojom_traits.h" ]
+      traits_sources = [ "context_hub_mojom_traits.cc" ]
+      traits_deps = [
+        "//base",
+        "//chrome/browser/context_hub/auto_todos",
+        "//components/personal_context/proto:personal_context_proto",
+        "//mojo/public/mojom/base",
+        "//third_party/abseil-cpp:absl",
+        "//url",
+      ]
+    },
+  ]
 }
 
 source_set("context_hub_page_handler") {
@@ -29,15 +85,34 @@ source_set("context_hub_page_handler") {
 
   deps = [
     "//chrome/browser/context_hub",
+    "//chrome/browser/history",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/common",
-    "//components/personal_context/proto:personal_context_proto",
+    "//components/history/core/browser",
+    "//components/keyed_service/core",
     "//components/sessions",
   ]
 
   if (!is_android) {
-    deps += [ "//chrome/browser/ui/tabs:tab_strip" ]
+    sources += [
+      "context_hub_tab_provider_desktop.cc",
+      "context_hub_tab_provider_desktop.h",
+    ]
+    deps += [
+      "//chrome/browser/glic",
+      "//chrome/browser/tab_group_sync:factories",
+      "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/tabs/saved_tab_groups",
+      "//components/saved_tab_groups/public",
+      "//components/tab_groups",
+      "//components/tabs:public",
+      "//net",
+      "//ui/base",
+      "//url",
+    ]
   }
 }
 
@@ -55,9 +130,9 @@ source_set("context_hub") {
   ]
 
   deps = [
+    "//chrome/browser/context_hub:features",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/context_hub:resources",
-    "//chrome/browser/context_hub:features",
     "//chrome/common",
   ]
 
@@ -73,13 +148,32 @@ source_set("unit_tests") {
     ":context_hub_page_handler",
     "//base/test:test_support",
     "//chrome/browser/context_hub",
+    "//chrome/browser/history",
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/personal_context",
+    "//chrome/browser/tab_group_sync:factories",
     "//chrome/test:test_support",
+    "//components/history/core/browser",
+    "//components/history/core/test",
     "//components/personal_context/core:test_support",
     "//components/personal_context/proto:personal_context_proto",
+    "//components/saved_tab_groups/test_support",
     "//content/test:test_support",
+    "//mojo/public/cpp/test_support:test_utils",
     "//testing/gmock",
     "//testing/gtest",
   ]
+
+  if (!is_android) {
+    sources += [ "context_hub_tab_provider_desktop_unittest.cc" ]
+    deps += [
+      "//chrome/browser/glic",
+      "//chrome/browser/glic/test_support",
+      "//chrome/browser/ui:browser_manager_service",
+      "//chrome/browser/ui:test_support",
+      "//chrome/browser/ui/tabs:test_support",
+      "//components/tabs:test_support",
+      "//ui/base:test_support",
+    ]
+  }
 }

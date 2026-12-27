@@ -52,6 +52,13 @@ PageInfoBubbleSpecification::Builder::AddPageInfoClosingCallback(
 }
 
 PageInfoBubbleSpecification::Builder&
+PageInfoBubbleSpecification::Builder::AddGetBrowserCallback(
+    ChromePageInfoDelegate::GetBrowserCallback callback) {
+  page_info_bubble_specification_->AddGetBrowserCallback(std::move(callback));
+  return *this;
+}
+
+PageInfoBubbleSpecification::Builder&
 PageInfoBubbleSpecification::Builder::HideExtendedSiteInfo() {
   page_info_bubble_specification_->HideExtendedSiteInfo();
   return *this;
@@ -61,6 +68,18 @@ PageInfoBubbleSpecification::Builder&
 PageInfoBubbleSpecification::Builder::ShowPermissionPage(
     ContentSettingsType type) {
   page_info_bubble_specification_->ShowPermissionPage(type);
+  return *this;
+}
+
+PageInfoBubbleSpecification::Builder&
+PageInfoBubbleSpecification::Builder::SetOnExtensionsClickedCallback(
+    base::RepeatingClosure callback) {
+  // The extensions menu item visibility is tied to this callback. If called,
+  // a valid callback is required so clicking the item executes an action.
+  CHECK(!callback.is_null())
+      << "The extensions menu item must have a callback to call when clicked";
+  page_info_bubble_specification_->SetOnExtensionsClickedCallback(
+      std::move(callback));
   return *this;
 }
 
@@ -101,12 +120,35 @@ void PageInfoBubbleSpecification::AddPageInfoClosingCallback(
   page_info_closing_callback_ = std::move(callback);
 }
 
+void PageInfoBubbleSpecification::AddGetBrowserCallback(
+    ChromePageInfoDelegate::GetBrowserCallback callback) {
+  get_browser_callback_ = std::move(callback);
+}
+
 void PageInfoBubbleSpecification::HideExtendedSiteInfo() {
   show_extended_site_info_ = false;
 }
 
 void PageInfoBubbleSpecification::ShowPermissionPage(ContentSettingsType type) {
   permission_page_type_ = type;
+}
+
+void PageInfoBubbleSpecification::SetOnExtensionsClickedCallback(
+    base::RepeatingClosure callback) {
+  // The extensions menu item visibility is tied to this callback. If called,
+  // a valid callback is required so clicking the item executes an action.
+  CHECK(!callback.is_null())
+      << "The extensions menu item must have a callback to call when clicked";
+  open_extensions_menu_callback_ = std::move(callback);
+}
+
+bool PageInfoBubbleSpecification::should_show_extensions_menu() const {
+  return !open_extensions_menu_callback_.is_null();
+}
+
+const base::RepeatingClosure&
+PageInfoBubbleSpecification::get_open_extensions_menu_callback() const {
+  return open_extensions_menu_callback_;
 }
 
 views::BubbleAnchor PageInfoBubbleSpecification::anchor() {
@@ -139,6 +181,11 @@ PageInfoBubbleSpecification::page_info_closing_callback() {
   return page_info_closing_callback_.is_null()
              ? base::DoNothing()
              : std::move(page_info_closing_callback_);
+}
+
+ChromePageInfoDelegate::GetBrowserCallback
+PageInfoBubbleSpecification::get_browser_callback() {
+  return get_browser_callback_;
 }
 
 bool PageInfoBubbleSpecification::show_extended_site_info() {

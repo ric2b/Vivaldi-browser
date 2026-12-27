@@ -210,7 +210,7 @@ class EnumArray {
 
   /* Comparisons*/
   friend bool operator==(const EnumArray&, const EnumArray&) = default;
-  friend bool operator<=>(const EnumArray&, const EnumArray&) = default;
+  friend auto operator<=>(const EnumArray&, const EnumArray&) = default;
 
  private:
   // Converts a value to/from an index into |enums_|.

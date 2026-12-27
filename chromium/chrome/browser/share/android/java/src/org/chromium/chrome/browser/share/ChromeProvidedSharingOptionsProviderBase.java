@@ -53,6 +53,7 @@ import java.util.function.Supplier;
 // Vivaldi
 import org.chromium.base.ThreadUtils;
 import org.chromium.build.BuildConfig;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 
 import org.chromium.url.GURL;
 
@@ -531,7 +532,8 @@ public abstract class ChromeProvidedSharingOptionsProviderBase {
     // Vivaldi VAB-7479
     private void maybeAddCopyLinkNoParametersFirstPartyOption() {
         if (mTabProvider.get() == null || mTabProvider.get().getUrl() == null
-                || BuildConfig.IS_VIVALDI /*Disabled*/) { // VAB-12914
+                || !ChromeFeatureList.isEnabled(
+                        ChromeFeatureList.VIVALDI_USE_NEW_URL_SANITIZER)) { // VAB-12914
             return;
         }
         FirstPartyOption option = createAddCopyLinkNoParametersFirstPartyOption();
@@ -551,7 +553,7 @@ public abstract class ChromeProvidedSharingOptionsProviderBase {
                         if (mShareParams.getUrl() != null) {
                             GURL strippedUrl = !mShareParams.getUrl().isEmpty()
                                     ? VivaldiUrlUtils.copyUrlWithoutParameters(
-                                    new GURL(mShareParams.getUrl()))
+                                              mProfile, new GURL(mShareParams.getUrl()))
                                     : GURL.emptyGURL();
                             Clipboard.getInstance().copyUrlToClipboard(strippedUrl);
                         }

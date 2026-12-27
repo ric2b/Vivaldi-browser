@@ -1,18 +1,21 @@
 # Copyright 2022 Vivaldi Technologies. All rights reserved.
 
-source_set("vivaldi_ad_tracker_blocker") {
+import("//build/config/apple/swift_source_set.gni")
+
+source_set("constants") {
   sources = [
     "vivaldi_atb_constants.h",
     "vivaldi_atb_constants.mm",
-    "vivaldi_atb_consumer.h",
-    "vivaldi_atb_domain_source_mode.h",
-    "vivaldi_atb_item.h",
-    "vivaldi_atb_item.mm",
-    "vivaldi_atb_setting_type.h",
-    "vivaldi_atb_source_item.h",
-    "vivaldi_atb_source_item.mm",
-    "vivaldi_atb_source_type.h",
   ]
+
+  frameworks = [
+    "Foundation.framework",
+    "UIKit.framework",
+  ]
+}
+
+group("vivaldi_ad_tracker_blocker") {
+  public_deps = [ ":constants" ]
 
   deps = [
     "resources:assets",
@@ -22,14 +25,28 @@ source_set("vivaldi_ad_tracker_blocker") {
     "//ios/chrome/browser/page_info/ui",
     "//ios/chrome/common/ui/util",
     "//ui/base",
-    "//vivaldi/ios/ui/ad_tracker_blocker/cells",
-    "//vivaldi/ios/ui/ad_tracker_blocker/manager",
+    "//vivaldi/ios/adblocker:blocking_option",
+    "//vivaldi/ios/adblocker:manager",
     "//vivaldi/ios/ui/ad_tracker_blocker/settings",
     "//vivaldi/ios/ui/site_tracker_prefs",
   ]
+}
+
+swift_source_set("blocking_option_selector_swift") {
+  bridge_header = "vivaldi_atb_blocking_option_selector_swift_bridge.h"
+  sources = [ "vivaldi_atb_blocking_option_selector.swift" ]
+
+  deps = [
+    "//ios/chrome/common/ui/colors",
+    "//ui/base",
+    "//vivaldi/app:vivaldi_ios_native_strings",
+    "//vivaldi/ios/adblocker:blocking_option",
+    "//vivaldi/ios/ui/helpers",
+    "//vivaldi/ios/ui/helpers:helpers_swift",
+  ]
 
   frameworks = [
-    "Foundation.framework",
+    "SwiftUI.framework",
     "UIKit.framework",
   ]
 }

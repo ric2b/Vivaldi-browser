@@ -38,7 +38,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/apk_assets.h"
 #include "base/android/jni_android.h"
-#include "base/android/locale_utils.h"
+#include "base/i18n/android_locale.h"
 #endif
 
 #if BUILDFLAG(IS_IOS)
@@ -362,6 +362,13 @@ enum class ICUCreateInstance {
 // There are multiple exposed InitializeIcu* functions. This should be called
 // as at the end of (the last functions in the sequence of) these functions.
 bool DoCommonInitialization() {
+  UErrorCode status = U_ZERO_ERROR;
+  u_init(&status);
+  if (!U_SUCCESS(status)) {
+    LOG(FATAL) << "Failed to initialize ICU with data file: "
+               << u_errorName(status);
+  }
+
   // TODO(jungshik): Some callers do not care about tz at all. If necessary,
   // add a boolean argument to this function to init the default tz only
   // when requested.
@@ -375,7 +382,7 @@ bool DoCommonInitialization() {
   // in PostEarlyInitialization. Initialize the default ICU locale using the
   // system default.
   if (base::android::IsJavaAvailable()) {
-    SetICUDefaultLocale(base::android::GetDefaultLocaleString());
+    SetICUDefaultLocale(base::i18n::GetAndroidDefaultLocale().tag_string());
   } else {
     SetICUDefaultLocale("en-US");
   }

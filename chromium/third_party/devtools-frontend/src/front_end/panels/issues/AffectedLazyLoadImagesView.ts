@@ -12,7 +12,7 @@ import type {IssueView} from './IssueView.js';
 
 const UIStrings = {
   /**
-   * @description Noun for singular or plural number of affected element resource indication in issue view.
+   * @description Label in the Issues panel for the number of affected elements for lazy-load image issues.
    */
   nElements: '{n, plural, =1 {# element} other {# elements}}',
 } as const;
@@ -44,7 +44,7 @@ export class AffectedLazyLoadImagesView extends AffectedResourcesView {
   readonly #view: View;
 
   constructor(parent: IssueView, issue: IssuesManager.IssueAggregator.AggregatedIssue, jslogContext: string,
-              view = DEFAULT_VIEW) {
+              view: View = DEFAULT_VIEW) {
     super(parent, issue, jslogContext);
     this.#view = view;
   }

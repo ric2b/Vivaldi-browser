@@ -6,15 +6,15 @@ import * as Host from '../../../core/host/host.js';
 import * as i18n from '../../../core/i18n/i18n.js';
 import * as Logs from '../../logs/logs.js';
 import * as NetworkTimeCalculator from '../../network_time_calculator/network_time_calculator.js';
-import type {FunctionCallHandlerResult} from '../agents/AiAgent.js';
-import {isOpaqueOrigin} from '../AiOrigins.js';
-import {getRequestContextOrigin} from '../contexts/RequestContext.js';
 import {NetworkRequestFormatter} from '../data_formatters/NetworkRequestFormatter.js';
 
 import {
   type BaseToolCapability,
+  type DataHandlerResult,
+  type DataTool,
+  isOriginAllowedByLock,
   type OriginLockCapability,
-  type Tool,
+  resolveOriginFromLock,
   type ToolArgs,
   ToolName,
 } from './Tool.js';
@@ -33,9 +33,9 @@ export interface GetNetworkRequestDetailsArgs extends ToolArgs {
  * The details include request/response headers, status code, timings, and the response body.
  */
 export class GetNetworkRequestDetailsTool implements
-    Tool<GetNetworkRequestDetailsArgs, unknown, BaseToolCapability&OriginLockCapability> {
-  readonly name = ToolName.GET_NETWORK_REQUEST_DETAILS;
-  readonly description =
+    DataTool<GetNetworkRequestDetailsArgs, unknown, BaseToolCapability&OriginLockCapability> {
+  readonly name: ToolName = ToolName.GET_NETWORK_REQUEST_DETAILS;
+  readonly description: string =
       'Retrieves the full headers, timing, status, and body details of a specific network request by ID.';
 
   readonly #networkLog?: Logs.NetworkLog.NetworkLog;
@@ -51,7 +51,7 @@ export class GetNetworkRequestDetailsTool implements
     properties: {
       id: {
         type: Host.AidaClient.ParametersTypes.STRING,
-        description: 'The id of the network request to inspect.',
+        description: 'The unique requestId obtained from listNetworkRequests.',
         nullable: false,
       },
     },
@@ -75,31 +75,23 @@ export class GetNetworkRequestDetailsTool implements
   async handler(
       args: GetNetworkRequestDetailsArgs,
       context: BaseToolCapability&OriginLockCapability,
-      ): Promise<FunctionCallHandlerResult<unknown>> {
-    // A conversation is locked to an origin once the first query is made.
-    // We only allow inspecting requests matching the conversation's established origin.
-    const origin = context.getEstablishedOrigin();
-
-    // Opaque origins are never allowed to be used as context.
-    if (origin && isOpaqueOrigin(origin)) {
-      return {
-        error: 'Opaque origin not allowed',
-      };
+      ): Promise<DataHandlerResult<unknown>> {
+    const originLock = context.getOriginLock();
+    const originResult = resolveOriginFromLock(originLock);
+    if ('error' in originResult) {
+      return originResult;
     }
+    const establishedOrigin = originResult.origin;
 
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     const networkLog = this.#networkLog ?? Logs.NetworkLog.NetworkLog.instance();
     const request = networkLog.requests().find(req => {
       if (req.requestId() !== args.id) {
         return false;
       }
 
-      // To prevent cross-origin prompt injection attacks, HAR-imported requests
-      // are assigned a virtual origin (e.g., `imported-har://${domain}`) rather than
-      // sharing the origin of live pages.
-      const requestOrigin = getRequestContextOrigin(req);
-
       // If the conversation is locked to an origin, only allow accessing requests from that origin.
-      return !origin || requestOrigin === origin;
+      return isOriginAllowedByLock(originLock, req.initiatorSecurityOrigin());
     });
 
     if (!request) {
@@ -109,7 +101,10 @@ export class GetNetworkRequestDetailsTool implements
     }
 
     const calculator = new NetworkTimeCalculator.NetworkTransferTimeCalculator();
-    const formatter = new NetworkRequestFormatter(request, calculator, networkLog);
+    const formatter = new NetworkRequestFormatter(request, calculator, {
+      accessingSecurityOrigin: establishedOrigin,
+      networkLog,
+    });
     const formattedDetails = await formatter.formatNetworkRequest();
 
     return {

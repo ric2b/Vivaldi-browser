@@ -39,6 +39,7 @@ public class BottomBarPromoDialogCoordinator
     @SuppressWarnings("unused") // Vivaldi
     private final Context mContext;
     private final ModalDialogManager mModalDialogManager;
+    @SuppressWarnings("unused") // Vivaldi
     private final OneshotSupplier<String> mCountrySupplier;
 
     @SuppressWarnings("unused") // Vivaldi
@@ -119,7 +120,7 @@ public class BottomBarPromoDialogCoordinator
         Context context = mContext;
         View dialogView =
                 LayoutInflater.from(context)
-                        .inflate(R.layout.bottom_bar_promo_dialog_view, /* root= */ null);
+                        .inflate(R.layout.bottom_bar_promo_dialog_view, /* root= * / null);
         int titleResId;
         int descriptionResId;
         int illustrationResId;

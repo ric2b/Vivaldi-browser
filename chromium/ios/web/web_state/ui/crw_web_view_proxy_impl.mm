@@ -111,6 +111,19 @@ UIView* GetFirstResponderSubview(UIView* view) {
   _webController.allowsLinkPreview = allowsLinkPreview;
 }
 
+- (UIEdgeInsets)obscuredContentInsets {
+  if (@available(iOS 26.0, *)) {
+    return _webController.obscuredContentInsets;
+  }
+  return UIEdgeInsetsZero;
+}
+
+- (void)setObscuredContentInsets:(UIEdgeInsets)obscuredContentInsets {
+  if (@available(iOS 26.0, *)) {
+    _webController.obscuredContentInsets = obscuredContentInsets;
+  }
+}
+
 - (CGRect)bounds {
   return [_contentView bounds];
 }
@@ -211,10 +224,16 @@ UIView* GetFirstResponderSubview(UIView* view) {
 }
 
 - (void)setObscuredInsets:(UIEdgeInsets)obscuredInsets {
+  [self setObscuredInsets:obscuredInsets initialVelocity:0.0];
+}
+
+- (void)setObscuredInsets:(UIEdgeInsets)obscuredInsets
+          initialVelocity:(CGFloat)initialVelocity {
   if (_ignoreObscuredInsets) {
     return;
   }
-  [_contentView setObscuredInsets:obscuredInsets];
+  [_contentView setObscuredInsets:obscuredInsets
+                  initialVelocity:initialVelocity];
 }
 
 - (void)setMinimumViewportInset:(UIEdgeInsets)minInset

@@ -6,7 +6,17 @@ import("../../../scripts/build/ninja/devtools_entrypoint.gni")
 import("../../../scripts/build/ninja/devtools_module.gni")
 import("../../../scripts/build/typescript/typescript.gni")
 
-devtools_module("sdk") {
+# Functions in PageFunctions.ts are serialized via .toString() and evaluated in
+# the inspected page over CDP (e.g. Runtime.callFunctionOn). They execute in
+# the inspected browser environment and require DOM types, isolated in a
+# separate ts_library so DOM types do not leak into the rest of core/sdk.
+ts_library("page_functions") {
+  sources = [ "PageFunctions.ts" ]
+
+  ts_deps = [ "../../generated" ]
+}
+
+devtools_foundation_module("sdk") {
   sources = [
     "AccessibilityModel.ts",
     "AnimationModel.ts",
@@ -16,6 +26,7 @@ devtools_module("sdk") {
     "CSSContainerQuery.ts",
     "CSSFontFace.ts",
     "CSSLayer.ts",
+    "CSSLocation.ts",
     "CSSMatchedStyles.ts",
     "CSSMedia.ts",
     "CSSMetadata.ts",
@@ -34,7 +45,6 @@ devtools_module("sdk") {
     "CategorizedBreakpoint.ts",
     "ChildTargetManager.ts",
     "CompilerSourceMappingContentProvider.ts",
-    "Connections.ts",
     "ConsoleModel.ts",
     "ConsoleModelTypes.ts",
     "Cookie.ts",
@@ -59,6 +69,7 @@ devtools_module("sdk") {
     "LogModel.ts",
     "NetworkManager.ts",
     "NetworkRequest.ts",
+    "NetworkRequestAccess.ts",
     "OverlayColorGenerator.ts",
     "OverlayModel.ts",
     "OverlayPersistentHighlighter.ts",
@@ -67,7 +78,6 @@ devtools_module("sdk") {
     "PaintProfiler.ts",
     "PerformanceMetricsModel.ts",
     "PreloadingModel.ts",
-    "RehydratingConnection.ts",
     "RehydratingObject.ts",
     "RemoteObject.ts",
     "Resource.ts",
@@ -78,6 +88,7 @@ devtools_module("sdk") {
     "ScopeTreeCache.ts",
     "ScreenCaptureModel.ts",
     "Script.ts",
+    "SecurityOrigin.ts",
     "SecurityOriginManager.ts",
     "ServerSentEvents.ts",
     "ServerSentEventsProtocol.ts",
@@ -88,6 +99,7 @@ devtools_module("sdk") {
     "SourceMapCache.ts",
     "SourceMapFunctionRanges.ts",
     "SourceMapManager.ts",
+    "SourceMapRangeMappings.ts",
     "SourceMapScopeChainEntry.ts",
     "SourceMapScopesInfo.ts",
     "StorageBucketsModel.ts",
@@ -98,7 +110,8 @@ devtools_module("sdk") {
     "WebAuthnModel.ts",
   ]
 
-  deps = [
+  ts_deps = [
+    ":page_functions",
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/i18n:bundle",
@@ -107,17 +120,39 @@ devtools_module("sdk") {
     "../../core/root:bundle",
     "../../core/text_utils:bundle",
     "../../generated",
-    "../../generated:protocol",
     "../../models/formatter:bundle",
     "../../third_party/codemirror.next:bundle",
     "../../third_party/source-map-scopes-codec:bundle",
   ]
 }
 
+# Connections.ts and RehydratingConnection.ts implement browser transport
+# connections (WebSocket, window.postMessage, window.location) that require
+# DOM/browser window types. They are isolated in a separate ts_library so DOM
+# types do not leak into the rest of core/sdk.
+ts_library("connections") {
+  sources = [
+    "Connections.ts",
+    "RehydratingConnection.ts",
+  ]
+
+  ts_deps = [
+    ":sdk",
+    "../../core/common:bundle",
+    "../../core/host:bundle",
+    "../../core/i18n:bundle",
+    "../../core/platform:bundle",
+    "../../core/protocol_client:bundle",
+    "../../core/root:bundle",
+    "../../generated",
+  ]
+}
+
 devtools_entrypoint("bundle") {
   entrypoint = "sdk.ts"
 
-  deps = [
+  ts_deps = [
+    ":connections",
     ":sdk",
     "../../generated",
   ]
@@ -125,84 +160,22 @@ devtools_entrypoint("bundle") {
   visibility = [ "*" ]
 }
 
-devtools_entrypoint("meta") {
-  entrypoint = "sdk-meta.ts"
-
-  deps = [
-    ":bundle",
-    "../../core/common:bundle",
-    "../../core/i18n:bundle",
-  ]
-
-  visibility = [
-    "../../../mcp/*",
-    "../../../test/api/*",
-    "../../entrypoints/*",
-  ]
-}
-
 ts_library("unittests") {
   testonly = true
 
   sources = [
-    "CSSMatchedStyles.test.ts",
-    "CSSMetadata.test.ts",
-    "CSSModel.test.ts",
-    "CSSProperty.test.ts",
-    "CSSPropertyParser.test.ts",
-    "CSSPropertyParserMatchers.test.ts",
-    "CSSStyleDeclaration.test.ts",
-    "CSSStyleSheetHeader.test.ts",
-    "ChildTargetManager.test.ts",
-    "ConsoleModel.test.ts",
-    "Cookie.test.ts",
-    "CookieModel.test.ts",
-    "CookieParser.test.ts",
-    "CrashReportContextModel.test.ts",
-    "DOMModel.test.ts",
-    "DOMStorageModel.test.ts",
-    "EmulationModel.test.ts",
-    "EnhancedTracesParser.test.ts",
-    "NetworkRequest.test.ts",
-    "OverlayColorGenerator.test.ts",
-    "OverlayModel.test.ts",
-    "PreloadingModel.test.ts",
+    "Connections.test.ts",
     "RehydratingConnection.test.ts",
-    "RemoteObject.test.ts",
-    "Resource.test.ts",
-    "ResourceTreeModel.test.ts",
-    "ScopeTreeCache.test.ts",
-    "ScreenCaptureModel.test.ts",
-    "Script.test.ts",
-    "ServerTiming.test.ts",
-    "ServiceWorkerCacheModel.test.ts",
-    "ServiceWorkerManager.test.ts",
-    "SourceMap.test.ts",
-    "SourceMapCache.test.ts",
-    "SourceMapFunctionRanges.test.ts",
-    "SourceMapManager.test.ts",
-    "SourceMapScopeChainEntry.test.ts",
-    "SourceMapScopesInfo.test.ts",
-    "StorageBucketsModel.test.ts",
-    "StorageKeyManager.test.ts",
-    "TraceObject.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
-    "../../entrypoints/formatter_worker:bundle",
     "../../generated",
-    "../../generated:protocol",
-    "../../models/formatter:bundle",
-    "../../models/trace:bundle",
     "../../testing",
-    "../../third_party/codemirror.next:bundle",
-    "../../third_party/source-map-scopes-codec:bundle",
     "../common:bundle",
     "../platform:bundle",
     "../protocol_client:bundle",
     "../root:bundle",
-    "../text_utils:bundle",
   ]
 }
 
@@ -215,24 +188,73 @@ devtools_foundation_module("foundation_unittests") {
     "AutofillModel.test.ts",
     "CPUThrottlingManager.test.ts",
     "CSSContainerQuery.test.ts",
+    "CSSMatchedStyles.test.ts",
+    "CSSMetadata.test.ts",
+    "CSSModel.test.ts",
+    "CSSProperty.test.ts",
+    "CSSPropertyParser.test.ts",
+    "CSSPropertyParserMatchers.test.ts",
+    "CSSRule.test.ts",
+    "CSSStyleDeclaration.test.ts",
+    "CSSStyleSheetHeader.test.ts",
+    "ChildTargetManager.test.ts",
+    "ConsoleModel.test.ts",
+    "Cookie.test.ts",
+    "CookieModel.test.ts",
+    "CookieParser.test.ts",
+    "CrashReportContextModel.test.ts",
+    "DOMModel.test.ts",
+    "DOMStorageModel.test.ts",
     "DebuggerModel.test.ts",
+    "EmulationModel.test.ts",
+    "EnhancedTracesParser.test.ts",
     "FrameManager.test.ts",
     "NetworkManager.test.ts",
+    "NetworkRequest.test.ts",
+    "NetworkRequestAccess.test.ts",
+    "OverlayColorGenerator.test.ts",
+    "OverlayModel.test.ts",
     "OverlayPersistentHighlighter.test.ts",
     "PageResourceLoader.test.ts",
+    "PreloadingModel.test.ts",
+    "RemoteObject.test.ts",
+    "Resource.test.ts",
+    "ResourceTreeModel.test.ts",
     "RuntimeModel.test.ts",
+    "ScopeTreeCache.test.ts",
+    "ScreenCaptureModel.test.ts",
+    "Script.test.ts",
+    "SecurityOrigin.test.ts",
     "ServerSentEventsProtocol.test.ts",
+    "ServerTiming.test.ts",
+    "ServiceWorkerCacheModel.test.ts",
+    "ServiceWorkerManager.test.ts",
+    "SourceMap.test.ts",
+    "SourceMapCache.test.ts",
+    "SourceMapFunctionRanges.test.ts",
+    "SourceMapManager.test.ts",
+    "SourceMapRangeMappings.test.ts",
+    "SourceMapScopeChainEntry.test.ts",
+    "SourceMapScopesInfo.test.ts",
+    "StorageBucketsModel.test.ts",
+    "StorageKeyManager.test.ts",
     "Target.test.ts",
     "TargetManager.test.ts",
+    "TraceObject.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
+    "../../entrypoints/formatter_worker:bundle",
     "../../generated",
     "../../models/bindings:bundle",
+    "../../models/formatter:bundle",
     "../../models/persistence:bundle",
+    "../../models/trace:bundle",
     "../../models/workspace:bundle",
     "../../testing",
+    "../../third_party/codemirror.next:bundle",
+    "../../third_party/source-map-scopes-codec:bundle",
     "../common:bundle",
     "../host:bundle",
     "../platform:bundle",
@@ -246,10 +268,12 @@ devtools_api_test_module("api_tests") {
   sources = [
     "CSSModel.test.api.ts",
     "DOMModel.test.api.ts",
+    "DebuggerModel.test.api.ts",
+    "TargetManager.test.api.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
-    "../../testing",
+    "../common:bundle",
   ]
 }

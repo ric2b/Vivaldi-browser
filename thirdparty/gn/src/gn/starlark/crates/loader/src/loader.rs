@@ -55,6 +55,17 @@ pub struct FileLoader {
 }
 
 impl FileLoader {
+    /// Preloads a frozen module into the loader's cache.
+    /// This should be called once for each builtin module.
+    /// By convention, builtin modules will be named "//builtins:$NAME.scl"
+    pub fn preload(&self, module: FrozenModule) {
+        let mut files = self.files.write().unwrap();
+        files.insert(
+            module.frozen_heap().name().unwrap().to_string(),
+            Arc::new(Mutex::new(FileStatus::Loaded(Ok(Box::pin(module))))),
+        );
+    }
+
     fn wait_for_load(
         &self,
         file_status: &Arc<Mutex<FileStatus>>,
@@ -96,7 +107,7 @@ impl FileLoader {
 
     /// Loads, parses, compiles, and evaluates a Starlark module, resolving
     /// dependencies recursively and caching the result.
-    pub fn load<'b, C: EvalContext, F: Fn(&PackageRef) -> Box<C>>(
+    pub fn load<'b, C: EvalContext, F: Fn(&PackageRef) -> C>(
         &self,
         label: LabelRef<'b>,
         path_resolver: &PathResolver,
@@ -130,7 +141,7 @@ impl FileLoader {
         self.set_complete(&file_status, result)
     }
 
-    fn load_and_evaluate<'b, C: EvalContext, F: Fn(&PackageRef) -> Box<C>>(
+    fn load_and_evaluate<'b, C: EvalContext, F: Fn(&PackageRef) -> C>(
         &self,
         label: LabelRef<'b>,
         label_str: &str,
@@ -174,7 +185,7 @@ impl FileLoader {
             let extra = make_eval_context(label.package());
             {
                 let mut eval = Evaluator::new(&module);
-                eval.set_context(&*extra);
+                eval.set_context(&extra);
                 eval.set_loader(&loader);
                 eval.eval_module(ast, globals)?;
             }
@@ -239,13 +250,15 @@ impl StarlarkFileLoader for PreloadedLoader<'_> {
 
 #[cfg(test)]
 mod tests {
-    use testutils::FakeEvalContext;
+    use std::rc::Rc;
+
+    use testutils::{FakeEvalContext, FakeSession};
     use types::Label;
 
     use super::*;
 
-    fn make_eval_context(pkg: &PackageRef) -> Box<FakeEvalContext> {
-        Box::new(FakeEvalContext::new(pkg.as_str()))
+    fn make_eval_context(_pkg: &PackageRef) -> FakeEvalContext {
+        FakeEvalContext::default_rule_impl(Rc::new(FakeSession::default()))
     }
 
     fn load(loader: &FileLoader, label_str: &str) -> starlark::Result<FrozenModule> {
@@ -262,7 +275,7 @@ mod tests {
     #[test]
     fn test_simple_load() {
         let loader = FileLoader::default();
-        let module = load(&loader, "//load:absolute.bzl").unwrap();
+        let module = load(&loader, "//load:absolute.scl").unwrap();
         assert_eq!(
             module.get("absolute").unwrap().unpack_str(),
             Some("absolute")
@@ -272,7 +285,7 @@ mod tests {
     #[test]
     fn test_transitive_load() {
         let loader = FileLoader::default();
-        let module = load(&loader, "//load:root.bzl").unwrap();
+        let module = load(&loader, "//load:root.scl").unwrap();
         assert_eq!(
             module.get("absolute_value").unwrap().unpack_str(),
             Some("absolute")
@@ -302,8 +315,8 @@ mod tests {
     #[test]
     fn test_load_error_caching() {
         let loader = FileLoader::default();
-        let first_err = load(&loader, "//load:does_not_exist.bzl").unwrap_err();
-        let second_err = load(&loader, "//load:does_not_exist.bzl").unwrap_err();
+        let first_err = load(&loader, "//load:does_not_exist.scl").unwrap_err();
+        let second_err = load(&loader, "//load:does_not_exist.scl").unwrap_err();
 
         assert!(first_err.to_string().contains("Failed to read"));
         assert!(second_err.to_string().contains("Failed to read"));

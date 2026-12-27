@@ -17,22 +17,20 @@
 #include "base/memory/raw_ptr.h"
 #include "base/notimplemented.h"
 #include "base/sequence_checker.h"
-#include "base/strings/to_string.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
-#include "cc/layers/video_frame_provider_client_impl.h"
 #include "media/base/media_content_type.h"
 #include "media/base/media_log.h"
 #include "media/base/media_track.h"
 #include "media/base/video_frame.h"
 #include "media/base/video_transformation.h"
 #include "media/base/video_types.h"
+#include "media/gfx/mappable_shared_image_video_frame_pool.h"
 #include "media/mojo/mojom/media_metrics_provider.mojom-blink.h"
 #include "media/mojo/mojom/watch_time_recorder.mojom-blink.h"
-#include "media/video/mappable_shared_image_video_frame_pool.h"
 #include "services/viz/public/cpp/gpu/context_provider_command_buffer.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
@@ -62,6 +60,7 @@
 #include "third_party/blink/renderer/platform/wtf/cross_thread_copier_media.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 
 namespace blink {
 
@@ -385,10 +384,9 @@ WebMediaPlayerMS::WebMediaPlayerMS(
   DCHECK(delegate_);
   weak_this_ = weak_factory_.GetWeakPtr();
   delegate_id_ = delegate_->AddObserver(this);
-  SendLogMessage(UNSAFE_TODO(String::Format(
-      "%s({delegate_id=%d}, {is_audio_element=%s}, {sink_id=%s})", __func__,
-      delegate_id_, client_->IsAudioElement() ? "true" : "false",
-      sink_id.Utf8().c_str())));
+  SendLogMessage(
+      Format("{}({{delegate_id={}}}, {{is_audio_element={}}}, {{sink_id={}}})",
+             __func__, delegate_id_, client_->IsAudioElement(), sink_id));
 
   // TODO(tmathmeyer) WebMediaPlayerImpl gets the URL from the WebLocalFrame.
   // doing that here causes a nullptr deref.
@@ -403,8 +401,7 @@ WebMediaPlayerMS::~WebMediaPlayerMS() {
 
 void WebMediaPlayerMS::Shutdown() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(
-      String::Format("%s() [delegate_id=%d]", __func__, delegate_id_));
+  SendLogMessage(Format("{}() [delegate_id={}]", __func__, delegate_id_));
 
   if (!web_stream_.IsNull()) {
     web_stream_.RemoveObserver(weak_this_);
@@ -476,12 +473,14 @@ WebMediaPlayer::LoadTiming WebMediaPlayerMS::Load(
     CorsMode /*cors_mode*/,
     bool is_cache_disabled) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(UNSAFE_TODO(String::Format("%s({load_type=%s})", __func__,
-                                            LoadTypeToString(load_type))));
+  SendLogMessage(
+      StrCat({__func__, "({load_type=", LoadTypeToString(load_type), "})"}));
 
   // TODO(acolwell): Change this to DCHECK_EQ(load_type, LoadTypeMediaStream)
   // once Blink-side changes land.
   DCHECK_NE(load_type, kLoadTypeMediaSource);
+  elapsed_playback_time_ = base::TimeDelta();
+  playback_started_at_ = base::TimeTicks::Now();
   web_stream_ = source.GetAsMediaStream();
   if (!web_stream_.IsNull())
     web_stream_.AddObserver(weak_this_);
@@ -505,8 +504,7 @@ WebMediaPlayer::LoadTiming WebMediaPlayerMS::Load(
   std::string stream_id =
       web_stream_.IsNull() ? std::string() : web_stream_.Id().Utf8();
   media_log_->AddEvent<media::MediaLogEvent::kLoad>(stream_id);
-  SendLogMessage(
-      String::Format("%s => (stream_id=%s)", __func__, stream_id.c_str()));
+  SendLogMessage(StrCat({__func__, " => (stream_id=", stream_id.c_str(), ")"}));
 
   frame_deliverer_ = std::make_unique<WebMediaPlayerMS::FrameDeliverer>(
       weak_this_,
@@ -532,8 +530,8 @@ WebMediaPlayer::LoadTiming WebMediaPlayerMS::Load(
 
   if (!video_frame_provider_ && !audio_renderer_) {
     SetNetworkState(WebMediaPlayer::kNetworkStateNetworkError);
-    SendLogMessage(String::Format(
-        "%s => (ERROR: WebMediaPlayer::kNetworkStateNetworkError)", __func__));
+    SendLogMessage(StrCat(
+        {__func__, " => (ERROR: WebMediaPlayer::kNetworkStateNetworkError)"}));
     return WebMediaPlayer::LoadTiming::kImmediate;
   }
 
@@ -547,8 +545,8 @@ WebMediaPlayer::LoadTiming WebMediaPlayerMS::Load(
       // Store the ID of audio track being played in |current_audio_track_id_|.
       DCHECK_GT(audio_components.size(), 0U);
       current_audio_track_id_ = WebString(audio_components[0]->Id());
-      SendLogMessage(String::Format("%s => (audio_track_id=%s)", __func__,
-                                    current_audio_track_id_.Utf8().c_str()));
+      SendLogMessage(StrCat(
+          {__func__, " => (audio_track_id=", current_audio_track_id_, ")"}));
       // Report the media track information to blink. Only the first audio track
       // is enabled by default to match blink logic.
       bool is_first_audio_track = true;
@@ -571,8 +569,8 @@ WebMediaPlayer::LoadTiming WebMediaPlayerMS::Load(
       // Store the ID of video track being played in |current_video_track_id_|.
       DCHECK_GT(video_components.size(), 0U);
       current_video_track_id_ = WebString(video_components[0]->Id());
-      SendLogMessage(String::Format("%s => (video_track_id=%s)", __func__,
-                                    current_video_track_id_.Utf8().c_str()));
+      SendLogMessage(StrCat(
+          {__func__, " => (video_track_id=", current_video_track_id_, ")"}));
       // Report the media track information to blink. Only the first video track
       // is enabled by default to match blink logic.
       bool is_first_video_track = true;
@@ -591,7 +589,7 @@ WebMediaPlayer::LoadTiming WebMediaPlayerMS::Load(
   // For more details, see https://crbug.com/738379
   if (audio_renderer_ &&
       (client_->IsAudioElement() || !video_frame_provider_)) {
-    SendLogMessage(String::Format("%s => (audio only mode)", __func__));
+    SendLogMessage(StrCat({__func__, " => (audio only mode)"}));
     SetReadyState(WebMediaPlayer::kReadyStateHaveMetadata);
     SetReadyState(WebMediaPlayer::kReadyStateHaveEnoughData);
     MaybeCreateWatchTimeReporter();
@@ -638,21 +636,18 @@ void WebMediaPlayerMS::OnSurfaceIdUpdated(viz::SurfaceId surface_id) {
 }
 
 void WebMediaPlayerMS::TrackAdded(const WebString& track_id) {
-  SendLogMessage(
-      String::Format("%s({track_id=%s})", __func__, track_id.Utf8().c_str()));
+  SendLogMessage(StrCat({__func__, "({track_id=", track_id, "})"}));
   Reload();
 }
 
 void WebMediaPlayerMS::TrackRemoved(const WebString& track_id) {
-  SendLogMessage(
-      String::Format("%s({track_id=%s})", __func__, track_id.Utf8().c_str()));
+  SendLogMessage(StrCat({__func__, "({track_id=", track_id, "})"}));
   Reload();
 }
 
 void WebMediaPlayerMS::ActiveStateChanged(bool is_active) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(String::Format("%s({is_active=%s})", __func__,
-                                base::ToString(is_active).c_str()));
+  SendLogMessage(Format("{}({{is_active={}}})", __func__, is_active));
   // The case when the stream becomes active is handled by TrackAdded().
   if (is_active)
     return;
@@ -673,8 +668,7 @@ void WebMediaPlayerMS::ActiveStateChanged(bool is_active) {
 
 void WebMediaPlayerMS::EnabledStateChangedForWebRtcAudio(bool is_enabled) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(String::Format("%s({is_enabled=%s})", __func__,
-                                base::ToString(is_enabled).c_str()));
+  SendLogMessage(Format("{}({{is_enabled={}}})", __func__, is_enabled));
   if (enabled_ == is_enabled) {
     return;
   }
@@ -772,7 +766,7 @@ void WebMediaPlayerMS::ReloadAudio() {
   DCHECK(!web_stream_.IsNull());
   if (!internal_frame_->web_frame())
     return;
-  SendLogMessage(String::Format("%s()", __func__));
+  SendLogMessage(StrCat({__func__, "()"}));
 
   MediaStreamDescriptor& descriptor = *web_stream_;
   auto audio_components = descriptor.AudioComponents();
@@ -831,11 +825,13 @@ void WebMediaPlayerMS::ReloadAudio() {
 
 void WebMediaPlayerMS::Play() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(String::Format("%s()", __func__));
+  SendLogMessage(StrCat({__func__, "()"}));
 
   media_log_->AddEvent<media::MediaLogEvent::kPlay>();
   if (!paused_)
     return;
+
+  playback_started_at_ = base::TimeTicks::Now();
 
   if (video_frame_provider_)
     video_frame_provider_->Resume();
@@ -865,7 +861,7 @@ void WebMediaPlayerMS::Play() {
 
 void WebMediaPlayerMS::Pause(PauseReason pause_reason) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(String::Format("%s()", __func__));
+  SendLogMessage(StrCat({__func__, "()"}));
 
   if (pause_reason != PauseReason::kPageHidden) {
     should_play_upon_shown_ = false;
@@ -902,6 +898,7 @@ void WebMediaPlayerMS::Pause(PauseReason pause_reason) {
   delegate_->DidPause(delegate_id_, /* reached_end_of_stream = */ false);
   delegate_->SetIdle(delegate_id_, true);
 
+  elapsed_playback_time_ += base::TimeTicks::Now() - playback_started_at_;
   paused_ = true;
 }
 
@@ -920,7 +917,7 @@ void WebMediaPlayerMS::SetRate(double rate) {
 
 void WebMediaPlayerMS::SetVolume(double volume) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(String::Format("%s({volume=%.2f})", __func__, volume));
+  SendLogMessage(Format("{}({{volume={:.2f}}})", __func__, volume));
 
   volume_ = volume;
   if (!enabled_) {
@@ -973,18 +970,17 @@ bool WebMediaPlayerMS::SetSinkId(
     const WebString& sink_id,
     WebSetSinkIdCompleteCallback completion_callback) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(
-      String::Format("%s({sink_id=%s})", __func__, sink_id.Utf8().c_str()));
+  SendLogMessage(StrCat({__func__, "({sink_id=", sink_id, "})"}));
 
   media::OutputDeviceStatusCB callback =
       ConvertToOutputDeviceStatusCB(std::move(completion_callback));
 
   if (!audio_renderer_) {
-    SendLogMessage(String::Format(
-        "%s => (WARNING: failed to instantiate audio renderer)", __func__));
+    SendLogMessage(StrCat(
+        {__func__, " => (WARNING: failed to instantiate audio renderer)"}));
     std::move(callback).Run(media::OUTPUT_DEVICE_STATUS_ERROR_INTERNAL);
-    SendLogMessage(String::Format(
-        "%s => (ERROR: OUTPUT_DEVICE_STATUS_ERROR_INTERNAL)", __func__));
+    SendLogMessage(
+        StrCat({__func__, " => (ERROR: OUTPUT_DEVICE_STATUS_ERROR_INTERNAL)"}));
     return false;
   }
 
@@ -1060,13 +1056,10 @@ double WebMediaPlayerMS::Duration() const {
 
 double WebMediaPlayerMS::CurrentTime() const {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  const base::TimeDelta current_time =
-      GetFrameTime(compositor_->GetCurrentFrame());
-  if (current_time.ToInternalValue() != 0)
-    return current_time.InSecondsF();
-  else if (audio_renderer_.get())
-    return audio_renderer_->GetCurrentRenderTime().InSecondsF();
-  return 0.0;
+  base::TimeDelta current_time = elapsed_playback_time_;
+  if (!paused_)
+    current_time += base::TimeTicks::Now() - playback_started_at_;
+  return current_time.InSecondsF();
 }
 
 bool WebMediaPlayerMS::IsEnded() const {
@@ -1358,8 +1351,8 @@ void WebMediaPlayerMS::RepaintInternal() {
 
 void WebMediaPlayerMS::SetNetworkState(WebMediaPlayer::NetworkState state) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(UNSAFE_TODO(String::Format(
-      "%s => (state=%s)", __func__, NetworkStateToString(network_state_))));
+  SendLogMessage(StrCat(
+      {__func__, " => (state=", NetworkStateToString(network_state_), ")"}));
   network_state_ = state;
   // Always notify to ensure client has the latest value.
   get_client()->NetworkStateChanged();
@@ -1367,8 +1360,8 @@ void WebMediaPlayerMS::SetNetworkState(WebMediaPlayer::NetworkState state) {
 
 void WebMediaPlayerMS::SetReadyState(WebMediaPlayer::ReadyState state) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  SendLogMessage(UNSAFE_TODO(String::Format("%s => (state=%s)", __func__,
-                                            ReadyStateToString(ready_state_))));
+  SendLogMessage(
+      StrCat({__func__, " => (state=", ReadyStateToString(ready_state_), ")"}));
   ready_state_ = state;
   // Always notify to ensure client has the latest value.
   get_client()->ReadyStateChanged();
@@ -1462,8 +1455,8 @@ void WebMediaPlayerMS::OnNewFramePresentedCallback() {
 }
 
 void WebMediaPlayerMS::SendLogMessage(const String& message) const {
-  WebRtcLogMessage("WMPMS::" + message.Utf8() +
-                   String::Format(" [delegate_id=%d]", delegate_id_).Utf8());
+  WebRtcLogMessage(
+      Format("WMPMS::{} [delegate_id={}]", message, delegate_id_).Utf8());
 }
 
 std::unique_ptr<WebMediaPlayer::VideoFramePresentationMetadata>

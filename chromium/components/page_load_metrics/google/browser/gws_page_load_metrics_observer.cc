@@ -30,7 +30,8 @@
 #include "components/page_load_metrics/google/browser/gws_abandoned_page_load_metrics_observer.h"
 #include "components/page_load_metrics/google/browser/gws_session_state.h"
 #include "components/page_load_metrics/google/browser/histogram_suffixes.h"
-#include "components/page_load_metrics/google/browser/prerender_prewarm_navigation_data.h"
+#include "components/page_load_metrics/google/browser/search_preload_process_data.h"
+#include "components/page_load_metrics/google/browser/search_prewarm_coverage_status.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/site_instance.h"
@@ -40,6 +41,7 @@
 #include "net/http/http_response_headers.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
+#include "services/network/public/mojom/device_bound_sessions.mojom.h"
 #include "third_party/blink/public/common/loader/loading_behavior_flag.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 
@@ -122,6 +124,10 @@ const char kHistogramGWSFastFetchOpportunityTimeLoaderStart[] =
     HISTOGRAM_PREFIX "NavigationTiming.FastFetch.OpportunityTime.LoaderStart";
 const char kHistogramGWSFastFetchOpportunityTimeFetchStart[] =
     HISTOGRAM_PREFIX "NavigationTiming.FastFetch.OpportunityTime.FetchStart";
+const char kHistogramGWSQuicSessionEstablishmentReason[] =
+    HISTOGRAM_PREFIX "QuicSessionEstablishmentReason";
+const char kHistogramGWSQuicSessionNonReuseReason[] =
+    HISTOGRAM_PREFIX "QuicSessionNonReuseReason";
 const char kHistogramGWSAcceptCHFrameReceived[] =
     HISTOGRAM_PREFIX "AcceptCHFrameReceived";
 const char kHistogramGWSOnConnectedCalled[] =
@@ -189,18 +195,15 @@ const char kHistogramGWSTimeBetweenHCTAndSCT[] =
 
 const char kHistogramGWSNavigationSourceType[] =
     HISTOGRAM_PREFIX "NavigationSourceType";
-const char kHistogramGWSNavigationSourceTypeReuse[] =
-    HISTOGRAM_PREFIX "NavigationSourceType.ConnectionReuse";
-const char kHistogramGWSNavigationSourceTypeDNSReuse[] =
-    HISTOGRAM_PREFIX "NavigationSourceType.DNSReuse";
-const char kHistogramGWSNavigationSourceTypeNonReuse[] =
-    HISTOGRAM_PREFIX "NavigationSourceType.NonConnectionReuse";
 
 const char kHistogramGWSBeforeUnloadExecutionMode[] =
     HISTOGRAM_PREFIX "Navigation.BeforeUnloadExecutionMode";
 
 const char kHistogramGWSIsFirstNavigationForGWS[] =
     HISTOGRAM_PREFIX "IsFirstNavigationForGWS";
+
+const char kHistogramGWSDeviceBoundSessionsNavigationWasDeferred[] =
+    HISTOGRAM_PREFIX "DeviceBoundSessions.NavigationWasDeferred";
 
 const char kHistogramGWSConnectionReuseStatus[] =
     HISTOGRAM_PREFIX "ConnectionReuseStatus";
@@ -209,10 +212,16 @@ const char kHistogramSyntheticResponseSuffix[] = ".SyntheticResponse";
 const char kHistogramDuplicateIgnoredSuffix[] = ".IgnoredDuplicateNavigation";
 
 const char kHistogramGWSSessionSource[] = HISTOGRAM_PREFIX "SessionSource";
+const char kHistogramGWSSessionCreationInitiator[] =
+    HISTOGRAM_PREFIX "SessionCreationInitiator";
 const char kHistogramGWSAdvertisedAltSvcState[] =
     HISTOGRAM_PREFIX "AdvertisedAltSvcState";
 const char kHistogramGWSHttpNetworkSessionQuicEnabled[] =
     HISTOGRAM_PREFIX "HttpNetworkSessionQuicEnabled";
+
+const char kConnectionReuseSuffix[] = ".ConnectionReuse";
+const char kDNSReuseSuffix[] = ".DNSReuse";
+const char kNonConnectionReuseSuffix[] = ".NonConnectionReuse";
 
 // Suffix for navigation.activationType variants.
 const char kTraverseNavigation[] = ".TraverseNavigation";
@@ -225,29 +234,23 @@ const char kStartedFromContextMenu[] = ".ContextMenu";
 // Prerender related histograms.
 const char kHistogramPrerenderHostReused[] =
     HISTOGRAM_PREFIX "Prerender.HostReused";
-const char kHistogramPrerenderPrewarmNavigationStatus[] =
-    HISTOGRAM_PREFIX "Prerender.PrewarmNavigationStatus";
 const char kHistogramGWSPrerenderNavigationToActivation[] =
     HISTOGRAM_PREFIX "Prerender.NavigationToActivation";
 const char kHistogramGWSActivationToFirstContentfulPaint[] =
     HISTOGRAM_PREFIX "Prerender.ActivationToFirstContentfulPaint";
 const char kHistogramGWSActivationToLargestContentfulPaint[] =
     HISTOGRAM_PREFIX "Prerender.ActivationToLargestContentfulPaint";
-
-const char kHistogramGWSHadPriorPrewarmCommitStatus[] =
-    HISTOGRAM_PREFIX "HadPriorPrewarmCommitStatus";
-const char kHistogramSiteInstanceProcessAssignment[] =
-    HISTOGRAM_PREFIX "SiteInstanceProcessAssignment";
+const char kHistogramGWSPrewarmPrerenderCoverageStatus[] =
+    HISTOGRAM_PREFIX "PrewarmPrerenderCoverageStatus";
 
 const char kHistogramBrowserInitiatedSuffix[] = ".BrowserInitiated";
 const char kHistogramRendererInitiatedSuffix[] = ".RendererInitiated";
-
 const char kHistogramGWSWarmUpType[] = HISTOGRAM_PREFIX "WarmUpType";
 
 const char kHistogramPrerenderSuffix[] = ".Prerender";
 const char kHistogramNonPrerenderSuffix[] = ".NonPrerender";
 
-const char kHistogramGWSHttpStatusCode[] = HISTOGRAM_PREFIX "HttpStatusCode";
+const char kHistogramGWSHttpStatusCode2[] = HISTOGRAM_PREFIX "HttpStatusCode2";
 
 const char kHistogramGWSHttpStatusCodePrewarm[] = ".Prewarm";
 const char kHistogramGWSHttpStatusCodeNonPrewarm[] = ".NonPrewarm";
@@ -422,12 +425,12 @@ void RecordHttpStatusCode(int http_status_code,
     return;
   }
   base::UmaHistogramSparse(
-      base::StrCat({internal::kHistogramGWSHttpStatusCode, suffix}),
+      base::StrCat({internal::kHistogramGWSHttpStatusCode2, suffix}),
       http_status_code);
 
   if (is_incognito) {
     base::UmaHistogramBoolean(
-        base::StrCat({internal::kHistogramGWSHttpStatusCode, suffix,
+        base::StrCat({internal::kHistogramGWSHttpStatusCode2, suffix,
                       internal::kHistogramIncognitoSuffix}),
         http_status_code);
   }
@@ -517,6 +520,33 @@ void RecordFontMetrics(
   }
 }
 
+std::optional<GWSPageLoadMetricsObserver::ConnectionReuseStatus>
+GetConnectionReuseStatus(bool was_cached,
+                         const content::NavigationHandleTiming& timing) {
+  if (was_cached) {
+    return std::nullopt;
+  }
+  if (!timing.first_request_domain_lookup_delay.is_zero()) {
+    return GWSPageLoadMetricsObserver::ConnectionReuseStatus::kNonReuse;
+  }
+  return timing.first_request_connect_delay.is_zero()
+             ? GWSPageLoadMetricsObserver::ConnectionReuseStatus::kReused
+             : GWSPageLoadMetricsObserver::ConnectionReuseStatus::kDNSReused;
+}
+
+std::string_view GetConnectionReuseSuffix(
+    GWSPageLoadMetricsObserver::ConnectionReuseStatus connection_reuse_status) {
+  switch (connection_reuse_status) {
+    case GWSPageLoadMetricsObserver::ConnectionReuseStatus::kReused:
+      return internal::kConnectionReuseSuffix;
+    case GWSPageLoadMetricsObserver::ConnectionReuseStatus::kNonReuse:
+      return internal::kNonConnectionReuseSuffix;
+    case GWSPageLoadMetricsObserver::ConnectionReuseStatus::kDNSReused:
+      return internal::kDNSReuseSuffix;
+  }
+  NOTREACHED();
+}
+
 }  // namespace
 
 GWSPageLoadMetricsObserver::GWSPageLoadMetricsObserver() {
@@ -585,16 +615,6 @@ GWSPageLoadMetricsObserver::OnCommit(
                               is_gws_url);
   }
 
-  // If the navigation has a prewarm user data, we add it to the
-  // RenderProcessHost so that we can track whether the prewarm existed
-  // in the process on subsequent navigations.
-  auto* prewarm_data =
-      page_load_metrics::PrerenderPrewarmNavigationData::Get(navigation_handle);
-  if (prewarm_data && prewarm_data->prewarm_committed()) {
-    page_load_metrics::PrerenderPrewarmNavigationData::GetOrCreate(
-        GetDelegate().GetWebContents()->GetPrimaryMainFrame()->GetProcess(),
-        prewarm_data->prewarm_committed());
-  }
   if (auto* response_headers = navigation_handle->GetResponseHeaders()) {
     RecordHttpStatusCode(response_headers->response_code(),
                          navigation_handle->GetURL(), IsIncognitoProfile());
@@ -653,44 +673,97 @@ GWSPageLoadMetricsObserver::OnCommit(
   network_accessed_ = navigation_handle->NetworkAccessed();
   http_connection_info_ =
       net::HttpConnectionInfoToCoarse(navigation_handle->GetConnectionInfo());
+  connection_reuse_status_ =
+      GetConnectionReuseStatus(was_cached_, navigation_handle_timing_);
   if (!is_prerendered_) {
     RecordPreCommitHistograms();
   }
 
-  auto render_process_assignment = GetDelegate()
-                                       .GetWebContents()
-                                       ->GetPrimaryMainFrame()
-                                       ->GetSiteInstance()
-                                       ->GetLastProcessAssignmentOutcome();
-  const auto* suffix = navigation_handle->IsRendererInitiated()
-                           ? internal::kHistogramRendererInitiatedSuffix
-                           : internal::kHistogramBrowserInitiatedSuffix;
+  content::RenderFrameHost* rfh = navigation_handle->GetRenderFrameHost();
+  auto render_process_assignment =
+      rfh ? rfh->GetSiteInstance()->GetLastProcessAssignmentOutcome()
+          : content::SiteInstanceProcessAssignment::UNKNOWN;
+  const auto* initiator_suffix =
+      navigation_handle->IsRendererInitiated()
+          ? internal::kHistogramRendererInitiatedSuffix
+          : internal::kHistogramBrowserInitiatedSuffix;
   // We determine the impact of the Prewarm-Prerender optimization.
-  if (auto* navigation_data =
-          page_load_metrics::PrerenderPrewarmNavigationData::Get(
-              GetDelegate()
-                  .GetWebContents()
-                  ->GetPrimaryMainFrame()
-                  ->GetProcess())) {
-    base::UmaHistogramEnumeration(
-        base::StrCat(
-            {internal::kHistogramPrerenderPrewarmNavigationStatus, suffix}),
-        navigation_data->GetNavigationStatus(
-            render_process_assignment ==
-            content::SiteInstanceProcessAssignment::REUSED_EXISTING_PROCESS));
-  }
+  auto* preload_process_data =
+      rfh ? page_load_metrics::SearchPreloadProcessData::Get(rfh->GetProcess())
+          : nullptr;
+  if (!is_prerendered_) {
+    page_load_metrics::SearchPrewarmPrerenderCoverageStatus coverage_status;
 
-  base::UmaHistogramEnumeration(
-      base::StrCat(
-          {internal::kHistogramGWSHadPriorPrewarmCommitStatus, suffix}),
-      page_load_metrics::PrerenderPrewarmNavigationData::
-          GetPriorPrewarmCommitStatus(GetDelegate()
-                                          .GetWebContents()
-                                          ->GetPrimaryMainFrame()
-                                          ->GetProcess()));
-  base::UmaHistogramEnumeration(
-      base::StrCat({internal::kHistogramSiteInstanceProcessAssignment, suffix}),
-      render_process_assignment);
+    bool is_preload_process = preload_process_data != nullptr;
+    content::SiteInstance* starting_instance =
+        navigation_handle->GetStartingSiteInstance();
+    const GURL& prev_url = navigation_handle->GetPreviousPrimaryMainFrameURL();
+    const bool is_from_new_tab =
+        IsFromNewTabPage(navigation_handle) ||
+        source_type_ == kFromNewTabPage ||
+        source_type_ == kStartedInBackgroundFromNewTabPage ||
+        prev_url.is_empty() || prev_url.IsAboutBlank() ||
+        !content::SiteInstance::ShouldAssignSiteForURL(prev_url) ||
+        ((prev_url.SchemeIs("chrome") || prev_url.SchemeIs("chrome-native")) &&
+         (prev_url.host() == "newtab" || prev_url.host() == "new-tab-page"));
+
+    const bool is_starting_process_reused =
+        rfh && starting_instance && starting_instance->HasProcess() &&
+        starting_instance->GetProcess() == rfh->GetProcess();
+    const bool is_blank_process_reused =
+        is_starting_process_reused && is_from_new_tab;
+    const bool is_current_process_reused =
+        !is_from_new_tab && is_starting_process_reused &&
+        starting_instance->IsSameSiteWithURL(navigation_handle->GetURL());
+
+    bool is_other_process_reused =
+        !is_current_process_reused && !is_blank_process_reused &&
+        (render_process_assignment ==
+             content::SiteInstanceProcessAssignment::REUSED_EXISTING_PROCESS ||
+         is_starting_process_reused);
+
+    if (is_current_process_reused) {
+      coverage_status =
+          is_preload_process
+              ? page_load_metrics::SearchPrewarmPrerenderCoverageStatus::
+                    kCurrentProcessReused_Prewarm
+              : page_load_metrics::SearchPrewarmPrerenderCoverageStatus::
+                    kCurrentProcessReused;
+    } else if (is_preload_process) {
+      coverage_status = page_load_metrics::
+          SearchPrewarmPrerenderCoverageStatus::kPreloadProcessReused_Prewarm;
+    } else if (is_blank_process_reused) {
+      coverage_status = page_load_metrics::
+          SearchPrewarmPrerenderCoverageStatus::kBlankProcessReused;
+    } else if (is_other_process_reused) {
+      coverage_status = page_load_metrics::
+          SearchPrewarmPrerenderCoverageStatus::kOtherProcessReused;
+    } else {
+      coverage_status = page_load_metrics::
+          SearchPrewarmPrerenderCoverageStatus::kColdProcessAllocated;
+    }
+
+    base::UmaHistogramEnumeration(
+        base::StrCat({internal::kHistogramGWSPrewarmPrerenderCoverageStatus,
+                      initiator_suffix}),
+        coverage_status);
+
+    network::mojom::DeviceBoundSessionUsage device_bound_session_usage =
+        navigation_handle->GetDeviceBoundSessionUsage();
+    if (device_bound_session_usage >=
+        network::mojom::DeviceBoundSessionUsage::kInScopeRefreshNotYetNeeded) {
+      bool was_deferred = device_bound_session_usage ==
+                          network::mojom::DeviceBoundSessionUsage::kDeferred;
+      base::UmaHistogramBoolean(
+          internal::kHistogramGWSDeviceBoundSessionsNavigationWasDeferred,
+          was_deferred);
+      base::UmaHistogramBoolean(
+          base::StrCat(
+              {internal::kHistogramGWSDeviceBoundSessionsNavigationWasDeferred,
+               initiator_suffix}),
+          was_deferred);
+    }
+  }
 
   if (!navigation_handle->IsSameDocument() &&
       navigation_handle->IsInOutermostMainFrame() &&
@@ -731,6 +804,19 @@ void GWSPageLoadMetricsObserver::DidActivatePrerenderedPage(
                               navigation_handle->IsPrerenderHostReused());
   }
 
+  const auto* initiator_suffix =
+      navigation_handle->IsRendererInitiated()
+          ? internal::kHistogramRendererInitiatedSuffix
+          : internal::kHistogramBrowserInitiatedSuffix;
+
+  page_load_metrics::SearchPrewarmPrerenderCoverageStatus coverage_status =
+      page_load_metrics::SearchPrewarmPrerenderCoverageStatus::
+          kPrerenderActivated;
+
+  base::UmaHistogramEnumeration(
+      base::StrCat({internal::kHistogramGWSPrewarmPrerenderCoverageStatus,
+                    initiator_suffix}),
+      coverage_status);
   // |navigation_handle| here is for the activation navigation, while
   // |GetDelegate().GetNavigationStart()| is the start time of initial prerender
   // navigation.
@@ -1536,50 +1622,34 @@ void GWSPageLoadMetricsObserver::RecordPreCommitHistograms() {
 void GWSPageLoadMetricsObserver::RecordConnectionReuseHistograms() {
   DCHECK(!was_cached_);
   CHECK(!is_prerendered_);
+  CHECK(connection_reuse_status_.has_value());
 
-  const content::NavigationHandleTiming& timing = navigation_handle_timing_;
-  ConnectionReuseStatus status = ConnectionReuseStatus::kNonReuse;
-  // If domain lookup duration is zero and connect duration is also zero,
-  // this is most-likely a connection reuse.
-  if (timing.first_request_domain_lookup_delay.is_zero()) {
-    status = ConnectionReuseStatus::kDNSReused;
-    if (timing.first_request_connect_delay.is_zero()) {
-      status = ConnectionReuseStatus::kReused;
-    }
-  }
   base::UmaHistogramEnumeration(internal::kHistogramGWSConnectionReuseStatus,
-                                status);
+                                *connection_reuse_status_);
 
   auto protocol = GetProtocolSuffix(http_connection_info_);
   auto total_histogram_name =
       base::StrCat({internal::kHistogramGWSConnectionReuseStatus, protocol});
-  base::UmaHistogramEnumeration(total_histogram_name, status);
+  base::UmaHistogramEnumeration(total_histogram_name,
+                                *connection_reuse_status_);
 
   if (IsIncognitoProfile()) {
-    auto histogram_name_with_incognito_suffix =
+    base::UmaHistogramEnumeration(
         base::StrCat({internal::kHistogramGWSConnectionReuseStatus,
-                      internal::kHistogramIncognitoSuffix});
-    base::UmaHistogramEnumeration(histogram_name_with_incognito_suffix, status);
+                      internal::kHistogramIncognitoSuffix}),
+        *connection_reuse_status_);
 
     // Record the total histogram with protocol suffix as well.
-    total_histogram_name = base::StrCat({total_histogram_name, protocol});
-    base::UmaHistogramEnumeration(total_histogram_name, status);
+    base::UmaHistogramEnumeration(
+        base::StrCat(
+            {total_histogram_name, internal::kHistogramIncognitoSuffix}),
+        *connection_reuse_status_);
   }
 
-  switch (status) {
-    case ConnectionReuseStatus::kNonReuse:
-      base::UmaHistogramEnumeration(
-          internal::kHistogramGWSNavigationSourceTypeNonReuse, source_type_);
-      break;
-    case ConnectionReuseStatus::kDNSReused:
-      base::UmaHistogramEnumeration(
-          internal::kHistogramGWSNavigationSourceTypeDNSReuse, source_type_);
-      break;
-    case ConnectionReuseStatus::kReused:
-      base::UmaHistogramEnumeration(
-          internal::kHistogramGWSNavigationSourceTypeReuse, source_type_);
-      break;
-  }
+  base::UmaHistogramEnumeration(
+      base::StrCat({internal::kHistogramGWSNavigationSourceType,
+                    GetConnectionReuseSuffix(*connection_reuse_status_)}),
+      source_type_);
 }
 
 std::string GWSPageLoadMetricsObserver::AddHistogramSuffix(
@@ -1691,6 +1761,39 @@ void GWSPageLoadMetricsObserver::RecordSessionDetails(
           base::StrCat(
               {internal::kHistogramGWSMaxStreamLimitPendingDelay, protocol}),
           *session_details.max_stream_limit_pending_delay);
+    }
+
+    auto record_with_connection_reuse_suffix =
+        [this](std::string_view histogram_name, auto enum_value) {
+          base::UmaHistogramEnumeration(histogram_name, enum_value);
+          if (connection_reuse_status_.has_value()) {
+            base::UmaHistogramEnumeration(
+                base::StrCat({histogram_name, GetConnectionReuseSuffix(
+                                                  *connection_reuse_status_)}),
+                enum_value);
+          }
+        };
+
+    if (http_connection_info_ == net::HttpConnectionInfoCoarse::kQUIC &&
+        session_details.quic_connection_reuse_details.has_value()) {
+      const auto& quic_details = *session_details.quic_connection_reuse_details;
+      if (quic_details.establishment_reason.has_value()) {
+        record_with_connection_reuse_suffix(
+            internal::kHistogramGWSQuicSessionEstablishmentReason,
+            *quic_details.establishment_reason);
+      }
+      if (quic_details.non_reuse_reason.has_value()) {
+        record_with_connection_reuse_suffix(
+            internal::kHistogramGWSQuicSessionNonReuseReason,
+            *quic_details.non_reuse_reason);
+      }
+    }
+
+    if (session_details.session_creation_initiator.has_value()) {
+      record_with_connection_reuse_suffix(
+          base::StrCat(
+              {internal::kHistogramGWSSessionCreationInitiator, protocol}),
+          *session_details.session_creation_initiator);
     }
   }
 

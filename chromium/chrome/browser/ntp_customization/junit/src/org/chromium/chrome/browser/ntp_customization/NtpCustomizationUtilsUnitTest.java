@@ -6,7 +6,6 @@ package org.chromium.chrome.browser.ntp_customization;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -38,7 +37,6 @@ import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.NTP_C
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_TYPE;
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.NTP_CUSTOMIZATION_LAST_DAILY_REFRESH_TIMESTAMP;
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.NTP_CUSTOMIZATION_PRIMARY_COLOR;
-import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.NTP_CUSTOMIZATION_PRIMARY_COLOR_DARK;
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.NTP_CUSTOMIZATION_PRIMARY_COLOR_FOR_DAILY_REFRESH;
 import static org.chromium.components.browser_ui.styles.SemanticColorUtils.getDefaultIconColor;
 
@@ -56,6 +54,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.view.ContextThemeWrapper;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 
 import androidx.annotation.ColorInt;
@@ -63,7 +63,6 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.test.core.app.ApplicationProvider;
-import androidx.test.filters.SmallTest;
 
 import org.junit.After;
 import org.junit.Before;
@@ -119,7 +118,7 @@ import java.io.IOException;
 
 /** Unit tests for {@link NtpCustomizationUtils} */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE, sdk = Build.VERSION_CODES.R)
+@Config(sdk = Build.VERSION_CODES.R)
 public class NtpCustomizationUtilsUnitTest {
     private static final String TEST_FILE_NAME = "test_file.png";
     private static final String LARGE_FILE_NAME = "large_file.png";
@@ -128,6 +127,10 @@ public class NtpCustomizationUtilsUnitTest {
     private static final String NULL_FILE_NAME = "null_file.png";
     private static final String FILE_ID_HASH_SUFFIX = "_-1";
     private static final String STREAM_ERROR_MESSAGE = "Stream error";
+    // Material falls back to this when no candidate color survives quantization, e.g. for a fully
+    // transparent or otherwise chroma-less bitmap. See the vendored
+    // third_party/material_color_utilities/src/java/score/Score.java (Score#score fallback).
+    private static final int MATERIAL_SCORE_FALLBACK_COLOR = 0xFF4285F4;
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -167,14 +170,12 @@ public class NtpCustomizationUtilsUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetBackgroundSizeOne() {
         int resId = getBackground(1, 0);
         assertEquals(R.drawable.ntp_customization_bottom_sheet_list_item_background_single, resId);
     }
 
     @Test
-    @SmallTest
     public void testGetBackgroundSizeTwo() {
         int resId = getBackground(2, 0);
         assertEquals(R.drawable.ntp_customization_bottom_sheet_list_item_background_top, resId);
@@ -184,7 +185,6 @@ public class NtpCustomizationUtilsUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetBackgroundSizeThree() {
         int resId = getBackground(3, 0);
         assertEquals(R.drawable.ntp_customization_bottom_sheet_list_item_background_top, resId);
@@ -197,7 +197,6 @@ public class NtpCustomizationUtilsUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetBackgroundLargeSize() {
         int listSize = 10;
         int resId = getBackground(listSize, 0);
@@ -510,23 +509,21 @@ public class NtpCustomizationUtilsUnitTest {
 
         SharedPreferencesManager prefsManager = ChromeSharedPreferences.getInstance();
         assertEquals(
-                primaryColorLight,
-                prefsManager.readInt(
-                        NTP_CUSTOMIZATION_PRIMARY_COLOR, NtpThemeColorInfo.COLOR_NOT_SET));
+                Integer.valueOf(primaryColorLight),
+                NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
         assertEquals(
-                primaryColorDark,
-                prefsManager.readInt(
-                        NTP_CUSTOMIZATION_PRIMARY_COLOR_DARK, NtpThemeColorInfo.COLOR_NOT_SET));
+                Integer.valueOf(primaryColorDark),
+                NtpCustomizationUtils.getCustomizedPrimaryColorDarkFromSharedPreference());
         assertEquals(
                 backgroundColorLight,
                 prefsManager.readInt(
                         ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_COLOR,
-                        NtpThemeColorInfo.COLOR_NOT_SET));
+                        Color.TRANSPARENT));
         assertEquals(
                 backgroundColorDark,
                 prefsManager.readInt(
                         ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_COLOR_DARK,
-                        NtpThemeColorInfo.COLOR_NOT_SET));
+                        Color.TRANSPARENT));
     }
 
     @Test
@@ -613,14 +610,19 @@ public class NtpCustomizationUtilsUnitTest {
 
     @Test
     public void testUpdateCustomizedPrimaryColor() {
-        @ColorInt int color = Color.BLUE;
+        assertNull(NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
 
+        @ColorInt int color = Color.BLUE;
+        NtpCustomizationUtils.setCustomizedPrimaryColorToSharedPreference(color);
         assertEquals(
-                NtpThemeColorInfo.COLOR_NOT_SET,
+                Integer.valueOf(color),
                 NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
 
-        NtpCustomizationUtils.setCustomizedPrimaryColorToSharedPreference(color);
-        assertEquals(color, NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
+        // Verify Color.WHITE (-1) is preserved and not treated as unset.
+        NtpCustomizationUtils.setCustomizedPrimaryColorToSharedPreference(Color.WHITE);
+        assertEquals(
+                Integer.valueOf(Color.WHITE),
+                NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
     }
 
     @Test
@@ -773,6 +775,14 @@ public class NtpCustomizationUtilsUnitTest {
                 (int)
                         NtpCustomizationUtils.getPrimaryColorFromCustomizedThemeColor(
                                 mContext, /* checkDailyRefresh= */ false));
+
+        // Verify Color.WHITE (-1) is returned properly and not filtered out as null.
+        NtpCustomizationUtils.setCustomizedPrimaryColorToSharedPreference(Color.WHITE);
+        assertEquals(
+                Color.WHITE,
+                (int)
+                        NtpCustomizationUtils.getPrimaryColorFromCustomizedThemeColor(
+                                mContext, /* checkDailyRefresh= */ false));
     }
 
     @Test
@@ -900,7 +910,7 @@ public class NtpCustomizationUtilsUnitTest {
         assertTrue(info instanceof NtpThemeColorFromHexInfo);
         assertEquals(primaryColor, ((NtpThemeColorFromHexInfo) info).primaryColorLight);
         assertEquals(
-                NtpThemeColorInfo.COLOR_NOT_SET,
+                NtpThemeColorUtils.getDefaultBackgroundColor(mContext),
                 ((NtpThemeColorFromHexInfo) info).backgroundColorLight);
     }
 
@@ -1092,6 +1102,7 @@ public class NtpCustomizationUtilsUnitTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void testShouldApplyWhiteBackgroundOnSearchBox_disabledByPolicy() {
         // TODO(crbug.com/525121661): Failing on Desktop Android.
         assumeFalse(BuildConfig.IS_DESKTOP_ANDROID);
@@ -1113,20 +1124,20 @@ public class NtpCustomizationUtilsUnitTest {
     @EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void testShouldApplyWhiteBackgroundOnSearchBox_withType() {
         assertFalse(
-                NtpCustomizationUtils.shouldApplyWhiteBackgroundOnSearchBox(
+                NtpCustomizationUtils.shouldApplyWhiteBackgroundForNtpBackgroundType(
                         NtpBackgroundType.DEFAULT));
         assertFalse(
-                NtpCustomizationUtils.shouldApplyWhiteBackgroundOnSearchBox(
+                NtpCustomizationUtils.shouldApplyWhiteBackgroundForNtpBackgroundType(
                         NtpBackgroundType.CHROME_COLOR));
         assertFalse(
-                NtpCustomizationUtils.shouldApplyWhiteBackgroundOnSearchBox(
+                NtpCustomizationUtils.shouldApplyWhiteBackgroundForNtpBackgroundType(
                         NtpBackgroundType.COLOR_FROM_HEX));
 
         assertTrue(
-                NtpCustomizationUtils.shouldApplyWhiteBackgroundOnSearchBox(
+                NtpCustomizationUtils.shouldApplyWhiteBackgroundForNtpBackgroundType(
                         NtpBackgroundType.IMAGE_FROM_DISK));
         assertTrue(
-                NtpCustomizationUtils.shouldApplyWhiteBackgroundOnSearchBox(
+                NtpCustomizationUtils.shouldApplyWhiteBackgroundForNtpBackgroundType(
                         NtpBackgroundType.THEME_COLLECTION));
     }
 
@@ -1225,11 +1236,10 @@ public class NtpCustomizationUtilsUnitTest {
     public void testRemoveCustomizedPrimaryColorFromSharedPreference() {
         NtpCustomizationUtils.setCustomizedPrimaryColorToSharedPreference(Color.RED);
         assertEquals(
-                Color.RED, NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
-        NtpCustomizationUtils.removeCustomizedPrimaryColorFromSharedPreference();
-        assertEquals(
-                NtpThemeColorInfo.COLOR_NOT_SET,
+                Integer.valueOf(Color.RED),
                 NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
+        NtpCustomizationUtils.removeCustomizedPrimaryColorFromSharedPreference();
+        assertNull(NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
     }
 
     @Test
@@ -1328,18 +1338,22 @@ public class NtpCustomizationUtilsUnitTest {
     public void testSaveBackgroundInfo_withCustomBackgroundInfo() {
         CustomBackgroundInfo customBackgroundInfo =
                 new CustomBackgroundInfo(JUnitTestGURLs.URL_1, "id", false, true);
-        testSaveBackgroundInfoImpl(
-                customBackgroundInfo,
-                /* skipSavingPrimaryColor= */ false,
-                /* ntpBackgroundImageData= */ null);
+        NtpBackgroundDataThemeCollection themeCollectionData =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID, customBackgroundInfo, /* previewBitmap= */ null);
+        testSaveBackgroundInfoImpl(themeCollectionData);
     }
 
     @Test
-    public void testSaveBackgroundInfo_postponedColorPicking() {
-        testSaveBackgroundInfoImpl(
-                /* customBackgroundInfo= */ null,
-                /* skipSavingPrimaryColor= */ true,
-                /* ntpBackgroundImageData= */ null);
+    public void testSaveBackgroundInfo_withPrecalculatedPrimaryColor() {
+        NtpBackgroundDataUploadImage uploadImageData =
+                new NtpBackgroundDataUploadImage(
+                        PlatformType.ANDROID,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        Color.RED,
+                        /* fileIdHash= */ null);
+        testSaveBackgroundInfoImpl(uploadImageData);
     }
 
     @Test
@@ -1352,10 +1366,7 @@ public class NtpCustomizationUtilsUnitTest {
                         bitmap,
                         /* primaryColor= */ null,
                         "uniqueHash");
-        testSaveBackgroundInfoImpl(
-                /* customBackgroundInfo= */ null,
-                /* skipSavingPrimaryColor= */ false,
-                uploadImageData);
+        testSaveBackgroundInfoImpl(uploadImageData);
     }
 
     @Test
@@ -1369,16 +1380,10 @@ public class NtpCustomizationUtilsUnitTest {
                         bitmap,
                         /* primaryColor= */ null,
                         "themeHash");
-        testSaveBackgroundInfoImpl(
-                /* customBackgroundInfo= */ null,
-                /* skipSavingPrimaryColor= */ false,
-                themeCollectionData);
+        testSaveBackgroundInfoImpl(themeCollectionData);
     }
 
-    private void testSaveBackgroundInfoImpl(
-            @Nullable CustomBackgroundInfo customBackgroundInfo,
-            boolean skipSavingPrimaryColor,
-            @Nullable NtpBackgroundDataImageBase ntpBackgroundImageData) {
+    private void testSaveBackgroundInfoImpl(NtpBackgroundDataImageBase ntpBackgroundImageData) {
         Bitmap bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
         Matrix portraitMatrix = new Matrix();
         Matrix landscapeMatrix = new Matrix();
@@ -1390,22 +1395,12 @@ public class NtpCustomizationUtilsUnitTest {
                         /* portraitWindowSize= */ null,
                         /* landscapeWindowSize= */ null);
 
-        String filePath =
-                ntpBackgroundImageData != null
-                        ? ntpBackgroundImageData.getLastUploadImageFilePath()
-                        : null;
-
         NtpCustomizationUtils.saveBackgroundInfo(
-                customBackgroundInfo,
-                bitmap,
-                backgroundImageInfo,
-                skipSavingPrimaryColor,
-                /* primaryColor= */ null,
-                filePath);
+                ntpBackgroundImageData, bitmap, backgroundImageInfo);
         RobolectricUtil.runAllBackgroundAndUi(); // Wait for async file operations.
 
         File expectedSavedFile;
-        if (ntpBackgroundImageData != null && ntpBackgroundImageData.getFileIdHash() != null) {
+        if (ntpBackgroundImageData.getFileIdHash() != null) {
             expectedSavedFile =
                     NtpCustomizationUtils.createThemeImageFileInDir(
                             ntpBackgroundImageData.getFileIdHash(),
@@ -1415,6 +1410,8 @@ public class NtpCustomizationUtilsUnitTest {
         }
         assertTrue(expectedSavedFile.exists());
 
+        CustomBackgroundInfo customBackgroundInfo =
+                ntpBackgroundImageData.getCustomBackgroundInfo();
         if (customBackgroundInfo != null) {
             CustomBackgroundInfo restoredInfo =
                     NtpCustomizationUtils.getCustomBackgroundInfoFromSharedPreference();
@@ -1427,15 +1424,10 @@ public class NtpCustomizationUtilsUnitTest {
             assertNull(NtpCustomizationUtils.getCustomBackgroundInfoFromSharedPreference());
         }
 
-        if (skipSavingPrimaryColor) {
-            assertEquals(
-                    NtpThemeColorInfo.COLOR_NOT_SET,
-                    NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
-        } else {
-            assertNotEquals(
-                    NtpThemeColorInfo.COLOR_NOT_SET,
-                    NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
-        }
+        assertNotNull(ntpBackgroundImageData.getPrimaryColor());
+        assertEquals(
+                ntpBackgroundImageData.getPrimaryColor(),
+                NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
 
         BackgroundImageInfo restoredMatrices = NtpCustomizationUtils.readNtpBackgroundImageInfo();
         assertNotNull(restoredMatrices);
@@ -1448,6 +1440,40 @@ public class NtpCustomizationUtilsUnitTest {
         } else {
             NtpCustomizationUtils.maybeDeleteFile(expectedSavedFile);
         }
+        NtpCustomizationUtils.resetSharedPreferenceForTesting();
+    }
+
+    @Test
+    public void testSaveBackgroundInfo_noColorAndNoBitmap_clearsStalePrimaryColor() {
+        // The color of the background that is being replaced.
+        NtpCustomizationUtils.setCustomizedPrimaryColorToSharedPreference(Color.RED);
+
+        // A theme collection whose bitmap has already been saved on this device is passed a null
+        // bitmap, so there is nothing to extract a color from.
+        String themeHash = "themeHash";
+        NtpBackgroundDataThemeCollection themeCollectionData =
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID,
+                        /* customBackgroundInfo= */ null,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        /* primaryColor= */ null,
+                        themeHash);
+
+        NtpCustomizationUtils.saveBackgroundInfo(
+                themeCollectionData,
+                /* bitmap= */ null,
+                new BackgroundImageInfo(
+                        new Matrix(),
+                        new Matrix(),
+                        /* portraitWindowSize= */ null,
+                        /* landscapeWindowSize= */ null));
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        // The replaced background's color must not be left behind for this one.
+        assertNull(NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
+        assertNull(themeCollectionData.getPrimaryColor());
+
         NtpCustomizationUtils.resetSharedPreferenceForTesting();
     }
 
@@ -1509,7 +1535,7 @@ public class NtpCustomizationUtilsUnitTest {
                 BackgroundImageInfo.matrixToString(mainImageInfo.getLandscapeMatrix()));
 
         assertEquals(
-                dailyRefreshColor,
+                Integer.valueOf(dailyRefreshColor),
                 NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
 
         CustomBackgroundInfo mainCustomInfo =
@@ -1520,14 +1546,18 @@ public class NtpCustomizationUtilsUnitTest {
 
         // Check that daily refresh preferences are removed.
         assertNull(NtpCustomizationUtils.readDailyRefreshNtpBackgroundImageInfo());
-        assertEquals(
-                NtpThemeColorInfo.COLOR_NOT_SET,
+        assertNull(
                 NtpCustomizationUtils.getDailyRefreshCustomizedPrimaryColorFromSharedPreference());
         assertNull(NtpCustomizationUtils.getDailyRefreshCustomBackgroundInfoFromSharedPreference());
 
         // Check file rename.
         assertTrue(mainFile.exists());
         assertFalse(dailyRefreshFile.exists());
+
+        // Verify committing when daily refresh primary color is unset clears the existing primary
+        // color.
+        NtpCustomizationUtils.commitThemeCollectionDailyRefresh();
+        assertNull(NtpCustomizationUtils.getCustomizedPrimaryColorFromSharedPreference());
     }
 
     @Test
@@ -1594,19 +1624,23 @@ public class NtpCustomizationUtilsUnitTest {
 
     @Test
     public void testDailyRefreshCustomizedPrimaryColor() {
-        assertEquals(
-                NtpThemeColorInfo.COLOR_NOT_SET,
+        assertNull(
                 NtpCustomizationUtils.getDailyRefreshCustomizedPrimaryColorFromSharedPreference());
 
         int color = Color.RED;
         NtpCustomizationUtils.setDailyRefreshCustomizedPrimaryColorToSharedPreference(color);
         assertEquals(
-                color,
+                Integer.valueOf(color),
+                NtpCustomizationUtils.getDailyRefreshCustomizedPrimaryColorFromSharedPreference());
+
+        // Verify Color.WHITE (-1) is preserved and not treated as unset.
+        NtpCustomizationUtils.setDailyRefreshCustomizedPrimaryColorToSharedPreference(Color.WHITE);
+        assertEquals(
+                Integer.valueOf(Color.WHITE),
                 NtpCustomizationUtils.getDailyRefreshCustomizedPrimaryColorFromSharedPreference());
 
         NtpCustomizationUtils.removeDailyRefreshCustomizedPrimaryColorFromSharedPreference();
-        assertEquals(
-                NtpThemeColorInfo.COLOR_NOT_SET,
+        assertNull(
                 NtpCustomizationUtils.getDailyRefreshCustomizedPrimaryColorFromSharedPreference());
     }
 
@@ -1643,8 +1677,7 @@ public class NtpCustomizationUtilsUnitTest {
         assertEquals(customBackgroundInfo.backgroundUrl, restoredInfo.backgroundUrl);
         assertEquals(customBackgroundInfo.collectionId, restoredInfo.collectionId);
 
-        assertNotEquals(
-                NtpThemeColorInfo.COLOR_NOT_SET,
+        assertNotNull(
                 NtpCustomizationUtils.getDailyRefreshCustomizedPrimaryColorFromSharedPreference());
 
         BackgroundImageInfo restoredMatrices =
@@ -1655,8 +1688,18 @@ public class NtpCustomizationUtilsUnitTest {
     }
 
     @Test
-    public void testGetSearchBoxHeight() {
-        // Mock dimension values.
+    @EnableFeatures(ChromeFeatureList.NTP_AURORA)
+    public void testGetSearchBoxHeight_auroraEnabled() {
+        testGetSearchBoxHeightImpl(/* isAuroraEnabled= */ true);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.NTP_AURORA)
+    public void testGetSearchBoxHeight_auroraDisabled() {
+        testGetSearchBoxHeightImpl(/* isAuroraEnabled= */ false);
+    }
+
+    private void testGetSearchBoxHeightImpl(boolean isAuroraEnabled) {
         int searchBoxHeightTall =
                 mResources.getDimensionPixelSize(R.dimen.ntp_search_box_height_tall);
         int searchBoxHeight = mResources.getDimensionPixelSize(R.dimen.ntp_search_box_height);
@@ -1668,7 +1711,7 @@ public class NtpCustomizationUtilsUnitTest {
         assertEquals(expectedHeight, actualHeight);
 
         // Test case 2: Regular search box.
-        expectedHeight = searchBoxHeight;
+        expectedHeight = isAuroraEnabled ? searchBoxHeightTall : searchBoxHeight;
         actualHeight =
                 NtpCustomizationUtils.getSearchBoxHeight(
                         mResources, /* showSearchBoxTall= */ false);
@@ -1695,7 +1738,6 @@ public class NtpCustomizationUtilsUnitTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void testCreateNtpCustomizationButton_greyBackground() {
         when(mConfigManager.getBackgroundType()).thenReturn(IMAGE_FROM_DISK);
@@ -1724,7 +1766,6 @@ public class NtpCustomizationUtilsUnitTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void testCreateNtpCustomizationButton_defaultBackground() {
         when(mConfigManager.getBackgroundType()).thenReturn(DEFAULT);
@@ -1750,8 +1791,14 @@ public class NtpCustomizationUtilsUnitTest {
         // Test with a small bitmap.
         Bitmap smallBitmap =
                 Bitmap.createBitmap(/* width= */ 50, /* height= */ 50, Bitmap.Config.ARGB_8888);
-        // Robolectric's shadow Bitmap defaults to transparency, so the extracted color will be null
-        // because there's no vibrant color.
+        // A bitmap with no vibrant color (Robolectric's shadow Bitmap defaults to transparent)
+        // does not yield null: every low-chroma candidate is filtered out and Material falls back
+        // to a fixed color.
+        assertEquals(
+                Integer.valueOf(MATERIAL_SCORE_FALLBACK_COLOR),
+                NtpCustomizationUtils.getContentBasedSeedColor(smallBitmap));
+
+        // Erase to a real color so the rest asserts a true extraction rather than that fallback.
         smallBitmap.eraseColor(Color.RED);
         assertEquals(
                 Integer.valueOf(Color.RED),
@@ -1997,5 +2044,134 @@ public class NtpCustomizationUtilsUnitTest {
         verify(contentResolver).openInputStream(uri);
         verify(mMockJni).decodeImage(eq(bitmapBytes), any());
         verify(callback).onImageLoaded(eq(mockBitmap), eq(expectedFileIdHash));
+    }
+
+    @Test
+    public void testGetFileName() {
+        String expectedFileName = TEST_FILE_NAME;
+        String directoryPath = "path" + File.separator + "to" + File.separator;
+        assertNull(NtpCustomizationUtils.getFileName(/* path= */ null));
+        assertNull(NtpCustomizationUtils.getFileName(""));
+        assertEquals(expectedFileName, NtpCustomizationUtils.getFileName(expectedFileName));
+        assertEquals(
+                expectedFileName,
+                NtpCustomizationUtils.getFileName(
+                        File.separator + directoryPath + expectedFileName));
+        assertEquals(
+                expectedFileName,
+                NtpCustomizationUtils.getFileName(directoryPath + expectedFileName));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.NTP_AURORA)
+    public void testApplyWhiteBackgroundAndShadow_NtpAuroraEnabled() {
+        FrameLayout container = new FrameLayout(mContext);
+        container.setLayoutParams(
+                new ViewGroup.MarginLayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View searchBox = new View(mContext);
+
+        NtpCustomizationUtils.applyWhiteBackgroundAndShadow(
+                mContext, container, searchBox, /* applyWhiteBackground= */ true);
+        float expectedElevation =
+                mContext.getResources().getDimensionPixelSize(R.dimen.fake_search_box_elevation);
+        int expectedLateralPadding =
+                mContext.getResources()
+                        .getDimensionPixelSize(R.dimen.search_box_padding_for_shadow_lateral);
+
+        assertEquals(expectedElevation, searchBox.getElevation(), 0.01f);
+        assertEquals(expectedLateralPadding, container.getPaddingLeft());
+        assertEquals(expectedLateralPadding, container.getPaddingRight());
+        assertFalse(container.getClipToPadding());
+        assertFalse(container.getClipChildren());
+
+        // Container without layoutParams should return early without modifying padding.
+        FrameLayout containerWithoutParams = new FrameLayout(mContext);
+        NtpCustomizationUtils.applyWhiteBackgroundAndShadow(
+                mContext, containerWithoutParams, searchBox, /* applyWhiteBackground= */ true);
+        assertEquals(0, containerWithoutParams.getPaddingLeft());
+        assertEquals(0, containerWithoutParams.getPaddingRight());
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.NTP_AURORA)
+    public void testApplyWhiteBackgroundAndShadow_NtpAuroraDisabled() {
+        FrameLayout container = new FrameLayout(mContext);
+        container.setLayoutParams(
+                new ViewGroup.MarginLayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View searchBox = new View(mContext);
+
+        NtpCustomizationUtils.applyWhiteBackgroundAndShadow(
+                mContext, container, searchBox, /* applyWhiteBackground= */ true);
+
+        assertEquals(0f, searchBox.getElevation(), 0.01f);
+        assertEquals(0, container.getPaddingLeft());
+        assertEquals(0, container.getPaddingRight());
+        assertTrue(container.getClipToPadding());
+        assertTrue(container.getClipChildren());
+    }
+
+    @Test
+    public void testApplyShadow() {
+        FrameLayout container = new FrameLayout(mContext);
+        View searchBox = new View(mContext);
+
+        // Verifies elevation is applied and clipping is disabled when Aurora is enabled.
+        NtpCustomizationUtils.applyShadow(
+                mContext, container, searchBox, /* isNtpAuroraEnabled= */ true);
+        float expectedElevation =
+                mContext.getResources().getDimensionPixelSize(R.dimen.fake_search_box_elevation);
+        assertEquals(expectedElevation, searchBox.getElevation(), 0.01f);
+        assertFalse(container.getClipToPadding());
+        assertFalse(container.getClipChildren());
+
+        // Verifies clipping is restored when Aurora is disabled.
+        searchBox.setElevation(0f);
+        NtpCustomizationUtils.applyShadow(
+                mContext, container, searchBox, /* isNtpAuroraEnabled= */ false);
+        assertEquals(0f, searchBox.getElevation(), 0.01f);
+        assertTrue(container.getClipToPadding());
+        assertTrue(container.getClipChildren());
+    }
+
+    @Test
+    public void testApplyShadowImpl() {
+        View view = new View(mContext);
+
+        NtpCustomizationUtils.applyShadowImpl(mContext, view);
+        float expectedElevation =
+                mContext.getResources().getDimensionPixelSize(R.dimen.fake_search_box_elevation);
+        assertEquals(expectedElevation, view.getElevation(), 0.01f);
+    }
+
+    @Test
+    public void testUpdateSearchBoxPaddingAndMarginForShadow() {
+        FrameLayout container = new FrameLayout(mContext);
+        container.setLayoutParams(
+                new ViewGroup.MarginLayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Verifies lateral padding is applied when shadow is enabled.
+        NtpCustomizationUtils.updateSearchBoxPaddingAndMarginForShadow(
+                mContext, container, /* applyShadow= */ true);
+        int expectedLateralPadding =
+                mContext.getResources()
+                        .getDimensionPixelSize(R.dimen.search_box_padding_for_shadow_lateral);
+        assertEquals(expectedLateralPadding, container.getPaddingLeft());
+        assertEquals(expectedLateralPadding, container.getPaddingRight());
+
+        // Verifies lateral padding is reset to 0 when shadow is disabled.
+        NtpCustomizationUtils.updateSearchBoxPaddingAndMarginForShadow(
+                mContext, container, /* applyShadow= */ false);
+        assertEquals(0, container.getPaddingLeft());
+        assertEquals(0, container.getPaddingRight());
+
+        // Container without layoutParams should return early without modifying padding.
+        FrameLayout containerWithoutParams = new FrameLayout(mContext);
+        NtpCustomizationUtils.updateSearchBoxPaddingAndMarginForShadow(
+                mContext, containerWithoutParams, /* applyShadow= */ true);
+        assertEquals(0, containerWithoutParams.getPaddingLeft());
+        assertEquals(0, containerWithoutParams.getPaddingRight());
     }
 }

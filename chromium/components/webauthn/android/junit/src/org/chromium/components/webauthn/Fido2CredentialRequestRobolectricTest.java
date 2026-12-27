@@ -33,7 +33,6 @@ import android.os.ResultReceiver;
 import android.util.Pair;
 
 import androidx.test.core.app.ApplicationProvider;
-import androidx.test.filters.SmallTest;
 
 import com.google.android.gms.tasks.OnFailureListener;
 import com.google.android.gms.tasks.OnSuccessListener;
@@ -54,8 +53,10 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowApplication;
 
 import org.chromium.base.Callback;
+import org.chromium.base.TriState;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.blink.mojom.AuthenticatorStatus;
 import org.chromium.blink.mojom.GetAssertionResponse;
 import org.chromium.blink.mojom.GetCredentialOptions;
@@ -87,11 +88,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(
-        manifest = Config.NONE,
-        shadows = {
-            ShadowCredentialManager.class,
-        })
+@Config(shadows = {ShadowCredentialManager.class})
 @DisableFeatures({WebauthnFeatures.WEBAUTHN_ANDROID_CRED_MAN_FOR_DEV})
 public class Fido2CredentialRequestRobolectricTest {
     private static final String TEST_CHANNEL_EXTRA = "stable";
@@ -202,7 +199,7 @@ public class Fido2CredentialRequestRobolectricTest {
 
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                /* overrideForcesGpm= */ true);
+                /* overrideForcesGpm= */ TriState.TRUE);
         mRequest.overrideBrowserBridgeForTesting(mBrowserBridgeMock);
         Mockito.when(mBrowserBridgeMock.isInitialized()).thenReturn(true);
         mRequest.setCredManHelperForTesting(mCredManHelperMock);
@@ -263,7 +260,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testMakeCredential() {
         handleMakeCredentialRequest(/* browserOptions= */ null);
 
@@ -271,7 +267,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testMakeCredential_rkDiscouraged_goesToPlayServices() {
         mCreationOptions.authenticatorSelection.residentKey = ResidentKeyRequirement.DISCOURAGED;
 
@@ -284,7 +279,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testMakeCredential_paymentsEnabled_goesToPlayServices() {
         mCreationOptions.isPaymentCredentialCreation = true;
 
@@ -295,13 +289,12 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testMakeCredential_webauthnModeAppAndBelowAndroid14_goesToPlayServices() {
         Mockito.when(mModeProviderMock.getWebauthnMode(any())).thenReturn(WebauthnMode.APP);
         Mockito.when(mModeProviderMock.getGlobalWebauthnMode()).thenReturn(WebauthnMode.NONE);
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.TIRAMISU,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
 
         handleMakeCredentialRequest(mBrowserOptions);
 
@@ -310,7 +303,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testMakeCredential_webauthnModeAppAndAboveAndroid14_goesToCredMan() {
         Mockito.when(mModeProviderMock.getWebauthnMode(any())).thenReturn(WebauthnMode.APP);
         Mockito.when(mModeProviderMock.getGlobalWebauthnMode()).thenReturn(WebauthnMode.NONE);
@@ -327,7 +319,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testConvertError() {
         final String prefix = "[12345] ";
         // Pass null for cases where the error message is not used by the mapping logic,
@@ -417,7 +408,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testMakeCredentialOutcomeCodeFromFidoError() {
         final String prefix = "[12345] ";
         // Pass null for cases where the error message is not used by the mapping logic,
@@ -496,7 +486,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_credManEnabledGpmInCredMan_success() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         handleGetCredentialRequest();
@@ -522,12 +511,11 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_GpmNotInCredMan_callCredManGetCredentialsAndGmsCoreInParallel() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
 
         handleGetCredentialRequest();
 
@@ -559,12 +547,11 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_hybridCancel_parallelMode_failsRequest() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
 
         handleGetCredentialRequest();
 
@@ -600,7 +587,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_allowListMatchWithExplicitHash_goesToGmsCore() {
         setGetCredentialRequestOptions(/* hasAllowList= */ true);
 
@@ -615,7 +601,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_NoCredentials_fallbackToPlayServices() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mFido2ApiCallHelper.mCredentialsError = new IllegalStateException("injected error");
@@ -646,7 +631,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_allowListNoMatch_goesToCredMan() {
         setGetCredentialRequestOptions(/* hasAllowList= */ true);
         handleGetCredentialRequest();
@@ -660,7 +644,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_allowListEnumerationFails_goesToCredMan() {
         setGetCredentialRequestOptions(/* hasAllowList= */ true);
         handleGetCredentialRequest();
@@ -676,7 +659,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_allowListMatch_goesToPlayServices() {
         setGetCredentialRequestOptions(/* hasAllowList= */ true);
 
@@ -691,11 +673,10 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_allowListNoMatchAndGpmNotInCredMan_goesToCredMan() {
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
         setGetCredentialRequestOptions(/* hasAllowList= */ true);
 
         handleGetCredentialRequest();
@@ -710,12 +691,11 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_WebAuthnModeApp_GoesToPlayServices() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.TIRAMISU,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
 
         Mockito.when(mModeProviderMock.getWebauthnMode(any())).thenReturn(WebauthnMode.APP);
         Mockito.when(mModeProviderMock.getGlobalWebauthnMode()).thenReturn(WebauthnMode.NONE);
@@ -727,12 +707,11 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_WebAuthnModeApp_failsIfGmscoreNotAvailable() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.TIRAMISU,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
 
         Mockito.when(mModeProviderMock.getWebauthnMode(any())).thenReturn(WebauthnMode.APP);
         Mockito.when(mModeProviderMock.getGlobalWebauthnMode()).thenReturn(WebauthnMode.NONE);
@@ -750,7 +729,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testConditionalGetCredential_success() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.CONDITIONAL;
@@ -771,13 +749,12 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testConditionalGetCredential_GpmNotInCredMan_success() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.CONDITIONAL;
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
 
         handleGetCredentialRequest();
 
@@ -803,7 +780,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testConditionalGetCredential_webauthnModeNotChrome_notImplemented() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.CONDITIONAL;
@@ -817,7 +793,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testConditionalGetCredential_RpCancelWhileIdleWithGpmInCredMan_notAllowedError() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.CONDITIONAL;
@@ -834,13 +809,13 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
-    public void testConditionalGetCredential_RpCancelWhileIdleWithGpmNotInCredMan_notAllowedError() {
+    public void
+            testConditionalGetCredential_RpCancelWhileIdleWithGpmNotInCredMan_notAllowedError() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.CONDITIONAL;
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
 
         handleGetCredentialRequest();
 
@@ -859,7 +834,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testConditionalGetCredential_abortedWhileWaitingForRpIdValidation_aborted() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         // Capture the RP ID validation callback and let the request sit
@@ -899,7 +873,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testConditionalGetCredential_webauthnModeChrome3pp_goesToCredMan() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.CONDITIONAL;
@@ -916,7 +889,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetCredential_webauthnModeChrome3pp_goesToCredMan() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         Mockito.when(mModeProviderMock.getWebauthnMode(any()))
@@ -932,14 +904,17 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testImmediateGetCredential_success() {
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "WebAuthentication.GetAssertion.Immediate.TimeoutWhileWaitingForUi", false);
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.IMMEDIATE;
 
         handleGetCredentialRequest();
 
         String originString = Fido2CredentialRequest.convertOriginToString(mOrigin);
+        ArgumentCaptor<Callback<Integer>> stopImmediateTimerCaptor = MockitoHelper.callbackCaptor();
         verify(mCredManHelperMock)
                 .startPrefetchRequest(
                         eq(mRequestOptions),
@@ -947,13 +922,48 @@ public class Fido2CredentialRequestRobolectricTest {
                         eq(TEST_CLIENT_DATA_JSON.getBytes()),
                         /* clientDataHash= */ any(),
                         /* barrier= */ any(),
-                        /* stopImmediateTimer= */ notNull(),
+                        /* stopImmediateTimer= */ stopImmediateTimerCaptor.capture(),
                         /* ignoreGpm= */ eq(false));
+        stopImmediateTimerCaptor
+                .getValue()
+                .onResult(Fido2CredentialRequest.StopImmediateTimerBehavior.RECORD_METRIC);
+        watcher.assertExpected();
         verify(mBrowserBridgeMock, never()).onCredManUiClosed(any(), anyBoolean());
     }
 
     @Test
-    @SmallTest
+    public void testImmediateGetCredential_error_doesNotRecordTimeoutHistogram() {
+        HistogramWatcher watcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(
+                                "WebAuthentication.GetAssertion.Immediate.TimeoutWhileWaitingForUi")
+                        .build();
+        setGetCredentialRequestOptions(/* hasAllowList= */ false);
+        mRequestOptions.mediation = Mediation.IMMEDIATE;
+        RunnableTimer timer = Mockito.mock(RunnableTimer.class);
+        mRequest.setImmediateTimerForTesting(timer);
+
+        handleGetCredentialRequest();
+
+        String originString = Fido2CredentialRequest.convertOriginToString(mOrigin);
+        ArgumentCaptor<Callback<Integer>> stopImmediateTimerCaptor = MockitoHelper.callbackCaptor();
+        verify(mCredManHelperMock)
+                .startPrefetchRequest(
+                        eq(mRequestOptions),
+                        eq(originString),
+                        eq(TEST_CLIENT_DATA_JSON.getBytes()),
+                        /* clientDataHash= */ any(),
+                        /* barrier= */ any(),
+                        /* stopImmediateTimer= */ stopImmediateTimerCaptor.capture(),
+                        /* ignoreGpm= */ eq(false));
+        stopImmediateTimerCaptor
+                .getValue()
+                .onResult(Fido2CredentialRequest.StopImmediateTimerBehavior.DO_NOT_RECORD_METRIC);
+        watcher.assertExpected();
+        verify(timer).cancelTimer();
+    }
+
+    @Test
     public void testImmediateGetCredential_withAllowList_notAllowed() {
         setGetCredentialRequestOptions(/* hasAllowList= */ true);
         mRequestOptions.mediation = Mediation.IMMEDIATE;
@@ -967,11 +977,13 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testImmediateGetCredential_timeout_notAllowed() {
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "WebAuthentication.GetAssertion.Immediate.TimeoutWhileWaitingForUi", true);
         CredManSupportProvider.setupForTesting(
                 /* overrideAndroidVersion= */ Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                /* overrideForcesGpm= */ false);
+                /* overrideForcesGpm= */ TriState.FALSE);
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.IMMEDIATE;
         RunnableTimer timer = Mockito.mock(RunnableTimer.class);
@@ -988,11 +1000,11 @@ public class Fido2CredentialRequestRobolectricTest {
 
         handleGetCredentialRequest();
 
+        watcher.assertExpected();
         verify(mBarrierMock).onFido2ApiCancelled(eq(AuthenticatorStatus.NOT_ALLOWED_ERROR));
     }
 
     @Test
-    @SmallTest
     public void testImmediateGetCredential_passwordOnly_subframe_fails() {
         GetCredentialOptions options = new GetCredentialOptions();
         options.publicKey = null;
@@ -1011,7 +1023,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testImmediateGetCredential_iframeWithPassword_passwordDisabled() {
         setGetCredentialRequestOptions(/* hasAllowList= */ false);
         mRequestOptions.mediation = Mediation.IMMEDIATE;
@@ -1041,7 +1052,7 @@ public class Fido2CredentialRequestRobolectricTest {
                 .performGetAssertionWebAuthSecurityChecks(
                         any(), any(), anyBoolean(), any(), any(), any());
 
-        CredManSupportProvider.setupForTesting(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, true);
+        CredManSupportProvider.setupForTesting(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, TriState.TRUE);
 
         setUpGetCredentialCallback();
         mRequest.handleGetCredentialRequest(mRequestOptions, mOrigin, mOrigin, /* payment= */ null);
@@ -1056,7 +1067,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testGetAssertionOutcomeCodeFromFidoError() {
         final String prefix = "[12345] ";
         // Pass null for cases where the error message is not used by the mapping logic,
@@ -1131,7 +1141,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testReportRequest_noSignalArgumentsSet_unknownError() {
         PublicKeyCredentialReportOptions options = new PublicKeyCredentialReportOptions();
         options.relyingPartyId = "rpId";
@@ -1142,7 +1151,6 @@ public class Fido2CredentialRequestRobolectricTest {
     }
 
     @Test
-    @SmallTest
     public void testReportRequest_WebAuthnModeApp_originIsNull() {
         PublicKeyCredentialReportOptions options = new PublicKeyCredentialReportOptions();
         options.relyingPartyId = "rpId";

@@ -8,6 +8,7 @@
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/table_view/table_view_cells_constants.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 
 namespace {
 
@@ -316,12 +317,12 @@ const CGFloat kSymbolSize = 15;
 
 // Returns the edit icon image.
 - (UIImage*)editImage {
-  return DefaultSymbolWithPointSize(kEditActionSymbol, kSymbolSize);
+  return SymbolWithPointSize(SymbolEditAction, kSymbolSize);
 }
 
 // Returns the error icon image.
 - (UIImage*)errorImage {
-  return DefaultSymbolWithPointSize(kErrorCircleFillSymbol, kSymbolSize);
+  return SymbolWithPointSize(SymbolErrorCircleFill, kSymbolSize);
 }
 
 @end

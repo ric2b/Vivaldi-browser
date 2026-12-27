@@ -27,7 +27,6 @@ import java.util.Objects;
 import androidx.appcompat.content.res.AppCompatResources;
 
 import org.chromium.build.BuildConfig;
-import org.chromium.components.browser_ui.styles.ChromeColors;
 
 /** A class holding static util functions for bookmark views. */
 @NullMarked
@@ -47,15 +46,18 @@ public class BookmarkViewUtils {
         if (bookmarkId.getType() == BookmarkType.READING_LIST) {
             return UiUtils.getTintedDrawable(context, R.drawable.ic_reading_list_folder_24dp, tint);
         } else if (bookmarkId.getType() == BookmarkType.NORMAL
-                && Objects.equals(bookmarkId, bookmarkModel.getDesktopFolderId())) {
+                && Objects.equals(bookmarkId, bookmarkModel.getDesktopFolderId())
+                && !BookmarkUtils.isDesktopBookmarksDialogEnabled()) {
             return UiUtils.getTintedDrawable(context, R.drawable.ic_toolbar_24dp, tint);
         }
 
+        boolean useOutline =
+                displayPref == BookmarkRowDisplayPref.VISUAL
+                        || BookmarkUtils.isDesktopBookmarksLayoutEnabled()
+                        || BookmarkUtils.isDesktopBookmarksDialogEnabled();
         return UiUtils.getTintedDrawable(
                 context,
-                displayPref == BookmarkRowDisplayPref.VISUAL
-                        ? R.drawable.ic_folder_outline_24dp
-                        : R.drawable.ic_folder_blue_24dp,
+                useOutline ? R.drawable.ic_folder_outline_24dp : R.drawable.ic_folder_blue_24dp,
                 tint);
     }
 
@@ -132,10 +134,31 @@ public class BookmarkViewUtils {
     /** Returns the size to use when displaying an image. */
     public static int getImageIconSize(
             Resources resources, @BookmarkRowDisplayPref int displayPref) {
-        return displayPref == BookmarkRowDisplayPref.VISUAL
-                ? resources.getDimensionPixelSize(R.dimen.improved_bookmark_start_image_size_visual)
-                : resources.getDimensionPixelSize(
-                        R.dimen.improved_bookmark_start_image_size_compact);
+        if (displayPref == BookmarkRowDisplayPref.VISUAL) {
+            return resources.getDimensionPixelSize(
+                    R.dimen.improved_bookmark_start_image_size_visual);
+        }
+        if (BookmarkUtils.isDesktopBookmarksLayoutEnabled()
+                || BookmarkUtils.isDesktopBookmarksDialogEnabled()) {
+            return resources.getDimensionPixelSize(
+                    R.dimen.improved_bookmark_start_image_size_desktop);
+        }
+        return resources.getDimensionPixelSize(R.dimen.improved_bookmark_start_image_size_compact);
+    }
+
+    /** Returns the corner radius to use when displaying an image. */
+    public static int getImageIconCornerRadius(
+            Resources resources, @BookmarkRowDisplayPref int displayPref) {
+        if (displayPref == BookmarkRowDisplayPref.VISUAL) {
+            return resources.getDimensionPixelSize(
+                    R.dimen.improved_bookmark_row_outer_corner_radius);
+        }
+        if (BookmarkUtils.isDesktopBookmarksLayoutEnabled()
+                || BookmarkUtils.isDesktopBookmarksDialogEnabled()) {
+            return resources.getDimensionPixelSize(
+                    R.dimen.improved_bookmark_start_image_corner_radius_desktop);
+        }
+        return resources.getDimensionPixelSize(R.dimen.improved_bookmark_icon_radius);
     }
 
     /** Returns the size to use when displaying the favicon. */
@@ -146,11 +169,12 @@ public class BookmarkViewUtils {
     /** Return the background color for the given {@link BookmarkType}. */
     public static @ColorInt int getIconBackground(
             Context context, BookmarkModel bookmarkModel, BookmarkItem item) {
-        if (BuildConfig.IS_VIVALDI)
-            return ChromeColors.getSurfaceColor(context, R.dimen.default_elevation_0);
+        // ChromeColors.getSurfaceColor(context, default_elevation_0) upstream.
+        if (BuildConfig.IS_VIVALDI) return SemanticColorUtils.getColorSurface(context);
         // End Vivaldi
 
-        if (bookmarkModel.isSpecialFolder(item)) {
+        if (bookmarkModel.isSpecialFolder(item)
+                || BookmarkUtils.isDesktopBookmarksDialogEnabled()) {
             return SemanticColorUtils.getColorPrimaryContainer(context);
         } else {
             return SemanticColorUtils.getColorSurfaceContainerLow(context);
@@ -164,7 +188,8 @@ public class BookmarkViewUtils {
             return AppCompatResources.getColorStateList(
                     context, R.color.default_icon_color_secondary_tint_list);
 
-        if (bookmarkModel.isSpecialFolder(item)) {
+        if (bookmarkModel.isSpecialFolder(item)
+                || BookmarkUtils.isDesktopBookmarksDialogEnabled()) {
             return ColorStateList.valueOf(
                     SemanticColorUtils.getDefaultIconColorOnAccent1Container(context));
         } else {

@@ -37,7 +37,6 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ash/quick_insert/quick_insert_client_impl.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/user_manager/user_manager.h"
@@ -937,6 +936,8 @@ IN_PROC_BROWSER_TEST_F(QuickInsertAccessibilityBrowserTest,
   sm()->Replay();
 }
 
+// TODO(crbug.com/549506895): Fix consistent test failure on chromeos.
+#if !BUILDFLAG(IS_CHROMEOS)
 IN_PROC_BROWSER_TEST_F(QuickInsertAccessibilityBrowserTest,
                        InsertingAnnouncesInsertionBeforeTextfieldRefocus) {
   ash::QuickInsertController controller;
@@ -960,7 +961,6 @@ IN_PROC_BROWSER_TEST_F(QuickInsertAccessibilityBrowserTest,
   });
 
   sm()->ExpectSpeechPattern("Quick Insert");
-  sm()->ExpectSpeechPattern(", window");
   sm()->ExpectSpeechPattern("Quick Insert");
   sm()->ExpectSpeechPattern("Status");
   sm()->ExpectSpeechPattern("Inserting selected result");
@@ -969,5 +969,6 @@ IN_PROC_BROWSER_TEST_F(QuickInsertAccessibilityBrowserTest,
   sm()->ExpectSpeechPattern("Edit text");
   sm()->Replay();
 }
+#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 }  // namespace

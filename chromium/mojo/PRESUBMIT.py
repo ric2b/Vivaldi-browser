@@ -16,6 +16,8 @@ import tempfile
 PRESUBMIT_VERSION = '2.0.0'
 
 def CheckChange(input_api, output_api):
+  if not input_api.HasAffectedFiles(extensions='.py'):
+    return []
   # Additional python module paths (we're in src/mojo/); not everyone needs
   # them, but it's easiest to add them to everyone's path.
   # For ply and jinja2:
@@ -46,10 +48,13 @@ def CheckChange(input_api, output_api):
   ]
   results += input_api.canned_checks.RunPylint(
       input_api, output_api, extra_paths_list=pylint_extra_paths,
-      files_to_skip=files_to_skip)
+      files_to_skip=files_to_skip, pylintrc='pylintrc',
+      version='3.2')
   return results
 
 def CheckGoldenFilesUpToDate(input_api, output_api):
+  if not input_api.HasAffectedFiles(path=['golden', 'public/tools']):
+    return []
   generate_script = os.path.join(input_api.PresubmitLocalPath(),
                                  'golden/generate.py')
   generated_dir = os.path.join(input_api.PresubmitLocalPath(),

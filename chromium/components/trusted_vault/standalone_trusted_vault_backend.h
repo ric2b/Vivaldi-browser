@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
 #include "base/time/time.h"
@@ -37,7 +38,7 @@ namespace trusted_vault {
 // sequence.
 class StandaloneTrustedVaultBackend
     : public base::RefCountedThreadSafe<StandaloneTrustedVaultBackend>,
-      public TrustedVaultDegradedRecoverabilityHandler::Delegate {
+      public TrustedVaultDegradedRecoverabilityHandler::Observer {
  public:
   using FetchKeysCallback = base::OnceCallback<void(
       const std::vector<std::vector<uint8_t>>& vault_keys)>;
@@ -98,11 +99,9 @@ class StandaloneTrustedVaultBackend
   StandaloneTrustedVaultBackend& operator=(
       const StandaloneTrustedVaultBackend& other) = delete;
 
-  // TrustedVaultDegradedRecoverabilityHandler::Delegate implementation.
-  void WriteDegradedRecoverabilityState(
-      const trusted_vault_pb::LocalTrustedVaultDegradedRecoverabilityState&
-          degraded_recoverability_state) override;
-  void OnDegradedRecoverabilityChanged() override;
+  // TrustedVaultDegradedRecoverabilityHandler::Observer implementation.
+  void OnDegradedRecoverabilityChanged(
+      SecurityDomainId security_domain) override;
 
   // Restores state saved on disk, should be called before using the object.
   void ReadDataFromDisk();
@@ -151,13 +150,15 @@ class StandaloneTrustedVaultBackend
 
   std::optional<CoreAccountInfo> GetPrimaryAccountForTesting() const;
 
-  trusted_vault_pb::LocalDeviceRegistrationInfo
-  GetDeviceRegistrationInfoForTesting(const GaiaId& gaia_id);
+  bool IsDeviceRegisteredForTesting(const GaiaId& gaia_id);
 
   std::vector<uint8_t> GetLastAddedRecoveryMethodPublicKeyForTesting() const;
   int GetLastKeyVersionForTesting(const GaiaId& gaia_id);
 
   bool HasPendingTrustedRecoveryMethodForTesting() const;
+
+  // Runs |cb| when the backend becomes idle.
+  void WaitForIdleForTesting(base::OnceClosure cb);
 
   static scoped_refptr<StandaloneTrustedVaultBackend> CreateForTesting(
       SecurityDomainId security_domain_id,
@@ -201,12 +202,14 @@ class StandaloneTrustedVaultBackend
   // LocalTrustedVaultPerUser for given |gaia_id|.
   void OnRecoveryFactorRegistered(
       LocalRecoveryFactorType local_recovery_factor_type,
+      SecurityDomainId security_domain_id,
       TrustedVaultRegistrationStatus status,
       int key_version,
       bool had_local_keys);
 
   void AttemptRecoveryFactor(size_t local_recovery_factor);
   void OnKeysRecovered(size_t current_local_recovery_factor,
+                       SecurityDomainId security_domain_id,
                        LocalRecoveryFactor::RecoveryStatus status,
                        const std::vector<std::vector<uint8_t>>& new_vault_keys,
                        int last_vault_key_version);
@@ -227,6 +230,8 @@ class StandaloneTrustedVaultBackend
   // Removes all data for non-primary accounts if they were previously marked
   // for deletion due to accounts in cookie jar changes.
   void RemoveNonPrimaryAccountKeysIfMarkedForDeletion();
+
+  void NotifyIdleForTestingIfNecessary();
 
   const SecurityDomainId security_domain_id_;
 
@@ -255,6 +260,10 @@ class StandaloneTrustedVaultBackend
   // Note: |local_recovery_factors_| depends on |storage_|, thus it must be
   // destroyed before |storage_| (i.e. the order of the fields matters).
   std::vector<std::unique_ptr<LocalRecoveryFactor>> local_recovery_factors_;
+
+  // Tracks the number of ongoing registration attempts for each recovery
+  // factor type.
+  base::flat_map<LocalRecoveryFactorType, int> ongoing_registration_attempts_;
 
   // Error state of refresh token for |primary_account_|.
   RefreshTokenErrorState refresh_token_error_state_ =
@@ -333,6 +342,10 @@ class StandaloneTrustedVaultBackend
   };
   std::optional<PendingGetIsRecoverabilityDegraded>
       pending_get_is_recoverability_degraded_;
+
+  std::vector<base::OnceClosure> idle_callbacks_for_testing_;
+
+  base::WeakPtrFactory<StandaloneTrustedVaultBackend> weak_ptr_factory_{this};
 };
 
 }  // namespace trusted_vault

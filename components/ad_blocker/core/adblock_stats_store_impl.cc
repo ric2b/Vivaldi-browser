@@ -28,20 +28,15 @@ StatsStoreImpl::~StatsStoreImpl() = default;
 void StatsStoreImpl::AddEntry(const GURL& url,
                               const std::string& origin_host,
                               base::Time now,
-                              RuleGroup group) {
+                              RuleSource::Purpose purpose) {
   stats_database_.AsyncCall(&StatsDatabase::AddEntry)
-      .WithArgs(url, origin_host, now, group);
+      .WithArgs(url, origin_host, now, purpose);
 }
 
 void StatsStoreImpl::ClearStatsData(base::Time begin_time,
                                     base::Time end_time) {
   stats_database_.AsyncCall(&StatsDatabase::ClearStatsData)
       .WithArgs(begin_time, end_time);
-}
-
-void StatsStoreImpl::ImportData(StatsData data) {
-  stats_database_.AsyncCall(&StatsDatabase::ImportData)
-      .WithArgs(std::move(data));
 }
 
 void StatsStoreImpl::GetStatsData(base::Time begin_time,

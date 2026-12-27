@@ -7,7 +7,6 @@
 
 import argparse
 import os
-import subprocess
 import sys
 
 # Import "git_common" from "depot_tools" root.
@@ -17,7 +16,8 @@ DEPOT_TOOLS_ROOT = os.path.abspath(
   )
 )
 sys.path.insert(0, DEPOT_TOOLS_ROOT)
-import git_common
+import git_common  # noqa: E402
+import scm  # noqa: E402
 
 
 def run_git(*cmd, **kwargs):
@@ -49,7 +49,8 @@ def main():
   if os.path.exists(os.path.join(path, ".git")):
     run_git("config", "--remove-section", "remote.%s" % remote, cwd=path)
   else:
-    run_git("init", cwd=path)
+    object_format = scm.GIT.GetRemoteObjectFormat(url)
+    run_git("init", f"--object-format={object_format}", cwd=path)
   run_git("remote", "add", remote, url, cwd=path)
   return 0
 

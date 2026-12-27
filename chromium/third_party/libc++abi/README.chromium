@@ -2,8 +2,8 @@ Name: libcxxabi
 Short Name: libc++abi
 URL: http://libcxxabi.llvm.org/
 Version: N/A
-Revision: 8f11bb1d4438d0239d0dfc1bd9456a9f31629dda
-Update Mechanism: Manual
+Revision: 127292c11d332549ba1e0aebcece6d4c91de9239
+Update Mechanism: Autoroll
 License: NCSA, Apache-with-LLVM-Exception, MIT
 License File: src/LICENSE.TXT
 Security Critical: yes

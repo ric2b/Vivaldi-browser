@@ -120,9 +120,16 @@ void DisplayLockContext::SetRequestedState(EContentVisibility state) {
   NotifyRenderAffectingStateChanged();
 
   // Since our state changed, check if we need to create a scoped force update
-  // object.
-  element_->GetDocument().GetDisplayLockDocumentState().ForceLockIfNeeded(
-      element_.Get());
+  // object. This is only needed if a lock is requested: there is nothing to
+  // force if we are unlocking. This matters, since DetachLayoutTree() requests
+  // an unlock, and it can be called during slot assignment recalc, where flat
+  // tree traversal (as done by ForceLockIfNeeded()) is not allowed. Such a
+  // traversal could recalc the slot assignment of another shadow root, while
+  // the assigned nodes of the slots being recalculated are not up to date.
+  if (state_ != EContentVisibility::kVisible) {
+    element_->GetDocument().GetDisplayLockDocumentState().ForceLockIfNeeded(
+        element_.Get());
+  }
 }
 
 const ComputedStyle* DisplayLockContext::AdjustElementStyle(
@@ -264,8 +271,8 @@ void DisplayLockContext::Lock() {
   }
 
   // If there are any pending updates, we cancel them, as the fast updates
-  // can't detect a locked display.
-  // See: ../paint/README.md#Transform-update-optimization for more information
+  // can't detect a locked display. See:
+  // ../paint/README.md#Property-tree-update-optimization
   document_->View()->RemoveAllPendingUpdates();
 
   // There are two ways we can get locked:
@@ -280,6 +287,23 @@ void DisplayLockContext::Lock() {
         StyleChangeReasonForTracing::Create(style_change_reason::kDisplayLock));
 
     MarkForStyleRecalcIfNeeded();
+  }
+
+  // We need to notify the AX cache (if it exists) to update |element_|'s
+  // children in the AX cache.
+  if (AXObjectCache* cache = element_->GetDocument().ExistingAXObjectCache()) {
+    cache->ChildrenChanged(element_);
+  }
+
+  // If we have top layer elements in our subtree, we have to detach their
+  // layout objects, since otherwise they would be hoisted out of our subtree.
+  DetachDescendantTopLayerElements();
+
+  // Schedule ContentVisibilityAutoStateChange event if needed.
+  ScheduleStateChangeEventIfNeeded();
+
+  if (!element_->GetLayoutObject()) {
+    return;
   }
 
   // TODO(vmpstr): Note when an 'auto' context gets locked, we should clear
@@ -299,21 +323,6 @@ void DisplayLockContext::Lock() {
   // is a better way to solve this. In either case, we have to select a new
   // scroll anchor to get out of this behavior.
   element_->NotifyPriorityScrollAnchorStatusChanged();
-
-  // We need to notify the AX cache (if it exists) to update |element_|'s
-  // children in the AX cache.
-  if (AXObjectCache* cache = element_->GetDocument().ExistingAXObjectCache())
-    cache->ChildrenChanged(element_);
-
-  // If we have top layer elements in our subtree, we have to detach their
-  // layout objects, since otherwise they would be hoisted out of our subtree.
-  DetachDescendantTopLayerElements();
-
-  // Schedule ContentVisibilityAutoStateChange event if needed.
-  ScheduleStateChangeEventIfNeeded();
-
-  if (!element_->GetLayoutObject())
-    return;
 
   // If this element is a scroller, then stash its current scroll offset, so
   // that we can restore it when needed.
@@ -498,7 +507,7 @@ void DisplayLockContext::UpgradeForcedScope(ForcedPhase old_phase,
     }
     if (!old_forced_info.is_forced(ForcedPhase::kPrePaint) &&
         forced_info_.is_forced(ForcedPhase::kPrePaint)) {
-      MarkAncestorsForPrePaintIfNeeded();
+      MarkForPrePaintIfNeeded();
     }
 
     if (emit_warnings && document_ &&
@@ -546,8 +555,8 @@ void DisplayLockContext::NotifyForcedUpdateScopeEnded(ForcedPhase phase) {
   // Since we do perform updates in a locked display if we're in a forced
   // update scope, when ending a forced update scope in a locked display, we
   // remove all pending updates, to prevent them from being executed in a
-  // locked display.
-  // See: ../paint/README.md#Transform-update-optimization for more information
+  // locked display. See:
+  // ../paint/README.md#Property-tree-update-optimization
   if (is_locked_) {
     document_->View()->RemoveAllPendingUpdates();
   }
@@ -608,7 +617,7 @@ void DisplayLockContext::Unlock() {
   // Now that we know we have a layout object, we should ensure that we can
   // reach the rest of the phases as well.
   MarkForLayoutIfNeeded();
-  MarkAncestorsForPrePaintIfNeeded();
+  MarkForPrePaintIfNeeded();
   MarkNeedsRepaintAndPaintArtifactCompositorUpdate();
   MarkNeedsCullRectUpdate();
 
@@ -716,7 +725,7 @@ bool DisplayLockContext::MarkForLayoutIfNeeded() {
   return false;
 }
 
-bool DisplayLockContext::MarkAncestorsForPrePaintIfNeeded() {
+bool DisplayLockContext::MarkForPrePaintIfNeeded() {
   // TODO(vmpstr): We should add a compositing phase for proper bookkeeping.
   bool compositing_dirtied = MarkForCompositingUpdatesIfNeeded();
   bool visual_overflow_dirtied = MarkForVisualOverflowRecalcIfNeeded();
@@ -730,33 +739,15 @@ bool DisplayLockContext::MarkAncestorsForPrePaintIfNeeded() {
     // update, then ensure to mark self as needing the update. This sets up the
     // correct flags for PrePaint to recompute the necessary values and
     // propagate the information into the subtree.
-    if (needs_effective_allowed_touch_action_update_ ||
-        layout_object->EffectiveAllowedTouchActionChanged() ||
-        layout_object->DescendantEffectiveAllowedTouchActionChanged()) {
-      // Note that although the object itself should have up to date value, in
-      // order to force recalc of the whole subtree, we mark it as needing an
-      // update.
-      layout_object->MarkEffectiveAllowedTouchActionChanged();
+    PrePaintSubtreeWalkReasons reasons = pre_paint_subtree_walk_reasons_;
+    reasons.PutAll(layout_object->GetPrePaintSubtreeWalkReasons());
+    reasons.PutAll(layout_object->GetDescendantPrePaintSubtreeWalkReasons());
+    if (!reasons.empty()) {
+      layout_object->SetNeedsPrePaintSubtreeWalk(reasons);
     }
-    if (needs_blocking_wheel_event_handler_update_ ||
-        layout_object->BlockingWheelEventHandlerChanged() ||
-        layout_object->DescendantBlockingWheelEventHandlerChanged()) {
-      // Note that although the object itself should have up to date value, in
-      // order to force recalc of the whole subtree, we mark it as needing an
-      // update.
-      layout_object->MarkBlockingWheelEventHandlerChanged();
-    }
-    if (needs_soft_navigation_context_update_ ||
-        layout_object->SoftNavigationContextChanged() ||
-        layout_object->DescendantSoftNavigationContextChanged()) {
-      layout_object->MarkSoftNavigationContextChanged();
-    }
-    if (RuntimeEnabledFeatures::ContainerTimingPrepaintTraversalEnabled(
-            document_->GetExecutionContext()) &&
-        (needs_container_timing_context_update_ ||
-         layout_object->ContainerTimingChanged() ||
-         layout_object->DescendantContainerTimingChanged())) {
-      layout_object->MarkContainerTimingChanged();
+    if (RuntimeEnabledFeatures::ClearDisplayLockPrePaintFlagsEnabled()) {
+      needs_pre_paint_subtree_walk_ = false;
+      pre_paint_subtree_walk_reasons_.Clear();
     }
     return true;
   }
@@ -849,13 +840,14 @@ bool DisplayLockContext::IsElementDirtyForPrePaint() const {
   if (auto* layout_object = element_->GetLayoutObject()) {
     return PrePaintTreeWalk::ObjectRequiresPrePaint(*layout_object) ||
            PrePaintTreeWalk::ObjectRequiresTreeBuilderContext(*layout_object) ||
-           needs_prepaint_subtree_walk_ ||
-           needs_effective_allowed_touch_action_update_ ||
-           needs_blocking_wheel_event_handler_update_ ||
-           needs_soft_navigation_context_update_ ||
-           needs_container_timing_context_update_;
+           IsContextDirtyForPrePaint();
   }
   return false;
+}
+
+bool DisplayLockContext::IsContextDirtyForPrePaint() const {
+  return needs_pre_paint_subtree_walk_ ||
+         !pre_paint_subtree_walk_reasons_.empty();
 }
 
 void DisplayLockContext::DidMoveToNewDocument(Document& old_document) {

@@ -218,7 +218,8 @@ ui::ImageModel VivaldiWindowWidgetDelegate::GetWindowAppIcon() {
     ui::ResourceBundle& rb = ui::ResourceBundle::GetSharedInstance();
     return ui::ImageModel::FromImage(rb.GetImageNamed(IDR_VIVALDI_MAIL_LOGO));
   }
-  if (window_->browser() && window_->browser()->is_type_popup()) {
+  if (window_->browser() &&
+      window_->browser()->GetType() == BrowserWindowInterface::TYPE_POPUP) {
     content::WebContents* web_contents =
         window_->browser()->tab_strip_model()->GetActiveWebContents();
     if (web_contents) {
@@ -295,7 +296,8 @@ views::ClientView* VivaldiWindowWidgetDelegate::CreateClientView(
   }
   const gfx::VectorIcon* icon = nullptr;
   SkColor icon_color;
-  bool show_logo = window_->browser()->is_type_normal();
+  bool show_logo =
+      window_->browser()->GetType() == BrowserWindowInterface::TYPE_NORMAL;
   if (show_logo) {
     if (is_private_window) {
       icon_color = SkColorSetRGB(0x57, 0x55, 0x8D);

@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("../../../../scripts/build/ninja/devtools_module.gni")
+import("../../../../scripts/build/typescript/typescript.gni")
 
 devtools_ui_module("unittests") {
   testonly = true
@@ -20,11 +21,10 @@ devtools_ui_module("unittests") {
     "TimingsTrackAppender.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../../core/common:bundle",
     "../../../core/platform:bundle",
     "../../../core/sdk:bundle",
-    "../../../models/bindings:bundle",
     "../../../models/trace:bundle",
     "../../../models/workspace:bundle",
     "../../../panels/timeline:bundle",

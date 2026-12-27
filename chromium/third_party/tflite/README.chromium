@@ -1,9 +1,9 @@
 Name: TensorFlow Lite
 Short Name: tflite
 URL: https://github.com/tensorflow/tensorflow
-Version: 7bedf2e94aff6ca62150d74fd40aa63cb73c6583
-Revision: 7bedf2e94aff6ca62150d74fd40aa63cb73c6583
-Date: 2026-07-22
+Version: 9edd58f895c58c3db484a9e39ab2e953baca4bca
+Revision: 9edd58f895c58c3db484a9e39ab2e953baca4bca
+Date: 2026-09-23
 Update Mechanism: Manual
 License: Apache-2.0
 License File: LICENSE

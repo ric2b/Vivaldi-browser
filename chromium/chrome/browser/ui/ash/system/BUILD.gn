@@ -33,6 +33,9 @@ static_library("system") {
     "//chrome/browser/chromeos/extensions/vpn_provider",
     "//chrome/browser/enterprise/browser_management:management_identity",
     "//chrome/browser/ui:chrome_pages",
+    "//chrome/browser/ui:managed_ui",
+    "//chrome/browser/ui:scoped_tabbed_browser_displayer",
+    "//chrome/browser/ui:singleton_tabs",
     "//chrome/browser/ui/ash/login",
     "//chrome/browser/ui/ash/system_web_apps",
     "//chrome/browser/ui/navigator",
@@ -63,7 +66,6 @@ static_library("system") {
     "//chrome/browser/ash/login/screens",
     "//chrome/browser/ash/login/session",
     "//chrome/browser/ash/policy/handlers",
-    "//chrome/browser/ash/system_web_apps/apps/help_app",
     "//chrome/browser/ui/ash/login",
   ]
 }
@@ -80,8 +82,10 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//chrome/browser:browser_process_platform_part",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:settings_window_manager_chromeos",
     "//chrome/browser/ui/ash/new_window",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//url",
   ]
 }

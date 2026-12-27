@@ -13,7 +13,6 @@
 #include "base/run_loop.h"
 #include "base/unguessable_token.h"
 #include "base/uuid.h"
-#include "content/browser/fenced_frame/fenced_frame.h"
 #include "content/browser/renderer_host/frame_tree.h"
 #include "content/browser/renderer_host/navigation_request.h"
 #include "content/browser/renderer_host/navigator.h"
@@ -83,7 +82,8 @@ TestRenderFrameHost::TestRenderFrameHost(
     const blink::LocalFrameToken& frame_token,
     const blink::DocumentToken& document_token,
     base::UnguessableToken devtools_frame_token,
-    RenderFrameHostImpl::LifecycleStateImpl lifecycle_state,
+    const blink::InitiatorStateToken& initiator_state_token,
+    RenderFrameHostLifecycleStateImpl lifecycle_state,
     scoped_refptr<BrowsingContextState> browsing_context_state)
     : RenderFrameHostImpl(site_instance,
                           render_view_host,
@@ -95,6 +95,7 @@ TestRenderFrameHost::TestRenderFrameHost(
                           frame_token,
                           document_token,
                           devtools_frame_token,
+                          initiator_state_token,
                           /*renderer_initiated_creation_of_main_frame=*/false,
                           lifecycle_state,
                           browsing_context_state,
@@ -206,7 +207,7 @@ TestRenderFrameHost* TestRenderFrameHost::AppendChildWithPolicy(
       CreateStubAssociatedInterfaceProviderReceiver(),
       blink::mojom::TreeScopeType::kDocument, frame_name, frame_unique_name,
       false, blink::LocalFrameToken(), base::UnguessableToken::Create(),
-      blink::DocumentToken(),
+      blink::DocumentToken(), blink::InitiatorStateToken(),
       blink::FramePolicy({network::mojom::WebSandboxFlags::kNone,
                           allow,
                           {},
@@ -276,6 +277,14 @@ void TestRenderFrameHost::SimulateUserActivation() {
   std::ignore = frame_tree_node()->UpdateUserActivationState(
       blink::mojom::UserActivationUpdateType::kNotifyActivation,
       blink::mojom::UserActivationNotificationType::kTest);
+}
+
+void TestRenderFrameHost::SimulateFocusedElementChanged(
+    bool is_editable_element,
+    bool is_richly_editable_element) {
+  FocusedElementChanged(is_editable_element, is_richly_editable_element,
+                        gfx::Rect(), blink::mojom::FocusType::kNone,
+                        blink::DOMNodeIdType());
 }
 
 const std::vector<std::string>& TestRenderFrameHost::GetConsoleMessages() {
@@ -356,22 +365,7 @@ void TestRenderFrameHost::SimulateManifestURLUpdate(const GURL& manifest_url) {
 }
 
 TestRenderFrameHost* TestRenderFrameHost::AppendFencedFrame() {
-  fenced_frames_.push_back(std::make_unique<FencedFrame>(
-      weak_ptr_factory_.GetSafeRef(), /* was_discarded= */ false));
-  FencedFrame* fenced_frame = fenced_frames_.back().get();
-  // Create stub RemoteFrameInterfaces.
-  auto remote_frame_interfaces =
-      blink::mojom::RemoteFrameInterfacesFromRenderer::New();
-  remote_frame_interfaces->frame_host_receiver =
-      mojo::AssociatedRemote<blink::mojom::RemoteFrameHost>()
-          .BindNewEndpointAndPassDedicatedReceiver();
-  mojo::AssociatedRemote<blink::mojom::RemoteFrame> frame;
-  std::ignore = frame.BindNewEndpointAndPassDedicatedReceiver();
-  remote_frame_interfaces->frame = frame.Unbind();
-  fenced_frame->InitInnerFrameTreeAndReturnProxyToOuterFrameTree(
-      std::move(remote_frame_interfaces), blink::RemoteFrameToken(),
-      base::UnguessableToken::Create());
-  return static_cast<TestRenderFrameHost*>(fenced_frame->GetInnerRoot());
+  return AppendChild("fenced_frame");
 }
 
 void TestRenderFrameHost::SendNavigate(int nav_entry_id,
@@ -475,8 +469,10 @@ void TestRenderFrameHost::SendRendererInitiatedNavigationRequest(
 
   blink::mojom::BeginNavigationParamsPtr begin_params =
       blink::mojom::BeginNavigationParams::New(
-          std::nullopt /* initiator_frame_token */, std::string() /* headers */,
-          net::LOAD_NORMAL, false /* skip_service_worker */,
+          std::nullopt /* initiator_frame_token */,
+          current_initiator_state_token(), GetDocumentToken(),
+          std::string() /* headers */, net::LOAD_NORMAL,
+          false /* skip_service_worker */,
           blink::mojom::RequestContextType::HYPERLINK,
           blink::mojom::MixedContentContextType::kBlockable,
           false /* is_form_submission */,
@@ -494,6 +490,7 @@ void TestRenderFrameHost::SendRendererInitiatedNavigationRequest(
           false /* started_by_ad */, false /* is_container_initiated */,
           false /* has_rel_opener */,
           std::nullopt /* script_tool_invocation_id */,
+          /*script_injector_host=*/"",
 
           false /*vivaldi_from_trusted_event*/);
   auto common_params = blink::CreateCommonNavigationParams();

@@ -11,8 +11,8 @@
 #include <vector>
 
 #include "base/memory/scoped_refptr.h"
-#include "components/payments/content/browser_binding/browser_bound_key_metadata.h"
-#include "components/payments/content/web_app_manifest.h"
+#include "components/payments/core/browser_bound_key_metadata.h"
+#include "components/payments/core/web_app_manifest_section.h"
 #include "components/webdata/common/web_data_service_base.h"
 #include "components/webdata/common/web_data_service_consumer.h"
 #include "components/webdata/common/web_database.h"
@@ -40,15 +40,18 @@ class WebPaymentsWebDataService : public WebDataServiceBase {
   WebPaymentsWebDataService& operator=(const WebPaymentsWebDataService&) =
       delete;
 
-  // Adds the web app `manifest`.
-  void AddPaymentWebAppManifest(std::vector<WebAppManifestSection> manifest);
+  // Adds the web app `manifest` for `payment_method`.
+  void AddPaymentWebAppManifest(const std::string& payment_method,
+                                std::vector<WebAppManifestSection> manifest);
 
   // Adds the `payment_method`'s manifest.
   void AddPaymentMethodManifest(const std::string& payment_method,
                                 std::vector<std::string> app_package_names);
 
-  // Gets the `web_app`'s manifest and  returns it to the `callback`.
+  // Gets the `web_app`'s manifest for `payment_method` and returns it to the
+  // `callback`.
   WebDataServiceBase::Handle GetPaymentWebAppManifest(
+      const std::string& payment_method,
       const std::string& web_app,
       WebDataServiceRequestCallback callback);
 
@@ -131,6 +134,7 @@ class WebPaymentsWebDataService : public WebDataServiceBase {
   void RemoveExpiredData(WebDatabase* db);
 
   WebDatabase::State AddPaymentWebAppManifestImpl(
+      const std::string& payment_method,
       const std::vector<WebAppManifestSection>& manifest,
       WebDatabase* db);
   WebDatabase::State AddPaymentMethodManifestImpl(
@@ -142,6 +146,7 @@ class WebPaymentsWebDataService : public WebDataServiceBase {
       WebDatabase* db);
 
   std::unique_ptr<WDTypedResult> GetPaymentWebAppManifestImpl(
+      const std::string& payment_method,
       const std::string& web_app,
       WebDatabase* db);
   std::unique_ptr<WDTypedResult> GetPaymentMethodManifestImpl(

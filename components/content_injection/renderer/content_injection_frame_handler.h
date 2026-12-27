@@ -30,6 +30,7 @@ class FrameHandler : public content::RenderFrameObserver,
   FrameHandler& operator=(const FrameHandler&) = delete;
 
   void InjectScriptsForRunTime(mojom::ItemRunTime run_time);
+  void RequestInjections();
 
   // Implementing mojom::FrameHandler
   void EnableStaticInjection(mojom::EnabledStaticInjectionPtr injection,
@@ -66,6 +67,7 @@ class FrameHandler : public content::RenderFrameObserver,
   mojom::InjectionsForFramePtr pending_injections_;
   std::set<std::string> injected_static_scripts_;
   std::optional<mojom::ItemRunTime> last_run_time_;
+  bool retried_injection_request_ = false;
   mojo::ReceiverSet<mojom::FrameHandler> receivers_;
 };
 

@@ -7,15 +7,15 @@
 #include "base/memory/raw_ptr.h"
 
 #include "components/ad_blocker/core/parser/adblock_rule_parser.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
 
 namespace adblock_filter {
 struct ParseResult;
 
 class RulesetFileParser {
  public:
-  explicit RulesetFileParser(ParseResult* parse_result,
-                             RuleSourceSettings source_settings);
+  explicit RulesetFileParser(
+      ParseResult* parse_result,
+      RuleParser::RuleSourceSettingsImpl source_settings);
   ~RulesetFileParser();
   RulesetFileParser(const RulesetFileParser&) = delete;
   RulesetFileParser& operator=(const RulesetFileParser&) = delete;

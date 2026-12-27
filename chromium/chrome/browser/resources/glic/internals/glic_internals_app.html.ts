@@ -4,7 +4,7 @@
 
 import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
-import {InvocationSource} from '../glic.mojom-webui.js';
+import {InvocationSource} from '../glic_enums.mojom-webui.js';
 
 import type {GlicInternalsAppElement} from './glic_internals_app.js';
 
@@ -12,186 +12,304 @@ export function getHtml(this: GlicInternalsAppElement) {
   // clang-format off
   return html`<!--_html_template_start_-->
   <div>
-    <cr-tabs id="tabs" .tabNames="${this.tabNames_}"
-        .selected="${this.selectedTabIndex_}"
-        @selected-changed="${this.onSelectedTabIndexSelectedChanged_}">
-    </cr-tabs>
+    <div class="header-bar">
+      <cr-tabs id="tabs" .tabNames="${this.tabNames_}"
+          .selected="${this.selectedTabIndex_}"
+          @selected-changed="${this.onSelectedTabIndexSelectedChanged_}">
+      </cr-tabs>
+      <div class="action-bar">
+        <cr-button id="copyDiagnosticsButton" class="action-button" @click="${this.onCopyDiagnosticsClick_}">
+          ${this.copyButtonText_}
+        </cr-button>
+        <cr-button id="refreshButton" class="tonal-button" @click="${this.onRefreshClick_}">
+          Refresh
+        </cr-button>
+      </div>
+    </div>
     <div id="general-contents" class="tab-contents"
         ?hidden="${this.selectedTabIndex_ !== 0}">
-        <h2>Enablement State</h2>
+
+      ${this.data_?.enablement ? html`
+        <div class="status-banner ${this.computeOverallStatus_().enabled ? 'status-ok' : 'status-blocked'}">
+          <div class="status-banner-header">
+            <div class="status-banner-title">
+              <span class="badge ${this.computeOverallStatus_().enabled ? 'badge-success' : 'badge-error'}">
+                ${this.computeOverallStatus_().enabled ? 'Eligible & Enabled' : 'Blocked / Ineligible'}
+              </span>
+              <span>Glic Status</span>
+            </div>
+            <div class="status-banner-chips">
+              ${this.data_?.debugInfo ? html`
+                <span class="badge badge-neutral">${this.getPlatformString_(this.data_.debugInfo.platform)}</span>
+                <span class="badge badge-neutral">${this.getFormFactorString_(this.data_.debugInfo.formFactor)}</span>
+              ` : ''}
+              ${this.data_?.tieredRolloutInfo ? html`
+                <span class="badge badge-neutral">Tier: ${this.data_.tieredRolloutInfo.aiSubscriptionTier ?? 'N/A'}</span>
+                ${this.data_.tieredRolloutInfo.subscriptionBenefits.length > 0 ? html`
+                  <span class="badge badge-neutral">Benefits: ${this.data_.tieredRolloutInfo.subscriptionBenefits.join(', ')}</span>
+                ` : ''}
+              ` : ''}
+            </div>
+          </div>
+          ${!this.computeOverallStatus_().enabled && this.computeOverallStatus_().reason ? html`
+            <div class="status-banner-reason">
+              <strong>Blocking reason:</strong> ${this.computeOverallStatus_().reason}
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      <div class="card">
+        <div class="card-header">Enablement State</div>
         ${this.data_?.enablement ? html`
-      <table>
-        <tr>
-          <th>Property</th>
-          <th>Value</th>
-        </tr>
-        ${this.getTableData_().map(item => html`
-          <tr>
-            <td>${item.label}</td>
-            <td class="status-${item.value}">
-              ${item.value ? '✅' : '🚫'}
-            </td>
-          </tr>
-        `)}
-      </table>` :
-      html`<h3 id="loadingMsg">Loading...</h3>`}
-    <h2>Sub-features</h2>
-    ${this.data_?.enablement ? html`
-      <table>
-        <tr>
-          <th>Feature</th>
-          <th>State</th>
-        </tr>
-        <tr>
-          <td>Account is eligible for Live</td>
-          <td class="status-${this.data_.enablement.liveAllowed}">
-            ${this.data_.enablement.liveAllowed ? '✅' : '🚫'}
-          </td>
-        </tr>
-        <tr>
-          <td>Account is eligible for 'Create Image with Gemini'</td>
-          <td class="status-${this.data_.enablement.shareImageAllowed}">
-            ${this.data_.enablement.shareImageAllowed ? '✅' : '🚫'}
-          </td>
-        </tr>
-        <tr>
-          <td>Gemini Enterprise Settings</td>
-          <td>
-            ${this.data_.enablement.geminiEnterpriseSettings ? html`
-              <div>
-                Project ID:
-                ${this.data_.enablement.geminiEnterpriseSettings.projectId}
-              </div>
-              <div>
-                App ID: ${this.data_.enablement.geminiEnterpriseSettings.appId}
-              </div>
-              <div>
-                Location:
-                ${this.data_.enablement.geminiEnterpriseSettings.location}
-              </div>
-            ` : html`🚫`}
-          </td>
-        </tr>
-        <tr>
-          <td>Actuation eligibility</td>
-          <td>
-            ${this.getActuationEligibilityString_(
-                this.data_.enablement.actuationEligibility)}
-          </td>
-        </tr>
-        <tr>
-          <td>Glic Api actuation eligibility</td>
-          <td>
-            ${this.getActuationEligibilityString_(
-                this.data_.enablement.glicApiActuationEligibility)}
-          </td>
-        </tr>
-        <tr>
-          <td>Experimental triggering state</td>
-          <td>
-            ${this.getExperimentalTriggeringStateString_(
-                this.data_.enablement.glicExperimentalTriggeringState)}
-          </td>
-        </tr>
-      </table>` :
-      html`<h3 id="loadingMsg">Loading...</h3>`}
-    <h2>Tiered Rollout / User Tier</h2>
-    ${this.data_?.tieredRolloutInfo ? html`
-      <table>
-        <tr>
-          <th>Property</th>
-          <th>Value</th>
-        </tr>
-        <tr>
-          <td>AI Subscription Tier</td>
-          <td>${this.data_.tieredRolloutInfo.aiSubscriptionTier === null ?
-              'N/A (No Service or Not Logged In)' :
-              this.data_.tieredRolloutInfo.aiSubscriptionTier}</td>
-        </tr>
-        <tr>
-          <td>Preference Sync Status (Server Fetch)</td>
-          <td>${this.data_.tieredRolloutInfo.preferenceSyncStatus}</td>
-        </tr>
-        <tr>
-          <td>Is Eligible for Tiered Rollout V1 (C++)</td>
-          <td class="status-${
-              this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV1}">
-            ${
-              this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV1 ? '✅' :
-                                                                          '🚫'}
-          </td>
-        </tr>
-        <tr>
-          <td>Is Eligible for Tiered Rollout V2 (C++)</td>
-          <td class="status-${
-              this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV2}">
-            ${
-              this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV2 ? '✅' :
-                                                                          '🚫'}
-          </td>
-        </tr>
-        <tr>
-          <td>Is Eligible Overall (C++)</td>
-          <td class="status-${
-              this.data_.tieredRolloutInfo.isEligibleOverall}">
-            ${
-              this.data_.tieredRolloutInfo.isEligibleOverall ? '✅' :
-                                                               '🚫'}
-          </td>
-        </tr>
-        <tr>
-          <td>Rollout Eligibility Pref (kGlicRolloutEligibility)</td>
-          <td class="status-${
-              this.data_.tieredRolloutInfo.glicRolloutEligibilityPref}">
-            ${
-              this.data_.tieredRolloutInfo.glicRolloutEligibilityPref ? '✅' :
-                                                                        '🚫'}
-          </td>
-        </tr>
-        <tr>
-          <td>Eligible Tiers for V2 Rollout (Param)</td>
-          <td>
-            ${
-              this.data_.tieredRolloutInfo.tieredRolloutV2EligibleTiers ||
-              'None'}
-          </td>
-        </tr>
-      </table>` :
-      html`<h3 id="loadingMsg">Loading...</h3>`}
-    <h2>Configuration</h2>
-    ${this.data_?.config ? html`
-      <table>
-        <tr>
-          <th>Name</th>
-          <th>Value</th>
-        </tr>
-        <tr>
-          <td>Guest URL</td>
-          <td>${this.data_.config.guestUrl}</td>
-        </tr>
-      </table>` :
-      html`<h3 id="loadingMsg">Loading...</h3>`}
-    <h2>Glic UI / Client Debug Information</h2>
-    <div style="margin-bottom: 12px; font-weight: bold; color: var(--google-red-700, #c5221f);">
-      ⚠️ Note: These settings are not dynamically observed. Please refresh the page to get the latest settings.
-    </div>
-    ${this.data_?.debugInfo ? html`
-      <table>
-        <tr>
-          <th>Setting / Flag</th>
-          <th>Value</th>
-        </tr>
-        ${this.getDebugSettingsData_().map(item => html`
-          <tr>
-            <td>${item.label}</td>
-            <td class="status-${item.value}">
-              ${typeof item.value === 'boolean' ? (item.value ? '✅' : '🚫') : item.value}
-            </td>
-          </tr>
-        `)}
-      </table>` :
-      html`<h3 id="loadingMsg">Loading...</h3>`}
+          <table>
+            <thead>
+              <tr>
+                <th class="status-col">Status</th>
+                <th>Property</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${this.getTableData_().map(item => html`
+                <tr>
+                  <td class="status-cell-left">
+                    <span class="badge ${item.value ? 'badge-success' : 'badge-error'}">
+                      ${item.value ? 'Passed' : 'Blocked'}
+                    </span>
+                  </td>
+                  <td class="property-name">${item.label}</td>
+                </tr>
+              `)}
+            </tbody>
+          </table>` :
+          html`<div style="padding: 16px;">Loading...</div>`}
       </div>
+
+      <div class="card">
+        <div class="card-header">Sub-features & Actuation</div>
+        ${this.data_?.enablement ? html`
+          <table>
+            <thead>
+              <tr>
+                <th class="status-col">State</th>
+                <th>Feature</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.enablement.liveAllowed ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.enablement.liveAllowed ? 'Allowed' : 'Disallowed'}
+                  </span>
+                </td>
+                <td class="property-name">Account is eligible for Live</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.enablement.shareImageAllowed ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.enablement.shareImageAllowed ? 'Allowed' : 'Disallowed'}
+                  </span>
+                </td>
+                <td class="property-name">Account is eligible for 'Create Image with Gemini'</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left" style="vertical-align: top;">
+                  <span class="badge badge-neutral">
+                    ${this.data_.enablement.geminiEnterpriseSettings ? 'Configured' : 'None'}
+                  </span>
+                </td>
+                <td class="property-name">
+                  <div>Gemini Enterprise Settings</div>
+                  ${this.data_.enablement.geminiEnterpriseSettings ? html`
+                    <div style="font-size: 12px; color: var(--cr-secondary-text-color); margin-top: 4px;">
+                      Project ID: <code>${this.data_.enablement.geminiEnterpriseSettings.projectId}</code> |
+                      App ID: <code>${this.data_.enablement.geminiEnterpriseSettings.appId}</code> |
+                      Location: <code>${this.data_.enablement.geminiEnterpriseSettings.location}</code>
+                    </div>
+                  ` : ''}
+                </td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.isActuationEligible_() ? 'badge-success' : 'badge-error'}">
+                    ${this.getActuationEligibilityString_(this.data_.enablement.actuationEligibility)}
+                  </span>
+                </td>
+                <td class="property-name">Actuation Eligibility</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.isGlicApiActuationEligible_() ? 'badge-success' : 'badge-error'}">
+                    ${this.getActuationEligibilityString_(this.data_.enablement.glicApiActuationEligibility)}
+                  </span>
+                </td>
+                <td class="property-name">Glic API Actuation Eligibility</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge badge-neutral">
+                    ${this.getExperimentalTriggeringStateString_(this.data_.enablement.glicExperimentalTriggeringState)}
+                  </span>
+                </td>
+                <td class="property-name">Experimental Triggering State</td>
+              </tr>
+            </tbody>
+          </table>` :
+          html`<div style="padding: 16px;">Loading...</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-header">Rollout / User Tier & Benefits</div>
+        ${this.data_?.tieredRolloutInfo ? html`
+          <table>
+            <thead>
+              <tr>
+                <th class="status-col">State / Value</th>
+                <th>Property</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.tieredRolloutInfo.isEligibleOverall ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.tieredRolloutInfo.isEligibleOverall ? 'Eligible' : 'Ineligible'}
+                  </span>
+                </td>
+                <td class="property-name">Is Eligible Overall (C++)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV1 ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV1 ? 'Eligible' : 'Ineligible'}
+                  </span>
+                </td>
+                <td class="property-name">Is Eligible for Tiered Rollout V1 (C++)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV2 ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.tieredRolloutInfo.isEligibleForTieredRolloutV2 ? 'Eligible' : 'Ineligible'}
+                  </span>
+                </td>
+                <td class="property-name">Is Eligible for Tiered Rollout V2 (C++)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.tieredRolloutInfo.isEligibleForBenefitBasedRollout ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.tieredRolloutInfo.isEligibleForBenefitBasedRollout ? 'Eligible' : 'Ineligible'}
+                  </span>
+                </td>
+                <td class="property-name">Is Eligible for Benefit-Based Rollout (C++)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.tieredRolloutInfo.glicRolloutEligibilityPref ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.tieredRolloutInfo.glicRolloutEligibilityPref ? 'Enabled' : 'Disabled'}
+                  </span>
+                </td>
+                <td class="property-name">Rollout Eligibility Pref (kGlicRolloutEligibility)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  ${this.data_.tieredRolloutInfo.aiSubscriptionTier === null ?
+                      html`<span class="badge badge-neutral">N/A</span>` :
+                      html`<span class="badge badge-neutral">Tier ${this.data_.tieredRolloutInfo.aiSubscriptionTier}</span>`}
+                </td>
+                <td class="property-name">AI Subscription Tier</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge badge-neutral">${this.data_.tieredRolloutInfo.preferenceSyncStatus}</span>
+                </td>
+                <td class="property-name">Preference Sync Status (Server Fetch)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <code>${this.data_.tieredRolloutInfo.tieredRolloutV2EligibleTiers || 'None'}</code>
+                </td>
+                <td class="property-name">Eligible Tiers for V2 Rollout (Param)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <span class="badge ${this.data_.debugInfo?.glicSubscriptionBenefitsEligibilityFeatureEnabled ? 'badge-success' : 'badge-error'}">
+                    ${this.data_.debugInfo?.glicSubscriptionBenefitsEligibilityFeatureEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </td>
+                <td class="property-name">Subscription Benefits Eligibility Flag (kGlicSubscriptionBenefitsEligibility)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <code>${this.data_.tieredRolloutInfo.subscriptionBenefits.join(', ') || 'None'}</code>
+                </td>
+                <td class="property-name">Subscription Benefits (sync.subscription_benefits)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <code>${this.data_.tieredRolloutInfo.eligibleBenefits || 'None'}</code>
+                </td>
+                <td class="property-name">Eligible Benefits for Glic (Param)</td>
+              </tr>
+              <tr>
+                <td class="status-cell-left">
+                  <code>${this.data_.tieredRolloutInfo.actorEligibleBenefits || 'None'}</code>
+                </td>
+                <td class="property-name">Eligible Benefits for Autobrowse (Param)</td>
+              </tr>
+            </tbody>
+          </table>` :
+          html`<div style="padding: 16px;">Loading...</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-header">Configuration</div>
+        ${this.data_?.config ? html`
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 130px;">Name</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="font-weight: 500;">Guest URL</td>
+                <td><code>${this.data_.config.guestUrl}</code></td>
+              </tr>
+            </tbody>
+          </table>` :
+          html`<div style="padding: 16px;">Loading...</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-header">Glic UI / Client Debug Information</div>
+        <div class="warning-banner">
+          <span>⚠️</span>
+          <span>These settings are not dynamically observed. Click Refresh to get the latest settings.</span>
+        </div>
+        ${this.data_?.debugInfo ? html`
+          <table>
+            <thead>
+              <tr>
+                <th class="status-col">Value</th>
+                <th>Setting / Flag</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${this.getDebugSettingsData_().map(item => html`
+                <tr>
+                  <td class="status-cell-left">
+                    ${typeof item.value === 'boolean' ?
+                      html`<span class="badge ${item.value ? 'badge-success' : 'badge-error'}">${item.value ? 'Enabled' : 'Disabled'}</span>` :
+                      html`<span class="badge badge-neutral">${item.value}</span>`}
+                  </td>
+                  <td class="property-name">${item.label}</td>
+                </tr>
+              `)}
+            </tbody>
+          </table>` :
+          html`<div style="padding: 16px;">Loading...</div>`}
+      </div>
+    </div>
 
       <!-- ================= DEBUG CONTROLS TAB ================= -->
       <div id="debug-controls-contents" class="tab-contents"
@@ -240,6 +358,12 @@ export function getHtml(this: GlicInternalsAppElement) {
                   @change="${this.onInvokeTakeScreenshotChange_}">
               Test Take Screenshot
             </label>
+            <label style="flex: 1 1 calc(50% - 8px);">
+              <input type="checkbox"
+                  .checked="${this.invokeSupersedeIfInProgress_}"
+                  @change="${this.onInvokeSupersedeIfInProgressChange_}">
+              Supersede if In Progress
+            </label>
           </div>
           ${this.invokeTakeScreenshot_ ? html`
             <div style="display: flex; flex-direction: column; gap: 8px;
@@ -271,7 +395,10 @@ export function getHtml(this: GlicInternalsAppElement) {
               .value="${this.invokeInvocationSource_.toString()}"
               @change="${this.onInvokeInvocationSourceChange_}">
             ${this.getInvocationSourceOptions_().map(option => html`
-              <option value="${option.value}">${option.name}</option>
+              <option value="${option.value}"
+                  ?selected="${option.value === this.invokeInvocationSource_}">
+                ${option.name}
+              </option>
             `)}
           </select>
           ${this.invokeInvocationSource_ ===
@@ -308,7 +435,11 @@ export function getHtml(this: GlicInternalsAppElement) {
               .value="${this.invokeFreCompletionWaitMode_.toString()}"
               @change="${this.onInvokeFreCompletionWaitModeChange_}">
             ${this.freCompletionWaitModeEnumValues_.map(item => html`
-              <option value="${item.value}">${item.name}</option>
+              <option value="${item.value}"
+                  ?selected="${
+                      item.value === this.invokeFreCompletionWaitMode_}">
+                ${item.name}
+              </option>
             `)}
           </select>
           <label for="invokeFeatureModeSelect">Feature Mode</label>
@@ -316,7 +447,10 @@ export function getHtml(this: GlicInternalsAppElement) {
               .value="${this.invokeFeatureMode_.toString()}"
               @change="${this.onInvokeFeatureModeChange_}">
             ${this.featureModeEnumValues_.map(item => html`
-              <option value="${item.value}">${item.name}</option>
+              <option value="${item.value}"
+                  ?selected="${item.value === this.invokeFeatureMode_}">
+                ${item.name}
+              </option>
             `)}
           </select>
           <label for="invokeActuationTargetSelect">Actuation Target</label>
@@ -324,7 +458,10 @@ export function getHtml(this: GlicInternalsAppElement) {
               .value="${this.invokeActuationTarget_.toString()}"
               @change="${this.onInvokeActuationTargetChange_}">
             ${this.actuationTargetEnumValues_.map(item => html`
-              <option value="${item.value}">${item.name}</option>
+              <option value="${item.value}"
+                  ?selected="${item.value === this.invokeActuationTarget_}">
+                ${item.name}
+              </option>
             `)}
           </select>
 
@@ -379,6 +516,45 @@ export function getHtml(this: GlicInternalsAppElement) {
             ` : html``}
           </div>
 
+          <div style="display: flex; gap: 8px; align-items: flex-start;
+                      margin-top: 8px;">
+            ${this.invokeSpecificTabsToShareIndices_.length === 0 ? html`
+              <cr-button @click="${this.onAddTabsToShareIndexClick_}">
+                Add Tabs to Share
+              </cr-button>
+            ` : html`
+              <label style="margin-top: 4px;">Tabs to Share</label>
+              <div style="display: flex; flex-direction: column; gap: 4px;">
+                ${this.invokeSpecificTabsToShareIndices_.map(
+                    (selectedIndex, indexInArray) => html`
+                  <div style="display: flex; gap: 4px;">
+                    <select .value="${selectedIndex.toString()}"
+                        data-index="${indexInArray}"
+                        @change="${
+                            this.onInvokeSpecificTabsToShareIndexChange_}">
+                      ${this.availableTabs_.map((tabTitle, tabIndex) => html`
+                        <option value="${tabIndex}">
+                          ${tabIndex}: ${tabTitle}
+                        </option>
+                      `)}
+                    </select>
+                    <cr-button data-index="${indexInArray}"
+                        @click="${this.onRemoveTabsToShareIndexClick_}">
+                      x
+                    </cr-button>
+                  </div>
+                `)}
+                <cr-button @click="${this.onAddTabsToShareIndexClick_}"
+                    style="align-self: flex-start;">
+                  +
+                </cr-button>
+              </div>
+              <cr-button @click="${this.onRefreshTabsClick_}">
+                Refresh Tabs
+              </cr-button>
+            `}
+          </div>
+
           <div style="display: flex; gap: 8px; align-items: center;
                       margin-top: 8px;">
             <label for="invokeConversationTypeSelect">
@@ -413,9 +589,24 @@ export function getHtml(this: GlicInternalsAppElement) {
               log => html`<pre style="margin: 0;">${log}</pre>`)}
           </div>
           ${this.data_?.experimentalTriggeringEnabled ? html`
-            <h3>Experimental Opt-In</h3>
-            <div style="display: flex; gap: 16px; align-items: center;">
-              <cr-button @click="${this.onExperimentalOptInClick_}">
+            <h3>Consents</h3>
+            <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
+              <cr-checkbox ?checked="${this.data_?.enablement?.freIsConsented}"
+                           ?disabled="${!this.data_?.enablement?.freIsConsented}"
+                           @change="${this.onGlicConsentChange_}">
+                Glic Consent
+              </cr-checkbox>
+              <cr-checkbox ?checked="${this.data_?.enablement?.actuationIsConsented}"
+                           ?disabled="${!this.data_?.enablement?.actuationIsConsented}"
+                           @change="${this.onActuationConsentChange_}">
+                Actuation Consent
+              </cr-checkbox>
+              <cr-checkbox ?checked="${this.isExperimentalOptInConsentMet_()}"
+                           ?disabled="${!this.isExperimentalOptInConsentMet_()}"
+                           @change="${this.onExperimentalConsentChange_}">
+                Experimental Triggering Consent
+              </cr-checkbox>
+              <cr-button ?disabled="${this.isAllConsentMet_()}" @click="${this.onExperimentalOptInClick_}">
                 Show Experimental Opt-In
               </cr-button>
             </div>

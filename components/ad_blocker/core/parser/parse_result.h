@@ -21,6 +21,7 @@ struct ParseResult {
   }
 
   ParsedMetadata metadata;
+  std::optional<std::string> title;
   RequestFilterRules request_filter_rules;
   CosmeticRules cosmetic_rules;
   ScriptletInjectionRules scriptlet_injection_rules;

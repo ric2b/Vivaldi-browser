@@ -8,8 +8,7 @@ enum Decision : ubyte {
   MODIFY_IMPORTANT,
 }
 
-enum Modifier : ubyte {
-  NO_MODIFIER,
+enum ModifierType : ubyte {
   REDIRECT,
   CSP,
   AD_QUERY_TRIGGER
@@ -30,6 +29,7 @@ enum AnchorType : ubyte (bit_flags) {
 enum OptionFlag : ubyte (bit_flags) {
   MODIFY_BLOCK,
   IS_CASE_SENSITIVE,
+  FOR_AD_QUERY_TRIGGER
 }
 
 enum Party: ubyte {
@@ -140,7 +140,7 @@ table RequestFilterRule {
   from_domain_constraints : DomainConstraintsTree;
 
   // Redirect or CSP rules
-  modifier : Modifier = NO_MODIFIER;
+  modifier : ModifierType = null;
   modifier_values : [string];
 
   // A URL pattern in the format defined by |pattern_type|.  This should

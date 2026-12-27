@@ -40,8 +40,7 @@ devtools_ui_module("components") {
     "QueryContainer.ts",
     "StylePropertyEditor.ts",
   ]
-
-  deps = [
+  ts_deps = [
     "../../../core/common:bundle",
     "../../../core/i18n:bundle",
     "../../../core/platform:bundle",
@@ -59,17 +58,13 @@ devtools_ui_module("components") {
     "../../../ui/lit:bundle",
     "../../../ui/visual_logging:bundle",
   ]
+  deps = [ ":css_files" ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "components.ts"
 
-  deps = [
-    ":components",
-    ":css_files",
-    "../:css_files",
-    "../../../ui/legacy:css_files",
-  ]
+  ts_deps = [ ":components" ]
 
   visibility = [
     ":*",
@@ -99,8 +94,7 @@ devtools_ui_module("unittests") {
     "QueryContainer.test.ts",
     "StylePropertyEditor.test.ts",
   ]
-
-  deps = [
+  ts_deps = [
     ":bundle",
     "..:bundle",
     "../../../core/sdk:bundle",

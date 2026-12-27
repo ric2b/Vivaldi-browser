@@ -19,6 +19,53 @@ template("define_autorolled_targets") {
   }
 
   # This is generated, do not edit. Update BuildConfigGenerator.groovy instead.
+  java_prebuilt("com_android_tools_common_java") {
+    jar_path = "autorolled/cipd/libs/com_android_tools_common/common.jar"
+    output_name = "com_android_tools_common"
+    enable_bytecode_checks = false
+
+    # This target does not come with most of its dependencies and is
+    # only meant to be used by the resources shrinker. If you wish to use
+    # this for other purposes, change buildCompileNoDepsLatest in
+    # autorolled/build.gradle.template.
+    visibility = [ "//build/android/unused_resources:*" ]
+  }
+
+  # This is generated, do not edit. Update BuildConfigGenerator.groovy instead.
+  java_prebuilt("com_android_tools_layoutlib_layoutlib_api_java") {
+    jar_path = "autorolled/cipd/libs/com_android_tools_layoutlib_layoutlib_api/layoutlib-api.jar"
+    output_name = "com_android_tools_layoutlib_layoutlib_api"
+    enable_bytecode_checks = false
+
+    # This target does not come with most of its dependencies and is
+    # only meant to be used by the resources shrinker. If you wish to use
+    # this for other purposes, change buildCompileNoDepsLatest in
+    # autorolled/build.gradle.template.
+    visibility = [ "//build/android/unused_resources:*" ]
+  }
+
+  # This is generated, do not edit. Update BuildConfigGenerator.groovy instead.
+  java_prebuilt("com_android_tools_sdk_common_java") {
+    jar_path =
+        "autorolled/cipd/libs/com_android_tools_sdk_common/sdk-common.jar"
+    output_name = "com_android_tools_sdk_common"
+    enable_bytecode_checks = false
+
+    # This target does not come with most of its dependencies and is
+    # only meant to be used by the resources shrinker. If you wish to use
+    # this for other purposes, change buildCompileNoDepsLatest in
+    # autorolled/build.gradle.template.
+    visibility = [ "//build/android/unused_resources:*" ]
+  }
+
+  # This is generated, do not edit. Update BuildConfigGenerator.groovy instead.
+  java_prebuilt("com_squareup_javapoet_java") {
+    jar_path = "autorolled/cipd/libs/com_squareup_javapoet/javapoet.jar"
+    output_name = "com_squareup_javapoet"
+    enable_bytecode_checks = false
+  }
+
+  # This is generated, do not edit. Update BuildConfigGenerator.groovy instead.
   java_prebuilt("org_jspecify_jspecify_java") {
     jar_path = "autorolled/cipd/libs/org_jspecify_jspecify/jspecify.jar"
     output_name = "org_jspecify_jspecify"
@@ -70,6 +117,31 @@ template("define_autorolled_targets") {
         "//third_party/android_deps:com_squareup_okio_okio_java",
         "//third_party/androidx:androidx_appcompat_appcompat_java",
       ]
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    android_aar_prebuilt(
+        "com_google_android_apps_common_testing_accessibility_framework_accessibility_test_framework_java") {
+      aar_path = "autorolled/cipd/libs/com_google_android_apps_common_testing_accessibility_framework_accessibility_test_framework/accessibility-test-framework.aar"
+      info_path = "autorolled/committed/libs/com_google_android_apps_common_testing_accessibility_framework_accessibility_test_framework/com_google_android_accessibility_test_framework.info"
+      enable_bytecode_checks = false
+      testonly = true
+      deps = [
+        "//third_party/android_deps:com_google_errorprone_error_prone_annotations_java",
+        "//third_party/android_deps:guava_java",
+        "//third_party/android_deps:material_design_java",
+        "//third_party/android_deps:org_checkerframework_checker_qual_java",
+        "//third_party/android_deps:org_jsoup_jsoup_java",
+        "//third_party/android_deps:protobuf_lite_runtime_java",
+        "//third_party/androidx:androidx_core_core_java",
+        "//third_party/androidx:androidx_test_services_storage_java",
+        "//third_party/hamcrest:hamcrest_core_java",
+        "//third_party/hamcrest:hamcrest_library_java",
+      ]
+      include_java_resources = true
+      proguard_configs =
+          [ "local_modifications/accessibility_test_framework.pcfg" ]
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
@@ -452,6 +524,25 @@ template("define_autorolled_targets") {
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
+    if (!defined(playcore_app_update_target)) {
+      android_aar_prebuilt("com_google_android_play_app_update_java") {
+        aar_path = "autorolled/cipd/libs/com_google_android_play_app_update/app-update.aar"
+        info_path = "autorolled/committed/libs/com_google_android_play_app_update/com_google_android_play_app_update.info"
+        enable_bytecode_checks = false
+
+        # Target is swapped out when internal code is enabled. Please depend on
+        # //third_party/android_deps:playcore_app_update_java instead.
+        visibility = [ "//third_party/android_deps:*" ]
+        deps = [
+          "$google_play_services_package:google_play_services_basement_java",
+          "$google_play_services_package:google_play_services_tasks_java",
+          "//third_party/android_deps:com_google_android_play_core_common_java",
+        ]
+      }
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
     if (!defined(playcore_target)) {
       android_aar_prebuilt("com_google_android_play_feature_delivery_java") {
         aar_path = "autorolled/cipd/libs/com_google_android_play_feature_delivery/feature-delivery.aar"
@@ -556,6 +647,46 @@ template("define_autorolled_targets") {
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
     if (google_play_services_package == "//third_party/android_deps") {
+      android_aar_prebuilt("google_firebase_firebase_common_java") {
+        aar_path = "autorolled/cipd/libs/com_google_firebase_firebase_common/firebase-common.aar"
+        info_path = "autorolled/committed/libs/com_google_firebase_firebase_common/com_google_firebase_firebase_common.info"
+        enable_bytecode_checks = false
+        deps = [
+          "$google_play_services_package:google_firebase_firebase_annotations_java",
+          "$google_play_services_package:google_firebase_firebase_components_java",
+          "$google_play_services_package:google_play_services_basement_java",
+          "$google_play_services_package:google_play_services_tasks_java",
+          "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_play_services_java",
+          "//third_party/androidx:androidx_annotation_annotation_java",
+          "//third_party/androidx:androidx_concurrent_concurrent_futures_java",
+          "//third_party/androidx:androidx_datastore_datastore_preferences_java",
+          "//third_party/kotlin_stdlib:kotlin_stdlib_java",
+        ]
+      }
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    if (google_play_services_package == "//third_party/android_deps") {
+      android_aar_prebuilt("google_firebase_firebase_installations_java") {
+        aar_path = "autorolled/cipd/libs/com_google_firebase_firebase_installations/firebase-installations.aar"
+        info_path = "autorolled/committed/libs/com_google_firebase_firebase_installations/com_google_firebase_firebase_installations.info"
+        enable_bytecode_checks = false
+        deps = [
+          "$google_play_services_package:google_firebase_firebase_annotations_java",
+          "$google_play_services_package:google_firebase_firebase_common_java",
+          "$google_play_services_package:google_firebase_firebase_components_java",
+          "$google_play_services_package:google_firebase_firebase_installations_interop_java",
+          "$google_play_services_package:google_play_services_tasks_java",
+          "//third_party/androidx:androidx_datastore_datastore_preferences_java",
+          "//third_party/kotlin_stdlib:kotlin_stdlib_java",
+        ]
+      }
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    if (google_play_services_package == "//third_party/android_deps") {
       android_aar_prebuilt("google_firebase_firebase_messaging_java") {
         aar_path = "autorolled/cipd/libs/com_google_firebase_firebase_messaging/firebase-messaging.aar"
         info_path = "autorolled/committed/libs/com_google_firebase_firebase_messaging/com_google_firebase_firebase_messaging.info"
@@ -632,63 +763,67 @@ template("define_autorolled_targets") {
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
-    android_aar_prebuilt("com_google_mlkit_common_java") {
-      aar_path = "autorolled/cipd/libs/com_google_mlkit_common/common.aar"
-      info_path = "autorolled/committed/libs/com_google_mlkit_common/com_google_mlkit_common.info"
-      enable_bytecode_checks = false
-      deps = [
-        "$google_play_services_package:google_android_datatransport_transport_api_java",
-        "$google_play_services_package:google_android_datatransport_transport_backend_cct_java",
-        "$google_play_services_package:google_android_datatransport_transport_runtime_java",
-        "$google_play_services_package:google_firebase_firebase_components_java",
-        "$google_play_services_package:google_firebase_firebase_encoders_java",
-        "$google_play_services_package:google_firebase_firebase_encoders_json_java",
-        "$google_play_services_package:google_play_services_base_java",
-        "$google_play_services_package:google_play_services_basement_java",
-        "$google_play_services_package:google_play_services_tasks_java",
-        "//third_party/androidx:androidx_appcompat_appcompat_java",
-        "//third_party/androidx:androidx_core_core_java",
-      ]
+    if (!defined(mlkit_target)) {
+      android_aar_prebuilt("com_google_mlkit_common_java") {
+        aar_path = "autorolled/cipd/libs/com_google_mlkit_common/common.aar"
+        info_path = "autorolled/committed/libs/com_google_mlkit_common/com_google_mlkit_common.info"
+        enable_bytecode_checks = false
+        deps = [
+          "$google_play_services_package:google_android_datatransport_transport_api_java",
+          "$google_play_services_package:google_android_datatransport_transport_backend_cct_java",
+          "$google_play_services_package:google_android_datatransport_transport_runtime_java",
+          "$google_play_services_package:google_firebase_firebase_components_java",
+          "$google_play_services_package:google_firebase_firebase_encoders_java",
+          "$google_play_services_package:google_firebase_firebase_encoders_json_java",
+          "$google_play_services_package:google_play_services_base_java",
+          "$google_play_services_package:google_play_services_basement_java",
+          "$google_play_services_package:google_play_services_tasks_java",
+          "//third_party/androidx:androidx_appcompat_appcompat_java",
+          "//third_party/androidx:androidx_core_core_java",
+        ]
+      }
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
-    android_aar_prebuilt("com_google_mlkit_genai_common_java") {
-      aar_path =
-          "autorolled/cipd/libs/com_google_mlkit_genai_common/genai-common.aar"
-      info_path = "autorolled/committed/libs/com_google_mlkit_genai_common/com_google_mlkit_genai_common.info"
-      enable_bytecode_checks = false
-      deps = [
-        "$google_play_services_package:google_play_services_basement_java",
-        "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_core_java",
-        "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_guava_java",
-        "//third_party/kotlin_stdlib:kotlin_stdlib_java",
-      ]
+    if (!defined(mlkit_target)) {
+      android_aar_prebuilt("com_google_mlkit_genai_common_java") {
+        aar_path = "autorolled/cipd/libs/com_google_mlkit_genai_common/genai-common.aar"
+        info_path = "autorolled/committed/libs/com_google_mlkit_genai_common/com_google_mlkit_genai_common.info"
+        enable_bytecode_checks = false
+        deps = [
+          "$google_play_services_package:google_play_services_basement_java",
+          "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_core_java",
+          "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_guava_java",
+          "//third_party/kotlin_stdlib:kotlin_stdlib_java",
+        ]
+      }
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
-    android_aar_prebuilt("com_google_mlkit_genai_prompt_java") {
-      aar_path =
-          "autorolled/cipd/libs/com_google_mlkit_genai_prompt/genai-prompt.aar"
-      info_path = "autorolled/committed/libs/com_google_mlkit_genai_prompt/com_google_mlkit_genai_prompt.info"
-      enable_bytecode_checks = false
-      deps = [
-        "$google_play_services_package:google_android_datatransport_transport_api_java",
-        "$google_play_services_package:google_android_datatransport_transport_backend_cct_java",
-        "$google_play_services_package:google_android_datatransport_transport_runtime_java",
-        "$google_play_services_package:google_firebase_firebase_encoders_java",
-        "$google_play_services_package:google_firebase_firebase_encoders_json_java",
-        "$google_play_services_package:google_play_services_basement_java",
-        "$google_play_services_package:google_play_services_tasks_java",
-        "//third_party/android_deps:com_google_mlkit_common_java",
-        "//third_party/android_deps:com_google_mlkit_genai_common_java",
-        "//third_party/android_deps:com_google_mlkit_genai_schema_java",
-        "//third_party/android_deps:guava_java",
-        "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_core_java",
-        "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_guava_java",
-        "//third_party/kotlin_stdlib:kotlin_stdlib_java",
-      ]
+    if (!defined(mlkit_target)) {
+      android_aar_prebuilt("com_google_mlkit_genai_prompt_java") {
+        aar_path = "autorolled/cipd/libs/com_google_mlkit_genai_prompt/genai-prompt.aar"
+        info_path = "autorolled/committed/libs/com_google_mlkit_genai_prompt/com_google_mlkit_genai_prompt.info"
+        enable_bytecode_checks = false
+        deps = [
+          "$google_play_services_package:google_android_datatransport_transport_api_java",
+          "$google_play_services_package:google_android_datatransport_transport_backend_cct_java",
+          "$google_play_services_package:google_android_datatransport_transport_runtime_java",
+          "$google_play_services_package:google_firebase_firebase_encoders_java",
+          "$google_play_services_package:google_firebase_firebase_encoders_json_java",
+          "$google_play_services_package:google_play_services_basement_java",
+          "$google_play_services_package:google_play_services_tasks_java",
+          "//third_party/android_deps:com_google_mlkit_common_java",
+          "//third_party/android_deps:com_google_mlkit_genai_common_java",
+          "//third_party/android_deps:com_google_mlkit_genai_schema_java",
+          "//third_party/android_deps:guava_java",
+          "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_core_java",
+          "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_guava_java",
+          "//third_party/kotlin_stdlib:kotlin_stdlib_java",
+        ]
+      }
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
@@ -734,6 +869,17 @@ template("define_autorolled_targets") {
         "//third_party/android_deps:org_ow2_asm_asm_java",
         "//third_party/junit",
       ]
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt("com_googlecode_java_diff_utils_diffutils_java") {
+      jar_path = "autorolled/cipd/libs/com_googlecode_java_diff_utils_diffutils/diffutils.jar"
+      output_name = "com_googlecode_java_diff_utils_diffutils"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+      testonly = true
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
@@ -888,6 +1034,33 @@ template("define_autorolled_targets") {
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
+    java_prebuilt("net_bytebuddy_byte_buddy_java") {
+      jar_path = "autorolled/cipd/libs/net_bytebuddy_byte_buddy/byte-buddy.jar"
+      output_name = "net_bytebuddy_byte_buddy"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+
+      # Please depend on //third_party/byte_buddy:byte_buddy_android_java
+      # instead.
+      visibility = [ "//third_party/byte_buddy:*" ]
+      testonly = true
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt("org_ccil_cowan_tagsoup_tagsoup_java") {
+      jar_path =
+          "autorolled/cipd/libs/org_ccil_cowan_tagsoup_tagsoup/tagsoup.jar"
+      output_name = "org_ccil_cowan_tagsoup_tagsoup"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+      testonly = true
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
     java_prebuilt("org_checkerframework_checker_qual_java") {
       jar_path = "autorolled/cipd/libs/org_checkerframework_checker_qual/checker-qual.jar"
       output_name = "org_checkerframework_checker_qual"
@@ -914,6 +1087,20 @@ template("define_autorolled_targets") {
       output_name = "org_codehaus_mojo_animal_sniffer_annotations"
       supports_android = true
       enable_bytecode_checks = false
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt("org_jetbrains_kotlin_kotlin_parcelize_runtime_java") {
+      jar_path = "autorolled/cipd/libs/org_jetbrains_kotlin_kotlin_parcelize_runtime/kotlin-parcelize-runtime.jar"
+      output_name = "org_jetbrains_kotlin_kotlin_parcelize_runtime"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+      deps = [
+        "//third_party/android_deps:org_jetbrains_kotlin_kotlin_android_extensions_runtime_java",
+        "//third_party/kotlin_stdlib:kotlin_stdlib_java",
+      ]
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
@@ -979,6 +1166,61 @@ template("define_autorolled_targets") {
     # instead.
     java_group("org_jetbrains_kotlinx_kotlinx_serialization_json_java") {
       deps = [ "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm_java" ]
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt("org_mockito_mockito_android_java") {
+      jar_path =
+          "autorolled/cipd/libs/org_mockito_mockito_android/mockito-android.jar"
+      output_name = "org_mockito_mockito_android"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+      testonly = true
+      deps = [
+        "//third_party/android_deps:org_mockito_mockito_core_java",
+        "//third_party/byte_buddy:byte_buddy_android_java",
+      ]
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt("org_mockito_mockito_core_java") {
+      jar_path =
+          "autorolled/cipd/libs/org_mockito_mockito_core/mockito-core.jar"
+      output_name = "org_mockito_mockito_core"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+      testonly = true
+      deps = [
+        "//third_party/android_deps:net_bytebuddy_byte_buddy_agent_java",
+        "//third_party/android_deps:org_objenesis_objenesis_java",
+        "//third_party/byte_buddy:byte_buddy_android_java",
+      ]
+
+      # Uses java.time which does not exist until API 26.
+      # Modifications are added in third_party/mockito.
+      jar_excluded_patterns = [
+        "org/mockito/internal/junit/ExceptionFactory*",
+        "org/mockito/internal/stubbing/defaultanswers/ReturnsEmptyValues*",
+      ]
+
+      # Because of dep on byte_buddy_android_java.
+      bypass_platform_checks = true
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt("org_mockito_mockito_subclass_java") {
+      jar_path = "autorolled/cipd/libs/org_mockito_mockito_subclass/mockito-subclass.jar"
+      output_name = "org_mockito_mockito_subclass"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+      testonly = true
+      deps = [ "//third_party/android_deps:org_mockito_mockito_core_java" ]
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
@@ -1335,34 +1577,6 @@ template("define_autorolled_targets") {
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
     if (google_play_services_package == "//third_party/android_deps") {
-      android_aar_prebuilt("google_firebase_firebase_common_java") {
-        aar_path = "autorolled/cipd/libs/com_google_firebase_firebase_common/firebase-common.aar"
-        info_path = "autorolled/committed/libs/com_google_firebase_firebase_common/com_google_firebase_firebase_common.info"
-        enable_bytecode_checks = false
-
-        # To remove visibility constraint, add this dependency to
-        # //third_party/android_deps/autorolled/build.gradle.template
-        visibility = [
-          ":*",
-          "//third_party/androidx:*",
-        ]
-        deps = [
-          "$google_play_services_package:google_firebase_firebase_annotations_java",
-          "$google_play_services_package:google_firebase_firebase_components_java",
-          "$google_play_services_package:google_play_services_basement_java",
-          "$google_play_services_package:google_play_services_tasks_java",
-          "//third_party/android_deps:org_jetbrains_kotlinx_kotlinx_coroutines_play_services_java",
-          "//third_party/androidx:androidx_annotation_annotation_java",
-          "//third_party/androidx:androidx_concurrent_concurrent_futures_java",
-          "//third_party/androidx:androidx_datastore_datastore_preferences_java",
-          "//third_party/kotlin_stdlib:kotlin_stdlib_java",
-        ]
-      }
-    }
-
-    # This is generated, do not edit. Update BuildConfigGenerator.groovy
-    # instead.
-    if (google_play_services_package == "//third_party/android_deps") {
       android_aar_prebuilt("google_firebase_firebase_components_java") {
         aar_path = "autorolled/cipd/libs/com_google_firebase_firebase_components/firebase-components.aar"
         info_path = "autorolled/committed/libs/com_google_firebase_firebase_components/com_google_firebase_firebase_components.info"
@@ -1493,31 +1707,6 @@ template("define_autorolled_targets") {
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
     if (google_play_services_package == "//third_party/android_deps") {
-      android_aar_prebuilt("google_firebase_firebase_installations_java") {
-        aar_path = "autorolled/cipd/libs/com_google_firebase_firebase_installations/firebase-installations.aar"
-        info_path = "autorolled/committed/libs/com_google_firebase_firebase_installations/com_google_firebase_firebase_installations.info"
-        enable_bytecode_checks = false
-
-        # To remove visibility constraint, add this dependency to
-        # //third_party/android_deps/autorolled/build.gradle.template
-        visibility = [
-          ":*",
-          "//third_party/androidx:*",
-        ]
-        deps = [
-          "$google_play_services_package:google_firebase_firebase_annotations_java",
-          "$google_play_services_package:google_firebase_firebase_common_java",
-          "$google_play_services_package:google_firebase_firebase_components_java",
-          "$google_play_services_package:google_firebase_firebase_installations_interop_java",
-          "$google_play_services_package:google_play_services_tasks_java",
-          "//third_party/kotlin_stdlib:kotlin_stdlib_java",
-        ]
-      }
-    }
-
-    # This is generated, do not edit. Update BuildConfigGenerator.groovy
-    # instead.
-    if (google_play_services_package == "//third_party/android_deps") {
       android_aar_prebuilt(
           "google_firebase_firebase_installations_interop_java") {
         aar_path = "autorolled/cipd/libs/com_google_firebase_firebase_installations_interop/firebase-installations-interop.aar"
@@ -1609,21 +1798,22 @@ template("define_autorolled_targets") {
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
-    java_prebuilt("com_google_mlkit_genai_schema_java") {
-      jar_path =
-          "autorolled/cipd/libs/com_google_mlkit_genai_schema/genai-schema.jar"
-      output_name = "com_google_mlkit_genai_schema"
-      supports_android = true
-      requires_android = true
-      enable_bytecode_checks = false
+    if (!defined(mlkit_target)) {
+      java_prebuilt("com_google_mlkit_genai_schema_java") {
+        jar_path = "autorolled/cipd/libs/com_google_mlkit_genai_schema/genai-schema.jar"
+        output_name = "com_google_mlkit_genai_schema"
+        supports_android = true
+        requires_android = true
+        enable_bytecode_checks = false
 
-      # To remove visibility constraint, add this dependency to
-      # //third_party/android_deps/autorolled/build.gradle.template
-      visibility = [
-        ":*",
-        "//third_party/androidx:*",
-      ]
-      deps = [ "//third_party/kotlin_stdlib:kotlin_stdlib_java" ]
+        # To remove visibility constraint, add this dependency to
+        # //third_party/android_deps/autorolled/build.gradle.template
+        visibility = [
+          ":*",
+          "//third_party/androidx:*",
+        ]
+        deps = [ "//third_party/kotlin_stdlib:kotlin_stdlib_java" ]
+      }
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
@@ -2110,6 +2300,24 @@ template("define_autorolled_targets") {
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
+    java_prebuilt("net_bytebuddy_byte_buddy_agent_java") {
+      jar_path = "autorolled/cipd/libs/net_bytebuddy_byte_buddy_agent/byte-buddy-agent.jar"
+      output_name = "net_bytebuddy_byte_buddy_agent"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+
+      # To remove visibility constraint, add this dependency to
+      # //third_party/android_deps/autorolled/build.gradle.template
+      visibility = [
+        ":*",
+        "//third_party/androidx:*",
+      ]
+      testonly = true
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
     java_prebuilt("org_bouncycastle_bcprov_jdk18on_java") {
       jar_path = "autorolled/cipd/libs/org_bouncycastle_bcprov_jdk18on/bcprov-jdk18on.jar"
       output_name = "org_bouncycastle_bcprov_jdk18on"
@@ -2140,6 +2348,25 @@ template("define_autorolled_targets") {
         "//third_party/androidx:*",
       ]
       testonly = true
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt(
+        "org_jetbrains_kotlin_kotlin_android_extensions_runtime_java") {
+      jar_path = "autorolled/cipd/libs/org_jetbrains_kotlin_kotlin_android_extensions_runtime/kotlin-android-extensions-runtime.jar"
+      output_name = "org_jetbrains_kotlin_kotlin_android_extensions_runtime"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+
+      # To remove visibility constraint, add this dependency to
+      # //third_party/android_deps/autorolled/build.gradle.template
+      visibility = [
+        ":*",
+        "//third_party/androidx:*",
+      ]
+      deps = [ "//third_party/kotlin_stdlib:kotlin_stdlib_java" ]
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
@@ -2261,6 +2488,42 @@ template("define_autorolled_targets") {
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy
     # instead.
+    java_prebuilt("org_jsoup_jsoup_java") {
+      jar_path = "autorolled/cipd/libs/org_jsoup_jsoup/jsoup.jar"
+      output_name = "org_jsoup_jsoup"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+
+      # To remove visibility constraint, add this dependency to
+      # //third_party/android_deps/autorolled/build.gradle.template
+      visibility = [
+        ":*",
+        "//third_party/androidx:*",
+      ]
+      testonly = true
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
+    java_prebuilt("org_objenesis_objenesis_java") {
+      jar_path = "autorolled/cipd/libs/org_objenesis_objenesis/objenesis.jar"
+      output_name = "org_objenesis_objenesis"
+      supports_android = true
+      requires_android = true
+      enable_bytecode_checks = false
+
+      # To remove visibility constraint, add this dependency to
+      # //third_party/android_deps/autorolled/build.gradle.template
+      visibility = [
+        ":*",
+        "//third_party/androidx:*",
+      ]
+      testonly = true
+    }
+
+    # This is generated, do not edit. Update BuildConfigGenerator.groovy
+    # instead.
     java_prebuilt("org_robolectric_annotations_java") {
       jar_path =
           "autorolled/cipd/libs/org_robolectric_annotations/annotations.jar"
@@ -2317,27 +2580,9 @@ template("define_autorolled_targets") {
       testonly = true
       deps = [
         "//third_party/android_deps:guava_java",
-        "//third_party/android_deps:org_robolectric_nativeruntime_dist_compat_java",
         "//third_party/android_deps:org_robolectric_shadowapi_java",
         "//third_party/android_deps:org_robolectric_utils_java",
       ]
-    }
-
-    # This is generated, do not edit. Update BuildConfigGenerator.groovy
-    # instead.
-    java_prebuilt("org_robolectric_nativeruntime_dist_compat_java") {
-      jar_path = "autorolled/cipd/libs/org_robolectric_nativeruntime_dist_compat/nativeruntime-dist-compat.jar"
-      output_name = "org_robolectric_nativeruntime_dist_compat"
-      requires_robolectric = true
-      enable_bytecode_checks = false
-
-      # To remove visibility constraint, add this dependency to
-      # //third_party/android_deps/autorolled/build.gradle.template
-      visibility = [
-        ":*",
-        "//third_party/androidx:*",
-      ]
-      testonly = true
     }
 
     # This is generated, do not edit. Update BuildConfigGenerator.groovy

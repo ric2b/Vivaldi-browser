@@ -96,7 +96,7 @@ CSSLengthArray& SetLengthArray(String text, CSSLengthArray& length_array) {
 }
 
 TEST(CSSCalculationValue, AccumulatePixelsAndPercent) {
-  ComputedStyleBuilder builder(*ComputedStyle::GetInitialStyleSingleton());
+  ComputedStyleBuilder builder(ComputedStyle::GetInitialStyleSingleton());
   builder.SetEffectiveZoom(5);
   const ComputedStyle* style = builder.TakeStyle();
   CSSToLengthConversionData::Flags ignored_flags = 0;
@@ -663,6 +663,20 @@ TEST(CSSMathExpressionNode, TestFunctionsWithNumberReturn) {
   }
 }
 
+TEST(CSSMathExpressionNode, TestPreserveNegatedZero) {
+  const StringView input = "sign(0% - 0px)";
+  CSSParserTokenStream stream(input);
+  const CSSParserContext* context = MakeGarbageCollected<CSSParserContext>(
+      kHTMLStandardMode, SecureContextMode::kInsecureContext);
+  CSSParserLocalContext local_context =
+      CSSParserLocalContext::CreateWithoutPropertyForTest();
+  const CSSMathExpressionNode* css_node =
+      CSSMathExpressionNode::ParseMathFunction(
+          CSSValueID::kCalc, stream, *context, local_context,
+          Flags({Flag::AllowPercent}), kCSSAnchorQueryTypesNone);
+  EXPECT_EQ(css_node->CustomCSSText(), input);
+}
+
 TEST(CSSMathExpressionNode, TestColorChannelExpressionWithSubstitution) {
   const struct TestCase {
     const String input;
@@ -965,8 +979,7 @@ TEST(CSSMathExpressionNode, ValidRandomFunction) {
         kHTMLStandardMode, SecureContextMode::kInsecureContext);
     CSSParserLocalContext local_context(
         CSSPropertyName(CSSPropertyID::kHeight),
-        /*current_shorthand=*/CSSPropertyID::kInvalid,
-        /*custom_function_name=*/g_null_atom);
+        /*current_shorthand=*/CSSPropertyID::kInvalid);
     const CSSMathExpressionNode* res = CSSMathExpressionNode::ParseMathFunction(
         CSSValueID::kCalc, stream, *context, local_context,
         Flags({Flag::AllowPercent}), kCSSAnchorQueryTypesNone);

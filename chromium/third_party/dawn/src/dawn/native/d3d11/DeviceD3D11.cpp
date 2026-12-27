@@ -72,12 +72,11 @@ size_t Sha3CacheFuncs::operator()(const Sha3_256::Output& key) const {
     // Given that the randomness of SHA3 is very good across all bits (avalanche effect),
     // sampling from two distant parts of the hash and combining them results in a good hash value
     // suitable for hash table distribution, while being more performant than hashing all 32 bytes.
-    return DAWN_UNSAFE_TODO(
-        absl::HashOf(absl::MakeSpan(key.data(), 8),
-                     absl::MakeSpan(key.data() + Sha3_256::kByteOutputLength - 8, 8)));
+    auto k = absl::MakeSpan(key);
+    return absl::HashOf(k.first(8), k.last(8));
 }
 bool Sha3CacheFuncs::operator()(const Sha3_256::Output& a, const Sha3_256::Output& b) const {
-    return DAWN_UNSAFE_TODO(std::memcmp(a.data(), b.data(), sizeof(Sha3_256::Output))) == 0;
+    return a == b;
 }
 
 namespace {
@@ -406,8 +405,8 @@ MaybeError Device::CopyFromStagingToBuffer(BufferBase* source,
 
     auto commandContext =
         ToBackend(GetQueue())->GetScopedPendingCommandContext(QueueBase::SubmitMode::Normal);
-    return Buffer::Copy(&commandContext, ToBackend(source), sourceOffset, size,
-                        ToBackend(destination), destinationOffset);
+    return Buffer::Copy(&commandContext, ToBackend(source), sourceOffset,
+                        checked_cast<size_t>(size), ToBackend(destination), destinationOffset);
 }
 
 MaybeError Device::CopyFromStagingToTextureImpl(BufferBase* source,
@@ -440,7 +439,7 @@ MaybeError Device::CheckDebugLayerAndGenerateErrors() {
     auto error = DAWN_INTERNAL_ERROR("The D3D11 debug layer reported uncaught errors.");
 
     const uint64_t emittedErrors =
-        AppendDebugLayerMessagesToError(infoQueue.Get(), totalErrors, error.get());
+        AppendDebugLayerMessagesToError(infoQueue.Get(), totalErrors, error->GetData());
     if (emittedErrors == 0) {
         return {};
     }
@@ -487,6 +486,7 @@ void Device::DestroyImpl(DestroyReason reason) {
 
     mImplicitPixelLocalStorageAttachmentTextureViews = {};
     mStagingBuffers.clear();
+    mZeroBuffer = nullptr;
 
     Base::DestroyImpl(reason);
 }
@@ -534,6 +534,8 @@ bool Device::ReduceMemoryUsageImpl() {
     mPixelShaderCache.Clear();
     mComputeShaderCache.Clear();
 
+    mZeroBuffer = nullptr;
+
     UnmapDestroyedBuffers();
     GetPlatform()->ReportProgress();
 
@@ -544,12 +546,6 @@ bool Device::ReduceMemoryUsageImpl() {
             ->GetScopedPendingCommandContext(ExecutionQueueBase::SubmitMode::Passive);
     commandContext.Flush();
     GetPlatform()->ReportProgress();
-
-    // Call Trim() to delete any internal resources created by the driver.
-    ComPtr<IDXGIDevice3> dxgiDevice3;
-    if (SUCCEEDED(mD3d11Device.As(&dxgiDevice3))) {
-        dxgiDevice3->Trim();
-    }
 
     return false;
 }
@@ -676,6 +672,34 @@ ResultOrError<Ref<BufferBase>> Device::GetStagingBuffer(
     }
 
     return buffer;
+}
+
+ResultOrError<ID3D11Buffer*> Device::GetZeroBuffer() {
+    if (mZeroBuffer) {
+        return mZeroBuffer.Get();
+    }
+
+    D3D11_BUFFER_DESC bufferDescriptor;
+    bufferDescriptor.ByteWidth = kZeroBufferSize;
+    bufferDescriptor.Usage = D3D11_USAGE_IMMUTABLE;
+    // Immutable usage requires at least one bind flag.
+    bufferDescriptor.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    bufferDescriptor.CPUAccessFlags = 0;
+    bufferDescriptor.MiscFlags = 0;
+    bufferDescriptor.StructureByteStride = 0;
+
+    std::vector<uint8_t> zeros(kZeroBufferSize, 0u);
+    D3D11_SUBRESOURCE_DATA initialData = {};
+    initialData.pSysMem = zeros.data();
+
+    ComPtr<ID3D11Buffer> buffer;
+    DAWN_TRY(CheckOutOfMemoryHRESULT(
+        mD3d11Device->CreateBuffer(&bufferDescriptor, &initialData, &buffer),
+        "ID3D11Device::CreateBuffer zero buffer"));
+    SetDebugName(this, buffer.Get(), "Dawn_ZeroBuffer", "");
+
+    mZeroBuffer = std::move(buffer);
+    return mZeroBuffer.Get();
 }
 
 void Device::ReturnStagingBuffer(Ref<BufferBase>&& buffer) {

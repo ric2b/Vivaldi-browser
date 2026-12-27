@@ -14,6 +14,7 @@
 
 use crate::decoder::*;
 use crate::internal_utils::stream::*;
+use crate::internal_utils::*;
 use crate::parser::mp4box::*;
 use crate::utils::pixels::ChannelIdc;
 use crate::*;
@@ -32,11 +33,14 @@ pub struct Item {
     pub properties: Vec<ItemProperty>,
     pub extents: Vec<Extent>,
     pub thumbnail_for_id: u32,
-    pub aux_for_id: u32,
+    // ISO/IEC 14496-12 section 8.11.12.1 represents the items linked to as an array of
+    // to_item_IDs, so one item can be the auxiliary of several items.
+    pub aux_for_id: Vec<u32>,
     pub desc_for_id: Vec<u32>,
     pub dimg_for_id: u32,
     pub dimg_index: u32,
-    pub prem_by_id: u32,
+    // Several items can be premultiplied by this one, see aux_for_id.
+    pub prem_by_id: Vec<u32>,
     pub has_unsupported_essential_property: bool,
     pub progressive: bool,
     pub idat: Vec<u8>,
@@ -83,8 +87,10 @@ impl Item {
                     // Decoder::prepare_sample() will merge the extents the same way but only for
                     // image items. It may be necessary here for Exif/XMP metadata for example.
                     let mut data_buffer: Vec<u8> = create_vec_exact(self.size)?;
+                    assert_eq!(self.size, self.extents.iter().map(|e| e.size).sum());
                     for extent in &self.extents {
-                        data_buffer.extend_from_slice(io.read_exact(extent.offset, extent.size)?);
+                        data_buffer
+                            .try_extend_from_slice(io.read_exact(extent.offset, extent.size)?)?;
                     }
                     self.data_buffer = Some(data_buffer);
                 }
@@ -182,14 +188,18 @@ impl Item {
             for _ in 0..reference_count {
                 if (flags & 1) == 1 {
                     // unsigned int(32) horizontal_offset;
-                    overlay.horizontal_offsets.push(stream.read_i32()?);
+                    overlay.horizontal_offsets.try_push(stream.read_i32()?)?;
                     // unsigned int(32) vertical_offset;
-                    overlay.vertical_offsets.push(stream.read_i32()?);
+                    overlay.vertical_offsets.try_push(stream.read_i32()?)?;
                 } else {
                     // unsigned int(16) horizontal_offset;
-                    overlay.horizontal_offsets.push(stream.read_i16()? as i32);
+                    overlay
+                        .horizontal_offsets
+                        .try_push(stream.read_i16()? as i32)?;
                     // unsigned int(16) vertical_offset;
-                    overlay.vertical_offsets.push(stream.read_i16()? as i32);
+                    overlay
+                        .vertical_offsets
+                        .try_push(stream.read_i16()? as i32)?;
                 }
             }
             if stream.has_bytes_left()? {
@@ -260,7 +270,11 @@ impl Item {
         ))?;
         if self.is_derived_image_item() {
             for derived_item_id in &self.source_item_ids {
-                let source_item = items.get(derived_item_id).unwrap();
+                let source_item = items
+                    .get(derived_item_id)
+                    .ok_or(AvifError::BmffParseFailed(
+                        "missing derived source item".into(),
+                    ))?;
                 let source_codec_config =
                     source_item
                         .codec_config()
@@ -510,13 +524,15 @@ impl Item {
         });
         // Copy new ones (if any).
         if let Some(irot) = find_property!(properties, ImageRotation) {
-            self.properties.push(ItemProperty::ImageRotation(*irot));
+            self.properties
+                .try_push(ItemProperty::ImageRotation(*irot))?;
         }
         if let Some(imir) = find_property!(properties, ImageMirror) {
-            self.properties.push(ItemProperty::ImageMirror(*imir));
+            self.properties.try_push(ItemProperty::ImageMirror(*imir))?;
         }
         if let Some(clap) = find_property!(properties, CleanAperture) {
-            self.properties.push(ItemProperty::CleanAperture(*clap));
+            self.properties
+                .try_push(ItemProperty::CleanAperture(*clap))?;
         }
         Ok(())
     }
@@ -668,10 +684,10 @@ pub(crate) fn construct_items(
         }
 
         for extent in &iloc.extents {
-            item.extents.push(Extent {
+            item.extents.try_push(Extent {
                 offset: checked_add!(iloc.base_offset, extent.offset)?,
                 size: extent.size,
-            });
+            })?;
             checked_incr!(item.size, extent.size);
         }
     }
@@ -726,7 +742,7 @@ pub(crate) fn construct_items(
                         "required essential property not marked as essential"
                     );
                 }
-                (property, _) => item.properties.push(property.clone()),
+                (property, _) => item.properties.try_push(property.clone())?,
             }
         }
     }
@@ -736,9 +752,9 @@ pub(crate) fn construct_items(
         let item = items.get_mut(&reference.from_item_id).unwrap();
         match reference.reference_type.as_str() {
             "thmb" => item.thumbnail_for_id = reference.to_item_id,
-            "auxl" => item.aux_for_id = reference.to_item_id,
-            "cdsc" => item.desc_for_id.push(reference.to_item_id),
-            "prem" => item.prem_by_id = reference.to_item_id,
+            "auxl" => item.aux_for_id.try_push(reference.to_item_id)?,
+            "cdsc" => item.desc_for_id.try_push(reference.to_item_id)?,
+            "prem" => item.prem_by_id.try_push(reference.to_item_id)?,
             "dimg" => {
                 // derived images refer in the opposite direction.
                 insert_item_if_not_exists(reference.to_item_id, &mut items);

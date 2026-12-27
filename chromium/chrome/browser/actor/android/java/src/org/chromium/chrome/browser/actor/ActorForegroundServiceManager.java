@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.Log;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.ThreadUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
@@ -26,6 +27,7 @@ import org.chromium.chrome.browser.profiles.ProfileManager;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Profile-scoped manager for the ActorForegroundService. Observes ActorKeyedService to start/stop
@@ -36,7 +38,7 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
     private static final String TAG = "ActorFgsMngr";
     public static final int INVALID_NOTIFICATION_ID = -1;
     // Delay to ensure start/stop foreground doesn't happen too quickly.
-    private static long sWaitTimeMs = 200;
+    private static long sWaitTimeMs = TimeUnit.SECONDS.toMillis(30);
 
     @Nullable private static ActorForegroundServiceManager sInstance;
 
@@ -46,14 +48,19 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
                 @Override
                 public void run() {
                     mStopServiceDelayed = false;
-                    if (mKeyedService == null
-                            || mKeyedService.getActiveTasksCount() == 0
-                            || mActiveTaskIds.isEmpty()) {
+                    if (!hasActiveOrPendingTasks()) {
+                        if (mNotificationService != null
+                                && mNotificationService.hasPendingDemotions()) {
+                            postMaybeStopServiceRunnable();
+                            return;
+                        }
                         stopAndUnbindService();
                     }
                 }
             };
 
+    private final Set<Integer> mActiveTaskIds = new HashSet<>();
+    private int mPendingTaskCount;
     private boolean mStopServiceDelayed;
     // This is true when context.bindService has been called and before context.unbindService.
     private boolean mIsServiceBound;
@@ -63,10 +70,8 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
     @Nullable private ActorKeyedService mKeyedService;
     @Nullable private ActorNotificationService mNotificationService;
     @Nullable private ActorTaskTimeoutManager mTimeoutManager;
-    private final ActorForegroundServiceController mServiceController;
     private int mPinnedNotificationId = INVALID_NOTIFICATION_ID;
     @Nullable private Notification mPinnedNotification;
-    private final Set<Integer> mActiveTaskIds = new HashSet<>();
 
     private @Nullable Runnable mStopCallbackForTesting;
 
@@ -85,9 +90,13 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
         }
     }
 
+    /** Returns the singleton manager instance if initialized. */
+    public static @Nullable ActorForegroundServiceManager getInstance() {
+        return sInstance;
+    }
+
     @VisibleForTesting
     ActorForegroundServiceManager() {
-        mServiceController = ActorForegroundServiceController.get();
         mProfileObserver =
                 new ProfileManager.Observer() {
                     @Override
@@ -115,14 +124,20 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
             mKeyedService.removeObserver(ActorMetrics.getInstance());
             // If we are switching or clearing, clear state.
             mActiveTaskIds.clear();
+            mPendingTaskCount = 0;
             if (mNotificationService != null) {
                 mNotificationService.clearAll();
             }
         }
         mKeyedService = service;
         if (mKeyedService != null) {
-            mKeyedService.addObserver(this);
+            // ActorMetrics must be registered before `this` because it needs to observe
+            // onTaskStopped and onTaskStateChanged before ActorForegroundServiceManager
+            // cleans up the background session via getServiceController().onTaskCompleted().
+            // Otherwise, mode detection would misclassify Foreground tasks due to early cleanup.
             mKeyedService.addObserver(ActorMetrics.getInstance());
+            mKeyedService.addObserver(this);
+            mPendingTaskCount = mKeyedService.getPendingTasksCount();
             if (mNotificationService == null) {
                 mNotificationService = new ActorNotificationService(mKeyedService);
             }
@@ -149,6 +164,17 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
         mHandler.removeCallbacks(mMaybeStopServiceRunnable);
         if (mIsServiceBound) {
             stopAndUnbindService();
+        }
+    }
+
+    /**
+     * Resends loud notifications for all active working tasks (e.g. when moving to background or
+     * PiP).
+     */
+    public void resendWorkingNotifications() {
+        if (mNotificationService == null) return;
+        for (int taskId : mActiveTaskIds) {
+            mNotificationService.resendWorkingNotificationLoudly(taskId);
         }
     }
 
@@ -182,9 +208,26 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
             mActiveTaskIds.add(taskId);
         } else {
             mActiveTaskIds.remove(taskId);
+            getServiceController().onTaskCompleted(taskId);
         }
 
         refreshTaskUI(taskId, newState);
+    }
+
+    @Override
+    public void onTaskStepProgressUpdated(int taskId, String stepProgress) {
+        if (!ChromeFeatureList.sActorStepProgressNotification.isEnabled()) {
+            return;
+        }
+        if (mNotificationService == null) return;
+        mNotificationService.updateNotificationForStepProgress(taskId);
+        processTaskUpdateQueue();
+    }
+
+    @Override
+    public void onPendingTaskCountChanged(int pendingCount) {
+        mPendingTaskCount = pendingCount;
+        processTaskUpdateQueue();
     }
 
     /**
@@ -194,27 +237,40 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
     public boolean isActivityVisibleForTask(int taskId) {
         if (mNotificationService == null) return false;
         ActorTask task = mNotificationService.getTask(taskId);
-        return task != null && mServiceController.isActivityVisibleForTabs(task.getTabs());
+        return task != null && getServiceController().isActivityVisibleForTabs(task.getTabs());
+    }
+
+    /** Returns true if there are any active tasks currently being tracked. */
+    public boolean hasActiveTasks() {
+        return !mActiveTaskIds.isEmpty();
+    }
+
+    /** Returns true if there are any pending tasks. */
+    public boolean hasPendingTasks() {
+        return mPendingTaskCount > 0;
+    }
+
+    /** Returns true if there are any active or pending tasks. */
+    public boolean hasActiveOrPendingTasks() {
+        return hasActiveTasks() || hasPendingTasks();
     }
 
     /** Process the current task state and initiate any needed service actions. */
     @VisibleForTesting
     void processTaskUpdateQueue() {
         if (mKeyedService == null || mNotificationService == null) return;
-        int activeTaskCount = mKeyedService.getActiveTasksCount();
-        boolean hasActiveTasks = activeTaskCount > 0 && !mActiveTaskIds.isEmpty();
 
         if (!mIsServiceBound) {
-            if (!hasActiveTasks) return;
+            if (!hasActiveOrPendingTasks()) return;
             startAndBindService();
             return;
         }
 
-        if (!mServiceController.isConnected()) {
+        if (!getServiceController().isConnected()) {
             return;
         }
 
-        if (hasActiveTasks) {
+        if (hasActiveTasks()) {
             // Check if we are allowed to start the foreground state. Updates are always allowed
             // if the service is already in foreground.
             if (!mStartForegroundCalled && !canStartForeground()) {
@@ -241,21 +297,45 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
 
                 startOrUpdateForegroundService(notificationId, notification);
             }
+        } else if (hasPendingTasks()) {
+            if (!mStartForegroundCalled && !canStartForeground()) {
+                return;
+            }
+            mHandler.removeCallbacks(mMaybeStopServiceRunnable);
+            mStopServiceDelayed = false;
+
+            if (mPinnedNotificationId
+                    != ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID) {
+                Notification placeholder =
+                        ActorNotificationFactory.buildTaskStartsSoonNotification().getNotification();
+                startOrUpdateForegroundService(
+                        ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID, placeholder);
+            }
         } else {
-            // No active tasks. Update the foreground service with the latest notification
-            // (e.g. Success/Failed status) before we wait to stop it.
-            if (mPinnedNotificationId != INVALID_NOTIFICATION_ID) {
+            // No active or pending tasks. Update the foreground service with the latest
+            // notification (e.g. Success/Failed status), or transfer the pin to the next task
+            // awaiting demotion, before we wait to stop it.
+            int notificationIdToPin = mPinnedNotificationId;
+            if (notificationIdToPin == ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID) {
+                notificationIdToPin = INVALID_NOTIFICATION_ID;
+            }
+            Set<Integer> pendingDemotionIds = mNotificationService.getPendingDemotionTaskIds();
+            if (!pendingDemotionIds.isEmpty()
+                    && !pendingDemotionIds.contains(notificationIdToPin)) {
+                notificationIdToPin = pendingDemotionIds.iterator().next();
+            }
+            if (notificationIdToPin != INVALID_NOTIFICATION_ID) {
                 Notification notification =
                         mNotificationService.getCachedNotification(
-                                mPinnedNotificationId,
-                                isActivityVisibleForTask(mPinnedNotificationId),
-                                isWarningMode(mPinnedNotificationId));
+                                notificationIdToPin,
+                                isActivityVisibleForTask(notificationIdToPin),
+                                isWarningMode(notificationIdToPin));
                 if (notification != null) {
-                    startOrUpdateForegroundService(mPinnedNotificationId, notification);
+                    startOrUpdateForegroundService(notificationIdToPin, notification);
                 }
             }
 
-            if (!mStopServiceDelayed) {
+            if (!mStopServiceDelayed || mNotificationService.hasPendingDemotions()) {
                 postMaybeStopServiceRunnable();
             }
         }
@@ -265,13 +345,14 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
     void startAndBindService() {
         mIsServiceBound = true;
         mStartForegroundCalled = false;
-        mServiceController.startAndBindService(() -> mHandler.post(this::processTaskUpdateQueue));
+        getServiceController()
+                .startAndBindService(() -> mHandler.post(this::processTaskUpdateQueue));
     }
 
     @VisibleForTesting
     void startOrUpdateForegroundService(int notificationId, @Nullable Notification notification) {
         if (notification == null
-                || !mServiceController.isConnected()
+                || !getServiceController().isConnected()
                 || notificationId == INVALID_NOTIFICATION_ID) {
             return;
         }
@@ -283,31 +364,46 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
         boolean killOldNotification =
                 mPinnedNotificationId != INVALID_NOTIFICATION_ID
                         && mPinnedNotificationId != notificationId;
+        int unpinnedNotificationId =
+                killOldNotification ? mPinnedNotificationId : INVALID_NOTIFICATION_ID;
 
-        mServiceController.startOrUpdateForegroundService(
-                notificationId, notification, mPinnedNotificationId, killOldNotification);
+        getServiceController()
+                .startOrUpdateForegroundService(
+                        notificationId, notification, mPinnedNotificationId, killOldNotification);
 
         mStartForegroundCalled = true;
         mPinnedNotificationId = notificationId;
         mPinnedNotification = notification;
+
+        if (unpinnedNotificationId != INVALID_NOTIFICATION_ID && mNotificationService != null) {
+            // The old notification was removed along with the foreground state. It can no longer
+            // be live, so it is demoted now rather than when its demotion timer expires.
+            mNotificationService.demoteNow(unpinnedNotificationId);
+        }
     }
 
+    /**
+     * Stops and unbinds the service, removing the pinned notification so that it does not retain
+     * foreground service flags, and reposting it as a regular notification.
+     */
     @VisibleForTesting
     void stopAndUnbindService() {
         if (!mIsServiceBound) return;
         mIsServiceBound = false;
 
-        int lastNotificationId = mPinnedNotificationId;
-
-        mServiceController.stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
-        mServiceController.unbindService();
+        int pinnedNotificationId = mPinnedNotificationId;
+        getServiceController().stopActorForegroundService(ServiceCompat.STOP_FOREGROUND_REMOVE);
+        getServiceController().unbindService();
 
         mStartForegroundCalled = false;
         mPinnedNotificationId = INVALID_NOTIFICATION_ID;
         mPinnedNotification = null;
 
-        if (lastNotificationId != INVALID_NOTIFICATION_ID && mNotificationService != null) {
-            mNotificationService.repostNotification(lastNotificationId);
+        if (pinnedNotificationId != INVALID_NOTIFICATION_ID
+                && pinnedNotificationId
+                        != ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID
+                && mNotificationService != null) {
+            mNotificationService.repostNotification(pinnedNotificationId);
         }
 
         if (mStopCallbackForTesting != null) {
@@ -315,10 +411,50 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
         }
     }
 
+    /**
+     * Handles notification dismissal when the notification click intent is handled.
+     *
+     * @param taskId The ID of the task whose notification was dismissed.
+     */
+    public void onNotificationDismissed(int taskId) {
+        boolean wasPinned = mPinnedNotificationId == taskId;
+        if (mNotificationService != null) {
+            mNotificationService.clearTaskData(taskId);
+        }
+        if (wasPinned) {
+            mPinnedNotificationId = INVALID_NOTIFICATION_ID;
+            mPinnedNotification = null;
+        }
+        maybeStopServiceNow();
+    }
+
+    /**
+     * Stops and unbinds the foreground service if all tasks are finished and no demotions are
+     * pending, removing the pinned notification and reposting it as a regular notification.
+     * Otherwise, updates the pinned notification to the next task that still needs the service.
+     */
+    public void maybeStopServiceNow() {
+        if (!hasActiveOrPendingTasks()
+                && (mNotificationService == null || !mNotificationService.hasPendingDemotions())) {
+            mHandler.removeCallbacks(mMaybeStopServiceRunnable);
+            stopAndUnbindService();
+            return;
+        }
+        processTaskUpdateQueue();
+    }
+
+    private ActorForegroundServiceController getServiceController() {
+        return ActorForegroundServiceController.get();
+    }
+
     @VisibleForTesting
     void postMaybeStopServiceRunnable() {
         mHandler.removeCallbacks(mMaybeStopServiceRunnable);
-        mHandler.postDelayed(mMaybeStopServiceRunnable, sWaitTimeMs);
+        long delay =
+                (mNotificationService != null && mNotificationService.hasPendingDemotions())
+                        ? ActorNotificationService.getDemotionDelayMs()
+                        : sWaitTimeMs;
+        mHandler.postDelayed(mMaybeStopServiceRunnable, delay);
         mStopServiceDelayed = true;
     }
 
@@ -337,27 +473,47 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
         return mIsServiceBound;
     }
 
-    static void setInstanceForTesting(ActorForegroundServiceManager instance) {
-        ActorForegroundServiceManager oldInstance = sInstance;
-        if (oldInstance != null) {
-            ProfileManager.removeObserver(oldInstance.mProfileObserver);
-        }
-
-        sInstance = instance;
-        if (instance != null) {
-            ProfileManager.addObserver(instance.mProfileObserver);
-        }
-
-        ResettersForTesting.register(
+    public static void resetInstanceForTesting() {
+        ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    ActorForegroundServiceManager currentInstance = sInstance;
-                    if (currentInstance != null) {
-                        ProfileManager.removeObserver(currentInstance.mProfileObserver);
+                    if (sInstance != null) {
+                        ProfileManager.removeObserver(sInstance.mProfileObserver);
+                        sInstance.setKeyedService(null);
+                        sInstance = null;
                     }
-                    sInstance = oldInstance;
+                });
+    }
+
+    static void setInstanceForTesting(ActorForegroundServiceManager instance) {
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    ActorForegroundServiceManager oldInstance = sInstance;
                     if (oldInstance != null) {
-                        ProfileManager.addObserver(oldInstance.mProfileObserver);
+                        ProfileManager.removeObserver(oldInstance.mProfileObserver);
                     }
+
+                    sInstance = instance;
+                    if (instance != null) {
+                        ProfileManager.addObserver(instance.mProfileObserver);
+                    }
+
+                    ResettersForTesting.register(
+                            () -> {
+                                ThreadUtils.runOnUiThreadBlocking(
+                                        () -> {
+                                            ActorForegroundServiceManager currentInstance =
+                                                    sInstance;
+                                            if (currentInstance != null) {
+                                                ProfileManager.removeObserver(
+                                                        currentInstance.mProfileObserver);
+                                            }
+                                            sInstance = oldInstance;
+                                            if (oldInstance != null) {
+                                                ProfileManager.addObserver(
+                                                        oldInstance.mProfileObserver);
+                                            }
+                                        });
+                            });
                 });
     }
 
@@ -373,12 +529,22 @@ public class ActorForegroundServiceManager implements ActorKeyedService.Observer
 
     void resetForTesting() {
         mActiveTaskIds.clear();
+        mPendingTaskCount = 0;
         mStopServiceDelayed = false;
         mIsServiceBound = false;
         mStartForegroundCalled = false;
         mPinnedNotificationId = INVALID_NOTIFICATION_ID;
         mPinnedNotification = null;
         mHandler.removeCallbacks(mMaybeStopServiceRunnable);
+    }
+
+    int getPendingTaskCountForTesting() {
+        return mPendingTaskCount;
+    }
+
+    /** Returns the {@link ActorNotificationService} managed by this instance. */
+    public @Nullable ActorNotificationService getNotificationService() {
+        return mNotificationService;
     }
 
     void setNotificationServiceForTesting(ActorNotificationService service) {

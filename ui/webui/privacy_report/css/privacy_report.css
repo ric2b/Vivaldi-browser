@@ -3,7 +3,7 @@
 :root {
   color-scheme: light dark;
   --body-background-color: #eee;
-  --content-background-color: #fff;
+  --content-background-color: #F2F5FB;
 
   --nav-bar-background: #fff;
   --select-background-color: #fff;
@@ -25,11 +25,21 @@
   --disabled-background-color-darker: #f0f1f2;
   --disabled-border-color: #e2e2e2;
 
+  --box-background-color: #fff;
   --notification-background-color: #ffeccc;
   --notification-text-color: #37270a;
   --notification-border-color: #ecd2a7;
 
   --dark-blue-background-color: #dae3fa;
+  --accent-text-color: #5c7ccd;
+
+  --container-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 4px 12px rgba(0, 0, 0, .06);
+  --container-shadow-hover: 0 2px 4px rgba(0, 0, 0, .06), 0 8px 20px rgba(0, 0, 0, .10);
+
+  --muted-text-color: #767676;        /* section titles, labels, table headers */
+  --segment-track-color: #e4e5e8;     /* tab switcher background */
+  --segment-active-background: #fff;
+  --segment-active-text-color: var(--link-color);
 
   --card-background-color: #f3f3f3;
 
@@ -49,12 +59,18 @@
 
   --font-weight-standard: 400;
   --font-weight-bold: 600;
+
+  /* Type scale: the only four font sizes used on the page */
+  --font-size-small: 0.75rem;   /* 12px: card labels */
+  --font-size-body: 1rem;       /* 16px: all body text, tables, section titles */
+  --font-size-large: 1.25rem;   /* 20px: article titles */
+  --font-size-display: 2.5rem;    /* 48px: the big total */
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
   --body-background-color: #141a26;
-  --content-background-color: #292e3b;
+  --content-background-color: var(--segment-track-color); /* was #292e3b */
 
   --nav-bar-background: #171717;
   --select-background-color: #4f5159;
@@ -81,6 +97,14 @@
   --notification-border-color: #4a505e;
 
   --dark-blue-background-color: #2F4E9A;
+  --accent-text-color: #d4defa;
+  --container-shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 4px 12px rgba(0, 0, 0, .30);
+  --container-shadow-hover: 0 2px 4px rgba(0, 0, 0, .30), 0 8px 20px rgba(0, 0, 0, .40);
+
+  --muted-text-color: #b3b6bd;
+  --segment-track-color: #3a3c43;
+  --segment-active-background: #676a73;
+  --segment-active-text-color: #b4c9ff;
 
   --card-background-color: #4f5159;
 
@@ -88,6 +112,7 @@
   --button-text-color: #f2f2f2;
 
   --border-color: #4a505e;
+  --box-background-color: #4f5159;
   }
 }
 
@@ -161,30 +186,24 @@ select {
 
 body {
   font-family: "Segoe UI", "Roboto", -apple-system, sans-serif;
-  font-size: 1em;
+  font-size: var(--font-size-body);
   font-weight: var(--font-weight-standard);
   line-height: 1.375;
   text-rendering: optimizeLegibility;
   text-align: left;
 }
 
-h1 {
-  font-size: 1.45rem;
-  font-weight: var(--font-weight-bold);
-  color: var(--text-color);
-  margin: 0 0 1rem 0;
-}
-
 h2 {
-  font-size: 1.25rem;
+  font-size: var(--font-size-large);
   font-weight: var(--font-weight-bold);
   color: var(--text-color);
   margin: 0 0 1rem 0;
 }
 
 summary {
-  font-size: 1.1rem;
+  font-size: var(--font-size-body);
   font-weight: var(--font-weight-bold);
+  background-color: var(--box-background-color);
 }
 
 p {
@@ -196,7 +215,7 @@ main {
 }
 
 .number {
-  font-size: 1.6rem;
+  font-size: var(--font-size-display);
   font-weight: bold;
 }
 
@@ -210,34 +229,8 @@ a {
 }
 
 .card p {
-  font-size: 1rem;
+  font-size: var(--font-size-body);
   margin-bottom: .5rem;
-}
-
-/* Typography Media Queries */
-
-@media (min-width: 480px) {
-  body {
-    font-size: 1.1em;
-  }
-  .number {
-    font-size: 2rem;
-  }
-  h1 {
-    font-size: 1.6667rem;
-  }
-  h2, summary {
-    font-size: 1.25rem;
-  }
-  .box p {
-    font-size: 1.1rem;
-  }
-}
-
-@media (min-width: 720px) {
-  h1 {
-    font-size: 1.75rem;
-  }
 }
 
 /* Header */
@@ -263,10 +256,12 @@ header p {
 header > div:first-child {
   flex: 1;
   padding-right: var(--spacing-small);
+  display: flex;
+  align-items: center;
 }
 
 header img {
-  margin-top: var(--spacing-small);
+  margin-block: var(--spacing-small);
   margin-left: var(--spacing-small);
   filter: drop-shadow(0 2px 6px rgba(3,205,117, .4));
 }
@@ -295,8 +290,18 @@ header.disabled img {
 
 /* Top nav */
 
+/* Header is a card with the same side margins and rounding as the blocks below. */
 header {
-  margin-top: 48px;
+  margin: 12px 0;
+  border-radius: var(--radius-small);
+  box-shadow: var(--container-shadow);
+}
+
+@media (min-width: 480px) {
+  header {
+    margin-left: var(--spacing-large);
+    margin-right: var(--spacing-large);
+  }
 }
 
 #nav {
@@ -374,9 +379,6 @@ header {
 }
 
 @media (max-width: 360px) {
-  #nav button {
-    font-size: 14px;
-  }
   #back {
     padding-left: 32px;
   }
@@ -411,26 +413,23 @@ header {
 
 /* Main */
 
-.wrap {
-  background-color: var(--green-background-color);
-}
-
-header.disabled + .wrap {
-  background-color: var(--yellow-background-color);
+/* One background behind the header card and the content.
+   Padding (not a margin on the header) so the background fills the space
+   under the fixed top nav: 48px clears the nav, plus the normal gap. */
+.page {
+  background-color: var(--content-background-color);
+  padding-top: calc(48px + var(--spacing-medium));
 }
 
 main {
   background-color: var(--content-background-color);
-  border-top-left-radius: var(--radius-large);
-  border-top-right-radius: var(--radius-large);
   padding: var(--spacing-medium);
   padding-bottom: var(--padding-bottom-main);
 }
 
 @media (min-width: 480px) {
   main {
-    padding: var(--spacing-large);
-    padding-bottom: var(--padding-bottom-main);
+    padding: var(--spacing-medium) var(--spacing-large) var(--padding-bottom-main);
   }
 }
 
@@ -458,11 +457,17 @@ select {
 
 @media (prefers-color-scheme: dark) {
   select {
+    /* Default border/shadow are too dark to see here, so lighten the border and deepen the shadow */
+    border-color: #6b7080;
+    box-shadow: 0 2px 4px 0 rgba(0, 0, 0, .4);
     background-color: var(--select-background-color);
-    background-image: url(../img/chevron-down-darkmode.svg);
+    /* Chevron on top, subtle top-to-bottom gradient from the current gray to a darker tone */
+    background-image:
+      url(../img/chevron-down-darkmode.svg),
+      linear-gradient(to bottom, var(--select-background-color), #3d3f45);
     background-repeat: no-repeat;
-    background-position: right var(--spacing-medium) top 50%;
-    background-size: 24px
+    background-position: right var(--spacing-medium) top 50%, 0 0;
+    background-size: 24px, 100% 100%;
   }
 }
 
@@ -498,7 +503,15 @@ summary:after {
 }
 
 details[open] summary {
+  margin-top: var(--spacing-small);
   margin-bottom: var(--spacing-small);
+  background-color: var(--box-background-color);
+}
+
+details summary {
+  margin-top: var(--spacing-small);
+  margin-bottom: var(--spacing-small);
+  background-color: var(--box-background-color);
 }
 
 details[open] summary:after {
@@ -517,7 +530,7 @@ details[open] summary:after {
 
 .box {
   border-radius: var(--radius-small);
-  padding: 20px;
+  padding: var(--spacing-medium);
 }
 
 .box p {
@@ -535,8 +548,7 @@ details[open] summary:after {
 }
 
 .green {
-  background-color: var(--green-background-color);
-  color: var(--green-text-color);
+  background-color: var(--box-background-color);
 }
 
 .box.disabled {
@@ -642,23 +654,28 @@ header.disabled + .wrap [role="tabpanel"] {
 
 .table {
   display: grid;
-  font-size: 1rem;
+  font-size: var(--font-size-body);
   text-align: right;
 }
 
+/* Name column takes the leftover space and can shrink below its content
+   (minmax(0, ...)); number columns size to their content and never get pushed out. */
 .table.websites {
-  grid-template-columns: 50% 25% 25%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--spacing-medium);
 }
 
 .table.trackers {
-  grid-template-columns: 50% 25% 25%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--spacing-medium);
 }
 
 .table div:not(.th) {
   margin-top: 6px;
+  font-weight: var(--font-weight-standard);
 }
 
-.table button, .sitename {
+.table .th button {
   font-weight: var(--font-weight-bold);
 }
 
@@ -678,8 +695,12 @@ header.disabled + .wrap [role="tabpanel"] {
   vertical-align: middle;
 }
 
+/* Long addresses are cut off with an ellipsis instead of widening the table */
 .sitename {
-  overflow-wrap: break-word;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* News slider */
 
@@ -721,11 +742,11 @@ header.disabled + .wrap [role="tabpanel"] {
   background-color: var(--card-background-color);
   border-radius: var(--radius-small);
   color: var(--text-color);
-  box-shadow: 0 0 2px 1px rgba(0, 0, 0, .1);
+  box-shadow: var(--container-shadow);
 }
 
 .card:hover {
-  box-shadow: 0 0 2px 1px rgba(0, 0, 0, .2);
+  box-shadow: var(--container-shadow-hover);
 }
 
 .card > div {
@@ -737,4 +758,351 @@ header.disabled + .wrap [role="tabpanel"] {
   width: 100%;
   border-top-left-radius: var(--radius-small);
   border-top-right-radius: var(--radius-small);
+}
+
+.bandwidth-cards-section {
+    display: flex;
+    gap: var(--spacing-medium);
+    justify-content: space-evenly;
+    flex-wrap: wrap;
+}
+
+.bandwidth-card {
+    background-color: #fff;
+    border-radius: var(--radius-large);
+    padding: var(--spacing-large);
+    display: block;
+    align-items: center;
+    align-text: center;
+    justify-content: center;
+    min-height: 140px;
+}
+
+.card-header {
+    background-color: var(--dark-blue-background-color);
+    color: var(--accent-text-color);
+    padding: 6px 14px 4px;
+    border-radius: 15px;
+    font-size: var(--font-size-small);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+    align-self: center; /* only as wide as its text */
+}
+
+#bandwidthBox, #timeBox {
+    text-align: center;
+    min-width: 0;
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Push the number to the bottom so both cards' numbers align horizontally */
+#bandwidthBox .number, #timeBox .number {
+    margin-top: auto;
+    color: var(--accent-text-color);
+}
+
+@media (prefers-color-scheme: dark) {
+  #bandwidthBox:not(.disabled), #timeBox:not(.disabled) {
+    background-color: var(--dark-blue-background-color);
+  }
+  .card-header {
+    background-color: var(--blue-background-color);
+  }
+}
+.bandwidth-card .number {
+    font-size: var(--font-size-display);
+    font-weight: bold;
+    color: var(--text-color);
+}
+
+/* Dashboard section */
+.dashboard-section {
+    margin-top: var(--spacing-small);
+    padding: var(--spacing-medium);
+    background-color: var(--box-background-color);
+    border-radius: var(--radius-small);
+}
+
+.total-stat-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--spacing-small);
+    padding: var(--spacing-medium) 0;
+    margin-bottom: var(--spacing-medium);
+}
+
+/* "Blocked items" label: same pill as the bandwidth/time labels */
+.total-label {
+    background-color: var(--dark-blue-background-color);
+    color: var(--accent-text-color);
+    padding: 6px 14px;
+    border-radius: 12px;
+    font-size: var(--font-size-small);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+#statContainerNumber {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    overflow-wrap: break-word;
+}
+
+.total-number {
+    font-size: var(--font-size-display);
+    font-weight: bold;
+    line-height: 1.1;
+    color: var(--accent-text-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.total-description {
+    color: var(--text-color);
+    opacity: 0.7;
+}
+
+@media (prefers-color-scheme: dark) {
+  .total-label {
+    background-color: var(--blue-background-color);
+  }
+}
+
+.distribution-container {
+    display: block;
+    gap: var(--spacing-medium);
+}
+
+.distribution-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--font-size-body);
+    margin-bottom: 4px;
+}
+
+.distribution-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.distribution-count {
+    font-weight: bold;
+    font-size: var(--font-size-body);
+    min-width: 45px;
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+    white-space: nowrap;
+    text-align: right;
+}
+
+.distribution-label {
+    font-size: var(--font-size-body);
+}
+
+/* Color dots */
+.dot-cookie-warnings { background-color: #00A896; }
+.dot-other { background-color: #EC408A; }
+.dot-ads { background-color: #FF9300; }
+.dot-privacy { background-color: #FF3B47; }
+.dot-security{ background-color: #e5AA35; }
+.dot-annoyances { background-color: #00BF5D; }
+.dot-partners { background-color: #A259CE; }
+.dot-social-widgets { background-color: #5956BA; }
+.dot-mobile-app-ads { background-color: #5FFbc0; }
+
+/* Soft shadow on all containers */
+summary,
+#bandwidthBox,
+#timeBox,
+.dashboard-section,
+.tabs {
+  box-shadow: var(--container-shadow);
+}
+
+/* Tab bar + panel share one shadow, so give the wrapper the same rounding */
+.tabs {
+  border-radius: var(--radius-small);
+}
+
+/* ==========================================================================
+   Card sections: Privacy Statistics + Website Details
+   The whole <details> becomes one white card with the title inside it.
+   ========================================================================== */
+
+details:has(.dashboard-section),
+details:has(.tabs) {
+  background-color: var(--box-background-color);
+  border-radius: var(--radius-small);
+  box-shadow: var(--container-shadow);
+  padding: 0 var(--spacing-medium);
+  margin-bottom: var(--spacing-medium);
+}
+
+details:has(.dashboard-section)[open],
+details:has(.tabs)[open] {
+  padding-bottom: var(--spacing-medium);
+}
+
+/* Section title: small caps style, muted, inside the card */
+details:has(.dashboard-section) > summary,
+details:has(.tabs) > summary {
+  margin: 0;
+  padding: var(--spacing-medium) 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-standard);
+  color: var(--muted-text-color);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+details:has(.dashboard-section) > summary:after,
+details:has(.tabs) > summary:after {
+  right: 0;
+  opacity: .5;
+}
+
+/* --- Privacy Statistics ------------------------------------------------- */
+
+/* Bandwidth / time saved blocks: tinted tiles inside the card */
+.bandwidth-cards-section {
+  margin-bottom: var(--spacing-medium);
+}
+
+#bandwidthBox:not(.disabled),
+#timeBox:not(.disabled) {
+  background-color: var(--content-background-color);
+}
+
+#bandwidthBox,
+#timeBox {
+  box-shadow: none;
+  border-radius: var(--radius-small);
+}
+
+/* Tile numbers use the large size so they fit on one line; the 48px display size is for the total */
+#bandwidthBox .number,
+#timeBox .number {
+  font-size: var(--font-size-large);
+}
+
+.dashboard-section {
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+/* "3 248  Blocked items" on one line, left aligned */
+.total-stat-container {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  text-align: left;
+  gap: 0 var(--spacing-medium);
+  padding: var(--spacing-small) 0 var(--spacing-small);
+  margin-bottom: var(--spacing-large);
+  background-color: var(--content-background-color);
+  border-radius: var(--radius-small);
+}
+
+#statContainerNumber {
+  order: 1;
+  display: block;
+}
+
+.total-label {
+  order: 2;
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  color: var(--muted-text-color);
+  font-size: var(--font-size-body);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.total-number {
+  line-height: 1;
+}
+
+.total-description {
+  display: none;
+}
+
+.distribution-item {
+  margin-bottom: var(--spacing-small);
+}
+
+.distribution-item:last-child {
+  margin-bottom: 0;
+}
+
+/* --- Website Details ---------------------------------------------------- */
+
+.tabs {
+  box-shadow: none;
+}
+
+/* Segmented control */
+details:has(.tabs) [role="tablist"] {
+  grid-gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-small);
+  background-color: var(--segment-track-color);
+  margin-bottom: var(--spacing-medium);
+}
+
+details:has(.tabs) [role="tab"],
+details:has(.tabs) [role="tab"]:focus,
+details:has(.tabs) [role="tab"]:hover {
+  border-radius: 6px;
+  color: var(--text-color);
+  background: transparent;
+}
+
+details:has(.tabs) [role="tab"][aria-selected="true"] {
+  background: var(--segment-active-background);
+  color: var(--segment-active-text-color);
+  font-weight: var(--font-weight-bold);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+}
+
+details:has(.tabs) [role="tab"][aria-selected="false"]:hover {
+  background: rgba(255, 255, 255, .45);
+}
+
+/* Table sits directly on the card */
+details:has(.tabs) [role="tabpanel"] {
+  background: none;
+  color: var(--text-color);
+  padding: 12px;
+  margin: 0;
+  border-radius: 0;
+}
+
+.table .th button {
+  color: var(--muted-text-color);
+}
+
+.table div:not(.th) {
+  margin-top: 10px;
+}
+
+/* Secondary number columns (Requests tab: Ads) are lighter */
+.table .siteAds {
+  color: var(--muted-text-color);
 }

@@ -9,6 +9,7 @@
 #include "chromium/extensions/common/manifest_handlers/permissions_parser.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/permissions/api_permission.h"
+#include "extensions/common/permissions/permissions_info.h"
 
 namespace {
 constexpr char kProtonVpnId[] = "jplgfhpmjnbigmhklmmbgecoobifkmpa";
@@ -24,7 +25,11 @@ void VivaldiHandlePermissionInjections(PermissionsParser* parser,
     // ProtonVPN has their own small extension that allows them to detect us and
     // status of users. Removing this would cause the extension to behave as on
     // other chrome browsers.
-    parser->AddAPIPermission(extension, APIPermissionID::kProtonVPN);
+    // Vivaldi VAB-12623: Our permissions are only registered when the Vivaldi
+    // extension APIs are built, which they are not on Android.
+    if (PermissionsInfo::GetInstance()->GetByID(APIPermissionID::kProtonVPN)) {
+      parser->AddAPIPermission(extension, APIPermissionID::kProtonVPN);
+    }
   }
 }
 

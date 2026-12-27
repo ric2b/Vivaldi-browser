@@ -8,6 +8,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.any;
@@ -15,7 +16,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -28,12 +29,15 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.chromium.ui.test.util.MockitoHelper.clearInvocations;
 
 import android.app.Activity;
+import android.graphics.Color;
 import android.graphics.Paint.FontMetrics;
 import android.graphics.Rect;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -57,9 +61,11 @@ import org.junit.Test;
 import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
@@ -71,7 +77,6 @@ import org.chromium.base.Callback;
 import org.chromium.base.MathUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
-import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
@@ -81,11 +86,11 @@ import org.chromium.chrome.browser.omnibox.UrlBar.UrlBarDelegate;
 import org.chromium.chrome.browser.omnibox.UrlBar.UrlBarTextContextMenuDelegate;
 import org.chromium.components.omnibox.OmniboxCapabilities;
 import org.chromium.components.omnibox.OmniboxFeatureList;
+import org.chromium.components.omnibox.OmniboxUrlEmphasizer.UrlEmphasisColorSpan;
 import org.chromium.components.omnibox.TextSelection;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.Clipboard;
 import org.chromium.ui.base.TestActivity;
-import org.chromium.ui.test.util.MockitoHelper;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -95,7 +100,6 @@ import java.util.List;
 /** Unit tests for {@link UrlBar}. */
 @RunWith(BaseRobolectricTestRunner.class)
 @Config(qualifiers = "w100dp-h50dp")
-@Batch(Batch.UNIT_TESTS)
 public class UrlBarUnitTest {
     // UrlBar has 4 px of padding on the left and right. Set this to url bar width + padding so
     // getVisibleMeasuredViewportWidth() returns 100. This ensures NUMBER_OF_VISIBLE_CHARACTERS
@@ -131,15 +135,30 @@ public class UrlBarUnitTest {
             "www.a.com/"
                     + TextUtils.join("", Collections.nCopies(MAX_DISPLAYABLE_LENGTH + 100, "a"));
 
-    public @Rule MockitoRule mockitoRule = MockitoJUnit.rule();
-    public @Rule TestName mTestName = new TestName();
+    /** A supplementary-plane character, i.e. a surrogate pair rather than a single char. */
+    private static final String GRINNING_FACE_EMOJI = "\uD83D\uDE00";
 
-    private @Mock UrlBarDelegate mUrlBarDelegate;
-    private @Mock ViewStructure mViewStructure;
-    private @Mock Layout mLayout;
-    private @Mock TextPaint mPaint;
-    private @Mock Clipboard mClipboard;
-    private @Mock UrlBarTextContextMenuDelegate mTextContextMenuDelegate;
+    // Fixture describing text presented over multiple wrapped lines.
+    private static final String WRAPPED_TEXT = "aaa bbb ccc";
+    private static final int WRAPPED_TEXT_LINE_COUNT = 3;
+
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
+
+    @Rule public final TestName mTestName = new TestName();
+
+    @Mock private UrlBarDelegate mUrlBarDelegate;
+    @Mock private ViewStructure mViewStructure;
+    @Mock private Layout mLayout;
+    @Mock private TextPaint mPaint;
+    @Mock private Clipboard mClipboard;
+    @Mock private UrlBarTextContextMenuDelegate mTextContextMenuDelegate;
+    @Mock private View.OnKeyListener mViewOnKeyListener;
+    @Mock private AutocompleteEditTextModelBase mAutocompleteEditTextModelBase;
+    @Mock private Runnable mRunnable;
+    @Mock private KeyboardVisibilityDelegate mKeyboardVisibilityDelegate;
+    @Mock private Callback<Boolean> mTextWrappingCallback;
+    @Captor private ArgumentCaptor<SpannableStringBuilder> mHaveUrlCaptor;
 
     private ActivityController<TestActivity> mController;
     private Activity mActivity;
@@ -165,11 +184,12 @@ public class UrlBarUnitTest {
 
         mUrlBar =
                 LayoutInflater.from(mActivity)
-                        .inflate(R.layout.url_bar, layout, true)
+                        .inflate(R.layout.url_bar, layout, /* attachToRoot= */ true)
                         .findViewById(R.id.url_bar);
 
         mUrlBar.setDelegate(mUrlBarDelegate);
         mUrlBar.setTextContextMenuDelegate(mTextContextMenuDelegate);
+        mUrlBar.setSelected(true);
     }
 
     private void setupUrlBarSpy() {
@@ -178,10 +198,12 @@ public class UrlBarUnitTest {
         mLastTextDirection = -1;
         mLastTextAlignment = -1;
 
-        doAnswer(i -> mLastTextDirection = i.getArgument(0))
+        lenient()
+                .doAnswer(i -> mLastTextDirection = i.getArgument(0))
                 .when(mUrlBar)
                 .setTextDirection(anyInt());
-        doAnswer(i -> mLastTextAlignment = i.getArgument(0))
+        lenient()
+                .doAnswer(i -> mLastTextAlignment = i.getArgument(0))
                 .when(mUrlBar)
                 .setTextAlignment(anyInt());
 
@@ -206,6 +228,11 @@ public class UrlBarUnitTest {
                         anyFloat());
 
         lenient().doReturn(mFontMetrics).when(mPaint).getFontMetrics();
+        lenient().doReturn(14f).when(mPaint).getTextSize();
+        lenient()
+                .doAnswer(invocation -> (float) ((String) invocation.getArgument(0)).length() * 10f)
+                .when(mPaint)
+                .measureText(any(String.class));
     }
 
     @After
@@ -300,21 +327,28 @@ public class UrlBarUnitTest {
                 mUrlBar.getAdditionalText() != null ? mUrlBar.getAdditionalText() : "");
     }
 
+    private void setUpCursorVisible() {
+        doReturn(true).when(mUrlBar).isFocused();
+        doReturn(true).when(mUrlBar).hasWindowFocus();
+        mUrlBar.setSelected(true);
+        mUrlBar.setCursorVisible(true);
+        assertTrue(mUrlBar.isCursorVisible());
+    }
+
     @Test
     public void testAutofillStructureReceivesFullURL() {
         mUrlBar.setTextForAutofillServices("https://www.google.com");
         mUrlBar.setText("www.google.com");
         mUrlBar.onProvideAutofillStructure(mViewStructure, 0);
 
-        ArgumentCaptor<SpannableStringBuilder> haveUrl =
-                ArgumentCaptor.forClass(SpannableStringBuilder.class);
-        verify(mViewStructure).setText(haveUrl.capture());
-        assertEquals("https://www.google.com", haveUrl.getValue().toString());
+        verify(mViewStructure).setText(mHaveUrlCaptor.capture());
+        assertEquals("https://www.google.com", mHaveUrlCaptor.getValue().toString());
     }
 
     @Test
     public void onCreateInputConnection_ensureNoAutocorrect() {
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         var info = new EditorInfo();
         mUrlBar.onCreateInputConnection(info);
         assertEquals(
@@ -327,7 +361,8 @@ public class UrlBarUnitTest {
     public void onCreateInputConnection_disallowKeyboardLearningPassedToIme() {
         doReturn(true).when(mUrlBarDelegate).allowKeyboardLearning();
 
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         var info = new EditorInfo();
         mUrlBar.onCreateInputConnection(info);
         assertEquals(0, info.imeOptions & EditorInfoCompat.IME_FLAG_NO_PERSONALIZED_LEARNING);
@@ -337,7 +372,8 @@ public class UrlBarUnitTest {
     public void onCreateInputConnection_allowKeyboardLearningPassedToIme() {
         doReturn(false).when(mUrlBarDelegate).allowKeyboardLearning();
 
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         var info = new EditorInfo();
         mUrlBar.onCreateInputConnection(info);
         assertEquals(
@@ -349,7 +385,8 @@ public class UrlBarUnitTest {
     public void onCreateInputConnection_setDefaultsWhenDelegateNotPresent() {
         mUrlBar.setDelegate(null);
 
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         var info = new EditorInfo();
         mUrlBar.onCreateInputConnection(info);
 
@@ -454,8 +491,10 @@ public class UrlBarUnitTest {
 
         // Simulate focus lost, then applied programmatically.
         // This will reset the internal state, and then enable alternative event.
-        mUrlBar.onFocusChanged(false, 0, null);
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
 
         mUrlBar.performClick();
         verify(mUrlBarDelegate).onTouchAfterFocus();
@@ -465,29 +504,70 @@ public class UrlBarUnitTest {
     }
 
     @Test
-    public void onTouchEvent_touchDownIsIgnored() {
-        mUrlBar.onFocusChanged(true, View.FOCUS_DOWN, null);
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
+    public void onTouchEvent_touchDownEmitsOnUrlBarTouchDown() {
+        mUrlBar.onFocusChanged(
+                /* focused= */ true,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_DOWN,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
+        verify(mUrlBarDelegate).onUrlBarTouchDown();
         verify(mUrlBarDelegate, never()).onTouchAfterFocus();
     }
 
     @Test
     public void onTouchEvent_touchUpEmitsTouchEvents() {
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
         verify(mUrlBarDelegate).onFocusByTouch();
         // No subsequent events.
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
         verifyNoMoreInteractions(mUrlBarDelegate);
 
         // Simulate focus lost, then applied programmatically.
         // This will reset the internal state, and then enable alternative event.
-        mUrlBar.onFocusChanged(false, 0, null);
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
 
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
         verify(mUrlBarDelegate).onTouchAfterFocus();
         // No subsequent events.
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
         verifyNoMoreInteractions(mUrlBarDelegate);
     }
 
@@ -496,13 +576,27 @@ public class UrlBarUnitTest {
         mUrlBar.setOnLongClickListener(v -> true);
 
         // Start gesture
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_DOWN,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
 
         // Trigger long click
         mUrlBar.performLongClick();
 
         // End gesture
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
 
         // Verify click event was suppressed (delegate not notified)
         verify(mUrlBarDelegate, never()).onFocusByTouch();
@@ -513,14 +607,42 @@ public class UrlBarUnitTest {
         mUrlBar.setOnLongClickListener(v -> true);
 
         // 1. Perform long-press gesture
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_DOWN,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
         mUrlBar.performLongClick();
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
         verify(mUrlBarDelegate, never()).onFocusByTouch();
 
         // 2. Perform subsequent normal click gesture
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_DOWN,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
 
         // Verify subsequent click is processed normally
         verify(mUrlBarDelegate).onFocusByTouch();
@@ -542,7 +664,14 @@ public class UrlBarUnitTest {
 
         for (var source : sources) {
             // 1. Fire a touchpad event
-            MotionEvent evt = MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0);
+            MotionEvent evt =
+                    MotionEvent.obtain(
+                            /* downTime= */ 0,
+                            /* eventTime= */ 0,
+                            MotionEvent.ACTION_UP,
+                            /* x= */ 0,
+                            /* y= */ 0,
+                            /* metaState= */ 0);
             evt.setSource(source);
             mUrlBar.onTouchEvent(evt);
             mUrlBar.onTouchEvent(evt);
@@ -551,13 +680,15 @@ public class UrlBarUnitTest {
             // Focus is requested so that _we_ can specify the selection and cursor placement.
             verify(mUrlBar).requestFocus();
             clearInvocations(mUrlBar);
-            mUrlBar.onFocusChanged(false, 0, null);
+            mUrlBar.onFocusChanged(
+                    /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
 
             // 3. Verify requestFocus is re-emitted after focus was lost.
             mUrlBar.onTouchEvent(evt);
             verify(mUrlBar).requestFocus();
             clearInvocations(mUrlBar);
-            mUrlBar.onFocusChanged(false, 0, null);
+            mUrlBar.onFocusChanged(
+                    /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         }
     }
 
@@ -566,7 +697,14 @@ public class UrlBarUnitTest {
         doReturn(true).when(mUrlBar).isFocused();
 
         // 1. Fire a touchpad event
-        MotionEvent evt = MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0);
+        MotionEvent evt =
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_UP,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0);
         evt.setSource(InputDevice.SOURCE_TOUCHPAD);
         mUrlBar.onTouchEvent(evt);
 
@@ -579,12 +717,19 @@ public class UrlBarUnitTest {
         mUrlBar.onTouchEvent(evt);
 
         // Since we already have focus, expect zero explicit requests to gain focus.
-        verify(mUrlBar, times(0)).requestFocus();
+        verify(mUrlBar, never()).requestFocus();
     }
 
     @Test
     public void onTouchEvent_rightClickFocusesAndSelectsAll() {
-        MotionEvent evt = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0);
+        MotionEvent evt =
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_DOWN,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0);
         evt.setButtonState(MotionEvent.BUTTON_SECONDARY);
 
         mUrlBar.onTouchEvent(evt);
@@ -605,7 +750,8 @@ public class UrlBarUnitTest {
 
         // Simulate focus lost. This should re-set recorded state and permit the UrlBar to emit
         // focus events once more.
-        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
 
         mUrlBar.performClick();
         verify(mUrlBarDelegate).onFocusByTouch();
@@ -619,13 +765,15 @@ public class UrlBarUnitTest {
 
     @Test
     public void testTruncation_NoTruncationWhileFocused() {
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
 
         mUrlBar.setTextWithTruncation(LONG_DOMAIN, UrlBar.ScrollType.SCROLL_TO_BEGINNING, 0);
         String text = mUrlBar.getText().toString();
         assertEquals(LONG_DOMAIN, text);
 
-        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
     }
 
     @Test
@@ -640,7 +788,8 @@ public class UrlBarUnitTest {
         // As long as layouts are not available, no action should be taken.
         // This is typically the case when the text view or content is manipulated in some way and
         // has not yet completed the full measure/layout cycle.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollTo(anyInt(), anyInt());
         assertTrue(mUrlBar.hasPendingDisplayTextScrollForTesting());
         clearInvocations(mUrlBar);
@@ -653,7 +802,8 @@ public class UrlBarUnitTest {
 
         // Simulate request to update scroll type with no changes of scroll type, text, or view
         // size. This should avoid recalculations and simply re-set the scroll position.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollToTLD();
         verify(mUrlBar, never()).scrollToBeginning();
         verify(mUrlBar).scrollTo(0, 0);
@@ -671,7 +821,8 @@ public class UrlBarUnitTest {
         // As long as layouts are not available, no action should be taken.
         // This is typically the case when the text view or content is manipulated in some way and
         // has not yet completed the full measure/layout cycle.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollTo(anyInt(), anyInt());
         assertTrue(mUrlBar.hasPendingDisplayTextScrollForTesting());
         clearInvocations(mUrlBar);
@@ -684,7 +835,8 @@ public class UrlBarUnitTest {
 
         // Simulate request to update scroll type with no changes of scroll type, text, or view
         // size. This should avoid recalculations and simply re-set the scroll position.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollToTLD();
         verify(mUrlBar, never()).scrollToBeginning();
         verify(mUrlBar).scrollTo(0, 0);
@@ -702,7 +854,8 @@ public class UrlBarUnitTest {
         // As long as layouts are not available, no action should be taken.
         // This is typically the case when the text view or content is manipulated in some way and
         // has not yet completed the full measure/layout cycle.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollTo(anyInt(), anyInt());
         assertTrue(mUrlBar.hasPendingDisplayTextScrollForTesting());
         clearInvocations(mUrlBar);
@@ -716,7 +869,8 @@ public class UrlBarUnitTest {
 
         // Simulate request to update scroll type with no changes of scroll type, text, or view
         // size. This should avoid recalculations and simply re-set the scroll position.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollToTLD();
         verify(mUrlBar, never()).scrollToBeginning();
         verify(mUrlBar).scrollTo(0, 0);
@@ -734,7 +888,8 @@ public class UrlBarUnitTest {
         // As long as layouts are not available, no action should be taken.
         // This is typically the case when the text view or content is manipulated in some way and
         // has not yet completed the full measure/layout cycle.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollTo(anyInt(), anyInt());
         assertTrue(mUrlBar.hasPendingDisplayTextScrollForTesting());
         clearInvocations(mUrlBar);
@@ -747,7 +902,8 @@ public class UrlBarUnitTest {
 
         // Simulate request to update scroll type with no changes of scroll type, text, or view
         // size. This should avoid recalculations and simply re-set the scroll position.
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).scrollToTLD();
         verify(mUrlBar, never()).scrollToBeginning();
         verify(mUrlBar).scrollTo(not(eq(0)), eq(0));
@@ -757,7 +913,8 @@ public class UrlBarUnitTest {
     public void layout_noScrollWithNoSizeChanges() {
         // Initialize the URL bar. Verify test conditions.
         mUrlBar.setText(SHORT_DOMAIN);
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         measureAndLayoutUrlBar();
         assertFalse(mUrlBar.hasPendingDisplayTextScrollForTesting());
         clearInvocations(mUrlBar);
@@ -772,7 +929,8 @@ public class UrlBarUnitTest {
     public void layout_noScrollWhenHeightChanges() {
         // Initialize the URL bar. Verify test conditions.
         mUrlBar.setText(SHORT_DOMAIN);
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         measureAndLayoutUrlBar();
         assertFalse(mUrlBar.hasPendingDisplayTextScrollForTesting());
         clearInvocations(mUrlBar);
@@ -787,7 +945,8 @@ public class UrlBarUnitTest {
     public void layout_updateScrollWhenWidthChanges() {
         // Initialize the URL bar. Verify test conditions.
         mUrlBar.setText(SHORT_DOMAIN);
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         measureAndLayoutUrlBar();
         assertFalse(mUrlBar.hasPendingDisplayTextScrollForTesting());
         clearInvocations(mUrlBar);
@@ -806,37 +965,85 @@ public class UrlBarUnitTest {
         // Case 1: Cursor at 0, no selection.
         mUrlBar.setSelection(0);
         clearInvocations(mUrlBar);
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar, never()).setSelection(anyInt());
 
         // Case 2: Cursor at non-zero, no selection.
         mUrlBar.setSelection(5);
         clearInvocations(mUrlBar);
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar).setSelection(0);
         assertEquals(0, mUrlBar.getSelectionStart());
 
         // Case 3: Selection exists.
         mUrlBar.setSelection(1, 3);
         clearInvocations(mUrlBar);
-        mUrlBar.scrollDisplayText(UrlBar.ScrollType.SCROLL_TO_BEGINNING, false);
+        mUrlBar.scrollDisplayText(
+                UrlBar.ScrollType.SCROLL_TO_BEGINNING, /* originChanged= */ false);
         verify(mUrlBar).setSelection(0);
         assertEquals(0, mUrlBar.getSelectionStart());
         assertEquals(0, mUrlBar.getSelectionEnd());
     }
 
-    @Test
-    public void scrollWhenOriginChanges() {
-        // Initialize the URL bar. Verify test conditions.
+    private void setupInitialDomainScroll() {
         mUrlBar.setText(SHORT_DOMAIN);
-        mUrlBar.setScrollState(UrlBar.ScrollType.SCROLL_TO_TLD, SHORT_DOMAIN.length(), false);
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_DOMAIN.length(),
+                /* originChanged= */ false);
         measureAndLayoutUrlBar();
         assertFalse(mUrlBar.hasPendingDisplayTextScrollForTesting());
         verify(mUrlBar).scrollToTLD();
         mUrlBar.setVisibleTextPrefixHintForTesting(SHORT_DOMAIN);
+    }
+
+    @Test
+    public void scrollWhenOriginChanges() {
+        setupInitialDomainScroll();
 
         mUrlBar.setText(SHORT_SUBDOMAIN);
-        mUrlBar.setScrollState(UrlBar.ScrollType.SCROLL_TO_TLD, SHORT_SUBDOMAIN.length(), true);
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_SUBDOMAIN.length(),
+                /* originChanged= */ true);
+        verify(mUrlBar, times(2)).scrollToTLD();
+    }
+
+    @Test
+    public void scrollWhenOriginChanges_scrollDeferredUntilLayout() {
+        setupInitialDomainScroll();
+
+        // Simulate a text change that requests a new layout pass (e.g. a wrap_content view),
+        // deferring the scroll request until the pass completes.
+        mUrlBar.setText(SHORT_SUBDOMAIN);
+        mUrlBar.requestLayout();
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_SUBDOMAIN.length(),
+                /* originChanged= */ true);
+        assertTrue(mUrlBar.hasPendingDisplayTextScrollForTesting());
+        verify(mUrlBar).scrollToTLD();
+
+        // The deferred scroll must honor the origin change and recompute the scroll position
+        // rather than restore the position computed for the previous origin.
+        measureAndLayoutUrlBar();
+        assertFalse(mUrlBar.hasPendingDisplayTextScrollForTesting());
+        verify(mUrlBar, times(2)).scrollToTLD();
+    }
+
+    @Test
+    public void scrollWhenOriginEndIndexChanges() {
+        setupInitialDomainScroll();
+
+        // Even without the origin change signal, a scroll position computed for an origin that
+        // ended at a different index must not be reused.
+        mUrlBar.setText(SHORT_SUBDOMAIN);
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_SUBDOMAIN.length(),
+                /* originChanged= */ false);
         verify(mUrlBar, times(2)).scrollToTLD();
     }
 
@@ -854,8 +1061,11 @@ public class UrlBarUnitTest {
                         + TextUtils.join(
                                 "", Collections.nCopies(NUMBER_OF_VISIBLE_CHARACTERS, "a"));
         mUrlBar.setText(url);
-        mUrlBar.setScrollState(UrlBar.ScrollType.SCROLL_TO_TLD, SHORT_DOMAIN.length(), false);
-        verify(mUrlBar, times(0)).calculateVisibleHint();
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_DOMAIN.length(),
+                /* originChanged= */ false);
+        verify(mUrlBar, never()).calculateVisibleHint();
 
         // Keep domain the same, but change the path.
         String url2 =
@@ -864,8 +1074,11 @@ public class UrlBarUnitTest {
                         + TextUtils.join(
                                 "", Collections.nCopies(NUMBER_OF_VISIBLE_CHARACTERS, "b"));
         mUrlBar.setText(url2);
-        mUrlBar.setScrollState(UrlBar.ScrollType.SCROLL_TO_TLD, SHORT_DOMAIN.length(), false);
-        verify(mUrlBar, times(1)).calculateVisibleHint();
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_DOMAIN.length(),
+                /* originChanged= */ false);
+        verify(mUrlBar).calculateVisibleHint();
         String visibleHint = mUrlBar.getVisibleTextPrefixHint().toString();
         assertEquals(url2.substring(0, NUMBER_OF_VISIBLE_CHARACTERS + 1), visibleHint);
     }
@@ -874,7 +1087,6 @@ public class UrlBarUnitTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_NO_VISIBLE_HINT_FOR_DIFFERENT_TLD)
     public void scrollToTLD_differentTLD_noVisibleHintCalculation() {
         doReturn(mLayout).when(mUrlBar).getLayout();
-        doReturn(mPaint).when(mLayout).getPaint();
 
         measureAndLayoutUrlBar();
         // Url needs to be long enough to fill the entire url bar.
@@ -883,8 +1095,11 @@ public class UrlBarUnitTest {
                         + TextUtils.join(
                                 "", Collections.nCopies(NUMBER_OF_VISIBLE_CHARACTERS, "a"));
         mUrlBar.setText(url);
-        mUrlBar.setScrollState(UrlBar.ScrollType.SCROLL_TO_TLD, SHORT_DOMAIN.length(), false);
-        verify(mUrlBar, times(0)).calculateVisibleHint();
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_DOMAIN.length(),
+                /* originChanged= */ false);
+        verify(mUrlBar, never()).calculateVisibleHint();
 
         // Change the domain, but keep the path the same.
         String url2 =
@@ -892,8 +1107,11 @@ public class UrlBarUnitTest {
                         + TextUtils.join(
                                 "", Collections.nCopies(NUMBER_OF_VISIBLE_CHARACTERS, "a"));
         mUrlBar.setText(url2);
-        mUrlBar.setScrollState(UrlBar.ScrollType.SCROLL_TO_TLD, SHORT_DOMAIN.length(), false);
-        verify(mUrlBar, times(0)).calculateVisibleHint();
+        mUrlBar.setScrollState(
+                UrlBar.ScrollType.SCROLL_TO_TLD,
+                /* scrollToIndex= */ SHORT_DOMAIN.length(),
+                /* originChanged= */ false);
+        verify(mUrlBar, never()).calculateVisibleHint();
         assertNull(mUrlBar.getVisibleTextPrefixHint());
     }
 
@@ -926,23 +1144,22 @@ public class UrlBarUnitTest {
                         KeyEvent.KEYCODE_C,
                         KeyEvent.KEYCODE_D);
 
-        var listener = mock(View.OnKeyListener.class);
-        mUrlBar.setKeyDownListener(listener);
+        mUrlBar.setKeyDownListener(mViewOnKeyListener);
 
         for (int keyCode : keysToCheck) {
             var event = new KeyEvent(KeyEvent.ACTION_DOWN, keyCode);
 
             doReturn(false).when(mUrlBar).super_onKeyDown(anyInt(), any());
             assertFalse(mUrlBar.onKeyDown(keyCode, event));
-            verifyNoMoreInteractions(listener);
+            verifyNoMoreInteractions(mViewOnKeyListener);
 
-            clearInvocations(listener, mUrlBar);
+            clearInvocations(mViewOnKeyListener, mUrlBar);
 
             doReturn(true).when(mUrlBar).super_onKeyDown(anyInt(), any());
             assertTrue(mUrlBar.onKeyDown(keyCode, event));
-            verifyNoMoreInteractions(listener);
+            verifyNoMoreInteractions(mViewOnKeyListener);
 
-            clearInvocations(listener, mUrlBar);
+            clearInvocations(mViewOnKeyListener, mUrlBar);
         }
     }
 
@@ -950,29 +1167,28 @@ public class UrlBarUnitTest {
     public void keyEvents_enterActionDownKeyHandling() {
         var keysToCheck = List.of(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER);
 
-        var listener = mock(View.OnKeyListener.class);
-        mUrlBar.setKeyDownListener(listener);
+        mUrlBar.setKeyDownListener(mViewOnKeyListener);
 
         for (int keyCode : keysToCheck) {
             var event = new KeyEvent(KeyEvent.ACTION_DOWN, keyCode);
 
             // Post-IME Key Down: consumed keys not passed to View.
-            doReturn(true).when(listener).onKey(any(), anyInt(), any());
+            doReturn(true).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
             assertTrue(mUrlBar.onKeyDown(keyCode, event));
-            verify(listener).onKey(mUrlBar, keyCode, event);
+            verify(mViewOnKeyListener).onKey(mUrlBar, keyCode, event);
             verify(mUrlBar, never()).super_onKeyDown(anyInt(), any());
-            verifyNoMoreInteractions(listener);
+            verifyNoMoreInteractions(mViewOnKeyListener);
 
-            clearInvocations(listener, mUrlBar);
+            clearInvocations(mViewOnKeyListener, mUrlBar);
 
             // Post-IME Key Down: not consumed keys passed to View.
-            doReturn(false).when(listener).onKey(any(), anyInt(), any());
+            doReturn(false).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
             assertTrue(mUrlBar.onKeyDown(keyCode, event));
-            verify(listener).onKey(mUrlBar, keyCode, event);
+            verify(mViewOnKeyListener).onKey(mUrlBar, keyCode, event);
             verify(mUrlBar).super_onKeyDown(keyCode, event);
-            verifyNoMoreInteractions(listener);
+            verifyNoMoreInteractions(mViewOnKeyListener);
 
-            clearInvocations(listener, mUrlBar);
+            clearInvocations(mViewOnKeyListener, mUrlBar);
         }
     }
 
@@ -987,30 +1203,205 @@ public class UrlBarUnitTest {
                         KeyEvent.KEYCODE_DPAD_RIGHT,
                         KeyEvent.KEYCODE_DEL);
 
-        var listener = mock(View.OnKeyListener.class);
-        mUrlBar.setKeyDownListener(listener);
+        mUrlBar.setKeyDownListener(mViewOnKeyListener);
 
         for (int keyCode : keysToCheck) {
             var event = new KeyEvent(KeyEvent.ACTION_DOWN, keyCode);
 
-            doReturn(true).when(listener).onKey(any(), anyInt(), any());
+            doReturn(true).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
             assertTrue(mUrlBar.onKeyDown(keyCode, event));
-            verify(listener).onKey(mUrlBar, keyCode, event);
+            verify(mViewOnKeyListener).onKey(mUrlBar, keyCode, event);
             verify(mUrlBar, never()).super_onKeyDown(anyInt(), any());
-            verifyNoMoreInteractions(listener);
+            verifyNoMoreInteractions(mViewOnKeyListener);
 
-            clearInvocations(listener, mUrlBar);
+            clearInvocations(mViewOnKeyListener, mUrlBar);
 
             // Post-IME Key Down: not consumed keys passed to View.
-            doReturn(false).when(listener).onKey(any(), anyInt(), any());
+            doReturn(false).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
             doReturn(true).when(mUrlBar).super_onKeyDown(anyInt(), any());
             assertTrue(mUrlBar.onKeyDown(keyCode, event));
-            verify(listener).onKey(mUrlBar, keyCode, event);
+            verify(mViewOnKeyListener).onKey(mUrlBar, keyCode, event);
             verify(mUrlBar).super_onKeyDown(keyCode, event);
-            verifyNoMoreInteractions(listener);
+            verifyNoMoreInteractions(mViewOnKeyListener);
 
-            clearInvocations(listener, mUrlBar);
+            clearInvocations(mViewOnKeyListener, mUrlBar);
         }
+    }
+
+    /**
+     * Configures the UrlBar with focused, wrapping-eligible input laid out over {@code lineCount}
+     * lines, with a key listener attached. Note: line-to-line cursor movement is performed by the
+     * EditText itself, emulated here by stubbing {@link UrlBar#super_onKeyDown}.
+     */
+    private void setUpWrappedMultilineInput(int lineCount) {
+        mUrlBar.setAllowMultilineInput(true);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        mUrlBar.setInputIsMultilineEligible(true);
+        mUrlBar.setText(WRAPPED_TEXT);
+        mUrlBar.setKeyDownListener(mViewOnKeyListener);
+
+        lenient().doReturn(mLayout).when(mUrlBar).getLayout();
+        lenient().doReturn(lineCount).when(mLayout).getLineCount();
+    }
+
+    @Test
+    public void dpadDown_walksWrappedLinesBeforeReachingKeyListener() {
+        setUpWrappedMultilineInput(WRAPPED_TEXT_LINE_COUNT);
+        var event = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN);
+        mUrlBar.setSelection(WRAPPED_TEXT.length() - 1);
+
+        // The EditText moves the cursor to the line below; the key listener is not involved.
+        doReturn(true).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // Bottom line reached: the cursor snaps to the end of the text.
+        doReturn(false).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        assertEquals(WRAPPED_TEXT.length(), mUrlBar.getSelectionStart());
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // The cursor rests at the end of the text: the event reaches the key listener.
+        doReturn(true).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        verify(mViewOnKeyListener).onKey(mUrlBar, KeyEvent.KEYCODE_DPAD_DOWN, event);
+    }
+
+    @Test
+    public void dpadUp_walksWrappedLinesBeforeReachingKeyListener() {
+        setUpWrappedMultilineInput(WRAPPED_TEXT_LINE_COUNT);
+        var event = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP);
+        mUrlBar.setSelection(1);
+
+        // The EditText moves the cursor to the line above; the key listener is not involved.
+        doReturn(true).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, event));
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // Top line reached: the cursor snaps to the beginning of the text.
+        doReturn(false).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, event));
+        assertEquals(0, mUrlBar.getSelectionStart());
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // The cursor rests at the beginning of the text: the event reaches the key listener.
+        doReturn(true).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, event));
+        verify(mViewOnKeyListener).onKey(mUrlBar, KeyEvent.KEYCODE_DPAD_UP, event);
+    }
+
+    @Test
+    public void dpadDown_singleLineTextIsPassedToKeyListener() {
+        setUpWrappedMultilineInput(/* lineCount= */ 1);
+        var event = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN);
+        mUrlBar.setSelection(1);
+
+        doReturn(true).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        assertEquals(1, mUrlBar.getSelectionStart());
+        verify(mViewOnKeyListener).onKey(mUrlBar, KeyEvent.KEYCODE_DPAD_DOWN, event);
+        verify(mUrlBar, never()).super_onKeyDown(anyInt(), any());
+    }
+
+    @Test
+    public void dpadDown_withNonShiftModifiersIsPassedToKeyListener() {
+        setUpWrappedMultilineInput(WRAPPED_TEXT_LINE_COUNT);
+        // Alt+Down or Ctrl+Down should retain default listener handling.
+        var event =
+                new KeyEvent(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_DPAD_DOWN,
+                        /* repeat= */ 0,
+                        KeyEvent.META_ALT_ON);
+
+        doReturn(true).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        verify(mViewOnKeyListener).onKey(mUrlBar, KeyEvent.KEYCODE_DPAD_DOWN, event);
+        verify(mUrlBar, never()).super_onKeyDown(anyInt(), any());
+    }
+
+    @Test
+    public void dpadDown_withShiftSelectsText() {
+        setUpWrappedMultilineInput(WRAPPED_TEXT_LINE_COUNT);
+        var event =
+                new KeyEvent(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_DPAD_DOWN,
+                        /* repeat= */ 0,
+                        KeyEvent.META_SHIFT_ON);
+        mUrlBar.setSelection(2);
+
+        // While moving between lines, super_onKeyDown handles the selection extension.
+        doReturn(true).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // When bottom line is reached, selection extends to the end of the text.
+        doReturn(false).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        assertEquals(2, mUrlBar.getSelectionStart());
+        assertEquals(WRAPPED_TEXT.length(), mUrlBar.getSelectionEnd());
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // Once at the end, Shift+Down is consumed and never navigates suggestions.
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, event));
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+    }
+
+    @Test
+    public void dpadUp_withShiftSelectsText() {
+        setUpWrappedMultilineInput(WRAPPED_TEXT_LINE_COUNT);
+        var event =
+                new KeyEvent(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_DPAD_UP,
+                        /* repeat= */ 0,
+                        KeyEvent.META_SHIFT_ON);
+        mUrlBar.setSelection(2, 4);
+
+        // While moving between lines, super_onKeyDown handles the selection extension.
+        doReturn(true).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, event));
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // When top line is reached, selection extends to the beginning of the text.
+        doReturn(false).when(mUrlBar).super_onKeyDown(anyInt(), any());
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, event));
+        assertEquals(2, mUrlBar.getSelectionStart());
+        assertEquals(0, mUrlBar.getSelectionEnd());
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+
+        // Once at the beginning, Shift+Up is consumed and never navigates suggestions.
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, event));
+        verify(mViewOnKeyListener, never()).onKey(any(), anyInt(), any());
+    }
+
+    @Test
+    public void numpadKeys_translatedToDpad() {
+        setUpWrappedMultilineInput(WRAPPED_TEXT_LINE_COUNT);
+        var numpadDownEvent = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_NUMPAD_2);
+        var numpadUpEvent = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_NUMPAD_8);
+
+        doReturn(true).when(mUrlBar).super_onKeyDown(anyInt(), any());
+
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_NUMPAD_2, numpadDownEvent));
+        verify(mUrlBar)
+                .super_onKeyDown(
+                        eq(KeyEvent.KEYCODE_DPAD_DOWN),
+                        argThat(e -> e.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN));
+
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_NUMPAD_8, numpadUpEvent));
+        verify(mUrlBar)
+                .super_onKeyDown(
+                        eq(KeyEvent.KEYCODE_DPAD_UP),
+                        argThat(e -> e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP));
     }
 
     /** Verifies that {@link UrlBar#dispatchKeyEvent} intercepts and handles the TAB key. */
@@ -1018,25 +1409,24 @@ public class UrlBarUnitTest {
     public void dispatchKeyEvent_tabInterceptionByKeyDownListener() {
         var event = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB);
 
-        var listener = mock(View.OnKeyListener.class);
-        mUrlBar.setKeyDownListener(listener);
+        mUrlBar.setKeyDownListener(mViewOnKeyListener);
 
         // Scenario 1: Listener consumes the TAB event.
         // We verify that dispatchKeyEvent returns true and the listener is called.
-        doReturn(true).when(listener).onKey(any(), anyInt(), any());
+        doReturn(true).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
         assertTrue(mUrlBar.dispatchKeyEvent(event));
-        verify(listener).onKey(mUrlBar, KeyEvent.KEYCODE_TAB, event);
+        verify(mViewOnKeyListener).onKey(mUrlBar, KeyEvent.KEYCODE_TAB, event);
 
-        clearInvocations(listener, mUrlBar);
+        clearInvocations(mViewOnKeyListener, mUrlBar);
 
         // Scenario 2: Listener does NOT consume the TAB event.
         // We verify that dispatchKeyEvent returns false, and the event falls through to standard
         // key handling (which might call the listener again in onKeyDown).
-        doReturn(false).when(listener).onKey(any(), anyInt(), any());
+        doReturn(false).when(mViewOnKeyListener).onKey(any(), anyInt(), any());
         assertFalse(mUrlBar.dispatchKeyEvent(event));
         // It gets called once in dispatchKeyEvent, and once in onKeyDown (via
         // super.dispatchKeyEvent).
-        verify(listener, times(2)).onKey(mUrlBar, KeyEvent.KEYCODE_TAB, event);
+        verify(mViewOnKeyListener, times(2)).onKey(mUrlBar, KeyEvent.KEYCODE_TAB, event);
     }
 
     @Test
@@ -1051,14 +1441,13 @@ public class UrlBarUnitTest {
                         KeyEvent.KEYCODE_DPAD_DOWN,
                         KeyEvent.KEYCODE_DEL);
 
-        var listener = mock(View.OnKeyListener.class);
-        mUrlBar.setKeyDownListener(listener);
+        mUrlBar.setKeyDownListener(mViewOnKeyListener);
 
         for (int keyCode : keysToCheck) {
             var event = new KeyEvent(KeyEvent.ACTION_UP, keyCode);
 
             assertFalse(mUrlBar.onKeyUp(keyCode, event));
-            verifyNoMoreInteractions(listener);
+            verifyNoMoreInteractions(mViewOnKeyListener);
 
             clearInvocations(mUrlBar);
         }
@@ -1089,11 +1478,17 @@ public class UrlBarUnitTest {
     public void horizontalFadingEdge_noFadeInWhenFocused() {
         measureAndLayoutUrlBar();
         mUrlBar.setScrollX(100);
-        mUrlBar.onFocusChanged(true, View.LAYOUT_DIRECTION_LTR, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true,
+                /* direction= */ View.LAYOUT_DIRECTION_LTR,
+                /* previouslyFocusedRect= */ null);
         assertFalse(mUrlBar.isHorizontalFadingEdgeEnabled());
 
         // NOTE: defocusing should restore fading edge.
-        mUrlBar.onFocusChanged(false, View.LAYOUT_DIRECTION_LTR, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.LAYOUT_DIRECTION_LTR,
+                /* previouslyFocusedRect= */ null);
         assertTrue(mUrlBar.isHorizontalFadingEdgeEnabled());
     }
 
@@ -1120,6 +1515,7 @@ public class UrlBarUnitTest {
      *
      * @param fontActualHeight the desired actual difference between top and the bottom pixel ever
      *     drawn by the font
+     * @return Expected font height scaled to fit URL bar constraints.
      */
     private float computeExpectedFontHeight(float fontActualHeight) {
         float lineHeightScaleFactor = LINE_HEIGHT_ELEGANT_FACTOR;
@@ -1186,7 +1582,8 @@ public class UrlBarUnitTest {
 
     @Test
     public void fixupTextDirection_unfocusedWithText() {
-        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         mUrlBar.setText("test");
         assertEquals(View.TEXT_DIRECTION_LTR, mLastTextDirection);
         assertEquals(View.TEXT_ALIGNMENT_TEXT_START, mLastTextAlignment);
@@ -1194,7 +1591,8 @@ public class UrlBarUnitTest {
 
     @Test
     public void fixupTextDirection_focusedWithText() {
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         mUrlBar.setText("test");
         assertEquals(View.TEXT_DIRECTION_INHERIT, mLastTextDirection);
         assertEquals(View.TEXT_ALIGNMENT_TEXT_START, mLastTextAlignment);
@@ -1202,7 +1600,8 @@ public class UrlBarUnitTest {
 
     @Test
     public void fixupTextDirection_unfocusedWithoutText() {
-        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         mUrlBar.setText("");
         assertEquals(View.TEXT_DIRECTION_INHERIT, mLastTextDirection);
         assertEquals(View.TEXT_ALIGNMENT_VIEW_START, mLastTextAlignment);
@@ -1210,7 +1609,8 @@ public class UrlBarUnitTest {
 
     @Test
     public void fixupTextDirection_focusedWithoutText() {
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         mUrlBar.setText("");
         assertEquals(View.TEXT_DIRECTION_INHERIT, mLastTextDirection);
         assertEquals(View.TEXT_ALIGNMENT_VIEW_START, mLastTextAlignment);
@@ -1232,31 +1632,33 @@ public class UrlBarUnitTest {
 
     @Test
     public void getTextWithAutocomplete_modelInitialized() {
-        AutocompleteEditTextModelBase model = mock(AutocompleteEditTextModelBase.class);
-        doReturn("model autocomplete text").when(model).getTextWithAutocomplete();
+        doReturn("model autocomplete text")
+                .when(mAutocompleteEditTextModelBase)
+                .getTextWithAutocomplete();
         mUrlBar.setText("user input");
-        mUrlBar.setModelForTesting(model);
+        mUrlBar.setModelForTesting(mAutocompleteEditTextModelBase);
         assertEquals("model autocomplete text", mUrlBar.getTextWithAutocomplete());
     }
 
     @Test
     public void getTextWithoutAutocomplete_modelInitialized() {
-        AutocompleteEditTextModelBase model = mock(AutocompleteEditTextModelBase.class);
-        doReturn("model non-autocomplete text").when(model).getTextWithoutAutocomplete();
+        doReturn("model non-autocomplete text")
+                .when(mAutocompleteEditTextModelBase)
+                .getTextWithoutAutocomplete();
         mUrlBar.setText("user input");
-        mUrlBar.setModelForTesting(model);
+        mUrlBar.setModelForTesting(mAutocompleteEditTextModelBase);
         assertEquals("model non-autocomplete text", mUrlBar.getTextWithoutAutocomplete());
     }
 
     @Test
-    @EnableFeatures(OmniboxFeatureList.MULTILINE_EDIT_FIELD)
     public void setInputIsMultilineEligible() {
-        // Permit line wrapping.
         mUrlBar.setAllowMultilineInput(true);
-
         // Mark current input as wrapping eligible.
         mUrlBar.setInputIsMultilineEligible(true);
-        mUrlBar.onFocusChanged(true, View.LAYOUT_DIRECTION_LTR, new Rect());
+        mUrlBar.onFocusChanged(
+                /* focused= */ true,
+                /* direction= */ View.LAYOUT_DIRECTION_LTR,
+                /* previouslyFocusedRect= */ new Rect());
         assertFalse(mUrlBar.isHorizontallyScrollable());
 
         // Mark current input as wrapping ineligible.
@@ -1264,58 +1666,105 @@ public class UrlBarUnitTest {
         assertTrue(mUrlBar.isHorizontallyScrollable());
 
         // Defocused omnibox - never multiline
-        mUrlBar.onFocusChanged(false, View.LAYOUT_DIRECTION_LTR, new Rect());
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.LAYOUT_DIRECTION_LTR,
+                /* previouslyFocusedRect= */ new Rect());
         mUrlBar.setInputIsMultilineEligible(true);
         assertTrue(mUrlBar.isHorizontallyScrollable());
 
-        // Suppress line wrapping.
+        // Disallow multiline input - never multiline
+        mUrlBar.onFocusChanged(
+                /* focused= */ true,
+                /* direction= */ View.LAYOUT_DIRECTION_LTR,
+                /* previouslyFocusedRect= */ new Rect());
         mUrlBar.setAllowMultilineInput(false);
-
-        // Mark current input as wrapping eligible.
-        mUrlBar.setInputIsMultilineEligible(true);
-        mUrlBar.onFocusChanged(true, View.LAYOUT_DIRECTION_LTR, new Rect());
         assertTrue(mUrlBar.isHorizontallyScrollable());
+
+        // Re-allow multiline input while focused and eligible
+        mUrlBar.setAllowMultilineInput(true);
+        assertFalse(mUrlBar.isHorizontallyScrollable());
     }
 
     @Test
     public void testTextWrappingCallback() {
-        Callback<Boolean> callback = MockitoHelper.mockCallback();
-        mUrlBar.setUrlTextWrappingChangeListener(callback);
+        mUrlBar.setUrlTextWrappingChangeListener(mTextWrappingCallback);
         doReturn(mLayout).when(mUrlBar).getLayout();
 
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.setAllowMultilineInput(true);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         measureAndLayoutUrlBar();
 
         // No single-line report (implied initial state).
         doReturn(1).when(mLayout).getLineCount();
-        mUrlBar.onTextChanged("text", 0, 0, 4);
+        mUrlBar.onTextChanged("text", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 4);
         RobolectricUtil.runAllBackgroundAndUi();
-        verify(callback, never()).onResult(anyBoolean());
-        clearInvocations(callback);
+        verify(mTextWrappingCallback, never()).onResult(anyBoolean());
+        clearInvocations(mTextWrappingCallback);
 
         // Report multi-line.
         doReturn(2).when(mLayout).getLineCount();
-        mUrlBar.onTextChanged("longer text", 0, 0, 11);
+        mUrlBar.onTextChanged(
+                "longer text", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 11);
         RobolectricUtil.runAllBackgroundAndUi();
-        verify(callback).onResult(true);
-        clearInvocations(callback);
+        verify(mTextWrappingCallback).onResult(true);
+        clearInvocations(mTextWrappingCallback);
 
         // No repeated callbacks.
-        mUrlBar.onTextChanged("longer text 2", 0, 0, 13);
+        mUrlBar.onTextChanged(
+                "longer text 2", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 13);
         RobolectricUtil.runAllBackgroundAndUi();
-        verify(callback, never()).onResult(anyBoolean());
+        verify(mTextWrappingCallback, never()).onResult(anyBoolean());
 
         // Report single-line again.
         doReturn(1).when(mLayout).getLineCount();
-        mUrlBar.onTextChanged("text", 0, 0, 4);
+        mUrlBar.onTextChanged("text", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 4);
         RobolectricUtil.runAllBackgroundAndUi();
-        verify(callback).onResult(false);
-        clearInvocations(callback);
+        verify(mTextWrappingCallback).onResult(false);
+        clearInvocations(mTextWrappingCallback);
 
         // No repeated callbacks.
-        mUrlBar.onTextChanged("text 2", 0, 0, 6);
+        mUrlBar.onTextChanged(
+                "text 2", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 6);
         RobolectricUtil.runAllBackgroundAndUi();
-        verify(callback, never()).onResult(anyBoolean());
+        verify(mTextWrappingCallback, never()).onResult(anyBoolean());
+    }
+
+    @Test
+    public void testTextWrappingCallback_deduplicatesRapidTextChanges() {
+        mUrlBar.setUrlTextWrappingChangeListener(mTextWrappingCallback);
+        doReturn(mLayout).when(mUrlBar).getLayout();
+
+        mUrlBar.setAllowMultilineInput(true);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        measureAndLayoutUrlBar();
+
+        doReturn(2).when(mLayout).getLineCount();
+        mUrlBar.onTextChanged("a", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 1);
+        mUrlBar.onTextChanged("ab", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 2);
+        mUrlBar.onTextChanged("abc", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 3);
+
+        RobolectricUtil.runAllBackgroundAndUi();
+        verify(mTextWrappingCallback).onResult(true);
+    }
+
+    @Test
+    public void testTextWrappingCallback_clearedOnDestroy() {
+        mUrlBar.setUrlTextWrappingChangeListener(mTextWrappingCallback);
+
+        mUrlBar.setAllowMultilineInput(true);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        measureAndLayoutUrlBar();
+
+        mUrlBar.onTextChanged(
+                "longer text", /* start= */ 0, /* lengthBefore= */ 0, /* lengthAfter= */ 11);
+        mUrlBar.destroy();
+
+        RobolectricUtil.runAllBackgroundAndUi();
+        verify(mTextWrappingCallback, never()).onResult(anyBoolean());
     }
 
     @Test
@@ -1327,20 +1776,27 @@ public class UrlBarUnitTest {
     @Test
     @DisableFeatures(OmniboxFeatureList.URL_BAR_WITHOUT_LIGATURES)
     public void testUrlBarWithoutLigaturesDisabled() {
-        assertNull(mUrlBar.getFontFeatureSettings());
+        // With the feature off the UrlBar does not set any font features of its own, but it still
+        // inherits the UI-wide defaults from the root TextAppearance style, which disables the
+        // "liga" and "calt" features for all Chrome Android UI text.
+        assertEquals(
+                mActivity.getString(R.string.default_font_feature_settings),
+                mUrlBar.getFontFeatureSettings());
     }
 
     @Test
-    @EnableFeatures(OmniboxFeatureList.MULTILINE_EDIT_FIELD)
     public void onFocusChanged_MultilineEligibility() {
         mUrlBar.setAllowMultilineInput(true);
-        mUrlBar.onFocusChanged(false, View.FOCUS_DOWN, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         assertTrue(mUrlBar.isHorizontallyScrollable());
 
-        mUrlBar.onFocusChanged(true, View.FOCUS_DOWN, null);
-        assertTrue(mUrlBar.isHorizontallyScrollable());
-
-        mUrlBar.setAllowMultilineInput(true);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         assertTrue(mUrlBar.isHorizontallyScrollable());
 
         mUrlBar.setInputIsMultilineEligible(true);
@@ -1351,7 +1807,10 @@ public class UrlBarUnitTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testApplyBoundsEllipsis_Enabled() {
         mUrlBar.setBoundsEllipsisEnabled(true);
-        mUrlBar.onFocusChanged(false, View.FOCUS_DOWN, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         mUrlBar.setText("www.example.com/path/subpath/very/long/url/that/exceeds/viewport");
         measureAndLayoutUrlBar();
 
@@ -1366,7 +1825,10 @@ public class UrlBarUnitTest {
     @DisableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testApplyBoundsEllipsis_Disabled() {
         mUrlBar.setBoundsEllipsisEnabled(true);
-        mUrlBar.onFocusChanged(false, View.FOCUS_DOWN, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         mUrlBar.setText("www.example.com/path/subpath/very/long/url/that/exceeds/viewport");
         measureAndLayoutUrlBar();
 
@@ -1380,7 +1842,10 @@ public class UrlBarUnitTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testApplyBoundsEllipsis_NotEnabledByContext() {
         mUrlBar.setBoundsEllipsisEnabled(false);
-        mUrlBar.onFocusChanged(false, View.FOCUS_DOWN, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         mUrlBar.setText("www.example.com/path/subpath/very/long/url/that/exceeds/viewport");
         measureAndLayoutUrlBar();
 
@@ -1394,7 +1859,10 @@ public class UrlBarUnitTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testApplyBoundsEllipsis_ClearOnFocus() {
         mUrlBar.setBoundsEllipsisEnabled(true);
-        mUrlBar.onFocusChanged(false, View.FOCUS_DOWN, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         mUrlBar.setText("www.example.com/path/subpath/very/long/url/that/exceeds/viewport");
         measureAndLayoutUrlBar();
 
@@ -1404,7 +1872,10 @@ public class UrlBarUnitTest {
         assertNotNull(spans);
         assertTrue(spans.length > 0);
 
-        mUrlBar.onFocusChanged(true, View.FOCUS_DOWN, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         spans = text.getSpans(0, text.length(), UrlBar.BoundsEllipsisSpan.class);
         assertTrue(spans == null || spans.length == 0);
     }
@@ -1413,7 +1884,10 @@ public class UrlBarUnitTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testLimitDisplayableLength_BoundsEllipsisAtEnd() {
         mUrlBar.setBoundsEllipsisEnabled(true);
-        mUrlBar.onFocusChanged(false, View.FOCUS_DOWN, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false,
+                /* direction= */ View.FOCUS_DOWN,
+                /* previouslyFocusedRect= */ null);
         mUrlBar.setText(SUPER_LONG_URL);
 
         Editable text = mUrlBar.getText();
@@ -1525,6 +1999,45 @@ public class UrlBarUnitTest {
     }
 
     @Test
+    public void onTextContextMenuItem_pasteAndGo() {
+        doReturn(true).when(mUrlBar).isFocused();
+        mUrlBar.setText("original text");
+        mUrlBar.setSelection(0, 8);
+        doReturn("pasted url").when(mTextContextMenuDelegate).getTextToPaste();
+
+        assertTrue(mUrlBar.onTextContextMenuItem(R.id.url_bar_paste_and_go));
+
+        assertEquals("pasted url", mUrlBar.getText().toString());
+        assertEquals(10, mUrlBar.getSelectionStart());
+        assertEquals(10, mUrlBar.getSelectionEnd());
+        verify(mUrlBarDelegate).onPerformPasteAndGo("pasted url");
+    }
+
+    @Test
+    public void onTextContextMenuItem_pasteAndGo_unfocused() {
+        doReturn(false).when(mUrlBar).isFocused();
+        mUrlBar.setText("original text");
+        doReturn("pasted").when(mTextContextMenuDelegate).getTextToPaste();
+
+        assertTrue(mUrlBar.onTextContextMenuItem(R.id.url_bar_paste_and_go));
+
+        assertEquals("original text", mUrlBar.getText().toString());
+        verify(mUrlBarDelegate, never()).onPerformPasteAndGo(any());
+    }
+
+    @Test
+    public void onTextContextMenuItem_pasteAndGo_noTextToPaste() {
+        doReturn(true).when(mUrlBar).isFocused();
+        mUrlBar.setText("original text");
+        doReturn(null).when(mTextContextMenuDelegate).getTextToPaste();
+
+        assertTrue(mUrlBar.onTextContextMenuItem(R.id.url_bar_paste_and_go));
+
+        assertEquals("original text", mUrlBar.getText().toString());
+        verify(mUrlBarDelegate, never()).onPerformPasteAndGo(any());
+    }
+
+    @Test
     public void onTextContextMenuItem_delete() {
         mUrlBar.setText("original text");
         mUrlBar.setSelection(0, 8);
@@ -1545,9 +2058,17 @@ public class UrlBarUnitTest {
     }
 
     @Test
+    public void onTextContextMenuItem_manageSearchEngines() {
+        mUrlBar.setManageSearchEnginesCallback(mRunnable);
+        assertTrue(mUrlBar.onTextContextMenuItem(R.id.url_bar_manage_search_engines));
+        verify(mRunnable).run();
+    }
+
+    @Test
     public void testClearTextSelection() {
         mUrlBar.setText("test selection");
-        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         doReturn(true).when(mUrlBar).isFocused();
         mUrlBar.setSelection(0, 4);
         assertEquals(0, mUrlBar.getSelectionStart());
@@ -1562,30 +2083,26 @@ public class UrlBarUnitTest {
 
     @Test
     public void testWindowFocusChanged_keyboardSuppressed() {
-        KeyboardVisibilityDelegate keyboardVisibilityDelegate =
-                mock(KeyboardVisibilityDelegate.class);
-        KeyboardVisibilityDelegate.setInstanceForTesting(keyboardVisibilityDelegate);
+        KeyboardVisibilityDelegate.setInstanceForTesting(mKeyboardVisibilityDelegate);
 
         doReturn(true).when(mUrlBar).isFocused();
         doReturn(true).when(mUrlBarDelegate).isKeyboardSuppressed();
 
-        mUrlBar.onWindowFocusChanged(true);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ true);
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
-        verify(keyboardVisibilityDelegate, never()).showKeyboard(any());
+        verify(mKeyboardVisibilityDelegate, never()).showKeyboard(any());
     }
 
     @Test
     public void testWindowFocusChanged_keyboardNotSuppressed() {
-        KeyboardVisibilityDelegate keyboardVisibilityDelegate =
-                mock(KeyboardVisibilityDelegate.class);
-        KeyboardVisibilityDelegate.setInstanceForTesting(keyboardVisibilityDelegate);
+        KeyboardVisibilityDelegate.setInstanceForTesting(mKeyboardVisibilityDelegate);
 
         doReturn(true).when(mUrlBar).isFocused();
         doReturn(false).when(mUrlBarDelegate).isKeyboardSuppressed();
 
-        mUrlBar.onWindowFocusChanged(true);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ true);
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
-        verify(keyboardVisibilityDelegate).showKeyboard(mUrlBar);
+        verify(mKeyboardVisibilityDelegate).showKeyboard(mUrlBar);
     }
 
     @Test
@@ -1594,18 +2111,18 @@ public class UrlBarUnitTest {
 
         // Window gains focus
         doReturn(true).when(mUrlBar).hasWindowFocus();
-        mUrlBar.onWindowFocusChanged(true);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ true);
         mUrlBar.setCursorVisible(true);
         assertTrue(mUrlBar.isCursorVisible());
 
         // Window loses focus
         doReturn(false).when(mUrlBar).hasWindowFocus();
-        mUrlBar.onWindowFocusChanged(false);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ false);
         assertFalse(mUrlBar.isCursorVisible());
 
         // Window gains focus again
         doReturn(true).when(mUrlBar).hasWindowFocus();
-        mUrlBar.onWindowFocusChanged(true);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ true);
         assertTrue(mUrlBar.isCursorVisible());
     }
 
@@ -1613,12 +2130,12 @@ public class UrlBarUnitTest {
     public void testCursorVisibility_WindowFocusGained_NotFocused() {
         doReturn(false).when(mUrlBar).isFocused();
         doReturn(false).when(mUrlBar).hasWindowFocus();
-        mUrlBar.onWindowFocusChanged(false);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ false);
         mUrlBar.setCursorVisible(true);
         assertFalse(mUrlBar.isCursorVisible());
 
         doReturn(true).when(mUrlBar).hasWindowFocus();
-        mUrlBar.onWindowFocusChanged(true);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ true);
         assertFalse(mUrlBar.isCursorVisible());
     }
 
@@ -1626,13 +2143,24 @@ public class UrlBarUnitTest {
     public void testCursorVisibility_SetVisible_NoWindowFocus() {
         doReturn(true).when(mUrlBar).isFocused();
         doReturn(false).when(mUrlBar).hasWindowFocus();
-        mUrlBar.onWindowFocusChanged(false);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ false);
 
         mUrlBar.setCursorVisible(true);
         assertFalse(mUrlBar.isCursorVisible());
 
         doReturn(true).when(mUrlBar).hasWindowFocus();
-        mUrlBar.onWindowFocusChanged(true);
+        mUrlBar.onWindowFocusChanged(/* hasWindowFocus= */ true);
+        assertTrue(mUrlBar.isCursorVisible());
+    }
+
+    @Test
+    public void testCursorVisibility_Selected() {
+        setUpCursorVisible();
+
+        mUrlBar.setSelected(false);
+        assertFalse(mUrlBar.isCursorVisible());
+
+        mUrlBar.setSelected(true);
         assertTrue(mUrlBar.isCursorVisible());
     }
 
@@ -1643,11 +2171,27 @@ public class UrlBarUnitTest {
 
         // 1. Verify that setting a selection before the autocomplete clears it.
         verifySelectionState(
-                "test", "ing is fun", "foo.com", 1, 1, false, "test", "test", "foo.com");
+                "test",
+                "ing is fun",
+                "foo.com",
+                /* selectionStart= */ 1,
+                /* selectionEnd= */ 1,
+                /* expectedHasAutocomplete= */ false,
+                "test",
+                "test",
+                "foo.com");
 
         // 2. Verify that setting a selection range before the autocomplete clears it.
         verifySelectionState(
-                "test", "ing is fun", "foo.com", 0, 4, false, "test", "test", "foo.com");
+                "test",
+                "ing is fun",
+                "foo.com",
+                /* selectionStart= */ 0,
+                /* selectionEnd= */ 4,
+                /* expectedHasAutocomplete= */ false,
+                "test",
+                "test",
+                "foo.com");
 
         // 3. Verify that setting a selection range that covers a portion of the non-autocomplete
         // and autocomplete text does not delete the autocomplete text.
@@ -1655,9 +2199,9 @@ public class UrlBarUnitTest {
                 "test",
                 "ing_is_fun",
                 "foo.com",
-                2,
-                5,
-                false,
+                /* selectionStart= */ 2,
+                /* selectionEnd= */ 5,
+                /* expectedHasAutocomplete= */ false,
                 "testing_is_fun",
                 "testing_is_fun",
                 "foo.com");
@@ -1668,9 +2212,9 @@ public class UrlBarUnitTest {
                 "test",
                 "ing_is_fun",
                 "foo.com",
-                0,
-                14,
-                false,
+                /* selectionStart= */ 0,
+                /* selectionEnd= */ 14,
+                /* expectedHasAutocomplete= */ false,
                 "testing_is_fun",
                 "testing_is_fun",
                 "foo.com");
@@ -1681,9 +2225,47 @@ public class UrlBarUnitTest {
                 "test",
                 "ing_is_fun",
                 "foo.com",
-                14,
-                14,
-                false,
+                /* selectionStart= */ 14,
+                /* selectionEnd= */ 14,
+                /* expectedHasAutocomplete= */ false,
+                "testing_is_fun",
+                "testing_is_fun",
+                "foo.com");
+
+        // 6. Verify that setting a selection in the middle of the autocomplete text does not delete
+        // the autocomplete text.
+        verifySelectionState(
+                "test",
+                "ing_is_fun",
+                "foo.com",
+                /* selectionStart= */ 9,
+                /* selectionEnd= */ 9,
+                /* expectedHasAutocomplete= */ false,
+                "testing_is_fun",
+                "testing_is_fun",
+                "foo.com");
+
+        // 7. Verify that setting a selection range in the middle of the autocomplete text does not
+        // delete the autocomplete text.
+        verifySelectionState(
+                "test",
+                "ing_is_fun",
+                "foo.com",
+                /* selectionStart= */ 8,
+                /* selectionEnd= */ 11,
+                /* expectedHasAutocomplete= */ false,
+                "testing_is_fun",
+                "testing_is_fun",
+                "foo.com");
+
+        // 8. Select autocomplete text.
+        verifySelectionState(
+                "test",
+                "ing_is_fun",
+                "foo.com",
+                /* selectionStart= */ 4,
+                /* selectionEnd= */ 14,
+                /* expectedHasAutocomplete= */ false,
                 "testing_is_fun",
                 "testing_is_fun",
                 "foo.com");
@@ -1713,7 +2295,8 @@ public class UrlBarUnitTest {
     public void testOnTouchEvent_UnfocusedSpanRemovedOnTouchDown() {
         OmniboxCapabilities.setHasDesktopExperienceForTesting(true);
 
-        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         assertFalse(mUrlBar.isFocused());
 
         String url = SHORT_DOMAIN + LONG_PATH;
@@ -1726,7 +2309,14 @@ public class UrlBarUnitTest {
         assertEquals(NUMBER_OF_VISIBLE_CHARACTERS, text.getSpanStart(spansBefore[0]));
         assertEquals(url.length(), text.getSpanEnd(spansBefore[0]));
 
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_DOWN,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
 
         BoundsEllipsisSpan[] spansAfter = text.getSpans(0, text.length(), BoundsEllipsisSpan.class);
         assertEquals(0, spansAfter.length);
@@ -1736,7 +2326,8 @@ public class UrlBarUnitTest {
     public void testOnTouchEvent_VeryLongUrlReTruncatedOnTouchDown() {
         OmniboxCapabilities.setHasDesktopExperienceForTesting(true);
 
-        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         assertFalse(mUrlBar.isFocused());
 
         mUrlBar.setTextWithTruncation(SUPER_LONG_URL, UrlBar.ScrollType.SCROLL_TO_TLD, 10);
@@ -1744,7 +2335,14 @@ public class UrlBarUnitTest {
         BoundsEllipsisSpan[] spansBefore =
                 text.getSpans(0, text.length(), BoundsEllipsisSpan.class);
 
-        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
+        mUrlBar.onTouchEvent(
+                MotionEvent.obtain(
+                        /* downTime= */ 0,
+                        /* eventTime= */ 0,
+                        MotionEvent.ACTION_DOWN,
+                        /* x= */ 0,
+                        /* y= */ 0,
+                        /* metaState= */ 0));
 
         EllipsisSpan[] spansAfter = text.getSpans(0, text.length(), EllipsisSpan.class);
         assertEquals(1, spansAfter.length);
@@ -1754,5 +2352,248 @@ public class UrlBarUnitTest {
         // SUPER_LONG_URL should still be truncated for performance.
         assertTrue(spanStart > NUMBER_OF_VISIBLE_CHARACTERS);
         assertEquals(SUPER_LONG_URL.length() - (MAX_DISPLAYABLE_LENGTH / 2), spanEnd);
+    }
+
+    @Test
+    public void testSetTextWithTruncation_identicalText_noReset() {
+        mUrlBar.setText("hello");
+        Editable textBefore = mUrlBar.getText();
+        mUrlBar.setTextWithTruncation("hello", UrlBar.ScrollType.SCROLL_TO_TLD, 5);
+        Editable textAfter = mUrlBar.getText();
+        assertSame(textBefore, textAfter);
+    }
+
+    @Test
+    public void testSetTextWithTruncation_identicalUrlEmphasis_noReset() {
+        SpannableStringBuilder firstText = new SpannableStringBuilder("hello");
+        firstText.setSpan(
+                new UrlEmphasisColorSpan(Color.BLACK),
+                0,
+                firstText.length(),
+                Editable.SPAN_INCLUSIVE_EXCLUSIVE);
+        mUrlBar.setText(firstText);
+        Editable textBefore = mUrlBar.getText();
+
+        SpannableStringBuilder secondText = new SpannableStringBuilder("hello");
+        secondText.setSpan(
+                new UrlEmphasisColorSpan(Color.BLACK),
+                0,
+                secondText.length(),
+                Editable.SPAN_INCLUSIVE_EXCLUSIVE);
+        mUrlBar.setTextWithTruncation(secondText, UrlBar.ScrollType.SCROLL_TO_TLD, 5);
+
+        assertSame(textBefore, mUrlBar.getText());
+    }
+
+    @Test
+    public void testSetTextWithTruncation_identicalLongFocusedText_noReset() {
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        mUrlBar.setText(SUPER_LONG_URL);
+        Editable textBefore = mUrlBar.getText();
+        assertEquals(
+                1, textBefore.getSpans(0, textBefore.length(), EllipsisSpan.class).length);
+
+        mUrlBar.setTextWithTruncation(
+                SUPER_LONG_URL, UrlBar.ScrollType.SCROLL_TO_TLD, SHORT_DOMAIN.length());
+
+        assertSame(textBefore, mUrlBar.getText());
+    }
+
+    @Test
+    public void testSetTextWithTruncation_sameTextDifferentUrlEmphasis_updatesText() {
+        SpannableStringBuilder blackText = new SpannableStringBuilder("hello");
+        blackText.setSpan(
+                new UrlEmphasisColorSpan(Color.BLACK),
+                0,
+                blackText.length(),
+                Editable.SPAN_INCLUSIVE_EXCLUSIVE);
+        mUrlBar.setText(blackText);
+
+        SpannableStringBuilder whiteText = new SpannableStringBuilder("hello");
+        whiteText.setSpan(
+                new UrlEmphasisColorSpan(Color.WHITE),
+                0,
+                whiteText.length(),
+                Editable.SPAN_INCLUSIVE_EXCLUSIVE);
+        mUrlBar.setTextWithTruncation(whiteText, UrlBar.ScrollType.SCROLL_TO_TLD, 5);
+
+        Editable textAfter = mUrlBar.getText();
+        UrlEmphasisColorSpan[] spans =
+                textAfter.getSpans(0, textAfter.length(), UrlEmphasisColorSpan.class);
+        assertEquals(1, spans.length);
+        assertEquals(Color.WHITE, spans[0].getForegroundColor());
+    }
+
+    @Test
+    public void testSetTextWithTruncation_sameTextWithoutUrlEmphasis_updatesText() {
+        SpannableStringBuilder emphasizedText = new SpannableStringBuilder("hello");
+        emphasizedText.setSpan(
+                new UrlEmphasisColorSpan(Color.BLACK),
+                0,
+                emphasizedText.length(),
+                Editable.SPAN_INCLUSIVE_EXCLUSIVE);
+        mUrlBar.setText(emphasizedText);
+
+        mUrlBar.setTextWithTruncation("hello", UrlBar.ScrollType.SCROLL_TO_TLD, 5);
+
+        Editable textAfter = mUrlBar.getText();
+        assertEquals(
+                0, textAfter.getSpans(0, textAfter.length(), UrlEmphasisColorSpan.class).length);
+    }
+
+    @Test
+    public void testBringPointIntoView_unfocused_suppressedByDefault() {
+        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.setText("https://example.com");
+
+        assertFalse(mUrlBar.bringPointIntoView(5));
+    }
+
+    @Test
+    public void testBringPointIntoView_unfocused_pointerDragWithoutSelection_suppressed() {
+        OmniboxCapabilities.setHasDesktopExperienceForTesting(true);
+        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.setText("https://example.com");
+
+        // Touch down activates pointer drag.
+        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
+        mUrlBar.setSelection(5, 5);
+
+        assertFalse(mUrlBar.bringPointIntoView(5));
+    }
+
+    @Test
+    public void testBringPointIntoView_unfocused_pointerDragWithSelection_allowed() {
+        OmniboxCapabilities.setHasDesktopExperienceForTesting(true);
+        mUrlBar.onFocusChanged(false, 0, null);
+        mUrlBar.setText("https://example.com");
+
+        // Touch down activates pointer drag, and non-empty selection allows drag-scrolling.
+        mUrlBar.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0, 0, 0));
+        mUrlBar.setSelection(0, 5);
+
+        mUrlBar.bringPointIntoView(5);
+        verify(mUrlBar).bringPointIntoView(5);
+    }
+
+    @Test
+    public void testBringPointIntoView_focused_selectAll_suppressed() {
+        String text = "https://example.com";
+        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.setText(text);
+        mUrlBar.setSelection(0, text.length());
+
+        assertFalse(mUrlBar.bringPointIntoView(5));
+    }
+
+    @Test
+    public void testBringPointIntoView_focused_partialSelection_allowed() {
+        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.setText("https://example.com");
+        mUrlBar.setSelection(0, 5);
+
+        mUrlBar.bringPointIntoView(5);
+        verify(mUrlBar).bringPointIntoView(5);
+    }
+
+    @Test
+    public void testBringPointIntoView_focused_emptyText_allowed() {
+        mUrlBar.onFocusChanged(true, 0, null);
+        mUrlBar.setText("");
+        mUrlBar.setSelection(0, 0);
+
+        mUrlBar.bringPointIntoView(0);
+        verify(mUrlBar).bringPointIntoView(0);
+    }
+
+    @Test
+    public void testTextWidth_withShortTextAndHintFallback() {
+        mUrlBar.setText("");
+        mUrlBar.setHint("Search or type URL");
+        int hintWidth = mUrlBar.getTextWidth();
+        assertTrue(hintWidth > 0);
+
+        mUrlBar.setText("https://google.com");
+        int textWidth = mUrlBar.getTextWidth();
+        assertTrue(textWidth > 0);
+    }
+
+    @Test
+    public void testTextWidth_ignoresBoundsEllipsisSpanToPreventLayoutLoop() {
+        String text = "https://example.com/a_fairly_long_url_that_exceeds_screen_width";
+        mUrlBar.setText(text);
+        int unspannedWidth = mUrlBar.getTextWidth();
+
+        SpannableStringBuilder spannable = new SpannableStringBuilder(text);
+        spannable.setSpan(
+                UrlBar.BoundsEllipsisSpan.INSTANCE,
+                10,
+                text.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        mUrlBar.setText(spannable);
+        int widthWithSpan = mUrlBar.getTextWidth();
+
+        assertEquals(unspannedWidth, widthWithSpan);
+    }
+
+    @Test
+    public void testTextWidth_shapesOnlyTheSampledPrefixOfLongText() {
+        mUrlBar.setText(SUPER_LONG_URL);
+
+        mUrlBar.getTextWidth();
+
+        verify(mPaint, never()).measureText(SUPER_LONG_URL);
+        verify(mPaint).measureText(sampledPrefixOfSuperLongUrl());
+    }
+
+    @Test
+    public void testTextWidth_extrapolatesSampledPrefixToFullLength() {
+        mUrlBar.setText(SUPER_LONG_URL);
+        String prefix = sampledPrefixOfSuperLongUrl();
+        double sampledWidth = mUrlBar.getPaint().measureText(prefix);
+
+        int expectedWidth =
+                (int) Math.ceil(sampledWidth * SUPER_LONG_URL.length() / prefix.length());
+        assertEquals(expectedWidth, mUrlBar.getTextWidth());
+    }
+
+    @Test
+    public void testTextWidth_cachingAndInvalidation() {
+        mUrlBar.setText("https://google.com");
+        int initialWidth = mUrlBar.getTextWidth();
+        assertEquals(initialWidth, mUrlBar.getTextWidth());
+        verify(mPaint).measureText("https://google.com");
+
+        mUrlBar.setText("https://chromium.org/subpath");
+        int newWidth = mUrlBar.getTextWidth();
+        assertTrue(newWidth > initialWidth);
+        verify(mPaint).measureText("https://chromium.org/subpath");
+    }
+
+    @Test
+    public void testTextWidth_doesNotSampleHalfOfASurrogatePair() {
+        String prefix = "a".repeat(UrlBar.MAX_URL_LENGTH_FOR_MEASUREMENT - 1);
+        // The emoji straddles the sampling boundary, so only the preceding text may be measured.
+        mUrlBar.setText(prefix + GRINNING_FACE_EMOJI + "trailing");
+
+        mUrlBar.getTextWidth();
+
+        verify(mPaint).measureText(prefix);
+    }
+
+    @Test
+    // Android 14+ truncates TextView content to a few thousand characters, which is far too short
+    // to extrapolate past the ceiling, so pin this to a platform version that keeps the full text.
+    @Config(sdk = Build.VERSION_CODES.Q)
+    public void testTextWidth_clampsExtrapolatedWidthOfEnormousText() {
+        // The stubbed paint reports 10px per character, so this extrapolates past the ceiling.
+        mUrlBar.setText("a".repeat(UrlBar.MAX_REPORTED_TEXT_WIDTH_PX / 5));
+
+        assertEquals(UrlBar.MAX_REPORTED_TEXT_WIDTH_PX, mUrlBar.getTextWidth());
+    }
+
+    private static String sampledPrefixOfSuperLongUrl() {
+        return SUPER_LONG_URL.substring(0, UrlBar.MAX_URL_LENGTH_FOR_MEASUREMENT);
     }
 }

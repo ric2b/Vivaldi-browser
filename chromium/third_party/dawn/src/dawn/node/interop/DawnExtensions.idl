@@ -56,9 +56,6 @@ enum WGSLLanguageFeatureName {
 // ============================================================================
 
 enum GPUFeatureName {
-    "atomic-vec2u-min-max",
-    "subgroup-size-control",
-    "texture-compression-unaligned",
 }
 
 // ============================================================================
@@ -153,3 +150,6 @@ interface GPUComputePassEncoder {
 dictionary GPURenderPassDescriptor {
     GPUResourceTable resourceTable;
 }
+dictionary GPURenderBundleEncoderDescriptor {
+    bool usesResourceTable = false;
+};

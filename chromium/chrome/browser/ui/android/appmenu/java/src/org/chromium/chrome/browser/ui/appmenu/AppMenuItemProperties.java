@@ -43,6 +43,10 @@ public class AppMenuItemProperties {
     public static final WritableObjectPropertyKey<CharSequence> TITLE_CONDENSED =
             new WritableObjectPropertyKey<>("TITLE_CONDENSED");
 
+    /** The max lines of the title. */
+    public static final WritableIntPropertyKey TITLE_MAX_LINES =
+            new WritableIntPropertyKey("TITLE_MAX_LINES");
+
     /** Whether the menu item is enabled. */
     public static final WritableBooleanPropertyKey ENABLED =
             new WritableBooleanPropertyKey("ENABLED");
@@ -82,12 +86,28 @@ public class AppMenuItemProperties {
     public static final WritableBooleanPropertyKey ICON_NO_TINT =
             new WritableBooleanPropertyKey("ICON_NO_TINT");
 
+    /** Vivaldi VAB-13872: Text of the status pill at the end of the row. Null for no pill. */
+    public static final WritableObjectPropertyKey<CharSequence> PILL_TEXT =
+            new WritableObjectPropertyKey<>("PILL_TEXT");
+
+    /** Vivaldi VAB-13872: Whether the status pill is shown in its highlighted style. */
+    public static final WritableBooleanPropertyKey PILL_ACTIVE =
+            new WritableBooleanPropertyKey("PILL_ACTIVE");
+
     /** The supplier for the icon for the menu item. */
     public static final WritableObjectPropertyKey<LazyOneshotSupplier<Drawable>> ICON_SUPPLIER =
             new WritableObjectPropertyKey<>("ICON_SUPPLIER");
 
+    /** The start margin for the end icon. */
+    public static final WritableIntPropertyKey END_ICON_MARGIN_START =
+            new WritableIntPropertyKey("END_ICON_MARGIN_START");
+
+    /** The end icon for the menu item. */
+    public static final WritableObjectPropertyKey<Drawable> END_ICON =
+            new WritableObjectPropertyKey<>("END_ICON");
+
     /** The the menu item's position in the menu. */
-    static final WritableIntPropertyKey POSITION = new WritableIntPropertyKey("POSITION");
+    public static final WritableIntPropertyKey POSITION = new WritableIntPropertyKey("POSITION");
 
     /** The click handler for the menu item. */
     public static final WritableObjectPropertyKey<@Nullable AppMenuClickHandler> CLICK_HANDLER =
@@ -139,6 +159,7 @@ public class AppMenuItemProperties {
                 TITLE,
                 TITLE_ID,
                 TITLE_CONDENSED,
+                TITLE_MAX_LINES,
                 ENABLED,
                 HIGHLIGHTED,
                 CHECKABLE,
@@ -155,6 +176,10 @@ public class AppMenuItemProperties {
                 MENU_ICON_AT_START,
                 ADDITIONAL_ICONS,
                 ICON_NO_TINT,
-                ICON_SUPPLIER
+                ICON_SUPPLIER,
+                END_ICON_MARGIN_START,
+                END_ICON,
+                PILL_TEXT, // Vivaldi
+                PILL_ACTIVE // Vivaldi
             };
 }

@@ -12,14 +12,17 @@ IOSContextualSearchService::IOSContextualSearchService(
     TemplateURLService* template_url_service,
     variations::VariationsClient* variations_client,
     version_info::Channel channel,
-    const std::string& locale)
-    : contextual_search::ContextualSearchService(identity_manager,
-                                                 url_loader_factory,
-                                                 template_url_service,
-                                                 variations_client,
-                                                 channel,
-                                                 locale,
-                                                 /*tab_validator=*/nullptr) {
+    const std::string& locale,
+    GetAuthHeadersCallback get_auth_headers_callback)
+    : contextual_search::ContextualSearchService(
+          identity_manager,
+          url_loader_factory,
+          template_url_service,
+          variations_client,
+          channel,
+          locale,
+          /*tab_validator=*/nullptr,
+          std::move(get_auth_headers_callback)) {
   // TODO(crbug.com/514803722): Implement and pass TabValidator for iOS.
 }
 
@@ -33,5 +36,5 @@ IOSContextualSearchService::CreateComposeboxQueryController(
   return std::make_unique<ComposeboxQueryControllerIOS>(
       identity_manager_, url_loader_factory_, channel_, locale_,
       template_url_service_, variations_client_,
-      std::move(query_controller_config_params));
+      std::move(query_controller_config_params), get_auth_headers_callback_);
 }

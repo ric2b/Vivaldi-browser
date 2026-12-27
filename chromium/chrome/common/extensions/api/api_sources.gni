@@ -23,20 +23,21 @@ schema_sources_ = [
   "downloads_internal.webidl",
   "downloads.webidl",
   "enterprise_hardware_platform.webidl",
+  "enterprise_webrtc.webidl",
   "font_settings.json",
   "gcm.json",
   "glic_private.webidl",
   "history.json",
   "identity.webidl",
   "instance_id.json",
-  "notifications.idl",
+  "notifications.webidl",
   "omnibox.json",
   "page_capture.json",
-  "permissions.json",
   "processes.idl",
   "reading_list.webidl",
   "search.idl",
   "sessions.json",
+  "side_panel.idl",
   "tab_capture.idl",
   "tab_groups.json",
   "tabs.json",
@@ -87,12 +88,11 @@ if (enable_extensions) {
     "experimental_ai_data.webidl",
     "image_writer_private.webidl",
     "indigo_private.webidl",
-    "language_settings_private.idl",
-    "passwords_private.idl",
+    "language_settings_private.webidl",
+    "passwords_private.webidl",
     "resources_private.idl",
     "safe_browsing_private.idl",
     "settings_private.idl",
-    "side_panel.idl",
     "system_private.json",
 
     # Despite the name, these APIs do not rely on any WebRTC-specific bits and
@@ -123,12 +123,7 @@ if (enable_extensions) {
       "enterprise_platform_keys.webidl",
       "enterprise_platform_keys_internal.webidl",
       "enterprise_platform_keys_private.json",
-      "file_manager_private.idl",
-      "file_manager_private_internal.webidl",
-      "file_system_provider.webidl",
-      "file_system_provider_internal.idl",
-      "image_loader_private.idl",
-      "input_method_private.json",
+      "image_loader_private.webidl",
       "login.webidl",
       "login_screen_storage.webidl",
       "login_screen_ui.webidl",
@@ -138,7 +133,6 @@ if (enable_extensions) {
       "platform_keys_internal.idl",
       "quick_unlock_private.idl",
       "smart_card_provider_private.idl",
-      "speech_recognition_private.idl",
       "system_log.idl",
       "terminal_private.json",
       "users_private.idl",
@@ -174,6 +168,15 @@ if (enable_extensions) {
       "media_player_private.json",
     ]
   }
+}
+
+# Vivaldi: MV2 extensions stay supported (VB-130324), so desktop-android needs
+# the MV2 action schemas that are otherwise only built with enable_extensions.
+if (!enable_extensions) {
+  uncompiled_sources_ += [
+    "browser_action.json",
+    "page_action.json",
+  ]
 }
 
 chrome_extensions_api_schema_sources = get_path_info(schema_sources_, "abspath")

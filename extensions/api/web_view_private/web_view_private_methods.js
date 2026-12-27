@@ -22,6 +22,7 @@ var VIVALDI_WEB_VIEW_API_METHODS = [
   'discardPage',
   'getPageHistory',
   'getThumbnail',
+  'resetPageScale',
   'setIsFullscreen',
   'showPageInfo',
   'sendRequest',

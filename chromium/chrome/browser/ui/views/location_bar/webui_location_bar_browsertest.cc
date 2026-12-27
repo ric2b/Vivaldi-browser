@@ -4,24 +4,35 @@
 
 #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
 
+#include <utility>
+
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
-#include "build/build_config.h"
+#include "chrome/browser/bookmarks/bookmark_model_factory.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/find_bar/find_bar_controller.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/omnibox/omnibox_view.h"
 #include "chrome/browser/ui/page_action/action_ids.h"
 #include "chrome/browser/ui/page_action/page_action_controller.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
+#include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/page_action/test_support/page_action_test_accessor.h"
 #include "chrome/browser/ui/views/page_action/webui_page_action_control.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
@@ -29,14 +40,28 @@
 #include "chrome/browser/ui/waap/initial_web_ui_manager.h"
 #include "chrome/browser/ui/webui/webui_toolbar/utils/toolbar_button_utils.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/test/bookmark_test_helpers.h"
+#include "components/content_settings/browser/page_specific_content_settings.h"
+#include "components/find_in_page/find_types.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_navigation_observer.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#include "ui/base/clipboard/test/test_clipboard.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_provider_manager.h"
+#include "ui/color/color_recipe.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/webui/tracked_element/tracked_element_web_ui.h"
 #include "url/gurl.h"
 
@@ -55,6 +80,32 @@ class TestLocationBarObserver : public LocationBar::Observer {
  private:
   base::OnceClosure on_bounds_changed_;
 };
+
+constexpr char kCheckContentSettingIconShowingLabelScript[] = R"(
+      (() => {
+        const icons = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('content-settings-icons')?.
+            shadowRoot?.querySelectorAll('content-setting-icon') || []
+        );
+        return icons.length > 0 && icons.some(icon => {
+          return icon.hasAttribute('should-show-label');
+        });
+      })()
+)";
+
+constexpr char kCheckHasContentSettingIconScript[] = R"(
+      (() => {
+        const icons = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('content-settings-icons')?.
+            shadowRoot?.querySelectorAll('content-setting-icon') || []
+        );
+        return icons.length > 0;
+      })()
+)";
 
 class WebUILocationBarBrowserTest : public InProcessBrowserTest {
  public:
@@ -158,7 +209,7 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, Bounds) {
 IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, BasicOmniboxState) {
   WaitForInitialWebUIToolbar(browser());
   LocationBar* location_bar = GetLocationBar();
-  auto* tab_strip_model = browser()->tab_strip_model();
+  auto* tab_strip_model = browser()->GetTabStripModel();
 
   auto* omnibox = location_bar->GetOmniboxView();
   ASSERT_TRUE(omnibox);
@@ -184,28 +235,42 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, BasicOmniboxState) {
 IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, LocationIcon) {
   WaitForInitialWebUIToolbar(browser());
   LocationBar* location_bar = GetLocationBar();
+  location_bar->UpdateWithoutTabRestore();
   auto* omnibox = location_bar->GetOmniboxView();
   ASSERT_TRUE(omnibox);
   EXPECT_EQ("about:blank", base::UTF16ToUTF8(omnibox->GetText()));
 
   const char kGetIcon[] = R"(
-      document.querySelector('toolbar-app')?.
-        shadowRoot?.querySelector('location-bar')?.
-        shadowRoot?.querySelector('location-icon')?.
-        shadowRoot?.querySelector('icon-from-table')?.
-        shadowRoot?.querySelector('cr-icon')?.
-        icon;
+      (() => {
+        const locIcon = document.querySelector('toolbar-app')?.
+          shadowRoot?.querySelector('location-bar')?.
+          shadowRoot?.querySelector('location-icon');
+        if (!locIcon) return "";
+        if (locIcon.hasAttribute('glow-up-active')) {
+          return locIcon.shadowRoot?.querySelector('cr-icon#icon')?.icon || "";
+        }
+        return locIcon.shadowRoot?.querySelector('icon-from-table')?.
+          shadowRoot?.querySelector('cr-icon')?.
+          icon || "";
+      })()
     )";
 
-  EXPECT_EQ("webui-toolbar:info",
-            content::EvalJs(GetWebUIToolbarWebContents(), kGetIcon));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    std::string icon =
+        content::EvalJs(GetWebUIToolbarWebContents(), kGetIcon).ExtractString();
+    return icon == "webui-toolbar:info" ||
+           icon == "webui-toolbar:info_glow_up_forward" ||
+           icon == "webui-toolbar:info_glow_up_reverse";
+  }));
 
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(browser(), GURL("chrome://version")));
   EXPECT_EQ("chrome://version", base::UTF16ToUTF8(omnibox->GetText()));
 
-  EXPECT_EQ("webui-toolbar:chrome_product",
-            content::EvalJs(GetWebUIToolbarWebContents(), kGetIcon));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(), kGetIcon)
+               .ExtractString() == "webui-toolbar:chrome_product";
+  }));
 }
 
 IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, PageActionNavigation) {
@@ -214,7 +279,7 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, PageActionNavigation) {
   auto& control = location_bar->page_action_control();
 
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   tabs::TabInterface* tab = tabs::TabInterface::GetFromContents(web_contents);
   auto* controller = tab->GetTabFeatures()->page_action_controller();
 
@@ -224,12 +289,53 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, PageActionNavigation) {
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(browser(), GURL("chrome://version")));
 
-  web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+  web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
   tab = tabs::TabInterface::GetFromContents(web_contents);
   controller = tab->GetTabFeatures()->page_action_controller();
 
   controller->Show(kActionAiMode);
   EXPECT_FALSE(control.GetPageActionStates().empty());
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       PageActionTestAccessorChipVisibility) {
+  WaitForInitialWebUIToolbar(browser());
+  content::WebContents* web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  tabs::TabInterface* tab = tabs::TabInterface::GetFromContents(web_contents);
+  auto* controller = tab->GetTabFeatures()->page_action_controller();
+
+  actions::ActionId action_id = kActionAiMode;
+  page_actions::PageActionTestAccessor accessor(browser(), action_id);
+
+  // Initially, the page action is not visible.
+  EXPECT_FALSE(accessor.GetVisible());
+  EXPECT_FALSE(accessor.ShouldShowSuggestionChip());
+  EXPECT_FALSE(accessor.IsIconVisible());
+
+  // Show as an icon (not a chip).
+  controller->Show(action_id);
+  EXPECT_TRUE(accessor.GetVisible());
+  EXPECT_FALSE(accessor.ShouldShowSuggestionChip());
+  EXPECT_TRUE(accessor.IsIconVisible());
+
+  // Show suggestion chip.
+  controller->ShowSuggestionChip(action_id);
+  EXPECT_TRUE(accessor.GetVisible());
+  EXPECT_TRUE(accessor.ShouldShowSuggestionChip());
+  EXPECT_FALSE(accessor.IsIconVisible());
+
+  // Hide the suggestion chip back to icon mode.
+  controller->HideSuggestionChip(action_id);
+  EXPECT_TRUE(accessor.GetVisible());
+  EXPECT_FALSE(accessor.ShouldShowSuggestionChip());
+  EXPECT_TRUE(accessor.IsIconVisible());
+
+  // Hide the page action completely.
+  controller->Hide(action_id);
+  EXPECT_FALSE(accessor.GetVisible());
+  EXPECT_FALSE(accessor.ShouldShowSuggestionChip());
+  EXPECT_FALSE(accessor.IsIconVisible());
 }
 
 // Display all available page actions and check that a button is rendered.
@@ -239,7 +345,7 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, AllPageActionsPresent) {
   auto& control = location_bar->page_action_control();
 
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   tabs::TabInterface* tab = tabs::TabInterface::GetFromContents(web_contents);
   auto* controller = tab->GetTabFeatures()->page_action_controller();
 
@@ -257,7 +363,7 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, AllPageActionsPresent) {
     }
     // Enable and make the action item visible.
     actions::ActionItem* action_item = actions::ActionManager::Get().FindAction(
-        action_id, browser()->GetActions()->root_action_item());
+        action_id, BrowserActions::From(browser())->root_action_item());
     if (action_item) {
       action_item->SetVisible(true);
       action_item->SetEnabled(true);
@@ -282,26 +388,32 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, AllPageActionsPresent) {
               if (!icon.state || icon.state.pageActionId !== $1) {
                 return false;
               }
-              const button = icon.shadowRoot?.querySelector('cr-icon-button');
+              const button = icon.shadowRoot?.querySelector(
+                  'toolbar-chip-button');
               if (!button) {
                 return false;
               }
-              if (icon.state.icon.handleId == 0) {
-                return $2;
+              if ($2) {
+                return true;
               }
-              if (!button.hasAttribute('iron-icon')) {
+              const iconFromTable = icon.shadowRoot?.querySelector(
+                  'icon-from-table');
+              if (!iconFromTable) {
                 return false;
               }
-              const crIcons =
-                  button.shadowRoot?.querySelectorAll('#icon cr-icon') || [];
-              if (crIcons.length === 0) {
-                return false;
+              const container = iconFromTable.shadowRoot?.querySelector(
+                  '#container');
+              if (!container) return false;
+
+              // Ensure the icon properly resolved and rendered its SVG
+              // contents. If an SVG is missing from the WebUI iconset
+              // bundle, this will fail.
+              const crIcon = container.querySelector('cr-icon');
+              if (crIcon) {
+                return !!crIcon.shadowRoot?.querySelector('svg');
               }
-              for (const crIcon of crIcons) {
-                if (!crIcon.shadowRoot?.querySelector('svg')) {
-                  return false;
-                }
-              }
+
+              // Fallback for non-vector icons.
               return true;
             });
         )"}),
@@ -330,6 +442,579 @@ IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, AllPageActionsPresent) {
     })) << "Failed to hide page action button in HTML for action id: "
         << action_id;
   }
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       ContentSettingIconAnimation) {
+  WaitForInitialWebUIToolbar(browser());
+  content::WebContents* web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+
+  // Block content on active WebContents to trigger content setting icons.
+  auto* content_settings =
+      content_settings::PageSpecificContentSettings::GetForFrame(
+          web_contents->GetPrimaryMainFrame());
+  content_settings->BlockAllContentForTesting();
+
+  constexpr char kCheckIconScript[] = R"(
+      (() => {
+        const icons = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('content-settings-icons')?.
+            shadowRoot?.querySelectorAll('content-setting-icon') || []
+        );
+        return icons.length > 0;
+      })()
+  )";
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    GetLocationBar()->Update(web_contents);
+    return content::EvalJs(GetWebUIToolbarWebContents(), kCheckIconScript)
+        .ExtractBool();
+  }));
+
+  // Trigger an additional update on the same web contents to ensure stability.
+  GetLocationBar()->Update(web_contents);
+
+  // Verify that icons exist and animation state is stable.
+  EXPECT_TRUE(content::EvalJs(GetWebUIToolbarWebContents(), kCheckIconScript)
+                  .ExtractBool());
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       StarredPageActionIconColor) {
+  WaitForInitialWebUIToolbar(browser());
+
+  auto* tab = browser()->GetTabStripModel()->GetActiveTab();
+  ASSERT_TRUE(tab);
+
+  page_actions::WebUIPageActionControl control(
+      BrowserActions::From(browser())->root_action_item());
+  control.Init(GetWebUIToolbarWebView());
+  control.UpdateController(
+      browser()->GetTabStripModel()->GetActiveWebContents());
+
+  auto* bookmark_controller = BookmarkPageActionController::From(tab);
+  ASSERT_TRUE(bookmark_controller);
+
+  // Set unstarred:
+  bookmark_controller->URLStarredChanged(
+      browser()->GetTabStripModel()->GetActiveWebContents(), /*starred=*/false);
+  auto states_unstarred = control.GetPageActionStates();
+  auto it_unstarred = std::find_if(
+      states_unstarred.begin(), states_unstarred.end(), [](const auto& state) {
+        return state->page_action_id ==
+               toolbar_ui_api::mojom::PageActionId::kActionBookmarkThisTab;
+      });
+  ASSERT_NE(it_unstarred, states_unstarred.end());
+
+  auto fetcher_unstarred = GetWebUIToolbarWebView()->GetIconTableFetcher();
+  auto full_state_unstarred = fetcher_unstarred->GetFullState();
+  auto icon_update_unstarred = std::find_if(
+      full_state_unstarred.begin(), full_state_unstarred.end(),
+      [&](const toolbar_ui_api::mojom::IconUpdatePtr& update) {
+        return update->handle_id == (*it_unstarred)->icon.HandleId().value();
+      });
+  EXPECT_TRUE((*icon_update_unstarred)->color.has_value());
+
+  // Set starred:
+  bookmark_controller->URLStarredChanged(
+      browser()->GetTabStripModel()->GetActiveWebContents(), /*starred=*/true);
+  auto states_starred = control.GetPageActionStates();
+  auto it_starred = std::find_if(
+      states_starred.begin(), states_starred.end(), [](const auto& state) {
+        return state->page_action_id ==
+               toolbar_ui_api::mojom::PageActionId::kActionBookmarkThisTab;
+      });
+  ASSERT_NE(it_starred, states_starred.end());
+
+  auto fetcher_starred = GetWebUIToolbarWebView()->GetIconTableFetcher();
+  auto full_state_starred = fetcher_starred->GetFullState();
+  auto icon_update_starred = std::find_if(
+      full_state_starred.begin(), full_state_starred.end(),
+      [&](const toolbar_ui_api::mojom::IconUpdatePtr& update) {
+        return update->handle_id == (*it_starred)->icon.HandleId().value();
+      });
+  ASSERT_NE(icon_update_starred, full_state_starred.end());
+  const SkColor expected_color =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->GetColorProvider()
+          ->GetColor(ui::kColorFocusableBorderFocused);
+  EXPECT_EQ((*icon_update_starred)->color, expected_color);
+  EXPECT_NE((*icon_update_unstarred)->color, (*icon_update_starred)->color);
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       StarredPageActionLowContrastBlending) {
+  // Override ColorProvider to simulate a low-contrast custom theme where both
+  // the toolbar background (`kColorToolbar`) and the accent color
+  // (`ui::kColorFocusableBorderFocused`) are set to identical blue, resulting
+  // in an initial contrast ratio of 1:1.
+  ui::ColorProviderManager::Get().AppendColorProviderInitializer(
+      base::BindRepeating(
+          [](ui::ColorProvider* provider, const ui::ColorProviderKey& key) {
+            ui::ColorMixer& mixer = provider->AddMixer();
+            mixer[kColorToolbar] = {SK_ColorBLUE};
+            mixer[ui::kColorFocusableBorderFocused] = {SK_ColorBLUE};
+          }));
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->ThemeChanged();
+
+  auto* tab = browser()->GetTabStripModel()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  BookmarkPageActionController::From(tab)->URLStarredChanged(
+      browser()->GetTabStripModel()->GetActiveWebContents(), /*starred=*/true);
+
+  page_actions::WebUIPageActionControl control(
+      BrowserActions::From(browser())->root_action_item());
+  control.Init(GetWebUIToolbarWebView());
+  control.UpdateController(
+      browser()->GetTabStripModel()->GetActiveWebContents());
+
+  auto states = control.GetPageActionStates();
+  auto it = std::find_if(states.begin(), states.end(), [](const auto& state) {
+    return state->page_action_id ==
+           toolbar_ui_api::mojom::PageActionId::kActionBookmarkThisTab;
+  });
+  ASSERT_NE(it, states.end());
+
+  auto full_state =
+      GetWebUIToolbarWebView()->GetIconTableFetcher()->GetFullState();
+  auto icon_update =
+      std::find_if(full_state.begin(), full_state.end(),
+                   [&](const toolbar_ui_api::mojom::IconUpdatePtr& update) {
+                     return update->handle_id == (*it)->icon.HandleId().value();
+                   });
+  ASSERT_NE(icon_update, full_state.end());
+  ASSERT_TRUE((*icon_update)->color.has_value());
+
+  // Verify that `color_utils::BlendForMinContrast()` automatically adjusted
+  // the icon color so it is no longer identical to `SK_ColorBLUE`, ensuring
+  // the contrast against the toolbar background meets or exceeds the 3.0:1
+  // threshold.
+  const SkColor actual_color = (*icon_update)->color.value();
+  EXPECT_NE(actual_color, SK_ColorBLUE);
+  EXPECT_GE(color_utils::GetContrastRatio(actual_color, SK_ColorBLUE),
+            color_utils::kMinimumVisibleContrastRatio);
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       ContentSettingIconNoReanimateOnBookmarkClick) {
+  WaitForInitialWebUIToolbar(browser());
+  content::WebContents* web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+
+  tabs::TabInterface* tab = tabs::TabInterface::GetFromContents(web_contents);
+  auto* controller = tab->GetTabFeatures()->page_action_controller();
+  actions::ActionItem* action_item = actions::ActionManager::Get().FindAction(
+      kActionBookmarkThisTab,
+      BrowserActions::From(browser())->root_action_item());
+  if (action_item) {
+    action_item->SetVisible(true);
+    action_item->SetEnabled(true);
+    if (action_item->GetImage().IsEmpty()) {
+      action_item->SetImage(
+          ui::ImageModel::FromVectorIcon(vector_icons::kFeedbackIcon));
+    }
+  }
+  controller->Show(kActionBookmarkThisTab);
+  GetLocationBar()->Update(web_contents);
+
+  // Block popups on active WebContents to trigger the content setting icon.
+  auto* content_settings =
+      content_settings::PageSpecificContentSettings::GetForFrame(
+          web_contents->GetPrimaryMainFrame());
+  content_settings->OnContentBlocked(ContentSettingsType::POPUPS);
+
+  // Wait until the popup icon is animating.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           kCheckContentSettingIconShowingLabelScript)
+        .ExtractBool();
+  }));
+
+  auto* location_bar = static_cast<WebUILocationBar*>(GetLocationBar());
+  auto* model = location_bar->content_setting_image_control().GetModel(
+      toolbar_ui_api::mojom::ContentSettingImageType::kPopups);
+  ASSERT_TRUE(model);
+  EXPECT_FALSE(model->ShouldRunAnimation(web_contents));
+
+  // Click the bookmark star button in WebUI.
+  const int kBookmarkMojomId = std::to_underlying(
+      webui_toolbar::ActionIdToMojomPageActionId(kActionBookmarkThisTab));
+  const std::string kClickBookmarkScript = content::JsReplace(R"(
+      (() => {
+        const bookmarkIcon = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('page-action-icons')?.
+            shadowRoot?.querySelectorAll('page-action-icon') || []
+        ).find(icon => icon.state && icon.state.pageActionId === $1);
+        if (!bookmarkIcon) {
+          return false;
+        }
+        bookmarkIcon.$$.button.click();
+        return true;
+      })()
+  )",
+                                                              kBookmarkMojomId);
+
+  // Run this in a loop since the button may not be loaded yet.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(), kClickBookmarkScript)
+        .ExtractBool();
+  }));
+
+  const std::string kCheckBookmarkedScript = content::JsReplace(
+      R"(
+      (() => {
+        const bookmarkIcon = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('page-action-icons')?.
+            shadowRoot?.querySelectorAll('page-action-icon') || []
+        ).find(icon => icon.state && icon.state.pageActionId === $1);
+        return bookmarkIcon &&
+               bookmarkIcon.state.tooltipText === $2;
+      })()
+  )",
+      kBookmarkMojomId, l10n_util::GetStringUTF8(IDS_TOOLTIP_STARRED));
+
+  // Wait for the bookmark star to be marked bookmarked in WebUI.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(), kCheckBookmarkedScript)
+        .ExtractBool();
+  }));
+
+  GetLocationBar()->Update(web_contents);
+
+  // Verify that icons exist and are NOT reanimating.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           kCheckHasContentSettingIconScript)
+        .ExtractBool();
+  }));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return !content::EvalJs(GetWebUIToolbarWebContents(),
+                            kCheckContentSettingIconShowingLabelScript)
+                .ExtractBool();
+  }));
+
+  BookmarkBubbleView::Hide();
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       ContentSettingIconNoReanimateOnGeolocationBlocked) {
+  WaitForInitialWebUIToolbar(browser());
+  content::WebContents* web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+
+  // Block popups on active WebContents to trigger the popup icon animation.
+  auto* content_settings =
+      content_settings::PageSpecificContentSettings::GetForFrame(
+          web_contents->GetPrimaryMainFrame());
+  content_settings->OnContentBlocked(ContentSettingsType::POPUPS);
+
+  // Wait until the popup icon is animating.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           kCheckContentSettingIconShowingLabelScript)
+        .ExtractBool();
+  }));
+
+  // While the popup icon is animating, block geolocation so a second content
+  // setting icon appears (sending a state update where kPopups now has
+  // should_run_animation=false).
+  content_settings->OnContentBlocked(ContentSettingsType::GEOLOCATION);
+
+  constexpr char kCheckTwoContentSettingIconsScript[] = R"(
+      (() => {
+        const icons = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('content-settings-icons')?.
+            shadowRoot?.querySelectorAll('content-setting-icon') || []
+        );
+        return icons.length === 2;
+      })()
+  )";
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           kCheckTwoContentSettingIconsScript)
+        .ExtractBool();
+  }));
+
+  // Verify that the geolocation state update did NOT prematurely abort the
+  // in-progress popup label animation.
+  EXPECT_TRUE(content::EvalJs(GetWebUIToolbarWebContents(),
+                              kCheckContentSettingIconShowingLabelScript)
+                  .ExtractBool());
+
+  // Wait for the popup animation to finish collapsing.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return !content::EvalJs(GetWebUIToolbarWebContents(),
+                            kCheckContentSettingIconShowingLabelScript)
+                .ExtractBool();
+  }));
+
+  // Trigger another geolocation state update and verify the popup icon does not
+  // reanimate.
+  content_settings->OnContentAllowed(ContentSettingsType::GEOLOCATION);
+  GetLocationBar()->Update(web_contents);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           kCheckTwoContentSettingIconsScript)
+        .ExtractBool();
+  }));
+  EXPECT_FALSE(content::EvalJs(GetWebUIToolbarWebContents(),
+                               kCheckContentSettingIconShowingLabelScript)
+                   .ExtractBool());
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       ContentSettingIconNoReanimateOnTabSwitch) {
+  WaitForInitialWebUIToolbar(browser());
+  content::WebContents* web_contents1 =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+
+  // Block popups on active WebContents (tab 0) to trigger the content setting
+  // icon.
+  auto* content_settings =
+      content_settings::PageSpecificContentSettings::GetForFrame(
+          web_contents1->GetPrimaryMainFrame());
+  content_settings->OnContentBlocked(ContentSettingsType::POPUPS);
+
+  // Wait until the popup icon is animating.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           kCheckContentSettingIconShowingLabelScript)
+        .ExtractBool();
+  }));
+
+  auto* location_bar = static_cast<WebUILocationBar*>(GetLocationBar());
+  auto* model = location_bar->content_setting_image_control().GetModel(
+      toolbar_ui_api::mojom::ContentSettingImageType::kPopups);
+  ASSERT_TRUE(model);
+  EXPECT_FALSE(model->ShouldRunAnimation(web_contents1));
+
+  // Open a new tab (tab 1) and activate it.
+  chrome::AddTabAt(browser(), GURL(url::kAboutBlankURL), /*index=*/1,
+                   /*foreground=*/true);
+  content::WebContents* web_contents2 =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  EXPECT_NE(web_contents1, web_contents2);
+  GetLocationBar()->Update(web_contents2);
+
+  // Switch back to tab 0.
+  browser()->GetTabStripModel()->ActivateTabAt(0);
+  GetLocationBar()->Update(web_contents1);
+
+  // Wait until icons are present again for tab 0.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           kCheckHasContentSettingIconScript)
+        .ExtractBool();
+  }));
+
+  // Verify that icons exist and are NOT reanimating.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return !content::EvalJs(GetWebUIToolbarWebContents(),
+                            kCheckContentSettingIconShowingLabelScript)
+                .ExtractBool();
+  }));
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest, MiddleClickPasteAndGo) {
+  if (!ui::Clipboard::IsMiddleClickPasteEnabled() ||
+      !ui::Clipboard::IsSupportedClipboardBuffer(
+          ui::ClipboardBuffer::kSelection)) {
+    return;
+  }
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL paste_url = embedded_test_server()->GetURL("/title1.html");
+
+  // Set some text in the selection clipboard.
+  const std::u16string kPasteText = base::UTF8ToUTF16(paste_url.spec());
+  {
+    ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kSelection);
+    writer.WriteText(kPasteText);
+  }
+
+  // Set up an observer to wait for the navigation.
+  content::TestNavigationObserver observer(
+      browser()->tab_strip_model()->GetActiveWebContents());
+
+  // Wait until the WebUI is loaded.
+  WaitForInitialWebUIToolbar(browser());
+
+  // Simulate a middle-click on the location icon in WebUI.
+  constexpr char kSimulateMiddleClickScript[] = R"(
+      (() => {
+        const locationIcon = document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('location-icon');
+        const container = locationIcon?.shadowRoot?.querySelector('#button');
+        if (!container) {
+          return false;
+        }
+
+        // Native middle-click uses pointer events.
+        const eventInit = {
+          button: 1,
+          buttons: 4,
+          bubbles: true,
+          composed: true,
+          cancelable: true
+        };
+        container.dispatchEvent(new PointerEvent('pointerdown', eventInit));
+        return true;
+      })()
+  )";
+
+  EXPECT_TRUE(
+      content::EvalJs(GetWebUIToolbarWebContents(), kSimulateMiddleClickScript)
+          .ExtractBool());
+
+  // Wait for the navigation to finish.
+  observer.Wait();
+
+  EXPECT_EQ(paste_url, browser()
+                           ->tab_strip_model()
+                           ->GetActiveWebContents()
+                           ->GetLastCommittedURL());
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       PageActionBookmarkBubbleHighlight) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
+
+  auto* bookmark_model =
+      BookmarkModelFactory::GetForBrowserContext(browser()->GetProfile());
+  bookmarks::test::WaitForBookmarkModelToLoad(bookmark_model);
+  bookmark_model->AddNewURL(bookmark_model->other_node(), 0, u"Title", url);
+
+  WaitForInitialWebUIToolbar(browser());
+  content::WebContents* web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+
+  auto* tab = browser()->GetTabStripModel()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  auto* bookmark_controller = BookmarkPageActionController::From(tab);
+  ASSERT_TRUE(bookmark_controller);
+  bookmark_controller->URLStarredChanged(web_contents, /*starred=*/true);
+  GetLocationBar()->Update(web_contents);
+
+  constexpr int kBookmarkMojomId = std::to_underlying(
+      toolbar_ui_api::mojom::PageActionId::kActionBookmarkThisTab);
+
+  const std::string check_bookmark_exists_script =
+      content::JsReplace(R"(
+      (() => {
+        const pageActions = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('page-action-icons')?.
+            shadowRoot?.querySelectorAll('page-action-icon') || []
+        );
+        return pageActions.some(
+          icon => icon.state.pageActionId === $1);
+      })()
+  )",
+                         kBookmarkMojomId);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           check_bookmark_exists_script)
+        .ExtractBool();
+  }));
+
+  const std::string check_bookmark_is_menu_open_script =
+      content::JsReplace(R"(
+      (() => {
+        const pageActions = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('page-action-icons')?.
+            shadowRoot?.querySelectorAll('page-action-icon') || []
+        );
+        const bookmarkIcon = pageActions.find(
+          icon => icon.state && icon.state.pageActionId === $1);
+        if (!bookmarkIcon) {
+          return false;
+        }
+        return bookmarkIcon.$$.button.hasAttribute('is-menu-open');
+      })()
+  )",
+                         kBookmarkMojomId);
+
+  EXPECT_FALSE(content::EvalJs(GetWebUIToolbarWebContents(),
+                               check_bookmark_is_menu_open_script)
+                   .ExtractBool());
+
+  // Show bookmark bubble.
+  BrowserView::GetBrowserViewForBrowser(browser())->ShowBookmarkBubble(
+      url, /*already_bookmarked=*/true);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           check_bookmark_is_menu_open_script)
+               .ExtractBool() == true;
+  }));
+}
+
+IN_PROC_BROWSER_TEST_F(WebUILocationBarBrowserTest,
+                       PageActionFindBarHighlight) {
+  WaitForInitialWebUIToolbar(browser());
+
+  const int find_mojom_id =
+      std::to_underlying(toolbar_ui_api::mojom::PageActionId::kActionFind);
+
+  const std::string check_find_is_menu_open_script =
+      content::JsReplace(R"(
+      (() => {
+        const pageActions = Array.from(
+          document.querySelector('toolbar-app')?.
+            shadowRoot?.querySelector('location-bar')?.
+            shadowRoot?.querySelector('page-action-icons')?.
+            shadowRoot?.querySelectorAll('page-action-icon') || []
+        );
+        const findIcon = pageActions.find(
+          icon => icon.state && icon.state.pageActionId === $1);
+        if (!findIcon) {
+          return false;
+        }
+        return findIcon.$$.button.hasAttribute('is-menu-open');
+      })()
+  )",
+                         find_mojom_id);
+
+  EXPECT_FALSE(content::EvalJs(GetWebUIToolbarWebContents(),
+                               check_find_is_menu_open_script)
+                   .ExtractBool());
+
+  // Show find bar.
+  auto* find_bar_controller = FindBarController::From(browser());
+  find_bar_controller->Show();
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           check_find_is_menu_open_script)
+               .ExtractBool() == true;
+  }));
+
+  // Hide find bar.
+  find_bar_controller->EndFindSession(find_in_page::SelectionAction::kKeep,
+                                      find_in_page::ResultAction::kKeep);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetWebUIToolbarWebContents(),
+                           check_find_is_menu_open_script)
+               .ExtractBool() == false;
+  }));
 }
 
 }  // namespace

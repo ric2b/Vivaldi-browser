@@ -17,9 +17,15 @@
 namespace autofill {
 
 void LogPersonalContextCacheReadinessOnFirstInteraction(
+    EntityType type,
     PersonalContextCacheReadinessOnFirstInteraction readiness) {
   base::UmaHistogramEnumeration(
       "Autofill.Ai.PersonalContext.Cache.ReadinessOnFirstInteraction",
+      readiness);
+  base::UmaHistogramEnumeration(
+      base::StrCat(
+          {"Autofill.Ai.PersonalContext.Cache.ReadinessOnFirstInteraction.",
+           EntityTypeToMetricsString(type)}),
       readiness);
 }
 
@@ -84,6 +90,23 @@ void LogPersonalContextNonEligibilityReason(
     personal_context::PersonalContextNonEligibilityReason reason) {
   base::UmaHistogramEnumeration(
       "Autofill.Ai.PersonalContext.NonEligibilityReason", reason);
+}
+
+void LogPersonalContextPrefetchEntityValidationResult(
+    EntityType type,
+    PersonalContextPrefetchEntityValidationResult result) {
+  base::UmaHistogramEnumeration(
+      "Autofill.Ai.PersonalContext.Prefetch.EntityValidationResult", result);
+  base::UmaHistogramEnumeration(
+      base::StrCat(
+          {"Autofill.Ai.PersonalContext.Prefetch.EntityValidationResult.",
+           EntityTypeToMetricsString(type)}),
+      result);
+}
+
+void LogEntitySuppressionEntitiesFilteredPerPrefetch(size_t count) {
+  base::UmaHistogramCounts100(
+      "Autofill.Ai.Suppression.EntitiesFilteredPerPrefetch", count);
 }
 
 }  // namespace autofill

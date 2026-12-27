@@ -38,6 +38,12 @@
         }
       },
       {
+        "id": "BookmarkTreeNodeUnmodifiable",
+        "type": "string",
+        "enum": ["managed"],
+        "description": "Indicates the reason why this node is unmodifiable. The <var>managed</var> value indicates that this node was configured by the system administrator or by the custodian of a supervised user. Omitted if the node can be modified by the user and the extension (default)."
+      },
+      {
         "id": "BookmarkTreeNode",
         "type": "object",
         "description": "Copied from bookmarks.json",
@@ -103,6 +109,11 @@
           "trash": {
             "type": "boolean",
             "description": "true if this is the trash folder. Read only."
+          },
+          "unmodifiable": {
+            "$ref": "BookmarkTreeNodeUnmodifiable",
+            "optional": true,
+            "description": "Indicates the reason why this node is unmodifiable. The <var>managed</var> value indicates that this node was configured by the system administrator or by the custodian of a supervised user. Omitted if the node can be modified by the user and the extension (default)."
           },
           "dateAdded": {
             "type": "number",

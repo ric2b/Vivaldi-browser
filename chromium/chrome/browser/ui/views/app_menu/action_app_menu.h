@@ -6,18 +6,25 @@
 #define CHROME_BROWSER_UI_VIEWS_APP_MENU_ACTION_APP_MENU_H_
 
 #include <memory>
+#include <optional>
+#include <utility>
 
 #include "base/containers/flat_map.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
-#include "chrome/browser/ui/views/app_menu/app_menu_action_manager.h"
+#include "chrome/browser/ui/views/app_menu/action_app_menu_metrics.h"
+#include "ui/actions/action_id.h"
+#include "ui/base/command_id_constants.h"
 #include "ui/views/actions/action_view_controller.h"
 #include "ui/views/controls/menu/menu_delegate.h"
 
+class ActionAppMenuManager;
+class AppMenuSearchBarView;
 class BrowserWindowInterface;
 
 namespace actions {
 class ActionItem;
+class BaseAction;
 }  // namespace actions
 
 namespace views {
@@ -30,7 +37,6 @@ class MenuRunner;
 class ActionAppMenu : public views::MenuDelegate {
  public:
   ActionAppMenu(BrowserWindowInterface* browser_window_interface,
-                std::unique_ptr<AppMenuActionManager> action_manager,
                 base::RepeatingClosure on_menu_closed_callback);
   ActionAppMenu(const ActionAppMenu&) = delete;
   ActionAppMenu& operator=(const ActionAppMenu&) = delete;
@@ -43,12 +49,48 @@ class ActionAppMenu : public views::MenuDelegate {
   // views::MenuDelegate:
   void ExecuteCommand(int id, int mouse_event_flags) override;
   void OnMenuClosed(views::MenuItemView* menu) override;
+  void WillShowMenu(views::MenuItemView* menu) override;
+  bool IsItemChecked(int id) const override;
+  const gfx::FontList* GetLabelFontList(int id) const override;
+  std::optional<SkColor> GetLabelColor(int id) const override;
+  int GetMaxWidthForMenu(views::MenuItemView* menu) override;
 
   views::MenuItemView* root_menu_item_for_testing() { return root_; }
+  AppMenuSearchBarView* search_bar_for_testing() { return search_bar_; }
 
  private:
+  void CancelAndEvaluate(actions::ActionId action_id, int mouse_event_flags);
+
+  // Recursively populates the menu item with the `base_action_item`'s
+  // children.
   void PopulateMenu(views::MenuItemView* view_parent,
-                    actions::ActionItem* action_item);
+                    actions::BaseAction* base_action_item);
+
+  // Appends and returns a menu item to the `parent_menu_item` and adds the
+  // `base_action_item` to the command to action map.
+  views::MenuItemView* AppendMenuItem(actions::BaseAction* base_action_item,
+                                      views::MenuItemView* parent_menu_item);
+
+  // Configures the menu item to populate with the correct icon, text, and
+  // padding. ConfigureMenuItem() should only be used for clickable menu items
+  // within the action app menu or have a sub-menu.
+  void ConfigureMenuItem(views::MenuItemView* menu_item,
+                         actions::BaseAction* child_base,
+                         bool round_top_corners,
+                         bool round_bottom_corners);
+
+  void PopulateSearchBar(views::MenuItemView* view_parent,
+                         actions::ActionItem* search_action_item);
+  void PopulateHeader(views::MenuItemView* view_parent,
+                      actions::BaseAction* header_base_action);
+  void PopulateFooter(views::MenuItemView* view_parent,
+                      actions::ActionItem* footer_action_item);
+  void PopulateBlockSection(views::MenuItemView* view_parent,
+                            actions::ActionItem* block_action_item);
+  void PopulateCustomRow(views::MenuItemView* view_parent,
+                         actions::BaseAction* custom_action_item);
+  void PopulateDivider(views::MenuItemView* view_parent,
+                       actions::ActionItem* divider_action_item);
 
   // The browser window interface associated with this menu.
   raw_ptr<BrowserWindowInterface> browser_window_interface_;
@@ -56,11 +98,8 @@ class ActionAppMenu : public views::MenuDelegate {
   // Callback run when the menu is closed to notify the menu button.
   base::RepeatingClosure on_menu_closed_callback_;
 
-  // Manager for the menu ActionItem tree hierarchy.
-  std::unique_ptr<AppMenuActionManager> action_manager_;
-
-  // Maps command/menu item IDs back to their corresponding ActionItem.
-  base::flat_map<int, raw_ptr<actions::ActionItem>> command_to_action_map_;
+  // Maps command/menu item IDs back to their corresponding BaseAction.
+  base::flat_map<int, raw_ptr<actions::BaseAction>> command_to_action_map_;
 
   // Manages ActionItem and MenuItemView relationships.
   views::ActionViewController action_view_controller_;
@@ -70,6 +109,29 @@ class ActionAppMenu : public views::MenuDelegate {
 
   // The root menu item view. Owned by `menu_runner_`.
   raw_ptr<views::MenuItemView> root_ = nullptr;
+
+  // The search bar view in the menu, if kChroMenuSearch is enabled.
+  raw_ptr<AppMenuSearchBarView> search_bar_ = nullptr;
+
+  // The states associated with the populated app menu.
+  bool has_notification_header_ = false;
+  size_t section_header_count_ = 0;
+
+  struct ActionExecutionParams {
+    actions::ActionId action_id;
+    actions::ActionInvocationContext context;
+  };
+
+  // The action and context to execute when the menu is closed.
+  std::optional<ActionExecutionParams> action_to_execute_on_close_;
+
+  // Manages the ActionItem hierarchy and dynamic submenus.
+  std::unique_ptr<ActionAppMenuManager> menu_manager_;
+
+  // Records UMA histograms and user actions for menu interactions.
+  ActionAppMenuMetrics metrics_;
+
+  int next_id_ = COMMAND_ID_FIRST_UNBOUNDED;
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_APP_MENU_ACTION_APP_MENU_H_

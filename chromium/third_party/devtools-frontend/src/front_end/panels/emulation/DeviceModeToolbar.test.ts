@@ -42,7 +42,6 @@ function createFakeSetting<T>(defaultValue: T): Common.Settings.Setting<T> {
         listeners.splice(index, 1);
       }
     },
-    setDisabled: () => {},
     setTitle: () => {},
     title: () => '',
     asRegExp: () => null,
@@ -86,10 +85,8 @@ describeWithEnvironment('DeviceModeToolbar', () => {
     deviceModeModel = EmulationModel.DeviceModeModel.DeviceModeModel.instance({forceNew: true});
 
     // Stub ThrottlingManager to avoid dependency on network condition settings.
-    const fakeMenuButton = new UI.Toolbar.ToolbarMenuButton(() => {}, undefined, undefined, 'throttle-menu');
     const fakeSelectElement = document.createElement('select');
     sinon.stub(MobileThrottling.ThrottlingManager.ThrottlingManager, 'instance').returns({
-      createMobileThrottlingButton: () => fakeMenuButton,
       createSaveDataOverrideSelector: () => fakeSelectElement,
     } as unknown as MobileThrottling.ThrottlingManager.ThrottlingManager);
 
@@ -338,24 +335,19 @@ describeWithEnvironment('DeviceModeToolbar', () => {
     assert.strictEqual(options[0], 'Fit to window', 'First option should be "Fit to window" without percentage');
   });
 
-  it('shows "Show device frame" disabled when setting is enabled but current device has no frame', async () => {
-    deviceModeModel.deviceOutlineSetting().set(true);
+  it('renders standard devices grouped into optgroups by form factor', async () => {
     deviceModeModel.emulate(EmulationModel.DeviceModeModel.Type.Responsive, null, null);
     toolbar.requestUpdate();
     await toolbar.updateComplete;
 
-    const showStub = sinon.stub(UI.ContextMenu.ContextMenu.prototype, 'show').resolves();
-    const moreOptionsButton = toolbar.element.querySelector('devtools-button[jslog*="more-options"]') as HTMLElement;
-    assert.exists(moreOptionsButton);
-    moreOptionsButton.click();
+    const deviceSelect = toolbar.element.querySelector<HTMLSelectElement>('select[aria-label="Device type"]');
+    assert.exists(deviceSelect);
 
-    sinon.assert.calledOnce(showStub);
-    const contextMenu = showStub.thisValues[0] as UI.ContextMenu.ContextMenu;
-    const item = contextMenu.headerSection().items.find(i => i.buildDescriptor().label === 'Show device frame' ||
-                                                            i.buildDescriptor().label === 'Hide device frame');
-    assert.exists(item);
-    assert.strictEqual(item.buildDescriptor().label, 'Show device frame',
-                       'Should display Show device frame when disabled');
-    assert.isFalse(item.buildDescriptor().enabled, 'Should be disabled when no frame available');
+    const optgroups = deviceSelect.querySelectorAll('optgroup');
+    const labels = [...optgroups].map(og => og.label);
+    assert.include(labels, 'Mobile');
+    assert.include(labels, 'Foldables');
+    assert.include(labels, 'Tablets & Desktops');
+    assert.include(labels, 'Smart Displays');
   });
 });

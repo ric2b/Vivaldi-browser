@@ -74,11 +74,11 @@ static const YUVTestData kGreen = {
 static const YUVTestData kBlue = {
     0.0722, 1.0, 0.4937, {0.0, 0.0, 1.0, 1.0}, utils::RGBA8::kBlue,
 };
-static const YUVTestData kColor1 = {0.6402,
-                                    0.3214,
-                                    0.6624,
-                                    {246 / 255.0, 169 / 255.0, 89 / 255.0, 1},
-                                    {246, 169, 89, 255}};
+static const YUVTestData kColor1 = {163 / 255.0,
+                                    82 / 255.0,
+                                    168 / 255.0,
+                                    {244 / 255.0, 169 / 255.0, 89 / 255.0, 1},
+                                    {244, 169, 89, 255}};
 
 template <typename Parent>
 class ExternalTextureTestsBase : public Parent {
@@ -140,10 +140,10 @@ class ExternalTextureTestsBase : public Parent {
     // corner as well as an optional color for the outside of the quad. (the quad can be scaled
     // to make it fill only parts of the texture).
     struct QuadData {
-        std::array<float, 4> upperLeft;
-        std::array<float, 4> upperRight;
-        std::array<float, 4> lowerLeft;
-        std::array<float, 4> lowerRight;
+        std::array<float, 4> upperLeft{};
+        std::array<float, 4> upperRight{};
+        std::array<float, 4> lowerLeft{};
+        std::array<float, 4> lowerRight{};
         std::array<float, 4> outsideData = {};
         float scale = 1.0;
         std::array<float, 3> padding = {};
@@ -416,6 +416,69 @@ TEST_P(ExternalTextureTests, SampleExternalTexture) {
     EXPECT_PIXEL_RGBA8_EQ(utils::RGBA8::kGreen, renderTexture, 0, 0);
 }
 
+// Test that single-plane external textures bypass YUV-to-RGB conversion, even when a
+// non-identity yuvToRgbConversionMatrix is set (e.g. Android AHB imports) and static
+// samplers are forced on Vulkan.
+TEST_P(ExternalTextureTests, SampleSinglePlaneWithYuvToRgbMatrix) {
+    // TODO(crbug.com/dawn/2295): diagnose this failure on Pixel 4 OpenGLES
+    DAWN_SUPPRESS_TEST_IF(IsOpenGLES() && IsAndroid() && IsQualcomm());
+
+    // TODO(crbug.com/522868202): Produces incorrect result on Pixel 10.
+    DAWN_SUPPRESS_TEST_IF(IsAndroid() && IsImgTec() && IsVulkan());
+
+    wgpu::Texture sampledTexture =
+        Create2DTexture(device, kWidth, kHeight, kFormat,
+                        wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::RenderAttachment);
+    wgpu::Texture renderTexture =
+        Create2DTexture(device, kWidth, kHeight, kFormat,
+                        wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::RenderAttachment);
+
+    // Initialize with red
+    {
+        utils::ComboRenderPassDescriptor renderPass({sampledTexture.CreateView()}, nullptr);
+        renderPass.cColorAttachments[0].clearValue = {1.0f, 0.0f, 0.0f, 1.0f};
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&renderPass);
+        pass.End();
+
+        wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+    }
+
+    // Pipeline Creation
+    utils::ComboRenderPipelineDescriptor descriptor;
+    descriptor.vertex.module = vsModule;
+    descriptor.cFragment.module = fsSampleExternalTextureModule;
+    descriptor.cTargets[0].format = kFormat;
+    wgpu::RenderPipeline pipeline = device.CreateRenderPipeline(&descriptor);
+
+    // Set a non-identity BT.709 conversion matrix on an RGBA external texture.
+    wgpu::ExternalTextureDescriptor externalDesc = InitExternalTextureDescriptor(sampledTexture);
+    externalDesc.yuvToRgbConversionMatrix = bt709ColorSpaceParams.yuvToRgbConversionMatrix.data();
+    wgpu::ExternalTexture externalTexture = device.CreateExternalTexture(&externalDesc);
+
+    wgpu::Sampler sampler = device.CreateSampler();
+    wgpu::BindGroup bindGroup = utils::MakeBindGroup(device, pipeline.GetBindGroupLayout(0),
+                                                     {{0, sampler}, {1, externalTexture}});
+
+    wgpu::TextureView renderView = renderTexture.CreateView();
+    utils::ComboRenderPassDescriptor renderPass({renderView});
+    wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+    wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&renderPass);
+    {
+        pass.SetPipeline(pipeline);
+        pass.SetBindGroup(0, bindGroup);
+        pass.Draw(3);
+        pass.End();
+    }
+
+    wgpu::CommandBuffer commands = encoder.Finish();
+    queue.Submit(1, &commands);
+
+    // Output must stay red; YUV-to-RGB conversion must be skipped for single-plane textures.
+    EXPECT_PIXEL_RGBA8_EQ(utils::RGBA8::kRed, renderTexture, 0, 0);
+}
+
 // Tests that a texture view can be used for an externalTexture binding.
 TEST_P(ExternalTextureTests, SampleTextureView) {
     // TODO(crbug.com/522868202): Produces incorrect result on Pixel 10.
@@ -477,8 +540,6 @@ TEST_P(ExternalTextureTests, SampleTextureView) {
 // Tests that textureDimensions WGSL built-in function works when a texture view is used for an
 // externalTexture binding.
 TEST_P(ExternalTextureTests, TextureDimensionsWithTextureView) {
-    DAWN_SUPPRESS_TEST_IF(IsWARP());  // Flaky on WARP
-
     // TODO(crbug.com/522868202): Produces incorrect result on Pixel 10.
     DAWN_SUPPRESS_TEST_IF(IsAndroid() && IsImgTec() && (IsVulkan() || IsOpenGLES()));
 
@@ -667,11 +728,11 @@ TEST_P(ExternalTextureTests, SampleMultiplanarExternalTexture) {
     // TODO(https://crbug.com/468988322): Fails because of precision issues on Mac AMD.
     DAWN_SUPPRESS_TEST_IF(IsMetal() && IsAMD());
 
-    // TODO(crbug.com/500766620): Fails on Windows 11/AMD RX 5500 XT.
-    DAWN_SUPPRESS_TEST_IF(IsWindows11() && IsAMD());
-
     // TODO(crbug.com/522868202): Produces incorrect result on Pixel 10.
     DAWN_SUPPRESS_TEST_IF(IsAndroid() && IsImgTec() && IsVulkan());
+
+    // Fails on Xclipse GPUs.
+    DAWN_SUPPRESS_TEST_IF(IsSamsung());
 
     wgpu::Texture sampledTexturePlane0 =
         Create2DTexture(device, kWidth, kHeight, wgpu::TextureFormat::R8Unorm,
@@ -881,8 +942,8 @@ TEST_P(ExternalTextureTests, RotateAndOrFlipSampleSinglePlane) {
     }
 
     struct RotationExpectation {
-        wgpu::ExternalTextureRotation rotation;
-        bool mirrored;
+        wgpu::ExternalTextureRotation rotation{};
+        bool mirrored = false;
         utils::RGBA8 upperLeftColor;
         utils::RGBA8 upperRightColor;
         utils::RGBA8 lowerLeftColor;
@@ -977,8 +1038,8 @@ TEST_P(ExternalTextureTests, RotateAndOrFlipTextureLoadSinglePlaneNotSquare) {
                         wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::RenderAttachment);
 
     struct RotationExpectation {
-        wgpu::ExternalTextureRotation rotation;
-        bool mirrored;
+        wgpu::ExternalTextureRotation rotation = wgpu::ExternalTextureRotation::Rotate0Degrees;
+        bool mirrored = false;
         utils::RGBA8 upperLeftColor;
         utils::RGBA8 upperRightColor;
         utils::RGBA8 lowerLeftColor;
@@ -1149,8 +1210,8 @@ TEST_P(ExternalTextureTests, RotateAndOrFlipSampleMultiplanar) {
     }
 
     struct RotationExpectation {
-        wgpu::ExternalTextureRotation rotation;
-        bool mirrored;
+        wgpu::ExternalTextureRotation rotation = wgpu::ExternalTextureRotation::Rotate0Degrees;
+        bool mirrored = false;
         utils::RGBA8 upperLeftColor;
         utils::RGBA8 upperRightColor;
         utils::RGBA8 lowerLeftColor;
@@ -1244,8 +1305,8 @@ TEST_P(ExternalTextureTests, CropSinglePlane) {
 
     struct CropExpectation {
         wgpu::Origin2D cropOrigin;
-        wgpu::Extent2D cropSize;
-        wgpu::ExternalTextureRotation rotation;
+        wgpu::Extent2D cropSize{};
+        wgpu::ExternalTextureRotation rotation = wgpu::ExternalTextureRotation::Rotate0Degrees;
         utils::RGBA8 upperLeftColor;
         utils::RGBA8 upperRightColor;
         utils::RGBA8 lowerLeftColor;
@@ -1464,11 +1525,11 @@ TEST_P(ExternalTextureTests, CropMultiplanar) {
     // TODO(https://crbug.com/468988322): Fails because of precision issues on Mac AMD.
     DAWN_SUPPRESS_TEST_IF(IsMetal() && IsAMD());
 
-    // TODO(crbug.com/500766620): Fails on Windows 11/AMD RX 5500 XT.
-    DAWN_SUPPRESS_TEST_IF(IsWindows11() && IsAMD());
-
     // TODO(crbug.com/522868202): Produces incorrect result on Pixel 10.
     DAWN_SUPPRESS_TEST_IF(IsAndroid() && IsImgTec() && IsVulkan());
+
+    // Fails on Xclipse GPUs.
+    DAWN_SUPPRESS_TEST_IF(IsSamsung());
 
     wgpu::Texture sourceTexturePlane0 =
         Create2DTexture(device, kWidth, kHeight, wgpu::TextureFormat::R8Unorm,
@@ -1491,8 +1552,8 @@ TEST_P(ExternalTextureTests, CropMultiplanar) {
 
     struct CropExpectation {
         wgpu::Origin2D cropOrigin;
-        wgpu::Extent2D cropSize;
-        wgpu::ExternalTextureRotation rotation;
+        wgpu::Extent2D cropSize{};
+        wgpu::ExternalTextureRotation rotation = wgpu::ExternalTextureRotation::Rotate0Degrees;
         utils::RGBA8 upperLeftColor;
         utils::RGBA8 upperRightColor;
         utils::RGBA8 lowerLeftColor;
@@ -1755,8 +1816,6 @@ TEST_P(ExternalTextureTests, MultipleBindings) {
 //
 // Case with all in the same bindgroup layout.
 TEST_P(ExternalTextureTests, SampleDifferentKindsSameBindGroup) {
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     // Create our three test external of different kinds as well as the expected data.
     std::vector<wgpu::ExternalTexture> externalTextures;
     std::vector<utils::RGBA8> colors;
@@ -1830,8 +1889,6 @@ TEST_P(ExternalTextureTests, SampleDifferentKindsSameBindGroup) {
 
 // Case with all in different bind group layouts.
 TEST_P(ExternalTextureTests, SampleDifferentKindsDifferentBindGroups) {
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     // Create our three test external of different kinds as well as the expected data.
     std::vector<wgpu::ExternalTexture> externalTextures;
     std::vector<utils::RGBA8> colors;
@@ -2136,6 +2193,27 @@ TEST_P(ExternalTextureTests, ColorSpaceConversion_Rec2020_Rec2020Linear) {
             .primaries = wgpu::ColorSpacePrimariesDawn::Rec2020,
         },
         wgpu::PredefinedColorSpace::Rec2020Linear, {0.4, 0.2, 0.1, 1}, {0.4, 0.2, 0.1});
+}
+
+// Test that ColorSpaceTransferDawn::BT_1886 is indeed Gamma 2.4.
+TEST_P(ExternalTextureTests, ColorSpaceConversion_BT1886) {
+    auto G = [](float f) -> float { return std::powf(f, 2.4); };
+
+    CheckColorSpaceConversion(
+        {
+            .primaries = wgpu::ColorSpacePrimariesDawn::Rec2020,
+            .transfer = wgpu::ColorSpaceTransferDawn::BT_1886,
+        },
+        wgpu::PredefinedColorSpace::Rec2020Linear, {0.4, 0.2, 0.1, 1}, {G(0.4), G(0.2), G(0.1)});
+
+    // Test with small values that would be in the linear ramp of sRGB (between 0 and 0.05).
+    CheckColorSpaceConversion(
+        {
+            .primaries = wgpu::ColorSpacePrimariesDawn::Rec2020,
+            .transfer = wgpu::ColorSpaceTransferDawn::BT_1886,
+        },
+        wgpu::PredefinedColorSpace::Rec2020Linear, {0.04, 0.02, 0.01, 1},
+        {G(0.04), G(0.02), G(0.01)});
 }
 
 // TODO(https://crbug.com/468988322): Add tests of ExternalTextures being used with a resource table

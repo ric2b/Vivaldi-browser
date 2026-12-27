@@ -14,6 +14,7 @@
 
 #include "base/android/jni_android.h"
 #include "base/callback_list.h"
+#include "base/containers/flat_set.h"
 #include "base/containers/queue.h"
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
@@ -117,6 +118,17 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   static RenderWidgetHostViewAndroid* FromRenderWidgetHostView(
       RenderWidgetHostView* view);
 
+  // Returns whether a keyboard lock request for `codes` (std::nullopt means
+  // all keys) needs OS-level keyboard capture. Android keyboard capture is
+  // all-or-nothing: while enabled, capturable system shortcuts such as Alt+Tab
+  // and Meta+<key> are routed to the window instead of the system. Those
+  // shortcuts are generally Alt/Ctrl/Meta chords (or Meta alone), so, like
+  // Windows' ModifierKeyboardHookWin, OS capture is only requested when the
+  // page locks all keys or one of those modifiers. Other locked keys are
+  // handled in-browser via `skip_if_unhandled`.
+  static bool ShouldCaptureSystemKeys(
+      const std::optional<base::flat_set<ui::DomCode>>& codes);
+
   // Note: The tree of `gfx::NativeView` might not match the tree of
   // `cc::slim::Layer`.
   RenderWidgetHostViewAndroid(RenderWidgetHostImpl* widget,
@@ -182,16 +194,14 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
       base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback)
       override;
   ui::FilteredGestureProvider* GetFilteredGestureProviderForTesting() override;
-  void CopyFromExactSurfaceWithIpcDelay(
-      const gfx::Rect& src_rect,
-      const gfx::Size& output_size,
-      base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback,
-      base::TimeDelta ipc_delay) override;
-  void CopyFromExactSurface(
-      const gfx::Rect& src_rect,
-      const gfx::Size& output_size,
-      base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback)
-      override;
+  // Identical to `CopyFromSurface()`, except that this method issues the
+  // `viz::CopyOutputRequest` against the exact `viz::Surface` currently
+  // embedded by this View, while `CopyFromSurface()` may return a copy of any
+  // Surface associated with this View, generated after the current Surface. The
+  // caller is responsible for making sure that the target Surface is embedded
+  // and available for copy when this API is called. This Surface can be removed
+  // from the UI after this call.
+  // Additionally, the result is a shared image, as opposed to a bitmap.
   void CopySharedImageFromExactSurface(
       const gfx::Rect& src_rect,
       const gfx::Size& output_size,
@@ -213,7 +223,14 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   void RenderProcessGone() override;
   void ShowWithVisibility(PageVisibilityState page_visibility) final;
   void WasOccluded() override;
-  void Destroy() override;
+  void DestroyImpl() override;
+  void OnDestroyOrDefer() override;
+  void CreateUnboundedSurface(
+      mojo::PendingAssociatedReceiver<blink::mojom::UnboundedSurfaceHost> host,
+      mojo::PendingAssociatedRemote<blink::mojom::UnboundedSurfaceClient>
+          client,
+      const gfx::Rect& bounds_in_dips,
+      base::WeakPtr<RenderWidgetHostViewBase> subframe_view) override;
   void UpdateTooltipUnderCursor(const std::u16string& tooltip_text) override;
   void UpdateTooltip(const std::u16string& tooltip_text) override;
   void UpdateTooltipFromKeyboard(const std::u16string& tooltip_text,
@@ -434,8 +451,11 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
       const cc::RenderFrameMetadata& metadata) override {}
   void OnRootScrollOffsetChanged(
       const gfx::PointF& root_scroll_offset) override;
+  void OnReportScrollJankStats(uint32_t total_frames,
+                               uint32_t janky_frames) override;
 
   void WasEvicted();
+  bool IsClosing() const { return in_shutdown_; }
 
   void SetWebContentsAccessibility(
       WebContentsAccessibilityAndroid* web_contents_accessibility);
@@ -500,6 +520,8 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
  protected:
   ~RenderWidgetHostViewAndroid() override;
 
+  void CleanUpHostObservers() override;
+
   // RenderWidgetHostViewBase:
   void UpdateFrameSinkIdRegistration() override;
   void UpdateBackgroundColor() override;
@@ -522,6 +544,8 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   void UnlockOrientation() override;
   void SetHasPersistentVideo(bool has_persistent_video) override;
   void SetTouchpadOverscrollHistoryNavigation(bool enabled) override;
+  void ReportScrollJankStats(uint32_t total_frames,
+                             uint32_t janky_frames) override;
   void OnUnconfirmedTapConvertedToTap() override;
 
   // This method is used as a callback for `ViewAndroid::HitTest` to determine
@@ -529,6 +553,8 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   bool IsHitTestReady();
 
  private:
+  void ShutdownAndDisconnect();
+
   friend class RenderWidgetHostViewAndroidTest;
   friend class RenderWidgetHostViewAndroidFullscreenRotationTest;
   friend class RenderWidgetHostViewAndroidRotationTest;
@@ -563,6 +589,8 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
 
     // Clears flags used to throttle SurfaceSync.
     void Unthrottle();
+
+    void StopTimers();
 
    private:
     friend class RenderWidgetHostViewAndroidRotationTest;
@@ -678,6 +706,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   // Window-specific bits that affect widget visibility.
   bool is_window_visible_;
   bool is_window_activity_started_;
+  bool in_shutdown_ = false;
 
   PageVisibilityState page_visibility_ = PageVisibilityState::kHidden;
   Visibility view_visibility_ = Visibility::HIDDEN;
@@ -815,6 +844,8 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   // Whether swipe-to-move-cursor gesture is activated.
   bool swipe_to_move_cursor_activated_ = false;
 
+  bool in_destroy_ = false;
+
   raw_ptr<WebContentsAccessibilityAndroid> web_contents_accessibility_ =
       nullptr;
 
@@ -847,6 +878,8 @@ class CONTENT_EXPORT RenderWidgetHostViewAndroid
   // Used to schedule a single visual properties update on the next vsync tick
   // to achieve fluid resizing.
   bool visual_properties_update_pending_ = false;
+
+  bool disconnected_ = false;
 
   base::WeakPtrFactory<RenderWidgetHostViewAndroid> weak_ptr_factory_{this};
 };

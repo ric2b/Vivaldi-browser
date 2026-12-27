@@ -26,6 +26,7 @@ set_path_map([
 
 # We mainly use the chromium setup, no need to duplicate the system
 import("//chromium/.gn")
+script_executable = "python3" # Overrides Chromium's
 buildconfig = "//vivaldi/gn/config/BUILDCONFIG.gn"
 
 # Static feature overrides, don't change
@@ -50,12 +51,12 @@ default_args.enable_hangout_services_extension =
     false  # We no longer need it, apparently
 default_args.enable_screen_ai_browsertests = false
 default_args.v8_enable_generated_code_validator = false
+default_args.use_unified_system_module = false
+default_args.use_clang_modules = false
+default_args.v8_use_metagen_instance_types = false
 
 # We don't need the Chrome field trials
 default_args.disable_fieldtrial_testing_config = true
-
-# Currently we do not enable extensions for android
-default_args.enable_desktop_android_extensions = false
 
 # These are the targets to check headers for by default. The files in targets
 # matching these patterns (see "gn help label_pattern" for format) will have

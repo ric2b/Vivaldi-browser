@@ -11,7 +11,7 @@
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/dictation/logging.h"
 #include "chrome/browser/dictation/target.h"
-//#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/page_content_annotations/multi_source_page_context_fetcher.h"
 #include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
 #include "components/optimization_guide/content/browser/page_content_proto_provider.h"
@@ -26,7 +26,7 @@ namespace dictation {
 
 namespace {
 
-constexpr base::ByteSize kInnerTextLimit = base::KiBU(200);
+constexpr base::ByteSize kInnerTextLimit = base::KiB(200);
 
 // Helper to recursively find FrameData by document token in the ContentNode
 // tree.

@@ -37,6 +37,15 @@ const CGFloat kHeaderInnerPadding = 10;
 // The logo point size.
 const CGFloat kSymbolsPointSize = 24.0;
 
+// Shadow opacity for the glass effect container.
+const CGFloat kGlassShadowOpacity = 0.07;
+
+// Shadow radius for the glass effect container.
+const CGFloat kGlassShadowRadius = 3;
+
+// Vertical shadow offset for the glass effect container.
+const CGFloat kGlassShadowOffsetY = 1;
+
 // Creates a button configuration for a header button.
 UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
   UIButtonConfiguration* config;
@@ -60,6 +69,14 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
   return config;
 }
 
+// Applies the shadow for the header elements.
+void ApplyHeaderElementShadow(UIView* targetView) {
+  targetView.layer.shadowColor = [UIColor blackColor].CGColor;
+  targetView.layer.shadowOpacity = kGlassShadowOpacity;
+  targetView.layer.shadowOffset = CGSizeMake(0, kGlassShadowOffsetY);
+  targetView.layer.shadowRadius = kGlassShadowRadius;
+}
+
 }  // namespace
 
 @implementation AssistantAIMHeaderView {
@@ -80,16 +97,35 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
 
   // The back button for history.
   UIButton* _backButton;
+
+  // The context menu button.
+  UIButton* _contextMenuButton;
+
+  // The history button.
+  UIButton* _historyButton;
+
+  // The stack view holding the trailing elements of the header, i.e. the header
+  // actions and the close button.
+  UIStackView* _trailingStackView;
+
+  // The current mode of the header view.
+  AssistantAIMState _mode;
+
+  // The last adjusted percentage.
+  CGFloat _percentage;
 }
 
 - (instancetype)init {
   self = [super init];
   if (self) {
+    _mode = AssistantAIMState::kThread;
+    _percentage = 1.0;
     [self setUpLogoView];
     [self setUpCloseButton];
+    [self setUpHeaderActionsView];
+    [self setUpTrailingStackView];
     [self setUpTitleLabel];
     [self setUpBackButton];
-    [self setUpHeaderActionsView];
   }
 
   return self;
@@ -100,34 +136,46 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
 }
 
 - (void)adjustForPercentage:(CGFloat)percentage {
-  _titleLabel.alpha = 1 - percentage;
+  _percentage = percentage;
+  [self updateTitleAlpha];
   _headerActionsView.alpha = percentage;
+
+  // Collapse the actions out of `_trailingStackView` once they are fully
+  // transparent, so that the title can use the space they occupy.
+  BOOL actionsCollapsed = percentage == 0;
+  _headerActionsView.hidden = actionsCollapsed;
 }
 
 - (void)setMode:(AssistantAIMState)mode {
+  _mode = mode;
+  [self updateTitleAlpha];
   switch (mode) {
     case AssistantAIMState::kZeroState:
       _logoView.hidden = NO;
-      _headerActionsView.hidden = NO;
       _backButton.hidden = YES;
       _startNewThreadButton.hidden = YES;
+      _historyButton.hidden = NO;
+      _contextMenuButton.hidden =
+          !experimental_flags::IsOmniboxDebuggingEnabled();
       _titleLabel.text = @"";
-
       self.backgroundColor = [UIColor clearColor];
       break;
     case AssistantAIMState::kThread:
       _logoView.hidden = NO;
-      _headerActionsView.hidden = NO;
       _backButton.hidden = YES;
       _startNewThreadButton.hidden = NO;
+      _historyButton.hidden = NO;
+      _contextMenuButton.hidden =
+          !experimental_flags::IsOmniboxDebuggingEnabled();
       _titleLabel.text = @"";
-
       self.backgroundColor = [UIColor clearColor];
       break;
     case AssistantAIMState::kHistory:
       _logoView.hidden = YES;
-      _headerActionsView.hidden = YES;
+      _startNewThreadButton.hidden = NO;
       _backButton.hidden = NO;
+      _historyButton.hidden = YES;
+      _contextMenuButton.hidden = NO;
       _titleLabel.text = l10n_util::GetNSString(IDS_IOS_AIM_HISTORY);
       self.backgroundColor = [UIColor colorNamed:kSecondaryBackgroundColor];
       break;
@@ -135,6 +183,13 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
 }
 
 #pragma mark - Private
+
+// Updates the alpha of the title label based on the current mode and
+// percentage.
+- (void)updateTitleAlpha {
+  _titleLabel.alpha =
+      (_mode == AssistantAIMState::kHistory) ? 1.0 : (1 - _percentage);
+}
 
 - (void)setUpTitleLabel {
   _titleLabel = [[UILabel alloc] init];
@@ -144,6 +199,7 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
   _titleLabel.font =
       PreferredFontForTextStyle(UIFontTextStyleHeadline, UIFontWeightSemibold);
   _titleLabel.isAccessibilityElement = YES;
+  [self updateTitleAlpha];
   [self addSubview:_titleLabel];
 
   [NSLayoutConstraint activateConstraints:@[
@@ -151,8 +207,30 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
     [_titleLabel.leadingAnchor constraintEqualToAnchor:_logoView.trailingAnchor
                                               constant:kTitleLeadingPadding],
     [_titleLabel.trailingAnchor
-        constraintEqualToAnchor:_closeButton.leadingAnchor
-                       constant:-kTitleLeadingTrailingPadding],
+        constraintLessThanOrEqualToAnchor:_trailingStackView.leadingAnchor
+                                 constant:-kTitleLeadingTrailingPadding],
+  ]];
+}
+
+// Sets up the stack view holding the trailing elements of the header. Grouping
+// them allows the title to extend over the header actions when they are
+// collapsed in the minimized state.
+- (void)setUpTrailingStackView {
+  _trailingStackView = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ _headerActionsView, _closeButton ]];
+  _trailingStackView.translatesAutoresizingMaskIntoConstraints = NO;
+  _trailingStackView.axis = UILayoutConstraintAxisHorizontal;
+  _trailingStackView.alignment = UIStackViewAlignmentCenter;
+  _trailingStackView.spacing = kHeaderInnerPadding;
+
+  [self addSubview:_trailingStackView];
+
+  [NSLayoutConstraint activateConstraints:@[
+    [_trailingStackView.centerYAnchor
+        constraintEqualToAnchor:self.centerYAnchor],
+    [_trailingStackView.trailingAnchor
+        constraintEqualToAnchor:self.trailingAnchor
+                       constant:-kHorizontalPadding.right],
   ]];
 }
 
@@ -173,14 +251,8 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
   _closeButton.accessibilityIdentifier =
       kAssistantAIMCloseButtonAccessibilityIdentifier;
 
-  [self addSubview:_closeButton];
-
-  [NSLayoutConstraint activateConstraints:@[
-    [_closeButton.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-    [_closeButton.trailingAnchor
-        constraintEqualToAnchor:self.trailingAnchor
-                       constant:-kHorizontalPadding.right],
-  ]];
+  // Shadow for button.
+  ApplyHeaderElementShadow(_closeButton);
 
   AddSizeConstraints(_closeButton, CGSizeMake(kButtonSize, kButtonSize));
 }
@@ -199,6 +271,7 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
   _backButton.translatesAutoresizingMaskIntoConstraints = NO;
   _backButton.hidden = YES;
 
+  ApplyHeaderElementShadow(_backButton);
   [self addSubview:_backButton];
 
   [NSLayoutConstraint activateConstraints:@[
@@ -223,61 +296,94 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
   AddSizeConstraints(_logoView, CGSizeMake(kLogoSize, kLogoSize));
 }
 
-// Creates the new thread button in header.
-- (UIButton*)createStartThreadButton {
+- (UIButton*)createHeaderActionButtonWithImage:(UIImage*)image {
   UIButtonConfiguration* config =
       [UIButtonConfiguration plainButtonConfiguration];
-  config.image = SymbolTemplateWithPointSize(SymbolSquareAndPencil,
-                                             kHeaderActionSymbolPointSize);
+  config.image = image;
   config.baseForegroundColor = [UIColor colorNamed:kTextPrimaryColor];
 
   UIButton* button = [UIButton buttonWithConfiguration:config
                                          primaryAction:nil];
+  button.translatesAutoresizingMaskIntoConstraints = NO;
+  AddSizeConstraints(button, CGSizeMake(kButtonSize, kButtonSize));
+  return button;
+}
+
+// Creates the new thread button in header.
+- (UIButton*)createStartThreadButton {
+  UIButton* button = [self
+      createHeaderActionButtonWithImage:SymbolTemplateWithPointSize(
+                                            SymbolSquareAndPencil,
+                                            kHeaderActionSymbolPointSize)];
   [button addTarget:self
                 action:@selector(didTapStartNewThread)
       forControlEvents:UIControlEventTouchUpInside];
-  button.translatesAutoresizingMaskIntoConstraints = NO;
-
-  [NSLayoutConstraint activateConstraints:@[
-    [button.heightAnchor constraintEqualToConstant:kButtonSize],
-  ]];
-
+  button.hidden = NO;
   _startNewThreadButton = button;
+  return button;
+}
+
+// Creates the history button in header.
+- (UIButton*)createHistoryButton {
+  UIButton* button = [self
+      createHeaderActionButtonWithImage:SymbolTemplateWithPointSize(
+                                            SymbolLineThreeSpark,
+                                            kHeaderActionSymbolPointSize)];
+  // TODO(crbug.com/493128413): Add accessibility identifier for history button.
+  button.hidden = NO;
+  [button addTarget:self
+                action:@selector(didTapHistoryButton)
+      forControlEvents:UIControlEventTouchUpInside];
+  _historyButton = button;
   return button;
 }
 
 // Creates the context menu button in header.
 - (UIButton*)createContextMenuButton {
-  UIButtonConfiguration* config =
-      [UIButtonConfiguration plainButtonConfiguration];
-  config.image = SymbolTemplateWithPointSize(SymbolLineThreeSpark,
-                                             kHeaderActionSymbolPointSize);
-  config.baseForegroundColor = [UIColor colorNamed:kTextPrimaryColor];
-
-  // TODO(crbug.com/493128413): Implement missing actions.
-  UIButton* button = [UIButton buttonWithConfiguration:config
-                                         primaryAction:nil];
-  button.translatesAutoresizingMaskIntoConstraints = NO;
+  UIButton* button = [self
+      createHeaderActionButtonWithImage:SymbolTemplateWithPointSize(
+                                            SymbolMenu,
+                                            kHeaderActionSymbolPointSize)];
+  button.hidden = !experimental_flags::IsOmniboxDebuggingEnabled();
   button.accessibilityIdentifier =
       kAssistantAIMContextMenuButtonAccessibilityIdentifier;
 
-  NSMutableArray* actions = [[NSMutableArray alloc] init];
+  _contextMenuButton = button;
 
+  NSMutableArray* actions = [[NSMutableArray alloc] init];
   __weak __typeof(self) weakSelf = self;
-  UIAction* historyAction = [UIAction
-      actionWithTitle:l10n_util::GetNSString(IDS_IOS_AIM_HISTORY)
-                image:SymbolWithPointSize(SymbolLineThreeSpark,
+
+#if BUILDFLAG(IOS_USE_BRANDED_ASSETS)
+  UIImage* myActivityIcon = MakeSymbolMonochrome(
+      SymbolWithPointSize(SymbolGoogleIcon, kHeaderActionSymbolPointSize));
+#else
+  UIImage* myActivityIcon =
+      SymbolWithPointSize(SymbolInfoCircle, kHeaderActionSymbolPointSize);
+#endif
+
+  UIAction* myActivityAction = [UIAction
+      actionWithTitle:l10n_util::GetNSString(IDS_IOS_MY_ACTIVITY_TITLE)
+                image:myActivityIcon
+           identifier:nil
+              handler:^(UIAction* action) {
+                [weakSelf didTapMyActivityButton];
+              }];
+  [actions addObject:myActivityAction];
+
+  UIAction* helpAction = [UIAction
+      actionWithTitle:l10n_util::GetNSString(IDS_IOS_TOOLS_MENU_HELP_MOBILE)
+                image:SymbolWithPointSize(SymbolHelp,
                                           kHeaderActionSymbolPointSize)
            identifier:nil
               handler:^(UIAction* action) {
-                [weakSelf didTapHistoryButton];
+                [weakSelf didTapHelpButton];
               }];
-  [actions addObject:historyAction];
+  [actions addObject:helpAction];
 
   if (experimental_flags::IsOmniboxDebuggingEnabled()) {
     UIAction* showLogsAction = [UIAction
         actionWithTitle:@"AIM SRP Logs"
-                  image:DefaultSymbolWithPointSize(@"binoculars.circle", 16)
+                  image:SymbolWithPointSize(SymbolBinocularsCircle, 16)
              identifier:nil
                 handler:^(UIAction* action) {
                   [weakSelf didTapShowLogsButton];
@@ -295,7 +401,6 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
   }
 
   button.menu = [UIMenu menuWithTitle:@"" children:actions];
-
   button.showsMenuAsPrimaryAction = YES;
 
   [NSLayoutConstraint activateConstraints:@[
@@ -308,7 +413,8 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
 // Builds the stack view of the header actions.
 - (UIStackView*)createHeaderActionsStackView {
   UIStackView* stackView = [[UIStackView alloc] initWithArrangedSubviews:@[
-    [self createStartThreadButton], [self createContextMenuButton]
+    [self createStartThreadButton], [self createHistoryButton],
+    [self createContextMenuButton]
   ]];
 
   stackView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -325,6 +431,7 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
 - (void)setUpHeaderActionsView {
   UIStackView* stackView = [self createHeaderActionsStackView];
 
+  _headerActionsView = [[UIView alloc] init];
   if (@available(iOS 26, *)) {
     UIGlassEffect* glassEffect =
         [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
@@ -334,25 +441,23 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
         [[UIVisualEffectView alloc] initWithEffect:glassEffect];
 
     [glassContainer.contentView addSubview:stackView];
-    _headerActionsView = glassContainer;
+    glassContainer.contentView.layer.cornerRadius = kButtonSize / 2;
+    glassContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    glassContainer.layer.cornerRadius = kButtonSize / 2;
+    glassContainer.clipsToBounds = YES;
+    [_headerActionsView addSubview:glassContainer];
+    AddSameConstraints(glassContainer, _headerActionsView);
   } else {
     // TODO(crbug.com/493128413): Implement iOS 18 specs once defined.
-    _headerActionsView = [[UIView alloc] init];
     [_headerActionsView addSubview:stackView];
   }
 
-  _headerActionsView.translatesAutoresizingMaskIntoConstraints = NO;
   _headerActionsView.layer.cornerRadius = kButtonSize / 2;
-  _headerActionsView.clipsToBounds = YES;
+  _headerActionsView.translatesAutoresizingMaskIntoConstraints = NO;
 
-  [self addSubview:_headerActionsView];
+  ApplyHeaderElementShadow(_headerActionsView);
 
   [NSLayoutConstraint activateConstraints:@[
-    [_headerActionsView.trailingAnchor
-        constraintEqualToAnchor:_closeButton.leadingAnchor
-                       constant:-kHeaderInnerPadding],
-    [_headerActionsView.centerYAnchor
-        constraintEqualToAnchor:_closeButton.centerYAnchor],
     [_headerActionsView.heightAnchor constraintEqualToConstant:kButtonSize],
   ]];
   AddSameConstraints(_headerActionsView, stackView);
@@ -376,6 +481,14 @@ UIButtonConfiguration* CreateHeaderButtonConfiguration(UIImage* image) {
 
 - (void)didTapHistoryButton {
   [self.delegate assistantAIMHeaderViewDidTapHistory:self];
+}
+
+- (void)didTapMyActivityButton {
+  [self.delegate assistantAIMHeaderViewDidTapMyActivity:self];
+}
+
+- (void)didTapHelpButton {
+  [self.delegate assistantAIMHeaderViewDidTapHelp:self];
 }
 
 - (void)didTapShowLogsButton {

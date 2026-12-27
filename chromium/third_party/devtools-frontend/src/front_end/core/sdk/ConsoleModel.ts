@@ -18,6 +18,7 @@ import {
   LOGPOINT_SOURCE_URL,
 } from './DebuggerModel.js';
 import {LogModel} from './LogModel.js';
+import {saveVariable} from './PageFunctions.js';
 import {RemoteObject} from './RemoteObject.js';
 import {
   Events as ResourceTreeModelEvents,
@@ -34,6 +35,7 @@ import {
   RuntimeModel,
 } from './RuntimeModel.js';
 import {SDKModel} from './SDKModel.js';
+import {consoleUserActivationEvalSettingDescriptor, preserveConsoleLogSettingDescriptor} from './SDKSettings.js';
 import {Capability, type Target, Type} from './Target.js';
 import type {TargetManager} from './TargetManager.js';
 
@@ -55,16 +57,16 @@ const UIStrings = {
    * @description Text shown in the console when a performance profile (with the given name) was started.
    * @example {title} PH1
    */
-  profileSStarted: 'Profile \'\'{PH1}\'\' started.',
+  profileSStarted: 'Profile \'\'{PH1}\'\' started',
   /**
    * @description Text shown in the console when a performance profile (with the given name) was stopped.
    * @example {name} PH1
    */
-  profileSFinished: 'Profile \'\'{PH1}\'\' finished.',
+  profileSFinished: 'Profile \'\'{PH1}\'\' finished',
   /**
    * @description Error message shown in the console after the user tries to save a JavaScript value to a temporary variable.
    */
-  failedToSaveToTempVariable: 'Failed to save to temp variable.',
+  failedToSaveToTempVariable: 'Failed to save to temp variable',
 } as const;
 
 const str_ = i18n.i18n.registerUIStrings('core/sdk/ConsoleModel.ts', UIStrings);
@@ -144,7 +146,7 @@ export class ConsoleModel extends SDKModel<EventTypes> {
   async evaluateCommandInConsole(
       executionContext: ExecutionContext, originatingMessage: ConsoleMessage, expression: string,
       useCommandLineAPI: boolean): Promise<void> {
-    const result = await executionContext.evaluate(
+    const result = await executionContext.evaluateWithSelectedFrameFallback(
         {
           expression,
           objectGroup: 'console',
@@ -155,13 +157,16 @@ export class ConsoleModel extends SDKModel<EventTypes> {
           replMode: true,
           allowUnsafeEvalBlockedByCSP: false,
         },
-        this.target().targetManager().settings.moduleSetting('console-user-activation-eval').get(),
+        this.target().targetManager().settings.resolve(consoleUserActivationEvalSettingDescriptor).get(),
         /* awaitPromise */ false);
     Host.userMetrics.actionTaken(Host.UserMetrics.Action.ConsoleEvaluated);
     if ('error' in result) {
       return;
     }
-    await this.#console.showPromise();
+    try {
+      await this.#console.showPromise();
+    } catch {
+    }
     this.dispatchEventToListeners(
         Events.CommandEvaluated,
         {result: result.object, commandMessage: originatingMessage, exceptionDetails: result.exceptionDetails});
@@ -287,7 +292,7 @@ export class ConsoleModel extends SDKModel<EventTypes> {
 
   private clearIfNecessary(): void {
     const settings = this.target().targetManager().settings;
-    if (!settings.moduleSetting('preserve-console-log').get()) {
+    if (!settings.resolve(preserveConsoleLogSettingDescriptor).get()) {
       this.clear();
     }
     ++this.#pageLoadSequenceNumber;
@@ -296,7 +301,7 @@ export class ConsoleModel extends SDKModel<EventTypes> {
   private primaryPageChanged(
       event: Common.EventTarget.EventTargetEvent<{frame: ResourceTreeFrame, type: PrimaryPageChangeType}>): void {
     const settings = this.target().targetManager().settings;
-    if (settings.moduleSetting('preserve-console-log').get()) {
+    if (settings.resolve(preserveConsoleLogSettingDescriptor).get()) {
       const {frame} = event.data;
       if (frame.backForwardCacheDetails.restoredFromCache) {
         this.#console.log(i18nString(UIStrings.bfcacheNavigation, {PH1: frame.url}));
@@ -453,18 +458,6 @@ export class ConsoleModel extends SDKModel<EventTypes> {
     }
     if (callFunctionResult.object) {
       callFunctionResult.object.release();
-    }
-
-    function saveVariable(this: Window, value: Protocol.Runtime.CallArgument): string {
-      const prefix = 'temp';
-      let index = 1;
-      while ((prefix + index) in this) {
-        ++index;
-      }
-      const name = prefix + index;
-      // @ts-expect-error Assignment to global object
-      this[name] = value;
-      return name;
     }
   }
 }
@@ -793,7 +786,7 @@ export type MessageSource = Protocol.Log.LogEntrySource|Common.Console.FrontendM
 export type MessageLevel = Protocol.Log.LogEntryLevel;
 export type MessageType = Protocol.Runtime.ConsoleAPICalledEventType|FrontendMessageType;
 
-export const MessageSourceDisplayName = new Map<MessageSource, string>(([
+export const MessageSourceDisplayName: Map<MessageSource, string> = new Map<MessageSource, string>(([
   [Protocol.Log.LogEntrySource.XML, 'xml'],
   [Protocol.Log.LogEntrySource.Javascript, 'javascript'],
   [Protocol.Log.LogEntrySource.Network, 'network'],

@@ -16,6 +16,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/attributes.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/overload.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/numbers.h"
@@ -23,7 +24,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "quiche/common/platform/api/quiche_client_stats.h"
-#include "quiche/common/platform/api/quiche_flag_utils.h"
 #include "quiche/common/platform/api/quiche_logging.h"
 
 namespace quiche {
@@ -107,8 +107,9 @@ class StructuredHeaderParser {
     kDraft09,
     kFinal,
   };
-  explicit StructuredHeaderParser(absl::string_view str, DraftVersion version)
-      : input_(str), version_(version) {
+  explicit StructuredHeaderParser(absl::string_view str, DraftVersion version,
+                                  bool strict)
+      : input_(str), version_(version), strict_(strict) {
     // [SH09] 4.2 Step 1.
     // Discard any leading OWS from input_string.
     // [RFC8941] 4.2 Step 2.
@@ -219,7 +220,7 @@ class StructuredHeaderParser {
       } else {
         std::optional<Parameters> parameters = ReadParameters();
         if (!parameters) return std::nullopt;
-        member = ParameterizedMember{Item(true), std::move(*parameters)};
+        member = ParameterizedMember(Item(true), std::move(*parameters));
       }
       members[*key] = std::move(*member);
       SkipOWS();
@@ -335,7 +336,7 @@ class StructuredHeaderParser {
       if (ConsumeChar(')')) {
         std::optional<Parameters> parameters = ReadParameters();
         if (!parameters) return std::nullopt;
-        return ParameterizedMember(std::move(inner_list), true,
+        return ParameterizedMember(std::move(inner_list),
                                    std::move(*parameters));
       }
       auto item = ReadItem();
@@ -381,9 +382,9 @@ class StructuredHeaderParser {
     size_t len = input_.find_first_not_of(version_ == kDraft09 ? kTokenChars09
                                                                : kTokenChars);
     if (len == absl::string_view::npos) len = input_.size();
-    std::string token(input_.substr(0, len));
+    absl::string_view token = input_.substr(0, len);
     input_.remove_prefix(len);
-    return Item(std::move(token), Item::kTokenType);
+    return Item(Item::token, token);
   }
 
   // Parses a Number ([SH09] 4.2.8, [RFC8941] 4.2.4).
@@ -423,18 +424,19 @@ class StructuredHeaderParser {
         LogParseError("ReadNumber", "too many digits after decimal");
         return std::nullopt;
       }
-      // TODO(b/517189418): This is never reached due to an off-by-one error.
-      if (i == decimal_position) {
+      const bool has_trailing_decimal = i == decimal_position + 1;
+      if (!strict_) {
+        // Counter to track instances of b/517189418 in which trailing decimal
+        // points are erroneously accepted.
+        QUICHE_CLIENT_HISTOGRAM_BOOL(
+            "StructuredHeaders.DecimalWithZeroFractionalDigits",
+            has_trailing_decimal,
+            "Whether a decimal point is erroneously accepted without any "
+            "digits following it.");
+      } else if (has_trailing_decimal) {
         LogParseError("ReadNumber", "no digits after decimal");
         return std::nullopt;
       }
-      // Counter to track instances of b/517189418 in which trailing decimal
-      // points are erroneously accepted.
-      QUICHE_CLIENT_HISTOGRAM_BOOL(
-          "StructuredHeaders.DecimalWithZeroFractionalDigits",
-          i == decimal_position + 1,
-          "Whether a decimal point is erroneously accepted without any "
-          "digits following it.");
     }
     absl::string_view output_number_string = input_.substr(0, i);
     input_.remove_prefix(i);
@@ -491,7 +493,7 @@ class StructuredHeaderParser {
         input_.remove_prefix(1);
       }
     }
-    return s;
+    return Item(Item::string, std::move(s));
   }
 
   // Parses a Byte Sequence ([SH09] 4.2.11, [RFC8941] 4.2.7).
@@ -509,24 +511,27 @@ class StructuredHeaderParser {
 
     absl::string_view encoded = input_.substr(0, len);
     std::optional<std::string> binary = StrictBase64Decode(encoded);
-    bool is_strict = binary.has_value();
-    if (!is_strict) {
-      binary = LenientBase64Decode(encoded);
+    const bool strict_decode_succeeded = binary.has_value();
+    if (!strict_) {
+      if (!strict_decode_succeeded) {
+        binary = LenientBase64Decode(encoded);
+      }
+      if (binary.has_value()) {
+        QUICHE_CLIENT_HISTOGRAM_BOOL(
+            "StructuredHeaders.Base64DecodingIsStrictCompliant",
+            strict_decode_succeeded,
+            "Recorded true when RFC 8941 base64 decoding succeeds, false "
+            "when it fails but lenient legacy decoding succeeds.");
+      }
     }
-    if (binary) {
-      QUICHE_CLIENT_HISTOGRAM_BOOL(
-          "StructuredHeaders.Base64DecodingIsStrictCompliant", is_strict,
-          "Recorded true when RFC 8941 base64 decoding succeeds, false "
-          "when it fails but lenient legacy decoding succeeds.");
-    }
-    if (!binary) {
+    if (!binary.has_value()) {
       QUICHE_DVLOG(1) << "ReadByteSequence: failed to decode base64: "
                       << encoded;
       return std::nullopt;
     }
     input_.remove_prefix(len);
     ConsumeChar(delimiter);
-    return Item(std::move(*binary), Item::kByteSequenceType);
+    return Item(Item::byte_sequence, *std::move(binary));
   }
 
   // Parses a Boolean ([RFC8941] 4.2.8).
@@ -575,8 +580,11 @@ class StructuredHeaderParser {
   }
 
   absl::string_view input_;
-  DraftVersion version_;
+  const DraftVersion version_;
+  const bool strict_;
 };
+
+}  // namespace
 
 // Serializer for (a subset of) Structured Field Values for HTTP defined in
 // [RFC8941]. Note that this serializer does not attempt to support [SH09].
@@ -591,7 +599,7 @@ class StructuredHeaderSerializer {
   std::string Output() && { return std::move(output_).str(); }
 
   // Serializes a List ([RFC8941] 4.1.1).
-  bool WriteList(const List& value) {
+  [[nodiscard]] bool WriteList(const List& value) {
     bool first = true;
     for (const auto& member : value) {
       if (!first) output_ << ", ";
@@ -602,106 +610,109 @@ class StructuredHeaderSerializer {
   }
 
   // Serializes an Item ([RFC8941] 4.1.3).
-  bool WriteItem(const ParameterizedItem& value) {
+  [[nodiscard]] bool WriteItem(const ParameterizedItem& value) {
     if (!WriteBareItem(value.item)) return false;
     return WriteParameters(value.params);
   }
 
   // Serializes an Item ([RFC8941] 4.1.3).
-  bool WriteBareItem(const Item& value) {
-    if (value.is_string()) {
-      // Serializes a String ([RFC8941] 4.1.6).
-      output_ << "\"";
-      for (const char& c : value.GetString()) {
-        if (!absl::ascii_isprint(c)) return false;
-        if (c == '\\' || c == '\"') output_ << "\\";
-        output_ << c;
-      }
-      output_ << "\"";
-      return true;
-    }
-    if (value.is_token()) {
-      // Serializes a Token ([RFC8941] 4.1.7).
-      if (!IsValidToken(value.GetString())) {
-        return false;
-      }
-      output_ << value.GetString();
-      return true;
-    }
-    if (value.is_byte_sequence()) {
-      // Serializes a Byte Sequence ([RFC8941] 4.1.8).
-      output_ << ":";
-      output_ << absl::Base64Escape(value.GetString());
-      output_ << ":";
-      return true;
-    }
-    if (value.is_integer()) {
-      // Serializes an Integer ([RFC8941] 4.1.4).
-      if (value.GetInteger() > kMaxInteger || value.GetInteger() < kMinInteger)
-        return false;
-      output_ << value.GetInteger();
-      return true;
-    }
-    if (value.is_decimal()) {
-      // Serializes a Decimal ([RFC8941] 4.1.5).
-      double decimal_value = value.GetDecimal();
-      if (!std::isfinite(decimal_value) ||
-          fabs(decimal_value) >= kTooLargeDecimal)
-        return false;
+  [[nodiscard]] bool WriteBareItem(ItemView value) {
+    return std::visit(
+        absl::Overload{
+            [&](absl::string_view string) {
+              // Serializes a String ([RFC8941] 4.1.6).
+              output_ << "\"";
+              for (const char c : string) {
+                if (!absl::ascii_isprint(c)) return false;
+                if (c == '\\' || c == '\"') output_ << "\\";
+                output_ << c;
+              }
+              output_ << "\"";
+              return true;
+            },
+            [&](const ItemView::Token& token) {
+              // Serializes a Token ([RFC8941] 4.1.7).
+              if (!IsValidToken(token.value)) {
+                return false;
+              }
+              output_ << token.value;
+              return true;
+            },
+            [&](const ItemView::ByteSequence& byte_sequence) {
+              // Serializes a Byte Sequence ([RFC8941] 4.1.8).
+              output_ << ":";
+              output_ << absl::Base64Escape(byte_sequence.value);
+              output_ << ":";
+              return true;
+            },
+            [&](int64_t value) {
+              // Serializes an Integer ([RFC8941] 4.1.4).
+              if (value > kMaxInteger || value < kMinInteger) return false;
+              output_ << value;
+              return true;
+            },
+            [&](double decimal_value) {
+              // Serializes a Decimal ([RFC8941] 4.1.5).
+              if (!std::isfinite(decimal_value) ||
+                  fabs(decimal_value) >= kTooLargeDecimal)
+                return false;
 
-      // Handle sign separately to simplify the rest of the formatting.
-      if (decimal_value < 0) output_ << "-";
-      // Unconditionally take absolute value to ensure that -0 is serialized as
-      // "0.0", with no negative sign, as required by spec. (4.1.5, step 2).
-      decimal_value = fabs(decimal_value);
-      double remainder = fmod(decimal_value, 0.002);
-      if (remainder == 0.0005) {
-        // Value ended in exactly 0.0005, 0.0025, 0.0045, etc. Round down.
-        decimal_value -= 0.0005;
-      } else if (remainder == 0.0015) {
-        // Value ended in exactly 0.0015, 0.0035, 0,0055, etc. Round up.
-        decimal_value += 0.0005;
-      } else {
-        // Standard rounding will work in all other cases.
-        decimal_value = round(decimal_value * 1000.0) / 1000.0;
-      }
+              // Handle sign separately to simplify the rest of the formatting.
+              if (decimal_value < 0) output_ << "-";
+              // Unconditionally take absolute value to ensure that -0 is
+              // serialized as "0.0", with no negative sign, as required by
+              // spec. (4.1.5, step 2).
+              decimal_value = fabs(decimal_value);
+              double remainder = fmod(decimal_value, 0.002);
+              if (remainder == 0.0005) {
+                // Value ended in exactly 0.0005, 0.0025, 0.0045, etc. Round
+                // down.
+                decimal_value -= 0.0005;
+              } else if (remainder == 0.0015) {
+                // Value ended in exactly 0.0015, 0.0035, 0,0055, etc. Round up.
+                decimal_value += 0.0005;
+              } else {
+                // Standard rounding will work in all other cases.
+                decimal_value = round(decimal_value * 1000.0) / 1000.0;
+              }
 
-      // Use standard library functions to write the decimal, and then truncate
-      // if necessary to conform to spec.
+              // Use standard library functions to write the decimal, and then
+              // truncate if necessary to conform to spec.
 
-      // Maximum is 12 integer digits, one decimal point, three fractional
-      // digits, and a null terminator.
-      char buffer[17];
-      absl::SNPrintF(buffer, std::size(buffer), "%#.3f", decimal_value);
+              // Maximum is 12 integer digits, one decimal point, three
+              // fractional digits, and a null terminator.
+              char buffer[17];
+              absl::SNPrintF(buffer, std::size(buffer), "%#.3f", decimal_value);
 
-      // Strip any trailing 0s after the decimal point, but leave at least one
-      // digit after it in all cases. (So 1.230 becomes 1.23, but 1.000 becomes
-      // 1.0.)
-      absl::string_view formatted_number(buffer);
-      auto truncate_index = formatted_number.find_last_not_of('0');
-      if (formatted_number[truncate_index] == '.') truncate_index++;
-      output_ << formatted_number.substr(0, truncate_index + 1);
-      return true;
-    }
-    if (value.is_boolean()) {
-      // Serializes a Boolean ([RFC8941] 4.1.9).
-      output_ << (value.GetBoolean() ? "?1" : "?0");
-      return true;
-    }
-    return false;
+              // Strip any trailing 0s after the decimal point, but leave at
+              // least one digit after it in all cases. (So 1.230 becomes 1.23,
+              // but 1.000 becomes 1.0.)
+              absl::string_view formatted_number(buffer);
+              auto truncate_index = formatted_number.find_last_not_of('0');
+              if (formatted_number[truncate_index] == '.') truncate_index++;
+              output_ << formatted_number.substr(0, truncate_index + 1);
+              return true;
+            },
+            [&](bool value) {
+              // Serializes a Boolean ([RFC8941] 4.1.9).
+              output_ << (value ? "?1" : "?0");
+              return true;
+            },
+            [](std::monostate) { return false; },
+        },
+        value.value_);
   }
 
   // Serializes a Dictionary ([RFC8941] 4.1.2).
-  bool WriteDictionary(const Dictionary& value) {
+  [[nodiscard]] bool WriteDictionary(const Dictionary& value) {
     bool first = true;
     for (const auto& [dict_key, dict_value] : value) {
       if (!first) output_ << ", ";
       if (!WriteKey(dict_key)) return false;
       first = false;
-      if (!dict_value.member_is_inner_list && !dict_value.member.empty() &&
-          dict_value.member.front().item.is_boolean() &&
-          dict_value.member.front().item.GetBoolean()) {
-        if (!WriteParameters(dict_value.params)) return false;
+      if (const auto* item = dict_value.GetIfItem();
+          item && IsBooleanTrue(item->item)) {
+        if (!WriteParameters(item->params)) return false;
       } else {
         output_ << "=";
         if (!WriteParameterizedMember(dict_value)) return false;
@@ -711,47 +722,50 @@ class StructuredHeaderSerializer {
   }
 
  private:
-  bool WriteParameterizedMember(const ParameterizedMember& value) {
-    // Serializes a parameterized member ([RFC8941] 4.1.1).
-    if (value.member_is_inner_list) {
-      if (!WriteInnerList(value.member)) return false;
-    } else {
-      QUICHE_CHECK_EQ(value.member.size(), 1UL);
-      if (!WriteItem(value.member[0])) return false;
-    }
-    return WriteParameters(value.params);
+  static bool IsBooleanTrue(const Item& item) {
+    const bool* value = item.GetIfBoolean();
+    return value && *value;
   }
 
-  bool WriteInnerList(const std::vector<ParameterizedItem>& value) {
+  [[nodiscard]] bool WriteParameterizedMember(
+      const ParameterizedMember& value) {
+    // Serializes a parameterized member ([RFC8941] 4.1.1).
+    return value.Visit(absl::Overload{
+        [&](const ParameterizedItem& value) { return WriteItem(value); },
+        [&](const InnerList& value) { return WriteInnerList(value); },
+        [](std::monostate) {
+          QUICHE_CHECK(false);
+          return false;
+        },
+    });
+  }
+
+  [[nodiscard]] bool WriteInnerList(const InnerList& value) {
     // Serializes an inner list ([RFC8941] 4.1.1.1).
     output_ << "(";
     bool first = true;
-    for (const ParameterizedItem& member : value) {
+    for (const ParameterizedItem& member : value.items) {
       if (!first) output_ << " ";
       if (!WriteItem(member)) return false;
       first = false;
     }
     output_ << ")";
-    return true;
+    return WriteParameters(value.params);
   }
 
-  bool WriteParameters(const Parameters& value) {
+  [[nodiscard]] bool WriteParameters(const Parameters& value) {
     // Serializes a parameter list ([RFC8941] 4.1.1.2).
-    for (const auto& param_name_and_value : value) {
-      const std::string& param_name = param_name_and_value.first;
-      const Item& param_value = param_name_and_value.second;
+    for (const auto& [param_name, param_value] : value) {
       output_ << ";";
       if (!WriteKey(param_name)) return false;
-      if (!param_value.is_null()) {
-        if (param_value.is_boolean() && param_value.GetBoolean()) continue;
-        output_ << "=";
-        if (!WriteBareItem(param_value)) return false;
-      }
+      if (param_value.is_null() || IsBooleanTrue(param_value)) continue;
+      output_ << "=";
+      if (!WriteBareItem(param_value)) return false;
     }
     return true;
   }
 
-  bool WriteKey(const std::string& value) {
+  [[nodiscard]] bool WriteKey(const std::string& value) {
     // Serializes a Key ([RFC8941] 4.1.1.3).
     if (value.empty()) return false;
     if (value.find_first_not_of(kKeyChars) != std::string::npos) return false;
@@ -762,8 +776,6 @@ class StructuredHeaderSerializer {
 
   std::ostringstream output_;
 };
-
-}  // namespace
 
 absl::string_view ItemTypeToString(Item::ItemType type) {
   switch (type) {
@@ -797,29 +809,78 @@ bool IsValidToken(absl::string_view str) {
   return true;
 }
 
-Item::Item() {}
-Item::Item(std::string value, Item::ItemType type) {
-  switch (type) {
-    case kStringType:
-      value_.emplace<kStringType>(std::move(value));
-      break;
-    case kTokenType:
-      value_.emplace<kTokenType>(std::move(value));
-      break;
-    case kByteSequenceType:
-      value_.emplace<kByteSequenceType>(std::move(value));
-      break;
-    default:
-      QUICHE_CHECK(false);
-      break;
-  }
-}
-Item::Item(const char* value, Item::ItemType type)
-    : Item(std::string(value), type) {}
+Item::Item() = default;
 Item::Item(int64_t value) : value_(value) {}
 Item::Item(double value) : value_(value) {}
 Item::Item(bool value) : value_(value) {}
 
+Item::Item(string_t, const char* value) : value_(std::string(value)) {}
+Item::Item(string_t, absl::string_view value) : value_(std::string(value)) {}
+Item::Item(string_t, std::string value) : value_(std::move(value)) {}
+
+Item::Item(token_t, const char* value) : value_(Token(value)) {}
+Item::Item(token_t, absl::string_view value)
+    : value_(Token(std::string(value))) {}
+Item::Item(token_t, std::string value) : value_(Token(std::move(value))) {}
+
+Item::Item(byte_sequence_t, const char* value) : value_(ByteSequence(value)) {}
+Item::Item(byte_sequence_t, absl::string_view value)
+    : value_(ByteSequence(std::string(value))) {}
+Item::Item(byte_sequence_t, std::string value)
+    : value_(ByteSequence(std::move(value))) {}
+
+Item::Item(const Item&) = default;
+Item& Item::operator=(const Item&) = default;
+
+Item::Item(Item&&) = default;
+Item& Item::operator=(Item&&) = default;
+
+Item::~Item() = default;
+
+const int64_t* Item::GetIfInteger() const {
+  return std::get_if<int64_t>(&value_);
+}
+
+int64_t* Item::GetIfInteger() { return std::get_if<int64_t>(&value_); }
+
+const double* Item::GetIfDecimal() const {
+  return std::get_if<double>(&value_);
+}
+
+double* Item::GetIfDecimal() { return std::get_if<double>(&value_); }
+
+const std::string* Item::GetIfString() const {
+  return std::get_if<std::string>(&value_);
+}
+
+std::string* Item::GetIfString() { return std::get_if<std::string>(&value_); }
+
+const std::string* Item::GetIfToken() const {
+  const auto* wrapper = std::get_if<Token>(&value_);
+  return wrapper ? &wrapper->value : nullptr;
+}
+
+std::string* Item::GetIfToken() {
+  auto* wrapper = std::get_if<Token>(&value_);
+  return wrapper ? &wrapper->value : nullptr;
+}
+
+const std::string* Item::GetIfByteSequence() const {
+  const auto* wrapper = std::get_if<ByteSequence>(&value_);
+  return wrapper ? &wrapper->value : nullptr;
+}
+
+std::string* Item::GetIfByteSequence() {
+  auto* wrapper = std::get_if<ByteSequence>(&value_);
+  return wrapper ? &wrapper->value : nullptr;
+}
+
+const bool* Item::GetIfBoolean() const { return std::get_if<bool>(&value_); }
+
+bool* Item::GetIfBoolean() { return std::get_if<bool>(&value_); }
+
+// Not defaulted to work around
+// https://github.com/llvm/llvm-project/issues/132249 in older Clang versions.
 bool operator==(const Item& lhs, const Item& rhs) {
   return lhs.value_ == rhs.value_;
 }
@@ -828,43 +889,99 @@ ParameterizedItem::ParameterizedItem() = default;
 ParameterizedItem::ParameterizedItem(const ParameterizedItem&) = default;
 ParameterizedItem& ParameterizedItem::operator=(const ParameterizedItem&) =
     default;
-ParameterizedItem::ParameterizedItem(Item id, Parameters ps)
-    : item(std::move(id)), params(std::move(ps)) {}
+ParameterizedItem::ParameterizedItem(ParameterizedItem&&) = default;
+ParameterizedItem& ParameterizedItem::operator=(ParameterizedItem&&) = default;
+ParameterizedItem::ParameterizedItem(Item item, Parameters params)
+    : item(std::move(item)), params(std::move(params)) {}
+ParameterizedItem::ParameterizedItem(Item item) : item(std::move(item)) {}
 ParameterizedItem::~ParameterizedItem() = default;
+
+InnerList::InnerList() = default;
+
+InnerList::InnerList(std::vector<ParameterizedItem> items)
+    : items(std::move(items)) {}
+
+InnerList::InnerList(std::vector<ParameterizedItem> items, Parameters params)
+    : items(std::move(items)), params(std::move(params)) {}
+
+InnerList::InnerList(const InnerList&) = default;
+
+InnerList& InnerList::operator=(const InnerList&) = default;
+
+InnerList::InnerList(InnerList&&) = default;
+
+InnerList& InnerList::operator=(InnerList&&) = default;
+
+InnerList::~InnerList() = default;
 
 ParameterizedMember::ParameterizedMember() = default;
 ParameterizedMember::ParameterizedMember(const ParameterizedMember&) = default;
 ParameterizedMember& ParameterizedMember::operator=(
     const ParameterizedMember&) = default;
-ParameterizedMember::ParameterizedMember(std::vector<ParameterizedItem> id,
-                                         bool member_is_inner_list,
-                                         Parameters ps)
-    : member(std::move(id)),
-      member_is_inner_list(member_is_inner_list),
-      params(std::move(ps)) {}
-ParameterizedMember::ParameterizedMember(std::vector<ParameterizedItem> id,
-                                         Parameters ps)
-    : member(std::move(id)),
-      member_is_inner_list(true),
-      params(std::move(ps)) {}
-ParameterizedMember::ParameterizedMember(Item id, Parameters ps)
-    : member({{std::move(id), {}}}),
-      member_is_inner_list(false),
-      params(std::move(ps)) {}
+ParameterizedMember::ParameterizedMember(ParameterizedMember&&) = default;
+ParameterizedMember& ParameterizedMember::operator=(ParameterizedMember&&) =
+    default;
+
+ParameterizedMember::ParameterizedMember(std::vector<ParameterizedItem> items,
+                                         Parameters params)
+    : value_(std::in_place_type<InnerList>, std::move(items),
+             std::move(params)) {}
+
+ParameterizedMember::ParameterizedMember(std::vector<ParameterizedItem> items)
+    : value_(std::in_place_type<InnerList>, std::move(items)) {}
+
+ParameterizedMember::ParameterizedMember(Item item, Parameters params)
+    : value_(std::in_place_type<ParameterizedItem>, std::move(item),
+             std::move(params)) {}
+
+ParameterizedMember::ParameterizedMember(Item item)
+    : value_(std::in_place_type<ParameterizedItem>, std::move(item)) {}
+
+ParameterizedMember::ParameterizedMember(ParameterizedItem item)
+    : value_(std::move(item)) {}
+
+ParameterizedMember::ParameterizedMember(InnerList inner_list)
+    : value_(std::move(inner_list)) {}
+
 ParameterizedMember::~ParameterizedMember() = default;
+
+const ParameterizedItem* ParameterizedMember::GetIfItem() const {
+  return std::get_if<ParameterizedItem>(&value_);
+}
+
+ParameterizedItem* ParameterizedMember::GetIfItem() {
+  return std::get_if<ParameterizedItem>(&value_);
+}
+
+const InnerList* ParameterizedMember::GetIfInnerList() const {
+  return std::get_if<InnerList>(&value_);
+}
+
+InnerList* ParameterizedMember::GetIfInnerList() {
+  return std::get_if<InnerList>(&value_);
+}
+
+bool operator==(const ParameterizedMember&,
+                const ParameterizedMember&) = default;
 
 ParameterisedIdentifier::ParameterisedIdentifier() = default;
 ParameterisedIdentifier::ParameterisedIdentifier(
     const ParameterisedIdentifier&) = default;
 ParameterisedIdentifier& ParameterisedIdentifier::operator=(
     const ParameterisedIdentifier&) = default;
+ParameterisedIdentifier::ParameterisedIdentifier(ParameterisedIdentifier&&) =
+    default;
+ParameterisedIdentifier& ParameterisedIdentifier::operator=(
+    ParameterisedIdentifier&&) = default;
 ParameterisedIdentifier::ParameterisedIdentifier(Item id, Parameters ps)
     : identifier(std::move(id)), params(std::move(ps)) {}
 ParameterisedIdentifier::~ParameterisedIdentifier() = default;
 
 Dictionary::Dictionary() = default;
 Dictionary::Dictionary(const Dictionary&) = default;
+Dictionary& Dictionary::operator=(const Dictionary&) = default;
 Dictionary::Dictionary(Dictionary&&) = default;
+Dictionary& Dictionary::operator=(Dictionary&&) = default;
 Dictionary::Dictionary(std::vector<DictionaryMember> members)
     : members_(std::move(members)) {}
 Dictionary::~Dictionary() = default;
@@ -914,51 +1031,53 @@ bool Dictionary::contains(absl::string_view key) const {
 }
 void Dictionary::clear() { members_.clear(); }
 
-std::optional<ParameterizedItem> ParseItem(absl::string_view str) {
-  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal);
+std::optional<ParameterizedItem> ParseItem(absl::string_view str, bool strict) {
+  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal, strict);
   std::optional<ParameterizedItem> item = parser.ReadItem();
   if (item && parser.FinishParsing()) return item;
   return std::nullopt;
 }
 
-std::optional<Item> ParseBareItem(absl::string_view str) {
-  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal);
+std::optional<Item> ParseBareItem(absl::string_view str, bool strict) {
+  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal, strict);
   std::optional<Item> item = parser.ReadBareItem();
   if (item && parser.FinishParsing()) return item;
   return std::nullopt;
 }
 
 std::optional<ParameterisedList> ParseParameterisedList(absl::string_view str) {
-  StructuredHeaderParser parser(str, StructuredHeaderParser::kDraft09);
+  StructuredHeaderParser parser(str, StructuredHeaderParser::kDraft09,
+                                /*strict=*/false);
   std::optional<ParameterisedList> param_list = parser.ReadParameterisedList();
   if (param_list && parser.FinishParsing()) return param_list;
   return std::nullopt;
 }
 
 std::optional<ListOfLists> ParseListOfLists(absl::string_view str) {
-  StructuredHeaderParser parser(str, StructuredHeaderParser::kDraft09);
+  StructuredHeaderParser parser(str, StructuredHeaderParser::kDraft09,
+                                /*strict=*/false);
   std::optional<ListOfLists> list_of_lists = parser.ReadListOfLists();
   if (list_of_lists && parser.FinishParsing()) return list_of_lists;
   return std::nullopt;
 }
 
-std::optional<List> ParseList(absl::string_view str) {
-  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal);
+std::optional<List> ParseList(absl::string_view str, bool strict) {
+  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal, strict);
   std::optional<List> list = parser.ReadList();
   if (list && parser.FinishParsing()) return list;
   return std::nullopt;
 }
 
-std::optional<Dictionary> ParseDictionary(absl::string_view str) {
-  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal);
+std::optional<Dictionary> ParseDictionary(absl::string_view str, bool strict) {
+  StructuredHeaderParser parser(str, StructuredHeaderParser::kFinal, strict);
   std::optional<Dictionary> dictionary = parser.ReadDictionary();
   if (dictionary && parser.FinishParsing()) return dictionary;
   return std::nullopt;
 }
 
-std::optional<std::string> SerializeItem(const Item& value) {
+std::optional<std::string> SerializeItem(ItemView value) {
   StructuredHeaderSerializer s;
-  if (s.WriteItem(ParameterizedItem(value, {}))) return std::move(s).Output();
+  if (s.WriteBareItem(value)) return std::move(s).Output();
   return std::nullopt;
 }
 
@@ -979,6 +1098,22 @@ std::optional<std::string> SerializeDictionary(const Dictionary& value) {
   if (s.WriteDictionary(value)) return std::move(s).Output();
   return std::nullopt;
 }
+
+ItemView::ItemView() = default;
+ItemView::ItemView(int64_t value) : value_(value) {}
+ItemView::ItemView(double value) : value_(value) {}
+ItemView::ItemView(bool value) : value_(value) {}
+
+ItemView::ItemView(string_t, absl::string_view value) : value_(value) {}
+
+ItemView::ItemView(token_t, absl::string_view value) : value_(Token(value)) {}
+
+ItemView::ItemView(byte_sequence_t, absl::string_view value)
+    : value_(ByteSequence(value)) {}
+
+ItemView::ItemView(const Item& value)
+    : value_(std::visit([](const auto& value) { return Variant(value); },
+                        value.value_)) {}
 
 }  // namespace structured_headers
 }  // namespace quiche

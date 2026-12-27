@@ -4,25 +4,28 @@
 
 package org.chromium.chrome.browser.autofill.settings;
 
+import static org.chromium.chrome.browser.autofill.AutofillClientProviderUtils.isPlatformAutofillEnabledForProfile;
+
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
+import android.text.TextUtils;
+import android.widget.TextView;
 
 import androidx.preference.Preference;
-import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceScreen;
+import androidx.preference.PreferenceViewHolder;
 
 import org.chromium.base.ApiCompatibilityUtils;
 import org.chromium.base.TimeUtils;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
+import org.chromium.build.BuildConfig;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.autofill.AndroidAutofillAvailabilityStatus;
-import org.chromium.chrome.browser.autofill.AutofillClientProviderUtils;
 import org.chromium.chrome.browser.autofill.GoogleWalletLauncher;
 import org.chromium.chrome.browser.autofill.autofill_ai.EntityDataManager;
 import org.chromium.chrome.browser.autofill.autofill_ai.EntityDataManagerFactory;
@@ -42,6 +45,7 @@ import org.chromium.chrome.browser.settings.ChromeManagedPreferenceDelegate;
 import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
+import org.chromium.components.autofill.autofill_ai.DetailsForUpsertPass;
 import org.chromium.components.autofill.autofill_ai.EntityInstance;
 import org.chromium.components.autofill.autofill_ai.EntityInstanceWithLabels;
 import org.chromium.components.autofill.autofill_ai.EntityType;
@@ -49,6 +53,7 @@ import org.chromium.components.autofill.autofill_ai.EntityTypeName;
 import org.chromium.components.autofill.autofill_ai.RecordType;
 import org.chromium.components.browser_ui.settings.CardWithButtonPreference;
 import org.chromium.components.browser_ui.settings.ChromeBasePreference;
+import org.chromium.components.browser_ui.settings.ChromeBasePreferenceCategory;
 import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
@@ -61,6 +66,8 @@ import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogManagerHolder;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -138,6 +145,7 @@ public class AutofillAiDelegate {
     private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
     private @Nullable EntityEditorCoordinator mEntityEditor;
     private @Nullable ReauthenticatorBridge mReauthenticatorBridge;
+    private final Map<Integer, DetailsForUpsertPass> mDetailsForUpsertPassMap = new HashMap<>();
     private final EntityEditorCoordinator.Delegate mEntityEditorDelegate =
             new EntityEditorCoordinator.Delegate() {
                 @Override
@@ -154,7 +162,8 @@ public class AutofillAiDelegate {
                 public void onDone(
                         EntityInstance entityInstance,
                         int descriptionStringId,
-                        int acceptButtonStringId) {
+                        int acceptButtonStringId,
+                        @Nullable String contextToken) {
                     EntityDataManager entityDataManager =
                             EntityDataManagerFactory.getForProfile(mFragment.getProfile());
                     if (entityDataManager == null) {
@@ -164,6 +173,7 @@ public class AutofillAiDelegate {
                             entityInstance,
                             descriptionStringId,
                             acceptButtonStringId,
+                            contextToken,
                             () -> onLocalSaveFallback());
                 }
 
@@ -205,9 +215,44 @@ public class AutofillAiDelegate {
                 EntityDataManagerFactory.getForProfile(mFragment.getProfile());
         if (entityDataManager != null) {
             entityDataManager.registerDataObserver(mEntityObserver);
+            if (ChromeFeatureList.isEnabled(
+                    ChromeFeatureList.AUTOFILL_ENABLE_WALLET_DISCLOSURE_NOTICE_PUBLIC_PASS)) {
+                // Opening the entity editor is a synchronous UI action when the user clicks "Add".
+                // To avoid UI latency or showing a spinner, prefetch the legal message disclosure
+                // and context token for all eligible entity types asynchronously ahead of time.
+                // If the prefetch fails or is still in flight when the user opens the editor, the
+                // editor gracefully falls back to saving the entity locally.
+                for (@EntityTypeName int type : getEntityTypesToPrefetch(entityDataManager)) {
+                    if (entityDataManager.isEligibleForWalletNotice(
+                            type, RecordType.SERVER_WALLET)) {
+                        fetchDetailsForUpsertPass(entityDataManager, type);
+                    }
+                }
+            }
         }
 
         setupPreferenceObservers();
+    }
+
+    private Set<Integer> getEntityTypesToPrefetch(EntityDataManager entityDataManager) {
+        if (ChromeFeatureList.isEnabled(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)) {
+            // When `YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID` is enabled, Autofill AI entities are
+            // split across dedicated category subpages (e.g. `AutofillTravelFragment`,
+            // `AutofillIdentityDocsFragment`), each extending `AutofillAiBaseFragment` and
+            // displaying only its own subset of entity types.
+            assert mFragment instanceof AutofillAiBaseFragment;
+            return ((AutofillAiBaseFragment) mFragment).getEntityTypes();
+        } else {
+            // When `YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID` is disabled, all Autofill AI entity
+            // categories are rendered directly inside `AutofillProfilesFragment` ("Addresses and
+            // more") without a category filter, so prefetch for all entity types listed on the
+            // screen.
+            Set<Integer> types = new HashSet<>();
+            for (EntityType type : entityDataManager.getInstancesToList().keySet()) {
+                types.add(type.getTypeName());
+            }
+            return types;
+        }
     }
 
     void onDestroyView() {
@@ -220,6 +265,7 @@ public class AutofillAiDelegate {
             mReauthenticatorBridge.destroy();
             mReauthenticatorBridge = null;
         }
+        mDetailsForUpsertPassMap.clear();
         destroyPreferenceObservers();
     }
 
@@ -338,15 +384,9 @@ public class AutofillAiDelegate {
         }
     }
 
-    static boolean disabledSettingsInThirdPartyMode(Profile profile) {
-        return AutofillClientProviderUtils.getAndroidAutofillFrameworkAvailability(
-                        UserPrefs.get(profile))
-                == AndroidAutofillAvailabilityStatus.AVAILABLE;
-    }
-
     private static boolean shouldShowWalletDataSharingDataCard(Profile profile) {
         EntityDataManager entityDataManager = EntityDataManagerFactory.getForProfile(profile);
-        return !disabledSettingsInThirdPartyMode(profile)
+        return !isPlatformAutofillEnabledForProfile(profile)
                 && entityDataManager != null
                 && !entityDataManager.isWalletPublicPassStorageEnabled()
                 && ChromeFeatureList.isEnabled(
@@ -397,7 +437,7 @@ public class AutofillAiDelegate {
     /** Adds an information card if Chrome settings are disabled in third-party mode. */
     void maybeAddDisabledSettingsInfoCard(
             PreferenceScreen screen, @AutofillOptionsReferrer int referrer) {
-        if (disabledSettingsInThirdPartyMode(mFragment.getProfile())) {
+        if (isPlatformAutofillEnabledForProfile(mFragment.getProfile())) {
             addDisabledSettingsInfoCard(screen, referrer);
         }
     }
@@ -415,11 +455,15 @@ public class AutofillAiDelegate {
                 mFragment
                         .getResources()
                         .getString(R.string.autofill_disable_settings_button_label));
+        // Vivaldi VAB-13633
+        if (BuildConfig.IS_VIVALDI)
+            disabledSettingsInfoPref.setIconResource(R.drawable.ic_vivaldi_main_menu_24dp);
+        else
         disabledSettingsInfoPref.setIconResource(R.drawable.ic_google_services_24dp);
         disabledSettingsInfoPref.setOnButtonClick(
                 () -> {
                     SettingsNavigation settingsNavigation =
-                            SettingsNavigationFactory.createSettingsNavigation();
+                            SettingsNavigationFactory.createSettingsNavigation(getStyledContext());
                     settingsNavigation.startSettings(
                             getStyledContext(),
                             AutofillOptionsFragment.class,
@@ -439,7 +483,7 @@ public class AutofillAiDelegate {
     /** Adds an information card to the search index if Chrome settings are disabled. */
     static void maybeAddDisabledSettingsInfoCard(
             SettingsIndexData indexData, Profile profile, String prefFragmentName) {
-        if (disabledSettingsInThirdPartyMode(profile)) {
+        if (isPlatformAutofillEnabledForProfile(profile)) {
             if (indexData.getEntryForKey(prefFragmentName, DISABLED_SETTINGS_INFO) == null) {
                 addDisabledSettingsInfoCard(indexData, prefFragmentName);
             }
@@ -518,13 +562,23 @@ public class AutofillAiDelegate {
                 continue;
             }
 
-            PreferenceCategory category = new PreferenceCategory(getStyledContext());
+            var category = new ChromeBasePreferenceCategory(getStyledContext());
             category.setTitle(type.getTypeNameSectionTitleString());
             category.setKey(type.getTypeNameAsString());
             screen.addPreference(category);
 
             for (EntityInstanceWithLabels entity : entities) {
-                Preference pref = new Preference(getStyledContext());
+                Preference pref =
+                        new ChromeBasePreference(getStyledContext()) {
+                            @Override
+                            public void onBindViewHolder(PreferenceViewHolder holder) {
+                                super.onBindViewHolder(holder);
+                                TextView summaryView =
+                                        (TextView) holder.findViewById(android.R.id.summary);
+                                summaryView.setSingleLine(true);
+                                summaryView.setEllipsize(TextUtils.TruncateAt.END);
+                            }
+                        };
                 pref.setTitle(entity.getEntityInstanceLabel());
                 pref.setSummary(entity.getEntityInstanceSubLabel());
                 pref.setKey(entity.getGuid());
@@ -572,7 +626,7 @@ public class AutofillAiDelegate {
             EntityDataManager entityDataManager, EntityType entityType) {
         boolean buttonEnabled = isAddButtonEnabled(entityDataManager, entityType);
 
-        Preference pref = new Preference(getStyledContext());
+        Preference pref = new ChromeBasePreference(getStyledContext());
         Drawable plusIcon =
                 ApiCompatibilityUtils.getDrawable(mFragment.getResources(), R.drawable.plus);
         plusIcon.mutate();
@@ -606,7 +660,7 @@ public class AutofillAiDelegate {
 
     private boolean isAddButtonEnabled(EntityDataManager entityDataManager, EntityType entityType) {
         return isEligibleToAddEntities(entityDataManager, entityType.getTypeName())
-                && !disabledSettingsInThirdPartyMode(mFragment.getProfile());
+                && !isPlatformAutofillEnabledForProfile(mFragment.getProfile());
     }
 
     private boolean isEligibleToAddEntities(
@@ -634,11 +688,12 @@ public class AutofillAiDelegate {
     private AutofillAiToggleState getToggleState(@EntityTypeName int entityTypeName) {
         EntityDataManager entityDataManager =
                 EntityDataManagerFactory.getForProfile(mFragment.getProfile());
-        if (entityDataManager == null || disabledSettingsInThirdPartyMode(mFragment.getProfile())) {
+        if (entityDataManager == null
+                || isPlatformAutofillEnabledForProfile(mFragment.getProfile())) {
             return AutofillAiToggleState.DISABLED;
         }
 
-        if (entityDataManager.getIsAutofillAiDisabledByEnterprisePolicy()) {
+        if (entityDataManager.getIsAutofillAiEntityTypeDisabledByEnterprisePolicy(entityTypeName)) {
             return AutofillAiToggleState.DISABLED_BY_POLICY;
         }
 
@@ -688,13 +743,52 @@ public class AutofillAiDelegate {
     }
 
     void showEntityEditor(EntityInstance entityInstance) {
+        EntityDataManager entityDataManager =
+                EntityDataManagerFactory.getForProfile(mFragment.getProfile());
+        final boolean isSavePrompt = TextUtils.isEmpty(entityInstance.getGuid());
+        final boolean isEligibleForWalletNotice =
+                entityDataManager != null
+                        && isSavePrompt
+                        && ChromeFeatureList.isEnabled(
+                                ChromeFeatureList
+                                        .AUTOFILL_ENABLE_WALLET_DISCLOSURE_NOTICE_PUBLIC_PASS)
+                        && entityDataManager.isEligibleForWalletNotice(
+                                entityInstance.getEntityType().getTypeName(),
+                                entityInstance.getRecordType());
+        DetailsForUpsertPass detailsForUpsertPass = null;
+        if (isEligibleForWalletNotice) {
+            @EntityTypeName int entityType = entityInstance.getEntityType().getTypeName();
+            DetailsForUpsertPass prefetchedDetails = mDetailsForUpsertPassMap.remove(entityType);
+            fetchDetailsForUpsertPass(entityDataManager, entityType);
+            if (prefetchedDetails != null && !prefetchedDetails.getLegalMessageLines().isEmpty()) {
+                detailsForUpsertPass = prefetchedDetails;
+            } else {
+                // If prefetching failed, returned empty legal messages, or did not complete in
+                // time, the required legal disclosures and context token cannot be presented to the
+                // user. Rather than blocking the user from saving, fall back to storing the entity
+                // locally on device as `RecordType.LOCAL`.
+                entityInstance.setRecordType(RecordType.LOCAL);
+            }
+        }
         mEntityEditor =
                 new EntityEditorCoordinator(
                         mFragment.getActivity(),
                         mEntityEditorDelegate,
                         mFragment.getProfile(),
-                        entityInstance);
+                        entityInstance,
+                        detailsForUpsertPass);
         mEntityEditor.showEditorDialog();
+    }
+
+    private void fetchDetailsForUpsertPass(
+            EntityDataManager entityDataManager, @EntityTypeName int entityType) {
+        entityDataManager.getDetailsForUpsertPass(
+                entityType,
+                response -> {
+                    if (response != null) {
+                        mDetailsForUpsertPassMap.put(entityType, response);
+                    }
+                });
     }
 
     private Context getStyledContext() {

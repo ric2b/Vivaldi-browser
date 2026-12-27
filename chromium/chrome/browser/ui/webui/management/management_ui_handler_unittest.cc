@@ -22,7 +22,6 @@
 #include "base/values.h"
 #include "chrome/browser/chromeos/reporting/metric_reporting_prefs.h"
 #include "chrome/browser/enterprise/connectors/test/deep_scanning_test_utils.h"
-#include "chrome/browser/enterprise/reporting/prefs.h"
 #include "chrome/browser/policy/dm_token_utils.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/prefs/browser_prefs.h"
@@ -33,10 +32,13 @@
 #include "chrome/test/base/testing_profile_manager.h"
 #include "components/content_settings/core/common/content_settings_pattern.h"
 #include "components/enterprise/browser/reporting/common_pref_names.h"
+#include "components/enterprise/browser/reporting/prefs.h"
 #include "components/enterprise/browser/reporting/real_time_report_type.h"
 #include "components/enterprise/common/proto/connectors.pb.h"
 #include "components/enterprise/connectors/core/common.h"
 #include "components/enterprise/connectors/core/connectors_prefs.h"
+#include "components/enterprise/net/core/features.h"
+#include "components/enterprise/net/core/prefs.h"
 #include "components/policy/core/browser/browser_policy_connector.h"
 #include "components/policy/core/common/cloud/dm_token.h"
 #include "components/policy/core/common/mock_configuration_policy_provider.h"
@@ -56,6 +58,7 @@
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_web_ui.h"
 #include "extensions/buildflags/buildflags.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_builder.h"
@@ -709,6 +712,7 @@ class ManagementUIHandlerTests :
     profile_->GetTestingPrefService()->SetManagedPref(
         chromeos::prefs::kFloatingSsoEnabled,
         std::make_unique<base::Value>(GetTestConfig().sync_cookies));
+    // TODO(crbug.com/40225390): Use ProfileUserManagerController.
     fake_user_manager_->OnUserProfileCreated(account_id, profile_->GetPrefs());
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
@@ -1920,6 +1924,8 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
 #if !BUILDFLAG(IS_ANDROID)
   SetConnectorPolicyValue(policy::key::kOnBulkDataEntryEnterpriseConnector,
                           "[]", chrome_policies);
+  SetConnectorPolicyValue(policy::key::kOnDataCopiedEnterpriseConnector,
+                          "[]", chrome_policies);
   SetConnectorPolicyValue(policy::key::kOnPrintEnterpriseConnector, "[]",
                           chrome_policies);
 #endif
@@ -1954,6 +1960,9 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
       profile_->GetPrefs(), enterprise_connectors::BULK_DATA_ENTRY,
       "[{\"service_provider\":\"google\"}]");
   enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(), enterprise_connectors::DATA_COPIED,
+      "[{\"service_provider\":\"google\"}]");
+  enterprise_connectors::test::SetAnalysisConnector(
       profile_->GetPrefs(), enterprise_connectors::PRINT,
       "[{\"service_provider\":\"google\"}]");
 #endif
@@ -1985,11 +1994,11 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
 
   info = handler_.GetThreatProtectionInfo(profile_);
 #if BUILDFLAG(IS_CHROMEOS)
-  const size_t expected_size = 8u;
+  const size_t expected_size = 9u;
 #elif BUILDFLAG(IS_ANDROID)
   const size_t expected_size = 4u;
 #else
-  const size_t expected_size = 7u;
+  const size_t expected_size = 8u;
 #endif
   EXPECT_EQ(expected_size, info.FindList("info")->size());
   EXPECT_EQ(
@@ -2016,6 +2025,12 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
     base::DictValue value;
     value.Set("title", kManagementOnBulkDataEntryEvent);
     value.Set("permission", kManagementOnBulkDataEntryVisibleData);
+    expected_info.Append(std::move(value));
+  }
+  {
+    base::DictValue value;
+    value.Set("title", kManagementOnDataCopiedEvent);
+    value.Set("permission", kManagementOnDataCopiedVisibleData);
     expected_info.Append(std::move(value));
   }
   {
@@ -2054,6 +2069,36 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
 
   EXPECT_EQ(expected_info, *info.FindList("info"));
 }
+
+#if BUILDFLAG(IS_ANDROID)
+TEST_F(ManagementUIHandlerTests, ThreatReportingInfo_SecureGateway) {
+  ResetTestConfig();
+  ASSERT_TRUE(SetUpProfileAndHandler());
+
+  // Initially secure gateway disclosure is false.
+  auto info = handler_.GetThreatProtectionInfo(profile_);
+  EXPECT_FALSE(info.FindBool("showSecureGatewayDisclosure").value_or(false));
+
+  // When kProxyProvisioningDomains is set, but the feature is disabled,
+  // showSecureGatewayDisclosure remains false.
+  base::ListValue domains;
+  domains.Append("example.com");
+  profile_->GetPrefs()->SetList(enterprise_net::kProxyProvisioningDomains,
+                                std::move(domains));
+
+  info = handler_.GetThreatProtectionInfo(profile_);
+  EXPECT_FALSE(info.FindBool("showSecureGatewayDisclosure").value_or(false));
+
+  // When the feature is enabled and kProxyProvisioningDomains is set,
+  // showSecureGatewayDisclosure is true.
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      enterprise_net::kEnableDynamicRouteFetching);
+
+  info = handler_.GetThreatProtectionInfo(profile_);
+  EXPECT_TRUE(info.FindBool("showSecureGatewayDisclosure").value_or(false));
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_CHROMEOS)
 TEST_F(ManagementUIHandlerTests, GetFilesUploadToCloud) {

@@ -14,7 +14,7 @@ export function getHtml(this: MemoryBanksElement, entry: MemoryBankEntry) {
   return html`
     <a class="card ${this.isSelected(entry.id) ? 'selected' : ''}"
         href="${entry.url}" target="_blank">
-      <cr-checkbox class="card-checkbox"
+      <cr-checkbox class="card-checkbox no-label"
           data-id="${entry.id}"
           ?checked="${this.isSelected(entry.id)}"
           @change="${this.onCheckboxChange}"
@@ -28,25 +28,42 @@ export function getHtml(this: MemoryBanksElement, entry: MemoryBankEntry) {
       ` :
                                                 html`
         <div class="card-body tab-type">
-          <cr-icon icon="cr:insert-drive-file"></cr-icon>
+          <cr-icon icon="cr:draft-filled"></cr-icon>
         </div>
       `}
       <div class="card-footer">
-        <div class="favicon"
-            style="background-image: ${getFaviconForPageURL(entry.url, true)}">
+        <div class="footer-main">
+          <div class="favicon"
+              style="background-image: ${
+                  getFaviconForPageURL(entry.url, true)}">
+          </div>
+          <div class="meta-text">
+            <span class="card-title" title="${entry.tabTitle}">${
+        entry.tabTitle}</span>
+            <span class="card-date">
+              ${
+        this.convertMojoTimeToDate(entry.timestamp)
+            .toLocaleDateString(undefined, {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            })}
+            </span>
+          </div>
         </div>
-        <div class="meta-text">
-          <span class="card-title">${entry.tabTitle}</span>
-          <span class="card-date">
-            ${
-      this.convertMojoTimeToDate(entry.timestamp)
-          .toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })}
-          </span>
-        </div>
+        ${
+        entry.tags && entry.tags.length > 0 ? html`
+          <div class="card-tags">
+            ${entry.tags.slice(0, 4).map(tag => html`
+              <span class="tag-pill" title="${tag}">${tag}</span>
+            `)}
+          </div>
+        ` :
+                                              ''}
+        <cr-icon-button class="card-more-btn" iron-icon="cr:more-vert"
+            title="More actions"
+            @click="${(e: MouseEvent) => this.onMoreActionsClick_(entry, e)}">
+        </cr-icon-button>
       </div>
     </a>
   `;

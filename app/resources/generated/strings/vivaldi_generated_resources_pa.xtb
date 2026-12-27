@@ -27,15 +27,12 @@
 <translation id="1588870296199743671">ਕੜੀ ਨੂੰ ਇਸ ਨਾਲ ਖੋਲ੍ਹੋ...</translation>
 <translation id="159359590073980872">ਤਸਵੀਰ ਦੀ ਕੈਸ਼</translation>
 <translation id="1601560923496285236">ਲਾਗੂ ਕਰੋ</translation>
-<translation id="1603914832182249871">(ਗੁਮਨਾਮ)</translation>
 <translation id="1627276047960621195">ਫਾਈਲ ਡਿਸਕਰਿਪਟਰ</translation>
 <translation id="1682548588986054654">ਨਵੀਂ ਗੁਮਨਾਮ ਵਿੰਡੋ</translation>
 <translation id="1708338024780164500">(ਬੇ-ਸਰਗਰਮ)</translation>
-<translation id="1723824996674794290">&amp;ਨਵੀਂ ਵਿੰਡੋ</translation>
 <translation id="1729533290416704613">ਇਹ ਉਸਨੂੰ ਵੀ ਕੰਟਰੋਲ ਕਰਦਾ ਹੈ ਕਿ ਤੁਹਾਡੇ ਵੱਲੋਂ ਆਮਨੀਬਾਕਸ 'ਤੇ ਖੋਜ ਕਰਨ 'ਤੇ ਕਿਹੜਾ ਪੰਨਾ ਦਿਖਾਇਆ ਜਾਵੇ।</translation>
 <translation id="174123615272205933">ਕਸਟਮ</translation>
 <translation id="1744108098763830590">ਬੈਕਗਰਾਉਂਡ ਪੰਨਾ</translation>
-<translation id="176587472219019965">&amp;ਨਵੀਂ ਵਿੰਡੋ</translation>
 <translation id="1769104665586091481">ਕੜੀ ਨੂੰ ਨਵੀਂ ਵਿੰਡੋ ਵਿੱਚ ਖੋਲ੍ਹੋ</translation>
 <translation id="1779468444204342338">ਘੱਟੋ-ਘੱਟ</translation>
 <translation id="1815083418640426271">ਸਾਦੇ ਪਾਠ ਵਜੋਂ ਪੇਸਟ ਕਰੋ</translation>
@@ -63,7 +60,6 @@
 <translation id="2318143611928805047">ਕਾਗਜ਼ ਦਾ ਅਕਾਰ</translation>
 <translation id="2322193970951063277">ਹੈਡਰ ਅਤੇ ਫੁੱਟਰ</translation>
 <translation id="2326931316514688470">ਐਪ ਨੂੰ ਮੁੜ-ਲੋਡ ਕਰੋ</translation>
-<translation id="2327492829706409234">ਐਪ ਨੂੰ ਚਾਲੂ ਕਰੋ</translation>
 <translation id="2348176352564285430">ਐਪ: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">ਵਾਧੜੇ ਦੀ ਡਾਇਰੈਕਟਰੀ ਚੁਣੋ।</translation>
 <translation id="2379281330731083556">ਸਿਸਟਮ ਦੇ ਸੰਵਾਦ ਰਾਹੀਂ ਪ੍ਰਿੰਟ ਕਰੋ... <ph name="SHORTCUT_KEY" /></translation>
@@ -76,10 +72,8 @@
 <translation id="2550212893339833758">ਸਵੈਪ ਕੀਤੀ ਮੈਮਰੀ</translation>
 <translation id="2553440850688409052">ਇਸ ਪਲੱਗਇਨ ਨੂੰ ਲੁਕਾਓ</translation>
 <translation id="26224892172169984">ਕਿਸੇ ਵੀ ਸਾਇਟ ਨੂੰ ਮਸੌਦਿਆਂ ਦਾ ਪ੍ਰਬੰਧ ਕਰਨ ਦੀ ਪ੍ਰਵਾਨਗੀ ਨਾ ਦਿਉ</translation>
-<translation id="2678063897982469759">ਮੁੜ-ਚਾਲੂ ਕਰੋ</translation>
 <translation id="2721037002783622288">ਤਸਵੀਰ ਦੀ <ph name="SEARCH_ENGINE" /> ਵਿੱਚ ਖੋਜ ਕਰੋ</translation>
 <translation id="2785873697295365461">ਫਾਈਲ ਡਿਸਕਰਿਪਟਰ</translation>
-<translation id="2850541429955027218">ਥੀਮ ਜੋੜੋ</translation>
 <translation id="2881076733170862447">ਜਦੋਂ ਤੁਸੀਂ ਵਾਧੜੇ 'ਤੇ ਕਲਿੱਕ ਕਰਦੇ ਹੋ</translation>
 <translation id="2889064240420137087">ਕੜੀ ਨੂੰ ਇਸ ਨਾਲ ਖੋਲ੍ਹੋ...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> ਇਸ ਪ੍ਰਿੰਟਰ ਨਾਲ ਸੰਚਾਰ ਨਹੀਂ ਕਰ ਸਕਿਆ। ਇਹ ਦੇਖੋ ਕਿ ਪ੍ਰਿੰਟਰ ਦਾ ਪਲੱਗ ਲੱਗਿਆ ਹੋਇਆ ਹੈ ਅਤੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।</translation>
@@ -102,7 +96,6 @@
 <translation id="3222066309010235055">ਪ੍ਰੀਰੈਂਡਰ: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3241680850019875542">ਵਾਧੜੇ ਨੂੰ ਪੈਕ ਕਰਨ ਲਈ ਜੜ੍ਹੀ ਡਾਇਰੈਕਟਰੀ ਚੁਣੋ। ਵਾਧੜੇ ਨੂੰ ਅੱਪਡੇਟ ਕਰਨ ਲਈ, ਮੁੜ-ਵਰਤੋ ਲਈ ਨਿੱਜੀ ਕੁੰਜੀ ਵਾਲੀ ਫਾਈਲ ਵੀ ਚੁਣ ਲਵੋ।</translation>
 <translation id="3280237271814976245">ਇਸ ਵਜੋਂ ਸਾਂਭੋ…</translation>
-<translation id="3285322247471302225">ਨਵਾਂ ਟੈਬ</translation>
 <translation id="329838636886466101">ਮੁਰੰਮਤ ਕਰੋ</translation>
 <translation id="33022249435934718">GDI ਹੈਂਡਲ</translation>
 <translation id="3303818374450886607">ਕਾਪੀਆਂ</translation>
@@ -127,9 +120,6 @@
 <translation id="3838085852053358637">ਵਾਧੜਾ ਲੋਡ ਕਰਨ ਵਿੱਚ ਅਸਫਲ ਰਹੇ</translation>
 <translation id="383891835335927981">ਕੋਈ ਵੀ ਸਾਇਟ ਜ਼ੂਮ ਵੱਧ ਜਾਂ ਘੱਟ ਨਹੀਂ ਕੀਤੀ ਗਈ</translation>
 <translation id="385051799172605136">ਪਿੱਛੇ ਜਾਓ</translation>
-<translation id="3905761538810670789">ਐਪ ਦੀ ਮੁਰੰਮਤ ਕਰੋ</translation>
-<translation id="3908501907586732282">ਵਾਧੜੇ ਨੂੰ ਚਾਲੂ ਕਰੋ</translation>
-<translation id="3927932062596804919">ਅਪ੍ਰਵਾਨ ਕਰੋ</translation>
 <translation id="3936390757709632190">ਆਡੀਓ ਨੂੰ ਨਵੇਂ ਟੈਬ ਵਿੱਚ ਖੋਲ੍ਹੋ</translation>
 <translation id="3948116654032448504">ਤਸਵੀਰ ਦੀ <ph name="SEARCH_ENGINE" /> ਵਿੱਚ ਖੋਜ ਕਰੋ</translation>
 <translation id="3979395879372752341">ਨਵਾਂ ਵਾਧੜਾ ਜੋੜਿਆ ਗਿਆ (<ph name="EXTENSION_NAME" />)</translation>
@@ -143,7 +133,6 @@
 <translation id="4100839878934973028">ਤੁਹਾਡੇ ਕੰਪਿਊਟਰ 'ਤੇ ਕਿਸੇ ਹੋਰ ਪ੍ਰੋਗਰਾਮ ਨੇ ਐਪ ਜੋੜੀ ਹੈ ਜੋ ਕਿ ਵਿਵਾਲਡੀ ਦੀ ਕੰਮ ਕਰਨ ਦੇ ਢੰਗ ਨੂੰ ਬਦਲ ਸਕਦੀ ਹੈ।</translation>
 <translation id="4109898769411476438">ਆਯਾਤ ਕਰਨ ਤੋਂ ਪਹਿਲਾਂ ਬਰਾਉਜ਼ਰ ਨੂੰ ਬੰਦ ਕਰੋ</translation>
 <translation id="4131410914670010031">ਕਾਲਾ ਤੇ ਚਿੱਟਾ</translation>
-<translation id="4200983522494130825">ਨਵਾਂ ਟੈਬ</translation>
 <translation id="4225397296022057997">ਸਾਰੀਆਂ ਸਾਇਟਾਂ 'ਤੇ</translation>
 <translation id="4256316378292851214">ਵੀਡੀਓ ਨੂੰ ਇਸ ਵਜੋਂ ਸਾਂਭੋ…</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" />K (<ph name="NUM_KILOBYTES_LIVE" />K ਲਾਇਵ)</translation>
@@ -170,7 +159,6 @@
 <translation id="4988526792673242964">ਪੰਨੇ</translation>
 <translation id="49896407730300355">ਘੜੀ ਤੋਂ ਉਲਟ ਰੁਖ ਘੁੰਮਾਓ</translation>
 <translation id="4989966318180235467">ਬੈਕਗਰਾਉਂਡ ਪੰਨੇ ਦਾ ਨਿਰੀਖਣ ਕਰੋ</translation>
-<translation id="5027562294707732951">ਵਾਧੜਾ ਜੋੜੋ</translation>
 <translation id="5039804452771397117">ਪ੍ਰਵਾਨ ਕਰੋ</translation>
 <translation id="5057110919553308744">ਜਦੋਂ ਤੁਸੀਂ ਵਾਧੜੇ 'ਤੇ ਕਲਿੱਕ ਕਰਦੇ ਹੋ</translation>
 <translation id="5063480226653192405">ਵਰਤੋਂ</translation>
@@ -191,7 +179,6 @@
 <translation id="5425042808445046667">ਡਾਉਨਲੋਡ ਕਰਨਾ ਜਾਰੀ ਰੱਖੋ</translation>
 <translation id="5427459444770871191">ਘੜੀ ਦੇ ਰੁਖ ਘੁੰਮਾਓ</translation>
 <translation id="5431318178759467895">ਰੰਗ</translation>
-<translation id="5485102783864353244">ਐਪ ਜੋੜੋ</translation>
 <translation id="5486561344817861625">ਬਰਾਉਜ਼ਰ ਮੁੜ-ਸ਼ੁਰੂ ਕਰਨ ਨੂੰ ਸਿਮੂਲੇਟ (ਰੀਸ) ਕਰੋ</translation>
 <translation id="5509693895992845810">ਇਸ ਵਜੋਂ ਸਾਂਭੋ…</translation>
 <translation id="5542132724887566711">ਪ੍ਰੋਫਾਈਲ</translation>
@@ -251,7 +238,6 @@
 <translation id="6900284862687837908">ਪਿੱਛੇ ਚੱਲਣ ਵਾਲੀ ਐਪ: <ph name="BACKGROUND_APP_URL" /></translation>
 <translation id="6945221475159498467">ਚੁਣੋ</translation>
 <translation id="6955446738988643816">ਉਛਲਫੁੱਟ ਦਾ ਨਿਰੀਖਣ ਕਰੋ</translation>
-<translation id="6970856801391541997">ਨਿਰਧਾਰਤ ਪੰਨੇ ਪ੍ਰਿੰਟ ਕਰੋ</translation>
 <translation id="6991665348624301627">ਮੰਜ਼ਲ ਚੁਣੋ</translation>
 <translation id="7005848115657603926">ਪੰਨੇ ਦਾ ਦਾਇਰਾ ਨਜਾਇਜ਼ ਹੈ, <ph name="EXAMPLE_PAGE_RANGE" /> ਵਰਤੋ</translation>
 <translation id="7006634003215061422">ਹੇਠਲਾ ਹਾਸ਼ੀਆ</translation>
@@ -339,6 +325,5 @@
 <translation id="916607977885256133">ਤਸਵੀਰ ਵਿੱਚ ਤਸਵੀਰ</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" ਜੋੜਿਆ ਗਿਆ</translation>
 <translation id="9218430445555521422">ਮੂਲ ਬਣਾਓ</translation>
-<translation id="93766956588638423">ਵਾਧੜੇ ਦੀ ਮੁਰੰਮਤ ਕਰੋ</translation>
 <translation id="998747458861718449">ਨਿਰੀਖਣ ਕਰੋ</translation>
 </translationbundle>

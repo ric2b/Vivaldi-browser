@@ -55,6 +55,7 @@ base::DictValue Trigger::ToDict() const {
     CHECK(!resource_type.empty());
     result.Set(kResourceType, std::move(resource_type));
   }
+
   if (load_type_) {
     base::ListValue load_type;
     if (*load_type_ == Party::kThird || *load_type_ == Party::kStrictThird) {
@@ -109,6 +110,7 @@ void Trigger::set_top_url_filter(std::string url,
   urls.push_back(std::move(url));
   set_top_url_filter(urls, is_exclude, case_sensitive);
 }
+
 void Trigger::set_top_url_filter(std::vector<std::string> urls,
                                  bool is_exclude,
                                  bool case_sensitive) {
@@ -123,6 +125,11 @@ void Trigger::set_frame_url_filter(std::vector<std::string> urls,
   frame_url_filter_ = urls;
   frame_url_filter_is_excluding_ = is_exclude;
   frame_url_filter_is_case_sensitive_ = case_sensitive;
+}
+
+/*static*/
+bool Trigger::SupportsResourceType(ResourceType resource_type) {
+  return kResourceTypeMap.contains(resource_type);
 }
 
 Action::Action(const char* type) : type_(type) {}

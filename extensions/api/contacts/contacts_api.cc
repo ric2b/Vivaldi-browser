@@ -141,12 +141,6 @@ contact::ContactRow GetContactRow(
   }
 
   if (contact.separator.has_value()) {
-    std::u16string avatar_url;
-    avatar_url = base::UTF8ToUTF16(contact.avatar_url.value());
-    contactRow.set_avatar_url(avatar_url);
-  }
-
-  if (contact.separator.has_value()) {
     contactRow.set_separator(contact.separator.value());
   }
 

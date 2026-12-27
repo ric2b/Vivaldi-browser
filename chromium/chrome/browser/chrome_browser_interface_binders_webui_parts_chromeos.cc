@@ -60,8 +60,6 @@
 #include "ash/webui/personalization_app/personalization_app_ui.h"
 #include "ash/webui/personalization_app/search/search.mojom.h"
 #include "ash/webui/print_management/print_management_ui.h"
-#include "ash/webui/print_preview_cros/mojom/destination_provider.mojom.h"
-#include "ash/webui/print_preview_cros/print_preview_cros_ui.h"
 #include "ash/webui/projector_app/mojom/untrusted_projector.mojom.h"
 #include "ash/webui/projector_app/untrusted_projector_ui.h"
 #include "ash/webui/recorder_app_ui/mojom/recorder_app.mojom.h"
@@ -112,8 +110,6 @@
 #include "chrome/browser/ui/webui/ash/login/mojom/screens_factory.mojom.h"
 #include "chrome/browser/ui/webui/ash/login/oobe_ui.h"
 #include "chrome/browser/ui/webui/ash/mako/mako_ui.h"
-#include "chrome/browser/ui/webui/ash/manage_mirrorsync/manage_mirrorsync.mojom.h"
-#include "chrome/browser/ui/webui/ash/manage_mirrorsync/manage_mirrorsync_ui.h"
 #include "chrome/browser/ui/webui/ash/multidevice_setup/multidevice_setup_dialog.h"
 #include "chrome/browser/ui/webui/ash/network_ui/network_ui.h"
 #include "chrome/browser/ui/webui/ash/office_fallback/office_fallback.mojom.h"
@@ -408,12 +404,6 @@ void PopulateChromeWebUIFrameBindersPartsCros(
       ash::shortcut_customization::mojom::SearchHandler,
       ash::ShortcutCustomizationAppUI>(map);
 
-  if (ash::features::IsPrinterPreviewCrosAppEnabled()) {
-    RegisterWebUIControllerInterfaceBinder<
-        ash::printing::print_preview::mojom::DestinationProvider,
-        ash::printing::print_preview::PrintPreviewCrosUI>(map);
-  }
-
   RegisterWebUIControllerInterfaceBinder<
       emoji_picker::mojom::PageHandlerFactory, ash::EmojiUI>(map);
 
@@ -492,12 +482,6 @@ void PopulateChromeWebUIFrameBindersPartsCros(
   RegisterWebUIControllerInterfaceBinder<
       ash::firmware_update::mojom::SystemUtils, ash::FirmwareUpdateAppUI>(map);
 
-  if (ash::features::IsDriveFsMirroringEnabled()) {
-    RegisterWebUIControllerInterfaceBinder<
-        ash::manage_mirrorsync::mojom::PageHandlerFactory,
-        ash::ManageMirrorSyncUI>(map);
-  }
-
   Profile* profile =
       Profile::FromBrowserContext(render_frame_host->GetBrowserContext());
   if (chromeos::IsEligibleAndEnabledUploadOfficeToCloud(profile)) {
@@ -535,7 +519,7 @@ void PopulateChromeWebUIFrameBindersPartsCros(
   RegisterWebUIControllerInterfaceBinder<
       new_window_proxy::mojom::NewWindowProxy, ash::EmojiUI>(map);
 
-  if (base::FeatureList::IsEnabled(features::kSkyVault) &&
+  if (base::FeatureList::IsEnabled(ash::features::kSkyVault) &&
       base::FeatureList::IsEnabled(ash::features::kSkyVaultV2)) {
     RegisterWebUIControllerInterfaceBinder<
         policy::local_user_files::mojom::PageHandlerFactory,

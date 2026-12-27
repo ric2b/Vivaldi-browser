@@ -7,6 +7,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/tabs/tab_container.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_controller.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "ui/views/view_utils.h"
 
 FakeTabSlotController::FakeTabSlotController(
@@ -121,13 +122,14 @@ bool FakeTabSlotController::IsGroupCollapsed(
   return tab_strip_controller_->IsGroupCollapsed(group);
 }
 
+std::optional<tab_groups::TabGroupId> FakeTabSlotController::GetFocusedGroup()
+    const {
+  return tab_strip_controller_->GetFocusedGroup();
+}
+
 SkColor FakeTabSlotController::GetPaintedGroupColor(
     const tab_groups::TabGroupColorId& color_id) const {
   return SkColor();
-}
-
-Browser* FakeTabSlotController::GetBrowser() {
-  return nullptr;
 }
 
 BrowserWindowInterface* FakeTabSlotController::GetBrowserWindowInterface() {

@@ -59,14 +59,39 @@ BASE_DECLARE_FEATURE(kSendTabToSelfPostSendToast);
 // to the Omnibox context menu.
 BASE_DECLARE_FEATURE(kSendTabToSelfExtraEntryPoints);
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+// If this feature is enabled, a QR code promo is shown in the Send Tab to Self
+// bubble on desktop when no target devices are found. Guarded to Windows, Mac,
+// and Linux because it relies on `switches::kCrossDeviceSigninFromDesktopUrl`
+// in `components/signin/public/base/signin_switches.h`.
+BASE_DECLARE_FEATURE(kSendTabToSelfNoTargetDeviceQrCode);
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
 // If this feature is enabled, desktop entry points get submenu treatment as
 // part of the enhanced desktop UI v2.
 BASE_DECLARE_FEATURE(kSendTabToSelfEnhancedDesktopUIv2);
+
+// If this feature is enabled, multi-tab sharing via Send Tab to Self is
+// supported.
+BASE_DECLARE_FEATURE(kSendTabToSelfMultiTabShare);
 
 #if BUILDFLAG(IS_ANDROID)
 // If this feature is enabled, physical double-tap gestures will be detected
 // and used to trigger sending tabs to self on Android devices.
 BASE_DECLARE_FEATURE(kSendTabToSelfGesture);
+
+// If this feature is enabled, a Sent Tab To Self notification will open
+// the appropriate native app if it is available.
+BASE_DECLARE_FEATURE(kSendTabToSelfOpenNativeApp);
+
+// If this feature is enabled, activating a received tab via the mobile snackbar
+// will be recorded as ShareActivatedEntryPoint::kMobileMessageBanner (instead
+// of ShareActivatedEntryPoint::kTabStrip) and drop the tab label immediately.
+BASE_DECLARE_FEATURE(kSendTabToSelfRecordSnackbarActivation);
+
+// If this feature is enabled, pressing back on an incoming tab opened via the
+// message banner switches back to the parent tab instead of minimizing Chrome.
+BASE_DECLARE_FEATURE(kSendTabToSelfSwitchToParentOnBack);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
@@ -100,7 +125,7 @@ extern const char kReminderNotificationsDefaultTimeOffset[];
 // Returns the default time offset used to pre-populate the date/time picker
 // when the 'Set a Reminder' UI half-sheet is first shown. This value is
 // controlled by the `kReminderNotificationsDefaultTimeOffset` Finch parameter.
-const base::TimeDelta GetReminderNotificationsDefaultTimeOffset();
+base::TimeDelta GetReminderNotificationsDefaultTimeOffset();
 #endif  // BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_ANDROID)

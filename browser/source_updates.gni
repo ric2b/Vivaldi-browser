@@ -4,6 +4,8 @@ import("//vivaldi/testing/testing.gni")
 
 update_target("//chrome/browser:browser") {
   sources += [
+    "//vivaldi/browser/chrome_webstore/chrome_webstore_injection_provider.cc",
+    "//vivaldi/browser/chrome_webstore/chrome_webstore_injection_provider.h",
     "//vivaldi/browser/menus/vivaldi_menu_enums.h",
     "//vivaldi/browser/sessions/vivaldi_chrome_tab_service_client.cc",
     "//vivaldi/browser/shell_integration/vivaldi_shell_integration.h",
@@ -59,6 +61,7 @@ update_target("//chrome/browser:browser") {
       "//vivaldi/browser/android/capture/capture_thumbnail_handler.cpp",
       "//vivaldi/browser/android/capture/capture_thumbnail_handler.h",
       "//vivaldi/browser/android/car/android_auto_temporary_zoom_bridge.cc",
+      "//vivaldi/browser/android/extensions/proton_vpn_installer.cc",
       "//vivaldi/browser/android/first_run_android.cc",
       "//vivaldi/browser/android/password_check/password_check_bridge.cc",
       "//vivaldi/browser/android/password_check/password_check_bridge.h",
@@ -96,6 +99,10 @@ if (is_win || is_linux || is_mac) {
 }
 
 update_target("//chrome/browser/ui:ui") {
+  if (!defined(sources)) {
+    sources = []
+  }
+
   sources += [
     "//vivaldi/browser/launch_update_notifier.h",
     "//vivaldi/browser/startup_vivaldi_browser.cpp",
@@ -112,6 +119,9 @@ update_target("//chrome/browser/ui:ui") {
   if (is_win) {
     sources += [ "//vivaldi/browser/launch_update_notifier_win.cc" ]
   }
+  if (is_mac) {
+    sources += [ "//vivaldi/browser/ui/viv_accelerators_cocoa.mm" ]
+  }
   if (is_posix) {
     sources += [ "//vivaldi/browser/launch_update_notifier_posix.cc" ]
   }
@@ -122,14 +132,6 @@ update_target("//chrome/browser/ui:ui") {
       "//vivaldi/sync/vivaldi_browser_synced_window_delegate.cc",
       "//vivaldi/sync/vivaldi_browser_synced_window_delegate.h",
     ]
-  }
-  if (toolkit_views) {
-    sources += [ "//vivaldi/browser/ui/viv_page_info_bubble_view.cc" ]
-  }
-  if (is_mac) {
-    sources += [ "//vivaldi/browser/ui/viv_accelerators_cocoa.mm" ]
-  }
-  if (!is_android) {
     deps += [
       "//vivaldi/extensions/api:apis",
     ]
@@ -172,12 +174,19 @@ if (!is_android) {
         "//vivaldi/extensions/api/tabs_private/tabs_motion_helper_unittest.cc",
         "//vivaldi/extensions/api/tabs_private/tests/unit_test_snapshots.cc",
         "//vivaldi/extensions/api/tabs_private/tests/unit_test_snapshots.h",
+        # VB-131312: media permission roundtrip through the Vivaldi handler.
+        "//vivaldi/permissions/vivaldi_media_stream_permission_unittest.cc",
+        "//vivaldi/browser/vivaldi_web_modal_delegate_unittest.cc",
       ]
     }
     update_target("//chrome/browser/ui/toolbar:unit_tests") {
       sources -= [
         "app_menu_icon_controller_unittest.cc",
-        "app_menu_model_unittest.cc",
+      ]
+    }
+    update_target("//chrome/browser/ui/toolbar:browser_tests") {
+      sources -= [
+        "app_menu_model_browsertest.cc",
       ]
     }
     update_target("//chrome/browser/ui/webui/settings:unit_tests") {
@@ -200,6 +209,10 @@ if (!is_android) {
 
   update_target("//chrome/browser/ui/page_info:impl") {
     sources += [ "//vivaldi/browser/ui/vivaldi_page_info_infobar_delegate.cc" ]
+  }
+
+  update_target("//chrome/browser/ui/browser_web_contents_delegate:browser_web_contents_delegate") {
+    sources += [ "//vivaldi/browser/vivaldi_browser_web_contents_delegate.cc" ]
   }
 }
 
@@ -260,5 +273,14 @@ if (is_android) {
   update_target(
       "//components/password_manager/core/browser/password_store:password_store_interface") {
     sources += [ "//components/password_manager/core/browser/password_store/login_database_posix.cc" ]
+  }
+}
+
+if (is_android) {
+  update_target("//chrome/browser/ui/android:android") {
+    sources += [
+      "//vivaldi/browser/android/tabmodel/vivaldi_tab_user_agent.cc",
+      "//vivaldi/browser/android/tabmodel/vivaldi_tab_user_agent.h",
+    ]
   }
 }

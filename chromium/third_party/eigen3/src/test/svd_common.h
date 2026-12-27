@@ -24,6 +24,32 @@
 #include "svd_fill.h"
 #include "solverbase.h"
 
+// U S V^H reconstructs m to the working precision plus the quantization of singular values stored in the subnormal
+// range, checked 2^k above m so that FTZ/DAZ cannot flush the check itself:
+//   |U (2^k S) V^H - 2^k m|_max <= 64 n eps |2^k m|_max + n 2^k denorm_min,
+// the second term because each singular value was rounded onto the subnormal grid, and its column carries that error
+// into at most n entries with unit weights. The scaling by 2^k goes through the representation and is exact.
+template <typename SvdType, typename MatrixType>
+void svd_check_scaled_residual(const MatrixType& m, const SvdType& svd, int k) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  using RealVector = Matrix<RealScalar, Dynamic, 1>;
+  using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;
+  const RealScalar eps = NumTraits<RealScalar>::epsilon();
+  const Index diagSize = (std::min)(m.rows(), m.cols());
+  const RealScalar n = RealScalar((std::max)(m.rows(), m.cols()));
+  const DenseMatrix scaledInput = m.unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  const RealVector scaledSigma = svd.singularValues().unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  const RealScalar granularity = numext::ldexp(
+      RealScalar(1), std::numeric_limits<RealScalar>::min_exponent - std::numeric_limits<RealScalar>::digits + k);
+  const DenseMatrix reconstruction =
+      svd.matrixU().leftCols(diagSize) * scaledSigma.asDiagonal() * svd.matrixV().leftCols(diagSize).adjoint();
+  const RealScalar residual = (reconstruction - scaledInput).cwiseAbs().template maxCoeff<PropagateNaN>();
+  const RealScalar tolerance = RealScalar(64) * n * eps * scaledInput.cwiseAbs().maxCoeff() + n * granularity;
+  VERIFY((numext::isfinite)(tolerance));
+  VERIFY(residual <= tolerance);
+}
+
 // Check that the matrix m is properly reconstructed and that the U and V factors are unitary
 // The SVD must have already been computed.
 template <typename SvdType, typename MatrixType>
@@ -44,12 +70,33 @@ void svd_check_full(const MatrixType& m, const SvdType& svd) {
   MatrixVType v = svd.matrixV();
   RealScalar scaling = m.cwiseAbs().maxCoeff();
   if (scaling < (std::numeric_limits<RealScalar>::min)()) {
-    VERIFY(sigma.cwiseAbs().maxCoeff() <= (std::numeric_limits<RealScalar>::min)());
+    // A subnormal or zero matrix: 2^(digits + 2) brings every nonzero entry into the normal range.
+    svd_check_scaled_residual(m, svd, std::numeric_limits<RealScalar>::digits + 2);
   } else {
     VERIFY_IS_APPROX(m / scaling, u * (sigma / scaling) * v.adjoint());
   }
   VERIFY_IS_UNITARY(u);
   VERIFY_IS_UNITARY(v);
+}
+
+template <typename MatrixType, typename SvdType, typename RhsType, typename SolutionType>
+bool svd_check_normal_equation(const MatrixType& m, const SvdType& svd, const RhsType& rhs, const SolutionType& x) {
+  using RealScalar = typename MatrixType::RealScalar;
+  const RealScalar matrix_norm = m.stableNorm();
+  const RealScalar rhs_norm = rhs.stableNorm();
+  // Truncation gives A^H (A X - B) = -sum_{i >= rank} sigma_i v_i u_i^H B.
+  const RealScalar truncated =
+      svd.rank() < svd.singularValues().size() ? svd.singularValues()(svd.rank()) * rhs_norm : RealScalar(0);
+  const typename SolutionType::PlainObject normal_lhs = m.adjoint() * (m * x);
+  const typename SolutionType::PlainObject normal_rhs = m.adjoint() * rhs;
+  const RealScalar normal_error = (normal_lhs - normal_rhs).stableNorm();
+  // For C = A^H A and D = A^H B, perturbations bounded by eta*||A||^2 and eta*||A||*||B|| give
+  // ||C X - D|| <= eta*||A||*(||A||*||X|| + ||B||). This includes cancellation in A*X.
+  // Use eta = 8*(rows + cols)*eps as the backward-error budget for the decomposition,
+  // solve, and checking products (including complex arithmetic).
+  const RealScalar roundoff = 8 * RealScalar(m.rows() + m.cols()) * NumTraits<RealScalar>::epsilon();
+  const RealScalar normal_tolerance = (roundoff * matrix_norm) * (matrix_norm * x.stableNorm() + rhs_norm) + truncated;
+  return (numext::isfinite)(normal_tolerance) && normal_error <= normal_tolerance;
 }
 
 template <typename MatrixType, typename SvdType>
@@ -80,12 +127,9 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
 
     // evaluate normal equation which works also for least-squares solutions
     if (std::is_same<RealScalar, double>::value || svd.rank() == m.diagonal().size()) {
-      using std::sqrt;
-      // This test is not stable with single precision.
-      // This is likely because squaring m significantly affects the precision.
       if (std::is_same<RealScalar, float>::value) ++g_test_level;
 
-      VERIFY_IS_APPROX(m.adjoint() * (m * x), m.adjoint() * rhs);
+      VERIFY(svd_check_normal_equation(m, svd, rhs, x));
 
       if (std::is_same<RealScalar, float>::value) --g_test_level;
     }
@@ -111,6 +155,68 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
     }
   }
   svd.setThreshold(Default);
+}
+
+template <typename Scalar, int StorageOrder>
+void svd_normal_equation_roundoff() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  const RealScalar delta = std::is_same<RealScalar, float>::value ? RealScalar(1) / 32 : RealScalar(1) / 1048576;
+  const RealScalar large_scale = numext::sqrt((std::numeric_limits<RealScalar>::max)()) * RealScalar(16);
+  const RealScalar scales[] = {RealScalar(1), large_scale, RealScalar(1) / large_scale};
+  MatrixType m(3, 2), rhs(3, 2), x(2, 2), exact(2, 2);
+  rhs << 0, 0, 1, -2, 1, 3;
+  // [3 7; delta -delta; 0 0] has x = [0.7; -0.3]/delta for b = [0; 1; 1].
+  // Rounding x perturbs the cancelling first row by O(eps/delta).
+  exact << RealScalar(0.7) / delta, -RealScalar(1.4) / delta, -RealScalar(0.3) / delta, RealScalar(0.6) / delta;
+  Scalar phase(1);
+  maybe_set_imag_part<Scalar>::run(phase, RealScalar(1));
+  for (RealScalar scale : scales) {
+    m << 3, 7, delta, -delta, 0, 0;
+    m.col(0) *= phase;
+    m *= scale;
+    SVD_STATIC_OPTIONS(MatrixType, ComputeFullU | ComputeFullV) svd(m);
+    VERIFY_IS_EQUAL(svd.info(), Success);
+    VERIFY_IS_EQUAL(svd.rank(), 2);
+    x = svd.solve(rhs);
+    VERIFY(svd_check_normal_equation(m, svd, rhs, x));
+    x = exact / scale;
+    x.row(0) /= phase;
+    VERIFY(svd_check_normal_equation(m, svd, rhs, x));
+    x.setZero();
+    VERIFY(!svd_check_normal_equation(m, svd, rhs, x));
+  }
+
+  // Sharpness: C = D = 1, delta_C = -eta, delta_D = eta gives
+  // X = (1 + eta)/(1 - eta), |X - 1| = eta*(|X| + 1).
+  // Here eta = 16*eps: the rounded X is accepted, but one more ULP is rejected.
+  m = MatrixType::Ones(1, 1);
+  rhs = MatrixType::Ones(1, 1);
+  x.resize(1, 1);
+  SVD_STATIC_OPTIONS(MatrixType, ComputeFullU | ComputeFullV) scalar_svd(m);
+  x(0, 0) = Scalar(RealScalar(1) + 32 * NumTraits<RealScalar>::epsilon());
+  VERIFY(svd_check_normal_equation(m, scalar_svd, rhs, x));
+  x(0, 0) = Scalar(RealScalar(1) + 33 * NumTraits<RealScalar>::epsilon());
+  VERIFY(!svd_check_normal_equation(m, scalar_svd, rhs, x));
+
+  // A discarded singular direction must contribute its truncation allowance.
+  m.setZero(3, 2);
+  rhs.resize(3, 2);
+  m(0, 0) = Scalar(1);
+  m(1, 1) = Scalar(numext::sqrt(NumTraits<RealScalar>::epsilon()));
+  rhs << 1, -2, 1, -2, 1, 3;
+  SVD_STATIC_OPTIONS(MatrixType, ComputeFullU | ComputeFullV) svd(m);
+  svd.setThreshold(2 * numext::sqrt(NumTraits<RealScalar>::epsilon()));
+  VERIFY_IS_EQUAL(svd.rank(), 1);
+  x = svd.solve(rhs);
+  VERIFY(svd_check_normal_equation(m, svd, rhs, x));
+  x.setZero();
+  VERIFY(!svd_check_normal_equation(m, svd, rhs, x));
+
+  x.setConstant(Scalar(std::numeric_limits<RealScalar>::infinity()));
+  VERIFY(!svd_check_normal_equation(m, svd, rhs, x));
+  x.setConstant(Scalar(std::numeric_limits<RealScalar>::quiet_NaN()));
+  VERIFY(!svd_check_normal_equation(m, svd, rhs, x));
 }
 
 // check minimal norm solutions, the input matrix m is only used to recover problem size
@@ -170,6 +276,19 @@ void svd_min_norm(const MatrixType& m) {
   VERIFY_IS_APPROX(x21, x3);
 }
 
+// True when rank() dropped a positive singular value through its clamp at numeric_limits::min() alone, i.e.
+// threshold() * sigma_0 <= sigma_rank < min(). Such a value need not be negligible against sigma_0, so
+// m * solve(m * x) cannot reproduce m * x as check_solverbase requires; svd_least_square covers those inputs
+// through the normal equations. An exactly zero singular value, as in the zero matrix, loses nothing.
+template <typename SolverType>
+bool svd_solve_truncated_by_clamp(const SolverType& solver) {
+  using RealScalar = typename SolverType::RealScalar;
+  const Index rank = solver.rank();
+  if (rank == solver.singularValues().size()) return false;
+  const RealScalar dropped = solver.singularValues()(rank);
+  return dropped > RealScalar(0) && dropped >= solver.threshold() * solver.singularValues()(0);
+}
+
 template <typename MatrixType, typename SolverType>
 void svd_test_solvers(const MatrixType& m, const SolverType& solver) {
   Index rows, cols, cols2;
@@ -182,8 +301,20 @@ void svd_test_solvers(const MatrixType& m, const SolverType& solver) {
   } else {
     cols2 = cols;
   }
+  if (svd_solve_truncated_by_clamp(solver)) return;
   typedef Matrix<typename MatrixType::Scalar, MatrixType::ColsAtCompileTime, MatrixType::ColsAtCompileTime> CMatrixType;
   check_solverbase<CMatrixType, MatrixType>(m, solver, rows, cols, cols2);
+}
+
+// The zero matrix has rank 0 without a positive singular value lost to the clamp, so its solves keep reproducing
+// consistent right-hand sides.
+template <typename MatrixType>
+void svd_zero_matrix_solvers(Index rows, Index cols) {
+  const MatrixType m = MatrixType::Zero(rows, cols);
+  SVD_STATIC_OPTIONS(MatrixType, ComputeFullU | ComputeFullV) svd(m);
+  VERIFY(svd.rank() == 0);
+  VERIFY(!svd_solve_truncated_by_clamp(svd));
+  svd_test_solvers(m, svd);
 }
 
 template <typename MatrixType, int Options,
@@ -214,27 +345,14 @@ struct svd_solver_checks_if<MatrixType, Options, SVDType, true> {
   }
 };
 
-// work around stupid msvc error when constructing at compile time an expression that involves
-// a division by zero, even if the numeric type has floating point
-template <typename Scalar>
-EIGEN_DONT_INLINE Scalar zero() {
-  return Scalar(0);
-}
-
-// workaround aggressive optimization in ICC
-template <typename T>
-EIGEN_DONT_INLINE T sub(T a, T b) {
-  return a - b;
-}
-
 // This function verifies we don't iterate infinitely on nan/inf values,
 // and that info() returns InvalidInput.
 template <typename MatrixType>
 void svd_inf_nan() {
   SVD_STATIC_OPTIONS(MatrixType, ComputeFullU | ComputeFullV) svd;
   typedef typename MatrixType::Scalar Scalar;
-  Scalar some_inf = Scalar(1) / zero<Scalar>();
-  VERIFY(sub(some_inf, some_inf) != sub(some_inf, some_inf));
+  const Scalar some_inf = (std::numeric_limits<Scalar>::infinity)();
+  VERIFY((numext::isinf)(some_inf));
   svd.compute(MatrixType::Constant(10, 10, some_inf));
   VERIFY(svd.info() == InvalidInput);
 
@@ -264,6 +382,61 @@ void svd_inf_nan() {
   m << 1, 0, 0, 0, 0, 3, 1, min, 1, 0, 1, nan, 0, nan, nan, 0;
   svd.compute(m);
   VERIFY(svd.info() == InvalidInput);
+}
+
+template <typename Scalar>
+struct svd_subnormal_entry {
+  template <typename RealScalar>
+  static Scalar run(RealScalar real, RealScalar) {
+    return real;
+  }
+};
+
+template <typename RealScalar>
+struct svd_subnormal_entry<std::complex<RealScalar>> {
+  static std::complex<RealScalar> run(RealScalar real, RealScalar imag) { return std::complex<RealScalar>(real, imag); }
+};
+
+// A rows-by-cols matrix whose entries are all subnormal: signed significands of digits - 2 bits times denorm_min,
+// assembled without floating-point arithmetic so that FTZ/DAZ hardware cannot flush the fixture before the solver
+// sees it.
+template <typename MatrixType>
+MatrixType svd_subnormal_fixture(Index rows, Index cols) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  using Binary = internal::binary_floating_point_traits<RealScalar>;
+  using Bits = typename Binary::Bits;
+  const Bits top = Bits(1) << (std::numeric_limits<RealScalar>::digits - 3);
+  const auto component = [&]() {
+    const Bits sign = internal::random<bool>() ? Binary::kSignBit : Bits(0);
+    return numext::bit_cast<RealScalar>(sign | (top + internal::random<Bits>(Bits(0), top - Bits(1))));
+  };
+  MatrixType m(rows, cols);
+  for (Index j = 0; j < cols; ++j)
+    for (Index i = 0; i < rows; ++i) m(i, j) = svd_subnormal_entry<Scalar>::run(component(), component());
+  return m;
+}
+
+// svd decomposed the all-subnormal matrix m, scaled (computed beforehand, under gradual underflow) its power-of-two
+// multiple ms = m * 2^k. Both are normalized by a power of two, so they run the same iteration on work matrices a
+// power of two apart and their singular values agree bit for bit up to the rounding of svd's onto the subnormal grid:
+//   |2^k sigma_i - sigma_i(ms)| <= 2^k denorm_min / 2.
+// U and V then reconstruct m to the scaled residual bound.
+template <typename SvdType, typename MatrixType>
+void svd_check_flushed_subnormal(const SvdType& svd, const SvdType& scaled, const MatrixType& m, int k) {
+  using RealScalar = typename MatrixType::RealScalar;
+  using RealVector = Matrix<RealScalar, Dynamic, 1>;
+  VERIFY_IS_EQUAL(svd.info(), Success);
+  VERIFY_IS_EQUAL(scaled.info(), Success);
+  VERIFY_IS_EQUAL(svd.nonzeroSingularValues(), scaled.nonzeroSingularValues());
+  const RealVector sigmaUp = svd.singularValues().unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  VERIFY(scaled.singularValues()(0) > RealScalar(0));
+  const RealScalar halfGranularity = numext::ldexp(
+      RealScalar(1), std::numeric_limits<RealScalar>::min_exponent - std::numeric_limits<RealScalar>::digits + k - 1);
+  VERIFY((sigmaUp - scaled.singularValues()).cwiseAbs().template maxCoeff<PropagateNaN>() <= halfGranularity);
+  VERIFY_IS_UNITARY(svd.matrixU());
+  VERIFY_IS_UNITARY(svd.matrixV());
+  svd_check_scaled_residual(m, svd, k);
 }
 
 // Regression test for bug 286: JacobiSVD loops indefinitely with some
@@ -339,6 +512,17 @@ void svd_preallocate() {
   internal::set_is_malloc_allowed(false);
   svd2.compute(m);
   internal::set_is_malloc_allowed(true);
+
+  MatrixXf tall = MatrixXf::Random(4, 3);
+  MatrixXf wide = MatrixXf::Random(3, 4);
+  SVD_STATIC_OPTIONS(MatrixXf, ComputeThinU | ComputeThinV) tallSvd(4, 3);
+  SVD_STATIC_OPTIONS(MatrixXf, ComputeThinU | ComputeThinV) wideSvd(3, 4);
+  internal::set_is_malloc_allowed(false);
+  tallSvd.compute(tall);
+  wideSvd.compute(wide);
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(tall, tallSvd.matrixU() * tallSvd.singularValues().asDiagonal() * tallSvd.matrixV().adjoint());
+  VERIFY_IS_APPROX(wide, wideSvd.matrixU() * wideSvd.singularValues().asDiagonal() * wideSvd.matrixV().adjoint());
 }
 
 template <typename MatrixType, int QRPreconditioner = 0>
@@ -491,25 +675,6 @@ void svd_check_max_size_matrix(int initialRows, int initialCols) {
   VERIFY_RAISES_ASSERT(mixedSvd1.compute(dynamicMatrix));
   VERIFY_RAISES_ASSERT(mixedSvd2.compute(dynamicMatrix));
   VERIFY_RAISES_ASSERT(fullSvd.compute(dynamicMatrix));
-}
-
-template <typename SvdType, typename MatrixType>
-void svd_verify_constructor_options_assert(const MatrixType& m) {
-  typedef typename MatrixType::Scalar Scalar;
-  Index rows = m.rows();
-
-  enum { RowsAtCompileTime = MatrixType::RowsAtCompileTime, ColsAtCompileTime = MatrixType::ColsAtCompileTime };
-
-  typedef Matrix<Scalar, RowsAtCompileTime, 1> RhsType;
-  RhsType rhs(rows);
-  svd_fill_random(rhs);
-  SvdType svd;
-  VERIFY_RAISES_ASSERT(svd.matrixU())
-  VERIFY_RAISES_ASSERT(svd.singularValues())
-  VERIFY_RAISES_ASSERT(svd.matrixV())
-  VERIFY_RAISES_ASSERT(svd.solve(rhs))
-  VERIFY_RAISES_ASSERT(svd.transpose().solve(rhs))
-  VERIFY_RAISES_ASSERT(svd.adjoint().solve(rhs))
 }
 
 #undef SVD_DEFAULT

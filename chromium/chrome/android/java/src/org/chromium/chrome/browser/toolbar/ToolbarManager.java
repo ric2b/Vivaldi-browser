@@ -34,18 +34,22 @@ import android.view.ViewGroup;
 import android.view.ViewStub;
 
 import androidx.activity.BackEventCompat;
+import androidx.annotation.IdRes;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
 
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackController;
+import org.chromium.base.CallbackUtils;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.JavaExceptionReporter;
+import org.chromium.base.ObserverList;
 import org.chromium.base.TimeUtils;
 import org.chromium.base.TraceEvent;
 import org.chromium.base.ValueChangedCallback;
 import org.chromium.base.metrics.RecordUserAction;
+import org.chromium.base.supplier.LazyOneshotSupplier;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.NullableObservableSupplier;
@@ -62,6 +66,7 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.cc.input.BrowserControlsState;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ActivityTabProvider;
+import org.chromium.chrome.browser.ActivityTabProvider.ActivityTabTabObserver;
 import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.back_press.BackPressManager;
@@ -80,6 +85,7 @@ import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider
 import org.chromium.chrome.browser.browser_controls.BrowserControlsUtils;
 import org.chromium.chrome.browser.browser_controls.BrowserStateBrowserControlsVisibilityDelegate;
 import org.chromium.chrome.browser.browser_controls.TopControlsStacker;
+import org.chromium.chrome.browser.browser_controls.TopControlsStacker.TopControlType;
 import org.chromium.chrome.browser.compositor.CompositorViewHolder;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
 import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutHelperManager;
@@ -104,15 +110,19 @@ import org.chromium.chrome.browser.history.HistoryManagerUtils;
 import org.chromium.chrome.browser.homepage.HomepageManager;
 import org.chromium.chrome.browser.homepage.HomepageManager.HomepageStateListener;
 import org.chromium.chrome.browser.homepage.HomepagePolicyManager;
+import org.chromium.chrome.browser.hub.HubExitNavigationHelper;
+import org.chromium.chrome.browser.hub.HubManager;
 import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponent;
 import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponentSupplier;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
+import org.chromium.chrome.browser.media.PictureInPictureWindowManagerBridge;
 import org.chromium.chrome.browser.merchant_viewer.MerchantTrustSignalsCoordinator;
 import org.chromium.chrome.browser.merchant_viewer.PageInfoStoreInfoController.StoreInfoActionHandler;
 import org.chromium.chrome.browser.metrics.UmaActivityObserver;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.PersistedInstanceType;
+import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.ntp.IncognitoNewTabPage;
 import org.chromium.chrome.browser.ntp.NewTabPage;
@@ -121,6 +131,8 @@ import org.chromium.chrome.browser.offlinepages.OfflinePageTabData;
 import org.chromium.chrome.browser.omaha.UpdateMenuItemHelper;
 import org.chromium.chrome.browser.omnibox.LocationBar;
 import org.chromium.chrome.browser.omnibox.LocationBarCoordinator;
+import org.chromium.chrome.browser.omnibox.LocationBarDataProvider;
+import org.chromium.chrome.browser.omnibox.LocationBarDataProvider.AppInstallState;
 import org.chromium.chrome.browser.omnibox.LocationBarEmbedderUiOverrides;
 import org.chromium.chrome.browser.omnibox.LocationBarFocusScrimHandler;
 import org.chromium.chrome.browser.omnibox.NewTabPageDelegate;
@@ -128,6 +140,7 @@ import org.chromium.chrome.browser.omnibox.OmniboxChipManager;
 import org.chromium.chrome.browser.omnibox.OmniboxStub;
 import org.chromium.chrome.browser.omnibox.OverrideUrlLoadingDelegateImpl;
 import org.chromium.chrome.browser.omnibox.UrlFocusChangeListener;
+import org.chromium.chrome.browser.omnibox.fusebox.FuseboxControls;
 import org.chromium.chrome.browser.omnibox.status.SiteControlsIphController;
 import org.chromium.chrome.browser.omnibox.suggestions.OmniboxSuggestionsDropdownScrollListener;
 import org.chromium.chrome.browser.omnibox.suggestions.action.OmniboxActionDelegateImpl;
@@ -155,13 +168,13 @@ import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetManager;
 import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetUtils;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tab_ui.TabModelDotInfo;
+import org.chromium.chrome.browser.tab_ui.TabSwitcherUtils;
 import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
 import org.chromium.chrome.browser.tabmodel.OverridableTabCount;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
 import org.chromium.chrome.browser.tabmodel.TabCreatorUtil;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
-import org.chromium.chrome.browser.tabmodel.TabModelSelectorObserver;
 import org.chromium.chrome.browser.tabstrip.TabStripTopControlLayer;
 import org.chromium.chrome.browser.tasks.tab_management.TabGroupUi;
 import org.chromium.chrome.browser.tasks.tab_management.TabGroupUiOneshotSupplier;
@@ -215,14 +228,17 @@ import org.chromium.chrome.browser.ui.appmenu.MenuButtonDelegate;
 import org.chromium.chrome.browser.ui.bottombar.AiModeActionCoordinator;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarHostManager;
+import org.chromium.chrome.browser.ui.bottombar.BottomBarUtils;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTaskFeatureKey;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.native_page.NativePage;
+import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.AnchorSide;
+import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.HeightType;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiSpecs;
-import org.chromium.chrome.browser.ui.side_ui.SideUiObserver;
+import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest;
 import org.chromium.chrome.browser.ui.side_ui.SideUiStateProvider;
 import org.chromium.chrome.browser.ui.side_ui.ViewMarginAdjusterForSideUi;
 import org.chromium.chrome.browser.ui.system.StatusBarColorController;
@@ -231,6 +247,7 @@ import org.chromium.chrome.browser.undo_tab_close_snackbar.UndoBarThrottle;
 import org.chromium.chrome.browser.user_education.UserEducationHelper;
 import org.chromium.chrome.browser.util.BrowserUiUtils;
 import org.chromium.chrome.browser.util.BrowserUiUtils.ModuleTypeOnStartAndNtp;
+import org.chromium.chrome.browser.webapps.WebappRegistry;
 import org.chromium.components.browser_ui.accessibility.PageZoomManager;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetControllerProvider;
@@ -247,6 +264,7 @@ import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.omnibox.AutocompleteInput;
+import org.chromium.components.omnibox.OmniboxFocusReason;
 import org.chromium.components.page_info.PageInfoController.OpenedFromSource;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
@@ -266,7 +284,6 @@ import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.base.BackGestureEventSwipeEdge;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.WindowAndroid;
-import org.chromium.ui.display.DisplayUtil;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.resources.Resource;
@@ -287,6 +304,9 @@ import android.widget.ImageButton;
 
 import org.chromium.build.BuildConfig;
 import org.chromium.chrome.browser.app.ChromeActivity;
+import org.chromium.chrome.browser.browser_controls.TopControlLayer;
+import org.chromium.chrome.browser.browser_controls.TopControlsStacker.TopControlType;
+import org.chromium.chrome.browser.browser_controls.TopControlsStacker.TopControlVisibility;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.ChromeApplicationImpl;
 import org.chromium.chrome.browser.customtabs.BaseCustomTabActivity;
@@ -317,7 +337,8 @@ public class ToolbarManager
                 ThemeColorObserver,
                 TintObserver,
                 MenuButtonDelegate,
-                TabObscuringHandler.Observer {
+                TabObscuringHandler.Observer,
+                FuseboxControls {
     private final LocationBarEmbedderUiOverrides mLocationBarEmbedderUiOverrides =
             new LocationBarEmbedderUiOverrides().setIsMainBrowserOmnibox();
     private final IncognitoStateProvider mIncognitoStateProvider;
@@ -374,13 +395,13 @@ public class ToolbarManager
             ObservableSuppliers.createMonotonic();
     private @MonotonicNonNull TabModelSelector mTabModelSelector;
     private final Callback<TabModel> mCurrentTabModelObserver;
-    private TabModelSelectorObserver mTabModelSelectorObserver;
     private MonotonicObservableSupplier<TabModelSelector> mTabModelSelectorSupplier;
     private ActivityTabProvider.ActivityTabTabObserver mActivityTabTabObserver;
     private final ActivityTabProvider mActivityTabProvider;
     private final ActivityResultTracker mActivityResultTracker;
     private final SnackbarManager mSnackbarManager;
     private final LocationBarModel mLocationBarModel;
+    private @Nullable WebappRegistryAppInstalledDelegate mAppInstalledDelegate;
     private NullableObservableSupplier<BookmarkModel> mBookmarkModelSupplier;
     private final ValueChangedCallback<@Nullable BookmarkModel> mBookmarkModelSupplierObserver =
             new ValueChangedCallback<>(this::setBookmarkModel);
@@ -392,7 +413,7 @@ public class ToolbarManager
     private final OneshotSupplierImpl<OmniboxStub> mOmniboxStubSupplier =
             new OneshotSupplierImpl<>();
     private final Supplier<LocationBar> mLocationBarSupplier = () -> mLocationBar;
-    private FindToolbarManager mFindToolbarManager;
+    private @Nullable FindToolbarManager mFindToolbarManager;
 
     private @MonotonicNonNull LayoutManagerImpl mLayoutManager;
 
@@ -486,8 +507,8 @@ public class ToolbarManager
     private @Nullable TabGroupUiOneshotSupplier mTabGroupUiOneshotSupplier;
 
     private @Nullable SideUiStateProvider mSideUiStateProvider;
-    private @Nullable SideUiObserver mControlContainerSideUiObserver;
-    private @Nullable SideUiObserver mProgressBarSideUiObserver;
+    private @Nullable ToolbarMarginAdjusterForSideUi mControlContainerSideUiObserver;
+    private @Nullable ViewMarginAdjusterForSideUi mProgressBarSideUiObserver;
     private boolean mIsVerticalTabsHiddenDueToNarrow;
     private boolean mIsXrFsm;
     private int mRestoredRightMargin;
@@ -529,6 +550,7 @@ public class ToolbarManager
     private @Nullable UndoBarThrottle mUndoBarThrottle;
     private final @Nullable BottomBarHostManager mBottomBarHostManager;
     private final @Nullable OneshotSupplier<String> mCountrySupplier;
+    private final @Nullable OneshotSupplier<HubManager> mHubManagerSupplier;
 
     private OverridableTabCount mOverridableTabCount;
     private int mIncognitoNtpViewIdForA11y = View.NO_ID;
@@ -538,6 +560,7 @@ public class ToolbarManager
     private final NonNullObservableSupplier<Boolean> mXrSpaceModeObservableSupplier;
     private final SettableNonNullObservableSupplier<Float>
             mNtpSearchBoxTransitionPercentageSupplier = ObservableSuppliers.createNonNull(0f);
+    private @Nullable HubExitNavigationHelper mHubExitNavigationHelper;
 
     // Vivaldi
     private @Nullable OnClickListener mTabSwitcherClickHandler;
@@ -659,13 +682,17 @@ public class ToolbarManager
                 return;
             }
 
-            mHandler.onBackProgressed(
+            if (!mHandler.onBackProgressed(
                     backEvent.getProgress(),
                     backEvent.getSwipeEdge() == BackEventCompat.EDGE_LEFT
                             ? BackGestureEventSwipeEdge.LEFT
                             : BackGestureEventSwipeEdge.RIGHT,
                     isForward(),
-                    mIsGestureMode);
+                    mIsGestureMode)) {
+                // The gesture is ours again, so handleBackPress() must fall back to the
+                // regular back handling instead of waiting for a transition.
+                mHandler = null;
+            }
         }
 
         @Override
@@ -760,7 +787,7 @@ public class ToolbarManager
      * @param scrimManager A means of showing the scrim.
      * @param toolbarActionModeCallback Callback that communicates changes in the conceptual mode of
      *     toolbar interaction.
-     * @param findToolbarManager The manager for the find in page function.
+     * @param findToolbarManagerSupplier Supplier of the manager for the find in page function.
      * @param profileSupplier Supplier of the currently applicable profile.
      * @param bookmarkModelSupplier Supplier of the bookmark bridge for the current profile.
      *     TODO(crbug.com/40131776): Use OneShotSupplier once it is ready.
@@ -777,6 +804,7 @@ public class ToolbarManager
      * @param statusBarColorController The {@link StatusBarColorController} for the app.
      * @param appMenuDelegate Allows interacting with the app menu.
      * @param activityLifecycleDispatcher Allows monitoring the activity lifecycle.
+     * @param multiWindowModeStateDispatcher Allows monitoring the multi-window mode state.
      * @param bottomSheetController Controls the state of the bottom sheet.
      * @param dataSharingTabManager The {@link} DataSharingTabManager managing communication between
      *     UI and DataSharing services.
@@ -821,7 +849,7 @@ public class ToolbarManager
             ActivityTabProvider tabProvider,
             ScrimManager scrimManager,
             ToolbarActionModeCallback toolbarActionModeCallback,
-            FindToolbarManager findToolbarManager,
+            LazyOneshotSupplier<FindToolbarManager> findToolbarManagerSupplier,
             MonotonicObservableSupplier<Profile> profileSupplier,
             NullableObservableSupplier<BookmarkModel> bookmarkModelSupplier,
             OneshotSupplier<LayoutStateProvider> layoutStateProviderSupplier,
@@ -839,6 +867,7 @@ public class ToolbarManager
             StatusBarColorController statusBarColorController,
             AppMenuDelegate appMenuDelegate,
             ActivityLifecycleDispatcher activityLifecycleDispatcher,
+            MultiWindowModeStateDispatcher multiWindowModeStateDispatcher,
             BottomSheetController bottomSheetController,
             @Nullable DataSharingTabManager dataSharingTabManager,
             TabContentManager tabContentManager,
@@ -864,7 +893,8 @@ public class ToolbarManager
             @Nullable ActionRegistry actionRegistry,
             @Nullable OneshotSupplier<String> countrySupplier,
             //GlicButtonDelegate toggleGlicCallback,
-            boolean suppressTabStripAtStart) {
+            boolean suppressTabStripAtStart,
+            @Nullable OneshotSupplier<HubManager> hubManagerSupplier) {
         TraceEvent.begin("ToolbarManager.ToolbarManager");
         mActionRegistry = actionRegistry;
         mCountrySupplier = countrySupplier;
@@ -909,6 +939,7 @@ public class ToolbarManager
         mProfileSupplier = profileSupplier;
         mChromeAndroidTaskSupplier = chromeAndroidTaskSupplier;
         mBottomBarHostManager = bottomBarHostManager;
+        mHubManagerSupplier = hubManagerSupplier;
 
         mToolbarLayout = mActivity.findViewById(R.id.toolbar);
         NewTabPageDelegate ntpDelegate = createNewTabPageDelegate();
@@ -937,6 +968,8 @@ public class ToolbarManager
                         /* matchTrustedCdnUrl= */ mIsCustomTab);
         mControlContainer = controlContainer;
         mControlContainer.setToolbarRightMarginCallback(this::onToolbarRightMarginChanged);
+        mLocationBarEmbedderUiOverrides.setIsFullWidthExpansionAllowedSupplier(
+                () -> !mControlContainer.isToolbarInAppHeader());
         mToolbarHairline = mControlContainer.findViewById(R.id.toolbar_hairline);
 
         // Vivaldi
@@ -986,15 +1019,12 @@ public class ToolbarManager
             mAdjustedToolbarThemeColorProvider.addThemeColorObserver(this);
         }
 
-        final boolean isDefaultDisplay = DisplayUtil.isContextInDefaultDisplay(mActivity);
         mAppThemeColorProvider =
                 new AppThemeColorProvider(
                         /* context= */ mActivity,
-                        ToolbarFeatures.isAppHeaderCustomizationSupported(
-                                        mIsTablet, isDefaultDisplay)
-                                ? mActivityLifecycleDispatcher
-                                : null,
-                        mDesktopWindowStateManager);
+                        mActivityLifecycleDispatcher,
+                        multiWindowModeStateDispatcher);
+
         // Observe tint changes to update sub-components that rely on the tint (crbug.com/40688818).
         mAppThemeColorProvider.addTintObserver(this);
         mCustomTabThemeColorProvider = new SettableThemeColorProvider(/* context= */ mActivity);
@@ -1043,7 +1073,7 @@ public class ToolbarManager
         ThemeColorProvider overviewModeThemeColorProvider = mAppThemeColorProvider;
 
         Runnable requestFocusRunnable = compositorViewHolder::requestFocus;
-        ThemeColorProvider menuButtonThemeColorProvider =
+        ThemeColorProvider themeColorProvider =
                 mIsCustomTab
                         ? mCustomTabThemeColorProvider
                         : browsingModeThemeColorProviderWithAdjustableTint;
@@ -1069,7 +1099,7 @@ public class ToolbarManager
                         requestFocusRunnable,
                         canShowUpdateBadge,
                         isInOverviewModeSupplier,
-                        menuButtonThemeColorProvider,
+                        themeColorProvider,
                         mIncognitoStateProvider,
                         menuButtonStateSupplier,
                         onMenuButtonClicked,
@@ -1110,7 +1140,7 @@ public class ToolbarManager
                             mLayoutStateProviderSupplier,
                             mActivityTabProvider.asObservable(),
                             mTabModelSelectorSupplier,
-                            browsingModeThemeColorProviderWithAdjustableTint,
+                            themeColorProvider,
                             mIncognitoStateProvider);
         }
 
@@ -1159,7 +1189,7 @@ public class ToolbarManager
                                     if (tabBottomSheetManager != null) {
                                         tabBottomSheetManager.setSheetExpanded(false);
                                     }
-                                    mToolbarTabController.openHomepage();
+                                    runOrDeferAfterHubExit(mToolbarTabController::openHomepage);
                                 }
 
                                 Tracker tracker =
@@ -1174,7 +1204,7 @@ public class ToolbarManager
                             },
                             this::onHomeButtonMenuClick,
                             HomepagePolicyManager::isHomepageLocationManaged,
-                            browsingModeThemeColorProviderWithAdjustableTint,
+                            themeColorProvider,
                             mIncognitoStateProvider,
                             mActionRegistry);
         }
@@ -1195,7 +1225,7 @@ public class ToolbarManager
                             mIncognitoStateProvider,
                             mActivityTabProvider.asObservable(),
                             mToolbarNavControlsEnabledSupplier,
-                            /* onNavigationPopupShown= */ () -> {},
+                            /* onNavigationPopupShown= */ CallbackUtils.emptyRunnable(),
                             historyDelegate,
                             /* isWebApp= */ false);
         }
@@ -1261,11 +1291,7 @@ public class ToolbarManager
                         progressBar,
                         mToolbarHairline,
                         mToolbarPositionSupplier,
-                        () ->
-                                mBookmarkBarHeightSupplier != null
-                                                && mBookmarkBarHeightSupplier.get() == 0
-                                        ? 0
-                                        : R.id.bookmark_bar,
+                        this::getProgressBarTopAnchorId,
                         topControlsStacker,
                         bottomControlsStacker,
                         ToolbarPositionController.isToolbarPositionCustomizationEnabled(
@@ -1289,7 +1315,7 @@ public class ToolbarManager
                 createTopToolbarCoordinator(
                         controlContainer,
                         buttonDataProviders,
-                        browsingModeThemeColorProviderWithAdjustableTint,
+                        themeColorProvider,
                         mIncognitoStateProvider,
                         initializeWithIncognitoColors,
                         mConstraintsSupplier,
@@ -1312,7 +1338,7 @@ public class ToolbarManager
 
         tabObscuringHandler.addObserver(this);
 
-        Runnable scrimClickAction = this::endFuseboxInput;
+        Runnable scrimClickAction = this::onScrimClicked;
         View scrimTarget = mCompositorViewHolder;
         mLocationBarFocusHandler =
                 new LocationBarFocusScrimHandler(
@@ -1419,6 +1445,8 @@ public class ToolbarManager
             mToolbarLayout.setBrowserControlsVisibilityDelegate(mControlsVisibilityDelegate);
             mToolbarLayout.setBrowserControlsStateProvider(mBrowserControlsSizer);
             mLocationBar = locationBarCoordinator;
+            mAppInstalledDelegate = new WebappRegistryAppInstalledDelegate();
+            mLocationBarModel.setAppInstalledDelegate(mAppInstalledDelegate);
             locationBarCoordinator.setOnStatusViewHiddenForPageInfoRemoval(
                     () -> {
                         if (mSiteControlsIphController == null) {
@@ -1674,9 +1702,10 @@ public class ToolbarManager
                             mBottomControlsStacker.notifyDidFinishNavigationInPrimaryMainFrame();
                         }
 
-                        // If the load failed due to a different navigation, there is no need to
-                        // reset the location bar animations.
-                        if (navigation.errorCode() != NetError.OK
+                        // If the load failed due to a different navigation, or we navigated back to
+                        // the NTP, reset the location bar animations.
+                        if ((navigation.errorCode() != NetError.OK
+                                        || UrlUtilities.isNtpUrl(navigation.getUrl()))
                                 && !hasPendingNonNtpNavigation(tab)) {
                             NewTabPage ntp = getNewTabPageForCurrentTab();
                             if (ntp == null) return;
@@ -1918,8 +1947,12 @@ public class ToolbarManager
                     }
                 };
 
-        mFindToolbarManager = findToolbarManager;
-        mFindToolbarManager.addObserver(mFindToolbarObserver);
+        findToolbarManagerSupplier.onAvailable(
+                mCallbackController.makeCancelable(
+                        findToolbarManager -> {
+                            mFindToolbarManager = findToolbarManager;
+                            mFindToolbarManager.addObserver(mFindToolbarObserver);
+                        }));
 
         Callback<@Nullable Profile> profileObserver =
                 new Callback<@Nullable Profile>() {
@@ -2000,6 +2033,23 @@ public class ToolbarManager
     }
 
     /**
+     * Sets the {@link FindToolbarManager} and attaches the observer.
+     *
+     * @param findToolbarManager The {@link FindToolbarManager} to set.
+     */
+    public void setFindToolbarManager(FindToolbarManager findToolbarManager) {
+        if (mIsDestroyed || mFindToolbarManager == findToolbarManager) {
+            return;
+        }
+
+        if (mFindToolbarManager != null) {
+            mFindToolbarManager.removeObserver(mFindToolbarObserver);
+        }
+        mFindToolbarManager = findToolbarManager;
+        mFindToolbarManager.addObserver(mFindToolbarObserver);
+    }
+
+    /**
      * Sets the supplier for the {@link SideUiStateProvider}. Will only be called if the
      * EnableAndroidSidePanel feature flag is enabled.
      *
@@ -2029,20 +2079,24 @@ public class ToolbarManager
         // after fixing the initialization order.
         var currentSideUiSpecs = sideUiStateProvider.getCurrentSideUiSpecs();
 
-        mControlContainerSideUiObserver = new ToolbarMarginAdjusterForSideUi(mControlContainer);
-        mControlContainerSideUiObserver.onSideUiSpecsChanged(currentSideUiSpecs);
+        mControlContainerSideUiObserver =
+                new ToolbarMarginAdjusterForSideUi(mControlContainer, mToolbar);
+        mControlContainerSideUiObserver.updateMarginsAndOffsetForSideUi(currentSideUiSpecs);
         mSideUiStateProvider.addObserver(mControlContainerSideUiObserver);
 
         mProgressBarSideUiObserver =
                 new ViewMarginAdjusterForSideUi(
-                        mProgressBarContainer, /* forToolbarElement= */ true);
-        mProgressBarSideUiObserver.onSideUiSpecsChanged(currentSideUiSpecs);
+                        mProgressBarContainer, /* forToolbarElement= */ false);
+        mProgressBarSideUiObserver.updateMarginsForSideUi(currentSideUiSpecs);
         mSideUiStateProvider.addObserver(mProgressBarSideUiObserver);
     }
 
     private static class ToolbarMarginAdjusterForSideUi extends ViewMarginAdjusterForSideUi {
-        ToolbarMarginAdjusterForSideUi(View view) {
+        private final TopToolbarCoordinator mToolbar;
+
+        ToolbarMarginAdjusterForSideUi(View view, TopToolbarCoordinator toolbar) {
             super(view, /* forToolbarElement= */ true);
+            mToolbar = toolbar;
         }
 
         @Override
@@ -2055,10 +2109,31 @@ public class ToolbarManager
         }
 
         @Override
-        public @Nullable Transition onPreSideUiSpecsChange(SideUiSpecs sideUiSpecs) {
-            Transition transition = super.onPreSideUiSpecsChange(sideUiSpecs);
+        public @Nullable Transition onPreSideUiSpecsChange(
+                SideUiSpecs sideUiSpecs, UiUpdateRequest request) {
+            Transition transition = super.onPreSideUiSpecsChange(sideUiSpecs, request);
             super.triggerSynchronousMeasureAndLayout();
             return transition;
+        }
+
+        @Override
+        public void onSideUiSpecsChanged(SideUiSpecs sideUiSpecs, UiUpdateRequest request) {
+            updateMarginsAndOffsetForSideUi(sideUiSpecs);
+        }
+
+        /**
+         * Adjusts the control container's margins and the toolbar's x-offset to account for the
+         * given {@link SideUiSpecs}.
+         *
+         * @param sideUiSpecs The {@link SideUiSpecs} to apply.
+         */
+        void updateMarginsAndOffsetForSideUi(SideUiSpecs sideUiSpecs) {
+            updateMarginsForSideUi(sideUiSpecs);
+            int xOffset = 0;
+            if (sideUiSpecs.getHeightType(AnchorSide.LEFT) == HeightType.TOOLBAR) {
+                xOffset = sideUiSpecs.getReservedWidth(AnchorSide.LEFT);
+            }
+            mToolbar.setXOffset(xOffset);
         }
     }
 
@@ -2095,6 +2170,29 @@ public class ToolbarManager
         } else {
             final boolean isSuccess = mToolbarTabController.back();
             if (isSuccess) RecordUserAction.record("MobileToolbarBack");
+        }
+    }
+
+    private void runOrDeferAfterHubExit(Runnable action) {
+        Tab currentTab = mLocationBarModel.getTab();
+        HubManager hubManager = mHubManagerSupplier != null ? mHubManagerSupplier.get() : null;
+        if (mLayoutStateProvider != null
+                && mLayoutStateProvider.isLayoutVisible(LayoutType.HUB)
+                && hubManager != null) {
+            boolean isIncognito =
+                    mIncognitoStateProvider != null
+                            && mIncognitoStateProvider.isIncognitoSelected();
+            if (currentTab == null || currentTab.isClosing() || currentTab.isDestroyed()) {
+                HomepageManager.getInstance().openHomepage(null, mTabCreatorManager, isIncognito);
+                return;
+            }
+            if (mHubExitNavigationHelper == null) {
+                mHubExitNavigationHelper =
+                        new HubExitNavigationHelper(mLayoutStateProvider, hubManager);
+            }
+            mHubExitNavigationHelper.runOrDefer(currentTab, action);
+        } else {
+            action.run();
         }
     }
 
@@ -2141,6 +2239,7 @@ public class ToolbarManager
                         mOmniboxFocusStateSupplier,
                         mFormFieldFocusedSupplier.getObservable(),
                         mFindInPageShowingSupplier,
+                        PictureInPictureWindowManagerBridge.getIsPictureInPictureShowingSupplier(),
                         keyboardAccessoryStateSupplier.getInsetSupplier(),
                         mWindowAndroid.getKeyboardDelegate(),
                         mControlContainer,
@@ -2160,13 +2259,19 @@ public class ToolbarManager
                         mActivityTabProvider,
                         assertNonNull(mWindowAndroid.getInsetObserver())
                                 .getSupplierForKeyboardInset(),
-                        () ->
-                                mBookmarkBarHeightSupplier != null
-                                                && mBookmarkBarHeightSupplier.get() == 0
-                                        ? 0
-                                        : R.id.bookmark_bar,
+                        this::getProgressBarTopAnchorId,
                         mWindowAndroid);
         } // End Vivaldi
+
+        // Drive the customization-path progress bar anchor update reactively through the
+        // TopControlsStacker (via ToolbarProgressBarLayer) rather than manual calls.
+        if (!BuildConfig.IS_VIVALDI) { // Vivaldi VB-119404: There is no position controller.
+        mToolbarProgressBarLayer.setCustomizationAnchorUpdater(
+                mToolbarPositionController::updateProgressBarAnchor);
+        } // End Vivaldi
+        // Establish the initial anchor now; the controller no longer sets it during construction
+        // (it runs before this wiring). Subsequent updates arrive reactively via the stacker.
+        mToolbarProgressBarLayer.updateTopAnchorView();
 
         // Vivaldi VAB-12859: use subclass for bottom-toolbar-specific behavior.
         if (BuildConfig.IS_VIVALDI) {
@@ -2182,7 +2287,8 @@ public class ToolbarManager
                     assertNonNull(mWindowAndroid.getInsetObserver()),
                     controlContainerTranslationSupplier,
                     keyboardAccessoryStateSupplier.getIsSheetShowingSupplier(),
-                    this::isUrlBarFocused);
+                    this::isUrlBarFocused,
+                    this::isExtensionActionPopupShowing);
             vivaldiController.setMiniBarActiveCallback(active -> {
                 if (mLocationBar instanceof LocationBarCoordinator locationBarCoordinator) {
                     locationBarCoordinator.setVivaldiMiniBarActive(active);
@@ -2249,7 +2355,7 @@ public class ToolbarManager
     private TopToolbarCoordinator createTopToolbarCoordinator(
             ToolbarControlContainer controlContainer,
             List<ButtonDataProvider> buttonDataProviders,
-            ThemeColorProvider browsingModeThemeColorProvider,
+            ThemeColorProvider themeColorProvider,
             IncognitoStateProvider incognitoStateProvider,
             boolean initializeWithIncognitoColors,
             NullableObservableSupplier<@BrowserControlsState Integer> constraintsSupplier,
@@ -2274,7 +2380,7 @@ public class ToolbarManager
                         mUserEducationHelper,
                         buttonDataProviders,
                         mLayoutStateProviderSupplier,
-                        browsingModeThemeColorProvider,
+                        themeColorProvider,
                         incognitoStateProvider,
                         mMenuButtonCoordinator,
                         assertNonNull(mMenuButtonCoordinator.getMenuButtonHelperSupplier()),
@@ -2568,6 +2674,16 @@ public class ToolbarManager
         return mLocationBar.getOmniboxStub().isUrlBarFocused();
     }
 
+    /**
+     * Focuses the UrlBar and selects all of its text, preserving any in-progress input session.
+     *
+     * @param focusReason The focus reason to start a session with, if none is in progress.
+     */
+    public void focusAndSelectAllUrlBarText(@OmniboxFocusReason int focusReason) {
+        if (mIsDestroyed || mLocationBar == null || mLocationBar.getOmniboxStub() == null) return;
+        mLocationBar.getOmniboxStub().focusAndSelectAllText(focusReason);
+    }
+
     /** Returns the UrlBar text excluding the autocomplete text. */
     public String getUrlBarTextWithoutAutocomplete() {
         assert mLocationBar instanceof LocationBarCoordinator
@@ -2644,7 +2760,9 @@ public class ToolbarManager
                         mActivityTabProvider.asObservable(),
                         (ScrollingBottomViewResourceFrameLayout) tabGroupUiContainer,
                         LayerType.TABSTRIP_TOOLBAR,
-                        R.dimen.tab_group_ui_height,
+                        mActivity
+                                .getResources()
+                                .getDimensionPixelSize(R.dimen.tab_group_ui_height),
                         SupplierUtils.upcast(
                                 mTabGroupUiOneshotSupplier, BottomControlsContentDelegate.class),
                         mTabObscuringHandler,
@@ -2725,7 +2843,7 @@ public class ToolbarManager
                         mActivityTabProvider.asObservable(),
                         (ScrollingBottomViewResourceFrameLayout) bottomAppBarContainer,
                         LayerType.BOTTOM_APP_BAR,
-                        R.dimen.bottom_bar_height,
+                        BottomBarUtils.getBottomBarHeight(mActivity),
                         bottomBarContainerOneshotSupplier,
                         mTabObscuringHandler,
                         mLayoutManager.getOverlayPanelManager().getPanelStateSupplier(),
@@ -2789,14 +2907,6 @@ public class ToolbarManager
         mUndoBarThrottle = undoBarThrottle;
 
         mTabModelSelector = tabModelSelector;
-        mTabModelSelectorObserver =
-                new TabModelSelectorObserver() {
-                    @Override
-                    public void onTabHidden(Tab tab) {
-                        suspendFuseboxInput();
-                    }
-                };
-        mTabModelSelector.addObserver(mTabModelSelectorObserver);
         if (mActionRegistry != null) {
             PropertyModel newTabModel = mActionRegistry.get(ActionId.NEW_TAB).get();
             assert newTabModel != null : "NEW_TAB action should be registered";
@@ -2879,12 +2989,16 @@ public class ToolbarManager
                                                         mActivityTabProvider.asObservable(),
                                                         mTabCreatorManager.getTabCreator(false),
                                                         getBrowsingModeThemeColorProvider(),
-                                                        (ToolbarTablet) mToolbarLayout,
+                                                        // Vivaldi VAB-12623: pass the
+                                                        // ToolbarLayout (ViewGroup) so
+                                                        // ToolbarPhone works too.
+                                                        mToolbarLayout,
                                                         contextMenuPopulatorFactory,
                                                         selectionDropdownMenuDelegate,
                                                         mTabModelSelector,
                                                         mModalDialogManagerSupplier.get(),
-                                                        cleanup));
+                                                        cleanup,
+                                                        /* isWebApp= */ false));
                 if (mExtensionsToolbarCoordinator != null) {
                     mToolbar.setExtensionsToolbarCoordinator(mExtensionsToolbarCoordinator);
                 }
@@ -2928,7 +3042,11 @@ public class ToolbarManager
                             archivedTabCountSupplier,
                             mLayoutStateProviderSupplier,
                             () -> openGridTabSwitcherHandler.run(),
-                            v -> tabSwitcherLongClickListener.onLongClick(v),
+                            v -> {
+                                if (tabSwitcherLongClickListener != null) {
+                                    tabSwitcherLongClickListener.onLongClick(v);
+                                }
+                            },
                             () -> TabArchiveSettings.setIphShownThisSession(true),
                             () -> TabArchiveSettings.setIphShownThisSession(false));
         }
@@ -3020,6 +3138,8 @@ public class ToolbarManager
             mControlContainer.setReadyForBitmapCapture(true);
         }
 
+        PictureInPictureWindowManagerBridge.initializeWithNative();
+
         TraceEvent.end("ToolbarManager.initializeWithNative");
 
         // Vivaldi: skip for all custom-tab-based activities (CustomTabActivity, WebappActivity,
@@ -3065,17 +3185,6 @@ public class ToolbarManager
     }
 
     /**
-     * TODO(twellington): Try to remove this method. It's only used to return an in-product help
-     * bubble anchor view... which should be moved out of tab and perhaps into the status bar icon
-     * component.
-     *
-     * @return The view containing the security icon.
-     */
-    public View getSecurityIconView() {
-        return mLocationBar.getSecurityIconView();
-    }
-
-    /**
      * Adds a custom action button to the {@link Toolbar}, if it is supported.
      *
      * @param drawable The {@link Drawable} to use as the background for the button.
@@ -3117,6 +3226,11 @@ public class ToolbarManager
         if (mIsDestroyed) return;
         mIsDestroyed = true;
 
+        if (mAppInstalledDelegate != null) {
+            mAppInstalledDelegate.destroy();
+            mAppInstalledDelegate = null;
+        }
+
         var omnibox = mLocationBar.getOmniboxStub();
         if (omnibox != null) {
             omnibox.removeUrlFocusChangeListener(this);
@@ -3124,14 +3238,8 @@ public class ToolbarManager
         }
         mLocationBar.removeOmniboxSuggestionsDropdownScrollListener(mStatusBarColorController);
 
-        if (mInitializedWithNative) {
-            mFindToolbarManager.removeObserver(mFindToolbarObserver);
-        }
         if (mTabModelSelectorSupplier != null) {
             mTabModelSelectorSupplier = null;
-        }
-        if (mTabModelSelectorObserver != null) {
-            mTabModelSelector.removeObserver(mTabModelSelectorObserver);
         }
         if (mTabModelSelector != null) {
             mTabModelSelector.getCurrentTabModelSupplier().removeObserver(mCurrentTabModelObserver);
@@ -3150,6 +3258,10 @@ public class ToolbarManager
         if (mTemplateUrlObserver != null) {
             mTemplateUrlService.removeObserver(mTemplateUrlObserver);
             mTemplateUrlObserver = null;
+        }
+        if (mHubExitNavigationHelper != null) {
+            mHubExitNavigationHelper.destroy();
+            mHubExitNavigationHelper = null;
         }
         if (mLayoutStateProvider != null) {
             mLayoutStateProvider.removeObserver(mLayoutStateObserver);
@@ -3575,24 +3687,35 @@ public class ToolbarManager
      * @return The extra Y offset for the toolbar in pixels.
      */
     private int getToolbarExtraYOffset() {
-        final int toolbarHairlineHeight = mToolbarHairline.getHeight();
-        final int controlContainerHeight = mControlContainer.getHeight();
-        final int bookmarkBarHeight =
-                mBookmarkBarHeightSupplier != null ? mBookmarkBarHeightSupplier.get() : 0;
-
-        // Offset can't be calculated if control container height isn't known yet.
-        if (controlContainerHeight == 0) {
+        if (mBrowserControlsSizer.getControlsPosition() == ControlsPosition.BOTTOM) {
             return 0;
         }
 
-        final int extraYOffset =
-                mBrowserControlsSizer.getTopControlsHeight()
-                        - (controlContainerHeight - toolbarHairlineHeight)
-                        - bookmarkBarHeight;
+        // The control container's top edge is where the tab strip layer sits, so the margin is the
+        // total height of the layers stacked above it.
+        return mTopControlsStacker.getHeightFromLayerToTop(TopControlType.TABSTRIP);
+    }
 
-        // There are cases where extraYOffset can be negative e.g. during tab strip transitioning
-        // from invisible -> visible.
-        return Math.max(0, extraYOffset);
+    /**
+     * Resolves the view Id that the toolbar progress bar should be anchored to (i.e. the bottom of
+     * the top controls). Walks the anchor priority ladder: tab sharing toolbar, then bookmark bar,
+     * then falls back to the control container itself.
+     *
+     * @return The progress bar's top anchor view Id.
+     */
+    private @IdRes int getProgressBarTopAnchorId() {
+        // When simultaneous sessions (multiple toolbars) are supported, containers must be
+        // differentiated per session and this anchor lookup revisited.
+        // TODO(crbug.com/487666920): Support multiple simultaneous tab-sharing toolbars.
+        if (mTopControlsStacker.isLayerAtBottom(TopControlType.TAB_SHARING_TOOLBAR)) {
+            return R.id.tab_sharing_toolbar_container;
+        }
+        if (mTopControlsStacker.isLayerAtBottom(TopControlType.BOOKMARK_BAR)
+                && mBookmarkBarHeightSupplier != null
+                && mBookmarkBarHeightSupplier.get() > 0) {
+            return R.id.bookmark_bar;
+        }
+        return mControlContainer.getView().getId();
     }
 
     /**
@@ -3656,36 +3779,29 @@ public class ToolbarManager
      *
      * @param input The AutocompleteInput to start the session with.
      */
+    @Override
     public void beginFuseboxInput(AutocompleteInput input) {
         if (mIsDestroyed || mLocationBar == null || mLocationBar.getOmniboxStub() == null) return;
         assumeNonNull(mLocationBar.getOmniboxStub()).beginInput(input);
     }
 
     /** End the current fusebox input session. */
+    @Override
     public void endFuseboxInput() {
         if (mIsDestroyed || mLocationBar == null || mLocationBar.getOmniboxStub() == null) return;
         assumeNonNull(mLocationBar.getOmniboxStub()).endInput();
     }
 
     /** Suspend the current fusebox input session. */
+    @Override
     public void suspendFuseboxInput() {
         if (mIsDestroyed || mLocationBar == null || mLocationBar.getOmniboxStub() == null) return;
         assumeNonNull(mLocationBar.getOmniboxStub()).suspendInput();
     }
 
-    /**
-     * Sets a new anchor view for the progress bar, which is anchored to the bottom of a given view.
-     * By default the progress bar is anchored to the control_container, but when the Bookmark Bar
-     * is visible, it should be anchored below that.
-     *
-     * @param anchorId The ID of the new anchor view
-     */
-    public void setProgressBarAnchorView(int anchorId) {
-        // TODO(crbug.com/417238089): Position should be controlled by the TopControlsStacker.
-        CoordinatorLayout.LayoutParams params =
-                (CoordinatorLayout.LayoutParams) mProgressBarContainer.getLayoutParams();
-        params.setAnchorId(anchorId);
-        mProgressBarContainer.setLayoutParams(params);
+    private void onScrimClicked() {
+        if (mIsDestroyed || mLocationBar == null || mLocationBar.getOmniboxStub() == null) return;
+        assumeNonNull(mLocationBar.getOmniboxStub()).onScrimClicked();
     }
 
     /**
@@ -3893,7 +4009,6 @@ public class ToolbarManager
         }
 
         checkIfNtpShowingWithNoPendingLoad();
-
     }
 
     private void setBookmarkModel(
@@ -3967,15 +4082,12 @@ public class ToolbarManager
 
     private void maybeShowUrlBarCursorIfHardwareKeyboardAvailable() {
         if (!mIsTablet) return;
-        if (!UrlUtilities.isNtpUrl(mLocationBarModel.getCurrentGurl())) return;
 
        // Vivaldi
         if (VivaldiPreferences.getSharedPreferencesManager()
                 .readBoolean(VivaldiPreferences.FOCUS_ADDRESS_BAR_ON_NEW_TAB, false))
 
-        if (mActivity.getResources().getConfiguration().keyboard == Configuration.KEYBOARD_QWERTY) {
-            mLocationBar.showUrlBarCursorWithoutFocusAnimations();
-        }
+        mLocationBar.maybeShowOrClearCursorInLocationBar();
     }
 
     /**
@@ -3995,7 +4107,8 @@ public class ToolbarManager
         mControlContainer.setLayoutParams(layoutParams);
     }
 
-    private boolean isSendTabToSelfAvailable(GURL url) {
+    @VisibleForTesting
+    boolean isSendTabToSelfAvailable(GURL url) {
         Profile profile = mProfileSupplier.get();
         if (profile == null) {
             return false;
@@ -4004,9 +4117,17 @@ public class ToolbarManager
                 != null;
     }
 
-    private void onSendTabToSelfClicked() {
+    @VisibleForTesting
+    void onSendTabToSelfClicked() {
         GURL url = mLocationBarModel.getUrlBarData().url;
         if (url == null || url.isEmpty()) return;
+        Profile profile = mProfileSupplier.get();
+        assert profile != null;
+
+        // Mark the STTS entrypoint as known to the user to avoid showing an IPH.
+        TrackerFactory.getTrackerForProfile(profile)
+                .notifyEvent(EventConstants.SEND_TAB_TO_SELF_OMNIBOX_USED);
+
         Tab tab = mActivityTabProvider.get();
         String title = tab != null ? tab.getTitle() : "";
         SendTabToSelfCoordinator sttsCoordinator =
@@ -4016,7 +4137,7 @@ public class ToolbarManager
                         url.getSpec(),
                         title,
                         BottomSheetControllerProvider.from(mWindowAndroid),
-                        mProfileSupplier.get(),
+                        profile,
                         DeviceLockActivityLauncherSupplier.get(mWindowAndroid),
                         mActivityTabProvider,
                         mActivity,
@@ -4135,10 +4256,14 @@ public class ToolbarManager
         mSuppressToolbarSceneLayerSupplier.set(mIsXrFsm || mIsVerticalTabsHiddenDueToNarrow);
     }
 
-    private void onToolbarRightMarginChanged(int rightMargin) {
-        // When Vertical Tabs is in auto-hidden mode, keep the right margin intact. It is
-        // required only for VT - HT switching.
-        if (mIsVerticalTabsHiddenDueToNarrow) return;
+    @VisibleForTesting
+    void onToolbarRightMarginChanged(int rightMargin) {
+        // When Vertical Tabs is in auto-hidden mode, keep the right margin intact on the layout
+        // and update the margin to be restored when Vertical Tabs un-hides.
+        if (mIsVerticalTabsHiddenDueToNarrow) {
+            mRestoredRightMargin = rightMargin;
+            return;
+        }
 
         if (mControlContainer == null) return;
         View toolbarTabletLayout = mControlContainer.findViewById(R.id.toolbar_tablet_layout);
@@ -4180,6 +4305,10 @@ public class ToolbarManager
 
     public @Nullable ToggleTabStackButtonCoordinator getTabSwitcherButtonCoordinatorForTesting() {
         return mTabSwitcherButtonCoordinator;
+    }
+
+    public @Nullable ActivityTabTabObserver getActivityTabTabObserverForTesting() {
+        return mActivityTabTabObserver;
     }
 
     private boolean isForward() {
@@ -4279,14 +4408,81 @@ public class ToolbarManager
         return mIsTablet ? mAppThemeColorProvider : getAdjustedToolbarThemeColorProvider();
     }
 
-    private OnLongClickListener createTabSwitcherLongClickListener(
+    private @Nullable OnLongClickListener createTabSwitcherLongClickListener(
             Profile profile, Runnable openGridTabSwitcherHandler) {
+        if (TabSwitcherUtils.isGridTabSwitcherDisabled()) {
+            return null;
+        }
         assert openGridTabSwitcherHandler != null;
         return TabSwitcherActionMenuCoordinator.createOnLongClickListener(
                 menuItemId -> mAppMenuDelegate.onOptionsItemSelected(menuItemId, null),
                 profile,
                 mTabModelSelectorSupplier,
                 TabWindowManagerSingleton.getInstance());
+    }
+
+    @Nullable HubExitNavigationHelper getHubExitNavigationHelperForTesting() {
+        return mHubExitNavigationHelper;
+    }
+
+    private static class WebappRegistryAppInstalledDelegate
+            implements LocationBarDataProvider.AppInstalledDelegate, WebappRegistry.Observer {
+        private final ObserverList<Runnable> mObservers = new ObserverList<>();
+
+        public WebappRegistryAppInstalledDelegate() {
+            WebappRegistry.getInstance().registerObserver(this);
+        }
+
+        @Override
+        public @AppInstallState int getAppInstallState(@Nullable Tab tab) {
+            if (tab == null) return AppInstallState.NOT_INSTALLED;
+
+            if (WebappRegistry.getInstance().isAppInstalledForUrl(tab.getUrl())) {
+                return AppInstallState.INSTALLED;
+            }
+
+            String manifestId = WebappRegistry.getManifestIdOrUrl(tab);
+            if (WebappRegistry.getInstance().isWebApkPending(manifestId)) {
+                return AppInstallState.PENDING_INSTALL;
+            }
+
+            return AppInstallState.NOT_INSTALLED;
+        }
+
+        @Override
+        public void addObserver(Runnable observer) {
+            mObservers.addObserver(observer);
+        }
+
+        @Override
+        public void removeObserver(Runnable observer) {
+            mObservers.removeObserver(observer);
+        }
+
+        @Override
+        public void onOriginsWithInstalledAppChanged() {
+            // Note: This observer is notified when WebAPKs are registered or unregistered,
+            // as well as when verified TWAs are uninstalled (via InstalledWebappBroadcastReceiver
+            // and InstalledWebappPermissionStore). However, external TWA installs (and uninstalls
+            // of TWAs not yet verified in Chrome) are not received via broadcast events; their
+            // state is evaluated dynamically on each page navigation in isAppInstalled().
+            notifyObservers();
+        }
+
+        @Override
+        public void onPendingAppInstallStatusChanged() {
+            notifyObservers();
+        }
+
+        private void notifyObservers() {
+            for (Runnable observer : mObservers) {
+                observer.run();
+            }
+        }
+
+        public void destroy() {
+            WebappRegistry.getInstance().unregisterObserver(this);
+        }
     }
 
     /** Vivaldi */
@@ -4366,6 +4562,14 @@ public class ToolbarManager
                 && mMiniOriginBarController.isShowingMiniOriginBar();
     }
 
+    // Vivaldi VAB-13363: Observed by the tab strip, which needs a frame when this changes.
+    public @Nullable NonNullObservableSupplier<Boolean> getVivaldiMiniBarActiveSupplier() {
+        if (mMiniOriginBarController instanceof VivaldiMiniOriginBarController v) {
+            return v.getMiniBarActiveSupplier();
+        }
+        return null;
+    }
+
     // Vivaldi
     public void onVivaldiHardwareTypingKey() {
         if (mMiniOriginBarController instanceof VivaldiMiniOriginBarController v) {
@@ -4384,6 +4588,83 @@ public class ToolbarManager
                 mActivity, mActivityTabProvider.get().isIncognitoBranded(), getPrimaryColor());
         mReaderViewButton.setImageTintList(
                 ThemeUtils.getThemedToolbarIconTint(mActivity, brandedColorScheme));
+    }
+
+    // Vivaldi VAB-13717
+    private int mVivaldiStackStripHeight;
+    private boolean mVivaldiStackStripRegistered;
+    private final SettableNullableObservableSupplier<Integer> mVivaldiStackStripYOffsetSupplier =
+            ObservableSuppliers.createNullable();
+
+    // Vivaldi VAB-13717: the stack strip sits between the tab strip and the toolbar.
+    private final TopControlLayer mVivaldiStackStripLayer =
+            new TopControlLayer() {
+                @Override
+                public @TopControlType int getTopControlType() {
+                    return TopControlType.STACK_STRIP;
+                }
+
+                @Override
+                public int getTopControlHeight() {
+                    return mVivaldiStackStripHeight;
+                }
+
+                @Override
+                public void onBrowserControlsOffsetUpdate(
+                        int layerYOffset, boolean reachRestingPosition) {
+                    mVivaldiStackStripYOffsetSupplier.set(layerYOffset);
+                }
+
+                @Override
+                public @TopControlVisibility int getTopControlVisibility() {
+                    return mVivaldiStackStripHeight > 0
+                            ? TopControlVisibility.VISIBLE
+                            : TopControlVisibility.HIDDEN;
+                }
+            };
+
+    // Vivaldi VAB-13580
+    private boolean isExtensionActionPopupShowing() {
+        return mExtensionsToolbarCoordinator != null
+                && mExtensionsToolbarCoordinator.isActionPopupShowing();
+    }
+
+    // Vivaldi VAB-13225
+    public void setVivaldiTabStripHeight(int height) {
+        mTabStripTopControlLayer.set(height);
+    }
+
+    // Vivaldi VAB-13717: registered only while the stack strip has a height.
+    public void setVivaldiStackStripHeight(int height) {
+        if (mVivaldiStackStripHeight == height) return;
+        mVivaldiStackStripHeight = height;
+        boolean shouldBeRegistered = height > 0;
+        if (shouldBeRegistered != mVivaldiStackStripRegistered) {
+            mVivaldiStackStripRegistered = shouldBeRegistered;
+            if (shouldBeRegistered) {
+                mTopControlsStacker.addControl(mVivaldiStackStripLayer);
+            } else {
+                mTopControlsStacker.removeControl(mVivaldiStackStripLayer);
+                mVivaldiStackStripYOffsetSupplier.set(null);
+            }
+        }
+        mTopControlsStacker.requestLayerUpdatePost(false);
+    }
+
+    // Vivaldi VAB-13790
+    /** Returns the supplier of how far the bars are lifted above the keyboard accessory. */
+    public @Nullable NonNullObservableSupplier<Integer> getVivaldiBottomLiftSupplier() {
+        if (mMiniOriginBarController instanceof VivaldiMiniOriginBarController v) {
+            return v.getBottomLiftSupplier();
+        }
+        return null;
+    }
+
+    /** Vivaldi
+     * Returns the y offset in pixels of the stack strip layer, or null when it has none.
+     */
+    public NullableObservableSupplier<Integer> getVivaldiStackStripYOffsetSupplier() {
+        return mVivaldiStackStripYOffsetSupplier;
     }
     // End Vivaldi
 }

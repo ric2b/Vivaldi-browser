@@ -17,11 +17,13 @@ import {
   renderElementIntoDOM,
 } from '../../../testing/DOMHelpers.js';
 import {describeWithEnvironment} from '../../../testing/EnvironmentHelpers.js';
+import {setupUserMetricHooks} from '../../../testing/UserMetricsHelpers.js';
 import * as RenderCoordinator from '../../../ui/components/render_coordinator/render_coordinator.js';
 import * as UI from '../../../ui/legacy/legacy.js';
 
 import * as NetworkComponents from './components.js';
-import type {EditableSpan} from './EditableSpan.js';
+
+type EditableSpan = NetworkComponents.EditableSpan.EditableSpan;
 
 async function renderHeaderSectionRow(header: NetworkComponents.HeaderSectionRow.HeaderDescriptor): Promise<{
   component: NetworkComponents.HeaderSectionRow.HeaderSectionRow,
@@ -66,6 +68,7 @@ const hasReloadPrompt = (shadowRoot: ShadowRoot) => {
 };
 
 describeWithEnvironment('HeaderSectionRow', () => {
+  setupUserMetricHooks();
   it('emits UMA event when a header value is being copied', async () => {
     const headerData: NetworkComponents.HeaderSectionRow.HeaderDescriptor = {
       name: Platform.StringUtilities.toLowerCaseString('some-header-name'),
@@ -151,7 +154,7 @@ Learn more`,
 
     assert.strictEqual(
         getCleanTextContentFromElements(component.shadowRoot, '.header-value code')[0],
-        'message ClientVariations { // Active Google-visible variation IDs on this client. These are reported for analysis, but do not directly affect any server-side behavior. repeated int32 variation_id = [3300118, 3300132, 3330195];\n}',
+        'message ClientVariations { // Active client experiment variation IDs repeated int32 variation_id = [3300118, 3300132, 3330195];\n}',
     );
   });
 
@@ -179,9 +182,9 @@ Learn more`,
 
     assert.strictEqual(icon.title,
                        'This attempt to set a cookie via a "Set-Cookie" header was blocked because it had the ' +
-                           '"Secure" attribute but was not received over a secure connection.\nThis attempt to ' +
+                           '"Secure" attribute but was not received over a secure connection\nThis attempt to ' +
                            'set a cookie via a "Set-Cookie" header was blocked because it was not sent over a ' +
-                           'secure connection and would have overwritten a cookie with the "Secure" attribute.');
+                           'secure connection and would have overwritten a cookie with the "Secure" attribute');
   });
 
   it('can be highlighted', async () => {

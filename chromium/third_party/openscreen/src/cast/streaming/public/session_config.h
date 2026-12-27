@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 #include "cast/streaming/public/constants.h"
 #include "cast/streaming/ssrc.h"
@@ -26,7 +27,8 @@ struct SessionConfig final {
                 std::array<uint8_t, 16> aes_iv_mask,
                 bool is_pli_enabled = false,
                 StreamType stream_type = StreamType::kUnknown,
-                bool are_receiver_event_logs_enabled = true);
+                bool are_receiver_event_logs_enabled = true,
+                bool allow_skip_to_keyframe = false);
   SessionConfig(const SessionConfig& other);
   SessionConfig(SessionConfig&& other) noexcept;
   SessionConfig& operator=(const SessionConfig& other);
@@ -64,6 +66,22 @@ struct SessionConfig final {
   // Whether RTCP event logs from the Receiver are enabled. These are used for
   // generating statistics. It is recommended that this generally be true.
   bool are_receiver_event_logs_enabled = true;
+
+  // Optional optimization to skip incomplete/late frames on packet loss.
+  // Default is false (preserves original behavior).
+  bool allow_skip_to_keyframe = false;
+
+  // Optional override for the keyframe timeout.
+  // If > 0, overrides the default.
+  std::optional<std::chrono::milliseconds> sender_keyframe_cooldown;
+
+  // The interval to rate-limit proactive PLI requests for late frames.
+  // If > 0, proactive PLIs will be sent for late frames. Note that PLI requests
+  // still require `is_pli_enabled` to be true.
+  std::optional<std::chrono::milliseconds> receiver_proactive_pli_interval;
+
+  // Optional override for the maximum in-flight media duration.
+  std::optional<std::chrono::milliseconds> max_in_flight_media_duration;
 };
 
 }  // namespace openscreen::cast

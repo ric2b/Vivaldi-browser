@@ -36,6 +36,11 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/strings/grit/ui_strings.h"
 
+// Vivaldi VAB-13393
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+#include "app/grit/vivaldi_native_strings.h"
+#endif
+
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
 namespace {
@@ -318,11 +323,24 @@ ExtensionsMenuViewModel::ControlState GetSiteAccessToggleState(
           ? ExtensionsMenuViewModel::ControlState::Status::kEnabled
           : ExtensionsMenuViewModel::ControlState::Status::kHidden;
 
-  // Button is on iff the extension has access to the site.
-  auto site_interaction = SitePermissionsHelper(&profile).GetSiteInteraction(
-      extension, &web_contents);
-  toggle_state.is_on =
-      site_interaction == SitePermissionsHelper::SiteInteraction::kGranted;
+  const GURL& url = web_contents.GetLastCommittedURL();
+  bool is_restricted_url =
+      extension.permissions_data()->IsRestrictedUrl(url, /*error=*/nullptr);
+
+  // Button is on if the user has granted site access to the extension
+  // (site access is not set to "on click") or if the extension currently
+  // has granted site interaction.
+  if (is_restricted_url) {
+    toggle_state.is_on = false;
+  } else {
+    auto site_access =
+        PermissionsManager::Get(&profile)->GetUserSiteAccess(extension, url);
+    auto site_interaction = SitePermissionsHelper(&profile).GetSiteInteraction(
+        extension, &web_contents);
+    toggle_state.is_on =
+        (site_access != PermissionsManager::UserSiteAccess::kOnClick) ||
+        (site_interaction == SitePermissionsHelper::SiteInteraction::kGranted);
+  }
 
   toggle_state.tooltip_text = GetSiteAccessToggleTooltip(toggle_state.is_on);
 
@@ -534,6 +552,11 @@ ExtensionsMenuViewModel::MenuEntryState::operator=(const MenuEntryState&) =
     default;
 ExtensionsMenuViewModel::MenuEntryState::~MenuEntryState() = default;
 
+content::WebContents* ExtensionsMenuViewModel::Delegate::GetActiveWebContents()
+    const {
+  return nullptr;
+}
+
 ExtensionsMenuViewModel::ExtensionsMenuViewModel(
     BrowserWindowInterface* browser,
     Delegate* delegate)
@@ -572,17 +595,19 @@ void ExtensionsMenuViewModel::UpdateSiteAccess(
     const extensions::ExtensionId& extension_id,
     const url::Origin& target_origin,
     PermissionsManager::UserSiteAccess site_access) {
+  content::WebContents* web_contents = GetActiveWebContents();
+
   LogSiteAccessUpdate(site_access);
 
   Profile* profile = browser_->GetProfile();
   const extensions::Extension* extension = GetExtension(*profile, extension_id);
-  auto url = GetActiveWebContents()->GetLastCommittedURL();
+  auto url = web_contents->GetLastCommittedURL();
   if (extension->permissions_data()->IsRestrictedUrl(url, nullptr)) {
     return;
   }
 
   SitePermissionsHelper permissions(profile);
-  permissions.UpdateSiteAccess(*extension, GetActiveWebContents(), site_access,
+  permissions.UpdateSiteAccess(*extension, web_contents, site_access,
                                target_origin);
 }
 
@@ -608,9 +633,9 @@ void ExtensionsMenuViewModel::AllowHostAccessRequest(
 
 void ExtensionsMenuViewModel::DismissHostAccessRequest(
     const extensions::ExtensionId& extension_id) {
+  content::WebContents* web_contents = GetActiveWebContents();
   auto* permissions_manager = PermissionsManager::Get(browser_->GetProfile());
   CHECK(permissions_manager);
-  content::WebContents* web_contents = GetActiveWebContents();
   int tab_id = extensions::ExtensionTabUtil::GetTabId(web_contents);
   permissions_manager->UserDismissedHostAccessRequest(web_contents, tab_id,
                                                       extension_id);
@@ -631,9 +656,9 @@ void ExtensionsMenuViewModel::ShowHostAccessRequestsInToolbar(
 void ExtensionsMenuViewModel::GrantSiteAccess(
     const extensions::ExtensionId& extension_id,
     const url::Origin& target_origin) {
+  content::WebContents* web_contents = GetActiveWebContents();
   auto* profile = browser_->GetProfile();
   const extensions::Extension* extension = GetExtension(*profile, extension_id);
-  content::WebContents* web_contents = GetActiveWebContents();
 
   // Verify that the origin displayed when the action was initiated matches the
   // current origin of the WebContents.
@@ -662,7 +687,7 @@ void ExtensionsMenuViewModel::GrantSiteAccess(
                                                         web_contents);
   debug::ScopedGrantSiteAccessCrashKeys grant_site_access_crash_keys(
       current_site_access, current_site_interaction, web_contents);
-  DCHECK_EQ(current_site_access, PermissionsManager::UserSiteAccess::kOnClick);
+  CHECK_EQ(current_site_access, PermissionsManager::UserSiteAccess::kOnClick);
 
   // Update site access when extension requested host permissions for the
   // current site (that is, site access was withheld).
@@ -694,9 +719,9 @@ void ExtensionsMenuViewModel::GrantSiteAccess(
 void ExtensionsMenuViewModel::RevokeSiteAccess(
     const extensions::ExtensionId& extension_id,
     const url::Origin& target_origin) {
+  content::WebContents* web_contents = GetActiveWebContents();
   auto* profile = browser_->GetProfile();
   const extensions::Extension* extension = GetExtension(*profile, extension_id);
-  content::WebContents* web_contents = GetActiveWebContents();
 
   // Verify that the origin displayed when the action was initiated matches the
   // current origin of the WebContents.
@@ -764,7 +789,7 @@ void ExtensionsMenuViewModel::UpdateSiteSetting(
     extensions::PermissionsManager::UserSiteSetting site_setting) {
   content::WebContents* web_contents = GetActiveWebContents();
   const url::Origin& origin =
-      GetActiveWebContents()->GetPrimaryMainFrame()->GetLastCommittedOrigin();
+      web_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin();
 
   if (origin.opaque()) {
     return;
@@ -779,8 +804,8 @@ void ExtensionsMenuViewModel::UpdateSiteSetting(
 }
 
 void ExtensionsMenuViewModel::ReloadWebContents() {
-  GetActiveWebContents()->GetController().Reload(content::ReloadType::NORMAL,
-                                                 false);
+  content::WebContents* web_contents = GetActiveWebContents();
+  web_contents->GetController().Reload(content::ReloadType::NORMAL, false);
 }
 
 bool ExtensionsMenuViewModel::CanShowSitePermissionsPage(
@@ -858,7 +883,9 @@ ExtensionsMenuViewModel::GetHostAccessRequest(
 ExtensionsMenuViewModel::ControlState
 ExtensionsMenuViewModel::GetContextMenuButtonState(
     ExtensionActionViewModel* action_model) {
-  bool is_action_pinned = toolbar_model_->IsActionPinned(action_model->GetId());
+  bool is_action_pinned =
+      ToolbarActionsModel::CanShowActionsInToolbar(*browser_) &&
+      toolbar_model_->IsActionPinned(action_model->GetId());
   ControlState button_state;
   button_state.accessible_name = GetContextMenuAccessibleName(
       is_action_pinned, action_model->GetActionName());
@@ -1045,6 +1072,13 @@ ExtensionsMenuViewModel::GetSiteSettingsState() {
     case MainPageState::kRestrictedSite:
       site_settings.label = l10n_util::GetStringFUTF16(
           IDS_EXTENSIONS_MENU_SITE_SETTINGS_NOT_ALLOWED_LABEL, current_site);
+// Vivaldi VAB-13393, VAB-13465
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+      if (!web_contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
+        site_settings.label = l10n_util::GetStringUTF16(
+            IDS_VIVALDI_EXTENSIONS_NOT_ALLOWED_THIS_PAGE);
+      }
+#endif
       site_settings.has_tooltip = false;
       site_settings.toggle.status = ControlState::Status::kHidden;
       site_settings.toggle.is_on = false;
@@ -1301,6 +1335,10 @@ void ExtensionsMenuViewModel::OnActiveTabChanged(TabListInterface& tab_list,
   if (!tab_list_interface_observation_.IsObserving()) {
     return;
   }
+  if (delegate_ && delegate_->GetActiveWebContents() &&
+      delegate_->GetActiveWebContents() != tab->GetContents()) {
+    return;
+  }
   auto* web_contents = tab->GetContents();
   WebContentsObserver::Observe(web_contents);
 
@@ -1454,6 +1492,12 @@ void ExtensionsMenuViewModel::OnWebContentsChanged(
 }
 
 content::WebContents* ExtensionsMenuViewModel::GetActiveWebContents() {
+  if (delegate_) {
+    if (content::WebContents* web_contents =
+            delegate_->GetActiveWebContents()) {
+      return web_contents;
+    }
+  }
   auto* tab_list = TabListInterface::From(browser_);
   if (!tab_list) {
     return nullptr;

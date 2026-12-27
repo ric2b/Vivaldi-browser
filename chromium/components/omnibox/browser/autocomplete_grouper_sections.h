@@ -139,10 +139,24 @@ class AndroidHubZPSSection : public Section {
   explicit AndroidHubZPSSection(const omnibox::GroupConfigMap& group_configs);
 };
 
+// Android prefix section for Tab Search overlay (ZPS).
+class AndroidTabSearchZPSSection : public Section {
+ public:
+  explicit AndroidTabSearchZPSSection(
+      const omnibox::GroupConfigMap& group_configs);
+};
+
 // Android prefix section for Hub search (non-ZPS).
 class AndroidHubNonZPSSection : public Section {
  public:
   explicit AndroidHubNonZPSSection(
+      const omnibox::GroupConfigMap& group_configs);
+};
+
+// Android prefix section for Tab Search overlay (non-ZPS).
+class AndroidTabSearchNonZPSSection : public Section {
+ public:
+  explicit AndroidTabSearchNonZPSSection(
       const omnibox::GroupConfigMap& group_configs);
 };
 
@@ -265,10 +279,11 @@ class DesktopWebSearchZpsSection : public Section {
 };
 
 // An experimental alternative for `DesktopWebSearchZpsSection` that excludes
-// all but contextual matches. It's intended as a full replacement instead
-// of modifying that section, for simplicity and ease of removal after
-// experimentation.
-// - up to `contextual_action_limit` + `contextual_search_limit` total.
+// all but contextual matches and cross-device tabs. It's intended as a full
+// replacement instead of modifying that section, for simplicity and ease of
+// removal after experimentation.
+// - up to 1 + `contextual_action_limit` + `contextual_search_limit` total.
+//  - up to 1 cross-device tab suggestion.
 //  - up to `contextual_action_limit` contextual search action suggestions.
 //  - up to `contextual_search_limit` contextual search suggestions.
 class DesktopWebSearchZpsContextualOnlySection : public Section {

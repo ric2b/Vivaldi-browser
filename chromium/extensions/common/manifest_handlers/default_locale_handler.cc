@@ -21,6 +21,9 @@
 #include "extensions/strings/grit/extensions_strings.h"
 #include "ui/base/l10n/l10n_util.h"
 
+// Vivaldi
+#include "build/build_config.h"
+
 namespace extensions {
 
 namespace keys = manifest_keys;
@@ -95,6 +98,13 @@ bool DefaultLocaleHandler::Validate(
 
   base::FilePath locale_path;
   while (!(locale_path = locales.Next()).empty()) {
+    // Vivaldi VAB-13725
+#if BUILDFLAG(IS_ANDROID)
+    if (locale_path.IsContentUri()) {
+      locale_path = path.Append(locales.GetInfo().GetName());
+    }
+#endif
+    // End Vivaldi
     if (extension_l10n_util::ShouldSkipValidation(path, locale_path,
                                                   all_locales))
       continue;

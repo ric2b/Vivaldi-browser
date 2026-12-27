@@ -2,8 +2,6 @@ include_rules = [
   # keep-sorted start
   "+ios/chrome/browser/content_settings/model",
   "+ios/chrome/browser/crash_report/model",
-  "+ios/chrome/browser/first_run/coordinator",
-  "+ios/chrome/browser/first_run/public",
   "+ios/chrome/browser/history/model",
   "+ios/chrome/browser/parcel_tracking",
   "+ios/chrome/browser/prerender/model",
@@ -20,6 +18,7 @@ include_rules = [
   "+ios/chrome/browser/translate/model",
   "+ios/chrome/browser/variations/model",
   "+ios/chrome/browser/voice/model",
+  "+ios/chrome/browser/web_extension/model",
   # keep-sorted end
 ]
 

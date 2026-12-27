@@ -2662,8 +2662,8 @@ TEST_P(ScrollbarsTest, AutosizeTest) {
     Compositor().BeginFrame();
     EXPECT_FALSE(layout_viewport->VerticalScrollbar());
     EXPECT_FALSE(layout_viewport->HorizontalScrollbar());
-    EXPECT_EQ(100, frame_view->FrameRect().width());
-    EXPECT_EQ(150, frame_view->FrameRect().height());
+    EXPECT_EQ(100, frame_view->Width());
+    EXPECT_EQ(150, frame_view->Height());
   }
 
   // Subsequent autosizes should be stable. Specifically checking the condition
@@ -2673,8 +2673,8 @@ TEST_P(ScrollbarsTest, AutosizeTest) {
     Compositor().BeginFrame();
     EXPECT_FALSE(layout_viewport->VerticalScrollbar());
     EXPECT_FALSE(layout_viewport->HorizontalScrollbar());
-    EXPECT_EQ(100, frame_view->FrameRect().width());
-    EXPECT_EQ(150, frame_view->FrameRect().height());
+    EXPECT_EQ(100, frame_view->Width());
+    EXPECT_EQ(150, frame_view->Height());
   }
 
   // Try again.
@@ -2683,8 +2683,8 @@ TEST_P(ScrollbarsTest, AutosizeTest) {
     Compositor().BeginFrame();
     EXPECT_FALSE(layout_viewport->VerticalScrollbar());
     EXPECT_FALSE(layout_viewport->HorizontalScrollbar());
-    EXPECT_EQ(100, frame_view->FrameRect().width());
-    EXPECT_EQ(150, frame_view->FrameRect().height());
+    EXPECT_EQ(100, frame_view->Width());
+    EXPECT_EQ(150, frame_view->Height());
   }
 }
 
@@ -3605,7 +3605,7 @@ TEST_P(ScrollbarsTestWithVirtualTimer,
   scrollable_area->SetScrollOffset(
       ScrollOffset(0, 400), mojom::blink::ScrollType::kProgrammatic,
       cc::ScrollSourceType::kNone, mojom::blink::ScrollBehavior::kInstant);
-  EXPECT_EQ(scrollable_area->ScrollOffsetInt(), gfx::Vector2d(0, 200));
+  EXPECT_EQ(scrollable_area->PixelSnappedScrollOffset(), gfx::Vector2d(0, 200));
 
   HandleMouseMoveEvent(195, 195);
   HandleMousePressEvent(195, 195);

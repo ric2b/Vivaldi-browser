@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.init;
 
+import static org.chromium.build.NullUtil.assumeNonNull;
+
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
@@ -287,11 +289,10 @@ public abstract class AsyncInitializationActivity extends ChromeBaseAppCompatAct
             assert getProfileProviderSupplier().get() != null;
             getProfileProviderSupplier()
                     .runSyncOrOnAvailable(
-                            (profileProvider) -> {
-                                WarmupManager.getInstance()
-                                        .maybePreconnectUrlAndSubResources(
-                                                profileProvider.getOriginalProfile(), url);
-                            });
+                            (ProfileProvider profileProvider) ->
+                                    WarmupManager.getInstance()
+                                            .maybePreconnectUrlAndSubResources(
+                                                    profileProvider.getOriginalProfile(), url));
         } finally {
             TraceEvent.end("maybePreconnect");
         }
@@ -309,22 +310,7 @@ public abstract class AsyncInitializationActivity extends ChromeBaseAppCompatAct
         // Set up the initial orientation of the device.
         checkOrientation();
         findViewById(android.R.id.content)
-                .addOnLayoutChangeListener(
-                        new View.OnLayoutChangeListener() {
-                            @Override
-                            public void onLayoutChange(
-                                    View v,
-                                    int left,
-                                    int top,
-                                    int right,
-                                    int bottom,
-                                    int oldLeft,
-                                    int oldTop,
-                                    int oldRight,
-                                    int oldBottom) {
-                                checkOrientation();
-                            }
-                        });
+                .addOnLayoutChangeListener((_, _, _, _, _, _, _, _, _) -> checkOrientation());
         mNativeInitializationController.onNativeInitializationComplete();
         mLifecycleDispatcher.dispatchNativeInitializationFinished();
 
@@ -591,7 +577,7 @@ public abstract class AsyncInitializationActivity extends ChromeBaseAppCompatAct
      * @return The timestamp for OnPause event before activity restarts due to unfolding in ms.
      */
     protected long getOnPauseBeforeFoldRecreateTimestampMs() {
-        try (TraceEvent e =
+        try (TraceEvent _ =
                 TraceEvent.scoped(
                         "AsyncInit.getOnPauseBeforeFoldRecreateTimestampMs",
                         Long.toString(mOnPauseBeforeFoldRecreateTimestampMs))) {
@@ -600,7 +586,7 @@ public abstract class AsyncInitializationActivity extends ChromeBaseAppCompatAct
     }
 
     protected void setOnPauseBeforeFoldRecreateTimestampMs() {
-        try (TraceEvent e =
+        try (TraceEvent _ =
                 TraceEvent.scoped(
                         "AsyncInit.setOnPauseBeforeFoldRecreateTimestampMs",
                         Long.toString(mOnPauseTimestampMs))) {
@@ -845,6 +831,12 @@ public abstract class AsyncInitializationActivity extends ChromeBaseAppCompatAct
         // TODO(crbug.com/40275690): Convert to a thrown exception if no asserts are discovered.
         assert mProfileProviderSupplier != null;
         return mProfileProviderSupplier;
+    }
+
+    /** Convenience wrapper. */
+    public Profile getOriginalProfile() {
+        var profileProvider = assumeNonNull(mProfileProviderSupplier).get();
+        return assumeNonNull(profileProvider).getOriginalProfile();
     }
 
     /**

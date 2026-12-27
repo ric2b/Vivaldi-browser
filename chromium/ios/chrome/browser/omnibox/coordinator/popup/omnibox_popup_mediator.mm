@@ -52,8 +52,12 @@
 
 // Vivaldi
 #import "app/vivaldi_apptools.h"
+#import "base/functional/bind.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_backed_boolean.h"
+#import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
+#import "ios/chrome/browser/shared/public/snackbar/snackbar_message.h"
 #import "prefs/ios/vivaldi_ios_pref_names.h"
+#import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 
 using vivaldi::IsVivaldiRunning;
 // End Vivaldi
@@ -198,16 +202,16 @@ const NSUInteger kMaxSuggestTileTypePosition = 15;
 
     // A search using clipboard link or text is activity that should indicate a
     // user that would be interested in setting the browser as the default.
-    if (match.type == AutocompleteMatchType::CLIPBOARD_URL) {
+    if (match.type == omnibox::AutocompleteMatchType::kClipboardUrl) {
       default_browser::NotifyOmniboxURLCopyPasteAndNavigate(
           self.incognito, self.tracker, self.sceneState);
     }
-    if (match.type == AutocompleteMatchType::CLIPBOARD_TEXT) {
+    if (match.type == omnibox::AutocompleteMatchType::kClipboardText) {
       default_browser::NotifyOmniboxTextCopyPasteAndNavigate(self.tracker);
     }
 
     if (!self.incognito &&
-        match.type == AutocompleteMatchType::TILE_NAVSUGGEST) {
+        match.type == omnibox::AutocompleteMatchType::kTileNavsuggest) {
       [self logSelectedAutocompleteTile:match];
     }
     [self.omniboxAutocompleteController
@@ -272,14 +276,33 @@ const NSUInteger kMaxSuggestTileTypePosition = 15;
         (AutocompleteMatchFormatter*)suggestion;
     const AutocompleteMatch& match =
         autocompleteMatchFormatter.autocompleteMatch;
-    if (suggestion.isShareable) {
-      base::UmaHistogramEnumeration(
-          "Mobile.ShareThisPage.Used",
-          ShareThisPageLocation::kOmniboxVerbatimMatch);
-      [self.browserCoordinatorCommandsHandler hideComposeboxAndShowShareSheet];
-      [self.omniboxAutocompleteController closeOmniboxPopup];
+
+    if (IsVivaldiRunning() && suggestion.isCopyable) {
+      __weak OmniboxPopupMediator* weakSelf = self;
+      StoreTextInPasteboard(
+          base::SysUTF16ToNSString(match.fill_into_edit), base::BindOnce(^{
+            OmniboxPopupMediator* strongSelf = weakSelf;
+            if (!strongSelf) {
+              return;
+            }
+            NSString* messageText = l10n_util::GetNSString(
+                IDS_IOS_ADDRESSBAR_CALCULATOR_COPIED_TO_CLIPBOARD);
+            SnackbarMessage* message =
+                [[SnackbarMessage alloc] initWithTitle:messageText];
+            id<SnackbarCommands> snackbarHandler =
+                [strongSelf.protocolProvider snackbarCommandsHandler];
+            CGFloat keyboardHeight =
+                [strongSelf.protocolProvider
+                    omniboxPopupVisibleKeyboardHeight];
+            if (!strongSelf->_bottomOmniboxEnabled && keyboardHeight > 0) {
+              [snackbarHandler showSnackbarMessage:message
+                                      bottomOffset:keyboardHeight];
+            } else {
+              [snackbarHandler showSnackbarMessage:message];
+            }
+          }));
       return;
-    }
+    }  // End Vivaldi
 
     if (match.has_tab_match.value_or(false)) {
       [self.omniboxAutocompleteController
@@ -342,7 +365,7 @@ const NSUInteger kMaxSuggestTileTypePosition = 15;
 
 /// Logs selected tile index and type.
 - (void)logSelectedAutocompleteTile:(const AutocompleteMatch&)match {
-  DCHECK(match.type == AutocompleteMatchType::TILE_NAVSUGGEST);
+  DCHECK(match.type == omnibox::AutocompleteMatchType::kTileNavsuggest);
   for (size_t i = 0; i < match.suggest_tiles.size(); ++i) {
     const AutocompleteMatch::SuggestTile& tile = match.suggest_tiles[i];
     // AutocompleteMatch contains all tiles, find the tile corresponding to the

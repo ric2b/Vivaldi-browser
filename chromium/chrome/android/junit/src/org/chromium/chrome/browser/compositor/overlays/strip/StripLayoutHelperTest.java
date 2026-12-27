@@ -22,7 +22,6 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.ArgumentMatchers.nullable;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -34,7 +33,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.MAX_TAB_WIDTH_DP;
-import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.MIN_TAB_WIDTH_DP;
 import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.PINNED_TAB_WIDTH_DP;
 import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.TAB_GROUP_BOTTOM_INDICATOR_WIDTH_OFFSET;
 import static org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils.TAB_OVERLAP_WIDTH_DP;
@@ -82,13 +80,13 @@ import org.chromium.base.DeviceInfo;
 import org.chromium.base.MathUtils;
 import org.chromium.base.Token;
 import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.actor.ui.TabIndicatorStatus;
 import org.chromium.chrome.browser.bookmarks.TabBookmarker;
 import org.chromium.chrome.browser.collaboration.CollaborationServiceFactory;
 import org.chromium.chrome.browser.collaboration.messaging.MessagingBackendServiceFactory;
@@ -111,6 +109,7 @@ import org.chromium.chrome.browser.data_sharing.DataSharingServiceFactory;
 import org.chromium.chrome.browser.data_sharing.DataSharingTabManager;
 import org.chromium.chrome.browser.dragdrop.ChromeDropDataAndroid;
 import org.chromium.chrome.browser.dragdrop.ChromeTabDropDataAndroid;
+import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicEnabling;
 import org.chromium.chrome.browser.layouts.SceneOverlay;
@@ -124,7 +123,6 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridge;
 import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridgeJni;
-import org.chromium.chrome.browser.tab.MediaState;
 import org.chromium.chrome.browser.tab.MockTab;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
@@ -141,7 +139,6 @@ import org.chromium.chrome.browser.tabmodel.TabGroupTitleUtils;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelActionListener;
 import org.chromium.chrome.browser.tabmodel.TabModelActionListener.DialogType;
-import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabRemover;
 import org.chromium.chrome.browser.tabmodel.TabUngrouper;
 import org.chromium.chrome.browser.tasks.tab_management.TabDragHandlerBase;
@@ -158,12 +155,14 @@ import org.chromium.components.data_sharing.DataSharingService;
 import org.chromium.components.data_sharing.DataSharingUIDelegate;
 import org.chromium.components.data_sharing.SharedGroupTestHelper;
 import org.chromium.components.data_sharing.configs.DataSharingAvatarBitmapConfig;
+import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupsFeatureMap;
+import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.LocalizationUtils;
 import org.chromium.ui.base.WindowAndroid;
@@ -185,14 +184,14 @@ import java.util.stream.IntStream;
 /** Tests for {@link StripLayoutHelper}. */
 @RunWith(BaseRobolectricTestRunner.class)
 @Config(
-        manifest = Config.NONE,
         qualifiers = "sw600dp",
         shadows = {ShadowAppCompatResources.class})
 @DisableFeatures({
     ChromeFeatureList.DATA_SHARING,
     ChromeFeatureList.GLIC,
     ChromeFeatureList.TASK_MANAGER_CLANK,
-    TabGroupsFeatureMap.UPDATE_TAB_GROUP_COLORS
+    TabGroupsFeatureMap.UPDATE_TAB_GROUP_COLORS,
+    ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU
 })
 @EnableFeatures(ChromeFeatureList.TAB_STRIP_AUTO_SELECT_ON_CLOSE_CHANGE)
 public class StripLayoutHelperTest {
@@ -237,18 +236,19 @@ public class StripLayoutHelperTest {
     @Mock private Bitmap mAvatarBitmap;
     @Mock TabStripIphController mController;
     @Mock private TabStripContextMenuCoordinator mTabStripContextMenuCoordinator;
-    @Mock private StripTabUnderlineManager.Natives mStripTabUnderlineMock;
+    @Mock private TabUnderlineManager.Natives mTabUnderlineMock;
     @Mock private TabBookmarker mTabBookmarker;
     @Mock private ActivityResultTracker mActivityResultTracker;
     @Mock private SendTabToSelfAndroidBridge.Natives mSendTabToSelfAndroidBridgeNatives;
     @Mock private LeadingButtonDelegate mLeadingButtonDelegate;
+    @Mock private Tracker mTracker;
 
     @Captor private ArgumentCaptor<DataSharingService.Observer> mSharingObserverCaptor;
     @Captor private ArgumentCaptor<TabModelActionListener> mTabModelActionListenerCaptor;
     @Captor private ArgumentCaptor<Callback<TabClosureParams>> mTabRemoverCallbackCaptor;
     @Captor private ArgumentCaptor<List<Tab>> mTabListCaptor;
     @Captor private ArgumentCaptor<List<Animator>> mAnimationListCaptor;
-    @Captor private ArgumentCaptor<TabModelObserver> mTabModelObserverCaptor;
+    @Captor private ArgumentCaptor<StripLayoutView> mStripLayoutViewCaptor;
 
     private Activity mActivity;
     private Context mContext;
@@ -299,7 +299,6 @@ public class StripLayoutHelperTest {
         when(mModel.isTabInTabGroup(any())).thenReturn(false);
         when(mModel.getTabUngrouper()).thenReturn(mTabUngrouper);
         when(mModel.getTabGroupTitle(any(Token.class))).thenReturn(UNSET_TAB_GROUP_TITLE);
-        when(mModel.getTabGroupTitle(any(Tab.class))).thenReturn(UNSET_TAB_GROUP_TITLE);
 
         mModel.setTabRemover(mTabRemover);
         mContext =
@@ -324,12 +323,14 @@ public class StripLayoutHelperTest {
         when(mDataSharingService.getUiDelegate()).thenReturn(mDataSharingUiDelegate);
         mSharedGroupTestHelper = new SharedGroupTestHelper(mCollaborationService);
 
-        StripTabUnderlineManagerJni.setInstanceForTesting(mStripTabUnderlineMock);
+        TabUnderlineManagerJni.setInstanceForTesting(mTabUnderlineMock);
         SendTabToSelfAndroidBridgeJni.setInstanceForTesting(mSendTabToSelfAndroidBridgeNatives);
+        TrackerFactory.setTrackerForTests(mTracker);
     }
 
     @After
     public void tearDown() {
+        TrackerFactory.setTrackerForTests(null);
         CompositorAnimationHandler.setTestingMode(false);
         if (mStripLayoutHelper != null) {
             mStripLayoutHelper.setTabAtPositionForTesting(null);
@@ -337,6 +338,7 @@ public class StripLayoutHelperTest {
             mStripLayoutHelper.destroyTabContextMenuForTesting();
         }
         mTabStripDragHandler = null;
+        DeviceInfo.resetIsDesktopForTesting();
     }
 
     /**
@@ -567,7 +569,7 @@ public class StripLayoutHelperTest {
         groupTabs(0, 1, TAB_GROUP_ID_1);
 
         // Verify.
-        String expectedDescription = "1 tab tab group - Tab 1";
+        String expectedDescription = "1 tab tab group - Tab 1 - Expanded";
         StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
         assertTrue("First should be a group title.", views[0] instanceof StripLayoutGroupTitle);
         assertEquals(
@@ -584,7 +586,7 @@ public class StripLayoutHelperTest {
         groupTabs(0, 3, TAB_GROUP_ID_1);
 
         // Verify.
-        String expectedDescription = "3 tabs tab group - Tab 1 and 2 other tabs";
+        String expectedDescription = "3 tabs tab group - Tab 1 and 2 other tabs - Expanded";
         StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
         assertTrue("First should be a group title.", views[0] instanceof StripLayoutGroupTitle);
         assertEquals(
@@ -602,7 +604,7 @@ public class StripLayoutHelperTest {
         groupTabs(0, 3, TAB_GROUP_ID_1);
 
         // Verify.
-        String expectedDescription = "Group name tab group - Tab 1 and 2 other tabs";
+        String expectedDescription = "Group name tab group - Tab 1 and 2 other tabs - Expanded";
         StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
         assertTrue("First should be a group title.", views[0] instanceof StripLayoutGroupTitle);
         assertEquals(
@@ -627,7 +629,7 @@ public class StripLayoutHelperTest {
                         TAB_GROUP_ID_1);
 
         // Verify.
-        String expectedDescription = "Shared 1 tab tab group - Tab 1";
+        String expectedDescription = "Shared 1 tab tab group - Tab 1 - Expanded";
         assertEquals(
                 "A11y description for group title was wrong.",
                 expectedDescription,
@@ -650,7 +652,7 @@ public class StripLayoutHelperTest {
                         TAB_GROUP_ID_1);
 
         // Verify.
-        String expectedDescription = "Shared 3 tabs tab group - Tab 1 and 2 other tabs";
+        String expectedDescription = "Shared 3 tabs tab group - Tab 1 and 2 other tabs - Expanded";
         assertEquals(
                 "A11y description for group title was wrong.",
                 expectedDescription,
@@ -674,7 +676,8 @@ public class StripLayoutHelperTest {
                         TAB_GROUP_ID_1);
 
         // Verify.
-        String expectedDescription = "Shared Group name tab group - Tab 1 and 2 other tabs";
+        String expectedDescription =
+                "Shared Group name tab group - Tab 1 and 2 other tabs - Expanded";
         assertEquals(
                 "A11y description for group title was wrong.",
                 expectedDescription,
@@ -703,7 +706,8 @@ public class StripLayoutHelperTest {
 
         // Verify.
         String expectedDescription =
-                "Shared Group name tab group with new activity - Tab 1 and 2 other tabs";
+                "Shared Group name tab group with new activity - Tab 1 and 2 other tabs -"
+                        + " Collapsed";
         assertEquals(
                 "A11y description for group title was wrong.",
                 expectedDescription,
@@ -782,8 +786,7 @@ public class StripLayoutHelperTest {
         assertTrue(
                 "Tab getting closed should be outside of the visible bounds",
                 tabs[closeTabIndex].getDrawX()
-                        > mStripLayoutHelper.getVisibleRightBound(
-                                /* clampToUnpinnedViews= */ true));
+                        > mStripLayoutHelper.getFullyVisibleRightUnpinnedBound());
 
         final StripLayoutHelper stripLayoutHelperSpy = spy(mStripLayoutHelper);
         closeTabAt(stripLayoutHelperSpy, closeTabIndex);
@@ -815,7 +818,7 @@ public class StripLayoutHelperTest {
         assertTrue(
                 "Tab getting closed should be outside of the visible bounds",
                 tabs[closeTabIndex].getDrawX() + tabs[closeTabIndex].getWidth()
-                        < mStripLayoutHelper.getVisibleLeftBound(/* clampToUnpinnedViews= */ true));
+                        < mStripLayoutHelper.getFullyVisibleLeftUnpinnedBound());
 
         final StripLayoutHelper stripLayoutHelperSpy = spy(mStripLayoutHelper);
         closeTabAt(stripLayoutHelperSpy, closeTabIndex);
@@ -845,8 +848,8 @@ public class StripLayoutHelperTest {
                         .filter(
                                 i ->
                                         tabs[i].getDrawX()
-                                                > mStripLayoutHelper.getVisibleRightBound(
-                                                        /* clampToUnpinnedViews= */ true))
+                                                > mStripLayoutHelper
+                                                        .getFullyVisibleRightUnpinnedBound())
                         .findFirst()
                         .getAsInt();
 
@@ -854,8 +857,7 @@ public class StripLayoutHelperTest {
         assertTrue(
                 "Tab getting closed should be inside of the visible bounds",
                 tabs[closeTabIndex].getDrawX()
-                        <= mStripLayoutHelper.getVisibleRightBound(
-                                /* clampToUnpinnedViews= */ true));
+                        <= mStripLayoutHelper.getFullyVisibleRightUnpinnedBound());
 
         final StripLayoutHelper stripLayoutHelperSpy = spy(mStripLayoutHelper);
         closeTabAt(stripLayoutHelperSpy, closeTabIndex);
@@ -884,7 +886,7 @@ public class StripLayoutHelperTest {
 
         assertEquals(
                 "Tabs should be at minimum width for this test to be valid",
-                MIN_TAB_WIDTH_DP,
+                StripLayoutUtils.getMinTabWidthDp(),
                 mStripLayoutHelper.getUnpinnedTabWidth(),
                 EPSILON);
 
@@ -902,7 +904,7 @@ public class StripLayoutHelperTest {
     }
 
     @Test
-    public void testPushPlaceholdersForTabs_MediaState() {
+    public void testPushPlaceholdersForTabs_AlertState() {
         // Create StripLayoutHelper with startup info to create placeholders.
         mStripLayoutHelper = createStripLayoutHelper(false, false);
         mStripLayoutHelper.setTabModelStartupInfo(1, 0, false);
@@ -911,74 +913,70 @@ public class StripLayoutHelperTest {
         assertEquals(1, stripTabs.length);
         assertTrue("Tab should be a placeholder.", stripTabs[0].getIsPlaceholder());
         assertEquals(
-                "Placeholder media state should be NONE.",
-                MediaState.NONE,
-                stripTabs[0].getMediaState());
+                "Placeholder alert state should be NONE.",
+                TabAlert.NONE,
+                stripTabs[0].getAlertState());
 
-        // Add a tab with media state to the tab model and update the tab model in the strip.
+        // Add a tab with alert state to the tab model and update the tab model in the strip.
         MockTabModel tabModel = new MockTabModel(mProfile, null);
-        Tab tabWithMedia = new MockTab(0, mProfile);
-        tabWithMedia.setMediaState(MediaState.RECORDING);
+        MockTab tabWithAlert = new MockTab(0, mProfile);
+        tabWithAlert.onAlertStateChanged(TabAlert.MEDIA_RECORDING);
         tabModel.addTab(
-                tabWithMedia, 0, TabLaunchType.FROM_RESTORE, TabCreationState.FROZEN_ON_RESTORE);
+                tabWithAlert, 0, TabLaunchType.FROM_RESTORE, TabCreationState.FROZEN_ON_RESTORE);
         tabModel.setIndex(0, TabSelectionType.FROM_NEW);
         tabModel.setActive(true);
         mStripLayoutHelper.setTabModel(tabModel, mTabCreator, false);
 
-        // StripLayoutTab should have updated the former placeholder's media state.
+        // StripLayoutTab should have updated the former placeholder's alert state.
         stripTabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
         assertEquals(1, stripTabs.length);
         assertEquals(
-                "Media state should be propagated to the former placeholder.",
-                MediaState.RECORDING,
-                stripTabs[0].getMediaState());
+                "Alert state should be propagated to the former placeholder.",
+                TabAlert.MEDIA_RECORDING,
+                stripTabs[0].getAlertState());
         assertFalse("Tab should no longer be a placeholder.", stripTabs[0].getIsPlaceholder());
     }
 
     @Test
-    public void testOnActuationStateChanged() {
+    public void testOnAlertStateChanged_ActorAlert() {
         // Initialize with 2 tabs.
         initializeTest(false, false, 0, 2);
         StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
 
         Tab tab0 = mModel.getTabAt(0);
 
-        // Initially should be NONE.
-        assertEquals(
-                "Initial status should be NONE.",
-                TabIndicatorStatus.NONE,
-                tabs[0].getTabIndicatorStatus());
+        // Initially alert state should be NONE.
+        assertEquals("Initial alert state should be NONE.", TabAlert.NONE, tabs[0].getAlertState());
 
-        // Update to STATIC.
-        mStripLayoutHelper.onActuationStateChanged(tab0.getId(), TabIndicatorStatus.STATIC);
+        // Update to ACTOR_WAITING_ON_USER.
+        mStripLayoutHelper.onAlertStateChanged(tab0, TabAlert.ACTOR_WAITING_ON_USER);
         assertEquals(
-                "Status should be STATIC.",
-                TabIndicatorStatus.STATIC,
-                tabs[0].getTabIndicatorStatus());
+                "Alert state should be ACTOR_WAITING_ON_USER.",
+                TabAlert.ACTOR_WAITING_ON_USER,
+                tabs[0].getAlertState());
 
         // Update to NONE.
-        mStripLayoutHelper.onActuationStateChanged(tab0.getId(), TabIndicatorStatus.NONE);
-        assertEquals(
-                "Status should be NONE.", TabIndicatorStatus.NONE, tabs[0].getTabIndicatorStatus());
+        mStripLayoutHelper.onAlertStateChanged(tab0, TabAlert.NONE);
+        assertEquals("Alert state should be NONE.", TabAlert.NONE, tabs[0].getAlertState());
     }
 
     @Test
-    public void testRebuildStripTabs_MediaState() {
+    public void testRebuildStripTabs_AlertState() {
         // Initialize with 2 tabs.
         initializeTest(false, false, 0, 2);
         StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
 
-        // Update media state for tabs.
+        // Update alert state for tabs.
         Tab tab0 = mModel.getTabAt(0);
         Tab tab1 = mModel.getTabAt(1);
-        when(tab0.getMediaState()).thenReturn(MediaState.AUDIBLE);
-        when(tab1.getMediaState()).thenReturn(MediaState.RECORDING);
-        mStripLayoutHelper.onMediaStateChanged(tab0, tab0.getMediaState());
-        mStripLayoutHelper.onMediaStateChanged(tab1, tab1.getMediaState());
+        when(tab0.getAlertState()).thenReturn(TabAlert.AUDIO_PLAYING);
+        when(tab1.getAlertState()).thenReturn(TabAlert.MEDIA_RECORDING);
+        mStripLayoutHelper.onAlertStateChanged(tab0, tab0.getAlertState());
+        mStripLayoutHelper.onAlertStateChanged(tab1, tab1.getAlertState());
 
         // Verify initial state.
-        assertEquals(MediaState.AUDIBLE, tabs[0].getMediaState());
-        assertEquals(MediaState.RECORDING, tabs[1].getMediaState());
+        assertEquals(TabAlert.AUDIO_PLAYING, tabs[0].getAlertState());
+        assertEquals(TabAlert.MEDIA_RECORDING, tabs[1].getAlertState());
 
         // Force rebuild.
         mStripLayoutHelper.setStripLayoutTabsForTesting(new StripLayoutTab[0]);
@@ -989,16 +987,19 @@ public class StripLayoutHelperTest {
         assertNotEquals(tabs[0], newTabs[0]);
         assertNotEquals(tabs[1], newTabs[1]);
 
-        // Verify media state is persistent.
+        // Verify alert state is persistent.
         assertEquals(
-                "Media state should be preserved.", MediaState.AUDIBLE, newTabs[0].getMediaState());
+                "Alert state should be preserved.",
+                TabAlert.AUDIO_PLAYING,
+                newTabs[0].getAlertState());
         assertEquals(
-                "Media state should be preserved.",
-                MediaState.RECORDING,
-                newTabs[1].getMediaState());
+                "Alert state should be preserved.",
+                TabAlert.MEDIA_RECORDING,
+                newTabs[1].getAlertState());
     }
 
     @Test
+    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testAllTabsClosed() {
         initializeTest(false, false, 0);
         assertTrue(
@@ -1010,6 +1011,25 @@ public class StripLayoutHelperTest {
 
         // Notify strip of tab closure
         mStripLayoutHelper.willCloseAllTabs();
+
+        // Verify strip has no tabs.
+        assertTrue(mStripLayoutHelper.getStripLayoutTabsForTesting().length == 0);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
+    public void testAllTabsClosed_WillCloseTabs() {
+        initializeTest(false, false, 0);
+        assertTrue(
+                mStripLayoutHelper.getStripLayoutTabsForTesting().length == TEST_TAB_TITLES.length);
+
+        // Close all tabs
+        mModel.getTabRemover()
+                .closeTabs(TabClosureParams.closeAllTabs().build(), /* allowDialog= */ false);
+
+        // Notify strip of tab closure
+        mStripLayoutHelper.willCloseTabs(
+                List.of(), /* isAllTabs= */ true, /* allowUndo= */ false);
 
         // Verify strip has no tabs.
         assertTrue(mStripLayoutHelper.getStripLayoutTabsForTesting().length == 0);
@@ -1035,8 +1055,7 @@ public class StripLayoutHelperTest {
         when(mModel.isTabInTabGroup(any())).thenReturn(false);
         mStripLayoutHelper
                 .getTabGroupObserverForTesting()
-                .didRemoveTabGroup(
-                        Tab.INVALID_TAB_ID, TAB_GROUP_ID_1, DidRemoveTabGroupReason.CLOSE);
+                .didRemoveTabGroup(TAB_GROUP_ID_1, DidRemoveTabGroupReason.CLOSE);
         int numClosingGroupTitles = mStripLayoutHelper.getClosingGroupTitlesForTesting().size();
         assertEquals("Should have one closing group title.", 1, numClosingGroupTitles);
 
@@ -1085,8 +1104,7 @@ public class StripLayoutHelperTest {
         when(mModel.isTabInTabGroup(any())).thenReturn(false);
         mStripLayoutHelper
                 .getTabGroupObserverForTesting()
-                .didRemoveTabGroup(
-                        Tab.INVALID_TAB_ID, TAB_GROUP_ID_1, DidRemoveTabGroupReason.CLOSE);
+                .didRemoveTabGroup(TAB_GROUP_ID_1, DidRemoveTabGroupReason.CLOSE);
         int numClosingGroupTitles = mStripLayoutHelper.getClosingGroupTitlesForTesting().size();
         assertEquals("Should have no closing group titles.", 0, numClosingGroupTitles);
 
@@ -1730,9 +1748,9 @@ public class StripLayoutHelperTest {
         assertNotNull("Tab Search button should be initialized", button);
         assertTrue("Tab Search button should be visible", button.isVisible());
         assertEquals(
-                "Tab Search button width should be 48dp",
-                48.f,
-                mStripLayoutHelper.getTabSearchButtonWidth(),
+                "Tab Search button width should be 32dp",
+                32.f,
+                mStripLayoutHelper.getTabSearchButton().getWidth(),
                 EPSILON);
     }
 
@@ -1750,7 +1768,7 @@ public class StripLayoutHelperTest {
         assertEquals(
                 "Tab Search button width should be 0dp",
                 0.f,
-                mStripLayoutHelper.getTabSearchButtonWidth(),
+                mStripLayoutHelper.getTabSearchButton().getWidth(),
                 EPSILON);
     }
 
@@ -1763,6 +1781,14 @@ public class StripLayoutHelperTest {
         mStripLayoutHelper.updateLayout(TIMESTAMP);
 
         TintedCompositorButton button = mStripLayoutHelper.getTabSearchButton();
+
+        // Verify tab search button default background tint.
+        int defaultBackgroundTint =
+                mContext.getColorStateList(R.color.tab_strip_tsb_bg_tint_list).getDefaultColor();
+        assertEquals(
+                "Tab Search button default background tint is not as expected",
+                defaultBackgroundTint,
+                button.getBackgroundTint());
 
         // Verify tab search button hover highlight default tint.
         button.setHovered(true);
@@ -1792,6 +1818,15 @@ public class StripLayoutHelperTest {
         mStripLayoutHelper.updateLayout(TIMESTAMP);
 
         TintedCompositorButton button = mStripLayoutHelper.getTabSearchButton();
+
+        // Verify tab search button default background tint.
+        int defaultBackgroundTint =
+                mContext.getColorStateList(R.color.tab_strip_tsb_bg_incognito_tint_list)
+                        .getDefaultColor();
+        assertEquals(
+                "Tab Search button default background tint is not as expected",
+                defaultBackgroundTint,
+                button.getBackgroundTint());
 
         // Verify tab search button incognito hover highlight default tint.
         button.setHovered(true);
@@ -1863,6 +1898,54 @@ public class StripLayoutHelperTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP)
+    public void testTabSearchButtonFadeAndMargins_Ltr() {
+        // Setup LTR with Tab Search Button enabled
+        initializeTest(/* rtl= */ false, /* incognito= */ false, /* tabIndex= */ 0);
+        mStripLayoutHelper.onSizeChanged(
+                STRIP_WIDTH, STRIP_HEIGHT, false, TIMESTAMP, PADDING_LEFT, PADDING_RIGHT, 0f);
+        mStripLayoutHelper.updateLayout(TIMESTAMP);
+
+        // Verify mReservedStartMargin is 38.f (buttonTouchTargetSize (48) - 10.f)
+        assertEquals(
+                "Reserved start margin should be 38.f",
+                38.f,
+                mStripLayoutHelper.getReservedStartMarginForTesting(),
+                EPSILON);
+
+        // Verify left fade opaque width: buttonTouchTargetSize (48) + mButtonSideFadePadding (8)
+        assertEquals(
+                "Left fade opaque width should be 56.f",
+                56.f,
+                mStripLayoutHelper.getLeftFadeOpaqueWidth(),
+                EPSILON);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP)
+    public void testTabSearchButtonFadeAndMargins_Rtl() {
+        // Setup RTL with Tab Search Button enabled
+        initializeTest(/* rtl= */ true, /* incognito= */ false, /* tabIndex= */ 0);
+        mStripLayoutHelper.onSizeChanged(
+                STRIP_WIDTH, STRIP_HEIGHT, false, TIMESTAMP, PADDING_LEFT, PADDING_RIGHT, 0f);
+        mStripLayoutHelper.updateLayout(TIMESTAMP);
+
+        // Verify mReservedStartMargin is 38.f (buttonTouchTargetSize (48) - 10.f)
+        assertEquals(
+                "Reserved start margin should be 38.f",
+                38.f,
+                mStripLayoutHelper.getReservedStartMarginForTesting(),
+                EPSILON);
+
+        // Verify right fade opaque width: buttonTouchTargetSize (48) + mButtonSideFadePadding (8)
+        assertEquals(
+                "Right fade opaque width should be 56.f",
+                56.f,
+                mStripLayoutHelper.getRightFadeOpaqueWidth(),
+                EPSILON);
+    }
+
+    @Test
     public void testCloseButtonHoverHighlightProperties() {
         // Setup
         initializeTest(false, false, 2);
@@ -1872,7 +1955,7 @@ public class StripLayoutHelperTest {
         // Verify close button hover highlight resource id.
         assertEquals(
                 "Close button hover highlight is not as expected",
-                R.drawable.tab_close_button_bg,
+                R.drawable.tab_close_button_bg_24dp,
                 tabs[0].getCloseButton().getBackgroundResourceId());
 
         // Verify the non-hover background tint for the close button. It should always be
@@ -1947,8 +2030,8 @@ public class StripLayoutHelperTest {
                         mTooltipHandler,
                         mClickHandler,
                         mKeyboardFocusHandler,
-                        R.drawable.btn_tab_close_normal,
-                        R.drawable.tab_close_button_bg,
+                        R.drawable.ic_tab_close_tabstrip_24dp,
+                        R.drawable.tab_close_button_bg_24dp,
                         0f);
         closeButton.setOpacity(1.f);
         int x = (int) closeButton.getDrawX();
@@ -1986,8 +2069,8 @@ public class StripLayoutHelperTest {
                         mTooltipHandler,
                         mClickHandler,
                         mKeyboardFocusHandler,
-                        R.drawable.btn_tab_close_normal,
-                        R.drawable.tab_close_button_bg,
+                        R.drawable.ic_tab_close_tabstrip_24dp,
+                        R.drawable.tab_close_button_bg_24dp,
                         0f);
         closeButton.setOpacity(1.f);
         int x = (int) closeButton.getDrawX();
@@ -2004,6 +2087,109 @@ public class StripLayoutHelperTest {
         mStripLayoutHelper.onLongPress(x + 1, y + 1);
         assertFalse("Close button should NOT be hovered", closeButton.isHovered());
         assertFalse("Close button should NOT be pressed", closeButton.isPressed());
+    }
+
+    @Test
+    public void testCloseButtonProperties_OnDesktop_MinTabWidth() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        mActivity.getTheme().applyStyle(R.style.ThemeOverlay_BrowserUI_DesktopDensity, true);
+        mActivity
+                .getTheme()
+                .applyStyle(R.style.ThemeOverlay_BrowserUI_DesktopDensity_TabStrip, true);
+        initializeTest(false, false, 1);
+        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
+        StripLayoutTab tab = tabs[0];
+
+        // Set tab width to minimum width on Desktop (68dp)
+        float minTabWidth = 68f;
+        tab.setWidth(minTabWidth);
+
+        // Force recreation or update close button state / size
+        TintedCompositorButton closeButton = tab.getCloseButton();
+
+        // On desktop, close button size is 20dp x 20dp
+        float closeButtonWidth = closeButton.getWidth();
+        float closeButtonHeight = closeButton.getHeight();
+        assertEquals(
+                "Close button width on desktop should be 20dp", 20f, closeButtonWidth, EPSILON);
+        assertEquals(
+                "Close button height on desktop should be 20dp", 20f, closeButtonHeight, EPSILON);
+
+        // Close button padding should be 5dp on desktop
+        assertEquals(
+                "Close button padding on desktop should be 5dp",
+                5f,
+                StripLayoutTab.getCloseButtonPadding(),
+                EPSILON);
+
+        // Close button should be centered horizontally inside the 68dp-wide tab:
+        // Expected X-offset = (68 - 20) / 2 = 24dp (relative to tab draw X)
+        float relativeCloseX = closeButton.getDrawX() - tab.getDrawX();
+        assertEquals("Close button should be horizontally centered", 24f, relativeCloseX, EPSILON);
+
+        // Expected Y-offset = CLOSE_BUTTON_OFFSET_Y_DESKTOP_DP = 9dp (relative to tab draw Y)
+        float relativeCloseY = closeButton.getDrawY() - tab.getDrawY();
+        assertEquals(
+                "Close button vertical offset on desktop should be 9dp",
+                9f,
+                relativeCloseY,
+                EPSILON);
+    }
+
+    @Test
+    public void testCloseButtonProperties_OnDesktop_MinTabWidth_Rtl() {
+        // Set layout to RTL
+        LocalizationUtils.setRtlForTesting(true);
+
+        DeviceInfo.setIsDesktopForTesting(true);
+        mActivity.getTheme().applyStyle(R.style.ThemeOverlay_BrowserUI_DesktopDensity, true);
+        mActivity
+                .getTheme()
+                .applyStyle(R.style.ThemeOverlay_BrowserUI_DesktopDensity_TabStrip, true);
+        initializeTest(false, false, 1);
+        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
+        StripLayoutTab tab = tabs[0];
+
+        // Set tab width to minimum width on Desktop (68dp)
+        float minTabWidth = 68f;
+        tab.setWidth(minTabWidth);
+
+        // Force layout update to compute the close button state and position
+        mStripLayoutHelper.updateLayout(TIMESTAMP);
+
+        TintedCompositorButton closeButton = tab.getCloseButton();
+
+        // On desktop, close button size is 20dp x 20dp
+        float closeButtonWidth = closeButton.getWidth();
+        float closeButtonHeight = closeButton.getHeight();
+        assertEquals(
+                "Close button width on desktop should be 20dp", 20f, closeButtonWidth, EPSILON);
+        assertEquals(
+                "Close button height on desktop should be 20dp", 20f, closeButtonHeight, EPSILON);
+
+        // Close button padding should be 5dp on desktop
+        assertEquals(
+                "Close button padding on desktop should be 5dp",
+                5f,
+                StripLayoutTab.getCloseButtonPadding(),
+                EPSILON);
+
+        // Close button should be centered horizontally inside the 68dp-wide tab in RTL:
+        // Expected X-offset in RTL = 24dp (relative to tab draw X)
+        float relativeCloseX = closeButton.getDrawX() - tab.getDrawX();
+        assertEquals(
+                "Close button should be horizontally centered in RTL",
+                24f,
+                relativeCloseX,
+                EPSILON);
+
+        // Expected Y-offset = CLOSE_BUTTON_OFFSET_Y_DESKTOP_DP = 9dp (relative to tab draw Y)
+        float relativeCloseY = closeButton.getDrawY() - tab.getDrawY();
+        assertEquals(
+                "Close button vertical offset on desktop should be 9dp",
+                9f,
+                relativeCloseY,
+                EPSILON);
     }
 
     @Test
@@ -2616,6 +2802,139 @@ public class StripLayoutHelperTest {
         verify(mockDelegate, never()).startReorderMode(any(), any(), any(), any(), any(), anyInt());
     }
 
+    /**
+     * Starts a within-strip reorder on the tab at {@code index} and returns the view that the
+     * {@link ReorderDelegate} was actually asked to reorder, which is not necessarily the tab that
+     * was dragged. {@code mockDelegate} must already be installed via {@code
+     * setReorderDelegateForTesting}.
+     */
+    private StripLayoutView startReorderAtIndexAndCaptureInteractingView(
+            int index, ReorderDelegate mockDelegate) {
+        mStripLayoutHelper.startReorderModeAtIndexForTesting(index);
+
+        verify(mockDelegate)
+                .startReorderMode(
+                        any(),
+                        any(),
+                        any(),
+                        mStripLayoutViewCaptor.capture(),
+                        any(),
+                        eq(ReorderType.DRAG_WITHIN_STRIP));
+        return mStripLayoutViewCaptor.getValue();
+    }
+
+    @Test
+    public void testStartReorder_LastTabInGroup_ReordersGroupInstead() {
+        initializeTest(false, false, 0, 5);
+        ReorderDelegate mockDelegate = mock(ReorderDelegate.class);
+        mStripLayoutHelper.setReorderDelegateForTesting(mockDelegate);
+        // Tab 0 is the sole member of its group, so dragging it out would dissolve the group.
+        groupTabs(0, 1, TAB_GROUP_ID_1);
+
+        StripLayoutView interactingView =
+                startReorderAtIndexAndCaptureInteractingView(/* index= */ 0, mockDelegate);
+
+        assertTrue(
+                "Dragging the last tab in a group should reorder the group, not the tab.",
+                interactingView instanceof StripLayoutGroupTitle);
+        assertEquals(
+                "Should reorder the group that the dragged tab belongs to.",
+                TAB_GROUP_ID_1,
+                ((StripLayoutGroupTitle) interactingView).getTabGroupId());
+    }
+
+    @Test
+    public void testStartReorder_LastTabInGroup_MultiSelected_ReordersTab() {
+        initializeTest(false, false, 0, 5);
+        ReorderDelegate mockDelegate = mock(ReorderDelegate.class);
+        mStripLayoutHelper.setReorderDelegateForTesting(mockDelegate);
+        // Tab 0 is the sole member of its group, so it would normally be reordered as a group.
+        groupTabs(0, 1, TAB_GROUP_ID_1);
+        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
+        StripLayoutTab draggedTab = tabs[0];
+        // Multi-select the dragged tab alongside another tab.
+        mModel.setTabsMultiSelected(Set.of(tabs[0].getTabId(), tabs[1].getTabId()), true);
+
+        StripLayoutView interactingView =
+                startReorderAtIndexAndCaptureInteractingView(/* index= */ 0, mockDelegate);
+
+        assertEquals(
+                "A multi-selected tab should be reordered as a tab, even if it is the last tab in"
+                        + " its group.",
+                draggedTab,
+                interactingView);
+    }
+
+    @Test
+    public void testStartReorder_LastTabInGroup_OnlySelectedTab_ReordersGroupInstead() {
+        initializeTest(false, false, 0, 5);
+        ReorderDelegate mockDelegate = mock(ReorderDelegate.class);
+        mStripLayoutHelper.setReorderDelegateForTesting(mockDelegate);
+        // Tab 0 is the sole member of its group, so dragging it out would dissolve the group.
+        groupTabs(0, 1, TAB_GROUP_ID_1);
+        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
+        // The dragged tab is the only selected tab. This is the boundary case for the
+        // multi-selection size check, and should not change the group reorder behavior.
+        mModel.setTabsMultiSelected(Set.of(tabs[0].getTabId()), true);
+
+        StripLayoutView interactingView =
+                startReorderAtIndexAndCaptureInteractingView(/* index= */ 0, mockDelegate);
+
+        assertTrue(
+                "A solely selected last tab in a group should still reorder the group.",
+                interactingView instanceof StripLayoutGroupTitle);
+        assertEquals(
+                "Should reorder the group that the dragged tab belongs to.",
+                TAB_GROUP_ID_1,
+                ((StripLayoutGroupTitle) interactingView).getTabGroupId());
+    }
+
+    @Test
+    public void testStartReorder_NotLastTabInGroup_ReordersTab() {
+        initializeTest(false, false, 0, 5);
+        ReorderDelegate mockDelegate = mock(ReorderDelegate.class);
+        mStripLayoutHelper.setReorderDelegateForTesting(mockDelegate);
+        // Tabs 0 and 1 share a group, so the group survives tab 0 being dragged out. This is the
+        // boundary case for the group size check.
+        groupTabs(0, 2, TAB_GROUP_ID_1);
+        StripLayoutTab draggedTab = mStripLayoutHelper.getStripLayoutTabsForTesting()[0];
+
+        StripLayoutView interactingView =
+                startReorderAtIndexAndCaptureInteractingView(/* index= */ 0, mockDelegate);
+
+        assertEquals(
+                "A grouped tab with siblings should still be reordered as a tab.",
+                draggedTab,
+                interactingView);
+    }
+
+    @Test
+    public void testStartReorder_UngroupedTab_ReordersTab() {
+        initializeTest(false, false, 0, 5);
+        ReorderDelegate mockDelegate = mock(ReorderDelegate.class);
+        mStripLayoutHelper.setReorderDelegateForTesting(mockDelegate);
+        StripLayoutTab draggedTab = mStripLayoutHelper.getStripLayoutTabsForTesting()[0];
+
+        StripLayoutView interactingView =
+                startReorderAtIndexAndCaptureInteractingView(/* index= */ 0, mockDelegate);
+
+        assertEquals("An ungrouped tab should be reordered as a tab.", draggedTab, interactingView);
+    }
+
+    @Test
+    public void testStartReorder_DyingTab_NoReorder() {
+        initializeTest(false, false, 0, 5);
+        ReorderDelegate mockDelegate = mock(ReorderDelegate.class);
+        mStripLayoutHelper.setReorderDelegateForTesting(mockDelegate);
+        StripLayoutTab[] tabs = getMockedStripLayoutTabs(150f);
+        when(tabs[0].isDying()).thenReturn(true);
+        mStripLayoutHelper.setStripLayoutTabsForTesting(tabs);
+
+        mStripLayoutHelper.startReorderModeAtIndexForTesting(/* index= */ 0);
+
+        verify(mockDelegate, never()).startReorderMode(any(), any(), any(), any(), any(), anyInt());
+    }
+
     @Test
     @Feature("Tab Context Menu")
     public void testOnLongPress_OnTab_FeaturesEnabled() {
@@ -2633,7 +2952,8 @@ public class StripLayoutHelperTest {
         verify(mTabContextMenuCoordinator)
                 .showMenu(
                         rectProviderArgumentCaptor.capture(),
-                        argThat(anchorInfo -> anchorInfo.getAllTabIds().equals(expectedTabIds)));
+                        argThat(anchorInfo -> anchorInfo.getAllTabIds().equals(expectedTabIds)),
+                        eq(false));
         // Verify anchorView coordinates.
         StripLayoutView view = mStripLayoutHelper.getViewAtPositionX(10f, true);
         assertThat(view, instanceOf(StripLayoutTab.class));
@@ -2667,7 +2987,8 @@ public class StripLayoutHelperTest {
         ArgumentCaptor<RectProvider> rectProviderArgumentCaptor =
                 ArgumentCaptor.forClass(RectProvider.class);
         // Verify tab context menu is showing.
-        verify(mTabContextMenuCoordinator).showMenu(rectProviderArgumentCaptor.capture(), any());
+        verify(mTabContextMenuCoordinator)
+                .showMenu(rectProviderArgumentCaptor.capture(), any(), eq(false));
         // Verify anchorView coordinates.
         StripLayoutView view = mStripLayoutHelper.getViewAtPositionX(10f, true);
         assertThat(view, instanceOf(StripLayoutTab.class));
@@ -2708,7 +3029,8 @@ public class StripLayoutHelperTest {
 
         ArgumentCaptor<RectProvider> rectProviderArgumentCaptor =
                 ArgumentCaptor.forClass(RectProvider.class);
-        verify(mTabContextMenuCoordinator).showMenu(rectProviderArgumentCaptor.capture(), any());
+        verify(mTabContextMenuCoordinator)
+                .showMenu(rectProviderArgumentCaptor.capture(), any(), eq(false));
 
         // Verify anchorView coordinates are offset by controlContainer's location.
         StripLayoutView view = mStripLayoutHelper.getViewAtPositionX(10f, true);
@@ -2722,6 +3044,39 @@ public class StripLayoutHelperTest {
                 "Anchor view for menu should be offset by controlContainer's location",
                 expectedRect,
                 actualRect);
+    }
+
+    @Test
+    @Feature("Tab Context Menu")
+    public void testShowTabContextMenu_VerticalTabsIphHighlight() {
+        var tabs = initializeTest_ForTab();
+        setupForIndividualTabContextMenu();
+
+        // 1. Secondary click (right-click) while Vertical Tabs IPH is showing should highlight.
+        when(mController.isVerticalTabsIphShowing()).thenReturn(true);
+        mStripLayoutHelper.setTabAtPositionForTesting(tabs[1]);
+        mStripLayoutHelper.click(TIMESTAMP, 10f, 0f, MotionEvent.BUTTON_SECONDARY, 0);
+        verify(mTabContextMenuCoordinator).showMenu(any(), any(), eq(true));
+
+        // 2. Long-press where IPH is showing onDown, then dismissed before onLongPress, should
+        // still highlight.
+        mStripLayoutHelper.onDown(LONG_PRESS_X, LONG_PRESS_Y, 0);
+        when(mController.isVerticalTabsIphShowing()).thenReturn(false);
+        onLongPress_OnTab(tabs);
+        verify(mTabContextMenuCoordinator, times(2)).showMenu(any(), any(), eq(true));
+
+        // 3. If gesture ends (onUpOrCancel) without opening the menu,
+        // mWasVerticalTabsIphShowingOnDown
+        // is reset so a subsequent context menu trigger does not highlight.
+        when(mController.isVerticalTabsIphShowing()).thenReturn(true);
+        // Saves mWasVerticalTabsIphShowingOnDown = true.
+        mStripLayoutHelper.onDown(LONG_PRESS_X, LONG_PRESS_Y, 0);
+        when(mController.isVerticalTabsIphShowing()).thenReturn(false);
+        // Sets mWasVerticalTabsIphShowingOnDown = false;
+        mStripLayoutHelper.onUpOrCancel();
+        // Does not call onDown.
+        mStripLayoutHelper.click(TIMESTAMP, 10f, 0f, MotionEvent.BUTTON_SECONDARY, 0);
+        verify(mTabContextMenuCoordinator).showMenu(any(), any(), eq(false));
     }
 
     @Test
@@ -2775,7 +3130,9 @@ public class StripLayoutHelperTest {
                         eq(mModel),
                         eq(mBottomSheetController),
                         eq(true),
-                        eq(false));
+                        eq(false),
+                        eq(mWindowAndroid),
+                        any());
     }
 
     /** Sets up tabModel and menu coordinator. */
@@ -2901,8 +3258,7 @@ public class StripLayoutHelperTest {
         mStripLayoutHelper.multipleTabsClosed(closingTabs);
         mStripLayoutHelper
                 .getTabGroupObserverForTesting()
-                .didRemoveTabGroup(
-                        Tab.INVALID_TAB_ID, TAB_GROUP_ID_1, DidRemoveTabGroupReason.CLOSE);
+                .didRemoveTabGroup(TAB_GROUP_ID_1, DidRemoveTabGroupReason.CLOSE);
 
         // Finish animations, as is done in the TabModelObserver.
         mStripLayoutHelper.finishAnimations();
@@ -3017,7 +3373,7 @@ public class StripLayoutHelperTest {
         assertFalse(
                 "Should not be in reorder mode after long press on tab close button.",
                 mStripLayoutHelper.getInReorderModeForTesting());
-        verify(mTabContextMenuCoordinator).showMenu(any(), any());
+        verify(mTabContextMenuCoordinator).showMenu(any(), any(), eq(false));
     }
 
     @Test
@@ -3335,6 +3691,50 @@ public class StripLayoutHelperTest {
                 EPSILON);
     }
 
+    @Test
+    public void testCollapsedGroupSpacing() {
+        // Initialize with 3 tabs: Tab 0, Tab 1, Tab 2.
+        initializeTest(false, false, 0, 3);
+        mStripLayoutHelper.onSizeChanged(
+                STRIP_WIDTH, STRIP_HEIGHT, false, TIMESTAMP, PADDING_LEFT, PADDING_RIGHT, 0f);
+
+        // Group Tab 1 (the middle tab).
+        groupTabs(1, 2, TAB_GROUP_ID_1);
+
+        // Collapse the tab group.
+        StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
+        assertTrue(views[1] instanceof StripLayoutGroupTitle);
+        StripLayoutGroupTitle groupTitle = (StripLayoutGroupTitle) views[1];
+        mStripLayoutHelper.collapseTabGroupForTesting(groupTitle, true);
+
+        // Force positions to be recomputed.
+        mStripLayoutHelper.updateLayout(TIMESTAMP);
+
+        // The views are now: [Tab 0, GroupTitle, Collapsed Tab 1, Tab 2].
+        StripLayoutTab tab0 = (StripLayoutTab) views[0];
+        StripLayoutTab tab2 = (StripLayoutTab) views[3];
+
+        // Spacing on the left of groupTitle: the distance from tab0's flat end to the start of
+        // groupTitle's bubble.
+        // tab0's flat end = tab0.getIdealX() + tab0.getWidth() - 16.f (FOLIO_FOOT_LENGTH_DP)
+        // groupTitle's bubble start = groupTitle.getPaddedX()
+        float leftSpacing = groupTitle.getPaddedX() - (tab0.getIdealX() + tab0.getWidth() - 16.f);
+
+        // Spacing on the right of groupTitle: the distance from the end of groupTitle's bubble to
+        // tab2's flat start.
+        // groupTitle's bubble end = groupTitle.getPaddedX() + groupTitle.getPaddedWidth()
+        // tab2's flat start = tab2.getIdealX() + 16.f (FOLIO_FOOT_LENGTH_DP)
+        float rightSpacing =
+                (tab2.getIdealX() + 16.f) - (groupTitle.getPaddedX() + groupTitle.getPaddedWidth());
+
+        // Assert: left and right spacings of the collapsed group should be equal / even.
+        assertEquals(
+                "Left and right visual spacing of a collapsed group should be even.",
+                leftSpacing,
+                rightSpacing,
+                EPSILON);
+    }
+
     private float calculateExpectedBottomIndicatorWidth(
             float tabWidth, float tabCount, StripLayoutGroupTitle groupTitle) {
         // (tabWidth - tabOverlap(28.f)) * tabCount + groupTitleWidth -
@@ -3348,122 +3748,20 @@ public class StripLayoutHelperTest {
     // tab strip. Tests for much of the internals and dialog flows themselves are in
     // StripTabModelActionListenerUnitTest, TabRemoverImplUnitTest, and TabUngrouperImplUnitTest.
     @Test
-    public void testTabGroupDeleteDialog_Reorder_Collaboration() {
-        // Set up resources for testing tab group delete dialog.
+    public void testTabGroupDeleteDialog_Reorder_LastTabInGroup_ReordersGroupInstead() {
+        // Dragging a lone tab within the strip used to pull it out of its group, deleting the
+        // group and prompting the user to confirm. The drag is now treated as a group reorder, so
+        // the group stays intact and no confirmation is needed.
         setupTabGroup(0, 1, TAB_GROUP_ID_1);
         setupDragDropState();
         StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
 
-        // Start dragging tab out of group.
         startDraggingTab(tabs, false, 0);
 
-        // Ungroup should start.
-        verify(mTabUngrouper)
-                .ungroupTabs(
-                        eq(List.of(mModel.getTabById(tabs[0].getTabId()))),
-                        /* trailing= */ eq(true),
-                        /* allowDialog= */ eq(true),
-                        mTabModelActionListenerCaptor.capture());
+        verify(mTabUngrouper, never()).ungroupTabs(any(), anyBoolean(), anyBoolean(), any());
 
-        mTabModelActionListenerCaptor
-                .getValue()
-                .willPerformActionOrShowDialog(
-                        DialogType.COLLABORATION, /* willSkipDialog= */ false);
-
-        // Verify group title is not temporarily disappeared from the tab strip since the operation
-        // is immediate. A real TabUngrouper would at this point perform the ungroup.
+        // The group is intact, so its title stays on the strip.
         StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertTrue(EXPECTED_TITLE, views[0] instanceof StripLayoutGroupTitle);
-    }
-
-    @Test
-    public void testTabGroupDeleteDialog_Reorder_Sync_ImmediateContinue() {
-        // Set up resources for testing tab group delete dialog.
-        setupTabGroup(0, 1, TAB_GROUP_ID_1);
-        setupDragDropState();
-        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-
-        // Start dragging tab out of group.
-        startDraggingTab(tabs, false, 0);
-
-        // Ungroup should start.
-        verify(mTabUngrouper)
-                .ungroupTabs(
-                        eq(List.of(mModel.getTabById(tabs[0].getTabId()))),
-                        /* trailing= */ eq(true),
-                        /* allowDialog= */ eq(true),
-                        mTabModelActionListenerCaptor.capture());
-
-        mTabModelActionListenerCaptor
-                .getValue()
-                .willPerformActionOrShowDialog(DialogType.SYNC, /* willSkipDialog= */ true);
-
-        // Verify group title is not temporarily disappeared from the tab strip since the operation
-        // is immediate. A real TabUngrouper would at this point perform the ungroup.
-        StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertTrue(EXPECTED_TITLE, views[0] instanceof StripLayoutGroupTitle);
-    }
-
-    @Test
-    public void testTabGroupDeleteDialog_Reorder_Sync_Positive() {
-        // Set up resources for testing tab group delete dialog.
-        setupTabGroup(0, 1, TAB_GROUP_ID_1);
-        setupDragDropState();
-        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-
-        // Start dragging tab out of group.
-        startDraggingTab(tabs, false, 0);
-
-        // Ungroup should start.
-        verify(mTabUngrouper)
-                .ungroupTabs(
-                        eq(List.of(mModel.getTabById(tabs[0].getTabId()))),
-                        /* trailing= */ eq(true),
-                        /* allowDialog= */ eq(true),
-                        mTabModelActionListenerCaptor.capture());
-
-        mTabModelActionListenerCaptor
-                .getValue()
-                .willPerformActionOrShowDialog(DialogType.SYNC, /* willSkipDialog= */ false);
-
-        // Verify group title is temporarily disappeared from the tab strip
-        StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertFalse(EXPECTED_NON_TITLE, views[0] instanceof StripLayoutGroupTitle);
-    }
-
-    @Test
-    public void testTabGroupDeleteDialog_Reorder_Sync_Negative() {
-        // Set up resources for testing tab group delete dialog.
-        setupTabGroup(0, 1, TAB_GROUP_ID_1);
-        setupDragDropState();
-        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-
-        // Start dragging tab out of group.
-        startDraggingTab(tabs, false, 0);
-
-        // Ungroup should start.
-        verify(mTabUngrouper)
-                .ungroupTabs(
-                        eq(List.of(mModel.getTabById(tabs[0].getTabId()))),
-                        /* trailing= */ eq(true),
-                        /* allowDialog= */ eq(true),
-                        mTabModelActionListenerCaptor.capture());
-
-        mTabModelActionListenerCaptor
-                .getValue()
-                .willPerformActionOrShowDialog(DialogType.SYNC, /* willSkipDialog= */ false);
-
-        // Verify group title is temporarily disappeared from the tab strip
-        StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertFalse(EXPECTED_NON_TITLE, views[0] instanceof StripLayoutGroupTitle);
-
-        mTabModelActionListenerCaptor
-                .getValue()
-                .onConfirmationDialogResult(
-                        DialogType.SYNC, ActionConfirmationResult.CONFIRMATION_NEGATIVE);
-
-        // View is restored.
-        views = mStripLayoutHelper.getStripLayoutViewsForTesting();
         assertTrue(EXPECTED_TITLE, views[0] instanceof StripLayoutGroupTitle);
     }
 
@@ -3484,146 +3782,25 @@ public class StripLayoutHelperTest {
     }
 
     @Test
-    public void testTabGroupDeleteDialog_DragOffStrip_DialogSkipped() {
-        when(mActionConfirmationManager.willSkipUngroupTabAttempt()).thenReturn(true);
-
-        // Set up resources for testing tab group delete dialog.
+    public void testTabGroupDeleteDialog_DragOffStrip_LastTabInGroup_DragsGroupInstead() {
+        // A lone tab used to be ungrouped when dragged off the strip, deleting its group and
+        // prompting the user to confirm. It is now dragged as a group, so the group travels with
+        // it and the ungroup is never attempted -- note there is no need to set up the sync or
+        // confirmation state that the dialog used to depend on. Sync/collaboration variants of the
+        // confirmation flow are still covered by the testTabGroupDeleteDialog_Close_* tests below.
         setupTabGroup(0, 1, TAB_GROUP_ID_1);
         setTabStripDragHandlerMock();
         setupDragDropState();
         StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-        mStripLayoutHelper.startDragAndDropTabForTesting(tabs[0], DRAG_START_POINT);
+        assertNotNull(mModel.getTabAt(0).getTabGroupId());
 
-        // Start dragging tab out of group.
+        mStripLayoutHelper.startDragAndDropTabForTesting(tabs[0], DRAG_START_POINT);
         startDraggingTab(tabs, true, 0);
 
-        // No ungroup should start.
         verify(mTabUngrouper, never()).ungroupTabs(any(), anyBoolean(), anyBoolean(), any());
-    }
 
-    @Test
-    public void testTabGroupDeleteDialog_DragOffStrip_Collaboration() {
-        // Collaboration groups override the check for skipping.
-        when(mActionConfirmationManager.willSkipUngroupTabAttempt()).thenReturn(true);
-
-        // Set up resources for testing tab group delete dialog.
-        setupTabGroup(0, 1, TAB_GROUP_ID_1);
-        setTabStripDragHandlerMock();
-        setupDragDropState();
-        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-        mStripLayoutHelper.startDragAndDropTabForTesting(tabs[0], DRAG_START_POINT);
-        Tab tab = mModel.getTabAt(0);
-
-        assertNotNull(tab.getTabGroupId());
-        SavedTabGroup savedGroup = new SavedTabGroup();
-        savedGroup.collaborationId = COLLABORATION_ID1;
-        when(mTabGroupSyncService.getGroup(new LocalTabGroupId(tab.getTabGroupId())))
-                .thenReturn(savedGroup);
-
-        // Start dragging tab out of group.
-        startDraggingTab(tabs, true, 0);
-
-        // Ungroup should start.
-        verify(mTabUngrouper)
-                .ungroupTabs(
-                        eq(List.of(tab)),
-                        /* trailing= */ eq(false),
-                        /* allowDialog= */ eq(true),
-                        mTabModelActionListenerCaptor.capture());
-
-        mTabModelActionListenerCaptor
-                .getValue()
-                .willPerformActionOrShowDialog(
-                        DialogType.COLLABORATION, /* willSkipDialog= */ false);
-
-        // Verify group title is not temporarily disappeared from the tab strip since the operation
-        // is immediate. A real TabUngrouper would at this point perform the ungroup.
+        // The group is intact, so its title stays on the strip.
         StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertTrue(EXPECTED_TITLE, views[0] instanceof StripLayoutGroupTitle);
-
-        // Outcome here doesn't matter as it is delegated to the collaboration/sync system to either
-        // close or keep the group.
-        mTabModelActionListenerCaptor
-                .getValue()
-                .onConfirmationDialogResult(
-                        DialogType.COLLABORATION, ActionConfirmationResult.CONFIRMATION_POSITIVE);
-    }
-
-    @Test
-    public void testTabGroupDeleteDialog_DragOffStrip_Sync_Positive() {
-        // Set up resources for testing tab group delete dialog.
-        setupTabGroup(0, 1, TAB_GROUP_ID_1);
-        setTabStripDragHandlerMock();
-        setupDragDropState();
-        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-        mStripLayoutHelper.startDragAndDropTabForTesting(tabs[0], DRAG_START_POINT);
-
-        // Start dragging tab out of group.
-        startDraggingTab(tabs, true, 0);
-
-        // Ungroup should start.
-        verify(mTabUngrouper)
-                .ungroupTabs(
-                        eq(List.of(mModel.getTabById(tabs[0].getTabId()))),
-                        /* trailing= */ eq(false),
-                        /* allowDialog= */ eq(true),
-                        mTabModelActionListenerCaptor.capture());
-
-        mTabModelActionListenerCaptor
-                .getValue()
-                .willPerformActionOrShowDialog(DialogType.SYNC, /* willSkipDialog= */ false);
-
-        // Verify group title is temporarily disappeared from the tab strip.
-        StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertFalse(EXPECTED_NON_TITLE, views[0] instanceof StripLayoutGroupTitle);
-
-        // Assume the action is successful. A real TabUngrouper would take care of this for us.
-        mTabModelActionListenerCaptor
-                .getValue()
-                .onConfirmationDialogResult(
-                        DialogType.SYNC, ActionConfirmationResult.CONFIRMATION_POSITIVE);
-
-        // Group is still hidden as it was fully ungrouped.
-        views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertFalse(EXPECTED_NON_TITLE, views[0] instanceof StripLayoutGroupTitle);
-    }
-
-    @Test
-    public void testTabGroupDeleteDialog_DragOffStrip_Sync_Negative() {
-        // Set up resources for testing tab group delete dialog.
-        setupTabGroup(0, 1, TAB_GROUP_ID_1);
-        setTabStripDragHandlerMock();
-        setupDragDropState();
-        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-        mStripLayoutHelper.startDragAndDropTabForTesting(tabs[0], DRAG_START_POINT);
-
-        // Start dragging tab out of group.
-        startDraggingTab(tabs, true, 0);
-
-        // Ungroup should start.
-        verify(mTabUngrouper)
-                .ungroupTabs(
-                        eq(List.of(mModel.getTabById(tabs[0].getTabId()))),
-                        /* trailing= */ eq(false),
-                        /* allowDialog= */ eq(true),
-                        mTabModelActionListenerCaptor.capture());
-
-        mTabModelActionListenerCaptor
-                .getValue()
-                .willPerformActionOrShowDialog(DialogType.SYNC, /* willSkipDialog= */ false);
-
-        // Verify group title is temporarily disappeared from the tab strip
-        StripLayoutView[] views = mStripLayoutHelper.getStripLayoutViewsForTesting();
-        assertFalse(EXPECTED_NON_TITLE, views[0] instanceof StripLayoutGroupTitle);
-
-        // Assume the action is unsuccessful.
-        mTabModelActionListenerCaptor
-                .getValue()
-                .onConfirmationDialogResult(
-                        DialogType.SYNC, ActionConfirmationResult.CONFIRMATION_NEGATIVE);
-
-        // Group should be restored.
-        views = mStripLayoutHelper.getStripLayoutViewsForTesting();
         assertTrue(EXPECTED_TITLE, views[0] instanceof StripLayoutGroupTitle);
     }
 
@@ -4435,25 +4612,6 @@ public class StripLayoutHelperTest {
     }
 
     @Test
-    public void testSelectedTabClose_PrioritizesParentTab() {
-        // Initialize and select the tab at index 1.
-        initializeTest(1);
-
-        // Set tab 0 as the parent tab of tab 1.
-        Tab parentTab = mModel.getTabAt(0);
-        Tab childTab = mModel.getTabAt(1);
-        int parentId = parentTab.getId();
-        when(childTab.getParentId()).thenReturn(parentId);
-
-        // Fake a close button click on the selected child tab at index 1.
-        closeTabAt(/* index= */ 1);
-
-        // Verify that the parent tab (index 0) was selected instead of positional fallback (index
-        // 1/2).
-        verify(mModel).setIndex(eq(0), anyInt());
-    }
-
-    @Test
     public void testChangingModelClearsTabHoverState() {
         // Initialize hover card, then hover on a tab.
         initializeTabHoverTest();
@@ -4992,7 +5150,7 @@ public class StripLayoutHelperTest {
                         mWindowAndroid,
                         mActionConfirmationManager,
                         mDataSharingTabManager,
-                        /* tabStripVisibleSupplier= */ () -> true,
+                        /* tabStripVisibleSupplier= */ SupplierUtils.alwaysTrue(),
                         mBottomSheetController,
                         mMultiInstanceManager,
                         ObservableSuppliers.createMonotonic(mShareDelegate),
@@ -5253,7 +5411,7 @@ public class StripLayoutHelperTest {
         // First half of second tab:
         // tabWidth(265) - overlapWidth(28) + inset(16) to +halfTabWidth(132.5) = 253 to 385.5
         int expectedIndex = 1;
-        float dropX = 300.f;
+        float dropX = 290.f;
         assertEquals(
                 "Should prepare to drop at index 1.",
                 expectedIndex,
@@ -5598,8 +5756,6 @@ public class StripLayoutHelperTest {
     @Test
     public void testHandleGroupTitleClick_Collapse() {
         // Initialize with 4 tabs. Group first three tabs.
-        HistogramWatcher histogramWatcher =
-                HistogramWatcher.newSingleRecordWatcher("Android.TabStrip.TabGroupCollapsed", true);
         initializeTest(false, false, 3, 4);
         mStripLayoutHelper.onSizeChanged(
                 STRIP_WIDTH, STRIP_HEIGHT, false, TIMESTAMP, PADDING_LEFT, PADDING_RIGHT, 0f);
@@ -5613,16 +5769,11 @@ public class StripLayoutHelperTest {
         // Verify the proper event was sent to the TabModel.
         verify(mModel)
                 .setTabGroupCollapsed(TAB_GROUP_ID_1, /* isCollapsed= */ true, /* animate= */ true);
-        // Verify we record the correct metric.
-        histogramWatcher.assertExpected("Should record true, since we're collapsing.");
     }
 
     @Test
     public void testHandleGroupTitleClick_Expand() {
         // Initialize with 4 tabs. Group first three tabs.
-        HistogramWatcher histogramWatcher =
-                HistogramWatcher.newSingleRecordWatcher(
-                        "Android.TabStrip.TabGroupCollapsed", false);
         initializeTest(false, false, 3, 4);
         mStripLayoutHelper.onSizeChanged(
                 STRIP_WIDTH, STRIP_HEIGHT, false, TIMESTAMP, PADDING_LEFT, PADDING_RIGHT, 0f);
@@ -5639,8 +5790,6 @@ public class StripLayoutHelperTest {
         verify(mModel)
                 .setTabGroupCollapsed(
                         TAB_GROUP_ID_1, /* isCollapsed= */ false, /* animate= */ true);
-        // Verify we record the correct metric.
-        histogramWatcher.assertExpected("Should record false, since we're expanding.");
     }
 
     @Test
@@ -5673,7 +5822,7 @@ public class StripLayoutHelperTest {
                                         - stripViews[1].getTouchTargetBounds().left)
                                 / 2;
         mStripLayoutHelper.click(TIMESTAMP, viewMidX, 0, MotionEvent.BUTTON_SECONDARY, 0);
-        verify(mTabContextMenuCoordinator).showMenu(any(), any());
+        verify(mTabContextMenuCoordinator).showMenu(any(), any(), eq(false));
 
         // Secondary click on tab close - show menu.
         // Mock tab's view.
@@ -5687,7 +5836,7 @@ public class StripLayoutHelperTest {
                                         - tabCloseButton.getTouchTargetBounds().left)
                                 / 2;
         mStripLayoutHelper.click(TIMESTAMP, viewMidX, 0, MotionEvent.BUTTON_SECONDARY, 0);
-        verify(mTabContextMenuCoordinator, times(2)).showMenu(any(), any());
+        verify(mTabContextMenuCoordinator, times(2)).showMenu(any(), any(), eq(false));
     }
 
     @Test
@@ -6293,11 +6442,11 @@ public class StripLayoutHelperTest {
 
         assertEquals(
                 "Hover card delay for min tab is incorrect.",
-                StripLayoutHelper.MIN_HOVER_CARD_DELAY_MS,
+                TabHoverCardView.MIN_HOVER_CARD_DELAY_MS,
                 mStripLayoutHelper.getHoverCardDelay(TAB_WIDTH_SMALL));
         assertEquals(
                 "Hover card delay for width < min tab is incorrect.",
-                StripLayoutHelper.MIN_HOVER_CARD_DELAY_MS,
+                TabHoverCardView.MIN_HOVER_CARD_DELAY_MS,
                 mStripLayoutHelper.getHoverCardDelay(TAB_WIDTH_SMALL - 1.f));
         assertEquals(
                 "Hover card delay for medium tab is incorrect.",
@@ -6305,7 +6454,7 @@ public class StripLayoutHelperTest {
                 mStripLayoutHelper.getHoverCardDelay(TAB_WIDTH_MEDIUM));
         assertEquals(
                 "Hover card delay for max tab is incorrect.",
-                StripLayoutHelper.MAX_HOVER_CARD_DELAY_MS,
+                TabHoverCardView.MAX_HOVER_CARD_DELAY_MS,
                 mStripLayoutHelper.getHoverCardDelay(MAX_TAB_WIDTH_DP));
     }
 
@@ -6497,7 +6646,7 @@ public class StripLayoutHelperTest {
         assertTrue(
                 "Expected openKeyboardFocusedContextMenu to return true if tab context menu opened",
                 mStripLayoutHelper.openKeyboardFocusedContextMenu());
-        verify(mTabContextMenuCoordinator, times(1)).showMenu(any(), any());
+        verify(mTabContextMenuCoordinator, times(1)).showMenu(any(), any(), eq(false));
     }
 
     @Test
@@ -6925,7 +7074,8 @@ public class StripLayoutHelperTest {
         verify(mTabContextMenuCoordinator)
                 .showMenu(
                         any(),
-                        argThat(anchorInfo -> anchorInfo.getAllTabIds().equals(expectedTabIds)));
+                        argThat(anchorInfo -> anchorInfo.getAllTabIds().equals(expectedTabIds)),
+                        eq(false));
     }
 
     @Test
@@ -7335,9 +7485,9 @@ public class StripLayoutHelperTest {
 
         float expectedDrawXWithPinnedTab = PADDING_LEFT;
 
-        // 191.5(tabWidth) = (800(screenWidth) - 10(leftPadding) - 60(rightPadding) -
-        // 48(pinnedTabWidth) + (28(overlapWidth) * 3) / 4(numTab).
-        float expectedTabWidthWithPinnedTab = 191.5f;
+        // 193.5(tabWidth) = (800(screenWidth) - 10(leftPadding) - 60(rightPadding) -
+        // 40(pinnedTabWidth) + (28(overlapWidth) * 3) / 4(numTab).
+        float expectedTabWidthWithPinnedTab = 193.5f;
 
         // Verify the tabs are resized and positioned correctly after pinning.
         for (int i = 0; i < tabs.length; i++) {
@@ -7425,9 +7575,9 @@ public class StripLayoutHelperTest {
 
         float expectedDrawXWithPinnedTab = STRIP_WIDTH - PADDING_LEFT - TAB_OVERLAP_WIDTH_DP;
 
-        // 191.5(tabWidth) = (800(screenWidth) - 10(leftPadding) - 60(rightPadding) -
-        // 48(pinnedTabWidth) + (28(overlapWidth) * 3) / 4(numTab).
-        float expectedTabWidthWithPinnedTab = 191.5f;
+        // 193.5(tabWidth) = (800(screenWidth) - 10(leftPadding) - 60(rightPadding) -
+        // 40(pinnedTabWidth) + (28(overlapWidth) * 3) / 4(numTab).
+        float expectedTabWidthWithPinnedTab = 193.5f;
 
         // Verify the tabs are resized and positioned correctly after pinning.
         for (int i = 0; i < tabs.length; i++) {
@@ -7480,87 +7630,6 @@ public class StripLayoutHelperTest {
             assertEquals(
                     "The tab's drawX is incorrect", expectedDrawXNoPinnedTab, tab.getDrawX(), 0.1f);
         }
-    }
-
-    @Test
-    @Feature("Pinned Tabs")
-    public void testPinnedTabFaviconCentering_OnStartup() {
-        // 1. Initialize with one pinned tab.
-        int numTabs = 1;
-        initializeTest(false, false, 0, numTabs);
-        mStripLayoutHelper.onSizeChanged(
-                STRIP_WIDTH, STRIP_HEIGHT, false, TIMESTAMP, PADDING_LEFT, PADDING_RIGHT, 0f);
-
-        // 2. Set the tab as pinned in the model.
-        Tab tab = mModel.getTabAt(0);
-        when(mModel.getTabById(anyInt())).thenReturn(tab);
-        when(tab.getIsPinned()).thenReturn(true);
-
-        // Reset TabModel to re-initialize tab state.
-        mStripLayoutHelper.setTabModel(new TestTabModel(), null, false);
-        mStripLayoutHelper.setTabModel(mModel, mTabCreator, false);
-
-        // 3. Trigger onTabStateInitialized to simulate startUp.
-        mStripLayoutHelper.setTabModelStartupInfo(1, 0, true);
-        mStripLayoutHelper.onTabStateInitialized();
-
-        StripLayoutTab[] tabs = mStripLayoutHelper.getStripLayoutTabsForTesting();
-        StripLayoutTab pinnedTab = tabs[0];
-
-        // 4. Verify the favicon offset on the tab.
-        float expectedOffset =
-                (PINNED_TAB_WIDTH_DP - pinnedTab.getFaviconSize()) / 2.f
-                        - pinnedTab.getFaviconPadding();
-        assertEquals(
-                "Favicon offset should be centered on startup",
-                expectedOffset,
-                pinnedTab.getPinnedTabFaviconOffsetX(),
-                0.1f);
-    }
-
-    @Test
-    @Feature("Pinned Tabs")
-    public void testPinnedTabFaviconCenteringAndReset() {
-        // 1. Initialize with one tab.
-        initializeTest(false, false, 0, 1);
-        mStripLayoutHelper.onSizeChanged(
-                STRIP_WIDTH, STRIP_HEIGHT, false, TIMESTAMP, PADDING_LEFT, PADDING_RIGHT, 0f);
-
-        // 2. Pin the tab in the model and trigger the observer.
-        Tab tab = mModel.getTabAt(0);
-        when(tab.getIsPinned()).thenReturn(true);
-        getTabModelObserver().didChangePinState(tab);
-        mStripLayoutHelper.updateLayout(TIMESTAMP);
-        mStripLayoutHelper.finishAnimations();
-
-        // 3. Verify favicon offset is set (centered).
-        StripLayoutTab stripTab = mStripLayoutHelper.getStripLayoutTabsForTesting()[0];
-        float expectedOffset =
-                (PINNED_TAB_WIDTH_DP - stripTab.getFaviconSize()) / 2.f
-                        - stripTab.getFaviconPadding();
-        assertEquals(
-                "Favicon offset should be centered when pinned",
-                expectedOffset,
-                stripTab.getPinnedTabFaviconOffsetX(),
-                0.1f);
-
-        // 4. Unpin the tab in the model and trigger the observer.
-        when(tab.getIsPinned()).thenReturn(false);
-        getTabModelObserver().didChangePinState(tab);
-        mStripLayoutHelper.updateLayout(TIMESTAMP);
-        mStripLayoutHelper.finishAnimations();
-
-        // 5. Verify favicon offset is reset to 0.
-        assertEquals(
-                "Favicon offset should be reset to 0 when unpinned",
-                0f,
-                stripTab.getPinnedTabFaviconOffsetX(),
-                0.1f);
-    }
-
-    private TabModelObserver getTabModelObserver() {
-        verify(mModel, atLeastOnce()).addObserver(mTabModelObserverCaptor.capture());
-        return mTabModelObserverCaptor.getValue();
     }
 
     private float getClickCoordinateForTabAtIndex(StripLayoutView[] stripViews, int i) {
@@ -7626,24 +7695,23 @@ public class StripLayoutHelperTest {
 
     @Test
     @EnableFeatures(ChromeFeatureList.GLIC)
-    public void testStripTabUnderlineManagerObserver() {
+    public void testTabUnderlineManagerObserver() {
         initializeTest(/* rtl= */ false, /* incognito= */ false, /* tabIndex= */ 0);
         int tabId = mModel.getTabAt(0).getId();
 
-        StripTabUnderlineManager manager =
-                mStripLayoutHelper.getStripTabUnderlineManagerForTesting();
-        assertNotNull(
-                "StripTabUnderlineManager should be initialized when Glic is enabled", manager);
+        TabUnderlineManager manager = mStripLayoutHelper.getTabUnderlineManagerForTesting();
+        assertNotNull("TabUnderlineManager should be initialized when Glic is enabled", manager);
 
         // Notify via the manager (simulating native JNI callback).
         manager.setUnderlineState(tabId, /* isUnderlined= */ true);
         assertTrue(
-                "Tab should be underlined when StripTabUnderlineManager notifies observer",
+                "Tab should show underline indicator when TabUnderlineManager notifies observer",
                 mStripLayoutHelper.getStripLayoutTabsForTesting()[0].isUnderlinedForTesting());
 
         manager.setUnderlineState(tabId, /* isUnderlined= */ false);
         assertFalse(
-                "Tab should not be underlined when StripTabUnderlineManager notifies observer",
+                "Tab should not show underline indicator when TabUnderlineManager notifies"
+                        + " observer",
                 mStripLayoutHelper.getStripLayoutTabsForTesting()[0].isUnderlinedForTesting());
     }
 

@@ -9,14 +9,13 @@
 
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
 
+typedef NS_ENUM(NSInteger, GeminiCancelType);
+
 // Delegate protocol for handling view state changes.
 @protocol GeminiViewStateDelegate <NSObject>
 
 // Called when the view state changes.
 - (void)didSwitchToViewState:(ios::provider::GeminiViewState)viewState;
-
-// Switch to `viewState`.
-- (void)switchToViewState:(ios::provider::GeminiViewState)viewState;
 
 // Called when the processing status changes with a dormant reason.
 - (void)didUpdateProcessingStatus:(ios::provider::GeminiClientMode)processStatus
@@ -45,6 +44,16 @@
 
 // Called when the Gemini UI did appear.
 - (void)geminiUIDidAppear;
+
+// Called when the user taps the New Chat button in Gemini UI.
+- (void)didTapNewChatButton;
+
+// Called when the Gemini response is cancelled with a reason.
+- (void)responseCancelledWithReason:(GeminiCancelType)reason;
+
+// Called when the user taps the "View" button in the response ready collapsed
+// state.
+- (void)didTapResponseReadyViewButton;
 
 @end
 

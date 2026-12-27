@@ -5,6 +5,7 @@
 #include "quiche/quic/core/http/quic_spdy_session.h"
 
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -1871,6 +1872,44 @@ TEST_P(QuicSpdySessionTestClient, AvailableStreamsClient) {
       &*session_, GetNthClientInitiatedBidirectionalId(0)));
 }
 
+TEST_P(QuicSpdySessionTestClient, GquicTooLargeHeaders) {
+  Initialize();
+  if (VersionIsIetfQuic(transport_version())) {
+    return;
+  }
+  CompleteHandshake();
+
+  TestStream* stream = session_->CreateOutgoingBidirectionalStream();
+  ASSERT_TRUE(stream != nullptr);
+
+  HttpHeaderBlock headers;
+  headers[":path"] = "/";
+  headers[":authority"] = "www.google.com";
+  headers[":method"] = "GET";
+  // Append a header that is large enough that the header block exactly
+  // matches the size limit.
+  const absl::string_view big_key = "big";
+  const size_t value_size = kDefaultMaxUncompressedHeaderSize -
+                            headers.TotalBytesUsed() -
+                            4 * kQpackEntrySizeOverhead - big_key.length();
+  headers[big_key] = std::string(value_size, 'a');
+  headers["trailing"] = "bar";
+
+  spdy::SpdyFramer spdy_framer(
+      spdy::SpdyFramer::CompressionOption::DISABLE_COMPRESSION);
+  spdy::SpdyHeadersIR headers_frame(stream->id(), headers.Clone());
+  spdy::SpdySerializedFrame frame(spdy_framer.SerializeFrame(headers_frame));
+
+  EXPECT_CALL(*connection_, SendControlFrame(_));
+  EXPECT_CALL(*connection_,
+              OnStreamReset(stream->id(), QUIC_HEADERS_TOO_LARGE));
+
+  session_->OnStreamFrame(
+      QuicStreamFrame(QuicUtils::GetHeadersStreamId(transport_version()),
+                      /*fin=*/false, /*offset=*/0,
+                      absl::string_view(frame.data(), frame.size())));
+}
+
 // Regression test for b/130740258 and https://crbug.com/971779.
 // If headers that are too large or empty are received (these cases are handled
 // the same way, as QuicHeaderList clears itself when headers exceed the limit),
@@ -2097,14 +2136,8 @@ TEST_P(QuicSpdySessionTestClient, DisableQpackDynamicTable) {
       QpackEncoderPeer::header_table(qpack_encoder);
   EXPECT_EQ(0, encoder_header_table->dynamic_table_capacity());
   EXPECT_EQ(capacity, encoder_header_table->maximum_dynamic_table_capacity());
-  if (GetQuicReloadableFlag(quic_not_instantiate_unused_qpack_send_stream)) {
-    EXPECT_EQ(nullptr, QuicSpdySessionPeer::GetQpackDecoderSendStream(
-                           &session_.value()));
-
-  } else {
-    EXPECT_NE(nullptr, QuicSpdySessionPeer::GetQpackDecoderSendStream(
-                           &session_.value()));
-  }
+  EXPECT_EQ(nullptr,
+            QuicSpdySessionPeer::GetQpackDecoderSendStream(&session_.value()));
 
   // Verify that the advertised capacity is 0.
   SettingsFrame outgoing_settings = session_->settings();
@@ -2329,11 +2362,14 @@ TEST_P(QuicSpdySessionTestServer, OnPriorityUpdateFrame) {
                 HttpStreamPriority{HttpStreamPriority::kDefaultUrgency,
                                    HttpStreamPriority::kDefaultIncremental}),
             stream1->priority());
+  EXPECT_EQ(quic::PrioritySource::NOT_SET, stream1->priority_source());
   EXPECT_CALL(debug_visitor, OnPriorityUpdateFrameReceived(priority_update1));
   session_->OnStreamFrame(data3);
   EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{
                 2u, HttpStreamPriority::kDefaultIncremental}),
             stream1->priority());
+  EXPECT_EQ(quic::PrioritySource::SET_BY_PRIORITY_UPDATE,
+            stream1->priority_source());
 
   // PRIORITY_UPDATE frame for second request stream.
   const QuicStreamId stream_id2 = GetNthClientInitiatedBidirectionalId(1);
@@ -2352,6 +2388,284 @@ TEST_P(QuicSpdySessionTestServer, OnPriorityUpdateFrame) {
   TestStream* stream2 = session_->CreateIncomingStream(stream_id2);
   EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{5u, true}),
             stream2->priority());
+  EXPECT_EQ(quic::PrioritySource::SET_BY_PRIORITY_UPDATE,
+            stream2->priority_source());
+}
+
+TEST_P(QuicSpdySessionTestServer, OnPriorityHeader) {
+  Initialize();
+  session_->set_process_priority_header(true);
+  if (!VersionIsIetfQuic(transport_version())) {
+    return;
+  }
+
+  CompleteHandshake();
+
+  const QuicStreamId stream_id = GetNthClientInitiatedBidirectionalId(0);
+  TestStream* stream = session_->CreateIncomingStream(stream_id);
+
+  // Send request headers with Priority header.
+  quiche::HttpHeaderBlock headers;
+  headers[":path"] = "/foo";
+  headers[":authority"] = "www.google.com";
+  headers[":method"] = "GET";
+  headers[":scheme"] = "https";
+  headers["priority"] = "u=2, i";
+
+  QuicHeaderList header_list = AsHeaderList(headers);
+  stream->OnStreamHeaderList(
+      /* fin = */ false, header_list.uncompressed_header_bytes(), header_list);
+
+  EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{2u, true}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::SET_BY_REQUEST_HEADER, stream->priority_source());
+}
+
+TEST_P(QuicSpdySessionTestServer, OnPriorityHeaderAndPriorityUpdateFrame) {
+  Initialize();
+  session_->set_process_priority_header(true);
+
+  if (!VersionIsIetfQuic(transport_version())) {
+    return;
+  }
+
+  StrictMock<MockHttp3DebugVisitor> debug_visitor;
+  session_->set_debug_visitor(&debug_visitor);
+  EXPECT_CALL(debug_visitor, OnSettingsFrameSent(_));
+  CompleteHandshake();
+
+  // Create control stream and send SETTINGS.
+  QuicStreamId receive_control_stream_id =
+      GetNthClientInitiatedUnidirectionalStreamId(transport_version(), 3);
+  char type[] = {kControlStream};
+  absl::string_view stream_type(type, 1);
+  QuicStreamOffset offset = 0;
+  QuicStreamFrame data1(receive_control_stream_id, false, offset, stream_type);
+  offset += stream_type.length();
+  EXPECT_CALL(debug_visitor,
+              OnPeerControlStreamCreated(receive_control_stream_id));
+  session_->OnStreamFrame(data1);
+  std::string serialized_settings = HttpEncoder::SerializeSettingsFrame({});
+  QuicStreamFrame data2(receive_control_stream_id, false, offset,
+                        serialized_settings);
+  offset += serialized_settings.length();
+  EXPECT_CALL(debug_visitor, OnSettingsFrameReceived(_));
+  session_->OnStreamFrame(data2);
+
+  const QuicStreamId stream_id = GetNthClientInitiatedBidirectionalId(0);
+
+  // 1. PRIORITY_UPDATE frame arrives FIRST (before stream creation).
+  PriorityUpdateFrame priority_update{stream_id, "u=5, i"};
+  std::string serialized_priority_update =
+      HttpEncoder::SerializePriorityUpdateFrame(priority_update);
+  QuicStreamFrame stream_frame3(receive_control_stream_id,
+                                /* fin = */ false, offset,
+                                serialized_priority_update);
+  EXPECT_CALL(debug_visitor, OnPriorityUpdateFrameReceived(priority_update));
+  session_->OnStreamFrame(stream_frame3);
+
+  // 2. Stream is created. Priority from frame (u=5, i) is applied.
+  TestStream* stream = session_->CreateIncomingStream(stream_id);
+  EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{5u, true}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::SET_BY_PRIORITY_UPDATE, stream->priority_source());
+
+  // 3. HEADERS frame with Priority header (u=2) arrives SECOND.
+  quiche::HttpHeaderBlock headers;
+  headers[":path"] = "/foo";
+  headers[":authority"] = "www.google.com";
+  headers[":method"] = "GET";
+  headers[":scheme"] = "https";
+  headers["priority"] = "u=2";  // Different priority!
+
+  QuicHeaderList header_list = AsHeaderList(headers);
+  // It should IGNORE the Priority header because priority was set by frame!
+  stream->OnStreamHeaderList(
+      /* fin = */ false, header_list.uncompressed_header_bytes(), header_list);
+
+  // Priority should STILL be u=5, i!
+  EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{5u, true}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::SET_BY_PRIORITY_UPDATE, stream->priority_source());
+}
+
+TEST_P(QuicSpdySessionTestServer,
+       OnPriorityUpdateFrameArrivesAfterStreamCreationButBeforeHeaders) {
+  Initialize();
+  session_->set_process_priority_header(true);
+  if (!VersionIsIetfQuic(transport_version())) {
+    return;
+  }
+
+  StrictMock<MockHttp3DebugVisitor> debug_visitor;
+  session_->set_debug_visitor(&debug_visitor);
+  EXPECT_CALL(debug_visitor, OnSettingsFrameSent(_));
+  CompleteHandshake();
+
+  // Create control stream and send SETTINGS.
+  QuicStreamId receive_control_stream_id =
+      GetNthClientInitiatedUnidirectionalStreamId(transport_version(), 3);
+  char type[] = {kControlStream};
+  absl::string_view stream_type(type, 1);
+  QuicStreamOffset offset = 0;
+  QuicStreamFrame data1(receive_control_stream_id, false, offset, stream_type);
+  offset += stream_type.length();
+  EXPECT_CALL(debug_visitor,
+              OnPeerControlStreamCreated(receive_control_stream_id));
+  session_->OnStreamFrame(data1);
+  std::string serialized_settings = HttpEncoder::SerializeSettingsFrame({});
+  QuicStreamFrame data2(receive_control_stream_id, false, offset,
+                        serialized_settings);
+  offset += serialized_settings.length();
+  EXPECT_CALL(debug_visitor, OnSettingsFrameReceived(_));
+  session_->OnStreamFrame(data2);
+
+  const QuicStreamId stream_id = GetNthClientInitiatedBidirectionalId(0);
+
+  // 1. Stream is created FIRST. It gets default priority.
+  TestStream* stream = session_->CreateIncomingStream(stream_id);
+  EXPECT_EQ(QuicStreamPriority(
+                HttpStreamPriority{HttpStreamPriority::kDefaultUrgency,
+                                   HttpStreamPriority::kDefaultIncremental}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::NOT_SET, stream->priority_source());
+
+  // 2. PRIORITY_UPDATE frame arrives SECOND. It updates priority to u=1.
+  PriorityUpdateFrame priority_update{stream_id, "u=1"};
+  std::string serialized_priority_update =
+      HttpEncoder::SerializePriorityUpdateFrame(priority_update);
+  QuicStreamFrame stream_frame3(receive_control_stream_id,
+                                /* fin = */ false, offset,
+                                serialized_priority_update);
+  EXPECT_CALL(debug_visitor, OnPriorityUpdateFrameReceived(priority_update));
+  session_->OnStreamFrame(stream_frame3);
+  EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{
+                1u, HttpStreamPriority::kDefaultIncremental}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::SET_BY_PRIORITY_UPDATE, stream->priority_source());
+
+  // 3. HEADERS frame with Priority header (u=2) arrives THIRD.
+  quiche::HttpHeaderBlock headers;
+  headers[":path"] = "/foo";
+  headers[":authority"] = "www.google.com";
+  headers[":method"] = "GET";
+  headers[":scheme"] = "https";
+  headers["priority"] = "u=2";  // Different priority!
+
+  QuicHeaderList header_list = AsHeaderList(headers);
+  // It should IGNORE the Priority header because priority was set by frame!
+  stream->OnStreamHeaderList(
+      /* fin = */ false, header_list.uncompressed_header_bytes(), header_list);
+
+  // Priority should STILL be u=1!
+  EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{
+                1u, HttpStreamPriority::kDefaultIncremental}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::SET_BY_PRIORITY_UPDATE, stream->priority_source());
+}
+
+TEST_P(QuicSpdySessionTestServer,
+       OnPriorityHeaderArrivesThenPriorityUpdateFrame) {
+  Initialize();
+  session_->set_process_priority_header(true);
+  if (!VersionIsIetfQuic(transport_version())) {
+    return;
+  }
+
+  StrictMock<MockHttp3DebugVisitor> debug_visitor;
+  session_->set_debug_visitor(&debug_visitor);
+  EXPECT_CALL(debug_visitor, OnSettingsFrameSent(_));
+  CompleteHandshake();
+
+  // Create control stream and send SETTINGS.
+  QuicStreamId receive_control_stream_id =
+      GetNthClientInitiatedUnidirectionalStreamId(transport_version(), 3);
+  char type[] = {kControlStream};
+  absl::string_view stream_type(type, 1);
+  QuicStreamOffset offset = 0;
+  QuicStreamFrame data1(receive_control_stream_id, false, offset, stream_type);
+  offset += stream_type.length();
+  EXPECT_CALL(debug_visitor,
+              OnPeerControlStreamCreated(receive_control_stream_id));
+  session_->OnStreamFrame(data1);
+  std::string serialized_settings = HttpEncoder::SerializeSettingsFrame({});
+  QuicStreamFrame data2(receive_control_stream_id, false, offset,
+                        serialized_settings);
+  offset += serialized_settings.length();
+  EXPECT_CALL(debug_visitor, OnSettingsFrameReceived(_));
+  session_->OnStreamFrame(data2);
+
+  const QuicStreamId stream_id = GetNthClientInitiatedBidirectionalId(0);
+
+  // 1. Stream is created.
+  TestStream* stream = session_->CreateIncomingStream(stream_id);
+  EXPECT_EQ(PrioritySource::NOT_SET, stream->priority_source());
+
+  // 2. HEADERS frame with Priority header (u=2) arrives FIRST.
+  quiche::HttpHeaderBlock headers;
+  headers[":path"] = "/foo";
+  headers[":authority"] = "www.google.com";
+  headers[":method"] = "GET";
+  headers[":scheme"] = "https";
+  headers["priority"] = "u=2";
+
+  QuicHeaderList header_list = AsHeaderList(headers);
+  stream->OnStreamHeaderList(
+      /* fin = */ false, header_list.uncompressed_header_bytes(), header_list);
+
+  // Priority should be u=2!
+  EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{
+                2u, HttpStreamPriority::kDefaultIncremental}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::SET_BY_REQUEST_HEADER, stream->priority_source());
+
+  // 3. PRIORITY_UPDATE frame arrives SECOND. It updates priority to u=5, i.
+  PriorityUpdateFrame priority_update{stream_id, "u=5, i"};
+  std::string serialized_priority_update =
+      HttpEncoder::SerializePriorityUpdateFrame(priority_update);
+  QuicStreamFrame stream_frame3(receive_control_stream_id,
+                                /* fin = */ false, offset,
+                                serialized_priority_update);
+  EXPECT_CALL(debug_visitor, OnPriorityUpdateFrameReceived(priority_update));
+  session_->OnStreamFrame(stream_frame3);
+
+  // Priority should be OVERRIDDEN to u=5, i!
+  EXPECT_EQ(QuicStreamPriority(HttpStreamPriority{5u, true}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::SET_BY_PRIORITY_UPDATE, stream->priority_source());
+}
+
+TEST_P(QuicSpdySessionTestServer, OnPriorityHeaderDisabled) {
+  Initialize();
+  session_->set_process_priority_header(false);
+  if (!VersionIsIetfQuic(transport_version())) {
+    return;
+  }
+
+  CompleteHandshake();
+
+  const QuicStreamId stream_id = GetNthClientInitiatedBidirectionalId(0);
+  TestStream* stream = session_->CreateIncomingStream(stream_id);
+
+  // Send request headers with Priority header.
+  quiche::HttpHeaderBlock headers;
+  headers[":path"] = "/foo";
+  headers[":authority"] = "www.google.com";
+  headers[":method"] = "GET";
+  headers[":scheme"] = "https";
+  headers["priority"] = "u=2, i";
+
+  QuicHeaderList header_list = AsHeaderList(headers);
+  stream->OnStreamHeaderList(
+      /* fin = */ false, header_list.uncompressed_header_bytes(), header_list);
+
+  // Priority should remain the DEFAULT (u=3, no incremental) because flag is
+  // false!
+  EXPECT_EQ(QuicStreamPriority(
+                HttpStreamPriority{HttpStreamPriority::kDefaultUrgency,
+                                   HttpStreamPriority::kDefaultIncremental}),
+            stream->priority());
+  EXPECT_EQ(PrioritySource::NOT_SET, stream->priority_source());
 }
 
 TEST_P(QuicSpdySessionTestServer, OnInvalidPriorityUpdateFrame) {
@@ -2457,7 +2771,7 @@ TEST_P(QuicSpdySessionTestServer, SimplePendingStreamType) {
   CompleteHandshake();
   char input[] = {0x04,            // type
                   'a', 'b', 'c'};  // data
-  absl::string_view payload(input, ABSL_ARRAYSIZE(input));
+  absl::string_view payload(input, std::size(input));
 
   // This is a server test with a client-initiated unidirectional stream.
   QuicStreamId stream_id = QuicUtils::GetFirstUnidirectionalStreamId(
@@ -2505,7 +2819,7 @@ TEST_P(QuicSpdySessionTestServer, SimplePendingStreamTypeOutOfOrderDelivery) {
   CompleteHandshake();
   char input[] = {0x04,            // type
                   'a', 'b', 'c'};  // data
-  absl::string_view payload(input, ABSL_ARRAYSIZE(input));
+  absl::string_view payload(input, std::size(input));
 
   // This is a server test with a client-initiated unidirectional stream.
   QuicStreamId stream_id = QuicUtils::GetFirstUnidirectionalStreamId(
@@ -2547,7 +2861,7 @@ TEST_P(QuicSpdySessionTestServer,
   CompleteHandshake();
   char input[] = {0x41, 0x00,      // type (256)
                   'a', 'b', 'c'};  // data
-  absl::string_view payload(input, ABSL_ARRAYSIZE(input));
+  absl::string_view payload(input, std::size(input));
 
   // This is a server test with a client-initiated unidirectional stream.
   QuicStreamId stream_id = QuicUtils::GetFirstUnidirectionalStreamId(
@@ -2659,13 +2973,8 @@ TEST_P(QuicSpdySessionTestServer, ServerDisableQpackDynamicTable) {
       QpackEncoderPeer::header_table(qpack_encoder);
   EXPECT_EQ(capacity, encoder_header_table->maximum_dynamic_table_capacity());
   EXPECT_EQ(0, encoder_header_table->dynamic_table_capacity());
-  if (GetQuicheReloadableFlag(quic_not_instantiate_unused_qpack_send_stream)) {
-    EXPECT_EQ(nullptr, QuicSpdySessionPeer::GetQpackDecoderSendStream(
-                           &session_.value()));
-  } else {
-    EXPECT_NE(nullptr, QuicSpdySessionPeer::GetQpackDecoderSendStream(
-                           &session_.value()));
-  }
+  EXPECT_EQ(nullptr,
+            QuicSpdySessionPeer::GetQpackDecoderSendStream(&session_.value()));
 
   // Verify that the advertised capacity is 0.
   SettingsFrame outgoing_settings = session_->settings();
@@ -3238,7 +3547,7 @@ TEST_P(QuicSpdySessionTestServer, PeerClosesCriticalReceiveStream) {
       {kQpackEncoderStream, "RESET_STREAM received for QPACK receive stream"},
       {kQpackDecoderStream, "RESET_STREAM received for QPACK receive stream"},
   };
-  for (size_t i = 0; i < ABSL_ARRAYSIZE(kTestData); ++i) {
+  for (size_t i = 0; i < std::size(kTestData); ++i) {
     QuicStreamId stream_id =
         GetNthClientInitiatedUnidirectionalStreamId(transport_version(), i + 1);
     const QuicByteCount data_length = 1;

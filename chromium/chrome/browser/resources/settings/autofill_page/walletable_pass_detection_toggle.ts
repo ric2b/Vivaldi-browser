@@ -9,6 +9,7 @@ import 'chrome://resources/cr_elements/icons.html.js';
 import '/shared/settings/prefs/prefs.js';
 import '../controls/settings_toggle_button.js';
 import '../icons.html.js';
+import '../privacy_icons.html.js';
 import '../settings_columned_section.css.js';
 import '../settings_shared.css.js';
 // <if expr="_google_chrome">
@@ -16,7 +17,6 @@ import '../internal/icons.html.js';
 
 // </if>
 
-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
 
 import type {SettingsToggleButtonElement} from '../controls/settings_toggle_button.js';
@@ -86,12 +86,6 @@ export class SettingsWalletablePassDetectionToggleElement extends
       this.set('walletablePassDetectionOptedIn_.value', false);
       this.ineligibleUser_ = true;
     }
-  }
-
-  protected getNotificationsIcon_(): string {
-    return loadTimeData.getBoolean('webuiRoundedIconsEnabled') ?
-        'privacy:notifications' :
-        'privacy:notifications-old';
   }
 }
 

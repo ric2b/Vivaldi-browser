@@ -4,6 +4,10 @@
 
 import * as Common from '../../core/common/common.js';
 import * as i18n from '../../core/i18n/i18n.js';
+import * as SDK from '../../core/sdk/sdk.js';
+
+export type CalibratedCPUThrottling = SDK.CPUThrottlingManager.CalibratedCPUThrottling;
+export import CalibrationError = SDK.CPUThrottlingManager.CalibrationError;
 
 const UIStrings = {
   /**
@@ -61,10 +65,14 @@ function makeFixedPresetThrottlingOption(rate: CPUThrottlingRates): CPUThrottlin
   };
 }
 
-export const NoThrottlingOption = makeFixedPresetThrottlingOption(CPUThrottlingRates.NO_THROTTLING);
-export const MidTierThrottlingOption = makeFixedPresetThrottlingOption(CPUThrottlingRates.MID_TIER_MOBILE);
-export const LowTierThrottlingOption = makeFixedPresetThrottlingOption(CPUThrottlingRates.LOW_TIER_MOBILE);
-export const ExtraSlowThrottlingOption = makeFixedPresetThrottlingOption(CPUThrottlingRates.EXTRA_SLOW);
+export const NoThrottlingOption: CPUThrottlingOption =
+    makeFixedPresetThrottlingOption(CPUThrottlingRates.NO_THROTTLING);
+export const MidTierThrottlingOption: CPUThrottlingOption =
+    makeFixedPresetThrottlingOption(CPUThrottlingRates.MID_TIER_MOBILE);
+export const LowTierThrottlingOption: CPUThrottlingOption =
+    makeFixedPresetThrottlingOption(CPUThrottlingRates.LOW_TIER_MOBILE);
+export const ExtraSlowThrottlingOption: CPUThrottlingOption =
+    makeFixedPresetThrottlingOption(CPUThrottlingRates.EXTRA_SLOW);
 
 function makeCalibratedThrottlingOption(calibratedDeviceType: CalibratedDeviceType): CPUThrottlingOption {
   const getSettingValue = (): number|CalibrationError|null => {
@@ -104,18 +112,10 @@ function makeCalibratedThrottlingOption(calibratedDeviceType: CalibratedDeviceTy
   };
 }
 
-export const CalibratedLowTierMobileThrottlingOption = makeCalibratedThrottlingOption('low-tier-mobile');
-export const CalibratedMidTierMobileThrottlingOption = makeCalibratedThrottlingOption('mid-tier-mobile');
-
-export interface CalibratedCPUThrottling {
-  /** Either the CPU multiplier, or an error code for why it could not be determined. */
-  low?: number|CalibrationError;
-  mid?: number|CalibrationError;
-}
-
-export enum CalibrationError {
-  DEVICE_TOO_WEAK = 'DEVICE_TOO_WEAK',
-}
+export const CalibratedLowTierMobileThrottlingOption: CPUThrottlingOption =
+    makeCalibratedThrottlingOption('low-tier-mobile');
+export const CalibratedMidTierMobileThrottlingOption: CPUThrottlingOption =
+    makeCalibratedThrottlingOption('mid-tier-mobile');
 
 export function calibrationErrorToString(error: CalibrationError): string {
   if (error === CalibrationError.DEVICE_TOO_WEAK) {

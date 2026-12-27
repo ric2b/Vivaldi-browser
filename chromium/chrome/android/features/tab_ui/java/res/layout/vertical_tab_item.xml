@@ -4,17 +4,20 @@ Copyright 2026 The Chromium Authors
 Use of this source code is governed by a BSD-style license that can be
 found in the LICENSE file.
 -->
-<androidx.constraintlayout.widget.ConstraintLayout
+<org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabItemLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="@dimen/vertical_tab_item_height"
     android:paddingTop="@dimen/vertical_tab_item_padding_vertical"
     android:paddingBottom="@dimen/vertical_tab_item_padding_vertical"
     android:paddingStart="0dp"
     android:paddingEnd="@dimen/vertical_tab_item_padding_horizontal"
     android:layout_marginBottom="@dimen/vertical_tab_item_margin_bottom"
-    android:background="@drawable/vertical_tab_item_background">
+    android:background="@drawable/vertical_tab_item_background"
+    android:foreground="@drawable/vertical_tab_focus_ring"
+    android:clickable="true"
+    android:focusable="true">
 
     <!-- AI Indicator -->
     <View
@@ -24,8 +27,8 @@ found in the LICENSE file.
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
-        android:layout_marginTop="@dimen/vertical_tab_item_ai_indicator_margin_vertical"
-        android:layout_marginBottom="@dimen/vertical_tab_item_ai_indicator_margin_vertical"
+        android:layout_marginTop="@dimen/vertical_tab_item_corner_radius"
+        android:layout_marginBottom="@dimen/vertical_tab_item_corner_radius"
         android:background="@drawable/vertical_tab_ai_indicator_background"
         android:importantForAccessibility="no"
         android:visibility="gone" />
@@ -67,7 +70,7 @@ found in the LICENSE file.
         app:layout_constrainedWidth="true"
         android:layout_height="wrap_content"
         app:layout_constraintStart_toEndOf="@id/favicon_container"
-        app:layout_constraintEnd_toStartOf="@id/actuation_spark"
+        app:layout_constraintEnd_toStartOf="@id/alert_indicator_icon"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         android:layout_marginStart="@dimen/vertical_tab_item_favicon_margin_end"
@@ -77,49 +80,35 @@ found in the LICENSE file.
         android:ellipsize="end"
         android:textAppearance="@style/TextAppearance.TextMedium.Primary" />
 
-    <!-- Actuation Indicator (Cursor Spark) -->
-    <ImageView
-        android:id="@+id/actuation_spark"
-        android:layout_width="@dimen/vertical_tab_item_actuation_icon_size"
-        android:layout_height="@dimen/vertical_tab_item_actuation_icon_size"
-        android:scaleType="center"
-        app:layout_constraintEnd_toStartOf="@id/media_indicator_icon"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toBottomOf="parent"
-        android:layout_marginEnd="@dimen/vertical_tab_item_media_indicator_margin_end"
-        android:src="@drawable/ic_arrow_selector_spark_14dp"
-        app:tint="@macro/default_icon_color_accent1"
-        android:visibility="gone"
-        android:importantForAccessibility="no" />
-
     <!-- Actuation Spinner (Ring Overlay) -->
     <ImageView
         android:id="@+id/actuation_spinner"
         android:layout_width="@dimen/vertical_tab_item_actuation_icon_size"
         android:layout_height="@dimen/vertical_tab_item_actuation_icon_size"
-        app:layout_constraintStart_toStartOf="@id/actuation_spark"
-        app:layout_constraintEnd_toEndOf="@id/actuation_spark"
-        app:layout_constraintTop_toTopOf="@id/actuation_spark"
-        app:layout_constraintBottom_toBottomOf="@id/actuation_spark"
+        app:layout_constraintStart_toStartOf="@id/alert_indicator_icon"
+        app:layout_constraintEnd_toEndOf="@id/alert_indicator_icon"
+        app:layout_constraintTop_toTopOf="@id/alert_indicator_icon"
+        app:layout_constraintBottom_toBottomOf="@id/alert_indicator_icon"
         android:src="@drawable/tab_indicator_spinner"
         app:tint="@macro/default_icon_color_accent1"
         android:visibility="gone"
         android:importantForAccessibility="no" />
 
-    <!-- Media Indicator (e.g., speaker icon when playing audio) -->
+    <!-- Alert Indicator (e.g., speaker icon when playing audio) -->
     <ImageView
-        android:id="@+id/media_indicator_icon"
+        android:id="@+id/alert_indicator_icon"
         android:layout_width="@dimen/vertical_tab_item_icon_size"
         android:layout_height="@dimen/vertical_tab_item_icon_size"
+        android:scaleType="fitCenter"
         app:layout_constraintEnd_toStartOf="@id/action_button"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
-        android:layout_marginEnd="@dimen/vertical_tab_item_media_indicator_margin_end"
+        android:layout_marginEnd="@dimen/vertical_tab_item_alert_indicator_margin_end"
         android:visibility="gone"
         android:importantForAccessibility="no" />
 
     <!-- Tab Close Button -->
-    <org.chromium.ui.widget.ChromeImageView
+    <ImageView
         android:id="@+id/action_button"
         android:layout_width="@dimen/vertical_tab_item_icon_size"
         android:layout_height="@dimen/vertical_tab_item_icon_size"
@@ -132,4 +121,4 @@ found in the LICENSE file.
         android:contentDescription="@string/close_tab"
         android:visibility="gone" />
 
-</androidx.constraintlayout.widget.ConstraintLayout>
+</org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabItemLayout>

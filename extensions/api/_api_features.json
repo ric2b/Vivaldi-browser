@@ -212,7 +212,8 @@
     "contexts": ["webui"],
     "matches": [
       "chrome://game/*"
-    ]
+    ],
+    "platforms": ["chromeos", "linux", "mac", "win"]
   }],
    "translateHistory": {
     "vivaldi": true,

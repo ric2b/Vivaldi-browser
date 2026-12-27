@@ -34,9 +34,9 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "src/tint/lang/core/fluent_types.h"
+#include "src/tint/lang/core/ir/array_count.h"
 #include "src/tint/lang/core/ir/override.h"
 #include "src/tint/lang/core/ir/transform/helper_test.h"
-#include "src/tint/lang/core/ir/type/array_count.h"
 #include "src/tint/lang/core/ir/var.h"
 #include "src/tint/lang/core/type/array.h"
 
@@ -249,7 +249,8 @@ $B1: {  # root
 TEST_F(IR_SubstituteOverridesTest, OverrideWithComplexInitNoOverrides) {
     core::ir::Override* o = nullptr;
     b.Append(mod.root_block, [&] {
-        auto* add = b.Add(2_u, 4_u);
+        auto* add = b.Append(mod.CreateInstruction<core::ir::CoreBinary>(
+            b.InstructionResult(ty.u32()), BinaryOp::kAdd, b.Constant(2_u), b.Constant(4_u)));
 
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
@@ -291,7 +292,8 @@ $B1: {  # root
 TEST_F(IR_SubstituteOverridesTest, OverrideWithComplexInitComponentOverride) {
     core::ir::Override* o = nullptr;
     b.Append(mod.root_block, [&] {
-        auto* add = b.Add(2_u, 4_u);
+        auto* add = b.Append(mod.CreateInstruction<core::ir::CoreBinary>(
+            b.InstructionResult(ty.u32()), BinaryOp::kAdd, b.Constant(2_u), b.Constant(4_u)));
 
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
@@ -341,7 +343,7 @@ TEST_F(IR_SubstituteOverridesTest, OverrideWithComplexIncludingOverride) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.Function("foo", ty.u32());
@@ -386,13 +388,13 @@ TEST_F(IR_SubstituteOverridesTest, OverrideWithSubgroupShuffle) {
         auto* add = b.Add(x, 4_u);
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.Function("foo", ty.u32());
     b.Append(func->Block(), [&] {
         auto* shuffle_func = b.Call(ty.u32(), core::BuiltinFn::kSubgroupShuffle, 1_u, o);
-        b.Return(func, shuffle_func->Result());
+        b.Return(func, shuffle_func);
     });
 
     auto* src = R"(
@@ -415,8 +417,9 @@ $B1: {  # root
     cfg.map[OverrideId{2}] = 125.0;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_EQ(result.Failure().reason,
-              R"(error: The sourceLaneIndex argument of subgroupShuffle must be less than 128)");
+    EXPECT_EQ(
+        result.Failure().reason,
+        R"(error: subgroupShuffle: The sourceLaneIndex argument of subgroupShuffle must be less than 128)");
 }
 
 TEST_F(IR_SubstituteOverridesTest, OverrideWithQuantizeF16) {
@@ -429,13 +432,13 @@ TEST_F(IR_SubstituteOverridesTest, OverrideWithQuantizeF16) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.f32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.Function("foo", ty.f32());
     b.Append(func->Block(), [&] {
         auto* shuffle_func = b.Call(ty.f32(), core::BuiltinFn::kQuantizeToF16, o);
-        b.Return(func, shuffle_func->Result());
+        b.Return(func, shuffle_func);
     });
 
     auto* src = R"(
@@ -472,7 +475,7 @@ TEST_F(IR_SubstituteOverridesTest, Override_ShiftLeftAmountTooLarge_ConstLHS) {
     auto* func = b.Function("foo", ty.u32());
     b.Append(func->Block(), [&] {
         auto* shift = b.ShiftLeft(1_u, rhs);
-        b.Return(func, shift->Result());
+        b.Return(func, shift);
     });
 
     auto* src = R"(
@@ -508,7 +511,7 @@ TEST_F(IR_SubstituteOverridesTest, Override_ShiftLeftAmountTooLarge_RuntimeLHS) 
     b.Append(func->Block(), [&] {
         auto* lhs = b.Let("lhs", 1_u);
         auto* shift = b.ShiftLeft(lhs, rhs);
-        b.Return(func, shift->Result());
+        b.Return(func, shift);
     });
 
     auto* src = R"(
@@ -530,8 +533,9 @@ $B1: {  # root
     cfg.map[OverrideId{1}] = 125.0;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_EQ(result.Failure().reason,
-              R"(error: shift left value must be less than the bit width of the lhs, which is 32)");
+    EXPECT_EQ(
+        result.Failure().reason,
+        R"(error: binary: shift left value must be less than the bit width of the lhs, which is 32)");
 }
 
 TEST_F(IR_SubstituteOverridesTest, Override_ShiftRightAmountTooLarge_ConstLHS) {
@@ -544,7 +548,7 @@ TEST_F(IR_SubstituteOverridesTest, Override_ShiftRightAmountTooLarge_ConstLHS) {
     auto* func = b.Function("foo", ty.u32());
     b.Append(func->Block(), [&] {
         auto* shift = b.ShiftRight(1_u, rhs);
-        b.Return(func, shift->Result());
+        b.Return(func, shift);
     });
 
     auto* src = R"(
@@ -581,7 +585,7 @@ TEST_F(IR_SubstituteOverridesTest, Override_ShiftRightAmountTooLarge_RuntimeLHS)
     b.Append(func->Block(), [&] {
         auto* lhs = b.Let("lhs", 1_u);
         auto* shift = b.ShiftRight(lhs, rhs);
-        b.Return(func, shift->Result());
+        b.Return(func, shift);
     });
 
     auto* src = R"(
@@ -605,7 +609,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: shift right value must be less than the bit width of the lhs, which is 32)");
+        R"(error: binary: shift right value must be less than the bit width of the lhs, which is 32)");
 }
 
 TEST_F(IR_SubstituteOverridesTest, OverrideWithComplexGenError) {
@@ -619,7 +623,7 @@ TEST_F(IR_SubstituteOverridesTest, OverrideWithComplexGenError) {
 
         o = b.Override("a", ty.f32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.Function("foo", ty.f32());
@@ -660,7 +664,7 @@ TEST_F(IR_SubstituteOverridesTest, OverrideWorkgroupSize) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.ComputeFunction("foo", o, x, o);
@@ -746,7 +750,7 @@ TEST_F(IR_SubstituteOverridesTest, FunctionExpression) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.ComputeFunction("foo");
@@ -851,7 +855,7 @@ TEST_F(IR_SubstituteOverridesTest, FunctionExpressionMultiOperand) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.ComputeFunction("foo");
@@ -912,7 +916,7 @@ TEST_F(IR_SubstituteOverridesTest, FunctionExpressionMultiOperandFlipOrder) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.u32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.ComputeFunction("foo");
@@ -973,7 +977,7 @@ TEST_F(IR_SubstituteOverridesTest, FunctionExpressionMultiOperandNonConstFn) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.f32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.FragmentFunction("foo", ty.void_());
@@ -1035,7 +1039,7 @@ TEST_F(IR_SubstituteOverridesTest, FunctionExpressionMultiOperandLet) {
 
         o = b.Override(Source{{1, 2}}, "a", ty.f32());
         o->SetOverrideId({1});
-        o->SetInitializer(add->Result());
+        o->SetInitializer(add);
     });
 
     auto* func = b.FragmentFunction("foo", ty.void_());
@@ -1270,8 +1274,8 @@ TEST_F(IR_SubstituteOverridesTest, OverrideArraySizeExpression) {
         auto* x = b.Override("x", ty.u32());
         x->SetOverrideId({2});
 
-        auto* inst = b.Multiply(x, 2_u);
-        auto* cnt = ty.Get<core::ir::type::ValueArrayCount>(inst->Result());
+        auto* val = b.Multiply(x, 2_u);
+        auto* cnt = ty.Get<core::ir::type::ValueArrayCount>(val);
         auto* ary = ty.Get<core::type::Array>(ty.i32(), cnt, 4_u);
         b.Var("v", ty.ptr(core::AddressSpace::kWorkgroup, ary, core::Access::kReadWrite));
     });
@@ -1657,8 +1661,8 @@ TEST_F(IR_SubstituteOverridesTest, ConstExprIfInsideKernel) {
         auto* constexpr_if = b.ConstExprIf(o);
         constexpr_if->SetResult(b.InstructionResult(ty.bool_()));
         b.Append(constexpr_if->True(), [&] {
-            auto* k4 = b.Add(10_u, 5_u);
-            auto* k = b.Divide(k4, x);
+            auto* k4 = b.Add(x, 5_u);
+            auto* k = b.Divide(k4, 10_u);
             auto* k2 = b.Equal(k, 10_u);
             b.ExitIf(constexpr_if, k2);
         });
@@ -1678,8 +1682,8 @@ $B1: {  # root
   $B2: {
     %4:bool = constexpr_if %y [t: $B3, f: $B4] {  # constexpr_if_1
       $B3: {  # true
-        %5:u32 = add 10u, 5u
-        %6:u32 = div %5, %x
+        %5:u32 = add %x, 5u
+        %6:u32 = div %5, 10u
         %7:bool = eq %6, 10u
         exit_if %7  # constexpr_if_1
       }
@@ -1878,7 +1882,7 @@ TEST_F(IR_SubstituteOverridesTest, OverrideConstruct) {
         auto* e = b.Construct(ty.vec4h(), o0, o1, o2, o3);
         // auto* e = b.Splat(ty.vec4h(), 1.0_h);
         auto* call_func = b.Call(ty.vec4(ty.f16()), core::BuiltinFn::kCeil, e);
-        global = b.Var<private_>("global", call_func->Result());
+        global = b.Var<private_>("global", call_func);
         // global = b.Var<private_>("global", e);//e->Result());
     });
 
@@ -2162,7 +2166,7 @@ TEST_F(IR_SubstituteOverridesTest, OverrideSizedArrayParam) {
     b.Append(mod.root_block, [&] {
         auto* o = b.Override("x", ty.i32());
         o->SetOverrideId({0});
-        add = b.Add(o, 2_i)->Result();
+        add = b.Add(o, 2_i);
         c1 = ty.Get<core::ir::type::ValueArrayCount>(add);
         a1 = ty.Get<core::type::Array>(ty.u32(), c1, 4u);
         v = b.Var("v", ty.ptr(workgroup, a1));
@@ -2233,7 +2237,7 @@ TEST_F(IR_SubstituteOverridesTest, OverrideSizedBuffer) {
     b.Append(mod.root_block, [&] {
         auto* o = b.Override("x", ty.i32());
         o->SetOverrideId({0});
-        add = b.Add(o, 2_i)->Result();
+        add = b.Add(o, 2_i);
         c1 = ty.Get<core::ir::type::ValueArrayCount>(add);
         b1 = ty.Get<core::type::Buffer>(c1);
         v = b.Var("v", ty.ptr(workgroup, b1));
@@ -2338,7 +2342,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (12 bytes) when used with bufferView (16 bytes required))");
+        R"(error: var: invalid buffer size (12 bytes) when used with bufferView (16 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, OverrideSizedBuffer_BufferView_FixedSize_ConstOffset) {
@@ -2383,7 +2387,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
+        R"(error: var: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, OverrideSizedBuffer_BufferView_RuntimeArray) {
@@ -2428,7 +2432,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (12 bytes) when used with bufferView (16 bytes required))");
+        R"(error: var: invalid buffer size (12 bytes) when used with bufferView (16 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, OverrideSizedBuffer_BufferView_RuntimeArray_ConstOffset) {
@@ -2473,7 +2477,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
+        R"(error: var: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, OverrideSizedBuffer_BufferView_RuntimeStruct) {
@@ -2528,7 +2532,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
+        R"(error: var: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, OverrideSizedBuffer_BufferView_RuntimeStruct_ConstOffset) {
@@ -2583,7 +2587,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (20 bytes) when used with bufferView (24 bytes required))");
+        R"(error: var: invalid buffer size (20 bytes) when used with bufferView (24 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, BufferView_OverrideSizedOffset) {
@@ -2624,7 +2628,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: bufferView offset (3 bytes) must be a multiple of result alignment (4 bytes))");
+        R"(error: bufferView: bufferView offset (3 bytes) must be a multiple of result alignment (4 bytes))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, BufferArrayView_BufferSize) {
@@ -2687,7 +2691,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (24 bytes) when used with bufferArrayView (36 bytes required))");
+        R"(error: var: invalid buffer size (24 bytes) when used with bufferArrayView (36 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, BufferArrayView_Size) {
@@ -2748,8 +2752,9 @@ $B1: {  # root
     cfg.map[OverrideId{3}] = 16;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_EQ(result.Failure().reason,
-              R"(error: bufferArrayView has invalid size (16 bytes, requires 20 bytes))");
+    EXPECT_EQ(
+        result.Failure().reason,
+        R"(error: bufferArrayView: bufferArrayView has invalid size (16 bytes, requires 20 bytes))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, BufferArrayView_SizeMultiple) {
@@ -2812,7 +2817,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: bufferArrayView size (21 bytes) minus type offset (16 bytes) must be a multiple of the type stride (4 bytes))");
+        R"(error: bufferArrayView: bufferArrayView size (21 bytes) minus type offset (16 bytes) must be a multiple of the type stride (4 bytes))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, BufferView_ThroughCall_Unsized) {
@@ -2869,7 +2874,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (12 bytes) when used with bufferView (16 bytes required))");
+        R"(error: var: invalid buffer size (12 bytes) when used with bufferView (16 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, BufferView_ThroughCall_SmallerSize) {
@@ -2925,7 +2930,7 @@ $B1: {  # root
     ASSERT_NE(result, Success);
     EXPECT_EQ(
         result.Failure().reason,
-        R"(error: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
+        R"(error: var: invalid buffer size (16 bytes) when used with bufferView (20 bytes required))");
 }
 
 TEST_F(IR_SubstituteOverridesTest, Buffer_WorkgroupPtr_ThreeBytes) {
@@ -3014,7 +3019,7 @@ TEST_F(IR_SubstituteOverridesTest, SubgroupSize_NotPowerOf2_Expr) {
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        add = b.Add(o, 1_u)->Result();
+        add = b.Add(o, 1_u);
     });
     auto* foo = b.ComputeFunction("foo", add, 1_u, 1_u);
     foo->SetSubgroupSize(add);
@@ -3040,7 +3045,9 @@ using TypeBuilderFn = const core::type::Type* (*)(core::type::Manager&);
 // - rows
 // - col_major
 // - load/store
-using SubgroupMatrixSizesParam = std::tuple<TypeBuilderFn, uint32_t, uint32_t, bool, bool, bool>;
+// - array type
+using SubgroupMatrixSizesParam =
+    std::tuple<TypeBuilderFn, uint32_t, uint32_t, bool, bool, bool, TypeBuilderFn>;
 
 struct SubgroupMatrixSizes : public TransformTestWithParam<SubgroupMatrixSizesParam> {
     const core::type::SubgroupMatrix* MatrixType() {
@@ -3049,16 +3056,8 @@ struct SubgroupMatrixSizes : public TransformTestWithParam<SubgroupMatrixSizesPa
         const uint32_t rows = std::get<2>(GetParam());
         return ty.subgroup_matrix_left(type, cols, rows);
     }
-    const core::type::Type* ScalarType() {
-        auto* type = std::get<0>(GetParam())(ty);
-        if (type->Is<core::type::U8>()) {
-            return ty.u32();
-        }
-        if (type->Is<core::type::I8>()) {
-            return ty.i32();
-        }
-        return type;
-    }
+    const core::type::Type* ArrayElemType() { return std::get<6>(GetParam())(ty); }
+    uint32_t ArrayStride() { return ty.runtime_array(ArrayElemType())->ImplicitStride(); }
     uint32_t MajorSize() {
         const uint32_t cols = std::get<1>(GetParam());
         const uint32_t rows = std::get<2>(GetParam());
@@ -3080,30 +3079,38 @@ struct SubgroupMatrixSizes : public TransformTestWithParam<SubgroupMatrixSizesPa
         const bool load = std::get<4>(GetParam());
         auto* mat_ty = MatrixType();
         if (load) {
-            return b.CallExplicit(
-                mat_ty, BuiltinFn::kSubgroupMatrixLoad,
-                Vector<TemplateParameter, 2>{
-                    mat_ty, col_major ? Majorness::kColMajor : Majorness::kRowMajor},
-                pointer, offset, stride);
+            return b
+                .CallExplicit(mat_ty, BuiltinFn::kSubgroupMatrixLoad,
+                              Vector<TemplateParameter, 2>{
+                                  mat_ty, col_major ? Majorness::kColMajor : Majorness::kRowMajor},
+                              pointer, offset, stride)
+                ->AsInstruction<CoreBuiltinCall>();
         } else {
-            return b.CallExplicit(ty.void_(), BuiltinFn::kSubgroupMatrixStore,
-                                  Vector<TemplateParameter, 1>{col_major ? Majorness::kColMajor
-                                                                         : Majorness::kRowMajor},
-                                  pointer, offset, object, stride);
+            return b
+                .CallExplicit(ty.void_(), BuiltinFn::kSubgroupMatrixStore,
+                              Vector<TemplateParameter, 1>{col_major ? Majorness::kColMajor
+                                                                     : Majorness::kRowMajor},
+                              pointer, offset, object, stride)
+                ->AsInstruction<CoreBuiltinCall>();
         }
     }
 };
 
 TEST_P(SubgroupMatrixSizes, Stride_TooSmallForType) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
+
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
 
     Var* v = nullptr;
     Override* o = nullptr;
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        v = b.Var("v", ty.ptr(storage, ty.runtime_array(scalar_ty)));
+        v = b.Var("v", ty.ptr(storage, ty.runtime_array(ArrayElemType())));
         v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
@@ -3115,25 +3122,26 @@ TEST_P(SubgroupMatrixSizes, Stride_TooSmallForType) {
     });
 
     SubstituteOverridesConfig cfg{};
-    cfg.map[OverrideId{1}] = (MinStride() / scalar_ty->Size()) - 1;
+    cfg.map[OverrideId{1}] = (MinStride() / ArrayStride()) - 1;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
     EXPECT_THAT(result.Failure().reason,
-                testing::HasSubstr("stride (" + std::to_string(MinStride() - scalar_ty->Size()) +
+                testing::HasSubstr("stride (" + std::to_string(MinStride() - ArrayStride()) +
                                    " bytes) must be greater or equal to " +
                                    std::to_string(MinStride()) + " bytes"));
 }
 
 TEST_P(SubgroupMatrixSizes, Stride_TooLarge) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
     Var* v = nullptr;
     Override* o = nullptr;
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        v = b.Var("v", ty.ptr(storage, ty.runtime_array(scalar_ty)));
+        v = b.Var("v", ty.ptr(storage, ty.runtime_array(ArrayElemType())));
         v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
@@ -3152,22 +3160,23 @@ TEST_P(SubgroupMatrixSizes, Stride_TooLarge) {
 }
 
 TEST_P(SubgroupMatrixSizes, Offset_TooLarge) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
     Var* v = nullptr;
     Override* o = nullptr;
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        v = b.Var("v", ty.ptr(storage, ty.runtime_array(scalar_ty)));
+        v = b.Var("v", ty.ptr(storage, ty.runtime_array(ArrayElemType())));
         v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
     auto* value = b.FunctionParam("mat", mat_ty);
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
-        MakeCall(v->Result(), value, o->Result(), b.Constant(u32(MinStride() / scalar_ty->Size())));
+        MakeCall(v->Result(), value, o->Result(), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
@@ -3179,10 +3188,15 @@ TEST_P(SubgroupMatrixSizes, Offset_TooLarge) {
 }
 
 TEST_P(SubgroupMatrixSizes, Pointer_TooSmallForType_MinStride) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     const bool load = std::get<4>(GetParam());
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
+
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
 
     uint32_t min_array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
 
@@ -3191,14 +3205,14 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmallForType_MinStride) {
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        v = b.Var("v", ty.ptr(storage, ty.array(scalar_ty, min_array_size / scalar_ty->Size())));
+        v = b.Var("v", ty.ptr(storage, ty.array(ArrayElemType(), min_array_size / ArrayStride())));
         v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
     auto* value = b.FunctionParam("mat", mat_ty);
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
-        MakeCall(v->Result(), value, o->Result(), b.Constant(u32(MinStride() / scalar_ty->Size())));
+        MakeCall(v->Result(), value, o->Result(), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
@@ -3206,28 +3220,30 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmallForType_MinStride) {
     cfg.map[OverrideId{1}] = 1;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_THAT(result.Failure().reason,
-                testing::HasSubstr("invalid storage size (" + std::to_string(min_array_size) +
-                                   " bytes) when used with " +
-                                   (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
-                                   std::to_string(min_array_size + scalar_ty->Size()) +
-                                   " bytes required)"));
+    EXPECT_THAT(
+        result.Failure().reason,
+        testing::HasSubstr("invalid storage size (" + std::to_string(min_array_size) +
+                           " bytes) when used with " +
+                           (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
+                           std::to_string(min_array_size + ArrayStride()) + " bytes required)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Storage_TooSmallForType) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     const bool load = std::get<4>(GetParam());
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * 2 * (MajorSize() - 1) + MinorSize() * type->Size();
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * 2 * (MajorSize() - 1) + MinorSize() * type->Size());
 
     Var* v = nullptr;
     Override* o = nullptr;
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        v = b.Var("v", ty.ptr(storage, ty.array(scalar_ty, array_size / scalar_ty->Size())));
+        v = b.Var("v", ty.ptr(storage, ty.array(ArrayElemType(), array_size / ArrayStride())));
         v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
@@ -3239,31 +3255,33 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmallForType) {
     });
 
     SubstituteOverridesConfig cfg{};
-    cfg.map[OverrideId{1}] = (2 * MinStride()) / scalar_ty->Size();
+    cfg.map[OverrideId{1}] = (2 * MinStride()) / ArrayStride();
     auto result = RunWithFailure(SubstituteOverrides, cfg);
+    auto rounded = RoundUp(ArrayStride(), array_size + 4 * ArrayStride());
     ASSERT_NE(result, Success);
     EXPECT_THAT(result.Failure().reason,
                 testing::HasSubstr("invalid storage size (" + std::to_string(array_size) +
                                    " bytes) when used with " +
                                    (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
-                                   std::to_string(array_size + 4 * scalar_ty->Size()) +
-                                   " bytes required)"));
+                                   std::to_string(rounded) + " bytes required)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Storage_TooSmallForType_NonConstStride) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     const bool load = std::get<4>(GetParam());
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
 
     Var* v = nullptr;
     Override* o = nullptr;
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        v = b.Var("v", ty.ptr(storage, ty.array(scalar_ty, array_size / scalar_ty->Size())));
+        v = b.Var("v", ty.ptr(storage, ty.array(ArrayElemType(), array_size / ArrayStride())));
         v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
@@ -3278,20 +3296,26 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmallForType_NonConstStride) {
     SubstituteOverridesConfig cfg{};
     cfg.map[OverrideId{1}] = 4;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
+    uint32_t rounded = RoundUp(ArrayStride(), array_size + 4 * ArrayStride());
     ASSERT_NE(result, Success);
     EXPECT_THAT(result.Failure().reason,
                 testing::HasSubstr("invalid storage size (" + std::to_string(array_size) +
                                    " bytes) when used with " +
                                    (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
-                                   std::to_string(array_size + 4 * scalar_ty->Size()) +
-                                   " bytes required)"));
+                                   std::to_string(rounded) + " bytes required)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView) {
+    mod.properties.Add(ir::Property::kAllowBufferTypes);
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     const bool load = std::get<4>(GetParam());
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
+
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
 
     uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
 
@@ -3301,36 +3325,41 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView) {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
         v = b.Var("v", ty.ptr(workgroup, ty.buffer(array_size)));
-        v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
     auto* value = b.FunctionParam("mat", mat_ty);
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
         auto* view = b.CallExplicit(
-            ty.ptr(workgroup, ty.runtime_array(scalar_ty)), BuiltinFn::kBufferView,
-            Vector<TemplateParameter, 1>{ty.runtime_array(scalar_ty)}, v, o->Result());
-        MakeCall(view->Result(), value, b.Constant(u32(0)),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+            ty.ptr(workgroup, ty.runtime_array(ArrayElemType())), BuiltinFn::kBufferView,
+            Vector<TemplateParameter, 1>{ty.runtime_array(ArrayElemType())}, v, o->Result());
+        MakeCall(view, value, b.Constant(u32(0)), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
     SubstituteOverridesConfig cfg{};
-    cfg.map[OverrideId{1}] = 4;
+    cfg.map[OverrideId{1}] = ArrayStride();
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_THAT(result.Failure().reason,
-                testing::HasSubstr("invalid storage size (" + std::to_string(array_size) +
-                                   " bytes) when used with " +
-                                   (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
-                                   std::to_string(array_size + 4) + " bytes required)"));
+    EXPECT_THAT(
+        result.Failure().reason,
+        testing::HasSubstr("invalid storage size (" + std::to_string(array_size) +
+                           " bytes) when used with " +
+                           (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
+                           std::to_string(array_size + ArrayStride()) + " bytes required)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_SizedParam) {
+    mod.properties.Add(ir::Property::kAllowBufferTypes);
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     const bool load = std::get<4>(GetParam());
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
+
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
 
     uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
 
@@ -3339,19 +3368,18 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_SizedParam) {
     b.Append(mod.root_block, [&] {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
-        v = b.Var("v", ty.ptr(storage, ty.unsized_buffer()));
+        v = b.Var("v", ty.ptr(storage, ty.buffer(array_size)));
         v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
     auto* value = b.FunctionParam("mat", mat_ty);
-    auto* p = b.FunctionParam("p", ty.buffer(array_size));
+    auto* p = b.FunctionParam("p", ty.ptr(storage, ty.buffer(array_size), read_write));
     foo->SetParams({value, p});
     b.Append(foo->Block(), [&] {
         auto* view = b.CallExplicit(
-            ty.ptr(workgroup, ty.runtime_array(scalar_ty)), BuiltinFn::kBufferView,
-            Vector<TemplateParameter, 1>{ty.runtime_array(scalar_ty)}, p, o->Result());
-        MakeCall(view->Result(), value, b.Constant(u32(0)),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+            ty.ptr(storage, ty.runtime_array(ArrayElemType())), BuiltinFn::kBufferView,
+            Vector<TemplateParameter, 1>{ty.runtime_array(ArrayElemType())}, p, o->Result());
+        MakeCall(view, value, b.Constant(u32(0)), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
     auto* bar = b.Function("bar", ty.void_());
@@ -3363,22 +3391,30 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_SizedParam) {
     });
 
     SubstituteOverridesConfig cfg{};
-    cfg.map[OverrideId{1}] = 4;
+    cfg.map[OverrideId{1}] = ArrayStride();
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_THAT(result.Failure().reason,
-                testing::HasSubstr("invalid storage size (" + std::to_string(array_size) +
-                                   " bytes) when used with " +
-                                   (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
-                                   std::to_string(array_size + 4) + " bytes required)"));
+    EXPECT_THAT(
+        result.Failure().reason,
+        testing::HasSubstr("invalid storage size (" + std::to_string(array_size) +
+                           " bytes) when used with " +
+                           (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
+                           std::to_string(array_size + ArrayStride()) + " bytes required)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_BufferView_Result) {
+    mod.properties.Add(ir::Property::kAllowBufferTypes);
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
+
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
 
     Var* v = nullptr;
     Override* o = nullptr;
@@ -3390,14 +3426,13 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_BufferView_Result) {
     });
     auto* foo = b.Function("foo", ty.void_());
     auto* value = b.FunctionParam("mat", mat_ty);
-    auto* p = b.FunctionParam("p", ty.buffer(2 * array_size));
+    auto* p = b.FunctionParam("p", ty.ptr(storage, ty.unsized_buffer(), read_write));
     foo->SetParams({value, p});
     b.Append(foo->Block(), [&] {
-        auto* arr_ty = ty.array(scalar_ty, array_size / scalar_ty->Size() - 1);
-        auto* view = b.CallExplicit(ty.ptr(workgroup, arr_ty), BuiltinFn::kBufferView,
+        auto* arr_ty = ty.array(ArrayElemType(), array_size / ArrayStride() - 1);
+        auto* view = b.CallExplicit(ty.ptr(storage, arr_ty), BuiltinFn::kBufferView,
                                     Vector<TemplateParameter, 1>{arr_ty}, p, o->Result());
-        MakeCall(view->Result(), value, b.Constant(u32(0)),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+        MakeCall(view, value, b.Constant(u32(0)), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
     auto* bar = b.Function("bar", ty.void_());
@@ -3415,15 +3450,22 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_BufferView_Result) {
     EXPECT_THAT(result.Failure().reason,
                 testing::HasSubstr("requires more memory (" + std::to_string(array_size) +
                                    " bytes) than pointed to (" +
-                                   std::to_string(array_size - scalar_ty->Size()) + " bytes)"));
+                                   std::to_string(array_size - ArrayStride()) + " bytes)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_BufferArrayView_SizeParam) {
+    mod.properties.Add(ir::Property::kAllowBufferTypes);
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
+
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
 
     Var* v = nullptr;
     Override* o = nullptr;
@@ -3431,37 +3473,41 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_BufferArrayView_SizeParam) {
         o = b.Override("o", ty.u32());
         o->SetOverrideId({1});
         v = b.Var("v", ty.ptr(workgroup, ty.buffer(2 * array_size)));
-        v->SetBindingPoint(0, 0);
     });
     auto* foo = b.Function("foo", ty.void_());
     auto* value = b.FunctionParam("mat", mat_ty);
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
         auto* view = b.CallExplicit(
-            ty.ptr(workgroup, ty.runtime_array(scalar_ty)), BuiltinFn::kBufferArrayView,
-            Vector<TemplateParameter, 1>{ty.runtime_array(scalar_ty)}, v, 0_u, o->Result());
-        MakeCall(view->Result(), value, b.Constant(u32(0)),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+            ty.ptr(workgroup, ty.runtime_array(ArrayElemType())), BuiltinFn::kBufferArrayView,
+            Vector<TemplateParameter, 1>{ty.runtime_array(ArrayElemType())}, v, 0_u, o->Result());
+        MakeCall(view, value, b.Constant(u32(0)), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
     SubstituteOverridesConfig cfg{};
-    cfg.map[OverrideId{1}] = array_size - 4;
+    cfg.map[OverrideId{1}] = array_size - ArrayStride();
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
     EXPECT_THAT(result.Failure().reason,
                 testing::HasSubstr("requires more memory (" + std::to_string(array_size) +
-                                   " bytes) than pointed to (" + std::to_string(array_size - 4) +
-                                   " bytes)"));
+                                   " bytes) than pointed to (" +
+                                   std::to_string(array_size - ArrayStride()) + " bytes)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_Access_Array) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
-    auto* arr_ty = ty.array(scalar_ty, array_size / scalar_ty->Size() - 1);
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
+
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
+    auto* arr_ty = ty.array(ArrayElemType(), array_size / ArrayStride() - 1);
 
     Var* v = nullptr;
     Override* o = nullptr;
@@ -3476,8 +3522,7 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_Access_Array) {
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
         auto* access = b.Access(ty.ptr(storage, arr_ty), v, o->Result());
-        MakeCall(access->Result(), value, b.Constant(u32(0)),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+        MakeCall(access, value, b.Constant(u32(0)), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
@@ -3488,16 +3533,22 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_Access_Array) {
     EXPECT_THAT(result.Failure().reason,
                 testing::HasSubstr("requires more memory (" + std::to_string(array_size) +
                                    " bytes) than pointed to (" +
-                                   std::to_string(array_size - scalar_ty->Size()) + " bytes)"));
+                                   std::to_string(array_size - ArrayStride()) + " bytes)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_Access_Array_Offset) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
-    auto* arr_ty = ty.array(scalar_ty, array_size / scalar_ty->Size());
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
+
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
+    auto* arr_ty = ty.array(ArrayElemType(), array_size / ArrayStride());
 
     Var* v = nullptr;
     Override* o = nullptr;
@@ -3512,8 +3563,7 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_Access_Array_Offset) {
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
         auto* access = b.Access(ty.ptr(storage, arr_ty), v, 1_u);
-        MakeCall(access->Result(), value, o->Result(),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+        MakeCall(access, value, o->Result(), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
@@ -3521,19 +3571,25 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_Access_Array_Offset) {
     cfg.map[OverrideId{1}] = 1;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_THAT(result.Failure().reason,
-                testing::HasSubstr(
-                    "requires more memory (" + std::to_string(array_size + scalar_ty->Size()) +
-                    " bytes) than pointed to (" + std::to_string(array_size) + " bytes)"));
+    EXPECT_THAT(
+        result.Failure().reason,
+        testing::HasSubstr("requires more memory (" + std::to_string(array_size + ArrayStride()) +
+                           " bytes) than pointed to (" + std::to_string(array_size) + " bytes)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_StructMember) {
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
-    auto* arr_ty = ty.array(scalar_ty, array_size / scalar_ty->Size() - 1);
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
+
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
+    auto* arr_ty = ty.array(ArrayElemType(), array_size / ArrayStride() - 1);
 
     auto* S = ty.Struct(mod.symbols.New("S"), {
                                                   {mod.symbols.New("a"), ty.vec4u()},
@@ -3553,8 +3609,7 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_StructMember) {
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
         auto* access = b.Access(ty.ptr(storage, arr_ty), v, 1_u);
-        MakeCall(access->Result(), value, o->Result(),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+        MakeCall(access, value, o->Result(), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
@@ -3565,17 +3620,24 @@ TEST_P(SubgroupMatrixSizes, Pointer_TooSmall_StructMember) {
     EXPECT_THAT(result.Failure().reason,
                 testing::HasSubstr("requires more memory (" + std::to_string(array_size) +
                                    " bytes) than pointed to (" +
-                                   std::to_string(array_size - scalar_ty->Size()) + " bytes)"));
+                                   std::to_string(array_size - ArrayStride()) + " bytes)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_Access_Array) {
+    mod.properties.Add(ir::Property::kAllowBufferTypes);
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     const bool load = std::get<4>(GetParam());
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
-    auto* arr_ty = ty.array(scalar_ty, array_size / scalar_ty->Size());
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
+
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
+    auto* arr_ty = ty.array(ArrayElemType(), array_size / ArrayStride());
 
     Var* v = nullptr;
     Override* o = nullptr;
@@ -3593,36 +3655,42 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_Access_Array) {
             b.CallExplicit(ty.ptr(storage, ty.runtime_array(arr_ty)), BuiltinFn::kBufferView,
                            Vector<TemplateParameter, 1>{ty.runtime_array(arr_ty)}, v, o->Result());
         auto* access = b.Access(ty.ptr(storage, arr_ty), view, 1_u);
-        MakeCall(access->Result(), value, b.Constant(u32(0)),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+        MakeCall(access, value, b.Constant(u32(0)), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
     SubstituteOverridesConfig cfg{};
-    cfg.map[OverrideId{1}] = scalar_ty->Size();
+    cfg.map[OverrideId{1}] = ArrayStride();
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_THAT(result.Failure().reason,
-                testing::HasSubstr("invalid storage size (" + std::to_string(2 * array_size) +
-                                   " bytes) when used with " +
-                                   (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
-                                   std::to_string(2 * array_size + scalar_ty->Size()) +
-                                   " bytes required)"));
+    EXPECT_THAT(
+        result.Failure().reason,
+        testing::HasSubstr("invalid storage size (" + std::to_string(2 * array_size) +
+                           " bytes) when used with " +
+                           (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
+                           std::to_string(2 * array_size + ArrayStride()) + " bytes required)"));
 }
 
 TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_Access_Struct) {
+    mod.properties.Add(ir::Property::kAllowBufferTypes);
+    mod.properties.Add(ir::Property::kAllow16BitFloats);
+
     auto* type = std::get<0>(GetParam())(ty);
     const bool load = std::get<4>(GetParam());
     auto* mat_ty = MatrixType();
-    auto* scalar_ty = ScalarType();
 
-    uint32_t array_size = MinStride() * (MajorSize() - 1) + MinorSize() * type->Size();
+    if (MinStride() < ArrayStride()) {
+        return;
+    }
 
-    auto* S =
-        ty.Struct(mod.symbols.New("S"), {
-                                            {mod.symbols.New("a"), ty.vec4u()},
-                                            {mod.symbols.New("b"), ty.runtime_array(scalar_ty)},
-                                        });
+    uint32_t array_size =
+        RoundUp(ArrayStride(), MinStride() * (MajorSize() - 1) + MinorSize() * type->Size());
+
+    auto* S = ty.Struct(mod.symbols.New("S"),
+                        {
+                            {mod.symbols.New("a"), ty.vec4u()},
+                            {mod.symbols.New("b"), ty.runtime_array(ArrayElemType())},
+                        });
 
     Var* v = nullptr;
     Override* o = nullptr;
@@ -3636,12 +3704,10 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_Access_Struct) {
     auto* value = b.FunctionParam("mat", mat_ty);
     foo->SetParams({value});
     b.Append(foo->Block(), [&] {
-        auto* view =
-            b.CallExplicit(ty.ptr(storage, S), BuiltinFn::kBufferView,
-                           Vector<TemplateParameter, 1>{ty.runtime_array(scalar_ty)}, v, 0_u);
-        auto* access = b.Access(ty.ptr(storage, ty.runtime_array(scalar_ty)), view, 1_u);
-        MakeCall(access->Result(), value, o->Result(),
-                 b.Constant(u32(MinStride() / scalar_ty->Size())));
+        auto* view = b.CallExplicit(ty.ptr(storage, S), BuiltinFn::kBufferView,
+                                    Vector<TemplateParameter, 1>{S}, v, 0_u);
+        auto* access = b.Access(ty.ptr(storage, ty.runtime_array(ArrayElemType())), view, 1_u);
+        MakeCall(access, value, o->Result(), b.Constant(u32(MinStride() / ArrayStride())));
         b.Return(foo);
     });
 
@@ -3649,12 +3715,12 @@ TEST_P(SubgroupMatrixSizes, Storage_TooSmall_BufferView_Access_Struct) {
     cfg.map[OverrideId{1}] = 1;
     auto result = RunWithFailure(SubstituteOverrides, cfg);
     ASSERT_NE(result, Success);
-    EXPECT_THAT(result.Failure().reason,
-                testing::HasSubstr("invalid storage size (" + std::to_string(array_size + 16) +
-                                   " bytes) when used with " +
-                                   (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
-                                   std::to_string(array_size + scalar_ty->Size() + 16) +
-                                   " bytes required)"));
+    EXPECT_THAT(
+        result.Failure().reason,
+        testing::HasSubstr("invalid storage size (" + std::to_string(array_size + 16) +
+                           " bytes) when used with " +
+                           (load ? "subgroupMatrixLoad" : "subgroupMatrixStore") + " (" +
+                           std::to_string(array_size + ArrayStride() + 16) + " bytes required)"));
 }
 
 // Only worth testing one type of each size.
@@ -3666,7 +3732,12 @@ INSTANTIATE_TEST_SUITE_P(
                      testing::Values(8, 16),
                      testing::Values(true, false),
                      testing::Values(true, false),
-                     testing::Values(true, false)));
+                     testing::Values(true, false),
+                     testing::Values(TypeBuilder<f16>,
+                                     TypeBuilder<u32>,
+                                     TypeBuilder<vec2i>,
+                                     TypeBuilder<vec3f>,
+                                     TypeBuilder<vec4u>)));
 
 }  // namespace
 }  // namespace tint::core::ir::transform

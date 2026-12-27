@@ -39,6 +39,7 @@
 
 // For security info
 #include "chrome/browser/extensions/extension_tab_util.h"
+#include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/page_info/chrome_page_info_delegate.h"
 #include "chrome/browser/ui/page_info/page_info_infobar_delegate.h"
@@ -47,7 +48,6 @@
 #include "chrome/browser/ui/views/site_data/page_specific_site_data_dialog_controller.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/infobars/content/content_infobar_manager.h"
-#include "components/security_state/content/security_state_tab_helper.h"
 #include "net/cert/cert_status_flags.h"
 #include "net/cert/x509_certificate.h"
 
@@ -1303,9 +1303,12 @@ SitePermissionsGetSecurityInfoFunction::Run() {
 
   vivaldi::site_permissions::SecurityInfo security_info;
 
-  // Get security state from the tab helper.
-  auto* helper = SecurityStateTabHelper::FromWebContents(web_contents);
-  if (!helper) {
+  // Get security state from the Chrome Security State.
+  auto visible_security_state =
+      VivaldiBrowserComponentWrapper::GetInstance()
+          ->VivaldiGetBrowserVisibleSecurityState(web_contents);
+
+  if (!visible_security_state) {
     // Tab doesn't have security state yet, return defaults.
     security_info.connection_status =
         vivaldi::site_permissions::ConnectionStatus::kUnencrypted;
@@ -1315,8 +1318,6 @@ SitePermissionsGetSecurityInfoFunction::Run() {
     security_info.is_secure = false;
     return RespondNow(ArgumentList(Results::Create(std::move(security_info))));
   }
-
-  auto visible_security_state = helper->GetVisibleSecurityState();
 
   // Map connection status based on certificate and cert_status.
   if (visible_security_state->certificate &&
@@ -1360,7 +1361,9 @@ SitePermissionsGetSecurityInfoFunction::Run() {
         visible_security_state->certificate->issuer().GetDisplayName();
   }
 
-  auto malicious_state = helper->GetMaliciousContentStatus();
+  auto malicious_state =
+      VivaldiBrowserComponentWrapper::GetInstance()
+          ->VivaldiGetBrowserMaliciousContentStatus(web_contents);
   security_info.safe_browsing_status = toSafeBrowsingStatus(malicious_state);
 
   return RespondNow(ArgumentList(Results::Create(std::move(security_info))));
@@ -1545,14 +1548,11 @@ SitePermissionsShowCertificateDialogFunction::Run() {
     return RespondNow(Error("WebContents not available"));
   }
 
-  // Get the certificate from security state.
-  auto* helper = SecurityStateTabHelper::FromWebContents(web_contents);
-  if (!helper) {
-    return RespondNow(Error("No security information available"));
-  }
+  // Get security state from the Chrome Security State.
+  auto visible_security_state =
+      chrome_security_state::GetVisibleSecurityState(web_contents);
 
-  auto visible_security_state = helper->GetVisibleSecurityState();
-  if (!visible_security_state->certificate) {
+  if (!visible_security_state || !visible_security_state->certificate) {
     return RespondNow(Error("No certificate available for this page"));
   }
 

@@ -232,7 +232,8 @@ void VivaldiDesktopWindowTreeHostWin::Init(
 
   if (base::win::GetVersion() >= base::win::Version::WIN10) {
     // VirtualDesktopManager isn't supported pre Win-10.
-    virtual_desktop_helper_ = new VivaldiVirtualDesktopHelper(params.workspace);
+    virtual_desktop_helper_ =
+        base::MakeRefCounted<VivaldiVirtualDesktopHelper>(params.workspace);
     virtual_desktop_helper_->Init(GetHWND());
   }
 }

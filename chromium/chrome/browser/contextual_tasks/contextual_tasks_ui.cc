@@ -31,6 +31,7 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_page_handler.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_ui_post_rearchitecture.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
@@ -42,8 +43,6 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
-#include "chrome/browser/themes/theme_service.h"
-#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -59,6 +58,7 @@
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
+#include "components/contextual_search/contextual_search_service.h"
 #include "components/contextual_tasks/public/context_decoration_params.h"
 #include "components/contextual_tasks/public/contextual_task.h"
 #include "components/contextual_tasks/public/features.h"
@@ -70,6 +70,7 @@
 #include "components/omnibox/browser/aim_eligibility_service.h"
 #include "components/omnibox/common/composebox_features.h"
 #include "components/omnibox/common/logger.h"
+#include "components/omnibox/common/omnibox_features.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/signin/public/base/consent_level.h"
@@ -87,6 +88,7 @@
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
 #include "content/public/common/content_features.h"
+#include "extensions/buildflags/buildflags.h"
 #include "google_apis/gaia/gaia_constants.h"
 #include "google_apis/gaia/google_service_auth_error.h"
 #include "net/base/backoff_entry.h"
@@ -97,6 +99,8 @@
 #include "third_party/lens_server_proto/aim_communication.pb.h"
 #include "ui/base/device_form_factor.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/ui_base_features.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/webui/buildflags.h"
 #include "ui/webui/tracked_element/tracked_element_handler_document_singleton.h"
@@ -104,12 +108,10 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/flags/android/chrome_feature_list.h"
-#endif
-
-#include "components/omnibox/common/omnibox_features.h"
-
-#if !BUILDFLAG(IS_ANDROID)
+#else
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/lens/lens_overlay_controller.h"
+#include "chrome/browser/ui/lens/lens_query_flow_router.h"
 #include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
 #include "chrome/browser/ui/views/user_education/browser_help_bubble.h"
@@ -132,65 +134,33 @@
 
 namespace {
 
-BrowserWindowInterface* FromWebContents(content::WebContents* web_contents) {
-  return webui::GetBrowserWindowInterface(web_contents);
-}
-
 void UpdateDarkModePreferenceFromUrl(content::WebContents* wc,
-                                     const GURL& url) {
+                                     const GURL& url,
+                                     Profile* profile) {
+#if !BUILDFLAG(IS_ANDROID)
+  bool use_dark = contextual_tasks::ShouldUseDarkMode(profile, url);
+#else
   std::optional<bool> is_dark_mode = contextual_tasks::GetDarkModeFromUrl(url);
-  if (is_dark_mode.has_value()) {
-    blink::web_pref::WebPreferences prefs = wc->GetOrCreateWebPreferences();
-    prefs.preferred_color_scheme =
-        is_dark_mode.value() ? blink::mojom::PreferredColorScheme::kDark
-                             : blink::mojom::PreferredColorScheme::kLight;
-    wc->SetWebPreferences(prefs);
-  } else {
-    blink::web_pref::WebPreferences prefs = wc->GetOrCreateWebPreferences();
-    ui::ColorProviderKey::ColorMode browser_color_scheme = wc->GetColorMode();
-    prefs.preferred_color_scheme =
-        browser_color_scheme == ui::ColorProviderKey::ColorMode::kLight
-            ? blink::mojom::PreferredColorScheme::kLight
-            : blink::mojom::PreferredColorScheme::kDark;
-    wc->SetWebPreferences(prefs);
-  }
+  bool use_dark = is_dark_mode.value_or(wc->GetColorMode() ==
+                                        ui::ColorProviderKey::ColorMode::kDark);
+#endif
+  blink::web_pref::WebPreferences prefs = wc->GetOrCreateWebPreferences();
+  prefs.preferred_color_scheme =
+      use_dark ? blink::mojom::PreferredColorScheme::kDark
+               : blink::mojom::PreferredColorScheme::kLight;
+  wc->SetWebPreferences(prefs);
 }
 
 bool IsUserFeedbackAllowed(Profile* profile) {
-  bool is_user_feedback_allowed = true;
 #if BUILDFLAG(IS_ANDROID)
-  if (base::FeatureList::IsEnabled(
-          chrome::android::kUserFeedbackAllowedPolicy)) {
-    is_user_feedback_allowed =
-        profile->GetPrefs()->GetBoolean(prefs::kUserFeedbackAllowed);
-  }
+  return profile->GetPrefs()->GetBoolean(prefs::kUserFeedbackAllowed);
+#else
+  return true;
 #endif
-  return is_user_feedback_allowed;
 }
 
 std::string GetEncodedHandshakeMessage() {
-  lens::ClientToAimMessage message;
-  lens::HandshakePing* ping = message.mutable_handshake_ping();
-  ping->add_capabilities(lens::FeatureCapability::DEFAULT);
-  ping->add_capabilities(lens::FeatureCapability::OPEN_THREADS_VIEW);
-  ping->add_capabilities(lens::FeatureCapability::COBROWSING_DISPLAY_CONTROL);
-  if (base::FeatureList::IsEnabled(
-          contextual_tasks::kContextualTasksContextLibrary)) {
-    ping->add_capabilities(lens::FeatureCapability::THREAD_CONTEXT_LIBRARY);
-  }
-  if (base::FeatureList::IsEnabled(
-          contextual_tasks::kEnableNotifyZeroStateRenderedCapability)) {
-    ping->add_capabilities(lens::FeatureCapability::NOTIFY_ZERO_STATE_RENDERED);
-  }
-  if (contextual_tasks::ShouldEnableLockAndUnlockInputCapability()) {
-    ping->add_capabilities(lens::FeatureCapability::UNLOCK_INPUT);
-    ping->add_capabilities(lens::FeatureCapability::LOCK_INPUT);
-  }
-
-  const size_t size = message.ByteSizeLong();
-  std::vector<uint8_t> serialized_message(size);
-  message.SerializeToArray(&serialized_message[0], size);
-  return base::Base64Encode(serialized_message);
+  return base::Base64Encode(contextual_tasks::GetSerializedHandshakeMessage());
 }
 
 void AddDefaultZeroStateStrings(base::DictValue& dict) {
@@ -266,6 +236,24 @@ void AddContextMenuItemEligibilityLoadTimeData(base::DictValue& dict,
   }
 }
 
+std::string EntryPointToString(omnibox::ChromeAimEntryPoint entry_point) {
+  switch (entry_point) {
+    case omnibox::DESKTOP_CHROME_COBROWSE_TOOLBAR_BUTTON:
+    case omnibox::DESKTOP_CHROME_COBROWSE_PINNED_TOOLBAR_BUTTON:
+      return "toolbar";
+    case omnibox::DESKTOP_CHROME_COBROWSE_OMNIBOX_ACTION:
+      return "omnibox_action";
+    case omnibox::DESKTOP_CHROME_COBROWSE_OMNIBOX_TAB_SEARCH:
+      return "omnibox_tab_search";
+    case omnibox::DESKTOP_CHROME_COBROWSE_OMNIBOX_CONTEXTUAL_SUGGESTION:
+      return "omnibox_contextual_suggestion";
+    case omnibox::DESKTOP_CHROME_COBROWSE_OMNIBOX_POPUP_BUTTON:
+      return "omnibox_popup_button";
+    default:
+      return "unknown";
+  }
+}
+
 }  // namespace
 
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContextualTasksUI,
@@ -307,9 +295,7 @@ bool ContextualTasksUI::AreUrlsEqual(const GURL& a, const GURL& b) {
 }
 
 ContextualTasksUI::ContextualTasksUI(content::WebUI* web_ui)
-    : ui::MojoWebUIController(web_ui,
-                              /*enable_chrome_send=*/true,
-                              /*enable_chrome_histograms=*/true),
+    : contextual_tasks::ContextualTasksUIBase(web_ui),
       auto_suggestion_manager_(
           std::make_unique<
               contextual_tasks::ContextualTasksAutoSuggestionManager>()),
@@ -385,23 +371,16 @@ ContextualTasksUI::ContextualTasksUI(content::WebUI* web_ui)
     }
   }
 
+  const GURL& url = web_ui->GetWebContents()->GetVisibleURL();
 #if !BUILDFLAG(IS_ANDROID)
-  GURL url = web_ui->GetWebContents()->GetVisibleURL();
-  // Incognito browsers always use dark mode. This is checked explicitly
-  // because the ThemeService only tracks the parent profile's theme.
-  // See BrowserWidget::GetColorProviderKey() in
-  // chrome/browser/ui/views/frame/browser_widget.cc.
-  bool is_dark_mode =
-      ThemeServiceFactory::GetForProfile(profile)->BrowserUsesDarkColors() ||
-      profile->IsOffTheRecord();
-  is_dark_mode =
-      contextual_tasks::GetDarkModeFromUrl(url).value_or(is_dark_mode);
+  bool is_dark_mode = contextual_tasks::ShouldUseDarkMode(profile, url);
   source->AddBoolean("darkMode", is_dark_mode);
 #else
   bool is_dark_mode = web_ui->GetWebContents()->GetColorMode() ==
                       ui::ColorProviderKey::ColorMode::kDark;
   source->AddBoolean("darkMode", is_dark_mode);
 #endif
+  UpdateDarkModePreferenceFromUrl(web_ui->GetWebContents(), url, profile);
 
   // Overwrite searchbox strings with actual session state if composebox is
   // enabled.
@@ -416,6 +395,18 @@ ContextualTasksUI::ContextualTasksUI(content::WebUI* web_ui)
   source->AddLocalizedStrings(SearchboxHandler::GetWebUIDataSourceDict(
       profile, {.enable_voice_search = true,
                 .session_allows_drag_and_drop = session_allows_drag_and_drop}));
+#if !BUILDFLAG(IS_ANDROID)
+  std::optional<lens::LensOverlayInvocationSource> invocation_source;
+  if (auto* browser = GetBrowser()) {
+    if (auto* active_tab = browser->GetActiveTabInterface()) {
+      if (auto* controller = LensSearchController::From(active_tab)) {
+        invocation_source = controller->invocation_source();
+      }
+    }
+  }
+  source->AddBoolean("clearAllInputsWhenSubmittingQuery",
+                     ShouldClearAllInputsOnSubmit(invocation_source));
+#endif
 #endif  // BUILDFLAG(ENABLE_WEBUI_CONTEXTUAL_TASKS_COMPOSEBOX)
 
   // Determine and cache tab input support on initialization.
@@ -427,6 +418,8 @@ ContextualTasksUI::ContextualTasksUI(content::WebUI* web_ui)
   // mid-session, avoiding a jarring user experience.
   is_contextual_tasks_eligible_on_init_ =
       contextual_tasks::EntryPointEligibilityManager::IsEligible(profile);
+  is_signed_in_on_page_load_ =
+      ui_service_ && ui_service_->IsSignedInToBrowserWithValidCredentials();
 
 #if !BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   auto bindings = web_ui->GetBindings();
@@ -452,56 +445,19 @@ ContextualTasksUI::ContextualTasksUI(content::WebUI* web_ui)
       this, std::move(tracked_element_ids));
 }
 
-ContextualTasksUI::~ContextualTasksUI() {
-  if (ui_service_) {
-    ui_service_->OnWebUIDestroyed(GetBrowser(), task_id_);
-  }
-}
+ContextualTasksUI::~ContextualTasksUI() = default;
 
 content::WebUIDataSource* ContextualTasksUI::RegisterWebUIDataSource(
     Profile* profile) {
-#if BUILDFLAG(ENABLE_WEBUI_CONTEXTUAL_TASKS_COMPOSEBOX)
-  content::URLDataSource::Add(profile,
-                              std::make_unique<SanitizedImageSource>(profile));
-  content::URLDataSource::Add(
-      profile, std::make_unique<FaviconSource>(
-                   profile, chrome::FaviconUrlFormat::kFavicon2));
-#endif
-
-  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
-      profile, chrome::kChromeUIContextualTasksHost);
-  webui::SetupWebUIDataSource(source, kContextualTasksResources,
-                              IDR_CONTEXTUAL_TASKS_CONTEXTUAL_TASKS_HTML);
-
-  // TODO(447633840): This is a placeholder URL until the real page is ready.
-  source->OverrideContentSecurityPolicy(
-      network::mojom::CSPDirectiveName::ChildSrc,
-      "child-src 'self' https://*.google.com;");
-  source->OverrideContentSecurityPolicy(
-      network::mojom::CSPDirectiveName::MediaSrc,
-      "media-src blob: data: 'self';");
-
-#if !BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  source->AddResourcePaths(kGuestViewSharedResources);
-#endif  // !BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  content::WebUIDataSource* source =
+      contextual_tasks::ContextualTasksUIBase::RegisterWebUIDataSource(profile);
+  source->AddLocalizedStrings(GetContextualTasksLoadTimeData(profile));
 
 #if !BUILDFLAG(IS_ANDROID)
+  // Exposes shared components under "shared/*" (e.g.,
+  // shared/permission_chip.js)
   source->AddResourcePaths(kWebuiToolbarSharedResources);
-  WebUIToolbarLayoutCssHelper::SetAsRequestFilter(source);
 #endif
-
-  // Add strings.js
-  source->UseStringsJs();
-
-  // Set up chrome://contextual-tasks/internals debug UI.
-  source->AddResourcePath(
-      "internals",
-      IDR_CONTEXTUAL_TASKS_INTERNALS_CONTEXTUAL_TASKS_INTERNALS_HTML);
-  source->AddResourcePath(
-      "internals/",
-      IDR_CONTEXTUAL_TASKS_INTERNALS_CONTEXTUAL_TASKS_INTERNALS_HTML);
-
-  source->AddLocalizedStrings(GetContextualTasksLoadTimeData(profile));
 
   return source;
 }
@@ -520,6 +476,7 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
       {"continueThread", IDS_CONTEXTUAL_TASKS_CONTINUE_THREAD_MESSAGE},
       {"feedback", IDS_LENS_SEND_FEEDBACK},
       {"help", IDS_CONTEXTUAL_TASKS_MENU_HELP},
+      {"learnMore", IDS_LEARN_MORE},
       {"moreOptionsTooltip",
        IDS_CONTEXTUAL_TASKS_SIDE_PANEL_MORE_OPTIONS_TOOL_TIP},
       {"myActivity", IDS_CONTEXTUAL_TASKS_MENU_MY_ACTIVITY},
@@ -537,8 +494,6 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
       {"onboardingLink", IDS_CONTEXTUAL_TASKS_FIRST_RUN_EXPERIENCE_LEARN_MORE},
       {"onboardingAcceptButton",
        IDS_CONTEXTUAL_TASKS_FIRST_RUN_EXPERIENCE_ACCEPT_BUTTON},
-      {"lensSearchTooltipTitle", IDS_LENS_COBROWSE_IPH_HEADER},
-      {"lensSearchTooltipBody", IDS_LENS_COBROWSE_IPH_DESCRIPTION},
       {"oauthErrorDialogTitle", IDS_CONTEXTUAL_TASKS_OAUTH_ERROR_DIALOG_TITLE},
       {"oauthErrorDialogBody", IDS_CONTEXTUAL_TASKS_OAUTH_ERROR_DIALOG_BODY},
       {"oauthErrorDialogReloadButton",
@@ -553,6 +508,11 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
       {"composeboxHintTextLensOverlay",
        IDS_LENS_COMPOSEBOX_HINT_TEXT_SELECT_PAGE},
 #endif
+      {"lensRegionChipLabel", IDS_CONTEXTUAL_TASKS_LENS_REGION_CHIP_LABEL},
+      {"lensRegionChipDismissLabel",
+       IDS_CONTEXTUAL_TASKS_LENS_REGION_CHIP_DISMISS_LABEL},
+      {"lensRegionChipDismissA11yLabel",
+       IDS_CONTEXTUAL_TASKS_LENS_REGION_CHIP_DISMISS_LABEL},
   };
 
   for (const auto& str : kLocalizedStrings) {
@@ -565,6 +525,7 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
   dict.Merge(SearchboxHandler::GetWebUIDataSourceDict(
       profile, {.enable_voice_search = true,
                 .session_allows_drag_and_drop = session_allows_drag_and_drop}));
+  dict.Set("composeboxSmartTabSharingSupported", !BUILDFLAG(IS_ANDROID));
 #endif  // BUILDFLAG(ENABLE_WEBUI_CONTEXTUAL_TASKS_COMPOSEBOX)
 
   int stsDefaultOnHeaderId = IDS_STS_IPH_DEFAULT_ON_HEADER;
@@ -604,6 +565,8 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
 
   dict.Set("onboardingLinkUrl",
            contextual_tasks::GetContextualTasksOnboardingTooltipHelpUrl());
+  dict.Set("askGHelpUrl",
+           contextual_tasks::GetContextualTasksTabHelpUrl());
   dict.Set("composeboxImageFileTypes",
            contextual_tasks::kContextualTasksNextboxImageFileTypes.Get());
   dict.Set("composeboxAttachmentFileTypes",
@@ -628,9 +591,6 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
   dict.Set("composeboxFileMaxSize",
            contextual_tasks::kContextualTasksNextboxMaxFileSize.Get());
   dict.Set("composeboxShowTypedSuggest", false);
-  dict.Set("useContextualTasksComposeboxFork",
-           base::FeatureList::IsEnabled(
-               contextual_tasks::kContextualTasksComposeboxFork));
   dict.Set("composeboxShowZps",
            contextual_tasks::GetIsContextualTasksSuggestionsEnabled());
   dict.Set("composeboxShowImageSuggest",
@@ -644,10 +604,12 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
   dict.Set(
       "composeboxSkillsEnabled",
       base::FeatureList::IsEnabled(omnibox::kComposeboxSkillsContextualTasks));
-  dict.Set("enablePinButton",
-           contextual_tasks::IsContextualTasksPinButtonInToolbarEnabled());
+  const bool is_pinning_eligible =
+      contextual_tasks::EntryPointEligibilityManager::IsPinningEligible(
+          profile);
+  dict.Set("enablePinButton", is_pinning_eligible);
   dict.Set("isSidePanelPinned",
-           contextual_tasks::IsContextualTasksPinButtonInToolbarEnabled() &&
+           is_pinning_eligible &&
                contextual_tasks::GetEffectivePinState(profile));
   dict.Set("showOnboardingTooltip",
            base::FeatureList::IsEnabled(
@@ -664,14 +626,6 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
           contextual_tasks::kContextualTasksOnboardingTooltipDismissedCount) <
           contextual_tasks::GetContextualTasksOnboardingTooltipDismissedCap());
   dict.Set(
-      "isLensSearchTooltipDismissCountBelowCap",
-      profile->GetPrefs()->GetInteger(
-          contextual_tasks::kContextualTasksLensSearchTooltipDismissedCount) <
-          contextual_tasks::GetContextualTasksLensSearchTooltipDismissedCap());
-  dict.Set("lensSearchTooltipSessionImpressionCap",
-           contextual_tasks::
-               GetContextualTasksLensSearchTooltipSessionImpressionCap());
-  dict.Set(
       "isAskGTooltipDismissCountBelowCap",
       profile->GetPrefs()->GetInteger(
           contextual_tasks::kContextualTasksAskGTooltipDismissedCount) <
@@ -680,6 +634,8 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
            contextual_tasks::
                GetContextualTasksAskGTooltipSessionImpressionCap());
   dict.Set("askGCoBrowseEnabled", omnibox::kAskGCoBrowse.Get());
+  dict.Set("clearAllInputsWhenSubmittingQuery",
+           ShouldClearAllInputsOnSubmit(std::nullopt));
   dict.Set("contextualTasksSidePanelRearchitectureEnabled",
            contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled());
 
@@ -699,11 +655,13 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
            contextual_tasks::GetEnableNativeZeroStateSuggestions());
 
   AddContextMenuItemEligibilityLoadTimeData(dict, profile);
-  dict.Set("composeboxShowLensSearchChip", false);
+  dict.Set("composeboxShowChip", false);
   dict.Set("composeboxShowContextMenuTabPreviews", false);
   dict.Set("composeboxContextMenuEnableMultiTabSelection", true);
   dict.Set("composeboxContextMenuEnableTabDeselection",
            omnibox::IsTabDeselectionInComposeboxEnabled());
+  dict.Set("composeboxContextMenuTooltipsEnabled",
+           omnibox::IsContextMenuTooltipsInComposeboxEnabled());
   dict.Set("enableGhostLoader", contextual_tasks::GetIsGhostLoaderEnabled());
   dict.Set("forceBasicModeIfOpeningThreadHistory",
            contextual_tasks::ShouldForceBasicModeIfOpeningThreadHistory());
@@ -716,7 +674,17 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
   dict.Set("windowTrackingEnabled",
            contextual_tasks::GetIsContextualTasksWindowTrackingEnabled());
   dict.Set("supportsLensButtonInComposebox", !BUILDFLAG(IS_ANDROID));
-  dict.Set("isSystemVoiceSearchEnabled", !!BUILDFLAG(IS_ANDROID));
+  // Android delegates voice search to the platform recognition activity.
+  // Large-screen Android can opt into the in-panel WebUI voice search UI
+  // instead; phone Clank always stays on the platform path.
+  const bool use_webui_voice_search =
+      contextual_tasks::IsAndroidLargeFormFactor() &&
+      contextual_tasks::
+          GetIsContextualTasksWebUiVoiceSearchDesktopAndroidEnabled();
+  dict.Set("isSystemVoiceSearchEnabled",
+           !!BUILDFLAG(IS_ANDROID) && !use_webui_voice_search);
+  // Drives audio wave simulation in the WebUI voice search UI in side panel.
+  dict.Set("androidSpeechRecognition", use_webui_voice_search);
   dict.Set("isUserFeedbackAllowed", IsUserFeedbackAllowed(profile));
   dict.Set("enableComposeboxJumpFix",
            contextual_tasks::GetEnableComposeboxJumpFix());
@@ -726,8 +694,7 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
            base::FeatureList::IsEnabled(
                contextual_tasks::kContextualTasksHideMenuOnAiPage));
   dict.Set("contextualTasksUnboundedMenuEnabled",
-           base::FeatureList::IsEnabled(
-               contextual_tasks::kContextualTasksUnboundedMenu));
+           contextual_tasks::IsContextualTasksUnboundedMenuEnabled());
   dict.Set(
       "contextualTasksEnableSpatialModelToolbarLayout",
       contextual_tasks::GetContextualTasksSpatialModelToolbarLayoutEnabled());
@@ -747,13 +714,10 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
           ContextualSearchSourceToString(
               contextual_search::ContextualSearchSource::kContextualTasks));
 #if !BUILDFLAG(IS_ANDROID)
-  // Incognito browsers always use dark mode. This is checked explicitly
-  // because the ThemeService only tracks the parent profile's theme.
-  // See BrowserWidget::GetColorProviderKey() in
-  // chrome/browser/ui/views/frame/browser_widget.cc.
-  bool is_dark_mode =
-      ThemeServiceFactory::GetForProfile(profile)->BrowserUsesDarkColors() ||
-      profile->IsOffTheRecord();
+  bool is_dark_mode = contextual_tasks::ShouldUseDarkMode(profile);
+#else
+  bool is_dark_mode = false;
+#endif
   dict.Set("darkMode", is_dark_mode);
   dict.Set("protectedErrorPageTopLine",
            l10n_util::GetStringUTF16(
@@ -761,12 +725,6 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
   dict.Set("protectedErrorPageBottomLine",
            l10n_util::GetStringUTF16(
                IDS_SIDE_PANEL_LENS_OVERLAY_PROTECTED_PAGE_ERROR_SECOND_LINE));
-#else
-  bool is_dark_mode = false;
-  dict.Set("darkMode", is_dark_mode);
-  dict.Set("protectedErrorPageTopLine", "string");
-  dict.Set("protectedErrorPageBottomLine", "string");
-#endif
 
   dict.Set("userAgentSuffix",
            contextual_tasks::GetContextualTasksUserAgentSuffix());
@@ -775,8 +733,9 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
   dict.Set("isSmallDeviceFormFactor",
            ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_PHONE);
 
+  auto forced_host = contextual_tasks::GetForcedEmbeddedPageHost();
   dict.Set("forcedEmbeddedPageHost",
-           contextual_tasks::GetForcedEmbeddedPageHost());
+           forced_host ? forced_host->ToString() : "");
   dict.Set("contextualTasksSignInDomains",
            base::JoinString(contextual_tasks::GetContextualTasksSignInDomains(),
                             ","));
@@ -795,11 +754,6 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
       "energyEffectEnabled",
       base::FeatureList::IsEnabled(contextual_tasks::kEnergyEffectInNextbox));
 
-  dict.Set("useStratusDarkModeColors",
-           contextual_tasks::ShouldUseStratusDarkModeColors());
-  dict.Set(
-      "useStratusDarkModeColorsAttr",
-      contextual_tasks::ShouldUseStratusDarkModeColors() ? "true" : "false");
 
   dict.Set("smartTabSharingEnabled",
            contextual_tasks::ContextualTasksContextService::
@@ -809,9 +763,30 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
       "enableContextManagementInComposebox",
       base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox));
 
+  dict.Set("webuiRoundedIconsAttribute",
+           features::IsWebUIRoundedIconsEnabled() ? "webui-rounded-icons" : "");
+
   AddZeroStateStrings(dict, profile);
 
   return dict;
+}
+
+// static
+bool ContextualTasksUI::ShouldClearAllInputsOnSubmit(
+    std::optional<lens::LensOverlayInvocationSource> invocation_source) {
+#if !BUILDFLAG(IS_ANDROID)
+  if (invocation_source.has_value() &&
+      invocation_source.value() ==
+          lens::LensOverlayInvocationSource::kOmniboxPageAction) {
+    return false;
+  }
+#endif
+  // If context management in composebox is enabled, do not wipe restored tabs
+  // on submit.
+  if (base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox)) {
+    return false;
+  }
+  return true;
 }
 
 void ContextualTasksUI::CreatePageHandler(
@@ -830,10 +805,12 @@ void ContextualTasksUI::CreatePageHandler(
 #if !BUILDFLAG(IS_ANDROID)
   // Determine if the Lens overlay is showing when the page is created.
   if (auto* browser = GetBrowser()) {
-    if (auto* controller = LensSearchController::FromTabWebContents(
-            browser->GetTabStripModel()->GetActiveWebContents())) {
-      OnLensOverlayStateChanged(controller->IsShowingUI(),
-                                controller->invocation_source());
+    if (auto* tab = browser->GetActiveTabInterface()) {
+      if (auto* controller =
+              LensSearchController::FromTabWebContents(tab->GetContents())) {
+        OnLensOverlayStateChanged(controller->IsShowingUI(),
+                                  controller->invocation_source());
+      }
     }
   }
 #endif
@@ -848,6 +825,9 @@ void ContextualTasksUI::CreatePageHandler(
     }
     PushTaskDetailsToPage(task_id_, url,
                           /*replace_navigation_entry=*/true);
+  }
+  if (GetThreadTitle().has_value()) {
+    page_->SetThreadTitle(*GetThreadTitle());
   }
   OnInitComplete();
 }
@@ -875,6 +855,7 @@ const std::optional<base::Uuid>& ContextualTasksUI::GetTaskId() {
 }
 
 void ContextualTasksUI::SetTaskId(std::optional<base::Uuid> id) {
+  const bool task_changed = (id != task_id_);
   // Only clear restored tabs if the task has changed or no id exists.
   if (base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox)) {
     if ((id.has_value() && task_id_.has_value() &&
@@ -882,13 +863,13 @@ void ContextualTasksUI::SetTaskId(std::optional<base::Uuid> id) {
         !id.has_value()) {
       OnRestoredTabsFetched({});
     }
-    if (id != task_id_) {
+    if (task_changed) {
       is_history_thread_loading_ = id.has_value();
     }
   }
   task_id_ = id;
   // Initialize input state once task id is available.
-  if (composebox_handler_) {
+  if (composebox_handler_ && task_changed) {
     composebox_handler_->InitializeInputStateModel();
   }
 }
@@ -910,13 +891,13 @@ void ContextualTasksUI::SetThreadId(std::optional<std::string> id) {
 }
 
 const std::optional<std::string>& ContextualTasksUI::GetThreadTitle() {
-  return thread_title_;
+  return ContextualTasksUIBase::GetThreadTitle();
 }
 
 void ContextualTasksUI::SetThreadTitle(std::optional<std::string> title) {
-  thread_title_ = title;
+  ContextualTasksUIBase::SetThreadTitle(std::move(title));
   if (page_) {
-    page_->SetThreadTitle(thread_title_.value_or(std::string()));
+    page_->SetThreadTitle(GetThreadTitle().value_or(std::string()));
   }
 }
 
@@ -932,20 +913,36 @@ void ContextualTasksUI::SetInNlm(bool in_nlm) {
   }
 }
 
+bool ContextualTasksUI::IsCoBrowseOmniboxAction() const {
+  if (!omnibox::kAskGCoBrowseWithVisualSelection.Get()) {
+    return false;
+  }
+  if (!ui_service_ || !task_id_.has_value()) {
+    return false;
+  }
+  return ui_service_->GetInitialEntryPointForTask(task_id_.value()) ==
+         omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_OMNIBOX_ACTION;
+}
+
 void ContextualTasksUI::SetIsAiPage(bool is_ai_page) {
-  if (page_) {
-    page_->OnAiPageStatusChanged(is_ai_page);
+  ContextualTasksUIBase::SetIsAiPage(is_ai_page);
+
+  if (contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()) {
+    return;
   }
 
-  // When AI page is first loaded, close the Lens overlay if it's open.
-  if (is_ai_page && !was_ai_page_) {
+  // When AI page is first loaded, close the Lens overlay if it's open,
+  // unless opened for Omnibox Co-Browse visual selection.
+  if (is_ai_page && !was_ai_page_ && !IsCoBrowseOmniboxAction()) {
     auto* browser = GetBrowser();
     if (browser) {
 #if !BUILDFLAG(IS_ANDROID)
-      if (auto* controller = LensSearchController::FromTabWebContents(
-              browser->GetTabStripModel()->GetActiveWebContents())) {
-        controller->CloseLensAsync(
-            lens::LensOverlayDismissalSource::kContextualTasksQuerySubmitted);
+      if (auto* tab = browser->GetActiveTabInterface()) {
+        if (auto* controller =
+                LensSearchController::FromTabWebContents(tab->GetContents())) {
+          controller->CloseLensAsync(
+              lens::LensOverlayDismissalSource::kContextualTasksQuerySubmitted);
+        }
       }
 #endif
     }
@@ -980,11 +977,6 @@ bool ContextualTasksUI::IsInitComplete() {
 }
 
 void ContextualTasksUI::OnInitComplete() {
-  if (task_id_ && ui_service_) {
-    ui_service_->OnWebUIReady(GetBrowser(), *task_id_,
-                              web_ui()->GetWebContents());
-  }
-
   for (auto& observer : observers_) {
     observer.OnInitComplete();
   }
@@ -1013,21 +1005,11 @@ bool ContextualTasksUI::IsShownInTab() {
 }
 
 BrowserWindowInterface* ContextualTasksUI::GetBrowser() {
-  content::WebContents* web_contents = web_ui()->GetWebContents();
-  BrowserWindowInterface* window = FromWebContents(web_contents);
-  if (window) {
-    return window;
-  }
-  tabs::TabInterface* tab =
-      tabs::TabInterface::MaybeGetFromContents(web_contents);
-  if (tab) {
-    return tab->GetBrowserWindowInterface();
-  }
-  return nullptr;
+  return ContextualTasksUIBase::GetBrowser();
 }
 
 Profile* ContextualTasksUI::GetProfile() {
-  return Profile::FromWebUI(web_ui());
+  return ContextualTasksUIBase::GetProfile();
 }
 
 contextual_tasks::ContextualTasksAutoSuggestionManager*
@@ -1036,7 +1018,7 @@ ContextualTasksUI::GetAutoSuggestionManager() {
 }
 
 content::WebContents* ContextualTasksUI::GetWebUIWebContents() {
-  return web_ui()->GetWebContents();
+  return ContextualTasksUIBase::GetWebUIWebContents();
 }
 
 void ContextualTasksUI::CloseSidePanel() {
@@ -1056,21 +1038,6 @@ void ContextualTasksUI::BindInterface(
       std::move(pending_receiver));
 }
 
-void ContextualTasksUI::BindInterface(
-    mojo::PendingReceiver<help_bubble::mojom::HelpBubbleHandlerFactory>
-        pending_receiver) {
-  help_bubble_factory_receiver_.reset();
-  help_bubble_factory_receiver_.Bind(std::move(pending_receiver));
-}
-
-void ContextualTasksUI::CreateHelpBubbleHandler(
-    mojo::PendingRemote<help_bubble::mojom::HelpBubbleClient> client,
-    mojo::PendingReceiver<help_bubble::mojom::HelpBubbleHandler> handler) {
-  help_bubble_handler_ = std::make_unique<user_education::HelpBubbleHandler>(
-      std::move(handler), std::move(client),
-      ui::TrackedElementHandlerDocumentSingleton::GetOrCreate(
-          web_ui()->GetRenderFrameHost()));
-}
 
 bool ContextualTasksUIConfig::IsWebUIEnabled(
     content::BrowserContext* browser_context) {
@@ -1124,8 +1091,10 @@ void ContextualTasksUI::CreatePageHandler(
   SetComposeboxHandler(owned_composebox_handler_.get());
 
   // Sync the initial auto-suggestion state.
-  composebox_handler_->UpdateSuggestedTabContext(
-      auto_suggestion_manager_->GetCurrentSuggestion());
+  if (auto_suggestion_manager_->GetCurrentSuggestion()) {
+    composebox_handler_->UpdateSuggestedTabContext(
+        auto_suggestion_manager_->GetCurrentSuggestion());
+  }
 }
 
 contextual_search::ContextualSearchSessionHandle*
@@ -1153,6 +1122,7 @@ ContextualTasksUI::GetOrCreateContextualSessionHandle() {
           contextual_tasks::CreateQueryControllerConfigParams(),
           contextual_search::ContextualSearchSource::kContextualTasks,
           lens::LensOverlayInvocationSource::kContextualTasksComposebox);
+      session_handle->NotifySessionStarted();
       // TODO(crbug.com/469875164): Determine what to do with the return value
       // of this call, or move this call to a different location.
       session_handle->CheckSearchContentSharingSettings(
@@ -1195,27 +1165,27 @@ void ContextualTasksUI::ClearContextualSessionHandle() {}
 
 std::unique_ptr<contextual_search::InputStateModel>
 ContextualTasksUI::TakeInputStateModel() {
-  if (!task_id_.has_value()) {
-    return nullptr;
-  }
-
   content::WebContents* web_contents = web_ui()->GetWebContents();
   auto* helper = ContextualSearchWebContentsHelper::GetOrCreateForWebContents(
       web_contents);
 
-  return helper->TakeInputStateModelForTask(task_id_.value());
+  if (task_id_.has_value()) {
+    return helper->TakeInputStateModelForTask(task_id_.value());
+  }
+
+  return helper->TakeInputStateModel();
 }
 
 std::vector<int32_t> ContextualTasksUI::GetRestoredTabIds() {
-  if (!task_id_.has_value()) {
-    return {};
-  }
-
   content::WebContents* web_contents = web_ui()->GetWebContents();
   auto* helper = ContextualSearchWebContentsHelper::GetOrCreateForWebContents(
       web_contents);
 
-  return helper->GetSelectedTabIdsForTask(task_id_.value());
+  if (task_id_.has_value()) {
+    return helper->GetSelectedTabIdsForTask(task_id_.value());
+  }
+
+  return helper->GetSelectedTabIds();
 }
 
 void ContextualTasksUI::SetComposeboxHandler(
@@ -1238,6 +1208,16 @@ void ContextualTasksUI::MoveTaskUiToNewTab() {
 
   ui_service_->MoveTaskUiToNewTab(task_id_.value(), browser,
                                   GetInnerFrameUrl());
+}
+
+void ContextualTasksUI::ShowThreadHistory() {
+  if (page_handler_) {
+    lens::ClientToAimMessage message;
+    message.mutable_open_threads_view()->mutable_payload();
+    PostAimMessage(message);
+    return;
+  }
+  ContextualTasksUIBase::ShowThreadHistory();
 }
 
 void ContextualTasksUI::PostAimMessage(
@@ -1304,17 +1284,64 @@ void ContextualTasksUI::OnContextRetrievedForActiveTab(
     if (composebox_handler_) {
       composebox_handler_->UpdateSuggestedTabContext(nullptr);
     }
+    if (auto* provider =
+            contextual_tasks::ActiveTaskContextProvider::From(browser.get())) {
+      provider->RefreshContext();
+    }
     return;
   }
 
   // If last_committed_url is already in the context, clear the suggested tab
-  // context.
+  // context unless the existing suggestion is for another tab in this task that
+  // is still valid and attached in the composebox.
   std::unique_ptr<url_deduplication::URLDeduplicationHelper>
       url_duplication_helper =
           contextual_tasks::CreateURLDeduplicationHelperForContextualTask();
   bool is_tab_already_in_context =
       context &&
       context->ContainsURL(last_committed_url, url_duplication_helper.get());
+#if !BUILDFLAG(IS_ANDROID)
+  if (is_tab_already_in_context) {
+    if (auto* controller =
+            LensSearchController::FromTabWebContents(tab->GetContents())) {
+      if (controller->lens_overlay_controller() &&
+          controller->lens_overlay_controller()->HasRegionSelection() &&
+          controller->query_router() &&
+          controller->query_router()
+              ->overlay_tab_context_file_token()
+              .has_value()) {
+        is_tab_already_in_context = false;
+      }
+    }
+  }
+#endif
+  if (!is_tab_already_in_context && composebox_handler_) {
+    const auto* current_suggestion =
+        auto_suggestion_manager_->GetCurrentSuggestion();
+    if (!current_suggestion ||
+        current_suggestion->tab_id != tab->GetHandle().raw_value()) {
+      std::vector<int32_t> selected_tabs =
+          composebox_handler_->GetSelectedTabIds();
+      is_tab_already_in_context =
+          std::ranges::contains(selected_tabs, tab->GetHandle().raw_value());
+    }
+  }
+
+  if (is_tab_already_in_context) {
+    const auto* current_suggestion =
+        auto_suggestion_manager_->GetCurrentSuggestion();
+    if (current_suggestion && composebox_handler_ &&
+        std::ranges::contains(composebox_handler_->GetSelectedTabIds(),
+                              current_suggestion->tab_id)) {
+      tabs::TabInterface* suggested_tab =
+          tabs::TabHandle(current_suggestion->tab_id).Get();
+      if (suggested_tab && suggested_tab->GetContents() &&
+          suggested_tab->GetContents()->GetLastCommittedURL() ==
+              current_suggestion->url) {
+        return;
+      }
+    }
+  }
 
   std::unique_ptr<contextual_tasks::SuggestedTabInfo> suggestion;
   if (!is_tab_already_in_context) {
@@ -1332,6 +1359,10 @@ void ContextualTasksUI::OnContextRetrievedForActiveTab(
   if (composebox_handler_) {
     composebox_handler_->UpdateSuggestedTabContext(
         auto_suggestion_manager_->GetCurrentSuggestion());
+  }
+  if (auto* provider =
+          contextual_tasks::ActiveTaskContextProvider::From(browser.get())) {
+    provider->RefreshContext();
   }
 }
 
@@ -1367,6 +1398,17 @@ void ContextualTasksUI::AddInitialTaskStateToDataSource(
                       ui_service_->IsSignedInToBrowserWithValidCredentials() &&
                       ui_service_->CookieJarContainsPrimaryAccount();
   source->AddBoolean("isSignedIn", is_signed_in);
+
+  omnibox::ChromeAimEntryPoint entry_point =
+      ui_service_ ? ui_service_->GetInitialEntryPointForTask(task_id)
+                  : omnibox::ChromeAimEntryPoint::UNKNOWN_AIM_ENTRY_POINT;
+  source->AddString("entryPoint", EntryPointToString(entry_point));
+}
+
+void ContextualTasksUI::FocusComposebox() {
+  if (page_) {
+    page_->FocusComposebox();
+  }
 }
 
 void ContextualTasksUI::OnSidePanelStateChanged() {
@@ -1490,6 +1532,21 @@ bool ContextualTasksUI::CanUpdateSuggestedTabContext(
   return true;
 }
 
+void ContextualTasksUI::SyncAutoSuggestedTabContext() {
+  if (composebox_handler_ && auto_suggestion_manager_) {
+    composebox_handler_->UpdateSuggestedTabContext(
+        auto_suggestion_manager_->GetCurrentSuggestion());
+  }
+}
+
+void ContextualTasksUI::ResetForNewThread(const base::Uuid& task_id,
+                                          const GURL& url) {
+  SetTaskId(task_id);
+  if (page_) {
+    page_->ResetForNewThread(task_id, url);
+  }
+}
+
 void ContextualTasksUI::OnActiveTabContextStatusChanged() {
   if (contextual_tasks::GetIsProtectedPageErrorEnabled() && page_) {
     page_->HideErrorPage();
@@ -1512,6 +1569,12 @@ void ContextualTasksUI::OnActiveTabContextStatusChanged() {
     auto_suggestion_manager_->SetCurrentSuggestion(nullptr);
     if (composebox_handler_) {
       composebox_handler_->UpdateSuggestedTabContext(nullptr);
+    }
+    if (browser) {
+      if (auto* provider =
+              contextual_tasks::ActiveTaskContextProvider::From(browser)) {
+        provider->RefreshContext();
+      }
     }
     return;
   }
@@ -1565,6 +1628,7 @@ void ContextualTasksUI::TransferNavigationToEmbeddedPage(
   //                  partition.
   params.frame_tree_node_id =
       embedded_web_contents_->GetPrimaryMainFrame()->GetFrameTreeNodeId();
+  params.is_renderer_initiated = false;
   OMNIBOX_LOG("nav_trace")
       << "ContextualTasks navigation trace: "
          "TransferNavigationToEmbeddedPage opening URL in embedded page";
@@ -1609,18 +1673,9 @@ ContextualTasksUI::GetPageRemote() {
   return page_;
 }
 
-contextual_tasks::ContextualTasksPanelController*
-ContextualTasksUI::GetPanelController() {
-  if (!web_ui()->GetWebContents()) {
-    return nullptr;
-  }
-
-  auto* browser = webui::GetBrowserWindowInterface(web_ui()->GetWebContents());
-  if (!browser) {
-    return nullptr;
-  }
-
-  return contextual_tasks::ContextualTasksPanelController::From(browser);
+contextual_tasks_toolbar::mojom::Page*
+ContextualTasksUI::GetToolbarPageRemote() {
+  return ContextualTasksUIBase::GetToolbarPageRemote();
 }
 
 ContextualTasksUI::FrameNavObserver::FrameNavObserver(
@@ -1732,7 +1787,9 @@ void ContextualTasksUI::FrameNavObserver::DidFinishNavigation(
   // settings.
   if (navigation_handle->IsInPrimaryMainFrame() &&
       navigation_handle->IsSameDocument()) {
-    UpdateDarkModePreferenceFromUrl(web_contents(), url);
+    Profile* profile =
+        Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+    UpdateDarkModePreferenceFromUrl(web_contents(), url, profile);
   }
   bool is_url_changed = false;
   bool last_committed_url_was_empty = last_committed_url_.is_empty();
@@ -1750,6 +1807,7 @@ void ContextualTasksUI::FrameNavObserver::DidFinishNavigation(
   }
 
   if (!is_ai_page) {
+    task_info_delegate_->SetThreadTitle(std::nullopt);
     OMNIBOX_LOG("nav_trace")
         << "ContextualTasks navigation trace: "
            "FrameNavObserver::DidFinishNavigation returning early, not AI page";
@@ -1768,7 +1826,7 @@ void ContextualTasksUI::FrameNavObserver::DidFinishNavigation(
     base::Uuid new_task_id;
     if (old_task_id && old_task_id->is_valid() &&
         !task_info_delegate_->GetThreadId().has_value() &&
-        !has_zero_state_changed) {
+        (last_committed_url_was_empty || !has_zero_state_changed)) {
       // Reuse the existing task ID if it is valid and has no thread ID yet
       // (it represents an unassociated zero-state task).
       new_task_id = *old_task_id;
@@ -1860,13 +1918,23 @@ void ContextualTasksUI::FrameNavObserver::DidFinishNavigation(
     bool is_thread_switch =
         webui_thread_id && webui_thread_id.value() != url_thread_id;
 
+    // A same-document navigation with an updated thread ID for the same query
+    // represents an in-place server thread ID resolution (e.g. client mtid to
+    // canonical server mtid) rather than a switch between distinct threads.
+    bool is_in_place_thread_update =
+        is_thread_switch && navigation_handle->IsSameDocument() &&
+        current_title.has_value() && !query_value.empty() &&
+        current_title.value() == query_value;
+
     bool has_reusable_task =
         base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox) &&
         task_info_delegate_->GetTaskId().has_value();
 
-    bool should_create_new_task = pending_task_title_mismatch ||
-                                  is_thread_switch ||
-                                  (is_new_conversation && !has_reusable_task);
+    bool should_create_new_task =
+        (is_thread_switch && !is_in_place_thread_update) ||
+        (!has_reusable_task &&
+         (pending_task_title_mismatch || is_new_conversation));
+
     if (should_create_new_task) {
       OMNIBOX_LOG("nav_trace") << "ContextualTasks navigation trace: "
                                   "FrameNavObserver::DidFinishNavigation "
@@ -1897,12 +1965,14 @@ void ContextualTasksUI::FrameNavObserver::DidFinishNavigation(
     mstk = url_param_mstk;
   }
 
-  contextual_tasks_service_->UpdateThreadForTask(
-      task_info_delegate_->GetTaskId().value(),
-      contextual_tasks::ThreadType::kAiMode, url_thread_id, mstk,
-      task_info_delegate_->GetThreadTitle());
+  if (task_info_delegate_->GetTaskId().has_value()) {
+    contextual_tasks_service_->UpdateThreadForTask(
+        task_info_delegate_->GetTaskId().value(),
+        contextual_tasks::ThreadType::kAiMode, url_thread_id, mstk,
+        task_info_delegate_->GetThreadTitle());
+  }
 
-  if (task_changed) {
+  if (task_changed && task_info_delegate_->GetTaskId().has_value()) {
     OMNIBOX_LOG("embedded_page_nav")
         << "Task changed: "
         << task_info_delegate_->GetTaskId().value().AsLowercaseString();
@@ -2039,19 +2109,18 @@ void ContextualTasksUI::OnRestoredTabsFetched(
 #if !BUILDFLAG(IS_ANDROID)
 // static
 // Favicons for WebUI pages are only used on desktop builds.
-base::RefCountedMemory* ContextualTasksUI::GetFaviconResourceBytes(
+scoped_refptr<base::RefCountedMemory>
+ContextualTasksUI::GetFaviconResourceBytes(
     ui::ResourceScaleFactor scale_factor) {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   // Use the Google G favicon for Google Chrome branded builds.
-  return static_cast<base::RefCountedMemory*>(
-      ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytesForScale(
-          IDR_GOOGLE_G_GRADIENT_16, scale_factor));
+  constexpr int kId = IDR_GOOGLE_G_GRADIENT_16;
 #else
   // Use the Chromium favicon for Chromium builds.
-  return static_cast<base::RefCountedMemory*>(
-      ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytesForScale(
-          IDR_NTP_FAVICON, scale_factor));
+  constexpr int kId = IDR_NTP_FAVICON;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  return ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytesForScale(
+      kId, scale_factor);
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -2128,6 +2197,8 @@ void ContextualTasksUI::UpdateZoom() {
 
 void ContextualTasksUI::WebUIPrimaryPageChanged(content::Page& page) {
   ui::MojoWebUIController::WebUIPrimaryPageChanged(page);
+  is_signed_in_on_page_load_ =
+      ui_service_ && ui_service_->IsSignedInToBrowserWithValidCredentials();
   // Update zoom when WebUI is loaded.
   UpdateZoom();
 }

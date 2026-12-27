@@ -208,7 +208,7 @@ VkRect2D GetAlignedRenderArea(VkExtent2D granularity, BeginRenderPassCmd* render
         renderArea.offset.x = sign_cast(renderPassCmd->renderArea.x);
         renderArea.extent.width = renderPassCmd->renderArea.width;
     } else {
-        renderArea.offset.x = AlignDown(sign_cast(renderPassCmd->renderArea.x), granularity.width);
+        renderArea.offset.x = sign_cast(AlignDown(renderPassCmd->renderArea.x, granularity.width));
 
         uint32_t right =
             Align(renderPassCmd->renderArea.x + renderPassCmd->renderArea.width, granularity.width);
@@ -222,7 +222,7 @@ VkRect2D GetAlignedRenderArea(VkExtent2D granularity, BeginRenderPassCmd* render
         renderArea.offset.y = sign_cast(renderPassCmd->renderArea.y);
         renderArea.extent.height = renderPassCmd->renderArea.height;
     } else {
-        renderArea.offset.y = AlignDown(sign_cast(renderPassCmd->renderArea.y), granularity.height);
+        renderArea.offset.y = sign_cast(AlignDown(renderPassCmd->renderArea.y, granularity.height));
 
         uint32_t bottom = Align(renderPassCmd->renderArea.y + renderPassCmd->renderArea.height,
                                 granularity.height);
@@ -283,7 +283,7 @@ class DescriptorSetTracker : public BindGroupTrackerBase<true> {
     void Apply(const VulkanFunctions& vk,
                VkCommandBuffer commandBuffer,
                VkPipelineBindPoint bindPoint) {
-        Apply(vk, commandBuffer, bindPoint,
+        Apply(vk, commandBuffer, bindPoint, mVkLayout,
               [&](BindGroupIndex i) { return ToBackend(mBindGroups[i])->GetHandle(); });
     }
 
@@ -291,6 +291,7 @@ class DescriptorSetTracker : public BindGroupTrackerBase<true> {
     void Apply(const VulkanFunctions& vk,
                VkCommandBuffer commandBuffer,
                VkPipelineBindPoint bindPoint,
+               VkPipelineLayout layout,
                F GetDescriptorSet) {
         BeforeApply();
 
@@ -313,7 +314,7 @@ class DescriptorSetTracker : public BindGroupTrackerBase<true> {
 
             if (mFramebufferFetchEnabled) {
                 DAWN_ASSERT(mFramebufferFetchDescriptorSet != VK_NULL_HANDLE);
-                vk.CmdBindDescriptorSets(commandBuffer, bindPoint, mVkLayout,
+                vk.CmdBindDescriptorSets(commandBuffer, bindPoint, layout,
                                          static_cast<uint32_t>(startOfBindGroups), 1,
                                          &*mFramebufferFetchDescriptorSet, 0, nullptr);
             }
@@ -332,7 +333,7 @@ class DescriptorSetTracker : public BindGroupTrackerBase<true> {
             if (mUsesResourceTable) {
                 DAWN_ASSERT(mResourceTable != nullptr);
                 VkDescriptorSet set = mResourceTable->GetHandle();
-                vk.CmdBindDescriptorSets(commandBuffer, bindPoint, mVkLayout,
+                vk.CmdBindDescriptorSets(commandBuffer, bindPoint, layout,
                                          static_cast<uint32_t>(startOfBindGroups), 1, &*set, 0,
                                          nullptr);
             }
@@ -349,7 +350,7 @@ class DescriptorSetTracker : public BindGroupTrackerBase<true> {
             uint32_t count = static_cast<uint32_t>(dynamicOffsetSpan.size());
             const uint32_t* dynamicOffset = count > 0 ? dynamicOffsetSpan.data() : nullptr;
 
-            vk.CmdBindDescriptorSets(commandBuffer, bindPoint, mVkLayout, setIndex, 1, &*set, count,
+            vk.CmdBindDescriptorSets(commandBuffer, bindPoint, layout, setIndex, 1, &*set, count,
                                      dynamicOffset);
         }
 
@@ -413,9 +414,11 @@ class ImmediateTracker : public T {
             uint32_t pushConstantRangeStartOffset =
                 GetImmediateIndexInPipeline(static_cast<uint32_t>(offset), pipelineMask) *
                 kImmediateElementByteSize;
+            auto data = this->mContent.GetDataBytes(immediateContentStartOffset,
+                                                    size * kImmediateElementByteSize);
             vk.CmdPushConstants(commandBuffer, layout, kImmediateShaderStages,
-                                pushConstantRangeStartOffset, size * kImmediateElementByteSize,
-                                this->mContent.template Get<uint32_t>(immediateContentStartOffset));
+                                pushConstantRangeStartOffset, checked_cast<uint32_t>(data.size()),
+                                data.data());
         }
 
         // Reset all dirty bits after uploading.
@@ -432,11 +435,9 @@ MaybeError PrepareResourcesForSyncScope(Device* device,
     // This has to be done before transitioning resources.
     // TODO(crbug.com/529883743): Consider folding the logic in GatherWritableTextures into the
     // scope.textures loop below
-    if (!scope.usedResourceTables.empty()) {
+    if (auto table = scope.resourceTable) {
         auto writables = GatherWritableTextures(scope);
-        for (auto& resourceTable : scope.usedResourceTables) {
-            DAWN_TRY(ToBackend(resourceTable)->ApplyPendingUpdates(recordingContext, writables));
-        }
+        DAWN_TRY(ToBackend(table)->ApplyPendingUpdates(recordingContext, writables));
     }
 
     // Separate barriers with vertex stages in destination stages from all other barriers.
@@ -526,9 +527,10 @@ MaybeError PrepareResourcesForSyncScope(Device* device,
 
     for (const ImageBarriers& barriers : {vertexImageBarriers, nonVertexImageBarriers}) {
         if (!barriers.imageBarriers.empty()) {
-            device->fn.CmdPipelineBarrier(
-                recordingContext->commandBuffer, barriers.srcStages, barriers.dstStages, 0, 0,
-                nullptr, 0, nullptr, barriers.imageBarriers.size(), barriers.imageBarriers.data());
+            device->fn.CmdPipelineBarrier(recordingContext->commandBuffer, barriers.srcStages,
+                                          barriers.dstStages, 0, 0, nullptr, 0, nullptr,
+                                          checked_cast<uint32_t>(barriers.imageBarriers.size()),
+                                          barriers.imageBarriers.data());
         }
     }
     recordingContext->EmitBufferBarrierIfNecessary(device, vertexBufferBarrier);
@@ -686,9 +688,9 @@ struct ProgrammablePassState : public StackAllocated {
             // Use static samplers for YCbCr external textures. However when the toggle is enabled,
             // we use a static sampler for all the single-planar external textures, which helps with
             // testing the code paths on any Vulkan-capable device.
-            if (view->GetFormat().format != wgpu::TextureFormat::OpaqueYCbCrAndroid &&
-                !lastPipeline->GetDevice()->IsToggleEnabled(
-                    Toggle::VulkanForceStaticSamplersForExternalTextures)) {
+            bool isYCbCr = view->GetFormat().format == wgpu::TextureFormat::OpaqueYCbCrAndroid;
+            if (!isYCbCr && !lastPipeline->GetDevice()->IsToggleEnabled(
+                                Toggle::VulkanForceStaticSamplersForExternalTextures)) {
                 continue;
             }
 
@@ -702,7 +704,9 @@ struct ProgrammablePassState : public StackAllocated {
 
             // Tell both the shader that we'll be using a YCbCr external texture at the bindpoint,
             // and tell BindGroupLayouts to use a specific static sampler.
-            s.ycbcrExternalTextures.insert(etBindPoint);
+            if (isYCbCr) {
+                s.ycbcrExternalTextures.insert(etBindPoint);
+            }
             s.layout.bindGroups[etBindPoint.group].staticSamplers[*etInfo.staticSampler] =
                 StaticSamplerSpecialization::From(view, sampler);
         }
@@ -743,7 +747,7 @@ struct ProgrammablePassState : public StackAllocated {
         VkCommandBuffer commands = recordingContext->commandBuffer;
 
         vk.CmdBindPipeline(commands, PipelineBindPoint, pipelineHandles.pipeline);
-        descriptorSets.Apply(vk, commands, PipelineBindPoint,
+        descriptorSets.Apply(vk, commands, PipelineBindPoint, pipelineHandles.layout,
                              [&](BindGroupIndex i) { return newDescriptorSets[i]->GetHandle(); });
         immediates.Apply(vk, commands, pipelineHandles.layout, lastPipeline->GetImmediateMask());
 
@@ -931,7 +935,7 @@ MaybeError RecordBeginRenderPass(CommandRecordingContext* recordingContext,
 
     // Query a VkRenderPass from the cache
     VkRenderPass renderPassVK = VK_NULL_HANDLE;
-    uint32_t renderPassId = 0;
+    uint64_t renderPassId = 0;
     {
         RenderPassCacheQuery query;
 
@@ -1417,6 +1421,10 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* recordingConte
 
             case Command::ResolveQuerySet: {
                 ResolveQuerySetCmd* cmd = mCommands.NextCommand<ResolveQuerySetCmd>();
+                if (cmd->queryCount == QueryIndex{0u}) {
+                    continue;
+                }
+
                 QuerySet* querySet = ToBackend(cmd->querySet.Get());
                 Buffer* destination = ToBackend(cmd->destination.Get());
 
@@ -1512,7 +1520,7 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* recordingConte
             case Command::WriteBuffer: {
                 WriteBufferCmd* write = mCommands.NextCommand<WriteBufferCmd>();
                 const uint64_t offset = write->offset;
-                Span<const uint8_t> data = mCommands.NextData<uint8_t>(write->size);
+                Span<const std::byte> data = mCommands.NextData<std::byte>(write->size);
 
                 if (data.empty()) {
                     continue;
@@ -1520,11 +1528,10 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* recordingConte
 
                 Buffer* dstBuffer = ToBackend(write->buffer.Get());
 
-                // TODO(https://crbug.com/534203108): Spanify WithUploadReservation.
-                DAWN_UNSAFE_TODO(DAWN_TRY(device->GetDynamicUploader()->WithUploadReservation(
+                DAWN_TRY(device->GetDynamicUploader()->WithUploadReservation(
                     data.size(), kCopyBufferToBufferOffsetAlignment,
                     [&](UploadReservation reservation) -> MaybeError {
-                        memcpy(reservation.mappedPointer, data.data(), data.size());
+                        reservation.mappedData.CopyFrom(data);
 
                         dstBuffer->EnsureDataInitializedAsDestination(recordingContext, offset,
                                                                       data.size());
@@ -1539,7 +1546,7 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* recordingConte
                                                  ToBackend(reservation.buffer)->GetHandle(),
                                                  dstBuffer->GetHandle(), 1, &copy);
                         return {};
-                    })));
+                    }));
                 break;
             }
 
@@ -1566,7 +1573,7 @@ MaybeError CommandBuffer::RecordComputePass(CommandRecordingContext* recordingCo
 
     VkCommandBuffer commands = recordingContext->commandBuffer;
 
-    uint64_t currentDispatch = 0;
+    size_t currentDispatch = 0;
     ComputePassState state(device->fn, recordingContext);
 
     Command type;
@@ -1697,9 +1704,8 @@ MaybeError CommandBuffer::RecordComputePass(CommandRecordingContext* recordingCo
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = mCommands.NextCommand<SetImmediatesCmd>();
                 DAWN_ASSERT(cmd->size > 0);
-                Span<const uint8_t> data = mCommands.NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                state.immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = mCommands.NextData<std::byte>(cmd->size);
+                state.immediates.SetImmediates(cmd->offset, data);
                 break;
             }
 
@@ -1995,9 +2001,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = iter->NextCommand<SetImmediatesCmd>();
                 DAWN_ASSERT(cmd->size > 0);
-                Span<const uint8_t> data = iter->NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                state.immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = iter->NextData<std::byte>(cmd->size);
+                state.immediates.SetImmediates(cmd->offset, data);
                 break;
             }
 

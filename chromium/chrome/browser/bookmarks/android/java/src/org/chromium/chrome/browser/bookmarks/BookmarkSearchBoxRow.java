@@ -5,32 +5,29 @@
 package org.chromium.chrome.browser.bookmarks;
 
 import android.content.Context;
-import android.text.TextUtils;
+import android.content.res.Resources;
 import android.util.AttributeSet;
-import android.view.KeyEvent;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.widget.EditText;
+import android.view.View.OnClickListener;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
-import org.chromium.base.Callback;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.ui.KeyboardVisibilityDelegate;
-import org.chromium.ui.text.EmptyTextWatcher;
-import org.chromium.ui.widget.ChromeImageButton;
+import org.chromium.components.browser_ui.widget.chips.ChipView;
+import org.chromium.components.browser_ui.widget.search.SearchBoxView;
 
 /**
- * Row in a {@link androidx.recyclerview.widget.RecyclerView} for querying and filtering shown
- * bookmarks.
+ * A layout that embeds the generic desktop search box and any bookmarks-specific UI elements, like
+ * shopping filter chips.
  */
 @NullMarked
 public class BookmarkSearchBoxRow extends LinearLayout {
-    private EditText mSearchText;
-    private ChromeImageButton mClearSearchTextButton;
-    private @Nullable Callback<String> mSearchTextCallback;
+    private SearchBoxView mSearchBoxView;
+    private ChipView mShoppingChip;
+    private View mShoppingChipContainer;
 
+    /** Constructor for inflating from XML. */
+    @SuppressWarnings("NullAway.Init")
     public BookmarkSearchBoxRow(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
     }
@@ -38,77 +35,69 @@ public class BookmarkSearchBoxRow extends LinearLayout {
     @Override
     protected void onFinishInflate() {
         super.onFinishInflate();
-        mSearchText = findViewById(R.id.search_text);
-        mSearchText.setHint(R.string.bookmark_toolbar_search);
-        mSearchText.setOnEditorActionListener(this::onEditorAction);
-        mSearchText.addTextChangedListener(
-                new EmptyTextWatcher() {
-                    @Override
-                    public void onTextChanged(CharSequence charSequence, int i, int i1, int i2) {
-                        if (mSearchTextCallback != null) {
-                            mSearchTextCallback.onResult(charSequence.toString());
-                        }
-                    }
-                });
-        mClearSearchTextButton = findViewById(R.id.clear_text_button);
+
+        mSearchBoxView = findViewById(R.id.search_box);
+        mSearchBoxView.setHintText(getContext().getString(R.string.bookmark_toolbar_search));
+
+        updateDesktopMode(BookmarkUtils.isDesktopBookmarksLayoutEnabled());
+
+        mShoppingChip = findViewById(R.id.shopping_filter_chip);
+        mShoppingChipContainer = findViewById(R.id.shopping_filter_chip_container);
     }
 
-    void setSearchTextCallback(Callback<String> searchTextCallback) {
-        mSearchTextCallback = searchTextCallback;
+    /**
+     * Updates the styling for desktop or mobile layout.
+     *
+     * @param isDesktop Whether the search box should use desktop styling.
+     */
+    public void updateDesktopMode(boolean isDesktop) {
+        mSearchBoxView.setDesktopMode(isDesktop);
+
+        Resources res = getContext().getResources();
+        int marginBottomPx =
+                res.getDimensionPixelSize(
+                        isDesktop
+                                ? R.dimen.bookmark_search_box_bottom_margin_desktop
+                                : R.dimen.bookmark_search_box_bottom_margin_default);
+
+        LinearLayout.LayoutParams params =
+                (LinearLayout.LayoutParams) mSearchBoxView.getLayoutParams();
+        params.bottomMargin = marginBottomPx;
+        mSearchBoxView.setLayoutParams(params);
     }
 
-    void setSearchText(String modelText) {
-        if (!TextUtils.equals(modelText, mSearchText.getText())) {
-            mSearchText.setText(modelText);
-        }
+    /** Returns the inner SearchBoxView widget. */
+    public SearchBoxView getSearchBoxView() {
+        return mSearchBoxView;
     }
 
-    void setFocusChangeCallback(Callback<Boolean> focusChangeCallback) {
-        mSearchText.setOnFocusChangeListener(
-                (view, hasFocus) -> {
-                    assert view == mSearchText;
-                    focusChangeCallback.onResult(hasFocus);
-                });
+    /** Toggles visibility for the shopping chip container. */
+    public void setChipContainerVisibility(boolean isVisible) {
+        mShoppingChipContainer.setVisibility(isVisible ? View.VISIBLE : View.GONE);
     }
 
-    void setHasFocus(boolean modelHasFocus) {
-        boolean viewHasFocus = mSearchText.hasFocus();
-        if (modelHasFocus == viewHasFocus) return;
-        if (modelHasFocus) {
-            mSearchText.requestFocus();
-        } else {
-            mSearchText.clearFocus();
-        }
+    /** Sets the icon on the shopping chip. */
+    public void setShoppingChipIcon(int resId) {
+        mShoppingChip.setIconWithTint(resId, /* tintWithTextColor= */ true);
     }
 
-    void setClearSearchTextButtonRunnable(Runnable onClearSearchTextButtonRunnable) {
-        mClearSearchTextButton.setOnClickListener(
-                (view) -> {
-                    assert view == mClearSearchTextButton;
-                    onClearSearchTextButtonRunnable.run();
-                });
+    /** Sets the text string on the shopping chip. */
+    public void setShoppingChipText(int resId) {
+        mShoppingChip.getPrimaryTextView().setText(resId);
     }
 
-    void setClearSearchTextButtonVisibility(boolean isVisible) {
-        mClearSearchTextButton.setVisibility(isVisible ? View.VISIBLE : View.INVISIBLE);
+    /** Binds click listener toggles. */
+    public void setShoppingChipToggleListener(@Nullable OnClickListener listener) {
+        mShoppingChip.setOnClickListener(listener);
     }
 
-    private boolean onEditorAction(TextView textView, int actionId, KeyEvent keyEvent) {
-        assert textView == mSearchText;
-        if (actionId == EditorInfo.IME_ACTION_SEARCH
-                || (keyEvent != null && keyEvent.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-            KeyboardVisibilityDelegate.getInstance().hideKeyboard(textView);
-            mSearchText.clearFocus();
-            return true;
-        } else {
-            return false;
-        }
+    /** Sets whether the shopping chip is selected. */
+    public void setShoppingChipSelected(boolean selected) {
+        mShoppingChip.setSelected(selected);
     }
 
     // Vivaldi
     void setSearchTextHint(String modelText) {
-        if (!TextUtils.equals(modelText, mSearchText.getText())) {
-            mSearchText.setHint(modelText);
-        }
+        mSearchBoxView.setHintText(modelText);
     }
 }

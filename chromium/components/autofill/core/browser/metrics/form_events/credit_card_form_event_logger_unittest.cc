@@ -11,8 +11,8 @@
 #include "components/autofill/core/browser/form_structure_test_api.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics_test_base.h"
 #include "components/autofill/core/browser/metrics/payments/bnpl_metrics.h"
-#include "components/autofill/core/browser/metrics/ukm_metrics_test_utils.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/metrics/ukm_metrics_test_util.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -141,7 +141,8 @@ TEST_F(CreditCardFormEventLoggerTest,
   auto [form, field_types] = CreateMonthYearNumberForm(/*number_value=*/"");
   autofill_manager().AddSeenForm(form, field_types);
 
-  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown();
+  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown(
+      /*pay_later_tab_shown=*/false);
   autofill_manager().GetCreditCardFormEventLogger().OnUserDecisionToUseBnpl({});
 
   {
@@ -184,8 +185,8 @@ TEST_F(CreditCardFormEventLoggerTest,
             /*credit_card=*/card,
             /*form=*/form,
             /*field=*/AutofillField(),
-            /*newly_filled_fields=*/base::flat_set<FieldGlobalId>(),
             /*safe_filled_fields=*/base::flat_set<FieldGlobalId>(),
+            /*skip_reasons=*/{},
             /*signin_state_for_metrics=*/
             AutofillMetrics::PaymentsSigninState::kSignedIn,
             /*trigger_source=*/AutofillTriggerSource::kPopup);
@@ -241,8 +242,8 @@ TEST_F(CreditCardFormEventLoggerTest,
           /*credit_card=*/test::GetVirtualCard(),
           /*form=*/form,
           /*field=*/AutofillField(),
-          /*newly_filled_fields=*/base::flat_set<FieldGlobalId>(),
           /*safe_filled_fields=*/base::flat_set<FieldGlobalId>(),
+          /*skip_reasons=*/{},
           /*signin_state_for_metrics=*/
           AutofillMetrics::PaymentsSigninState::kSignedIn,
           /*trigger_source=*/AutofillTriggerSource::kPopup);
@@ -288,8 +289,8 @@ TEST_F(CreditCardFormEventLoggerTest,
           /*credit_card=*/card,
           /*form=*/form,
           /*field=*/AutofillField(),
-          /*newly_filled_fields=*/base::flat_set<FieldGlobalId>(),
           /*safe_filled_fields=*/base::flat_set<FieldGlobalId>(),
+          /*skip_reasons=*/{},
           /*signin_state_for_metrics=*/
           AutofillMetrics::PaymentsSigninState::kSignedIn,
           /*trigger_source=*/AutofillTriggerSource::kPopup);
@@ -332,8 +333,8 @@ TEST_F(CreditCardFormEventLoggerTest,
             /*credit_card=*/card,
             /*form=*/form,
             /*field=*/AutofillField(),
-            /*newly_filled_fields=*/base::flat_set<FieldGlobalId>(),
             /*safe_filled_fields=*/base::flat_set<FieldGlobalId>(),
+            /*skip_reasons=*/{},
             /*signin_state_for_metrics=*/
             AutofillMetrics::PaymentsSigninState::kSignedIn,
             /*trigger_source=*/AutofillTriggerSource::kPopup);
@@ -382,8 +383,8 @@ TEST_F(CreditCardFormEventLoggerTest, LogFormSubmitted_BnplFormFilledOnce) {
             /*credit_card=*/card,
             /*form=*/form,
             /*field=*/AutofillField(),
-            /*newly_filled_fields=*/base::flat_set<FieldGlobalId>(),
             /*safe_filled_fields=*/base::flat_set<FieldGlobalId>(),
+            /*skip_reasons=*/{},
             /*signin_state_for_metrics=*/
             AutofillMetrics::PaymentsSigninState::kSignedIn,
             /*trigger_source=*/AutofillTriggerSource::kPopup);
@@ -454,8 +455,8 @@ TEST_F(CreditCardFormEventLoggerTest,
           /*credit_card=*/test::GetVirtualCard(),
           /*form=*/form,
           /*field=*/AutofillField(),
-          /*newly_filled_fields=*/base::flat_set<FieldGlobalId>(),
           /*safe_filled_fields=*/base::flat_set<FieldGlobalId>(),
+          /*skip_reasons=*/{},
           /*signin_state_for_metrics=*/
           AutofillMetrics::PaymentsSigninState::kSignedIn,
           /*trigger_source=*/AutofillTriggerSource::kPopup);
@@ -487,7 +488,8 @@ TEST_F(CreditCardFormEventLoggerTest,
        OnBnplSuggestionShown_SuggestionShownLogged) {
   base::HistogramTester histogram_tester;
 
-  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown();
+  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown(
+      /*pay_later_tab_shown=*/false);
   histogram_tester.ExpectUniqueSample(
       "Autofill.FormEvents.CreditCard.Bnpl",
       /*sample=*/autofill_metrics::BnplFormEvent::kBnplSuggestionShown,
@@ -495,7 +497,8 @@ TEST_F(CreditCardFormEventLoggerTest,
 
   // Test that `kBnplSuggestionShown` is logged only once even if
   // `OnBnplSuggestionShown()` is called more than once on the same page.
-  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown();
+  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown(
+      /*pay_later_tab_shown=*/false);
   histogram_tester.ExpectUniqueSample(
       "Autofill.FormEvents.CreditCard.Bnpl",
       /*sample=*/autofill_metrics::BnplFormEvent::kBnplSuggestionShown,
@@ -509,7 +512,8 @@ TEST_F(CreditCardFormEventLoggerTest,
   auto [form, field_types] = CreateMonthYearNumberForm(/*number_value=*/"");
   autofill_manager().AddSeenForm(form, field_types);
 
-  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown();
+  autofill_manager().GetCreditCardFormEventLogger().OnBnplSuggestionShown(
+      /*pay_later_tab_shown=*/false);
 
   using Ukm = UkmBnplSuggestionShownType;
   EXPECT_THAT(GetUkmEvents(test_ukm_recorder(), Ukm::kEntryName),

@@ -29,6 +29,9 @@ describe('HeapSnapshot', () => {
         location_fields?: string[],
         trace_function_info_fields?: string[],
         trace_node_fields?: string[],
+        scope_fields?: string[],
+        scope_context_var_fields?: string[],
+        scope_use_fields?: string[],
       },
       node_count: number,
       edge_count: number,
@@ -435,6 +438,12 @@ describe('HeapSnapshot', () => {
       this.strings.push(string);
       return this.strings.length - 1;
     }
+  }
+
+  function addIntEdge(node: HeapNode, name: string, value: number) {
+    const intNode = new HeapNode('int', 0, 'number');
+    node.linkNode(intNode, 'internal', name);
+    intNode.linkNode(new HeapNode(String(value), 0, 'string'), 'internal', 'value');
   }
 
   // Test Cases
@@ -1059,6 +1068,96 @@ describe('HeapSnapshot', () => {
     assert.strictEqual(names.join(','), 'b', 'edges provider names');
   });
 
+  describe('heapSnapshotEdgesProvider query options', () => {
+    async function createTestSnapshotForEdgesProviderOptions() {
+      const mock = {
+        snapshot: {
+          meta: {
+            node_fields: ['type', 'name', 'id', 'self_size', 'retained_size', 'dominator', 'edge_count'],
+            node_types: [['hidden', 'object', 'native', 'number'], '', '', '', '', '', ''],
+            edge_fields: ['type', 'name_or_index', 'to_node'],
+            edge_types: [['element', 'property', 'shortcut'], '', ''],
+            location_fields: ['object_index', 'script_id', 'line', 'column'],
+            trace_function_info_fields: ['function_id', 'name', 'script_name', 'script_id', 'line', 'column'],
+            trace_node_fields: ['id', 'function_info_index', 'count', 'size', 'children'],
+          },
+          node_count: 7,
+          edge_count: 6,
+          trace_function_count: 1,
+        },
+        nodes: [
+          1, 1, 1, 100, 100, 0, 6,  // Node 0 (Root, self_size 100, edge_count 6)
+          3, 6, 2, 4,   4,   0, 0,  // Node 1 (number type, self_size 4, edge_count 0)
+          2, 7, 3, 4,   4,   0, 0,  // Node 2 (native type, name 'null', self_size 4, edge_count 0)
+          2, 8, 4, 4,   4,   0, 0,  // Node 3 (native type, name 'undefined', self_size 4, edge_count 0)
+          2, 3, 5, 4,   4,   0, 0,  // Node 4 (native type, name 'true', self_size 4, edge_count 0)
+          1, 9, 6, 50,  50,  0, 0,  // Node 5 (object type, name 'A', self_size 50, edge_count 0)
+          1, 2, 7, 40,  40,  0, 0,  // Node 6 (object type, name 'B', self_size 40, edge_count 0)
+        ],
+        edges: [
+          1,
+          6,
+          7,  // Edge to Node 1 (numEdge)
+          1,
+          7,
+          14,  // Edge to Node 2 (nullEdge)
+          1,
+          8,
+          21,  // Edge to Node 3 (undefinedEdge)
+          1,
+          3,
+          28,  // Edge to Node 4 (trueEdge)
+          1,
+          10,
+          35,  // Edge to Node 5 (objAEdge)
+          1,
+          11,
+          42,  // Edge to Node 6 (realObjEdge)
+        ],
+        trace_function_infos: [0, 2, 1, 0, 0, 0],
+        trace_tree: [1, 0, 0, 0, []],
+        locations: [],
+        strings: ['', 'Root', 'B', 'true', '', '', 'numEdge', 'null', 'undefined', 'A', 'objAEdge', 'realObjEdge'],
+      };
+
+      return await HeapSnapshotWorker.HeapSnapshot.createJSHeapSnapshotForTesting(postprocessHeapSnapshotMock(mock));
+    }
+
+    it('includes all edges by default when no options are provided', async () => {
+      const snapshot = await createTestSnapshotForEdgesProviderOptions();
+      const provider = snapshot.createEdgesProvider(0);
+      const range = provider.serializeItemsRange(0, 10);
+      assert.strictEqual(range.totalLength, 6, 'All edges included by default');
+    });
+
+    it('filters out primitive edges when excludePrimitives is true', async () => {
+      const snapshot = await createTestSnapshotForEdgesProviderOptions();
+      const provider = snapshot.createEdgesProvider(0, {excludePrimitives: true});
+      const range = provider.serializeItemsRange(0, 10);
+      assert.strictEqual(range.totalLength, 2, 'Primitives excluded');
+      const filteredEdgeNames = range.items.map(item => item.name);
+      assert.deepEqual(filteredEdgeNames, ['objAEdge', 'realObjEdge'], 'Excluded number, null, undefined, and true');
+    });
+
+    it('filters edges by minimum retained size when minRetainedSize is specified', async () => {
+      const snapshot = await createTestSnapshotForEdgesProviderOptions();
+      const provider = snapshot.createEdgesProvider(0, {minRetainedSize: 30});
+      const range = provider.serializeItemsRange(0, 10);
+      assert.strictEqual(range.totalLength, 2, 'Edges with retained size < 30 excluded');
+      const minRetainedEdgeNames = range.items.map(item => item.name);
+      assert.deepEqual(minRetainedEdgeNames, ['objAEdge', 'realObjEdge']);
+    });
+
+    it('sorts edges when sortBy option is specified', async () => {
+      const snapshot = await createTestSnapshotForEdgesProviderOptions();
+      const provider = snapshot.createEdgesProvider(0, {sortBy: 'retainedSize'});
+      const range = provider.serializeItemsRange(0, 10);
+      const sortedEdgeNames = range.items.map(item => item.name);
+      assert.deepEqual(sortedEdgeNames, ['objAEdge', 'realObjEdge', 'null', 'numEdge', 'true', 'undefined'],
+                       'Sorted by retainedSize descending');
+    });
+  });
+
   it('heapSnapshotLoader', async () => {
     const source = createHeapSnapshotMockRaw();
     const sourceStringified = JSON.stringify(source);
@@ -1088,6 +1187,104 @@ describe('HeapSnapshot', () => {
     };
 
     assert.strictEqual(JSON.stringify(referenceToCompare), JSON.stringify(resultToCompare));
+  });
+
+  it('heapSnapshotLoader parses negative values in scope arrays', async () => {
+    const {strings, ...raw} = createHeapSnapshotMockRaw();
+    const source = {
+      ...raw,
+      snapshot: {
+        ...raw.snapshot,
+        meta: {
+          ...raw.snapshot.meta,
+          scope_fields: ['script_node_index', 'scope_id', 'depth', 'scope_context_vars_count', 'scope_uses_count'],
+          scope_context_var_fields: ['name'],
+          scope_use_fields: ['declaring_scope_id', 'slot_index'],
+        },
+      },
+      scopes: [0, -1, 0, 1, 1, 0, -12345, 1, 0, 0, 0, 2147483648, 2, 0, 1],
+      scope_context_vars: [6, 7],
+      scope_uses: [-1, 0, -12345, 3, 2147483648, 12],
+      // The loader expects `strings` to be the last field.
+      strings,
+    };
+    const sourceStringified = JSON.stringify(source);
+
+    // Use various chunk sizes so that numbers (and minus signs) get split across chunk boundaries.
+    // The header is written as a single chunk as the loader expects `"snapshot":` to be in one chunk.
+    const headerEnd = sourceStringified.indexOf('"nodes"');
+    for (const partSize of [1, 2, 3, 7, sourceStringified.length]) {
+      const dispatcher = new HeapSnapshotWorker.HeapSnapshotWorkerDispatcher.HeapSnapshotWorkerDispatcher(() => {});
+      const loader = new HeapSnapshotWorker.HeapSnapshotLoader.HeapSnapshotLoader(dispatcher);
+      loader.write(sourceStringified.slice(0, headerEnd));
+      for (let i = headerEnd, l = sourceStringified.length; i < l; i += partSize) {
+        loader.write(sourceStringified.slice(i, i + partSize));
+      }
+      loader.close();
+      const channel = new MessageChannel();
+      new HeapSnapshotWorker.HeapSnapshot.SecondaryInitManager(channel.port2);
+      const result = await loader.buildSnapshot(channel.port1);
+      channel.port1.close();
+      channel.port2.close();
+
+      assert.deepEqual(result.profile.scopes, source.scopes, `scopes (partSize=${partSize})`);
+      assert.deepEqual(result.profile.scope_context_vars, source.scope_context_vars,
+                       `scope_context_vars (partSize=${partSize})`);
+      assert.deepEqual(result.profile.scope_uses, source.scope_uses, `scope_uses (partSize=${partSize})`);
+    }
+  });
+
+  it('heapSnapshotLoaderThrowsOnMalformedSnapshot', async () => {
+    const dispatcher = new HeapSnapshotWorker.HeapSnapshotWorkerDispatcher.HeapSnapshotWorkerDispatcher(() => {});
+    const loader = new HeapSnapshotWorker.HeapSnapshotLoader.HeapSnapshotLoader(dispatcher);
+    loader.write('{"invalid_snapshot": true}');
+    loader.close();
+
+    const channel = new MessageChannel();
+    new HeapSnapshotWorker.HeapSnapshot.SecondaryInitManager(channel.port2);
+    try {
+      await loader.buildSnapshot(channel.port1);
+      assert.fail('Expected buildSnapshot to throw on invalid input');
+    } catch (error) {
+      assert.instanceOf(error, Error);
+      assert.include((error as Error).message, 'Token "snapshot" not found');
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+    }
+  });
+
+  it('heapSnapshotLoaderThrowsOnTruncatedData', async () => {
+    const dispatcher = new HeapSnapshotWorker.HeapSnapshotWorkerDispatcher.HeapSnapshotWorkerDispatcher(() => {});
+    const loader = new HeapSnapshotWorker.HeapSnapshotLoader.HeapSnapshotLoader(dispatcher);
+    const truncatedSnapshot = JSON.stringify({
+      snapshot: {
+        meta: {
+          node_fields: ['type', 'name', 'id', 'self_size', 'retained_size', 'dominator', 'edge_count'],
+          node_types: [['hidden', 'object'], '', '', '', '', '', ''],
+          edge_fields: ['type', 'name_or_index', 'to_node'],
+          edge_types: [['element', 'property'], '', ''],
+        },
+        node_count: 5,
+        edge_count: 5,
+      },
+      nodes: [0, 1, 2],
+    });
+    loader.write(truncatedSnapshot);
+    loader.close();
+
+    const channel = new MessageChannel();
+    new HeapSnapshotWorker.HeapSnapshot.SecondaryInitManager(channel.port2);
+    try {
+      await loader.buildSnapshot(channel.port1);
+      assert.fail('Expected buildSnapshot to throw on truncated input');
+    } catch (error) {
+      assert.instanceOf(error, Error);
+      assert.include((error as Error).message, 'unexpected end of input');
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+    }
   });
 
   it('heapSnapshotNodeIndexForId', async () => {
@@ -1258,13 +1455,6 @@ describe('HeapSnapshot', () => {
       assert.strictEqual(duplicates[1].totalRetainedSize, 20);
       assert.lengthOf(duplicates[1].nodes, 2);
     });
-
-    function addIntEdge(node: HeapNode, name: string, value: number) {
-      const intNode = new HeapNode('int', 0, 'number');
-      const valueNode = new HeapNode(String(value), 0, 'string');
-      node.linkNode(intNode, 'internal', name);
-      intNode.linkNode(valueNode, 'internal', 'value');
-    }
 
     function markTruncated(node: HeapNode) {
       const truncNode = new HeapNode('bool', 0, 'number');
@@ -1584,6 +1774,41 @@ describe('HeapSnapshot', () => {
     ]);
   });
 
+  it('correctly calculates getRetainedByContextSummary', async () => {
+    const builder = new HeapSnapshotBuilder();
+    const root = builder.rootNode;
+
+    const context1 = new HeapNode('system / Context', 10, 'object', 10);
+    const context2 = new HeapNode('system / Context', 20, 'object', 20);
+    const nodeA = new HeapNode('NodeA', 30, 'object', 30);
+    const nodeB = new HeapNode('NodeB', 40, 'object', 40);
+
+    // Zero self-size nodes should be excluded from counts and sizes
+    const zeroSizeRetainedNode = new HeapNode('ZeroSizeRetained', 0, 'object', 0);
+    const zeroSizeNotRetainedNode = new HeapNode('ZeroSizeNotRetained', 0, 'object', 0);
+    const zeroSizeContext = new HeapNode('system / Context', 0, 'object', 0);
+
+    root.linkNode(context1, 'property', 'context1');
+    root.linkNode(context2, 'property', 'context2');
+    root.linkNode(nodeB, 'property', 'nodeB');
+    root.linkNode(zeroSizeNotRetainedNode, 'property', 'zeroNotRetained');
+    root.linkNode(zeroSizeContext, 'property', 'zeroContext');
+
+    context1.linkNode(nodeA, 'property', 'a');
+    context1.linkNode(zeroSizeRetainedNode, 'property', 'zeroRetained');
+    context2.linkNode(nodeB, 'property', 'b');
+
+    const snapshot = await builder.createJSHeapSnapshot();
+
+    const summary = snapshot.getRetainedByContextSummary();
+    assert.strictEqual(summary.contextCount, 2);
+    assert.strictEqual(summary.retainedByContextSize, 60);  // context1 (10) + context2 (20) + nodeA (30)
+    assert.strictEqual(summary.retainedByContextCount, 3);
+    assert.strictEqual(summary.notRetainedByContextSize, 40);  // nodeB (40)
+    assert.strictEqual(summary.notRetainedByContextCount, 1);
+    assert.strictEqual(summary.totalSize, 100);
+  });
+
   it('does not attribute objects to non-native contexts via meta-map links', async () => {
     const builder = new HeapSnapshotBuilder();
     const root = builder.rootNode;
@@ -1804,5 +2029,682 @@ describe('HeapSnapshot', () => {
     });
 
     assert.throws(() => snapshot.getObjectInfo(5), 'Invalid nodeIndex 5');
+  });
+
+  describe('analyzeContexts', () => {
+    interface EmbeddedScopeMock {
+      scopeId: number;
+      depth?: number;
+      contextVars?: string[];
+      uses?: Array<{declaringScopeId: number, slotIndex: number}>;
+    }
+
+    interface ScriptMock {
+      /** Name identifying the script within the snapshot, also used as its script name. */
+      name: string;
+      /** Embedded scope metadata of this script. The script has none when undefined. */
+      scopes?: EmbeddedScopeMock[];
+    }
+
+    /**
+     * Edges whose absence changes how the analysis treats an object are required, so that every
+     * fixture spells out whether such an edge exists.
+     */
+    interface ScopeInfoMock {
+      /** Name identifying this object within the snapshot. */
+      name: string;
+      /** `scope_id` edge, which ties the ScopeInfo to its embedded scope. */
+      scopeId: number;
+      /** Name of the ScopeInfo linked through `outer_scope_info`. */
+      outerScopeInfo: string|undefined;
+      /** Defaults to `name`. */
+      functionName?: string;
+      startPosition?: number;
+      endPosition?: number;
+    }
+
+    interface SharedFunctionInfoMock {
+      /** Name identifying this object within the snapshot. */
+      name: string;
+      /** Name of the ScopeInfo linked through `name_or_scope_info`. */
+      scopeInfo: string;
+      /**
+       * Name of the script linked through `script`. This is the only edge tying any of the objects
+       * below to a script.
+       */
+      script: string;
+      /** `scope_id` edge, which is how closures of this function are attributed to a scope. */
+      scopeId: number;
+    }
+
+    interface ContextMock {
+      /** Name identifying this object within the snapshot. */
+      name: string;
+      /** Name of the ScopeInfo linked through `scope_info`. */
+      scopeInfo: string;
+      /** Name of the Context linked through `previous`. */
+      previous?: string;
+      /** Context-typed fields of the Context object. */
+      fields: Array<{name: string, value: string, type?: string}>;
+    }
+
+    interface ClosureMock {
+      /** Name identifying this object within the snapshot. */
+      name: string;
+      /** Name of the SharedFunctionInfo linked through `shared`. */
+      sfi: string;
+      /** Name of the Context linked through `context`. */
+      context: string;
+    }
+
+    interface SnapshotMock {
+      scripts: ScriptMock[];
+      scopeInfos: ScopeInfoMock[];
+      sfis: SharedFunctionInfoMock[];
+      contexts: ContextMock[];
+      closures: ClosureMock[];
+    }
+
+    /**
+     * Builds a snapshot out of explicitly declared objects. Names must be unique across the whole
+     * snapshot and are how objects reference each other. Embedded scope metadata is only emitted
+     * when at least one script declares scopes, so a snapshot taken by a V8 version without scope
+     * metadata can be simulated by omitting `scopes` everywhere.
+     *
+     * Returns the snapshot along with a lookup from object name to node id.
+     */
+    async function createContextSnapshot(snapshotMock: SnapshotMock) {
+      const builder = new HeapSnapshotBuilder();
+      const nodesByName = new Map<string, HeapNode>();
+      let nextNodeId = 300;
+
+      function addNode(name: string, objectName: string, type: string, selfSize = 0): HeapNode {
+        assert.isFalse(nodesByName.has(name), `Object names must be unique, but '${name}' is used twice`);
+        const heapNode = new HeapNode(objectName, selfSize, type, nextNodeId++);
+        builder.rootNode.linkNode(heapNode, 'element');
+        nodesByName.set(name, heapNode);
+        return heapNode;
+      }
+
+      function node(name: string): HeapNode {
+        const heapNode = nodesByName.get(name);
+        assert.isDefined(heapNode, `Snapshot has no object named '${name}'`);
+        return heapNode!;
+      }
+
+      // Create every object first, so that references between them can be resolved by name below.
+      for (const scriptMock of snapshotMock.scripts) {
+        addNode(scriptMock.name, `system / Script / ${scriptMock.name}`, 'code');
+      }
+      for (const scopeInfoMock of snapshotMock.scopeInfos) {
+        addNode(scopeInfoMock.name, 'system / ScopeInfo', 'code');
+      }
+      for (const sfiMock of snapshotMock.sfis) {
+        addNode(sfiMock.name, `system / SharedFunctionInfo / ${sfiMock.name}`, 'code');
+      }
+      for (const contextMock of snapshotMock.contexts) {
+        addNode(contextMock.name, `system / Context / ${contextMock.name}`, 'object', contextMock.fields.length);
+      }
+      for (const closureMock of snapshotMock.closures) {
+        addNode(closureMock.name, closureMock.name, 'closure');
+      }
+
+      snapshotMock.scripts.forEach((scriptMock, scriptIndex) => {
+        addIntEdge(node(scriptMock.name), 'id', scriptIndex + 1);
+      });
+
+      for (const scopeInfoMock of snapshotMock.scopeInfos) {
+        const scopeInfo = node(scopeInfoMock.name);
+        addIntEdge(scopeInfo, 'scope_id', scopeInfoMock.scopeId);
+        addIntEdge(scopeInfo, 'start_position', scopeInfoMock.startPosition ?? 14);
+        addIntEdge(scopeInfo, 'end_position', scopeInfoMock.endPosition ?? 67);
+        const functionName = scopeInfoMock.functionName ?? scopeInfoMock.name;
+        scopeInfo.linkNode(new HeapNode(functionName, 0, 'string'), 'internal', 'function_name');
+        if (scopeInfoMock.outerScopeInfo !== undefined) {
+          scopeInfo.linkNode(node(scopeInfoMock.outerScopeInfo), 'internal', 'outer_scope_info');
+        }
+      }
+
+      for (const sfiMock of snapshotMock.sfis) {
+        const sfi = node(sfiMock.name);
+        sfi.linkNode(node(sfiMock.scopeInfo), 'internal', 'name_or_scope_info');
+        sfi.linkNode(node(sfiMock.script), 'internal', 'script');
+        addIntEdge(sfi, 'scope_id', sfiMock.scopeId);
+      }
+
+      for (const contextMock of snapshotMock.contexts) {
+        const context = node(contextMock.name);
+        context.linkNode(node(contextMock.scopeInfo), 'internal', 'scope_info');
+        if (contextMock.previous !== undefined) {
+          context.linkNode(node(contextMock.previous), 'internal', 'previous');
+        }
+        for (const field of contextMock.fields) {
+          context.linkNode(new HeapNode(field.value, 0, field.type ?? 'number'), 'context', field.name);
+        }
+      }
+
+      for (const closureMock of snapshotMock.closures) {
+        const closure = node(closureMock.name);
+        closure.linkNode(node(closureMock.sfi), 'internal', 'shared');
+        closure.linkNode(node(closureMock.context), 'internal', 'context');
+      }
+
+      const rawSnapshot = builder.generateSnapshot();
+
+      const scopesArray: number[] = [];
+      const varsArray: number[] = [];
+      const usesArray: number[] = [];
+      let hasScopeMetadata = false;
+
+      for (const scriptMock of snapshotMock.scripts) {
+        if (!scriptMock.scopes) {
+          continue;
+        }
+        hasScopeMetadata = true;
+        const scriptNodeIndex = builder.nodes.indexOf(node(scriptMock.name)) * builder.nodeFieldsCount;
+        for (const scope of scriptMock.scopes) {
+          const vars = scope.contextVars ?? [];
+          const uses = scope.uses ?? [];
+          scopesArray.push(
+              scriptNodeIndex,
+              scope.scopeId,
+              scope.depth ?? 0,
+              vars.length,
+              uses.length,
+          );
+          for (const varName of vars) {
+            varsArray.push(builder.lookupOrAddString(varName));
+          }
+          for (const use of uses) {
+            usesArray.push(use.declaringScopeId, use.slotIndex);
+          }
+        }
+      }
+
+      if (hasScopeMetadata) {
+        rawSnapshot.snapshot.meta.scope_fields = [
+          'script_node_index',
+          'scope_id',
+          'depth',
+          'scope_context_vars_count',
+          'scope_uses_count',
+        ];
+        rawSnapshot.snapshot.meta.scope_context_var_fields = ['name'];
+        rawSnapshot.snapshot.meta.scope_use_fields = ['declaring_scope_id', 'slot_index'];
+
+        rawSnapshot.strings = builder.strings.slice();
+        const profile = rawSnapshot as unknown as HeapSnapshotWorker.HeapSnapshot.Profile;
+        profile.scopes = scopesArray;
+        profile.scope_context_vars = varsArray;
+        profile.scope_uses = usesArray;
+      }
+
+      const parsedSnapshot = postprocessHeapSnapshotMock(rawSnapshot);
+      const snapshot = await HeapSnapshotWorker.HeapSnapshot.createJSHeapSnapshotForTesting(parsedSnapshot);
+      return {snapshot, nodeId: (name: string): number => node(name).id!};
+    }
+
+    function expectedScriptWithoutScopes(
+        snapshot: HeapSnapshotWorker.HeapSnapshot.JSHeapSnapshot, scriptNodeId: number, scriptName: string,
+        contextCount: number): HeapSnapshotModel.HeapSnapshotModel.ScriptWithoutScopes {
+      return {
+        scriptNodeIndex: snapshot.nodeIndexForId(scriptNodeId)!,
+        scriptNodeId,
+        scriptName,
+        contextCount,
+      };
+    }
+
+    function deadFieldNamesOfSingleContext(scope: HeapSnapshotModel.HeapSnapshotModel.ScopeAnalysis): string[] {
+      assert.lengthOf(scope.contexts, 1);
+      return scope.contexts[0].deadFields.map(field => field.name);
+    }
+
+    /** Target of the internal edge named `edgeName` of the node with `nodeId`, for fixture self-checks. */
+    function internalEdgeTarget(snapshot: HeapSnapshotWorker.HeapSnapshot.JSHeapSnapshot, nodeId: number,
+                                edgeName: string): HeapSnapshotWorker.HeapSnapshot.HeapSnapshotNode|undefined {
+      const nodeIndex = snapshot.nodeIndexForId(nodeId);
+      assert.isDefined(nodeIndex, `Snapshot has no node with id ${nodeId}`);
+      return snapshot.createNode(nodeIndex!).findInternalEdgeTarget(edgeName);
+    }
+
+    /**
+     * A heap for one script whose function captures two variables in its context. Two sibling
+     * functions each read one of them, but only the function reading `liveVar` has been
+     * instantiated, so `deadVar` is the only dead field.
+     *
+     * Tests derive their fixture from this heap by overriding or dropping the parts they are about,
+     * so that each test only spells out what makes it different.
+     */
+    function baseSnapshotMock(): SnapshotMock {
+      return {
+        scripts: [{
+          name: 'test.js',
+          scopes: [
+            {scopeId: 100, contextVars: ['liveVar', 'deadVar']},
+            {scopeId: 101, depth: 1, uses: [{declaringScopeId: 100, slotIndex: 0}]},
+            {scopeId: 102, depth: 1, uses: [{declaringScopeId: 100, slotIndex: 1}]},
+          ],
+        }],
+        scopeInfos: [
+          {name: 'fn', scopeId: 100, outerScopeInfo: undefined},
+          {name: 'liveReader', scopeId: 101, outerScopeInfo: 'fn'},
+          {name: 'deadReader', scopeId: 102, outerScopeInfo: 'fn'},
+        ],
+        sfis: [
+          {name: 'fnSfi', scopeInfo: 'fn', script: 'test.js', scopeId: 100},
+          {name: 'liveReaderSfi', scopeInfo: 'liveReader', script: 'test.js', scopeId: 101},
+          {name: 'deadReaderSfi', scopeInfo: 'deadReader', script: 'test.js', scopeId: 102},
+        ],
+        contexts: [{
+          name: 'fnCall',
+          scopeInfo: 'fn',
+          fields: [
+            {name: 'liveVar', value: '1'},
+            {name: 'deadVar', value: '2'},
+          ],
+        }],
+        closures: [{name: 'liveReaderClosure', sfi: 'liveReaderSfi', context: 'fnCall'}],
+      };
+    }
+
+    /** Looks up a declared object of the base snapshot, so that a test can override it. */
+    function byName<T extends {name: string}>(mocks: T[], name: string): T {
+      const mock = mocks.find(candidate => candidate.name === name);
+      assert.isDefined(mock, `Base snapshot has no object named '${name}'`);
+      return mock!;
+    }
+
+    /** Adds a second script with a single context, used to tell scripts apart in the analysis. */
+    function addSecondScript(snapshotMock: SnapshotMock, scriptName: string) {
+      snapshotMock.scripts.push({name: scriptName});
+      snapshotMock.scopeInfos.push({name: 'otherFn', scopeId: 200, outerScopeInfo: undefined});
+      snapshotMock.sfis.push({name: 'otherFnSfi', scopeInfo: 'otherFn', script: scriptName, scopeId: 200});
+      snapshotMock.contexts.push({name: 'otherCall', scopeInfo: 'otherFn', fields: []});
+      snapshotMock.closures.push({name: 'otherClosure', sfi: 'otherFnSfi', context: 'otherCall'});
+    }
+
+    it('reports a field as dead when only an uninstantiated function reads it', async () => {
+      const {snapshot} = await createContextSnapshot(baseSnapshotMock());
+      const analysis = snapshot.analyzeContexts();
+
+      assert.lengthOf(analysis.scopes, 1);
+      assert.deepEqual(deadFieldNamesOfSingleContext(analysis.scopes[0]), ['deadVar']);
+    });
+
+    it('resolves the script of a block ScopeInfo through outer_scope_info', async () => {
+      const snapshotMock = baseSnapshotMock();
+      snapshotMock.scripts[0].scopes!.push({scopeId: 103, depth: 1, contextVars: ['blockDead']});
+      // Blocks have no SharedFunctionInfo, so the script of the block ScopeInfo can only be
+      // resolved by walking `outer_scope_info`.
+      snapshotMock.scopeInfos.push({name: 'block', scopeId: 103, outerScopeInfo: 'fn'});
+      snapshotMock.contexts.push(
+          {name: 'blockEntry', scopeInfo: 'block', previous: 'fnCall', fields: [{name: 'blockDead', value: '3'}]});
+      const {snapshot, nodeId} = await createContextSnapshot(snapshotMock);
+      assert.isDefined(internalEdgeTarget(snapshot, nodeId('block'), 'outer_scope_info'),
+                       'Fixture is expected to have a ScopeInfo with outer_scope_info');
+
+      const analysis = snapshot.analyzeContexts();
+
+      assert.lengthOf(analysis.scopes, 2);
+      const blockScope = analysis.scopes.find(scope => scope.scopeInfoNodeId === nodeId('block'));
+      assert.isDefined(blockScope, 'Block scope is expected to be analyzed');
+      assert.strictEqual(blockScope!.scriptName, 'test.js');
+      assert.strictEqual(blockScope!.scriptNodeId, nodeId('test.js'));
+      assert.deepEqual(deadFieldNamesOfSingleContext(blockScope!), ['blockDead']);
+      assert.isEmpty(analysis.scriptsWithoutScopes);
+    });
+
+    it('ignores context fields missing from variable definitions', async () => {
+      const snapshotMock = baseSnapshotMock();
+      byName(snapshotMock.contexts, 'fnCall').fields.push({name: 'missingVar', value: '3'});
+      const {snapshot} = await createContextSnapshot(snapshotMock);
+      const analysis = snapshot.analyzeContexts();
+
+      assert.isEmpty(analysis.scriptsWithoutScopes);
+      assert.lengthOf(analysis.scopes, 1);
+      assert.deepEqual(deadFieldNamesOfSingleContext(analysis.scopes[0]), ['deadVar']);
+    });
+
+    it('does not report scripts whose scope metadata lacks the matching scope', async () => {
+      const snapshotMock = baseSnapshotMock();
+      snapshotMock.scopeInfos.push({name: 'unmatchedFn', scopeId: 999, outerScopeInfo: undefined});
+      snapshotMock.sfis.push({name: 'unmatchedFnSfi', scopeInfo: 'unmatchedFn', script: 'test.js', scopeId: 999});
+      snapshotMock.contexts.push(
+          {name: 'unmatchedCall', scopeInfo: 'unmatchedFn', fields: [{name: 'unmatchedVar', value: '3'}]});
+      snapshotMock.closures.push({name: 'unmatchedClosure', sfi: 'unmatchedFnSfi', context: 'unmatchedCall'});
+      const {snapshot} = await createContextSnapshot(snapshotMock);
+      const analysis = snapshot.analyzeContexts();
+
+      assert.lengthOf(analysis.scopes, 1);
+      assert.deepEqual(deadFieldNamesOfSingleContext(analysis.scopes[0]), ['deadVar']);
+      assert.isEmpty(analysis.scriptsWithoutScopes);
+    });
+
+    it('reports every script when the snapshot has no scope metadata', async () => {
+      const snapshotMock = baseSnapshotMock();
+      delete snapshotMock.scripts[0].scopes;
+      addSecondScript(snapshotMock, 'other.js');
+      const {snapshot, nodeId} = await createContextSnapshot(snapshotMock);
+      const analysis = snapshot.analyzeContexts();
+
+      assert.isEmpty(analysis.scopes);
+      assert.deepEqual(analysis.scriptsWithoutScopes, [
+        expectedScriptWithoutScopes(snapshot, nodeId('test.js'), 'test.js', 1),
+        expectedScriptWithoutScopes(snapshot, nodeId('other.js'), 'other.js', 1),
+      ]);
+    });
+
+    it('reports only the scripts that lack embedded scopes', async () => {
+      const snapshotMock = baseSnapshotMock();
+      addSecondScript(snapshotMock, 'without-scopes.js');
+      const {snapshot, nodeId} = await createContextSnapshot(snapshotMock);
+      const analysis = snapshot.analyzeContexts();
+
+      assert.lengthOf(analysis.scopes, 1);
+      assert.strictEqual(analysis.scopes[0].scriptName, 'test.js');
+      assert.deepEqual(deadFieldNamesOfSingleContext(analysis.scopes[0]), ['deadVar']);
+      assert.deepEqual(analysis.scriptsWithoutScopes,
+                       [expectedScriptWithoutScopes(snapshot, nodeId('without-scopes.js'), 'without-scopes.js', 1)]);
+    });
+
+    it('counts every context of a script without scope metadata', async () => {
+      const snapshotMock = baseSnapshotMock();
+      delete snapshotMock.scripts[0].scopes;
+      snapshotMock.contexts.push({name: 'secondCall', scopeInfo: 'fn', fields: []});
+      snapshotMock.closures.push({name: 'secondCallClosure', sfi: 'fnSfi', context: 'secondCall'});
+      const {snapshot, nodeId} = await createContextSnapshot(snapshotMock);
+      const analysis = snapshot.analyzeContexts();
+
+      // Both `fnCall` and `secondCall` are counted.
+      assert.deepEqual(analysis.scriptsWithoutScopes,
+                       [expectedScriptWithoutScopes(snapshot, nodeId('test.js'), 'test.js', 2)]);
+    });
+  });
+
+  describe('queryObjects', () => {
+    async function createTestSnapshotForQueryObjects() {
+      const parsedSnapshot = postprocessHeapSnapshotMock({
+        snapshot: {
+          meta: {
+            node_fields:
+                ['type', 'name', 'id', 'self_size', 'retained_size', 'dominator', 'edge_count', 'detachedness'],
+            node_types: [
+              [
+                'hidden',
+                'array',
+                'string',
+                'object',
+                'code',
+                'closure',
+                'regexp',
+                'number',
+                'native',
+                'synthetic',
+                'bigint',
+              ],
+              'string',
+              'number',
+              'number',
+              'number',
+              'number',
+              'number',
+              'number',
+            ],
+            edge_fields: ['type', 'name_or_index', 'to_node'],
+            edge_types: [
+              ['context', 'element', 'property', 'internal', 'hidden', 'shortcut', 'weak'],
+              'string_or_number',
+              'node',
+            ],
+            location_fields: ['object_index', 'script_id', 'line', 'column'],
+            trace_function_info_fields: ['function_id', 'name', 'script_name', 'script_id', 'line', 'column'],
+            trace_node_fields: ['id', 'function_info_index', 'count', 'size', 'children'],
+          },
+          node_count: 5,
+          edge_count: 4,
+          trace_function_count: 0,
+        },
+        nodes: [
+          // root: type=object (3), name="root" (1), id=1, self_size=0, retained_size=0, dominator=0, edge_count=1, detachedness=unknown (0)
+          3,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          // node1: type=native (8), name="HTMLDivElement" (2), id=10, self_size=10, retained_size=0, dominator=0, edge_count=1, detachedness=detached (2)
+          8,
+          2,
+          10,
+          10,
+          0,
+          0,
+          1,
+          2,
+          // node2: type=object (3), name="MyClass" (3), id=20, self_size=50, retained_size=0, dominator=0, edge_count=1, detachedness=unknown (0)
+          3,
+          3,
+          20,
+          50,
+          0,
+          0,
+          1,
+          0,
+          // node3: type=closure (5), name="OtherClass" (4), id=30, self_size=100, retained_size=0, dominator=0, edge_count=1, detachedness=unknown (0)
+          5,
+          4,
+          30,
+          100,
+          0,
+          0,
+          1,
+          0,
+          // node4: type=native (8), name="AttachedNode" (5), id=40, self_size=5, retained_size=0, dominator=0, edge_count=0, detachedness=attached (1)
+          8,
+          5,
+          40,
+          5,
+          0,
+          0,
+          0,
+          1,
+        ],
+        edges: [
+          // root -> node1: type=element (1), name="edge0" (6), to_node=8
+          1,
+          6,
+          8,
+          // node1 -> node2: type=property (2), name="divProp" (7), to_node=16
+          2,
+          7,
+          16,
+          // node2 -> node3: type=property (2), name="foo" (8), to_node=24
+          2,
+          8,
+          24,
+          // node3 -> node4: type=property (2), name="bar" (9), to_node=32
+          2,
+          9,
+          32,
+        ],
+        trace_function_infos: [],
+        trace_tree: [],
+        locations: [],
+        strings:
+            ['', 'root', 'HTMLDivElement', 'MyClass', 'OtherClass', 'AttachedNode', 'edge0', 'divProp', 'foo', 'bar'],
+      });
+      return await HeapSnapshotWorker.HeapSnapshot.createJSHeapSnapshotForTesting(parsedSnapshot);
+    }
+
+    it('filters by className', async () => {
+      const snapshot = await createTestSnapshotForQueryObjects();
+
+      const provider = snapshot.queryObjects({className: 'Class'});
+      const items = provider.serializeItemsRange(0, 100).items;
+      assert.deepEqual(items.map(i => i.name), ['MyClass', 'OtherClass']);
+
+      const providerCi = snapshot.queryObjects({className: 'myclass'});
+      const itemsCi = providerCi.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsCi.map(i => i.name), ['MyClass']);
+
+      const providerRegex = snapshot.queryObjects({className: '^Detached'});
+      const itemsRegex = providerRegex.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsRegex.map(i => i.name), ['Detached HTMLDivElement']);
+    });
+
+    it('filters by propertyName', async () => {
+      const snapshot = await createTestSnapshotForQueryObjects();
+
+      const provider = snapshot.queryObjects({propertyName: 'divProp'});
+      const items = provider.serializeItemsRange(0, 100).items;
+      assert.deepEqual(items.map(i => i.name), ['Detached HTMLDivElement']);
+
+      const providerCi = snapshot.queryObjects({propertyName: 'FOO'});
+      const itemsCi = providerCi.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsCi.map(i => i.name), ['MyClass']);
+
+      const providerEmpty = snapshot.queryObjects({propertyName: 'nonExistent'});
+      const itemsEmpty = providerEmpty.serializeItemsRange(0, 100).items;
+      assert.lengthOf(itemsEmpty, 0);
+    });
+
+    it('filters by nodeType', async () => {
+      const snapshot = await createTestSnapshotForQueryObjects();
+
+      const providerClosure = snapshot.queryObjects({nodeType: 'closure'});
+      const itemsClosure = providerClosure.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsClosure.map(i => i.name), ['OtherClass']);
+
+      const providerNative = snapshot.queryObjects({nodeType: 'NATIVE'});
+      const itemsNative = providerNative.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsNative.map(i => i.name), ['Detached HTMLDivElement', 'AttachedNode']);
+    });
+
+    it('filters by minSelfSize and maxSelfSize', async () => {
+      const snapshot = await createTestSnapshotForQueryObjects();
+
+      const providerMin = snapshot.queryObjects({minSelfSize: 50});
+      const itemsMin = providerMin.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsMin.map(i => i.name), ['MyClass', 'OtherClass']);
+
+      const providerMax = snapshot.queryObjects({maxSelfSize: 10});
+      const itemsMax = providerMax.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsMax.map(i => i.name), ['root', 'Detached HTMLDivElement', 'AttachedNode']);
+
+      const providerRange = snapshot.queryObjects({minSelfSize: 5, maxSelfSize: 50});
+      const itemsRange = providerRange.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsRange.map(i => i.name), ['Detached HTMLDivElement', 'MyClass', 'AttachedNode']);
+    });
+
+    it('filters by minRetainedSize and maxRetainedSize', async () => {
+      const snapshot = await createTestSnapshotForQueryObjects();
+
+      const providerMin = snapshot.queryObjects({minRetainedSize: 150});
+      const itemsMin = providerMin.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsMin.map(i => i.name), ['root', 'Detached HTMLDivElement', 'MyClass']);
+
+      const providerMax = snapshot.queryObjects({maxRetainedSize: 105});
+      const itemsMax = providerMax.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsMax.map(i => i.name), ['OtherClass', 'AttachedNode']);
+    });
+
+    it('filters by isDetached', async () => {
+      const snapshot = await createTestSnapshotForQueryObjects();
+
+      const providerDetached = snapshot.queryObjects({isDetached: true});
+      const itemsDetached = providerDetached.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsDetached.map(i => i.name), ['Detached HTMLDivElement']);
+
+      const providerAttached = snapshot.queryObjects({isDetached: false});
+      const itemsAttached = providerAttached.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsAttached.map(i => i.name), ['root', 'MyClass', 'OtherClass', 'AttachedNode']);
+    });
+
+    it('sorts by retainedSize, selfSize, and id', async () => {
+      const snapshot = await createTestSnapshotForQueryObjects();
+
+      const providerRetained = snapshot.queryObjects({sortBy: 'retainedSize'});
+      const itemsRetained =
+          providerRetained.serializeItemsRange(0, 100).items as HeapSnapshotModel.HeapSnapshotModel.Node[];
+      assert.deepEqual(itemsRetained.map(i => i.retainedSize), [165, 165, 155, 105, 5]);
+
+      const providerSelf = snapshot.queryObjects({sortBy: 'selfSize'});
+      const itemsSelf = providerSelf.serializeItemsRange(0, 100).items as HeapSnapshotModel.HeapSnapshotModel.Node[];
+      assert.deepEqual(itemsSelf.map(i => i.selfSize), [100, 50, 10, 5, 0]);
+
+      const providerId = snapshot.queryObjects({sortBy: 'id'});
+      const itemsId = providerId.serializeItemsRange(0, 100).items as HeapSnapshotModel.HeapSnapshotModel.Node[];
+      assert.deepEqual(itemsId.map(i => i.id), [1, 10, 20, 30, 40]);
+    });
+
+    it('supports complex regex patterns for className and propertyName', async () => {
+      const builder = new HeapSnapshotBuilder();
+      const root = builder.rootNode;
+
+      const nodeA = new HeapNode('FooBarService', 10, 'object', 10);
+      const nodeB = new HeapNode('FooBazController', 20, 'object', 20);
+      const nodeC = new HeapNode('CustomWidget_123', 30, 'object', 30);
+      const nodeD = new HeapNode('UnrelatedNode', 40, 'object', 40);
+
+      root.linkNode(nodeA, 'element', 'rootEdge');
+      nodeA.linkNode(nodeB, 'property', 'barProp');
+      nodeB.linkNode(nodeC, 'property', 'dataField_1');
+      nodeC.linkNode(nodeD, 'property', 'dataField_2');
+
+      const snapshot = await builder.createJSHeapSnapshot();
+
+      // Test className regex alternation & character classes: ^Foo(Bar|Baz)
+      const providerClass = snapshot.queryObjects({className: '^Foo(Bar|Baz)'});
+      const itemsClass = providerClass.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsClass.map(i => i.name), ['FooBarService', 'FooBazController']);
+
+      // Test className regex with digits & end anchor: _\d+$
+      const providerDigits = snapshot.queryObjects({className: '_\\d+$'});
+      const itemsDigits = providerDigits.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsDigits.map(i => i.name), ['CustomWidget_123']);
+
+      // Test propertyName regex: ^dataField_\d+$ (nodes having outgoing edges matching pattern)
+      const providerPropRegex = snapshot.queryObjects({propertyName: '^dataField_\\d+$'});
+      const itemsPropRegex = providerPropRegex.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsPropRegex.map(i => i.name), ['FooBazController', 'CustomWidget_123']);
+
+      // Test propertyName regex: barProp
+      const providerPropAlt = snapshot.queryObjects({propertyName: 'barProp'});
+      const itemsPropAlt = providerPropAlt.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsPropAlt.map(i => i.name), ['FooBarService']);
+    });
+
+    it('handles numeric element edge indices when filtering by propertyName', async () => {
+      const builder = new HeapSnapshotBuilder();
+      const root = builder.rootNode;
+
+      const arrayNode = new HeapNode('Array', 20, 'object', 10);
+      const element0 = new HeapNode('Element0', 10, 'object', 20);
+      const element42 = new HeapNode('Element42', 10, 'object', 30);
+
+      root.linkNode(arrayNode, 'property', 'myArray');
+      arrayNode.linkNode(element0, 'element', 0);
+      arrayNode.linkNode(element42, 'element', 42);
+
+      const snapshot = await builder.createJSHeapSnapshot();
+
+      // Filter propertyName by exact index string "0"
+      const providerIndex0 = snapshot.queryObjects({propertyName: '^0$'});
+      const itemsIndex0 = providerIndex0.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsIndex0.map(i => i.name), ['Array']);
+
+      // Filter propertyName by exact index string "42"
+      const providerIndex42 = snapshot.queryObjects({propertyName: '^42$'});
+      const itemsIndex42 = providerIndex42.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsIndex42.map(i => i.name), ['Array']);
+
+      // Filter propertyName by digit regex matching numeric element indices
+      const providerDigits = snapshot.queryObjects({propertyName: '^\\d+$'});
+      const itemsDigits = providerDigits.serializeItemsRange(0, 100).items;
+      assert.deepEqual(itemsDigits.map(i => i.name), ['Array']);
+    });
   });
 });

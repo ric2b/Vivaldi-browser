@@ -12,6 +12,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Same as vec![] but returns an error if the allocation fails.
+macro_rules! try_vec_exact {
+    () => {
+        Ok::<_, AvifError>(Vec::new())
+    };
+    ($elem:expr; $n:expr) => {{
+        let n = $n;
+        let mut vec = Vec::new();
+        vec.try_reserve_exact(n)
+            .map_err(AvifError::map_out_of_memory)?;
+        #[allow(clippy::disallowed_methods)]
+        vec.resize(n, $elem);
+        Ok::<_, AvifError>(vec)
+    }};
+    ($($x:expr),+ $(,)?) => {{
+        let items = [$($x),+];
+        let mut vec = Vec::new();
+        vec.try_reserve_exact(items.len())
+            .map_err(AvifError::map_out_of_memory)?;
+        vec.extend(items);
+        Ok::<_, AvifError>(vec)
+    }};
+}
+
 pub mod io;
 pub mod sampletransform;
 pub mod stream;
@@ -172,7 +196,7 @@ pub(crate) fn create_vec_exact<T>(size: usize) -> AvifResult<Vec<T>> {
     let mut v = Vec::<T>::new();
     let allocation_size = size
         .checked_mul(std::mem::size_of::<T>())
-        .ok_or(AvifError::OutOfMemory)?;
+        .ok_or_else(|| AvifError::map_out_of_memory(()))?;
     // TODO: b/342251590 - Do not request allocations of more than what is allowed in Chromium's
     // partition allocator. This is the allowed limit in the chromium fuzzers. The value comes
     // from:
@@ -182,9 +206,8 @@ pub(crate) fn create_vec_exact<T>(size: usize) -> AvifResult<Vec<T>> {
     if u64_from_usize(allocation_size)? >= 2_145_386_496 {
         return AvifError::out_of_memory();
     }
-    if v.try_reserve_exact(size).is_err() {
-        return AvifError::out_of_memory();
-    }
+    v.try_reserve_exact(size)
+        .map_err(AvifError::map_out_of_memory)?;
     Ok(v)
 }
 
@@ -197,7 +220,7 @@ pub(crate) fn assert_eq_f32_array(a: &[f32], b: &[f32]) {
 }
 
 pub(crate) fn check_slice_range(len: usize, range: &Range<usize>) -> AvifResult<()> {
-    if range.start >= len || range.end > len {
+    if range.start > range.end || range.end > len {
         return AvifError::no_content();
     }
     Ok(())
@@ -386,10 +409,97 @@ pub(crate) trait TryClone: Sized {
 
 impl<T: Clone> TryClone for Vec<T> {
     fn try_clone(&self) -> AvifResult<Vec<T>> {
-        let mut vec: Vec<T> = vec![];
-        vec.try_reserve_exact(self.len())
-            .map_err(AvifError::map_out_of_memory)?;
-        vec.extend_from_slice(self.as_slice());
+        let mut vec: Vec<T> = create_vec_exact(self.len())?;
+        vec.try_extend_from_slice(self.as_slice())?;
         Ok(vec)
+    }
+}
+
+// Same as [].to_vec() but returns an error if the allocation fails.
+#[allow(dead_code)]
+pub(crate) trait SliceExtension<T> {
+    fn try_to_vec(self) -> AvifResult<Vec<T>>
+    where
+        T: Clone;
+}
+
+impl<T> SliceExtension<T> for &[T] {
+    fn try_to_vec(self) -> AvifResult<Vec<T>>
+    where
+        T: Clone,
+    {
+        let mut vec: Vec<T> = create_vec_exact(self.len())?;
+        vec.try_extend_from_slice(self)?;
+        Ok(vec)
+    }
+}
+
+// Same as Iterator::collect() into a Vec<T> but returns an error if the allocation fails.
+pub(crate) trait IteratorExtension<T> {
+    fn try_collect(self) -> AvifResult<Vec<T>>;
+}
+
+impl<T, I: Iterator<Item = T>> IteratorExtension<T> for I {
+    fn try_collect(self) -> AvifResult<Vec<T>> {
+        let mut vec: Vec<T> = create_vec_exact(self.size_hint().0)?;
+        for item in self {
+            vec.try_push(item)?;
+        }
+        Ok(vec)
+    }
+}
+
+// Same as Vec.push() and Vec.extend_from_slice() but returns an error if the allocation fails.
+pub(crate) trait VecExtension<T> {
+    fn try_push(&mut self, value: T) -> AvifResult<()>;
+    fn try_extend_from_slice(&mut self, value: &[T]) -> AvifResult<()>
+    where
+        T: Clone;
+}
+
+impl<T> VecExtension<T> for Vec<T> {
+    fn try_push(&mut self, value: T) -> AvifResult<()> {
+        self.try_reserve(1).map_err(AvifError::map_out_of_memory)?;
+        #[allow(clippy::disallowed_methods)]
+        self.push(value);
+        Ok(())
+    }
+
+    fn try_extend_from_slice(&mut self, value: &[T]) -> AvifResult<()>
+    where
+        T: Clone,
+    {
+        self.try_reserve(value.len())
+            .map_err(AvifError::map_out_of_memory)?;
+        #[allow(clippy::disallowed_methods)]
+        self.extend_from_slice(value);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::reversed_empty_ranges)]
+    fn test_check_slice_range() {
+        assert!(check_slice_range(10, &(0..0)).is_ok());
+        assert!(check_slice_range(10, &(0..5)).is_ok());
+        assert!(check_slice_range(10, &(0..10)).is_ok());
+        assert!(check_slice_range(10, &(5..10)).is_ok());
+        assert!(check_slice_range(10, &(10..10)).is_ok());
+        assert!(check_slice_range(0, &(0..0)).is_ok());
+
+        // Inverted ranges (start > end) must fail.
+        assert!(check_slice_range(10, &(5..2)).is_err());
+        assert!(check_slice_range(10, &(10..0)).is_err());
+        assert!(check_slice_range(0, &(1..0)).is_err());
+
+        // Out of bounds ranges must fail.
+        assert!(check_slice_range(10, &(0..11)).is_err());
+        assert!(check_slice_range(10, &(10..11)).is_err());
+        assert!(check_slice_range(10, &(11..12)).is_err());
+        assert!(check_slice_range(0, &(0..1)).is_err());
     }
 }

@@ -41,6 +41,8 @@ std::string_view SuggestionTypeToStringView(SuggestionType type) {
       return "kManageIban";
     case SuggestionType::kManageLoyaltyCard:
       return "kManageLoyaltyCard";
+    case SuggestionType::kManageOffers:
+      return "kManageOffers";
     case SuggestionType::kComposeResumeNudge:
       return "kComposeResumeNudge";
     case SuggestionType::kComposeDisable:
@@ -105,10 +107,8 @@ std::string_view SuggestionTypeToStringView(SuggestionType type) {
       return "kTitle";
     case SuggestionType::kSeparator:
       return "kSeparator";
-    case SuggestionType::kUndoOrClear:
-      return "kUndoOrClear";
-    case SuggestionType::kMixedFormMessage:
-      return "kMixedFormMessage";
+    case SuggestionType::kUndo:
+      return "kUndo";
     case SuggestionType::kDevtoolsTestAddresses:
       return "kDevtoolsTestAddresses";
     case SuggestionType::kDevtoolsTestAddressByCountry:
@@ -135,10 +135,10 @@ std::string_view SuggestionTypeToStringView(SuggestionType type) {
       return "kBnplFootnote";
     case SuggestionType::kAutocompleteAtMemoryButton:
       return "kAutocompleteAtMemoryButton";
-    case SuggestionType::kOpenGemini:
-      return "kOpenGemini";
     case SuggestionType::kAtMemoryNoConnection:
       return "kAtMemoryNoConnection";
+    case SuggestionType::kAtMemoryOpenGemini:
+      return "kAtMemoryOpenGemini";
     case SuggestionType::kAtMemorySearchAffordance:
       return "kAtMemorySearchAffordance";
     case SuggestionType::kPersonalContextNotice:
@@ -159,6 +159,18 @@ std::string_view SuggestionTypeToStringView(SuggestionType type) {
       return "kAtMemoryAiDisclosure";
     case SuggestionType::kAtMemorySourceAttribution:
       return "kAtMemorySourceAttribution";
+    case SuggestionType::kAtMemoryFetching:
+      return "kAtMemoryFetching";
+    case SuggestionType::kRemoveAutofillAi:
+      return "kRemoveAutofillAi";
+    case SuggestionType::kAutofillAiSourceAttribution:
+      return "kAutofillAiSourceAttribution";
+    case SuggestionType::kGmailOneTimePasswordEntry:
+      return "kGmailOneTimePasswordEntry";
+    case SuggestionType::kOpenGmailForOtps:
+      return "kOpenGmailForOtps";
+    case SuggestionType::kAtMemoryShortcutSettingsPromo:
+      return "kAtMemoryShortcutSettingsPromo";
   }
   NOTREACHED();
 }

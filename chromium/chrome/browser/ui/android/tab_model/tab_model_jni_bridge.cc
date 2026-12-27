@@ -12,12 +12,13 @@
 #include <utility>
 
 #include "base/android/jni_android.h"
-#include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/android/jni_weak_ref.h"
 #include "base/android/token_android.h"
 #include "base/check.h"
 #include "base/check_op.h"
+#include "base/feature.h"
+#include "base/feature_list.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notimplemented.h"
@@ -29,12 +30,13 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/flags/android/chrome_feature_list.h"
+#include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_contents/tab_util.h"
+#include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/ui/android/tab_model/tab_model.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_observer_jni_bridge.h"
-#include "chrome/browser/ui/browser_window/internal/android/android_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -43,16 +45,20 @@
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/android/jni_conversion.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/resource_request_body_android.h"
 #include "content/public/common/url_constants.h"
 #include "third_party/jni_zero/jni_zero.h"
+#include "ui/android/window_android.h"
+#include "ui/base/base_window.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/range/range.h"
@@ -65,7 +71,6 @@
 using base::android::AttachCurrentThread;
 using base::android::ConvertUTF8ToJavaString;
 using base::android::JavaRef;
-using base::android::SafeGetArrayLength;
 using base::android::ScopedJavaLocalRef;
 using chrome::android::ActivityType;
 using chrome::android::CustomTabProfileType;
@@ -92,12 +97,20 @@ std::vector<TabAndroid*> GetAllTabsFromHandles(const Container& handles) {
   return tabs;
 }
 
-AndroidBrowserWindow* GetAndroidBrowserWindow(SessionID session_id) {
+// Returns the WindowAndroid* for the given session ID and the expected
+// off-the-record status.
+ui::WindowAndroid* GetWindowAndroid(SessionID session_id,
+                                    bool is_off_the_record) {
   for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
-    if (window->GetSessionID() == session_id) {
-      return static_cast<AndroidBrowserWindow*>(window);
+    if (window->GetSessionID() != session_id) {
+      continue;
     }
+
+    CHECK_EQ(window->GetProfile()->IsOffTheRecord(), is_off_the_record);
+    ui::BaseWindow* base_window = window->GetWindow();
+    return base_window ? base_window->GetNativeWindow() : nullptr;
   }
+
   return nullptr;
 }
 
@@ -166,10 +179,10 @@ TabAndroid* TabModelJniBridge::DuplicateTab(JNIEnv* env, TabAndroid* tab) {
 void TabModelJniBridge::MoveTabToWindowForTesting(
     JNIEnv* env,
     TabAndroid* tab,
-    long android_browser_window_ptr,
+    long native_browser_window_ptr,
     int new_index) {
   SessionID destination_window_id =
-      reinterpret_cast<AndroidBrowserWindow*>(android_browser_window_ptr)
+      reinterpret_cast<BrowserWindowInterface*>(native_browser_window_ptr)
           ->GetSessionID();
   MoveTabToWindow(tab->GetHandle(), destination_window_id, new_index);
 }
@@ -177,10 +190,10 @@ void TabModelJniBridge::MoveTabToWindowForTesting(
 bool TabModelJniBridge::MoveTabGroupToWindowForTesting(
     JNIEnv* env,
     const base::Token& group_id,
-    long android_browser_window_ptr,
+    long native_browser_window_ptr,
     int new_index) {
   SessionID destination_window_id =
-      reinterpret_cast<AndroidBrowserWindow*>(android_browser_window_ptr)
+      reinterpret_cast<BrowserWindowInterface*>(native_browser_window_ptr)
           ->GetSessionID();
   return MoveTabGroupToWindow(tab_groups::TabGroupId::FromRawToken(group_id),
                               destination_window_id, new_index);
@@ -473,8 +486,49 @@ void TabModelJniBridge::RemoveObserver(TabModelObserver* observer) {
 }
 
 void TabModelJniBridge::BroadcastSessionRestoreComplete(JNIEnv* env) {
-  if (GetTabModelType() != TabModelType::kArchived) {
-    TabModel::BroadcastSessionRestoreComplete();
+  if (GetTabModelType() == TabModelType::kArchived) {
+    return;
+  }
+
+  TabModel::BroadcastSessionRestoreComplete();
+
+  // On Desktop platforms, SessionRestoreDelegate explicitly schedules
+  // restored WebContents with PerformanceManager's
+  // BackgroundTabLoadingPolicy. On Android, session restore is driven by
+  // TabPersistentStore in Java. Once all tabs have been restored from
+  // storage, schedule background tabs to be loaded according to
+  // BackgroundTabLoadingPolicy (scoring, concurrency throttling, and memory
+  // pressure limits).
+  if (GetTabModelType() == TabModelType::kStandard &&
+      base::FeatureList::IsEnabled(
+          chrome::android::kDesktopAndroidBackgroundTabLoading) &&
+      base::FeatureList::IsEnabled(chrome::android::kLoadAllTabsAtStartup) &&
+      performance_manager::policies::CanScheduleLoadForRestoredTabs()) {
+    std::vector<content::WebContents*> background_tabs;
+    int active_index = GetActiveIndex();
+    int tab_count = GetTabCount();
+
+    for (int i = 0; i < tab_count; ++i) {
+      // The active foreground tab is loaded directly by the tab model/UI;
+      // only schedule background tabs.
+      if (i == active_index) {
+        continue;
+      }
+      if (content::WebContents* contents = GetWebContentsAt(i)) {
+        // Filter out tabs with empty/uncommitted URLs (e.g. initial NTP) to
+        // avoid DCHECK failures in BackgroundTabLoadingPolicy, and only queue
+        // tabs that actually need reload.
+        if (!contents->GetLastCommittedURL().is_empty() &&
+            contents->GetController().NeedsReload()) {
+          background_tabs.push_back(contents);
+        }
+      }
+    }
+
+    if (!background_tabs.empty()) {
+      performance_manager::policies::ScheduleLoadForRestoredTabs(
+          std::move(background_tabs));
+    }
   }
 }
 
@@ -508,7 +562,7 @@ tabs::TabStripCollection* TabModelJniBridge::GetTabStripCollection(
 void TabModelJniBridge::ActivateTab(tabs::TabHandle tab) {
   int index = GetIndexOfTab(tab);
   HighlightTabs(tab, {tab});
-  CHECK_NE(-1, index);
+  CHECK_NE(tab_list::kNoTabIndex, index);
   SetActiveIndex(index);
 }
 
@@ -613,7 +667,7 @@ tabs::TabInterface* TabModelJniBridge::GetTab(int index) {
 int TabModelJniBridge::GetIndexOfTab(tabs::TabHandle tab) {
   tabs::TabInterface* tab_interface = tab.Get();
   if (!tab_interface) {
-    return -1;
+    return tab_list::kNoTabIndex;
   }
   int count = GetTabCount();
   for (int i = 0; i < count; ++i) {
@@ -622,7 +676,7 @@ int TabModelJniBridge::GetIndexOfTab(tabs::TabHandle tab) {
     }
   }
 
-  return -1;
+  return tab_list::kNoTabIndex;
 }
 
 void TabModelJniBridge::HighlightTabs(tabs::TabHandle tab_to_activate,
@@ -732,6 +786,13 @@ std::vector<tab_groups::TabGroupId> TabModelJniBridge::ListTabGroups() {
   return group_ids;
 }
 
+std::set<split_tabs::SplitTabId> TabModelJniBridge::ListSplits() {
+  // TODO(https://crbug.com/480192698): Implement this once split tabs are
+  // supported on Desktop Android.
+  NOTIMPLEMENTED();
+  return {};
+}
+
 std::optional<TabGroupVisualData> TabModelJniBridge::GetTabGroupVisualData(
     tab_groups::TabGroupId group_id) {
   JNIEnv* env = AttachCurrentThread();
@@ -782,6 +843,14 @@ std::optional<tab_groups::TabGroupId> TabModelJniBridge::CreateTabGroup(
   return tab_groups::TabGroupId::FromOptionalToken(group_id_token);
 }
 
+std::optional<split_tabs::SplitTabId> TabModelJniBridge::CreateSplit(
+    const std::vector<tabs::TabHandle>& tabs) {
+  // TODO(https://crbug.com/480192698): Implement this once split tabs are
+  // supported on Desktop Android.
+  NOTIMPLEMENTED();
+  return std::nullopt;
+}
+
 void TabModelJniBridge::SetTabGroupVisualData(
     tab_groups::TabGroupId group_id,
     const tab_groups::TabGroupVisualData& visual_data) {
@@ -826,6 +895,12 @@ void TabModelJniBridge::Ungroup(const std::set<tabs::TabHandle>& tabs) {
   Java_TabModelJniBridge_ungroup(env, jobj, tabs_to_ungroup);
 }
 
+void TabModelJniBridge::Unsplit(split_tabs::SplitTabId split_id) {
+  // TODO(https://crbug.com/480192698): Implement this once split tabs are
+  // supported on Desktop Android.
+  NOTIMPLEMENTED();
+}
+
 void TabModelJniBridge::MoveGroupTo(tab_groups::TabGroupId group_id,
                                     int index) {
   JNIEnv* env = AttachCurrentThread();
@@ -859,34 +934,31 @@ void TabModelJniBridge::MoveTabToWindow(tabs::TabHandle tab,
     return;
   }
 
-  ScopedJavaLocalRef<jobject> jactivity =
-      GetActivityForWindow(destination_window_id);
+  ui::WindowAndroid* window_android =
+      GetWindowAndroid(destination_window_id, IsOffTheRecord());
+  if (!window_android) {
+    return;
+  }
+
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> jobj = java_object_.get(env);
-  Java_TabModelJniBridge_moveTabToWindowInternal(env, jobj, tab_android,
-                                                 jactivity, destination_index);
+  Java_TabModelJniBridge_moveTabToWindowInternal(
+      env, jobj, tab_android, window_android, destination_index);
 }
 
 bool TabModelJniBridge::MoveTabGroupToWindow(tab_groups::TabGroupId group_id,
                                              SessionID destination_window_id,
                                              int destination_index) {
-  ScopedJavaLocalRef<jobject> jactivity =
-      GetActivityForWindow(destination_window_id);
+  ui::WindowAndroid* window_android =
+      GetWindowAndroid(destination_window_id, IsOffTheRecord());
+  if (!window_android) {
+    return false;
+  }
+
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> jobj = java_object_.get(env);
   return Java_TabModelJniBridge_moveTabGroupToWindowInternal(
-      env, jobj, group_id.token(), jactivity, destination_index);
-}
-
-ScopedJavaLocalRef<jobject> TabModelJniBridge::GetActivityForWindow(
-    SessionID window_id) {
-  AndroidBrowserWindow* window = GetAndroidBrowserWindow(window_id);
-  if (!window) {
-    return ScopedJavaLocalRef<jobject>();
-  }
-  CHECK_EQ(window->GetProfile()->IsOffTheRecord(),
-           GetProfile()->IsOffTheRecord());
-  return window->GetActivity();
+      env, jobj, group_id.token(), window_android, destination_index);
 }
 
 // static

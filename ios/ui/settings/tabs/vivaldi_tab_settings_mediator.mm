@@ -100,6 +100,10 @@
     _prefObserverBridgeOriginal->ObserveChangesForPreference(
         vivaldiprefs::kVivaldiTabStackStyle, &_prefChangeRegistrarOriginal);
     [self.consumer setPreferenceForTabStackStyle:[self tabStackStyle]];
+
+    _prefObserverBridge->ObserveChangesForPreference(
+        vivaldiprefs::kVivaldiNewTabPosition, &_prefChangeRegistrar);
+    [self.consumer setPreferenceForNewTabPosition:[self newTabPosition]];
   }
   return self;
 }
@@ -165,6 +169,11 @@
 
 - (VivaldiTabStackStyle)tabStackStyle {
   return [VivaldiTabSettingPrefs getTabStackStyleWithPrefService:_prefService];
+}
+
+- (VivaldiNewTabPosition)newTabPosition {
+  return [VivaldiTabSettingPrefs
+      getNewTabPositionWithPrefService:_local_prefs.get()];
 }
 
 - (BOOL)showXButtonInBackgroundTab {
@@ -240,6 +249,8 @@
 
   [self.consumer setPreferenceForVivaldiNTPType:self.newTabSetting
                                         withURL:self.newTabURL];
+
+  [self.consumer setPreferenceForNewTabPosition:[self newTabPosition]];
 }
 
 #pragma mark - VivaldiTabsSettingsConsumer
@@ -295,6 +306,13 @@
                                                   withURL:url];
 }
 
+- (void)setPreferenceForNewTabPosition:(VivaldiNewTabPosition)position {
+  if (position != [self newTabPosition]) {
+    [VivaldiTabSettingPrefs
+        setNewTabPosition:position inPrefService:_local_prefs.get()];
+  }
+}
+
 #pragma mark - BooleanObserver
 
 - (void)booleanDidChange:(id<ObservableBoolean>)observableBoolean {
@@ -327,6 +345,8 @@
                    _local_prefs->GetInteger(prefs::kInactiveTabsTimeThreshold)];
   } else if (preferenceName == vivaldiprefs::kVivaldiTabStackStyle) {
     [self.consumer setPreferenceForTabStackStyle:[self tabStackStyle]];
+  } else if (preferenceName == vivaldiprefs::kVivaldiNewTabPosition) {
+    [self.consumer setPreferenceForNewTabPosition:[self newTabPosition]];
   }
 }
 

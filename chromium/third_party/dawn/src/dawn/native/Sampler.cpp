@@ -37,7 +37,7 @@
 
 namespace dawn::native {
 
-MaybeError ValidateSamplerDescriptor(DeviceBase* device, const SamplerDescriptor* descriptor) {
+MaybeValError ValidateSamplerDescriptor(DeviceBase* device, const SamplerDescriptor* descriptor) {
     DAWN_TRY(ValidateFloat("lodMinClamp", descriptor->lodMinClamp));
     DAWN_TRY(ValidateFloat("lodMaxClamp", descriptor->lodMaxClamp));
 
@@ -111,7 +111,7 @@ SamplerBase::SamplerBase(DeviceBase* device,
       mMaxAnisotropy(descriptor->maxAnisotropy) {
     if (auto* yCbCrVkDescriptor = Unpack(descriptor).Get<YCbCrVkDescriptor>()) {
         mIsYCbCr = true;
-        mYCbCrVkDescriptor = yCbCrVkDescriptor->WithTrivialFrontendDefaults();
+        mYCbCrVkDescriptor = WithTrivialFrontendDefaults(*yCbCrVkDescriptor);
         mYCbCrVkDescriptor.nextInChain = nullptr;
     }
 }

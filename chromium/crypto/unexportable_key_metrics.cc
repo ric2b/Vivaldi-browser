@@ -4,13 +4,18 @@
 
 #include "crypto/unexportable_key_metrics.h"
 
+#include <array>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/timer/elapsed_timer.h"
+#include "crypto/keypair.h"
+#include "crypto/sign.h"
 #include "crypto/unexportable_key.h"
 
 namespace crypto {
@@ -22,9 +27,9 @@ enum class KeyType {
   kVirtualizedKey,
 };
 
-const SignatureVerifier::SignatureAlgorithm kAllAlgorithms[] = {
-    SignatureVerifier::SignatureAlgorithm::ECDSA_SHA256,
-    SignatureVerifier::SignatureAlgorithm::RSA_PKCS1_SHA256,
+const sign::SignatureKind kAllAlgorithms[] = {
+    sign::ECDSA_SHA256,
+    sign::RSA_PKCS1_SHA256,
 };
 
 constexpr char kTestKeyName[] = "ChromeMetricsTestKey";
@@ -103,6 +108,16 @@ void ReportUmaTpmOperation(TPMOperation operation,
   }
 }
 
+bool VerifySignature(sign::SignatureKind alg,
+                     base::span<const uint8_t> spki,
+                     base::span<const uint8_t> data,
+                     base::span<const uint8_t> signature) {
+  std::optional<keypair::PublicKey> public_key =
+      keypair::PublicKey::FromSubjectPublicKeyInfo(spki);
+  return public_key.has_value() &&
+         sign::Verify(alg, *public_key, data, signature);
+}
+
 internal::TPMSupport MeasureVirtualTpmOperations() {
   internal::TPMSupport supported_virtual_algo = internal::TPMSupport::kNone;
   std::unique_ptr<VirtualUnexportableKeyProvider> virtual_provider =
@@ -115,14 +130,25 @@ internal::TPMSupport MeasureVirtualTpmOperations() {
   auto algo = virtual_provider->SelectAlgorithm(kAllAlgorithms);
   if (algo) {
     switch (*algo) {
-      case SignatureVerifier::SignatureAlgorithm::ECDSA_SHA256:
+      case sign::ECDSA_SHA256:
         supported_virtual_algo = internal::TPMSupport::kECDSA;
         break;
-      case SignatureVerifier::SignatureAlgorithm::RSA_PKCS1_SHA256:
+      case sign::RSA_PKCS1_SHA256:
         supported_virtual_algo = internal::TPMSupport::kRSA;
         break;
-      case SignatureVerifier::SignatureAlgorithm::RSA_PKCS1_SHA1:
-      case SignatureVerifier::SignatureAlgorithm::RSA_PSS_SHA256:
+      case sign::RSA_PKCS1_SHA1:
+      case sign::RSA_PKCS1_SHA384:
+      case sign::RSA_PKCS1_SHA512:
+      case sign::RSA_PSS_SHA256:
+      case sign::RSA_PSS_SHA384:
+      case sign::RSA_PSS_SHA512:
+      case sign::ECDSA_SHA1:
+      case sign::ECDSA_SHA384:
+      case sign::ECDSA_SHA512:
+      case sign::ED25519:
+      case sign::MLDSA_44:
+      case sign::MLDSA_65:
+      case sign::MLDSA_87:
         // Not supported for this metric.
         break;
     }
@@ -162,21 +188,12 @@ internal::TPMSupport MeasureVirtualTpmOperations() {
                         signed_bytes.has_value(), KeyType::kVirtualizedKey);
 
   if (signed_bytes.has_value()) {
-    crypto::SignatureVerifier verifier;
-    bool verify_init =
-        verifier.VerifyInit(current_key->Algorithm(), signed_bytes.value(),
-                            current_key->GetSubjectPublicKeyInfo());
-    if (verify_init) {
-      verifier.VerifyUpdate(msg);
-      bool verify_final = verifier.VerifyFinal();
-      ReportUmaOperationSuccess(TPMOperation::kMessageVerify,
-                                supported_virtual_algo, verify_final,
-                                KeyType::kVirtualizedKey);
-    } else {
-      ReportUmaOperationSuccess(TPMOperation::kMessageVerify,
-                                supported_virtual_algo, verify_init,
-                                KeyType::kVirtualizedKey);
-    }
+    ReportUmaOperationSuccess(
+        TPMOperation::kMessageVerify, supported_virtual_algo,
+        VerifySignature(current_key->Algorithm(),
+                        current_key->GetSubjectPublicKeyInfo(), msg,
+                        *signed_bytes),
+        KeyType::kVirtualizedKey);
   }
 
   current_key.get()->DeleteKey();
@@ -195,14 +212,25 @@ void MeasureTpmOperationsInternal(UnexportableKeyProvider::Config config) {
   auto algo = provider->SelectAlgorithm(kAllAlgorithms);
   if (algo) {
     switch (*algo) {
-      case SignatureVerifier::SignatureAlgorithm::ECDSA_SHA256:
+      case sign::ECDSA_SHA256:
         supported_algo = internal::TPMSupport::kECDSA;
         break;
-      case SignatureVerifier::SignatureAlgorithm::RSA_PKCS1_SHA256:
+      case sign::RSA_PKCS1_SHA256:
         supported_algo = internal::TPMSupport::kRSA;
         break;
-      case SignatureVerifier::SignatureAlgorithm::RSA_PKCS1_SHA1:
-      case SignatureVerifier::SignatureAlgorithm::RSA_PSS_SHA256:
+      case sign::RSA_PKCS1_SHA1:
+      case sign::RSA_PKCS1_SHA384:
+      case sign::RSA_PKCS1_SHA512:
+      case sign::RSA_PSS_SHA256:
+      case sign::RSA_PSS_SHA384:
+      case sign::RSA_PSS_SHA512:
+      case sign::ECDSA_SHA1:
+      case sign::ECDSA_SHA384:
+      case sign::ECDSA_SHA512:
+      case sign::ED25519:
+      case sign::MLDSA_44:
+      case sign::MLDSA_65:
+      case sign::MLDSA_87:
         // Not supported for this metric.
         break;
     }
@@ -272,6 +300,26 @@ void MeasureTpmOperationsInternal(UnexportableKeyProvider::Config config) {
     ReportUmaTpmOperation(TPMOperation::kKeyCertification, supported_algo,
                           certification_timer.Elapsed(),
                           certification.has_value());
+
+    // Multi-part TPM hashing sequences (TPM2_HashSequenceStart,
+    // TPM2_SequenceUpdate, TPM2_SequenceComplete) are used for payloads larger
+    // than 1024 bytes. Use a 2048-byte buffer to ensure the streaming TPM
+    // sequence path is benchmarked.
+    std::array<uint8_t, 2048> msg;
+    msg.fill(1);
+    base::ElapsedTimer attestation_signing_timer;
+    std::optional<std::vector<uint8_t>> signed_attestation_bytes =
+        attestation_key->SignSlowly(msg);
+    ReportUmaTpmOperation(TPMOperation::kRestrictedMessageSigning,
+                          supported_algo, attestation_signing_timer.Elapsed(),
+                          signed_attestation_bytes.has_value());
+    if (signed_attestation_bytes.has_value()) {
+      ReportUmaOperationSuccess(
+          TPMOperation::kRestrictedMessageVerify, supported_algo,
+          VerifySignature(attestation_key->Algorithm(),
+                          attestation_key->GetSubjectPublicKeyInfo(), msg,
+                          *signed_attestation_bytes));
+    }
   }
 
   const uint8_t msg[] = {1, 2, 3, 4};
@@ -285,19 +333,11 @@ void MeasureTpmOperationsInternal(UnexportableKeyProvider::Config config) {
     return;
   }
 
-  crypto::SignatureVerifier verifier;
-  bool verify_init =
-      verifier.VerifyInit(current_key->Algorithm(), signed_bytes.value(),
-                          current_key->GetSubjectPublicKeyInfo());
-  if (verify_init) {
-    verifier.VerifyUpdate(msg);
-    bool verify_final = verifier.VerifyFinal();
-    ReportUmaOperationSuccess(TPMOperation::kMessageVerify, supported_algo,
-                              verify_final);
-  } else {
-    ReportUmaOperationSuccess(TPMOperation::kMessageVerify, supported_algo,
-                              verify_init);
-  }
+  ReportUmaOperationSuccess(
+      TPMOperation::kMessageVerify, supported_algo,
+      VerifySignature(current_key->Algorithm(),
+                      current_key->GetSubjectPublicKeyInfo(), msg,
+                      *signed_bytes));
 }
 
 }  // namespace
@@ -334,17 +374,36 @@ std::string OperationToString(TPMOperation operation) {
       return "WrappedAttestationKeyCreation";
     case TPMOperation::kWrappedAttestationKeyExport:
       return "WrappedAttestationKeyExport";
+    case TPMOperation::kMessageHashing:
+      return "MessageHashing";
+    case TPMOperation::kRestrictedMessageSigning:
+      return "RestrictedMessageSigning";
+    case TPMOperation::kRestrictedMessageVerify:
+      return "RestrictedMessageVerify";
   }
 }
 
-std::string AlgorithmToString(SignatureVerifier::SignatureAlgorithm algorithm) {
+std::string AlgorithmToString(sign::SignatureKind algorithm) {
   switch (algorithm) {
-    case SignatureVerifier::SignatureAlgorithm::RSA_PKCS1_SHA1:
-    case SignatureVerifier::SignatureAlgorithm::RSA_PKCS1_SHA256:
-    case SignatureVerifier::SignatureAlgorithm::RSA_PSS_SHA256:
+    case sign::RSA_PKCS1_SHA1:
+    case sign::RSA_PKCS1_SHA256:
+    case sign::RSA_PKCS1_SHA384:
+    case sign::RSA_PKCS1_SHA512:
+    case sign::RSA_PSS_SHA256:
+    case sign::RSA_PSS_SHA384:
+    case sign::RSA_PSS_SHA512:
       return "RSA";
-    case SignatureVerifier::SignatureAlgorithm::ECDSA_SHA256:
+    case sign::ECDSA_SHA1:
+    case sign::ECDSA_SHA256:
+    case sign::ECDSA_SHA384:
+    case sign::ECDSA_SHA512:
       return "ECDSA";
+    case sign::ED25519:
+      return "ED25519";
+    case sign::MLDSA_44:
+    case sign::MLDSA_65:
+    case sign::MLDSA_87:
+      return "MLDSA";
   }
 }
 

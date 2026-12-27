@@ -36,6 +36,7 @@ import android.widget.RemoteViews;
 import androidx.annotation.DrawableRes;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.browser.customtabs.CustomTabsSessionToken;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.filters.MediumTest;
 
@@ -168,16 +169,14 @@ public class CustomTabActivityIncognitoTest {
         CustomTabsTestUtils.openAppMenuAndAssertMenuShown(activity);
     }
 
-    private void launchAndTestMenuItemIsVisible(int itemId, String screenshotName)
-            throws Exception {
+    private void launchAndTestMenuItemIsVisible(int itemId) throws Exception {
         launchMenuItem();
         assertNotNull(
                 AppMenuTestSupport.getMenuItemPropertyModel(
                         mCustomTabActivityTestRule.getAppMenuCoordinator(), itemId));
     }
 
-    private void launchAndTestMenuItemIsNotVisible(int itemId, String screenshotName)
-            throws Exception {
+    private void launchAndTestMenuItemIsNotVisible(int itemId) throws Exception {
         launchMenuItem();
         assertNull(
                 AppMenuTestSupport.getMenuItemPropertyModel(
@@ -319,32 +318,31 @@ public class CustomTabActivityIncognitoTest {
     @Test
     @MediumTest
     public void openInBrowserMenuItemIsNotVisible() throws Exception {
-        launchAndTestMenuItemIsNotVisible(R.id.open_in_browser_id, "Open in Browser not visible");
+        launchAndTestMenuItemIsNotVisible(R.id.open_in_browser_id);
     }
 
     @Test
     @MediumTest
     public void doesNotHaveAddToHomeScreenMenuItem() throws Exception {
-        launchAndTestMenuItemIsNotVisible(R.id.universal_install, "Install not visible");
+        launchAndTestMenuItemIsNotVisible(R.id.universal_install);
     }
 
     @Test
     @MediumTest
     public void bookmarkTopIconIsVisible() throws Exception {
-        launchAndTestMenuItemIsVisible(R.id.bookmark_this_page_id, "Bookmark icon is visible");
+        launchAndTestMenuItemIsVisible(R.id.bookmark_this_page_id);
     }
 
     @Test
     @MediumTest
     public void downloadTopIconIsNotVisible() throws Exception {
-        launchAndTestMenuItemIsNotVisible(R.id.offline_page_id, "Download icon not visible");
+        launchAndTestMenuItemIsNotVisible(R.id.offline_page_id);
     }
 
     @Test
     @MediumTest
     public void shareMenuItemByDefaultIsNotVisibile() throws Exception {
-        launchAndTestMenuItemIsNotVisible(
-                R.id.share_menu_id, "Share menu item not visible by default");
+        launchAndTestMenuItemIsNotVisible(R.id.share_menu_id);
     }
 
     @Test
@@ -470,15 +468,13 @@ public class CustomTabActivityIncognitoTest {
         // allowed in incognito. (crbug.com/40706528)
         Intent intent = createTestCustomTabIntent();
         final CustomTabsConnection connection = CustomTabsTestUtils.warmUpAndWait();
-        final var token = SessionHolder.getSessionHolderFromIntent(intent);
+        final var token =
+                SessionHolder.of(CustomTabsSessionToken.getSessionTokenFromIntent(intent));
         // Passes the launch intent to the connection.
         mCustomTabActivityTestRule.buildSessionWithHiddenTab(token);
         Assert.assertFalse(
                 connection.mayLaunchUrl(
-                        token.getSessionAsCustomTab(),
-                        Uri.parse(mTestPage),
-                        intent.getExtras(),
-                        null));
+                        token.getToken(), Uri.parse(mTestPage), intent.getExtras(), null));
         CriteriaHelper.pollUiThread(
                 () -> {
                     Criteria.checkThat(
@@ -501,12 +497,12 @@ public class CustomTabActivityIncognitoTest {
         // allowed in incognito. (crbug.com/40174356)
         Intent intent = createTestCustomTabIntent();
         final CustomTabsConnection connection = CustomTabsTestUtils.warmUpAndWait();
-        final var token = SessionHolder.getSessionHolderFromIntent(intent);
+        final var token =
+                SessionHolder.of(CustomTabsSessionToken.getSessionTokenFromIntent(intent));
         // Passes null intent here to mimic not having incognito extra in intent at the connection.
         mCustomTabActivityTestRule.buildSessionWithHiddenTab(token);
         Assert.assertTrue(
-                connection.mayLaunchUrl(
-                        token.getSessionAsCustomTab(), Uri.parse(mTestPage), null, null));
+                connection.mayLaunchUrl(token.getToken(), Uri.parse(mTestPage), null, null));
         CriteriaHelper.pollUiThread(
                 () -> {
                     Criteria.checkThat(
@@ -520,7 +516,7 @@ public class CustomTabActivityIncognitoTest {
                 connection.getSpeculationParamsForTesting().hiddenTab.tab, mTestPage);
         mCustomTabActivityTestRule.setCustomSessionInitiatedForIntent();
         mCustomTabActivityTestRule.startCustomTabActivityWithIntent(intent);
-        connection.cleanUpSession(token.getSessionAsCustomTab());
+        connection.cleanUpSession(token.getToken());
     }
 
     /** Regression test for crbug.com/40839771. */

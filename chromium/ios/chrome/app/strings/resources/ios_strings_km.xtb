@@ -9,16 +9,19 @@
 <translation id="1016495303386450659">ធាតុត្រូវបានធ្វើបច្ចុប្បន្នភាព</translation>
 <translation id="1018804590490383958">ស្កេន និង​បំពេញស្វ័យប្រវត្តិ</translation>
 <translation id="1019990162050689579">សកម្មភាព​កម្មវិធី Gemini</translation>
+<translation id="102645702181682900">បានចាប់ផ្ដើមកិច្ចការ</translation>
 <translation id="102916930470544692">កូដសម្ងាត់</translation>
 <translation id="1030376737535466765">បើកកម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់</translation>
 <translation id="1035980983510608210">ការ​បិទផ្ទាំង​ទាំងអស់​នឹង​បិទ​ផ្ទាំង​ដែល​បានខ្ទាស់ផង​​ដែរ។</translation>
 <translation id="1036348656032585052">បិទ</translation>
 <translation id="1036436692654972538">រក្សាទុក​ទៅក្នុង​ឧបករណ៍​របស់អ្នក</translation>
+<translation id="1038106730571050514">បង្ហាញ​ការណែនាំ</translation>
 <translation id="1041322626941363065">ប្រាប់ឱ្យអ្នកប្រុងប្រយ័ត្ន ប្រសិនបើ​ពាក្យសម្ងាត់​ត្រូវបានបញ្ចេញនៅក្នុង​ការបែកធ្លាយ​ទិន្នន័យ</translation>
 <translation id="1046742265332833834">ទម្រង់រចនា​ពណ៌ខៀវ</translation>
 <translation id="1049743911850919806">អនាមិក</translation>
 <translation id="1053651653201045802">បានចេញពីគណនី។ ចូលគណនី​វិញ ដើម្បីប្រើ​ចំណាំ ពាក្យ​សម្ងាត់ និងអ្វីៗជាច្រើនទៀត​នៅក្នុង​គណនី​របស់អ្នក។</translation>
 <translation id="1054745118061919935">ប្រសិនបើ​បន្ត មានន័យថា​អ្នកយល់ព្រមតាម​<ph name="BEGIN_LINK" />លក្ខខណ្ឌ​ប្រើប្រាស់<ph name="END_LINK" />។</translation>
+<translation id="1056818261333183659">តើខ្ញុំគួរទិញមួយណា?</translation>
 <translation id="10614374240317010">មិនដែលបានរក្សាទុក</translation>
 <translation id="1062138828266376352">កូដ PIN របស់អ្នក​មិនត្រូវបាន​ផ្លាស់ប្ដូរទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិតរបស់អ្នក រួចព្យាយាមម្ដងទៀត</translation>
 <translation id="1063070031224282617">ជ្រើសរើស​កន្លែង​រក្សាទុក "<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />" (<ph name="FILE_SIZE" />)</translation>
@@ -28,15 +31,17 @@
 <translation id="1074827084851510304">អ្នក​ហៀបនឹង​លុប​ពាក្យសម្ងាត់ {password_count} ព្រមទាំង​បញ្ជីគេហទំព័រ និង​កម្មវិធី​ដែលអ្នក​បានជ្រើសរើស​មិនរក្សាទុក​ព័ត៌មានចូល​គណនី។ គណនី​ដែលអ្នក​បានបង្កើត​សម្រាប់​គេហទំព័រ និងកម្មវិធី​នឹងមិន​ត្រូវបាន​លុបឡើយ។</translation>
 <translation id="1076421457278169141">បានស្កេនរកលេខកូដ</translation>
 <translation id="1081932398873105675">{count,plural, =1{{count} ផ្ទាំង}other{{count} ផ្ទាំង}}</translation>
+<translation id="1081948304372277788">បិទ Level Up</translation>
 <translation id="1082554859195167538">ការវាយតម្លៃ​អំពី​ផលិតផល​សម្រាប់អ្នក</translation>
 <translation id="1084365883616172403">ការបង្ហោះតាម Facebook បានបញ្ចប់។</translation>
+<translation id="108485301461714610">មុខងារ AI របស់ម៉ាស៊ីនស្វែងរកនៅលើ Google និងកម្មវិធី​តភ្ជាប់</translation>
 <translation id="1085677983426914530">មិនអាច​បើក <ph name="FILENAME" /> បានទេ</translation>
 <translation id="1086486568852410168">ស្វែងរក​ដោយ​ប្រើ Google Lens</translation>
+<translation id="1095093219235104018">ស្វែងរក និងបំពេញដោយប្រើ Gemini</translation>
 <translation id="1096992026380844478">ការ​កំណត់​សមកាលកម្ម​របស់​អ្នក​នឹង​ត្រូវបាន​ស្ដារ ដោយ​ផ្អែកលើ​ការបម្រុងទុក​ចុងក្រោយ​របស់​អ្នក។ <ph name="BEGIN_LINK" />មើលអ្វី​ដែលអ្នកអាច​ធ្វើសមកាលកម្ម<ph name="END_LINK" /></translation>
-<translation id="1097049112094133492">{count,plural, =1{បានរំលង​ការស្វែងរក​ដោយ​ផ្ទាល់ដៃ 1}other{បានរំលង​ការស្វែងរក​ដោយ​ផ្ទាល់ដៃ #}}</translation>
-<translation id="1097807529207545420">{count,plural, =1{បាន​ផ្ទៀងផ្ទាត់​ពាក្យសម្ងាត់ 1 ភ្លាមៗ}other{បាន​ផ្ទៀងផ្ទាត់​ពាក្យសម្ងាត់ # ភ្លាមៗ}}</translation>
 <translation id="1103523840287552314">បកប្រែ <ph name="LANGUAGE" /> ជានិច្ច</translation>
 <translation id="1110772719190051587">ដោះសោ​ដោយប្រើ Face ID</translation>
+<translation id="1111776967764068277">នឿយណាយនឹងការចម្លងតំណមែនទេ?</translation>
 <translation id="1112015203684611006">បានបរាជ័យក្នុងការបោះពុម្ព</translation>
 <translation id="1118569444314402022">សូមស្វាគមន៍​សម្រាប់ការវិលត្រឡប់មកវិញ <ph name="USER_NAME" /></translation>
 <translation id="1121850836842642159">រូបថត និង​រូបភាព</translation>
@@ -49,6 +54,8 @@
 <translation id="1147031633655575115">បានចូលជា <ph name="USER" /></translation>
 <translation id="1149401351239820326">ខែផុតកំណត់</translation>
 <translation id="1150989369772528668">ប្រតិទិន</translation>
+<translation id="1158134713295836892">Gemini ក្នុង Chrome</translation>
+<translation id="1159484622358475170">{count,plural, =1{អ្នកបានពិនិត្យពាក្យសម្ងាត់ 1}other{អ្នកបានពិនិត្យពាក្យសម្ងាត់ #}}</translation>
 <translation id="1161444134753003495">ចូលគណនី</translation>
 <translation id="1161663161838091892">ធ្វើសមកាលកម្មផ្ទាំង និងប្រវត្តិ ដើម្បីបន្ត</translation>
 <translation id="1162834932051545794">{count,plural, =1{កាតឥណទាន {count}}other{កាតឥណទាន {count}}}</translation>
@@ -64,7 +71,6 @@
 <translation id="1201402288615127009">បន្ទាប់</translation>
 <translation id="1204075260022434100">{count,plural, =1{បាន​រក្សាទុក​ចំណាំ​ទៅក្នុង "{title}" នៅ​ក្នុង​គណនី {email} របស់​អ្នក}other{បាន​រក្សាទុកចំណាំចំនួន {count} ទៅក្នុង "{title}" នៅក្នុងគណនី {email} របស់អ្នក}}</translation>
 <translation id="1207493287814084192">5:30 ល្ងាច</translation>
-<translation id="1215414310909588335">{count,plural, =1{បាន​ចំណេញពេល​វាយបញ្ចូល 1 នាទី}other{បាន​ចំណេញពេល​វាយបញ្ចូល # នាទី}}</translation>
 <translation id="1217294226280635614">ទិដ្ឋភាព​បំបែក</translation>
 <translation id="1218730690561976633">បិទ/បើកការផ្ទៀងផ្ទាត់អ្នកប្រើប្រាស់សម្រាប់ការបំពេញ​ស្វ័យប្រវត្តិ​ដែលបាន​ធ្វើឱ្យ​ប្រសើរឡើង</translation>
 <translation id="1219674500290482172">មិនអាចភ្ជាប់ទៅអ៊ីនធឺណិតទេ។</translation>
@@ -72,6 +78,7 @@
 <translation id="1227113644794103810">ផ្ទាំង​អសកម្ម</translation>
 <translation id="1231733316453485619">បើក​សមកាលកម្ម?</translation>
 <translation id="1238794841176717085">ចែករំលែកទំព័រនេះ</translation>
+<translation id="1248901457873510750">បើកការទូទាត់ប្រាក់</translation>
 <translation id="1253032109800629289">លាក់ "ទទួលការជូនដំណឹងអំពីការតាមដានតម្លៃ"</translation>
 <translation id="1254424942107648268">ស្វែងរកលទ្ធផលមុន</translation>
 <translation id="1258491128795710625">អ្វីដែលថ្មី</translation>
@@ -84,6 +91,7 @@
 <translation id="126737128831326059">Export Successful</translation>
 <translation id="1272079795634619415">ឈប់</translation>
 <translation id="1273416271143914096">{count,plural, =1{ពាក្យ​សម្ងាត់ {count}}other{ពាក្យសម្ងាត់ {count}}}</translation>
+<translation id="1274721046703404848">គ្រប់គ្រងការតភ្ជាប់រវាងសេវាកម្មម៉ាស៊ីនស្វែងរក និងកម្មវិធី Google Workspace ដូចជា Google ថាស</translation>
 <translation id="1275718070701477396">បានជ្រើសរើស</translation>
 <translation id="1279024913354609713">កុំ​អនុញ្ញាត</translation>
 <translation id="1285320974508926690">មិនបកប្រែគេហទំព័រនេះទៀតឡើយ</translation>
@@ -92,15 +100,20 @@
 <translation id="1293556467332435079">ឯកសារ</translation>
 <translation id="129553762522093515">បានបិទកន្លងទៅថ្មីៗ</translation>
 <translation id="1296581780163690620">ទាញយក​ឯកសារ​ឬ? (<ph name="FILE_SIZE" />)</translation>
+<translation id="1300812261204968311">បានបញ្ចប់ "ស្វែងរក​ដោយប្រើ​មុខងារ AI"!</translation>
 <translation id="1305822519689023679">ដើម្បីប្រាកដថា អ្នកអាចប្រើពាក្យ​សម្ងាត់​នៅក្នុងគណនី Google របស់អ្នក សូមផ្ទៀងផ្ទាត់ថាជាអ្នក។</translation>
 <translation id="1310362642333088424">ដើម្បី​ទាញយក​ឯកសារ រូបថត និង​អ្វីៗជាច្រើនទៀត អ្នកត្រូវការ​ទំហំផ្ទុកបន្ថែម។</translation>
 <translation id="1312168552565502328">ខូកឃី ទិន្នន័យគេហទំព័រ</translation>
 <translation id="1312721752506309252">ការការពារដែលប្រសើរជាងមុន​ត្រូវបានបើក</translation>
 <translation id="1321993286294231467">មានបញ្ហាក្នុង​ការរក្សាទុករូបភាព។</translation>
+<translation id="1322683976135389755">សារតម្រុយ៖ សង្ខេបអត្ថបទនេះ, 1 នៃ 3</translation>
 <translation id="1322735045095424339">ស្ថាប័នរបស់អ្នកតម្រូវឱ្យប្រើមុខងារ​ឯកជន</translation>
 <translation id="1323735185997015385">លុប</translation>
 <translation id="132683371494960526">ប៉ះពីរដងដើម្បីផ្លាស់ប្តូរថតមេ</translation>
+<translation id="1327794256477341646">មុខងារដែលត្រូវការទីតាំងរបស់អ្នកនឹងមិនដំណើរការទេ</translation>
+<translation id="132969855425874290">បិទ "ស្វែងរក និងបំពេញ"</translation>
 <translation id="1333455942675373522">ក្ដារចុច</translation>
+<translation id="1333669029961409292">បានបញ្ចប់ "ពិនិត្យពាក្យសម្ងាត់របស់អ្នក"!</translation>
 <translation id="1334485477792811969">សេវាកម្មវេប</translation>
 <translation id="1335767868357998043">ជ្រើសរើស​ទីតាំង​របារ​អាសយដ្ឋាន</translation>
 <translation id="1347468774581902829">គ្រប់គ្រងសកម្មភាព</translation>
@@ -130,7 +143,7 @@
 <translation id="1407135791313364759">បើកទាំងអស់</translation>
 <translation id="1408847409015257906">ចុច "ឯកជនភាព និងសុវត្ថិភាព"។</translation>
 <translation id="1411386976162024013">ការស្វែងរកតាមរូបភាពដោយប្រើ Lens</translation>
-<translation id="1417474386970818917">ចេញពី​គណនី ហើយ​លុប</translation>
+<translation id="1414315029670184034">មិនអនុញ្ញាតឱ្យ​គេហទំព័រ​ប្រើកាមេរ៉ា​របស់អ្នកទេ</translation>
 <translation id="1426410128494586442">បាទ/ចាស</translation>
 <translation id="1430915738399379752">បោះពុម្ព</translation>
 <translation id="1433478348197382180">មុខងារអាន</translation>
@@ -151,7 +164,6 @@
 <translation id="1481450969185702334">ស្វែងរក និងបំពេញ</translation>
 <translation id="1483493594462132177">ផ្ញើ</translation>
 <translation id="1486096554574027028">ស្វែងរកពាក្យសម្ងាត់</translation>
-<translation id="1486593497476255523">បានបញ្ចប់កិច្ចការក្រុមផ្ទាំង!</translation>
 <translation id="1491277525950327607">ចុចពីរដង​ដើម្បី​បិទបើក​ការកំណត់</translation>
 <translation id="1492417797159476138">អ្នកបានរក្សាទុក​ឈ្មោះអ្នកប្រើប្រាស់​នេះសម្រាប់គេហទំព័រនេះ​រួចហើយ</translation>
 <translation id="1497590942294823549">ម៉ឺនុយ → កម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់</translation>
@@ -163,6 +175,7 @@
 <translation id="1506733063065214205">កម្មវិធីភ្ញៀវ RCS MLS</translation>
 <translation id="1508263560970797965">បន្តនៅក្នុង​មុខងារ​ឯកជន</translation>
 <translation id="1509486075633541495">ចូលទៅ​គេហទំព័រ</translation>
+<translation id="1509922846321012406">រុករក​វិធី​ច្រើនទៀត​ក្នុងការ​បង្កើន​សុវត្ថិភាព និង​ឯកជនភាព​របស់អ្នក</translation>
 <translation id="1513858653616922153">លុបពាក្យសម្ងាត់</translation>
 <translation id="1517166097004694782">លាក់ "បន្ត​ជាមួយ​ផ្ទាំងនេះ"</translation>
 <translation id="1520027731907768768">ទទួលបាន​ការជូនដំណឹង​អំពី​ការធ្លាក់ថ្លៃ​សម្រាប់​ផលិតផល​ដែលអ្នក​តាមដាន។</translation>
@@ -181,8 +194,8 @@
 <translation id="1554043146674176775">បិទ​មុខងារ AI</translation>
 <translation id="1554477036522844996">វិនដូ​ថ្មី</translation>
 <translation id="1558391695376153246">បិទ​ផ្ទាំងឯកជន</translation>
-<translation id="1559263013367304065">ចាប់តាំង​ពីពេលប្រើ Google Lens</translation>
 <translation id="1560153516220021659">ប៊ូតុង​របារឧបករណ៍​បន្ទាប់បន្សំ​ដែលបាន​បង្រួម</translation>
+<translation id="1562601408588733317">គ្រប់គ្រងការស្វែងរក និងការបំពេញព័ត៌មានដោយប្រើ Gemini</translation>
 <translation id="1565371473877914088">ផ្ទាំងឯកជនថ្មី</translation>
 <translation id="1567960978791353852">បង្ហាញ​មុខងារ​អាន</translation>
 <translation id="1571780780926010134">ផ្ទាំងឯកជន</translation>
@@ -201,13 +214,16 @@
 <translation id="1612754831519568745">បច្ចុប្បន្ន ការរុករក​ដោយសុវត្ថិភាពរបស់អ្នកត្រូវបានបិទ។ ទទួលបានការការពារពីគេហទំព័រ ការទាញយក និងកម្មវិធីបន្ថែមដែលមានគ្រោះថ្នាក់។</translation>
 <translation id="1617300545081951343"><ph name="BEGIN_LINK" />លក្ខខណ្ឌ<ph name="END_LINK" /> <ph name="BEGIN_LINK" />លក្ខខណ្ឌទីតាំងនៅកូរ៉េ<ph name="END_LINK" /> និង<ph name="BEGIN_LINK" />សេចក្ដីជូន​ដំណឹង​អំពីឯកជនភាព<ph name="END_LINK" />របស់យើង​ត្រូវបាន​អនុវត្ត។ Gemini គឺជា AI និងអាចមាន​កំហុស រួមទាំង​ពាក់ព័ន្ធនឹង​មនុស្ស។</translation>
 <translation id="1620510694547887537">កាមេរ៉ា</translation>
+<translation id="1621729191093924223">មុខងារដែលត្រូវការមីក្រូហ្វូននឹងមិនដំណើរការទេ</translation>
 <translation id="1622717322707146952">ជ្រើសរើស “បញ្ចូល​ទៅ Google ប្រតិទិន“ ឬ “បញ្ចូលទៅ Apple Calendar“។</translation>
 <translation id="1629162218487290695">ផ្ទៀងផ្ទាត់ថាជាអ្នក…</translation>
 <translation id="1634520742547161889">MM/YY</translation>
 <translation id="1636234353664774105">ទទួល​បានទិសដៅ​ទៅកាន់​គោលដៅ​របស់អ្នកដោយមាន​ការណែនាំផ្លូវលម្អិត ដោយប្រើមុខងាររុករកផ្លូវ</translation>
 <translation id="1641113438599504367">ការរុករកសុវត្ថិភាព</translation>
+<translation id="1644229815617955289">គ្រប់គ្រង​ប្រវត្តិ ខូគី​របស់អ្នក និង​អ្វីៗជា​ច្រើនទៀត ដើម្បី​ការពារ​ឯកជនភាព​របស់អ្នក</translation>
 <translation id="1644574205037202324">ប្រវត្តិ</translation>
 <translation id="164673457281113247">{count,plural, =1{បាន​រក្សាទុក​ចំណាំ}other{បាន​រក្សាទុក​ចំណាំ}}</translation>
+<translation id="1650979352027263879">បានដក​ចំណូលចិត្ត​រូបរាង​របស់អ្នក​ចេញ</translation>
 <translation id="1651260071709244114">Apps</translation>
 <translation id="1652051421944182562">បើកការជូន​ដំណឹង​អំពី​ការពិនិត្យ​សុវត្ថិភាព…</translation>
 <translation id="1652333207707886577">ប្ដូរ​ម៉ឺនុយ​របស់អ្នក​តាមបំណង</translation>
@@ -219,9 +235,8 @@
 <translation id="1670861525135254448">រក្សាទុក​ព័ត៌មានយានជំនិះ</translation>
 <translation id="1671568970992212376">រក្សាទុក​រូបថត​នៅក្នុង Google រូបថត​របស់អ្នក ដើម្បី​ចូលប្រើ​រូបថត​ទាំងនោះ​នៅពេលណា​ក៏បាន។</translation>
 <translation id="1674504678466460478"><ph name="SOURCE_LANGUAGE" /> ទៅ <ph name="TARGET_LANGUAGE" /></translation>
+<translation id="1676102443145105381">គូរ រំលេច ឬចុចអ្វីមួយនៅលើអេក្រង់របស់អ្នក ដើម្បីស្វែងរក</translation>
 <translation id="1678855624321223424">ផ្អែកលើ​គោលការណ៍​ស្ថាប័ន​របស់អ្នក ឯកសារនេះ​អាចមាន​ព័ត៌មាន​រសើប</translation>
-<translation id="1683276189281028863">ការពិនិត្យពាក្យ​សម្ងាត់</translation>
-<translation id="168389590065701766">ឥឡូវនេះ អ្នក​អាចបើក Google Lens ពី​របារអាសយដ្ឋាន​របស់អ្នក និង​ស្វែងរក​អ្វីក៏បាន​ដែលអ្នក​មើលឃើញ</translation>
 <translation id="1689333818294560261">ឈ្មោះ​ហៅក្រៅ</translation>
 <translation id="169048873465870056">ដកផ្ទាំងចេញ និងលុបក្រុមឬ?</translation>
 <translation id="1692115862433274081">ប្រើ​គណនី​ផ្សេង</translation>
@@ -238,7 +253,6 @@
 <translation id="1740650426894359238">ប្ដូរទៅ​កម្រងព័ត៌មាន​ផ្សេងទៀត</translation>
 <translation id="1741219894094057085">នាឡិកា​ឆ្លាតវៃ</translation>
 <translation id="1743244221910283364">លុបចោល​ការផ្លាស់ប្ដូរ</translation>
-<translation id="1744234754703485302">បានបញ្ចប់ការគ្រប់គ្រងវិធីបង់ប្រាក់!</translation>
 <translation id="1748975028205587434">ជ្រើសរើស​ឯកសារ​របស់អ្នក</translation>
 <translation id="1749733017156547309">តម្រូវឱ្យបញ្ចូលពាក្យសម្ងាត់​</translation>
 <translation id="174998178145075354">{count,plural, =1{មាន {count} ជម្រើស​សម្រាប់​អាសយដ្ឋាន​នៅខាងលើ​ក្ដារចុច​របស់អ្នក។}other{មាន {count} ជម្រើស​សម្រាប់​អាសយដ្ឋាន​នៅខាងលើ​ក្ដារចុច​របស់អ្នក។}}</translation>
@@ -247,7 +261,6 @@
 <translation id="1752547299766512813">រក្សាទុកពាក្យសម្ងាត់</translation>
 <translation id="1764070164487214210">ទិសដៅ</translation>
 <translation id="1764511703783285459">កម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់​ផ្សេងទៀត​មិនបាន​ចែករំលែក​ពាក្យសម្ងាត់ ឬ​កូដសម្ងាត់​ទេ</translation>
-<translation id="1765555082983153259">“Chrome” ចង់ចូលប្រើមីក្រូហ្វូនរបស់អ្នក</translation>
 <translation id="1767766085187034454">Google បកប្រែ</translation>
 <translation id="1771016937398045251">ម៉ឺនុយឧបករណ៍</translation>
 <translation id="1772468122139624049">មិនអាច​ផ្ទុក​ផ្ទាំង​ឡើងវិញ​បានទេ</translation>
@@ -257,6 +270,7 @@
 <translation id="17906873777101817">ឱ្យរក្សាទុកពាក្យសម្ងាត់ និងកូដសម្ងាត់</translation>
 <translation id="1794893174442046596">ក្រុមផ្ទាំង</translation>
 <translation id="1807893857950749072">អនុញ្ញាតការជូនដំណឹង​អំពីការតាមដានតម្លៃ…</translation>
+<translation id="1808142805674973090">ប្ដូរមុខងារ</translation>
 <translation id="1809929083618343438">ការធ្វើបែបនេះ​នឹងដក​ព័ត៌មាន​ដែលបាន​ជ្រើសរើស​ចេញពី Chrome ប៉ុន្តែ​មិនលុប​ព័ត៌មាននេះ​ចេញពី​គណនី Google របស់អ្នក​ទេ។</translation>
 <translation id="1810976980198522421">បោះបង់</translation>
 <translation id="1815941218935345331">លេខ​កូដ​សម្ងាត់</translation>
@@ -271,7 +285,6 @@
 <translation id="1836891464494477513">{count,plural, =1{ចំណាំ​ដែលបានរក្សាទុក​នៅក្នុង​គណនី Google របស់អ្នក {email}}other{ចំណាំ​ដែលបានរក្សាទុក​នៅក្នុង​គណនី Google របស់អ្នក {email}}}</translation>
 <translation id="1838089197478136166">បើក​នៅក្នុង Wallet ឬ?</translation>
 <translation id="183878838231635348">កាតនេះ​បង្ហាញបញ្ហា​ឯកជនភាព ឬ​សុវត្ថិភាព​ទាំងឡាយ​ដែលការពិនិត្យ​សុវត្ថិភាព​រកឃើញ​ដោយស្វ័យប្រវត្តិ​សម្រាប់អ្នក។</translation>
-<translation id="1840320537320704887">បានដក​ចំណូលចិត្ត​ទំព័រផ្ទាំងថ្មី​របស់អ្នក​ចេញ</translation>
 <translation id="1845230888742614096">រក្សា​ក្រុម</translation>
 <translation id="1853558655412913122">ឥឡូវនេះ អ្នកអាចប្ដូរទីតាំងរបស់របារអាសយដ្ឋាននៅក្នុង "ការកំណត់" បន្ទាប់មក "របារអាសយដ្ឋាន"</translation>
 <translation id="1853692000353488670">ផ្ទាំងឯកជនថ្មី</translation>
@@ -290,6 +303,7 @@
 <translation id="188237709236611317">របារម៉ឺនុយ​តម្រៀប​ឆ្លាតវៃ</translation>
 <translation id="1883255238294161206">បង្រួមបញ្ជីចូល</translation>
 <translation id="1883898928879467646">បានដកផ្ទាំងចេញ</translation>
+<translation id="188779312703122101">កំពុងធ្វើការ</translation>
 <translation id="1888854257756214946">ជ្រើសរើស​ពាក្យសម្ងាត់…</translation>
 <translation id="1890237935065108104">មិនអាចប្រើ​ការកំណត់​នេះបានទេ។</translation>
 <translation id="1894023287452300670">តាម​ដាន​តម្លៃ​នៅទីនេះ</translation>
@@ -301,8 +315,11 @@
 <translation id="1909201414196501151">បាន​បញ្ចូល និង​បានខ្ទាស់​គេហទំព័រ</translation>
 <translation id="1911619930368729126">អាប់ឡូត Google Drive</translation>
 <translation id="1925706052394657380">បើក​ការ​កំណត់ <ph name="BEGIN_BOLD" />Default Apps<ph name="END_BOLD" /> នៅក្នុង iOS</translation>
+<translation id="1929759944176590572">បានបញ្ចប់ "ប្រើកាមេរ៉ារបស់អ្នកដើម្បីស្វែងរកដោយប្រើ Google Lens"!</translation>
+<translation id="1938871630297275912">{count,plural, =1{បានទទួលតំណ}other{បានទទួលតំណ {count}}}</translation>
 <translation id="1941314575388338491">ប៉ះពីរដងដើម្បីចម្លង</translation>
 <translation id="1943478190258551035">ម៉ឺនុយ → ការកំណត់</translation>
+<translation id="1944477975050820119">ទទួលបាន​ការណែនាំ​ក្នុងពេលជាក់ស្ដែង​ដែលអាច​ជួយអ្នក​ឱ្យរកឃើញ​វិធីថ្មីៗ​ក្នុងការ​រុករក​ដោយប្រើ AI។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
 <translation id="1952728750904661634">ចូលដោយប្រើគណនីដែលបានគ្រប់គ្រង</translation>
 <translation id="1955773397805078763">បញ្ចូលវិធីបង់ប្រាក់</translation>
 <translation id="1956138802718275401">ទៅកាន់​ពាក្យសម្ងាត់​ពីអេក្រង់ដើម</translation>
@@ -329,6 +346,7 @@
 <translation id="1993126639825654370">ចម្លង URL តំណ</translation>
 <translation id="199425419756152024">មើលពាក្យសម្ងាត់</translation>
 <translation id="1996318269856535896">អ្នក​នៅតែ​អាចប្រើ​ទិន្នន័យរុករក​ដែលមាន​ស្រាប់​របស់អ្នក​នៅលើ​ឧបករណ៍​នេះបាន​ដដែល។ ដើម្បី​ប្រើវា សូម​ចេញពី​គណនី​ដែលស្ថិតក្រោម​ការគ្រប់គ្រង​របស់អ្នក។</translation>
+<translation id="2002971615187574739">ប្រើ AI ដើម្បីបំពេញកិច្ចការកាន់តែច្រើន</translation>
 <translation id="2010008505735295285">ផ្ទុក​ឡើង​វិញ</translation>
 <translation id="2012723204723845092">សូមស្វាគមន៍​សម្រាប់ការវិលត្រឡប់មកវិញ!</translation>
 <translation id="2015722694326466240">ដើម្បី​មើល​ពាក្យសម្ងាត់ អ្នកត្រូវ​កំណត់​លេខ​កូដ​សម្ងាត់​នៅលើ​ឧបករណ៍​របស់អ្នក​ជាមុន​សិន។</translation>
@@ -353,6 +371,7 @@
 <translation id="2089180529062519164">បើក​មីក្រូហ្វូន</translation>
 <translation id="2096239473850415494">មិនអាច​ទាញយក​បានទេ</translation>
 <translation id="2096716221239095980">លុប​ទិន្នន័យ​ទាំងអស់</translation>
+<translation id="2102396546234652240">មិនអនុញ្ញាតឱ្យ​គេហទំព័រ​ប្រើមីក្រូហ្វូន​របស់អ្នកទេ</translation>
 <translation id="2104436223719117661">ការស្វែងរក​ដែលកំពុង​ពេញនិយម</translation>
 <translation id="21133533946938348">ដៅផ្ទាំង</translation>
 <translation id="2117650889962717098">រក្សា​ការរុករក​របស់អ្នក​ឱ្យមាន​លក្ខណៈ​ឯកជន​ដោយ​ប្ដូរទៅ​មុខងារ​ឯកជន</translation>
@@ -361,6 +380,7 @@
 <translation id="2120553909046681540">ស្ថាប័នរបស់អ្នកបានបិទការរុករកលក្ខណៈឯកជន។</translation>
 <translation id="2122754583996902531">កម្មវិធីរុករកតាមអ៊ីនធឺណិត​របស់អ្នកស្ថិតក្រោមការគ្រប់គ្រង។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">ស្វែងរក​អត្ថបទ​ដែលអ្នក​បានចម្លង</translation>
+<translation id="2140913838150159519">ខ្ទាស់​ផ្ទាំង</translation>
 <translation id="2147127444698817042">អាចប្រើ​បានតែ​នៅលើ iPhone ប៉ុណ្ណោះ</translation>
 <translation id="2148326276832455306">ការជជែកត្រូវបានត្រួតពិនិត្យ និងប្រើប្រាស់ ដើម្បីកែលម្អ Google AI។ អ្នកអាច<ph name="BEGIN_LINK" />គ្រប់គ្រង​សកម្មភាព​របស់អ្នក<ph name="END_LINK" /> រួមទាំង​ព័ត៌មាន​អំពី​ទីតាំង​របស់អ្នក។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម​អំពី​ជម្រើស​របស់អ្នក<ph name="END_LINK" />។</translation>
 <translation id="2148799636999124959">ចូលគណនី​នៅលើ​គេហទំព័រ និង​កម្មវិធី​បានយ៉ាង​រហ័ស​ដោយប្រើ​ពាក្យសម្ងាត់​ដែលអ្នកបាន​រក្សាទុក។</translation>
@@ -369,7 +389,6 @@
 <translation id="2155663190508912427">លុបក្នុង​រយៈពេល 1 ខែ</translation>
 <translation id="2161446265348023004">ប្ដូរទៅវិនដូដែលបើក</translation>
 <translation id="2164946989711475905">ចូលគណនី…</translation>
-<translation id="2165110345209765380">បានបញ្ចប់ការស្វែងរកដោយប្រើមុខងារ AI!</translation>
 <translation id="2175927920773552910">កូដ QR</translation>
 <translation id="2180338296831857171">លុបអាសយដ្ឋាន</translation>
 <translation id="218350106843433823">បំពេញ​កូដសម្ងាត់ និង​ពាក្យ​សម្ងាត់​ដោយ​ស្វ័យប្រវត្តិ</translation>
@@ -384,8 +403,10 @@
 <translation id="2202084845446535117">គ្មានគណនីអ៊ីមែលទេ</translation>
 <translation id="2214453882118345682">រកទិញ បកប្រែ និង​សម្គាល់​អ្វីដែលអ្នក​មើលឃើញ​ដោយប្រើ​កាមេរ៉ា​របស់អ្នក។</translation>
 <translation id="2216366330550244277">ចូល​ទៅកាន់​ទំព័រ​ផលិតផល</translation>
+<translation id="2218389616572918761">គេហទំព័រ​អាចស្នើសុំ​ប្រើ​មីក្រូហ្វូន​របស់អ្នក</translation>
 <translation id="2219935992754556187">Chrome រក្សាសុវត្ថិភាព​ទិន្នន័យរសើប​របស់អ្នក​ដោយប្រើ Face ID</translation>
 <translation id="2220529011494928058">រាយការណ៍ពីបញ្ហា</translation>
+<translation id="2222149859067335623">"<ph name="SITE_DOMAIN" />" ត្រូវបាន​ទប់ស្កាត់​មិនឱ្យ​ចូលប្រើ​កាមេរ៉ា​របស់អ្នក</translation>
 <translation id="2223461067862937305">បង្កើតកូដ QR</translation>
 <translation id="2230173723195178503">បាន​ផ្ទុក​គេហទំព័រ​</translation>
 <translation id="2236949375853147973">សកម្មភាព​របស់ខ្ញុំ</translation>
@@ -393,10 +414,12 @@
 <translation id="2240256190924001613">មាន​កម្រងព័ត៌មាន​នៃការកំណត់រចនាសម្ព័ន្ធ</translation>
 <translation id="2244080985779413662">គេហទំព័រនេះ​ចង់​ទាញយក​ឯកសារ និង​បើកវា​នៅក្នុង Wallet របស់អ្នក។</translation>
 <translation id="2245007488813216650">កំពុងបកប្រែ…</translation>
+<translation id="2246445006133863463">ការធ្វើបែបនេះ​អាចឱ្យអ្នក​ជជែក​ជាមួយ Gemini ដោយប្រើ​សំឡេង​របស់អ្នក</translation>
 <translation id="2249119578464404734">នៅផ្នែកខាងលើនៃអេក្រង់ សូមចុចរូប "ស្វែងរក"</translation>
 <translation id="2251686759395008410">ម៉ឺនុយ → ប្រវត្តិ</translation>
 <translation id="2252378061043785266">កុំបង្ហាញ​គេហទំព័រ​នេះ​ឱ្យសោះ</translation>
 <translation id="2252749852083403809">កំពុង​រក្សាទុក​នៅក្នុងថាស​សម្រាប់ <ph name="USER_EMAIL" />។</translation>
+<translation id="2253113628055975493">ដែនកំណត់​កំណត់​ឡើងវិញ​នៅថ្ងៃទី <ph name="RESET_TIME" /></translation>
 <translation id="225614027745146050">ស្វាគមន៍</translation>
 <translation id="2256933947031277845">ស្ថាប័នរបស់អ្នក​អនុញ្ញាតឱ្យអ្នក​ចូលដោយប្រើ​គណនីជាក់លាក់​តែប៉ុណ្ណោះ។</translation>
 <translation id="2257567812274161158">សមកាលកម្ម​មិន​ដំណើរការ​ទេ។</translation>
@@ -407,9 +430,9 @@
 <translation id="2268044343513325586">សម្រាំង</translation>
 <translation id="2271452184061378400">ក្រុមផ្ទាំងរបស់អ្នកត្រូវបានរក្សាទុកនៅទីនេះ</translation>
 <translation id="2273327106802955778">ម៉ឺនុយច្រើនទៀត</translation>
+<translation id="2274179746480077483">បំពេញព័ត៌មានដោយស្វ័យប្រវត្តិពីកម្មវិធី ដូចជា Gmail និងរូបថត។ ដំណើរការដោយបញ្ញាផ្ទាល់ខ្លួន។</translation>
 <translation id="2287614783861766820">{count,plural, =1{អាសយដ្ឋាន​នេះ​នឹង​ត្រូវ​បានលុប​ពី​ឧបករណ៍​នេះ។}other{អាសយដ្ឋាន​ទាំង​នេះ​នឹង​ត្រូវ​បានលុប​ពី​ឧបករណ៍​នេះ។}}</translation>
 <translation id="2295236662082735391">ចុចលើរូបភាព​ឱ្យយូរ​នៅលើ​បណ្ដាញ ដើម្បីកែ​ដោយប្រើ Gemini</translation>
-<translation id="2296360194694387941">បានបញ្ចប់ការប្រើ Gemini ក្នុង Chrome!</translation>
 <translation id="2297989278479054870">បន្ទាប់ពីអ្នក​ចេញពីគណនី ចំណាំ ពាក្យ​សម្ងាត់ និង​អ្វីៗជាច្រើនទៀត​នៅក្នុង​គណនី Google របស់អ្នក​នឹងត្រូវបាន​ដកចេញ​ពីឧបករណ៍នេះ។</translation>
 <translation id="2299218006564889602">ពាក្យសម្ងាត់​របស់អ្នក​ត្រូវបាន​អ៊ីនគ្រីប​នៅលើឧបករណ៍​របស់អ្នក មុនពេលរក្សាទុក​ពាក្យសម្ងាត់​ទាំងនោះទៅ​កម្មវិធីគ្រប់គ្រង​ពាក្យសម្ងាត់ Google។</translation>
 <translation id="2306265833370324042">បង្ហាញ​ព័ត៌មាន​លម្អិតអំពី <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -421,6 +444,7 @@
 <translation id="2321086116217818302">កំពុង​រៀប​ចំពាក្យ​សម្ងាត់…</translation>
 <translation id="2323697864063408084">ទទួលបាន​ការជូនដំណឹង​នៅលើ​អេក្រង់​ចាក់សោ​របស់អ្នក និង​ជាបដា​ដើម្បី​កុំឱ្យ​ខកខាន​អ្វីដែលសំខាន់​ចំពោះអ្នក</translation>
 <translation id="2326302612031521902">ផ្ទាំងជ្រើសរើសឯកតា</translation>
+<translation id="2326606747676847821">ចូលជាអនាមិក</translation>
 <translation id="2327445548174191329">ពី <ph name="DEVICE_NAME" /></translation>
 <translation id="2330607597130465898">គ្មាន​ការការពារ​ទេ</translation>
 <translation id="233375395665273385">លុប និង​ចេញពី​គណនី</translation>
@@ -441,14 +465,17 @@
 <translation id="2381405137052800939">មូលដ្ឋាន</translation>
 <translation id="2384692388811649784">លាក់​ផ្ទាំងឯកជន</translation>
 <translation id="2386793615875593361">បានជ្រើសរើស 1</translation>
+<translation id="2388949452472546050">គេហទំព័រដែលអ្នកចូលមើល រួមទាំង Google ទទួលខុសត្រូវក្នុងការកំណត់របៀបដែលគេហទំព័រទាំងនោះឆ្លើយតបនឹងសំណើនេះ។ អាស្រ័យលើ​ច្បាប់​នៅក្នុង​តំបន់​របស់អ្នក គេហទំព័រ​អាចឆ្លើយតប​ដោយ​ដាក់កំហិតលើ​ការលក់ និង​ការចែករំលែក​ទិន្នន័យ​របស់អ្នក ឬ​ការប្រើប្រាស់​ទិន្នន័យនោះ​សម្រាប់ការផ្សាយពាណិជ្ជកម្មដែលមានលក្ខណៈផ្ទាល់ខ្លួន។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
 <translation id="2390457533592708044">លាក់ "<ph name="MODULE_NAME" />"</translation>
 <translation id="2393230427496852974">អានអ្វី​ដែលគេ​កំពុងនិយាយ</translation>
 <translation id="2394659309569789395">មិនអីទេ បើក​គេហទំព័រចុះ</translation>
 <translation id="2403129868389095715">មិនអាច​ដឹកជញ្ជូន​កញ្ចប់របស់អ្នក​បានទេ</translation>
+<translation id="2408318953009664750">អនុញ្ញាត​តែម្ដង</translation>
 <translation id="2410754283952462441">ជ្រើសរើស​គណនី</translation>
 <translation id="2422174748424038845">ប្រសិនបើ​អ្នកលុបវា អ្នកគ្រប់គ្នា​នឹង​បាត់បង់​សិទ្ធិចូលប្រើ​ក្រុមផ្ទាំង "<ph name="GROUP_NAME" />" ភ្លាមៗ ហើយ​វានឹង​ត្រូវបានលុប​ចេញពី​ឧបករណ៍​ទាំងអស់។</translation>
 <translation id="2424805048070062787">បន្ត​ជាមួយ​ផ្ទាំងនេះ</translation>
 <translation id="2426805022920575512">ជ្រើសរើស​គណនី​ផ្សេងទៀត</translation>
+<translation id="2428543302546523788">បង្ហាញតំណ នៅពេលមុខងារអានត្រូវបានបើក</translation>
 <translation id="243275146591958220">បោះបង់​ការ​ទាញ​យក</translation>
 <translation id="2434405374328098816">អ្នកបាន​រក្សាទុក​ពាក្យសម្ងាត់​សម្រាប់ "<ph name="USERNAME" />" នៅ <ph name="WEBSITE" /> រួចហើយ</translation>
 <translation id="2434918313224755415">អ្នកអាច​រំកិលទៅឆ្វេង​ដើម្បីរុករក​នៅក្នុង​មុខងារឯកជន។</translation>
@@ -463,6 +490,7 @@
 <translation id="2470654816840674524">តើខ្ញុំអាចធ្វើអ្វីបានខ្លះតាមរយៈ Gemini ក្នុង Chrome?</translation>
 <translation id="2473876017985765807">អ្នកបាន​រក្សាទុក​ពាក្យសម្ងាត់​សម្រាប់ <ph name="WEBSITE" /> រួចហើយ</translation>
 <translation id="247430852844518481">អ្នកអាចកំណត់ការរំលឹក ដើម្បីត្រឡប់មកចូលមើលទំព័រនេះវិញនៅពេលក្រោយ</translation>
+<translation id="2476554421818031422">អ្នកកំពុងជួយកែលម្អការបំពេញស្វ័យប្រវត្តិរហ័ស</translation>
 <translation id="2479148705183875116">ចូលទៅកាន់ការកំណត់</translation>
 <translation id="2482878487686419369">ការជូនដំណឹង</translation>
 <translation id="2484459871750294497">តើ​ខ្ញុំ​បើក​មុខងារ​នេះ​ដោយ​របៀបណា?</translation>
@@ -471,6 +499,7 @@
 <translation id="2496180316473517155">ប្រវត្តិរុករក</translation>
 <translation id="2496626742194544812">ចូលទៅ​ផ្ទាំង​ដំបូង</translation>
 <translation id="2499505845365628575">អ្នកអាច​រកឃើញ​ប្រវត្តិ​រុករក​តាមអ៊ីនធឺណិត​ទាំងអស់​របស់អ្នក​បានពី<ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />។</translation>
+<translation id="251033673027346551">ចូលទៅកាន់ Google Wallet ដើម្បីគ្រប់គ្រង<ph name="BEGIN_LINK" />ចំណូលចិត្តទិន្នន័យ និងឯកជនភាព<ph name="END_LINK" />។</translation>
 <translation id="2511117522375201202">អ្នកមាន​ពាក្យសម្ងាត់ដែល​រងការលុកលុយ <ph name="NUMBER_OF_PASSWORDS" /> ដែលអាច​ធ្វើឱ្យសុវត្ថិភាព​របស់អ្នក​ប្រឈមនឹង​ហានិភ័យ។</translation>
 <translation id="2512709994717613803">កម្រិតទី <ph name="LEVEL_NUMBER" /></translation>
 <translation id="2513103768503127042">អ្នក​នឹងឃើញ​ក្រុមផ្ទាំង​របស់អ្នក​នៅទីនេះ</translation>
@@ -478,6 +507,7 @@
 <translation id="2520787026086861736">ដើម្បីបិទ សូមចូល​ទៅកាន់ <ph name="BEGIN_LINK" />ការបំពេញ​ស្វ័យប្រវត្តិ និង​ពាក្យ​សម្ងាត់<ph name="END_LINK" /></translation>
 <translation id="2523295204312809179">នៅពេល​អ្នកបិទ​ក្រុមផ្ទាំង វាត្រូវបាន​រក្សាទុក​នៅទីនេះ​ដោយ​ស្វ័យប្រវត្តិ</translation>
 <translation id="2524699375503213836">យក​ទិន្នន័យ​របស់អ្នក​ពី Safari</translation>
+<translation id="2526166285241366046">រក្សាទុក​ពាក្យសម្ងាត់</translation>
 <translation id="2529021024822217800">បើកទាំងអស់</translation>
 <translation id="2536991091671391962">អ្នកអាចប្រើ​ពាក្យសម្ងាត់​ដែលបានរក្សាទុក​នៅលើ​ឧបករណ៍ណាក៏បាន។ ពាក្យសម្ងាត់​ទាំងនោះ​ត្រូវបានរក្សាទុក​ទៅក្នុង​កម្មវិធីគ្រប់គ្រង​ពាក្យសម្ងាត់សម្រាប់ <ph name="EMAIL" />។</translation>
 <translation id="2538103551183528357">បានលាក់, ពាក្យសម្ងាត់</translation>
@@ -486,7 +516,9 @@
 <translation id="2540111494300686866">ទប់ស្កាត់ប្រអប់</translation>
 <translation id="2542268842667970959">លាក់ "ការពិនិត្យ​សុវត្ថិភាព"</translation>
 <translation id="2551153019974022505">​បញ្ហាគណនី​</translation>
+<translation id="2559785333866467778">ការណែនាំ​ពី Gemini</translation>
 <translation id="2559843230610279254">ក្រុមផ្ទាំង, <ph name="GROUP_TITLE" />, <ph name="TABS_NUMBER" /> ផ្ទាំង។</translation>
+<translation id="2568950541173263955">បានបញ្ចប់ "សួរ​សំណួរ​ទៅកាន់ Gemini"!</translation>
 <translation id="257088987046510401">ធីម</translation>
 <translation id="2573117291489209663">រួចរាល់</translation>
 <translation id="2577522251608256362">អ្នក​ជិត​ខាង</translation>
@@ -494,10 +526,12 @@
 <translation id="2580306219079937316">បើក​ការកំណត់​ការបកប្រែ</translation>
 <translation id="2583688836549072561">ក្រុមផ្ទាំង, <ph name="GROUP_TITLE" />, <ph name="TABS_NUMBER" /> ផ្ទាំង, សកម្មភាព​ថ្មី។</translation>
 <translation id="2584994295315085351">បើកផ្ទាំងថ្មី នៅពេលអ្នកត្រឡប់ទៅ Chrome វិញក្រោយពេល 4 ម៉ោង</translation>
+<translation id="2592917252160773942">គេហទំព័រ​អាចស្នើសុំ​ប្រើ​កាមេរ៉ា​របស់អ្នក​បាន</translation>
 <translation id="2593272815202181319">Monospace</translation>
 <translation id="2601778637777010194">តាមដាន​ការធ្លាក់ថ្លៃ​ផលិតផល</translation>
 <translation id="2602372807870028932">ការធ្វើបែបនេះ​នឹងលុប​ព័ត៌មាន​ដែលបាន​ជ្រើសរើស​ដែលបាន​រក្សាទុក​នៅលើ​ឧបករណ៍នេះ</translation>
 <translation id="260378315836159338">ចុច + នៅផ្នែក​ខាងលើនៃអេក្រង់</translation>
+<translation id="2612625650119459859">បានបញ្ចប់ "ខ្ទាស់ផ្ទាំង"!</translation>
 <translation id="2612676031748830579">លេខកាត</translation>
 <translation id="261305050785128654">ប្រាប់ឱ្យគេហទំព័រ​ដឹងអំពីភាសា​ដែលអ្នក​និយាយ។ គេហទំព័រ​ទាំងនោះ​នឹងបង្ហាញ​ខ្លឹមសារ​ជាភាសា​ទាំងនោះ នៅពេល​ដែលអាច។</translation>
 <translation id="2613747923081026172">បង្កើត​ក្រុម</translation>
@@ -520,10 +554,12 @@
 <translation id="2666092431469916601">ខាងលើ</translation>
 <translation id="2669454659051515572">អ្នក​ដែល​ប្រើប្រាស់​ឧបករណ៍​នេះ​អាច​មើលឃើញ​ឯកសារ​ដែលបានទាញយក</translation>
 <translation id="2671423594960767771">ចែករំលែកក្រុម</translation>
+<translation id="2672512470874391563"><ph name="OWNER_NAME" /> • <ph name="DEVICE_NAME" /></translation>
 <translation id="2673183423393669407">បង់ប្រាក់​ជាបណ្ដើរៗ​ទៅតាម​ពេលវេលា</translation>
 <translation id="2673508731173059946">ចូល​ទៅកាន់តំណ​ដែល​បានចម្លង</translation>
 <translation id="2679659833697380">ព័ត៌មាន​របស់អ្នក​ត្រូវបាន​រក្សាទុក​ទៅក្នុង​ឧបករណ៍​របស់អ្នក</translation>
 <translation id="2681572445246787428">ការចុះ​ហត្ថលេខា​លើឯកសារ</translation>
+<translation id="2685514716378236873">មិន​បានអនុញ្ញាត</translation>
 <translation id="2688535388040882469">បដា</translation>
 <translation id="2690858294534178585">កាមេរ៉ាកំពុងត្រូវបានប្រើ</translation>
 <translation id="2691653761409724435">មិន​អាច​ប្រើ​បាន​ពេល​គ្មាន​អ៊ីនធឺណិត</translation>
@@ -536,8 +572,10 @@
 <translation id="271033894570825754">ថ្មី</translation>
 <translation id="2712929214961145009">Sans-Serif</translation>
 <translation id="2713106313042589954">បិទកាមេរ៉ា</translation>
+<translation id="2715440913764382254">បើកដំណើរការតំណដោយផ្ទាល់នៅទីនេះ</translation>
 <translation id="2718352093833049315">នៅលើ Wi-Fi តែប៉ុណ្ណោះ</translation>
 <translation id="2721190673959776287">ជំនួយដ៏សម្បូរបែបគំរូក្នុងផលិតផលសម្រាប់ផ្ទាំងបរិបទ ដែលគួរតែបង្ហាញច្រើនដងក្នុងមួយថ្ងៃ។</translation>
+<translation id="273318428051150387">អ្នកនឹង​មិនទទួលបាន​ព័ត៌មានថ្មីៗទេ នៅពេល​អ្នកវិវឌ្ឍ​នៅក្នុង Level Up</translation>
 <translation id="2739887572830526131">រក្សា​ក្រុមនេះ ដើម្បី​បញ្ចូលផ្ទាំង​នៅពេលក្រោយ ឬ​លុបវា ប្រសិនបើ​អ្នកលែង​ត្រូវការ​វាទៀតហើយ។</translation>
 <translation id="2747003861858887689">ប្រអប់បំពេញពីមុន</translation>
 <translation id="2750583038402718064">បានផ្លាស់ទី <ph name="WEBSITE_TITLE" /> ទៅ​ទីតាំងទី <ph name="POSITION" /></translation>
@@ -565,7 +603,6 @@
 <translation id="2816489851009559785">ម៉ឺនុយ → ការ​កំណត់ → កម្មវិធីរុករកតាមអ៊ីនធឺណិតលំនាំដើម</translation>
 <translation id="2818821771744632548">អ្នកបានចេញ​ពីគណនី​របស់អ្នក <ph name="USER_NAME" /> ដែលជាផ្នែកមួយ​នៃការកំណត់ iPhone របស់អ្នកឡើងវិញ។ ដើម្បី​ចូលគណនីវិញ សូមចុច "បន្ត" ខាងក្រោម។</translation>
 <translation id="2819667972867209401">នៅពេល​បើក ទិន្នន័យ​ត្រូវបាន​រក្សាទុក​នៅក្នុង​គណនី Google របស់អ្នក។ នៅពេលបិទ ទិន្នន័យ​ត្រូវបាន​រក្សាទុក​តែនៅលើ​ឧបករណ៍នេះ​ប៉ុណ្ណោះ និង​ត្រូវបានលុប ប្រសិនបើ​អ្នកចេញពី​គណនី។</translation>
-<translation id="2825777862277359739">ចូលគណនី ដើម្បីទទួលបាន​ចំណាំ ផ្ទាំង ពាក្យ​សម្ងាត់​របស់អ្នក និងអ្វីៗជា​ច្រើនទៀត។</translation>
 <translation id="2827760117436553203">រក្សា​ទិន្នន័យ​ដាច់ដោយឡែក​ឬ?</translation>
 <translation id="2829172210806130158">ស្វែងរកនៅលើអេក្រង់របស់អ្នក</translation>
 <translation id="2831109159746537587">សាកល្បង​គូររង្វង់ ឬ​ចុចលើ​រូបភាព​ដើម្បី​ស្វែងរក</translation>
@@ -578,6 +615,7 @@
 <translation id="2858204748079866344">ដើម្បី​ការពារ​ឯកជនភាព​របស់អ្នក Chrome នឹងមិន​បំពេញពាក្យសម្ងាត់​របស់អ្នក​ដោយស្វ័យប្រវត្តិ​នៅក្នុងកន្លែង​បញ្ចូលនេះទេ។</translation>
 <translation id="2858951819750638913">Gemini Live</translation>
 <translation id="286382692684806520">{COUNT,plural, =1{គេហទំព័រ 1 (ច្រើនជាងនេះនៅលើឧបករណ៍ដែលបានធ្វើសមកាលកម្ម)}other{គេហទំព័រ # (ច្រើនជាងនេះនៅលើឧបករណ៍ដែលបានធ្វើសមកាលកម្ម)}}</translation>
+<translation id="286473047976978798">ប្រើ​ចំណូលចិត្ត​រូបរាង​របស់អ្នក​ឬ?</translation>
 <translation id="2865392654629180917">សួរអ្វីក៏បាន ហើយទទួលបានការឆ្លើយតបដែលដំណើរការ​ដោយ AI</translation>
 <translation id="2870560284913253234">គេហទំព័រ</translation>
 <translation id="2876369937070532032">ផ្ញើ​ URL​ របស់​ទំព័រ​មួយចំនួន​ដែលអ្នក​ចូលមើល​ទៅ Google នៅពេលអ្នកជួបហានិភ័យ​ផ្នែកសុវត្ថិភាព</translation>
@@ -587,13 +625,17 @@
 <translation id="2893168226686371498">កម្មវិធីរុករកលំនាំដើម</translation>
 <translation id="2893791155497534382">អាចលុប​ពាក្យ​សម្ងាត់ និង​សកម្មភាព​ផ្សេងទៀត​នៅក្នុង​ការកំណត់​ការគ្រប់គ្រង​របស់​ពួកវាបាន</translation>
 <translation id="2894757982205307093">ផ្ទាំងថ្មី​នៅក្នុងក្រុម</translation>
+<translation id="2897858638449756400">រុករក​វិធី​ច្រើនទៀត​ក្នុងការ​ស្វែងរក</translation>
 <translation id="2902312830803030883">សកម្មភាព​ច្រើនទៀត</translation>
 <translation id="2904788871580817212">ការធ្លាក់ថ្លៃ​នៅលើ​ផ្ទាំង​ដែលអ្នកបើក​ពី <ph name="PREVIOUS_PRICE" /> មក <ph name="PRICE" />, <ph name="PRODUCT_NAME" />, <ph name="DOMAIN" /></translation>
 <translation id="2905479111267140204">អ្នកមាន​ពាក្យសម្ងាត់​ដែលប្រើ​ឡើងវិញ <ph name="NUMBER_OF_PASSWORDS" /> ដែលអាច​ធ្វើឱ្យសុវត្ថិភាព​របស់អ្នក​ប្រឈមនឹង​ហានិភ័យ។</translation>
+<translation id="2916433579958049718">នាំយក Gemini Intelligence ទៅកាន់​រាល់តំណ</translation>
 <translation id="291754862089661335">ដាក់លេខកូដ QR ឬបារកូដទៅក្នុងស៊ុមនេះ</translation>
 <translation id="2918688092312652908">សម្គាល់​ថា​មិន​ទាន់​អាន</translation>
 <translation id="2922210239002704889">ចូលទៅកាន់ទំព័រដើម ឬក្ដារចុចរបស់អ្នក</translation>
 <translation id="2924940770243654951">បើកនៅក្នុងផ្ទាំងឯកជនថ្មី</translation>
+<translation id="2934607171563543600">ចាប់តាំងពីបញ្ចប់ "ពិនិត្យពាក្យសម្ងាត់របស់អ្នក"</translation>
+<translation id="2941680850471407949">មើលប្រភព</translation>
 <translation id="2952278131021475699">ការស្វែងរកដោយប្រើកាមេរ៉ា Lens</translation>
 <translation id="2953821385349876107">ជ្រើសរើស​គណនី Google ផ្សេង</translation>
 <translation id="2962516096219646456">មើល​ទិន្នន័យ​បំពេញស្វ័យប្រវត្តិ​ទាំងអស់</translation>
@@ -611,6 +653,7 @@
 <translation id="3016518775797983090">មិនអាចចែករំលែកទំព័របានទេ</translation>
 <translation id="3020183492814296499">ផ្លូវកាត់</translation>
 <translation id="3021342271734507256">គូរ រំលេច ឬចុចអ្វីមួយនៅលើអេក្រង់របស់អ្នក ដើម្បីស្វែងរក</translation>
+<translation id="3022709384337560248">ទទួលបាន​ចំណុចគួរចងចាំ​សំខាន់ៗ បញ្ជាក់​គោលគំនិត​ឱ្យច្បាស់ ស្វែងរក​ចម្លើយ និង​ធ្វើអ្វីៗជា​ច្រើនទៀត</translation>
 <translation id="3023690182746510369">សូម​រង់ចាំ នៅពេល​ដែលយើងប្រើ AI ដើម្បី​ធ្វើឱ្យ​ព្រឹត្តិការណ៍ក្នុងប្រតិទិន​របស់អ្នក​ប្រសើរឡើង​តាមរយៈ​បរិបទ​របស់​ទំព័រ​បណ្ដាញ។</translation>
 <translation id="3030138564564344289">ព្យាយាមទាញយកម្តងទៀត</translation>
 <translation id="3032704072014531631">អ្នកនឹង​បាត់បង់​សិទ្ធិចូលប្រើ​ក្រុមផ្ទាំង “<ph name="GROUP_NAME" />” ភ្លាមៗ ហើយ <ph name="USER_NAME" /> (<ph name="USER_EMAIL" />) នឹងលែង​អាចធ្វើទំនាក់ទំនង​ជាមួយអ្នក​នៅលើ​សេវាកម្ម Google បាន​ទៀតហើយ</translation>
@@ -618,6 +661,7 @@
 <translation id="3037177537145227281">កំពុងតាមដាន​តម្លៃ</translation>
 <translation id="3038136505713492417">ផ្ទៀងផ្ទាត់ថាជាអ្នក ដើម្បីប្រើកូដសម្ងាត់របស់អ្នកនៅលើឧបករណ៍នេះ</translation>
 <translation id="3039671569659952257">លុបថតឯកសារ</translation>
+<translation id="3041835740069544003">ឥឡូវនេះ Chrome អាចចាប់ដឹង និងបំពេញទម្រង់បែបបទកាន់តែច្រើនដោយប្រើការយល់ដឹងពីទម្រង់បែបបទកាន់តែឆ្លាតវៃ។ ដើម្បីធ្វើបែបនេះ URL និងខ្លឹមសារទំព័រអាចត្រូវបានដំណើរការនៅក្នុងលំហឯកជនលើពពក។ គ្រប់គ្រង​នៅ​ក្នុង​ការកំណត់។</translation>
 <translation id="3050988301648974170">បើកការពិនិត្យពាក្យ​សម្ងាត់</translation>
 <translation id="3053332585453689122">ផ្ញើ URL ដែលអ្នក​ចូលមើលនិង​គំរូតូចមួយ​នៃខ្លឹមសារទំព័រ, ការទាញយក, សកម្មភាព​កម្មវិធីបន្ថែម និង​ព័ត៌មាន​ប្រព័ន្ធ​ទៅការរុករកដោយសុវត្ថិភាព​នៅលើ Google ដើម្បីពិនិត្យមើល​ថាតើ​ពួកវា​បង្កគ្រោះថ្នាក់​ឬអត់។</translation>
 <translation id="3055102495753300780">ទំហំផ្ទុកព័ត៌មាន</translation>
@@ -662,7 +706,7 @@
 <translation id="3177338796769255211">ចូលគណនី ដើម្បី​ទទួលបាន​ចំណាំ​របស់អ្នក និងអ្វីៗជាច្រើនទៀត​នៅលើ​ឧបករណ៍​ទាំងអស់​របស់អ្នក</translation>
 <translation id="3181954750937456830">មុខងាររុករក​ដោយ​សុវត្ថិភាព (ការពារអ្នក​ និងឧបករណ៍​របស់អ្នក​ពីគេហទំព័រ​គ្រោះថ្នាក់)</translation>
 <translation id="3183362380688692618">ក្រុមផ្ទាំងថ្មី...</translation>
-<translation id="3185760469172949183">បានបញ្ចប់ការស្វែងរកដោយប្រើកាមេរ៉ា!</translation>
+<translation id="3185000827934321633">កំពុង​រុករក</translation>
 <translation id="3186796054637504691">Clear History and Website Data</translation>
 <translation id="3190558889382726167">បានរក្សាទុកពាក្យសម្ងាត់</translation>
 <translation id="3190736958609431397">ឈប់តាមដាន</translation>
@@ -685,8 +729,11 @@
 <translation id="325717987950204592">ចុច "ឯកជនភាព និង​សន្តិសុខ"</translation>
 <translation id="3259451381796379533">គណនីនេះ​នឹងមិន​ដំណើរការ​ជាមួយ Gemini ទេ។ សូមចូល​ដោយប្រើ​គណនី Google ផ្សេង។</translation>
 <translation id="3265736395246760288">ចូលគណនី​កាន់តែរហ័ស​ពីឧបករណ៍​ដែលអ្នកបាន​ធ្វើសមកាលកម្ម។</translation>
+<translation id="3268166994745151153">មានន័យថា អ្នកនឹងបាត់បង់ដំណើរវិវឌ្ឍន៍បច្ចុប្បន្នរបស់អ្នក</translation>
 <translation id="3272527697863656322">បោះបង់</translation>
+<translation id="3272955648592358996">ទិន្នន័យរបស់អ្នកកែលម្អ Google AI</translation>
 <translation id="3273510436356991673">ប្ដូរ​អេក្រង់ដើម​របស់អ្នក​តាមបំណង</translation>
+<translation id="327455571215090823">ការបំពេញ​ស្វ័យប្រវត្តិ​កាន់តែ​ឆ្លាតវៃ​ដែលរក្សា​ជាឯកជន</translation>
 <translation id="3277021493514034324">បានចម្លង​អាសយដ្ឋាន​ទំព័រ</translation>
 <translation id="3280562213547448728">ស្វែងរក​តាម​សំឡេង</translation>
 <translation id="3289505634533552500">ស្វែងរក​តាម​សំឡេង</translation>
@@ -712,7 +759,6 @@
 <translation id="3377063233124932127">ឥឡូវនេះ ចំណាំ ពាក្យសម្ងាត់ និង​អ្វីៗជាច្រើនទៀត​ដែលបានរក្សាទុក​របស់អ្នក​ស្ថិតនៅខាងលើគេបំផុត។</translation>
 <translation id="3378214228000661758">បង្កើត​កូដសម្ងាត់​សម្រាប់</translation>
 <translation id="3380352560400387991">គេហទំព័រនេះ​កំពុង​ព្យាយាម​បើកកម្មវិធី។ សកម្មភាពនេះ​នឹងនាំអ្នក​ចេញពី​មុខងារ​ឯកជន។</translation>
-<translation id="3385742921291399323">ទទួលបាន​ចំណាំ ផ្ទាំង ពាក្យ​សម្ងាត់​ដែលអ្នកបាន​រក្សាទុក និងអ្វីៗជា​ច្រើនទៀត។</translation>
 <translation id="3391765987934722383">កុំខកខានការធ្លាក់ថ្លៃ</translation>
 <translation id="3392923070107623576">រក្សារបៀប​រៀបរយ​ដោយ​បង្កើត​ក្រុមផ្ទាំង</translation>
 <translation id="3404232721752787413">រក្សា​ទុក​នៅ​ក្នុង Google រូបថត</translation>
@@ -720,7 +766,10 @@
 <translation id="340669334496430859">បានកែប្រែ​លើកចុងក្រោយ</translation>
 <translation id="3409785640040772790">ផែនទី</translation>
 <translation id="3416023309465857378">25 តុលា 2023</translation>
-<translation id="3426715535827854458">លាក់ "លាក់​របារឧបករណ៍"</translation>
+<translation id="3416904994126232207">បានបញ្ចប់ "រក្សាទុក​ពាក្យសម្ងាត់"!</translation>
+<translation id="3419787211763835342">ជួយកែលម្អការបំពេញស្វ័យប្រវត្តិរហ័ស</translation>
+<translation id="3422958112451181446">ចុចឱ្យជាប់ ដើម្បីខ្ទាស់ឧបករណ៍ដែលអ្នកពេញចិត្តនៅទីនេះ</translation>
+<translation id="3430407169377889553">ប្រើ Gemini ដោយប្រុងប្រយ័ត្ន និងគ្រប់គ្រង ប្រសិនបើចាំបាច់។ អ្នក​ទទួលខុសត្រូវ​ចំពោះ​សកម្មភាព​របស់ Gemini ក្នុងអំឡុងពេល​បំពេញ​កិច្ចការ។</translation>
 <translation id="3435738964857648380">សុវត្ថិភាព</translation>
 <translation id="3441673211568148613">រក្សា​ការរុករក​របស់អ្នក​ជាលក្ខណៈ​ឯកជន</translation>
 <translation id="3443810440409579745">បាន​ទទួលផ្ទាំង។</translation>
@@ -732,12 +781,12 @@
 <translation id="3459644598174926977">ចាប់ផ្ដើម Live ជាមួយ Gemini ដើម្បី​សួរ​អំពី​ទំព័រ រិះរកគំនិត​ដោយ​និយាយ​ចេញមក និង​និយាយ​ឆ្លើយឆ្លងគ្នា។</translation>
 <translation id="3462768334899086950">មានន័យថា អ្នកនឹងបាត់បង់ឯកសារដែលមិនបានរក្សាទុក និងផ្ទាំងបច្ចុប្បន្នរបស់អ្នក</translation>
 <translation id="3464194322481586217">មិនអាចតាមដានតម្លៃនេះបានទេ។</translation>
-<translation id="346831467152294287">បានបញ្ចប់កិច្ចការពាក្យសម្ងាត់ និងការបំពេញស្វ័យប្រវត្តិ!</translation>
 <translation id="3469117812148449995">ជម្រើស​សម្រាប់​រក្សាទុក​ពាក្យ​សម្ងាត់</translation>
 <translation id="3472469028191701821">បើកនៅក្នុងផ្ទាំងថ្មី</translation>
 <translation id="3474048842645761983">{COUNT,plural, =1{សម្រាប់​កម្មវិធី ឬ​គេហទំព័រ {COUNT}}other{សម្រាប់កម្មវិធី និង​គេហទំព័រ {COUNT}}}</translation>
 <translation id="3474624961160222204">បន្តជា <ph name="NAME" /></translation>
 <translation id="3476450923187944815">ចូលប្រើ​ពាក្យសម្ងាត់​របស់អ្នក​នៅលើ​កម្មវិធី​ផ្សេងទៀត។</translation>
+<translation id="3479552764303398839">មិនមែនឥឡូវនេះទេ</translation>
 <translation id="3485558910355485767">ផ្ទាំងឯកជនថ្មី</translation>
 <translation id="3488501490964659223">ផ្ទាំងត្រូវបានបិទ ហើយទិន្នន័យរុករកត្រូវបានលុប។ អ្នកត្រូវបាននាំចេញពីគណនី</translation>
 <translation id="3490396108106323715">បង្ហាញផ្ទាំងបច្ចុប្បន្ន</translation>
@@ -769,7 +818,6 @@
 <translation id="3565012355885596568">មិនអាច​ផ្ទុក​រូបភាព​បានទេ</translation>
 <translation id="3565930036634619844">ផ្ទាំង។ <ph name="TAB_INDEX" /> នៃ <ph name="NUMBER_OF_TABS" />។</translation>
 <translation id="3567168891086460374">រក្សាទុកតាមវិធីផ្សេង</translation>
-<translation id="3567446754270467567">បានបញ្ចប់ការរុករក​ដោយសុវត្ថិភាពបន្ថែម!</translation>
 <translation id="3572503683475187385">ផ្ទាំងបច្ចុប្បន្ន​ត្រូវបាន​ចែករំលែក​ជាមួយ Gemini នៅពេល​អ្នកចាប់ផ្ដើម​ការជជែក​ថ្មី។ នៅពេល​អ្នកចែករំលែក​ផ្ទាំង​ជាមួយ Gemini ខ្លឹមសារ និង URL របស់​ផ្ទាំងនោះ​ត្រូវបាន​បញ្ជូនទៅ Google។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
 <translation id="3572607909481582402">នៅក្នុង​គណនី Google របស់អ្នក</translation>
 <translation id="3575234738189584619">ស្វែងរកដោយប្រើ Lens</translation>
@@ -777,7 +825,9 @@
 <translation id="3578866308944526475"><ph name="EMAIL" /> ដែលស្ថិត​ក្រោម​ការ​គ្រប់គ្រង​របស់ស្ថាប័ន​អ្នក។</translation>
 <translation id="3580448612293054698">ធ្វើបច្ចុប្បន្នភាព <ph name="ENTITY_TYPE" /> ឬ?</translation>
 <translation id="3581564640715911333">ផ្តល់ជូន​ការ​បកប្រែ​ទំព័រ​ជាភាសា​ផ្សេងទៀត</translation>
+<translation id="3585482760087850407">សិទ្ធិចូលប្រើ​កាមេរ៉ា​សម្រាប់​គេហទំព័រនេះ</translation>
 <translation id="3587482841069643663">ទាំងអស់</translation>
+<translation id="3587558433833997099">សម្គាល់ រកទិញ ឬបកប្រែអ្វីដែលអ្នកមើលឃើញដោយប្រើកាមេរ៉ារបស់អ្នក ឬរូបភាព</translation>
 <translation id="3587885837929752825">ស្ថាប័ន​របស់អ្នក​ដាក់កំហិត​លើអ្វីដែលអ្នកអាច​រក្សាទុក​នៅក្នុង​គណនី Google របស់អ្នក។</translation>
 <translation id="3588820906588687999">បើករូបភាពនៅក្នុងផ្ទាំងថ្មី</translation>
 <translation id="3595252146048399851">អ្នកអាចជ្រើសរើស​អ្វីដែលត្រូវធ្វើសមកាលកម្ម​នៅក្នុង​<ph name="BEGIN_LINK" />ការកំណត់<ph name="END_LINK" />បានជានិច្ច។ Google អាច​កំណត់​ម៉ាស៊ីន​​ស្វែងរក និង​សេវាកម្ម​ផ្សេង​ទៀតឱ្យមាន​លក្ខណៈ​ផ្ទាល់​ខ្លួន​ ផ្អែក​តាម​ប្រវត្តិ​របស់​អ្នក។</translation>
@@ -790,10 +840,12 @@
 <translation id="362709345066740529">ប្ដូរកាត ព័ត៌មាន និង​អ្វីៗជាច្រើនទៀត​របស់អ្នក​តាមបំណង​នៅទីនេះ</translation>
 <translation id="3630104167004786843">កុំទទួល​ការជូនដំណឹងថ្មីៗ</translation>
 <translation id="3631443864840848029">សូមប្រាកដថា អ្នកកំពុងរក្សាទុកពាក្យ​សម្ងាត់បច្ចុប្បន្នរបស់អ្នកសម្រាប់គេហទំព័រនេះ។</translation>
+<translation id="3641456520301071208">គេហទំព័រអាចសួររកទីតាំងរបស់អ្នក</translation>
 <translation id="3642060527569456384">ក្រុមផ្ទាំង​រក្សាទុក និង​ធ្វើបច្ចុប្បន្នភាព​ដោយស្វ័យប្រវត្តិ​នៅលើ​គ្រប់ឧបករណ៍​របស់អ្នក។</translation>
 <translation id="3643338347976071250">{count,plural, =1{ពាក្យសម្ងាត់ {count} ត្រូវបានរក្សាទុកតែនៅលើឧបករណ៍នេះប៉ុណ្ណោះ។ ដើម្បីប្រើវានៅលើឧបករណ៍ផ្សេងទៀតរបស់អ្នក សូមរក្សាទុកវានៅក្នុងគណនី Google {email} របស់អ្នក។}other{ពាក្យសម្ងាត់ {count} ត្រូវបានរក្សាទុកតែនៅលើឧបករណ៍នេះប៉ុណ្ណោះ។ ដើម្បីប្រើពួកវានៅលើឧបករណ៍ផ្សេងទៀតរបស់អ្នក សូមរក្សាទុកពួកវានៅក្នុងគណនី Google {email} របស់អ្នក។}}</translation>
 <translation id="3659297405161482746">រកមិនឃើញ​វិធីបង់ប្រាក់​ទេ</translation>
 <translation id="3662966164093827811">{count,plural, =1{បាន​ជ្រើសរើស 1}other{បាន​ជ្រើសរើស #}}</translation>
+<translation id="3668035568083954765">ការពារឯកជនភាពរបស់អ្នក និងរក្សាសុវត្ថិភាព</translation>
 <translation id="3668816008081204991">បញ្ជីអាន​ត្រូវបាន​លាក់</translation>
 <translation id="3670030362669914947">លេខ</translation>
 <translation id="3672283986707092811">ជ្រើសរើស​ទាំងអស់</translation>
@@ -823,6 +875,7 @@
 <translation id="3779810277399252432">គ្មានការតភ្ជាប់អ៊ីនធឺណិតទេ។</translation>
 <translation id="3782614601387961027">ច្រានចោល​សារប្រុងប្រយ័ត្ន</translation>
 <translation id="3789841737615482174">តំឡើង</translation>
+<translation id="3793603310364129123">ជំហាន​កាន់តែតិច តំណ​កាន់តែ​លឿន</translation>
 <translation id="380329542618494757">ឈ្មោះ</translation>
 <translation id="3803696231112616155">ផ្ដល់ការបកប្រែ​គេហទំព័រនេះ</translation>
 <translation id="3810973564298564668">គ្រប់គ្រង</translation>
@@ -831,10 +884,10 @@
 <translation id="3813175908845379029">ការណែនាំដ៏មានប្រយោជន៍ដែលធ្វើឱ្យការរុករកកាន់តែប្រសើរ និងងាយស្រួល</translation>
 <translation id="3818293389945649617">ស្វែងរកបន្ទាប់</translation>
 <translation id="3819183753496523827">អ្នក​គ្មាន​អ៊ីនធឺណិត​ទេ។ សូមពិនិត្យមើល​ការតភ្ជាប់អ៊ីនធឺណិត​របស់អ្នក រួចព្យាយាម​ម្ដងទៀត។</translation>
-<translation id="3826034723896327540">បានបញ្ចប់ការខ្ទាស់ផ្ទាំង!</translation>
 <translation id="3828924571679282172">{COUNT,plural, =1{វិធីបង់ប្រាក់ 1}other{វិធី​បង់ប្រាក់ #}}</translation>
 <translation id="3831560640878483188">ច្រានចោល​សារប្រុងប្រយ័ត្នឬ?</translation>
 <translation id="3832419617903252251">បានរក្សាទុកពាក្យសម្ងាត់តែនៅលើឧបករណ៍នេះប៉ុណ្ណោះ</translation>
+<translation id="3835016165506903031">អនុញ្ញាត​ពេល​កំពុងចូលមើល</translation>
 <translation id="3835964409414434850">ទៅកាន់​ផ្ទាំង​បន្ទាប់</translation>
 <translation id="3838691874161539578">ពិនិត្យមើល​ពាក្យសម្ងាត់​ដែល​អ្នក​បាន​រក្សាទុក ដើម្បី​ពង្រឹង​សុវត្ថិភាព​របស់​អ្នក និង​ធ្វើឱ្យកាន់តែមាន​សុវត្ថិភាពនៅ​លើអ៊ីនធឺណិត</translation>
 <translation id="3838985624086228724">ការធ្លាក់ថ្លៃ​ផលិតផលដែល​អ្នកបាន​តាមដាន​ពី <ph name="PREVIOUS_PRICE" /> មក <ph name="PRICE" />, <ph name="PRODUCT_NAME" />, <ph name="DOMAIN" /></translation>
@@ -842,17 +895,22 @@
 <translation id="3851938967634752633">ពាក្យសម្ងាត់​សម្រាប់ <ph name="WEBSITE" />, <ph name="SECOND_WEBSITE" /> និង <ph name="NUMBER_OF_ACCOUNTS" /> ផ្សេងទៀត​នឹង​ត្រូវ​បានលុប។ គណនី​របស់​អ្នក​នឹង​មិន​ត្រូវ​បានលុប​ទេ។</translation>
 <translation id="3853162385423733133">បន្ត​ប្រើប្រាស់ និង​រក្សាទុក​ពាក្យ​សម្ងាត់​នៅក្នុង​គណនី Google របស់អ្នក <ph name="EMAIL" /></translation>
 <translation id="3853873210696342070">នាំចូល</translation>
+<translation id="3854052088499589035">អ្នកនឹង​ទទួលបាន​ព័ត៌មានថ្មីៗ នៅពេល​អ្នកវិវឌ្ឍ​នៅក្នុង Level Up</translation>
+<translation id="3854214753902617617">ស្វែងយល់អំពី​ការរុករក​ដោយសុវត្ថិភាពបន្ថែម</translation>
 <translation id="3857113360369572832">បើក <ph name="BEGIN_BOLD" />Safari Settings<ph name="END_BOLD" /></translation>
 <translation id="3858860766373142691">ឈ្មោះ</translation>
 <translation id="386224966259596343">អ្នកនឹងមានឱកាសរក្សាទុកព័ត៌មាននេះទៅក្នុង Wallet នៅពេលអ្នកបំពេញទម្រង់បែបបទដែលពាក់ព័ន្ធនៅពេលក្រោយ។</translation>
 <translation id="3868495844258915202">បង្ហាញ URL ពេញលេញ</translation>
 <translation id="3875783148670536197">បង្ហាញខ្ញុំ​អំពី​របៀប</translation>
+<translation id="3877211858413020188">"<ph name="SITE_DOMAIN" />" ត្រូវបាន​ទប់ស្កាត់​មិនឱ្យ​ចូលប្រើ​មីក្រូហ្វូន​របស់អ្នក</translation>
 <translation id="3878657761594430423">កម្មវិធី​ស្រង់យក​ទិន្នន័យសន្លឹក</translation>
+<translation id="3884810423191119660">រក្សាទុក​ពាក្យសម្ងាត់​យ៉ាងមាន​សុវត្ថិភាព ដើម្បីឱ្យ​អ្នកអាច​ចូលគណនី​នៅលើ​គេហទំព័រ និង​កម្មវិធី​បានយ៉ាង​ងាយស្រួល</translation>
 <translation id="3885587018298784481">ចូលរួមក្រុមគ្រួសារ</translation>
 <translation id="3888230626190453136">រុករក​នៅក្នុង​មុខងារ​ឯកជន</translation>
 <translation id="3888863481921783344">សកម្មភាពនេះ​នឹង​ត្រូវបាន​ប្រើ ដើម្បីបង្ហាញ​ដល់អ្នកនូវអ្នក​ដែលអាច​ទទួលការអញ្ជើញ​ឱ្យចូលរួមព្រឹត្តិការណ៍​របស់អ្នក។</translation>
 <translation id="3891414008432200754">តម្លៃ</translation>
 <translation id="3892144330757387737">អ្នក​នឹងឃើញ​ប្រវត្តិ​របស់អ្នក​នៅទីនេះ</translation>
+<translation id="3892695492576181257">នៅពេលវាត្រូវបានបើក សកម្មភាពរបស់អ្នកត្រូវបានរក្សាទុកក្នុងសកម្មភាព​កម្មវិធី Gemini រយៈពេល 18 ខែ ដែលអ្នកអាចប្ដូរទៅ 3 ឬ 36 ខែបាន។ Google ប្រើប្រាស់សកម្មភាពរបស់អ្នក ដើម្បីអភិវឌ្ឍ និងកែលម្អសេវាកម្មរបស់ខ្លួន (រួមទាំងគំរូ Gemini) ក៏ដូចជាដើម្បីការពារ Google, អ្នកប្រើប្រាស់របស់ខ្លួន និងសាធារណជន ដោយមានជំនួយពីអ្នកត្រួតពិនិត្យជាមនុស្ស។ ទិន្នន័យដែលត្រូវបានត្រួតពិនិត្យដោយក្រុមហ៊ុនផ្ដល់សេវាត្រូវបានផ្ដាច់ចេញពីគណនីរបស់អ្នក និងរក្សាទុករយៈពេល 3 ឆ្នាំ។</translation>
 <translation id="3893858854379998374">ដើម្បី​រក្សាទុក​ចំណាំ​នៅក្នុង​គណនី​របស់អ្នក សូមលុប​ចំណាំ​ដែលអ្នក​មិនបានប្រើ</translation>
 <translation id="3897092660631435901">ម៉ឺនុយ</translation>
 <translation id="3904270275864974753">កងរង្វង់កែ</translation>
@@ -899,6 +957,7 @@
 <translation id="4004204301268239848">ពាក្យសម្ងាត់​ត្រូវបាន​រក្សាទុក​នៅក្នុង​គណនី Google របស់អ្នក ដើម្បី​អាចឱ្យអ្នក​ប្រើវានៅ​លើឧបករណ៍​ទាំងឡាយ។</translation>
 <translation id="4007463141047732631">កែក្រុម</translation>
 <translation id="4011489366247192265">ពី</translation>
+<translation id="4014099645251211155">សួរអំពីអ្វីក៏បាននៅលើទំព័ររបស់អ្នកដោយប្រើ Gemini ក្នុង Chrome</translation>
 <translation id="4017599800655151880">រូបក្រប​តំណាង</translation>
 <translation id="4018440314314549819">បំពេញ​ពាក្យសម្ងាត់​ដែលបាន​រក្សាទុក​ដោយស្វ័យប្រវត្តិ</translation>
 <translation id="4021447724486050609">ដំឡើងកំណែ​កម្មវិធីរុករកតាមអ៊ីនធឺណិតរបស់អ្នក</translation>
@@ -910,6 +969,7 @@
 <translation id="4047337302138771011">ចែករំលែកពាក្យ​សម្ងាត់របស់អ្នក</translation>
 <translation id="4049419681095579435">បាន​តាមដាន​កញ្ចប់​រួច​ហើយ</translation>
 <translation id="4049507953662678203">សូមប្រាកដថាអ្នកមានការតភ្ជាប់បណ្តាញ ហើយសូមព្យាយាមម្តងទៀត។</translation>
+<translation id="4052951214266508382">អនុញ្ញាតឱ្យ “Gemini” ប្រើ​មីក្រូហ្វូន​របស់អ្នក</translation>
 <translation id="4054290211988862686">ជ្រើសរើសឯកសារ</translation>
 <translation id="4070132839822635162">មិន​ចូលគណនី</translation>
 <translation id="4072473499345702662">ចូលទៅកាន់ Level Up</translation>
@@ -937,6 +997,7 @@
 <translation id="4161488339191275792">បង្កើត​ក្រុមផ្ទាំង ដើម្បី​រៀបចំ​ផ្ទាំងដែល​អ្នកបើក</translation>
 <translation id="4163699139741158298">{count,plural, =1{បានរក្សាទុក​ចំណាំ​ទៅក្នុង "{title}"។ ចំណាំនេះ​ត្រូវបាន​រក្សាទុក​តែនៅក្នុង​ឧបករណ៍នេះ​ប៉ុណ្ណោះ។}other{បានរក្សាទុក​ចំណាំ​ចំនួន {count} ទៅក្នុង "{title}"។ ចំណាំ​ទាំងនេះ​ត្រូវបាន​រក្សាទុក​តែនៅក្នុង​ឧបករណ៍នេះ​ប៉ុណ្ណោះ។}}</translation>
 <translation id="4164514562270305824">លុបអ្វីដែលបានទាញយកដោយស្វ័យប្រវត្តិ</translation>
+<translation id="4165986682804962316">ការកំណត់គេហទំព័រ</translation>
 <translation id="4168651806173792090"><ph name="NETWORK_NAME" /> ដែលបញ្ចប់ដោយ <ph name="LAST_FOUR_DIGITS" /></translation>
 <translation id="4169535189173047238">កុំ​អនុញ្ញាត</translation>
 <translation id="417138788035229076">គ្រប់គ្រង​ក្រុម</translation>
@@ -954,7 +1015,6 @@
 <translation id="422474357428465195">អ្នកមាន​បញ្ហា​ពាក្យ​សម្ងាត់​មួយចំនួន ដែលអាច​ធ្វើឱ្យសុវត្ថិភាព​របស់អ្នក​ប្រឈមនឹង​ហានិភ័យ។</translation>
 <translation id="422477017457571619">ការការពារ​ដែលដំណើរការ​ដោយ AI ក្នុងពេលជាក់ស្ដែង​ប្រឆាំងនឹង​កម្មវិធី​បន្ថែម ខ្លឹមសារ​ទាញយក និង​គេហទំព័រ​គ្រោះថ្នាក់ ដែលផ្អែកលើ​ទិន្នន័យរុករករបស់អ្នក​ដែលត្រូវបាន​បញ្ជូនទៅ Google</translation>
 <translation id="4231395118547300571">ការជូនដំណឹង​អំពី​ការពិនិត្យ​សុវត្ថិភាព​ត្រូវបាន​បើក</translation>
-<translation id="4232376164796433044">ពាក្យសម្ងាត់ និងការបំពេញស្វ័យប្រវត្តិ</translation>
 <translation id="4232817129213135694">រៀបចំ​កូដសម្ងាត់​សម្រាប់​ឧបករណ៍នេះ</translation>
 <translation id="4237377247299956313">ចុច<ph name="BEGIN_BOLD" />កម្មវិធីរុករកតាមអ៊ីនធឺណិត​លំនាំដើម<ph name="END_BOLD" /></translation>
 <translation id="424063167283213501">រក្សាទុក​លេខ​អ្នកដំណើរ​ដែលស្គាល់</translation>
@@ -971,6 +1031,7 @@
 <translation id="4271575273430679392">ចុច​ពីរដង រួច​សង្កត់​ឱ្យជាប់ ដើម្បី​បើកប្រវត្តិ</translation>
 <translation id="4272631900155121838">ដើម្បីស្កេនកូដ QR សូមបើកដំណើរការកាមេរ៉ាចេញពីការកំណត់</translation>
 <translation id="4277990410970811858">ការរុករក​ដោយសុវត្ថិភាព</translation>
+<translation id="4278390842282768270">បានអនុញ្ញាត</translation>
 <translation id="4279431713294750185">អ្នកអាច​អូសគែម​ដើម្បី​ទៅមុខ។</translation>
 <translation id="4282944936010261425">មិនមានបញ្ហាសុវត្ថិភាពសម្រាប់ឱ្យអ្នកដោះស្រាយទេ។</translation>
 <translation id="4286718549648564014">បានផ្លាស់ទី​អាសយដ្ឋាន​ទៅគណនី <ph name="USER_EMAIL" /> របស់អ្នក</translation>
@@ -983,7 +1044,6 @@
 <translation id="4304713468139749426">កម្មវិធី​គ្រប់គ្រង​ពាក្យសម្ងាត់</translation>
 <translation id="4309403553630140242">ចុចពីរដង ដើម្បីទទួលបាន​ព័ត៌មានបន្ថែម</translation>
 <translation id="4310738531374808763">ប្ដូរ​ទំព័រដើម​របស់អ្នក​តាមបំណង</translation>
-<translation id="4316794575239200608">ទាំង​ការសន្ទនា​របស់អ្នក​ជាមួយ Gemini និង<ph name="BEGIN_LINK" />ទិន្នន័យ Google Workspace<ph name="END_LINK" /> របស់អ្នក​នឹងមិន​ត្រូវបាន​ត្រួតពិនិត្យដោយ​អ្នកត្រួតពិនិត្យ​ជាមនុស្ស ឬ​ត្រូវបានប្រើ ដើម្បី​កែលម្អ​គំរូ AI ដែលមាន​សមត្ថភាព​បង្កើត​ឡើយ។</translation>
 <translation id="4320848494125124980">ថ្មីៗ</translation>
 <translation id="4322394346347055525">បិទផ្ទាំងផ្សេងទៀត</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -996,6 +1056,7 @@
 <translation id="4338258232580025606">មិនអាចចូលគណនីបានទេ</translation>
 <translation id="4338650699862464074">ផ្ញើ URL នៃ​ទំព័រ​ដែលអ្នក​ចូល​មើលទៅ Google ។</translation>
 <translation id="4342946437867096381">អ្នកបាន​រក្សាទុក​ពាក្យសម្ងាត់​​សម្រាប់គេហទំព័រ​នេះ​នៅ​ក្នុង​គណនី Google របស់​អ្នក​រួច​ហើយ។ Google អាច​ជ្រើសរើស​ពាក្យសម្ងាត់​ថ្មី​បំផុត​សម្រាប់​អ្នក។</translation>
+<translation id="4355702523442402731">ការរុករកឆ្លងកម្មវិធីរលូន</translation>
 <translation id="4365121137632832185">ក្រុមផ្ទាំង។ បាន​ពង្រីក។</translation>
 <translation id="4365685757967464989">អនុញ្ញាតឱ្យ Gemini ប្រើ​កាមេរ៉ា​របស់អ្នក​ដើម្បីថតរូប</translation>
 <translation id="4367971618859387374">ឈ្មោះ​បង្ហាញ</translation>
@@ -1003,7 +1064,9 @@
 <translation id="4378154925671717803">ទូរស័ព្ទ</translation>
 <translation id="4380677808580146413">ជ្រើសរើស</translation>
 <translation id="4389019817280890563">ចុចដើម្បី​ប្ដូរភាសា។</translation>
+<translation id="4390649422783033958">បានចូលគណនី​ជា <ph name="USER_NAME" />។ <ph name="USER_EMAIL" />, សមាជិកភាព Google។ បើកម៉ឺនុយគណនី។</translation>
 <translation id="4393294364304621138">{COUNT,plural, =1{ក្រោយពេល 1 ថ្ងៃ}other{ក្រោយពេល {COUNT} ថ្ងៃ}}</translation>
+<translation id="4398257142135160064">សួរ​សំណួរ​ទៅកាន់ Gemini</translation>
 <translation id="4402672425188312225">{COUNT,plural, =1{1 ផ្ទាំង}other{# ផ្ទាំង}}</translation>
 <translation id="4404790787924017676">ទទួលបាន​ការជូនដំណឹង​អំពី​ការធ្លាក់ថ្លៃ​ផលិតផល​ដែលអ្នក​តាមដាន</translation>
 <translation id="4405320213589929829">ប្រើអាសយដ្ឋាននៅលើទំព័របណ្ដាញ ដើម្បីទទួលបានព័ត៌មាន និងទិសដៅក្នុងតំបន់។</translation>
@@ -1016,13 +1079,18 @@
 <translation id="4430277756566635951">បច្ចុប្បន្ន បានជ្រើសរើស <ph name="EMAIL" />។ ជ្រើសរើស​គណនី។</translation>
 <translation id="4430505936695785931">យក​ពាក្យ​សម្ងាត់​ដែលបាន​រក្សាទុក​នៅក្នុង​កម្មវិធី​ផ្សេងទៀត</translation>
 <translation id="4431224949908513835">ជ្រើសរើសវិធីបង់ប្រាក់ដែលត្រូវបំពេញ។</translation>
+<translation id="4431928532022419942">ដកចេញ​ពី Chrome ឬ?</translation>
 <translation id="4432122368769493392">ការ​កំណត់…</translation>
+<translation id="443295142249850475">ចំណងជើងទំព័រ និង URL នៃផ្ទាំង​ដែលអ្នក​បើកត្រូវបាន​ប្រើ ដើម្បី​ផ្ដល់​ការណែនាំ​ដែល​ពាក់ព័ន្ធ​ដល់អ្នក។</translation>
+<translation id="4439968635693513370">រៀបគម្រោងចុងសប្ដាហ៍របស់អ្នកដោយប្រើ</translation>
 <translation id="4442550905108052454">បើក<ph name="BEGIN_BOLD" />ការកំណត់<ph name="END_BOLD" /></translation>
+<translation id="4444574452810111637">{count,plural, =1{មានលទ្ធផល {count}។}other{មានលទ្ធផល {count}។}}</translation>
 <translation id="4445840280797509738">ជម្រើស​ច្រើន​ទៀត​សម្រាប់ <ph name="CELL_ACCESSIBILITY_LABEL" /></translation>
 <translation id="4455710003856931944">អ្នកអាចអូសគែមដើម្បីត្រឡប់ក្រោយ ឬទៅមុខ។</translation>
 <translation id="4460014764210899310">បំបែក​ក្រុម</translation>
 <translation id="446314443268698477">រកទិញ បកប្រែ និង​សម្គាល់​អ្វីដែលអ្នក​មើលឃើញ​ដោយប្រើ​រូបថត ឬ​កាមេរ៉ា​របស់អ្នក។</translation>
 <translation id="4469324811108161144">កំណត់ចំណាំ​អាចមាន​រហូតដល់ <ph name="CHARACTER_LIMIT" /> តួអក្សរ។</translation>
+<translation id="4470766488397113689">តើអ្នកចង់ធ្វើការលើអ្វី?</translation>
 <translation id="4471472356135655769">មិនអាចនាំចេញពាក្យ​សម្ងាត់បានទេ</translation>
 <translation id="4472575034687746823">ចាប់ផ្ដើម</translation>
 <translation id="4473565697543262065">ការធ្វើបែបនេះនឹងលុបព័ត៌មានដែលបានជ្រើសរើសដែលបានរក្សាទុកនៅលើឧបករណ៍នេះ និងនៅក្នុងគណនី Google <ph name="USER_EMAIL" /> របស់អ្នក</translation>
@@ -1038,6 +1106,7 @@
 <translation id="4509345063551561634">ទីតាំង៖</translation>
 <translation id="4517684186578051919">ព័ត៌មានឧបករណ៍</translation>
 <translation id="4520798012560649652">ស្វែងយល់បន្ថែមអំពីមុខងារ​ឯកជន</translation>
+<translation id="4524737913322680818">រកទិញ រៀបគម្រោង និងធ្វើអ្វីៗជាច្រើនទៀតតាមរយៈ Gemini ក្នុង Chrome</translation>
 <translation id="452503091941773389">{count,plural, =1{ចំណាំ {count}}other{ចំណាំ {count}}}</translation>
 <translation id="4525629404718770519">បង្ហាញការមើលតំណសាកល្បង</translation>
 <translation id="452750746583162491">ពិនិត្យមើល​ទិន្នន័យ​ដែលបានធ្វើសមកាលកម្មរបស់អ្នក</translation>
@@ -1055,15 +1124,16 @@
 <translation id="4578835633387306383">បើក…</translation>
 <translation id="4580621046861724270">ចំណាំ​មួយចំនួន​មិនត្រូវបាន​រក្សាទុកទេ</translation>
 <translation id="4580716718466706433">ចូល​ទៅកាន់ "កម្មវិធី​គ្រប់គ្រង​ពាក្យសម្ងាត់"</translation>
-<translation id="4584778196791098089">បានបញ្ចប់ការចូលមុខងារឯកជន!</translation>
 <translation id="4585751637295612750">បើក​ផ្ទាំងថ្មី ដើម្បី​បញ្ចូលវា​ទៅសំណួរ​របស់អ្នក</translation>
 <translation id="4587589328781138893">ទំព័រ</translation>
 <translation id="4592672037257622855">{count,plural, =1{បានបញ្ចូល​ទំព័រ​ទៅក្នុង​បញ្ជីអាន​របស់អ្នក}other{បានបញ្ចូល {count} ទំព័រ​ទៅក្នុង​បញ្ជីអាន​របស់អ្នក}}</translation>
 <translation id="459644946100970322">បើកការជូន​ដំណឹង​អំពី​តម្លៃឬ?</translation>
 <translation id="4597892826846980979">ទទួល​ការជូនដំណឹង​អំពី​ផ្ទាំង</translation>
+<translation id="459792494991530234">កំពុងវាយបញ្ចូល</translation>
 <translation id="4601095002996233687">ការស្កេន​ស៊ីជម្រៅ ដើម្បីរក​មើលការទាញយក​គួរឱ្យសង្ស័យ។</translation>
 <translation id="4606247758155004938">កម្មវិធីរុករក​តាមអ៊ីនធឺណិត​របស់អ្នក​ស្ថិតក្រោមការគ្រប់គ្រង​របស់​ស្ថាប័នអ្នក។</translation>
 <translation id="4607887340472970274">ការតាម​ដានតម្លៃ</translation>
+<translation id="4614482404958079763">សាកល្បងប្រើទម្រង់រចនាសម្រាប់ពិធីបុណ្យដែលមានរយៈពេលកំណត់ ដែលមានរូបភាព និងរូបមានចលនាផ្ទាល់ខ្លួន</translation>
 <translation id="4619564267100705184">ផ្ទៀងផ្ទាត់ថា​ជាអ្នក</translation>
 <translation id="4621768135601674446">បើក​ជម្រើស​មុខងារអាន</translation>
 <translation id="4627107755957573804">អនុញ្ញាតឱ្យ​គេហទំព័រ និង​កម្មវិធី​ដំឡើងកម្រិត​គណនី​ដែលមានស្រាប់ ដើម្បីប្រើ​កូដសម្ងាត់</translation>
@@ -1072,7 +1142,6 @@
 <translation id="4631335160486397366">ពាក្យសម្ងាត់ដែលប្រើឡើងវិញ <ph name="COUNT" />​</translation>
 <translation id="4632655012900268062">ប្ដូរកាតតាមបំណង</translation>
 <translation id="4634124774493850572">ប្រើពាក្យសម្ងាត់​</translation>
-<translation id="4634633632339959267">ការជជែកត្រូវបានត្រួតពិនិត្យ និងប្រើប្រាស់ ដើម្បីកែលម្អ Google AI។ <ph name="BEGIN_LINK" />ស្វែងយល់​អំពី​ជម្រើស​របស់អ្នក។<ph name="END_LINK" /> <ph name="BEGIN_LINK" />ព័ត៌មាន​អំពី​ទីតាំង​របស់អ្នក<ph name="END_LINK" />ក៏ត្រូវបាន​រក្សាទុក​ជាមួយ​សកម្មភាព​របស់អ្នក​ផងដែរ។</translation>
 <translation id="4636930964841734540">ព័ត៌មាន</translation>
 <translation id="4641425577292284174">ដឹងថាតើអ្នកមានការ​កំណត់ដែលមានសុវត្ថិភាពបំផុត ឬត្រូវពិនិត្យមើលអ្វីមួយ</translation>
 <translation id="4642472735733036929">បាន​បញ្ឈប់​ការ​តាម​ដាន​តម្លៃ</translation>
@@ -1083,16 +1152,17 @@
 <translation id="4652817563047461855">ត្រូវប្រាកដថាពាក្យសម្ងាត់​របស់អ្នក​មានសុវត្ថិភាព ពិនិត្យមើល​ថាតើពាក្យ​សម្ងាត់​ទាំងនោះ​រងការលុកលុយ​ឬអត់ និង​ទទួល​ការណែនាំ​ក្នុងការ​ជួយការពារខ្លួនអ្នក​លើអ៊ីនធឺណិត។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
 <translation id="4653053602672040238">បើកការចែករំលែកផ្ទាំង</translation>
 <translation id="4658335131052370646">រក្សាទុក</translation>
+<translation id="465947902531722727">ប្ដូរកម្រងព័ត៌មាន</translation>
 <translation id="466307903888586355">ការរក្សាទុក​ឯកសារ​ត្រូវបាន​ទប់ស្កាត់​ដោយ​ស្ថាប័ន​របស់អ្នក</translation>
 <translation id="4668929960204016307">,</translation>
 <translation id="4669618761237477717">ស្ថាប័ន​របស់អ្នក​តម្រូវឱ្យអ្នក​រុករកជាលក្ខណៈ​ឯកជន។ ក្រុមផ្ទាំង​មិនត្រូវបាន​ធ្វើ​សមកាលកម្ម​នៅក្នុង​មុខងារ​ឯកជនទេ។
 <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
+<translation id="4670422040696550256">ទិញទំនិញប្រកបដោយទំនុកចិត្តតាមរយៈ</translation>
 <translation id="467189612236587057">ភ្ជាប់​ទំនាក់ទំនង​ជាមួយ​អាជីវកម្ម​ដោយចាប់ផ្ដើម​ការហៅទូរសព្ទ</translation>
 <translation id="4673565891421389203">ការចូល​ដោយប្រើ​គណនី​របស់អ្នក​ដែលស្ថិត​ក្រោម​ការគ្រប់គ្រង ជួយអ្នក​ក្នុងការ​រក្សា​ការរុករក​ដែល​ពាក់ព័ន្ធនឹង​ស្ថាប័ន​របស់អ្នក (រួមទាំង​ផ្ទាំង ប្រវត្តិ និង​ពាក្យ​សម្ងាត់) ឱ្យនៅដាច់​ដោយឡែក​ពី​ការរុករក​ផ្សេងទៀត​របស់អ្នក។
 
        ជ្រើសរើស​អ្វី​ដែលត្រូវ​ធ្វើជាមួយ​ទិន្នន័យរុករក​ដែលមាន​ស្រាប់​នៅលើ​ឧបករណ៍​នេះ។</translation>
 <translation id="4675298276894277358">គេហទំព័រនេះ​នឹងមិន​បង្ហាញ​ទៀត​ទេ</translation>
-<translation id="4676647168422678078">ប្រើ​ចំណូលចិត្ត​ទំព័រផ្ទាំងថ្មី​របស់អ្នក​ឬ?</translation>
 <translation id="4682496302933121474">បកប្រែ​ទំព័រឬ?</translation>
 <translation id="4682686630151240767">1. បើក​ការកំណត់ iPhone</translation>
 <translation id="4697240968720007067">យកកម្មវិធីល្អៗបំផុតរបស់ Google ដោយចុចម្ដង</translation>
@@ -1108,6 +1178,7 @@
 <translation id="473775607612524610">ធ្វើបច្ចុប្បន្នភាព</translation>
 <translation id="4738968082443868320">Google ថាស</translation>
 <translation id="474209246745757965">ទិញ​ទំនិញ និង​បកប្រែ​ដោយប្រើ​កាមេរ៉ា​របស់អ្នក</translation>
+<translation id="4742142641516465928">បើកការបំពេញស្វ័យប្រវត្តិ និងពាក្យសម្ងាត់</translation>
 <translation id="4742407542027196863">គ្រប់គ្រង​ពាក្យ​សម្ងាត់…</translation>
 <translation id="4744428388659507035">ដើម្បីទទួលបានចំណាំរបស់អ្នកនៅលើឧបករណ៍ទាំងអស់របស់អ្នក សូមបើក “ចំណាំ” នៅក្នុងការកំណត់។</translation>
 <translation id="4746926359847517643">អ្នក​អាច​យក​ផ្ទាំង​ទាំង​នោះ​មកវិញ​នៅ​ក្នុង​ប្រវត្តិ​បាន​ជា​និច្ច។</translation>
@@ -1124,8 +1195,8 @@
 <translation id="4792385443586519711">ឈ្មោះ​ក្រុមហ៊ុន</translation>
 <translation id="479628432297359449">ឈប់ទាញយកឬ?</translation>
 <translation id="4796496140132859135">ក្រុមផ្ទាំង។ បានបង្រួម។</translation>
+<translation id="4800912004582762296">កំពុងចុច</translation>
 <translation id="4802185666270672526">លាក់ "ស្នើគេហទំព័រសម្រាប់កុំព្យូទ័រ"</translation>
-<translation id="4802678077012980341">បានបញ្ចប់ការពិនិត្យពាក្យសម្ងាត់!</translation>
 <translation id="4803185665210547709">គ្រប់គ្រងដោយ​ស្ថាប័ន​របស់អ្នក​។
 <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
 <translation id="4803728135431112209">គូរ រំលេច ឬចុច ដើម្បីជ្រើសរើសអ្វីមួយដែលអ្នកចង់ស្វែងរក និងទទួលបានលទ្ធផលដោយមិនចាកចេញពីផ្ទាំងរបស់អ្នក</translation>
@@ -1143,6 +1214,7 @@
 <translation id="484280513275854557">អ្នកត្រូវនាំបានចេញពីគណនី ហើយទិន្នន័យរុករកត្រូវបានលុប</translation>
 <translation id="484462545196658690">ស្វ័យប្រវត្តិ</translation>
 <translation id="4846662396507502151">រុករក​បានកាន់តែ​លឿន​តាមរយៈ​របារឧបករណ៍​ថ្មី</translation>
+<translation id="4850669014075537160">ការេមូរ</translation>
 <translation id="4850886885716139402">មើល</translation>
 <translation id="4854068532375923088">អនុញ្ញាតឱ្យ “Gemini” ប្រើ​កាមេរ៉ា​របស់អ្នក</translation>
 <translation id="4860895144060829044">ហៅ</translation>
@@ -1191,6 +1263,8 @@
 <translation id="4979397965658815378">ចូលដោយប្រើគណនី Google របស់អ្នកដើម្បីទទួលយកចំណាំ ពាក្យសម្ងាត់ ប្រវត្តិ និងការកំណត់ផ្សេងទៀតរបស់អ្នកនៅលើឧបករណ៍ទាំងអស់របស់អ្នក</translation>
 <translation id="4985921635659180565">បន្ទាប់ពី​កំណត់ពេល​លុប​ឯកសាររួច នោះមិនអាច​បោះបង់​សកម្មភាពនេះ​បានទេ។</translation>
 <translation id="498624032394115435">គ្រប់គ្នា​ដែលមាន​តំណនេះអាច​កែផ្ទាំង​ទាំងអស់បាន។</translation>
+<translation id="4986428648020277392">សារតម្រុយ៖ តើខ្ញុំគួរទិញមួយណា? 2 នៃ 3</translation>
+<translation id="498768198683310172">ចាប់ផ្ដើមប្រើ Gemini</translation>
 <translation id="499122600724363620"><ph name="NAME" />, <ph name="EMAIL" /> ដែលស្ថិត​ក្រោម​ការ​គ្រប់គ្រង​របស់ស្ថាប័ន​អ្នក។</translation>
 <translation id="4991383000638469704"><ph name="USER_NAME" />, <ph name="EMAIL" />។ <ph name="AI_TIER" />។</translation>
 <translation id="4992255726304765516">ពណ៌ក្រុមផ្ទាំង<ph name="COLOR" /></translation>
@@ -1210,7 +1284,9 @@
 <translation id="5055551113846164633">ការធ្វើបែបនេះ​នឹងលុប​អាសយដ្ឋាន​ដែលបាន​រក្សាទុក​នៅលើ​ឧបករណ៍នេះ។ ការធ្វើបែបនេះ​ក៏លុប​អាសយដ្ឋាន​ដែលបាន​រក្សាទុក​នៅក្នុង​គណនី Google របស់អ្នក <ph name="USER_EMAIL" /> ផងដែរ។</translation>
 <translation id="5056446788882570708">បានរកឃើញបញ្ហាកាលពី <ph name="TIME" />។</translation>
 <translation id="5056587122125565772">បង្កើត​រូបភាព</translation>
+<translation id="5058813911021873087">រុករក​វិធី​ច្រើនទៀត​ក្នុងការ​រៀបចំ​ឱ្យមាន​សណ្ដាប់ធ្នាប់ និង​ចំណេញ​ពេលវេលា</translation>
 <translation id="5059136629401106827">យល់ព្រម</translation>
+<translation id="5061202435354361813">ធ្វើឱ្យការរុករករបស់អ្នកប្រសើរឡើង</translation>
 <translation id="5062321486222145940">ដំឡើង Google Drive</translation>
 <translation id="5067540696062462445">ទាញ​យក</translation>
 <translation id="5070314445039955096">ការអនុញ្ញាត "<ph name="SITE_DOMAIN" />" នឹងកំណត់​ឡើងវិញ​ទៅ "បិទ" នៅពេលអ្នក​ចាកចេញ​ពីគេហទំព័រ​នេះ</translation>
@@ -1228,6 +1304,7 @@
 <translation id="5096619236864235">កូដសម្ងាត់​ត្រូវបាន​រក្សាទុក​នៅក្នុង​កម្មវិធី​គ្រប់គ្រង​ពាក្យសម្ងាត់​សម្រាប់</translation>
 <translation id="510580293474170715">មិនបាន​នាំចូល​អ្វីទេ</translation>
 <translation id="5113960131843706315">កំពុងយក​អ្វីៗរបស់អ្នក…</translation>
+<translation id="5116347248003317626">មិនអនុញ្ញាតឱ្យ​គេហទំព័រប្រើ​ទីតាំង​របស់អ្នកទេ</translation>
 <translation id="5118462200606189584">បញ្ចូលគណនី…</translation>
 <translation id="5118764316110575523">បិទ</translation>
 <translation id="5119329531859909472">ដើម្បី​តាមដាន​ផលិតផល សូមចុច "តាមដាន"</translation>
@@ -1241,7 +1318,6 @@
 <translation id="5148717509369231739">ការនាំចូល Safari</translation>
 <translation id="5152483358138813104">ចូលគណនី​កាន់តែរហ័ស​នៅលើ​ឧបករណ៍​របស់អ្នក</translation>
 <translation id="515315847398512535">អេក្រង់​ស្វែងរក​ត្រូវបានបិទ​សម្រាប់​គណនី​របស់អ្នក។ សូម​ទាក់ទងទៅ​អ្នកគ្រប់គ្រង​របស់អ្នក ដើម្បី​ទទួលបាន​ព័ត៌មាន​បន្ថែម។</translation>
-<translation id="5155502059906700593">ប្ដូរ​ទីតាំង​របារអាសយដ្ឋាន​របស់អ្នក​ទៅខាងលើ ឬ​ខាងក្រោម។</translation>
 <translation id="5157638238828697074">មានអ្វីមួយខុសប្រក្រតី។ មិនអាចបើក​កម្មវិធីនេះ​បានទេ។</translation>
 <translation id="5163417375525818870">PDF</translation>
 <translation id="5168414296986405587">បានបង្កើតឡើងសម្រាប់ iPadOS</translation>
@@ -1257,6 +1333,7 @@
 <translation id="519530786644929958">ការទាញយក​មិនបានសម្រេចទេ ហើយមិនអាច​ព្យាយាមម្ដងទៀត​បានឡើយ។</translation>
 <translation id="519620255540220054">ប្ដូរ​ទំព័រដើម​តាមបំណង</translation>
 <translation id="5197255632782567636">អ៊ីនធឺណិត</translation>
+<translation id="519726997675893421">រៀបចំ​ផ្ទាំង​របស់អ្នក​ជាក្រុម</translation>
 <translation id="5200894869889836319">ជម្រើសសម្រាប់កំណត់ការអនុញ្ញាត</translation>
 <translation id="5203051773066903947">បញ្ចូល</translation>
 <translation id="5206453674369664567">ចេញពីគណនី រួចសម្អាតទិន្នន័យ</translation>
@@ -1273,15 +1350,16 @@
 <translation id="5233111790346066304">រក្សាទុក​ឯកសារ​នៅក្នុង Google ថាស​របស់អ្នក និង​ចូលប្រើ​ឯកសារ​ទាំងនោះ​នៅពេលណា​ក៏បាន។</translation>
 <translation id="5233638681132016545">ផ្ទាំងថ្មី</translation>
 <translation id="5234094073825090254">{count,plural, =1{បានរក្សាទុកចំណាំនៅក្នុង​គណនី Google {email} របស់អ្នក។}other{បានរក្សាទុកចំណាំនៅក្នុង​គណនី Google {email} របស់អ្នក។}}</translation>
+<translation id="5234162151438379838">{COUNT,plural, =1{អាចបង្ហាញបានតែ 1 ផ្ទាំងប៉ុណ្ណោះ។}other{អាចបង្ហាញបានតែ {COUNT} ផ្ទាំងប៉ុណ្ណោះ។}}</translation>
 <translation id="5234764350956374838">ច្រានចោល</translation>
 <translation id="5238596603078743134">ឥឡូវនេះ <ph name="BEGIN_BOLD" /><ph name="USERNAME" /><ph name="END_BOLD" /> អាចប្រើ​ឈ្មោះអ្នកប្រើប្រាស់ និង​ពាក្យសម្ងាត់​របស់អ្នក នៅពេល​គាត់ប្រើ​កម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់​ដើម្បីចូល <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />។</translation>
 <translation id="5241106044372754566">បច្ចុប្បន្ននេះ បានជ្រើសរើស <ph name="NAME" /> (<ph name="EMAIL" />) ដែលស្ថិត​ក្រោម​ការ​គ្រប់គ្រង​របស់ស្ថាប័ន​អ្នក។ ជ្រើសរើស​គណនី។</translation>
 <translation id="5242899254250321823">ប្ដូរពាក្យ​សម្ងាត់នៅលើគេហទំព័រ</translation>
+<translation id="524751727772074981">សួរអ្វីក៏បានពីកន្លែងដែលអ្នកនៅដោយប្រើ Gemini ក្នុង Chrome</translation>
 <translation id="5248640482715684545">គេហទំព័រនេះ​កំពុង​ព្យាយាម​បើកកម្មវិធី​ផ្សេងទៀត។</translation>
 <translation id="5250371859659394278">ពី​ប្រភពដែលមិនស្គាល់</translation>
 <translation id="525510229763628836">បានបង្រួម</translation>
 <translation id="5260842098960755113">បានបិទ​កម្រងសារ</translation>
-<translation id="5269913829202614649">ប្ដូរ​ទំព័រដើម​តាមបំណង</translation>
 <translation id="5271265092610673171">{count,plural, =1{កន្លែងត្រូវបំពេញគឺទទេ។ សូមបំពេញកន្លែងនេះ មុនពេលរក្សាទុក។}other{កន្លែងត្រូវបំពេញមួយចំនួនគឺទទេ។ សូមបំពេញកន្លែងទាំងនេះ មុនពេលរក្សាទុក។}}</translation>
 <translation id="5271549068863921519">រក្សាទុកពាក្យសម្ងាត់</translation>
 <translation id="5275912569557792098"><ph name="USER_NAME" /> (<ph name="USER_EMAIL" />) ចង់ឱ្យ​អ្នកចូលរួម​ក្រុមផ្ទាំង។ គ្រប់គ្នាដែល​មានតំណនេះ​អាចកែ​ផ្ទាំង​ទាំងអស់​បាន ដូច្នេះ​សូមចូលរួម​ដោយ​ប្រុងប្រយ័ត្ន។ តំណនេះ​ផុតកំណត់​ក្នុង​រយៈពេល 48 ម៉ោង។</translation>
@@ -1293,6 +1371,7 @@
 <translation id="5300589172476337783">បង្ហាញ</translation>
 <translation id="5311061401280561833">បានអនុញ្ញាត​ឱ្យចូលប្រើប្រាស់​កាមេរ៉ា និង​មីក្រូហ្វូន</translation>
 <translation id="5313967007315987356">បន្ថែមគេហទំព័រ</translation>
+<translation id="5315029634103634221">Gemini គឺជា AI និងអាចមានកំហុស។ <ph name="BEGIN_LINK" />ព័ត៌មានបន្ថែមអំពីទិន្នន័យពាក់ព័ន្ធដែលបានបញ្ជូនទៅ Google<ph name="END_LINK" /></translation>
 <translation id="5315870524563628285">គ្មានអ្វី​ដែលត្រូវ​នាំចូលទេ</translation>
 <translation id="5316356981864168850">ទី <ph name="INDEX" /> នៃ <ph name="NUM_SUGGESTIONS" /></translation>
 <translation id="5317780077021120954">រក្សាទុក</translation>
@@ -1305,6 +1384,7 @@
 <translation id="5351613737248079168">អ្នកត្រូវតែចូលគណនី ដើម្បីប្រើ Level Up</translation>
 <translation id="5352128922772839949">រក្សាទុកឯកសារ</translation>
 <translation id="5355191726083956201">ការការពារបន្ថែម​ត្រូវបានបើក</translation>
+<translation id="5359436665022446585">ការបើកតំណកាន់តែប្រសើរ</translation>
 <translation id="536067926684072644">បង្ហាញចំណាំ</translation>
 <translation id="5364647308446127983">{count,plural, =1{មិនអាច​នាំចូល​កូដសម្ងាត់ {count} បានទេ}other{មិនអាច​នាំចូល​កូដសម្ងាត់ {count} បានទេ}}</translation>
 <translation id="5371112366564891538">បង្កើន​ទំហំ​អក្សរ</translation>
@@ -1327,6 +1407,7 @@
 <translation id="5443636120437209490">ការរុករក​កាន់តែ​ប្រសើរ​តាមលំនាំដើម</translation>
 <translation id="5444892875087332195">ចំណាំ</translation>
 <translation id="5447973833955560753">ពាក្យ​សម្ងាត់​សម្រាប់​ការស្ដារ​ឡើងវិញ</translation>
+<translation id="5448623529214315261">រូបថត​ដែលបាន​រក្សាទុកទី <ph name="INDEX" /></translation>
 <translation id="5452354193031718372">ប្រើពាក្យសម្ងាត់ខ្លាំង៖</translation>
 <translation id="5453088693079603292">សកម្មភាព​ដែល​ត្រូវបាន​ប្រមូល</translation>
 <translation id="5454211924362324495">ដើម្បី​បញ្ឈប់​អ្នក​ដទៃ​ពី​ការប្រើពាក្យសម្ងាត់​របស់​អ្នក <ph name="BEGIN_LINK" />សូម​ផ្លាស់ប្ដូរ​វា​នៅលើ <ph name="WEBSITE" /><ph name="END_LINK" /></translation>
@@ -1335,11 +1416,11 @@
 <translation id="5467163657366219870">បិទ​កំណែ​សាកល្បង​នៃកម្មវិធី​ផែនទី</translation>
 <translation id="5474397204728336997">ពាក្យ​សម្ងាត់​សម្រាប់​គ្រួសារ ការប្ដូរ​តាម​បំណងថ្មីៗ និង​អ្វីៗជាច្រើនទៀត។ សូមចុច ដើម្បី​ស្វែងយល់​បន្ថែម។</translation>
 <translation id="5475793109165786685">{count,plural, =0{មិនបាន​នាំចូល​ពាក្យ​សម្ងាត់ទេ}=1{បាន​នាំចូល​ពាក្យ​សម្ងាត់ {count}}other{បាន​នាំចូល​ពាក្យ​សម្ងាត់ {count}}}</translation>
+<translation id="5477188385487393357">រំលងការចម្លង និងការដាក់ចូល</translation>
 <translation id="5478327362747197944">បង្កើតព្រឹត្តិការណ៍ក្នុងប្រតិទិនដោយផ្ទាល់ដោយចុចលើកាលបរិច្ឆេទក្នុងទំព័របណ្ដាញ។</translation>
 <translation id="5482922178977937393">តើអ្នក​ចង់បាន​ការជូនដំណឹង​អំពី​ព័ត៌មាន កីឡា និង​អ្វីៗជាច្រើនទៀត​ដោយផ្អែកលើ​ចំណាប់អារម្មណ៍​របស់អ្នក​ទេ?</translation>
 <translation id="5483838506518938965">អ្នកត្រូវបានកំណត់រួចអស់ហើយ</translation>
 <translation id="5487521232677179737">ជម្រះទិន្នន័យ</translation>
-<translation id="5491208689472430746">បានបញ្ចប់ការលុបលឿន!</translation>
 <translation id="5494920125229734069">ជ្រើសរើសទាំងអស់</translation>
 <translation id="5499648645977734083">គ្រប់គ្រងវិធីបង់ប្រាក់…</translation>
 <translation id="5501346139932663133">កម្មវិធី Google</translation>
@@ -1360,6 +1441,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5559567453458728487">បំប្លែងឯកតារង្វាស់​ដែលបានរកឃើញនៅលើ​បណ្ដាញ</translation>
 <translation id="5560088892362098740">កាលបរិច្ឆេទ​ផុតកំណត់</translation>
 <translation id="556042886152191864">ប៊ូតុង</translation>
+<translation id="5563910365456880646">ចាប់តាំងពីបញ្ចប់ "ប្រើរូបថតដើម្បីស្វែងរកដោយប្រើ Google Lens"</translation>
 <translation id="5565871407246142825">កាតឥណទាន</translation>
 <translation id="5567439033041178034">ស្វែងយល់បន្ថែម</translation>
 <translation id="5578795271662203820">ស្វែងរក <ph name="SEARCH_ENGINE" /> សម្រាប់រូបភាពនេះ</translation>
@@ -1373,6 +1455,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5596627076506792578">ជម្រើសច្រើនទៀត</translation>
 <translation id="560322036295180549">បានបិទ​ដោយស្ថាប័ន​របស់អ្នក</translation>
 <translation id="5611398002774823980">រក្សាទុកនៅក្នុងគណនី</translation>
+<translation id="5612225021788368236">បិទការផ្ដល់ជូនពិសេសសម្រាប់កម្មវិធីរុករកតាមអ៊ីនធឺណិតលំនាំដើម</translation>
 <translation id="561269594905823128">ចុច <ph name="BEGIN_BOLD" />"ជ្រើសរើស​ឯកសារ​របស់អ្នក"<ph name="END_BOLD" /></translation>
 <translation id="5613297089029360427">តម្រៀបតាមថ្មីបំផុត</translation>
 <translation id="5614553682702429503">រក្សាទុក​ពាក្យសម្ងាត់?</translation>
@@ -1386,8 +1469,8 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5632194969640946913">ស្វែងយល់​បន្ថែម នៅពេល​អ្នករុករក និង​ស្វែងរក​អ្វីដែល​អ្នកឃើញ​នៅលើ​ទំព័រ​ណាមួយ ដើម្បី​រុករក​ផលិតផល ទីកន្លែង និង​ខ្លឹមសារជាអក្សរ។</translation>
 <translation id="5632485077360054581">បង្ហាញខ្ញុំ​អំពី​របៀប</translation>
 <translation id="5633237939819267663">{count,plural, =1{បានរក្សាទុកចំណាំទៅក្នុង "{title}"}other{បានរក្សាទុកចំណាំចំនួន {count} ទៅក្នុង "{title}"}}</translation>
-<translation id="564170563478022912">ចេញពី​គណនីឬ? ទិន្នន័យ​គណនី​ដែលមិនបាន​រក្សាទុក​នឹងត្រូវ​បានលុប។</translation>
 <translation id="5642707040609478753">សម្គាល់​ថា​មិន​ទាន់​អាន</translation>
+<translation id="5646376287012673985">ទីតាំង</translation>
 <translation id="5647096944343801045">ចំណុចចូលធំ</translation>
 <translation id="5647193778876139879">ចុចលើអាសយដ្ឋានឱ្យជាប់។</translation>
 <translation id="5647702255748985085">ចាកចេញ​ពី​ក្រុមឬ?</translation>
@@ -1399,8 +1482,8 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5666313630530585305">ចូលគណនីនៅលើគេហទំព័រ។</translation>
 <translation id="5669335982068190158">អ្នកបានចេញពីគណនីដែលជាផ្នែកមួយនៃការកំណត់ iPhone របស់អ្នកឡើងវិញ។ ចុច "បន្ត" ខាងក្រោម ដើម្បីចូល។</translation>
 <translation id="5669528293118408608">www</translation>
+<translation id="5676124785522323481">គ្រប់គ្រង​កម្មវិធី​តភ្ជាប់</translation>
 <translation id="567881659373499783">កំណែ <ph name="PRODUCT_VERSION" /></translation>
-<translation id="5680012489335339762">ប្ដូរ​គណនីឬ? ទិន្នន័យ​គណនី​ដែលមិនបាន​រក្សាទុក​នឹងត្រូវ​បានលុប។</translation>
 <translation id="5683499062697987550">ដើម្បីប្រើ និងរក្សាទុកពាក្យ​សម្ងាត់នៅក្នុងគណនី Google របស់អ្នក សូមផ្ទៀងផ្ទាត់ថាជាអ្នក។</translation>
 <translation id="5684761169742812828">ពាក្យសម្ងាត់នេះ​ត្រូវបានបញ្ចេញ​នៅក្នុង​ការបែកធ្លាយ​ទិន្នន័យ​នៅលើ​អ៊ីនធឺណិត។ Google ណែនាំឱ្យរក្សា​សារប្រុងប្រយ័ត្ននេះ ដើម្បី​រំលឹកខ្លួនអ្នក​នៅពេលក្រោយ ប្រសិនបើ​អ្នកមិនមាន​ពេលក្នុងការប្ដូរវា​ឥឡូវនេះទេ។</translation>
 <translation id="5694848685995373177">បាន​រក្សាទុក​នៅក្នុងថាស​សម្រាប់ <ph name="USER_EMAIL" />។</translation>
@@ -1412,7 +1495,6 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5718049162805123412">អ្នកគួរតែប្ដូរពាក្យសម្ងាត់ទាំងនេះឥឡូវនេះ</translation>
 <translation id="5721040778297053709">ដាក់​កាតឥណទាន​នៅក្នុង​ស៊ុមនេះ</translation>
 <translation id="572328651809341494">ផ្ទាំងថ្មីៗ</translation>
-<translation id="5724590854763964497">តាមលំនាំដើម ផ្ទាំងបច្ចុប្បន្នរបស់អ្នកត្រូវបានចែករំលែក នៅពេលអ្នកចាប់ផ្ដើមការជជែកថ្មី។ នៅពេល​ផ្ទាំង​ត្រូវបាន​ចែករំលែក URL និង​ខ្លឹមសារ​របស់ផ្ទាំង​ទាំងនោះ​ត្រូវបាន​បញ្ជូនទៅ Google ប៉ុន្តែ​នឹងមិន​ត្រូវបានប្រើ ដើម្បី​កែលម្អ​គំរូ AI ដែលមាន​សមត្ថភាព​បង្កើតទេ។ អ្នកអាចផ្លាស់ប្ដូរការ​កំណត់នេះពេល​ណា​ក៏​បាន។</translation>
 <translation id="5724941645893276623">ដើម្បី​រុករក​អ៊ីនធឺណិត​ជាលក្ខណៈឯកជន សូមបញ្ចូលផ្ទាំង​ថ្មី</translation>
 <translation id="5728072125198221967">សេវាកម្ម Google ដែលបានភ្ជាប់</translation>
 <translation id="5728700505257787410">សូមទោស មានបញ្ហាក្នុងការចូលគណនីរបស់អ្នក។</translation>
@@ -1427,6 +1509,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="574762237186762643">ព្រឹត្តិការណ៍</translation>
 <translation id="5749158352074143502">បន្ត​ជាមួយ​ផ្ទាំងនេះ</translation>
 <translation id="5753021559215751319">រក្សាទុក​ពាក្យសម្ងាត់</translation>
+<translation id="5756200167514420691">បើក​ផ្ទាំង​នៅក្នុង​មុខងារ​ឯកជន ដើម្បីរុករក​នៅលើ​បណ្ដាញ​កាន់តែ​មានលក្ខណៈ​ឯកជន</translation>
 <translation id="5756525336488841345">លាក់ចំណាំ</translation>
 <translation id="5758631781033351321">អ្នក​នឹង​ឃើញ​បញ្ជីអាន​របស់អ្នក​នៅទីនេះ</translation>
 <translation id="57586589942790530">លេខ​កាត​មិន​ត្រឹមត្រូវ</translation>
@@ -1450,6 +1533,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="583281660410589416">មិនស្គាល់</translation>
 <translation id="5838430324585198889">ដោះ​សោ​មុខងារ​ច្រើនទៀត​សម្រាប់ iPad របស់អ្នក​តាមរយៈ​កម្មវិធី Google</translation>
 <translation id="583923961930319521">ប្រើ​ពាក្យសម្ងាត់​នៅលើ​ឧបករណ៍​ទាំងអស់​របស់អ្នក</translation>
+<translation id="5841763734702350465">សារតម្រុយ៖ បញ្ចូលព្រឹត្តិការណ៍នេះទៅក្នុងប្រតិទិនរបស់ខ្ញុំ, 3 នៃ 3</translation>
 <translation id="5843013299019689749">ផ្ទៃខាងក្រោយ​ពណ៌ខ្មៅ</translation>
 <translation id="5844284118433003733">នៅពេលអ្នក​ចូលគណនី ទិន្នន័យនេះ​ត្រូវបានភ្ជាប់ទៅ​គណនី Google របស់អ្នក ដើម្បីការពារ​អ្នកនៅលើ​សេវាកម្ម Google ដូចជាបង្កើន​ការការពារ​នៅក្នុង Gmail បន្ទាប់ពី​ហេតុការណ៍សុវត្ថិភាព។</translation>
 <translation id="5854790677617711513">ចាស់ជាង 30 ថ្ងៃ</translation>
@@ -1466,6 +1550,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5898848375214731122">ម៉ាស</translation>
 <translation id="5899314093904173337">ដើម្បីចែករំលែក​ជាមួយមនុស្ស​នៅជិត សូមអនុញ្ញាត​ឱ្យពួកគេ​ស្កេនកូដ QR នេះដោយប្រើ​កាមេរ៉ា ឬកម្មវិធី​ស្កេន QR របស់ពួកគេ</translation>
 <translation id="5902752768726620872">{count,plural, =1{ផ្ទាំងថ្មី {count}}other{ផ្ទាំងថ្មីៗ {count}}}</translation>
+<translation id="5906163261248594192">ថ្ងៃកំណើតរបស់ Dan</translation>
 <translation id="5911030830365207728">កម្មវិធីបកប្រែ Google</translation>
 <translation id="5912796581727968237">បើក Google Wallet</translation>
 <translation id="5922999516621365983">អូស​ផ្ទាំង​មកទីនេះ ដើម្បី​ខ្ទាស់​វា។</translation>
@@ -1481,11 +1566,13 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5952641243319721872">តើអ្នកប្រាកដថាចង់លុបចោលការជ្រើសរើសរបស់អ្នកមែនឬ?</translation>
 <translation id="5956112131836209882">ផ្ទាំង​ក្រុមផ្ទាំង។ <ph name="TAB_INDEX_IN_GROUP" /> នៃ <ph name="NUMBER_OF_TABS_IN_GROUP" />។</translation>
 <translation id="595769230373966252">ស្វែងរក​តាមរយៈ <ph name="SEARCH_PROVIDER" /></translation>
+<translation id="5963694076845073027">បើកតំណនៅទីនេះនៅពេលក្រោយ</translation>
 <translation id="5963939892571022323">មិនអាចបង្កើត​តំណទៅកាន់អត្ថបទ​ដែលបានរំលេចបានទេ។</translation>
 <translation id="5968400720580217226">មុខងារ AI</translation>
 <translation id="5971459446352190251">ស្វែងរក​កូដ QR</translation>
 <translation id="5971872012779224351">{count,plural, =1{បានលុបចំណាំ 1}other{បានលុបចំណាំ {count}}}</translation>
 <translation id="5972844218283131174">ដកការជ្រើសរើសទាំងអស់</translation>
+<translation id="597482816780655631">Gemini គឺជា AI និងអាចមាន​កំហុស រួមទាំង​ពាក់ព័ន្ធនឹង​មនុស្ស។ ខ្លឹមសារ​មួយចំនួន​ប្រហែលជា​មិនស័ក្ដិសម​សម្រាប់​អ្នកគ្រប់គ្នា​ទេ។ ការជជែកត្រូវបានត្រួតពិនិត្យ និងប្រើប្រាស់ ដើម្បីកែលម្អ Google AI។ <ph name="BEGIN_LINK" />ស្វែងយល់​អំពី​ជម្រើស​របស់អ្នក<ph name="END_LINK" />។ <ph name="BEGIN_LINK" />លក្ខខណ្ឌ<ph name="END_LINK" /> និង<ph name="BEGIN_LINK" />សេចក្ដីជូន​ដំណឹង​អំពីឯកជនភាព<ph name="END_LINK" />របស់យើងត្រូវបានអនុវត្ត។</translation>
 <translation id="5976160379964388480">ផ្សេងទៀត</translation>
 <translation id="5977976211062815271">នៅលើ​ឧបករណ៍​នេះ</translation>
 <translation id="5986043348928676121">បន្ទាប់</translation>
@@ -1493,10 +1580,12 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="5988097621740394599">មើលការធ្លាក់ថ្លៃ​នៅក្នុងផ្ទាំង​របស់អ្នក។</translation>
 <translation id="5988851877894965432">បើក URL នៅក្នុង Chrome</translation>
 <translation id="599343768974649785">អក្សរ​ច្បាស់លាស់</translation>
+<translation id="6000893618966378846">បានបញ្ចប់ "លុប​ទិន្នន័យរុករក"!</translation>
 <translation id="6004988584831654445">រួចរាល់​អស់ហើយ! ទទួលបាន​ការជូនដំណឹង នៅពេល​មាន​កិច្ចការថ្មីៗ។</translation>
 <translation id="6006672969046233841">ផ្ទាំងថ្មី</translation>
 <translation id="6011308810877101166">កែលម្អ​ការណែនាំ​ការស្វែងរក</translation>
 <translation id="6012140227487808125">កំពុងអ៊ីនគ្រីប…</translation>
+<translation id="6014801569448771146">ពិនិត្យពាក្យសម្ងាត់​របស់អ្នក</translation>
 <translation id="6027619584715411062">ចូលគណនី ដើម្បី​ទទួលបាន​ចំណាំ ពាក្យសម្ងាត់​របស់អ្នក និងអ្វីៗជាច្រើនទៀត​នៅលើឧបករណ៍​ទាំងអស់​របស់អ្នក។</translation>
 <translation id="6027945736510816438">តើ​អ្នក​ចង់​មានន័យ​ថា <ph name="WEBSITE" /> មែនទេ?</translation>
 <translation id="6032845897905314562">មុខងារថ្មី</translation>
@@ -1558,7 +1647,6 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6193448654517602979">ជ្រើសរើសផ្ទាំង</translation>
 <translation id="6196207969502475924">ស្វែងរកដោយសម្លេង</translation>
 <translation id="6198252989419008588">ប្តូរលេខសម្គាល់</translation>
-<translation id="6199783146233591178">ទទួលបាន​ការការពារ​ក្នុងពេល​ជាក់ស្ដែង​តាមរយៈ​ការរុករក​ដោយសុវត្ថិភាពបន្ថែម</translation>
 <translation id="6210079381482819663">ផ្ទាំង​ដែល​មិនបានប្រើ​រយៈពេល <ph name="THRESHOLD" /> ថ្ងៃឡើងទៅ​ត្រូវ​បាន​ផ្លាស់ទី​មក​ទីនេះ។ អ្នក​អាច​ផ្លាស់ប្ដូរ​លក្ខណៈ​នេះ​​បានគ្រប់​ពេល​នៅក្នុង<ph name="BEGIN_LINK" />ការកំណត់<ph name="END_LINK" />។</translation>
 <translation id="6213281885682386884">រកមិនឃើញ​អាសយដ្ឋាន​ទេ</translation>
 <translation id="6218508144653756827">ទម្រង់រចនា​ពណ៌ក្រហមជាំ</translation>
@@ -1571,9 +1659,11 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6232329973559504466">ការស្វែងរក​លក្ខណៈឯកជន</translation>
 <translation id="6234310016144827337">ពិនិត្យមើល​ការតភ្ជាប់​របស់អ្នក រួច​ព្យាយាម​ម្ដងទៀត</translation>
 <translation id="6236952928980352967">ស្ដារ​សារប្រុងប្រយ័ត្ន</translation>
+<translation id="623755660902014047">មុខងារអាន</translation>
 <translation id="6240553182907836376">ធ្វើបច្ចុប្បន្នភាព​អត្តសញ្ញាណ​ប័ណ្ណ</translation>
 <translation id="6240601837375010619">រក្សាទុក​លិខិត​ឆ្លងដែន</translation>
 <translation id="6241132809279377987">ដោះ​សោ​មុខងារ​ច្រើនទៀត​សម្រាប់ iPhone របស់អ្នក​តាមរយៈ​កម្មវិធី Google</translation>
+<translation id="6244366663267187541">ជ្រើសរើសកម្មវិធីដែល Gemini ភ្ជាប់ជាមួយ</translation>
 <translation id="6247557882553405851">កម្មវិធីគ្រប់គ្រង​ពាក្យសម្ងាត់ Google</translation>
 <translation id="6251835855431997163">បំពេញ <ph name="VALUE" /> ដោយស្វ័យប្រវត្តិ</translation>
 <translation id="6253686838150111720">ចូលគណនី <ph name="URL" /></translation>
@@ -1581,6 +1671,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6259928806013786178">ការបើក​ដំណើរការ​មុខងារអាន​មិនបាន​សម្រេចទេ</translation>
 <translation id="626335165106398104">Gemini ដំណើរការ​ជាមួយ​សេវាកម្ម​ផ្សេងទៀត</translation>
 <translation id="6268773951964630964">ស្វែងរករូបភាពដែលបានចម្លង</translation>
+<translation id="6270944267518310103">កំពុងរង់ចាំ</translation>
 <translation id="6271462272606946663">លាក់ "ស្នើគេហទំព័រសម្រាប់​ឧបករណ៍​ចល័ត"</translation>
 <translation id="6271824294945464304">ការចែករំលែក​ពាក្យសម្ងាត់</translation>
 <translation id="628251768213143684">អ្នកអាច​គ្រប់គ្រង​អ្វីដែល​ត្រូវបាន​រក្សាទុក​នៅក្នុង​គណនី Google របស់អ្នក​បានជានិច្ច</translation>
@@ -1592,6 +1683,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6301104306974789820">ទទួលការជូនដំណឹង​ពីការតាមដាន​តម្លៃ</translation>
 <translation id="6301767200000930965">Aa</translation>
 <translation id="630308129961693966">ជ្រើសរើសទីតាំងរបារអាសយដ្ឋានអ្នក</translation>
+<translation id="6305257382500066042">សាកល្បងឥឡូវនេះ</translation>
 <translation id="6307241780749477694">ផ្ទៀងផ្ទាត់​ថាជាអ្នក ដើម្បីយក​ពាក្យ​សម្ងាត់​ទាំងអស់​របស់អ្នក​នៅលើ​ឧបករណ៍នេះ</translation>
 <translation id="6307792728709337290">រក្សាទុក​កាតរបស់អ្នក​នៅក្នុង​គណនី Google របស់អ្នក ដើម្បី​បំពេញវា​ដោយ​ស្វ័យប្រវត្តិ​សម្រាប់​ការទិញនេះ និងការទិញ​នាពេលអនាគត​ដែល​ធ្វើឡើង​នៅលើ Chrome។</translation>
 <translation id="6316141353357700666">ជ្រើសរើសពាក្យ​សម្ងាត់ដែលអ្នកចង់ប្រើពីបញ្ជីដែលបង្ហាញ។</translation>
@@ -1614,6 +1706,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6350745006329795504">គ្រប់គ្រងឧបករណ៍របស់អ្នក</translation>
 <translation id="6351147166808964033">ចូលទៅមុខងារប្ដូរផ្ទាំង</translation>
 <translation id="63519665078626091">ដើម្បីប្រើ​កម្មវិធីត្រួតពិនិត្យ​បណ្ដាញ សូមភ្ជាប់ជាមួយ Safari នៅលើ​កុំព្យូទ័រ​របស់អ្នក​ដោយប្រើខ្សែ និង​ចូលប្រើ iPad របស់អ្នក​ពីម៉ឺនុយ "Develop"។ អ្នកអាចបើក​ម៉ឺនុយ "develop" នៅក្នុងផ្នែក "Advanced" នៃការកំណត់ Safari នៅលើ​កុំព្យូទ័រ​របស់អ្នក។</translation>
+<translation id="6354695695659930684">កំពុង​បំពេញ​ពាក្យសម្ងាត់</translation>
 <translation id="6355820183143562453">លាក់​កាត "ការតាមដាន​តម្លៃ"</translation>
 <translation id="6355820205320395730">ពាក្យសម្ងាត់ខ្សោយ​មានភាពងាយស្រួលក្នុងការ​ទាយ​ដឹង។ សូមប្រាកដថា​អ្នកកំពុង​បង្កើត​ពាក្យសម្ងាត់ខ្លាំង​។ <ph name="BEGIN_LINK" />មើលគន្លឹះ​សុវត្ថិភាព​ច្រើនទៀត។<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">ចូលគណនី ដើម្បី​ទទួលបាន​អ្វីៗ​ទាំងអស់​របស់អ្នក ដូចជា​ពាក្យ​សម្ងាត់ ចំណាំ និង​អ្វីៗជា​ច្រើនទៀត។</translation>
@@ -1650,6 +1743,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6454311990702999318">ទិន្នន័យ​មិនត្រឹមត្រូវ</translation>
 <translation id="6459411599807878608">បានលាក់​ព័ត៌មានលម្អិត</translation>
 <translation id="646394917185284261">Files</translation>
+<translation id="6470721056280836221">Google ប្រើទិន្នន័យប្រើប្រាស់មុខងាររបស់អ្នក ដើម្បីណែនាំកិច្ចការ និងធ្វើបច្ចុប្បន្នភាពដំណើរវិវឌ្ឍន៍។ អ្នកអាចបិទមុខងារធ្វើឱ្យប្រសើរឡើងនៅពេលណាក៏បាន។</translation>
 <translation id="6472069383518492189">អ្នក​នឹងឃើញ​ឯកសារដែលអ្នកបានទាញយក​នៅទីនេះ</translation>
 <translation id="6476253015009698798">មិនអាចតាមដាន​តម្លៃ​សម្រាប់​ទំព័រ​នេះបានទេ។</translation>
 <translation id="6476284679642588870">គ្រប់គ្រង​វិធីបង់ប្រាក់</translation>
@@ -1665,7 +1759,6 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6506996418997555004">ចែករំលែក​ក្រុមផ្ទាំង "<ph name="GROUP_NAME" />"</translation>
 <translation id="6507973708545996744">ចូលគណនី ដើម្បី​ទទួលបាន​បញ្ជីអាន​របស់អ្នក​នៅលើ​ឧបករណ៍​ទាំងអស់​របស់អ្នក។</translation>
 <translation id="6518133107902771759">ផ្ទៀងផ្ទាត់</translation>
-<translation id="6518861084553706202">ផ្ទាំង​នឹងត្រូវបានបិទ ហើយ​ទិន្នន័យ​ដែលបានលុប​អាចរួមបញ្ចូល​ពាក្យ​សម្ងាត់ ប្រវត្តិ​រុករក​តាមអ៊ីនធឺណិត ខូគី និង​អ្វីៗជា​ច្រើនទៀត។</translation>
 <translation id="6523575793810663688">បង្ហាញដល់ខ្ញុំ​អំពី​របៀបធ្វើ</translation>
 <translation id="6524082013156754186">រក្សាទុកនៅក្នុងគណនី</translation>
 <translation id="6524918542306337007">មិនអាចប្រើមុខងារ​ឯកជនបានទេ</translation>
@@ -1690,6 +1783,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6585618849026997638">អ្នក​អាច​ត្រឡប់ទៅ​ទំព័រ​ដែលសំខាន់​ចំពោះអ្នក តាមរយៈ​ការបញ្ចូល​ចំណាំ​</translation>
 <translation id="6589001036857939353">ដាក់​ព័ត៌មាន​ផ្ទៀងផ្ទាត់​ស្ទួនចូល​គ្នា</translation>
 <translation id="659407965921887085">កាតនេះ​បង្ហាញ​ការធ្លាក់ថ្លៃ​នៃ​ផលិតផល​ដែលអ្នក​តាមដាន​បច្ចុប្បន្ននេះ​នៅលើ​បណ្ដាញ</translation>
+<translation id="6596324345367949437">មិនអាចប្រើ Gemini នៅក្នុង​មុខងារ​ឯកជន​បានទេ</translation>
 <translation id="6596481460663245319">ស្វែងរករូបភាពតាម Google</translation>
 <translation id="6601302169302852717">បានរក្សាទុក​រូបភាព​នៅក្នុង Google រូបថត​សម្រាប់ <ph name="USER_EMAIL" /></translation>
 <translation id="6602173570135186741">ការបំពេញ​ស្វ័យប្រវត្តិ និង​ពាក្យសម្ងាត់</translation>
@@ -1707,7 +1801,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6626281667717553020">CPS URI</translation>
 <translation id="6627583120233659107">កែសម្រួលថតឯកសារ</translation>
 <translation id="6629759408545977279">ពី៖ <ph name="ORIGINATING_HOST" /></translation>
-<translation id="66306952800092318">បញ្ចូល​ស្រទាប់​ការពារ​បន្ថែមនេះ​ប្រឆាំងនឹង​ការគំរាម​គំហែង​លើអ៊ីនធឺណិត។</translation>
+<translation id="6634065271963947588">ដើម្បីចូលប្រើប្រវត្តិ និងអ្វីៗជាច្រើនទៀត សូមចូលគណនីរបស់អ្នក</translation>
 <translation id="6634432609054530164">ស្ថាប័នរបស់អ្នក​បានបិទ​មុខងារឯកជន</translation>
 <translation id="6637478299472506933">ការទាញយកបានបរាជ័យ</translation>
 <translation id="6638511529934826365">ពង្រីក​បង្រួម​អត្ថបទ…</translation>
@@ -1728,6 +1822,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="667999046851023355">ឯកសារ</translation>
 <translation id="6681791404926413601">{count,plural, =1{មាន {count} ជម្រើស​សម្រាប់​វិធីបង់ប្រាក់​នៅខាងលើ​ក្ដារចុច​របស់អ្នក។}other{មាន {count} ជម្រើស​សម្រាប់​វិធីបង់ប្រាក់​នៅខាងលើ​ក្ដារចុច​របស់អ្នក។}}</translation>
 <translation id="6682680306647339111">បានដកការរំលឹកចេញ</translation>
+<translation id="6683022854667115063">កាស</translation>
 <translation id="6684262542644248484">ចូលគណនី​នៅលើ​គេហទំព័រ</translation>
 <translation id="6685259053455152195">ផ្លូវកាត់​សម្រាប់កែប្រែ​ការកំណត់​រហ័ស និង​ប្រើប្រាស់​មុខងារ​ពី​របារអាសយដ្ឋាន។</translation>
 <translation id="6689342293888598653">ផ្ទៃខាងក្រោយ​ពណ៌ស</translation>
@@ -1746,8 +1841,10 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6732087373923685049">កាមេរ៉ា</translation>
 <translation id="6736243959894955139">អាសយដ្ឋាន</translation>
 <translation id="6746338529702829275">ពិនិត្យមើល​ទិន្នន័យ​គណនី​របស់អ្នក</translation>
+<translation id="6749473226660745022">រូបថត</translation>
 <translation id="6750456911389438250">{count,plural, =1{បាន​នាំចូល​ធាតុ​ប្រវត្តិ {count}}other{បាន​នាំចូល​ធាតុ​ប្រវត្តិ {count}}}</translation>
 <translation id="6751817018972413719">{count,plural, =1{មាន {count} ជម្រើស​សម្រាប់​ព័ត៌មានផ្ទៀងផ្ទាត់​នៅខាងលើ​ក្ដារចុច​របស់អ្នក។}other{មាន {count} ជម្រើស​សម្រាប់​ព័ត៌មានផ្ទៀងផ្ទាត់​នៅខាងលើ​ក្ដារចុច​របស់អ្នក។}}</translation>
+<translation id="6753460329812070808">បានដក​ការណែនាំ​ចេញពី Chrome</translation>
 <translation id="6755200887046212842">គ្រប់គ្រងគណនី</translation>
 <translation id="6757899787818440812">កម្ពស់​មធ្យម</translation>
 <translation id="6759709389246683070">អ្នកអាច​ចុច​ផ្ទាំងនេះ​ឱ្យជាប់ ដើម្បី​កំណត់​ការរំលឹក​ឱ្យ​ចូលមើល​នៅពេលក្រោយ</translation>
@@ -1757,12 +1854,14 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6775952316617222141">ចូល Live ជាមួយ Gemini ក្នុង Chrome</translation>
 <translation id="6779455296366983087">ទិន្នន័យរុករករបស់អ្នកនឹងត្រូវបានលុប</translation>
 <translation id="6782531425936234573">នាំចេញ​ទិន្នន័យ</translation>
+<translation id="6789665473250283877">ដក <ph name="TOOL_NAME" /> ចេញ</translation>
 <translation id="6791425686608802741">ចុច "បញ្ចូល​ផ្ទាំងទៅ​ក្រុមថ្មី"</translation>
 <translation id="6794476726485507147">ជ្រើសរើស​កាលបរិច្ឆេទ និង​ពេលវេលា​ដែលត្រូវ​ទទួលបាន​ការ​ជូនដំណឹង​អំពីការរំលឹក​ឱ្យចូលមើល​ទំព័រ​នេះឡើងវិញ</translation>
 <translation id="6797543908718012274">បើក​មុខងារអាន</translation>
 <translation id="6806550742467879742">ឧបករណ៍​ទំព័រ</translation>
 <translation id="6807287147325542056">ពាក្យសម្ងាត់​នៅក្នុង​កម្មវិធី​ផ្សេងទៀត</translation>
 <translation id="681368974849482173">ធាតុត្រូវបានបង្កើត</translation>
+<translation id="6815692190508268848">បានប្រើ​ចំណូលចិត្ត​រូបរាង​របស់អ្នក</translation>
 <translation id="681631578600400068">រក្សាទុក​បណ្ណ​បើកបរ</translation>
 <translation id="6825078212112407882">{count,plural, =1{បានរក្សាទុកចំណាំនៅក្នុង​គណនី Google {email} របស់អ្នក}other{បានរក្សាទុកចំណាំចំនួន {count} នៅក្នុងគណនី Google {email} របស់អ្នក}}</translation>
 <translation id="6826004672264649705">បច្ចុប្បន្ន កំពុង​តាមដាន​ផលិតផលនេះ។ សូមបើក​ដើម្បីមើល​ប្រវត្តិ​តម្លៃ</translation>
@@ -1807,10 +1906,13 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6930162026494574854">កំណត់ការកំណត់ការបកប្រែឡើងវិញ</translation>
 <translation id="6930799952781667037">ចុចដើម្បីប្ដូរ​ទៅភាសានេះ។</translation>
 <translation id="6932739965694346873"><ph name="USER_NAME" />, <ph name="EMAIL" />។ <ph name="MANAGED_STATUS" />។</translation>
+<translation id="6937083164784433305">{count,plural, =1{អ្នកបានប្រើរូបថត 1 សន្លឹក ដើម្បីស្វែងរក}other{អ្នកបានប្រើរូបថត # សន្លឹក ដើម្បីស្វែងរក}}</translation>
 <translation id="693761253105515415">កំណត់​លេខ​កូដ​សម្ងាត់</translation>
+<translation id="6938212956536472404">មិនអាច​បង្ហាញ​ផ្ទាំងនេះ​បានទេ</translation>
 <translation id="6945221475159498467">ជ្រើសរើស</translation>
 <translation id="6946722113367118030">កំពុងគិត</translation>
 <translation id="6950522403736391608">លាក់</translation>
+<translation id="695965663642079255">រក្សាទុក និង​គ្រប់គ្រង​ព័ត៌មាននៃការទូទាត់ប្រាក់ ដើម្បី​បង់ប្រាក់​ចេញ​បានកាន់តែ​រហ័ស</translation>
 <translation id="6962809930976936328">ទទួលបាន​ព័ត៌មាន​ស៊ីជម្រៅ​តាមរយៈ Gemini</translation>
 <translation id="6964300328304469089">បច្ចុប្បន្ន បានជ្រើសរើស <ph name="NAME" />, <ph name="EMAIL" />។ ជ្រើសរើស​គណនី។</translation>
 <translation id="6964760285928603117">លុបចេញ​ពីក្រុម</translation>
@@ -1823,11 +1925,13 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="6987201788018524855">រុករក​មុខងារ​ដែលមាន​ប្រយោជន៍​ដែលអ្នក​បានខកខាន</translation>
 <translation id="6989636517316575338">សួរ​អំពី​ទំព័រ​ណាមួយ</translation>
 <translation id="6990519590575500580">Facetime</translation>
+<translation id="6998236305642926573">កិច្ចការទាំងអស់</translation>
 <translation id="6998251471716094661">តាមដាន​តម្លៃផលិតផល និង​ទទួលបាន​ការជូនដំណឹង នៅពេលដែល​តម្លៃធ្លាក់ចុះ​នៅលើ​គេហទំព័រ​ណាមួយ</translation>
 <translation id="7004032350256606903">ស្ថាប័នរបស់អ្នក​តម្រូវឱ្យអ្នក​ធ្វើការរុករកជាលក្ខណៈឯកជន។
 <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
 <translation id="7005768247344091502">កំណត់ជាលំនាំដើមនៅក្នុង "ការកំណត់"…</translation>
 <translation id="7007970306646738803">ជ្រើសរើស​អ្វី​ដែលត្រូវ​ធ្វើជាមួយ​ទិន្នន័យរុករក​ដែលមាន​ស្រាប់​នៅលើ​ឧបករណ៍​នេះ ដូចជា​ផ្ទាំង ប្រវត្តិ និង​ពាក្យ​សម្ងាត់​ជាដើម។</translation>
+<translation id="701134422972919485">សិទ្ធិចូលប្រើ​មីក្រូហ្វូន​សម្រាប់​គេហទំព័រនេះ</translation>
 <translation id="7012978439516925343">ផ្ទៀងផ្ទាត់ថាជាអ្នក ដើម្បីបង្កើតកូដសម្ងាត់</translation>
 <translation id="7015418667643980944">ទិដ្ឋភាព​បំបែក</translation>
 <translation id="7016070607649558507">អ្នកមាន​ពាក្យសម្ងាត់ខ្សោយ 1។ សូម​ដោះស្រាយ​បញ្ហានេះ​ឥឡូវ ដើម្បីរក្សា​សុវត្ថិភាព។</translation>
@@ -1851,6 +1955,8 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7102005569666697658">កំពុង​ទាញយក… <ph name="FILE_SIZE" /></translation>
 <translation id="7104701424653979232">ម៉ឺនុយ → ការ​កំណត់ → វិធីបង់ប្រាក់</translation>
 <translation id="7108338896283013870">លាក់</translation>
+<translation id="7116108700874517630">បានបញ្ចប់ "គ្រប់គ្រង​វិធីបង់ប្រាក់"!</translation>
+<translation id="7119533351103192286">ប្រើ Gemini</translation>
 <translation id="7127922377013221748">លាក់​របារឧបករណ៍</translation>
 <translation id="7128693485119315539">ស្ថាប័ន​របស់អ្នក​ប្រហែលជា​ត្រូវមើល និង​គ្រប់គ្រង​ទិន្នន័យរុករក​ដែលបាន​ភ្ជាប់ទៅ​គណនី​របស់អ្នក​ដែលស្ថិតក្រោម​ការគ្រប់គ្រង ដូចជា​ពាក្យ​សម្ងាត់ និង​ប្រវត្តិ​រុករក​តាមអ៊ីនធឺណិត​របស់អ្នក​ជាដើម។</translation>
 <translation id="713215255510512027"><ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
@@ -1876,6 +1982,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="720399613139435155">ការបកប្រែមិនបានសម្រេចទេ</translation>
 <translation id="7204922488054642675">ព័ត៌មានដែលមានលក្ខណៈផ្ទាល់ខ្លួន</translation>
 <translation id="7206979415662233817">លក្ខខណ្ឌ​ប្រើប្រាស់</translation>
+<translation id="721218676460477064">សង្ខេបអត្ថបទនេះ</translation>
 <translation id="7215621211572884440">បានអនុញ្ញាតផ្ទាំងលោតឡើង</translation>
 <translation id="7218491361283758048">លេខកូដ​តំបន់</translation>
 <translation id="7221173315674413369">រុករក​មុខងារ និង​គន្លឹះ​ថ្មីៗ​នៅក្នុង "អ្វីដែលថ្មី"</translation>
@@ -1886,6 +1993,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7233006041370588369">ជ្រើសរើសពាក្យ​សម្ងាត់ដែលត្រូវបំពេញ។</translation>
 <translation id="723874023660911012">ប្ដូរកម្រងព័ត៌មាន</translation>
 <translation id="7241135764990439166">មិនអាចប្រើមុខងារ​ឯកជនបានទេ</translation>
+<translation id="7245288034498365666">រៀបចំឱ្យមានសណ្ដាប់ធ្នាប់ និងចំណេញពេលវេលា</translation>
 <translation id="7253951228444156601">កំពុងពិនិត្យពាក្យសម្ងាត់…</translation>
 <translation id="7261217796641151584">ចែករំលែក​ក្រុម</translation>
 <translation id="7266578100016339897">លក្ខណៈនេះ​ជួយអ្នក​ក្នុងការ​រក្សារបៀប​រៀបរយ។ អ្នក​អាចប្ដូរ​លក្ខណៈនេះ​នៅក្នុង​ការកំណត់​នៅពេល​ណាក៏បាន។</translation>
@@ -1895,14 +2003,19 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7280980607183752256">មិនអាច​នាំចូល​ឯកសារនេះ​បានទេ</translation>
 <translation id="7282197670900591579">ទម្រង់រចនា​ពណ៌​ត្រួយចេកចាស់</translation>
 <translation id="7293429513719260019">ជ្រើសរើសភាសា</translation>
+<translation id="72961285530871072">ការធ្វើបែបនេះ​នឹងលុប​ការវិវឌ្ឍ​នៃ Level Up របស់អ្នក​ជាអចិន្ត្រៃយ៍ ហើយ​ទិន្នន័យ​ប្រើប្រាស់​មុខងារ​សម្រាប់ Level Up នឹងលែង​ត្រូវបាន​ផ្ញើទៅ Google សម្រាប់​កម្រងព័ត៌មាន​របស់អ្នក​ទៀតហើយ។
+
+អ្នកអាច​ចាប់ផ្ដើម​ឡើងវិញ​នៅពេល​ណាក៏បាន។</translation>
 <translation id="7300448350764260141">បញ្ចូល​ស្រទាប់​ការពារ​បន្ថែម​ប្រឆាំងនឹង​ការគំរាម​គំហែង​លើអ៊ីនធឺណិត។</translation>
 <translation id="7311244614769792472">រក​មិន​ឃើញ​លទ្ធផលទេ</translation>
 <translation id="7312823817809783355">កិច្ចការ​របស់អ្នក</translation>
 <translation id="7313347584264171202">អ្នក​នឹងឃើញ​ផ្ទាំងឯកជន​របស់អ្នក​នៅទីនេះ</translation>
+<translation id="7318555235645532245">បានបញ្ចប់ "ចូលមុខងារឯកជន"!</translation>
 <translation id="7322186060879266048">{count,plural, =1{មានជម្រើសបំពេញស្វ័យប្រវត្តិ {count} នៅខាងលើក្ដារចុចរបស់អ្នក។}other{មានជម្រើសបំពេញស្វ័យប្រវត្តិ {count} នៅខាងលើក្ដារចុចរបស់អ្នក។}}</translation>
 <translation id="7328162502911382168">(<ph name="COUNT" />)</translation>
 <translation id="7336264872878993241">ទាញយកបាន <ph name="PERCENT" /></translation>
 <translation id="7345061034321640811">មិនអនុញ្ញាត​ឱ្យនាំចូល​ទេ</translation>
+<translation id="7346922058131593019">តើអ្នកចង់ធ្វើអ្វី <ph name="USER_FIRST_NAME" />?</translation>
 <translation id="7347998088283246662">នាំចូល​ពាក្យសម្ងាត់ ប្រវត្តិ ចំណាំ និង​អ្វីៗជាច្រើនទៀត</translation>
 <translation id="7352651011704765696">មានបញ្ហាអ្វីមួយកើតឡើង</translation>
 <translation id="7357999308187750900">មើល​ទាំងអស់</translation>
@@ -1926,6 +2039,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7412027924265291969">បន្ត</translation>
 <translation id="741204030948306876">បាទ/ចាស ខ្ញុំយល់ព្រម</translation>
 <translation id="7419565702166471774">ប្រើ​ការតភ្ជាប់​ដែលមាន​សុវត្ថិភាព​ជានិច្ច</translation>
+<translation id="7423098979219808738">សួរជាមុនសិន</translation>
 <translation id="7425053386765766120">បញ្ចូលវិធីបង់ប្រាក់…</translation>
 <translation id="7425346204213733349">ការផ្លាស់ប្តូរចំពោះចំណាំ ប្រវត្តិ ពាក្យសម្ងាត់ និងការកំណត់ផ្សេងទៀតរបស់អ្នកនឹងមិនត្រូវបានធ្វើសមកាលកម្មជាមួយគណនី Google របស់អ្នកទៀតទេ។ ទោះបីជាយ៉ាងណាក៏ដោយ ទិន្នន័យដែលមានសម្រាប់របស់អ្នកនឹងនៅតែផ្ទុកក្នុងគណនី Google របស់អ្នកដដែល។</translation>
 <translation id="742664698522525515">រក្សា​ក្រុមឬ?</translation>
@@ -1948,15 +2062,17 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7464143666517313304">ការធ្វើបែបនេះ​នឹងលុប​អាសយដ្ឋាន​ដែលបាន​រក្សាទុក​នៅលើ​ឧបករណ៍នេះ។</translation>
 <translation id="7468373585447318060">បន្តទទួលព័ត៌មានថ្មីៗអំពី​ការធ្លាក់ថ្លៃ​ផលិតផល​ទាំងអស់​ដែលអ្នក​តាមដាន។</translation>
 <translation id="746872191028309255">រកទិញអ្វី​ដែលអ្នក​មើលឃើញ​ដោយប្រើ​សាលរូបថត ឬ​កាមេរ៉ា​របស់អ្នក។</translation>
-<translation id="7469215556134875318">ចាប់តាំង​ពីប្រើ​ការពិនិត្យពាក្យ​សម្ងាត់</translation>
 <translation id="7471557245617580330">បង្កើតផ្ទាំងថ្មី</translation>
 <translation id="7473555040328423550">បញ្ចូលផ្ទាំង</translation>
+<translation id="7474043404939621342">ប្ដូរ​របារឧបករណ៍របស់អ្នកតាម​បំណង</translation>
 <translation id="7476548258282096076">កាតនេះបង្ហាញគេហទំព័រដែលអ្នកបានចូលមើលញឹកញាប់បំផុត។</translation>
+<translation id="7482823403440483089">ការបំពេញ​ស្វ័យប្រវត្តិ​ដែលបាន​ធ្វើឱ្យ​ប្រសើរឡើង</translation>
 <translation id="7484645889979462775">មិនដែលសម្រាប់គេហទំព័រនេះឡើយ</translation>
 <translation id="7486006552035434095">បន្តឱ្យ​ឧបករណ៍​របស់អ្នក​ធ្វើសមកាលកម្ម</translation>
 <translation id="7491131399623468277">ចូលទៅកាន់ការកំណត់…</translation>
 <translation id="7491161827858509164">ដើម្បីឃើញ​ឯកសារ​ដែលអ្នក​បានទាញយក​ពីមុន សូមបើក <ph name="BEGIN_LINK" />Files<ph name="END_LINK" /></translation>
 <translation id="7498234416455752244">បន្ត​កែសម្រួល</translation>
+<translation id="7498557042323380380">កំណត់​រូបរាង​តាមរដូវកាល​សម្រាប់​ទំព័រ​ផ្ទាំងថ្មី​របស់អ្នក</translation>
 <translation id="7500244509706269886">បំពេញទម្រង់បែបបទដោយស្វ័យប្រវត្តិ</translation>
 <translation id="7504841985386528758">ចាប់តាំងពី​ពេលស្វែងយល់​អំពី​ក្រុមផ្ទាំង</translation>
 <translation id="750493650310597496">បានជ្រើសរើស ០</translation>
@@ -1981,6 +2097,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7561982940498449837">បិទ​ម៉ឺនុយ</translation>
 <translation id="7566349809380613217">បើក <ph name="GROUP_TITLE" />, ក្រុម <ph name="NUMBER_OF_TABS" /> ដែលបាន​ចែករំលែក, <ph name="CREATION_TEXT" /></translation>
 <translation id="7567579665882069209">ចំណាំ​ត្រូវបាន​លាក់</translation>
+<translation id="7575664680938145959">ការបើកដោយចុចម្ដង</translation>
 <translation id="7577900504646297215">គ្រប់គ្រង​ចំណាប់អារម្មណ៍</translation>
 <translation id="7582666837709186351">បកប្រែ​អក្សរ​នៅក្នុង​រូបថត ឬ​មជ្ឈដ្ឋានជុំវិញ​របស់អ្នក​ដោយប្រើ​កាមេរ៉ា​របស់អ្នក។</translation>
 <translation id="7582857256643797524">ការកំណត់នេះត្រូវបានបើកនៅលើឧបករណ៍របស់អ្នក</translation>
@@ -1991,10 +2108,10 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7603308509262646847">បំពេញ​ម្ចាស់កាត <ph name="NAME" /> ដោយស្វ័យប្រវត្តិ</translation>
 <translation id="7603852183842204213">ការលេចឡើងត្រូវបានរារាំង (<ph name="NUMBER_OF_BLOCKED_POPUPS" />)</translation>
 <translation id="7605594153474022051">សមកាលកម្មមិនដំណើរការទេ</translation>
-<translation id="7606639338662398635">ក្រុមផ្ទាំង</translation>
 <translation id="760667371114328991">បិទ​ការជូន​ដំណឹង​អំពី​ការពិនិត្យ​សុវត្ថិភាព</translation>
 <translation id="7612619742409846846">បានចូល Google ជា</translation>
 <translation id="7612849887607288481">បើកម៉ឺនុយគំរូសាកល្បង AI</translation>
+<translation id="7618220760967055820">ជ្រើសរើស​ប៊ូតុង​ដែលត្រូវ​បង្ហាញ​នៅក្នុង​របារឧបករណ៍</translation>
 <translation id="7620522820075868385">បោះបង់</translation>
 <translation id="762078666799342162">អ្នក​អាចមើល​ការទាញយក​មុនៗ​របស់អ្នក​នៅក្នុង <ph name="BEGIN_LINK" />Files<ph name="END_LINK" /></translation>
 <translation id="7638584964844754484">ឃ្លាសម្ងាត់មិនត្រឹមត្រូវ</translation>
@@ -2003,7 +2120,9 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7642277834834046856">ការធ្លាក់ថ្លៃ​នៅលើ​ផ្ទាំង​របស់អ្នក</translation>
 <translation id="7646263789464975852">ម៉ឺនុយ → ការកំណត់ → ការពិនិត្យសុវត្ថិភាព</translation>
 <translation id="7646772052135772216">សមកាល​កម្ម​ពាក្យសម្ងាត់​មិន​ដំណើរការ​ទេ</translation>
+<translation id="7647899850076995563">ប្រើ​កាមេរ៉ា​របស់អ្នក ដើម្បី​ស្វែងរក​ដោយប្រើ Google Lens</translation>
 <translation id="764827086632467055">ចុច​កម្មវិធីរុករកតាមអ៊ីនធឺណិត​លំនាំដើម</translation>
+<translation id="7648666127045672239">មកទីនេះដោយចុចតែម្ដង</translation>
 <translation id="7649070708921625228">ជំនួយ</translation>
 <translation id="765555660695722850">ការធ្វើបែបនេះ​នឹងលុប​អាសយដ្ឋាន​ដែលបាន​រក្សាទុក​នៅលើ​ឧបករណ៍នេះ។ ការធ្វើបែបនេះ​ក៏លុប​ព័ត៌មាន​មួយចំនួន​ចេញពី​គណនី Google របស់អ្នក​ផងដែរ ប៉ុន្តែ​មិនលុប​ព័ត៌មាន​មូលដ្ឋាន ដូចជា​ឈ្មោះ ឬ​អាសយដ្ឋានផ្ទះ​របស់អ្នក​ទេ។</translation>
 <translation id="765631330137769217">ចុច "រក្សាទុក" ដើម្បី​ងាយស្រួល​ចូលប្រើ​ពាក្យ​សម្ងាត់នេះ​នៅពេល​អ្នកចូលគណនី​លើកក្រោយ</translation>
@@ -2011,15 +2130,18 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7662316065255305764">ព័ត៌មាន​អំពីគេហទំព័រ</translation>
 <translation id="7665369617277396874">បន្ថែមគណនី</translation>
 <translation id="7666861622396822790">អ្នកអាច​គ្រប់គ្រងលក្ខណៈនេះ​នៅក្នុង<ph name="BEGIN_LINK" />ការកំណត់​ខ្លឹមសារ<ph name="END_LINK" />។</translation>
+<translation id="7669448795744969014">បានចូលគណនីជា <ph name="USER_EMAIL" />, សមាជិកភាព Google។ បើកម៉ឺនុយគណនី។</translation>
 <translation id="7669493687462784703">បន្តទាញយក​កម្រងព័ត៌មាននៃ​ការកំណត់រចនាសម្ព័ន្ធ​ពី <ph name="WEBSITE" /> ឬ?</translation>
 <translation id="7673346542062368520">អ្នកអាចអូសទៅឆ្វេងដើម្បីរុករកនៅក្នុងមុខងារឯកជន។</translation>
 <translation id="7679915578945954324">បាន​ចម្លង​អាសយដ្ឋាន​គេហទំព័រ</translation>
+<translation id="76830702375944649">បានបញ្ចប់ "បង្កើតក្រុមផ្ទាំង"!</translation>
 <translation id="7695953765525234038">របារស្វែងរក</translation>
 <translation id="7696316012653762532">ជម្រើស​សម្រាប់​បកប្រែទំព័រ</translation>
 <translation id="7700527812567437847">ស្វែងរកនៅលើអេក្រង់ដោយប្រើ Google Lens</translation>
 <translation id="7701040980221191251">គ្មាន</translation>
 <translation id="7702428539671224160">បំពេញព័ត៌មាននៃការទូទាត់ប្រាក់ដោយស្វ័យប្រវត្តិនៅលើ <ph name="URL" /></translation>
 <translation id="7708994397325774423">យក​ពាក្យសម្ងាត់​ទាំងអស់​របស់អ្នក</translation>
+<translation id="7710096647785049958">ចំណេញពេលវេលាលើរាល់តំណ</translation>
 <translation id="7711440461521638739">អ្នកមិនកំពុងប្រើពាក្យសម្ងាត់​ណា​មួយ​​ឡើងវិញទេ</translation>
 <translation id="7712361583414030698">កំពុង​មើល​កំណែ​គ្មាន​អ៊ីនធឺណិត</translation>
 <translation id="7719038820139380048">ចូលគណនី ដើម្បី​ទទួល​បាន​ខ្លឹមសារ​ផ្អែកតាម​ចំណាប់​អារម្មណ៍​របស់អ្នក។</translation>
@@ -2032,6 +2154,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7738120385185846461">រាយការណ៍​អំពីបញ្ហា…</translation>
 <translation id="7744192722284567281">បានរកឃើញនៅក្នុងការបែកធ្លាយ​ទិន្នន័យ​</translation>
 <translation id="7749790401023484470">អ្នក​មិនបាន​ជ្រើសរើស​អក្សរ​ទេ។</translation>
+<translation id="7753518506804173312">ខ្ទាស់​គេហទំព័រ​ដែលអ្នក​ពេញចិត្ត ដើម្បី​ងាយស្រួល​ចូលប្រើ​នៅពេល​ក្រោយ</translation>
 <translation id="7757015014239760147">គ្មាន​ឈ្មោះ​អ្នកប្រើប្រាស់ ••••••••</translation>
 <translation id="775755486779745798">បំពេញ​ខែផុតកំណត់ <ph name="MONTH" /> ដោយ​ស្វ័យប្រវត្តិ</translation>
 <translation id="7758789811447313947">ទម្រង់រចនា​ពណ៌ស្វាយ</translation>
@@ -2041,6 +2164,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7772948288262733182">សូមស្វាគមន៍ដែលវិលមកវិញ</translation>
 <translation id="777637629667389858">ការពារអ្នក​នៅលើ​សេវាកម្ម Google នៅពេលអ្នក​ចូលគណនី។</translation>
 <translation id="7776604279034196531">ចូលប្រើ​មុខងារអាន​ពីរបារអាសយដ្ឋាន នៅពេល​អាចប្រើបាន</translation>
+<translation id="7780992949171378848">ផ្ញើសំណើសុំផ្ដាច់ចេញទៅគេហទំព័រទាក់ទងនឹងការប្រើប្រាស់ទិន្នន័យរបស់អ្នក</translation>
 <translation id="7781829728241885113">ម្សិលមិញ</translation>
 <translation id="7788474973847076315">ថតរូប</translation>
 <translation id="7788868432173225918">ច្រានចោលទិដ្ឋភាពពង្រីក</translation>
@@ -2054,6 +2178,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="78146569776629510">ទាញយក</translation>
 <translation id="7815852444315004084">លាក់ឥឡូវនេះ</translation>
 <translation id="7825973332242257878">ក្រុមផ្ទាំង</translation>
+<translation id="7828344837949522075">បង្ហាញការណែនាំ</translation>
 <translation id="7839994177130598711">ឥឡូវនេះ សមាជិក​គ្រួសារ​របស់អ្នក​អាចប្រើ​ឈ្មោះអ្នក​ប្រើប្រាស់ និង​ពាក្យសម្ងាត់​របស់អ្នក នៅពេល​ពួកគេប្រើ​កម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់​ដើម្បីចូល <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />។</translation>
 <translation id="7841180087127694526">ស្វែងរកអក្សរដែលបានចម្លង</translation>
 <translation id="7841418003178675048">ជ្រើសរើសកាតដែលអ្នកមើលឃើញនៅលើទំព័រ​ផ្ទាំងថ្មីរបស់អ្នក។</translation>
@@ -2069,6 +2194,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7857520352710212030">បានខ្ទាស់​គេហទំព័រ</translation>
 <translation id="7859988229622350291">កុំបកប្រែ</translation>
 <translation id="7863211248337747225">ទាញយកកម្មវិធី</translation>
+<translation id="7863990181930071932">បានបិទ​សិទ្ធិចូលប្រើ​ទីតាំង</translation>
 <translation id="7865127013871431856">ជម្រើស​បកប្រែ</translation>
 <translation id="7866872729285243843">ដើម្បី​ទទួលបាន​បញ្ជីអាន​របស់អ្នក​នៅលើ​ឧបករណ៍​ទាំងអស់​របស់អ្នក សូមបើក “បញ្ជីអាន” នៅក្នុង​ការកំណត់។</translation>
 <translation id="7874107544081154809">បំពេញទម្រង់បែបបទដោយ <ph name="CELL_ACCESSIBILITY_LABEL" /> ដោយស្វ័យប្រវត្តិ</translation>
@@ -2103,6 +2229,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7972837668077967426">Canvas</translation>
 <translation id="7975036700432177008">សាកល្បង</translation>
 <translation id="797588153137233716">ម៉ឺនុយ → ប្រវត្តិ → លុបទិន្នន័យរុករក</translation>
+<translation id="7977029776654598145">នៅពេលប្រើ</translation>
 <translation id="7977451675950311423">ប្រាប់ឱ្យអ្នកប្រុងប្រយ័ត្ន ប្រសិនបើ​អ្នកប្រើ​ពាក្យសម្ងាត់​ដែល​រងការលុកលុយក្នុងការបែកធ្លាយ​ទិន្នន័យ។</translation>
 <translation id="797824194429476746">ផ្ទាំងនឹង​នៅតែ​បើកនៅលើ​ឧបករណ៍នេះ ប៉ុន្តែក្រុម​នឹងត្រូវ​បានលុប​ជាអចិន្ត្រៃយ៍។</translation>
 <translation id="7982789257301363584">បណ្តាញ</translation>
@@ -2110,6 +2237,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="7987685713885608670">សម្រាប់​សុវត្ថិភាពបន្ថែម សូមអ៊ីនគ្រីបពាក្យសម្ងាត់នៅលើ​ឧបករណ៍​របស់អ្នក មុនពេលរក្សាទុក​ពាក្យសម្ងាត់​ទាំងនោះទៅ​កម្មវិធីគ្រប់គ្រង​ពាក្យសម្ងាត់ Google។</translation>
 <translation id="798991908416757345">មិនអាចប្រើក្រុមផ្ទាំងបានទេ</translation>
 <translation id="7993170188789685695">ចុចពីរដងដើម្បីបិទការ​ជូនដំណឹងនេះ។</translation>
+<translation id="799539252161113331">បានបញ្ចប់ "ស្វែងរក​លើអេក្រង់​របស់អ្នក​ដោយប្រើ Google Lens"!</translation>
 <translation id="7996239959906074962">រៀបចំ…</translation>
 <translation id="800361585186029508">បើក URL ដែលបាន​បញ្ចូល​នៅក្នុង Google Chrome។</translation>
 <translation id="8005666035647241369">ទៅក្នុង​កម្មវិធីគ្រប់គ្រង​ពាក្យសម្ងាត់ Google នៅលើ​ឧបករណ៍នេះ</translation>
@@ -2118,6 +2246,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8011489434346330032">កម្មវិធីត្រួតពិនិត្យ​បណ្ដាញ</translation>
 <translation id="8014007212279733632">ផ្ទៀងផ្ទាត់​ថាជាអ្នក ដើម្បី​បំពេញ​ព័ត៌មានរសើប​ដោយ​ស្វ័យប្រវត្តិ</translation>
 <translation id="8015826420689927262">លុប​ឯកសារ​ភ្ជាប់</translation>
+<translation id="8016869623424294549">អ្នកហៀបនឹងប្ដូរកម្រងព័ត៌មាន</translation>
 <translation id="8017015647846870183">ពីកម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់ រួមទាំងពាក្យ​សម្ងាត់ និងកូដសម្ងាត់</translation>
 <translation id="802154636333426148">បានបរាជ័យក្នុងការទាញយក</translation>
 <translation id="8023170444051056234">អ្នកនឹង​បាត់បង់​សិទ្ធិចូលប្រើ​ក្រុមផ្ទាំង “<ph name="GROUP_NAME" />" ភ្លាមៗ ហើយ​វានឹងត្រូវបាន​លុបចេញពី​ឧបករណ៍​ទាំងអស់​របស់អ្នក</translation>
@@ -2129,13 +2258,14 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8035133914807600019">ថតឯកសារថ្មី…</translation>
 <translation id="8035412398498507358">រូបថត</translation>
 <translation id="8037713009824540257">បន្ថែមគេហទំព័រ</translation>
+<translation id="8038078082340255234">របាយការណ៍ទីផ្សារ</translation>
 <translation id="8040407350301524547">ដើម្បីទទួលបានជម្រើសផ្លូវ សូមចុច “ទទួលទិសដៅ”។</translation>
 <translation id="804427445359061970">អ្នក​នឹង​ឃើញ​ផ្ទាំង​របស់អ្នក​ពី​ឧបករណ៍​ផ្សេងទៀត​នៅទីនេះ</translation>
+<translation id="8051193500142930381">មុខងារដែលត្រូវការកាមេរ៉ានឹងមិនដំណើរការទេ</translation>
 <translation id="8058655154417507695">ឆ្នាំផុតកំណត់</translation>
 <translation id="8059312861912872211">{count,plural, =1{ចំណាំ {count}}other{ចំណាំ {count}}}</translation>
 <translation id="8059533439631660104">បង្រួមផ្នែកនេះ</translation>
 <translation id="8061584726507121204">ប្រវត្តិ</translation>
-<translation id="8064946459644399612">បានប្រើ​ចំណូលចិត្ត​ទំព័រផ្ទាំងថ្មី​របស់អ្នក</translation>
 <translation id="8065136076319366194">មិនណែនាំឱ្យរក្សាទុកទេ</translation>
 <translation id="8065556469005366939">ទទួលបានចម្លើយកាន់តែពាក់ព័ន្ធដោយចែករំលែកផ្ទាំងរបស់អ្នក</translation>
 <translation id="8069394452933076548">ជ្រើសរើស​ពេលណាត្រូវផ្លាស់ទី​ផ្ទាំង​ដែល​មិន​បាន​ប្រើ​ថ្មីៗ​នេះ​ទៅ​ផ្នែក​ផ្ទាំង​​អសកម្ម។</translation>
@@ -2151,6 +2281,8 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8102130909719902723">N</translation>
 <translation id="8105368624971345109">បិទ</translation>
 <translation id="8106442513853561174">ចែករំលែក​ទីតាំង​ជាក់លាក់</translation>
+<translation id="8110348296858341492">ទទួលបាន​ការឆ្លើយតប​ដែលដំណើរការ​ដោយ AI តាមរយៈ​មុខងារ AI នៅក្នុង​ម៉ាស៊ីន​ស្វែងរក​នៅលើ Google</translation>
+<translation id="8110894698020598040">{count,plural, =1{បានបំពេញ​ពាក្យសម្ងាត់ 1 ដោយ​ស្វ័យប្រវត្តិ}other{បានបំពេញ​ពាក្យសម្ងាត់ # ដោយ​ស្វ័យប្រវត្តិ}}</translation>
 <translation id="8114753159095730575">អាចទាញយកឯកសារ​បានហើយ។ មានជម្រើស​នៅ​ក្បែរ​ផ្នែកខាងក្រោមនៃ​អេក្រង់។</translation>
 <translation id="8123502380991596210">លាក់អ្វីដែលថ្មី</translation>
 <translation id="8123953306357309250">បោះបង់សម​កាល​កម្មឬ? អ្នកអាចបើក​សមកាលកម្ម​នៅពេលណាក៏បាន​នៅក្នុងការកំណត់។</translation>
@@ -2170,6 +2302,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8184895727539791845">ដើម្បី​អនុញ្ញាតឱ្យ Gemini ប្រើ​កាមេរ៉ា​របស់អ្នក សូមបើក​កាមេរ៉ា​នៅក្នុង​ការកំណត់ iOS</translation>
 <translation id="8185076488803799132">Import</translation>
 <translation id="8187200657863701733">កម្រិត Chrome បច្ចុប្បន្ន</translation>
+<translation id="8189484403434216074">បង្កើត​ក្រុមផ្ទាំង</translation>
 <translation id="8189615296021678665">ចុច "រក្សាទុក" ដើម្បីងាយស្រួលចូលប្រើពាក្យ​សម្ងាត់នេះនៅពេលអ្នកចូលគណនីលើកក្រោយ។</translation>
 <translation id="8193953846147532858"><ph name="BEGIN_LINK" />ឧបករណ៍របស់អ្នក<ph name="END_LINK" /> · <ph name="EMAIL" /></translation>
 <translation id="8195191503358432289">បញ្ចូលពាក្យសម្ងាត់</translation>
@@ -2187,20 +2320,23 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8232956427053453090">រក្សាទុក​ទិន្នន័យ</translation>
 <translation id="8233237502828137700">បិទ​ការផ្សព្វផ្សាយ​លើ​ផ្ទាំងបដា</translation>
 <translation id="823339794112333264">បើកមីក្រូហ្វូន</translation>
+<translation id="8240217649914883113">បញ្ចូលវាទៅក្នុងប្រតិទិនរបស់ខ្ញុំ</translation>
+<translation id="824379025871762038">កុំ​អនុញ្ញាត</translation>
+<translation id="8244387390464017490">ប្ដូរទំព័រផ្ទាំងថ្មីតាមបំណង</translation>
 <translation id="8250920743982581267">ឯកសារ</translation>
-<translation id="8252980988000695656">បានបញ្ចប់កិច្ចការ Google Lens!</translation>
 <translation id="8258734532103758067">I've exported my data</translation>
 <translation id="8258999165172757081">បានបន្ថែម</translation>
 <translation id="8261506727792406068">លុប</translation>
 <translation id="82619448491672958">មើលផ្ទាំងផ្សេងទៀត</translation>
+<translation id="8262563499355483764">Chrome នឹង​ឈប់ណែនាំ​ព័ត៌មាននេះ។ ប្រភព​ដើម​របស់អ្នក​នឹងមិន​ត្រូវបាន​លុបទេ។</translation>
 <translation id="8263228331881858381">បានរក្សាទុកកូដសម្ងាត់</translation>
 <translation id="8263809106706527890">អាចមានការផ្លាស់ប្ដូរលើការកំណត់​កម្មវិធីរុករក​តាមអ៊ីនធឺណិតលំនាំដើមរបស់អ្នក។ អ្នកអាចពិនិត្យមើលចំណុចនេះក្នុងការកំណត់។</translation>
 <translation id="8264966119170358612">ពាក្យសម្ងាត់មួយចំនួន​ដែលអ្នកបានរក្សាទុក​ត្រូវបានបញ្ចេញនៅក្នុង​ការបែកធ្លាយ​ទិន្នន័យដែលមិនមែនជារបស់ Google។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
+<translation id="8265730590513812063">បើក​ម៉ឺនុយ Chrome</translation>
 <translation id="826614135184049678">អ្នកបានចេញ​ពីគណនី​របស់អ្នក <ph name="USER_NAME" /> ដែលជាផ្នែកមួយ​នៃការកំណត់ iPad របស់អ្នក​ឡើងវិញ។ ដើម្បី​ចូលគណនីវិញ សូមចុច "បន្ត" ខាងក្រោម។</translation>
 <translation id="8270320981823560179">ថាស</translation>
 <translation id="8274795744553482834">អ្នកហៀបនឹងប្ដូរកម្រងព័ត៌មាន</translation>
 <translation id="8275068909952022340">ច្រើនទៀត…</translation>
-<translation id="8280797717392145626">បានទទួល​តំណ</translation>
 <translation id="8281781826761538115">លំនាំដើម៖ <ph name="DEFAULT_LOCALE" /></translation>
 <translation id="8281886186245836920">រំលង</translation>
 <translation id="8282657446819506217">បើក​នៅក្នុង​ក្រុមផ្ទាំង</translation>
@@ -2231,6 +2367,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8368198938968349418">បើក​ការបំពេញ​ស្វ័យប្រវត្តិ…</translation>
 <translation id="8370406443343902172">ចូលទៅកាន់ការកំណត់...</translation>
 <translation id="8370929854657845191">ពង្រីក​ទៅ​មធ្យម</translation>
+<translation id="8371494817541821097">បានបង្កើតកូដសម្ងាត់នៅថ្ងៃទី <ph name="DATE" /></translation>
 <translation id="8372471489238799313">{count,plural, =1{លុបអាសយដ្ឋាន}other{លុបអាសយដ្ឋាន}}</translation>
 <translation id="8378714024927312812">គ្រប់គ្រងដោយ​ស្ថាប័ន​របស់អ្នក</translation>
 <translation id="8385363453480067273">ស្វែងរកអ្វី​ដែលអ្នក​មើលឃើញ​ដោយប្រើ Google Lens</translation>
@@ -2238,6 +2375,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8393700583063109961">ផ្ញើ​សារ</translation>
 <translation id="8393889347136007944">ផ្ទាំង​មិន​ត្រូ​វបានប្រើប្រាស់​រយៈពេល <ph name="THRESHOLD" /> ថ្ងៃ</translation>
 <translation id="8395180897620197612">បញ្ឈប់​ការធ្វើកំណត់​ហេតុ</translation>
+<translation id="8399253661151100858">"<ph name="SITE_DOMAIN" />" អាចចូលប្រើ​មីក្រូហ្វូន​របស់អ្នក​បាន រាល់ពេល​ដែលអ្នក​ចូលមើល​គេហទំព័រ​នេះ</translation>
 <translation id="8407669440184693619">រកមិនឃើញ​ពាក្យសម្ងាត់​សម្រាប់គេហទំព័រ​នេះទេ</translation>
 <translation id="8407831512155324054">ពាក្យសម្ងាត់របស់អ្នកមើលទៅខ្លាំង</translation>
 <translation id="8414283596511250978">មិនភ្លេច​ពាក្យ​សម្ងាត់​របស់អ្នក​ឡើយ</translation>
@@ -2252,6 +2390,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8439758443371991593">លាក់ "បញ្ចូល​ទៅ​ក្នុងបញ្ជីអាន"</translation>
 <translation id="8443986842926457191">URL មានតួអក្សរ​ច្រើនជាង 2048 តួ</translation>
 <translation id="8449869326050867919">បានចែករំលែក​ពាក្យសម្ងាត់</translation>
+<translation id="8458009459729013424">"<ph name="SITE_DOMAIN" />" អាចចូលប្រើ​កាមេរ៉ា​របស់អ្នក​បាន រាល់ពេល​ដែលអ្នក​ចូលមើល​គេហទំព័រ​នេះ</translation>
 <translation id="8461708300275916315">ប្រសិនបើអ្នក​មានអាយុ​ក្រោម 18 ឆ្នាំ</translation>
 <translation id="8473815223723723001">កែ​រូបភាព​ដោយប្រើ Gemini</translation>
 <translation id="8473863474539038330">អាសយដ្ឋាន​ និងច្រើន​ទៀត</translation>
@@ -2343,6 +2482,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8706806585855470492">អ្នកនឹងអាចចែករំលែក ចូលរួម និងសហការនៅក្នុងក្រុមផ្ទាំង</translation>
 <translation id="8709409604518538305">ផ្ទាំងត្រូវបានបិទ</translation>
 <translation id="8712637175834984815">យល់ហើយ</translation>
+<translation id="8717519179050551968">ដាក់ចូលកាន់តែតិច រុករកកាន់តែច្រើន</translation>
 <translation id="8717864919010420084">ចម្លងតំណ</translation>
 <translation id="8722229818691036192">គណនីនៅលើឧបករណ៍នេះ</translation>
 <translation id="8722649775263832315">ចុច ឬរំលេច ដើម្បីស្វែងរកអ្វីៗដោយប្រើ Google Lens</translation>
@@ -2370,9 +2510,11 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8786100550345425552">កែ​ការ​អនុញ្ញាត</translation>
 <translation id="878871978861915380">លាក់ "ការតាមដាន​តម្លៃ"</translation>
 <translation id="8792626944327216835">មីក្រូហ្វូន</translation>
+<translation id="8795809107245894196">ប្រើ​ការពិនិត្យពាក្យ​សម្ងាត់ ដើម្បី​ប្រាកដថា​ពាក្យ​សម្ងាត់​របស់អ្នក​មានសុវត្ថិភាព</translation>
 <translation id="8796634520835503150">អាចប្រើ​មុខងារ​អានបាន</translation>
 <translation id="8803526663383843427">នៅពេលបើក</translation>
 <translation id="8803639129939845298">សុវត្ថិភាព</translation>
+<translation id="8809212245338455710">សមាជិក <ph name="AI_TIER_NAME" /></translation>
 <translation id="8813277370772331957">រំលឹក​ខ្ញុំ​ពេលក្រោយ</translation>
 <translation id="8814308045751067027">ដើម្បី​ប្រើ Live សូមផ្ដល់​សិទ្ធិឱ្យ Chrome ចូលប្រើ​មីក្រូហ្វូន​របស់អ្នក​នៅក្នុង​ការកំណត់</translation>
 <translation id="8814719628147284151">បន្ត</translation>
@@ -2384,6 +2526,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="882557203579758546">ស្វែងរក​ក្នុង​ទំព័រ…</translation>
 <translation id="8829809207373502270">កូដសម្ងាត់នេះ​មិនដំណើរការ​ទៀតទេ។ វាត្រូវបាន​លុបចេញពី <ph name="WEBSITE" /> ហើយ​នឹងត្រូវបាន​លុបចេញ​ពីទីនេះ​ឆាប់ៗនេះ។ <ph name="BEGIN_LINK" />អំពីកូដសម្ងាត់<ph name="END_LINK" /></translation>
 <translation id="8831208860914609320">បិទ​ផ្ទាំង​អសកម្ម​ទាំងអស់</translation>
+<translation id="8831871601813227635"><ph name="BEGIN_LINK" />លក្ខខណ្ឌ<ph name="END_LINK" /> <ph name="BEGIN_LINK" />លក្ខខណ្ឌទីតាំងនៅកូរ៉េ<ph name="END_LINK" /> និង<ph name="BEGIN_LINK" />សេចក្ដីជូន​ដំណឹង​អំពីឯកជនភាព<ph name="END_LINK" />របស់យើង​ត្រូវបាន​អនុវត្ត។ ការជជែកត្រូវបានត្រួតពិនិត្យ និងប្រើប្រាស់ ដើម្បីកែលម្អ Google AI។ Gemini គឺជា AI និងអាចមាន​កំហុស រួមទាំង​ពាក់ព័ន្ធនឹង​មនុស្ស។ ខ្លឹមសារ​មួយចំនួន​ប្រហែលជា​មិនស័ក្ដិសម​សម្រាប់​អ្នកគ្រប់គ្នា​ទេ។ អ្នកអាច<ph name="BEGIN_LINK" />គ្រប់គ្រង​សកម្មភាព​របស់អ្នក<ph name="END_LINK" /> រួមទាំង​ព័ត៌មាន​អំពី​ទីតាំង​របស់អ្នក។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែមអំពីជម្រើសរបស់អ្នក<ph name="END_LINK" /></translation>
 <translation id="8837654851594567190">តម្រៀបតាមអ្នកបោះផ្សាយ</translation>
 <translation id="884351711508006491">ព័ត៌មាន​របស់អ្នក​ត្រូវបាន​រក្សាទុក​ទៅក្នុង​ឧបករណ៍​របស់អ្នក។</translation>
 <translation id="8844136307393039959">ការធ្លាក់ថ្លៃផលិតផលដែលអ្នកបានតាមដាន</translation>
@@ -2400,6 +2543,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8879952635974818770">ខ្លឹមសារ​ដែលមានលក្ខណៈផ្ទាល់ខ្លួន</translation>
 <translation id="8887595428614802520">បិទក្រុម និងផ្ទាំងទាំងអស់</translation>
 <translation id="8888595487174963247">ដក​ការរំលឹក​ចេញ</translation>
+<translation id="8890516388109605451">ប្រភព</translation>
 <translation id="8893208530912252670">វីដេអូ</translation>
 <translation id="8898822736010347272">បញ្ជូន URL នៃ​គេហទំព័រ​មួយចំនួន​ដែលអ្នក​ចូលមើល ព័ត៌មាន​ប្រព័ន្ធ​មួយចំនួន និង​ខ្លឹមសារ​ទំព័រ​មួយចំនួន​ទៅ Google ដើម្បីជួយ​ស្វែងរក​ការគំរាមកំហែង​ថ្មី និង​ការពារ​អ្នកគ្រប់គ្នា​នៅលើ​អ៊ីនធឺណិត​។</translation>
 <translation id="8900845556227858314">កម្មវិធីរុករក​តាម​អ៊ីនធឺណិត</translation>
@@ -2433,17 +2577,18 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="8988107725234939347"><ph name="WEBSITE_TITLE" />, គេហទំព័រដែលបានខ្ទាស់</translation>
 <translation id="8990960056509724223">មិនអាច​រក្សាទុក​ឯកសារ​បានទេ ដោយសារតែ​គោលការណ៍​ស្ថាប័ន​របស់អ្នក</translation>
 <translation id="8998289560386111590">មិន​អាច​ប្រើ​​នៅ​លើ​ឧបករណ៍​របស់​អ្នក​បានទេ</translation>
-<translation id="9003263770394939629">បានណែនាំដោយ Gemini។ គ្រប់គ្រងការបំពេញស្វ័យប្រវត្តិដែលបានធ្វើឱ្យប្រសើរឡើងនៅក្នុងការកំណត់។</translation>
 <translation id="9003677638446136377">ពិនិត្យម្តងទៀត</translation>
 <translation id="9006453925669499173">ម៉ឺនុយ → ផ្ទាំងឯកជនថ្មី</translation>
 <translation id="9008201768610948239">មិនអើពើ</translation>
 <translation id="9012585441087414258">ការពារ​ពី​គេហទំព័រ ការទាញយក និង​កម្មវិធី​បន្ថែម​ដែល​ត្រូវគេស្គាល់ថា​មាន​គ្រោះថ្នាក់។ ប្រសិនបើ​ទំព័រ​ធ្វើ​អ្វី​មួយ​គួរ​ឱ្យ​សង្ស័យ URL និង​ផ្នែក​នៃ​ខ្លឹមសារ​ទំព័រ​ត្រូវ​បាន​ផ្ញើ​ទៅកាន់​ការរុករកដោយសុវត្ថិភាព​នៅលើ Google។</translation>
 <translation id="9013605037177245304">បើកការជូនដំណឹង</translation>
 <translation id="9029650858822697271">អ្នកត្រូវបាននាំចេញពីគណនី</translation>
+<translation id="9030785788945687215">Gmail</translation>
 <translation id="9032405509996909363">បញ្ជាក់​ការលុប​ទិន្នន័យរុករក</translation>
-<translation id="9035699147763101514">ដំណើរការដោយបញ្ញាផ្ទាល់ខ្លួនតាមរយៈ Gemini។ គ្រប់គ្រងជម្រើសរបស់អ្នកនៅក្នុងការកំណត់។</translation>
+<translation id="9038526468059454274">សង្ខេបដោយប្រើ</translation>
 <translation id="9039373489628511875">កម្រិតបញ្ជូន</translation>
 <translation id="9042893549633094279">ឯកជនភាព និងសុវត្ថិភាព</translation>
+<translation id="9044703854323320868">សារ Gmail ទី <ph name="INDEX" /></translation>
 <translation id="9055291197094969722">បង្កើត​ក្រុមផ្ទាំង ដើម្បី​រៀបចំ​ផ្ទាំងដែល​អ្នកបើក និង​រក្សាផលិតភាព</translation>
 <translation id="9055580485132823283">អ្នក​ហៀបនឹង​លុប​ពាក្យសម្ងាត់ {password_count}, កូដសម្ងាត់ {passkey_count} ព្រមទាំង​បញ្ជីគេហទំព័រ និង​កម្មវិធី​ដែលអ្នក​បានជ្រើសរើស​មិនរក្សាទុក​ព័ត៌មានចូល​គណនី។ គណនី​ដែលអ្នក​បានបង្កើត​សម្រាប់​គេហទំព័រ និងកម្មវិធី​នឹងមិន​ត្រូវបាន​លុបឡើយ។</translation>
 <translation id="9057030985451135243">ស្វែងយល់​អំពី​ក្រុមផ្ទាំង​ដែលបាន​ចែករំលែក</translation>
@@ -2480,6 +2625,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="9148126808321036104">ចូលម្តងទៀត</translation>
 <translation id="9149866541089851383">កែប្រែ...</translation>
 <translation id="9152637745605628097">ជ្រើសរើសពី​ទម្រង់រចនា ពណ៌ ឬ​បង្ហោះ​រូបភាព</translation>
+<translation id="9153159728062222866">រំលងការចម្លង និងការដាក់ចូល</translation>
 <translation id="9159628751968616911">បញ្ជូនទំព័របណ្ដាញ</translation>
 <translation id="9162412286847966593">ខ្លឹមសារថត និងទិន្នន័យរបស់ស្ថាប័នអ្នកនឹងមិនត្រូវបានប្រើ ដើម្បីកែលម្អគំរូ AI ដែលមានសមត្ថភាពបង្កើតទេ។ <ph name="BEGIN_LINK" />ឯកជនភាពរបស់អ្នក និង Gemini<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">បើក "បំពេញ​ពាក្យ​សម្ងាត់​ដោយ​ស្វ័យប្រវត្តិ"</translation>
@@ -2494,6 +2640,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="9203951165704618409">ប្ដូររបារអាសយដ្ឋានរបស់អ្នកពីខាងលើទៅខាងក្រោមសម្រាប់បទពិសោធរុករកដែលប្ដូរតាមបំណង។</translation>
 <translation id="9205189991633470489">ការចាក់សោមុខងារឯកជន</translation>
 <translation id="9206887540681440657">ល្បឿន</translation>
+<translation id="9218430445555521422">កំណត់ជាលំនាំដើម</translation>
 <translation id="9219103736887031265">រូបភាព</translation>
 <translation id="9219154867334666734">ផ្ទាំងស្វែងរក…</translation>
 <translation id="9223358826628549784">បានផ្ញើរបាយការណ៍ការគាំង។</translation>
@@ -2514,6 +2661,7 @@ Handoff ត្រូវបើកដំណើរការនៅក្នុងផ
 <translation id="954667170699278022">បញ្ជីអាន</translation>
 <translation id="956066588046842680">ការនាំចូល​ទិន្នន័យនេះ​មិនត្រូវបាន​អនុញ្ញាត​ដោយ​គោលការណ៍​របស់​ស្ថាប័នអ្នក​ទេ។</translation>
 <translation id="956218893102219091">ប្រើ​ទីតាំង​ជាក់លាក់​របស់អ្នក ដើម្បី​ទទួលបាន​លទ្ធផល​ត្រឹមត្រូវបំផុតពី Gemini ជំនួសឱ្យ​ទីតាំង​ប៉ាន់ស្មាន​ដោយផ្អែកលើ​អាសយដ្ឋាន IP របស់អ្នក។ <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
+<translation id="960590623979248167">បង្ហាញ​តំណទំព័រ</translation>
 <translation id="961856697154696964">លុប​ទិន្នន័យរុករក</translation>
 <translation id="963102227019621224">សកម្មភាពកម្មវិធី និងគេហទំព័រ</translation>
 <translation id="965259330007686240">បង្កើត​រូបភាព​ដោយប្រើ Gemini</translation>

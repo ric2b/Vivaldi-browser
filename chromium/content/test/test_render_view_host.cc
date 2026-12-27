@@ -18,7 +18,7 @@
 #include "content/browser/compositor/image_transport_factory.h"
 #include "content/browser/compositor/surface_utils.h"
 #include "content/browser/dom_storage/dom_storage_context_wrapper.h"
-#include "content/browser/dom_storage/session_storage_namespace_impl.h"
+#include "content/browser/dom_storage/session_storage_namespace_handle_impl.h"
 #include "content/browser/renderer_host/data_transfer_util.h"
 #include "content/browser/renderer_host/render_frame_proxy_host.h"
 #include "content/browser/storage_partition_impl.h"
@@ -53,7 +53,7 @@ namespace content {
 
 TestRenderWidgetHostView::TestRenderWidgetHostView(RenderWidgetHost* rwh)
     : RenderWidgetHostViewBase(rwh),
-      is_showing_(false),
+      is_showing_(!host()->IsHidden()),
       is_occluded_(false),
       cursor_manager_(this) {
 #if BUILDFLAG(IS_ANDROID)
@@ -152,11 +152,7 @@ void TestRenderWidgetHostView::RenderProcessGone() {
   delete this;
 }
 
-void TestRenderWidgetHostView::Destroy() {
-  // Call this here in case any observers need access to the `this` before
-  // this derived class runs its destructor.
-  NotifyObserversAboutShutdown();
-
+void TestRenderWidgetHostView::DestroyImpl() {
   delete this;
 }
 
@@ -315,18 +311,7 @@ void TestRenderWidgetHostView::
     RequestSuccessfulPresentationTimeFromHostOrDelegate(
         blink::RecordContentToVisibleTimeRequest visible_time_request) {
   // Should only be called if the view was already shown.
-#if !BUILDFLAG(IS_ANDROID)
-  // TODO(jonross): Update the constructor to determine showing state
-  // `is_showing_ = !host()->IsHidden()` this will match production code. Also
-  // update various tests not prepared for this to also match production.
-  //
-  // In tests TestRenderViewHostFactory::CreateRenderViewHost creates all hosts
-  // as visible. Which leads to newly created views being attached to already
-  // visible hosts. On Android we begin tracking content-to-visible-time when
-  // recreating the main render frame. This leads to requests while already
-  // visible in tests.
   EXPECT_TRUE(is_showing_);
-#endif
   EXPECT_FALSE(is_occluded_);
   EXPECT_EQ(page_visibility_, PageVisibilityState::kVisible);
 }

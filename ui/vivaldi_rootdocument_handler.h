@@ -260,10 +260,10 @@ class VivaldiExtensionDisabledGlobalError
   Severity GetSeverity() override;
   bool HasMenuItem() override;
   std::u16string MenuItemLabel() override;
-  void ExecuteMenuItem(Browser* browser) override;
+  void ExecuteMenuItem(BrowserWindowInterface* browser) override;
   bool HasBubbleView() override;
   bool HasShownBubbleView() override;
-  void ShowBubbleView(Browser* browser) override;
+  void ShowBubbleView(BrowserWindowInterface* browser) override;
 
   GlobalErrorBubbleViewBase* GetBubbleView() override;
   void SendGlobalErrorAdded(

@@ -10,7 +10,13 @@ import static androidx.test.espresso.action.ViewActions.click;
 import static androidx.test.espresso.assertion.ViewAssertions.doesNotExist;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.contrib.RecyclerViewActions.scrollTo;
+import static androidx.test.espresso.intent.Intents.intended;
+import static androidx.test.espresso.intent.Intents.intending;
+import static androidx.test.espresso.intent.matcher.IntentMatchers.hasAction;
+import static androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra;
+import static androidx.test.espresso.intent.matcher.IntentMatchers.hasFlag;
 import static androidx.test.espresso.matcher.PreferenceMatchers.withKey;
+import static androidx.test.espresso.matcher.RootMatchers.isDialog;
 import static androidx.test.espresso.matcher.ViewMatchers.hasDescendant;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
@@ -19,11 +25,11 @@ import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
 import static org.hamcrest.CoreMatchers.allOf;
 import static org.hamcrest.CoreMatchers.not;
-import static org.hamcrest.Matchers.is;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
@@ -33,6 +39,8 @@ import static org.mockito.Mockito.when;
 import static org.chromium.base.test.transit.ViewFinder.waitForNoView;
 
 import android.app.Activity;
+import android.app.Instrumentation.ActivityResult;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Looper;
 import android.provider.Settings;
@@ -40,9 +48,7 @@ import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.StringRes;
 import androidx.preference.Preference;
 import androidx.test.espresso.contrib.RecyclerViewActions;
 import androidx.test.espresso.intent.Intents;
@@ -70,19 +76,19 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.PackageManagerUtils;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DisabledTest;
-import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.base.test.util.RequiresRestart;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.about_settings.AboutChromeSettings;
-import org.chromium.chrome.browser.appearance.settings.AppearanceSettingsFragment;
 import org.chromium.chrome.browser.autofill.settings.AutofillAndPasswordsFragment.AutofillSettingsReferrer;
 import org.chromium.chrome.browser.autofill.settings.AutofillPaymentMethodsFragment;
 import org.chromium.chrome.browser.autofill.settings.AutofillProfilesFragment;
@@ -90,13 +96,12 @@ import org.chromium.chrome.browser.download.settings.DownloadSettings;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
+import org.chromium.chrome.browser.homepage.HomepageManager;
 import org.chromium.chrome.browser.homepage.HomepageTestRule;
 import org.chromium.chrome.browser.homepage.settings.HomepageSettings;
 import org.chromium.chrome.browser.language.settings.LanguageSettings;
 import org.chromium.chrome.browser.password_manager.PasswordManagerUtilBridge;
 import org.chromium.chrome.browser.password_manager.PasswordManagerUtilBridgeJni;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.privacy.settings.PrivacySettings;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.safety_hub.SafetyHubFragment;
@@ -109,7 +114,6 @@ import org.chromium.chrome.browser.sync.SyncTestRule;
 import org.chromium.chrome.browser.sync.settings.ManageSyncSettings;
 import org.chromium.chrome.browser.sync.settings.SignInPreference;
 import org.chromium.chrome.browser.tasks.tab_management.TabsSettings;
-import org.chromium.chrome.browser.toolbar.ToolbarPositionController;
 import org.chromium.chrome.browser.toolbar.settings.AddressBarSettingsFragment;
 import org.chromium.chrome.browser.tracing.settings.DeveloperSettings;
 import org.chromium.chrome.browser.ui.default_browser_promo.DefaultBrowserPromoUtils;
@@ -138,17 +142,14 @@ import org.chromium.components.signin.test.util.AccountCapabilitiesBuilder;
 import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.test.util.GmsCoreVersionRestriction;
-import org.chromium.ui.text.SpanApplier;
-import org.chromium.ui.text.SpanApplier.SpanInfo;
 
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Stream;
 
 /** Test for {@link MainSettings}. Main purpose is to have a quick confidence check on the xml. */
 @RunWith(ChromeJUnit4ClassRunner.class)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE, "show-autofill-signatures"})
-@DoNotBatch(reason = "Tests cannot run batched because they launch a Settings activity.")
+@Batch(Batch.PER_CLASS)
 @DisableFeatures({ChromeFeatureList.DATA_SHARING, ChromeFeatureList.SETTINGS_MULTI_COLUMN})
 @EnableFeatures(
         ChromeFeatureList.HOME_BUTTON_REMOVAL
@@ -156,7 +157,7 @@ import java.util.stream.Stream;
 public class MainSettingsFragmentTest {
     private static final String SEARCH_ENGINE_SHORT_NAME = "Google";
 
-    private static final int RENDER_TEST_REVISION = 14;
+    private static final int RENDER_TEST_REVISION = 15;
     private static final String RENDER_TEST_DESCRIPTION =
             "Alert icon on identity error for signed in users";
 
@@ -164,8 +165,8 @@ public class MainSettingsFragmentTest {
 
     private final SyncTestRule mSyncTestRule = new SyncTestRule();
 
-    private final SettingsActivityTestRule<MainSettings> mSettingsActivityTestRule =
-            new SettingsActivityTestRule<>(MainSettings.class);
+    private final SettingsTestRule<MainSettings> mSettingsTestRule =
+            new SettingsTestRule<>(MainSettings.class);
 
     // SettingsActivity needs to be initialized and destroyed with the mock
     // signin environment setup in SyncTestRule
@@ -173,9 +174,7 @@ public class MainSettingsFragmentTest {
 
     @Rule
     public final RuleChain mRuleChain =
-            RuleChain.outerRule(mSyncTestRule)
-                    .around(mHomepageTestRule)
-                    .around(mSettingsActivityTestRule);
+            RuleChain.outerRule(mSyncTestRule).around(mHomepageTestRule).around(mSettingsTestRule);
 
     @Rule
     public ChromeRenderTestRule mRenderTestRule =
@@ -203,7 +202,9 @@ public class MainSettingsFragmentTest {
     @Before
     public void setup() {
         // ObservableSupplier needs a Looper.
-        Looper.prepare();
+        if (Looper.myLooper() == null) {
+            Looper.prepare();
+        }
         InstrumentationRegistry.getInstrumentation().setInTouchMode(true);
         PasswordManagerUtilBridgeJni.setInstanceForTesting(mPasswordManagerUtilBridgeJniMock);
         SigninAndHistorySyncActivityLauncherImpl.setLauncherForTest(
@@ -211,31 +212,19 @@ public class MainSettingsFragmentTest {
         DeveloperSettings.setIsEnabledForTests(true);
         Intents.init();
 
-        // Keep render tests consistent by suppressing "new" labels.
-        final var prefs = ChromeSharedPreferences.getInstance();
-        Stream.of(
-                        ChromePreferenceKeys.ADDRESS_BAR_SETTINGS_VIEW_COUNT,
-                        ChromePreferenceKeys.APPEARANCE_SETTINGS_VIEW_COUNT)
-                .forEach(key -> prefs.writeInt(key, MainSettings.NEW_LABEL_MAX_VIEW_COUNT));
-
         when(mSigninAndHistorySyncActivityLauncher
                         .createBottomSheetSigninCoordinatorAndObserveAddAccountResult(
-                                any(),
-                                any(),
-                                any(),
-                                any(),
-                                any(),
-                                any(),
-                                any(),
-                                any(),
-                                any(),
-                                eq(SigninAccessPoint.SETTINGS)))
+                                any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                                anyInt()))
                 .thenReturn(mSigninCoordinator);
     }
 
     @After
     public void tearDown() {
         Intents.release();
+        if (mSyncTestRule.getSigninTestRule().getPrimaryAccount() != null) {
+            mSyncTestRule.getSigninTestRule().forceSignOut();
+        }
     }
 
     @Test
@@ -243,6 +232,7 @@ public class MainSettingsFragmentTest {
     @Feature({"RenderTest"})
     @Policies.Add({@Policies.Item(key = "BrowserSignin", string = "0")})
     @DisabledTest(message = "https://crbug.com/433576895")
+    @RequiresRestart("Uses enterprise policy annotation")
     public void testRenderSigninDisabledByPolicyAccountRow() throws IOException {
         startSettings();
         waitForOptionsMenu();
@@ -253,9 +243,7 @@ public class MainSettingsFragmentTest {
         onView(withId(R.id.account_management_account_row)).check(matches(isDisplayed()));
 
         View accountRow =
-                mSettingsActivityTestRule
-                        .getActivity()
-                        .findViewById(R.id.account_management_account_row);
+                mSettingsTestRule.getActivity().findViewById(R.id.account_management_account_row);
         ChromeRenderTestRule.sanitize(accountRow);
         mRenderTestRule.render(accountRow, "main_settings_signin_disabled_by_policy_account");
     }
@@ -344,6 +332,10 @@ public class MainSettingsFragmentTest {
     @Test
     @LargeTest
     @Feature({"Sync"})
+    @DisableFeatures({
+        SigninFeatures.SIGN_OUT_OF_CHROME,
+        SigninFeatures.SIGN_OUT_DELETES_BROWSING_DATA
+    })
     public void testPressingSignOut() {
         CoreAccountInfo accountInfo = mSyncTestRule.setUpAccountAndSignInForTesting();
 
@@ -354,7 +346,42 @@ public class MainSettingsFragmentTest {
         onView(withText(R.string.sign_out)).perform(click());
         Assert.assertNull(mSyncTestRule.getSigninTestRule().getPrimaryAccount());
 
-        Activity activity = mSettingsActivityTestRule.getActivity();
+        Activity activity = mSettingsTestRule.getActivity();
+        final String expectedSnackbarMessage =
+                activity.getString(R.string.sign_out_snackbar_message);
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    SnackbarManager snackbarManager =
+                            ((SnackbarManager.SnackbarManageable) activity).getSnackbarManager();
+                    Criteria.checkThat(snackbarManager.isShowing(), Matchers.is(true));
+                    TextView snackbarMessage = activity.findViewById(R.id.snackbar_message);
+                    Criteria.checkThat(snackbarMessage, Matchers.notNullValue());
+                    Criteria.checkThat(
+                            snackbarMessage.getText().toString(),
+                            Matchers.is(expectedSnackbarMessage));
+                });
+    }
+
+    @Test
+    @LargeTest
+    @Feature({"Sync"})
+    @EnableFeatures({
+        SigninFeatures.SIGN_OUT_OF_CHROME,
+        SigninFeatures.SIGN_OUT_DELETES_BROWSING_DATA
+    })
+    @Restriction(DeviceFormFactor.DESKTOP)
+    public void testPressingSignOut_desktopSignOut() {
+        CoreAccountInfo accountInfo = mSyncTestRule.setUpAccountAndSignInForTesting();
+
+        startSettings();
+
+        onView(withText(accountInfo.getEmail())).perform(click());
+        onView(withId(R.id.recycler_view)).perform(RecyclerViewActions.scrollToLastPosition());
+        onView(withText(R.string.manage_sync_settings_sign_out_of_chrome)).perform(click());
+        onView(withText(R.string.sign_out)).inRoot(isDialog()).perform(click());
+        Assert.assertNull(mSyncTestRule.getSigninTestRule().getPrimaryAccount());
+
+        Activity activity = mSettingsTestRule.getActivity();
         final String expectedSnackbarMessage =
                 activity.getString(R.string.sign_out_snackbar_message);
         CriteriaHelper.pollUiThread(
@@ -374,6 +401,10 @@ public class MainSettingsFragmentTest {
     @LargeTest
     @Feature({"Sync"})
     @Policies.Add(@Policies.Item(key = "SyncDisabled", string = "true"))
+    @DisableFeatures({
+        SigninFeatures.SIGN_OUT_OF_CHROME,
+        SigninFeatures.SIGN_OUT_DELETES_BROWSING_DATA
+    })
     public void testPressingSignOutSyncDisabled() {
         CoreAccountInfo accountInfo = mSyncTestRule.setUpAccountAndSignInWithoutWaitingForTesting();
 
@@ -384,7 +415,44 @@ public class MainSettingsFragmentTest {
         onView(withText(R.string.sign_out)).perform(click());
         Assert.assertNull(mSyncTestRule.getSigninTestRule().getPrimaryAccount());
 
-        Activity activity = mSettingsActivityTestRule.getActivity();
+        Activity activity = mSettingsTestRule.getActivity();
+        final String expectedSnackbarMessage =
+                activity.getString(
+                        R.string.account_settings_sign_out_snackbar_message_sync_disabled);
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    SnackbarManager snackbarManager =
+                            ((SnackbarManager.SnackbarManageable) activity).getSnackbarManager();
+                    Criteria.checkThat(snackbarManager.isShowing(), Matchers.is(true));
+                    TextView snackbarMessage = activity.findViewById(R.id.snackbar_message);
+                    Criteria.checkThat(snackbarMessage, Matchers.notNullValue());
+                    Criteria.checkThat(
+                            snackbarMessage.getText().toString(),
+                            Matchers.is(expectedSnackbarMessage));
+                });
+    }
+
+    @Test
+    @LargeTest
+    @Feature({"Sync"})
+    @Policies.Add(@Policies.Item(key = "SyncDisabled", string = "true"))
+    @EnableFeatures({
+        SigninFeatures.SIGN_OUT_OF_CHROME,
+        SigninFeatures.SIGN_OUT_DELETES_BROWSING_DATA
+    })
+    @Restriction(DeviceFormFactor.DESKTOP)
+    public void testPressingSignOutSyncDisabled_desktopSignOut() {
+        CoreAccountInfo accountInfo = mSyncTestRule.setUpAccountAndSignInWithoutWaitingForTesting();
+
+        startSettings();
+
+        onView(withText(accountInfo.getEmail())).perform(click());
+        onView(withId(R.id.recycler_view)).perform(RecyclerViewActions.scrollToLastPosition());
+        onView(withText(R.string.manage_sync_settings_sign_out_of_chrome)).perform(click());
+        onView(withText(R.string.sign_out)).inRoot(isDialog()).perform(click());
+        Assert.assertNull(mSyncTestRule.getSigninTestRule().getPrimaryAccount());
+
+        Activity activity = mSettingsTestRule.getActivity();
         final String expectedSnackbarMessage =
                 activity.getString(
                         R.string.account_settings_sign_out_snackbar_message_sync_disabled);
@@ -403,12 +471,9 @@ public class MainSettingsFragmentTest {
 
     @Test
     @MediumTest
-    @DisableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-        SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT
-    })
+    @DisableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
     public void testSignInRowLaunchesSignInFlowForSignedOutAccounts_legacy() {
-        mSyncTestRule.addTestAccount();
+        mSyncTestRule.addAccount(TestAccounts.ACCOUNT1);
         startSettings();
 
         onView(withId(R.id.recycler_view))
@@ -420,7 +485,7 @@ public class MainSettingsFragmentTest {
                 ArgumentCaptor.forClass(BottomSheetSigninAndHistorySyncConfig.class);
         verify(mSigninAndHistorySyncActivityLauncher)
                 .createBottomSheetSigninIntentOrShowError(
-                        any(Activity.class),
+                        any(Context.class),
                         any(Profile.class),
                         configCaptor.capture(),
                         eq(SigninAccessPoint.SETTINGS));
@@ -434,10 +499,7 @@ public class MainSettingsFragmentTest {
 
     @Test
     @MediumTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-        SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT
-    })
+    @EnableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
     public void testSignInRowLaunchesSignInFlowForSignedOutAccounts() {
         startSettings();
 
@@ -463,6 +525,9 @@ public class MainSettingsFragmentTest {
     // is the min version that supports split stores UPM backend, to avoid
     // UserActionableError.NEEDS_UPM_BACKEND_UPGRADE.
     @Restriction(GmsCoreVersionRestriction.RESTRICTION_TYPE_VERSION_GE_24W15)
+    @RequiresRestart(
+            "SigninManagerImpl only observes the AccountManagerFacade installed for the first test"
+                    + " of a batched process, so accounts added later are never seeded into native")
     public void testSigninRowShowsNoAlertWhenNoIdentityErrors() {
         // Sign-in and open settings.
         mSyncTestRule.setUpAccountAndSignInForTesting();
@@ -476,6 +541,9 @@ public class MainSettingsFragmentTest {
     // signed-in non-syncing user.
     @Test
     @SmallTest
+    @RequiresRestart(
+            "SigninManagerImpl only observes the AccountManagerFacade installed for the first test"
+                    + " of a batched process, so accounts added later are never seeded into native")
     public void testSigninRowShowsAlertForIdentityErrors() {
         FakeSyncServiceImpl fakeSyncService =
                 ThreadUtils.runOnUiThreadBlocking(
@@ -527,10 +595,7 @@ public class MainSettingsFragmentTest {
         // conditions.
         waitForNoView(withId(R.id.promo_card_view));
         View view =
-                mSettingsActivityTestRule
-                        .getActivity()
-                        .findViewById(android.R.id.content)
-                        .getRootView();
+                mSettingsTestRule.getActivity().findViewById(android.R.id.content).getRootView();
         ChromeRenderTestRule.sanitize(view);
         mRenderTestRule.render(view, "main_settings_signed_in_identity_error");
     }
@@ -558,11 +623,51 @@ public class MainSettingsFragmentTest {
                 mMainSettings.findPreference(MainSettings.PREF_HOMEPAGE).getSummary().toString());
     }
 
+    /**
+     * Regression test for crbug.com/559967063: the homepage summary must refresh while the main
+     * settings page is visible, because in multi-column mode the homepage subpage is shown next to
+     * it and toggling the homepage does not restart the main settings page.
+     */
+    @Test
+    @SmallTest
+    public void testHomepageSummaryUpdatesOnHomepageStateChange() {
+        // Start with the homepage enabled.
+        mHomepageTestRule.useDefaultHomepageForTest();
+        startSettings();
+
+        // The summary reflects the initial homepage state (on).
+        Assert.assertEquals(
+                "Homepage summary is different than homepage state",
+                mMainSettings.getString(R.string.text_on),
+                mMainSettings.findPreference(MainSettings.PREF_HOMEPAGE).getSummary().toString());
+
+        // Simulate turning the homepage off from the homepage subpage.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> HomepageManager.getInstance().setJavaPrefHomepageEnabled(false));
+
+        // The summary updates without the main settings page being restarted.
+        Assert.assertEquals(
+                "Homepage summary did not update after the homepage was disabled",
+                mMainSettings.getString(R.string.text_off),
+                mMainSettings.findPreference(MainSettings.PREF_HOMEPAGE).getSummary().toString());
+
+        // Simulate turning the homepage back on.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> HomepageManager.getInstance().setJavaPrefHomepageEnabled(true));
+
+        // The summary updates again.
+        Assert.assertEquals(
+                "Homepage summary did not update after the homepage was enabled",
+                mMainSettings.getString(R.string.text_on),
+                mMainSettings.findPreference(MainSettings.PREF_HOMEPAGE).getSummary().toString());
+    }
+
     @Test
     @SmallTest
     @EnableFeatures(
             ChromeFeatureList.HOME_BUTTON_REMOVAL
-                    + ":remove_home_button_everywhere/true/set_default_to_false_on_homepage_on_desktop/false")
+                    + ":remove_home_button_everywhere/true"
+                    + "/set_default_to_false_on_homepage_on_desktop/false")
     @DisableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testHomeButtonRemovalEnabled() {
         startSettings();
@@ -576,7 +681,7 @@ public class MainSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     MainSettings.SEARCH_INDEX_DATA_PROVIDER.updateDynamicPreferences(
-                            mSettingsActivityTestRule.getActivity(),
+                            mSettingsTestRule.getActivity(),
                             mSearchIndexDataMock,
                             mMainSettings.getProfile());
                 });
@@ -602,7 +707,7 @@ public class MainSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     MainSettings.SEARCH_INDEX_DATA_PROVIDER.updateDynamicPreferences(
-                            mSettingsActivityTestRule.getActivity(),
+                            mSettingsTestRule.getActivity(),
                             mSearchIndexDataMock,
                             mMainSettings.getProfile());
                 });
@@ -633,6 +738,7 @@ public class MainSettingsFragmentTest {
 
     @Test
     @SmallTest
+    @RequiresRestart("Child accounts alter device account state and automatically sign in")
     public void testAccountManagementRowForChildAccountWithNonDisplayableAccountEmail()
             throws InterruptedException {
         startSettings();
@@ -656,7 +762,7 @@ public class MainSettingsFragmentTest {
                 });
         ThreadUtils.runOnUiThreadBlocking(signInPreference::syncStateChanged);
 
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
         onView(allOf(withText(accountInfo.getFullName()), isDisplayed()))
                 .check(matches(isDisplayed()));
         onView(withText(accountInfo.getEmail())).check(doesNotExist());
@@ -664,9 +770,9 @@ public class MainSettingsFragmentTest {
 
     @Test
     @SmallTest
-    public void
-            testAccountManagementRowForChildAccountWithNonDisplayableAccountEmailWithEmptyDisplayName()
-                    throws InterruptedException {
+    @RequiresRestart("Child accounts alter device account state and automatically sign in")
+    public void testAccountManagementRowForChildAccountWithNonDisplayableEmailWithEmptyDisplayName()
+            throws InterruptedException {
         startSettings();
 
         // Account set up.
@@ -689,7 +795,7 @@ public class MainSettingsFragmentTest {
                 });
         ThreadUtils.runOnUiThreadBlocking(signInPreference::syncStateChanged);
 
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(TestAccounts.CHILD_ACCOUNT_NON_DISPLAYABLE_EMAIL_AND_NO_NAME.getEmail()))
                 .check(doesNotExist());
@@ -716,6 +822,7 @@ public class MainSettingsFragmentTest {
         @Policies.Item(key = "BrowserSignin", string = "0")
     })
     @DisabledTest(message = "Proabably never worked. crbug.com/446200399")
+    @RequiresRestart("Uses enterprise policy annotations")
     public void testPasswordsItemClickableWhenManaged() {
         startSettings();
         var managedStrMatcher =
@@ -741,6 +848,7 @@ public class MainSettingsFragmentTest {
     // is visible without scrolling.
     @Policies.Add(@Policies.Item(key = "BrowserSignin", string = "0"))
     @DisabledTest(message = "Proabably never worked. crbug.com/446200399")
+    @RequiresRestart("Uses enterprise policy annotations")
     public void testPasswordsItemEnabledWhenNotManaged() throws InterruptedException {
         startSettings();
         var managedStrMatcher =
@@ -767,6 +875,35 @@ public class MainSettingsFragmentTest {
 
     @Test
     @SmallTest
+    public void testNotificationSettings_launchesInNewTask() {
+        Assume.assumeTrue(supportNotificationSettings());
+        startSettings();
+
+        // Stub the intent to open the notification settings page.
+        ActivityResult intentResult = new ActivityResult(Activity.RESULT_OK, null);
+        intending(hasAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS)).respondWith(intentResult);
+
+        onView(withId(R.id.recycler_view))
+                .perform(scrollTo(hasDescendant(withText(R.string.prefs_notifications))));
+        onView(withText(R.string.prefs_notifications)).perform(click());
+
+        // This is an instrumentation test, so it's hard to force device form factor. Instead,
+        // we just check that the flag is set the way we expect it to be set.
+        var flagMatcher =
+                SettingsInTab.shouldOpenSettingsInTab()
+                        ? hasFlag(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        : not(hasFlag(Intent.FLAG_ACTIVITY_NEW_TASK));
+        intended(
+                allOf(
+                        hasAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS),
+                        hasExtra(
+                                Settings.EXTRA_APP_PACKAGE,
+                                ContextUtils.getApplicationContext().getPackageName()),
+                        flagMatcher));
+    }
+
+    @Test
+    @SmallTest
     public void testAndroidAddressBarFlagOn() {
         startSettings();
         // This setting should only appear for certain devices, even if the flag is enabled. Since
@@ -776,7 +913,7 @@ public class MainSettingsFragmentTest {
                 !DeviceInfo.isAutomotive()
                         && (DeviceInfo.isFoldable()
                                 || !DeviceFormFactor.isNonMultiDisplayContextOnTablet(
-                                        mSettingsActivityTestRule.getActivity()));
+                                        mSettingsTestRule.getActivity()));
         if (!showSetting) {
             Assert.assertNull(
                     "Address Bar should not be shown for for ineligible devices",
@@ -790,34 +927,6 @@ public class MainSettingsFragmentTest {
                             .getTitle()
                             .toString());
         }
-    }
-
-    @Test
-    @SmallTest
-    public void testAndroidAddressBar_newLabel() {
-        Assume.assumeThat(supportAddressBarSettings(), is(true));
-        testNewPreferenceLabel(
-                AddressBarSettingsFragment.class,
-                MainSettings.PREF_ADDRESS_BAR,
-                ChromePreferenceKeys.ADDRESS_BAR_SETTINGS_VIEW_COUNT,
-                R.string.address_bar_settings);
-    }
-
-    @Test
-    @SmallTest
-    public void testAndroidAddressBar_cleanUpBadPrefValue() {
-        ChromeSharedPreferences.getInstance()
-                .writeInt(ChromePreferenceKeys.ADDRESS_BAR_SETTINGS_CLICKED, 1);
-        startSettings();
-
-        if (!supportAddressBarSettings()) {
-            return;
-        }
-
-        assertSettingsExists(MainSettings.PREF_ADDRESS_BAR, AddressBarSettingsFragment.class);
-        Assert.assertEquals(
-                mMainSettings.getString(R.string.address_bar_settings),
-                mMainSettings.findPreference(MainSettings.PREF_ADDRESS_BAR).getTitle().toString());
     }
 
     @Test
@@ -849,7 +958,7 @@ public class MainSettingsFragmentTest {
                 () -> {
                     var indexProvider = MainSettings.SEARCH_INDEX_DATA_PROVIDER;
                     indexProvider.updateDynamicPreferences(
-                            mSettingsActivityTestRule.getActivity(),
+                            mSettingsTestRule.getActivity(),
                             mSearchIndexDataMock,
                             mMainSettings.getProfile());
                 });
@@ -874,7 +983,7 @@ public class MainSettingsFragmentTest {
                 () -> {
                     var indexProvider = MainSettings.SEARCH_INDEX_DATA_PROVIDER;
                     indexProvider.updateDynamicPreferences(
-                            mSettingsActivityTestRule.getActivity(),
+                            mSettingsTestRule.getActivity(),
                             mSearchIndexDataMock,
                             mMainSettings.getProfile());
                 });
@@ -885,16 +994,6 @@ public class MainSettingsFragmentTest {
                 .removeEntry(
                         MainSettings.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
                                 MainSettings.PREF_DEFAULT_BROWSER));
-    }
-
-    @Test
-    @SmallTest
-    public void testAppearanceSettingsNewLabel() {
-        testNewPreferenceLabel(
-                AppearanceSettingsFragment.class,
-                MainSettings.PREF_APPEARANCE,
-                ChromePreferenceKeys.APPEARANCE_SETTINGS_VIEW_COUNT,
-                R.string.appearance_settings);
     }
 
     @Test
@@ -935,7 +1034,7 @@ public class MainSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     MainSettings.SEARCH_INDEX_DATA_PROVIDER.updateDynamicPreferences(
-                            mSettingsActivityTestRule.getActivity(),
+                            mSettingsTestRule.getActivity(),
                             mSearchIndexDataMock,
                             mMainSettings.getProfile());
                 });
@@ -991,7 +1090,7 @@ public class MainSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     MainSettings.SEARCH_INDEX_DATA_PROVIDER.updateDynamicPreferences(
-                            mSettingsActivityTestRule.getActivity(),
+                            mSettingsTestRule.getActivity(),
                             mSearchIndexDataMock,
                             mMainSettings.getProfile());
                 });
@@ -1051,14 +1150,9 @@ public class MainSettingsFragmentTest {
     }
 
     private void startSettings() {
-        mSettingsActivityTestRule.startSettingsActivity();
-        mMainSettings = mSettingsActivityTestRule.getFragment();
+        mSettingsTestRule.startSettingsActivity();
+        mMainSettings = mSettingsTestRule.getFragment();
         Assert.assertNotNull("SettingsActivity failed to launch.", mMainSettings);
-    }
-
-    private void restartSettings() {
-        mSettingsActivityTestRule.finishActivity();
-        startSettings();
     }
 
     private void configureMockSearchEngine() {
@@ -1071,11 +1165,12 @@ public class MainSettingsFragmentTest {
     }
 
     private void waitForOptionsMenu() {
+        // SettingsInTab doesn't have an options / help menu.
+        if (SettingsInTab.shouldOpenSettingsInTab()) return;
+
         CriteriaHelper.pollUiThread(
                 () -> {
-                    return mSettingsActivityTestRule
-                                    .getActivity()
-                                    .findViewById(R.id.menu_id_general_help)
+                    return mSettingsTestRule.getActivity().findViewById(R.id.menu_id_general_help)
                             != null;
                 });
     }
@@ -1108,52 +1203,8 @@ public class MainSettingsFragmentTest {
         return pref;
     }
 
-    private boolean supportAddressBarSettings() {
-        return ToolbarPositionController.isToolbarPositionCustomizationEnabled(
-                ContextUtils.getApplicationContext(), false);
-    }
-
     private boolean supportNotificationSettings() {
         return PackageManagerUtils.canResolveActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS));
-    }
-
-    private void testNewPreferenceLabel(
-            @NonNull Class prefFragmentClass,
-            @NonNull String prefKey,
-            @NonNull String viewCountPrefKey,
-            @StringRes int titleId) {
-        // Set up.
-        final var prefs = ChromeSharedPreferences.getInstance();
-        prefs.writeInt(viewCountPrefKey, MainSettings.NEW_LABEL_MAX_VIEW_COUNT);
-        startSettings();
-
-        final String prefTitleWithoutNewLabel = mMainSettings.getString(titleId);
-
-        // Case: Pref has been viewed `NEW_LABEL_MAX_VIEW_COUNT` times.
-        assertSettingsExists(prefKey, prefFragmentClass);
-        Assert.assertEquals(
-                prefTitleWithoutNewLabel,
-                mMainSettings.findPreference(prefKey).getTitle().toString());
-
-        final String prefTitleWithNewLabel =
-                SpanApplier.applySpans(
-                                mMainSettings.getString(
-                                        R.string.prefs_new_label, prefTitleWithoutNewLabel),
-                                new SpanInfo("<new>", "</new>"))
-                        .toString();
-
-        // Case: Pref has been viewed fewer than `NEW_LABEL_MAX_VIEW_COUNT` times.
-        prefs.writeInt(viewCountPrefKey, MainSettings.NEW_LABEL_MAX_VIEW_COUNT - 1);
-        restartSettings();
-        Assert.assertEquals(
-                prefTitleWithNewLabel, mMainSettings.findPreference(prefKey).getTitle().toString());
-
-        // Case: Pref has been clicked.
-        mMainSettings.findPreference(prefKey).performClick();
-        restartSettings();
-        Assert.assertEquals(
-                prefTitleWithoutNewLabel,
-                mMainSettings.findPreference(prefKey).getTitle().toString());
     }
 }

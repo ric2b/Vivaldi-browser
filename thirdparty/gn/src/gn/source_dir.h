@@ -141,6 +141,8 @@ class SourceDir {
   StringAtom actual_path_;
 };
 
+std::string Pretty(const SourceDir& dir);
+
 namespace std {
 
 template <>

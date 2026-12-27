@@ -20,6 +20,26 @@ inline constexpr char kGnubbyV3ExtensionId[] =
 // The extension id of the GCSE.
 inline constexpr char kGCSEExtensionId[] = "cfmgaohenjcikllcgjpepfadgbflcjof";
 
+// The App ID of the migrated Calculator Chrome App.
+inline constexpr char kCalculatorExtensionId[] =
+    "joodangkbfjnajiiifokapkpmhfnpleo";
+
+// The App ID of the migrated Google Keep Chrome App.
+inline constexpr char kGoogleKeepExtensionId[] =
+    "hmjkmjkepdijhoojdojkdfohbdgmmhki";
+
+// The App ID of the migrated Google Play Books Chrome App.
+inline constexpr char kGooglePlayBooksExtensionId[] =
+    "mmimngoggfoobjdlefbcabngfnmieonb";
+
+// The App ID of the migrated Google Maps Chrome App.
+inline constexpr char kGoogleMapsExtensionId[] =
+    "lneaknkopdijkpnocmklfnjbeapigfbh";
+
+// The App ID of the migrated Google Play Movies Chrome App.
+inline constexpr char kGooglePlayMoviesExtensionId[] =
+    "gdijeikdkaembjbdobgfkoidjkpbmlkd";
+
 // The extension id of the Desk API chrome component extension.
 inline constexpr char kDeskApiExtensionId[] =
     "kflgdebkpepnpjobkdfeeipcjdahoomc";
@@ -117,8 +137,6 @@ inline constexpr char kGoogleSpeechSynthesisExtensionId[] =
 // The path to the Google speech synthesis extension's options page.
 inline constexpr char kGoogleSpeechSynthesisOptionsPath[] = "/options.html";
 // Path to preinstalled eSpeak-NG speech synthesis extension.
-inline constexpr char kEspeakSpeechSynthesisExtensionPath[] =
-    "/usr/share/chromeos-assets/speech_synthesis/espeak-ng";
 inline constexpr char kEspeakManifestV3SpeechSynthesisExtensionPath[] =
     "/usr/share/chromeos-assets/speech_synthesis/espeak-ng-mv3";
 // The extension id of the eSpeak-NG speech synthesis extension.

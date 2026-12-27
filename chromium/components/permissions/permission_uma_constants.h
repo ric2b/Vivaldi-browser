@@ -95,6 +95,7 @@ enum class RequestTypeForUma {
   PERMISSION_GEOLOCATION_APPROXIMATE_OR_PRECISE = 46,
   PERMISSION_GEOLOCATION_APPROXIMATE = 47,
   PERMISSION_GEOLOCATION_UPGRADE = 48,
+  PERMISSION_AMBIENT_LOGIN = 49,
   // NUM must be the last value in the enum.
   NUM,
 };
@@ -598,6 +599,15 @@ enum class DismissalType {
   kMaxValue = kCloseButtonClicked,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/permissions/enums.xml:PermissionPromptDismissMethod)
+
+// LINT.IfChange(UkmPermissionPromptOptions)
+// This enum backs the UKM Permission.PromptOptions, so it must be treated as
+// append-only.
+enum class UkmPermissionPromptOptions {
+  APPROXIMATE_LOCATION = 1,
+  PRECISE_LOCATION = 2,
+};
+// LINT.ThenChange(//tools/metrics/ukm/ukm.xml:UkmPermissionPromptOptions)
 
 // LINT.IfChange(PromptDispositionSets)
 inline constexpr auto kQuietPromptDispositions =

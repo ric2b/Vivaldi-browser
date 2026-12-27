@@ -20,6 +20,11 @@ const {until} = Lit.Directives;
 export interface AIv2MarkdownRendererOptions {
   mainFrameId?: string;
   mainDocumentURL?: Platform.DevToolsPath.UrlString;
+  /**
+   * Retrieves the origin lock for the active conversation.
+   * Required to authorize #file-<id> links and prevent cross-origin file leakage.
+   */
+  getOriginLock: () => AiAssistanceModel.Tool.OriginLockState;
   lookupTraceEvent?: (key: string) => Trace.Types.Events.Event | null;
 }
 
@@ -37,7 +42,7 @@ type ParsedLink = {
  * the only markdown renderer used by AI assistance.
  */
 export class AIv2MarkdownRenderer extends MarkdownView.MarkdownView.MarkdownInsightRenderer {
-  constructor(private readonly options: AIv2MarkdownRendererOptions = {}) {
+  constructor(private readonly options: AIv2MarkdownRendererOptions) {
     super();
   }
 
@@ -45,8 +50,8 @@ export class AIv2MarkdownRenderer extends MarkdownView.MarkdownView.MarkdownInsi
     if (!this.options.mainDocumentURL) {
       return true;
     }
-    const nodeDocumentURL = node.ownerDocument?.documentURL ?? '' as Platform.DevToolsPath.UrlString;
-    return AiAssistanceModel.AiUtils.isSameOrigin(this.options.mainDocumentURL, nodeDocumentURL);
+    return SDK.SecurityOrigin.SecurityOrigin.create(this.options.mainDocumentURL)
+        .isSameOriginWith(node.securityOrigin());
   }
 
   #revealableLink(revealable: unknown, label: string): Lit.LitTemplate {
@@ -110,9 +115,8 @@ export class AIv2MarkdownRenderer extends MarkdownView.MarkdownView.MarkdownInsi
       return html`${fallbackText}`;
     }
     if (href.startsWith('#file-')) {
-      const file = AiAssistanceModel.ContextSelectionAgent.ContextSelectionAgent.getUISourceCodes().find(
-          file => AiAssistanceModel.ContextSelectionAgent.ContextSelectionAgent.uiSourceCodeId.get(file) ===
-              Number(href.substring(6)));
+      const fileId = Number(href.substring(6));
+      const file = AiAssistanceModel.ListSources.ListSourcesTool.getSourceById(fileId, this.options.getOriginLock());
 
       if (file) {
         return this.#revealableLink(file, file.name());
@@ -210,7 +214,7 @@ export class AIv2MarkdownRenderer extends MarkdownView.MarkdownView.MarkdownInsi
 
     if (token.type === 'codespan') {
       // LLM likes outputting the link inside a codespan block.
-      // Remove the codespan and render the link directly
+      // Remove the codespan and render the link directly.
       const matches = token.text.match(/^\[(.*)\]\((.+)\)$/);
       if (matches?.[2]) {
         const link = this.#renderLink(

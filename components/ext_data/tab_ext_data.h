@@ -60,6 +60,8 @@ enum class TabExtKey {
   kFixedGroupTitle,
   kGroupColor,
   kPurpose,
+
+  kUndefined,
 };
 
 enum class StackingMode {
@@ -68,7 +70,11 @@ enum class StackingMode {
   kForced,
 
   // If the tab to the left is in a stack, put the tab into that stack.
-  kSticky,
+  kStickyLeft,
+
+  // If the tab to the right is in a stack, add the tab to that stack.
+  // Typically, the tab is dropped onto the stack node in JS.
+  kStickyRight,
 
   // No stacking. The tab may still end up in a stack if it is created in the
   // middle of an existing stack.

@@ -22,6 +22,7 @@
 #import "ios/chrome/browser/find_in_page/model/find_tab_helper.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_helper.h"
+#import "ios/chrome/browser/intelligence/contextual_cueing/contextual_cueing_tab_helper.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/itunes_urls/model/itunes_urls_handler_tab_helper.h"
 #import "ios/chrome/browser/lens/model/lens_tab_helper.h"
@@ -37,6 +38,7 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/autofill_commands.h"
+#import "ios/chrome/browser/shared/public/commands/browser_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/contextual_sheet_commands.h"
 #import "ios/chrome/browser/shared/public/commands/enterprise_commands.h"
@@ -171,6 +173,9 @@
   data_controls::DataControlsTabHelper::FromWebState(webState)
       ->SetSnackbarHandler(
           static_cast<id<SnackbarCommands>>(_commandDispatcher));
+  data_controls::DataControlsTabHelper::FromWebState(webState)
+      ->SetBrowserHandler(
+          HandlerForProtocol(_commandDispatcher, BrowserCommands));
 
   // DownloadManagerTabHelper cannot function without its delegate.
   DCHECK(_downloadManagerTabHelperDelegate);
@@ -278,11 +283,18 @@
     geminiTabHelper->SetLocationBarBadgeCommandsHandler(
         id<LocationBarBadgeCommands>(_commandDispatcher));
 
-    if (IsGeminiImageRemixToolEnabled()) {
-      id<HelpCommands> helpCommandsHandler =
-          HandlerForProtocol(_commandDispatcher, HelpCommands);
-      geminiTabHelper->SetHelpCommandsHandler(helpCommandsHandler);
-    }
+    id<HelpCommands> helpCommandsHandler =
+        HandlerForProtocol(_commandDispatcher, HelpCommands);
+    geminiTabHelper->SetHelpCommandsHandler(helpCommandsHandler);
+  }
+
+  contextual_cueing::ContextualCueingTabHelper* contextualCueingTabHelper =
+      contextual_cueing::ContextualCueingTabHelper::FromWebState(webState);
+  if (contextualCueingTabHelper) {
+    contextualCueingTabHelper->SetLocationBarBadgeCommandsHandler(
+        id<LocationBarBadgeCommands>(_commandDispatcher));
+    contextualCueingTabHelper->SetGeminiHandler(
+        HandlerForProtocol(_commandDispatcher, GeminiCommands));
   }
 
   FindTabHelper* findTabHelper = FindTabHelper::FromWebState(webState);
@@ -298,13 +310,11 @@
     }
   }
 
-  if (base::FeatureList::IsEnabled(kIOSCustomFileUploadMenu)) {
-    ChooseFileTabHelper* chooseFileTabHelper =
-        ChooseFileTabHelper::FromWebState(webState);
-    if (chooseFileTabHelper) {
-      chooseFileTabHelper->SetFileUploadPanelHandler(
-          HandlerForProtocol(_commandDispatcher, FileUploadPanelCommands));
-    }
+  ChooseFileTabHelper* chooseFileTabHelper =
+      ChooseFileTabHelper::FromWebState(webState);
+  if (chooseFileTabHelper) {
+    chooseFileTabHelper->SetFileUploadPanelHandler(
+        HandlerForProtocol(_commandDispatcher, FileUploadPanelCommands));
   }
 }
 
@@ -428,9 +438,14 @@
   if (geminiTabHelper) {
     geminiTabHelper->SetGeminiHandler(nil);
     geminiTabHelper->SetLocationBarBadgeCommandsHandler(nil);
-    if (IsGeminiImageRemixToolEnabled()) {
-      geminiTabHelper->SetHelpCommandsHandler(nil);
-    }
+    geminiTabHelper->SetHelpCommandsHandler(nil);
+  }
+
+  contextual_cueing::ContextualCueingTabHelper* contextualCueingTabHelper =
+      contextual_cueing::ContextualCueingTabHelper::FromWebState(webState);
+  if (contextualCueingTabHelper) {
+    contextualCueingTabHelper->SetLocationBarBadgeCommandsHandler(nil);
+    contextualCueingTabHelper->SetGeminiHandler(nil);
   }
 
   FindTabHelper* findTabHelper = FindTabHelper::FromWebState(webState);
@@ -442,12 +457,10 @@
     }
   }
 
-  if (base::FeatureList::IsEnabled(kIOSCustomFileUploadMenu)) {
-    ChooseFileTabHelper* chooseFileTabHelper =
-        ChooseFileTabHelper::FromWebState(webState);
-    if (chooseFileTabHelper) {
-      chooseFileTabHelper->SetFileUploadPanelHandler(nil);
-    }
+  ChooseFileTabHelper* chooseFileTabHelper =
+      ChooseFileTabHelper::FromWebState(webState);
+  if (chooseFileTabHelper) {
+    chooseFileTabHelper->SetFileUploadPanelHandler(nil);
   }
 }
 

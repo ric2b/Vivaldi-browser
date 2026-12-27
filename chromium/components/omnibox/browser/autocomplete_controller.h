@@ -150,6 +150,9 @@ class AutocompleteController : public AutocompleteProviderListener,
     // Invoked when autocomplete stop timer is triggered.
     virtual void OnAutocompleteStopTimerTriggered(
         const AutocompleteInput& input) {}
+
+    // Invoked when the |controller| is being destroyed.
+    virtual void OnControllerDestroying(AutocompleteController* controller) {}
   };
 
   // Converts `UpdateType` to string.
@@ -306,7 +309,7 @@ class AutocompleteController : public AutocompleteProviderListener,
   // Returns whether the given provider should be ran based on whether we're in
   // keyword mode and which keyword we're searching. Currently runs all enabled
   // providers unless in a Starter Pack scope, except for the @tabs scope.
-  bool ShouldRunProvider(AutocompleteProvider* provider) const;
+  bool ShouldRunProvider(const AutocompleteProvider* provider) const;
 
   const base::TimeTicks& last_time_default_match_changed() const {
     return last_time_default_match_changed_;
@@ -332,7 +335,7 @@ class AutocompleteController : public AutocompleteProviderListener,
   // Look at vivaldi wiki to have more information about why
   // some providers are disabled.
 
-  bool VivaldiShouldRunProvider(AutocompleteProvider* provider) const;
+  bool VivaldiShouldRunProvider(const AutocompleteProvider* provider) const;
 
  private:
   friend class FakeAutocompleteController;
@@ -349,6 +352,9 @@ class AutocompleteController : public AutocompleteProviderListener,
 #if BUILDFLAG(IS_IOS)
   friend class FakeSuggestionsAutocompleteController;
 #endif
+  FRIEND_TEST_ALL_PREFIXES(
+      AutocompleteControllerTest,
+      UpdateKeywordDescriptions_StaticContextualSearchSuggestion);
   FRIEND_TEST_ALL_PREFIXES(AutocompleteControllerTest,
                            FilterMatchesForInstantKeywordWithBareAt);
   FRIEND_TEST_ALL_PREFIXES(AutocompleteControllerTest,

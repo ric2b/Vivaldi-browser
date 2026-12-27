@@ -255,9 +255,17 @@ def create_proto_modules(blueprint, gn, target, is_test_target, context):
     source_module.genrule_srcs.add(':' + source_module.name)
     source_module.genrule_headers.add(header_module.name)
 
-    cmd += [f'--cpp_out=lite=true:{absolute_cpp_out_dir}']
-
-    cmd += absolute_sources
+    def _format_proto_generator_options(options: Union[str, None]) -> str:
+        if not options:
+            return ""
+        opts = [opt.strip() for opt in options.rstrip(":").split(",") if opt.strip()]
+        # Filter out dllexport_decl as AOSP does not use Windows dllexports and gn2bp
+        # does not run protoc_wrapper.py to inject cc_include headers.
+        filtered_opts = [opt for opt in opts if not opt.startswith("dllexport_decl=")]
+        if not filtered_opts:
+            return ""
+        result = ",".join(filtered_opts) + ":"
+        return shlex.quote(result)
 
     # protoc supports "plugins", which are executable binaries it can call into
     # to customize code generation. In Chromium this feature is seldom used, but
@@ -278,9 +286,15 @@ def create_proto_modules(blueprint, gn, target, is_test_target, context):
         assert len(plugin_modules) == 1, target.name
         (plugin_module, ) = plugin_modules
         cmd += [f"--plugin=protoc-gen-plugin=$(location {plugin_module})"]
-    plugin_options = get_value_arg("--plugin-options")
-    if plugin_options is not None:
-        cmd += [f"--plugin_out={plugin_options}:{absolute_cpp_out_dir}"]
+        plugin_options = get_value_arg("--plugin-options")
+        plugin_options_str = _format_proto_generator_options(plugin_options)
+        cmd += [f"--plugin_out={plugin_options_str}{absolute_cpp_out_dir}"]
+    else:
+        cc_options = get_value_arg("--cc-options")
+        cc_options_str = _format_proto_generator_options(cc_options)
+        cmd += [f"--cpp_out={cc_options_str}{absolute_cpp_out_dir}"]
+
+    cmd += absolute_sources
 
     source_module.cmd = cmd
     header_module.cmd = source_module.cmd
@@ -427,13 +441,18 @@ def create_action_module_internal(gn,
                                   is_test_target,
                                   blueprint,
                                   context,
-                                  arch=None):
+                                  arch=None,
+                                  mode=None):
     if target.script == '//build/android/gyp/gcc_preprocess.py':
         return create_gcc_preprocess_modules(blueprint, target, is_test_target,
                                              context)
-    sanitizer = action_sanitizers.get_action_sanitizer(gn, target, gn_type,
-                                                       arch, is_test_target,
-                                                       context)
+    sanitizer = action_sanitizers.get_action_sanitizer(gn,
+                                                       target,
+                                                       gn_type,
+                                                       arch,
+                                                       is_test_target,
+                                                       context,
+                                                       mode=mode)
     sanitizer.sanitize()
 
     module = soong_ast.create_module(gn_type,
@@ -445,6 +464,12 @@ def create_action_module_internal(gn,
     module.out = sanitizer.get_outputs()
     if sanitizer.is_header_generated():
         module.genrule_headers.add(module.name)
+    if gn_type == 'cc_genrule':
+        for out in module.out:
+            if out.endswith('.cc') or out.endswith('.cpp') or out.endswith(
+                    '.c'):
+                module.genrule_srcs.add(f":{module.name}")
+                break
     module.srcs = sanitizer.get_srcs()
     module.tool_files = sanitizer.get_tool_files()
     module.tools = sanitizer.get_tools()
@@ -520,11 +545,13 @@ def merge_modules(modules, genrule_type):
 
 def create_java_module(bp_module_name, target, blueprint, is_test_target,
                        context):
+
     def add_java_library_properties(module):
         module.min_sdk_version = cronet_utils.MIN_SDK_VERSION_FOR_AOSP
         module.apex_available.add(common.tethering_apex)
         module.defaults.add(context.java_framework_defaults_module)
         module.build_file_path = target.build_file_path
+
     # As hinted in `parse_gn_desc()`, Java GN targets are... complicated.
     #
     # Here the main source of complexity is the need to support the
@@ -640,6 +667,8 @@ def create_java_module(bp_module_name, target, blueprint, is_test_target,
                                          context,
                                          is_test=is_test_target)
     top_module.java_unfiltered_module = unfiltered_module
+    top_module.java_prevent_excluded_classes_from_classpath = (
+        target.java_prevent_excluded_classes_from_classpath)
     add_java_library_properties(top_module)
     top_module.static_libs.add(filtered_module.name)
     return top_module
@@ -726,16 +755,21 @@ def create_bindgen_module(
                                      target.name,
                                      context,
                                      is_test=is_test_target)
-    if len(target.common.sources) > 1:
+    header_candidates = [
+        src for src in (target.common.sources or target.common.inputs)
+        if src.endswith(('.h', '.hpp', '.hxx', '.hh', '.inc'))
+    ]
+    if len(header_candidates) != 1:
         raise ValueError(
-            f"Expected a single source file for bindgen but found {target.common.sources}."
+            f"Expected a single header file for bindgen but found {header_candidates} "
+            f"(sources: {target.common.sources}, inputs: {target.common.inputs})."
         )
 
     if len(target.common.outputs) > 2:
         raise ValueError(
             f"Expected at most two output files for bindgen but found {target.common.outputs}"
         )
-    module.wrapper_src = gn_utils.label_to_path(list(target.common.sources)[0])
+    module.wrapper_src = gn_utils.label_to_path(header_candidates[0])
     module.crate_name = module_name
 
     if "c++" in target.common.args:
@@ -748,7 +782,6 @@ def create_bindgen_module(
 
     if "--wrap-static-fns" in target.common.args:
         module.handle_static_inline = True
-        module.relative_include = True
 
     module.bindgen_flags = get_bindgen_flags(target.common.args)
     # This ensures that any CC file that is being processed through the
@@ -794,8 +827,13 @@ def create_generated_headers_export_module(
     return module
 
 
-def create_action_module(blueprint, gn, target, genrule_type, is_test_target,
-                         context):
+def create_action_module(blueprint,
+                         gn,
+                         target,
+                         genrule_type,
+                         is_test_target,
+                         context,
+                         mode=None):
     '''
   Create module for action target and add to the blueprint. If target has arch specific attributes
   this function merge them and create a single module.
@@ -808,17 +846,27 @@ def create_action_module(blueprint, gn, target, genrule_type, is_test_target,
     # different value for cpu-family arg between archs
     if re.match('//build/android:native_libraries_gen(__testing)?$',
                 target.name):
-        module = create_action_module_internal(gn, target, genrule_type,
-                                               is_test_target, blueprint,
+        module = create_action_module_internal(gn,
+                                               target,
+                                               genrule_type,
+                                               is_test_target,
+                                               blueprint,
                                                context,
-                                               target.arch['android_arm'])
+                                               target.arch['android_arm'],
+                                               mode=mode)
         blueprint.add_module(module)
         return module
 
     modules = {
         arch_name:
-        create_action_module_internal(gn, target, genrule_type, is_test_target,
-                                      blueprint, context, arch)
+        create_action_module_internal(gn,
+                                      target,
+                                      genrule_type,
+                                      is_test_target,
+                                      blueprint,
+                                      context,
+                                      arch,
+                                      mode=mode)
         for arch_name, arch in target.get_archs().items()
     }
     module = merge_modules(modules, genrule_type)
@@ -1324,6 +1372,31 @@ def _set_rust_flags(module: soong_ast.Target, rust_flags: List[str],
             module.flags.append(pre_filter_flag)
 
 
+def create_jni_registration_modules(blueprint, gn, target, is_test_target,
+                                    context):
+    header_genrule = create_action_module(blueprint,
+                                          gn,
+                                          target,
+                                          'cc_genrule',
+                                          is_test_target,
+                                          context,
+                                          mode='headers')
+
+    # Export both root genDir and the subdirectory to satisfy different include styles.
+    header_genrule.export_include_dirs.update(
+        [".", "components/cronet/android"])
+
+    cc_genrule = create_action_module(blueprint,
+                                      gn,
+                                      target,
+                                      'cc_genrule',
+                                      is_test_target,
+                                      context,
+                                      mode='source')
+
+    cc_genrule.genrule_srcs = {f":{cc_genrule.name}"}
+
+    return [cc_genrule, header_genrule]
 
 
 def _create_initial_modules(blueprint, gn, target, bp_module_name,
@@ -1394,12 +1467,16 @@ def _create_initial_modules(blueprint, gn, target, bp_module_name,
         modules = (create_bindgen_module(blueprint, target, bp_module_name,
                                          is_test_target, context), )
     elif target.type == 'action':
-        module = create_action_module(
-            blueprint, gn, target, 'java_genrule' if parent_gn_type
-            == "java_library" else 'cc_genrule', is_test_target, context)
-        module.jni_zero_target_type = soong_ast.get_jni_zero_target_type(
-            target)
-        modules = (module, )
+        jni_zero_target_type = soong_ast.get_jni_zero_target_type(target)
+        if jni_zero_target_type == soong_ast.JniZeroTargetType.REGISTRATION_GENERATOR and parent_gn_type != "java_library":
+            modules = create_jni_registration_modules(blueprint, gn, target,
+                                                      is_test_target, context)
+        else:
+            module = create_action_module(
+                blueprint, gn, target, 'java_genrule' if parent_gn_type
+                == "java_library" else 'cc_genrule', is_test_target, context)
+            module.jni_zero_target_type = jni_zero_target_type
+            modules = (module, )
     elif target.type == 'action_foreach':
         if target.script == "//third_party/rust/cxx/chromium_integration/run_cxxbridge.py":
             modules = create_rust_cxx_modules(blueprint, gn, target,
@@ -1410,6 +1487,9 @@ def _create_initial_modules(blueprint, gn, target, bp_module_name,
     elif target.type == 'copy':
         # Copy targets are not supported: currently, we stop traversing the
         # dependency tree when we encounter one.
+        return ()
+    elif target.type == 'generated_file':
+        # generated_file targets run at `gn gen` time and have no Soong equivalent.
         return ()
     elif target.type == 'java_library':
         modules = (create_java_module(bp_module_name, target, blueprint,
@@ -1797,19 +1877,17 @@ def _resolve_dependencies(blueprint, gn, module, target, is_test_target,
                 # `libs` dependencies, thus preventing unfiltered jars from bubbling
                 # up and appearing in final build outputs.
                 #
-                # TODO: as if this wasn't complicated enough, in GN a `java_library`
-                # can use a flag, `prevent_excluded_classes_from_classpath`, that
-                # flips the above behavior and makes dependent compile targets pull
-                # the *filtered* jars in the javac classpath instead of the unfiltered
-                # ones. This flag is notably used in `generate_jni()` autogenerated
-                # java_library targets to prevent the jni_zero placeholder classes
-                # from bubbling up and potentially conflicting with their real
-                # counterparts up the build tree. We currently do not support this
-                # flag, i.e. we behave as if it is false. Surprisingly the resulting
-                # build rules work anyway - presumably by sheer luck (classpath
-                # ordering maybe?). In the future we may have to support it. This
-                # should be easy - just depend on the filtered target instead of the
-                # unfiltered target when the flag is true on the dependency.
+                # ...but wait, we're not done. As if this wasn't complicated enough,
+                # some (rare) `java_library` targets that we import use a flag,
+                # `prevent_excluded_classes_from_classpath`, that flips the above
+                # behavior and makes dependent compile targets pull the *filtered* jars
+                # in the javac classpath instead of the unfiltered ones. This flag is
+                # notably used in `generate_jni()` autogenerated java_library targets
+                # to prevent the jni_zero placeholder classes from bubbling up and
+                # potentially conflicting with their real counterparts up the build
+                # tree. When this flag is true on the dependency,
+                # `add_java_dependency()` depends on the top-level (filtered) module
+                # instead of the unfiltered module.
                 #
                 # For even more more background, see https://crbug.com/397396295.
                 module_target.add_java_dependency(dep_module)

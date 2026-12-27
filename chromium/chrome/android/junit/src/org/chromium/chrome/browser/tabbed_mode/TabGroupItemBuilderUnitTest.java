@@ -7,8 +7,10 @@ package org.chromium.chrome.browser.tabbed_mode;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -35,16 +37,21 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.Token;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.LazyOneshotSupplier;
+import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.app.appmenu.AppMenuItemTheme;
+import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tabmodel.TabList;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.tabmodel.TabModelType;
+import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuHandler;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuItemProperties;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuItemWithSubmenuProperties;
@@ -53,6 +60,10 @@ import org.chromium.chrome.browser.ui.appmenu.AppMenuTabItemProperties;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelper;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelperJni;
 import org.chromium.components.browser_ui.widget.RoundedIconGenerator;
+import org.chromium.components.tab_group_sync.LocalTabGroupId;
+import org.chromium.components.tab_group_sync.SavedTabGroup;
+import org.chromium.components.tab_group_sync.SavedTabGroupTab;
+import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupsFeatureMap;
 import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
@@ -60,6 +71,7 @@ import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -79,10 +91,18 @@ public class TabGroupItemBuilderUnitTest {
     @Mock private FaviconHelper.Natives mFaviconHelperJniMock;
     @Mock private AppMenuItemTheme mAppMenuItemTheme;
     @Mock private Tab mTab;
+    @Mock private TabGroupSyncService mTabGroupSyncService;
+    @Mock private TabWindowManager mTabWindowManager;
+    @Mock private TabList mTabList;
+    @Mock private Tab mClosingTab;
+    @Mock private TabList mComprehensiveTabList;
+    @Mock private TabModelSelector mSelectorWindow2;
+    @Mock private TabModel mModelWindow2;
+    @Mock private TabList mComprehensiveModelWindow2;
 
     private TabGroupItemBuilder mTabGroupItemBuilder;
-    private TabModel mTabModel;
-    private TabModel mIncognitoTabModel;
+    @Mock private TabModel mTabModel;
+    @Mock private TabModel mIncognitoTabModel;
 
     @Before
     public void setUp() {
@@ -93,9 +113,6 @@ public class TabGroupItemBuilderUnitTest {
         FaviconHelperJni.setInstanceForTesting(mFaviconHelperJniMock);
         when(mFaviconHelperJniMock.init()).thenReturn(1L);
         mFaviconHelper = new FaviconHelper();
-
-        mTabModel = Mockito.mock(TabModel.class);
-        mIncognitoTabModel = Mockito.mock(TabModel.class);
 
         when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
         when(mTabModelSelector.getModel(false)).thenReturn(mTabModel);
@@ -115,7 +132,8 @@ public class TabGroupItemBuilderUnitTest {
                         /* shouldShowIconBeforeItem= */ true,
                         mRoundedIconGenerator,
                         mDefaultFaviconHelper,
-                        () -> mFaviconHelper);
+                        () -> mFaviconHelper,
+                        SupplierUtils.ofNull());
     }
 
     private Tab setUpMockTabGroup(TabModel tabModel, boolean isIncognito, boolean hasGroupId) {
@@ -195,10 +213,12 @@ public class TabGroupItemBuilderUnitTest {
         assertEquals(AppMenuHandler.AppMenuItemType.TAB, tabItem1.type);
         assertEquals(AppMenuHandler.AppMenuItemType.MENU_ITEM_WITH_SUBMENU, groupItem.type);
         assertEquals(101, tabItem1.model.get(AppMenuTabItemProperties.TAB_ID));
+        assertEquals(JUnitTestGURLs.URL_1, tabItem1.model.get(AppMenuTabItemProperties.TAB_URL));
 
         ListItem tabItem2 = tabsSubmenuItems.get(1);
         assertEquals(AppMenuHandler.AppMenuItemType.TAB, tabItem2.type);
         assertEquals(102, tabItem2.model.get(AppMenuTabItemProperties.TAB_ID));
+        assertEquals(JUnitTestGURLs.URL_2, tabItem2.model.get(AppMenuTabItemProperties.TAB_URL));
     }
 
     @Test
@@ -395,6 +415,7 @@ public class TabGroupItemBuilderUnitTest {
 
         when(mTab.getTabGroupId()).thenReturn(token1);
         when(mTabModel.getAllTabGroupIds()).thenReturn(Set.of(token1, token2));
+        when(mTabModel.tabGroupExists(token2)).thenReturn(true);
         when(mTabModel.getTabGroupTitle(token2)).thenReturn("Group 2");
         when(mTabModel.getTabGroupColorWithFallback(token2)).thenReturn(TabGroupColorId.BLUE);
 
@@ -430,5 +451,774 @@ public class TabGroupItemBuilderUnitTest {
         assertEquals(
                 mContext.getString(R.string.menu_add_tab_to_new_group),
                 item.model.get(AppMenuItemProperties.TITLE));
+    }
+
+    @Test
+    public void testBuildSubmenuForAddToGroup_withGroupWindowChecker() {
+        Token token1 = Token.createRandom();
+        Token token2 = Token.createRandom();
+
+        SavedTabGroup group1 = new SavedTabGroup();
+        group1.localId = new LocalTabGroupId(token1);
+        group1.title = "Group 1";
+        group1.updateTimeMs = 100L;
+        group1.color = TabGroupColorId.BLUE;
+        group1.savedTabs.add(new SavedTabGroupTab());
+
+        SavedTabGroup group2 = new SavedTabGroup();
+        group2.localId = new LocalTabGroupId(token2);
+        group2.title = "Group 2";
+        group2.updateTimeMs = 200L;
+        group2.color = TabGroupColorId.RED;
+        group2.savedTabs.add(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"id1", "id2"});
+        when(mTabGroupSyncService.getGroup("id1")).thenReturn(group1);
+        when(mTabGroupSyncService.getGroup("id2")).thenReturn(group2);
+
+        Tab tab1 = Mockito.mock(Tab.class);
+        when(tab1.getTabGroupId()).thenReturn(token1);
+        Tab tab2 = Mockito.mock(Tab.class);
+        when(tab2.getTabGroupId()).thenReturn(token2);
+
+        TabList tabList = Mockito.mock(TabList.class);
+        List<Tab> tabs = List.of(tab1, tab2);
+        when(tabList.iterator()).thenAnswer(invocation -> tabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(tabList);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem addToGroupItem = builder.buildAddToGroupItem(null, /* showIcon= */ true);
+        List<ListItem> submenuItems =
+                addToGroupItem.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        assertEquals(2, submenuItems.size());
+        assertEquals(
+                token2, submenuItems.get(0).model.get(AppMenuTabGroupItemProperties.TAB_GROUP_ID));
+        assertEquals("Group 2", submenuItems.get(0).model.get(AppMenuItemProperties.TITLE));
+        assertEquals(
+                token1, submenuItems.get(1).model.get(AppMenuTabGroupItemProperties.TAB_GROUP_ID));
+        assertEquals("Group 1", submenuItems.get(1).model.get(AppMenuItemProperties.TITLE));
+    }
+
+    @Test
+    public void testBuildTabGroupsParentItem_withGroupWindowChecker() {
+        Token token1 = Token.createRandom();
+        Token token2 = Token.createRandom();
+
+        SavedTabGroup group1 = new SavedTabGroup();
+        group1.localId = new LocalTabGroupId(token1);
+        group1.title = "Group 1";
+        group1.updateTimeMs = 100L;
+        group1.color = TabGroupColorId.BLUE;
+        group1.savedTabs.add(new SavedTabGroupTab());
+
+        SavedTabGroup group2 = new SavedTabGroup();
+        group2.localId = new LocalTabGroupId(token2);
+        group2.title = "Group 2";
+        group2.updateTimeMs = 200L;
+        group2.color = TabGroupColorId.RED;
+        group2.savedTabs.add(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"id1", "id2"});
+        when(mTabGroupSyncService.getGroup("id1")).thenReturn(group1);
+        when(mTabGroupSyncService.getGroup("id2")).thenReturn(group2);
+
+        Tab tab1 = Mockito.mock(Tab.class);
+        when(tab1.getTabGroupId()).thenReturn(token1);
+        Tab tab2 = Mockito.mock(Tab.class);
+        when(tab2.getTabGroupId()).thenReturn(token2);
+
+        TabList tabList = Mockito.mock(TabList.class);
+        List<Tab> tabs = List.of(tab1, tab2);
+        when(tabList.iterator()).thenAnswer(invocation -> tabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(tabList);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        // Items: Create new tab group, Add to group, Divider, Header, Group 2, Group 1
+        assertEquals(6, tabGroupsSubmenuItems.size());
+        assertEquals(
+                R.id.create_new_tab_group_menu_id,
+                tabGroupsSubmenuItems.get(0).model.get(AppMenuItemProperties.MENU_ITEM_ID));
+        assertEquals(
+                R.id.add_to_group_menu_id,
+                tabGroupsSubmenuItems.get(1).model.get(AppMenuItemProperties.MENU_ITEM_ID));
+        assertEquals(
+                R.id.divider_line_id,
+                tabGroupsSubmenuItems.get(2).model.get(AppMenuItemProperties.MENU_ITEM_ID));
+        assertEquals(
+                R.id.tab_groups_header_menu_id,
+                tabGroupsSubmenuItems.get(3).model.get(AppMenuItemProperties.MENU_ITEM_ID));
+
+        ListItem groupItem2 = tabGroupsSubmenuItems.get(4);
+        assertEquals("Group 2", groupItem2.model.get(AppMenuItemProperties.TITLE));
+        assertEquals(
+                R.id.tab_group_menu_item_id,
+                groupItem2.model.get(AppMenuItemProperties.MENU_ITEM_ID));
+
+        ListItem groupItem1 = tabGroupsSubmenuItems.get(5);
+        assertEquals("Group 1", groupItem1.model.get(AppMenuItemProperties.TITLE));
+        assertEquals(
+                R.id.tab_group_menu_item_id,
+                groupItem1.model.get(AppMenuItemProperties.MENU_ITEM_ID));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS)
+    public void testBuildTabGroupsParentItem_withGroupWindowChecker_crossWindow() {
+        Token token1 = Token.createRandom();
+        Token token2 = Token.createRandom();
+
+        SavedTabGroup group1 = new SavedTabGroup();
+        group1.localId = new LocalTabGroupId(token1);
+        group1.title = "Group 1";
+        group1.updateTimeMs = 100L;
+        group1.color = TabGroupColorId.BLUE;
+        group1.savedTabs.add(new SavedTabGroupTab());
+
+        SavedTabGroup group2 = new SavedTabGroup();
+        group2.localId = new LocalTabGroupId(token2);
+        group2.title = "Group 2";
+        group2.updateTimeMs = 200L;
+        group2.color = TabGroupColorId.RED;
+        group2.savedTabs.add(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"id1", "id2"});
+        when(mTabGroupSyncService.getGroup("id1")).thenReturn(group1);
+        when(mTabGroupSyncService.getGroup("id2")).thenReturn(group2);
+
+        Tab tab1 = Mockito.mock(Tab.class);
+        when(tab1.getTabGroupId()).thenReturn(token1);
+        when(tab1.getId()).thenReturn(101);
+        when(tab1.getTitle()).thenReturn("Tab 1");
+        when(tab1.getUrl()).thenReturn(JUnitTestGURLs.URL_1);
+
+        Tab tab2 = Mockito.mock(Tab.class);
+        when(tab2.getTabGroupId()).thenReturn(token2);
+        when(tab2.getId()).thenReturn(102);
+        when(tab2.getTitle()).thenReturn("Tab 2");
+        when(tab2.getUrl()).thenReturn(JUnitTestGURLs.URL_2);
+
+        // Current model only has tab1 in group1.
+        TabList tabList = Mockito.mock(TabList.class);
+        List<Tab> tabs = List.of(tab1);
+        when(tabList.iterator()).thenAnswer(invocation -> tabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(tabList);
+        when(mTabModel.getTabsInGroup(token1)).thenReturn(List.of(tab1));
+        when(mTabModel.getTabsInGroup(token2)).thenReturn(List.of());
+
+        // TabWindowManager has group2 in window 2.
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        when(mTabWindowManager.findWindowIdForTabGroup(eq(token2), anyBoolean())).thenReturn(2);
+        when(mTabWindowManager.getGroupedTabsByWindow(2, token2, false)).thenReturn(List.of(tab2));
+        when(mTabWindowManager.getTabModelSelectorById(2)).thenReturn(mSelectorWindow2);
+        when(mSelectorWindow2.getModel(false)).thenReturn(mModelWindow2);
+        when(mModelWindow2.getTabModelType()).thenReturn(TabModelType.STANDARD);
+        when(mModelWindow2.tabGroupExists(token2)).thenReturn(true);
+        when(mModelWindow2.getTabsInGroup(token2)).thenReturn(List.of(tab2));
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        assertEquals(6, tabGroupsSubmenuItems.size());
+        ListItem groupItem2 = tabGroupsSubmenuItems.get(4);
+        assertEquals("Group 2", groupItem2.model.get(AppMenuItemProperties.TITLE));
+
+        List<ListItem> tabsSubmenuItems =
+                groupItem2.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        assertEquals(1, tabsSubmenuItems.size());
+        assertEquals(102, tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_ID));
+        assertEquals(
+                JUnitTestGURLs.URL_2,
+                tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_URL));
+    }
+
+    @Test
+    public void testBuildTabGroupsParentItem_Incognito_FallbackToTabModel() {
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mIncognitoTabModel);
+        when(mIncognitoTabModel.isIncognito()).thenReturn(true);
+
+        Token token1 = new Token(1L, 1L);
+        when(mIncognitoTabModel.getTabGroupCount()).thenReturn(1);
+        when(mIncognitoTabModel.getAllTabGroupIds()).thenReturn(Set.of(token1));
+        when(mIncognitoTabModel.tabGroupExists(token1)).thenReturn(true);
+        when(mIncognitoTabModel.getTabGroupTitle(token1)).thenReturn("Incognito Group");
+        when(mIncognitoTabModel.getTabGroupColorWithFallback(token1))
+                .thenReturn(TabGroupColorId.GREY);
+
+        Tab tab1 = Mockito.mock(Tab.class);
+        when(tab1.getId()).thenReturn(101);
+        when(tab1.getTitle()).thenReturn("Incognito Tab");
+        when(tab1.getUrl()).thenReturn(JUnitTestGURLs.URL_1);
+        when(mIncognitoTabModel.getTabsInGroup(token1)).thenReturn(List.of(tab1));
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+        when(mTab.isIncognito()).thenReturn(true);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        assertEquals(5, tabGroupsSubmenuItems.size());
+        ListItem groupItem = tabGroupsSubmenuItems.get(4);
+        assertEquals("Incognito Group", groupItem.model.get(AppMenuItemProperties.TITLE));
+    }
+
+    @Test
+    public void testBuildTabGroupsParentItem_GroupWindowChecker_EmptyGroups() {
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {});
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        // Only create new tab group item is shown.
+        assertEquals(1, tabGroupsSubmenuItems.size());
+        assertEquals(
+                R.id.create_new_tab_group_menu_id,
+                tabGroupsSubmenuItems.get(0).model.get(AppMenuItemProperties.MENU_ITEM_ID));
+    }
+
+    @Test
+    @EnableFeatures(
+            ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true")
+    public void testBuildTabGroupsParentItem_withGroupWindowChecker_remoteGroup() {
+        SavedTabGroup remoteGroup = new SavedTabGroup();
+        remoteGroup.syncId = "remote_id";
+        remoteGroup.localId = null;
+        remoteGroup.title = "Remote Group";
+        remoteGroup.color = TabGroupColorId.BLUE;
+        remoteGroup.updateTimeMs = 100L;
+
+        SavedTabGroupTab remoteTab = new SavedTabGroupTab();
+        remoteTab.syncId = "remote_tab_id";
+        remoteTab.title = "Remote Tab";
+        remoteTab.url = JUnitTestGURLs.URL_1;
+        remoteGroup.savedTabs = List.of(remoteTab);
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"remote_id"});
+        when(mTabGroupSyncService.getGroup("remote_id")).thenReturn(remoteGroup);
+
+        List<Tab> emptyTabs = List.of();
+        when(mTabList.iterator()).thenAnswer(invocation -> emptyTabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(mTabList);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        ListItem groupItem = findItemById(tabGroupsSubmenuItems, R.id.tab_group_menu_item_id);
+        assertNotNull(groupItem);
+        assertEquals("Remote Group", groupItem.model.get(AppMenuItemProperties.TITLE));
+
+        List<ListItem> tabsSubmenuItems =
+                groupItem.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        assertEquals(1, tabsSubmenuItems.size());
+        assertEquals("Remote Tab", tabsSubmenuItems.get(0).model.get(AppMenuItemProperties.TITLE));
+        assertEquals(
+                Tab.INVALID_TAB_ID,
+                tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_ID));
+        assertEquals(
+                JUnitTestGURLs.URL_1,
+                tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_URL));
+    }
+
+    @Test
+    @EnableFeatures(
+            ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true")
+    public void testBuildAddToGroupItem_remoteGroup_syncGroupIdSet() {
+        SavedTabGroup remoteGroup = new SavedTabGroup();
+        remoteGroup.syncId = "remote_id";
+        remoteGroup.localId = null;
+        remoteGroup.title = "Remote Group";
+        remoteGroup.color = TabGroupColorId.BLUE;
+        remoteGroup.updateTimeMs = 100L;
+
+        SavedTabGroupTab remoteTab = new SavedTabGroupTab();
+        remoteTab.syncId = "remote_tab_id";
+        remoteTab.title = "Remote Tab";
+        remoteTab.url = JUnitTestGURLs.URL_1;
+        remoteGroup.savedTabs = List.of(remoteTab);
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"remote_id"});
+        when(mTabGroupSyncService.getGroup("remote_id")).thenReturn(remoteGroup);
+
+        List<Tab> emptyTabs = List.of();
+        when(mTabList.iterator()).thenAnswer(invocation -> emptyTabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(mTabList);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem addToGroupItem = builder.buildAddToGroupItem(mTab, /* showIcon= */ true);
+        assertNotNull(addToGroupItem);
+
+        List<ListItem> submenuItems =
+                addToGroupItem.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        assertEquals(1, submenuItems.size());
+
+        ListItem groupItem = submenuItems.get(0);
+        assertEquals(
+                R.id.add_to_existing_group_menu_item_id,
+                groupItem.model.get(AppMenuItemProperties.MENU_ITEM_ID));
+        assertEquals("Remote Group", groupItem.model.get(AppMenuItemProperties.TITLE));
+        assertEquals("remote_id", groupItem.model.get(AppMenuTabGroupItemProperties.SYNC_GROUP_ID));
+        assertNull(groupItem.model.get(AppMenuTabGroupItemProperties.TAB_GROUP_ID));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS)
+    public void testBuildTabGroupsParentItem_remoteGroup_disabled() {
+        SavedTabGroup remoteGroup = new SavedTabGroup();
+        remoteGroup.syncId = "remote_id";
+        remoteGroup.localId = null;
+        remoteGroup.title = "Remote Group";
+        remoteGroup.color = TabGroupColorId.BLUE;
+        remoteGroup.updateTimeMs = 100L;
+
+        SavedTabGroupTab remoteTab = new SavedTabGroupTab();
+        remoteTab.syncId = "remote_tab_id";
+        remoteTab.title = "Remote Tab";
+        remoteTab.url = JUnitTestGURLs.URL_1;
+        remoteGroup.savedTabs = List.of(remoteTab);
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"remote_id"});
+        when(mTabGroupSyncService.getGroup("remote_id")).thenReturn(remoteGroup);
+
+        List<Tab> emptyTabs = List.of();
+        when(mTabList.iterator()).thenAnswer(invocation -> emptyTabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(mTabList);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        ListItem groupItem = findItemById(tabGroupsSubmenuItems, R.id.tab_group_menu_item_id);
+        assertNull(groupItem);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS)
+    public void testBuildAddToGroupItem_remoteGroup_disabled() {
+        Token token1 = Token.createRandom();
+
+        SavedTabGroup localGroup = new SavedTabGroup();
+        localGroup.syncId = "local_id";
+        localGroup.localId = new LocalTabGroupId(token1);
+        localGroup.title = "Local Group";
+        localGroup.color = TabGroupColorId.BLUE;
+        localGroup.updateTimeMs = 100L;
+        localGroup.savedTabs = List.of(new SavedTabGroupTab());
+
+        SavedTabGroup remoteGroup = new SavedTabGroup();
+        remoteGroup.syncId = "remote_id";
+        remoteGroup.localId = null;
+        remoteGroup.title = "Remote Group";
+        remoteGroup.color = TabGroupColorId.RED;
+        remoteGroup.updateTimeMs = 200L;
+        remoteGroup.savedTabs = List.of(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds())
+                .thenReturn(new String[] {"local_id", "remote_id"});
+        when(mTabGroupSyncService.getGroup("local_id")).thenReturn(localGroup);
+        when(mTabGroupSyncService.getGroup("remote_id")).thenReturn(remoteGroup);
+
+        Tab tab1 = Mockito.mock(Tab.class);
+        when(tab1.getTabGroupId()).thenReturn(token1);
+
+        TabList tabList = Mockito.mock(TabList.class);
+        List<Tab> tabs = List.of(tab1);
+        when(tabList.iterator()).thenAnswer(invocation -> tabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(tabList);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem addToGroupItem = builder.buildAddToGroupItem(null, /* showIcon= */ true);
+        assertNotNull(addToGroupItem);
+
+        List<ListItem> submenuItems =
+                addToGroupItem.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        assertEquals(1, submenuItems.size());
+
+        ListItem groupItem = submenuItems.get(0);
+        assertEquals(
+                R.id.add_to_existing_group_menu_item_id,
+                groupItem.model.get(AppMenuItemProperties.MENU_ITEM_ID));
+        assertEquals("Local Group", groupItem.model.get(AppMenuItemProperties.TITLE));
+        assertEquals(token1, groupItem.model.get(AppMenuTabGroupItemProperties.TAB_GROUP_ID));
+        assertNull(groupItem.model.get(AppMenuTabGroupItemProperties.SYNC_GROUP_ID));
+    }
+
+    @Test
+    @EnableFeatures(
+            ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true")
+    public void testBuildTabGroupsParentItem_withGroupWindowChecker_closingGroup() {
+        Token token1 = Token.createRandom();
+
+        SavedTabGroup closingGroup = new SavedTabGroup();
+        closingGroup.syncId = "closing_id";
+        closingGroup.localId = new LocalTabGroupId(token1);
+        closingGroup.title = "Saved Title";
+        closingGroup.color = TabGroupColorId.BLUE;
+        closingGroup.updateTimeMs = 100L;
+        closingGroup.savedTabs = List.of(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"closing_id"});
+        when(mTabGroupSyncService.getGroup("closing_id")).thenReturn(closingGroup);
+        when(mTabModel.getTabGroupTitle(token1)).thenReturn("Live Closing Group");
+        when(mTabModel.getTabGroupColorWithFallback(token1)).thenReturn(TabGroupColorId.RED);
+
+        when(mClosingTab.getTabGroupId()).thenReturn(token1);
+        when(mClosingTab.getId()).thenReturn(101);
+        when(mClosingTab.getTitle()).thenReturn("Closing Tab");
+        when(mClosingTab.getUrl()).thenReturn(JUnitTestGURLs.URL_1);
+        when(mClosingTab.isClosing()).thenReturn(true);
+
+        // Non-closing model returns empty list for closing group.
+        when(mTabModel.getTabsInGroup(token1)).thenReturn(List.of());
+
+        List<Tab> tabs = List.of(mClosingTab);
+        when(mComprehensiveTabList.getCount()).thenReturn(1);
+        when(mComprehensiveTabList.getTabAt(0)).thenReturn(mClosingTab);
+        when(mComprehensiveTabList.iterator()).thenAnswer(invocation -> tabs.iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(mComprehensiveTabList);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        ListItem groupItem = findItemById(tabGroupsSubmenuItems, R.id.tab_group_menu_item_id);
+        assertNotNull(groupItem);
+        assertEquals("Live Closing Group", groupItem.model.get(AppMenuItemProperties.TITLE));
+
+        List<ListItem> tabsSubmenuItems =
+                groupItem.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        assertEquals(1, tabsSubmenuItems.size());
+        assertEquals("Closing Tab", tabsSubmenuItems.get(0).model.get(AppMenuItemProperties.TITLE));
+        assertEquals(101, tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_ID));
+        assertEquals(
+                JUnitTestGURLs.URL_1,
+                tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_URL));
+    }
+
+    @Test
+    @EnableFeatures(
+            ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true")
+    public void testBuildTabGroupsParentItem_closingGroupInAnotherWindow() {
+        Token token1 = Token.createRandom();
+
+        SavedTabGroup closingGroup = new SavedTabGroup();
+        closingGroup.syncId = "closing_cross_window_id";
+        closingGroup.localId = new LocalTabGroupId(token1);
+        closingGroup.title = "Saved Title";
+        closingGroup.color = TabGroupColorId.BLUE;
+        closingGroup.updateTimeMs = 100L;
+        closingGroup.savedTabs = List.of(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds())
+                .thenReturn(new String[] {"closing_cross_window_id"});
+        when(mTabGroupSyncService.getGroup("closing_cross_window_id")).thenReturn(closingGroup);
+
+        when(mTabModel.getTabsInGroup(token1)).thenReturn(List.of());
+        when(mComprehensiveTabList.iterator()).thenAnswer(invocation -> List.<Tab>of().iterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(mComprehensiveTabList);
+        when(mTabModel.isIncognito()).thenReturn(false);
+
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        when(mTabWindowManager.findWindowIdForTabGroup(eq(token1), anyBoolean())).thenReturn(2);
+
+        when(mModelWindow2.getTabModelType()).thenReturn(TabModelType.STANDARD);
+        when(mModelWindow2.isIncognito()).thenReturn(false);
+        when(mSelectorWindow2.getModel(false)).thenReturn(mModelWindow2);
+        when(mTabWindowManager.getTabModelSelectorById(2)).thenReturn(mSelectorWindow2);
+
+        when(mClosingTab.getTabGroupId()).thenReturn(token1);
+        when(mClosingTab.getId()).thenReturn(202);
+        when(mClosingTab.getTitle()).thenReturn("Cross Window Closing Tab");
+        when(mClosingTab.getUrl()).thenReturn(JUnitTestGURLs.URL_2);
+        when(mClosingTab.isClosing()).thenReturn(true);
+
+        when(mComprehensiveModelWindow2.iterator())
+                .thenAnswer(invocation -> List.of(mClosingTab).iterator());
+        when(mModelWindow2.getComprehensiveModel()).thenReturn(mComprehensiveModelWindow2);
+        when(mModelWindow2.getTabsInGroup(token1)).thenReturn(List.of());
+        when(mModelWindow2.getTabGroupTitle(token1)).thenReturn("Live Window 2 Closing Group");
+        when(mModelWindow2.getTabGroupColorWithFallback(token1)).thenReturn(TabGroupColorId.BLUE);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+
+        ListItem groupItem = findItemById(tabGroupsSubmenuItems, R.id.tab_group_menu_item_id);
+        assertNotNull(groupItem);
+        assertEquals(
+                "Live Window 2 Closing Group", groupItem.model.get(AppMenuItemProperties.TITLE));
+
+        List<ListItem> tabsSubmenuItems =
+                groupItem.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        assertEquals(1, tabsSubmenuItems.size());
+        assertEquals(
+                "Cross Window Closing Tab",
+                tabsSubmenuItems.get(0).model.get(AppMenuItemProperties.TITLE));
+        assertEquals(202, tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_ID));
+        assertEquals(
+                JUnitTestGURLs.URL_2,
+                tabsSubmenuItems.get(0).model.get(AppMenuTabItemProperties.TAB_URL));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS)
+    @DisableFeatures(
+            ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations")
+    public void testBuildAddToGroupItem_remoteOperationsDisabled_excludesHiddenAndDetachedGroups() {
+        Token token1 = Token.createRandom();
+        SavedTabGroup hiddenGroup = new SavedTabGroup();
+        hiddenGroup.syncId = "hidden_id";
+        hiddenGroup.localId = new LocalTabGroupId(token1);
+        hiddenGroup.title = "Hidden Group";
+        hiddenGroup.color = TabGroupColorId.BLUE;
+        hiddenGroup.savedTabs = List.of(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"hidden_id"});
+        when(mTabGroupSyncService.getGroup("hidden_id")).thenReturn(hiddenGroup);
+        when(mTabModel.getTabsInGroup(token1)).thenReturn(List.of());
+        when(mComprehensiveTabList.iterator())
+                .thenAnswer(invocation -> Collections.emptyIterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(mComprehensiveTabList);
+
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        when(mTabWindowManager.findWindowIdForTabGroup(eq(token1), anyBoolean())).thenReturn(2);
+        when(mTabWindowManager.getTabModelSelectorById(2)).thenReturn(mSelectorWindow2);
+        when(mSelectorWindow2.getModel(false)).thenReturn(mModelWindow2);
+        when(mModelWindow2.getTabModelType()).thenReturn(TabModelType.HEADLESS);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        assertFalse(builder.shouldShowAddToGroup(mTab));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS)
+    @DisableFeatures(
+            ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations")
+    public void
+            testBuildTabGroupsParentItem_remoteOperationsDisabled_excludesHiddenAndDetachedGroups() {
+        Token token1 = Token.createRandom();
+        SavedTabGroup hiddenGroup = new SavedTabGroup();
+        hiddenGroup.syncId = "hidden_id";
+        hiddenGroup.localId = new LocalTabGroupId(token1);
+        hiddenGroup.title = "Hidden Group";
+        hiddenGroup.color = TabGroupColorId.BLUE;
+        hiddenGroup.savedTabs = List.of(new SavedTabGroupTab());
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"hidden_id"});
+        when(mTabGroupSyncService.getGroup("hidden_id")).thenReturn(hiddenGroup);
+        when(mTabModel.getTabsInGroup(token1)).thenReturn(List.of());
+        when(mComprehensiveTabList.iterator())
+                .thenAnswer(invocation -> Collections.emptyIterator());
+        when(mTabModel.getComprehensiveModel()).thenReturn(mComprehensiveTabList);
+
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        when(mTabWindowManager.findWindowIdForTabGroup(eq(token1), anyBoolean())).thenReturn(2);
+        when(mTabWindowManager.getTabModelSelectorById(2)).thenReturn(mSelectorWindow2);
+        when(mSelectorWindow2.getModel(false)).thenReturn(mModelWindow2);
+        when(mModelWindow2.getTabModelType()).thenReturn(TabModelType.HEADLESS);
+
+        when(mTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        TabGroupItemBuilder builder =
+                new TabGroupItemBuilder(
+                        mContext,
+                        mAppMenuItemTheme,
+                        mTabModelSelector,
+                        /* isMenuIconAtStart= */ false,
+                        /* shouldShowIconBeforeItem= */ true,
+                        mRoundedIconGenerator,
+                        mDefaultFaviconHelper,
+                        () -> mFaviconHelper,
+                        () -> mTabGroupSyncService);
+
+        ListItem tabGroupsParent = builder.buildTabGroupsParentItem(mTab);
+        assertNotNull(tabGroupsParent);
+
+        List<ListItem> tabGroupsSubmenuItems =
+                tabGroupsParent.model.get(AppMenuItemWithSubmenuProperties.SUBMENU_PROVIDER).get();
+        ListItem groupItem = findItemById(tabGroupsSubmenuItems, R.id.tab_group_menu_item_id);
+        assertNull(groupItem);
+        ListItem headerItem = findItemById(tabGroupsSubmenuItems, R.id.tab_groups_header_menu_id);
+        assertNull(headerItem);
     }
 }

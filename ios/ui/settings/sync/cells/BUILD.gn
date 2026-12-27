@@ -15,5 +15,8 @@ source_set("vivaldi_sync_settings_table_view_cells") {
     "vivaldi_table_view_text_item.h",
     "vivaldi_table_view_text_item.mm",
   ]
-  deps = [ "//base" ]
+  deps = [
+    "//base",
+    "//vivaldi/ios/ui/vivaldi_symbols",
+  ]
 }

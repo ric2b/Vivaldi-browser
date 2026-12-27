@@ -89,8 +89,6 @@ export class PrintPreviewDestinationDropdownCrosElement extends
       pdfPosinset: Number,
 
       drivePosinset: Number,
-
-      seeMorePosinset: Number,
     };
   }
 
@@ -100,21 +98,20 @@ export class PrintPreviewDestinationDropdownCrosElement extends
     ];
   }
 
-  value: Destination;
-  itemList: Destination[];
-  destinationIcon: string;
-  disabled: boolean;
-  driveDestinationKey: string;
-  noDestinations: boolean;
-  pdfDestinationKey: string;
-  pdfPrinterDisabled: boolean;
-  destinationStatusText: TrustedHTML;
-  private isDarkModeActive_: boolean;
-  private highlightedIndex_: number;
-  private dropdownLength_: number;
-  private pdfPosinset: number;
-  private drivePosinset: number;
-  private seeMorePosinset: number;
+  declare value: Destination;
+  declare itemList: Destination[];
+  declare destinationIcon: string;
+  declare disabled: boolean;
+  declare driveDestinationKey: string;
+  declare noDestinations: boolean;
+  declare pdfDestinationKey: string;
+  declare pdfPrinterDisabled: boolean;
+  declare destinationStatusText: TrustedHTML;
+  declare private isDarkModeActive_: boolean;
+  declare private highlightedIndex_: number;
+  declare private dropdownLength_: number;
+  declare pdfPosinset: number;
+  declare drivePosinset: number;
 
   private opened_: boolean = false;
   private dropdownRefitPending_: boolean = false;
@@ -344,8 +341,7 @@ export class PrintPreviewDestinationDropdownCrosElement extends
       return 0;
     }
 
-    // + 1 for "See more"
-    let length = this.itemList.length + 1;
+    let length = this.itemList.length;
     if (!this.pdfPrinterDisabled) {
       length++;
     }
@@ -383,7 +379,6 @@ export class PrintPreviewDestinationDropdownCrosElement extends
     if (this.driveDestinationKey) {
       this.drivePosinset = currentPosition++;
     }
-    this.seeMorePosinset = currentPosition++;
   }
 }
 

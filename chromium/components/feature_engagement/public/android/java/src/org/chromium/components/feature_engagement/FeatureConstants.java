@@ -16,8 +16,8 @@ import java.lang.annotation.RetentionPolicy;
  * in //components/feature_engagement/public/feature_constants.h.
  */
 @StringDef({
-    // keep-sorted start
     // FEATURE_CONSTANTS_JAVA_STRING_DEF_START
+    // keep-sorted start
     FeatureConstants.ACCOUNT_SETTINGS_HISTORY_SYNC,
     FeatureConstants.ADAPTIVE_BUTTON_IN_TOP_TOOLBAR_CUSTOMIZATION_ADD_TO_BOOKMARKS_FEATURE,
     FeatureConstants.ADAPTIVE_BUTTON_IN_TOP_TOOLBAR_CUSTOMIZATION_NEW_TAB_FEATURE,
@@ -34,6 +34,7 @@ import java.lang.annotation.RetentionPolicy;
     FeatureConstants.ANDROID_BOTTOM_BAR_NEW_TAB,
     FeatureConstants.ANDROID_BOTTOM_BAR_PROMO_DIALOG,
     FeatureConstants.ANDROID_TAB_DECLUTTER_FEATURE,
+    FeatureConstants.ANDROID_VERTICAL_TABS_NEW_LABEL,
     FeatureConstants.ANDROID_VERTICAL_TABS_PROMO_FEATURE,
     FeatureConstants.APP_RATING_PROMPT_FEATURE,
     FeatureConstants.APP_SPECIFIC_HISTORY_FEATURE,
@@ -63,7 +64,6 @@ import java.lang.annotation.RetentionPolicy;
     FeatureConstants.DOWNLOAD_PAGE_FEATURE,
     FeatureConstants.DOWNLOAD_PAGE_SCREENSHOT_FEATURE,
     FeatureConstants.DOWNLOAD_SETTINGS_FEATURE,
-    FeatureConstants.EPHEMERAL_TAB_FEATURE,
     FeatureConstants.FEED_CARD_MENU_FEATURE,
     FeatureConstants.FEED_HEADER_MENU_FEATURE,
     FeatureConstants.FEED_SWIPE_REFRESH_FEATURE,
@@ -115,11 +115,11 @@ import java.lang.annotation.RetentionPolicy;
     FeatureConstants.READ_LATER_APP_MENU_BOOKMARKS_FEATURE,
     FeatureConstants.READ_LATER_APP_MENU_BOOKMARK_THIS_PAGE_FEATURE,
     FeatureConstants.READ_LATER_BOTTOM_SHEET_FEATURE,
-    FeatureConstants.READ_LATER_CONTEXT_MENU_FEATURE,
     FeatureConstants.REQUEST_DESKTOP_SITE_DEFAULT_ON_FEATURE,
     FeatureConstants.REQUEST_DESKTOP_SITE_EXCEPTIONS_GENERIC_FEATURE,
     FeatureConstants.REQUEST_DESKTOP_SITE_WINDOW_SETTING_FEATURE,
     FeatureConstants.RESTORE_TABS_ON_FRE_FEATURE,
+    FeatureConstants.SEND_TAB_TO_SELF_OMNIBOX,
     FeatureConstants.SHARED_HIGHLIGHTING_BUILDER_FEATURE,
     FeatureConstants.SHARED_HIGHLIGHTING_RECEIVER_FEATURE,
     FeatureConstants.SHARING_HUB_WEBNOTES_STYLIZE_FEATURE,
@@ -140,15 +140,9 @@ import java.lang.annotation.RetentionPolicy;
     FeatureConstants.TAB_SWITCHER_BUTTON_FEATURE,
     FeatureConstants.TAB_SWITCHER_BUTTON_SWITCH_INCOGNITO,
     FeatureConstants.THREE_DOT_MENU_BACK_BUTTON,
-    FeatureConstants.TRANSLATE_MENU_BUTTON_FEATURE,
-    FeatureConstants.VIDEO_TUTORIAL_NTP_CHROME_INTRO_FEATURE,
-    FeatureConstants.VIDEO_TUTORIAL_NTP_DOWNLOAD_FEATURE,
-    FeatureConstants.VIDEO_TUTORIAL_NTP_SEARCH_FEATURE,
-    FeatureConstants.VIDEO_TUTORIAL_NTP_SUMMARY_FEATURE,
-    FeatureConstants.VIDEO_TUTORIAL_NTP_VOICE_SEARCH_FEATURE,
-    FeatureConstants.VIDEO_TUTORIAL_TRY_NOW_FEATURE
-    // FEATURE_CONSTANTS_JAVA_STRING_DEF_END
+    FeatureConstants.TRANSLATE_MENU_BUTTON_FEATURE
     // keep-sorted end
+    // FEATURE_CONSTANTS_JAVA_STRING_DEF_END
 })
 @Retention(RetentionPolicy.SOURCE)
 @NullMarked
@@ -199,6 +193,7 @@ public @interface FeatureConstants {
     String ANDROID_BOTTOM_BAR_PROMO_DIALOG = "IPH_AndroidBottomBarPromoDialog";
 
     String ANDROID_TAB_DECLUTTER_FEATURE = "IPH_AndroidTabDeclutter";
+    String ANDROID_VERTICAL_TABS_NEW_LABEL = "IPH_AndroidVerticalTabsNewLabel";
     String ANDROID_VERTICAL_TABS_PROMO_FEATURE = "IPH_AndroidVerticalTabsPromo";
 
     String APP_RATING_PROMPT_FEATURE = "IPH_AppRatingPrompt";
@@ -271,8 +266,6 @@ public @interface FeatureConstants {
      * accessible through Downloads Home.
      */
     String DOWNLOAD_SETTINGS_FEATURE = "IPH_DownloadSettings";
-
-    String EPHEMERAL_TAB_FEATURE = "IPH_EphemeralTab";
 
     /** An IPH feature to show on a card menu on the FeedNewTabPage. */
     String FEED_CARD_MENU_FEATURE = "IPH_FeedCardMenu";
@@ -422,8 +415,6 @@ public @interface FeatureConstants {
 
     String READ_LATER_BOTTOM_SHEET_FEATURE = "IPH_ReadLaterBottomSheet";
 
-    String READ_LATER_CONTEXT_MENU_FEATURE = "IPH_ReadLaterContextMenu";
-
     /**
      * An IPH feature prompting user that they can find their recently closed tabs and windows in
      * the 'Recent tabs' surface.
@@ -441,6 +432,9 @@ public @interface FeatureConstants {
      * An IPH feature to inform users that tabs from another synced device can be restored on FRE.
      */
     String RESTORE_TABS_ON_FRE_FEATURE = "IPH_RestoreTabsOnFRE";
+
+    /** IPH for Send Tab to Self entry point in the omnibox long-press menu */
+    String SEND_TAB_TO_SELF_OMNIBOX = "IPH_SendTabToSelfOmnibox";
 
     /** An IPH feature to inform users about the link-to-text on selection share. */
     String SHARED_HIGHLIGHTING_BUILDER_FEATURE = "IPH_SharedHighlightingBuilder";
@@ -532,38 +526,5 @@ public @interface FeatureConstants {
 
     String TRANSLATE_MENU_BUTTON_FEATURE = "IPH_TranslateMenuButton";
 
-    /**
-     * An IPH feature to show a video tutorial card on NTP to educate about an introduction to
-     * chrome.
-     */
-    String VIDEO_TUTORIAL_NTP_CHROME_INTRO_FEATURE = "IPH_VideoTutorial_NTP_ChromeIntro";
-
-    /**
-     * An IPH feature to show a video tutorial card on NTP to educate about downloading in chrome.
-     */
-    String VIDEO_TUTORIAL_NTP_DOWNLOAD_FEATURE = "IPH_VideoTutorial_NTP_Download";
-
-    /**
-     * An IPH feature to show a video tutorial card on NTP to educate about how to search in chrome.
-     */
-    String VIDEO_TUTORIAL_NTP_SEARCH_FEATURE = "IPH_VideoTutorial_NTP_Search";
-
-    /**
-     * An IPH feature to show a video tutorial summary card on NTP that takes them to see the video
-     * tutorial list page.
-     */
-    String VIDEO_TUTORIAL_NTP_SUMMARY_FEATURE = "IPH_VideoTutorial_NTP_Summary";
-
-    /**
-     * An IPH feature to show a video tutorial card on NTP to educate about how to use voice search
-     * in chrome.
-     */
-    String VIDEO_TUTORIAL_NTP_VOICE_SEARCH_FEATURE = "IPH_VideoTutorial_NTP_VoiceSearch";
-
-    /**
-     * An IPH feature to show an appropriate help bubble when user clicks on Try Now button on video
-     * tutorial player.
-     */
-    String VIDEO_TUTORIAL_TRY_NOW_FEATURE = "IPH_VideoTutorial_TryNow";
     // FEATURE_CONSTANTS_JAVA_INTERFACE_END
 }

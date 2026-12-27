@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Sýna stafsetningu og málfræði</translation>
 <translation id="159359590073980872">Skyndiminni myndar</translation>
 <translation id="1601560923496285236">Virkja</translation>
-<translation id="1603914832182249871">(hulin)</translation>
 <translation id="1627276047960621195">Skráalýsingar</translation>
 <translation id="166278006618318542">Reiknirit opinbers lykils viðfangs</translation>
 <translation id="1682548588986054654">Nýr einkagluggi</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Hún stjórnar líka hvaða síða er sýnda þegar þú leitar í netfangasvæði í veffangsstiku.</translation>
 <translation id="174123615272205933">Sérsniðin</translation>
 <translation id="1744108098763830590">bakgrunnssíða</translation>
-<translation id="176587472219019965">&amp;Nýr gluggi</translation>
 <translation id="1769104665586091481">Opna hlekk í nýjum &amp;glugga</translation>
 <translation id="1779468444204342338">Lágmark prentara</translation>
 <translation id="1805822111539868586">Rannsaka</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Pappírsstærð</translation>
 <translation id="2322193970951063277">Hausar og fætur</translation>
 <translation id="2326931316514688470">&amp;Endurhlaða smáforrit</translation>
-<translation id="2327492829706409234">Virkja app</translation>
 <translation id="2348176352564285430">App: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Innan skamms verður þessi viðbót ekki studd}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Útskipting texta</translation>
 <translation id="265390580714150011">Gildi reits</translation>
 <translation id="2662876636500006917">Chrome vefverslun</translation>
-<translation id="2678063897982469759">Endurvirkja</translation>
 <translation id="2719936478972253983">Eftirfarandi kökur voru útilokaðar</translation>
 <translation id="2721037002783622288">&amp;Leita að mynd með <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Athuga málfræði og stafsetningu</translation>
 <translation id="2785873697295365461">Skráalýsingar</translation>
 <translation id="2825758591930162672">Opinber lykill viðfangs</translation>
-<translation id="2850541429955027218">Bæta við þema</translation>
 <translation id="2881076733170862447">Þegar þú smellir á viðbót</translation>
 <translation id="2889064240420137087">Opna hlekk með...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> gat ekki haft samband við þenna prentara. Athugaðu að prentarinn sé í gangi og reyndu svo aftur.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Veldu rótarmöppu viðbótar til þess að pakka. Til þess að uppfæra viðbót, veldu líka einkalyklaskrá til þess að endurnota.</translation>
 <translation id="3275778913554317645">Opna sem glugga</translation>
 <translation id="3280237271814976245">Vista &amp;sem...</translation>
-<translation id="3285322247471302225">Nýr &amp;flipi</translation>
 <translation id="329838636886466101">Laga</translation>
 <translation id="33022249435934718">GDI handtök</translation>
 <translation id="3303818374450886607">Afrit</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Til baka</translation>
 <translation id="3855441664322950881">Pakka viðbót inn</translation>
 <translation id="3858860766373142691">Heiti</translation>
+<translation id="3860292630623580294">(Prívat)</translation>
 <translation id="3861977424605124250">Birta við ræsingu</translation>
 <translation id="3867944738977021751">Vottorðsreitir</translation>
-<translation id="3905761538810670789">Laga app</translation>
-<translation id="3908501907586732282">Virkja viðbót</translation>
 <translation id="3909701002594999354">Sýna öll &amp;stjórntæki</translation>
 <translation id="3909791450649380159">Klipp&amp;a</translation>
-<translation id="3927932062596804919">Hafna</translation>
 <translation id="3936390757709632190">&amp;Opna hljóð í nýjum flipa</translation>
 <translation id="3943582379552582368">&amp;Til baka</translation>
 <translation id="3948116654032448504">&amp;Leita að <ph name="SEARCH_ENGINE" />mynd</translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Öppum og viðbótum getur aðeins verið breytt af stjórnanda (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Viðbót hefur breytt því hvaða síða er sýnd þegar þú opnar nýjan flipa.</translation>
 <translation id="4643612240819915418">&amp;Opna myndband í nýjum flipa</translation>
-<translation id="4644205769234414680">Leyfa í einkaham</translation>
 <translation id="4654801841330730814">Allar</translation>
 <translation id="4677772697204437347">GPU minni</translation>
 <translation id="4681930562518940301">Opna upphaflega &amp;mynd í nýjum flipa</translation>
@@ -244,7 +235,7 @@
 <translation id="4840096453115567876">Viltu samt loka einkaviðmóti?</translation>
 <translation id="4885692421645694729">Þessi viðbót er ekki með aðgang að síðum</translation>
 <translation id="488785315393301722">Sýna frekari upplýsingar</translation>
-<translation id="4895799941222633551">Búa til &amp; flýtileið...</translation>
+<translation id="4895799941222633551">Búa til &amp;flýtival...</translation>
 <translation id="4912643508233590958">Vakning úr dvala</translation>
 <translation id="49265687513387605">Get ekki varpað skjá. Athugaðu hvort þú eigir eftir að staðfesta skjávörpun.</translation>
 <translation id="4927753642311223124">Hér er ekkert að sjá, haldið áfram.</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Síður</translation>
 <translation id="49896407730300355">Snúa r&amp;rangsælis</translation>
 <translation id="4989966318180235467">Rannsaka &amp;bakgrunnssíðu</translation>
-<translation id="5027562294707732951">Bæta við viðbót</translation>
 <translation id="5039804452771397117">Leyfa</translation>
 <translation id="5057110919553308744">Þegar þú smellir á viðbót</translation>
 <translation id="5059526285558225588">Veldu hverju þú deilir</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Engin</translation>
 <translation id="5370819323174483825">&amp;Endurhlaða</translation>
 <translation id="5398572795982417028">Bil síðna nær út fyrir fjölda síðna, skorðast við <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Búa til &amp; flýtileið...</translation>
 <translation id="5425042808445046667">Halda áfram niðurhali</translation>
 <translation id="5427459444770871191">Snúa &amp;réttsælis</translation>
 <translation id="5431318178759467895">Litur</translation>
-<translation id="5485102783864353244">Bæta við smáforriti</translation>
 <translation id="5486561344817861625">Líkja eftir endurræsingu vafra</translation>
 <translation id="5509693895992845810">Vista &amp;sem...</translation>
 <translation id="5542132724887566711">Sniðmát</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Opna í <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Vista lykilorðið þitt</translation>
 <translation id="6691936601825168937">&amp;Áfram</translation>
+<translation id="6777775718361680843">Leyfa í einkaham</translation>
 <translation id="6786747875388722282">Viðbætur</translation>
 <translation id="6787839852456839824">Flýtilyklar</translation>
 <translation id="6812841287760418429">Geyma breytingar</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Opna hlekk í nýjum &amp;flipa</translation>
 <translation id="6892812721183419409">Opna hlekk sem <ph name="USER" /></translation>
 <translation id="6900284862687837908">Bakgrunnsforrit: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Stjórna viðbótum</translation>
 <translation id="6945221475159498467">Veljið</translation>
 <translation id="6955446738988643816">Rannsaka sprettiglugga</translation>
-<translation id="6970856801391541997">Prenta ákveðnar síður</translation>
 <translation id="6991665348624301627">Velja áfangastað</translation>
 <translation id="7005848115657603926">Óskiljanlegt bil síðna, notið <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Spássíða niðri</translation>
@@ -428,6 +415,7 @@ Geymdu lyklaskrána þína á öruggum stað. Þú munt þurfa á henni að hald
         =1 {# bókamerki}
         other {# bókamerki}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />kB</translation>
+<translation id="8137559199583651773">Sýsla með viðbætur</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {Niðurhal í gangi} other {Niðurhöl í gangi}}</translation>
 <translation id="8230134520748321204">Vista lykilorð fyrir <ph name="ORIGIN" />?</translation>
@@ -481,7 +469,6 @@ Geymdu lyklaskrána þína á öruggum stað. Þú munt þurfa á henni að hald
 <translation id="9170848237812810038">&amp;Afturkalla</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" bætt við</translation>
 <translation id="9218430445555521422">Setja sem sjálfgefið</translation>
-<translation id="93766956588638423">Laga viðbót</translation>
 <translation id="961012016278832836">Microsoft Edge (gömul útgáfa)</translation>
 <translation id="961856697154696964">Eyða sögu vafranotkunar</translation>
 <translation id="994289308992179865">&amp;Endurtaka</translation>

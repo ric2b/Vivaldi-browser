@@ -20,9 +20,11 @@ android_library("support_lib_glue_java") {
     "java/src/org/chromium/support_lib_glue/SupportLibServiceWorkerClientAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibServiceWorkerControllerAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibServiceWorkerSettingsAdapter.java",
+    "java/src/org/chromium/support_lib_glue/SupportLibSharedArrayBufferAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibSpeculativeLoadingParametersAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibStartUpResult.java",
     "java/src/org/chromium/support_lib_glue/SupportLibTracingControllerAdapter.java",
+    "java/src/org/chromium/support_lib_glue/SupportLibWebContentAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebMessageAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebMessageCallbackAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebMessageListenerAdapter.java",
@@ -32,6 +34,7 @@ android_library("support_lib_glue_java") {
     "java/src/org/chromium/support_lib_glue/SupportLibWebSettingsAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebSettingsNoOpAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebStorageAdapter.java",
+    "java/src/org/chromium/support_lib_glue/SupportLibWebSurfaceAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebViewBackForwardCacheSettingsAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebViewBuilderAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebViewChromium.java",
@@ -44,6 +47,7 @@ android_library("support_lib_glue_java") {
     "java/src/org/chromium/support_lib_glue/SupportLibWebViewRendererAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebViewRendererClientAdapter.java",
     "java/src/org/chromium/support_lib_glue/SupportLibWebkitToCompatConverterAdapter.java",
+    "java/src/org/chromium/support_lib_glue/WebContentBuilder.java",
   ]
 
   deps = [
@@ -59,6 +63,7 @@ android_library("support_lib_glue_java") {
     "//components/js_injection/common:enum_mojom_java",
     "//components/webauthn/android:java",
     "//content/public/android:content_java",
+    "//third_party/android_deps:org_jspecify_jspecify_java",
     "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/androidx:androidx_core_core_java",
     "//ui/android:ui_no_recycler_view_java",

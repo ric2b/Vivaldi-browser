@@ -328,10 +328,12 @@ class ResourceTableTests : public DawnTest {
         EXPECT_BUFFER_U32_RANGE_EQ(expectedU32.data(), resultBuffer, 0, expectedU32.size());
     }
 
-    // For each table in `cases`, sets the `table` and dipatches on a render pass/bundle encoder,
-    // and validates that each `table` has a texture_2d<u32> iff the `expected` has a value, and
-    // that the textures have the expected value, if any.
-    void TestHasU8BindingsRender(std::vector<TableAndExpected> cases, bool useRenderBundles) {
+    // Sets the `table` and dipatches on a render pass/bundle encoder, and validates that `table`
+    // has a texture_2d<u32> iff `expected` has a value, and that the textures have the expected
+    // value, if any.
+    void TestHasU8BindingsRender(wgpu::ResourceTable table,
+                                 std::vector<std::optional<uint8_t>> expected,
+                                 bool useRenderBundles = false) {
         wgpu::ShaderModule module = utils::CreateShaderModule(device, R"(
             enable chromium_experimental_resource_table;
 
@@ -340,31 +342,20 @@ class ResourceTableTests : public DawnTest {
             }
 
             @group(0) @binding(0) var<storage, read_write> results : array<u32>;
-            struct Immediates {
-                resourceCount : u32,
-                offset : u32,
-            }
-            var<immediate> immediates : Immediates;
+            var<immediate> resourceCount : u32;
 
             @fragment fn main() -> @location(0) vec4f {
-                for (var i = 0u; i < immediates.resourceCount; i++) {
+                for (var i = 0u; i < resourceCount; i++) {
                     if !hasResource<texture_2d<u32>>(i) {
-                        results[immediates.offset + i] = 0xBEEF;
+                        results[i] = 0xBEEF;
                     } else {
                         let tex = getResource<texture_2d<u32>>(i);
-                        results[immediates.offset + i] = textureLoad(tex, vec2(0), 0).x;
+                        results[i] = textureLoad(tex, vec2(0), 0).x;
                     }
                 }
                 return vec4();
             }
         )");
-
-        // Make the result buffer large enough for all cases
-        size_t resultSize = 0;
-        for (auto& [table, expected] : cases) {
-            ASSERT_EQ(table.GetSize(), expected.size());
-            resultSize += expected.size();
-        }
 
         wgpu::BindGroupLayout resultBGL = utils::MakeBindGroupLayout(
             device, {{0, wgpu::ShaderStage::Fragment, wgpu::BufferBindingType::Storage}});
@@ -382,7 +373,7 @@ class ResourceTableTests : public DawnTest {
         // Create the result buffer.
         wgpu::BufferDescriptor bDesc = {
             .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
-            .size = sizeof(uint32_t) * resultSize,
+            .size = sizeof(uint32_t) * expected.size(),
         };
         wgpu::Buffer resultBuffer = device.CreateBuffer(&bDesc);
         wgpu::BindGroup resultBG = utils::MakeBindGroup(device, resultBGL, {{0, resultBuffer}});
@@ -391,37 +382,29 @@ class ResourceTableTests : public DawnTest {
         auto rp = utils::CreateBasicRenderPass(device, 1, 1);
         wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
         wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp.renderPassInfo);
+        pass.SetResourceTable(table);
 
         if (useRenderBundles) {
             utils::ComboRenderBundleEncoderDescriptor desc = {};
+            desc.SetUsesResourceTable();
             desc.colorFormatCount = 1;
             desc.cColorFormats[0] = rp.colorFormat;
             wgpu::RenderBundleEncoder rbe = device.CreateRenderBundleEncoder(&desc);
 
-            uint32_t offset = 0;
-            for (auto& [table, expected] : cases) {
-                uint32_t immediates[] = {table.GetSize(), offset};
-                rbe.SetResourceTable(table);
-                rbe.SetImmediates(0, &immediates, sizeof(immediates));
-                rbe.SetBindGroup(0, resultBG);
-                rbe.SetPipeline(testPipeline);
-                rbe.Draw(1);
-                offset += expected.size();
-            }
+            uint32_t immediates = table.GetSize();
+            rbe.SetImmediates(0, &immediates, sizeof(immediates));
+            rbe.SetBindGroup(0, resultBG);
+            rbe.SetPipeline(testPipeline);
+            rbe.Draw(1);
 
             wgpu::RenderBundle bundle = rbe.Finish();
             pass.ExecuteBundles(1, &bundle);
         } else {
-            uint32_t offset = 0;
-            for (auto& [table, expected] : cases) {
-                uint32_t immediates[] = {table.GetSize(), offset};
-                pass.SetResourceTable(table);
-                pass.SetImmediates(0, &immediates, sizeof(immediates));
-                pass.SetBindGroup(0, resultBG);
-                pass.SetPipeline(testPipeline);
-                pass.Draw(1);
-                offset += expected.size();
-            }
+            uint32_t immediates = table.GetSize();
+            pass.SetImmediates(0, &immediates, sizeof(immediates));
+            pass.SetBindGroup(0, resultBG);
+            pass.SetPipeline(testPipeline);
+            pass.Draw(1);
         }
         pass.End();
 
@@ -430,26 +413,19 @@ class ResourceTableTests : public DawnTest {
 
         // Check we have the expected results.
         std::vector<uint32_t> expectedU32;
-        for (auto& [_, expected] : cases) {
-            for (auto optValue : expected) {
-                expectedU32.push_back(optValue ? *optValue : 0xBEEFu);
-            }
+        for (auto optValue : expected) {
+            expectedU32.push_back(optValue ? *optValue : 0xBEEFu);
         }
 
         EXPECT_BUFFER_U32_RANGE_EQ(expectedU32.data(), resultBuffer, 0, expectedU32.size());
     }
 
     // Convenience that tests cases using compute, render, and render bundle encoders
-    void TestHasU8BindingsAll(std::vector<TableAndExpected> cases) {
-        TestHasU8BindingsCompute(cases);
-        TestHasU8BindingsRender(cases, true);
-        TestHasU8BindingsRender(cases, false);
-    }
-
-    // Convenience for single table
     void TestHasU8BindingsAll(wgpu::ResourceTable table,
                               std::vector<std::optional<uint8_t>> expected) {
-        TestHasU8BindingsAll({{table, expected}});
+        TestHasU8BindingsCompute({{table, expected}});
+        TestHasU8BindingsRender(table, expected, true);
+        TestHasU8BindingsRender(table, expected, false);
     }
 
     // Creates a sampler by address mode
@@ -1539,9 +1515,6 @@ TEST_P(ResourceTableTests, HasResourceOOBIsFalse) {
 // test (that's for the CTS) but tries to check a few different interesting cases (MS, DS, Cube, 2D
 // array).
 TEST_P(ResourceTableTests, DefaultBindingsAreZeroAndSizeOne) {
-    // TODO(crbug.com/385158827): Fails on older WARP 10.0.19041.5794
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     // Create the test pipeline
     wgpu::ShaderModule module = utils::CreateShaderModule(device, R"(
         enable chromium_experimental_resource_table;
@@ -2143,7 +2116,7 @@ TEST_P(ResourceTableTests, AddUniqueSamplersOverLimit) {
         if (shouldSucceed) {
             queue.Submit(1, &commands);
         } else {
-            ASSERT_DEVICE_ERROR(queue.Submit(1, &commands));
+            EXPECT_DEVICE_LOSS(queue.Submit(1, &commands));
         }
     };
 
@@ -2510,9 +2483,6 @@ TEST_P(ResourceTableTests, RemoveThenAddTextureMultipleInSameSlot) {
 
 // Check that zero-initialization of the resources happens implicitly
 TEST_P(ResourceTableTests, ImplicitZeroInit) {
-    // TODO(crbug.com/385158827): Fails on older WARP 10.0.19041.5794
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     // Create the pipeline reading back from the texture.
     wgpu::ShaderModule module = utils::CreateShaderModule(device, R"(
         enable chromium_experimental_resource_table;
@@ -2711,9 +2681,6 @@ TEST_P(ResourceTableTests, UpdateAfterRemoveRequiresGPUIsFinished_ErrorBindGroup
 
 // Check that Update and Insert make the new binding visible in the resource table.
 TEST_P(ResourceTableTests, UpdateAndInsertMakeBindingVisible) {
-    // TODO(crbug.com/385158827): Fails on older WARP 10.0.19041.5794
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     wgpu::ResourceTable table = MakeResourceTable(2);
 
     // Before we do anything, the table has no valid entries.
@@ -2733,9 +2700,6 @@ TEST_P(ResourceTableTests, UpdateAndInsertMakeBindingVisible) {
 // Check that Remove instantly makes the binding not visible, both for entries added with
 // Update and Insert.
 TEST_P(ResourceTableTests, RemoveMakeBindingInvalid) {
-    // TODO(crbug.com/385158827): Fails on older WARP 10.0.19041.5794
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     // Fill a resource table with both Update and Insert.
     wgpu::ResourceTable table = MakeResourceTable(2);
 
@@ -2757,9 +2721,6 @@ TEST_P(ResourceTableTests, RemoveMakeBindingInvalid) {
 
 // Check that removing a binding and adding a different one works.
 TEST_P(ResourceTableTests, ReplaceBinding) {
-    // TODO(crbug.com/385158827): Fails on older WARP 10.0.19041.5794
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     // Create the test resource table.
     wgpu::ResourceTable table = MakeResourceTable(1);
     wgpu::BindingResource resource = {.textureView = MakeU8View(19)};
@@ -2780,9 +2741,6 @@ TEST_P(ResourceTableTests, ReplaceBinding) {
 
 // Check that removing a binding and adding it back works.
 TEST_P(ResourceTableTests, ReplaceWithSameBinding) {
-    // TODO(crbug.com/385158827): Fails on older WARP 10.0.19041.5794
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
     // Create the test resource table.
     wgpu::ResourceTable table = MakeResourceTable(1);
     wgpu::BindingResource resource = {.textureView = MakeU8View(19)};
@@ -2800,12 +2758,8 @@ TEST_P(ResourceTableTests, ReplaceWithSameBinding) {
     TestHasU8BindingsAll(table, {{19}});
 }
 
-// Check that setting multiple resource table, on per dispatch/draw/executebundle, on a single pass
-// works.
-TEST_P(ResourceTableTests, SinglePassMultipleResourceTables) {
-    // TODO(crbug.com/385158827): Fails on older WARP 10.0.19041.5794
-    DAWN_SUPPRESS_TEST_IF(IsWARP());
-
+// Check that setting multiple resource table, on per dispatch, on a single pass works.
+TEST_P(ResourceTableTests, SingleComputePassMultipleResourceTables) {
     std::vector<wgpu::BindingResource> resources;
 
     wgpu::ResourceTable table0 = MakeResourceTable(2);
@@ -2834,9 +2788,9 @@ TEST_P(ResourceTableTests, SinglePassMultipleResourceTables) {
     auto case1 = TableAndExpected(table1, {{27, {}, 29}});
     auto case2 = TableAndExpected(table2, {{37, 38, {}, 40}});
 
-    TestHasU8BindingsAll({case0, case1, case2});
-    TestHasU8BindingsAll({case1, case0, case2});
-    TestHasU8BindingsAll({case2, case1, case0});
+    TestHasU8BindingsCompute({case0, case1, case2});
+    TestHasU8BindingsCompute({case1, case0, case2});
+    TestHasU8BindingsCompute({case2, case1, case0});
 }
 
 // Check that logic to dirty or reuse VkDescriptorSet takes into account the resource table in the
@@ -2922,7 +2876,6 @@ TEST_P(ResourceTableTests, SwitchUseResourceTableAndNot) {
     pass.Draw(1);
     resultIndex++;
 
-    // Switch to using the resource table.
     pass.SetPipeline(resourceTablePipeline);
     pass.SetImmediates(0, &resultIndex, sizeof(resultIndex));
     pass.Draw(1);
@@ -2943,14 +2896,362 @@ TEST_P(ResourceTableTests, SwitchUseResourceTableAndNot) {
     EXPECT_BUFFER_U32_EQ(42, resultBuffer, 8);
 }
 
+DAWN_INSTANTIATE_TEST(ResourceTableTests, D3D12Backend(), MetalBackend(), VulkanBackend());
+
+// Test that a resource used in a bindful way outside of a usage scope will get correctly barriered
+// the next time it is used in a resource table.
+enum class BindlessReadKind {
+    Compute,
+    Render,
+};
+std::ostream& operator<<(std::ostream& os, BindlessReadKind read) {
+    switch (read) {
+        case BindlessReadKind::Compute:
+            return (os << "Compute");
+        case BindlessReadKind::Render:
+            return (os << "Render");
+    }
+}
+
+enum class BindfulWriteKind {
+    Render,
+    Copy,
+    RenderStorage,
+    ComputeStorage,
+};
+std::ostream& operator<<(std::ostream& os, BindfulWriteKind write) {
+    switch (write) {
+        case BindfulWriteKind::Render:
+            return (os << "Render");
+        case BindfulWriteKind::Copy:
+            return (os << "Copy");
+        case BindfulWriteKind::RenderStorage:
+            return (os << "RenderStorage");
+        case BindfulWriteKind::ComputeStorage:
+            return (os << "ComputeStorage");
+    }
+}
+
+DAWN_TEST_PARAM_STRUCT(BindfulInteractionParams, BindlessReadKind, BindfulWriteKind);
+
+class ResourceTableBindfulInteractionTests : public DawnTestWithParams<BindfulInteractionParams> {
+  protected:
+    void SetUp() override {
+        DawnTestWithParams<BindfulInteractionParams>::SetUp();
+        DAWN_TEST_UNSUPPORTED_IF(
+            !SupportsFeatures({wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable}));
+
+        // Swiftshader doesn't support variable count descriptor sets used in draw operations. In
+        // vk::DescriptorSet::ParseDescriptors it iterates over all the descriptors to prep various
+        // things but iterates over the whole size defined in the vkDescriptorSetLayout instead of
+        // taking into account the variable count.
+        DAWN_SUPPRESS_TEST_IF(IsSwiftshader());
+    }
+
+    std::vector<wgpu::FeatureName> GetRequiredFeatures() override {
+        if (SupportsFeatures({wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable})) {
+            return {wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable};
+        }
+        return {};
+    }
+
+    void DoTest(BindlessReadKind read, BindfulWriteKind write) {
+        switch (read) {
+            case BindlessReadKind::Compute:
+                DoComputeTest(write);
+                break;
+            case BindlessReadKind::Render:
+                DoRenderTest(write);
+                break;
+        }
+    }
+
+  private:
+    // Makes the texture that we'll use for the test and put it in a single-entry ResourceTable.
+    std::pair<wgpu::Texture, wgpu::ResourceTable> CreateTestTextureAndTable(BindfulWriteKind write,
+                                                                            uint32_t initialValue) {
+        // Create and initialize the texture.
+        wgpu::TextureDescriptor tDesc = {
+            .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst |
+                     TextureUsageForWriteKind(write),
+            .size = {1, 1},
+            .format = wgpu::TextureFormat::R32Uint,
+        };
+        wgpu::Texture texture = device.CreateTexture(&tDesc);
+
+        wgpu::TexelCopyTextureInfo srcInfo = utils::CreateTexelCopyTextureInfo(texture);
+        wgpu::TexelCopyBufferLayout dstInfo = {};
+        wgpu::Extent3D copySize = {1, 1, 1};
+        queue.WriteTexture(&srcInfo, &initialValue, sizeof(initialValue), &dstInfo, &copySize);
+
+        // Create and initialize the resource table.
+        wgpu::ResourceTableDescriptor tableDesc;
+        tableDesc.size = 1;
+        wgpu::ResourceTable table = device.CreateResourceTable(&tableDesc);
+
+        wgpu::TextureViewDescriptor vDesc = {.usage = wgpu::TextureUsage::TextureBinding};
+        wgpu::BindingResource resource = {.textureView = texture.CreateView(&vDesc)};
+        EXPECT_EQ(wgpu::Status::Success, table.Update(0, &resource));
+
+        return {std::move(texture), std::move(table)};
+    }
+
+    void DoComputeTest(BindfulWriteKind write) {
+        auto [texture, table] = CreateTestTextureAndTable(write, 0xBEEFu);
+
+        // Pipeline that writes the getResource<>(0)'s content in the result buffer.
+        wgpu::ComputePipelineDescriptor pDesc;
+        pDesc.compute.module = utils::CreateShaderModule(device, R"(
+            enable chromium_experimental_resource_table;
+
+            @group(0) @binding(0) var<storage, read_write> result : u32;
+            @compute @workgroup_size(1) fn main() {
+                let tex = getResource<texture_2d<u32>>(0);
+                result = textureLoad(tex, vec2(0), 0).x;
+            }
+        )");
+        wgpu::ComputePipeline pipeline = device.CreateComputePipeline(&pDesc);
+
+        // The result storage buffer and BindGroup.
+        wgpu::BufferDescriptor bDesc = {
+            .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
+            .size = sizeof(uint32_t) * 2,
+        };
+        wgpu::Buffer beefBuffer = device.CreateBuffer(&bDesc);
+        wgpu::Buffer cafeBuffer = device.CreateBuffer(&bDesc);
+
+        // Sample the texture bindlessly, write to it bindfully, then sample bindlessly again.
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+
+        {
+            wgpu::BindGroup resultBG =
+                utils::MakeBindGroup(device, pipeline.GetBindGroupLayout(0), {{0, beefBuffer}});
+
+            wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+            pass.SetBindGroup(0, resultBG);
+            pass.SetResourceTable(table);
+            pass.SetPipeline(pipeline);
+
+            pass.DispatchWorkgroups(1);
+            pass.End();
+        }
+
+        EncodeBindfulWrite(encoder, texture, write, 0xCAFEu);
+
+        {
+            wgpu::BindGroup resultBG =
+                utils::MakeBindGroup(device, pipeline.GetBindGroupLayout(0), {{0, cafeBuffer}});
+
+            wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+            pass.SetBindGroup(0, resultBG);
+            pass.SetResourceTable(table);
+            pass.SetPipeline(pipeline);
+
+            pass.DispatchWorkgroups(1);
+            pass.End();
+        }
+
+        wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+
+        // Check results
+        EXPECT_BUFFER_U32_EQ(0xBEEFu, beefBuffer, 0);
+        EXPECT_BUFFER_U32_EQ(0xCAFEu, cafeBuffer, 0);
+    }
+
+    void DoRenderTest(BindfulWriteKind write) {
+        auto [texture, table] = CreateTestTextureAndTable(write, 0xBEEFu);
+
+        // Pipeline that writes the getResource<>(0)'s content at an offset in a storage buffer.
+        wgpu::ShaderModule module = utils::CreateShaderModule(device, R"(
+            enable chromium_experimental_resource_table;
+
+            @vertex fn vs() -> @builtin(position) vec4f {
+                return vec4f(0, 0, 0.5, 0.5);
+            }
+            @fragment fn fs() -> @location(0) u32 {
+                let tex = getResource<texture_2d<u32>>(0);
+                return textureLoad(tex, vec2(0), 0).x;
+            }
+        )");
+
+        utils::ComboRenderPipelineDescriptor pDesc;
+        pDesc.vertex.module = module;
+        pDesc.cFragment.module = module;
+        pDesc.primitive.topology = wgpu::PrimitiveTopology::PointList;
+        pDesc.cTargets[0].format = wgpu::TextureFormat::R32Uint;
+        wgpu::RenderPipeline pipeline = device.CreateRenderPipeline(&pDesc);
+
+        // Sample the texture bindlessly, write to it bindfully, then sample bindlessly again.
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+
+        wgpu::Texture beefTexture;
+        {
+            utils::BasicRenderPass rp =
+                utils::CreateBasicRenderPass(device, 1, 1, wgpu::TextureFormat::R32Uint);
+            beefTexture = rp.color;
+
+            wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp.renderPassInfo);
+            pass.SetResourceTable(table);
+            pass.SetPipeline(pipeline);
+            pass.Draw(1);
+            pass.End();
+        }
+
+        EncodeBindfulWrite(encoder, texture, write, 0xCAFEu);
+
+        wgpu::Texture cafeTexture;
+        {
+            utils::BasicRenderPass rp =
+                utils::CreateBasicRenderPass(device, 1, 1, wgpu::TextureFormat::R32Uint);
+            cafeTexture = rp.color;
+
+            wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp.renderPassInfo);
+            pass.SetResourceTable(table);
+            pass.SetPipeline(pipeline);
+            pass.Draw(1);
+            pass.End();
+        }
+
+        wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+
+        // Check results
+        EXPECT_PIXEL_U32_EQ(uint32_t{0xBEEF}, beefTexture, 0, 0);
+        EXPECT_PIXEL_U32_EQ(uint32_t{0xCAFE}, cafeTexture, 0, 0);
+    }
+
+    wgpu::TextureUsage TextureUsageForWriteKind(BindfulWriteKind kind) {
+        switch (kind) {
+            case BindfulWriteKind::Render:
+                return wgpu::TextureUsage::RenderAttachment;
+            case BindfulWriteKind::Copy:
+                return wgpu::TextureUsage::CopyDst;
+            case BindfulWriteKind::ComputeStorage:
+            case BindfulWriteKind::RenderStorage:
+                return wgpu::TextureUsage::StorageBinding;
+        }
+    }
+
+    void EncodeBindfulWrite(wgpu::CommandEncoder encoder,
+                            wgpu::Texture texture,
+                            BindfulWriteKind kind,
+                            uint32_t value) {
+        switch (kind) {
+            case BindfulWriteKind::Render:
+                EncodeBindfulRender(encoder, texture, value);
+                break;
+            case BindfulWriteKind::Copy:
+                EncodeBindfulCopy(encoder, texture, value);
+                break;
+            case BindfulWriteKind::RenderStorage:
+                EncodeBindfulRenderStorageWrite(encoder, texture, value);
+                break;
+            case BindfulWriteKind::ComputeStorage:
+                EncodeBindfulComputeStorageWrite(encoder, texture, value);
+                break;
+        }
+    }
+
+    void EncodeBindfulRender(wgpu::CommandEncoder encoder, wgpu::Texture texture, uint32_t value) {
+        wgpu::RenderPassColorAttachment attachment{
+            .view = texture.CreateView(),
+            .loadOp = wgpu::LoadOp::Clear,
+            .storeOp = wgpu::StoreOp::Store,
+            .clearValue = {.r = static_cast<double>(value)},
+        };
+        wgpu::RenderPassDescriptor passDesc{
+            .colorAttachmentCount = 1,
+            .colorAttachments = &attachment,
+        };
+        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&passDesc);
+        pass.End();
+    }
+
+    void EncodeBindfulCopy(wgpu::CommandEncoder encoder, wgpu::Texture texture, uint32_t value) {
+        wgpu::Buffer srcBuffer =
+            utils::CreateBufferFromData(device, wgpu::BufferUsage::CopySrc, {value});
+
+        wgpu::TexelCopyTextureInfo dstInfo = {.texture = texture};
+        wgpu::TexelCopyBufferInfo srcInfo = {.buffer = srcBuffer};
+        wgpu::Extent3D copySize = {1, 1};
+        encoder.CopyBufferToTexture(&srcInfo, &dstInfo, &copySize);
+    }
+
+    void EncodeBindfulRenderStorageWrite(wgpu::CommandEncoder encoder,
+                                         wgpu::Texture texture,
+                                         uint32_t value) {
+        wgpu::ShaderModule module = utils::CreateShaderModule(device, R"(
+            @vertex fn vs() -> @builtin(position) vec4f {
+                return vec4f(0, 0, 0.5, 0.5);
+            }
+            @group(0) @binding(0) var dst : texture_storage_2d<r32uint, write>;
+            var<immediate> value : u32;
+            @fragment fn fs() -> @location(0) vec4f {
+                textureStore(dst, vec2i(0, 0), vec4u(value, 0, 0, 0));
+                return vec4f();
+            }
+        )");
+
+        utils::ComboRenderPipelineDescriptor pDesc;
+        pDesc.vertex.module = module;
+        pDesc.cFragment.module = module;
+        pDesc.primitive.topology = wgpu::PrimitiveTopology::PointList;
+        wgpu::RenderPipeline pipeline = device.CreateRenderPipeline(&pDesc);
+
+        wgpu::BindGroup bg = utils::MakeBindGroup(device, pipeline.GetBindGroupLayout(0),
+                                                  {{0, texture.CreateView()}});
+
+        auto rp = utils::CreateBasicRenderPass(device, 1, 1);
+        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp.renderPassInfo);
+        pass.SetPipeline(pipeline);
+        pass.SetBindGroup(0, bg);
+        pass.SetImmediates(0, &value, sizeof(value));
+        pass.Draw(1);
+        pass.End();
+    }
+
+    void EncodeBindfulComputeStorageWrite(wgpu::CommandEncoder encoder,
+                                          wgpu::Texture texture,
+                                          uint32_t value) {
+        wgpu::ComputePipelineDescriptor csDesc;
+        csDesc.compute.module = utils::CreateShaderModule(device, R"(
+            @group(0) @binding(0) var dst : texture_storage_2d<r32uint, write>;
+            var<immediate> value : u32;
+            @compute @workgroup_size(1) fn cs() {
+                textureStore(dst, vec2i(0, 0), vec4u(value, 0, 0, 0));
+            }
+        )");
+        wgpu::ComputePipeline pipeline = device.CreateComputePipeline(&csDesc);
+
+        wgpu::BindGroup bg = utils::MakeBindGroup(device, pipeline.GetBindGroupLayout(0),
+                                                  {{0, texture.CreateView()}});
+
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        pass.SetPipeline(pipeline);
+        pass.SetBindGroup(0, bg);
+        pass.SetImmediates(0, &value, sizeof(value));
+        pass.DispatchWorkgroups(1);
+        pass.End();
+    }
+};
+
+TEST_P(ResourceTableBindfulInteractionTests, Test) {
+    DoTest(GetParam().mBindlessReadKind, GetParam().mBindfulWriteKind);
+}
+
+DAWN_INSTANTIATE_TEST_P(ResourceTableBindfulInteractionTests,
+                        {D3D12Backend(), MetalBackend(), VulkanBackend()},
+                        {BindlessReadKind::Render, BindlessReadKind::Compute},
+                        {BindfulWriteKind::Render, BindfulWriteKind::Copy,
+                         BindfulWriteKind::ComputeStorage, BindfulWriteKind::RenderStorage});
+
 // TODO(479179409): Add tests for dynamic validation of filterability
 //   - BGL has tex2d, shader has tex1d, swap in default tex1d
 //   - BGL has sampler_comparison, shader has sampler, swap in sampler
 //   - BGL has unfilterable texture and filtering sampler, swap sampler to non_filternig
 //   - BGL has unfilterable texture, bind-less filtering sampler, swap texture
 //   - bind-less unfilterable texture, BGL has filtering sampler, swap sampler
-
-DAWN_INSTANTIATE_TEST(ResourceTableTests, D3D12Backend(), MetalBackend(), VulkanBackend());
 
 }  // anonymous namespace
 }  // namespace dawn

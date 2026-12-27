@@ -46,22 +46,23 @@ SenderImpl::SenderImpl(Environment& environment,
       sender_report_builder_(rtcp_session_),
       rtp_packetizer_(rtp_payload_type,
                       config.sender_ssrc,
-                      packet_router_.max_packet_size()),
+                      packet_router_->max_packet_size()),
       rtp_timebase_(config.rtp_timebase),
       crypto_(config.aes_secret_key, config.aes_iv_mask),
       statistics_dispatcher_(environment),
-      target_playout_delay_(config.target_playout_delay) {
+      target_playout_delay_(config.target_playout_delay),
+      now_(environment.now_function()) {
   OSP_CHECK_NE(rtcp_session_.sender_ssrc(), rtcp_session_.receiver_ssrc());
   OSP_CHECK_GT(rtp_timebase_, 0);
   OSP_CHECK_GT(target_playout_delay_, milliseconds::zero());
 
   pending_sender_report_.reference_time = SenderPacketRouter::kNever;
 
-  packet_router_.OnSenderCreated(rtcp_session_.receiver_ssrc(), this);
+  packet_router_->OnSenderCreated(rtcp_session_.receiver_ssrc(), this);
 }
 
 SenderImpl::~SenderImpl() {
-  packet_router_.OnSenderDestroyed(rtcp_session_.receiver_ssrc());
+  packet_router_->OnSenderDestroyed(rtcp_session_.receiver_ssrc());
 }
 
 void SenderImpl::SetObserver(openscreen::cast::Sender::Observer* observer) {
@@ -80,6 +81,7 @@ Clock::duration SenderImpl::GetInFlightMediaDuration(
   }
 
   const PendingFrameSlot& oldest_slot = get_slot_for(checkpoint_frame_id_ + 1);
+
   // Note: The oldest slot's frame cannot have been canceled because the
   // protocol does not allow ACK'ing this particular frame without also moving
   // the checkpoint forward. See "CST2 feedback" discussion in rtp_defines.h.
@@ -90,6 +92,9 @@ Clock::duration SenderImpl::GetInFlightMediaDuration(
 }
 
 Clock::duration SenderImpl::GetMaxInFlightMediaDuration() const {
+  if (config_.max_in_flight_media_duration) {
+    return config_.max_in_flight_media_duration.value();
+  }
   // The Sender keeps only enough media in-flight to drive the loss-detection
   // and retransmit feedback loop, which takes on the order of two network
   // round-trips (one to detect a loss via NACK, one to retransmit). A small
@@ -162,8 +167,16 @@ openscreen::cast::Sender::EnqueueFrameResult SenderImpl::EnqueueFrame(
 
   // Check whether enqueuing the frame would exceed the current maximum media
   // duration limit.
-  if (GetInFlightMediaDuration(frame.rtp_timestamp) >
-      GetMaxInFlightMediaDuration()) {
+  const auto in_flight_duration = GetInFlightMediaDuration(frame.rtp_timestamp);
+  const auto max_duration = GetMaxInFlightMediaDuration();
+  if (in_flight_duration > max_duration) {
+    OSP_LOG_WARN << "MAX_DURATION_IN_FLIGHT check failed: frame_id="
+                 << frame.frame_id
+                 << ", in_flight_duration=" << in_flight_duration
+                 << ", max_duration=" << max_duration
+                 << ", target_playout_delay=" << target_playout_delay_
+                 << ", round_trip_time=" << round_trip_time_
+                 << ", SSRC=" << config_.sender_ssrc;
     return MAX_DURATION_IN_FLIGHT;
   }
 
@@ -187,6 +200,7 @@ openscreen::cast::Sender::EnqueueFrameResult SenderImpl::EnqueueFrame(
       static_cast<size_t>(last_enqueued_frame_id_ - checkpoint_frame_id_));
   if (slot.frame->dependency == EncodedFrame::Dependency::kKeyFrame) {
     last_enqueued_key_frame_id_ = slot.frame->frame_id;
+    last_enqueued_key_frame_time_ = now_();
   }
   TRACE_FLOW_STEP(TraceCategory::kSender, "Frame.Enqueued", frame.frame_id);
 
@@ -216,11 +230,11 @@ openscreen::cast::Sender::EnqueueFrameResult SenderImpl::EnqueueFrame(
   // Sender Report from this Sender. Thus, this Sender really needs to send
   // that, right now!
   if (round_trip_time_ == Clock::duration::zero()) {
-    packet_router_.RequestRtcpSend(rtcp_session_.receiver_ssrc());
+    packet_router_->RequestRtcpSend(rtcp_session_.receiver_ssrc());
   }
 
   // Re-activate RTP sending if it was suspended.
-  packet_router_.RequestRtpSend(rtcp_session_.receiver_ssrc());
+  packet_router_->RequestRtpSend(rtcp_session_.receiver_ssrc());
   statistics_dispatcher_.DispatchEnqueueEvents(config_.stream_type, frame);
 
   return OK;
@@ -251,7 +265,7 @@ void SenderImpl::OnReceivedRtcpPacket(Clock::time_point arrival_time,
   // This call to Parse() invoke zero or more of the OnReceiverXYZ() methods in
   // the current call stack:
   if (rtcp_parser_.Parse(packet, last_enqueued_frame_id_)) {
-    packet_router_.OnRtcpReceived(arrival_time, round_trip_time_);
+    packet_router_->OnRtcpReceived(arrival_time, round_trip_time_);
   }
 }
 
@@ -287,6 +301,7 @@ ByteBuffer SenderImpl::GetRtpPacketForImmediateSend(Clock::time_point send_time,
   // frames, and the Receiver may not be aware of the existence of the latest
   // frame(s). Kickstarting is the only way the Receiver can discover the newer
   // frames it doesn't know about.
+  bool should_kickstart = false;
   if (!chosen) {
     const ChosenPacketAndWhen kickstart = ChooseKickstartPacket();
     if (kickstart.when > send_time) {
@@ -297,6 +312,20 @@ ByteBuffer SenderImpl::GetRtpPacketForImmediateSend(Clock::time_point send_time,
     }
     chosen = kickstart;
     OSP_CHECK(chosen);
+    should_kickstart = true;
+  }
+
+  const bool is_retransmission =
+      chosen.slot->packet_sent_times[chosen.packet_id] !=
+      SenderPacketRouter::kNever;
+
+  if (should_kickstart) {
+    OSP_LOG_INFO << "Sending KICKSTART for frame "
+                 << chosen.slot->frame->frame_id
+                 << ", packet_id=" << chosen.packet_id;
+  } else if (is_retransmission) {
+    OSP_LOG_INFO << "RETRANSMITTING frame " << chosen.slot->frame->frame_id
+                 << ", packet_id=" << chosen.packet_id;
   }
 
   const ByteBuffer result = rtp_packetizer_.GeneratePacket(
@@ -326,7 +355,7 @@ Clock::time_point SenderImpl::GetRtpResumeTime() {
 }
 
 RtpTimeTicks SenderImpl::GetLastRtpTimestamp() const {
-  return {};
+  return pending_sender_report_.rtp_timestamp;
 }
 
 StreamType SenderImpl::GetStreamType() const {
@@ -336,6 +365,30 @@ StreamType SenderImpl::GetStreamType() const {
 void SenderImpl::OnReceiverReferenceTimeAdvanced(
     Clock::time_point reference_time) {
   // Not used.
+}
+
+// static
+Clock::duration SenderImpl::SmoothRoundTripTime(Clock::duration estimate,
+                                                Clock::duration measurement) {
+  // Measurements typically have high variance, so smooth them with an
+  // exponentially-weighted moving average. The filter is asymmetric ("fast
+  // attack, slow decay"): it reacts quickly to upward spikes so the Sender
+  // notices congestion onset promptly and backs off, but decays slowly on the
+  // way down so a single low sample doesn't collapse the estimate. See
+  // crbug.com/498036656.
+  if (estimate == Clock::duration::zero()) {
+    return measurement;
+  }
+  if (measurement > estimate) {
+    // Spike / congestion onset: give the new measurement half the weight so the
+    // estimate climbs quickly.
+    return (estimate + measurement) / 2;
+  }
+  // Recovery: give the new measurement 1/8 weight (and the old estimate 7/8) to
+  // de-noise, since downward measurements are typically the network settling
+  // rather than a sustained improvement.
+  constexpr int kInertia = 7;
+  return (kInertia * estimate + measurement) / (kInertia + 1);
 }
 
 void SenderImpl::OnReceiverReport(const RtcpReportBlock& receiver_report) {
@@ -377,18 +430,7 @@ void SenderImpl::OnReceiverReport(const RtcpReportBlock& receiver_report) {
     clamped_measurement = target_playout_delay_;
   }
 
-  // Measurements will typically have high variance. Use a simple smoothing
-  // filter to track a short-term average that changes less drastically.
-  if (round_trip_time_ == Clock::duration::zero()) {
-    round_trip_time_ = clamped_measurement;
-  } else {
-    // Arbitrary constant, to provide 1/8 weight to the new measurement, and 7/8
-    // weight to the old estimate, which seems to work well for de-noising the
-    // estimate.
-    constexpr int kInertia = 7;
-    round_trip_time_ =
-        (kInertia * round_trip_time_ + clamped_measurement) / (kInertia + 1);
-  }
+  round_trip_time_ = SmoothRoundTripTime(round_trip_time_, clamped_measurement);
   TRACE_SCOPED1(TraceCategory::kSender, "UpdatedRoundTripTime",
                 "round_trip_time", ToString(round_trip_time_));
 }
@@ -402,14 +444,34 @@ void SenderImpl::OnCastReceiverFrameLogMessages(
 void SenderImpl::OnReceiverIndicatesPictureLoss() {
   TRACE_DEFAULT_SCOPED1(TraceCategory::kSender, "last_received_frame_id",
                         picture_lost_at_frame_id_.ToString());
+  OSP_LOG_INFO << "Sender received PLI. checkpoint=" << checkpoint_frame_id_
+               << ", last_enqueued_keyframe=" << last_enqueued_key_frame_id_;
   // The Receiver will continue the PLI notifications until it has received a
   // key frame. Thus, if a key frame is already in-flight, don't make a state
   // change that would cause this Sender to force another expensive key frame.
-  if (checkpoint_frame_id_ < last_enqueued_key_frame_id_) {
+  bool keyframe_timed_out = false;
+  if (config_.sender_keyframe_cooldown &&
+      last_enqueued_key_frame_time_ != SenderPacketRouter::kNever) {
+    const auto time_since_last_keyframe =
+        now_() - last_enqueued_key_frame_time_;
+    keyframe_timed_out =
+        time_since_last_keyframe > *config_.sender_keyframe_cooldown;
+    if (keyframe_timed_out) {
+      OSP_LOG_INFO << "Keyframe in flight timed out: "
+                   << time_since_last_keyframe;
+    }
+  }
+
+  if (checkpoint_frame_id_ < last_enqueued_key_frame_id_ &&
+      !keyframe_timed_out) {
+    OSP_LOG_INFO << "Sender ignoring PLI: keyframe already in flight";
     return;
   }
 
-  picture_lost_at_frame_id_ = checkpoint_frame_id_;
+  picture_lost_at_frame_id_ =
+      std::max(checkpoint_frame_id_, last_enqueued_key_frame_id_);
+  OSP_LOG_INFO << "Sender accepted PLI. picture_lost_at_frame_id updated to "
+               << picture_lost_at_frame_id_;
 
   if (observer_) {
     observer_->OnPictureLost();
@@ -433,10 +495,9 @@ void SenderImpl::OnReceiverCheckpoint(FrameId frame_id,
                         "playout_delay", ToString(playout_delay));
   if (frame_id > last_enqueued_frame_id_) {
     TRACE_SET_RESULT(Error::Code::kParameterOutOfRange);
-    OSP_LOG_ERROR
-        << "Ignoring checkpoint for " << latest_expected_frame_id_
-        << " because this Sender could not have sent any frames after "
-        << last_enqueued_frame_id_ << '.';
+    OSP_LOG_WARN << "Ignoring checkpoint for " << frame_id
+                 << " because this Sender could not have sent any frames after "
+                 << last_enqueued_frame_id_ << '.';
     return;
   }
   // CompoundRtcpParser should guarantee this:
@@ -466,16 +527,15 @@ void SenderImpl::OnReceiverCheckpoint(FrameId frame_id,
 
 void SenderImpl::OnReceiverHasFrames(std::vector<FrameId> acks) {
   OSP_DCHECK(!acks.empty() && AreElementsSortedAndUnique(acks));
-  TRACE_DEFAULT_SCOPED1(TraceCategory::kSender, "frame_ids",
-                        string_util::Join(acks));
+  TRACE_DEFAULT_SCOPED1(TraceCategory::kSender, "frame_ids", Join(acks));
 
   if (acks.back() > last_enqueued_frame_id_) {
     TRACE_SET_RESULT(Error::Code::kParameterOutOfRange);
-    OSP_LOG_ERROR << "Ignoring individual frame ACKs: ACKing frame "
-                  << latest_expected_frame_id_
-                  << " is invalid because this Sender could not have sent any "
-                     "frames after "
-                  << last_enqueued_frame_id_ << '.';
+    OSP_LOG_WARN << "Ignoring individual frame ACKs: ACKing frame "
+                 << acks.back()
+                 << " is invalid because this Sender could not have sent any "
+                    "frames after "
+                 << last_enqueued_frame_id_ << '.';
     return;
   }
 
@@ -510,6 +570,7 @@ void SenderImpl::OnReceiverIsMissingPackets(std::vector<PacketNack> nacks) {
 
   // Iterate over all the NACKs...
   bool need_to_send = false;
+  int total_retransmitted_count = 0;
   for (auto nack_it = nacks.begin(); nack_it != nacks.end();) {
     // Find the slot associated with the NACK's frame ID.
     const FrameId frame_id = nack_it->frame_id;
@@ -537,10 +598,15 @@ void SenderImpl::OnReceiverIsMissingPackets(std::vector<PacketNack> nacks) {
 
     latest_expected_frame_id_ = std::max(latest_expected_frame_id_, frame_id);
 
+    int retransmitted_count = 0;
+    int ignored_count = 0;
     const auto HandleIndividualNack = [&](FramePacketId packet_id) {
       if (slot->packet_sent_times[packet_id] <= too_recent_a_send_time) {
         slot->send_flags.Set(packet_id);
         need_to_send = true;
+        retransmitted_count++;
+      } else {
+        ignored_count++;
       }
     };
     const FramePacketId range_end = slot->packet_sent_times.size();
@@ -550,21 +616,32 @@ void SenderImpl::OnReceiverIsMissingPackets(std::vector<PacketNack> nacks) {
       }
       ++nack_it;
     } else {
-      do {
+      for (; nack_it != nacks.end() && nack_it->frame_id == frame_id;
+           ++nack_it) {
         if (nack_it->packet_id < range_end) {
           HandleIndividualNack(nack_it->packet_id);
         } else {
           OSP_LOG_WARN
               << "Ignoring NACK for packet that doesn't exist in frame "
-              << frame_id << ": " << static_cast<int>(nack_it->packet_id);
+              << frame_id << ": " << nack_it->packet_id;
         }
-        ++nack_it;
-      } while (nack_it != nacks.end() && nack_it->frame_id == frame_id);
+      }
     }
+
+    if (retransmitted_count > 0 || ignored_count > 0) {
+      OSP_DLOG_INFO << "Frame " << frame_id
+                    << " NACKed. Retransmitted packets: " << retransmitted_count
+                    << ", Ignored (too recent): " << ignored_count;
+    }
+    total_retransmitted_count += retransmitted_count;
+  }
+
+  if (total_retransmitted_count > 0 && observer_) {
+    observer_->OnPacketsRetransmitted(total_retransmitted_count);
   }
 
   if (need_to_send) {
-    packet_router_.RequestRtpSend(rtcp_session_.receiver_ssrc());
+    packet_router_->RequestRtpSend(rtcp_session_.receiver_ssrc());
   }
 }
 
@@ -640,7 +717,7 @@ void SenderImpl::CancelPendingFrame(FrameId frame_id, bool was_acked) {
   }
 
   if (was_acked) {
-    packet_router_.OnPayloadReceived(
+    packet_router_->OnPayloadReceived(
         slot.frame->data.size(), rtcp_packet_arrival_time_, round_trip_time_);
   }
 

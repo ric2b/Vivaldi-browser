@@ -12,14 +12,13 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
 
-import androidx.annotation.IntDef;
+import androidx.annotation.ColorInt;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AppCompatActivity;
 
 import org.chromium.base.Callback;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.lifetime.Destroyable;
-import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.build.annotations.EnsuresNonNull;
 import org.chromium.build.annotations.MonotonicNonNull;
@@ -57,7 +56,6 @@ import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.RedirectHandlerTabHelper;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabAssociatedApp;
@@ -77,8 +75,6 @@ import org.chromium.chrome.browser.translate.TranslateBridge;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.ActivityWindowAndroid;
 
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -90,22 +86,6 @@ import org.vivaldi.browser.customtabs.VivaldiCustomTabZoomHelper;
 /** Creates a new Tab or retrieves an existing Tab for the CustomTabActivity, and initializes it. */
 @NullMarked
 public class CustomTabActivityTabController implements PauseResumeWithNativeObserver, Destroyable {
-    // For CustomTabs.WebContentsStateOnLaunch, see histograms.xml. Append only.
-    @IntDef({
-        WebContentsState.NO_WEBCONTENTS,
-        WebContentsState.PRERENDERED_WEBCONTENTS,
-        WebContentsState.SPARE_WEBCONTENTS,
-        WebContentsState.TRANSFERRED_WEBCONTENTS
-    })
-    @Retention(RetentionPolicy.SOURCE)
-    private @interface WebContentsState {
-        int NO_WEBCONTENTS = 0;
-
-        int PRERENDERED_WEBCONTENTS = 1;
-        int SPARE_WEBCONTENTS = 2;
-        int TRANSFERRED_WEBCONTENTS = 3;
-        int NUM_ENTRIES = 4;
-    }
 
     private final OneshotSupplier<ProfileProvider> mProfileProviderSupplier;
     private final CustomTabDelegateFactory mCustomTabDelegateFactory;
@@ -124,7 +104,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
     private final TabModelInitializer mTabModelInitializer;
     private final CipherFactory mCipherFactory;
 
-    @Nullable private final SessionHolder<?> mSession;
+    @Nullable private final SessionHolder mSession;
     private final Intent mIntent;
     @Nullable private final CustomTabResumeManager mResumeManager;
     @MonotonicNonNull private CookiesFetcher mCookiesFetcher;
@@ -410,9 +390,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         } // else we've already set the initial tab.
 
         // Listen to tab swapping and closing.
-        mActivityTabProvider
-                .asObservable()
-                .addSyncObserverAndPostIfNonNull((Callback<@Nullable Tab>) mTabProvider::swapTab);
+        mActivityTabProvider.asObservable().addSyncObserverAndPostIfNonNull(mTabProvider::swapTab);
     }
 
     private @Nullable Tab tryRestoringTab(TabModelOrchestrator tabModelOrchestrator) {
@@ -436,14 +414,10 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
             BrowserServicesIntentDataProvider intentDataProvider) {
         String url = intentDataProvider.getUrlToLoad();
         assumeNonNull(url);
-        SessionHolder<?> token = intentDataProvider.getSession();
+        SessionHolder token = intentDataProvider.getSession();
         HiddenTab hiddenTab =
                 CustomTabsConnection.getInstance().takeHiddenTab(token, url, intentDataProvider);
         if (hiddenTab == null) return null;
-        RecordHistogram.recordEnumeratedHistogram(
-                "CustomTabs.WebContentsStateOnLaunch",
-                WebContentsState.PRERENDERED_WEBCONTENTS,
-                WebContentsState.NUM_ENTRIES);
         String appId = CustomTabsConnection.getInstance().getClientPackageNameForSession(token);
         assumeNonNull(appId);
         TabAssociatedApp.from(hiddenTab.tab).setAppId(appId);
@@ -526,22 +500,12 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         return tab;
     }
 
-    private void recordWebContentsStateOnLaunch(int webContentsStateOnLaunch) {
-        RecordHistogram.recordEnumeratedHistogram(
-                "CustomTabs.WebContentsStateOnLaunch",
-                webContentsStateOnLaunch,
-                WebContentsState.NUM_ENTRIES);
-    }
-
     private WebContents takeWebContents() {
         WebContents webContents = takeAsyncWebContents();
         if (webContents != null) {
-            recordWebContentsStateOnLaunch(WebContentsState.TRANSFERRED_WEBCONTENTS);
             webContents.resumeLoadingCreatedWebContents();
             return webContents;
         }
-
-        recordWebContentsStateOnLaunch(WebContentsState.NO_WEBCONTENTS);
 
         ProfileProvider profileProvider = mProfileProviderSupplier.get();
         assert profileProvider != null;
@@ -551,7 +515,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         return WebContentsFactory.createWebContentsWithWarmRenderer(
                 profile,
                 /* initiallyHidden= */ false,
-                AutofillClientProviderUtils.isAutofillEnabledForCct(profile),
+                AutofillClientProviderUtils.isPlatformAutofillEnabledForProfile(profile),
                 mIntentDataProvider.getTargetNetwork());
     }
 
@@ -594,7 +558,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
 
         if (!tab.isOffTheRecord() && mSession != null) {
             TabObserver observer =
-                    new EmptyTabObserver() {
+                    new TabObserver() {
                         @Override
                         public void onContentChanged(Tab tab) {
                             if (tab.getWebContents() != null) {
@@ -643,7 +607,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
             CustomTabObserver customTabObserver,
             CustomTabNavigationEventObserver customTabNavigationEventObserver,
             Tab tab,
-            @Nullable SessionHolder<?> token) {
+            @Nullable SessionHolder token) {
         registrar.registerTabObserver(customTabObserver);
         registrar.registerTabObserver(customTabNavigationEventObserver);
         if (token != null) {
@@ -665,35 +629,36 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
     private void prepareTabBackground(final Tab tab) {
         if (!CustomTabIntentDataProvider.isTrustedCustomTab(mIntent, mSession)) return;
 
+        @ColorInt
         int backgroundColor = mIntentDataProvider.getColorProvider().getInitialBackgroundColor();
         if (backgroundColor == Color.TRANSPARENT) return;
 
         // Set the background color once the tab view is created.
-        View tabView = tab.getView();
-        if (delayPrepareTabBackgroundForResumption(tab, tabView)) return;
+        runWhenTabViewAvailable(
+                tab, tabView -> applyInitialTabBackground(tab, tabView, backgroundColor));
+    }
 
-        assumeNonNull(tabView);
+    private void applyInitialTabBackground(Tab tab, View tabView, @ColorInt int backgroundColor) {
         tabView.setBackgroundColor(backgroundColor);
 
         // Unset the background when the page has rendered.
-        EmptyTabObserver mediaObserver =
-                new EmptyTabObserver() {
+        TabObserver mediaObserver =
+                new TabObserver() {
                     @Override
                     public void didFirstVisuallyNonEmptyPaint(final Tab tab) {
                         tab.removeObserver(this);
 
                         Runnable finishedCallback =
-                                () -> {
-                                    ThreadUtils.runOnUiThread(
-                                            () -> {
-                                                if (tab.isInitialized()
-                                                        && !ActivityUtils
-                                                                .isActivityFinishingOrDestroyed(
-                                                                        mActivity)) {
-                                                    tabView.setBackgroundResource(0);
-                                                }
-                                            });
-                                };
+                                () ->
+                                        ThreadUtils.runOnUiThread(
+                                                () -> {
+                                                    if (tab.isInitialized()
+                                                            && !ActivityUtils
+                                                                    .isActivityFinishingOrDestroyed(
+                                                                            mActivity)) {
+                                                        tabView.setBackgroundResource(0);
+                                                    }
+                                                });
                         // Blink has rendered the page by this point, but we need to wait for the
                         // compositor frame swap to avoid flash of white content.
                         assumeNonNull(mCompositorViewHolder.get())
@@ -775,23 +740,36 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
     private void requestFocus(Tab tab) {
         if (mResumeManager != null) {
             mResumeManager.requestFocus(tab);
-        } else {
-            assumeNonNull(tab.getView()).requestFocus();
+            return;
         }
+        runWhenTabViewAvailable(tab, View::requestFocus);
     }
 
-    private boolean delayPrepareTabBackgroundForResumption(Tab tab, @Nullable View tabView) {
-        if (mResumeManager != null && tabView == null) {
-            tab.addObserver(
-                    new EmptyTabObserver() {
-                        @Override
-                        public void onContentChanged(Tab tab) {
-                            tab.removeObserver(this);
-                            prepareTabBackground(tab);
-                        }
-                    });
-            return true;
+    /**
+     * Runs {@code action} with the tab's view immediately if it exists, otherwise once the content
+     * is (re)created. The view is null while the tab's NativePage is frozen (e.g. a restored PDF
+     * CCT). The action is dropped if the tab is destroyed first. See crbug.com/568278676.
+     */
+    private static void runWhenTabViewAvailable(Tab tab, Callback<View> action) {
+        View tabView = tab.getView();
+        if (tabView != null) {
+            action.onResult(tabView);
+            return;
         }
-        return false;
+        tab.addObserver(
+                new TabObserver() {
+                    @Override
+                    public void onContentChanged(Tab tab) {
+                        View view = tab.getView();
+                        if (view == null) return;
+                        tab.removeObserver(this);
+                        action.onResult(view);
+                    }
+
+                    @Override
+                    public void onDestroyed(Tab tab) {
+                        tab.removeObserver(this);
+                    }
+                });
     }
 }

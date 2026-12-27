@@ -84,12 +84,12 @@ impl IStream<'_> {
     pub(crate) fn get_immutable_vec(&self, num_bytes: usize) -> AvifResult<Vec<u8>> {
         assert_eq!(self.num_bits, 0);
         self.check(num_bytes)?;
-        Ok(self.data[self.offset..self.offset + num_bytes].to_vec())
+        self.data[self.offset..self.offset + num_bytes].try_to_vec()
     }
 
     fn get_vec(&mut self, num_bytes: usize) -> AvifResult<Vec<u8>> {
         assert_eq!(self.num_bits, 0);
-        Ok(self.get_slice(num_bytes)?.to_vec())
+        self.get_slice(num_bytes)?.try_to_vec()
     }
 
     pub(crate) fn read_u8(&mut self) -> AvifResult<u8> {
@@ -207,7 +207,7 @@ impl IStream<'_> {
             .ok_or(AvifError::BmffParseFailed("".into()))?;
         let range = self.offset..self.offset + null_position;
         self.offset += null_position + 1;
-        Ok(String::from_utf8(self.data[range].to_vec()).unwrap_or("".into()))
+        Ok(String::from_utf8(self.data[range].try_to_vec()?).unwrap_or("".into()))
     }
 
     pub(crate) fn read_version_and_flags(&mut self) -> AvifResult<(u8, u32)> {
@@ -262,6 +262,13 @@ impl IStream<'_> {
         // It is a requirement of bitstream conformance that the most
         // significant bit of leb128_byte is equal to 0 if i is equal to 7.
         AvifError::bmff_parse_failed("uleb value did not terminate after 8 bytes")
+    }
+
+    #[cfg(feature = "avm")]
+    pub(crate) fn read_leb128(&mut self) -> AvifResult<u32> {
+        // AV2's leb128() has the same implementation as AV1's uleb128. See
+        // https://av2.aomedia.org/v1.0.0/index.html#conventions-descriptors-leb128
+        self.read_uleb128()
     }
 
     fn read_bit(&mut self) -> AvifResult<u8> {
@@ -441,19 +448,17 @@ impl<const LITTLE_ENDIAN: bool> OStreamImpl<LITTLE_ENDIAN> {
 
     pub(crate) fn write_u8(&mut self, value: u8) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
-        self.try_reserve(1)?;
-        self.data.push(value);
+        self.data.try_push(value)?;
         Ok(())
     }
 
     pub(crate) fn write_u16(&mut self, value: u16) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
-        self.try_reserve(2)?;
-        self.data.extend_from_slice(&if LITTLE_ENDIAN {
+        self.data.try_extend_from_slice(&if LITTLE_ENDIAN {
             value.to_le_bytes()
         } else {
             value.to_be_bytes()
-        });
+        })?;
         Ok(())
     }
 
@@ -462,23 +467,21 @@ impl<const LITTLE_ENDIAN: bool> OStreamImpl<LITTLE_ENDIAN> {
         if value > 0xFFFFFF {
             return AvifError::invalid_argument();
         }
-        self.try_reserve(3)?;
         if LITTLE_ENDIAN {
-            self.data.extend_from_slice(&value.to_le_bytes()[..3]);
+            self.data.try_extend_from_slice(&value.to_le_bytes()[..3])?;
         } else {
-            self.data.extend_from_slice(&value.to_be_bytes()[1..]);
+            self.data.try_extend_from_slice(&value.to_be_bytes()[1..])?;
         };
         Ok(())
     }
 
     pub(crate) fn write_u32(&mut self, value: u32) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
-        self.try_reserve(4)?;
-        self.data.extend_from_slice(&if LITTLE_ENDIAN {
+        self.data.try_extend_from_slice(&if LITTLE_ENDIAN {
             value.to_le_bytes()
         } else {
             value.to_be_bytes()
-        });
+        })?;
         Ok(())
     }
 
@@ -496,20 +499,18 @@ impl<const LITTLE_ENDIAN: bool> OStreamImpl<LITTLE_ENDIAN> {
 
     pub(crate) fn write_u64(&mut self, value: u64) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
-        self.try_reserve(8)?;
-        self.data.extend_from_slice(&if LITTLE_ENDIAN {
+        self.data.try_extend_from_slice(&if LITTLE_ENDIAN {
             value.to_le_bytes()
         } else {
             value.to_be_bytes()
-        });
+        })?;
         Ok(())
     }
 
     pub(crate) fn write_str(&mut self, value: &str) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
         let bytes = value.as_bytes();
-        self.try_reserve(bytes.len())?;
-        self.data.extend_from_slice(bytes);
+        self.data.try_extend_from_slice(bytes)?;
         Ok(())
     }
 
@@ -523,8 +524,7 @@ impl<const LITTLE_ENDIAN: bool> OStreamImpl<LITTLE_ENDIAN> {
     pub(crate) fn write_string(&mut self, value: &String) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
         let bytes = value.as_bytes();
-        self.try_reserve(bytes.len())?;
-        self.data.extend_from_slice(bytes);
+        self.data.try_extend_from_slice(bytes)?;
         Ok(())
     }
 
@@ -543,8 +543,14 @@ impl<const LITTLE_ENDIAN: bool> OStreamImpl<LITTLE_ENDIAN> {
         start_offset: usize,
         data: &[u8],
     ) -> AvifResult<usize> {
+        let Some(search_slice) = self.data.get(start_offset..) else {
+            return AvifError::no_content();
+        };
+        if data.is_empty() {
+            return Ok(start_offset);
+        }
         Ok(
-            match self.data[start_offset..]
+            match search_slice
                 .windows(data.len())
                 .position(|window| window == data)
             {
@@ -561,7 +567,7 @@ impl<const LITTLE_ENDIAN: bool> OStreamImpl<LITTLE_ENDIAN> {
     pub(crate) fn write_slice(&mut self, data: &[u8]) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
         self.try_reserve(data.len())?;
-        self.data.extend_from_slice(data);
+        self.data.try_extend_from_slice(data)?;
         Ok(())
     }
 
@@ -585,7 +591,7 @@ impl<const LITTLE_ENDIAN: bool> OStreamImpl<LITTLE_ENDIAN> {
         version_and_flags: Option<(u8, u32)>,
     ) -> AvifResult<()> {
         assert_eq!(self.num_bits, 0);
-        self.box_marker_offsets.push(self.offset());
+        self.box_marker_offsets.try_push(self.offset())?;
         // 4 bytes for size to be filled out later.
         self.write_u32(0)?;
         self.write_str(box_type)?;
@@ -834,6 +840,13 @@ mod tests {
         // offset.
         assert_eq!(stream.write_slice_dedupe(4, &[3, 4, 5]), Ok(9));
         assert_eq!(stream.offset(), 12);
+
+        // Empty slice should not panic and return start_offset.
+        assert_eq!(stream.write_slice_dedupe(0, &[]), Ok(0));
+        assert_eq!(stream.offset(), 12);
+
+        // Start offset out of bounds should return error.
+        assert!(stream.write_slice_dedupe(100, &[1, 2, 3]).is_err());
     }
 
     #[cfg(feature = "encoder")]

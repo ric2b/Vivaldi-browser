@@ -16,6 +16,7 @@
           "--recover-devices"
         ],
         "description": "Run with android_35_google_apis_tablet_x64_tablet_landscape",
+        "enable_rts_filtering": true,
         "isolate_profile_data": true,
         "merge": {
           "args": [
@@ -49,8 +50,15 @@
             }
           ],
           "optional_dimensions": {
-            "60": {
+            "120": {
               "caches": "android_35_google_apis_tablet_x64_tablet_landscape"
+            },
+            "30": {
+              "caches": "android_35_google_apis_tablet_x64_tablet_landscape",
+              "cpu": "x86-64-n4"
+            },
+            "60": {
+              "cpu": "x86-64-n4"
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
@@ -451,7 +459,8 @@
           "crashtest",
           "print-reftest",
           "--additional-driver-flag=--force-desktop-android",
-          "--avd-config=../../tools/android/avd/proto/android_35_google_apis_tablet_x64_tablet_landscape.textpb"
+          "--avd-config=../../tools/android/avd/proto/android_35_google_apis_tablet_x64_tablet_landscape.textpb",
+          "--additional-driver-flag=--disable-features=UseWebUiNtpAndroid"
         ],
         "ci_only": true,
         "description": "Run with android_35_google_apis_tablet_x64_tablet_landscape",

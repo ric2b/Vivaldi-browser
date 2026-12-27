@@ -442,19 +442,6 @@ void GLES2Implementation::OnGpuControlErrorMessage(const char* message,
   SendErrorMessage(message, id);
 }
 
-void GLES2Implementation::OnGpuSwitched() {
-  gpu_switched_ = true;
-}
-
-GLboolean GLES2Implementation::DidGpuSwitch(gl::GpuPreference* active_gpu) {
-  if (gpu_switched_) {
-    *active_gpu = gl::GpuPreference::kDefault;
-  }
-  GLboolean result = gpu_switched_ ? GL_TRUE : GL_FALSE;
-  gpu_switched_ = false;
-  return result;
-}
-
 bool GLES2Implementation::CanCopySharedImageDirectlyToGLTexture(
     bool is_opaque,
     ClientSharedImage* shared_image,
@@ -1618,18 +1605,6 @@ void GLES2Implementation::Finish() {
   GPU_CLIENT_SINGLE_THREAD_CHECK();
   flush_id_ = GenerateNextFlushId();
   FinishHelper();
-}
-
-void GLES2Implementation::ShallowFinishCHROMIUM() {
-  GPU_CLIENT_SINGLE_THREAD_CHECK();
-  TRACE_EVENT0("gpu", "GLES2::ShallowFinishCHROMIUM");
-  flush_id_ = GenerateNextFlushId();
-  // Flush our command buffer (tell the service to execute up to the flush cmd
-  // and don't return until it completes).
-  helper_->CommandBufferHelper::Finish();
-
-  if (aggressively_free_resources_)
-    FreeEverything();
 }
 
 void GLES2Implementation::FinishHelper() {
@@ -4658,7 +4633,8 @@ GLboolean GLES2Implementation::ReadbackARGBImagePixelsINTERNAL(
       SkColorTypeBytesPerPixel(static_cast<SkColorType>(dst_sk_color_type));
   RelaxedAtomicWriteMemcpyImageRowsSkippingPadding(
       /*dst=*/dst, /*src=*/src, /*row_bytes=*/min_row_bytes,
-      /*height=*/dst_height, /*stride=*/dst_row_bytes);
+      /*height=*/dst_height, /*dst_stride=*/dst_row_bytes,
+      /*src_stride=*/dst_row_bytes);
   return GL_TRUE;
 }
 

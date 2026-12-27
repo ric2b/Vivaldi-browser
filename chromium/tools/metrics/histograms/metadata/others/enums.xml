@@ -225,6 +225,35 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Failed after retry limit"/>
 </enum>
 
+<!-- LINT.IfChange(IpczBlockAllocationSize) -->
+
+<enum name="IpczBlockAllocationSize">
+  <int value="0" label="Other"/>
+  <int value="1" label="64 B"/>
+  <int value="2" label="128 B"/>
+  <int value="3" label="256 B"/>
+  <int value="4" label="512 B"/>
+  <int value="5" label="1 KB"/>
+  <int value="6" label="2 KB"/>
+  <int value="7" label="4 KB"/>
+  <int value="8" label="8 KB"/>
+  <int value="9" label="16 KB"/>
+  <int value="10" label="32 KB"/>
+  <int value="11" label="64 KB"/>
+  <int value="12" label="128 KB"/>
+  <int value="13" label="256 KB"/>
+  <int value="14" label="512 KB"/>
+  <int value="15" label="1 MB"/>
+</enum>
+
+<!-- LINT.ThenChange(//third_party/ipcz/src/ipcz/metrics.h:IpczBlockAllocationSize) -->
+
+<enum name="MissingFileRestoreResult">
+  <int value="0" label="No candidate temp file found"/>
+  <int value="1" label="Candidate found but restore failed"/>
+  <int value="2" label="Restored from candidate temp file"/>
+</enum>
+
 <!-- LINT.IfChange(MojoAdoptPipeResult) -->
 
 <enum name="MojoAdoptPipeResult">

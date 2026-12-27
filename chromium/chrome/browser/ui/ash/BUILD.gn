@@ -16,25 +16,30 @@ static_library("test_support") {
 
   deps = [
     "//ash",
+    "//ash:test_support",
     "//ash/constants",
     "//ash/public/cpp",
     "//base/test:test_support",
     "//chrome/browser",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui/browser_web_contents_delegate",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/exclusive_access",
     "//chrome/browser/ui/exclusive_access:test_support",
     "//chrome/browser/ui/immersive:immersive_mode_controller",
-    "//chrome/test:test_support",
-    "//chrome/test:test_support_ui",
+    "//chrome/browser/ui/views/frame:browser_frame_view_chromeos",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:immersive_mode_tester",
+    "//chrome/test/base:in_process_browser_test",
+    "//chrome/test/base:mixin_based_in_process_browser_test",
+    "//chrome/test/base:ui_test_utils",
     "//chromeos/ui/base",
     "//content/public/browser",
     "//ui/aura",
     "//ui/display",
     "//ui/views:test_support",
   ]
-
-  allow_circular_includes_from = [ "//chrome/test:test_support" ]
 }
 
 # Gather unit tests from subdirectories.
@@ -48,7 +53,6 @@ group("unit_tests") {
     "//chrome/browser/ui/ash/app_icon_color_cache:unit_tests",
     "//chrome/browser/ui/ash/assistant:unit_tests",
     "//chrome/browser/ui/ash/birch:unit_tests",
-    "//chrome/browser/ui/ash/boca:unit_tests",
     "//chrome/browser/ui/ash/desks:unit_tests",
     "//chrome/browser/ui/ash/device_scheduled_reboot:unit_tests",
     "//chrome/browser/ui/ash/focus_mode:unit_tests",
@@ -69,7 +73,6 @@ group("unit_tests") {
     "//chrome/browser/ui/ash/shelf:unit_tests",
     "//chrome/browser/ui/ash/system:unit_tests",
     "//chrome/browser/ui/ash/test:unit_tests",
-    "//chrome/browser/ui/ash/user_education:unit_tests",
     "//chrome/browser/ui/ash/wallpaper:unit_tests",
   ]
 }

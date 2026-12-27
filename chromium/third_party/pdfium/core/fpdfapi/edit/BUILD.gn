@@ -31,7 +31,6 @@ source_set("edit") {
     "../../../:pdfium_noshorten_config",
   ]
   deps = [
-    ":contentstream_write_utils",
     "../../../constants",
     "../../fxcrt",
     "../font",
@@ -42,18 +41,6 @@ source_set("edit") {
   visibility = [ "../../../*" ]
 }
 
-source_set("contentstream_write_utils") {
-  sources = [
-    "cpdf_contentstream_write_utils.cpp",
-    "cpdf_contentstream_write_utils.h",
-  ]
-  configs += [
-    "../../../:pdfium_strict_config",
-    "../../../:pdfium_noshorten_config",
-  ]
-  deps = [ "../../fxcrt" ]
-}
-
 pdfium_unittest_source_set("unittests") {
   sources = [
     "cpdf_npagetooneexporter_unittest.cpp",
@@ -61,6 +48,7 @@ pdfium_unittest_source_set("unittests") {
   ]
   deps = [
     ":edit",
+    "../../fxcrt",
     "../../fxge",
     "../font",
     "../page",

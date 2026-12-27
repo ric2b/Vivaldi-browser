@@ -3,6 +3,7 @@
 #include "components/user_agent/vivaldi_user_agent_config_service.h"
 
 #include "chrome/browser/profiles/profile.h"
+#include "components/browser/vivaldi_brand_select.h"
 #include "components/prefs/pref_service.h"
 #include "components/user_agent/vivaldi_ua_config_holder.h"
 #include "components/user_agent/vivaldi_user_agent_config_service_factory.h"
@@ -83,6 +84,8 @@ void VivaldiUserAgentConfigService::OnPrefChanged(const std::string& path) {
   // Update the browser-process instance.
   vivaldi_user_agent::UAConfigHolder::GetInstance()->SetConfig(
       *current_config_);
+
+  vivaldi::ConfigureClientHintsOverrides();
 }
 
 void VivaldiUserAgentConfigService::OnRenderProcessHostCreated(
@@ -95,6 +98,7 @@ void VivaldiUserAgentConfigService::OnRenderProcessHostCreated(
   // Note that this is removed on |Disconnect()|.
   remotes_.Add(std::move(remote));
 
+  vivaldi::ConfigureClientHintsOverrides();
 }
 
 }  // namespace vivaldi_user_agent

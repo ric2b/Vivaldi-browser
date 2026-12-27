@@ -3,6 +3,8 @@
 import("//mojo/public/tools/bindings/mojom.gni")
 
 mojom("mojom") {
+  generate_blink = true
+
   sources = [ "adblock_cosmetic_filter.mojom" ]
 
   deps = [ "//url/mojom:url_mojom_gurl" ]

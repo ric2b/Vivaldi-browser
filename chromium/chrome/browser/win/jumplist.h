@@ -263,6 +263,7 @@ class JumpList : public sessions::TabRestoreServiceObserver,
       bool recently_closed_should_update,
       bool vivaldi_speed_dials_should_update,
       policy::IncognitoModeAvailability incognito_availability,
+      IncognitoModePrefs::IncognitoModeType incognito_type,
       UpdateTransaction* update_transaction);
 
   // Creates a new JumpList along with any icons that are not in the cache,
@@ -280,6 +281,7 @@ class JumpList : public sessions::TabRestoreServiceObserver,
       bool recently_closed_should_update,
       bool vivaldi_speed_dials_should_update,
       policy::IncognitoModeAvailability incognito_availability,
+      IncognitoModePrefs::IncognitoModeType incognito_type,
       UpdateTransaction* update_transaction);
 
   // Updates icon files for |item_list| in |icon_dir|, which consists of

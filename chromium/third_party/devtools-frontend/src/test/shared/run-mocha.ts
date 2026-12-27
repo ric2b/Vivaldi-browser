@@ -7,16 +7,19 @@ import * as path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 import {
+  checkForDuplicateTests,
+  createTestIdMap,
   duplicateTests,
   pruneSuite,
 } from '../../front_end/testing/MochaHelpers.js';
-import {computeBuildTestId} from '../../front_end/testing/TestIdGeneration.js';
 import {TEST_ID_REGEX} from '../conductor/paths.js';
 import {TestConfig} from '../conductor/test_config.js';
 import {getSkippedTests} from '../conductor/test_expectations.js';
 
+import {ResultsDbReporter} from './mocha-resultsdb-reporter.js';
+
 type Options = Mocha.MochaOptions&{spec?: string[], suiteName?: string};
-type OmitOptions = 'reporter'|'allowUncaught'|'retries'|'failZero';
+type OmitOptions = 'reporter'|'allowUncaught'|'retries';
 
 function optionsWithDefalts(options: Options): Options {
   const withDefaults = {
@@ -24,9 +27,10 @@ function optionsWithDefalts(options: Options): Options {
     // See https://github.com/mochajs/mocha/blob/master/docs/index.md#--allow-uncaught.
     allowUncaught: true,
     retries: TestConfig.retries,
-    reporter: path.join(__dirname, 'mocha-resultsdb-reporter.js'),
+    reporter: ResultsDbReporter,
     slow: 1000,
     failZero: false,
+    bail: TestConfig.bail,
     ...options,
     ...TestConfig.mochaGrep,
   };
@@ -38,7 +42,7 @@ function optionsWithDefalts(options: Options): Options {
   return withDefaults;
 }
 
-export async function run(options: Omit<Options, OmitOptions>) {
+export async function run(options: Omit<Options, OmitOptions>): Promise<void> {
   const mocha = new Mocha(optionsWithDefalts(options));
 
   // Load files
@@ -89,35 +93,11 @@ export async function run(options: Omit<Options, OmitOptions>) {
   const testIds = new Set(
       TestConfig.tests.filter(testId => TEST_ID_REGEX.test(testId)),
   );
-  const seenTestIds = new Set<string>();
   const skippedTests = getSkippedTests();
 
-  function shouldIncludeTest(test: Mocha.Test) {
-    if (!test.file) {
-      throw new Error(`Test ${test.titlePath()} does not have a file.`);
-    }
-    const testId = computeBuildTestId(test.file, test.titlePath());
-    if (seenTestIds.has(testId)) {
-      throw new Error(`Duplicate test ${testId}`);
-    }
-    seenTestIds.add(testId);
-
-    const isSkipped = skippedTests.some((skippedTest: string) => {
-      return testId === skippedTest || testId.startsWith(`${skippedTest}:`);
-    });
-
-    if (isSkipped) {
-      test.pending = true;
-    }
-
-    if (testIds.size === 0) {
-      return true;
-    }
-    return testIds.has(testId);
-  }
-
-  pruneSuite(mocha.suite, shouldIncludeTest);
-
+  const testIdMap = createTestIdMap(mocha.suite);
+  checkForDuplicateTests(testIdMap);
+  pruneSuite(mocha.suite, testIdMap, {testIds, skippedTests});
   duplicateTests(mocha.suite, TestConfig.repetitions);
 
   mocha.enableGlobalSetup(true);

@@ -12,10 +12,12 @@
 #include "base/logging.h"
 #include "base/notimplemented.h"
 #include "base/path_service.h"
+#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/threading/thread_restrictions.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/ui/handoff_button_controller.h"
 #include "chrome/browser/glic/glic_pref_names.h"
@@ -34,8 +36,8 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/e2e_tests/live_test.h"
 #include "chrome/browser/signin/e2e_tests/signin_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/common/actor.mojom.h"
@@ -54,6 +56,7 @@
 #include "services/network/public/cpp/network_switches.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/interaction/interactive_test.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 
 #if ENABLE_GLIC_INTERNAL_TESTS
@@ -181,7 +184,7 @@ void GlicE2ETest::PreRunTestOnMainThread() {
               base::BindRepeating(&GlicE2ETest::OnActiveInstanceChanged,
                                   base::Unretained(this)));
 
-  GURL glic_guest_url = glic::GetGuestURL();
+  GURL glic_guest_url = glic::GetGuestURL(browser()->GetProfile());
   CHECK(glic_guest_url.is_valid())
       << "Incorrect GLiC guest URL in cmd line arguments.";
 
@@ -205,8 +208,9 @@ void GlicE2ETest::LoginTestAccountOrForceFakeSignin() {
         GetTestAccounts()->GetAccount(account_label);
     signin::test::SignInFunctions sign_in_functions =
         signin::test::SignInFunctions(
-            base::BindLambdaForTesting(
-                [this]() -> Browser* { return this->browser(); }),
+            base::BindLambdaForTesting([this]() -> BrowserWindowInterface* {
+              return this->browser();
+            }),
             base::BindLambdaForTesting(
                 [this](int index, const GURL& url,
                        ui::PageTransition transition) -> bool {
@@ -214,7 +218,10 @@ void GlicE2ETest::LoginTestAccountOrForceFakeSignin() {
                 }));
     // Sign in to opted in test account.
     CHECK(test_account.has_value());
-    sign_in_functions.TurnOnSync(*test_account, 0);
+    sign_in_functions.SignInFromSettingsWithSyncChoice(
+        *test_account, 0,
+        signin::test::SignInFunctions::SyncChoice::
+            kAcceptAllOptionalDataTypesSync);
   } else {
     SigninWithPrimaryAccount(browser()->GetProfile());
     SetGlicCapability(browser()->GetProfile(), true);
@@ -245,12 +252,37 @@ void GlicE2ETest::SetUpInProcessBrowserTestFixture() {
 }
 
 void GlicE2ETest::TearDownOnMainThread() {
+  host_observation_.Reset();
+  active_instance_subscription_ = base::CallbackListSubscription();
+
   if (HasFailure()) {
     base::FilePath snapshot_path = SaveDesktopSnapshot();
     if (!snapshot_path.empty()) {
+      // SaveDesktopSnapshot() names files by timestamp only. A single swarming
+      // task runs many tests, each retried, and uploads every snapshot to the
+      // same ISOLATED_OUTDIR, so prefix the test name to make the failing
+      // test's snapshot identifiable.
+      if (const testing::TestInfo* test_info =
+              testing::UnitTest::GetInstance()->current_test_info()) {
+        std::string prefix = base::StringPrintf(
+            "%s.%s_", test_info->test_suite_name(), test_info->name());
+        // Parameterized test names contain '/', which is not path-safe.
+        base::ReplaceChars(prefix, "/", "_", &prefix);
+        const std::string base_name = snapshot_path.BaseName().MaybeAsASCII();
+        if (!base_name.empty()) {
+          base::FilePath renamed =
+              snapshot_path.DirName().AppendASCII(prefix + base_name);
+          base::ScopedAllowBlockingForTesting allow_blocking;
+          if (base::Move(snapshot_path, renamed)) {
+            snapshot_path = renamed;
+          }
+        }
+      }
+
       LOG(WARNING) << "Saved desktop snapshot to: " << snapshot_path;
     }
   }
+
   for (auto& client : devtools_clients_) {
     client.second->DetachProtocolClient();
   }
@@ -399,10 +431,6 @@ static_assert(static_cast<int>(GlicActorTaskState::State::kPausedByUser) >= 0);
 static_assert(static_cast<int>(GlicActorTaskState::State::kReflecting) >= 0);
 
 // Validate features and switches used by internal tests:
-const base::Feature& GetGlicActionAllowlistFeature() {
-  return actor::kGlicActionAllowlist;
-}
-
 const char* GetDisableActorSafetyChecksSwitch() {
   return actor::switches::kDisableActorSafetyChecks;
 }

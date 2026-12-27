@@ -6,48 +6,64 @@
 #define COMPONENTS_ORIGIN_GATING_CORE_ORIGIN_GATING_CONFIGURATION_H_
 
 #include <initializer_list>
-#include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "components/origin_gating/core/concepts.h"
 #include "components/origin_gating/core/types.h"
-#include "url/origin.h"
+#include "url/gurl.h"
 
 namespace origin_gating {
 
-// Represents a custom, name-tagged check provided by the embedder.
+// Represents a custom, ID-tagged check provided by the embedder.
 class CustomPredicate {
  public:
   using AsyncPredicate = base::RepeatingCallback<void(
-      const GatingDecisionContext* context,
-      const GURL& source,
-      const GURL& destination,
+      GatingDecisionContext* context,
+      const GateableEvent& event,
       base::OnceCallback<void(Decision)> callback)>;
 
   using SyncPredicate =
-      base::RepeatingCallback<Decision(const GatingDecisionContext* context,
-                                       const GURL& source,
-                                       const GURL& destination)>;
+      base::RepeatingCallback<Decision(GatingDecisionContext* context,
+                                       const GateableEvent& event)>;
 
-  CustomPredicate(AsyncPredicate predicate, std::string_view name);
-  CustomPredicate(SyncPredicate predicate, std::string_view name);
+  // Constructs a CustomPredicate tagged with the given enum as its source.
+  template <IsIntCompatibleEnum E>
+  CustomPredicate(AsyncPredicate predicate, E id)
+      : CustomPredicate(std::move(predicate),
+                        DecisionAttribution::CustomPredicateAttribution(id)) {}
+
+  // Constructs a CustomPredicate tagged with the given enum as its source.
+  template <IsIntCompatibleEnum E>
+  CustomPredicate(SyncPredicate predicate, E id)
+      : CustomPredicate(std::move(predicate),
+                        DecisionAttribution::CustomPredicateAttribution(id)) {}
+
   ~CustomPredicate();
 
   CustomPredicate(const CustomPredicate&);
   CustomPredicate& operator=(const CustomPredicate&);
 
-  void Run(const GatingDecisionContext* context,
-           const GURL& source,
-           const GURL& destination,
-           base::OnceCallback<void(Decision)> callback) const;
+  const std::variant<AsyncPredicate, SyncPredicate>& predicate() const {
+    return predicate_;
+  }
 
-  const std::string& name() const { return name_; }
+  const DecisionAttribution::CustomPredicateAttribution& attribution() const {
+    return attribution_;
+  }
 
  private:
-  AsyncPredicate predicate_;
-  std::string name_;
+  CustomPredicate(
+      AsyncPredicate predicate,
+      const DecisionAttribution::CustomPredicateAttribution& attribution);
+  CustomPredicate(
+      SyncPredicate predicate,
+      const DecisionAttribution::CustomPredicateAttribution& attribution);
+
+  std::variant<AsyncPredicate, SyncPredicate> predicate_;
+  DecisionAttribution::CustomPredicateAttribution attribution_;
 };
 
 // Pairs a predicate with the set of gateable events it applies to. When
@@ -67,8 +83,8 @@ class PredicateConfiguration {
 
   const Predicate& predicate() const { return predicate_; }
 
-  // Returns whether this predicate should be evaluated for `event`.
-  bool AppliesTo(GateableEvent event) const;
+  // Returns whether this predicate should be evaluated for `event_type`.
+  bool AppliesTo(GateableEvent::Type event_type) const;
 
  private:
   Predicate predicate_;
@@ -79,10 +95,19 @@ class OriginGatingConfiguration {
  public:
   // `predicates` specifies the ordered sequence of decision predicates to
   // execute. Each entry is a PredicateConfiguration that restricts the
-  // predicate to specific events.
+  // predicate to specific events. All CustomPredicate entries must have been
+  // created using the same enum domain.
   //
   // The following internal/fallback states are strictly forbidden:
   // - `DecisionSource::kNoVerdict`
+  //
+  // The following predicates require a navigation source URL and must not be
+  // configured to apply to `GateableEvent::kPageAction`:
+  // - `DecisionSource::kAllowSameOrigin`
+  //
+  // Note: `use_site_keyed_cache` is essentially useless if `predicates` does
+  // not include a cache predicate (`kCacheWithUserConfirmation` or
+  // `kCacheWithoutUserConfirmation`), since the cache will not be used at all.
   OriginGatingConfiguration(
       std::initializer_list<PredicateConfiguration> predicates,
       bool use_site_keyed_cache);
@@ -96,9 +121,15 @@ class OriginGatingConfiguration {
   }
   bool use_site_keyed_cache() const { return use_site_keyed_cache_; }
 
+  // Returns true if `predicates` includes at least one predicate that consults
+  // the cache (`kCacheWithUserConfirmation` or
+  // `kCacheWithoutUserConfirmation`).
+  bool uses_cache() const { return uses_cache_; }
+
  private:
   std::vector<PredicateConfiguration> predicates_;
   bool use_site_keyed_cache_ = false;
+  bool uses_cache_ = false;
 };
 
 }  // namespace origin_gating

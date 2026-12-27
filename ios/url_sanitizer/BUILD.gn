@@ -1,0 +1,28 @@
+# Copyright (c) 2026 Vivaldi Technologies AS. All rights reserved
+
+source_set("url_sanitizer") {
+  include_dirs = [ "//vivaldi/thirdparty" ]
+
+  sources = [
+    "debounce_service_factory.h",
+    "debounce_service_factory.mm",
+    "query_filter_service_factory.h",
+    "query_filter_service_factory.mm",
+    "url_cleaning_util.h",
+    "url_cleaning_util.mm",
+    "url_sanitizer_service_factory.h",
+    "url_sanitizer_service_factory.mm",
+  ]
+
+  deps = [
+    "//base",
+    "//components/keyed_service/core",
+    "//components/prefs",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
+    "//services/network/public/cpp",
+    "//vivaldi/thirdparty/brave/components:debounce",
+    "//vivaldi/thirdparty/brave/components:query_filter",
+    "//vivaldi/thirdparty/brave/components:url_sanitizer",
+  ]
+}

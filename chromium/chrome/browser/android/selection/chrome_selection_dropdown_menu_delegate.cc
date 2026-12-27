@@ -4,6 +4,7 @@
 
 #include "chrome/browser/android/selection/chrome_selection_dropdown_menu_delegate.h"
 
+#include "base/feature_list.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/devtools/devtools_availability_checker.h"
 #include "chrome/browser/devtools/devtools_window.h"
@@ -12,12 +13,12 @@
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/content_features.h"
 #include "extensions/buildflags/buildflags.h"
 #include "printing/buildflags/buildflags.h"
 #include "ui/menus/simple_menu_model.h"
 
 #if BUILDFLAG(ENABLE_PRINTING)
-#include "base/feature_list.h"
 #include "base/metrics/user_metrics.h"
 #include "chrome/android/chrome_jni_headers/TabPrinter_jni.h"
 #include "chrome/browser/android/tab_android.h"
@@ -34,6 +35,27 @@
 namespace android {
 
 namespace {
+
+#if BUILDFLAG(ENABLE_PRINTING)
+// The display order for the Print menu item in the selection dropdown menu.
+// For read-only selection, placed after "Search Google for..." (absolute order
+// 60) and before "Open in reading mode" (absolute order 68). For editable
+// selection, placed in the secondary assist section at relative order 20 (total
+// order 120).
+constexpr int kPrintMenuItemOrderReadOnly = 65;
+constexpr int kPrintMenuItemOrderEditable = 120;
+#endif
+
+#if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
+// The display order for extension items in the selection dropdown menu.
+// Placed after alternative and Share items (order > Menu.CATEGORY_ALTERNATIVE +
+// 1).
+constexpr int kExtensionMenuItemOrder = 300000;
+#endif
+
+// The display order for the Inspect element item in the selection dropdown
+// menu. Positioned at the absolute end of the selection dropdown menu.
+constexpr int kInspectElementItemOrder = 1000000;
 
 #if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
 using BaseSelectionDropdownMenuModel = extensions::ExtensionMenuModel;
@@ -61,8 +83,44 @@ class ChromeSelectionDropdownMenuModel : public BaseSelectionDropdownMenuModel
 
   ~ChromeSelectionDropdownMenuModel() override = default;
 
+  // ui::MenuModel overrides:
+  int GetDisplayOrderAt(size_t index) const override {
+    if (GetTypeAt(index) == ui::MenuModel::TYPE_SEPARATOR) {
+      // Look ahead for the next non-separator item to use its section order:
+      for (size_t next = index + 1; next < GetItemCount(); ++next) {
+        if (GetTypeAt(next) != ui::MenuModel::TYPE_SEPARATOR) {
+          return GetDisplayOrderAt(next);
+        }
+      }
+      return BaseSelectionDropdownMenuModel::GetDisplayOrderAt(index);
+    }
+    int command_id = GetCommandIdAt(index);
+#if BUILDFLAG(ENABLE_PRINTING)
+    if (command_id == IDC_PRINT) {
+      return params_.is_editable ? kPrintMenuItemOrderEditable
+                                 : kPrintMenuItemOrderReadOnly;
+    }
+#endif
+    if (command_id == IDC_CONTENT_CONTEXT_INSPECTELEMENT) {
+      return kInspectElementItemOrder;
+    }
+#if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
+    int base_order = BaseSelectionDropdownMenuModel::GetDisplayOrderAt(index);
+    if (base_order >= 0) {
+      return base_order;
+    }
+    return kExtensionMenuItemOrder;
+#else
+    return BaseSelectionDropdownMenuModel::GetDisplayOrderAt(index);
+#endif
+  }
+
   // ui::SimpleMenuModel::Delegate overrides:
   void ExecuteCommand(int command_id, int event_flags) override {
+    if (!IsCommandIdEnabled(command_id)) {
+      return;
+    }
+
     if (command_id == IDC_CONTENT_CONTEXT_INSPECTELEMENT) {
       auto* rfh = content::RenderFrameHost::FromID(rfh_id_);
       if (rfh && rfh->IsRenderFrameLive()) {
@@ -122,9 +180,25 @@ class ChromeSelectionDropdownMenuModel : public BaseSelectionDropdownMenuModel
   }
 
   bool IsCommandIdEnabled(int command_id) const override {
-    if (IsChromeOwnedCommand(command_id)) {
-      return true;
+    auto* rfh = content::RenderFrameHost::FromID(rfh_id_);
+    if (!rfh) {
+      return false;
     }
+    Profile* profile = Profile::FromBrowserContext(rfh->GetBrowserContext());
+    if (command_id == IDC_CONTENT_CONTEXT_INSPECTELEMENT) {
+      content::WebContents* web_contents =
+          content::WebContents::FromRenderFrameHost(rfh);
+      return IsInspectionAllowed(profile, web_contents);
+    }
+#if BUILDFLAG(ENABLE_PRINTING)
+    if (command_id == IDC_PRINT) {
+      return profile &&
+             profile->GetPrefs()->GetBoolean(prefs::kPrintingEnabled) &&
+             !params_.selection_text.empty() &&
+             params_.form_control_type !=
+                 blink::mojom::FormControlType::kInputPassword;
+    }
+#endif
 
 #if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
     return BaseSelectionDropdownMenuModel::IsCommandIdEnabled(command_id);
@@ -162,35 +236,11 @@ std::unique_ptr<ui::MenuModel>
 ChromeSelectionDropdownMenuDelegate::GetSelectionPopupExtraItems(
     content::RenderFrameHost& render_frame_host,
     const content::ContextMenuParams& params) {
-  Profile* profile =
-      Profile::FromBrowserContext(render_frame_host.GetBrowserContext());
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING) // Vivaldi
-  content::WebContents* web_contents =
-      content::WebContents::FromRenderFrameHost(&render_frame_host);
-  bool is_devtools_allowed = IsInspectionAllowed(profile, web_contents);
-#else  // BUILDFLAG(GOOGLE_CHROME_BRANDING) // Vivaldi
-  bool is_devtools_allowed = true;
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) // Vivaldi
-  [[maybe_unused]] bool should_show_print_item = false;
-#if BUILDFLAG(ENABLE_PRINTING)
-  should_show_print_item =
-      base::FeatureList::IsEnabled(chrome::android::kPrintSelectionMenu) &&
-      profile && profile->GetPrefs()->GetBoolean(prefs::kPrintingEnabled) &&
-      !params.selection_text.empty() &&
-      params.form_control_type != blink::mojom::FormControlType::kInputPassword;
-#endif
-
-#if !BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
-  if (!is_devtools_allowed && !should_show_print_item) {
-    return nullptr;
-  }
-#endif
-
   std::unique_ptr<ChromeSelectionDropdownMenuModel> model =
       std::make_unique<ChromeSelectionDropdownMenuModel>(render_frame_host,
                                                          params);
 #if BUILDFLAG(ENABLE_PRINTING)
-  if (should_show_print_item) {
+  if (base::FeatureList::IsEnabled(chrome::android::kPrintSelectionMenu)) {
     model->AddItemWithStringId(IDC_PRINT,
                                IDS_CONTEXTMENU_PRINT_SELECTION_DROPDOWN);
   }
@@ -203,12 +253,10 @@ ChromeSelectionDropdownMenuDelegate::GetSelectionPopupExtraItems(
   model->PopulateModel();
 #endif
 
-  if (is_devtools_allowed) {
-#if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS) || BUILDFLAG(ENABLE_PRINTING)
+  if (base::FeatureList::IsEnabled(features::kAndroidDevToolsFrontend)) {
     if (model->GetItemCount() > 0) {
       model->AddSeparator(ui::NORMAL_SEPARATOR);
     }
-#endif
     model->AddItemWithStringId(IDC_CONTENT_CONTEXT_INSPECTELEMENT,
                                IDS_INSPECT_ELEMENT_ANDROID);
   }

@@ -10,7 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
@@ -30,7 +29,9 @@
 #include "chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service.h"
 #include "chrome/browser/autofill/one_time_token_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
-#include "components/actor/core/actor_switches.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/actor/core/aggregated_journal.h"
 #include "components/actor/core/shared_types.h"
 #include "components/affiliations/core/browser/fake_affiliation_service.h"
@@ -39,7 +40,9 @@
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/one_time_tokens/core/browser/one_time_token.h"
 #include "components/one_time_tokens/core/browser/one_time_token_service_impl.h"
+#include "components/one_time_tokens/core/browser/user_data_processing_consent_states.h"
 #include "components/prefs/pref_service.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/ukm/test_ukm_recorder.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -98,6 +101,10 @@ class MockKeyedOneTimeTokenService
                one_time_tokens::OneTimeTokenService::Callback,
                base::OnceClosure),
               (override));
+  MOCK_METHOD(void,
+              FetchUserDataProcessingConsent,
+              (FetchUserDataProcessingConsentCallback),
+              (override));
 };
 
 class AttemptOtpFillingToolBrowserTest : public ActorToolsTest {
@@ -127,11 +134,29 @@ class AttemptOtpFillingToolBrowserTest : public ActorToolsTest {
     observer_ = std::make_unique<TestJournalObserver>(
         &actor_keyed_service().GetJournal());
 
-    embedded_https_test_server().ServeFilesFromSourceDirectory(
-        "chrome/test/data");
     ASSERT_TRUE(embedded_https_test_server().Start());
-    embedded_test_server()->ServeFilesFromSourceDirectory("chrome/test/data");
     ASSERT_TRUE(embedded_test_server()->Start());
+
+    ON_CALL(GetMockOtpService(), FetchUserDataProcessingConsent)
+        .WillByDefault([](one_time_tokens::OneTimeTokenService::
+                              FetchUserDataProcessingConsentCallback callback) {
+          std::move(callback).Run(
+              one_time_tokens::UserDataProcessingConsentStates{
+                  .comms_apps = one_time_tokens::ConsentState::kEnabled,
+                  .google_apps = one_time_tokens::ConsentState::kEnabled});
+        });
+
+    // Allow no-op calls to Subscribe for SMS from Autofill OtpManager.
+    EXPECT_CALL(
+        GetMockOtpService(),
+        Subscribe(one_time_tokens::OneTimeTokenSource::kOnDeviceSms, _, _, _))
+        .WillRepeatedly(
+            [](one_time_tokens::OneTimeTokenSource source,
+               base::Time expiration,
+               one_time_tokens::OneTimeTokenService::Callback callback,
+               base::OnceClosure expiration_callback) {
+              return one_time_tokens::ExpiringSubscription();
+            });
   }
 
   void TearDownOnMainThread() override {
@@ -189,20 +214,21 @@ class AttemptOtpFillingToolBrowserTest : public ActorToolsTest {
         AffiliationServiceFactory::GetForProfile(GetProfile()));
   }
 
-  void SetExpectedOtp(std::optional<std::string> otp) {
+  void SetExpectedOtp(std::optional<std::string> otp,
+                      std::string sender = "sender@example.com") {
     EXPECT_CALL(GetMockOtpService(),
                 Subscribe(one_time_tokens::OneTimeTokenSource::kGmail, _, _, _))
         .WillOnce(
-            [otp](one_time_tokens::OneTimeTokenSource source,
-                  base::Time expiration,
-                  one_time_tokens::OneTimeTokenService::Callback callback,
-                  base::OnceClosure expiration_callback) {
+            [otp, sender](
+                one_time_tokens::OneTimeTokenSource source,
+                base::Time expiration,
+                one_time_tokens::OneTimeTokenService::Callback callback,
+                base::OnceClosure expiration_callback) {
               if (otp) {
-                callback.Run(
-                    one_time_tokens::OneTimeTokenSource::kGmail,
-                    one_time_tokens::OneTimeToken(
-                        one_time_tokens::OneTimeTokenType::kGmail, *otp,
-                        base::TimeTicks::Now(), "sender@example.com"));
+                callback.Run(one_time_tokens::OneTimeTokenSource::kGmail,
+                             one_time_tokens::OneTimeToken(
+                                 one_time_tokens::OneTimeTokenType::kGmail,
+                                 *otp, base::TimeTicks::Now(), sender));
               } else {
                 callback.Run(
                     one_time_tokens::OneTimeTokenSource::kGmail,
@@ -509,61 +535,30 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
       std::make_unique<AttemptOtpFillingToolRequest>(
           active_tab()->GetHandle(), std::vector<PageTarget>{otp_field},
           /*for_signin=*/false);
+  SeedTestServerAffiliation("example.com");
+  SetExpectedOtp("1234", "sender@example.com");
 
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
 
-  ExpectErrorResult(result, mojom::ActionResultCode::kOtpSigninContextMismatch);
+  ExpectErrorResult(result, mojom::ActionResultCode::kOtpUnableToFill);
   EXPECT_THAT(JournalEntries(),
               testing::Contains(testing::ContainsRegex(
                   "AttemptOtpFillingTool::Invoke;.*for_signin=false")));
 }
 
-// The tool succeeds when the bypass switch is set, even without login context.
-IN_PROC_BROWSER_TEST_F(
-    AttemptOtpFillingToolBrowserTest,
-    ToolSucceedsWithBypassSwitchEvenWithoutLoginContext) {
-  base::CommandLine::ForCurrentProcess()->AppendSwitch(
-      switches::kAttemptOtpFillingBypassLoginCheck);
-
-  const GURL url = embedded_https_test_server().GetURL("example.com",
-                                                       "/actor/otp_page.html");
-  ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
-  ASSERT_NO_FATAL_FAILURE(WaitForTabObservation());
-  SeedTestServerAffiliation("example.com");
-  ASSERT_OK_AND_ASSIGN(DomNode otp_field,
-                       GetDomNodeOnPage(*main_frame(), "#otp"));
-  std::unique_ptr<ToolRequest> request =
-      std::make_unique<AttemptOtpFillingToolRequest>(
-          active_tab()->GetHandle(), std::vector<PageTarget>{otp_field},
-          /*for_signin=*/true);
-
-  // Do NOT call OnPasswordFillingStarted to simulate no login context.
-  SetExpectedOtp("1234");
-
-  ActResultFuture result;
-  actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
-
-  ExpectOkResult(result);
-  EXPECT_THAT(
-      JournalEntries(),
-      testing::Contains(testing::ContainsRegex(
-          "AttemptOtpFillingTool::OnActorLoginFlowChecked;.*bypass_login_check=true")));
-}
-
-
 // The tool fails when the target tab is closed before invocation.
 IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
                        ToolFailsWhenTabIsNull) {
   // Add a new tab to the browser.
-  int index = browser()->tab_strip_model()->count();
+  int index = browser()->GetTabStripModel()->count();
   std::unique_ptr<content::WebContents> new_contents =
       content::WebContents::Create(
           content::WebContents::CreateParams(GetProfile()));
-  browser()->tab_strip_model()->AppendWebContents(std::move(new_contents),
-                                                  /*foreground=*/true);
+  browser()->GetTabStripModel()->AppendWebContents(std::move(new_contents),
+                                                   /*foreground=*/true);
   tabs::TabInterface* new_tab =
-      browser()->tab_strip_model()->GetTabAtIndex(index);
+      browser()->GetTabStripModel()->GetTabAtIndex(index);
   tabs::TabHandle target_tab_handle = new_tab->GetHandle();
 
   DomNode dummy_field = {.node_id = 1, .document_identifier = "dummy"};
@@ -573,8 +568,8 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
           /*for_signin=*/true);
 
   // Close the newly added tab.
-  browser()->tab_strip_model()->CloseWebContentsAt(index,
-                                                   TabCloseTypes::CLOSE_NONE);
+  browser()->GetTabStripModel()->CloseWebContentsAt(index,
+                                                    TabCloseTypes::CLOSE_NONE);
 
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
@@ -674,6 +669,40 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
   ExpectErrorResult(result, mojom::ActionResultCode::kOtpInsecureContext);
 }
 
+// `AttemptOtpFillingTool` fails and does not retrieve an OTP when iUDP/gUDP
+// consent is disabled, even if Gmail OTP filling pref is enabled.
+IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
+                       ToolFailsWhenConsentDisabled) {
+  const GURL url = embedded_https_test_server().GetURL("example.com",
+                                                       "/actor/otp_page.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
+  ASSERT_NO_FATAL_FAILURE(WaitForTabObservation());
+  ASSERT_OK_AND_ASSIGN(DomNode otp_field,
+                       GetDomNodeOnPage(*main_frame(), "#otp"));
+
+  EXPECT_CALL(GetMockOtpService(), FetchUserDataProcessingConsent)
+      .WillOnce([](one_time_tokens::OneTimeTokenService::
+                       FetchUserDataProcessingConsentCallback callback) {
+        std::move(callback).Run(
+            one_time_tokens::UserDataProcessingConsentStates{
+                .comms_apps = one_time_tokens::ConsentState::kDisabled,
+                .google_apps = one_time_tokens::ConsentState::kEnabled});
+      });
+  EXPECT_CALL(GetMockOtpService(),
+              Subscribe(one_time_tokens::OneTimeTokenSource::kGmail, _, _, _))
+      .Times(0);
+
+  std::unique_ptr<ToolRequest> request =
+      std::make_unique<AttemptOtpFillingToolRequest>(
+          active_tab()->GetHandle(), std::vector<PageTarget>{otp_field},
+          /*for_signin=*/true);
+
+  ActResultFuture result;
+  actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
+
+  ExpectErrorResult(result, mojom::ActionResultCode::kOtpGmailConsentRequired);
+}
+
 // Tests verifying if the OTP filling attempt is part of an ongoing actor login
 // flow. If true, the confirmation UI is skipped because the user already
 // consented. Verifies exact, affiliation, PSL matching, and page navigation
@@ -712,8 +741,9 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
       "is_actor_login=true;"));
 }
 
-IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
-                       IsActorLoginFlow_Mismatch_RequiresConfirmation) {
+IN_PROC_BROWSER_TEST_F(
+    AttemptOtpFillingToolBrowserTest,
+    IsActorLoginFlow_MainFrameOriginMismatch_RequiresConfirmation) {
   const GURL url = embedded_https_test_server().GetURL("example.com",
                                                        "/actor/otp_page.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
@@ -736,18 +766,21 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
       std::make_unique<AttemptOtpFillingToolRequest>(
           active_tab()->GetHandle(), std::vector<PageTarget>{otp_field},
           /*for_signin=*/true);
+  SeedTestServerAffiliation("example.com");
+  SetExpectedOtp("1234", "sender@example.com");
 
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
-  ExpectErrorResult(result, mojom::ActionResultCode::kOtpSigninContextMismatch);
+  ExpectErrorResult(result, mojom::ActionResultCode::kOtpUnableToFill);
 
   EXPECT_TRUE(HasJournalEntryWithDetails(
       "AttemptOtpFillingTool::OnActorLoginFlowChecked",
       "is_actor_login=false;"));
 }
 
-IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
-                       IsActorLoginFlow_AffiliationMatch_SilentFilling) {
+IN_PROC_BROWSER_TEST_F(
+    AttemptOtpFillingToolBrowserTest,
+    IsActorLoginFlow_MainFrameAffiliationMatch_SilentFilling) {
   const GURL url = embedded_https_test_server().GetURL("b.example.com",
                                                        "/actor/otp_page.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
@@ -793,8 +826,9 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
       "is_actor_login=true;"));
 }
 
-IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
-                       IsActorLoginFlow_PslMatchStrong_RequiresConfirmation) {
+IN_PROC_BROWSER_TEST_F(
+    AttemptOtpFillingToolBrowserTest,
+    IsActorLoginFlow_MainFramePslMatchStrong_RequiresConfirmation) {
   const GURL url = embedded_https_test_server().GetURL("sub1.example.com",
                                                        "/actor/otp_page.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
@@ -817,18 +851,21 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
       std::make_unique<AttemptOtpFillingToolRequest>(
           active_tab()->GetHandle(), std::vector<PageTarget>{otp_field},
           /*for_signin=*/true);
+  SeedTestServerAffiliation("sub1.example.com");
+  SetExpectedOtp("1234", "sender@sub1.example.com");
 
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
-  ExpectErrorResult(result, mojom::ActionResultCode::kOtpSigninContextMismatch);
+  ExpectErrorResult(result, mojom::ActionResultCode::kOtpUnableToFill);
 
   EXPECT_TRUE(HasJournalEntryWithDetails(
       "AttemptOtpFillingTool::OnActorLoginFlowChecked",
       "is_actor_login=false;"));
 }
 
-IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
-                       IsActorLoginFlow_PslMatchWeak_SilentFilling) {
+IN_PROC_BROWSER_TEST_F(
+    AttemptOtpFillingToolBrowserTest,
+    IsActorLoginFlow_MainFramePslNavigation_RequiresConfirmation) {
   const GURL url = embedded_https_test_server().GetURL("sub1.example.com",
                                                        "/actor/otp_page.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
@@ -839,18 +876,6 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
 
   // Sign-in started on sub2.example.com.
   GURL login_url = GURL("https://sub2.example.com");
-
-  // Seed affiliation group containing page origin and standard HTTPS origin
-  // of the sender to allow OTP sender matching (which requires exact or
-  // affiliated matches).
-  // The login flow match (`sub2.example.com` vs `sub1.example.com`) is still
-  // tested via PSL match since they are not affiliated.
-  std::string page_spec = url::Origin::Create(url).Serialize();
-  fake_affiliation_service()->AddAffiliationGroup({
-      affiliations::Facet(affiliations::FacetURI::FromCanonicalSpec(page_spec)),
-      affiliations::Facet(
-          affiliations::FacetURI::FromCanonicalSpec("https://example.com")),
-  });
 
   actor_task()
       .GetExecutionEngine()
@@ -863,15 +888,19 @@ IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
       std::make_unique<AttemptOtpFillingToolRequest>(
           active_tab()->GetHandle(), std::vector<PageTarget>{otp_field},
           /*for_signin=*/true);
-  SetExpectedOtp("1234");
+  SeedTestServerAffiliation("sub1.example.com");
+  SetExpectedOtp("1234", "sender@sub1.example.com");
 
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
-  ExpectOkResult(result);
+  ExpectErrorResult(result, mojom::ActionResultCode::kOtpUnableToFill);
 
   EXPECT_TRUE(HasJournalEntryWithDetails(
       "AttemptOtpFillingTool::OnActorLoginFlowChecked",
-      "is_actor_login=true;"));
+      "is_actor_login=false;"));
+  EXPECT_TRUE(HasJournalEntryWithDetails(
+      "AttemptOtpFillingTool::OnOtpRetrieved",
+      "status=Requesting to show the confirmation dialog;"));
 }
 
 IN_PROC_BROWSER_TEST_F(
@@ -911,10 +940,12 @@ IN_PROC_BROWSER_TEST_F(
       std::make_unique<AttemptOtpFillingToolRequest>(
           active_tab()->GetHandle(), std::vector<PageTarget>{otp_field},
           /*for_signin=*/true);
+  SeedTestServerAffiliation("example.com");
+  SetExpectedOtp("1234", "sender@example.com");
 
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
-  ExpectErrorResult(result, mojom::ActionResultCode::kOtpSigninContextMismatch);
+  ExpectErrorResult(result, mojom::ActionResultCode::kOtpUnableToFill);
 
   EXPECT_TRUE(HasJournalEntryWithDetails(
       "AttemptOtpFillingTool::OnActorLoginFlowChecked",
@@ -923,11 +954,11 @@ IN_PROC_BROWSER_TEST_F(
 
 IN_PROC_BROWSER_TEST_F(
     AttemptOtpFillingToolBrowserTest,
-    IsActorLoginFlow_EmbeddedOtpIframeOriginMismatch_ToolFails) {
+    IsActorLoginFlow_OtpFrameOriginMismatch_RequiresConfirmation) {
   const GURL main_url = embedded_https_test_server().GetURL(
       "example.com", "/actor/positioned_iframe.html");
-  const GURL iframe_url =
-      embedded_https_test_server().GetURL("a.com", "/actor/otp_page.html");
+  const GURL iframe_url = embedded_https_test_server().GetURL(
+      "sub.example.com", "/actor/otp_page.html");
 
   // 1. Navigate to the main application page.
   ASSERT_TRUE(content::NavigateToURL(web_contents(), main_url));
@@ -946,24 +977,26 @@ IN_PROC_BROWSER_TEST_F(
       *web_contents()->GetPrimaryMainFrame(), *iframe_host, "#iframe", "#otp");
   ASSERT_TRUE(otp_field.has_value());
 
-  // 4. Start login tracking on example.com.
+  // 4. Start login tracking on example.com with strong matching required.
   int iframe_id = iframe_host->GetFrameTreeNodeId().value();
   actor_task()
       .GetExecutionEngine()
       .GetActorOneTimeTokenFillingService()
       .OnPasswordFillingStarted(
           active_tab()->GetHandle(), url::Origin::Create(main_url),
-          /*should_use_strong_matching=*/false, {iframe_id});
+          /*should_use_strong_matching=*/true, {iframe_id});
 
   std::unique_ptr<ToolRequest> request =
       std::make_unique<AttemptOtpFillingToolRequest>(
           active_tab()->GetHandle(), std::vector<PageTarget>{*otp_field},
           /*for_signin=*/true);
+  SeedTestServerAffiliation("sub.example.com");
+  SetExpectedOtp("1234", "sender@sub.example.com");
 
   ActResultFuture result;
   actor_task().Act(ToRequestList(std::move(request)), result.GetCallback());
 
-  ExpectErrorResult(result, mojom::ActionResultCode::kOtpSigninContextMismatch);
+  ExpectErrorResult(result, mojom::ActionResultCode::kOtpUnableToFill);
 
   EXPECT_TRUE(HasJournalEntryWithDetails(
       "AttemptOtpFillingTool::OnActorLoginFlowChecked",
@@ -971,7 +1004,7 @@ IN_PROC_BROWSER_TEST_F(
 }
 
 IN_PROC_BROWSER_TEST_F(AttemptOtpFillingToolBrowserTest,
-                       IsActorLoginFlow_EmbeddedOtpIframe_SucceedsValidation) {
+                       IsActorLoginFlow_OtpFramePslMatchWeak_SilentFilling) {
   const GURL main_url = embedded_https_test_server().GetURL(
       "example.com", "/actor/positioned_iframe.html");
   const GURL iframe_url = embedded_https_test_server().GetURL(

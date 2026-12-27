@@ -1,3 +1,13 @@
+import("//extensions/buildflags/buildflags.gni")
+
+update_template_instance("//chrome/browser/actor/android:java") {
+  deps += [ "//vivaldi/android:vivaldi_glic_intent_constants_java" ]
+}
+
+update_template_instance("//chrome/android:chrome_java") {
+  deps += [ "//vivaldi/android:vivaldi_glic_intent_constants_java" ]
+}
+
 update_target("//chrome/browser/skills:skills") {
   sources -= [ "skills_glic_mojom_util.cc" ]
 }
@@ -9,4 +19,23 @@ update_template_instance("//chrome/browser/ui/android/actions:java") {
     "java/src/org/chromium/chrome/browser/ui/actions/glic/GlicActionProperties.java",
     "java/src/org/chromium/chrome/browser/ui/actions/glic/GlicActionUtils.java",
   ]
+}
+
+# VAB-12623
+if (enable_extensions_core) {
+  _glic_private_schema = "//chrome/common/extensions/api/glic_private.webidl"
+
+  update_template_instance(
+      "//chrome/common/extensions/api:generated_api_json_strings") {
+    sources -= [ _glic_private_schema ]
+  }
+
+  update_template_instance(
+      "//chrome/common/extensions/api:generated_api_types") {
+    sources -= [ _glic_private_schema ]
+  }
+
+  update_template_instance("//chrome/browser/extensions/api:api_registration") {
+    sources -= [ _glic_private_schema ]
+  }
 }

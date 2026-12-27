@@ -3,6 +3,7 @@
 <translationbundle lang="ro">
 <translation id="1204037785786432551">Descarcă linkul</translation>
 <translation id="1206892813135768548">Copiază textul linkului</translation>
+<translation id="1328749518742029305">Grupul de file <ph name="TAB_GROUP_TITLE" /> a fost închis și salvat</translation>
 <translation id="1397811292916898096">Căutați cu <ph name="PRODUCT_NAME" /></translation>
 <translation id="1435593198351412143">Deschide automat fișierele PDF</translation>
 <translation id="1456207338570705181">Atingeți pentru a căuta este o funcție disponibilă numai atunci când Google este desemnat ca motor de căutare implicit în Vivaldi. Aceasta trimite cuvântul selectat și pagina curentă drept context la Căutare Google. O puteți dezactiva în <ph name="BEGIN_LINK" />Setări<ph name="END_LINK" />.</translation>
@@ -10,11 +11,10 @@
 <translation id="1644574205037202324">Istoric</translation>
 <translation id="1829244130665387512">Caută în pagină</translation>
 <translation id="1925021887439448749">Introduceți adresa web personalizată</translation>
-<translation id="2038563949887743358">Activați solicitarea pentru versiunea desktop</translation>
+<translation id="2038563949887743358">Activează solicitarea pentru versiunea desktop</translation>
 <translation id="208033313373016095">Mod de lectură pentru paginile web</translation>
 <translation id="2149973817440762519">Editare semn de carte</translation>
 <translation id="2306442503286132111">Semnul de carte a fost salvat în dosarul <ph name="FOLDER_NAME" /></translation>
-<translation id="2433507940547922241">Aspect</translation>
 <translation id="2546283357679194313">Module cookies și datele site-ului</translation>
 <translation id="2633278372998075009">File private</translation>
 <translation id="2650751991977523696">Descărcați din nou fișierul?</translation>
@@ -33,6 +33,7 @@
 <translation id="3232293466644486101">Șterge datele de navigare…</translation>
 <translation id="3234355010754616171">Filă privată nouă</translation>
 <translation id="3237087289225714896">Preîncărcare standard:</translation>
+<translation id="3359462099791810823">Păstrați aceast grup pentru a adăuga file mai târziu, sau ștergeți-l dacă nu vă mai este necesar.</translation>
 <translation id="3478414204555961127">Mod de Lectură</translation>
 <translation id="3504699618187058974">Grupează filele</translation>
 <translation id="3518985090088779359">Acceptați și continuați</translation>
@@ -44,10 +45,8 @@
 <translation id="3987993985790029246">Copiază linkul</translation>
 <translation id="399014816462153200">Articole citite:</translation>
 <translation id="40716919553748435">{TAB_COUNT, plural,
-
-          =1 {<ph name="TAB_COUNT_ONE" /> tab}
-
-          other {<ph name="TAB_COUNT_MANY" /> tabs, <ph name="TAB_COUNT_INCOGNITO" /> private}}</translation>
+          =1 {<ph name="TAB_COUNT_ONE" /> filă}
+          other {<ph name="TAB_COUNT_MANY" /> file, <ph name="TAB_COUNT_INCOGNITO" /> private}}</translation>
 <translation id="408336132633586393">Fereastră privată</translation>
 <translation id="4121750346708795461">Prin folosirea acestei aplicații, sunteți de acord cu <ph name="BEGIN_LINK1" />Acordul de Licență pentru Utilizatorul Final<ph name="END_LINK1" /> și <ph name="BEGIN_LINK2" />Politica de Confidențialitate<ph name="END_LINK2" /> ale Vivaldi.</translation>
 <translation id="4137746084635924146">Limba actuală a dispozitivului</translation>
@@ -58,9 +57,13 @@
 <translation id="4269820728363426813">Copiază adresa linkului</translation>
 <translation id="4291407919474070700"><ph name="BEGIN_LINK" />Activează blocarea ecranului în setările Android<ph name="END_LINK" /></translation>
 <translation id="4304713468139749426">Gestionar de parole</translation>
+<translation id="4445802392779002787">Adăugare filă la grup</translation>
 <translation id="451872707440238414">Căutați în semnele de carte</translation>
 <translation id="4526803704855831732">File private</translation>
 <translation id="4532845899244822526">Alegere dosar</translation>
+<translation id="454284936014822050">Grupul de file <ph name="GROUP_TITLE" /></translation>
+<translation id="463284870544181537">Păstrați acest grup pentru a adăuga file mai târziu, sau părăsiți-l dacă nu vreți să îl mai accesați</translation>
+<translation id="4638726726741656531">Acum puteți adăuga cu ușurință tabulatori la grupe aici</translation>
 <translation id="4699172675775169585">Imagini și fișiere memorate în cache</translation>
 <translation id="4719086422742491124">Aflați despre subiectele de pe site-urile web fără a părăsi pagina. Selectați unul sau mai multe cuvinte de pe pagină pentru a le căuta.
 
@@ -71,9 +74,7 @@ Atingeți pentru a căuta este o funcție care este disponibilă numai atunci c�
 <translation id="4943872375798546930">Niciun rezultat</translation>
 <translation id="49576331685473090">Blocare de conținut</translation>
 <translation id="5048396920203761159">{TAB_COUNT, plural,
-
-          =1 {<ph name="TAB_COUNT_ONE" /> file private}
-
+          =1 {<ph name="TAB_COUNT_ONE" /> filă privată}
           other {<ph name="TAB_COUNT_NORMAL" /> file private}}</translation>
 <translation id="5079259810715830221">Când un site web Google cere să preîncărcarce în mod privat linkuri pe pagina sa, Vivaldi criptează și preîncărcă pagini prin serverele Google fără cookie-uri. Acest lucru vă ascunde identitatea de pe site-ul web preîncărcat.</translation>
 <translation id="5118676864324397542">Spațiu de stocare <ph name="APP_NAME" /></translation>
@@ -82,6 +83,7 @@ Atingeți pentru a căuta este o funcție care este disponibilă numai atunci c�
 <translation id="5206168361184759344">{FILE_COUNT, plural,
             =1 {Se descarcă fișierul…}
             other {Se descarcă # fișiere…}}</translation>
+<translation id="5210689723585747462">Grupul de file <ph name="TAB_GROUP_TITLE" /> a fost închis</translation>
 <translation id="5233638681132016545">Filă nouă</translation>
 <translation id="5375131951310889874">Aflați despre subiectele de pe site-urile web fără a părăsi pagina. Atingeți pentru a căuta este o funcție care este disponibilă numai atunci când Google este stabilit ca motor de căutare implicit în Vivaldi. Aceasta trimite un cuvânt și contextul din jurul lui către Google Search, returnând definiții, imagini, rezultate ale căutării și alte detalii.
 
@@ -116,6 +118,7 @@ Pentru a ajusta termenul de căutare, apăsați lung pentru a-l selecta. Pentru 
 <translation id="7456774706094330779">Preîncărcare extinsă</translation>
 <translation id="7465104139234185284">Închide toate filele private</translation>
 <translation id="7481312909269577407">Înainte</translation>
+<translation id="759273611317559136">Grupul de file <ph name="TAB_GROUP_TITLE" /> a fost șters</translation>
 <translation id="7764225426217299476">Adaugă o adresă</translation>
 <translation id="7968014550143838305">Adăugat la lista de lectură</translation>
 <translation id="804786196054284061">Acord de licență pentru utilizatorul final</translation>
@@ -127,12 +130,13 @@ Pentru a ajusta termenul de căutare, apăsați lung pentru a-l selecta. Pentru 
           other {(#) elemente inactive}}</translation>
 <translation id="8266862848225348053">Locația de descărcare</translation>
 <translation id="8348430946834215779">Folosește HTTPS ori de câte ori este posibil și primește un avertisment înainte de a încărca site-uri web care nu acceptă acest protocol</translation>
+<translation id="8543049482641423692">Adăugare filă la un grup nou</translation>
 <translation id="8560602726703398413">Căutați lista de lectură în semnele de carte</translation>
 <translation id="85991616550051997">Mergi la pagina principală</translation>
 <translation id="8738163682604285902">Vezi Modul de lectură?</translation>
 <translation id="8820817407110198400">Semne de carte</translation>
 <translation id="9042893549633094279">Confidențialitate și securitate</translation>
-<translation id="9063523880881406963">Dezactivați solicitarea pentru versiunea desktop</translation>
+<translation id="9063523880881406963">Dezactivează solicitarea pentru versiunea desktop</translation>
 <translation id="9080642952018487277">Intrați în modul privat</translation>
 <translation id="930124987204876019">Șterge istoricul, cookie-urile, datele privind site-urile, memoria cache…</translation>
 <translation id="961856697154696964">Ștergere date de navigare</translation>

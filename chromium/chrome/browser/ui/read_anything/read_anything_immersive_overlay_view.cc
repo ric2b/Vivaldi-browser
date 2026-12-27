@@ -91,9 +91,10 @@ void ReadAnythingImmersiveOverlayView::OnShowImmersive(
 }
 
 void ReadAnythingImmersiveOverlayView::OnCloseImmersive() {
-  std::unique_ptr<WebUIContentsWrapperT<ReadAnythingUntrustedUI>> wrapper =
-      CloseUI();
-  if (wrapper && controller_) {
+  ReadAnythingContentsWrapper wrapper = CloseUI();
+  CHECK(controller_);
+  if (wrapper) {
+    controller_->OnEntryHidden();
     controller_->TransferWebUiOwnership(
         std::move(wrapper),
         ReadAnythingController::PresentationState::kInImmersiveOverlay);
@@ -105,22 +106,40 @@ void ReadAnythingImmersiveOverlayView::OnDestroyed() {
 }
 
 void ReadAnythingImmersiveOverlayView::ShowUI(
-    std::unique_ptr<WebUIContentsWrapperT<ReadAnythingUntrustedUI>>
-        contents_wrapper,
+    ReadAnythingContentsWrapper contents_wrapper,
     ReadAnythingOpenTrigger trigger) {
   CHECK(!immersive_web_view_);
+  // Record has_shown_ui() before constructing ReadAnythingImmersiveWebView,
+  // because attaching the WebContents inside the constructor will trigger
+  // OnVisibilityChanged and set has_shown_ui() to true even on first open.
+  const bool has_shown_ui_before_attaching =
+      controller_ && controller_->has_shown_ui();
+
   auto immersive_web_view = std::make_unique<ReadAnythingImmersiveWebView>(
       base::BindOnce(&ReadAnythingImmersiveOverlayView::OnShowUI,
-                     base::Unretained(this)),
-      std::move(contents_wrapper), trigger);
+                     base::Unretained(this), trigger),
+      std::move(contents_wrapper).release());
   immersive_web_view_ = AddChildView(std::move(immersive_web_view));
   immersive_view_focus_subscription_ =
       immersive_web_view_->AddWebContentsFocusedCallback(base::BindRepeating(
           &ReadAnythingImmersiveOverlayView::OnImmersiveWebViewFocused,
           base::Unretained(this)));
+
+  // Calling immersive_web_view_->ShowUI() is not necessary if it has
+  // not been shown yet - the WebUI will call ShowUI() when it is ready. If the
+  // UI has been shown once (e.g. from the Side Panel), the reused WebUI is
+  // already available but won't send a new "showUI" message.
+  // We manually call ShowUI() synchronously now that immersive_web_view_ is
+  // attached to the view hierarchy so that RequestFocus() executes within the
+  // active user gesture. This synchronous focus transition is required by
+  // macOS.
+  if (has_shown_ui_before_attaching) {
+    immersive_web_view_->ShowUI();
+  }
 }
 
-void ReadAnythingImmersiveOverlayView::OnShowUI() {
+void ReadAnythingImmersiveOverlayView::OnShowUI(
+    ReadAnythingOpenTrigger trigger) {
   SetVisible(true);
 
   // We set the underlying web contents to be not accessible while IRM is open,
@@ -137,13 +156,17 @@ void ReadAnythingImmersiveOverlayView::OnShowUI() {
       IDS_IMMERSIVE_READING_MODE_OPENED_ANNOUNCEMENT));
 
   DUMP_WILL_BE_CHECK(immersive_web_view_);
-  if (immersive_web_view_) {
+  // Only request focus if the tab is active so that an inactive tab in Split
+  // View does not steal focus when its immersive overlay is shown.
+  if (immersive_web_view_ && (!tab || tab->IsActivated())) {
     immersive_web_view_->RequestFocus();
   }
+
+  CHECK(controller_);
+  controller_->OnEntryShown(trigger);
 }
 
-std::unique_ptr<WebUIContentsWrapperT<ReadAnythingUntrustedUI>>
-ReadAnythingImmersiveOverlayView::CloseUI() {
+ReadAnythingContentsWrapper ReadAnythingImmersiveOverlayView::CloseUI() {
   immersive_view_focus_subscription_ = {};
   SetVisible(false);
 
@@ -164,7 +187,7 @@ ReadAnythingImmersiveOverlayView::CloseUI() {
     contents_web_view_->RequestFocus();
   }
 
-  return web_view->CloseAndTakeContentsWrapper();
+  return ReadAnythingContentsWrapper(web_view->TakeContentsWrapper());
 }
 
 base::CallbackListSubscription

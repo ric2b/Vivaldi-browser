@@ -31,11 +31,12 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/glic/glic_button_interface.h"
 #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
@@ -84,23 +85,6 @@ int ToInt(GlicActuationOnWebPolicyState state) {
   return std::to_underlying(state);
 }
 
-// An observer of the GlicInstanceCoordinator's panel state. Fires the given
-// callback when the state changes to the given kind.
-class PanelStateObserver : public GlicInstanceCoordinator::StateObserver {
- public:
-  PanelStateObserver(mojom::PanelStateKind kind, base::OnceClosure callback)
-      : kind_(kind), callback_(std::move(callback)) {}
-
-  void PanelStateChanged(const mojom::PanelState& panel_state) override {
-    if (panel_state.kind == kind_) {
-      std::move(callback_).Run();
-    }
-  }
-
- private:
-  mojom::PanelStateKind kind_;
-  base::OnceClosure callback_;
-};
 
 class GlicAppStateObserver : public Host::Observer {
  public:
@@ -150,7 +134,8 @@ class GlicPolicyTest : public PolicyTest {
               // the time we wait for it.
               {features::kGlicMaxLoadingTimeMs.name, "500"},
           }}},
-        {});
+        // TODO(b/559775860): revisit this test for GlicNoWebview.
+        {features::kGlicNoWebview});
   }
 
   GlicPolicyTest(const GlicPolicyTest&) = delete;
@@ -250,7 +235,7 @@ class GlicPolicyTest : public PolicyTest {
     profile_2_ = nullptr;
   }
 
-  bool IsGlicButtonVisible(Browser* browser) {
+  bool IsGlicButtonVisible(BrowserWindowInterface* browser) {
     views::LabelButton* button =
         glic::GlicButtonInterface::FromBrowser(browser);
     return button && button->GetVisible();
@@ -383,12 +368,12 @@ IN_PROC_BROWSER_TEST_F(GlicPolicyTest, PolicyAffectsGlicButtonInNewWindows) {
 
   {
     // A new window in profile 1 shouldn't have the Glic button.
-    Browser* new_window_profile_1 = CreateBrowser(profile_1_);
+    BrowserWindowInterface* new_window_profile_1 = CreateBrowser(profile_1_);
     EXPECT_FALSE(IsGlicButtonVisible(new_window_profile_1));
 
     // A new window in profile 2 should continue to have the Glic button since
     // only profile 1 disabled Glic.
-    Browser* new_window_profile_2 = CreateBrowser(profile_2_);
+    BrowserWindowInterface* new_window_profile_2 = CreateBrowser(profile_2_);
     EXPECT_TRUE(IsGlicButtonVisible(new_window_profile_2));
   }
 
@@ -399,7 +384,7 @@ IN_PROC_BROWSER_TEST_F(GlicPolicyTest, PolicyAffectsGlicButtonInNewWindows) {
   {
     // A new window in profile 1 should again get the Glic button now that the
     // policy is re-enabled.
-    Browser* new_window_profile_1 = CreateBrowser(profile_1_);
+    BrowserWindowInterface* new_window_profile_1 = CreateBrowser(profile_1_);
     EXPECT_TRUE(IsGlicButtonVisible(new_window_profile_1));
   }
 }
@@ -411,10 +396,10 @@ IN_PROC_BROWSER_TEST_F(GlicPolicyTest, GlicButtonInExistingWindows) {
   ASSERT_NE(profile_1_, profile_2_);
 
   // Create two windows in each profile.
-  Browser* profile_1_window_1 = browser();
-  Browser* profile_1_window_2 = CreateBrowser(profile_1_);
-  Browser* profile_2_window_1 = CreateBrowser(profile_2_);
-  Browser* profile_2_window_2 = CreateBrowser(profile_2_);
+  BrowserWindowInterface* profile_1_window_1 = browser();
+  BrowserWindowInterface* profile_1_window_2 = CreateBrowser(profile_1_);
+  BrowserWindowInterface* profile_2_window_1 = CreateBrowser(profile_2_);
+  BrowserWindowInterface* profile_2_window_2 = CreateBrowser(profile_2_);
 
   // Ensure the button was created in each window.
   EXPECT_TRUE(IsGlicButtonVisible(profile_1_window_1));
@@ -458,7 +443,7 @@ IN_PROC_BROWSER_TEST_F(GlicPolicyTest, PolicyDisablesBackgroundMode) {
   ASSERT_EQ(browser()->GetProfile(), profile_1_);
   ASSERT_NE(profile_1_, profile_2_);
 
-  Browser* new_window_profile_2 = CreateBrowser(profile_2_);
+  BrowserWindowInterface* new_window_profile_2 = CreateBrowser(profile_2_);
   ASSERT_TRUE(new_window_profile_2);
 
   GlicBackgroundModeManager* background_mode_manager =

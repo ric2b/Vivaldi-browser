@@ -9,22 +9,13 @@ import type {HelpBubbleHandlerInterface} from 'chrome://resources/cr_components/
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import type {TrackedElementIdentifier} from 'chrome://resources/mojo/ui/webui/resources/js/tracked_element/tracked_element.mojom-webui.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {TestSearchboxBrowserProxy} from 'chrome://webui-test/cr_components/searchbox/test_searchbox_browser_proxy.js';
 import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {BrowserProxyImpl, INVALID_FOCUS_REQUEST_HANDLE, resetInitialStateForTesting, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/app.js';
-import type {LhsChipIdentifier, ToolbarAppElement} from 'chrome://webui-toolbar.top-chrome/app.js';
-import type {BrowserProxy, FocusRequestListener, NavigationControlsStateListener} from 'chrome://webui-toolbar.top-chrome/browser_proxy.js';
-import {AvatarToolbarButtonState} from 'chrome://webui-toolbar.top-chrome/shared/toolbar_ui_api_data_model.mojom-webui.js';
+import {AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, BrowserProxyImpl, INVALID_FOCUS_REQUEST_HANDLE, resetInitialStateForTesting, SearchboxBrowserProxy, SecurityChipRole, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/app.js';
+import type {BrowserProxy, FocusRequestListener, LhsChipIdentifier, NavigationControlsStateListener, ToolbarAppElement} from 'chrome://webui-toolbar.top-chrome/app.js';
 
-class TestToolbarUiHandler extends TestBrowserProxy {
-  constructor() {
-    super(['onPageInitialized']);
-  }
-
-  onPageInitialized() {
-    this.methodCalled('onPageInitialized');
-  }
-}
+import {TestToolbarUiHandler} from './test_toolbar_browser_proxy.js';
 
 class TestBrowserControlsHandler extends TestBrowserProxy {
   constructor() {
@@ -37,7 +28,7 @@ class TestBrowserControlsHandler extends TestBrowserProxy {
 }
 
 class TestToolbarBrowserProxy extends TestBrowserProxy implements BrowserProxy {
-  toolbarUIHandler: any;
+  toolbarUIHandler: TestToolbarUiHandler;
   browserControlsHandler: any;
   private listener_: NavigationControlsStateListener|null = null;
 
@@ -66,6 +57,10 @@ class TestToolbarBrowserProxy extends TestBrowserProxy implements BrowserProxy {
     return INVALID_FOCUS_REQUEST_HANDLE;
   }
 
+  addShowSplitTabsContextMenuListener() {
+    return 0;
+  }
+
   removeNavigationStateListener(handle: number) {
     this.methodCalled('removeNavigationStateListener', handle);
     this.listener_ = null;
@@ -75,7 +70,11 @@ class TestToolbarBrowserProxy extends TestBrowserProxy implements BrowserProxy {
     this.methodCalled('removeFocusRequestListener', handle);
   }
 
-  onChipClicked(_chip: LhsChipIdentifier, _isPointerClick: boolean) {}
+  removeShowSplitTabsContextMenuListener() {}
+
+  onChipClicked(
+      _chip: LhsChipIdentifier, _isPointerClick: boolean, _stateToken: number) {
+  }
   onChipPointerEntered(_chip: LhsChipIdentifier) {}
   onChipPointerExited(_chip: LhsChipIdentifier) {}
   onChipMousePressed(_chip: LhsChipIdentifier) {}
@@ -132,7 +131,7 @@ function createMockNavigationState() {
           {enabled: false, shouldBeShown: true, isContextMenuVisible: false},
       forwardButtonState:
           {enabled: false, shouldBeShown: true, isContextMenuVisible: false},
-      backButtonLeadingMargin: 0,
+      windowIsMaximizedOrFullscreen: false,
     },
     homeControlState: {
       shouldBeShown: false,
@@ -142,6 +141,7 @@ function createMockNavigationState() {
       omniboxViewState: {
         textPieces: [],
         inlineAutocompletion: '',
+        a11yFriendlySuggestionText: '',
         selection: null,
         textIsUrl: false,
       },
@@ -156,10 +156,12 @@ function createMockNavigationState() {
           icon: {handleId: 0n},
           securityLevel: 0,
           text: '',
+          tooltip: '',
           isClickable: false,
           isTextDangerous: false,
           isVisible: true,
           accessibilityState: {
+            role: SecurityChipRole.kButton,
             label: '',
             description: '',
           },
@@ -177,6 +179,21 @@ function createMockNavigationState() {
       accessibilityDescription: '',
       enabled: true,
       hasLinearGradientRing: false,
+    },
+    appMenuControlState: {
+      iconType: AppMenuIconType.kNone,
+      severity: AppMenuSeverity.kNone,
+      labelText: null as string | null,
+      accessibilityText: '',
+      tooltip: '',
+      isContextMenuVisible: false,
+      windowIsMaximizedOrFullscreen: false,
+    },
+    glicButtonState: {
+      open: false,
+      shouldShow: false,
+      isContextMenuVisible: false,
+      nudgeLabel: null as string | null,
     },
     layoutConstantsVersion: 0,
     pinnedToolbarActionsState: [],
@@ -213,6 +230,7 @@ suite('ToolbarAppTest', () => {
 
     browserProxy = new TestToolbarBrowserProxy();
     BrowserProxyImpl.setInstance(browserProxy);
+    SearchboxBrowserProxy.setInstance(new TestSearchboxBrowserProxy());
 
     // Reset C++ injected values to ensure tests start in a clean state.
     const loadTimeDataData = (loadTimeData as any).data_;
@@ -708,10 +726,10 @@ suite('ToolbarAppTest', () => {
 
       if (hasLinearGradientRing) {
         assertTrue(innerButton.hasAttribute('has-linear-gradient-ring'));
-        assertEquals('30px', iconStyle.width);
-        assertEquals('30px', iconStyle.height);
-        assertEquals('5px', buttonStyle.paddingLeft);
-        assertEquals('7px', buttonStyle.paddingRight);
+        assertEquals('28px', iconStyle.width);
+        assertEquals('28px', iconStyle.height);
+        assertEquals('6px', buttonStyle.paddingLeft);
+        assertEquals('8px', buttonStyle.paddingRight);
       } else {
         assertFalse(innerButton.hasAttribute('has-linear-gradient-ring'));
         assertEquals('20px', iconStyle.width);
@@ -723,5 +741,235 @@ suite('ToolbarAppTest', () => {
 
     await checkLinearGradientRing(false);
     await checkLinearGradientRing(true);
+  });
+
+  test('GetAvailableWidth', async () => {
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await microtasksFinished();
+
+    assertEquals(window.innerWidth - app.clientWidth, app.getAvailableWidth());
+  });
+
+  test('AvatarButtonAnchorHighlightDoesNotPulse', async () => {
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await microtasksFinished();
+
+    const avatarButton = app.shadowRoot.querySelector('avatar-button')!;
+    const innerChip = avatarButton.shadowRoot.querySelector('#button')!;
+    const visualTarget =
+        innerChip.shadowRoot!.querySelector('.iph-visual-target')!;
+    assertTrue(!!visualTarget);
+
+    avatarButton.classList.add('anchor-highlight');
+    await microtasksFinished();
+
+    assertEquals(
+        'none',
+        window.getComputedStyle(visualTarget, '::before').animationName);
+    assertEquals(
+        '1',
+        getComputedStyle(innerChip)
+            .getPropertyValue('--toolbar-chip-highlight-opacity')
+            .trim());
+
+    avatarButton.classList.remove('anchor-highlight');
+  });
+
+  test('AvatarButtonHelpBubbleActivatesPulseAnimation', async () => {
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await microtasksFinished();
+
+    const avatarButton = app.shadowRoot.querySelector('avatar-button')!;
+    const innerChip = avatarButton.shadowRoot.querySelector('#button')!;
+    const visualTarget =
+        innerChip.shadowRoot!.querySelector('.iph-visual-target')!;
+    assertTrue(!!visualTarget);
+
+    avatarButton.hasHelpBubble = true;
+    await microtasksFinished();
+
+    assertTrue(innerChip.classList.contains('help-anchor-highlight'));
+    assertEquals(
+        'pulse',
+        window.getComputedStyle(visualTarget, '::before').animationName);
+    assertEquals(
+        '1', window.getComputedStyle(visualTarget, '::before').opacity);
+
+    avatarButton.hasHelpBubble = false;
+    await microtasksFinished();
+
+    assertFalse(innerChip.classList.contains('help-anchor-highlight'));
+  });
+
+  test('AvatarButtonDoesNotAnimateOnNewWindow', async () => {
+    loadTimeData.overrideValues({
+      initialWebUISurfaceSyncEnabled: false,
+    });
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await microtasksFinished();
+
+    const avatarButton = app.shadowRoot.querySelector('avatar-button')!;
+    const textSpan = avatarButton.shadowRoot.querySelector('#text')!;
+
+    assertTrue(avatarButton.classList.contains('initial-load'));
+
+    let transitionFired = false;
+    textSpan.addEventListener('transitionrun', () => {
+      transitionFired = true;
+    });
+    textSpan.addEventListener('transitionstart', () => {
+      transitionFired = true;
+    });
+
+    // Simulate initial Mojo navigation state delivery for an Incognito window.
+    const navigationState = createMockNavigationState();
+    navigationState.avatarControlState = {
+      state: AvatarToolbarButtonState.kIncognitoProfile,
+      text: 'Incognito',
+      icon: {handleId: 0n},
+      tooltip: '',
+      accessibilityName: '',
+      accessibilityDescription: '',
+      enabled: true,
+      hasLinearGradientRing: false,
+    };
+
+    browserProxy.fireNavigationStateListener([], navigationState);
+    await microtasksFinished();
+
+    // Trigger style calculation / layout.
+    window.getComputedStyle(textSpan).maxWidth;
+
+    assertFalse(
+        transitionFired,
+        'Avatar button text should not animate on initial window load');
+
+    // Wait for the animation frame to remove initial-load.
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    assertFalse(avatarButton.classList.contains('initial-load'));
+  });
+
+  test('AvatarButtonAnimatesOnSubsequentTextChanges', async () => {
+    loadTimeData.overrideValues({
+      initialWebUISurfaceSyncEnabled: false,
+    });
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await microtasksFinished();
+
+    const avatarButton = app.shadowRoot.querySelector('avatar-button')!;
+    const textSpan = avatarButton.shadowRoot.querySelector('#text')!;
+
+    assertTrue(avatarButton.classList.contains('initial-load'));
+
+    // Deliver initial navigation state for a standard window without text.
+    browserProxy.fireNavigationStateListener([], createMockNavigationState());
+    await microtasksFinished();
+
+    // Wait for initial-load to be removed after initial window load.
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    assertFalse(avatarButton.classList.contains('initial-load'));
+    window.getComputedStyle(textSpan).maxWidth;
+
+    let transitionFired = false;
+    textSpan.addEventListener('transitionrun', () => {
+      transitionFired = true;
+    });
+    textSpan.addEventListener('transitionstart', () => {
+      transitionFired = true;
+    });
+
+    // Subsequent state change (e.g. sync error with label) should animate.
+    const syncErrorNavigationState = createMockNavigationState();
+    syncErrorNavigationState.avatarControlState = {
+      state: AvatarToolbarButtonState.kSyncError,
+      text: 'Error',
+      icon: {handleId: 0n},
+      tooltip: '',
+      accessibilityName: '',
+      accessibilityDescription: '',
+      enabled: true,
+      hasLinearGradientRing: false,
+    };
+    browserProxy.fireNavigationStateListener([], syncErrorNavigationState);
+    await microtasksFinished();
+    // Trigger layout/style resolution, then flush event loop for queued events.
+    window.getComputedStyle(textSpan).maxWidth;
+    await microtasksFinished();
+
+    assertTrue(
+        transitionFired ||
+            window.getComputedStyle(textSpan).maxWidth.includes('calc-size'),
+        'Avatar button text should animate on subsequent state changes');
+    assertFalse(avatarButton.classList.contains('initial-load'));
+  });
+
+  test('AppMenuAndAvatarSpacing', async () => {
+    loadTimeData.overrideValues({
+      enableAvatarButton: true,
+      enableAppMenuButton: true,
+    });
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await microtasksFinished();
+
+    const avatarButton = app.shadowRoot.querySelector('avatar-button')!;
+    const appMenuButton = app.shadowRoot.querySelector('app-menu-button')!;
+    assertTrue(!!avatarButton, 'avatar-button should be present');
+    assertTrue(!!appMenuButton, 'app-menu-button should be present');
+
+    // 1. Both collapsed (no text on avatar, no labelText on app menu).
+    const navState = createMockNavigationState();
+    navState.avatarControlState.text = '';
+    navState.appMenuControlState.labelText = null;
+    browserProxy.fireNavigationStateListener([], navState);
+    await microtasksFinished();
+
+    assertFalse(avatarButton.hasAttribute('has-label'));
+    assertFalse(appMenuButton.hasAttribute('has-label'));
+    assertEquals(
+        '0px', window.getComputedStyle(appMenuButton).marginInlineStart);
+
+    // 2. App menu expanded with label, avatar collapsed without text.
+    // Leading margin on appMenuButton should be calc(5px - 2px) = 3px.
+    const appMenuExpandedState = createMockNavigationState();
+    appMenuExpandedState.avatarControlState.text = '';
+    appMenuExpandedState.appMenuControlState.labelText = 'Update';
+    browserProxy.fireNavigationStateListener([], appMenuExpandedState);
+    await microtasksFinished();
+
+    assertFalse(avatarButton.hasAttribute('has-label'));
+    assertTrue(appMenuButton.hasAttribute('has-label'));
+    assertEquals(
+        '3px', window.getComputedStyle(appMenuButton).marginInlineStart);
+
+    // 3. Both avatar and app menu expanded with labels.
+    // Avatar has trailing margin 3px, so appMenuButton's leading margin
+    // collapses to 0px to preserve 5px inter-button spacing with the 2px
+    // flexbox gap.
+    const bothExpandedState = createMockNavigationState();
+    bothExpandedState.avatarControlState.text = 'Paused';
+    bothExpandedState.appMenuControlState.labelText = 'Update';
+    browserProxy.fireNavigationStateListener([], bothExpandedState);
+    await microtasksFinished();
+
+    assertTrue(avatarButton.hasAttribute('has-label'));
+    assertTrue(appMenuButton.hasAttribute('has-label'));
+    assertEquals(
+        '0px', window.getComputedStyle(appMenuButton).marginInlineStart);
+
+    // 4. If avatar button is overflowed/hidden, appMenuButton's leading margin
+    // uncollapses to 3px.
+    avatarButton.classList.add('overflow-display-none');
+    await microtasksFinished();
+    assertEquals(
+        '3px', window.getComputedStyle(appMenuButton).marginInlineStart);
   });
 });

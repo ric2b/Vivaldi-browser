@@ -5,16 +5,17 @@
 package org.chromium.components.browser_ui.bottomsheet;
 
 import static org.chromium.build.NullUtil.assumeNonNull;
+import static org.chromium.components.browser_ui.bottomsheet.BottomSheetContent.MAX_HEIGHT_RATIO;
 
 import android.animation.Animator;
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -33,10 +34,8 @@ import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import org.chromium.base.Callback;
-import org.chromium.base.CallbackUtils;
 import org.chromium.base.Log;
 import org.chromium.base.MathUtils;
-import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
@@ -44,7 +43,6 @@ import org.chromium.build.annotations.Initializer;
 import org.chromium.build.annotations.MonotonicNonNull;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent.GlowSpec;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent.HeightMode;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
@@ -57,8 +55,8 @@ import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.insets.InsetObserver.WindowInsetsAnimationListener;
 import org.chromium.ui.interpolators.Interpolators;
-import org.chromium.ui.util.ColorUtils;
-import org.chromium.ui.util.TokenHolder;
+import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 
 import java.util.List;
 import java.util.function.Supplier;
@@ -73,33 +71,9 @@ import java.util.function.Supplier;
  * for simplicity. This means that the bottom of the screen is 0 on the Y axis.
  */
 @NullMarked
-class BottomSheet extends FrameLayout
+class BottomSheet extends BottomSheetView
         implements BottomSheetSwipeDetector.SwipeableBottomSheet, View.OnLayoutChangeListener {
     private static final String TAG = "BottomSheet";
-
-    /** Duration for transition to {@link SheetState#FULL}. */
-    private static final int ANIMATION_DURATION_EXPAND_MS = 350;
-
-    /** Duration for transition from {@link SheetState#FULL}. */
-    private static final int ANIMATION_DURATION_SHRINK_MS = 250;
-
-    /**
-     * The fraction of the way to the next state the sheet must be swiped to animate there when
-     * released. This is the value used when there are 3 active states. A smaller value here means
-     * a smaller swipe is needed to move the sheet around.
-     */
-    private static final float THRESHOLD_TO_NEXT_STATE_3 = 0.4f;
-
-    /** This is similar to {@link #THRESHOLD_TO_NEXT_STATE_3} but for 2 states instead of 3. */
-    private static final float THRESHOLD_TO_NEXT_STATE_2 = 0.3f;
-
-    private static final GlowSpec DEFAULT_GLOW_SPEC = new GlowSpec(0, GlowSpec.ShadowSize.DEFAULT);
-
-    /** The height ratio for the sheet in the SheetState.HALF state. */
-    private static final float HALF_HEIGHT_RATIO = 0.75f;
-
-    /** The maximum height ratio for the sheet. */
-    private static final float MAX_HEIGHT_RATIO = 1.0f;
 
     /** The desired height of a content that has just been shown or whose height was invalidated. */
     private static final float HEIGHT_UNSPECIFIED = -1.0f;
@@ -110,47 +84,44 @@ class BottomSheet extends FrameLayout
     /** A flag to force the small screen state of the bottom sheet. */
     private static @Nullable Boolean sIsSmallScreenForTesting;
 
-    /** The list of observers of this sheet. */
-    private final ObserverList<BottomSheetObserver> mObservers = new ObserverList<>();
+    /** Coordinates sheet state transitions, lifecycle, and event dispatch. */
+    private final BottomSheetMediator mMediator;
 
     /** The visible rect for the screen taking the keyboard into account. */
     private final Rect mVisibleViewportRect = new Rect();
 
-    /** An out-array for use with getLocationInWindow to prevent constant allocations. */
-    private final int[] mCachedLocation = new int[2];
-
     /** The minimum distance between half and full states to allow the half state. */
     private final float mMinHalfFullDistance;
+
+    /** The bottom margin for desktop windowing mode. */
+    private final @Px int mDesktopBottomMargin;
+
+    /** The sheet width for large form factor devices. */
+    private final @Px int mLargeFormFactorWidth;
+
+    /** The gap between the sheet and the edge of the window for large form factor devices. */
+    private final @Px int mLargeFormFactorEdgeGap;
+
+    /** The container width threshold below which narrow sheet layout is used. */
+    private final @Px int mNarrowWidthThreshold;
+
+    /** The sheet width when using narrow layout. */
+    private final @Px int mNarrowWidth;
+
+    /** The default peek height of the sheet. */
+    private final @Px int mDefaultPeekHeight;
+
+    /** For detecting scroll and fling events on the bottom sheet. */
+    private final BottomSheetSwipeDetector mGestureDetector;
+
+    /** The model managing presentation properties of the bottom sheet. */
+    private final PropertyModel mModel;
 
     /** The view that contains the sheet. */
     private ViewGroup mSheetContainer;
 
-    /**
-     * The view that is used to the area below the bottom sheet contents that is normally obscured
-     * by the keyboard.
-     */
-    private View mKeyboardCurtain;
-
-    /** The view that contains the sheet background color. */
-    private View mSheetBackground;
-
-    /** TokenHolder for tracking keyboard visibility. */
-    private final TokenHolder mKeyboardTokenHolder = new TokenHolder(CallbackUtils.emptyRunnable());
-
-    /** The token for the keyboard visibility. */
-    private int mKeyboardToken = TokenHolder.INVALID_TOKEN;
-
-    /** The state of the sheet before the keyboard was shown. */
-    private @SheetState int mStateBeforeKeyboardShown = SheetState.NONE;
-
     /** The height of the screen in the previous layout pass. */
     private int mPreviousScreenHeight;
-
-    /** The view that contains the sheet background glow color. */
-    private ShadowLayerView mShadowLayer;
-
-    /** For detecting scroll and fling events on the bottom sheet. */
-    private final BottomSheetSwipeDetector mGestureDetector;
 
     /** The animator used to move the sheet to a fixed state when released by the user. */
     private @Nullable ValueAnimator mSettleAnimator;
@@ -171,27 +142,6 @@ class BottomSheet extends FrameLayout
      */
     private float mCurrentOffsetPx;
 
-    /** The current state that the sheet is in. */
-    @SheetState private int mCurrentState = SheetState.HIDDEN;
-
-    /** The target sheet state. This is the state that the sheet is currently moving to. */
-    @SheetState private int mTargetState = SheetState.NONE;
-
-    /** While scrolling, this holds the state the scrolling started in. Otherwise, it's NONE. */
-    @SheetState int mScrollingStartState = SheetState.NONE;
-
-    /** A handle to the content being shown by the sheet. */
-    protected @Nullable BottomSheetContent mSheetContent;
-
-    /** A handle to the FrameLayout that holds the content of the bottom sheet. */
-    private TouchRestrictingFrameLayout mBottomSheetContentContainer;
-
-    /**
-     * The optional 'X' close button. This is injected into large form factor layouts when the sheet
-     * is non-modal (meaning it lacks a background scrim that would otherwise allow the user to
-     * easily tap-to-dismiss).
-     */
-    private View mCloseButton;
 
     /** A handle to the FrameLayout that holds the snackbar of the bottom sheet. */
     private @Nullable FrameLayout mSnackbarContainer;
@@ -202,14 +152,8 @@ class BottomSheet extends FrameLayout
      */
     private float mLastOffsetRatioSent;
 
-    /** The FrameLayout used to hold the bottom sheet toolbar. */
-    private TouchRestrictingFrameLayout mToolbarHolder;
-
     /** Whether the {@link BottomSheet} and its children should react to touch events. */
     private boolean mIsTouchEnabled;
-
-    /** Whether the sheet is currently open. */
-    private boolean mIsSheetOpen;
 
     /** Whether {@link #destroy()} has been called. */
     private boolean mIsDestroyed;
@@ -235,82 +179,72 @@ class BottomSheet extends FrameLayout
     /** The last recorded app header height, in px. */
     private int mAppHeaderHeight;
 
-    private int mBottomMargin;
+    private @Px int mRequestedBottomMargin;
+    private @Px int mBottomMargin;
     private @ColorInt int mSheetBgColor;
-
-    /**
-     * A view used to render a shadow behind the sheet and extends outside the bounds of its parent
-     * view.
-     */
-    public static class ShadowLayerView extends View {
-        /** The length of the shadow in any direction. */
-        private int mShadowLength;
-
-        /** Constructor to inflate from XML. */
-        public ShadowLayerView(Context context, AttributeSet atts) {
-            super(context, atts);
-            setShadowLength(
-                    context.getResources()
-                            .getDimensionPixelSize(R.dimen.bottom_sheet_shadow_length));
-        }
-
-        public void setShadowLength(int length) {
-            mShadowLength = length;
-            setTranslationX((LocalizationUtils.isLayoutRtl() ? 1 : -1) * mShadowLength);
-            setTranslationY(-mShadowLength);
-            requestLayout();
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(
-                    MeasureSpec.makeMeasureSpec(
-                            MeasureSpec.getSize(widthMeasureSpec) + 2 * mShadowLength,
-                            MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(
-                            MeasureSpec.getSize(heightMeasureSpec) + mShadowLength,
-                            MeasureSpec.EXACTLY));
-        }
-    }
 
     @Override
     public boolean shouldGestureMoveSheet(MotionEvent initialEvent, MotionEvent currentEvent) {
-        // If the sheet is scrolling off-screen or in the process of hiding, gestures should not
-        // affect it.
-        if (getOffsetFromBrowserControls() > 0 || isHiding()) {
-            return false;
-        }
-
-        // If the sheet is already open, or an accessibility service that can perform gestures or
-        // uses touch exploration is enabled, there is no need to restrict the swipe area.
-        if (isSheetOpen()
-                || AccessibilityState.isPerformGesturesEnabled()
-                || AccessibilityState.isTouchExplorationEnabled()) {
-            return true;
-        }
-
-        float startX = mVisibleViewportRect.left;
-        float endX = mContainerWidth + mVisibleViewportRect.left;
-        return currentEvent.getRawX() > startX && currentEvent.getRawX() < endX;
+        return mMediator.shouldGestureMoveSheet(
+                currentEvent.getRawX(),
+                getOffsetFromBrowserControls(),
+                isHiding(),
+                mContainerWidth,
+                mVisibleViewportRect);
     }
 
     /**
      * Constructor for inflation from XML.
+     *
      * @param context An Android context.
      * @param atts The XML attributes.
      */
     public BottomSheet(Context context, AttributeSet atts) {
         super(context, atts);
 
+        Resources res = getResources();
         mMinHalfFullDistance =
-                getResources().getDimensionPixelSize(R.dimen.bottom_sheet_min_full_half_distance);
+                res.getDimensionPixelSize(R.dimen.bottom_sheet_min_full_half_distance);
+        mDesktopBottomMargin =
+                res.getDimensionPixelSize(R.dimen.bottom_sheet_desktop_bottom_margin);
+        mLargeFormFactorWidth =
+                res.getDimensionPixelSize(R.dimen.bottom_sheet_large_form_factor_width);
+        mLargeFormFactorEdgeGap =
+                res.getDimensionPixelSize(R.dimen.bottom_sheet_large_form_factor_edge_gap);
+        mNarrowWidthThreshold =
+                res.getDimensionPixelSize(R.dimen.bottom_sheet_narrow_width_threshold);
+        mNarrowWidth = res.getDimensionPixelSize(R.dimen.bottom_sheet_narrow_width);
+        mDefaultPeekHeight = res.getDimensionPixelSize(R.dimen.bottom_sheet_peek_height);
         mSheetBgColor = getNonModalBottomSheetBgColor(context);
         mGestureDetector = new BottomSheetSwipeDetector(context, this);
         mIsTouchEnabled = true;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+
+        mModel = buildModel();
+        mMediator = new BottomSheetMediator(mModel);
     }
 
-    /** @param reporter A means of reporting an exception without crashing. */
+    @Override
+    protected void onFinishInflate() {
+        super.onFinishInflate();
+        // Bind only once the child views exist. super.onFinishInflate() is what assigns
+        // mCloseButton; binding any earlier makes every setter in BottomSheetView no-op against its
+        // null guard, silently dropping properties that buildModel() pre-set.
+        PropertyModelChangeProcessor.create(mModel, this, BottomSheetViewBinder::bind);
+    }
+
+    private PropertyModel buildModel() {
+        return new PropertyModel.Builder(BottomSheetProperties.ALL_KEYS)
+                .with(
+                        BottomSheetProperties.CLOSE_BUTTON_CLICK_LISTENER,
+                        v -> setSheetState(SheetState.HIDDEN, true, StateChangeReason.CLOSE_BUTTON))
+                .with(BottomSheetProperties.SHEET_WIDTH_PX, ViewGroup.LayoutParams.MATCH_PARENT)
+                .build();
+    }
+
+    /**
+     * @param reporter A means of reporting an exception without crashing.
+     */
     static void setExceptionReporter(Callback<Throwable> reporter) {
         sExceptionReporter = reporter;
     }
@@ -319,7 +253,7 @@ class BottomSheet extends FrameLayout
     void destroy() {
         mIsDestroyed = true;
         mIsTouchEnabled = false;
-        mObservers.clear();
+        mMediator.destroy();
         endAnimations();
     }
 
@@ -331,7 +265,7 @@ class BottomSheet extends FrameLayout
 
     /** @return Whether the sheet is in the process of hiding. */
     boolean isHiding() {
-        return mSettleAnimator != null && mTargetState == SheetState.HIDDEN;
+        return mSettleAnimator != null && getTargetSheetState() == SheetState.HIDDEN;
     }
 
     @Override
@@ -372,6 +306,39 @@ class BottomSheet extends FrameLayout
         return true;
     }
 
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        // If the mouse event is in the transparent shadow area above the sheet, let it fall
+        // through.
+        if (!isTouchEventInUsableArea(event)) {
+            return super.onGenericMotionEvent(event);
+        }
+
+        // Like onTouchEvent, act as a black hole for unhandled generic motion events
+        // (e.g., hardware mouse clicks or scrolls) that land within the physical sheet.
+        // This prevents them from falling through to the background WebContents.
+        return true;
+    }
+
+    @Override
+    public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+        // First, check if a child view inside the sheet (like a specific button or the
+        // drag handlebar) has explicitly requested a custom pointer icon (like a hand).
+        PointerIcon icon = super.onResolvePointerIcon(event, pointerIndex);
+        if (icon != null) {
+            return icon;
+        }
+
+        // If no child cares, and the pointer is sitting in the empty usable area of the
+        // bottom sheet, forcefully return the default arrow icon. This overwrites
+        // the "stuck" hand cursor state bleeding up from the WebContents behind it.
+        if (isTouchEventInUsableArea(event)) {
+            return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_DEFAULT);
+        }
+
+        return super.onResolvePointerIcon(event, pointerIndex);
+    }
+
     /**
      * Adds layout change listeners to the views that the bottom sheet depends on. Namely the
      * heights of the root view and control container are important as they are used in many of the
@@ -399,19 +366,10 @@ class BottomSheet extends FrameLayout
         mEdgeToEdgeBottomInsetSupplier = edgeToEdgeBottomInsetSupplier;
         mInsetObserver = insetObserver;
         mSheetContainer = (ViewGroup) getParent();
-        mKeyboardCurtain = findViewById(R.id.keyboard_curtain);
-        mSheetBackground = findViewById(R.id.background);
-        mShadowLayer = findViewById(R.id.shadow_layer);
         onAppHeaderHeightChanged(appHeaderHeight);
         setBottomMargin(bottomMargin);
 
-        mToolbarHolder = findViewById(R.id.bottom_sheet_toolbar_container);
-        mToolbarHolder.setBottomSheet(this);
-
-        mBottomSheetContentContainer = findViewById(R.id.bottom_sheet_content);
-        mBottomSheetContentContainer.setBottomSheet(this);
-
-        mCloseButton = findViewById(R.id.bottom_sheet_close_button);
+        setHandlebarClickListener(v -> toggleSheetState());
 
         mSnackbarContainer = findViewById(R.id.bottom_sheet_snackbar_container);
         assert mSnackbarContainer != null;
@@ -449,20 +407,19 @@ class BottomSheet extends FrameLayout
                         if (previousWidth != mContainerWidth
                                 || previousHeight != mContainerHeight) {
                             if (!isHalfStateEnabled()) {
-                                if (mCurrentState == SheetState.HALF) {
+                                @SheetState int currentState = getSheetState();
+                                if (currentState == SheetState.HALF) {
                                     setSheetState(SheetState.FULL, false);
-                                } else if (mCurrentState == SheetState.SCROLLING
-                                        && mTargetState == SheetState.HALF) {
+                                } else if (currentState == SheetState.SCROLLING
+                                        && getTargetSheetState() == SheetState.HALF) {
                                     // Let the animation resume to the full height.
-                                    mTargetState = SheetState.FULL;
+                                    mMediator.setTargetSheetState(SheetState.FULL);
                                 }
                             }
                             invalidateContentDesiredHeight();
                             sizeAndPositionSheetInParent();
 
-                            for (BottomSheetObserver obs : mObservers) {
-                                obs.onContainerSizeChanged(mContainerWidth, mContainerHeight);
-                            }
+                            mMediator.notifyContainerSizeChanged(mContainerWidth, mContainerHeight);
                         }
 
                         updateContentContainerHeight();
@@ -476,12 +433,13 @@ class BottomSheet extends FrameLayout
                             if (mGestureDetector.isScrolling() && keyboardDelegate != null) {
                                 keyboardDelegate.hideKeyboard(BottomSheet.this);
                             } else {
-                                if (mTargetState != SheetState.NONE) {
+                                @SheetState int targetState = getTargetSheetState();
+                                if (targetState != SheetState.NONE) {
                                     cancelAnimation();
-                                    createSettleAnimation(mTargetState, StateChangeReason.NONE);
+                                    createSettleAnimation(targetState, StateChangeReason.NONE);
                                 } else {
                                     endAnimations();
-                                    setSheetState(mCurrentState, false);
+                                    setSheetState(getSheetState(), false);
                                 }
                             }
                         }
@@ -495,9 +453,8 @@ class BottomSheet extends FrameLayout
                 new WindowInsetsAnimationListener() {
                     @Override
                     public void onPrepare(WindowInsetsAnimationCompat animation) {
-                        for (BottomSheetObserver obs : mObservers) {
-                            obs.beforeInsetAnimationStart();
-                        }
+                        maybeCacheStateForImeAnimation(animation);
+                        mMediator.notifyBeforeInsetAnimationStart();
                     }
 
                     @Override
@@ -516,50 +473,35 @@ class BottomSheet extends FrameLayout
                     @Override
                     public void onEnd(WindowInsetsAnimationCompat animation) {
                         onInsetChanged();
-                        for (BottomSheetObserver obs : mObservers) {
-                            obs.onInsetAnimationEnd();
-                        }
+                        mMediator.notifyInsetAnimationEnd();
                     }
                 });
 
         // Listen to height changes on the toolbar.
-        mToolbarHolder.addOnLayoutChangeListener(
-                new View.OnLayoutChangeListener() {
-                    @Override
-                    public void onLayoutChange(
-                            View v,
-                            int left,
-                            int top,
-                            int right,
-                            int bottom,
-                            int oldLeft,
-                            int oldTop,
-                            int oldRight,
-                            int oldBottom) {
-                        // Make sure the size of the layout actually changed.
-                        if (bottom - top == oldBottom - oldTop
-                                && right - left == oldRight - oldLeft) {
-                            return;
-                        }
-
-                        if (!mGestureDetector.isScrolling() && isRunningSettleAnimation()) return;
-
-                        setSheetState(mCurrentState, false);
+        addToolbarLayoutChangeListener(
+                (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                    // Make sure the size of the layout actually changed.
+                    if (bottom - top == oldBottom - oldTop && right - left == oldRight - oldLeft) {
+                        return;
                     }
+
+                    if (!mGestureDetector.isScrolling() && isRunningSettleAnimation()) return;
+
+                    setSheetState(getSheetState(), false);
                 });
 
         mSheetContainer.removeView(this);
     }
 
     private void onInsetChanged() {
-        maybeCacheStateOnKeyboardShown();
         updateContentContainerHeight();
     }
 
-    private int getEdgeToEdgeBottomInset() {
-        return mBottomMargin == 0
-                ? ViewUtils.dpToPx(getContext(), mEdgeToEdgeBottomInsetSupplier.get())
-                : 0;
+    private @Px int getEdgeToEdgeBottomInset() {
+        if (mBottomMargin != 0) return 0;
+        @Px int bottomInset = ViewUtils.dpToPx(getContext(), mEdgeToEdgeBottomInsetSupplier.get());
+        @Px int keyboardInset = mInsetObserver.getSupplierForKeyboardInset().get();
+        return Math.max(0, bottomInset - keyboardInset);
     }
 
     private int getViewportBottomInset() {
@@ -581,24 +523,19 @@ class BottomSheet extends FrameLayout
     private void maybeRevertStateOnLayoutChange() {
         assert mWindow != null;
 
-        // If the screen height has changed, reset the cached state since it may no longer valid.
+        // If the screen height has changed, reset the cached state since it may no longer be valid.
         @Px int decorHeight = mWindow.getDecorView().getHeight();
-        if (mPreviousScreenHeight != decorHeight) {
-            resetCachedKeyboardState();
-        }
-
-        boolean keyboardVisible = isKeyboardShowing();
-        if (!keyboardVisible
-                && mKeyboardToken != TokenHolder.INVALID_TOKEN
-                && mStateBeforeKeyboardShown != SheetState.NONE
-                && isFullHeightResizeContent()) {
-            assert mKeyboardTokenHolder.hasTokens();
+        @SheetState
+        int stateToRestore =
+                mMediator.maybeRevertStateOnLayoutChange(
+                        decorHeight,
+                        mPreviousScreenHeight,
+                        isKeyboardShowing(),
+                        isFullHeightResizeContent());
+        if (stateToRestore != SheetState.NONE) {
             setInternalCurrentState(SheetState.NONE, StateChangeReason.NONE);
-            setSheetState(mStateBeforeKeyboardShown, /* animate= */ false);
-
-            resetCachedKeyboardState();
+            setSheetState(stateToRestore, /* animate= */ false);
         }
-
 
         mPreviousScreenHeight = decorHeight;
     }
@@ -607,16 +544,8 @@ class BottomSheet extends FrameLayout
         return mInsetObserver.getSupplierForKeyboardInset().get() > 0;
     }
 
-    private void maybeCacheStateOnKeyboardShown() {
-        if (isKeyboardShowing() && mStateBeforeKeyboardShown == SheetState.NONE) {
-            assert mKeyboardToken == TokenHolder.INVALID_TOKEN;
-            assert !mKeyboardTokenHolder.hasTokens();
-
-            // The bottom sheet state will not have been updated yet at this point, so
-            // store for later use.
-            mStateBeforeKeyboardShown = mCurrentState;
-            mKeyboardToken = mKeyboardTokenHolder.acquireToken();
-        }
+    private void maybeCacheStateForImeAnimation(WindowInsetsAnimationCompat animation) {
+        mMediator.maybeCacheStateForImeAnimation(animation.getTypeMask(), isKeyboardShowing());
     }
 
     /**
@@ -647,7 +576,8 @@ class BottomSheet extends FrameLayout
 
     @Override
     public boolean isContentScrolledToTop() {
-        return mSheetContent == null || mSheetContent.getVerticalScrollOffset() <= 0;
+        BottomSheetContent content = getCurrentSheetContent();
+        return content == null || content.getVerticalScrollOffset() <= 0;
     }
 
     @Override
@@ -657,69 +587,61 @@ class BottomSheet extends FrameLayout
 
     @Override
     public float getMinOffsetPx() {
-        return (swipeToDismissEnabled() ? getHiddenRatio() : getPeekRatio()) * mContainerHeight;
+        return (swipeToDismissEnabled() ? getHiddenRatio() : getPeekRatio()) * getMaxSheetHeight();
     }
 
     /**
-     * Test whether a motion event is in the area of the sheet considered to be usable (i.e. not
-     * on the shadow shown above the sheet or some other decorative part of the view).
+     * Test whether a motion event is in the area of the sheet considered to be usable (i.e. not on
+     * the shadow shown above the sheet or some other decorative part of the view).
+     *
      * @param event The motion event relative to the bottom sheet view.
      * @return Whether the event is considered to be in the usable area of the sheet.
      */
     public boolean isTouchEventInUsableArea(MotionEvent event) {
-        return event.getY() > 0;
+        return mMediator.isTouchEventInUsableArea(event.getY());
     }
 
     @Override
-    public boolean isTouchEventInToolbar(MotionEvent event) {
-        mToolbarHolder.getLocationOnScreen(mCachedLocation);
-
-        // This check only tests for collision for the Y component since the sheet is the full width
-        // of the screen. We only care if the touch event is above the bottom of the toolbar since
-        // we won't receive an event if the touch is outside the sheet.
-        return mCachedLocation[1] + mToolbarHolder.getHeight() > event.getRawY();
+    public boolean shouldDragSheet(@Nullable MotionEvent event) {
+        if (event == null) {
+            return false;
+        }
+        BottomSheetContent content = getCurrentSheetContent();
+        if (content != null && content.canDragSheet(event)) {
+            return true;
+        }
+        return isEventInToolbar(event);
     }
 
-    /** @return Whether flinging down hard enough will close the sheet. */
+    /**
+     * @return Whether flinging down hard enough will close the sheet.
+     */
     private boolean swipeToDismissEnabled() {
-        return mSheetContent != null ? mSheetContent.swipeToDismissEnabled() : true;
-    }
-
-    /** @return Whether the half state should be skipped when moving the sheet down. */
-    private boolean shouldSkipHalfStateOnScrollingDown() {
-        return mSheetContent == null || mSheetContent.skipHalfStateOnScrollingDown();
+        return mMediator.swipeToDismissEnabled();
     }
 
     /**
      * @return The minimum sheet state that the user can swipe to. i.e. flinging down will either
-     *         close the sheet or peek it.
+     *     close the sheet or peek it.
      */
     @SheetState
     int getMinSwipableSheetState() {
-        return swipeToDismissEnabled() || !isPeekStateEnabled()
-                ? SheetState.HIDDEN
-                : SheetState.PEEK;
+        return mMediator.getMinSwipableSheetState();
     }
 
     /**
      * Get the state that the bottom sheet should open to with the provided content.
+     *
      * @return The minimum opened state for the current content.
      */
     @SheetState
     int getOpeningState() {
-        if (mSheetContent == null) {
-            return SheetState.HIDDEN;
-        } else if (isPeekStateEnabled()) {
-            return SheetState.PEEK;
-        } else if (isHalfStateEnabled()) {
-            return SheetState.HALF;
-        }
-        return SheetState.FULL;
+        return mMediator.getOpeningState(isSmallScreen());
     }
 
     @Override
     public float getMaxOffsetPx() {
-        return getFullRatio() * getMaxContentHeight();
+        return getFullRatio() * getMaxSheetHeight();
     }
 
     /**
@@ -729,11 +651,12 @@ class BottomSheet extends FrameLayout
      */
     void showContent(final @Nullable BottomSheetContent content) {
         // If the desired content is already showing, do nothing.
-        if (mSheetContent == content) return;
+        BottomSheetContent currentContent = getCurrentSheetContent();
+        if (currentContent == content) return;
 
         // Remove this as listener from previous content layout and size changes.
-        if (mSheetContent != null) {
-            mSheetContent.getContentView().removeOnLayoutChangeListener(this);
+        if (currentContent != null) {
+            currentContent.getContentView().removeOnLayoutChangeListener(this);
         }
 
         if (content != null && getParent() == null) {
@@ -746,60 +669,27 @@ class BottomSheet extends FrameLayout
             mSheetContainer.removeView(this);
         }
 
-        swapViews(
-                content != null ? content.getContentView() : null,
-                mSheetContent != null ? mSheetContent.getContentView() : null,
-                mBottomSheetContentContainer);
-
-        View newToolbar = content != null ? content.getToolbarView() : null;
-        swapViews(
-                newToolbar,
-                mSheetContent != null ? mSheetContent.getToolbarView() : null,
-                mToolbarHolder);
-
         onSheetContentChanged(content);
     }
 
     /**
-     * Removes the oldView (or sets it to invisible) and adds the new view to the specified parent.
-     * @param newView The new view to transition to.
-     * @param oldView The old view to transition from.
-     * @param parent The parent for newView and oldView.
-     */
-    private void swapViews(
-            final @Nullable View newView, final @Nullable View oldView, final ViewGroup parent) {
-        if (oldView != null && oldView.getParent() != null) parent.removeView(oldView);
-        if (newView != null && parent != newView.getParent()) parent.addView(newView);
-    }
-
-    /**
      * A notification that the sheet is exiting the peek state into one that shows content.
+     *
      * @param reason The reason the sheet was opened, if any.
      */
     private void onSheetOpened(@StateChangeReason int reason) {
-        if (mIsSheetOpen) return;
-
-        mIsSheetOpen = true;
-
-        for (BottomSheetObserver o : mObservers) o.onSheetOpened(reason);
-        setFocusable(true);
-        setFocusableInTouchMode(true);
+        if (!mMediator.onSheetOpened(reason)) return;
+        mMediator.setSheetFocusable(true);
     }
 
     /**
      * A notification that the sheet has returned to the peeking state.
-     * @param reason The {@link StateChangeReason} that the sheet was closed,
-     *         if any.
+     *
+     * @param reason The {@link StateChangeReason} that the sheet was closed, if any.
      */
     private void onSheetClosed(@StateChangeReason int reason) {
-        if (!mIsSheetOpen) return;
-        mIsSheetOpen = false;
-
-        for (BottomSheetObserver o : mObservers) o.onSheetClosed(reason);
-
-        clearFocus();
-        setFocusable(false);
-        setFocusableInTouchMode(false);
+        if (!mMediator.onSheetClosed(reason)) return;
+        mMediator.setSheetFocusable(false);
         setContentDescription(null);
     }
 
@@ -818,11 +708,10 @@ class BottomSheet extends FrameLayout
      */
     private void createSettleAnimation(
             @SheetState final int targetState, @StateChangeReason final int reason) {
-        mTargetState = targetState;
+        mMediator.setTargetSheetState(targetState);
         mSettleAnimator =
                 ValueAnimator.ofFloat(getCurrentOffsetPx(), getSheetHeightForState(targetState));
-        boolean isExpand = targetState == SheetState.FULL;
-        long duration = isExpand ? ANIMATION_DURATION_EXPAND_MS : ANIMATION_DURATION_SHRINK_MS;
+        long duration = mMediator.getSettleDuration(targetState);
         mSettleAnimator.setDuration(duration);
         mSettleAnimator.setInterpolator(Interpolators.EMPHASIZED);
 
@@ -835,19 +724,26 @@ class BottomSheet extends FrameLayout
 
                         mSettleAnimator = null;
                         setInternalCurrentState(targetState, reason);
-                        mTargetState = SheetState.NONE;
+                        if (isLargeFormFactorUiEnabled()
+                                && !mIsDestroyed
+                                && getSheetState() == targetState) {
+                            // Re-synchronize sheet offset after observers run in
+                            // setInternalCurrentState, ensuring any layout or measurement
+                            // adjustments made by observers (e.g. BottomSheetListViewBase or
+                            // EnhancedTargetDevicePickerView) are immediately reflected in
+                            // mCurrentOffsetPx and view translation.
+                            setSheetOffsetFromBottom(getSheetHeightForState(targetState), reason);
+                        }
+                        mMediator.setTargetSheetState(SheetState.NONE);
                     }
                 });
 
         mSettleAnimator.addUpdateListener(
-                new ValueAnimator.AnimatorUpdateListener() {
-                    @Override
-                    public void onAnimationUpdate(ValueAnimator animator) {
-                        // Cancelled animation on M seem to continue updating, block them.
-                        if (animator != mSettleAnimator) return;
+                animator -> {
+                    // Cancelled animation on M seem to continue updating, block them.
+                    if (animator != mSettleAnimator) return;
 
-                        setSheetOffsetFromBottom((Float) animator.getAnimatedValue(), reason);
-                    }
+                    setSheetOffsetFromBottom((Float) animator.getAnimatedValue(), reason);
                 });
 
         setInternalCurrentState(SheetState.SCROLLING, reason);
@@ -858,18 +754,20 @@ class BottomSheet extends FrameLayout
      * @return Get the height in px that the sheet is offset due to the browser controls.
      */
     float getOffsetFromBrowserControls() {
-        if (mSheetContent == null || !mSheetContent.hideOnScroll()) return 0;
+        BottomSheetContent content = getCurrentSheetContent();
+        if (content == null || !content.hideOnScroll()) return 0;
 
         // We only care about peek/half state.
         int state = getSheetState();
 
         // Returns non-zero offset for the opening animation. This keeps the animation running
         // below the bottom of the screen.
+        @SheetState int targetState = getTargetSheetState();
         if (mAlwaysFullWidth
                 && state == SheetState.SCROLLING
-                && mTargetState == SheetState.PEEK
+                && targetState == SheetState.PEEK
                 && mBrowserControlsHiddenRatio == MAX_HEIGHT_RATIO) {
-            state = mTargetState;
+            state = targetState;
         }
         if (state != SheetState.PEEK && state != SheetState.HALF) return 0;
         return getSheetHeightForState(state) * mBrowserControlsHiddenRatio;
@@ -897,13 +795,15 @@ class BottomSheet extends FrameLayout
 
         assert mEdgeToEdgeBottomInsetSupplier.get() != null;
         int bottomInset = getEdgeToEdgeBottomInset();
+        @SheetState int targetState = getTargetSheetState();
+        boolean isSheetOpen = isSheetOpen();
 
         // The browser controls offset is added here so that the sheet's toolbar behaves like the
         // browser controls do.
         float translationY =
                 (mContainerHeight - mCurrentOffsetPx)
                         + getOffsetFromBrowserControls()
-                        - (mTargetState == SheetState.HIDDEN ? 0 : bottomInset);
+                        - (targetState == SheetState.HIDDEN ? 0 : bottomInset);
 
         // Ensure we don't over translate the bottom container.
         translationY = Math.max(0, translationY);
@@ -912,18 +812,15 @@ class BottomSheet extends FrameLayout
         boolean translationChanged = !MathUtils.areFloatsEqual(translationY, getTranslationY());
         boolean heightNeedsUpdate = false;
         if (isFullHeightResizeContent()) {
-            @Px float minContentHeight = getSheetHeightForState(SheetState.HALF);
-            @Px int newHeight = (int) Math.max(minContentHeight, mCurrentOffsetPx);
-            newHeight = Math.min(mVisibleViewportRect.height(), newHeight);
-            var params = mBottomSheetContentContainer.getLayoutParams();
-            if (params != null && params.height != newHeight) {
+            @Px int newHeight = getResizingContentContainerHeight();
+            if (isContentContainerHeightDifferent(newHeight)) {
                 heightNeedsUpdate = true;
             }
         }
 
-        if (isSheetOpen() && !translationChanged && !heightNeedsUpdate) return;
+        if (isSheetOpen && !translationChanged && !heightNeedsUpdate) return;
 
-        setTranslationY(translationY);
+        mMediator.setSheetTranslationY(translationY);
 
         updateContentContainerHeight();
 
@@ -938,7 +835,7 @@ class BottomSheet extends FrameLayout
             // Note that when transitioning from hidden to peek, even dismissable sheets may want
             // to have a peek state.
             @SheetState int minSwipableState = getMinSwipableSheetState();
-            if (isPeekStateEnabled() && (!isSheetOpen() || mTargetState == SheetState.PEEK)) {
+            if (isPeekStateEnabled() && (!isSheetOpen || targetState == SheetState.PEEK)) {
                 minSwipableState = SheetState.PEEK;
             }
 
@@ -947,10 +844,10 @@ class BottomSheet extends FrameLayout
                     MathUtils.areFloatsEqual(getCurrentOffsetPx(), minScrollableHeight);
             boolean heightLessThanPeek = getCurrentOffsetPx() < minScrollableHeight;
 
-            if (isSheetOpen() && (heightLessThanPeek || isAtMinHeight)) {
+            if (isSheetOpen && (heightLessThanPeek || isAtMinHeight)) {
                 onSheetClosed(reason);
-            } else if (!isSheetOpen()
-                    && mTargetState != SheetState.HIDDEN
+            } else if (!isSheetOpen
+                    && targetState != SheetState.HIDDEN
                     && getCurrentOffsetPx() > minScrollableHeight) {
                 onSheetOpened(reason);
             }
@@ -962,7 +859,7 @@ class BottomSheet extends FrameLayout
     @Override
     public void setSheetOffset(float offset, boolean shouldAnimate) {
         cancelAnimation();
-        if (mSheetContent == null) return;
+        if (getCurrentSheetContent() == null) return;
 
         if (shouldAnimate) {
             float velocityY = getCurrentOffsetPx() - offset;
@@ -979,69 +876,53 @@ class BottomSheet extends FrameLayout
     /** Returns the ratio of the height of the screen that the hidden state is. */
     @VisibleForTesting
     float getHiddenRatio() {
-        return 0;
+        return mMediator.getHiddenRatio();
     }
 
     /** Return whether the peeking state for the sheet's content is enabled. */
     boolean isPeekStateEnabled() {
-        return mSheetContent != null && mSheetContent.getPeekHeight() != HeightMode.DISABLED;
+        return mMediator.isPeekStateEnabled();
     }
 
     /** Return whether the half-height of the sheet is enabled. */
     private boolean isHalfStateEnabled() {
-        if (mSheetContent == null) return false;
-
-        // Half state is invalid on small screens, when wrapping content at full height, and when
-        // explicitly disabled.
-        return !isSmallScreen()
-                && mSheetContent.getHalfHeightRatio() != HeightMode.DISABLED
-                && mSheetContent.getFullHeightRatio() != HeightMode.WRAP_CONTENT;
+        return mMediator.isHalfStateEnabled(isSmallScreen());
     }
 
     /** Return whether the height mode for the full state is WRAP_CONTENT. */
     private boolean isFullHeightWrapContent() {
-        return mSheetContent != null
-                && mSheetContent.getFullHeightRatio() == HeightMode.WRAP_CONTENT;
+        return mMediator.isFullHeightWrapContent();
     }
 
     /** Return whether the height mode for the full state is RESIZE_CONTENT. */
     private boolean isFullHeightResizeContent() {
-        return mSheetContent != null
+        BottomSheetContent content = getCurrentSheetContent();
+        return content != null
                 && isHalfStateEnabled()
-                && mSheetContent.getFullHeightRatio() == HeightMode.RESIZE_CONTENT;
+                && content.getFullHeightRatio() == HeightMode.RESIZE_CONTENT;
+    }
+
+    private @Px int getResizingContentContainerHeight() {
+        return mMediator.calculateContentContainerHeight(
+                getSheetHeightForState(SheetState.HALF),
+                getSheetHeightForState(SheetState.FULL),
+                mCurrentOffsetPx,
+                mVisibleViewportRect);
     }
 
     /** Returns the resolved PEEK height in pixels for the current content. */
     public int getPeekHeightPx() {
         if (mContainerHeight <= 0 || !isPeekStateEnabled()) return 0;
 
-        // If the content has a custom peek ratio set, use that instead of computing one.
-        if (mSheetContent != null && mSheetContent.getPeekHeight() != HeightMode.DEFAULT) {
-            assert mSheetContent.getPeekHeight() != HeightMode.WRAP_CONTENT
-                    : "The peek mode can't wrap content.";
-            int peekHeight = mSheetContent.getPeekHeight();
-            assert peekHeight > 0 : "Custom peek height must be positive.";
-            // If the container height is smaller than the custom peek height (e.g. when entering
-            // Picture-in-Picture mode where the window shrinks dynamically), we cap the peek height
-            // to the container height instead of throwing an AssertionError. This gracefully allows
-            // the bottom sheet to occupy the full tiny window rather than crashing the app.
-            if (peekHeight > mContainerHeight) {
-                Log.w(
-                        TAG,
-                        "Custom peek height (%d) exceeds container height (%d), capping to"
-                                + " container height.",
-                        peekHeight,
-                        mContainerHeight);
-                peekHeight = mContainerHeight;
-            }
-            return peekHeight;
-        }
-
-        View toolbarView = getToolbarView();
+        BottomSheetContent content = getCurrentSheetContent();
+        View toolbarView =
+                (content == null || content.getPeekHeight() == HeightMode.DEFAULT)
+                        ? getToolbarView()
+                        : null;
 
         int toolbarHeight;
         if (toolbarView == null) {
-            toolbarHeight = getResources().getDimensionPixelSize(R.dimen.bottom_sheet_peek_height);
+            toolbarHeight = mDefaultPeekHeight;
         } else {
             toolbarHeight = toolbarView.getHeight();
             if (toolbarHeight == 0) {
@@ -1056,58 +937,64 @@ class BottomSheet extends FrameLayout
                                 MeasureSpec.makeMeasureSpec(
                                         getMaxSheetWidth(), MeasureSpec.EXACTLY),
                                 MeasureSpec.makeMeasureSpec(
-                                        getMaxContentHeight(), MeasureSpec.AT_MOST));
+                                        getMaxSheetHeight(), MeasureSpec.AT_MOST));
                         toolbarHeight = toolbarView.getMeasuredHeight();
                     }
                 }
             }
         }
-        return toolbarHeight;
+
+        return mMediator.getPeekHeight(
+                mContainerHeight, getMaxSheetHeight(), toolbarHeight, getHandlebarHeight());
     }
 
-    /** Returns the ratio of the height of the screen that the peeking state is. */
+    /** Returns the ratio of the maximum sheet height that the peeking state is. */
     public float getPeekRatio() {
-        if (mContainerHeight <= 0) return 0;
-        return getPeekHeightPx() / (float) mContainerHeight;
+        int maxSheetHeight = getMaxSheetHeight();
+        if (maxSheetHeight <= 0) return 0;
+        return mMediator.getPeekRatio(maxSheetHeight, getPeekHeightPx());
     }
 
     private @Nullable View getToolbarView() {
-        return mSheetContent != null && mSheetContent.getToolbarView() != null
-                ? mSheetContent.getToolbarView()
-                : null;
+        BottomSheetContent content = getCurrentSheetContent();
+        return content != null ? content.getToolbarView() : null;
     }
 
-    /** @return The ratio of the height of the screen that the half expanded state is. */
+    /**
+     * @return The ratio of the height of the screen that the half expanded state is.
+     */
     @VisibleForTesting
     float getHalfRatio() {
-        if (mContainerHeight <= 0 || !isHalfStateEnabled()) return 0;
-
-        float customHalfRatio = assumeNonNull(mSheetContent).getHalfHeightRatio();
-        assert customHalfRatio != HeightMode.WRAP_CONTENT
-                : "Half-height cannot be WRAP_CONTENT. This is only supported for full-height.";
-
-        return customHalfRatio == HeightMode.DEFAULT ? HALF_HEIGHT_RATIO : customHalfRatio;
+        return mMediator.getHalfRatio(mContainerHeight, isSmallScreen());
     }
 
-    /** @return The ratio of the height of the screen that the fully expanded state is. */
+    /**
+     * @return The ratio of the height of the screen that the fully expanded state is.
+     */
     @VisibleForTesting
     float getFullRatio() {
-        if (mContainerHeight <= 0 || mSheetContent == null) return 0;
+        BottomSheetContent content = getCurrentSheetContent();
+        if (mContainerHeight <= 0 || content == null) return 0;
 
-        float customFullRatio = mSheetContent.getFullHeightRatio();
+        float customFullRatio = content.getFullHeightRatio();
         assert customFullRatio != HeightMode.DISABLED : "The full height cannot be DISABLED.";
 
         if (isFullHeightWrapContent()) {
             ensureContentDesiredHeightIsComputed();
-            return Math.min(getMaxContentHeight(), mContentDesiredHeight) / getMaxContentHeight();
+            int maxSheetHeight = getMaxSheetHeight();
+            return Math.min(maxSheetHeight, mContentDesiredHeight) / maxSheetHeight;
         } else if (isFullHeightResizeContent()) {
-            return MAX_HEIGHT_RATIO;
+            float maxRatioCap = content.getMaxResizeContentHeightRatio();
+            if (maxRatioCap <= 0.0f || maxRatioCap > MAX_HEIGHT_RATIO) {
+                return MAX_HEIGHT_RATIO;
+            }
+            return maxRatioCap;
         }
 
         // If the customFullRatio is RESIZE_CONTENT, but half height is not enabled, set the full
         // ratio to 1.0f.
         return customFullRatio == HeightMode.DEFAULT || customFullRatio == HeightMode.RESIZE_CONTENT
-                ? 1
+                ? MAX_HEIGHT_RATIO
                 : customFullRatio;
     }
 
@@ -1162,9 +1049,7 @@ class BottomSheet extends FrameLayout
         }
 
         updateBackgroundColor();
-        for (BottomSheetObserver o : mObservers) {
-            o.onSheetOffsetChanged(mLastOffsetRatioSent, getCurrentOffsetPx());
-        }
+        mMediator.notifySheetOffsetChanged(mLastOffsetRatioSent, getCurrentOffsetPx());
     }
 
     /** @see #setSheetState(int, boolean, int) */
@@ -1187,47 +1072,36 @@ class BottomSheet extends FrameLayout
 
         // Setting state to SCROLLING is not a valid operation. This can happen only when
         // we're already in the scrolling state. Make it no-op.
+        @SheetState int currentState = getSheetState();
         if (state == SheetState.SCROLLING) {
             // TODO(mdjones): The isRunningSettleAnimation should hold but currently doesn't.
-            assert mCurrentState == SheetState.SCROLLING; // && isRunningSettleAnimation();
+            assert currentState == SheetState.SCROLLING; // && isRunningSettleAnimation();
             return;
         }
 
         if (state == SheetState.HALF && !isHalfStateEnabled()) state = SheetState.FULL;
 
         cancelAnimation();
-        mTargetState = state;
+        mMediator.setTargetSheetState(state);
         if (getCurrentSheetContent() != null) {
             @StringRes int resId = getAccessibilityStringIdForState(state);
             updateA11yPaneTitle(getResources().getString(resId));
         }
 
+        @SheetState int targetState = getTargetSheetState();
         if (animate
-                && (state != mCurrentState
-                        || mCurrentOffsetPx != getSheetHeightForState(mTargetState))) {
+                && (state != currentState
+                        || mCurrentOffsetPx != getSheetHeightForState(targetState))) {
             createSettleAnimation(state, reason);
         } else {
             setSheetOffsetFromBottom(getSheetHeightForState(state), reason);
-            setInternalCurrentState(mTargetState, reason);
-            mTargetState = SheetState.NONE;
+            setInternalCurrentState(getTargetSheetState(), reason);
+            mMediator.setTargetSheetState(SheetState.NONE);
         }
     }
 
     private @StringRes int getAccessibilityStringIdForState(@SheetState int state) {
-        assert getCurrentSheetContent() != null : "Sheet content cannot be null";
-        switch (state) {
-            case SheetState.PEEK:
-                return getCurrentSheetContent().getSheetClosedAccessibilityStringId();
-            case SheetState.HALF:
-                return getCurrentSheetContent().getSheetHalfHeightAccessibilityStringId();
-            case SheetState.FULL:
-                return getCurrentSheetContent().getSheetFullHeightAccessibilityStringId();
-            case SheetState.HIDDEN:
-                return getCurrentSheetContent().getSheetHiddenAccessibilityStringId();
-            default:
-                assert false : "Invalid sheet state: " + state;
-                return Resources.ID_NULL;
-        }
+        return mMediator.getAccessibilityStringIdForState(state);
     }
 
     /**
@@ -1235,21 +1109,50 @@ class BottomSheet extends FrameLayout
      *     stationary or a target state has not been determined, SheetState.NONE will be returned.
      */
     int getTargetSheetState() {
-        return mTargetState;
+        return mMediator.getTargetSheetState();
     }
 
     /**
      * @return The current state of the bottom sheet. If the sheet is animating, this will be the
-     *         state the sheet is animating to.
+     *     state the sheet is animating to.
      */
     @SheetState
     int getSheetState() {
-        return mCurrentState;
+        return mMediator.getSheetState();
     }
 
-    /** @return Whether the sheet is currently open. */
+    /**
+     * @return Whether the sheet is currently open.
+     */
     boolean isSheetOpen() {
-        return mIsSheetOpen;
+        return mMediator.isSheetOpen();
+    }
+
+    private void updateContainerClipping(boolean isPopup) {
+        if (mSheetContainer == null) return;
+        // Container child clipping must always remain false so both mobile top-shadow
+        // translations and popup glow can render past bounds without being sliced.
+        mSheetContainer.setClipChildren(false);
+        mSheetContainer.setClipToPadding(!isPopup);
+        if (mSheetContainer.getParent() instanceof ViewGroup parent) {
+            parent.setClipChildren(!isPopup);
+            parent.setClipToPadding(!isPopup);
+        }
+    }
+
+    @Override
+    public void setSheetLayoutMode(@SheetLayoutMode int mode) {
+        super.setSheetLayoutMode(mode);
+        mMediator.setSheetLayoutMode(mode);
+        boolean isPopup = mode == SheetLayoutMode.DESKTOP_POPUP;
+        setBottomMargin(mRequestedBottomMargin);
+        mMediator.updateCloseButton(isPopup, getCurrentSheetContent());
+        updateContainerClipping(isPopup);
+    }
+
+    private boolean isLargeFormFactorFallbackUiEnabled() {
+        BottomSheetContent content = getCurrentSheetContent();
+        return mIsLargeFormFactor && content != null && !content.supportsLargeFormFactor();
     }
 
     /**
@@ -1261,11 +1164,13 @@ class BottomSheet extends FrameLayout
      */
     @VisibleForTesting
     void setInternalCurrentState(@SheetState int state, @StateChangeReason int reason) {
-        if (state == mCurrentState) return;
+        @SheetState int currentState = getSheetState();
+        if (state == currentState) return;
 
+        BottomSheetContent content = getCurrentSheetContent();
         // If we somehow got here with null content, force the sheet to close without animation.
         // See https://crbug.com/1126872 for more information.
-        if (getCurrentSheetContent() == null && state != SheetState.HIDDEN) {
+        if (content == null && state != SheetState.HIDDEN) {
             Throwable throwable =
                     new Throwable(
                             "This is not a crash. See https://crbug.com/1126872 for details.");
@@ -1284,31 +1189,25 @@ class BottomSheet extends FrameLayout
             return;
         }
 
-        // Remember which state precedes the scrolling.
-        mScrollingStartState =
-                state == SheetState.SCROLLING
-                        ? mCurrentState != SheetState.SCROLLING ? mCurrentState : SheetState.NONE
-                        : SheetState.NONE; // Not scrolling anymore.
-        mCurrentState = state;
+        mMediator.setInternalCurrentState(state);
 
-        if (mCurrentState == SheetState.HALF || mCurrentState == SheetState.FULL) {
-            assumeNonNull(getCurrentSheetContent());
+        if (state == SheetState.HALF || state == SheetState.FULL) {
+            if (isLargeFormFactorUiEnabled() || isFullHeightResizeContent()) {
+                updateContentContainerHeight();
+            }
+            assumeNonNull(content);
 
             // TalkBack will announce the pane title via sendPaneChangeAccessibilityEvent and
             // shift focus when the state settles. We set the focusability here so it is ready
             // when the pane change event is dispatched below. We avoid setting a container-level
             // contentDescription on BottomSheet so that non-interactive descendant views inside
             // the sheet remain discoverable to screen readers during linear navigation.
-            setFocusable(true);
-            setFocusableInTouchMode(true);
-            if (getFocusedChild() == null) requestFocus();
+            mMediator.setSheetFocusable(true);
         }
 
-        sendPaneChangeAccessibilityEvent(mCurrentState != SheetState.HIDDEN);
+        sendPaneChangeAccessibilityEvent(state != SheetState.HIDDEN);
 
-        for (BottomSheetObserver o : mObservers) {
-            o.onSheetStateChanged(mCurrentState, reason);
-        }
+        mMediator.notifySheetStateChanged(state, reason);
     }
 
     /**
@@ -1319,36 +1218,70 @@ class BottomSheet extends FrameLayout
         return mSettleAnimator != null;
     }
 
-    /** @return The current sheet content, or null if there is no content. */
+    /**
+     * @return The content currently being displayed in the sheet.
+     */
     @Nullable BottomSheetContent getCurrentSheetContent() {
-        return mSheetContent;
+        return mMediator.getCurrentSheetContent();
     }
 
     /**
      * Gets the height of the bottom sheet based on a provided state.
+     *
      * @param state The state to get the height from.
      * @return The height of the sheet at the provided state.
      */
-    private float getSheetHeightForState(@SheetState int state) {
+    @VisibleForTesting
+    float getSheetHeightForState(@SheetState int state) {
         if (isFullHeightWrapContent() && state == SheetState.FULL) {
             ensureContentDesiredHeightIsComputed();
         }
 
-        return getRatioForState(state) * getMaxContentHeight();
+        return getRatioForState(state) * getMaxSheetHeight();
     }
 
     /**
-     * @return The max possible height that the content can be.
+     * @return The max possible height that the sheet can be.
      */
-    private int getMaxContentHeight() {
+    @Px
+    int getMaxSheetHeight() {
+        if (isLargeFormFactorUiEnabled()) {
+            // Clamp the height to leave an empty gap at the top of the window equal to the
+            // desktop bottom margin (24dp).
+            int topGap = mDesktopBottomMargin;
+            return Math.max(0, mContainerHeight - getContainerBottomMargin() - topGap);
+        }
         return mContainerHeight;
     }
 
+    @Override
     @VisibleForTesting
-    boolean isLargeFormFactorUiEnabled() {
-        return mIsLargeFormFactor
-                && mSheetContent != null
-                && mSheetContent.supportsLargeFormFactor();
+    public boolean isLargeFormFactorUiEnabled() {
+        BottomSheetContent content = getCurrentSheetContent();
+        return mIsLargeFormFactor && content != null && content.supportsLargeFormFactor();
+    }
+
+    public void toggleSheetState() {
+        boolean isHalfStateEnabled = isHalfStateEnabled();
+        // Early exit if the sheet only supports one open state (FULL).
+        if (!isHalfStateEnabled && !isPeekStateEnabled()) return;
+
+        @SheetState int currentState = getSheetState();
+        if (currentState == SheetState.FULL) {
+            // We know at least one other state is enabled here.
+            // Go to HALF if enabled, otherwise it must be PEEK.
+            setSheetState(
+                    isHalfStateEnabled ? SheetState.HALF : SheetState.PEEK,
+                    /* animate= */ true,
+                    StateChangeReason.NONE);
+        } else if (currentState == SheetState.HALF) {
+            setSheetState(SheetState.FULL, /* animate= */ true, StateChangeReason.NONE);
+        } else if (currentState == SheetState.PEEK) {
+            setSheetState(
+                    isHalfStateEnabled ? SheetState.HALF : SheetState.FULL,
+                    /* animate= */ true,
+                    StateChangeReason.NONE);
+        }
     }
 
     /**
@@ -1357,14 +1290,15 @@ class BottomSheet extends FrameLayout
     public int getMaxSheetWidth() {
         if (!mAlwaysFullWidth) {
             if (isLargeFormFactorUiEnabled()) {
-                return getResources()
-                        .getDimensionPixelSize(R.dimen.bottom_sheet_large_form_factor_width);
+                int width = mLargeFormFactorWidth;
+                // Clamp the sheet's width to ensure a dedicated 16dp horizontal gap from the edge
+                // of the window when it becomes constrained.
+                int edgeGap = mLargeFormFactorEdgeGap;
+                return Math.max(0, Math.min(width, mContainerWidth - 2 * edgeGap));
             }
-            int narrowWidthThreshold =
-                    getResources()
-                            .getDimensionPixelSize(R.dimen.bottom_sheet_narrow_width_threshold);
+            int narrowWidthThreshold = mNarrowWidthThreshold;
             if (mContainerWidth > narrowWidthThreshold) {
-                return getResources().getDimensionPixelSize(R.dimen.bottom_sheet_narrow_width);
+                return mNarrowWidth;
             }
         }
         return mContainerWidth;
@@ -1381,8 +1315,8 @@ class BottomSheet extends FrameLayout
     /** Center and size the sheet in its container. */
     private void sizeAndPositionSheetInParent() {
         int maxSheetWidth = getMaxSheetWidth();
-        getLayoutParams().width = maxSheetWidth;
-        setTranslationX(
+        mMediator.setSheetWidth(maxSheetWidth);
+        mMediator.setSheetTranslationX(
                 (LocalizationUtils.isLayoutRtl() ? -1 : 1)
                         * (mContainerWidth - maxSheetWidth)
                         / 2f);
@@ -1393,12 +1327,23 @@ class BottomSheet extends FrameLayout
         if (mContentDesiredHeight != HEIGHT_UNSPECIFIED) {
             return;
         }
-        assumeNonNull(mSheetContent)
-                .getContentView()
-                .measure(
-                        MeasureSpec.makeMeasureSpec(getMaxSheetWidth(), MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(getMaxContentHeight(), MeasureSpec.AT_MOST));
-        mContentDesiredHeight = mSheetContent.getContentView().getMeasuredHeight();
+        BottomSheetContent content = getCurrentSheetContent();
+        View contentView = assumeNonNull(content).getContentView();
+        contentView.measure(
+                MeasureSpec.makeMeasureSpec(getMaxSheetWidth(), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(getMaxSheetHeight(), MeasureSpec.AT_MOST));
+        mContentDesiredHeight = contentView.getMeasuredHeight();
+        if (content.showHandlebar()) {
+            mContentDesiredHeight += getHandlebarHeight();
+        }
+    }
+
+    private int getHandlebarHeight() {
+        BottomSheetContent content = getCurrentSheetContent();
+        if (content == null || !content.showHandlebar()) {
+            return 0;
+        }
+        return getHandlebarMeasuredHeight(getMaxSheetWidth(), getMaxSheetHeight());
     }
 
     private float getRatioForState(int state) {
@@ -1418,18 +1363,24 @@ class BottomSheet extends FrameLayout
 
     /**
      * Adds an observer to the bottom sheet.
+     *
      * @param observer The observer to add.
      */
     void addObserver(BottomSheetObserver observer) {
-        mObservers.addObserver(observer);
+        mMediator.addObserver(observer);
     }
 
     /**
      * Removes an observer to the bottom sheet.
+     *
      * @param observer The observer to remove.
      */
     void removeObserver(BottomSheetObserver observer) {
-        mObservers.removeObserver(observer);
+        mMediator.removeObserver(observer);
+    }
+
+    BottomSheetMediator getMediatorForTesting() {
+        return mMediator;
     }
 
     /**
@@ -1441,115 +1392,15 @@ class BottomSheet extends FrameLayout
      */
     @SheetState
     private int getTargetSheetState(float sheetHeight, float yVelocity) {
-        if (sheetHeight <= getMinOffsetPx()) return getMinSwipableSheetState();
-        if (sheetHeight >= getMaxOffsetPx()) return SheetState.FULL;
-
-        boolean isMovingDownward = yVelocity < 0;
-
-        // If velocity shouldn't affect dismissing the sheet, reverse effect on the sheet height.
-        if (isMovingDownward && !swipeToDismissEnabled()) sheetHeight -= yVelocity;
-
-        // Find the two states that the sheet height is between.
-        @SheetState int prevState = mScrollingStartState;
-        @SheetState
-        int nextState =
-                isMovingDownward
-                        ? getLargestCollapsingState(isMovingDownward, sheetHeight)
-                        : getSmallestExpandingState(isMovingDownward, sheetHeight);
-
-        // Go into the next state only if the threshold for minimal change has been cleared.
-        return hasCrossedThresholdToNextState(prevState, nextState, sheetHeight, isMovingDownward)
-                ? nextState
-                : prevState;
-    }
-
-    /**
-     * Returns whether the sheet was scrolled far enough to transition into the next state.
-     * @param prev The state before the scrolling transition happened.
-     * @param next The state before the scrolling transitions into.
-     * @param sheetMovesDown True if the sheet moves down.
-     * @param sheetHeight The current sheet height in flux.
-     * @return True, iff the sheet was scrolled far enough to transition from |prev| to |next|.
-     */
-    private boolean hasCrossedThresholdToNextState(
-            @SheetState int prev, @SheetState int next, float sheetHeight, boolean sheetMovesDown) {
-        if (next == prev) return false;
-        // Moving from an internal/temporary state always works:
-        if (prev == SheetState.NONE || prev == SheetState.SCROLLING) return true;
-        float lowerBound = getSheetHeightForState(prev);
-        float distance = getSheetHeightForState(next) - lowerBound;
-        return Math.abs((sheetHeight - lowerBound) / distance)
-                > getThresholdToNextState(prev, next, sheetMovesDown);
-    }
-
-    /**
-     * The threshold to enter a state depends on whether a transition skips the half state. The more
-     * states to cross, the smaller the (percentual) threshold. A small threshold is used iff:
-     *   * It doesn't move into the HALF state,
-     *   * Skipping the HALF state is allowed, and
-     *   * The is large enough to skip the HALF state
-     * @param prev The state before the scrolling transition happened.
-     * @param next The state before the scrolling transitions into.
-     * @param sheetMovesDown True if the sheet is being moved down.
-     * @return a threshold (as percentage of the scroll distance covered).
-     */
-    private float getThresholdToNextState(
-            @SheetState int prev, @SheetState int next, boolean sheetMovesDown) {
-        if (next == SheetState.HALF) return THRESHOLD_TO_NEXT_STATE_3;
-        boolean crossesHalf =
-                (sheetMovesDown && prev > SheetState.HALF && next < SheetState.HALF)
-                        || (!sheetMovesDown && prev < SheetState.HALF && next > SheetState.HALF);
-        if (!crossesHalf) return THRESHOLD_TO_NEXT_STATE_3;
-        if (!shouldSkipHalfStateOnScrollingDown()) return THRESHOLD_TO_NEXT_STATE_3;
-        return THRESHOLD_TO_NEXT_STATE_2;
-    }
-
-    /**
-     * Returns the largest, acceptable state whose height is smaller than the given sheet height.
-     * E.g. if a sheet is between FULL and HALF, collapsing states are PEEK and HALF. Although HALF
-     * is closer to the sheet's height, it might have to be skipped. Then, PEEK is returned instead.
-     * @param sheetMovesDown If the sheet moves down, some smaller states might be skipped.
-     * @param sheetHeight The current sheet height in flux.
-     * @return The largest, acceptable, collapsing state.
-     */
-    private @SheetState int getLargestCollapsingState(boolean sheetMovesDown, float sheetHeight) {
-        @SheetState int largestCollapsingState = getMinSwipableSheetState();
-        boolean skipHalfState = !isHalfStateEnabled() || shouldSkipHalfStateOnScrollingDown();
-        for (@SheetState int i = largestCollapsingState + 1; i < SheetState.FULL; i++) {
-            if (i == SheetState.PEEK && !isPeekStateEnabled()) continue;
-            if (i == SheetState.HALF && skipHalfState) continue;
-
-            if (sheetHeight > getSheetHeightForState(i)
-                    || (sheetHeight == getSheetHeightForState(i) && !sheetMovesDown)) {
-                largestCollapsingState = i;
-            }
-        }
-        return largestCollapsingState;
-    }
-
-    /**
-     * Returns the smallest, acceptable state whose height is larger than the given sheet height.
-     * E.g. if the sheet is between PEEK and HALF, expanding states are HALF and FULL. Although HALF
-     * is closer to the sheet's height, it might not be enabled. Then, FULL is returned instead.
-     * @param sheetMovesDown If the sheet moves down, some collapsing states might be skipped. This
-     *                       affects the smallest possible expanding state as well.
-     * @param sheetHeight The current sheet height in flux.
-     * @return The smallest, acceptable, expanding state.
-     */
-    private @SheetState int getSmallestExpandingState(boolean sheetMovesDown, float sheetHeight) {
-        @SheetState
-        int largestCollapsingState = getLargestCollapsingState(sheetMovesDown, sheetHeight);
-        @SheetState int smallestExpandingState = SheetState.FULL;
-        for (@SheetState int i = smallestExpandingState - 1; i > largestCollapsingState + 1; i--) {
-            if (i == SheetState.HALF && !isHalfStateEnabled()) continue;
-            if (i == SheetState.PEEK && !isPeekStateEnabled()) continue;
-
-            if (sheetHeight <= getSheetHeightForState(i)) {
-                smallestExpandingState = i;
-            }
-        }
-
-        return smallestExpandingState;
+        return mMediator.getTargetSheetState(
+                sheetHeight,
+                yVelocity,
+                isHalfStateEnabled(),
+                isPeekStateEnabled(),
+                swipeToDismissEnabled(),
+                getSheetHeightForState(SheetState.PEEK),
+                getSheetHeightForState(SheetState.HALF),
+                getSheetHeightForState(SheetState.FULL));
     }
 
     public static void setSmallScreenForTesting(boolean isSmallScreen) {
@@ -1560,8 +1411,17 @@ class BottomSheet extends FrameLayout
     public boolean isSmallScreen() {
         if (sIsSmallScreenForTesting != null) return sIsSmallScreenForTesting;
 
-        // A small screen is defined by there being less than 160dp between half and full states.
-        float fullToHalfDiff = (1 - HALF_HEIGHT_RATIO) * mContainerHeight;
+        float halfRatio = BottomSheetMediator.HALF_HEIGHT_RATIO;
+        BottomSheetContent content = getCurrentSheetContent();
+        if (content != null) {
+            float customHalf = content.getHalfHeightRatio();
+            if (customHalf > 0 && customHalf < BottomSheetMediator.HALF_HEIGHT_RATIO) {
+                halfRatio = customHalf;
+            }
+        }
+
+        // A small screen is defined by there being less than 140dp between half and full states.
+        float fullToHalfDiff = (1 - halfRatio) * mContainerHeight;
         return fullToHalfDiff < mMinHalfFullDistance;
     }
 
@@ -1571,7 +1431,7 @@ class BottomSheet extends FrameLayout
      * @param content The new sheet content, or null if the sheet has no content.
      */
     protected void onSheetContentChanged(final @Nullable BottomSheetContent content) {
-        mSheetContent = content;
+        mMediator.setSheetContent(content);
         resetCachedKeyboardState();
 
         boolean shouldLongPressMoveSheet =
@@ -1588,95 +1448,125 @@ class BottomSheet extends FrameLayout
             ensureContentIsWrapped(/* animate= */ true);
 
             // HALF state is forbidden when wrapping the content.
-            if (mCurrentState == SheetState.HALF) {
+            if (getSheetState() == SheetState.HALF) {
                 setSheetState(SheetState.FULL, /* animate= */ true);
             }
         }
         // Update the color before notify the observers, as some might read the sheet bg color.
-        if (isLargeFormFactorUiEnabled()) {
-            mSheetContainer.setClipChildren(true);
-            mSheetBackground.setBackgroundResource(R.drawable.bottom_sheet_desktop_background);
-            mShadowLayer.setVisibility(View.GONE);
-            setBottomMargin(0);
+        boolean isLargeFormFactorUiEnabled = isLargeFormFactorUiEnabled();
+        @SheetLayoutMode int mode = SheetLayoutMode.STANDARD;
+        if (isLargeFormFactorUiEnabled) {
+            mode = SheetLayoutMode.DESKTOP_POPUP;
+        } else if (isLargeFormFactorFallbackUiEnabled()) {
+            mode = SheetLayoutMode.DESKTOP_FALLBACK;
+        }
 
-            // In this framework, "modal" implies the sheet uses a background scrim that blocks
-            // background interaction (acting as an implicit tap-to-dismiss area). Sheets
-            // that opt-out of this standard scrim (e.g., non-modal) must be provided an explicit
-            // 'X' close button on large form factor environments to ensure a clear dismissal path.
-            boolean showCloseButton = content != null && content.hasCustomScrimLifecycle();
-            mCloseButton.setVisibility(showCloseButton ? View.VISIBLE : View.GONE);
-            mCloseButton.setOnClickListener(
-                    v -> setSheetState(SheetState.HIDDEN, true, StateChangeReason.CLOSE_BUTTON));
-        }
+        boolean showHandlebar = content != null && content.showHandlebar();
+        mMediator.setHandlebarVisible(showHandlebar);
+        setHandlebarPointerIcon(
+                isLargeFormFactorUiEnabled
+                        ? PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_HAND)
+                        : null);
+        updateContentContainerHeight();
+        sizeAndPositionSheetInParent();
         updateBackgroundColor();
-        updateBackgroundGlow();
-        for (BottomSheetObserver o : mObservers) {
-            o.onSheetContentChanged(content);
+        setSheetLayoutMode(mode);
+        mMediator.notifySheetContentChanged(content);
+        setToolbarBackgroundColor(Color.TRANSPARENT);
+    }
+
+    private @SheetState int getTargetOrCurrentState() {
+        @SheetState int targetState = getTargetSheetState();
+        if (targetState != SheetState.NONE && targetState != SheetState.SCROLLING) {
+            return targetState;
         }
-        mToolbarHolder.setBackgroundColor(Color.TRANSPARENT);
+        @SheetState int currentState = getSheetState();
+        if (currentState != SheetState.NONE && currentState != SheetState.SCROLLING) {
+            return currentState;
+        }
+        return SheetState.FULL;
     }
 
     private void updateContentContainerHeight() {
-        ViewGroup.LayoutParams params = mBottomSheetContentContainer.getLayoutParams();
-        if (params == null) return;
-
         updateViewport();
 
-        if (isFullHeightResizeContent()) {
-            @Px float minContentHeight = getSheetHeightForState(SheetState.HALF);
-            @Px int newHeight = (int) Math.max(minContentHeight, mCurrentOffsetPx);
-            newHeight = Math.min(mVisibleViewportRect.height(), newHeight);
-            if (params.height != newHeight) {
-                params.height = newHeight;
-                mBottomSheetContentContainer.setLayoutParams(params);
-            }
-        } else {
-            int targetHeight =
-                    isLargeFormFactorUiEnabled()
-                            ? (int) getSheetHeightForState(SheetState.FULL)
-                            : ViewGroup.LayoutParams.MATCH_PARENT;
-            if (params.height != targetHeight) {
-                params.height = targetHeight;
-                mBottomSheetContentContainer.setLayoutParams(params);
-            }
+        int topMargin = getHandlebarHeight();
+        mMediator.setContentTopMargin(topMargin);
 
-            // On large form factors, the sheet floats rather than docking to the bottom edge.
-            // As such, the background and shadow must tightly wrap the exact height of the content
-            // rather than stretching to fill the parent container vertically.
-            if (isLargeFormFactorUiEnabled()) {
-                ViewGroup.LayoutParams bgParams = mSheetBackground.getLayoutParams();
-                if (bgParams != null && bgParams.height != targetHeight) {
-                    bgParams.height = targetHeight;
-                    mSheetBackground.setLayoutParams(bgParams);
+        boolean isLargeFormFactorUiEnabled = isLargeFormFactorUiEnabled();
+        if (isFullHeightResizeContent()) {
+            mMediator.setContainerHeight(getResizingContentContainerHeight());
+            setContentContainerPaddingBottom(0);
+        } else {
+            int targetHeight;
+            if (isLargeFormFactorUiEnabled) {
+                if (isFullHeightWrapContent()) {
+                    targetHeight = ViewGroup.LayoutParams.WRAP_CONTENT;
+                } else {
+                    targetHeight =
+                            (int) getSheetHeightForState(getTargetOrCurrentState()) - topMargin;
                 }
             } else {
-                // For standard form factors, the sheet docks to the bottom edge and extends below
-                // the viewport (e.g. into the navigation bar area). Therefore, the background and
-                // shadow must be allowed to stretch to fill the parent container fully.
-                ViewGroup.LayoutParams bgParams = mSheetBackground.getLayoutParams();
-                if (bgParams != null && bgParams.height != ViewGroup.LayoutParams.MATCH_PARENT) {
-                    bgParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
-                    mSheetBackground.setLayoutParams(bgParams);
-                }
-                ViewGroup.LayoutParams shadowParams = mShadowLayer.getLayoutParams();
-                if (shadowParams != null
-                        && shadowParams.height != ViewGroup.LayoutParams.MATCH_PARENT) {
-                    shadowParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
-                    mShadowLayer.setLayoutParams(shadowParams);
-                }
+                targetHeight = ViewGroup.LayoutParams.MATCH_PARENT;
             }
+            mMediator.setContainerHeight(targetHeight);
 
-            @Px int viewportBottomInset = getViewportBottomInset();
-            if (mBottomSheetContentContainer.getPaddingBottom() != viewportBottomInset) {
-                mBottomSheetContentContainer.setPadding(
-                        mBottomSheetContentContainer.getPaddingLeft(),
-                        mBottomSheetContentContainer.getPaddingTop(),
-                        mBottomSheetContentContainer.getPaddingRight(),
-                        viewportBottomInset);
-            }
+            @Px int viewportBottomInset = isLargeFormFactorUiEnabled ? 0 : getViewportBottomInset();
+            setContentContainerPaddingBottom(viewportBottomInset);
         }
 
+        int targetBgHeight =
+                isLargeFormFactorUiEnabled
+                        ? (int) getSheetHeightForState(SheetState.FULL)
+                        : ViewGroup.LayoutParams.MATCH_PARENT;
+        updateBackgroundHeight(targetBgHeight);
+
         updateCurtainHeight();
+
+        if (isLargeFormFactorUiEnabled) {
+            applyLargeFormFactorBackgroundBounds();
+        }
+    }
+
+    /**
+     * Shrinks the background and shadow to match the visible height of the sheet on LFF (desktop
+     * currently).
+     *
+     * <p>When a user drags the sheet downward, the internal view doesn't actually resize; it just
+     * gets pushed off-screen. This method visually trims the background to ensure the bottom
+     * rounded corners and drop shadows stay perfectly aligned with the bottom of the window instead
+     * of disappearing below it.
+     */
+    private void applyLargeFormFactorBackgroundBounds() {
+        // The true visual height of the sheet's cosmetic wrapper.
+        int visibleHeight = (int) Math.max(0, mCurrentOffsetPx);
+        if (visibleHeight == 0) {
+            return;
+        }
+
+        // Ensure we don't accidentally ask for a bounds size larger than the actual layout limits.
+        int targetFullHeight = (int) getSheetHeightForState(SheetState.FULL);
+        if (targetFullHeight > 0) {
+            visibleHeight = Math.min(visibleHeight, targetFullHeight);
+        }
+
+        mMediator.setVisibleBackgroundHeight(visibleHeight);
+    }
+
+    /**
+     * This is needed so that on layout changes, such as the browser resizing, or moving, the layout
+     * should remain tracked for peeking sheets on large form factors.
+     */
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (isLargeFormFactorUiEnabled()) {
+            // Allow the shadow to draw outside the strict layout boundaries of the container.
+            // Since the shadow expands into the container's bottom margin or window insets,
+            // we must also disable clipping on the parent to prevent the shadow from being sliced.
+            updateContainerClipping(true);
+            applyLargeFormFactorBackgroundBounds();
+        }
     }
 
     private void updateViewport() {
@@ -1713,13 +1603,7 @@ class BottomSheet extends FrameLayout
     private void updateCurtainHeight() {
         assert mWindow != null;
         @Px int maxWindowHeight = mWindow.getDecorView().getHeight();
-        FrameLayout.LayoutParams params =
-                (FrameLayout.LayoutParams) mKeyboardCurtain.getLayoutParams();
-        if (params.height != maxWindowHeight) {
-            params.height = maxWindowHeight;
-            mKeyboardCurtain.setTranslationY(maxWindowHeight);
-            mKeyboardCurtain.setLayoutParams(params);
-        }
+        mMediator.setKeyboardCurtainHeight(maxWindowHeight);
     }
 
     /** Called when the sheet content layout changed. */
@@ -1785,115 +1669,64 @@ class BottomSheet extends FrameLayout
     }
 
     void setBottomMargin(@Px int bottomMargin) {
+        mRequestedBottomMargin = bottomMargin;
+        int effectiveBottomMargin = bottomMargin;
         // Enforce the baseline visual requirements for large form factor devices: ensure the sheet
         // physically floats above the logical bottom by attaching a rigid bottom margin offset.
         if (isLargeFormFactorUiEnabled()) {
-            bottomMargin +=
-                    getResources()
-                            .getDimensionPixelSize(R.dimen.bottom_sheet_desktop_bottom_margin);
+            effectiveBottomMargin += mDesktopBottomMargin;
         }
 
         // TODO(crbug.com/521433079): Should early return if this doesn't change. Leaving for now to
         // ensure we don't introduce subtle client regressions.
-        boolean bottomMarginChanged = mBottomMargin != bottomMargin;
+        boolean bottomMarginChanged = mBottomMargin != effectiveBottomMargin;
 
-        mBottomMargin = bottomMargin;
+        mBottomMargin = effectiveBottomMargin;
         MarginLayoutParams layoutParams = (MarginLayoutParams) mSheetContainer.getLayoutParams();
         layoutParams.bottomMargin = mBottomMargin;
         mSheetContainer.setLayoutParams(layoutParams);
 
         if (!bottomMarginChanged) return;
-        for (BottomSheetObserver obs : mObservers) {
-            obs.onContainerBottomMarginChanged(bottomMargin);
-        }
+        mMediator.notifyContainerBottomMarginChanged(effectiveBottomMargin);
     }
 
     void onSheetBackgroundColorOverrideChanged() {
         updateBackgroundColor();
-        for (BottomSheetObserver o : mObservers) {
-            o.onSheetBackgroundColorOverrideChanged();
-        }
+        mMediator.notifySheetBackgroundColorOverrideChanged();
     }
 
     @VisibleForTesting
     void updateBackgroundColor() {
-        if (mSheetContent == null) return;
+        if (getCurrentSheetContent() == null) return;
+        Context context = getContext();
+        int colorNonModal = getNonModalBottomSheetBgColor(context);
+        int colorModal = getModalBottomSheetBgColor(context);
 
-        if (mSheetContent.hasSolidBackgroundColor()) {
-            int overrideColor = mSheetContent.getSheetBackgroundColorOverride();
-            if (overrideColor != Color.TRANSPARENT) {
-                updateSheetBgColorTint(overrideColor);
-                return;
-            }
-        }
-
-        int colorNonModal = getNonModalBottomSheetBgColor(getContext());
-        int colorModal = getModalBottomSheetBgColor(getContext());
-
-        // Calculate the color based on the ratio between PEEK / FULL state.
-        float maxOffset = getMaxOffsetPx();
-        float minOffset = getPeekRatio() * mContainerHeight;
-
-        boolean isResizableSheet = isHalfStateEnabled() || isPeekStateEnabled();
-        if (!isResizableSheet || maxOffset <= minOffset || colorModal == colorNonModal) {
-            int newColor = mSheetContent.hasCustomScrimLifecycle() ? colorNonModal : colorModal;
-            updateSheetBgColorTint(newColor);
-            return;
-        }
-
-        float currentOffset = getCurrentOffsetPx();
-        float colorRatio = Math.max(0, currentOffset - minOffset) / (maxOffset - minOffset);
         int newColor =
-                ColorUtils.overlayColor(
-                        /* baseColor= */ colorNonModal, /* overlayColor= */ colorModal, colorRatio);
+                mMediator.getBackgroundColor(
+                        colorNonModal,
+                        colorModal,
+                        getMaxOffsetPx(),
+                        getPeekRatio() * getMaxSheetHeight(),
+                        getCurrentOffsetPx(),
+                        isSmallScreen());
         updateSheetBgColorTint(newColor);
     }
 
     private void updateSheetBgColorTint(@ColorInt int newColor) {
         if (mSheetBgColor == newColor) return;
         mSheetBgColor = newColor;
-        ColorStateList tint = ColorStateList.valueOf(mSheetBgColor);
-        mSheetBackground.setBackgroundTintList(tint);
-        mKeyboardCurtain.setBackgroundTintList(tint);
-    }
-
-    @VisibleForTesting
-    void updateBackgroundGlow() {
-        if (mSheetContent == null || mShadowLayer == null) return;
-
-        GlowSpec spec = mSheetContent.getSheetBackgroundGlowSpecOverride();
-        if (spec == null) {
-            spec = DEFAULT_GLOW_SPEC;
-        }
-
-        if (spec.equals(DEFAULT_GLOW_SPEC)) {
-            mShadowLayer.setBackgroundTintList(null);
-        } else {
-            mShadowLayer.setBackgroundTintList(ColorStateList.valueOf(spec.color));
-        }
-
-        int size;
-        if (spec.size == GlowSpec.ShadowSize.LONG) {
-            size =
-                    getContext()
-                            .getResources()
-                            .getDimensionPixelSize(R.dimen.bottom_sheet_shadow_length_large);
-        } else {
-            size =
-                    getContext()
-                            .getResources()
-                            .getDimensionPixelSize(R.dimen.bottom_sheet_shadow_length);
-        }
-        mShadowLayer.setShadowLength(size);
+        mMediator.setBackgroundColor(mSheetBgColor);
     }
 
     private void ensureContentIsWrapped(boolean animate) {
-        if (mCurrentState == SheetState.HIDDEN || mCurrentState == SheetState.PEEK) return;
+        @SheetState int currentState = getSheetState();
+        if (currentState == SheetState.HIDDEN || currentState == SheetState.PEEK) return;
 
         // The SCROLLING state is used when animating the sheet height or when the user is swiping
         // the sheet. If it is the latter, we should not change the sheet height.
-        if (!isRunningSettleAnimation() && mCurrentState == SheetState.SCROLLING) return;
-        setSheetState(mCurrentState, animate);
+        if (!isRunningSettleAnimation() && currentState == SheetState.SCROLLING) return;
+        setSheetState(currentState, animate);
     }
 
     private void invalidateContentDesiredHeight() {
@@ -1901,8 +1734,7 @@ class BottomSheet extends FrameLayout
     }
 
     private void updateA11yPaneTitle(CharSequence msg) {
-        // Set the pane title for the bottom sheet view.
-        ViewCompat.setAccessibilityPaneTitle(this, msg);
+        mMediator.setAccessibilityPaneTitle(msg);
     }
 
     // Suppressing AccessibilityFocus: The bottom sheet uses translationY for animations rather than
@@ -1935,11 +1767,7 @@ class BottomSheet extends FrameLayout
     }
 
     private void resetCachedKeyboardState() {
-        mStateBeforeKeyboardShown = SheetState.NONE;
-        if (mKeyboardToken != TokenHolder.INVALID_TOKEN) {
-            mKeyboardTokenHolder.releaseToken(mKeyboardToken);
-            mKeyboardToken = TokenHolder.INVALID_TOKEN;
-        }
+        mMediator.resetCachedKeyboardState();
     }
 
     /**
@@ -1952,31 +1780,14 @@ class BottomSheet extends FrameLayout
      */
     @SheetState
     int forceScrollingStateForTesting(float sheetHeightInPx, float yUpwardsVelocity) {
-        mScrollingStartState = mCurrentState;
-        mCurrentState = SheetState.SCROLLING;
+        mMediator.setScrollingStartState(getSheetState());
+        mMediator.setSheetStateForTesting(SheetState.SCROLLING);
         return getTargetSheetState(sheetHeightInPx, yUpwardsVelocity);
     }
 
     void setSheetContainerForTesting(ViewGroup sheetContainer) {
         mSheetContainer = sheetContainer;
         mContainerHeight = sheetContainer.getHeight();
-    }
-
-    void setSheetBackgroundForTesting(View sheetBackground) {
-        mSheetBackground = sheetBackground;
-    }
-
-    void setShadowLayerForTesting(ShadowLayerView shadowLayer) {
-        mShadowLayer = shadowLayer;
-    }
-
-    void setToolbarHolderForTesting(TouchRestrictingFrameLayout toolbarHolder) {
-        mToolbarHolder = toolbarHolder;
-    }
-
-    void setBottomSheetContentContainerForTesting(
-            TouchRestrictingFrameLayout bottomSheetContentContainer) {
-        mBottomSheetContentContainer = bottomSheetContentContainer;
     }
 
     void setEdgeToEdgeBottomInsetSupplierForTesting(
@@ -2011,12 +1822,12 @@ class BottomSheet extends FrameLayout
     }
 
     boolean hasKeyboardTokenForTesting() {
-        return mKeyboardToken != TokenHolder.INVALID_TOKEN;
+        return mMediator.hasKeyboardTokenForTesting();
     }
 
     @SheetState
     int getStateBeforeKeyboardShownForTesting() {
-        return mStateBeforeKeyboardShown;
+        return mMediator.getStateBeforeKeyboardShownForTesting();
     }
 
     /** Vivaldi **/

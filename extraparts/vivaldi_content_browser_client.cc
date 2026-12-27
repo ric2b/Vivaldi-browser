@@ -24,6 +24,7 @@
 #include "components/adverse_adblocking/adverse_ad_filter_list_factory.h"
 #include "components/adverse_adblocking/vivaldi_subresource_filter_throttle_manager.h"
 #include "components/content_injection/frame_injection_helper.h"
+#include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "components/content_injection/mojom/content_injection.mojom.h"
 #include "content/public/browser/site_instance.h"
 #include "extraparts/vivaldi_browser_main_extra_parts.h"
@@ -32,6 +33,7 @@
 #if !BUILDFLAG(IS_ANDROID)
 #include "components/navigation_throttle/follower_tab_throttle.h"
 #include "components/navigation_throttle/pinned_tab_throttle.h"
+#include "components/theme/native_web_theme_observer.h"
 #include "extensions/helper/vivaldi_frame_host_service_impl.h"
 #endif
 
@@ -39,6 +41,11 @@
 #include "apps/switches.h"
 #include "base/vivaldi_switches.h"
 #include "sandbox/policy/switches.h"
+#endif
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#include "ui/ui_bindings/interface_impl.h"
+#include "ui/ui_bindings/vivaldi_ui_bindings.mojom.h"
 #endif
 
 #include "ui/content/vivaldi_tab_check.h"
@@ -64,19 +71,21 @@ VivaldiContentBrowserClient::CreateBrowserMainParts(bool is_integration_test) {
   return main_parts;
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void VivaldiContentBrowserClient::CreateThrottlesForNavigation(
     content::NavigationThrottleRegistry& registry) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   content::NavigationHandle* handle = &registry.GetNavigationHandle();
+#if !BUILDFLAG(IS_ANDROID)
 
   if (VivaldiTabCheck::IsVivaldiTab(handle->GetWebContents())) {
     registry.AddThrottle(std::make_unique<PinnedTabsThrottle>(registry));
     registry.AddThrottle(std::make_unique<FollowerTabThrottle>(registry));
   }
+#endif  // !IS_ANDROID
 
   ChromeContentBrowserClient::CreateThrottlesForNavigation(registry);
 
+#if !BUILDFLAG(IS_ANDROID)
   AdverseAdFilterListService* adblock_list =
       VivaldiAdverseAdFilterListFactory::GetForProfile(
           Profile::FromBrowserContext(
@@ -93,6 +102,7 @@ void VivaldiContentBrowserClient::CreateThrottlesForNavigation(
     }
   }
 
+#endif  // !IS_ANDROID
   if (vivaldi::IsVivaldiRunning()) {
     adblock_filter::RuleServiceFactory::GetForBrowserContext(
         handle->GetWebContents()->GetBrowserContext())
@@ -102,6 +112,7 @@ void VivaldiContentBrowserClient::CreateThrottlesForNavigation(
   }
 }
 
+#if !BUILDFLAG(IS_ANDROID)
 bool VivaldiContentBrowserClient::CanCommitURL(
     content::RenderProcessHost* process_host,
     const GURL& url) {
@@ -150,6 +161,7 @@ void BindCosmeticFilter(
 void VivaldiContentBrowserClient::RegisterBrowserInterfaceBindersForFrame(
     content::RenderFrameHost* render_frame_host,
     mojo::BinderMapWithContext<content::RenderFrameHost*>* map) {
+
   map->Add<adblock_filter::mojom::CosmeticFilter>(
       base::BindRepeating(BindCosmeticFilter));
   map->Add<content_injection::mojom::FrameInjectionHelper>(
@@ -177,3 +189,31 @@ void VivaldiContentBrowserClient::OnWebContentsCreated(
         ->CreateTabHelper(web_contents);
   }
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+bool VivaldiContentBrowserClient::
+    WebPreferencesNeedUpdateForColorRelatedStateChanges(
+        content::WebContents& web_contents,
+        const content::SiteInstance& main_frame_site) const {
+  if (ChromeContentBrowserClient::
+          WebPreferencesNeedUpdateForColorRelatedStateChanges(
+              web_contents, main_frame_site)) {
+    return true;
+  }
+  if (!vivaldi::IsVivaldiRunning()) {
+    return false;
+  }
+  // The shared NativeTheme value compared above cannot see transitions where
+  // only one profile's scheme changes (e.g. the private theme). Compare the
+  // value stored in the tab against the scheme its own profile resolves.
+  auto* profile =
+      Profile::FromBrowserContext(web_contents.GetBrowserContext());
+  const auto scheme = vivaldi::ResolveWebColorSchemeForProfile(profile);
+  if (!scheme) {
+    // No export in this store; the stored value came from elsewhere.
+    return false;
+  }
+  return web_contents.GetOrCreateWebPreferences().preferred_color_scheme !=
+         vivaldi::ToMojomPreferredColorScheme(*scheme);
+}
+#endif  // !IS_ANDROID

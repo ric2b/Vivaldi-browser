@@ -76,7 +76,7 @@ namespace {
 // `Partitions::DumpMemoryStats`. This involves traversing the free list which
 // is expensive.
 BASE_FEATURE(kPartitionsDumpPopulateDiscardableBytes,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Reads feature configuration and returns a suitable
 // `PartitionOptions`.
@@ -183,6 +183,8 @@ void Partitions::InitializeArrayBufferPartition() {
             partition_alloc::PartitionOptions::kAllowed;
         opts.memory_tagging = {
             .enabled = partition_alloc::PartitionOptions::kDisabled};
+        opts.allow_giga_allocations =
+            partition_alloc::PartitionOptions::kAllowed;
         return opts;
       }());
 
@@ -230,7 +232,7 @@ namespace {
 class LightPartitionStatsDumperImpl
     : public partition_alloc::PartitionStatsDumper {
  public:
-  LightPartitionStatsDumperImpl() : total_active_bytes_(0) {}
+  LightPartitionStatsDumperImpl() = default;
 
   void PartitionDumpTotals(
       const char* partition_name,
@@ -245,7 +247,7 @@ class LightPartitionStatsDumperImpl
   size_t TotalActiveBytes() const { return total_active_bytes_; }
 
  private:
-  size_t total_active_bytes_;
+  size_t total_active_bytes_ = 0;
 };
 
 }  // namespace

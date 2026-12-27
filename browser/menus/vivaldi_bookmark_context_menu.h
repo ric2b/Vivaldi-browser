@@ -8,6 +8,8 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 
+class BrowserWindowInterface;
+
 namespace bookmarks {
 class BookmarkModel;
 class BookmarkNode;
@@ -36,15 +38,15 @@ void SetBookmarkContainer(const BookmarkMenuContainer* container,
                           int current_index);
 void BuildBookmarkContextMenu(Profile* profile,
                               ui::SimpleMenuModel* menu_model);
-void ExecuteBookmarkContextMenuCommand(Browser* browser,
+void ExecuteBookmarkContextMenuCommand(BrowserWindowInterface* browser,
                                        bookmarks::BookmarkModel* model,
                                        int64_t id,
                                        int command);
-void ExecuteBookmarkMenuCommand(Browser* browser,
+void ExecuteBookmarkMenuCommand(BrowserWindowInterface* browser,
                                 int menu_command,
                                 int64_t bookmark_id,
                                 int mouse_event_flags);
-void HandleHoverUrl(Browser* browser, const std::string& url);
+void HandleHoverUrl(BrowserWindowInterface* browser, const std::string& url);
 const bookmarks::BookmarkNode* GetNodeByFolder(
     bookmarks::BookmarkModel* model,
     const BookmarkParentFolder& folder);

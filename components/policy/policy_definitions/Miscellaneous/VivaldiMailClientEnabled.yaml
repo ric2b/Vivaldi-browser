@@ -1,0 +1,30 @@
+caption: Enable Vivaldi Mail Client
+default: null
+desc: |-
+  Enable the Vivaldi Mail client, with support for IMAP/POP/SMTP.
+
+        If 'Enabled' is set, the Vivaldi Mail client is enabled.
+
+        If 'Disabled' is set, the Vivaldi Mail client is disabled.
+
+        If the policy is left unset, the user decides whether to enable the Vivaldi Mail client.
+example_value: true
+features:
+  can_be_recommended: true
+  dynamic_refresh: true
+  per_profile: true
+items:
+- caption: Enable Vivaldi Mail Client
+  value: true
+- caption: Disable Vivaldi Mail Client
+  value: false
+- caption: Allow the user to decide
+  value: null
+owners:
+- dev@vivaldi.com
+schema:
+  type: boolean
+supported_on:
+- chrome.*:152-
+tags: []
+type: main

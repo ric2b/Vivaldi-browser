@@ -54,6 +54,7 @@ source_set("omnibox") {
     "//chrome/browser/ui/omnibox",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/tabs:tabs_public",
+    "//chrome/browser/ui/views/frame:app_menu_button_observer",
     "//chrome/browser/ui/webui/cr_components/searchbox",
     "//chrome/browser/ui/webui/top_chrome",
     "//components/browser_apis/ui_controllers/toolbar:mojom_data_model",
@@ -67,6 +68,7 @@ source_set("omnibox") {
     "//ui/base",
     "//ui/base/interaction",
     "//ui/base/metadata",
+    "//ui/base/unowned_user_data",
     "//ui/compositor",
     "//ui/events",
     "//ui/gfx",
@@ -137,9 +139,14 @@ source_set("impl") {
     "//chrome/browser/ui/page_action:icon_type",
     "//chrome/browser/ui/send_tab_to_self",
     "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views:theme_copying_widget",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:contents_web_view",
+    "//chrome/browser/ui/views/frame:top_container_view",
     "//chrome/browser/ui/views/location_bar",
     "//chrome/browser/ui/views/page_action",
     "//chrome/browser/ui/views/send_tab_to_self",
+    "//chrome/browser/ui/views/tab_contents",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/omnibox_popup",
@@ -163,6 +170,7 @@ source_set("impl") {
     "//content/public/browser",
     "//extensions/common:common_constants",
     "//ui/base:data_exchange",
+    "//ui/content_accelerators",
     "//ui/strings:ui_strings_grit",
   ]
 
@@ -172,13 +180,42 @@ source_set("impl") {
   # them via browser_public_dependencies; the reverse edge is the
   # allow_circular_includes_from entry on //chrome/browser/ui:ui.
   public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+
+  if (is_mac) {
+    deps += [ ":native_widget_mac" ]
+  }
+
+  if (is_chromeos) {
+    deps += [
+      "//ui/aura",
+      "//ui/wm",
+      "//ui/wm/public",
+    ]
+  }
+}
+
+if (is_mac) {
+  source_set("native_widget_mac") {
+    sources = [
+      "omnibox_popup_native_widget_mac.h",
+      "omnibox_popup_native_widget_mac.mm",
+    ]
+    public_deps = [ "//components/remote_cocoa/app_shim" ]
+    deps = [
+      "//components/remote_cocoa/common:mojo",
+      "//ui/base",
+      "//ui/views",
+    ]
+  }
 }
 
 source_set("unit_tests") {
   testonly = true
 
   sources = [
+    "full_webui_omnibox_frame_unittest.cc",
     "omnibox_match_cell_view_unittest.cc",
+    "omnibox_popup_full_presenter_unittest.cc",
     "omnibox_popup_presenter_base_unittest.cc",
     "omnibox_result_view_unittest.cc",
     "omnibox_view_views_unittest.cc",
@@ -189,11 +226,13 @@ source_set("unit_tests") {
 
   deps = [
     ":omnibox",
+    ":test_support",
     "//chrome/app:command_ids",
     "//chrome/browser/autocomplete",
     "//chrome/browser/signin:test_support",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/omnibox",
+    "//chrome/browser/ui/views:bubble_anchor_util_views",
     "//chrome/browser/ui/views:layout_provider",
     "//chrome/test:test_support",
     "//chrome/test/views",
@@ -214,6 +253,8 @@ source_set("test_support") {
   sources = [
     "omnibox_popup_view_views_test.cc",
     "omnibox_popup_view_views_test.h",
+    "test_location_bar.cc",
+    "test_location_bar.h",
   ]
 
   public_deps = [
@@ -224,6 +265,7 @@ source_set("test_support") {
     "//chrome/browser/themes:test_support",
     "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui/omnibox",
+    "//chrome/browser/ui/views:bubble_anchor_util_views",
     "//chrome/browser/ui/views/frame",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/test:test_support",
@@ -234,6 +276,7 @@ source_set("test_support") {
   ]
 
   deps = [
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//content/test:test_support",
     "//ui/base",
   ]
@@ -265,11 +308,14 @@ source_set("browser_tests") {
     "//chrome/browser/extensions:test_support",
     "//chrome/browser/themes:test_support",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/omnibox",
     "//chrome/browser/ui/permission_bubble",
     "//chrome/browser/ui/test:test_support",
     "//chrome/browser/ui/views/frame",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/location_bar",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/test:test_support",
@@ -321,6 +367,8 @@ if (!is_chromeos_device) {
       "//chrome/browser/sync",
       "//chrome/browser/themes:test_support",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/hats:test_support",
       "//chrome/browser/ui/location_bar",
@@ -328,6 +376,7 @@ if (!is_chromeos_device) {
       "//chrome/browser/ui/permission_bubble",
       "//chrome/browser/ui/views/accessibility:dump_accessibility_events_views_browsertest_base",
       "//chrome/browser/ui/views/frame",
+      "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/location_bar",
       "//chrome/browser/ui/views/toolbar",
       "//chrome/browser/ui/webui/omnibox_popup",
@@ -335,10 +384,12 @@ if (!is_chromeos_device) {
       "//chrome/common:chrome_features",
       "//chrome/test:test_support",
       "//chrome/test:test_support_ui",
+      "//chrome/test/base:browser_test_waiters",
       "//chrome/test/interaction",
       "//components/content_settings/core/browser",
       "//components/content_settings/core/common",
       "//components/omnibox/browser",
+      "//components/permissions",
       "//components/prefs",
       "//components/search_engines",
       "//components/send_tab_to_self",

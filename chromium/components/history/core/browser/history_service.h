@@ -38,6 +38,7 @@
 #include "components/favicon_base/favicon_types.h"
 #include "components/favicon_base/favicon_usage_data.h"
 #include "components/history/core/browser/history_types.h"
+#include "components/history/core/browser/journeys/journey.h"
 #include "components/history/core/browser/keyword_id.h"
 #include "components/history/core/browser/url_row.h"
 #include "components/keyed_service/core/keyed_service.h"
@@ -83,6 +84,7 @@ class DeleteDirectiveHandler;
 struct DownloadRow;
 struct HistoryAddPageArgs;
 class HistoryBackend;
+class HistoryBackendRunner;
 class HistoryClient;
 class HistoryDBTask;
 struct HistoryDatabaseParams;
@@ -116,11 +118,10 @@ class HistoryService : public KeyedService,
 
   ~HistoryService() override;
 
-  // Initializes the history service, returning true on success. On false, do
-  // not call any other functions. The given directory will be used for storing
-  // the history files.
-  bool Init(const HistoryDatabaseParams& history_database_params) {
-    return Init(false, history_database_params);
+  // Initializes the history service. The given directory will be used for
+  // storing the history files.
+  void Init(const HistoryDatabaseParams& history_database_params) {
+    Init(false, history_database_params);
   }
 
   // Returns the directory containing the History databases.
@@ -234,13 +235,6 @@ class HistoryService : public KeyedService,
                              int nav_entry_id,
                              const GURL& url,
                              base::Time end_ts);
-
-  // Updates the history database by setting the browsing topics allowed bit.
-  // The page can be identified by the combination of the context id, the
-  // navigation entry id and the url. No-op if the page is not found.
-  void SetBrowsingTopicsAllowed(ContextID context_id,
-                                int nav_entry_id,
-                                const GURL& url);
 
   // Updates the history database by setting the detected language of the page
   // content.
@@ -733,6 +727,30 @@ class HistoryService : public KeyedService,
       bool include_keywords_and_duplicates,
       base::CancelableTaskTracker* tracker);
 
+  // Journeys ------------------------------------------------------------------
+
+  using GetJourneyCallback =
+      base::OnceCallback<void(std::optional<journeys::Journey>)>;
+  // Retrieves the journey identified by `journey_id`, with history entries
+  // resolved to URLs and titles. `callback` is invoked on the calling sequence
+  // with `std::nullopt` if there is no such journey, or if it contains
+  // unresolved visits (the same journeys `GetAllJourneys()` excludes).
+  // Note: Virtual needed for mocking.
+  virtual base::CancelableTaskTracker::TaskId GetJourney(
+      const std::string& journey_id,
+      GetJourneyCallback callback,
+      base::CancelableTaskTracker* tracker);
+
+  using GetAllJourneysCallback =
+      base::OnceCallback<void(std::vector<journeys::Journey>)>;
+  // Retrieves all stored journeys with history entries resolved to URLs and
+  // titles. Excludes journeys containing unresolved visits. `callback` is
+  // invoked on the calling sequence with the resulting journeys.
+  // Note: Virtual needed for mocking.
+  virtual base::CancelableTaskTracker::TaskId GetAllJourneys(
+      GetAllJourneysCallback callback,
+      base::CancelableTaskTracker* tracker);
+
   // Observers -----------------------------------------------------------------
 
   // Adds/Removes an Observer.
@@ -829,17 +847,30 @@ class HistoryService : public KeyedService,
   std::unique_ptr<syncer::DataTypeControllerDelegate>
   GetHistorySyncControllerDelegate();
 
+  // For sync codebase only: instantiates a controller delegate to interact with
+  // JourneysSyncBridge. Must be called from the UI thread.
+  std::unique_ptr<syncer::DataTypeControllerDelegate>
+  GetJourneysSyncControllerDelegate();
+
   // Sends the SyncService's TransportState `state` to the backend, which will
   // pass it on to the HistorySyncBridge.
   void SetSyncTransportState(syncer::SyncService::TransportState state);
 
-  // Override `backend_task_runner_` for testing; needs to be called before
-  // Init.
+  // Ensures that HistoryBackend::Init has been scheduled. If backend
+  // initialization was deferred during startup, this will schedule it
+  // immediately. Safe to call multiple times (subsequent calls are no-ops).
+  void EnsureBackendInitScheduled() const;
+
+  // Override backend task runner for testing; needs to be called before Init().
   void set_backend_task_runner_for_testing(
       scoped_refptr<base::SequencedTaskRunner> task_runner) {
-    DCHECK(!backend_task_runner_);
-    backend_task_runner_ = std::move(task_runner);
+    DCHECK(!backend_runner_);
+    backend_task_runner_for_testing_ = std::move(task_runner);
   }
+
+  // Returns true if HistoryBackend::Init has been scheduled on the backend
+  // task runner.
+  bool is_backend_init_scheduled_for_testing() const;
 
   // Vivaldi
 
@@ -909,7 +940,7 @@ class HistoryService : public KeyedService,
 
   // Low-level Init().  Same as the public version, but adds a `no_db` parameter
   // that is only set by unittests which causes the backend to not init its DB.
-  bool Init(bool no_db, const HistoryDatabaseParams& history_database_params);
+  void Init(bool no_db, const HistoryDatabaseParams& history_database_params);
 
   // Notification from the backend that it has finished loading. Sends
   // notification (NOTIFY_HISTORY_LOADED) and sets backend_loaded_ to true.
@@ -1180,17 +1211,40 @@ class HistoryService : public KeyedService,
   // each visit added to the VisitedLinks hashtable.
   void LogTransitionMetricsForVisit(ui::PageTransition transition);
 
+  // Returns the backend task runner from `backend_runner_`, ensuring that
+  // HistoryBackend::Init has been scheduled first if it was deferred during
+  // startup. This is called when dispatching queries and requests to
+  // HistoryBackend.
+  base::SequencedTaskRunner* GetBackendTaskRunner() const;
+
+  // Dispatches a task to the backend sequence without triggering backend
+  // initialization. ONLY for in-memory updates (e.g. sync device info,
+  // shutdown) that do not require the database to be open.
+  void PostBackendTaskWithoutInit(const base::Location& from_here,
+                                  base::OnceClosure task);
+
+  bool ShouldDeferBackendInit() const;
+
   SEQUENCE_CHECKER(sequence_checker_);
 
   // The directory containing the History databases.
   base::FilePath history_dir_;
 
-  // The TaskRunner to which HistoryBackend tasks are posted. Nullptr once
-  // Cleanup() is called.
-  scoped_refptr<base::SequencedTaskRunner> backend_task_runner_;
+  // Manages the backend task runner and initialization of HistoryBackend.
+  // Nullptr once Cleanup() is called.
+  std::unique_ptr<HistoryBackendRunner> backend_runner_;
+
+  // True once Cleanup() has been called.
+  bool is_cleaned_up_ = false;
+
+  // Overridden backend task runner for testing, if set before Init().
+  scoped_refptr<base::SequencedTaskRunner> backend_task_runner_for_testing_;
 
   // This class has most of the implementation. You MUST communicate with this
-  // class ONLY through `backend_task_runner_`.
+  // class ONLY by dispatching tasks through `GetBackendTaskRunner()` (or
+  // `ScheduleTask()`) for tasks that require the database, or through
+  // `PostBackendTaskWithoutInit()` for in-memory tasks that should not trigger
+  // backend initialization.
   //
   // This pointer will be null once Cleanup() has been called, meaning no
   // more tasks should be scheduled.

@@ -7,7 +7,7 @@
 
 #include <windows.h>
 
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <d3d12.h>
 #include <dcomp.h>
 #include <dxgi.h>
@@ -83,8 +83,8 @@ struct VideoProcessorWrapper {
 
   // The video processor is cached so SwapChains don't have to recreate it
   // whenever they're created.
-  Microsoft::WRL::ComPtr<ID3D11VideoDevice> video_device;
-  Microsoft::WRL::ComPtr<ID3D11VideoContext> video_context;
+  Microsoft::WRL::ComPtr<ID3D11VideoDevice1> video_device;
+  Microsoft::WRL::ComPtr<ID3D11VideoContext1> video_context;
   Microsoft::WRL::ComPtr<ID3D11VideoProcessor> video_processor;
   Microsoft::WRL::ComPtr<ID3D11VideoProcessorEnumerator>
       video_processor_enumerator;
@@ -123,9 +123,8 @@ class GL_EXPORT DCLayerTree {
 
   // Called by SwapChainPresenter to initialize video processor that can handle
   // at least given input and output size.  The video processor is shared across
-  // layers so the same one can be reused if it's large enough.  Returns true on
-  // success.
-  VideoProcessorWrapper* InitializeVideoProcessor(
+  // layers so the same one can be reused if it's large enough.
+  base::expected<VideoProcessorWrapper*, CommitError> InitializeVideoProcessor(
       const gfx::Size& input_size,
       const gfx::Size& output_size,
       bool is_hdr_output,

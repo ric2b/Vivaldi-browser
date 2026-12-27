@@ -20,7 +20,10 @@
 #include "net/disk_cache/sql/cache_entry_key.h"
 #include "net/disk_cache/sql/sql_backend_aliases.h"
 #include "net/disk_cache/sql/sql_persistent_store.h"
+#include "net/disk_cache/sql/sql_read_cache_memory_monitor.h"
+#include "net/disk_cache/sql/sql_shared_cache_blob_handle.h"
 #include "sql/database.h"
+#include "sql/streaming_blob_handle.h"
 
 namespace disk_cache {
 
@@ -63,15 +66,25 @@ class NET_EXPORT_PRIVATE SqlSharedCacheIsolatedDatabase {
     kInvalidReadRange = 20,
     kFailedToReadBlob = 21,
     kFailedToShareConnection = 22,
+    kIsolatedDatabaseNotAvailable = 23,
+    kBodySizeMismatch = 24,
   };
 
   using ReadResult = SqlPersistentStore::ReadResult;
   using ReadResultOrError = base::expected<ReadResult, Error>;
 
-  SqlSharedCacheIsolatedDatabase(std::string nik_string,
-                                 const base::FilePath& directory,
-                                 SqlSharedCacheDbId shared_cache_db_id);
+  SqlSharedCacheIsolatedDatabase(
+      std::string nik_string,
+      const base::FilePath& directory,
+      SqlSharedCacheDbId shared_cache_db_id,
+      scoped_refptr<base::SequencedTaskRunner> task_runner,
+      scoped_refptr<SqlReadCacheMemoryMonitor> read_cache_memory_monitor =
+          nullptr);
   ~SqlSharedCacheIsolatedDatabase();
+
+  // Returns the hashes of all ready resource URLs stored in this isolated
+  // database.
+  base::expected<std::vector<uint32_t>, Error> GetAllUrlHashes();
 
   // Returns a PendingFileSet that represents a read-only connection to the
   // database. This PendingFileSet can be passed to another process (like a
@@ -103,16 +116,30 @@ class NET_EXPORT_PRIVATE SqlSharedCacheIsolatedDatabase {
                                         scoped_refptr<net::IOBuffer> buffer,
                                         bool set_ready);
 
-  // Reads data from the entry's body into `buffer` starting at
-  // `offset`. The entry must be in the `ready` state, otherwise this operation
-  // will fail.
+  // Reads data from the entry's body into `buffer` starting at `offset`. The
+  // total body size must be specified in `body_size` to validate that the read
+  // range (`offset` + `buffer->size()`) does not exceed `body_size`. The entry
+  // must be in the `ready` state, otherwise this operation will fail.
   ReadResultOrError Read(const CacheEntryKey& entry_key,
                          SqlSharedCacheRowId shared_cache_row_id,
+                         int body_size,
                          int offset,
                          scoped_refptr<net::IOBuffer> buffer);
 
+  // Returns a handle to the entry's body blob, allowing streaming reads.
+  // The entry must be in the `ready` state, otherwise this operation will fail
+  // and return an Error.
+  base::expected<scoped_refptr<SqlSharedCacheBlobHandle>, Error> GetBlobHandle(
+      const CacheEntryKey& entry_key,
+      SqlSharedCacheRowId shared_cache_row_id,
+      int body_size);
+
   // Deletes an entry by its row ID. Used for cleaning up partial entries.
   void DeleteEntry(SqlSharedCacheRowId shared_cache_row_id);
+
+  // Deletes entries specified by `shared_cache_row_ids` from the database.
+  base::expected<void, Error> DeleteEntries(
+      const std::vector<SqlSharedCacheRowId>& shared_cache_row_ids);
 
   // Releases `db_assets_`.
   void Cleanup();
@@ -123,10 +150,14 @@ class NET_EXPORT_PRIVATE SqlSharedCacheIsolatedDatabase {
     kWriteBody,
     kRead,
     kDeleteEntry,
+    kDeleteEntries,
   };
 
   using SimFailedCallback =
       base::RepeatingCallback<bool(OperationForTesting op)>;
+
+  static void SetGlobalSimulateDbFailureCallbackForTesting(
+      SimFailedCallback callback);
 
   void SetSimulateDbFailureCallbackForTesting(SimFailedCallback callback);
   bool HasRowForTesting(SqlSharedCacheRowId shared_cache_row_id);
@@ -151,6 +182,7 @@ class NET_EXPORT_PRIVATE SqlSharedCacheIsolatedDatabase {
     base::FilePath GetDbVirtualFilePath() const;
     base::expected<sqlite_vfs::PendingFileSet, sqlite_vfs::FileSetError>
     ShareConnection();
+    void AbandonAndDeleteFiles();
 
    private:
     const base::FilePath directory_;
@@ -159,6 +191,59 @@ class NET_EXPORT_PRIVATE SqlSharedCacheIsolatedDatabase {
     sqlite_vfs::SqliteSandboxedVfsDelegate::UnregisterRunner unregister_runner_;
     sql::Database db_;
   };
+
+  class SqlSharedCacheBlobHandleImpl : public SqlSharedCacheBlobHandle {
+   public:
+    SqlSharedCacheBlobHandleImpl(
+        base::OnceClosure decrement_closure,
+        scoped_refptr<base::SequencedTaskRunner> task_runner);
+
+   private:
+    ~SqlSharedCacheBlobHandleImpl() override;
+
+    base::OnceClosure decrement_closure_;
+    scoped_refptr<base::SequencedTaskRunner> task_runner_;
+  };
+
+  class BlobHandleHolder {
+   public:
+    BlobHandleHolder(sql::StreamingBlobHandle blob_handle,
+                     const CacheEntryKey& entry_key,
+                     int body_size);
+    ~BlobHandleHolder();
+
+    BlobHandleHolder(const BlobHandleHolder&) = delete;
+    BlobHandleHolder& operator=(const BlobHandleHolder&) = delete;
+
+    sql::StreamingBlobHandle& blob_handle() { return blob_handle_; }
+
+    void IncrementRefCount() { ++ref_count_; }
+    void DecrementRefCount() { --ref_count_; }
+    size_t ref_count() const { return ref_count_; }
+
+    const std::string_view resource_url() const {
+      return entry_key_.resource_url();
+    }
+    int body_size() const { return body_size_; }
+
+   private:
+    sql::StreamingBlobHandle blob_handle_;
+    const CacheEntryKey entry_key_;
+    const int body_size_;
+    size_t ref_count_ = 1;
+  };
+
+  void DecrementBlobHandleRefCount(SqlSharedCacheRowId shared_cache_row_id);
+
+  base::expected<BlobHandleHolder*, Error> GetCachedBlobHandleHolder(
+      const CacheEntryKey& entry_key,
+      SqlSharedCacheRowId shared_cache_row_id,
+      int body_size);
+
+  base::expected<sql::StreamingBlobHandle, Error> GetStreamingBlobHandle(
+      const CacheEntryKey& entry_key,
+      SqlSharedCacheRowId shared_cache_row_id,
+      int body_size);
 
   base::expected<void, Error> WriteBodyInternal(
       const CacheEntryKey& entry_key,
@@ -173,6 +258,13 @@ class NET_EXPORT_PRIVATE SqlSharedCacheIsolatedDatabase {
   std::string nik_string_;
   std::unique_ptr<DatabaseAssets> db_assets_;
   SimFailedCallback simulate_db_failure_callback_;
+  scoped_refptr<base::SequencedTaskRunner> task_runner_;
+  scoped_refptr<SqlReadCacheMemoryMonitor> read_cache_memory_monitor_;
+
+  absl::flat_hash_map<SqlSharedCacheRowId, std::unique_ptr<BlobHandleHolder>>
+      blob_handle_holders_;
+
+  base::WeakPtrFactory<SqlSharedCacheIsolatedDatabase> weak_factory_{this};
 };
 
 }  // namespace disk_cache

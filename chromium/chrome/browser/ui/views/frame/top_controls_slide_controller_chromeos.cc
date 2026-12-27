@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/frame/top_controls_slide_controller_chromeos.h"
 
+#include <tuple>
 #include <vector>
 
 #include "base/auto_reset.h"
@@ -12,13 +13,16 @@
 #include "cc/input/browser_controls_state.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search/search.h"
+#include "chrome/browser/ssl/chrome_security_state_util.h"
+#include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
 #include "chrome/browser/ui/views/frame/top_container_view.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/common/url_constants.h"
 #include "components/permissions/permission_request_manager.h"
-#include "components/security_state/content/security_state_tab_helper.h"
 #include "content/public/browser/editable_level.h"
 #include "content/public/browser/focused_node_details.h"
 #include "content/public/browser/navigation_controller.h"
@@ -93,8 +97,7 @@ cc::BrowserControlsState GetBrowserControlsStateConstraints(
     return cc::BrowserControlsState::kShown;
   }
 
-  auto* helper = SecurityStateTabHelper::FromWebContents(contents);
-  switch (helper->GetSecurityLevel()) {
+  switch (chrome_security_state::GetSecurityLevel(contents)) {
     case security_state::WARNING:
     case security_state::DANGEROUS:
       return cc::BrowserControlsState::kShown;
@@ -122,22 +125,11 @@ cc::BrowserControlsState GetBrowserControlsStateConstraints(
 void SynchronizeVisualProperties(content::WebContents* contents) {
   DCHECK(contents);
 
-  content::RenderFrameHost* main_frame = contents->GetPrimaryMainFrame();
-  if (!main_frame) {
-    return;
-  }
-
-  auto* rvh = main_frame->GetRenderViewHost();
-  if (!rvh) {
-    return;
-  }
-
-  auto* widget = rvh->GetWidget();
-  if (!widget) {
-    return;
-  }
-
-  widget->SynchronizeVisualProperties();
+  std::ignore =
+      SafeInvoke(contents->GetPrimaryMainFrame())
+          .Then(&content::RenderFrameHost::GetRenderViewHost)
+          .Then(&content::RenderViewHost::GetWidget)
+          .Then(&content::RenderWidgetHost::SynchronizeVisualProperties);
 }
 
 }  // namespace
@@ -301,18 +293,12 @@ TopControlsSlideControllerChromeOS::TopControlsSlideControllerChromeOS(
   DCHECK(browser_view->browser_widget());
   DCHECK(browser_view->browser());
   DCHECK(browser_view->GetIsNormalType());
-  DCHECK(browser_view->browser()->tab_strip_model());
-
-  // TODO(crbug.com/474059135): If WebUILocationBar ship on ChromeOS,
-  // this will need adjustment.
-  if (browser_view->GetLocationBarView()) {
-    DCHECK(browser_view->GetLocationBarView()->omnibox_view());
-
-    observed_omni_box_ = browser_view->GetLocationBarView()->omnibox_view();
-    observed_omni_box_->AddObserver(this);
+  DCHECK(browser_view->browser()->GetTabStripModel());
+  if (LocationBar* location_bar = browser_view->GetLocationBar()) {
+    observed_location_bar_.Observe(location_bar);
   }
 
-  browser_view_->browser()->tab_strip_model()->AddObserver(this);
+  browser_view_->browser()->GetTabStripModel()->AddObserver(this);
 
   auto* accessibility_manager = ash::AccessibilityManager::Get();
   if (accessibility_manager) {
@@ -328,11 +314,7 @@ TopControlsSlideControllerChromeOS::TopControlsSlideControllerChromeOS(
 TopControlsSlideControllerChromeOS::~TopControlsSlideControllerChromeOS() {
   OnEnabledStateChanged(false);
 
-  browser_view_->browser()->tab_strip_model()->RemoveObserver(this);
-
-  if (observed_omni_box_) {
-    observed_omni_box_->RemoveObserver(this);
-  }
+  browser_view_->browser()->GetTabStripModel()->RemoveObserver(this);
 }
 
 bool TopControlsSlideControllerChromeOS::IsEnabled() const {
@@ -532,7 +514,6 @@ void TopControlsSlideControllerChromeOS::OnTabStripModelChanged(
 
 void TopControlsSlideControllerChromeOS::OnTabChangedAt(
     tabs::TabInterface* tab,
-    int index,
     TabChangeType change_type) {
   if (change_type == TabChangeType::kAttentionOnly) {
     UpdateBrowserControlsStateShown(/*web_contents=*/nullptr, /*animate=*/true);
@@ -591,22 +572,7 @@ void TopControlsSlideControllerChromeOS::OnDisplayMetricsChanged(
   OnEnabledStateChanged(false);
 }
 
-void TopControlsSlideControllerChromeOS::OnViewIsDeleting(
-    views::View* observed_view) {
-  DCHECK_EQ(observed_view, observed_omni_box_);
-  observed_omni_box_ = nullptr;
-  UpdateBrowserControlsStateShown(/*web_contents=*/nullptr, /*animate=*/true);
-}
-
-void TopControlsSlideControllerChromeOS::OnViewFocused(
-    views::View* observed_view) {
-  DCHECK_EQ(observed_view, observed_omni_box_);
-  UpdateBrowserControlsStateShown(/*web_contents=*/nullptr, /*animate=*/true);
-}
-
-void TopControlsSlideControllerChromeOS::OnViewBlurred(
-    views::View* observed_view) {
-  DCHECK_EQ(observed_view, observed_omni_box_);
+void TopControlsSlideControllerChromeOS::OnLocationBarFocusChanged() {
   UpdateBrowserControlsStateShown(/*web_contents=*/nullptr, /*animate=*/true);
 }
 
@@ -619,10 +585,12 @@ void TopControlsSlideControllerChromeOS::UpdateBrowserControlsStateShown(
     return;
   }
 
+  auto* location_bar = observed_location_bar_.GetSource();
+
   // If the omnibox is focused, then the top controls should be constrained to
   // remain fully shown until the omnibox is blurred.
   const cc::BrowserControlsState constraints_state =
-      observed_omni_box_ && observed_omni_box_->HasFocus()
+      location_bar && location_bar->IsFocusWithin()
           ? cc::BrowserControlsState::kShown
           : GetBrowserControlsStateConstraints(web_contents);
 

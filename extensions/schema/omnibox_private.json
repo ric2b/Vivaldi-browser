@@ -152,6 +152,10 @@
           "faviconType": {
             "type": "string",
             "description": "How to load the favicon. This is used by Favicon component."
+          },
+          "shortcut": {
+            "type": "string",
+            "description": "The omnibox shortcut text to save. The one that was typed into addressfield."
           }
         }
       }
@@ -199,24 +203,20 @@
         ]
       },
       {
-        "name": "addOrUpdateShortcut",
+        "name": "deleteShortcut",
         "type": "function",
         "description": "",
         "parameters": [
           {
-            "name": "text",
+            "name": "url",
             "type": "string"
-          },
-          {
-            "name": "item",
-            "$ref": "OmniboxItem"
           }
         ]
       },
       {
-        "name": "deleteShortcut",
+        "name": "deleteMatch",
         "type": "function",
-        "description": "",
+        "description": "Delete the omnibox item using via item's provider",
         "parameters": [
           {
             "name": "url",

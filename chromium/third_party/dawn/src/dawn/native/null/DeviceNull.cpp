@@ -128,6 +128,8 @@ void PhysicalDevice::PopulateBackendProperties(UnpackedPtr<AdapterInfo>& info,
     }
     if (auto* d3dProperties = info.Get<AdapterPropertiesD3D>()) {
         d3dProperties->shaderModel = 0;
+        d3dProperties->adapterLUIDLowPart = 0;
+        d3dProperties->adapterLUIDHighPart = 0;
     }
 }
 
@@ -170,9 +172,9 @@ struct CopyFromStagingToBufferOperation : PendingOperation {
 
     Ref<BufferBase> staging;
     Ref<Buffer> destination;
-    uint64_t sourceOffset;
-    uint64_t destinationOffset;
-    uint64_t size;
+    uint64_t sourceOffset = 0;
+    uint64_t destinationOffset = 0;
+    uint64_t size = 0;
 };
 
 // Device
@@ -371,7 +373,8 @@ BindGroupLayout::BindGroupLayout(DeviceBase* device,
 Buffer::Buffer(Device* device, const UnpackedPtr<BufferDescriptor>& descriptor)
     : BufferBase(device, descriptor) {
     // SAFETY: Frontend is responsible for initializing mapped memory.
-    mBackingData = DAWN_UNSAFE_BUFFERS(HeapArray<std::byte>::Uninit(GetSize()));
+    mBackingData =
+        DAWN_UNSAFE_BUFFERS(HeapArray<std::byte>::Uninit(checked_cast<size_t>(GetSize())));
     mAllocatedSize = GetSize();
 }
 
@@ -389,16 +392,16 @@ void Buffer::CopyFromStaging(BufferBase* staging,
                              uint64_t sourceOffset,
                              uint64_t destinationOffset,
                              uint64_t size) {
-    // TODO(https://crbug.com/524406299): Use Span::CopyFrom.
-    std::ranges::copy(staging->GetCurrentMapping().GetMappedSubspan(sourceOffset, size),
-                      mBackingData.begin() + sign_cast(destinationOffset));
+    mBackingData.subspan(checked_cast<size_t>(destinationOffset), checked_cast<size_t>(size))
+        .CopyFrom(staging->GetMappedRange(checked_cast<size_t>(sourceOffset),
+                                          checked_cast<size_t>(size)));
 }
 
 void Buffer::DoWriteBuffer(uint64_t bufferOffset, Span<const std::byte> data) {
     DAWN_ASSERT(bufferOffset + data.size() <= GetSize());
     DAWN_ASSERT(mBackingData);
     // TODO(https://crbug.com/524406299): Use Span::CopyFrom.
-    std::ranges::copy(data, mBackingData.subspan(bufferOffset).begin());
+    std::ranges::copy(data, mBackingData.subspan(checked_cast<size_t>(bufferOffset)).begin());
 }
 
 MaybeError Buffer::MapAsyncImpl(wgpu::MapMode mode, size_t offset, size_t size) {
@@ -410,8 +413,8 @@ MaybeError Buffer::FinalizeMapImpl(BufferState newState) {
     return {};
 }
 
-void* Buffer::GetMappedPointerImpl() {
-    return mBackingData.data();
+Span<std::byte> Buffer::GetMappedRangeImpl(size_t offset, size_t size) {
+    return mBackingData.subspan(offset, size);
 }
 
 void Buffer::UnmapImpl(BufferState oldState, BufferState newState) {}

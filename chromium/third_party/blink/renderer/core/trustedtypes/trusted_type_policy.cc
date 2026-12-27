@@ -12,7 +12,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_sanitizer_sanitizerconfig_sanitizerpresets.h"
 #include "third_party/blink/renderer/core/sanitizer/sanitizer.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_html.h"
-#include "third_party/blink/renderer/core/trustedtypes/trusted_parser_options.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_html_parser_options.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_script.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_script_url.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
@@ -159,7 +159,7 @@ TrustedScriptURL* TrustedTypePolicy::createScriptURLInternal(
   return MakeGarbageCollected<TrustedScriptURL>(script_url);
 }
 
-TrustedParserOptions* TrustedTypePolicy::createParserOptions(
+TrustedHTMLParserOptions* TrustedTypePolicy::createParserOptions(
     v8::Isolate* isolate,
     const SetHTMLUnsafeOptions* options,
     ExceptionState& exception_state) {
@@ -216,8 +216,12 @@ TrustedParserOptions* TrustedTypePolicy::createParserOptions(
   ScriptValue out;
   auto result =
       policy_options_->createParserOptions()->Invoke(nullptr, callback_options);
-  if (!result.To(&out) || out.IsNull() || out.IsUndefined()) {
+  if (!result.To(&out)) {
     return nullptr;
+  }
+  if (out.IsNull() || out.IsUndefined()) {
+    return MakeGarbageCollected<TrustedHTMLParserOptions>(
+        nullptr, options ? options->runScripts() : false);
   }
 
   SetHTMLUnsafeOptions* new_options = SetHTMLUnsafeOptions::Create(
@@ -253,15 +257,8 @@ TrustedParserOptions* TrustedTypePolicy::createParserOptions(
   if (exception_state.HadException()) {
     return nullptr;
   }
-  if (!final_sanitizer) {
-    final_sanitizer =
-        Sanitizer::Create(nullptr, Sanitizer::Mode::kUnsafe, exception_state);
-    if (exception_state.HadException()) {
-      return nullptr;
-    }
-  }
 
-  return MakeGarbageCollected<TrustedParserOptions>(
+  return MakeGarbageCollected<TrustedHTMLParserOptions>(
       final_sanitizer,
       new_options->runScripts() && (options ? options->runScripts() : false));
 }

@@ -7,8 +7,11 @@
 #include "base/logging.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
+#include "base/types/pass_key.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/execution_engine.h"
+#include "chrome/browser/actor/ui/actor_ui_tab_controller_interface.h"
+#include "chrome/browser/actor/ui/states/handoff_button_state.h"
 #include "chrome/browser/actor/ui/ui_event_debugstring.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
@@ -88,6 +91,13 @@ constexpr UiTabState kCompletedUiTabState = {
     .border_glow_visible = false,
 };
 
+constexpr UiTabState kPendingActuationUiTabState = {
+    .actor_overlay = {.is_active = false, .border_glow_visible = false},
+    .handoff_button = {.is_active = false, .controller = kClient},
+    .tab_indicator = TabIndicatorStatus::kDynamic,
+    .border_glow_visible = false,
+};
+
 struct TabUiUpdate {
   raw_ptr<TabInterface> tab;
   UiTabState ui_tab_state;
@@ -110,7 +120,7 @@ void LogUiChangeError(bool result) {
 
 #if !BUILDFLAG(SKIP_ANDROID_UNMIGRATED_ACTOR_FILES)
 bool MaybeShowToastViaController(BrowserWindowInterface* bwi) {
-  if (auto* controller = bwi->GetFeatures().toast_controller()) {
+  if (auto* controller = ToastController::From(bwi)) {
     return controller->MaybeShowToast(
         ToastParams(ToastId::kGeminiWorkingOnTask));
   }
@@ -119,6 +129,17 @@ bool MaybeShowToastViaController(BrowserWindowInterface* bwi) {
 #endif
 
 }  // namespace
+
+// static
+ActorUiStateManager* ActorUiStateManager::Get(
+    content::BrowserContext* context) {
+  auto* actor_service = ActorKeyedService::Get(context);
+  if (!actor_service) {
+    return nullptr;
+  }
+  return actor_service->GetActorUiStateManager(
+      base::PassKey<ActorUiStateManager>());
+}
 
 ActorUiStateManager::ActorUiStateManager(ActorKeyedService& actor_service)
     : actor_service_(actor_service) {}
@@ -280,6 +301,7 @@ void ActorUiStateManager::OnUiEvent(AsyncUiEvent event,
   if (base::FeatureList::IsEnabled(features::kGlicActorUi)) {
     const TabUiUpdate update = std::visit(
         absl::Overload{[this](const StartingToActOnTab& e) -> TabUiUpdate {
+                         pending_actuation_tabs_.erase(e.tab_handle);
                          return TabUiUpdate{
                              e.tab_handle.Get(),
                              GetActorControlledUiTabState(e.task_id)};
@@ -471,6 +493,12 @@ std::optional<actor::ActorTask::State> ActorUiStateManager::GetActorTaskState(
   return std::nullopt;
 }
 
+std::optional<actor::ActorTask::InterruptReason>
+ActorUiStateManager::GetActorTaskInterruptReason(TaskId id) {
+  ActorTask* task = actor_service_->GetTask(id);
+  return task ? task->GetInterruptReason() : std::nullopt;
+}
+
 size_t ActorUiStateManager::GetInactiveTaskCount() {
   return stopped_task_info_.size();
 }
@@ -483,5 +511,46 @@ void ActorUiStateManager::LazyInitTabTracker() {
   }
 }
 #endif
+
+void ActorUiStateManager::SetTabPendingActuation(tabs::TabHandle tab_handle) {
+  tabs::TabInterface* tab = tab_handle.Get();
+  if (!tab) {
+    return;
+  }
+  if (pending_actuation_tabs_.contains(tab_handle)) {
+    return;
+  }
+  pending_actuation_tabs_.emplace(
+      tab_handle,
+      tab->RegisterWillDetach(base::BindRepeating(
+          &ActorUiStateManager::OnPendingTabDetached, base::Unretained(this))));
+
+  if (auto* tab_controller = ActorUiTabControllerInterface::From(tab)) {
+    tab_controller->OnUiTabStateChange(kPendingActuationUiTabState,
+                                       base::DoNothing());
+  }
+}
+
+bool ActorUiStateManager::ClearTabPendingActuation(tabs::TabHandle tab_handle) {
+  if (pending_actuation_tabs_.erase(tab_handle) == 0) {
+    return false;
+  }
+
+  if (tabs::TabInterface* tab = tab_handle.Get()) {
+    if (auto* tab_controller = ActorUiTabControllerInterface::From(tab)) {
+      tab_controller->OnUiTabStateChange(kCompletedUiTabState,
+                                         base::DoNothing());
+    }
+  }
+  return true;
+}
+
+void ActorUiStateManager::OnPendingTabDetached(
+    tabs::TabInterface* tab,
+    tabs::TabInterface::DetachReason reason) {
+  if (reason == tabs::TabInterface::DetachReason::kDelete && tab) {
+    ClearTabPendingActuation(tab->GetHandle());
+  }
+}
 
 }  // namespace actor::ui

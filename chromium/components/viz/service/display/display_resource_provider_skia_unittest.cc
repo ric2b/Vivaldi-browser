@@ -7,8 +7,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <array>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -27,6 +29,7 @@
 #include "components/viz/common/resources/transferable_resource.h"
 #include "components/viz/test/test_context_provider.h"
 #include "gpu/command_buffer/client/client_shared_image.h"
+#include "gpu/config/gpu_finch_features.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/khronos/GLES2/gl2.h"
@@ -168,7 +171,10 @@ TEST_F(DisplayResourceProviderSkiaTest, LockForExternalUse) {
       lock_set_->LockResource(parent_id, /*maybe_concurrent_reads=*/true,
                               /*is_video_plane=*/false);
   ASSERT_EQ(locked_image_context->mailbox(), gl_resource.mailbox());
-  ASSERT_EQ(locked_image_context->sync_token(), gl_resource.sync_token());
+  if (!base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    ASSERT_EQ(locked_image_context->sync_tokens()[0], gl_resource.sync_token());
+  }
 
   // Don't release while locked.
   EXPECT_CALL(client_, ReleaseImageContexts(_)).Times(0);
@@ -232,7 +238,10 @@ TEST_F(DisplayResourceProviderSkiaTest, LockForExternalUseWebView) {
       lock_set_->LockResource(parent_id, /*maybe_concurrent_reads=*/true,
                               /*is_video_plane=*/false);
   ASSERT_EQ(gl_resource.mailbox(), locked_image_context->mailbox());
-  ASSERT_EQ(gl_resource.sync_token(), locked_image_context->sync_token());
+  if (!base::FeatureList::IsEnabled(
+          features::kUseAutomaticSyncTokenManagement)) {
+    ASSERT_EQ(gl_resource.sync_token(), locked_image_context->sync_tokens()[0]);
+  }
 
   // Don't release while locked.
   EXPECT_CALL(client_, ReleaseImageContexts(_)).Times(0);
@@ -626,15 +635,14 @@ TEST_F(DisplayResourceProviderSkiaTest,
   constexpr size_t kTotalResources = 5;
   constexpr size_t kLockedResources = 3;
   constexpr size_t kUsedResources = 4;
-  ResourceId ids[kTotalResources];
+  std::array<ResourceId, kTotalResources> ids = {};
   for (auto& id : ids) {
     TransferableResource tran = CreateResource();
     id = child_resource_provider_->ImportResource(
         tran, base::BindOnce(&MockReleaseCallback::Released,
                              base::Unretained(&release)));
   }
-  std::vector<ResourceId> resource_ids_to_transfer(
-      ids, UNSAFE_TODO(ids + kTotalResources));
+  std::vector<ResourceId> resource_ids_to_transfer(std::from_range, ids);
 
   std::vector<TransferableResource> list;
 
@@ -655,7 +663,7 @@ TEST_F(DisplayResourceProviderSkiaTest,
       std::unique_ptr<DisplayResourceProvider::ScopedReadLockSharedImage>>
       read_locks;
   for (size_t i = 0; i < kLockedResources; i++) {
-    ResourceId mapped_resource_id = resource_map[UNSAFE_TODO(ids[i])];
+    ResourceId mapped_resource_id = resource_map[ids[i]];
     lock_set_->LockResource(mapped_resource_id, /*maybe_concurrent_reads=*/true,
                             /*is_video_plane=*/false);
   }
@@ -666,7 +674,8 @@ TEST_F(DisplayResourceProviderSkiaTest,
     DisplayResourceProvider::ScopedBatchReturnResources returner(
         resource_provider_.get());
     resource_provider_->DeclareUsedResourcesFromChild(
-        child_id, ResourceIdSet(ids, UNSAFE_TODO(ids + kUsedResources)));
+        child_id,
+        ResourceIdSet(std::from_range, base::span(ids).first(kUsedResources)));
     EXPECT_EQ(0u, returned_to_child.size());
   }
   EXPECT_EQ(1u, returned_to_child.size());
@@ -679,14 +688,18 @@ TEST_F(DisplayResourceProviderSkiaTest,
     DisplayResourceProvider::ScopedBatchReturnResources returner(
         resource_provider_.get());
     resource_provider_->DeclareUsedResourcesFromChild(
-        child_id, ResourceIdSet(UNSAFE_TODO(ids + kLockedResources),
-                                UNSAFE_TODO(ids + kUsedResources)));
+        child_id,
+        ResourceIdSet(std::from_range, base::span(ids).subspan(
+                                           kLockedResources,
+                                           kUsedResources - kLockedResources)));
     // Can be called multiple times while batching is enabled.  This happens in
     // practice when the same surface is visited using different paths during
     // surface aggregation.
     resource_provider_->DeclareUsedResourcesFromChild(
-        child_id, ResourceIdSet(UNSAFE_TODO(ids + kLockedResources),
-                                UNSAFE_TODO(ids + kUsedResources)));
+        child_id,
+        ResourceIdSet(std::from_range, base::span(ids).subspan(
+                                           kLockedResources,
+                                           kUsedResources - kLockedResources)));
     lock_set_->UnlockResources(GenSyncToken());
     EXPECT_EQ(0u, returned_to_child.size());
   }

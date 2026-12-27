@@ -40,7 +40,7 @@ describe('DebuggerModel', () => {
         }
         return {};
       });
-      universe.settings.moduleSetting('breakpoints-active').set(false);
+      universe.settings.resolve(SDK.SDKSettings.breakpointsActiveSettingDescriptor).set(false);
       universe.createTarget({connection});
       assert.isTrue(breakpointsDeactivated);
     });
@@ -60,7 +60,7 @@ describe('DebuggerModel', () => {
       await target.suspend();
 
       // Deactivate breakpoints while suspended.
-      universe.settings.moduleSetting('breakpoints-active').set(false);
+      universe.settings.resolve(SDK.SDKSettings.breakpointsActiveSettingDescriptor).set(false);
 
       // Verify that the backend received the message.
       assert.isTrue(breakpointsDeactivated);
@@ -85,18 +85,109 @@ describe('DebuggerModel', () => {
         return {};
       });
 
-      // Deactivate breakpoints befroe the target is created.
-      universe.settings.moduleSetting('breakpoints-active').set(false);
+      // Deactivate breakpoints before the target is created.
+      universe.settings.resolve(SDK.SDKSettings.breakpointsActiveSettingDescriptor).set(false);
       const target = universe.createTarget({connection});
       assert.isTrue(breakpointsDeactivated);
 
       await target.suspend();
 
       // Activate breakpoints while suspended.
-      universe.settings.moduleSetting('breakpoints-active').set(true);
+      universe.settings.resolve(SDK.SDKSettings.breakpointsActiveSettingDescriptor).set(true);
 
       // Verify that the backend received the message.
       assert.isTrue(breakpointsActivated);
+    });
+  });
+
+  describe('skipAllPauses', () => {
+    it('skips all pauses on construction when setting is enabled', async () => {
+      const connection = new MockCDPConnection();
+      let skipAllPausesEnabled = false;
+      connection.setSuccessHandler('Debugger.setSkipAllPauses', request => {
+        if (request.skip === true) {
+          skipAllPausesEnabled = true;
+        }
+        return {};
+      });
+      universe.settings.resolve(SDK.DebuggerModel.skipAllPausesSettingDescriptor).set(true);
+      universe.createTarget({connection});
+      assert.isTrue(skipAllPausesEnabled);
+    });
+
+    it('updates skip all pauses when setting changes', async () => {
+      const connection = new MockCDPConnection();
+      const skipRequests: boolean[] = [];
+      connection.setSuccessHandler('Debugger.setSkipAllPauses', request => {
+        skipRequests.push(request.skip);
+        return {};
+      });
+      universe.createTarget({connection});
+      universe.settings.resolve(SDK.DebuggerModel.skipAllPausesSettingDescriptor).set(true);
+      universe.settings.resolve(SDK.DebuggerModel.skipAllPausesSettingDescriptor).set(false);
+      assert.deepEqual(skipRequests, [true, false]);
+    });
+
+    it('skips all pauses for suspended target when resumed', async () => {
+      const connection = new MockCDPConnection();
+      let skipAllPausesEnabled = false;
+      connection.setSuccessHandler('Debugger.setSkipAllPauses', request => {
+        if (request.skip === true) {
+          skipAllPausesEnabled = true;
+        }
+        return {};
+      });
+
+      universe.settings.resolve(SDK.DebuggerModel.skipAllPausesSettingDescriptor).set(true);
+      const target = universe.createTarget({connection});
+      assert.isTrue(skipAllPausesEnabled);
+
+      await target.suspend();
+
+      skipAllPausesEnabled = false;
+      await target.resume();
+      assert.isTrue(skipAllPausesEnabled);
+    });
+
+    it('does not re-enable pauses on pause() when setting is enabled', async () => {
+      const connection = new MockCDPConnection();
+      const skipRequests: boolean[] = [];
+      connection.setSuccessHandler('Debugger.setSkipAllPauses', request => {
+        skipRequests.push(request.skip);
+        return {};
+      });
+      connection.setSuccessHandler('Debugger.pause', () => ({}));
+
+      universe.settings.resolve(SDK.DebuggerModel.skipAllPausesSettingDescriptor).set(true);
+      const target = universe.createTarget({connection});
+      const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel);
+      assert.deepEqual(skipRequests, [true]);
+
+      debuggerModel?.pause();
+      assert.deepEqual(skipRequests, [true]);
+    });
+
+    it('does not re-enable pauses after timeout when setting is enabled', async () => {
+      const clock = sinon.useFakeTimers();
+      try {
+        const connection = new MockCDPConnection();
+        const skipRequests: boolean[] = [];
+        connection.setSuccessHandler('Debugger.setSkipAllPauses', request => {
+          skipRequests.push(request.skip);
+          return {};
+        });
+
+        universe.settings.resolve(SDK.DebuggerModel.skipAllPausesSettingDescriptor).set(true);
+        const target = universe.createTarget({connection});
+        const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel);
+        assert.deepEqual(skipRequests, [true]);
+
+        debuggerModel?.skipAllPausesUntilReloadOrTimeout(500);
+        clock.tick(600);
+        assert.deepEqual(skipRequests, [true]);
+      } finally {
+        clock.restore();
+      }
     });
   });
 
@@ -117,7 +208,6 @@ describe('DebuggerModel', () => {
             executionContextId: 1 as Protocol.Runtime.ExecutionContextId,
             hash: '',
             buildId: '',
-            isLiveEdit: false,
             sourceMapURL: undefined,
             hasSourceURL: false,
             length: 10,
@@ -134,7 +224,6 @@ describe('DebuggerModel', () => {
             executionContextId: 1 as Protocol.Runtime.ExecutionContextId,
             hash: '',
             buildId: '',
-            isLiveEdit: false,
             sourceMapURL: undefined,
             hasSourceURL: false,
             length: 10,
@@ -189,7 +278,6 @@ describe('DebuggerModel', () => {
             executionContextId: 1 as Protocol.Runtime.ExecutionContextId,
             hash: '',
             buildId: '',
-            isLiveEdit: false,
             sourceMapURL: undefined,
             hasSourceURL: false,
             length: 10,
@@ -206,7 +294,6 @@ describe('DebuggerModel', () => {
             executionContextId: 1 as Protocol.Runtime.ExecutionContextId,
             buildId: '',
             hash: '',
-            isLiveEdit: false,
             sourceMapURL: undefined,
             hasSourceURL: false,
             length: 10,
@@ -228,9 +315,8 @@ describe('DebuggerModel', () => {
       const target = universe.createTarget();
       const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel) as SDK.DebuggerModel.DebuggerModel;
       const scriptUrl = urlString`https://script-host/script.js`;
-      const script = new SDK.Script.Script(
-          debuggerModel, SCRIPT_ID_ONE, scriptUrl, 0, 0, 0, 0, 0, '', false, false, undefined, false, 0, null, null,
-          null, null, null, null, null);
+      const script = new SDK.Script.Script(debuggerModel, SCRIPT_ID_ONE, scriptUrl, 0, 0, 0, 0, 0, '', false, undefined,
+                                           false, 0, null, null, null, null, null, null, null);
       const scopeTypes: Protocol.Debugger.ScopeType[] = [
         Protocol.Debugger.ScopeType.Global,
         Protocol.Debugger.ScopeType.Local,
@@ -266,6 +352,81 @@ describe('DebuggerModel', () => {
         const scope = new SDK.DebuggerModel.Scope(callFrame, 0);
         assert.notEqual('', scope.typeName());
       }
+    });
+
+    it('retains all scopes in CallFrame.scopeChain() including empty ones', () => {
+      const target = universe.createTarget();
+      const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel) as SDK.DebuggerModel.DebuggerModel;
+      const scriptUrl = urlString`https://script-host/script.js`;
+      const script = new SDK.Script.Script(debuggerModel, SCRIPT_ID_ONE, scriptUrl, 0, 0, 0, 0, 0, '', false, undefined,
+                                           false, 0, null, null, null, null, null, null, null);
+      const payload: Protocol.Debugger.CallFrame = {
+        callFrameId: '0' as Protocol.Debugger.CallFrameId,
+        functionName: 'test',
+        location: {
+          scriptId: SCRIPT_ID_ONE,
+          lineNumber: 0,
+          columnNumber: 0,
+        },
+        url: 'test-url',
+        scopeChain: [
+          {
+            type: Protocol.Debugger.ScopeType.Block,
+            object: {type: 'object'} as Protocol.Runtime.RemoteObject,
+            empty: true,
+          },
+          {
+            type: Protocol.Debugger.ScopeType.Local,
+            object: {type: 'object'} as Protocol.Runtime.RemoteObject,
+          },
+        ],
+        this: {type: 'object'} as Protocol.Runtime.RemoteObject,
+        canBeRestarted: false,
+      };
+      const callFrame = new SDK.DebuggerModel.CallFrame(debuggerModel, script, payload, 0);
+      const scopes = callFrame.scopeChain();
+      assert.lengthOf(scopes, 2);
+      assert.strictEqual(scopes[0].type(), Protocol.Debugger.ScopeType.Block);
+      assert.isTrue(scopes[0].empty());
+      assert.strictEqual(scopes[1].type(), Protocol.Debugger.ScopeType.Local);
+      assert.isFalse(scopes[1].empty());
+    });
+
+    it('attaches extra properties to the local scope even if preceded by an empty scope', () => {
+      const target = universe.createTarget();
+      const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel) as SDK.DebuggerModel.DebuggerModel;
+      const scriptUrl = urlString`https://script-host/script.js`;
+      const script = new SDK.Script.Script(debuggerModel, SCRIPT_ID_ONE, scriptUrl, 0, 0, 0, 0, 0, '', false, undefined,
+                                           false, 0, null, null, null, null, null, null, null);
+      const payload: Protocol.Debugger.CallFrame = {
+        callFrameId: '0' as Protocol.Debugger.CallFrameId,
+        functionName: 'test',
+        location: {
+          scriptId: SCRIPT_ID_ONE,
+          lineNumber: 0,
+          columnNumber: 0,
+        },
+        url: 'test-url',
+        scopeChain: [
+          {
+            type: Protocol.Debugger.ScopeType.Block,
+            object: {type: 'object'} as Protocol.Runtime.RemoteObject,
+            empty: true,
+          },
+          {
+            type: Protocol.Debugger.ScopeType.Local,
+            object: {type: 'object'} as Protocol.Runtime.RemoteObject,
+          },
+        ],
+        this: {type: 'object'} as Protocol.Runtime.RemoteObject,
+        returnValue: {type: 'number', value: 42} as Protocol.Runtime.RemoteObject,
+        canBeRestarted: false,
+      };
+      const callFrame = new SDK.DebuggerModel.CallFrame(debuggerModel, script, payload, 0);
+      const scopes = callFrame.scopeChain();
+      assert.lengthOf(scopes[0].extraProperties(), 0);
+      assert.lengthOf(scopes[1].extraProperties(), 1);
+      assert.strictEqual(scopes[1].extraProperties()[0].name, 'Return value');
     });
   });
 
@@ -318,7 +479,6 @@ describe('DebuggerModel', () => {
             executionContextId: 1 as Protocol.Runtime.ExecutionContextId,
             hash: '',
             buildId: '',
-            isLiveEdit: false,
             sourceMapURL: sourceMapUrl,
             hasSourceURL: false,
             length: 10,
@@ -350,7 +510,6 @@ describe('DebuggerModel', () => {
             executionContextId: 1 as Protocol.Runtime.ExecutionContextId,
             hash: '',
             buildId: '',
-            isLiveEdit: false,
             sourceMapURL: sourceMapUrl,
             hasSourceURL: false,
             length: 10,

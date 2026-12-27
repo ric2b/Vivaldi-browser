@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="az">
-<translation id="1035560095760914532">İstənilən vaxt daxil olmaq üçün Chrome-u aşağı hissəyə yerləşdirin</translation>
 <translation id="1076643793026027628">Chrome YouTube Anonim keçidlərini avtomatik olaraq Anonim rejimdə açır.</translation>
 <translation id="1081114897601629648">Aşağıdakı parollar tələblərə uyğun olmadığı üçün Google Parol Menecerinə import edilmədi.</translation>
 <translation id="1086486568852410168">Google Linza ilə axtarın</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chrome-dan</translation>
 <translation id="124228879633599436">Chrome köhnəlib. Güvənli qalmaq üçün güncəlləyin.</translation>
 <translation id="1258531953614971819">Chrome tövsiyəsi: Chrome-u əsas ekrana köçürün</translation>
+<translation id="1333577334443425318">Digər tətbiqlərdən keçidlərin kopiyalanmasını dayandırmaq üçün Chrome-u defolt brauzeriniz olaraq ayarlayın.</translation>
 <translation id="1333745675627230582">Chrome Dinozavr Oyununu oynayın</translation>
 <translation id="1343830902827845050">Chrome-a daxil olun</translation>
 <translation id="1352919863522755794">Google Parol Meneceri parollarınızı yoxlaya bilmədi. İnternet bağlantınızı yoxlayın.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Tablar, parollar və ödəniş məlumatlarınızı bütün cihazlarınızda sinxronlaşdırmaq üçün defolt olaraq Chrome'u ayarlayın</translation>
 <translation id="1504372625950710826">Chrome güncəlləmələri yoxlaya bilmədi. İnternet bağlantınızı yoxlayın.</translation>
 <translation id="1516692594929310090">Chrome tab toru açılır.</translation>
-<translation id="152319127067424683">iPhone-un Dokundan Chrome-a daha tez daxil olun.</translation>
 <translation id="1526327845902180576">Aktiv olduqda:
 <ph name="BEGIN_INDENT" />  • Chrome-u hər kəs üçün təkmilləşdirməyə kömək edin.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Nəzərə alın ki:
 <translation id="1554731936187952550">Zərərli vebsaytlara qarşı Chrome'un ən güclü təhlükəsizliyinə sahibsiniz</translation>
 <translation id="155816064895200734">Chrome-u defolt brauzer kimi ayarlayın</translation>
 <translation id="1580570086594302477">Yeni anonim Chrome tabı açır.</translation>
+<translation id="1605168141396675642">Kopiyalamaqla bağlı problemlərin qarşısını alın. Keçidləri birbaşa Chrome-da başladın.</translation>
 <translation id="1646463005043273333">Chrome-u defolt brauzer təyin etmək üçün Chrome ayarını açır.</translation>
+<translation id="1665695109862533986">Keçidləri bir toxunuşla açmaq üçün Chrome-u defolt brauzer kimi ayarlayın</translation>
+<translation id="1668930590094369898">Chrome-u defolt olaraq istifadə edin</translation>
 <translation id="1670609221633730681">Chrome tövsiyəsi: Ünvan panelinin yerini seçin</translation>
 <translation id="1683863426423719967">Chrome-dan tab xatırladıcıları qəbul etmək üçün iOS ayarlarında bildirişləri yandırın.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Parollarınızı Chrome-da yadda saxlayın</translation>
 <translation id="1790080846677398234">Daxil edilən URL-ləri Chrome-dakı əlfəcinlərinizə əlavə edir.</translation>
 <translation id="1799920918471566157">Chrome ipucuları</translation>
+<translation id="1802420021606590788">Chrome səhifə başlıqlarını və URL-ləri buludda şəxsi sahədə emal edir</translation>
 <translation id="1830634592642484976">Bu ünvan hazırda Chrome-da yadda saxlanır. Google məhsullarında istifadə etmək üçün Google Hesabında (<ph name="USER_EMAIL" />) yadda saxlayın.</translation>
 <translation id="1891812034154776216">Chrome-dan çıxdığınız zaman açıq Anonim tabları gizlədin</translation>
 <translation id="1894434821386148799">Burada Chrome ayarlarını və s. görə bilərsiniz</translation>
@@ -56,6 +59,7 @@ Nəzərə alın ki:
 <translation id="1973910962341002002">"<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />" ayarlarında "Chrome"-u yandırın</translation>
 <translation id="1984705450038014246">Chrome datasını sinxronizasiya edin</translation>
 <translation id="1987779152850321833">Chrome-dan maksimum yararlanmaq üçün aşağıda təklif edilənləri tamamlayın.</translation>
+<translation id="2049569996960148258">"Chrome-u defolt olaraq istifadə edin" seçimini gizlədin</translation>
 <translation id="2055826352861631739">Defolt olaraq iPad üçün Chrome istifadə edin</translation>
 <translation id="2056123005618757196">Sadə, etibarlı və həmişəkindən daha sürətli bir Google Chrome ilə daha çox iş görün.</translation>
 <translation id="2120238739383482109">Chrome əlfəcinlərini açır.</translation>
@@ -64,7 +68,6 @@ Nəzərə alın ki:
 <translation id="2212318912894837281">Bu parolu yadda saxlamaq və bütün cihazlarda Chrome datasını əldə etmək üçün parol ifadəsi daxil edin</translation>
 <translation id="2213327331203157297">Chrome-da Kilidləmə rejimini deaktiv etmək üçün onu iPhone-da söndürün.</translation>
 <translation id="2242467532204595597">Mesaj, sənəd və digər tətbiqlərdə keçidlərə toxunduqda Chrome istifadə edin.</translation>
-<translation id="2256384876478573507">iPhone-da axtarış etməyə hazır olduğunuz zaman Chrome-u daha tez açın.</translation>
 <translation id="2270691132923135296">Başlamaq üçün Chrome barədə faydalı məlumatları öyrənin</translation>
 <translation id="2311240109311056604">Chrome Dino açılır.</translation>
 <translation id="2339201583852607431">Parolunuz Google Hesabınızda (<ph name="EMAIL" />) saxlanacaq.</translation>
@@ -73,8 +76,9 @@ Nəzərə alın ki:
 <translation id="2423077901494354337">Artıq cihazda Chrome-dan maksimum yararlanacaqsınız.</translation>
 <translation id="2427791862912929107">Chrome'un funksiyaları internet datanızı idarə etməyə və veb səhifələri tez yükləməyə kömək edir.
 <ph name="BEGIN_LINK" />Ətraflı məlumat<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Mesaj və sənədlərdəki keçidləri birbaşa Chrome-da açın.</translation>
+<translation id="2459400997522001951">Sürətli tapşırıqları tamamlayın və Chrome-dan maksimum yararlanmağın yollarını kəşf edin:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Chrome {THRESHOLD} dəqiqə istifadə edilmədikdə belə olur. Bura tarixçə və avtodoldurma daxil ola bilər.}other{Chrome {THRESHOLD} dəqiqə istifadə edilmədikdə belə olur. Bura tarixçə və avtodoldurma daxil ola bilər.}}</translation>
-<translation id="2531823184391665648">iPad-də gözdən keçirməyə hazır olduğunuz zaman Chrome-u daha tez açın.</translation>
 <translation id="2561231791489583059">Təhlükəli saytlardan qorunmaq və parollarınızı qorumaq üçün defolt brauzeriniz olaraq Chrome istifadə edin</translation>
 <translation id="2574249610672786438">Chrome istifadə etdiyiniz hər yerdən tabları görmək üçün bütün cihazlarda daxil olun</translation>
 <translation id="2576431527583832481">Chrome yeniləndi! Yeni versiya əlçatandır.</translation>
@@ -89,7 +93,6 @@ Nəzərə alın ki:
 <translation id="288992067439702510">Google Chrome-un əlfəcin limitinə (<ph name="LIMIT" />) çatdınız, ona görə də əlfəcinlərinizin bir hissəsi hələ Google Hesabınızda yadda saxlanılmayıb.
 
 Bəzilərini silənə qədər yeni əlfəcinləri hesabınızda yadda saxlamaq olmur. İndi çıxsanız, yadda saxlanılmamış əlfəcinlər silinəcək.</translation>
-<translation id="2901621928549457170">iPad-də olduğunuz zaman Chrome-u dərhal açın</translation>
 <translation id="2922914028977213693">iPad-də Chrome-dan maksimum yararlanmaq üçün buraya toxunun.</translation>
 <translation id="292371311537977079">Chrome ayarları</translation>
 <translation id="2923827943290349720">Chrome bağlandıqda Anonim tablar kilidlənsin</translation>
@@ -107,10 +110,10 @@ Bəzilərini silənə qədər yeni əlfəcinləri hesabınızda yadda saxlamaq o
 <translation id="3140589780564632473">Chrome-da vizualları axtarın</translation>
 <translation id="314782365035065913">Əsas ekran dokundan Chrome-a tez giriş edin</translation>
 <translation id="3167189358072330585">Hesabınız Google Chrome üzərində işləmir. Domen administratorunuzla əlaqə saxlayın, və ya adi Google Hesab girişi istifadə edin.</translation>
-<translation id="320747600144551583">Chrome məsləhəti: Təkmil güvənli baxış vaxtınıza qənaət edəcək</translation>
 <translation id="322254490661677575">Google Hesabında Chrome datasını istifadə etmək və saxlamaq üçün parol ifadəsi daxil edin.</translation>
 <translation id="3303503998967553377">iOS-da Chrome əməliyyatlarından istifadə edin</translation>
 <translation id="3348862487678490430">Oxu siyahısı elementini Chrome-a əlavə edin</translation>
+<translation id="3350281376951945723">Chrome-u defolt olaraq ayarlayaraq keçidləri daha sürətli açın</translation>
 <translation id="3357827134511189025">Avto-doldurma üçün Chrome istifadə edərək istənilən tətbiqdə yadda saxladığınız parol və giriş açarları ilə daxil olun</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Chrome {THRESHOLD} dəqiqə istifadə edilmədikdə belə olur}other{Chrome {THRESHOLD} dəqiqə istifadə edilmədikdə belə olur}}</translation>
 <translation id="3367797402528056312">Chrome-u ayarlamağı tamamlayın</translation>
@@ -131,26 +134,29 @@ Bəzilərini silənə qədər yeni əlfəcinləri hesabınızda yadda saxlamaq o
 <translation id="3827545470516145620">Bu cihazda standart təhlükəsizlik qoruması əldə edirsiniz</translation>
 <translation id="384394811301901750">Google Chrome indi kameranızı istifadə edə bilməz</translation>
 <translation id="3863841106411295595">Daxil edilən URL-ləri Chrome-da oxu siyahısına əlavə edir.</translation>
+<translation id="3878515067127964393">Kopiyalamayın. Chrome-u defolt brauzer olaraq ayarlayın.</translation>
 <translation id="3901001113120561395">Chrome-dan maksimum yararlanın.</translation>
 <translation id="3913386780052199712">Chrome'a daxil olmusunuz</translation>
+<translation id="3913747277937572860">Chrome-u defolt olaraq ayarlayın və veb-kontenti avtomatik açın.</translation>
 <translation id="3984746313391923992">Təşkilatınız Chrome'dan çıxmış vəziyyətdə qalmağınızı tələb edir.</translation>
 <translation id="3988789688219830639">Google Chrome məhsulunun foto və videolarınıza girişi yoxdur. iOS Ayarları &gt; Məxfilik &gt; Fotolar bölməsindən girişi aktiv edin.</translation>
 <translation id="4064699917955374540">Google Hesabında Chrome datasını istifadə etmək və saxlamaq üçün kimliyinizi təsdiq edin.</translation>
+<translation id="4093789416346364876">Axtarış etdiyiniz hər yerdə Gemini-dan statistik məlumatlar əldə etmək üçün Chrome-u defolt brauzer edin</translation>
 <translation id="411154422556990518">Qiymət izləmə yeniləmələri və Chrome məsləhətləri ilə belə də davam edin.</translation>
-<translation id="4167555379306984168">Chrome-da yeniliklərə nəzər salın</translation>
 <translation id="417201473131094001">Chrome Canary'də dəstəklənmir</translation>
 <translation id="424864128008805179">Chrome'dan çıxılsın?</translation>
+<translation id="4314240881330431451">Gördüyünüz hər şeyi axtarmaq üçün Chrome-da Google Linzadan istifadə edə bilərsiniz</translation>
 <translation id="4409545895715116037">Aşağıdakı giriş açarları tələblərə uyğun olmadığı üçün Google Parol Menecerinə import edilmədi.</translation>
 <translation id="4430797724889237570">Chrome-da Gmail, Xəritə, YouTube və digər tətbiqlərdən olan keçidləri açın</translation>
 <translation id="447252321002412580">Chrome'un funksiya və performansını təkmilləşdirməyə kömək edin</translation>
 <translation id="4523886039239821078">Bəzi addonlar Chrome'da xətaya səbəb olur. Lütfən, sistemdən silin:</translation>
 <translation id="4568024439284012497">iPhone-un əsas ekranından Chrome-a daha tez daxil olun.</translation>
 <translation id="4574806550936185355">"Chrome-u bağladıqda Anonim tabları kilidləyin" funksiyasını yandırın</translation>
+<translation id="457825396414281646">Keçidləri bir toxunuşla açmaq üçün Chrome-u defolt brauzeriniz edin</translation>
 <translation id="4633328489441962921">Chrome güncəlləmələri yoxlaya bilmir</translation>
 <translation id="4636900170638246267">Bu sayta və Chrome'a daxil olun.</translation>
 <translation id="4647910807533196601">Chrome-da son tabı açın.</translation>
 <translation id="4693084815234024320">Chrome Anonim rejimindəsiniz</translation>
-<translation id="4708857722625759026">iPad-in Dokundan Chrome-a cəld daxil olun.</translation>
 <translation id="4713740144985377441">Faylınızı yükləmək üçün Chrome-a qayıdın</translation>
 <translation id="4724297637870447613">Chrome-u hər yerdə istifadə edin</translation>
 <translation id="4738647308035481133">Google Chrome səhifəsi</translation>
@@ -164,17 +170,15 @@ Bəzilərini silənə qədər yeni əlfəcinləri hesabınızda yadda saxlamaq o
 <translation id="4903674399067644695">Bu kartda Chrome-dan maksimum yararlanma təklifləri göstərilir.</translation>
 <translation id="49200511069271369">Təşkilatınız (<ph name="DOMAIN" />) daxil olduğunuz hesabı və Chrome-dan istifadə qaydasını idarə edir. Administrator müəyyən funksiyaları ayarlaya və ya məhdudlaşdıra bilər.</translation>
 <translation id="4925322001044117929">iPad-də standart olaraq Chrome istifadə edin</translation>
-<translation id="4934496192263958600">Chrome-a daxil olaraq kontentinizi əldə edin</translation>
 <translation id="496747131578053942">Chrome məsləhəti: Google Linza ilə gördüklərinizi axtarın</translation>
 <translation id="498985224078955265">Bu tabı başqa cihaza göndərmək üçün hər iki cihazda Chrome'a daxil olun.</translation>
 <translation id="5030102366287574140">Chrome sizi data pozuntuları, güvənli olmayan vebsaytlar və digər güvənlik məsələlərindən qoruya bilər.</translation>
 <translation id="5109169629909011627">Chrome əlfəcinlərinə baxın</translation>
 <translation id="5112925986883715005">Chrome oxu siyahısına baxın</translation>
+<translation id="5116239826668864748">İstənilən vaxt mesaj, sənəd və digər tətbiqlərdə keçidlərə toxunduqda Chrome istifadə edə bilərsiniz</translation>
 <translation id="5119391094379141756">Chrome seçin</translation>
 <translation id="5123188916260706415">Chrome-da səs ilə axtarın</translation>
 <translation id="5162467219239570114">Chrome köhnəlib. <ph name="BEGIN_LINK" />App Store'da<ph name="END_LINK" /> əlçatan güncəlləmə yoxdursa, ola bilər ki, cihazınız artıq Chrome'un yeni versiyalarını dəstəkləmir.</translation>
-<translation id="5172049865623113551">iPhone-da olduğunuz zaman Chrome-u dərhal açın</translation>
-<translation id="5179095426828744632">Dokdan Chrome-a daha tez daxil olun</translation>
 <translation id="5184329579814168207">Chrome'da açın</translation>
 <translation id="5190139289262548459">Təşkilat (<ph name="DOMAIN" />) daxil olduğunuz hesabı və Chrome-un istifadə qaydasını idarə edir.</translation>
 <translation id="5209238444239954363">Chrome güncəlləmələri yoxlaya bilmədi. Sonra cəhd edin.</translation>
@@ -238,10 +242,10 @@ Hesabları dəyişməzdən əvvəl bir neçə dəqiqə gözləyin. İndi hesabla
 <translation id="6484712497741564393"><ph name="EMAIL" /> kimi daxil olunub.
 
 Data parol ifadəsi ilə şifrələnib. Google Hesabında Chrome datasını istifadə etmək və yadda saxlamaq üçün onu daxil edin.</translation>
-<translation id="6511034852811155835">Chrome-u özünüzlə aparın</translation>
 <translation id="6533470733797826516">Chrome avto-doldurma ilə daha sürətli daxil olun</translation>
 <translation id="6536544321553662809">Keçidləri asanlıqla paylaşmaq və açmaq üçün Chrome-u defolt brauzeriniz kimi təyin edin</translation>
 <translation id="6545449117344801102">Chrome istiqamət və yerli məlumat təqdim etmək üçün ünvanları aşkarlayır və Google Xəritədən istifadə edir.</translation>
+<translation id="660537754475262202">Keçidləri burada dərhal başlatmaq üçün Chrome-u defolt brauzer olaraq ayarlayın.</translation>
 <translation id="6611692150236062461">Yadda saxlanılmış parolları digər tətbiqlərdə asanlıqla əldə etmək məqsədilə Avtodoldurma üçün Chrome seçin.</translation>
 <translation id="6636941099779251629">Təşkilatınız Chrome-dan istifadə etmək üçün daxil olmağınızı tələb edir. <ph name="BEGIN_LINK" />Ətraflı məlumat<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">IP ünvanını gizlədən məxfilik serveri vasitəsilə URL-in qarışıq bir hissəsini Google-a göndərir. Sayt parolu oğurlamağa çalışdıqda və ya zərərli fayl endirdiyiniz zaman Chrome səhifə kontentindən kiçik nümunələr daxil olmaqla URL-i Google-a göndərə bilər.</translation>
@@ -249,7 +253,6 @@ Data parol ifadəsi ilə şifrələnib. Google Hesabında Chrome datasını isti
 <translation id="6684809838922667136">Chrome'u yaxşılaşdırın</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Chrome {THRESHOLD} dəqiqə istifadə edilmədikdə belə olur. Daxil olduğunuz zaman yalnız bu cihazda yadda saxlanan data silinəcək. Bura tarixçə və parollar daxil ola bilər.}other{Chrome {THRESHOLD} dəqiqə istifadə edilmədikdə belə olur. Daxil olduğunuz zaman yalnız bu cihazda yadda saxlanan data silinəcək. Bura tarixçə və parollar daxil ola bilər.}}</translation>
 <translation id="6709398533399187136">Parolunuz data pozulması zamanı ələ keçirilib. Google Parol Meneceri onu indi dəyişmənizi tövsiyə edir.</translation>
-<translation id="6718973358446066955">Chrome-u ayarlamağı, demək olar ki, tamamladınız!</translation>
 <translation id="6820553595690137150">Parol ifadəsi şifrələməsinə ödəniş metodu və ünvanlar daxil deyil.
 
 Bu ayarı dəyişmək üçün <ph name="BEGIN_LINK" />hesabda Chrome datasını silin<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Bu ayarı dəyişmək üçün <ph name="BEGIN_LINK" />hesabda Chrome datasını 
 Chrome təcrübənizi təkmilləşdirmək məqsədilə data istifadə edən digər ayarlar üçün <ph name="BEGIN_LINK" />Google Xidmətlərinə<ph name="END_LINK" /> keçin.</translation>
 <translation id="6922332667202044570">Chrome-da baxış datasını silin.</translation>
 <translation id="6924922227983877439">Keçidləri defolt olaraq Chrome-da açın</translation>
+<translation id="6926395711547387358">Chrome-u defolt olaraq ayarlayın</translation>
 <translation id="6975725306479268850">Avtodoldurma üçün Chrome'u seçin</translation>
-<translation id="7001031184470316752">Chrome-u dokunuza köçürün</translation>
 <translation id="7038674195294813388">iOS-da Defolt tətbiqlər ayarlarını açın, sonra "Brauzer tətbiqi" seçiminə toxunun və Chrome seçin.</translation>
 <translation id="7056826488869329999">Chrome-da təhlükəsizlik yoxlanışını açır və icra edir.</translation>
 <translation id="7061455974939528301">Chrome ikonasına basıb saxlayın və "Əsas ekranı redaktə edin" üzərinə klikləyin</translation>
 <translation id="7095110968493193530"><ph name="EMAIL" /> üçün Google Parol Menecerinə</translation>
 <translation id="7124339256045485976">Chrome'u yeni saxlayın</translation>
+<translation id="7135936755418321901">Məkanınızı veb-saytlarla paylaşmaq üçün Ayarlara toxunaraq Chrome-un məkanınızdan istifadə etməsinə icazə verin.</translation>
 <translation id="7145599899567697473">Chrome-da parolları yadda saxlayın və avtomatik doldurun</translation>
 <translation id="7161390184744336561">Google Chrome köhnəlib</translation>
 <translation id="7165736900384873061">Google Chrome QR skanerini istifadə etməyə başlayın</translation>
@@ -277,9 +281,11 @@ Chrome təcrübənizi təkmilləşdirmək məqsədilə data istifadə edən dig�
 <translation id="722167379782941918">Chrome təkmil qoruma təklif edir</translation>
 <translation id="723787869754590019">Avto doldurma üçün Chrome istifadə edin</translation>
 <translation id="7261678641327190792">Chrome parollarınızı yoxlaya bilmir</translation>
+<translation id="7272091023280308138">Növbəti dəfə URL-ləri kopiyalamadan keçidləri birbaşa Chrome-da açın.</translation>
 <translation id="7272930098487145294">Şəkilləri yadda saxlamaq üçün, Ayarlara toxunaraq Chrome'a fotolarınıza əlavə etmək icazəsi verin</translation>
 <translation id="7275945473750112644">Hesabınız <ph name="HOSTED_DOMAIN" /> tərəfindən idarə edildiyinə görə Chrome datanız bu cihazdan silinəcək</translation>
 <translation id="7284245284340063465">Parol ifadəsini unutsanız, yaxud bu ayarı dəyişmək istəsəniz, <ph name="BEGIN_LINK" />hesabda Chrome datasını silin<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Təklifi seçsəniz və ya nəzərə almasanız, Chrome gələcəkdə sizə daha uyğun təkliflər göstərmək üçün uyğunlaşacaq.</translation>
 <translation id="7296102444587051536">iOS üçün Chrome</translation>
 <translation id="7299681342915173313">E-məktub, sənəd və digər tətbiqlərdə linklərə toxunduqda Chrome istifadə edə bilərsiniz.</translation>
 <translation id="7334364820047587268">Google Parol Menecerində bu hesabların parolları var. Aşağıdakı parollardan birini import etməyi seçsəniz, mövcud olan əvəzlənəcək.</translation>
@@ -292,6 +298,7 @@ Chrome təcrübənizi təkmilləşdirmək məqsədilə data istifadə edən dig�
 <translation id="7466693328838535498">Axtarış Vidcetləri xanasında Chrome daxil edin</translation>
 <translation id="7477056987201678345">Chrome datası silinir…</translation>
 <translation id="7492574581995589075">Təşkilat Chrome datasını istifadə etmək və Google Hesabında saxlamaq imkanını deaktiv edib. Yeni əlfəcin, parol və s. yalnız bu cihazda yadda saxlanacaq.</translation>
+<translation id="752120807649195785">Keçidləri kopiyalamaq əvəzinə bir toxunuşla açmaq üçün Chrome-u defolt olaraq ayarlayın.</translation>
 <translation id="7540272326042438331">Chrome-u paylaşın</translation>
 <translation id="7575971113404272499">Chrome ipucusu: Defolt olaraq Chrome istifadə edin</translation>
 <translation id="7581063337314642333">Chrome-da tab toruna daxil olun</translation>
@@ -331,13 +338,13 @@ Chrome təcrübənizi təkmilləşdirmək məqsədilə data istifadə edən dig�
 <translation id="8245080522851805544">Chrome-u bağladıqda cihaz identifikasiyası ilə axtarışı məxfi saxlayın</translation>
 <translation id="8248887045858762645">Chrome ipucu</translation>
 <translation id="8265730590513812063">Chrome menyusunu açın</translation>
+<translation id="8276803169904409881">Digər tətbiqlərdən keçidləri dərhal açmaq üçün Chrome-u defolt olaraq ayarlayın.</translation>
 <translation id="8284376267694582021">Uşaq təhlükəsizliyi funksiyalarını əldə etmək üçün uşaq üçün ayarlanmış Google Hesabından istifadə edə və ya hesab olmadan Chrome-dan istifadə edə bilərsiniz. <ph name="BEGIN_LINK" />Ətraflı məlumat<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Ödəniş metodu və ünvanlar şifrələnməyəcək. Chrome-dan baxış tarixçəsi sinxronlaşdırılmayacaq.
 
 Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Google parol ifadəsini əldə etmir və ya saxlamır. Parol ifadəsini unutsanız, yaxud bu ayarı dəyişmək istəsəniz, <ph name="BEGIN_LINK" />hesabda Chrome datasını silin<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Müəllif hüquqları <ph name="YEAR" /> Google MMC. Bütün hüquqlar qorunur.</translation>
 <translation id="8371138994040262994">Chrome-da ayarları açır.</translation>
-<translation id="8375378038757507658">Mesaj və ya digər tətbiqlərdə keçidlərə toxunduğunuz zaman Chrome-dan asanlıqla istifadə edin.</translation>
 <translation id="8387459386171870978">Chrome istifadəsinə davam edin</translation>
 <translation id="8392023217086447677">Chrome Anonimdə açıldı</translation>
 <translation id="840168496893712993">Bəzi addonlar Chrome'da xətaya səbəb oldu. Lütfən, onları sistemdən silməyə cəhd edin.</translation>
@@ -352,10 +359,12 @@ Data <ph name="TIME" /> tarixində parol ifadəsi ilə şifrələnib. Google Hes
 <translation id="8544583291890527417">Chrome-un aşkar etdiyi hər hansı məxfilik və ya güvənlik məsələləri ilə bağlı xəbərdarlıq edir.</translation>
 <translation id="855027533751209304">Chrome ipucusu: Gördüyünüzü axtarın</translation>
 <translation id="8558480467877843976">İndi istənilən vaxt axtarış edərkən və ya mesajlar, sənədlər və digər tətbiqlərdə keçidlərə toxunduqda Chrome'u istifadə edə bilərsiniz.</translation>
+<translation id="8589791109349384456">Təkliflərin deaktiv edilməsi Chrome-un digər funksiyalar üçün səhifə başlıqlarını və URL-ləri emal etməsinə nəzarət etmir. Bu dataya girişi <ph name="BEGIN_LINK" />sinxronizasiya ayarlarında<ph name="END_LINK" /> idarə edə bilərsiniz.</translation>
 <translation id="8603022514504485810">Google Parol Meneceri bütün parolları yoxlaya bilmədi. Sabah yenidən cəhd edin və ya <ph name="BEGIN_LINK" />Google Hesabınızda parolları yoxlayın.<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">Chrome-da Safari parollarınızı, tarixçənizi, əlfəcinlərinizi və kredit kartlarınızı istifadə edin</translation>
 <translation id="8630122478628016441">"Chrome-u bağladıqda Anonim tabları kilidləyin" seçimini aktiv edin.</translation>
 <translation id="8673726683583791503">Google Linza ilə alış-veriş edin</translation>
+<translation id="869525545193934083">Chrome-u defolt kimi ayarlamaq qaydası ilə bağlı tam ekran video: iOS-da Chrome ayarlarını açın, "Defolt brauzer tətbiqi" seçiminə toxunun və Chrome seçin.</translation>
 <translation id="8765470054473112089">Ünvan panelinə və ya axtarış xanasına mətn daxil etdiyiniz zaman Chrome sizə daha yaxşı təkliflər təqdim etmək üçün yazdıqlarınızı defolt axtarış sisteminizə göndərir. Bu, Anonim rejimdə deaktivdir.</translation>
 <translation id="8772179140489533211">Chrome'a giriş tələblərini göstərir.</translation>
 <translation id="8788269841521769222">Bu parolu yadda saxlamağa ehtiyac yoxdur. O, <ph name="EMAIL" /> üçün Google Parol Menecerində saxlanacaq</translation>
@@ -369,6 +378,7 @@ Data <ph name="TIME" /> tarixində parol ifadəsi ilə şifrələnib. Google Hes
 <translation id="8865415417596392024">Hesabdakı Chrome datası</translation>
 <translation id="8874688701962049679">Chrome-dan maksimum yararlanmaq üçün məsləhətlər.</translation>
 <translation id="8897749957032330183">Parollar bu cihazda Google Parol Menecerində saxlanılır.</translation>
+<translation id="898288749595466683">URL-ləri kopiyalamağı dayandırın. Səhifələri birbaşa yükləmək üçün Chrome-u defolt olaraq ayarlayın.</translation>
 <translation id="9004772704776174843">Chrome-dan çıxılıb</translation>
 <translation id="9068336935206019333">Chrome Anonim rejimində açın</translation>
 <translation id="9082304295862405388">Gemini Chrome-a verdiyiniz icazədən asılı olaraq dəqiq məkanınızdan istifadə edə bilər</translation>

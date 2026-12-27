@@ -24,6 +24,8 @@ FRAME_KEY = 'frame-075b-4da1-b6ba-e579c2d3230a'
 WINDOW_KEY = 'window-fcc6-11e5-b4f8-330a88ab9d7f'
 MAX_RETRY_COUNT = 5
 
+_UNSET = object()
+
 def _ExceptionForLegacyResponse(response):
   exception_class_map = {
     6: InvalidSessionId,
@@ -447,16 +449,18 @@ class ChromeDriver(object):
     return self.ExecuteCommand(Command.GET_TIMEOUTS)
 
   def SetTimeouts(self, params):
-    if (len(params) == 0):
-      return;
-    sorted_params = sorted(params.items(), key=lambda x: x[1])
-    max_kv = sorted_params[-1];
-    # make sure that we have ms on the both sides of inequality
-    if (self._executor.HttpTimeout() * 500 < max_kv[1]):
-      raise ChromeDriverException(
-        'Timeout "%s" for ChromeDriver exceeds 50%% of the '
-            'HTTP connection timeout'
-         % max_kv[0])
+    if len(params) == 0:
+      return
+    non_null_params = [
+        (key, value) for key, value in params.items() if value is not None
+    ]
+    if non_null_params:
+      max_kv = max(non_null_params, key=lambda item: item[1])
+      # Both sides of the comparison are in milliseconds.
+      if self._executor.HttpTimeout() * 500 < max_kv[1]:
+        raise ChromeDriverException(
+            'Timeout "%s" for ChromeDriver exceeds 50%% of the '
+            'HTTP connection timeout' % max_kv[0])
     return self.ExecuteCommand(Command.SET_TIMEOUTS, params)
 
   def GetCurrentUrl(self):
@@ -721,9 +725,11 @@ class ChromeDriver(object):
 
   def AddCredential(self, authenticatorId=None, credentialId=None,
                     isResidentCredential=None, rpId=None, privateKey=None,
-                    userHandle=None, signCount=None, largeBlob=None,
+                    userHandle=None, signCount=_UNSET, largeBlob=None,
                     backupState=None, backupEligibility=None,userName=None,
-                    userDisplayName=None):
+                    userDisplayName=None, cmtgKeys=None,
+                    activeCmtgKeyIndex=None,
+                    generateCmtgKeyOnNextOperation=None):
     options = {}
     if authenticatorId is not None:
       options['authenticatorId'] = authenticatorId
@@ -737,7 +743,7 @@ class ChromeDriver(object):
       options['privateKey'] = privateKey
     if userHandle is not None:
       options['userHandle'] = userHandle
-    if signCount is not None:
+    if signCount is not _UNSET:
       options['signCount'] = signCount
     if largeBlob is not None:
       options['largeBlob'] = largeBlob
@@ -749,6 +755,12 @@ class ChromeDriver(object):
       options['userName'] = userName
     if userDisplayName is not None:
       options['userDisplayName'] = userDisplayName
+    if cmtgKeys is not None:
+      options['cmtgKeys'] = cmtgKeys
+    if activeCmtgKeyIndex is not None:
+      options['activeCmtgKeyIndex'] = activeCmtgKeyIndex
+    if generateCmtgKeyOnNextOperation is not None:
+      options['generateCmtgKeyOnNextOperation'] = generateCmtgKeyOnNextOperation
     return self.ExecuteCommand(Command.ADD_CREDENTIAL, options)
 
   def GetCredentials(self, authenticatorId):
@@ -770,12 +782,21 @@ class ChromeDriver(object):
     return self.ExecuteCommand(Command.SET_USER_VERIFIED, params)
 
   def SetCredentialProperties(self, authenticatorId, credentialId,
-                              backupState=None, backupEligibility=None):
+                              backupState=None, backupEligibility=None,
+                              signCount=_UNSET,
+                              activeCmtgKeyIndex=None,
+                              generateCmtgKeyOnNextOperation=None):
     params = {'authenticatorId': authenticatorId, 'credentialId': credentialId}
     if backupState is not None:
       params['backupState'] = backupState
     if backupEligibility is not None:
       params['backupEligibility'] = backupEligibility
+    if signCount is not _UNSET:
+      params['signCount'] = signCount
+    if activeCmtgKeyIndex is not None:
+      params['activeCmtgKeyIndex'] = activeCmtgKeyIndex
+    if generateCmtgKeyOnNextOperation is not None:
+      params['generateCmtgKeyOnNextOperation'] = generateCmtgKeyOnNextOperation
     return self.ExecuteCommand(Command.SET_CREDENTIAL_PROPERTIES, params)
 
   def SetSPCTransactionMode(self, mode):

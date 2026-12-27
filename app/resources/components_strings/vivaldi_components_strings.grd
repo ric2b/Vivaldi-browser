@@ -116,7 +116,7 @@
   </translations>
   <release seq="1" allow_pseudo="false">
     <messages fallback_to_english="true">
-      <message name="IDS_BOOKMARK_BAR_FOLDER_NAME" desc="Name shown in the tree for the Bookmarks Bar folder.">
+      <message name="IDS_BOOKMARK_BAR_FOLDER_NAME" desc="Name shown in the tree for the top level bookmarks folder.">
         Bookmarks
       </message>
       <if expr="is_macosx">

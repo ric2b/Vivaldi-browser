@@ -14,17 +14,23 @@ class RenderWidgetHostView;
 
 namespace vivaldi {
 
-Browser* FindBrowserForEmbedderWebContents(
+BrowserWindowInterface* FindBrowserForEmbedderWebContents(
     const content::WebContents* contents);
 
 VivaldiBrowserWindow* FindWindowForEmbedderWebContents(
     const content::WebContents* contents);
 
-Browser* FindBrowserWithTab(const content::WebContents* web_contents);
-Browser* FindBrowserWithNonTabContent(const content::WebContents* web_contents);
-Browser* FindBrowserByWindowId(int32_t window_id);
+BrowserWindowInterface* FindBrowserWithTab(
+    const content::WebContents* web_contents);
+BrowserWindowInterface* FindBrowserWithNonTabContent(
+    const content::WebContents* web_contents);
 
-int GetBrowserCountOfType(Browser::Type type);
+// VB-132371 - true for our web UI windows and window-less contents.
+bool IsVivaldiWebUIHosted(const content::WebContents* web_contents);
+
+BrowserWindowInterface* FindBrowserByWindowId(int32_t window_id);
+
+int GetBrowserCountOfType(BrowserWindowInterface::Type type);
 
 }  // namespace vivaldi
 

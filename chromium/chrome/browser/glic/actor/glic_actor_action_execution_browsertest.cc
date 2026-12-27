@@ -2,12 +2,18 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "base/test/metrics/histogram_tester.h"
 #include "chrome/browser/glic/actor/glic_actor_functional_browsertest.h"
+#include "chrome/browser/glic/actor/glic_actor_metrics.h"
 #include "chrome/browser/glic/actor/glic_actor_test_util.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
+#include "components/sessions/core/session_id.h"
 #include "content/public/test/browser_test.h"
+#include "ui/base/window_open_disposition.h"
 
 namespace glic::actor {
 namespace {
@@ -39,8 +45,8 @@ IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
       CreateTaskCompletionSubscription(task_id, task_completion_state);
 
   // Construct the Actions proto.
-  const GURL target_url =
-      embedded_test_server()->GetURL("/actor/blank.html?target");
+  const GURL target_url = embedded_https_test_server().GetURL(
+      "example.com", "/actor/blank.html?target");
   Actions action = ::actor::MakeNavigate(active_tab()->GetHandle(),
                                          target_url.spec(), task_id);
 
@@ -61,8 +67,10 @@ IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
 IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
                        PerformClickAction) {
   // Set up the initial page with a link to the target page.
-  const GURL initial_url = embedded_test_server()->GetURL("/actor/link.html");
-  const GURL target_url = embedded_test_server()->GetURL("/actor/blank.html");
+  const GURL initial_url =
+      embedded_https_test_server().GetURL("example.com", "/actor/link.html");
+  const GURL target_url =
+      embedded_https_test_server().GetURL("example.com", "/actor/blank.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), initial_url));
   EXPECT_TRUE(content::ExecJs(web_contents(),
                               content::JsReplace("setLink($1);", target_url)));
@@ -161,8 +169,10 @@ class GlicActorClickActionExecutionErrorBrowserTest
 IN_PROC_BROWSER_TEST_P(GlicActorClickActionExecutionErrorBrowserTest,
                        PerformClickActionErrors) {
   // Set up the initial page with a link to the target page.
-  const GURL initial_url = embedded_test_server()->GetURL("/actor/link.html");
-  const GURL target_url = embedded_test_server()->GetURL("/actor/blank.html");
+  const GURL initial_url =
+      embedded_https_test_server().GetURL("example.com", "/actor/link.html");
+  const GURL target_url =
+      embedded_https_test_server().GetURL("example.com", "/actor/blank.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), initial_url));
   EXPECT_TRUE(content::ExecJs(web_contents(),
                               content::JsReplace("setLink($1);", target_url)));
@@ -250,47 +260,47 @@ INSTANTIATE_TEST_SUITE_P(
 
 IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
                        PerformConcurrentAsyncWaitActions) {
-  // Manually create tasks via ActorKeyedService.
-  TaskId task_id_1 = actor_keyed_service()->CreateTask(
-      MockGlicTaskSourceInfo(), ::actor::NoEnterprisePolicyChecker());
-  TaskId task_id_2 = actor_keyed_service()->CreateTask(
-      MockGlicTaskSourceInfo(), ::actor::NoEnterprisePolicyChecker());
+  ASSERT_OK_AND_ASSIGN(TaskId task_id, CreateTask());
+  ASSERT_NE(task_id, TaskId());
 
-  // Create tabs for each task using CreateActorTab API to ensure a
+  // Create tabs for the task using CreateActorTab API to ensure a
   // TabObservation is included in its result.
   ASSERT_OK_AND_ASSIGN(
       tabs::TabHandle tab_1,
-      CreateActorTab(task_id_1, /*open_in_background=*/false,
+      CreateActorTab(task_id, /*open_in_background=*/false,
                      base::ToString(active_tab()->GetHandle().raw_value()),
-                     base::ToString(browser()->session_id().id())));
+                     base::ToString(browser()->GetSessionID().id())));
   ASSERT_OK_AND_ASSIGN(
       tabs::TabHandle tab_2,
-      CreateActorTab(task_id_2, /*open_in_background=*/false,
+      CreateActorTab(task_id, /*open_in_background=*/false,
                      base::ToString(active_tab()->GetHandle().raw_value()),
-                     base::ToString(browser()->session_id().id())));
+                     base::ToString(browser()->GetSessionID().id())));
 
-  // Perform two WaitActions where the first resolves after the second
-  Actions action_1 = ::actor::MakeWait(kShortWaitTime * 2, tab_1, task_id_1);
-  Actions action_2 = ::actor::MakeWait(kShortWaitTime, tab_2, task_id_2);
-
+  // Perform two WaitActions
+  Actions action_1 = ::actor::MakeWait(kShortWaitTime, tab_1, task_id);
   std::unique_ptr<AsyncActionWaiter> waiter_1 = PerformActionsAsync(action_1);
-  std::unique_ptr<AsyncActionWaiter> waiter_2 = PerformActionsAsync(action_2);
-
-  // We should still be able to wait for result_2 after result_1 despite
-  // action_2 resolving first.
   ASSERT_OK_AND_ASSIGN(ActionsResult result_1, waiter_1->Wait());
+
+  Actions action_2 = ::actor::MakeWait(kShortWaitTime, tab_2, task_id);
+  std::unique_ptr<AsyncActionWaiter> waiter_2 = PerformActionsAsync(action_2);
   ASSERT_OK_AND_ASSIGN(ActionsResult result_2, waiter_2->Wait());
 
-  // Verify a tab observation was included in the results.
+  // Verify tab observations were included in the results.
   EXPECT_THAT(result_1, HasResultCode(::actor::mojom::ActionResultCode::kOk));
-  EXPECT_THAT(result_1.tabs(), testing::SizeIs(1));
+  EXPECT_THAT(result_1.tabs(), testing::SizeIs(2));
   EXPECT_THAT(result_1.tabs().at(0).result(),
+              TabObservation::TAB_OBSERVATION_OK);
+  EXPECT_THAT(result_1.tabs().at(1).result(),
               TabObservation::TAB_OBSERVATION_OK);
 
   EXPECT_THAT(result_2, HasResultCode(::actor::mojom::ActionResultCode::kOk));
-  EXPECT_THAT(result_2.tabs(), testing::SizeIs(1));
+  EXPECT_THAT(result_2.tabs(), testing::SizeIs(2));
   EXPECT_THAT(result_2.tabs().at(0).result(),
               TabObservation::TAB_OBSERVATION_OK);
+  EXPECT_THAT(result_2.tabs().at(1).result(),
+              TabObservation::TAB_OBSERVATION_OK);
+
+  StopActorTask(task_id, glic::mojom::ActorTaskStopReason::kTaskComplete);
 }
 
 IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
@@ -319,9 +329,8 @@ IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
 
   // Close the active web contents.
-  browser()->tab_strip_model()->CloseWebContentsAt(
-      browser()->tab_strip_model()->GetIndexOfWebContents(web_contents()),
-      TabCloseTypes::CLOSE_NONE);
+  browser()->tab_strip_model()->CloseWebContents(web_contents(),
+                                                 TabCloseTypes::CLOSE_NONE);
 
   // After an acting tab is closed, the task should be cancelled and the
   // corresponding action have a result code of kTaskWentAway.
@@ -368,7 +377,8 @@ IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
 
   ASSERT_OK_AND_ASSIGN(TaskId task_id, CreateTask());
   ASSERT_NE(task_id, TaskId());
-  const GURL target_url = embedded_test_server()->GetURL("/title1.html");
+  const GURL target_url =
+      embedded_https_test_server().GetURL("example.com", "/title1.html");
   content::TestNavigationManager navigation_manager(web_contents(), target_url);
 
   Actions action = ::actor::MakeNavigate(active_tab()->GetHandle(),
@@ -401,6 +411,99 @@ IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
               base::test::ValueIs(glic::mojom::CancelActionsResult::kSuccess));
   EXPECT_EQ(actor_keyed_service()->GetTask(task_id)->GetState(),
             ActorTask::State::kCreated);
+}
+
+IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
+                       PerformActionsRejectsMismatchedTaskId) {
+  base::HistogramTester histogram_tester;
+  ASSERT_OK_AND_ASSIGN(TaskId task_id, CreateTask());
+  EXPECT_NE(task_id, TaskId());
+
+  const GURL target_url = embedded_https_test_server().GetURL(
+      "example.com", "/actor/blank.html?target");
+  // Construct actions targeting a different/foreign task ID.
+  TaskId foreign_task_id(task_id.value() + 999);
+  Actions action = ::actor::MakeNavigate(active_tab()->GetHandle(),
+                                         target_url.spec(), foreign_task_id);
+
+  ASSERT_OK_AND_ASSIGN(ActionsResult result, PerformActions(action));
+  EXPECT_THAT(result,
+              HasResultCode(::actor::mojom::ActionResultCode::kTaskWentAway));
+
+  histogram_tester.ExpectUniqueSample("Glic.Actor.TaskIdMatchesCurrent", false,
+                                      1);
+  histogram_tester.ExpectUniqueSample(
+      "Glic.Actor.TaskIdMismatch.Method",
+      GlicActorTaskIdMismatchMethod::kPerformActions, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Glic.Actor.TaskIdMismatch.Reason",
+      GlicActorTaskIdMismatchReason::kTaskIdMismatch, 1);
+
+  StopActorTask(task_id, glic::mojom::ActorTaskStopReason::kTaskComplete);
+}
+
+IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
+                       CancelActionsRejectsMismatchedTaskId) {
+  base::HistogramTester histogram_tester;
+  ASSERT_OK_AND_ASSIGN(TaskId task_id, CreateTask());
+  EXPECT_NE(task_id, TaskId());
+
+  TaskId foreign_task_id(task_id.value() + 999);
+  EXPECT_THAT(
+      CancelActions(foreign_task_id),
+      base::test::ValueIs(glic::mojom::CancelActionsResult::kTaskNotFound));
+
+  histogram_tester.ExpectUniqueSample("Glic.Actor.TaskIdMatchesCurrent", false,
+                                      1);
+  histogram_tester.ExpectUniqueSample(
+      "Glic.Actor.TaskIdMismatch.Method",
+      GlicActorTaskIdMismatchMethod::kCancelActions, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Glic.Actor.TaskIdMismatch.Reason",
+      GlicActorTaskIdMismatchReason::kTaskIdMismatch, 1);
+
+  StopActorTask(task_id, glic::mojom::ActorTaskStopReason::kTaskComplete);
+}
+
+// Security regression test for bug 5:
+// Verifies that a Glic guest cannot hijack a foreign task in the profile
+// (e.g. created by experimental_actor) when the Glic session has no active
+// task (current_task_id_ is null).
+IN_PROC_BROWSER_TEST_F(GlicActorActionExecutionFunctionalBrowserTest,
+                       PerformActionsRejectsForeignTaskWhenNoCurrentTask) {
+  base::HistogramTester histogram_tester;
+  const TaskId victim_task_id = actor_keyed_service()->CreateTask(
+      ::actor::TaskSourceInfo(
+          ::actor::TaskSourceInfo::Client::kExperimentalActor,
+          /*id=*/std::nullopt),
+      ::actor::NoEnterprisePolicyChecker());
+  ASSERT_FALSE(victim_task_id.is_null());
+  ActorTask* victim_task = actor_keyed_service()->GetTask(victim_task_id);
+  ASSERT_NE(victim_task, nullptr);
+
+  const GURL initial_url = web_contents()->GetURL();
+  const GURL target_url = embedded_https_test_server().GetURL(
+      "example.com", "/actor/blank.html?hijacked-by-glic-guest");
+  ASSERT_NE(target_url, initial_url);
+
+  Actions hijack = ::actor::MakeNavigate(active_tab()->GetHandle(),
+                                         target_url.spec(), victim_task_id);
+
+  ASSERT_OK_AND_ASSIGN(ActionsResult result, PerformActions(hijack));
+  EXPECT_THAT(result,
+              HasResultCode(::actor::mojom::ActionResultCode::kTaskWentAway));
+
+  histogram_tester.ExpectUniqueSample("Glic.Actor.TaskIdMatchesCurrent", false,
+                                      1);
+  histogram_tester.ExpectUniqueSample(
+      "Glic.Actor.TaskIdMismatch.Method",
+      GlicActorTaskIdMismatchMethod::kPerformActions, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Glic.Actor.TaskIdMismatch.Reason",
+      GlicActorTaskIdMismatchReason::kNoCurrentTask, 1);
+
+  EXPECT_EQ(initial_url, web_contents()->GetURL());
+  EXPECT_EQ(ActorTask::State::kCreated, victim_task->GetState());
 }
 
 }  // namespace

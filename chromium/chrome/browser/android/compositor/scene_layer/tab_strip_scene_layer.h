@@ -73,11 +73,7 @@ class TabStripSceneLayer : public SceneLayer {
                            float scrim_opacity,
                            float left_padding,
                            float right_padding,
-                           float top_padding,
-                           float divider_y,
-                           bool should_show_divider,
-                           int32_t divider_resource_id,
-                           int32_t divider_tint);
+                           float top_padding);
 
   void UpdateNewTabButton(JNIEnv* env,
                           int32_t resource_id,
@@ -200,16 +196,16 @@ class TabStripSceneLayer : public SceneLayer {
                         bool shouldShowTabOutline,
                         bool close_pressed,
                         bool should_hide_favicon,
-                        bool should_show_media_indicator,
-                        int32_t media_indicator_resource_id,
-                        int32_t media_indicator_tint,
-                        float media_indicator_width,
-                        float media_indicator_spacing,
-                        float media_indicator_internal_padding,
-                        float title_to_media_indicator_spacing,
-                        int32_t tab_indicator_overlay_resource_id,
-                        float tab_indicator_overlay_rotation,
-                        float tab_indicator_overlay_width,
+                        bool should_show_alert_indicator,
+                        int32_t alert_indicator_resource_id,
+                        int32_t alert_indicator_tint,
+                        float alert_indicator_width,
+                        float alert_indicator_spacing,
+                        float alert_indicator_internal_padding,
+                        float title_to_alert_indicator_spacing,
+                        int32_t alert_indicator_overlay_resource_id,
+                        float alert_indicator_overlay_rotation,
+                        float alert_indicator_overlay_width,
                         float toolbar_width,
                         float x,
                         float y,
@@ -219,9 +215,11 @@ class TabStripSceneLayer : public SceneLayer {
                         float divider_offset_x,
                         float bottom_margin,
                         float top_margin,
+                        float content_padding_x,
                         float close_button_padding,
+                        float close_button_extra_offset,
                         float close_button_alpha,
-                        float width_to_hide_tab_title,
+                        float desktop_min_tab_width,
                         bool is_start_divider_visible,
                         bool is_end_divider_visible,
                         bool is_loading,
@@ -234,7 +232,6 @@ class TabStripSceneLayer : public SceneLayer {
                         int32_t stroke_width,
                         float folio_foot_length,
                         bool is_pinned,
-                        float pinned_icon_offset_x,
                         float underline_opacity,
                         float underline_shimmer_offset,
                         int32_t underline_start_color,
@@ -365,7 +362,6 @@ class TabStripSceneLayer : public SceneLayer {
   // fading.
   scoped_refptr<cc::slim::SolidColorLayer> left_padding_layer_;
   scoped_refptr<cc::slim::SolidColorLayer> right_padding_layer_;
-  scoped_refptr<cc::slim::UIResourceLayer> window_controls_divider_;
 
   scoped_refptr<cc::slim::Layer> glic_button_container_;
   scoped_refptr<cc::slim::UIResourceLayer> glic_button_;

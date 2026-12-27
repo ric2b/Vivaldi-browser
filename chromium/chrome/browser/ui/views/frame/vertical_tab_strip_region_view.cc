@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
@@ -14,6 +15,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
@@ -28,12 +30,16 @@
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/hover_tab_selector.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
 #include "chrome/browser/ui/views/frame/base_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/custom_corners_background.h"
+#include "chrome/browser/ui/views/frame/frame_separator.h"
+#include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
 #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
@@ -44,9 +50,11 @@
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+#include "chrome/browser/ui/views/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/views/tabs/shared/drop_arrow.h"
 #include "chrome/browser/ui/views/tabs/vertical/top_container_button.h"
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
+#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/grit/generated_resources.h"
@@ -60,16 +68,17 @@
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/gfx/geometry/point.h"
-#include "ui/views/background.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/resize_area.h"
-#include "ui/views/controls/separator.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
+#include "ui/views/layout/delegating_layout_manager.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/layout/flex_layout_types.h"
+#include "ui/views/layout/flex_layout_view.h"
 #include "ui/views/layout/layout_types.h"
+#include "ui/views/layout/proposed_layout.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
@@ -107,38 +116,46 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
   // Because corners may be transparent, this must be set to false.
   layer()->SetFillsBoundsOpaquely(false);
 
-  const int region_horizontal_padding =
-      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
-
-  flex_layout_ = SetLayoutManager(std::make_unique<views::FlexLayout>());
-  flex_layout_->SetOrientation(views::LayoutOrientation::kVertical)
-      .SetCollapseMargins(true)
-      .SetDefault(
-          views::kFlexBehaviorKey,
-          views::FlexSpecification(views::LayoutOrientation::kVertical,
-                                   views::MinimumFlexSizeRule::kPreferred,
-                                   views::MaximumFlexSizeRule::kPreferred));
-  flex_layout_->SetInteriorMargin(gfx::Insets::TLBR(
-      0, 0,
-      GetLayoutConstant(
-          LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding),
-      0));
+  SetLayoutManager(std::make_unique<views::DelegatingLayoutManager>(this));
 
   // Create child views.
   top_button_container_ =
       AddChildView(std::make_unique<VerticalTabStripTopContainer>(
           state_controller_, root_action_item, browser_view->browser()));
-  top_button_container_->SetProperty(
-      views::kMarginsKey, gfx::Insets::VH(0, region_horizontal_padding));
 
-  top_button_separator_ = AddChildView(std::make_unique<views::Separator>());
+  auto content_area_view = std::make_unique<views::FlexLayoutView>();
+  content_area_view->SetOrientation(views::LayoutOrientation::kVertical);
+  content_area_view->SetCollapseMargins(true);
+  content_area_view->SetDefault(
+      views::kFlexBehaviorKey,
+      views::FlexSpecification(views::LayoutOrientation::kVertical,
+                               views::MinimumFlexSizeRule::kPreferred,
+                               views::MaximumFlexSizeRule::kPreferred));
+  content_area_view->SetProperty(
+      views::kFlexBehaviorKey,
+      views::FlexSpecification(content_area_view->GetDefaultFlexRule()));
+  content_area_view_ = AddChildView(std::move(content_area_view));
+  content_area_view_->SetPaintToLayer();
+  content_area_view_->layer()->SetFillsBoundsOpaquely(false);
+
+  // --------------
+  // Views that go into the content area below
+
+  const int region_horizontal_padding =
+      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+
+  auto* const top_button_separator =
+      content_area_view_->AddChildView(std::make_unique<FrameSeparator>());
   // The TopContainer handles the padding distance to the separator so that we
   // can control how far it is in the various states.
-  top_button_separator_->SetProperty(
+  top_button_separator->SetProperty(
       views::kMarginsKey, gfx::Insets::VH(0, region_horizontal_padding));
+  top_button_separator->SetColorId(kColorTabDividerFrameActive);
+  top_button_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
+  top_button_separator_ = top_button_separator;
 
-  bottom_button_container_ =
-      AddChildView(std::make_unique<VerticalTabStripBottomContainer>(
+  bottom_button_container_ = content_area_view_->AddChildView(
+      std::make_unique<VerticalTabStripBottomContainer>(
           state_controller_, root_action_item, browser_view->browser(),
           base::BindRepeating(
               &VerticalTabStripRegionView::RecordNewTabButtonPressed,
@@ -154,7 +171,11 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
               LayoutConstant::kVerticalTabStripCollapsedVerticalPadding),
           region_horizontal_padding, 0, region_horizontal_padding));
 
-  gemini_button_ = AddChildView(std::make_unique<views::View>());
+  gemini_button_ =
+      content_area_view_->AddChildView(std::make_unique<views::View>());
+
+  // Views that go into the content area above
+  // --------------
 
   resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
   resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
@@ -185,8 +206,12 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
       kExpandOnHoverShadowElevation, kExpandOnHoverShadowAlpha));
   shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
 
+  if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
+    focus_swipe_controller_ =
+        std::make_unique<VerticalTabStripFocusSwipeController>(this);
+  }
+
   SetNotifyEnterExitOnChild(true);
-  UpdateColors();
 }
 
 VerticalTabStripRegionView::~VerticalTabStripRegionView() {
@@ -288,18 +313,18 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
 
   // For any of the other children, absorb the click as non window caption.
   for (views::View* child : children()) {
-    if (!child->GetVisible()) {
-      continue;
-    }
-
-    gfx::Point point_in_child = point;
-    views::View::ConvertPointToTarget(this, child, &point_in_child);
-    if (child->HitTestPoint(point_in_child)) {
+    if (child == content_area_view_) {
+      for (views::View* grandchild : child->children()) {
+        if (grandchild->GetVisible() && IsHitInView(grandchild, point)) {
+          return false;
+        }
+      }
+    } else if (child->GetVisible() && IsHitInView(child, point)) {
       return false;
     }
   }
 
-  // If the click doesnt fall under any view,then it counts as window caption.
+  // If the click doesn't fall under any view,then it counts as window caption.
   return true;
 }
 
@@ -346,11 +371,8 @@ void VerticalTabStripRegionView::AddedToWidget() {
   BaseTabStripRegionView::AddedToWidget();
   paint_as_active_subscription_ =
       GetWidget()->RegisterPaintAsActiveChangedCallback(base::BindRepeating(
-          [](VerticalTabStripRegionView* view) {
-            view->UpdateColors();
-            view->UpdateExpandOnHoverState();
-          },
-          base::Unretained(this)));
+          &VerticalTabStripRegionView::UpdateExpandOnHoverState,
+          base::Unretained(this), /*hovered=*/std::nullopt));
   if (GetFocusManager()) {
     GetFocusManager()->AddFocusChangeListener(&focus_listener_);
   }
@@ -363,8 +385,88 @@ void VerticalTabStripRegionView::RemovedFromWidget() {
   BaseTabStripRegionView::RemovedFromWidget();
 }
 
+views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+    const views::SizeBounds& size_bounds) const {
+  views::ProposedLayout layout;
+
+  // Get some constants that will be used for calculations.
+  const auto horizontal_padding =
+      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+  const auto vertical_padding = GetLayoutConstant(
+      LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding);
+
+  views::SizeBounds button_available_size = size_bounds;
+  if (button_available_size.width().is_bounded()) {
+    button_available_size.set_width(button_available_size.width() -
+                                    2 * horizontal_padding);
+  }
+  const gfx::Size button_size =
+      top_button_container_->GetPreferredSize(button_available_size);
+  const gfx::Size tab_strip_size =
+      tab_strip_view() ? tab_strip_view()->GetPreferredSize() : gfx::Size();
+  const gfx::Size organizer_panel_size =
+      organizer_panel_view_ ? organizer_panel_view_->GetPreferredSize()
+                            : gfx::Size();
+
+  // Host size will be based on given bounds, or on preferred sizes if not
+  // specified.
+  layout.host_size = gfx::Size(
+      size_bounds.width().value_or(
+          std::max({button_size.width() + 2 * horizontal_padding,
+                    tab_strip_size.width(), organizer_panel_size.width()})),
+      size_bounds.height().value_or(
+          button_size.height() +
+          std::max(tab_strip_size.height(), organizer_panel_size.height()) +
+          vertical_padding));
+  gfx::Rect available(layout.host_size);
+
+  // There's a bit of padding at the bottom of the tabstrip.
+  available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
+
+  // Lay out the top button container.
+  layout.child_layouts.push_back(
+      {.child_view = top_button_container_.get(),
+       .visible = true,
+       .bounds =
+           gfx::Rect(horizontal_padding, 0,
+                     std::max(0, available.width() - 2 * horizontal_padding),
+                     button_size.height())});
+  available.Inset(gfx::Insets::TLBR(button_size.height(), 0, 0, 0));
+
+  // Just so that there's never a zero-size tabstrip.
+  available.set_height(std::max(1, available.height()));
+
+  // Lay out the contents and organizer panels (if present) in the remaining
+  // space. A region that is entirely slid out of the visible area is hidden.
+  gfx::Rect contents_bounds = available;
+  gfx::Rect organizer_bounds = available;
+  const int adjustment =
+      base::ClampRound(available.width() * organizer_panel_show_percent_);
+  contents_bounds.Offset(-adjustment, 0);
+  organizer_bounds.Offset(available.width() - adjustment, 0);
+  layout.child_layouts.push_back({.child_view = content_area_view_.get(),
+                                  .visible = adjustment < available.width(),
+                                  .bounds = contents_bounds});
+  if (organizer_panel_view_) {
+    layout.child_layouts.push_back({.child_view = organizer_panel_view_.get(),
+                                    .visible = adjustment > 0,
+                                    .bounds = organizer_bounds});
+  }
+
+  return layout;
+}
+
 void VerticalTabStripRegionView::Layout(PassKey) {
-  LayoutSuperclass<views::AccessiblePaneView>(this);
+  LayoutSuperclass<BaseTabStripRegionView>(this);
+
+  // When animating the organizer panel in, as soon as it is visible, focus it.
+  const bool organizer_panel_visible =
+      organizer_panel_view_ && organizer_panel_view_->GetVisible();
+  if (!organizer_panel_was_visible_ && organizer_panel_visible) {
+    // This may also trigger expand-on-hover.
+    GetFocusManager()->SetFocusedView(organizer_panel_view_);
+  }
+  organizer_panel_was_visible_ = organizer_panel_visible;
 
   // Manually position the resize area as it overlaps views handled by the flex
   // layout.
@@ -381,9 +483,9 @@ void VerticalTabStripRegionView::Layout(PassKey) {
 }
 
 views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
-  const int active_index = tab_strip_model()->active_index();
-  if (active_index != TabStripModel::kNoTab) {
-    return GetTabAnchorViewAt(active_index);
+  tabs::TabInterface* active_tab = tab_strip_model()->GetActiveTab();
+  if (active_tab) {
+    return GetTabAnchorView(active_tab->GetHandle());
   }
 
   return top_button_container_;
@@ -468,6 +570,27 @@ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
   HandleMouseExited();
 }
 
+void VerticalTabStripRegionView::SetOrganizerPanelView(
+    std::unique_ptr<views::View> panel_view) {
+  CHECK(!organizer_panel_view_);
+  panel_view->SetVisible(false);
+  organizer_panel_was_visible_ = false;
+  organizer_panel_view_ =
+      AddChildViewAt(std::move(panel_view), *GetIndexOf(content_area_view_));
+}
+
+std::unique_ptr<views::View>
+VerticalTabStripRegionView::TakeOrganizerPanelView() {
+  CHECK(organizer_panel_view_);
+  organizer_panel_show_percent_ = 0.0;
+  organizer_panel_was_visible_ = false;
+  return RemoveChildViewT(std::exchange(organizer_panel_view_, nullptr));
+}
+
+bool VerticalTabStripRegionView::HasOrganizerPanelView() const {
+  return organizer_panel_view_ != nullptr;
+}
+
 void VerticalTabStripRegionView::HandleMouseExited() {
   // On Windows, we get mouse exit events when moving between the caption area
   // and client as well as when we transition between web contents area
@@ -483,20 +606,6 @@ void VerticalTabStripRegionView::HandleMouseExited() {
   }
 #endif
   UpdateExpandOnHoverState(false);
-}
-
-void VerticalTabStripRegionView::OnTabGroupFocusChanged(
-    std::optional<tab_groups::TabGroupId> new_focused_group_id,
-    std::optional<tab_groups::TabGroupId> old_focused_group_id) {
-  top_button_container_->GetUnfocusButton()->SetVisible(
-      new_focused_group_id.has_value());
-  // Temporarily, we are updating the visibility of the collapse action to be
-  // inverse to the unfocus button because of horizontal space constraints in
-  // the top container.
-  actions::ActionItem* collapse_action =
-      actions::ActionManager::Get().FindAction(kActionToggleCollapseVertical,
-                                               root_action_item());
-  collapse_action->SetVisible(!new_focused_group_id.has_value());
 }
 
 std::unique_ptr<ExpandOnHoverLock>
@@ -539,8 +648,10 @@ gfx::Point VerticalTabStripRegionView::GetLinkDropArrowPosition(
   if (drop_index.index < tab_strip_model()->count()) {
     tabs::TabInterface* tab =
         tab_strip_model()->GetTabAtIndex(drop_index.index);
-    TabCollectionNode* node = root_node()->GetNodeForHandle(tab->GetHandle());
-    views::View* target_view = node->view();
+    views::View* target_view = GetTabViewAt(drop_index.index);
+    if (!target_view) {
+      return GetBoundsInScreen().origin();
+    }
 
     // In the expanded view, pinned and split tabs will have an arrow pointing
     // down at the tab. We don't support dropping a tab in the middle of a
@@ -561,20 +672,11 @@ gfx::Point VerticalTabStripRegionView::GetLinkDropArrowPosition(
       target_y = target_view->GetBoundsInScreen().CenterPoint().y();
     } else {
       // Otherwise, we are pointing at the slot before the tab.
-      if (drop_index.group_inclusion ==
-              BrowserRootView::DropIndex::GroupInclusion::kDontIncludeInGroup &&
-          tab->GetGroup().has_value() &&
-          tab_strip_model()
-                  ->group_model()
-                  ->GetTabGroup(tab->GetGroup().value())
-                  ->GetFirstTab() == tab) {
+      if (IsDropBeforeGroupHeader(drop_index, tab)) {
         // Drop before the group header.
-        TabCollectionNode* group_node = root_node()->GetNodeForHandle(
-            tab_strip_model()
-                ->group_model()
-                ->GetTabGroup(tab->GetGroup().value())
-                ->GetCollectionHandle());
-        target_y = group_node->view()->GetBoundsInScreen().y();
+        views::View* header_view = GetGroupHeaderView(tab->GetGroup().value());
+        target_y =
+            (header_view ? header_view : target_view)->GetBoundsInScreen().y();
       } else {
         target_y = target_view->GetBoundsInScreen().y();
       }
@@ -602,11 +704,13 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
   tab_strip_view()->SetIsAnimatingSize(!done_resizing);
   if (!starting_width_on_resize_.has_value()) {
     starting_width_on_resize_ = width();
+    state_controller_->SetIsResizing(true);
   }
   bool previously_collapsed = target_collapse_state_.collapsed;
   const int proposed_width = starting_width_on_resize_.value() + resize_amount;
   if (done_resizing) {
     starting_width_on_resize_ = std::nullopt;
+    state_controller_->SetIsResizing(false);
   }
 
   tabs::VerticalTabStripState new_state;
@@ -670,6 +774,12 @@ bool VerticalTabStripRegionView::IsCollapsing() {
 
 void VerticalTabStripRegionView::RequestCollapse(bool collapse) {
   target_collapse_state_.collapsed = collapse;
+  if (collapse) {
+    suppress_expand_on_hover_ = IsCollapseButtonHovered();
+    ResetExpandOnHoverTimers();
+  } else {
+    suppress_expand_on_hover_ = false;
+  }
   // Do not trigger the animation before tab_strip_view() is set, as the region
   // view only subscribes to animation updates once tab_strip_view() has been
   // attached. target_collapse_state_ is still set so that when
@@ -684,7 +794,21 @@ void VerticalTabStripRegionView::RequestCollapse(bool collapse) {
       ->Start(TabStripAnimations::kVerticalTabStrip, motion);
 }
 
+void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+  if (organizer_panel_show_percent_ == percent) {
+    return;
+  }
+  organizer_panel_show_percent_ = percent;
+  InvalidateLayout(/*avoid_propagate_during_layout=*/true);
+}
 
+void VerticalTabStripRegionView::UpdatePanelClips() {
+  auto* const bg = background()->AsA<CustomCornersBackground>();
+  if (organizer_panel_view_) {
+    bg->ClipViewToBackground(organizer_panel_view_);
+  }
+  bg->ClipViewToBackground(content_area_view_);
+}
 
 VerticalTabStripRegionView::RegionViewFocusListener::RegionViewFocusListener(
     VerticalTabStripRegionView* region_view)
@@ -713,17 +837,25 @@ void VerticalTabStripRegionView::ClickEventHandler::OnMouseEvent(
   }
 }
 
-void VerticalTabStripRegionView::OnTabStripViewSet() {
-  tab_strip_view()->SetProperty(
+void VerticalTabStripRegionView::AddTabStripView(
+    std::unique_ptr<views::View> view) {
+  view->SetProperty(
       views::kFlexBehaviorKey,
       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
                                views::MaximumFlexSizeRule::kPreferred));
-  tab_strip_view()->SetProperty(
+  view->SetProperty(
       views::kMarginsKey,
       gfx::Insets::VH(
           GetLayoutConstant(
               LayoutConstant::kVerticalTabStripCollapsedVerticalPadding),
           0));
+
+  views::View* const content_parent =
+      content_area_view_ ? content_area_view_.get() : this;
+  std::optional<size_t> separator_index =
+      content_parent->GetIndexOf(top_button_separator_);
+  CHECK(separator_index.has_value());
+  content_parent->AddChildViewAt(std::move(view), separator_index.value() + 1);
 
   // Pre-set the animation values to the appropriate state.
   auto* const animation_controller =
@@ -744,20 +876,17 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
               &VerticalTabStripRegionView::OnExpandOnHoverEnabledChanged,
               base::Unretained(this)));
 
-  std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
-  CHECK(separator_index.has_value());
-  ReorderChildView(tab_strip_view(), separator_index.value() + 1);
-
   OnCollapseStateChanged(state_controller_->GetCollapseState());
 }
 
-void VerticalTabStripRegionView::OnTabStripViewWillClear() {
+std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
+    views::View* view) {
   on_animation_update_subscription_.reset();
   expand_on_hover_enabled_changed_subscription_.reset();
   omnibox_tab_helper_observation_.Reset();
-
   ResetExpandOnHoverTimers();
   is_expanded_on_hover_ = false;
+  return BaseTabStripRegionView::RemoveTabStripView(view);
 }
 
 void VerticalTabStripRegionView::OnCollapseStateChanged(
@@ -802,14 +931,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
   }
 }
 
-void VerticalTabStripRegionView::UpdateColors() {
-  top_button_separator_->SetColorId(IsFrameActive()
-                                        ? kColorTabDividerFrameActive
-                                        : kColorTabDividerFrameInactive);
-}
-
-bool VerticalTabStripRegionView::IsFrameActive() const {
-  return GetWidget() ? GetWidget()->ShouldPaintAsActive() : true;
+bool VerticalTabStripRegionView::IsCollapseButtonHovered() const {
+  return SafeInvoke(top_button_container_.get())
+      .Then(&VerticalTabStripTopContainer::GetCollapseButton)
+      .Then(&views::View::IsMouseHovered)
+      .value_or(false);
 }
 
 gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
@@ -820,7 +946,8 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
   tab_strip_draggable_bounds.set_height(
       GetBoundsInScreen().bottom() -
       bottom_button_container_->GetMinimumSize().height() -
-      flex_layout_->interior_margin().height() -
+      GetLayoutConstant(
+          LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding) -
       tab_strip_draggable_bounds.y());
   return tab_strip_draggable_bounds;
 }
@@ -841,6 +968,11 @@ void VerticalTabStripRegionView::UpdateExpandOnHoverState(
     is_expanded_on_hover_ = false;
     return;
   }
+
+  if (suppress_expand_on_hover_ && !IsCollapseButtonHovered()) {
+    suppress_expand_on_hover_ = false;
+  }
+
   // If the force collapse lock is held, collapse the tab strip.
   if (force_collapse_lock_count_ > 0) {
     if (is_expanded_on_hover_) {
@@ -867,7 +999,7 @@ void VerticalTabStripRegionView::UpdateExpandOnHoverState(
   // hover state or exit it if already expanded. We evaluate this after the
   // locks because IsFrameActive can also return false when a WebUI bubble is
   // open.
-  if (!IsFrameActive()) {
+  if (GetWidget() && !GetWidget()->ShouldPaintAsActive()) {
     if (is_expanded_on_hover_) {
       AnimateExpandOnHover(/*expand=*/false);
     }
@@ -875,6 +1007,7 @@ void VerticalTabStripRegionView::UpdateExpandOnHoverState(
   }
 
   const bool should_expand =
+      !suppress_expand_on_hover_ &&
       state_controller_->IsExpandOnHoverEnabled() &&
       (hovered.value_or(IsMouseHovered()) ||
        (GetFocusManager() && Contains(GetFocusManager()->GetFocusedView())));

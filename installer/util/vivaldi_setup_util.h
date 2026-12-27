@@ -6,7 +6,7 @@
 #include "base/files/file_path.h"
 #include "base/version.h"
 #include "base/win/windows_types.h"
-#include "chrome/installer/util/util_constants.h"
+#include "installer/mini_installer/util/util_constants.h"
 
 #include "installer/util/vivaldi_install_constants.h"
 #include "installer/util/vivaldi_install_util.h"

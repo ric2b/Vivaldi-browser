@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -20,7 +21,6 @@
 #include "components/skills/proto/skill.pb.h"
 #include "components/skills/public/skills_types.h"
 #include "components/sync/protocol/skill_specifics.pb.h"
-#include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 
 namespace syncer {
 class DataTypeControllerDelegate;
@@ -91,6 +91,9 @@ class SkillsService : public KeyedService {
     // Called when the service status is changed.
     virtual void OnStatusChanged() {}
 
+    // Called when the skills enablement status is changed.
+    virtual void OnSkillsEnabledChanged(bool enabled) {}
+
     // Called when the service has completed a download of 1P skills. Receives
     // new data or nullptr if data has not changed.
     virtual void OnDiscoverySkillsUpdated(
@@ -141,7 +144,8 @@ class SkillsService : public KeyedService {
       std::string_view description,
       base::Time creation_time,
       base::Time last_update_time,
-      sync_pb::SkillSource source) = 0;
+      sync_pb::SkillSource source,
+      bool enabled = true) = 0;
 
   // Updates an existing skill locally. Returns a skill if exists, nullptr
   // otherwise.
@@ -161,6 +165,11 @@ class SkillsService : public KeyedService {
   // Returns a const reference to the currently loaded skills. Returns an empty
   // list if the service is not in kReady state.
   virtual const std::vector<std::unique_ptr<Skill>>& GetSkills() const = 0;
+
+  // Returns a const reference to skills provided by registered SkillsProviders
+  // (e.g. enterprise policy skills), separate from sync-managed user skills.
+  virtual const std::unordered_map<std::string, std::unique_ptr<Skill>>&
+  GetProvidedSkills() const = 0;
 
   // Returns a const reference to the currently loaded 1p skills. If skills have
   // not been loaded yet, returns an empty list. The service does not have to be

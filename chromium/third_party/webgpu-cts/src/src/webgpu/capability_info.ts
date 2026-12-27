@@ -371,6 +371,7 @@ export const kVertexFormatInfo: {
   // 32 bit packed
   'unorm10-10-10-2': [           'packed',  'unorm',                4,          4, 'vec4<f32>'],
   'unorm8x4-bgra':   [           'packed',  'unorm',                4,          4, 'vec4<f32>'],
+  'snorm10-10-10-2': [           'packed',  'snorm',                4,          4, 'vec4<f32>'],
 } as const);
 /** List of all GPUVertexFormat values. */
 export const kVertexFormats = keysOf(kVertexFormatInfo);
@@ -971,8 +972,8 @@ export const kFeatureNameInfo: {
   'primitive-index':                    {},
   'texture-component-swizzle':          {},
   'subgroup-size-control':              {},
-  ['atomic-vec2u-min-max' as GPUFeatureName]: {},
-  ['texture-compression-unaligned' as GPUFeatureName]: {},
+  'atomic-vec2u-min-max':               {},
+  'texture-compression-unaligned':      {},
 };
 /** List of all GPUFeatureName values. */
 export const kFeatureNames = keysOf(kFeatureNameInfo);
@@ -991,7 +992,9 @@ export const kKnownWGSLLanguageFeatures = [
   'linear_indexing',
   'texture_formats_tier1',
   'immediate_address_space',
+  'fragment_depth',
   'buffer_view',
+  // This list should be kept in sync with .eslintrc.cjs.
 ] as const;
 
 export type WGSLLanguageFeature = (typeof kKnownWGSLLanguageFeatures)[number];

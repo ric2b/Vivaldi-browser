@@ -47,6 +47,11 @@
       },
     },
   },
+  'android_extra_verbosity': {
+    'android_args': [
+      '-v',
+    ],
+  },
   'blink_tests_write_run_histories': {
     'args': [
       '--write-run-histories-to=${ISOLATED_OUTDIR}/run_histories.json',
@@ -155,6 +160,9 @@
         'pool': 'chromium.tests',
       },
     },
+  },
+  'ci_only': {
+    'ci_only': True,
   },
   'crosier-no-arc': {
     'args': [
@@ -412,7 +420,7 @@
     'swarming': {
       'dimensions': {
         'device_type': 's5e9945',
-        'device_os': 'UP1A.231005.007',
+        'device_os': 'AP3A.240905.015.A2',
         'device_os_type': 'user',
         'os': 'Android',
         'pool': 'chromium.tests.gpu',
@@ -443,14 +451,35 @@
       },
     },
   },
-  'ios_runtime_cache_18_2': {
+  'ios_runtime_cache_18_5': {
     'swarming': {
       'named_caches': [
         {
-          'name': 'runtime_ios_18_2',
-          'path': 'Runtime-ios-18.2',
+          'name': 'runtime_ios_18_5',
+          'path': 'Runtime-ios-18.5',
         },
       ],
+    },
+  },
+  'legacy_gpu_vulkan_pixel_skia_gold_test_args': {
+    'args': [
+      '--extra-browser-args=--use-vulkan=native --disable-vulkan-fallback-to-gl-for-testing --enable-features=Vulkan --use-gl=angle --use-angle=gl --use-cmd-decoder=passthrough',
+    ],
+  },
+  'legacy_gpu_webgl2_conformance_shards': {
+    'swarming': {
+      'shards': 5,
+    },
+  },
+  'legacy_gpu_webgl_conformance_shards': {
+    'swarming': {
+      'shards': 2,
+    },
+    'android_swarming': {
+      'shards': 6,
+    },
+    'chromeos_swarming': {
+      'shards': 6,
     },
   },
   'limited_capacity_bot': {
@@ -464,6 +493,14 @@
     'swarming': {
       'dimensions': {
         'os': 'Ubuntu-22.04',
+      },
+    },
+  },
+  'linux-ubuntu': {
+    'fail_if_unused': False,
+    'swarming': {
+      'dimensions': {
+        'os': 'Ubuntu',
       },
     },
   },
@@ -515,6 +552,21 @@
       },
     },
   },
+  'linux_gpu_high_tier_ai_wpt_dimensions': {
+    'swarming': {
+      'dimensions': {
+        'gpu': '10de|1002|8086:4680|8086:a780|8086:a7a0',
+      },
+    },
+  },
+  'linux_gpu_high_tier_gemma4_ai_wpt_dimensions': {
+    'fail_if_unused': False,
+    'swarming': {
+      'dimensions': {
+        'gpu': '10de|1002',
+      },
+    },
+  },
   'linux_intel_uhd_630_experimental': {
     'fail_if_unused': False,
     'swarming': {
@@ -555,8 +607,8 @@
     'swarming': {
       'dimensions': {
         'display_server': 'x11',
-        'gpu': '10de:2184-535.183.01',
-        'os': 'Ubuntu-22.04',
+        'gpu': '10de:2184-595.91.07',
+        'os': 'Ubuntu-24.04',
         'pool': 'chromium.tests.gpu',
       },
     },
@@ -586,14 +638,6 @@
   'long_skylab_timeout': {
     'skylab': {
       'timeout_sec': 10800,
-    },
-  },
-  'mac_14_x64': {
-    'swarming': {
-      'dimensions': {
-        'cpu': 'x86-64',
-        'os': 'Mac-14',
-      },
     },
   },
   'mac_15_x64': {
@@ -676,7 +720,7 @@
     'swarming': {
       'dimensions': {
         'cpu': 'arm64',
-        'os': 'Mac-15|Mac-26',
+        'os': 'Mac-26',
       },
     },
   },
@@ -759,7 +803,7 @@
         {
           'cipd_package': 'infra/tools/mac_toolchain/${platform}',
           'location': '.',
-          'revision': 'git_revision:07e67ff89ff11ed0e3071867ed6bb49319a91b05',
+          'revision': 'git_revision:ed58ac9443fe1754e84d596bdaf9961cbaa6e85b',
         },
       ],
     },
@@ -776,6 +820,11 @@
     'fail_if_unused': False,
     'args': [
       '--do-not-store-tombstones',
+    ],
+  },
+  'no_xvfb_for_real_hardware': {
+    'linux_args': [
+      '$$MAGIC_SUBSTITUTION_GPUNoXvfbForRealHardware',
     ],
   },
   'non-gce': {
@@ -876,6 +925,9 @@
     'args': [
       '--use-simulator-cache',
     ],
+  },
+  'use_isolated_scripts_api': {
+    'use_isolated_scripts_api': True,
   },
   'vaapi_unittest_args': {
     'args': [
@@ -1079,6 +1131,14 @@
       },
     },
   },
+  'win_gpu_gemma4_ai_wpt_dimensions': {
+    'fail_if_unused': False,
+    'swarming': {
+      'dimensions': {
+        'gpu': '10de',
+      },
+    },
+  },
   'x64_ai_wpt_shards': {
     'swarming': {
       'shards': 8,
@@ -1092,15 +1152,15 @@
       },
     },
   },
-  'xcode_26_main': {
+  'xcode_27_main': {
     'args': [
       '--xcode-build-version',
-      '17f42',
+      '27a266a',
     ],
     'swarming': {
       'named_caches': [
         {
-          'name': 'xcode_ios_17f42',
+          'name': 'xcode_ios_27a266a',
           'path': 'Xcode.app',
         },
       ],

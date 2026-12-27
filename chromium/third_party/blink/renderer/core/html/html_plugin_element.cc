@@ -161,17 +161,18 @@ void HTMLPlugInElement::SetPersistedPlugin(WebPluginContainerImpl* plugin) {
     return;
   if (persisted_plugin_) {
     persisted_plugin_->Hide();
-    DisposePluginSoon(persisted_plugin_.Release());
+    persisted_plugin_.Release()->Dispose();
   }
   persisted_plugin_ = plugin;
 }
 
 void HTMLPlugInElement::SetFocused(bool focused,
-                                   mojom::blink::FocusType focus_type) {
+                                   mojom::blink::FocusType focus_type,
+                                   BlurEventBehavior blur_event_behavior) {
   WebPluginContainerImpl* plugin = OwnedPlugin();
   if (plugin)
     plugin->SetFocused(focused, focus_type);
-  HTMLFrameOwnerElement::SetFocused(focused, focus_type);
+  HTMLFrameOwnerElement::SetFocused(focused, focus_type, blur_event_behavior);
 }
 
 bool HTMLPlugInElement::CanProcessDrag() const {
@@ -214,7 +215,6 @@ void HTMLPlugInElement::AttachLayoutTree(AttachContext& context) {
     // If we don't have a layoutObject we have to dispose of any plugins
     // which we persisted over a reattach.
     if (persisted_plugin_) {
-      HTMLFrameOwnerElement::PluginDisposeSuspendScope suspend_plugin_dispose;
       SetPersistedPlugin(nullptr);
     }
     return;

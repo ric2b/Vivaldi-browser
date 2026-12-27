@@ -12,12 +12,15 @@ import * as Root from '../../core/root/root.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as TextUtils from '../../core/text_utils/text_utils.js';
 import * as Protocol from '../../generated/protocol.js';
-import {describeWithEnvironment, expectConsoleLogs} from '../../testing/EnvironmentHelpers.js';
+import {expectConsoleLogs} from '../../testing/EnvironmentHelpers.js';
 import {TestPlugin} from '../../testing/LanguagePluginHelpers.js';
+import {setupLocaleHooks} from '../../testing/LocaleHelpers.js';
 import type {MockCDPConnection} from '../../testing/MockCDPConnection.js';
 import {MockDebuggerBackend} from '../../testing/MockScopeChain.js';
 import {createFileSystemFileForPersistenceTests} from '../../testing/PersistenceHelpers.js';
 import {getInitializedResourceTreeModel, mockResourceTree} from '../../testing/ResourceTreeHelpers.js';
+import {setupRuntimeHooks} from '../../testing/RuntimeHelpers.js';
+import {setupSettingsHooks} from '../../testing/SettingsHelpers.js';
 import {encodeSourceMap} from '../../testing/SourceMapEncoder.js';
 import {setupPageResourceLoaderForSourceMap} from '../../testing/SourceMapHelpers.js';
 import {
@@ -25,12 +28,16 @@ import {
 } from '../../testing/UISourceCodeHelpers.js';
 import type * as Bindings from '../bindings/bindings.js';
 import * as Breakpoints from '../breakpoints/breakpoints.js';
+import * as Formatter from '../formatter/formatter.js';
 import * as Persistence from '../persistence/persistence.js';
 import * as Workspace from '../workspace/workspace.js';
 
 const {urlString} = Platform.DevToolsPath;
 
-describeWithEnvironment('BreakpointManager', () => {
+describe('BreakpointManager', () => {
+  setupLocaleHooks();
+  setupSettingsHooks();
+  setupRuntimeHooks();
   const URL_HTML = urlString`http://site/index.html`;
   const INLINE_SCRIPT_START = 41;
   const BREAKPOINT_SCRIPT_LINE = 1;
@@ -113,6 +120,7 @@ describeWithEnvironment('BreakpointManager', () => {
     mockResourceTree(backend.cdpConnection);
     await getInitializedResourceTreeModel(target);
 
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     breakpointManager = Breakpoints.BreakpointManager.BreakpointManager.instance({
       forceNew: true,
       targetManager,
@@ -123,7 +131,7 @@ describeWithEnvironment('BreakpointManager', () => {
   });
 
   afterEach(() => {
-    Root.Runtime.experiments.disableForTest(Root.ExperimentNames.ExperimentName.INSTRUMENTATION_BREAKPOINTS);
+    Formatter.FormatterWorkerPool.FormatterWorkerPool.removeInstance();
     Root.DevToolsContext.setGlobalInstance(null);
   });
 
@@ -820,6 +828,7 @@ describeWithEnvironment('BreakpointManager', () => {
       isLogpoint: false,
     }];
     backend.universe.settings.createLocalSetting('breakpoints', breakpoints).set(breakpoints);
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     Breakpoints.BreakpointManager.BreakpointManager.instance(
         {forceNew: true, targetManager, workspace, debuggerWorkspaceBinding, settings: backend.universe.settings});
 
@@ -857,6 +866,7 @@ describeWithEnvironment('BreakpointManager', () => {
       }],
     }];
     backend.universe.settings.createLocalSetting('breakpoints', breakpoints).set(breakpoints);
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     Breakpoints.BreakpointManager.BreakpointManager.instance(
         {forceNew: true, targetManager, workspace, debuggerWorkspaceBinding, settings: backend.universe.settings});
 
@@ -881,6 +891,7 @@ describeWithEnvironment('BreakpointManager', () => {
     assert.exists(debuggerModel);
     const breakpoints: Breakpoints.BreakpointManager.BreakpointStorageState[] = [];
     const setting = backend.universe.settings.createLocalSetting('breakpoints', breakpoints);
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     Breakpoints.BreakpointManager.BreakpointManager.instance({
       forceNew: true,
       targetManager,
@@ -975,6 +986,7 @@ describeWithEnvironment('BreakpointManager', () => {
       const setting = backend.universe.settings.createLocalSetting('breakpoints', breakpoints);
       setting.set(breakpoints);
       // Create the breakpoint manager, request placing on the two latest breakpoints in the backend.
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       Breakpoints.BreakpointManager.BreakpointManager.instance({
         forceNew: true,
         targetManager,
@@ -993,6 +1005,7 @@ describeWithEnvironment('BreakpointManager', () => {
   describe('with instrumentation breakpoints turned on', () => {
     beforeEach(() => {
       Root.Runtime.experiments.enableForTest(Root.ExperimentNames.ExperimentName.INSTRUMENTATION_BREAKPOINTS);
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       breakpointManager = Breakpoints.BreakpointManager.BreakpointManager.instance({
         forceNew: true,
         targetManager,
@@ -1594,6 +1607,7 @@ describeWithEnvironment('BreakpointManager', () => {
     });
 
     it('can move breakpoints to network files that are set in matching file system files', async () => {
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       Persistence.Persistence.PersistenceImpl.instance({forceNew: true, workspace, breakpointManager});
       const fileName = Common.ParsedURL.ParsedURL.extractName(scriptDescription.url);
 
@@ -1604,7 +1618,9 @@ describeWithEnvironment('BreakpointManager', () => {
     });
 
     it('can move breakpoints to network files that are set in override files', async () => {
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       Persistence.Persistence.PersistenceImpl.instance({forceNew: true, workspace, breakpointManager});
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance({forceNew: true, workspace});
 
       const fileSystemPath = urlString`file://path/to/overrides`;
@@ -1670,7 +1686,9 @@ describeWithEnvironment('BreakpointManager', () => {
     const resolvedBreakpointLine = 1;
 
     const persistence =
+        // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
         Persistence.Persistence.PersistenceImpl.instance({forceNew: true, workspace, breakpointManager});
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance({forceNew: true, workspace});
 
     // Create a file system project and source code.
@@ -1720,7 +1738,9 @@ describeWithEnvironment('BreakpointManager', () => {
   it('Breakpoints are set only into network project', async () => {
     const breakpointLine = 0;
     const persistence =
+        // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
         Persistence.Persistence.PersistenceImpl.instance({forceNew: true, workspace, breakpointManager});
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance({forceNew: true, workspace});
 
     // Create a file system project and source code.
@@ -1770,54 +1790,6 @@ describeWithEnvironment('BreakpointManager', () => {
     // Expect that the breakpoint is only added to the network UI source code.
     assert.strictEqual(breakpoint, addedBreakpoint);
     assert.deepEqual(Array.from(breakpoint.getUiSourceCodes()), [uiSourceCode]);
-  });
-
-  it('updates a breakpoint after live editing the underlying script', async () => {
-    const scriptInfo = {url: URL, content: 'console.log(\'hello\');'};
-    const script = await backend.addScript(target, scriptInfo, null);
-
-    const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel);
-    assert.exists(debuggerModel);
-
-    void backend.responderToBreakpointByUrlRequest(URL, 0)({
-      breakpointId: 'BREAK_ID' as Protocol.Debugger.BreakpointId,
-      locations: [{
-        scriptId: script.scriptId,
-        lineNumber: 0,
-        columnNumber: 0,
-      }],
-    });
-
-    backend.cdpConnection.setSuccessHandler('Debugger.setScriptSource',
-                                            () => ({status: Protocol.Debugger.SetScriptSourceResponseStatus.Ok}));
-
-    const uiSourceCode = await uiSourceCodeFromScript(debuggerModel, script);
-    assert.exists(uiSourceCode);
-
-    // Set the breakpoint on the front-end/model side.
-    const breakpoint = await breakpointManager.setBreakpoint(uiSourceCode, 0, 0, ...DEFAULT_BREAKPOINT);
-    assert.exists(breakpoint);
-
-    // Wait for the breakpoint to be set in the backend.
-    await breakpoint.refreshInDebugger();
-
-    // Simulate live editing. We do this from the UISourceCode instead of the `Script`
-    // so the `ResourceScriptFile` updates the LiveLocation of the `ModelBreakpoint`
-    // (which in turn updates the UILocation on the breakpoint).
-    uiSourceCode.setWorkingCopy('\n\nconsole.log(\'hello\');');
-    uiSourceCode.commitWorkingCopy();
-
-    // Note that `UISourceCode` does not actually track how a breakpoint moves. This
-    // is normally done by CodeMirror + DebuggerPlugin. This means even though the
-    // console.log moves two lines down, we still try to reset the breakpoint on line 0.
-    await backend.responderToBreakpointByUrlRequest(URL, 0)({
-      breakpointId: 'BREAK_ID' as Protocol.Debugger.BreakpointId,
-      locations: [{
-        scriptId: script.scriptId,
-        lineNumber: 0,
-        columnNumber: 0,
-      }],
-    });
   });
 
   describe('can correctly set breakpoints for all pre-registered targets', () => {

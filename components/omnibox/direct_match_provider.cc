@@ -37,7 +37,7 @@
 #include "vivaldi/prefs/vivaldi_gen_prefs.h"
 
 DirectMatchProvider::DirectMatchProvider(AutocompleteProviderClient* client)
-    : AutocompleteProvider(AutocompleteProvider::TYPE_DIRECT_MATCH),
+    : AutocompleteProvider(AutocompleteProvider::Type::kDirectMatch),
       client_(client),
       direct_match_service_(client ? client_->GetDirectMatchService()
                                    : nullptr) {}
@@ -69,7 +69,7 @@ DirectMatchProvider::~DirectMatchProvider() = default;
 
 AutocompleteMatch DirectMatchToAutocompleteMatch(
     const direct_match::DirectMatchService::DirectMatchUnit& direct_match,
-    AutocompleteMatchType::Type type,
+    AutocompleteMatch::Type type,
     int relevance,
 
     AutocompleteProvider* provider,
@@ -161,7 +161,7 @@ void DirectMatchProvider::StartDirectMatchSearch(
       CalculateDirectMatchRelevance(*unit_found, &dm_match_pos, dm_boost);
 
   AutocompleteMatch match = DirectMatchToAutocompleteMatch(
-      *unit_found, AutocompleteMatchType::DIRECT_MATCH, relevance, this,
+      *unit_found, AutocompleteMatch::Type::kDirectMatch, relevance, this,
       client_->GetSchemeClassifier(), input);
   if (match.relevance > 0) {
     match.boosted = dm_boost;

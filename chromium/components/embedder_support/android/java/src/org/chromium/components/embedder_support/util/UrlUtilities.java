@@ -132,8 +132,26 @@ public class UrlUtilities {
     }
 
     /**
-     * @param url A URL.
+     * Returns whether the URL's scheme is for a chrome page.
      *
+     * @param gurl A GURL.
+     */
+    public static boolean isChromeScheme(@Nullable GURL gurl) {
+        return gurl != null && isChromeScheme(gurl.getScheme());
+    }
+
+    /**
+     * Returns whether the scheme represented by the given string is for a chrome page.
+     *
+     * @param scheme A scheme string.
+     */
+    public static boolean isChromeScheme(@Nullable String scheme) {
+        return UrlConstants.CHROME_SCHEME.equalsIgnoreCase(scheme)
+                || UrlConstants.CHROME_NATIVE_SCHEME.equalsIgnoreCase(scheme);
+    }
+
+    /**
+     * @param url A URL.
      * @return Whether the URL's scheme is HTTP or HTTPS.
      */
     public static boolean isHttpOrHttps(GURL url) {
@@ -350,7 +368,7 @@ public class UrlUtilities {
 
     /**
      * Returns whether the url matches an NTP URL exactly. This is used to support features showing
-     * the omnibox before native is loaded. Prefer using {@see #isNtpUrl(GURL gurl)} when native is
+     * the omnibox before native is loaded. Prefer using {@link #isNtpUrl(GURL gurl)} when native is
      * loaded.
      *
      * @param url The current URL to compare.

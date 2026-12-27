@@ -10,6 +10,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -21,14 +22,16 @@
 #include "chrome/browser/enterprise/connectors/test/fake_content_analysis_delegate.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/safe_browsing/cloud_content_scanning/deep_scanning_utils.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
 #include "chrome/browser/ui/webui/chrome_web_contents_handler.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "components/download/public/common/mock_download_item.h"
 #include "components/enterprise/common/proto/connectors.pb.h"
+#include "components/enterprise/connectors/core/features.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -240,7 +243,7 @@ class ContentAnalysisDialogBehaviorBrowserTest
         browser()->GetProfile(), delegate,
         std::make_unique<ChromeWebContentsHandler>());
     gfx::NativeView parent_view =
-        browser()->tab_strip_model()->GetActiveWebContents()->GetNativeView();
+        browser()->GetTabStripModel()->GetActiveWebContents()->GetNativeView();
     view_ = view.get();
     view_tracker_.SetView(view_);
 
@@ -371,6 +374,23 @@ class ContentAnalysisDialogCancelPendingScanBrowserTest
 
  private:
   base::HistogramTester histograms_;
+};
+
+// Same flow as above, but with the non-blocking cancellation path enabled. In
+// that mode ContentAnalysisDelegate::Cancel() signals the FileOpeningJob
+// straight away instead of leaving teardown to join it on the UI thread.
+class ContentAnalysisDialogNonBlockingCancelBrowserTest
+    : public ContentAnalysisDialogCancelPendingScanBrowserTest {
+ public:
+  ContentAnalysisDialogNonBlockingCancelBrowserTest() {
+    scoped_feature_list_.InitWithFeatures(
+        {enterprise_connectors::kEnableCancelUploadOnContentAnalysis,
+         enterprise_connectors::kNonBlockingFileOpeningJobCancel},
+        {});
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 // Tests the behavior of the dialog in the following ways:
@@ -622,7 +642,7 @@ IN_PROC_BROWSER_TEST_P(ContentAnalysisDialogBehaviorBrowserTest, Test) {
       enterprise_connectors::AnalysisConnector::FILE_ATTACHED));
 
   ContentAnalysisDelegate::CreateForWebContents(
-      browser()->tab_strip_model()->GetActiveWebContents(), std::move(data),
+      browser()->GetTabStripModel()->GetActiveWebContents(), std::move(data),
       base::BindOnce(
           [](bool* called, const ContentAnalysisDelegate::Data& data,
              ContentAnalysisDelegate::Result& result) { *called = true; },
@@ -715,12 +735,59 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogCancelPendingScanBrowserTest,
       enterprise_connectors::AnalysisConnector::FILE_ATTACHED));
 
   ContentAnalysisDelegate::CreateForWebContents(
-      browser()->tab_strip_model()->GetActiveWebContents(), std::move(data),
+      browser()->GetTabStripModel()->GetActiveWebContents(), std::move(data),
       base::BindOnce(
           [](bool* called, const ContentAnalysisDelegate::Data& data,
              ContentAnalysisDelegate::Result& result) {
             for (bool paths_result : result.paths_results)
               ASSERT_FALSE(paths_result);
+            *called = true;
+          },
+          &called),
+      DeepScanAccessPoint::UPLOAD);
+  run_loop.Run();
+  EXPECT_TRUE(called);
+
+  ValidateMetrics();
+}
+
+// Cancelling with kNonBlockingFileOpeningJobCancel enabled must reach
+// FilesRequestHandler::StopFileWork() and still produce the same user visible
+// outcome: the dialog closes, the content is rejected, and the cancellation
+// metrics are recorded.
+IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogNonBlockingCancelBrowserTest,
+                       Test) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+
+  enterprise_connectors::test::SetAnalysisConnector(
+      browser()->GetProfile()->GetPrefs(), FILE_ATTACHED, kBlockingScansForDlp);
+  SetStatusCallbackResponse(
+      safe_browsing::SimpleContentAnalysisResponseForTesting(
+          /*dlp_success=*/true, /*malware_success=*/std::nullopt,
+          /*has_custom_rule_message=*/false));
+
+  test::FakeContentAnalysisDelegate::SetResponseDelay(kSmallDelay);
+  SetUpUnresponsiveDelegate();
+
+  bool called = false;
+  base::RunLoop run_loop;
+  SetQuitClosure(run_loop.QuitClosure());
+
+  ContentAnalysisDelegate::Data data;
+  CreateFilesForTest({"foo.doc", "bar.doc", "baz.doc"},
+                     {"random", "file", "contents"}, &data);
+  ASSERT_TRUE(ContentAnalysisDelegate::IsEnabled(
+      browser()->GetProfile(), GURL(kTestUrl), &data,
+      enterprise_connectors::AnalysisConnector::FILE_ATTACHED));
+
+  ContentAnalysisDelegate::CreateForWebContents(
+      browser()->GetTabStripModel()->GetActiveWebContents(), std::move(data),
+      base::BindOnce(
+          [](bool* called, const ContentAnalysisDelegate::Data& data,
+             ContentAnalysisDelegate::Result& result) {
+            for (bool paths_result : result.paths_results) {
+              ASSERT_FALSE(paths_result);
+            }
             *called = true;
           },
           &called),
@@ -765,7 +832,7 @@ IN_PROC_BROWSER_TEST_P(ContentAnalysisDialogWarningBrowserTest, Test) {
       enterprise_connectors::AnalysisConnector::FILE_ATTACHED));
 
   ContentAnalysisDelegate::CreateForWebContents(
-      browser()->tab_strip_model()->GetActiveWebContents(), std::move(data),
+      browser()->GetTabStripModel()->GetActiveWebContents(), std::move(data),
       base::BindOnce(
           [](bool* called, bool user_bypasses_warning,
              const ContentAnalysisDelegate::Data& data,
@@ -823,7 +890,7 @@ IN_PROC_BROWSER_TEST_P(ContentAnalysisDialogAppearanceBrowserTest, Test) {
       enterprise_connectors::AnalysisConnector::FILE_ATTACHED));
 
   ContentAnalysisDelegate::CreateForWebContents(
-      browser()->tab_strip_model()->GetActiveWebContents(), std::move(data),
+      browser()->GetTabStripModel()->GetActiveWebContents(), std::move(data),
       base::BindLambdaForTesting(
           [this, &called](const ContentAnalysisDelegate::Data& data,
                           ContentAnalysisDelegate::Result& result) {
@@ -884,7 +951,7 @@ IN_PROC_BROWSER_TEST_P(ContentAnalysisDialogCustomMessageBrowserTest, Test) {
       enterprise_connectors::AnalysisConnector::FILE_ATTACHED));
 
   ContentAnalysisDelegate::CreateForWebContents(
-      browser()->tab_strip_model()->GetActiveWebContents(), std::move(data),
+      browser()->GetTabStripModel()->GetActiveWebContents(), std::move(data),
       base::BindLambdaForTesting(
           [this, &called](const ContentAnalysisDelegate::Data& data,
                           ContentAnalysisDelegate::Result& result) {
@@ -1021,7 +1088,7 @@ class ContentAnalysisDialogPlainTests : public InProcessBrowserTest {
     // let it be deleted by the constrained_window code.
     return new ContentAnalysisDialogController(
         std::move(delegate), true,
-        browser()->tab_strip_model()->GetActiveWebContents(),
+        browser()->GetTabStripModel()->GetActiveWebContents(),
         DeepScanAccessPoint::DOWNLOAD, 0, result);
   }
 
@@ -1354,7 +1421,7 @@ class ContentAnalysisDialogUiTest
     // let it be deleted by the constrained_window code.
     new ContentAnalysisDialogController(
         std::move(delegate), true,
-        browser()->tab_strip_model()->GetActiveWebContents(),
+        browser()->GetTabStripModel()->GetActiveWebContents(),
         DeepScanAccessPoint::DOWNLOAD, 1, final_result());
   }
 };
@@ -1409,7 +1476,7 @@ class ContentAnalysisDialogCustomRuleMessageUiTest
     // let it be deleted by the constrained_window code.
     new ContentAnalysisDialogController(
         std::move(delegate), true,
-        browser()->tab_strip_model()->GetActiveWebContents(),
+        browser()->GetTabStripModel()->GetActiveWebContents(),
         DeepScanAccessPoint::DOWNLOAD, 1, final_result());
   }
 
@@ -1487,7 +1554,7 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogDownloadObserverTest,
           /* discard_callback */ base::DoNothing(), &mock_download_item,
           ContentAnalysisResponse::Result::TriggeredRule::CustomRuleMessage(),
           u""),
-      true, browser()->tab_strip_model()->GetActiveWebContents(),
+      true, browser()->GetTabStripModel()->GetActiveWebContents(),
       DeepScanAccessPoint::DOWNLOAD, /* file_count */ 1,
       FinalContentAnalysisResult::WARNING, &mock_download_item);
 
@@ -1515,7 +1582,7 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogDownloadObserverTest,
           /* discard_callback */ base::DoNothing(), &mock_download_item,
           ContentAnalysisResponse::Result::TriggeredRule::CustomRuleMessage(),
           u""),
-      true, browser()->tab_strip_model()->GetActiveWebContents(),
+      true, browser()->GetTabStripModel()->GetActiveWebContents(),
       DeepScanAccessPoint::DOWNLOAD, /* file_count */ 1,
       FinalContentAnalysisResult::WARNING, &mock_download_item);
 
@@ -1552,7 +1619,7 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogDownloadObserverTest,
           /* discard_callback */ base::DoNothing(), mock_download_item.get(),
           ContentAnalysisResponse::Result::TriggeredRule::CustomRuleMessage(),
           u""),
-      true, browser()->tab_strip_model()->GetActiveWebContents(),
+      true, browser()->GetTabStripModel()->GetActiveWebContents(),
       DeepScanAccessPoint::DOWNLOAD, /* file_count */ 1,
       FinalContentAnalysisResult::WARNING, mock_download_item.get());
 
@@ -1591,7 +1658,7 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogCopyJustificationBrowserTest,
         return enterprise_connectors::test::FakeContentAnalysisDelegate::
             SuccessfulResponse({"dlp"});
       }),
-      "dm_token", browser()->tab_strip_model()->GetActiveWebContents(),
+      "dm_token", browser()->GetTabStripModel()->GetActiveWebContents(),
       std::move(data),
       base::BindLambdaForTesting(
           [&callback_called](
@@ -1606,7 +1673,7 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogCopyJustificationBrowserTest,
 
   auto* controller = enterprise_connectors::ContentAnalysisDialogDelegate::
       ShowForCopyJustification(
-          browser()->tab_strip_model()->GetActiveWebContents(),
+          browser()->GetTabStripModel()->GetActiveWebContents(),
           base::WrapUnique(delegate));
   base::WeakPtr<enterprise_connectors::ContentAnalysisDialogDelegate>
       active_dialog = controller->dialog_delegate_for_testing()->GetWeakPtr();
@@ -1647,7 +1714,7 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogCopyJustificationBrowserTest,
         return enterprise_connectors::test::FakeContentAnalysisDelegate::
             SuccessfulResponse({"dlp"});
       }),
-      "dm_token", browser()->tab_strip_model()->GetActiveWebContents(),
+      "dm_token", browser()->GetTabStripModel()->GetActiveWebContents(),
       std::move(data),
       base::BindLambdaForTesting(
           [&callback_called](
@@ -1661,7 +1728,7 @@ IN_PROC_BROWSER_TEST_F(ContentAnalysisDialogCopyJustificationBrowserTest,
 
   auto* controller = enterprise_connectors::ContentAnalysisDialogDelegate::
       ShowForCopyJustification(
-          browser()->tab_strip_model()->GetActiveWebContents(),
+          browser()->GetTabStripModel()->GetActiveWebContents(),
           base::WrapUnique(delegate));
   base::WeakPtr<enterprise_connectors::ContentAnalysisDialogDelegate>
       active_dialog = controller->dialog_delegate_for_testing()->GetWeakPtr();
@@ -1693,14 +1760,14 @@ class ContentAnalysisDialogCopyJustificationUiTest : public DialogBrowserTest {
     delegate_ = std::make_unique<MockDelegate>();
     delegate_->SetBypassRequiresJustification(true);
     ContentAnalysisDialogDelegate::ShowForCopyJustification(
-        browser()->tab_strip_model()->GetActiveWebContents(),
+        browser()->GetTabStripModel()->GetActiveWebContents(),
         std::move(delegate_));
   }
 
   void DismissUi() override {
     web_modal::WebContentsModalDialogManager* manager =
         web_modal::WebContentsModalDialogManager::FromWebContents(
-            browser()->tab_strip_model()->GetActiveWebContents());
+            browser()->GetTabStripModel()->GetActiveWebContents());
     if (manager) {
       manager->CloseAllDialogs();
     }

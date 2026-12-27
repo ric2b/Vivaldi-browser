@@ -90,7 +90,7 @@ class ComposeboxOmniboxClient final : public OmniboxClientIOS {
       TemplateURLRef::PostContent* post_content,
       WindowOpenDisposition disposition,
       ui::PageTransition transition,
-      AutocompleteMatchType::Type match_type,
+      omnibox::AutocompleteMatchType match_type,
       base::TimeTicks match_selection_timestamp,
       bool destination_url_entered_without_scheme,
       bool destination_url_entered_with_http_scheme,
@@ -106,6 +106,8 @@ class ComposeboxOmniboxClient final : public OmniboxClientIOS {
   omnibox::InputState GetInputState() const override;
 
   bool ShouldSkipZeroSuggestRequest() const override;
+
+  bool ShouldSuppressVerbatimSuggestion() const override;
 
  private:
   raw_ptr<WebLocationBar> location_bar_;

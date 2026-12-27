@@ -45,6 +45,7 @@ import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.GURL;
+import org.vivaldi.browser.common.VivaldiUtils;
 
 /** Controller to manage desktop site settings in-product-help messages to users. */
 @NullMarked
@@ -58,6 +59,9 @@ public class DesktopSiteSettingsIphController {
     private final WebsitePreferenceBridge mWebsitePreferenceBridge;
     private ActivityTabTabObserver mActivityTabTabObserver;
     private final Context mContext;
+
+    // Vivaldi
+    private boolean mShowUpstreamIph = true;
 
     /**
      * Creates and initializes the controller. Registers an {@link ActivityTabTabObserver} that
@@ -119,8 +123,14 @@ public class DesktopSiteSettingsIphController {
         }
     }
 
+    /** Vivaldi VAB-13531: stop showing Chrome's own desktop-site IPH bubbles/messages. */
+    public void disableUpstreamIph() {
+        mShowUpstreamIph = false;
+    }
+
     @VisibleForTesting
     void showGenericIph(Tab tab, Profile profile) {
+        if (!mShowUpstreamIph) return; // Vivaldi VAB-13531
         if (tab.isNativePage()) return;
         Tracker tracker = TrackerFactory.getTrackerForProfile(profile);
         String featureName = FeatureConstants.REQUEST_DESKTOP_SITE_EXCEPTIONS_GENERIC_FEATURE;
@@ -173,6 +183,7 @@ public class DesktopSiteSettingsIphController {
 
     @VisibleForTesting
     boolean showWindowSettingIph(Tab tab, Profile profile) {
+        if (!mShowUpstreamIph) return false; // Vivaldi VAB-13531
         if (mMessageDispatcher == null) return false;
         if (tab.isNativePage()) return false;
 
@@ -245,10 +256,7 @@ public class DesktopSiteSettingsIphController {
                         .setAnchorView(mToolbarMenuButton)
                         .setOnShowCallback(
                                 () -> turnOnHighlightForMenuItem(R.id.request_desktop_site_id))
-                        .setOnDismissCallback(
-                                () -> {
-                                    turnOffHighlightForMenuItem();
-                                })
+                        .setOnDismissCallback(this::turnOffHighlightForMenuItem)
                         .build());
     }
 
@@ -264,6 +272,9 @@ public class DesktopSiteSettingsIphController {
                     @Override
                     public void onPageLoadFinished(Tab tab, GURL url) {
                         if (tab == null) return;
+                        // Vivaldi VAB-13531
+                        VivaldiUtils.maybeShowWebStoreMobileModeSnackbar(
+                                tab, mWindowAndroid, mContext);
                         boolean windowSettingIphShown = showWindowSettingIph(tab, profile);
                         if (!windowSettingIphShown) {
                             showGenericIph(tab, profile);

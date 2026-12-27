@@ -18,6 +18,7 @@ import androidx.preference.Preference;
 import androidx.test.filters.SmallTest;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -39,8 +40,9 @@ import org.chromium.chrome.browser.init.ChromeBrowserInitializer;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.safe_browsing.SafeBrowsingBridge;
 import org.chromium.chrome.browser.safe_browsing.SafeBrowsingState;
-import org.chromium.chrome.browser.settings.SettingsActivityTestRule;
+import org.chromium.chrome.browser.settings.SettingsInTab;
 import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
+import org.chromium.chrome.browser.settings.SettingsTestRule;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.widget.RadioButtonWithDescription;
@@ -61,8 +63,8 @@ public class SafeBrowsingSettingsFragmentTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
 
     @Rule
-    public SettingsActivityTestRule<SafeBrowsingSettingsFragment> mTestRule =
-            new SettingsActivityTestRule<>(SafeBrowsingSettingsFragment.class);
+    public SettingsTestRule<SafeBrowsingSettingsFragment> mTestRule =
+            new SettingsTestRule<>(SafeBrowsingSettingsFragment.class);
 
     @Mock private SettingsNavigation mSettingsNavigation;
 
@@ -313,7 +315,7 @@ public class SafeBrowsingSettingsFragmentTest {
                     getEnhancedProtectionButton().getAuxButtonForTests().performClick();
                     Mockito.verify(mSettingsNavigation)
                             .startSettings(
-                                    mSafeBrowsingSettingsFragment.getContext(),
+                                    mSafeBrowsingSettingsFragment.getActivity(),
                                     EnhancedProtectionSettingsFragment.class,
                                     null,
                                     true);
@@ -331,7 +333,7 @@ public class SafeBrowsingSettingsFragmentTest {
                     getStandardProtectionButton().getAuxButtonForTests().performClick();
                     Mockito.verify(mSettingsNavigation)
                             .startSettings(
-                                    mSafeBrowsingSettingsFragment.getContext(),
+                                    mSafeBrowsingSettingsFragment.getActivity(),
                                     StandardProtectionSettingsFragment.class,
                                     null,
                                     true);
@@ -427,6 +429,9 @@ public class SafeBrowsingSettingsFragmentTest {
     @SmallTest
     @Feature({"SafeBrowsing"})
     public void testHelpButtonClicked() {
+        // Settings in a tab doesn't have a help button or menu.
+        Assume.assumeTrue(!SettingsInTab.shouldOpenSettingsInTab());
+
         startSettings();
         HelpAndFeedbackLauncherFactory.setInstanceForTesting(mHelpAndFeedbackLauncher);
         onView(withId(R.id.menu_id_targeted_help)).perform(click());

@@ -69,11 +69,13 @@ struct traits<IndexedView<XprType, RowIndices, ColIndices>> : traits<XprType> {
     FlagsRowMajorBit = IsRowMajor ? RowMajorBit : 0,
     FlagsLvalueBit = is_lvalue<XprType>::value ? LvalueBit : 0,
     FlagsLinearAccessBit = (RowsAtCompileTime == 1 || ColsAtCompileTime == 1) ? LinearAccessBit : 0,
-    Flags = (traits<XprType>::Flags & (HereditaryBits | DirectAccessMask)) | FlagsLvalueBit | FlagsRowMajorBit |
-            FlagsLinearAccessBit
+    // IsRowMajor above pins a single-column view to column-major and a single-row view to
+    // row-major, so the nested expression's RowMajorBit must not be inherited on top of it.
+    Flags = (traits<XprType>::Flags & ((HereditaryBits & ~RowMajorBit) | DirectAccessMask)) | FlagsLvalueBit |
+            FlagsRowMajorBit | FlagsLinearAccessBit
   };
 
-  typedef Block<XprType, RowsAtCompileTime, ColsAtCompileTime, IsInnerPannel> BlockType;
+  using BlockType = Block<XprType, RowsAtCompileTime, ColsAtCompileTime, IsInnerPannel>;
 };
 
 template <typename XprType, typename RowIndices, typename ColIndices, typename StorageKind, bool DirectAccess>
@@ -125,10 +127,9 @@ class IndexedView
                                        (internal::traits<IndexedView<XprType, RowIndices, ColIndices>>::Flags &
                                         DirectAccessBit) != 0> {
  public:
-  typedef typename internal::IndexedViewImpl<
+  using Base = typename internal::IndexedViewImpl<
       XprType, RowIndices, ColIndices, typename internal::traits<XprType>::StorageKind,
-      (internal::traits<IndexedView<XprType, RowIndices, ColIndices>>::Flags & DirectAccessBit) != 0>
-      Base;
+      (internal::traits<IndexedView<XprType, RowIndices, ColIndices>>::Flags & DirectAccessBit) != 0>;
   EIGEN_GENERIC_PUBLIC_INTERFACE(IndexedView)
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(IndexedView)
 
@@ -142,10 +143,10 @@ namespace internal {
 template <typename XprType, typename RowIndices, typename ColIndices, typename StorageKind, bool DirectAccess>
 class IndexedViewImpl : public internal::generic_xpr_base<IndexedView<XprType, RowIndices, ColIndices>>::type {
  public:
-  typedef typename internal::generic_xpr_base<IndexedView<XprType, RowIndices, ColIndices>>::type Base;
-  typedef typename internal::ref_selector<XprType>::non_const_type MatrixTypeNested;
-  typedef internal::remove_all_t<XprType> NestedExpression;
-  typedef typename XprType::Scalar Scalar;
+  using Base = typename internal::generic_xpr_base<IndexedView<XprType, RowIndices, ColIndices>>::type;
+  using MatrixTypeNested = typename internal::ref_selector<XprType>::non_const_type;
+  using NestedExpression = internal::remove_all_t<XprType>;
+  using Scalar = typename XprType::Scalar;
 
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(IndexedViewImpl)
 
@@ -215,7 +216,11 @@ class IndexedViewImpl<XprType, RowIndices, ColIndices, StorageKind, true>
 
   Index outerIncrement() const { return traits<Derived>::IsRowMajor ? rowIncrement() : colIncrement(); }
 
-  std::decay_t<typename XprType::Scalar>* data() {
+  using ScalarWithConstIfNotLvalue =
+      std::conditional_t<is_lvalue<XprType>::value, std::decay_t<typename XprType::Scalar>,
+                         const std::decay_t<typename XprType::Scalar>>;
+
+  ScalarWithConstIfNotLvalue* data() {
     Index row_offset = this->rowIndices()[0] * this->nestedExpression().rowStride();
     Index col_offset = this->colIndices()[0] * this->nestedExpression().colStride();
     return this->nestedExpression().data() + row_offset + col_offset;
@@ -231,21 +236,24 @@ class IndexedViewImpl<XprType, RowIndices, ColIndices, StorageKind, true>
     EIGEN_IF_CONSTEXPR (traits<Derived>::InnerStrideAtCompileTime != Dynamic) {
       return traits<Derived>::InnerStrideAtCompileTime;
     }
-    return innerIncrement() * this->nestedExpression().innerStride();
+    // A vector-shaped view need not share the nested storage order, so step along the view's own inner dimension.
+    return traits<Derived>::IsRowMajor ? colIncrement() * this->nestedExpression().colStride()
+                                       : rowIncrement() * this->nestedExpression().rowStride();
   }
 
   EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept {
     EIGEN_IF_CONSTEXPR (traits<Derived>::OuterStrideAtCompileTime != Dynamic) {
       return traits<Derived>::OuterStrideAtCompileTime;
     }
-    return outerIncrement() * this->nestedExpression().outerStride();
+    return traits<Derived>::IsRowMajor ? rowIncrement() * this->nestedExpression().rowStride()
+                                       : colIncrement() * this->nestedExpression().colStride();
   }
 };
 
 template <typename ArgType, typename RowIndices, typename ColIndices>
 struct unary_evaluator<IndexedView<ArgType, RowIndices, ColIndices>, IndexBased>
     : evaluator_base<IndexedView<ArgType, RowIndices, ColIndices>> {
-  typedef IndexedView<ArgType, RowIndices, ColIndices> XprType;
+  using XprType = IndexedView<ArgType, RowIndices, ColIndices>;
 
   enum {
     CoeffReadCost = evaluator<ArgType>::CoeffReadCost /* TODO + cost of row/col index */,
@@ -266,8 +274,8 @@ struct unary_evaluator<IndexedView<ArgType, RowIndices, ColIndices>, IndexBased>
     EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
   }
 
-  typedef typename XprType::Scalar Scalar;
-  typedef typename XprType::CoeffReturnType CoeffReturnType;
+  using Scalar = typename XprType::Scalar;
+  using CoeffReturnType = typename XprType::CoeffReturnType;
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE CoeffReturnType coeff(Index row, Index col) const {
     eigen_assert(m_xpr.rowIndices()[row] >= 0 && m_xpr.rowIndices()[row] < m_xpr.nestedExpression().rows() &&

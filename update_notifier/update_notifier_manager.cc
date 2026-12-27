@@ -33,7 +33,6 @@
 #include "base/win/win_util.h"
 #include "base/win/windows_version.h"
 #include "chrome/common/chrome_paths.h"
-#include "chrome/installer/util/util_constants.h"
 #include "components/language/core/browser/pref_names.h"
 #include "components/version_info/version_info_values.h"
 #include "ui/base/ui_base_paths.h"
@@ -41,6 +40,7 @@
 #include "app/vivaldi_constants.h"
 #include "base/vivaldi_switches.h"
 #include "browser/init_sparkle.h"
+#include "installer/mini_installer/util/util_constants.h"
 #include "installer/win/detached_thread.h"
 #include "installer/win/vivaldi_install_l10n.h"
 #include "update_notifier/thirdparty/winsparkle/src/config.h"
@@ -54,7 +54,7 @@ namespace vivaldi_update_notifier {
 
 namespace {
 
-constexpr base::win::i18n::LanguageSelector::LangToOffset
+constexpr base::i18n::LanguageSelector::LangToOffset
     kLanguageOffsetPairs[] = {
 #define HANDLE_LANGUAGE(l_, o_) {L## #l_, o_},
         DO_LANGUAGES

@@ -80,7 +80,7 @@ struct TabDescriptor {
   bool is_pinned;
 };
 
-std::vector<TabDescriptor> CollectTabs(Browser* browser,
+std::vector<TabDescriptor> CollectTabs(BrowserWindowInterface* browser,
                                        const std::vector<int>& ids) {
   std::vector<TabDescriptor> res;
   TabStripModel* tab_strip = browser->tab_strip_model();
@@ -133,17 +133,17 @@ void SessionService::OnExtDataUpdated(content::WebContents* web_contents) {
 }
 
 /* static */
-bool SessionServiceBase::ShouldTrackVivaldiBrowser(Browser* browser) {
+bool SessionServiceBase::ShouldTrackVivaldiBrowser(BrowserWindowInterface* browser) {
   // First ask the window if it knows if it should be included in the session.
-  if (browser->GetWindow() &&
-      static_cast<VivaldiBrowserWindow*>(browser->GetWindow())
-          ->TrackInSession()) {
+  // VB-132371 - FromBrowser() handles null and non-Vivaldi windows.
+  VivaldiBrowserWindow* window = VivaldiBrowserWindow::FromBrowser(browser);
+  if (window && window->TrackInSession()) {
     return true;
   }
 
   // This is needed because the session system stores and updated the
   // BrowserFrame bounds on display change.
-  if (browser->is_type_picture_in_picture()) {
+  if (browser->GetType() == BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE) {
     return true;
   }
 
@@ -151,7 +151,8 @@ bool SessionServiceBase::ShouldTrackVivaldiBrowser(Browser* browser) {
 }
 
 /* static */
-bool SessionServiceBase::ShouldTrackBrowserOfType(Browser::Type type) {
+bool SessionServiceBase::ShouldTrackBrowserOfType(
+    BrowserWindowInterface::Type type) {
   sessions::SessionWindow::WindowType window_type =
       WindowTypeForBrowserType(type);
   return window_type == sessions::SessionWindow::TYPE_NORMAL;
@@ -307,8 +308,8 @@ bool VivaldiSessionService::Save(const base::FilePath& file_name) {
   return true;
 }
 
-bool VivaldiSessionService::ShouldTrackWindow(Browser* browser) {
-  if (browser->is_type_app() && browser->is_type_popup() &&
+bool VivaldiSessionService::ShouldTrackWindow(BrowserWindowInterface* browser) {
+  if (browser->GetType() == BrowserWindowInterface::TYPE_POPUP &&
       !WindowFeatureController::From(browser)->IsTrustedSource()) {
     return false;
   }
@@ -327,14 +328,14 @@ bool VivaldiSessionService::ShouldTrackWindow(Browser* browser) {
   }
 
   // Don't track popup windows (like settings) in the session.
-  if (browser->is_type_popup()) {
+  if (browser->GetType() == BrowserWindowInterface::TYPE_POPUP) {
     return false;
   }
 
   if (SessionServiceBase::ShouldTrackVivaldiBrowser(browser)) {
     return true;
   }
-  return SessionServiceBase::ShouldTrackBrowserOfType(browser->type());
+  return SessionServiceBase::ShouldTrackBrowserOfType(browser->GetType());
 }
 
 // Based on BaseSessionService::ScheduleCommand
@@ -408,7 +409,7 @@ void VivaldiSessionService::BuildCommandsForTab(const SessionID& window_id,
         session_id, index_in_window));
   }
   // Record the association between the sessionStorage namespace and the tab.
-  content::SessionStorageNamespace* session_storage_namespace =
+  content::SessionStorageNamespaceHandle* session_storage_namespace =
       tab->GetController().GetDefaultSessionStorageNamespace();
   ScheduleCommand(sessions::CreateSessionStorageAssociatedCommand(
       session_tab_helper->session_id(), session_storage_namespace->id()));
@@ -490,7 +491,7 @@ void VivaldiSessionService::SetCommandsForTab(const sessions::SessionTab& tab) {
 }
 
 std::vector<std::string> VivaldiSessionService::CollectThumbnailUrls(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     const std::vector<int>& ids) {
   auto tabs = CollectTabs(browser, ids);
 
@@ -515,45 +516,47 @@ std::vector<std::string> VivaldiSessionService::CollectThumbnailUrls(
   return thubnail_urls;
 }
 
-void VivaldiSessionService::BuildCommandsForTabs(Browser* browser,
+void VivaldiSessionService::BuildCommandsForTabs(
+    BrowserWindowInterface* browser,
                                                  const std::vector<int>& ids) {
   auto tabs = CollectTabs(browser, ids);
   for (auto& tab : tabs) {
-    BuildCommandsForTab(browser->session_id(), tab.tab, tab.index_in_window,
+    BuildCommandsForTab(browser->GetSessionID(), tab.tab, tab.index_in_window,
                         tab.is_pinned);
   }
 }
 
 // Based on SessionService::BuildCommandsForBrowser
 void VivaldiSessionService::BuildCommandsForBrowser(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     const std::vector<int>& ids,
     const vivaldi_image_store::Batch& batch) {
   DCHECK(browser);
-  DCHECK(browser->session_id().id());
+  DCHECK(browser->GetSessionID().id());
 
   ScheduleCommand(sessions::CreateSetWindowBoundsCommand(
-      browser->session_id(), browser->GetWindow()->GetRestoredBounds(),
+      browser->GetSessionID(), browser->GetWindow()->GetRestoredBounds(),
       browser->GetWindow()->GetRestoredState()));
 
   ScheduleCommand(sessions::CreateSetWindowTypeCommand(
-      browser->session_id(), WindowTypeForBrowserType(browser->type())));
+      browser->GetSessionID(), WindowTypeForBrowserType(browser->GetType())));
 
-  if (!browser->app_name().empty()) {
+  if (!BrowserInitState::From(browser)->create_params().app_name.empty()) {
     ScheduleCommand(sessions::CreateSetWindowAppNameCommand(
-        browser->session_id(), browser->app_name()));
+        browser->GetSessionID(),
+        BrowserInitState::From(browser)->create_params().app_name));
   }
   vivaldi::VivaldiBrowserUiData* browser_ui_data =
       vivaldi::VivaldiBrowserUiData::From(browser);
   if (browser_ui_data && !browser_ui_data->viv_ext_data().empty()) {
     ScheduleCommand(sessions::CreateSetWindowVivExtDataCommand(
-        browser->session_id(), browser_ui_data->viv_ext_data()));
+        browser->GetSessionID(), browser_ui_data->viv_ext_data()));
   }
 
   BuildCommandsForTabs(browser, ids);
 
   ScheduleCommand(sessions::CreateSetSelectedTabInWindowCommand(
-      browser->session_id(), browser->tab_strip_model()->active_index()));
+      browser->GetSessionID(), browser->tab_strip_model()->active_index()));
 
   for (auto& item : batch) {
     if (item.state != vivaldi_image_store::BatchItemState::kOk ||
@@ -568,7 +571,7 @@ void VivaldiSessionService::BuildCommandsForBrowser(
 }
 
 int VivaldiSessionService::Load(const base::FilePath& path,
-                                Browser* browser,
+                                BrowserWindowInterface* browser,
                                 const SessionOptions& opts) {
   browser_ = browser;
   opts_ = opts;
@@ -649,27 +652,27 @@ VivaldiSessionService::LoadSettingInfo(const base::FilePath& path) {
 }
 
 // Based on CreateRestoredBrowser in session_restore.cc
-Browser* VivaldiSessionService::CreateRestoredBrowser(
+BrowserWindowInterface* VivaldiSessionService::CreateRestoredBrowser(
     Browser::Type type,
     gfx::Rect bounds,
     ui::mojom::WindowShowState show_state,
     const std::string& app_name) {
-  Browser::CreateParams params(profile_, false);
+  BrowserWindowCreateParams params(profile_, false);
   if (!app_name.empty()) {
     const bool trusted_source = true;  // We only store trusted app windows.
-    params = Browser::CreateParams::CreateForApp(app_name, trusted_source,
+    params = BrowserWindowCreateParams::CreateForApp(app_name, trusted_source,
                                                  bounds, profile_, false);
   } else {
     params.initial_bounds = bounds;
   }
   params.initial_show_state = show_state;
-  params.creation_source = Browser::CreationSource::kSessionRestore;
+  params.creation_source = BrowserWindowCreateParams::CreationSource::kSessionRestore;
   params.is_vivaldi = true;
-  return Browser::Create(params);
+  return CreateBrowserWindow(std::move(params));
 }
 
 // Based on ShowBrowser in session_restore.cc
-void VivaldiSessionService::ShowBrowser(Browser* browser,
+void VivaldiSessionService::ShowBrowser(BrowserWindowInterface* browser,
                                         int selected_tab_index) {
   DCHECK(browser);
   DCHECK(browser->tab_strip_model()->count());
@@ -692,7 +695,7 @@ void VivaldiSessionService::ShowBrowser(Browser* browser,
 // selected. Otherwise, the tab selection will remain untouched.
 void VivaldiSessionService::RestoreTabsToBrowser(
     const sessions::SessionWindow& window,
-    Browser* browser,
+    BrowserWindowInterface* browser,
     int initial_tab_count,
     int selected_tab_index,
     std::vector<SessionRestoreDelegate::RestoredTab>* created_contents) {
@@ -767,7 +770,7 @@ void VivaldiSessionService::RestoreTabsToBrowser(
 content::WebContents* VivaldiSessionService::RestoreTab(
     const sessions::SessionTab& tab,
     const int tab_index,
-    Browser* browser,
+    BrowserWindowInterface* browser,
     bool is_selected_tab) {
   if (sessions::IsTabQuarantined(&tab)) {
     return nullptr;
@@ -794,7 +797,8 @@ content::WebContents* VivaldiSessionService::RestoreTab(
       std::min(selected_index, static_cast<int>(tab.navigations.size() - 1)));
 
   // Associate sessionStorage (if any) to the restored tab.
-  scoped_refptr<content::SessionStorageNamespace> session_storage_namespace;
+  scoped_refptr<content::SessionStorageNamespaceHandle>
+      session_storage_namespace;
   if (!tab.session_storage_persistent_id.empty()) {
     session_storage_namespace =
         profile_->GetDefaultStoragePartition()
@@ -826,7 +830,7 @@ content::WebContents* VivaldiSessionService::RestoreTab(
 // Invokes TabRestored on the SessionService for all tabs in browser after
 // initial_count.
 void VivaldiSessionService::NotifySessionServiceOfRestoredTabs(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     int initial_count) {
   SessionService* session_service =
       SessionServiceFactory::GetForProfile(profile_);
@@ -840,7 +844,7 @@ void VivaldiSessionService::NotifySessionServiceOfRestoredTabs(
 }
 
 // Based on ProcessSessionWindows in session_restore.cc
-Browser* VivaldiSessionService::ProcessSessionWindows(
+BrowserWindowInterface* VivaldiSessionService::ProcessSessionWindows(
     std::vector<std::unique_ptr<sessions::SessionWindow>>* windows,
     const SessionID& active_window_id,
     std::vector<SessionRestoreDelegate::RestoredTab>* created_contents) {
@@ -857,12 +861,12 @@ Browser* VivaldiSessionService::ProcessSessionWindows(
   }
   // After the for loop this contains the last TABBED_BROWSER. Is null if no
   // tabbed browsers exist.
-  Browser* last_browser = nullptr;
+  BrowserWindowInterface* last_browser = nullptr;
   bool has_tabbed_browser = false;
 
   // After the for loop, this contains the browser to activate, if one of the
   // windows has the same id as specified in active_window_id.
-  Browser* browser_to_activate = nullptr;
+  BrowserWindowInterface* browser_to_activate = nullptr;
 
   // Determine if there is a visible window, or if the active window exists.
   // Even if all windows are ui::mojom::WindowShowState::kMinimized, if one
@@ -880,14 +884,14 @@ Browser* VivaldiSessionService::ProcessSessionWindows(
   ::vivaldi::related_tabs::VivaldiSanitizerGuard sanitizer_guard;
 
   for (auto i = windows->begin(); i != windows->end(); ++i) {
-    Browser* browser = nullptr;
+    BrowserWindowInterface* browser = nullptr;
     if (!has_tabbed_browser &&
         (*i)->type == sessions::SessionWindow::TYPE_NORMAL) {
       has_tabbed_browser = true;
     }
     if (i == windows->begin() && !opts_.newWindow_ &&
         (*i)->type == sessions::SessionWindow::TYPE_NORMAL && browser_ &&
-        browser_->is_type_normal() &&
+        browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
         !browser_->GetProfile()->IsOffTheRecord()) {
       // The first set of tabs is added to the existing browser.
       browser = browser_;
@@ -933,7 +937,8 @@ Browser* VivaldiSessionService::ProcessSessionWindows(
     NotifySessionServiceOfRestoredTabs(browser, initial_tab_count);
   }
 
-  if (browser_to_activate && browser_to_activate->is_type_normal())
+  if (browser_to_activate &&
+      browser_to_activate->GetType() == BrowserWindowInterface::TYPE_NORMAL)
     last_browser = browser_to_activate;
 
   if (browser_to_activate)

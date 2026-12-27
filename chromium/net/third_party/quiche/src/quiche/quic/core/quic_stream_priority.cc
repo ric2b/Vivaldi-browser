@@ -39,7 +39,7 @@ std::string SerializePriorityFieldValue(HttpStreamPriority priority) {
     return "";
   }
 
-  return *priority_field_value;
+  return *std::move(priority_field_value);
 }
 
 std::optional<HttpStreamPriority> ParsePriorityFieldValue(
@@ -54,30 +54,24 @@ std::optional<HttpStreamPriority> ParsePriorityFieldValue(
   bool incremental = HttpStreamPriority::kDefaultIncremental;
 
   for (const auto& [name, value] : *parsed_dictionary) {
-    if (value.member_is_inner_list) {
+    const quiche::structured_headers::ParameterizedItem* item =
+        value.GetIfItem();
+    if (!item) {
       continue;
     }
 
-    const std::vector<quiche::structured_headers::ParameterizedItem>& member =
-        value.member;
-    if (member.size() != 1) {
-      // If `member_is_inner_list` is false above,
-      // then `member` should have exactly one element.
-      QUICHE_BUG(priority_field_value_parsing_internal_error);
-      continue;
-    }
-
-    const quiche::structured_headers::Item item = member[0].item;
-    if (name == HttpStreamPriority::kUrgencyKey && item.is_integer()) {
-      int parsed_urgency = item.GetInteger();
+    if (name == HttpStreamPriority::kUrgencyKey) {
+      const int64_t* parsed_urgency = item->item.GetIfInteger();
       // Ignore out-of-range values.
-      if (parsed_urgency >= HttpStreamPriority::kMinimumUrgency &&
-          parsed_urgency <= HttpStreamPriority::kMaximumUrgency) {
-        urgency = parsed_urgency;
+      if (parsed_urgency &&
+          *parsed_urgency >= HttpStreamPriority::kMinimumUrgency &&
+          *parsed_urgency <= HttpStreamPriority::kMaximumUrgency) {
+        urgency = *parsed_urgency;
       }
-    } else if (name == HttpStreamPriority::kIncrementalKey &&
-               item.is_boolean()) {
-      incremental = item.GetBoolean();
+    } else if (name == HttpStreamPriority::kIncrementalKey) {
+      if (const bool* parsed_incremental = item->item.GetIfBoolean()) {
+        incremental = *parsed_incremental;
+      }
     }
   }
 

@@ -71,6 +71,17 @@ std::optional<ml::InputPiece> ConvertMojomInputPieceToMlInputPiece(
       }
       return output;
     }
+    case odmm::InputPiece::Tag::kToolCall: {
+      auto& input = piece->get_tool_call();
+      ml::ToolCall output;
+      output.call_id = std::move(input->call_id);
+      output.name = std::move(input->name);
+      if (!base::JSONWriter::Write(input->arguments, &output.arguments_json)) {
+        LOG(WARNING) << "Failed to serialize tool call arguments.";
+        return std::nullopt;
+      }
+      return output;
+    }
     case odmm::InputPiece::Tag::kToolResponse: {
       auto& input = piece->get_tool_response();
       bool has_error =
@@ -350,11 +361,15 @@ void SessionAccessor::CreateInternal(
           on_device_model::CapabilityFlags::kImageInput),
       .enable_audio_input = params->capabilities.Has(
           on_device_model::CapabilityFlags::kAudioInput),
+      .allow_speculative_decoding = base::FeatureList::IsEnabled(
+          on_device_model::features::kOnDeviceModelSpeculativeDecoding),
   };
   VLOG(1) << __func__ << " starting session with: "
           << "max_tokens=" << descriptor.max_tokens << ", "
           << "top_k=" << descriptor.top_k << ", "
           << "temperature=" << descriptor.temperature << ", "
+          << "allow_speculative_decoding="
+          << descriptor.allow_speculative_decoding << ", "
           << "enable_image_input=" << descriptor.enable_image_input << ", "
           << "enable_audio_input=" << descriptor.enable_audio_input;
   ChromeMLModelData data;
@@ -512,6 +527,8 @@ std::optional<odmm::AsrError> SessionAccessor::CreateAsrStreamInternal(
       .sample_rate_hz = asr_options->sample_rate_hz,
       .output_fn = &output_fn,
       .decoder_prefill_backoff = -1,
+      .language =
+          asr_options->language ? asr_options->language->c_str() : nullptr,
   };
   if (base::FeatureList::IsEnabled(
           on_device_model::features::kOnDeviceModelAsrDecoderPrefill)) {
@@ -529,7 +546,9 @@ void SessionAccessor::AsrAddAudioChunkInternal(odmm::AudioDataPtr data) {
   TRACE_EVENT("optimization_guide.debug",
               "SessionAccessor::AsrAddAudioChunkInternal");
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
-  CHECK_NE(asr_stream_, 0u) << "ASR stream must be created first.";
+  if (asr_stream_ == 0) {
+    return;
+  }
   ml::AudioBuffer audio;
   audio.sample_rate_hz = data->sample_rate;
   audio.num_channels = data->channel_count;

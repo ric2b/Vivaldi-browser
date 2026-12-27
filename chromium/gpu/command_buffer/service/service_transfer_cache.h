@@ -17,6 +17,7 @@
 #include "base/functional/function_ref.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/memory_pressure_listener.h"
+#include "base/memory_coordinator/memory_limit.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/trace_event/memory_dump_provider.h"
@@ -48,10 +49,10 @@ class GPU_GLES2_EXPORT ServiceTransferCache
   struct GPU_GLES2_EXPORT EntryKey {
     EntryKey(int decoder_id,
              cc::TransferCacheEntryType entry_type,
-             uint32_t entry_id);
+             uint64_t entry_id);
     int decoder_id;
     cc::TransferCacheEntryType entry_type;
-    uint32_t entry_id;
+    uint64_t entry_id;
   };
 
   ServiceTransferCache(const GpuPreferences& preferences,
@@ -74,7 +75,13 @@ class GPU_GLES2_EXPORT ServiceTransferCache
   cc::ServiceTransferCacheEntry* GetEntry(const EntryKey& key);
   void DeleteAllEntriesForDecoder(int decoder_id);
 
-  void PurgeMemory(base::MemoryPressureLevel memory_pressure_level);
+  // Memory coordinator interface:
+  // Triggers immediate eviction of transfer cache entries down to
+  // `memory_limit`.
+  void OnReleaseMemory(base::MemoryLimit memory_limit);
+  // Updates the target cache size limit non-destructively without forcing
+  // immediate eviction.
+  void OnUpdateMemoryLimit(base::MemoryLimit memory_limit);
 
   // base::trace_event::MemoryDumpProvider implementation.
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
@@ -82,6 +89,7 @@ class GPU_GLES2_EXPORT ServiceTransferCache
 
   // Test-only functions:
   void SetCacheSizeLimitForTesting(size_t cache_size_limit) {
+    max_cache_size_limit_ = cache_size_limit;
     cache_size_limit_ = cache_size_limit;
     EnforceLimits();
   }
@@ -145,6 +153,11 @@ class GPU_GLES2_EXPORT ServiceTransferCache
   size_t total_image_size_ = 0;
   // Number of |entries_| of TransferCacheEntryType::kImage.
   int total_image_count_ = 0;
+
+  // The baseline limit above which the cache will start evicting resources.
+  // Constant during normal execution, modified only by
+  // SetCacheSizeLimitForTesting().
+  size_t max_cache_size_limit_;
 
   // The limit above which the cache will start evicting resources.
   size_t cache_size_limit_;

@@ -9,11 +9,13 @@
 #include <memory>
 #include <utility>
 
+#include "base/i18n/rtl.h"
 #include "base/memory/raw_ptr.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/browser/ui/layout_constants.h"
+#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/tab_types.h"
@@ -617,6 +619,31 @@ TEST_F(TabTest, LayeredThrobber) {
   data.network_state = tabs::TabNetworkState::kNone;
   tab->SetDataForTesting(data);
   EXPECT_FALSE(icon->GetShowingLoadingAnimation());
+}
+
+TEST_F(TabTest, EmptyBoundsDeferPaintToLayer) {
+  TabIcon icon;
+  icon.SetCanPaintToLayer(true);
+  ASSERT_TRUE(icon.GetContentsBounds().IsEmpty());
+
+  tabs::TabData data;
+  data.network_state = tabs::TabNetworkState::kWaiting;
+  icon.SetData(data);
+  EXPECT_FALSE(icon.layer());
+
+  icon.SetBounds(0, 0, gfx::kFaviconSize, gfx::kFaviconSize);
+  ASSERT_FALSE(icon.GetContentsBounds().IsEmpty());
+  EXPECT_TRUE(icon.layer());
+
+  icon.SetBounds(0, 0, 0, 0);
+  EXPECT_TRUE(icon.layer());
+
+  data.network_state = tabs::TabNetworkState::kNone;
+  icon.SetData(data);
+  EXPECT_FALSE(icon.layer());
+
+  icon.SetBounds(0, 0, gfx::kFaviconSize, gfx::kFaviconSize);
+  EXPECT_FALSE(icon.layer());
 }
 
 TEST_F(TabTest, TitleHiddenWhenSmall) {
@@ -1313,3 +1340,96 @@ TEST_F(TabTest, SingleElementCentering) {
     EXPECT_TRUE(GetTabTitle(tab)->GetVisible());
   }
 }
+
+namespace {
+class SeparatorTestTabSlotController : public FakeTabSlotController {
+ public:
+  void SetTabs(std::vector<Tab*> tabs) { tabs_ = std::move(tabs); }
+
+  Tab* GetAdjacentTab(const Tab* tab, int offset) override {
+    auto it = std::find(tabs_.begin(), tabs_.end(), tab);
+    if (it == tabs_.end()) {
+      return nullptr;
+    }
+    int index = std::distance(tabs_.begin(), it) + offset;
+    if (index >= 0 && index < static_cast<int>(tabs_.size())) {
+      return tabs_[index];
+    }
+    return nullptr;
+  }
+
+  int GetTabCount() const override { return static_cast<int>(tabs_.size()); }
+
+ private:
+  std::vector<Tab*> tabs_;
+};
+}  // namespace
+
+TEST_F(TabTest, HorizontalSeparators) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({}, {tabs::kTabStripUnification});
+
+  auto controller = std::make_unique<SeparatorTestTabSlotController>();
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* contents_view =
+      widget->SetContentsView(std::make_unique<views::View>());
+
+  Tab* tab0 = contents_view->AddChildView(
+      std::make_unique<Tab>(tabs::TabHandle(1), controller.get()));
+  Tab* tab1 = contents_view->AddChildView(
+      std::make_unique<Tab>(tabs::TabHandle(2), controller.get()));
+  Tab* tab2 = contents_view->AddChildView(
+      std::make_unique<Tab>(tabs::TabHandle(3), controller.get()));
+
+  controller->SetTabs({tab0, tab1, tab2});
+
+  // When unification is disabled (legacy), trailing separators are drawn as
+  // well.
+  auto opacities0 = tab0->tab_style_views()->GetSeparatorOpacitiesForTesting();
+  EXPECT_EQ(opacities0.left, 0.0f);
+  EXPECT_EQ(opacities0.right, 1.0f);
+
+  auto opacities1 = tab1->tab_style_views()->GetSeparatorOpacitiesForTesting();
+  EXPECT_EQ(opacities1.left, 1.0f);
+  EXPECT_EQ(opacities1.right, 1.0f);
+
+  auto opacities2 = tab2->tab_style_views()->GetSeparatorOpacitiesForTesting();
+  EXPECT_EQ(opacities2.left, 1.0f);
+  EXPECT_EQ(opacities2.right, 1.0f);
+}
+
+#if BUILDFLAG(IS_MAC)
+class TestContextMenuController : public views::ContextMenuController {
+ public:
+  TestContextMenuController() = default;
+  ~TestContextMenuController() override = default;
+
+  void ShowContextMenuForViewImpl(
+      views::View* source,
+      const gfx::Point& point,
+      ui::mojom::MenuSourceType source_type) override {
+    opened_ = true;
+  }
+
+  bool opened() const { return opened_; }
+
+ private:
+  bool opened_ = false;
+};
+
+TEST_F(TabTest, ContextMenuFromControlReturnMac) {
+  auto controller = std::make_unique<FakeTabSlotController>();
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  Tab* tab = widget->SetContentsView(
+      std::make_unique<Tab>(tabs::TabHandle(1), controller.get()));
+
+  TestContextMenuController menu_controller;
+  tab->set_context_menu_controller(&menu_controller);
+
+  EXPECT_TRUE(tab->OnKeyPressed(ui::KeyEvent(
+      ui::EventType::kKeyPressed, ui::VKEY_RETURN, ui::EF_CONTROL_DOWN)));
+  EXPECT_TRUE(menu_controller.opened());
+}
+#endif

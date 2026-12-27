@@ -79,6 +79,7 @@ namespace blink {
 class AcceleratedStaticBitmapImage;
 class CanvasNon2DResourceProvider;
 struct CanvasSnapshotInfo;
+class CanvasToneMapping;
 class EXTDisjointTimerQuery;
 class EXTDisjointTimerQueryWebGL2;
 class V8UnionElementOrElementImage;
@@ -171,6 +172,8 @@ class MODULES_EXPORT WebGLRenderingContextBase
   void setDrawingBufferColorSpace(ScriptState*,
                                   const V8PredefinedColorSpace& color_space,
                                   ExceptionState&);
+  CanvasToneMapping* drawingBufferToneMapping(
+      const CanvasToneMapping* tone_mapping = nullptr);
 
   V8PredefinedColorSpace unpackColorSpace(ScriptState*) const;
   void setUnpackColorSpace(ScriptState*,
@@ -431,6 +434,14 @@ class MODULES_EXPORT WebGLRenderingContextBase
                          const WebGLCopyElementImageConfig* config,
                          ExceptionState& exception_state);
 
+  void texElementSubImage2D(GLenum target,
+                            GLint level,
+                            GLint xoffset,
+                            GLint yoffset,
+                            const V8UnionElementOrElementImage* element,
+                            const WebGLCopyElementImageConfig* config,
+                            ExceptionState& exception_state);
+
   void texParameterf(GLenum target, GLenum pname, GLfloat param);
   void texParameteri(GLenum target, GLenum pname, GLint param);
 
@@ -656,7 +667,7 @@ class MODULES_EXPORT WebGLRenderingContextBase
   // JavaScript cannot allocate bigger ArrayBuffers anyways. Only with
   // WebAssembly it is possible to allocate bigger ArrayBuffers.
   static constexpr size_t kMaximumSupportedArrayBufferSize =
-      ::partition_alloc::internal::MaxDirectMapped();
+      ::partition_alloc::MaxAllocationSize();
 
  protected:
   // Implementation helpers.
@@ -2000,7 +2011,10 @@ class MODULES_EXPORT WebGLRenderingContextBase
   void Dispose() override;
 
   void TexElementImage2DInternal(GLenum target,
-                                 GLenum internalformat,
+                                 std::optional<GLenum> internalformat,
+                                 GLint level,
+                                 GLint xoffset,
+                                 GLint yoffset,
                                  std::optional<GLfloat> sx,
                                  std::optional<GLfloat> sy,
                                  std::optional<GLfloat> swidth,
@@ -2053,6 +2067,7 @@ class MODULES_EXPORT WebGLRenderingContextBase
 
   PredefinedColorSpace drawing_buffer_color_space_ =
       PredefinedColorSpace::kSRGB;
+  gfx::HDRMetadata drawing_buffer_tone_mapping_hdr_metadata_;
   PredefinedColorSpace unpack_color_space_ = PredefinedColorSpace::kSRGB;
 };
 

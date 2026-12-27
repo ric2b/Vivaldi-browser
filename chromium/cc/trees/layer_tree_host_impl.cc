@@ -51,7 +51,6 @@
 #include "cc/base/devtools_instrumentation.h"
 #include "cc/base/features.h"
 #include "cc/base/histograms.h"
-#include "cc/base/math_util.h"
 #include "cc/base/switches.h"
 #include "cc/benchmarks/benchmark_instrumentation.h"
 #include "cc/debug/rendering_stats_instrumentation.h"
@@ -66,7 +65,6 @@
 #include "cc/layers/layer_impl.h"
 #include "cc/layers/render_surface_impl.h"
 #include "cc/layers/surface_layer_impl.h"
-#include "cc/layers/video_layer_impl.h"
 #include "cc/layers/viewport.h"
 #include "cc/metrics/compositor_frame_reporting_controller.h"
 #include "cc/metrics/custom_metrics_recorder.h"
@@ -97,6 +95,7 @@
 #include "cc/trees/damage_tracker.h"
 #include "cc/trees/debug_rect_history.h"
 #include "cc/trees/effect_node.h"
+#include "cc/trees/hit_test_data_builder.h"
 #include "cc/trees/image_animation_controller.h"
 #include "cc/trees/latency_info_swap_promise_monitor.h"
 #include "cc/trees/layer_context.h"
@@ -163,13 +162,6 @@
 namespace cc {
 namespace {
 
-// In BuildHitTestData we iterate all layers to find all layers that overlap
-// OOPIFs, but when the number of layers is greater than
-// |kAssumeOverlapThreshold|, it can be inefficient to accumulate layer bounds
-// for overlap checking. As a result, we are conservative and make OOPIFs
-// kHitTestAsk after the threshold is reached.
-const size_t kAssumeOverlapThreshold = 100;
-
 constexpr auto kHasInputResetDelay = base::Milliseconds(250);
 
 // Threshold for accumulated scroll delta to trigger flash of scrollbars.
@@ -225,12 +217,16 @@ void DidVisibilityChange(LayerTreeHostImpl* id, bool visible) {
                   /*"LayerTreeHostImpl::SetVisible"*/ visibility_track);
 }
 
-void PopulateMetadataContentColorUsage(const FrameData* frame,
+void PopulateMetadataContentColorUsage(const LayerTreeImpl* active_tree,
+                                       const FrameData* frame,
                                        viz::CompositorFrameMetadata* metadata) {
   metadata->content_color_usage = gfx::ContentColorUsage::kSRGB;
-  for (const LayerImpl* layer : frame->will_draw_layers) {
-    metadata->content_color_usage =
-        std::max(metadata->content_color_usage, layer->GetContentColorUsage());
+  for (int layer_id : frame->will_draw_layers) {
+    const LayerImpl* layer = active_tree->LayerById(layer_id);
+    if (layer) {
+      metadata->content_color_usage = std::max(metadata->content_color_usage,
+                                               layer->GetContentColorUsage());
+    }
   }
 }
 
@@ -650,10 +646,19 @@ LayerTreeHostImpl::LayerTreeHostImpl(
         std::make_unique<CompositorFrameReportingController>(
             /*should_report_histograms=*/!settings
                 .single_thread_proxy_scheduler,
-            id,
+            /*should_report_scroll_timing=*/
+            settings.enable_scroll_performance_timing,
+            /*layer_tree_host_id=*/id,
             /*is_trees_in_viz_client=*/
             settings_.TreesInVizInClientProcess());
+#if BUILDFLAG(IS_ANDROID)
+    if (features::ShouldScrollJankV4MetricReportAndroidAppJankStats()) {
+      compositor_frame_reporting_controller_->SetScrollJankOsReporter(
+          weak_factory_.GetWeakPtr());
+    }
+#endif
   }
+  compositor_frame_reporting_controller_->SetVisible(visible_);
 
   if (base::FeatureList::IsEnabled(features::kTreesInViz) ||
       base::FeatureList::IsEnabled(features::kTreeAnimationsInViz)) {
@@ -689,7 +694,8 @@ LayerTreeHostImpl::LayerTreeHostImpl(
 
   browser_controls_offset_manager_ = BrowserControlsOffsetManager::Create(
       this, settings.top_controls_show_threshold,
-      settings.top_controls_hide_threshold);
+      settings.top_controls_hide_threshold,
+      settings.trees_in_viz_in_viz_process);
 
   SetDebugState(settings.initial_debug_state);
   compositor_frame_reporting_controller_->SetFrameSorter(&frame_sorter_);
@@ -954,6 +960,7 @@ void LayerTreeHostImpl::NotifyInputEvent(bool is_fling) {
   has_input_for_frame_interval_ = true;
   has_input_resetter_.Schedule();
   has_non_fling_input_since_last_frame_ |= (!is_fling);
+  delegate_->NotifyInputEvent();
 }
 
 void LayerTreeHostImpl::QueueSwapPromiseForMainThreadScrollUpdate(
@@ -1053,6 +1060,11 @@ bool LayerTreeHostImpl::HasDamage() const {
     return true;
   }
 
+  if (unbounded_frame_sink_handler_ &&
+      unbounded_frame_sink_handler_->HasUnsubmittedLocalSurfaceId()) {
+    return true;
+  }
+
   const LayerTreeImpl* active_tree = active_tree_.get();
   // Make sure we propagate the primary main item sequence number. If there is
   // no stored sequence number, we don't need to damage: either damage will
@@ -1062,6 +1074,19 @@ bool LayerTreeHostImpl::HasDamage() const {
               ->primary_main_frame_item_sequence_number !=
           active_tree->primary_main_frame_item_sequence_number()) {
     return true;
+  }
+
+  // Unbounded elements can be positioned outside the root viewport, so check if
+  // any unbounded render surface has damage even if the root surface has none.
+  if (settings_.enable_unbounded_element) {
+    for (int effect_id : active_tree->GetRenderSurfaceList()) {
+      const RenderSurfaceImpl* surface =
+          active_tree->GetRenderSurface(effect_id);
+      if (surface->IsUnbounded() &&
+          surface->GetDamageRect().Intersects(surface->content_rect())) {
+        return true;
+      }
+    }
   }
 
   // If the root render surface has no visible damage, then don't generate a
@@ -1201,12 +1226,17 @@ DrawResult LayerTreeHostImpl::CalculateRenderPasses(FrameData* frame,
   base::flat_set<blink::ViewTransitionToken> capture_view_transition_tokens =
       active_tree()->GetCaptureViewTransitionTokens();
 
+  // The root surface should not have any filters applied to it.
+  CHECK(active_tree_->RootRenderSurface()->Filters().IsEmpty());
+  CHECK(active_tree_->RootRenderSurface()->BackdropFilters().IsEmpty());
+
   // Create the render passes in dependency order.
   size_t render_surface_list_size = frame->render_surface_list->size();
   for (size_t i = 0; i < render_surface_list_size; ++i) {
     const size_t surface_index = render_surface_list_size - 1 - i;
+    int effect_id = (*frame->render_surface_list)[surface_index];
     RenderSurfaceImpl* render_surface =
-        (*frame->render_surface_list)[surface_index];
+        active_tree_->GetRenderSurface(effect_id);
 
     const bool is_root_surface =
         render_surface->EffectTreeIndex() == kContentsRootPropertyNodeId;
@@ -1374,7 +1404,7 @@ DrawResult LayerTreeHostImpl::CalculateRenderPasses(FrameData* frame,
 
         // This is necessary in TreesInViz mode to trigger DidDraw() through
         // LayerTreeHostImpl::DidDrawAllLayers().
-        frame->will_draw_layers.push_back(layer);
+        frame->will_draw_layers.push_back(layer->id());
 
         layer->NotifyKnownResourceIdsBeforeAppendQuads(known_resource_ids);
         if (output_frame_data) {
@@ -1850,7 +1880,7 @@ void LayerTreeHostImpl::DidModifyTilePriorities(bool pending_update_tiles) {
 void LayerTreeHostImpl::SetTargetLocalSurfaceId(
     const viz::LocalSurfaceId& target_local_surface_id) {
   target_local_surface_id_ = target_local_surface_id;
-  if (layer_context_) {
+  if (layer_context_ && target_local_surface_id.is_valid()) {
     layer_context_->SetTargetLocalSurfaceId(target_local_surface_id);
   }
 }
@@ -2350,6 +2380,17 @@ void LayerTreeHostImpl::ReportEventLatency(
   }
 }
 
+void LayerTreeHostImpl::ReportScrollJankStats(uint32_t total_frames,
+                                              uint32_t janky_frames) {
+  CHECK_LE(janky_frames, total_frames);
+#if BUILDFLAG(IS_ANDROID)
+  if (render_frame_metadata_observer_) {
+    render_frame_metadata_observer_->ReportScrollJankStats(total_frames,
+                                                           janky_frames);
+  }
+#endif
+}
+
 void LayerTreeHostImpl::OnCanDrawStateChangedForTree() {
   delegate_->OnCanDrawStateChanged(CanDraw());
 }
@@ -2467,6 +2508,8 @@ viz::CompositorFrameMetadata LayerTreeHostImpl::MakeCompositorFrameMetadata(
                                  active_tree_->device_scale_factor();
 
   metadata.page_scale_factor = active_tree_->current_page_scale_factor();
+  metadata.surface_backing_size_scale_factor =
+      active_tree_->external_page_scale_factor();
   metadata.scrollable_viewport_size = active_tree_->ScrollableViewportSize();
 
   if (InnerViewportScrollNode()) {
@@ -2508,71 +2551,11 @@ viz::CompositorFrameMetadata LayerTreeHostImpl::MakeCompositorFrameMetadata(
         browser_controls_offset_manager_->TopControlsHeight() *
         browser_controls_offset_manager_->TopControlsShownRatio();
     metadata.top_controls_visible_height.emplace(visible_height);
-
-#if BUILDFLAG(IS_ANDROID)
-    const viz::OffsetTag& top_controls_offset_tag =
-        browser_controls_offset_manager_->TopControlsOffsetTag();
-    const viz::OffsetTag& content_offset_tag =
-        browser_controls_offset_manager_->ContentOffsetTag();
-
-    if (top_controls_offset_tag) {
-      CHECK(!content_offset_tag.IsEmpty());
-
-      float offset = browser_controls_offset_manager_->TopControlsHeight() -
-                     visible_height;
-      if (visible_height == 0) {
-        // The toolbar hairline is still shown after the top controls are
-        // completely scrolled off screen. Shift the top controls a bit more
-        // so that the hairline disappears.
-        offset +=
-            browser_controls_offset_manager_->TopControlsAdditionalHeight();
-      }
-
-      // ViewAndroid::OnTopControlsChanged() also rounds the offset before
-      // handing it off to Android.
-      gfx::Vector2dF offset2d(0.0f, -std::round(offset));
-      metadata.offset_tag_values.emplace_back(top_controls_offset_tag,
-                                              offset2d);
-    }
-
-    if (content_offset_tag) {
-      float offset = browser_controls_offset_manager_->TopControlsHeight() -
-                     visible_height;
-
-      // ViewAndroid::OnTopControlsChanged() also rounds the offset before
-      // handing it off to Android.
-      gfx::Vector2dF offset2d(0.0f, -std::round(offset));
-      metadata.offset_tag_values.emplace_back(content_offset_tag, offset2d);
-    }
-#endif
   }
 
 #if BUILDFLAG(IS_ANDROID)
-  if (browser_controls_offset_manager_->BottomControlsHeight() > 0) {
-    const viz::OffsetTag& bottom_controls_offset_tag =
-        browser_controls_offset_manager_->BottomControlsOffsetTag();
-    if (bottom_controls_offset_tag) {
-      float bottom_controls_visible_height =
-          browser_controls_offset_manager_->BottomControlsHeight() *
-          browser_controls_offset_manager_->BottomControlsShownRatio();
-      float offset = browser_controls_offset_manager_->BottomControlsHeight() -
-                     bottom_controls_visible_height;
-      if (bottom_controls_visible_height == 0) {
-        // Similar to the top toolbar hairline, there are visual effects
-        // on the top most bottom controls that are still shown after being
-        // completely scrolled off screen. Shift the bottom controls a bit
-        // more so that these visual effects disappear.
-        offset +=
-            browser_controls_offset_manager_->BottomControlsAdditionalHeight();
-      }
-
-      // ViewAndroid::OnTopControlsChanged() also rounds the offset before
-      // handing it off to Android.
-      gfx::Vector2dF offset2d(0.0f, std::round(offset));
-      metadata.offset_tag_values.emplace_back(bottom_controls_offset_tag,
-                                              offset2d);
-    }
-  }
+  metadata.offset_tag_values =
+      browser_controls_offset_manager_->GetOffsetTagValues();
 #endif
 
   if (InnerViewportScrollNode()) {
@@ -2637,19 +2620,9 @@ RenderFrameMetadata LayerTreeHostImpl::MakeRenderFrameMetadata(
   metadata.external_page_scale_factor =
       active_tree_->external_page_scale_factor();
 
-  metadata.top_controls_height =
-      browser_controls_offset_manager_->TopControlsHeight();
-  metadata.top_controls_shown_ratio =
-      browser_controls_offset_manager_->TopControlsShownRatio();
+  metadata.browser_controls_metadata =
+      browser_controls_offset_manager_->GetMetadata();
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
-  metadata.bottom_controls_height =
-      browser_controls_offset_manager_->BottomControlsHeight();
-  metadata.bottom_controls_shown_ratio =
-      browser_controls_offset_manager_->BottomControlsShownRatio();
-  metadata.top_controls_min_height_offset =
-      browser_controls_offset_manager_->TopControlsMinHeightOffset();
-  metadata.bottom_controls_min_height_offset =
-      browser_controls_offset_manager_->BottomControlsMinHeightOffset();
   metadata.scrollable_viewport_size = active_tree_->ScrollableViewportSize();
   metadata.min_page_scale_factor = active_tree_->min_page_scale_factor();
   metadata.max_page_scale_factor = active_tree_->max_page_scale_factor();
@@ -2662,7 +2635,6 @@ RenderFrameMetadata LayerTreeHostImpl::MakeRenderFrameMetadata(
   }
   metadata.has_transparent_background =
       frame.render_passes.back()->has_transparent_background;
-  metadata.has_offset_tag = browser_controls_offset_manager_->HasOffsetTag();
 #endif
 
   bool allocate_new_local_surface_id = false;
@@ -2702,53 +2674,12 @@ RenderFrameMetadata LayerTreeHostImpl::MakeRenderFrameMetadata(
     }
 
     allocate_new_local_surface_id =
+        metadata.browser_controls_metadata.RequiresNewLocalSurfaceId(
+            last_draw_render_frame_metadata_->browser_controls_metadata) ||
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-        last_draw_render_frame_metadata_->top_controls_height !=
-            metadata.top_controls_height ||
-        last_draw_render_frame_metadata_->top_controls_shown_ratio !=
-            metadata.top_controls_shown_ratio ||
         last_draw_render_frame_metadata_->tracked_element_rects !=
             metadata.tracked_element_rects;
-#elif BUILDFLAG(IS_ANDROID)
-        last_draw_render_frame_metadata_->top_controls_height !=
-            metadata.top_controls_height ||
-        last_draw_render_frame_metadata_->bottom_controls_height !=
-            metadata.bottom_controls_height ||
-        last_draw_render_frame_metadata_->selection != metadata.selection ||
-        last_draw_render_frame_metadata_->has_transparent_background !=
-            metadata.has_transparent_background;
-
-    // When the browser controls become locked, the browser will update the
-    // offset tags, and also update the controls' offsets if they don't match
-    // the current renderer scroll position. These updates result in a new
-    // renderer frame, but sometimes it gets drawn before the browser frame
-    // with the updated offsets arrives, which causes the controls to jump, so
-    // we need a new surface id here to sync the updates.
-    allocate_new_local_surface_id |=
-        (last_draw_render_frame_metadata_->has_offset_tag &&
-         !metadata.has_offset_tag);
-
-    // If BCIV is enabled but there's no offset tags, it means the controls
-    // aren't scrollable, and any movement of the controls is the result of
-    // the browser updating their offsets and submitting a new browser frame.
-    // We need a new surface id in this case, as this is identical to the
-    // situation without BCIV.
-    if (!browser_controls_offset_manager_->HasOffsetTag()) {
-      allocate_new_local_surface_id |=
-          last_draw_render_frame_metadata_->top_controls_shown_ratio !=
-              metadata.top_controls_shown_ratio ||
-          last_draw_render_frame_metadata_->bottom_controls_shown_ratio !=
-              metadata.bottom_controls_shown_ratio;
-    }
 #else
-        last_draw_render_frame_metadata_->top_controls_height !=
-            metadata.top_controls_height ||
-        last_draw_render_frame_metadata_->top_controls_shown_ratio !=
-            metadata.top_controls_shown_ratio ||
-        last_draw_render_frame_metadata_->bottom_controls_height !=
-            metadata.bottom_controls_height ||
-        last_draw_render_frame_metadata_->bottom_controls_shown_ratio !=
-            metadata.bottom_controls_shown_ratio ||
         last_draw_render_frame_metadata_->selection != metadata.selection ||
         last_draw_render_frame_metadata_->has_transparent_background !=
             metadata.has_transparent_background;
@@ -2852,10 +2783,17 @@ std::optional<SubmitInfo> LayerTreeHostImpl::DrawLayers(FrameData* frame) {
 
     const gfx::Rect& output_rect =
         active_tree()->RootRenderSurface()->content_rect();
-    normalized_invalidated_area =
-        static_cast<float>(
-            total_invalidated_area_.value().ValueOrDefault(UINT_MAX)) /
-        output_rect.size().GetArea();
+    // Avoid gfx::Size::GetArea(), which CHECK-fails on overflow: the output
+    // rect is not bounded by the display, since a form control popup is
+    // sized from its anchor's CSS zoom.
+    const int64_t output_area =
+        static_cast<int64_t>(output_rect.width()) * output_rect.height();
+    if (output_area > 0) {
+      normalized_invalidated_area =
+          static_cast<float>(
+              total_invalidated_area_.value().ValueOrDefault(UINT_MAX)) /
+          static_cast<float>(output_area);
+    }
 
     total_invalidated_area_ = 0;
   }
@@ -2971,7 +2909,8 @@ std::optional<SubmitInfo> LayerTreeHostImpl::DrawLayers(FrameData* frame) {
   // The next frame should start by assuming nothing has changed, and changes
   // are noted as they occur.
   for (size_t i = 0; i < frame->render_surface_list->size(); i++) {
-    auto* surface = (*frame->render_surface_list)[i];
+    int effect_id = (*frame->render_surface_list)[i];
+    auto* surface = active_tree_->GetRenderSurface(effect_id);
     surface->damage_tracker()->DidDrawDamagedArea();
   }
   if (active_tree_->RootRenderSurface()) {
@@ -3063,10 +3002,15 @@ viz::CompositorFrame LayerTreeHostImpl::GenerateCompositorFrame(
 
   {
     TRACE_EVENT0("cc", "DrawLayers.FrameViewerTracing");
+    // "layerTreeId" matches the id reported by Blink's SetLayerTreeId trace
+    // event, and lets consumers such as DevTools attribute this snapshot to a
+    // frame. It is emitted explicitly because the flow id below is not
+    // recoverable from the exported JSON.
     TRACE_EVENT_INSTANT(frame_viewer_instrumentation::CategoryLayerTree(),
                         "LayerTreeHostImpl:snapshot",
                         perfetto::Flow::ProcessScoped(id_, "LayerTreeHostImpl"),
-                        "snapshot", AsValueWithFrame(frame));
+                        "layerTreeId", id_, "snapshot",
+                        AsValueWithFrame(frame));
   }
 
   const DrawMode draw_mode = GetDrawMode();
@@ -3093,7 +3037,9 @@ viz::CompositorFrame LayerTreeHostImpl::GenerateCompositorFrame(
     ViewTransitionRequest::ViewTransitionElementMap view_transition_element_map;
     const auto& capture_view_transition_tokens =
         active_tree_->GetCaptureViewTransitionTokens();
-    for (RenderSurfaceImpl* render_surface : *frame->render_surface_list) {
+    for (int effect_id : *frame->render_surface_list) {
+      RenderSurfaceImpl* render_surface =
+          active_tree_->GetRenderSurface(effect_id);
       const auto& view_transition_element_resource_id =
           render_surface->OwningEffectNode()
               ->view_transition_element_resource_id;
@@ -3162,7 +3108,7 @@ viz::CompositorFrame LayerTreeHostImpl::GenerateCompositorFrame(
     }
   }
 
-  PopulateMetadataContentColorUsage(frame, &metadata);
+  PopulateMetadataContentColorUsage(active_tree_.get(), frame, &metadata);
   metadata.has_shared_element_resources = frame->has_shared_element_resources;
   uint32_t frame_deadline = frame->deadline_in_frames.value_or(0u);
   // Set a higher frame deadline for ViewTransitions with `kAnimateRenderer` to
@@ -3173,7 +3119,11 @@ viz::CompositorFrame LayerTreeHostImpl::GenerateCompositorFrame(
   // Use the cached values because `TakeViewTransitionRequests()` clears the
   // requests from the tree.
   if (delay_layer_tree_view_deletion && has_view_transition_with_animate) {
-    frame_deadline = 240;
+    if (features::UsePerDependencyDeadlines()) {
+      metadata.view_transition_deadline_in_frames = 240u;
+    } else {
+      frame_deadline = 240;
+    }
   }
   metadata.deadline =
       viz::FrameDeadline(CurrentBeginFrameArgs().frame_time, frame_deadline,
@@ -3200,16 +3150,6 @@ viz::CompositorFrame LayerTreeHostImpl::GenerateCompositorFrame(
         {viz::ContentFrameIntervalType::kCompositorScroll, base::TimeDelta(),
          1u});
     frame->damage_reasons.Remove(DamageReason::kCompositorScroll);
-  }
-
-  if (!frame->video_layer_preferred_intervals.empty() &&
-      frame->damage_reasons.Has(DamageReason::kVideoLayer)) {
-    for (auto& [video_interval, count] :
-         frame->video_layer_preferred_intervals) {
-      metadata.frame_interval_inputs.content_interval_info.push_back(
-          {viz::ContentFrameIntervalType::kVideo, video_interval, count - 1u});
-    }
-    frame->damage_reasons.Remove(DamageReason::kVideoLayer);
   }
 
   if (frame->damage_reasons.Has(DamageReason::kAnimatedImage)) {
@@ -3378,8 +3318,10 @@ viz::CompositorFrame LayerTreeHostImpl::GenerateCompositorFrame(
 void LayerTreeHostImpl::DidDrawAllLayers(const FrameData& frame) {
   // TODO(lethalantidote): LayerImpl::DidDraw can be removed when
   // VideoLayerImpl is removed.
-  for (LayerImpl* layer : frame.will_draw_layers) {
-    layer->DidDraw(resource_provider_.get());
+  for (int layer_id : frame.will_draw_layers) {
+    if (LayerImpl* layer = active_tree_->LayerById(layer_id)) {
+      layer->DidDraw(resource_provider_.get());
+    }
   }
 
   for (VideoFrameController* it : video_frame_controllers_) {
@@ -3732,154 +3674,9 @@ void LayerTreeHostImpl::SynchronouslyInitializeAllTiles() {
   single_thread_synchronous_task_graph_runner_->RunUntilIdle();
 }
 
-static uint32_t GetFlagsForSurfaceLayer(const SurfaceLayerImpl* layer) {
-  uint32_t flags = viz::HitTestRegionFlags::kHitTestMouse |
-                   viz::HitTestRegionFlags::kHitTestTouch;
-  if (layer->range().IsValid()) {
-    flags |= viz::HitTestRegionFlags::kHitTestChildSurface;
-  } else {
-    flags |= viz::HitTestRegionFlags::kHitTestMine;
-  }
-  return flags;
-}
-
-static void PopulateHitTestRegion(viz::HitTestRegion* hit_test_region,
-                                  const LayerImpl* layer,
-                                  uint32_t flags,
-                                  uint32_t async_hit_test_reasons,
-                                  const gfx::Rect& rect,
-                                  const viz::SurfaceId& surface_id,
-                                  float device_scale_factor) {
-  hit_test_region->frame_sink_id = surface_id.frame_sink_id();
-  hit_test_region->flags = flags;
-  hit_test_region->async_hit_test_reasons = async_hit_test_reasons;
-  DCHECK_EQ(!!async_hit_test_reasons,
-            !!(flags & viz::HitTestRegionFlags::kHitTestAsk));
-
-  hit_test_region->rect = rect;
-  // The transform of hit test region maps a point from parent hit test region
-  // to the local space. This is the inverse of screen space transform. Because
-  // hit test query wants the point in target to be in Pixel space, we
-  // counterscale the transform here. Note that the rect is scaled by dsf, so
-  // the point and the rect are still in the same space.
-  gfx::Transform surface_to_root_transform = layer->ScreenSpaceTransform();
-  surface_to_root_transform.Scale(SK_Scalar1 / device_scale_factor,
-                                  SK_Scalar1 / device_scale_factor);
-  surface_to_root_transform.Flatten();
-  // TODO(sunxd): Avoid losing precision by not using inverse if possible.
-  // Note: |transform| is set to the identity if |surface_to_root_transform| is
-  // not invertible, which is what we want.
-  hit_test_region->transform = surface_to_root_transform.InverseOrIdentity();
-}
-
 std::optional<viz::HitTestRegionList> LayerTreeHostImpl::BuildHitTestData() {
   TRACE_EVENT0("cc", "LayerTreeHostImpl::BuildHitTestData");
-
-  std::optional<viz::HitTestRegionList> hit_test_region_list(std::in_place);
-  hit_test_region_list->flags = viz::HitTestRegionFlags::kHitTestMine |
-                                viz::HitTestRegionFlags::kHitTestMouse |
-                                viz::HitTestRegionFlags::kHitTestTouch;
-  hit_test_region_list->bounds = active_tree_->GetDeviceViewport();
-  hit_test_region_list->transform = DrawTransform();
-
-  float device_scale_factor = active_tree()->device_scale_factor();
-
-  Region overlapping_region;
-  size_t num_iterated_layers = 0;
-  // If the layer tree contains more than 100 layers, we stop accumulating
-  // layers in |overlapping_region| to save compositor frame submitting time, as
-  // a result we do async hit test on any surface layers that
-  bool assume_overlap = false;
-  for (const auto* layer : base::Reversed(*active_tree())) {
-    if (layer->is_surface_layer()) {
-      const auto* surface_layer = static_cast<const SurfaceLayerImpl*>(layer);
-      // We should not skip a non-hit-testable surface layer if
-      // - it has pointer-events: none because viz hit test needs to know the
-      //   information to ensure all descendant OOPIFs to ignore hit tests; or
-      // - it draws content to track overlaps.
-      if (!layer->HitTestable() && !layer->draws_content() &&
-          !surface_layer->has_pointer_events_none()) {
-        continue;
-      }
-      // If a surface layer is created not by child frame compositor or the
-      // frame owner has pointer-events: none property, the surface layer
-      // becomes not hit testable. We should not generate data for it.
-      if (!surface_layer->surface_hit_testable() ||
-          !surface_layer->range().IsValid()) {
-        // We collect any overlapped regions that does not have pointer-events:
-        // none.
-        if (!surface_layer->has_pointer_events_none() && !assume_overlap) {
-          overlapping_region.Union(MathUtil::MapEnclosingClippedRect(
-              layer->ScreenSpaceTransform(),
-              gfx::Rect(surface_layer->bounds())));
-        }
-        continue;
-      }
-
-      gfx::Rect content_rect(gfx::ScaleToEnclosingRect(
-          gfx::Rect(surface_layer->bounds()), device_scale_factor));
-
-      gfx::Rect layer_screen_space_rect = MathUtil::MapEnclosingClippedRect(
-          surface_layer->ScreenSpaceTransform(),
-          gfx::Rect(surface_layer->bounds()));
-      auto flag = GetFlagsForSurfaceLayer(surface_layer);
-      uint32_t async_hit_test_reasons =
-          viz::AsyncHitTestReasons::kNotAsyncHitTest;
-      if (surface_layer->has_pointer_events_none()) {
-        flag |= viz::HitTestRegionFlags::kHitTestIgnore;
-      }
-      if (assume_overlap ||
-          overlapping_region.Intersects(layer_screen_space_rect)) {
-        flag |= viz::HitTestRegionFlags::kHitTestAsk;
-        async_hit_test_reasons |= viz::AsyncHitTestReasons::kOverlappedRegion;
-      }
-      bool layer_hit_test_region_is_masked =
-          active_tree()
-              ->property_trees()
-              ->effect_tree()
-              .HitTestMayBeAffectedByMask(surface_layer->effect_tree_index());
-      if (surface_layer->is_clipped() || layer_hit_test_region_is_masked) {
-        bool layer_hit_test_region_is_rectangle =
-            !layer_hit_test_region_is_masked &&
-            surface_layer->ScreenSpaceTransform().Preserves2dAxisAlignment() &&
-            active_tree()
-                ->property_trees()
-                ->effect_tree()
-                .ClippedHitTestRegionIsRectangle(
-                    surface_layer->effect_tree_index());
-        content_rect =
-            gfx::ScaleToEnclosingRect(surface_layer->visible_layer_rect(),
-                                      device_scale_factor, device_scale_factor);
-        if (!layer_hit_test_region_is_rectangle) {
-          flag |= viz::HitTestRegionFlags::kHitTestAsk;
-          async_hit_test_reasons |= viz::AsyncHitTestReasons::kIrregularClip;
-        }
-      }
-      const auto& surface_id = surface_layer->range().end();
-      hit_test_region_list->regions.emplace_back();
-      PopulateHitTestRegion(&hit_test_region_list->regions.back(), layer, flag,
-                            async_hit_test_reasons, content_rect, surface_id,
-                            device_scale_factor);
-      continue;
-    }
-
-    if (!layer->HitTestable()) {
-      continue;
-    }
-
-    // TODO(sunxd): Submit all overlapping layer bounds as hit test regions.
-    // Also investigate if we can use visible layer rect as overlapping regions.
-    num_iterated_layers++;
-    if (num_iterated_layers > kAssumeOverlapThreshold) {
-      assume_overlap = true;
-    }
-    if (!assume_overlap) {
-      overlapping_region.Union(MathUtil::MapEnclosingClippedRect(
-          layer->ScreenSpaceTransform(), gfx::Rect(layer->bounds())));
-    }
-  }
-
-  return hit_test_region_list;
+  return HitTestDataBuilder(*active_tree_).Build();
 }
 
 void LayerTreeHostImpl::DidLoseLayerTreeFrameSink() {
@@ -4605,6 +4402,10 @@ bool LayerTreeHostImpl::InitializeFrameSink(
   has_valid_layer_tree_frame_sink_ = true;
   if (settings_.TreesInVizInClientProcess()) {
     layer_context_ = layer_tree_frame_sink_->CreateLayerContext(*this);
+    if (unbounded_frame_sink_id_.is_valid()) {
+      layer_context_->SetUnboundedFrameSinkId(unbounded_frame_sink_id_,
+                                              unbounded_local_surface_id_);
+    }
   }
 
   UpdateRasterCapabilities();
@@ -4713,6 +4514,10 @@ gfx::PointF LayerTreeHostImpl::ViewportScrollOffset() const {
   return viewport_->TotalScrollOffset();
 }
 
+float LayerTreeHostImpl::MaxViewportScrollOffsetY() const {
+  return viewport_->MaxUserReachableTotalScrollOffsetY();
+}
+
 void LayerTreeHostImpl::AutoScrollAnimationCreate(
     const ScrollNode& scroll_node,
     const gfx::PointF& target_offset,
@@ -4809,6 +4614,13 @@ void LayerTreeHostImpl::WillScrollContent(ElementId element_id) {
 void LayerTreeHostImpl::DidScrollContent(ElementId element_id,
                                          bool animated,
                                          const gfx::Vector2dF& scroll_delta) {
+  // An animated scroll has not moved content yet; the movement lands on later
+  // animation ticks that do not reach here.
+  if (settings_.enable_scroll_performance_timing && !animated && element_id &&
+      !scroll_delta.IsZero()) {
+    events_metrics_manager_.RecordAppliedScrollObservation(element_id);
+  }
+
   scroll_accumulated_this_frame_ += scroll_delta;
   frame_max_scroll_delta_ =
       std::max(std::abs(scroll_delta.x()), std::abs(scroll_delta.y()));
@@ -6387,9 +6199,30 @@ void LayerTreeHostImpl::SetUnboundedFrameSink(
                                               local_surface_id);
 }
 
+void LayerTreeHostImpl::SetUnboundedFrameSinkId(
+    const viz::FrameSinkId& frame_sink_id,
+    const viz::LocalSurfaceId& local_surface_id) {
+  DCHECK(task_runner_provider_->IsImplThread());
+  CHECK(base::FeatureList::IsEnabled(features::kTreesInViz));
+  CHECK(settings_.TreesInVizInClientProcess());
+  unbounded_frame_sink_id_ = frame_sink_id;
+  unbounded_local_surface_id_ = local_surface_id;
+  if (layer_context_) {
+    layer_context_->SetUnboundedFrameSinkId(frame_sink_id, local_surface_id);
+  }
+}
+
 void LayerTreeHostImpl::DismissUnboundedFrameSink() {
   DCHECK(task_runner_provider_->IsImplThread() ||
          !task_runner_provider_->HasImplThread());
+  if (settings_.TreesInVizInClientProcess()) {
+    unbounded_frame_sink_id_ = viz::FrameSinkId();
+    unbounded_local_surface_id_ = viz::LocalSurfaceId();
+    if (layer_context_) {
+      layer_context_->DismissUnboundedFrameSink();
+    }
+    return;
+  }
   if (unbounded_frame_sink_handler_) {
     unbounded_frame_sink_handler_->DismissFrameSink();
   }
@@ -6398,6 +6231,13 @@ void LayerTreeHostImpl::DismissUnboundedFrameSink() {
 void LayerTreeHostImpl::SetUnboundedLocalSurfaceId(
     const viz::LocalSurfaceId& local_surface_id) {
   DCHECK(task_runner_provider_->IsImplThread());
+  if (settings_.TreesInVizInClientProcess()) {
+    unbounded_local_surface_id_ = local_surface_id;
+    if (layer_context_) {
+      layer_context_->SetUnboundedLocalSurfaceId(local_surface_id);
+    }
+    return;
+  }
   if (unbounded_frame_sink_handler_) {
     unbounded_frame_sink_handler_->SetLocalSurfaceId(local_surface_id);
   }

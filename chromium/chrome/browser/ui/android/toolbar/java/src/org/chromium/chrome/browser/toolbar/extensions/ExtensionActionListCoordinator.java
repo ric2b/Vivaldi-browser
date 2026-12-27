@@ -133,6 +133,21 @@ public class ExtensionActionListCoordinator implements Destroyable {
         mAdapter.enableDrag();
     }
 
+    // Vivaldi VAB-13580
+    public boolean isPopupShowing() {
+        return mMediator.isPopupShowing();
+    }
+
+    // Vivaldi VAB-13872
+    public void closePopupFor(String actionId) {
+        mMediator.closePopupFor(actionId);
+    }
+
+    // Vivaldi VAB-12601
+    public void executeAction(String actionId) {
+        mMediator.executeUserAction(actionId, InvocationSource.MENU_ENTRY);
+    }
+
     @Override
     public void destroy() {
         mAdapter.destroy();

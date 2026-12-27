@@ -10,8 +10,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -34,9 +32,7 @@ import org.chromium.ui.widget.ButtonCompat;
 
 /** Test relating to {@link SavePasswordsPromoCoordinator} */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(
-        manifest = Config.NONE,
-        shadows = {ShadowAppCompatResources.class})
+@Config(shadows = {ShadowAppCompatResources.class})
 public class SavePasswordsPromoCoordinatorUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -65,7 +61,6 @@ public class SavePasswordsPromoCoordinatorUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSavePasswordsPromoCardBottomSheet() {
         mSavePasswordsPromoCoordinator.onCardClicked();
 

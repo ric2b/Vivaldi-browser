@@ -12,6 +12,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chrome/browser/web_applications/web_app_icon_manager.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
@@ -30,7 +31,7 @@ PWALinkMenuController::~PWALinkMenuController() = default;
 
 // Content in this function is taken from
 // RenderViewContextMenu::AppendOpenInWebAppLinkItems
-void PWALinkMenuController::Populate(Browser* browser,
+void PWALinkMenuController::Populate(BrowserWindowInterface* browser,
                                      std::u16string label,
                                      ui::SimpleMenuModel* menu_model) {
   if (!apps::AppServiceProxyFactory::IsAppServiceAvailableForProfile(profile_))
@@ -43,7 +44,8 @@ void PWALinkMenuController::Populate(Browser* browser,
     return;
 
   int open_in_app_string_id;
-  if (browser && browser->app_name() ==
+  if (browser &&
+      BrowserInitState::From(browser)->create_params().app_name ==
                      web_app::GenerateApplicationNameFromAppId(*app_id)) {
     open_in_app_string_id = IDS_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP_SAMEAPP;
   } else {

@@ -14,6 +14,7 @@
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
@@ -21,6 +22,7 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
+#include "base/timer/elapsed_timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
@@ -90,8 +92,10 @@ SpellcheckService::SpellcheckService(content::BrowserContext* context)
     : context_(context) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
+#if BUILDFLAG(IS_MAC)
   bool defer_spellcheck =
       base::FeatureList::IsEnabled(::features::kDeferSpellcheckInitialization);
+#endif  // BUILDFLAG(IS_MAC)
 
   PrefService* prefs = user_prefs::UserPrefs::Get(context);
   pref_change_registrar_.Init(prefs);
@@ -101,18 +105,23 @@ SpellcheckService::SpellcheckService(content::BrowserContext* context)
 
 #if BUILDFLAG(IS_MAC)
   if (defer_spellcheck) {
-    // Defer Cocoa spellchecker initialization to a post-startup idle task to
-    // avoid blocking the main thread during critical startup path.
-    // This is safe because:
+    // Defer Cocoa spellchecker initialization to a post-startup idle task on
+    // the UI thread to avoid blocking the main thread during critical startup
+    // path. This is safe because:
     // 1. Spellcheck is not needed immediately on startup.
     // 2. Renderers that don't need spellcheck (like Top Chrome WebUI and NTP)
     //    are bypassed entirely in `InitForRenderer`, so they won't trigger
     //    early initialization of the service.
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::TaskPriority::BEST_EFFORT, base::MayBlock()},
-        base::BindOnce(&spellcheck_platform::GetSpellCheckerLanguage),
-        base::BindOnce(&SpellcheckService::InitMacDeferredSpellcheck,
-                       weak_ptr_factory_.GetWeakPtr()));
+    //
+    // Note: This must run on the UI thread rather than ThreadPool because
+    // macOS NSSpellChecker must be initialized on the main thread; accessing
+    // it for the first time from a background thread synchronously dispatches
+    // to the main thread, causing deadlocks during test shutdown or when
+    // waiting on background tasks.
+    content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
+        ->PostTask(FROM_HERE,
+                   base::BindOnce(&SpellcheckService::InitMacDeferredSpellcheck,
+                                  weak_ptr_factory_.GetWeakPtr()));
   } else {
     InitializePlatformLanguageMacWithLanguage(
         spellcheck_platform::GetSpellCheckerLanguage());
@@ -200,15 +209,12 @@ SpellcheckService::SpellcheckService(content::BrowserContext* context)
 #endif
 
   // 1. Load custom dictionary.
+  // Note: `SpellcheckCustomDictionary::Load()` reads the dictionary file on a
+  // background ThreadPool runner, so it does not block the UI thread during
+  // startup. Deferring it on the UI thread stalls Chrome Sync initialization
+  // (syncer::DICTIONARY) until the post-startup idle queue is unblocked.
   if (run_custom_dict_load) {
-    if (defer_spellcheck) {
-      content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
-          ->PostTask(FROM_HERE,
-                     base::BindOnce(&SpellcheckCustomDictionary::Load,
-                                    custom_dictionary_->GetWeakPtr()));
-    } else {
-      custom_dictionary_->Load();
-    }
+    custom_dictionary_->Load();
   }
 
 #if BUILDFLAG(IS_WIN)
@@ -222,15 +228,12 @@ SpellcheckService::SpellcheckService(content::BrowserContext* context)
 
   // 2. Initialize Hunspell dictionaries.
   if (run_hunspell_init) {
-    if (defer_spellcheck) {
-      content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
-          ->PostTask(FROM_HERE,
-                     base::BindOnce(&SpellcheckService::InitializeDictionaries,
-                                    weak_ptr_factory_.GetWeakPtr(),
-                                    base::DoNothing()));
-    } else {
-      InitializeDictionaries(base::DoNothing());
-    }
+    // Do initialization directly instead of as a posted task. Hunspell
+    // dictionary file loading already runs asynchronously on a background
+    // task runner, but the dictionary objects and metrics must be registered
+    // synchronously so that renderers created during startup know spellcheck
+    // is enabled and do not disable spelling services.
+    InitializeDictionaries(base::DoNothing());
   }
 }
 
@@ -267,25 +270,21 @@ void SpellcheckService::InitializePlatformLanguageMacWithLanguage(
 // spellcheck when deferred initialization is enabled.
 //
 // The initialization flow works as follows:
-// 1. Get the system's preferred spellchecker language off-thread (called via
-//    ThreadPool::PostTaskAndReplyWithResult in the constructor). This is
-//    done because querying the platform language can block the main thread.
-// 2. Once the language is resolved, InitMacDeferredSpellcheck is run on the
-//    UI thread.
-// 3. Initialize Hunspell dictionaries first. This sets up the dictionary
+// 1. Initialize Hunspell dictionaries first. This sets up the dictionary
 //    infrastructure and StartRecordingMetrics() so metrics are not dropped.
-// 4. Initialize platform language. If the preference changes, the preference
-//    observer will trigger LoadDictionaries() to perform the actual load.
-// 5. Load the custom dictionary database asynchronously.
-void SpellcheckService::InitMacDeferredSpellcheck(
-    const std::string& platform_lang) {
+// 2. Query the platform language on the UI thread once idle and initialize it.
+//    If the preference changes, the preference observer will trigger
+//    LoadDictionaries() to perform the actual load.
+// 3. Load the custom dictionary database asynchronously.
+void SpellcheckService::InitMacDeferredSpellcheck() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   // 1. Initialize Hunspell dictionaries first to set up metrics.
   InitializeDictionaries(base::DoNothing());
 
   // 2. Initialize platform language. If it updates the preference, the
   // observer will automatically call LoadDictionaries() again.
-  InitializePlatformLanguageMacWithLanguage(platform_lang);
+  InitializePlatformLanguageMacWithLanguage(
+      spellcheck_platform::GetSpellCheckerLanguage());
 
   // 3. Load custom dictionary database.
   custom_dictionary_->Load();
@@ -497,6 +496,7 @@ void SpellcheckService::StartRecordingMetrics(bool spellcheck_enabled) {
 }
 
 void SpellcheckService::InitForRenderer(content::RenderProcessHost* host) {
+  base::ScopedUmaHistogramTimer timer("SpellCheck.Browser.InitForRendererTime");
   // Skip initialization of the spellcheck service for top chrome and NTP web UI
   // pages when Initial WebUI feature is enabled for optimizing browser startup.
   if (host->IsForTopChromeWebUI() &&
@@ -634,6 +634,11 @@ SpellcheckService::GetHunspellDictionaries() {
 bool SpellcheckService::IsSpellcheckEnabled() const {
   const PrefService* prefs = user_prefs::UserPrefs::Get(context_);
 
+#if BUILDFLAG(IS_MAC)
+  // Basic spell check on macOS is controlled by the OS and does not depend on
+  // users' dictionaries preference or loaded Hunspell dictionaries.
+  return prefs->GetBoolean(spellcheck::prefs::kSpellCheckEnable);
+#else
   bool enable_if_uninitialized = false;
 #if BUILDFLAG(IS_WIN)
   if (spellcheck::UseBrowserSpellChecker()) {
@@ -647,10 +652,20 @@ bool SpellcheckService::IsSpellcheckEnabled() const {
 
   return prefs->GetBoolean(spellcheck::prefs::kSpellCheckEnable) &&
          (!hunspell_dictionaries_.empty() || enable_if_uninitialized);
+#endif  // BUILDFLAG(IS_MAC)
 }
 
 void SpellcheckService::OnRenderProcessHostCreated(
     content::RenderProcessHost* host) {
+  if (base::FeatureList::IsEnabled(
+          spellcheck::kOnDemandSpellcheckInitialization)) {
+    // When on-demand initialization is enabled, avoid pushing the initial
+    // SpellChecker::Initialize IPC to every newly created renderer.
+    // Dictionaries will be requested on demand via RequestDictionary when
+    // needed.
+    return;
+  }
+
   InitForRenderer(host);
 }
 
@@ -942,8 +957,14 @@ void SpellcheckService::InitForAllRenderers() {
   for (auto it = content::RenderProcessHost::AllHostsIterator(); !it.IsAtEnd();
        it.Advance()) {
     content::RenderProcessHost* process = it.GetCurrentValue();
-    if (process && process->GetProcess().Handle())
+    // Do not test GetProcess().Handle() here: a renderer that has been
+    // initialized but whose process is still launching has no handle yet, and
+    // skipping it drops the notification for good. Its mojo channel already
+    // exists, so messages queue up and are delivered once the process is up.
+    // This matches OnCustomDictionaryChanged() below.
+    if (process && process->IsInitializedAndNotDead()) {
       InitForRenderer(process);
+    }
   }
 }
 

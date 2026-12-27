@@ -45,9 +45,6 @@ namespace tint::core::type {
 
 /// Flag is an enumerator of type flag bits, used by Flags.
 enum Flag {
-    /// Type is core to Tint. (Note, this doesn't mean it's core in WGSL, it may be from an
-    /// extension but it is _not_ a dialect type.)
-    kCore,
     /// Type is constructable.
     /// @see https://gpuweb.github.io/gpuweb/wgsl/#constructible-types
     kConstructable,
@@ -91,6 +88,9 @@ class Type : public Castable<Type, UniqueNode> {
     /// declared in WGSL.
     virtual std::string FriendlyName() const = 0;
 
+    /// @returns the name for this type in a format that can be used in an identifier
+    virtual std::string IdentifierName() const;
+
     /// @returns the inner most pointee type if this is a pointer, `this`
     /// otherwise
     const Type* UnwrapPtr() const;
@@ -100,6 +100,9 @@ class Type : public Castable<Type, UniqueNode> {
 
     /// @returns the inner type if this is a pointer or a reference, `this` otherwise
     const Type* UnwrapPtrOrRef() const;
+
+    /// @returns the inner type if this is a memory view, `this` otherwise
+    const Type* UnwrapMemoryView() const;
 
     /// @returns the size in bytes of the type. This may include tail padding.
     /// @note opaque types will return a size of 0.
@@ -118,7 +121,7 @@ class Type : public Castable<Type, UniqueNode> {
     core::type::Flags Flags() { return flags_; }
 
     /// @returns true if the type is part of the core types
-    inline bool IsCore() const { return flags_.Contains(Flag::kCore); }
+    inline bool IsCore() const { return TypeInfo().IsDialect(tint::Dialect::kCore); }
 
     /// @returns true if type is constructable
     /// https://gpuweb.github.io/gpuweb/wgsl/#constructible-types
@@ -206,8 +209,8 @@ class Type : public Castable<Type, UniqueNode> {
     /// Examples:
     ///  * Elements() of `array<vec3<f32>, 5>` returns `[vec3<f32>, 5]`.
     ///  * Elements() of `array<f32>` returns `[f32, count_if_invalid]`.
-    ///  * Elements() of `struct S { a : f32, b : i32 }` returns `[count_if_invalid, 2]`.
-    ///  * Elements() of `struct S { a : i32, b : i32 }` also returns `[count_if_invalid, 2]`.
+    ///  * Elements() of `struct S { a : f32, b : i32 }` returns `[type_if_invalid, 2]`.
+    ///  * Elements() of `struct S { a : i32, b : i32 }` also returns `[type_if_invalid, 2]`.
     virtual TypeAndCount Elements(const Type* type_if_invalid = nullptr,
                                   uint32_t count_if_invalid = 0) const;
 

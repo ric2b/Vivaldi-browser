@@ -15,6 +15,7 @@ source_set("view_models") {
   deps = [
     "//base",
     "//ios/chrome/browser/level_up/model",
+    "//ios/chrome/browser/shared/ui/symbols",
   ]
 }
 
@@ -29,17 +30,24 @@ source_set("coordinator") {
   deps = [
     ":view_models",
     "//base",
+    "//components/feature_engagement/public",
+    "//components/feature_engagement/public:feature_constants",
     "//components/prefs/ios",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
     "//components/signin/public/identity_manager/objc",
+    "//components/strings",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/bubble/ui_bundled",
     "//ios/chrome/browser/bubble/ui_bundled:bubble_view",
+    "//ios/chrome/browser/feature_engagement/model",
     "//ios/chrome/browser/level_up/model",
     "//ios/chrome/browser/level_up/ui",
+    "//ios/chrome/browser/level_up/ui:promo",
     "//ios/chrome/browser/popup_menu/overflow_menu/public:overflow_menu_constants",
     "//ios/chrome/browser/popup_menu/public",
+    "//ios/chrome/browser/promos_manager/model",
+    "//ios/chrome/browser/promos_manager/model:factory",
     "//ios/chrome/browser/settings/ui_bundled/password:password_constants",
     "//ios/chrome/browser/settings/ui_bundled/password/password_checkup:password_checkup_constants",
     "//ios/chrome/browser/shared/coordinator/chrome_coordinator",
@@ -59,5 +67,11 @@ source_set("coordinator") {
     "//ios/chrome/browser/signin/model:authentication_service_factory",
     "//ios/chrome/browser/signin/model:system_identity",
     "//ios/chrome/browser/signin/model/avatar",
+    "//ios/chrome/common/ui/button_stack",
+    "//ios/chrome/common/ui/colors",
+    "//ios/chrome/common/ui/confirmation_alert",
+    "//ios/chrome/common/ui/promo_style",
+    "//ios/chrome/common/ui/promo_style:constants",
+    "//ios/chrome/common/ui/util",
   ]
 }

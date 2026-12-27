@@ -30,6 +30,7 @@ enum InspectorIssueCode {
   kUserReidentificationIssue,
   kPerformanceIssue,
   kEmailVerificationRequestIssue,
+  kWebInstallIssue,
 };
 
 // Information about a cookie that is affected by an issue.
@@ -193,6 +194,7 @@ enum FederatedRequestResult {
   kTooManyRequests,
   kWellKnownHttpNotFound,
   kWellKnownNoResponse,
+  kWellKnownBlockedByConnectionAllowlist,
   kWellKnownInvalidResponse,
   kWellKnownListEmpty,
   kWellKnownInvalidContentType,
@@ -200,15 +202,18 @@ enum FederatedRequestResult {
   kWellKnownTooBig,
   kConfigHttpNotFound,
   kConfigNoResponse,
+  kConfigBlockedByConnectionAllowlist,
   kConfigInvalidResponse,
   kConfigInvalidContentType,
   kAccountsHttpNotFound,
   kAccountsNoResponse,
+  kAccountsBlockedByConnectionAllowlist,
   kAccountsInvalidResponse,
   kAccountsListEmpty,
   kAccountsInvalidContentType,
   kIdTokenHttpNotFound,
   kIdTokenNoResponse,
+  kIdTokenBlockedByConnectionAllowlist,
   kIdTokenInvalidResponse,
   kIdTokenIdpErrorResponse,
   kIdTokenCrossSiteIdpErrorResponse,
@@ -225,6 +230,7 @@ enum FederatedRequestResult {
   kUiDismissedNoEmbargo,
   kCorsError,
   kSuppressedBySegmentationPlatform,
+  kPopupBlockedByConnectionAllowlist,
 };
 
 struct FederatedRequestIssueDetails {
@@ -259,6 +265,19 @@ struct FederatedAuthUserInfoRequestIssueDetails {
 
 struct EmailVerificationRequestIssueDetails {
   EmailVerificationRequestResult status;
+};
+
+enum WebInstallIssueReason {
+  kManifestParsingOrNetworkError,
+  kStartUrlInvalid,
+  kManifestMissingNameOrShortName,
+  kManifestMissingId,
+  kNoManifest,
+};
+
+struct WebInstallIssueDetails {
+  url.mojom.Url? manifest_url;
+  WebInstallIssueReason reason;
 };
 
 struct BounceTrackingIssueDetails {
@@ -361,6 +380,7 @@ struct InspectorIssueDetails {
   UserReidentificationIssueDetails? user_reidentification_issue_details;
   PerformanceIssueDetails? performance_issue_details;
   EmailVerificationRequestIssueDetails? email_verification_request_details;
+  WebInstallIssueDetails? web_install_issue_details;
   mojo_base.mojom.UnguessableToken? issue_id;
 };
 

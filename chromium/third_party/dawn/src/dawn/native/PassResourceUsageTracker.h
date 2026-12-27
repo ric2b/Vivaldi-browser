@@ -30,6 +30,8 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "partition_alloc/pointers/raw_ptr.h"
+#include "partition_alloc/pointers/raw_ptr_exclusion.h"
 #include "src/dawn/common/ityp_vector.h"
 #include "src/dawn/native/IntegerTypes.h"
 #include "src/dawn/native/PassResourceUsage.h"
@@ -57,7 +59,7 @@ class SyncScopeUsageTracker {
     void BufferUsedAs(BufferBase* buffer,
                       wgpu::BufferUsage usage,
                       wgpu::ShaderStage shaderStages = wgpu::ShaderStage::None);
-    void TextureViewUsedAs(TextureViewBase* texture,
+    void TextureViewUsedAs(TextureViewBase* view,
                            wgpu::TextureUsage usage,
                            wgpu::ShaderStage shaderStages = wgpu::ShaderStage::None);
     void TextureRangeUsedAs(TextureBase* texture,
@@ -71,7 +73,7 @@ class SyncScopeUsageTracker {
     // Walks the bind groups and tracks all its resources.
     void AddBindGroup(BindGroupBase* group);
 
-    void AddResourceTableUsage(ResourceTableBase* table);
+    void SetUsedResourceTable(ResourceTableBase* table);
 
     // Returns the per-pass usage for use by backends for APIs with explicit barriers.
     SyncScopeResourceUsage AcquireSyncScopeUsage();
@@ -79,17 +81,21 @@ class SyncScopeUsageTracker {
   private:
     void MergeTextureUsage(TextureBase* texture, const TextureSubresourceSyncInfo& textureSyncInfo);
 
-    absl::flat_hash_map<BufferBase*, BufferSyncInfo> mBufferSyncInfos;
-    absl::flat_hash_map<TextureBase*, TextureSubresourceSyncInfo> mTextureSyncInfos;
-    absl::flat_hash_set<ExternalTextureBase*> mExternalTextureUsages;
-    absl::flat_hash_set<ResourceTableBase*> mUsedResourceTables;
+    RAW_PTR_EXCLUSION absl::flat_hash_map<BufferBase*, BufferSyncInfo> mBufferSyncInfos;
+    RAW_PTR_EXCLUSION absl::flat_hash_map<TextureBase*, TextureSubresourceSyncInfo>
+        mTextureSyncInfos;
+    RAW_PTR_EXCLUSION absl::flat_hash_set<ExternalTextureBase*> mExternalTextureUsages;
+    raw_ptr<ResourceTableBase> mUsedResourceTable = nullptr;
 };
 
 // Helper class to build ComputePassResourceUsages
 class ComputePassResourceUsageTracker {
   public:
     ComputePassResourceUsageTracker();
+    ComputePassResourceUsageTracker(ComputePassResourceUsageTracker&&);
     ~ComputePassResourceUsageTracker();
+
+    ComputePassResourceUsageTracker& operator=(ComputePassResourceUsageTracker&&);
 
     void AddDispatch(SyncScopeResourceUsage scope);
     void AddReferencedBuffer(BufferBase* buffer);

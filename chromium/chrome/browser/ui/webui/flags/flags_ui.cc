@@ -67,8 +67,9 @@ content::WebUIDataSource* CreateAndAddFlagsUIHTMLSource(Profile* profile) {
   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
       profile, chrome::kChromeUIFlagsHost);
   source->AddString(flags_ui::kVersion, version_info::GetVersionNumber());
-  source->AddBoolean("importExportEnabled", base::FeatureList::IsEnabled(
-                                                features::kImportExportFlags));
+  source->AddBoolean(
+      flags_ui::kImportExportEnabled,
+      base::FeatureList::IsEnabled(features::kImportExportFlags));
 
 #if BUILDFLAG(IS_CHROMEOS)
   if (!user_manager::UserManager::Get()->IsCurrentUserOwner() &&
@@ -214,7 +215,7 @@ FlagsUI::FlagsUI(content::WebUI* web_ui)
 FlagsUI::~FlagsUI() = default;
 
 // static
-base::RefCountedMemory* FlagsUI::GetFaviconResourceBytes(
+scoped_refptr<base::RefCountedMemory> FlagsUI::GetFaviconResourceBytes(
     ui::ResourceScaleFactor scale_factor) {
   return ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytesForScale(
       IDR_FLAGS_FAVICON, scale_factor);

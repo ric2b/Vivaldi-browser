@@ -22,7 +22,9 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_collection.h"
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_group_tab_collection.h"
@@ -352,9 +354,7 @@ void TabModel::Close() {
   auto* window_interface = GetBrowserWindowInterface();
   auto* tab_strip = window_interface->GetTabStripModel();
   CHECK(tab_strip);
-  const int tab_idx = tab_strip->GetIndexOfTab(this);
-  CHECK(tab_idx != TabStripModel::kNoTab);
-  tab_strip->CloseWebContentsAt(tab_idx, TabCloseTypes::CLOSE_NONE);
+  tab_strip->CloseWebContents(contents_.get(), TabCloseTypes::CLOSE_NONE);
 }
 
 void TabModel::DidEnterForeground(base::PassKey<TabStripModel>) {
@@ -389,9 +389,6 @@ TabStripModel* TabModel::GetModelForTabInterface() const {
   return soon_to_be_owning_model_ ? soon_to_be_owning_model_ : owning_model_;
 }
 
-// TODO(crbug.com/392950857): Consider making collections responsible for
-// updating the properties of their children. TabModel::OnAddedToModel could be
-// called from here instead of manually doing it in TabStripModel.
 void TabModel::UpdateProperties() {
   // NOTE(ondrej@vivaldi.com): VB-127471 - this may be an upstream bug. Without
   // the patch, the detached tab loses its pin-state.

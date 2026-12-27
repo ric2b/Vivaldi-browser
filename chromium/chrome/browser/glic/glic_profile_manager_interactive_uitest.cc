@@ -2,10 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/glic/glic_profile_manager.h"
+
 #include "base/scoped_observation.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/glic/glic_profile_manager.h"
+#include "chrome/browser/glic/glic_warming_checks.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
@@ -16,11 +18,11 @@
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/memory_coordinator_browsertest_util.h"
 
 namespace glic {
 
@@ -32,9 +34,7 @@ class DISABLED_GlicProfileManagerUiTest : public test::InteractiveGlicTest {
  public:
   DISABLED_GlicProfileManagerUiTest() {
     std::vector<base::test::FeatureRefAndParams> enabled = {
-        {features::kGlicWarming,
-         {{features::kGlicWarmingDelayMs.name, "0"},
-          {features::kGlicWarmingJitterMs.name, "0"}}}};
+        {features::kGlicWarming, {{features::kGlicWarmingDelayMs.name, "0"}}}};
     feature_list_.InitWithFeaturesAndParameters(enabled, {});
   }
 
@@ -42,16 +42,16 @@ class DISABLED_GlicProfileManagerUiTest : public test::InteractiveGlicTest {
     // This will temporarily disable preloading to ensure that we don't load the
     // web client before we've initialized the embedded test server and can set
     // the correct URL.
-    GlicProfileManager::SetPrewarmingEnabledForTesting(false);
-    GlicProfileManager::ForceConnectionTypeForTesting(
+    SetPrewarmingEnabledForTesting(false);
+    ForceConnectionTypeForTesting(
         net::NetworkChangeNotifier::ConnectionType::CONNECTION_ETHERNET);
     test::InteractiveGlicTest::SetUp();
   }
 
   void TearDown() override {
     test::InteractiveGlicTest::TearDown();
-    GlicProfileManager::SetPrewarmingEnabledForTesting(true);
-    GlicProfileManager::ForceConnectionTypeForTesting(std::nullopt);
+    SetPrewarmingEnabledForTesting(true);
+    ForceConnectionTypeForTesting(std::nullopt);
   }
 
   void SetUpOnMainThread() override {
@@ -78,7 +78,7 @@ class DISABLED_GlicProfileManagerUiTest : public test::InteractiveGlicTest {
 
   auto CreateAndWarmGlic(bool primary_profile) {
     return Do([primary_profile, this]() {
-      GetService(primary_profile)->TryPreload();
+      GetService(primary_profile)->TryPreload(GlicWarmingTrigger::kStartup);
     });
   }
 
@@ -125,8 +125,7 @@ class DISABLED_GlicProfileManagerUiTest : public test::InteractiveGlicTest {
   }
 
   auto ResetPreloading() {
-    return Do(
-        []() { GlicProfileManager::SetPrewarmingEnabledForTesting(true); });
+    return Do([]() { SetPrewarmingEnabledForTesting(true); });
   }
 
   auto CacheClientContents(bool) {
@@ -142,9 +141,9 @@ class DISABLED_GlicProfileManagerUiTest : public test::InteractiveGlicTest {
   }
 
   auto SendMemoryPressureSignal() {
-    return Do([]() {
-      base::MemoryPressureListener::SimulatePressureNotification(
-          base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    return Do([this]() {
+      memory_limit_override_.SetLimit(base::kCriticalMemoryPressureThreshold);
+      memory_limit_override_.NotifyReleaseMemory();
     });
   }
 
@@ -156,6 +155,8 @@ class DISABLED_GlicProfileManagerUiTest : public test::InteractiveGlicTest {
   base::FilePath second_profile_path_;
   raw_ptr<content::WebContents> web_client_contents_ = nullptr;
   base::test::ScopedFeatureList feature_list_;
+  content::test::ScopedMemoryLimitOverride memory_limit_override_{
+      GlicInstanceCoordinatorImpl::kMemoryConsumerName};
 };
 
 IN_PROC_BROWSER_TEST_F(DISABLED_GlicProfileManagerUiTest, ConsistentPreload) {

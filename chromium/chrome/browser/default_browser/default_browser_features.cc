@@ -13,6 +13,15 @@
 #include "chrome/common/webui_url_constants.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_WIN)
+#include <vector>
+
+#include "base/i18n/win/preferred_languages.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/browser_process.h"
+#endif
+
 namespace default_browser {
 
 bool IsDefaultBrowserFrameworkEnabled() {
@@ -35,6 +44,20 @@ bool IsDefaultBrowserPromptSurfacesEnabled() {
 #endif
 }
 
+bool IsDefaultBrowserModalSticky() {
+#if BUILDFLAG(IS_WIN)
+  // When the visual guided setter is selected, disable sticky modal because
+  // the visual guide opens its own dedicated full-tab stage.
+  if (GetDefaultBrowserSetterType() == DefaultBrowserSetterType::kVisualGuide) {
+    return false;
+  }
+  return base::FeatureList::IsEnabled(kDefaultBrowserStickyModal) &&
+         kIsSticky.Get();
+#else
+  return false;
+#endif
+}
+
 bool IsVisualGuidedSetterDockingEnabled() {
 #if BUILDFLAG(IS_WIN)
   return base::FeatureList::IsEnabled(kVisualGuidedSetterDocking);
@@ -48,7 +71,58 @@ DefaultBrowserPromptSurface GetDefaultBrowserPromptSurface() {
     return DefaultBrowserPromptSurface::kInfobar;
   }
 
-  return kDefaultBrowserPromptSurfaceParam.Get();
+  DefaultBrowserPromptSurface prompt_surface =
+      kDefaultBrowserPromptSurfaceParam.Get();
+  // Only query `kDefaultBrowserStickyModal` once the prompt surface has been
+  // determined to be a modal dialog, so that clients are only enrolled in the
+  // sticky modal experiment when they would be shown the modal dialog.
+  if ((prompt_surface ==
+           DefaultBrowserPromptSurface::kModalDialogWithSettingsIllustration ||
+       prompt_surface == DefaultBrowserPromptSurface::
+                             kModalDialogWithoutSettingsIllustration) &&
+      base::FeatureList::IsEnabled(kDefaultBrowserStickyModal)) {
+    prompt_surface =
+        kWithSettingsIllustration.Get()
+            ? DefaultBrowserPromptSurface::kModalDialogWithSettingsIllustration
+            : DefaultBrowserPromptSurface::
+                  kModalDialogWithoutSettingsIllustration;
+  }
+#if BUILDFLAG(IS_WIN)
+  // The modal prompt surface with settings illustration features an OS-level
+  // diagram of Windows Settings with text in English. Because the visual UI
+  // in Windows Settings reflects the user's primary Windows OS display language
+  // (rather than Chrome's browser UI locale), display the illustration only
+  // when the Windows display language is English. For non-English Windows UI
+  // locales, fall back to the self-contained illustration-free modal dialog.
+  if (prompt_surface ==
+      DefaultBrowserPromptSurface::kModalDialogWithSettingsIllustration) {
+    // When the visual guided setter is selected, use the illustration-free
+    // modal dialog because guidance is provided by the visual guide instead
+    // of an inline illustration.
+    if (GetDefaultBrowserSetterType() ==
+        DefaultBrowserSetterType::kVisualGuide) {
+      return DefaultBrowserPromptSurface::
+          kModalDialogWithoutSettingsIllustration;
+    }
+
+    std::string os_locale;
+    const std::vector<base::i18n::LanguageTag> os_languages =
+        base::i18n::GetUserPreferredUILanguageList();
+    if (!os_languages.empty()) {
+      os_locale = os_languages[0].tag_string();
+    } else if (g_browser_process) {
+      os_locale = g_browser_process->GetApplicationLocale();
+    }
+
+    if (!base::StartsWith(os_locale, "en",
+                          base::CompareCase::INSENSITIVE_ASCII)) {
+      return DefaultBrowserPromptSurface::
+          kModalDialogWithoutSettingsIllustration;
+    }
+  }
+#endif
+
+  return prompt_surface;
 }
 
 DefaultBrowserSetterType GetDefaultBrowserSetterType() {
@@ -67,7 +141,7 @@ GURL GetDefaultBrowserVisualGuideURL() {
 #endif
 }
 
-BASE_FEATURE(kDefaultBrowserFramework, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kDefaultBrowserFramework, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDefaultBrowserPromptSurfaces, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -87,6 +161,15 @@ BASE_FEATURE_ENUM_PARAM(DefaultBrowserPromptSurface,
                         "prompt_surface",
                         DefaultBrowserPromptSurface::kInfobar,
                         kDefaultBrowserPromptSurfaceOptions);
+
+BASE_FEATURE(kDefaultBrowserStickyModal, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(bool, kIsSticky, &kDefaultBrowserStickyModal, true);
+
+BASE_FEATURE_PARAM(bool,
+                   kWithSettingsIllustration,
+                   &kDefaultBrowserStickyModal,
+                   false);
 
 BASE_FEATURE(kPerformDefaultBrowserCheckValidations,
              base::FEATURE_DISABLED_BY_DEFAULT);

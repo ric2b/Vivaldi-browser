@@ -24,7 +24,6 @@
 #import "ios/chrome/common/ui/util/pointer_interaction_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
 #import "ios/chrome/grit/ios_strings.h"
-#import "ui/base/device_form_factor.h"
 #import "ui/base/l10n/l10n_util.h"
 
 // Vivaldi
@@ -129,9 +128,11 @@ const CGFloat kOmniboxPopupCellMinimumHeight = 58;
 
   // Secondary Text.
   _secondaryText = _suggestion.detailText;
+  const BOOL allowsMultilineSecondary =
+      _suggestion.hasAnswer || _suggestion.wrapSecondaryText;
   _secondaryTextNumberOfLines =
-      _suggestion.hasAnswer ? _suggestion.numberOfLines : 1;
-  _secondaryTextFading = !_suggestion.hasAnswer;
+      allowsMultilineSecondary ? _suggestion.numberOfLines : 1;
+  _secondaryTextFading = !allowsMultilineSecondary;
   _secondaryTextDisplayAsURL = _suggestion.isURL;
 
   // Trailing Button.
@@ -145,11 +146,13 @@ const CGFloat kOmniboxPopupCellMinimumHeight = 58;
     self.trailingIconType = TrailingIconType::kRefineQuery;
     trailingButtonActionName =
         l10n_util::GetNSString(IDS_IOS_OMNIBOX_POPUP_APPEND);
-  } else if (_suggestion.isShareable) {
-    self.trailingIconType = TrailingIconType::kShare;
-    trailingButtonActionName =
-        l10n_util::GetNSString(IDS_IOS_TOOLS_MENU_SHARE_THIS_PAGE);
   }
+
+  if (IsVivaldiRunning() && _suggestion.isCopyable) {
+    self.trailingIconType = TrailingIconType::kCopy;
+    trailingButtonActionName =
+        l10n_util::GetNSString(IDS_IOS_CONTENT_CONTEXT_COPY);
+  } // End Vivaldi
 
   // Accessibility actions.
   NSMutableArray<UIAccessibilityCustomAction*>* customActions =
@@ -165,8 +168,7 @@ const CGFloat kOmniboxPopupCellMinimumHeight = 58;
     // Delete Button.
      NSString* deleteButtonActionName = nil;
      if (_suggestion.isDeletable) {
-       _deleteIcon = DefaultSymbolWithPointSize(kXMarkSymbol,
-                                                kDeleteButtonPointSize);
+       _deleteIcon = SymbolWithPointSize(SymbolXMark, kDeleteButtonPointSize);
        _deleteButtonAccessibilityIdentifier =
            kOmniboxPopupRowSwitchTabAccessibilityIdentifier;
        deleteButtonActionName =
@@ -263,8 +265,7 @@ const CGFloat kOmniboxPopupCellMinimumHeight = 58;
   // Update margins for popout omnibox. Popout omnibox is only available on
   // regular size class.
   configuration.isPopoutOmnibox =
-      ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET &&
-      IsRegularXRegularSizeClass(state.traitCollection);
+      ShouldApplyOmniboxPopoutLayout(state.traitCollection);
 
   return configuration;
 }

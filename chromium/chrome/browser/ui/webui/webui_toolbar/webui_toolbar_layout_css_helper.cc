@@ -8,12 +8,14 @@
 
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/ui/layout_constants.h"
+#include "chrome/browser/ui/profiles/profile_view_utils.h"
 #include "chrome/browser/ui/views/chrome_typography.h"
 #include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
 #include "chrome/common/webui_url_constants.h"
@@ -114,6 +116,10 @@ std::string_view LayoutConstantToCssVarName(LayoutConstant layout_constant) {
       return "--tab-separator-height";
     case kTabPreTitlePadding:
       return "--tab-pre-title-padding";
+    case kTabVerticalPadding:
+      return "--tab-vertical-padding";
+    case kTabHorizontalPadding:
+      return "--tab-horizontal-padding";
     case kTabStackDistance:
       return "--tab-stack-distance";
     case kTabstripToolbarOverlap:
@@ -134,6 +140,8 @@ std::string_view LayoutConstantToCssVarName(LayoutConstant layout_constant) {
       return "--toolbar-element-padding";
     case kToolbarIconDefaultMargin:
       return "--toolbar-icon-default-margin";
+    case kToolbarButtonRefreshExpandedMargin:
+      return "--toolbar-button-refresh-expanded-margin";
     case kToolbarCornerRadius:
       return "--toolbar-corner-radius";
     case kSidePanelInset:
@@ -215,6 +223,9 @@ std::string WebUIToolbarLayoutCssHelper::GenerateLayoutConstantsCss() {
   }
 
   // Add insets.
+  AddInsets("--location-bar-page-action-icon-padding",
+            GetLayoutInsets(LOCATION_BAR_PAGE_ACTION_ICON_PADDING), css_string);
+
   AddInsets("--location-bar-page-info-icon-padding",
             GetLayoutInsets(LOCATION_BAR_PAGE_INFO_ICON_PADDING), css_string);
 
@@ -228,9 +239,17 @@ std::string WebUIToolbarLayoutCssHelper::GenerateLayoutConstantsCss() {
             css_string);
   AddInsets("--toolbar-button-padding", GetLayoutInsets(TOOLBAR_BUTTON),
             css_string);
+  AddInsets("--toolbar-interior-margin",
+            GetLayoutInsets(TOOLBAR_INTERIOR_MARGIN), css_string);
   base::StrAppend(&css_string,
                   {"--avatar-chip-icon-label-spacing:",
                    base::NumberToString(kAvatarChipIconLabelSpacing), "px;"});
+  const int avatar_size =
+      GetLayoutConstant(LayoutConstant::kToolbarButtonIconSize);
+  const int ring_delta = kAvatarRingGapDip + GetAvatarRingThickness(avatar_size);
+  base::StrAppend(
+      &css_string,
+      {"--avatar-ring-delta:", base::NumberToString(ring_delta), "px;"});
 
   // Add fonts.
   const auto& typography_provider = views::TypographyProvider::Get();
@@ -248,6 +267,9 @@ std::string WebUIToolbarLayoutCssHelper::GenerateLayoutConstantsCss() {
                    css_string);
   AddFontVariables("--toolbar-button", CONTEXT_TOOLBAR_BUTTON,
                    views::style::STYLE_PRIMARY, typography_provider,
+                   css_string);
+  AddFontVariables("--glic-button", views::style::CONTEXT_BUTTON_MD,
+                   views::style::STYLE_BODY_3_EMPHASIS, typography_provider,
                    css_string);
   AddFontVariables("--drag-template", views::style::CONTEXT_BUTTON,
                    views::style::STYLE_PRIMARY, typography_provider,
@@ -380,10 +402,26 @@ void WebUIToolbarLayoutCssHelper::AddInsets(std::string_view prefix,
   base::StrAppend(
       &css_string,
       {prefix, "-bottom:", base::NumberToString(insets.bottom()), "px;"});
+  // TODO(crbug.com/538651978): Deprecate physical -left and -right variables
+  // in favor of logical -start and -end once all WebUI toolbar components
+  // adopt logical CSS properties.
   base::StrAppend(
       &css_string,
       {prefix, "-left:", base::NumberToString(insets.left()), "px;"});
   base::StrAppend(
       &css_string,
       {prefix, "-right:", base::NumberToString(insets.right()), "px;"});
+  // Output logical -start and -end variables so WebUI stylesheets can use
+  // logical CSS rules without relying on physical -left or -right variables,
+  // correctly accommodating both LTR and RTL layouts.
+  base::StrAppend(&css_string,
+                  {prefix, "-start:",
+                   base::NumberToString(base::i18n::IsRTL() ? insets.right()
+                                                            : insets.left()),
+                   "px;"});
+  base::StrAppend(&css_string,
+                  {prefix, "-end:",
+                   base::NumberToString(base::i18n::IsRTL() ? insets.left()
+                                                            : insets.right()),
+                   "px;"});
 }

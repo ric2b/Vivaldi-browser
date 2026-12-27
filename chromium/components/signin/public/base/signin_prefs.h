@@ -133,6 +133,13 @@ class SigninPrefs {
   void IncrementBookmarkSigninPromoImpressionCount(const GaiaId& gaia_id);
   int GetBookmarkSigninPromoImpressionCount(const GaiaId& gaia_id) const;
 
+  void IncrementBookmarkManagerSigninPromoImpressionCount(
+      const GaiaId& gaia_id);
+  int GetBookmarkManagerSigninPromoImpressionCount(const GaiaId& gaia_id) const;
+
+  void IncrementBookmarkManagerSigninPromoDismissCount(const GaiaId& gaia_id);
+  int GetBookmarkManagerSigninPromoDismissCount(const GaiaId& gaia_id) const;
+
   void IncrementSearchAIModeSigninPromoImpressionCount(const GaiaId& gaia_id);
   int GetSearchAIModeSigninPromoImpressionCount(const GaiaId& gaia_id) const;
 
@@ -169,12 +176,6 @@ class SigninPrefs {
       base::Time last_impression_time);
   std::optional<base::Time> GetSearchAIModeSigninPromoLastImpressionTime(
       const GaiaId& gaia_id) const;
-
-  // Sync promo on the avatar button.
-  void IncrementSyncPromoIdentityPillShownCount(const GaiaId& gaia_id);
-  int GetSyncPromoIdentityPillShownCount(const GaiaId& gaia_id) const;
-  void IncrementSyncPromoIdentityPillUsedCount(const GaiaId& gaia_id);
-  int GetSyncPromoIdentityPillUsedCount(const GaiaId& gaia_id) const;
 
   // History sync promo on the history page.
   int GetHistoryPageHistorySyncPromoShownCount(const GaiaId& gaia_id) const;
@@ -213,6 +214,13 @@ class SigninPrefs {
   // dismissed.
   std::pair<int, std::optional<base::Time>>
   GetBookmarkBatchUploadPromoDismissCountWithLastTime(const GaiaId& gaia_id);
+
+  // Batch Upload promo preference: records the number of remaining local data
+  // items that were not moved after the last batch upload.
+  void SetBatchUploadLastUploadRemainingLocalDataCount(const GaiaId& gaia_id,
+                                                       int count);
+  std::optional<int> GetBatchUploadLastUploadRemainingLocalDataCount(
+      const GaiaId& gaia_id) const;
 
   // Note: `callback` will be notified on every change in the main dictionary
   // and sub-dictionries (account dictionaries).

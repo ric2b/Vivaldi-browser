@@ -6,7 +6,7 @@
 
 #include "build/build_config.h"
 #include "build/buildflag.h"
-//#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/performance_manager/public/guest_view_policy.h"
 #include "chrome/browser/task_manager/web_contents_tags.h"
 #include "chrome/common/buildflags.h"

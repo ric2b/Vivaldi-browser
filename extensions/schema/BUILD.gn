@@ -23,29 +23,39 @@ function_registration("generated_api_registration") {
   root = "//vivaldi/"
   target_prefix = "vivaldi"
 
-  deps = [
-    # Different APIs include headers from these targets.
-    ":generated_api_json_strings",
-    ":generated_api_types",
-    "//chrome/browser/resources/certificate_manager:mojom",
-    "//chrome/common:buildflags",
-    "//chrome/common/extensions/api",
-    "//components/autofill/core/common/mojom:mojo_types",
-    "//components/guest_view/common:mojom",
-    "//components/omnibox/browser:buildflags",
-    "//components/paint_preview/buildflags",
-    "//components/qr_code_generator:bitmap_generator",
-    "//components/translate/content/common",
-    "//content/public/browser",
-    "//extensions/common",
-    "//skia",
-    "//third_party/flatbuffers",
-    "//third_party/tflite_support:tflite_support_proto",
-    "//components/webapps/browser",
-    "//vivaldi/components/ad_blocker/public/content",
-    "//vivaldi/extensions/api:apis",
-    "//vivaldi/renderer/mojo:frame_service",
-  ]
+  if (is_android) {
+    deps = [
+      ":generated_api_json_strings",
+      ":generated_api_types",
+      "//content/public/browser",
+      "//extensions/common",
+      "//vivaldi/extensions/api/protonvpn",
+    ]
+  } else {
+    deps = [
+      # Different APIs include headers from these targets.
+      ":generated_api_json_strings",
+      ":generated_api_types",
+      "//chrome/browser/resources/certificate_manager:mojom",
+      "//chrome/common:buildflags",
+      "//chrome/common/extensions/api",
+      "//components/autofill/core/common/mojom:mojo_types",
+      "//components/guest_view/common:mojom",
+      "//components/omnibox/browser:buildflags",
+      "//components/paint_preview/buildflags",
+      "//components/qr_code_generator:bitmap_generator",
+      "//components/translate/content/common",
+      "//components/webapps/browser",
+      "//content/public/browser",
+      "//extensions/common",
+      "//skia",
+      "//third_party/flatbuffers",
+      "//third_party/tflite_support:tflite_support_proto",
+      "//vivaldi/components/ad_blocker/public/content",
+      "//vivaldi/extensions/api:apis",
+      "//vivaldi/renderer/mojo:frame_service",
+    ]
+  }
   deps += schema_dependencies
 }
 

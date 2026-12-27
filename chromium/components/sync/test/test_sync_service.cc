@@ -381,6 +381,16 @@ void TestSyncService::TriggerRefresh(TriggerRefreshSource source,
 
 void TestSyncService::DataTypePreconditionChanged(DataType type) {}
 
+base::flat_set<std::string>
+TestSyncService::GetCurrentDeviceCacheGuidsForAllGaiaIds() const {
+  return current_device_cache_guids_for_all_gaia_ids_;
+}
+
+void TestSyncService::SetCurrentDeviceCacheGuidsForAllGaiaIds(
+    base::flat_set<std::string> guids) {
+  current_device_cache_guids_for_all_gaia_ids_ = std::move(guids);
+}
+
 void TestSyncService::AddObserver(SyncServiceObserver* observer) {
   observers_.AddObserver(observer);
 }
@@ -423,6 +433,10 @@ const GURL& TestSyncService::GetSyncServiceUrlForDebugging() const {
   return sync_service_url_;
 }
 
+base::FilePath TestSyncService::GetLocalSyncBackendFolderForDebugging() const {
+  return base::FilePath();
+}
+
 std::string TestSyncService::GetUnrecoverableErrorMessageForDebugging() const {
   return std::string();
 }
@@ -449,7 +463,9 @@ SyncService::DataTypeDownloadStatus TestSyncService::GetDownloadStatusFor(
   return DataTypeDownloadStatus::kUpToDate;
 }
 
+#if BUILDFLAG(IS_ANDROID)
 void TestSyncService::SetInvalidationsForSessionsEnabled(bool enabled) {}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 void TestSyncService::SendExplicitPassphraseToPlatformClient() {
   if (send_passphrase_to_platform_client_cb_) {

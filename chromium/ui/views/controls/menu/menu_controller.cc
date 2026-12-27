@@ -11,7 +11,6 @@
 #include "base/callback_list.h"
 #include "base/check.h"
 #include "base/containers/flat_set.h"
-#include "base/debug/dump_without_crashing.h"
 #include "base/functional/bind.h"
 #include "base/i18n/case_conversion.h"
 #include "base/i18n/rtl.h"
@@ -21,6 +20,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "ui/base/class_property.h"
 #include "ui/base/dragdrop/drag_drop_types.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
 #include "ui/base/dragdrop/os_exchange_data.h"
@@ -46,6 +46,7 @@
 #include "ui/views/controls/menu/menu_host_root_view.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_pre_target_handler.h"
+#include "ui/views/controls/menu/menu_runner_impl.h"
 #include "ui/views/controls/menu/menu_scroll_view_container.h"
 #include "ui/views/controls/menu/menu_types.h"
 #include "ui/views/controls/menu/submenu_view.h"
@@ -75,6 +76,7 @@
 #if defined(USE_AURA)
 #include "ui/aura/window.h"
 #include "ui/aura/window_delegate.h"
+#include "ui/wm/core/scoped_animation_disabler.h"
 #endif
 
 #if BUILDFLAG(IS_OZONE)
@@ -90,10 +92,28 @@
 using ui::OSExchangeData;
 
 DEFINE_UI_CLASS_PROPERTY_TYPE(std::vector<views::ViewTracker>*)
+DEFINE_UI_CLASS_PROPERTY_TYPE(views::MenuController*)
 
 namespace views {
 
 namespace {
+
+DEFINE_UI_CLASS_PROPERTY_KEY(views::MenuController*,
+                             kMenuControllerKey,
+                             nullptr)
+
+void CollectWidgets(views::MenuItemView* item,
+                    std::vector<views::Widget*>* widgets) {
+  if (item->HasSubmenu()) {
+    views::SubmenuView* submenu = item->GetSubmenu();
+    if (submenu->GetWidget()) {
+      widgets->push_back(submenu->GetWidget());
+    }
+    for (views::MenuItemView* child : submenu->GetMenuItems()) {
+      CollectWidgets(child, widgets);
+    }
+  }
+}
 
 enum class MenuPartType { kNone, kMenuItem, kScrollUp, kScrollDown };
 
@@ -223,6 +243,20 @@ Button* GetFirstHotTrackedView(View* view) {
     Button* hot_view = GetFirstHotTrackedView(child);
     if (hot_view) {
       return hot_view;
+    }
+  }
+  return nullptr;
+}
+
+// Returns the enclosing MenuItemView that contains `item`'s anchor view, if
+// any.
+MenuItemView* GetAnchorViewContainerMenuItem(MenuItemView* item) {
+  if (!item || !item->GetAnchorView()) {
+    return nullptr;
+  }
+  for (View* v = item->GetAnchorView()->parent(); v; v = v->parent()) {
+    if (auto* container_item = AsViewClass<MenuItemView>(v)) {
+      return container_item;
     }
   }
   return nullptr;
@@ -634,6 +668,18 @@ MenuController* MenuController::GetActiveInstance() {
   return active_instance_;
 }
 
+// static
+MenuController* MenuController::GetForOwnerWidget(const Widget* widget) {
+  return widget ? widget->GetProperty(kMenuControllerKey) : nullptr;
+}
+
+// static
+void MenuController::CancelAllActive(bool disable_animation) {
+  if (active_instance_) {
+    active_instance_->Cancel(ExitType::kAll, disable_animation);
+  }
+}
+
 void MenuController::OnWidgetShowStateChanged(Widget* widget) {
   CHECK_EQ(owner_, widget);
 
@@ -655,6 +701,9 @@ void MenuController::Run(Widget* parent,
                          MenuType menu_type,
                          bool is_nested_drag,
                          gfx::NativeView native_view_for_gestures) {
+  // Track stack depth to defer controller destruction during initial menu
+  // display.
+  ScopedDeletionGuard guard(AsWeakPtr());
   exit_type_ = ExitType::kNone;
   possible_drag_ = false;
   drag_in_progress_ = false;
@@ -712,15 +761,15 @@ void MenuController::Run(Widget* parent,
     // The context menu should be owned by the same parent.
     DCHECK_EQ(owner_, parent);
   } else {
-    showing_ = true;
-
     if (owner_) {
-      owner_->RemoveObserver(this);
+      CHECK_EQ(owner_, parent);
+    } else {
+      owner_ = parent;
+      if (owner_) {
+        owner_observation_.Observe(owner_);
+      }
     }
-    owner_ = parent;
-    if (owner_) {
-      owner_->AddObserver(this);
-    }
+    SetShowing(true);
 
     native_view_for_gestures_ = native_view_for_gestures;
 
@@ -730,8 +779,9 @@ void MenuController::Run(Widget* parent,
   }
 
 #if BUILDFLAG(IS_MAC)
-  menu_cocoa_watcher_ = std::make_unique<MenuCocoaWatcherMac>(base::BindOnce(
-      &MenuController::Cancel, this->AsWeakPtr(), ExitType::kAll));
+  menu_cocoa_watcher_ = std::make_unique<MenuCocoaWatcherMac>(
+      base::BindOnce(&MenuController::Cancel, this->AsWeakPtr(), ExitType::kAll,
+                     /*disable_animation=*/false));
 #endif
 
   // Reset current state.
@@ -784,7 +834,10 @@ void MenuController::Run(Widget* parent,
   ViewsDelegate::GetInstance()->AddRef();
 }
 
-void MenuController::Cancel(ExitType type) {
+void MenuController::Cancel(ExitType type, bool disable_animation) {
+  // Track stack depth to defer controller destruction during menu
+  // cancellation.
+  ScopedDeletionGuard guard(AsWeakPtr());
 #if BUILDFLAG(IS_MAC)
   menu_closure_animation_.reset();
 #endif
@@ -803,6 +856,28 @@ void MenuController::Cancel(ExitType type) {
     return;
   }
 
+#if defined(USE_AURA)
+  std::vector<std::unique_ptr<wm::ScopedAnimationDisabler>> animation_disablers;
+  if (disable_animation) {
+    std::vector<Widget*> widgets;
+    MenuItemView* root_item =
+        state_.item
+            ? state_.item->GetRootMenuItem()
+            : (pending_state_.item ? pending_state_.item->GetRootMenuItem()
+                                   : nullptr);
+    if (root_item) {
+      CollectWidgets(root_item, &widgets);
+    }
+    for (Widget* widget : widgets) {
+      if (widget->GetNativeWindow()) {
+        animation_disablers.push_back(
+            std::make_unique<wm::ScopedAnimationDisabler>(
+                widget->GetNativeWindow()));
+      }
+    }
+  }
+#endif
+
   MenuItemView* selected = state_.item;
   SetExitType(type);
 
@@ -815,9 +890,9 @@ void MenuController::Cancel(ExitType type) {
     // If we didn't block the caller we need to notify the menu, which
     // triggers deleting us.
     DCHECK(selected);
-    showing_ = false;
-    delegate_->OnMenuClosed(internal::MenuControllerDelegate::NOTIFY_DELEGATE,
-                            selected->GetRootMenuItem(), accept_event_flags_);
+    SetShowing(false);
+    delegate()->OnMenuClosed(internal::MenuControllerDelegate::NOTIFY_DELEGATE,
+                             selected->GetRootMenuItem(), accept_event_flags_);
     // WARNING: the call to MenuClosed deletes us.
     return;
   }
@@ -827,9 +902,9 @@ void MenuController::Cancel(ExitType type) {
   // the drag operation completes. For non-dragging cases it is possible that
   // the release of ViewsDelegate leads immediately to shutdown, which can
   // trigger nested calls to Cancel. We want to reject these to prevent
-  // attempting a nested tear down of this and |delegate_|.
+  // attempting a nested tear down of this and the delegate.
   if (type == ExitType::kAll) {
-    showing_ = false;
+    SetShowing(false);
   }
 
   // On Windows and Linux the destruction of this menu's Widget leads to the
@@ -844,7 +919,6 @@ void MenuController::Cancel(ExitType type) {
 void MenuController::AddNestedDelegate(
     internal::MenuControllerDelegate* delegate) {
   delegate_stack_.push_back(delegate);
-  delegate_ = delegate;
 }
 
 bool MenuController::IsCombobox() const {
@@ -866,12 +940,12 @@ bool MenuController::IsContextMenu() const {
 
 void MenuController::SelectItemAndOpenSubmenu(MenuItemView* item) {
   DCHECK(item);
-  auto this_ref = AsWeakPtr();
+  ScopedDeletionGuard guard(AsWeakPtr());
   SetSelection(item, SELECTION_OPEN_SUBMENU | SELECTION_UPDATE_IMMEDIATELY);
 
   // Accessibility events fired as a result of the selection changing may have
-  // closed the menu and deleted `this`. Guard against that.
-  if (!this_ref) {
+  // closed the menu and destroyed `this`. Guard against that.
+  if (destroy_pending_) {
     return;
   }
 
@@ -885,6 +959,7 @@ void MenuController::SelectItemAndOpenSubmenu(MenuItemView* item) {
 
 bool MenuController::OnMousePressed(SubmenuView* source,
                                     const ui::MouseEvent& event) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   // We should either have no current_mouse_event_target_, or should have a
   // pressed state stored.
   DCHECK(!current_mouse_event_target_ || current_mouse_pressed_state_);
@@ -916,12 +991,11 @@ bool MenuController::OnMousePressed(SubmenuView* source,
     View* view =
         forward_to_root->GetEventHandlerForPoint(event_for_root.location());
     Button* button = Button::AsButton(view);
-    auto this_ref = AsWeakPtr();
     if (hot_button_ != button) {
       SetHotTrackedButton(button);
     }
 
-    if (!this_ref) {
+    if (destroy_pending_) {
       return true;
     }
 
@@ -930,7 +1004,7 @@ bool MenuController::OnMousePressed(SubmenuView* source,
       bool processed = forward_to_root->ProcessMousePressed(event_for_root);
       // This object may be destroyed as a result of a mouse press event (some
       // item may close the menu).
-      if (!this_ref) {
+      if (destroy_pending_) {
         return true;
       }
 
@@ -954,6 +1028,7 @@ bool MenuController::OnMousePressed(SubmenuView* source,
 
 bool MenuController::OnMouseDragged(SubmenuView* source,
                                     const ui::MouseEvent& event) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   if (current_mouse_event_target_) {
     return current_mouse_event_target_->ProcessMouseDragged(
         ConvertLocatedEventForRootView(*source, *current_mouse_event_target_,
@@ -973,9 +1048,6 @@ bool MenuController::OnMouseDragged(SubmenuView* source,
     }
     return true;
   }
-  // Changing the selection or showing a sibling menu can cause `this` to be
-  // deleted as a side effect of accessibility notifications.
-  auto this_ref = AsWeakPtr();
   MenuItemView* mouse_menu = nullptr;
   if (part.type == MenuPartType::kMenuItem) {
     // If there is no menu target, but a submenu target, then we are interacting
@@ -1003,7 +1075,9 @@ bool MenuController::OnMouseDragged(SubmenuView* source,
       }
     }
   }
-  if (!this_ref) {
+  // Changing the selection or showing a sibling menu can cause `this` to be
+  // destroyed as a side effect of accessibility notifications.
+  if (destroy_pending_) {
     return false;
   }
   UpdateActiveMouseView(source, event, mouse_menu);
@@ -1013,15 +1087,14 @@ bool MenuController::OnMouseDragged(SubmenuView* source,
 
 void MenuController::OnMouseReleased(SubmenuView* source,
                                      const ui::MouseEvent& event) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   current_mouse_pressed_state_ &= ~event.changed_button_flags();
-
-  auto this_ref = AsWeakPtr();
 
   if (current_mouse_event_target_) {
     // If this was the final mouse button, then remove the forwarding target.
     // We need to do this *before* dispatching the event to the root view
-    // because there's a chance that the event will open a nested (and blocking)
-    // menu, and we need to not have a forwarded root view.
+    // because there's a chance that the event will open a nested menu,
+    // and we need to not have a forwarded root view.
     MenuHostRootView* cached_event_target = current_mouse_event_target_;
     if (!current_mouse_pressed_state_) {
       current_mouse_event_target_ = nullptr;
@@ -1095,7 +1168,7 @@ void MenuController::OnMouseReleased(SubmenuView* source,
     // On the rare, off chance that an accessibility event is fired as a result
     // of the selection changing *and* the Accessibility tool causes the menu to
     // be closed, `this` will be otherwise dangling. Guard against that.
-    if (!this_ref) {
+    if (destroy_pending_) {
       return;
     }
   }
@@ -1114,6 +1187,7 @@ void MenuController::OnMouseMoved(SubmenuView* source,
   if (vivaldi::IsVivaldiRunning() && VivaldiHandleSynthesizedEvent(event))
     return;
 
+  ScopedDeletionGuard guard(AsWeakPtr());
   if (current_mouse_event_target_) {
     current_mouse_event_target_->ProcessMouseMoved(
         ConvertLocatedEventForRootView(*source, *current_mouse_event_target_,
@@ -1147,9 +1221,8 @@ void MenuController::OnMouseMoved(SubmenuView* source,
 
   // `HandleMouseLocation()` may change the selection, which can cause `this` to
   // be deleted as a side effect of accessibility notifications.
-  auto this_ref = AsWeakPtr();
   HandleMouseLocation(source, event.location());
-  if (!this_ref) {
+  if (destroy_pending_) {
     return;
   }
 
@@ -1170,6 +1243,7 @@ void MenuController::OnMouseEntered(SubmenuView* source,
 
 bool MenuController::OnMouseWheel(SubmenuView* source,
                                   const ui::MouseWheelEvent& event) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   // Stop scrolling via scroll button to prevent flickering.
   StopScrollingViaButton();
 
@@ -1177,12 +1251,18 @@ bool MenuController::OnMouseWheel(SubmenuView* source,
 
   SetSelection(part.menu ? part.menu.get() : state_.item.get(),
                SELECTION_OPEN_SUBMENU | SELECTION_UPDATE_IMMEDIATELY);
+  if (destroy_pending_) {
+    return false;
+  }
 
   return part.submenu && part.submenu->OnMouseWheel(event);
 }
 
 void MenuController::OnGestureEvent(SubmenuView* source,
                                     ui::GestureEvent* event) {
+  // Track stack depth to defer controller destruction during gesture
+  // processing and potential command execution.
+  ScopedDeletionGuard guard(AsWeakPtr());
   if (owner_ && send_gesture_events_to_owner()) {
 #if defined(USE_AURA)
     gfx::NativeView target = native_view_for_gestures_
@@ -1265,6 +1345,9 @@ void MenuController::OnGestureEvent(SubmenuView* source,
 }
 
 void MenuController::OnTouchEvent(SubmenuView* source, ui::TouchEvent* event) {
+  // Track stack depth to defer controller destruction if RepostEventAndCancel
+  // closes the menu.
+  ScopedDeletionGuard guard(AsWeakPtr());
   // Bail if owner wants the current active gesture sequence.
   if (owner_ && send_gesture_events_to_owner()) {
     return;
@@ -1341,6 +1424,7 @@ void MenuController::OnDragEntered(SubmenuView* source,
 
 int MenuController::OnDragUpdated(SubmenuView* source,
                                   const ui::DropTargetEvent& event) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   StopCancelAllTimer();
 
   const gfx::Point screen_loc =
@@ -1366,7 +1450,6 @@ int MenuController::OnDragUpdated(SubmenuView* source,
   }
   MenuDelegate::DropPosition drop_position = MenuDelegate::DropPosition::kNone;
   int drop_operation = ui::DragDropTypes::DRAG_NONE;
-  auto this_ref = AsWeakPtr();
   if (menu_item) {
     gfx::Point menu_item_loc(event.location());
     View::ConvertPointToTarget(source, menu_item, &menu_item_loc);
@@ -1404,7 +1487,7 @@ int MenuController::OnDragUpdated(SubmenuView* source,
   }
   // Accessibility events fired as a result of the selection changing may have
   // closed the menu and deleted `this`. Guard against that.
-  if (!this_ref) {
+  if (destroy_pending_) {
     return drop_operation;
   }
   SetDropMenuItem(menu_item, drop_position);
@@ -1444,10 +1527,10 @@ views::View::DropCallback MenuController::GetDropCallback(
     CloseAllNestedMenus();
 
     // Set state such that we exit.
-    showing_ = false;
+    SetShowing(false);
     SetExitType(ExitType::kAll);
 
-    delegate_->OnMenuClosed(
+    delegate()->OnMenuClosed(
         internal::MenuControllerDelegate::DONT_NOTIFY_DELEGATE,
         item->GetRootMenuItem(), accept_event_flags_);
   }
@@ -1483,6 +1566,7 @@ void MenuController::OnDragDropWillStart() {
 }
 
 void MenuController::OnDragDropCompleted(bool should_close) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   DCHECK(drag_in_progress_);
   drag_in_progress_ = false;
   // During a drag, mouse events are processed directly by the widget, and not
@@ -1509,12 +1593,11 @@ void MenuController::OnDragDropCompleted(bool should_close) {
     // During a drag operation there are several ways in which this can be
     // canceled and deleted. Verify that this is still active before closing
     // the widgets.
-    if (GetActiveInstance() == this) {
-      base::WeakPtr<MenuController> this_ref = AsWeakPtr();
+    if (active_instance_ == this) {
       CloseAllNestedMenus();
       Cancel(ExitType::kAll);
       // The above may have deleted us. If not perform a full shutdown.
-      if (!this_ref) {
+      if (destroy_pending_) {
         return;
       }
       ExitMenu();
@@ -1528,6 +1611,7 @@ void MenuController::OnDragDropCompleted(bool should_close) {
 
 ui::PostDispatchAction MenuController::OnWillDispatchKeyEvent(
     ui::KeyEvent* event) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   if (exit_type() == ExitType::kAll || exit_type() == ExitType::kDestroyed) {
     // If the event has arrived after the menu's exit type has changed but
     // before its Widgets have been destroyed, the event will continue its
@@ -1539,7 +1623,6 @@ ui::PostDispatchAction MenuController::OnWillDispatchKeyEvent(
     return ui::POST_DISPATCH_PERFORM_DEFAULT;
   }
 
-  base::WeakPtr<MenuController> this_ref = AsWeakPtr();
   if (event->type() == ui::EventType::kKeyPressed) {
     bool key_handled = false;
 #if BUILDFLAG(IS_MAC)
@@ -1565,7 +1648,7 @@ ui::PostDispatchAction MenuController::OnWillDispatchKeyEvent(
     }
 
     // Key events can lead to this being deleted.
-    if (!this_ref) {
+    if (destroy_pending_) {
       event->StopPropagation();
       return ui::POST_DISPATCH_NONE;
     }
@@ -1580,7 +1663,7 @@ ui::PostDispatchAction MenuController::OnWillDispatchKeyEvent(
         char16_t c = event->GetCharacter();
         SelectByChar(c);
         // SelectByChar can lead to this being deleted.
-        if (!this_ref) {
+        if (destroy_pending_) {
           event->StopPropagation();
           return ui::POST_DISPATCH_NONE;
         }
@@ -1601,7 +1684,7 @@ ui::PostDispatchAction MenuController::OnWillDispatchKeyEvent(
       ViewsDelegate::GetInstance()->ProcessAcceleratorWhileMenuShowing(
           accelerator);
   // Above can lead to |this| being deleted.
-  if (!this_ref) {
+  if (destroy_pending_) {
     event->StopPropagation();
     return ui::POST_DISPATCH_NONE;
   }
@@ -1634,10 +1717,18 @@ void MenuController::UpdateSubmenuSelection(SubmenuView* submenu) {
   }
 }
 
-void MenuController::OnWidgetDestroying(Widget* widget) {
-  DCHECK_EQ(owner_, widget);
-  owner_->RemoveObserver(this);
+void MenuController::ClearOwner() {
+  SetShowing(false);
+  owner_observation_.Reset();
   owner_ = nullptr;
+}
+
+void MenuController::OnWidgetDestroying(Widget* widget) {
+  // Track stack depth to defer controller destruction if ExitMenu() leads
+  // to releasing the runner or destroying the controller.
+  ScopedDeletionGuard guard(AsWeakPtr());
+  DCHECK_EQ(owner_, widget);
+  ClearOwner();
   native_view_for_gestures_ = gfx::NativeView();
 
 #if BUILDFLAG(IS_MAC)
@@ -1645,17 +1736,34 @@ void MenuController::OnWidgetDestroying(Widget* widget) {
 #endif
 
   // Exit menu to ensure that we are not holding on to resources when the
-  // widget has been destroyed.
-  ExitMenu();
+  // widget has been destroyed. Only trigger if not already exiting to avoid
+  // re-entrant exit calls during teardown.
+  if (exit_type_ == ExitType::kNone) {
+    ExitMenu();
+  }
 }
 
 bool MenuController::IsCancelAllTimerRunningForTest() {
   return cancel_all_timer_.IsRunning();
 }
 
-void MenuController::ClearStateForTest() {
-  state_ = State();
-  pending_state_ = State();
+void MenuController::SetShowing(bool showing) {
+  if (showing_ == showing) {
+    return;
+  }
+  showing_ = showing;
+  if (showing_) {
+    active_instance_ = this;
+  } else if (active_instance_ == this) {
+    active_instance_ = nullptr;
+  }
+  if (owner_) {
+    if (showing_) {
+      owner_->SetProperty(kMenuControllerKey, this);
+    } else if (owner_->GetProperty(kMenuControllerKey) == this) {
+      owner_->SetProperty(kMenuControllerKey, nullptr);
+    }
+  }
 }
 
 // static
@@ -1680,32 +1788,20 @@ void MenuController::OnMenuItemDestroying(MenuItemView* menu_item) {
 #endif
   UnregisterAlertedItem(menu_item);
 
-  bool found_in_pending_state = false;
-  bool found_in_current_state = false;
-  int menu_stack_matches = 0;
-
+  if (result_ == menu_item) {
+    result_ = nullptr;
+  }
   if (pending_state_.item == menu_item) {
     pending_state_.item = nullptr;
-    found_in_pending_state = true;
   }
   if (state_.item == menu_item) {
     state_.item = nullptr;
-    found_in_current_state = true;
   }
 
   for (auto& menu_state_pair : menu_stack_) {
     if (menu_state_pair.first.item == menu_item) {
       menu_state_pair.first.item = nullptr;
-      menu_stack_matches++;
     }
-  }
-
-  if (found_in_pending_state || found_in_current_state ||
-      menu_stack_matches > 0) {
-    // This indicates a lifecycle management issue - MenuItemView destroyed
-    // while still referenced by MenuController.
-    // Remove this DumpWithoutCrashing once we get enough information.
-    base::debug::DumpWithoutCrashing();
   }
 }
 
@@ -1723,6 +1819,7 @@ void MenuController::AnimationProgressed(const gfx::Animation* animation) {
 
 void MenuController::SetSelection(MenuItemView* menu_item,
                                   int selection_types) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   size_t paths_differ_at = 0;
   std::vector<MenuItemView*> current_path;
   std::vector<MenuItemView*> new_path;
@@ -1740,15 +1837,13 @@ void MenuController::SetSelection(MenuItemView* menu_item,
       pending_state_.submenu_open !=
           !!(selection_types & SELECTION_OPEN_SUBMENU);
 
-  auto this_ref = AsWeakPtr();
-
   if (pending_item_changed && pending_state_.item) {
     SetHotTrackedButton(nullptr);
   }
 
   // SetHotTrackedButton does some accessibility stuff that could conceivably
-  // cause `this` to be deleted, so protect against that.
-  if (!this_ref) {
+  // cause `this` to be destroyed, so protect against that.
+  if (destroy_pending_) {
     return;
   }
 
@@ -1782,7 +1877,7 @@ void MenuController::SetSelection(MenuItemView* menu_item,
   // getting deleted as a side effect of accessibility code above. The crash
   // happens when accessibility has been turned on around the same time as
   // opening the menu.
-  if (!this_ref) {
+  if (destroy_pending_) {
     return;
   }
   // Notify the old path it isn't selected.
@@ -1800,7 +1895,10 @@ void MenuController::SetSelection(MenuItemView* menu_item,
 
   // Notify the new path it is selected.
   for (size_t i = paths_differ_at; i < new_size; ++i) {
-    new_path[i]->ScrollRectToVisible(new_path[i]->GetLocalBounds());
+    View* scroll_target = new_path[i]->GetAnchorView()
+                              ? static_cast<View*>(new_path[i]->GetAnchorView())
+                              : static_cast<View*>(new_path[i]);
+    scroll_target->ScrollRectToVisible(scroll_target->GetLocalBounds());
     new_path[i]->SetSelected(true);
     if (new_path[i]->GetType() == MenuItemView::Type::kActionableSubMenu) {
       new_path[i]->SetSelectionOfActionableSubmenu(
@@ -1824,7 +1922,7 @@ void MenuController::SetSelection(MenuItemView* menu_item,
   // Possible fix for https:://crbug.com/443019015, in case `this` is getting
   // deleted as a side effect of code above. From the crash dumps, it's pretty
   // clear that both `cancel_all_timer_` and `this` have been deleted.
-  if (!this_ref) {
+  if (destroy_pending_) {
     return;
   }
   // Stop timers.
@@ -1848,7 +1946,11 @@ void MenuController::SetSelection(MenuItemView* menu_item,
         menu_item->GetParentMenuItem()->GetSubmenu()) {
       SubmenuView* submenu = menu_item->GetParentMenuItem()->GetSubmenu();
       if (!hot_button_) {
-        submenu->GetViewAccessibility().SetActiveDescendant(*menu_item);
+        View* active_descendant =
+            menu_item->GetAnchorView()
+                ? static_cast<View*>(menu_item->GetAnchorView())
+                : static_cast<View*>(menu_item);
+        submenu->GetViewAccessibility().SetActiveDescendant(*active_descendant);
       }
     }
   }
@@ -1913,6 +2015,7 @@ void MenuController::SetSelectionOnPointerDown(SubmenuView* source,
 
 void MenuController::StartDrag(SubmenuView* source_raw,
                                const gfx::Point& location) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   // TODO(crbug.com/497736679): Intended to keep `source_raw` quarantined inside
   // StartDrag(). Since `source_raw` might be destroyed while RunDrawDropLoop(),
   // `source` will be sometimes dangling pointer. So detecting
@@ -1941,12 +2044,11 @@ void MenuController::StartDrag(SubmenuView* source_raw,
   StopScrollingViaButton();
   int drag_ops = item->GetDelegate()->GetDragOperations(item);
   bool had_capture = source->host()->HasCapture();
-  base::WeakPtr<MenuController> this_ref = AsWeakPtr();
   // TODO(varunjain): Properly determine and send DragEventSource below.
   item->GetWidget()->RunDragDropLoop(nullptr, std::move(data), widget_loc,
                                      drag_ops,
                                      ui::mojom::DragEventSource::kMouse);
-  if (!this_ref) {
+  if (destroy_pending_) {
     return;
   }
   if (showing_ && had_capture) {
@@ -2155,27 +2257,105 @@ void MenuController::ShowContextMenu() {
   }
 }
 
+MenuController::ScopedDeletionGuard::ScopedDeletionGuard(
+    base::WeakPtr<MenuController> controller)
+    : controller_(controller) {
+  // `controller_` must be valid when entering an active call frame.
+  CHECK(controller_);
+  controller_->stack_depth_++;
+}
+
+MenuController::ScopedDeletionGuard::~ScopedDeletionGuard() {
+  // `controller_` must never be destroyed while an execution stack is active
+  // (which is also asserted by `CHECK_EQ(stack_depth_, 0)` in
+  // `~MenuController`). If `controller_` were destroyed prematurely, this
+  // WeakPtr check would fail.
+  CHECK(controller_);
+  controller_->stack_depth_--;
+  if (controller_->stack_depth_ == 0) {
+    if (controller_->destroy_pending_) {
+      delete controller_.get();
+    } else {
+      controller_->ProcessDeferredDestructions();
+    }
+  }
+}
+
+void MenuController::DeferWidgetDestruction(base::WeakPtr<Widget> widget) {
+  CHECK(widget);
+  const bool already_deferred = std::ranges::contains(
+      deferred_destroy_widgets_, widget.get(), &base::WeakPtr<Widget>::get);
+  if (already_deferred) {
+    DUMP_WILL_BE_CHECK(false);
+    return;
+  }
+  deferred_destroy_widgets_.push_back(widget);
+}
+
+void MenuController::DeferMenuRunnerDestruction(
+    std::unique_ptr<internal::MenuRunnerImpl> runner) {
+  CHECK(runner);
+  const bool already_deferred =
+      std::ranges::contains(deferred_destroy_runners_, runner.get(),
+                            &std::unique_ptr<internal::MenuRunnerImpl>::get);
+  if (already_deferred) {
+    DUMP_WILL_BE_CHECK(false);
+    return;
+  }
+  deferred_destroy_runners_.push_back(std::move(runner));
+}
+
+void MenuController::ProcessDeferredDestructions() {
+  std::vector<base::WeakPtr<Widget>> widgets;
+  widgets.swap(deferred_destroy_widgets_);
+  for (auto& widget : widgets) {
+    if (widget) {
+      widget->Close();
+    }
+  }
+  deferred_destroy_runners_.clear();
+}
+
+void MenuController::Destroy() {
+  if (stack_depth_ > 0) {
+    destroy_pending_ = true;
+    if (active_instance_ == this) {
+      active_instance_ = nullptr;
+    }
+  } else {
+    // This is safe because the controller is not on the call stack.
+    delete this;
+  }
+}
+
 MenuController::MenuController(bool for_drop,
                                internal::MenuControllerDelegate* delegate)
     : for_drop_(for_drop),
       result_(nullptr),
       active_mouse_view_tracker_(std::make_unique<ViewTracker>()),
-      delegate_(delegate),
       alert_animation_(this) {
-  delegate_stack_.push_back(delegate_.get());
+  delegate_stack_.push_back(delegate);
   active_instance_ = this;
 }
 
 MenuController::~MenuController() {
+  CHECK_EQ(stack_depth_, 0);
   DCHECK(!showing_);
-  if (owner_) {
-    owner_->RemoveObserver(this);
-  }
+  state_ = State();
+  pending_state_ = State();
+  hot_button_ = nullptr;
+  result_ = nullptr;
+  alerted_items_.clear();
+  current_mouse_event_target_ = nullptr;
+  delegate_stack_.clear();
+  menu_stack_.clear();
+  ClearOwner();
   if (active_instance_ == this) {
     active_instance_ = nullptr;
   }
   StopShowTimer();
   StopCancelAllTimer();
+  ProcessDeferredDestructions();
   CHECK(!IsInObserverList());
 }
 
@@ -2185,11 +2365,15 @@ bool MenuController::SendAcceleratorToHotTrackedView(int event_flags) {
     return false;
   }
 
-  base::WeakPtr<MenuController> this_ref = AsWeakPtr();
+  if (hot_view->GetProperty(kSubmenuItemKey)) {
+    OpenSubmenuChangeSelectionIfCan();
+    return true;
+  }
+
   ui::Accelerator accelerator(ui::VKEY_RETURN, event_flags);
   hot_view->AcceleratorPressed(accelerator);
   // An accelerator may have canceled the menu after activation.
-  if (this_ref) {
+  if (!destroy_pending_) {
     Button* button = static_cast<Button*>(hot_view);
     SetHotTrackedButton(button);
   }
@@ -2361,7 +2545,7 @@ bool MenuController::ShowSiblingMenu(SubmenuView* source,
     return false;
   }
 
-  delegate_->SiblingMenuCreated(alt_menu);
+  delegate()->SiblingMenuCreated(alt_menu);
 
   if (vivaldi::IsVivaldiRunning()) {
     did_capture_ = false;
@@ -2475,6 +2659,18 @@ bool MenuController::GetMenuPartByScreenCoordinateImpl(
   menu_loc = View::ConvertPointFromScreen(menu, screen_loc);
   if (menu->GetVisibleBounds().Contains(menu_loc)) {
     part->menu = GetMenuItemAt(menu, menu_loc);
+    if (part->menu && !part->menu->children().empty()) {
+      for (View* v = menu->GetEventHandlerForPoint(menu_loc);
+           v && v != part->menu; v = v->parent()) {
+        if (Button* button = Button::AsButton(v)) {
+          if (MenuItemView* button_submenu =
+                  button->GetProperty(kSubmenuItemKey)) {
+            part->menu = button_submenu;
+          }
+          break;
+        }
+      }
+    }
     part->type = MenuPartType::kMenuItem;
     part->submenu = menu;
     part->should_submenu_show =
@@ -2523,6 +2719,9 @@ bool MenuController::IsLocationOverSubmenuAreaOfActionableSubmenu(
 }
 
 void MenuController::CommitPendingSelection() {
+  // Track stack depth to defer controller destruction when invoked
+  // asynchronously via show_timer_.
+  ScopedDeletionGuard guard(AsWeakPtr());
   StopShowTimer();
 
   size_t paths_differ_at = 0;
@@ -2602,6 +2801,7 @@ void MenuController::OpenMenu(MenuItemView* item) {
 }
 
 void MenuController::OpenMenuImpl(MenuItemView* item, bool show) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   // TODO(oshima|sky): Don't show the menu if drag is in progress and
   // this menu doesn't support drag drop. See crbug.com/110495.
   if (show) {
@@ -2679,14 +2879,16 @@ void MenuController::OpenMenuImpl(MenuItemView* item, bool show) {
     } else {
       params.context = owner_;
     }
-    auto weak_this = AsWeakPtr();
+    // Deletion of `this` and release of the runner are deferred during ShowAt.
     item->GetSubmenu()->ShowAt(params);
-    // It is possible that the ShowAt() above can synchronously re-enter and
-    // destroy `this` and the entire MenuItemView tree. We do a CHECK() here
-    // instead of a early return. There are still other things up the stack that
-    // would require additional guarding. It is also unknown what state things
-    // would be left in should it be allowed to continue.
-    CHECK(weak_this);
+
+    // Showing the submenu can trigger synchronous events (e.g., focus change,
+    // window deactivation, or runner release) that close or destroy the submenu
+    // widget.
+    if (destroy_pending_ || !item->GetSubmenu()->GetWidget()) {
+      showing_submenu_ = false;
+      return;
+    }
 
     // Figure out if the mouse is under the menu; if so, remember the mouse
     // location so we can ignore the first mouse move event(s) with that
@@ -2715,6 +2917,7 @@ void MenuController::OpenMenuImpl(MenuItemView* item, bool show) {
 }
 
 void MenuController::MenuChildrenChanged(MenuItemView* item) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   DCHECK(item);
   // Menu shouldn't be updated during drag operation.
   DCHECK(!active_mouse_view_tracker_->view());
@@ -2742,9 +2945,8 @@ void MenuController::MenuChildrenChanged(MenuItemView* item) {
   // Setting the selection can indirectly destroy this object via accessibility
   // system callbacks and activation changes. This should be rare but must be
   // protected against.
-  const auto weak_this = AsWeakPtr();
   SetSelection(item, SELECTION_OPEN_SUBMENU | SELECTION_UPDATE_IMMEDIATELY);
-  if (weak_this && item->HasSubmenu()) {
+  if (!destroy_pending_ && item->HasSubmenu()) {
     OpenMenuImpl(item, false);
   }
 }
@@ -2788,7 +2990,7 @@ void MenuController::StartCancelAllTimer() {
   cancel_all_timer_.Start(
       FROM_HERE, base::Milliseconds(kCloseOnExitTime),
       base::BindOnce(&MenuController::Cancel, base::Unretained(this),
-                     ExitType::kAll));
+                     ExitType::kAll, /*disable_animation=*/false));
 }
 
 void MenuController::StopCancelAllTimer() {
@@ -2811,7 +3013,10 @@ gfx::Rect MenuController::CalculateMenuBounds(
   // TODO(pkasting): Not clear to me why we want to set the height to 1 dip.
   const bool is_child_menu = !!item->GetParentMenuItem();
   gfx::Rect anchor_bounds =
-      is_child_menu ? item->GetBoundsInScreen() : state_.initial_bounds;
+      is_child_menu
+          ? (item->GetAnchorView() ? item->GetAnchorView()->GetBoundsInScreen()
+                                   : item->GetBoundsInScreen())
+          : state_.initial_bounds;
   if (is_child_menu) {
     anchor_bounds.set_height(1);
   }
@@ -3001,7 +3206,10 @@ gfx::Rect MenuController::CalculateBubbleMenuBounds(
   // TODO(pkasting): Not clear to me why we want to set the height to 1 dip.
   const bool is_child_menu = !!item->GetParentMenuItem();
   gfx::Rect anchor_bounds =
-      is_child_menu ? item->GetBoundsInScreen() : state_.initial_bounds;
+      is_child_menu
+          ? (item->GetAnchorView() ? item->GetAnchorView()->GetBoundsInScreen()
+                                   : item->GetBoundsInScreen())
+          : state_.initial_bounds;
   if (is_child_menu) {
     anchor_bounds.set_height(1);
   }
@@ -3283,6 +3491,12 @@ void MenuController::IncrementSelection(
     }
   }
 
+  if (!item->SubmenuIsShowing()) {
+    if (MenuItemView* container_item = GetAnchorViewContainerMenuItem(item)) {
+      item = container_item;
+    }
+  }
+
   if (!item->children().empty()) {
     Button* button = GetFirstHotTrackedView(item);
     if (button) {
@@ -3394,18 +3608,23 @@ MenuItemView* MenuController::FindInitialSelectableMenuItem(
 }
 
 void MenuController::OpenSubmenuChangeSelectionIfCan() {
+  ScopedDeletionGuard guard(AsWeakPtr());
   MenuItemView* item = pending_state_.item;
+  if (Button* hot_view = GetFirstHotTrackedView(item)) {
+    if (MenuItemView* button_submenu = hot_view->GetProperty(kSubmenuItemKey)) {
+      item = button_submenu;
+    }
+  }
   if (!item->HasSubmenu() || !item->GetEnabled()) {
     return;
   }
 
   // Show the sub-menu.
-  auto this_ref = AsWeakPtr();
   SetSelection(item, SELECTION_OPEN_SUBMENU | SELECTION_UPDATE_IMMEDIATELY);
 
   // Accessibility events fired as a result of the selection changing may have
   // closed the menu and deleted `this`. Guard against that.
-  if (!this_ref) {
+  if (destroy_pending_) {
     return;
   }
 
@@ -3429,11 +3648,25 @@ void MenuController::CloseSubmenu() {
   if (!item->GetParentMenuItem()) {
     return;
   }
+  MenuItemView* item_to_select = nullptr;
   if (item->SubmenuIsShowing()) {
-    SetSelection(item, SELECTION_UPDATE_IMMEDIATELY);
+    item_to_select = item;
   } else if (item->GetParentMenuItem()->GetParentMenuItem()) {
-    SetSelection(item->GetParentMenuItem(), SELECTION_UPDATE_IMMEDIATELY);
+    item_to_select = item->GetParentMenuItem();
   }
+  if (!item_to_select) {
+    return;
+  }
+  if (MenuItemView* container_item =
+          GetAnchorViewContainerMenuItem(item_to_select)) {
+    Button* anchor_button = Button::AsButton(item_to_select->GetAnchorView());
+    SetSelection(container_item, SELECTION_UPDATE_IMMEDIATELY);
+    if (!destroy_pending_ && anchor_button) {
+      SetHotTrackedButton(anchor_button);
+    }
+    return;
+  }
+  SetSelection(item_to_select, SELECTION_UPDATE_IMMEDIATELY);
 }
 
 MenuController::SelectByCharDetails MenuController::FindChildForMnemonic(
@@ -3545,11 +3778,11 @@ void MenuController::SelectByChar(char16_t character) {
 
 void MenuController::RepostEventAndCancel(SubmenuView* source,
                                           const ui::LocatedEvent* event) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   const gfx::Point screen_loc = ConvertToScreen(*source, event->location());
 
 #if BUILDFLAG(IS_WIN)
   if (event->IsMouseEvent() || event->IsTouchEvent()) {
-    base::WeakPtr<MenuController> this_ref = AsWeakPtr();
     if (state_.item) {
       // This must be done before we ReleaseCapture() below, which can lead to
       // deleting the `source`.
@@ -3573,7 +3806,7 @@ void MenuController::RepostEventAndCancel(SubmenuView* source,
     }
 
     // Reposting the event may have deleted this, if so exit.
-    if (!this_ref) {
+    if (destroy_pending_) {
       return;
     }
   }
@@ -3597,8 +3830,8 @@ void MenuController::RepostEventAndCancel(SubmenuView* source,
   // the shallowest menu only.
   menu_closure_animation_ = std::make_unique<MenuClosureAnimationMac>(
       nullptr, state_.item->GetSubmenu(),
-      base::BindOnce(&MenuController::Cancel, base::Unretained(this),
-                     exit_type));
+      base::BindOnce(&MenuController::Cancel, base::Unretained(this), exit_type,
+                     /*disable_animation=*/false));
   menu_closure_animation_->Start();
 #else
   Cancel(exit_type);
@@ -3722,22 +3955,29 @@ void MenuController::SetExitType(ExitType type) {
 }
 
 void MenuController::ExitMenu() {
+  // Track stack depth to defer controller destruction during ExitMenu().
+  ScopedDeletionGuard guard(AsWeakPtr());
+  if (exit_type_ == ExitType::kNone) {
+    SetExitType(ExitType::kAll);
+  }
   bool nested = delegate_stack_.size() > 1;
   // ExitTopMostMenu unwinds nested delegates
-  internal::MenuControllerDelegate* delegate = delegate_;
+  internal::MenuControllerDelegate* delegate = this->delegate();
   int accept_event_flags = accept_event_flags_;
-  // Since |delegate| may delete this, get a weak pointer first, and ensure
-  // |result| is safe from deletion (it can be freed but will be quarantined).
-  base::WeakPtr<MenuController> this_ref = AsWeakPtr();
   // Dangling since a lot of tests in `views_unittests` and
   // `interactive_ui_tests` detect this (likely correctly) as a dangling
   // pointer.
   raw_ptr<MenuItemView, DanglingUntriaged> result =
       ExitTopMostMenu().ExtractAsDangling();
-  delegate->OnMenuClosed(internal::MenuControllerDelegate::NOTIFY_DELEGATE,
-                         result.get(), accept_event_flags);
-  // |delegate| may have deleted this.
-  if (this_ref && nested && exit_type_ == ExitType::kAll) {
+  if (delegate) {
+    delegate->OnMenuClosed(internal::MenuControllerDelegate::NOTIFY_DELEGATE,
+                           result.get(), accept_event_flags);
+  }
+  // The delegate may have destroyed this.
+  if (destroy_pending_) {
+    return;
+  }
+  if (nested && exit_type_ == ExitType::kAll) {
     ExitMenu();
   }
 }
@@ -3784,18 +4024,19 @@ raw_ptr<MenuItemView> MenuController::ExitTopMostMenu() {
     hot_button_ = state_.hot_button;
     nested_pressed_lock = std::move(menu_stack_.back().second);
     menu_stack_.pop_back();
-    // Even though the menus are nested, there may not be nested delegates.
-    if (delegate_stack_.size() > 1) {
-      delegate_stack_.pop_back();
-      delegate_ = delegate_stack_.back().get();
-    }
   } else {
 #if defined(USE_AURA)
     menu_pre_target_handler_.reset();
 #endif
 
-    showing_ = false;
+    SetShowing(false);
     did_capture_ = false;
+  }
+
+  // Even though the menus are nested, there may not be nested delegates.
+  // Pop the nested delegate if present, regardless of menu_stack_ state.
+  if (delegate_stack_.size() > 1) {
+    delegate_stack_.pop_back();
   }
 
   // In case we're nested, reset |result_|, but use a raw_ptr to ensure we keep
@@ -3803,16 +4044,18 @@ raw_ptr<MenuItemView> MenuController::ExitTopMostMenu() {
   raw_ptr<MenuItemView> result = result_;
   result_ = nullptr;
 
-  if (exit_type_ == ExitType::kOutermost) {
+  // If only the outermost nested menu is exiting (or was destroyed), reset the
+  // exit type to kNone so the parent menu can continue running.
+  if (exit_type_ == ExitType::kOutermost ||
+      (nested_menu && exit_type_ == ExitType::kDestroyed)) {
     SetExitType(ExitType::kNone);
   } else if (nested_menu && result) {
-    // We're nested and about to return a value. The caller might enter
-    // another blocking loop. We need to make sure all menus are hidden
-    // before that happens otherwise the menus will stay on screen.
+    // We're nested and about to return a value. We need to make sure all menus
+    // are hidden before that happens otherwise the menus will stay on screen.
     CloseAllNestedMenus();
     SetSelection(nullptr, SELECTION_UPDATE_IMMEDIATELY | SELECTION_EXIT);
 
-    // Set exit_all_, which makes sure all nested loops exit immediately.
+    // Make sure all nested menus exit immediately.
     if (exit_type_ != ExitType::kDestroyed) {
       SetExitType(ExitType::kAll);
     }
@@ -3868,15 +4111,15 @@ void MenuController::HandleMouseLocation(SubmenuView* source,
 void MenuController::SetInitialHotTrackedView(
     MenuItemView* item,
     SelectionIncrementDirectionType direction) {
+  ScopedDeletionGuard guard(AsWeakPtr());
   if (!item) {
     return;
   }
-  auto this_ref = AsWeakPtr();
   SetSelection(item, SELECTION_DEFAULT);
 
   // Accessibility events fired as a result of the selection changing may have
   // closed the menu and deleted `this`. Guard against that.
-  if (!this_ref) {
+  if (destroy_pending_) {
     return;
   }
   View* hot_view =

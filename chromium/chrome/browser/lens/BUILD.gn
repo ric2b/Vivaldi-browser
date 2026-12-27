@@ -69,7 +69,6 @@ if (is_android) {
       ":java_resources",
       ":util_java",
       "//base:base_java",
-      "//chrome/browser/contextmenu:java",
       "//chrome/browser/ui/android/strings:ui_strings_grd",
       "//components/embedder_support/android:context_menu_java",
       "//third_party/androidx:androidx_annotation_annotation_java",
@@ -129,4 +128,29 @@ if (is_android) {
       "//third_party/mockito:mockito_java",
     ]
   }
+}
+
+source_set("lens_sapisid_generator") {
+  sources = [
+    "lens_sapisid_generator.cc",
+    "lens_sapisid_generator.h",
+  ]
+  deps = [
+    "//base",
+    "//build:branding_buildflags",
+    "//components/optimization_guide:optimization_guide_buildflags",
+    "//components/optimization_guide/core:optimization_guide_library_holder",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "lens_sapisid_generator_unittest.cc" ]
+  deps = [
+    ":lens_sapisid_generator",
+    "//base",
+    "//base/test:test_support",
+    "//build:branding_buildflags",
+    "//testing/gtest",
+  ]
 }

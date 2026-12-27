@@ -6,11 +6,14 @@ package org.chromium.chrome.browser.ui.signin.signin_promo;
 
 import androidx.annotation.StringDef;
 
+import org.chromium.base.CallbackUtils;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.signin.services.AccountPreviewDataService;
+import org.chromium.chrome.browser.signin.services.AccountPreviewPreference;
 import org.chromium.chrome.browser.signin.services.DisplayableProfileData;
 import org.chromium.chrome.browser.signin.services.ProfileDataCache;
 import org.chromium.chrome.browser.signin.services.ProfileDataUtils;
@@ -24,6 +27,7 @@ import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.signin.identitymanager.PrimaryAccountChangeEvent;
 import org.chromium.components.signin.metrics.SigninPromoAction;
 import org.chromium.components.sync.SyncService;
+import org.chromium.google_apis.gaia.GaiaId;
 import org.chromium.ui.modelutil.PropertyModel;
 
 import java.lang.annotation.Retention;
@@ -65,6 +69,7 @@ final class SigninPromoMediator
 
     private final IdentityManager mIdentityManager;
     private final SigninManager mSigninManager;
+    private final @Nullable AccountPreviewDataService mAccountPreviewDataService;
     private final @Nullable SyncService mSyncService;
     private final ProfileDataCache mProfileDataCache;
     private final SigninPromoDelegate mPromoDelegate;
@@ -78,12 +83,14 @@ final class SigninPromoMediator
     SigninPromoMediator(
             IdentityManager identityManager,
             SigninManager signinManager,
+            @Nullable AccountPreviewDataService accountPreviewDataService,
             @Nullable SyncService syncService,
             ProfileDataCache profileDataCache,
             SigninPromoDelegate promoDelegate,
             Delegate mediatorDelegate) {
         mIdentityManager = identityManager;
         mSigninManager = signinManager;
+        mAccountPreviewDataService = accountPreviewDataService;
         mSyncService = syncService;
         mProfileDataCache = profileDataCache;
         mPromoDelegate = promoDelegate;
@@ -94,14 +101,12 @@ final class SigninPromoMediator
         mModel =
                 SigninPromoProperties.createModel(
                         /* profileData= */ visibleAccount,
-                        /* onPrimaryButtonClicked= */ () -> {},
-                        /* onSecondaryButtonClicked= */ () -> {},
-                        /* onDismissButtonClicked= */ () -> {},
+                        /* onPrimaryButtonClicked= */ CallbackUtils.emptyRunnable(),
+                        /* onAccountPickerClicked= */ CallbackUtils.emptyRunnable(),
+                        /* onDismissButtonClicked= */ CallbackUtils.emptyRunnable(),
                         /* titleString= */ "",
                         /* descriptionString= */ "",
                         /* primaryButtonString= */ "",
-                        /* secondaryButtonString= */ "",
-                        /* shouldSuppressSecondaryButton= */ false,
                         /* shouldHideDismissButton= */ false,
                         /* shouldShowAccountPicker= */ true,
                         /* shouldShowHeaderWithAvatar= */ false,
@@ -225,13 +230,9 @@ final class SigninPromoMediator
         }
     }
 
-    private void onSecondaryButtonClicked() {
+    private void onAccountPickerClicked() {
         recordEventHistogram(Event.CONTINUED);
-        if (mPromoDelegate.shouldOverrideSecondaryButtonClick()) {
-            mPromoDelegate.onSecondaryButtonClicked();
-        } else {
-            mMediatorDelegate.startSigninFlow(mPromoDelegate.getConfigForSecondaryButtonClick());
-        }
+        mMediatorDelegate.startSigninFlow(mPromoDelegate.getConfigForAccountPickerClick());
     }
 
     private void onDismissButtonClicked() {
@@ -254,13 +255,9 @@ final class SigninPromoMediator
     private void updateModel(@Nullable DisplayableProfileData profileData) {
         mModel.set(SigninPromoProperties.PROFILE_DATA, profileData);
         mModel.set(
-                SigninPromoProperties.SHOULD_HIDE_SECONDARY_BUTTON,
-                profileData == null || mPromoDelegate.shouldHideSecondaryButton());
-        mModel.set(
                 SigninPromoProperties.ON_PRIMARY_BUTTON_CLICKED,
                 _ -> onPrimaryButtonClicked(profileData));
-        mModel.set(
-                SigninPromoProperties.ON_SECONDARY_BUTTON_CLICKED, _ -> onSecondaryButtonClicked());
+        mModel.set(SigninPromoProperties.ON_ACCOUNT_PICKER_CLICKED, _ -> onAccountPickerClicked());
         mModel.set(SigninPromoProperties.ON_DISMISS_BUTTON_CLICKED, _ -> onDismissButtonClicked());
         mModel.set(SigninPromoProperties.TITLE_TEXT, mPromoDelegate.getTitle());
         mModel.set(
@@ -271,9 +268,6 @@ final class SigninPromoMediator
                 SigninPromoProperties.PRIMARY_BUTTON_TEXT,
                 mPromoDelegate.getTextForPrimaryButton(profileData));
         mModel.set(
-                SigninPromoProperties.SECONDARY_BUTTON_TEXT,
-                mPromoDelegate.getTextForSecondaryButton());
-        mModel.set(
                 SigninPromoProperties.SHOULD_HIDE_DISMISS_BUTTON,
                 !mPromoDelegate.canBeDismissedPermanently());
         mModel.set(
@@ -282,19 +276,16 @@ final class SigninPromoMediator
         mModel.set(
                 SigninPromoProperties.SHOULD_SHOW_HEADER_WITH_AVATAR,
                 mPromoDelegate.shouldDisplaySignedInLayout());
-        if (SigninFeatureMap.isEnabled(SigninFeatures.ENABLE_SEAMLESS_SIGNIN)) {
-            mModel.set(
-                    SigninPromoProperties.SHOULD_SHOW_LOADING_STATE,
-                    mPromoDelegate.shouldDisplayLoadingState());
-            mModel.set(
-                    SigninPromoProperties.SELECTED_ACCOUNT_VIEW_BACKGROUND,
-                    mPromoDelegate.getAccountPickerBackgroundColor());
-        }
+        mModel.set(
+                SigninPromoProperties.SHOULD_SHOW_LOADING_STATE,
+                mPromoDelegate.shouldDisplayLoadingState());
+        mModel.set(
+                SigninPromoProperties.SELECTED_ACCOUNT_VIEW_BACKGROUND,
+                mPromoDelegate.getAccountPickerBackgroundColor());
     }
 
     private void updateLoadingState() {
-        if (!SigninFeatureMap.isEnabled(SigninFeatures.ENABLE_SEAMLESS_SIGNIN)
-                || !mPromoDelegate.canShowPromo()) {
+        if (!mPromoDelegate.canShowPromo()) {
             return;
         }
         DisplayableProfileData profileData = getVisibleAccount();
@@ -330,7 +321,19 @@ final class SigninPromoMediator
         if (primaryAccount != null) {
             return mProfileDataCache.getById(primaryAccount.getId());
         }
-        return ProfileDataUtils.getFirstIfFulfilledAndNotEmpty(mProfileDataCache.getAccounts());
+        return ProfileDataUtils.getPreferredOrFirstIfFulfilledAndNotEmpty(
+                mProfileDataCache.getAccounts(), getPreferredGaiaId());
+    }
+
+    private @Nullable GaiaId getPreferredGaiaId() {
+        if (mAccountPreviewDataService == null
+                || !SigninFeatureMap.isEnabled(
+                        SigninFeatures.ENABLE_ACCOUNT_PREVIEW_PREFERRED_ACCOUNT)) {
+            return null;
+        }
+        AccountPreviewPreference preference =
+                mAccountPreviewDataService.getPreferredAccountForPromo();
+        return preference != null ? preference.getGaiaId() : null;
     }
 
     private void recordEventHistogram(@Event String actionType) {

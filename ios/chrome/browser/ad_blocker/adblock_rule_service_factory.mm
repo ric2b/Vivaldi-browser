@@ -46,16 +46,11 @@ RuleServiceFactory::~RuleServiceFactory() {}
 
 std::unique_ptr<KeyedService> RuleServiceFactory::BuildServiceInstanceFor(
     ProfileIOS* profile) const {
-  PrefService* local_state = GetApplicationContext()->GetLocalState();
   std::string locale =
-      local_state->HasPrefPath(language::prefs::kApplicationLocale)
-          ? local_state->GetString(language::prefs::kApplicationLocale)
-          : GetApplicationContext()->GetApplicationLocaleStorage()->Get();
-
-  PrefService* pref_service = profile->GetPrefs();
+      GetApplicationContext()->GetApplicationLocaleStorage()->Get();
 
   auto rule_service =
-      std::make_unique<RuleServiceImpl>(profile, pref_service, locale);
+      std::make_unique<RuleServiceImpl>(profile, profile->GetPrefs(), locale);
   rule_service->Load();
   return rule_service;
 }

@@ -295,6 +295,112 @@ class SharedLibProtozeroSerializationTest : public testing::Test {
   struct PerfettoHeapBuffer* hb;
 };
 
+TEST_F(SharedLibProtozeroSerializationTest, FinalizeRootAndReuse) {
+  PerfettoPbMsg msg;
+  PerfettoPbMsgInit(&msg, &writer);
+  EXPECT_FALSE(msg.is_finalized);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&msg), 0u);
+  EXPECT_TRUE(msg.is_finalized);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&msg), 0u);
+  EXPECT_TRUE(GetData().empty());
+
+  PerfettoPbMsgInit(&msg, &writer);
+  EXPECT_FALSE(msg.is_finalized);
+  PerfettoPbMsgAppendType0Field(&msg, 1, 42);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&msg), 2u);
+  EXPECT_TRUE(msg.is_finalized);
+  const auto data = GetData();
+  EXPECT_EQ(PerfettoPbMsgFinalize(&msg), data.size());
+  EXPECT_EQ(GetData(), data);
+  EXPECT_THAT(FieldView(data), ElementsAre(PbField(1, VarIntField(42))));
+}
+
+TEST_F(SharedLibProtozeroSerializationTest, FinalizeChildBeforeEndNested) {
+  PerfettoPbMsg parent;
+  PerfettoPbMsg child;
+  PerfettoPbMsgInit(&parent, &writer);
+  PerfettoPbMsgBeginNested(&parent, &child, 1);
+  EXPECT_FALSE(child.is_finalized);
+  PerfettoPbMsgAppendType0Field(&child, 2, 42);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&child), 2u);
+  EXPECT_TRUE(child.is_finalized);
+  EXPECT_FALSE(parent.is_finalized);
+  EXPECT_EQ(parent.nested, &child);
+  EXPECT_EQ(parent.size, 5u);
+  const auto data = GetData();
+  EXPECT_EQ(PerfettoPbMsgFinalize(&child), 2u);
+  EXPECT_EQ(GetData(), data);
+
+  PerfettoPbMsgEndNested(&parent);
+  EXPECT_EQ(parent.nested, nullptr);
+  EXPECT_EQ(parent.size, data.size());
+  EXPECT_EQ(PerfettoPbMsgFinalize(&child), 2u);
+  EXPECT_EQ(parent.size, data.size());
+
+  PerfettoPbMsgBeginNested(&parent, &child, 3);
+  EXPECT_FALSE(child.is_finalized);
+  EXPECT_EQ(child.size, 0u);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&child), 0u);
+  EXPECT_TRUE(child.is_finalized);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&parent), data.size() + 5);
+  EXPECT_EQ(parent.nested, nullptr);
+  const auto final_data = GetData();
+  EXPECT_EQ(PerfettoPbMsgFinalize(&parent), final_data.size());
+  EXPECT_EQ(GetData(), final_data);
+  EXPECT_THAT(
+      FieldView(final_data),
+      ElementsAre(
+          PbField(1, MsgField(ElementsAre(PbField(2, VarIntField(42))))),
+          PbField(3, MsgField(ElementsAre()))));
+}
+
+TEST_F(SharedLibProtozeroSerializationTest,
+       FinalizeOpenDescendantsAcrossChunks) {
+  PerfettoPbMsg root;
+  PerfettoPbMsg child;
+  PerfettoPbMsg grandchild;
+  PerfettoPbMsgInit(&root, &writer);
+  PerfettoPbMsgBeginNested(&root, &child, 1);
+  PerfettoPbMsgBeginNested(&child, &grandchild, 2);
+  const std::string payload(
+      PerfettoStreamWriterAvailableBytes(&writer.writer) + 1, 'x');
+  PerfettoPbMsgAppendCStrField(&grandchild, 3, payload.c_str());
+  EXPECT_GT(writer.writer.written_previously, 0u);
+
+  EXPECT_EQ(PerfettoPbMsgFinalize(&root), GetData().size());
+  EXPECT_TRUE(root.is_finalized);
+  EXPECT_TRUE(child.is_finalized);
+  EXPECT_TRUE(grandchild.is_finalized);
+  EXPECT_EQ(root.nested, nullptr);
+  EXPECT_EQ(child.nested, nullptr);
+  const auto data = GetData();
+  EXPECT_EQ(PerfettoPbMsgFinalize(&grandchild), grandchild.size);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&child), child.size);
+  EXPECT_EQ(PerfettoPbMsgFinalize(&root), data.size());
+  EXPECT_EQ(GetData(), data);
+  EXPECT_THAT(
+      FieldView(data),
+      ElementsAre(PbField(
+          1,
+          MsgField(ElementsAre(PbField(
+              2, MsgField(ElementsAre(PbField(3, StringField(payload))))))))));
+}
+
+#ifndef NDEBUG
+TEST_F(SharedLibProtozeroSerializationTest, WritesAfterFinalizeAssert) {
+  PerfettoPbMsg root;
+  PerfettoPbMsg child;
+  PerfettoPbMsgInit(&root, &writer);
+  PerfettoPbMsgBeginNested(&root, &child, 1);
+  PerfettoPbMsgFinalize(&root);
+
+  EXPECT_DEATH_IF_SUPPORTED(PerfettoPbMsgAppendByte(&root, 0), "is_finalized");
+  EXPECT_DEATH_IF_SUPPORTED(PerfettoPbMsgAppendByte(&child, 0), "is_finalized");
+  EXPECT_DEATH_IF_SUPPORTED(PerfettoPbMsgBeginNested(&root, &child, 2),
+                            "is_finalized");
+}
+#endif
+
 TEST_F(SharedLibProtozeroSerializationTest, SimpleFieldsNoNesting) {
   struct protozero_test_protos_EveryField msg;
   PerfettoPbMsgInit(&msg.msg, &writer);
@@ -883,6 +989,61 @@ TEST_F(SharedLibDataSourceTest, FlushCb) {
   EXPECT_TRUE(notification.IsNotified());
 }
 
+TEST_F(SharedLibDataSourceTest, DropCount) {
+  TracingSession tracing_session =
+      TracingSession::Builder().set_data_source_name(kDataSourceName2).Build();
+  WaitableEvent on_flush_started;
+  WaitableEvent on_flush_unblocked;
+  EXPECT_CALL(ds2_callbacks_, OnFlush(_, _, _, _, _))
+      .WillOnce([&] {
+        on_flush_started.Notify();
+        on_flush_unblocked.WaitForNotification();
+      })
+      .WillRepeatedly([] {});
+
+  // Block the internal perfetto thread inside the OnFlush callback. The
+  // in-process tracing service runs on the same thread, so it cannot free
+  // shared memory buffer chunks while blocked: writing enough data below is
+  // guaranteed to exhaust the buffer and cause data loss.
+  PerfettoTracingSessionFlushAsync(tracing_session.session(), 0, nullptr,
+                                   nullptr);
+  on_flush_started.WaitForNotification();
+
+  uint64_t initial_drop_count = 0;
+  uint64_t final_drop_count = 0;
+  PERFETTO_DS_TRACE(data_source_2, ctx) {
+    initial_drop_count = PerfettoDsTracerGetDropCount(&ctx);
+    // Write way more data than the shared memory buffer can hold (the default
+    // shared memory buffer size is 256 KiB).
+    std::string large_str(1024, 'x');
+    for (size_t i = 0; i < 2048; i++) {
+      struct PerfettoDsRootTracePacket trace_packet;
+      PerfettoDsTracerPacketBegin(&ctx, &trace_packet);
+      {
+        struct perfetto_protos_TestEvent for_testing;
+        perfetto_protos_TracePacket_begin_for_testing(&trace_packet.msg,
+                                                      &for_testing);
+        {
+          struct perfetto_protos_TestEvent_TestPayload payload;
+          perfetto_protos_TestEvent_begin_payload(&for_testing, &payload);
+          perfetto_protos_TestEvent_TestPayload_set_cstr_str(&payload,
+                                                             large_str.c_str());
+          perfetto_protos_TestEvent_end_payload(&for_testing, &payload);
+        }
+        perfetto_protos_TracePacket_end_for_testing(&trace_packet.msg,
+                                                    &for_testing);
+      }
+      PerfettoDsTracerPacketEnd(&ctx, &trace_packet);
+    }
+    final_drop_count = PerfettoDsTracerGetDropCount(&ctx);
+  }
+  on_flush_unblocked.Notify();
+  tracing_session.StopBlocking();
+
+  EXPECT_EQ(initial_drop_count, 0u);
+  EXPECT_GT(final_drop_count, 0u);
+}
+
 TEST_F(SharedLibDataSourceTest, LifetimeCallbacks) {
   void* const kInstancePtr = reinterpret_cast<void*>(0x44);
   testing::InSequence seq;
@@ -998,6 +1159,25 @@ TEST_F(SharedLibDataSourceTest, FlushDone) {
   t.join();
 }
 
+TEST_F(SharedLibDataSourceTest, FlushReason) {
+  TracingSession tracing_session =
+      TracingSession::Builder().set_data_source_name(kDataSourceName2).Build();
+
+  uint64_t reason = PERFETTO_DS_FLUSH_REASON_UNKNOWN;
+  WaitableEvent flush_called;
+
+  EXPECT_CALL(ds2_callbacks_, OnFlush(_, _, kDataSource2UserArg, _, _))
+      .WillOnce([&](struct PerfettoDsImpl*, PerfettoDsInstanceIndex, void*,
+                    void*, struct PerfettoDsOnFlushArgs* args) {
+        reason = PerfettoDsOnFlushArgsGetReason(args);
+        flush_called.Notify();
+      });
+
+  tracing_session.FlushBlocking(/*timeout_ms=*/10000);
+  flush_called.WaitForNotification();
+  EXPECT_EQ(reason, static_cast<uint64_t>(PERFETTO_DS_FLUSH_REASON_EXPLICIT));
+}
+
 TEST_F(SharedLibDataSourceTest, ThreadLocalState) {
   bool ignored = false;
   void* const kTlsPtr = &ignored;
@@ -1055,23 +1235,12 @@ TEST_F(SharedLibDataSourceTest, IncrementalStateClearSuccess) {
   void* const kIncrPtr = &ignored;
   WaitableEvent clear_notification;
 
-  // Create tracing session with periodic incremental state clearing
-  TracingSession tracing_session = TracingSession::Builder()
-                                       .set_data_source_name(kDataSourceName2)
-                                       .set_clear_period_ms(10)
-                                       .Build();
-
   EXPECT_CALL(ds2_callbacks_, OnCreateIncr).WillOnce(Return(kIncrPtr));
 
-  // Get incremental state - this should create it
-  void* tls_state = nullptr;
-  PERFETTO_DS_TRACE(data_source_2, ctx) {
-    tls_state = PerfettoDsGetIncrementalState(&data_source_2, &ctx);
-  }
-  EXPECT_EQ(Ds2ActualCustomState(tls_state), kIncrPtr);
-
   // Set up expectation that clear will be called and will return true.
-  // It may be called multiple times since clear_period_ms keeps firing.
+  // It may be called multiple times since clear_period_ms keeps firing
+  // (including potentially during the very first trace point if the periodic
+  // timer fires between PopulateTlsInst and PerfettoDsGetIncrementalState).
   EXPECT_CALL(ds2_callbacks_, OnClearIncr(kIncrPtr, _))
       .WillRepeatedly([&clear_notification](void*, void*) {
         clear_notification.Notify();
@@ -1080,6 +1249,19 @@ TEST_F(SharedLibDataSourceTest, IncrementalStateClearSuccess) {
 
   // OnDeleteIncr should NOT be called because clear succeeded
   EXPECT_CALL(ds2_callbacks_, OnDeleteIncr).Times(0);
+
+  // Create tracing session with periodic incremental state clearing
+  TracingSession tracing_session = TracingSession::Builder()
+                                       .set_data_source_name(kDataSourceName2)
+                                       .set_clear_period_ms(10)
+                                       .Build();
+
+  // Get incremental state - this should create it
+  void* tls_state = nullptr;
+  PERFETTO_DS_TRACE(data_source_2, ctx) {
+    tls_state = PerfettoDsGetIncrementalState(&data_source_2, &ctx);
+  }
+  EXPECT_EQ(Ds2ActualCustomState(tls_state), kIncrPtr);
 
   // Wait for at least one clear period to elapse, then access the incremental
   // state which will trigger the clear callback.
@@ -1121,6 +1303,33 @@ TEST_F(SharedLibDataSourceTest, IncrementalStateClearFailure) {
   void* const kIncrPtr1 = &ignored1;
   void* const kIncrPtr2 = &ignored2;
   WaitableEvent clear_notification;
+  bool should_fail_clear = false;
+
+  // First creation returns kIncrPtr1; subsequent recreations after failed clear
+  // return kIncrPtr2.
+  EXPECT_CALL(ds2_callbacks_, OnCreateIncr)
+      .WillOnce(Return(kIncrPtr1))
+      .WillRepeatedly(Return(kIncrPtr2));
+
+  // If a clear happens during the initial trace point (before should_fail_clear
+  // is set), succeed so the initial pointer remains kIncrPtr1. Once
+  // should_fail_clear is true, return false to trigger destruction and
+  // recreation with kIncrPtr2.
+  EXPECT_CALL(ds2_callbacks_, OnClearIncr(kIncrPtr1, _))
+      .WillRepeatedly([&clear_notification, &should_fail_clear](void*, void*) {
+        if (!should_fail_clear) {
+          return true;
+        }
+        clear_notification.Notify();
+        return false;  // Clear failed
+      });
+
+  // OnDeleteIncr SHOULD be called once for kIncrPtr1 when clear returns false
+  EXPECT_CALL(ds2_callbacks_, OnDeleteIncr(kIncrPtr1));
+
+  // OnClearIncr may be called again with the new pointer
+  EXPECT_CALL(ds2_callbacks_, OnClearIncr(kIncrPtr2, _))
+      .WillRepeatedly(Return(true));
 
   // Create tracing session with periodic incremental state clearing
   TracingSession tracing_session = TracingSession::Builder()
@@ -1128,35 +1337,13 @@ TEST_F(SharedLibDataSourceTest, IncrementalStateClearFailure) {
                                        .set_clear_period_ms(10)
                                        .Build();
 
-  EXPECT_CALL(ds2_callbacks_, OnCreateIncr).WillOnce(Return(kIncrPtr1));
-
   // Get incremental state - this should create it
   void* tls_state = nullptr;
   PERFETTO_DS_TRACE(data_source_2, ctx) {
     tls_state = PerfettoDsGetIncrementalState(&data_source_2, &ctx);
   }
   EXPECT_EQ(Ds2ActualCustomState(tls_state), kIncrPtr1);
-
-  // Set up expectation that clear will be called but will return false.
-  // After the first call returns false, subsequent calls should recreate with
-  // a new pointer. We use WillOnce to return false once, then WillRepeatedly
-  // for subsequent attempts which should get the new pointer.
-  EXPECT_CALL(ds2_callbacks_, OnClearIncr(kIncrPtr1, _))
-      .WillOnce([&clear_notification](void*, void*) {
-        clear_notification.Notify();
-        return false;  // Clear failed
-      });
-
-  // OnDeleteIncr SHOULD be called because clear returned false
-  EXPECT_CALL(ds2_callbacks_, OnDeleteIncr(kIncrPtr1));
-
-  // OnCreateIncr should be called again to recreate the state. It may be
-  // called multiple times if clear keeps firing.
-  EXPECT_CALL(ds2_callbacks_, OnCreateIncr).WillRepeatedly(Return(kIncrPtr2));
-
-  // OnClearIncr may be called again with the new pointer
-  EXPECT_CALL(ds2_callbacks_, OnClearIncr(kIncrPtr2, _))
-      .WillRepeatedly(Return(true));
+  should_fail_clear = true;
 
   // Wait for at least one clear period to elapse, then access the incremental
   // state which will trigger the clear callback.

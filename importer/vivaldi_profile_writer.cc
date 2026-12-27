@@ -18,6 +18,7 @@
 #include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tabrestore.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -74,7 +75,7 @@ std::u16string VivaldiGenerateUniqueFolderName(
 
 void RestoreTabsToBrowser(
     std::vector<std::unique_ptr<sessions::SessionTab>>& tabs,
-    Browser* browser) {
+    BrowserWindowInterface* browser) {
   TabStripModel* tab_strip_model = browser->tab_strip_model();
 
   DCHECK(tab_strip_model);
@@ -324,8 +325,7 @@ void ProfileWriter::AddOpenTabs(const std::vector<ImportedTabEntry>& tabs) {
   if (browser) {
     // If we find an active browser instance, we restore into that (same window
     // restore).
-    RestoreTabsToBrowser(session_window->tabs,
-                         browser->GetBrowserForMigrationOnly());
+    RestoreTabsToBrowser(session_window->tabs, browser);
   } else {
     LOG(WARNING) << "Couldn't find an active window browser. Restoring into a "
                     "new window.";

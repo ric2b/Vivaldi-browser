@@ -5,6 +5,7 @@
 
 import collections
 import contextlib
+import enum
 import errno
 import glob
 import json
@@ -21,14 +22,11 @@ import traceback
 
 import gclient_utils
 # import gerrit_util
-# import git_auth
 import git_cache
 import git_common
 import scm
 import subprocess2
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
+import trace_utils
 
 
 class NoUsableRevError(gclient_utils.Error):
@@ -137,10 +135,10 @@ class SCMWrapper(object):
             "runhooks",
         ]
 
-        if not command in commands:
+        if command not in commands:
             raise gclient_utils.Error("Unknown command %s" % command)
 
-        if not command in dir(self):
+        if command not in dir(self):
             raise gclient_utils.Error(
                 "Command %s not implemented in %s wrapper"
                 % (command, self.__class__.__name__)
@@ -273,11 +271,26 @@ def _canonical_git_repo(url):
     )
 
 
+class CacheMode(enum.StrEnum):
+    """How checkouts relate to the git cache when cache_dir is set."""
+
+    # clone --shared, fetch URL stays on the mirror; the checkout only works
+    # while the cache exists (bot topology).
+    SHARED = "shared"
+
+    # The mirror only seeds checkouts that do not exist yet (objects
+    # hardlinked or copied, fetch URL on the real remote); the cache is
+    # deletable.
+    BOOTSTRAP = "bootstrap"
+
+
 class GitWrapper(SCMWrapper):
     """Wrapper for Git"""
 
     name = "git"
     remote = "origin"
+
+    cache_mode = CacheMode.SHARED
 
     @property
     def cache_dir(self):
@@ -325,14 +338,19 @@ class GitWrapper(SCMWrapper):
     def GetSubmoduleStateFromIndex(self):
         """Returns a map where keys are submodule names and values are commit
         hashes. It reads data from the Git index, so only committed values are
-        present."""
-        out = self._Capture(["ls-files", "-s"])
+        present. Submodules marked as assume-unchanged or skip-worktree are
+        excluded because git diff will not detect working tree modifications
+        for them."""
+        out = self._Capture(
+            ["-c", "core.quotePath=false", "ls-files", "-s", "-v"]
+        )
         result = {}
-        for l in out.split("\n"):
-            if not l.startswith("160000"):
-                # Not a submodule
+        for l in out.split("\n"):  # noqa: E741
+            if not l.startswith("H 160000"):
+                # Not a submodule, or has been marked as assume-unchanged (h)
+                # or skip-worktree (S/s).
                 continue
-            (_, commit, _, filepath) = l.split(maxsplit=3)
+            (_, _, commit, _, filepath) = l.split(maxsplit=4)
             result[filepath] = commit
         return result
 
@@ -343,6 +361,8 @@ class GitWrapper(SCMWrapper):
         hash."""
         out = self._Capture(
             [
+                "-c",
+                "core.quotePath=false",
                 "diff",
                 "--no-prefix",
                 "--no-ext-diff",
@@ -369,7 +389,7 @@ class GitWrapper(SCMWrapper):
         # 4 - new gitlink content detected. It contains currently checked
         # commit. At this point, we have all information needed, and we can
         # reset state to 0.
-        for l in out.split("\n"):
+        for l in out.split("\n"):  # noqa: E741
             if l.startswith("diff --git"):
                 # New file detected, reset state.
                 state = 1
@@ -420,33 +440,37 @@ class GitWrapper(SCMWrapper):
 
     def _Scrub(self, target, options):
         """Scrubs out all changes in the local repo, back to the state of target."""
-        quiet = []
-        if not options.verbose:
-            quiet = ["--quiet"]
-        self._Run(["reset", "--hard", target] + quiet, options)
-        if options.force and options.delete_unversioned_trees:
-            # where `target` is a commit that contains both upper and lower case
-            # versions of the same file on a case insensitive filesystem, we are
-            # actually in a broken state here. The index will have both 'a' and
-            # 'A', but only one of them will exist on the disk. To progress, we
-            # delete everything that status thinks is modified.
-            output = self._Capture(
-                ["-c", "core.quotePath=false", "status", "--porcelain"],
-                strip=False,
-            )
-            for line in output.splitlines():
-                # --porcelain (v1) looks like:
-                # XY filename
-                try:
-                    filename = line[3:]
-                    self.Print(
-                        "_____ Deleting residual after reset: %r." % filename
-                    )
-                    gclient_utils.rm_file_or_tree(
-                        os.path.join(self.checkout_path, filename)
-                    )
-                except OSError:
-                    pass
+        with trace_utils.trace(
+            "git._Scrub", cat="scm", args={"target": target}
+        ):
+            quiet = []
+            if not options.verbose:
+                quiet = ["--quiet"]
+            self._Run(["reset", "--hard", target] + quiet, options)
+            if options.force and options.delete_unversioned_trees:
+                # where `target` is a commit that contains both upper and lower case
+                # versions of the same file on a case insensitive filesystem, we are
+                # actually in a broken state here. The index will have both 'a' and
+                # 'A', but only one of them will exist on the disk. To progress, we
+                # delete everything that status thinks is modified.
+                output = self._Capture(
+                    ["-c", "core.quotePath=false", "status", "--porcelain"],
+                    strip=False,
+                )
+                for line in output.splitlines():
+                    # --porcelain (v1) looks like:
+                    # XY filename
+                    try:
+                        filename = line[3:]
+                        self.Print(
+                            "_____ Deleting residual after reset: %r."
+                            % filename
+                        )
+                        gclient_utils.rm_file_or_tree(
+                            os.path.join(self.checkout_path, filename)
+                        )
+                    except OSError:
+                        pass
 
     def _FetchAndReset(self, revision, file_list, options):
         """Equivalent to git fetch; git reset."""
@@ -607,6 +631,29 @@ class GitWrapper(SCMWrapper):
       file_list: A list where modified files will be appended.
     """
 
+        if not patch_repo:
+            raise gclient_utils.Error("A patch repo must be given")
+        if patch_repo.startswith("-"):
+            raise gclient_utils.Error(
+                f"Invalid patch repo '{patch_repo}': patch repo cannot start with '-'"
+            )
+        if not target_rev:
+            raise gclient_utils.Error(
+                "A target revision for the patch must be given"
+            )
+        if target_rev.startswith("-"):
+            raise gclient_utils.Error(
+                f"Invalid target revision '{target_rev}': cannot start with '-'"
+            )
+        if not patch_rev:
+            raise gclient_utils.Error(
+                "A patch revision for the patch must be given"
+            )
+        if patch_rev.startswith("-"):
+            raise gclient_utils.Error(
+                f"Invalid patch revision '{patch_rev}': cannot start with '-'"
+            )
+
         # Abort any cherry-picks in progress.
         try:
             self._Capture(["cherry-pick", "--abort"])
@@ -614,11 +661,6 @@ class GitWrapper(SCMWrapper):
             pass
 
         base_rev = self.revinfo(None, None, None)
-
-        if not target_rev:
-            raise gclient_utils.Error(
-                "A target revision for the patch must be given"
-            )
 
         if target_rev.startswith(("refs/heads/", "refs/branch-heads")):
             # If |target_rev| is in refs/heads/** or refs/branch-heads/**, try
@@ -639,7 +681,9 @@ class GitWrapper(SCMWrapper):
                     self._UpdateMirrorIfNotContains(
                         mirror, options, "branch", target_rev
                     )
-                self._Capture(["fetch", "--no-tags", self.remote, target_rev])
+                self._Capture(
+                    ["fetch", "--no-tags", "--", self.remote, target_rev]
+                )
                 target_rev = remote_ref
         elif not scm.GIT.IsValidRevision(self.checkout_path, target_rev):
             # Fetch |target_rev| if it's not already available.
@@ -664,23 +708,38 @@ class GitWrapper(SCMWrapper):
 
         self._Capture(["reset", "--hard"])
         for pr in patch_revs_to_process:
+            if pr.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid patch revision '{pr}': cannot start with '-'"
+                )
             self.Print("===Applying patch===")
             self.Print("Revision to patch is %r @ %r." % (patch_repo, pr))
             self.Print("Current dir is %r" % self.checkout_path)
-            self._Capture(["fetch", "--no-tags", patch_repo, pr])
+            self._Capture(["fetch", "--no-tags", "--", patch_repo, pr])
             pr = self._Capture(["rev-parse", "FETCH_HEAD"])
 
             if not options.rebase_patch_ref:
-                self._Capture(["checkout", pr])
+                checkout_cmd = ["checkout"]
+                if git_common.meets_git_version((2, 44, 0)):
+                    checkout_cmd.append("--end-of-options")
+                checkout_cmd.append(pr)
+                self._Capture(checkout_cmd)
                 # Adjust base_rev to be the first parent of our checked out
                 # patch ref; This will allow us to correctly extend `file_list`,
                 # and will show the correct file-list to programs which do `git
                 # diff --cached` expecting to see the patch diff.
                 base_rev = self._Capture(["rev-parse", pr + "~"])
             else:
-                target_rev_hash = self._Capture(["rev-parse", target_rev])
+                target_rev_hash = self._Capture(
+                    ["rev-parse", "--verify", "--end-of-options", target_rev]
+                )
                 commit_list = self._Capture(
-                    ["log", "--oneline", target_rev + ".." + pr]
+                    [
+                        "log",
+                        "--oneline",
+                        "--end-of-options",
+                        target_rev + ".." + pr,
+                    ]
                 )
                 self.Print(
                     "Will cherrypick %r (%r) .. %r on top of %r:"
@@ -703,7 +762,11 @@ class GitWrapper(SCMWrapper):
                             )
                         # If |patch_rev| is an ancestor of |target_rev|, check
                         # it out.
-                        self._Capture(["checkout", pr])
+                        checkout_cmd = ["checkout"]
+                        if git_common.meets_git_version((2, 44, 0)):
+                            checkout_cmd.append("--end-of-options")
+                        checkout_cmd.append(pr)
+                        self._Capture(checkout_cmd)
                     else:
                         # If a change was uploaded on top of another change,
                         # which has already landed, one of the commits in the
@@ -774,7 +837,14 @@ class GitWrapper(SCMWrapper):
 
     def set_config(f):
         def wrapper(*args):
-            return_val = f(*args)
+            self = args[0]
+            trace_name = f"git: {getattr(self, 'relpath', getattr(self, 'name', 'unknown'))}"
+            trace_args = {
+                "url": getattr(self, "url", ""),
+                "checkout_path": getattr(self, "checkout_path", ""),
+            }
+            with trace_utils.trace(trace_name, cat="scm", args=trace_args):
+                return_val = f(*args)
             checkout_path = args[0].checkout_path
             if os.path.exists(os.path.join(checkout_path, ".git")):
                 # The config updates to the project are stored in this list
@@ -889,6 +959,10 @@ class GitWrapper(SCMWrapper):
             # in the url, for example bla.git@refs/heads/custombranch
             revision = deps_revision
             managed = False
+        if revision and revision.startswith("-"):
+            raise gclient_utils.Error(
+                f"Invalid revision '{revision}': revisions cannot start with '-'"
+            )
         if not revision:
             # Track the default remote branch: a checkout pointing at the
             # requested upstream has it locally; otherwise prefer the
@@ -948,10 +1022,6 @@ class GitWrapper(SCMWrapper):
         if revision_ref.startswith("refs/branch-heads"):
             options.with_branch_heads = True
 
-        mirror = self._GetMirror(url, options, revision, revision_ref)
-        if mirror:
-            url = mirror.mirror_path
-
         remote_ref = scm.GIT.RefToRemoteRef(revision, self.remote)
         if remote_ref:
             # Rewrite remote refs to their local equivalents.
@@ -982,6 +1052,12 @@ class GitWrapper(SCMWrapper):
             # Reset to a clean state
             self._Scrub("HEAD", options)
 
+        # Resolve the mirror after a possible .git backup restore; bootstrap
+        # mode must see the restored checkout.
+        mirror = self._GetMirror(url, options, revision, revision_ref)
+        if mirror:
+            url = mirror.mirror_path
+
         if not os.path.exists(self.checkout_path) or (
             os.path.isdir(self.checkout_path)
             and not os.path.exists(os.path.join(self.checkout_path, ".git"))
@@ -1004,9 +1080,13 @@ class GitWrapper(SCMWrapper):
                     [os.path.join(self.checkout_path, f) for f in files]
                 )
             if mirror:
-                self._Capture(
-                    ["remote", "set-url", "--push", "origin", mirror.url]
-                )
+                if self.cache_mode == CacheMode.BOOTSTRAP:
+                    # Detach: point all remote access at the real remote.
+                    self._Capture(["remote", "set-url", "origin", mirror.url])
+                else:
+                    self._Capture(
+                        ["remote", "set-url", "--push", "origin", mirror.url]
+                    )
             if not verbose:
                 # Make the output a little prettier. It's nice to have some
                 # whitespace between projects when cloning.
@@ -1289,13 +1369,18 @@ class GitWrapper(SCMWrapper):
                     "Trying fast-forward merge to branch : %s" % upstream_branch
                 )
             try:
-                merge_args = ["merge"]
-                if options.merge:
-                    merge_args.append("--ff")
-                else:
-                    merge_args.append("--ff-only")
-                merge_args.append(upstream_branch)
-                merge_output = self._Capture(merge_args)
+                with trace_utils.trace(
+                    "git._Merge",
+                    cat="scm",
+                    args={"upstream_branch": upstream_branch},
+                ):
+                    merge_args = ["merge"]
+                    if options.merge:
+                        merge_args.append("--ff")
+                    else:
+                        merge_args.append("--ff-only")
+                    merge_args.append(upstream_branch)
+                    merge_output = self._Capture(merge_args)
             except subprocess2.CalledProcessError as e:
                 rebase_files = []
                 if re.search(
@@ -1550,6 +1635,17 @@ class GitWrapper(SCMWrapper):
         """Get a git_cache.Mirror object for the argument url."""
         if not self.cache_dir:
             return None
+        if self.cache_mode == CacheMode.BOOTSTRAP and os.path.exists(
+            os.path.join(self.checkout_path, ".git")
+        ):
+            # Bootstrap seeds only new checkouts, but a checkout borrowing the
+            # mirror via alternates must stay shared or deleting the cache
+            # corrupts it.
+            alternates = os.path.join(
+                self.checkout_path, ".git", "objects", "info", "alternates"
+            )
+            if not os.path.exists(alternates):
+                return None
         mirror_kwargs = {
             "print_func": self.filter,
             "refs": [],
@@ -1573,45 +1669,47 @@ class GitWrapper(SCMWrapper):
         This raises an error if a SHA-1 revision isn't present even after
         fetching from the remote.
         """
-        # 'hash' is overloaded and can refer to a SHA-1 hash or refs/changes/*.
-        is_sha = gclient_utils.IsFullGitSha(revision)
-        # If git_cache has read-write lock, the lock_timeout only has to hold
-        # when another process is sync()-ing. But before that, it blocks both
-        # sync() and contains_revision() from other processes.
-        # Override lock_timeout to 20s if users set it to 0, because 20s should
-        # cover most practical cases.
-        lock_timeout = getattr(options, "lock_timeout", 0)
-        if (
-            rev_type == "hash"
-            and is_sha
-            and mirror.contains_revision(revision, lock_timeout or 20)
-        ):
-            if options.verbose:
-                self.Print(
-                    "skipping mirror update, it has rev=%s already" % revision,
-                    timestamp=False,
-                )
-            return
+        with trace_utils.trace("git._UpdateMirrorIfNotContains", cat="scm"):
+            # 'hash' is overloaded and can refer to a SHA-1 hash or refs/changes/*.
+            is_sha = gclient_utils.IsFullGitSha(revision)
+            # If git_cache has read-write lock, the lock_timeout only has to hold
+            # when another process is sync()-ing. But before that, it blocks both
+            # sync() and contains_revision() from other processes.
+            # Override lock_timeout to 20s if users set it to 0, because 20s should
+            # cover most practical cases.
+            lock_timeout = getattr(options, "lock_timeout", 0)
+            if (
+                rev_type == "hash"
+                and is_sha
+                and mirror.contains_revision(revision, lock_timeout or 20)
+            ):
+                if options.verbose:
+                    self.Print(
+                        "skipping mirror update, it has rev=%s already"
+                        % revision,
+                        timestamp=False,
+                    )
+                return
 
-        if getattr(options, "shallow", False):
-            depth = 10000
-        else:
-            depth = None
-        mirror.populate(
-            verbose=False,
-            bootstrap=not getattr(options, "no_bootstrap", False),
-            depth=depth,
-            lock_timeout=lock_timeout,
-        )
+            if getattr(options, "shallow", False):
+                depth = 10000
+            else:
+                depth = None
+            mirror.populate(
+                verbose=False,
+                bootstrap=not getattr(options, "no_bootstrap", False),
+                depth=depth,
+                lock_timeout=lock_timeout,
+            )
 
-        # Make sure we've actually fetched the revision we want, but only if it
-        # was specified as an explicit commit hash.
-        if (
-            rev_type == "hash"
-            and is_sha
-            and not mirror.contains_revision(revision, lock_timeout or 20)
-        ):
-            raise gclient_utils.Error(f"Failed to fetch {revision}.")
+            # Make sure we've actually fetched the revision we want, but only if it
+            # was specified as an explicit commit hash.
+            if (
+                rev_type == "hash"
+                and is_sha
+                and not mirror.contains_revision(revision, lock_timeout or 20)
+            ):
+                raise gclient_utils.Error(f"Failed to fetch {revision}.")
 
     def _Clone(self, revision, url, options):
         """Clone a git repository from the given URL.
@@ -1621,87 +1719,107 @@ class GitWrapper(SCMWrapper):
         commit, then we leave HEAD detached as it makes future updates simpler
         -- in this case the user should first create a new branch or switch to
         an existing branch before making changes in the repo."""
+        with trace_utils.trace(
+            "git._Clone", cat="scm", args={"url": url, "revision": revision}
+        ):
+            if self.print_outbuf:
+                print_stdout = True
+                filter_fn = None
+            else:
+                print_stdout = False
+                filter_fn = self.filter
 
-        if self.print_outbuf:
-            print_stdout = True
-            filter_fn = None
-        else:
-            print_stdout = False
-            filter_fn = self.filter
+            if not options.verbose:
+                # git clone doesn't seem to insert a newline properly before
+                # printing to stdout
+                self.Print("")
 
-        if not options.verbose:
-            # git clone doesn't seem to insert a newline properly before
-            # printing to stdout
-            self.Print("")
+            # If the parent directory does not exist, Git clone on Windows will not
+            # create it, so we need to do it manually.
+            parent_dir = os.path.dirname(self.checkout_path)
+            gclient_utils.safe_makedirs(parent_dir)
 
-        # If the parent directory does not exist, Git clone on Windows will not
-        # create it, so we need to do it manually.
-        parent_dir = os.path.dirname(self.checkout_path)
-        gclient_utils.safe_makedirs(parent_dir)
-
-        if hasattr(options, "no_history") and options.no_history:
-            self._Run(["init", self.checkout_path], options, cwd=self._root_dir)
-            self._Run(["remote", "add", "origin", url], options)
-            revision = self._AutoFetchRef(options, revision, depth=1)
-            remote_ref = scm.GIT.RefToRemoteRef(revision, self.remote)
-            self._Checkout(options, "".join(remote_ref or revision), quiet=True)
-        else:
-            cfg = gclient_utils.DefaultIndexPackConfig(url)
-            clone_cmd = cfg + ["clone", "--no-checkout", "--progress"]
-            if self.cache_dir:
-                clone_cmd.append("--shared")
-            if options.verbose:
-                clone_cmd.append("--verbose")
-            clone_cmd.append(url)
-            tmp_dir = tempfile.mkdtemp(
-                prefix="_gclient_%s_" % os.path.basename(self.checkout_path),
-                dir=parent_dir,
-            )
-            clone_cmd.append(tmp_dir)
-
-            try:
+            if hasattr(options, "no_history") and options.no_history:
+                object_format = scm.GIT.GetRemoteObjectFormat(url)
                 self._Run(
-                    clone_cmd,
+                    [
+                        "init",
+                        f"--object-format={object_format}",
+                        self.checkout_path,
+                    ],
                     options,
                     cwd=self._root_dir,
-                    retry=True,
-                    print_stdout=print_stdout,
-                    filter_fn=filter_fn,
                 )
-                logging.debug(
-                    "Cloned into temporary dir, moving to checkout_path"
+                self._Run(["remote", "add", "origin", url], options)
+                revision = self._AutoFetchRef(options, revision, depth=1)
+                remote_ref = scm.GIT.RefToRemoteRef(revision, self.remote)
+                self._Checkout(
+                    options, "".join(remote_ref or revision), quiet=True
                 )
-                gclient_utils.safe_makedirs(self.checkout_path)
-                gclient_utils.safe_replace(
-                    os.path.join(tmp_dir, ".git"),
-                    os.path.join(self.checkout_path, ".git"),
+            else:
+                cfg = gclient_utils.DefaultIndexPackConfig(url)
+                clone_cmd = cfg + ["clone", "--no-checkout", "--progress"]
+                # --shared borrows objects via alternates and breaks if the
+                # cache is deleted; bootstrap mode hardlinks/copies instead.
+                if self.cache_dir and self.cache_mode != CacheMode.BOOTSTRAP:
+                    clone_cmd.append("--shared")
+                if options.verbose:
+                    clone_cmd.append("--verbose")
+                clone_cmd.append(url)
+                tmp_dir = tempfile.mkdtemp(
+                    prefix="_gclient_%s_"
+                    % os.path.basename(self.checkout_path),
+                    dir=parent_dir,
                 )
-            except:
-                traceback.print_exc(file=self.out_fh)
-                raise
-            finally:
-                if os.listdir(tmp_dir):
-                    self.Print("_____ removing non-empty tmp dir %s" % tmp_dir)
-                gclient_utils.rmtree(tmp_dir)
+                clone_cmd.append(tmp_dir)
 
-            self._SetFetchConfig(options)
-            self._Fetch(options, prune=options.force)
-            revision = self._AutoFetchRef(options, revision)
-            remote_ref = scm.GIT.RefToRemoteRef(revision, self.remote)
-            self._Checkout(options, "".join(remote_ref or revision), quiet=True)
+                try:
+                    self._Run(
+                        clone_cmd,
+                        options,
+                        cwd=self._root_dir,
+                        retry=True,
+                        print_stdout=print_stdout,
+                        filter_fn=filter_fn,
+                    )
+                    logging.debug(
+                        "Cloned into temporary dir, moving to checkout_path"
+                    )
+                    gclient_utils.safe_makedirs(self.checkout_path)
+                    gclient_utils.safe_replace(
+                        os.path.join(tmp_dir, ".git"),
+                        os.path.join(self.checkout_path, ".git"),
+                    )
+                except:
+                    traceback.print_exc(file=self.out_fh)
+                    raise
+                finally:
+                    if os.listdir(tmp_dir):
+                        self.Print(
+                            "_____ removing non-empty tmp dir %s" % tmp_dir
+                        )
+                    gclient_utils.rmtree(tmp_dir)
 
-        if self._GetCurrentBranch() is None:
-            # Squelch git's very verbose detached HEAD warning and use our own
-            self.Print(
-                (
-                    "Checked out %s to a detached HEAD. Before making any commits\n"
-                    "in this repo, you should use 'git checkout <branch>' to switch \n"
-                    "to an existing branch or use 'git checkout %s -b <branch>' to\n"
-                    "create a new branch for your work."
+                self._SetFetchConfig(options)
+                self._Fetch(options, prune=options.force)
+                revision = self._AutoFetchRef(options, revision)
+                remote_ref = scm.GIT.RefToRemoteRef(revision, self.remote)
+                self._Checkout(
+                    options, "".join(remote_ref or revision), quiet=True
                 )
-                % (revision, self.remote)
-            )
-        return revision
+
+            if self._GetCurrentBranch() is None:
+                # Squelch git's very verbose detached HEAD warning and use our own
+                self.Print(
+                    (
+                        "Checked out %s to a detached HEAD. Before making any commits\n"
+                        "in this repo, you should use 'git checkout <branch>' to switch \n"
+                        "to an existing branch or use 'git checkout %s -b <branch>' to\n"
+                        "create a new branch for your work."
+                    )
+                    % (revision, self.remote)
+                )
+            return revision
 
     def _AskForData(self, prompt, options):
         if options.jobs > 1:
@@ -1724,130 +1842,146 @@ class GitWrapper(SCMWrapper):
         merge=False,
     ):
         """Attempt to rebase onto either upstream or, if specified, newbase."""
-        if files is not None:
-            files.extend(self._GetDiffFilenames(upstream))
-        revision = upstream
-        if newbase:
-            revision = newbase
-        action = "merge" if merge else "rebase"
-        if not printed_path:
-            self.Print(
-                "_____ %s : Attempting %s onto %s..."
-                % (self.relpath, action, revision)
-            )
-            printed_path = True
-        else:
-            self.Print("Attempting %s onto %s..." % (action, revision))
-
-        if merge:
-            merge_output = self._Capture(["merge", revision])
-            if options.verbose:
-                self.Print(merge_output)
-            return
-
-        # Build the rebase command here using the args
-        # git rebase [options] [--onto <newbase>] <upstream> [<branch>]
-        rebase_cmd = ["rebase"]
-        if options.verbose:
-            rebase_cmd.append("--verbose")
-        if newbase:
-            rebase_cmd.extend(["--onto", newbase])
-        rebase_cmd.append(upstream)
-        if branch:
-            rebase_cmd.append(branch)
-
-        try:
-            rebase_output = scm.GIT.Capture(rebase_cmd, cwd=self.checkout_path)
-        except subprocess2.CalledProcessError as e:
-            if re.match(
-                rb"cannot rebase: you have unstaged changes", e.stderr
-            ) or re.match(
-                rb"cannot rebase: your index contains uncommitted changes",
-                e.stderr,
-            ):
-                while True:
-                    rebase_action = self._AskForData(
-                        "Cannot rebase because of unstaged changes.\n"
-                        "'git reset --hard HEAD' ?\n"
-                        "WARNING: destroys any uncommitted work in your current branch!"
-                        " (y)es / (q)uit / (s)how : ",
-                        options,
-                    )
-                    if re.match(r"yes|y", rebase_action, re.I):
-                        self._Scrub("HEAD", options)
-                        # Should this be recursive?
-                        rebase_output = scm.GIT.Capture(
-                            rebase_cmd, cwd=self.checkout_path
-                        )
-                        break
-
-                    if re.match(r"quit|q", rebase_action, re.I):
-                        raise gclient_utils.Error(
-                            "Please merge or rebase manually\n"
-                            "cd %s && git "
-                            % self.checkout_path
-                            + "%s" % " ".join(rebase_cmd)
-                        )
-
-                    if re.match(r"show|s", rebase_action, re.I):
-                        self.Print("%s" % e.stderr.decode("utf-8").strip())
-                        continue
-
-                    gclient_utils.Error("Input not recognized")
-                    continue
-            elif re.search(rb"^CONFLICT", e.stdout, re.M):
-                raise gclient_utils.Error(
-                    "Conflict while rebasing this branch.\n"
-                    "Fix the conflict and run gclient again.\n"
-                    "See 'man git-rebase' for details.\n"
-                )
-            else:
-                self.Print(e.stdout.decode("utf-8").strip())
+        with trace_utils.trace("git._AttemptRebase", cat="scm"):
+            if files is not None:
+                files.extend(self._GetDiffFilenames(upstream))
+            revision = upstream
+            if newbase:
+                revision = newbase
+            action = "merge" if merge else "rebase"
+            if not printed_path:
                 self.Print(
-                    "Rebase produced error output:\n%s"
-                    % e.stderr.decode("utf-8").strip()
+                    "_____ %s : Attempting %s onto %s..."
+                    % (self.relpath, action, revision)
                 )
-                raise gclient_utils.Error(
-                    "Unrecognized error, please merge or rebase "
-                    "manually.\ncd %s && git "
-                    % self.checkout_path
-                    + "%s" % " ".join(rebase_cmd)
-                )
+                printed_path = True
+            else:
+                self.Print("Attempting %s onto %s..." % (action, revision))
 
-        self.Print(rebase_output.strip())
-        if not options.verbose:
-            # Make the output a little prettier. It's nice to have some
-            # whitespace between projects when syncing.
-            self.Print("")
+            if merge:
+                merge_output = self._Capture(["merge", revision])
+                if options.verbose:
+                    self.Print(merge_output)
+                return
+
+            # Build the rebase command here using the args
+            # git rebase [options] [--onto <newbase>] <upstream> [<branch>]
+            rebase_cmd = ["rebase"]
+            if options.verbose:
+                rebase_cmd.append("--verbose")
+            if newbase:
+                rebase_cmd.extend(["--onto", newbase])
+            rebase_cmd.append(upstream)
+            if branch:
+                rebase_cmd.append(branch)
+
+            try:
+                rebase_output = scm.GIT.Capture(
+                    rebase_cmd, cwd=self.checkout_path
+                )
+            except subprocess2.CalledProcessError as e:
+                if re.match(
+                    rb"cannot rebase: you have unstaged changes", e.stderr
+                ) or re.match(
+                    rb"cannot rebase: your index contains uncommitted changes",
+                    e.stderr,
+                ):
+                    while True:
+                        rebase_action = self._AskForData(
+                            "Cannot rebase because of unstaged changes.\n"
+                            "'git reset --hard HEAD' ?\n"
+                            "WARNING: destroys any uncommitted work in your current branch!"
+                            " (y)es / (q)uit / (s)how : ",
+                            options,
+                        )
+                        if re.match(r"yes|y", rebase_action, re.I):
+                            self._Scrub("HEAD", options)
+                            # Should this be recursive?
+                            rebase_output = scm.GIT.Capture(
+                                rebase_cmd, cwd=self.checkout_path
+                            )
+                            break
+
+                        if re.match(r"quit|q", rebase_action, re.I):
+                            raise gclient_utils.Error(
+                                "Please merge or rebase manually\n"
+                                "cd %s && git "
+                                % self.checkout_path
+                                + "%s" % " ".join(rebase_cmd)
+                            )
+
+                        if re.match(r"show|s", rebase_action, re.I):
+                            self.Print("%s" % e.stderr.decode("utf-8").strip())
+                            continue
+
+                        gclient_utils.Error("Input not recognized")
+                        continue
+                elif re.search(rb"^CONFLICT", e.stdout, re.M):
+                    raise gclient_utils.Error(
+                        "Conflict while rebasing this branch.\n"
+                        "Fix the conflict and run gclient again.\n"
+                        "See 'man git-rebase' for details.\n"
+                    )
+                else:
+                    self.Print(e.stdout.decode("utf-8").strip())
+                    self.Print(
+                        "Rebase produced error output:\n%s"
+                        % e.stderr.decode("utf-8").strip()
+                    )
+                    raise gclient_utils.Error(
+                        "Unrecognized error, please merge or rebase "
+                        "manually.\ncd %s && git "
+                        % self.checkout_path
+                        + "%s" % " ".join(rebase_cmd)
+                    )
+
+            self.Print(rebase_output.strip())
+            if not options.verbose:
+                # Make the output a little prettier. It's nice to have some
+                # whitespace between projects when syncing.
+                self.Print("")
 
     def _EnsureValidHeadObjectOrCheckout(self, revision, options, url):
-        # Special case handling if all 3 conditions are met:
-        # * the mirros have recently changed, but deps destination remains same,
-        # * the git histories of mirrors are conflicting. * git cache is used
-        # This manifests itself in current checkout having invalid HEAD commit
-        # on most git operations. Since git cache is used, just deleted the .git
-        # folder, and re-create it by cloning.
-        try:
-            return self._Capture(["rev-list", "-n", "1", "HEAD"])
-        except subprocess2.CalledProcessError as e:
-            if (
-                (
-                    b"fatal: bad object HEAD" in e.stderr
-                    or b"fatal: Could not parse object 'HEAD'" in e.stderr
+        # Handle cases where the current checkout has an invalid or unresolvable
+        # HEAD commit (e.g., conflicting mirror histories when git cache is used,
+        # corrupted ref storage, or broken worktree symlinks).
+        # In these cases, git operations like rev-list or checkout will fail.
+        # Delete or move the broken checkout and re-create it by cloning.
+        with trace_utils.trace(
+            "git._EnsureValidHeadObjectOrCheckout", cat="scm"
+        ):
+            try:
+                return self._Capture(["rev-list", "-n", "1", "HEAD"])
+            except subprocess2.CalledProcessError as e:
+                invalid_head_errors = (
+                    b"fatal: bad object HEAD",
+                    b"fatal: Could not parse object 'HEAD'",
+                    b"fatal: ambiguous argument 'HEAD'",
+                    b"fatal: your current branch appears to be broken",
                 )
-                and self.cache_dir
-                and self.cache_dir in url
-            ):
-                self.Print(
-                    (
-                        "Likely due to DEPS change with git cache_dir, "
-                        "the current commit points to no longer existing object.\n"
-                        "%s" % e
-                    )
-                )
-                self._DeleteOrMove(options.force)
-                return self._Clone(revision, url, options)
-            raise
+                if options.force or (
+                    e.stderr
+                    and any(err in e.stderr for err in invalid_head_errors)
+                ):
+                    if self.cache_dir and self.cache_dir in url:
+                        self.Print(
+                            (
+                                "Likely due to DEPS change with git cache_dir, "
+                                "the current commit points to no longer existing object.\n"
+                                "%s" % e
+                            )
+                        )
+                    else:
+                        self.Print(
+                            (
+                                "The current checkout has an invalid HEAD, "
+                                "re-creating it by cloning.\n"
+                                "%s" % e
+                            )
+                        )
+                    self._DeleteOrMove(options.force)
+                    return self._Clone(revision, url, options)
+                raise
 
     def _IsRebasing(self):
         # Check for any of REBASE-i/REBASE-m/REBASE/AM. Unfortunately git
@@ -1860,61 +1994,65 @@ class GitWrapper(SCMWrapper):
         )
 
     def _CheckClean(self, revision):
-        lockfile = os.path.join(self.checkout_path, ".git", "index.lock")
-        if os.path.exists(lockfile):
-            raise gclient_utils.Error(
-                "\n____ %s at %s\n"
-                "\tYour repo is locked, possibly due to a concurrent git process.\n"
-                "\tIf no git executable is running, then clean up %r and try again.\n"
-                % (self.relpath, revision, lockfile)
-            )
+        with trace_utils.trace("git._CheckClean", cat="scm"):
+            lockfile = os.path.join(self.checkout_path, ".git", "index.lock")
+            if os.path.exists(lockfile):
+                raise gclient_utils.Error(
+                    "\n____ %s at %s\n"
+                    "\tYour repo is locked, possibly due to a concurrent git process.\n"
+                    "\tIf no git executable is running, then clean up %r and try again.\n"
+                    % (self.relpath, revision, lockfile)
+                )
 
-        # Ensure that the tree is clean.
-        if scm.GIT.Capture(
-            [
-                "status",
-                "--porcelain",
-                "--untracked-files=no",
-                "--ignore-submodules",
-            ],
-            cwd=self.checkout_path,
-        ):
-            raise gclient_utils.Error(
-                "\n____ %s at %s\n"
-                "\tYou have uncommitted changes.\n"
-                "\tcd into %s, run git status to see changes,\n"
-                "\tand commit, stash, or reset.\n"
-                % (self.relpath, revision, self.relpath)
-            )
+            # Ensure that the tree is clean.
+            if scm.GIT.Capture(
+                [
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=no",
+                    "--ignore-submodules",
+                ],
+                cwd=self.checkout_path,
+            ):
+                raise gclient_utils.Error(
+                    "\n____ %s at %s\n"
+                    "\tYou have uncommitted changes.\n"
+                    "\tcd into %s, run git status to see changes,\n"
+                    "\tand commit, stash, or reset.\n"
+                    % (self.relpath, revision, self.relpath)
+                )
 
     def _CheckDetachedHead(self, revision, _options):
         # HEAD is detached. Make sure it is safe to move away from (i.e., it is
         # reference by a commit). If not, error out -- most likely a rebase is
         # in progress, try to detect so we can give a better error.
-        try:
-            scm.GIT.Capture(
-                ["name-rev", "--no-undefined", "HEAD"], cwd=self.checkout_path
-            )
-        except subprocess2.CalledProcessError:
-            # Commit is not contained by any rev. See if the user is rebasing:
-            if self._IsRebasing():
-                # Punt to the user
-                raise gclient_utils.Error(
-                    "\n____ %s at %s\n"
-                    "\tAlready in a conflict, i.e. (no branch).\n"
-                    "\tFix the conflict and run gclient again.\n"
-                    "\tOr to abort run:\n\t\tgit-rebase --abort\n"
-                    "\tSee man git-rebase for details.\n"
-                    % (self.relpath, revision)
+        with trace_utils.trace("git._CheckDetachedHead", cat="scm"):
+            try:
+                scm.GIT.Capture(
+                    ["name-rev", "--no-undefined", "HEAD"],
+                    cwd=self.checkout_path,
                 )
-            # Let's just save off the commit so we can proceed.
-            name = "saved-by-gclient-" + self._Capture(
-                ["rev-parse", "--short", "HEAD"]
-            )
-            self._Capture(["branch", "-f", name])
-            self.Print(
-                "_____ found an unreferenced commit and saved it as '%s'" % name
-            )
+            except subprocess2.CalledProcessError:
+                # Commit is not contained by any rev. See if the user is rebasing:
+                if self._IsRebasing():
+                    # Punt to the user
+                    raise gclient_utils.Error(
+                        "\n____ %s at %s\n"
+                        "\tAlready in a conflict, i.e. (no branch).\n"
+                        "\tFix the conflict and run gclient again.\n"
+                        "\tOr to abort run:\n\t\tgit-rebase --abort\n"
+                        "\tSee man git-rebase for details.\n"
+                        % (self.relpath, revision)
+                    )
+                # Let's just save off the commit so we can proceed.
+                name = "saved-by-gclient-" + self._Capture(
+                    ["rev-parse", "--short", "HEAD"]
+                )
+                self._Capture(["branch", "-f", name])
+                self.Print(
+                    "_____ found an unreferenced commit and saved it as '%s'"
+                    % name
+                )
 
     def _GetCurrentBranch(self):
         # Returns name of current branch or None for detached HEAD
@@ -1955,15 +2093,26 @@ class GitWrapper(SCMWrapper):
               'None', the behavior is inferred from 'options.verbose'.
         Returns: (str) The output of the checkout operation
         """
-        if quiet is None:
-            quiet = not options.verbose
-        checkout_args = ["checkout"]
-        if force:
-            checkout_args.append("--force")
-        if quiet:
-            checkout_args.append("--quiet")
-        checkout_args.append(ref)
-        return self._Capture(checkout_args)
+        with trace_utils.trace("git._Checkout", cat="scm", args={"ref": ref}):
+            if not ref:
+                raise gclient_utils.Error(
+                    "A ref must be specified for checkout"
+                )
+            if ref.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid ref '{ref}': cannot start with '-'"
+                )
+            if quiet is None:
+                quiet = not options.verbose
+            checkout_args = ["checkout"]
+            if force:
+                checkout_args.append("--force")
+            if quiet:
+                checkout_args.append("--quiet")
+            if git_common.meets_git_version((2, 44, 0)):
+                checkout_args.append("--end-of-options")
+            checkout_args.append(ref)
+            return self._Capture(checkout_args)
 
     def _Fetch(
         self,
@@ -1974,39 +2123,68 @@ class GitWrapper(SCMWrapper):
         refspec=None,
         depth=None,
     ):
-        cfg = gclient_utils.DefaultIndexPackConfig(self.url)
-        # When updating, the ref is modified to be a remote ref .
-        # (e.g. refs/heads/NAME becomes refs/remotes/REMOTE/NAME).
-        # Try to reverse that mapping.
-        original_ref = scm.GIT.RemoteRefToRef(refspec, self.remote)
-        if original_ref:
-            refspec = original_ref + ":" + refspec
-            # When a mirror is configured, it only fetches
-            # refs/{heads,branch-heads,tags}/*.
-            # If asked to fetch other refs, we must fetch those directly from
-            # the repository, and not from the mirror.
-            if not original_ref.startswith(
-                ("refs/heads/", "refs/branch-heads/", "refs/tags/")
-            ):
-                remote, _ = gclient_utils.SplitUrlRevision(self.url)
-        fetch_cmd = cfg + [
-            "fetch",
-            remote or self.remote,
-        ]
-        if refspec:
-            fetch_cmd.append(refspec)
+        with trace_utils.trace(
+            "git._Fetch",
+            cat="scm",
+            args={"remote": remote or self.remote, "refspec": refspec},
+        ):
+            target_remote = remote or self.remote
+            if not target_remote:
+                raise gclient_utils.Error(
+                    "A remote must be specified for fetch"
+                )
+            if target_remote.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid remote '{target_remote}': remotes cannot start with '-'"
+                )
+            if refspec and refspec.startswith("-"):
+                raise gclient_utils.Error(
+                    f"Invalid refspec '{refspec}': refspecs cannot start with '-'"
+                )
 
-        if prune:
-            fetch_cmd.append("--prune")
-        if options.verbose:
-            fetch_cmd.append("--verbose")
-        if not hasattr(options, "with_tags") or not options.with_tags:
-            fetch_cmd.append("--no-tags")
-        elif quiet:
-            fetch_cmd.append("--quiet")
-        if depth:
-            fetch_cmd.append("--depth=" + str(depth))
-        self._Run(fetch_cmd, options, show_header=options.verbose, retry=True)
+            cfg = gclient_utils.DefaultIndexPackConfig(self.url)
+            # When updating, the ref is modified to be a remote ref .
+            # (e.g. refs/heads/NAME becomes refs/remotes/REMOTE/NAME).
+            # Try to reverse that mapping.
+            original_ref = scm.GIT.RemoteRefToRef(refspec, self.remote)
+            if original_ref:
+                refspec = original_ref + ":" + refspec
+                # When a mirror is configured, it only fetches
+                # refs/{heads,branch-heads,tags}/*.
+                # If asked to fetch other refs, we must fetch those directly from
+                # the repository, and not from the mirror.
+                if not original_ref.startswith(
+                    ("refs/heads/", "refs/branch-heads/", "refs/tags/")
+                ):
+                    remote, _ = gclient_utils.SplitUrlRevision(self.url)
+                    target_remote = remote or self.remote
+                    if not target_remote:
+                        raise gclient_utils.Error(
+                            "A remote must be specified for fetch"
+                        )
+                    if target_remote.startswith("-"):
+                        raise gclient_utils.Error(
+                            f"Invalid remote '{target_remote}': remotes cannot start with '-'"
+                        )
+            fetch_cmd = cfg + [
+                "fetch",
+            ]
+            if prune:
+                fetch_cmd.append("--prune")
+            if options.verbose:
+                fetch_cmd.append("--verbose")
+            if not hasattr(options, "with_tags") or not options.with_tags:
+                fetch_cmd.append("--no-tags")
+            elif quiet:
+                fetch_cmd.append("--quiet")
+            if depth:
+                fetch_cmd.append("--depth=" + str(depth))
+            fetch_cmd.extend(["--", target_remote])
+            if refspec:
+                fetch_cmd.append(refspec)
+            self._Run(
+                fetch_cmd, options, show_header=options.verbose, retry=True
+            )
 
     def _SetFetchConfig(self, options):
         """Adds, and optionally fetches, "branch-heads" and "tags" refspecs
@@ -2049,13 +2227,15 @@ class GitWrapper(SCMWrapper):
         """Attempts to fetch |revision| if not available in local repo.
 
         Returns possibly updated revision."""
-        if not scm.GIT.IsValidRevision(self.checkout_path, revision):
-            self._Fetch(options, refspec=revision, depth=depth)
-            revision = self._Capture(["rev-parse", "FETCH_HEAD"])
-        return revision
+        with trace_utils.trace(
+            "git._AutoFetchRef", cat="scm", args={"revision": revision}
+        ):
+            if not scm.GIT.IsValidRevision(self.checkout_path, revision):
+                self._Fetch(options, refspec=revision, depth=depth)
+                revision = self._Capture(["rev-parse", "FETCH_HEAD"])
+            return revision
 
     def _Run(self, args, options, **kwargs):
-        # Disable 'unused options' warning | pylint: disable=unused-argument
         kwargs.setdefault("cwd", self.checkout_path)
         kwargs.setdefault("filter_fn", self.filter)
         kwargs.setdefault("show_header", True)
@@ -2183,7 +2363,7 @@ class CipdRoot(object):
             ensure_file = None
             with tempfile.NamedTemporaryFile(
                 suffix=".ensure", delete=False, mode="wb"
-            ) as ensure_file:
+            ) as ensure_file:  # noqa: F811
                 ensure_file.write(contents.encode("utf-8", "replace"))
             yield ensure_file.name
         finally:
@@ -2192,21 +2372,24 @@ class CipdRoot(object):
 
     def ensure(self):
         """Run `cipd ensure`."""
-        with self._mutator_lock:
-            with self._create_ensure_file() as ensure_file:
-                cmd = [
-                    "cipd",
-                    "ensure",
-                    "-log-level",
-                    self._log_level,
-                    "-root",
-                    self.root_dir,
-                    "-ensure-file",
-                    ensure_file,
-                ]
-                gclient_utils.CheckCallAndFilter(
-                    cmd, print_stdout=True, show_header=True
-                )
+        with trace_utils.trace(
+            "cipd: ensure", cat="cipd", args={"root_dir": self.root_dir}
+        ):
+            with self._mutator_lock:
+                with self._create_ensure_file() as ensure_file:
+                    cmd = [
+                        "cipd",
+                        "ensure",
+                        "-log-level",
+                        self._log_level,
+                        "-root",
+                        self.root_dir,
+                        "-ensure-file",
+                        ensure_file,
+                    ]
+                    gclient_utils.CheckCallAndFilter(
+                        cmd, print_stdout=True, show_header=True
+                    )
 
     @contextlib.contextmanager
     def _create_ensure_file_for_resolve(self):
@@ -2220,7 +2403,7 @@ class CipdRoot(object):
             ensure_file = None
             with tempfile.NamedTemporaryFile(
                 suffix=".ensure", delete=False, mode="wb"
-            ) as ensure_file:
+            ) as ensure_file:  # noqa: F811
                 ensure_file.write(contents.encode("utf-8", "replace"))
             yield ensure_file.name
         finally:
@@ -2484,6 +2667,7 @@ class GcsRoot(object):
 
     def clobber_tar_content_names(self, entry_directory):
         """Delete paths written in .*_content_names files"""
+        entry_directory_abs = os.path.abspath(entry_directory)
         content_names_files = glob.glob(
             os.path.join(entry_directory, ".*_content_names")
         )
@@ -2491,12 +2675,36 @@ class GcsRoot(object):
             with open(file, "r") as f:
                 names = json.loads(f.read().strip())
                 for name in names:
-                    name_path = os.path.join(entry_directory, name)
-                    if os.path.isdir(name_path) or not os.path.exists(
-                        name_path
-                    ):
+                    name_path = os.path.abspath(
+                        os.path.join(entry_directory, name)
+                    )
+                    # Ensure path is strictly inside entry_directory (prevent
+                    # arbitrary deletion)
+                    try:
+                        if (
+                            name_path == entry_directory_abs
+                            or os.path.commonpath(
+                                [entry_directory_abs, name_path]
+                            )
+                            != entry_directory_abs
+                        ):
+                            continue
+                    except ValueError:
                         continue
-                    os.remove(os.path.join(entry_directory, name))
+                    if (
+                        os.path.isdir(name_path)
+                        and not os.path.islink(name_path)
+                    ) or not os.path.lexists(name_path):
+                        continue
+                    try:
+                        os.remove(name_path)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        if os.path.islink(name_path):
+                            os.rmdir(name_path)
+                        else:
+                            raise
             os.remove(file)
 
     def clobber_hash_files(self, entry_directory):

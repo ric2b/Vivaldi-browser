@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.autofill.settings;
 
 import static org.chromium.build.NullUtil.assertNonNull;
 import static org.chromium.build.NullUtil.assumeNonNull;
+import static org.chromium.chrome.browser.autofill.AutofillClientProviderUtils.isPlatformAutofillEnabledForProfile;
 
 import android.content.Context;
 import android.graphics.PorterDuff;
@@ -30,15 +31,12 @@ import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.autofill.AndroidAutofillAvailabilityStatus;
-import org.chromium.chrome.browser.autofill.AutofillClientProviderUtils;
 import org.chromium.chrome.browser.autofill.AutofillEditorBase;
 import org.chromium.chrome.browser.autofill.AutofillImageFetcherFactory;
 import org.chromium.chrome.browser.autofill.AutofillUiUtils;
 import org.chromium.chrome.browser.autofill.GoogleWalletLauncher;
 import org.chromium.chrome.browser.autofill.PersonalDataManager;
 import org.chromium.chrome.browser.autofill.PersonalDataManager.CreditCard;
-import org.chromium.chrome.browser.autofill.PersonalDataManager.Iban;
 import org.chromium.chrome.browser.autofill.PersonalDataManagerFactory;
 import org.chromium.chrome.browser.autofill.settings.options.AutofillOptionsFragment;
 import org.chromium.chrome.browser.autofill.settings.options.AutofillOptionsReferrer;
@@ -57,18 +55,21 @@ import org.chromium.components.autofill.IbanRecordType;
 import org.chromium.components.autofill.ImageSize;
 import org.chromium.components.autofill.MandatoryReauthAuthenticationFlowEvent;
 import org.chromium.components.autofill.VirtualCardEnrollmentState;
+import org.chromium.components.autofill.payments.Iban;
 import org.chromium.components.browser_ui.modaldialog.AppModalPresenter;
 import org.chromium.components.browser_ui.settings.CardWithButtonPreference;
 import org.chromium.components.browser_ui.settings.ChromeBasePreference;
 import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
+import org.chromium.components.browser_ui.settings.ClickableSpansTextMessagePreference;
 import org.chromium.components.browser_ui.settings.SettingsFragment;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.payments.AndroidPaymentAppFactory;
-import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogManager.ModalDialogType;
+import org.chromium.ui.text.ChromeClickableSpan;
+import org.chromium.ui.text.SpanApplier;
 
 // Vivaldi
 import org.chromium.build.BuildConfig;
@@ -98,6 +99,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
     static final String PREF_CARD_BENEFITS = "card_benefits";
     static final String PREF_PAYMENT_APPS = "payment_apps";
     static final String PREF_LOYALTY_CARDS = "loyalty_cards";
+    static final String PREF_WALLET_REMINDER_NOTICE = "wallet_reminder_notice";
 
     @VisibleForTesting
     static final String PREF_FINANCIAL_ACCOUNTS_MANAGEMENT = "financial_accounts_management";
@@ -168,11 +170,12 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         return manager.getMaskedBankAccounts().length != 0;
     }
 
-    private void rebuildPage() {
+    @VisibleForTesting
+    void rebuildPage() {
         getPreferenceScreen().removeAll();
         getPreferenceScreen().setOrderingAsAdded(true);
 
-        boolean disabledSettings = disabledSettingsInThirdPartyMode(getProfile());
+        boolean disabledSettings = isPlatformAutofillEnabledForProfile(getProfile());
 
         if (disabledSettings) {
             // Add the information string at the top.
@@ -191,7 +194,8 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
             disabledSettingsInfoPref.setOnButtonClick(
                     () -> {
                         SettingsNavigation settingsNavigation =
-                                SettingsNavigationFactory.createSettingsNavigation();
+                                SettingsNavigationFactory.createSettingsNavigation(
+                                        getPreferenceManager().getContext());
                         settingsNavigation.startSettings(
                                 getPreferenceManager().getContext(),
                                 AutofillOptionsFragment.class,
@@ -206,6 +210,11 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                 PersonalDataManagerFactory.getForProfile(getProfile());
         ChromeSwitchPreference autofillSwitch =
                 new ChromeSwitchPreference(getStyledContext(), null);
+        // Do not persist this toggle to Android's SharedPreferences. Chrome natively
+        // persists this state across platforms via PersonalDataManager and UserPrefs.
+        // Failing to set this to false causes Android's PreferenceManager to override
+        // setChecked() with cached SharedPreferences values upon binding.
+        autofillSwitch.setPersistent(false);
         autofillSwitch.setKey(PREF_SAVE_AND_FILL_PAYMENT_METHODS);
         autofillSwitch.setTitle(R.string.autofill_enable_credit_cards_toggle_label);
         autofillSwitch.setSummary(R.string.autofill_enable_credit_cards_toggle_sublabel);
@@ -223,12 +232,6 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                     public boolean isPreferenceControlledByPolicy(Preference preference) {
                         return personalDataManager.isAutofillCreditCardManaged();
                     }
-
-                    @Override
-                    public boolean isPreferenceClickDisabled(Preference preference) {
-                        return personalDataManager.isAutofillCreditCardManaged()
-                                && !personalDataManager.isAutofillPaymentMethodsEnabled();
-                    }
                 });
         getPreferenceScreen().addPreference(autofillSwitch);
 
@@ -240,9 +243,8 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                                 ChromeFeatureList.FACILITATED_PAYMENTS_ENABLE_A2A_PAYMENT);
 
         if (shouldShowManagePix(personalDataManager, getProfile())) {
-            Preference pixFinancialAccountsPref = new Preference(getStyledContext());
+            Preference pixFinancialAccountsPref = new ChromeBasePreference(getStyledContext());
             pixFinancialAccountsPref.setKey(PREF_FINANCIAL_ACCOUNTS_MANAGEMENT);
-            pixFinancialAccountsPref.setSingleLineTitle(false);
             pixFinancialAccountsPref.setTitle(
                     getResources().getString(R.string.settings_manage_pix_title));
             pixFinancialAccountsPref.setSummary(
@@ -252,9 +254,8 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                     this::showOtherFinancialAccountsFragment);
         }
         if (shouldShowManageNonCardPayment(getProfile(), hasEwallets, showA2aToggle)) {
-            Preference nonCardPaymentMethodsPref = new Preference(getStyledContext());
+            Preference nonCardPaymentMethodsPref = new ChromeBasePreference(getStyledContext());
             nonCardPaymentMethodsPref.setKey(PREF_NON_CARD_PAYMENT_METHODS_MANAGEMENT);
-            nonCardPaymentMethodsPref.setSingleLineTitle(false);
             nonCardPaymentMethodsPref.setTitle(
                     getResources()
                             .getString(R.string.settings_manage_non_card_payment_methods_title));
@@ -267,9 +268,8 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
             getPreferenceScreen().addPreference(nonCardPaymentMethodsPref);
         }
         if (shouldShowOtherFinanceAccounts(getProfile(), hasEwallets, hasPixAccounts)) {
-            Preference otherFinancialAccountsPref = new Preference(getStyledContext());
+            Preference otherFinancialAccountsPref = new ChromeBasePreference(getStyledContext());
             otherFinancialAccountsPref.setKey(PREF_FINANCIAL_ACCOUNTS_MANAGEMENT);
-            otherFinancialAccountsPref.setSingleLineTitle(false);
             otherFinancialAccountsPref.setTitle(
                     getFacilitatedPaymentsTitleString(getContext(), hasEwallets, hasPixAccounts));
             otherFinancialAccountsPref.setSummary(
@@ -314,20 +314,13 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                         && personalDataManager.isPaymentCvcStorageEnabled()
                         && !disabledSettings);
 
-        // Add the deletion button for saved CVCs. Note that this button's presence doesn't
-        // depend on the value of the "Save and fill payment methods" toggle, since we would
-        // like to allow the user to delete saved CVCs even when the toggle is disabled.
-        // Conditionally show the deletion button based on whether there are any CVCs stored.
-        for (CreditCard card : personalDataManager.getCreditCardsForSettings()) {
-            if (!card.getCvc().isEmpty()) {
-                createDeleteSavedCvcsButton();
-                break;
-            }
+        if (shouldShowDeleteSavedCvcsPref(personalDataManager)) {
+            createDeleteSavedCvcsButton();
         }
 
         if (!BuildConfig.IS_VIVALDI) {
         if (shouldShowCardBenefitsPref(personalDataManager, getProfile())) {
-            Preference cardBenefitsPref = new Preference(getStyledContext());
+            Preference cardBenefitsPref = new ChromeBasePreference(getStyledContext());
             cardBenefitsPref.setTitle(R.string.autofill_settings_page_card_benefits_label);
             cardBenefitsPref.setSummary(
                     R.string.autofill_settings_page_card_benefits_preference_summary);
@@ -337,7 +330,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         }
 
         if (shouldShowBnplPref(personalDataManager, getProfile())) {
-            Preference buyNowPayLaterPref = new Preference(getStyledContext());
+            Preference buyNowPayLaterPref = new ChromeBasePreference(getStyledContext());
             buyNowPayLaterPref.setTitle(R.string.autofill_bnpl_settings_label);
             buyNowPayLaterPref.setKey(PREF_BUY_NOW_PAY_LATER);
             buyNowPayLaterPref.setFragment(AutofillBuyNowPayLaterFragment.class.getName());
@@ -346,11 +339,9 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         } // End Vivaldi
 
         for (CreditCard card : personalDataManager.getCreditCardsForSettings()) {
-            // Add a preference for the credit card.
-            Preference cardPref = new Preference(getStyledContext());
-            // Make the card_pref multi-line, since cards with long nicknames won't fit on a
-            // single line.
-            cardPref.setSingleLineTitle(false);
+            // Add a preference for the credit card. It's multi-line to support cards with long
+            // nicknames.
+            Preference cardPref = new ChromeBasePreference(getStyledContext());
             cardPref.setTitle(card.getCardLabel());
 
             // Show virtual card enabled status for enrolled cards, expiration date otherwise.
@@ -391,9 +382,8 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
 
         // Display all IBANs.
         for (Iban iban : personalDataManager.getIbansForSettings()) {
-            Preference ibanPref = new Preference(getStyledContext());
+            Preference ibanPref = new ChromeBasePreference(getStyledContext());
             ibanPref.setIcon(R.drawable.iban_icon);
-            ibanPref.setSingleLineTitle(false);
             ibanPref.setTitle(iban.getLabel());
             ibanPref.setSummary(iban.getNickname());
             if (iban.getRecordType() == IbanRecordType.LOCAL_IBAN) {
@@ -425,20 +415,19 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                     getResources()
                             .getString(R.string.autofill_create_first_credit_card_button_text));
             addFirstCardPref.setOnButtonClick(
-                    () -> {
-                        SettingsNavigationFactory.createSettingsNavigation()
-                                .startSettings(
-                                        getActivity(),
-                                        AutofillLocalCardEditor.class,
-                                        /* fragmentArgs= */ null,
-                                        /* addToBackStack= */ true);
-                    });
+                    () ->
+                            SettingsNavigationFactory.createSettingsNavigation(requireActivity())
+                                    .startSettings(
+                                            requireActivity(),
+                                            AutofillLocalCardEditor.class,
+                                            /* fragmentArgs= */ null,
+                                            /* addToBackStack= */ true));
             getPreferenceScreen().addPreference(addFirstCardPref);
             RecordHistogram.recordBooleanHistogram(
                     VIEWED_CARDS_WITHOUT_EXISTING_CARDS_HISTOGRAM, true);
         }
         if (shouldShowAddCardPref(personalDataManager, getProfile())) {
-            Preference addCardPref = new Preference(getStyledContext());
+            Preference addCardPref = new ChromeBasePreference(getStyledContext());
             Drawable plusIcon = ApiCompatibilityUtils.getDrawable(getResources(), R.drawable.plus);
             plusIcon.mutate();
             plusIcon.setColorFilter(
@@ -459,7 +448,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         // Add 'Add IBAN' button. Tapping it brings up the IBAN editor which allows users to
         // type in a new IBAN.
         if (shouldShowAddIbanPref(personalDataManager, getProfile())) {
-            Preference addIbanPref = new Preference(getStyledContext());
+            Preference addIbanPref = new ChromeBasePreference(getStyledContext());
             Drawable plusIcon = ApiCompatibilityUtils.getDrawable(getResources(), R.drawable.plus);
             plusIcon.mutate();
             plusIcon.setColorFilter(
@@ -473,7 +462,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         }
 
         // Add the link to payment apps only after the credit card list is rebuilt.
-        Preference paymentAppsPref = new Preference(getStyledContext());
+        Preference paymentAppsPref = new ChromeBasePreference(getStyledContext());
         paymentAppsPref.setTitle(R.string.payment_apps_title);
         paymentAppsPref.setFragment(AndroidPaymentAppsFragment.class.getCanonicalName());
         paymentAppsPref.setShouldDisableView(true);
@@ -482,7 +471,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         refreshPaymentAppsPrefForAndroidPaymentApps(paymentAppsPref);
 
         // Add the link to manage loyalty cards.
-        Preference loyaltyCardsPref = new Preference(getStyledContext());
+        Preference loyaltyCardsPref = new ChromeBasePreference(getStyledContext());
         loyaltyCardsPref.setTitle(R.string.payment_methods_settings_loyalty_cards_title);
         loyaltyCardsPref.setSummary(R.string.payment_methods_settings_loyalty_cards_description);
         loyaltyCardsPref.setKey(PREF_LOYALTY_CARDS);
@@ -494,6 +483,10 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                             getActivity(), getActivity().getPackageManager());
                     return true;
                 });
+
+        if (ChromeFeatureList.isEnabled(ChromeFeatureList.AUTOFILL_ENABLE_WALLET_REMINDER_NOTICE)) {
+            createWalletReminderNoticePreference();
+        }
         notifyPreferencesUpdated();
     }
 
@@ -525,7 +518,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                 personalDataManager.isAutofillPaymentMethodsEnabled()
                         && (assumeNonNull(mReauthenticatorBridge).getBiometricAvailabilityStatus()
                                 != BiometricStatus.UNAVAILABLE)
-                        && !disabledSettingsInThirdPartyMode(getProfile());
+                        && !isPlatformAutofillEnabledForProfile(getProfile());
         mandatoryReauthSwitch.setEnabled(enableReauthSwitch);
         mandatoryReauthSwitch.setOnPreferenceChangeListener(this::onMandatoryReauthSwitchToggled);
         getPreferenceScreen().addPreference(mandatoryReauthSwitch);
@@ -541,7 +534,29 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         // updated and is in sync with the mandatory reauth user pref.
         mandatoryReauthSwitch.setChecked(
                 personalDataManager.isPaymentMethodsMandatoryReauthEnabled()
-                        && !disabledSettingsInThirdPartyMode(getProfile()));
+                        && !isPlatformAutofillEnabledForProfile(getProfile()));
+    }
+
+    private void createWalletReminderNoticePreference() {
+        ClickableSpansTextMessagePreference noticePref =
+                new ClickableSpansTextMessagePreference(getStyledContext(), /* attrs= */ null);
+        ChromeClickableSpan dataAndPrivacyLink =
+                new ChromeClickableSpan(
+                        getContext(),
+                        view ->
+                                CustomTabActivity.showInfoPage(
+                                        getActivity(),
+                                        AutofillPaymentMethodsConstants.WALLET_SETTINGS_URL));
+
+        SpannableString summary =
+                SpanApplier.applySpans(
+                        getString(R.string.autofill_payment_methods_wallet_reminder_notice),
+                        new SpanApplier.SpanInfo("<link>", "</link>", dataAndPrivacyLink));
+        noticePref.setSummary(summary);
+        noticePref.setKey(PREF_WALLET_REMINDER_NOTICE);
+        noticePref.setDividerAllowedAbove(false);
+        noticePref.setDividerAllowedBelow(false);
+        getPreferenceScreen().addPreference(noticePref);
     }
 
     private Context getStyledContext() {
@@ -558,13 +573,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
 
     private void refreshPaymentAppsPrefForServiceWorkerPaymentApps(Preference pref) {
         ServiceWorkerPaymentAppBridge.hasServiceWorkerPaymentApps(
-                getProfile(),
-                new ServiceWorkerPaymentAppBridge.HasServiceWorkerPaymentAppsCallback() {
-                    @Override
-                    public void onHasServiceWorkerPaymentAppsResponse(boolean hasPaymentApps) {
-                        setPaymentAppsPrefStatus(pref, hasPaymentApps);
-                    }
-                });
+                getProfile(), hasPaymentApps -> setPaymentAppsPrefStatus(pref, hasPaymentApps));
     }
 
     private void setPaymentAppsPrefStatus(Preference pref, boolean enabled) {
@@ -591,7 +600,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         RecordHistogram.recordEnumeratedHistogram(
                 histogramName,
                 MandatoryReauthAuthenticationFlowEvent.FLOW_STARTED,
-                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE);
+                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE + 1);
         // We require user authentication every time user tries to change this
         // preference. Set useLastValidAuth=false to skip the grace period.
         assertNonNull(mReauthenticatorBridge);
@@ -610,12 +619,12 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                         RecordHistogram.recordEnumeratedHistogram(
                                 histogramName,
                                 MandatoryReauthAuthenticationFlowEvent.FLOW_SUCCEEDED,
-                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE);
+                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE + 1);
                     } else {
                         RecordHistogram.recordEnumeratedHistogram(
                                 histogramName,
                                 MandatoryReauthAuthenticationFlowEvent.FLOW_FAILED,
-                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE);
+                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE + 1);
                     }
                 });
         // Returning false here holds the toggle to still display the old value while
@@ -645,7 +654,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         RecordHistogram.recordEnumeratedHistogram(
                 MANDATORY_REAUTH_EDIT_CARD_HISTOGRAM,
                 MandatoryReauthAuthenticationFlowEvent.FLOW_STARTED,
-                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE);
+                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE + 1);
         // When mandatory reauth is enabled, offer device authentication challenge.
         mReauthenticatorBridge.reauthenticate(
                 success -> {
@@ -655,13 +664,13 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                         RecordHistogram.recordEnumeratedHistogram(
                                 MANDATORY_REAUTH_EDIT_CARD_HISTOGRAM,
                                 MandatoryReauthAuthenticationFlowEvent.FLOW_SUCCEEDED,
-                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE);
+                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE + 1);
                         showLocalCardEditPage(preference);
                     } else {
                         RecordHistogram.recordEnumeratedHistogram(
                                 MANDATORY_REAUTH_EDIT_CARD_HISTOGRAM,
                                 MandatoryReauthAuthenticationFlowEvent.FLOW_FAILED,
-                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE);
+                                MandatoryReauthAuthenticationFlowEvent.MAX_VALUE + 1);
                     }
                 });
         return true;
@@ -674,9 +683,9 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
      */
     private void showLocalCardEditPage(Preference preference) {
         SettingsNavigation settingsNavigation =
-                SettingsNavigationFactory.createSettingsNavigation();
+                SettingsNavigationFactory.createSettingsNavigation(requireActivity());
         settingsNavigation.startSettings(
-                getActivity(),
+                requireActivity(),
                 AutofillLocalCardEditor.class,
                 preference.getExtras(),
                 /* addToBackStack= */ true);
@@ -755,9 +764,9 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                 FinancialAccountsManagementFragment.TITLE_KEY,
                 String.valueOf(preference.getTitle()));
         SettingsNavigation settingsNavigation =
-                SettingsNavigationFactory.createSettingsNavigation();
+                SettingsNavigationFactory.createSettingsNavigation(requireActivity());
         settingsNavigation.startSettings(
-                getActivity(),
+                requireActivity(),
                 FinancialAccountsManagementFragment.class,
                 args,
                 /* addToBackStack= */ true);
@@ -767,7 +776,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
     /** Show the page for managing non-card payment methods. */
     private boolean showNonCardPaymentMethodsManagementFragment(Preference preference) {
         SettingsNavigation settingsNavigation =
-                SettingsNavigationFactory.createSettingsNavigation();
+                SettingsNavigationFactory.createSettingsNavigation(getActivity());
         settingsNavigation.startSettings(
                 getActivity(),
                 NonCardPaymentMethodsManagementFragment.class,
@@ -816,18 +825,12 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         return "autofill_payment_methods";
     }
 
-    private static boolean disabledSettingsInThirdPartyMode(Profile profile) {
-        return (AutofillClientProviderUtils.getAndroidAutofillFrameworkAvailability(
-                                UserPrefs.get(profile))
-                        == AndroidAutofillAvailabilityStatus.AVAILABLE);
-    }
-
     static boolean shouldShowManagePix(PersonalDataManager manager, Profile profile) {
         // Feature flag + hasPixAccounts + !disabledSettings
         return ChromeFeatureList.isEnabled(
                         ChromeFeatureList.AUTOFILL_ENABLE_SEPARATE_PIX_PREFERENCE_ITEM)
                 && manager.getMaskedBankAccounts().length != 0
-                && !disabledSettingsInThirdPartyMode(profile);
+                && !isPlatformAutofillEnabledForProfile(profile);
     }
 
     private static boolean shouldShowManageNonCardPayment(
@@ -836,7 +839,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         return ChromeFeatureList.isEnabled(
                         ChromeFeatureList.AUTOFILL_ENABLE_SEPARATE_PIX_PREFERENCE_ITEM)
                 && (hasEwallets || showA2aToggle)
-                && !disabledSettingsInThirdPartyMode(profile);
+                && !isPlatformAutofillEnabledForProfile(profile);
     }
 
     static boolean shouldShowOtherFinanceAccounts(
@@ -845,7 +848,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
         return !ChromeFeatureList.isEnabled(
                         ChromeFeatureList.AUTOFILL_ENABLE_SEPARATE_PIX_PREFERENCE_ITEM)
                 && (hasEwallets || hasPixAccounts)
-                && !disabledSettingsInThirdPartyMode(profile);
+                && !isPlatformAutofillEnabledForProfile(profile);
     }
 
     private static boolean shouldShowMandatoryReauthSwitch() {
@@ -856,33 +859,46 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
 
     private static boolean shouldShowCardBenefitsPref(
             PersonalDataManager manager, Profile profile) {
-        return !disabledSettingsInThirdPartyMode(profile)
+        return !isPlatformAutofillEnabledForProfile(profile)
                 && manager.isAutofillPaymentMethodsEnabled();
     }
 
-    private static boolean shouldShowBnplPref(PersonalDataManager manager, Profile profile) {
-        return !disabledSettingsInThirdPartyMode(profile)
+    static boolean shouldShowBnplPref(PersonalDataManager manager, Profile profile) {
+        return !isPlatformAutofillEnabledForProfile(profile)
                 && manager.isAutofillPaymentMethodsEnabled()
                 && manager.shouldShowBnplSettings();
     }
 
     private static boolean shouldShowAddFirstCardPref(
             PersonalDataManager manager, Profile profile) {
-        return !disabledSettingsInThirdPartyMode(profile)
+        return !isPlatformAutofillEnabledForProfile(profile)
                 && manager.isAutofillPaymentMethodsEnabled()
                 && manager.getCreditCardsForSettings().isEmpty();
     }
 
     private static boolean shouldShowAddCardPref(PersonalDataManager manager, Profile profile) {
-        return !disabledSettingsInThirdPartyMode(profile)
+        return !isPlatformAutofillEnabledForProfile(profile)
                 && manager.isAutofillPaymentMethodsEnabled()
                 && !manager.getCreditCardsForSettings().isEmpty();
     }
 
     private static boolean shouldShowAddIbanPref(PersonalDataManager manager, Profile profile) {
-        return !disabledSettingsInThirdPartyMode(profile)
+        return !isPlatformAutofillEnabledForProfile(profile)
                 && manager.isAutofillPaymentMethodsEnabled()
                 && manager.shouldShowAddIbanButtonOnSettingsPage();
+    }
+
+    // Deletion button for saved CVCs. Note that this button's presence doesn't
+    // depend on the value of the "Save and fill payment methods" toggle, since we would
+    // like to allow the user to delete saved CVCs even when the toggle is disabled.
+    // Conditionally show the deletion button based on whether there are any CVCs stored.
+    private static boolean shouldShowDeleteSavedCvcsPref(PersonalDataManager manager) {
+        for (CreditCard card : manager.getCreditCardsForSettings()) {
+            if (!card.getCvc().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static final ChromeBaseSearchIndexProvider SEARCH_INDEX_DATA_PROVIDER =
@@ -901,7 +917,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                                     && ChromeFeatureList.isEnabled(
                                             ChromeFeatureList
                                                     .FACILITATED_PAYMENTS_ENABLE_A2A_PAYMENT);
-                    if (disabledSettingsInThirdPartyMode(profile)) {
+                    if (isPlatformAutofillEnabledForProfile(profile)) {
                         indexData.addEntryForKey(
                                 frag,
                                 DISABLED_SETTINGS_INFO,
@@ -958,17 +974,26 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
                                 R.string
                                         .autofill_settings_page_enable_payment_method_mandatory_reauth_sublabel);
                     }
+                    indexData.addEntryForKey(
+                            frag,
+                            PREF_SAVE_CVC,
+                            R.string.autofill_settings_page_enable_cvc_storage_label,
+                            R.string.autofill_settings_page_enable_cvc_storage_sublabel);
+
+                    if (shouldShowDeleteSavedCvcsPref(personalDataManager)) {
                         indexData.addEntryForKey(
                                 frag,
-                                PREF_SAVE_CVC,
-                                R.string.autofill_settings_page_enable_cvc_storage_label,
-                                R.string.autofill_settings_page_enable_cvc_storage_sublabel);
+                                PREF_DELETE_SAVED_CVCS,
+                                R.string.autofill_settings_page_bulk_remove_cvc_label,
+                                0);
+                    }
                     if (shouldShowCardBenefitsPref(personalDataManager, profile)) {
                         indexData.addEntryForKey(
                                 frag,
                                 PREF_CARD_BENEFITS,
                                 R.string.autofill_settings_page_card_benefits_label,
-                                R.string.autofill_settings_page_card_benefits_preference_summary);
+                                R.string.autofill_settings_page_card_benefits_preference_summary,
+                                AutofillCardBenefitsFragment.class.getName());
                     }
                     if (shouldShowBnplPref(personalDataManager, profile)) {
                         indexData.addEntryForKey(

@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 /* eslint-disable @devtools/no-imperative-dom-api */
 
+import type * as Common from '../../../../core/common/common.js';
 import type * as Platform from '../../../../core/platform/platform.js';
 import type * as TextUtils from '../../../../core/text_utils/text_utils.js';
 import * as Lit from '../../../lit/lit.js';
@@ -47,6 +48,8 @@ const DUMMY_COLUMN_ID = 'dummy';  // SortableDataGrid.create requires at least o
  * visible rows are layed out and sorting is provided out of the box.
  *
  * @property filters Set of text filters to be applied to the data grid.
+ * @attribute deletable If true, rows can be deleted through the context menu or the Delete
+ *            key, which dispatches a `delete` event on the corresponding <tr> element.
  * @attribute inline If true, the data grid will render inline instead of taking a full container height.
  * @attribute resize Column resize method, one of 'nearest' (default), 'first' or 'last'.
  * @attribute striped If true, the data grid will have striped rows.
@@ -57,7 +60,7 @@ type DataGridElementNode = SortableNode|DynamicHeightNode;
 const elementToNode = new WeakMap<Element, DataGridElementNode>();
 
 export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate {
-  static readonly observedAttributes = ['striped', 'name', 'inline', 'resize', 'highlight'];
+  static readonly observedAttributes: string[] = ['striped', 'name', 'inline', 'resize', 'highlight', 'deletable'];
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   #dataGrid!: DataGridImpl<any>;
@@ -79,6 +82,39 @@ export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate 
   #hiddenColumns = new Set<string>();
   #usedCreationNode: DataGridElementNode|null = null;
   #sortingChangedScheduled = false;
+  #columnsVisibilitySetting?: Common.Settings.Setting<Record<string, {visible: boolean}>>;
+
+  set columnsVisibilitySetting(setting: Common.Settings.Setting<Record<string, {visible: boolean}>>) {
+    this.#columnsVisibilitySetting = setting;
+    this.#applyColumnVisibilitySetting();
+  }
+
+  get columnsVisibilitySetting(): Common.Settings.Setting<Record<string, {visible: boolean}>>|undefined {
+    return this.#columnsVisibilitySetting;
+  }
+
+  #applyColumnVisibilitySetting(): void {
+    if (!this.#columnsVisibilitySetting) {
+      return;
+    }
+    const settingValue = this.#columnsVisibilitySetting.get();
+    let changed = false;
+    for (const column of this.#columns) {
+      if (this.#hideableColumns.has(column.id) && settingValue[column.id]?.visible === false) {
+        if (!this.#hiddenColumns.has(column.id)) {
+          this.#hiddenColumns.add(column.id);
+          changed = true;
+        }
+      } else if (this.#hiddenColumns.has(column.id)) {
+        this.#hiddenColumns.delete(column.id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      const visibleColumns = new Set(this.#columns.map(({id}) => id).filter(id => !this.#hiddenColumns.has(id)));
+      this.#dataGrid.setColumnsVisibility(visibleColumns);
+    }
+  }
 
   constructor() {
     super();
@@ -133,6 +169,11 @@ export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate 
                 }
                 this.#dataGrid.setColumnsVisibility(
                     new Set(this.#columns.map(({id}) => id).filter(column => !this.#hiddenColumns.has(column))));
+                if (this.#columnsVisibilitySetting) {
+                  const settingValue = this.#columnsVisibilitySetting.get();
+                  settingValue[column.id] = {visible: !this.#hiddenColumns.has(column.id)};
+                  this.#columnsVisibilitySetting.set(settingValue);
+                }
               }, {checked: !this.#hiddenColumns.has(column.id)});
         }
       }
@@ -181,6 +222,9 @@ export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate 
           this.#revealHighlightedNode(Number(newValue));
         });
         break;
+      case 'deletable':
+        this.#dataGrid.deleteCallback = this.deletable ? this.#deleteCallback.bind(this) : undefined;
+        break;
     }
   }
 
@@ -190,6 +234,14 @@ export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate 
 
   get striped(): boolean {
     return hasBooleanAttribute(this, 'striped');
+  }
+
+  set deletable(deletable: boolean) {
+    this.toggleAttribute('deletable', deletable);
+  }
+
+  get deletable(): boolean {
+    return hasBooleanAttribute(this, 'deletable');
   }
 
   set inline(striped: boolean) {
@@ -285,7 +337,9 @@ export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate 
       if (align !== Align.CENTER && align !== Align.RIGHT) {
         align = undefined;
       }
-      const dataType = column.getAttribute('type') === 'boolean' ? DataType.BOOLEAN : DataType.STRING;
+      const typeAttr = column.getAttribute('type');
+      const dataType =
+          typeAttr === 'boolean' ? DataType.BOOLEAN : (typeAttr === 'numeric' ? DataType.NUMBER : DataType.STRING);
       const weight = parseFloat(column.getAttribute('weight') || '') ?? undefined;
       const editable = column.hasAttribute('editable');
       if (editable) {
@@ -318,7 +372,7 @@ export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate 
     const visibleColumns = new Set(this.#columns.map(({id}) => id).filter(id => !this.#hiddenColumns.has(id)));
     this.#dataGrid.setColumnsVisibility(visibleColumns);
     this.#dataGrid.setEditCallback(hasEditableColumn ? this.#editCallback.bind(this) : undefined, INTERNAL_TOKEN);
-    this.#dataGrid.deleteCallback = this.#deleteCallback.bind(this);
+    this.#applyColumnVisibilitySetting();
   }
 
   #needUpdateColumns(mutationList: MutationRecord[]): boolean {
@@ -509,8 +563,8 @@ export class DataGridElement extends UI.UIUtils.HTMLElementWithLightDOMTemplate 
     }
   }
 
-  #editCallback(node: DataGridElementNode, columnId: string, valueBeforeEditing: string, newText: string,
-                moveDirection?: string): void {
+  #editCallback(node: DataGridElementNode, columnId: string, valueBeforeEditing: string|boolean,
+                newText: string|boolean, moveDirection?: string): void {
     if (node.isCreationNode) {
       this.#usedCreationNode = node;
       let hasNextEditableColumn = false;
@@ -592,7 +646,7 @@ function nodeMixin<TBase extends Constructor<DataGridNode<any>>>(base: TBase) {
 
     override createElement(): HTMLElement {
       const element = super.createElement();
-      element.addEventListener('click', this.#onRowMouseEvent.bind(this));
+      element.addEventListener('click', this.#onRowMouseEvent.bind(this), {capture: true});
       element.addEventListener('mouseenter', this.#onRowMouseEvent.bind(this));
       element.addEventListener('mouseleave', this.#onRowMouseEvent.bind(this));
       if (this.#configElement.hasAttribute('style')) {
@@ -761,7 +815,8 @@ class IfExpandedDirective extends Lit.Directive.Directive {
     return node.expanded;
   }
 }
-export const ifExpanded = Lit.Directive.directive(IfExpandedDirective);
+export const ifExpanded: (content: Lit.LitTemplate|Iterable<Lit.LitTemplate>) =>
+    Lit.DirectiveResult<typeof IfExpandedDirective> = Lit.Directive.directive(IfExpandedDirective);
 
 function getNode(element: Element|undefined): DataGridElementNode|undefined {
   return element ? elementToNode.get(element) : undefined;

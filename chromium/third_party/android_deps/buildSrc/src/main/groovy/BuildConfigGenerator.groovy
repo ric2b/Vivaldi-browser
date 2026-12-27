@@ -110,7 +110,9 @@ class BuildConfigGenerator extends DefaultTask {
     // to point to the aliased target instead.
     static final Map<String, String> ALIASED_LIBS = [
             // Use fully-qualified labels here since androidx might refer to them.
+            androidx_media3_media3_exoplayer: '//third_party/androidx:exoplayer_java',
             com_google_android_material_material: '//third_party/android_deps:material_design_java',
+            com_google_android_play_app_update: '//third_party/android_deps:playcore_app_update_java',
             com_google_android_play_feature_delivery: '//third_party/android_deps:playcore_java',
             com_google_guava_failureaccess: '//third_party/android_deps:guava_java',
             com_google_guava_guava: '//third_party/android_deps:guava_java',
@@ -122,10 +124,15 @@ class BuildConfigGenerator extends DefaultTask {
     // Targets that are disabled when enable_chrome_android_internal=true.
     static final Map<String, String> CONDITIONAL_LIBS = [
             com_google_android_material_material: '!defined(material_design_target)',
+            com_google_android_play_app_update: '!defined(playcore_app_update_target)',
             com_google_android_play_feature_delivery: '!defined(playcore_target)',
             com_google_protobuf_protobuf_javalite: '!defined(android_proto_runtime)',
             com_google_guava_guava: '!defined(guava_android_target)',
-            // Logic for google_play_services_package added below.
+            // Logic for google_play_services_package is in getConditionalTargetCondition().
+    ]
+    static final Map<String, String> CONDITIONAL_LIB_PREFIXES = [
+            com_google_mlkit: '!defined(mlkit_target)',
+            androidx_media3: '!defined(media3_target)',
     ]
 
     static final String COPYRIGHT_HEADER = '''\
@@ -193,6 +200,22 @@ class BuildConfigGenerator extends DefaultTask {
         // Firebase has historically been treated as a part of play services, so it counts here for backwards
         // compatibility. Datatransport is new as of 2019 and is used by many play services libraries.
         return Pattern.matches('.*google.*(play_services|firebase|datatransport).*', dependencyId)
+    }
+
+    static String getConditionalTargetCondition(String dependencyId) {
+        if (isPlayServicesTarget(dependencyId)) {
+            return 'google_play_services_package == "//third_party/android_deps"'
+        }
+        String condition = CONDITIONAL_LIBS.get(dependencyId)
+        if (condition != null) {
+            return condition
+        }
+        for (Map.Entry<String, String> entry : CONDITIONAL_LIB_PREFIXES.entrySet()) {
+            if (dependencyId.startsWith(entry.getKey())) {
+                return entry.getValue()
+            }
+        }
+        return null
     }
 
     static String makeRootOwners() {
@@ -527,7 +550,15 @@ No modifications.
                 return
             }
 
-            dependencyDirectories.add(dependency.committedDirectoryPath)
+            // tools/licenses/licenses.py reads README.chromium and LICENSE from
+            // here. For androidx and autorolled deps that is the cipd package
+            // (committed/ no longer carries LICENSE), which only exists on
+            // Android checkouts; licenses.py skips listed directories that are
+            // absent. For the main project the cipd package holds only the
+            // artifact and the metadata stays in libs/<dep>.
+            dependencyDirectories.add(dependency.committedPrefix
+                    ? dependency.artifactDirectoryPath
+                    : dependency.committedDirectoryPath)
 
             if (project.file("${dependency.directoryPath}/${dependency.fileName}").exists()) {
                 logger.quiet("${dependency.id} exists, skipping.")
@@ -581,7 +612,11 @@ No modifications.
         dependencyDirectories.sort { path1, path2 -> return path1 <=> path2 }
         updateReadmeReferenceFile(dependencyDirectories, project.file("additional_readme_paths.json"))
 
-        project.file("${LIBS_DIRECTORY}/OWNERS").write(makeRootOwners())
+        // libs/ is only created above when at least one dependency has an
+        // artifact; the main project may have none (crbug.com/562517138).
+        File libsDir = project.file(LIBS_DIRECTORY)
+        libsDir.mkdirs()
+        new File(libsDir, 'OWNERS').write(makeRootOwners())
         if (writeBoM) {
             project.file("bill_of_materials.json").write(makeBillOfMaterials(graph.dependencies.values()))
         }
@@ -649,11 +684,7 @@ No modifications.
             }
         }
 
-        String condition = CONDITIONAL_LIBS.get(dependency.id)
-        if (isPlayServicesTarget(dependency.id)) {
-            assert condition == null: dependency.id
-            condition = 'google_play_services_package == "//third_party/android_deps"'
-        }
+        String condition = getConditionalTargetCondition(dependency.id)
 
         String artifactPathPrefix = dependency.artifactDirectoryPath
         if (dependency.isAutorolled) {
@@ -731,7 +762,7 @@ No modifications.
         if (aliasedLib) {
             // Cannot add only the specific target because doing so breaks nested template target.
             String visibilityLabel = aliasedLib.replaceAll(':.*', ':*')
-            if (CONDITIONAL_LIBS.containsKey(dependency.id)) {
+            if (getConditionalTargetCondition(dependency.id) != null) {
                 sb.append('  # Target is swapped out when internal code is enabled.\n')
             }
             sb.append("  # Please depend on $aliasedLib instead.\n")
@@ -845,7 +876,8 @@ No modifications.
                 sb.append('\n')
                 sb.append('  # This target does not come with most of its dependencies and is\n')
                 sb.append('  # only meant to be used by the resources shrinker. If you wish to use\n')
-                sb.append('  # this for other purposes, change buildCompileNoDeps in build.gradle.\n')
+                sb.append('  # this for other purposes, change buildCompileNoDepsLatest in\n')
+                sb.append('  # autorolled/build.gradle.template.\n')
                 sb.append('  visibility = [ "//build/android/unused_resources:*" ]\n')
                 break
             case 'com_google_android_gms_play_services_basement':
@@ -992,7 +1024,9 @@ No modifications.
     }
 
     private static void updateReadmeReferenceFile(List<String> directories, File refFile) {
-        refFile.write(JsonOutput.prettyPrint(JsonOutput.toJson(directories)) + '\n')
+        // prettyPrint renders an empty list as "[\n    \n]" (trailing whitespace).
+        String json = directories ? JsonOutput.prettyPrint(JsonOutput.toJson(directories)) : '[]'
+        refFile.write(json + '\n')
     }
 
     private void updateBuildTargetDeclaration(ChromiumDepGraph depGraph) {

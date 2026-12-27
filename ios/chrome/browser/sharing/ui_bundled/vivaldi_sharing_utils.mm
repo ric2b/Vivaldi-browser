@@ -87,6 +87,14 @@ UIViewController* VivaldiFindPresentedOverflowMenuController(
   return nil;
 }
 
+BOOL VivaldiIsPopupMenuShowing(id popupMenuHandler) {
+  SEL selector = NSSelectorFromString(@"isShowingPopupMenu");
+  if (![popupMenuHandler respondsToSelector:selector]) {
+    return NO;
+  }
+  return ((BOOL (*)(id, SEL))objc_msgSend)(popupMenuHandler, selector);
+}
+
 BOOL VivaldiDismissPopupMenuAndRunCompletion(id popupMenuHandler,
                                              BOOL animated,
                                              dispatch_block_t completion) {
@@ -129,13 +137,13 @@ UIView* VivaldiFindToolsMenuAnchorView(id layoutGuideCenter,
   return ReferencedView(layoutGuideCenter, fallbackGuideName);
 }
 
-void VivaldiResolveShareAnchor(UIViewController* baseViewController,
-                               id layoutGuideCenter,
-                               UIView* preferredAnchorView,
-                               NSString* preferredGuideName,
-                               NSString* fallbackGuideName,
-                               UIView** sourceViewOut,
-                               CGRect* sourceRectOut) {
+void VivaldiFindShareAnchor(UIViewController* baseViewController,
+                            id layoutGuideCenter,
+                            UIView* preferredAnchorView,
+                            NSString* preferredGuideName,
+                            NSString* fallbackGuideName,
+                            UIView** sourceViewOut,
+                            CGRect* sourceRectOut) {
   UIView* baseView = baseViewController.view;
   UIView* sourceView = baseView ?: preferredAnchorView;
   CGRect sourceRect = sourceView ? sourceView.bounds : CGRectZero;

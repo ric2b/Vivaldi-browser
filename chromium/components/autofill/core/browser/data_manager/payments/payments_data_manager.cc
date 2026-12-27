@@ -35,7 +35,6 @@
 #include "base/uuid.h"
 #include "build/buildflag.h"
 #include "components/autofill/core/browser/country_type.h"
-#include "components/autofill/core/browser/data_manager/personal_data_manager.h"
 #include "components/autofill/core/browser/data_model/payments/autofill_offer_data.h"
 #include "components/autofill/core/browser/data_model/payments/autofill_wallet_usage_data.h"
 #include "components/autofill/core/browser/data_model/payments/bank_account.h"
@@ -58,6 +57,7 @@
 #include "components/autofill/core/browser/payments/constants.h"
 #include "components/autofill/core/browser/payments/payments_customer_data.h"
 #include "components/autofill/core/browser/payments/payments_data_cleaner.h"
+#include "components/autofill/core/browser/permissions/autofill_policy_service.h"
 #include "components/autofill/core/browser/studies/autofill_experiments.h"
 #include "components/autofill/core/browser/ui/autofill_image_fetcher_base.h"
 #include "components/autofill/core/browser/webdata/autofill_webdata_service.h"
@@ -303,6 +303,8 @@ PaymentsDataManager::PaymentsDataManager(
 
 PaymentsDataManager::~PaymentsDataManager() {
   CancelPendingLocalQuery(&pending_creditcards_query_);
+  CancelPendingLocalQuery(&pending_local_ibans_query_);
+  CancelPendingLocalQuery(&pending_offer_data_query_);
   CancelPendingServerQueries();
 }
 
@@ -312,10 +314,10 @@ void PaymentsDataManager::Shutdown() {
 }
 
 void PaymentsDataManager::OnAutofillChangedBySync(syncer::DataType data_type) {
-  if (data_type == syncer::AUTOFILL_WALLET_CREDENTIAL ||
+  if (data_type == syncer::AUTOFILL_VALUABLE ||
+      data_type == syncer::AUTOFILL_WALLET_CREDENTIAL ||
       data_type == syncer::AUTOFILL_WALLET_DATA ||
       data_type == syncer::AUTOFILL_WALLET_METADATA ||
-      data_type == syncer::AUTOFILL_WALLET_OFFER ||
       data_type == syncer::AUTOFILL_WALLET_USAGE) {
     Refresh();
   }
@@ -591,7 +593,7 @@ const Iban* PaymentsDataManager::GetIbanByGUID(const std::string& guid) const {
 }
 
 const AutofillOfferData* PaymentsDataManager::GetMerchantPromoCodeByOfferId(
-    const int64_t offer_id) const {
+    std::string_view offer_id) const {
   auto iter = std::ranges::find_if(
       autofill_offer_data_,
       [&offer_id](const std::unique_ptr<AutofillOfferData>& offer_data) {
@@ -961,18 +963,29 @@ PaymentsDataManager::GetActiveAutofillPromoCodeOffersForOrigin(
   if (!IsAutofillWalletImportEnabled() || !IsAutofillPaymentMethodsEnabled()) {
     return {};
   }
+  if (!base::FeatureList::IsEnabled(
+          features::kAutofillEnableWalletDirectOffers)) {
+    return {};
+  }
+  if ((app_locale_ != "en-US" && app_locale_ != "en-CA" &&
+       app_locale_ != "en-GB") ||
+      GetCountryCodeForExperimentGroup() != "US") {
+    return {};
+  }
   std::vector<const AutofillOfferData*> promo_code_offers_for_origin;
-  std::ranges::for_each(
-      autofill_offer_data_,
-      [&](const std::unique_ptr<AutofillOfferData>& autofill_offer_data) {
-        if (autofill_offer_data.get()->IsPromoCodeOffer() &&
-            autofill_offer_data.get()->IsActiveAndEligibleForOrigin(origin)) {
-          promo_code_offers_for_origin.push_back(autofill_offer_data.get());
-        }
-      });
+  promo_code_offers_for_origin.reserve(autofill_offer_data_.size());
+  for (const std::unique_ptr<AutofillOfferData>& autofill_offer_data :
+       autofill_offer_data_) {
+    // TODO(crbug.com/546252995): Drop empty promo codes at the sync
+    // bridge / disk loading level instead of filtering them here.
+    if (autofill_offer_data->IsActiveAndEligibleForOrigin(origin) &&
+        !autofill_offer_data->GetDisplayStrings().value_prop_text.empty() &&
+        !autofill_offer_data->GetPromoCode().empty()) {
+      promo_code_offers_for_origin.push_back(autofill_offer_data.get());
+    }
+  }
   return promo_code_offers_for_origin;
 }
-
 GURL PaymentsDataManager::GetCardArtURL(const CreditCard& credit_card) const {
   if (credit_card.card_art_url().is_valid()) {
     return credit_card.card_art_url();
@@ -1139,7 +1152,12 @@ bool PaymentsDataManager::IsCardBenefitsSyncEnabled() const {
 }
 
 bool PaymentsDataManager::IsAutofillPaymentMethodsEnabled() const {
-  return prefs::IsAutofillPaymentMethodsEnabled(pref_service_);
+  if (!pref_service_) {
+    return false;
+  }
+  return !AutofillPolicyService::IsAutofillTypeBlockedByPolicyFromPref(
+      *pref_service_, GURL(),
+      AutofillClient::AutofillPolicyDataCategory::kPayments);
 }
 
 bool PaymentsDataManager::IsAutofillHasSeenIbanPrefEnabled() const {
@@ -1303,9 +1321,10 @@ std::string PaymentsDataManager::OnAcceptedLocalIbanSave(Iban imported_iban) {
 }
 
 bool PaymentsDataManager::IsKnownCard(const CreditCard& credit_card) const {
-  const auto stripped_pan = StripCardNumberSeparators(credit_card.number());
+  const auto stripped_pan =
+      StripSeparatorsAndNormalizeDigits(credit_card.number());
   for (const auto& card : local_credit_cards_) {
-    if (stripped_pan == StripCardNumberSeparators(card->number())) {
+    if (stripped_pan == StripSeparatorsAndNormalizeDigits(card->number())) {
       return true;
     }
   }
@@ -1794,6 +1813,10 @@ void PaymentsDataManager::RecordUseOfIban(Iban& iban) {
   Refresh();
 }
 
+// TODO(crbug.com/546252995): Rename these (and the corresponding
+// `PaymentsDatabaseHelper` methods). "Local" is a misnomer now: the profile
+// database stores local data as well as server data that is persisted across
+// restarts, such as Wallet direct offers written by the `ValuableSyncBridge`.
 scoped_refptr<AutofillWebDataService> PaymentsDataManager::GetLocalDatabase() {
   return database_helper_->GetLocalDatabase();
 }
@@ -1809,7 +1832,6 @@ void PaymentsDataManager::CancelPendingServerQueries() {
   CancelPendingServerQuery(&pending_customer_data_query_);
   CancelPendingServerQuery(&pending_server_creditcard_cloud_token_data_query_);
   CancelPendingServerQuery(&pending_server_ibans_query_);
-  CancelPendingServerQuery(&pending_offer_data_query_);
   CancelPendingServerQuery(&pending_virtual_card_usage_data_query_);
   CancelPendingServerQuery(&pending_credit_card_benefit_query_);
   if (AreBankAccountsSupported()) {
@@ -1929,14 +1951,20 @@ void PaymentsDataManager::LoadPaymentInstruments() {
 }
 
 void PaymentsDataManager::LoadAutofillOffers() {
-  if (!database_helper_->GetServerDatabase()) {
+  // Offers are Wallet direct offers, which are synced through the
+  // `AUTOFILL_VALUABLE` data type. Its `ValuableSyncBridge` is attached to the
+  // profile (local) database in both full sync and transport mode, so the
+  // offers are read from there. Reading them from the server database would
+  // miss them entirely for users who didn't enable the sync feature, since in
+  // that case the server database is the ephemeral account storage.
+  if (!database_helper_->GetLocalDatabase()) {
     return;
   }
 
-  CancelPendingServerQuery(&pending_offer_data_query_);
+  CancelPendingLocalQuery(&pending_offer_data_query_);
 
   pending_offer_data_query_ =
-      database_helper_->GetServerDatabase()->GetAutofillOffers(
+      database_helper_->GetLocalDatabase()->GetAutofillOffers(
           base::BindOnce(&PaymentsDataManager::OnWebDataServiceRequestDone,
                          weak_ptr_factory_.GetWeakPtr()));
 }
@@ -2107,6 +2135,17 @@ bool PaymentsDataManager::
 
 bool PaymentsDataManager::IsFacilitatedPaymentsEwalletUserPrefEnabled() const {
   return prefs::IsFacilitatedPaymentsEwalletEnabled(pref_service_);
+}
+
+void PaymentsDataManager::SetFacilitatedPaymentsEwalletAccountLinkingUserPref(
+    bool enabled) {
+  prefs::SetFacilitatedPaymentsEwalletAccountLinking(pref_service_, enabled);
+}
+
+bool PaymentsDataManager::
+    IsFacilitatedPaymentsEwalletAccountLinkingUserPrefEnabled() const {
+  return prefs::IsFacilitatedPaymentsEwalletAccountLinkingEnabled(
+      pref_service_);
 }
 
 bool PaymentsDataManager::IsFacilitatedPaymentsA2AUserPrefEnabled() const {
@@ -2486,25 +2525,28 @@ void PaymentsDataManager::CacheIfEwalletCreationOption(
   const sync_pb::EwalletCreationOption& ewallet_creation_option =
       payment_instrument_creation_option.ewallet_creation_option();
 
-  std::u16string ewallet_issuer_display_name =
-      base::UTF8ToUTF16(ewallet_creation_option.issuer_display_name());
-  if (std::ranges::contains(ewallet_creation_options_,
-                            ewallet_issuer_display_name,
+  std::u16string ewallet_issuer_id =
+      base::UTF8ToUTF16(ewallet_creation_option.issuer_id());
+  if (std::ranges::contains(ewallet_creation_options_, ewallet_issuer_id,
                             &Ewallet::ewallet_name)) {
     return;
   }
+
+  std::u16string ewallet_issuer_display_name =
+      base::UTF8ToUTF16(ewallet_creation_option.issuer_display_name());
 
   std::vector<std::u16string> supported_payment_link_uris = base::ToVector(
       ewallet_creation_option.supported_payment_link_uris(),
       [](const std::string& uri) { return base::UTF8ToUTF16(uri); });
 
-  ewallet_creation_options_.emplace_back(0,       // instrument_id = 0
-                                         u"",     // nickname
-                                         GURL(),  // display_icon_url
-                                         ewallet_issuer_display_name,
-                                         u"",  // account_display_name
-                                         supported_payment_link_uris,
-                                         false  // is_fido_enrolled
+  ewallet_creation_options_.emplace_back(
+      0,                            // instrument_id = 0
+      u"",                          // nickname
+      GURL(),                       // display_icon_url
+      ewallet_issuer_id,            // ewallet_name
+      ewallet_issuer_display_name,  // account_display_name
+      supported_payment_link_uris,
+      false  // is_fido_enrolled
   );
 }
 

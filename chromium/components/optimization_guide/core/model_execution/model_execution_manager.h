@@ -16,7 +16,6 @@
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/optimization_guide/proto/model_execution.pb.h"
 #include "components/optimization_guide/proto/model_quality_service.pb.h"
-#include "url/gurl.h"
 
 class OptimizationGuideLogger;
 
@@ -31,6 +30,7 @@ class IdentityManager;
 namespace optimization_guide {
 
 class ModelExecutionFetcher;
+class ModelQualityLogsUploaderService;
 
 class ModelExecutionManager final {
  public:
@@ -105,9 +105,6 @@ class ModelExecutionManager final {
 
   // Owned by OptimizationGuideKeyedService and outlives `this`.
   raw_ptr<OptimizationGuideLogger> optimization_guide_logger_;
-
-  // The endpoint for the model execution service.
-  const GURL model_execution_service_url_;
 
   // Provides alternative fetcher implementations.
   std::unique_ptr<Delegate> delegate_;

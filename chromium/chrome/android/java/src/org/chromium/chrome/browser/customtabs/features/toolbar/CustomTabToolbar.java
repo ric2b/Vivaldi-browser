@@ -44,19 +44,21 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.ColorInt;
+import androidx.annotation.ColorRes;
 import androidx.annotation.DimenRes;
 import androidx.annotation.Dimension;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.content.res.AppCompatResources;
-import androidx.core.content.ContextCompat;
 import androidx.core.widget.ImageViewCompat;
 
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackController;
+import org.chromium.base.CallbackUtils;
 import org.chromium.base.Log;
 import org.chromium.base.ObserverList;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
+import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
 import org.chromium.build.annotations.EnsuresNonNull;
@@ -71,7 +73,6 @@ import org.chromium.chrome.browser.browserservices.intents.CustomButtonParams.Bu
 import org.chromium.chrome.browser.customtabs.features.branding.ToolbarBrandingDelegate;
 import org.chromium.chrome.browser.customtabs.features.branding.ToolbarBrandingOverlayCoordinator;
 import org.chromium.chrome.browser.customtabs.features.branding.ToolbarBrandingOverlayProperties;
-import org.chromium.chrome.browser.dom_distiller.ReaderModeManager;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.omnibox.LocationBar;
@@ -128,8 +129,6 @@ import org.chromium.ui.text.SpanApplier.SpanInfo;
 import org.chromium.ui.widget.Toast;
 import org.chromium.url.GURL;
 
-import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 // Vivaldi
@@ -169,7 +168,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
     private boolean mMaximizeButtonEnabled;
 
     private @Nullable CookieControlsBridge mCookieControlsBridge;
-    private Supplier<@Nullable AppMenuHandler> mAppMenuHandler = () -> null;
+    private Supplier<@Nullable AppMenuHandler> mAppMenuHandler = SupplierUtils.ofNull();
 
     private @Nullable AppMenuObserver mAppMenuObserver;
     private final Handler mTaskHandler = new Handler();
@@ -210,24 +209,10 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         /** The package name of the Custom Tabs embedder. */
         public @Nullable String clientPackageName;
 
-        /** A handler for taps on the omnibox, or null if the default handler should be used. */
-        public @Nullable Consumer<Tab> tapHandler;
-
-        /**
-         * A handler for taps on the omnibox. The function returns true if the tap was handled,
-         * false otherwise.
-         */
-        public Function<Tab, Boolean> tapHandlerWithVerification;
-
         public OmniboxParams(
-                SearchActivityClient searchClient,
-                @Nullable String clientPackageName,
-                @Nullable Consumer<Tab> tapHandler,
-                Function<Tab, Boolean> tapHandlerWithVerification) {
+                SearchActivityClient searchClient, @Nullable String clientPackageName) {
             this.searchClient = searchClient;
             this.clientPackageName = clientPackageName;
-            this.tapHandler = tapHandler;
-            this.tapHandlerWithVerification = tapHandlerWithVerification;
         }
     }
 
@@ -418,12 +403,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         View indicator = mMenuButton.findViewById(R.id.menu_dot);
         boolean show =
                 buttonVariant == AdaptiveToolbarButtonVariant.PRICE_TRACKING
-                        || buttonVariant == AdaptiveToolbarButtonVariant.PRICE_INSIGHTS
-                        || (buttonVariant == AdaptiveToolbarButtonVariant.READER_MODE
-                                && ChromeFeatureList.getFieldTrialParamByFeatureAsBoolean(
-                                        ChromeFeatureList.CCT_ADAPTIVE_BUTTON,
-                                        ReaderModeManager.CPA_FALLBACK_MENU_PARAM,
-                                        false));
+                        || buttonVariant == AdaptiveToolbarButtonVariant.PRICE_INSIGHTS;
         Log.i(TAG, "fallback-ui-variant: " + buttonVariant + " show: " + show);
         if (!show) {
             resetOptionalButtonState();
@@ -433,7 +413,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         RecordHistogram.recordEnumeratedHistogram(
                 "CustomTabs.AdaptiveToolbarButton.FallbackIndicator.Shown",
                 buttonVariant,
-                AdaptiveToolbarButtonVariant.MAX_VALUE);
+                AdaptiveToolbarButtonVariant.MAX_VALUE + 1);
         var lp = (MarginLayoutParams) indicator.getLayoutParams();
         int topMargin = getDimensionPx(R.dimen.custom_tabs_toolbar_menu_dot_top_margin);
         int endMargin = getDimensionPx(R.dimen.custom_tabs_toolbar_menu_dot_end_margin);
@@ -457,7 +437,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         RecordHistogram.recordEnumeratedHistogram(
                 "CustomTabs.AdaptiveToolbarButton.FallbackIndicator.Clicked",
                 mVariantForFallbackMenu,
-                AdaptiveToolbarButtonVariant.MAX_VALUE);
+                AdaptiveToolbarButtonVariant.MAX_VALUE + 1);
     }
 
     /**
@@ -723,23 +703,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
     }
 
     private void updateButtonsTint() {
-        // TODO(crbug.com/402213312): Remove tinting code here once it's fully MVC-ified.
-        updateButtonTint(mCloseButton);
-        if (mMinimizeButton != null) {
-            updateButtonTint(mMinimizeButton);
-        }
-        if (mCustomButtonsParent != null) {
-            int numCustomActionButtons = mCustomButtonsParent.getChildCount();
-            for (int i = 0; i < numCustomActionButtons; i++) {
-                View actionButton = mCustomButtonsParent.getChildAt(i);
-                if (actionButton instanceof ImageButton button) {
-                    updateButtonTint(button);
-                }
-            }
-        }
-        ImageButton maximizeButton = findViewById(R.id.custom_tabs_sidepanel_maximize);
-        if (maximizeButton != null) updateButtonTint(maximizeButton);
-        updateButtonTint(mLocationBar.getSecurityButton());
+        mLocationBar.updateSecurityButtonTint();
     }
 
     private void updateButtonTint(ImageButton button) {
@@ -770,6 +734,18 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         return mBrandedColorScheme;
     }
 
+    @Override
+    public void onTintChanged(
+            @Nullable ColorStateList tint,
+            @Nullable ColorStateList activityFocusTint,
+            @BrandedColorScheme int brandedColorScheme) {
+        if (tint == null) return;
+        mBrandedColorScheme = brandedColorScheme;
+        mTint = activityFocusTint != null ? activityFocusTint : tint;
+        mLocationBar.updateColors();
+        notifyColorSchemeChanged();
+    }
+
     /**
      * For extending classes to override and carry out the changes related with the primary color
      * for the current tab changing.
@@ -782,7 +758,10 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         final int startColor = background.getColor();
         final int endColor = getToolbarDataProvider().getPrimaryColor();
 
-        if (background.getColor() == endColor) return;
+        if (background.getColor() == endColor) {
+            updateColorsForBackground(endColor);
+            return;
+        }
 
         mBrandColorTransitionAnimation =
                 ValueAnimator.ofFloat(0, 1)
@@ -828,13 +807,15 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
 
     private void updateColorsForBackground(@ColorInt int background) {
         final @BrandedColorScheme int brandedColorScheme =
-                OmniboxResourceProvider.getBrandedColorScheme(
-                        getContext(), isIncognitoBranded(), background);
-        if (mBrandedColorScheme == brandedColorScheme) return;
+                mThemeColorProvider != null && mThemeColorProvider.getTint() != null
+                        ? mThemeColorProvider.getBrandedColorScheme()
+                        : OmniboxResourceProvider.getBrandedColorScheme(
+                                getContext(), isIncognitoBranded(), background);
         mBrandedColorScheme = brandedColorScheme;
-        final ColorStateList tint =
-                ThemeUtils.getThemedToolbarIconTint(getContext(), mBrandedColorScheme);
-        mTint = tint;
+        mTint =
+                mThemeColorProvider != null && mThemeColorProvider.getTint() != null
+                        ? mThemeColorProvider.getTint()
+                        : ThemeUtils.getThemedToolbarIconTint(getContext(), mBrandedColorScheme);
         mLocationBar.updateColors();
         setToolbarHairlineColor(background);
         notifyToolbarColorChanged(background);
@@ -973,7 +954,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         RecordHistogram.recordEnumeratedHistogram(
                 "CustomTab.AdaptiveToolbarButton.FallbackUi",
                 variant,
-                AdaptiveToolbarButtonVariant.MAX_VALUE);
+                AdaptiveToolbarButtonVariant.MAX_VALUE + 1);
         mVariantForFallbackMenu = AdaptiveToolbarButtonVariant.UNKNOWN;
     }
 
@@ -1014,12 +995,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
 
         private CustomTabToolbarAnimationDelegate mAnimDelegate;
         private final Runnable mTitleAnimationStarter =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        mAnimDelegate.startTitleAnimation(getContext());
-                    }
-                };
+                () -> mAnimDelegate.startTitleAnimation(getContext());
 
         private final @Nullable Runnable[] mAfterBrandingRunnables =
                 new Runnable[TOTAL_POST_BRANDING_KEYS];
@@ -1183,41 +1159,18 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
             mTitleUrlContainer = container.findViewById(R.id.title_url_container);
             mTitleUrlContainer.setOnLongClickListener(this);
 
-            int securityButtonId =
-                    shouldNestSecurityIcon() ? R.id.security_icon : R.id.security_button;
-            mSecurityButton = mLocationBarFrameLayout.findViewById(securityButtonId);
-            mSecurityButton.setVisibility(INVISIBLE);
+            mSecurityButton = mLocationBarFrameLayout.findViewById(R.id.security_icon);
+            mSecurityButton.setVisibility(GONE);
 
             // If the security icon is nested, only the url bar should be offset by it.
-            View securityButtonOffsetTarget =
-                    shouldNestSecurityIcon()
-                            ? mTitleUrlContainer.findViewById(R.id.url_bar)
-                            : mTitleUrlContainer;
+            View securityButtonOffsetTarget = mTitleUrlContainer.findViewById(R.id.url_bar);
 
             mAnimDelegate =
                     new CustomTabToolbarAnimationDelegate(
                             mSecurityButton,
                             securityButtonOffsetTarget,
                             this::adjustTitleUrlBarPadding,
-                            shouldNestSecurityIcon()
-                                    ? R.dimen.custom_tabs_security_icon_width
-                                    : R.dimen.location_bar_icon_width);
-
-            adjustLocationBarPadding();
-        }
-
-        private void adjustLocationBarPadding() {
-            if (shouldNestSecurityIcon() && !isIncognitoBranded()) {
-                int horizontalPadding =
-                        getResources()
-                                .getDimensionPixelSize(
-                                        R.dimen.custom_tabs_location_bar_horizontal_padding);
-                mLocationBarFrameLayout.setPadding(
-                        horizontalPadding,
-                        mLocationBarFrameLayout.getPaddingTop(),
-                        horizontalPadding,
-                        mLocationBarFrameLayout.getPaddingBottom());
-            }
+                            R.dimen.custom_tabs_security_icon_width);
         }
 
         @Initializer
@@ -1236,7 +1189,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
                             getContext(),
                             (UrlBar) mUrlBar,
                             actionModeCallback,
-                            /* focusChangeCallback= */ _ -> {},
+                            /* focusChangeCallback= */ CallbackUtils.emptyCallback(),
                             this,
                             new NoOpkeyboardVisibilityDelegate(),
                             isIncognitoBranded(),
@@ -1244,7 +1197,6 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
                             /* textChangeListener= */ null,
                             /* richTextChangeListener= */ null,
                             /* keyDownListener= */ null);
-            mUrlCoordinator.setIsInCct(true);
             mTabCreator = tabCreator;
             mTouchTargetSize = getResources().getDimensionPixelSize(R.dimen.min_touch_target_size);
             updateColors();
@@ -1310,7 +1262,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
 
         public void onNativeLibraryReady() {
             mSecurityButton.setOnClickListener(v -> showPageInfo());
-            if (shouldNestSecurityIcon()) {
+            if (!mOmniboxEnabled) {
                 mTitleUrlContainer.setOnClickListener(v -> showPageInfo());
                 // The title and url are independently focusable for accessibility. Set
                 // AccessibilityNodeInfo on each to indicate they respond to clicks / long clicks
@@ -1414,7 +1366,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
                                         activity,
                                         currentTab.getProfile(),
                                         new Handler(Looper.getMainLooper())),
-                                getSecurityIconView());
+                                mSecurityButton);
             }
         }
 
@@ -1461,11 +1413,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         }
 
         private void showBrandingIconAndText() {
-            ColorStateList colorStateList =
-                    getContext()
-                            .getColorStateList(
-                                    mLocationBarDataProvider.getSecurityIconColorStateList());
-            ImageViewCompat.setImageTintList(mSecurityButton, colorStateList);
+            updateSecurityButtonTint();
             mAnimDelegate.updateSecurityButton(R.drawable.chromelogo16);
 
             mUrlCoordinator.setUrlBarData(
@@ -1491,16 +1439,30 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
             }
         }
 
+        private void updateSecurityButtonTint() {
+            if (mLocationBarDataProvider == null) {
+                ImageViewCompat.setImageTintList(mSecurityButton, mTint);
+                return;
+            }
+            @ColorRes
+            int colorStateListRes = mLocationBarDataProvider.getSecurityIconColorStateList();
+            if (colorStateListRes == 0) return;
+            ColorStateList colorStateList =
+                    (colorStateListRes == R.color.default_red
+                                    || colorStateListRes == R.color.baseline_error_80)
+                            ? getContext().getColorStateList(colorStateListRes)
+                            : mTint;
+            ImageViewCompat.setImageTintList(mSecurityButton, colorStateList);
+        }
+
         private void updateSecurityIcon() {
             if (mState == STATE_TITLE_ONLY || mCurrentlyShowingBranding) return;
 
             int securityIconResource = 0;
-            if (!shouldNestSecurityIcon() || !isSecureOrNeutralLevel()) {
+            if (mOmniboxEnabled || !isSecureOrNeutralLevel()) {
                 securityIconResource =
                         mLocationBarDataProvider.getSecurityIconResource(
                                 DeviceFormFactor.isNonMultiDisplayContextOnTablet(getContext()));
-                FrameLayout securityButtonWrapper = findViewById(R.id.security_button_wrapper);
-                securityButtonWrapper.setVisibility(View.VISIBLE);
             }
             if (securityIconResource != 0) {
                 // Vivaldi: Don't show search engine favicon in custom tabs mode - there is no
@@ -1514,6 +1476,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
                                         mLocationBarDataProvider.getSecurityIconColorStateList());
                 ImageViewCompat.setImageTintList(mSecurityButton, colorStateList);
                 } // Vivaldi
+                updateSecurityButtonTint();
             }
             mAnimDelegate.updateSecurityButton(securityIconResource);
             mSecurityIconResourceForTesting = securityIconResource;
@@ -1593,15 +1556,13 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
             mUrlBar.setPadding(0, 0, 0, padding);
             mTitleBar.setPadding(0, padding, 0, 0);
 
-            // When the security icon is nested, it will be in the same container as the Url Bar.
-            // So, they should have the same bottom padding to keep it aligned.
-            if (shouldNestSecurityIcon()) {
-                mSecurityButton.setPaddingRelative(
-                        mSecurityButton.getPaddingStart(),
-                        mSecurityButton.getPaddingTop(),
-                        mSecurityButton.getPaddingEnd(),
-                        padding);
-            }
+            // The security icon is in the same container as the Url Bar.
+            // So, they should have the same bottom padding to keep them aligned.
+            mSecurityButton.setPaddingRelative(
+                    mSecurityButton.getPaddingStart(),
+                    mSecurityButton.getPaddingTop(),
+                    mSecurityButton.getPaddingEnd(),
+                    padding);
         }
 
         private void updateUrlBar() {
@@ -1720,38 +1681,56 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
         }
 
         private void setShowTitleIgnoreBranding(boolean showTitle) {
+            showTitle = !mOmniboxEnabled && showTitle;
             if (showTitle) {
                 if (mState == STATE_EMPTY) {
                     mState = STATE_TITLE_ONLY;
                 } else {
                     mState = STATE_DOMAIN_AND_TITLE;
                 }
-                if (shouldNestSecurityIcon()) {
-                    int width =
-                            getResources()
-                                    .getDimensionPixelSize(
-                                            R.dimen.custom_tabs_security_icon_width_nested);
-                    mSecurityButton.getLayoutParams().width = width;
-                    int paddingLeft =
-                            getResources()
-                                    .getDimensionPixelSize(
-                                            R.dimen.custom_tabs_security_icon_padding_left_nested);
-                    int paddingRight =
-                            getResources()
-                                    .getDimensionPixelSize(
-                                            R.dimen.custom_tabs_security_icon_padding_right_nested);
-                    mSecurityButton.setPadding(
-                            paddingLeft,
-                            mSecurityButton.getPaddingTop(),
-                            paddingRight,
-                            mSecurityButton.getPaddingBottom());
-                    mAnimDelegate.setSecurityButtonWidth(width);
-                }
+                int width =
+                        getResources()
+                                .getDimensionPixelSize(
+                                        R.dimen.custom_tabs_security_icon_width_nested);
+                mSecurityButton.getLayoutParams().width = width;
+                int paddingLeft =
+                        getResources()
+                                .getDimensionPixelSize(
+                                        R.dimen.custom_tabs_security_icon_padding_left_nested);
+                int paddingRight =
+                        getResources()
+                                .getDimensionPixelSize(
+                                        R.dimen.custom_tabs_security_icon_padding_right_nested);
+                mSecurityButton.setPadding(
+                        paddingLeft,
+                        mSecurityButton.getPaddingTop(),
+                        paddingRight,
+                        mSecurityButton.getPaddingBottom());
+                mAnimDelegate.setSecurityButtonWidth(width);
                 mAnimDelegate.prepareTitleAnim(mUrlBar, mTitleBar);
                 setUrlBarVisuals(Gravity.BOTTOM, 0, R.dimen.custom_tabs_url_text_size);
             } else {
                 mState = STATE_DOMAIN_ONLY;
                 mTitleBar.setVisibility(View.GONE);
+
+                int width =
+                        getResources()
+                                .getDimensionPixelSize(R.dimen.custom_tabs_security_icon_width);
+                mSecurityButton.getLayoutParams().width = width;
+                int paddingLeft =
+                        getResources()
+                                .getDimensionPixelSize(
+                                        R.dimen.custom_tabs_security_icon_padding_left);
+                int paddingRight =
+                        getResources()
+                                .getDimensionPixelSize(
+                                        R.dimen.custom_tabs_security_icon_padding_right);
+                mSecurityButton.setPadding(
+                        paddingLeft,
+                        mSecurityButton.getPaddingTop(),
+                        paddingRight,
+                        mSecurityButton.getPaddingBottom());
+                mAnimDelegate.setSecurityButtonWidth(mOmniboxEnabled ? 0 : width);
 
                 // URL bar height should be as big as the touch target size when shown alone.
                 // Update its minHeight and center it vertically.
@@ -1770,16 +1749,16 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
             mUrlBar.setTextSize(TypedValue.COMPLEX_UNIT_PX, getResources().getDimension(sizeId));
             mUrlBar.setMinimumHeight(minHeight);
             mTitleUrlContainer.setMinimumHeight(0);
+
+            View urlBarWrapper = findViewById(R.id.url_bar_wrapper);
+            var wrapperParams = (FrameLayout.LayoutParams) urlBarWrapper.getLayoutParams();
+            wrapperParams.gravity = gravity;
+            urlBarWrapper.setLayoutParams(wrapperParams);
         }
 
         @Override
         public View getContainerView() {
             return CustomTabToolbar.this;
-        }
-
-        @Override
-        public View getSecurityIconView() {
-            return mSecurityButton;
         }
 
         @Override
@@ -1861,8 +1840,7 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
                     AppCompatResources.getDrawable(
                             getContext(), R.drawable.custom_tabs_url_bar_omnibox_bg);
             mOmniboxBackground.mutate();
-            mOmniboxBackground.setTint(
-                    ContextCompat.getColor(getContext(), R.color.toolbar_text_box_bg_color));
+            updateOmniboxBackground();
             mLocationBarFrameLayout.setBackground(mOmniboxBackground);
             var lp = mLocationBarFrameLayout.getLayoutParams();
             lp.height =
@@ -1881,33 +1859,31 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
             locationBarLayoutParams.gravity = Gravity.CENTER_VERTICAL;
             urlBarWrapper.setLayoutParams(locationBarLayoutParams);
 
-            mTitleUrlContainer.setPadding(
-                    mTitleUrlContainer.getPaddingLeft(),
+            int horizontalPadding =
+                    getResources()
+                            .getDimensionPixelSize(
+                                    R.dimen.custom_tabs_location_bar_horizontal_padding);
+            int edgePadding = getResources().getDimensionPixelSize(R.dimen.toolbar_edge_padding);
+            mTitleUrlContainer.setPaddingRelative(
+                    horizontalPadding,
                     mTitleUrlContainer.getPaddingTop(),
-                    getResources().getDimensionPixelSize(R.dimen.toolbar_edge_padding),
+                    horizontalPadding + edgePadding,
                     mTitleUrlContainer.getPaddingBottom());
 
             mTitleUrlContainer.setOnClickListener(
                     v -> {
                         RecordUserAction.record("CustomTabs.OmniboxClicked");
                         var tab = assumeNonNull(getCurrentTab());
-                        if (omniboxParams.tapHandlerWithVerification.apply(tab)) {
-                            return;
-                        }
-                        if (omniboxParams.tapHandler != null) {
-                            omniboxParams.tapHandler.accept(tab);
-                        } else {
-                            var intent =
-                                    omniboxParams
-                                            .searchClient
-                                            .newIntentBuilder()
-                                            .setPageUrl(tab.getUrl())
-                                            .setReferrer(omniboxParams.clientPackageName)
-                                            .setIncognito(tab.isIncognitoBranded())
-                                            .setResolutionType(ResolutionType.SEND_TO_CALLER)
-                                            .build();
-                            omniboxParams.searchClient.requestOmniboxForResult(intent);
-                        }
+                        var intent =
+                                omniboxParams
+                                        .searchClient
+                                        .newIntentBuilder()
+                                        .setPageUrl(tab.getUrl())
+                                        .setReferrer(omniboxParams.clientPackageName)
+                                        .setIncognito(tab.isIncognitoBranded())
+                                        .setResolutionType(ResolutionType.SEND_TO_CALLER)
+                                        .build();
+                        omniboxParams.searchClient.requestOmniboxForResult(intent);
                     });
 
             mUrlBar.setAccessibilityDelegate(
@@ -1923,18 +1899,12 @@ public class CustomTabToolbar extends ToolbarLayout implements View.OnLongClickL
                         }
                     });
             updateAnimationsForOmnibox();
+            updateSecurityIcon();
         }
 
         private void updateAnimationsForOmnibox() {
-            mSecurityButton = mLocationBarFrameLayout.findViewById(R.id.security_button);
             mSecurityButton.setVisibility(VISIBLE);
-            mLocationBarFrameLayout.findViewById(R.id.security_icon).setVisibility(GONE);
-            mAnimDelegate.setSecurityButton(mSecurityButton);
             mAnimDelegate.setSecurityButtonWidth(0);
-        }
-
-        private boolean shouldNestSecurityIcon() {
-            return ChromeFeatureList.sCctNestedSecurityIcon.isEnabled() && !mOmniboxEnabled;
         }
     }
 

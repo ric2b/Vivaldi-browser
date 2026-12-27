@@ -3,6 +3,28 @@
 // found in the LICENSE file.
 
 import type {AnchorAlignment} from '//resources/cr_elements/cr_action_menu/cr_action_menu.js';
+import type {ChromeEvent} from '/tools/typescript/definitions/chrome_event.js';
+
+import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
+
+// Helper that implements ChromeEvent to manage and dispatch events from C++
+// backend callbacks (e.g. chrome.readingMode) to registered TypeScript
+// listeners.
+export class EventForwarder<T extends Function> implements ChromeEvent<T> {
+  private listeners_: T[] = [];
+
+  addListener(listener: T) {
+    this.listeners_.push(listener);
+  }
+
+  removeListener(listener: T) {
+    this.listeners_ = this.listeners_.filter(l => l !== listener);
+  }
+
+  forward(...args: unknown[]) {
+    this.listeners_.forEach(l => l(...args));
+  }
+}
 
 export enum ContentPositionSource {
   SELECTION = 0,
@@ -63,44 +85,45 @@ interface LineFocusValue {
 }
 
 export const getLineFocusValues = (): Record<number, LineFocusValue> => {
+  const visualBrowserProxy = VisualBrowserProxyImpl.getInstance();
   return {
-    [chrome.readingMode.lineFocusSmallCursorWindow]: {
-      value: chrome.readingMode.lineFocusSmallCursorWindow,
+    [visualBrowserProxy.getLineFocusSmallCursorWindow()]: {
+      value: visualBrowserProxy.getLineFocusSmallCursorWindow(),
       style: LineFocusStyle.SMALL_WINDOW,
       movement: LineFocusMovement.CURSOR,
     },
-    [chrome.readingMode.lineFocusSmallStaticWindow]: {
-      value: chrome.readingMode.lineFocusSmallStaticWindow,
+    [visualBrowserProxy.getLineFocusSmallStaticWindow()]: {
+      value: visualBrowserProxy.getLineFocusSmallStaticWindow(),
       style: LineFocusStyle.SMALL_WINDOW,
       movement: LineFocusMovement.STATIC,
     },
-    [chrome.readingMode.lineFocusMediumCursorWindow]: {
-      value: chrome.readingMode.lineFocusMediumCursorWindow,
+    [visualBrowserProxy.getLineFocusMediumCursorWindow()]: {
+      value: visualBrowserProxy.getLineFocusMediumCursorWindow(),
       style: LineFocusStyle.MEDIUM_WINDOW,
       movement: LineFocusMovement.CURSOR,
     },
-    [chrome.readingMode.lineFocusMediumStaticWindow]: {
-      value: chrome.readingMode.lineFocusMediumStaticWindow,
+    [visualBrowserProxy.getLineFocusMediumStaticWindow()]: {
+      value: visualBrowserProxy.getLineFocusMediumStaticWindow(),
       style: LineFocusStyle.MEDIUM_WINDOW,
       movement: LineFocusMovement.STATIC,
     },
-    [chrome.readingMode.lineFocusLargeCursorWindow]: {
-      value: chrome.readingMode.lineFocusLargeCursorWindow,
+    [visualBrowserProxy.getLineFocusLargeCursorWindow()]: {
+      value: visualBrowserProxy.getLineFocusLargeCursorWindow(),
       style: LineFocusStyle.LARGE_WINDOW,
       movement: LineFocusMovement.CURSOR,
     },
-    [chrome.readingMode.lineFocusLargeStaticWindow]: {
-      value: chrome.readingMode.lineFocusLargeStaticWindow,
+    [visualBrowserProxy.getLineFocusLargeStaticWindow()]: {
+      value: visualBrowserProxy.getLineFocusLargeStaticWindow(),
       style: LineFocusStyle.LARGE_WINDOW,
       movement: LineFocusMovement.STATIC,
     },
-    [chrome.readingMode.lineFocusCursorLine]: {
-      value: chrome.readingMode.lineFocusCursorLine,
+    [visualBrowserProxy.getLineFocusCursorLine()]: {
+      value: visualBrowserProxy.getLineFocusCursorLine(),
       style: LineFocusStyle.UNDERLINE,
       movement: LineFocusMovement.CURSOR,
     },
-    [chrome.readingMode.lineFocusStaticLine]: {
-      value: chrome.readingMode.lineFocusStaticLine,
+    [visualBrowserProxy.getLineFocusStaticLine()]: {
+      value: visualBrowserProxy.getLineFocusStaticLine(),
       style: LineFocusStyle.UNDERLINE,
       movement: LineFocusMovement.STATIC,
     },
@@ -123,6 +146,7 @@ export enum ToolbarEvent {
   IMAGES = 'images-toggle',
   VOICE = 'select-voice',
   LANGUAGE_TOGGLE = 'voice-language-toggle',
+  LANGUAGE_SELECTED = 'voice-language-selected',
   PLAY_PREVIEW = 'preview-voice',
   LANGUAGE_MENU_OPEN = 'language-menu-open',
   LANGUAGE_MENU_CLOSE = 'language-menu-close',
@@ -138,12 +162,12 @@ export enum ToolbarEvent {
   SETTINGS_OPENED = 'settings-opened',
   SETTINGS_CLOSED = 'settings-closed',
   TRANSLATION_REQUESTED = 'translation-requested',
-  EXPAND_FONTS_SENTINEL = 'expand-fonts-sentinel',
 }
 
 // The available menu items in Reading mode
 export enum SettingsOption {
   APPEARANCE = 'appearance',
+  AUDIO = 'audio',
   COLOR = 'color',
   FONT = 'font',
   TEXT = 'text',

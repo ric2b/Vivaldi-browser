@@ -43,6 +43,7 @@ source_set("media_router") {
     "//content/public/browser",
     "//ui/base",
     "//ui/base/metadata",
+    "//ui/base/unowned_user_data",
     "//ui/display",
     "//ui/events",
     "//ui/menus",
@@ -84,6 +85,7 @@ source_set("impl") {
     "//chrome/browser/translate",
     "//chrome/browser/ui:accelerator_table",
     "//chrome/browser/ui:browser_actions",
+    "//chrome/browser/ui:tab_dialogs",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/autofill",
     "//chrome/browser/ui/exclusive_access",
@@ -91,6 +93,8 @@ source_set("impl") {
     "//chrome/browser/ui/passwords",
     "//chrome/browser/ui/search",
     "//chrome/browser/ui/toolbar/cast",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:top_container_view",
     "//chrome/browser/ui/views/global_media_controls",
     "//chrome/browser/ui/webui/access_code_cast",
     "//chrome/common",
@@ -103,30 +107,14 @@ source_set("impl") {
   ]
 
   # These .cc files include headers still compiled in //chrome/browser/ui:ui:
-  # views/frame/browser_view.h, views/frame/top_container_view.h and
-  # tab_dialogs.h. Reach them via browser_public_dependencies; the reverse
+  # views/frame/browser_view.h and tab_dialogs.h. Reach them via
+  # browser_public_dependencies; the reverse
   # edge is the allow_circular_includes_from entry on //chrome/browser/ui:ui.
   public_deps = [ "//chrome/browser:browser_public_dependencies" ]
 
   if (is_mac) {
     deps += [ "//chrome/browser:global_keyboard_shortcuts_mac" ]
   }
-}
-
-source_set("test_support") {
-  testonly = true
-
-  sources = [
-    "app_menu_test_api.h",
-    "app_menu_test_api_views.cc",
-  ]
-
-  deps = [
-    "//base",
-    "//chrome/browser/ui",
-    "//chrome/browser/ui/views/toolbar",
-    "//ui/views",
-  ]
 }
 
 source_set("unit_tests") {
@@ -155,6 +143,7 @@ source_set("unit_tests") {
     "//chrome/common",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/media_router/browser",
     "//components/media_router/common",
     "//components/prefs",
@@ -186,11 +175,12 @@ source_set("browser_tests") {
 
   deps = [
     ":media_router",
-    ":test_support",
     "//chrome/browser/media/router/discovery/access_code:access_code_cast_feature",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/media_router",
     "//chrome/browser/ui/views/frame",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
     "//chrome/test/media_router:test_support",
@@ -210,19 +200,15 @@ if (!is_chromeos_device) {
 
     sources = [ "media_router_dialog_controller_views_interactive_uitest.cc" ]
 
-    # media_router_ui_interactive_uitest.cc is desktop-only; it does not build
-    # on ChromeOS or Fuchsia.
-    if (is_win || is_mac || is_linux) {
-      sources += [ "media_router_ui_interactive_uitest.cc" ]
-    }
-
     configs += [ "//build/config/compiler:no_exit_time_destructors" ]
 
     deps = [
       ":media_router",
-      ":test_support",
+      "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/media_router",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/frame:top_container_view",
       "//chrome/browser/ui/views/global_media_controls",
       "//chrome/test:test_support",
       "//chrome/test:test_support_ui",
@@ -232,5 +218,12 @@ if (!is_chromeos_device) {
       "//testing/gtest",
       "//ui/views",
     ]
+
+    # media_router_ui_interactive_uitest.cc is desktop-only; it does not build
+    # on ChromeOS or Fuchsia.
+    if (is_win || is_mac || is_linux) {
+      deps += [ "//chrome/browser/ui:browser_window_header" ]
+      sources += [ "media_router_ui_interactive_uitest.cc" ]
+    }
   }
 }

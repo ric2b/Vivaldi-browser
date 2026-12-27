@@ -36,6 +36,8 @@
 
 using AXRange = ui::AXPlatformNodeDelegate::AXRange;
 using base::apple::CFToNSPtrCast;
+using base::apple::ObjCCast;
+using base::apple::ObjCCastStrict;
 
 @interface AXAnnouncementSpec ()
 
@@ -567,6 +569,11 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   if (!_node->HasNameFromOtherElement())
     return nil;
 
+  // TODO(crbug.com/535058209): When aria-labelledby refers to two elements in
+  // the DOM and one is aria-hidden, even though the name uses the content that
+  // is aria-hidden, this int attribute only has one value: the non-aria-hidden
+  // one. In this case, titleUIElement should not be returned because the name
+  // came from two places.
   std::vector<int32_t> labelledby_ids =
       _node->GetIntListAttribute(ax::mojom::IntListAttribute::kLabelledbyIds);
   if (labelledby_ids.size() != 1)
@@ -706,7 +713,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
     }
     gfx::NativeViewAccessible child = childDelegate->GetNativeViewAccessible();
     AXPlatformNodeCocoa* childCocoa =
-        base::apple::ObjCCastStrict<AXPlatformNodeCocoa>(child.Get());
+        ObjCCastStrict<AXPlatformNodeCocoa>(child.Get());
     [childCocoa getTreeItemDescendantNodeIds:treeItemIds];
   }
 }
@@ -1076,7 +1083,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 
 - (NSString*)getAXValueAsString {
   id value = [self AXValue];
-  return base::apple::ObjCCast<NSString>(value);
+  return ObjCCast<NSString>(value);
 }
 
 - (ax::mojom::Role)internalRole {
@@ -1109,8 +1116,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 - (AXPlatformNodeCocoa*)fromNodeID:(ui::AXNodeID)id {
   ui::AXPlatformNode* cell = _node->GetDelegate()->GetFromNodeID(id);
   if (cell) {
-    return base::apple::ObjCCast<AXPlatformNodeCocoa>(
-        cell->GetNativeViewAccessible().Get());
+    return ObjCCast<AXPlatformNodeCocoa>(cell->GetNativeViewAccessible().Get());
   }
   return nil;
 }
@@ -1955,17 +1961,13 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   if ([attribute isEqualToString:NSAccessibilityValueAttribute]) {
     [self setAccessibilityValue:value];
   } else if ([attribute isEqualToString:NSAccessibilitySelectedTextAttribute]) {
-    [self setAccessibilitySelectedText:base::apple::ObjCCastStrict<NSString>(
-                                           value)];
+    [self setAccessibilitySelectedText:ObjCCastStrict<NSString>(value)];
   } else if ([attribute
                  isEqualToString:NSAccessibilitySelectedTextRangeAttribute]) {
-    [self
-        setAccessibilitySelectedTextRange:base::apple::ObjCCastStrict<NSValue>(
-                                              value)
-                                              .rangeValue];
+    [self setAccessibilitySelectedTextRange:ObjCCastStrict<NSValue>(value)
+                                                .rangeValue];
   } else if ([attribute isEqualToString:NSAccessibilityFocusedAttribute]) {
-    [self setAccessibilityFocused:base::apple::ObjCCastStrict<NSNumber>(value)
-                                      .boolValue];
+    [self setAccessibilityFocused:ObjCCastStrict<NSNumber>(value).boolValue];
   }
 }
 
@@ -2643,7 +2645,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 // Parameterized text-specific attributes.
 
 - (id)AXRangeForLine:(id)parameter {
-  NSNumber* lineNumber = base::apple::ObjCCast<NSNumber>(parameter);
+  NSNumber* lineNumber = ObjCCast<NSNumber>(parameter);
   if (!lineNumber) {
     return nil;
   }
@@ -2661,7 +2663,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 }
 
 - (id)AXRangeForPosition:(id)parameter {
-  NSValue* positionValue = base::apple::ObjCCast<NSValue>(parameter);
+  NSValue* positionValue = ObjCCast<NSValue>(parameter);
   if (!positionValue) {
     return nil;
   }
@@ -2671,7 +2673,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 }
 
 - (id)AXRangeForIndex:(id)parameter {
-  NSNumber* indexNumber = base::apple::ObjCCast<NSNumber>(parameter);
+  NSNumber* indexNumber = ObjCCast<NSNumber>(parameter);
   if (!indexNumber) {
     return nil;
   }
@@ -2693,7 +2695,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 }
 
 - (id)AXStyleRangeForIndex:(id)parameter {
-  NSNumber* indexNumber = base::apple::ObjCCast<NSNumber>(parameter);
+  NSNumber* indexNumber = ObjCCast<NSNumber>(parameter);
   if (!indexNumber) {
     return nil;
   }
@@ -2703,7 +2705,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 }
 
 - (id)AXAttributedStringForRange:(id)parameter {
-  NSValue* value = base::apple::ObjCCast<NSValue>(parameter);
+  NSValue* value = ObjCCast<NSValue>(parameter);
   if (!value) {
     return nil;
   }
@@ -2939,14 +2941,6 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
     return @"";
   }
 
-  if ([self isNameFromLabel])
-    return @"";
-
-  // If we're exposing the title in TitleUIElement, don't also redundantly
-  // expose it in AXDescription.
-  if ([self titleUIElement])
-    return @"";
-
   ax::mojom::NameFrom nameFrom = _node->GetNameFrom();
 
   // The accessible name, which is exposed via accessibilityTitle, should not
@@ -2957,11 +2951,14 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   if (nameFrom == ax::mojom::NameFrom::kPlaceholder)
     return @"";
 
-  // Cell titles are empty if they came from content.
+  // Cell, list and list item titles are empty if they came from content.
   if (nameFrom == ax::mojom::NameFrom::kContents) {
     NSString* role = [self accessibilityRole];
-    if ([role isEqualToString:NSAccessibilityCellRole])
+    if ([role isEqualToString:NSAccessibilityCellRole] ||
+        _node->GetRole() == ax::mojom::Role::kList ||
+        _node->GetRole() == ax::mojom::Role::kListItem) {
       return @"";
+    }
   }
 
   return [self getName];
@@ -2980,9 +2977,9 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   data.action = _node->GetRole() == ax::mojom::Role::kTab
                     ? ax::mojom::Action::kSetSelection
                     : ax::mojom::Action::kSetValue;
-  if (NSString* stringValue = base::apple::ObjCCast<NSString>(value)) {
+  if (NSString* stringValue = ObjCCast<NSString>(value)) {
     data.value = base::SysNSStringToUTF8(stringValue);
-  } else if (NSValue* valueValue = base::apple::ObjCCast<NSValue>(value)) {
+  } else if (NSValue* valueValue = ObjCCast<NSValue>(value)) {
     // TODO(crbug.com/41115917): Is this case actually needed? The
     // NSObject accessibility implementation supported this, but can it actually
     // occur?
@@ -3202,7 +3199,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
     return nil;
   }
 
-  std::optional<int> column = delegate->GetTableCellColIndex();
+  std::optional<int> column = delegate->GetTableCellDomColIndex();
   if (!column) {
     return nil;
   }
@@ -3210,7 +3207,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   ui::AXPlatformNodeDelegate* tableDelegate = table->GetDelegate();
   for (ui::AXNodeID id : tableDelegate->GetColHeaderNodeIds(*column)) {
     AXPlatformNodeCocoa* colheader = [self fromNodeID:id];
-    if (colheader) {
+    if (colheader && colheader != self) {
       [ret addObject:colheader];
     }
   }
@@ -3269,7 +3266,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   }
 
   ui::AXPlatformNodeDelegate* delegate = _node->GetDelegate();
-  std::optional<int> count = delegate->GetTableColCount();
+  std::optional<int> count = delegate->GetTableDomColCount();
   if (count.has_value()) {
     return *count;
   }
@@ -3287,7 +3284,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   }
 
   ui::AXPlatformNodeDelegate* delegate = _node->GetDelegate();
-  std::optional<int> count = delegate->GetTableRowCount();
+  std::optional<int> count = delegate->GetTableDomRowCount();
   if (count.has_value()) {
     return *count;
   }
@@ -3323,7 +3320,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
   ui::AXPlatformNodeDelegate* tableDelegate = tableNode->GetDelegate();
 
   // A table with no row headers.
-  if (isTableLike && !tableDelegate->GetTableRowCount().has_value()) {
+  if (isTableLike && !tableDelegate->GetTableDomRowCount().has_value()) {
     return nil;
   }
 
@@ -3333,7 +3330,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
     // Return the table's row headers.
     std::set<int32_t> headerIds;
 
-    int numberOfRows = tableDelegate->GetTableRowCount().value();
+    int numberOfRows = tableDelegate->GetTableDomRowCount().value();
 
     // Rows can have more than one row header cell. Also, we apparently need
     // to guard against duplicate row header ids. Storing in a set dedups.
@@ -3677,7 +3674,7 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
 }
 
 - (id)AXLineForIndex:(id)parameter {
-  NSNumber* lineNumber = base::apple::ObjCCast<NSNumber>(parameter);
+  NSNumber* lineNumber = ObjCCast<NSNumber>(parameter);
   if (!lineNumber) {
     return nil;
   }
@@ -3836,8 +3833,8 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
     return NSMakeRange(0, 0);
   }
 
-  std::optional<int> column = [self nodeDelegate]->GetTableCellColIndex();
-  std::optional<int> columnSpan = [self nodeDelegate]->GetTableCellColSpan();
+  std::optional<int> column = [self nodeDelegate]->GetTableCellDomColIndex();
+  std::optional<int> columnSpan = [self nodeDelegate]->GetTableCellDomColSpan();
   if (column && columnSpan) {
     return NSMakeRange(*column, *columnSpan);
   }
@@ -3849,8 +3846,8 @@ const ui::CocoaActionList& GetCocoaActionListForTesting() {
     return NSMakeRange(0, 0);
   }
 
-  std::optional<int> row = [self nodeDelegate]->GetTableCellRowIndex();
-  std::optional<int> rowSpan = [self nodeDelegate]->GetTableCellRowSpan();
+  std::optional<int> row = [self nodeDelegate]->GetTableCellDomRowIndex();
+  std::optional<int> rowSpan = [self nodeDelegate]->GetTableCellDomRowSpan();
   if (row && rowSpan) {
     return NSMakeRange(*row, *rowSpan);
   }

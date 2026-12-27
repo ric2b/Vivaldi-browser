@@ -12,6 +12,8 @@
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_helper.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_view_state_delegate.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_prefs.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service.h"
@@ -21,12 +23,18 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
+#import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
+
+namespace ios::provider {
+void SetMockFeatureModeDisabledByQuota(bool disabled);
+void SetMockRefillDateForFeatureMode(NSDate* date);
+}  // namespace ios::provider
 
 namespace {
 const base::TimeDelta kTestSessionDuration = base::Seconds(5);
@@ -80,6 +88,8 @@ class GeminiSessionHandlerTest : public PlatformTest {
   void TearDown() override {
     [mock_gemini_handler_ stopMocking];
     [mock_settings_handler_ stopMocking];
+    ios::provider::SetMockFeatureModeDisabledByQuota(false);
+    ios::provider::SetMockRefillDateForFeatureMode(nil);
     PlatformTest::TearDown();
   }
 
@@ -100,6 +110,7 @@ class GeminiSessionHandlerTest : public PlatformTest {
 
   web::WebTaskEnvironment task_environment_;
   base::test::ScopedFeatureList scoped_feature_list_;
+  IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   std::unique_ptr<TestProfileIOS> profile_;
   raw_ptr<feature_engagement::test::MockTracker> mock_tracker_;
   std::unique_ptr<Browser> browser_;
@@ -168,7 +179,11 @@ TEST_F(GeminiSessionHandlerTest, TestQueryMetricsRecorded) {
                                        false, 1);
   histogram_tester_.ExpectUniqueSample(kPromptContextAttachmentHistogram, true,
                                        1);
+  histogram_tester_.ExpectUniqueSample(kPromptChatContextAttachmentHistogram,
+                                       true, 1);
   histogram_tester_.ExpectUniqueSample(kPromptTabsAttachedCountHistogram, 1, 1);
+  EXPECT_EQ(1,
+            user_action_tester_.GetActionCount("MobileGeminiChatPromptSent"));
 }
 
 // Tests that Nano Banana metrics are recorded correctly.
@@ -197,6 +212,8 @@ TEST_F(GeminiSessionHandlerTest, TestQueryMetricsRecorded_WithNanoBanana) {
                                        true, 1);
   histogram_tester_.ExpectUniqueSample(kPromptContextAttachmentHistogram, false,
                                        1);
+  histogram_tester_.ExpectUniqueSample(kPromptChatContextAttachmentHistogram,
+                                       false, 1);
   histogram_tester_.ExpectUniqueSample(kPromptTabsAttachedCountHistogram, 0, 1);
 }
 
@@ -483,6 +500,36 @@ TEST_F(GeminiSessionHandlerTest, TestNewChatButtonResetsFlags) {
       IOSGeminiFirstPromptSubmissionMethod::kText, 2);
 }
 
+// Tests that didTapNewChatButtonWithSessionID calls didTapNewChatButton on
+// geminiViewStateDelegate.
+TEST_F(GeminiSessionHandlerTest, TestNewChatButtonNotifiesViewStateDelegate) {
+  id mock_delegate = OCMProtocolMock(@protocol(GeminiViewStateDelegate));
+  session_handler_.geminiViewStateDelegate = mock_delegate;
+
+  OCMExpect([mock_delegate didTapNewChatButton]);
+
+  [session_handler_ didTapNewChatButtonWithSessionID:@"session_123"
+                                      conversationID:@"conv_123"];
+
+  [mock_delegate verify];
+}
+
+// Tests that responseCancelledWithReason notifies geminiViewStateDelegate.
+TEST_F(GeminiSessionHandlerTest,
+       TestResponseCancelledNotifiesViewStateDelegate) {
+  id mock_delegate = OCMProtocolMock(@protocol(GeminiViewStateDelegate));
+  session_handler_.geminiViewStateDelegate = mock_delegate;
+
+  OCMExpect([mock_delegate
+      responseCancelledWithReason:GeminiCancelTypeStopButtonTapped]);
+
+  [session_handler_ responseCancelledWithReason:GeminiCancelTypeStopButtonTapped
+                                      sessionID:@"session_123"
+                                 conversationID:@"conv_123"];
+
+  [mock_delegate verify];
+}
+
 // Tests that didTapFeedbackButton records the correct metrics.
 TEST_F(GeminiSessionHandlerTest, TestFeedbackMetricsRecorded) {
   // Test Thumbs Up.
@@ -565,4 +612,227 @@ TEST_F(GeminiSessionHandlerTest,
   EXPECT_EQ(ios::provider::GetCurrentMode(),
             ios::provider::GeminiViewMode::kFloaty);
   [mock_gemini_handler_ verify];
+}
+
+// Tests that receiving a response logs the quota reached metric when quota is
+// exhausted, and deduplicates subsequent responses for the same refill date.
+TEST_F(GeminiSessionHandlerTest, TestQuotaReachedMetricRecordedOnResponse) {
+  base::UserActionTester user_action_tester;
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({kPageActionMenu, kGeminiAureus}, {});
+
+  ios::provider::SetMockFeatureModeDisabledByQuota(true);
+  NSDate* refill_date = [NSDate dateWithTimeIntervalSinceNow:3600];
+  ios::provider::SetMockRefillDateForFeatureMode(refill_date);
+
+  // First response logs the metric.
+  [session_handler_ responseReceivedWithClientID:GetClientID()
+                                        serverID:kTestServerID
+                        isNanoBananaToolSelected:NO
+                                isImageGenerated:NO];
+  EXPECT_EQ(1, user_action_tester.GetActionCount("MobileGeminiQuotaReached"));
+
+  // Subsequent response for the same refill date is deduplicated.
+  [session_handler_ responseReceivedWithClientID:GetClientID()
+                                        serverID:kTestServerID
+                        isNanoBananaToolSelected:NO
+                                isImageGenerated:NO];
+  EXPECT_EQ(1, user_action_tester.GetActionCount("MobileGeminiQuotaReached"));
+}
+
+// Tests that transitioning to `kThinking` in Live mode records first prompt and
+// prompt submission method histograms, and increments session prompt count.
+TEST_F(GeminiSessionHandlerTest, TestLiveSessionThinkingRecordsPrompt) {
+  NSString* client_id = GetClientID();
+  [session_handler_ UIDidAppearWithClientID:client_id serverID:kTestServerID];
+
+  // Transition to thinking.
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+
+  histogram_tester_.ExpectUniqueSample(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+
+  // Consecutive thinking status does not record another prompt.
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+  histogram_tester_.ExpectBucketCount(
+      kPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+
+  // Transition out and back into thinking (a second prompt).
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kResponding
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kListening
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+
+  // First prompt submission should not be recorded again.
+  histogram_tester_.ExpectBucketCount(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+  // Prompt submission method should be recorded twice.
+  histogram_tester_.ExpectBucketCount(
+      kPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 2);
+
+  // End the session and verify it is classified as with-prompt, not abandoned.
+  task_environment_.FastForwardBy(kTestSessionDuration);
+  [session_handler_ UIDidDisappearWithClientID:client_id
+                                      serverID:kTestServerID];
+
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthWithPromptHistogram,
+                                     1);
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthAbandonedHistogram, 0);
+  histogram_tester_.ExpectUniqueSample(kSessionPromptCountHistogram, 2, 1);
+  histogram_tester_.ExpectUniqueSample(kSessionFirstPromptHistogram, true, 1);
+}
+
+// Tests that
+// `didUpdateProcessingStatus:dormantReason:sessionID:conversationID:` also
+// updates processing status and records prompts on transition to thinking.
+TEST_F(GeminiSessionHandlerTest, TestLiveSessionDormantReasonRecordsPrompt) {
+  NSString* client_id = GetClientID();
+  [session_handler_ UIDidAppearWithClientID:client_id serverID:kTestServerID];
+
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                  dormantReason:ios::provider::GeminiDormantReason::kUnknown
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+
+  histogram_tester_.ExpectUniqueSample(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+
+  [session_handler_ UIDidDisappearWithClientID:client_id
+                                      serverID:kTestServerID];
+
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthWithPromptHistogram,
+                                     1);
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthAbandonedHistogram, 0);
+  histogram_tester_.ExpectUniqueSample(kSessionPromptCountHistogram, 1, 1);
+  histogram_tester_.ExpectUniqueSample(kSessionFirstPromptHistogram, true, 1);
+}
+
+// Tests that a session without prompts is classified as abandoned.
+TEST_F(GeminiSessionHandlerTest, TestAbandonedSessionWithoutPrompts) {
+  NSString* client_id = GetClientID();
+  [session_handler_ UIDidAppearWithClientID:client_id serverID:kTestServerID];
+
+  // Client enters listening state without reaching thinking.
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kListening
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+
+  task_environment_.FastForwardBy(kTestSessionDuration);
+  [session_handler_ UIDidDisappearWithClientID:client_id
+                                      serverID:kTestServerID];
+
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthWithPromptHistogram,
+                                     0);
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthAbandonedHistogram, 1);
+  histogram_tester_.ExpectUniqueSample(kSessionPromptCountHistogram, 0, 1);
+  histogram_tester_.ExpectUniqueSample(kSessionFirstPromptHistogram, false, 1);
+}
+
+// Tests that a session with both text and live prompts accumulates the prompt
+// count correctly and attributes the first prompt method to the initial chat
+// prompt.
+TEST_F(GeminiSessionHandlerTest, TestMixedChatAndLivePromptsInSession) {
+  NSString* client_id = GetClientID();
+  [session_handler_ UIDidAppearWithClientID:client_id serverID:kTestServerID];
+
+  // Send a text prompt first.
+  [session_handler_ didSendQueryWithInputType:gemini::InputType::kText
+                     isNanoBananaToolSelected:NO
+                          imagesAttachedCount:0
+                               longPressImage:NO
+                          pageContextAttached:NO];
+
+  histogram_tester_.ExpectUniqueSample(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kText, 1);
+  histogram_tester_.ExpectBucketCount(
+      kPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kText, 1);
+
+  // Live turn transitions to thinking.
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+
+  // First prompt submission method remains kText.
+  histogram_tester_.ExpectBucketCount(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 0);
+  // Prompt submission method now has both kText and kLivePrompt.
+  histogram_tester_.ExpectBucketCount(
+      kPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+
+  [session_handler_ UIDidDisappearWithClientID:client_id
+                                      serverID:kTestServerID];
+
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthWithPromptHistogram,
+                                     1);
+  histogram_tester_.ExpectTotalCount(kGeminiSessionLengthAbandonedHistogram, 0);
+  histogram_tester_.ExpectUniqueSample(kSessionPromptCountHistogram, 2, 1);
+  histogram_tester_.ExpectUniqueSample(kSessionFirstPromptHistogram, true, 1);
+}
+
+// Tests that tapping new chat resets the live processing status so subsequent
+// thinking transitions are treated as the new session's first prompt.
+TEST_F(GeminiSessionHandlerTest, TestNewChatResetsLiveProcessingStatus) {
+  NSString* client_id = GetClientID();
+  [session_handler_ UIDidAppearWithClientID:client_id serverID:kTestServerID];
+
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                      sessionID:client_id
+                 conversationID:kTestServerID];
+
+  histogram_tester_.ExpectBucketCount(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 1);
+
+  // Tap new chat button.
+  [session_handler_ didTapNewChatButtonWithSessionID:client_id
+                                      conversationID:@"new_conv"];
+
+  // Transition to thinking again in the new chat.
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                      sessionID:client_id
+                 conversationID:@"new_conv"];
+
+  histogram_tester_.ExpectBucketCount(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kLivePrompt, 2);
+
+  [session_handler_ UIDidDisappearWithClientID:client_id
+                                      serverID:kTestServerID];
+
+  histogram_tester_.ExpectUniqueSample(kSessionPromptCountHistogram, 1, 1);
+  histogram_tester_.ExpectUniqueSample(kSessionFirstPromptHistogram, true, 1);
 }

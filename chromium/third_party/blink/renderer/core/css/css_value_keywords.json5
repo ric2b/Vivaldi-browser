@@ -720,6 +720,8 @@
     // end
     "flex-start",
     "flex-end",
+    "flow-start",
+    "flow-end",
     // center
     "space-between",
     "space-around",
@@ -1663,6 +1665,7 @@
     // both
     "mandatory",
     "proximity",
+    "pair",
 
     // scroll-snap-align
     // none
@@ -1809,6 +1812,8 @@
     "numeric",
     "additive",
     "extends",
+    // symbols() function (https://drafts.csswg.org/css-counter-styles-3/#symbols-function)
+    "symbols",
     // Predefined counter styles that don't use the above systems
     "-internal-simp-chinese-informal",
     "-internal-simp-chinese-formal",
@@ -2008,8 +2013,9 @@
 
     // position-visibility
     // always
-    // TODO(crbug.com/332933527): Support anchors-valid.
-    // "anchors-valid",
+    // TODO(crbug.com/332933527): Support anchor-valid.
+    "anchor-valid",
+    "anchor-visible",
     "anchors-visible",
     "no-overflow",
 
@@ -2146,5 +2152,12 @@
     // ruby-overhang
     // "auto",
     "spaces",
+
+    // max-content-sizing
+    "shrink-to-fit",
+
+    // overscroll-container-type
+    // "none", "auto", "overlay" already exist above
+    "push",
   ],
 }

@@ -14,9 +14,15 @@
 #include "chrome/browser/ui/search_engines/edit_search_engine_controller.h"
 #include "chrome/browser/ui/search_engines/keyword_editor_controller.h"
 #include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
+#include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service_observer.h"
 
 class Profile;
+class TemplateURLService;
+
+namespace search_engines {
+class SearchEngineSettingsDataProvider;
+}
 
 namespace settings {
 
@@ -113,6 +119,13 @@ class SearchEnginesHandler : public SettingsPageUIHandler,
   std::unique_ptr<EditSearchEngineController> edit_controller_;
   base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
       scoped_url_service_observation_{this};
+
+  // Prepares the engine lists shown by this handler and owns the
+  // once-per-page-load settings telemetry.
+  // Note: Object lifetime is how we track the page load / sessions. So do not
+  // recreate it during the handler's lifetime.
+  std::unique_ptr<search_engines::SearchEngineSettingsDataProvider>
+      settings_data_provider_;
 
   bool has_recorded_hijacking_metric_ = false;
 };

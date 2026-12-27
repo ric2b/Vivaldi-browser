@@ -6,33 +6,29 @@
 
 #include "base/files/file_util.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "components/ad_blocker/content/index/adblock_rules_index.h"
 #include "components/ad_blocker/content/index/adblock_rules_index_builder.h"
 #include "components/ad_blocker/content/index/index_utils.h"
 #include "components/ad_blocker/core/utils.h"
-#include "components/ad_blocker/public/content/adblock_rule_service.h"
 #include "content/public/browser/browser_context.h"
-#include "third_party/re2/src/re2/re2.h"
 #include "vivaldi/components/ad_blocker/content/index/flat/adblock_rules_index_generated.h"
-#include "vivaldi/components/ad_blocker/content/index/flat/adblock_rules_list_generated.h"
 
 namespace adblock_filter {
 
 namespace {
 
-const base::FilePath::StringViewType kIndexFileName =
-    FILE_PATH_LITERAL("Index");
-
-constexpr int kMaxIndexReadFailAllowed = 10;
+constexpr int kMaxIndexReadFailAllowed = 3;
 
 enum class BufferType {
   kRulesList = 0,
   kIndex,
 };
 
-std::string GetRuleBufferFromFile(const base::FilePath& buffer_path,
-                                  BufferType buffer_type,
-                                  const std::string& checksum) {
+std::optional<std::string> GetRuleBufferFromFile(
+    const base::FilePath& buffer_path,
+    BufferType buffer_type,
+    const std::string& checksum) {
   std::string buffer_contents;
   base::ReadFileToString(buffer_path, &buffer_contents);
 
@@ -48,7 +44,7 @@ std::string GetRuleBufferFromFile(const base::FilePath& buffer_path,
 
   if (!base::StartsWith(buffer_contents, version_header,
                         base::CompareCase::SENSITIVE)) {
-    return std::string();
+    return std::nullopt;
   }
 
   // Strip the header from |buffer_contents|.
@@ -60,7 +56,7 @@ std::string GetRuleBufferFromFile(const base::FilePath& buffer_path,
 
   // Copy of the default values taken by the flatbuffers::Verifier constructor
   constexpr int kFlatBufferVerifierDefaultMaxDepth = 64;
-  constexpr int kFlatBufferVerifierDefaultMaxTables = 1000000;
+  constexpr int kFlatBufferVerifierDefaultMaxTables = 2000000;
 
   // Large indexes can go a bit above the default limit. Rising the limit by two
   // orders of magnitude for those should be safe
@@ -71,85 +67,58 @@ std::string GetRuleBufferFromFile(const base::FilePath& buffer_path,
       buffer_type == BufferType::kIndex ? kMaxTablesForIndex
                                         : kFlatBufferVerifierDefaultMaxTables);
   if (checksum != CalculateBufferChecksum(buffer))
-    return std::string();
+    return std::nullopt;
 
   switch (buffer_type) {
     case BufferType::kRulesList:
-      return flat::VerifyRulesListBuffer(verifier) ? buffer_contents
-                                                   : std::string();
+      return flat::VerifyRulesListBuffer(verifier)
+                 ? std::make_optional(buffer_contents)
+                 : std::nullopt;
     case BufferType::kIndex:
-      return flat::VerifyRulesIndexBuffer(verifier) ? buffer_contents
-                                                    : std::string();
+      return flat::VerifyRulesIndexBuffer(verifier)
+                 ? std::make_optional(buffer_contents)
+                 : std::nullopt;
   }
+}
+
+bool IsDisabledSource(const RuleSource& rule_source) {
+  return rule_source.GetEnabledForCategories().empty() ||
+         rule_source.GetReadResult() ==
+             RuleSource::ReadResult::kFileUnsupported;
 }
 }  // namespace
 
-RuleBufferHolder::RuleBufferHolder(uint32_t source_id,
-                                   std::string rule_buffer,
-                                   const std::string& checksum)
-    : source_id_(source_id),
-      rule_buffer_(std::move(rule_buffer)),
-      checksum_(checksum),
-      rules_list_(flat::GetRulesList(rule_buffer_.data())) {}
-
-RuleBufferHolder::~RuleBufferHolder() = default;
-
-const re2::RE2& RuleBufferHolder::GetRegexForPattern(
-    const flatbuffers::String* flat_string) const {
-  const auto& hit = regex_cache_.find(flat_string);
-  if (hit != regex_cache_.end()) {
-    return *hit->second;
-  }
-
-  auto regex = std::make_unique<re2::RE2>(flat_string->string_view());
-
-  // Invalid patterns would have been removed at parsing time
-  CHECK(regex->ok());
-
-  auto result = regex_cache_.try_emplace(flat_string, std::move(regex));
-  // Insertion should succeed. We just tested whether this element was presetm
-  CHECK(result.second);
-
-  return *result.first->second;
-}
-
 RulesIndexManager::RulesIndexManager(
     content::BrowserContext* context,
-    RuleManager* rule_manager,
-    RuleGroup group,
-    const std::string& index_checksum,
+    RuleManagerImpl* rule_manager,
+    std::optional<std::string> index_checksum,
     RulesIndexChangedCallback rules_index_change_callback,
     RulesIndexLoadedCallback rules_index_loaded_callback,
-    RulesBufferReadFailCallback rule_buffer_read_fail_callback,
     scoped_refptr<base::SequencedTaskRunner> file_task_runner)
-    : group_(group),
-      reload_in_progress_(!index_checksum.empty()),
-      rule_manager_(rule_manager),
-      rule_sources_(rule_manager->GetRuleSources(group)),
-      rules_list_folder_(context->GetPath()
-                             .Append(GetRulesFolderName())
-                             .Append(GetGroupFolderName(group_))),
+    : rule_manager_(rule_manager),
+      rules_list_folder_(context->GetPath().Append(GetAdBlockerFolderName())),
       rules_index_change_callback_(rules_index_change_callback),
       rules_index_loaded_callback_(rules_index_loaded_callback),
-      rule_buffer_read_fail_callback_(rule_buffer_read_fail_callback),
       file_task_runner_(file_task_runner) {
   rule_manager_->AddObserver(this);
 
-  for (const auto& [rule_source_id, rule_source] : rule_sources_) {
-    if (!rule_source.rules_list_checksum.empty()) {
-      ReadRules(rule_source);
+  for (const auto& [rule_source_id, rule_source] :
+       rule_manager->rule_sources()) {
+    if (!IsDisabledSource(rule_source)) {
+      HandleRuleSourceChange(rule_source);
     }
   }
 
-  if (index_checksum.empty()) {
+  if (!index_checksum) {
     // We don't have an index yet, or the last attempt to rebuild it failed.
     // Do one rebuild attempt now.
+    initial_load_done_ = true;
     RebuildIndex();
   } else {
     // Since we are using a sequenced task runner, by scheduling this read last,
     // it completes after all the sources read. By the same reasoning,
     // OnIndexRead will also be called after the last OnRulesRead call.
-    ReadIndex(index_checksum);
+    ReadIndex(std::move(*index_checksum));
   }
 }
 
@@ -161,182 +130,214 @@ void RulesIndexManager::Shutdown() {
   rules_index_change_callback_.Reset();
 }
 
-void RulesIndexManager::OnRuleSourceUpdated(
-    RuleGroup group,
-    const ActiveRuleSource& rule_source) {
-  if (group != group_ || rule_source.is_fetching)
-    return;
-
-  // If the last read of the source failed, either we won't have anything to
-  // read, or the rules won't have changed, so skip reading. `kFileUnsupported`
-  // results from a successful fetch with no valid rules.
-  if (rule_source.last_read_result == ReadResult::kSuccess ||
-      rule_source.last_read_result == ReadResult::kFileUnsupported) {
-    const auto& old_source = rule_sources_.find(rule_source.core.id());
-
-    if (old_source == rule_sources_.end() ||
-        rule_source.rules_list_checksum !=
-            old_source->second.rules_list_checksum)
-      ReadRules(rule_source);
-    // Make sure to drop the |old_source| iterator here sisnce we're about to
-    // change the map.
+bool RulesIndexManager::HasReadsInProgress() {
+  if (!initial_load_done_) {
+    return true;
   }
-
-  rule_sources_.insert_or_assign(rule_source.core.id(), rule_source);
+  for (const auto& [rule_source_id, rule_source_properties] :
+       rule_source_properties_) {
+    if (!rule_source_properties.on_read_callback.IsCancelled()) {
+      return true;
+    }
+  }
+  return false;
 }
 
-void RulesIndexManager::OnRuleSourceDeleted(uint32_t source_id,
-                                            RuleGroup group) {
-  if (group != group_)
-    return;
+void RulesIndexManager::OnRuleSourceUpdated(const RuleSource& rule_source) {
+  if (IsDisabledSource(rule_source)) {
+    // For the purpose of the index, a rule source that's fully disabled is the
+    // same as a removed one.
+    OnRuleSourceRemoved(rule_source.GetId());
 
-  // Keep any rules buffer around for the index currently in use, they'll be
-  // cleared once the new index is ready.
-  if (rules_buffers_.count(source_id) != 0) {
-    old_rules_buffers_.push_back(std::move(rules_buffers_[source_id]));
+    return;
   }
 
-  rule_sources_.erase(source_id);
-  rules_buffers_.erase(source_id);
+  if (rule_source.IsFetching())
+    return;
+
+  HandleRuleSourceChange(rule_manager_->rule_sources().at(rule_source.GetId()));
+}
+
+void RulesIndexManager::OnRuleSourceRemoved(uint32_t source_id) {
+  if (!rule_source_properties_.contains(source_id)) {
+    return;
+  }
+  rule_source_properties_.erase(source_id);
+
+  index_read_fail_count_ = 0;
 
   RebuildIndex();
 }
 
-void RulesIndexManager::ReadRules(const ActiveRuleSource& rule_source) {
-  if (rule_source.last_read_result == ReadResult::kFileUnsupported) {
-    // We know there is no valid rules here. No point in trying.
-    // Keep any rules buffer around for the index currently in use, they'll be
-    // cleared once the new index is ready.
-    if (rules_buffers_.count(rule_source.core.id()) != 0) {
-      old_rules_buffers_.push_back(
-          std::move(rules_buffers_[rule_source.core.id()]));
-      rules_buffers_.erase(rule_source.core.id());
-      RebuildIndex();
-    }
+void RulesIndexManager::HandleRuleSourceChange(
+    const RuleSourceImpl& rule_source) {
+  if (!rule_source.checksum()) {
+    // If the source was added, it had a checksum before, and it's not expected
+    // that it would lose it without being explicitly removed.
+    CHECK(!rule_source_properties_.contains(rule_source.GetId()));
     return;
   }
 
-  CHECK(!rule_source.rules_list_checksum.empty());
+  index_read_fail_count_ = 0;
+
+  CHECK(rule_source.checksum() && !IsDisabledSource(rule_source));
+  RuleSourceProperties& properties =
+      rule_source_properties_.try_emplace(rule_source.GetId()).first->second;
+  bool should_read = properties.last_seen_checksum != *rule_source.checksum();
+  bool should_rebuild =
+      properties.last_seen_categories != rule_source.GetEnabledForCategories();
+
+  properties.last_seen_checksum = *rule_source.checksum();
+  properties.last_seen_categories = rule_source.GetEnabledForCategories();
+
+  if (!should_read && !should_rebuild) {
+    return;
+  }
+
+  if (!should_read) {
+    RebuildIndex();
+    return;
+  }
+
+  properties.on_read_callback.Reset(base::BindOnce(
+      &RulesIndexManager::OnRulesRead, weak_factory_.GetWeakPtr(),
+      rule_source.GetId(), *rule_source.checksum()));
 
   file_task_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&GetRuleBufferFromFile,
                      rules_list_folder_.AppendASCII(
-                         base::NumberToString(rule_source.core.id())),
-                     BufferType::kRulesList, rule_source.rules_list_checksum),
-      base::BindOnce(&RulesIndexManager::OnRulesRead,
-                     weak_factory_.GetWeakPtr(), rule_source.core.id(),
-                     rule_source.rules_list_checksum));
+                         base::NumberToString(rule_source.GetId())),
+                     BufferType::kRulesList, *rule_source.checksum()),
+      properties.on_read_callback.callback());
 }
 
 void RulesIndexManager::OnRulesRead(uint32_t source_id,
                                     const std::string& checksum,
-                                    std::string rules_buffer) {
-  const auto& rule_source = rule_sources_.find(source_id);
+                                    std::optional<std::string> rules_buffer) {
+  // This callback would not have run if the properties had been removed
+  RuleSourceProperties& rule_source_properties =
+      rule_source_properties_.at(source_id);
 
-  if (rule_source == rule_sources_.end()) {
-    // The rule source was removed while we were fetching its buffer.
-    return;
-  }
+  // This callback should have been cancelled otherwise
+  CHECK(rule_source_properties.last_seen_checksum == checksum);
 
-  if (rule_source->second.rules_list_checksum != checksum) {
-    // The rule source was modified while we were fetching its buffer.
-    return;
-  }
-
-  if (rules_buffer.empty()) {
+  if (!rules_buffer) {
+    // Stop tracking it until it's been recompiled.
+    rule_source_properties_.erase(source_id);
     // If we had a rules buffer for this source already, keep it for now.
-    rule_buffer_read_fail_callback_.Run(group_, source_id);
+    rule_manager_->OnCompiledRulesReadFailed(source_id);
     return;
   }
 
-  // Keep any rules buffer around for the index currently in use, they'll be
-  // cleared once the new index is ready.
-  if (rules_buffers_.count(source_id) != 0) {
-    old_rules_buffers_.push_back(std::move(rules_buffers_[source_id]));
-  }
-
-  rules_buffers_[source_id] = std::make_unique<RuleBufferHolder>(
-      source_id, std::move(rules_buffer), checksum);
+  rule_source_properties.rules_buffer = base::MakeRefCounted<RuleBufferHolder>(
+      source_id, std::move(*rules_buffer), checksum);
 
   RebuildIndex();
 }
 
-void RulesIndexManager::OnIndexRead(std::string index_buffer) {
-  reload_in_progress_ = false;
-
-  std::unique_ptr<RulesIndex> new_index;
-  bool uses_all_buffers = false;
-  if (!index_buffer.empty()) {
-    RulesIndex::RulesBufferMap index_rules_buffer;
-    for (const auto& buffer : rules_buffers_) {
-      index_rules_buffer.insert({buffer.first, *buffer.second});
-    }
-    new_index = RulesIndex::CreateInstance(
-        index_rules_buffer, std::move(index_buffer), &uses_all_buffers);
+RulesIndex::IndexRulesSources RulesIndexManager::MakeIndexSources() const {
+  RulesIndex::IndexRulesSources index_rule_sources;
+  for (const auto& [rule_source_id, rule_source_properties] :
+       rule_source_properties_) {
+    index_rule_sources[rule_source_id] = {
+        .rules_buffer = rule_source_properties.rules_buffer,
+        .enabled_for_categories = rule_source_properties.last_seen_categories};
   }
 
+  return index_rule_sources;
+}
+
+void RulesIndexManager::OnIndexRead(std::optional<std::string> index_buffer) {
+  initial_load_done_ = true;
+  std::optional<RulesIndex> new_index;
+  if (index_buffer) {
+    new_index = RulesIndex::CreateInstance(MakeIndexSources(),
+                                           std::move(*index_buffer));
+  }
+
+  // Note: The index ignores any rule sources that were provided in
+  // index_rule_sources, but not used by the index. They are a sign that new
+  // sources were added while the index was being read, but those sources
+  // themselves have not completed reading. They will cause an index rebuild
+  // soon enoug.
+
   if (!new_index) {
-    // Some sources changed while rebuilding or reloading or the index was
-    // corrupted. Rebuild it.
-    if (++index_read_fail_count_ < kMaxIndexReadFailAllowed)
+    // If some rule sources changed while we read the index, they will trigger a
+    // rebuild when ready. Otherwise the index was presumably corrupted. Try
+    // rebuilding it up to three times.
+    if (!HasReadsInProgress() &&
+        ++index_read_fail_count_ < kMaxIndexReadFailAllowed) {
       RebuildIndex();
+    }
     return;
   }
 
   index_read_fail_count_ = 0;
 
   rules_index_.swap(new_index);
-  old_rules_buffers_.clear();
 
   if (rules_index_loaded_callback_) {
     rules_index_loaded_callback_.Run();
   }
-
-  if (!uses_all_buffers) {
-    // The index we loaded doesn't reference all our rule buffers. This
-    // means several reads have completed since the last rebuild.
-    // We should build a new index while we use the one we just set up.
-    RebuildIndex();
-  }
 }
 
 void RulesIndexManager::RebuildIndex() {
-  if (reload_in_progress_) {
-    // A reload is already in progress. Unless this is the initial loading, it
-    // is likely going to fail initializing the new index because the source
-    // checksums aren't matching anymore. We could save some time and not wait
-    // for that failure, at the expense of more complex code.
+  if (HasReadsInProgress()) {
+    // We have some rule sources still being read, so bail out for now. A
+    // rebuild will be tried again whenever a source finishes reading.
     return;
   }
 
-  BuildAndSaveIndex(rules_buffers_, file_task_runner_.get(),
-                    rules_list_folder_.Append(kIndexFileName),
-                    base::BindOnce(&RulesIndexManager::ReadIndex,
-                                   weak_factory_.GetWeakPtr()));
-  reload_in_progress_ = true;
+  on_index_read_.Cancel();
+
+  if (is_rebuilding_) {
+    // Avoid queing a rebuild on the task runner while we wait for the previous
+    // one. Instead, just note that a new rebuild must be queued when the
+    // previous one completes. This avoids a situation where multiple state
+    // changes in quick succession each queue a rebuild on the task runner,
+    // causing them to accumulate.
+    rebuild_pending_ = true;
+    return;
+  }
+  is_rebuilding_ = true;
+
+  file_task_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(&BuildAndSaveIndex, MakeIndexSources(),
+                     rules_list_folder_.Append(kIndexFileName)),
+      base::BindOnce(&RulesIndexManager::ReadIndex,
+                     weak_factory_.GetWeakPtr()));
 }
 
-void RulesIndexManager::ReadIndex(const std::string& checksum) {
-  index_checksum_ = checksum;
+void RulesIndexManager::ReadIndex(std::optional<std::string> checksum) {
+  is_rebuilding_ = false;
+  if (rebuild_pending_) {
+    rebuild_pending_ = false;
+    RebuildIndex();
+    return;
+  }
+
+  index_checksum_ = std::move(checksum);
   if (rules_index_change_callback_) {
     rules_index_change_callback_.Run();
   }
 
-  if (checksum.empty()) {
+  if (!index_checksum_) {
     // Saving failed. This can only happen if writing to the file failed, so
     // it's unlikely that just retrying will solve the issue, so we just abort
     // here.
-    reload_in_progress_ = false;
     return;
   }
+
+  on_index_read_.Reset(base::BindOnce(&RulesIndexManager::OnIndexRead,
+                                      weak_factory_.GetWeakPtr()));
   file_task_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&GetRuleBufferFromFile,
                      rules_list_folder_.Append(kIndexFileName),
-                     BufferType::kIndex, index_checksum_),
-      base::BindOnce(&RulesIndexManager::OnIndexRead,
-                     weak_factory_.GetWeakPtr()));
+                     BufferType::kIndex, *index_checksum_),
+      on_index_read_.callback());
 }
 
 }  // namespace adblock_filter

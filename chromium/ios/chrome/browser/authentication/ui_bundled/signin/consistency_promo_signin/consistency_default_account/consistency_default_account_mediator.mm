@@ -6,8 +6,11 @@
 
 #import <UIKit/UIKit.h>
 
+#import <optional>
+
 #import "base/check.h"
 #import "base/memory/raw_ptr.h"
+#import "components/signin/core/browser/account_preview_data_service.h"
 #import "components/signin/public/base/signin_metrics.h"
 #import "components/signin/public/base/signin_switches.h"
 #import "components/signin/public/identity_manager/objc/identity_manager_observer_bridge.h"
@@ -174,6 +177,12 @@ NSString* GetPromoLabelString(
     case signin_metrics::AccessPoint::kDeepLinkDefault:
     case signin_metrics::AccessPoint::kAgeMismatchSignout:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       // Nothing prevents instantiating ConsistencyDefaultAccountViewController
       // with an arbitrary entry point, API-wise. In doubt, no label is a good,
       // generic default that fits all entry points.
@@ -197,16 +206,20 @@ NSString* GetPromoLabelString(
 @implementation ConsistencyDefaultAccountMediator {
   raw_ptr<signin::IdentityManager> _identityManager;
   raw_ptr<ChromeAccountManagerService> _accountManagerService;
+  raw_ptr<signin::AccountPreviewDataService> _accountPreviewDataService;
   // Used to customize content on screen.
   SigninContextStyle _contextStyle;
 }
 
 - (instancetype)
-    initWithIdentityManager:(signin::IdentityManager*)identityManager
-      accountManagerService:(ChromeAccountManagerService*)accountManagerService
-                syncService:(syncer::SyncService*)syncService
-               contextStyle:(SigninContextStyle)contextStyle
-                accessPoint:(signin_metrics::AccessPoint)accessPoint {
+      initWithIdentityManager:(signin::IdentityManager*)identityManager
+        accountManagerService:
+            (ChromeAccountManagerService*)accountManagerService
+    accountPreviewDataService:
+        (signin::AccountPreviewDataService*)accountPreviewDataService
+                  syncService:(syncer::SyncService*)syncService
+                 contextStyle:(SigninContextStyle)contextStyle
+                  accessPoint:(signin_metrics::AccessPoint)accessPoint {
   if ((self = [super init])) {
     CHECK(identityManager);
     CHECK(accountManagerService);
@@ -214,6 +227,7 @@ NSString* GetPromoLabelString(
 
     _identityManager = identityManager;
     _accountManagerService = accountManagerService;
+    _accountPreviewDataService = accountPreviewDataService;
     _syncService = syncService;
     _contextStyle = contextStyle;
     _accessPoint = accessPoint;
@@ -236,6 +250,7 @@ NSString* GetPromoLabelString(
 - (void)disconnect {
   _identityManager = nullptr;
   _accountManagerService = nullptr;
+  _accountPreviewDataService = nullptr;
   _syncService = nullptr;
   _identityManagerObserver.reset();
 }
@@ -296,12 +311,29 @@ NSString* GetPromoLabelString(
 #pragma mark - Private
 
 // Selects the default identity to be either:
-// * the device default identity if any,
+// * the preferred account from _accountPreviewDataService,
+// * otherwise the device default identity if any,
 // * otherwise nil.
 // Also updates the UI accordingly.
 - (void)selectDefaultIdentity {
   if (!_identityManager || !_accountManagerService) {
     return;
+  }
+
+  if (_accountPreviewDataService &&
+      base::FeatureList::IsEnabled(
+          switches::kEnableAccountPreviewPreferredAccount)) {
+    if (std::optional<
+            signin::AccountPreviewDataService::AccountPreviewPreference>
+            preference =
+                _accountPreviewDataService->GetPreferredAccountForPromo()) {
+      id<SystemIdentity> identity =
+          _accountManagerService->GetIdentityWithGaiaID(preference->gaia_id);
+      if (identity) {
+        self.selectedIdentity = identity;
+        return;
+      }
+    }
   }
 
   // Here, default identity may be nil.
@@ -321,7 +353,7 @@ NSString* GetPromoLabelString(
   UIImage* avatar =
       GetApplicationContext()->GetIdentityAvatarProvider()->GetIdentityAvatar(
           selectedIdentity, IdentityAvatarSize::TableViewIcon);
-  CHECK(self.selectedIdentity, base::NotFatalUntil::M147);
+  CHECK(self.selectedIdentity);
   BOOL isManaged = [self isIdentityKnownToBeManaged:selectedIdentity];
   [self.consumer showDefaultAccountWithFullName:selectedIdentity.userFullName
                                       givenName:selectedIdentity.userGivenName
@@ -343,7 +375,7 @@ NSString* GetPromoLabelString(
 // called asynchronously when the management status if retrieved and the
 // identity is managed.
 - (BOOL)isIdentityKnownToBeManaged:(id<SystemIdentity>)identity {
-  CHECK(identity, base::NotFatalUntil::M147);
+  CHECK(identity);
   if (std::optional<BOOL> managed = IsIdentityManaged(identity);
       managed.has_value()) {
     return managed.value();
@@ -371,7 +403,7 @@ NSString* GetPromoLabelString(
 
 - (void)extendedAccountInfoDidUpdate:(const AccountInfo&)info {
   id<SystemIdentity> identity =
-      _accountManagerService->GetIdentityOnDeviceWithGaiaID(info.gaia);
+      _accountManagerService->GetIdentityOnDeviceWithGaiaID(info.GetGaiaId());
   [self handleIdentityUpdated:identity];
 }
 @end

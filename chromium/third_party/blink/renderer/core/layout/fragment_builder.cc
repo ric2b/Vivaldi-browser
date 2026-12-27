@@ -5,20 +5,29 @@
 #include "third_party/blink/renderer/core/layout/fragment_builder.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "base/numerics/safe_conversions.h"
+#include "base/types/optional_util.h"
+#include "cc/input/scroll_snap_data.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-shared.h"
 #include "third_party/blink/renderer/core/animation/animation_trigger.h"
 #include "third_party/blink/renderer/core/display_lock/display_lock_utilities.h"
 #include "third_party/blink/renderer/core/dom/column_pseudo_element.h"
+#include "third_party/blink/renderer/core/dom/layout_tree_builder_traversal.h"
 #include "third_party/blink/renderer/core/layout/block_layout_algorithm_utils.h"
 #include "third_party/blink/renderer/core/layout/fragmentation_utils.h"
+#include "third_party/blink/renderer/core/layout/geometry/axis.h"
 #include "third_party/blink/renderer/core/layout/physical_box_fragment.h"
 #include "third_party/blink/renderer/core/layout/physical_fragment.h"
+#include "third_party/blink/renderer/core/layout/snap_area.h"
 #include "third_party/blink/renderer/core/layout/split_axis_item.h"
 #include "third_party/blink/renderer/core/layout/transform_utils.h"
 #include "third_party/blink/renderer/core/style/computed_style_base_constants.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+#include "third_party/blink/renderer/platform/text/writing_direction_mode.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
+#include "third_party/blink/renderer/platform/wtf/vector.h"
 
 namespace blink {
 
@@ -29,6 +38,52 @@ bool IsInlineContainerForNode(const BlockNode& node,
   return inline_container &&
          inline_container->CanContainOutOfFlowPositionedElement(
              node.Style().GetPosition());
+}
+
+std::pair<PhysicalAxes, PhysicalAxes> PartitionAxes(PhysicalAxes container_axes,
+                                                    PhysicalAxes target_axes) {
+  PhysicalAxes consumed = container_axes & target_axes;
+  PhysicalAxes pending = target_axes ^ consumed;
+  return {consumed, pending};
+}
+
+PhysicalAxes GetScrollSnapAlignAxes(const cc::ScrollSnapAlign& align,
+                                    WritingDirectionMode writing_direction) {
+  bool is_horizontal = writing_direction.IsHorizontal();
+  PhysicalAxes axes = kPhysicalAxesNone;
+  if (align.alignment_block != cc::SnapAlignment::kNone) {
+    axes |= is_horizontal ? kPhysicalAxesVertical : kPhysicalAxesHorizontal;
+  }
+  if (align.alignment_inline != cc::SnapAlignment::kNone) {
+    axes |= is_horizontal ? kPhysicalAxesHorizontal : kPhysicalAxesVertical;
+  }
+  return axes;
+}
+
+PhysicalAxes GetSnapAxesForPropagatedSnapAreas(
+    const cc::ScrollSnapType& snap_type,
+    WritingDirectionMode writing_direction) {
+  if (snap_type.is_none) {
+    return kPhysicalAxesNone;
+  }
+  bool is_horizontal = writing_direction.IsHorizontal();
+  switch (snap_type.axis) {
+    case cc::SnapAxis::kBoth:
+      return kPhysicalAxesBoth;
+    case cc::SnapAxis::kX:
+      return kPhysicalAxesHorizontal;
+    case cc::SnapAxis::kY:
+      return kPhysicalAxesVertical;
+    case cc::SnapAxis::kInline:
+      return is_horizontal ? kPhysicalAxesHorizontal : kPhysicalAxesVertical;
+    case cc::SnapAxis::kBlock:
+      return is_horizontal ? kPhysicalAxesVertical : kPhysicalAxesHorizontal;
+    case cc::SnapAxis::kPair:
+      // A propagated snap area only provides a single axis (the other having
+      // been consumed by a descendant container), so it cannot satisfy the
+      // simultaneous 2D constraint required by 2D paired snapping.
+      return kPhysicalAxesNone;
+  }
 }
 
 }  // namespace
@@ -130,76 +185,138 @@ FragmentBuilder::EnsureStickyDescendants() {
 
 void FragmentBuilder::PropagateStickyDescendants(
     const PhysicalFragment& child) {
+  const bool has_sticky_position = child.HasStickyConstrainedPosition();
+  const auto& sticky_descendants = child.StickyDescendants();
+
+  // GetOverflowScrollAxes() is only used below when `child` itself is
+  // sticky-positioned or has sticky descendants pending propagation; skip it
+  // (a checked downcast plus a scrollable-area lookup) otherwise, mirroring
+  // the cheap-check-before-expensive-work gating already done for e.g.
+  // block-fragmentation propagation above.
+  if (!has_sticky_position && sticky_descendants.empty()) {
+    return;
+  }
+
   const PhysicalAxes scrollable_axes = GetOverflowScrollAxes();
 
-  if (child.HasStickyConstrainedPosition()) {
+  bool single_axis_scroller_position_sticky = false;
+
+  if (has_sticky_position) {
     const PhysicalAxes axes =
         LayoutBoxModelObject::StickyConstrainedAxes(child.Style());
-    const PhysicalAxes consumed = scrollable_axes & axes;
-    const PhysicalAxes pending = axes ^ consumed;
+    // Sticky descendant continues propagation to ancestor through this
+    // single-axis scroll container.
+    const auto [consumed, pending] = PartitionAxes(scrollable_axes, axes);
+    if (scrollable_axes && pending) {
+      single_axis_scroller_position_sticky = true;
+    }
 
     EnsureStickyDescendants().emplace_back(
         To<LayoutBoxModelObject>(child.GetMutableLayoutObject()), consumed,
         pending);
   }
 
-  for (const auto& item : child.StickyDescendants()) {
+  for (const auto& item : sticky_descendants) {
     if (auto* pending_obj = item.GetIfPending()) {
-      const PhysicalAxes consumed = scrollable_axes & item.PendingAxes();
-      const PhysicalAxes pending = item.PendingAxes() ^ consumed;
+      const auto [consumed, pending] =
+          PartitionAxes(scrollable_axes, item.PendingAxes());
+      if (scrollable_axes && pending) {
+        single_axis_scroller_position_sticky = true;
+      }
 
       EnsureStickyDescendants().emplace_back(pending_obj, consumed, pending);
     }
   }
+
+  if (single_axis_scroller_position_sticky) {
+    child.GetDocument().CountUse(WebFeature::kSingleAxisScrollerPositionSticky);
+  }
 }
 
-GCedHeapVector<Member<Element>>& FragmentBuilder::EnsureSnapAreas() {
+GCedHeapVector<SnapArea>& FragmentBuilder::EnsureSnapAreas() {
   if (!snap_areas_) {
-    snap_areas_ = MakeGarbageCollected<GCedHeapVector<Member<Element>>>();
+    snap_areas_ = MakeGarbageCollected<GCedHeapVector<SnapArea>>();
   }
   return *snap_areas_;
 }
 
 void FragmentBuilder::PropagateSnapAreas(const PhysicalFragment& child) {
-  auto get_insertion_pos = [&](Element* snap_area) {
+  auto get_insertion_pos = [&](Element* new_snap_area) {
     auto& snap_areas = EnsureSnapAreas();
     // TODO(crbug.com/365680822): ::column pseudo-elements don't have layout
     // objects, and how snap areas established by them should be sorted,
     // relatively to real elements, is undefined.
-    const LayoutBox* new_box = snap_area->GetLayoutBox();
+    const LayoutBox* new_box = new_snap_area->GetLayoutBox();
     if (!new_box) {
       return snap_areas.size();
     }
-    // Ensure that snap areas are added in DOM order.
+    // Ensure that snap areas are added in flat tree order.
     for (wtf_size_t i = snap_areas.size(); i >= 1; i--) {
-      const LayoutBox* existing_box = snap_areas.at(i - 1)->GetLayoutBox();
-      if (existing_box && existing_box->IsBeforeInPreOrder(*new_box)) {
+      const Element* existing_snap_area = snap_areas.at(i - 1).GetElement();
+      if (LayoutTreeBuilderTraversal::ComparePreorderTreePosition(
+              *existing_snap_area, *new_snap_area) < 0) {
         return i;
       }
     }
     return 0u;
   };
+
+  HeapVector<SnapArea> resolved_child_snap_areas;
+  std::optional<wtf_size_t> child_snap_area_index;
   if (child.IsSnapArea()) {
     // Insert a new snap area *once* per node, when at the last fragment
     // (i.e. when there's no outgoing break token).
     if (!To<PhysicalBoxFragment>(child).GetBreakToken()) {
-      auto* snap_area = To<Element>(child.GetLayoutObject()->GetNode());
-      EnsureSnapAreas().insert(get_insertion_pos(snap_area), snap_area);
+      Element* child_snap_area =
+          To<Element>(child.GetLayoutObject()->GetNode());
+      child_snap_area_index = resolved_child_snap_areas.size();
+      resolved_child_snap_areas.push_back(
+          ResolveSnapArea(SnapArea(child_snap_area), 0));
     }
   }
 
-  if (const auto* child_snap_areas = child.PropagatedSnapAreas()) {
-    EnsureSnapAreas().InsertVector(get_insertion_pos(child_snap_areas->at(0)),
-                                   *child_snap_areas);
+  // For each child snap area, record the nearest ancestor that remains in the
+  // propagated list. This bypasses an ancestor fully consumed by an inner snap
+  // container while preserving the ancestry chain for pending descendants.
+  Vector<std::optional<wtf_size_t>> propagated_snap_area_indices;
+  propagated_snap_area_indices.ReserveInitialCapacity(child.SnapAreas().size());
+  for (wtf_size_t i = 0; i < child.SnapAreas().size(); ++i) {
+    const SnapArea& item = child.SnapAreas()[i];
+    std::optional<wtf_size_t> parent_index = child_snap_area_index;
+    const wtf_size_t parent_offset = item.ParentSnapAreaOffset();
+    if (parent_offset) {
+      CHECK_LE(parent_offset, i);
+      parent_index = propagated_snap_area_indices[i - parent_offset];
+    }
+
+    if (item.IsPending()) {
+      const wtf_size_t item_index = resolved_child_snap_areas.size();
+      wtf_size_t resolved_parent_offset = 0;
+      if (parent_index) {
+        DCHECK_LT(*parent_index, item_index);
+        resolved_parent_offset = item_index - *parent_index;
+      }
+      resolved_child_snap_areas.push_back(
+          ResolveSnapArea(item, resolved_parent_offset));
+      propagated_snap_area_indices.push_back(item_index);
+    } else {
+      propagated_snap_area_indices.push_back(parent_index);
+    }
   }
 
-  if (child.IsSnapArea() && child.PropagatedSnapAreas()) {
+  if (!resolved_child_snap_areas.empty()) {
+    EnsureSnapAreas().InsertVector(
+        get_insertion_pos(resolved_child_snap_areas.front().GetElement()),
+        resolved_child_snap_areas);
+  }
+
+  if (child.IsSnapArea() && child.HasPendingSnapAreas()) {
     child.GetDocument().CountUse(WebFeature::kScrollSnapNestedSnapAreas);
   }
 }
 
 void FragmentBuilder::AddSnapAreaForColumn(ColumnPseudoElement* column_pseudo) {
-  EnsureSnapAreas().push_back(column_pseudo);
+  EnsureSnapAreas().push_back(ResolveSnapArea(SnapArea(column_pseudo), 0));
 }
 
 void FragmentBuilder::PropagateChildAnchors(const PhysicalFragment& child,
@@ -350,6 +467,64 @@ PhysicalAxes FragmentBuilder::GetOverflowScrollAxes() const {
     }
   }
   return kPhysicalAxesNone;
+}
+
+PhysicalAxes FragmentBuilder::GetScrollSnapAxes() const {
+  PhysicalAxes overflow_scroll_axes = GetOverflowScrollAxes();
+
+  // If the flag is enabled, a single-axis scroll container will consume only
+  // one axis and propagate the other to its parent.
+  if (RuntimeEnabledFeatures::
+          SingleAxisScrollContainersForScrollSnapEnabled()) {
+    return overflow_scroll_axes;
+  }
+  // If the flag is disabled, this fragment should either consume both axes if
+  // it is a scroll container, or neither otherwise.
+  return overflow_scroll_axes == kPhysicalAxesNone ? kPhysicalAxesNone
+                                                   : kPhysicalAxesBoth;
+}
+
+SnapArea FragmentBuilder::ResolveSnapArea(
+    const SnapArea& snap_area,
+    wtf_size_t parent_snap_area_offset) const {
+  PhysicalAxes scroll_snap_axes = GetScrollSnapAxes();
+  std::optional<WritingDirectionMode> writing_direction_mode =
+      snap_area.ContainerWritingDirectionMode();
+  PhysicalAxes consumed_axes = kPhysicalAxesNone;
+  PhysicalAxes pending_axes = kPhysicalAxesNone;
+  if (snap_area.Resolved()) {
+    consumed_axes = snap_area.ConsumedAxes();
+    pending_axes = snap_area.PendingAxes();
+  }
+
+  if (scroll_snap_axes != kPhysicalAxesNone) {
+    if (!snap_area.Resolved()) {
+      // This is the nearest ancestor scroll container. Resolve the snap area's
+      // logical axes using this container's writing direction mode.
+      writing_direction_mode = GetWritingDirection();
+      pending_axes = GetScrollSnapAlignAxes(
+          snap_area.GetElement()->ComputedStyleRef().GetScrollSnapAlign(),
+          *writing_direction_mode);
+    }
+    const auto [consumed, pending] =
+        PartitionAxes(scroll_snap_axes, pending_axes);
+    consumed_axes = consumed;
+    pending_axes = pending;
+    if (snap_area.Resolved()) {
+      PhysicalAxes snap_type_axes = GetSnapAxesForPropagatedSnapAreas(
+          Style().GetScrollSnapType(), GetWritingDirection());
+      if ((consumed & snap_type_axes) != kPhysicalAxesNone) {
+        // Count when an ancestor scroll container consumes a snap axis
+        // propagated from a descendant scroll container and can snap in that
+        // axis.
+        snap_area.GetElement()->GetDocument().CountUse(
+            WebFeature::kSingleAxisScrollerPropagateSnapAxis);
+      }
+    }
+  }
+
+  return {snap_area.GetElement(), consumed_axes, pending_axes,
+          writing_direction_mode, parent_snap_area_offset};
 }
 
 // Propagate data in |child| to this fragment. The |child| will then be added as
@@ -611,8 +786,21 @@ void FragmentBuilder::SwapOutOfFlowPositionedCandidates(
     HeapVector<LogicalOofPositionedNode>* candidates) {
   DCHECK(candidates->empty());
   if (oof_candidates_may_have_anchors_) {
-    auto compare = [](const LogicalOofPositionedNode& a,
-                      const LogicalOofPositionedNode& b) -> bool {
+    // IsBeforeInPreOrder needs to compare the (index) position of children,
+    // however the children are stored in a linked list. Due to this each call
+    // to IsBeforeInPreOrder is O(N) where N is the number of children.
+    //
+    // When we have a sufficiently large list to sort use an index cache which
+    // brings IsBeforeInPreOrder down to O(1)-ish.
+    //
+    // This prevents a worst case time complexity of O(N*N*logN).
+    constexpr wtf_size_t kIndexCacheMinSize = 32u;
+    std::optional<LayoutObject::IndexCache> index_cache;
+    if (oof_positioned_candidates_.size() > kIndexCacheMinSize) {
+      index_cache.emplace();
+    }
+    auto compare = [&index_cache](const LogicalOofPositionedNode& a,
+                                  const LogicalOofPositionedNode& b) -> bool {
       // Positioned elements with the deepest inline containing-block
       // should have layout performed first.
       const LayoutInline* a_inline = a.InlineContainer();
@@ -628,11 +816,19 @@ void FragmentBuilder::SwapOutOfFlowPositionedCandidates(
         }
       }
       return a.Node().GetLayoutBox()->IsBeforeInPreOrder(
-          *b.Node().GetLayoutBox());
+          *b.Node().GetLayoutBox(), base::OptionalToPtr(index_cache));
     };
     std::sort(oof_positioned_candidates_.begin(),
               oof_positioned_candidates_.end(), compare);
     oof_candidates_may_have_anchors_ = false;
+
+    // To prevent floating garbage eagerly clear the maps in the index cache.
+    if (index_cache) {
+      for (auto& map : index_cache->Values()) {
+        map->clear();
+      }
+      index_cache->clear();
+    }
   }
   std::swap(oof_positioned_candidates_, *candidates);
 }
@@ -711,25 +907,25 @@ void FragmentBuilder::TransferOutOfFlowCandidates(
 
 void FragmentBuilder::MoveOutOfFlowDescendantCandidatesToDescendants() {
   DCHECK(oof_positioned_descendants_.empty());
-  std::swap(oof_positioned_candidates_, oof_positioned_descendants_);
 
-  const auto* layout_inline = DynamicTo<LayoutInline>(layout_object_);
-  if (!layout_inline) {
-    return;
-  }
-
-  for (LogicalOofPositionedNode& candidate : oof_positioned_descendants_) {
-    // If we are inside the inline algorithm, (and creating a fragment for a
-    // <span> or similar), we may add a child (e.g. an atomic-inline) which has
-    // OOF descandants.
-    //
-    // This checks if the object creating this box will be the container for
-    // the given descendant.
-    if (!candidate.InlineContainer() &&
-        IsInlineContainerForNode(candidate.Node(), layout_inline)) {
-      candidate.SetInlineContainer(layout_inline);
+  // If we are inside the inline algorithm, (and creating a fragment for a
+  // <span> or similar), we may add a child (e.g. an atomic-inline) which has
+  // OOF descandants.
+  //
+  // This checks if the object creating this box will be the container for the
+  // given descendant.
+  if (const auto* layout_inline = DynamicTo<LayoutInline>(layout_object_)) {
+    if (layout_inline->CanContainAbsolutePositionObjects()) {
+      for (LogicalOofPositionedNode& candidate : oof_positioned_candidates_) {
+        if (!candidate.InlineContainer() &&
+            IsInlineContainerForNode(candidate.Node(), layout_inline)) {
+          candidate.SetInlineContainer(layout_inline);
+        }
+      }
     }
   }
+
+  std::swap(oof_positioned_candidates_, oof_positioned_descendants_);
 }
 
 LayoutUnit FragmentBuilder::BlockOffsetAdjustmentForFragmentainer(
@@ -1172,14 +1368,13 @@ const LayoutResult* FragmentBuilder::Abort(LayoutResult::EStatus status) {
 
 String FragmentBuilder::ToString() const {
   StringBuilder builder;
-  builder.AppendFormat("FragmentBuilder %.2fx%.2f, Children %u\n",
-                       InlineSize().ToFloat(), BlockSize().ToFloat(),
-                       children_.size());
+  FormatTo(builder, "FragmentBuilder {:.2f}x{:.2f}, Children {}\n",
+           InlineSize().ToFloat(), BlockSize().ToFloat(), children_.size());
   for (auto& child : children_) {
     builder.Append(child.fragment->DumpFragmentTree(
         PhysicalFragment::DumpAll & ~PhysicalFragment::DumpHeaderText));
   }
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 #endif

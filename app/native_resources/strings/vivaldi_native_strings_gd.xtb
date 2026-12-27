@@ -37,7 +37,6 @@
 <translation id="2141974047387702305">Thachair mearachd fhad ’s a bha sinn a’ luchdadh a-nuas faidhlichean an ùrachaidh. Thoir sùil air a’ cheangal agad ris an eadar-lìn is feuch ris a-rithist an ceann greis.</translation>
 <translation id="2226825946708954262">⚠ Lean air adhart le call dàta</translation>
 <translation id="2339641773402824483">A’ toirt sùil airson ùrachaidhean…</translation>
-<translation id="2429571091666452569">On liosta:</translation>
 <translation id="2441056087170876076">Uilebheist 2</translation>
 <translation id="2443880093901730341">Cha b’ urrainn dhuinn faidhle stòr-dàta na h-eachdraidh a cheasnachadh</translation>
 <translation id="2444387452209867610">Cuir nòta a-steach</translation>
@@ -64,7 +63,6 @@
 <translation id="3259769196742189631">Dearbh</translation>
 <translation id="3291915639428159043">Fèin-chluich air a bhacadh</translation>
 <translation id="3302905971452834934">Uilebheist 1</translation>
-<translation id="3308738399950580893">sanasachd</translation>
 <translation id="3334610655141903168">(gun tiotal)</translation>
 <translation id="3372505110412186107">’S e Vivaldi <ph name="VERSION" /> an tionndadh as ùire a tha ri làimh aig an àm seo.</translation>
 <translation id="3383198080133834965">Tha rudan cho ùr ’s a ghabhas!</translation>
@@ -90,7 +88,6 @@
 <translation id="3821561970091304474">Cha b’ urrainn dhuinn faidhle stòr-dàta na h-eachdraidh fhosgladh</translation>
 <translation id="3822431842304177896">Sgaradair ùr</translation>
 <translation id="3832132597516774400">Dreach-tìre 5</translation>
-<translation id="3894751534882749287">Ma tha thu airson coimhead air an duilleag co-dhiù, is urrainn dhut ìre an dìon o thracadh a chur air gleus ann am priob-uinneag blocaiche nan tracaichean no le bhith a’ briogadh air a’ phutan “Ceadaich”</translation>
 <translation id="3914946330804881301">Air ion-phortadh o Opera</translation>
 <translation id="3921292902397893431">Uilebheist 8</translation>
 <translation id="3943857333388298514">Cuir ann</translation>
@@ -119,7 +116,6 @@
 <translation id="4636708767492582204">Cuir sa phost</translation>
 <translation id="4677434526832593569">Beathach 8</translation>
 <translation id="4729666228450010210">Cha b’ urrainn dhuinn faidhle nan grad-cheanglaichean a leughadh</translation>
-<translation id="4736016046474602958">Blocaiche nan tracaichean</translation>
 <translation id="474217410105706308">Mùch an taba</translation>
 <translation id="4861715717329665002">Seiseanan air am fèin-sàbhaladh</translation>
 <translation id="4881695831933465202">Fosgail</translation>
@@ -170,12 +166,10 @@
 <translation id="7086554968911045110">Dreach-tìre 7</translation>
 <translation id="7099506190679014195">Àrdachadh tèarainte airson stòras nan iuchraichean</translation>
 <translation id="7111492742514999492">Dreach-tìre 9</translation>
-<translation id="7113310725918019676">Ceadaich <ph name="BLOCKED_TYPE" /> o <ph name="DOMAIN" /></translation>
 <translation id="7230790743794586907">Cha b’ urrainn dhuinn faidhle stòr-dàta nan clàradh a-steach fhosgladh</translation>
 <translation id="7319087656340696133">Chan eil an iuchair dì-chrioptachaidh dligheach</translation>
 <translation id="7321500017121629018">Gnìomhach an-dè</translation>
 <translation id="7337881442233988129">Chromium</translation>
-<translation id="7421665776469827022">Chaidh an dàta a shàbhaladh</translation>
 <translation id="7581266044164103589">Cha b’ urrainn dhuinn stàlaichear an ùrachaidh a chur gu dol. Dèan cinnteach gu bheil cuimhne gu leòr aig a’ choimpiutair no àite gu leòr air an diosg is feuch ris a-rithist an ceann greis.</translation>
 <translation id="7658239707568436148">Sguir dheth</translation>
 <translation id="7724603315864178912">Geàrr às</translation>
@@ -189,7 +183,6 @@
 <translation id="8027581147000338959">Fosgail ann an uinneag ùr</translation>
 <translation id="8044382196220116469">Na leig le làraichean video a chluich gu fèin-obrachail</translation>
 <translation id="8099620695029051217">Dèan lethbhreac de sheòladh na duilleige</translation>
-<translation id="8119307142152921512">tracaichean is sanasachd</translation>
 <translation id="8197810018650377191">Dèan comharra-lìn dhen duilleag</translation>
 <translation id="8261506727792406068">Sguab às</translation>
 <translation id="8331671104904436324">Fosgail ann an taba sa chùlaibh</translation>
@@ -213,7 +206,6 @@
 <translation id="8894900864683381599">Cuir an ceangal ris a’ phanail-lìn</translation>
 <translation id="8912720443398351457">A bheil thu cinnteach gu bheil thu airson Vivaldi fhàgail?</translation>
 <translation id="8924818205225323428">Chan eil faidhle eachdraidh ann</translation>
-<translation id="8940028675168378100">Air a bhacadh le <ph name="BLOCKER_NAME" /></translation>
 <translation id="8947109330183116400">Tagh faidhle comharran-lìn HTML</translation>
 <translation id="9017566390391482291">Tagh pasgan pròifil Vivaldi gus ion-phortadh</translation>
 <translation id="9048058608784130603">Ùrachadh ri dhèiligeadh <ph name="VERSION" /></translation>
@@ -225,7 +217,6 @@
 <translation id="9149866541089851383">Deasaich…</translation>
 <translation id="9157539936604258187">Fosgail an ceangal</translation>
 <translation id="9169060351863393881">Opera 12.x</translation>
-<translation id="9180553614777056266">Bacaiche na sanasachd</translation>
 <translation id="939305735877869636">Brave</translation>
 <translation id="970294721402795299">Dreach-tìre 16</translation>
 </translationbundle>

@@ -48,6 +48,18 @@ public class ExtensionsMenuItemViewBinder {
             ImageView button = view.findViewById(R.id.extensions_menu_item_context_menu);
             boolean isPinned = model.get(ExtensionsMenuItemProperties.IS_PINNED);
             button.setActivated(isPinned);
+            // Vivaldi VAB-12623: tapping a menu item executes the extension action.
+        } else if (key == ExtensionsMenuItemProperties.ON_CLICK_LISTENER) {
+            view.setOnClickListener(model.get(ExtensionsMenuItemProperties.ON_CLICK_LISTENER));
+            // Vivaldi VAB-13378: long pressing a menu item opens its context menu,
+            // anchored on the context menu button like a tap on that button would be.
+        } else if (key == ExtensionsMenuItemProperties.ON_LONG_CLICK_LISTENER) {
+            View contextMenuButton = view.findViewById(R.id.extensions_menu_item_context_menu);
+            view.findViewById(R.id.extensions_menu_item_primary_action)
+                    .setOnLongClickListener(
+                            (v) ->
+                                    model.get(ExtensionsMenuItemProperties.ON_LONG_CLICK_LISTENER)
+                                            .onLongClick(contextMenuButton));
         } else if (key == ExtensionsMenuItemProperties.CONTEXT_MENU_BUTTON_ON_CLICK) {
             view.findViewById(R.id.extensions_menu_item_context_menu)
                     .setOnClickListener(

@@ -4,7 +4,6 @@
 
 #include "extensions/browser/api/protocol_handlers/protocol_handlers_manager.h"
 
-#include "base/check_is_test.h"
 #include "base/lazy_instance.h"
 #include "base/one_shot_event.h"
 #include "components/custom_handlers/protocol_handler.h"
@@ -45,21 +44,6 @@ static void RegisterHandlersIfNeeded(
     // Hence, we need a new "registration status" that mark the custom handler
     // as "pending" and ask the user only when used.
     registry.OnAcceptRegisterProtocolHandler(handler);
-  }
-}
-
-static void UnregisterHandlersIfNeeded(
-    const ExtensionId& id,
-    const ProtocolHandlersInfo& info,
-    custom_handlers::ProtocolHandlerRegistry& registry) {
-  for (const auto& handler_info : info) {
-    custom_handlers::ProtocolHandler handler =
-        custom_handlers::ProtocolHandler::CreateExtensionProtocolHandler(
-            handler_info.protocol, handler_info.url, id);
-
-    DCHECK(handler.IsValid());
-
-    registry.RemoveHandler(handler);
   }
 }
 
@@ -108,9 +92,8 @@ void ProtocolHandlersManager::OnExtensionLoaded(content::BrowserContext*,
   // update its own profile's ProtocolHandlerRegistry.
   auto* registry = ExtensionsBrowserClient::Get()->GetProtocolHandlerRegistry(
       browser_context_);
-  // Can be null for tests using dummy profiles.
+  // Null when the embedder does not provide one.
   if (!registry) {
-    CHECK_IS_TEST();
     return;
   }
 
@@ -124,22 +107,21 @@ void ProtocolHandlersManager::OnExtensionUnloaded(
     content::BrowserContext*,
     const Extension* extension,
     UnloadedExtensionReason reason) {
-  const ProtocolHandlersInfo* info =
-      ProtocolHandlers::GetProtocolHandlers(*extension);
-  if (!info) {
-    return;
-  }
-
   // Use browser_context_ for the same reason as OnExtensionLoaded.
   auto* registry = ExtensionsBrowserClient::Get()->GetProtocolHandlerRegistry(
       browser_context_);
-  // Can be null for tests using dummy profiles.
+  // Null when the embedder does not provide one.
   if (!registry) {
-    CHECK_IS_TEST();
     return;
   }
 
-  UnregisterHandlersIfNeeded(extension->id(), *info, *registry);
+  // Remove every handler associated with this extension. This covers handlers
+  // declared in the manifest as well as handlers registered at runtime via
+  // navigator.registerProtocolHandler from a privileged extension page.
+  for (const auto& handler :
+       registry->GetExtensionProtocolHandlers(extension->id())) {
+    registry->RemoveHandler(handler);
+  }
 }
 
 void ProtocolHandlersManager::ProtocolHandlersSanityCheck() {
@@ -148,9 +130,8 @@ void ProtocolHandlersManager::ProtocolHandlersSanityCheck() {
   auto* ph_registry =
       ExtensionsBrowserClient::Get()->GetProtocolHandlerRegistry(
           browser_context_);
-  // Can be null for tests using dummy profiles.
+  // Null when the embedder does not provide one.
   if (!ph_registry) {
-    CHECK_IS_TEST();
     return;
   }
   for (const auto& handler : ph_registry->GetExtensionProtocolHandlers()) {

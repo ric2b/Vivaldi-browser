@@ -16,7 +16,8 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/time/time.h"
-#include "components/remote_cocoa/app_shim/immersive_mode_delegate_mac.h"
+#include "base/trace_event/trace_event.h"
+#include "components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h"
 #include "components/remote_cocoa/app_shim/mouse_capture.h"
 #include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
 #include "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
@@ -33,6 +34,7 @@
 #include "ui/base/hit_test.h"
 #include "ui/base/ime/input_method.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/ui_base_features.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/recyclable_compositor_mac.h"
@@ -55,6 +57,7 @@
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/views_delegate.h"
+#include "ui/views/views_features.h"
 #include "ui/views/widget/native_widget_mac.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_activation_delegate.h"
@@ -257,17 +260,6 @@ std::map<uint64_t, NativeWidgetMacNSWindowHost*>& GetIdToWidgetHostImplMap() {
 
 uint64_t g_last_bridged_native_widget_id = 0;
 
-NSWindow* OriginalHostingWindowFromFullScreenWindow(
-    NSWindow* full_screen_window) {
-  if ([full_screen_window.delegate
-          conformsToProtocol:@protocol(ImmersiveModeDelegate)]) {
-    return base::apple::ObjCCastStrict<NSObject<ImmersiveModeDelegate>>(
-               full_screen_window.delegate)
-        .originalHostingWindow;
-  }
-  return nullptr;
-}
-
 }  // namespace
 
 // static
@@ -285,7 +277,8 @@ NativeWidgetMacNSWindowHost* NativeWidgetMacNSWindowHost::GetFromNativeWindow(
   // TODO(mek): Figure out how to make this work with remote remote_cocoa
   // windows.
   if (remote_cocoa::IsNSToolbarFullScreenWindow(window)) {
-    NSWindow* original = OriginalHostingWindowFromFullScreenWindow(window);
+    NSWindow* original =
+        remote_cocoa::OriginalHostingWindowFromFullScreenWindow(window);
     if (NativeWidgetMacNSWindow* widget_window =
             base::apple::ObjCCast<NativeWidgetMacNSWindow>(original)) {
       return GetFromId([widget_window bridgedNativeWidgetId]);
@@ -495,6 +488,8 @@ void NativeWidgetMacNSWindowHost::InitWindow(
     window_params->is_translucent =
         params.opacity == Widget::InitParams::WindowOpacity::kTranslucent;
     window_params->is_tooltip = is_tooltip;
+    window_params->prevent_stale_content_after_hide =
+        params.prevent_stale_content_after_hide;
 
     // macOS likes to put shadows on most things. However, frameless windows
     // (with styleMask = NSWindowStyleMaskBorderless) default to no shadow. So
@@ -667,6 +662,8 @@ void NativeWidgetMacNSWindowHost::CreateCompositor(
 
   // Create the layer.
   SetLayer(ui::Layer::Create(params.layer_type));
+  layer()->SetName(params.name.empty() ? "NativeWidgetMacNSWindowHost"
+                                       : params.name);
   layer()->set_delegate(this);
   layer()->SetFillsBoundsOpaquely(!translucent);
 
@@ -685,8 +682,9 @@ void NativeWidgetMacNSWindowHost::CreateCompositor(
   // case it will never become visible but we want its compositor to produce
   // frames for screenshooting and screencasting.
   UpdateCompositorProperties();
-  layer()->SetVisible(is_visible_);
-  if (is_visible_ || display::Screen::Get()->IsHeadless()) {
+  layer()->SetVisible(is_visible_ || video_capture_count_ > 0);
+  if (is_visible_ || display::Screen::Get()->IsHeadless() ||
+      video_capture_count_ > 0) {
     compositor_->Unsuspend();
   }
 
@@ -716,9 +714,9 @@ void NativeWidgetMacNSWindowHost::UpdateCompositorProperties() {
   gfx::Size content_bounds_in_pixels =
       gfx::ToRoundedSize(gfx::ConvertSizeToPixels(
           content_bounds_in_screen_.size(), display_.device_scale_factor()));
-  compositor_->UpdateSurface(content_bounds_in_pixels,
-                             display_.device_scale_factor(),
-                             display_.GetColorSpaces(), display_.id());
+  compositor_->UpdateSurface(
+      content_bounds_in_pixels, display_.device_scale_factor(),
+      display_.GetColorSpaces(), display_.id(), display_.display_frequency());
 }
 
 void NativeWidgetMacNSWindowHost::DestroyCompositor() {
@@ -1026,7 +1024,9 @@ bool NativeWidgetMacNSWindowHost::AllowScreenshots() const {
   // https://developer.apple.com/documentation/appkit/nswindow/1419729-sharingtype
   //
   // Using `allow_screenshots_` is a workaround to be able to know the actual
-  // value `SetAllowScreenshots()` was called with.
+  // value `SetAllowScreenshots()` was called with. Note that, as on Windows,
+  // this is the state requested for this window: the window may still be
+  // excluded from capture because one of its ancestors is.
   return allow_screenshots_;
 }
 
@@ -1051,9 +1051,12 @@ void NativeWidgetMacNSWindowHost::DispatchKeyEvent(ui::KeyEvent* event) {
 
 bool NativeWidgetMacNSWindowHost::DispatchKeyEventToMenuController(
     ui::KeyEvent* event) {
-  MenuController* menu_controller = MenuController::GetActiveInstance();
-  if (menu_controller && root_view_ &&
-      menu_controller->owner() == root_view_->GetWidget()) {
+  if (!root_view_) {
+    return false;
+  }
+  MenuController* menu_controller =
+      MenuController::GetForOwnerWidget(root_view_->GetWidget());
+  if (menu_controller) {
     return menu_controller->OnWillDispatchKeyEvent(event) ==
            ui::POST_DISPATCH_NONE;
   }
@@ -1066,6 +1069,16 @@ remote_cocoa::DragDropClient* NativeWidgetMacNSWindowHost::GetDragDropClient() {
 
 ui::TextInputClient* NativeWidgetMacNSWindowHost::GetTextInputClient() {
   return text_input_host_->GetTextInputClient();
+}
+
+void NativeWidgetMacNSWindowHost::SetLayerAndCompositorOpaque(bool opaque) {
+  if (layer()) {
+    layer()->SetFillsBoundsOpaquely(opaque);
+  }
+  if (compositor_) {
+    compositor_->compositor()->SetBackgroundColor(opaque ? SK_ColorWHITE
+                                                         : SK_ColorTRANSPARENT);
+  }
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1097,25 +1110,64 @@ void NativeWidgetMacNSWindowHost::OnApplicationHostDestroying(
   OnWindowHasClosed();
 }
 
+base::ScopedClosureRunner
+NativeWidgetMacNSWindowHost::CreateVideoCaptureLock() {
+  ++video_capture_count_;
+  if (video_capture_count_ == 1) {
+    UpdateCompositorVisibility();
+  }
+  return base::ScopedClosureRunner(
+      base::BindOnce(&NativeWidgetMacNSWindowHost::OnVideoCaptureLockDestroyed,
+                     weak_factory_.GetWeakPtr()));
+}
+
+void NativeWidgetMacNSWindowHost::OnVideoCaptureLockDestroyed() {
+  CHECK_GT(video_capture_count_, 0u);
+  --video_capture_count_;
+  if (video_capture_count_ == 0) {
+    UpdateCompositorVisibility();
+  }
+}
+
+void NativeWidgetMacNSWindowHost::UpdateCompositorVisibility() {
+  if (!compositor_) {
+    return;
+  }
+  const bool visible = is_visible_ || video_capture_count_ > 0;
+  const bool was_layer_visible = layer()->visible();
+  layer()->SetVisible(visible);
+  if (visible) {
+    if (base::FeatureList::IsEnabled(
+            views::features::kNotifyCompositorOfWindowVisibilityOnMacOs)) {
+      compositor_->compositor()->SetVisible(true);
+    }
+    compositor_->Unsuspend();
+    if (!was_layer_visible) {
+      layer()->SchedulePaint(layer()->bounds());
+    }
+  } else {
+    if (!display::Screen::Get()->IsHeadless()) {
+      compositor_->Suspend();
+    }
+    if (base::FeatureList::IsEnabled(
+            views::features::kNotifyCompositorOfWindowVisibilityOnMacOs)) {
+      compositor_->compositor()->SetVisible(false);
+    }
+  }
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // NativeWidgetMacNSWindowHost,
 // remote_cocoa::mojom::NativeWidgetNSWindowHost:
 
 void NativeWidgetMacNSWindowHost::OnVisibilityChanged(bool window_visible) {
+  TRACE_EVENT("ui", __PRETTY_FUNCTION__, "window_visible", window_visible);
   if (is_visible_ == window_visible) {
     return;
   }
   const bool was_visible_on_screen = IsVisibleOnScreen();
   is_visible_ = window_visible;
-  if (compositor_) {
-    layer()->SetVisible(window_visible);
-    if (window_visible) {
-      compositor_->Unsuspend();
-      layer()->SchedulePaint(layer()->bounds());
-    } else {
-      compositor_->Suspend();
-    }
-  }
+  UpdateCompositorVisibility();
 
   Widget* widget = GetWidget();
   if (!widget) {
@@ -1146,7 +1198,14 @@ void NativeWidgetMacNSWindowHost::OnSpaceActivationChanged(
 }
 
 void NativeWidgetMacNSWindowHost::OnWindowNativeThemeChanged() {
-  ui::NativeTheme::GetInstanceForNativeUi()->NotifyOnNativeThemeUpdated();
+  if (base::FeatureList::IsEnabled(::features::kThemeChangeOptimization)) {
+    if (Widget* widget = GetWidget()) {
+      widget->ResetLastColorProviderKey();
+      widget->ScheduleThemeChanged();
+    }
+  } else {
+    ui::NativeTheme::GetInstanceForNativeUi()->NotifyOnNativeThemeUpdated();
+  }
 }
 
 void NativeWidgetMacNSWindowHost::OnScrollEvent(
@@ -1208,7 +1267,7 @@ bool NativeWidgetMacNSWindowHost::DispatchMonitorEvent(
   auto weak_this = weak_factory_.GetWeakPtr();
 
   *event_handled = false;
-  for (auto* event_monitor : event_monitors_snapshot) {
+  for (NativeWidgetMacEventMonitor* event_monitor : event_monitors_snapshot) {
     // Ensure `event_monitor` was not removed from `event_monitors_` by a
     // previous call to NativeWidgetMacEventMonitorOnEvent.
     if (!std::ranges::contains(event_monitors_, event_monitor)) {
@@ -1225,9 +1284,13 @@ bool NativeWidgetMacNSWindowHost::DispatchMonitorEvent(
 
 bool NativeWidgetMacNSWindowHost::GetHasMenuController(
     bool* has_menu_controller) {
-  MenuController* menu_controller = MenuController::GetActiveInstance();
-  *has_menu_controller = menu_controller && root_view_ &&
-                         menu_controller->owner() == root_view_->GetWidget() &&
+  if (!root_view_) {
+    *has_menu_controller = false;
+    return true;
+  }
+  MenuController* menu_controller =
+      MenuController::GetForOwnerWidget(root_view_->GetWidget());
+  *has_menu_controller = menu_controller &&
                          // The editable combobox menu does not swallow keys.
                          !menu_controller->IsEditableCombobox();
   return true;
@@ -1392,12 +1455,10 @@ void NativeWidgetMacNSWindowHost::OnWindowGeometryChanged(
   content_bounds_in_screen_ = new_content_bounds_in_screen;
 
   Widget* widget = GetWidget();
-  // When a window grows vertically, the AppKit origin changes, but as far as
-  // toolkit-views is concerned, the window hasn't moved. Suppress these.
-  if (window_has_moved && widget) {
-    widget->OnNativeWidgetMove();
-  }
+  auto weak_this = weak_factory_.GetWeakPtr();
 
+  // Notify size changed first to prevent running OnNativeWidgetMove callbacks
+  // with outdated size.
   // Note we can't use new_window_bounds_in_screen.size(), since it includes the
   // titlebar for the purposes of detecting a window move.
   if (content_has_resized && widget) {
@@ -1405,6 +1466,18 @@ void NativeWidgetMacNSWindowHost::OnWindowGeometryChanged(
 
     // Update the compositor surface and layer size.
     UpdateCompositorProperties();
+  }
+
+  // Changing the size may destroy this.
+  if (!weak_this) {
+    return;
+  }
+
+  widget = GetWidget();
+  // When a window grows vertically, the AppKit origin changes, but as far as
+  // toolkit-views is concerned, the window hasn't moved. Suppress these.
+  if (window_has_moved && widget) {
+    widget->OnNativeWidgetMove();
   }
 }
 
@@ -1503,9 +1576,9 @@ void NativeWidgetMacNSWindowHost::OnWindowDisplayChanged(
   gfx::Size content_bounds_in_pixels =
       gfx::ToRoundedSize(gfx::ConvertSizeToPixels(
           content_bounds_in_screen_.size(), display_.device_scale_factor()));
-  compositor_->UpdateSurface(content_bounds_in_pixels,
-                             display_.device_scale_factor(),
-                             display_.GetColorSpaces(), display_.id());
+  compositor_->UpdateSurface(
+      content_bounds_in_pixels, display_.device_scale_factor(),
+      display_.GetColorSpaces(), display_.id(), display_.display_frequency());
 }
 
 void NativeWidgetMacNSWindowHost::OnWindowWillClose() {
@@ -1545,7 +1618,7 @@ void NativeWidgetMacNSWindowHost::OnWindowKeyStatusChanged(
   // for PWAs. However this breaks accessibility on in-process windows,
   // so set it back to NO when a local window gains focus. See
   // https://crbug.com/41485830.
-  if (is_key && features::IsAccessibilityRemoteUIAppEnabled()) {
+  if (is_key && ::features::IsAccessibilityRemoteUIAppEnabled()) {
     [NSAccessibilityRemoteUIElement setRemoteUIApp:!!application_host_];
   }
   // Explicitly set the keyboard accessibility state on regaining key
@@ -1714,7 +1787,7 @@ bool NativeWidgetMacNSWindowHost::GetRootViewAccessibilityToken(
   *pid = getpid();
   id element_id = GetNativeViewAccessible();
 
-  if (features::IsAccessibilityRemoteUIAppEnabled()) {
+  if (::features::IsAccessibilityRemoteUIAppEnabled()) {
     pid_t client_pid = [remote_view_accessible_ processIdentifier];
     if ([element_id respondsToSelector:@selector
                     (accessibilitySetPresenterProcessIdentifier:)]) {

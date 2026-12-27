@@ -186,7 +186,8 @@ MaybeError RecordCopyTextureWithTemporaryBuffer(CommandRecordingContext* recordi
     const TypedTexelBlockInfo& blockInfo = GetBlockInfo(srcCopy);
 
     // Create tempBuffer
-    uint32_t bytesPerRow = Align(blockInfo.ToBytes(copySize.width), kTextureBytesPerRowAlignment);
+    uint32_t bytesPerRow = static_cast<uint32_t>(
+        Align(blockInfo.ToBytes(copySize.width), kTextureBytesPerRowAlignment));
     BlockCount blocksPerRow = blockInfo.BytesToBlocks(bytesPerRow);
     BlockCount rowsPerImage = copySize.height;
 
@@ -319,11 +320,9 @@ MaybeError TransitionAndClearForSyncScope(CommandRecordingContext* commandContex
     // This has to be done before transitioning resources.
     // TODO(crbug.com/529883743): Consider folding the logic in GatherWritableTextures into the
     // scope.textures loop below
-    if (!usages.usedResourceTables.empty()) {
+    if (auto table = usages.resourceTable) {
         auto writables = GatherWritableTextures(usages);
-        for (auto& resourceTable : usages.usedResourceTables) {
-            DAWN_TRY(ToBackend(resourceTable)->ApplyPendingUpdates(commandContext, writables));
-        }
+        DAWN_TRY(ToBackend(table)->ApplyPendingUpdates(commandContext, writables));
     }
 
     std::vector<D3D12_RESOURCE_BARRIER> barriers;
@@ -388,6 +387,10 @@ class ImmediateTracker : public T {
   public:
     ImmediateTracker() = default;
 
+    using ImmediateType = std::conditional_t<std::is_same_v<T, RenderImmediatesTracker>,
+                                             RenderImmediates,
+                                             ComputeImmediates>;
+
     void SetFirstVertexAndInstanceIndex(uint32_t firstVertexIndex, uint32_t firstInstanceIndex) {
         FirstIndexOffset firstIndexOffset;
         firstIndexOffset.firstVertex = firstVertexIndex;
@@ -402,6 +405,16 @@ class ImmediateTracker : public T {
         numWorkgroupsDimensions.numWorkgroupsZ = numWorkgroupZ;
 
         this->UpdateImmediates(offsetof(ComputeImmediates, numWorkgroups), numWorkgroupsDimensions);
+    }
+
+    void SetDynamicStorageBufferLength(uint32_t offset, ityp::span<uint32_t, const uint32_t> data) {
+        this->WriteImmediates(offsetof(ImmediateType, storageBufferDynamicLengths) + offset,
+                              SpanAsBytes(data));
+    }
+
+    void SetDynamicStorageBufferOffset(uint32_t offset, Span<const uint32_t> data) {
+        this->WriteImmediates(offsetof(ImmediateType, storageBufferDynamicOffsets) + offset,
+                              SpanAsBytes(data));
     }
 
     // Calling this after BindGroupTrackerBase::Apply() to update root signature.
@@ -419,7 +432,8 @@ class ImmediateTracker : public T {
             SetRootConstant(
                 commandContext->GetCommandList(),
                 ToBackend(lastPipeline)->GetPipelineLayoutHandle()->GetImmediatesParameterIndex(),
-                size, this->mContent.template Get<uint32_t>(immediateContentStartOffset),
+                ReinterpretSpan<const uint32_t>(this->mContent.GetDataBytes(
+                    immediateContentStartOffset, size * kImmediateElementByteSize)),
                 immediateRangeStartOffset);
         }
 
@@ -433,16 +447,17 @@ class ImmediateTracker : public T {
 
     void SetRootConstant(ID3D12GraphicsCommandList* commandList,
                          uint32_t parameterIndex,
-                         uint32_t rootConstantsLength,
-                         const void* rootConstantsData,
+                         Span<const uint32_t> rootConstants,
                          uint32_t registerOffset) const {
         if constexpr (kIsRenderImmediates) {
-            commandList->SetGraphicsRoot32BitConstants(parameterIndex, rootConstantsLength,
-                                                       rootConstantsData, registerOffset);
+            commandList->SetGraphicsRoot32BitConstants(parameterIndex,
+                                                       checked_cast<uint32_t>(rootConstants.size()),
+                                                       rootConstants.data(), registerOffset);
         } else {
             static_assert(kIsComputeImmediates);
-            commandList->SetComputeRoot32BitConstants(parameterIndex, rootConstantsLength,
-                                                      rootConstantsData, registerOffset);
+            commandList->SetComputeRoot32BitConstants(parameterIndex,
+                                                      checked_cast<uint32_t>(rootConstants.size()),
+                                                      rootConstants.data(), registerOffset);
         }
     }
 };
@@ -454,6 +469,9 @@ class DescriptorHeapState;
 template <typename PipelineType>
 class BindGroupStateTracker : public BindGroupTrackerBase<false> {
     using Base = BindGroupTrackerBase<false>;
+    using ImmediateTrackerType = std::conditional_t<std::is_same_v<PipelineType, RenderPipeline>,
+                                                    ImmediateTracker<RenderImmediatesTracker>,
+                                                    ImmediateTracker<ComputeImmediatesTracker>>;
 
   public:
     BindGroupStateTracker(Device* device, DescriptorHeapState* heapState)
@@ -469,7 +487,7 @@ class BindGroupStateTracker : public BindGroupTrackerBase<false> {
                    CurrentPipeline()->GetPipelineLayoutHandle();
     }
 
-    MaybeError Apply(CommandRecordingContext* commandContext) {
+    MaybeError Apply(CommandRecordingContext* commandContext, ImmediateTrackerType* immediates) {
         BeforeApply();
 
         ID3D12GraphicsCommandList* commandList = commandContext->GetCommandList();
@@ -557,7 +575,8 @@ class BindGroupStateTracker : public BindGroupTrackerBase<false> {
 
         for (BindGroupIndex index : mDirtyBindGroupsObjectChangedOrIsDynamic) {
             BindGroup* group = ToBackend(mBindGroups[index]);
-            ApplyBindGroup(commandList, pipelineLayout, index, group, GetDynamicOffsets(index));
+            ApplyBindGroup(commandList, immediates, pipelineLayout, index, group,
+                           GetDynamicOffsets(index));
         }
 
         if (usesResourceTable) {
@@ -657,21 +676,6 @@ class BindGroupStateTracker : public BindGroupTrackerBase<false> {
         }
     }
 
-    void SetRootConstant(ID3D12GraphicsCommandList* commandList,
-                         uint32_t parameterIndex,
-                         uint32_t rootConstantsLength,
-                         const void* rootConstantsData,
-                         uint32_t registerOffset) {
-        if constexpr (kIsRenderPipeline) {
-            commandList->SetGraphicsRoot32BitConstants(parameterIndex, rootConstantsLength,
-                                                       rootConstantsData, registerOffset);
-        } else {
-            static_assert(kIsComputePipeline);
-            commandList->SetComputeRoot32BitConstants(parameterIndex, rootConstantsLength,
-                                                      rootConstantsData, registerOffset);
-        }
-    }
-
     void UpdateRootSignatureIfNecessary(ID3D12GraphicsCommandList* commandList) {
         if (!AreLayoutsCompatible()) {
             SetRootSignature(commandList);
@@ -702,6 +706,7 @@ class BindGroupStateTracker : public BindGroupTrackerBase<false> {
     }
 
     void ApplyBindGroup(ID3D12GraphicsCommandList* commandList,
+                        ImmediateTrackerType* immediates,
                         const PipelineLayout* pipelineLayout,
                         BindGroupIndex index,
                         BindGroup* group,
@@ -726,8 +731,8 @@ class BindGroupStateTracker : public BindGroupTrackerBase<false> {
 
             if (bgl->IsStorageBufferBinding(bindingIndex)) {
                 // Dynamic storage buffers are already bound to the root descriptor table, and
-                // only need the dynamic offsets updated in root constants.
-                // Collect the offsets so we can set the root constants after the loop.
+                // only need the dynamic offsets updated in the immediate data.
+                // Collect the offsets so we can update the immediates after the loop.
                 storageBufferDynamicOffsets.push_back(dynamicOffsets[bindingIndex]);
             } else {
                 // Set dynamic uniform buffer root descriptor
@@ -746,16 +751,14 @@ class BindGroupStateTracker : public BindGroupTrackerBase<false> {
                                   std::get<BufferBindingInfo>(bindingInfo.bindingLayout).type,
                                   parameterIndex, bufferLocation);
             }
+        }
 
-            if (!storageBufferDynamicOffsets.empty()) {
-                uint32_t firstRegisterOffset =
-                    pipelineLayout->GetDynamicStorageBufferInfo()[index].firstRegisterOffset;
-                uint32_t offsetsParameterIndex =
-                    pipelineLayout->GetDynamicStorageBufferOffsetsParameterIndex();
-                SetRootConstant(commandList, offsetsParameterIndex,
-                                storageBufferDynamicOffsets.size(),
-                                storageBufferDynamicOffsets.data(), firstRegisterOffset);
-            }
+        if (!storageBufferDynamicOffsets.empty()) {
+            uint32_t firstImmediateIndex =
+                pipelineLayout->GetDynamicStorageBufferInfo()[index].firstImmediateIndex;
+            immediates->SetDynamicStorageBufferOffset(
+                firstImmediateIndex * kImmediateElementByteSize,
+                Span<const uint32_t>(storageBufferDynamicOffsets));
         }
 
         // It's not necessary to update descriptor tables if only the dynamic offset changed.
@@ -784,17 +787,14 @@ class BindGroupStateTracker : public BindGroupTrackerBase<false> {
             }
         }
 
-        // Update dynamic storage buffer root constants: lengths and offsets
+        // Update dynamic storage buffer lengths in the immediate data.
         const auto& dynamicStorageBufferLengths = group->GetDynamicStorageBufferLengths();
         if (!dynamicStorageBufferLengths.empty()) {
-            // Both lengths and offsets use the same register offsets
-            uint32_t firstRegisterOffset =
-                pipelineLayout->GetDynamicStorageBufferInfo()[index].firstRegisterOffset;
-
-            uint32_t lengthsParameterIndex =
-                pipelineLayout->GetDynamicStorageBufferLengthsParameterIndex();
-            SetRootConstant(commandList, lengthsParameterIndex, dynamicStorageBufferLengths.size(),
-                            dynamicStorageBufferLengths.data(), firstRegisterOffset);
+            // Both lengths and offsets use the same immediate indices.
+            uint32_t firstImmediateIndex =
+                pipelineLayout->GetDynamicStorageBufferInfo()[index].firstImmediateIndex;
+            immediates->SetDynamicStorageBufferLength(
+                firstImmediateIndex * kImmediateElementByteSize, dynamicStorageBufferLengths);
         }
     }
 
@@ -1063,9 +1063,9 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* commandContext
                 Buffer* dstBuffer = ToBackend(copy->destination.Get());
 
                 DAWN_TRY(srcBuffer->EnsureDataInitialized(commandContext));
-                [[maybe_unused]] bool cleared;
-                DAWN_TRY_ASSIGN(cleared, dstBuffer->EnsureDataInitializedAsDestination(
-                                             commandContext, copy->destinationOffset, copy->size));
+                DAWN_TRY_ASSIGN(std::ignore,
+                                dstBuffer->EnsureDataInitializedAsDestination(
+                                    commandContext, copy->destinationOffset, copy->size));
 
                 srcBuffer->TrackUsageAndTransitionNow(commandContext, wgpu::BufferUsage::CopySrc);
                 dstBuffer->TrackUsageAndTransitionNow(commandContext, wgpu::BufferUsage::CopyDst);
@@ -1314,10 +1314,9 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* commandContext
                 QuerySet* querySet = ToBackend(cmd->querySet.Get());
                 Buffer* destination = ToBackend(cmd->destination.Get());
 
-                [[maybe_unused]] bool cleared;
-                DAWN_TRY_ASSIGN(cleared, destination->EnsureDataInitializedAsDestination(
-                                             commandContext, cmd->destinationOffset,
-                                             ToQueryStorageSize(cmd->queryCount)));
+                DAWN_TRY_ASSIGN(std::ignore, destination->EnsureDataInitializedAsDestination(
+                                                 commandContext, cmd->destinationOffset,
+                                                 ToQueryStorageSize(cmd->queryCount)));
 
                 // Resolving unavailable queries is undefined behaviour on D3D12, we only can
                 // resolve the available part of sparse queries. In order to resolve the
@@ -1397,7 +1396,7 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* commandContext
             case Command::WriteBuffer: {
                 WriteBufferCmd* write = mCommands.NextCommand<WriteBufferCmd>();
                 const uint64_t offset = write->offset;
-                Span<const uint8_t> data = mCommands.NextData<uint8_t>(write->size);
+                Span<const std::byte> data = mCommands.NextData<std::byte>(write->size);
 
                 if (data.empty()) {
                     continue;
@@ -1405,15 +1404,12 @@ MaybeError CommandBuffer::RecordCommands(CommandRecordingContext* commandContext
 
                 Buffer* dstBuffer = ToBackend(write->buffer.Get());
 
-                // TODO(https://crbug.com/534203108): Spanify WithUploadReservation.
                 DAWN_TRY(device->GetDynamicUploader()->WithUploadReservation(
                     data.size(), kCopyBufferToBufferOffsetAlignment,
                     [&](UploadReservation reservation) -> MaybeError {
-                        DAWN_UNSAFE_TODO(
-                            memcpy(reservation.mappedPointer, data.data(), data.size()));
-                        [[maybe_unused]] bool cleared;
-                        DAWN_TRY_ASSIGN(cleared, dstBuffer->EnsureDataInitializedAsDestination(
-                                                     commandContext, offset, data.size()));
+                        reservation.mappedData.CopyFrom(data);
+                        DAWN_TRY_ASSIGN(std::ignore, dstBuffer->EnsureDataInitializedAsDestination(
+                                                         commandContext, offset, data.size()));
 
                         dstBuffer->TrackUsageAndTransitionNow(commandContext,
                                                               wgpu::BufferUsage::CopyDst);
@@ -1438,7 +1434,7 @@ MaybeError CommandBuffer::RecordComputePass(CommandRecordingContext* commandCont
                                             BindGroupStateTracker<ComputePipeline>* bindingTracker,
                                             BeginComputePassCmd* computePass,
                                             const ComputePassResourceUsage& resourceUsages) {
-    uint64_t currentDispatch = 0;
+    size_t currentDispatch = 0;
     ID3D12GraphicsCommandList* commandList = commandContext->GetCommandList();
 
     // Write timestamp at the beginning of compute pass if it's set.
@@ -1465,7 +1461,7 @@ MaybeError CommandBuffer::RecordComputePass(CommandRecordingContext* commandCont
                 }
 
                 DAWN_TRY(TransitionAndClearForSyncScope(commandContext, scope));
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 immediates.SetNumWorkgroups(dispatch->x, dispatch->y, dispatch->z);
                 immediates.Apply(commandContext);
 
@@ -1480,7 +1476,7 @@ MaybeError CommandBuffer::RecordComputePass(CommandRecordingContext* commandCont
                     resourceUsages.dispatchUsages[currentDispatch++];
 
                 DAWN_TRY(TransitionAndClearForSyncScope(commandContext, scope));
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 immediates.Apply(commandContext);
 
                 ComPtr<ID3D12CommandSignature> signature =
@@ -1534,9 +1530,8 @@ MaybeError CommandBuffer::RecordComputePass(CommandRecordingContext* commandCont
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = mCommands.NextCommand<SetImmediatesCmd>();
                 DAWN_ASSERT(cmd->size > 0);
-                Span<const uint8_t> data = mCommands.NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = mCommands.NextData<std::byte>(cmd->size);
+                immediates.SetImmediates(cmd->offset, data);
                 break;
             }
 
@@ -1696,7 +1691,7 @@ MaybeError CommandBuffer::SetupRenderPass(CommandRecordingContext* commandContex
         if (hasStencil) {
             renderPassBuilder->SetStencilAccess(
                 attachmentInfo.stencilLoadOp, attachmentInfo.stencilStoreOp,
-                attachmentInfo.clearStencil, view->GetD3D12Format());
+                dchecked_cast<uint8_t>(attachmentInfo.clearStencil), view->GetD3D12Format());
         } else {
             renderPassBuilder->SetStencilNoAccess();
         }
@@ -1739,11 +1734,12 @@ void CommandBuffer::EmulateBeginRenderPass(CommandRecordingContext* commandConte
                     ->StencilBeginningAccess.Type ==
                 D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR) {
                 clearFlags |= D3D12_CLEAR_FLAG_STENCIL;
-                stencilClear = renderPassBuilder->GetRenderPassDepthStencilDescriptor()
-                                   ->StencilBeginningAccess.Clear.ClearValue.DepthStencil.Stencil;
+                stencilClear = dchecked_cast<uint8_t>(
+                    renderPassBuilder->GetRenderPassDepthStencilDescriptor()
+                        ->StencilBeginningAccess.Clear.ClearValue.DepthStencil.Stencil);
             }
 
-            if (clearFlags) {
+            if (clearFlags != 0) {
                 commandList->ClearDepthStencilView(
                     renderPassBuilder->GetRenderPassDepthStencilDescriptor()->cpuDescriptor,
                     clearFlags, depthClear, stencilClear, 0, nullptr);
@@ -1824,7 +1820,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
             case Command::Draw: {
                 DrawCmd* draw = iter->NextCommand<DrawCmd>();
 
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 vertexBufferTracker.Apply(commandList, lastPipeline);
                 immediates.SetFirstVertexAndInstanceIndex(draw->firstVertex, draw->firstInstance);
                 immediates.Apply(commandContext);
@@ -1836,7 +1832,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
             case Command::DrawIndexed: {
                 DrawIndexedCmd* draw = iter->NextCommand<DrawIndexedCmd>();
 
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 vertexBufferTracker.Apply(commandList, lastPipeline);
                 immediates.SetFirstVertexAndInstanceIndex(static_cast<uint32_t>(draw->baseVertex),
                                                           draw->firstInstance);
@@ -1850,7 +1846,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
             case Command::DrawIndirect: {
                 DrawIndirectCmd* draw = iter->NextCommand<DrawIndirectCmd>();
 
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 vertexBufferTracker.Apply(commandList, lastPipeline);
                 immediates.Apply(commandContext);
 
@@ -1870,7 +1866,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
             case Command::DrawIndexedIndirect: {
                 DrawIndexedIndirectCmd* draw = iter->NextCommand<DrawIndexedIndirectCmd>();
 
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 vertexBufferTracker.Apply(commandList, lastPipeline);
                 immediates.Apply(commandContext);
 
@@ -1890,7 +1886,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
             case Command::MultiDrawIndirect: {
                 MultiDrawIndirectCmd* draw = iter->NextCommand<MultiDrawIndirectCmd>();
 
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 vertexBufferTracker.Apply(commandList, lastPipeline);
                 immediates.Apply(commandContext);
 
@@ -1917,7 +1913,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
                 MultiDrawIndexedIndirectCmd* draw =
                     iter->NextCommand<MultiDrawIndexedIndirectCmd>();
 
-                DAWN_TRY(bindingTracker->Apply(commandContext));
+                DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                 vertexBufferTracker.Apply(commandList, lastPipeline);
                 immediates.Apply(commandContext);
 
@@ -2007,9 +2003,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = iter->NextCommand<SetImmediatesCmd>();
                 DAWN_ASSERT(cmd->size > 0);
-                Span<const uint8_t> data = iter->NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = iter->NextData<std::byte>(cmd->size);
+                immediates.SetImmediates(cmd->offset, data);
                 break;
             }
 

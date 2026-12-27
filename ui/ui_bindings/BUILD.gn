@@ -1,0 +1,75 @@
+# Copyright (c) 2026 Vivaldi Technologies AS. All rights reserved
+
+import("//mojo/public/tools/bindings/mojom.gni")
+import("//ui/webui/resources/tools/build_webui.gni")
+
+#only used on desktop for now
+assert(!is_android && !is_ios)
+
+mojom("mojom") {
+  sources = [ "vivaldi_ui_bindings.mojom" ]
+
+  # will generate a js-webui bindings
+  #webui_module_path = "/vivaldi/ui/ui_bindings/"
+  webui_module_path = "/"
+  input_root_override = "//vivaldi/"
+
+  # Tracked in VB-132197, which was part 2 of the bug.
+  # First one was illegal urls being passed.
+  scramble_message_ids = false
+
+  public_deps = [
+    "//url/mojom:url_mojom_gurl",
+  ]
+
+}
+
+build_webui("build") {
+  grd_prefix = "ui_bindings"
+
+  webui_context_type = "trusted"
+
+  ts_files = [
+    "browser_proxy.ts",
+  ]
+
+  ts_deps = [
+    "//ui/webui/resources/js:build_ts",
+    "//ui/webui/resources/mojo:build_ts",
+  ]
+
+  mojo_files_deps = [ ":mojom_ts__generator" ]
+
+  mojo_files = [
+    "$root_gen_dir/ui/ui_bindings/vivaldi_ui_bindings.mojom-webui.ts",
+  ]
+
+  generate_grdp = true
+  grd_resource_path_prefix = rebase_path(".", "/vivaldi/ui/ui_bindings")
+
+}
+
+source_set("vivaldi_extension_binder_service") {
+  sources = [
+  "vivaldi_extension_binder_provider.cc",
+  "vivaldi_extension_binder_provider.h",
+  "vivaldi_extension_bridge.cc",
+  "vivaldi_extension_bridge.h",
+  "vivaldi_extension_bridge_factory.cc",
+  "vivaldi_extension_bridge_factory.h",
+  ]
+  public_deps = [
+    "//vivaldi/ui/ui_bindings:mojom",
+  ]
+
+  deps = [
+    "//chrome/browser/extensions",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common",
+    "//content/public/browser",
+    "//extensions/browser",
+    "//extensions/common",
+    "//mojo/public/cpp/bindings",
+    "//third_party/abseil-cpp:absl",
+  ]
+}

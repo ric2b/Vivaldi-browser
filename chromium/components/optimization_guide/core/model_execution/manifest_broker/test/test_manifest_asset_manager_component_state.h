@@ -18,7 +18,7 @@
 #include "base/test/run_until.h"
 #include "base/version.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_asset_manager.h"
-#include "components/optimization_guide/core/model_execution/manifest_broker/test/manifest_builder.h"
+#include "components/optimization_guide/core/model_execution/manifest_broker/test/manifest_component_directory.h"
 #include "components/optimization_guide/core/model_execution/test/fake_component_update_service.h"
 #include "components/optimization_guide/core/model_execution/test/fake_model_assets.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -93,6 +93,8 @@ class TestManifestAssetManagerComponentState final {
     // Whether a background OnDemandUpdate has been requested for this
     // registration.
     bool has_background_update_requested = false;
+    // Number of times RegisterOnDemandComponent was called for this key.
+    int registration_count = 0;
   };
 
   TestManifestAssetManagerComponentState();
@@ -141,6 +143,17 @@ class TestManifestAssetManagerComponentState final {
   // This will clear all registrations, but not installed components.
   void SimulateRestart();
 
+  // Clears all installed components.
+  void ClearInstalledComponents();
+  void Uninstall(const std::string& public_key);
+  // Simulates the component being uninstalled by something other than the
+  // manager (e.g. the component updater unregistering it): removes the
+  // installed component and notifies the manager.
+  void SimulateExternalUninstall(const std::string& public_key);
+  // Returns how many times RegisterOnDemandComponent was called for
+  // `public_key`.
+  int GetRegistrationCount(const std::string& public_key) const;
+
   //////////////////////
   // Test assertions  //
   //////////////////////
@@ -174,10 +187,19 @@ class TestManifestAssetManagerComponentState final {
     return component_update_service_;
   }
 
+  bool WaitForDownloadObserver() const {
+    return base::test::RunUntil(
+        [&]() { return component_update_service_.HasObserver(); });
+  }
+
+  void UpdateDownloadProgress(const std::string& public_key,
+                              uint64_t downloaded_bytes,
+                              uint64_t total_bytes);
  private:
   class DelegateImpl;
 
   void MaybeCompleteDownload(const std::string& public_key);
+  void SetComponentInstalled(const std::string& public_key, bool installed);
 
   // The simulated network behavior.
   DownloadScenario download_scenario_ = DownloadScenario::kHealthy;
@@ -186,7 +208,7 @@ class TestManifestAssetManagerComponentState final {
       installable_components_;
 
   // The amount of free disk space we are pretending is available.
-  base::ByteSize free_disk_space_ = base::GiBU(30);
+  base::ByteSize free_disk_space_ = base::GiB(30);
   // The directories that we are pretending that the component updater has
   // installed, keyed by public key.
   absl::flat_hash_map<std::string, InstallableComponent> installed_components_;
@@ -197,6 +219,9 @@ class TestManifestAssetManagerComponentState final {
   bool defer_registration_callbacks_ = false;
   // The simulated state of CUS registrations for on-demand components.
   absl::flat_hash_map<std::string, Registration> registrations_;
+  // The manager most recently seen by the delegate. Used to deliver
+  // notifications for keys the manager never registered.
+  base::WeakPtr<ManifestAssetManager> manager_;
 
   // All registrations for the Manifest component.
   base::RepeatingCallbackList<void(base::FilePath)> manifest_ready_callbacks_;

@@ -27,6 +27,7 @@
 #include "base/mac/mac_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/not_fatal_until.h"
 #include "base/run_loop.h"
 #include "base/scoped_multi_source_observation.h"
 #include "base/scoped_observation.h"
@@ -47,6 +48,7 @@
 #include "chrome/browser/command_updater_impl.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
+#include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
 #include "chrome/browser/extensions/extension_service.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
@@ -72,15 +74,14 @@
 #include "chrome/browser/shortcuts/chrome_webloc_file.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/task_manager/task_manager_metrics_recorder.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_live_tab_context.h"
 #include "chrome/browser/ui/browser_mac.h"
-#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
@@ -103,13 +104,14 @@
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_types.h"
 #include "chrome/browser/ui/startup/url_util.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/color_provider_browser_helper.h"
+#include "chrome/browser/ui/webui/util/webui_util_desktop.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
+#include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
@@ -128,17 +130,21 @@
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/sessions/core/session_id.h"
 #include "components/sessions/core/tab_restore_service.h"
 #include "content/public/browser/download_manager.h"
+#include "content/public/browser/navigation_controller.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_system.h"
 #include "extensions/buildflags/buildflags.h"
 #include "net/base/apple/url_conversions.h"
 #include "net/base/filename_util.h"
+#include "ui/base/base_window.h"
 #import "ui/base/cocoa/nsmenu_additions.h"
 #import "ui/base/cocoa/nsmenuitem_additions.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/l10n/l10n_util_mac.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/color/color_provider_source.h"
@@ -219,8 +225,7 @@ BrowserWindowInterface* ActivateBrowser(Profile* profile) {
       collection ? collection->GetLastActiveBrowser() : nullptr;
 
   if (browser) {
-    browser =
-        browser->GetBrowserForMigrationOnly()->GetBrowserForOpeningWebUi();
+    browser = webui::GetBrowserForOpeningWebUi(browser);
   }
 
   if (browser) {
@@ -497,7 +502,7 @@ void OpenStartupTabsInBrowser(StartupTabs tabs) {
                 }
                 profile_tab_map[shortcut->profile_path_name().path()]
                     .emplace_back(shortcut->target_url(),
-                                  /*is_untrusted_launch=*/false);
+                                  /*is_untrusted_launch=*/true);
               }
               return profile_tab_map;
             },
@@ -862,7 +867,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 }
 
 - (NSMenu*)fileMenu {
-  return [[NSApp.mainMenu itemWithTag:kMacFileMenuId] submenu];
+  return [[NSApp.mainMenu itemWithTag:IDC_FILE_MENU] submenu];
 }
 
 // Returns the ⌘W menu item in the File menu. Returns nil if no such menu item
@@ -1174,28 +1179,23 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
     if (!_tabMenuBridge) {
       _tabMenuBridge = std::make_unique<TabMenuBridge>(
-          [[NSApp mainMenu] itemWithTag:kMacTabMenuId]);
+          [[NSApp mainMenu] itemWithTag:IDC_TAB_MENU]);
     }
     _tabMenuBridge->SetTabStripModel(browser->GetTabStripModel());
 
-    if (tabs::IsVerticalTabsFeatureEnabled()) {
-      if (auto* vertical_tab_strip_state_controller =
-              tabs::VerticalTabStripStateController::From(browser)) {
-        _verticalTabSubscription =
-            vertical_tab_strip_state_controller->RegisterOnModeChanged(
-                base::BindRepeating(
-                    [](AppController* controller,
-                       tabs::VerticalTabStripStateController*
-                           state_controller) {
-                      [controller
-                          onVerticalTabStripModeChanged:state_controller];
-                    },
-                    self));
-        // If the browser begins in VT mode, we want to ensure that we have the
-        // correct text.
-        [self
-            onVerticalTabStripModeChanged:vertical_tab_strip_state_controller];
-      }
+    if (auto* vertical_tab_strip_state_controller =
+            tabs::VerticalTabStripStateController::From(browser)) {
+      _verticalTabSubscription =
+          vertical_tab_strip_state_controller->RegisterOnModeChanged(
+              base::BindRepeating(
+                  [](AppController* controller,
+                     tabs::VerticalTabStripStateController* state_controller) {
+                    [controller onVerticalTabStripModeChanged:state_controller];
+                  },
+                  self));
+      // If the browser begins in VT mode, we want to ensure that we have the
+      // correct text.
+      [self onVerticalTabStripModeChanged:vertical_tab_strip_state_controller];
     }
   } else if (_tabMenuBridge) {
     _tabMenuBridge->SetTabStripModel(nullptr);
@@ -1213,7 +1213,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     return;
   }
 
-  NSMenu* tabSubmenu = [[[NSApp mainMenu] itemWithTag:kMacTabMenuId] submenu];
+  NSMenu* tabSubmenu = [[[NSApp mainMenu] itemWithTag:IDC_TAB_MENU] submenu];
   if (!tabSubmenu) {
     return;
   }
@@ -1509,8 +1509,8 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
       profiles, [&totalBlockingDownloadCount](Profile* profile) {
         // If it is not possible to open a browser window for a profile, then
         // don't count that profile towards "downloads in progress".
-        if (Browser::GetCreationStatusForProfile(profile) !=
-            Browser::CreationStatus::kOk) {
+        if (GetBrowserWindowCreationStatusForProfile(*profile) !=
+            BrowserWindowInterface::CreationStatus::kOk) {
           return true;
         }
 
@@ -1564,8 +1564,8 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         ProfileBrowserCollection::GetForProfile(profile.get())
             ->GetLastActiveBrowser();
     if (!browser) {
-      browser = Browser::Create(
-          Browser::CreateParams(profile.get(), /*user_gesture=*/true));
+      browser = CreateBrowserWindow(
+          BrowserWindowCreateParams(profile.get(), /*user_gesture=*/true));
       browser->GetWindow()->Show();
     }
 
@@ -1716,6 +1716,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
           enable = YES;
           break;
         case IDC_NEW_INCOGNITO_WINDOW:
+        case IDC_NEW_ISOLATED_WINDOW:
           enable = _menuState->IsCommandEnabled(tag) ? canOpenNewBrowser : NO;
           break;
         default:
@@ -1981,7 +1982,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     return;
   }
 
-  Browser* browser = CreateBrowser(profile)->GetBrowserForMigrationOnly();
+  BrowserWindowInterface* browser = CreateBrowser(profile);
 
   // NOTE(tomas@vivaldi.com): For "new tab" and "new window" we only want to
   // open one new window so we do not send the command onward to the vivaldi
@@ -2043,6 +2044,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
                              IDC_FOCUS_SEARCH);
       break;
     case IDC_NEW_INCOGNITO_WINDOW:
+    case IDC_NEW_ISOLATED_WINDOW:
       CreateBrowser(profile->GetPrimaryOTRProfile(/*create_if_needed=*/true));
       break;
     case IDC_RESTORE_TAB:
@@ -2238,6 +2240,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
   _menuState->UpdateCommandEnabled(IDC_NEW_TAB, true);
   _menuState->UpdateCommandEnabled(IDC_NEW_WINDOW, true);
   _menuState->UpdateCommandEnabled(IDC_NEW_INCOGNITO_WINDOW, true);
+  _menuState->UpdateCommandEnabled(IDC_NEW_ISOLATED_WINDOW, true);
   _menuState->UpdateCommandEnabled(IDC_OPEN_FILE, true);
   _menuState->UpdateCommandEnabled(IDC_CLEAR_BROWSING_DATA, true);
   _menuState->UpdateCommandEnabled(IDC_RESTORE_TAB, false);
@@ -2250,7 +2253,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
   _menuState->UpdateCommandEnabled(IDC_HELP_PAGE_VIA_MENU, true);
   _menuState->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, true);
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
-  _menuState->UpdateCommandEnabled(IDC_FEEDBACK, true);
+  _menuState->UpdateCommandEnabled(
+      IDC_FEEDBACK,
+      !base::FeatureList::IsEnabled(features::kFeedbackDisabledDialog));
 #endif
   _menuState->UpdateCommandEnabled(IDC_TASK_MANAGER_MAIN_MENU, true);
   _menuState->UpdateCommandEnabled(IDC_EXIT, true);
@@ -2282,7 +2287,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
       case IDC_MAXIMIZE_WINDOW:
         [item setAction:@selector(zoom:)];
         break;
-      case kMacAllWindowsMenuId:
+      case IDC_ALL_WINDOWS_FRONT:
         [item setAction:@selector(arrangeInFront:)];
         break;
       case IDC_CONTENT_CONTEXT_COPY:
@@ -2350,7 +2355,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 // Conditionally adds the Profile menu to the main menu bar.
 - (void)initProfileMenu {
   NSMenu* mainMenu = [NSApp mainMenu];
-  NSMenuItem* profileMenu = [mainMenu itemWithTag:kMacProfileMainMenuId];
+  NSMenuItem* profileMenu = [mainMenu itemWithTag:IDC_PROFILE_MAIN_MENU];
 
   if (!profiles::IsMultipleProfilesEnabled()) {
     [mainMenu removeItem:profileMenu];
@@ -2577,8 +2582,8 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     return dockMenu;
   }
 
-  if (IncognitoModePrefs::GetAvailability(profile->GetPrefs()) !=
-      policy::IncognitoModeAvailability::kDisabled) {
+  if (IncognitoModePrefs::GetIncognitoModeType(profile) ==
+      IncognitoModePrefs::IncognitoModeType::kStandard) {
     titleStr = l10n_util::GetNSStringWithFixup(IDS_NEW_INCOGNITO_WINDOW_MAC);
     item = [[NSMenuItem alloc] initWithTitle:titleStr
                                       action:@selector(commandFromDock:)
@@ -2591,6 +2596,18 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
       item.tag = IDC_VIV_NEW_PRIVATE_WINDOW;
     } else
     item.tag = IDC_NEW_INCOGNITO_WINDOW;
+    item.enabled = [self validateUserInterfaceItem:item];
+    [dockMenu addItem:item];
+  }
+
+  if (IncognitoModePrefs::GetIncognitoModeType(profile) ==
+      IncognitoModePrefs::IncognitoModeType::kEnterprise) {
+    titleStr = l10n_util::GetNSStringWithFixup(IDS_NEW_ISOLATED_WINDOW_MAC);
+    item = [[NSMenuItem alloc] initWithTitle:titleStr
+                                      action:@selector(commandFromDock:)
+                               keyEquivalent:@""];
+    item.target = self;
+    item.tag = IDC_NEW_ISOLATED_WINDOW;
     item.enabled = [self validateUserInterfaceItem:item];
     [dockMenu addItem:item];
   }
@@ -2635,7 +2652,46 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 
   _profilePrefRegistrar.reset();
 
-  NSMenuItem* bookmarkItem = [NSApp.mainMenu itemWithTag:kBookmarksMenuId];
+  // Update Incognito and Isolated Mode menu items based on enterprise policy.
+  // Isolated Mode replaces standard Incognito for enterprise users, but they
+  // offer different privacy guarantees. To highlight this distinction, we
+  // keep the Incognito item visible, but disabled, rather than hiding it,
+  // making it clear that Isolated Mode is active instead.
+  NSMenuItem* fileMenuItem = [NSApp.mainMenu itemWithTag:IDC_FILE_MENU];
+  if (fileMenuItem && fileMenuItem.hasSubmenu) {
+    NSMenu* fileMenu = fileMenuItem.submenu;
+    NSMenuItem* incognitoItem = [fileMenu itemWithTag:IDC_NEW_INCOGNITO_WINDOW];
+    NSMenuItem* isolatedItem = [fileMenu itemWithTag:IDC_NEW_ISOLATED_WINDOW];
+
+    if (incognitoItem && isolatedItem) {
+      bool isolated_mode_enabled =
+          enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile);
+
+      // Toggle visibility of Isolated Mode item based on policy.
+      isolatedItem.hidden = !isolated_mode_enabled;
+
+      // Both modes logically share the same keyboard shortcut (Cmd+Shift+N) and
+      // the same underlying function to open the window (which opens a browser
+      // with the primary OTR profile, behaving differently based on policy).
+      // To avoid confusion, assign the shortcut to the active/enabled item
+      // and clear it from the other.
+      NSMenuItem* targetItem =
+          isolated_mode_enabled ? isolatedItem : incognitoItem;
+      NSMenuItem* sourceItem =
+          isolated_mode_enabled ? incognitoItem : isolatedItem;
+
+      if (sourceItem.keyEquivalent.length > 0) {
+        targetItem.keyEquivalent = sourceItem.keyEquivalent;
+        targetItem.keyEquivalentModifierMask =
+            sourceItem.keyEquivalentModifierMask;
+
+        sourceItem.keyEquivalent = @"";
+        sourceItem.keyEquivalentModifierMask = 0;
+      }
+    }
+  }
+
+  NSMenuItem* bookmarkItem = [NSApp.mainMenu itemWithTag:IDC_BOOKMARKS_MENU];
   BOOL hidden = bookmarkItem.hidden;
   if (profile != nullptr) {
     // Rebuild the menus with the new profile. The bookmarks submenu is cached
@@ -2992,12 +3048,18 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 
 - (void)setLastProfileForTesting:(Profile*)profile {
   _lastProfile = profile;
+  if (!profile) {
+    _lastActiveBrowser.reset();
+    return;
+  }
   ProfileBrowserCollection* collection =
       ProfileBrowserCollection::GetForProfile(profile);
   if (!collection) {
+    _lastActiveBrowser.reset();
     return;
   }
-  _lastActiveBrowser = collection->GetLastActiveBrowser()->GetWeakPtr();
+  BrowserWindowInterface* browser = collection->GetLastActiveBrowser();
+  _lastActiveBrowser = browser ? browser->GetWeakPtr() : nullptr;
 }
 
 - (void)openUrlsInVivaldi:(const std::vector<GURL>&)urls {
@@ -3006,6 +3068,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     for (auto& url : urls) {
       tabs.emplace_back(url, /*is_untrusted_launch=*/true);
     }
+    OpenStartupTabsInBrowser(tabs);
   }
 }
 
@@ -3042,7 +3105,7 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
     if (vivaldi::VivaldiAppObserver::Get(profile)->VivaldiStartupComplete()) {
       // If startup is complete but no browser is found then Vivaldi is running
       // but no windows are open. We must create a browser here.
-      browser = CreateBrowser(profile)->GetBrowserForMigrationOnly();
+      browser = CreateBrowser(profile);
     }
     // Either we create a browser above or the startup process creates it.
     // Queue the opening of urls until the Vivaldi window is shown and ready.
@@ -3062,7 +3125,7 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
     startupContent = browser->GetTabStripModel()->GetActiveWebContents();
   } else if (!browser) {
     // if no browser window exists then create one with no tabs to be filled in.
-    browser = Browser::Create(Browser::CreateParams(profile, true));
+    browser = CreateBrowserWindow(BrowserWindowCreateParams(profile, true));
     browser->GetWindow()->Show();
   }
 
@@ -3075,9 +3138,8 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
       first_run::IsChromeFirstRun() ? chrome::startup::IsFirstRun::kYes
                                     : chrome::startup::IsFirstRun::kNo;
   StartupBrowserCreatorImpl launch(base::FilePath(), dummy, first_run);
-  launch.OpenTabsInBrowser(browser->GetBrowserForMigrationOnly(),
-                           chrome::startup::IsProcessStartup::kNo, tabs,
-                           StartupBrowserCreatorImpl::TabOverWrite::kNo);
+  launch.OpenTabsInBrowser(browser, chrome::startup::IsProcessStartup::kNo,
+                           tabs, StartupBrowserCreatorImpl::TabOverWrite::kNo);
 
   // This NTP check should be replaced once https://crbug.com/41261582 is fixed.
   if (startupIndex != TabStripModel::kNoTab &&
@@ -3124,8 +3186,8 @@ void OnProfileLoaded(base::OnceCallback<void(Profile*)> callback,
   }
 
   // Shutdown may have started since this callback was scheduled.
-  if (Browser::GetCreationStatusForProfile(safe_profile) !=
-      Browser::CreationStatus::kOk) {
+  if (GetBrowserWindowCreationStatusForProfile(*safe_profile) !=
+      BrowserWindowInterface::CreationStatus::kOk) {
     std::move(callback).Run(nullptr);
     return;
   }
@@ -3148,6 +3210,10 @@ void CreateGuestProfileIfNeeded() {
 }
 
 void EnterpriseStartupDialogClosed() {
+  CHECK(!g_browser_process->browser_policy_connector()
+             ->chrome_browser_cloud_management_controller()
+             ->IsEnterpriseStartupDialogShowing(),
+        base::NotFatalUntil::M155);
   NSNotification* notify = [NSNotification
       notificationWithName:NSApplicationDidFinishLaunchingNotification
                     object:NSApp];
@@ -3227,8 +3293,8 @@ void TabRestorer::DoRestoreTab(Profile* profile, SessionID session_id) {
     return;
   BrowserWindowInterface* browser =
       ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
-  BrowserLiveTabContext* context =
-      browser ? browser->GetFeatures().live_tab_context() : nullptr;
+  sessions::LiveTabContext* context =
+      browser ? BrowserLiveTabContext::From(browser) : nullptr;
   if (session_id.is_valid()) {
     service->RestoreEntryById(context, session_id,
                               WindowOpenDisposition::UNKNOWN);

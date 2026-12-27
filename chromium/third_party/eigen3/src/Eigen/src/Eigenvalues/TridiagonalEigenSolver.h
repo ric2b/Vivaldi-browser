@@ -76,17 +76,17 @@ template <typename Scalar_>
 class TridiagonalEigenSolver {
  public:
   /** \brief Scalar type of the matrix; must be real. */
-  typedef Scalar_ Scalar;
-  typedef Scalar RealScalar;
+  using Scalar = Scalar_;
+  using RealScalar = Scalar;
   static_assert(NumTraits<Scalar>::IsComplex == 0 && NumTraits<Scalar>::IsInteger == 0,
                 "TridiagonalEigenSolver requires a real floating-point scalar type; for the eigenvalues of a complex "
                 "Hermitian tridiagonal matrix, pass subdiag.cwiseAbs() as the real sub-diagonal (see the class "
                 "documentation).");
 
   /** \brief Type for the eigenvalues and the input diagonals: a dynamic-size column vector. */
-  typedef Matrix<Scalar, Dynamic, 1> VectorType;
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
   /** \brief Type for the eigenvector matrix: dynamic-size, one column per selected eigenvalue. */
-  typedef Matrix<Scalar, Dynamic, Dynamic> MatrixType;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
 
   /** \brief Default constructor. Call compute() before querying any result. */
   TridiagonalEigenSolver() = default;
@@ -181,6 +181,8 @@ class TridiagonalEigenSolver {
    * cluster yields an orthonormal basis. After the call, eigenvectors() returns the \c n x \c m matrix
    * whose column \c j is a unit-norm eigenvector for \c eigenvalues[j], and eigenvalues() returns the
    * supplied eigenvalues.
+   * Shifts that are insufficiently accurate at their disconnected block's scale are refined
+   * internally before iteration, without changing the eigenvalues returned by eigenvalues().
    *
    * \b Subsets. This is the natural companion to the subset-selecting eigenvalue path (see
    * EigenvalueRange): pass that subset as \a eigenvalues and you get back exactly those \c m
@@ -253,8 +255,7 @@ class TridiagonalEigenSolver {
   // epsilon cannot represent consecutive integer counts beyond ~1/eps (a 257-element bfloat16
   // identity would report an eigenvalue of "5.19"), and intermediates such as the coincident-shift
   // perturbation quantize away. Results are rounded back to Scalar on output.
-  typedef typename std::conditional<(NumTraits<Scalar>::digits() < NumTraits<float>::digits()), float, Scalar>::type
-      ComputeScalar;
+  using ComputeScalar = std::conditional_t<(NumTraits<Scalar>::digits() < NumTraits<float>::digits()), float, Scalar>;
 
   void computeEigenvectorsImpl();
 

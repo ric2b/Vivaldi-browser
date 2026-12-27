@@ -151,7 +151,7 @@
 <translation id="6404511346730675251">Редактирай отметката</translation>
 <translation id="6433595998831338502"><ph name="HOST_NAME" /> отказва съединение.</translation>
 <translation id="6447842834002726250">Бисквитки</translation>
-<translation id="6451458296329894277">Потвърждение при повторно предаване</translation>
+<translation id="6451458296329894277">Потвърждаване при повторно предаване</translation>
 <translation id="6569060085658103619">Преглеждате страница на разширение</translation>
 <translation id="6657585470893396449">Парола</translation>
 <translation id="6711464428925977395">Нещо не е наред със сървъра посредник или неправилен адрес.</translation>
@@ -166,6 +166,7 @@
 <translation id="7210863904660874423"><ph name="HOST_NAME" /> не се придържа към стандартите за защита.</translation>
 <translation id="7219179957768738017">Съединението ползва <ph name="SSL_VERSION" />.</translation>
 <translation id="7221855153210829124">Показвай известяване</translation>
+<translation id="722454870747268814">Нов частен раздел</translation>
 <translation id="7353601530677266744">Команден ред</translation>
 <translation id="7419106976560586862">Път към профила</translation>
 <translation id="7518003948725431193">Няма намерена страница на адрес: <ph name="URL" /></translation>

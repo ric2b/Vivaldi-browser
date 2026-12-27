@@ -13,7 +13,6 @@ include_rules = [
   # this list.
   "+chrome/browser/apps/app_service",
   "+chrome/browser/ash/login/test",
-  "+chrome/browser/ash/login/users",
   "+chrome/browser/ash/login/wizard_controller.h",
   "+chrome/browser/ash/policy/core",
   "+chrome/browser/ash/policy/test_support",
@@ -34,7 +33,6 @@ include_rules = [
   "+chrome/browser/policy/extension_force_install_mixin.h",
   "+chrome/browser/profiles",
   "+chrome/browser/ui/ash/shelf",
-  "+chrome/browser/ui/browser.h",
   "+chrome/browser/ui/browser_window/public/browser_collection_observer.h",
   "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
   "+chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h",

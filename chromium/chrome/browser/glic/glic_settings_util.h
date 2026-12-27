@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_GLIC_SETTINGS_UTIL_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_GLIC_SETTINGS_UTIL_H_
 #define CHROME_BROWSER_GLIC_GLIC_SETTINGS_UTIL_H_
 
 #include <string>
@@ -23,6 +23,8 @@ void OpenGlicKeyboardShortcutSetting(Profile* profile);
 void OpenGlicLocationSetting(Profile* profile);
 
 void OpenPasswordManagerSettingsPage(Profile* profile);
+
+void OpenContactInfoSettingsPage(Profile* profile);
 
 // Returns a GURL derived from `url_string` that has platform-specific
 // parameters appended to the "p" query parameter if it exists.

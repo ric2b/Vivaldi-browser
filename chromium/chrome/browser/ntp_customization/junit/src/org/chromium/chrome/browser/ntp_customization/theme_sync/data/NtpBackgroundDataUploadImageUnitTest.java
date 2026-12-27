@@ -26,18 +26,18 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.Callback;
+import org.chromium.base.ContextUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType;
+import org.chromium.chrome.browser.ntp_customization.R;
 import org.chromium.chrome.browser.ntp_customization.theme.upload_image.BackgroundImageInfo;
 
 /** Tests for {@link NtpBackgroundDataUploadImage}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class NtpBackgroundDataUploadImageUnitTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -80,6 +80,11 @@ public class NtpBackgroundDataUploadImageUnitTest {
         assertNotEquals(data1, data3);
         assertNotEquals(data1, data4);
         assertEquals(data1.hashCode(), data2.hashCode());
+
+        // isBitmapSaved should not affect equality.
+        data1.setIsBitmapSaved(/* isBitmapSaved= */ true);
+        assertEquals(data1, data2);
+        assertEquals(data1.hashCode(), data2.hashCode());
     }
 
     @Test
@@ -112,6 +117,7 @@ public class NtpBackgroundDataUploadImageUnitTest {
         assertEquals(filePath, restored.getLastUploadImageFilePath());
         assertEquals(primaryColor, restored.getPrimaryColor());
         assertEquals(TEST_FILE_ID_HASH, restored.getFileIdHash());
+        assertEquals(data.isBitmapSaved(), restored.isBitmapSaved());
         assertNotNull(restored.getBackgroundImageInfo());
         assertEquals(
                 portraitMatrix.toShortString(),
@@ -119,6 +125,9 @@ public class NtpBackgroundDataUploadImageUnitTest {
         assertEquals(
                 landscapeMatrix.toShortString(),
                 restored.getBackgroundImageInfo().getLandscapeMatrix().toShortString());
+        assertEquals(
+                ContextUtils.getApplicationContext().getString(R.string.accessibility_upload_image),
+                restored.getContentDescription());
     }
 
     @Test
@@ -184,5 +193,20 @@ public class NtpBackgroundDataUploadImageUnitTest {
         verify(mCallback).onResult(mBitmap);
         // Also verify that testData now has the bitmap cached.
         assertEquals(mBitmap, testData.getImageBitmapForTesting());
+    }
+
+    @Test
+    public void testContentDescription() {
+        BackgroundImageInfo info = new BackgroundImageInfo(new Matrix(), new Matrix(), null, null);
+        NtpBackgroundDataUploadImage data =
+                new NtpBackgroundDataUploadImage(
+                        PlatformType.ANDROID,
+                        info,
+                        /* bitmap= */ null,
+                        /* primaryColor= */ null,
+                        FILE_ID_HASH);
+        assertEquals(
+                ContextUtils.getApplicationContext().getString(R.string.accessibility_upload_image),
+                data.getContentDescription());
     }
 }

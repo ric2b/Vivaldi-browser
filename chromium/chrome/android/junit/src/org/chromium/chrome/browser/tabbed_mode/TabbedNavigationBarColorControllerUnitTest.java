@@ -58,7 +58,7 @@ import java.util.HashSet;
 import java.util.List;
 
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE, sdk = BaseRobolectricTestRunner.MIN_SDK)
+@Config(sdk = BaseRobolectricTestRunner.MIN_SDK)
 public class TabbedNavigationBarColorControllerUnitTest {
     public @Rule MockitoRule mockitoRule = MockitoJUnit.rule();
 
@@ -392,24 +392,6 @@ public class TabbedNavigationBarColorControllerUnitTest {
     }
 
     @Test
-    @EnableFeatures({ChromeFeatureList.ANDROID_BOTTOM_BAR + ":show_bottom_bar_on_gts/true"})
-    public void testOverviewMode_BottomBarEnabledInGts() {
-        mNavColorController.updateActiveTabForTesting();
-        mNavColorController.enableOverviewMode();
-        mOverviewColorSupplier.set(Color.BLUE);
-        runColorUpdateAnimation();
-
-        Mockito.clearInvocations(mEdgeToEdgeSystemBarColorHelper);
-
-        mNavColorController.onBottomAttachedColorChanged(Color.RED, false, false);
-        runColorUpdateAnimation();
-
-        verify(mEdgeToEdgeSystemBarColorHelper).setNavigationBarColor(eq(Color.RED));
-        verify(mEdgeToEdgeSystemBarColorHelper, Mockito.never())
-                .setNavigationBarColor(eq(Color.BLUE));
-    }
-
-    @Test
     public void testLayoutStateObserver_onStartedShowing_swappedOrder() {
         when(mTab.getBackgroundColor()).thenReturn(Color.LTGRAY);
         when(mLayoutManager.getActiveLayoutType()).thenReturn(LayoutType.BROWSING);
@@ -470,5 +452,32 @@ public class TabbedNavigationBarColorControllerUnitTest {
                 "The last animation color should be red.",
                 Color.RED,
                 (int) capturedColors.get(capturedColors.size() - 1));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.BOTTOM_CONTROLS_JANK_IMPROVEMENT)
+    public void testUpdateNavigationBarColor_NoOpWhenUnchanged() {
+        mNavColorController.setIsBottomChinEnabledForTesting(true);
+        when(mTab.getBackgroundColor()).thenReturn(Color.BLUE);
+        when(mLayoutManager.getActiveLayoutType()).thenReturn(LayoutType.BROWSING);
+
+        mNavColorController.updateActiveTabForTesting();
+        runColorUpdateAnimation();
+        verify(mEdgeToEdgeSystemBarColorHelper).setNavigationBarColor(eq(Color.BLUE));
+
+        // Bottom-attached UI has the same color (Color.BLUE) as the active tab background.
+        mNavColorController.onBottomAttachedColorChanged(
+                Color.BLUE, /* forceShowDivider= */ false, /* disableAnimation= */ true);
+        Mockito.clearInvocations(mEdgeToEdgeSystemBarColorHelper);
+
+        // Scrolling off the bottom-attached UI transitions mBottomAttachedUiColor from Color.BLUE
+        // to null, which resolves to the same active tab color (Color.BLUE). No animation or
+        // redundant setNavigationBarColor call should occur.
+        mNavColorController.onBottomAttachedColorChanged(
+                /* color= */ null, /* forceShowDivider= */ false, /* disableAnimation= */ false);
+        var animation = mNavColorController.getNavbarColorTransitionAnimationForTesting();
+        assertFalse(animation != null && animation.isRunning());
+        verify(mEdgeToEdgeSystemBarColorHelper, Mockito.never())
+                .setNavigationBarColor(Mockito.anyInt());
     }
 }

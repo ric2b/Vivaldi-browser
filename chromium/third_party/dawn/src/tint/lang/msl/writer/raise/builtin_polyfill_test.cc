@@ -41,6 +41,7 @@
 #include "src/tint/lang/core/type/sampled_texture.h"
 #include "src/tint/lang/core/type/storage_texture.h"
 #include "src/tint/lang/core/type/texture_dimension.h"
+#include "src/tint/lang/msl/ir/builtin_call.h"
 
 using namespace tint::core::fluent_types;     // NOLINT
 using namespace tint::core::number_suffixes;  // NOLINT
@@ -1624,11 +1625,10 @@ TEST_F(MslWriter_BuiltinPolyfillTest, TextureDimensions_2d_WithI32Lod) {
     auto* expect = R"(
 %foo = func(%t:texture_2d<f32>):vec2<u32> {
   $B1: {
-    %3:u32 = convert 3i
-    %4:u32 = %t.get_width %3
-    %5:u32 = %t.get_height %3
-    %6:vec2<u32> = construct %4, %5
-    ret %6
+    %3:u32 = %t.get_width 3u
+    %4:u32 = %t.get_height 3u
+    %5:vec2<u32> = construct %3, %4
+    ret %5
   }
 }
 )";
@@ -3558,16 +3558,16 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Storage_F32) {
     auto* func = b.Function("foo", mat);
     func->SetParams({p});
     b.Append(func->Block(), [&] {
-        auto* call =
-            b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, 64_u, false, 32_u);
+        auto* call = b.CallExplicit(
+            mat, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kRowMajor}, p, 64_u, 32_u);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>):subgroup_matrix_result<f32, 8, 8> {
   $B1: {
-    %3:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>> %p, 64u, false, 32u
+    %3:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>, row_major> %p, 64u, 32u
     ret %3
   }
 }
@@ -3604,14 +3604,15 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_SignedOffsetAndStride) 
     b.Append(func->Block(), [&] {
         auto* call =
             b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, offset, false, stride);
+                           Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kRowMajor},
+                           p, offset, stride);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>, %offset:i32, %stride:i32):subgroup_matrix_result<f32, 8, 8> {
   $B1: {
-    %5:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>> %p, %offset, false, %stride
+    %5:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>, row_major> %p, %offset, %stride
     ret %5
   }
 }
@@ -3729,16 +3730,16 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Workgroup_F16) {
     auto* func = b.Function("foo", mat);
     func->SetParams({p});
     b.Append(func->Block(), [&] {
-        auto* call =
-            b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, 64_u, false, 32_u);
+        auto* call = b.CallExplicit(
+            mat, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kRowMajor}, p, 64_u, 32_u);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<workgroup, array<f16, 256>, read_write>):subgroup_matrix_result<f16, 8, 8> {
   $B1: {
-    %3:subgroup_matrix_result<f16, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f16, 8, 8>> %p, 64u, false, 32u
+    %3:subgroup_matrix_result<f16, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f16, 8, 8>, row_major> %p, 64u, 32u
     ret %3
   }
 }
@@ -3771,14 +3772,16 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Storage_F32) {
     auto* func = b.Function("foo", ty.void_());
     func->SetParams({p, m});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, 64_u, m, false, 32_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, p, 64_u,
+                       m, 32_u);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>, %m:subgroup_matrix_result<f32, 8, 8>):void {
   $B1: {
-    %4:void = subgroupMatrixStore %p, 64u, %m, false, 32u
+    %4:void = subgroupMatrixStore<row_major> %p, 64u, %m, 32u
     ret
   }
 }
@@ -3810,14 +3813,16 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixStore_SignedOffsetAndStride)
     auto* stride = b.FunctionParam("stride", ty.i32());
     func->SetParams({p, m, offset, stride});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, offset, m, false, stride);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, p,
+                       offset, m, stride);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>, %m:subgroup_matrix_result<f32, 8, 8>, %offset:i32, %stride:i32):void {
   $B1: {
-    %6:void = subgroupMatrixStore %p, %offset, %m, false, %stride
+    %6:void = subgroupMatrixStore<row_major> %p, %offset, %m, %stride
     ret
   }
 }
@@ -3926,14 +3931,16 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Workgroup_F16) {
     auto* func = b.Function("foo", ty.void_());
     func->SetParams({p, m});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, 64_u, m, false, 32_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, p, 64_u,
+                       m, 32_u);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<workgroup, array<f16, 256>, read_write>, %m:subgroup_matrix_result<f16, 8, 8>):void {
   $B1: {
-    %4:void = subgroupMatrixStore %p, 64u, %m, false, 32u
+    %4:void = subgroupMatrixStore<row_major> %p, 64u, %m, 32u
     ret
   }
 }
@@ -4198,13 +4205,12 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixScalarSubtract) {
     %4:ptr<function, subgroup_matrix_result<f32, 8, 8>, read_write> = var undef
     %5:subgroup_matrix_left<f32, 8, 8> = msl.convert<subgroup_matrix_left<f32, 8, 8>> %3
     %6:subgroup_matrix_right<f32, 8, 8> = msl.make_diagonal_simdgroup_matrix<subgroup_matrix_right<f32, 8, 8>> 1.0f
-    %7:f32 = negation 3.0f
-    %8:subgroup_matrix_result<f32, 8, 8> = msl.make_filled_simdgroup_matrix<subgroup_matrix_result<f32, 8, 8>> %7
-    %9:subgroup_matrix_result<f32, 8, 8> = load %4
-    %10:void = msl.simdgroup_multiply_accumulate %9, %5, %6, %8
-    %11:subgroup_matrix_result<f32, 8, 8> = load %4
-    %12:subgroup_matrix_result<f32, 8, 8> = msl.convert<subgroup_matrix_result<f32, 8, 8>> %11
-    %r:subgroup_matrix_result<f32, 8, 8> = let %12
+    %7:subgroup_matrix_result<f32, 8, 8> = msl.make_filled_simdgroup_matrix<subgroup_matrix_result<f32, 8, 8>> -3.0f
+    %8:subgroup_matrix_result<f32, 8, 8> = load %4
+    %9:void = msl.simdgroup_multiply_accumulate %8, %5, %6, %7
+    %10:subgroup_matrix_result<f32, 8, 8> = load %4
+    %11:subgroup_matrix_result<f32, 8, 8> = msl.convert<subgroup_matrix_result<f32, 8, 8>> %10
+    %r:subgroup_matrix_result<f32, 8, 8> = let %11
     ret
   }
 }
@@ -4217,17 +4223,19 @@ TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixScalarSubtract) {
 }
 
 TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_f32) {
-    auto* func = b.ComputeFunction("main");
+    auto* arg = b.FunctionParam("arg", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({arg});
     b.Append(func->Block(), [&] {
-        b.Let("r", b.Call(ty.f32(), core::BuiltinFn::kTanh, 1_f));
+        b.Let("r", b.Call(ty.f32(), core::BuiltinFn::kTanh, arg));
         b.Return(func);
     });
 
     auto* src = R"(
-%main = @compute @workgroup_size(1u, 1u, 1u) func():void {
+%foo = func(%arg:f32):void {
   $B1: {
-    %2:f32 = tanh 1.0f
-    %r:f32 = let %2
+    %3:f32 = tanh %arg
+    %r:f32 = let %3
     ret
   }
 }
@@ -4245,17 +4253,19 @@ TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_f32) {
 }
 
 TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_NoFlag_f16) {
-    auto* func = b.ComputeFunction("main");
+    auto* arg = b.FunctionParam("arg", ty.f16());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({arg});
     b.Append(func->Block(), [&] {
-        b.Let("r", b.Call(ty.f16(), core::BuiltinFn::kTanh, 1_h));
+        b.Let("r", b.Call(ty.f16(), core::BuiltinFn::kTanh, arg));
         b.Return(func);
     });
 
     auto* src = R"(
-%main = @compute @workgroup_size(1u, 1u, 1u) func():void {
+%foo = func(%arg:f16):void {
   $B1: {
-    %2:f16 = tanh 1.0h
-    %r:f16 = let %2
+    %3:f16 = tanh %arg
+    %r:f16 = let %3
     ret
   }
 }
@@ -4273,17 +4283,19 @@ TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_NoFlag_f16) {
 }
 
 TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_f16) {
-    auto* func = b.ComputeFunction("main");
+    auto* arg = b.FunctionParam("arg", ty.f16());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({arg});
     b.Append(func->Block(), [&] {
-        b.Let("r", b.Call(ty.f16(), core::BuiltinFn::kTanh, 1_h));
+        b.Let("r", b.Call(ty.f16(), core::BuiltinFn::kTanh, arg));
         b.Return(func);
     });
 
     auto* src = R"(
-%main = @compute @workgroup_size(1u, 1u, 1u) func():void {
+%foo = func(%arg:f16):void {
   $B1: {
-    %2:f16 = tanh 1.0h
-    %r:f16 = let %2
+    %3:f16 = tanh %arg
+    %r:f16 = let %3
     ret
   }
 }
@@ -4291,12 +4303,12 @@ TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_f16) {
     EXPECT_EQ(src, str());
 
     auto* expect = R"(
-%main = @compute @workgroup_size(1u, 1u, 1u) func():void {
+%foo = func(%arg:f16):void {
   $B1: {
-    %2:f32 = convert 1.0h
-    %3:f32 = tanh %2
-    %4:f16 = convert %3
-    %r:f16 = let %4
+    %3:f32 = convert %arg
+    %4:f32 = tanh %3
+    %5:f16 = convert %4
+    %r:f16 = let %5
     ret
   }
 }
@@ -4311,18 +4323,18 @@ TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_f16) {
 }
 
 TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_vec2_f16) {
-    auto* func = b.ComputeFunction("main");
+    auto* arg = b.FunctionParam("arg", ty.vec2<f16>());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({arg});
     b.Append(func->Block(), [&] {
-        b.Let("r", b.Call(ty.vec2(ty.f16()), core::BuiltinFn::kTanh,
-                          b.Construct(ty.vec2<f16>(), 1_h, 2_h)));
+        b.Let("r", b.Call(ty.vec2(ty.f16()), core::BuiltinFn::kTanh, arg));
         b.Return(func);
     });
 
     auto* src = R"(
-%main = @compute @workgroup_size(1u, 1u, 1u) func():void {
+%foo = func(%arg:vec2<f16>):void {
   $B1: {
-    %2:vec2<f16> = construct 1.0h, 2.0h
-    %3:vec2<f16> = tanh %2
+    %3:vec2<f16> = tanh %arg
     %r:vec2<f16> = let %3
     ret
   }
@@ -4331,10 +4343,9 @@ TEST_F(MslWriter_BuiltinPolyfillTest, Tanh_vec2_f16) {
     EXPECT_EQ(src, str());
 
     auto* expect = R"(
-%main = @compute @workgroup_size(1u, 1u, 1u) func():void {
+%foo = func(%arg:vec2<f16>):void {
   $B1: {
-    %2:vec2<f16> = construct 1.0h, 2.0h
-    %3:vec2<f32> = convert %2
+    %3:vec2<f32> = convert %arg
     %4:vec2<f32> = tanh %3
     %5:vec2<f16> = convert %4
     %r:vec2<f16> = let %5
@@ -4810,6 +4821,478 @@ TEST_F(MslWriter_BuiltinPolyfillTest, InsertBits) {
     BuiltinPolyfillConfig config;
     Run(BuiltinPolyfill, config);
 
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Mat_F16_Array_U32) {
+    auto* mat_ty = ty.subgroup_matrix(core::SubgroupMatrixKind::kLeft, ty.f16(), 8, 8);
+
+    auto* foo = b.Function("foo", ty.void_());
+    auto* ptr = b.FunctionParam("ptr", ty.ptr(storage, ty.runtime_array(ty.u32())));
+    auto* offset = b.FunctionParam("offset", ty.u32());
+    auto* stride = b.FunctionParam("stride", ty.u32());
+    foo->SetParams({ptr, offset, stride});
+    b.Append(foo->Block(), [&] {
+        b.CallExplicit(mat_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+                       Vector<core::ir::TemplateParameter, 2>{mat_ty, core::Majorness::kColMajor},
+                       ptr, offset, stride);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%ptr:ptr<storage, array<u32>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:subgroup_matrix_left<f16, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f16, 8, 8>, col_major> %ptr, %offset, %stride
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%ptr:ptr<storage, array<u32>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:u32 = mul %offset, 4u
+    %6:ptr<storage, f16, read_write> = msl.pointer_offset<f16> %ptr, %5
+    %7:u32 = mul %stride, 2u
+    %8:u64 = msl.convert %7
+    %9:ptr<function, subgroup_matrix_left<f16, 8, 8>, read_write> = var undef
+    %10:subgroup_matrix_left<f16, 8, 8> = load %9
+    %11:void = msl.simdgroup_load %10, %6, %8, vec2<u64>(0u64), true
+    %12:subgroup_matrix_left<f16, 8, 8> = load %9
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Mat_F16_Array_Vec2U) {
+    auto* mat_ty = ty.subgroup_matrix(core::SubgroupMatrixKind::kLeft, ty.f16(), 8, 8);
+
+    auto* foo = b.Function("foo", ty.void_());
+    auto* ptr = b.FunctionParam("ptr", ty.ptr(storage, ty.runtime_array(ty.vec2u())));
+    auto* offset = b.FunctionParam("offset", ty.u32());
+    auto* stride = b.FunctionParam("stride", ty.u32());
+    foo->SetParams({ptr, offset, stride});
+    b.Append(foo->Block(), [&] {
+        b.CallExplicit(mat_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+                       Vector<core::ir::TemplateParameter, 2>{mat_ty, core::Majorness::kColMajor},
+                       ptr, offset, stride);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%ptr:ptr<storage, array<vec2<u32>>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:subgroup_matrix_left<f16, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f16, 8, 8>, col_major> %ptr, %offset, %stride
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%ptr:ptr<storage, array<vec2<u32>>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:u32 = mul %offset, 8u
+    %6:ptr<storage, f16, read_write> = msl.pointer_offset<f16> %ptr, %5
+    %7:u32 = mul %stride, 4u
+    %8:u64 = msl.convert %7
+    %9:ptr<function, subgroup_matrix_left<f16, 8, 8>, read_write> = var undef
+    %10:subgroup_matrix_left<f16, 8, 8> = load %9
+    %11:void = msl.simdgroup_load %10, %6, %8, vec2<u64>(0u64), true
+    %12:subgroup_matrix_left<f16, 8, 8> = load %9
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Mat_F16_Array_Vec3U) {
+    auto* mat_ty = ty.subgroup_matrix(core::SubgroupMatrixKind::kLeft, ty.f16(), 8, 8);
+
+    auto* foo = b.Function("foo", ty.void_());
+    auto* ptr = b.FunctionParam("ptr", ty.ptr(storage, ty.runtime_array(ty.vec3u())));
+    auto* offset = b.FunctionParam("offset", ty.u32());
+    auto* stride = b.FunctionParam("stride", ty.u32());
+    foo->SetParams({ptr, offset, stride});
+    b.Append(foo->Block(), [&] {
+        auto* elide = b.CallExplicit<msl::ir::BuiltinCall>(
+            ty.ptr(storage, ty.runtime_array(ty.vec4u())), msl::BuiltinFn::kPointerOffset,
+            Vector<core::ir::TemplateParameter, 1>{ty.runtime_array(ty.vec4u())}, ptr, 0_u);
+        b.CallExplicit(mat_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+                       Vector<core::ir::TemplateParameter, 2>{mat_ty, core::Majorness::kColMajor},
+                       elide, offset, stride);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%ptr:ptr<storage, array<vec3<u32>>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:ptr<storage, array<vec4<u32>>, read_write> = msl.pointer_offset<array<vec4<u32>>> %ptr, 0u
+    %6:subgroup_matrix_left<f16, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f16, 8, 8>, col_major> %5, %offset, %stride
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%ptr:ptr<storage, array<vec3<u32>>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:u32 = mul %offset, 16u
+    %6:ptr<storage, f16, read_write> = msl.pointer_offset<f16> %ptr, %5
+    %7:u32 = mul %stride, 8u
+    %8:u64 = msl.convert %7
+    %9:ptr<function, subgroup_matrix_left<f16, 8, 8>, read_write> = var undef
+    %10:subgroup_matrix_left<f16, 8, 8> = load %9
+    %11:void = msl.simdgroup_load %10, %6, %8, vec2<u64>(0u64), true
+    %12:subgroup_matrix_left<f16, 8, 8> = load %9
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Mat_F16_Array_Vec4U) {
+    auto* mat_ty = ty.subgroup_matrix(core::SubgroupMatrixKind::kLeft, ty.f16(), 8, 8);
+
+    auto* foo = b.Function("foo", ty.void_());
+    auto* ptr = b.FunctionParam("ptr", ty.ptr(storage, ty.runtime_array(ty.vec4u())));
+    auto* offset = b.FunctionParam("offset", ty.u32());
+    auto* stride = b.FunctionParam("stride", ty.u32());
+    foo->SetParams({ptr, offset, stride});
+    b.Append(foo->Block(), [&] {
+        b.CallExplicit(mat_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+                       Vector<core::ir::TemplateParameter, 2>{mat_ty, core::Majorness::kColMajor},
+                       ptr, offset, stride);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%ptr:ptr<storage, array<vec4<u32>>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:subgroup_matrix_left<f16, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f16, 8, 8>, col_major> %ptr, %offset, %stride
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%ptr:ptr<storage, array<vec4<u32>>, read_write>, %offset:u32, %stride:u32):void {
+  $B1: {
+    %5:u32 = mul %offset, 16u
+    %6:ptr<storage, f16, read_write> = msl.pointer_offset<f16> %ptr, %5
+    %7:u32 = mul %stride, 8u
+    %8:u64 = msl.convert %7
+    %9:ptr<function, subgroup_matrix_left<f16, 8, 8>, read_write> = var undef
+    %10:subgroup_matrix_left<f16, 8, 8> = load %9
+    %11:void = msl.simdgroup_load %10, %6, %8, vec2<u64>(0u64), true
+    %12:subgroup_matrix_left<f16, 8, 8> = load %9
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Mat_F32_Array_Vec2H) {
+    auto* mat_ty = ty.subgroup_matrix(core::SubgroupMatrixKind::kLeft, ty.f32(), 8, 8);
+
+    auto* foo = b.Function("foo", ty.void_());
+    auto* ptr = b.FunctionParam("ptr", ty.ptr(workgroup, ty.runtime_array(ty.vec2h())));
+    auto* offset = b.FunctionParam("offset", ty.i32());
+    auto* m = b.FunctionParam("m", mat_ty);
+    auto* stride = b.FunctionParam("stride", ty.i32());
+    foo->SetParams({ptr, offset, m, stride});
+    b.Append(foo->Block(), [&] {
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, ptr,
+                       offset, m, stride);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%ptr:ptr<workgroup, array<vec2<f16>>, read_write>, %offset:i32, %m:subgroup_matrix_left<f32, 8, 8>, %stride:i32):void {
+  $B1: {
+    %6:void = subgroupMatrixStore<row_major> %ptr, %offset, %m, %stride
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%ptr:ptr<workgroup, array<vec2<f16>>, read_write>, %offset:i32, %m:subgroup_matrix_left<f32, 8, 8>, %stride:i32):void {
+  $B1: {
+    %6:u32 = bitcast<u32> %stride
+    %7:u32 = bitcast<u32> %offset
+    %8:u32 = mul %7, 4u
+    %9:ptr<workgroup, f32, read_write> = msl.pointer_offset<f32> %ptr, %8
+    %10:u32 = mul %6, 1u
+    %11:u64 = msl.convert %10
+    %12:void = msl.simdgroup_store %m, %9, %11, vec2<u64>(0u64), false
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Mat_F32_Array_Vec3H) {
+    auto* mat_ty = ty.subgroup_matrix(core::SubgroupMatrixKind::kLeft, ty.f32(), 8, 8);
+
+    auto* foo = b.Function("foo", ty.void_());
+    auto* ptr = b.FunctionParam("ptr", ty.ptr(workgroup, ty.runtime_array(ty.vec3h())));
+    auto* offset = b.FunctionParam("offset", ty.i32());
+    auto* m = b.FunctionParam("m", mat_ty);
+    auto* stride = b.FunctionParam("stride", ty.i32());
+    foo->SetParams({ptr, offset, m, stride});
+    b.Append(foo->Block(), [&] {
+        auto* elide = b.CallExplicit<msl::ir::BuiltinCall>(
+            ty.ptr(workgroup, ty.runtime_array(ty.vec4h())), msl::BuiltinFn::kPointerOffset,
+            Vector<core::ir::TemplateParameter, 1>{ty.runtime_array(ty.vec4h())}, ptr, 0_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, elide,
+                       offset, m, stride);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%ptr:ptr<workgroup, array<vec3<f16>>, read_write>, %offset:i32, %m:subgroup_matrix_left<f32, 8, 8>, %stride:i32):void {
+  $B1: {
+    %6:ptr<workgroup, array<vec4<f16>>, read_write> = msl.pointer_offset<array<vec4<f16>>> %ptr, 0u
+    %7:void = subgroupMatrixStore<row_major> %6, %offset, %m, %stride
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%ptr:ptr<workgroup, array<vec3<f16>>, read_write>, %offset:i32, %m:subgroup_matrix_left<f32, 8, 8>, %stride:i32):void {
+  $B1: {
+    %6:u32 = bitcast<u32> %stride
+    %7:u32 = bitcast<u32> %offset
+    %8:u32 = mul %7, 8u
+    %9:ptr<workgroup, f32, read_write> = msl.pointer_offset<f32> %ptr, %8
+    %10:u32 = mul %6, 2u
+    %11:u64 = msl.convert %10
+    %12:void = msl.simdgroup_store %m, %9, %11, vec2<u64>(0u64), false
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Mat_F32_Array_Vec4H) {
+    auto* mat_ty = ty.subgroup_matrix(core::SubgroupMatrixKind::kLeft, ty.f32(), 8, 8);
+
+    auto* foo = b.Function("foo", ty.void_());
+    auto* ptr = b.FunctionParam("ptr", ty.ptr(workgroup, ty.runtime_array(ty.vec4h())));
+    auto* offset = b.FunctionParam("offset", ty.i32());
+    auto* m = b.FunctionParam("m", mat_ty);
+    auto* stride = b.FunctionParam("stride", ty.i32());
+    foo->SetParams({ptr, offset, m, stride});
+    b.Append(foo->Block(), [&] {
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, ptr,
+                       offset, m, stride);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%ptr:ptr<workgroup, array<vec4<f16>>, read_write>, %offset:i32, %m:subgroup_matrix_left<f32, 8, 8>, %stride:i32):void {
+  $B1: {
+    %6:void = subgroupMatrixStore<row_major> %ptr, %offset, %m, %stride
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%ptr:ptr<workgroup, array<vec4<f16>>, read_write>, %offset:i32, %m:subgroup_matrix_left<f32, 8, 8>, %stride:i32):void {
+  $B1: {
+    %6:u32 = bitcast<u32> %stride
+    %7:u32 = bitcast<u32> %offset
+    %8:u32 = mul %7, 8u
+    %9:ptr<workgroup, f32, read_write> = msl.pointer_offset<f32> %ptr, %8
+    %10:u32 = mul %6, 2u
+    %11:u64 = msl.convert %10
+    %12:void = msl.simdgroup_store %m, %9, %11, vec2<u64>(0u64), false
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, MulSat_U32) {
+    auto* foo = b.Function("foo", ty.void_());
+    auto* lhs = b.FunctionParam("lhs", ty.u32());
+    auto* rhs = b.FunctionParam("rhs", ty.u32());
+    foo->SetParams({lhs, rhs});
+    b.Append(foo->Block(), [&] {
+        b.Call(ty.u32(), core::BuiltinFn::kMulSat, lhs, rhs);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%lhs:u32, %rhs:u32):void {
+  $B1: {
+    %4:u32 = mulSat %lhs, %rhs
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%lhs:u32, %rhs:u32):void {
+  $B1: {
+    %4:u32 = msl.madsat %lhs, %rhs, 0u
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, MulSat_Vec4U) {
+    auto* foo = b.Function("foo", ty.void_());
+    auto* lhs = b.FunctionParam("lhs", ty.vec4u());
+    auto* rhs = b.FunctionParam("rhs", ty.vec4u());
+    foo->SetParams({lhs, rhs});
+    b.Append(foo->Block(), [&] {
+        b.Call(ty.vec4u(), core::BuiltinFn::kMulSat, lhs, rhs);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%lhs:vec4<u32>, %rhs:vec4<u32>):void {
+  $B1: {
+    %4:vec4<u32> = mulSat %lhs, %rhs
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%lhs:vec4<u32>, %rhs:vec4<u32>):void {
+  $B1: {
+    %4:vec4<u32> = msl.madsat %lhs, %rhs, vec4<u32>(0u)
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, AddSat_MulSat_U32) {
+    auto* foo = b.Function("foo", ty.void_());
+    auto* x = b.FunctionParam("x", ty.u32());
+    auto* y = b.FunctionParam("y", ty.u32());
+    auto* z = b.FunctionParam("z", ty.u32());
+    foo->SetParams({x, y, z});
+    b.Append(foo->Block(), [&] {
+        auto* mul = b.Call(ty.u32(), core::BuiltinFn::kMulSat, x, y);
+        b.Call(ty.u32(), core::BuiltinFn::kAddSat, mul, z);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%x:u32, %y:u32, %z:u32):void {
+  $B1: {
+    %5:u32 = mulSat %x, %y
+    %6:u32 = addSat %5, %z
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%x:u32, %y:u32, %z:u32):void {
+  $B1: {
+    %5:u32 = msl.madsat %x, %y, %z
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(MslWriter_BuiltinPolyfillTest, AddSat_MulSat_Vec2U) {
+    auto* foo = b.Function("foo", ty.void_());
+    auto* x = b.FunctionParam("x", ty.vec2u());
+    auto* y = b.FunctionParam("y", ty.vec2u());
+    auto* z = b.FunctionParam("z", ty.vec2u());
+    foo->SetParams({x, y, z});
+    b.Append(foo->Block(), [&] {
+        auto* mul = b.Call(ty.vec2u(), core::BuiltinFn::kMulSat, x, y);
+        b.Call(ty.vec2u(), core::BuiltinFn::kAddSat, z, mul);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%x:vec2<u32>, %y:vec2<u32>, %z:vec2<u32>):void {
+  $B1: {
+    %5:vec2<u32> = mulSat %x, %y
+    %6:vec2<u32> = addSat %z, %5
+    ret
+  }
+}
+)";
+
+    ASSERT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%x:vec2<u32>, %y:vec2<u32>, %z:vec2<u32>):void {
+  $B1: {
+    %5:vec2<u32> = msl.madsat %x, %y, %z
+    ret
+  }
+}
+)";
+
+    Run(BuiltinPolyfill, BuiltinPolyfillConfig{});
     EXPECT_EQ(expect, str());
 }
 

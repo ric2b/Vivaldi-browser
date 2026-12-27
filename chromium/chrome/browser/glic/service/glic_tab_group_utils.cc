@@ -4,9 +4,11 @@
 
 #include "chrome/browser/glic/service/glic_tab_group_utils.h"
 
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/gfx/range/range.h"
 
@@ -47,6 +49,16 @@ std::vector<tabs::TabInterface*> GetTabsInTabGroup(
     }
   }
   return group_tabs;
+}
+
+std::vector<tabs::TabInterface*> GetTabsInTabGroup(
+    Profile* profile,
+    tab_groups::TabGroupId group_id) {
+  BrowserWindowInterface* window = FindBrowserWithTabGroup(profile, group_id);
+  if (!window) {
+    return {};
+  }
+  return GetTabsInTabGroup(window, group_id);
 }
 
 void EnsureTabInGroup(tabs::TabInterface* tab,

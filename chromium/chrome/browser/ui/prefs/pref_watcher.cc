@@ -24,7 +24,9 @@
 #include "components/language/core/browser/pref_names.h"
 #include "components/live_caption/pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "components/universal_optout/prefs.h"
 #include "content/public/browser/browser_context.h"
+#include "extensions/buildflags/buildflags.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/mojom/renderer_preference_watcher.mojom.h"
@@ -89,6 +91,7 @@ const char* const kWebPrefsToObserve[] = {
     prefs::kAccessibilityFocusHighlightEnabled,
 #endif
     prefs::kPageColorsBlockList,
+    prefs::kXSLTDeprecationBannerSuppressed,
 };
 
 }  // namespace
@@ -154,7 +157,12 @@ PrefWatcher::PrefWatcher(Profile* profile) : profile_(profile) {
   profile_pref_change_registrar_.Add(prefs::kEnableDoNotTrack,
                                      renderer_callback);
   profile_pref_change_registrar_.Add(
-      autofill::prefs::kAutofillAtMemoryTriggerInfo, renderer_callback);
+      universal_optout::prefs::kUniversalOptOutEnabled, renderer_callback);
+  profile_pref_change_registrar_.Add(autofill::prefs::kAutofillAtMemoryShortcut,
+                                     renderer_callback);
+  profile_pref_change_registrar_.Add(
+      autofill::prefs::kAutofillAtMemoryDoubleCtrlTriggerEnabled,
+      renderer_callback);
 
 #if !BUILDFLAG(IS_MAC)
   profile_pref_change_registrar_.Add(prefs::kFullscreenAllowed,

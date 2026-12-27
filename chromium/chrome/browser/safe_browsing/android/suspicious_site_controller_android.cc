@@ -8,26 +8,38 @@
 
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
+#include "base/strings/stringprintf.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/types/pass_key.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/safe_browsing/android/safe_browsing_referring_app_bridge_android.h"
 #include "chrome/browser/safe_browsing/safe_browsing_service.h"
 #include "chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.h"
+#include "chrome/browser/ui/hats/hats_service.h"
+#include "chrome/browser/ui/hats/hats_service_factory.h"
+#include "chrome/browser/ui/hats/survey_config.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/safe_browsing/content/browser/ui_manager.h"
 #include "components/safe_browsing/core/browser/suspicious_site_warning_allowlist.h"
+#include "components/safe_browsing/core/common/features.h"
 #include "components/security_interstitials/content/security_interstitial_tab_helper.h"
 #include "components/strings/grit/components_strings.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/referrer.h"
 #include "ui/android/window_android.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace safe_browsing {
 namespace {
@@ -40,6 +52,21 @@ base::OnceClosure* GetShownCallback() {
 base::OnceClosure* GetDismissedCallback() {
   static base::NoDestructor<base::OnceClosure> callback;
   return callback.get();
+}
+
+const char* UserChoiceToString(
+    SuspiciousSiteControllerAndroid::UserChoice choice) {
+  switch (choice) {
+    case SuspiciousSiteControllerAndroid::UserChoice::kMarkAsSafe:
+      return "mark_as_safe";
+    case SuspiciousSiteControllerAndroid::UserChoice::kBackToSafety:
+      return "back_to_safety";
+    case SuspiciousSiteControllerAndroid::UserChoice::kDismiss:
+      return "dismiss";
+    case SuspiciousSiteControllerAndroid::UserChoice::kManualNavigation:
+      return "manual_navigation";
+  }
+  NOTREACHED();
 }
 
 }  // namespace
@@ -55,13 +82,6 @@ SuspiciousSiteControllerAndroid::SuspiciousSiteControllerAndroid(
 }
 
 SuspiciousSiteControllerAndroid::~SuspiciousSiteControllerAndroid() {
-  if (web_contents() && is_observing_async_check_tracker_) {
-    auto* tracker = AsyncCheckTracker::FromWebContents(web_contents());
-    if (tracker) {
-      tracker->RemoveObserver(this);
-    }
-  }
-
   // If the dialog was shown, log the tracked warning outcome directly.
   if (has_shown_) {
     base::UmaHistogramEnumeration(
@@ -76,6 +96,7 @@ SuspiciousSiteControllerAndroid::~SuspiciousSiteControllerAndroid() {
         g_browser_process->safe_browsing_service();
     if (sb_service && sb_service->ui_manager()) {
       sb_service->ui_manager()->RemoveAllowlistUrlSetThreatType(
+          base::PassKey<SuspiciousSiteControllerAndroid>(),
           current_suspicious_url_, navigation_id_, web_contents(),
           /*from_pending_only=*/true,
           SBThreatType::SB_THREAT_TYPE_WARNABLE_SUSPICIOUS_SITE);
@@ -86,19 +107,19 @@ SuspiciousSiteControllerAndroid::~SuspiciousSiteControllerAndroid() {
 // static
 void SuspiciousSiteControllerAndroid::ShowForWebContents(
     content::WebContents* web_contents,
-    int64_t navigation_id) {
+    const security_interstitials::UnsafeResource& resource) {
   if (FromWebContents(web_contents)) {
     web_contents->RemoveUserData(UserDataKey());
   }
   CreateForWebContents(web_contents);
   auto* controller = FromWebContents(web_contents);
-  controller->navigation_id_ = navigation_id;
+  controller->resource_ = resource;
+  controller->navigation_id_ = resource.navigation_id;
   controller->is_suspended_ = true;
 
   auto* tracker = AsyncCheckTracker::FromWebContents(web_contents);
-  if (tracker && !controller->is_observing_async_check_tracker_) {
-    tracker->AddObserver(controller);
-    controller->is_observing_async_check_tracker_ = true;
+  if (tracker && !controller->async_check_observation_.IsObserving()) {
+    controller->async_check_observation_.Observe(tracker);
   }
 
   controller->MaybeShowDialog();
@@ -126,7 +147,12 @@ void SuspiciousSiteControllerAndroid::DidFinishNavigation(
 void SuspiciousSiteControllerAndroid::OnVisibilityChanged(
     content::Visibility visibility) {
   if (visibility == content::Visibility::VISIBLE && is_suspended_) {
-    MaybeShowDialog();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&SuspiciousSiteControllerAndroid::MaybeShowDialog,
+                       weak_ptr_factory_.GetWeakPtr()));
+  } else if (visibility == content::Visibility::HIDDEN) {
+    is_suspended_ = true;
   }
 }
 
@@ -136,7 +162,7 @@ void SuspiciousSiteControllerAndroid::OnAsyncSafeBrowsingCheckCompleted() {
 
 void SuspiciousSiteControllerAndroid::
     OnAsyncSafeBrowsingCheckTrackerDestructed() {
-  // AsyncCheckTracker is being destroyed; no action required.
+  async_check_observation_.Reset();
 }
 
 void SuspiciousSiteControllerAndroid::MaybeShowDialog() {
@@ -208,30 +234,42 @@ void SuspiciousSiteControllerAndroid::ShowDialog() {
     std::move(*GetShownCallback()).Run();
   }
 
-  CHECK(web_contents());
+  // Reset closing state for the current dialog presentation.
+  is_closing_ = false;
+
   ui::WindowAndroid* window_android = web_contents()->GetTopLevelNativeWindow();
   if (!window_android) {
     is_suspended_ = true;
     return;
   }
 
-  has_shown_ = true;
+  dialog_shown_time_ = base::TimeTicks::Now();
   SafeBrowsingService* sb_service = g_browser_process->safe_browsing_service();
   if (sb_service && sb_service->ui_manager()) {
     // If a previous suspicious site URL was registered for this tab, clear it
     // first before setting the new one.
     if (!current_suspicious_url_.is_empty()) {
       sb_service->ui_manager()->RemoveAllowlistUrlSetThreatType(
+          base::PassKey<SuspiciousSiteControllerAndroid>(),
           current_suspicious_url_, navigation_id_, web_contents(),
           /*from_pending_only=*/true,
           SBThreatType::SB_THREAT_TYPE_WARNABLE_SUSPICIOUS_SITE);
     }
+  }
+
+  // Populate current_suspicious_url_ for the active warning session.
+  current_suspicious_url_ = web_contents()->GetLastCommittedURL();
+
+  // Pre-fetch repeat visit count right after populating
+  // current_suspicious_url_.
+  FetchRepeatVisitCount();
+
+  if (sb_service && sb_service->ui_manager()) {
     // Add the suspicious site URL to AllowlistUrlSet with pending=true.
     // AllowlistUrlSet stores the threat type for WebContents, enabling
-    // ChromeSecurityStateTabHelper to return
+    // the chrome_security_state computation to return
     // MALICIOUS_CONTENT_STATUS_WARNABLE_SUSPICIOUS_SITE so the red warning icon
     // remains active in the Omnibox and Page Info even if the dialog is closed.
-    current_suspicious_url_ = web_contents()->GetLastCommittedURL();
     sb_service->ui_manager()->AddToAllowlistUrlSet(
         current_suspicious_url_, navigation_id_, web_contents(),
         /*is_pending=*/true,
@@ -242,46 +280,109 @@ void SuspiciousSiteControllerAndroid::ShowDialog() {
   // TODO(crbug.com/532598569): Investigate if destroying an existing dialog,
   // creating a new one, and displaying it causes UI flicker.
   dialog_view_->Show(*window_android);
+  if (!has_shown_) {
+    sb_service->ui_manager()->CreateAndSendClientSafeBrowsingWarningShownReport(
+        resource_.value());
+    base::UmaHistogramEnumeration(
+        "SafeBrowsing.SuspiciousSiteWarning.UserInteraction",
+        UserInteraction::kShown);
+    has_shown_ = true;
+  }
 }
 
 void SuspiciousSiteControllerAndroid::CloseDialog(
     ui::ModalDialogWrapper::DismissalCause dismissal_cause) {
+  if (is_closing_) {
+    return;
+  }
+
+  // Prevent false telemetry/HaTS triggers from phantom interactions while
+  // hidden, but allow lifecycle and terminal system events to properly update
+  // state and clean up backgrounded tabs.
+  if (is_suspended_ &&
+      dismissal_cause != ui::ModalDialogWrapper::DismissalCause::TAB_SWITCHED &&
+      dismissal_cause !=
+          ui::ModalDialogWrapper::DismissalCause::ACTIVITY_DESTROYED &&
+      dismissal_cause !=
+          ui::ModalDialogWrapper::DismissalCause::DIALOG_INTERACTION_DEFERRED &&
+      dismissal_cause !=
+          ui::ModalDialogWrapper::DismissalCause::TAB_DESTROYED &&
+      dismissal_cause !=
+          ui::ModalDialogWrapper::DismissalCause::WEB_CONTENTS_DESTROYED) {
+    return;
+  }
+
   if (GetDismissedCallback() && !GetDismissedCallback()->is_null()) {
     std::move(*GetDismissedCallback()).Run();
   }
 
-  if (dismissal_cause ==
-      ui::ModalDialogWrapper::DismissalCause::NAVIGATE_BACK) {
-    OnGoBackButtonClicked();
-  } else if (dismissal_cause ==
-                 ui::ModalDialogWrapper::DismissalCause::NAVIGATE ||
-             dismissal_cause ==
-                 ui::ModalDialogWrapper::DismissalCause::TAB_SWITCHED ||
-             dismissal_cause ==
-                 ui::ModalDialogWrapper::DismissalCause::ACTIVITY_DESTROYED ||
-             dismissal_cause == ui::ModalDialogWrapper::DismissalCause::
-                                    DIALOG_INTERACTION_DEFERRED) {
-    is_suspended_ = true;
-    dialog_view_.reset();
-  } else if (dismissal_cause ==
-                 ui::ModalDialogWrapper::DismissalCause::TOUCH_OUTSIDE ||
-             dismissal_cause == ui::ModalDialogWrapper::DismissalCause::
-                                    POSITIVE_BUTTON_CLICKED ||
-             dismissal_cause ==
-                 ui::ModalDialogWrapper::DismissalCause::ACTION_ON_CONTENT) {
-    warning_outcome_ = WarningOutcome::kBypassed;
-    is_suspended_ = false;
-    dialog_view_.reset();
-  } else {
-    is_suspended_ = false;
-    dialog_view_.reset();
+  switch (dismissal_cause) {
+    case ui::ModalDialogWrapper::DismissalCause::NAVIGATE_BACK:
+    case ui::ModalDialogWrapper::DismissalCause::NAVIGATE_BACK_OR_TOUCH_OUTSIDE:
+      HandleBackNavigation(UserInteraction::kSystemBack);
+      return;
+    case ui::ModalDialogWrapper::DismissalCause::NAVIGATE:
+      is_closing_ = true;
+      warning_outcome_ = WarningOutcome::kAdhered;
+      base::UmaHistogramEnumeration(
+          "SafeBrowsing.SuspiciousSiteWarning.UserInteraction",
+          UserInteraction::kManualNavigation);
+      MaybeTriggerHatsSurvey(UserChoice::kManualNavigation);
+      is_suspended_ = true;
+      break;
+    case ui::ModalDialogWrapper::DismissalCause::TAB_SWITCHED:
+    case ui::ModalDialogWrapper::DismissalCause::DIALOG_INTERACTION_DEFERRED:
+    case ui::ModalDialogWrapper::DismissalCause::ACTIVITY_DESTROYED:
+      if (!dialog_shown_time_.is_null()) {
+        dialog_state_.accumulated_visible_time +=
+            base::TimeTicks::Now() - dialog_shown_time_;
+        dialog_shown_time_ = base::TimeTicks();
+      }
+      is_suspended_ = true;
+      break;
+    case ui::ModalDialogWrapper::DismissalCause::TAB_DESTROYED:
+    case ui::ModalDialogWrapper::DismissalCause::WEB_CONTENTS_DESTROYED:
+      is_closing_ = true;
+      warning_outcome_ = WarningOutcome::kAdhered;
+      base::UmaHistogramEnumeration(
+          "SafeBrowsing.SuspiciousSiteWarning.UserInteraction",
+          UserInteraction::kCloseTab);
+      is_suspended_ = true;
+      break;
+    case ui::ModalDialogWrapper::DismissalCause::TOUCH_OUTSIDE:
+    case ui::ModalDialogWrapper::DismissalCause::ACTION_ON_CONTENT:
+      is_closing_ = true;
+      warning_outcome_ = WarningOutcome::kBypassed;
+      base::UmaHistogramEnumeration(
+          "SafeBrowsing.SuspiciousSiteWarning.UserInteraction",
+          UserInteraction::kDismissed);
+      MaybeTriggerHatsSurvey(UserChoice::kDismiss);
+      is_suspended_ = false;
+      break;
+    default:
+      is_closing_ = true;
+      is_suspended_ = false;
+      break;
   }
+
+  dialog_view_.reset();
+  is_closing_ = false;
 }
 
-void SuspiciousSiteControllerAndroid::OnGoBackButtonClicked() {
+void SuspiciousSiteControllerAndroid::HandleBackNavigation(
+    UserInteraction interaction_type) {
+  if (is_closing_) {
+    return;
+  }
+  is_closing_ = true;
   has_shown_ = true;
   warning_outcome_ = WarningOutcome::kAdhered;
   dialog_view_.reset();
+
+  base::UmaHistogramEnumeration(
+      "SafeBrowsing.SuspiciousSiteWarning.UserInteraction", interaction_type);
+
+  MaybeTriggerHatsSurvey(UserChoice::kBackToSafety);
 
   content::WebContents* contents = web_contents();
   CHECK(contents);
@@ -299,9 +400,20 @@ void SuspiciousSiteControllerAndroid::OnGoBackButtonClicked() {
 }
 
 void SuspiciousSiteControllerAndroid::OnContinueButtonClicked() {
+  if (is_closing_) {
+    return;
+  }
+  is_closing_ = true;
   has_shown_ = true;
   warning_outcome_ = WarningOutcome::kBypassed;
   dialog_view_.reset();
+
+  base::UmaHistogramEnumeration(
+      "SafeBrowsing.SuspiciousSiteWarning.UserInteraction",
+      UserInteraction::kMarkAsSafe);
+
+  MaybeTriggerHatsSurvey(UserChoice::kMarkAsSafe);
+
   if (web_contents()->GetBrowserContext()) {
     Profile* profile =
         Profile::FromBrowserContext(web_contents()->GetBrowserContext());
@@ -319,13 +431,136 @@ void SuspiciousSiteControllerAndroid::OnContinueButtonClicked() {
   web_contents()->RemoveUserData(UserDataKey());
 }
 
+void SuspiciousSiteControllerAndroid::FetchRepeatVisitCount() {
+  if (dialog_state_.has_fetched_history || !web_contents() ||
+      !web_contents()->GetBrowserContext()) {
+    return;
+  }
+  GURL site_url = web_contents()->GetLastCommittedURL();
+  if (!site_url.is_valid()) {
+    return;
+  }
+
+  dialog_state_.has_fetched_history = true;
+  Profile* profile =
+      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+  if (!profile) {
+    return;
+  }
+  // Use IMPLICIT_ACCESS because this history query is an automated background
+  // feature check for survey telemetry rather than a direct user interaction
+  // with the History UI.
+  history::HistoryService* history_service =
+      HistoryServiceFactory::GetForProfile(profile,
+                                           ServiceAccessType::IMPLICIT_ACCESS);
+  if (history_service) {
+    history_service->GetVisibleVisitCountToHost(
+        site_url,
+        base::BindOnce(&SuspiciousSiteControllerAndroid::OnGetVisibleVisitCount,
+                       weak_ptr_factory_.GetWeakPtr()),
+        &history_task_tracker_);
+  }
+}
+
+void SuspiciousSiteControllerAndroid::OnGetVisibleVisitCount(
+    history::VisibleVisitCountToHostResult result) {
+  if (result.success && result.count > 1) {
+    dialog_state_.repeat_visit = true;
+  }
+}
+
+void SuspiciousSiteControllerAndroid::MaybeTriggerHatsSurvey(
+    UserChoice user_choice) {
+  if (!base::FeatureList::IsEnabled(
+          safe_browsing::kSuspiciousSiteWarningSurvey)) {
+    return;
+  }
+  if (!web_contents() || !web_contents()->GetBrowserContext()) {
+    return;
+  }
+  Profile* profile =
+      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+  if (!profile) {
+    return;
+  }
+  HatsService* hats_service =
+      HatsServiceFactory::GetForProfile(profile, /*create_if_necessary=*/true);
+  if (!hats_service) {
+    return;
+  }
+
+  base::TimeDelta total_visible_time = dialog_state_.accumulated_visible_time;
+  if (!dialog_shown_time_.is_null()) {
+    total_visible_time += base::TimeTicks::Now() - dialog_shown_time_;
+  }
+  std::string visible_time_str =
+      base::StringPrintf("%.2f", total_visible_time.InSecondsF());
+
+  GURL referrer_gurl;
+  if (auto* entry = web_contents()->GetController().GetLastCommittedEntry()) {
+    referrer_gurl = entry->GetReferrer().url;
+  }
+
+  std::string referring_app;
+  internal::ReferringAppInfo referring_app_info =
+      GetReferringAppInfo(web_contents(), /*get_webapk_info=*/false);
+  if (referring_app_info.has_referring_app()) {
+    referring_app = referring_app_info.referring_app_name;
+  }
+
+  std::string referrer_origin;
+  if (referrer_gurl.is_valid()) {
+    url::Origin origin = url::Origin::Create(referrer_gurl);
+    if (!origin.opaque()) {
+      referrer_origin = origin.Serialize();
+    }
+  }
+
+  std::string site_origin =
+      current_suspicious_url_.is_valid()
+          ? url::Origin::Create(current_suspicious_url_).Serialize()
+          : "";
+
+  SurveyBitsData bits_data = {
+      {"did_proceed", warning_outcome_ == WarningOutcome::kBypassed},
+      {"learn_more_clicked", dialog_state_.learn_more_clicked},
+      {"repeat_visit", dialog_state_.repeat_visit}};
+  SurveyStringData string_data = {
+      {"site_origin", site_origin},
+      {"user_choice", UserChoiceToString(user_choice)},
+      {"time_prompt_visible", visible_time_str},
+      {"referrer_origin", referrer_origin},
+      {"referring_app", referring_app}};
+
+  std::string trigger_id =
+      warning_outcome_ == WarningOutcome::kBypassed
+          ? safe_browsing::kSuspiciousSiteWarningSurveyProceedTriggerId.Get()
+          : safe_browsing::kSuspiciousSiteWarningSurveyHeedTriggerId.Get();
+
+  HatsService::SurveyOptions survey_options(
+      /*custom_invitation=*/
+      l10n_util::GetStringUTF16(IDS_SAFE_BROWSING_HATS_CUSTOM_INVITATION));
+  hats_service->LaunchSurveyForWebContents(
+      kHatsSurveyTriggerSuspiciousSiteWarning, web_contents(), bits_data,
+      string_data, /*success_callback=*/base::DoNothing(),
+      /*failure_callback=*/base::DoNothing(),
+      trigger_id.empty() ? std::nullopt : std::make_optional(trigger_id),
+      survey_options);
+}
+
 void SuspiciousSiteControllerAndroid::OnHelpCenterLinkClicked() {
+  if (!dialog_state_.learn_more_clicked) {
+    dialog_state_.learn_more_clicked = true;
+    base::UmaHistogramEnumeration(
+        "SafeBrowsing.SuspiciousSiteWarning.UserInteraction",
+        UserInteraction::kLearnMore);
+  }
   content::WebContents* contents = web_contents();
   CHECK(contents);
-  content::OpenURLParams params(
-      GURL(chrome::kUnsafeSiteWarningHelpCenterURL), content::Referrer(),
-      WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK,
-      /*is_renderer_initiated=*/false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(chrome::kUnsafeSiteWarningHelpCenterURL),
+          WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK);
 
   contents->OpenURL(params, /*navigation_handle_callback=*/{});
 }

@@ -68,6 +68,12 @@ class AutocompleteResult {
   ~AutocompleteResult();
   AutocompleteResult(const AutocompleteResult&) = delete;
   AutocompleteResult& operator=(const AutocompleteResult&) = delete;
+  AutocompleteResult(AutocompleteResult&&) noexcept;
+  AutocompleteResult& operator=(AutocompleteResult&&) noexcept;
+
+  // Returns a copy of this result with its matches and associated metadata for
+  // snapshot retention.
+  AutocompleteResult CopyForSnapshot() const;
 
 #if BUILDFLAG(IS_ANDROID)
   // Returns a corresponding Java object, creating it if necessary.
@@ -257,13 +263,12 @@ class AutocompleteResult {
       const CompareWithDemoteByType<AutocompleteMatch>& comparing_object,
       AutocompleteProviderClient* client = nullptr);
   // Determines how many matches to keep depending on how many URLs would be
-  // shown. Increases the match limit if there are TYPE_UNSCOPED_EXTENSION
-  // suggestions available so they don't replace other match types.
-  // CalculateNumMatches defers to CalculateNumMatchesPerUrlCount if
-  // all of the following are true:
-  // 1) not in zero suggest.
-  // 2) not in exact featured keyword mode.
-  // 3) `kDynamicMaxAutocomplete` feature is enabled.
+  // shown. Increases the match limit if there are
+  // AutocompleteProvider::Type::kUnscopedExtension suggestions available so
+  // they don't replace other match types. CalculateNumMatches defers to
+  // CalculateNumMatchesPerUrlCount if all of the following are true: 1) not in
+  // zero suggest. 2) not in exact featured keyword mode. 3)
+  // `kDynamicMaxAutocomplete` feature is enabled.
   static size_t CalculateNumMatchesPerUrlCount(
       const ACMatches& matches,
       const CompareWithDemoteByType<AutocompleteMatch>& comparing_object,
@@ -472,6 +477,8 @@ class AutocompleteResult {
   FRIEND_TEST_ALL_PREFIXES(AutocompleteResultTest, SwapMatches);
   FRIEND_TEST_ALL_PREFIXES(AutocompleteResultTimeTest,
                            ResultReadyTimeSwapAndCopy);
+  FRIEND_TEST_ALL_PREFIXES(WebuiOmniboxHandlerTest,
+                           OpenAutocompleteMatch_HistoricalSnapshot);
 
   typedef std::map<AutocompleteProvider*, ACMatches> ProviderToMatches;
 

@@ -91,6 +91,13 @@ class TabInsertionBrowserAgent
   // web state with empty navigation manager.
   web::WebState* InsertWebStateOpenedByDOM(web::WebState* parent);
 
+  // Vivaldi
+  // We need the target URL that the new tab is expected to load.
+  // Used to comply with the "New Tab Position" setting.
+  web::WebState* VivaldiInsertWebStateOpenedByDOM(web::WebState* parent,
+                                                  const GURL& target_url);
+  // End Vivaldi
+
  private:
   friend class BrowserUserData<TabInsertionBrowserAgent>;
 

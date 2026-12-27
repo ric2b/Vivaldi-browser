@@ -64,9 +64,6 @@ export class CSSMetadata {
       if (Boolean(runtimeFlagStatus) && runtimeFlagStatus !== 'stable') {
         continue;
       }
-      if (!CSS.supports(propertyName, 'initial')) {
-        continue;
-      }
       this.#values.push(propertyName);
 
       if (property.inherited) {
@@ -113,7 +110,7 @@ export class CSSMetadata {
     for (const propertyName of this.#longhands.keys()) {
       // skip "all" because it is a CSS-wide keyword
       // skip shorthands that are defined in generatedPropertyValues because they have their own value sets
-      if (propertyName === 'all' || propertyValueSets.has(propertyName)) {
+      if (propertyName === 'all' || propertyName in SupportedCSSProperties.generatedPropertyValues) {
         continue;
       }
       const longhands = this.#longhands.get(propertyName);
@@ -121,6 +118,10 @@ export class CSSMetadata {
         continue;
       }
       const values = new Array<string>();
+      const propertyValueSet = propertyValueSets.get(propertyName);
+      if (propertyValueSet) {
+        values.push(...propertyValueSet);
+      }
       for (const longhand of longhands) {
         const longhandValues = propertyValueSets.get(longhand);
         if (!longhandValues) {
@@ -143,11 +144,6 @@ export class CSSMetadata {
           }
         }
       }
-      for (const commonKeyword of CommonKeywords) {
-        if (!values.has(commonKeyword) && CSS.supports(propertyName, commonKeyword)) {
-          values.add(commonKeyword);
-        }
-      }
 
       this.#propertyValues.set(propertyName, [...values]);
     }
@@ -164,7 +160,7 @@ export class CSSMetadata {
                            if (partialValueKeywordsNoPresets.get(name)?.has(value)) {
                              return false;
                            }
-                           return CSS.supports(name, value);
+                           return true;
                          })
                          .sort(CSSMetadata.sortPrefixesAndCSSWideKeywordsToEnd);
       const presets = values.map(value => `${name}: ${value}`);
@@ -344,11 +340,6 @@ export class CSSMetadata {
     let keywords: (string[]|undefined) = propertyValues.get(propertyName) || propertyValues.get(unprefixedName);
     if (!keywords) {
       keywords = [];
-      for (const commonKeyword of CommonKeywords) {
-        if (CSS.supports(propertyName, commonKeyword)) {
-          keywords.push(commonKeyword);
-        }
-      }
       propertyValues.set(propertyName, keywords);
     }
     return keywords;
@@ -401,7 +392,7 @@ export class CSSMetadata {
   }
 }
 
-export const CubicBezierKeywordValues = new Map([
+export const CubicBezierKeywordValues: Map<string, string> = new Map([
   ['linear', 'cubic-bezier(0, 0, 1, 1)'],
   ['ease', 'cubic-bezier(0.25, 0.1, 0.25, 1)'],
   ['ease-in', 'cubic-bezier(0.42, 0, 1, 1)'],
@@ -449,10 +440,13 @@ export const PositionTryOrderKeywords: PositionTryOrderKeyword[] = [
   PositionTryOrderKeyword.MOST_INLINE_SIZE,
 ];
 
-export const VariableNameRegex = /(\s*--.*?)/gs;
-export const VariableRegex = /(var\(\s*--.*?\))/gs;
-export const CustomVariableRegex = /(var\(*--[\w\d]+-([\w]+-[\w]+)\))/g;
-export const URLRegex = /url\(\s*('.+?'|".+?"|[^)]+)\s*\)/g;
+export const VariableNameRegex: RegExp = /(\s*--.*?)/gs;
+
+export const VariableRegex: RegExp = /(var\(\s*--.*?\))/gs;
+
+export const CustomVariableRegex: RegExp = /(var\(*--[\w\d]+-([\w]+-[\w]+)\))/g;
+
+export const URLRegex: RegExp = /url\(\s*('.+?'|".+?"|[^)]+)\s*\)/g;
 
 /**
  * Matches an instance of a grid area 'row' definition.
@@ -462,7 +456,7 @@ export const URLRegex = /url\(\s*('.+?'|".+?"|[^)]+)\s*\)/g;
  * 'grid', 'grid-template', e.g.
  *    [track-#name] "a a ." minmax(50px, auto) [track-#name]
  */
-export const GridAreaRowRegex = /((?:\[[\w\- ]+\]\s*)*(?:"[^"]+"|'[^']+'))[^'"\[]*\[?[^'"\[]*/;
+export const GridAreaRowRegex: RegExp = /((?:\[[\w\- ]+\]\s*)*(?:"[^"]+"|'[^']+'))[^'"\[]*\[?[^'"\[]*/;
 
 let cssMetadataInstance: CSSMetadata|null = null;
 
@@ -485,15 +479,15 @@ export function cssMetadata(): CSSMetadata {
  * <conic-gradient()>  | <repeating-conic-gradient()> ]
  */
 const imageValuePresetMap = new Map([
-  ['linear-gradient()', 'linear-gradient(|45deg, black, transparent|)'],
-  ['radial-gradient()', 'radial-gradient(|black, transparent|)'],
-  ['conic-gradient()', 'conic-gradient(|from 45deg, red, orange, yellow, green, teal, blue, purple|)'],
-  ['repeating-linear-gradient()', 'repeating-linear-gradient(|45deg, black, transparent 100px|)'],
-  ['repeating-radial-gradient()', 'repeating-radial-gradient(|black, transparent 100px|)'],
-  ['repeating-conic-gradient()', 'repeating-conic-gradient(|black 0deg 25%, white 0deg 50%|)'],  // Checkerboard
-  ['url()', 'url(||)'],
-  ['image-set()', 'image-set(|url("") 1x, url("") 2x|)'],
-  ['cross-fade()', 'cross-fade(|url("") 50%, url("") 50%|)'],
+  ['linear-gradient', 'linear-gradient(|45deg, black, transparent|)'],
+  ['radial-gradient', 'radial-gradient(|black, transparent|)'],
+  ['conic-gradient', 'conic-gradient(|from 45deg, red, orange, yellow, green, teal, blue, purple|)'],
+  ['repeating-linear-gradient', 'repeating-linear-gradient(|45deg, black, transparent 100px|)'],
+  ['repeating-radial-gradient', 'repeating-radial-gradient(|black, transparent 100px|)'],
+  ['repeating-conic-gradient', 'repeating-conic-gradient(|black 0deg 25%, white 0deg 50%|)'],  // Checkerboard
+  ['url', 'url(||)'],
+  ['image-set', 'image-set(|url("") 1x, url("") 2x|)'],
+  ['cross-fade', 'cross-fade(|url("") 50%, url("") 50%|)'],
 ]);
 
 const filterValuePresetMap = new Map([
@@ -524,7 +518,7 @@ const valuePresets = new Map([
   ['-webkit-mask-image', imageValuePresetMap],
   ['list-style', imageValuePresetMap],
   ['list-style-image', imageValuePresetMap],
-  ['border-image', imageValuePresetMap],
+  ['border-image', new Map([...imageValuePresetMap, ['fill', 'fill 10%']])],
   ['border-image-source', imageValuePresetMap],
   [
     'transform',
@@ -615,6 +609,12 @@ const valuePresets = new Map([
     new Map([
       ['cap', 'cap alphabetic'],
       ['ex', 'ex alphabetic'],
+    ]),
+  ],
+  [
+    'border-image-slice',
+    new Map([
+      ['fill', 'fill 10%'],
     ]),
   ],
 ]);
@@ -898,17 +898,16 @@ const extraPropertyValues = new Map<string, Set<string>>([
       'stretch',
       'space',
       'round',
-      'auto',  // border-image-width
       'fill',  // border-image-slice
-      'linear-gradient()',
-      'radial-gradient()',
-      'conic-gradient()',
-      'repeating-linear-gradient()',
-      'repeating-radial-gradient()',
-      'repeating-conic-gradient()',
-      'image-set()',
-      'cross-fade()',
-      'url()',
+      'linear-gradient',
+      'radial-gradient',
+      'conic-gradient',
+      'repeating-linear-gradient',
+      'repeating-radial-gradient',
+      'repeating-conic-gradient',
+      'image-set',
+      'cross-fade',
+      'url',
     ]),
   ],
   ['border-image-width', new Set(['auto'])],
@@ -917,15 +916,15 @@ const extraPropertyValues = new Map<string, Set<string>>([
     'border-image-source',
     new Set([
       'none',
-      'linear-gradient()',
-      'radial-gradient()',
-      'conic-gradient()',
-      'repeating-linear-gradient()',
-      'repeating-radial-gradient()',
-      'repeating-conic-gradient()',
-      'image-set()',
-      'cross-fade()',
-      'url()',
+      'linear-gradient',
+      'radial-gradient',
+      'conic-gradient',
+      'repeating-linear-gradient',
+      'repeating-radial-gradient',
+      'repeating-conic-gradient',
+      'image-set',
+      'cross-fade',
+      'url',
     ]),
   ],
   [
@@ -1241,29 +1240,29 @@ const extraPropertyValues = new Map<string, Set<string>>([
       'content-box',
       'padding-box',
       'text',  // background-clip
-      'linear-gradient()',
-      'radial-gradient()',
-      'conic-gradient()',
-      'repeating-linear-gradient()',
-      'repeating-radial-gradient()',
-      'repeating-conic-gradient()',
-      'image-set()',
-      'cross-fade()',
-      'url()',
+      'linear-gradient',
+      'radial-gradient',
+      'conic-gradient',
+      'repeating-linear-gradient',
+      'repeating-radial-gradient',
+      'repeating-conic-gradient',
+      'image-set',
+      'cross-fade',
+      'url',
     ]),
   ],
   [
     'background-image',
     new Set([
-      'linear-gradient()',
-      'radial-gradient()',
-      'conic-gradient()',
-      'repeating-linear-gradient()',
-      'repeating-radial-gradient()',
-      'repeating-conic-gradient()',
-      'image-set()',
-      'cross-fade()',
-      'url()',
+      'linear-gradient',
+      'radial-gradient',
+      'conic-gradient',
+      'repeating-linear-gradient',
+      'repeating-radial-gradient',
+      'repeating-conic-gradient',
+      'image-set',
+      'cross-fade',
+      'url',
     ]),
   ],
   ['background-position', new Set(['top', 'bottom', 'left', 'right', 'center'])],
@@ -1519,29 +1518,29 @@ const extraPropertyValues = new Map<string, Set<string>>([
   [
     'mask-image',
     new Set([
-      'linear-gradient()',
-      'radial-gradient()',
-      'conic-gradient()',
-      'repeating-linear-gradient()',
-      'repeating-radial-gradient()',
-      'repeating-conic-gradient()',
-      'image-set()',
-      'cross-fade()',
-      'url()',
+      'linear-gradient',
+      'radial-gradient',
+      'conic-gradient',
+      'repeating-linear-gradient',
+      'repeating-radial-gradient',
+      'repeating-conic-gradient',
+      'image-set',
+      'cross-fade',
+      'url',
     ]),
   ],
   [
     '-webkit-mask-image',
     new Set([
-      'linear-gradient()',
-      'radial-gradient()',
-      'conic-gradient()',
-      'repeating-linear-gradient()',
-      'repeating-radial-gradient()',
-      'repeating-conic-gradient()',
-      'image-set()',
-      'cross-fade()',
-      'url()',
+      'linear-gradient',
+      'radial-gradient',
+      'conic-gradient',
+      'repeating-linear-gradient',
+      'repeating-radial-gradient',
+      'repeating-conic-gradient',
+      'image-set',
+      'cross-fade',
+      'url',
     ]),
   ],
   ['-webkit-mask-origin', new Set(['border', 'border-box', 'content', 'content-box', 'padding', 'padding-box'])],

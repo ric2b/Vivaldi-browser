@@ -6,9 +6,9 @@
 
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
-//#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
-//#include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/common/buildflags.h"
 #include "components/performance_manager/graph/page_node_impl.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
@@ -233,7 +233,7 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
 
   // Don't discard tabs that don't have a main frame (restored tab which is not
   // loaded yet, discarded tab, crashed tab).
-  if (!page_node->GetMainFrameNode()) {
+  if (!page_node->GetPrimaryMainFrameNode()) {
     add_reason(CannotDiscardReason::kNoMainFrame);
     return CanDiscardResult::kDisallowed;
   }
@@ -329,23 +329,10 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  {
-    content::WebContents* web_contents = page_node->GetWebContents().get();
-    // Do not discard pages that are pin-shared with Glic.
-    if (web_contents && is_proactive_or_suggested) {
-      auto* tab_interface =
-          tabs::TabInterface::MaybeGetFromContents(web_contents);
-      if (tab_interface) {
-        auto* glic_service = glic::GlicKeyedServiceFactory::GetGlicKeyedService(
-            web_contents->GetBrowserContext());
-        if (glic_service &&
-            glic_service->instance_coordinator().IsTabPinnedToAnyInstance(
-                tab_interface->GetHandle())) {
-          add_reason_and_update_result(CannotDiscardReason::kGlicShared,
-                                       CanDiscardResult::kProtected);
-        }
-      }
-    }
+  if (live_state_data && is_proactive_or_suggested &&
+      live_state_data->IsGlicPinnedToVisibleInstance()) {
+    add_reason_and_update_result(CannotDiscardReason::kGlicShared,
+                                 CanDiscardResult::kProtected);
   }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
@@ -353,8 +340,8 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
   // discard extensions or other PageNode that don't correspond to a tab.
   //
   // TODO(crbug.com/40910297): Due to a state tracking bug, sometimes there are
-  // two frames marked "current". In that case GetMainFrameNode() returns an
-  // arbitrary one, which may not have the url set correctly. Therefore, use
+  // two frames marked "current". In that case GetPrimaryMainFrameNode() returns
+  // an arbitrary one, which may not have the url set correctly. Therefore, use
   // GetMainFrameUrl() for the url.
   bool is_web_page_or_internal_or_data_page =
       main_frame_url.SchemeIsHTTPOrHTTPS() ||

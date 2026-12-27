@@ -125,7 +125,7 @@ update_target(
   ]
   deps += [
     "//vivaldi/app:vivaldi_ios_native_strings",
-    "//vivaldi/components/omnibox:vivaldi_url_utils",
+    "//vivaldi/ios/url_sanitizer",
   ]
 }
 
@@ -250,15 +250,31 @@ update_target(
   sources -= [
     "default_browser_animation.json",
     "default_browser_animation_darkmode.json",
+    "default_browser_animation_darkmode_ipad.json",
+    "default_browser_animation_ipad.json",
     "default_browser_animation_rtl.json",
     "default_browser_animation_rtl_darkmode.json",
+    "default_browser_animation_rtl_darkmode_ipad.json",
+    "default_browser_animation_rtl_ipad.json",
+    "default_browser_default_apps_animation.json",
+    "default_browser_default_apps_animation_darkmode.json",
+    "default_browser_default_apps_animation_rtl.json",
+    "default_browser_default_apps_animation_rtl_darkmode.json",
   ]
 
   sources += [
     "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation.json",
     "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation_darkmode.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation_darkmode_ipad.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation_ipad.json",
     "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation_rtl.json",
     "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation_rtl_darkmode.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation_rtl_darkmode_ipad.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_animation_rtl_ipad.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_default_apps_animation.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_default_apps_animation_darkmode.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_default_apps_animation_rtl.json",
+    "//vivaldi/ios/chrome/browser/ui/default_promo/resources/default_browser_default_apps_animation_rtl_darkmode.json",
   ]
 }
 
@@ -337,4 +353,10 @@ update_target("//ios/chrome/browser/keyboard/ui_bundled:ui_bundled") {
 update_template_instance("//ios/chrome/app/resources:system_strings") {
   config_file =
       "$root_gen_dir/vivaldi/ios/vivaldi_localize_strings_config.plist"
+}
+
+update_target("//ios/chrome/browser/tab_insertion/model:model") {
+  sources += [
+    "//vivaldi/ios/ui/settings/tabs/vivaldi_tab_insertion_browser_agent.mm",
+  ]
 }

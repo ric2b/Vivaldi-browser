@@ -9,9 +9,9 @@
 
 #include "base/observer_list.h"
 #include "base/timer/timer.h"
+#include "components/ad_blocker/content/adblock_activation_states_impl.h"
 #include "components/ad_blocker/content/index/adblock_rules_index.h"
 #include "components/ad_blocker/public/content/adblock_state_and_logs.h"
-#include "components/ad_blocker/public/core/adblock_request_filter_rule_types.h"
 #include "components/ad_blocker/public/core/adblock_types.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "url/gurl.h"
@@ -34,15 +34,17 @@ class StateAndLogsImpl : public StateAndLogs {
   StateAndLogsImpl(const StateAndLogsImpl&) = delete;
   StateAndLogsImpl& operator=(const StateAndLogsImpl&) = delete;
 
-  std::optional<ActivationResults> GetLocalActivations(
-      RuleGroup group,
-      const url::Origin& parent_origin,
-      const GURL& url);
+  std::optional<ActivationStatesImpl> GetActivationStates(
+      const GURL& url,
+      content::RenderFrameHost* parent_frame);
 
+  bool IsAdAttributionEnabled(content::RenderFrameHost* frame) const;
+  bool PreventDocumentBlockingForAdAttribution(
+      content::RenderFrameHost* frame) const;
   std::optional<RulesIndex::AdAttributionMatchParams>
   GetAdAttributionMatchParams(content::RenderFrameHost* frame) const;
 
-  void OnUrlBlocked(RuleGroup group,
+  void OnUrlBlocked(uint32_t source_id,
                     url::Origin origin,
                     GURL url,
                     content::RenderFrameHost* frame);
@@ -55,14 +57,15 @@ class StateAndLogsImpl : public StateAndLogs {
                              std::vector<std::string> ad_query_triggers,
                              content::RenderFrameHost* frame);
 
-  bool IsPopup(RuleGroup group,
+  bool IsPopup(BlockingCategories for_blocking_categories,
                url::Origin opener_frame_url,
                GURL target_url,
-               bool disable_generic_rules);
-  bool IsPopunder(RuleGroup group,
+               BlockingCategories disable_generic_rules);
+  bool IsPopunder(BlockingCategories for_blocking_categories,
                   GURL opener_url,
                   url::Origin target_origin,
-                  bool disable_generic_rules);
+                  BlockingCategories disable_generic_rules);
+  bool IsServiceLoaded();
 
   void OnNavigationTrackerCreated(NavigationTrackerImpl* tracker);
   void OnNavigationTrackerDestroyed(NavigationTrackerImpl* tracker);
@@ -84,7 +87,7 @@ class StateAndLogsImpl : public StateAndLogs {
 
   raw_ptr<RuleServiceImpl> rules_service_;
 
-  RuleGroupArray<std::set<content::WebContents*>> tabs_with_new_blocks_;
+  std::set<content::WebContents*> tabs_with_new_blocks_;
   std::set<content::WebContents*> tabs_with_new_attribution_trackers_;
 
   absl::flat_hash_map<int64_t, raw_ptr<NavigationTrackerImpl>>

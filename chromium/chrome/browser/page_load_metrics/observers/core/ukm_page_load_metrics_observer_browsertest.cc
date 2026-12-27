@@ -10,7 +10,8 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "build/build_config.h"
 #include "chrome/browser/page_load_metrics/chrome_initiator_location.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/page_load_metrics/browser/navigation_handle_user_data.h"
@@ -28,6 +29,8 @@
 #include "services/metrics/public/cpp/ukm_source.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 namespace {
 
@@ -150,7 +153,7 @@ IN_PROC_BROWSER_TEST_F(UkmPageLoadMetricsObserverBrowserTest,
   NavigateTo(redirect_server.GetURL("redirect.com",
                                     "/subresource_loading/redirect_me"));
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   EXPECT_TRUE(content::WaitForLoadStop(web_contents));
   EXPECT_EQ(web_contents->GetLastCommittedURL(),
             GetOriginURL("/subresource_loading/index.html"));
@@ -180,14 +183,13 @@ IN_PROC_BROWSER_TEST_F(UkmPageLoadMetricsObserverBrowserTest,
       prerender_navigation_handle_callback =
           base::BindRepeating(&AttachBookmarkBarNavigationHandleUserData);
 
-  browser()->tab_strip_model()->GetActiveWebContents()->OpenURL(
-      content::OpenURLParams(
+  browser()->GetTabStripModel()->GetActiveWebContents()->OpenURL(
+      content::OpenURLParams::CreateBrowserInitiated(
           embedded_test_server()->GetURL("origin.com",
                                          "/subresource_loading/index.html"),
-          content::Referrer(), WindowOpenDisposition::CURRENT_TAB,
+          WindowOpenDisposition::CURRENT_TAB,
           ui::PageTransitionFromInt(ui::PAGE_TRANSITION_GENERATED |
-                                    ui::PAGE_TRANSITION_FROM_ADDRESS_BAR),
-          /*is_renderer_initiated=*/false),
+                                    ui::PAGE_TRANSITION_FROM_ADDRESS_BAR)),
       /*navigation_handle_callback=*/std::move(
           prerender_navigation_handle_callback));
   NavigateAway();
@@ -205,14 +207,13 @@ IN_PROC_BROWSER_TEST_F(UkmPageLoadMetricsObserverBrowserTest,
       prerender_navigation_handle_callback =
           base::BindRepeating(&AttachNewTabPageNavigationHandleUserData);
 
-  browser()->tab_strip_model()->GetActiveWebContents()->OpenURL(
-      content::OpenURLParams(
+  browser()->GetTabStripModel()->GetActiveWebContents()->OpenURL(
+      content::OpenURLParams::CreateBrowserInitiated(
           embedded_test_server()->GetURL("origin.com",
                                          "/subresource_loading/index.html"),
-          content::Referrer(), WindowOpenDisposition::CURRENT_TAB,
+          WindowOpenDisposition::CURRENT_TAB,
           ui::PageTransitionFromInt(ui::PAGE_TRANSITION_GENERATED |
-                                    ui::PAGE_TRANSITION_FROM_ADDRESS_BAR),
-          /*is_renderer_initiated=*/false),
+                                    ui::PAGE_TRANSITION_FROM_ADDRESS_BAR)),
       /*navigation_handle_callback=*/std::move(
           prerender_navigation_handle_callback));
   NavigateAway();

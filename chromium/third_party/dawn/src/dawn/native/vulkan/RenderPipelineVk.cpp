@@ -43,6 +43,7 @@
 #include "src/dawn/native/vulkan/UtilsVulkan.h"
 #include "src/dawn/native/vulkan/VulkanError.h"
 #include "src/dawn/platform/metrics/HistogramMacros.h"
+#include "src/utils/numeric.h"
 
 namespace dawn::native::vulkan {
 
@@ -348,9 +349,11 @@ uint16_t PackStencilOpState(VkStencilOpState state, VkBool32 enabled) {
     DAWN_ASSERT(static_cast<uint32_t>(state.passOp) < 8);
     DAWN_ASSERT(static_cast<uint32_t>(state.depthFailOp) < 8);
     DAWN_ASSERT(static_cast<uint32_t>(state.compareOp) < 8);
-    uint16_t packed = state.failOp | state.passOp << 3 | state.depthFailOp << 6 |
-                      state.compareOp << 9 |
-                      (enabled ? 0x8000 : 0);  // Set high bit if stencil is enabled.
+    uint16_t packed = static_cast<uint16_t>(
+        static_cast<uint32_t>(state.failOp) | static_cast<uint32_t>(state.passOp) << 3u |
+        static_cast<uint32_t>(state.depthFailOp) << 6u |
+        static_cast<uint32_t>(state.compareOp) << 9u |
+        (enabled ? 0x8000u : 0u));  // Set high bit if stencil is enabled.
     return packed;
 }
 
@@ -480,7 +483,7 @@ ResultOrError<RenderPipeline::SpecializationResult> RenderPipeline::InitializeSp
                     layout->GetOrCreateVkLayoutObject(std::move(specialization.layout)));
 
     // There are at most 2 shader stages in render pipeline, i.e. vertex and fragment
-    std::array<VkPipelineShaderStageCreateInfo, 2> shaderStages;
+    std::array<VkPipelineShaderStageCreateInfo, 2> shaderStages{};
     uint32_t stageCount = 0;
 
     auto AddShaderStage = [&](const ShaderModule::CompileParameters& compileParams) -> MaybeError {
@@ -518,9 +521,9 @@ ResultOrError<RenderPipeline::SpecializationResult> RenderPipeline::InitializeSp
     std::optional<uint32_t> pixelCenterPolyfillLocation = std::nullopt;
     if (NeedsPixelCenterPolyfill()) {
         const EntryPointMetadata* vtx = GetStage(SingleShaderStage::Vertex).metadata;
-        for (size_t i = 0; i < vtx->usedInterStageVariables.size(); ++i) {
+        for (uint32_t i = 0; i < vtx->usedInterStageVariables.size(); ++i) {
             if (vtx->usedInterStageVariables[i] == false) {
-                pixelCenterPolyfillLocation = uint32_t(i);
+                pixelCenterPolyfillLocation = i;
                 break;
             }
         }
@@ -607,7 +610,7 @@ ResultOrError<RenderPipeline::SpecializationResult> RenderPipeline::InitializeSp
     rasterization.cullMode = VulkanCullMode(GetCullMode());
     rasterization.frontFace = VulkanFrontFace(GetFrontFace());
     rasterization.depthBiasEnable = IsDepthBiasEnabled() ? VK_TRUE : VK_FALSE;
-    rasterization.depthBiasConstantFactor = GetDepthBias();
+    rasterization.depthBiasConstantFactor = static_cast<float>(GetDepthBias());
     rasterization.depthBiasClamp = GetDepthBiasClamp();
     rasterization.depthBiasSlopeFactor = GetDepthBiasSlopeScale();
     rasterization.lineWidth = 1.0f;
@@ -657,11 +660,34 @@ ResultOrError<RenderPipeline::SpecializationResult> RenderPipeline::InitializeSp
             colorBlendAttachments[i] = ComputeColorDesc(target, fragmentOutputMask[i]);
         }
 
+        // Force a real but destination-preserving alpha write so the driver cannot strip
+        // the fragment alpha and, with it, the alpha-to-coverage computation. The alpha
+        // blend (src * ZERO + dst * ONE) stores the destination alpha unchanged.
+        if (IsAlphaToCoverageEnabled() &&
+            device->IsToggleEnabled(Toggle::VulkanForceAlphaWriteForAlphaToCoverage)) {
+            constexpr ColorAttachmentIndex kAlphaToCoverageAttachment{uint8_t{0}};
+            DAWN_ASSERT(GetColorAttachmentsMask()[kAlphaToCoverageAttachment]);
+            auto& attachment = colorBlendAttachments[kAlphaToCoverageAttachment];
+
+            // TODO(crbug.com/561839163): We should be able to ASSERT IsBlendable.
+            const Format& format = device->GetValidInternalFormat(
+                GetColorAttachmentFormat(kAlphaToCoverageAttachment));
+            if ((attachment.colorWriteMask & VK_COLOR_COMPONENT_A_BIT) == 0 &&
+                format.IsBlendable()) {
+                attachment.colorWriteMask |= VK_COLOR_COMPONENT_A_BIT;
+                attachment.blendEnable = VK_TRUE;
+                attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+                attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+            }
+        }
+
         colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         colorBlend.pNext = nullptr;
         colorBlend.flags = 0;
 
-        if (GetStage(SingleShaderStage::Fragment).metadata->fragmentInputMask.any()) {
+        if (UsesFramebufferFetch() &&
+            device->GetFramebufferFetchMode() == VulkanFramebufferFetchMode::kCoherentExt) {
             colorBlend.flags |=
                 VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
         }
@@ -741,7 +767,7 @@ ResultOrError<RenderPipeline::SpecializationResult> RenderPipeline::InitializeSp
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
     dynamic.pNext = nullptr;
     dynamic.flags = 0;
-    dynamic.dynamicStateCount = dynamicStates.size();
+    dynamic.dynamicStateCount = checked_cast<uint32_t>(dynamicStates.size());
     dynamic.pDynamicStates = dynamicStates.data();
 
     // The create info chains in a bunch of things created on the stack here or inside state
@@ -978,7 +1004,7 @@ VkPipelineVertexInputStateCreateInfo RenderPipeline::ComputeVertexInputDesc(
 
         VkVertexInputBindingDescription* bindingDesc = &tempAllocations->bindings[bindingCount];
         bindingDesc->binding = static_cast<uint8_t>(slot);
-        bindingDesc->stride = bindingInfo.arrayStride;
+        bindingDesc->stride = checked_cast<uint32_t>(bindingInfo.arrayStride);
         bindingDesc->inputRate = VulkanInputRate(bindingInfo.stepMode);
 
         bindingCount++;
@@ -994,7 +1020,7 @@ VkPipelineVertexInputStateCreateInfo RenderPipeline::ComputeVertexInputDesc(
         attributeDesc->location = static_cast<uint8_t>(loc);
         attributeDesc->binding = static_cast<uint8_t>(attributeInfo.vertexBufferSlot);
         attributeDesc->format = VulkanVertexFormat(attributeInfo.format);
-        attributeDesc->offset = attributeInfo.offset;
+        attributeDesc->offset = checked_cast<uint32_t>(attributeInfo.offset);
 
         attributeCount++;
     }

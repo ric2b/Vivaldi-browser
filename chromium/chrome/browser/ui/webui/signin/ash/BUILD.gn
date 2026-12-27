@@ -68,6 +68,7 @@ static_library("ash") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/signin",
     "//chrome/browser/signin:signin_promo",
+    "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui:chrome_web_modal_dialog_manager_delegate",
     "//chrome/browser/ui/ash/account_manager",
     "//chrome/browser/ui/webui/ash/edu_coexistence",
@@ -95,10 +96,8 @@ static_library("ash") {
   ]
 
   allow_circular_includes_from = [
-    "//chrome/browser/ash/account_manager",
     "//chrome/browser/ash/login/screens",
     "//chrome/browser/ash/login/signin",
-    "//chrome/browser/ui/webui/ash/edu_coexistence",
   ]
 }
 
@@ -121,6 +120,7 @@ source_set("browser_tests") {
     "//chrome/browser",
     "//chrome/browser:browser_process",
     "//chrome/browser:browser_process_platform_part",
+    "//chrome/browser:global_features",
     "//chrome/browser/ash/account_manager",
     "//chrome/browser/ash/test:test_support",
     "//chrome/browser/profiles:profile",

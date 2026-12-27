@@ -9,17 +9,16 @@ import static java.lang.annotation.ElementType.TYPE_USE;
 import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Message;
 import android.webkit.WebSettings;
 
 import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
+import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
 import org.chromium.android_webview.client_hints.AwUserAgentMetadata;
@@ -38,6 +37,7 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.Log;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.metrics.RecordHistogram;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.components.embedder_support.util.PasswordEchoSettingState;
 import org.chromium.components.webauthn.WebauthnMode;
 import org.chromium.components.webauthn.WebauthnModeProvider;
@@ -149,6 +149,7 @@ public class AwSettings {
 
     @LayoutAlgorithm private int mLayoutAlgorithm = LAYOUT_ALGORITHM_NARROW_COLUMNS;
     private int mTextSizePercent = 100;
+    private boolean mTextZoomSetByEmbedder;
     private String mStandardFontFamily = "sans-serif";
     private String mFixedFontFamily = "monospace";
     private String mSansSerifFontFamily = "sans-serif";
@@ -415,14 +416,7 @@ public class AwSettings {
 
             // By default, scale the text size by the system font scale factor. Embedders
             // may override this by invoking setTextZoom().
-            mTextSizePercent =
-                    (int)
-                            (mTextSizePercent
-                                    * mAwContents
-                                            .getProvidedContext()
-                                            .getResources()
-                                            .getConfiguration()
-                                            .fontScale);
+            updateFontScaleLocked();
 
             mSupportLegacyQuirks = supportsLegacyQuirks;
             mAllowEmptyDocumentPersistence = allowEmptyDocumentPersistence;
@@ -438,8 +432,7 @@ public class AwSettings {
             mBlockSpecialFileUrls = ContextUtils.isSdkSandboxProcess();
 
             mAllowFileUrlAccess =
-                    ContextUtils.getApplicationContext().getApplicationInfo().targetSdkVersion
-                            < Build.VERSION_CODES.R;
+                    CompatQuirks.isEnabled(CompatQuirks.Quirk.ALLOW_FILE_URL_ACCESS_BY_DEFAULT);
             mIntegrityApiStatusConfig = new AwMediaIntegrityApiStatusConfig();
             mSpeculativeLoadingAllowedFlags =
                     SpeculativeLoadingAllowedFlags.SPECULATIVE_LOADING_DISABLED;
@@ -576,6 +569,7 @@ public class AwSettings {
 
     /**
      * Enable/disable third party cookies for an AwContents
+     *
      * @param accept true if we should accept third party cookies
      */
     public void setAcceptThirdPartyCookies(boolean accept) {
@@ -608,6 +602,7 @@ public class AwSettings {
 
     /**
      * Return whether third party cookies are enabled for an AwContents
+     *
      * @return true if accept third party cookies
      */
     public boolean getAcceptThirdPartyCookies() {
@@ -624,6 +619,7 @@ public class AwSettings {
 
     /**
      * Return whether Safe Browsing has been enabled for the current WebView
+     *
      * @return true if SafeBrowsing is enabled
      */
     public boolean getSafeBrowsingEnabled() {
@@ -848,8 +844,7 @@ public class AwSettings {
     @CalledByNative
     private static boolean getAllowSniffingFileUrls() {
         // Don't allow sniffing file:// URLs for MIME type if the application targets P or later.
-        return ContextUtils.getApplicationContext().getApplicationInfo().targetSdkVersion
-                < Build.VERSION_CODES.P;
+        return CompatQuirks.isEnabled(CompatQuirks.Quirk.ALLOW_SNIFFING_FILE_URLS);
     }
 
     /** See {@link android.webkit.WebSettings#setUserAgentString}. */
@@ -878,14 +873,14 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getUserAgentLocked() {
+    private @JniType("std::optional<std::string>") @Nullable String getUserAgentLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mUserAgent;
     }
 
     /**
-     * See {@link androidx.webkit.WebSettingsCompat#setUserAgentMetadata}.
-     * Map<String, Object> represents the priorities name its value for AwUserAgentMetadata.
+     * See {@link androidx.webkit.WebSettingsCompat#setUserAgentMetadata}. Map<String, Object>
+     * represents the priorities name its value for AwUserAgentMetadata.
      */
     public void setUserAgentMetadataFromMap(Map<String, Object> uaMetadataMap) {
         if (TRACE) Log.i(TAG, "setUserAgentMetadata=" + uaMetadataMap);
@@ -963,6 +958,7 @@ public class AwSettings {
     public void setTextZoom(final int textZoom) {
         if (TRACE) Log.i(TAG, "setTextZoom=" + textZoom);
         synchronized (mAwSettingsLock) {
+            mTextZoomSetByEmbedder = true;
             if (mTextSizePercent != textZoom) {
                 mTextSizePercent = textZoom;
                 mEventHandler.updateWebkitPreferencesLocked();
@@ -1002,7 +998,7 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getStandardFontFamilyLocked() {
+    private @JniType("std::u16string") String getStandardFontFamilyLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mStandardFontFamily;
     }
@@ -1026,7 +1022,7 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getFixedFontFamilyLocked() {
+    private @JniType("std::u16string") String getFixedFontFamilyLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mFixedFontFamily;
     }
@@ -1050,7 +1046,7 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getSansSerifFontFamilyLocked() {
+    private @JniType("std::u16string") String getSansSerifFontFamilyLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mSansSerifFontFamily;
     }
@@ -1074,7 +1070,7 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getSerifFontFamilyLocked() {
+    private @JniType("std::u16string") String getSerifFontFamilyLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mSerifFontFamily;
     }
@@ -1098,7 +1094,7 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getCursiveFontFamilyLocked() {
+    private @JniType("std::u16string") String getCursiveFontFamilyLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mCursiveFontFamily;
     }
@@ -1122,7 +1118,7 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getFantasyFontFamilyLocked() {
+    private @JniType("std::u16string") String getFantasyFontFamilyLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mFantasyFontFamily;
     }
@@ -1658,7 +1654,7 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getDefaultTextEncodingLocked() {
+    private @JniType("std::string") String getDefaultTextEncodingLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mDefaultTextEncoding;
     }
@@ -1706,7 +1702,8 @@ public class AwSettings {
     }
 
     @CalledByNative
-    private String getDefaultVideoPosterUrlLocked() {
+    private @JniType("std::optional<std::string>") @Nullable String
+            getDefaultVideoPosterUrlLocked() {
         assert Thread.holdsLock(mAwSettingsLock);
         return mDefaultVideoPosterUrl;
     }
@@ -2060,7 +2057,6 @@ public class AwSettings {
         return false;
     }
 
-
     public boolean getOffscreenPreRaster() {
         synchronized (mAwSettingsLock) {
             return getOffscreenPreRasterLocked();
@@ -2074,15 +2070,17 @@ public class AwSettings {
     }
 
     /**
-     * Sets whether this WebView should raster tiles when it is
-     * offscreen but attached to window. Turning this on can avoid
-     * rendering artifacts when animating an offscreen WebView on-screen.
-     * In particular, insertVisualStateCallback requires this mode to function.
-     * Offscreen WebViews in this mode uses more memory. Please follow
-     * these guidelines to limit memory usage:
-     * - Webview size should be not be larger than the device screen size.
-     * - Limit simple mode to a small number of webviews. Use it for
-     *   visible webviews and webviews about to be animated to visible.
+     * Sets whether this WebView should raster tiles when it is offscreen but attached to window.
+     *
+     * <p>Turning this on can avoid rendering artifacts when animating an offscreen WebView
+     * on-screen. In particular, insertVisualStateCallback requires this mode to function. Offscreen
+     * WebViews in this mode uses more memory. Please follow these guidelines to limit memory usage:
+     *
+     * <ul>
+     *   <li>Webview size should be not be larger than the device screen size.
+     *   <li>Limit simple mode to a small number of webviews. Use it for visible webviews and
+     *       webviews about to be animated to visible.
+     * </ul>
      */
     public void setOffscreenPreRaster(boolean enabled) {
         synchronized (mAwSettingsLock) {
@@ -2426,6 +2424,26 @@ public class AwSettings {
         }
     }
 
+    private void updateFontScaleLocked() {
+        if (mTextZoomSetByEmbedder) {
+            return;
+        }
+
+        float newFontScale =
+                mAwContents.getProvidedContext().getResources().getConfiguration().fontScale;
+        int newTextSizePercent = (int) (newFontScale * 100);
+        if (mTextSizePercent != newTextSizePercent) {
+            mTextSizePercent = newTextSizePercent;
+            mEventHandler.updateWebkitPreferencesLocked();
+        }
+    }
+
+    public void updateContext() {
+        synchronized (mAwSettingsLock) {
+            updateFontScaleLocked();
+        }
+    }
+
     @NativeMethods
     interface Natives {
         long init(AwSettings caller, WebContents webContents);
@@ -2447,6 +2465,7 @@ public class AwSettings {
 
         void updateWebkitPreferencesLocked(long nativeAwSettings, AwSettings caller);
 
+        @JniType("std::string")
         String getDefaultUserAgent();
 
         AwUserAgentMetadata getDefaultUserAgentMetadata();

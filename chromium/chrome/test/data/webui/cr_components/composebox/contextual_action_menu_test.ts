@@ -6,10 +6,13 @@ import 'chrome://contextual-tasks/strings.m.js';
 import 'chrome://resources/cr_components/composebox/contextual_action_menu.js';
 import 'chrome://resources/cr_components/composebox/composebox_favicon_group.js';
 
+import {SmartTabSharingSurface} from 'chrome://resources/cr_components/composebox/common.js';
 import type {ComposeboxFaviconGroupElement} from 'chrome://resources/cr_components/composebox/composebox_favicon_group.js';
 import type {ContextualActionMenuElement} from 'chrome://resources/cr_components/composebox/contextual_action_menu.js';
 import {DEFAULT_FLYOUT_WIDTH_PX, DEFAULT_MAX_MENU_HEIGHT_PX, MIN_MENU_HEIGHT_PX, SHARE_TABS_FLYOUT_GAP_PX, SHARE_TABS_FLYOUT_MAX_HEIGHT_PX, VIEWPORT_BUFFER_PX} from 'chrome://resources/cr_components/composebox/contextual_action_menu.js';
 import {AnchorAlignment} from 'chrome://resources/cr_elements/cr_action_menu/cr_action_menu.js';
+import type {CrIconsetElement} from 'chrome://resources/cr_elements/cr_icon/cr_iconset.js';
+import {IconsetMap} from 'chrome://resources/cr_elements/cr_icon/iconset_map.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {PluralStringProxyImpl} from 'chrome://resources/js/plural_string_proxy.js';
 import type {TabInfo} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
@@ -29,6 +32,7 @@ function createTabSuggestion(overrides: Partial<TabInfo> = {}): TabInfo {
         url: 'about:blank',
         showInCurrentTabChip: false,
         showInPreviousTabChip: false,
+        isLoading: false,
         lastActive: {internalValue: 0n},
       },
       overrides);
@@ -57,6 +61,7 @@ interface InternalContextualActionMenu {
   deleteTabContext_: (uuid: string) => void;
   readonly closeMenuOnSelect: boolean;
   reposition_: () => void;
+  maybeCloseMenuBasedOnEntrypoint_: () => void;
 }
 
 function asInternal(element: ContextualActionMenuElement):
@@ -76,6 +81,8 @@ suite('ContextualActionMenu', () => {
       ShowContextMenuHeaders: true,
       contextManagementInComposeboxEnabled: false,
       keepMenuOpenOnTabSelectForRealbox: false,
+      composeboxContextMenuEnableTabDeselection: false,
+      useSearchboxConfigIconIds: true,
     });
 
     const pluralStringProxy = new TestPluralStringProxy();
@@ -84,7 +91,7 @@ suite('ContextualActionMenu', () => {
     actionMenu = document.createElement('cr-composebox-contextual-action-menu');
     Object.assign(actionMenu, {
       fileNum: 0,
-      disabledTabIds: new Map(),
+      selectedTabIds: new Map(),
       tabSuggestions: [],
       smartTabSharingVisible: false,
       contextManagementInComposeboxEnabled: false,
@@ -250,6 +257,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           tool: ToolMode.kImageGen,
@@ -259,6 +267,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       toolsSectionConfig: {header: ''},
@@ -270,6 +279,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           model: ModelMode.kGeminiPro,
@@ -277,6 +287,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       modelSectionConfig: {header: ''},
@@ -315,6 +326,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           tool: ToolMode.kImageGen,
@@ -324,6 +336,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       toolsSectionConfig: {header: ''},
@@ -335,6 +348,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           model: ModelMode.kGeminiPro,
@@ -342,6 +356,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       modelSectionConfig: {header: ''},
@@ -368,6 +383,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           tool: ToolMode.kImageGen,
@@ -377,6 +393,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       toolsSectionConfig: {header: ''},
@@ -389,6 +406,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           model: ModelMode.kGeminiPro,
@@ -396,6 +414,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       modelSectionConfig: {header: ''},
@@ -433,6 +452,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           model: ModelMode.kGeminiPro,
@@ -440,6 +460,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       modelSectionConfig: {header: ''},
@@ -460,6 +481,419 @@ suite('ContextualActionMenu', () => {
     assertEquals('true', thinkingModel.getAttribute('aria-checked'));
   });
 
+  test('Renders icon defined in modelConfig', async () => {
+    actionMenu.inputState = new MockInputState({
+      allowedModels: [ModelMode.kGeminiRegular, ModelMode.kGeminiPro],
+      modelConfigs: [
+        {
+          model: ModelMode.kGeminiRegular,
+          menuLabel: 'Gemini Regular',
+          icon: 107,
+          hintText: '',
+          aimUrlParams: [],
+          menuTooltip: '',
+        },
+        {
+          model: ModelMode.kGeminiPro,
+          menuLabel: 'Gemini Pro',
+          icon: 97,
+          hintText: '',
+          aimUrlParams: [],
+          menuTooltip: '',
+        },
+      ],
+      modelSectionConfig: {header: ''},
+    });
+    actionMenu.showAt(actionMenu);
+    await microtasksFinished();
+
+    const regularModelButton =
+        $$(actionMenu, `[data-model="${ModelMode.kGeminiRegular}"]`);
+    assertTrue(isVisible(regularModelButton));
+    const regularIcon = regularModelButton!.querySelector('cr-icon');
+    assertTrue(isVisible(regularIcon));
+    assertEquals('searchbox_config:107', regularIcon!.getAttribute('icon'));
+
+    const proModelButton =
+        $$(actionMenu, `[data-model="${ModelMode.kGeminiPro}"]`);
+    assertTrue(isVisible(proModelButton));
+    const proIcon = proModelButton!.querySelector('cr-icon');
+    assertTrue(isVisible(proIcon));
+    assertEquals('searchbox_config:97', proIcon!.getAttribute('icon'));
+  });
+
+  test(
+      'Falls back to legacy model icon if icon is 0 or unspecified',
+      async () => {
+        actionMenu.inputState = new MockInputState({
+          allowedModels: [ModelMode.kGeminiRegular, ModelMode.kGeminiPro],
+          modelConfigs: [
+            {
+              model: ModelMode.kGeminiRegular,
+              menuLabel: 'Gemini Regular',
+              icon: 0,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+            {
+              model: ModelMode.kGeminiPro,
+              menuLabel: 'Gemini Pro',
+              icon: 0,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+          ],
+          modelSectionConfig: {header: ''},
+        });
+        actionMenu.showAt(actionMenu);
+        await microtasksFinished();
+
+        const regularModelButton =
+            $$(actionMenu, `[data-model="${ModelMode.kGeminiRegular}"]`);
+        assertTrue(isVisible(regularModelButton));
+        const regularIcon = regularModelButton!.querySelector('cr-icon');
+        assertTrue(isVisible(regularIcon));
+        assertEquals('composebox:acute', regularIcon!.getAttribute('icon'));
+
+        const proModelButton =
+            $$(actionMenu, `[data-model="${ModelMode.kGeminiPro}"]`);
+        assertTrue(isVisible(proModelButton));
+        const proIcon = proModelButton!.querySelector('cr-icon');
+        assertTrue(isVisible(proIcon));
+        assertEquals('composebox:timer', proIcon!.getAttribute('icon'));
+      });
+
+  test(
+      'Uses legacy model icons when useSearchboxConfigIconIds is false',
+      async () => {
+        loadTimeData.overrideValues({
+          useSearchboxConfigIconIds: false,
+        });
+        actionMenu.inputState = new MockInputState({
+          allowedModels: [ModelMode.kGeminiRegular, ModelMode.kGeminiPro],
+          modelConfigs: [
+            {
+              model: ModelMode.kGeminiRegular,
+              menuLabel: 'Gemini Regular',
+              icon: 107,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+            {
+              model: ModelMode.kGeminiPro,
+              menuLabel: 'Gemini Pro',
+              icon: 97,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+          ],
+          modelSectionConfig: {header: ''},
+        });
+        actionMenu.showAt(actionMenu);
+        await microtasksFinished();
+
+        const regularModelButton =
+            $$(actionMenu, `[data-model="${ModelMode.kGeminiRegular}"]`);
+        assertTrue(isVisible(regularModelButton));
+        const regularIcon = regularModelButton!.querySelector('cr-icon');
+        assertTrue(isVisible(regularIcon));
+        assertEquals('composebox:acute', regularIcon!.getAttribute('icon'));
+
+        const proModelButton =
+            $$(actionMenu, `[data-model="${ModelMode.kGeminiPro}"]`);
+        assertTrue(isVisible(proModelButton));
+        const proIcon = proModelButton!.querySelector('cr-icon');
+        assertTrue(isVisible(proIcon));
+        assertEquals('composebox:timer', proIcon!.getAttribute('icon'));
+      });
+
+  test('Renders icon defined in toolConfig', async () => {
+    actionMenu.inputState = new MockInputState({
+      allowedTools:
+          [ToolMode.kDeepSearch, ToolMode.kImageGen, ToolMode.kCanvas],
+      toolConfigs: [
+        {
+          tool: ToolMode.kDeepSearch,
+          menuLabel: 'Deep Search',
+          disableActiveModelSelection: false,
+          chipLabel: '',
+          icon: 94,
+          hintText: '',
+          aimUrlParams: [],
+          menuTooltip: '',
+        },
+        {
+          tool: ToolMode.kImageGen,
+          menuLabel: 'Create Images',
+          disableActiveModelSelection: false,
+          chipLabel: '',
+          icon: 100,
+          hintText: '',
+          aimUrlParams: [],
+          menuTooltip: '',
+        },
+        {
+          tool: ToolMode.kCanvas,
+          menuLabel: 'Canvas',
+          disableActiveModelSelection: false,
+          chipLabel: '',
+          icon: 96,
+          hintText: '',
+          aimUrlParams: [],
+          menuTooltip: '',
+        },
+      ],
+    });
+    actionMenu.showAt(actionMenu);
+    await microtasksFinished();
+
+    const deepSearchButton =
+        $$(actionMenu, `[data-mode="${ToolMode.kDeepSearch}"]`);
+    assertTrue(isVisible(deepSearchButton));
+    const deepSearchIcon = deepSearchButton!.querySelector('cr-icon');
+    assertTrue(isVisible(deepSearchIcon));
+    assertEquals('searchbox_config:94', deepSearchIcon!.getAttribute('icon'));
+
+    const imageGenButton =
+        $$(actionMenu, `[data-mode="${ToolMode.kImageGen}"]`);
+    assertTrue(isVisible(imageGenButton));
+    const imageGenIcon = imageGenButton!.querySelector('cr-icon');
+    assertTrue(isVisible(imageGenIcon));
+    assertEquals('searchbox_config:100', imageGenIcon!.getAttribute('icon'));
+
+    const canvasButton = $$(actionMenu, `[data-mode="${ToolMode.kCanvas}"]`);
+    assertTrue(isVisible(canvasButton));
+    const canvasIcon = canvasButton!.querySelector('cr-icon');
+    assertTrue(isVisible(canvasIcon));
+    assertEquals('searchbox_config:96', canvasIcon!.getAttribute('icon'));
+  });
+
+  test(
+      'Uses searchbox_config:0 when tool icon is 0 or unspecified in config',
+      async () => {
+        actionMenu.inputState = new MockInputState({
+          allowedTools:
+              [ToolMode.kDeepSearch, ToolMode.kImageGen, ToolMode.kCanvas],
+          toolConfigs: [
+            {
+              tool: ToolMode.kDeepSearch,
+              menuLabel: 'Deep Search',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              icon: 0,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+            {
+              tool: ToolMode.kImageGen,
+              menuLabel: 'Create Images',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              icon: 0,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+            {
+              tool: ToolMode.kCanvas,
+              menuLabel: 'Canvas',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              icon: 0,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+          ],
+        });
+        actionMenu.showAt(actionMenu);
+        await microtasksFinished();
+
+        const deepSearchButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kDeepSearch}"]`);
+        assertTrue(isVisible(deepSearchButton));
+        const deepSearchIcon = deepSearchButton!.querySelector('cr-icon');
+        assertTrue(isVisible(deepSearchIcon));
+        assertEquals(
+            'searchbox_config:0', deepSearchIcon!.getAttribute('icon'));
+
+        const imageGenButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kImageGen}"]`);
+        assertTrue(isVisible(imageGenButton));
+        const imageGenIcon = imageGenButton!.querySelector('cr-icon');
+        assertTrue(isVisible(imageGenIcon));
+        assertEquals('searchbox_config:0', imageGenIcon!.getAttribute('icon'));
+
+        const canvasButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kCanvas}"]`);
+        assertTrue(isVisible(canvasButton));
+        const canvasIcon = canvasButton!.querySelector('cr-icon');
+        assertTrue(isVisible(canvasIcon));
+        assertEquals('searchbox_config:0', canvasIcon!.getAttribute('icon'));
+      });
+
+  test(
+      'Uses searchbox_config:0 when tool is not present in toolConfigs',
+      async () => {
+        actionMenu.inputState = new MockInputState({
+          allowedTools:
+              [ToolMode.kDeepSearch, ToolMode.kImageGen, ToolMode.kCanvas],
+          toolConfigs: [],
+        });
+        actionMenu.showAt(actionMenu);
+        await microtasksFinished();
+
+        const deepSearchButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kDeepSearch}"]`);
+        assertTrue(isVisible(deepSearchButton));
+        const deepSearchIcon = deepSearchButton!.querySelector('cr-icon');
+        assertTrue(isVisible(deepSearchIcon));
+        assertEquals(
+            'searchbox_config:0', deepSearchIcon!.getAttribute('icon'));
+
+        const imageGenButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kImageGen}"]`);
+        assertTrue(isVisible(imageGenButton));
+        const imageGenIcon = imageGenButton!.querySelector('cr-icon');
+        assertTrue(isVisible(imageGenIcon));
+        assertEquals('searchbox_config:0', imageGenIcon!.getAttribute('icon'));
+
+        const canvasButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kCanvas}"]`);
+        assertTrue(isVisible(canvasButton));
+        const canvasIcon = canvasButton!.querySelector('cr-icon');
+        assertTrue(isVisible(canvasIcon));
+        assertEquals('searchbox_config:0', canvasIcon!.getAttribute('icon'));
+      });
+
+  test(
+      'Uses legacy tool icons when useSearchboxConfigIconIds is false',
+      async () => {
+        loadTimeData.overrideValues({
+          useSearchboxConfigIconIds: false,
+        });
+        actionMenu.inputState = new MockInputState({
+          allowedTools:
+              [ToolMode.kDeepSearch, ToolMode.kImageGen, ToolMode.kCanvas],
+          toolConfigs: [
+            {
+              tool: ToolMode.kDeepSearch,
+              menuLabel: 'Deep Search',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              icon: 94,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+            {
+              tool: ToolMode.kImageGen,
+              menuLabel: 'Create Images',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              icon: 100,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+            {
+              tool: ToolMode.kCanvas,
+              menuLabel: 'Canvas',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              icon: 96,
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+            },
+          ],
+        });
+        actionMenu.showAt(actionMenu);
+        await microtasksFinished();
+
+        const deepSearchButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kDeepSearch}"]`);
+        assertTrue(isVisible(deepSearchButton));
+        const deepSearchIcon = deepSearchButton!.querySelector('cr-icon');
+        assertTrue(isVisible(deepSearchIcon));
+        assertEquals(
+            'composebox:travel-explore', deepSearchIcon!.getAttribute('icon'));
+
+        const imageGenButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kImageGen}"]`);
+        assertTrue(isVisible(imageGenButton));
+        const imageGenIcon = imageGenButton!.querySelector('cr-icon');
+        assertTrue(isVisible(imageGenIcon));
+        assertEquals(
+            'composebox:nanoBanana-custom', imageGenIcon!.getAttribute('icon'));
+
+        const canvasButton =
+            $$(actionMenu, `[data-mode="${ToolMode.kCanvas}"]`);
+        assertTrue(isVisible(canvasButton));
+        const canvasIcon = canvasButton!.querySelector('cr-icon');
+        assertTrue(isVisible(canvasIcon));
+        assertEquals(
+            'composebox:draft-spark', canvasIcon!.getAttribute('icon'));
+      });
+
+  // LINT.IfChange(SearchboxConfigIcons)
+  test(
+      'searchbox_config icon definitions match composebox icon definitions',
+      () => {
+        const searchboxConfigIconset =
+            IconsetMap.getInstance().get('searchbox_config') as
+            CrIconsetElement;
+        const composeboxIconset =
+            IconsetMap.getInstance().get('composebox') as CrIconsetElement;
+        assertTrue(!!searchboxConfigIconset, 'searchbox_config iconset found');
+        assertTrue(!!composeboxIconset, 'composebox iconset found');
+
+        const iconMappings: Array<[number, string]> = [
+          [93, 'add-photo-alternate'],
+          [103, 'drive'],
+          [92, 'attach-file'],
+          [96, 'draft-spark'],
+          [94, 'travel-explore'],
+          [102, 'photo-prints'],
+          [90, 'autorenew'],
+          [91, 'bolt'],
+          [97, 'timer'],
+          [107, 'acute'],
+          [100, 'nanoBanana-custom'],
+        ];
+
+        for (const [intId, stringName] of iconMappings) {
+          const intIcon = searchboxConfigIconset.createIcon(`${intId}`);
+          const strIcon = composeboxIconset.createIcon(stringName);
+          assertTrue(
+              !!intIcon,
+              `Icon for integer ID ${
+                  intId} exists in searchbox_config iconset`);
+          assertTrue(
+              !!strIcon,
+              `Icon for string '${stringName}' exists in composebox iconset`);
+          assertEquals(
+              strIcon.innerHTML, intIcon.innerHTML,
+              `SVG content mismatch between searchbox_config:${
+                  intId} and composebox:${stringName}`);
+        }
+
+        const newToolIconIds = [108];
+        for (const intId of newToolIconIds) {
+          const intIcon = searchboxConfigIconset.createIcon(`${intId}`);
+          assertTrue(
+              !!intIcon,
+              `Icon for integer ID ${
+                  intId} exists in searchbox_config iconset`);
+        }
+      });
+  // LINT.ThenChange(//ui/webui/resources/cr_components/composebox/searchbox_config_icons.html.ts:SearchboxConfigIcons)
+
   test('Shows active tool checkmark and does not disable it', async () => {
     actionMenu.inputState = new MockInputState({
       allowedTools: [ToolMode.kDeepSearch, ToolMode.kImageGen],
@@ -474,6 +908,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
         {
           tool: ToolMode.kImageGen,
@@ -483,6 +918,7 @@ suite('ContextualActionMenu', () => {
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
+          icon: 0,
         },
       ],
       toolsSectionConfig: {header: ''},
@@ -585,6 +1021,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       modelSectionConfig: {header: 'Models'},
     });
@@ -607,6 +1044,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       toolsSectionConfig: {header: ''},
       allowedModels: [],
@@ -664,6 +1102,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       toolsSectionConfig: {header: ''},
       modelSectionConfig: {header: ''},
@@ -684,6 +1123,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       modelSectionConfig: {header: ''},
       toolsSectionConfig: {header: ''},
@@ -706,6 +1146,7 @@ suite('ContextualActionMenu', () => {
       lastActiveTime: {internalValue: 0n},
       showInCurrentTabChip: false,
       showInPreviousTabChip: false,
+      isLoading: false,
       lastActive: {internalValue: 0n},
     };
     actionMenu.tabSuggestions = [tabInfo];
@@ -732,6 +1173,7 @@ suite('ContextualActionMenu', () => {
       lastActiveTime: {internalValue: 0n},
       showInCurrentTabChip: false,
       showInPreviousTabChip: false,
+      isLoading: false,
       lastActive: {internalValue: 0n},
     };
     actionMenu.tabSuggestions = [tabInfo];
@@ -754,7 +1196,7 @@ suite('ContextualActionMenu', () => {
     assertEquals('false', tabButton.getAttribute('aria-checked'));
 
     // Check with selection.
-    actionMenu.disabledTabIds = new Map([[tabInfo.tabId, '1']]);
+    actionMenu.selectedTabIds = new Map([[tabInfo.tabId, '1']]);
     await microtasksFinished();
     assertEquals('true', tabButton.getAttribute('aria-checked'));
   });
@@ -770,6 +1212,7 @@ suite('ContextualActionMenu', () => {
           lastActiveTime: {internalValue: 0n},
           showInCurrentTabChip: false,
           showInPreviousTabChip: false,
+          isLoading: false,
           lastActive: {internalValue: 0n},
         };
         actionMenu.tabSuggestions = [tabInfo];
@@ -796,6 +1239,9 @@ suite('ContextualActionMenu', () => {
       'Browser tab suggestions disabled when they are thread restored',
       async () => {
         actionMenu.remove();
+        loadTimeData.overrideValues({
+          composeboxContextMenuEnableTabDeselection: false,
+        });
         actionMenu =
             document.createElement('cr-composebox-contextual-action-menu');
         actionMenu.contextManagementInComposeboxEnabled = true;
@@ -850,6 +1296,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       toolsSectionConfig: {header: toolsHeader},
       allowedModels: [ModelMode.kGeminiRegular],
@@ -859,6 +1306,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       modelSectionConfig: {header: ''},
       allowedInputTypes: [InputType.kLensImage],
@@ -886,6 +1334,177 @@ suite('ContextualActionMenu', () => {
     assertTrue(imageUpload!.textContent.includes(imageUploadLabel));
   });
 
+  test(
+      'Shows tool and model tooltips when config provides them and ' +
+          'feature is enabled',
+      async () => {
+        const deepSearchTooltip = 'Deep search tooltip content';
+        const regularModelTooltip = 'Gemini Regular tooltip content';
+
+        actionMenu.contextMenuTooltipsEnabled = true;
+        actionMenu.inputState = new MockInputState({
+          allowedTools: [ToolMode.kDeepSearch, ToolMode.kImageGen],
+          toolConfigs: [
+            {
+              tool: ToolMode.kDeepSearch,
+              menuLabel: 'Deep Search',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: deepSearchTooltip,
+              icon: 0,
+            },
+            {
+              tool: ToolMode.kImageGen,
+              menuLabel: 'Generate Image',
+              disableActiveModelSelection: false,
+              chipLabel: '',
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+              icon: 0,
+            },
+          ],
+          toolsSectionConfig: {header: ''},
+          allowedModels: [ModelMode.kGeminiRegular, ModelMode.kGeminiPro],
+          modelConfigs: [
+            {
+              model: ModelMode.kGeminiRegular,
+              menuLabel: 'Gemini Regular',
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: regularModelTooltip,
+              icon: 0,
+            },
+            {
+              model: ModelMode.kGeminiPro,
+              menuLabel: 'Gemini Pro',
+              hintText: '',
+              aimUrlParams: [],
+              menuTooltip: '',
+              icon: 0,
+            },
+          ],
+          modelSectionConfig: {header: ''},
+        });
+
+        actionMenu.showAt(actionMenu);
+        await microtasksFinished();
+
+        const deepSearchEl =
+            $$(actionMenu, `[data-mode="${ToolMode.kDeepSearch}"]`);
+        assertTrue(!!deepSearchEl);
+        assertEquals(deepSearchTooltip, deepSearchEl.getAttribute('title'));
+
+        const imageGenEl =
+            $$(actionMenu, `[data-mode="${ToolMode.kImageGen}"]`);
+        assertTrue(!!imageGenEl);
+        assertEquals('', imageGenEl.getAttribute('title') || '');
+
+        const regularModelEl =
+            $$(actionMenu, `[data-model="${ModelMode.kGeminiRegular}"]`);
+        assertTrue(!!regularModelEl);
+        assertEquals(regularModelTooltip, regularModelEl.getAttribute('title'));
+
+        const proModelEl =
+            $$(actionMenu, `[data-model="${ModelMode.kGeminiPro}"]`);
+        assertTrue(!!proModelEl);
+        assertEquals('', proModelEl.getAttribute('title') || '');
+      });
+
+  test('Hides tool and model tooltips when feature is disabled', async () => {
+    actionMenu.contextMenuTooltipsEnabled = false;
+    actionMenu.inputState = new MockInputState({
+      allowedTools: [ToolMode.kDeepSearch],
+      toolConfigs: [
+        {
+          tool: ToolMode.kDeepSearch,
+          menuLabel: 'Deep Search',
+          disableActiveModelSelection: false,
+          chipLabel: '',
+          hintText: '',
+          aimUrlParams: [],
+          menuTooltip: 'Deep search tooltip content',
+          icon: 0,
+        },
+      ],
+      allowedModels: [ModelMode.kGeminiRegular],
+      modelConfigs: [
+        {
+          model: ModelMode.kGeminiRegular,
+          menuLabel: 'Gemini Regular',
+          hintText: '',
+          aimUrlParams: [],
+          menuTooltip: 'Gemini Regular tooltip content',
+          icon: 0,
+        },
+      ],
+    });
+
+    actionMenu.showAt(actionMenu);
+    await microtasksFinished();
+
+    const deepSearchEl =
+        $$(actionMenu, `[data-mode="${ToolMode.kDeepSearch}"]`);
+    assertTrue(!!deepSearchEl);
+    assertEquals('', deepSearchEl.getAttribute('title') || '');
+
+    const regularModelEl =
+        $$(actionMenu, `[data-model="${ModelMode.kGeminiRegular}"]`);
+    assertTrue(!!regularModelEl);
+    assertEquals('', regularModelEl.getAttribute('title') || '');
+  });
+
+  test(
+      'Shows add tabs tooltip based on selected tabs when tooltips enabled',
+      async () => {
+        actionMenu.contextManagementInComposeboxEnabled = true;
+        actionMenu.contextMenuTooltipsEnabled = true;
+        const tabInfo = createTabSuggestion({tabId: 101, title: 'Tab 1'});
+        actionMenu.tabSuggestions = [tabInfo];
+        actionMenu.inputState = new MockInputState({
+          allowedInputTypes: [InputType.kBrowserTab],
+        });
+
+        actionMenu.showAt(actionMenu);
+        await microtasksFinished();
+
+        const shareTabsTrigger =
+            actionMenu.$.menu.querySelector<HTMLButtonElement>(
+                '#shareTabsTrigger')!;
+        assertTrue(!!shareTabsTrigger);
+        assertEquals(
+            actionMenu.i18n('addOpenTabsToAskAnything'),
+            shareTabsTrigger.getAttribute('title'));
+
+        // Select a tab.
+        actionMenu.selectedTabIds = new Map([[101, 'uuid-101']]);
+        await microtasksFinished();
+
+        assertEquals(
+            actionMenu.i18n('sharingTabsWithGoogle'),
+            shareTabsTrigger.getAttribute('title'));
+      });
+
+  test('Hides add tabs tooltip when tooltips disabled', async () => {
+    actionMenu.contextManagementInComposeboxEnabled = true;
+    actionMenu.contextMenuTooltipsEnabled = false;
+    const tabInfo = createTabSuggestion({tabId: 101, title: 'Tab 1'});
+    actionMenu.tabSuggestions = [tabInfo];
+    actionMenu.inputState = new MockInputState({
+      allowedInputTypes: [InputType.kBrowserTab],
+    });
+
+    actionMenu.showAt(actionMenu);
+    await microtasksFinished();
+
+    const shareTabsTrigger = actionMenu.$.menu.querySelector<HTMLButtonElement>(
+        '#shareTabsTrigger')!;
+    assertTrue(!!shareTabsTrigger);
+    assertEquals('', shareTabsTrigger.getAttribute('title') || '');
+  });
+
   test('Toggling smart tab sharing fires event', async () => {
     actionMenu.remove();
     actionMenu = document.createElement('cr-composebox-contextual-action-menu');
@@ -898,6 +1517,7 @@ suite('ContextualActionMenu', () => {
         url: 'about:blank',
         showInCurrentTabChip: false,
         showInPreviousTabChip: false,
+        isLoading: false,
         lastActive: {internalValue: 0n},
       },
     ];
@@ -939,6 +1559,7 @@ suite('ContextualActionMenu', () => {
         url: 'about:blank',
         showInCurrentTabChip: false,
         showInPreviousTabChip: false,
+        isLoading: false,
         lastActive: {internalValue: 0n},
       },
     ];
@@ -1224,7 +1845,7 @@ suite('ContextualActionMenu', () => {
       toolsSectionConfig: {header: ''},
       modelSectionConfig: {header: ''},
     });
-    actionMenu.disabledTabIds = new Map();
+    actionMenu.selectedTabIds = new Map();
     document.body.appendChild(actionMenu);
     actionMenu.showAt(actionMenu);
     await microtasksFinished();
@@ -1234,12 +1855,12 @@ suite('ContextualActionMenu', () => {
     assertFalse(shareTabsTrigger.textContent.includes('1'));
 
     // Show tab counter when one tab is chosen.
-    actionMenu.disabledTabIds = new Map([[1, '1']]);
+    actionMenu.selectedTabIds = new Map([[1, '1']]);
     await microtasksFinished();
     assertTrue(!!shareTabsTrigger.querySelector('.share-tabs-arrow'));
 
     // No tab counter when no tab is selected.
-    actionMenu.disabledTabIds = new Map();
+    actionMenu.selectedTabIds = new Map();
     await microtasksFinished();
     assertFalse(shareTabsTrigger.textContent.includes('1'));
   });
@@ -1366,7 +1987,7 @@ suite('ContextualActionMenu', () => {
 
     actionMenu.tabSuggestions = [tab1, tab2, tab3, tab4];
     // Select 2 tabs to reach the limit of 2, so that unselected tabs (2 & 4) are disabled.
-    actionMenu.disabledTabIds = new Map([[1, 'uuid1'], [3, 'uuid3']]);
+    actionMenu.selectedTabIds = new Map([[1, 'uuid1'], [3, 'uuid3']]);
     actionMenu.inputState = new MockInputState({
       allowedInputTypes: [InputType.kBrowserTab],
     });
@@ -1422,6 +2043,79 @@ suite('ContextualActionMenu', () => {
     triggerKeyDown(firstItem, 'ArrowUp');
     await actionMenu.updateComplete;
     assertEquals(thirdItem, actionMenu.shadowRoot.activeElement);
+  });
+
+  test('Attached tabs stay deselectable at the input limit', async () => {
+    actionMenu.remove();
+    actionMenu = document.createElement('cr-composebox-contextual-action-menu');
+    actionMenu.contextManagementInComposeboxEnabled = true;
+    const tab1 = createTabSuggestion({tabId: 1, title: 'Tab 1'});
+    const tab2 = createTabSuggestion({tabId: 2, title: 'Tab 2'});
+
+    actionMenu.tabSuggestions = [tab1, tab2];
+    // Attaching tab1 reaches the limit of one total input. The browser then
+    // reports every allowed input type as disabled.
+    actionMenu.selectedTabIds = new Map([[1, 'uuid1']]);
+    actionMenu.inputState = new MockInputState({
+      allowedInputTypes: [InputType.kBrowserTab],
+      disabledInputTypes: [InputType.kBrowserTab],
+      maxTotalInputs: 1,
+    });
+    document.body.appendChild(actionMenu);
+    await microtasksFinished();
+
+    actionMenu.showAt(actionMenu);
+    await microtasksFinished();
+
+    // The entry point must stay actionable so the flyout can be opened.
+    const trigger = $$<HTMLButtonElement>(actionMenu, '#shareTabsTrigger');
+    assertTrue(!!trigger);
+    assertTrue(isVisible(trigger));
+    assertFalse(trigger.disabled);
+
+    const flyout = $$(actionMenu, '.share-tabs-flyout') as HTMLElement;
+    assertTrue(!!flyout);
+    triggerKeyDown(trigger, 'ArrowRight');
+    await actionMenu.updateComplete;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await microtasksFinished();
+
+    const buttons = Array.from(
+        flyout.querySelectorAll<HTMLButtonElement>('button.dropdown-item'));
+    assertEquals(2, buttons.length);
+    assertFalse(buttons[0]!.disabled);  // tab1 (attached) -> deselectable
+    assertTrue(buttons[1]!.disabled);   // tab2 (unattached) -> at the limit
+
+    // Clicking the attached tab removes it from the context.
+    const deleteEvent = eventToPromise<CustomEvent<{tabId: number}>>(
+        'delete-tab-context', actionMenu);
+    buttons[0]!.click();
+    const event = await deleteEvent;
+    assertEquals(1, event.detail.tabId);
+  });
+
+  test('Tab entry point stays disabled when no tabs are attached', async () => {
+    actionMenu.remove();
+    actionMenu = document.createElement('cr-composebox-contextual-action-menu');
+    actionMenu.contextManagementInComposeboxEnabled = true;
+    actionMenu.tabSuggestions = [createTabSuggestion({tabId: 1, title: 'Tab'})];
+    actionMenu.selectedTabIds = new Map();
+    // Tabs are unavailable for a reason unrelated to the input limit, e.g. the
+    // active tool does not support them.
+    actionMenu.inputState = new MockInputState({
+      allowedInputTypes: [InputType.kBrowserTab],
+      disabledInputTypes: [InputType.kBrowserTab],
+    });
+    document.body.appendChild(actionMenu);
+    await microtasksFinished();
+
+    actionMenu.showAt(actionMenu);
+    await microtasksFinished();
+
+    const trigger = $$<HTMLButtonElement>(actionMenu, '#shareTabsTrigger');
+    assertTrue(!!trigger);
+    assertTrue(isVisible(trigger));
+    assertTrue(trigger.disabled);
   });
 
   test('focuses Share Tabs when opening the + menu via keydown', async () => {
@@ -1639,7 +2333,7 @@ suite('ContextualActionMenu', () => {
     actionMenu.inputState = new MockInputState({
       allowedInputTypes: [InputType.kBrowserTab],
     });
-    actionMenu.disabledTabIds = new Map([[1, '1']]);
+    actionMenu.selectedTabIds = new Map([[1, '1']]);
     document.body.appendChild(actionMenu);
     actionMenu.showAt(actionMenu);
     await microtasksFinished();
@@ -1759,7 +2453,7 @@ suite('ContextualActionMenu', () => {
         });
         actionMenu.tabSuggestions = [tabInfo1, tabInfo2];
         // Select tab 1.
-        actionMenu.disabledTabIds = new Map([[1, 'uuid-1']]);
+        actionMenu.selectedTabIds = new Map([[1, 'uuid-1']]);
 
         // inputState allows everything and disables nothing.
         actionMenu.inputState = new MockInputState({
@@ -1824,6 +2518,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       toolsSectionConfig: {header: ''},
       allowedModels: [ModelMode.kGeminiRegular],
@@ -1833,6 +2528,7 @@ suite('ContextualActionMenu', () => {
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
+        icon: 0,
       }],
       modelSectionConfig: {header: ''},
     });
@@ -1905,6 +2601,7 @@ suite('ContextualActionMenu', () => {
       url: 'about:blank',
       showInCurrentTabChip: false,
       showInPreviousTabChip: false,
+      isLoading: false,
       lastActive: {internalValue: 0n},
     };
     actionMenu.tabSuggestions = [tabInfo];
@@ -2059,7 +2756,7 @@ suite('ContextualActionMenu', () => {
             document.createElement('cr-composebox-contextual-action-menu');
         Object.assign(actionMenu, {
           metricsSource_: 'NewTabPage',
-          disabledTabIds: new Map([[1, 'some-token']]),
+          selectedTabIds: new Map([[1, 'some-token']]),
           contextManagementInComposeboxEnabled: true,
         });
 
@@ -2099,7 +2796,7 @@ suite('ContextualActionMenu', () => {
             document.createElement('cr-composebox-contextual-action-menu');
         Object.assign(actionMenu, {
           metricsSource_: 'NewTabPage',
-          disabledTabIds: new Map([[1, 'some-token']]),
+          selectedTabIds: new Map([[1, 'some-token']]),
         });
 
         actionMenu.tabSuggestions = [tabInfo];
@@ -2392,8 +3089,8 @@ suite('ContextualActionMenu', () => {
 
   suite('getSelectedTabs_', () => {
     test(
-        'returns empty array when disabled and restored are empty', () => {
-          actionMenu.disabledTabIds = new Map();
+        'returns empty array when selected and restored are empty', () => {
+          actionMenu.selectedTabIds = new Map();
           actionMenu.aimThreadRestoredTabs = [];
           actionMenu.tabSuggestions = [
             createTabSuggestion({
@@ -2407,7 +3104,7 @@ suite('ContextualActionMenu', () => {
 
     test(
         'returns matched tabs in reverse order of' +
-            ' addition to disabled and concatenated with restored',
+            ' addition to selected and concatenated with restored',
         () => {
           const tab1 = createTabSuggestion({
             tabId: 1,
@@ -2426,10 +3123,10 @@ suite('ContextualActionMenu', () => {
 
           actionMenu.contextManagementInComposeboxEnabled = true;
           actionMenu.aimThreadRestoredTabs = [tab1];
-          const disabledTabIds = new Map();
-          disabledTabIds.set(2, 'token2');
-          disabledTabIds.set(3, 'token3');
-          actionMenu.disabledTabIds = disabledTabIds;
+          const selectedTabIds = new Map();
+          selectedTabIds.set(2, 'token2');
+          selectedTabIds.set(3, 'token3');
+          actionMenu.selectedTabIds = selectedTabIds;
 
           const selectedTabs = asInternal(actionMenu).getSelectedTabs_();
           assertEquals(3, selectedTabs.length);
@@ -2449,10 +3146,10 @@ suite('ContextualActionMenu', () => {
       actionMenu.tabSuggestions = [tab1];
 
       actionMenu.aimThreadRestoredTabs = [];
-      const disabledTabIds = new Map();
-      disabledTabIds.set(1, 'token1');
-      disabledTabIds.set(5, 'token5');
-      actionMenu.disabledTabIds = disabledTabIds;
+      const selectedTabIds = new Map();
+      selectedTabIds.set(1, 'token1');
+      selectedTabIds.set(5, 'token5');
+      actionMenu.selectedTabIds = selectedTabIds;
 
       const selectedTabs = asInternal(actionMenu).getSelectedTabs_();
       // Tab 5 is filtered out because it is not found in tabSuggestions.
@@ -2548,6 +3245,11 @@ suite('ContextualActionMenu', () => {
     });
 
     test('Anchors above the button if space below < 160px', async () => {
+      Object.defineProperty(actionMenu.$.menu.getDialog(), 'scrollHeight', {
+        value: 144,
+        configurable: true,
+      });
+
       // Mock window innerHeight
       Object.defineProperty(window, 'innerHeight', {
         value: 600,
@@ -2797,6 +3499,7 @@ suite('ContextualActionMenu', () => {
         lastActiveTime: {internalValue: 0n},
         showInCurrentTabChip: false,
         showInPreviousTabChip: false,
+        isLoading: false,
         lastActive: {internalValue: 0n},
       });
 
@@ -2892,6 +3595,7 @@ suite('ContextualActionMenu', () => {
             lastActiveTime: {internalValue: 0n},
             showInCurrentTabChip: false,
             showInPreviousTabChip: false,
+            isLoading: false,
             lastActive: {internalValue: 0n},
           });
           await Promise.all([microtasksFinished(), repositionedPromise]);
@@ -3163,6 +3867,7 @@ suite('ContextualActionMenu', () => {
           lastActiveTime: {internalValue: 0n},
           showInCurrentTabChip: false,
           showInPreviousTabChip: false,
+          isLoading: false,
           lastActive: {internalValue: 0n},
         } as unknown as TabInfo,
       ];
@@ -3354,6 +4059,7 @@ suite('ContextualActionMenu', () => {
         lastActiveTime: {internalValue: 0n},
         showInCurrentTabChip: false,
         showInPreviousTabChip: false,
+        isLoading: false,
         lastActive: {internalValue: 0n},
       });
       actionMenu.inputState = new MockInputState({
@@ -3511,5 +4217,540 @@ suite('ContextualActionMenu', () => {
       // Verify the flyout does not have inline scrollbar-width override.
       assertFalse(flyout.style.getPropertyValue('scrollbar-width') === 'thin');
     });
+
+    test('Unbounded menu enabled property and flyout positioning', async () => {
+      actionMenu.unboundedMenuEnabled = true;
+      await microtasksFinished();
+      assertTrue(actionMenu.hasAttribute('unbounded-menu-enabled'));
+
+      const tabInfo = createTabSuggestion({
+        tabId: 101,
+        title: 'Unbounded Test Tab',
+        url: 'about:blank/1',
+      });
+      actionMenu.tabSuggestions = [tabInfo];
+      actionMenu.contextManagementInComposeboxEnabled = true;
+      actionMenu.inputState = new MockInputState({
+        allowedInputTypes: [InputType.kBrowserTab],
+      });
+
+      actionMenu.showAt(actionMenu);
+      await microtasksFinished();
+
+      const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
+      assertTrue(isVisible(trigger));
+      trigger.dispatchEvent(new PointerEvent('pointerenter'));
+      await microtasksFinished();
+
+      const flyout = $$(actionMenu, '.share-tabs-flyout') as HTMLElement;
+      assertTrue(isVisible(flyout));
+      assertTrue(!!flyout.getAttribute('data-position'));
+
+      const wrapper = $$(actionMenu, '.menu-outer-wrapper') as HTMLElement;
+      assertTrue(!!wrapper);
+      assertEquals(
+          flyout.getAttribute('data-position'),
+          wrapper.getAttribute('data-flyout-position'));
+
+      // Test resetting flyout scroll on close/reopen
+      flyout.scrollTop = 50;
+      trigger.dispatchEvent(new PointerEvent('pointerleave'));
+      trigger.dispatchEvent(new PointerEvent('pointerenter'));
+      await microtasksFinished();
+      assertEquals(0, flyout.scrollTop);
+    });
+
+    test(
+        'closes menu on tab click when unboundedMenuEnabled is true',
+        async () => {
+          const tabInfo = createTabSuggestion({
+            tabId: 201,
+            title: 'Unbounded Click Tab',
+            url: 'about:blank/201',
+          });
+          actionMenu.tabSuggestions = [tabInfo];
+          actionMenu.contextManagementInComposeboxEnabled = true;
+          actionMenu.inputState = new MockInputState({
+            allowedInputTypes: [InputType.kBrowserTab],
+          });
+          actionMenu.unboundedMenuEnabled = true;
+          actionMenu.showAt(actionMenu);
+          await microtasksFinished();
+          assertTrue(actionMenu.$.menu.open);
+
+          const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
+          assertTrue(isVisible(trigger));
+          trigger.dispatchEvent(new PointerEvent('pointerenter'));
+          await microtasksFinished();
+
+          const tabButton = actionMenu.shadowRoot.querySelector<HTMLElement>(
+              '.share-tabs-flyout .dropdown-item')!;
+          assertTrue(isVisible(tabButton));
+          tabButton.click();
+          await microtasksFinished();
+
+          assertFalse(actionMenu.$.menu.open);
+        });
+  });
+
+  suite('SmartTabSharingMetrics', () => {
+    let originalRecordEnumerationValue: any;
+    let recordedMetrics:
+        Array<{metricName: string, value: number, enumSize: number}> = [];
+
+    suiteSetup(() => {
+      (window as any).chrome = (window as any).chrome || {};
+      (window as any).chrome.histograms =
+          (window as any).chrome.histograms || {};
+      originalRecordEnumerationValue =
+          (window as any).chrome.histograms.recordEnumerationValue;
+      (window as any).chrome.histograms.recordEnumerationValue =
+          (metricName: string, value: number, enumSize: number) => {
+            recordedMetrics.push({metricName, value, enumSize});
+            if (originalRecordEnumerationValue) {
+              originalRecordEnumerationValue(metricName, value, enumSize);
+            }
+          };
+    });
+
+    suiteTeardown(() => {
+      if ((window as any).chrome && (window as any).chrome.histograms) {
+        (window as any).chrome.histograms.recordEnumerationValue =
+            originalRecordEnumerationValue;
+      }
+    });
+
+    setup(() => {
+      recordedMetrics = [];
+    });
+
+    test(
+        'Logs OMNIBOX_COMPOSEBOX when shown directly from NewTabPage',
+        async () => {
+          asInternal(actionMenu).metricsSource_ = 'NewTabPage';
+          actionMenu.smartTabSharingVisible = true;
+          actionMenu.smartTabSharingActive = true;
+
+          actionMenu.showAt(actionMenu);
+          await microtasksFinished();
+
+          assertEquals(1, recordedMetrics.length);
+          assertEquals(
+              'ContextualSearch.SmartTabSharing.MenuOptionShown',
+              recordedMetrics[0]!.metricName);
+          assertEquals(
+              SmartTabSharingSurface.OMNIBOX_COMPOSEBOX,
+              recordedMetrics[0]!.value);
+        });
+
+    test(
+        'Logs OMNIBOX_COMPOSEBOX when shown directly from Omnibox',
+        async () => {
+          asInternal(actionMenu).metricsSource_ = 'Omnibox';
+          actionMenu.smartTabSharingVisible = true;
+          actionMenu.smartTabSharingActive = true;
+
+          actionMenu.showAt(actionMenu);
+          await microtasksFinished();
+
+          assertEquals(1, recordedMetrics.length);
+          assertEquals(
+              SmartTabSharingSurface.OMNIBOX_COMPOSEBOX,
+              recordedMetrics[0]!.value);
+        });
+
+    test(
+        'Logs CONTEXTUAL_SEARCHBOX when shown directly from ContextualTasks',
+        async () => {
+          asInternal(actionMenu).metricsSource_ = 'ContextualTasks';
+          actionMenu.smartTabSharingVisible = true;
+          actionMenu.smartTabSharingActive = true;
+
+          actionMenu.showAt(actionMenu);
+          await microtasksFinished();
+
+          assertEquals(1, recordedMetrics.length);
+          assertEquals(
+              SmartTabSharingSurface.CONTEXTUAL_SEARCHBOX,
+              recordedMetrics[0]!.value);
+        });
+
+    test(
+        'Does not log when smartTabSharingActive is false and flyout is closed',
+        async () => {
+          asInternal(actionMenu).metricsSource_ = 'NewTabPage';
+          actionMenu.smartTabSharingVisible = true;
+          actionMenu.smartTabSharingActive = false;
+
+          actionMenu.showAt(actionMenu);
+          await microtasksFinished();
+
+          assertEquals(0, recordedMetrics.length);
+        });
+
+    test(
+        'Logs when smartTabSharingActive is false but flyout is open',
+        async () => {
+          asInternal(actionMenu).metricsSource_ = 'NewTabPage';
+          actionMenu.smartTabSharingVisible = true;
+          actionMenu.smartTabSharingActive = false;
+          actionMenu.contextManagementInComposeboxEnabled = true;
+          actionMenu.tabSuggestions = [createTabSuggestion()];
+          actionMenu.inputState = new MockInputState({
+            allowedInputTypes: [InputType.kBrowserTab],
+          });
+
+          actionMenu.showAt(actionMenu);
+          await microtasksFinished();
+
+          // Open flyout
+          actionMenu.shareTabsFlyoutOpen = true;
+          await microtasksFinished();
+
+          assertEquals(1, recordedMetrics.length);
+          assertEquals(
+              SmartTabSharingSurface.OMNIBOX_COMPOSEBOX,
+              recordedMetrics[0]!.value);
+        });
+
+    test('Logs only once per show', async () => {
+      asInternal(actionMenu).metricsSource_ = 'NewTabPage';
+      actionMenu.smartTabSharingVisible = true;
+      actionMenu.smartTabSharingActive = true;
+
+      actionMenu.showAt(actionMenu);
+      await microtasksFinished();
+
+      assertEquals(1, recordedMetrics.length);
+
+      // Trigger update again without closing, should not log again
+      actionMenu.requestUpdate();
+      await microtasksFinished();
+      assertEquals(1, recordedMetrics.length);
+
+      // Close and re-show, should log again
+      const closePromise = eventToPromise('close', actionMenu);
+      actionMenu.close();
+      await closePromise;
+
+      actionMenu.showAt(actionMenu);
+      await microtasksFinished();
+      assertEquals(2, recordedMetrics.length);
+    });
+  });
+
+  suite('Accessibility', () => {
+    test(
+        'ensure accessibility of wrappers, dividers, headers, and flyout',
+        async () => {
+          loadTimeData.overrideValues({
+            ShowContextMenuHeaders: true,
+          });
+
+          actionMenu.remove();
+          actionMenu =
+              document.createElement('cr-composebox-contextual-action-menu');
+          actionMenu.contextManagementInComposeboxEnabled = true;
+          const tabs = [
+            createTabSuggestion(
+                {tabId: 1, title: 'Tab 1', url: 'about:blank/1'}),
+            createTabSuggestion(
+                {tabId: 2, title: 'Tab 2', url: 'about:blank/2'}),
+          ];
+          actionMenu.tabSuggestions = tabs;
+          actionMenu.inputState = new MockInputState({
+            allowedInputTypes: [
+              InputType.kBrowserTab,
+              InputType.kLensImage,
+              InputType.kLensFile,
+            ],
+            allowedTools: [
+              ToolMode.kImageGen,
+              ToolMode.kDeepSearch,
+              ToolMode.kCanvas,
+            ],
+            toolsSectionConfig: {header: 'Tools'},
+            allowedModels: [ModelMode.kGeminiRegular],
+            modelSectionConfig: {header: 'Models'},
+          });
+          document.body.appendChild(actionMenu);
+          await microtasksFinished();
+
+          actionMenu.showAt(actionMenu);
+          await microtasksFinished();
+          assertTrue(actionMenu.$.menu.open);
+
+          // Verify wrappers have role="presentation".
+          const outerWrapper =
+              actionMenu.shadowRoot.querySelector('.menu-outer-wrapper');
+          assertTrue(!!outerWrapper);
+          assertEquals('presentation', outerWrapper.getAttribute('role'));
+
+          const mainCard =
+              actionMenu.shadowRoot.querySelector('.main-menu-card');
+          assertTrue(!!mainCard);
+          assertEquals('presentation', mainCard.getAttribute('role'));
+
+          const shareTabsContainer =
+              actionMenu.shadowRoot.querySelector('.share-tabs-container');
+          assertTrue(!!shareTabsContainer);
+          assertEquals('presentation', shareTabsContainer.getAttribute('role'));
+
+          // Verify dividers have aria-hidden="true".
+          const dividers =
+              Array.from(actionMenu.shadowRoot.querySelectorAll('hr'));
+          assertTrue(dividers.length > 0);
+          dividers.forEach(hr => {
+            assertEquals('true', hr.getAttribute('aria-hidden'));
+          });
+
+          // Verify headers have aria-hidden="true".
+          const toolHeader = actionMenu.shadowRoot.querySelector('#toolHeader');
+          assertTrue(!!toolHeader);
+          assertEquals('true', toolHeader.getAttribute('aria-hidden'));
+
+          const modelHeader =
+              actionMenu.shadowRoot.querySelector('#modelHeader');
+          assertTrue(!!modelHeader);
+          assertEquals('true', modelHeader.getAttribute('aria-hidden'));
+
+          // Verify flyout is aria-hidden when closed.
+          const flyout = actionMenu.shadowRoot.querySelector<HTMLElement>(
+              '.share-tabs-flyout');
+          assertTrue(!!flyout);
+          assertEquals('true', flyout.getAttribute('aria-hidden'));
+
+          // Open flyout by hovering over Share Tabs trigger.
+          const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
+          assertTrue(!!trigger);
+          trigger.dispatchEvent(new PointerEvent('pointerenter'));
+          await microtasksFinished();
+
+          // Verify flyout is not aria-hidden when open.
+          assertEquals('false', flyout.getAttribute('aria-hidden'));
+        });
+  });
+
+  suite('ContextualSearchTabPickerTelemetry', () => {
+    let recordedMetrics:
+        Array<{metricName: string, value: number, enumSize: number}> = [];
+    let originalRecordEnumerationValue: any;
+    let recordedBooleans: Array<{metricName: string, value: boolean}> = [];
+    let originalRecordBoolean: any;
+
+    suiteSetup(() => {
+      (window as any).chrome = (window as any).chrome || {};
+      (window as any).chrome.histograms =
+          (window as any).chrome.histograms || {};
+      originalRecordEnumerationValue =
+          (window as any).chrome.histograms.recordEnumerationValue;
+      (window as any).chrome.histograms.recordEnumerationValue =
+          (metricName: string, value: number, enumSize: number) => {
+            recordedMetrics.push({metricName, value, enumSize});
+            if (originalRecordEnumerationValue) {
+              originalRecordEnumerationValue(metricName, value, enumSize);
+            }
+          };
+      originalRecordBoolean = (window as any).chrome.histograms.recordBoolean;
+      (window as any).chrome.histograms.recordBoolean =
+          (metricName: string, value: boolean) => {
+            recordedBooleans.push({metricName, value});
+            if (originalRecordBoolean) {
+              originalRecordBoolean(metricName, value);
+            }
+          };
+    });
+
+    suiteTeardown(() => {
+      if ((window as any).chrome && (window as any).chrome.histograms) {
+        (window as any).chrome.histograms.recordEnumerationValue =
+            originalRecordEnumerationValue;
+        (window as any).chrome.histograms.recordBoolean = originalRecordBoolean;
+      }
+    });
+
+    setup(async () => {
+      recordedMetrics = [];
+      recordedBooleans = [];
+      asInternal(actionMenu).metricsSource_ = 'ContextualTasks';
+      actionMenu.inputState = new MockInputState({
+        allowedInputTypes: [
+          InputType.kBrowserTab,
+          InputType.kLensFile,
+          InputType.kDrive,
+        ],
+        allowedTools: [
+          ToolMode.kImageGen,
+          ToolMode.kDeepSearch,
+          ToolMode.kCanvas,
+        ],
+      });
+      actionMenu.tabSuggestions = [
+        createTabSuggestion({tabId: 1, title: 'Recent Tab'}),
+        createTabSuggestion(
+            {tabId: 2, title: 'Active Tab', showInCurrentTabChip: true}),
+        createTabSuggestion({tabId: 3, title: 'BG Tab'}),
+      ];
+      actionMenu.recentTabId = 1;
+      actionMenu.contextManagementInComposeboxEnabled = true;
+      actionMenu.showAt(actionMenu);
+      await microtasksFinished();
+    });
+
+    test(
+        'Records ContextualSearch.TabPicker.SelectedTab{IsActive,Position}.ContextualTasksWebUi when tab is selected',
+        async () => {
+          const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
+          assertTrue(!!trigger);
+          trigger.dispatchEvent(new PointerEvent('pointerenter'));
+          await microtasksFinished();
+
+          const flyout = actionMenu.shadowRoot.querySelector<HTMLElement>(
+              '.share-tabs-flyout');
+          assertTrue(!!flyout);
+          const tabItems = Array.from(
+              flyout.querySelectorAll<HTMLButtonElement>('.dropdown-item'));
+          assertEquals(3, tabItems.length);
+
+          // Only tab 1 is the active tab, so the two axes disagree and the
+          // assertions below would fail if they were conflated.
+          const expectations = [
+            {position: 0, isActive: false},
+            {position: 1, isActive: true},
+            {position: 2, isActive: false},
+          ];
+          for (const expected of expectations) {
+            recordedMetrics = [];
+            recordedBooleans = [];
+            tabItems[expected.position]!.click();
+            await microtasksFinished();
+
+            const position = recordedMetrics.find(
+                m => m.metricName ===
+                    'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksWebUi');
+            assertTrue(!!position);
+            assertEquals(expected.position, position.value);
+            assertEquals(21, position.enumSize);
+
+            const isActive = recordedBooleans.find(
+                m => m.metricName ===
+                    'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksWebUi');
+            assertTrue(!!isActive);
+            assertEquals(expected.isActive, isActive.value);
+          }
+        });
+
+    test(
+        'Records ContextualSearch.TabPicker metrics for NewTabPage and Omnibox surfaces',
+        async () => {
+          const testCases = [
+            {source: 'NewTabPage', suffix: 'NewTabPage'},
+            {source: 'Omnibox', suffix: 'Omnibox'},
+            {source: 'OmniboxEverywhere', suffix: 'Omnibox'},
+          ];
+
+          for (const tc of testCases) {
+            asInternal(actionMenu).metricsSource_ = tc.source;
+            await microtasksFinished();
+
+            const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
+            assertTrue(!!trigger);
+            trigger.dispatchEvent(new PointerEvent('pointerenter'));
+            await microtasksFinished();
+
+            const flyout = actionMenu.shadowRoot.querySelector<HTMLElement>(
+                '.share-tabs-flyout');
+            assertTrue(!!flyout);
+            const tabItems = Array.from(
+                flyout.querySelectorAll<HTMLButtonElement>('.dropdown-item'));
+            assertTrue(tabItems.length > 0);
+
+            recordedMetrics = [];
+            recordedBooleans = [];
+            tabItems[0]!.click();
+            await microtasksFinished();
+
+            const position = recordedMetrics.find(
+                m => m.metricName ===
+                    `ContextualSearch.TabPicker.SelectedTabPosition.${
+                         tc.suffix}`);
+            assertTrue(!!position);
+            assertEquals(0, position.value);
+
+            const isActive = recordedBooleans.find(
+                m => m.metricName ===
+                    `ContextualSearch.TabPicker.SelectedTabIsActive.${
+                         tc.suffix}`);
+            assertTrue(!!isActive);
+            assertFalse(isActive.value);
+          }
+        });
+
+    test(
+        'Does not record ContextualSearch.TabPicker metrics when metricsSource is unrecognized',
+        async () => {
+          asInternal(actionMenu).metricsSource_ = 'UnknownSource';
+          await microtasksFinished();
+
+          const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
+          assertTrue(!!trigger);
+          trigger.dispatchEvent(new PointerEvent('pointerenter'));
+          await microtasksFinished();
+
+          const flyout = actionMenu.shadowRoot.querySelector<HTMLElement>(
+              '.share-tabs-flyout');
+          assertTrue(!!flyout);
+          const tabItems = Array.from(
+              flyout.querySelectorAll<HTMLButtonElement>('.dropdown-item'));
+          assertTrue(tabItems.length > 0);
+
+          recordedMetrics = [];
+          recordedBooleans = [];
+          tabItems[0]!.click();
+          await microtasksFinished();
+
+          assertFalse(!!recordedMetrics.find(
+              m => m.metricName.startsWith('ContextualSearch.TabPicker.')));
+          assertFalse(!!recordedBooleans.find(
+              m => m.metricName.startsWith('ContextualSearch.TabPicker.')));
+        });
+
+    test(
+        'Omits ContextualSearch.TabPicker.SelectedTabIsActive when no active tab candidate exists',
+        async () => {
+          actionMenu.tabSuggestions = [
+            createTabSuggestion({tabId: 1, title: 'Tab 1'}),
+            createTabSuggestion({tabId: 2, title: 'Tab 2'}),
+          ];
+          await microtasksFinished();
+
+          const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
+          assertTrue(!!trigger);
+          trigger.dispatchEvent(new PointerEvent('pointerenter'));
+          await microtasksFinished();
+
+          const flyout = actionMenu.shadowRoot.querySelector<HTMLElement>(
+              '.share-tabs-flyout');
+          assertTrue(!!flyout);
+          const tabItems = Array.from(
+              flyout.querySelectorAll<HTMLButtonElement>('.dropdown-item'));
+          assertTrue(tabItems.length > 0);
+
+          recordedMetrics = [];
+          recordedBooleans = [];
+          tabItems[0]!.click();
+          await microtasksFinished();
+
+          const position = recordedMetrics.find(
+              m => m.metricName ===
+                  'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksWebUi');
+          assertTrue(!!position);
+          assertEquals(0, position.value);
+
+          const isActive = recordedBooleans.find(
+              m => m.metricName ===
+                  'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksWebUi');
+          assertFalse(!!isActive);
+        });
   });
 });

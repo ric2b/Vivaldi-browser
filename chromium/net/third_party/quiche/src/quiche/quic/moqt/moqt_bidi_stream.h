@@ -6,7 +6,6 @@
 #define QUICHE_QUIC_MOQT_MOQT_BIDI_STREAM_H
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -18,10 +17,12 @@
 #include "quiche/quic/core/quic_time.h"
 #include "quiche/quic/moqt/moqt_control_message_queue.h"
 #include "quiche/quic/moqt/moqt_error.h"
+#include "quiche/quic/moqt/moqt_fetch_task.h"
 #include "quiche/quic/moqt/moqt_framer.h"
 #include "quiche/quic/moqt/moqt_key_value_pair.h"
 #include "quiche/quic/moqt/moqt_messages.h"
 #include "quiche/quic/moqt/moqt_parser.h"
+#include "quiche/quic/moqt/moqt_request_update_queue.h"
 #include "quiche/common/platform/api/quiche_logging.h"
 #include "quiche/common/quiche_buffer_allocator.h"
 #include "quiche/common/quiche_callbacks.h"
@@ -35,6 +36,10 @@ class MoqtBidiStreamTestWrapper;
 
 using SessionErrorCallback =
     quiche::SingleUseCallback<void(MoqtError, absl::string_view)>;
+// If it returns !ok, the session will immediately terminate and the caller
+// must return immediately.
+using ValidateRequestIdCallback =
+    quiche::MultiUseCallback<absl::Status(uint64_t)>;
 
 // MoqtBidiStreamBase is the base class for bidirectional streams in MoQT.  It
 // contains basic methods for handling and dispatching messages.  An instance of
@@ -51,17 +56,16 @@ class MoqtBidiStreamBase : public webtransport::StreamVisitor {
   ~MoqtBidiStreamBase() = default;
 
   // Binds a WebTransport stream associated with `parser` to this object.
-  void BindStream(
-      std::unique_ptr<MoqtControlStreamParser> absl_nonnull parser) {
-    QUICHE_DCHECK(stream_parser_ == nullptr);
-    stream_parser_ = std::move(parser);
+  void BindStream(MoqtStreamTypeParser parser) {
+    QUICHE_DCHECK(!stream_parser_.has_value());
+    stream_parser_.emplace(std::move(parser));
     outgoing_message_queue_.SetStream(stream_parser_->stream());
     OnStreamBound();
   }
   // Binds a WebTransport stream `stream` to this object.
   void BindStream(webtransport::Stream* absl_nonnull stream) {
-    QUICHE_DCHECK(stream_parser_ == nullptr);
-    stream_parser_ = std::make_unique<MoqtControlStreamParser>(stream);
+    QUICHE_DCHECK(!stream_parser_.has_value());
+    stream_parser_.emplace(stream);
     outgoing_message_queue_.SetStream(stream);
     OnStreamBound();
   }
@@ -93,25 +97,28 @@ class MoqtBidiStreamBase : public webtransport::StreamVisitor {
     CheckStatus(SendOrBufferMessage(std::move(message), fin));
   }
 
-  absl::Status SendRequestOk(uint64_t request_id,
-                             const MessageParameters& parameters,
-                             bool fin = false);
+  // Do not use for TRACK_STATUS_OK because that should also contain
+  // TrackProperties.
+  absl::Status SendRequestOk(const MessageParameters& parameters);
   absl::Status SendRequestError(
-      uint64_t request_id, RequestErrorCode error_code,
+      RequestErrorCode error_code,
       std::optional<quic::QuicTimeDelta> retry_interval,
-      absl::string_view reason_phrase, bool fin = false);
-  absl::Status SendRequestError(uint64_t request_id, MoqtRequestErrorInfo info,
-                                bool fin = false);
-
+      absl::string_view reason_phrase);
+  absl::Status SendRequestError(const MoqtRequestErrorInfo& info);
+  // Can be overridden for message-specific constraints.
+  virtual absl::Status SendRequestUpdate(uint64_t request_id,
+                                         uint64_t existing_request_id,
+                                         const MessageParameters& parameters,
+                                         MoqtResponseCallback callback);
   void Fin() {
     CheckStatus(outgoing_message_queue_.Fin());
     Detach();
   }
   void Reset(webtransport::StreamErrorCode error) {
-    webtransport::Stream* stream = stream_parser_->stream();
-    if (stream != nullptr) {
-      stream->ResetWithUserCode(error);
+    if (stream() != nullptr) {
+      stream()->ResetWithUserCode(error);
     }
+    stream_status_ = MoqtStreamErrorToStatus(error, "");
     Detach();
   }
 
@@ -122,14 +129,22 @@ class MoqtBidiStreamBase : public webtransport::StreamVisitor {
     }
   }
 
+  // Returns the status of the stream, set from any incoming RESET_STREAM/
+  // STOP_SENDING message, and used any time the stream needs to send those
+  // frames without any explicit guidance.
+  absl::Status stream_status() const { return stream_status_; }
+
+  MoqtFramer* framer() const { return framer_; }
+
   // Removes any state in MoqtSession related to the stream. Overrides of this
-  // method must be robust to multiple invocations.
+  // method must be robust to multiple invocations. Only called on sending a FIN
+  // or RESET. If otherwise destroyed, it's due to a larger cleanup where the
+  // state no longer matters.
   virtual void Detach() = 0;
 
-  // TODO(martinduke): Remove once SUBSCRIBE moves to a bidi stream. This is
-  // only needed to check whether or not to FIN the bidi stream.
-  bool is_control_stream() const { return control_stream_; }
-  void set_control_stream() { control_stream_ = true; }
+  webtransport::StreamId stream_id() const {
+    return stream() != nullptr ? stream()->GetStreamId() : 0;
+  }
 
  protected:
   // Called when a WebTransport stream has been associated with the object.
@@ -141,28 +156,34 @@ class MoqtBidiStreamBase : public webtransport::StreamVisitor {
   virtual absl::Status OnRawControlMessage(
       const MoqtRawControlMessage& message) = 0;
 
+  MoqtRequestUpdateQueue& request_update_queue() {
+    return request_update_queue_;
+  }
+
   // Terminates the MoQT session due to a fatal error encountered.
   void OnFatalError(absl::Status status);
 
-  MoqtControlStreamParser* stream_parser() { return stream_parser_.get(); }
+  MoqtControlStreamParser* stream_parser() {
+    return stream_parser_.has_value() ? &*stream_parser_ : nullptr;
+  }
   const MoqtControlMessageParser& message_parser() const {
     return message_parser_;
   }
-  MoqtFramer* framer() const { return framer_; }
   webtransport::Stream* stream() const {
-    return stream_parser_ != nullptr ? stream_parser_->stream() : nullptr;
+    return stream_parser_.has_value() ? stream_parser_->stream() : nullptr;
   }
+  void set_status(absl::Status status) { stream_status_ = status; }
 
  private:
   friend class test::MoqtBidiStreamTestWrapper;
 
-  // TODO(martinduke): Remove once SUBSCRIBE moves to a bidi stream.
-  bool control_stream_ = false;
   MoqtFramer* absl_nonnull framer_;
-  std::unique_ptr<MoqtControlStreamParser> absl_nullable stream_parser_;
+  std::optional<MoqtControlStreamParser> stream_parser_;
   MoqtControlMessageParser message_parser_;
   MoqtControlMessageQueue outgoing_message_queue_;
+  MoqtRequestUpdateQueue request_update_queue_;
   SessionErrorCallback session_error_callback_;
+  absl::Status stream_status_ = absl::OkStatus();
 };
 
 // DispatchControlMessage is wrapped into a class so that the caller class can

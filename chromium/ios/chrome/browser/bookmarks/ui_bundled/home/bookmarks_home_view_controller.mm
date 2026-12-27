@@ -591,6 +591,12 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   [IntentDonationHelper donateIntent:IntentType::kOpenBookmarks];
 }
 
+// Note: Unlike a standard trio of mediator-coordinator-viewcontroller,
+// multiple `BookmarksHomeViewController` instances are pushed for subfolder
+// navigation under a single coordinator and a single mediator.
+// `viewDidDisappear:` cannot be used for shutdown as subfolder navigation
+// would prematurely destroy the coordinator's shared mediator. Teardown is
+// instead tied to root container removal (`parent == nil`).
 - (void)didMoveToParentViewController:(UIViewController*)parent {
   [super didMoveToParentViewController:parent];
   if (_isShutDown) {
@@ -991,6 +997,11 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   std::set<raw_ptr<const bookmarks::BookmarkNode>> nodes;
   for (int64_t nodeID : nodeIDs) {
     const BookmarkNode* node = [self findNodeByID:nodeID];
+
+    if (IsVivaldiRunning() && node && ![self isNodeModifiableByUser:node]) {
+      return;
+    }  // End Vivaldi
+
     if (node) {
       nodes.insert(node);
     }
@@ -1033,6 +1044,12 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
                  userAction:(const char*)userAction {
 
   if (vivaldi::IsVivaldiRunning()) {
+    if (std::ranges::any_of(nodes, [self](const BookmarkNode* node) {
+          return ![self isNodeModifiableByUser:node];
+        })) {
+      return;
+    }
+
     if (vivaldi_bookmark_kit::IsTrash(self.displayedFolderNode) ||
         vivaldi_bookmark_kit::IsChildOfTrashNode(_bookmarkModel.get(),
                                                  self.displayedFolderNode)) {
@@ -1066,6 +1083,9 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
       base::UserMetricsAction("MobileBookmarkManagerEditBookmark"));
 
   if (IsVivaldiRunning()) {
+    if (![self isNodeModifiableByUser:bookmarkNode]) {
+      return;
+    }
     [self ensureBookmarksCoordinator];
     [self.bookmarksCoordinator presentBookmarkEditorForNode:bookmarkNode];
     return;
@@ -1096,6 +1116,9 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
       base::UserMetricsAction("MobileBookmarkManagerEditFolder"));
 
   if (IsVivaldiRunning()) {
+    if (![self isNodeModifiableByUser:bookmarkNode]) {
+      return;
+    }
     [self ensureBookmarksCoordinator];
     [self.bookmarksCoordinator presentBookmarkEditorForNode:bookmarkNode];
     return;
@@ -2024,6 +2047,11 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
           base::apple::ObjCCastStrict<BookmarksHomeNodeItem>(item);
       const bookmarks::BookmarkNode* node =
           [nodeItem bookmarkNode:_bookmarkModel.get()];
+
+      if (IsVivaldiRunning() && node && ![self isNodeModifiableByUser:node]) {
+        continue;
+      }  // End Vivaldi
+
       if (node && [self isNodeEditableByUser:node]) {
         allEditableNodes.insert(node);
       }
@@ -2345,6 +2373,12 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
     return [self
         hasItemsInSectionIdentifier:BookmarksHomeSectionIdentifierBookmarks];
   } else {
+    if (IsVivaldiRunning()) {
+      return std::ranges::any_of(
+          self.mediator.displayedNode->children(),
+          [](const auto& child) { return child->IsVisible(); });
+    }  // End Vivaldi
+
     return !self.mediator.displayedNode->children().empty();
   }
 }
@@ -3282,6 +3316,11 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   BookmarksHomeNodeItem* nodeItem =
       base::apple::ObjCCastStrict<BookmarksHomeNodeItem>(item);
   const BookmarkNode* node = [nodeItem bookmarkNode:_bookmarkModel.get()];
+
+  if (IsVivaldiRunning() && node && ![self isNodeModifiableByUser:node]) {
+    return NO;
+  }  // End Vivaldi
+
   return node && [self isEditBookmarksEnabled] && [self isUrlOrFolder:node] &&
          [self isNodeEditableByUser:node];
 }
@@ -3325,6 +3364,13 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
     // Can only move bookmarks.
     return NO;
   }
+
+  if (IsVivaldiRunning()) {
+    const BookmarkNode* node = [self nodeAtIndexPath:indexPath];
+    if (node && ![self isNodeModifiableByUser:node]) {
+      return NO;
+    }
+  }  // End Vivaldi
 
   return YES;
 }
@@ -3429,6 +3475,11 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
     }
     // If table is in edit mode, record all the nodes added to edit set.
     if (self.mediator.currentlyInEditMode) {
+      if (IsVivaldiRunning() && ![self isNodeModifiableByUser:node]) {
+        [tableView deselectRowAtIndexPath:indexPath animated:YES];
+        return;
+      }  // End Vivaldi
+
       if ([self isNodeEditableByUser:node]) {
         // Only add nodes that are editable to the edit set.
         self.mediator.selectedNodesForEditMode.insert(node);
@@ -3648,24 +3699,13 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
 #pragma mark - Vivaldi
 
 - (UIBarButtonItem*)customizedDoneTextButton {
-    UIBarButtonItem* doneButton;
-    if (@available(iOS 26, *)) {
-      doneButton = [[UIBarButtonItem alloc]
-          initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                              target:self
-                              action:@selector(navigationBarCancel:)];
-    } else {
-      doneButton = [[UIBarButtonItem alloc]
-        initWithTitle:GetNSString(IDS_IOS_NAVIGATION_BAR_DONE_BUTTON)
-                style:UIBarButtonItemStyleDone
-               target:self
-               action:@selector(navigationBarCancel:)];
-    }
-    doneButton.accessibilityLabel =
-        GetNSString(IDS_IOS_NAVIGATION_BAR_DONE_BUTTON);
-    doneButton.accessibilityIdentifier =
-        kBookmarksHomeNavigationBarDoneButtonIdentifier;
-    return doneButton;
+  UIBarButtonItem* doneButton = [[UIBarButtonItem alloc]
+      initWithBarButtonSystemItem:UIBarButtonSystemItemClose
+                           target:self
+                           action:@selector(navigationBarCancel:)];
+  doneButton.accessibilityIdentifier =
+      kBookmarksHomeNavigationBarDoneButtonIdentifier;
+  return doneButton;
 }
 
 - (UIMenu*)setupContextMenu {
@@ -3819,7 +3859,11 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   }
 }
 
-#pragma mark: VIVALDI
+// Returns YES if the given node itself can be modified by the user.
+- (BOOL)isNodeModifiableByUser:(const BookmarkNode*)node {
+  return node && node->IsVisible() && !node->is_permanent_node() &&
+         [self isNodeEditableByUser:node];
+}
 
 // Deletes the `nodes`
 - (void)deleteBookmarkNodesVivaldi:(const bookmark_utils_ios::NodeSet&)nodes {
@@ -3845,7 +3889,13 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   }
   std::set<const BookmarkNode*> nodes;
   for (const auto& child : self.displayedFolderNode->children()) {
+    if (![self isNodeModifiableByUser:child.get()]) {
+      continue;
+    }
     nodes.insert(child.get());
+  }
+  if (nodes.empty()) {
+    return;
   }
   DCHECK(nodes.size() > 0);
   [self deleteBookmarkNodesVivaldi:nodes];

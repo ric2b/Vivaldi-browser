@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "base/base64.h"
-#include "base/base64url.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
@@ -41,14 +40,12 @@ AimEligibilityPageHandler::AimEligibilityPageHandler(
           base::BindRepeating(&AimEligibilityPageHandler::OnEligibilityChanged,
                               weak_ptr_factory_.GetWeakPtr()));
 
-#if !BUILDFLAG(IS_ANDROID)
   drive_disclaimer_controller_ =
       std::make_unique<drive_picker::DriveDisclaimerController>(
           contextual_search::FpopService::Create(
               IdentityManagerFactory::GetForProfile(profile_),
               profile_->GetDefaultStoragePartition()
                   ->GetURLLoaderFactoryForBrowserProcess()));
-#endif
 }
 
 AimEligibilityPageHandler::~AimEligibilityPageHandler() = default;
@@ -74,7 +71,6 @@ void AimEligibilityPageHandler::OnEligibilityChanged() {
   page_->OnEligibilityStateChanged(QueryEligibilityState());
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void AimEligibilityPageHandler::OnDisclaimerStatusChecked(
     drive_picker::DriveDisclaimerController::DisclaimerStatus status) {
   aim_eligibility::mojom::DisclaimerState disclaimer_state;
@@ -93,7 +89,6 @@ void AimEligibilityPageHandler::OnDisclaimerStatusChecked(
   disclaimer_check_started_ = false;
   page_->OnDriveStatusChanged(QueryDriveStatus(disclaimer_state));
 }
-#endif
 
 aim_eligibility::mojom::EligibilityStatePtr
 AimEligibilityPageHandler::QueryEligibilityState() {
@@ -109,7 +104,9 @@ AimEligibilityPageHandler::QueryEligibilityState() {
       aim_eligibility_service_->IsServerEligibilityEnabled();
   if (state->is_server_eligibility_enabled) {
     const auto& response = aim_eligibility_service_->GetMostRecentResponse();
-    state->is_eligible_by_server = response.is_eligible();
+    state->is_aim_eligible_by_server = response.is_eligible();
+    state->is_fusebox_eligible_by_server = response.is_fusebox_eligible();
+    state->is_cobrowse_eligible_by_server = response.is_cobrowse_eligible();
     std::string response_string;
     response.SerializeToString(&response_string);
     state->eligibility_response_base64_encoded =
@@ -127,16 +124,8 @@ AimEligibilityPageHandler::QueryEligibilityState() {
       case AimEligibilityService::AuthenticationMethod::kNone:
         break;
     }
-    if (response.has_searchbox_config()) {
-      std::string config_string;
-      response.searchbox_config().SerializeToString(&config_string);
-      base::Base64UrlEncode(config_string,
-                            base::Base64UrlEncodePolicy::OMIT_PADDING,
-                            &state->searchbox_config_base64_url_encoded);
-    }
   }
 
-  #if !BUILDFLAG(IS_ANDROID)
   if (!disclaimer_check_started_) {
     disclaimer_check_started_ = true;
     if (base::FeatureList::IsEnabled(omnibox::kForceDriveDisclaimerAccepted)) {
@@ -152,7 +141,6 @@ AimEligibilityPageHandler::QueryEligibilityState() {
                          weak_ptr_factory_.GetWeakPtr()));
     }
   }
-  #endif
 
   // Drive status is populated asynchronously via OnDriveStatusChanged.
   state->drive_status = nullptr;

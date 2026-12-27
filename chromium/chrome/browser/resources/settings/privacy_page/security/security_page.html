@@ -1,4 +1,10 @@
   <style include="cr-shared-style settings-shared settings-columned-section">
+    :host-context([settings-refresh-2026]) {
+      #safeBrowsingSection {
+        padding: 0;
+      }
+    }
+
     #safeBrowsingSection {
       padding: 0 var(--cr-section-padding);
     }
@@ -252,14 +258,13 @@
           numeric-checked-value="[[httpsFirstModeSettingEnum_.ENABLED_FULL]]">
       </settings-toggle-button>
       <template is="dom-if" if="[[showSecureDnsSetting_]]">
-        <settings-secure-dns prefs="{{prefs}}" id="secureDnsSettingOld">
+        <settings-secure-dns id="secureDnsSettingOld">
         </settings-secure-dns>
       </template>
     </template>
     <template is="dom-if" if="[[enableHttpsFirstModeNewSettings_]]" restamp>
       <template is="dom-if" if="[[showSecureDnsSetting_]]">
-        <settings-secure-dns prefs="{{prefs}}" class="hr"
-            id="secureDnsSettingNew">
+        <settings-secure-dns class="hr" id="secureDnsSettingNew">
         </settings-secure-dns>
       </template>
     </template>

@@ -21,7 +21,7 @@ devtools_foundation_module("i18n") {
     "time-utilities.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":locales_js",
     "../../core/platform:bundle",
     "../../core/root:bundle",
@@ -31,7 +31,10 @@ devtools_foundation_module("i18n") {
 
 devtools_entrypoint("bundle") {
   entrypoint = "i18n.ts"
-  deps = [ ":i18n" ]
+  ts_deps = [
+    ":i18n",
+    "../platform:bundle",
+  ]
 
   visibility = [
     # IMPORTANT: Be careful when extending visibility of front_end/core/i18n,
@@ -126,7 +129,7 @@ devtools_foundation_module("foundation_unittests") {
     "time-utilities.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../testing",
     "../../third_party/i18n:bundle",

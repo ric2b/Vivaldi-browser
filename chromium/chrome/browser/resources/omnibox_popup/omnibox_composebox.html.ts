@@ -59,7 +59,7 @@ export function getHtml(this: OmniboxComposeboxElement) {
     ${this.errorMessage ?
       html`<ntp-error-scrim id="errorScrim" part="error-scrim"
           ?compact-mode="${this.searchboxLayoutMode === 'Compact' &&
-                          this.files.size === 0}"
+                          this.attachedContext.size === 0}"
           .errorMessage="${this.errorMessage}"
           @dismiss-error-scrim="${this.onDismissErrorScrim}">
       </ntp-error-scrim>`
@@ -103,24 +103,28 @@ export function getHtml(this: OmniboxComposeboxElement) {
                 </cr-composebox-file-carousel> ` : ''}
             </div>
           </div>
-          ${this.shouldShowDivider() ? html`
-          <div class="carousel-divider" part="carousel-divider"></div>
-          ` : ''}
-          <cr-composebox-dropdown
-              id="matches"
-              part="dropdown"
-              exportparts="match-text-container"
-              role="listbox"
-              .result="${this.result}"
-              .selectedMatchIndex="${this.selectedMatchIndex}"
-              .maxSuggestions="${this.maxSuggestions}"
-              .toolMode="${this.inputState?.activeTool || ToolMode.kUnspecified}"
-              @selected-match-index-changed="${this.onSelectedMatchIndexChanged}"
-              @match-focusin="${this.onMatchFocusin}"
-              @match-click="${this.onMatchClick}"
-              ?hidden="${!this.showDropdown || !this.dropdownNeeded}"
-              .lastQueriedInput="${this.lastQueriedInput}">
-          </cr-composebox-dropdown>
+          <div class="divider-and-dropdown">
+            ${this.shouldShowDivider() ? html`
+            <div class="carousel-divider" part="carousel-divider"></div>
+            ` : ''}
+            <cr-composebox-dropdown
+                id="matches"
+                part="dropdown"
+                exportparts="match-text-container"
+                role="listbox"
+                .result="${this.result}"
+                .selectedMatchIndex="${this.selectedMatchIndex}"
+                .maxSuggestions="${this.maxSuggestions}"
+                .toolMode="${this.inputState?.activeTool || ToolMode.kUnspecified}"
+                .richImageSuggestionsEnabled="${
+                  this.richImageSuggestionsEnabled}"
+                @selected-match-index-changed="${this.onSelectedMatchIndexChanged}"
+                @match-focusin="${this.onMatchFocusin}"
+                @match-click="${this.onMatchClick}"
+                ?hidden="${this.shouldHideDropdown()}"
+                .lastQueriedInput="${this.lastQueriedInput}">
+            </cr-composebox-dropdown>
+          </div>
           ${this.contextMenuEnabled ? html`
             <div class="context-menu-container" id="contextMenuContainer"
                 part="context-menu-and-tools"
@@ -161,7 +165,7 @@ export function getHtml(this: OmniboxComposeboxElement) {
           ` : ''}
           ${this.shouldShowVoiceSearchAtBottom() ? html`
             <cr-icon-button id="voiceSearchButton" class="voice-icon" part="voice-icon"
-                iron-icon="cr:mic" @click="${this.onVoiceSearchButtonClick}"
+                iron-icon="cr:mic-filled" @click="${this.onVoiceSearchButtonClick}"
                 title="${this.i18n('voiceSearchButtonLabel')}">
             </cr-icon-button>
           ` : ''}

@@ -2,14 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_GLIC_PREF_NAMES_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_GLIC_PREF_NAMES_H_
 #define CHROME_BROWSER_GLIC_GLIC_PREF_NAMES_H_
 
 #include <optional>
 
 #include "base/time/time.h"
 #include "build/build_config.h"
-#include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/host/glic.mojom-forward.h"
 #include "components/glic/glic_pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
 
@@ -39,6 +39,11 @@ inline constexpr char kGlicLauncherHotkey[] = "glic.launcher_hotkey";
 // local (false).
 inline constexpr char kGlicHotkeyGlobalScopeEnabled[] =
     "glic.hotkey_global_scope_enabled";
+
+// Boolean pref that tracks if the hotkey scope has been migrated.
+// TODO(b/563018760): Deprecate and remove after 6-12 months.
+inline constexpr char kGlicHotkeyGlobalScopeMigratedV2[] =
+    "glic.hotkey_global_scope_migrated_v2";
 
 // String pref that keeps track of the non-localized version of the registered
 // selection hotkey for Glic.
@@ -149,6 +154,9 @@ inline constexpr char kGlicShowErrorAllowed[] = "glic.show_error_allowed";
 // Bool pref for the daisy chain new tabs setting.
 inline constexpr char kGlicKeepSidepanelOpenOnNewTabsEnabled[] =
     "glic.keep_sidepanel_open_on_new_tabs_enabled";
+
+// Bool pref for enabling the shake trigger to capture region.
+inline constexpr char kGlicShakeTriggerEnabled[] = "glic.shake_trigger_enabled";
 // Integer pref that determines if Glic actuation is enabled. This is
 // controlled from the enterprise policy. Only applicable to enterprise
 // accounts.
@@ -165,7 +173,13 @@ inline constexpr char kGlicActuationOnWebAllowedForURLs[] =
 inline constexpr char kGlicActuationOnWebBlockedForURLs[] =
     "glic.actuation_on_web_blocked_for_urls";
 
-// Dict pref storing details for Gemini Enterprise.
+// Dict pref populated by the `GeminiEnterpriseSettings` enterprise policy.
+// Stores a `"url"` string key pointing to the enterprise's Gemini Enterprise
+// web application URL (e.g. `https://business.gemini.google/home/cid/<id>`).
+// When `features::kGeic` is enabled, a valid `"url"` here configures the GEiC
+// guest URL and enables GEiC for the profile (unless overridden by
+// `--geic-guest-url` or supplemented by `features::kGeicGuestURL`). In
+// consumer Glic, it is also parsed to configure Gemini Enterprise tools.
 inline constexpr char kGlicGeminiEnterpriseSettings[] =
     "glic.gemini_enterprise_settings";
 
@@ -173,9 +187,24 @@ inline constexpr char kGlicGeminiEnterpriseSettings[] =
 inline constexpr char kGlicPartitionNeedsCookieSync[] =
     "glic.partition_needs_cookie_sync";
 
+// Boolean pref that tracks if the Glic local storage keys have been copied from
+// the Glic partition to the main partition.
+inline constexpr char kGlicLocalStorageCopiedToMainPartition[] =
+    "glic.local_storage_copied_to_main_partition";
+
 // Boolean pref that tracks if the Glic profile was previously ineligible.
 inline constexpr char kGlicPreviouslyNotAllowed[] =
     "glic.previously_not_allowed";
+
+// Integer pref that tracks the number of times the marketing promotion has
+// auto-opened.
+inline constexpr char kGlicMarketingAutoOpenCount[] =
+    "glic.marketing_auto_open_count";
+
+// String pref that records the acquisition cohort for Glic promotion page
+// visits.
+inline constexpr char kGlicPromotionSourceCohort[] =
+    "glic.promotion_source_cohort";
 
 #if BUILDFLAG(IS_MAC)
 inline constexpr char kGlicUseAltOSIcon[] = "glic.use_alt_os_icon";

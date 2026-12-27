@@ -119,7 +119,7 @@ bool MenuController::VivaldiStepSiblingMenu(bool next) {
           next, &has_mnemonics, &rect, &anchor);
   if (!alt_menu || (state_.item && state_.item->GetRootMenuItem() == alt_menu))
     return false;
-  delegate_->SiblingMenuCreated(alt_menu);
+  delegate()->SiblingMenuCreated(alt_menu);
   did_capture_ = false;
   UpdateInitialLocation(rect, anchor, MenuType::kNormal);
   alt_menu->PrepareForRun(

@@ -1070,6 +1070,10 @@
         {
           "doc": "TODO\n",
           "name": "subgroup_size_control"
+        },
+        {
+          "doc": "TODO\n",
+          "name": "texture_compression_unaligned"
         }
       ],
       "name": "feature_name"
@@ -2345,6 +2349,10 @@
         {
           "doc": "TODO\n",
           "name": "unorm8x4_B_G_R_A"
+        },
+        {
+          "doc": "TODO\n",
+          "name": "snorm10__10__10__2"
         }
       ],
       "name": "vertex_format"
@@ -2433,6 +2441,18 @@
         {
           "doc": "TODO\n",
           "name": "immediate_address_space"
+        },
+        {
+          "doc": "TODO\n",
+          "name": "buffer_view"
+        },
+        {
+          "doc": "TODO\n",
+          "name": "swizzle_assignment"
+        },
+        {
+          "doc": "TODO\n",
+          "name": "fragment_depth"
         }
       ],
       "name": "WGSL_language_feature_name"

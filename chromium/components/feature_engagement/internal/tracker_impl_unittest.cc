@@ -294,9 +294,9 @@ class TestConfigurationProvider : public ConfigurationProvider {
   // ConfigurationProvider:
   bool MaybeProvideFeatureConfiguration(
       const base::Feature& feature,
-      feature_engagement::FeatureConfig& config,
-      const feature_engagement::FeatureVector& known_features,
-      const feature_engagement::GroupVector& known_groups) const override {
+      FeatureConfig& config,
+      const FeatureVector& known_features,
+      const GroupVector& known_groups) const override {
     config = config_;
     return true;
   }
@@ -641,7 +641,7 @@ class FailingAvailabilityModelInitTrackerImplTest : public TrackerImplTest {
 }  // namespace
 
 TEST_F(TrackerImplTest, TestCreateTestTracker) {
-  EXPECT_NE(feature_engagement::CreateTestTracker(), nullptr);
+  EXPECT_NE(CreateTestTracker(), nullptr);
 }
 
 TEST_F(TrackerImplTest, TestInitialization) {
@@ -877,7 +877,7 @@ TEST_F(TrackerImplTest, TestMigrateSameEventMultipleTimes) {
 }
 
 TEST_F(TrackerImplTest, TestNoMigration) {
-  std::unique_ptr<Tracker> tracker = feature_engagement::CreateTestTracker();
+  std::unique_ptr<Tracker> tracker = CreateTestTracker();
   EXPECT_FALSE(tracker->IsInitialized());
 
   StoringInitializedCallback callback;
@@ -1175,11 +1175,15 @@ TEST_F(TrackerImplTest, TestWouldTriggerInspection) {
   base::UserActionTester user_action_tester;
 
   // Initially, both foo and bar would have been shown.
+  // Baz is tracking_only=true and should also return true for
+  // WouldTriggerHelpUI.
   EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureFoo));
   EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBar));
+  EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBaz));
   EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureQux));
   VerifyEventTriggerEvents(kTrackerTestFeatureFoo, 0u);
   VerifyEventTriggerEvents(kTrackerTestFeatureBar, 0u);
+  VerifyEventTriggerEvents(kTrackerTestFeatureBaz, 0u);
   VerifyEventTriggerEvents(kTrackerTestFeatureQux, 0u);
   VerifyUserActionsTriggerChecks(user_action_tester, 0, 0, 0, 0);
   VerifyUserActionsTriggered(user_action_tester, 0, 0, 0, 0);
@@ -1193,6 +1197,7 @@ TEST_F(TrackerImplTest, TestWouldTriggerInspection) {
   EXPECT_TRUE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureFoo));
   EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureFoo));
   EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBar));
+  EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBaz));
   EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureQux));
   VerifyEventTriggerEvents(kTrackerTestFeatureFoo, 1);
   VerifyUserActionsTriggerChecks(user_action_tester, 1, 0, 0, 0);
@@ -1210,6 +1215,7 @@ TEST_F(TrackerImplTest, TestWouldTriggerInspection) {
   EXPECT_FALSE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureFoo));
   EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBar));
   EXPECT_TRUE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureBar));
+  EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBaz));
   EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureQux));
   VerifyEventTriggerEvents(kTrackerTestFeatureFoo, 1);
   VerifyEventTriggerEvents(kTrackerTestFeatureBar, 1);
@@ -1220,6 +1226,36 @@ TEST_F(TrackerImplTest, TestWouldTriggerInspection) {
   VerifyUserActionsDismissed(user_action_tester, 1);
   VerifyHistograms(true, 1, 1, 0, true, 1, 0, 0, false, 0, 0, 0, false, 0, 0,
                    0);
+}
+
+TEST_F(TrackerImplTest, TestWouldTriggerWithTrackingOnly) {
+  // Ensure all initialization is finished.
+  StoringInitializedCallback callback;
+  tracker_->AddOnInitializedCallback(base::BindOnce(
+      &StoringInitializedCallback::OnInitialized, base::Unretained(&callback)));
+  base::RunLoop().RunUntilIdle();
+
+  // Foo (tracking_only=false) and Baz (tracking_only=true) are configured
+  // identically except for tracking_only. Verify both yield the same
+  // WouldTriggerHelpUI result initially.
+  EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureFoo));
+  EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBaz));
+
+  // When another feature is showing, both should return false.
+  EXPECT_TRUE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureBar));
+  EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureFoo));
+  EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBaz));
+
+  tracker_->Dismissed(kTrackerTestFeatureBar);
+
+  // Both should return true again after bar is dismissed.
+  EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureFoo));
+  EXPECT_TRUE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBaz));
+
+  // Tracking-only feature returns false on ShouldTriggerHelpUI, but records the
+  // trigger event so subsequent WouldTriggerHelpUI calls return false.
+  EXPECT_FALSE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureBaz));
+  EXPECT_FALSE(tracker_->WouldTriggerHelpUI(kTrackerTestFeatureBaz));
 }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -2152,6 +2188,41 @@ TEST_F(FeatureConfigConditionValidatorTrackerTest, TestTriggeringWithSnooze) {
   ASSERT_EQ(true, snooze_event.snooze_dismissed());
 
   EXPECT_TRUE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureFoo));
+}
+
+TEST_F(FeatureConfigConditionValidatorTrackerTest,
+       TestConcurrentTriggeringBlockedByNone) {
+  FeatureConfig config =
+      configuration_->GetFeatureConfig(kTrackerTestFeatureFoo);
+  config.blocked_by.type = BlockedBy::Type::NONE;
+  config.blocking.type = Blocking::Type::NONE;
+  config.session_rate.type = ANY;
+  config.session_rate.value = 0;
+  config.trigger.comparator.type = ANY;
+  config.trigger.comparator.value = 0;
+  configuration_->SetConfiguration(&kTrackerTestFeatureFoo, config);
+
+  ScopedIphFeatureList list;
+  list.InitAndEnableFeatures({kTrackerTestFeatureFoo});
+
+  // Ensure all initialization is finished.
+  StoringInitializedCallback callback;
+  tracker_->AddOnInitializedCallback(base::BindOnce(
+      &StoringInitializedCallback::OnInitialized, base::Unretained(&callback)));
+  base::RunLoop().RunUntilIdle();
+
+  // First call should trigger.
+  EXPECT_TRUE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureFoo));
+
+  // Second call while still showing should NOT trigger, even though
+  // BlockedBy::Type::NONE is set. Without the self-blocking check in
+  // FeatureConfigConditionValidator, this would hit a DCHECK in TrackerImpl.
+  EXPECT_FALSE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureFoo));
+
+  // Dismissing the feature should allow it to trigger again.
+  tracker_->Dismissed(kTrackerTestFeatureFoo);
+  EXPECT_TRUE(tracker_->ShouldTriggerHelpUI(kTrackerTestFeatureFoo));
+  tracker_->Dismissed(kTrackerTestFeatureFoo);
 }
 
 }  // namespace test

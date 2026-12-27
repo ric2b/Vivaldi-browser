@@ -43,6 +43,7 @@ const char kVivaldiReservedApiError[] =
     "Access denied while trying to set a reserved property.";
 
 const char kVivaldiGameHost[] = "game";
+const char kVivaldiReaderHost[] = "reader";
 
 const char kVivaldiNativeScheme[] = "vivaldi-native";
 

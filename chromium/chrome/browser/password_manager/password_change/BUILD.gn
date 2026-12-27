@@ -22,8 +22,6 @@ source_set("password_change") {
     "cross_origin_navigation_observer.h",
     "detached_web_contents.cc",
     "detached_web_contents.h",
-    "features.cc",
-    "features.h",
     "login_state_checker.cc",
     "login_state_checker.h",
     "model_quality_logs_uploader.cc",
@@ -35,6 +33,8 @@ source_set("password_change") {
     "password_change_submission_verifier.cc",
     "password_change_submission_verifier.h",
   ]
+
+  public_deps = [ ":features" ]
 
   deps = [
     "//chrome/browser:browser_process",
@@ -66,6 +66,14 @@ source_set("password_change") {
   ]
 }
 
+source_set("features") {
+  sources = [
+    "features.cc",
+    "features.h",
+  ]
+  deps = [ "//base" ]
+}
+
 source_set("unit_tests") {
   testonly = true
   sources = [
@@ -90,6 +98,8 @@ source_set("unit_tests") {
     "//chrome/browser/sync",
     "//chrome/browser/ui/autofill",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_browser_process",
     "//components/affiliations/core/browser:test_support",
     "//components/autofill/content/browser:test_support",
     "//components/optimization_guide/core",

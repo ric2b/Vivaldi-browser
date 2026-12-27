@@ -48,7 +48,7 @@ enum Sandbox {
   // used for ORT graph compilation which may require access to GPU/NPU
   // drivers. Unlike kOnDeviceModelExecution, this does not enable AppContainer
   // since hardware accelerator drivers are incompatible with LPAC.
-  [EnableIf=is_win] kWebNNModelCompilation,
+  [EnableIf=is_win|is_mac] kWebNNModelCompilation,
 
   // Runs with the same rights as the browser. Usually needed to improve
   // stability by hosting code that interacts with third party code in another
@@ -95,8 +95,11 @@ enum Sandbox {
   // Like kUtility but allows loading of screen AI library.
   [EnableIf=is_chromeos|is_linux|is_mac|is_win] kScreenAI,
 
-  // |kXrCompositing| hosts XR Device Service on Windows.
-  [EnableIf=is_win] kXrCompositing,
+  // Like kUtility but allows loading of platform runtime library.
+  [EnableIf=is_chromeos|is_linux|is_mac|is_win] kPlatformRuntime,
+
+  // |kXrCompositing| hosts the XR Device Service on Windows and Linux.
+  [EnableIf=is_win|is_linux] kXrCompositing,
 
   // Allows access to OS system proxy resolver APIs (WinHTTP on Windows,
   // SystemConfiguration/CFNetwork on macOS).

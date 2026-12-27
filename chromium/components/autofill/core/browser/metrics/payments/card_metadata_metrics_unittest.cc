@@ -12,7 +12,7 @@
 #include "components/autofill/core/browser/integrators/optimization_guide/mock_autofill_optimization_guide_decider.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics_test_base.h"
 #include "components/autofill/core/browser/payments/constants.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "components/autofill/core/common/credit_card_network_identifiers.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -53,15 +53,13 @@ class CardMetadataFormEventMetricsTest
 
   void SetUp() override {
     SetUpHelper();
-    // Set up the form data. Reset form action to skip the IsFormMixedContent
-    // check.
+    // Set up the form data.
     form_ =
         GetAndAddSeenForm({.description_for_logging = "CardMetadata",
                            .fields = {{.role = CREDIT_CARD_NAME_FULL},
                                       {.role = CREDIT_CARD_NUMBER},
                                       {.role = CREDIT_CARD_EXP_MONTH},
-                                      {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR}},
-                           .action = ""});
+                                      {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR}}});
 
     // Add a Mastercard masked server card.
     card_ = test::WithCvc(test::GetMaskedServerCard());
@@ -488,15 +486,13 @@ class CardMetadataLatencyMetricsTest
 
   void SetUp() override {
     SetUpHelper();
-    // Set up the form data. Reset form action to skip the IsFormMixedContent
-    // check.
+    // Set up the form data.
     form_ =
         GetAndAddSeenForm({.description_for_logging = "CardMetadata",
                            .fields = {{.role = CREDIT_CARD_NAME_FULL},
                                       {.role = CREDIT_CARD_NUMBER},
                                       {.role = CREDIT_CARD_EXP_MONTH},
-                                      {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR}},
-                           .action = ""});
+                                      {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR}}});
 
     CreditCard masked_server_card = test::GetMaskedServerCard();
     masked_server_card.SetNetworkForMaskedCard(kMasterCard);
@@ -680,16 +676,14 @@ class CardBenefitFormEventMetricsTest
 
   void SetUp() override {
     SetUpHelper();
-    // Set up the form data. Reset form action to skip the IsFormMixedContent
-    // check.
-    form_ =
-        GetAndAddSeenForm({.description_for_logging = "CardBenefit",
-                           .fields = {{.role = CREDIT_CARD_NAME_FULL},
-                                      {.role = CREDIT_CARD_NUMBER},
-                                      {.role = CREDIT_CARD_EXP_MONTH},
-                                      {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR},
-                                      {.role = CREDIT_CARD_VERIFICATION_CODE}},
-                           .action = ""});
+    // Set up the form data.
+    form_ = GetAndAddSeenForm(
+        {.description_for_logging = "CardBenefit",
+         .fields = {{.role = CREDIT_CARD_NAME_FULL},
+                    {.role = CREDIT_CARD_NUMBER},
+                    {.role = CREDIT_CARD_EXP_MONTH},
+                    {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR},
+                    {.role = CREDIT_CARD_VERIFICATION_CODE}}});
     credit_card_number_field_index_ = 1;
     cvc_field_index_ = 4;
 
@@ -1742,15 +1736,13 @@ class CardBenefitFormEventMetricsInvalidBenefitSourceTest
 
   void SetUp() override {
     SetUpHelper();
-    // Set up the form data. Reset form action to skip the IsFormMixedContent
-    // check.
+    // Set up the form data.
     form_ =
         GetAndAddSeenForm({.description_for_logging = "CardBenefit",
                            .fields = {{.role = CREDIT_CARD_NAME_FULL},
                                       {.role = CREDIT_CARD_NUMBER},
                                       {.role = CREDIT_CARD_EXP_MONTH},
-                                      {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR}},
-                           .action = ""});
+                                      {.role = CREDIT_CARD_EXP_2_DIGIT_YEAR}}});
     credit_card_number_field_index_ = 1;
 
     scoped_feature_list_.InitAndEnableFeature(

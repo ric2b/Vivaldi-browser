@@ -179,6 +179,8 @@ const base::TimeDelta kProgressBarEndAnimationDuration =
     button.geminiHandler = nil;
     button.contextMenuInteractionEnabled = NO;
   }
+  self.browserCoordinatorHandler = nil;
+  self.popupMenuCommandsHandler = nil;
 }
 
 #pragma mark - UIViewController
@@ -533,8 +535,8 @@ const base::TimeDelta kProgressBarEndAnimationDuration =
       ToolbarCollapsedHeight(self.traitCollection.preferredContentSizeCategory);
   const CGFloat expandedCollapsedDelta = expandedHeight - collapsedHeight;
 
-  const CGFloat height =
-      AlignValueToPixel(collapsedHeight + expandedCollapsedDelta * progress);
+  const CGFloat height = AlignValueToLowerPixel(
+      collapsedHeight + expandedCollapsedDelta * progress);
 
   self.view.locationBarContainerHeight.constant = height;
 
@@ -591,7 +593,7 @@ const base::TimeDelta kProgressBarEndAnimationDuration =
   for (LegacyToolbarButton* button in self.view.allButtons) {
     if (button != self.view.toolsMenuButton &&
         button != self.view.openNewTabButton) {
-      [button addTarget:self.browserCoordinatorHandler
+      [button addTarget:self
                     action:@selector(hideComposebox)
           forControlEvents:UIControlEventTouchUpInside];
     }
@@ -599,6 +601,10 @@ const base::TimeDelta kProgressBarEndAnimationDuration =
                   action:@selector(recordUserMetrics:)
         forControlEvents:UIControlEventTouchUpInside];
   }
+}
+
+- (void)hideComposebox {
+  [self.browserCoordinatorHandler hideComposebox];
 }
 
 // Records the use of a button.
@@ -659,7 +665,13 @@ const base::TimeDelta kProgressBarEndAnimationDuration =
       base::RecordAction(
           base::UserMetricsAction("MobileToolbarNewTabShortcutOnNTP"));
     }
-    base::RecordAction(base::UserMetricsAction("MobileToolbarNewTabShortcut"));
+    if (self.buttonFactory.style == ToolbarStyle::kIncognito) {
+      base::RecordAction(
+          base::UserMetricsAction("MobileToolbarNewIncognitoTabShortcut"));
+    } else {
+      base::RecordAction(
+          base::UserMetricsAction("MobileToolbarNewTabShortcut"));
+    }
     base::RecordAction(base::UserMetricsAction("MobileTabNewTab"));
   } else {
     NOTREACHED();

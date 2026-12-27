@@ -661,9 +661,16 @@ int32_t ExpandBsBuffer (PWelsDecoderContext pCtx, const int kiSrcLen) {
     return ERR_INFO_OUT_OF_MEMORY;
   }
 
-  //Calculate and set the bs start and end position
-  for (uint32_t i = 0; i <= pCtx->pAccessUnitList->uiActualUnitsNum; i++) {
-    PBitStringAux pSliceBitsRead = &pCtx->pAccessUnitList->pNalUnitsList[i]->sNalData.sVclNal.sSliceBitsRead;
+  // Retarget all queued NAL units in current AU list. uiAvailUnitsNum is the
+  // queued-NAL count that can be consumed later; using uiActualUnitsNum here
+  // can leave queued entries pointing to freed old buffer.
+  const uint32_t kuiRetargetNum = pCtx->pAccessUnitList->uiAvailUnitsNum;
+  for (uint32_t i = 0; i < kuiRetargetNum; ++i) {
+    PNalUnit pNal = pCtx->pAccessUnitList->pNalUnitsList[i];
+    if (pNal == NULL) {
+      continue;
+    }
+    PBitStringAux pSliceBitsRead = &pNal->sNalData.sVclNal.sSliceBitsRead;
     pSliceBitsRead->pStartBuf = pSliceBitsRead->pStartBuf - pCtx->sRawData.pHead + pNewBsBuff;
     pSliceBitsRead->pEndBuf   = pSliceBitsRead->pEndBuf   - pCtx->sRawData.pHead + pNewBsBuff;
     pSliceBitsRead->pCurBuf   = pSliceBitsRead->pCurBuf   - pCtx->sRawData.pHead + pNewBsBuff;
@@ -2503,10 +2510,15 @@ int32_t DecodeCurrentAccessUnit (PWelsDecoderContext pCtx, uint8_t** ppDst, SBuf
   PWelsDecoderThreadCTX pLastThreadCtx = NULL;
   if (pCtx->pLastThreadCtx != NULL) {
     pLastThreadCtx = (PWelsDecoderThreadCTX) (pCtx->pLastThreadCtx);
-    if (pLastThreadCtx->pDec == NULL) {
-      pLastThreadCtx->pDec = PrefetchLastPicForThread (pCtx->pPicBuff,
-                             pLastThreadCtx->iPicBuffIdx);
-    }
+    // Always re-derive the cached picture from the current picture buffer.  A
+    // previously cached non-NULL pDec can dangle into a DPB that was freed or
+    // reallocated on a resolution/sequence change; writing reference metadata
+    // through such a stale pointer would be a use-after-free.
+    // PrefetchLastPicForThread() bounds-checks the index against the current
+    // buffer and returns NULL when it no longer maps to a live picture.
+    pLastThreadCtx->pDec = (pCtx->pPicBuff != NULL)
+                           ? PrefetchLastPicForThread (pCtx->pPicBuff, pLastThreadCtx->iPicBuffIdx)
+                           : NULL;
   }
   int32_t iThreadCount = GetThreadCount (pCtx);
   int32_t iPpsId = 0;
@@ -2544,19 +2556,26 @@ int32_t DecodeCurrentAccessUnit (PWelsDecoderContext pCtx, uint8_t** ppDst, SBuf
       //this prevents from possible thread-decoding hanging
       pCtx->pDec = PrefetchPic (pCtx->pPicBuff);
       if (pLastThreadCtx != NULL) {
-        pLastThreadCtx->pDec->bUsedAsRef = pLastThreadCtx->pCtx->uiNalRefIdc > 0;
-        if (pLastThreadCtx->pDec->bUsedAsRef) {
-          for (int32_t listIdx = LIST_0; listIdx < LIST_A; ++listIdx) {
-            uint32_t i = 0;
-            while (i < MAX_REF_PIC_COUNT && pLastThreadCtx->pCtx->sRefPic.pRefList[listIdx][i]) {
-              pLastThreadCtx->pDec->pRefPic[listIdx][i] = pLastThreadCtx->pCtx->sRefPic.pRefList[listIdx][i];
-              ++i;
+        if (pLastThreadCtx->pDec != NULL) {
+          pLastThreadCtx->pDec->bUsedAsRef = pLastThreadCtx->pCtx->uiNalRefIdc > 0;
+          if (pLastThreadCtx->pDec->bUsedAsRef) {
+            for (int32_t listIdx = LIST_0; listIdx < LIST_A; ++listIdx) {
+              uint32_t i = 0;
+              while (i < MAX_REF_PIC_COUNT && pLastThreadCtx->pCtx->sRefPic.pRefList[listIdx][i]) {
+                pLastThreadCtx->pDec->pRefPic[listIdx][i] = pLastThreadCtx->pCtx->sRefPic.pRefList[listIdx][i];
+                ++i;
+              }
             }
+            pLastThreadCtx->pCtx->sTmpRefPic = pLastThreadCtx->pCtx->sRefPic;
+            WelsMarkAsRef (pLastThreadCtx->pCtx, pLastThreadCtx->pDec);
+            pCtx->sRefPic = pLastThreadCtx->pCtx->sTmpRefPic;
+          } else {
+            pCtx->sRefPic = pLastThreadCtx->pCtx->sRefPic;
           }
-          pLastThreadCtx->pCtx->sTmpRefPic = pLastThreadCtx->pCtx->sRefPic;
-          WelsMarkAsRef (pLastThreadCtx->pCtx, pLastThreadCtx->pDec);
-          pCtx->sRefPic = pLastThreadCtx->pCtx->sTmpRefPic;
         } else {
+          // The cached last-thread picture no longer maps to a live buffer
+          // entry (DPB was freed/reallocated).  Copy reference state without
+          // marking a stale picture as reference.
           pCtx->sRefPic = pLastThreadCtx->pCtx->sRefPic;
         }
       }
@@ -2817,7 +2836,11 @@ int32_t DecodeCurrentAccessUnit (PWelsDecoderContext pCtx, uint8_t** ppDst, SBuf
         for (int32_t i = 0; i < iThreadCount; ++i) {
           if (i == id || pThreadCtx[i - id].pCtx->uiDecodingTimeStamp == 0) continue;
           if (pThreadCtx[i - id].pCtx->uiDecodingTimeStamp < pCtx->uiDecodingTimeStamp) {
-            WAIT_EVENT (&pThreadCtx[i - id].sSliceDecodeFinish, WELS_DEC_THREAD_WAIT_INFINITE);
+            if (WAIT_EVENT (&pThreadCtx[i - id].sSliceDecodeFinish, WELS_DEC_THREAD_WAIT_TIMEOUT_MS)
+                != WELS_DEC_THREAD_WAIT_SIGNALED) {
+              pCtx->iErrorCode |= dsRefLost;
+              return GENERATE_ERROR_NO (ERR_LEVEL_SLICE_DATA, ERR_INFO_REFERENCE_PIC_LOST);
+            }
           }
         }
         pCtx->pLastDecPicInfo->uiDecodingTimeStamp = pCtx->uiDecodingTimeStamp;

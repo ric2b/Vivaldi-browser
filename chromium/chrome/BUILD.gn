@@ -20,7 +20,7 @@ import("//chrome/chrome_paks.gni")
 import("//chrome/common/features.gni")
 import("//chrome/process_version_rc_template.gni")
 import("//components/optimization_guide/features.gni")
-import("//content/common/features.gni")
+import("//content/public/common/features.gni")
 import("//extensions/buildflags/buildflags.gni")
 import("//media/media_options.gni")
 import("//services/on_device_model/on_device_model.gni")
@@ -140,7 +140,12 @@ group("assert_no_deps") {
 
 if (!is_android && !is_mac) {
   group("chrome") {
-    public_deps = [ ":chrome_initial" ]
+    public_deps = [
+      ":chrome_initial",
+
+      # These files are used by the installer so we need a public dep.
+      ":packed_resources",
+    ]
     data_deps = [ ":chrome_initial" ]
 
     # Do not add any more deps or data_deps to group("chrome").
@@ -200,6 +205,8 @@ if (!is_android && !is_mac) {
         "app/chrome_exe_main_win.cc",
         "app/delay_load_failure_hook_win.cc",
         "app/delay_load_failure_hook_win.h",
+        "app/llvm_profile_util.cc",
+        "app/llvm_profile_util.h",
         "app/main_dll_loader_win.cc",
         "app/main_dll_loader_win.h",
       ]
@@ -211,6 +218,7 @@ if (!is_android && !is_mac) {
         ":visual_elements_resources",
         "//base",
         "//build:branding_buildflags",
+        "//build/config/compiler:compiler_buildflags",
         "//chrome/app:chrome_exe_main_exports",
         "//chrome/app:exit_code_watcher",
         "//chrome/app/version_assembly:chrome_exe_manifest",
@@ -219,6 +227,7 @@ if (!is_android && !is_mac) {
         "//chrome/browser/win:chrome_process_finder",
         "//chrome/chrome_elf",
         "//chrome/common:constants",
+        "//chrome/common/child_module",
         "//chrome/common/win:delay_load_failure_support",
         "//chrome/install_static:install_static_util",
         "//chrome/install_static:secondary_module",
@@ -373,10 +382,10 @@ if (!is_android && !is_mac) {
       }
     }
 
-    # These files are used by the installer so we need a public dep.
-    public_deps += [ ":packed_resources" ]
-
-    # The step's output are needed at runtime, so we also need a data_dep.
+    # The step's output are needed at runtime, so we need a data_dep.
+    # Note: Do not add ":packed_resources" to deps/public_deps here, as that
+    # forces all C++ compilations in chrome_initial to wait for resources.pak.
+    # Instead, group("chrome") exposes it via public_deps for installers.
     data_deps += [ ":packed_resources" ]
 
     # ChromeOS by design is safe to have rpath=$ORIGIN. This simplifies shared
@@ -388,9 +397,12 @@ if (!is_android && !is_mac) {
     data_deps += [
       "//chrome/browser/resources/media/mei_preload:component",
       "//chrome/browser/web_applications/isolated_web_apps/key_distribution/preload:component",
-      "//components/privacy_sandbox/privacy_sandbox_attestations/preload:component",
       "//third_party/widevine/cdm",
     ]
+
+    if (enable_separate_renderer_binary) {
+      data_deps += [ ":chrome_renderer" ]
+    }
 
     if (is_linux) {
       sources += [
@@ -445,7 +457,7 @@ if (is_win) {
       "//chrome/browser:process_singleton",
       "//chrome/browser:startup_data",
       "//chrome/browser/lifetime",
-      "//chrome/browser/win:isolated_browser_support",
+      "//chrome/browser/win/isolated_browser:isolated_browser_support",
       "//chrome/chrome_elf",
       "//chrome/common:buildflags",
       "//chrome/common:version_header",
@@ -541,23 +553,31 @@ if (is_win) {
       "CHROMIUM_CREATOR=$chrome_mac_creator_code",
     ]
 
-    sources = [ "app/chrome_exe_main_mac.cc" ]
+    sources = [
+      "app/chrome_exe_main_mac.cc",
+      "app/llvm_profile_util.cc",
+      "app/llvm_profile_util.h",
+    ]
 
     configs += [ "//build/config/compiler:wexit_time_destructors" ]
 
     deps = [
-      ":chrome_app_strings_bundle_data",
-      ":chrome_resources",
-      ":chrome_versioned_bundle_data",
       "//base:compiler_specific",
       "//base/allocator:early_zone_registration_apple",
       "//build:branding_buildflags",
+      "//build/config/compiler:compiler_buildflags",
       "//chrome/common:buildflags",
       "//chrome/common:version_header",
     ]
 
+    bundle_deps = [
+      ":chrome_app_strings_bundle_data",
+      ":chrome_resources",
+      ":chrome_versioned_bundle_data",
+    ]
+
     if (enable_updater) {
-      deps += [ ":chromium_updater_privileged_helper" ]
+      bundle_deps += [ ":chromium_updater_privileged_helper" ]
     }
 
     if (enable_stripping) {
@@ -649,6 +669,7 @@ if (is_win) {
       public_deps = [ ":chrome_app_strings" ]
     }
   }
+
   group("chrome_app_strings_bundle_data") {
     public_deps = []
     foreach(locale, locales_as_apple_outputs) {
@@ -779,7 +800,19 @@ if (is_win) {
         "CHROMIUM_HELPER_BUNDLE_ID_SUFFIX=${invoker.helper_bundle_id_suffix}",
       ]
 
-      sources = [ "app/chrome_exe_main_mac.cc" ]
+      _is_aperitif_helper =
+          defined(invoker.is_aperitif_helper) && invoker.is_aperitif_helper
+
+      sources = []
+      if (_is_aperitif_helper) {
+        sources += [ "app/chrome_exe_main_mac.c" ]
+      } else {
+        sources += [
+          "app/chrome_exe_main_mac.cc",
+          "app/llvm_profile_util.cc",
+          "app/llvm_profile_util.h",
+        ]
+      }
 
       configs += [ "//build/config/compiler:wexit_time_destructors" ]
 
@@ -792,9 +825,14 @@ if (is_win) {
         "//base:compiler_specific",
         "//base/allocator:early_zone_registration_apple",
         "//build:branding_buildflags",
+        "//build/config/compiler:compiler_buildflags",
         "//chrome/common:version_header",
         "//sandbox/mac:seatbelt",
       ]
+
+      if (_is_aperitif_helper) {
+        deps += [ "//content/public/app:aperitif" ]
+      }
 
       if (defined(invoker.deps)) {
         deps += invoker.deps
@@ -806,12 +844,11 @@ if (is_win) {
 
       ldflags = []
 
-      if (is_component_build) {
-        # In a component build, the framework is directly linked to the
-        # executable because dlopen() and loading all the dependent dylibs
-        # is time-consuming, see https://crbug.com/40176946.
+      if (_is_aperitif_helper || is_component_build) {
         deps += [ ":chrome_framework+link_nested" ]
+      }
 
+      if (is_component_build) {
         ldflags += [
           # The helper is in Chromium.app/Contents/Frameworks/Chromium
           # Framework.framework/Versions/X/Helpers/Chromium
@@ -823,9 +860,15 @@ if (is_win) {
           # framework into memory twice.
           "-Wl,-rpath,@executable_path/../../../../../../..",
 
+          # Add an rpath to the Libraries directory in the versioned framework
+          # for libraries packaged there.
+          "-Wl,-rpath,@loader_path/../../../../Libraries",
+
           # Add an rpath up to the base for all other libraries.
           "-Wl,-rpath,@loader_path/../../../../../../../../../..",
         ]
+      } else if (_is_aperitif_helper) {
+        ldflags += [ "-Wcrl,installnametool,-change,@executable_path/../Frameworks/$chrome_framework_name.framework/Versions/$chrome_version_full/Libraries/libaperitif.dylib,@executable_path/../../../../Libraries/libaperitif.dylib,-change,@executable_path/../Frameworks/$chrome_framework_name.framework/Versions/$chrome_version_full/$chrome_framework_name,@executable_path/../../../../$chrome_framework_name" ]
       }
 
       if (enable_stripping) {
@@ -860,18 +903,28 @@ if (is_win) {
     ".alerts",
     " (Alerts)",
   ]
+  aperitif_alert_helper_params = [
+    "aperitif_alerts",
+    ".alerts",
+    " (Aperitif Alerts)",
+  ]
 
   # Merge all helper apps needed by //content and //chrome.
-  chrome_mac_helpers = content_mac_helpers + [ alert_helper_params ]
+  chrome_mac_helpers = content_mac_helpers + content_mac_aperitif_helpers + [
+                         alert_helper_params,
+                         aperitif_alert_helper_params,
+                       ]
 
   # Create all helper apps required by //content.
   foreach(helper_params, content_mac_helpers) {
     chrome_helper_app("chrome_helper_app_${helper_params[0]}") {
       helper_name_suffix = helper_params[2]
       helper_bundle_id_suffix = helper_params[1]
+      is_aperitif_helper = false
       if (enable_separate_renderer_binary && helper_params[0] == "renderer") {
-        # TODO(crbug.com/534570563): Accommodate Apéritif in a follow-up CL to
-        # update chrome_exe_main_mac.c and link librenderer.dylib directly.
+        # TODO(crbug.com/534570563): Accommodate Apéritif when
+        # enable_separate_renderer_binary is true by updating
+        # chrome_exe_main_mac.cc to link librenderer.dylib directly.
         defines = [ "RENDERER_HELPER_EXECUTABLE" ]
         data_deps = [ ":chrome_renderer" ]
       }
@@ -894,10 +947,20 @@ if (is_win) {
     substitutions = [ "CHROMIUM_FULL_NAME=$chrome_product_full_name" ]
     output_name = "$target_gen_dir/helper_alerts_infoplist_strings/base.lproj/InfoPlist.strings"
   }
+
   bundle_data("chrome_helper_app_alerts_resources") {
     sources = get_target_outputs(":chrome_helper_app_alerts_plist_strings")
     outputs = [ "{{bundle_resources_dir}}/base.lproj/{{source_file_part}}" ]
     public_deps = [ ":chrome_helper_app_alerts_plist_strings" ]
+  }
+
+  # Create all aperitif helper apps.
+  foreach(helper_params, content_mac_aperitif_helpers) {
+    chrome_helper_app("chrome_helper_app_${helper_params[0]}") {
+      helper_name_suffix = helper_params[2]
+      helper_bundle_id_suffix = helper_params[1]
+      is_aperitif_helper = true
+    }
   }
 
   chrome_helper_app("chrome_helper_app_${alert_helper_params[0]}") {
@@ -911,11 +974,31 @@ if (is_win) {
     ]
   }
 
+  chrome_helper_app("chrome_helper_app_${aperitif_alert_helper_params[0]}") {
+    helper_name_suffix = aperitif_alert_helper_params[2]
+    helper_bundle_id_suffix = aperitif_alert_helper_params[1]
+    info_plist_target = ":chrome_helper_app_alerts_plist"
+    is_aperitif_helper = true
+    deps = [
+      ":chrome_app_icon",
+      ":chrome_asset_catalog",
+      ":chrome_helper_app_alerts_resources",
+    ]
+  }
+
   if (verify_dynamic_libraries) {
     foreach(helper_params, chrome_mac_helpers) {
       _helper_target = helper_params[0]
       _helper_bundle_id = helper_params[1]
       _helper_suffix = helper_params[2]
+
+      _is_aperitif_helper = false
+      foreach(aperitif_params,
+              content_mac_aperitif_helpers + [ aperitif_alert_helper_params ]) {
+        if (helper_params[0] == aperitif_params[0]) {
+          _is_aperitif_helper = true
+        }
+      }
 
       action("verify_libraries_chrome_helper_app_${_helper_target}") {
         script = "//chrome/tools/build/mac/verify_dynamic_libraries.py"
@@ -929,8 +1012,30 @@ if (is_win) {
           "--image",
           rebase_path(inputs[0], root_out_dir),
 
-          # Do not --allow more libraries here without consulting with the
-          # security team (security-dev@chromium.org).
+          "--exact-match",
+        ]
+
+        # Do not --allow more libraries here without consulting with the
+        # security team (security-dev@chromium.org).
+        if (_is_aperitif_helper) {
+          if (is_component_build) {
+            args += [
+              "--allow",
+              "@rpath/libaperitif.dylib",
+              "--allow",
+              "@rpath/$chrome_framework_name.framework/$chrome_framework_name",
+            ]
+          } else {
+            args += [
+              "--allow",
+              "@executable_path/../../../../Libraries/libaperitif.dylib",
+              "--allow",
+              "@executable_path/../../../../$chrome_framework_name",
+            ]
+          }
+        }
+
+        args += [
           "--allow",
           "/usr/lib/libsandbox.1.dylib",
           "--allow",
@@ -1030,6 +1135,40 @@ if (is_win) {
       ]
       outputs = [ "{{bundle_contents_dir}}/Libraries/{{source_file_part}}" ]
       public_deps = [ "//ui/gl:angle_library_copy" ]
+    }
+  }
+
+  if (verify_dynamic_libraries) {
+    action("verify_libraries_aperitif") {
+      script = "//chrome/tools/build/mac/verify_dynamic_libraries.py"
+      inputs = [ "$root_out_dir/libaperitif.dylib" ]
+      outputs = [ "$target_out_dir/run_$target_name.stamp" ]
+      args = [
+        "--stamp",
+        rebase_path(outputs[0], root_out_dir),
+        "-B",
+        objdump_path,
+        "--image",
+        rebase_path(inputs[0], root_out_dir),
+        "--exact-match",
+
+        # Do not --allow more libraries here without consulting with the
+        # security team (security-dev@chromium.org).
+        "--allow",
+        "/usr/lib/libsandbox.1.dylib",
+        "--allow",
+        "/usr/lib/libSystem.B.dylib",
+      ]
+      deps = [ "//content/public/app:aperitif" ]
+    }
+  }
+
+  bundle_data("aperitif_library") {
+    sources = [ "$root_out_dir/libaperitif.dylib" ]
+    outputs = [ "{{bundle_contents_dir}}/Libraries/{{source_file_part}}" ]
+    public_deps = [ "//content/public/app:aperitif" ]
+    if (verify_dynamic_libraries) {
+      public_deps += [ ":verify_libraries_aperitif" ]
     }
   }
 
@@ -1168,6 +1307,7 @@ if (is_win) {
   } else {
     _dll_target_type = "source_set"
   }
+
   target(_dll_target_type, "chrome_dll") {
     visibility = [
       ":chrome_framework",
@@ -1257,6 +1397,7 @@ if (is_win) {
     public_deps = [ ":chrome_dll" ]
 
     bundle_deps = [
+      ":aperitif_library",
       ":chrome_framework_helpers",
       ":chrome_framework_resources",
       ":optimization_guide_library",
@@ -1495,6 +1636,7 @@ if (is_win) {
   } else {
     group("chrome_dump_syms") {
     }
+
     group("chrome_dsym_archive") {
     }
   }
@@ -1756,6 +1898,7 @@ if (is_linux || is_chromeos) {
         ":angle_gles_symbols",
       ]
     }
+
     extract_symbols("chrome_symbols") {
       binary = "$root_out_dir/vivaldi"
 
@@ -1768,6 +1911,7 @@ if (is_linux || is_chromeos) {
 
       deps = [ ":chrome" ]
     }
+
     extract_symbols("chrome_crashpad_symbols") {
       binary = "$root_out_dir/chrome_crashpad_handler"
 
@@ -1780,6 +1924,7 @@ if (is_linux || is_chromeos) {
 
       deps = [ "//components/crash/core/app:chrome_crashpad_handler" ]
     }
+
     extract_symbols("swiftshader_vk_symbols") {
       binary = "$root_out_dir/libvk_swiftshader.so"
 
@@ -1792,6 +1937,7 @@ if (is_linux || is_chromeos) {
 
       deps = [ "//third_party/swiftshader/src/Vulkan:swiftshader_libvulkan" ]
     }
+
     extract_symbols("angle_egl_symbols") {
       binary = "$root_out_dir/libEGL.so"
 
@@ -1811,6 +1957,7 @@ if (is_linux || is_chromeos) {
         deps = [ "//third_party/angle:libEGL" ]
       }
     }
+
     extract_symbols("angle_gles_symbols") {
       binary = "$root_out_dir/libGLESv2.so"
 
@@ -1908,22 +2055,106 @@ if (_cros_generate_embed_section_target) {
     deps = [ ":chrome" ]
   }
 }
-
 if (enable_separate_renderer_binary) {
+  _chrome_renderer_sources = [
+    "app/chrome_main_delegate.cc",
+    "app/chrome_main_delegate.h",
+    "app/chrome_renderer_main.cc",
+    "app/llvm_profile_util.cc",
+    "app/llvm_profile_util.h",
+    "app/startup_timestamps.h",
+    "common/chrome_content_client.cc",
+    "common/chrome_content_client.h",
+  ]
+
+  _chrome_renderer_deps = [
+    "//base",
+    "//base:i18n",
+    "//build/config/compiler:compiler_buildflags",
+    "//chrome/common",
+    "//chrome/common:version_header",
+    "//chrome/renderer",
+    "//components/crash/core/app",
+    "//components/crash/core/common",
+    "//components/heap_profiling/in_process",
+    "//components/heap_profiling/in_process:mojom",
+    "//components/memory_system",
+    "//components/pdf/common:constants",
+    "//components/startup_metric_utils",
+    "//components/upload_list",
+    "//components/variations/service",
+    "//content/public/app",
+    "//v8",
+  ]
+  if (is_win || is_linux || is_chromeos || is_mac) {
+    _chrome_renderer_deps += [ "//components/webapps/isolated_web_apps:scheme" ]
+  }
+
+  if (is_win) {
+    process_version_rc_template("chrome_renderer_dll_version") {
+      sources = [ "app/chrome_renderer_dll.ver" ]
+      output = "$target_gen_dir/chrome_renderer_dll_version.rc"
+    }
+  }
+
   if (is_win || is_mac) {
     shared_library("chrome_renderer") {
+      if (enable_separate_pgo) {
+        configs -= [ "//build/config/compiler/pgo:default_pgo_flags" ]
+        configs += [ "//build/config/compiler/pgo:renderer_pgo_flags" ]
+      }
+
       if (is_mac) {
         output_name = "renderer"
       }
-      sources = [ "app/chrome_main.cc" ]
+
+      if (is_win) {
+        # On Windows, chrome_renderer is built as a shared library DLL, so match
+        # the compiler and linker configs from :chrome_dll.
+        configs += [ "//build/config/compiler:wexit_time_destructors" ]
+        configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
+        configs += [ "//build/config/compiler:thinlto_optimize_max" ]
+        configs += [ "//build/config/win:delayloads" ]
+      }
+
+      sources = _chrome_renderer_sources
+      if (is_mac) {
+        sources += [
+          "app/chrome_crash_reporter_client.cc",
+          "app/chrome_crash_reporter_client.h",
+        ]
+      }
+      if (is_win) {
+        sources += [ "//base/win/dllmain.cc" ]
+      }
+
       defines = [ "BUILDING_CHROME_RENDERER" ]
-      deps = [ "//base" ]
+      deps = _chrome_renderer_deps + [ "//chrome/child" ]
+      if (is_win) {
+        deps += [
+          ":chrome_renderer_dll_version",
+          "//chrome/chrome_elf",
+          "//chrome/install_static:secondary_module",
+          "//sandbox/win:sandbox",
+        ]
+      }
     }
   } else {
     executable("chrome_renderer") {
-      sources = [ "app/chrome_main.cc" ]
+      if (enable_separate_pgo) {
+        configs -= [ "//build/config/compiler/pgo:default_pgo_flags" ]
+        configs += [ "//build/config/compiler/pgo:renderer_pgo_flags" ]
+      }
+
+      sources = _chrome_renderer_sources + [
+                  "app/chrome_crash_reporter_client.cc",
+                  "app/chrome_crash_reporter_client.h",
+                ]
       defines = [ "BUILDING_CHROME_RENDERER" ]
-      deps = [ "//base" ]
+      deps = _chrome_renderer_deps + [
+               "//chrome/child",
+               "//sandbox/linux:sandbox_services",
+             ]
     }
   }
 }

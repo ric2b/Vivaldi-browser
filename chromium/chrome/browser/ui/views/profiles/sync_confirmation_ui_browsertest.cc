@@ -17,8 +17,8 @@
 #include "chrome/browser/consent_auditor/consent_auditor_factory.h"
 #include "chrome/browser/consent_auditor/consent_auditor_test_utils.h"
 #include "chrome/browser/signin/signin_browser_test_base.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/signin/signin_view_controller.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
 #include "chrome/browser/ui/test/test_browser_ui.h"
@@ -39,6 +39,7 @@
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/tribool.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/test_navigation_observer.h"
@@ -217,7 +218,7 @@ class SyncConfirmationStepControllerForTest
   void Show(StepSwitchFinishedCallback step_shown_callback,
             bool reset_state) override {
     // Reload the WebUI in the picker contents.
-    host()->ShowScreenInPickerContents(
+    host().ShowScreenInPickerContents(
         sync_confirmation_url_,
         base::BindOnce(
             &SyncConfirmationStepControllerForTest::OnSyncConfirmationLoaded,
@@ -227,7 +228,7 @@ class SyncConfirmationStepControllerForTest
   void OnSyncConfirmationLoaded(
       StepSwitchFinishedCallback step_shown_callback) {
     SyncConfirmationUI* sync_confirmation_ui = static_cast<SyncConfirmationUI*>(
-        host()->GetPickerContents()->GetWebUI()->GetController());
+        host().GetPickerContents()->GetWebUI()->GetController());
 
     sync_confirmation_ui->InitializeMessageHandlerWithBrowser(nullptr);
 
@@ -387,7 +388,7 @@ class SyncConfirmationUIDialogPixelTest
         views::test::AnyWidgetTestPasskey{},
         "SigninViewControllerDelegateViews");
 
-    auto* controller = browser()->GetFeatures().signin_view_controller();
+    auto* controller = SigninViewController::From(browser());
     controller->ShowModalSyncConfirmationDialog(
         sync_param.sync_style == SyncConfirmationStyle::kSigninInterceptModal,
         sync_param.is_sync_promo);
@@ -455,7 +456,7 @@ class SyncConfirmationUITest
   // LoginUIService::Observer:
   void OnSyncConfirmationUIClosed(
       LoginUIService::SyncConfirmationUIClosedResult result) override {
-    browser()->GetFeatures().signin_view_controller()->CloseModalSignin();
+    SigninViewController::From(browser())->CloseModalSignin();
   }
 
   [[nodiscard]] AccountInfo FillAccountInfoWithEscapedHtmlCharacters(
@@ -527,11 +528,9 @@ IN_PROC_BROWSER_TEST_P(SyncConfirmationUITest,
   account_info = FillAccountInfoWithEscapedHtmlCharacters(account_info);
   identity_test_env()->UpdateAccountInfoForAccount(account_info);
 
-  browser()
-      ->GetFeatures()
-      .signin_view_controller()
-      ->ShowModalSyncConfirmationDialog(IsSigninIntercept(),
-                                        /*is_sync_promo=*/true);
+  SigninViewController::From(browser())->ShowModalSyncConfirmationDialog(
+      IsSigninIntercept(),
+      /*is_sync_promo=*/true);
   switch (GetAction()) {
     case SyncConfirmationUIAction::kTurnSyncOn:
       EXPECT_TRUE(

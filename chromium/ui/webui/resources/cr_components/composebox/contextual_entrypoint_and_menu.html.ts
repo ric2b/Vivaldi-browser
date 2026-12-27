@@ -30,7 +30,7 @@ export function getHtml(this: ContextualEntrypointAndMenuElement) {
         .fileNum="${this.fileNum}"
         .nonTabFileNum="${this.nonTabFileNum}"
         .isSidePanel="${this.isSidePanel}"
-        .disabledTabIds="${this.disabledTabIds}"
+        .selectedTabIds="${this.selectedTabIds}"
         .aimThreadRestoredTabs="${this.aimThreadRestoredTabs}"
         .tabSuggestions="${this.tabSuggestions}"
         .recentTabId="${this.recentTabId}"
@@ -38,9 +38,12 @@ export function getHtml(this: ContextualEntrypointAndMenuElement) {
         .smartTabSharingActive="${this.smartTabSharingActive}"
         .smartTabSharingVisible="${this.smartTabSharingVisible}"
         .contextManagementInComposeboxEnabled="${this.contextManagementInComposeboxEnabled}"
+        .contextMenuTooltipsEnabled="${
+            this.composeboxContextMenuTooltipsEnabled}"
         .disableAutoReposition="${this.disableAutoReposition}"
         .uploadButtonDisabled="${this.uploadButtonDisabled}"
         .shareTabsFlyoutOpen="${this.shareTabsFlyoutOpen}"
+        .unboundedMenuEnabled="${this.unboundedMenuEnabled}"
         @close="${this.onMenuClose_}">
     </cr-composebox-contextual-action-menu>
   <!--_html_template_end_-->`;

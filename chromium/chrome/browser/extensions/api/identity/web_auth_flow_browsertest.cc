@@ -7,12 +7,14 @@
 #include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/gtest_util.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/test_mock_time_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/extensions/api/identity/web_auth_flow_info_bar_delegate.h"
 #include "chrome/browser/extensions/browser_window_util.h"
+#include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -23,16 +25,20 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/test/browser_event_waiter.h"
 #include "chrome/test/base/platform_browser_test.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "components/infobars/core/confirm_infobar_delegate.h"
+#include "components/infobars/core/infobar.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "extensions/buildflags/buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/base_window.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/sessions/session_restore.h"
@@ -98,7 +104,9 @@ class WebAuthFlowBrowserTest : public PlatformBrowserTest {
 
   void TearDownOnMainThread() override {
     // Ensures any timer tasks finish.
-    timeout_task_runner_->RunUntilIdle();
+    if (timeout_task_runner_) {
+      timeout_task_runner_->FastForwardUntilNoTasksRemain();
+    }
     if (web_auth_flow_) {
       DeleteWebAuthFlow();
     }
@@ -116,15 +124,17 @@ class WebAuthFlowBrowserTest : public PlatformBrowserTest {
       WebAuthFlow::AbortOnLoad abort_on_load_for_non_interactive =
           WebAuthFlow::AbortOnLoad::kYes,
       std::optional<base::TimeDelta> timeout_for_non_interactive = std::nullopt,
-      std::optional<gfx::Rect> popup_bounds = std::nullopt) {
+      std::optional<gfx::Rect> popup_bounds = std::nullopt,
+      std::optional<url::Origin> initiator_origin = std::nullopt) {
     if (!profile) {
       profile = GetProfile();
     }
 
     web_auth_flow_ = std::make_unique<WebAuthFlow>(
         &mock_web_auth_flow_delegate_, profile, url, mode,
-        /*user_gesture=*/true, abort_on_load_for_non_interactive,
-        timeout_for_non_interactive, popup_bounds);
+        /*user_gesture=*/true, std::move(initiator_origin),
+        abort_on_load_for_non_interactive, timeout_for_non_interactive,
+        popup_bounds);
 
     timeout_task_runner_ = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
     web_auth_flow_->SetClockForTesting(timeout_task_runner_->GetMockTickClock(),
@@ -139,6 +149,25 @@ class WebAuthFlowBrowserTest : public PlatformBrowserTest {
       return nullptr;
     }
     return web_auth_flow_->web_contents();
+  }
+
+  ConfirmInfoBarDelegate* GetInfoBarDelegate() {
+    if (!web_contents()) {
+      return nullptr;
+    }
+    auto* manager =
+        infobars::ContentInfoBarManager::FromWebContents(web_contents());
+    if (!manager) {
+      return nullptr;
+    }
+    for (infobars::InfoBar* infobar : manager->infobars()) {
+      if (infobar->delegate()->GetIdentifier() ==
+          infobars::InfoBarDelegate::
+              EXTENSIONS_WEB_AUTH_FLOW_INFOBAR_DELEGATE) {
+        return infobar->delegate()->AsConfirmInfoBarDelegate();
+      }
+    }
+    return nullptr;
   }
 
   BrowserWindowInterface* GetFirstActivatedBrowser() {
@@ -424,65 +453,23 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowInBrowserTabParamBrowserTest,
   timeout_task_runner()->FastForwardBy(base::Milliseconds(30));
 }
 
-class WebAuthFlowFencedFrameTest
-    : public WebAuthFlowInBrowserTabParamBrowserTest {
- public:
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_helper_;
+class WebAuthFlowInfoBarBrowserTest : public WebAuthFlowBrowserTest,
+                                      public testing::WithParamInterface<bool> {
+ protected:
+  WebAuthFlowInfoBarBrowserTest() {
+    if (GetParam()) {
+      feature_list_.InitAndEnableFeatureWithParameters(
+          infobars::kCentralizedInfoBarFramework,
+          {{infobars::kMigratedWebAuthFlow.name, "true"}});
+    } else {
+      feature_list_.InitAndDisableFeature(
+          infobars::kCentralizedInfoBarFramework);
+    }
   }
 
  private:
-  content::test::FencedFrameTestHelper fenced_frame_helper_;
+  base::test::ScopedFeatureList feature_list_;
 };
-
-IN_PROC_BROWSER_TEST_F(WebAuthFlowFencedFrameTest,
-                       FencedFrameNavigationSuccess) {
-  const GURL auth_url = embedded_test_server()->GetURL("/title1.html");
-
-  // Observer for waiting until loading stops. A fenced frame will be created
-  // after load has finished.
-  WebAuthFlowTestNavigationObserver navigation_observer(auth_url);
-
-  EXPECT_CALL(mock(), OnAuthFlowURLChange(auth_url));
-  StartWebAuthFlow(auth_url);
-
-  navigation_observer.WaitForWindow(web_auth_flow());
-  testing::Mock::VerifyAndClearExpectations(&mock());
-
-  // Navigation for fenced frames should not affect to call the delegate methods
-  // in the WebAuthFlow.
-  EXPECT_CALL(mock(), OnAuthFlowURLChange(auth_url)).Times(0);
-
-  // Create a fenced frame into the inner WebContents of the WebAuthFlow.
-  ASSERT_TRUE(fenced_frame_test_helper().CreateFencedFrame(
-      web_contents()->GetPrimaryMainFrame(),
-      embedded_test_server()->GetURL("/fenced_frames/title1.html")));
-}
-
-IN_PROC_BROWSER_TEST_F(WebAuthFlowFencedFrameTest,
-                       FencedFrameNavigationFailure) {
-  const GURL auth_url = embedded_test_server()->GetURL("/title1.html");
-
-  // Observer for waiting until loading stops. A fenced frame will be created
-  // after load has finished.
-  WebAuthFlowTestNavigationObserver navigation_observer(auth_url);
-
-  EXPECT_CALL(mock(), OnAuthFlowURLChange(auth_url));
-  StartWebAuthFlow(auth_url);
-
-  navigation_observer.WaitForWindow(web_auth_flow());
-  testing::Mock::VerifyAndClearExpectations(&mock());
-
-  // Navigation for fenced frames should not affect to call the delegate methods
-  // in the WebAuthFlow.
-  EXPECT_CALL(mock(), OnAuthFlowURLChange(auth_url)).Times(0);
-  EXPECT_CALL(mock(), OnAuthFlowFailure).Times(0);
-
-  // Create a fenced frame into the inner WebContents of the WebAuthFlow.
-  ASSERT_TRUE(fenced_frame_test_helper().CreateFencedFrame(
-      web_contents()->GetPrimaryMainFrame(),
-      embedded_test_server()->GetURL("/error"), net::Error::ERR_FAILED));
-}
 
 // This test is in two parts:
 // - First create a WebAuthFlow in interactive mode that will create a popup
@@ -491,7 +478,7 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowFencedFrameTest,
 //
 // These two tests are combined into one in order not to re-test the window
 // creation twice.
-IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
+IN_PROC_BROWSER_TEST_P(WebAuthFlowInfoBarBrowserTest,
                        InteractivePopupWindowCreatedWithAuthURL_ThenCloseTab) {
   const GURL auth_url = embedded_test_server()->GetURL("/title1.html");
   WebAuthFlowTestNavigationObserver navigation_observer(auth_url);
@@ -499,7 +486,7 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
   EXPECT_CALL(mock(), OnAuthFlowURLChange(auth_url));
   StartWebAuthFlow(auth_url, WebAuthFlow::Mode::INTERACTIVE);
 
-  const char extension_name[] = "extension_name";
+  const std::string extension_name = "extension_name";
   web_auth_flow()->SetShouldShowInfoBar(extension_name);
 
   navigation_observer.WaitForWindow(web_auth_flow());
@@ -513,14 +500,14 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
             auth_url);
 
   // Check info bar exists and displays proper message with extension name.
-  base::WeakPtr<WebAuthFlowInfoBarDelegate> infobar_delegate =
-      web_auth_flow()->GetInfoBarDelegateForTesting();
-  EXPECT_TRUE(infobar_delegate);
+  ConfirmInfoBarDelegate* infobar_delegate = GetInfoBarDelegate();
+  ASSERT_TRUE(infobar_delegate);
   EXPECT_EQ(
       infobar_delegate->GetIdentifier(),
       infobars::InfoBarDelegate::EXTENSIONS_WEB_AUTH_FLOW_INFOBAR_DELEGATE);
-  EXPECT_TRUE(infobar_delegate->GetMessageText().find(
-      base::UTF8ToUTF16(std::string(extension_name))));
+  EXPECT_NE(infobar_delegate->GetMessageText().find(
+                base::UTF8ToUTF16(extension_name)),
+            std::u16string::npos);
 
   //---------------------------------------------------------------------
   // Part of the test that closes the tab, simulating declining the consent.
@@ -528,6 +515,13 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
   EXPECT_CALL(mock(), OnAuthFlowFailure(WebAuthFlow::Failure::WINDOW_CLOSED));
   tabs->GetActiveTab()->Close();
 }
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         WebAuthFlowInfoBarBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Migrated" : "Legacy";
+                         });
 
 IN_PROC_BROWSER_TEST_F(
     WebAuthFlowBrowserTest,
@@ -549,10 +543,7 @@ IN_PROC_BROWSER_TEST_F(
   //---------------------------------------------------------------------
   testing::Mock::VerifyAndClearExpectations(&mock());
 
-  // Keeping a reference to the info bar delegate to check later.
-  base::WeakPtr<WebAuthFlowInfoBarDelegate> auth_info_bar =
-      web_auth_flow()->GetInfoBarDelegateForTesting();
-  ASSERT_TRUE(auth_info_bar);
+  ASSERT_TRUE(GetInfoBarDelegate());
 
   BrowserWindowInterface* popup_browser =
       browser_window_util::GetBrowserForTabContents(*web_contents());
@@ -584,7 +575,7 @@ IN_PROC_BROWSER_TEST_F(
             popup_browser);
 
   // Infobar should not be closed on navigation.
-  EXPECT_TRUE(auth_info_bar);
+  EXPECT_TRUE(GetInfoBarDelegate());
 }
 
 // These tests run into Android's background activity launch restrictions.
@@ -712,9 +703,7 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
 
   // Check info bar is not created if not set via
   // `SetShouldShowInfoBar())`.
-  base::WeakPtr<WebAuthFlowInfoBarDelegate> infobar_delegate =
-      web_auth_flow()->GetInfoBarDelegateForTesting();
-  EXPECT_FALSE(infobar_delegate);
+  EXPECT_FALSE(GetInfoBarDelegate());
 }
 
 IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
@@ -738,7 +727,6 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
   EXPECT_NE(popup_window_browser, GetFirstActivatedBrowser());
 
   TabListInterface* popup_tabs = TabListInterface::From(popup_window_browser);
-  EXPECT_EQ(popup_tabs->GetTabCount(), 1);
   EXPECT_EQ(popup_tabs->GetActiveTab()->GetContents()->GetLastCommittedURL(),
             auth_url);
 
@@ -842,6 +830,47 @@ IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest,
   EXPECT_TRUE(web_auth_flow());
   EXPECT_FALSE(web_auth_flow()->web_contents());
   EXPECT_EQ(GetAllBrowserWindowInterfaces().size(), initial_browser_count);
+}
+
+IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest, StartAfterShutdownStarted) {
+  GetProfile()->NotifyWillBeDestroyed();
+  ASSERT_TRUE(GetProfile()->ShutdownStarted());
+
+  const GURL auth_url = embedded_test_server()->GetURL("/title1.html");
+  EXPECT_DCHECK_DEATH(
+      StartWebAuthFlow(auth_url, WebAuthFlow::Mode::INTERACTIVE));
+}
+
+// The navigation must be attributed to the origin that supplied the URL, so
+// that it is not treated as a trusted browser-initiated navigation. See
+// https://crbug.com/523264945.
+IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest, InitiatorOriginPropagated) {
+  const GURL auth_url = embedded_test_server()->GetURL("/title1.html");
+  const url::Origin initiator_origin = url::Origin::Create(
+      GURL("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"));
+
+  WebAuthFlowTestNavigationObserver navigation_observer(auth_url);
+  StartWebAuthFlow(auth_url, WebAuthFlow::Mode::INTERACTIVE,
+                   /*profile=*/nullptr, WebAuthFlow::AbortOnLoad::kYes,
+                   /*timeout_for_non_interactive=*/std::nullopt,
+                   /*popup_bounds=*/std::nullopt, initiator_origin);
+  navigation_observer.WaitForWindow(web_auth_flow());
+
+  EXPECT_TRUE(navigation_observer.last_navigation_succeeded());
+  EXPECT_EQ(initiator_origin, navigation_observer.last_initiator_origin());
+}
+
+// Flows that don't pass an initiator origin (i.e. the Gaia remote consent
+// flow) keep navigating as browser-initiated.
+IN_PROC_BROWSER_TEST_F(WebAuthFlowBrowserTest, NoInitiatorOriginByDefault) {
+  const GURL auth_url = embedded_test_server()->GetURL("/title1.html");
+
+  WebAuthFlowTestNavigationObserver navigation_observer(auth_url);
+  StartWebAuthFlow(auth_url, WebAuthFlow::Mode::INTERACTIVE);
+  navigation_observer.WaitForWindow(web_auth_flow());
+
+  EXPECT_TRUE(navigation_observer.last_navigation_succeeded());
+  EXPECT_EQ(std::nullopt, navigation_observer.last_initiator_origin());
 }
 
 #if BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)

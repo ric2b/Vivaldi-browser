@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 Vivaldi Technologies AS. All rights reserved -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reader</title>
+    <link rel="stylesheet" href="reader.css" />
+  </head>
+  <body data-theme="theme">
+    <main id="reader-content">
+      <div id="reader-loading" class="reader-status">
+        <div class="reader-loading-box">
+          <div class="reader-spinner" aria-hidden="true"></div>
+          <span>Loading…</span>
+        </div>
+      </div>
+      <div id="reader-error" class="reader-status" hidden></div>
+      <div id="reader-article"></div>
+    </main>
+
+    <script src="readability.js"></script>
+    <script type="module" src="reader.js"></script>
+  </body>
+</html>

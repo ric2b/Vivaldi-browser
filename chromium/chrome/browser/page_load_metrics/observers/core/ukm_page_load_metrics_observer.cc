@@ -68,6 +68,7 @@
 #include "third_party/blink/public/common/performance/largest_contentful_paint_type.h"
 #include "third_party/metrics_proto/system_profile.pb.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/events/blink/blink_features.h"
 
 #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
@@ -671,8 +672,7 @@ void UkmPageLoadMetricsObserver::
   ukm::builders::PageLoad builder(GetDelegate().GetPageUkmSourceId());
   const page_load_metrics::InteractionToNextPaintCalculator&
       interaction_to_next_paint_calculator_before_soft_nav =
-          GetDelegate()
-              .GetSoftNavigationIntervalInteractionToNextPaintCalculator();
+          GetDelegate().GetInteractionToNextPaintCalculator();
   std::optional<
       page_load_metrics::InteractionToNextPaintCalculator::InteractionData>
       inp_data = interaction_to_next_paint_calculator_before_soft_nav
@@ -706,8 +706,7 @@ void UkmPageLoadMetricsObserver::
 
   ukm::builders::PageLoad builder(GetDelegate().GetPageUkmSourceId());
 
-  const std::optional<float> cwv_cls_value =
-      GetCoreWebVitalsSoftNavigationIntervalCLS();
+  const std::optional<float> cwv_cls_value = GetCoreWebVitalsCLS();
 
   if (cwv_cls_value.has_value()) {
     builder
@@ -724,22 +723,18 @@ void UkmPageLoadMetricsObserver::
   builder.Record(ukm::UkmRecorder::Get());
 }
 
-void UkmPageLoadMetricsObserver::OnSoftNavigation() {
+void UkmPageLoadMetricsObserver::OnSoftNavigationFirstContentfulPaint(
+    const page_load_metrics::mojom::SoftNavigationMetrics&
+        soft_navigation_metrics) {
   CHECK_GE(soft_navigation_count_, 0);
   soft_navigation_count_++;
-  // When the 1st soft navigation comes in, we record the CWVs before then;
+  // When the 1st soft navigation presents FCP, we record the CWVs before then;
   // these may (eventually) be used for blending.
   if (soft_navigation_count_ == 1) {
     RecordLargestContentfulPaintBeforeSoftNavigation();
     RecordResponsivenessMetricsBeforeSoftNavigationForMainFrame();
     RecordLayoutShiftBeforeSoftNavigationForMainFrame();
   }
-}
-
-const page_load_metrics::ContentfulPaintTimingInfo&
-UkmPageLoadMetricsObserver::GetSoftNavigationLargestContentfulPaint() const {
-  return GetDelegate()
-      .GetSoftNavigationLargestContentfulPaint();
 }
 
 const page_load_metrics::ContentfulPaintTimingInfo&
@@ -1294,16 +1289,6 @@ std::optional<float> UkmPageLoadMetricsObserver::GetCoreWebVitalsCLS() {
       GetDelegate().GetNormalizedCLSData(
           page_load_metrics::PageLoadMetricsObserverDelegate::BfcacheStrategy::
               ACCUMULATE);
-  if (!normalized_cls_data.data_tainted) {
-    return normalized_cls_data.session_windows_gap1000ms_max5000ms_max_cls;
-  }
-  return std::nullopt;
-}
-
-std::optional<float>
-UkmPageLoadMetricsObserver::GetCoreWebVitalsSoftNavigationIntervalCLS() {
-  const page_load_metrics::NormalizedCLSData& normalized_cls_data =
-      GetDelegate().GetSoftNavigationIntervalNormalizedCLSData();
   if (!normalized_cls_data.data_tainted) {
     return normalized_cls_data.session_windows_gap1000ms_max5000ms_max_cls;
   }

@@ -8,10 +8,14 @@
 #include <variant>
 
 #include "base/android/jni_string.h"
-#include "chrome/browser/extensions/extension_management.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "ui/events/android/key_event_android.h"
+
+// Vivaldi
+#include "extensions/browser/extension_prefs.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_util.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/browser/ui/android/extensions/jni_headers/ExtensionAction_jni.h"
@@ -42,11 +46,26 @@ static int64_t JNI_ExtensionActionsBridge_Init(
       new ExtensionActionsBridge(browser, java_object));
 }
 
-static bool JNI_ExtensionActionsBridge_ExtensionsEnabled(JNIEnv* env,
-                                                         Profile* profile) {
-  ExtensionManagement* extension_management =
-      ExtensionManagementFactory::GetForBrowserContext(profile);
-  return extension_management->ExtensionsEnabledForDesktopAndroid();
+
+// Vivaldi VAB-13631
+static std::vector<std::string>
+JNI_ExtensionActionsBridge_GetExtensionIdsAllowedInPrivateTabs(JNIEnv* env,
+                                                           Profile* profile) {
+  std::vector<std::string> ids;
+  // Prefs and the registry live on the original profile.
+  Profile* original_profile = profile->GetOriginalProfile();
+  ExtensionRegistry* registry = ExtensionRegistry::Get(original_profile);
+  ExtensionPrefs* prefs = ExtensionPrefs::Get(original_profile);
+  if (!registry || !prefs) {
+    return ids;
+  }
+  for (const auto& extension : registry->enabled_extensions()) {
+    if (util::CanBeIncognitoEnabled(extension.get()) &&
+        prefs->IsIncognitoEnabled(extension->id())) {
+      ids.push_back(extension->id());
+    }
+  }
+  return ids;
 }
 
 }  // namespace extensions

@@ -41,7 +41,7 @@ AutocompleteMatch RecentTypedHistoryToAutocompleteMatch(
       base::UnescapeRule::SPACES, nullptr, nullptr, nullptr);
 
   AutocompleteMatch match(provider, relevance, true,
-                          AutocompleteMatchType::RECENT_TYPED_HISTORY);
+                          AutocompleteMatch::Type::kRecentTypedHistory);
   match.destination_url = item.url;
   match.contents = item.contents.empty() ? url_to_contents : item.contents;
   match.transition = ui::PAGE_TRANSITION_TYPED;
@@ -59,7 +59,7 @@ AutocompleteMatch RecentTypedHistoryToAutocompleteMatch(
 
 RecentTypedHistoryProvider::RecentTypedHistoryProvider(
     AutocompleteProviderClient* client)
-    : AutocompleteProvider(AutocompleteProvider::TYPE_RECENT_TYPED_HISTORY),
+    : AutocompleteProvider(AutocompleteProvider::Type::kRecentTypedHistory),
       client_(client) {}
 
 RecentTypedHistoryProvider::~RecentTypedHistoryProvider() = default;

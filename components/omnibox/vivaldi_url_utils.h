@@ -5,5 +5,7 @@
 
 #include "url/gurl.h"
 
-GURL CopyUrlWithoutParameters(const GURL& gurl);
+class Profile;
+
+GURL CopyUrlWithoutParameters(Profile* profile, const GURL& gurl);
 #endif  // COMPONENTS_OMNIBOX_VIVALDI_URL_UTILS_H_

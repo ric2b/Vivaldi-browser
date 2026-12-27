@@ -190,11 +190,23 @@ InkTextBoxAttributes GetTextBoxAttributesFromDict(const base::DictValue& data) {
   const base::DictValue& styles = *text_attributes.FindDict("styles");
   bool is_bold = styles.FindBool("bold").value();
   bool is_italic = styles.FindBool("italic").value();
+  bool is_strikethrough = styles.FindBool("strikethrough").value();
+  bool is_underline = styles.FindBool("underline").value();
 
-  return InkTextBoxAttributes(
-      textbox, GetColorFromDict(text_attributes), css_font_size, typeface,
-      alignment, orientation, viewport_orientation,
-      /*is_bold=*/is_bold, /*is_italic=*/is_italic, *data.FindString("text"));
+  return InkTextBoxAttributes{
+      .rect = textbox,
+      .color = GetColorFromDict(text_attributes),
+      .css_font_size = css_font_size,
+      .typeface = typeface,
+      .alignment = alignment,
+      .orientation = orientation,
+      .viewport_orientation = viewport_orientation,
+      .is_bold = is_bold,
+      .is_italic = is_italic,
+      .is_strikethrough = is_strikethrough,
+      .is_underline = is_underline,
+      .text = *data.FindString("text"),
+  };
 }
 
 ink::Rect GetEraserRect(const gfx::PointF& center) {
@@ -513,26 +525,6 @@ bool PdfInkModule::OnMouseDown(const blink::WebMouseEvent& event) {
                      /*properties=*/nullptr);
 }
 
-bool PdfInkModule::OnMouseUp(const blink::WebMouseEvent& event) {
-  CHECK_EQ(InkAnnotationMode::kDraw, mode_);
-
-  if (event.button != blink::WebPointerProperties::Button::kLeft) {
-    return false;
-  }
-
-  gfx::PointF position = event.PositionInWidget();
-  if (is_text_highlighting()) {
-    return FinishTextHighlight(position, /*is_multi_click=*/false,
-                               ink::StrokeInput::ToolType::kMouse);
-  }
-
-  return is_drawing_stroke()
-             ? FinishStroke(position, event.TimeStamp(),
-                            ink::StrokeInput::ToolType::kMouse,
-                            /*properties=*/nullptr)
-             : FinishEraseStroke(position, ink::StrokeInput::ToolType::kMouse);
-}
-
 bool PdfInkModule::OnMouseMove(const blink::WebMouseEvent& event) {
   CHECK_EQ(InkAnnotationMode::kDraw, mode_);
 
@@ -598,38 +590,24 @@ bool PdfInkModule::OnMouseMove(const blink::WebMouseEvent& event) {
       state.input_last_event_position.value(), base::TimeTicks::Now()));
 }
 
-bool PdfInkModule::OnEraserTipTouchStart(const blink::WebTouchEvent& event) {
+bool PdfInkModule::OnMouseUp(const blink::WebMouseEvent& event) {
   CHECK_EQ(InkAnnotationMode::kDraw, mode_);
-  CHECK_EQ(event.touches_length, 1u);
 
-  constexpr auto tool_type = ink::StrokeInput::ToolType::kStylus;
-  MaybeRecordPenInput(tool_type);
-
-  const blink::WebTouchPoint& touch_point = event.touches[0];
-  gfx::PointF position = touch_point.PositionInWidget();
-
-  // Finish any in-progress stroke or text highlight before switching to erase.
-  if (is_drawing_stroke()) {
-    saved_brush_type_for_eraser_tip_ = drawing_stroke_state().brush_type;
-    DrawingStrokeState& state = drawing_stroke_state();
-    if (state.start_time.has_value()) {
-      CHECK(state.input_last_event.has_value());
-      const EventDetails& input_last_event = state.input_last_event.value();
-      FinishStroke(input_last_event.position, input_last_event.timestamp,
-                   input_last_event.tool_type, /*properties=*/nullptr);
-    }
-  } else if (is_text_highlighting()) {
-    saved_brush_type_for_eraser_tip_ = PdfInkBrush::Type::kHighlighter;
-    const EventDetails& input_last_event =
-        text_highlight_state().input_last_event;
-    FinishTextHighlight(input_last_event.position, /*is_multi_click=*/false,
-                        input_last_event.tool_type);
+  if (event.button != blink::WebPointerProperties::Button::kLeft) {
+    return false;
   }
 
-  if (!is_erasing_stroke()) {
-    current_tool_state_.emplace<EraserState>();
+  gfx::PointF position = event.PositionInWidget();
+  if (is_text_highlighting()) {
+    return FinishTextHighlight(position, /*is_multi_click=*/false,
+                               ink::StrokeInput::ToolType::kMouse);
   }
-  return StartEraseStroke(position, tool_type);
+
+  return is_drawing_stroke()
+             ? FinishStroke(position, event.TimeStamp(),
+                            ink::StrokeInput::ToolType::kMouse,
+                            /*properties=*/nullptr)
+             : FinishEraseStroke(position, ink::StrokeInput::ToolType::kMouse);
 }
 
 bool PdfInkModule::OnTouchStart(const blink::WebTouchEvent& event) {
@@ -668,27 +646,28 @@ bool PdfInkModule::OnTouchStart(const blink::WebTouchEvent& event) {
   return StartStroke(position, event.TimeStamp(), tool_type, &touch_point);
 }
 
-bool PdfInkModule::OnEraserTipTouchEnd(const blink::WebTouchEvent& event) {
+bool PdfInkModule::OnTouchMove(const blink::WebTouchEvent& event) {
   CHECK_EQ(InkAnnotationMode::kDraw, mode_);
-  CHECK_EQ(event.touches_length, 1u);
 
-  constexpr auto tool_type = ink::StrokeInput::ToolType::kStylus;
+  if (event.touches_length != 1) {
+    return false;
+  }
+
+  ink::StrokeInput::ToolType tool_type = GetToolTypeFromTouchEvent(event);
   MaybeRecordPenInput(tool_type);
+  if (ShouldIgnoreTouchInput(tool_type)) {
+    return false;
+  }
 
   const blink::WebTouchPoint& touch_point = event.touches[0];
   gfx::PointF position = touch_point.PositionInWidget();
-
-  bool result = FinishEraseStroke(position, tool_type);
-
-  // Restore the previous brush type after eraser tip action completes.
-  if (saved_brush_type_for_eraser_tip_.has_value()) {
-    current_tool_state_.emplace<DrawingStrokeState>();
-    drawing_stroke_state().brush_type =
-        saved_brush_type_for_eraser_tip_.value();
-    saved_brush_type_for_eraser_tip_.reset();
-    MaybeSetCursor();
+  if (is_text_highlighting()) {
+    return ContinueTextHighlight(position);
   }
-  return result;
+  if (is_drawing_stroke()) {
+    return ContinueStroke(position, event.TimeStamp(), tool_type, &touch_point);
+  }
+  return ContinueEraseStroke(position, tool_type);
 }
 
 bool PdfInkModule::OnTouchEnd(const blink::WebTouchEvent& event) {
@@ -715,6 +694,40 @@ bool PdfInkModule::OnTouchEnd(const blink::WebTouchEvent& event) {
   return FinishEraseStroke(position, tool_type);
 }
 
+bool PdfInkModule::OnEraserTipTouchStart(const blink::WebTouchEvent& event) {
+  CHECK_EQ(InkAnnotationMode::kDraw, mode_);
+  CHECK_EQ(event.touches_length, 1u);
+
+  constexpr auto tool_type = ink::StrokeInput::ToolType::kStylus;
+  MaybeRecordPenInput(tool_type);
+
+  const blink::WebTouchPoint& touch_point = event.touches[0];
+  gfx::PointF position = touch_point.PositionInWidget();
+
+  // Finish any in-progress stroke or text highlight before switching to erase.
+  if (is_drawing_stroke()) {
+    saved_brush_type_for_eraser_tip_ = drawing_stroke_state().brush_type;
+    DrawingStrokeState& state = drawing_stroke_state();
+    if (state.start_time.has_value()) {
+      CHECK(state.input_last_event.has_value());
+      const EventDetails& input_last_event = state.input_last_event.value();
+      FinishStroke(input_last_event.position, input_last_event.timestamp,
+                   input_last_event.tool_type, /*properties=*/nullptr);
+    }
+  } else if (is_text_highlighting()) {
+    saved_brush_type_for_eraser_tip_ = PdfInkBrush::Type::kHighlighter;
+    const EventDetails& input_last_event =
+        text_highlight_state().input_last_event;
+    FinishTextHighlight(input_last_event.position, /*is_multi_click=*/false,
+                        input_last_event.tool_type);
+  }
+
+  if (!is_erasing_stroke()) {
+    current_tool_state_.emplace<EraserState>();
+  }
+  return StartEraseStroke(position, tool_type);
+}
+
 bool PdfInkModule::OnEraserTipTouchMove(const blink::WebTouchEvent& event) {
   CHECK_EQ(InkAnnotationMode::kDraw, mode_);
   CHECK_EQ(event.touches_length, 1u);
@@ -730,28 +743,27 @@ bool PdfInkModule::OnEraserTipTouchMove(const blink::WebTouchEvent& event) {
   return false;
 }
 
-bool PdfInkModule::OnTouchMove(const blink::WebTouchEvent& event) {
+bool PdfInkModule::OnEraserTipTouchEnd(const blink::WebTouchEvent& event) {
   CHECK_EQ(InkAnnotationMode::kDraw, mode_);
+  CHECK_EQ(event.touches_length, 1u);
 
-  if (event.touches_length != 1) {
-    return false;
-  }
-
-  ink::StrokeInput::ToolType tool_type = GetToolTypeFromTouchEvent(event);
+  constexpr auto tool_type = ink::StrokeInput::ToolType::kStylus;
   MaybeRecordPenInput(tool_type);
-  if (ShouldIgnoreTouchInput(tool_type)) {
-    return false;
-  }
 
   const blink::WebTouchPoint& touch_point = event.touches[0];
   gfx::PointF position = touch_point.PositionInWidget();
-  if (is_text_highlighting()) {
-    return ContinueTextHighlight(position);
+
+  bool result = FinishEraseStroke(position, tool_type);
+
+  // Restore the previous brush type after eraser tip action completes.
+  if (saved_brush_type_for_eraser_tip_.has_value()) {
+    current_tool_state_.emplace<DrawingStrokeState>();
+    drawing_stroke_state().brush_type =
+        saved_brush_type_for_eraser_tip_.value();
+    saved_brush_type_for_eraser_tip_.reset();
+    MaybeSetCursor();
   }
-  if (is_drawing_stroke()) {
-    return ContinueStroke(position, event.TimeStamp(), tool_type, &touch_point);
-  }
-  return ContinueEraseStroke(position, tool_type);
+  return result;
 }
 
 void PdfInkModule::MaybeFinishStrokeForMissingMouseUpEvent() {
@@ -1411,9 +1423,12 @@ void PdfInkModule::HandleGetAllTextAnnotationsMessage(
               .Set("color", SkColorToDict(item.attributes.color))
               .Set("alignment",
                    TextAlignmentToString(item.attributes.alignment))
-              .Set("styles", base::DictValue()
-                                 .Set("bold", item.attributes.is_bold)
-                                 .Set("italic", item.attributes.is_italic));
+              .Set("styles",
+                   base::DictValue()
+                       .Set("bold", item.attributes.is_bold)
+                       .Set("italic", item.attributes.is_italic)
+                       .Set("strikethrough", item.attributes.is_strikethrough)
+                       .Set("underline", item.attributes.is_underline));
 
       const gfx::RectF& rect = item.attributes.rect;
       auto textbox_rect = base::DictValue()
@@ -1703,7 +1718,7 @@ void PdfInkModule::HandleFinishTextAnnotationMessage(
   pdf::mojom::InkTextInfoPtr text_info_mojo;
   CHECK(pdf::mojom::InkTextInfo::Deserialize(text_info_blob, &text_info_mojo));
 
-  std::vector<InkTextInfo> ink_info = InkTextInfo::BlinkTextInfoToPDFTextInfo(
+  std::vector<InkTextLine> ink_lines = InkTextLine::BlinkTextInfoToPDFTextLines(
       text_info_mojo->text_runs, text_info_mojo->effective_zoom);
 
   // Note: `pdf_zoom` is similar to GetZoom() but GetZoom() is multiplied by
@@ -1724,7 +1739,7 @@ void PdfInkModule::HandleFinishTextAnnotationMessage(
   text_id_map_[frontend_id] = new_id;
   InkTextBoxAttributes attributes = GetTextBoxAttributesFromDict(data);
   client_->DrawText(
-      page_index, new_id, ink_info,
+      page_index, new_id, ink_lines,
       text_info_mojo->primary_ascent / text_info_mojo->effective_zoom, pdf_zoom,
       attributes);
 

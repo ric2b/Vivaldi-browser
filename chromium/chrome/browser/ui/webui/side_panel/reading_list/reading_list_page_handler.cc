@@ -23,13 +23,13 @@
 #include "chrome/browser/reading_list/reading_list_model_factory.h"
 #include "chrome/browser/ui/bookmarks/bookmark_stats.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/profiles/profile_view_utils.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/webui/side_panel/reading_list/reading_list_ui.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
@@ -42,6 +42,7 @@
 #include "content/public/browser/web_ui.h"
 #include "ui/base/l10n/time_format.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/base/window_open_disposition_utils.h"
 #include "ui/menus/simple_menu_model.h"
@@ -95,25 +96,28 @@ class ReadLaterItemContextMenu : public ui::SimpleMenuModel,
   void ExecuteCommand(int command_id, int event_flags) override {
     switch (command_id) {
       case IDC_CONTENT_CONTEXT_OPENLINKNEWTAB: {
-        content::OpenURLParams params(url_, content::Referrer(),
-                                      WindowOpenDisposition::NEW_BACKGROUND_TAB,
-                                      ui::PAGE_TRANSITION_AUTO_BOOKMARK, false);
+        content::OpenURLParams params =
+            content::OpenURLParams::CreateBrowserInitiated(
+                url_, WindowOpenDisposition::NEW_BACKGROUND_TAB,
+                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
         browser_->OpenURL(params, /*navigation_handle_callback=*/{});
         break;
       }
 
       case IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW: {
-        content::OpenURLParams params(url_, content::Referrer(),
-                                      WindowOpenDisposition::NEW_WINDOW,
-                                      ui::PAGE_TRANSITION_AUTO_BOOKMARK, false);
+        content::OpenURLParams params =
+            content::OpenURLParams::CreateBrowserInitiated(
+                url_, WindowOpenDisposition::NEW_WINDOW,
+                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
         browser_->OpenURL(params, /*navigation_handle_callback=*/{});
         break;
       }
 
       case IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD: {
-        content::OpenURLParams params(url_, content::Referrer(),
-                                      WindowOpenDisposition::OFF_THE_RECORD,
-                                      ui::PAGE_TRANSITION_AUTO_BOOKMARK, false);
+        content::OpenURLParams params =
+            content::OpenURLParams::CreateBrowserInitiated(
+                url_, WindowOpenDisposition::OFF_THE_RECORD,
+                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
         browser_->OpenURL(params, /*navigation_handle_callback=*/{});
         break;
       }
@@ -193,8 +197,9 @@ void ReadingListPageHandler::OpenURL(
       click_modifiers->ctrl_key, click_modifiers->meta_key,
       click_modifiers->shift_key);
 
-  content::OpenURLParams params(url, content::Referrer(), open_location,
-                                ui::PAGE_TRANSITION_AUTO_BOOKMARK, false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          url, open_location, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
 
   auto* browser_window_interface =
       webui::GetBrowserWindowInterface(web_contents());
@@ -228,8 +233,7 @@ void ReadingListPageHandler::MarkCurrentTabAsRead() {
     return;
   }
 
-  chrome::MarkCurrentTabAsReadInReadLater(
-      browser->GetBrowserForMigrationOnly());
+  chrome::MarkCurrentTabAsReadInReadLater(browser);
   base::RecordAction(base::UserMetricsAction("DesktopReadingList.MarkAsRead"));
 }
 
@@ -240,7 +244,7 @@ void ReadingListPageHandler::AddCurrentTab() {
     return;
   }
 
-  chrome::MoveCurrentTabToReadLater(browser->GetBrowserForMigrationOnly());
+  chrome::MoveCurrentTabToReadLater(browser);
   reading_list_model_->MarkAllSeen();
 
   base::RecordAction(

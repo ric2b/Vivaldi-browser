@@ -10,6 +10,7 @@
 #include "components/autofill/content/renderer/autofill_agent.h"
 #include "components/autofill/content/renderer/javascript_autofill_tracker.h"
 #include "components/autofill/content/renderer/password_autofill_agent.h"
+#include "third_party/blink/public/mojom/scroll/scroll_enums.mojom-shared.h"
 
 namespace autofill {
 
@@ -19,8 +20,8 @@ class AutofillAgentTestApi {
 
   bool is_dom_content_loaded() const { return agent_->is_dom_content_loaded_; }
 
-  FormTracker& form_tracker() { return *agent_->form_tracker_; }
-  void set_form_tracker(std::unique_ptr<FormTracker> form_tracker) {
+  FormSubmissionTracker& form_tracker() { return *agent_->form_tracker_; }
+  void set_form_tracker(std::unique_ptr<FormSubmissionTracker> form_tracker) {
     agent_->form_tracker_ = std::move(form_tracker);
   }
 
@@ -55,7 +56,16 @@ class AutofillAgentTestApi {
     agent_->SelectFieldOptionsChanged(element);
   }
 
-  void DidChangeScrollOffset() { agent_->DidChangeScrollOffset(); }
+  void DidChangeScrollOffset(blink::mojom::ScrollType scroll_type =
+                                 blink::mojom::ScrollType::kProgrammatic) {
+    agent_->DidChangeScrollOffset(scroll_type);
+  }
+
+  bool ShouldThrottleAskForValuesToFill(
+      FieldRendererId field,
+      AutofillSuggestionTriggerSource trigger_source) {
+    return agent_->ShouldThrottleAskForValuesToFill(field, trigger_source);
+  }
 
   void set_focus_requires_scroll(bool focus_requires_scroll) {
     const_cast<AutofillAgent::Config&>(agent_->config_).focus_requires_scroll =
@@ -72,12 +82,16 @@ class AutofillAgentTestApi {
     return agent_->process_forms_after_dynamic_change_timer_;
   }
 
-  AutofillAgent::EmailVerificationObserver& email_verification_observer() {
-    return agent_->email_verification_observer_;
+  EmailVerificationHandler& email_verification_handler() {
+    return agent_->email_verification_handler_;
   }
 
   JavaScriptAutofillTracker& javascript_autofill_tracker() {
     return agent_->javascript_autofill_tracker_;
+  }
+
+  base::WeakPtr<AutofillAgent> GetWeakPtr() {
+    return agent_->weak_ptr_factory_.GetWeakPtr();
   }
 
  private:

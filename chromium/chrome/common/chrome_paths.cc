@@ -17,6 +17,7 @@
 #include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_paths_internal.h"
+#include "extensions/buildflags/buildflags.h"
 #include "media/media_buildflags.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -481,12 +482,14 @@ bool PathProvider(int key, base::FilePath* result) {
           "/Library/Application Support/Chromium/NativeMessagingHosts"));
 #endif
 #else  // BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_ANDROID)  // Vivaldi VAB-12623: Flatpak sandbox is Linux-only.
       if (vivaldi::sandbox::FlatpakSandbox::GetInstance()->GetSandboxLevel() >
           vivaldi::sandbox::FlatpakSandbox::SandboxLevel::kNone) {
         cur = base::FilePath(FILE_PATH_LITERAL(
             "/app/chromium/extensions/native-messaging-hosts"));
         break;
       }
+#endif  // !BUILDFLAG(IS_ANDROID)
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
       cur = base::FilePath(
           FILE_PATH_LITERAL("/etc/opt/chrome/native-messaging-hosts"));

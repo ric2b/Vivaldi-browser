@@ -51,6 +51,7 @@ class TabMenuModel : public ui::SimpleMenuModel {
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kAddNewTabAdjacentMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kAddToNewGroupItemIdentifier);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kDuplicateMenuItem);
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kFocusSelectionMenuItem);
 
   TabMenuModel(ui::SimpleMenuModel::Delegate* delegate,
                TabMenuModelDelegate* tab_menu_model_delegate,
@@ -81,7 +82,7 @@ class TabMenuModel : public ui::SimpleMenuModel {
  private:
   void Build(int index);
   void BuildForWebApp(int index);
-  void BuildSendTabToSelfSubmenu(int index);
+  void BuildSendTabToSelfSubmenu(int index, const std::vector<int>& indices);
   void BuildLegacySendTabToSelfItem();
   void AppendGlicItems(int index,
                        int num_tabs,

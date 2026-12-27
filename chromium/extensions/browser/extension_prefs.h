@@ -772,11 +772,6 @@ class ExtensionPrefs : public KeyedService {
   bool NeedsSync(const ExtensionId& extension_id) const;
   void SetNeedsSync(const ExtensionId& extension_id, bool needs_sync);
 
-  // Backfills the first_install_time pref for currently installed extensions
-  // that did not have the pref recorded when they were installed.
-  // TODO(anunoy): Remove this in M113.
-  void BackfillAndMigrateInstallTimePrefs();
-
   // Migrates the disable reasons extension pref for extensions that were
   // disabled due to a deprecated reason.
   // TODO(archanasimha): Remove this around M89.
@@ -793,6 +788,14 @@ class ExtensionPrefs : public KeyedService {
   // TODO(andreaorru): remove this after M156, once non-duplicating webRequest
   // behavior has been stable for a while.
   void CleanUpDuplicateSubEventFilters();
+
+  // Removes empty filter lists (e.g. "webRequest.onBeforeRequest/s3": []) and
+  // malformed non-list values from kFilteredEvents and
+  // kFilteredServiceWorkerEvents, and removes the preference dictionary
+  // entirely if no entries remain. See crbug.com/526929792.
+  // TODO(andreaorru): Remove this after M157 once existing profiles have been
+  // cleaned up.
+  void CleanUpEmptyFilteredEventLists();
 
   // Iterates over the extension pref entries and removes any obsolete keys. We
   // need to do this here specially (rather than in
@@ -842,7 +845,6 @@ class ExtensionPrefs : public KeyedService {
   friend class ExtensionPrefsUninstallExtension;     // Unit test.
   friend class ExtensionPrefsDisableReasonsBitflagToListMigration;  // Unit
                                                                     // test.
-  friend class ExtensionPrefsMigratesToLastUpdateTime;  // Unit test.
   friend class
       ExtensionPrefsBitMapPrefValueClearedIfEqualsDefaultValue;  // Unit test.
 

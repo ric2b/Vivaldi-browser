@@ -123,8 +123,8 @@ struct TintProgram : public RefCounted {
 // clang-format off
 DAWN_SERIALIZABLE(struct, CachedValidationError, CACHED_VALIDATION_ERROR_MEMBER){
     CachedValidationError() = default;
-    explicit CachedValidationError(std::unique_ptr<ErrorData>&& errorData);
-    std::unique_ptr<ErrorData> ToErrorData() const;
+    explicit CachedValidationError(std::unique_ptr<InternalError>&& errorData);
+    std::unique_ptr<InternalError> ToInternalError() const;
 };
 // clang-format on
 #undef CACHED_VALIDATION_ERROR_MEMBER
@@ -144,9 +144,9 @@ DAWN_SERIALIZABLE(struct, ShaderModuleParseResult, SHADER_MODULE_PARSE_RESULT_ME
     bool HasTintProgram() const;
     // Check if ShaderModuleParseResult holds validation error.
     bool HasError() const;
-    std::unique_ptr<ErrorData> ToErrorData() const;
+    std::unique_ptr<InternalError> ToInternalError() const;
 
-    void SetValidationError(std::unique_ptr<ErrorData> && errorData);
+    void SetValidationError(std::unique_ptr<InternalError> && errorData);
 };
 #undef SHADER_MODULE_PARSE_RESULT_MEMBER
 
@@ -165,21 +165,21 @@ void DumpShaderFromDescriptor(LogEmitter* logEmitter,
 // returned as ErrorData in ResultOrError (i.e. ResultOrError::IsError() is true).
 ResultOrError<ShaderModuleParseResult> ParseShaderModule(ShaderModuleParseRequest req);
 
-MaybeError ValidateCompatibilityWithPipelineLayout(DeviceBase* device,
-                                                   const EntryPointMetadata& entryPoint,
-                                                   const PipelineLayoutBase* layout);
+MaybeValError ValidateCompatibilityWithPipelineLayout(DeviceBase* device,
+                                                      const EntryPointMetadata& entryPoint,
+                                                      const PipelineLayoutBase* layout);
 
 // Return extent3D with workgroup size dimension info if it is valid.
 // width = x, height = y, depthOrArrayLength = z.
-ResultOrError<Extent3D> ValidateComputeStageWorkgroupSize(
+ResultOrValError<Extent3D> ValidateComputeStageWorkgroupSize(
     const tint::WorkgroupInfo& workgroupInfo,
     bool usesSubgroupMatrix,
     uint32_t maxSubgroupSize,
     const LimitsForCompilationRequest& limits,
-    const LimitsForCompilationRequest& adaterSupportedlimits);
+    const LimitsForCompilationRequest& adapterSupportedlimits);
 
-MaybeError ValidateSubgroupMatrixConfiguration(const tint::SubgroupMatrixInfo& smInfo,
-                                               const std::vector<SubgroupMatrixConfig>& cfg);
+MaybeValError ValidateSubgroupMatrixConfiguration(const tint::SubgroupMatrixInfo& smInfo,
+                                                  const std::vector<SubgroupMatrixConfig>& cfg);
 
 RequiredBufferSizes ComputeRequiredBufferSizesForLayout(const EntryPointMetadata& entryPoint,
                                                         const PipelineLayoutBase* layout);
@@ -375,7 +375,7 @@ class ShaderModuleBase : public RefCountedWithExternalCount<ApiObjectBase>,
                                            ParsedCompilationMessages&& compilationMessages);
 
     void Initialize();
-    std::unique_ptr<ErrorData> GetInitializationError();
+    std::unique_ptr<InternalError> GetInitializationError();
 
     ObjectType GetType() const override;
 
@@ -442,7 +442,7 @@ class ShaderModuleBase : public RefCountedWithExternalCount<ApiObjectBase>,
     // The original data in the descriptor for caching.
     enum class Type : uint8_t { Undefined, Spirv, Wgsl };
     Type mType = Type::Undefined;
-    bool mAllowSpirvNonUniformDerivitives = false;
+    bool mAllowSpirvNonUniformDerivatives = false;
     std::vector<uint32_t> mOriginalSpirv;
     std::string mWgsl;
 

@@ -139,6 +139,14 @@
           New &amp;private window
         </message>
       </if>
+      <!-- Incognito (Chromium) >> Private (Vivaldi) -->
+      <message name="IDS_EXTENSIONS_ITEM_ALLOW_INCOGNITO" desc="The text next to the checkbox to enable an extension in private mode.">
+        Allow in private mode
+      </message>
+      <message name="IDS_EXTENSIONS_VIEW_INCOGNITO" desc="Text that signifies that the extension view is in a private process.">
+        (Private)
+      </message>
+
       <if expr="is_win">
         <message name="IDS_IMPORT_FROM_EDGE" desc="browser combo box: Microsoft Edge Legacy">
           Microsoft Edge Legacy

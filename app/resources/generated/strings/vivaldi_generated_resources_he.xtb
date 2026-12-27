@@ -6,18 +6,16 @@
 <translation id="1244303850296295656">שגיאת תוסף</translation>
 <translation id="1588438908519853928">רגיל</translation>
 <translation id="1708338024780164500">(לא פעיל)</translation>
+<translation id="1723824996674794290">&amp;חלון חדש</translation>
 <translation id="1729533290416704613">הגדרה זו גם קובעת איזה דף מוצג כשאתה מבצע חיפוש מסרגל הכתובות.</translation>
 <translation id="2087822576218954668">הדפס: <ph name="PRINT_NAME" /></translation>
 <translation id="2177950615300672361">כרטיסיית גלישה בסתר: <ph name="TAB_NAME" /></translation>
 <translation id="2282146716419988068">‏תהליך GPU</translation>
 <translation id="2301382460326681002">ספריית הבסיס של ההרחבה אינה חוקית.</translation>
-<translation id="2327492829706409234">הפעל יישום</translation>
 <translation id="2348176352564285430">יישום: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">בחר את ספריית ההרחבה.</translation>
 <translation id="2439110203301358333">‏תכנית אחרת במחשב שלך הוסיפה תוסף שעשוי לשנות את אופן הפעולה של Vivaldi.</translation>
 <translation id="2445081178310039857">ספריית הבסיס של ההרחבה נחוצה.</translation>
-<translation id="2678063897982469759">הפוך מחדש לפעיל</translation>
-<translation id="2850541429955027218">הוסף את העיצוב</translation>
 <translation id="2932883381142163287">דווח על שימוש לרעה</translation>
 <translation id="2941112035454246133">נמוכה</translation>
 <translation id="3080207940057008665">‏תכנית אחרת במחשב שלך הוסיפה עיצוב שעשוי לשנות את אופן הפעולה של Vivaldi.</translation>
@@ -26,27 +24,22 @@
 <translation id="3241680850019875542">בחר את ספריית הבסיס של התוסף שיש לארוז. כדי לעדכן תוסף, בחר גם את קובץ המפתח הפרטי שבו ניתן להשתמש שוב.</translation>
 <translation id="3378572629723696641">ייתכן שתוסף זה פגום.</translation>
 <translation id="3678156199662914018">תוסף: <ph name="EXTENSION_NAME" /></translation>
-<translation id="3905761538810670789">תקן את היישום</translation>
-<translation id="3908501907586732282">הפעל תוסף</translation>
-<translation id="3927932062596804919">דחה</translation>
 <translation id="3979395879372752341">תוסף חדש נוסף (<ph name="EXTENSION_NAME" />)</translation>
 <translation id="4021279097213088397">‏–</translation>
 <translation id="4087089424473531098">יצר את ההרחבה:
 
 <ph name="EXTENSION_FILE" /></translation>
 <translation id="4100839878934973028">‏תכנית אחרת במחשב שלך הוסיפה יישום שעשוי לשנות את אופן הפעולה של Vivaldi.</translation>
+<translation id="4200983522494130825">&amp;כרטיסייה חדשה</translation>
 <translation id="4309420042698375243">‏‎<ph name="NUM_KILOBYTES" />K ‏‎(<ph name="NUM_KILOBYTES_LIVE" />K בשימוש)‎‎</translation>
 <translation id="431076611119798497">&amp;פרטים</translation>
 <translation id="4384652540891215547">הפעל את התוסף</translation>
 <translation id="4595560905247879544">רק המנהל (<ph name="CUSTODIAN_NAME" />) יכול לשנות יישומים ותוספים.</translation>
 <translation id="4613271546271159013">תוסף מסוים שינה את הדף המוצג בעת פתיחת כרטיסייה חדשה.</translation>
 <translation id="488785315393301722">הצג פרטים</translation>
-<translation id="5027562294707732951">הוסף את התוסף</translation>
-<translation id="5039804452771397117">אפשר</translation>
 <translation id="5233231016133573565">זיהוי תהליך</translation>
 <translation id="52912272896845572">קובץ המפתח הפרטי אינו חוקי</translation>
 <translation id="5362741141255528695">בחר קובץ מפתח פרטי.</translation>
-<translation id="5485102783864353244">הוסף יישום</translation>
 <translation id="5542132724887566711">פרופיל</translation>
 <translation id="5556459405103347317">טען שוב</translation>
 <translation id="5575473780076478375">תוסף של גלישה פרטית: <ph name="EXTENSION_NAME" /></translation>
@@ -85,6 +78,5 @@
 <translation id="8916476537757519021">תת-מסגרת לגלישה בסתר: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8962083179518285172">הסתר פרטים</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" נוסף</translation>
-<translation id="93766956588638423">תקן את התוסף</translation>
 <translation id="998747458861718449">&amp;בדוק</translation>
 </translationbundle>

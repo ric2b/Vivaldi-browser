@@ -293,9 +293,6 @@ BASE_FEATURE(kEGLDualGPURendering,
 // Allow overlay swapchain to use Intel video processor for super resolution.
 BASE_FEATURE(kIntelVpSuperResolution, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Default to using ANGLE's Metal backend.
-BASE_FEATURE(kDefaultANGLEMetal, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Default to using ANGLE's Vulkan backend.
 BASE_FEATURE(kDefaultANGLEVulkan,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -314,12 +311,31 @@ BASE_FEATURE(kSkipVulkanBlocklist,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsDefaultANGLEVulkan() {
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+  // Vivaldi VAB-13439
+  return false;
+#else
+
   // Force on if DefaultANGLEVulkan feature is enabled from command line.
   base::FeatureList* feature_list = base::FeatureList::GetInstance();
   if (feature_list && feature_list->IsFeatureOverriddenFromCommandLine(
                           features::kDefaultANGLEVulkan.name,
                           base::FeatureList::OVERRIDE_ENABLE_FEATURE)) {
     return true;
+  }
+
+  // The platform checks below gather Vulkan system info before consulting the
+  // feature so that ineligible devices never join a DefaultANGLEVulkan field
+  // trial. Gathering it loads the Vulkan loader and every installed ICD and
+  // creates an instance, which costs tens of milliseconds of GPU process
+  // startup. When nothing overrides the feature (no field trial, command line
+  // or flag), its state is the compile-time default and there is no trial
+  // population to protect, so answer directly.
+  if (feature_list &&
+      !feature_list->IsFeatureOverridden(features::kDefaultANGLEVulkan.name) &&
+      features::kDefaultANGLEVulkan.default_state ==
+          base::FEATURE_DISABLED_BY_DEFAULT) {
+    return false;
   }
 
 #if defined(MEMORY_SANITIZER)
@@ -374,9 +390,10 @@ bool IsDefaultANGLEVulkan() {
     return false;
   }
 
-  // Encountered bugs with older Imagination drivers.  New drivers seem fixed,
-  // but disabled for the sake of experiment for now. crbug.com/371512561
-  if (active_gpu.driverId == VK_DRIVER_ID_IMAGINATION_PROPRIETARY) {
+  // Encountered bugs with older Imagination drivers. crbug.com/371512561
+  if (active_gpu.driverId == VK_DRIVER_ID_IMAGINATION_PROPRIETARY &&
+      (active_gpu.detailedDriverVersion.major < 1 ||
+       active_gpu.detailedDriverVersion.minor < 662)) {
     return false;
   }
 
@@ -440,6 +457,7 @@ bool IsDefaultANGLEVulkan() {
 
   return base::FeatureList::IsEnabled(kDefaultANGLEVulkan);
 #endif  // !defined(MEMORY_SANITIZER)
+#endif  // defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
 }
 
 // Use waitable swap chain on Windows to reduce display latency.

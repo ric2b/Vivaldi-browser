@@ -372,6 +372,7 @@
 <translation id="5166345991950198590">Показать популярные</translation>
 <translation id="5191012692655103305">Получение данных...</translation>
 <translation id="5195305454041437917">Показывать X для удаления подсказок</translation>
+<translation id="5234764350956374838">Отклонить</translation>
 <translation id="5238642303473095117">Удалить данные</translation>
 <translation id="5245732982828228444">Ваши заметки будут здесь</translation>
 <translation id="5271549068863921519">Сохранить пароль</translation>
@@ -392,6 +393,7 @@
 <translation id="5486261815000869482">Подтвердите пароль</translation>
 <translation id="5493100027274177356">Текст оригинала <ph name="SOURCE_TEXT" /> и текст перевода <ph name="TRANSLATED_TEXT" /></translation>
 <translation id="5494016731375030300">Недавно закрытые вкладки</translation>
+<translation id="5513807280330619196">Калькулятор</translation>
 <translation id="5517833250460609673">Видео или музыка плохо воспроизводятся</translation>
 <translation id="5519187824830275200">Скрыть Добавить в...</translation>
 <translation id="5521914729572529753">Я беспокоюсь о приватности и защищённости данных</translation>
@@ -450,6 +452,7 @@
 <translation id="6224086034182508647">Опции отображения сайта</translation>
 <translation id="6253990869902066991">Неожиданно перезагружает страницы</translation>
 <translation id="6257488392933423163">В виде HTML</translation>
+<translation id="6266023433482799297">Вы просматриваете страницу в режиме чтения.</translation>
 <translation id="6275978505813092431">Вставить картинку</translation>
 <translation id="6329717714920146925">Веб-сайты (только новые)</translation>
 <translation id="6346549829676591152">Включить историю поиска</translation>
@@ -495,6 +498,7 @@
 <translation id="6875510405870945573">Выберите предпочтительный уровень блокировки.</translation>
 <translation id="6878199227380123461">Использовать панель</translation>
 <translation id="6887143077297974801">Ошибка запуска.</translation>
+<translation id="6895316675013246042">Получайте мгновенные результаты вычислений по мере ввода в адресную строку с помощью встроенного локального калькулятора.</translation>
 <translation id="6896758677409633944">Копировать</translation>
 <translation id="6898471994345402432">URL поиска по картинкам</translation>
 <translation id="691132463664340655">Тема браузера</translation>

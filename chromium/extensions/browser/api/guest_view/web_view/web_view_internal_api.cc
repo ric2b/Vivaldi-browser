@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "base/check_deref.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
@@ -27,6 +26,7 @@
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/stop_find_action.h"
+#include "content/public/common/url_constants.h"
 #include "extensions/browser/extension_api_frame_id_map.h"
 #include "extensions/browser/extensions_browser_client.h"
 #include "extensions/browser/guest_view/web_view/controlled_frame_embedder_url_fetcher.h"
@@ -59,10 +59,6 @@ namespace errors = extensions::manifest_errors;
 namespace web_view_internal = extensions::api::web_view_internal;
 
 namespace {
-
-// Kill switch for the fix for https://crbug.com/496016840
-// TODO(crbug.com/496016840): Remove in M151 or later.
-BASE_FEATURE(kWebviewScriptFileOriginCheck, base::FEATURE_ENABLED_BY_DEFAULT);
 
 constexpr std::string_view kCacheKey = "cache";
 constexpr std::string_view kCookiesKey = "cookies";
@@ -142,8 +138,7 @@ void ParseScriptFiles(const GURL& owner_base_url,
   if (items.files) {
     for (const std::string& relative : *items.files) {
       GURL url = owner_base_url.Resolve(relative);
-      if (!url::IsSameOriginWith(owner_base_url, url) &&
-          base::FeatureList::IsEnabled(kWebviewScriptFileOriginCheck)) {
+      if (!url::IsSameOriginWith(owner_base_url, url)) {
         continue;
       }
       if (extension) {
@@ -338,6 +333,9 @@ WebViewInternalCaptureVisibleRegionFunction::
 ExtensionFunction::ResponseAction
 WebViewInternalCaptureVisibleRegionFunction::Run() {
   using api::extension_types::ImageDetails;
+
+  EXTENSION_FUNCTION_VALIDATE(
+      !source_url().SchemeIs(content::kChromeUIUntrustedScheme));
 
   std::optional<web_view_internal::CaptureVisibleRegion::Params> params =
       web_view_internal::CaptureVisibleRegion::Params::Create(args());
@@ -569,8 +567,7 @@ bool WebViewInternalExecuteCodeFunction::LoadFileForEmbedder(
   GURL owner_base_url(guest->GetOwnerSiteURL().GetWithEmptyPath());
   GURL file_url(owner_base_url.Resolve(file_src));
 
-  if (!url::IsSameOriginWith(owner_base_url, file_url) &&
-      base::FeatureList::IsEnabled(kWebviewScriptFileOriginCheck)) {
+  if (!url::IsSameOriginWith(owner_base_url, file_url)) {
     return false;
   }
 
@@ -628,7 +625,19 @@ bool WebViewInternalExecuteCodeFunction::LoadFile(const std::string& file,
 WebViewInternalExecuteScriptFunction::WebViewInternalExecuteScriptFunction() {
 }
 
+ExtensionFunction::ResponseAction WebViewInternalExecuteScriptFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(
+      !source_url().SchemeIs(content::kChromeUIUntrustedScheme));
+  return WebViewInternalExecuteCodeFunction::Run();
+}
+
 WebViewInternalInsertCSSFunction::WebViewInternalInsertCSSFunction() {
+}
+
+ExtensionFunction::ResponseAction WebViewInternalInsertCSSFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(
+      !source_url().SchemeIs(content::kChromeUIUntrustedScheme));
+  return WebViewInternalExecuteCodeFunction::Run();
 }
 
 bool WebViewInternalInsertCSSFunction::ShouldInsertCSS() const {
@@ -645,6 +654,9 @@ WebViewInternalAddContentScriptsFunction::
 
 ExecuteCodeFunction::ResponseAction
 WebViewInternalAddContentScriptsFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(
+      !source_url().SchemeIs(content::kChromeUIUntrustedScheme));
+
   std::optional<web_view_internal::AddContentScripts::Params> params =
       web_view_internal::AddContentScripts::Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
@@ -865,6 +877,9 @@ void WebViewInternalFindFunction::ForwardResponse(base::DictValue results) {
 }
 
 ExtensionFunction::ResponseAction WebViewInternalFindFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(
+      !source_url().SchemeIs(content::kChromeUIUntrustedScheme));
+
   std::optional<web_view_internal::Find::Params> params =
       web_view_internal::Find::Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
@@ -932,6 +947,9 @@ WebViewInternalLoadDataWithBaseUrlFunction::
 
 ExtensionFunction::ResponseAction
 WebViewInternalLoadDataWithBaseUrlFunction::Run() {
+  EXTENSION_FUNCTION_VALIDATE(
+      !source_url().SchemeIs(content::kChromeUIUntrustedScheme));
+
   std::optional<web_view_internal::LoadDataWithBaseUrl::Params> params =
       web_view_internal::LoadDataWithBaseUrl::Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
@@ -1042,7 +1060,7 @@ ExtensionFunction::ResponseAction WebViewInternalSetPermissionFunction::Run() {
           params->request_id,
           action == WebViewPermissionHelper::ALLOW,
           user_input)) {
-    return RespondNow(WithArguments(*result));
+    return RespondNow(WithArguments(std::move(*result)));
   }
 
   WebViewPermissionHelper* web_view_permission_helper =

@@ -204,7 +204,7 @@ public abstract class BrowserServicesIntentDataProvider {
     /**
      * @return The session specified in the intent, or null.
      */
-    public @Nullable SessionHolder<?> getSession() {
+    public @Nullable SessionHolder getSession() {
         return null;
     }
 
@@ -875,6 +875,13 @@ public abstract class BrowserServicesIntentDataProvider {
     public void maybeAddAdditionalContentExtrasToOutboundIntent(
             Supplier<@Nullable Tab> tabProvider, Intent outboundIntent, int viewId) {}
 
+    /**
+     * @return Whether the CCT tab switcher is enabled.
+     */
+    public boolean isCctTabSwitcherEnabled() {
+        return false;
+    }
+
     /** Vivaldi OEM
      * Returns true if CCT can open in immersive fullscreen (cinema) mode.
      */
@@ -890,4 +897,5 @@ public abstract class BrowserServicesIntentDataProvider {
     public float getInitialZoomFactor() {
         return 0.0f;
     }
+    // End Vivaldi
 }

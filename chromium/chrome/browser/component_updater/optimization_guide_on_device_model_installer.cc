@@ -4,12 +4,14 @@
 
 #include "chrome/browser/component_updater/optimization_guide_on_device_model_installer.h"
 
-#include <cstdint>
+#include <stdint.h>
+
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/byte_size.h"
@@ -27,17 +29,18 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/system/sys_info.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "base/version.h"
 #include "build/branding_buildflags.h"
 #include "chrome/browser/browser_process.h"
+#include "components/component_updater/component_installer.h"
 #include "components/component_updater/component_updater_paths.h"
 #include "components/component_updater/component_updater_service.h"
 #include "components/crx_file/id_util.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_asset_manager.h"
-#include "components/optimization_guide/core/model_execution/on_device_model_component.h"
 #include "components/optimization_guide/core/optimization_guide_switches.h"
 #include "components/update_client/crx_update_item.h"
 #include "components/update_client/update_client.h"
@@ -46,17 +49,36 @@
 #include "crypto/sha2.h"
 
 namespace component_updater {
+
+// Helper class allowlisted as a friend of OnDemandUpdater to make the
+// OnDemandUpdate() call.
+class OnDeviceModelUpdater {
+ public:
+  static void OnDemandInstall(const std::string& id,
+                              OnDemandUpdater::Priority priority) {
+    g_browser_process->component_updater()->GetOnDemandUpdater().OnDemandUpdate(
+        id, priority, base::BindOnce([](update_client::Error error) {
+          if (error != update_client::Error::NONE &&
+              error != update_client::Error::UPDATE_IN_PROGRESS) {
+            VLOG(1) << "Failed to update on-device model component with error "
+                    << std::to_underlying(error);
+          }
+        }));
+  }
+};
+
 namespace {
 
+// This model asset predates Manifest and has a special install path.
 // Extension id is fklghjjljmnfjoepjmlobpekiapffcja.
-constexpr char kManifestName[] = "Optimization Guide On Device Model";
-constexpr base::FilePath::CharType kInstallationRelativePath[] =
+constexpr base::FilePath::CharType kLegacyBaseModelPath[] =
     FILE_PATH_LITERAL("OptGuideOnDeviceModel");
-constexpr uint8_t kPublicKeySHA256[32] = {
+constexpr uint8_t kLegacyBaseModelPublicKeySHA256[32] = {
     0x5a, 0xb6, 0x79, 0x9b, 0x9c, 0xd5, 0x9e, 0x4f, 0x9c, 0xbe, 0x1f,
     0x4a, 0x80, 0xf5, 0x52, 0x90, 0x74, 0xea, 0x87, 0x3a, 0xf9, 0x91,
     0x00, 0x26, 0x43, 0x86, 0x03, 0x36, 0xa6, 0x38, 0x86, 0x63};
-static_assert(std::size(kPublicKeySHA256) == crypto::kSHA256Length);
+static_assert(std::size(kLegacyBaseModelPublicKeySHA256) ==
+              crypto::kSHA256Length);
 
 // Extension id is ceofaddefefcbblgcgnibnonglccbfja.
 constexpr char kOptimizationGuideModelsManifestName[] =
@@ -104,6 +126,14 @@ bool GetPublicKeyHashFromHex(const std::string& public_key_hex,
   return public_key_hash->size() == 32;
 }
 
+std::string GenerateIdFromPublicKeyHex(const std::string& public_key_hex) {
+  std::vector<uint8_t> public_key_hash;
+  if (!GetPublicKeyHashFromHex(public_key_hex, &public_key_hash)) {
+    return std::string();
+  }
+  return crx_file::id_util::GenerateIdFromHash(public_key_hash);
+}
+
 base::FilePath GetComponentInstallDirectory() {
   base::FilePath local_install_path;
   base::PathService::Get(component_updater::DIR_COMPONENT_USER,
@@ -114,6 +144,14 @@ base::FilePath GetComponentInstallDirectory() {
 void GetComponentFreeDiskSpace(
     const base::FilePath& path,
     base::OnceCallback<void(std::optional<base::ByteSize>)> callback) {
+#if BUILDFLAG(CHROME_FOR_TESTING)
+  // In Chrome for Testing, the components we will use are explicitly specified
+  // in configuration and are already on disk. Reporting max free space here
+  // will suppress attempts to save space by uninstalling or preventing
+  // installation of model components.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(std::move(callback), base::ByteSize::Max()));
+#else
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(),
@@ -132,176 +170,17 @@ void GetComponentFreeDiskSpace(
           },
           path),
       std::move(callback));
+#endif
 }
 
-// Legacy Installer policy for the On-Device Base Model.
-class OptimizationGuideOnDeviceBaseModelInstallerPolicy final
-    : public OptimizationGuideOnDeviceModelInstallerPolicy {
- public:
-  // `state_manager` has the lifetime till all profiles are closed. It could
-  // slightly vary from lifetime of `this` which runs in separate task runner,
-  // and could get destroyed slightly later than `state_manager`.
-  explicit OptimizationGuideOnDeviceBaseModelInstallerPolicy(
-      base::WeakPtr<optimization_guide::OnDeviceModelComponentStateManager>
-          state_manager,
-      optimization_guide::OnDeviceModelRegistrationAttributes attributes)
-      : state_manager_(state_manager), attributes_(std::move(attributes)) {}
-  ~OptimizationGuideOnDeviceBaseModelInstallerPolicy() override = default;
-
-  void OnCustomUninstall() final {
-    content::GetUIThreadTaskRunner({})->PostTask(
-        FROM_HERE,
-        base::BindOnce(&optimization_guide::OnDeviceModelComponentStateManager::
-                           UninstallComplete,
-                       state_manager_));
-  }
-
-  bool VerifyInstallation(const base::DictValue& manifest,
-                          const base::FilePath& install_dir) const final {
-    return optimization_guide::OnDeviceModelComponentStateManager::
-        VerifyInstallation(install_dir, manifest);
-  }
-
-  void ComponentReady(const base::Version& version,
-                      const base::FilePath& install_dir,
-                      base::DictValue manifest) final {
-    if (state_manager_) {
-      state_manager_->SetReady(version, install_dir, manifest);
-    }
-  }
-
-  base::FilePath GetRelativeInstallDir() const override {
-    return base::FilePath(kInstallationRelativePath);
-  }
-
-  void GetHash(std::vector<uint8_t>* hash) const override {
-    hash->assign(std::begin(kPublicKeySHA256), std::end(kPublicKeySHA256));
-  }
-
-  std::string GetName() const override { return kManifestName; }
-  update_client::InstallerAttributes GetInstallerAttributes() const override {
-    using Hint = optimization_guide::proto::OnDeviceModelPerformanceHint;
-    return {
-        {"cpu_support", attributes_.supported_hints.contains(
-                            Hint::ON_DEVICE_MODEL_PERFORMANCE_HINT_CPU)
-                            ? "yes"
-                            : "no"},
-        {"highest_quality_support",
-         attributes_.supported_hints.contains(
-             Hint::ON_DEVICE_MODEL_PERFORMANCE_HINT_HIGHEST_QUALITY)
-             ? "yes"
-             : "no"},
-        {"fastest_inference_support",
-         attributes_.supported_hints.contains(
-             Hint::ON_DEVICE_MODEL_PERFORMANCE_HINT_FASTEST_INFERENCE)
-             ? "yes"
-             : "no"},
-    };
-  }
-
-  static const std::string GetOnDeviceModelExtensionId() {
-    return crx_file::id_util::GenerateIdFromHash(kPublicKeySHA256);
-  }
-
- private:
-  // The on-device state manager should be accessed in the UI thread.
-  base::WeakPtr<optimization_guide::OnDeviceModelComponentStateManager>
-      state_manager_;
-  const optimization_guide::OnDeviceModelRegistrationAttributes attributes_;
-};
-
-class OnDeviceModelComponentStateManagerDelegate final
-    : public optimization_guide::OnDeviceModelComponentStateManager::Delegate {
- public:
-  OnDeviceModelComponentStateManagerDelegate() = default;
-  ~OnDeviceModelComponentStateManagerDelegate() override = default;
-
-  base::FilePath GetInstallDirectory() override {
-    return GetComponentInstallDirectory();
-  }
-
-  void GetFreeDiskSpace(const base::FilePath& path,
-                        base::OnceCallback<void(std::optional<base::ByteSize>)>
-                            callback) override {
-#if BUILDFLAG(CHROME_FOR_TESTING)
-    // No need for free disk space check in CfT, so invoke the callback
-    // asynchronously so that large size on device components are updated after
-    // all other components.
-    content::GetUIThreadTaskRunner({})->PostTask(
-        FROM_HERE, base::BindOnce(std::move(callback), base::ByteSize::Max()));
-#else
-    GetComponentFreeDiskSpace(path, std::move(callback));
-#endif
-  }
-
-  void RegisterInstaller(
-      base::WeakPtr<optimization_guide::OnDeviceModelComponentStateManager>
-          state_manager,
-      optimization_guide::OnDeviceModelRegistrationAttributes attributes)
-      override {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-    if (!g_browser_process) {
-      return;
-    }
-    ComponentUpdateService* cus = g_browser_process->component_updater();
-    auto register_callback = base::BindOnce(
-        [](base::WeakPtr<optimization_guide::OnDeviceModelComponentStateManager>
-               state_manager,
-           ComponentUpdateService* cus, const std::string& extension_id) {
-          if (state_manager) {
-            state_manager->InstallerRegistered(
-                IsModelAlreadyInstalled(cus, extension_id));
-          }
-        },
-        state_manager, cus, GetComponentId());
-    base::MakeRefCounted<ComponentInstaller>(
-        CreateInstallerPolicy(state_manager, std::move(attributes)))
-        ->Register(cus, std::move(register_callback));
-  }
-
-  void Uninstall(
-      base::WeakPtr<optimization_guide::OnDeviceModelComponentStateManager>
-          state_manager) override {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-    base::MakeRefCounted<ComponentInstaller>(
-        CreateInstallerPolicy(
-            state_manager,
-            optimization_guide::OnDeviceModelRegistrationAttributes({})))
-        ->Uninstall();
-  }
-
-  void RequestUpdate(bool is_background) override {
-    OnDemandUpdater::Priority priority = OnDemandUpdater::Priority::FOREGROUND;
-    if (is_background) {
-      priority = OnDemandUpdater::Priority::BACKGROUND;
-    }
-    OptimizationGuideOnDeviceBaseModelInstallerPolicy::UpdateOnDemand(
-        GetComponentId(), priority);
-  }
-
-  std::string GetComponentId() override {
-    return OptimizationGuideOnDeviceBaseModelInstallerPolicy::
-        GetOnDeviceModelExtensionId();
-  }
-
- private:
-  std::unique_ptr<ComponentInstallerPolicy> CreateInstallerPolicy(
-      base::WeakPtr<optimization_guide::OnDeviceModelComponentStateManager>
-          state_manager,
-      optimization_guide::OnDeviceModelRegistrationAttributes attributes) {
-    return std::make_unique<OptimizationGuideOnDeviceBaseModelInstallerPolicy>(
-        state_manager, std::move(attributes));
-  }
-};
-
-// A generic component installer policy for Manifest Component.
-class ManifestComponentsInstallerPolicy final
-    : public OptimizationGuideOnDeviceModelInstallerPolicy {
+// A generic installer policy for components listed as Assets in the On-Device
+// Model Manifest.
+class ManifestAssetInstallerPolicy final : public ComponentInstallerPolicy {
  public:
   // `asset_manager` has the lifetime till all profiles are closed. It could
   // slightly vary from lifetime of `this` which runs in separate task runner,
   // and could get destroyed slightly later than `state_manager`.
-  ManifestComponentsInstallerPolicy(
+  ManifestAssetInstallerPolicy(
       std::string public_key_hex,
       std::string target_version,
       std::string component_name,
@@ -315,14 +194,43 @@ class ManifestComponentsInstallerPolicy final
     }
   }
 
-  ~ManifestComponentsInstallerPolicy() override = default;
+  ~ManifestAssetInstallerPolicy() override = default;
 
-  ManifestComponentsInstallerPolicy(const ManifestComponentsInstallerPolicy&) =
+  ManifestAssetInstallerPolicy(const ManifestAssetInstallerPolicy&) = delete;
+  ManifestAssetInstallerPolicy& operator=(const ManifestAssetInstallerPolicy&) =
       delete;
-  ManifestComponentsInstallerPolicy& operator=(
-      const ManifestComponentsInstallerPolicy&) = delete;
 
  private:
+  bool SupportsGroupPolicyEnabledComponentUpdates() const override {
+    // This component is not security critical.
+    return true;
+  }
+
+  bool RequiresNetworkEncryption() const override {
+    // TODO(crbug.com/562129749): Check whether RequiresNetworkEncryption is
+    // actually required for these components.
+    return true;
+  }
+
+  update_client::CrxInstaller::Result OnCustomInstall(
+      const base::DictValue& manifest,
+      const base::FilePath& install_dir) override {
+    return update_client::CrxInstaller::Result(
+        update_client::InstallError::NONE);
+  }
+
+  bool AllowCachedCopies() const override {
+    // Models use a lot of disk space, and typically don't delta compress well,
+    // so the disk space cost of keeping cached copies is too expensive.
+    return false;
+  }
+
+  bool AllowUpdatesOnMeteredConnections() const override {
+    // Model assets are large so we don't want to download them on metered
+    // connections.
+    return false;
+  }
+
   bool VerifyInstallation(const base::DictValue& manifest,
                           const base::FilePath& install_dir) const override {
     return optimization_guide::ManifestAssetManager::VerifyInstallation(
@@ -339,8 +247,9 @@ class ManifestComponentsInstallerPolicy final
 
   base::FilePath GetRelativeInstallDir() const override {
     // Temporary redirection to avoid re-downloading the legacy model again.
-    return std::ranges::equal(public_key_hash_, base::span(kPublicKeySHA256))
-               ? base::FilePath(kInstallationRelativePath)
+    return std::ranges::equal(public_key_hash_,
+                              base::span(kLegacyBaseModelPublicKeySHA256))
+               ? base::FilePath(kLegacyBaseModelPath)
                : base::FilePath(FILE_PATH_LITERAL("OptGuideManifestModel"))
                      .AppendASCII(public_key_hex_);
   }
@@ -374,20 +283,46 @@ class ManifestComponentsInstallerPolicy final
   base::WeakPtr<optimization_guide::ManifestAssetManager> asset_manager_;
 };
 
-// Installer policy for the manifest component itself.
-class ManifestMonitorInstallerPolicy final
-    : public OptimizationGuideOnDeviceModelInstallerPolicy {
+// Installer policy for the component that contains the model manifest config.
+class ManifestConfigInstallerPolicy final : public ComponentInstallerPolicy {
  public:
-  explicit ManifestMonitorInstallerPolicy(
+  explicit ManifestConfigInstallerPolicy(
       base::RepeatingCallback<void(base::FilePath)> on_ready_callback)
       : on_ready_callback_(std::move(on_ready_callback)) {}
 
-  ManifestMonitorInstallerPolicy(const ManifestMonitorInstallerPolicy&) =
-      delete;
-  ManifestMonitorInstallerPolicy& operator=(
-      const ManifestMonitorInstallerPolicy&) = delete;
+  ManifestConfigInstallerPolicy(const ManifestConfigInstallerPolicy&) = delete;
+  ManifestConfigInstallerPolicy& operator=(
+      const ManifestConfigInstallerPolicy&) = delete;
 
  private:
+  bool SupportsGroupPolicyEnabledComponentUpdates() const override {
+    // This component is not security critical.
+    return true;
+  }
+
+  bool RequiresNetworkEncryption() const override {
+    // The same manifest is delivered to all users.
+    return false;
+  }
+
+  update_client::CrxInstaller::Result OnCustomInstall(
+      const base::DictValue& manifest,
+      const base::FilePath& install_dir) override {
+    return update_client::CrxInstaller::Result(
+        update_client::InstallError::NONE);
+  }
+
+  bool AllowCachedCopies() const override {
+    // Manifest component is small, and should delta compress well.
+    return true;
+  }
+
+  bool AllowUpdatesOnMeteredConnections() const override {
+    // Disables updates on metered connections because we can't actually
+    // download the new models that a new manifest might specify.
+    return false;
+  }
+
   bool VerifyInstallation(const base::DictValue& manifest,
                           const base::FilePath& install_dir) const override {
     return base::PathExists(
@@ -399,8 +334,7 @@ class ManifestMonitorInstallerPolicy final
   }
 
   void GetHash(std::vector<uint8_t>* hash) const override {
-    hash->assign(std::begin(kManifestPublicKeySHA256),
-                 std::end(kManifestPublicKeySHA256));
+    hash->assign_range(kManifestPublicKeySHA256);
   }
 
   std::string GetName() const override {
@@ -458,24 +392,19 @@ class ManifestAssetManagerDelegateImpl final
     ComponentUpdateService* cus = g_browser_process->component_updater();
 
     auto installer = base::MakeRefCounted<ComponentInstaller>(
-        std::make_unique<ManifestComponentsInstallerPolicy>(
+        std::make_unique<ManifestAssetInstallerPolicy>(
             public_key_hex, target_version, component_name, manager));
 
     auto register_callback = base::BindOnce(
         [](base::WeakPtr<optimization_guide::ManifestAssetManager> manager,
            ComponentUpdateService* cus, const std::string& public_key_hex,
            const std::string& target_version) {
-          std::vector<uint8_t> public_key_hash;
-          std::string extension_id;
-          if (GetPublicKeyHashFromHex(public_key_hex, &public_key_hash)) {
-            extension_id =
-                crx_file::id_util::GenerateIdFromHash(public_key_hash);
-          }
-
           if (manager) {
             manager->InstallerRegistered(
                 public_key_hex, target_version,
-                IsModelAlreadyInstalled(cus, extension_id, target_version));
+                IsModelAlreadyInstalled(
+                    cus, GenerateIdFromPublicKeyHex(public_key_hex),
+                    target_version));
           }
         },
         manager, cus, public_key_hex, target_version);
@@ -488,8 +417,15 @@ class ManifestAssetManagerDelegateImpl final
                      manager) override {
     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
 
+    std::string crx_id = GenerateIdFromPublicKeyHex(public_key_hex);
+    if (!crx_id.empty() && g_browser_process &&
+        g_browser_process->component_updater() &&
+        g_browser_process->component_updater()->UnregisterComponent(crx_id)) {
+      return;
+    }
+
     base::MakeRefCounted<ComponentInstaller>(
-        std::make_unique<ManifestComponentsInstallerPolicy>(
+        std::make_unique<ManifestAssetInstallerPolicy>(
             public_key_hex, /*target_version=*/std::string(),
             /*component_name=*/std::string(), std::move(manager)))
         ->Uninstall();
@@ -501,17 +437,16 @@ class ManifestAssetManagerDelegateImpl final
     if (!g_browser_process) {
       return;
     }
-    std::vector<uint8_t> public_key_hash;
-    if (!GetPublicKeyHashFromHex(public_key_hex, &public_key_hash)) {
+    std::string crx_id = GenerateIdFromPublicKeyHex(public_key_hex);
+    if (crx_id.empty()) {
       LOG(ERROR) << "Invalid public key hex in RequestUpdate: ["
                  << public_key_hex << "]";
       return;
     }
 
-    OptimizationGuideOnDeviceModelInstallerPolicy::UpdateOnDemand(
-        crx_file::id_util::GenerateIdFromHash(public_key_hash),
-        is_background ? OnDemandUpdater::Priority::BACKGROUND
-                      : OnDemandUpdater::Priority::FOREGROUND);
+    OnDeviceModelUpdater::OnDemandInstall(
+        crx_id, is_background ? OnDemandUpdater::Priority::BACKGROUND
+                              : OnDemandUpdater::Priority::FOREGROUND);
   }
 
  private:
@@ -530,12 +465,12 @@ class ManifestAssetManagerDelegateImpl final
     }
 
     auto installer = base::MakeRefCounted<ComponentInstaller>(
-        std::make_unique<ManifestMonitorInstallerPolicy>(base::BindRepeating(
+        std::make_unique<ManifestConfigInstallerPolicy>(base::BindRepeating(
             &ManifestAssetManagerDelegateImpl::OnManifestReady,
             weak_ptr_factory_.GetWeakPtr())));
     installer->Register(
         cus, base::BindOnce([] {
-          OptimizationGuideOnDeviceModelInstallerPolicy::UpdateOnDemand(
+          OnDeviceModelUpdater::OnDemandInstall(
               crx_file::id_util::GenerateIdFromHash(kManifestPublicKeySHA256),
               OnDemandUpdater::Priority::FOREGROUND);
         }));
@@ -554,62 +489,6 @@ class ManifestAssetManagerDelegateImpl final
 };
 
 }  // namespace
-
-bool OptimizationGuideOnDeviceModelInstallerPolicy::
-    SupportsGroupPolicyEnabledComponentUpdates() const {
-  return true;
-}
-
-bool OptimizationGuideOnDeviceModelInstallerPolicy::RequiresNetworkEncryption()
-    const {
-  return true;
-}
-
-update_client::CrxInstaller::Result
-OptimizationGuideOnDeviceModelInstallerPolicy::OnCustomInstall(
-    const base::DictValue& manifest,
-    const base::FilePath& install_dir) {
-  return update_client::CrxInstaller::Result(update_client::InstallError::NONE);
-}
-
-bool OptimizationGuideOnDeviceModelInstallerPolicy::AllowCachedCopies() const {
-  return false;
-}
-
-bool OptimizationGuideOnDeviceModelInstallerPolicy::
-    AllowUpdatesOnMeteredConnections() const {
-  return false;
-}
-
-update_client::InstallerAttributes
-OptimizationGuideOnDeviceModelInstallerPolicy::GetInstallerAttributes() const {
-  return {};
-}
-
-// static
-void OptimizationGuideOnDeviceModelInstallerPolicy::UpdateOnDemand(
-    const std::string& id,
-    OnDemandUpdater::Priority priority) {
-  g_browser_process->component_updater()->GetOnDemandUpdater().OnDemandUpdate(
-      id, priority, base::BindOnce([](update_client::Error error) {
-        if (error != update_client::Error::NONE &&
-            error != update_client::Error::UPDATE_IN_PROGRESS) {
-          LOG(ERROR) << "Failed to update on-device model component with error "
-                     << static_cast<int>(error);
-        }
-      }));
-}
-
-std::unique_ptr<
-    optimization_guide::OnDeviceModelComponentStateManager::Delegate>
-CreateOptimizationGuideOnDeviceModelComponentDelegate() {
-  return std::make_unique<OnDeviceModelComponentStateManagerDelegate>();
-}
-
-std::string GetOptimizationGuideOnDeviceModelExtensionId() {
-  return OptimizationGuideOnDeviceBaseModelInstallerPolicy::
-      GetOnDeviceModelExtensionId();
-}
 
 std::unique_ptr<optimization_guide::ManifestAssetManager::Delegate>
 CreateManifestAssetManagerDelegate() {

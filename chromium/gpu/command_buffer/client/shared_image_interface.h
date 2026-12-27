@@ -219,11 +219,11 @@ class GPU_COMMAND_BUFFER_CLIENT_EXPORT SharedImageInterface
       base::UnsafeSharedMemoryRegion memory_region,
       base::OnceCallback<void(bool)> callback);
 
-  // Destroys the shared image, unregistering its mailbox, after |sync_token|
-  // has been released. After this call, the mailbox can't be used to reference
-  // the image any more, however if the image was imported into other APIs,
-  // those may keep a reference to the underlying data.
-  virtual void DestroySharedImage(const SyncToken& sync_token,
+  // Destroys the shared image, unregistering its mailbox, after all
+  // |sync_tokens| have been released. After this call, the mailbox can't be
+  // used to reference the image any more, however if the image was imported
+  // into other APIs, those may keep a reference to the underlying data.
+  virtual void DestroySharedImage(std::vector<SyncToken> sync_tokens,
                                   const Mailbox& mailbox) = 0;
 
   // Same behavior as the above, except that this version takes
@@ -298,7 +298,7 @@ class GPU_COMMAND_BUFFER_CLIENT_EXPORT SharedImageInterface
         gpu::SyncToken&>
   void VerifySyncTokens(Range&& sync_token_range, Proj proj = {}) {
     bool flush_required = false;
-    for (auto const& element : sync_token_range) {
+    for (auto& element : sync_token_range) {
       gpu::SyncToken& sync_token = proj(element);
       if (sync_token.verified_flush()) {
         continue;
@@ -325,6 +325,11 @@ class GPU_COMMAND_BUFFER_CLIENT_EXPORT SharedImageInterface
   // this interface on the service side. This is an async wait for all the
   // previous commands which will be sent to server on the next flush().
   virtual void WaitSyncToken(const gpu::SyncToken& sync_token) = 0;
+
+  // Asynchronously waits until all `sync_tokens` are signaled, then runs
+  // `callback` on the calling thread.
+  virtual void SignalSyncToken(std::vector<SyncToken> sync_tokens,
+                               base::OnceClosure callback);
 
   // Informs that existing |mailbox| with the specified metadata can be passed
   // to DestroySharedImage().

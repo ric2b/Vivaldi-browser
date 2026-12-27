@@ -15,6 +15,7 @@
 #include <wrl/client.h>
 
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -24,12 +25,11 @@
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
-#include "base/metrics/user_metrics.h"
-#include "base/metrics/user_metrics_action.h"
 #include "base/notreached.h"
 #include "base/path_service.h"
 #include "base/strings/strcat.h"
@@ -41,6 +41,7 @@
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/win/com_init_util.h"
 #include "base/win/registry.h"
 #include "base/win/scoped_co_mem.h"
 #include "base/win/scoped_propvariant.h"
@@ -51,7 +52,6 @@
 #include "chrome/browser/shortcuts/platform_util_win.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chrome/browser/win/registry_watcher.h"
-#include "chrome/browser/win/settings_app_monitor.h"
 #include "chrome/browser/win/util_win_service.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_paths_internal.h"
@@ -59,6 +59,7 @@
 #include "chrome/install_static/install_util.h"
 #include "chrome/installer/util/install_util.h"
 #include "chrome/installer/util/shell_util.h"
+#include "chrome/installer/util/taskbar_util.h"
 #include "chrome/services/util_win/public/mojom/util_win.mojom.h"
 #include "components/variations/variations_associated_data.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -246,88 +247,11 @@ DefaultWebClientState GetDefaultWebClientStateFromShellUtilDefaultState(
   NOTREACHED();
 }
 
-// A recorder of user actions in the Windows Settings app.
-class DefaultBrowserActionRecorder : public SettingsAppMonitor::Delegate {
- public:
-  // Creates the recorder and the monitor that drives it. |continuation| will be
-  // run once the monitor's initialization completes (regardless of success or
-  // failure).
-  explicit DefaultBrowserActionRecorder(base::OnceClosure continuation)
-      : continuation_(std::move(continuation)), settings_app_monitor_(this) {}
-
-  DefaultBrowserActionRecorder(const DefaultBrowserActionRecorder&) = delete;
-  DefaultBrowserActionRecorder& operator=(const DefaultBrowserActionRecorder&) =
-      delete;
-
- private:
-  // win::SettingsAppMonitor::Delegate:
-  void OnInitialized(HRESULT result) override {
-    // UMA indicates that this succeeds > 99.98% of the time.
-    if (SUCCEEDED(result)) {
-      base::RecordAction(
-          base::UserMetricsAction("SettingsAppMonitor.Initialized"));
-    }
-    std::move(continuation_).Run();
-  }
-
-  void OnAppFocused() override {
-    base::RecordAction(
-        base::UserMetricsAction("SettingsAppMonitor.AppFocused"));
-  }
-
-  void OnChooserInvoked() override {
-    base::RecordAction(
-        base::UserMetricsAction("SettingsAppMonitor.ChooserInvoked"));
-  }
-
-  void OnBrowserChosen(const std::wstring& browser_name) override {
-    if (browser_name == InstallUtil::GetDisplayName()) {
-      base::RecordAction(
-          base::UserMetricsAction("SettingsAppMonitor.ChromeBrowserChosen"));
-    } else {
-      base::RecordAction(
-          base::UserMetricsAction("SettingsAppMonitor.OtherBrowserChosen"));
-    }
-  }
-
-  void OnPromoFocused() override {
-    base::RecordAction(
-        base::UserMetricsAction("SettingsAppMonitor.PromoFocused"));
-  }
-
-  void OnPromoChoiceMade(bool accept_promo) override {
-    if (accept_promo) {
-      base::RecordAction(
-          base::UserMetricsAction("SettingsAppMonitor.CheckItOut"));
-    } else {
-      base::RecordAction(
-          base::UserMetricsAction("SettingsAppMonitor.SwitchAnyway"));
-    }
-  }
-
-  // A closure to be run once initialization completes.
-  base::OnceClosure continuation_;
-
-  // Monitors user interaction with the Windows Settings app for the sake of
-  // reporting user actions.
-  SettingsAppMonitor settings_app_monitor_;
-};
-
-// A function bound up in a callback with a DefaultBrowserActionRecorder and
-// a closure to keep the former alive until the time comes to run the latter.
-void OnSettingsAppFinished(
-    std::unique_ptr<DefaultBrowserActionRecorder> recorder,
-    base::OnceClosure on_finished_callback) {
-  recorder.reset();
-  std::move(on_finished_callback).Run();
-}
-
 // There is no way to make sure the user is done with the system settings, but a
-// signal that the interaction is finished is needed for UMA. A timer of 2
-// minutes is used as a substitute. The registry keys for the scheme
-// association with an app are also monitored to signal the end of the
-// interaction early when it is clear that the user made a choice (e.g. http
-// and https for default browser).
+// signal that the interaction is finished is needed. A timer of 2 minutes is
+// used as a substitute. The registry keys for the scheme association with an
+// app are also monitored to signal the end of the interaction early when it is
+// clear that the user made a choice (e.g. http and https for default browser).
 //
 // This helper class manages both the timer and the registry watchers and makes
 // sure the callback for the end of the settings interaction is only run once.
@@ -377,12 +301,7 @@ class OpenSystemSettingsHelper {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     // Make sure all the registry watchers have fired.
     if (--registry_watcher_count_ == 0) {
-      // Give the ui automation events time to get processed, before finishing
-      // the system settings interaction.
-      timer_.Start(
-          FROM_HERE, base::Seconds(5),
-          base::BindOnce(&OpenSystemSettingsHelper::ConcludeInteraction,
-                         weak_ptr_factory_.GetWeakPtr()));
+      ConcludeInteraction();
     }
   }
 
@@ -668,6 +587,56 @@ std::wstring GetHttpSchemeUserChoiceProgId() {
   return prog_id.get();
 }
 
+// Checks if any shortcut in `directory` points to `chrome_exe` and is confirmed
+// pinned by IPinnedList3. Returns true immediately if a pinned shortcut is
+// found. Sets `had_com_error` to true if any IPinnedList3 query fails.
+bool CheckShortcutDirectoryForPin(const base::FilePath& directory,
+                                  const base::FilePath& chrome_exe,
+                                  bool& had_com_error) {
+  CHECK(!directory.empty());
+
+  base::FileEnumerator shortcuts_enum(directory, /*recursive=*/false,
+                                      base::FileEnumerator::FILES,
+                                      FILE_PATH_LITERAL("*.lnk"));
+  base::FilePath target_path;
+  for (base::FilePath shortcut = shortcuts_enum.Next(); !shortcut.empty();
+       shortcut = shortcuts_enum.Next()) {
+    if (base::win::ResolveShortcut(shortcut, &target_path, nullptr) &&
+        base::FilePath::CompareEqualIgnoreCase(chrome_exe.value(),
+                                               target_path.value())) {
+      std::optional<bool> pinned = IsShortcutPinnedToTaskbar(shortcut);
+      if (!pinned.has_value()) {
+        had_com_error = true;
+      } else if (*pinned) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+// Checks subdirectories under `implicit_apps_path` for pinned Chrome shortcuts.
+// Sets `had_com_error` to true if any IPinnedList3 query fails.
+bool CheckImplicitAppShortcutsForPin(const base::FilePath& implicit_apps_path,
+                                     const base::FilePath& chrome_exe,
+                                     bool& had_com_error) {
+  CHECK(!implicit_apps_path.empty());
+
+  base::FileEnumerator directory_enum(implicit_apps_path, /*recursive=*/false,
+                                      base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath sub_dir = directory_enum.Next(); !sub_dir.empty();
+       sub_dir = directory_enum.Next()) {
+    if (CheckShortcutDirectoryForPin(sub_dir, chrome_exe, had_com_error)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+
+
 }  // namespace
 
 bool SetAsDefaultBrowser() {
@@ -763,20 +732,11 @@ void SetAsDefaultBrowserUsingSystemSettings(
     NOTREACHED() << "Error getting app exe path";
   }
 
-  // Create an action recorder that will open the settings app once it has
-  // initialized.
-  std::unique_ptr<DefaultBrowserActionRecorder> recorder =
-          std::make_unique<DefaultBrowserActionRecorder>(base::BindOnce(
-          base::IgnoreResult(&ShellUtil::ShowMakeChromeDefaultSystemUI),
-          chrome_exe));
-
-  // The helper manages its own lifetime. Bind the action recorder
-  // into the finished callback to keep it alive throughout the
-  // interaction.
+  // The helper manages its own lifetime.
   static constexpr std::wstring_view kSchemes[] = {L"http", L"https"};
-  OpenSystemSettingsHelper::Begin(
-      kSchemes, base::BindOnce(&OnSettingsAppFinished, std::move(recorder),
-                               std::move(on_finished_callback)));
+  OpenSystemSettingsHelper::Begin(kSchemes, std::move(on_finished_callback));
+
+  ShellUtil::ShowMakeChromeDefaultSystemUI(chrome_exe);
 }
 
 void SetAsDefaultClientForSchemeUsingSystemSettings(
@@ -877,6 +837,39 @@ void MigrateTaskbarPinsCallback(const base::FilePath& taskbar_path,
 
 void GetIsPinnedToTaskbarState(IsPinnedToTaskbarCallback result_callback) {
   IsPinnedToTaskbarHelper::GetState(std::move(result_callback));
+}
+
+IsPinnedToTaskbarResult GetIsPinnedToTaskbar3State() {
+  base::win::AssertComApartmentType(base::win::ComApartmentType::STA);
+
+  const base::FilePath chrome_exe =
+      base::PathService::CheckedGet(base::FILE_EXE);
+
+  bool had_com_error = false;
+  base::FilePath taskbar_path;
+  const bool got_taskbar =
+      base::PathService::Get(base::DIR_TASKBAR_PINS, &taskbar_path) &&
+      !taskbar_path.empty();
+  if (got_taskbar &&
+      CheckShortcutDirectoryForPin(taskbar_path, chrome_exe, had_com_error)) {
+    return IsPinnedToTaskbarResult::kPinned;
+  }
+
+  base::FilePath implicit_apps_path;
+  const bool got_implicit =
+      base::PathService::Get(base::DIR_IMPLICIT_APP_SHORTCUTS,
+                             &implicit_apps_path) &&
+      !implicit_apps_path.empty();
+  if (got_implicit && CheckImplicitAppShortcutsForPin(
+                          implicit_apps_path, chrome_exe, had_com_error)) {
+    return IsPinnedToTaskbarResult::kPinned;
+  }
+
+  if ((!got_taskbar && !got_implicit) || had_com_error) {
+    return IsPinnedToTaskbarResult::kFailure;
+  }
+
+  return IsPinnedToTaskbarResult::kNotPinned;
 }
 
 int MigrateShortcutsInPathInternal(const base::FilePath& chrome_exe,

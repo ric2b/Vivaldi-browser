@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="pt-PT">
-<translation id="1035560095760914532">Coloque o Chrome na área inferior para aceder ao mesmo em qualquer altura</translation>
 <translation id="1076643793026027628">O Chrome abre automaticamente links de Navegação anónima do YouTube na Navegação anónima.</translation>
 <translation id="1081114897601629648">As seguintes palavras-passe não foram importadas para o Gestor de Palavras-passe da Google porque não correspondem aos requisitos.</translation>
 <translation id="1086486568852410168">Pesquisar com o Google Lens</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Do Chrome</translation>
 <translation id="124228879633599436">O Chrome está desatualizado. Atualize-o para manter a sua segurança.</translation>
 <translation id="1258531953614971819">Dica do Chrome: mova o Chrome para o ecrã principal</translation>
+<translation id="1333577334443425318">Defina o Chrome como a predefinição para deixar de copiar links de outras apps.</translation>
 <translation id="1333745675627230582">Jogar Chrome Dino</translation>
 <translation id="1343830902827845050">Inicie sessão no Chrome</translation>
 <translation id="1352919863522755794">O Gestor de Palavras-passe da Google não conseguiu verificar as suas palavras-passe. Experimente verificar a sua ligação à Internet.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Defina o Chrome como a predefinição para sincronizar os separadores, as palavras-chave e as informações de pagamento em todos os seus dispositivos</translation>
 <translation id="1504372625950710826">O Chrome não conseguiu verificar se existem atualizações. Experimente verificar a sua ligação à Internet.</translation>
 <translation id="1516692594929310090">Abre a grelha de separadores do Chrome.</translation>
-<translation id="152319127067424683">Aceda ao Chrome mais rapidamente a partir da Dock do iPhone.</translation>
 <translation id="1526327845902180576">Quando a opção está ativada:
 <ph name="BEGIN_INDENT" /> • Ajude a melhorar o Chrome para as pessoas que o usam de forma semelhante à sua.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Aspetos a considerar:
 <translation id="1554731936187952550">Tem a segurança mais avançada do Chrome contra Websites prejudiciais</translation>
 <translation id="155816064895200734">Definir o Chrome como o navegador predefinido</translation>
 <translation id="1580570086594302477">Abre um novo separador de navegação anónima do Chrome.</translation>
+<translation id="1605168141396675642">Evite o trabalho de copiar. Abra links diretamente no Chrome.</translation>
 <translation id="1646463005043273333">Abre a definição do Chrome para definir o Chrome como o navegador predefinido.</translation>
+<translation id="1665695109862533986">Defina o Chrome como o seu navegador predefinido para abrir links com um toque</translation>
+<translation id="1668930590094369898">Usar o Chrome como predefinição</translation>
 <translation id="1670609221633730681">Sugestão do Chrome: escolha a posição da barra de endereço</translation>
 <translation id="1683863426423719967">Para receber lembretes de separadores do Chrome, ative as notificações nas definições do iOS.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Guarde as suas palavras-passe no Chrome</translation>
 <translation id="1790080846677398234">Adiciona os URLs introduzidos aos marcadores no Chrome.</translation>
 <translation id="1799920918471566157">Sugestões do Chrome</translation>
+<translation id="1802420021606590788">O Chrome processa os títulos e os URLs das páginas num espaço privado na nuvem</translation>
 <translation id="1830634592642484976">Esta morada está atualmente guardada no Chrome. Para a usar nos produtos da rede Google, guarde-a na sua Conta Google <ph name="USER_EMAIL" />.</translation>
 <translation id="1891812034154776216">Oculte os separadores de navegação anónima abertos quando sai do Chrome</translation>
 <translation id="1894434821386148799">Pode encontrar as definições do Chrome e muito mais aqui</translation>
@@ -56,6 +59,7 @@ Aspetos a considerar:
 <translation id="1973910962341002002">Nas definições de "<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />", ative a opção "Chrome"</translation>
 <translation id="1984705450038014246">Sincronizar dados do Chrome</translation>
 <translation id="1987779152850321833">Conclua as ações sugeridas abaixo para tirar o máximo partido do Chrome.</translation>
+<translation id="2049569996960148258">Ocultar Usar o Chrome como predefinição</translation>
 <translation id="2055826352861631739">Use o Chrome para iPad por predefinição</translation>
 <translation id="2056123005618757196">Faça mais com um Google Chrome simples, seguro e mais rápido do que nunca.</translation>
 <translation id="2120238739383482109">Abre os marcadores do Chrome.</translation>
@@ -64,7 +68,6 @@ Aspetos a considerar:
 <translation id="2212318912894837281">Introduza a frase de acesso para guardar esta palavra-passe e obter os dados do Chrome em todos os seus dispositivos</translation>
 <translation id="2213327331203157297">Para desativar o modo de bloqueio no Chrome, desative-o no seu iPhone.</translation>
 <translation id="2242467532204595597">Use o Chrome sempre que tocar em links de mensagens, documentos e outras apps.</translation>
-<translation id="2256384876478573507">Abra o Chrome mais rapidamente quando estiver a postos para navegar no seu iPhone.</translation>
 <translation id="2270691132923135296">Conheça as noções básicas do Chrome para começar</translation>
 <translation id="2311240109311056604">Abre o jogo Chrome Dino.</translation>
 <translation id="2339201583852607431">A palavra-passe será guardada na sua Conta Google (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Aspetos a considerar:
 <translation id="2423077901494354337">Agora, vai tirar o máximo partido do Chrome no seu dispositivo.</translation>
 <translation id="2427791862912929107">O Chrome inclui funcionalidades que ajudam a gerir os seus dados de Internet e a velocidade com que as páginas Web são carregadas.
 <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" />.</translation>
+<translation id="2450221499140985490">Abra links de mensagens e documentos diretamente no Chrome.</translation>
+<translation id="2459400997522001951">Conclua tarefas rápidas e descubra formas de tirar o máximo partido do Chrome:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Isto acontece quando o Chrome não é usado durante {THRESHOLD} minuto. Estas informações podem incluir o histórico e o preenchimento automático.}other{Isto acontece quando o Chrome não é usado durante {THRESHOLD} minutos. Estas informações podem incluir o histórico e o preenchimento automático.}}</translation>
-<translation id="2531823184391665648">Abra o Chrome mais rapidamente quando estiver a postos para navegar no seu iPad.</translation>
 <translation id="2561231791489583059">Use o Chrome como o navegador predefinido para estar protegido contra sites perigosos e manter as suas palavras-passe protegidas</translation>
 <translation id="2574249610672786438">Para ver os seus separadores onde quer que esteja a utilizar o Chrome, inicie sessão em todos os seus dispositivos.</translation>
 <translation id="2576431527583832481">O Chrome ficou ainda melhor! Está disponível uma nova versão.</translation>
@@ -89,7 +93,6 @@ Aspetos a considerar:
 <translation id="288992067439702510">Atingiu o limite de <ph name="LIMIT" /> marcadores do Google Chrome, por isso, alguns dos seus marcadores ainda não foram guardados na sua Conta Google.
 
 Não é possível guardar novos marcadores na sua conta até eliminar alguns. Se terminar sessão agora, os marcadores não guardados são eliminados.</translation>
-<translation id="2901621928549457170">Abra o Chrome instantaneamente quando estiver no seu iPad</translation>
 <translation id="2922914028977213693">Toque aqui para tirar o máximo partido do Chrome no seu iPad.</translation>
 <translation id="292371311537977079">Definições do Chrome</translation>
 <translation id="2923827943290349720">Bloquear os separadores de navegação anónima quando fecha o Chrome</translation>
@@ -107,10 +110,10 @@ Não é possível guardar novos marcadores na sua conta até eliminar alguns. Se
 <translation id="3140589780564632473">Pesquise imagens no Chrome</translation>
 <translation id="314782365035065913">Aceda ao Chrome mais rapidamente a partir da dock do ecrã principal</translation>
 <translation id="3167189358072330585">A sua conta não funciona no Google Chrome. Contacte o gestor do domínio ou utilize uma Conta Google normal para iniciar sessão.</translation>
-<translation id="320747600144551583">Dica do Chrome: a Navegação segura melhorada vai salvar o seu dia</translation>
 <translation id="322254490661677575">Para usar e guardar dados do Chrome na sua Conta Google, introduza a frase de acesso.</translation>
 <translation id="3303503998967553377">Use as ações do Chrome no iOS</translation>
 <translation id="3348862487678490430">Adicione o item da Lista de leitura ao Chrome</translation>
+<translation id="3350281376951945723">Abra links mais rapidamente escolhendo o Chromium como predefinição</translation>
 <translation id="3357827134511189025">Inicie sessão com as suas palavras-passe e chaves de acesso guardadas a partir de qualquer app com o Chrome para o preenchimento automático</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Isto acontece quando o Chrome não é usado durante {THRESHOLD} minuto}other{Isto acontece quando o Chrome não é usado durante {THRESHOLD} minutos}}</translation>
 <translation id="3367797402528056312">Conclua a configuração do Chrome</translation>
@@ -131,26 +134,29 @@ Não é possível guardar novos marcadores na sua conta até eliminar alguns. Se
 <translation id="3827545470516145620">Vai obter a proteção de segurança padrão neste dispositivo</translation>
 <translation id="384394811301901750">O Google Chrome não pode utilizar a câmara neste momento</translation>
 <translation id="3863841106411295595">Adiciona os URLs introduzidos à sua Lista de leitura no Chrome.</translation>
+<translation id="3878515067127964393">Evite copiar. Defina o Chrome como o navegador predefinido do iOS.</translation>
 <translation id="3901001113120561395">Tire o máximo partido do Chrome.</translation>
 <translation id="3913386780052199712">Sessão iniciada no Chrome</translation>
+<translation id="3913747277937572860">Defina o Chrome como o navegador predefinido e abra conteúdo da Web automaticamente.</translation>
 <translation id="3984746313391923992">A sua entidade requer que se mantenha sem sessão iniciada no Chrome.</translation>
 <translation id="3988789688219830639">O Google Chrome não tem acesso aos seus vídeos ou fotos. Ative o acesso nas Definições do iOS &gt; Privacidade &gt; Fotos.</translation>
 <translation id="4064699917955374540">Para usar e guardar dados do Chrome na sua Conta Google, valide a sua identidade.</translation>
+<translation id="4093789416346364876">Predefina o Chrome para obter estatísticas do Gemini onde quer que navegue</translation>
 <translation id="411154422556990518">Mantenha-se a par das atualizações de acompanhamento de preço e das dicas do Chrome.</translation>
-<translation id="4167555379306984168">Veja as novidades do Chrome</translation>
 <translation id="417201473131094001">Opção não suportada no Chrome Canary.</translation>
 <translation id="424864128008805179">Quer terminar sessão no Chrome?</translation>
+<translation id="4314240881330431451">Pode usar o Google Lens no Chrome para pesquisar tudo o que vê</translation>
 <translation id="4409545895715116037">As seguintes chaves de acesso não foram importadas para o Gestor de Palavras-passe da Google porque não correspondem aos requisitos.</translation>
 <translation id="4430797724889237570">Abra links do Gmail, do Maps, do YouTube e de outras apps no Chrome</translation>
 <translation id="447252321002412580">Ajudar a melhorar as funcionalidades e o desempenho do Chrome</translation>
 <translation id="4523886039239821078">Alguns suplementos provocam falhas no sistema do Chrome. Desinstale:</translation>
 <translation id="4568024439284012497">Aceda ao Chrome mais rapidamente a partir do ecrã principal do iPhone.</translation>
 <translation id="4574806550936185355">Ative a opção "Bloquear separadores de navegação anónima quando fecha o Chrome"</translation>
+<translation id="457825396414281646">Defina o Chrome como o seu navegador predefinido para abrir links com um toque</translation>
 <translation id="4633328489441962921">O Chrome não consegue verificar se existem atualizações.</translation>
 <translation id="4636900170638246267">Inicie sessão neste site e no Chrome.</translation>
 <translation id="4647910807533196601">Abra o separador mais recente no Chrome.</translation>
 <translation id="4693084815234024320">Está na Navegação anónima do Chrome</translation>
-<translation id="4708857722625759026">Aceda ao Chrome mais rapidamente a partir da Dock do iPad.</translation>
 <translation id="4713740144985377441">Volte ao Chrome para carregar o ficheiro</translation>
 <translation id="4724297637870447613">Use o Chrome em todas as plataformas</translation>
 <translation id="4738647308035481133">Página do Google Chrome</translation>
@@ -164,17 +170,15 @@ Não é possível guardar novos marcadores na sua conta até eliminar alguns. Se
 <translation id="4903674399067644695">Este cartão mostra sugestões sobre como tirar o máximo partido do Chrome.</translation>
 <translation id="49200511069271369">A sua organização, <ph name="DOMAIN" />, gere a conta na qual está a iniciar sessão e a forma como o Chrome pode ser usado. O seu administrador pode configurar ou restringir determinadas funcionalidades.</translation>
 <translation id="4925322001044117929">Use o Chrome no iPad por predefinição</translation>
-<translation id="4934496192263958600">Inicie sessão no Chrome para aceder ao seu conteúdo</translation>
 <translation id="496747131578053942">Dica do Chrome: pesquise o que vê com o Google Lens</translation>
 <translation id="498985224078955265">Para enviar este separador para outro dispositivo, inicie sessão no Chrome em ambos os dispositivos.</translation>
 <translation id="5030102366287574140">O Chrome pode ajudar a proteger contra violações de dados, Websites inseguros e muito mais.</translation>
 <translation id="5109169629909011627">Veja os marcadores do Chrome</translation>
 <translation id="5112925986883715005">Veja a Lista de leitura do Chrome</translation>
+<translation id="5116239826668864748">Pode usar o Chrome sempre que tocar em links de mensagens, documentos e outras apps</translation>
 <translation id="5119391094379141756">Selecione o Chrome</translation>
 <translation id="5123188916260706415">Pesquise com a voz no Chrome</translation>
 <translation id="5162467219239570114">O Chrome está desatualizado. Se não estiverem disponíveis atualizações na <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" />, é possível que o seu dispositivo já não suporte novas versões do Chrome.</translation>
-<translation id="5172049865623113551">Abra o Chrome instantaneamente quando estiver no seu iPhone</translation>
-<translation id="5179095426828744632">Aceda ao Chrome mais rapidamente a partir da dock</translation>
 <translation id="5184329579814168207">Abrir no Chrome</translation>
 <translation id="5190139289262548459">A sua organização, <ph name="DOMAIN" />, gere a conta na qual tem sessão iniciada e como o Chrome é usado.</translation>
 <translation id="5209238444239954363">O Chrome não conseguiu verificar se existem atualizações. Tente mais tarde.</translation>
@@ -238,10 +242,10 @@ Experimente aguardar alguns minutos antes de mudar de conta. Se mudar de conta a
 <translation id="6484712497741564393">Com sessão iniciada como <ph name="EMAIL" />.
 
 Os seus dados estão encriptados com a sua frase de acesso. Introduza-a para usar e guardar os dados do Chrome na sua Conta Google.</translation>
-<translation id="6511034852811155835">Leve o Chrome consigo</translation>
 <translation id="6533470733797826516">Inicie sessão mais rapidamente com o preenchimento automático do Chrome</translation>
 <translation id="6536544321553662809">Defina o Chrome como o seu navegador predefinido para partilhar e abrir links facilmente</translation>
 <translation id="6545449117344801102">O Chrome deteta moradas e usa o Google Maps para lhe dar direções e informações locais.</translation>
+<translation id="660537754475262202">Defina o Chrome como o seu navegador predefinido para abrir links instantaneamente aqui.</translation>
 <translation id="6611692150236062461">Para ter facilmente as suas palavras-passe guardadas noutras apps, escolha o Chrome para o preenchimento automático.</translation>
 <translation id="6636941099779251629">A sua organização requer que inicie sessão para usar o Chrome. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">Envia uma parte oculta do URL para a Google através de um servidor de privacidade que oculta o seu endereço IP. Se um site tentar roubar a sua palavra-passe, ou quando transferir um ficheiro prejudicial, o Chrome também pode enviar URLs, incluindo bits de conteúdo das páginas, para a Google</translation>
@@ -249,7 +253,6 @@ Os seus dados estão encriptados com a sua frase de acesso. Introduza-a para usa
 <translation id="6684809838922667136">Melhore o Chrome</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Isto acontece quando o Chrome não é usado durante {THRESHOLD} minuto. Os dados guardados apenas neste dispositivo enquanto tinha sessão iniciada vão ser eliminados. Isto pode incluir o histórico e as palavras-passe.}other{Isto acontece quando o Chrome não é usado durante {THRESHOLD} minutos. Os dados guardados apenas neste dispositivo enquanto tinha sessão iniciada vão ser eliminados. Isto pode incluir o histórico e as palavras-passe.}}</translation>
 <translation id="6709398533399187136">A sua palavra-passe foi exposta numa violação de dados. O Gestor de palavras-passe da Google recomenda que a altere agora.</translation>
-<translation id="6718973358446066955">A configuração do Chrome está quase concluída!</translation>
 <translation id="6820553595690137150">A encriptação da frase de acesso não inclui métodos de pagamento nem moradas.
 
 Para alterar esta definição, <ph name="BEGIN_LINK" />elimine os dados do Chrome na sua conta<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Para alterar esta definição, <ph name="BEGIN_LINK" />elimine os dados do Chrom
 Para ver mais definições que usam dados para melhorar a sua experiência do Chrome, aceda aos <ph name="BEGIN_LINK" />serviços Google<ph name="END_LINK" />.</translation>
 <translation id="6922332667202044570">Elimine os dados de navegação no Chrome.</translation>
 <translation id="6924922227983877439">Abra links no Chrome por predefinição</translation>
+<translation id="6926395711547387358">Definir o Chrome como predefinição</translation>
 <translation id="6975725306479268850">Escolha o Chrome para o preenchimento automático</translation>
-<translation id="7001031184470316752">Mova o Chrome para a Dock</translation>
 <translation id="7038674195294813388">Abra as definições de Apps predefinidas no iOS, toque em "App do navegador" e selecione o Chrome.</translation>
 <translation id="7056826488869329999">Abre e executa a verificação de segurança no Chrome.</translation>
 <translation id="7061455974939528301">Prima sem soltar o ícone do Chrome e clique em "Editar ecrã principal"</translation>
 <translation id="7095110968493193530">Para o Gestor de Palavras-passe da Google da conta <ph name="EMAIL" /></translation>
 <translation id="7124339256045485976">Mantenha o Chrome atualizado.</translation>
+<translation id="7135936755418321901">Para partilhar a sua localização com Websites, toque em Definições para permitir que o Chrome use a sua localização.</translation>
 <translation id="7145599899567697473">Guarde e preencha automaticamente palavras-passe no Chrome</translation>
 <translation id="7161390184744336561">O Google Chrome está desatualizado.</translation>
 <translation id="7165736900384873061">Começar a utilizar o leitor de QR do Google Chrome</translation>
@@ -277,9 +281,11 @@ Para ver mais definições que usam dados para melhorar a sua experiência do Ch
 <translation id="722167379782941918">O Chrome recomenda a Proteção melhorada</translation>
 <translation id="723787869754590019">Use o Chrome para o preenchimento automático</translation>
 <translation id="7261678641327190792">O Chrome não consegue verificar as suas palavras-passe.</translation>
+<translation id="7272091023280308138">Da próxima vez, abra os links diretamente no Chrome sem copiar os URLs primeiro.</translation>
 <translation id="7272930098487145294">Para guardar imagens, toque em Definições para permitir que o Chrome as adicione às suas fotos.</translation>
 <translation id="7275945473750112644">A sua conta é gerida pelo domínio <ph name="HOSTED_DOMAIN" />, pelo que os seus dados do Chrome serão limpos deste dispositivo</translation>
 <translation id="7284245284340063465">Se se esquecer da frase de acesso ou quiser alterar esta definição, <ph name="BEGIN_LINK" />elimine os dados do Chrome na sua conta<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Se selecionar ou ignorar uma sugestão, o Chrome adapta-se para ajudar a mostrar-lhe sugestões mais relevantes no futuro.</translation>
 <translation id="7296102444587051536">Chrome para iOS</translation>
 <translation id="7299681342915173313">Agora, pode usar o Chrome sempre que tocar em links de emails, documentos e outras apps.</translation>
 <translation id="7334364820047587268">Já tem palavras-passe para estas contas no Gestor de Palavras-passe da Google. Se optar por importar uma das palavras-passe abaixo, esta substitui a palavra-passe existente.</translation>
@@ -292,6 +298,7 @@ Para ver mais definições que usam dados para melhorar a sua experiência do Ch
 <translation id="7466693328838535498">Na caixa Widgets de Pesquisa, introduza "Chrome"</translation>
 <translation id="7477056987201678345">A eliminar os dados do Chrome…</translation>
 <translation id="7492574581995589075">A sua organização desativou a capacidade de usar e guardar dados do Chrome na sua Conta Google. Os novos marcadores, palavras-passe e muito mais são guardados apenas neste dispositivo.</translation>
+<translation id="752120807649195785">Defina o Chrome como a predefinição para abrir links com um toque em vez de os copiar.</translation>
 <translation id="7540272326042438331">Partilhar o Chrome</translation>
 <translation id="7575971113404272499">Sugestão do Chrome: use o Chrome por predefinição</translation>
 <translation id="7581063337314642333">Visite a grelha de separadores no Chrome</translation>
@@ -331,13 +338,13 @@ Para ver mais definições que usam dados para melhorar a sua experiência do Ch
 <translation id="8245080522851805544">Mantenha a sua navegação privada com a autenticação do dispositivo quando fechar o Chrome</translation>
 <translation id="8248887045858762645">Sugestão do Chrome</translation>
 <translation id="8265730590513812063">Abra o menu do Chrome</translation>
+<translation id="8276803169904409881">Defina o Chrome como a predefinição para abrir links instantaneamente a partir de outras apps.</translation>
 <translation id="8284376267694582021">Para aceder às funcionalidades de segurança para crianças, pode usar uma Conta Google configurada para crianças ou usar o Chrome sem uma conta. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Os métodos de pagamento e as moradas não são encriptados. O histórico de navegação do Chrome não é sincronizado.
 
 Só alguém com a sua frase de acesso pode ler os dados encriptados. A Google não recebe nem armazena a frase de acesso. Se se esquecer da frase de acesso ou quiser alterar esta definição, <ph name="BEGIN_LINK" />elimine os dados do Chrome na sua conta<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Copyright <ph name="YEAR" /> Google LLC. Todos os direitos reservados.</translation>
 <translation id="8371138994040262994">Abre as definições no Chrome.</translation>
-<translation id="8375378038757507658">Use facilmente o Chrome sempre que tocar em links em mensagens ou noutras apps.</translation>
 <translation id="8387459386171870978">Continuar a usar o Chrome</translation>
 <translation id="8392023217086447677">Aberto na Navegação anónima do Chrome</translation>
 <translation id="840168496893712993">Alguns suplementos provocam falhas no sistema do Chrome. Tente desinstalá-los.</translation>
@@ -352,10 +359,12 @@ Os seus dados foram encriptados com a sua frase de acesso a <ph name="TIME" />. 
 <translation id="8544583291890527417">Alertas sobre quaisquer problemas de privacidade ou segurança detetados pelo Chrome.</translation>
 <translation id="855027533751209304">Dica do Chrome: pesquise o que vê</translation>
 <translation id="8558480467877843976">Agora, pode usar o Chrome sempre que navegar ou tocar em links de mensagens, documentos e outras apps.</translation>
+<translation id="8589791109349384456">A desativação das sugestões não controla o processamento de títulos de páginas e URLs do Chrome para outras funcionalidades. Pode gerir o acesso a estes dados nas suas <ph name="BEGIN_LINK" />definições de sincronização<ph name="END_LINK" />.</translation>
 <translation id="8603022514504485810">O Gestor de Palavras-passe da Google não conseguiu verificar todas as palavras-passe. Tente amanhã ou <ph name="BEGIN_LINK" />verifique as palavras-passe na sua Conta Google<ph name="END_LINK" />.</translation>
 <translation id="8610372330814566250">Use as suas palavras-passe, histórico, marcadores e cartões de crédito do Safari no Chrome</translation>
 <translation id="8630122478628016441">Ative a opção "Bloquear separadores de navegação anónima quando fecha o Chrome".</translation>
 <translation id="8673726683583791503">Compre com o Google Lens</translation>
+<translation id="869525545193934083">Vídeo em ecrã inteiro sobre como definir o Chrome como predefinição: abra as definições do Chrome no iOS, toque em "App de navegador predefinida" e selecione o Chrome.</translation>
 <translation id="8765470054473112089">Quando escreve na barra de endereço ou caixa de pesquisa, o Chrome envia o que escreve para o motor de pesquisa predefinido de forma a obter melhores sugestões. Esta opção está desativada na Navegação anónima.</translation>
 <translation id="8772179140489533211">Mostra pedidos para iniciar sessão no Chrome.</translation>
 <translation id="8788269841521769222">Não terá de memorizar esta palavra-passe. Será guardada no Gestor de palavras-passe da Google de <ph name="EMAIL" /></translation>
@@ -369,6 +378,7 @@ Os seus dados foram encriptados com a sua frase de acesso a <ph name="TIME" />. 
 <translation id="8865415417596392024">Dados do Chrome na sua conta</translation>
 <translation id="8874688701962049679">Sugestões para tirar o máximo partido do Chrome.</translation>
 <translation id="8897749957032330183">As palavras-passe são guardadas no Gestor de Palavras-passe da Google neste dispositivo.</translation>
+<translation id="898288749595466683">Pare de copiar URLs. Defina o Chrome como a predefinição para carregar páginas diretamente.</translation>
 <translation id="9004772704776174843">Sessão terminada no Chrome</translation>
 <translation id="9068336935206019333">Abrir na Navegação anónima do Chrome</translation>
 <translation id="9082304295862405388">O Gemini pode usar a sua localização exata, consoante a autorização que já deu ao Chrome</translation>

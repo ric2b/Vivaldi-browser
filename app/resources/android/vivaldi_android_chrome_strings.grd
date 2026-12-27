@@ -304,7 +304,7 @@ Touch to Search is a feature that is only available when Google is set as the de
         You can now easily add tabs to stacks here
       </message>
       <message name="IDS_CONTEXTMENU_OPEN_IN_NEW_TAB_GROUP" desc="Context sensitive menu item to open the selected link in a new tab in a new stack. [CHAR_LIMIT=30]">
-        Open in new tab in stack
+        Open in new tab stack
       </message>
       <message name="IDS_RECENT_TABS_GROUP_CLOSURE_WITH_TITLE_WITH_COLOR_ACCESSIBILITY" desc="Accessibility content description for a Recent Tabs Page > Recently Closed row item that represents a single stack of tabs closed together that had a user specified stack title, and has a stack color. TITLE_OF_GROUP is the user specified title of the stack.">
         Restore tab stack <ph name="TITLE_OF_GROUP">%1$s<ex>shopping</ex></ph>, color <ph name="COLOR_NAME">%2$s<ex>Blue</ex></ph>, as a new background tab stack.
@@ -440,7 +440,7 @@ Touch to Search is a feature that is only available when Google is set as the de
         Unused or duplicate tabs and stacks
       </message>
       <message name="IDS_ARCHIVED_TAB_IPH_CARD_SUBTITLE_WITH_TAB_GROUPS" desc="In product help shown as a message in the archived tabs dialog.">
-        Duplicate tabs and stacks or those unused for <ph name="DAYS_INACTIVE">%1$d<ex>14</ex></ph> days are moved here <ph name="AUTODELETE_SECTION">%2$s<ex>and closed after 3 months</ex></ph>. You can change this anytime in <ph name="DECLUTTER_SETTINGS_TITLE">%3$s<ex>settings</ex></ph>.
+        Duplicated tabs and stacks or those unused for <ph name="DAYS_INACTIVE">%1$d<ex>14</ex></ph> days are moved here <ph name="AUTODELETE_SECTION">%2$s<ex>and closed after 3 months</ex></ph>. You can change this anytime in <ph name="DECLUTTER_SETTINGS_TITLE">%3$s<ex>settings</ex></ph>.
       </message>
       <message name="IDS_HUB_SEARCH_EMPTY_HINT_WITH_TAB_GROUPS" desc="The text displayed in the search box when it's empty.">
         Search your tabs and stacks

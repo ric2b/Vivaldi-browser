@@ -5,11 +5,13 @@
 import("//build/config/ui.gni")
 import("//components/offline_pages/buildflags/features.gni")
 
+source_set("types") {
+  public = [ "bookmark_node_types.h" ]
+}
+
 source_set("bookmarks") {
   public = [
     "bookmark_bar_policy_handler.h",
-    "bookmark_expanded_state_tracker.h",
-    "bookmark_expanded_state_tracker_factory.h",
     "bookmark_html_writer.h",
     "bookmark_merged_surface_ordering_storage.h",
     "bookmark_merged_surface_service.h",
@@ -25,13 +27,14 @@ source_set("bookmarks") {
   ]
 
   public_deps = [
+    ":types",
     "//base",
     "//chrome/browser/profiles",
     "//components/bookmarks/browser",
     "//components/browser_apis/bookmarks",
     "//components/keyed_service/core",
     "//components/offline_pages/buildflags",
-    "//components/os_crypt/async/common",
+    "//components/os_crypt/common",
     "//components/policy/core/browser",
     "//components/power_bookmarks/core",
     "//url",
@@ -41,8 +44,6 @@ source_set("bookmarks") {
 source_set("impl") {
   sources = [
     "bookmark_bar_policy_handler.cc",
-    "bookmark_expanded_state_tracker.cc",
-    "bookmark_expanded_state_tracker_factory.cc",
     "bookmark_html_writer.cc",
     "bookmark_merged_surface_ordering_storage.cc",
     "bookmark_merged_surface_service.cc",
@@ -136,10 +137,6 @@ source_set("unit_tests") {
     ]
   }
 
-  if (toolkit_views) {
-    sources += [ "bookmark_expanded_state_tracker_unittest.cc" ]
-  }
-
   deps = [
     ":bookmarks",
     ":test_support",
@@ -147,6 +144,7 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//chrome/browser",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//components/bookmarks/browser",
     "//components/bookmarks/common",
     "//components/bookmarks/managed",

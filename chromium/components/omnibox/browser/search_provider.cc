@@ -47,7 +47,6 @@
 #include "components/omnibox/browser/page_classification_functions.h"
 #include "components/omnibox/browser/remote_suggestions_service.h"
 #include "components/omnibox/browser/search_scoring_signals_annotator.h"
-#include "components/omnibox/browser/suggestion_answer.h"
 #include "components/omnibox/browser/url_prefix.h"
 #include "components/omnibox/common/omnibox_feature_configs.h"
 #include "components/omnibox/common/omnibox_features.h"
@@ -181,9 +180,8 @@ class SearchProvider::CompareScoredResults {
 
 SearchProvider::SearchProvider(AutocompleteProviderClient* client,
                                AutocompleteProviderListener* listener)
-    : BaseSearchProvider(AutocompleteProvider::TYPE_SEARCH, client),
-      providers_(client->GetTemplateURLService()),
-      answers_cache_(10) {
+    : BaseSearchProvider(AutocompleteProvider::Type::kSearch, client),
+      providers_(client->GetTemplateURLService()) {
   AddListener(listener);
 
   TemplateURLService* template_url_service = client->GetTemplateURLService();
@@ -191,29 +189,6 @@ SearchProvider::SearchProvider(AutocompleteProviderClient* client,
   // |template_url_service| can be null in tests.
   if (template_url_service)
     observation_.Observe(template_url_service);
-}
-
-void SearchProvider::RegisterDisplayedAnswers(
-    const AutocompleteResult& result) {
-  if (result.empty())
-    return;
-
-  // The answer must be in the first or second slot to be considered. It should
-  // only be in the second slot if AutocompleteController ranked a local search
-  // history or a verbatim item higher than the answer.
-  auto match = result.begin();
-  if (match->answer_type == omnibox::ANSWER_TYPE_UNSPECIFIED &&
-      result.size() > 1) {
-    ++match;
-  }
-
-  if (match->answer_type == omnibox::ANSWER_TYPE_UNSPECIFIED ||
-      match->fill_into_edit.empty()) {
-    return;
-  }
-
-  // Valid answer encountered, cache it for further queries.
-  answers_cache_.UpdateRecentAnswers(match->fill_into_edit, match->answer_type);
 }
 
 // static
@@ -244,7 +219,7 @@ void SearchProvider::UpdateOldResults(
   if (!minimal_changes) {
     for (auto sug_it = results->suggest_results.begin();
          sug_it != results->suggest_results.end();) {
-      if (sug_it->type() == AutocompleteMatchType::CALCULATOR) {
+      if (sug_it->type() == omnibox::AutocompleteMatchType::kCalculator) {
         sug_it = results->suggest_results.erase(sug_it);
       } else {
         sug_it->set_received_after_last_keystroke(false);
@@ -267,6 +242,12 @@ void SearchProvider::Start(const AutocompleteInput& input,
 
   matches_.clear();
   smart_compose_inline_hint_.clear();
+
+  // Tab search does not support search suggestions.
+  if (input.current_page_classification() ==
+      metrics::OmniboxEventProto::ANDROID_TAB_SEARCH_OVERLAY) {
+    return;
+  }
 
 #if !BUILDFLAG(IS_IOS)
   if (auto* geo_service = client()->GetGeolocationHeaderService()) {
@@ -401,7 +382,6 @@ void SearchProvider::Start(const AutocompleteInput& input,
                         &transformed_default_history_results_);
     ScoreHistoryResults(raw_keyword_history_results_, true,
                         &transformed_keyword_history_results_);
-    prefetch_data_ = FindAnswersPrefetchData();
 
     // Raw results are not needed any more.
     raw_default_history_results_.clear();
@@ -515,10 +495,17 @@ void SearchProvider::OnURLLoadComplete(
     if (data) {
       SearchSuggestionParser::Results* results =
           is_keyword ? &keyword_results_ : &default_results_;
+      // The engine is needed because not every engine answers with the default
+      // response format.
+      SearchSuggestionParser::ParseSuggestResultsOptions options;
+      options.search_engine_type =
+          GetTemplateURL(is_keyword)
+              ->GetEngineType(
+                  client()->GetTemplateURLService()->search_terms_data());
       results_updated = SearchSuggestionParser::ParseSuggestResults(
           *data, GetInput(is_keyword), client()->GetSchemeClassifier(),
           /*default_result_relevance=*/-1, /*is_keyword_result=*/is_keyword,
-          results);
+          options, results);
       if (results_updated) {
         if (results->field_trial_triggered) {
           client()->GetOmniboxTriggeredFeatureService()->FeatureTriggered(
@@ -1009,12 +996,6 @@ std::unique_ptr<network::SimpleURLLoader> SearchProvider::CreateSuggestLoader(
   // Session token and prefetch data required for answers.
   search_term_args.session_token =
       client()->GetTemplateURLService()->GetSessionToken();
-  if (!prefetch_data_.full_query_text.empty()) {
-    search_term_args.prefetch_query =
-        base::UTF16ToUTF8(prefetch_data_.full_query_text);
-    search_term_args.prefetch_query_type =
-        base::NumberToString(prefetch_data_.query_type);
-  }
   search_term_args.lens_overlay_suggest_inputs =
       input.lens_overlay_suggest_inputs();
   search_term_args.input_state = input.input_state();
@@ -1083,32 +1064,14 @@ void SearchProvider::ConvertResultsToAutocompleteMatches() {
     const std::u16string& trimmed_verbatim =
         base::CollapseWhitespace(input_.text(), false);
 
-    // Verbatim results don't get suggestions and hence, answers.
-    // Scan previous matches if the last answer-bearing suggestion matches
-    // verbatim, and if so, copy over answer contents.
-    AutocompleteMatch* match_with_answer = nullptr;
-    std::u16string trimmed_verbatim_lower =
-        base::i18n::ToLower(trimmed_verbatim);
-    for (auto it = matches_.begin(); it != matches_.end(); ++it) {
-      if (it->answer_type != omnibox::ANSWER_TYPE_UNSPECIFIED &&
-          base::i18n::ToLower(it->fill_into_edit) == trimmed_verbatim_lower) {
-        match_with_answer = &(*it);
-        break;
-      }
-    }
-
     SearchSuggestionParser::SuggestResult verbatim(
         /*suggestion=*/trimmed_verbatim,
-        AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED,
+        omnibox::AutocompleteMatchType::kSearchWhatYouTyped,
         /*suggest_type=*/omnibox::TYPE_NATIVE_CHROME,
         /*subtypes=*/{}, /*from_keyword=*/false,
         /*navigational_intent=*/omnibox::NAV_INTENT_NONE, verbatim_relevance,
         relevance_from_server,
         /*input_text=*/trimmed_verbatim);
-    if (match_with_answer) {
-      verbatim.SetAnswerType(match_with_answer->answer_type);
-      verbatim.SetRichAnswerTemplate(*match_with_answer->answer_template);
-    }
     if (omnibox::IsComposebox(input_.current_page_classification())) {
       omnibox::SuggestTemplateInfo suggest_template;
       suggest_template.set_type_icon(
@@ -1161,7 +1124,7 @@ void SearchProvider::ConvertResultsToAutocompleteMatches() {
             base::CollapseWhitespace(keyword_input_.text(), false);
         SearchSuggestionParser::SuggestResult verbatim(
             /*suggestion=*/trimmed_verbatim,
-            AutocompleteMatchType::SEARCH_OTHER_ENGINE,
+            omnibox::AutocompleteMatchType::kSearchOtherEngine,
             /*suggest_type=*/omnibox::TYPE_NATIVE_CHROME,
             /*subtypes=*/{}, /*from_keyword=*/true,
             /*navigational_intent=*/omnibox::NAV_INTENT_NONE,
@@ -1218,7 +1181,6 @@ void SearchProvider::ConvertResultsToAutocompleteMatches() {
   // suggestions, but the current assumption is that there should only ever be
   // one suggestion with an answer.  To maintain this assumption, remove any
   // answers after the first.
-  RemoveExtraAnswers(&matches);
 
 #if !BUILDFLAG(IS_IOS)
   // Only allow adding a location signaling suggestion on non-iOS, when the
@@ -1239,8 +1201,8 @@ void SearchProvider::ConvertResultsToAutocompleteMatches() {
     // SEARCH_OTHER_ENGINE is only used in the SearchProvider for the keyword
     // verbatim result, so this condition basically means "if this match is a
     // suggestion of some sort".
-    if ((i->type != AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED) &&
-        (i->type != AutocompleteMatchType::SEARCH_OTHER_ENGINE)) {
+    if ((i->type != omnibox::AutocompleteMatchType::kSearchWhatYouTyped) &&
+        (i->type != omnibox::AutocompleteMatchType::kSearchOtherEngine)) {
       // If we've already hit the limit on non-server-scored suggestions, and
       // this isn't a server-scored suggestion we can add, skip it.
       // TODO (manukh): `GetAdditionalInfoForDebugging()` shouldn't be used for
@@ -1277,47 +1239,16 @@ void SearchProvider::ConvertResultsToAutocompleteMatches() {
   }
 }
 
-void SearchProvider::RemoveExtraAnswers(ACMatches* matches) {
-  bool answer_seen = false;
-  for (auto it = matches->begin(); it != matches->end(); ++it) {
-    if (it->answer_type != omnibox::ANSWER_TYPE_UNSPECIFIED) {
-      if (!answer_seen) {
-        answer_seen = true;
-      } else {
-        it->answer_type = omnibox::ANSWER_TYPE_UNSPECIFIED;
-        it->answer_template.reset();
-      }
-    }
-  }
-}
 
-void SearchProvider::DuplicateCardAnswer(ACMatches* matches) {
-  auto iter = std::ranges::find_if(*matches, [](const auto& match) {
-    return match.answer_template.has_value();
-  });
-
-  if (iter == matches->end()) {
-    return;
-  }
-
-  bool orig_allowed_to_be_default_match = iter->allowed_to_be_default_match;
-  iter->allowed_to_be_default_match = false;
-
-  auto& copy = matches->emplace_back(*iter);
-  copy.answer_template.reset();
-  copy.answer_type = omnibox::ANSWER_TYPE_UNSPECIFIED;
-  copy.actions.clear();
-  copy.allowed_to_be_default_match = orig_allowed_to_be_default_match;
-  copy.suggestion_group_id = omnibox::GROUP_SEARCH;
-}
 
 bool SearchProvider::IsTopMatchSearchWithURLInput() const {
   auto first_match = AutocompleteResult::FindTopMatch(input_, matches_);
   return (input_.type() == metrics::OmniboxInputType::URL) &&
          (first_match != matches_.end()) &&
          (first_match->relevance > CalculateRelevanceForVerbatim()) &&
-         (first_match->type != AutocompleteMatchType::NAVSUGGEST) &&
-         (first_match->type != AutocompleteMatchType::NAVSUGGEST_PERSONALIZED);
+         (first_match->type != omnibox::AutocompleteMatchType::kNavsuggest) &&
+         (first_match->type !=
+          omnibox::AutocompleteMatchType::kNavsuggestPersonalized);
 }
 
 void SearchProvider::AddNavigationResultsToMatches(
@@ -1396,7 +1327,7 @@ SearchProvider::ScoreHistoryResultsHelper(
     }
     SearchSuggestionParser::SuggestResult history_suggestion(
         /*suggestion=*/trimmed_suggestion,
-        AutocompleteMatchType::SEARCH_HISTORY,
+        omnibox::AutocompleteMatchType::kSearchHistory,
         /*suggest_type=*/omnibox::TYPE_NATIVE_CHROME, /*subtypes=*/{},
         is_keyword, /*navigational_intent=*/omnibox::NAV_INTENT_NONE, relevance,
         /*relevance_from_server=*/false, /*input_text=*/trimmed_input);
@@ -1713,27 +1644,6 @@ void SearchProvider::UpdateDone() {
   done_ = !timer_.IsRunning() && !default_loader_ && !keyword_loader_;
 }
 
-AnswersQueryData SearchProvider::FindAnswersPrefetchData() {
-  // Retrieve the top entry from scored history results.
-  MatchMap map;
-  AddTransformedHistoryResultsToMap(transformed_keyword_history_results_,
-                                    TemplateURLRef::NO_SUGGESTIONS_AVAILABLE,
-                                    &map);
-  AddTransformedHistoryResultsToMap(transformed_default_history_results_,
-                                    TemplateURLRef::NO_SUGGESTIONS_AVAILABLE,
-                                    &map);
-
-  ACMatches matches;
-  for (MatchMap::const_iterator i(map.begin()); i != map.end(); ++i)
-    matches.push_back(i->second);
-  std::sort(matches.begin(), matches.end(), &AutocompleteMatch::MoreRelevant);
-
-  // If there is a top scoring entry, find the corresponding answer.
-  if (!matches.empty())
-    return answers_cache_.GetTopAnswerEntry(matches[0].contents);
-
-  return AnswersQueryData();
-}
 
 void SearchProvider::PrefetchImages(SearchSuggestionParser::Results* results) {
   // The server sends back as many as 20 suggestions that may have
@@ -1748,17 +1658,12 @@ void SearchProvider::PrefetchImages(SearchSuggestionParser::Results* results) {
        ++i) {
     auto suggestion = results->suggest_results[i];
 
-    GURL entity_image_url = GURL(suggestion.entity_info().image_url());
+    GURL entity_image_url =
+        GURL(suggestion.suggest_template_info()
+                 ? suggestion.suggest_template_info()->image().url()
+                 : "");
     if (entity_image_url.is_valid()) {
       prefetch_image_urls.push_back(std::move(entity_image_url));
-    }
-
-    GURL answer_image_url =
-        suggestion.answer_template()
-            ? GURL(suggestion.answer_template()->answers(0).image().url())
-            : GURL();
-    if (answer_image_url.is_valid()) {
-      prefetch_image_urls.push_back(std::move(answer_image_url));
     }
   }
 

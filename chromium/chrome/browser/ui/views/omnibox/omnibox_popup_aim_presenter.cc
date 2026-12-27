@@ -66,17 +66,43 @@ void OmniboxPopupAimPresenter::LogResultToContentReadyMetric(
 
 std::optional<base::TimeDelta>
 OmniboxPopupAimPresenter::ShouldDeferUntilVisualStateReady() const {
-  if (!base::FeatureList::IsEnabled(
-          omnibox::kOmniboxAimDeferShowUntilVisualStateReady)) {
+  if (!omnibox::ShouldDeferAimShowUntilVisualStateReady()) {
     return std::nullopt;
   }
   return base::Milliseconds(
       omnibox::kOmniboxAimDeferShowUntilVisualStateReadyTimeoutMs.Get());
 }
 
+bool OmniboxPopupAimPresenter::ShouldDebounceResize() const {
+  return base::FeatureList::IsEnabled(omnibox::kOmniboxAimDebounceResize);
+}
+
+bool OmniboxPopupAimPresenter::ShouldApplyHeightWorkarounds() const {
+  return omnibox::ShouldApplyAimHeightWorkarounds();
+}
+
 bool OmniboxPopupAimPresenter::ShouldDetachWebContentsOnHide() const {
   return base::FeatureList::IsEnabled(
       omnibox::kOmniboxAimDetachWebContentsOnHide);
+}
+
+bool OmniboxPopupAimPresenter::ShouldEvictOnHide() const {
+  return omnibox::ShouldAimEvictOnHide();
+}
+
+bool OmniboxPopupAimPresenter::ShouldDestroyWidgetOnHide() const {
+  return base::FeatureList::IsEnabled(
+             omnibox::kOmniboxAimDestroyWidgetOnHide) ||
+         OmniboxPopupPresenterBase::ShouldDestroyWidgetOnHide();
+}
+
+bool OmniboxPopupAimPresenter::ShouldSizeWebViewToPreferredHeight() const {
+  return base::FeatureList::IsEnabled(
+      omnibox::kOmniboxAimSizeWebViewToPreferredHeight);
+}
+
+bool OmniboxPopupAimPresenter::ShouldDrawShadowInWebUI() const {
+  return omnibox::ShouldDrawAimShadowInWebUI();
 }
 
 void OmniboxPopupAimPresenter::OnWidgetActivationChanged(views::Widget* widget,
@@ -133,10 +159,16 @@ void OmniboxPopupAimPresenter::OnWidgetActivationChanged(views::Widget* widget,
 }
 
 void OmniboxPopupAimPresenter::WidgetDestroyed() {
+  // Drop the observation before the widget goes away; `Show()` re-establishes
+  // it against the new widget.
+  widget_observation_.Reset();
   // Update the popup state manager if widget was destroyed externally, e.g., by
-  // the OS. This ensures the popup state manager stays in sync.
-  if (controller()->popup_state_manager()->popup_state() ==
-      OmniboxPopupState::kAim) {
+  // the OS. This ensures the popup state manager stays in sync. Skip this when
+  // `Hide()` is discarding the widget on purpose, since clearing the state here
+  // would re-enter `Hide()`.
+  if (!is_destroying_widget() &&
+      controller()->popup_state_manager()->popup_state() ==
+          OmniboxPopupState::kAim) {
     controller()->popup_state_manager()->SetPopupState(
         OmniboxPopupState::kNone);
   }
@@ -150,9 +182,11 @@ void OmniboxPopupAimPresenter::OnFileSelectionClosed() {
   // We set `is_restoring_focus_after_file_selection_` to true and start
   // observing the FocusManager to intercept the upcoming focus restoration.
   is_restoring_focus_after_file_selection_ = true;
-  auto* location_bar_view = static_cast<LocationBarView*>(location_bar());
-  if (location_bar_view && location_bar_view->GetWidget()) {
-    if (auto* fm = location_bar_view->GetWidget()->GetFocusManager()) {
+  if (!location_bar()) {
+    return;
+  }
+  if (views::Widget* location_bar_widget = delegate().GetLocationBarWidget()) {
+    if (auto* fm = location_bar_widget->GetFocusManager()) {
       focus_manager_observation_.Observe(fm);
     }
   }
@@ -166,12 +200,12 @@ void OmniboxPopupAimPresenter::OnDidChangeFocus(views::View* focused_before,
     return;
   }
 
-  auto* location_bar_view = static_cast<LocationBarView*>(location_bar());
   // When the file picker closes and the window re-activates, `FocusManager`
-  // attempts to restore focus back to the native omnibox text field. We
+  // attempts to restore focus to the location bar. We
   // intercept this and redirect focus back to the WebUI popup.
-  if (location_bar_view && focused_now == location_bar_view->omnibox_view()) {
-    auto* fm = location_bar_view->GetWidget()->GetFocusManager();
+  if (location_bar() &&
+      focused_now == delegate().GetLocationBarFocusRestoreView()) {
+    auto* fm = delegate().GetLocationBarWidget()->GetFocusManager();
     if (fm && fm->focus_change_reason() ==
                   views::FocusManager::FocusChangeReason::kFocusRestore) {
       // Defer `FinishFocusRestoration` asynchronously to prevent re-entrant

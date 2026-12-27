@@ -16,6 +16,7 @@
 
 #include "core/fpdfapi/page/cpdf_colorspace.h"
 #include "core/fpdfapi/page/cpdf_docpagedata.h"
+#include "core/fpdfapi/page/cpdf_iccprofile.h"
 #include "core/fpdfapi/page/cpdf_image.h"
 #include "core/fpdfapi/page/cpdf_imageobject.h"
 #include "core/fpdfapi/page/cpdf_indexedcs.h"
@@ -41,6 +42,7 @@
 #include "core/fxcrt/data_vector.h"
 #include "core/fxcrt/fx_2d_size.h"
 #include "core/fxcrt/fx_safe_types.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/span_util.h"
 #include "core/fxcrt/stl_util.h"
 #include "core/fxcrt/zip.h"
@@ -69,7 +71,7 @@ unsigned int GetBits8(pdfium::span<const uint8_t> pData,
   return (byte >> (8 - nbits - (bitpos % 8))) & ((1 << nbits) - 1);
 }
 
-bool GetBitValue(pdfium::span<const uint8_t> pSrc, uint32_t pos) {
+bool GetBitValue(pdfium::span<const uint8_t> pSrc, size_t pos) {
   return pSrc[pos / 8] & (1 << (7 - pos % 8));
 }
 
@@ -92,6 +94,24 @@ bool AreColorIndicesOutOfBounds(pdfium::span<const uint8_t> indices,
     if (IsColorIndexOutOfBounds(idx, datum)) {
       return true;
     }
+  }
+  return false;
+}
+
+// Returns true if any component of the pixel starting at `bit_pos` falls
+// outside the color key mask range (pixel is opaque).
+// Returns false if all components fall within the range (pixel is transparent).
+bool IsPixelColorKeyRangeOutOfBounds(
+    pdfium::span<const uint8_t> src_span,
+    uint64_t bit_pos,
+    uint32_t bpc,
+    pdfium::span<const DIB_COMP_DATA> comp_data) {
+  for (const auto& datum : comp_data) {
+    uint32_t val = GetBits8(src_span, bit_pos, bpc);
+    if (val < datum.color_key_min_ || val > datum.color_key_max_) {
+      return true;
+    }
+    bit_pos += bpc;
   }
   return false;
 }
@@ -386,7 +406,7 @@ bool CPDF_DIB::GetDecodeAndMaskArray() {
   }
 
   comp_data_.resize(components_);
-  int max_data = (1 << bpc_) - 1;
+  const int max_data = (1 << bpc_) - 1;
   RetainPtr<const CPDF_Array> pDecode = dict_->GetArrayFor("Decode");
   if (pDecode) {
     for (uint32_t i = 0; i < components_; i++) {
@@ -428,10 +448,12 @@ bool CPDF_DIB::GetDecodeAndMaskArray() {
   if (const CPDF_Array* pArray = pMask->AsArray()) {
     if (pArray->size() >= components_ * 2) {
       for (uint32_t i = 0; i < components_; i++) {
-        int min_num = pArray->GetIntegerAt(i * 2);
-        int max_num = pArray->GetIntegerAt(i * 2 + 1);
-        comp_data_[i].color_key_min_ = std::max(min_num, 0);
-        comp_data_[i].color_key_max_ = std::min(max_num, max_data);
+        const int min_num = pArray->GetIntegerAt(i * 2);
+        const int max_num = pArray->GetIntegerAt(i * 2 + 1);
+        comp_data_[i].color_key_min_ =
+            static_cast<uint32_t>(std::max(min_num, 0));
+        comp_data_[i].color_key_max_ =
+            static_cast<uint32_t>(std::clamp(max_num, 0, max_data));
       }
     }
     color_key_ = true;
@@ -501,6 +523,41 @@ CPDF_DIB::LoadState CPDF_DIB::CreateDecoder(uint8_t resolution_levels_to_skip) {
   return LoadState::kSuccess;
 }
 
+bool CPDF_DIB::ComponentCountMatchesColorSpace() const {
+  return color_space_ && components_ == color_space_->ComponentCount();
+}
+
+// Whether the JPEG decoder should be asked to emit BGR-ordered scanlines.
+// Only true when GetScanline()'s only transformation of the decoded RGB
+// scanline would be TranslateScanline24bppDefaultDecode()'s per-pixel
+// RGB-to-BGR swap, which a BGR decode makes a pass-through:
+// - a default Decode array (no per-component decode arithmetic),
+// - no color key mask (its comparisons read components in R,G,B order),
+// - a color space whose whole translation is the bare swap: DeviceRGB,
+//   CalRGB, or ICCBased with an sRGB profile (whose TranslateImageLine()
+//   is exactly fxcodec::ReverseRGB()); every other case goes through a
+//   real conversion,
+// - 3 components at 8 bpc (the swap case).
+bool CPDF_DIB::ShouldDecodeJpegToBgr() const {
+  if (!default_decode_ || color_key_ || components_ != 3 || bpc_ != 8) {
+    return false;
+  }
+  if (family_ == CPDF_ColorSpace::Family::kDeviceRGB ||
+      family_ == CPDF_ColorSpace::Family::kCalRGB) {
+    return true;
+  }
+  // For an sRGB profile, CPDF_ICCBasedCS::TranslateImageLine() is exactly
+  // fxcodec::ReverseRGB(), so the whole translation is the swap. Any other
+  // profile converts through the alternate color space instead, which is not
+  // a swap, so those keep the translate path.
+  if (family_ == CPDF_ColorSpace::Family::kICCBased &&
+      ComponentCountMatchesColorSpace()) {
+    RetainPtr<CPDF_IccProfile> profile = color_space_->GetIccProfile();
+    return profile && profile->IsSRGB();
+  }
+  return false;
+}
+
 bool CPDF_DIB::CreateDCTDecoder(pdfium::span<const uint8_t> src_span,
                                 const CPDF_Dictionary* pParams,
                                 uint8_t resolution_levels_to_skip) {
@@ -511,7 +568,8 @@ bool CPDF_DIB::CreateDCTDecoder(pdfium::span<const uint8_t> src_span,
                                << std::min<int>(resolution_levels_to_skip, 3);
   decoder_ = JpegModule::CreateDecoder(
       src_span, GetWidth(), GetHeight(), components_,
-      !pParams || pParams->GetIntegerFor("ColorTransform", 1), scale_denom);
+      !pParams || pParams->GetIntegerFor("ColorTransform", 1), scale_denom,
+      ShouldDecodeJpegToBgr());
   if (decoder_) {
     // Adopt the decoder's dimensions. libjpeg may have decoded at a reduced
     // size (scale_denom above), and its dimensions are authoritative in any
@@ -542,7 +600,7 @@ bool CPDF_DIB::CreateDCTDecoder(pdfium::span<const uint8_t> src_span,
     bpc_ = info.bits_per_components;
     decoder_ = JpegModule::CreateDecoder(src_span, GetWidth(), GetHeight(),
                                          components_, info.color_transform,
-                                         scale_denom);
+                                         scale_denom, ShouldDecodeJpegToBgr());
     if (decoder_) {
       SetWidth(decoder_->GetWidth());
       SetHeight(decoder_->GetHeight());
@@ -597,9 +655,9 @@ bool CPDF_DIB::CreateDCTDecoder(pdfium::span<const uint8_t> src_span,
   }
 
   bpc_ = info.bits_per_components;
-  decoder_ =
-      JpegModule::CreateDecoder(src_span, GetWidth(), GetHeight(), components_,
-                                info.color_transform, scale_denom);
+  decoder_ = JpegModule::CreateDecoder(src_span, GetWidth(), GetHeight(),
+                                       components_, info.color_transform,
+                                       scale_denom, ShouldDecodeJpegToBgr());
   if (decoder_) {
     SetWidth(decoder_->GetWidth());
     SetHeight(decoder_->GetHeight());
@@ -1045,7 +1103,7 @@ bool CPDF_DIB::TranslateScanline24bppDefaultDecode(
       return false;
     }
 
-    if (components_ == color_space_->ComponentCount()) {
+    if (ComponentCountMatchesColorSpace()) {
       color_space_->TranslateImageLine(dest_scan, src_scan, GetWidth(),
                                        GetWidth(), GetHeight(), TransMask());
     }
@@ -1146,13 +1204,16 @@ pdfium::span<const uint8_t> CPDF_DIB::GetScanline(int line) const {
     std::ranges::fill(result, 0);
     return result;
   }
+  const size_t width = pdfium::checked_cast<size_t>(GetWidth());
   if (bpc_ * components_ == 1) {
     if (image_mask_ && default_decode_) {
-      for (uint32_t i = 0; i < src_pitch_value; i++) {
-        // TODO(tsepez): Bounds check if cost is acceptable.
-        UNSAFE_TODO(line_buf_[i] = ~src_line.data()[i]);
+      pdfium::span<const uint8_t> src_span = src_line.first(src_pitch_value);
+      pdfium::span<uint8_t> dest_span =
+          pdfium::span(line_buf_).first(src_pitch_value);
+      for (auto [src, dest] : fxcrt::Zip(src_span, dest_span)) {
+        dest = ~src;
       }
-      return pdfium::span(line_buf_).first(src_pitch_value);
+      return dest_span;
     }
     if (!color_key_) {
       fxcrt::Copy(src_line.first(src_pitch_value), line_buf_);
@@ -1162,11 +1223,10 @@ pdfium::span<const uint8_t> CPDF_DIB::GetScanline(int line) const {
     uint32_t set_argb = Get1BitSetValue();
     auto mask32_span =
         fxcrt::reinterpret_span<uint32_t>(pdfium::span(mask_buf_));
-    for (int col = 0; col < GetWidth(); col++) {
+    for (size_t col = 0; col < width; col++) {
       mask32_span[col] = GetBitValue(src_line, col) ? set_argb : reset_argb;
     }
-    return fxcrt::reinterpret_span<uint8_t>(
-        mask32_span.first(static_cast<size_t>(GetWidth())));
+    return fxcrt::reinterpret_span<uint8_t>(mask32_span.first(width));
   }
   if (bpc_ * components_ <= 8) {
     pdfium::span<uint8_t> result = line_buf_;
@@ -1175,7 +1235,7 @@ pdfium::span<const uint8_t> CPDF_DIB::GetScanline(int line) const {
       result = result.first(src_pitch_value);
     } else {
       uint64_t src_bit_pos = 0;
-      for (int col = 0; col < GetWidth(); col++) {
+      for (size_t col = 0; col < width; col++) {
         unsigned int color_index = 0;
         for (uint32_t color = 0; color < components_; color++) {
           unsigned int data = GetBits8(src_line, src_bit_pos, bpc_);
@@ -1184,73 +1244,104 @@ pdfium::span<const uint8_t> CPDF_DIB::GetScanline(int line) const {
         }
         line_buf_[col] = color_index;
       }
-      result = result.first(static_cast<size_t>(GetWidth()));
+      result = result.first(width);
     }
     if (!color_key_) {
       return result;
     }
 
-    uint8_t* dest_pixel = mask_buf_.data();
-    const uint8_t* src_pixel = line_buf_.data();
+    auto dest_span = fxcrt::reinterpret_span<FX_BGRA_STRUCT<uint8_t>>(
+                         pdfium::span(mask_buf_))
+                         .first(width);
+    pdfium::span<const uint8_t> src_span = pdfium::span(line_buf_).first(width);
     pdfium::span<const uint32_t> palette = GetPaletteSpan();
-    UNSAFE_TODO({
-      if (HasPalette()) {
-        for (int col = 0; col < GetWidth(); col++) {
-          uint8_t index = *src_pixel++;
-          *dest_pixel++ = FXARGB_B(palette[index]);
-          *dest_pixel++ = FXARGB_G(palette[index]);
-          *dest_pixel++ = FXARGB_R(palette[index]);
-          *dest_pixel++ =
-              IsColorIndexOutOfBounds(index, comp_data_[0]) ? 0xFF : 0;
-        }
-      } else {
-        for (int col = 0; col < GetWidth(); col++) {
-          uint8_t index = *src_pixel++;
-          *dest_pixel++ = index;
-          *dest_pixel++ = index;
-          *dest_pixel++ = index;
-          *dest_pixel++ =
-              IsColorIndexOutOfBounds(index, comp_data_[0]) ? 0xFF : 0;
-        }
+    if (HasPalette()) {
+      for (auto [src, dest] : fxcrt::Zip(src_span, dest_span)) {
+        // Load into local variable to prevent aliasing issues.
+        const uint8_t index = src;
+        dest.blue = FXARGB_B(palette[index]);
+        dest.green = FXARGB_G(palette[index]);
+        dest.red = FXARGB_R(palette[index]);
+        dest.alpha = IsColorIndexOutOfBounds(index, comp_data_[0]) ? 0xFF : 0;
       }
-    });
-    return pdfium::span(mask_buf_).first(static_cast<size_t>(4 * GetWidth()));
+    } else {
+      for (auto [src, dest] : fxcrt::Zip(src_span, dest_span)) {
+        // Load into local variable to prevent aliasing issues.
+        const uint8_t index = src;
+        dest.blue = index;
+        dest.green = index;
+        dest.red = index;
+        dest.alpha = IsColorIndexOutOfBounds(index, comp_data_[0]) ? 0xFF : 0;
+      }
+    }
+    return fxcrt::reinterpret_span<const uint8_t>(dest_span);
   }
   if (color_key_) {
+    // Update the mask alpha channel.
+    auto mask_span = fxcrt::reinterpret_span<FX_BGRA_STRUCT<uint8_t>>(
+                         pdfium::span(mask_buf_))
+                         .first(width);
     if (components_ == 3 && bpc_ == 8) {
-      UNSAFE_TODO({
-        uint8_t* alpha_channel = mask_buf_.data() + 3;
-        for (int col = 0; col < GetWidth(); col++) {
-          const auto pixel = src_line.subspan(static_cast<size_t>(col * 3), 3u);
-          alpha_channel[col * 4] =
-              AreColorIndicesOutOfBounds(pixel, comp_data_) ? 0xFF : 0;
-        }
-      });
+      auto src_span =
+          fxcrt::reinterpret_span<const FX_RGB_STRUCT<uint8_t>>(src_line).first(
+              width);
+      for (auto [src, dest] : fxcrt::Zip(src_span, mask_span)) {
+        dest.alpha = AreColorIndicesOutOfBounds(pdfium::byte_span_from_ref(src),
+                                                comp_data_)
+                         ? 0xFF
+                         : 0;
+      }
     } else {
-      std::ranges::fill(mask_buf_, 0xFF);
+      // General fallback path for color key masking of formats not handled by
+      // optimized paths above (e.g. 16-bit grayscale).
+      uint64_t bit_pos = 0;
+      const uint64_t step =
+          pdfium::CheckMul(bpc_, comp_data_.size()).ValueOrDie();
+      for (size_t col = 0; col < width; col++) {
+        mask_span[col].alpha =
+            IsPixelColorKeyRangeOutOfBounds(src_line, bit_pos, bpc_, comp_data_)
+                ? 0xFF
+                : 0;
+        bit_pos += step;
+      }
     }
   }
   if (color_space_) {
-    TranslateScanline24bpp(line_buf_, src_line);
     src_pitch_value = 3 * GetWidth();
-    src_line = pdfium::span(line_buf_).first(src_pitch_value);
+    // Ask the decoder what it did rather than re-evaluating
+    // ShouldDecodeJpegToBgr(): that predicate reads `bpc_` and `components_`,
+    // which CreateDCTDecoder() updates between its attempts at creating a
+    // decoder, so it does not necessarily still describe the decoder that
+    // ended up being used. A decoder may also decline the request outright.
+    // When the decoder did emit B,G,R, the translation below would have been
+    // the default-decode RGB-to-BGR swap and nothing else, so the decoded
+    // scanline is already the result.
+    if (decoder_ && decoder_->ScanlinesAreBgr()) {
+      src_line = src_line.first(src_pitch_value);
+    } else {
+      TranslateScanline24bpp(line_buf_, src_line);
+      src_line = pdfium::span(line_buf_).first(src_pitch_value);
+    }
   }
   if (!color_key_) {
     return src_line;
   }
 
-  // TODO(tsepez): Bounds check if cost is acceptable.
-  const uint8_t* src_pixel = src_line.data();
-  uint8_t* dest_pixel = mask_buf_.data();
-  UNSAFE_TODO({
-    for (int col = 0; col < GetWidth(); col++) {
-      *dest_pixel++ = *src_pixel++;
-      *dest_pixel++ = *src_pixel++;
-      *dest_pixel++ = *src_pixel++;
-      dest_pixel++;
-    }
-  });
-  return pdfium::span(mask_buf_).first(static_cast<size_t>(4 * GetWidth()));
+  auto src_span =
+      fxcrt::reinterpret_span<const FX_BGR_STRUCT<uint8_t>>(src_line).first(
+          width);
+  auto dest_span =
+      fxcrt::reinterpret_span<FX_BGRA_STRUCT<uint8_t>>(pdfium::span(mask_buf_))
+          .first(width);
+  for (auto [src, dest] : fxcrt::Zip(src_span, dest_span)) {
+    // Load into local register to prevent aliasing issues.
+    const FX_BGR_STRUCT<uint8_t> bgr = src;
+    dest.blue = bgr.blue;
+    dest.green = bgr.green;
+    dest.red = bgr.red;
+    // Mask alpha channel previously set above.
+  }
+  return fxcrt::reinterpret_span<const uint8_t>(dest_span);
 }
 
 bool CPDF_DIB::SkipToScanline(int line, PauseIndicatorIface* pPause) const {

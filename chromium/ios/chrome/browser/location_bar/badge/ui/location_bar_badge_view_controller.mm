@@ -634,20 +634,8 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
     NSString* accessibilityLabel =
         base::SysUTF8ToNSString(config->accessibility_label);
 
-    UIImage* image;
-    CGFloat symbolPointSize = kBadgeSymbolPointSize;
-    switch (config->image_type) {
-      case ContextualPanelItemConfiguration::EntrypointImageType::SFSymbol:
-        image = DefaultSymbolWithPointSize(
-            base::SysUTF8ToNSString(config->entrypoint_image_name),
-            symbolPointSize);
-        break;
-      case ContextualPanelItemConfiguration::EntrypointImageType::Image:
-        image = CustomSymbolWithPointSize(
-            base::SysUTF8ToNSString(config->entrypoint_image_name),
-            symbolPointSize);
-        break;
-    }
+    UIImage* image =
+        SymbolWithPointSize(config->entrypoint_symbol, kBadgeSymbolPointSize);
 
     LocationBarBadgeConfiguration* badgeConfig =
         [[LocationBarBadgeConfiguration alloc]
@@ -682,20 +670,8 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 
     _label.text = base::SysUTF8ToNSString(config->entrypoint_message);
 
-    UIImage* image;
-    CGFloat symbolPointSize = kBadgeSymbolPointSize;
-    switch (config->image_type) {
-      case ContextualPanelItemConfiguration::EntrypointImageType::SFSymbol:
-        image = DefaultSymbolWithPointSize(
-            base::SysUTF8ToNSString(config->entrypoint_image_name),
-            symbolPointSize);
-        break;
-      case ContextualPanelItemConfiguration::EntrypointImageType::Image:
-        image = CustomSymbolWithPointSize(
-            base::SysUTF8ToNSString(config->entrypoint_image_name),
-            symbolPointSize);
-        break;
-    }
+    UIImage* image =
+        SymbolWithPointSize(config->entrypoint_symbol, kBadgeSymbolPointSize);
 
     _badgeIcon.image = image;
   }
@@ -785,6 +761,11 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 
   [self updateAccessibilityStatus];
 
+  if (_badgeConfig.badgeType == LocationBarBadgeType::kReaderMode) {
+    [self.layoutGuideCenter referenceView:_buttonContainer
+                                underName:kReaderModeOptionsEntrypointGuide];
+  }
+
   __weak LocationBarBadgeViewController* weakSelf = self;
 
   [UIView animateWithDuration:kBadgeDisplayingAnimationTime
@@ -805,6 +786,10 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
   [self transitionToContextualPanelOpenedState:NO];
 
   [self setLocationBarBadgeHidden:YES];
+  if (_badgeConfig.badgeType == LocationBarBadgeType::kReaderMode) {
+    [self.layoutGuideCenter referenceView:nil
+                                underName:kReaderModeOptionsEntrypointGuide];
+  }
   if (_badgeConfig.badgeType ==
       LocationBarBadgeType::kGeminiContextualCueChip) {
     if ([self.visibilityDelegate
@@ -983,10 +968,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 
 // Helper to refresh entrypoint visual elements for the single badge container.
 - (void)refreshBadgeForSingleBadgeContainer {
-  BOOL shouldAccountForVisibleInfobarBadges =
-      _infobarBadgesCurrentlyShown && !IsReaderModeAvailable();
-  BOOL shouldShowMutedColors =
-      shouldAccountForVisibleInfobarBadges || _badgeTapped;
+  BOOL shouldShowMutedColors = _badgeTapped;
 
   _badgeIcon.tintColor = shouldShowMutedColors
                              ? [UIColor colorNamed:kGrey600Color]
@@ -995,10 +977,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
   _buttonContainer.layer.shadowOpacity =
       shouldShowMutedColors ? 0 : kBadgeContainerShadowOpacity;
 
-  UIColor* untappedBackgroundColor =
-      shouldAccountForVisibleInfobarBadges
-          ? nil
-          : [UIColor colorNamed:kBackgroundColor];
+  UIColor* untappedBackgroundColor = [UIColor colorNamed:kBackgroundColor];
   UIColor* buttonContainerBackgroundColor =
       _badgeTapped ? [UIColor colorNamed:kGrey100Color]
                    : untappedBackgroundColor;

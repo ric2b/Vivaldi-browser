@@ -81,6 +81,8 @@ export enum TextAlignment {
 export enum TextStyle {
   BOLD = 'bold',
   ITALIC = 'italic',
+  UNDERLINE = 'underline',
+  STRIKETHROUGH = 'strikethrough',
 }
 
 // LINT.IfChange(TextTypeface)

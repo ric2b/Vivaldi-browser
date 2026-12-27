@@ -194,6 +194,18 @@ constexpr base::MemoryConsumerTraits kResourceTraits(
     // Re-decoding from the encoded payload is computationally expensive.
     base::MemoryConsumerTraits::RecreateMemoryCost::kExpensive);
 
+// Returns true if `world1` and `world2` represent the same execution world.
+// A null `DOMWrapperWorld` pointer represents the default/main world.
+bool AreSameWorld(const DOMWrapperWorld* world1,
+                  const DOMWrapperWorld* world2) {
+  if (world1 == world2) {
+    return true;
+  }
+  const bool world1_is_main = !world1 || world1->IsMainWorld();
+  const bool world2_is_main = !world2 || world2->IsMainWorld();
+  return world1_is_main && world2_is_main;
+}
+
 }  // namespace
 
 static inline base::Time Now() {
@@ -889,7 +901,8 @@ Resource::MatchStatus Resource::CanReuse(const FetchParameters& params) const {
           kPreventExtensionResourceFetchAcrossIsolatedWorlds) &&
       CommonSchemeRegistry::IsExtensionScheme(
           current_request.Url().Protocol().Ascii()) &&
-      options_.world_for_csp != new_options.world_for_csp) {
+      !AreSameWorld(options_.world_for_csp.Get(),
+                    new_options.world_for_csp.Get())) {
     return MatchStatus::kCrossWorldExtensionResourceMismatch;
   }
 
@@ -903,7 +916,8 @@ Resource::MatchStatus Resource::CanReuse(const FetchParameters& params) const {
   if (base::FeatureList::IsEnabled(
           kPreventCrossWorldServiceWorkerResourceReuse) &&
       GetResponse().WasFetchedViaServiceWorker() &&
-      options_.world_for_csp != new_options.world_for_csp) {
+      !AreSameWorld(options_.world_for_csp.Get(),
+                    new_options.world_for_csp.Get())) {
     return MatchStatus::kCrossWorldServiceWorkerResourceMismatch;
   }
 
@@ -916,21 +930,6 @@ Resource::MatchStatus Resource::CanReuse(const FetchParameters& params) const {
   if (current_request.GetCredentialsMode() !=
       new_request.GetCredentialsMode()) {
     return MatchStatus::kRequestCredentialsModeDoesNotMatch;
-  }
-
-  // Certain requests (e.g., XHRs) might have manually set headers that require
-  // revalidation. In theory, this should be a Revalidate case. In practice, the
-  // MemoryCache revalidation path assumes a whole bunch of things about how
-  // revalidation works that manual headers violate, so punt to Reload instead.
-  //
-  // Similarly, a request with manually added revalidation headers can lead to a
-  // 304 response for a request that wasn't flagged as a revalidation attempt.
-  // Normally, successful revalidation will maintain the original response's
-  // status code, but for a manual revalidation the response code remains 304.
-  // In this case, the Resource likely has insufficient context to provide a
-  // useful cache hit or revalidation. See http://crbug.com/643659
-  if (new_request.IsConditional() || response_.HttpStatusCode() == 304) {
-    return MatchStatus::kUnknownFailure;
   }
 
   // Answers the question "can a separate request with different options be
@@ -975,16 +974,32 @@ Resource::MatchStatus Resource::CanReuse(const FetchParameters& params) const {
   if (!existing_origin->IsSameOriginWith(new_origin.get()))
     return MatchStatus::kUnknownFailure;
 
-  if (new_request.GetCredentialsMode() !=
-      current_request.GetCredentialsMode()) {
-    return MatchStatus::kRequestCredentialsModeDoesNotMatch;
-  }
-
   const auto new_mode = new_request.GetMode();
   const auto existing_mode = current_request.GetMode();
 
   if (new_mode != existing_mode)
     return MatchStatus::kRequestModeDoesNotMatch;
+
+  // Certain requests (e.g., XHRs) might have manually set headers that require
+  // revalidation. In theory, this should be a Revalidate case. In practice, the
+  // MemoryCache revalidation path assumes a whole bunch of things about how
+  // revalidation works that manual headers violate, so punt to Reload instead.
+  if (new_request.IsConditional()) {
+    return MatchStatus::kUnknownFailure;
+  }
+
+  // Similarly, a request with manually added revalidation headers can lead to a
+  // 304 response for a request that wasn't flagged as a revalidation attempt.
+  // Normally, successful revalidation will maintain the original response's
+  // status code, but for a manual revalidation the response code remains 304.
+  // In this case, the Resource likely has insufficient context to provide a
+  // useful cache hit or revalidation. See http://crbug.com/643659
+  // If all request invariants matched, return k304NotModified so that callers
+  // can handle preload matching appropriately without treating it as an
+  // unknown mismatch.
+  if (response_.HttpStatusCode() == 304) {
+    return MatchStatus::k304NotModified;
+  }
 
   return MatchStatus::kOk;
 }

@@ -11,7 +11,6 @@
 
 #include "chrome/browser/ui/views/frame/system_menu_model_delegate.h"
 
-class Browser;
 class ZoomMenuModel;
 
 namespace ui {
@@ -25,7 +24,7 @@ class SimpleMenuModel;
 class VivaldiSystemMenuModelBuilder {
  public:
   VivaldiSystemMenuModelBuilder(ui::AcceleratorProvider* provider,
-                                Browser* browser);
+                                BrowserWindowInterface* browser);
   ~VivaldiSystemMenuModelBuilder();
   VivaldiSystemMenuModelBuilder(const VivaldiSystemMenuModelBuilder&) = delete;
   VivaldiSystemMenuModelBuilder& operator=(
@@ -39,7 +38,7 @@ class VivaldiSystemMenuModelBuilder {
   ui::MenuModel* menu_model() { return menu_model_.get(); }
 
  private:
-  Browser* browser() { return menu_delegate_.browser(); }
+  BrowserWindowInterface* browser() { return menu_delegate_.browser(); }
 
   // Populates |model| with the appropriate contents.
   void BuildMenu(ui::SimpleMenuModel* model);

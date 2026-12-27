@@ -9,10 +9,11 @@ import static org.chromium.build.NullUtil.assumeNonNull;
 
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
-import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
 import android.support.v4.media.MediaMetadataCompat;
@@ -29,10 +30,12 @@ import org.chromium.base.CollectionUtil;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
+import org.chromium.base.TimeUtils;
 import org.chromium.build.annotations.EnsuresNonNull;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.build.annotations.RequiresNonNull;
+import org.chromium.components.browser_ui.media.MediaNotificationManager.MediaTypeId;
 import org.chromium.components.browser_ui.notifications.BaseNotificationManagerProxy;
 import org.chromium.components.browser_ui.notifications.BaseNotificationManagerProxyFactory;
 import org.chromium.components.browser_ui.notifications.ForegroundServiceUtils;
@@ -75,6 +78,9 @@ public class MediaNotificationController {
     // Used to help initialize `mPendingIntentActionSwipe`.
     @VisibleForTesting public @Nullable PendingIntentInitializer mPendingIntentInitializer;
 
+    // In service-less mode, identifies which controller an action broadcast is addressed to, so
+    // multiple live controllers don't process each other's actions.
+    @VisibleForTesting
     public static final String EXTRA_NOTIFICATION_ID =
             "org.chromium.components.browser_ui.media.EXTRA_NOTIFICATION_ID";
 
@@ -108,16 +114,24 @@ public class MediaNotificationController {
     // ListenerService running for the notification. Only non-null when showing.
     @VisibleForTesting public @Nullable Service mService;
 
+    // In service-less mode (see Delegate#useForegroundService()), receives the notification
+    // action broadcasts. Only non-null while the notification is showing.
+    private @Nullable BroadcastReceiver mActionReceiver;
+
+    // In service-less mode, tracks whether the notification has been posted. This substitutes for
+    // the `mService != null` checks that gate the service-based lifecycle.
+    private boolean mServicelessNotificationShown;
+
     @VisibleForTesting public Delegate mDelegate;
 
     private final SparseArray<MediaButtonInfo> mActionToButtonInfo;
 
     @VisibleForTesting public @Nullable NotificationWrapperBuilder mNotificationBuilder;
 
-    @VisibleForTesting public @Nullable Bitmap mDefaultNotificationLargeIcon;
-
     // |mMediaNotificationInfo| should be not null if and only if the notification is showing.
     @VisibleForTesting public @Nullable MediaNotificationInfo mMediaNotificationInfo;
+
+    @VisibleForTesting public long mTimeOfLastPauseMs = -1;
 
     private boolean mIsForeground;
 
@@ -224,13 +238,10 @@ public class MediaNotificationController {
             // `mThrottleTask` takes care of clearing itself and `mLastPendingInfo` controls when to
             // exit the throttled state.
             mThrottleTask =
-                    new Runnable() {
-                        @Override
-                        public void run() {
-                            mThrottleTask = null;
-                            if (mLastPendingInfo != null) {
-                                showNotificationImmediately(mLastPendingInfo);
-                            }
+                    () -> {
+                        mThrottleTask = null;
+                        if (mLastPendingInfo != null) {
+                            showNotificationImmediately(mLastPendingInfo);
                         }
                     };
 
@@ -302,13 +313,7 @@ public class MediaNotificationController {
          */
         @VisibleForTesting
         public void postDelayedTask() {
-            mSwipeInitTask =
-                    new Runnable() {
-                        @Override
-                        public void run() {
-                            createPendingIntentActionSwipeIfNeeded();
-                        }
-                    };
+            mSwipeInitTask = () -> createPendingIntentActionSwipeIfNeeded();
             mHandler.postDelayed(mSwipeInitTask, MAX_INIT_WAIT_TIME_MILLIS);
         }
 
@@ -336,40 +341,27 @@ public class MediaNotificationController {
         }
     }
 
-    /**
-     * Toggles playback if the media is currently paused and a specific media button event is
-     * received. This is primarily to support Bluetooth headsets that send KEYCODE_MEDIA_PAUSE
-     * shortly after media is paused when intending to resume playback.
-     *
-     * @param mediaButtonIntent The intent containing the media button event.
-     * @return True if the event was handled by toggling playback, false otherwise.
-     */
-    @VisibleForTesting
-    public boolean maybeTogglePausedPlayback(Intent mediaButtonIntent) {
-        KeyEvent event =
-                IntentUtils.safeGetParcelableExtra(mediaButtonIntent, Intent.EXTRA_KEY_EVENT);
-        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
-            int keyCode = event.getKeyCode();
-            // When media is already paused, receiving KEYCODE_MEDIA_PAUSE with a 0 timestamp
-            // indicates that the external controller is out of sync (e.g. it believes the
-            // audio stream is active when it is not). We interpret this redundant PAUSE as a
-            // user intent to resume playback.
-            if (mMediaNotificationInfo != null
-                    && mMediaNotificationInfo.isPaused
-                    && keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
-                    && event.getEventTime() == 0) {
-                onPlay(MediaNotificationListener.ACTION_SOURCE_MEDIA_SESSION);
-                return true;
-            }
-        }
-        return false;
-    }
-
     private final MediaSessionCompat.Callback mMediaSessionCallback =
             new MediaSessionCompat.Callback() {
                 @Override
                 public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
-                    if (maybeTogglePausedPlayback(mediaButtonIntent)) return true;
+                    if (mediaButtonIntent == null) {
+                        return super.onMediaButtonEvent(mediaButtonIntent);
+                    }
+                    KeyEvent event =
+                            IntentUtils.safeGetParcelableExtra(
+                                    mediaButtonIntent, Intent.EXTRA_KEY_EVENT);
+                    if (event != null
+                            && event.getAction() == KeyEvent.ACTION_DOWN
+                            && mMediaNotificationInfo != null
+                            && mMediaNotificationInfo.isPaused) {
+                        long timeSincePauseMs =
+                                mTimeOfLastPauseMs >= 0
+                                        ? TimeUtils.elapsedRealtimeMillis() - mTimeOfLastPauseMs
+                                        : -1;
+                        MediaSessionUma.recordMediaButtonWhilePaused(
+                                event.getKeyCode(), timeSincePauseMs);
+                    }
                     return super.onMediaButtonEvent(mediaButtonIntent);
                 }
 
@@ -451,6 +443,22 @@ public class MediaNotificationController {
 
     @VisibleForTesting
     public PendingIntentProvider createPendingIntent(String action) {
+        if (!mDelegate.useForegroundService()) {
+            // Deliver the action as a broadcast to the receiver registered in
+            // registerActionReceiverIfNeeded(). The explicit package keeps the broadcast within
+            // the app. The notification id, both as an extra and as the request code, keeps
+            // concurrent controllers' PendingIntents and broadcasts apart.
+            Intent intent =
+                    new Intent(action)
+                            .setPackage(getContext().getPackageName())
+                            .putExtra(EXTRA_NOTIFICATION_ID, mDelegate.getNotificationId());
+            return PendingIntentProvider.getBroadcast(
+                    getContext(),
+                    /* requestCode= */ mDelegate.getNotificationId(),
+                    intent,
+                    PendingIntent.FLAG_CANCEL_CURRENT
+                            | IntentUtils.getPendingIntentMutabilityFlag(false));
+        }
         Intent intent = assumeNonNull(mDelegate.createServiceIntent()).setAction(action);
         int notificationId = mDelegate.getNotificationId();
         intent.putExtra(EXTRA_NOTIFICATION_ID, notificationId);
@@ -490,7 +498,22 @@ public class MediaNotificationController {
 
     /** An interface for separating embedder-specific logic. */
     public interface Delegate {
-        /** Returns an intent that will start a Service which listens to notification actions. */
+        /**
+         * Whether the notification is attached to a foreground Service started via {@link
+         * #createServiceIntent()}. Embedders that cannot declare a Service in the app manifest
+         * (e.g. WebView, which is loaded into the host app at runtime) return false; the
+         * notification is then posted directly and its action intents are delivered via a broadcast
+         * receiver registered by the controller, at the cost of the process-lifetime guarantees a
+         * foreground service provides.
+         */
+        default boolean useForegroundService() {
+            return true;
+        }
+
+        /**
+         * Returns an intent that will start a Service which listens to notification actions, or
+         * null if {@link #useForegroundService()} is false.
+         */
         @Nullable Intent createServiceIntent();
 
         /** Returns the name of the embedding app. */
@@ -509,6 +532,7 @@ public class MediaNotificationController {
         void logNotificationShown(NotificationWrapper notification);
 
         /** Returns the media type ID associated with this delegate. */
+        @MediaTypeId
         int getMediaTypeId();
 
         /** Returns the unique notification ID associated with this delegate. */
@@ -622,6 +646,7 @@ public class MediaNotificationController {
     /** Handles the service destruction. */
     public void onServiceDestroyed() {
         mService = null;
+        mIsForeground = false;
         MediaNotificationManager.setService(getMediaTypeId(), null);
     }
 
@@ -632,8 +657,18 @@ public class MediaNotificationController {
             // The intent comes from  {@link AppHooks#startForegroundService}.
             onServiceStarted(service);
         } else {
-            // The intent comes from the notification. In this case, {@link onServiceStarted()}
-            // does need to be called.
+            // In multiple-notification mode, a paused notification outlives its service when
+            // Android stops the idle background service (onServiceDestroyed() nulls mService
+            // without hiding the notification). When the user later triggers a notification
+            // action (e.g. Play or Swipe), PendingIntent.getService() launches a new service
+            // instance with a non-null action, bypassing onServiceStarted(). Re-bind mService
+            // and the shared service map when null or stale so stopListenerService() can stop
+            // it on Swipe/Stop and showNotification() can directly promote it on Play without
+            // a redundant startForegroundService() call.
+            if (mService != service) {
+                mService = service;
+                MediaNotificationManager.setService(getMediaTypeId(), service);
+            }
             processAction(intent.getAction());
         }
         return true;
@@ -719,7 +754,17 @@ public class MediaNotificationController {
             return;
         }
 
+        updateTimeOfLastPause(mediaNotificationInfo.isPaused);
+
         mMediaNotificationInfo = mediaNotificationInfo;
+
+        if (!mDelegate.useForegroundService()) {
+            // Mirror the service path below: don't show a notification for media that starts out
+            // paused. Once shown, keep updating it so pausing makes it dismissible.
+            if (!mServicelessNotificationShown && mediaNotificationInfo.isPaused) return;
+            updateNotification(/* shouldLogNotification= */ !mServicelessNotificationShown);
+            return;
+        }
 
         if (mService == null && mediaNotificationInfo.isPaused) return;
 
@@ -777,9 +822,11 @@ public class MediaNotificationController {
 
     public void clearNotification() {
         mThrottler.clearPendingNotifications();
-        if (mMediaNotificationInfo == null) return;
-
-        BaseNotificationManagerProxyFactory.create().cancel(mMediaNotificationInfo.id);
+        if (mMediaNotificationInfo != null) {
+            BaseNotificationManagerProxyFactory.create().cancel(mMediaNotificationInfo.id);
+            mMediaNotificationInfo = null;
+            mTimeOfLastPauseMs = -1;
+        }
 
         if (mMediaSession != null) {
             mMediaSession.setCallback(null);
@@ -788,11 +835,66 @@ public class MediaNotificationController {
             mMediaSession = null;
         }
         stopListenerService();
-        mMediaNotificationInfo = null;
+        unregisterActionReceiver();
+        mServicelessNotificationShown = false;
         mNotificationBuilder = null;
     }
 
+    private void updateTimeOfLastPause(boolean isPaused) {
+        if (isPaused) {
+            if (mTimeOfLastPauseMs < 0) {
+                mTimeOfLastPauseMs = TimeUtils.elapsedRealtimeMillis();
+            }
+        } else {
+            mTimeOfLastPauseMs = -1;
+        }
+    }
+
+    /**
+     * In service-less mode, registers the (non-exported) receiver that the notification's action
+     * {@link PendingIntent}s deliver to. No-op if already registered.
+     */
+    private void registerActionReceiverIfNeeded() {
+        if (mActionReceiver != null) return;
+
+        mActionReceiver =
+                new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        String action = intent == null ? null : intent.getAction();
+                        if (action == null) return;
+                        // Every live service-less controller receives every action broadcast;
+                        // only handle the ones addressed to this controller's notification.
+                        if (intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+                                != mDelegate.getNotificationId()) {
+                            return;
+                        }
+                        processAction(action);
+                    }
+                };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(ACTION_PLAY);
+        filter.addAction(ACTION_PAUSE);
+        filter.addAction(ACTION_STOP);
+        filter.addAction(ACTION_SWIPE);
+        filter.addAction(ACTION_CANCEL);
+        filter.addAction(ACTION_PREVIOUS_TRACK);
+        filter.addAction(ACTION_NEXT_TRACK);
+        filter.addAction(ACTION_SEEK_FORWARD);
+        filter.addAction(ACTION_SEEK_BACKWARD);
+        ContextUtils.registerNonExportedBroadcastReceiver(getContext(), mActionReceiver, filter);
+    }
+
+    private void unregisterActionReceiver() {
+        if (mActionReceiver == null) return;
+        getContext().unregisterReceiver(mActionReceiver);
+        mActionReceiver = null;
+    }
+
     public void queueNotification(MediaNotificationInfo mediaNotificationInfo) {
+        // Record pause timestamp immediately at the time the pause event is received,
+        // preventing the timestamp from being delayed by Throttler (up to 500ms).
+        updateTimeOfLastPause(mediaNotificationInfo.isPaused);
         mThrottler.queueNotification(mediaNotificationInfo);
     }
 
@@ -818,7 +920,12 @@ public class MediaNotificationController {
 
         if (MediaNotificationManager.isServiceNeeded(
                 getMediaTypeId(), mDelegate.getNotificationId())) {
+            if (mIsForeground) {
+                ForegroundServiceUtils.getInstance()
+                        .stopForeground(mService, Service.STOP_FOREGROUND_REMOVE);
+            }
             mService = null;
+            mIsForeground = false;
             return;
         }
 
@@ -827,6 +934,7 @@ public class MediaNotificationController {
         mService.stopSelf();
         mService = null;
         mIsForeground = false;
+        MediaNotificationManager.onServiceDestroyed(getMediaTypeId());
     }
 
     @VisibleForTesting
@@ -872,16 +980,18 @@ public class MediaNotificationController {
 
     @VisibleForTesting
     public boolean updateNotification(boolean shouldLogNotification) {
-        if (mService == null) return false;
         if (mMediaNotificationInfo == null) return false;
+        boolean useForegroundService = mDelegate.useForegroundService();
+        if (useForegroundService && mService == null) return false;
 
         updateMediaSession();
         updateNotificationBuilder();
+        if (!useForegroundService) registerActionReceiverIfNeeded();
 
         NotificationWrapper notification = mNotificationBuilder.buildNotificationWrapper();
 
         boolean success = false;
-        if (mIsForeground) {
+        if (mIsForeground && useForegroundService) {
             success = promoteInternal(notification);
             if (success) {
                 BaseNotificationManagerProxy manager = BaseNotificationManagerProxyFactory.create();
@@ -892,6 +1002,7 @@ public class MediaNotificationController {
             manager.notify(notification);
             success = true;
         }
+        if (!useForegroundService) mServicelessNotificationShown = true;
         if (shouldLogNotification) {
             mDelegate.logNotificationShown(notification);
         }
@@ -1068,6 +1179,14 @@ public class MediaNotificationController {
     private void addNotificationButtons(NotificationWrapperBuilder builder) {
         Set<Integer> actions = new HashSet<>();
 
+        // TODO(cchen): The action icons added below are resources of this component. In
+        // embedders whose resources live in the shared-library resource space (WebView), the
+        // system UI cannot resolve them against the host app's package. On Android 13+ this is
+        // masked because the system media controls derive their buttons from the PlaybackState
+        // instead, but on older releases the shade renders these action views directly and
+        // would fail. For service-less mode (see Delegate#useForegroundService()), convert the
+        // action icons to bitmap-backed icons in a follow-up.
+
         // TODO(zqzhang): handle other actions when play/pause is not supported? See
         // https://crbug.com/667500
         if (mMediaNotificationInfo.supportsPlayPause()) {
@@ -1238,7 +1357,7 @@ public class MediaNotificationController {
         return mMediaNotificationInfo == null || mMediaNotificationInfo.isPaused;
     }
 
-    public int getMediaTypeId() {
+    public @MediaTypeId int getMediaTypeId() {
         return mDelegate.getMediaTypeId();
     }
 
@@ -1310,10 +1429,10 @@ public class MediaNotificationController {
      *     service running in the background.
      */
     public void demote(boolean stopFgs) {
-        if (mService == null) return;
         if (!mIsForeground) return;
-
         mIsForeground = false;
+        if (mService == null) return;
+
         demoteInternal(stopFgs);
         updateNotification(/* shouldLogNotification= */ false);
     }

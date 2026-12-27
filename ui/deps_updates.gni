@@ -2,6 +2,8 @@
 
 import("//vivaldi/testing/testing.gni")
 
+import("//build/config/ui.gni")
+
 update_target("//chrome/browser:browser") {
   public_deps += [ "//vivaldi/ui" ]
 }
@@ -23,13 +25,20 @@ update_target("//chrome/browser/ui:ui") {
     allow_circular_includes_from -=
         [ "//chrome/browser/ui/startup/default_browser_prompt:impl" ]
   }
-  if (is_win || is_mac) {
-    deps -= [ "//chrome/browser/ui/startup/default_browser_prompt/pin_infobar" ]
+
+  if (toolkit_views) {
+    deps -= [
+      "//chrome/browser/ui/views:upgrade_notification_controller",
+    ]
   }
 }
 
 if (is_win || is_mac || is_linux) {
   update_target("//chrome/browser/ui:browser_actions_impl") {
+    deps -= [ "//chrome/browser/ui/startup/default_browser_prompt" ]
+  }
+
+  update_target("//chrome/browser/ui:browser_command_controller_impl") {
     deps -= [ "//chrome/browser/ui/startup/default_browser_prompt" ]
   }
 }

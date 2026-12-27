@@ -16,8 +16,6 @@ import android.content.Context;
 import android.content.res.Resources;
 import android.view.View;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -27,7 +25,6 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
@@ -49,7 +46,6 @@ import org.chromium.url.JUnitTestGURLs;
 
 /** Unit test for {@link ReadAloudIphController}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @DisableFeatures({ChromeFeatureList.READALOUD_IPH_MENU_BUTTON_HIGHLIGHT_CCT})
 public class ReadAloudIphControllerUnitTest {
 
@@ -98,7 +94,6 @@ public class ReadAloudIphControllerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void maybeShowReadAloudAppMenuIph() {
         mController.maybeShowReadAloudAppMenuIph();
         verify(mUserEducationHelper).requestShowIph(mIphCommandCaptor.capture());
@@ -113,7 +108,6 @@ public class ReadAloudIphControllerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void maybeShowReadAloudAppMenuIph_withAi() {
       doReturn(PlaybackMode.OVERVIEW).when(mReadAloudController).getModeToPlay(mTab);
 
@@ -130,7 +124,6 @@ public class ReadAloudIphControllerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void maybeShowReadAloudAppMenuIph_false() {
         doReturn(PlaybackMode.UNSPECIFIED).when(mReadAloudController).getModeToPlay(mTab);
 
@@ -139,7 +132,6 @@ public class ReadAloudIphControllerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void maybeShowReadAloudAppMenuIph_invalid() {
         // invalid tab URL
         mTab.setGurlOverrideForTesting(new GURL("http://0x100.0/"));
@@ -161,7 +153,6 @@ public class ReadAloudIphControllerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void maybeShowReadAloudAppMenuIph_noTextBubble_disabledHighlight() {
         mController.setShowAppMenuTextBubble(false);
         mController.maybeShowReadAloudAppMenuIph();
@@ -175,7 +166,6 @@ public class ReadAloudIphControllerUnitTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({ChromeFeatureList.READALOUD_IPH_MENU_BUTTON_HIGHLIGHT_CCT})
     public void maybeShowReadAloudAppMenuIph_noTextBubble_enabledHighlight() {
         mController.setShowAppMenuTextBubble(false);

@@ -25,7 +25,6 @@
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
 #include "chrome/browser/ui/autofill/payments/save_card_bubble_controller.h"
 #include "chrome/browser/ui/autofill/payments/save_card_ui.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/chrome_pages.h"
@@ -57,7 +56,9 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/visibility.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/base/window_open_disposition.h"
 
 namespace autofill {
 
@@ -121,8 +122,8 @@ void SaveCardBubbleControllerImpl::OfferLocalSave(
     HideBubble(/*initiated_by_bubble_manager=*/false);
   }
 
-  // Don't show the bubble if it's already visible.
-  if (bubble_view() || !MaySetUpBubble()) {
+  // Don't show the bubble if it's already visible or cannot be shown.
+  if (bubble_view() || !MaySetUpBubble() || !GetAutofillBubbleHandler()) {
     return;
   }
 
@@ -168,8 +169,8 @@ void SaveCardBubbleControllerImpl::OfferUploadSave(
     HideBubble(/*initiated_by_bubble_manager=*/false);
   }
 
-  // Don't show the bubble if it's already visible.
-  if (bubble_view() || !MaySetUpBubble()) {
+  // Don't show the bubble if it's already visible or cannot be shown.
+  if (bubble_view() || !MaySetUpBubble() || !GetAutofillBubbleHandler()) {
     return;
   }
 
@@ -821,8 +822,13 @@ SaveCardBubbleControllerImpl::GetPageActionTooltipText() {
 
 AutofillBubbleHandler*
 SaveCardBubbleControllerImpl::GetAutofillBubbleHandler() {
-  tabs::TabInterface* tab = tabs::TabInterface::GetFromContents(web_contents());
-  CHECK(tab);
+  // We may be in a non-tab WebContents such as a side panel or extension popup;
+  // in those cases we cannot access the AutofillBubbleHandler.
+  tabs::TabInterface* tab =
+      tabs::TabInterface::MaybeGetFromContents(web_contents());
+  if (!tab) {
+    return nullptr;
+  }
   BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
   CHECK(browser);
   return AutofillBubbleHandler::Get(browser->GetUnownedUserDataHost());
@@ -834,6 +840,7 @@ void SaveCardBubbleControllerImpl::DoShowBubble() {
   }
 
   AutofillBubbleHandler* autofill_bubble_handler = GetAutofillBubbleHandler();
+  CHECK(autofill_bubble_handler);
   if (current_bubble_type_ == PaymentsBubbleType::kUploadComplete) {
     SetBubbleView(*autofill_bubble_handler->ShowSaveCardConfirmationBubble(
         web_contents(), this));
@@ -972,11 +979,10 @@ void SaveCardBubbleControllerImpl::ShowIconOnly() {
 void SaveCardBubbleControllerImpl::OpenUrl(const GURL& url) {
   was_url_opened_ = true;
 
-  web_contents()->OpenURL(
-      content::OpenURLParams(url, content::Referrer(),
-                             WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                             ui::PAGE_TRANSITION_LINK, false),
-      /*navigation_handle_callback=*/{});
+  web_contents()->OpenURL(content::OpenURLParams::CreateBrowserInitiated(
+                              url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+                              ui::PAGE_TRANSITION_LINK),
+                          /*navigation_handle_callback=*/{});
 }
 
 bool SaveCardBubbleControllerImpl::IsWebContentsActive() {

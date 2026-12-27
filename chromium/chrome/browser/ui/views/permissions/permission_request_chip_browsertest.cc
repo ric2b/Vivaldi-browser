@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "base/functional/callback.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -10,13 +11,16 @@
 #include "build/build_config.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
 #include "chrome/browser/ui/omnibox/omnibox_view.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -25,6 +29,7 @@
 #include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_interface.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/permissions/permission_request_manager_test_api.h"
@@ -49,20 +54,21 @@
 
 namespace {
 
-void RequestPermission(Browser* browser) {
+void RequestPermission(BrowserWindowInterface* browser) {
   test::PermissionRequestManagerTestApi test_api(browser);
   permissions::PermissionRequestObserver observer(
-      browser->tab_strip_model()->GetActiveWebContents());
+      browser->GetTabStripModel()->GetActiveWebContents());
 
   EXPECT_NE(nullptr, test_api.manager());
-  test_api.AddSimpleRequest(
-      browser->tab_strip_model()->GetActiveWebContents()->GetPrimaryMainFrame(),
-      permissions::RequestType::kGeolocation);
+  test_api.AddSimpleRequest(browser->GetTabStripModel()
+                                ->GetActiveWebContents()
+                                ->GetPrimaryMainFrame(),
+                            permissions::RequestType::kGeolocation);
 
   observer.Wait();
 }
 
-LocationBar* GetLocationBar(Browser* browser) {
+LocationBar* GetLocationBar(BrowserWindowInterface* browser) {
   return BrowserView::GetBrowserViewForBrowser(browser)->GetLocationBar();
 }
 
@@ -75,19 +81,7 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipGestureSensitiveBrowserTest,
                        ChipFinalizedWhenInteractingWithOmnibox) {
   RequestPermission(browser());
   LocationBar* lb = GetLocationBar(browser());
-  auto* animation =
-      views::AsViewClass<PermissionChipView>(
-          views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
-              PermissionChipView::kPermissionRequestChipElementId,
-              views::ElementTrackerViews::GetContextForView(
-                  BrowserView::GetBrowserViewForBrowser(browser()))))
-          ->animation_for_testing();
-
-  // Animate the chip expand.
-  gfx::AnimationTestApi animation_api(animation);
-  base::TimeTicks now = base::TimeTicks::Now();
-  animation_api.SetStartTime(now);
-  animation_api.Step(now + animation->GetSlideDuration());
+  lb->GetChipController()->chip()->EndAnimationForTesting();
 
   // After animation ended, the chip is expanded and the bubble is shown because
   // the gesture sensitive request feature is enabled.
@@ -147,7 +141,7 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipGestureSensitiveBrowserTest,
   base::HistogramTester histograms;
 
   content::WebContents* embedder_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(embedder_contents);
   const GURL url(embedded_test_server()->GetURL("/empty.html"));
   content::RenderFrameHost* main_rfh =
@@ -230,7 +224,7 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipGestureSensitiveBrowserTest,
   const GURL url(embedded_test_server()->GetURL("/empty.html"));
 
   // Setup: open 2 tabs at the same origin
-  TabStripModel* tab_strip = browser()->tab_strip_model();
+  TabStripModel* tab_strip = browser()->GetTabStripModel();
   content::WebContents* embedder_contents_tab_0 =
       tab_strip->GetActiveWebContents();
   ASSERT_TRUE(embedder_contents_tab_0);
@@ -252,7 +246,7 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipGestureSensitiveBrowserTest,
       ui_test_utils::NavigateToURLBlockUntilNavigationsComplete(browser(), url,
                                                                 1);
   content::WebContents* embedder_contents_tab_1 =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   auto* manager_tab_1 = permissions::PermissionRequestManager::FromWebContents(
       embedder_contents_tab_1);
   permissions::PermissionRequestObserver observer_tab_1(
@@ -313,19 +307,7 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipGestureInsensitiveBrowserTest,
                        CallbacksResetWhenInteractingWithOmnibox) {
   RequestPermission(browser());
   LocationBar* lb = GetLocationBar(browser());
-  auto* animation =
-      views::AsViewClass<PermissionChipView>(
-          views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
-              PermissionChipView::kPermissionRequestChipElementId,
-              views::ElementTrackerViews::GetContextForView(
-                  BrowserView::GetBrowserViewForBrowser(browser()))))
-          ->animation_for_testing();
-
-  // Animate the chip expand.
-  gfx::AnimationTestApi animation_api(animation);
-  base::TimeTicks now = base::TimeTicks::Now();
-  animation_api.SetStartTime(now);
-  animation_api.Step(now + animation->GetSlideDuration());
+  lb->GetChipController()->chip()->EndAnimationForTesting();
 
   // After animation ended, the chip is expanded and a bubble is shown.
   EXPECT_TRUE(lb->GetChipController()->IsPermissionPromptChipVisible());
@@ -353,23 +335,32 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipGestureInsensitiveBrowserTest,
 
 class PermissionRequestChipBrowserUiTest : public UiBrowserTest {
  public:
+  PermissionRequestChipBrowserUiTest() = default;
+
   // UiBrowserTest:
   void ShowUi(const std::string& name) override {
     RequestPermission(browser());
   }
 
   bool VerifyUi() override {
-    LocationBarView* const location_bar =
-        BrowserView::GetBrowserViewForBrowser(browser())->GetLocationBarView();
+    LocationBar* const location_bar =
+        BrowserView::GetBrowserViewForBrowser(browser())->GetLocationBar();
     PermissionChipInterface* const chip =
         location_bar->GetChipController()->chip();
     if (!chip->GetVisible() || chip->IsFullyCollapsed()) {
       return false;
     }
 
+    auto* const element =
+        BrowserElements::From(browser())->GetElement(kLocationBarElementId);
+    EXPECT_NE(element, nullptr);
+    if (!element) {
+      return false;
+    }
+
     const auto* const test_info =
         testing::UnitTest::GetInstance()->current_test_info();
-    return VerifyPixelUi(location_bar, test_info->test_suite_name(),
+    return VerifyPixelUi(element, test_info->test_suite_name(),
                          test_info->name()) != ui::test::ActionResult::kFailed;
   }
 
@@ -456,7 +447,7 @@ class PermissionRequestChipSensorBrowserTest
 IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
                        SensorsIndicatorCDP) {
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   AttachToWebContents(web_contents);
 
   // Navigate to secure page.
@@ -490,10 +481,8 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
 
   EXPECT_EQ("active", content::EvalJs(web_contents, kStartSensor));
 
-  LocationBarView* lb_view =
-      static_cast<LocationBarView*>(GetLocationBar(browser()));
   PermissionDashboardController* dashboard_controller =
-      lb_view->permission_dashboard_controller();
+      GetLocationBar(browser())->GetPermissionDashboardController();
   ASSERT_TRUE(dashboard_controller);
 
   PermissionChipInterface* indicator_chip =
@@ -503,11 +492,10 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
   EXPECT_TRUE(
       base::test::RunUntil([&]() { return indicator_chip->GetVisible(); }));
 
-  PermissionChipView* chip_view =
-      static_cast<PermissionChipView*>(indicator_chip);
-  EXPECT_EQ(chip_view->GetText(),
+  EXPECT_EQ(indicator_chip->GetTextForTesting(),
             l10n_util::GetStringUTF16(IDS_SENSORS_IN_USE));
-  EXPECT_EQ(chip_view->theme(), PermissionChipTheme::kInUseActivityIndicator);
+  EXPECT_EQ(indicator_chip->GetThemeForTesting(),
+            PermissionChipTheme::kInUseActivityIndicator);
 
   // Navigate away to destroy the document and close Mojo pipes.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
@@ -522,7 +510,7 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
 IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
                        SensorsIndicatorSuppressedByMediaCDP) {
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   AttachToWebContents(web_contents);
 
   // Navigate to secure page.
@@ -554,10 +542,8 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
   )";
   EXPECT_EQ("active", content::EvalJs(web_contents, kStartSensor));
 
-  LocationBarView* lb_view =
-      static_cast<LocationBarView*>(GetLocationBar(browser()));
   PermissionDashboardController* dashboard_controller =
-      lb_view->permission_dashboard_controller();
+      GetLocationBar(browser())->GetPermissionDashboardController();
   ASSERT_TRUE(dashboard_controller);
 
   PermissionChipInterface* indicator_chip =
@@ -567,9 +553,8 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
       base::test::RunUntil([&]() { return indicator_chip->GetVisible(); }));
 
   // Verify that the active chip text displays Camera usage.
-  PermissionChipView* chip_view =
-      static_cast<PermissionChipView*>(indicator_chip);
-  EXPECT_EQ(chip_view->GetText(), l10n_util::GetStringUTF16(IDS_CAMERA_IN_USE));
+  EXPECT_EQ(indicator_chip->GetTextForTesting(),
+            l10n_util::GetStringUTF16(IDS_CAMERA_IN_USE));
 
   // Reset capturing state and navigate away to clean up.
   content_settings::PageSpecificContentSettings::GetForFrame(
@@ -583,7 +568,7 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
 IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
                        SensorsBlockedIndicatorCDP) {
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   AttachToWebContents(web_contents);
 
   // Navigate to secure page.
@@ -619,10 +604,8 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
   EXPECT_EQ("error: NotAllowedError",
             content::EvalJs(web_contents, kStartSensor));
 
-  LocationBarView* lb_view =
-      static_cast<LocationBarView*>(GetLocationBar(browser()));
   PermissionDashboardController* dashboard_controller =
-      lb_view->permission_dashboard_controller();
+      GetLocationBar(browser())->GetPermissionDashboardController();
   ASSERT_TRUE(dashboard_controller);
 
   PermissionChipInterface* indicator_chip =
@@ -632,11 +615,10 @@ IN_PROC_BROWSER_TEST_F(PermissionRequestChipSensorBrowserTest,
   EXPECT_TRUE(
       base::test::RunUntil([&]() { return indicator_chip->GetVisible(); }));
 
-  PermissionChipView* chip_view =
-      static_cast<PermissionChipView*>(indicator_chip);
-  EXPECT_EQ(chip_view->GetText(),
+  EXPECT_EQ(indicator_chip->GetTextForTesting(),
             l10n_util::GetStringUTF16(IDS_SENSORS_BLOCKED));
-  EXPECT_EQ(chip_view->theme(), PermissionChipTheme::kBlockedActivityIndicator);
+  EXPECT_EQ(indicator_chip->GetThemeForTesting(),
+            PermissionChipTheme::kBlockedActivityIndicator);
 
   // Navigate away to destroy the document and close Mojo pipes.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));

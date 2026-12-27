@@ -21,6 +21,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/types/pass_key.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -81,6 +82,7 @@
 #include "components/safe_browsing/core/common/utils.h"
 #include "components/security_interstitials/core/unsafe_resource.h"
 #include "components/security_interstitials/core/unsafe_resource_locator.h"
+#include "components/sessions/core/session_id.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/account_managed_status_finder.h"
@@ -102,7 +104,10 @@
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "google_apis/gaia/gaia_auth_util.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 #include "url/url_util.h"
@@ -203,12 +208,12 @@ void OpenUrl(content::WebContents* current_web_contents,
              const GURL& url,
              const content::Referrer& referrer,
              bool in_new_tab) {
-  content::OpenURLParams params(url, referrer,
-                                in_new_tab
-                                    ? WindowOpenDisposition::NEW_FOREGROUND_TAB
-                                    : WindowOpenDisposition::CURRENT_TAB,
-                                ui::PAGE_TRANSITION_LINK,
-                                /*is_renderer_initiated=*/false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          url,
+          in_new_tab ? WindowOpenDisposition::NEW_FOREGROUND_TAB
+                     : WindowOpenDisposition::CURRENT_TAB,
+          ui::PAGE_TRANSITION_LINK, referrer);
   current_web_contents->OpenURL(params, /*navigation_handle_callback=*/{});
 }
 
@@ -608,10 +613,10 @@ void ChromePasswordProtectionService::ShowInterstitial(
   if (web_contents->IsFullscreen())
     web_contents->ExitFullscreen(/*will_cause_resize=*/true);
 
-  content::OpenURLParams params(
-      GURL(chrome::kChromeUIResetPasswordURL), content::Referrer(),
-      WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK,
-      /*is_renderer_initiated=*/false);
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL(chrome::kChromeUIResetPasswordURL),
+          WindowOpenDisposition::NEW_FOREGROUND_TAB, ui::PAGE_TRANSITION_LINK);
   std::string post_data =
       base::NumberToString(static_cast<std::underlying_type_t<PasswordType>>(
           ConvertReusedPasswordAccountTypeToPasswordType(password_type)));
@@ -1072,7 +1077,7 @@ GURL ChromePasswordProtectionService::GetEnterpriseChangePasswordURL() const {
 GURL ChromePasswordProtectionService::GetDefaultChangePasswordURL() const {
   // Computes the default GAIA change password URL.
   const AccountInfo account_info = GetAccountInfo();
-  std::string account_email = account_info.email;
+  std::string account_email(account_info.GetEmail());
   // This page will prompt for re-auth and then will prompt for a new password.
   std::string account_url =
       "https://myaccount.google.com/signinoptions/"
@@ -1413,10 +1418,11 @@ std::string ChromePasswordProtectionService::GetOrganizationName(
     return std::string();
   }
 
-  std::string email =
+  AccountInfo account_info =
       password_type.is_account_syncing()
-          ? GetAccountInfo().email
-          : GetAccountInfoForUsername(username_for_last_shown_warning()).email;
+          ? GetAccountInfo()
+          : GetAccountInfoForUsername(username_for_last_shown_warning());
+  std::string_view email = account_info.GetEmail();
   return email.empty() ? std::string() : gaia::ExtractDomainName(email);
 }
 
@@ -1447,7 +1453,7 @@ void ChromePasswordProtectionService::MaybeReportPasswordReuseDetected(
     // User name should only be empty when MaybeStartPasswordFieldOnFocusRequest
     // is called.
     std::string username_or_email =
-        username.empty() ? GetAccountInfo().email : username;
+        username.empty() ? std::string(GetAccountInfo().GetEmail()) : username;
 
 // Disabled on Android, because enterprise reporting extension is not supported.
 #if !BUILDFLAG(IS_ANDROID)
@@ -1487,7 +1493,7 @@ void ChromePasswordProtectionService::ReportPasswordChanged() {
           profile_);
   if (safe_browsing_event_router) {
     safe_browsing_event_router->OnPolicySpecifiedPasswordChanged(
-        GetAccountInfo().email);
+        GetAccountInfo().GetEmail());
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -1495,7 +1501,7 @@ void ChromePasswordProtectionService::ReportPasswordChanged() {
       enterprise_connectors::ReportingEventRouterFactory::GetForBrowserContext(
           profile_);
   if (reporting_event_router) {
-    reporting_event_router->OnPasswordChanged(GetAccountInfo().email);
+    reporting_event_router->OnPasswordChanged(GetAccountInfo().GetEmail());
   }
 }
 
@@ -1604,7 +1610,8 @@ void ChromePasswordProtectionService::UpdateSecurityState(
   const GURL url_with_empty_path = url.GetWithEmptyPath();
   if (threat_type == SBThreatType::SB_THREAT_TYPE_SAFE) {
     ui_manager_->RemoveAllowlistUrlSet(
-        url_with_empty_path, /*navigation_id=*/std::nullopt, web_contents,
+        base::PassKey<ChromePasswordProtectionService>(), url_with_empty_path,
+        /*navigation_id=*/std::nullopt, web_contents,
         /*from_pending_only=*/false);
     // Overrides cached verdicts.
     LoginReputationClientResponse verdict;
@@ -1629,7 +1636,8 @@ void ChromePasswordProtectionService::UpdateSecurityState(
       return;
     // Resets previous threat type.
     ui_manager_->RemoveAllowlistUrlSet(
-        url_with_empty_path, /*navigation_id=*/std::nullopt, web_contents,
+        base::PassKey<ChromePasswordProtectionService>(), url_with_empty_path,
+        /*navigation_id=*/std::nullopt, web_contents,
         /*from_pending_only=*/false);
   }
   ui_manager_->AddToAllowlistUrlSet(
@@ -1675,7 +1683,7 @@ std::string ChromePasswordProtectionService::GetSyncPasswordHashFromPrefs(
 
   auto* old_prefs = hash_password_manager->set_prefs(profile_->GetPrefs());
   std::optional<password_manager::PasswordHashData> sync_hash_data =
-      hash_password_manager->RetrievePasswordHash(GetAccountInfo().email,
+      hash_password_manager->RetrievePasswordHash(GetAccountInfo().GetEmail(),
                                                   /*is_gaia_password=*/true);
   std::string result = sync_hash_data
                            ? base::NumberToString(sync_hash_data->hash)
@@ -1833,8 +1841,9 @@ bool ChromePasswordProtectionService::IsPrimaryAccountSyncingHistory() const {
 }
 
 bool ChromePasswordProtectionService::IsPrimaryAccountSignedIn() const {
-  return !GetAccountInfo().account_id.empty() &&
-         GetAccountInfo().GetHostedDomain().has_value();
+  AccountInfo account_info = GetAccountInfo();
+  return !account_info.GetAccountId().empty() &&
+         account_info.GetHostedDomain().has_value();
 }
 
 bool ChromePasswordProtectionService::IsAccountConsumer(

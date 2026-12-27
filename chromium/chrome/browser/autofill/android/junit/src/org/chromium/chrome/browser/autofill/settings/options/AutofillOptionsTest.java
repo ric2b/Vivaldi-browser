@@ -33,6 +33,7 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.autofill.AutofillManager;
+import android.widget.TextView;
 
 import androidx.annotation.StringRes;
 import androidx.fragment.app.Fragment;
@@ -41,7 +42,6 @@ import androidx.fragment.app.testing.FragmentScenario;
 import androidx.lifecycle.Lifecycle.Event;
 import androidx.lifecycle.LifecycleRegistry;
 import androidx.preference.PreferenceViewHolder;
-import androidx.test.filters.SmallTest;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -55,7 +55,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAutofillManager;
 
@@ -100,17 +99,14 @@ import org.chromium.ui.text.SpanApplier;
 
 /** Unit tests for autofill options settings screen. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @EnableFeatures({ChromeFeatureList.AUTOFILL_AI_ONLINE_MODEL_TOGGLE_NEW_TITLE})
 @DisableFeatures({
     ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
     ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED,
-    ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
+    ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID,
+    ChromeFeatureList.AUTOFILL_AI_USE_PRIVATE_AI
 })
 public class AutofillOptionsTest {
-    private static final String SKIP_ALL_CHECKS_PARAM_VALUE = "skip_all_checks";
-    private static final String ONLY_SKIP_AWG_CHECK_PARAM_VALUE = "only_skip_awg_check";
-
     private static final ComponentName AWG_PACKAGE =
             new ComponentName(
                     "com.google.android.gms",
@@ -206,7 +202,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void constructedWithPrefAsDefaultForOption() {
         mShadowAutofillManager.setAutofillServiceComponentName(EXAMPLE_SERVICE_PACKAGE);
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_USING_PLATFORM_AUTOFILL);
@@ -223,7 +218,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void optionDisabledForAwgUpdatesOnResume() {
         mShadowAutofillManager.setAutofillServiceComponentName(AWG_PACKAGE);
         doReturn(false).when(mPrefs).getBoolean(Pref.AUTOFILL_USING_PLATFORM_AUTOFILL);
@@ -252,7 +246,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void optionDisabledByPolicy() {
         mShadowAutofillManager.setAutofillServiceComponentName(EXAMPLE_SERVICE_PACKAGE);
         doReturn(false).when(mPrefs).getBoolean(Pref.AUTOFILL_USING_PLATFORM_AUTOFILL);
@@ -273,7 +266,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void optionEnabledToSwitchOffAwg() {
         mShadowAutofillManager.setAutofillServiceComponentName(AWG_PACKAGE);
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_USING_PLATFORM_AUTOFILL);
@@ -292,7 +284,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void toggledOptionRecordedInHistogram() {
         HistogramWatcher histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -325,7 +316,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void updateSettingsFromPrefOnViewCreated() {
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_USING_PLATFORM_AUTOFILL);
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_THIRD_PARTY_PASSWORD_MANAGERS_ALLOWED);
@@ -338,7 +328,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void toggledOptionSetsPrefAndRestarts() {
         HistogramWatcher histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -362,7 +351,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void toggledOptionResetsWithoutConfirmation() {
         HistogramWatcher histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -387,7 +375,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void toggledOptionResetsWhenDismissed() {
         doReturn(false).when(mPrefs).getBoolean(Pref.AUTOFILL_USING_PLATFORM_AUTOFILL);
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_THIRD_PARTY_PASSWORD_MANAGERS_ALLOWED);
@@ -408,7 +395,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void setPrefTogglesOptionOnResume() {
         doReturn(false).when(mPrefs).getBoolean(Pref.AUTOFILL_USING_PLATFORM_AUTOFILL);
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_THIRD_PARTY_PASSWORD_MANAGERS_ALLOWED);
@@ -428,7 +414,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void suppliesTitleWhenAutofillAiDisabled() {
         AutofillOptionsCoordinator.createFor(mFragment, this::assertModalNotUsed, Assert::fail);
@@ -437,7 +422,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED)
     public void suppliesTitle() {
@@ -447,7 +431,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_ONLINE_MODEL_TOGGLE_NEW_TITLE
@@ -464,7 +447,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_ONLINE_MODEL_TOGGLE_NEW_TITLE)
     public void testAutofillAiTitle_OldTitle() {
@@ -479,7 +461,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void setsPref() {
         // Update on initial binding. Shouldn't trigger dialogs or restart.
         AutofillOptionsCoordinator.createFor(mFragment, this::assertModalNotUsed, Assert::fail);
@@ -502,7 +483,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testOptInDescriptionWithAutofillAiEnabled() {
         AutofillOptionsCoordinator.createFor(mFragment, this::assertModalNotUsed, Assert::fail);
@@ -513,7 +493,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void injectedHelpTriggersAutofillHelp() {
         AutofillHelpMenuProvider menuProvider = new AutofillHelpMenuProvider(mFragment);
 
@@ -536,7 +515,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void passedReferrerRecordedInHistogram() {
         HistogramWatcher histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -550,7 +528,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     public void toggledOptionStoresPackageNamePref() {
         mShadowAutofillManager.setAutofillServiceComponentName(EXAMPLE_SERVICE_PACKAGE);
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_THIRD_PARTY_PASSWORD_MANAGERS_ALLOWED);
@@ -567,12 +544,11 @@ public class AutofillOptionsTest {
         verify(mPrefs)
                 .setString(
                         eq(Pref.AUTOFILL_THIRD_PARTY_PACKAGE_USED_FOR_PLATFORM_AUTOFILL),
-                        eq(EXAMPLE_SERVICE_PACKAGE.flattenToString()));
+                        eq(EXAMPLE_SERVICE_PACKAGE.getPackageName()));
         assertTrue(model.get(THIRD_PARTY_AUTOFILL_ENABLED));
     }
 
     @Test
-    @SmallTest
     public void toggledOptionResetsPackageNamePref() {
         mShadowAutofillManager.setAutofillServiceComponentName(EXAMPLE_SERVICE_PACKAGE);
         doReturn(true).when(mPrefs).getBoolean(Pref.AUTOFILL_THIRD_PARTY_PASSWORD_MANAGERS_ALLOWED);
@@ -593,7 +569,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -606,7 +581,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -621,7 +595,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -636,7 +609,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -665,7 +637,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiToggleOffWhenIneligibleEvenIfOptedIn() {
         doReturn(false).when(mMockEntityDataManager).isEligibleToAutofillAi();
@@ -678,7 +649,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -703,7 +673,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiToggleHiddenWhenFeatureDisabled() {
         new AutofillOptionsCoordinator(mFragment, this::assertModalNotUsed, Assert::fail)
@@ -713,7 +682,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiToggleHiddenWhenDeepLinkOpened() {
         mScenario =
@@ -745,7 +713,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -773,7 +740,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -811,7 +777,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -849,7 +814,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED)
     public void testAutofillAiReauthToggleHiddenWhenFeatureDisabled() {
@@ -860,7 +824,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED)
     public void testAutofillAiReauthToggleHiddenWhenAutofillAiFeatureDisabled() {
@@ -871,7 +834,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiManagedByPolicy_Disabled() {
         doReturn(true).when(mMockEntityDataManager).getIsAutofillAiDisabledByEnterprisePolicy();
@@ -886,7 +848,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiManagedByPolicy_PersonalDataManagerManagedAndDisabled() {
         doReturn(false).when(mMockEntityDataManager).getIsAutofillAiDisabledByEnterprisePolicy();
@@ -903,7 +864,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiNotManagedByPolicy_PersonalDataManagerManagedButEnabled() {
         doReturn(false).when(mMockEntityDataManager).getIsAutofillAiDisabledByEnterprisePolicy();
@@ -920,7 +880,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiNotManagedByPolicy() {
         doReturn(false).when(mMockEntityDataManager).getIsAutofillAiDisabledByEnterprisePolicy();
@@ -935,7 +894,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiEnterpriseDisclaimerVisible() {
         doReturn(false).when(mMockEntityDataManager).getIsAutofillAiAllowedByEnterprisePolicy();
@@ -955,10 +913,12 @@ public class AutofillOptionsTest {
         assertEquals(
                 View.VISIBLE,
                 thingsToConsider.findViewById(R.id.info_item_summary_2).getVisibility());
+        assertEquals(
+                getString(R.string.settings_autofill_ai_enterprise_logging_managed_disabled),
+                ((TextView) thingsToConsider.findViewById(R.id.info_item_summary_2)).getText());
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiEnterpriseDisclaimerHidden() {
         doReturn(true).when(mMockEntityDataManager).getIsAutofillAiAllowedByEnterprisePolicy();
@@ -980,7 +940,111 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
+    @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
+    @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_USE_PRIVATE_AI)
+    public void testAutofillAiStrings_PrivateAiDisabled() {
+        doReturn(true).when(mMockEntityDataManager).getIsAutofillAiAllowedByEnterprisePolicy();
+
+        new AutofillOptionsCoordinator(mFragment, this::assertModalNotUsed, Assert::fail)
+                .initializeNow();
+
+        @StringRes
+        int expectedTitle =
+                ChromeFeatureList.isEnabled(
+                                ChromeFeatureList.AUTOFILL_AI_ONLINE_MODEL_TOGGLE_NEW_TITLE)
+                        ? R.string.settings_autofill_ai_page_title_v2
+                        : R.string.settings_autofill_ai_page_title;
+        assertEquals(getString(expectedTitle), mFragment.getAutofillAiCategory().getTitle());
+
+        AutofillAiPreference preference = (AutofillAiPreference) mFragment.getAutofillAiSwitch();
+        assertEquals(getString(expectedTitle), preference.getTitle());
+
+        PreferenceViewHolder holder =
+                PreferenceViewHolder.createInstanceForTests(
+                        mFragment
+                                .getLayoutInflater()
+                                .inflate(R.layout.autofill_ai_preference, null));
+        preference.onBindViewHolder(holder);
+
+        assertEquals(
+                getString(R.string.settings_autofill_ai_toggle_sub_label), preference.getSummary());
+
+        View whenOn = holder.findViewById(R.id.autofill_ai_when_on);
+        TextView whenOnTitle = whenOn.findViewById(R.id.info_item_title);
+        TextView whenOnSummary = whenOn.findViewById(R.id.info_item_summary);
+        assertEquals(getString(R.string.settings_autofill_ai_when_on), whenOnTitle.getText());
+        assertEquals(
+                getString(R.string.settings_autofill_ai_when_on_can_fill_difficult_fields),
+                whenOnSummary.getText());
+
+        View thingsToConsider = holder.findViewById(R.id.autofill_ai_things_to_consider);
+        TextView considerTitle = thingsToConsider.findViewById(R.id.info_item_title);
+        TextView considerSummary = thingsToConsider.findViewById(R.id.info_item_summary);
+        assertEquals(
+                getString(R.string.settings_autofill_ai_things_to_consider),
+                considerTitle.getText());
+        assertEquals(
+                getString(R.string.settings_autofill_ai_to_consider_data_usage),
+                considerSummary.getText());
+        assertEquals(
+                View.GONE, thingsToConsider.findViewById(R.id.info_item_summary_2).getVisibility());
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
+        ChromeFeatureList.AUTOFILL_AI_USE_PRIVATE_AI
+    })
+    public void testAutofillAiStrings_PrivateAiEnabled() {
+        doReturn(true).when(mMockEntityDataManager).getIsAutofillAiAllowedByEnterprisePolicy();
+
+        new AutofillOptionsCoordinator(mFragment, this::assertModalNotUsed, Assert::fail)
+                .initializeNow();
+
+        @StringRes
+        int expectedTitle =
+                ChromeFeatureList.isEnabled(
+                                ChromeFeatureList.AUTOFILL_AI_ONLINE_MODEL_TOGGLE_NEW_TITLE)
+                        ? R.string.settings_autofill_ai_page_title_v2
+                        : R.string.settings_autofill_ai_page_title;
+        assertEquals(getString(expectedTitle), mFragment.getAutofillAiCategory().getTitle());
+
+        AutofillAiPreference preference = (AutofillAiPreference) mFragment.getAutofillAiSwitch();
+        assertEquals(getString(expectedTitle), preference.getTitle());
+
+        PreferenceViewHolder holder =
+                PreferenceViewHolder.createInstanceForTests(
+                        mFragment
+                                .getLayoutInflater()
+                                .inflate(R.layout.autofill_ai_preference, null));
+        preference.onBindViewHolder(holder);
+
+        assertEquals(
+                getString(R.string.settings_autofill_ai_toggle_sub_label_v2),
+                preference.getSummary());
+
+        View whenOn = holder.findViewById(R.id.autofill_ai_when_on);
+        TextView whenOnTitle = whenOn.findViewById(R.id.info_item_title);
+        TextView whenOnSummary = whenOn.findViewById(R.id.info_item_summary);
+        assertEquals(getString(R.string.settings_autofill_ai_when_on), whenOnTitle.getText());
+        assertEquals(
+                getString(R.string.settings_autofill_ai_when_on_can_fill_difficult_fields),
+                whenOnSummary.getText());
+
+        View thingsToConsider = holder.findViewById(R.id.autofill_ai_things_to_consider);
+        TextView considerTitle = thingsToConsider.findViewById(R.id.info_item_title);
+        TextView considerSummary = thingsToConsider.findViewById(R.id.info_item_summary);
+        assertEquals(
+                getString(R.string.settings_autofill_ai_things_to_consider),
+                considerTitle.getText());
+        assertEquals(
+                getString(R.string.settings_autofill_ai_to_consider_data_usage_v2),
+                considerSummary.getText());
+        assertEquals(
+                View.GONE, thingsToConsider.findViewById(R.id.info_item_summary_2).getVisibility());
+    }
+
+    @Test
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testAutofillAiToggleDisabledWhenUsingThirdPartyProvider() {
         doReturn(true).when(mMockEntityDataManager).isEligibleToAutofillAi();
@@ -1024,7 +1088,7 @@ public class AutofillOptionsTest {
         assertEquals(getRadioButtonComponent().getOptInButton().isChecked(), usesThirdParty);
     }
 
-    /** {@see verifyAndDismissDialogManager(@Nullable Integer buttonToClick)} */
+    /** {@link verifyAndDismissDialogManager(@Nullable Integer buttonToClick)} */
     private void verifyAndDismissDialogManager() {
         verifyAndDismissDialogManager(null);
     }
@@ -1067,7 +1131,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -1084,7 +1147,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -1114,7 +1176,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -1144,7 +1205,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.AUTOFILL_AI_REAUTH_REQUIRED
@@ -1172,7 +1232,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
@@ -1201,7 +1260,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     @DisableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testSearchIndexWhenPersonalContextNotVisible() {
@@ -1226,7 +1284,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
@@ -1241,7 +1298,6 @@ public class AutofillOptionsTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
         ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID

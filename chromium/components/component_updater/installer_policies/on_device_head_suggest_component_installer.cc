@@ -4,8 +4,9 @@
 
 #include "components/component_updater/installer_policies/on_device_head_suggest_component_installer.h"
 
+#include <stdint.h>
+
 #include <algorithm>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -122,8 +123,7 @@ base::FilePath OnDeviceHeadSuggestInstallerPolicy::GetRelativeInstallDir()
 
 void OnDeviceHeadSuggestInstallerPolicy::GetHash(
     std::vector<uint8_t>* hash) const {
-  hash->assign(std::begin(kOnDeviceHeadSuggestPublicKeySHA256),
-               std::end(kOnDeviceHeadSuggestPublicKeySHA256));
+  hash->assign_range(kOnDeviceHeadSuggestPublicKeySHA256);
 }
 
 std::string OnDeviceHeadSuggestInstallerPolicy::GetName() const {

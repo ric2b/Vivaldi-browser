@@ -32,6 +32,10 @@ BoxModelObjectPainter::BoxModelObjectPainter(const LayoutBoxModelObject& box)
     : BoxPainterBase(box.GetDocument(), box.StyleRef(), GetNode(box)),
       box_model_(box) {}
 
+Node* BoxModelObjectPainter::ImageGeneratingNode() const {
+  return box_model_.GeneratingNode();
+}
+
 PhysicalRect BoxModelObjectPainter::AdjustRectForScrolledContent(
     GraphicsContext& context,
     const PhysicalBoxStrut& border,
@@ -47,7 +51,7 @@ PhysicalRect BoxModelObjectPainter::AdjustRectForScrolledContent(
   // the ends.
   PhysicalRect scrolled_paint_rect = rect;
   scrolled_paint_rect.offset -=
-      PhysicalOffset(this_box.PixelSnappedScrolledContentOffset());
+      PhysicalOffset(this_box.GetScrollableArea()->PixelSnappedScrollOffset());
   scrolled_paint_rect.SetWidth(border.HorizontalSum() + this_box.ScrollWidth());
   // FIXME: Why isn't this using the provided pixel snapped borders?
   scrolled_paint_rect.SetHeight(this_box.BorderOutsets().VerticalSum() +

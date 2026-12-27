@@ -26,8 +26,10 @@
 #include "gtest/gtest.h"
 #include "absl/algorithm/container.h"
 #include "absl/random/random.h"
+#include "absl/status/status.h"
 #include "./fuzztest/domain_core.h"
 #include "./domain_tests/domain_testing.h"
+#include "./fuzztest/internal/domains/traversal_context.h"
 
 namespace fuzztest {
 namespace {
@@ -189,7 +191,9 @@ TEST(FlatMap, WorksWithSameCorpusType) {
   auto domain = FlatMap([](int a) { return Just(~a); }, Arbitrary<int>());
   absl::BitGen bitgen;
   Value value(domain, bitgen);
-  EXPECT_EQ(value.user_value, ~std::get<1>(value.corpus_value));
+  EXPECT_EQ(
+      value.user_value,
+      ~std::get<decltype(domain)::kInputCorpusValsOffset>(value.corpus_value));
 }
 
 TEST(FlatMap, WorksWithDifferentCorpusType) {
@@ -203,8 +207,9 @@ TEST(FlatMap, WorksWithDifferentCorpusType) {
   absl::BitGen bitgen;
   Value value(domain, bitgen);
   // `0` is the index in the ElementOf
-  EXPECT_EQ(typename decltype(colors)::corpus_type{0},
-            std::get<1>(value.corpus_value));
+  EXPECT_EQ(
+      typename decltype(colors)::corpus_type{0},
+      std::get<decltype(domain)::kInputCorpusValsOffset>(value.corpus_value));
   EXPECT_EQ("Blue", value.user_value);
 }
 
@@ -224,10 +229,20 @@ TEST(FlatMap, AcceptsMultipleInnerDomains) {
 TEST(FlatMap, SerializationRoundTrip) {
   auto domain = FlatMap([](int len) { return AsciiString().WithSize(len); },
                         InRange(0, 10));
+  using FlatMapDomain = decltype(domain);
   absl::BitGen bitgen;
   Value value(domain, bitgen);
   auto serialized = domain.SerializeCorpus(value.corpus_value);
-  EXPECT_EQ(domain.ParseCorpus(serialized), value.corpus_value);
+  auto parsed = domain.ParseCorpus(serialized);
+  ASSERT_TRUE(parsed.has_value());
+  // Corpus value is a tuple:
+  //   (output_domain, output_corpus_val, input_corpus_val...)
+  // We ignore the output domain itself since it doesn't have equality defined.
+  EXPECT_EQ(std::get<FlatMapDomain::kOutputCorpusValIdx>(*parsed),
+            std::get<FlatMapDomain::kOutputCorpusValIdx>(value.corpus_value));
+  EXPECT_EQ(
+      std::get<FlatMapDomain::kInputCorpusValsOffset>(*parsed),
+      std::get<FlatMapDomain::kInputCorpusValsOffset>(value.corpus_value));
 }
 
 TEST(FlatMap, ValidationRejectsInvalidValue) {
@@ -255,16 +270,19 @@ TEST(FlatMap, ValidationRejectsInvalidValue) {
 TEST(FlatMap, MutationAcceptsChangingDomains) {
   auto domain = FlatMap([](int len) { return AsciiString().WithSize(len); },
                         InRange(0, 10));
+  using FlatMapDomain = decltype(domain);
   absl::BitGen bitgen;
   Value value(domain, bitgen);
   auto mutated = value.corpus_value;
-  while (std::get<1>(value.corpus_value) == std::get<1>(mutated)) {
+  while (std::get<FlatMapDomain::kInputCorpusValsOffset>(value.corpus_value) ==
+         std::get<FlatMapDomain::kInputCorpusValsOffset>(mutated)) {
     // We demand that our output domain has size `len` above. This will check
     // fail in ContainerOfImpl if we try to generate a string of the wrong
     // length.
     domain.Mutate(mutated, bitgen, {}, false);
   }
-  EXPECT_EQ(domain.GetValue(mutated).size(), std::get<1>(mutated));
+  EXPECT_EQ(domain.GetValue(mutated).size(),
+            std::get<FlatMapDomain::kInputCorpusValsOffset>(mutated));
 }
 
 TEST(FlatMap, MutationAcceptsShrinkingOutputDomains) {
@@ -406,6 +424,235 @@ TEST(Filter, ValidationRejectsInvalidValue) {
       wrapped_domain_b.ValidateCorpusValue(wrapped_value_a.corpus_value),
       IsInvalid(
           HasSubstr("Invalid corpus value for the inner domain in Filter()")));
+}
+
+TEST(Filter, InitWithTraversalCtxConsumesBudgetOnPredicateFailure) {
+  int attempts = 0;
+  // Fails 5 times, then succeeds.
+  auto domain =
+      Filter([&attempts](int i) { return ++attempts > 5; }, Arbitrary<int>());
+
+  absl::BitGen prng;
+  domain_implementor::TraversalState state;
+  state.depth_budget = 100;
+  state.init_budget = 10;
+
+  const auto val =
+      Value<decltype(domain)>::BuildWithTraversalCtx(domain, prng, state);
+
+  ASSERT_OK(val.status());
+  EXPECT_TRUE(state.status.ok());
+  // Start: 10
+  // Filter wrapper enter: -1 (9)
+  // 5 failed attempts of Arbitrary: 5 * -1 (4)
+  // 1 successful attempt of Arbitrary: -1 (3)
+  EXPECT_EQ(state.init_budget, 3);
+  EXPECT_EQ(state.depth_budget, 100);
+}
+
+TEST(Filter, InitWithTraversalCtxReturnsEarlyOnPreExistingFailure) {
+  auto domain = Filter(
+      [](int i) {
+        ADD_FAILURE() << "Predicate should not be called";
+        return false;
+      },
+      Arbitrary<int>());
+
+  absl::BitGen prng;
+  domain_implementor::TraversalState state;
+  state.status = absl::CancelledError("Pre-existing failure");
+
+  const auto val =
+      Value<decltype(domain)>::BuildWithTraversalCtx(domain, prng, state);
+
+  EXPECT_FALSE(val.ok());
+  EXPECT_FALSE(state.status.ok());
+  EXPECT_EQ(state.status.message(), "Pre-existing failure");
+}
+
+TEST(Filter, InitWithTraversalCtxPropagatesFailureFromInnerDomain) {
+  auto domain = Filter(
+      [](const std::vector<int>& v) {
+        ADD_FAILURE() << "Predicate should not be called";
+        return false;
+      },
+      VectorOf(Arbitrary<int>()).WithMinSize(3));
+
+  absl::BitGen prng;
+  domain_implementor::TraversalState state;
+  // This causes the inner VectorOf initialization to fail due to budget
+  // exhaustion.
+  state.init_budget = 0;
+
+  const auto val =
+      Value<decltype(domain)>::BuildWithTraversalCtx(domain, prng, state);
+
+  EXPECT_FALSE(val.ok());
+  EXPECT_FALSE(state.status.ok());
+  EXPECT_THAT(state.status.message(),
+              testing::HasSubstr("Traversal budget exceeded"));
+}
+
+TEST(ReversibleFlatMap, WorksWithSameCorpusType) {
+  auto domain = ReversibleFlatMap(
+      [](int a) { return Just(~a); },
+      [](int a) { return std::optional(std::tuple(~a)); }, Arbitrary<int>());
+  absl::BitGen bitgen;
+  Value value(domain, bitgen);
+  // Corpus value is a tuple: (output_corpus, input_corpus...)
+  EXPECT_EQ(
+      value.user_value,
+      ~std::get<decltype(domain)::kInputCorpusValsOffset>(value.corpus_value));
+}
+
+TEST(ReversibleFlatMap, AcceptsMultipleInnerDomains) {
+  auto domain = ReversibleFlatMap(
+      [](int len, char c) { return StringOf(Just(c)).WithSize(len); },
+      [](const std::string& s) -> std::optional<std::tuple<int, char>> {
+        if (s.empty()) return std::nullopt;
+        return std::tuple(s.size(), s[0]);
+      },
+      InRange(2, 4), ElementOf({'A', 'B'}));
+
+  absl::BitGen bitgen;
+  Set<std::string> values;
+  while (values.size() < 6) {
+    values.insert(Value(domain, bitgen).user_value);
+  }
+  EXPECT_THAT(values,
+              UnorderedElementsAre("AA", "AAA", "AAAA", "BB", "BBB", "BBBB"));
+}
+
+TEST(ReversibleFlatMap, WorksWithSeeds) {
+  // This is the core feature that standard FlatMap lacks.
+  auto domain =
+      ReversibleFlatMap([](int len) { return AsciiString().WithSize(len); },
+                        [](const std::string& s) {
+                          return std::optional(std::tuple<int>(s.size()));
+                        },
+                        InRange(2, 5))
+          .WithSeeds({"ABC", "WXYZ"});
+
+  EXPECT_THAT(GenerateInitialValues(domain, 20), Contains("ABC"));
+  EXPECT_THAT(GenerateInitialValues(domain, 20), Contains("WXYZ"));
+}
+
+TEST(ReversibleFlatMap, FromValueReturnsNulloptWhenInverseOrConstraintsFail) {
+  auto domain = ReversibleFlatMap(
+      [](int len) { return StringOf(ElementOf({'A', 'B'})).WithSize(len); },
+      [](const std::string& s) -> std::optional<std::tuple<int>> {
+        if (s.empty()) return std::nullopt;
+        return std::tuple(s.size());
+      },
+      InRange(2, 4));
+
+  // inv_mapper itself returns nullopt
+  EXPECT_EQ(domain.FromValue(""), std::nullopt);
+  // inv_mapper succeeds, but `int` 1 is rejected by `InRange(2, 4)`
+  EXPECT_EQ(domain.FromValue("A"), std::nullopt);
+  // inv_mapper succeeds, length is valid, but 'C' is rejected by
+  // `ElementOf({'A', 'B'})`
+  EXPECT_EQ(domain.FromValue("CCC"), std::nullopt);
+}
+
+TEST(ReversibleFlatMap, SerializationRoundTrip) {
+  auto domain =
+      ReversibleFlatMap([](int len) { return AsciiString().WithSize(len); },
+                        [](const std::string& s) {
+                          return std::optional(std::tuple<int>(s.size()));
+                        },
+                        InRange(0, 10));
+  using ReversibleFlatMapDomain = decltype(domain);
+  absl::BitGen bitgen;
+  Value value(domain, bitgen);
+  auto serialized = domain.SerializeCorpus(value.corpus_value);
+  auto parsed = domain.ParseCorpus(serialized);
+  ASSERT_TRUE(parsed.has_value());
+  // Corpus value is a tuple:
+  //   (output_domain, output_corpus_val, input_corpus_val...)
+  // We ignore the output domain itself since it doesn't have equality defined.
+  EXPECT_EQ(std::get<ReversibleFlatMapDomain::kOutputCorpusValIdx>(*parsed),
+            std::get<ReversibleFlatMapDomain::kOutputCorpusValIdx>(
+                value.corpus_value));
+  EXPECT_EQ(std::get<ReversibleFlatMapDomain::kInputCorpusValsOffset>(*parsed),
+            std::get<ReversibleFlatMapDomain::kInputCorpusValsOffset>(
+                value.corpus_value));
+}
+
+TEST(ReversibleFlatMap, ParseCorpusRejectsInvalidInputValues) {
+  absl::BitGen bitgen;
+
+  auto domain_a = ReversibleFlatMap(
+      [](int a) { return Just(a); },
+      [](int a) { return std::optional(std::tuple(a)); }, InRange(0, 9));
+  auto domain_b = ReversibleFlatMap(
+      [](int a) { return Just(a); },
+      [](int a) { return std::optional(std::tuple(a)); }, InRange(10, 19));
+
+  Value value(domain_a, bitgen);
+  auto serialized = domain_a.SerializeCorpus(value.corpus_value);
+
+  // domain_b should fail to parse domain_a's serialized corpus because the
+  // input corpus value (0-9) is out of bounds for domain_b (10-19).
+  EXPECT_EQ(domain_b.ParseCorpus(serialized), std::nullopt);
+}
+
+TEST(ReversibleFlatMap, ValidationRejectsInvalidValue) {
+  absl::BitGen bitgen;
+
+  auto domain_a = ReversibleFlatMap(
+      [](int a) { return Just(~a); },
+      [](int a) { return std::optional(std::tuple(~a)); }, InRange(0, 9));
+  auto domain_b = ReversibleFlatMap(
+      [](int a) { return Just(~a); },
+      [](int a) { return std::optional(std::tuple(~a)); }, InRange(10, 19));
+
+  Value value_a(domain_a, bitgen);
+  Value value_b(domain_b, bitgen);
+
+  ASSERT_OK(domain_a.ValidateCorpusValue(value_a.corpus_value));
+  ASSERT_OK(domain_b.ValidateCorpusValue(value_b.corpus_value));
+
+  EXPECT_THAT(
+      domain_a.ValidateCorpusValue(value_b.corpus_value),
+      IsInvalid(testing::MatchesRegex(
+          R"(Invalid value for ReversibleFlatMap\(\)-ed domain >> The value .+ is not InRange\(0, 9\))")));
+  EXPECT_THAT(
+      domain_b.ValidateCorpusValue(value_a.corpus_value),
+      IsInvalid(testing::MatchesRegex(
+          R"(Invalid value for ReversibleFlatMap\(\)-ed domain >> The value .+ is not InRange\(10, 19\))")));
+}
+
+TEST(ReversibleFlatMap, FlatMapperWorksWithMoveOnlyTypes) {
+  auto domain = ReversibleFlatMap(
+      [](std::unique_ptr<int> n) -> Domain<int> {
+        return n == nullptr ? Just(0) : Just(*n);
+      },
+      [](int n) -> std::optional<std::tuple<std::unique_ptr<int>>> {
+        return std::tuple(std::make_unique<int>(n));
+      },
+      UniquePtrOf(Just(1)));
+  EXPECT_THAT(MutateUntilFoundN(domain, /*n=*/2), UnorderedElementsAre(0, 1));
+}
+
+TEST(ReversibleFlatMap, MutationAcceptsShrinkingOutputDomains) {
+  auto domain =
+      ReversibleFlatMap([](int len) { return AsciiString().WithMaxSize(len); },
+                        [](const std::string& s) {
+                          return std::optional(std::tuple<int>(s.size()));
+                        },
+                        InRange(0, 10));
+  absl::BitGen bitgen;
+  std::optional<Value<decltype(domain)>> value;
+  // Generate something shrinkable
+  while (!value.has_value() || value->user_value.empty()) {
+    value = Value(domain, bitgen);
+  }
+  auto mutated = value->corpus_value;
+  while (!domain.GetValue(mutated).empty()) {
+    domain.Mutate(mutated, bitgen, {}, /*only_shrink=*/true);
+  }
+  EXPECT_THAT(domain.GetValue(mutated), IsEmpty());
 }
 
 }  // namespace

@@ -14,6 +14,7 @@
 #include "build/build_config.h"
 #include "content/browser/renderer_host/render_widget_host_view_child_frame.h"
 #include "content/browser/web_contents/web_contents_impl.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test.h"
@@ -29,6 +30,7 @@
 #include "third_party/blink/public/mojom/frame/frame.mojom-test-utils.h"
 #include "third_party/blink/public/mojom/scroll/scroll_into_view_params.mojom.h"
 #include "third_party/re2/src/re2/re2.h"
+#include "ui/display/display_switches.h"
 #include "ui/events/event_constants.h"
 #include "url/gurl.h"
 
@@ -867,145 +869,141 @@ INSTANTIATE_TEST_SUITE_P(/* no prefix */,
                          DescribeFrameType);
 #endif
 
-// Tests scrollIntoView behaviors related to a fenced frame.
-class ScrollIntoViewFencedFrameBrowserTest
+
+class ScrollRectToVisibleClampBrowserTestBase
     : public ScrollIntoViewBrowserTestBase {
- public:
-  ScrollIntoViewFencedFrameBrowserTest() {
-    feature_list_.InitWithFeatures({blink::features::kFencedFrames,
-                                    features::kPrivacySandboxAdsAPIsOverride,
-                                    blink::features::kFencedFramesAPIChanges,
-                                    blink::features::kFencedFramesDefaultMode},
-                                   {/* disabled_features */});
-  }
+ protected:
   bool IsForceLocalFrames() const override { return false; }
   bool IsWritingModeLTR() const override { return true; }
-  TestInvokeMethod GetInvokeMethod() const override { return kInputHandler; }
-  net::EmbeddedTestServer* server() override { return &https_server_; }
+  TestInvokeMethod GetInvokeMethod() const override { return kJavaScript; }
 
-  void SetUpOnMainThread() override {
-    https_server_.ServeFilesFromSourceDirectory(GetTestDataFilePath());
-    https_server_.SetSSLConfig(net::EmbeddedTestServer::CERT_TEST_NAMES);
-    ScrollIntoViewBrowserTestBase::SetUpOnMainThread();
-  }
-  // Since `ScrollFocusedEditableNodeIntoView` is affected by `preventScroll`,
-  // use JS `scrollIntoView` to verify the scrolling behavior.
-  void RunTest() {
-    ForEachFrameFromRootToInnerMost([](FrameTreeNode* node) {
-      EXPECT_TRUE(ExecJs(node, R"JS(
-        if (document.getElementById('childframe')) {
-          document.getElementById('childframe').scrollIntoView({
-            behavior: 'instant',
-            block: 'center',
-            inline: 'start'
-          });
-        }
-      )JS"));
-    });
-
-    RenderFrameSubmissionObserver frame_observer(web_contents());
-    EXPECT_TRUE(ExecJs(InnerMostFrameTreeNode(), R"JS(
-      document.querySelector('input').scrollIntoView({
-        behavior: 'instant',
-        block: 'center',
-        inline: 'end'
-      })
-    )JS"));
-    frame_observer.WaitForScrollOffsetAtTop(
-        /*expected_scroll_offset_at_top=*/false);
-    gfx::RectF caret_in_viewport = GetCaretRectInViewport();
-    gfx::RectF acceptable_rect = GetAcceptableCaretRect();
-
-    EXPECT_TRUE(acceptable_rect.Contains(caret_in_viewport))
-        << "Expected caret to within [" << acceptable_rect.ToString()
-        << "] but caret is [" << caret_in_viewport.ToString() << "]";
-  }
-
- private:
-  net::EmbeddedTestServer https_server_{net::EmbeddedTestServer::TYPE_HTTPS};
-  base::test::ScopedFeatureList feature_list_;
+  void VerifyRectFromChildIsClamped();
+  void VerifyValidScrollIsNotClamped();
 };
 
-IN_PROC_BROWSER_TEST_F(ScrollIntoViewFencedFrameBrowserTest,
-                       SingleFencedFrame) {
-  ASSERT_TRUE(SetupTest("siteA{FencedFrame}(siteB)"));
-  RunTest();
+void ScrollRectToVisibleClampBrowserTestBase::VerifyRectFromChildIsClamped() {
+  ASSERT_TRUE(SetupTest("siteA(siteB)"));
+
+  // The child frame's location and size in the root document, at the initial
+  // (0,0) scroll position established by SetupTest.
+  gfx::RectF child_rect = GetClientRect(RootFrameTreeNode(), "#childframe");
+
+  double max_scroll_y = EvalJs(RootFrameTreeNode(),
+                               "document.scrollingElement.scrollHeight - "
+                               "document.scrollingElement.clientHeight")
+                            .ExtractDouble();
+  // The page is built so that there is scrollable extent well beyond the
+  // child frame; otherwise the assertion below isn't meaningful.
+  ASSERT_GT(max_scroll_y, child_rect.bottom() + 100);
+  ASSERT_EQ(0, EvalJs(RootFrameTreeNode(), "window.scrollY"));
+
+  auto params = blink::mojom::ScrollIntoViewParams::New();
+  params->align_x = blink::mojom::ScrollAlignment::New();
+  params->align_y = blink::mojom::ScrollAlignment::New();
+  params->align_y->rect_visible = blink::mojom::ScrollAlignment::Behavior::kTop;
+  params->align_y->rect_hidden = blink::mojom::ScrollAlignment::Behavior::kTop;
+  params->align_y->rect_partial = blink::mojom::ScrollAlignment::Behavior::kTop;
+  params->behavior = blink::mojom::ScrollBehavior::kInstant;
+  params->type = blink::mojom::ScrollType::kProgrammatic;
+  params->cross_origin_boundaries = true;
+
+  RenderFrameSubmissionObserver frame_observer(web_contents());
+  static_cast<blink::mojom::LocalFrameHost*>(
+      InnerMostFrameTreeNode()->current_frame_host())
+      ->ScrollRectToVisibleInParentFrame(gfx::RectF(0, 10000000, 1, 1),
+                                         std::move(params));
+  frame_observer.WaitForScrollOffsetAtTop(
+      /*expected_scroll_offset_at_top=*/false);
+
+  // The resulting scroll must stay within the child frame's extent in the
+  // embedder rather than reaching the document's maximum scroll offset.
+  double scroll_y =
+      EvalJs(RootFrameTreeNode(), "window.scrollY").ExtractDouble();
+  EXPECT_NEAR(scroll_y, child_rect.y(), 0.5);
+  EXPECT_LT(scroll_y, max_scroll_y);
 }
 
-IN_PROC_BROWSER_TEST_F(ScrollIntoViewFencedFrameBrowserTest,
-                       NestedFencedFrames) {
-  ASSERT_TRUE(SetupTest("siteA{FencedFrame}(siteB{FencedFrame}(siteC))"));
-  RunTest();
+void ScrollRectToVisibleClampBrowserTestBase::VerifyValidScrollIsNotClamped() {
+  ASSERT_TRUE(SetupTest("siteA(siteB)"));
+
+  gfx::RectF child_rect = GetClientRect(RootFrameTreeNode(), "#childframe");
+  double dsf =
+      EvalJs(RootFrameTreeNode(), "window.devicePixelRatio").ExtractDouble();
+
+  double max_scroll_y = EvalJs(RootFrameTreeNode(),
+                               "document.scrollingElement.scrollHeight - "
+                               "document.scrollingElement.clientHeight")
+                            .ExtractDouble();
+  ASSERT_GT(max_scroll_y, child_rect.bottom() + 100);
+  ASSERT_EQ(0, EvalJs(RootFrameTreeNode(), "window.scrollY"));
+
+  auto params = blink::mojom::ScrollIntoViewParams::New();
+  params->align_x = blink::mojom::ScrollAlignment::New();
+  params->align_y = blink::mojom::ScrollAlignment::New();
+  params->align_y->rect_visible = blink::mojom::ScrollAlignment::Behavior::kTop;
+  params->align_y->rect_hidden = blink::mojom::ScrollAlignment::Behavior::kTop;
+  params->align_y->rect_partial = blink::mojom::ScrollAlignment::Behavior::kTop;
+  params->behavior = blink::mojom::ScrollBehavior::kInstant;
+  params->type = blink::mojom::ScrollType::kProgrammatic;
+  params->cross_origin_boundaries = true;
+
+  // Target 50 DIPs inside the child frame.
+  // We must send it in physical pixels because the Mojo call expects physical
+  // pixels (when zoom-for-dsf is enabled).
+  double target_y_dip = child_rect.height() - 50;
+  double target_y_px = target_y_dip * dsf;
+
+  RenderFrameSubmissionObserver frame_observer(web_contents());
+  static_cast<blink::mojom::LocalFrameHost*>(
+      InnerMostFrameTreeNode()->current_frame_host())
+      ->ScrollRectToVisibleInParentFrame(gfx::RectF(0, target_y_px, 1, 1),
+                                         std::move(params));
+  frame_observer.WaitForScrollOffsetAtTop(
+      /*expected_scroll_offset_at_top=*/false);
+
+  double scroll_y =
+      EvalJs(RootFrameTreeNode(), "window.scrollY").ExtractDouble();
+  // It should scroll to the target.
+  EXPECT_NEAR(scroll_y, child_rect.y() + target_y_dip, 0.5);
 }
 
-IN_PROC_BROWSER_TEST_F(ScrollIntoViewFencedFrameBrowserTest,
-                       LocalFrameInFencedFrame) {
-  ASSERT_TRUE(SetupTest("siteA{FencedFrame}(siteB(siteB))"));
-  RunTest();
+class ScrollRectToVisibleClampBrowserTest
+    : public ScrollRectToVisibleClampBrowserTestBase {};
+
+// The rect bubbled from a child frame to its embedder is in the child's local
+// frame coordinates. Ensure the embedder only scrolls within the child's
+// extent even if the requested rect lies far outside it.
+IN_PROC_BROWSER_TEST_F(ScrollRectToVisibleClampBrowserTest,
+                       RectFromChildIsClampedToFrameBounds) {
+  VerifyRectFromChildIsClamped();
 }
 
-IN_PROC_BROWSER_TEST_F(ScrollIntoViewFencedFrameBrowserTest,
-                       RemoteFrameInFencedFrame) {
-  ASSERT_TRUE(SetupTest("siteA{FencedFrame}(siteB(siteC))"));
+IN_PROC_BROWSER_TEST_F(ScrollRectToVisibleClampBrowserTest,
+                       ValidScrollInsideChildIsNotClamped) {
+  VerifyValidScrollIsNotClamped();
+}
 
-  // TODO(bokan): This is required due to a race in how page-level focus is
-  // transferred. If the race is won by the page level focus notification then
-  // it'll clobber the <input> focus and reset it to the main frame. In this
-  // case, trying again will work because the fenced frame tree already has
-  // page focus now so focusing it doesn't change page focus. See
-  // https://crbug.com/1327439.
-  {
-    VisualViewport viewport = GetVisualViewport();
-    double page_scale_factor_before = viewport.scale;
-
-    EXPECT_TRUE(ExecJs(InnerMostFrameTreeNode(), R"JS(
-      document.querySelector('input').focus({preventScroll: true});
-    )JS"));
-
-    // The test should start with fresh scroll and scale.
-    ASSERT_EQ(viewport.scale, page_scale_factor_before);
-    ASSERT_EQ(viewport.page_left, 0);
-    ASSERT_EQ(viewport.page_top, 0);
+class ScrollRectToVisibleClampHighDPIBrowserTest
+    : public ScrollRectToVisibleClampBrowserTestBase {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ScrollRectToVisibleClampBrowserTestBase::SetUpCommandLine(command_line);
+    command_line->AppendSwitchASCII(switches::kForceDeviceScaleFactor, "2.0");
   }
+};
 
-  RunTest();
+// Ensure clamping works correctly on High-DPI displays where the device scale
+// factor is not 1.
+IN_PROC_BROWSER_TEST_F(ScrollRectToVisibleClampHighDPIBrowserTest,
+                       RectFromChildIsClampedToFrameBounds) {
+  VerifyRectFromChildIsClamped();
 }
 
-IN_PROC_BROWSER_TEST_F(ScrollIntoViewFencedFrameBrowserTest,
-                       FencedFrameInRemoteFrame) {
-  ASSERT_TRUE(SetupTest("siteA(siteB{FencedFrame}(siteC))"));
-  RunTest();
+IN_PROC_BROWSER_TEST_F(ScrollRectToVisibleClampHighDPIBrowserTest,
+                       ValidScrollInsideChildIsNotClamped) {
+  VerifyValidScrollIsNotClamped();
 }
 
-IN_PROC_BROWSER_TEST_F(ScrollIntoViewFencedFrameBrowserTest,
-                       ProgrammaticScrollIntoViewDoesntCrossFencedFrame) {
-  ASSERT_TRUE(SetupTest("siteA{FencedFrame}(siteB)"));
-
-  ScrollRectToVisibleInParentFrameInterceptor interceptor;
-  interceptor.Init(InnerMostFrameTreeNode()->current_frame_host());
-
-  ASSERT_EQ(0, EvalJs(InnerMostFrameTreeNode(), "window.scrollX"));
-  ASSERT_EQ(0, EvalJs(InnerMostFrameTreeNode(), "window.scrollY"));
-  ASSERT_TRUE(ExecJs(InnerMostFrameTreeNode(), R"JS(
-    document.querySelector('input').scrollIntoView({
-      behavior: 'instant',
-      block: 'center',
-      inline: 'center'
-    })
-  )JS"));
-  ASSERT_LT(0, EvalJs(InnerMostFrameTreeNode(), "window.scrollX"));
-  ASSERT_LT(0, EvalJs(InnerMostFrameTreeNode(), "window.scrollY"));
-
-  // Since bubbling to a parent frame happens synchronously in scrollIntoView,
-  // once the fenced frame has visible scroll we can guarantee that, if it
-  // tried bubbling the scroll to the parent the message must have been sent to
-  // the browser by now.
-  InnerMostFrameTreeNode()
-      ->current_frame_host()
-      ->local_frame_host_receiver_for_testing()
-      .FlushForTesting();
-  EXPECT_FALSE(interceptor.HasCalledScrollRectToVisibleInParentFrame());
-}
 
 }  // namespace
 

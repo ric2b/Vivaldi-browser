@@ -32,6 +32,7 @@
 
 #include <memory>
 #include <optional>
+#include <variant>
 
 #include "dawn/wire/WireCmd_autogen.h"
 #include "dawn/wire/client/ApiObjects_autogen.h"
@@ -52,21 +53,21 @@ class Device final : public RefCountedWithExternalCount<ObjectWithEventsBase> {
     Device(const ObjectBaseParams& params,
            Ref<Instance> instance,
            Adapter* adapter,
-           const WGPUDeviceDescriptor* descriptor);
+           const DeviceDescriptor* descriptor);
 
     ObjectType GetObjectType() const override;
 
-    void SetLimits(const WGPULimits* limits);
-    void SetFeatures(const WGPUFeatureName* features, uint32_t featuresCount);
+    void SetLimits(const Limits* limits);
+    void SetFeatures(Span<const wgpu::FeatureName> features);
 
     bool IsDestroyed() const;
     bool IsKnownLost() const;
     Queue* GetQueue();
     const LimitsAndFeatures& GetLimitsAndFeatures() const;
 
-    void HandleError(WGPUErrorType errorType, WGPUStringView message);
-    void HandleLogging(WGPULoggingType loggingType, WGPUStringView message);
-    void HandleDeviceLost(WGPUDeviceLostReason reason, WGPUStringView message);
+    void HandleError(wgpu::ErrorType errorType, StringView message);
+    void HandleLogging(wgpu::LoggingType loggingType, StringView message);
+    void HandleDeviceLost(wgpu::DeviceLostReason reason, StringView message);
     class DeviceLostEvent;
 
     // WebGPU API
@@ -77,23 +78,24 @@ class Device final : public RefCountedWithExternalCount<ObjectWithEventsBase> {
     template <typename PipelineT, typename CmdT>
     Ref<PipelineT> CreateErrorPipeline(WGPUStringView label);
 
-    WGPUBuffer APICreateBuffer(const WGPUBufferDescriptor* descriptor);
-    WGPUBuffer APICreateErrorBuffer(const WGPUBufferDescriptor* descriptor);
-    WGPUFuture APICreateComputePipelineAsync(
-        WGPUComputePipelineDescriptor const* descriptor,
+    Buffer* APICreateBuffer(const BufferDescriptor* descriptor);
+    Buffer* APICreateErrorBuffer(const BufferDescriptor* descriptor);
+    Future APICreateComputePipelineAsync(
+        const ComputePipelineDescriptor* descriptor,
         const WGPUCreateComputePipelineAsyncCallbackInfo& callbackInfo);
-    WGPUFuture APICreateRenderPipelineAsync(
-        WGPURenderPipelineDescriptor const* descriptor,
+    Future APICreateRenderPipelineAsync(
+        const RenderPipelineDescriptor* descriptor,
         const WGPUCreateRenderPipelineAsyncCallbackInfo& callbackInfo);
-    WGPUResourceTable APICreateResourceTable(const WGPUResourceTableDescriptor* descriptor);
-    WGPUTexture APICreateTexture(const WGPUTextureDescriptor* descriptor);
-    WGPUTexture APICreateErrorTexture(const WGPUTextureDescriptor* descriptor);
+    ResourceTable* APICreateResourceTable(const ResourceTableDescriptor* descriptor);
+    ShaderModule* APICreateShaderModule(const ShaderModuleDescriptor* descriptor);
+    Texture* APICreateTexture(const TextureDescriptor* descriptor);
+    Texture* APICreateErrorTexture(const TextureDescriptor* descriptor);
 
-    WGPUStatus APIGetLimits(WGPULimits* limits) const;
+    wgpu::Status APIGetLimits(Limits* limits) const;
     Future APIGetLostFuture();
-    bool APIHasFeature(WGPUFeatureName feature) const;
-    void APIGetFeatures(WGPUSupportedFeatures* features) const;
-    WGPUStatus APIGetAdapterInfo(WGPUAdapterInfo* info) const;
+    bool APIHasFeature(wgpu::FeatureName feature) const;
+    void APIGetFeatures(SupportedFeatures* features) const;
+    wgpu::Status APIGetAdapterInfo(AdapterInfo* info) const;
     Adapter* APIGetAdapter() const;
     Queue* APIGetQueue();
 
@@ -105,7 +107,7 @@ class Device final : public RefCountedWithExternalCount<ObjectWithEventsBase> {
               typename Cmd,
               typename CallbackInfo = typename Event::CallbackInfo,
               typename Descriptor = decltype(std::declval<Cmd>().descriptor)>
-    WGPUFuture CreatePipelineAsync(Descriptor const* descriptor, const CallbackInfo& callbackInfo);
+    Future CreatePipelineAsync(Descriptor const* descriptor, const CallbackInfo& callbackInfo);
 
     LimitsAndFeatures mLimitsAndFeatures;
     std::variant<Ref<TrackedEvent>, FutureID> mDeviceLostInfo;

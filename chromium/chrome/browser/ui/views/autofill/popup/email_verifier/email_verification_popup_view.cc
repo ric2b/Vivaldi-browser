@@ -14,6 +14,7 @@
 #include "chrome/browser/ui/autofill/email_verifier/email_verification_popup_controller.h"
 #include "chrome/browser/ui/views/autofill/popup/popup_view_utils.h"
 #include "chrome/browser/ui/views/chrome_layout_provider.h"
+#include "chrome/grit/generated_resources.h"
 #include "components/favicon/core/large_icon_service.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/url_formatter/elide_url.h"
@@ -23,15 +24,21 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/ui_base_types.h"
+#include "ui/color/color_id.h"
 #include "ui/events/event.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/animation/ink_drop.h"
+#include "ui/views/animation/ink_drop_host.h"
+#include "ui/views/border.h"
 #include "ui/views/controls/button/md_text_button.h"
+#include "ui/views/controls/button/md_text_button_with_spinner.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
+#include "ui/views/controls/throbber.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/box_layout_view.h"
 #include "ui/views/layout/layout_provider.h"
@@ -44,7 +51,7 @@ namespace autofill {
 namespace {
 constexpr int kMinIconSize = 16;
 constexpr int kDesiredIconSize = 20;
-constexpr int kEmailVerificationMaxWidth = 480;
+constexpr int kEmailVerificationMaxWidth = 400;
 }  // namespace
 
 EmailVerificationPopupView::EmailVerificationPopupView(
@@ -87,9 +94,9 @@ EmailVerificationPopupView::EmailVerificationPopupView(
               kVerticalPadding, kHorizontalMargin, 0, kHorizontalMargin)))
           .Build());
 
-  icon_view_ = headline->AddChildView(std::make_unique<views::ImageView>(
-      ui::ImageModel::FromVectorIcon(vector_icons::kEmailOutlineOldIcon,
-                                     ui::kColorIcon, kDesiredIconSize)));
+  icon_view_ = headline->AddChildView(
+      std::make_unique<views::ImageView>(ui::ImageModel::FromVectorIcon(
+          vector_icons::kMarkEmailReadIcon, ui::kColorIcon, kDesiredIconSize)));
   icon_view_->SetImageSize(gfx::Size(kDesiredIconSize, kDesiredIconSize));
 
   if (controller && controller->GetWebContents()) {
@@ -147,18 +154,18 @@ EmailVerificationPopupView::EmailVerificationPopupView(
                                 kVerticalPadding, kHorizontalMargin)))
           .Build());
 
-  controls->AddChildView(
+  cancel_button_ = controls->AddChildView(
       views::Builder<views::MdTextButton>()
           .SetText(l10n_util::GetStringUTF16(
               IDS_AUTOFILL_EMAIL_VERIFIER_PROMPT_NOT_NOW))
-          .SetStyle(ui::ButtonStyle::kDefault)
+          .SetStyle(ui::ButtonStyle::kTonal)
           .SetCallback(base::BindRepeating(
               &EmailVerificationPopupView::OnCancel, base::Unretained(this)))
           .SetID(static_cast<int>(PopupViewId::kCancelButton))
           .Build());
 
-  auto* allow_button = controls->AddChildView(
-      views::Builder<views::MdTextButton>()
+  confirm_button_ = controls->AddChildView(
+      views::Builder<views::MdTextButtonWithSpinner>()
           .SetText(l10n_util::GetStringUTF16(
               IDS_AUTOFILL_EMAIL_VERIFIER_PROMPT_VERIFY))
           .SetStyle(ui::ButtonStyle::kProminent)
@@ -166,11 +173,46 @@ EmailVerificationPopupView::EmailVerificationPopupView(
               &EmailVerificationPopupView::OnConfirm, base::Unretained(this)))
           .SetID(static_cast<int>(PopupViewId::kConfirmButton))
           .Build());
-
-  SetInitiallyFocusedView(allow_button);
 }
 
 EmailVerificationPopupView::~EmailVerificationPopupView() = default;
+
+void EmailVerificationPopupView::ShowLoadingState() {
+  if (confirm_button_) {
+    // Per UX, the button keeps its prominent color while loading instead of
+    // greying out, so it is not disabled via SetEnabled(), which would also
+    // grey out the spinner. Instead, make it inert: ignore mouse events (no
+    // hover/press ink drop), take it out of the focus order, and expose it as
+    // disabled to assistive technologies.
+    confirm_button_->SetCanProcessEventsWithinSubtree(false);
+    confirm_button_->SetFocusBehavior(views::View::FocusBehavior::NEVER);
+    views::InkDrop::Get(confirm_button_)
+        ->SetMode(views::InkDropHost::InkDropMode::OFF);
+    confirm_button_->SetState(views::Button::STATE_NORMAL);
+    confirm_button_->GetViewAccessibility().SetIsEnabled(false);
+
+    // Pin the button to its current size before hiding the label; otherwise it
+    // would shrink to fit just the spinner.
+    confirm_button_->SetPreferredSize(confirm_button_->GetPreferredSize());
+    const std::u16string label(confirm_button_->GetText());
+    confirm_button_->SetText(std::u16string());
+    // SetText() also sets the accessible name, so restore it afterwards to keep
+    // the button's name as "Verify" rather than empty.
+    confirm_button_->GetViewAccessibility().SetName(label);
+    confirm_button_->SetSpinnerVisible(true);
+    confirm_button_->GetViewAccessibility().AnnounceText(
+        l10n_util::GetStringUTF16(IDS_EMAIL_VERIFICATION_LOADING));
+  }
+  if (cancel_button_) {
+    cancel_button_->SetEnabled(false);
+  }
+}
+
+views::Throbber* EmailVerificationPopupView::throbber_for_testing() {
+  return confirm_button_ && confirm_button_->GetSpinnerVisible()
+             ? confirm_button_->GetSpinnerForTesting()
+             : nullptr;
+}
 
 void EmailVerificationPopupView::Hide() {
   weak_ptr_factory_.InvalidateWeakPtrs();

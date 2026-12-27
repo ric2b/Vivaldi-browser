@@ -16,8 +16,10 @@
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/version_info/channel.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "net/base/url_util.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 
 std::unique_ptr<KeyedService> BuildMockContextualSearchServiceInstance(
     content::BrowserContext* /*context*/) {
@@ -208,6 +210,9 @@ ContextualSearchboxHandlerTestHarness::GetTestingFactories() const {
                 /*template_url_service=*/nullptr,
                 /*variations_client=*/nullptr, version_info::Channel::UNKNOWN,
                 "en-US",
-                /*tab_validator=*/nullptr);
+                /*tab_validator=*/nullptr,
+                base::BindRepeating(
+                    [](std::optional<size_t>,
+                       base::OnceCallback<void(std::vector<std::string>)>) {}));
           })}};
 }

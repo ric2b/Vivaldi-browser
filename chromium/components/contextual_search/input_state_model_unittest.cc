@@ -17,6 +17,7 @@
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/signin/public/base/signin_buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/omnibox_proto/rule_set.pb.h"
@@ -43,20 +44,15 @@ class InputStateModelTest : public testing::Test {
         contextual_search::kSearchContentSharingSettings,
         static_cast<int>(
             contextual_search::SearchContentSharingSettingsValue::kEnabled));
-    pref_service_.registry()->RegisterIntegerPref(
-        contextual_search::kDriveConsentState,
-        static_cast<int>(DriveConsentState::kRestricted));
 
     input_state_model_ = std::make_unique<InputStateModel>(
         session_handle_, config_, active_url_, /*is_off_the_record=*/false,
+        /*is_signed_in=*/false,
         /*browser_identity_matches_aim_identity=*/false);
     input_state_model_->SetPrefService(&pref_service_);
   }
 
  protected:
-  DriveConsentState GetDriveConsentState(const InputStateModel* model) const {
-    return model->drive_consent_state_for_testing();
-  }
 
   TestingPrefServiceSimple pref_service_;
   std::unique_ptr<InputStateModel> input_state_model_;
@@ -84,17 +80,44 @@ TEST_F(InputStateModelTest, DoesNotRemoveDriveInputWhenSignedInAndFlagEnabled) {
 
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
   input_state_model_->SetPrefService(&pref_service_);
-  pref_service_.SetInteger(
-      contextual_search::kDriveConsentState,
-      static_cast<int>(contextual_search::DriveConsentState::kConsent));
   const auto& state = input_state_model_->get_state_for_testing();
 
   EXPECT_THAT(state.allowed_input_types,
               testing::UnorderedElementsAre(
                   omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
                   omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
+}
+
+// Tests that Drive input is not added when not configured by the server in
+// SearchboxConfig, even if signed in and flag is enabled.
+TEST_F(InputStateModelTest,
+       DoesNotAddDriveInputWhenNotConfiguredByServerAndSignedInAndFlagEnabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {omnibox::kComposeboxDriveContextMenuOption}, {});
+
+  // Server config containing Lens and Browser Tab, but intentionally omitting
+  // INPUT_TYPE_DRIVE (e.g. for enterprise or restricted accounts).
+  omnibox::SearchboxConfig config;
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_LENS_FILE);
+
+  input_state_model_ = std::make_unique<InputStateModel>(
+      session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
+      /*browser_identity_matches_aim_identity=*/true);
+  input_state_model_->SetPrefService(&pref_service_);
+  const auto& state = input_state_model_->get_state_for_testing();
+
+  EXPECT_THAT(state.allowed_input_types,
+              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
+                                            omnibox::INPUT_TYPE_LENS_FILE,
+                                            omnibox::INPUT_TYPE_BROWSER_TAB));
 }
 
 TEST_F(InputStateModelTest, RemovesDriveInputWhenFlagDisabled) {
@@ -112,6 +135,7 @@ TEST_F(InputStateModelTest, RemovesDriveInputWhenFlagDisabled) {
 
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
   const auto& state = input_state_model_->get_state_for_testing();
 
@@ -136,6 +160,7 @@ TEST_F(InputStateModelTest, RemovesDriveInputWhenNotSignedIn) {
 
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   const auto& state = input_state_model_->get_state_for_testing();
 
@@ -144,6 +169,63 @@ TEST_F(InputStateModelTest, RemovesDriveInputWhenNotSignedIn) {
                                             omnibox::INPUT_TYPE_LENS_FILE,
                                             omnibox::INPUT_TYPE_BROWSER_TAB));
 }
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+TEST_F(InputStateModelTest,
+       DoesNotRemoveDriveInputWhenNotSignedInAndPromoFlagEnabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {omnibox::kComposeboxDriveContextMenuOption,
+       omnibox::kComposeboxDriveContextMenuOptionSigninPromo},
+      {});
+
+  omnibox::SearchboxConfig config;
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_LENS_FILE);
+
+  input_state_model_ = std::make_unique<InputStateModel>(
+      session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
+      /*browser_identity_matches_aim_identity=*/false);
+  const auto& state = input_state_model_->get_state_for_testing();
+
+  EXPECT_THAT(state.allowed_input_types,
+              testing::UnorderedElementsAre(
+                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
+                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
+}
+
+TEST_F(InputStateModelTest,
+       RemovesDriveInputWhenSignedInWithIdentityMismatchAndPromoFlagEnabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {omnibox::kComposeboxDriveContextMenuOption,
+       omnibox::kComposeboxDriveContextMenuOptionSigninPromo},
+      {});
+
+  omnibox::SearchboxConfig config;
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_LENS_FILE);
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_DRIVE);
+
+  input_state_model_ = std::make_unique<InputStateModel>(
+      session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
+      /*browser_identity_matches_aim_identity=*/false);
+  const auto& state = input_state_model_->get_state_for_testing();
+
+  EXPECT_THAT(state.allowed_input_types,
+              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
+                                            omnibox::INPUT_TYPE_LENS_FILE,
+                                            omnibox::INPUT_TYPE_BROWSER_TAB));
+}
+
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 TEST_F(InputStateModelTest, TestInitialization) {
   EXPECT_TRUE(input_state_model_);
@@ -171,6 +253,7 @@ TEST_F(InputStateModelTest,
 
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   const auto& state = input_state_model_->get_state_for_testing();
 
@@ -209,6 +292,7 @@ TEST_F(InputStateModelTest, DefaultToFirstAllowedModel) {
   // Initialize Model.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   const auto& state = input_state_model_->get_state_for_testing();
 
@@ -244,6 +328,7 @@ TEST_F(InputStateModelTest, ParsesActiveModelFromUrl) {
   GURL regular_url("https://example.com/?abc=1");
   auto state_model_regular = std::make_unique<InputStateModel>(
       session_handle_, config, regular_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   EXPECT_EQ(state_model_regular->get_state_for_testing().active_model,
@@ -252,6 +337,7 @@ TEST_F(InputStateModelTest, ParsesActiveModelFromUrl) {
   GURL pro_url("https://example.com/?xyz=1");
   auto state_model_pro = std::make_unique<InputStateModel>(
       session_handle_, config, pro_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   EXPECT_EQ(state_model_pro->get_state_for_testing().active_model,
@@ -260,6 +346,7 @@ TEST_F(InputStateModelTest, ParsesActiveModelFromUrl) {
   GURL unknown_url("https://example.com/?qwe=1");
   auto state_model_unknown = std::make_unique<InputStateModel>(
       session_handle_, config, unknown_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   // Fallback to the default model which is the first one in the list.
@@ -285,6 +372,7 @@ TEST_F(InputStateModelTest, ParsesActiveToolFromUrl) {
   GURL ds_url("https://example.com/?dr=1");
   auto state_model_ds = std::make_unique<InputStateModel>(
       session_handle_, config, ds_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   EXPECT_EQ(state_model_ds->get_state_for_testing().active_tool,
@@ -293,6 +381,7 @@ TEST_F(InputStateModelTest, ParsesActiveToolFromUrl) {
   GURL canvas_url("https://example.com/?rc=1");
   auto state_model_canvas = std::make_unique<InputStateModel>(
       session_handle_, config, canvas_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   EXPECT_EQ(state_model_canvas->get_state_for_testing().active_tool,
@@ -301,11 +390,35 @@ TEST_F(InputStateModelTest, ParsesActiveToolFromUrl) {
   GURL unknown_url("https://example.com/?qwe=1");
   auto state_model_unknown = std::make_unique<InputStateModel>(
       session_handle_, config, unknown_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   // Defaults to ToolMode::TOOL_MODE_UNSPECIFIED if not in the URL.
   EXPECT_EQ(state_model_unknown->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+}
+
+TEST_F(InputStateModelTest, HidesToolsFromMenu) {
+  omnibox::SearchboxConfig config;
+  auto* tool_config = config.add_tool_configs();
+  tool_config->set_tool(omnibox::ToolMode::TOOL_MODE_CANVAS);
+  tool_config->set_hide_from_menu(true);
+
+  auto* tool_config2 = config.add_tool_configs();
+  tool_config2->set_tool(omnibox::ToolMode::TOOL_MODE_IMAGE_GEN);
+  tool_config2->set_hide_from_menu(false);
+
+  input_state_model_ = std::make_unique<InputStateModel>(
+      session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
+      /*browser_identity_matches_aim_identity=*/true);
+
+  const auto& state = input_state_model_->get_state_for_testing();
+
+  // `TOOL_MODE_CANVAS` should be hidden, only `TOOL_MODE_IMAGE_GEN` should be
+  // allowed.
+  EXPECT_THAT(state.allowed_tools, testing::UnorderedElementsAre(
+                                       omnibox::ToolMode::TOOL_MODE_IMAGE_GEN));
 }
 
 TEST_F(InputStateModelTest, UpdateToolFromUrl) {
@@ -319,6 +432,7 @@ TEST_F(InputStateModelTest, UpdateToolFromUrl) {
 
   auto state_model = std::make_unique<InputStateModel>(
       session_handle_, config, GURL(), /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
@@ -354,6 +468,7 @@ TEST_F(InputStateModelTest, UpdateToolFromUrl_ThreadChangedResetsTool) {
   GURL canvas_url("https://example.com/?rc=1&mtid=123");
   auto state_model = std::make_unique<InputStateModel>(
       session_handle_, config, canvas_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
@@ -390,6 +505,7 @@ TEST_F(InputStateModelTest, UserRemovedTool_PreventsStaleUrlReactivatingTool) {
   GURL canvas_url("https://example.com/?rc=1&mtid=123");
   auto state_model = std::make_unique<InputStateModel>(
       session_handle_, config, canvas_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
@@ -432,6 +548,7 @@ TEST_F(
   GURL normal_url("https://example.com/?mtid=123");
   auto state_model = std::make_unique<InputStateModel>(
       session_handle_, config, normal_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
@@ -464,6 +581,7 @@ TEST_F(InputStateModelTest, DelayedRc1ParameterAddedOnSameThread) {
   GURL initial_url("https://www.google.com/search?mtid=123");
   auto state_model = std::make_unique<InputStateModel>(
       session_handle_, config, initial_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
@@ -492,6 +610,7 @@ TEST_F(InputStateModelTest,
   GURL canvas_url("https://www.google.com/search?rc=1&mtid=123");
   auto state_model = std::make_unique<InputStateModel>(
       session_handle_, config, canvas_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
@@ -553,6 +672,7 @@ TEST_F(InputStateModelTest, RegularModelAllowsAllToolsAndInputsWithEmptyLists) {
   // 3. Initialize the model.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
 
@@ -593,6 +713,7 @@ TEST_F(InputStateModelTest, ModelWithAllowAllToolsIsNotDisabled) {
 
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
 
@@ -634,6 +755,7 @@ TEST_F(InputStateModelTest, ModelWithAllowAllInputsIsNotDisabled) {
 
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
 
@@ -829,6 +951,7 @@ TEST_F(InputStateModelTest, GetAdditionalQueryParams) {
   // Recreate the model with the new config.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config_, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
 
@@ -886,12 +1009,10 @@ TEST_F(InputStateModelCompatibilityTest, PolicyDisablesInputs) {
 
   auto local_model = std::make_unique<InputStateModel>(
       session_handle_, custom_config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
   local_model->SetPrefService(&pref_service_);
 
-  pref_service_.SetInteger(
-      contextual_search::kDriveConsentState,
-      static_cast<int>(contextual_search::DriveConsentState::kConsent));
   pref_service_.SetInteger(
       contextual_search::kSearchContentSharingSettings,
       static_cast<int>(
@@ -960,6 +1081,7 @@ TEST_F(InputStateModelCompatibilityTest, MaxTotalInputsDisablesInputs) {
   // Recreate the model with the new config.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config_, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
   input_state_model_->setActiveModel(
@@ -1049,6 +1171,7 @@ TEST_F(InputStateModelCompatibilityTest, ToolWithAllowAllInputs) {
   // Re-create the model with the modified config.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config_, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
   input_state_model_->setActiveModel(
@@ -1088,6 +1211,7 @@ TEST_F(InputStateModelCompatibilityTest, ToolWithSpecificInputs) {
   // Re-create the model with the modified config.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config_, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
   input_state_model_->setActiveModel(
@@ -1166,6 +1290,7 @@ TEST_F(InputStateModelTest, FiltersImageGenInIncognito) {
   // Initialize with is_off_the_record = true.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/true,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   const auto& state = input_state_model_->get_state_for_testing();
 
@@ -1184,6 +1309,7 @@ TEST_F(InputStateModelTest,
 
   auto local_model = std::make_unique<InputStateModel>(
       *local_session, config, GURL(), /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   local_session.reset();  // Destroy session.
@@ -1200,8 +1326,6 @@ TEST_F(InputStateModelTest,
       contextual_search::kSearchContentSharingSettings,
       static_cast<int>(
           contextual_search::SearchContentSharingSettingsValue::kDisabled));
-  prefs.registry()->RegisterIntegerPref(contextual_search::kDriveConsentState,
-                                        0);
 
   omnibox::SearchboxConfig config;
   config.add_input_type_configs()->set_input_type(
@@ -1209,6 +1333,7 @@ TEST_F(InputStateModelTest,
 
   auto model_with_image = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   model_with_image->SetPrefService(&prefs);
 
@@ -1298,6 +1423,7 @@ TEST_F(InputStateModelCompatibilityTest,
   // Re-create the model with the modified config.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config_, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
   input_state_model_->setActiveModel(
@@ -1370,6 +1496,7 @@ TEST_F(InputStateModelCompatibilityTest,
   // Re-create the model with the modified config.
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config_, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
   input_state_model_->SetPrefService(&pref_service_);
   input_state_model_->setActiveModel(
@@ -1446,6 +1573,7 @@ TEST_F(InputStateModelTest, UpdateModelFromUrl) {
   GURL pro_url("https://example.com/?udm=50&arv=1");
   input_state_model_ = std::make_unique<InputStateModel>(
       session_handle_, config, pro_url, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
       /*browser_identity_matches_aim_identity=*/false);
 
   EXPECT_EQ(input_state_model_->get_state_for_testing().active_model,
@@ -1490,252 +1618,6 @@ TEST_F(InputStateModelTest, UpdateModelFromUrl) {
   EXPECT_EQ(input_state_model_->get_state_for_testing().active_model,
             omnibox::ModelMode::MODEL_MODE_GEMINI_PRO_AUTOROUTE);
 }
-
-TEST_F(InputStateModelTest, DriveConsentStateTogglesDriveInput) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {omnibox::kComposeboxDriveContextMenuOption}, {});
-
-  omnibox::SearchboxConfig config;
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_LENS_FILE);
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_DRIVE);
-
-  input_state_model_ = std::make_unique<InputStateModel>(
-      session_handle_, config, active_url_, /*is_off_the_record=*/false,
-      /*browser_identity_matches_aim_identity=*/true);
-  input_state_model_->SetPrefService(&pref_service_);
-
-  // 1. Starts as kNotReady, Drive should be disallowed.
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
-                                            omnibox::INPUT_TYPE_LENS_FILE,
-                                            omnibox::INPUT_TYPE_BROWSER_TAB));
-
-  // 2. Set to kConsent, Drive should be allowed.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kConsent));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-
-  // 3. Set to kNotConsent, Drive should be removed.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kNotConsent));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
-                                            omnibox::INPUT_TYPE_LENS_FILE,
-                                            omnibox::INPUT_TYPE_BROWSER_TAB));
-
-  // 4. Set back to kConsent, Drive should be allowed again.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kConsent));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-
-  // 5. Set to kRestricted, Drive should be removed.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kRestricted));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
-                                            omnibox::INPUT_TYPE_LENS_FILE,
-                                            omnibox::INPUT_TYPE_BROWSER_TAB));
-}
-
-TEST_F(InputStateModelTest, DriveConsentStateWithDisclaimerToggle) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {omnibox::kComposeboxDriveContextMenuOption,
-       omnibox::kComposeboxDriveContextMenuOptionDisclaimer},
-      {});
-
-  omnibox::SearchboxConfig config;
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_LENS_FILE);
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_DRIVE);
-
-  input_state_model_ = std::make_unique<InputStateModel>(
-      session_handle_, config, active_url_, /*is_off_the_record=*/false,
-      /*browser_identity_matches_aim_identity=*/true);
-  input_state_model_->SetPrefService(&pref_service_);
-
-  // When Disclaimer is enabled, kNotConsent should allow Drive input.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kNotConsent));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-
-  // kConsent should also allow Drive input.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kConsent));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-
-  // kNotReady should allow Drive input.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kNotReady));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-
-  // kRestricted should NOT allow Drive input.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kRestricted));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
-                                            omnibox::INPUT_TYPE_LENS_FILE,
-                                            omnibox::INPUT_TYPE_BROWSER_TAB));
-
-  // Disable Disclaimer flag, and verify kNotConsent no longer allows Drive.
-  base::test::ScopedFeatureList disclaimer_disabled_list;
-  disclaimer_disabled_list.InitWithFeatures(
-      {}, {omnibox::kComposeboxDriveContextMenuOptionDisclaimer});
-
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kNotConsent));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
-                                            omnibox::INPUT_TYPE_LENS_FILE,
-                                            omnibox::INPUT_TYPE_BROWSER_TAB));
-
-  // Verify kConsent still allows Drive.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kConsent));
-  EXPECT_THAT(input_state_model_->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-}
-
-TEST_F(InputStateModelTest, SetPrefServiceInitializesConsentState) {
-  // Test Case 1: Initial state is 0 (kNotReady) -> mapped to kNotReady.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kNotReady));
-  auto model1 = std::make_unique<InputStateModel>(
-      session_handle_, config_, active_url_, /*is_off_the_record=*/false,
-      /*browser_identity_matches_aim_identity=*/true);
-  model1->SetPrefService(&pref_service_);
-  EXPECT_EQ(GetDriveConsentState(model1.get()), DriveConsentState::kNotReady);
-
-  // Test Case 2: State is kConsent -> mapped to kConsent.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kConsent));
-  auto model2 = std::make_unique<InputStateModel>(
-      session_handle_, config_, active_url_, /*is_off_the_record=*/false,
-      /*browser_identity_matches_aim_identity=*/true);
-  model2->SetPrefService(&pref_service_);
-  EXPECT_EQ(GetDriveConsentState(model2.get()), DriveConsentState::kConsent);
-
-  // Test Case 3: State is kRestricted -> mapped to kRestricted.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kRestricted));
-  auto model3 = std::make_unique<InputStateModel>(
-      session_handle_, config_, active_url_, /*is_off_the_record=*/false,
-      /*browser_identity_matches_aim_identity=*/true);
-  model3->SetPrefService(&pref_service_);
-  EXPECT_EQ(GetDriveConsentState(model3.get()), DriveConsentState::kRestricted);
-
-  // Test Case 4: State is kNotConsent -> mapped to kNotConsent.
-  pref_service_.SetInteger(contextual_search::kDriveConsentState,
-                           static_cast<int>(DriveConsentState::kNotConsent));
-  auto model4 = std::make_unique<InputStateModel>(
-      session_handle_, config_, active_url_, /*is_off_the_record=*/false,
-      /*browser_identity_matches_aim_identity=*/true);
-  model4->SetPrefService(&pref_service_);
-  EXPECT_EQ(GetDriveConsentState(model4.get()), DriveConsentState::kNotConsent);
-}
-
-TEST_F(InputStateModelTest, PrefChangesDynamicallyUpdateInputTypes) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({omnibox::kComposeboxDriveContextMenuOption},
-                                {});
-
-  omnibox::SearchboxConfig config;
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_LENS_FILE);
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_DRIVE);
-  config.add_input_type_configs()->set_input_type(
-      omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-
-  auto model = std::make_unique<InputStateModel>(
-      session_handle_, config, active_url_, /*is_off_the_record=*/false,
-      /*browser_identity_matches_aim_identity=*/true);
-
-  pref_service_.SetInteger(
-      contextual_search::kDriveConsentState,
-      static_cast<int>(contextual_search::DriveConsentState::kConsent));
-  pref_service_.SetInteger(
-      contextual_search::kSearchContentSharingSettings,
-      static_cast<int>(
-          contextual_search::SearchContentSharingSettingsValue::kEnabled));
-
-  model->SetPrefService(&pref_service_);
-
-  EXPECT_EQ(GetDriveConsentState(model.get()), DriveConsentState::kConsent);
-  EXPECT_THAT(model->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-
-  pref_service_.SetInteger(
-      contextual_search::kDriveConsentState,
-      static_cast<int>(contextual_search::DriveConsentState::kNotConsent));
-
-  EXPECT_EQ(GetDriveConsentState(model.get()), DriveConsentState::kNotConsent);
-  EXPECT_THAT(model->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
-                                            omnibox::INPUT_TYPE_LENS_FILE,
-                                            omnibox::INPUT_TYPE_BROWSER_TAB));
-
-  pref_service_.SetInteger(
-      contextual_search::kDriveConsentState,
-      static_cast<int>(contextual_search::DriveConsentState::kRestricted));
-
-  EXPECT_EQ(GetDriveConsentState(model.get()), DriveConsentState::kRestricted);
-  EXPECT_THAT(model->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(omnibox::INPUT_TYPE_LENS_IMAGE,
-                                            omnibox::INPUT_TYPE_LENS_FILE,
-                                            omnibox::INPUT_TYPE_BROWSER_TAB));
-
-  pref_service_.SetInteger(
-      contextual_search::kSearchContentSharingSettings,
-      static_cast<int>(
-          contextual_search::SearchContentSharingSettingsValue::kDisabled));
-
-  EXPECT_TRUE(model->get_state_for_testing().allowed_input_types.empty());
-
-  pref_service_.SetInteger(
-      contextual_search::kDriveConsentState,
-      static_cast<int>(contextual_search::DriveConsentState::kConsent));
-  pref_service_.SetInteger(
-      contextual_search::kSearchContentSharingSettings,
-      static_cast<int>(
-          contextual_search::SearchContentSharingSettingsValue::kEnabled));
-
-  EXPECT_EQ(GetDriveConsentState(model.get()), DriveConsentState::kConsent);
-  EXPECT_THAT(model->get_state_for_testing().allowed_input_types,
-              testing::UnorderedElementsAre(
-                  omnibox::INPUT_TYPE_LENS_IMAGE, omnibox::INPUT_TYPE_LENS_FILE,
-                  omnibox::INPUT_TYPE_BROWSER_TAB, omnibox::INPUT_TYPE_DRIVE));
-}
-
 TEST_F(InputStateModelTest, CopyConstructorCopiesAllRelevantFields) {
   omnibox::SearchboxConfig config;
   config.add_input_type_configs()->set_input_type(
@@ -1749,6 +1631,7 @@ TEST_F(InputStateModelTest, CopyConstructorCopiesAllRelevantFields) {
 
   auto original_model = std::make_unique<InputStateModel>(
       session_handle_, config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/true,
       /*browser_identity_matches_aim_identity=*/true);
   original_model->Initialize();
 
@@ -1779,6 +1662,207 @@ TEST_F(InputStateModelTest, CopyConstructorCopiesAllRelevantFields) {
               testing::Contains(omnibox::ToolMode::TOOL_MODE_IMAGE_GEN));
   EXPECT_THAT(copied_model.GetInputState().disabled_input_types,
               testing::Contains(omnibox::InputType::INPUT_TYPE_LENS_IMAGE));
+}
+
+TEST_F(InputStateModelTest, IsConfigPopulated) {
+  EXPECT_FALSE(InputStateModel::IsConfigPopulated(nullptr));
+
+  omnibox::SearchboxConfig empty_config;
+  EXPECT_FALSE(InputStateModel::IsConfigPopulated(&empty_config));
+
+  omnibox::SearchboxConfig config_with_rules;
+  config_with_rules.mutable_rule_set();
+  EXPECT_TRUE(InputStateModel::IsConfigPopulated(&config_with_rules));
+
+  omnibox::SearchboxConfig config_with_tools;
+  config_with_tools.add_tool_configs();
+  EXPECT_TRUE(InputStateModel::IsConfigPopulated(&config_with_tools));
+
+  omnibox::SearchboxConfig config_with_models;
+  config_with_models.add_model_configs();
+  EXPECT_TRUE(InputStateModel::IsConfigPopulated(&config_with_models));
+
+  omnibox::SearchboxConfig config_with_input_types;
+  config_with_input_types.add_input_type_configs();
+  EXPECT_TRUE(InputStateModel::IsConfigPopulated(&config_with_input_types));
+}
+
+TEST_F(InputStateModelTest, HasValidConfig) {
+  // Empty config -> has_valid_config() should be false.
+  omnibox::SearchboxConfig empty_config;
+  auto model_without_config = std::make_unique<InputStateModel>(
+      session_handle_, empty_config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
+      /*browser_identity_matches_aim_identity=*/false);
+  EXPECT_FALSE(model_without_config->has_valid_config());
+
+  // Config with rule_set -> has_valid_config() should be true.
+  omnibox::SearchboxConfig valid_config;
+  valid_config.mutable_rule_set();
+  auto model_with_config = std::make_unique<InputStateModel>(
+      session_handle_, valid_config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
+      /*browser_identity_matches_aim_identity=*/false);
+  EXPECT_TRUE(model_with_config->has_valid_config());
+
+  // Copy constructor preserves has_valid_config().
+  InputStateModel copied_empty(*model_without_config, session_handle_);
+  EXPECT_FALSE(copied_empty.has_valid_config());
+
+  InputStateModel copied_valid(*model_with_config, session_handle_);
+  EXPECT_TRUE(copied_valid.has_valid_config());
+}
+
+TEST_F(InputStateModelTest, UpdateConfig) {
+  omnibox::SearchboxConfig empty_config;
+  auto model = std::make_unique<InputStateModel>(
+      session_handle_, empty_config, active_url_, /*is_off_the_record=*/false,
+      /*is_signed_in=*/false,
+      /*browser_identity_matches_aim_identity=*/false);
+  EXPECT_FALSE(model->has_valid_config());
+  EXPECT_TRUE(model->GetInputState().allowed_models.empty());
+
+  int notify_count = 0;
+  base::CallbackListSubscription subscription =
+      model->subscribe(base::BindRepeating(
+          [](int* count, const InputState&) { (*count)++; }, &notify_count));
+
+  // Updating with another empty config should return false and not notify.
+  EXPECT_FALSE(model->UpdateConfig(empty_config));
+  EXPECT_EQ(0, notify_count);
+  EXPECT_FALSE(model->has_valid_config());
+
+  // Updating with a populated config should populate models and notify.
+  omnibox::SearchboxConfig populated_config;
+  populated_config.mutable_rule_set();
+  auto* model_config = populated_config.add_model_configs();
+  model_config->set_model(omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR);
+  auto* tool_config = populated_config.add_tool_configs();
+  tool_config->set_tool(omnibox::ToolMode::TOOL_MODE_CANVAS);
+
+  EXPECT_TRUE(model->UpdateConfig(populated_config));
+  EXPECT_EQ(1, notify_count);
+  EXPECT_TRUE(model->has_valid_config());
+  EXPECT_THAT(
+      model->GetInputState().allowed_models,
+      testing::ElementsAre(omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR));
+  EXPECT_THAT(model->GetInputState().allowed_tools,
+              testing::ElementsAre(omnibox::ToolMode::TOOL_MODE_CANVAS));
+
+  // Updating with an identical config should be a no-op and not notify again.
+  EXPECT_FALSE(model->UpdateConfig(populated_config));
+  EXPECT_EQ(1, notify_count);
+
+  // Updating with a modified config should succeed and notify again.
+  auto* model_config_2 = populated_config.add_model_configs();
+  model_config_2->set_model(omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+
+  EXPECT_TRUE(model->UpdateConfig(populated_config));
+  EXPECT_EQ(2, notify_count);
+  EXPECT_THAT(
+      model->GetInputState().allowed_models,
+      testing::ElementsAre(omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR,
+                           omnibox::ModelMode::MODEL_MODE_GEMINI_PRO));
+}
+
+TEST_F(InputStateModelTest, SetLensCrop_AddsCropAndNotifies) {
+  int notify_count = 0;
+  auto subscription = input_state_model_->subscribe(base::BindRepeating(
+      [](int* count, const omnibox::InputState&) { (*count)++; },
+      &notify_count));
+
+  input_state_model_->SetLensCrop("data:image/png;base64,abc");
+  EXPECT_EQ(1, notify_count);
+  EXPECT_EQ("data:image/png;base64,abc", input_state_model_->GetLensCrop());
+  ASSERT_TRUE(input_state_model_->lens_crop().has_value());
+  EXPECT_EQ("data:image/png;base64,abc",
+            input_state_model_->lens_crop()->data_uri);
+}
+
+TEST_F(InputStateModelTest, SetLensCrop_ReplaceSemantics) {
+  int notify_count = 0;
+  auto subscription = input_state_model_->subscribe(base::BindRepeating(
+      [](int* count, const omnibox::InputState&) { (*count)++; },
+      &notify_count));
+
+  input_state_model_->SetLensCrop("data:image/png;base64,first");
+  EXPECT_EQ(1, notify_count);
+  EXPECT_EQ("data:image/png;base64,first", input_state_model_->GetLensCrop());
+
+  // Setting a second crop replaces the first (only ever one region crop).
+  input_state_model_->SetLensCrop("data:image/png;base64,second");
+  EXPECT_EQ(2, notify_count);
+  EXPECT_EQ("data:image/png;base64,second", input_state_model_->GetLensCrop());
+  ASSERT_TRUE(input_state_model_->lens_crop().has_value());
+  EXPECT_EQ("data:image/png;base64,second",
+            input_state_model_->lens_crop()->data_uri);
+}
+
+TEST_F(InputStateModelTest, RemoveLensCrop_RemovesAndNotifies) {
+  input_state_model_->SetLensCrop("data:image/png;base64,abc");
+  EXPECT_TRUE(input_state_model_->GetLensCrop().has_value());
+
+  int notify_count = 0;
+  auto subscription = input_state_model_->subscribe(base::BindRepeating(
+      [](int* count, const omnibox::InputState&) { (*count)++; },
+      &notify_count));
+
+  input_state_model_->RemoveLensCrop();
+  EXPECT_EQ(1, notify_count);
+  EXPECT_EQ(std::nullopt, input_state_model_->GetLensCrop());
+  EXPECT_FALSE(input_state_model_->lens_crop().has_value());
+
+  // Removing when already empty does not notify.
+  input_state_model_->RemoveLensCrop();
+  EXPECT_EQ(1, notify_count);
+}
+
+
+TEST_F(InputStateModelTest, CopyConstructorPreservesLensCrops) {
+  input_state_model_->SetLensCrop("data:image/png;base64,preserved");
+
+  MockContextualSearchSessionHandle new_session_handle;
+  auto new_controller =
+      std::make_unique<MockContextualSearchContextController>();
+  ON_CALL(new_session_handle, GetController())
+      .WillByDefault(testing::Return(new_controller.get()));
+  ON_CALL(*new_controller, GetFileInfoList())
+      .WillByDefault(testing::Return(empty_file_info_list_));
+
+  InputStateModel copy(*input_state_model_, new_session_handle);
+  EXPECT_EQ("data:image/png;base64,preserved", copy.GetLensCrop());
+  ASSERT_TRUE(copy.lens_crop().has_value());
+  EXPECT_EQ("data:image/png;base64,preserved", copy.lens_crop()->data_uri);
+}
+
+TEST_F(InputStateModelTest, SetIdentityStateUpdatesAllowedInputTypes) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({omnibox::kComposeboxDriveContextMenuOption},
+                                {});
+
+  omnibox::SearchboxConfig config;
+  config.add_input_type_configs()->set_input_type(
+      omnibox::InputType::INPUT_TYPE_DRIVE);
+
+  auto model = std::make_unique<InputStateModel>(
+      session_handle_, config, GURL("https://www.google.com"),
+      /*is_off_the_record=*/false, /*is_signed_in=*/false,
+      /*browser_identity_matches_aim_identity=*/false);
+
+  EXPECT_THAT(
+      model->GetInputState().allowed_input_types,
+      testing::Not(testing::Contains(omnibox::InputType::INPUT_TYPE_DRIVE)));
+
+  model->SetIdentityState(/*is_signed_in=*/true,
+                          /*browser_identity_matches_aim_identity=*/true);
+  EXPECT_THAT(model->GetInputState().allowed_input_types,
+              testing::Contains(omnibox::InputType::INPUT_TYPE_DRIVE));
+
+  model->SetIdentityState(/*is_signed_in=*/false,
+                          /*browser_identity_matches_aim_identity=*/false);
+  EXPECT_THAT(
+      model->GetInputState().allowed_input_types,
+      testing::Not(testing::Contains(omnibox::InputType::INPUT_TYPE_DRIVE)));
 }
 
 }  // namespace contextual_search

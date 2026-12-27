@@ -52,7 +52,7 @@ class RenderEncoderBase : public ProgrammableEncoder {
                  uint32_t instanceCount = 1,
                  uint32_t firstVertex = 0,
                  uint32_t firstInstance = 0);
-    void APIDrawIndexed(uint32_t vertexCount,
+    void APIDrawIndexed(uint32_t indexCount,
                         uint32_t instanceCount,
                         uint32_t firstIndex,
                         int32_t baseVertex,
@@ -74,7 +74,6 @@ class RenderEncoderBase : public ProgrammableEncoder {
                                      uint64_t drawCountBufferOffset = 0);
 
     void APISetPipeline(RenderPipelineBase* pipeline);
-    void APISetResourceTable(ResourceTableBase* table);
 
     void APISetVertexBuffer(uint32_t slot, BufferBase* buffer, uint64_t offset, uint64_t size);
     void APISetIndexBuffer(BufferBase* buffer,

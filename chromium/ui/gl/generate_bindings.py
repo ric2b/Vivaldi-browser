@@ -485,6 +485,11 @@ GL_FUNCTIONS = [
   'names': ['glEGLImageTargetRenderbufferStorageOES'],
   'arguments': 'GLenum target, GLeglImageOES image', },
 { 'return_type': 'void',
+  'versions': [{'name': 'glEGLImageTargetTexStorageEXT',
+                'extensions': ['GL_EXT_EGL_image_storage', 'GL_OES_EGL_image']}],
+  'arguments': ('GLenum target, GLeglImageOES image, '
+                'const GLint* attrib_list'), },
+{ 'return_type': 'void',
   'names': ['glEGLImageTargetTexture2DOES'],
   'arguments': 'GLenum target, GLeglImageOES image', },
 { 'return_type': 'void',
@@ -2287,9 +2292,11 @@ FUNCTION_SETS = [
       "GL_ANGLE_renderability_validation",
       "GL_ANGLE_robust_resource_initialization",
       "GL_ANGLE_webgl_compatibility",
+      "GL_EXT_EGL_image_array",
       "GL_EXT_texture_swizzle",
       "GL_EXT_texture_format_BGRA8888",
       "GL_EXT_unpack_subimage",
+      "GL_NV_pack_subimage",
     ]
   ],
   [EGL_FUNCTIONS, 'egl', [

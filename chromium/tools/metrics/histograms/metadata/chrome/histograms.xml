@@ -100,7 +100,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Chrome.DWriteFontProxy.InvokedIPC" enum="DWriteFontProxyIPC"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>andresrperez@chromium.org</owner>
   <owner>drott@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
@@ -123,8 +123,44 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Chrome.FetchKeepAlive.ProcessAlive.HeldPastLastWindowClose"
+    enum="Boolean" expires_after="2027-06-30">
+  <owner>helmutjanuschka@chromium.org</owner>
+  <owner>mych@chromium.org</owner>
+  <summary>
+    Recorded each time Chrome releases the FETCH_KEEPALIVE_REQUEST
+    ScopedKeepAlive. True if no browser windows were open at that moment, i.e.
+    this keep-alive was the only reason the process was still alive. Desktop
+    only; only when kKeepAliveBrowserProcessAlive is enabled. See
+    https://crbug.com/408010432.
+  </summary>
+</histogram>
+
+<histogram name="Chrome.FetchKeepAlive.ProcessAlive.HoldDuration" units="ms"
+    expires_after="2027-06-30">
+  <owner>helmutjanuschka@chromium.org</owner>
+  <owner>mych@chromium.org</owner>
+  <summary>
+    Wall-clock duration the FETCH_KEEPALIVE_REQUEST ScopedKeepAlive was held
+    (in-flight fetch keepalive URLLoader count 0 -&gt; &gt;0 -&gt; 0). Desktop
+    only; only when kKeepAliveBrowserProcessAlive is enabled. See
+    https://crbug.com/408010432.
+  </summary>
+</histogram>
+
+<histogram name="Chrome.FetchKeepAlive.ProcessAlive.MaxConcurrentLoaders"
+    units="loaders" expires_after="2027-06-30">
+  <owner>helmutjanuschka@chromium.org</owner>
+  <owner>mych@chromium.org</owner>
+  <summary>
+    Peak number of fetch keepalive URLLoaders in flight during a single hold of
+    the FETCH_KEEPALIVE_REQUEST ScopedKeepAlive. Desktop only; only when
+    kKeepAliveBrowserProcessAlive is enabled. See https://crbug.com/408010432.
+  </summary>
+</histogram>
+
 <histogram name="Chrome.FontDataManager.NumMappedFiles" units="files"
-    expires_after="2027-01-10">
+    expires_after="2027-03-14">
   <owner>andresrperez@chromium.org</owner>
   <owner>drott@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
@@ -175,7 +211,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Chrome.FontDataService.InvokedIPC" enum="FontDataServiceIPC"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>andresrperez@chromium.org</owner>
   <owner>drott@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
@@ -200,7 +236,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Chrome.FontDataService.MemoryMapCacheSize" units="count"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>andresrperez@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
@@ -211,7 +247,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Chrome.FontDataService.WinLastError" enum="WinGetLastError"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>andresrperez@chromium.org</owner>
   <owner>drott@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
@@ -383,7 +419,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Chrome.SystemNetworkContextManager.NetworkSandboxState"
-    enum="NetworkSandboxState" expires_after="2027-01-17">
+    enum="NetworkSandboxState" expires_after="2027-03-21">
   <owner>wfh@chromium.org</owner>
   <owner>mmenke@chromium.org</owner>
   <summary>
@@ -392,25 +428,6 @@ chromium-metrics-reviews@google.com.
     recorded multiple times from the same client if the network service process
     crashes or does not launch correctly. This is not recorded if the network
     service is running in-process.
-  </summary>
-</histogram>
-
-<histogram name="Chrome.Tabs.AnimationSmoothness.HoverCard.FadeIn" units="%"
-    expires_after="2027-03-02">
-  <owner>yichenz@chromium.org</owner>
-  <owner>chromeos-wmp@google.com</owner>
-  <summary>
-    Tracks the animation smoothness for the fade-in animation of tab hover card.
-  </summary>
-</histogram>
-
-<histogram name="Chrome.Tabs.AnimationSmoothness.HoverCard.FadeOut" units="%"
-    expires_after="2027-03-02">
-  <owner>yichenz@chromium.org</owner>
-  <owner>chromeos-wmp@google.com</owner>
-  <summary>
-    Tracks the animation smoothness for the fade-out animation of tab hover
-    card.
   </summary>
 </histogram>
 
@@ -426,7 +443,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ChromeColors.ColorOnLoad" enum="ChromeColorsInfo"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>tiborg@chromium.org</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <summary>
@@ -451,7 +468,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ChromeColors.ColorType" enum="ChromeColorType"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>tiborg@chromium.org</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <summary>
@@ -466,7 +483,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ChromeColors.DynamicColorOnLoad"
-    enum="DynamicChromeColorsInfo" expires_after="2026-12-27">
+    enum="DynamicChromeColorsInfo" expires_after="2027-02-28">
   <owner>tiborg@chromium.org</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <summary>

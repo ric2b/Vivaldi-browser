@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "ash/constants/ash_features.h"
 #include "ash/public/cpp/app_menu_constants.h"
 #include "ash/public/cpp/shelf_item_delegate.h"
 #include "ash/public/cpp/shelf_model.h"
@@ -28,7 +29,7 @@
 #include "chrome/browser/ash/guest_os/guest_os_terminal.h"
 #include "chrome/browser/ash/system_web_apps/system_web_app_manager.h"
 #include "chrome/browser/ui/ash/shelf/chrome_shelf_controller_util.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
 #include "chrome/browser/web_applications/model/display_override.h"
@@ -37,7 +38,6 @@
 #include "chrome/browser/web_applications/web_app_command_manager.h"
 #include "chrome/browser/web_applications/web_app_install_info.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
-#include "chrome/common/chrome_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chromeos/constants/chromeos_features.h"
 #include "components/webapps/common/web_app_id.h"
@@ -197,7 +197,8 @@ IN_PROC_BROWSER_TEST_P(AppServiceShelfContextMenuWebAppBrowserTest,
             1);
 
   // App window should have tab strip.
-  Browser* app_browser = web_app::LaunchWebAppBrowser(profile, app_id);
+  BrowserWindowInterface* app_browser =
+      web_app::LaunchWebAppBrowser(profile, app_id);
   EXPECT_TRUE(
       web_app::AppBrowserController::From(app_browser)->has_tab_strip());
 }
@@ -323,7 +324,8 @@ IN_PROC_BROWSER_TEST_F(AppServiceShelfContextMenuTabbedWebAppBrowserTest,
             1);
 
   // App window should have tab strip.
-  Browser* app_browser = web_app::LaunchWebAppBrowser(profile, app_id);
+  BrowserWindowInterface* app_browser =
+      web_app::LaunchWebAppBrowser(profile, app_id);
   EXPECT_TRUE(
       web_app::AppBrowserController::From(app_browser)->has_tab_strip());
 }
@@ -370,7 +372,8 @@ IN_PROC_BROWSER_TEST_F(AppServiceShelfContextMenuNonTabbedWebAppBrowserTest,
             1);
 
   // App window should not have a tab strip since the flag is disabled.
-  Browser* app_browser = web_app::LaunchWebAppBrowser(profile, app_id);
+  BrowserWindowInterface* app_browser =
+      web_app::LaunchWebAppBrowser(profile, app_id);
   EXPECT_FALSE(
       web_app::AppBrowserController::From(app_browser)->has_tab_strip());
 }
@@ -398,7 +401,7 @@ class AppServiceShelfContextMenuCrostiniAppBrowserTest
   }
 
  private:
-  base::test::ScopedFeatureList scoped_feature_list_{features::kCrostini};
+  base::test::ScopedFeatureList scoped_feature_list_{ash::features::kCrostini};
 };
 
 // Crostini apps have `LAUNCH_NEW` menu item at non-0 position without submenu.

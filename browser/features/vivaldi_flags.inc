@@ -26,6 +26,12 @@
          flags_ui::kOsCrOS,
      FEATURE_VALUE_TYPE(vivaldi_features::kDoubleClickMenu)},
 
+    {vivaldi_flag::kFollowThemeInternalName, vivaldi_flag::kFollowThemeName,
+     vivaldi_flag::kFollowThemeDescription,
+     flags_ui::kOsMac | flags_ui::kOsWin | flags_ui::kOsLinux |
+         flags_ui::kOsCrOS,
+     FEATURE_VALUE_TYPE(vivaldi_features::kFollowTheme)},
+
     {vivaldi_flag::kHorizontalPinnedTabsInternalName,
      vivaldi_flag::kHorizontalPinnedTabsName,
      vivaldi_flag::kHorizontalPinnedTabsDescription,
@@ -40,28 +46,28 @@
          flags_ui::kOsCrOS,
      FEATURE_VALUE_TYPE(vivaldi_features::kInternalPageReaderMode)},
 
-    {vivaldi_flag::kLocalCalculatorInternalName,
-     vivaldi_flag::kLocalCalculatorName,
-     vivaldi_flag::kLocalCalculatorDescription,
-     flags_ui::kOsMac | flags_ui::kOsWin | flags_ui::kOsLinux
-     | flags_ui::kOsCrOS | flags_ui::kOsAndroid | flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(vivaldi_features::kLocalCalculator)},
-
     {vivaldi_flag::kNoteEditorName, vivaldi_flag::kNoteEditorOption,
      vivaldi_flag::kNoteEditorDescription,
      flags_ui::kOsMac | flags_ui::kOsWin | flags_ui::kOsLinux |
          flags_ui::kOsCrOS,
      FEATURE_VALUE_TYPE(vivaldi_features::kNoteEditor)},
 
-    {vivaldi_flag::kSettings20InternalName, vivaldi_flag::kSettings20Name,
-     vivaldi_flag::kSettings20Description,
+    {vivaldi_flag::kSettings30InternalName, vivaldi_flag::kSettings30Name,
+     vivaldi_flag::kSettings30Description,
      flags_ui::kOsMac | flags_ui::kOsWin | flags_ui::kOsLinux,
-     FEATURE_VALUE_TYPE(vivaldi_features::kSettings20)},
+     FEATURE_VALUE_TYPE(vivaldi_features::kSettings30)},
 
-    {vivaldi_flag::kToolbarOverflowInternalName, vivaldi_flag::kToolbarOverflowName,
+    {vivaldi_flag::kToolbarOverflowInternalName,
+     vivaldi_flag::kToolbarOverflowName,
      vivaldi_flag::kToolbarOverflowDescription,
      flags_ui::kOsMac | flags_ui::kOsWin | flags_ui::kOsLinux,
      FEATURE_VALUE_TYPE(vivaldi_features::kToolbarOverflow)},
+
+    {vivaldi_flag::kVivaldiStackMappingInternalName,
+     vivaldi_flag::kVivaldiStackMappingName,
+     vivaldi_flag::kVivaldiStackMappingDescription,
+     flags_ui::kOsMac | flags_ui::kOsWin | flags_ui::kOsLinux,
+     FEATURE_VALUE_TYPE(vivaldi_features::kVivaldiStackMapping)},
 
 #if BUILDFLAG(IS_IOS)
     // iOS specific feature flags should be delcared within this block.

@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNotNull;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -39,6 +40,7 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.Callback;
 import org.chromium.base.task.AsyncTask;
@@ -49,6 +51,7 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.device.DeviceConditions;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxAttachmentRecyclerViewAdapter.FuseboxAttachmentType;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxMetrics.FuseboxAttachmentButtonType;
 import org.chromium.components.omnibox.OmniboxFeatureList;
@@ -56,6 +59,7 @@ import org.chromium.ui.base.MimeTypeUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 /** Unit tests for {@link FuseboxAttachmentDetailsFetcher}. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -73,7 +77,8 @@ public class FuseboxAttachmentDetailsFetcherUnitTest {
     private static final Uri SAMPLE_URI = Uri.parse("content://media/external/1");
     private static final Uri SAMPLE_URI_NO_FINAL_PATH_SEGMENT = Uri.parse("content://media");
 
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private ContentResolver mContentResolver;
     @Mock private Callback<@Nullable FuseboxAttachment> mCallback;
@@ -83,11 +88,23 @@ public class FuseboxAttachmentDetailsFetcherUnitTest {
     private Context mContext;
     private FuseboxAttachmentDetailsFetcher mFetcher;
     private HistogramWatcher mOomHistogramWatcher;
+    private byte[] mAttachmentData;
 
     @Before
-    public void setUp() {
+    public void setUp() throws IOException {
         mContext = ApplicationProvider.getApplicationContext();
         setIsNetworkMetered(false);
+        mAttachmentData = null;
+        lenient()
+                .when(mContentResolver.openInputStream(any()))
+                .thenAnswer(
+                        inv ->
+                                mAttachmentData == null
+                                        ? null
+                                        : new ByteArrayInputStream(mAttachmentData));
+        lenient()
+                .when(mContentResolver.loadThumbnail(any(), any(), any()))
+                .thenThrow(new IOException("No thumbnail"));
     }
 
     private void setIsNetworkMetered(boolean isMetered) {
@@ -141,20 +158,13 @@ public class FuseboxAttachmentDetailsFetcherUnitTest {
         cursor.addRow(new Object[] {title, sizeBytes});
 
         when(mContentResolver.getType(attachmentUri)).thenReturn(mimeType);
-        try {
-            lenient()
-                    .when(mContentResolver.openInputStream(attachmentUri))
-                    .thenReturn(data == null ? null : new ByteArrayInputStream(data));
-            if (thumbnail != null) {
-                when(mContentResolver.loadThumbnail(any(), any(), any())).thenReturn(thumbnail);
-            } else {
-                when(mContentResolver.loadThumbnail(any(), any(), any()))
-                        .thenThrow(new IOException("No thumbnail"));
+        mAttachmentData = data;
+        if (thumbnail != null) {
+            try {
+                doReturn(thumbnail).when(mContentResolver).loadThumbnail(any(), any(), any());
+            } catch (IOException e) {
+                throw new RuntimeException(e);
             }
-        } catch (IOException e) {
-            // The compiler requires us to catch the exceptions thrown by the mocked methods, but
-            // we know they aren't actually called here, and so no exception should be thrown.
-            throw new RuntimeException(e);
         }
         when(mContentResolver.query(eq(attachmentUri), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(cursor);
@@ -435,6 +445,37 @@ public class FuseboxAttachmentDetailsFetcherUnitTest {
     }
 
     @Test
+    @DisableFeatures(OmniboxFeatureList.OMNIBOX_AIM_IMAGE_DOWNSCALING)
+    @EnableFeatures(ChromeFeatureList.LENS_BYPASS_COMPRESSION_FOR_C2PA)
+    public void testFetchAttachmentDetails_downscalingDisabled_doesNotRecordC2paHistogram() {
+        var c2paWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(FuseboxMetrics.ATTACHMENT_C2PA_DETECTED_HISTOGRAM)
+                        .build();
+        String title = SAMPLE_PNG_TITLE;
+        String mimeType = MimeTypeUtils.IMAGE_PNG_MIME_TYPE;
+        byte[] c2paData =
+                "sample_prefix urn:c2pa: sample_suffix".getBytes(StandardCharsets.US_ASCII);
+        Bitmap thumbnail = SAMPLE_SMALL_BITMAP;
+        @FuseboxAttachmentButtonType int buttonType = FuseboxAttachmentButtonType.FILES;
+        setupFetcherWithAttachment(title, mimeType, c2paData, thumbnail, buttonType);
+        setupMockImageDecoder(/* throwOom= */ false, /* throwIoException= */ true);
+        FuseboxAttachmentDetailsFetcher.setFileStreamReaderForTesting((inputStream) -> c2paData);
+
+        mFetcher.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verifyAttachmentResult(
+                title,
+                mimeType,
+                c2paData,
+                thumbnail,
+                FuseboxAttachmentType.ATTACHMENT_IMAGE,
+                buttonType);
+        c2paWatcher.assertExpected();
+    }
+
+    @Test
     public void testFetchAttachmentDetails_imageLargeOnMeteredNetwork_passes() {
         setIsNetworkMetered(true);
         String title = "large_image.png";
@@ -645,12 +686,119 @@ public class FuseboxAttachmentDetailsFetcherUnitTest {
     }
 
     @Test
+    @EnableFeatures({
+        OmniboxFeatureList.OMNIBOX_AIM_IMAGE_DOWNSCALING,
+        ChromeFeatureList.LENS_BYPASS_COMPRESSION_FOR_C2PA
+    })
+    public void testFetchAttachmentDetails_c2paImage_bypassesDownscaling() {
+        var c2paWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        FuseboxMetrics.ATTACHMENT_C2PA_DETECTED_HISTOGRAM, true);
+        String title = SAMPLE_PNG_TITLE;
+        String mimeType = MimeTypeUtils.IMAGE_PNG_MIME_TYPE;
+        byte[] c2paData =
+                "sample_prefix urn:c2pa: sample_suffix".getBytes(StandardCharsets.US_ASCII);
+        Bitmap thumbnail = SAMPLE_SMALL_BITMAP;
+        @FuseboxAttachmentButtonType int buttonType = FuseboxAttachmentButtonType.FILES;
+        setupFetcherWithAttachment(title, mimeType, c2paData, thumbnail, buttonType);
+        // If downscaling were triggered, this mock would throw an IOException, but C2PA should
+        // bypass it.
+        setupMockImageDecoder(/* throwOom= */ false, /* throwIoException= */ true);
+        FuseboxAttachmentDetailsFetcher.setFileStreamReaderForTesting((inputStream) -> c2paData);
+
+        mFetcher.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verifyAttachmentResult(
+                title,
+                mimeType,
+                c2paData,
+                thumbnail,
+                FuseboxAttachmentType.ATTACHMENT_IMAGE,
+                buttonType);
+        c2paWatcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(OmniboxFeatureList.OMNIBOX_AIM_IMAGE_DOWNSCALING)
+    @DisableFeatures(ChromeFeatureList.LENS_BYPASS_COMPRESSION_FOR_C2PA)
+    public void testFetchAttachmentDetails_c2paImage_featureDisabled_downscalesImage() {
+        var c2paWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        FuseboxMetrics.ATTACHMENT_C2PA_DETECTED_HISTOGRAM, false);
+        String title = SAMPLE_PNG_TITLE;
+        String mimeType = MimeTypeUtils.IMAGE_PNG_MIME_TYPE;
+        byte[] c2paData =
+                "sample_prefix urn:c2pa: sample_suffix".getBytes(StandardCharsets.US_ASCII);
+        Bitmap thumbnail = SAMPLE_SMALL_BITMAP;
+        @FuseboxAttachmentButtonType int buttonType = FuseboxAttachmentButtonType.FILES;
+        setupFetcherWithAttachment(title, mimeType, c2paData, thumbnail, buttonType);
+        // When flag is disabled, downscaling should be attempted. Mock decoder returning a
+        // downscaled image.
+        setupMockImageDecoder(/* throwOom= */ false, /* throwIoException= */ false);
+
+        mFetcher.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verify(mCallback).onResult(mAttachmentCaptor.capture());
+        FuseboxAttachment attachment = mAttachmentCaptor.getValue();
+
+        assertNotNull(attachment);
+        assertEquals(title, attachment.title);
+        assertEquals(mimeType, attachment.mimeType);
+        assertThat(attachment.data).isNotEqualTo(c2paData);
+        assertEquals(thumbnail, getThumbnailFromAttachment(attachment));
+        assertEquals(FuseboxAttachmentType.ATTACHMENT_IMAGE, attachment.type);
+        assertEquals(buttonType, attachment.buttonType);
+        c2paWatcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures({
+        OmniboxFeatureList.OMNIBOX_AIM_IMAGE_DOWNSCALING,
+        ChromeFeatureList.LENS_BYPASS_COMPRESSION_FOR_C2PA
+    })
+    public void testFetchAttachmentDetails_c2paImageAcrossChunkBoundary_bypassesDownscaling() {
+        var c2paWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        FuseboxMetrics.ATTACHMENT_C2PA_DETECTED_HISTOGRAM, true);
+        String title = SAMPLE_PNG_TITLE;
+        String mimeType = MimeTypeUtils.IMAGE_PNG_MIME_TYPE;
+        // Position "urn:c2pa:" across the 8192-byte chunk boundary (starts at byte 8190).
+        byte[] prefix = new byte[8190];
+        byte[] marker = "urn:c2pa:".getBytes(StandardCharsets.US_ASCII);
+        byte[] suffix = new byte[100];
+        byte[] c2paData = new byte[prefix.length + marker.length + suffix.length];
+        System.arraycopy(prefix, 0, c2paData, 0, prefix.length);
+        System.arraycopy(marker, 0, c2paData, prefix.length, marker.length);
+        System.arraycopy(suffix, 0, c2paData, prefix.length + marker.length, suffix.length);
+
+        Bitmap thumbnail = SAMPLE_SMALL_BITMAP;
+        @FuseboxAttachmentButtonType int buttonType = FuseboxAttachmentButtonType.FILES;
+        setupFetcherWithAttachment(title, mimeType, c2paData, thumbnail, buttonType);
+        setupMockImageDecoder(/* throwOom= */ false, /* throwIoException= */ true);
+        FuseboxAttachmentDetailsFetcher.setFileStreamReaderForTesting((inputStream) -> c2paData);
+
+        mFetcher.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verifyAttachmentResult(
+                title,
+                mimeType,
+                c2paData,
+                thumbnail,
+                FuseboxAttachmentType.ATTACHMENT_IMAGE,
+                buttonType);
+        c2paWatcher.assertExpected();
+    }
+
+    @Test
     public void testFetchAttachmentDetails_imageOomOnReadStream_fails() {
         String title = SAMPLE_PNG_TITLE;
         String mimeType = MimeTypeUtils.IMAGE_PNG_MIME_TYPE;
         byte[] data = SAMPLE_DATA;
         @FuseboxAttachmentButtonType int buttonType = FuseboxAttachmentButtonType.FILES;
-        setupFetcherWithAttachment(title, mimeType, data, SAMPLE_SMALL_BITMAP, buttonType);
+        setupFetcherWithAttachment(title, mimeType, data, /* thumbnail= */ null, buttonType);
         setupMockFileStreamReader(/* throwOom= */ true, /* throwIoException= */ false);
         setupOomHistogramWatcher(/* oomExpected= */ true, MimeTypeUtils.Type.IMAGE);
 
@@ -668,7 +816,7 @@ public class FuseboxAttachmentDetailsFetcherUnitTest {
         String mimeType = MimeTypeUtils.IMAGE_PNG_MIME_TYPE;
         byte[] data = SAMPLE_DATA;
         @FuseboxAttachmentButtonType int buttonType = FuseboxAttachmentButtonType.FILES;
-        setupFetcherWithAttachment(title, mimeType, data, SAMPLE_SMALL_BITMAP, buttonType);
+        setupFetcherWithAttachment(title, mimeType, data, /* thumbnail= */ null, buttonType);
         setupMockFileStreamReader(/* throwOom= */ false, /* throwIoException= */ true);
         setupOomHistogramWatcher(/* oomExpected= */ false, MimeTypeUtils.Type.IMAGE);
 

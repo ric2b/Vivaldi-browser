@@ -20,6 +20,7 @@ is_linux_without_udev = (is_linux || is_chromeos) && !use_udev
 
 test("device_unittests") {
   sources = [
+    "base/string_util_unittest.cc",
     "base/synchronization/one_writer_seqlock_unittest.cc",
     "bluetooth/adapter_unittest.cc",
     "bluetooth/advertisement_unittest.cc",
@@ -37,7 +38,6 @@ test("device_unittests") {
     "bluetooth/public/cpp/bluetooth_uuid_unittest.cc",
     "bluetooth/server_socket_unittest.cc",
     "bluetooth/socket_unittest.cc",
-    "bluetooth/string_util_icu_unittest.cc",
     "bluetooth/test/bluetooth_gatt_server_test.cc",
     "bluetooth/test/bluetooth_gatt_server_test.h",
     "bluetooth/test/bluetooth_test.cc",
@@ -181,7 +181,7 @@ test("device_unittests") {
       "fido/ble_adapter_manager_unittest.cc",
       "fido/cable/v2_discovery_unittest.cc",
       "fido/cable/v2_handshake_unittest.cc",
-      "fido/cbor_extract_unittest.cc",
+      "fido/cbor_util_unittest.cc",
       "fido/credential_management_handler_unittest.cc",
       "fido/ctap_request_unittest.cc",
       "fido/ctap_response_unittest.cc",
@@ -192,7 +192,6 @@ test("device_unittests") {
       "fido/fido_device_authenticator_unittest.cc",
       "fido/fido_device_discovery_unittest.cc",
       "fido/fido_discovery_factory_unittest.cc",
-      "fido/fido_parsing_utils_unittest.cc",
       "fido/fido_request_handler_unittest.cc",
       "fido/filter_unittest.cc",
       "fido/get_assertion_handler_unittest.cc",
@@ -345,28 +344,6 @@ test("device_unittests") {
     }
   }
 
-  if (is_castos) {
-    # Cast does not support GATT server mode.
-    sources -= [
-      "bluetooth/bluetooth_local_gatt_characteristic_unittest.cc",
-      "bluetooth/bluetooth_local_gatt_descriptor_unittest.cc",
-    ]
-
-    sources += [
-      "bluetooth/cast/bluetooth_adapter_cast_unittest.cc",
-      "bluetooth/cast/bluetooth_utils_unittest.cc",
-      "bluetooth/test/bluetooth_test_cast.cc",
-      "bluetooth/test/bluetooth_test_cast.h",
-    ]
-
-    deps += [
-      "//chromecast/device/bluetooth:util",
-      "//chromecast/device/bluetooth/le",
-      "//chromecast/device/bluetooth/le:test_support",
-      "//chromecast/device/bluetooth/shlib:mock_shlib",
-    ]
-  }
-
   if (is_apple) {
     deps += [ "//third_party/ocmock" ]
     ldflags = [ "-ObjC" ]
@@ -462,6 +439,14 @@ test("device_unittests") {
         "vr/openxr/openxr_view_configuration_unittest.cc",
       ]
       deps += [ "//third_party/openxr:openxr_core_headers" ]
+
+      if (is_linux) {
+        # The Linux OpenXR unittests link the OpenXR loader, which is only
+        # visible to //device/vr/*. They live in a dedicated source_set under
+        # //device/vr so it can own that dependency, keeping device_unittests
+        # itself free of it.
+        deps += [ "//device/vr:openxr_linux_unittests" ]
+      }
     }
 
     defines = [ "DEVICE_VR_IMPLEMENTATION" ]
@@ -547,6 +532,7 @@ if (is_android) {
       "//device/gamepad:java",
       "//device/vr/public:java",
       "//mojo/public/java:bindings_java",
+      "//services/device/public/java:device_feature_list_java",
       "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/hamcrest:hamcrest_java",
     ]

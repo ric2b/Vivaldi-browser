@@ -92,28 +92,22 @@ void TranslateHistoryAPI::TH_ModelElementsRemoved(
 ExtensionFunction::ResponseAction TranslateHistoryFunction::Run() {
   TH_Model* model = TH_ServiceFactory::GetForBrowserContext(browser_context());
   if (!model) {
-    Respond(Error("Failed to create model"));
-  } else if (model->loaded()) {
-    return RespondNow(RunWithModel(model));
-  } else {
-    AddRef();  // Balanced in MenuModelLoaded().
-    model->AddObserver(this);
-    model->Load();
-    return RespondLater();
+    return RespondNow(Error("Failed to create model"));
   }
-  return AlreadyResponded();
+  if (model->loaded()) {
+    return RespondNow(RunWithModel(model));
+  }
+  // The bound reference keeps this call alive until the model loads. If the
+  // model is destroyed first, its pending callbacks go with it and this call is
+  // deleted without responding, which ExtensionFunction's destructor handles.
+  model->WhenLoaded(base::BindOnce(&TranslateHistoryFunction::FinishWithModel,
+                                   base::WrapRefCounted(this)));
+  model->Load();
+  return RespondLater();
 }
 
-void TranslateHistoryFunction::TH_ModelLoaded(TH_Model* model) {
-  model->RemoveObserver(this);
-
-  if (!model->loaded()) {
-    Respond(Error("Failed to load model"));
-  } else {
-    Respond(RunWithModel(model));
-  }
-
-  Release();  // Balanced in Run().
+void TranslateHistoryFunction::FinishWithModel(TH_Model* model) {
+  Respond(RunWithModel(model));
 }
 
 ExtensionFunction::ResponseValue TranslateHistoryGetFunction::RunWithModel(

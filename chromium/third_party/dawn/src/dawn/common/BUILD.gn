@@ -183,6 +183,8 @@ if (is_win || is_linux || is_chromeos || is_mac || is_fuchsia || is_android ||
       "MatchVariant.h",
       "Math.cpp",
       "Math.h",
+      "MemoryBlockAllocator.cpp",
+      "MemoryBlockAllocator.h",
       "Mutex.h",
       "MutexProtected.h",
       "NSRef.h",
@@ -208,6 +210,8 @@ if (is_win || is_linux || is_chromeos || is_mac || is_fuchsia || is_android ||
       "StringViewUtils.cpp",
       "StringViewUtils.h",
       "Strings.h",
+      "SystemHandle.cpp",
+      "SystemHandle.h",
       "SystemUtils.cpp",
       "SystemUtils.h",
       "ThreadLocal.cpp",
@@ -270,6 +274,12 @@ if (is_win || is_linux || is_chromeos || is_mac || is_fuchsia || is_android ||
     }
     if (dawn_enable_vulkan) {
       public_deps += [ "${dawn_vulkan_headers_dir}:vulkan_headers" ]
+    }
+    if (dawn_enable_vulkan && (is_chromeos || is_linux)) {
+      sources += [
+        "DRMUtils.cpp",
+        "DRMUtils.h",
+      ]
     }
     if (is_android) {
       libs = [ "log" ]

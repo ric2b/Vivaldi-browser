@@ -1,5 +1,5 @@
 {
-	"lucicfg": "1.46.4",
+	"lucicfg": "1.46.7",
 	"packages": [
 		{
 			"name": "@dawn-project",
@@ -9,6 +9,8 @@
 			],
 			"lucicfg": "1.45.6",
 			"resources": [
+				"luci-analysis-dev.cfg",
+				"luci-analysis.cfg",
 				"luci-bisection-dev.cfg",
 				"luci-bisection.cfg",
 				"milestones.json"
@@ -21,7 +23,7 @@
 			"name": "@chromium-luci",
 			"source": {
 				"repo": "https://chromium.googlesource.com/infra/chromium/+/refs/heads/main",
-				"revision": "d381c78e626229ce32debabaf2af7666b3e85a4a",
+				"revision": "3c067cfcf061330718cee8a4c74d9cd7232595c6",
 				"path": "starlark-libs/chromium-luci"
 			},
 			"lucicfg": "1.46.1"
@@ -30,7 +32,7 @@
 			"name": "@chromium-targets",
 			"source": {
 				"repo": "https://chromium.googlesource.com/chromium/src/+/refs/heads/main",
-				"revision": "79a429660d99b215efd636bff4511b61f17c3250",
+				"revision": "7b386895529f4088a452d178be2f75942ea11815",
 				"path": "infra/config/targets"
 			},
 			"deps": [

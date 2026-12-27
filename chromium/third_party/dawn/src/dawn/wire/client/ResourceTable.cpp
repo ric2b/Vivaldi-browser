@@ -38,8 +38,7 @@
 namespace dawn::wire::client {
 
 // static
-WGPUResourceTable ResourceTable::Create(Device* device,
-                                        const WGPUResourceTableDescriptor* descriptor) {
+ResourceTable* ResourceTable::Create(Device* device, const ResourceTableDescriptor* descriptor) {
     if (descriptor->size > kMaxResourceTableSize) {
         return nullptr;
     }
@@ -48,24 +47,25 @@ WGPUResourceTable ResourceTable::Create(Device* device,
 
     DeviceCreateResourceTableCmd cmd;
     cmd.self = ToAPI(device);
-    cmd.descriptor = descriptor;
+    cmd.descriptor = ToWireCmd(descriptor);
 
     Ref<ResourceTable> table = wireClient->Make<ResourceTable>(device, descriptor);
     cmd.result = table->GetWireHandle(wireClient);
 
-    wireClient->SerializeCommand(cmd);
+    wireClient->SerializeCommand(std::move(cmd));
 
-    return ReturnToAPI(std::move(table));
+    return ReturnToAPI2(std::move(table));
 }
 
 ResourceTable::ResourceTable(const ObjectBaseParams& params,
                              Device* device,
-                             const WGPUResourceTableDescriptor* descriptor)
+                             const ResourceTableDescriptor* descriptor)
     : ObjectBase(params), mDevice(device) {
     const LimitsAndFeatures& limitsAndFeatures = device->GetLimitsAndFeatures();
 
     uint32_t sizeLimit = 0;
-    if (limitsAndFeatures.HasFeature(WGPUFeatureName_ChromiumExperimentalSamplingResourceTable)) {
+    if (limitsAndFeatures.HasFeature(
+            wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable)) {
         sizeLimit = kMaxResourceTableSize;
     }
 
@@ -91,7 +91,7 @@ void ResourceTable::APIDestroy() {
     // Forward the command to the server.
     ResourceTableDestroyCmd cmd;
     cmd.self = ToAPI(this);
-    GetClient()->SerializeCommand(cmd);
+    GetClient()->SerializeCommand(std::move(cmd));
 }
 
 wgpu::Status ResourceTable::APIUpdate(uint32_t slot, const BindingResource* resource) {
@@ -107,8 +107,8 @@ wgpu::Status ResourceTable::APIUpdate(uint32_t slot, const BindingResource* reso
     ResourceTableUpdateCmd cmd;
     cmd.self = ToAPI(this);
     cmd.slot = slot;
-    cmd.resource = ToAPI(resource);
-    GetClient()->SerializeCommand(cmd);
+    cmd.resource = ToWireCmd(resource);
+    GetClient()->SerializeCommand(std::move(cmd));
 
     return wgpu::Status::Success;
 }
@@ -147,7 +147,7 @@ wgpu::Status ResourceTable::APIRemove(uint32_t slot) {
     ResourceTableRemoveCmd cmd;
     cmd.self = ToAPI(this);
     cmd.slot = slot;
-    GetClient()->SerializeCommand(cmd);
+    GetClient()->SerializeCommand(std::move(cmd));
 
     return wgpu::Status::Success;
 }

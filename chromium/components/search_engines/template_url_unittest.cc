@@ -2183,6 +2183,578 @@ TEST_F(TemplateURLTest, ExtraQueryParams) {
             url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
 }
 
+// Tests that kTruncateSearchUrlOq truncates the length of the "oq"
+// parameter value.
+TEST_F(TemplateURLTest, TruncateSearchUrlOq) {
+  TemplateURLData data;
+  data.SetURL(
+      "{google:baseURL}search?q={searchTerms}&"
+      "{google:originalQueryForSuggestion}");
+  TemplateURL url(data);
+
+  std::u16string long_query(2500, u'a');
+  TemplateURLRef::SearchTermsArgs search_terms(long_query);
+  search_terms.original_query = long_query;
+  search_terms.accepted_suggestion = 0;
+
+  // 1. By default, feature is disabled and the full original query is preserved
+  // in oq.
+  EXPECT_EQ("http://www.google.com/search?q=" + std::string(2500, 'a') +
+                "&oq=" + std::string(2500, 'a') + "&",
+            url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+  EXPECT_FALSE(search_terms.is_oq_truncated.has_value());
+
+  // 2. When feature is enabled with default param (2048), oq is truncated to
+  // 2048 chars.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(omnibox::kTruncateSearchUrlOq);
+    EXPECT_EQ(
+        "http://www.google.com/search?q=" + std::string(2500, 'a') +
+            "&oq=" + std::string(2048, 'a') + "&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+
+    // A query shorter than 2048 chars is not truncated.
+    std::u16string short_query = u"short";
+    search_terms.search_terms = short_query;
+    search_terms.original_query = short_query;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=short&oq=short&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(false));
+  }
+
+  // 3. When feature is enabled with custom param length.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        omnibox::kTruncateSearchUrlOq,
+        {{"truncate_search_url_oq_length", "10"}});
+
+    std::u16string query_15 = u"abcdefghijklmno";
+    search_terms.search_terms = query_15;
+    search_terms.original_query = query_15;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=abcdefghijklmno&oq=abcdefghij&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+
+    std::u16string query_3 = u"abc";
+    search_terms.search_terms = query_3;
+    search_terms.original_query = query_3;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=abc&oq=abc&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(false));
+  }
+
+  // 4. When feature is enabled with custom param length of 0.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        omnibox::kTruncateSearchUrlOq,
+        {{"truncate_search_url_oq_length", "0"}});
+
+    std::u16string query_3 = u"abc";
+    search_terms.search_terms = query_3;
+    search_terms.original_query = query_3;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=abc&oq=&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+  }
+
+  // 5. Multi-byte UTF-8 and percent-encoded characters are not cut
+  // mid-sequence.
+  {
+    // A 4-byte UTF-8 emoji character U+1F600 (\U0001F600) encodes to
+    // "%F0%9F%98%80" (12 chars). With prefix "a", encoded string length is 13.
+    const std::u16string emoji_query = u"a\U0001F600";
+    search_terms.search_terms = emoji_query;
+    search_terms.original_query = emoji_query;
+
+    // Lengths 1 through 12 should avoid leaving an incomplete escape sequence
+    // or an incomplete multi-byte UTF-8 sequence, all safely truncating to "a".
+    for (int length : {1, 2, 3, 4, 7, 10, 12}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%F0%9F%98%80&oq=a&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+    }
+
+    // Length 13 keeps the complete emoji.
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", "13"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%F0%9F%98%80&oq=a%F0%9F%98%80&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(false));
+    }
+
+    // A query with a percent character that escapes to "%25".
+    // "abc%d" encodes to "abc%25d" (length 7).
+    const std::u16string percent_query = u"abc%d";
+    search_terms.search_terms = percent_query;
+    search_terms.original_query = percent_query;
+
+    // Truncating at lengths 4 or 5 should not leave an incomplete "%" or "%2".
+    for (int length : {4, 5}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=abc%25d&oq=abc&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+    }
+
+    // Truncating at length 6 keeps "%25".
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", "6"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=abc%25d&oq=abc%25&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+    }
+
+    // A 2-byte UTF-8 sequence: "café" ('é' encodes to "%C3%A9", 6 chars).
+    // Total encoded length is 9.
+    const std::u16string two_byte_query = u"caf\u00E9";
+    search_terms.search_terms = two_byte_query;
+    search_terms.original_query = two_byte_query;
+    for (int length : {4, 5, 6, 7, 8}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=caf%C3%A9&oq=caf&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+    }
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", "9"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=caf%C3%A9&oq=caf%C3%A9&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(false));
+    }
+
+    // A 3-byte UTF-8 sequence: "a\u4E16" (CJK '世' encodes to "%E4%B8%96", 9
+    // chars). Length 10 in total.
+    const std::u16string three_byte_query = u"a\u4E16";
+    search_terms.search_terms = three_byte_query;
+    search_terms.original_query = three_byte_query;
+    for (int length : {2, 3, 4, 5, 6, 7, 8, 9}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%E4%B8%96&oq=a&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+    }
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", "10"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%E4%B8%96&oq=a%E4%B8%96&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(false));
+    }
+
+    // Escaped ASCII character '&' encodes to "%26" (values < 0x80).
+    // "a&b" encodes to "a%26b" (5 chars).
+    const std::u16string ascii_escape_query = u"a&b";
+    search_terms.search_terms = ascii_escape_query;
+    search_terms.original_query = ascii_escape_query;
+    for (int length : {2, 3}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%26b&oq=a&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+    }
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", "4"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%26b&oq=a%26&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+    }
+  }
+
+  // 6. When feature is enabled with negative param length (-1), truncation is
+  // disabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        omnibox::kTruncateSearchUrlOq,
+        {{"truncate_search_url_oq_length", "-1"}});
+    search_terms.search_terms = long_query;
+    search_terms.original_query = long_query;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=" + std::string(2500, 'a') +
+            "&oq=" + std::string(2500, 'a') + "&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(false));
+  }
+
+  // 7. Output flag is reset when template URL lacks original query parameter.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(omnibox::kTruncateSearchUrlOq);
+    TemplateURLData no_oq_data;
+    no_oq_data.SetURL("{google:baseURL}search?q={searchTerms}");
+    TemplateURL no_oq_url(no_oq_data);
+
+    search_terms.search_terms = long_query;
+    search_terms.original_query = long_query;
+    url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_);
+    EXPECT_TRUE(search_terms.is_oq_truncated.has_value());
+
+    // Replacing against a URL without oq resets is_oq_truncated.
+    no_oq_url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_);
+    EXPECT_FALSE(search_terms.is_oq_truncated.has_value());
+  }
+}
+
+// Tests that kTruncateSearchUrlQ truncates the length of the "q"
+// parameter value on Google search URLs and records whether it was truncated.
+TEST_F(TemplateURLTest, TruncateSearchUrlQ) {
+  TemplateURLData data;
+  data.SetURL(
+      "{google:baseURL}search?q={searchTerms}&"
+      "{google:originalQueryForSuggestion}");
+  TemplateURL url(data);
+
+  std::u16string long_query(2500, u'a');
+  TemplateURLRef::SearchTermsArgs search_terms(long_query);
+  search_terms.original_query = long_query;
+  search_terms.accepted_suggestion = 0;
+
+  // 1. By default, feature is disabled and the full search terms are preserved
+  // in q.
+  EXPECT_EQ("http://www.google.com/search?q=" + std::string(2500, 'a') +
+                "&oq=" + std::string(2500, 'a') + "&",
+            url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+  EXPECT_FALSE(search_terms.is_q_truncated.has_value());
+
+  // 2. When feature is enabled with default param (2048), q is truncated to
+  // 2048 chars.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(omnibox::kTruncateSearchUrlQ);
+    EXPECT_EQ(
+        "http://www.google.com/search?q=" + std::string(2048, 'a') +
+            "&oq=" + std::string(2500, 'a') + "&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+
+    // A query shorter than 2048 chars is not truncated.
+    std::u16string short_query = u"short";
+    search_terms.search_terms = short_query;
+    search_terms.original_query = short_query;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=short&oq=short&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(false));
+  }
+
+  // 3. When feature is enabled with custom param length.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        omnibox::kTruncateSearchUrlQ, {{"truncate_search_url_q_length", "10"}});
+
+    std::u16string query_15 = u"abcdefghijklmno";
+    search_terms.search_terms = query_15;
+    search_terms.original_query = query_15;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=abcdefghij&oq=abcdefghijklmno&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+
+    std::u16string query_3 = u"abc";
+    search_terms.search_terms = query_3;
+    search_terms.original_query = query_3;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=abc&oq=abc&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(false));
+  }
+
+  // 4. When feature is enabled with custom param length of 0.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        omnibox::kTruncateSearchUrlQ, {{"truncate_search_url_q_length", "0"}});
+
+    std::u16string query_3 = u"abc";
+    search_terms.search_terms = query_3;
+    search_terms.original_query = query_3;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=&oq=abc&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+  }
+
+  // 5. Multi-byte UTF-8 and percent-encoded characters are not cut
+  // mid-sequence.
+  {
+    // A 4-byte UTF-8 emoji character U+1F600 (\U0001F600) encodes to
+    // "%F0%9F%98%80" (12 chars). With prefix "a", encoded string length is 13.
+    const std::u16string emoji_query = u"a\U0001F600";
+    search_terms.search_terms = emoji_query;
+    search_terms.original_query = emoji_query;
+
+    // Lengths 1 through 12 should avoid leaving an incomplete escape sequence
+    // or an incomplete multi-byte UTF-8 sequence, all safely truncating to "a".
+    for (int length : {1, 2, 3, 4, 7, 10, 12}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a&oq=a%F0%9F%98%80&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    }
+
+    // Length 13 keeps the complete emoji.
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", "13"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%F0%9F%98%80&oq=a%F0%9F%98%80&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(false));
+    }
+
+    // A query with a percent character that escapes to "%25".
+    // "abc%d" encodes to "abc%25d" (length 7).
+    const std::u16string percent_query = u"abc%d";
+    search_terms.search_terms = percent_query;
+    search_terms.original_query = percent_query;
+
+    // Truncating at lengths 4 or 5 should not leave an incomplete "%" or "%2".
+    for (int length : {4, 5}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=abc&oq=abc%25d&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    }
+
+    // Truncating at length 6 keeps "%25".
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", "6"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=abc%25&oq=abc%25d&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    }
+
+    // A 2-byte UTF-8 sequence: "café" ('é' encodes to "%C3%A9", 6 chars).
+    // Total encoded length is 9.
+    const std::u16string two_byte_query = u"caf\u00E9";
+    search_terms.search_terms = two_byte_query;
+    search_terms.original_query = two_byte_query;
+    for (int length : {4, 5, 6, 7, 8}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=caf&oq=caf%C3%A9&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    }
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", "9"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=caf%C3%A9&oq=caf%C3%A9&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(false));
+    }
+
+    // A 3-byte UTF-8 sequence: "a\u4E16" (CJK '世' encodes to "%E4%B8%96", 9
+    // chars). Length 10 in total.
+    const std::u16string three_byte_query = u"a\u4E16";
+    search_terms.search_terms = three_byte_query;
+    search_terms.original_query = three_byte_query;
+    for (int length : {2, 3, 4, 5, 6, 7, 8, 9}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a&oq=a%E4%B8%96&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    }
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", "10"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%E4%B8%96&oq=a%E4%B8%96&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(false));
+    }
+
+    // Escaped ASCII character '&' encodes to "%26" (values < 0x80).
+    // "a&b" encodes to "a%26b" (5 chars).
+    const std::u16string ascii_escape_query = u"a&b";
+    search_terms.search_terms = ascii_escape_query;
+    search_terms.original_query = ascii_escape_query;
+    for (int length : {2, 3}) {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", base::NumberToString(length)}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a&oq=a%26b&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    }
+    {
+      base::test::ScopedFeatureList feature_list;
+      feature_list.InitAndEnableFeatureWithParameters(
+          omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", "4"}});
+      EXPECT_EQ(
+          "http://www.google.com/search?q=a%26&oq=a%26b&",
+          url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+      EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    }
+  }
+
+  // 6. When both kTruncateSearchUrlQ and kTruncateSearchUrlOq are
+  // enabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{omnibox::kTruncateSearchUrlQ,
+          {{"truncate_search_url_q_length", "5"}}},
+         {omnibox::kTruncateSearchUrlOq,
+          {{"truncate_search_url_oq_length", "10"}}}},
+        {});
+    std::u16string query_15 = u"abcdefghijklmno";
+    search_terms.search_terms = query_15;
+    search_terms.original_query = query_15;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=abcde&oq=abcdefghij&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+    EXPECT_EQ(search_terms.is_oq_truncated, std::optional<bool>(true));
+  }
+
+  // 7. Truncation is limited to Google search URLs only.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(omnibox::kTruncateSearchUrlQ);
+
+    TemplateURLData non_google_data;
+    non_google_data.SetURL("http://www.bing.com/search?q={searchTerms}");
+    TemplateURL non_google_url(non_google_data);
+
+    search_terms.search_terms = long_query;
+    search_terms.original_query = long_query;
+    EXPECT_EQ("http://www.bing.com/search?q=" + std::string(2500, 'a'),
+              non_google_url.url_ref().ReplaceSearchTerms(search_terms,
+                                                          search_terms_data_));
+    EXPECT_FALSE(search_terms.is_q_truncated.has_value());
+  }
+
+  // 8. Google search URL with hardcoded google domain is also truncated.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(omnibox::kTruncateSearchUrlQ);
+
+    TemplateURLData hardcoded_google_data;
+    hardcoded_google_data.SetURL(
+        "https://www.google.com/search?q={searchTerms}");
+    TemplateURL hardcoded_google_url(hardcoded_google_data);
+
+    search_terms.search_terms = long_query;
+    search_terms.original_query = long_query;
+    EXPECT_EQ("https://www.google.com/search?q=" + std::string(2048, 'a'),
+              hardcoded_google_url.url_ref().ReplaceSearchTerms(
+                  search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+  }
+
+  // 9. When feature is enabled with negative param length (-1), truncation is
+  // disabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        omnibox::kTruncateSearchUrlQ, {{"truncate_search_url_q_length", "-1"}});
+
+    search_terms.search_terms = long_query;
+    search_terms.original_query = long_query;
+    EXPECT_EQ(
+        "http://www.google.com/search?q=" + std::string(2500, 'a') +
+            "&oq=" + std::string(2500, 'a') + "&",
+        url.url_ref().ReplaceSearchTerms(search_terms, search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(false));
+  }
+
+  // 10. Google search URL with country-code TLD is also truncated.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(omnibox::kTruncateSearchUrlQ);
+
+    TemplateURLData cctld_data;
+    cctld_data.SetURL("https://www.google.co.uk/search?q={searchTerms}");
+    TemplateURL cctld_url(cctld_data);
+
+    search_terms.search_terms = long_query;
+    search_terms.original_query = long_query;
+    EXPECT_EQ("https://www.google.co.uk/search?q=" + std::string(2048, 'a'),
+              cctld_url.url_ref().ReplaceSearchTerms(search_terms,
+                                                     search_terms_data_));
+    EXPECT_EQ(search_terms.is_q_truncated, std::optional<bool>(true));
+  }
+}
+
 // Tests replacing pageClassification.
 TEST_F(TemplateURLTest, ReplacePageClassification) {
   TemplateURLData data;
@@ -3624,4 +4196,56 @@ TEST_F(TemplateURLTest, RequiresRemovalConfirmation) {
     TemplateURL url(data);
     EXPECT_TRUE(url.RequiresRemovalConfirmation());
   }
+}
+
+TEST_F(TemplateURLTest, CanBeUsedForKeywordMatching) {
+  auto create_turl = [](TemplateURLData::ActiveStatus active,
+                        int prepopulate_id = 0,
+                        TemplateURL::Type type = TemplateURL::NORMAL,
+                        int starter_pack_id = 0) {
+    TemplateURLData data;
+    data.SetShortName(u"test");
+    data.SetKeyword(u"test");
+    data.SetURL("http://test/{searchTerms}");
+    data.prepopulate_id = prepopulate_id;
+    data.starter_pack_id = starter_pack_id;
+    data.is_active = active;
+    return TemplateURL(data, type);
+  };
+
+  // Extension keyword engine is eligible regardless of is_active.
+  EXPECT_TRUE(create_turl(TemplateURLData::ActiveStatus::kFalse,
+                          /*prepopulate_id=*/0,
+                          TemplateURL::OMNIBOX_API_EXTENSION)
+                  .CanBeUsedForKeywordMatching());
+
+  // Prepopulated engine (prepopulate_id != 0) is eligible regardless of
+  // is_active (including kUnspecified, which is the production default).
+  EXPECT_TRUE(create_turl(TemplateURLData::ActiveStatus::kUnspecified,
+                          /*prepopulate_id=*/1)
+                  .CanBeUsedForKeywordMatching());
+  EXPECT_TRUE(create_turl(TemplateURLData::ActiveStatus::kFalse,
+                          /*prepopulate_id=*/1)
+                  .CanBeUsedForKeywordMatching());
+
+  // Starter pack engine (starter_pack_id != 0) with active status kTrue is
+  // eligible.
+  EXPECT_TRUE(create_turl(TemplateURLData::ActiveStatus::kTrue,
+                          /*prepopulate_id=*/0, TemplateURL::NORMAL,
+                          /*starter_pack_id=*/1)
+                  .CanBeUsedForKeywordMatching());
+
+  // Custom engine with is_active == kTrue is eligible.
+  EXPECT_TRUE(create_turl(TemplateURLData::ActiveStatus::kTrue)
+                  .CanBeUsedForKeywordMatching());
+
+  // Custom engine with prepopulate_id == 0 and is_active == kUnspecified is
+  // not eligible.
+  EXPECT_FALSE(create_turl(TemplateURLData::ActiveStatus::kUnspecified)
+                   .CanBeUsedForKeywordMatching());
+
+  // Custom engine with prepopulate_id == 0 and is_active == kFalse is not
+  // eligible.
+  EXPECT_FALSE(create_turl(TemplateURLData::ActiveStatus::kFalse)
+                   .CanBeUsedForKeywordMatching());
 }

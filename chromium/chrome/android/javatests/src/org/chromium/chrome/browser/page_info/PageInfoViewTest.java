@@ -6,14 +6,12 @@ package org.chromium.chrome.browser.page_info;
 
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
-import static androidx.test.espresso.assertion.ViewAssertions.doesNotExist;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.matcher.RootMatchers.isDialog;
 import static androidx.test.espresso.matcher.ViewMatchers.Visibility.GONE;
 import static androidx.test.espresso.matcher.ViewMatchers.hasDescendant;
 import static androidx.test.espresso.matcher.ViewMatchers.hasSibling;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
-import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
 import static androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withParent;
@@ -72,12 +70,10 @@ import org.chromium.base.test.transit.ViewElement;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.CriteriaHelper;
-import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features;
 import org.chromium.base.test.util.Features.DisableFeatures;
-import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
@@ -100,7 +96,6 @@ import org.chromium.chrome.browser.privacy_sandbox.PrivacySandboxBridgeJni;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.safe_browsing.SafeBrowsingSuspiciousSiteDialogBridge;
 import org.chromium.chrome.browser.tab.Tab;
-import org.chromium.chrome.browser.util.ChromeAccessibilityUtil;
 import org.chromium.chrome.test.ChromeJUnit4RunnerDelegate;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
@@ -119,7 +114,7 @@ import org.chromium.components.content_settings.ContentSettingsType;
 import org.chromium.components.content_settings.CookieControlsMode;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.location.LocationUtils;
-import org.chromium.components.page_info.PageInfoAdPersonalizationController;
+import org.chromium.components.page_info.PageInfoContainer;
 import org.chromium.components.page_info.PageInfoController;
 import org.chromium.components.page_info.PageInfoCookiesController;
 import org.chromium.components.permissions.PermissionsAndroidFeatureList;
@@ -134,6 +129,7 @@ import org.chromium.content_public.common.ContentSwitches;
 import org.chromium.net.GURLUtils;
 import org.chromium.net.test.EmbeddedTestServerRule;
 import org.chromium.net.test.ServerCertificate;
+import org.chromium.ui.accessibility.AccessibilityStateTestHelper;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogProperties;
@@ -238,8 +234,8 @@ public class PageInfoViewTest {
     @Rule
     public RenderTestRule mRenderTestRule =
             RenderTestRule.Builder.withPublicCorpus()
-                    .setRevision(10)
-                    .setDescription("New string for granted precise location")
+                    .setRevision(11)
+                    .setDescription("Ligatures and contextual alternates disabled in UI text")
                     .setBugComponent(RenderTestRule.Component.UI_BROWSER_BUBBLES_PAGE_INFO)
                     .build();
 
@@ -353,6 +349,16 @@ public class PageInfoViewTest {
         View view = controller.getPageInfoView();
         assertNotNull(view);
         return view;
+    }
+
+    private void waitForPageChangeFinished() {
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    PageInfoController controller = PageInfoController.getLastPageInfoController();
+                    return controller != null
+                            && !((PageInfoContainer) controller.getPageInfoView())
+                                    .isPageChangeInProgress();
+                });
     }
 
     private RwsCookieInfo getRwsCookieInfo(String url) {
@@ -551,8 +557,6 @@ public class PageInfoViewTest {
 
         mFakePrivacySandboxBridge = new FakePrivacySandboxBridge();
         PrivacySandboxBridgeJni.setInstanceForTesting(mFakePrivacySandboxBridge);
-
-        PageInfoAdPersonalizationController.setTopicsForTesting(Arrays.asList("Testing topic"));
     }
 
     @After
@@ -614,7 +618,9 @@ public class PageInfoViewTest {
         onViewWaiting(
                 allOf(withId(R.id.page_info_connection_row), isDisplayed()),
                 ViewElement.allowDisabledOption());
-        onView(withText("Connection is secure")).check(matches(isDisplayed()));
+        onViewWaiting(
+                allOf(withText("Connection is secure"), isDisplayed()),
+                ViewElement.allowDisabledOption());
     }
 
     /** Tests PageInfo on a suspicious website. */
@@ -718,7 +724,11 @@ public class PageInfoViewTest {
                         "SafeBrowsing.SuspiciousSiteWarning.WarningOutcome",
                         /* sample=kAdhered */ 2);
 
-        onView(withId(R.id.page_info_back_to_safety_button)).perform(click());
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        getPageInfoView()
+                                .findViewById(R.id.page_info_back_to_safety_button)
+                                .performClick());
         histogramWatcher.pollInstrumentationThreadUntilSatisfied();
 
         CriteriaHelper.pollUiThread(
@@ -754,9 +764,22 @@ public class PageInfoViewTest {
                         "SafeBrowsing.SuspiciousSiteWarning.WarningOutcome",
                         /* sample=kBypassed */ 1);
 
-        onView(withId(R.id.page_info_mark_as_safe_button)).perform(click());
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        getPageInfoView()
+                                .findViewById(R.id.page_info_mark_as_safe_button)
+                                .performClick());
         histogramWatcher.pollInstrumentationThreadUntilSatisfied();
-        onView(withId(R.id.page_info_mark_as_safe_button)).check(doesNotExist());
+        // The PageInfo popup dismisses asynchronously (it plays an exit animation), so asserting on
+        // the view hierarchy with Espresso races with the window teardown and intermittently still
+        // sees the button (crbug.com/563720805). Poll the controller's own dialog state on the UI
+        // thread instead, which is only cleared once the dialog has been fully destroyed.
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    PageInfoController controller = PageInfoController.getLastPageInfoController();
+                    return controller == null || !controller.isDialogShowing();
+                },
+                "PageInfo dialog was not dismissed after clicking \"Mark as safe\"");
     }
 
     /** Tests dismissing suspicious site warning without explicit action. */
@@ -814,7 +837,6 @@ public class PageInfoViewTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
     public void testChromePage() throws IOException {
         loadUrlAndOpenPageInfo("chrome://version/");
         mRenderTestRule.render(getPageInfoView(), "PageInfo_InternalSite");
@@ -827,7 +849,6 @@ public class PageInfoViewTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
     public void testShowWithPermissionsTurnedOffForDevice() throws IOException {
         mIsSystemLocationSettingEnabled = false;
         addSomePermissions(mTestServerRule.getServer().getURL("/"));
@@ -839,7 +860,6 @@ public class PageInfoViewTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
     public void testShowWithPermissionsAndCookieBlocking() throws IOException {
         addSomePermissions(mTestServerRule.getServer().getURL("/"));
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
@@ -852,7 +872,6 @@ public class PageInfoViewTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
     public void testShowWithPermissionsAndCookieBlockingUserBypass() throws IOException {
         addSomePermissions(mTestServerRule.getServer().getURL("/"));
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
@@ -863,7 +882,6 @@ public class PageInfoViewTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
     public void testShowWithDefaultSettingPermissions() throws IOException {
         addDefaultSettingPermissions(mTestServerRule.getServer().getURL("/"));
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
@@ -874,7 +892,6 @@ public class PageInfoViewTest {
     @Test
     @MediumTest
     @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
     public void testShowWithHistory() throws IOException {
         addSomeHistoryEntries();
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
@@ -902,14 +919,15 @@ public class PageInfoViewTest {
     @MediumTest
     @Feature({"RenderTest"})
     @Features.EnableFeatures(PermissionsAndroidFeatureList.APPROXIMATE_GEOLOCATION_PERMISSION)
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511288676
     public void testShowPermissionsSubpage() throws IOException {
         addSomePermissions(mTestServerRule.getServer().getURL("/"));
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
-        onView(withId(R.id.page_info_permissions_row)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
         onViewWaiting(
                 allOf(withText("Control this site's access to your device"), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
         mRenderTestRule.render(getPageInfoView(), "PageInfo_PermissionsSubpage");
     }
 
@@ -928,10 +946,12 @@ public class PageInfoViewTest {
                             ContentSetting.BLOCK);
                 });
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
-        onView(withId(R.id.page_info_permissions_row)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
         onViewWaiting(
                 allOf(withText("Control this site's access to your device"), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
         onView(withText(containsString("Sound"))).check(matches(isDisplayed()));
     }
 
@@ -961,10 +981,12 @@ public class PageInfoViewTest {
                             ContentSetting.ALLOW);
                 });
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
-        onView(withId(R.id.page_info_permissions_row)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
         onViewWaiting(
                 allOf(withText("Control this site's access to your device"), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
         onView(withText("Location"))
                 .check(matches(hasSibling(withText("Allowed this time • Precise"))));
         onView(withText("Camera")).check(matches(hasSibling(withText("Allowed"))));
@@ -1163,12 +1185,15 @@ public class PageInfoViewTest {
         expectHasPermissions(url, true);
         // Go to permissions subpage.
         openPageInfo(PageInfoController.NO_HIGHLIGHTED_PERMISSION);
-        onView(withId(R.id.page_info_permissions_row)).inRoot(isDialog()).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
+        waitForPageChangeFinished();
         // Clear permissions in page info.
         onViewWaiting(allOf(withText("Reset permissions"), isDisplayed())).perform(click());
-        onView(withText("Reset")).perform(click());
+        onViewWaiting(allOf(withText("Reset"), isDisplayed())).perform(click());
         // Wait until the UI navigates back and check permissions are reset.
         onViewWaiting(allOf(withId(R.id.page_info_row_wrapper), isDisplayed()));
+        waitForPageChangeFinished();
         // Make sure that the permission section is gone because there are no longer
         // exceptions.
         onView(withId(R.id.page_info_permissions_row))
@@ -1203,8 +1228,10 @@ public class PageInfoViewTest {
 
         // Toggle the federated identity permission.
         openPageInfo(PageInfoController.NO_HIGHLIGHTED_PERMISSION);
-        onView(withId(R.id.page_info_permissions_row)).perform(click());
-        onView(withId(R.id.switchWidget)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
+        waitForPageChangeFinished();
+        onViewWaiting(allOf(withId(R.id.switchWidget), isDisplayed())).perform(click());
 
         {
             List<ContentSettingException> exceptions =
@@ -1250,15 +1277,18 @@ public class PageInfoViewTest {
     public void testShowLocationPermissionSubpage() throws IOException {
         addSomePermissions(mTestServerRule.getServer().getURL("/"));
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
-        onView(withId(R.id.page_info_permissions_row)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
         onViewWaiting(
                 allOf(withText("Control this site's access to your device"), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
 
-        onView(withText("Location")).perform(click());
+        onViewWaiting(allOf(withText("Location"), isDisplayed())).perform(click());
         onViewWaiting(
                 allOf(withText(R.string.website_settings_device_location), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
         onViewWaiting(
                 allOf(
                         withText(
@@ -1277,10 +1307,12 @@ public class PageInfoViewTest {
         addSomePermissions(mTestServerRule.getServer().getURL("/"));
         loadUrlAndOpenPageInfoWithPermission(
                 mTestServerRule.getServer().getURL(sSimpleHtml), getGeolocationType());
-        onView(withId(R.id.page_info_permissions_row)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
         onViewWaiting(
                 allOf(withText("Control this site's access to your device"), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
         Context context = ApplicationProvider.getApplicationContext();
         // Find the preference and check its background color.
         onView(
@@ -1302,7 +1334,7 @@ public class PageInfoViewTest {
     public void testCloseButton() {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    ChromeAccessibilityUtil.get().setAccessibilityEnabledForTesting(true);
+                    AccessibilityStateTestHelper.setAccessibilityEnabledForTesting(true);
                 });
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
         PageInfoController controller = PageInfoController.getLastPageInfoController();
@@ -1311,7 +1343,7 @@ public class PageInfoViewTest {
         assertFalse(controller.isDialogShowing());
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    ChromeAccessibilityUtil.get().setAccessibilityEnabledForTesting(null);
+                    AccessibilityStateTestHelper.uninitializeForTesting();
                 });
     }
 
@@ -1325,16 +1357,19 @@ public class PageInfoViewTest {
         PageInfoController controller = PageInfoController.getLastPageInfoController();
 
         // Open first subpage.
-        onView(withId(R.id.page_info_permissions_row)).perform(click());
+        onViewWaiting(allOf(withId(R.id.page_info_permissions_row), isDisplayed()))
+                .perform(click());
         onViewWaiting(
                 allOf(withText("Control this site's access to your device"), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
 
         // Open second subpage
-        onView(withText("Location")).perform(click());
+        onViewWaiting(allOf(withText("Location"), isDisplayed())).perform(click());
         onViewWaiting(
                 allOf(withText(R.string.website_settings_device_location), isDisplayed()),
                 ViewElement.allowDisabledOption());
+        waitForPageChangeFinished();
 
         // Verify back button press takes you back to the first subpage.
         ThreadUtils.runOnUiThreadBlocking(() -> controller.exitSubpage());
@@ -1395,65 +1430,6 @@ public class PageInfoViewTest {
         int callCount = onDidStartNavigationHelper.getCallCount();
         onView(withText("www.example.com")).perform(click());
         onDidStartNavigationHelper.waitForCallback(callCount);
-    }
-
-    /** Tests PageInfo on a website with ad personalization info. */
-    @Test
-    @MediumTest
-    @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
-    public void testShowAdPersonalizationInfo() throws IOException {
-        loadUrlAndOpenPageInfo(
-                mTestServerRule.getServer().getURLWithHostName("example.com", sSimpleHtml));
-        mRenderTestRule.render(getPageInfoView(), "PageInfo_AdPersonalization");
-    }
-
-    /** Tests ad personalization subpage. */
-    @Test
-    @MediumTest
-    @Feature({"RenderTest"})
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
-    public void testShowAdPersonalizationInfoSubPageV4() throws IOException {
-        loadUrlAndOpenPageInfo(
-                mTestServerRule.getServer().getURLWithHostName("example.com", sSimpleHtml));
-        onView(withId(PageInfoAdPersonalizationController.ROW_ID))
-                .inRoot(isDialog())
-                .perform(click());
-        onViewWaiting(
-                allOf(
-                        withText(R.string.page_info_ad_privacy_subpage_manage_button),
-                        isDisplayed()));
-        mRenderTestRule.render(getPageInfoView(), "PageInfo_AdPersonalizationSubPageV4");
-    }
-
-    /** Tests opening ad personalization settings. */
-    @Test
-    @MediumTest
-    @DisableFeatures(ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION)
-    public void testOpenAdPersonalizationSettingsV4() throws IOException {
-        loadUrlAndOpenPageInfo(
-                mTestServerRule.getServer().getURLWithHostName("example.com", sSimpleHtml));
-        onView(withId(PageInfoAdPersonalizationController.ROW_ID)).perform(click());
-        onViewWaiting(
-                        allOf(
-                                withText(R.string.page_info_ad_privacy_subpage_manage_button),
-                                isDisplayed()))
-                .perform(click());
-        // Check that settings are displayed.
-        onView(withText(R.string.ad_privacy_page_topics_link_row_label))
-                .check(matches(isDisplayed()));
-        // Leave settings view.
-        onView(withContentDescription("Navigate up")).perform(click());
-        onView(withText(R.string.ad_privacy_page_topics_link_row_label)).check(doesNotExist());
-    }
-
-    @Test
-    @MediumTest
-    @EnableFeatures({ChromeFeatureList.PRIVACY_SANDBOX_AD_PRIVACY_UX_DEPRECATION})
-    public void testAdPersonalizationInfoHiddenWithDeprecationFeature() throws IOException {
-        loadUrlAndOpenPageInfo(
-                mTestServerRule.getServer().getURLWithHostName("example.com", sSimpleHtml));
-        onView(withId(PageInfoAdPersonalizationController.ROW_ID)).check(doesNotExist());
     }
 
     @Test

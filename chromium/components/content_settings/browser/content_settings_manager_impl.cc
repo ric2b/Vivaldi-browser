@@ -14,14 +14,13 @@
 #include "components/page_load_metrics/browser/page_load_metrics_observer.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/common/content_features.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
-#include "net/base/features.h"
 #include "net/base/schemeful_site.h"
 #include "net/cookies/cookie_partition_key.h"
-#include "net/cookies/cookie_util.h"
 #include "net/cookies/site_for_cookies.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 
@@ -126,15 +125,17 @@ void ContentSettingsManagerImpl::Create(
         receiver,
     std::unique_ptr<Delegate> delegate) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  const content::ChildProcessId render_process_id =
+      render_process_host->GetID();
+  auto cookie_settings =
+      delegate->GetCookieSettings(render_process_host->GetBrowserContext());
   base::ThreadPool::CreateSingleThreadTaskRunner(
       {base::TaskPriority::USER_BLOCKING})
-      ->PostTask(FROM_HERE,
-                 base::BindOnce(&ContentSettingsManagerImpl::CreateOnThread,
-                                render_process_host->GetDeprecatedID(),
-                                std::move(receiver),
-                                delegate->GetCookieSettings(
-                                    render_process_host->GetBrowserContext()),
-                                std::move(delegate)));
+      ->PostTask(
+          FROM_HERE,
+          base::BindOnce(&ContentSettingsManagerImpl::CreateOnThread,
+                         render_process_id, std::move(receiver),
+                         std::move(cookie_settings), std::move(delegate)));
 }
 
 void ContentSettingsManagerImpl::Clone(
@@ -146,21 +147,15 @@ void ContentSettingsManagerImpl::Clone(
       std::move(receiver));
 }
 
-void ContentSettingsManagerImpl::AllowStorageAccess(
-    const blink::LocalFrameToken& frame_token,
-    StorageType storage_type,
+bool ContentSettingsManagerImpl::EvaluateStorageAccessPermission(
     const url::Origin& origin,
     const net::SiteForCookies& site_for_cookies,
-    const url::Origin& top_frame_origin,
-    bool enable_logging_usage,
-    base::OnceCallback<void(bool)> callback) {
+    const url::Origin& top_frame_origin) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   GURL url = origin.GetURL();
 
   // TODO(crbug.com/40247160): Consider whether the following check should
   // get CookieSettingOverrides from the frame rather than default to none.
-
-  CookieSettingsBase::CookieSettingWithMetadata cookie_settings;
 
   net::SchemefulSite top_frame_site(top_frame_origin);
   std::optional<net::CookiePartitionKey> cookie_partition_key =
@@ -170,48 +165,44 @@ void ContentSettingsManagerImpl::AllowStorageAccess(
               !site_for_cookies.IsFirstParty(origin.GetURL())),
           /*nonce=*/std::nullopt);
 
-  bool allowed = cookie_settings_->IsFullCookieAccessAllowed(
+  return cookie_settings_->IsAnyStorageAccessAllowed(
       url, site_for_cookies, top_frame_origin, net::CookieSettingOverrides(),
-      cookie_partition_key, &cookie_settings);
+      cookie_partition_key);
+}
 
-  //  If storage partitioning is active, third-party partitioned storage is
-  //  allowed by default, and access is only blocked due to general third-party
-  //  cookie blocking (and not due to a user specified pattern) then we'll allow
-  //  storage access.
-  if (base::FeatureList::IsEnabled(
-          net::features::kThirdPartyStoragePartitioning) &&
-      base::FeatureList::IsEnabled(
-          net::features::kThirdPartyPartitionedStorageAllowedByDefault) &&
-      !allowed && cookie_settings.BlockedByThirdPartyCookieBlocking()) {
-    allowed = true;
+void ContentSettingsManagerImpl::IsStorageAccessAllowed(
+    const url::Origin& origin,
+    const net::SiteForCookies& site_for_cookies,
+    const url::Origin& top_frame_origin,
+    base::OnceCallback<void(bool)> callback) {
+  bool allowed = EvaluateStorageAccessPermission(origin, site_for_cookies,
+                                                 top_frame_origin);
+  std::move(callback).Run(allowed);
+}
+
+void ContentSettingsManagerImpl::AllowStorageAccess(
+    const blink::LocalFrameToken& frame_token,
+    StorageType storage_type,
+    const url::Origin& origin,
+    const net::SiteForCookies& site_for_cookies,
+    const url::Origin& top_frame_origin,
+    base::OnceCallback<void(bool)> callback) {
+  bool allowed = EvaluateStorageAccessPermission(origin, site_for_cookies,
+                                                 top_frame_origin);
+  GURL url = origin.GetURL();
+
+  if (delegate_->AllowStorageAccess(
+          content::GlobalRenderFrameHostToken(render_process_id_, frame_token),
+          storage_type, url, allowed, &callback)) {
+    DCHECK(!callback);
+    return;
   }
 
-  // Allow storage when --test-third-party-cookie-phaseout is used, but ensure
-  // that only partitioned storage is available. This developer flag is meant to
-  // simulate Chrome's behavior when 3P cookies are turned down to help
-  // developers test their site.
-  if (!allowed && net::cookie_util::IsForceThirdPartyCookieBlockingEnabled()) {
-    allowed = true;
-  }
-
-  // `enable_logging_usage` is set to false during eager pre-fetching so that
-  // UI indicators (like the omnibox cookie blocked icon) are not triggered
-  // before JavaScript actually accesses storage. The permission evaluation
-  // above always runs and its result (`allowed`) is always returned below.
-  if (enable_logging_usage) {
-    if (delegate_->AllowStorageAccess(content::GlobalRenderFrameHostToken(
-                                          render_process_id_, frame_token),
-                                      storage_type, url, allowed, &callback)) {
-      DCHECK(!callback);
-      return;
-    }
-
-    content::GetUIThreadTaskRunner({})->PostTask(
-        FROM_HERE, base::BindOnce(&NotifyStorageAccess,
-                                  content::GlobalRenderFrameHostToken(
-                                      render_process_id_, frame_token),
-                                  storage_type, top_frame_origin, allowed));
-  }
+  content::GetUIThreadTaskRunner({})->PostTask(
+      FROM_HERE, base::BindOnce(&NotifyStorageAccess,
+                                content::GlobalRenderFrameHostToken(
+                                    render_process_id_, frame_token),
+                                storage_type, top_frame_origin, allowed));
 
   std::move(callback).Run(allowed);
 }
@@ -228,12 +219,12 @@ void ContentSettingsManagerImpl::OnContentBlocked(
 }
 
 ContentSettingsManagerImpl::ContentSettingsManagerImpl(
-    int render_process_id,
+    content::ChildProcessId render_process_id,
     std::unique_ptr<Delegate> delegate,
     scoped_refptr<CookieSettings> cookie_settings)
     : delegate_(std::move(delegate)),
       render_process_id_(render_process_id),
-      cookie_settings_(cookie_settings) {
+      cookie_settings_(std::move(cookie_settings)) {
   CHECK(cookie_settings_);
 }
 
@@ -245,14 +236,14 @@ ContentSettingsManagerImpl::ContentSettingsManagerImpl(
 
 // static
 void ContentSettingsManagerImpl::CreateOnThread(
-    int render_process_id,
+    content::ChildProcessId render_process_id,
     mojo::PendingReceiver<content_settings::mojom::ContentSettingsManager>
         receiver,
     scoped_refptr<CookieSettings> cookie_settings,
     std::unique_ptr<Delegate> delegate) {
   mojo::MakeSelfOwnedReceiver(
       base::WrapUnique(new ContentSettingsManagerImpl(
-          render_process_id, std::move(delegate), cookie_settings)),
+          render_process_id, std::move(delegate), std::move(cookie_settings))),
       std::move(receiver));
 }
 

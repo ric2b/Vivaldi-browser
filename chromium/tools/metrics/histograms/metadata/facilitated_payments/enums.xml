@@ -113,6 +113,7 @@ reviewer.
 
 <enum name="FacilitatedPayments.EwalletNewAccountLinkingFlowExitedReason">
   <int value="0" label="No supported eWallet creation option"/>
+  <int value="1" label="Multiple supported eWallet creation options found"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/facilitated_payments/core/metrics/facilitated_payments_metrics.h:EwalletNewAccountLinkingFlowExitedReason) -->
@@ -180,21 +181,10 @@ reviewer.
 
 <!-- LINT.ThenChange(/components/facilitated_payments/core/metrics/facilitated_payments_metrics.h:PixCodeRustValidationResult) -->
 
-<!-- LINT.IfChange(FacilitatedPayments.PixCodeValidationResult) -->
-
-<enum name="FacilitatedPayments.PixCodeValidationResult">
-  <int value="0" label="Dynamic"/>
-  <int value="1" label="Static"/>
-  <int value="2" label="Invalid"/>
-  <int value="3" label="Validator failed"/>
-</enum>
-
-<!-- LINT.ThenChange(/components/facilitated_payments/core/metrics/facilitated_payments_metrics.h:PixCodeValidationResult) -->
-
 <!-- LINT.IfChange(FacilitatedPayments.PixFlowExitedReason) -->
 
 <enum name="FacilitatedPayments.PixFlowExitedReason">
-  <int value="0" label="Code validator failed"/>
+  <int value="0" label="(Obsolete) Code validator failed. Removed in M156."/>
   <int value="1" label="Invalid code"/>
   <int value="2"
       label="User opted out of the flow using the Settings page pref"/>
@@ -225,6 +215,7 @@ reviewer.
   <int value="22"
       label="Pix code was copied in a same-origin iframe but the merchant is
              not allowlisted"/>
+  <int value="23" label="Pix code was copied in an error document frame"/>
 </enum>
 
 <!-- LINT.ThenChange(/components/facilitated_payments/core/metrics/facilitated_payments_metrics.h:PixFlowExitedReason) -->

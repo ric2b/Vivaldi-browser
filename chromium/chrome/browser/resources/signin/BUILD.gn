@@ -15,8 +15,8 @@ build_webui("build") {
   mojo_files = [ "$root_gen_dir/chrome/browser/ui/webui/signin/cross_device_signin_qr_bubble/cross_device_signin_qr_bubble.mojom-webui.ts" ]
 
   static_files = [
-    "images/profile_picker_dark_background.svg",
-    "images/profile_picker_light_background.svg",
+    "images/shared_gradient_dark_background.svg",
+    "images/shared_gradient_light_background.svg",
 
     # The shared images are used on the first run experience, sync confirmation,
     # DSE screen, history opt-in and the profile picker.
@@ -154,6 +154,7 @@ build_webui("build") {
   ts_deps = [
     "//third_party/lit/v3_0:build_ts",
     "//ui/webui/resources/cr_components/color_change_listener:build_ts",
+    "//ui/webui/resources/cr_components/cr_lottie:build_ts",
     "//ui/webui/resources/cr_components/localized_link:build_ts",
     "//ui/webui/resources/cr_components/theme_color_picker:build_ts",
     "//ui/webui/resources/cr_elements:build_ts",

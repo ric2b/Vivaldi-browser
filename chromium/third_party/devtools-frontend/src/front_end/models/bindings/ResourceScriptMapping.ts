@@ -3,12 +3,9 @@
 // found in the LICENSE file.
 
 import * as Common from '../../core/common/common.js';
-import * as i18n from '../../core/i18n/i18n.js';
 import * as Platform from '../../core/platform/platform.js';
-import * as Root from '../../core/root/root.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as TextUtils from '../../core/text_utils/text_utils.js';
-import * as Protocol from '../../generated/protocol.js';
 import * as Formatter from '../formatter/formatter.js';
 import * as Workspace from '../workspace/workspace.js';
 
@@ -17,20 +14,18 @@ import {type DebuggerSourceMapping, DebuggerWorkspaceBinding} from './DebuggerWo
 import {NetworkProject} from './NetworkProject.js';
 import {metadataForURL} from './ResourceUtils.js';
 
-const UIStrings = {
-  /**
-   * @description Error text displayed in the Console panel when editing a live script fails. LiveEdit is the name of the feature for editing code that is already running.
-   * @example {warning} PH1
-   */
-  liveEditFailed: '`LiveEdit` failed: {PH1}',
-  /**
-   * @description Error text displayed in the Console panel when compiling a live-edited script fails. LiveEdit is the name of the feature for editing code that is already running.
-   * @example {connection lost} PH1
-   */
-  liveEditCompileFailed: '`LiveEdit` compile failed: {PH1}',
-} as const;
-const str_ = i18n.i18n.registerUIStrings('models/bindings/ResourceScriptMapping.ts', UIStrings);
-const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
+/**
+ * The security origin of the URL that `target` (or its closest ancestor that has
+ * one) is inspecting, or `null` if none of them has an inspected URL yet.
+ */
+function inspectedSecurityOrigin(target: SDK.Target.Target): SDK.SecurityOrigin.SecurityOrigin|null {
+  for (let current: SDK.Target.Target|null = target; current; current = current.parentTarget()) {
+    if (current.inspectedURL()) {
+      return current.inspectedSecurityOrigin();
+    }
+  }
+  return null;
+}
 
 export class ResourceScriptMapping implements DebuggerSourceMapping {
   readonly debuggerModel: SDK.DebuggerModel.DebuggerModel;
@@ -94,9 +89,6 @@ export class ResourceScriptMapping implements DebuggerSourceMapping {
     }
     const scriptFile = this.#uiSourceCodeToScriptFile.get(uiSourceCode);
     if (!scriptFile) {
-      return null;
-    }
-    if ((scriptFile.hasDivergedFromVM() && !scriptFile.isMergingToVM()) || scriptFile.isDivergingFromVM()) {
       return null;
     }
     if (scriptFile.script !== script) {
@@ -205,8 +197,7 @@ export class ResourceScriptMapping implements DebuggerSourceMapping {
   }
 
   private addScript(script: SDK.Script.Script): void {
-    // Ignore live edit scripts here.
-    if (script.isLiveEdit() || script.isBreakpointCondition) {
+    if (script.isBreakpointCondition) {
       return;
     }
 
@@ -219,6 +210,19 @@ export class ResourceScriptMapping implements DebuggerSourceMapping {
       // Try to resolve `//# sourceURL=` annotations relative to
       // the base URL, according to the sourcemap specification.
       url = SDK.SourceMapManager.SourceMapManager.resolveRelativeSourceURL(script.debuggerModel.target(), url);
+
+      // `//# sourceURL=` annotations are fully controlled by the page, so don't let
+      // them impersonate a resource of a different origin (b/553931271).
+      if (!this.#isTrustworthySourceURL(script, url)) {
+        return;
+      }
+
+      // Don't let a synthetic source evict the `UISourceCode` of a script that was
+      // actually fetched from the network under the same URL.
+      const previousUISourceCode = this.project(script).uiSourceCodeForURL(url);
+      if (previousUISourceCode && !NetworkProject.isSourceURLSynthesized(previousUISourceCode)) {
+        return;
+      }
     } else {
       // Ignore inline <script>s without `//# sourceURL` annotation here.
       if (script.isInlineScript()) {
@@ -247,6 +251,9 @@ export class ResourceScriptMapping implements DebuggerSourceMapping {
     // Create UISourceCode.
     const originalContentProvider = script.originalContentProvider();
     const uiSourceCode = project.createUISourceCode(url, originalContentProvider.contentType());
+    if (script.hasSourceURL) {
+      NetworkProject.setSourceURLSynthesized(uiSourceCode);
+    }
     NetworkProject.setInitialFrameAttribution(uiSourceCode, script.frameId);
     const metadata = metadataForURL(this.debuggerModel.target(), script.frameId, url);
 
@@ -260,6 +267,39 @@ export class ResourceScriptMapping implements DebuggerSourceMapping {
     void this.debuggerWorkspaceBinding.updateLocations(script);
   }
 
+  /**
+   * Whether the (already resolved) `//# sourceURL=` annotation `url` of `script` may
+   * be used as-is.
+   *
+   * Only `http(s)` URLs can collide with genuine network resources, so an origin is
+   * only enforced for those. Annotations using other schemes (e.g. `webpack-internal://`,
+   * `snippet://` or `chrome-extension://` for content scripts) cannot impersonate a
+   * network resource and are always accepted.
+   *
+   * The origin of the script's frame is authoritative. For targets that don't have a
+   * frame (e.g. workers) we fall back to the inspected URL of the target (or of its
+   * closest ancestor that has one). If no origin can be established at all, the
+   * annotation is rejected, since we cannot rule out that it spoofs another origin.
+   */
+  #isTrustworthySourceURL(script: SDK.Script.Script, url: Platform.DevToolsPath.UrlString): boolean {
+    if (script.isContentScript()) {
+      return true;
+    }
+    const parsedURL = Common.ParsedURL.ParsedURL.fromString(url);
+    if (!parsedURL || !['http', 'https'].includes(parsedURL.scheme)) {
+      return true;
+    }
+    const target = script.debuggerModel.target();
+    const frame = script.frameId ?
+        target.model(SDK.ResourceTreeModel.ResourceTreeModel)?.frameForId(script.frameId) ?? null :
+        null;
+    const securityOrigin = frame ? frame.securityOrigin() : inspectedSecurityOrigin(target);
+    if (!securityOrigin) {
+      return false;
+    }
+    return SDK.SecurityOrigin.SecurityOrigin.create(url).isSameOriginWith(securityOrigin);
+  }
+
   scriptFile(uiSourceCode: Workspace.UISourceCode.UISourceCode): ResourceScriptFile|null {
     return this.#uiSourceCodeToScriptFile.get(uiSourceCode) || null;
   }
@@ -271,10 +311,6 @@ export class ResourceScriptMapping implements DebuggerSourceMapping {
       const uiSourceCode = this.#scriptToUISourceCode.get(script);
       if (!uiSourceCode) {
         continue;
-      }
-      const scriptFile = this.#uiSourceCodeToScriptFile.get(uiSourceCode);
-      if (scriptFile) {
-        scriptFile.dispose();
       }
 
       this.#uiSourceCodeToScriptFile.delete(uiSourceCode);
@@ -325,189 +361,31 @@ export class ResourceScriptMapping implements DebuggerSourceMapping {
   }
 }
 
-export class ResourceScriptFile extends Common.ObjectWrapper.ObjectWrapper<ResourceScriptFile.EventTypes> {
+export class ResourceScriptFile {
   readonly #resourceScriptMapping: ResourceScriptMapping;
   readonly uiSourceCode: Workspace.UISourceCode.UISourceCode;
   readonly script: SDK.Script.Script|null;
-  #scriptSource?: string|null;
-  #isDivergingFromVM?: boolean;
-  #hasDivergedFromVM?: boolean;
-  #isMergingToVM?: boolean;
-  #updateMutex = new Common.Mutex.Mutex();
+
   constructor(
       resourceScriptMapping: ResourceScriptMapping, uiSourceCode: Workspace.UISourceCode.UISourceCode,
       script: SDK.Script.Script) {
-    super();
     this.#resourceScriptMapping = resourceScriptMapping;
     this.uiSourceCode = uiSourceCode;
     this.script = this.uiSourceCode.contentType().isScript() ? script : null;
-
-    this.uiSourceCode.addEventListener(Workspace.UISourceCode.Events.WorkingCopyChanged, this.workingCopyChanged, this);
-    this.uiSourceCode.addEventListener(
-        Workspace.UISourceCode.Events.WorkingCopyCommitted, this.workingCopyCommitted, this);
   }
 
-  private isDiverged(): boolean {
-    if (this.uiSourceCode.isDirty()) {
-      return true;
-    }
-    if (!this.script) {
-      return false;
-    }
-    if (typeof this.#scriptSource === 'undefined' || this.#scriptSource === null) {
-      return false;
-    }
-    const workingCopy = this.uiSourceCode.workingCopy();
-    if (!workingCopy) {
-      return false;
-    }
-
-    // Match ignoring sourceURL.
-    if (!workingCopy.startsWith(this.#scriptSource.trimEnd())) {
-      return true;
-    }
-    const suffix = this.uiSourceCode.workingCopy().substr(this.#scriptSource.length);
-    return Boolean(suffix.length) && !suffix.match(SDK.Script.sourceURLRegex);
-  }
-
-  private workingCopyChanged(): void {
-    void this.update();
-  }
-
-  private workingCopyCommitted(): void {
-    // This feature flag is for turning down live edit. If it's not present, we keep the feature enabled.
-    if (Root.Runtime.hostConfig.devToolsLiveEdit?.enabled === false) {
-      return;
-    }
-
-    if (this.uiSourceCode.project().canSetFileContent()) {
-      return;
-    }
+  addSourceMapURL(sourceMapURL: Platform.DevToolsPath.UrlString, provenance: SDK.SourceMap.SourceMapProvenance): void {
     if (!this.script) {
       return;
     }
-
-    const source = this.uiSourceCode.workingCopy();
-    void this.script.editSource(source).then(({status, exceptionDetails}) => {
-      void this.scriptSourceWasSet(source, status, exceptionDetails);
-    });
-  }
-
-  async scriptSourceWasSet(
-      source: string, status: Protocol.Debugger.SetScriptSourceResponseStatus,
-      exceptionDetails?: Protocol.Runtime.ExceptionDetails): Promise<void> {
-    if (status === Protocol.Debugger.SetScriptSourceResponseStatus.Ok) {
-      this.#scriptSource = source;
-    }
-    await this.update();
-
-    if (status === Protocol.Debugger.SetScriptSourceResponseStatus.Ok) {
-      return;
-    }
-
-    if (!exceptionDetails) {
-      // TODO(crbug.com/1334484): Instead of to the console, report these errors in an "info bar" at the bottom
-      //                          of the text editor, similar to e.g. source mapping errors.
-      Common.Console.Console.instance().addMessage(
-          i18nString(UIStrings.liveEditFailed, {PH1: getErrorText(status)}), Common.Console.MessageLevel.WARNING);
-      return;
-    }
-    const messageText = i18nString(UIStrings.liveEditCompileFailed, {PH1: exceptionDetails.text});
-    this.uiSourceCode.addLineMessage(
-        Workspace.UISourceCode.Message.Level.ERROR, messageText, exceptionDetails.lineNumber,
-        exceptionDetails.columnNumber);
-
-    function getErrorText(status: Protocol.Debugger.SetScriptSourceResponseStatus): string {
-      switch (status) {
-        case Protocol.Debugger.SetScriptSourceResponseStatus.BlockedByActiveFunction:
-          return 'Functions that are on the stack (currently being executed) can’t be edited';
-        case Protocol.Debugger.SetScriptSourceResponseStatus.BlockedByActiveGenerator:
-          return 'Async functions/generators that are active can’t be edited';
-        case Protocol.Debugger.SetScriptSourceResponseStatus.BlockedByTopLevelEsModuleChange:
-          return 'The top level of JavaScript modules can’t be edited';
-        case Protocol.Debugger.SetScriptSourceResponseStatus.CompileError:
-        case Protocol.Debugger.SetScriptSourceResponseStatus.Ok:
-          throw new Error('Compile errors and Ok status must not be reported on the console');
-      }
-    }
-  }
-
-  private async update(): Promise<void> {
-    // Do not interleave "divergeFromVM" with "mergeToVM" calls.
-    const release = await this.#updateMutex.acquire();
-    const diverged = this.isDiverged();
-    if (diverged && !this.#hasDivergedFromVM) {
-      await this.divergeFromVM();
-    } else if (!diverged && this.#hasDivergedFromVM) {
-      await this.mergeToVM();
-    }
-    release();
-  }
-
-  private async divergeFromVM(): Promise<void> {
-    if (this.script) {
-      this.#isDivergingFromVM = true;
-      await this.#resourceScriptMapping.debuggerWorkspaceBinding.updateLocations(this.script);
-      this.#isDivergingFromVM = undefined;
-      this.#hasDivergedFromVM = true;
-      this.dispatchEventToListeners(ResourceScriptFile.Events.DID_DIVERGE_FROM_VM);
-    }
-  }
-
-  private async mergeToVM(): Promise<void> {
-    if (this.script) {
-      this.#hasDivergedFromVM = undefined;
-      this.#isMergingToVM = true;
-      await this.#resourceScriptMapping.debuggerWorkspaceBinding.updateLocations(this.script);
-      this.#isMergingToVM = undefined;
-      this.dispatchEventToListeners(ResourceScriptFile.Events.DID_MERGE_TO_VM);
-    }
-  }
-
-  hasDivergedFromVM(): boolean {
-    return Boolean(this.#hasDivergedFromVM);
-  }
-
-  isDivergingFromVM(): boolean {
-    return Boolean(this.#isDivergingFromVM);
-  }
-
-  isMergingToVM(): boolean {
-    return Boolean(this.#isMergingToVM);
-  }
-
-  checkMapping(): void {
-    if (!this.script || typeof this.#scriptSource !== 'undefined') {
-      this.mappingCheckedForTest();
-      return;
-    }
-    void this.script.requestContentData().then(content => {
-      this.#scriptSource = TextUtils.ContentData.ContentData.textOr(content, null);
-      void this.update().then(() => this.mappingCheckedForTest());
-    });
-  }
-
-  private mappingCheckedForTest(): void {
-  }
-
-  dispose(): void {
-    this.uiSourceCode.removeEventListener(
-        Workspace.UISourceCode.Events.WorkingCopyChanged, this.workingCopyChanged, this);
-    this.uiSourceCode.removeEventListener(
-        Workspace.UISourceCode.Events.WorkingCopyCommitted, this.workingCopyCommitted, this);
-  }
-
-  addSourceMapURL(sourceMapURL: Platform.DevToolsPath.UrlString): void {
-    if (!this.script) {
-      return;
-    }
-    this.script.debuggerModel.setSourceMapURL(this.script, sourceMapURL);
+    this.script.debuggerModel.setSourceMapURL(this.script, sourceMapURL, provenance);
   }
 
   addDebugInfoURL(debugInfoURL: Platform.DevToolsPath.UrlString): void {
     if (!this.script) {
       return;
     }
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     const {pluginManager} = DebuggerWorkspaceBinding.instance();
     pluginManager.setDebugInfoURL(this.script, debugInfoURL);
   }
@@ -523,17 +401,5 @@ export class ResourceScriptFile extends Common.ObjectWrapper.ObjectWrapper<Resou
     const {pluginManager} = this.#resourceScriptMapping.debuggerWorkspaceBinding;
     const sources = await pluginManager.getSourcesForScript(this.script);
     return sources && 'missingSymbolFiles' in sources ? sources.missingSymbolFiles : null;
-  }
-}
-
-export namespace ResourceScriptFile {
-  export const enum Events {
-    DID_MERGE_TO_VM = 'DidMergeToVM',
-    DID_DIVERGE_FROM_VM = 'DidDivergeFromVM',
-  }
-
-  export interface EventTypes {
-    [Events.DID_MERGE_TO_VM]: void;
-    [Events.DID_DIVERGE_FROM_VM]: void;
   }
 }

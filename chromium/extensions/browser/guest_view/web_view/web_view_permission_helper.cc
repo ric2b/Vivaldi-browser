@@ -27,7 +27,12 @@
 
 #include "app/vivaldi_apptools.h"
 #include "base/command_line.h"
+#include "build/build_config.h"
+// Vivaldi VAB-12623: browser finder pulls in desktop-only browser.h; unused here and
+// unavailable on (desktop-)Android.
+#if !BUILDFLAG(IS_ANDROID)
 #include "browser/vivaldi_browser_finder.h"
+#endif
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/extensions/api/tab_capture/tab_capture_registry.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
@@ -35,9 +40,15 @@
 #include "chrome/common/extensions/extension_constants.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings_pattern.h"
+// Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/api/tabs_private/tabs_private_api.h"
+#endif
 #include "extensions/browser/guest_view/mime_handler_view/mime_handler_view_guest.h"
+// Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/helper/vivaldi_app_helper.h"
+#endif
 #include "extensions/vivaldi_browser_component_wrapper.h"
 #include "ui/content/vivaldi_tab_check.h"
 
@@ -246,6 +257,9 @@ WebViewPermissionHelper* WebViewPermissionHelper::FromRenderFrameHostId(
 
   // This can be a MimeHandlerViewGuest, used to show PDFs. In that case use the
   // owner webcontents which will give us a WebViewGuest.
+  // Vivaldi VAB-12623: MimeHandlerViewGuest is not linked into this target on
+  // Android; fall through to the plain WebViewGuest lookup below.
+#if !BUILDFLAG(IS_ANDROID)
   MimeHandlerViewGuest* mime_view_guest =
       MimeHandlerViewGuest::FromRenderFrameHostId(render_frame_host_id);
   if (mime_view_guest) {
@@ -253,6 +267,7 @@ WebViewPermissionHelper* WebViewPermissionHelper::FromRenderFrameHostId(
         WebViewGuest::FromWebContents(mime_view_guest->owner_web_contents());
     return web_view_guest->web_view_permission_helper();
   }
+#endif
 
   WebViewGuest* web_view_guest =
       WebViewGuest::FromRenderFrameHostId(render_frame_host_id);
@@ -278,6 +293,8 @@ void WebViewPermissionHelper::RequestMediaAccessPermission(
   }
 
   // The block below will allow or deny access when the permission has been set.
+  // Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
   extensions::VivaldiAppHelper* helper = web_view_guest()->attached() ?
     extensions::VivaldiAppHelper::FromWebContents(
       web_view_guest()->embedder_web_contents()) : nullptr;
@@ -333,6 +350,7 @@ void WebViewPermissionHelper::RequestMediaAccessPermission(
         return;
       }
     } while (false);
+#endif
 
   WebViewPermissionType request_type = WEB_VIEW_PERMISSION_TYPE_MEDIA;
   if (::vivaldi::IsVivaldiRunning()) {
@@ -413,6 +431,8 @@ void WebViewPermissionHelper::OnMediaPermissionResponse(
   ContentSettingsPattern primary_pattern =
       ContentSettingsPattern::FromURLNoWildcard(request.security_origin);
 
+  // Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
   extensions::VivaldiAppHelper* helper =
       extensions::VivaldiAppHelper::FromWebContents(
           web_view_guest()->embedder_web_contents());
@@ -436,6 +456,7 @@ void WebViewPermissionHelper::OnMediaPermissionResponse(
                     : CONTENT_SETTING_BLOCK);
     }
   }
+#endif
 
   if (!allow) {
     std::move(callback).Run(blink::mojom::StreamDevicesSet(),
@@ -580,6 +601,35 @@ void WebViewPermissionHelper::RequestClipboardSanitizedWritePermission(
                                                  std::move(callback));
 }
 
+bool WebViewPermissionHelper::HasClipboardPermission(
+    WebViewPermissionType type,
+    const url::Origin& requesting_origin) const {
+  switch (type) {
+    case WEB_VIEW_PERMISSION_TYPE_CLIPBOARD_READ_WRITE:
+      return granted_clipboard_read_write_origins_.contains(requesting_origin);
+    case WEB_VIEW_PERMISSION_TYPE_CLIPBOARD_SANITIZED_WRITE:
+      return granted_clipboard_sanitized_write_origins_.contains(
+          requesting_origin);
+    default:
+      return false;
+  }
+}
+
+void WebViewPermissionHelper::GrantClipboardPermission(
+    WebViewPermissionType type,
+    const url::Origin& requesting_origin) {
+  switch (type) {
+    case WEB_VIEW_PERMISSION_TYPE_CLIPBOARD_READ_WRITE:
+      granted_clipboard_read_write_origins_.insert(requesting_origin);
+      break;
+    case WEB_VIEW_PERMISSION_TYPE_CLIPBOARD_SANITIZED_WRITE:
+      granted_clipboard_sanitized_write_origins_.insert(requesting_origin);
+      break;
+    default:
+      break;
+  }
+}
+
 std::optional<content::PermissionResult>
 WebViewPermissionHelper::OverridePermissionResult(ContentSettingsType type) {
   return web_view_permission_helper_delegate_->OverridePermissionResult(type);
@@ -597,6 +647,19 @@ void WebViewPermissionHelper::RequestPermission(
     // objects held by the permission request are not destroyed immediately
     // after creation. This is to allow those same objects to be accessed again
     // in the same scope without fear of use after freeing.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(std::move(callback), allowed_by_default, std::string()));
+    return;
+  }
+
+  // A chrome-untrusted embedder can't be trusted to approve permissions.
+  // New Window and Dialog are excluded, since they reuse this path but aren't
+  // really permissions.
+  if (permission_type != WEB_VIEW_PERMISSION_TYPE_NEW_WINDOW &&
+      permission_type != WEB_VIEW_PERMISSION_TYPE_JAVASCRIPT_DIALOG &&
+      web_view_guest_->GetOwnerSiteURL().SchemeIs(
+          content::kChromeUIUntrustedScheme)) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(std::move(callback), allowed_by_default, std::string()));

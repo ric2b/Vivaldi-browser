@@ -17,10 +17,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -30,7 +29,6 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 
 import androidx.annotation.Nullable;
-import androidx.test.filters.SmallTest;
 
 import org.junit.After;
 import org.junit.Before;
@@ -42,6 +40,7 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLog;
@@ -81,31 +80,33 @@ import java.util.concurrent.ExecutionException;
 
 /** Tests for {@link VoiceRecognitionHandler}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(
-        manifest = Config.NONE,
-        shadows = {ShadowLog.class})
+@Config(shadows = {ShadowLog.class})
 public class VoiceRecognitionHandlerUnitTest {
     private static final GURL DEFAULT_URL = JUnitTestGURLs.URL_1;
     private static final GURL DEFAULT_SEARCH_URL = JUnitTestGURLs.SEARCH_URL;
-    public @Rule MockitoRule mMockitoRule = MockitoJUnit.rule();
 
-    private @Mock Tab mTab;
-    private @Mock VoiceRecognitionHandler.Observer mObserver;
-    private @Mock AutocompleteController mAutocompleteController;
-    private @Mock AutocompleteController.Natives mAutocompleteControllerJniMock;
-    private @Mock AutocompleteMatch mMatch;
-    private @Mock AutocompleteCoordinator mAutocompleteCoordinator;
-    private @Mock LocationBarDataProvider mDataProvider;
-    private @Mock OmniboxStub mOmniboxStub;
-    private @Mock AndroidPermissionDelegate mPermissionDelegate;
-    private @Mock FuseboxSessionState mFuseboxSessionState;
-    private @Mock AutocompleteInput mAutocompleteInput;
-    private @Mock Profile mProfile;
-    private @Mock PrefService mPrefs;
-    private @Mock TemplateUrlService mTemplateUrlService;
-    private @Captor ArgumentCaptor<List<VoiceResult>> mVoiceResults;
-    private @Captor ArgumentCaptor<WindowAndroid.IntentCallback> mIntentCallback;
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
+    @Mock private Tab mTab;
+    @Mock private VoiceRecognitionHandler.Observer mObserver;
+    @Mock private AutocompleteController mAutocompleteController;
+    @Mock private AutocompleteController.Natives mAutocompleteControllerJniMock;
+    @Mock private AutocompleteMatch mMatch;
+    @Mock private AutocompleteCoordinator mAutocompleteCoordinator;
+    @Mock private LocationBarDataProvider mDataProvider;
+    @Mock private OmniboxStub mOmniboxStub;
+    @Mock private AndroidPermissionDelegate mPermissionDelegate;
+    @Mock private FuseboxSessionState mFuseboxSessionState;
+    @Mock private Profile mProfile;
+    @Mock private Profile mProfile2;
+    @Mock private PrefService mPrefs;
+    @Mock private TemplateUrlService mTemplateUrlService;
+    @Captor private ArgumentCaptor<List<VoiceResult>> mVoiceResults;
+    @Captor private ArgumentCaptor<WindowAndroid.IntentCallback> mIntentCallback;
+    @Captor private ArgumentCaptor<AutocompleteInput> mInputCaptor;
+
+    private final AutocompleteInput mAutocompleteInput = new AutocompleteInput();
     private VoiceRecognitionIntentHandler mIntentHandler;
     private VoiceRecognitionHandler mHandler;
     private WindowAndroid mWindowAndroid;
@@ -117,16 +118,22 @@ public class VoiceRecognitionHandlerUnitTest {
         VoiceRecognitionUtil.setHasRecognitionIntentHandlerForTesting(true);
         TemplateUrlServiceFactory.setInstanceForTesting(mTemplateUrlService);
         AutocompleteControllerJni.setInstanceForTesting(mAutocompleteControllerJniMock);
-        doReturn(mAutocompleteController).when(mAutocompleteControllerJniMock).getForProfile(any());
+        lenient()
+                .doReturn(mAutocompleteController)
+                .when(mAutocompleteControllerJniMock)
+                .getForProfile(any());
         UserPrefs.setPrefServiceForTesting(mPrefs);
-        doReturn(true).when(mPrefs).getBoolean(Pref.AUDIO_CAPTURE_ALLOWED);
+        lenient().doReturn(true).when(mPrefs).getBoolean(Pref.AUDIO_CAPTURE_ALLOWED);
         ProfileManager.setLastUsedProfileForTesting(mProfile);
 
-        doReturn(DEFAULT_SEARCH_URL).when(mTemplateUrlService).getUrlForVoiceSearchQuery(any());
+        lenient()
+                .doReturn(DEFAULT_SEARCH_URL)
+                .when(mTemplateUrlService)
+                .getUrlForVoiceSearchQuery(any());
 
-        doReturn(DEFAULT_SEARCH_URL).when(mMatch).getUrl();
-        doReturn(true).when(mMatch).isSearchSuggestion();
-        doReturn(true).when(mPermissionDelegate).hasPermission(anyString());
+        lenient().doReturn(DEFAULT_SEARCH_URL).when(mMatch).getUrl();
+        lenient().doReturn(true).when(mMatch).isSearchSuggestion();
+        lenient().doReturn(true).when(mPermissionDelegate).hasPermission(anyString());
         var activity = Robolectric.buildActivity(Activity.class).setup().get();
 
         mWindowAndroid = spy(new WindowAndroid(activity, /* occlusionTrackingAllowed= */ true));
@@ -143,9 +150,9 @@ public class VoiceRecognitionHandlerUnitTest {
         mHandler.addObserver(mObserver);
 
         mWindowAndroid.setAndroidPermissionDelegate(mPermissionDelegate);
-        doReturn(new WeakReference<>(activity)).when(mWindowAndroid).getActivity();
-        doReturn(mTab).when(mDataProvider).getTab();
-        doReturn(DEFAULT_URL).when(mTab).getUrl();
+        lenient().doReturn(new WeakReference<>(activity)).when(mWindowAndroid).getActivity();
+        lenient().doReturn(mTab).when(mDataProvider).getTab();
+        lenient().doReturn(DEFAULT_URL).when(mTab).getUrl();
     }
 
     @After
@@ -208,62 +215,33 @@ public class VoiceRecognitionHandlerUnitTest {
     }
 
     @Test
-    @SmallTest
-    public void testIsVoiceSearchEnabled_FalseWhenIncognito() {
-        doReturn(true).when(mDataProvider).isIncognito();
-        assertFalse(mHandler.isVoiceSearchEnabled());
-    }
-
-    @Test
-    @SmallTest
     public void testIsVoiceSearchEnabled_FalseWhenNoPermissionAndCantRequestPermission() {
         doReturn(false).when(mPermissionDelegate).hasPermission(anyString());
         assertFalse(mHandler.isVoiceSearchEnabled());
-        verify(mPermissionDelegate, times(1)).hasPermission(anyString());
-        verify(mPermissionDelegate, times(1)).canRequestPermission(anyString());
+        verify(mPermissionDelegate).hasPermission(anyString());
+        verify(mPermissionDelegate).canRequestPermission(anyString());
     }
 
     @Test
-    @SmallTest
     public void testIsVoiceSearchEnabled_Success() {
-        doReturn(true).when(mPermissionDelegate).canRequestPermission(anyString());
-        doReturn(true).when(mPermissionDelegate).hasPermission(anyString());
         assertTrue(mHandler.isVoiceSearchEnabled());
     }
 
     @Test
-    @SmallTest
     public void testIsVoiceSearchEnabled_AllowedByPolicy() {
         doReturn(true).when(mPrefs).getBoolean(Pref.AUDIO_CAPTURE_ALLOWED);
-        doReturn(true).when(mPermissionDelegate).canRequestPermission(anyString());
-        doReturn(true).when(mPermissionDelegate).canRequestPermission(anyString());
         assertTrue(mHandler.isVoiceSearchEnabled());
     }
 
     @Test
-    @SmallTest
     public void testIsVoiceSearchEnabled_DisabledByPolicy() {
         doReturn(false).when(mPrefs).getBoolean(Pref.AUDIO_CAPTURE_ALLOWED);
-        doReturn(true).when(mPermissionDelegate).canRequestPermission(anyString());
-        doReturn(true).when(mPermissionDelegate).hasPermission(anyString());
         assertFalse(mHandler.isVoiceSearchEnabled());
     }
 
     @Test
-    @SmallTest
-    public void testIsVoiceSearchEnabled_AudioCapturePolicyAllowsByDefault() {
-        doReturn(true).when(mPrefs).getBoolean(Pref.AUDIO_CAPTURE_ALLOWED);
-        doReturn(true).when(mPermissionDelegate).canRequestPermission(anyString());
-        doReturn(true).when(mPermissionDelegate).hasPermission(anyString());
-        assertTrue(mHandler.isVoiceSearchEnabled());
-    }
-
-    @Test
-    @SmallTest
     public void testIsVoiceSearchEnabled_UpdateAfterProfileSet() {
         doReturn(true).when(mPrefs).getBoolean(Pref.AUDIO_CAPTURE_ALLOWED);
-        doReturn(true).when(mPermissionDelegate).canRequestPermission(anyString());
-        doReturn(true).when(mPermissionDelegate).hasPermission(anyString());
         verify(mObserver, never()).onVoiceAvailabilityImpacted();
         assertTrue(mHandler.isVoiceSearchEnabled());
 
@@ -275,7 +253,6 @@ public class VoiceRecognitionHandlerUnitTest {
 
     /** Tests for {@link VoiceRecognitionHandler#startVoiceRecognition}. */
     @Test
-    @SmallTest
     public void testStartVoiceRecognition_OnlyUpdateMicButtonStateIfCantRequestPermission() {
         doReturn(false).when(mPermissionDelegate).hasPermission(anyString());
         verify(mObserver, never()).onVoiceAvailabilityImpacted();
@@ -286,46 +263,41 @@ public class VoiceRecognitionHandlerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIgnoreProfileAfterDestroy() {
         mProfileSupplier.set(mProfile);
         verify(mObserver).onVoiceAvailabilityImpacted();
         clearInvocations(mObserver);
 
         mHandler.destroy();
-        mProfileSupplier.set(mock(Profile.class));
+        mProfileSupplier.set(mProfile2);
         // Stop propagating changes after destroy.
         verifyNoInteractions(mObserver);
     }
 
     @Test
-    @SmallTest
     public void
             testStartVoiceRecognition_DontUpdateMicIfPermissionsNotGrantedButCanRequestPermissions() {
         doReturn(false).when(mPermissionDelegate).hasPermission(anyString());
         verify(mObserver, never()).onVoiceAvailabilityImpacted();
         doReturn(true).when(mPermissionDelegate).canRequestPermission(anyString());
-        setReportedPermissionResult(PackageManager.PERMISSION_DENIED);
+        setReportedPermissionResult(/* result= */ PackageManager.PERMISSION_DENIED);
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
         verify(mIntentHandler, never()).recordVoiceSearchStartEvent(anyInt());
         verify(mObserver, never()).onVoiceAvailabilityImpacted();
     }
 
     @Test
-    @SmallTest
     public void
             testStartVoiceRecognition_UpdateMicIfPermissionsNotGrantedAndCantRequestPermissions() {
         doReturn(false).when(mPermissionDelegate).hasPermission(anyString());
         verify(mObserver, never()).onVoiceAvailabilityImpacted();
         doReturn(false).when(mPermissionDelegate).canRequestPermission(anyString());
-        setReportedPermissionResult(PackageManager.PERMISSION_DENIED);
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
         verify(mIntentHandler, never()).recordVoiceSearchStartEvent(anyInt());
         verify(mObserver).onVoiceAvailabilityImpacted();
     }
 
     @Test
-    @SmallTest
     public void testStartVoiceRecognition_StartsVoiceSearchWithFailedIntent() {
         verify(mObserver, never()).onVoiceAvailabilityImpacted();
         doReturn(WindowAndroid.START_INTENT_FAILURE)
@@ -334,21 +306,18 @@ public class VoiceRecognitionHandlerUnitTest {
 
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
 
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
         verify(mObserver).onVoiceAvailabilityImpacted();
 
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchFailureEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchFailureEvent(eq(VoiceInteractionSource.OMNIBOX));
     }
 
     @Test
-    @SmallTest
     public void testStartVoiceRecognition_StartsVoiceSearchWithSuccessfulIntent() {
-        setVoiceResult(Activity.RESULT_OK, /* text= */ null, /* confidence= */ 0.f);
+        setVoiceResult(
+                /* resultCode= */ Activity.RESULT_OK, /* text= */ null, /* confidence= */ 0.f);
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
         verify(mObserver, never()).onVoiceAvailabilityImpacted();
     }
 
@@ -359,68 +328,66 @@ public class VoiceRecognitionHandlerUnitTest {
      * test the flow as it would be in reality.
      */
     @Test
-    @SmallTest
     public void testCallback_noVoiceSearchResultWithBadResultCode() {
-        setVoiceResult(Activity.RESULT_FIRST_USER, /* text= */ null, /* confidence= */ 0.f);
+        setVoiceResult(
+                /* resultCode= */ Activity.RESULT_FIRST_USER,
+                /* text= */ null,
+                /* confidence= */ 0.f);
 
         mHandler.startVoiceRecognition(VoiceInteractionSource.NTP, () -> {});
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.NTP));
+        verify(mIntentHandler).recordVoiceSearchStartEvent(eq(VoiceInteractionSource.NTP));
         verify(mIntentHandler, never()).recordVoiceSearchResult(anyBoolean());
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchFailureEvent(eq(VoiceInteractionSource.NTP));
+        verify(mIntentHandler).recordVoiceSearchFailureEvent(eq(VoiceInteractionSource.NTP));
     }
 
     @Test
-    @SmallTest
     public void testCallback_noVoiceSearchResultCanceled() {
-        setVoiceResult(Activity.RESULT_CANCELED, /* text= */ null, /* confidence= */ 0.f);
+        setVoiceResult(
+                /* resultCode= */ Activity.RESULT_CANCELED,
+                /* text= */ null,
+                /* confidence= */ 0.f);
 
         mHandler.startVoiceRecognition(VoiceInteractionSource.NTP, () -> {});
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.NTP));
+        verify(mIntentHandler).recordVoiceSearchStartEvent(eq(VoiceInteractionSource.NTP));
         verify(mIntentHandler, never()).recordVoiceSearchResult(anyBoolean());
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchDismissedEvent(eq(VoiceInteractionSource.NTP));
+        verify(mIntentHandler).recordVoiceSearchDismissedEvent(eq(VoiceInteractionSource.NTP));
     }
 
     @Test
-    @SmallTest
     public void testCallback_noVoiceSearchResultWithNullAutocompleteResult() {
-        setVoiceResult(Activity.RESULT_OK, /* text= */ null, /* confidence= */ 0.f);
+        setVoiceResult(
+                /* resultCode= */ Activity.RESULT_OK, /* text= */ null, /* confidence= */ 0.f);
 
         mHandler.startVoiceRecognition(VoiceInteractionSource.SEARCH_WIDGET, () -> {});
-        verify(mIntentHandler, times(1))
+        verify(mIntentHandler)
                 .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.SEARCH_WIDGET));
-        verify(mIntentHandler, times(1)).recordVoiceSearchResult(eq(false));
+        verify(mIntentHandler).recordVoiceSearchResult(eq(false));
     }
 
     @Test
-    @SmallTest
     public void testCallback_noVoiceSearchResultWithNoMatch() {
-        setVoiceResult(Activity.RESULT_OK, /* text= */ "", /* confidence= */ 1.f);
+        setVoiceResult(/* resultCode= */ Activity.RESULT_OK, /* text= */ "", /* confidence= */ 1.f);
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
-        verify(mIntentHandler, times(1)).recordVoiceSearchResult(eq(false));
+        verify(mIntentHandler).recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchResult(eq(false));
     }
 
     @Test
-    @SmallTest
     public void testCallback_successWithLowConfidence() {
         float confidence =
                 VoiceRecognitionHandler.VOICE_SEARCH_CONFIDENCE_NAVIGATE_THRESHOLD - 0.01f;
-        setVoiceResult(Activity.RESULT_OK, /* text= */ "testing", /* confidence= */ confidence);
+        setVoiceResult(
+                /* resultCode= */ Activity.RESULT_OK,
+                /* text= */ "testing",
+                /* confidence= */ confidence);
 
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchFinishEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchFinishEvent(eq(VoiceInteractionSource.OMNIBOX));
         verify(mIntentHandler).recordVoiceSearchResult(eq(true));
         verify(mIntentHandler).recordVoiceSearchConfidenceValue(eq(confidence));
-        verify(mIntentHandler, times(1)).recordVoiceSearchResult(anyBoolean());
-        verify(mIntentHandler, times(1)).recordVoiceSearchConfidenceValue(anyFloat());
+        verify(mIntentHandler).recordVoiceSearchResult(anyBoolean());
+        verify(mIntentHandler).recordVoiceSearchConfidenceValue(anyFloat());
 
         verify(mAutocompleteCoordinator).onVoiceResults(mVoiceResults.capture());
         RecognitionTestHelper.assertVoiceResultsAreEqual(
@@ -428,24 +395,22 @@ public class VoiceRecognitionHandlerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCallback_successWithHighConfidence() {
         // Needs to run on the UI thread because we use the TemplateUrlService on success.
         setVoiceResult(
-                Activity.RESULT_OK,
+                /* resultCode= */ Activity.RESULT_OK,
                 /* text= */ "testing",
-                VoiceRecognitionHandler.VOICE_SEARCH_CONFIDENCE_NAVIGATE_THRESHOLD);
+                /* confidence= */ VoiceRecognitionHandler
+                        .VOICE_SEARCH_CONFIDENCE_NAVIGATE_THRESHOLD);
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
-        verify(mIntentHandler, times(1))
-                .recordVoiceSearchFinishEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchStartEvent(eq(VoiceInteractionSource.OMNIBOX));
+        verify(mIntentHandler).recordVoiceSearchFinishEvent(eq(VoiceInteractionSource.OMNIBOX));
         verify(mIntentHandler).recordVoiceSearchResult(eq(true));
         verify(mIntentHandler)
                 .recordVoiceSearchConfidenceValue(
                         eq(VoiceRecognitionHandler.VOICE_SEARCH_CONFIDENCE_NAVIGATE_THRESHOLD));
-        verify(mIntentHandler, times(1)).recordVoiceSearchResult(anyBoolean());
-        verify(mIntentHandler, times(1)).recordVoiceSearchConfidenceValue(anyFloat());
+        verify(mIntentHandler).recordVoiceSearchResult(anyBoolean());
+        verify(mIntentHandler).recordVoiceSearchConfidenceValue(anyFloat());
         verify(mAutocompleteCoordinator).onVoiceResults(mVoiceResults.capture());
         RecognitionTestHelper.assertVoiceResultsAreEqual(
                 mVoiceResults.getValue(),
@@ -454,13 +419,11 @@ public class VoiceRecognitionHandlerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testParseResults_EmptyBundle() {
         assertNull(VoiceRecognitionIntentHandler.convertBundleToVoiceResults(new Bundle()));
     }
 
     @Test
-    @SmallTest
     public void testParseResults_MismatchedTextAndConfidenceScores() {
         assertNull(
                 VoiceRecognitionIntentHandler.convertBundleToVoiceResults(
@@ -473,7 +436,6 @@ public class VoiceRecognitionHandlerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testParseResults_ValidBundle() {
         String[] texts = new String[] {"a", "b", "c"};
         float[] confidences = new float[] {0.8f, 1.0f, 1.0f};
@@ -486,7 +448,6 @@ public class VoiceRecognitionHandlerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testParseResults_VoiceResponseURLConversion() {
         doReturn(false).when(mMatch).isSearchSuggestion();
         // Needed to interact with classifier, which requires a valid profile.
@@ -510,20 +471,20 @@ public class VoiceRecognitionHandlerUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHandleTranscriptionResult_aimRequestLowConfidence_noUrlNavigation() {
         float confidence = 0;
-        setVoiceResult(Activity.RESULT_OK, /* text= */ "voice text", confidence);
+        setVoiceResult(
+                /* resultCode= */ Activity.RESULT_OK,
+                /* text= */ "voice text",
+                /* confidence= */ confidence);
 
+        mAutocompleteInput.setRequestType(AutocompleteRequestType.AI_MODE);
         doReturn(mFuseboxSessionState).when(mDataProvider).getFuseboxSessionState();
         doReturn(mAutocompleteInput).when(mFuseboxSessionState).getAutocompleteInput();
-        doReturn(AutocompleteRequestType.AI_MODE).when(mAutocompleteInput).getRequestType();
 
         mHandler.startVoiceRecognition(VoiceInteractionSource.OMNIBOX, () -> {});
 
-        ArgumentCaptor<AutocompleteInput> inputCaptor =
-                ArgumentCaptor.forClass(AutocompleteInput.class);
-        verify(mOmniboxStub).beginInput(inputCaptor.capture());
-        assertEquals(AutocompleteRequestType.AI_MODE, inputCaptor.getValue().getRequestType());
+        verify(mOmniboxStub).beginInput(mInputCaptor.capture());
+        assertEquals(AutocompleteRequestType.AI_MODE, mInputCaptor.getValue().getRequestType());
     }
 }

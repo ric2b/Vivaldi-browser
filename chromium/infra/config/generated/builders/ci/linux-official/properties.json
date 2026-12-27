@@ -10,7 +10,7 @@
             "builder_id": {
               "bucket": "ci",
               "builder": "linux-official",
-              "project": "chromium-m152"
+              "project": "chromium-m156"
             },
             "builder_spec": {
               "builder_group": "chromium",
@@ -37,7 +37,7 @@
         {
           "bucket": "ci",
           "builder": "linux-official",
-          "project": "chromium-m152"
+          "project": "chromium-m156"
         }
       ],
       "mirroring_builder_group_and_names": [
@@ -52,7 +52,6 @@
   "$build/siso": {
     "configs": [
       "builder",
-      "no-remote-timeout",
       "remote-link"
     ],
     "enable_cloud_monitoring": true,
@@ -71,5 +70,11 @@
     ]
   },
   "builder_group": "chromium",
-  "recipe": "chromium"
+  "gardener_rotations": [
+    "chrome_browser_release"
+  ],
+  "recipe": "chromium",
+  "sheriff_rotations": [
+    "chrome_browser_release"
+  ]
 }

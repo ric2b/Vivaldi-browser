@@ -23,8 +23,9 @@ try_.defaults.set(
     execution_timeout = try_constants.DEFAULT_EXECUTION_TIMEOUT,
     experiments = {
         "chromium_tests.resultdb_module": 100,
+        "luci.buildbucket.run_in_turboci": 100,
     },
-    orchestrator_cores = 2,
+    orchestrator_cores = "2|4",
     orchestrator_siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CQ,
     service_account = try_constants.DEFAULT_SERVICE_ACCOUNT,
     siso_keep_going = siso.KEEP_GOING,
@@ -44,6 +45,8 @@ try_.builder(
         "ci/chromeos-amd64-generic-asan-rel",
     ],
     gn_args = "ci/chromeos-amd64-generic-asan-rel",
+    ssd = True,
+    contact_team_email = "chrome-sanitizer-builder-owners@google.com",
 )
 
 try_.builder(
@@ -54,6 +57,8 @@ try_.builder(
     # TODO(crbug.com/40605913): Enable DCHECKS on the two amd64-generic bots
     # when the PFQ has it enabled.
     gn_args = "ci/chromeos-amd64-generic-cfi-thin-lto-rel",
+    ssd = True,
+    contact_team_email = "chromeos-chrome-build@google.com",
 )
 
 try_.builder(
@@ -67,6 +72,8 @@ try_.builder(
             "ci/chromeos-amd64-generic-dbg",
         ],
     ),
+    ssd = True,
+    contact_team_email = "chromeos-chrome-build@google.com",
     cq_settings = try_.cq_settings(
         location_filters = [
             "content/gpu/.+",
@@ -90,6 +97,7 @@ try_.builder(
             "dcheck_always_on",
         ],
     ),
+    ssd = True,
     contact_team_email = "chromeos-chrome-build@google.com",
     main_list_view = "try",
 )
@@ -100,6 +108,8 @@ try_.builder(
         "ci/chromeos-arm-generic-dbg",
     ],
     gn_args = "ci/chromeos-arm-generic-dbg",
+    ssd = True,
+    contact_team_email = "chromeos-chrome-build@google.com",
 )
 
 try_.builder(
@@ -112,6 +122,8 @@ try_.builder(
             "dcheck_always_on",
         ],
     ),
+    ssd = True,
+    contact_team_email = "chromeos-chrome-build@google.com",
     experiments = {
         # crbug/940930
         "chromium.enable_cleandead": 100,
@@ -130,6 +142,8 @@ try_.builder(
         ],
     ),
     builderless = not settings.is_main,
+    ssd = None if settings.is_main else True,
+    contact_team_email = "chromeos-chrome-build@google.com",
     cq_settings = try_.cq_settings(
         on_default_cq = True,
     ),
@@ -138,6 +152,8 @@ try_.builder(
         "chromium.enable_cleandead": 100,
         # go/rts-project-proposal
         "chromium_rts.filter_file_analysis": 100,
+        # crbug.com/40280175
+        "chromium_checkout.expand_submodules": 100,
     },
     main_list_view = "try",
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CQ,
@@ -157,6 +173,7 @@ try_.builder(
             "skip_generate_fuzzer_owners",
         ],
     ),
+    ssd = True,
     contact_team_email = "chrome-fuzzing-core@google.com",
 )
 
@@ -177,8 +194,11 @@ try_.builder(
         ],
     ),
     builderless = not settings.is_main,
+    ssd = None if settings.is_main else True,
+    contact_team_email = "chromeos-chrome-build@google.com",
     cq_settings = try_.cq_settings(
         on_default_cq = True,
+        reuse_max_commit_distance = 800 if settings.is_main else None,
     ),
     experiments = {
         # crbug/940930
@@ -207,6 +227,7 @@ try_.orchestrator_builder(
         ],
     ),
     compilator = "linux-chromeos-rel-compilator",
+    contact_team_email = "chromeos-chrome-build@google.com",
     coverage_test_types = ["unit", "overall"],
     # TODO(crbug.com/40241638): Use orchestrator pool once overloaded test pools
     # are addressed
@@ -221,6 +242,8 @@ try_.orchestrator_builder(
         "chromium.enable_cleandead": 100,
         # go/rts-project-proposal
         "chromium_rts.filter_file_analysis": 100,
+        # crbug.com/40280175
+        "chromium_checkout.expand_submodules": 100,
     },
     main_list_view = "try",
     use_clang_coverage = True,
@@ -230,6 +253,7 @@ try_.compilator_builder(
     name = "linux-chromeos-rel-compilator",
     branch_selector = branches.selector.CROS_LTS_BRANCHES,
     cores = 32,
+    contact_team_email = "chromeos-chrome-build@google.com",
     main_list_view = "try",
 )
 
@@ -247,10 +271,12 @@ try_.builder(
         ],
     ),
     ssd = 1,
+    contact_team_email = "chromeos-chrome-build@google.com",
 )
 
 try_.builder(
     name = "linux-chromeos-annotator-rel",
+    description_html = "Runs tests for the Network Traffic Annotation Auditor on ChromeOS, mirroring linux-chromeos-annotator-rel.",
     mirrors = [
         "ci/linux-chromeos-annotator-rel",
     ],
@@ -263,6 +289,8 @@ try_.builder(
             "enable_backup_ref_ptr_feature_flag",
         ],
     ),
+    ssd = True,
+    contact_team_email = "cbe-compliance@google.com",
 )
 
 try_.builder(
@@ -276,6 +304,8 @@ try_.builder(
             "release_try_builder",
         ],
     ),
+    ssd = True,
+    contact_team_email = "core-devices-eng@google.com",
     cq_settings = try_.cq_settings(
         location_filters = [
             "chromeos/ash/components/chromebox_for_meetings/.+",
@@ -293,16 +323,8 @@ try_.builder(
         "ci/linux-chromeos-treesinviz-disabled-rel",
     ],
     gn_args = "ci/linux-chromeos-treesinviz-disabled-rel",
+    ssd = True,
     contact_team_email = "chrome-gpu-team@google.com",
-)
-
-try_.builder(
-    name = "linux-chromeos-tsgo-rel",
-    mirrors = [
-        "ci/linux-chromeos-tsgo-rel",
-    ],
-    gn_args = "ci/linux-chromeos-tsgo-rel",
-    contact_team_email = "chrome-webui@google.com",
 )
 
 try_.builder(
@@ -315,6 +337,7 @@ try_.builder(
         is_compile_only = True,
     ),
     gn_args = "ci/linux-chromeos-archive-rel",
+    ssd = True,
     contact_team_email = "chrome-browser-infra-team@google.com",
     properties = {
         # The format of these properties is defined at archive/properties.proto
@@ -329,4 +352,20 @@ try_.builder(
         },
     },
     siso_remote_jobs = siso.remote_jobs.LOW_JOBS_FOR_CQ,
+)
+
+try_.builder(
+    name = "linux-chromeos-no-initial-webui-rel",
+    mirrors = [
+        "ci/linux-chromeos-rel",
+        "ci/linux-chromeos-no-initial-webui-rel",
+    ],
+    gn_args = gn_args.config(
+        configs = [
+            "ci/linux-chromeos-rel",
+            "release_try_builder",
+        ],
+    ),
+    ssd = True,
+    contact_team_email = "chrome-webium-product-eng@google.com",
 )

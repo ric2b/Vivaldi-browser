@@ -33,10 +33,11 @@
 
 #include "src/dawn/common/MutexProtected.h"
 #include "src/dawn/common/RefCounted.h"
+#include "src/dawn/common/SystemHandle.h"
 #include "src/dawn/common/Time.h"
-#include "src/dawn/utils/SystemHandle.h"
 #include "src/utils/non_copyable.h"
 #include "src/utils/platform.h"
+#include "src/utils/span.h"
 
 namespace dawn::native {
 
@@ -53,7 +54,6 @@ class SystemEventPipeSender;
 class SystemEventReceiver final : NonCopyable {
   public:
     static SystemEventReceiver CreateAlreadySignaled();
-    using SystemHandle = dawn::utils::SystemHandle;
 
     SystemEventReceiver() = default;
     explicit SystemEventReceiver(SystemHandle primitive);
@@ -63,8 +63,8 @@ class SystemEventReceiver final : NonCopyable {
     const SystemHandle& GetPrimitive() const;
 
   private:
-    template <typename It>
-    friend bool WaitAnySystemEvent(It begin, It end, Nanoseconds timeout);
+    friend bool WaitAnySystemEvent(Span<std::pair<const SystemEventReceiver&, bool*>> events,
+                                   Nanoseconds timeout);
     friend std::pair<SystemEventPipeSender, SystemEventReceiver> CreateSystemEventPipe();
     SystemHandle mPrimitive;
 };
@@ -82,7 +82,7 @@ class SystemEventPipeSender final : NonCopyable {
 
   private:
     friend std::pair<SystemEventPipeSender, SystemEventReceiver> CreateSystemEventPipe();
-    dawn::utils::SystemHandle mPrimitive;
+    SystemHandle mPrimitive;
 };
 
 // CreateSystemEventPipe provides an SystemEventReceiver that can be signalled by Dawn code. This is

@@ -6,7 +6,11 @@
 #include <string>
 #include <vector>
 
+#include "extensions/buildflags/buildflags.h"
+#if BUILDFLAG(ENABLE_PLATFORM_APPS)
 #include "chrome/common/apps/platform_apps/chrome_apps_api_provider.h"
+#endif
+#include "chrome/common/extensions/api/api_features.h"
 #include "extensions/common/alias.h"
 #include "extensions/common/extensions_api_provider.h"
 #include "extensions/common/features/json_feature_provider_source.h"
@@ -59,11 +63,8 @@ class VivaldiExtensionsAPIProvider : public ExtensionsAPIProvider {
 
 }  // namespace
 
-VivaldiExtensionsClient::VivaldiExtensionsClient() {
-  AddAPIProvider(std::make_unique<VivaldiExtensionsAPIProvider>());
-  AddAPIProvider(std::make_unique<chrome_apps::ChromeAppsAPIProvider>());
+void VivaldiAddAPIProvider(ChromeExtensionsClient* client) {
+  client->AddAPIProvider(std::make_unique<VivaldiExtensionsAPIProvider>());
 }
-
-VivaldiExtensionsClient::~VivaldiExtensionsClient() {}
 
 }  // namespace extensions

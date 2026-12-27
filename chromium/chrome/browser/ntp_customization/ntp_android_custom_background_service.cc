@@ -6,14 +6,31 @@
 
 #include <climits>
 
+#include "base/auto_reset.h"
+#include "base/check_op.h"
+#include "base/debug/dump_without_crashing.h"
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/android_buildflags.h"
 #include "chrome/browser/ntp_customization/ntp_android_background_service_factory.h"
+#include "chrome/browser/ntp_customization/ntp_android_theme_sync_bridge.h"
 #include "chrome/browser/ntp_customization/ntp_synced_theme_bridge.h"
 #include "chrome/browser/ntp_customization/ntp_theme_collection_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/features.h"
+#include "components/sync/model/client_tag_based_data_type_processor.h"
+#include "components/sync/protocol/theme_android_specifics.pb.h"
+#include "components/sync/protocol/theme_types.pb.h"
 #include "components/themes/ntp_background_service.h"
+#include "components/themes/ntp_custom_background_service_constants.h"
+#include "components/themes/theme_utils.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "ui/webui/buildflags.h"
 
 // static
 void NtpAndroidCustomBackgroundService::RegisterProfilePrefs(
@@ -23,16 +40,37 @@ void NtpAndroidCustomBackgroundService::RegisterProfilePrefs(
       NtpCustomBackgroundServiceBase::NtpCustomBackgroundDefaults());
   registry->RegisterBooleanPref(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
                                 false);
+  registry->RegisterDictionaryPref(prefs::kNtpAndroidChromeColorDict);
 }
 
 NtpAndroidCustomBackgroundService::NtpAndroidCustomBackgroundService(
-    Profile* profile)
+    Profile* profile,
+    syncer::OnceDataTypeStoreFactory store_factory)
     : NtpCustomBackgroundServiceBase(
           profile->GetPrefs(),
           NtpAndroidBackgroundServiceFactory::GetForProfile(profile),
           prefs::kNtpAndroidCustomBackgroundDict,
           prefs::kNtpAndroidCustomBackgroundLocalToDevice) {
   active_custom_background_ = GetCustomBackground();
+
+  // TODO(crbug.com/488439751): Desktop Android devices manage NTP themes using
+  // desktop UI/theme mechanisms. Skip initializing theme sync bridge on
+  // Desktop Android devices until Desktop Android theme sync requirements are
+  // finalized.
+#if !BUILDFLAG(ENABLE_WEBUI_NTP)
+  if (base::FeatureList::IsEnabled(syncer::kNewTabPageCustomizationThemeSync)) {
+    theme_sync_bridge_ =
+        std::make_unique<ntp_customization::NtpAndroidThemeSyncBridge>(
+            std::make_unique<syncer::ClientTagBasedDataTypeProcessor>(
+                syncer::THEMES_ANDROID,
+                /*dump_stack=*/base::BindRepeating(
+                    []() { base::debug::DumpWithoutCrashing(); })),
+            std::move(store_factory),
+            base::BindRepeating(
+                &NtpAndroidCustomBackgroundService::OnThemeChangedFromSync,
+                weak_ptr_factory_.GetWeakPtr()));
+  }
+#endif
 }
 
 NtpAndroidCustomBackgroundService::~NtpAndroidCustomBackgroundService() {
@@ -46,7 +84,9 @@ NtpAndroidCustomBackgroundService::~NtpAndroidCustomBackgroundService() {
 
 void NtpAndroidCustomBackgroundService::SelectLocalBackgroundImage(
     const base::FilePath& path) {
+  processing_sync_update_ = false;
   active_custom_background_ = std::nullopt;
+  pref_service_->ClearPref(prefs::kNtpAndroidChromeColorDict);
   pref_service_->SetBoolean(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
                             true);
 }
@@ -59,6 +99,14 @@ std::optional<int> NtpAndroidCustomBackgroundService::GetNextRefreshTimestamp()
   return INT_MAX;
 }
 
+base::WeakPtr<syncer::DataTypeControllerDelegate>
+NtpAndroidCustomBackgroundService::GetSyncControllerDelegate() {
+  if (!theme_sync_bridge_) {
+    return nullptr;
+  }
+  return theme_sync_bridge_->change_processor()->GetControllerDelegate();
+}
+
 void NtpAndroidCustomBackgroundService::SetThemeCollectionBridge(
     NtpThemeCollectionBridge* bridge) {
   theme_collection_bridge_ = bridge;
@@ -67,6 +115,28 @@ void NtpAndroidCustomBackgroundService::SetThemeCollectionBridge(
 void NtpAndroidCustomBackgroundService::SetSyncedThemeBridge(
     NtpSyncedThemeBridge* bridge) {
   synced_theme_bridge_ = bridge;
+  // TODO(crbug.com/488439751): This part will need to be refactored once
+  // continuous sync for daily update images is implemented.
+  //
+  // If an existing non-local custom background is already saved in preferences
+  // (e.g. delivered by sync in a previous session or before this bridge was
+  // attached), sync will not re-emit OnThemeChangedFromSync on startup.
+  // Notify the newly attached bridge so Java fetches the remote background
+  // image and applies it to the NTP.
+  // We post this asynchronously to ensure the bridge initialization and native
+  // pointer registration complete before callbacks into Java execute.
+  if (base::FeatureList::IsEnabled(syncer::kNewTabPageCustomizationThemeSync) &&
+      synced_theme_bridge_ &&
+      !pref_service_->GetBoolean(
+          prefs::kNtpAndroidCustomBackgroundLocalToDevice) &&
+      GetCustomBackground().has_value()) {
+    processing_sync_update_ = true;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &NtpAndroidCustomBackgroundService::NotifyAboutBackgrounds,
+            weak_ptr_factory_.GetWeakPtr()));
+  }
 }
 
 void NtpAndroidCustomBackgroundService::SetCustomBackgroundInfo(
@@ -76,20 +146,16 @@ void NtpAndroidCustomBackgroundService::SetCustomBackgroundInfo(
     const std::string& attribution_line_2,
     const GURL& action_url,
     const std::string& collection_id) {
+  processing_sync_update_ = false;
+  pref_service_->ClearPref(prefs::kNtpAndroidChromeColorDict);
   if (!background_url.is_valid() && !collection_id.empty()) {
     // Daily refresh setup.
-    CustomBackground active;
-    active.daily_refresh_enabled = true;
-    active.collection_id = collection_id;
-    active.custom_background_url = GURL();
-    active_custom_background_ = active;
+    SetActiveCustomBackground(GURL(), collection_id,
+                              /*daily_refresh_enabled=*/true);
   } else if (background_url.is_valid()) {
     // Static image selection.
-    CustomBackground active;
-    active.daily_refresh_enabled = false;
-    active.collection_id = collection_id;
-    active.custom_background_url = background_url;
-    active_custom_background_ = active;
+    SetActiveCustomBackground(background_url, collection_id,
+                              /*daily_refresh_enabled=*/false);
   } else {
     // Reset.
     active_custom_background_ = std::nullopt;
@@ -97,6 +163,20 @@ void NtpAndroidCustomBackgroundService::SetCustomBackgroundInfo(
   NtpCustomBackgroundServiceBase::SetCustomBackgroundInfo(
       background_url, thumbnail_url, attribution_line_1, attribution_line_2,
       action_url, collection_id);
+  // Note: We do not notify the sync bridge here. Outbound sync is deferred
+  // until the image bitmap and its primary color are calculated on the Java
+  // side, which then updates the color and notifies the sync bridge via
+  // UpdateThemeCollectionPrefsWithColor.
+}
+
+void NtpAndroidCustomBackgroundService::ResetCustomBackgroundInfo() {
+  processing_sync_update_ = false;
+  active_custom_background_ = std::nullopt;
+  pref_service_->ClearPref(prefs::kNtpAndroidCustomBackgroundDict);
+  pref_service_->ClearPref(prefs::kNtpAndroidChromeColorDict);
+  pref_service_->SetBoolean(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
+                            false);
+  NotifySyncBridge();
 }
 
 void NtpAndroidCustomBackgroundService::OnNextCollectionImageAvailable() {
@@ -111,15 +191,29 @@ void NtpAndroidCustomBackgroundService::OnNextCollectionImageAvailable() {
 }
 
 void NtpAndroidCustomBackgroundService::NotifyAboutBackgrounds() {
+  // When only the primary color is updated in the preference dictionary, skip
+  // notifying observers to avoid triggering redundant background image
+  // re-fetches and color recalculation loops, since Android calculates the
+  // primary color on the Java side after fetching the bitmap.
+  if (updating_color_pref_) {
+    return;
+  }
+
   std::optional<CustomBackground> current = GetCustomBackground();
   if (!current) {
     // Background was reset.
+    // TODO(crbug.com/488439751): Handle the transition back to the default
+    // background and Chrome colors when theme is reset from sync.
     active_custom_background_ = std::nullopt;
     NtpCustomBackgroundServiceBase::NotifyAboutBackgrounds();
     return;
   }
 
-  if (current->daily_refresh_enabled) {
+  if (processing_sync_update_) {
+    if (synced_theme_bridge_) {
+      synced_theme_bridge_->OnCustomBackgroundImageUpdated();
+    }
+  } else if (current->daily_refresh_enabled) {
     // Route the update based on whether this is a background pre-fetch for
     // the next daily refresh cycle or the initial daily refresh setup.
     if (IsNextThemeCollectionImage(*current)) {
@@ -158,6 +252,25 @@ void NtpAndroidCustomBackgroundService::NotifyAboutBackgrounds() {
   NtpCustomBackgroundServiceBase::NotifyAboutBackgrounds();
 }
 
+void NtpAndroidCustomBackgroundService::SetActiveCustomBackground(
+    const GURL& url,
+    const std::string& collection_id,
+    bool daily_refresh_enabled) {
+  CustomBackground active;
+  active.daily_refresh_enabled = daily_refresh_enabled;
+  active.collection_id = collection_id;
+  active.custom_background_url = url;
+  active_custom_background_ = active;
+}
+
+bool NtpAndroidCustomBackgroundService::IsActiveCustomBackground(
+    const GURL& image_url,
+    bool is_daily_refresh) const {
+  return active_custom_background_.has_value() &&
+         active_custom_background_->custom_background_url == image_url &&
+         active_custom_background_->daily_refresh_enabled == is_daily_refresh;
+}
+
 bool NtpAndroidCustomBackgroundService::IsNextThemeCollectionImage(
     const CustomBackground& new_info) {
   return active_custom_background_ &&
@@ -165,4 +278,181 @@ bool NtpAndroidCustomBackgroundService::IsNextThemeCollectionImage(
          new_info.daily_refresh_enabled &&
          !active_custom_background_->custom_background_url.is_empty() &&
          active_custom_background_->collection_id == new_info.collection_id;
+}
+
+void NtpAndroidCustomBackgroundService::UpdateThemeCollectionPrefsWithColor(
+    const GURL& image_url,
+    const std::string& collection_id,
+    const std::string& attribution,
+    SkColor color,
+    bool is_daily_refresh) {
+  if (!image_url.is_valid()) {
+    return;
+  }
+
+  processing_sync_update_ = false;
+  base::AutoReset<bool> auto_reset(&updating_color_pref_, true);
+
+  // Unconditionally ensure local-to-device and theme color ID are reset when
+  // updating a custom theme collection background.
+  pref_service_->ClearPref(prefs::kNtpAndroidChromeColorDict);
+  pref_service_->SetBoolean(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
+                            false);
+
+  // If SetCustomBackgroundInfo() was already called for this background (online
+  // gallery picker flow), patch the color in-place so existing attributions and
+  // metadata are preserved; otherwise (e.g. local history re-selection),
+  // rebuild the preference dictionary from scratch.
+  if (!IsActiveCustomBackground(image_url, is_daily_refresh) ||
+      !NtpCustomBackgroundServiceBase::UpdateCustomBackgroundPrefsWithColor(
+          image_url, color)) {
+    SetActiveCustomBackground(image_url, collection_id, is_daily_refresh);
+
+    // TODO(crbug.com/393165243): Deal with daily update feature sync. The
+    // timestamp might need to be an actual time point instead of INT_MAX, and
+    // the real resume token should be plumbed through so that daily refresh
+    // continues from the right position.
+    // TODO(crbug.com/488439751): Plumb the two attribution lines separately
+    // from Java. `attribution` is a single string that already joins them, so
+    // the second line is lost here and platforms that render the two lines
+    // separately show them squashed into one.
+    base::DictValue new_background_info = GetBackgroundInfoAsDict(
+        image_url, attribution, /*attribution_line_2=*/std::string(),
+        /*action_url=*/GURL(), collection_id, /*resume_token=*/std::nullopt,
+        is_daily_refresh ? GetNextRefreshTimestamp().value_or(INT_MAX) : 0);
+    new_background_info.Set(kNtpCustomBackgroundMainColor,
+                            static_cast<int>(color));
+
+    pref_service_->SetDict(prefs::kNtpAndroidCustomBackgroundDict,
+                           std::move(new_background_info));
+  }
+
+  NotifySyncBridge();
+}
+
+void NtpAndroidCustomBackgroundService::OnThemeChangedFromSync(
+    const sync_pb::ThemeAndroidSpecifics& specifics) {
+  // TODO(crbug.com/488439751): Skip applying sync theme changes on Desktop
+  // Android devices.
+#if BUILDFLAG(ENABLE_WEBUI_NTP)
+  return;
+#else
+  processing_sync_update_ = true;
+  if (specifics.has_chrome_color_info()) {
+    int color_id = specifics.chrome_color_info().has_theme_color_id()
+                       ? specifics.chrome_color_info().theme_color_id()
+                       : -1;
+    if (color_id > 0) {
+      ApplyChromeColorFromSync(color_id);
+      return;
+    }
+  } else if (specifics.has_ntp_background()) {
+    base::DictValue dict =
+        themes::GetBackgroundDictFromProto(specifics.ntp_background());
+    if (!dict.empty()) {
+      ApplyThemeCollectionFromSync(std::move(dict));
+      return;
+    }
+  }
+
+  // Fallthrough for invalid color ID (<= 0), empty theme collection dict,
+  // or empty specifics (default theme).
+  ApplyDefaultThemeFromSync();
+#endif
+}
+
+void NtpAndroidCustomBackgroundService::SetChromeColor(int color_id) {
+  CHECK_GT(color_id, 0) << "Invalid ids must be routed to "
+                           "ResetCustomBackgroundInfo() by the caller.";
+
+  processing_sync_update_ = false;
+  active_custom_background_ = std::nullopt;
+  pref_service_->ClearPref(prefs::kNtpAndroidCustomBackgroundDict);
+  pref_service_->SetBoolean(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
+                            false);
+  base::DictValue dict;
+  dict.Set(kNtpAndroidThemeColorIdKey, color_id);
+  pref_service_->SetDict(prefs::kNtpAndroidChromeColorDict, std::move(dict));
+  NotifySyncBridge();
+}
+
+void NtpAndroidCustomBackgroundService::NotifySyncBridge() {
+  // TODO(crbug.com/488439751): Skip pushing theme updates to sync bridge on
+  // Desktop Android devices.
+#if BUILDFLAG(ENABLE_WEBUI_NTP)
+  return;
+#else
+  if (!theme_sync_bridge_) {
+    return;
+  }
+
+  // Local device images are not synced across devices.
+  if (pref_service_->GetBoolean(
+          prefs::kNtpAndroidCustomBackgroundLocalToDevice)) {
+    return;
+  }
+
+  sync_pb::ThemeAndroidSpecifics specifics;
+
+  const base::DictValue& color_dict =
+      pref_service_->GetDict(prefs::kNtpAndroidChromeColorDict);
+  std::optional<int> color_id = color_dict.FindInt(kNtpAndroidThemeColorIdKey);
+  if (color_id.has_value() && *color_id > 0) {
+    specifics.mutable_chrome_color_info()->set_theme_color_id(*color_id);
+  } else {
+    const base::Value* pref =
+        pref_service_->GetUserPrefValue(prefs::kNtpAndroidCustomBackgroundDict);
+    if (pref && pref->is_dict() && !pref->GetDict().empty()) {
+      *specifics.mutable_ntp_background() =
+          themes::GetProtoFromBackgroundDict(pref->GetDict());
+
+      std::optional<int> main_color =
+          pref->GetDict().FindInt(kNtpCustomBackgroundMainColor);
+      if (main_color.value_or(0) == 0) {
+        specifics.mutable_ntp_background()->clear_main_color();
+      } else {
+        sync_pb::UserColorTheme* user_color_theme =
+            specifics.mutable_user_color_theme();
+        user_color_theme->set_color(static_cast<uint32_t>(*main_color));
+        user_color_theme->set_browser_color_variant(
+            sync_pb::UserColorTheme::TONAL_SPOT);
+      }
+    }
+  }
+  theme_sync_bridge_->UpdateTheme(specifics);
+#endif
+}
+
+void NtpAndroidCustomBackgroundService::ApplyChromeColorFromSync(int color_id) {
+  active_custom_background_ = std::nullopt;
+  pref_service_->ClearPref(prefs::kNtpAndroidCustomBackgroundDict);
+  pref_service_->SetBoolean(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
+                            false);
+  base::DictValue dict;
+  dict.Set(kNtpAndroidThemeColorIdKey, color_id);
+  pref_service_->SetDict(prefs::kNtpAndroidChromeColorDict, std::move(dict));
+  if (synced_theme_bridge_) {
+    synced_theme_bridge_->OnChromeColorSynced(color_id);
+  }
+}
+
+void NtpAndroidCustomBackgroundService::ApplyThemeCollectionFromSync(
+    base::DictValue dict) {
+  active_custom_background_ = std::nullopt;
+  pref_service_->ClearPref(prefs::kNtpAndroidChromeColorDict);
+  pref_service_->SetBoolean(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
+                            false);
+  pref_service_->SetDict(prefs::kNtpAndroidCustomBackgroundDict,
+                         std::move(dict));
+}
+
+void NtpAndroidCustomBackgroundService::ApplyDefaultThemeFromSync() {
+  active_custom_background_ = std::nullopt;
+  pref_service_->ClearPref(prefs::kNtpAndroidCustomBackgroundDict);
+  pref_service_->ClearPref(prefs::kNtpAndroidChromeColorDict);
+  pref_service_->SetBoolean(prefs::kNtpAndroidCustomBackgroundLocalToDevice,
+                            false);
+  if (synced_theme_bridge_) {
+    synced_theme_bridge_->OnDefaultThemeSynced();
+  }
 }

@@ -208,7 +208,7 @@ MaybeError Device::Initialize(const UnpackedPtr<DeviceDescriptor>& descriptor) {
     Ref<Queue> queue;
     DAWN_TRY_ASSIGN(queue, Queue::Create(this, &descriptor->defaultQueue));
     if (HasAnisotropicFiltering(gl)) {
-        DAWN_GL_TRY(gl, GetIntegerv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &mMaxTextureMaxAnisotropy));
+        DAWN_GL_TRY(gl, GetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &mMaxTextureMaxAnisotropy));
     }
 
     DAWN_TRY(DeviceBase::Initialize(descriptor, std::move(queue)));
@@ -225,16 +225,6 @@ MaybeError Device::Initialize(const UnpackedPtr<DeviceDescriptor>& descriptor) {
         Ref<BufferBase> buffer;
         DAWN_TRY_ASSIGN(buffer, Buffer::CreateInternalBuffer(this, &desc, false));
         mTextureBuiltinsBuffer = ToBackend(std::move(buffer));
-    }
-
-    if (IsToggleEnabled(Toggle::GLUseArrayLengthFromUniform) &&
-        mArrayLengthBuffer.Get() == nullptr) {
-        BufferDescriptor desc = {};
-        desc.size = kGLMaxShaderStorageBufferBindingsReported * sizeof(uint32_t);
-        desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
-        Ref<BufferBase> buffer;
-        DAWN_TRY_ASSIGN(buffer, Buffer::CreateInternalBuffer(this, &desc, false));
-        mArrayLengthBuffer = ToBackend(std::move(buffer));
     }
 
     return scopedCurrentContext.End();
@@ -355,7 +345,8 @@ ResultOrError<Ref<SharedFenceBase>> Device::ImportSharedFenceImpl(
     }
 }
 
-MaybeError Device::ValidateTextureCanBeWrapped(const UnpackedPtr<TextureDescriptor>& descriptor) {
+MaybeValError Device::ValidateTextureCanBeWrapped(
+    const UnpackedPtr<TextureDescriptor>& descriptor) {
     DAWN_INVALID_IF(descriptor->dimension != wgpu::TextureDimension::e2D,
                     "Texture dimension (%s) is not %s.", descriptor->dimension,
                     wgpu::TextureDimension::e2D);
@@ -393,7 +384,7 @@ ResultOrError<Ref<TextureBase>> Device::CreateTextureWrappingEGLImageImpl(
     const OpenGLFunctions& gl = GetGL(/*makeCurrent=*/false);
 
     TextureDescriptor reifiedDescriptor =
-        FromAPI(descriptor->cTextureDescriptor)->WithTrivialFrontendDefaults();
+        WithTrivialFrontendDefaults(*FromAPI(descriptor->cTextureDescriptor));
     UnpackedPtr<TextureDescriptor> textureDescriptor;
     DAWN_TRY_ASSIGN(textureDescriptor, ValidateAndUnpack(&reifiedDescriptor));
     DAWN_TRY(ValidateTextureDescriptor(this, textureDescriptor));
@@ -455,7 +446,7 @@ ResultOrError<Ref<TextureBase>> Device::CreateTextureWrappingGLTextureImpl(
     const OpenGLFunctions& gl = GetGL(/*makeCurrent=*/false);
 
     TextureDescriptor reifiedDescriptor =
-        FromAPI(descriptor->cTextureDescriptor)->WithTrivialFrontendDefaults();
+        WithTrivialFrontendDefaults(*FromAPI(descriptor->cTextureDescriptor));
     UnpackedPtr<TextureDescriptor> textureDescriptor;
     DAWN_TRY_ASSIGN(textureDescriptor, ValidateAndUnpack(&reifiedDescriptor));
     DAWN_TRY(ValidateTextureDescriptor(this, textureDescriptor));
@@ -529,7 +520,6 @@ void Device::DestroyImpl(DestroyReason reason) {
     DAWN_ASSERT(GetState() == State::Disconnected);
 
     mTextureBuiltinsBuffer = nullptr;
-    mArrayLengthBuffer = nullptr;
 }
 
 void Device::MarkGLUsed(ExecutionQueueBase::SubmitMode submitMode) const {
@@ -580,7 +570,7 @@ const OpenGLFunctions& Device::GetGL(bool makeCurrent) const {
     return mGL;
 }
 
-int Device::GetMaxTextureMaxAnisotropy() const {
+float Device::GetMaxTextureMaxAnisotropy() const {
     return mMaxTextureMaxAnisotropy;
 }
 
@@ -602,10 +592,6 @@ ContextEGL* Device::GetContext() const {
 
 const Buffer* Device::GetInternalTextureBuiltinsUniformBuffer() const {
     return mTextureBuiltinsBuffer.Get();
-}
-
-const Buffer* Device::GetInternalArrayLengthUniformBuffer() const {
-    return mArrayLengthBuffer.Get();
 }
 
 }  // namespace dawn::native::opengl

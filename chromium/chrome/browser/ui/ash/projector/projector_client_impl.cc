@@ -8,11 +8,11 @@
 
 #include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
+#include "ash/constants/web_app_id_constants.h"
 #include "ash/projector/projector_metrics.h"
 #include "ash/public/cpp/projector/projector_controller.h"
 #include "ash/public/cpp/projector/projector_new_screencast_precondition.h"
 #include "ash/webui/projector_app/projector_app_client.h"
-#include "ash/webui/projector_app/public/cpp/projector_app_constants.h"
 #include "base/check.h"
 #include "base/check_deref.h"
 #include "base/containers/fixed_flat_map.h"
@@ -22,7 +22,6 @@
 #include "base/memory/raw_ref.h"
 #include "base/notreached.h"
 #include "base/strings/string_util.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
 #include "chrome/browser/ash/drive/drive_integration_service.h"
 #include "chrome/browser/ash/system_web_apps/system_web_app_manager.h"
 #include "chrome/browser/download/download_prefs.h"
@@ -34,6 +33,7 @@
 #include "chrome/browser/web_applications/locks/app_lock.h"
 #include "chrome/browser/web_applications/web_app_command_scheduler.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #include "chromeos/ash/components/login/login_state/login_state.h"
 #include "chromeos/ash/components/system_web_apps/system_web_app_type.h"
 #include "components/application_locale_storage/application_locale_storage.h"
@@ -136,12 +136,12 @@ ProjectorClientImpl::GetSpeechRecognitionAvailability() const {
   availability.use_on_device = true;
   availability.on_device_availability = SpeechRecognitionRecognizerClientImpl::
       GetOnDeviceSpeechRecognitionAvailability(
-          application_locale_storage_->Get());
+          std::string(application_locale_storage_->GetTag().tag_string()));
   availability.server_based_availability =
       SpeechRecognitionRecognizerClientImpl::
           GetServerBasedRecognitionAvailability(
-              GetLocaleOrLanguageForServerSideRecognition(
-                  application_locale_storage_->Get()));
+              GetLocaleOrLanguageForServerSideRecognition(std::string(
+                  application_locale_storage_->GetTag().tag_string())));
 
   if (ash::features::ShouldForceEnableServerSideSpeechRecognition() ||
       (availability.on_device_availability !=
@@ -159,7 +159,8 @@ void ProjectorClientImpl::StartSpeechRecognition() {
   DCHECK(availability.IsAvailable());
   DCHECK_EQ(speech_recognizer_.get(), nullptr);
   recognizer_status_ = SPEECH_RECOGNIZER_OFF;
-  const std::string& app_locale = application_locale_storage_->Get();
+  const std::string app_locale(
+      application_locale_storage_->GetTag().tag_string());
   const std::string locale =
       availability.use_on_device
           ? app_locale

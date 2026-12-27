@@ -8,7 +8,6 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/uuid.h"
-#include "base/values.h"
 #if !BUILDFLAG(IS_IOS)
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -58,6 +57,9 @@ class RemovedPartnersTracker : public bookmarks::BookmarkModelObserver
   void OnProfileMarkedForPermanentDeletion(Profile* profile) override;
 #endif  //! BUILDFLAG(IS_IOS)
   // Implementing BookmarkModelObserver
+  void BookmarkNodeAdded(const bookmarks::BookmarkNode* parent,
+                         size_t index,
+                         bool added_by_user) override;
   void BookmarkNodeChanged(const bookmarks::BookmarkNode* node) override;
   void BookmarkNodeRemoved(const bookmarks::BookmarkNode* parent,
                            size_t old_index,
@@ -79,9 +81,6 @@ class RemovedPartnersTracker : public bookmarks::BookmarkModelObserver
                          size_t old_index,
                          const bookmarks::BookmarkNode* new_parent,
                          size_t new_index) override {}
-  void BookmarkNodeAdded(const bookmarks::BookmarkNode* parent,
-                         size_t index,
-                         bool added_by_user) override {}
   void BookmarkNodeFaviconChanged(
       const bookmarks::BookmarkNode* node) override {}
   void BookmarkNodeChildrenReordered(
@@ -90,8 +89,12 @@ class RemovedPartnersTracker : public bookmarks::BookmarkModelObserver
                                    const base::Location& location) override {}
 
   void SaveRemovedPartners();
+  void ScheduleRemovedPartnersSync();
+  void SyncRemovedPartners();
   void TrackRemovals(const bookmarks::BookmarkNode* node, bool recursive);
   void DoTrackRemovals(const bookmarks::BookmarkNode* node, bool recursive);
+  void ScheduleBlockedPartnersRemoval();
+  void RemoveBlockedPartners();
 
   const raw_ptr<bookmarks::BookmarkModel> model_;
   const raw_ptr<PrefService> prefs_;
@@ -102,6 +105,8 @@ class RemovedPartnersTracker : public bookmarks::BookmarkModelObserver
   const raw_ptr<Profile> profile_ = nullptr;
 #endif  //! IS_IOS
   std::unique_ptr<MetaInfoChangeFilter> change_filter_;
+  bool sync_scheduled_ = false;
+  bool blocked_partners_removal_scheduled_ = false;
 
   base::WeakPtrFactory<RemovedPartnersTracker> weak_factory_{this};
 };

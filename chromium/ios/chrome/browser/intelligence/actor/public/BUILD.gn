@@ -2,6 +2,10 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+source_set("actor_control_state") {
+  sources = [ "actor_control_state.h" ]
+}
+
 source_set("actor_types") {
   sources = [
     "actor_types.h",
@@ -24,6 +28,7 @@ source_set("actor_task_ui_protocols") {
   deps = [
     ":actor_types",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/password_manager/core/browser/actor_login:common",
     "//ios/web/public",
   ]
 }

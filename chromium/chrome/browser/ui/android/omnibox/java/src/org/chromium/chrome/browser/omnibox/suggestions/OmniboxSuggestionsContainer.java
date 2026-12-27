@@ -75,6 +75,10 @@ public class OmniboxSuggestionsContainer extends FrameLayout {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         boolean shouldWrapDropdownHeight = mEmbedder != null && !mEmbedder.isPhoneStyleWindow();
+        // Vivaldi VAB-13363: Wrap, else the background covers the tab strip below the dropdown.
+        if (BuildConfig.IS_VIVALDI && mDropdown.shouldAnchorToBottom()) {
+            shouldWrapDropdownHeight = true;
+        } // End Vivaldi
 
         try (TraceEvent tracing = TraceEvent.scoped("OmniboxSuggestionsList.Measure");
                 TimingMetric metric = OmniboxMetrics.recordSuggestionListMeasureTime();
@@ -142,6 +146,23 @@ public class OmniboxSuggestionsContainer extends FrameLayout {
         // activators, including keyboard <Enter> key.
         super.onTouchEvent(event);
         return true;
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if (!OmniboxCapabilities.isDesktopPlatform()) return super.onGenericMotionEvent(event);
+        // On desktop, we have no scrim which means the ContentView underneath the LocationBar will
+        // eagerly handle ACTION_BUTTON_PRESS, gaining focus and unfocusing the omnibox. Stop it
+        // from doing so by returning true for these events.
+        switch (event.getAction()) {
+            case MotionEvent.ACTION_BUTTON_PRESS:
+                if (event.getActionButton() != 0) {
+                    return true;
+                }
+                return super.onGenericMotionEvent(event);
+            default:
+                return super.onGenericMotionEvent(event);
+        }
     }
 
     /**

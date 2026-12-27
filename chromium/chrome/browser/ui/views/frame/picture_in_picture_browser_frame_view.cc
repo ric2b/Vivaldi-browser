@@ -51,6 +51,7 @@
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/event_monitor.h"
 #include "ui/views/layout/animating_layout_manager.h"
 #include "ui/views/layout/flex_layout_view.h"
@@ -71,9 +72,9 @@
 #include "ui/aura/window.h"
 #endif
 
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "extensions/common/constants.h"
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 namespace {
 
 constexpr int kWindowIconImageSize = 16;
@@ -231,12 +232,12 @@ PictureInPictureBrowserFrameView::PictureInPictureBrowserFrameView(
 
   // Similarly for extension URLs and isolated-app URLs, the tail is more
   // important to elide.
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   if (location_bar_model_->GetURL().SchemeIs(extensions::kExtensionScheme) ||
       location_bar_model_->GetURL().SchemeIs(webapps::kIsolatedAppScheme)) {
     elide_behavior = gfx::ELIDE_TAIL;
   }
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
   // TODO(crbug.com/424715850): use IWA app name in title (plus why registrar
   // based on browser_view->GetProfile doesn't know about the app).
@@ -814,7 +815,7 @@ PictureInPictureBrowserFrameView::GetContentSettingBubbleModelDelegate() {
   BrowserWindowInterface* browser =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
           GetWebContents());
-  return browser->GetFeatures().content_setting_bubble_model_delegate();
+  return BrowserContentSettingBubbleModelDelegate::From(browser);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -843,12 +844,19 @@ void PictureInPictureBrowserFrameView::OnWidgetVisibilityChanged(
   }
 }
 
-void PictureInPictureBrowserFrameView::OnWidgetBoundsChanged(
-    views::Widget* widget,
-    const gfx::Rect& new_bounds) {
+void PictureInPictureBrowserFrameView::OnUserDesiredBoundsChanged(
+    const gfx::Rect& bounds) {
+  CHECK(GetWidget());
   const auto pip_display = display::Screen::Get()->GetDisplayNearestWindow(
-      widget->GetNativeWindow());
-  PictureInPictureWindowManager::GetInstance()->UpdateCachedBounds(new_bounds,
+      GetWidget()->GetNativeWindow());
+
+  // The cached bounds update is driven by the `PipChildDialogObserverHelper`
+  // helper, because it is the only place where we track the user-desired bounds
+  // (filtering out dialog resizes and rounding noise). In the future, we might
+  // want to split the PiP window bounds tracking into a separate component to
+  // decouple it from child dialog observation (or generalize the child dialog
+  // observation).
+  PictureInPictureWindowManager::GetInstance()->UpdateCachedBounds(bounds,
                                                                    pip_display);
 }
 

@@ -52,21 +52,16 @@ constexpr std::array kMessageTypes{
     MoqtMessageType::kSubscribe,
     MoqtMessageType::kSubscribeOk,
     MoqtMessageType::kRequestUpdate,
-    MoqtMessageType::kUnsubscribe,
     MoqtMessageType::kPublishDone,
     MoqtMessageType::kTrackStatus,
     MoqtMessageType::kPublishNamespace,
-    MoqtMessageType::kPublishNamespaceDone,
     MoqtMessageType::kNamespace,
     MoqtMessageType::kNamespaceDone,
-    MoqtMessageType::kPublishNamespaceCancel,
     MoqtMessageType::kGoAway,
     MoqtMessageType::kSubscribeNamespace,
-    MoqtMessageType::kMaxRequestId,
+    MoqtMessageType::kSubscribeTracks,
     MoqtMessageType::kFetch,
-    MoqtMessageType::kFetchCancel,
     MoqtMessageType::kFetchOk,
-    MoqtMessageType::kRequestsBlocked,
     MoqtMessageType::kPublish,
     MoqtMessageType::kObjectAck,
     MoqtMessageType::kSetup,
@@ -396,7 +391,7 @@ TEST_P(MoqtParserTest, PayloadLengthTooLong) {
   MoqtMessageType type = std::get<MoqtMessageType>(message_type_);
   if (type == MoqtMessageType::kSubscribeOk ||
       type == MoqtMessageType::kFetchOk || type == MoqtMessageType::kPublish) {
-    // These message types have extensions, which use the length field to
+    // These message types have properties, which use the length field to
     // determine the size. It is therefore not processed correctly.
     return;
   }
@@ -531,7 +526,7 @@ TEST_F(MoqtMessageSpecificTest, ThreePartObjectFirstIncomplete) {
   EXPECT_FALSE(data_visitor.parsing_error().has_value());
 }
 
-TEST_F(MoqtMessageSpecificTest, ObjectSplitInExtension) {
+TEST_F(MoqtMessageSpecificTest, ObjectSplitInProperty) {
   webtransport::test::InMemoryStream stream(/*stream_id=*/0);
   MoqtParserTestVisitor data_visitor;
   MoqtDataParser parser(&stream, &data_visitor);
@@ -611,26 +606,25 @@ TEST_F(MoqtMessageSpecificTest, StreamHeaderSubgroupFollowOnExpandedVarInts) {
   EXPECT_FALSE(data_visitor.parsing_error().has_value());
 }
 
-TEST_F(MoqtMessageSpecificTest, ClientSetupMaxRequestIdAppearsTwice) {
+TEST_F(MoqtMessageSpecificTest, ClientSetupMaxAuthTokenCacheSizeAppearsTwice) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x0a,
-      0x03,                          // 3 params
+      0x03,                          // 3 options
       0x01, 0x03, 0x66, 0x6f, 0x6f,  // path = "foo"
-      0x01, 0x32,                    // max_request_id = 50
-      0x00, 0x32,                    // max_request_id = 50
+      0x03, 0x32,                    // max_auth_token_cache_size = 50
+      0x00, 0x32,                    // max_auth_token_cache_size = 50
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed =
       ParseAllMessages(absl::string_view(setup, sizeof(setup)));
   EXPECT_THAT(parsed, StatusIs(absl::StatusCode::kInvalidArgument,
-                               HasSubstr("Duplicate Setup Parameter")));
+                               HasSubstr("Duplicate Setup Option")));
 }
 
 TEST_F(MoqtMessageSpecificTest, ServerSetupAuthorizationTokenTagRegister) {
   char setup[] = {
-      0xaf, 0x00, 0x00, 0x0b,
-      0x02,                                            // 2 params
-      0x02, 0x32,                                      // max_request_id = 50
-      0x01, 0x06, 0x01, 0x10, 0x00, 0x62, 0x61, 0x72,  // REGISTER 0x01
+      0xaf, 0x00, 0x00, 0x09,
+      0x01,                                            // 1 option
+      0x03, 0x06, 0x01, 0x10, 0x00, 0x62, 0x61, 0x72,  // REGISTER 0x01
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed =
       ParseAllMessages(absl::string_view(setup, sizeof(setup)),
@@ -642,7 +636,7 @@ TEST_F(MoqtMessageSpecificTest, ServerSetupAuthorizationTokenTagRegister) {
 TEST_F(MoqtMessageSpecificTest, SetupPathFromServer) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x06,
-      0x01,                          // 1 param
+      0x01,                          // 1 option
       0x01, 0x03, 0x66, 0x6f, 0x6f,  // path = "foo"
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed =
@@ -650,7 +644,7 @@ TEST_F(MoqtMessageSpecificTest, SetupPathFromServer) {
                        kDefaultMoqtVersion, true, quic::Perspective::IS_CLIENT);
   ASSERT_THAT(parsed.status(),
               StatusIs(absl::StatusCode::kInvalidArgument,
-                       HasSubstr("Setup parameter parsing error")));
+                       HasSubstr("Setup option parsing error")));
   EXPECT_EQ(ExtractMoqtErrorForStatus(parsed.status()),
             MoqtError::kInvalidPath);
 }
@@ -658,7 +652,7 @@ TEST_F(MoqtMessageSpecificTest, SetupPathFromServer) {
 TEST_F(MoqtMessageSpecificTest, SetupAuthorityFromServer) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x06,
-      0x01,                          // 1 param
+      0x01,                          // 1 option
       0x05, 0x03, 0x66, 0x6f, 0x6f,  // authority = "foo"
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed =
@@ -671,7 +665,7 @@ TEST_F(MoqtMessageSpecificTest, SetupAuthorityFromServer) {
 TEST_F(MoqtMessageSpecificTest, SetupPathAppearsTwice) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x0b,
-      0x02,                          // 2 params
+      0x02,                          // 2 options
       0x01, 0x03, 0x66, 0x6f, 0x6f,  // path = "foo"
       0x00, 0x03, 0x66, 0x6f, 0x6f,  // path = "foo"
   };
@@ -684,7 +678,7 @@ TEST_F(MoqtMessageSpecificTest, SetupPathAppearsTwice) {
 TEST_F(MoqtMessageSpecificTest, SetupPathOverWebtrans) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x06,
-      0x01,                          // 1 param
+      0x01,                          // 1 option
       0x01, 0x03, 0x66, 0x6f, 0x6f,  // path = "foo"
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed = ParseAllMessages(
@@ -696,7 +690,7 @@ TEST_F(MoqtMessageSpecificTest, SetupPathOverWebtrans) {
 TEST_F(MoqtMessageSpecificTest, SetupAuthorityOverWebtrans) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x06,
-      0x01,                          // 1 param
+      0x01,                          // 1 option
       0x05, 0x03, 0x66, 0x6f, 0x6f,  // authority = "foo"
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed = ParseAllMessages(
@@ -708,7 +702,7 @@ TEST_F(MoqtMessageSpecificTest, SetupAuthorityOverWebtrans) {
 TEST_F(MoqtMessageSpecificTest, SetupPathMissing) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x01,
-      0x00,  // no param
+      0x00,  // no options
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed = ParseAllMessages(
       absl::string_view(setup, sizeof(setup)), kDefaultMoqtVersion, kRawQuic);
@@ -716,23 +710,10 @@ TEST_F(MoqtMessageSpecificTest, SetupPathMissing) {
             MoqtError::kInvalidPath);
 }
 
-TEST_F(MoqtMessageSpecificTest, ServerSetupMaxRequestIdAppearsTwice) {
-  char setup[] = {
-      0xaf, 0x00, 0x00, 0x05, 0x02,  // 2 params
-      0x02, 0x32,                    // max_request_id = 50
-      0x00, 0x32,                    // max_request_id = 50
-  };
-  absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed = ParseAllMessages(
-      absl::string_view(setup, sizeof(setup)), kDefaultMoqtVersion, kRawQuic,
-      quic::Perspective::IS_CLIENT);
-  EXPECT_EQ(ExtractMoqtErrorForStatus(parsed.status()),
-            MoqtError::kProtocolViolation);
-}
-
 TEST_F(MoqtMessageSpecificTest, ClientSetupMalformedPath) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x06,
-      0x01,                          // 1 param
+      0x01,                          // 1 option
       0x01, 0x03, 0x66, 0x5c, 0x6f,  // path = "f\o"
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed = ParseAllMessages(
@@ -744,7 +725,7 @@ TEST_F(MoqtMessageSpecificTest, ClientSetupMalformedPath) {
 TEST_F(MoqtMessageSpecificTest, ClientSetupMalformedAuthority) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x0b,
-      0x02,                          // 2 params
+      0x02,                          // 2 options
       0x01, 0x03, 0x66, 0x6f, 0x6f,  // path = "foo"
       0x04, 0x03, 0x66, 0x5c, 0x6f,  // authority = "f\o"
   };
@@ -754,10 +735,10 @@ TEST_F(MoqtMessageSpecificTest, ClientSetupMalformedAuthority) {
             MoqtError::kMalformedAuthority);
 }
 
-TEST_F(MoqtMessageSpecificTest, ServerSetupUnknownParameterIsOk) {
+TEST_F(MoqtMessageSpecificTest, ServerSetupUnknownOptionIsOk) {
   char setup[] = {
       0xaf, 0x00, 0x00, 0x0b,
-      0x02,                          // 2 params
+      0x02,                          // 2 options
       0x1f, 0x03, 0x62, 0x61, 0x72,  // 0x1f = "bar"
       0x00, 0x03, 0x62, 0x61, 0x72,  // 0x1f = "bar"
   };
@@ -767,7 +748,7 @@ TEST_F(MoqtMessageSpecificTest, ServerSetupUnknownParameterIsOk) {
   ASSERT_TRUE(parsed.ok());
   ASSERT_EQ(parsed->size(), 1);
   MoqtSetup message = std::get<MoqtSetup>((*parsed)[0]);
-  EXPECT_EQ(message.parameters, SetupParameters());
+  EXPECT_EQ(message.options, SetupOptions());
 }
 
 TEST_F(MoqtMessageSpecificTest, SubscribeDeliveryTimeoutTwice) {
@@ -909,8 +890,6 @@ TEST_F(MoqtMessageSpecificTest, CannotAccessAfterError1) {
               StatusIs(absl::StatusCode::kInvalidArgument));
   EXPECT_THAT(parser.ReadNextMessage().status(),
               StatusIs(absl::StatusCode::kFailedPrecondition));
-  EXPECT_THAT(parser.ReadFirstMessageType().status(),
-              StatusIs(absl::StatusCode::kFailedPrecondition));
 }
 
 TEST_F(MoqtMessageSpecificTest, CannotAccessAfterError2) {
@@ -921,8 +900,6 @@ TEST_F(MoqtMessageSpecificTest, CannotAccessAfterError2) {
               StatusIs(absl::StatusCode::kInvalidArgument));
   EXPECT_THAT(parser.ReadNextMessage().status(),
               StatusIs(absl::StatusCode::kFailedPrecondition));
-  EXPECT_THAT(parser.ReadFirstMessageType(),
-              IsOkAndHolds(MoqtMessageType::kSubscribe));
 }
 
 TEST_F(MoqtMessageSpecificTest, FinMidType) {
@@ -974,14 +951,14 @@ TEST_F(MoqtMessageSpecificTest, FinMidDataPayload) {
             HasSubstr("FIN received at an unexpected point in the stream")));
 }
 
-TEST_F(MoqtMessageSpecificTest, FinMidExtension) {
+TEST_F(MoqtMessageSpecificTest, FinMidProperty) {
   webtransport::test::InMemoryStream stream(/*stream_id=*/0);
   MoqtParserTestVisitor data_visitor;
   MoqtDataParser parser(&stream, &data_visitor);
   MoqtDataStreamType type =
       MoqtDataStreamType::Subgroup(0, 1, false, false, true);
   auto message = std::make_unique<StreamHeaderSubgroupMessage>(type);
-  // Read up to the extension body and then FIN.
+  // Read up to the property body and then FIN.
   stream.Receive(message->PacketSample().substr(0, 7), true);
   parser.ReadAllData();
   EXPECT_EQ(data_visitor.messages_received(), 0);
@@ -1068,30 +1045,6 @@ TEST_F(MoqtMessageSpecificTest, ControlStreamFinWhenDisallowed) {
   EXPECT_THAT(parser.ReadNextMessage().status(),
               StatusIs(absl::StatusCode::kInvalidArgument,
                        HasSubstr("FIN on a control stream")));
-}
-
-TEST_F(MoqtMessageSpecificTest, ControlStreamReadType) {
-  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
-  MoqtControlStreamParser parser(&stream);
-  stream.Receive("\x03", false);
-  absl::StatusOr<MoqtMessageType> type = parser.ReadFirstMessageType();
-  EXPECT_THAT(type, IsOkAndHolds(MoqtMessageType::kSubscribe));
-}
-
-TEST_F(MoqtMessageSpecificTest, ControlStreamFinBeforeType) {
-  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
-  MoqtControlStreamParser parser(&stream);
-  stream.Receive("", true);
-  absl::StatusOr<MoqtMessageType> type = parser.ReadFirstMessageType();
-  EXPECT_EQ(type.status().code(), absl::StatusCode::kInvalidArgument);
-}
-
-TEST_F(MoqtMessageSpecificTest, ControlStreamFinInTheMiddleOfType) {
-  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
-  MoqtControlStreamParser parser(&stream);
-  stream.Receive("\xff", true);
-  absl::StatusOr<MoqtMessageType> type = parser.ReadFirstMessageType();
-  EXPECT_EQ(type.status().code(), absl::StatusCode::kInvalidArgument);
 }
 
 TEST_F(MoqtMessageSpecificTest, InvalidObjectStatus) {
@@ -1312,8 +1265,8 @@ TEST_F(MoqtMessageSpecificTest, RequestUpdateEndGroupTooLow) {
 
 TEST_F(MoqtMessageSpecificTest, ObjectAckNegativeDelta) {
   char object_ack[] = {
-      0xb1, 0x84, 0x00, 0x05,  // type
-      0x01, 0x10, 0x20,        // subscribe ID, group, object
+      0xb1, 0x84, 0x00, 0x04,  // type
+      0x10, 0x20,              // group, object
       0x80, 0x81,              // -0x40 time delta
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed =
@@ -1322,7 +1275,6 @@ TEST_F(MoqtMessageSpecificTest, ObjectAckNegativeDelta) {
   ASSERT_TRUE(parsed.ok());
   ASSERT_EQ(parsed->size(), 1);
   MoqtObjectAck message = std::get<MoqtObjectAck>((*parsed)[0]);
-  EXPECT_EQ(message.subscribe_id, 0x01);
   EXPECT_EQ(message.group_id, 0x10);
   EXPECT_EQ(message.object_id, 0x20);
   EXPECT_EQ(message.delta_from_deadline,
@@ -1346,10 +1298,10 @@ TEST_F(MoqtMessageSpecificTest, DatagramSuccessful) {
     ObjectDatagramMessage message(datagram_type);
     MoqtObject object;
     bool use_default_priority;
-    std::optional<absl::string_view> payload =
+    absl::StatusOr<absl::string_view> payload =
         ParseDatagram(message.PacketSample(), object, use_default_priority);
+    QUICHE_ASSERT_OK(payload);
     EXPECT_EQ(use_default_priority, datagram_type.has_default_priority());
-    ASSERT_TRUE(payload.has_value());
     if (use_default_priority) {
       object.publisher_priority = message.publisher_priority();
     }
@@ -1357,9 +1309,9 @@ TEST_F(MoqtMessageSpecificTest, DatagramSuccessful) {
         TestMessageBase::MessageStructuredData(object);
     EXPECT_TRUE(message.EqualFieldValues(object_metadata));
     if (datagram_type.has_status()) {
-      EXPECT_EQ(payload, "");
+      EXPECT_TRUE(payload->empty());
     } else {
-      EXPECT_EQ(payload, "foo");
+      EXPECT_EQ(*payload, "foo");
     }
   }
 }
@@ -1370,10 +1322,10 @@ TEST_F(MoqtMessageSpecificTest, DatagramSuccessfulExpandVarints) {
     message.ExpandVarints();
     MoqtObject object;
     bool check_priority;
-    std::optional<absl::string_view> payload =
+    absl::StatusOr<absl::string_view> payload =
         ParseDatagram(message.PacketSample(), object, check_priority);
+    QUICHE_ASSERT_OK(payload);
     EXPECT_EQ(check_priority, datagram_type.has_default_priority());
-    ASSERT_TRUE(payload.has_value());
     if (check_priority) {
       object.publisher_priority = message.publisher_priority();
     }
@@ -1381,9 +1333,9 @@ TEST_F(MoqtMessageSpecificTest, DatagramSuccessfulExpandVarints) {
         TestMessageBase::MessageStructuredData(object);
     EXPECT_TRUE(message.EqualFieldValues(object_metadata));
     if (datagram_type.has_status()) {
-      EXPECT_EQ(payload, "");
+      EXPECT_TRUE(payload->empty());
     } else {
-      EXPECT_EQ(payload, "foo");
+      EXPECT_EQ(*payload, "foo");
     }
   }
 }
@@ -1392,9 +1344,10 @@ TEST_F(MoqtMessageSpecificTest, WrongMessageInDatagram) {
   char payload[] = {0x33, 0x10, 0x20};
   MoqtObject object;
   bool check_priority;
-  EXPECT_EQ(ParseDatagram(absl::string_view(payload, sizeof(payload)), object,
-                          check_priority),
-            std::nullopt);
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      ParseDatagram(absl::string_view(payload, sizeof(payload)), object,
+                    check_priority)
+          .status()));
 }
 
 TEST_F(MoqtMessageSpecificTest, TruncatedDatagram) {
@@ -1403,17 +1356,17 @@ TEST_F(MoqtMessageSpecificTest, TruncatedDatagram) {
   message.set_wire_image_size(4);
   MoqtObject object;
   bool check_priority;
-  EXPECT_EQ(ParseDatagram(message.PacketSample(), object, check_priority),
-            std::nullopt);
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      ParseDatagram(message.PacketSample(), object, check_priority).status()));
 }
 
 TEST_F(MoqtMessageSpecificTest, VeryTruncatedDatagram) {
   char message = 0x40;
   MoqtObject object;
   bool check_priority;
-  EXPECT_EQ(ParseDatagram(absl::string_view(&message, sizeof(message)), object,
-                          check_priority),
-            std::nullopt);
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      ParseDatagram(absl::string_view(&message, 1), object, check_priority)
+          .status()));
 }
 
 TEST_F(MoqtMessageSpecificTest, SubscribeOkInvalidDeliveryOrder) {
@@ -1426,13 +1379,13 @@ TEST_F(MoqtMessageSpecificTest, SubscribeOkInvalidDeliveryOrder) {
   EXPECT_EQ(ExtractMoqtErrorForStatus(parsed.status()),
             MoqtError::kProtocolViolation);
   EXPECT_THAT(parsed.status().message(),
-              HasSubstr("Invalid SUBSCRIBE_OK track extensions"));
+              HasSubstr("Invalid SUBSCRIBE_OK track properties"));
 }
 
 TEST_F(MoqtMessageSpecificTest, SubscribeOkExpirationIsZero) {
   char subscribe_ok[] = {
-      0x04, 0x00, 0x05, 0x02, 0x01,  // request_id = 2, track_alias = 1
-      0x01, 0x08, 0x00               // expires = 0
+      0x04, 0x00, 0x04, 0x01,  // track_alias = 1
+      0x01, 0x08, 0x00         // expires = 0
   };
   absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed =
       ParseAllMessages(absl::string_view(subscribe_ok, sizeof(subscribe_ok)),
@@ -1482,24 +1435,9 @@ TEST_F(MoqtMessageSpecificTest, FetchInvalidRange2) {
               HasSubstr("End object comes before start object in FETCH"));
 }
 
-TEST_F(MoqtMessageSpecificTest, PaddingStream) {
-  MoqtParserTestVisitor visitor;
-  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
-  MoqtDataParser parser(&stream, &visitor);
-  std::string buffer(32, '\0');
-  quic::QuicDataWriter writer(buffer.size(), buffer.data());
-  ASSERT_TRUE(writer.WriteMoqVarInt(MoqtDataStreamType::Padding().value()));
-  for (int i = 0; i < 100; ++i) {
-    stream.Receive(buffer, false);
-    parser.ReadAllData();
-    ASSERT_EQ(visitor.messages_received(), 0);
-    ASSERT_EQ(visitor.parsing_error(), std::nullopt);
-  }
-}
-
-// All messages with TrackNamespace use ReadTrackNamespace too check this. Use
+// All messages with TrackNamespace use ReadTrackNamespace. Use
 // PUBLISH_NAMESPACE.
-TEST_F(MoqtMessageSpecificTest, NamespaceTooSmall) {
+TEST_F(MoqtMessageSpecificTest, EmptyNamespace) {
   char publish_namespace[7] = {
       0x06, 0x00, 0x04, 0x02,  // request_id = 2
       0x01, 0x00,              // one empty namespace element
@@ -1511,14 +1449,32 @@ TEST_F(MoqtMessageSpecificTest, NamespaceTooSmall) {
   ASSERT_TRUE(parsed.ok());
   ASSERT_EQ(parsed->size(), 1u);
 
-  --publish_namespace[2];  // Remove one element.
-  --publish_namespace[4];
+  --publish_namespace[2];  // Length is now 3.
+  --publish_namespace[4];  // 0 elements.
   parsed = ParseAllMessages(
       absl::string_view(publish_namespace, sizeof(publish_namespace) - 1),
       kDefaultMoqtVersion, /*uses_web_transport=*/false);
-  EXPECT_FALSE(parsed.ok());
-  EXPECT_THAT(parsed.status().message(),
-              HasSubstr("Invalid number of namespace elements"));
+  ASSERT_TRUE(parsed.ok());
+  ASSERT_EQ(parsed->size(), 1u);
+  EXPECT_TRUE(
+      std::get<MoqtPublishNamespace>(parsed->at(0)).track_namespace.empty());
+}
+
+TEST_F(MoqtMessageSpecificTest, FullTrackNameEmptyNamespace) {
+  char subscribe[] = {
+      0x03, 0x00, 0x08, 0x01,        // request_id = 1
+      0x00,                          // 0 namespace elements
+      0x04, 0x61, 0x62, 0x63, 0x64,  // track_name = "abcd"
+      0x00,                          // 0 parameters
+  };
+  absl::StatusOr<std::vector<AnyMoqtControlMessage>> parsed =
+      ParseAllMessages(absl::string_view(subscribe, sizeof(subscribe)),
+                       kDefaultMoqtVersion, kRawQuic);
+  ASSERT_TRUE(parsed.ok());
+  ASSERT_EQ(parsed->size(), 1);
+  MoqtSubscribe message = std::get<MoqtSubscribe>((*parsed)[0]);
+  EXPECT_TRUE(message.full_track_name.track_namespace().empty());
+  EXPECT_EQ(message.full_track_name.name(), "abcd");
 }
 
 TEST_F(MoqtMessageSpecificTest, NamespaceTooLarge) {
@@ -1753,7 +1709,7 @@ TEST_F(MoqtDataParserStateMachineTest, IgnoresEndRangeIndicators) {
 
 TEST_F(MoqtDataParserStateMachineTest, IntegerOverflowObjectId) {
   MoqtDataStreamType type = MoqtDataStreamType::Subgroup(
-      0, 1, /*no_extension_headers=*/true, /*default_priority=*/false,
+      0, 1, /*no_properties=*/true, /*default_priority=*/false,
       /*has_first_object=*/true);
   stream_.Receive(StreamHeaderSubgroupMessage(type).PacketSample());
   char buffer[32];
@@ -1771,7 +1727,7 @@ TEST_F(MoqtDataParserStateMachineTest, IntegerOverflowObjectId) {
 
 TEST_F(MoqtDataParserStateMachineTest, SubgroupHasFirstObjectTrue) {
   MoqtDataStreamType type = MoqtDataStreamType::Subgroup(
-      0, 1, /*no_extension_headers=*/true, /*default_priority=*/false,
+      0, 1, /*no_properties=*/true, /*default_priority=*/false,
       /*has_first_object=*/true);
   stream_.Receive(StreamHeaderSubgroupMessage(type).PacketSample());
   stream_.Receive(StreamMiddlerSubgroupMessage(type).PacketSample(),
@@ -1790,7 +1746,7 @@ TEST_F(MoqtDataParserStateMachineTest, SubgroupHasFirstObjectTrue) {
 
 TEST_F(MoqtDataParserStateMachineTest, SubgroupHasFirstObjectFalse) {
   MoqtDataStreamType type = MoqtDataStreamType::Subgroup(
-      0, 1, /*no_extension_headers=*/true, /*default_priority=*/false,
+      0, 1, /*no_properties=*/true, /*default_priority=*/false,
       /*has_first_object=*/false);
   stream_.Receive(StreamHeaderSubgroupMessage(type).PacketSample());
   stream_.Receive(StreamMiddlerSubgroupMessage(type).PacketSample(),
@@ -1816,6 +1772,109 @@ TEST_F(MoqtDataParserStateMachineTest, FetchFirstObjectMissing) {
   ASSERT_EQ(visitor_.messages_received(), 1);
   ASSERT_TRUE(visitor_.last_message().has_value());
   EXPECT_FALSE(visitor_.last_message()->first_object_in_subgroup.has_value());
+}
+
+TEST_F(MoqtMessageSpecificTest, StreamTypeParserToControlStream) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  stream.Receive("\x03", false);
+  absl::StatusOr<uint64_t> type = type_parser.ReadStreamType();
+  EXPECT_THAT(type,
+              IsOkAndHolds(static_cast<uint64_t>(MoqtMessageType::kSubscribe)));
+  EXPECT_NE(type_parser.stream(), nullptr);
+
+  MoqtControlStreamParser control_parser(std::move(type_parser));
+  EXPECT_THAT(
+      type_parser.ReadStreamType(),  // NOLINT(bugprone-use-after-move)
+      StatusIs(absl::StatusCode::kInternal, HasSubstr("moved-from parser")));
+  EXPECT_EQ(control_parser.stream(), &stream);
+}
+
+TEST_F(MoqtMessageSpecificTest, StreamTypeParserToDataStream) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  stream.Receive("\x10", false);
+  absl::StatusOr<uint64_t> type = type_parser.ReadStreamType();
+  EXPECT_THAT(type, IsOkAndHolds(0x10));
+  EXPECT_THAT(type_parser.ReadStreamType(),
+              IsOkAndHolds(0x10));  // Second read should read the cached value.
+  EXPECT_NE(type_parser.stream(), nullptr);
+
+  MoqtParserTestVisitor data_visitor;
+  MoqtDataParser data_parser(std::move(type_parser), &data_visitor);
+  EXPECT_THAT(
+      type_parser.ReadStreamType(),  // NOLINT(bugprone-use-after-move)
+      StatusIs(absl::StatusCode::kInternal, HasSubstr("moved-from parser")));
+  EXPECT_EQ(data_parser.stream_type(), MoqtDataStreamType::FromValue(0x10));
+}
+
+TEST_F(MoqtMessageSpecificTest, EmptyStreamTypeParserToDataStream) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  MoqtParserTestVisitor data_visitor;
+  MoqtDataParser data_parser(std::move(type_parser), &data_visitor);
+  stream.Receive("\x10", false);
+  data_parser.ReadStreamType();
+  EXPECT_EQ(data_parser.stream_type(), MoqtDataStreamType::FromValue(0x10));
+}
+
+TEST_F(MoqtMessageSpecificTest, StreamTypeParserFinBeforeType) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  stream.Receive("", true);
+  absl::StatusOr<uint64_t> type = type_parser.ReadStreamType();
+  EXPECT_THAT(
+      type,
+      StatusIs(
+          absl::StatusCode::kInvalidArgument,
+          HasSubstr(
+              "FIN received before or immediately after the stream type")));
+}
+
+TEST_F(MoqtMessageSpecificTest, StreamTypeParserFinInTheMiddleOfType) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  stream.Receive("\xff", true);
+  absl::StatusOr<uint64_t> type = type_parser.ReadStreamType();
+  EXPECT_THAT(
+      type,
+      StatusIs(
+          absl::StatusCode::kInvalidArgument,
+          HasSubstr(
+              "FIN received before or immediately after the stream type")));
+}
+
+TEST_F(MoqtMessageSpecificTest, StreamTypeParserFinAfterType) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  stream.Receive("\x03", true);
+  absl::StatusOr<uint64_t> type = type_parser.ReadStreamType();
+  EXPECT_THAT(
+      type,
+      StatusIs(
+          absl::StatusCode::kInvalidArgument,
+          HasSubstr(
+              "FIN received before or immediately after the stream type")));
+}
+
+TEST_F(MoqtMessageSpecificTest, StreamTypeParserFinForPadding) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  char buffer[5];
+  quic::QuicDataWriter writer(sizeof(buffer), buffer);
+  ASSERT_TRUE(writer.WriteMoqVarInt(kPaddingStreamType));
+  stream.Receive(absl::string_view(writer.data(), writer.length()), true);
+  absl::StatusOr<uint64_t> type = type_parser.ReadStreamType();
+  EXPECT_THAT(type, IsOkAndHolds(kPaddingStreamType));
+}
+
+TEST_F(MoqtMessageSpecificTest, StreamTypeParserMovedFrom) {
+  webtransport::test::InMemoryStream stream(/*stream_id=*/0);
+  MoqtStreamTypeParser type_parser(&stream);
+  MoqtControlStreamParser control_parser(std::move(type_parser));
+  EXPECT_THAT(
+      type_parser.ReadStreamType(),  // NOLINT(bugprone-use-after-move)
+      StatusIs(absl::StatusCode::kInternal, HasSubstr("moved-from parser")));
 }
 
 }  // namespace moqt::test

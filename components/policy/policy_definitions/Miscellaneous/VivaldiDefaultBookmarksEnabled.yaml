@@ -1,0 +1,28 @@
+caption: Enable Vivaldi Default Bookmarks
+default: null
+desc: |-
+  Create a default set of bookmarks to suggested websites, partners, and Vivaldi features and services.
+
+        If 'Enabled' is set or the policy is left unset, Vivaldi creates and keeps this default bookmark set up to date as normal.
+
+        If 'Disabled' is set, Vivaldi does not add or update default/partner bookmarks in the profile.
+example_value: true
+features:
+  dynamic_refresh: false
+  per_profile: true
+items:
+- caption: Enable Vivaldi Default Bookmarks
+  value: true
+- caption: Disable Vivaldi Default Bookmarks
+  value: false
+- caption: Enable Vivaldi Default Bookmarks
+  value: null
+owners:
+- dev@vivaldi.com
+schema:
+  type: boolean
+supported_on:
+- chrome.*:152-
+- android:152-
+tags: []
+type: main

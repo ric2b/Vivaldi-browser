@@ -12,12 +12,12 @@
 #include "base/scoped_observation.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/test_timeouts.h"
+#include "base/threading/thread_restrictions.h"
 #include "build/build_config.h"
 #include "build/chromeos_buildflags.h"
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/extensions/extension_apitest.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -25,12 +25,15 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/extensions/extension_action_test_helper.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -43,7 +46,6 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/download_test_observer.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
@@ -62,6 +64,8 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/buildflags.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/scrollbar_size.h"
 #include "ui/views/widget/widget.h"
@@ -254,7 +258,7 @@ class BrowserActionInteractiveTest : public ExtensionApiTest {
   bool HasPopupNativeView() {
     ToolbarActionViewModel* popup_owner =
         extensions_container()->popup_owner_for_testing();
-    return popup_owner ? !!popup_owner->GetPopupNativeViewForTesting() : false;
+    return popup_owner ? !!popup_owner->GetPopupNativeView() : false;
   }
 
   // Trigger a focus loss to close the popup.
@@ -262,7 +266,7 @@ class BrowserActionInteractiveTest : public ExtensionApiTest {
     ToolbarActionViewModel* popup_owner =
         extensions_container()->popup_owner_for_testing();
     EXPECT_TRUE(popup_owner);
-    EXPECT_TRUE(popup_owner->GetPopupNativeViewForTesting());
+    EXPECT_TRUE(popup_owner->GetPopupNativeView());
     ExtensionHostTestHelper host_helper(profile());
 
 #if BUILDFLAG(IS_MAC)
@@ -272,24 +276,26 @@ class BrowserActionInteractiveTest : public ExtensionApiTest {
     // This works because bubbles on Mac are always toplevel.
     EXPECT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
 #else
-    // Elsewhere, click on the omnibox. Note that with aura, the browser may be
-    // "active" the entire time when the popup is not a toplevel window. It's
-    // aura::Window::Focus() that determines where key events go in this case.
-    ui_test_utils::ClickOnView(browser(), VIEW_ID_OMNIBOX);
+    // Elsewhere, click on the tab container. Note that with aura, the browser
+    // may be "active" the entire time when the popup is not a toplevel window.
+    // It's aura::Window::Focus() that determines where key events go in this
+    // case.
+    ui_test_utils::ClickOnView(browser(), VIEW_ID_TAB_CONTAINER);
 #endif
-
-    // The window disappears immediately.
-    popup_owner = extensions_container()->popup_owner_for_testing();
-    EXPECT_FALSE(popup_owner);
 
     // Wait for the notification to achieve a consistent state and verify that
     // the popup was properly torn down.
     host_helper.WaitForHostDestroyed();
     base::RunLoop().RunUntilIdle();
+
+    EXPECT_FALSE(extensions_container()->popup_owner_for_testing());
+    EXPECT_FALSE(HasPopupNativeView());
   }
 
   ExtensionsToolbarDesktop* extensions_container() {
-    return browser()->GetBrowserView().toolbar()->extensions_container();
+    return BrowserView::GetBrowserViewForBrowser(browser())
+        ->toolbar()
+        ->extensions_container();
   }
 
   int num_popup_hosts_created() const { return host_watcher_->created(); }
@@ -302,7 +308,13 @@ class BrowserActionInteractiveTest : public ExtensionApiTest {
 // Tests opening a popup using the chrome.browserAction.openPopup API. This test
 // opens a popup in the starting window, closes the popup, creates a new window
 // and opens a popup in the new window. Both popups should succeed in opening.
-IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, TestOpenPopup) {
+// TODO(crbug.com/542682193): Flaky on Linux.
+#if BUILDFLAG(IS_LINUX)
+#define MAYBE_TestOpenPopup DISABLED_TestOpenPopup
+#else
+#define MAYBE_TestOpenPopup TestOpenPopup
+#endif
+IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, MAYBE_TestOpenPopup) {
   auto browserActionBar = ExtensionActionTestHelper::Create(browser());
   // Setup extension message listener to wait for javascript to finish running.
   ExtensionTestMessageListener listener("ready", ReplyBehavior::kWillReply);
@@ -313,18 +325,18 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, TestOpenPopup) {
   }
 
   EXPECT_TRUE(listener.WaitUntilSatisfied());
-  Browser* new_browser = nullptr;
+  BrowserWindowInterface* new_browser = nullptr;
   {
     // Open a new window.
     BrowserWindowInterface* new_browser_interface =
         GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
             browser()->OpenURL(
-                content::OpenURLParams(GURL("about:blank"), content::Referrer(),
-                                       WindowOpenDisposition::NEW_WINDOW,
-                                       ui::PAGE_TRANSITION_TYPED, false),
+                content::OpenURLParams::CreateBrowserInitiated(
+                    GURL("about:blank"), WindowOpenDisposition::NEW_WINDOW,
+                    ui::PAGE_TRANSITION_TYPED),
                 /*navigation_handle_callback=*/{}));
     ui_test_utils::BrowserActivationWaiter waiter(new_browser_interface);
-    new_browser = new_browser_interface->GetBrowserForMigrationOnly();
+    new_browser = new_browser_interface;
     waiter.WaitForActivation();
 
     // Pin the extension to test that it opens when the action is on the
@@ -376,7 +388,7 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest,
   host_helper.RestrictToType(mojom::ViewType::kExtensionPopup);
 
   // Open an incognito window.
-  Browser* incognito_browser =
+  BrowserWindowInterface* incognito_browser =
       OpenURLOffTheRecord(profile(), GURL("about:blank"));
   ASSERT_TRUE(incognito_browser);
 
@@ -422,7 +434,7 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest,
   ASSERT_TRUE(extension);
   EXPECT_TRUE(ready_listener.WaitUntilSatisfied());
 
-  Browser* incognito_browser =
+  BrowserWindowInterface* incognito_browser =
       OpenURLOffTheRecord(profile(), GURL("chrome://newtab/"));
   ASSERT_TRUE(incognito_browser);
 
@@ -475,14 +487,15 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest,
                        TestOpenPopupDoesNotGrantTabPermissions) {
   OpenPopupViaAPI(false);
   ExtensionRegistry* registry = ExtensionRegistry::Get(browser()->GetProfile());
-  ASSERT_FALSE(registry->enabled_extensions()
-                   .GetByID(last_loaded_extension_id())
-                   ->permissions_data()
-                   ->HasAPIPermissionForTab(
-                       sessions::SessionTabHelper::IdForTab(
-                           browser()->tab_strip_model()->GetActiveWebContents())
-                           .id(),
-                       mojom::APIPermissionID::kTab));
+  ASSERT_FALSE(
+      registry->enabled_extensions()
+          .GetByID(last_loaded_extension_id())
+          ->permissions_data()
+          ->HasAPIPermissionForTab(
+              sessions::SessionTabHelper::IdForTab(
+                  browser()->GetTabStripModel()->GetActiveWebContents())
+                  .id(),
+              mojom::APIPermissionID::kTab));
 
   extensions_container()->HideActivePopup();
   EXPECT_FALSE(HasPopupNativeView());
@@ -495,7 +508,14 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, FocusLossClosesPopup1) {
 }
 
 // Test that the extension popup is closed when the browser window is focused.
-IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, FocusLossClosesPopup2) {
+// TODO(crbug.com/556054354): Flaky on Windows.
+#if BUILDFLAG(IS_WIN)
+#define MAYBE_FocusLossClosesPopup2 DISABLED_FocusLossClosesPopup2
+#else
+#define MAYBE_FocusLossClosesPopup2 FocusLossClosesPopup2
+#endif
+IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest,
+                       MAYBE_FocusLossClosesPopup2) {
   // Load a first extension that can open a popup.
   ASSERT_TRUE(
       LoadExtension(test_data_dir_.AppendASCII("browser_action/popup")));
@@ -518,14 +538,14 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest,
                        MAYBE_TabSwitchClosesPopup) {
   // Add a second tab to the browser and open an extension popup.
   chrome::NewTab(browser(), NewTabTypes::kNoUserAction);
-  ASSERT_EQ(2, browser()->tab_strip_model()->count());
-  EXPECT_EQ(browser()->tab_strip_model()->GetWebContentsAt(1),
-            browser()->tab_strip_model()->GetActiveWebContents());
+  ASSERT_EQ(2, browser()->GetTabStripModel()->count());
+  EXPECT_EQ(browser()->GetTabStripModel()->GetWebContentsAt(1),
+            browser()->GetTabStripModel()->GetActiveWebContents());
   OpenPopupViaAPI(false);
 
   ExtensionHostTestHelper host_helper(profile());
   // Change active tabs, the extension popup should close.
-  browser()->tab_strip_model()->ActivateTabAt(
+  browser()->GetTabStripModel()->ActivateTabAt(
       0, TabStripUserGestureDetails(
              TabStripUserGestureDetails::GestureType::kOther));
   host_helper.WaitForHostDestroyed();
@@ -564,7 +584,7 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, PopupZoomsIndependently) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), extension->GetResourceURL("popup.html")));
   content::WebContents* tab_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
 
   // Zoom the extension page in the tab.
   zoom::ZoomController* zoom_controller =
@@ -663,8 +683,7 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, DestroyHWNDDoesNotCrash) {
   ToolbarActionViewModel* popup_owner =
       extensions_container()->popup_owner_for_testing();
   ASSERT_TRUE(popup_owner);
-  const gfx::NativeView popup_view =
-      popup_owner->GetPopupNativeViewForTesting();
+  const gfx::NativeView popup_view = popup_owner->GetPopupNativeView();
   EXPECT_NE(gfx::NativeView(), popup_view);
 
   const HWND popup_hwnd = views::HWNDForNativeView(popup_view);
@@ -675,9 +694,9 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, DestroyHWNDDoesNotCrash) {
 
   // Create a new browser window to prevent the message loop from terminating.
   browser()->OpenURL(
-      content::OpenURLParams(GURL("chrome://version"), content::Referrer(),
-                             WindowOpenDisposition::NEW_WINDOW,
-                             ui::PAGE_TRANSITION_TYPED, false),
+      content::OpenURLParams::CreateBrowserInitiated(
+          GURL("chrome://version"), WindowOpenDisposition::NEW_WINDOW,
+          ui::PAGE_TRANSITION_TYPED),
       /*navigation_handle_callback=*/{});
 
   // Forcibly closing the browser HWND should not cause a crash.
@@ -856,8 +875,9 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest, OpenPopupOnPopup) {
 #endif
   EXPECT_FALSE(browser()->GetWindow()->IsActive());
   EXPECT_FALSE(
-      popup_browser->GetBrowserForMigrationOnly()->SupportsWindowFeature(
-          Browser::WindowFeature::kFeatureToolbar));
+      WindowFeatureController::From(popup_browser)
+          ->SupportsWindowFeature(
+              WindowFeatureController::WindowFeature::kFeatureToolbar));
   EXPECT_EQ(popup_browser,
             ProfileBrowserCollection::GetForProfile(browser()->GetProfile())
                 ->GetLastActiveBrowser());
@@ -949,72 +969,9 @@ IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveTest,
   EXPECT_FALSE(HasPopupNativeView());
 }
 
-class BrowserActionInteractiveFencedFrameTest
-    : public BrowserActionInteractiveTest {
- public:
-  ~BrowserActionInteractiveFencedFrameTest() override = default;
 
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_test_helper_;
-  }
 
- private:
-  content::test::FencedFrameTestHelper fenced_frame_test_helper_;
-};
 
-IN_PROC_BROWSER_TEST_F(BrowserActionInteractiveFencedFrameTest,
-                       BrowserActionPopupWithFencedFrame) {
-  net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
-  https_server.SetSSLConfig(net::EmbeddedTestServer::CERT_TEST_NAMES);
-  https_server.ServeFilesFromSourceDirectory("chrome/test/data");
-  ASSERT_TRUE(https_server.Start());
-
-  ASSERT_TRUE(LoadExtension(
-      test_data_dir_.AppendASCII("browser_action/popup_with_fencedframe")));
-  const Extension* extension = GetSingleLoadedExtension();
-  ASSERT_TRUE(extension) << message_;
-
-  // Simulate a click on the browser action to open the popup.
-  ASSERT_TRUE(OpenPopupViaToolbar(extension->id()));
-
-  // Find a primary main frame associated in the popup.
-  extensions::ProcessManager* manager =
-      extensions::ProcessManager::Get(browser()->GetProfile());
-  std::set<content::RenderFrameHost*> hosts =
-      manager->GetRenderFrameHostsForExtension(extension->id());
-  const auto& it = std::ranges::find_if(
-      hosts, &content::RenderFrameHost::IsInPrimaryMainFrame);
-  content::RenderFrameHost* primary_render_frame_host =
-      (it != hosts.end()) ? *it : nullptr;
-  ASSERT_TRUE(primary_render_frame_host);
-
-  // Navigate the popup's fenced frame to a (cross-site) web page via its
-  // parent, and wait for that page to send a message, which will ensure that
-  // the page has loaded.
-  GURL foo_url(https_server.GetURL("a.test", "/popup_fencedframe.html"));
-
-  content::TestNavigationObserver observer(
-      content::WebContents::FromRenderFrameHost(primary_render_frame_host));
-  std::string script =
-      "document.querySelector('fencedframe').config = new FencedFrameConfig('" +
-      foo_url.spec() + "')";
-  EXPECT_TRUE(ExecJs(primary_render_frame_host, script));
-  observer.WaitForNavigationFinished();
-
-  content::RenderFrameHost* fenced_frame_render_frame_host =
-      fenced_frame_test_helper().GetMostRecentlyAddedFencedFrame(
-          primary_render_frame_host);
-  ASSERT_TRUE(fenced_frame_render_frame_host);
-
-  // Confirm that the new page (popup_fencedframe.html) is actually loaded.
-  content::DOMMessageQueue dom_message_queue(fenced_frame_render_frame_host);
-  std::string json;
-  EXPECT_TRUE(dom_message_queue.WaitForMessage(&json));
-  EXPECT_EQ("\"DONE\"", json);
-
-  extensions_container()->HideActivePopup();
-  EXPECT_FALSE(HasPopupNativeView());
-}
 
 class NavigatingExtensionPopupInteractiveTest
     : public BrowserActionInteractiveTest {
@@ -1084,7 +1041,7 @@ class NavigatingExtensionPopupInteractiveTest
     content::WebContents* popup = popup_observer.Wait();
 
     // Verify popup is visible.
-    ASSERT_TRUE(model->GetPopupNativeViewForTesting());
+    ASSERT_TRUE(model->GetPopupNativeView());
 
     GURL popup_url = popup_extension().GetResourceURL("popup.html");
     EXPECT_EQ(popup_url, popup->GetLastCommittedURL());
@@ -1127,14 +1084,14 @@ class NavigatingExtensionPopupInteractiveTest
 
       extensions_container()->HideActivePopup();
       ASSERT_FALSE(extensions_container()->popup_owner_for_testing());
-      ASSERT_FALSE(model->GetPopupNativeViewForTesting());
+      ASSERT_FALSE(model->GetPopupNativeView());
     }
 
     // Make sure that the web navigation did not succeed somewhere outside of
     // the extension popup (as it might if ExtensionViewHost::OpenURLFromTab
     // forwards the navigation to Browser::OpenURL [which doesn't specify a
     // source WebContents]).
-    TabStripModel* tabs = browser()->tab_strip_model();
+    TabStripModel* tabs = browser()->GetTabStripModel();
     for (int i = 0; i < tabs->count(); i++) {
       content::WebContents* tab_contents = tabs->GetWebContentsAt(i);
       EXPECT_TRUE(WaitForLoadStop(tab_contents));

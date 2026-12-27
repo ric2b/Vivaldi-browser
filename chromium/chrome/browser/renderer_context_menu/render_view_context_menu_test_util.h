@@ -116,10 +116,14 @@ class TestRenderViewContextMenu : public RenderViewContextMenu {
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   using RenderViewContextMenu::AppendImageItems;
+  using RenderViewContextMenu::GetIndigoReplacementImageURL;
+  using RenderViewContextMenu::GetIndigoReplacementInfo;
   using RenderViewContextMenu::GetIsNewFeatureAtValue;
 
   // RenderViewContextMenu:
   void Show() override;
+  std::optional<IndigoReplacementInfo> GetIndigoReplacementInfo()
+      const override;
 #if BUILDFLAG(IS_CHROMEOS)
   const policy::DlpRulesManager* GetDlpRulesManager() const override;
 #endif

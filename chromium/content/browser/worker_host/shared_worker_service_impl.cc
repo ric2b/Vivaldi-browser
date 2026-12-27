@@ -21,6 +21,7 @@
 #include "base/timer/elapsed_timer.h"
 #include "content/browser/devtools/shared_worker_devtools_agent_host.h"
 #include "content/browser/loader/file_url_loader_factory.h"
+#include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/service_worker/service_worker_client.h"
 #include "content/browser/service_worker/service_worker_main_resource_handle.h"
 #include "content/browser/storage_partition_impl.h"
@@ -64,11 +65,11 @@ SharedWorkerServiceImpl::SharedWorkerServiceImpl(
     scoped_refptr<ServiceWorkerContextWrapper> service_worker_context)
     : storage_partition_(storage_partition),
       service_worker_context_(std::move(service_worker_context)) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 }
 
 SharedWorkerServiceImpl::~SharedWorkerServiceImpl() {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   // Note: This ideally should dchecks that |worker_hosts_| is empty,
   // but some tests do not tear down everything correctly.
@@ -100,7 +101,7 @@ bool SharedWorkerServiceImpl::TerminateWorker(
     const std::string& name,
     const blink::StorageKey& storage_key,
     const blink::mojom::SharedWorkerSameSiteCookies same_site_cookies) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   SharedWorkerHost* worker_host =
       FindMatchingSharedWorkerHost(url, name, storage_key, same_site_cookies);
@@ -130,7 +131,7 @@ void SharedWorkerServiceImpl::ConnectToWorker(
     const blink::MessagePortChannel& message_port,
     scoped_refptr<network::SharedURLLoaderFactory> blob_url_loader_factory,
     const std::optional<blink::StorageKey>& storage_key_override) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   RenderFrameHostImpl* render_frame_host =
       RenderFrameHostImpl::FromID(client_render_frame_host_id);
@@ -139,6 +140,20 @@ void SharedWorkerServiceImpl::ConnectToWorker(
     // worker (i.e., nested worker).
     ScriptLoadFailed(std::move(client), /*error_message=*/"");
     return;
+  }
+
+  // A WebContents created with PrivilegedParams may forbid shared workers.
+  // Shared worker matching ignores SiteInstance, so a shared instance would
+  // bridge the privileged/ordinary process boundary; disallow it when the
+  // requesting frame's WebContents opts out.
+  if (WebContentsImpl* web_contents =
+          WebContentsImpl::FromRenderFrameHostImpl(render_frame_host)) {
+    const std::optional<WebContents::PrivilegedParams>& privileged_params =
+        web_contents->privileged_params();
+    if (privileged_params && privileged_params->disallow_shared_workers) {
+      ScriptLoadFailed(std::move(client), /*error_message=*/"");
+      return;
+    }
   }
 
   // We always use the render_frame_host storage key here as it doesn't matter
@@ -168,6 +183,15 @@ void SharedWorkerServiceImpl::ConnectToWorker(
           render_frame_host->GetStorageKey().origin())));
   const blink::StorageKey& storage_key =
       storage_key_override.value_or(render_frame_host->GetStorageKey());
+
+  // Ensure that the requesting process can access data for the storage key's
+  // origin before connecting to or creating a shared worker.
+  if (!ChildProcessSecurityPolicyImpl::GetInstance()->CanAccessDataForOrigin(
+          render_frame_host->GetProcess()->GetID().value(),
+          storage_key.origin())) {
+    ScriptLoadFailed(std::move(client), /*error_message=*/"");
+    return;
+  }
 
   if (base::FeatureList::IsEnabled(
           features::kEnforceSharedWorkerSameOriginCheck) &&
@@ -322,7 +346,7 @@ void SharedWorkerServiceImpl::ConnectToWorker(
 
 SharedWorkerHost* SharedWorkerServiceImpl::GetSharedWorkerHostFromToken(
     const blink::SharedWorkerToken& worker_token) const {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   auto it = shared_worker_hosts_.find(worker_token);
   if (it == shared_worker_hosts_.end())
     return nullptr;
@@ -330,8 +354,8 @@ SharedWorkerHost* SharedWorkerServiceImpl::GetSharedWorkerHostFromToken(
 }
 
 void SharedWorkerServiceImpl::DestroyHost(SharedWorkerHost* host) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  DCHECK(host);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
+  CHECK(host, base::NotFatalUntil::M160);
   shared_worker_hosts_.erase(host->token());
   worker_hosts_.erase(worker_hosts_.find(host));
 }
@@ -378,7 +402,7 @@ void SharedWorkerServiceImpl::NotifyClientRemoved(
   CHECK(it != shared_worker_client_counts_.end());
 
   int& count = it->second;
-  DCHECK_GT(count, 0);
+  CHECK_GT(count, 0, base::NotFatalUntil::M160);
   --count;
 
   // Only notify if there are no longer any active connections from this frame
@@ -401,8 +425,9 @@ SharedWorkerHost* SharedWorkerServiceImpl::CreateWorker(
     const blink::MessagePortChannel& message_port,
     scoped_refptr<network::SharedURLLoaderFactory> blob_url_loader_factory,
     const std::optional<blink::StorageKey>& storage_key_override) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  DCHECK(!blob_url_loader_factory || instance.url().SchemeIsBlob());
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
+  CHECK(!blob_url_loader_factory || instance.url().SchemeIsBlob(),
+        base::NotFatalUntil::M160);
 
   StoragePartitionImpl* partition =
       static_cast<StoragePartitionImpl*>(creator.GetStoragePartition());
@@ -436,8 +461,9 @@ SharedWorkerHost* SharedWorkerServiceImpl::CreateWorker(
 
   RenderProcessHost* worker_process_host = site_instance->GetOrCreateProcess(
       ProcessAllocationContext{ProcessAllocationSource::kSharedWorker});
-  DCHECK(worker_process_host);
-  DCHECK(worker_process_host->InSameStoragePartition(partition));
+  CHECK(worker_process_host, base::NotFatalUntil::M160);
+  CHECK(worker_process_host->InSameStoragePartition(partition),
+        base::NotFatalUntil::M160);
 
   if (!worker_process_host->Init()) {
     DVLOG(1) << "Couldn't start a new process for shared worker.";
@@ -453,7 +479,7 @@ SharedWorkerHost* SharedWorkerServiceImpl::CreateWorker(
           this, instance, std::move(site_instance),
           std::move(content_security_policies),
           creator.policy_container_host()->Clone()));
-  DCHECK(insertion_result.second);
+  CHECK(insertion_result.second, base::NotFatalUntil::M160);
   SharedWorkerHost* host = insertion_result.first->get();
   shared_worker_hosts_[host->token()] = host;
 
@@ -540,7 +566,7 @@ SharedWorkerHost* SharedWorkerServiceImpl::CreateWorker(
 
   // Ensures that WorkerScriptFetcher::CreateAndStart() doesn't synchronously
   // destroy the SharedWorkerHost.
-  DCHECK(weak_host);
+  CHECK(weak_host, base::NotFatalUntil::M160);
 
   return host;
 }
@@ -551,7 +577,7 @@ void SharedWorkerServiceImpl::StartWorker(
     blink::mojom::FetchClientSettingsObjectPtr
         outside_fetch_client_settings_object,
     std::optional<WorkerScriptFetcherResult> result) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   // The host may already be gone if something forcibly terminated the worker
   // before it could start (e.g., in tests, a UI action or the renderer process
@@ -577,8 +603,24 @@ void SharedWorkerServiceImpl::StartWorker(
     return;
   }
 
-  // TODO(crbug.com/41471904): Check if the main script's final response
-  // URL is committable.
+  // The final response URL is derived from data that may have been supplied by
+  // a renderer (e.g., via the URL list of a service worker provided response),
+  // so make sure the worker process is allowed to commit it before adopting it
+  // as this worker's URL.
+  //
+  // Only grant commit permissions if the URL is same-origin with the worker's
+  // expected origin (e.g. for Isolated Web Apps or extensions).
+  if (url::Origin::Create(result->final_response_url)
+          .IsSameOriginWith(host->instance().worker_storage_key().origin())) {
+    ChildProcessSecurityPolicyImpl::GetInstance()->GrantCommitURL(
+        host->GetProcessHost()->GetDeprecatedID(), result->final_response_url);
+  }
+  if (!ChildProcessSecurityPolicyImpl::GetInstance()->CanCommitURL(
+          host->GetProcessHost()->GetDeprecatedID(),
+          result->final_response_url)) {
+    DestroyHost(host.get());
+    return;
+  }
 
   // Get the factory used to instantiate the new shared worker instance in
   // the target process.

@@ -18,7 +18,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_set_html_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_set_html_unsafe_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_sanitizer_sanitizerconfig_sanitizerpresets.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedparseroptions.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedhtmlparseroptions.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_string_trustedhtml.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_string_trustedscript.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_stringlegacynulltoemptystring_trustedhtml.h"
@@ -34,7 +34,7 @@
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/script/script_element_base.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_html.h"
-#include "third_party/blink/renderer/core/trustedtypes/trusted_parser_options.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_html_parser_options.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_script.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_script_url.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_type_policy.h"
@@ -136,14 +136,17 @@ const char* GetMessage(TrustedTypeViolationKind kind) {
              "assignment and the 'default' policy failed to execute.";
     case kTrustedHTMLParserOptionsTransform:
       CHECK(RuntimeEnabledFeatures::NewHTMLSettingMethodsEnabled());
-      return "This document requires 'TrustedParserOptions' assignment.";
+      return "This document requires 'TrustedHTMLParserOptions' assignment.";
     case kTrustedHTMLParserOptionsTransformAndNoDefaultPolicyExisted:
       CHECK(RuntimeEnabledFeatures::NewHTMLSettingMethodsEnabled());
-      return "The TrustedParserOptions parser options transform failed and no "
-             "'default' policy for 'TrustedParserOptions' has been defined.";
+      return "The TrustedHTMLParserOptions parser options transform failed and "
+             "no "
+             "'default' policy for 'TrustedHTMLParserOptions' has been "
+             "defined.";
     case kTrustedHTMLParserOptionsTransformAndDefaultPolicyFailed:
       CHECK(RuntimeEnabledFeatures::NewHTMLSettingMethodsEnabled());
-      return "The TrustedParserOptions parser options transform failed and the "
+      return "The TrustedHTMLParserOptions parser options transform failed and "
+             "the "
              "'default' policy failed to execute.";
   }
   NOTREACHED();
@@ -159,13 +162,10 @@ String GetSamplePrefix(const AtomicString& interface_name,
   if (interface_name.empty()) {
     // No interface name? Then we have no prefix to use.
   } else if (interface_name == trusted_types_names::kEval) {
-    bool is_function =
-        RuntimeEnabledFeatures::TrustedTypesHTMLEnabled()
-            ? (value.starts_with(kFunctionAnonymousPrefix) ||
-               value.starts_with(kAsyncFunctionAnonymousPrefix) ||
-               value.starts_with(kGeneratorAnonymousPrefix) ||
-               value.starts_with(kAsyncGeneratorAnonymousPrefix))
-            : value.starts_with(kFunctionAnonymousPrefix);
+    bool is_function = value.starts_with(kFunctionAnonymousPrefix) ||
+                       value.starts_with(kAsyncFunctionAnonymousPrefix) ||
+                       value.starts_with(kGeneratorAnonymousPrefix) ||
+                       value.starts_with(kAsyncGeneratorAnonymousPrefix);
     sample_prefix.Append(is_function ? trusted_types_names::kFunction
                                      : trusted_types_names::kEval);
   } else if ((interface_name == trusted_types_names::kWorker ||
@@ -255,7 +255,7 @@ bool TrustedTypeFail(TrustedTypeViolationKind kind,
       execution_context->GetContentSecurityPolicy()
           ->AllowTrustedTypeAssignmentFailure(
               GetMessage(kind),
-              strip ? value.substr(static_cast<string_size_t>(strip)) : value,
+              strip ? value.substr(static_cast<wtf_size_t>(strip)) : value,
               prefix, issue_id);
 
   // TODO(1087743): Add a console message for Trusted Type-related Function
@@ -362,22 +362,19 @@ String GetStringFromScriptHelper(
     return script;
   }
 
-  if (RuntimeEnabledFeatures::TrustedTypesHTMLEnabled()) {
-    // https://w3c.github.io/trusted-types/dist/spec/#require-trusted-types-for-pre-navigation-check
-    // steps 5 + 6. The spec assumes that the return value will include the
-    // "javascript:" URL designator, but our implementation assumes it's
-    // stripped. Thus we'll add the prefix here, but will return the string
-    // without.
-    if (do_javascript_url_check &&
-        !KURL(StrCat({"javascript:", result->toString()})).IsValid()) {
-      if (TrustedTypeFail(
-              kNavigateToJavascriptURLAndDefaultPolicyCreatedInvalidURL,
-              context, interface_name, property_name, exception_state,
-              script)) {
-        return String();
-      }
-      return script;
+  // https://w3c.github.io/trusted-types/dist/spec/#require-trusted-types-for-pre-navigation-check
+  // steps 5 + 6. The spec assumes that the return value will include the
+  // "javascript:" URL designator, but our implementation assumes it's
+  // stripped. Thus we'll add the prefix here, but will return the string
+  // without.
+  if (do_javascript_url_check &&
+      !KURL(StrCat({"javascript:", result->toString()})).IsValid()) {
+    if (TrustedTypeFail(
+            kNavigateToJavascriptURLAndDefaultPolicyCreatedInvalidURL, context,
+            interface_name, property_name, exception_state, script)) {
+      return String();
     }
+    return script;
   }
 
   return result->toString();
@@ -647,7 +644,7 @@ TrustedTypesCheckForParserOptions(FragmentParserOptions options,
                                   const AtomicString& interface_name,
                                   const AtomicString& property_name,
                                   ExceptionState& exception_state) {
-  if (options.trust_mode() == FragmentParserOptions::TrustMode::kTrusted) {
+  if (options.IsTrusted()) {
     return options;
   }
 
@@ -677,7 +674,7 @@ TrustedTypesCheckForParserOptions(FragmentParserOptions options,
     return options;
   }
 
-  TrustedParserOptions* result = nullptr;
+  TrustedHTMLParserOptions* result = nullptr;
   {
     TryRethrowScope rethrow_scope(execution_context->GetIsolate(),
                                   exception_state);
@@ -725,12 +722,6 @@ String TrustedTypesCheckForFragment(const V8UnionStringOrTrustedHTML* html,
                                     const AtomicString& interface_name,
                                     const AtomicString& property_name,
                                     ExceptionState& exception_state) {
-  String compliant_string = TrustedTypesCheckForHTML(
-      html, execution_context, interface_name, property_name, exception_state);
-  if (exception_state.HadException()) {
-    return String();
-  }
-
   if (RuntimeEnabledFeatures::TrustedTypesCreateParserOptionsEnabled()) {
     auto trusted_options = TrustedTypesCheckForParserOptions(
         resolved_options, /*fail_if_default_policy_is_missing=*/false,
@@ -740,7 +731,23 @@ String TrustedTypesCheckForFragment(const V8UnionStringOrTrustedHTML* html,
     }
     resolved_options = *trusted_options;
   }
-  return compliant_string;
+
+  if (html && html->IsTrustedHTML()) {
+    return html->GetAsTrustedHTML()->toString();
+  }
+
+  const String raw_string = html ? html->GetAsString() : g_empty_string;
+
+  const bool is_sanitized_by_parser =
+      RuntimeEnabledFeatures::TrustedTypesCreateParserOptionsEnabled() &&
+      resolved_options.IsTrusted() && resolved_options.WillSanitize();
+
+  if (is_sanitized_by_parser) {
+    return raw_string;
+  }
+
+  return TrustedTypesCheckForHTML(raw_string, execution_context, interface_name,
+                                  property_name, exception_state);
 }
 
 std::tuple<String, FragmentParserOptions> TrustedTypesCheckForLegacyFragment(
@@ -749,24 +756,39 @@ std::tuple<String, FragmentParserOptions> TrustedTypesCheckForLegacyFragment(
     const AtomicString& interface_name,
     const AtomicString& property_name,
     ExceptionState& exception_state) {
-  String compliant_string = TrustedTypesCheckForHTML(
-      html, execution_context, interface_name, property_name, exception_state);
+  FragmentParserOptions resolved_options;
+  if (RuntimeEnabledFeatures::TrustedTypesCreateParserOptionsEnabled()) {
+    auto trusted_options = TrustedTypesCheckForParserOptions(
+        resolved_options, /*fail_if_default_policy_is_missing=*/false,
+        execution_context, interface_name, property_name, exception_state);
+    if (!trusted_options) {
+      return {String(), FragmentParserOptions()};
+    }
+    resolved_options = *trusted_options;
+  }
+
+  if (html && html->IsTrustedHTML()) {
+    return {html->GetAsTrustedHTML()->toString(), resolved_options};
+  }
+
+  const String raw_string =
+      html ? html->GetAsStringLegacyNullToEmptyString() : g_empty_string;
+
+  const bool is_sanitized_by_parser =
+      RuntimeEnabledFeatures::TrustedTypesCreateParserOptionsEnabled() &&
+      resolved_options.IsTrusted() && resolved_options.WillSanitize();
+
+  if (is_sanitized_by_parser) {
+    return {raw_string, resolved_options};
+  }
+
+  String compliant_string =
+      TrustedTypesCheckForHTML(raw_string, execution_context, interface_name,
+                               property_name, exception_state);
   if (exception_state.HadException()) {
     return {String(), FragmentParserOptions()};
   }
-
-  if (!RuntimeEnabledFeatures::TrustedTypesCreateParserOptionsEnabled()) {
-    return {compliant_string, FragmentParserOptions()};
-  }
-
-  auto trusted_options = TrustedTypesCheckForParserOptions(
-      FragmentParserOptions(), /*fail_if_default_policy_is_missing=*/false,
-      execution_context, interface_name, property_name, exception_state);
-  if (exception_state.HadException()) {
-    return {String(), FragmentParserOptions()};
-  }
-
-  return {compliant_string, trusted_options.value_or(FragmentParserOptions())};
+  return {compliant_string, resolved_options};
 }
 
 std::optional<FragmentParserOptions> TrustedTypesCheckForStreaming(

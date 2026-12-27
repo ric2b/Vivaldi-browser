@@ -1,7 +1,7 @@
 # SIMD and GPU Changes
 
 Use this guide for packet math, architecture backends, device annotations, CUDA/HIP/SYCL code, Tensor device
-execution, and the `unsupported/Eigen/GPU` module. The repository-root `AGENTS.md` still applies.
+execution, and the `contrib/Eigen/GPU` module. The repository-root `AGENTS.md` still applies.
 
 ## Packet math
 
@@ -26,6 +26,12 @@ interface used by evaluators.
   in ULPs against an appropriate scalar or higher-precision reference; test NaN, infinities, signed zero, subnormals,
   and domain boundaries explicitly where the platform exposes those IEEE-754 behaviors.
 
+A missing specialization is not always a compile error: some generic fallbacks in
+`Eigen/src/Core/GenericPacketMath.h` are semantically the identity or a single-lane version of the real operation, so
+a backend without the specialization computes silently wrong results rather than failing to build. Before calling a
+`p*` operation from code every backend instantiates, confirm the backends that will reach it implement it (SYCL's
+packet surface is the usual gap), and keep a scalar fallback for those that do not.
+
 The current source tree and `test/CMakeLists.txt` are authoritative for supported backends and configuration options;
 do not copy an architecture inventory into documentation.
 
@@ -42,7 +48,7 @@ operators reached from device code.
 - Define configuration macros before the first Eigen public header and keep index configuration consistent across
   translation units that exchange Eigen objects.
 - Include public module headers in tests and examples. Implementation headers under `Eigen/src/` and
-  `unsupported/Eigen/src/` are not user include points.
+  `contrib/Eigen/src/` are not user include points.
 
 ## Three GPU models
 
@@ -60,19 +66,30 @@ objects cross the host/device boundary.
 
 ### Tensor devices
 
-`unsupported/Eigen/Tensor` evaluates expressions through an explicit device. `GpuDevice` handles CUDA/HIP and
+`contrib/Eigen/Tensor` evaluates expressions through an explicit device. `GpuDevice` handles CUDA/HIP and
 `SyclDevice` handles SYCL; Tensor GPU kernels remain part of the Tensor implementation. Device-resident storage is
 normally supplied through `TensorMap`, and the destination selects execution with `out.device(device) = expression`.
-Consult `unsupported/Eigen/src/Tensor/README.md` and the nearby device implementation before changing memory,
+Host-side runtime calls in the device go through `EIGEN_GPU_RUNTIME_CHECK` in `Eigen/src/Core/util/GpuRuntime.h`.
+Kernel launches use `LAUNCH_GPU_KERNEL` in `contrib/Eigen/src/Tensor/TensorDeviceGpu.h`, which forwards to
+`internal::gpu_launch` in `GpuRuntime.h`. A result stored into a variable that only a `gpu_assert` inspects is
+unchecked in every release build.
+Consult `contrib/Eigen/src/Tensor/README.md` and the nearby device implementation before changing memory,
 synchronization, or callback semantics.
 
-### `unsupported/Eigen/GPU`
+### `contrib/Eigen/GPU`
 
 This is a host-side NVIDIA-library wrapper selected explicitly with `Eigen::gpu` types. `gpu::DeviceMatrix` is not a
 `MatrixBase` expression, and a supported expression maps to a CUDA library operation rather than Core coefficient
-evaluation or packet fusion. Define `EIGEN_USE_GPU` before including `<unsupported/Eigen/GPU>`, and consult
-`unsupported/Eigen/src/GPU/README.md`. Its tests under `unsupported/test/GPU/` are intentionally host-compiled `.cpp`
+evaluation or packet fusion. Define `EIGEN_USE_GPU` before including `<contrib/Eigen/GPU>`, and consult
+`contrib/Eigen/src/GPU/README.md`. Its tests under `contrib/test/GPU/` are intentionally host-compiled `.cpp`
 files.
+
+Asynchrony makes otherwise-ordinary refactors unsafe in this module. Freeing, reusing, or destroying memory, streams,
+events, and handles must respect stream order — synchronize or event-fence first, and treat a wait removed by a
+cleanup as correct only if it was redundant on every ownership mode (a borrowed handle's no-op deleter supplies none
+of the synchronization an owned one's teardown does). Do not encode a mode in a value the user can legitimately pass:
+a null stream is a valid stream with build-configurable meaning, not a "none" sentinel. Caches keyed on host identity
+(pointer, extent, nnz) are spoofable because reassignment reuses allocations; key on content or a generation counter.
 
 ## Validation
 
@@ -81,7 +98,7 @@ files.
 - Core device-callability changes: build and run the relevant `gpu_basic` or `gpu_example` target with the available
   CUDA/HIP compiler.
 - Tensor device changes: run the operation's CPU Tensor test plus the matching CUDA/HIP/SYCL test where available.
-- `unsupported/Eigen/GPU` changes: run the focused target under `unsupported/test/GPU/` and any affected library
+- `contrib/Eigen/GPU` changes: run the focused target under `contrib/test/GPU/` and any affected library
   integration target enabled by the local toolkit.
 - Report backends or hardware that were unavailable. Do not claim cross-backend validation from a host-only build.
 

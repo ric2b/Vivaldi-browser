@@ -28,6 +28,7 @@
 #include "ui/base/ui_base_features.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_test_api.h"
 #include "ui/compositor/layer_type.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/test/event_generator.h"
@@ -1440,9 +1441,9 @@ TEST_F(ScrollViewTest, CornerViewVisibility) {
   contents->SetBounds(0, 0, 200, 200);
   InvalidateAndRunScheduledLayoutOnScrollView();
 
-  // Corner view should not exist if using overlay scrollbars.
+  // Corner view should not be visible if using overlay scrollbars.
   if (scroll_view_->vertical_scroll_bar()->OverlapsContent()) {
-    EXPECT_FALSE(corner_view->parent());
+    EXPECT_FALSE(corner_view->GetVisible());
     return;
   }
 
@@ -1456,20 +1457,20 @@ TEST_F(ScrollViewTest, CornerViewVisibility) {
   EXPECT_EQ(scroll_view_->GetScrollBarLayoutWidth(), corner_view->width());
   EXPECT_EQ(scroll_view_->GetScrollBarLayoutHeight(), corner_view->height());
 
-  // Corner view should be removed when only the vertical scrollbar is visible.
+  // Corner view should be hidden when only the vertical scrollbar is visible.
   contents->SetBounds(0, 0, 50, 200);
   InvalidateAndRunScheduledLayoutOnScrollView();
-  EXPECT_FALSE(corner_view->parent());
+  EXPECT_FALSE(corner_view->GetVisible());
 
   // ... or when only the horizontal scrollbar is visible.
   contents->SetBounds(0, 0, 200, 50);
   InvalidateAndRunScheduledLayoutOnScrollView();
-  EXPECT_FALSE(corner_view->parent());
+  EXPECT_FALSE(corner_view->GetVisible());
 
   // ... or when no scrollbar is visible.
   contents->SetBounds(0, 0, 50, 50);
   InvalidateAndRunScheduledLayoutOnScrollView();
-  EXPECT_FALSE(corner_view->parent());
+  EXPECT_FALSE(corner_view->GetVisible());
 
   // Corner view should reappear when both scrollbars reappear.
   contents->SetBounds(0, 0, 200, 200);
@@ -1543,13 +1544,13 @@ TEST_F(ScrollViewTest, ContentsViewportLayerUsed_ScrollWithLayersDisabled) {
   child->SetPaintToLayer();
 
   // When contents does not have a layer, contents_viewport is TEXTURED layer.
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_TEXTURED);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsTextured());
   contents->SetPaintToLayer();
   // When contents is a TEXTURED layer.
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_NOT_DRAWN);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsNotDrawn());
   contents->SetPaintToLayer(ui::LAYER_NOT_DRAWN);
   // When contents is a NOT_DRAWN layer.
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_TEXTURED);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsTextured());
 }
 
 // Validates the layer of contents_viewport_, when contents_ does not have a
@@ -1571,7 +1572,7 @@ TEST_F(
   child->SetPaintToLayer();
   // TEXTURED layer needed for contents_viewport since a descendant view has a
   // layer.
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_TEXTURED);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsTextured());
 }
 
 // Validates if scroll_with_layers is enabled, we disallow to change the layer
@@ -1617,7 +1618,7 @@ TEST_F(
   child->SetPaintToLayer();
 
   scroll_view.SetContents(std::move(a_view));
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_TEXTURED);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsTextured());
 }
 
 // Validates correct behavior of layers used for contents_viewport used when
@@ -1629,16 +1630,16 @@ TEST_F(ScrollViewTest, ContentsViewportLayerUsed_ScrollWithLayersEnabled) {
   // scroll_with_layer feature ensures that contents_viewport always have a
   // layer.
   ASSERT_TRUE(test_api.contents_viewport()->layer());
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_NOT_DRAWN);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsNotDrawn());
   // scroll_with_layer feature enables a layer on content before adding to
   // contents_viewport_.
   View* contents = scroll_view.SetContents(std::make_unique<View>());
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_NOT_DRAWN);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsNotDrawn());
 
   View* child = contents->AddChildView(std::make_unique<View>());
   child->SetPaintToLayer();
 
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_NOT_DRAWN);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsNotDrawn());
 }
 
 // Validates if correct layers are used for contents_viewport used when
@@ -1653,18 +1654,18 @@ TEST_F(
   // scroll_with_layer feature ensures that contents_viewport always have a
   // layer.
   ASSERT_TRUE(test_api.contents_viewport()->layer());
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_NOT_DRAWN);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsNotDrawn());
 
   // changing the layer type that the scrollview enables on contents.
   scroll_view.SetContentsLayerType(ui::LAYER_NOT_DRAWN);
 
   View* contents = scroll_view.SetContents(std::make_unique<View>());
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_TEXTURED);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsTextured());
 
   View* child = contents->AddChildView(std::make_unique<View>());
   child->SetPaintToLayer();
 
-  EXPECT_EQ(test_api.contents_viewport()->layer()->type(), ui::LAYER_TEXTURED);
+  EXPECT_TRUE(test_api.contents_viewport()->layer()->AsTextured());
 }
 
 TEST_F(ScrollViewTest,
@@ -2223,6 +2224,49 @@ TEST_F(ScrollViewTest, HorizontalVerticalOverflowIndicators) {
   // The overflow indicators on the top and left should now be visible.
   EXPECT_TRUE(test_api.more_content_top()->GetVisible());
   EXPECT_TRUE(test_api.more_content_left()->GetVisible());
+}
+
+namespace {
+
+class ScrollOnVisibilityChangedView : public View {
+  METADATA_HEADER(ScrollOnVisibilityChangedView, View)
+
+ public:
+  ScrollOnVisibilityChangedView() = default;
+  ~ScrollOnVisibilityChangedView() override = default;
+
+  void VisibilityChanged(View* starting_from, bool is_visible) override {
+    if (is_visible) {
+      ScrollViewToVisible();
+    }
+  }
+};
+
+BEGIN_METADATA(ScrollOnVisibilityChangedView)
+END_METADATA
+
+}  // namespace
+
+// Regression test for crbug.com/558205215: scrolling a ScrollView during
+// PropagateVisibilityNotifications (e.g. when a child requests focus or scrolls
+// to visible on VisibilityChanged) must not mutate ScrollView::children_ while
+// iterating over them.
+TEST_F(ScrollViewTest, ScrollDuringVisibilityChangedDoesNotCrash) {
+  auto contents = std::make_unique<View>();
+  contents->SetPreferredSize(gfx::Size(100, 500));
+  auto* child =
+      contents->AddChildView(std::make_unique<ScrollOnVisibilityChangedView>());
+  child->SetBounds(0, 400, 100, 50);
+
+  scroll_view_->SetContents(std::move(contents));
+  scroll_view_->SetBoundsRect(gfx::Rect(0, 0, 100, 100));
+  scroll_view_->SetDrawOverflowIndicator(true);
+  scroll_view_->SetVisible(false);
+
+  // Making the ScrollView visible propagates visibility notifications down the
+  // tree. When `child` receives `VisibilityChanged(true)`, it scrolls itself
+  // into view, updating overflow indicators. This must not crash.
+  scroll_view_->SetVisible(true);
 }
 
 // Verifies that the next successful frame post-layout callback is called.
@@ -3193,8 +3237,8 @@ TEST_P(WidgetScrollViewTestRTLAndLayers, ScrollOffsetUsingLayers) {
   EXPECT_TRUE(compositor);
 
   // But setting on the impl side should fail since the layer isn't committed.
-  cc::ElementId element_id =
-      container->layer()->cc_layer_for_testing()->element_id();
+  ui::LayerTestApi layer_test_api(container->layer());
+  cc::ElementId element_id = layer_test_api.cc_layer()->element_id();
   EXPECT_FALSE(compositor->ScrollLayerTo(element_id, gfx::PointF(0, 0)));
   EXPECT_EQ(gfx::PointF(0, offset.y()), test_api.CurrentOffset());
 

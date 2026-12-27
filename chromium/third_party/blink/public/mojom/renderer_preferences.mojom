@@ -7,10 +7,10 @@ module blink.mojom;
 import "mojo/public/mojom/base/string16.mojom";
 import "mojo/public/mojom/base/time.mojom";
 import "third_party/blink/public/mojom/peerconnection/webrtc_ip_handling_policy.mojom";
-import "third_party/blink/public/mojom/user_agent/user_agent_metadata.mojom";
-import "ui/gfx/mojom/font_render_params.mojom";
-import "ui/events/mojom/keyboard_codes.mojom";
 import "third_party/blink/public/mojom/peerconnection/webrtc_ip_handling_url_entry.mojom";
+import "third_party/blink/public/mojom/user_agent/user_agent_metadata.mojom";
+import "ui/events/mojom/keyboard_codes.mojom";
+import "ui/gfx/mojom/font_render_params.mojom";
 
 const int64 kDefaultCaretBlinkIntervalInMilliseconds = 500;
 
@@ -76,7 +76,7 @@ struct RendererPreferences {
   // Whether or not to set custom colors at all.
   bool use_custom_colors = true;
 
-  [EnableIf=is_chromeos|is_linux|is_win]
+  [EnableIf=is_chromeos|is_linux|is_mac|is_win]
   bool use_overlay_scrollbar = false;
 
   // Set to false to not send referrers.
@@ -193,18 +193,31 @@ struct RendererPreferences {
   bool uses_platform_autofill = false;
 
   // Triggers for the Autofill AtMemory UI.
-  // Typing the trigger string or pressing keyboard shortcut in an editable DOM
-  // element (e.g., <input> or <div contenteditable>) opens a UI that lets the
-  // user search for and fill values into the field.
-  string autofill_trigger_string;         // An arbitrary string, e.g., "@@".
-  int32 autofill_shortcut_key_code = 0;   // A `ui::KeyboardCode`.
-  int32 autofill_shortcut_modifiers = 0;  // A `ui::EventFlags` bitmask.
+  // Pressing keyboard shortcut in an editable DOM element (e.g., <input> or
+  // <div contenteditable>) opens a UI that lets the user search for and fill
+  // values into the field.
+  //
+  // A `ui::KeyboardCode`.
+  int32 autofill_shortcut_key_code = 0;
+  // A `ui::EventFlags` bitmask.
+  int32 autofill_shortcut_modifiers = 0;
+  // Whether pressing Ctrl (or Cmd on Mac) twice triggers the Autofill AtMemory
+  // UI.
+  bool autofill_at_memory_double_ctrl_trigger_enabled = false;
 
   array<uint16> explicitly_allowed_network_ports;
 
   // Whether line wrapping should be enabled by default in view source pages.
   bool view_source_line_wrap_enabled = false;
 
+  // Whether the system color chooser is a modal dialog that steals focus from
+  // the browser window.
+  bool system_color_chooser_is_modal = false;
+
+  // Whether the Global Privacy Control is enabled for the profile (or via the
+  // DevTools override). Do not check this directly, instead use
+  // `IsGlobalPrivacyControlFeature(AndSetting)Enabled` to gate features/headers.
+  bool is_global_privacy_control_setting_enabled = false;
   // Vivaldi specific:
   // Maps to the Cycle focus setting in Vivaldi.
   bool allow_tab_cycle_from_webpage_into_ui = false;

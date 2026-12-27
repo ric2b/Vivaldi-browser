@@ -13,7 +13,7 @@
 #include "ui/menus/simple_menu_model.h"
 #include "url/gurl.h"
 
-class Browser;
+class BrowserWindowInterface;
 
 namespace content {
 struct ContextMenuParams;
@@ -33,7 +33,7 @@ class DeviceMenuController {
 
   static bool HasSupport(content::WebContents* web_contents);
 
-  void Populate(Browser* browser,
+  void Populate(BrowserWindowInterface* browser,
                 std::u16string label,
                 const std::optional<std::vector<std::string>>& icons,
                 bool dark_text_color,
@@ -52,7 +52,7 @@ class DeviceMenuController {
   GURL url_;
   std::string url_title_;
   std::map<int, base::Time> last_updated_map_;
-  Browser* browser_ = nullptr;
+  BrowserWindowInterface* browser_ = nullptr;
 };
 
 }  // namespace vivaldi

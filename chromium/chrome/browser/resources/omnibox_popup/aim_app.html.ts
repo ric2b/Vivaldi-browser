@@ -12,8 +12,10 @@ export function getHtml(this: OmniboxAimAppElement) {
   return html`<!--_html_template_start_-->
 <div id="content">
   <cr-omnibox-composebox searchbox-next-enabled id="composebox"
+      composebox-no-flicker-suggestions-fix
       searchbox-layout-mode="${this.getSearchboxLayoutMode_()}"
       ?disable-caret-color-animation="${!this.caretAnimationsEnabled_}"
+      ?energy-effect-enabled="${this.energyEffectEnabled_}"
       .showMenuOnClick="${false}"
       .shouldShowGhostFiles="${true}"
       .usePecApi="${this.usePecApi_}"
@@ -21,6 +23,7 @@ export function getHtml(this: OmniboxAimAppElement) {
       .smartComposeEnabled="${this.smartComposeEnabled_}"
       .submitButtonIconType="${SubmitButtonIconType.FORWARD}"
       .isOblongShape="${this.isOblongShape_}"
+      .closeOnEscape="${this.webuiOmniboxFullPopupEnabled_}"
       .webuiOmniboxSimplificationEnabled="${this.webuiOmniboxSimplificationEnabled_}"
       .showVoiceSearch="${true}"
       .disableVoiceSearchAnimation="${this.disableVoiceSearchAnimation_}"

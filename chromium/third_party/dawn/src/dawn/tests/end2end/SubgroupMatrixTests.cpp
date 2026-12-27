@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,7 @@
 #include "src/dawn/common/Math.h"
 #include "src/dawn/tests/DawnTest.h"
 #include "src/dawn/utils/WGPUHelpers.h"
+#include "src/utils/span.h"
 
 namespace dawn {
 namespace {
@@ -102,41 +104,6 @@ std::ostream& operator<<(std::ostream& o, const wgpu::SubgroupMatrixConfig& conf
       << ComponentTypeToWgslType(config.componentType) << " -> "
       << ComponentTypeToWgslType(config.resultComponentType);
     return o;
-}
-
-bool IsEqual(const wgpu::SubgroupMatrixConfig& lhs, const wgpu::SubgroupMatrixConfig& rhs) {
-    return lhs.componentType == rhs.componentType &&              //
-           lhs.resultComponentType == rhs.resultComponentType &&  //
-           lhs.M == rhs.M &&                                      //
-           lhs.N == rhs.N &&                                      //
-           lhs.K == rhs.K;
-}
-
-bool CrashesOnRX9060XT(const wgpu::SubgroupMatrixConfig& config, bool include8BitTypes) {
-    // TODO(crbug.com/525518027): These configs are crashing in the AMD driver during
-    // ID3D12Device::CreateComputePipelineState.
-    // AMD driver 32.0.31007.2036, 6/4/2026, AMD Agility SDK installer 26.10.07.02
-    // Note that these configs are not exhaustive; for example, these work:
-    // 16x16x16 f16 -> f16
-    // 16x16x16 f16 -> f32
-    // 16x16x16 i8 -> i32
-    // 16x16x16 i8 -> u32
-    // 16x16x16 u8 -> i32
-    // 16x16x16 u8 -> u32
-    using enum wgpu::SubgroupMatrixComponentType;
-    bool crashes = IsEqual(config, {I32, I32, 16, 16, 16}) ||  //
-                   IsEqual(config, {U32, U32, 16, 16, 16}) ||  //
-                   IsEqual(config, {I32, U32, 16, 16, 16}) ||  //
-                   IsEqual(config, {U32, I32, 16, 16, 16}) ||  //
-                   IsEqual(config, {F32, F32, 16, 16, 16});
-    if (include8BitTypes) {
-        crashes = crashes ||                                //
-                  IsEqual(config, {I8, I8, 16, 16, 16}) ||  //
-                  IsEqual(config, {I8, U8, 16, 16, 16}) ||  //
-                  IsEqual(config, {U8, I8, 16, 16, 16}) ||  //
-                  IsEqual(config, {U8, U8, 16, 16, 16});
-    }
-    return crashes;
 }
 
 /// A Matrix object holds the data and layout of a single matrix.
@@ -298,15 +265,23 @@ struct Matrix {
 void GenerateReferenceMatrixMultiply(Matrix& expected,
                                      const Matrix& lhs,
                                      const Matrix& rhs,
-                                     const Matrix& acc) {
+                                     const Matrix& acc,
+                                     uint32_t blockSize) {
     const bool is_float = expected.component_type == wgpu::SubgroupMatrixComponentType::F16 ||
                           expected.component_type == wgpu::SubgroupMatrixComponentType::F32;
     for (uint32_t r = 0; r < expected.rows; r++) {
         for (uint32_t c = 0; c < expected.cols; c++) {
             if (is_float) {
                 float ref = acc.GetFloat(c, r);
-                for (uint32_t k = 0; k < lhs.cols; k++) {
-                    ref += lhs.GetFloat(k, r) * rhs.GetFloat(c, k);
+                for (uint32_t block = 0; block < lhs.cols; block += blockSize) {
+                    float blockResult = 0.0f;
+                    for (uint32_t k = 0; k < blockSize; k++) {
+                        blockResult += lhs.GetFloat(block + k, r) * rhs.GetFloat(c, block + k);
+                    }
+                    ref += blockResult;
+                    if (expected.component_type == wgpu::SubgroupMatrixComponentType::F16) {
+                        ref = Float16ToFloat32(Float32ToFloat16(ref));
+                    }
                 }
                 expected.SetFloat(ref, c, r);
             } else {
@@ -329,6 +304,9 @@ class SubgroupMatrixTest : public DawnTest {
         }
         if (SupportsFeatures({wgpu::FeatureName::ShaderF16})) {
             features.push_back(wgpu::FeatureName::ShaderF16);
+        }
+        if (SupportsFeatures({wgpu::FeatureName::SubgroupSizeControl})) {
+            features.push_back(wgpu::FeatureName::SubgroupSizeControl);
         }
         return features;
     }
@@ -368,6 +346,81 @@ TEST_P(SubgroupMatrixTest, QueryConfigsMustReturnNonZeroConfigs) {
     ASSERT_EQ(adapter.GetInfo(&info), wgpu::Status::Success);
 
     ASSERT_NE(subgroupMatrixConfigs.configCount, 0u);
+}
+
+// Test that advertised subgroup matrix configurations succeed and configurations with an
+// unadvertised M dimension fail.
+TEST_P(SubgroupMatrixTest, AdvertisedConfigsValidated) {
+    DAWN_TEST_UNSUPPORTED_IF(
+        !adapter.HasFeature(wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix));
+
+    // TODO(crbug.com/492539239): Access violation during test teardown.
+    DAWN_TEST_UNSUPPORTED_IF(IsWindows() && IsVulkan() && IsAMD());
+
+    wgpu::AdapterInfo info;
+    wgpu::AdapterPropertiesSubgroupMatrixConfigs subgroupMatrixConfigs;
+    info.nextInChain = &subgroupMatrixConfigs;
+    ASSERT_EQ(adapter.GetInfo(&info), wgpu::Status::Success);
+    ASSERT_NE(subgroupMatrixConfigs.configCount, 0u);
+
+    uint32_t unsupportedM = 1;
+    while (std::any_of(
+        subgroupMatrixConfigs.configs,
+        subgroupMatrixConfigs.configs + subgroupMatrixConfigs.configCount,
+        [&](const wgpu::SubgroupMatrixConfig& config) { return config.M == unsupportedM; })) {
+        ++unsupportedM;
+    }
+
+    std::vector<wgpu::SubgroupMatrixConfig> supportedConfigs(
+        subgroupMatrixConfigs.configs,
+        subgroupMatrixConfigs.configs + subgroupMatrixConfigs.configCount);
+    std::vector<wgpu::SubgroupMatrixConfig> unsupportedConfigs = supportedConfigs;
+    for (auto& config : unsupportedConfigs) {
+        config.M = unsupportedM;
+    }
+
+    auto testConfigs = [&](const std::vector<wgpu::SubgroupMatrixConfig>& configs, bool supported) {
+        for (const auto& config : configs) {
+            std::ostringstream configTrace;
+            configTrace << config << " supported=" << supported;
+            SCOPED_TRACE(configTrace.str());
+
+            std::ostringstream shader;
+            shader << "enable chromium_experimental_subgroup_matrix;\n";
+            shader << "enable subgroups;\n";
+            if (config.componentType == wgpu::SubgroupMatrixComponentType::F16 ||
+                config.resultComponentType == wgpu::SubgroupMatrixComponentType::F16) {
+                shader << "enable f16;\n";
+            }
+            shader << "alias InputType = " << ComponentTypeToWgslType(config.componentType)
+                   << ";\n";
+            shader << "alias ResultType = " << ComponentTypeToWgslType(config.resultComponentType)
+                   << ";\n";
+            shader << "const M = " << config.M << ";\n";
+            shader << "const N = " << config.N << ";\n";
+            shader << "const K = " << config.K << ";\n";
+            shader << "const SubgroupMaxSize = " << info.subgroupMaxSize << ";\n";
+            shader << R"(
+@compute @workgroup_size(SubgroupMaxSize)
+fn main() {
+    let lhs = subgroup_matrix_left<InputType, K, M>();
+    let rhs = subgroup_matrix_right<InputType, N, K>();
+    _ = subgroupMatrixMultiply<ResultType>(lhs, rhs);
+})";
+
+            wgpu::ComputePipelineDescriptor csDesc;
+            csDesc.compute.module = utils::CreateShaderModule(device, shader.str());
+            if (supported) {
+                device.CreateComputePipeline(&csDesc);
+            } else {
+                ASSERT_DEVICE_ERROR_MSG(device.CreateComputePipeline(&csDesc),
+                                        testing::HasSubstr("not supported by the device"));
+            }
+        }
+    };
+
+    testConfigs(supportedConfigs, true);
+    testConfigs(unsupportedConfigs, false);
 }
 
 // Test that Dawn validates the X-dimension of the workgroup size when subgroup matrices are used,
@@ -417,6 +470,86 @@ fn main() {
 }
 
 DAWN_INSTANTIATE_TEST(SubgroupMatrixTest, D3D12Backend(), MetalBackend(), VulkanBackend());
+
+class SubgroupMatrixSubgroupSizeControlTest : public SubgroupMatrixTest {};
+
+// Test that an explicit subgroup size, rather than the device maximum subgroup size, is used to
+// validate the workgroup size of an entry point that uses subgroup matrices.
+TEST_P(SubgroupMatrixSubgroupSizeControlTest, WorkgroupSizeUsesExplicitSubgroupSize) {
+    DAWN_TEST_UNSUPPORTED_IF(
+        !device.HasFeature(wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix) ||
+        !device.HasFeature(wgpu::FeatureName::SubgroupSizeControl));
+
+    // TODO(crbug.com/492539239): Access violation during test teardown.
+    DAWN_SUPPRESS_TEST_IF(IsWindows11() && IsAMD() && IsVulkan());
+
+    wgpu::AdapterInfo info;
+    wgpu::AdapterPropertiesSubgroupMatrixConfigs subgroupMatrixConfigs;
+    info.nextInChain = &subgroupMatrixConfigs;
+    ASSERT_EQ(device.GetAdapterInfo(&info), wgpu::Status::Success);
+
+    // A size smaller than the maximum is needed to distinguish explicit-subgroup-size validation
+    // from the default maximum-subgroup-size validation.
+    DAWN_TEST_UNSUPPORTED_IF(info.subgroupMinSize == info.subgroupMaxSize);
+
+    bool testedConfig = false;
+    for (uint32_t subgroupSize = info.subgroupMinSize; subgroupSize < info.subgroupMaxSize;
+         subgroupSize *= 2) {
+        for (size_t i = 0; i < subgroupMatrixConfigs.configCount; i++) {
+            const auto& config = subgroupMatrixConfigs.configs[i];
+
+            std::ostringstream configTrace;
+            configTrace << config << " (subgroupSize=" << subgroupSize << ")";
+
+            // Intel Gen12 cannot use subgroup size 8 on D3D12 despite advertising it as the
+            // minimum.
+            if (IsD3D12() && IsIntelGen12() && subgroupSize == 8) {
+                std::cout << "Skipping config: " << configTrace.str() << "\n";
+                continue;
+            }
+
+            // TODO(crbug.com/564583985): Remove this skip once SubgroupMatrixConfig exposes
+            // supported subgroup sizes. On D3D12 WARP, 4x4x4 configs are only supported at
+            // subgroup_size(4).
+            if (IsD3D12() && IsWARP() && config.M == 4 && config.N == 4 && config.K == 4 &&
+                subgroupSize != 4) {
+                std::cout << "Skipping config: " << configTrace.str() << "\n";
+                continue;
+            }
+
+            SCOPED_TRACE(configTrace.str());
+            testedConfig = true;
+
+            std::ostringstream shader;
+            shader << "enable subgroups;\n";
+            shader << "enable subgroup_size_control;\n";
+            shader << "enable chromium_experimental_subgroup_matrix;\n";
+            if (config.resultComponentType == wgpu::SubgroupMatrixComponentType::F16) {
+                shader << "enable f16;\n";
+            }
+            shader << "alias ResultComponentType = "
+                   << ComponentTypeToWgslType(config.resultComponentType) << ";\n";
+            shader << "const M = " << config.M << ";\n";
+            shader << "const N = " << config.N << ";\n";
+            shader << "const SubgroupSize = " << subgroupSize << ";\n";
+            shader << R"(
+@compute @workgroup_size(SubgroupSize) @subgroup_size(SubgroupSize)
+fn main() {
+    _ = subgroup_matrix_result<ResultComponentType, N, M>();
+})";
+
+            wgpu::ComputePipelineDescriptor csDesc;
+            csDesc.compute.module = utils::CreateShaderModule(device, shader.str());
+            device.CreateComputePipeline(&csDesc);
+        }
+    }
+    DAWN_TEST_UNSUPPORTED_IF(!testedConfig);
+}
+
+DAWN_INSTANTIATE_TEST(SubgroupMatrixSubgroupSizeControlTest,
+                      D3D12Backend(),
+                      MetalBackend(),
+                      VulkanBackend());
 
 enum MatrixOp {
     MatrixMultiply,
@@ -491,7 +624,30 @@ class SubgroupMatrix_MatrixMatrixArithmeticTest : public SubgroupMatrixArithmeti
         }
         shader << ";\n";
 
-        shader << "const kLoadOffset = K * M;\n";
+        shader << "const kLoadOffset = K * M";
+        if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
+            config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
+            shader << "/4";
+        }
+        shader << ";\n";
+        shader << "const kLeftStride = " << (columnMajor ? "M" : "K");
+        if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
+            config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
+            shader << "/4";
+        }
+        shader << ";\n";
+        shader << "const kRightStride = " << (columnMajor ? "K" : "N");
+        if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
+            config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
+            shader << "/4";
+        }
+        shader << ";\n";
+        shader << "const kResultStride = " << (columnMajor ? "M" : "N");
+        if (config.resultComponentType == wgpu::SubgroupMatrixComponentType::U8 ||
+            config.resultComponentType == wgpu::SubgroupMatrixComponentType::I8) {
+            shader << "/4";
+        }
+        shader << ";\n";
         shader << "const SubgroupMaxSize = " << subgroupMaxSize << ";\n";
         shader << R"(
 @group(0) @binding(0) var<storage, read>       inputs : array<InputArrayType, kInputArraySize>;
@@ -503,25 +659,15 @@ if sgid != 0 {
   return;
 }
 )";
-        std::string loadLHS;
-        std::string loadRHS;
-        std::string loadAcc;
-        std::string storeResult;
-        if (columnMajor) {
-            // When the matrix is stored in column major, the stride should be the total number of
-            // rows.
-            loadLHS = "let lhs = subgroupMatrixLoad<LeftType>(&inputs,  0, true, M);";
-            loadRHS = "let rhs = subgroupMatrixLoad<RightType>(&inputs, kLoadOffset, true, K);";
-            loadAcc = "var result = subgroupMatrixLoad<ResultType>(&output,  0, true, M);";
-            storeResult = "subgroupMatrixStore(&output, 0, result, true, M);";
-        } else {
-            // When the matrix is stored in row major, the stride should be the total number of
-            // columns.
-            loadLHS = "let lhs = subgroupMatrixLoad<LeftType>(&inputs,  0, false, K);";
-            loadRHS = "let rhs = subgroupMatrixLoad<RightType>(&inputs, kLoadOffset, false, N);";
-            loadAcc = "var result = subgroupMatrixLoad<ResultType>(&output, 0, false, N);";
-            storeResult = "subgroupMatrixStore(&output, 0, result, false, N);";
-        }
+        std::string major = columnMajor ? "col_major" : "row_major";
+        std::string loadLHS =
+            "let lhs = subgroupMatrixLoad<LeftType, " + major + ">(&inputs, 0, kLeftStride);";
+        std::string loadRHS = "let rhs = subgroupMatrixLoad<RightType, " + major +
+                              ">(&inputs, kLoadOffset, kRightStride);";
+        std::string loadAcc = "var result = subgroupMatrixLoad<ResultType, " + major +
+                              ">(&output, 0, kResultStride);";
+        std::string storeResult =
+            "subgroupMatrixStore<" + major + ">(&output, 0, result, kResultStride);";
 
         shader << loadLHS << "\n" << loadRHS << "\n";
 
@@ -601,7 +747,7 @@ if sgid != 0 {
 
         // Verify the result against a reference implementation.
         Matrix expected(config.N, config.M, config.resultComponentType, columnMajor);
-        GenerateReferenceMatrixMultiply(expected, inputLHS, inputRHS, acc);
+        GenerateReferenceMatrixMultiply(expected, inputLHS, inputRHS, acc, config.K);
         EXPECT_BUFFER_U8_RANGE_EQ(expected.data, output, 0, expected.TotalByteSize()) << config;
     }
 };
@@ -624,13 +770,6 @@ TEST_P(SubgroupMatrix_MatrixMatrixArithmeticTest, MatrixMultiply) {
     // Test each supported config.
     for (size_t i = 0; i < subgroupMatrixConfigs.configCount; i++) {
         auto& config = subgroupMatrixConfigs.configs[i];
-
-        if (IsWindows() && IsAMD() && IsD3D12()) {
-            if (CrashesOnRX9060XT(config, true)) {
-                std::cout << "Skipping config: " << config << "\n";
-                continue;
-            }
-        }
 
         TestSubgroupMatrixConfig(config, op, info.subgroupMaxSize, columnMajor);
     }
@@ -685,6 +824,13 @@ class SubgroupMatrix_MatrixScalarArithmeticTest : public SubgroupMatrixArithmeti
         }
         shader << ";\n";
 
+        shader << "const kStride = " << (columnMajor ? "M" : "K");
+        if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
+            config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
+            shader << "/4";
+        }
+        shader << ";\n";
+
         shader << "const SubgroupMaxSize = " << subgroupMaxSize << ";\n";
         shader << R"(
 @group(0) @binding(0) var<storage, read>       inputs : array<ScalarShaderType, kMatrixDataSize>;
@@ -697,19 +843,11 @@ if sgid != 0 {
 }
 )";
 
-        std::string loadLHS;
-        std::string storeResult;
-        if (columnMajor) {
-            // When the matrix is stored in column major, the stride should be the total number of
-            // rows.
-            loadLHS = "let lhs = subgroupMatrixLoad<LeftType>(&inputs,  0, true, M);";
-            storeResult = "subgroupMatrixStore(&output, 0, result, true, M);";
-        } else {
-            // When the matrix is stored in row major, the stride should be the total number of
-            // columns.
-            loadLHS = "let lhs = subgroupMatrixLoad<LeftType>(&inputs,  0, false, K);";
-            storeResult = "subgroupMatrixStore(&output, 0, result, false, K);";
-        }
+        const std::string major = columnMajor ? "col_major" : "row_major";
+        std::string loadLHS =
+            "let lhs = subgroupMatrixLoad<LeftType, " + major + ">(&inputs, 0, kStride);";
+        std::string storeResult =
+            "subgroupMatrixStore<" + major + ">(&output, 0, result, kStride);";
 
         shader << loadLHS << "\n";
 
@@ -839,13 +977,6 @@ TEST_P(SubgroupMatrix_MatrixScalarArithmeticTest, MatrixScalar) {
     for (size_t i = 0; i < subgroupMatrixConfigs.configCount; i++) {
         auto& config = subgroupMatrixConfigs.configs[i];
 
-        if (IsWindows() && IsAMD() && IsD3D12()) {
-            if (CrashesOnRX9060XT(config, true)) {
-                std::cout << "Skipping config: " << config << "\n";
-                continue;
-            }
-        }
-
         TestSubgroupMatrixConfig(config, op, info.subgroupMaxSize, columnMajor);
     }
 }
@@ -883,55 +1014,62 @@ class SubgroupMatrix_MatrixStoreTest : public DawnTestWithParams<MatrixStorePara
         return features;
     }
 
+    static bool NeedsF16(const wgpu::SubgroupMatrixConfig& config, uint32_t array_bytes) {
+        return config.componentType == wgpu::SubgroupMatrixComponentType::F16 ||
+               config.resultComponentType == wgpu::SubgroupMatrixComponentType::F16 ||
+               array_bytes == 2;
+    }
+
     wgpu::ComputePipeline GetComputePipelineFromSubgroupMatrixConfig(
         const wgpu::SubgroupMatrixConfig& config,
         uint32_t subgroupMaxSize,
         bool inputColumnMajor,
-        bool majorness_template) {
+        uint32_t array_bytes) {
+        uint32_t mat_ele_bytes = ComponentTypeToByteSize(config.componentType);
+        uint32_t factor =
+            std::max(array_bytes, mat_ele_bytes) / std::min(array_bytes, mat_ele_bytes);
+        std::string factor_operator = array_bytes < mat_ele_bytes ? "*" : "/";
+        std::string array_type;
+        switch (array_bytes) {
+            case 2:
+                array_type = "f16";
+                break;
+            case 4:
+                array_type = "u32";
+                break;
+            case 8:
+                array_type = "vec2u";
+                break;
+            case 16:
+                array_type = "vec4u";
+                break;
+        }
+
         // Generate a shader that stores a subgroup matrix into a storage buffer.
         std::ostringstream shader;
         shader << "enable chromium_experimental_subgroup_matrix;\n";
-        if (config.componentType == wgpu::SubgroupMatrixComponentType::F16 ||
-            config.resultComponentType == wgpu::SubgroupMatrixComponentType::F16) {
+        if (NeedsF16(config, array_bytes)) {
             shader << "enable f16;\n";
         }
         shader << "\n";
         shader << "alias ComponentType = " << ComponentTypeToWgslType(config.componentType)
                << ";\n";
-        shader << "alias ArrayType = " << ComponentTypeToScalarShaderType(config.componentType)
-               << ";\n\n";
+        shader << "alias ArrayType = " << array_type << ";\n\n";
         shader << "alias InputType = subgroup_matrix_left<ComponentType, K, M>;\n";
         shader << "const K = " << config.K << ";\n";
         shader << "const M = " << config.M << ";\n";
 
         shader << "const kStoreOffset = K * M";
-        if (majorness_template) {
-            // Offset in terms of ArrayType
-            if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
-                config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
-                shader << "/4";
-            }
-        }
+        // Offset in terms of ArrayType
+        shader << " " << factor_operator << " " << factor;
         shader << ";\n";
 
         shader << "const stride = " << (inputColumnMajor ? "M" : "K");
-        if (majorness_template) {
-            // Offset in terms of ArrayType
-            if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
-                config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
-                shader << "/4";
-            }
-        }
+        // Offset in terms of ArrayType
+        shader << " " << factor_operator << " " << factor;
         shader << ";\n";
 
-        shader << "const kInputArraySize = kStoreOffset";
-        if (!majorness_template) {
-            if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
-                config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
-                shader << "/4";
-            }
-        }
-        shader << ";\n";
+        shader << "const kInputArraySize = kStoreOffset" << ";\n";
 
         shader << "const SubgroupMaxSize = " << subgroupMaxSize << ";\n";
         shader << R"(
@@ -942,33 +1080,16 @@ class SubgroupMatrix_MatrixStoreTest : public DawnTestWithParams<MatrixStorePara
 fn main() {
 )";
 
-        if (majorness_template) {
-            if (inputColumnMajor) {
-                shader << "let input_matrix = subgroupMatrixLoad<InputType, col_major>(&input, 0, "
-                          "stride);\n";
-                shader << "subgroupMatrixStore<col_major>(&output, kStoreOffset, input_matrix, "
-                          "stride);\n";
-            } else {
-                shader << "let input_matrix = subgroupMatrixLoad<InputType, row_major>(&input,  0, "
-                          "stride);\n";
-                shader << "subgroupMatrixStore<row_major>(&output, kStoreOffset, input_matrix, "
-                          "stride);\n";
-            }
+        if (inputColumnMajor) {
+            shader << "let input_matrix = subgroupMatrixLoad<InputType, col_major>(&input, 0, "
+                      "stride);\n";
+            shader << "subgroupMatrixStore<col_major>(&output, kStoreOffset, input_matrix, "
+                      "stride);\n";
         } else {
-            if (inputColumnMajor) {
-                // When the matrix is stored in column major, the stride should be the total number
-                // of rows.
-                shader << "let input_matrix = subgroupMatrixLoad<InputType>(&input, 0, true, "
-                          "stride);\n";
-                shader << "subgroupMatrixStore(&output, kStoreOffset, input_matrix, true, stride);";
-            } else {
-                // When the matrix is stored in row major, the stride should be the total number of
-                // columns.
-                shader << "let input_matrix = subgroupMatrixLoad<InputType>(&input,  0, false, "
-                          "stride);\n";
-                shader
-                    << "subgroupMatrixStore(&output, kStoreOffset, input_matrix, false, stride);\n";
-            }
+            shader << "let input_matrix = subgroupMatrixLoad<InputType, row_major>(&input,  0, "
+                      "stride);\n";
+            shader << "subgroupMatrixStore<row_major>(&output, kStoreOffset, input_matrix, "
+                      "stride);\n";
         }
 
         shader << "\n}";
@@ -981,11 +1102,11 @@ fn main() {
     void TestSubgroupMatrixConfig(const wgpu::SubgroupMatrixConfig& config,
                                   uint32_t subgroupMaxSize,
                                   bool inputColumnMajor,
-                                  bool majorness_template) {
+                                  uint32_t array_bytes) {
         // In the tests we use a compute pipeline to store a subgroup matrix into a storage buffer
         // and check if the data in the buffer matches the expectation.
         wgpu::ComputePipeline pipeline = GetComputePipelineFromSubgroupMatrixConfig(
-            config, subgroupMaxSize, inputColumnMajor, majorness_template);
+            config, subgroupMaxSize, inputColumnMajor, array_bytes);
 
         // Create the input matrix and fill it with values.
         Matrix inputMatrix(config.K, config.M, config.componentType, inputColumnMajor);
@@ -1023,10 +1144,11 @@ fn main() {
 
         // Verify the result in the output buffer.
         std::vector<uint8_t> zeroBuffer(storeOffset, static_cast<uint8_t>(0));
-        EXPECT_BUFFER_U8_RANGE_EQ(zeroBuffer.data(), output, 0, storeOffset) << config;
+        EXPECT_BUFFER_U8_RANGE_EQ(zeroBuffer.data(), output, 0, storeOffset)
+            << config << "\narray_bytes = " << array_bytes;
         EXPECT_BUFFER_U8_RANGE_EQ(inputMatrix.data, output, storeOffset,
                                   inputMatrix.TotalByteSize())
-            << config;
+            << config << "\narray_bytes = " << array_bytes;
     }
 };
 
@@ -1044,15 +1166,26 @@ TEST_P(SubgroupMatrix_MatrixStoreTest, MatrixStoreWithOffset) {
     for (size_t i = 0; i < subgroupMatrixConfigs.configCount; i++) {
         auto& config = subgroupMatrixConfigs.configs[i];
 
-        if (IsWindows() && IsAMD() && IsD3D12()) {
-            if (CrashesOnRX9060XT(config, false)) {
-                std::cout << "Skipping config: " << config << "\n";
+        // For majorness templated variants, test a variety of array element types.
+        for (uint32_t j = 2; j <= 16; j <<= 1) {
+            if (j < ComponentTypeToByteSize(config.componentType)) {
                 continue;
             }
-        }
 
-        TestSubgroupMatrixConfig(config, info.subgroupMaxSize, GetParam().mInputColumnMajor, false);
-        TestSubgroupMatrixConfig(config, info.subgroupMaxSize, GetParam().mInputColumnMajor, true);
+            // TODO(b/542145066): IMG has a problem with mismatched components.
+            if (IsImgTec() && j != 2) {
+                continue;
+            }
+            uint32_t stride = GetParam().mInputColumnMajor ? config.M : config.K;
+            uint32_t stride_bytes = stride * ComponentTypeToByteSize(config.componentType);
+            if (j <= stride_bytes) {
+                if (NeedsF16(config, j) && !adapter.HasFeature(wgpu::FeatureName::ShaderF16)) {
+                    continue;
+                }
+                TestSubgroupMatrixConfig(config, info.subgroupMaxSize, GetParam().mInputColumnMajor,
+                                         j);
+            }
+        }
     }
 }
 
@@ -1064,6 +1197,279 @@ DAWN_INSTANTIATE_TEST_P(SubgroupMatrix_MatrixStoreTest,
                         },
                         {
                             // Input matrix is in column-major or not
+                            true,
+                            false,
+                        });
+
+// Tests that out-of-bounds subgroupMatrixLoad/subgroupMatrixStore accesses do not affect buffer
+// data that lies outside of the range that is bound to the shader.
+using DynamicOffset = bool;
+DAWN_TEST_PARAM_STRUCT(MatrixOutOfBoundsParams, InputColumnMajor, DynamicOffset);
+class SubgroupMatrix_OutOfBoundsTest : public DawnTestWithParams<MatrixOutOfBoundsParams> {
+  protected:
+    static constexpr uint8_t kCanaryByte = 0xCD;
+
+    std::vector<wgpu::FeatureName> GetRequiredFeatures() override {
+        std::vector<wgpu::FeatureName> features;
+        if (SupportsFeatures({wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix})) {
+            features.push_back(wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix);
+        }
+        if (SupportsFeatures({wgpu::FeatureName::ShaderF16})) {
+            features.push_back(wgpu::FeatureName::ShaderF16);
+        }
+        return features;
+    }
+
+    static bool NeedsF16(const wgpu::SubgroupMatrixConfig& config) {
+        return config.componentType == wgpu::SubgroupMatrixComponentType::F16;
+    }
+
+    // Builds a shader that performs a fully in-bounds load from `input`, and an out-of-bounds
+    // store into `output`.
+    std::string GetStoreOutOfBoundsShader(const wgpu::SubgroupMatrixConfig& config,
+                                          uint32_t subgroupMaxSize,
+                                          bool inputColumnMajor) {
+        const char* major = inputColumnMajor ? "col_major" : "row_major";
+        std::ostringstream shader;
+        shader << "enable chromium_experimental_subgroup_matrix;\n";
+        if (NeedsF16(config)) {
+            shader << "enable f16;\n";
+        }
+        shader << "\nalias ComponentType = " << ComponentTypeToWgslType(config.componentType)
+               << ";\n";
+        shader << "alias InputType = subgroup_matrix_left<ComponentType, K, M>;\n";
+        shader << "const K = " << config.K << ";\n";
+        shader << "const M = " << config.M << ";\n";
+        shader << "const naturalStride = " << (inputColumnMajor ? config.M : config.K) << ";\n";
+        // A stride well beyond the natural minimum makes the store's accessed range extend past
+        // the bound sub-range of `output`, forcing a dynamic out-of-bounds access.
+        shader << "const oobStride = naturalStride * 2;\n";
+        shader << "const SubgroupMaxSize = " << subgroupMaxSize << ";\n";
+        shader << R"(
+@group(0) @binding(0) var<storage, read>       input : array<ComponentType, K * M>;
+@group(0) @binding(1) var<storage, read_write> output : array<ComponentType>;
+
+@compute @workgroup_size(SubgroupMaxSize)
+fn main() {
+)";
+        shader << "  let mat = subgroupMatrixLoad<InputType, " << major
+               << ">(&input, 0, naturalStride);\n";
+        shader << "  subgroupMatrixStore<" << major << ">(&output, 0, mat, oobStride);\n";
+        shader << "}";
+        return shader.str();
+    }
+
+    // Builds a shader that performs an out-of-bounds load from `input`.
+    std::string GetLoadOutOfBoundsShader(const wgpu::SubgroupMatrixConfig& config,
+                                         uint32_t subgroupMaxSize,
+                                         bool inputColumnMajor) {
+        const char* major = inputColumnMajor ? "col_major" : "row_major";
+        std::ostringstream shader;
+        shader << "enable chromium_experimental_subgroup_matrix;\n";
+        if (NeedsF16(config)) {
+            shader << "enable f16;\n";
+        }
+        shader << "\nalias ComponentType = " << ComponentTypeToWgslType(config.componentType)
+               << ";\n";
+        shader << "alias InputType = subgroup_matrix_left<ComponentType, K, M>;\n";
+        shader << "const K = " << config.K << ";\n";
+        shader << "const M = " << config.M << ";\n";
+        shader << "const naturalStride = " << (inputColumnMajor ? config.M : config.K) << ";\n";
+        // A stride well beyond the natural minimum makes the load's accessed range extend past
+        // the bound sub-range of `input`, forcing a dynamic out-of-bounds access.
+        shader << "const oobStride = naturalStride * 2;\n";
+        shader << "const kStoreOffset = K * M;\n";
+        shader << "const SubgroupMaxSize = " << subgroupMaxSize << ";\n";
+        shader << R"(
+@group(0) @binding(0) var<storage, read>       input : array<ComponentType>;
+@group(0) @binding(1) var<storage, read_write> output : array<ComponentType, kStoreOffset * 2>;
+
+@compute @workgroup_size(SubgroupMaxSize)
+fn main() {
+)";
+        shader << "  let mat = subgroupMatrixLoad<InputType, " << major
+               << ">(&input, 0, oobStride);\n";
+        shader << "  subgroupMatrixStore<" << major
+               << ">(&output, kStoreOffset, mat, naturalStride);\n";
+        shader << "}";
+        return shader.str();
+    }
+
+    wgpu::ComputePipeline MakePipeline(const std::string& source, wgpu::BindGroupLayout bgl) {
+        wgpu::ComputePipelineDescriptor csDesc;
+        csDesc.layout = utils::MakeBasicPipelineLayout(device, &bgl);
+        csDesc.compute.module = utils::CreateShaderModule(device, source);
+        return device.CreateComputePipeline(&csDesc);
+    }
+
+    wgpu::BindGroupLayout MakeBindGroupLayout(bool inputIsDynamic, bool outputIsDynamic) {
+        return utils::MakeBindGroupLayout(
+            device,
+            {{0, wgpu::ShaderStage::Compute, wgpu::BufferBindingType::ReadOnlyStorage,
+              inputIsDynamic},
+             {1, wgpu::ShaderStage::Compute, wgpu::BufferBindingType::Storage, outputIsDynamic}});
+    }
+
+    uint32_t GetDynamicOffset(bool useDynamicOffset) {
+        return useDynamicOffset ? GetSupportedLimits().minStorageBufferOffsetAlignment : 0u;
+    }
+
+    void TestStoreOutOfBounds(const wgpu::SubgroupMatrixConfig& config,
+                              uint32_t subgroupMaxSize,
+                              bool inputColumnMajor,
+                              bool useDynamicOffset) {
+        wgpu::BindGroupLayout bgl = MakeBindGroupLayout(false, useDynamicOffset);
+        wgpu::ComputePipeline pipeline =
+            MakePipeline(GetStoreOutOfBoundsShader(config, subgroupMaxSize, inputColumnMajor), bgl);
+
+        Matrix inputMatrix(config.K, config.M, config.componentType, inputColumnMajor);
+        inputMatrix.Fill(0);
+        wgpu::Buffer inputBuffer =
+            utils::CreateBufferFromData(device, inputMatrix.data, inputMatrix.TotalByteSize(),
+                                        wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage);
+
+        uint64_t minBindingSize = inputMatrix.TotalByteSize();
+        uint32_t dynamicOffset = GetDynamicOffset(useDynamicOffset);
+        uint64_t physicalOutputSize = dynamicOffset + minBindingSize * 2;
+        std::vector<uint8_t> canary(physicalOutputSize, kCanaryByte);
+        wgpu::Buffer output =
+            utils::CreateBufferFromData(device, canary.data(), physicalOutputSize,
+                                        wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage);
+
+        wgpu::BindGroup bindGroup =
+            utils::MakeBindGroup(device, bgl, {{0, inputBuffer}, {1, output, 0, minBindingSize}});
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        pass.SetPipeline(pipeline);
+        pass.SetBindGroup(0, bindGroup, useDynamicOffset ? 1 : 0, &dynamicOffset);
+        pass.DispatchWorkgroups(1);
+        pass.End();
+        wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+
+        // Only `output[dynamicOffset, dynamicOffset + minBindingSize)` is bound to the shader;
+        // everything outside of that is not accessible and must retain its canary value,
+        // regardless of how the out-of-bounds store is handled.
+        if (dynamicOffset > 0) {
+            std::vector<uint8_t> expectedHead(dynamicOffset, kCanaryByte);
+            EXPECT_BUFFER_U8_RANGE_EQ(expectedHead.data(), output, 0, dynamicOffset) << config;
+        }
+        uint64_t tailOffset = dynamicOffset + minBindingSize;
+        std::vector<uint8_t> expectedCanary(physicalOutputSize - tailOffset, kCanaryByte);
+        EXPECT_BUFFER_U8_RANGE_EQ(expectedCanary.data(), output, static_cast<uint32_t>(tailOffset),
+                                  static_cast<uint32_t>(expectedCanary.size()))
+            << config;
+    }
+
+    void TestLoadOutOfBounds(const wgpu::SubgroupMatrixConfig& config,
+                             uint32_t subgroupMaxSize,
+                             bool inputColumnMajor,
+                             bool useDynamicOffset) {
+        wgpu::BindGroupLayout bgl = MakeBindGroupLayout(useDynamicOffset, false);
+        wgpu::ComputePipeline pipeline =
+            MakePipeline(GetLoadOutOfBoundsShader(config, subgroupMaxSize, inputColumnMajor), bgl);
+
+        Matrix inputMatrix(config.K, config.M, config.componentType, inputColumnMajor);
+        inputMatrix.Fill(0);
+        uint64_t inputBindingSize = inputMatrix.TotalByteSize();
+        uint32_t dynamicOffset = GetDynamicOffset(useDynamicOffset);
+        // Pad the input buffer past the bound range so that an unclamped load reads memory that is
+        // still inside the buffer but outside of the binding.
+        std::vector<uint8_t> inputData(dynamicOffset + inputBindingSize * 2, kCanaryByte);
+        dawn::Span<uint8_t>(inputData)
+            .subspan(dynamicOffset, inputBindingSize)
+            .CopyFrom(dawn::Span<uint8_t>(inputMatrix.data.get(), inputBindingSize));
+        wgpu::Buffer inputBuffer =
+            utils::CreateBufferFromData(device, inputData.data(), inputData.size(),
+                                        wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage);
+
+        uint64_t storeOffset = inputMatrix.TotalByteSize();
+        uint64_t outputSize = storeOffset * 2;
+        std::vector<uint8_t> canary(outputSize, kCanaryByte);
+        wgpu::Buffer output =
+            utils::CreateBufferFromData(device, canary.data(), outputSize,
+                                        wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage);
+
+        wgpu::BindGroup bindGroup =
+            utils::MakeBindGroup(device, bgl, {{0, inputBuffer, 0, inputBindingSize}, {1, output}});
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        pass.SetPipeline(pipeline);
+        pass.SetBindGroup(0, bindGroup, useDynamicOffset ? 1 : 0, &dynamicOffset);
+        pass.DispatchWorkgroups(1);
+        pass.End();
+        wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+
+        // The shader only ever writes into `output[storeOffset, storeOffset + storeOffset)`. The
+        // first half of `output` is never targeted by the shader, so the out-of-bounds load must
+        // not have any effect on it, no matter what values it ends up loading.
+        std::vector<uint8_t> expectedCanary(storeOffset, kCanaryByte);
+        EXPECT_BUFFER_U8_RANGE_EQ(expectedCanary.data(), output, 0,
+                                  static_cast<uint32_t>(storeOffset))
+            << config;
+    }
+};
+
+TEST_P(SubgroupMatrix_OutOfBoundsTest, StoreOutOfBoundsDoesNotAffectDataOutsideRange) {
+    DAWN_TEST_UNSUPPORTED_IF(
+        !adapter.HasFeature(wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix));
+
+    wgpu::AdapterInfo info;
+    wgpu::AdapterPropertiesSubgroupMatrixConfigs subgroupMatrixConfigs;
+    info.nextInChain = &subgroupMatrixConfigs;
+    ASSERT_EQ(adapter.GetInfo(&info), wgpu::Status::Success);
+
+    for (const auto& config : dawn::Span<const wgpu::SubgroupMatrixConfig>(
+             subgroupMatrixConfigs.configs, subgroupMatrixConfigs.configCount)) {
+        // Only test f16 right now as i8 and u8 have not been well supported on D3D12 backends yet.
+        if (Is8Bit(config.componentType)) {
+            continue;
+        }
+        if (NeedsF16(config) && !adapter.HasFeature(wgpu::FeatureName::ShaderF16)) {
+            continue;
+        }
+        TestStoreOutOfBounds(config, info.subgroupMaxSize, GetParam().mInputColumnMajor,
+                             GetParam().mDynamicOffset);
+    }
+}
+
+TEST_P(SubgroupMatrix_OutOfBoundsTest, LoadOutOfBoundsDoesNotAffectDataOutsideRange) {
+    DAWN_TEST_UNSUPPORTED_IF(
+        !adapter.HasFeature(wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix));
+
+    wgpu::AdapterInfo info;
+    wgpu::AdapterPropertiesSubgroupMatrixConfigs subgroupMatrixConfigs;
+    info.nextInChain = &subgroupMatrixConfigs;
+    ASSERT_EQ(adapter.GetInfo(&info), wgpu::Status::Success);
+
+    for (const auto& config : dawn::Span<const wgpu::SubgroupMatrixConfig>(
+             subgroupMatrixConfigs.configs, subgroupMatrixConfigs.configCount)) {
+        // Only test f16 right now as i8 and u8 have not been well supported on D3D12 backends yet.
+        if (Is8Bit(config.componentType)) {
+            continue;
+        }
+        if (NeedsF16(config) && !adapter.HasFeature(wgpu::FeatureName::ShaderF16)) {
+            continue;
+        }
+        TestLoadOutOfBounds(config, info.subgroupMaxSize, GetParam().mInputColumnMajor,
+                            GetParam().mDynamicOffset);
+    }
+}
+
+DAWN_INSTANTIATE_TEST_P(SubgroupMatrix_OutOfBoundsTest,
+                        {
+                            D3D12Backend(),
+                            MetalBackend(),
+                            VulkanBackend(),
+                        },
+                        {
+                            // Input matrix is in column-major or not
+                            true,
+                            false,
+                        },
+                        {
+                            // The buffer accessed out of bounds uses a dynamic offset or not
                             true,
                             false,
                         });
@@ -1109,6 +1515,13 @@ class SubgroupMatrix_MatrixConstructorTest : public DawnTestWithParams<MatrixCon
         }
         shader << ";\n";
 
+        shader << "const kStride = K";
+        if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
+            config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
+            shader << "/4";
+        }
+        shader << ";\n";
+
         shader << "const SubgroupMaxSize = " << subgroupMaxSize << ";\n";
         shader << R"(
 @group(0) @binding(1) var<storage, read_write> output : array<ArrayType, kOutputArraySize>;
@@ -1124,7 +1537,7 @@ fn main() {
             loadInput += "5";
         }
         loadInput += ");";
-        storeResult = "subgroupMatrixStore(&output, 0, input_matrix, false, K);";
+        storeResult = "subgroupMatrixStore<row_major>(&output, 0, input_matrix, kStride);";
 
         shader << loadInput << "\n" << storeResult << "\n\n}";
 
@@ -1207,13 +1620,6 @@ TEST_P(SubgroupMatrix_MatrixConstructorTest, MatrixConstruct) {
     // Test each supported config.
     for (size_t i = 0; i < subgroupMatrixConfigs.configCount; i++) {
         auto& config = subgroupMatrixConfigs.configs[i];
-
-        if (IsWindows() && IsAMD() && IsD3D12()) {
-            if (CrashesOnRX9060XT(config, false)) {
-                std::cout << "Skipping config: " << config << "\n";
-                continue;
-            }
-        }
 
         TestSubgroupMatrixConfig(config, info.subgroupMaxSize, GetParam().mWithArgument);
     }
@@ -1305,13 +1711,6 @@ TEST_P(SubgroupMatrix_TiledMatrixMultiplyTest, MatrixMultiply) {
         auto& config = subgroupMatrixConfigs.configs[i];
         uint32_t resultComponentByteSize = ComponentTypeToByteSize(config.resultComponentType);
 
-        if (IsWindows() && IsAMD() && IsD3D12()) {
-            if (CrashesOnRX9060XT(config, true)) {
-                std::cout << "Skipping config: " << config << "\n";
-                continue;
-            }
-        }
-
         std::stringstream configInfo;
         configInfo << "Testing " << config;
         SCOPED_TRACE(configInfo.str());
@@ -1319,6 +1718,11 @@ TEST_P(SubgroupMatrix_TiledMatrixMultiplyTest, MatrixMultiply) {
         const uint32_t matrix_cols = config.N * kTileDim;
         const uint32_t matrix_rows = config.M * kTileDim;
         const uint32_t matrix_k = config.K * kTileDim;
+
+        const bool comp_8bit = config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
+                               config.componentType == wgpu::SubgroupMatrixComponentType::I8;
+        const bool res_8bit = config.resultComponentType == wgpu::SubgroupMatrixComponentType::U8 ||
+                              config.resultComponentType == wgpu::SubgroupMatrixComponentType::I8;
 
         // Generate a shader that performs a matrix multiplication that matches the config.
         std::ostringstream shader;
@@ -1351,15 +1755,13 @@ TEST_P(SubgroupMatrix_TiledMatrixMultiplyTest, MatrixMultiply) {
         shader << "const kWorkgroupSize = " << kWorkgroupSize << ";\n";
 
         shader << "const kInputArraySize = (kMatrixK*kMatrixRows + kMatrixCols*kMatrixK)";
-        if (config.componentType == wgpu::SubgroupMatrixComponentType::U8 ||
-            config.componentType == wgpu::SubgroupMatrixComponentType::I8) {
+        if (comp_8bit) {
             shader << "/4";
         }
         shader << ";\n";
 
         shader << "const kResultArraySize = (kMatrixCols*kMatrixRows)";
-        if (config.resultComponentType == wgpu::SubgroupMatrixComponentType::U8 ||
-            config.resultComponentType == wgpu::SubgroupMatrixComponentType::I8) {
+        if (res_8bit) {
             shader << "/4";
         }
         shader << ";\n";
@@ -1399,8 +1801,16 @@ fn main(@builtin(subgroup_id) sgid: u32,
   for (var k = 0u; k < kMatrixK; k+=K) {
     for (var r = sgid; r < kTileDim; r += num_subgroups) {
       for (var c = 0u; c < kTileDim; c++) {
-        let lhs = subgroupMatrixLoad<LeftType>(&inputs,  k + (r*M)*kMatrixK, false, kMatrixK);
-        let rhs = subgroupMatrixLoad<RightType>(&inputs, (c*N) + k*kMatrixCols + kRhsBase, false, kMatrixCols);
+        let lhs_offset = (k + r*M*kMatrixK))" +
+                      std::string(comp_8bit ? "/4" : "") + R"(;
+        let lhs_stride = kMatrixK)" +
+                      std::string(comp_8bit ? "/4" : "") + R"(;
+        let lhs = subgroupMatrixLoad<LeftType, row_major>(&inputs,  lhs_offset, lhs_stride);
+        let rhs_offset = (c*N + k*kMatrixCols + kRhsBase))" +
+                      std::string(comp_8bit ? "/4" : "") + R"(;
+        let rhs_stride = kMatrixCols)" +
+                      std::string(comp_8bit ? "/4" : "") + R"(;
+        let rhs = subgroupMatrixLoad<RightType, row_major>(&inputs, rhs_offset, rhs_stride);
         acc[r][c] = subgroupMatrixMultiplyAccumulate(lhs, rhs, acc[r][c]);
       }
     }
@@ -1409,7 +1819,11 @@ fn main(@builtin(subgroup_id) sgid: u32,
   // Store the results to the output buffer.
   for (var r = sgid; r < kTileDim; r += num_subgroups) {
     for (var c = 0u; c < kTileDim; c++) {
-      subgroupMatrixStore(&output, (c*N) + (r*M)*kMatrixCols, acc[r][c], false, kMatrixCols);
+      let res_offset = (c*N + r*M*kMatrixCols))" +
+                      std::string(res_8bit ? "/4" : "") + R"(;
+      let res_stride = kMatrixCols)" +
+                      std::string(res_8bit ? "/4" : "") + R"(;
+      subgroupMatrixStore<row_major>(&output, res_offset, acc[r][c], res_stride);
     }
   }
 })";
@@ -1489,7 +1903,7 @@ fn main(@builtin(subgroup_id) sgid: u32,
 
         // Verify the result against a reference implementation.
         Matrix expected(matrix_cols, matrix_rows, config.resultComponentType, false);
-        GenerateReferenceMatrixMultiply(expected, inputLHS, inputRHS, acc);
+        GenerateReferenceMatrixMultiply(expected, inputLHS, inputRHS, acc, config.K);
         EXPECT_BUFFER_U8_RANGE_EQ(expected.data, output, 0, expected.TotalByteSize());
     }
 }
@@ -1515,6 +1929,173 @@ DAWN_INSTANTIATE_TEST_P(SubgroupMatrix_TiledMatrixMultiplyTest,
                             256u,
                             512u,
                             1024u,
+                        });
+
+// Test loading from workgroup address space and storing to storage address space.
+// The spec states that subgroupMatrixLoad/Store can operate on both workgroup and storage.
+class SubgroupMatrix_WorkgroupLoadStoreTest : public DawnTestWithParams<MatrixStoreParams> {
+  protected:
+    std::vector<wgpu::FeatureName> GetRequiredFeatures() override {
+        std::vector<wgpu::FeatureName> features;
+        if (SupportsFeatures({wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix})) {
+            features.push_back(wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix);
+        }
+        if (SupportsFeatures({wgpu::FeatureName::ShaderF16})) {
+            features.push_back(wgpu::FeatureName::ShaderF16);
+        }
+        return features;
+    }
+
+    wgpu::ComputePipeline GetComputePipelineFromSubgroupMatrixConfig(
+        const wgpu::SubgroupMatrixConfig& config,
+        uint32_t subgroupMaxSize,
+        bool columnMajor) {
+        std::ostringstream shader;
+        shader << "enable chromium_experimental_subgroup_matrix;\n";
+        if (config.componentType == wgpu::SubgroupMatrixComponentType::F16 ||
+            config.resultComponentType == wgpu::SubgroupMatrixComponentType::F16) {
+            shader << "enable f16;\n";
+        }
+        shader << "\n";
+        shader << "alias ComponentType = " << ComponentTypeToWgslType(config.componentType)
+               << ";\n";
+        shader << "alias ArrayType = " << ComponentTypeToScalarShaderType(config.componentType)
+               << ";\n\n";
+        shader << "alias InputType = subgroup_matrix_left<ComponentType, K, M>;\n";
+        shader << "const K = " << config.K << ";\n";
+        shader << "const M = " << config.M << ";\n";
+
+        shader << "const kArraySize = K * M";
+        if (Is8Bit(config.componentType)) {
+            shader << " / 4";
+        }
+        shader << ";\n";
+
+        shader << "const SubgroupMaxSize = " << subgroupMaxSize << ";\n";
+
+        shader << "const kStride = " << (columnMajor ? "M" : "K");
+        if (Is8Bit(config.componentType)) {
+            shader << " / 4";
+        }
+        shader << ";\n";
+
+        shader << R"(
+@group(0) @binding(0) var<storage, read>       input : array<ArrayType, kArraySize>;
+@group(0) @binding(1) var<storage, read_write> output : array<ArrayType, kArraySize>;
+
+var<workgroup> wg_data : array<ArrayType, kArraySize>;
+
+@compute @workgroup_size(SubgroupMaxSize)
+fn main(@builtin(local_invocation_index) lid: u32) {
+  // Copy data from storage to workgroup memory.
+  for (var i = lid; i < kArraySize; i += SubgroupMaxSize) {
+    wg_data[i] = input[i];
+  }
+  workgroupBarrier();
+
+  // Load the matrix from workgroup memory.
+)";
+
+        if (columnMajor) {
+            shader << "  let mat = subgroupMatrixLoad<InputType, col_major>(&wg_data, 0, "
+                      "kStride);\n";
+            shader << "  // Store to storage buffer.\n";
+            shader << "  subgroupMatrixStore<col_major>(&output, 0, mat, kStride);\n";
+        } else {
+            shader << "  let mat = subgroupMatrixLoad<InputType, row_major>(&wg_data, 0, "
+                      "kStride);\n";
+            shader << "  // Store to storage buffer.\n";
+            shader << "  subgroupMatrixStore<row_major>(&output, 0, mat, kStride);\n";
+        }
+
+        shader << "}\n";
+
+        wgpu::ComputePipelineDescriptor csDesc;
+        csDesc.compute.module = utils::CreateShaderModule(device, shader.str());
+        return device.CreateComputePipeline(&csDesc);
+    }
+
+    void TestSubgroupMatrixConfig(const wgpu::SubgroupMatrixConfig& config,
+                                  uint32_t subgroupMaxSize,
+                                  bool columnMajor) {
+        wgpu::ComputePipeline pipeline =
+            GetComputePipelineFromSubgroupMatrixConfig(config, subgroupMaxSize, columnMajor);
+
+        Matrix inputMatrix(config.K, config.M, config.componentType, columnMajor);
+        inputMatrix.Fill(0);
+
+        // Create the input buffer.
+        wgpu::BufferDescriptor inputDescriptor{
+            .usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage,
+            .size = inputMatrix.TotalByteSize(),
+            .mappedAtCreation = true,
+        };
+        wgpu::Buffer inputBuffer = device.CreateBuffer(&inputDescriptor);
+        memcpy(inputBuffer.GetMappedRange(), inputMatrix.data, inputMatrix.TotalByteSize());
+        inputBuffer.Unmap();
+
+        // Create the output buffer.
+        wgpu::BufferDescriptor outputDescriptor{
+            .usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage,
+            .size = inputMatrix.TotalByteSize(),
+        };
+        wgpu::Buffer output = device.CreateBuffer(&outputDescriptor);
+
+        wgpu::BindGroup bindGroup = utils::MakeBindGroup(device, pipeline.GetBindGroupLayout(0),
+                                                         {{0, inputBuffer}, {1, output}});
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        pass.SetPipeline(pipeline);
+        pass.SetBindGroup(0, bindGroup);
+        pass.DispatchWorkgroups(1);
+        pass.End();
+
+        wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+
+        // Verify: data loaded from workgroup and stored to storage should match the original input.
+        EXPECT_BUFFER_U8_RANGE_EQ(inputMatrix.data, output, 0, inputMatrix.TotalByteSize())
+            << config;
+    }
+};
+
+// Test loading from workgroup address space and storing to storage.
+TEST_P(SubgroupMatrix_WorkgroupLoadStoreTest, WorkgroupLoadStore) {
+    DAWN_TEST_UNSUPPORTED_IF(
+        !adapter.HasFeature(wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix));
+
+    bool columnMajor = GetParam().mInputColumnMajor;
+
+    // Query the supported subgroup matrix configurations.
+    wgpu::AdapterInfo info;
+    wgpu::AdapterPropertiesSubgroupMatrixConfigs subgroupMatrixConfigs;
+    info.nextInChain = &subgroupMatrixConfigs;
+    ASSERT_EQ(adapter.GetInfo(&info), wgpu::Status::Success);
+
+    for (size_t i = 0; i < subgroupMatrixConfigs.configCount; i++) {
+        auto& config = subgroupMatrixConfigs.configs[i];
+
+        // TODO(crbug.com/512455144): Support 8-bit subgroup matrix loads from workgroup memory in
+        // the HLSL writer.
+        if (IsD3D12() && Is8Bit(config.componentType)) {
+            std::cout << "Skipping config: " << config << "\n";
+            continue;
+        }
+
+        TestSubgroupMatrixConfig(config, info.subgroupMaxSize, columnMajor);
+    }
+}
+
+DAWN_INSTANTIATE_TEST_P(SubgroupMatrix_WorkgroupLoadStoreTest,
+                        {
+                            D3D12Backend(),
+                            MetalBackend(),
+                            VulkanBackend(),
+                        },
+                        {
+                            // Column-major or row-major
+                            true,
+                            false,
                         });
 
 }  // anonymous namespace

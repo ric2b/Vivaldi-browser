@@ -22,6 +22,7 @@
 #include "cc/test/fake_rendering_stats_instrumentation.h"
 #include "cc/test/layer_test_common.h"
 #include "cc/test/property_tree_test_utils.h"
+#include "cc/test/scoped_browser_controls_linear_animation.h"
 #include "cc/test/test_task_graph_runner.h"
 #include "cc/trees/frame_data.h"
 #include "cc/trees/layer_tree_host_impl.h"
@@ -180,8 +181,11 @@ class LayerTreeHostImplTestBase : public testing::Test,
   void NotifyReadyToDraw() override;
   void SetNeedsRedrawOnImplThread() override;
   void SetNeedsOneBeginImplFrameOnImplThread() override;
+  void NotifyInputEvent() override;
   void SetNeedsPrepareTilesOnImplThread() override;
-  void SetNeedsCommitOnImplThread(BeginMainFrameReason, bool urgent) override;
+  void SetNeedsCommitOnImplThread(BeginMainFrameReason,
+                                  bool urgent,
+                                  bool unthrottled) override;
   void SetVideoNeedsBeginFrames(bool needs_begin_frames) override;
   void DidChangeBeginFrameSourcePaused(bool paused) override;
   void SetDeferBeginMainFrameFromImpl(bool defer_begin_main_frame) override;
@@ -383,6 +387,7 @@ class LayerTreeHostImplTestBase : public testing::Test,
   bool did_request_commit_;
   bool did_request_redraw_;
   bool did_request_next_frame_;
+  bool did_notify_input_event_;
   bool did_request_prepare_tiles_;
   bool did_prepare_tiles_;
   bool did_complete_page_scale_animation_;
@@ -398,8 +403,11 @@ class LayerTreeHostImplTestBase : public testing::Test,
   int first_scroll_observed = 0;
 };
 
+// TODO(crbug.com/489060623): Fix unit tests when running with snap animation
+// and remove ScopedBrowserControlsLinearAnimation.
 class LayerTreeHostImplTest
-    : public LayerTreeHostImplTestBase,
+    : private test::ScopedBrowserControlsLinearAnimation,
+      public LayerTreeHostImplTestBase,
       public testing::WithParamInterface<LayerTreeImplTestMode> {
  public:
   LayerTreeHostImplTest();

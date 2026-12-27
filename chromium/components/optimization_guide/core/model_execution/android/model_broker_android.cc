@@ -16,7 +16,6 @@
 #include "components/optimization_guide/core/model_execution/model_execution_util.h"
 #include "components/optimization_guide/core/model_execution/on_device_features.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_adaptation_loader.h"
-#include "components/optimization_guide/core/model_execution/on_device_model_component.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_download_progress_manager.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_feature_adapter.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
@@ -271,8 +270,8 @@ class ModelBrokerAndroid::SolutionFactory final
 
  private:
   // UsageTracker::Observer
-  void OnDeviceEligibleUseCaseUsed(const std::string& use_case_name,
-                                   bool is_first_usage) override;
+  void OnPriorityIncrease(const std::string& use_case_name,
+                          UsageTracker::Priority previous_priority) override;
 
   // Asks AICore to download the base model.
   void MaybeStartDownload(mojom::OnDeviceFeature feature);
@@ -337,8 +336,8 @@ ModelBrokerAndroid::SolutionFactory::SolutionFactory(ModelBrokerAndroid& parent)
   parent_->usage_tracker_.AddObserver(this);
   // Start model downloads for recently used features
   for (auto feature : OnDeviceFeatureSet::All()) {
-    if (parent_->usage_tracker_.WasUseCaseRecentlyUsed(
-            ToUseCaseName(feature))) {
+    if (parent_->usage_tracker_.GetPriority(ToUseCaseName(feature)) >=
+        UsageTracker::Priority::kBestEffort) {
       MaybeStartDownload(feature);
     }
   }
@@ -347,10 +346,10 @@ ModelBrokerAndroid::SolutionFactory::~SolutionFactory() {
   parent_->usage_tracker_.RemoveObserver(this);
 }
 
-void ModelBrokerAndroid::SolutionFactory::OnDeviceEligibleUseCaseUsed(
+void ModelBrokerAndroid::SolutionFactory::OnPriorityIncrease(
     const std::string& use_case_name,
-    bool is_first_usage) {
-  if (!is_first_usage) {
+    UsageTracker::Priority previous_priority) {
+  if (previous_priority >= UsageTracker::Priority::kBestEffort) {
     return;
   }
   auto feature = GetFeatureForUseCase(use_case_name);
@@ -403,9 +402,8 @@ void ModelBrokerAndroid::SolutionFactory::OnAICoreModelUpdated(
     parent_->model_already_downloaded_ = true;
     parent_->has_active_download_progress_ = false;
     // Performance hint is not supported on Android.
-    OnDeviceBaseModelSpec spec{
-        result->name, result->version,
-        proto::ON_DEVICE_MODEL_PERFORMANCE_HINT_UNSPECIFIED};
+    OnDeviceBaseModelSpec spec{.model_name = result->name,
+                               .model_version = result->version};
     base_model_specs_.insert_or_assign(aicore_feature, spec);
     // Register the model download for all features that share the same
     // AICore feature, since multiple mojom::OnDeviceFeature values may map to
@@ -415,7 +413,8 @@ void ModelBrokerAndroid::SolutionFactory::OnAICoreModelUpdated(
       if (GetAICoreFeatureFor(f) == aicore_feature) {
         loader_map_.MaybeRegisterModelDownload(
             f, spec,
-            parent_->usage_tracker_.WasUseCaseRecentlyUsed(ToUseCaseName(f)));
+            parent_->usage_tracker_.GetPriority(ToUseCaseName(f)) >=
+                UsageTracker::Priority::kBestEffort);
       }
     }
   } else {
@@ -623,7 +622,9 @@ void ModelBrokerAndroid::GetStateInfo(
 
 void ModelBrokerAndroid::SetUseCaseRequested(const std::string& use_case,
                                              bool requested) {
-  usage_tracker_.SetUseCaseRequested(use_case, requested);
+  usage_tracker_.SetPriority(use_case,
+                             requested ? UsageTracker::Priority::kUserBlocking
+                                       : UsageTracker::Priority::kEvictable);
 }
 
 void ModelBrokerAndroid::UninstallModels() {
@@ -645,7 +646,7 @@ ModelBrokerAndroid::GetOrCreateModelRemote(AICoreFeature feature) {
         base::BindOnce(&ModelBrokerAndroid::OnModelDisconnected,
                        weak_ptr_factory_.GetWeakPtr(), feature));
     service.remote.set_idle_handler(
-        features::GetOnDeviceModelIdleTimeout(),
+        base::Minutes(1),
         base::BindRepeating(&ModelBrokerAndroid::OnModelDisconnected,
                             weak_ptr_factory_.GetWeakPtr(), feature, nullptr));
     model_services_.emplace(feature, std::move(service));
@@ -722,6 +723,12 @@ void ModelBrokerAndroid::OnDownloadProgressUpdated(int64_t downloaded_bytes,
 
 void ModelBrokerAndroid::AddObserver(
     mojo::PendingRemote<mojom::ModelBrokerDebugObserver>) {
+  // Not yet implemented on Android.
+}
+
+void ModelBrokerAndroid::AddAssetDownloadObserver(
+    const std::string& asset_name,
+    mojo::PendingRemote<on_device_model::mojom::DownloadObserver> observer) {
   // Not yet implemented on Android.
 }
 

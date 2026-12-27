@@ -12,16 +12,21 @@ import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import '//resources/cr_elements/cr_toast/cr_toast.js';
 
 import {assert} from '//resources/js/assert.js';
+import {loadTimeData} from '//resources/js/load_time_data.js';
+import {html} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import type {OverlayBorderGlowElement} from '/lens/overlay_border_glow.js';
 import type {OverlayShimmerCanvasElement} from '/lens/overlay_shimmer_canvas.js';
-import type {PostSelectionRendererElement} from '/lens/post_selection_renderer.js';
+import type {PostSelectionBoundingBox, PostSelectionRendererElement} from '/lens/post_selection_renderer.js';
 import type {RegionSelectionElement} from '/lens/region_selection.js';
 import {SelectionOverlayBaseLitElement} from '/lens/selection_overlay_base_lit.js';
 import {DragFeature, GestureState} from '/lens/selection_utils.js';
 
 import {getCss} from './glic_selection_overlay.css.js';
 import {getHtml} from './glic_selection_overlay.html.js';
+import {DismissOverlayReason, SuggestedActionsListenerCallbackRouter} from './selection_overlay.mojom-webui.js';
+import type {SuggestedAction} from './selection_overlay.mojom-webui.js';
+import type {SelectionOverlayBaseHandlerImpl} from './selection_overlay_base_handler_impl.js';
 
 const GLIC_BORDER_GLOW_COLORS: string[] = [
   '#1B6EF3',
@@ -46,6 +51,8 @@ export interface SelectionOverlayElementElement {
     postSelectionRenderer: PostSelectionRendererElement,
     regionSelectionLayer: RegionSelectionElement,
     selectionOverlay: HTMLElement,
+    floatingPromptContainer?: HTMLElement,
+    promptInput?: HTMLInputElement,
   };
 }
 
@@ -70,6 +77,12 @@ export class SelectionOverlayElementElement extends
       enableRegionSelectedGlow: {type: Boolean},
       enableBorderGlow: {type: Boolean},
       disableShimmer: {type: Boolean},
+      showFloatingPrompt: {type: Boolean},
+      floatingPromptStyle: {type: String},
+      activeSelection: {type: Object},
+      suggestedActions: {type: Array},
+      enableSelectionOverlayPrompt: {type: Boolean},
+      enableSelectionOverlayPromptBox: {type: Boolean},
     };
   }
 
@@ -77,6 +90,14 @@ export class SelectionOverlayElementElement extends
   accessor enableRegionSelectedGlow: boolean = true;
   override accessor enableBorderGlow: boolean = true;
   override accessor disableShimmer: boolean = false;
+  accessor showFloatingPrompt: boolean = false;
+  accessor floatingPromptStyle: string = '';
+  accessor activeSelection: PostSelectionBoundingBox|null = null;
+  accessor suggestedActions: SuggestedAction[] = [];
+  accessor enableSelectionOverlayPrompt: boolean =
+      loadTimeData.getBoolean('enableSelectionOverlayPrompt');
+  accessor enableSelectionOverlayPromptBox: boolean =
+      loadTimeData.getBoolean('enableSelectionOverlayPromptBox');
 
   constructor() {
     super();
@@ -96,7 +117,64 @@ export class SelectionOverlayElementElement extends
 
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
+  }
 
+  // Overridden to log container and screenshot dimensions for diagnosing
+  // unexpected insets / margins (b/512915349). Unlike Lens Overlay, gPointer
+  // is tab-scoped and should never apply side panel margins or insets (unless
+  // the user resizes the browser window).
+  protected override updateCanvasSize(
+      containerWidth: number, containerHeight: number) {
+    super.updateCanvasSize(containerWidth, containerHeight);
+
+    const canvas = this.selectionElements.backgroundImageCanvas;
+    const screenshotWidth = canvas.width;
+    const screenshotHeight = canvas.height;
+    const dpr = window.devicePixelRatio;
+    const diffW = Math.abs(containerWidth - (screenshotWidth / dpr));
+    const diffH = Math.abs(containerHeight - (screenshotHeight / dpr));
+    const doesScreenshotFillContainer = diffW <= 2 && diffH <= 2;
+    const shouldApplyMargins =
+        !doesScreenshotFillContainer || this.sidePanelOpened;
+
+    // Diagnostics for b/512915349: Check the logged values against each
+    // hypothesis:
+    //
+    // Hypothesis 1 (Mojo/State): sidePanelOpened=true
+    // Proves: isSidePanelOpen was erroneously passed as true via Mojo or
+    // setSidePanelOpened() was called, unconditionally applying margins.
+    //
+    // Hypothesis 2 (Fractional DPI): 2px < diffW/diffH <= 4px
+    // Why 2px-4px: SCREENSHOT_RESIZE_TOLERANCE_PIXELS is 2px. Converting
+    // physical pixels to DIPs (physical / devicePixelRatio) on
+    // fractional/Retina displays introduces floating-point and rounding
+    // jitter across layers (Blink layout vs compositor surface vs WebUI).
+    // Differences between 2.01px and ~4px prove subpixel rounding noise
+    // barely crossed the strict 2px threshold, rather than a real layout
+    // shift.
+    //
+    // Hypothesis 3 (Late Resize): diffW >> 5px or changing container dims
+    // Why >> 5px: Differentiates real layout changes from rounding noise
+    // (<=4px). A side panel animation frame shifts layout by 20-60px per
+    // frame (total panel is ~400px), and window resizes shift by
+    // dozens/hundreds of pixels. Diffs >> 5px prove container resized AFTER
+    // the screenshot was captured.
+    //
+    // Hypothesis 4 (Top Chrome/Toolbar): diffW <= 2px, diffH >> 2px (e.g.
+    // 36-72px) Proves: Height mismatch from UI elements (e.g. download shelf,
+    // bookmark bar, or tabstrip bounds offset in C++ capture).
+    if (shouldApplyMargins) {
+      console.error(
+          `[SelectionOverlayDebug] ` +
+          `container=${containerWidth}x${containerHeight}, ` +
+          `screenshot=${screenshotWidth}x${screenshotHeight}, ` +
+          `dpr=${dpr}, ` +
+          `diffW=${diffW.toFixed(2)}, diffH=${diffH.toFixed(2)}, ` +
+          `doesScreenshotFillContainer=${doesScreenshotFillContainer}, ` +
+          `sidePanelOpened=${this.sidePanelOpened}, ` +
+          `isResized=${this.isResized}, ` +
+          `shouldApplyMargins=${shouldApplyMargins}`);
+    }
   }
 
   override firstUpdated() {
@@ -106,6 +184,44 @@ export class SelectionOverlayElementElement extends
     });
     this.updateThemeColors();
     this.resetCursor();
+
+    this.eventTracker_.add(
+        document, 'post-selection-updated',
+        (e: CustomEvent<PostSelectionBoundingBox>) => {
+          const prev = this.activeSelection;
+          const selectionChanged = !prev ||
+              Math.abs(prev.top - e.detail.top) > 1e-5 ||
+              Math.abs(prev.left - e.detail.left) > 1e-5 ||
+              Math.abs(prev.width - e.detail.width) > 1e-5 ||
+              Math.abs(prev.height - e.detail.height) > 1e-5;
+          this.activeSelection = e.detail;
+          if (this.currentGesture?.state === GestureState.NOT_STARTED ||
+              this.currentGesture?.state === undefined) {
+            // Activate the dark scrim on the region selection layer, which
+            // normally only activates at the end of a manual drag gesture.
+            this.selectionElements.regionSelectionLayer
+                .handlePostSelectionDragGestureEnd();
+            this.updateFloatingPromptPosition();
+            if (selectionChanged) {
+              this.fetchSuggestedActions();
+            }
+          }
+        });
+
+    this.eventTracker_.add(document, 'post-selection-cleared', () => {
+      this.activeSelection = null;
+      this.showFloatingPrompt = false;
+    });
+
+    if (this.enableSelectionOverlayPrompt) {
+      this.fetchSuggestedActions();
+    }
+
+    this.eventTracker_.add(window, 'resize', () => {
+      if (this.showFloatingPrompt) {
+        this.updateFloatingPromptPosition();
+      }
+    });
   }
 
   private updateThemeColors() {
@@ -119,12 +235,146 @@ export class SelectionOverlayElementElement extends
     }
   }
 
+  private suggestedActionsListenerRouter_:
+      SuggestedActionsListenerCallbackRouter|null = null;
+
+  private fetchSuggestedActions() {
+    if (!this.enableSelectionOverlayPrompt) {
+      return;
+    }
+    if (this.suggestedActionsListenerRouter_) {
+      this.suggestedActionsListenerRouter_.$.close();
+    }
+    this.suggestedActions = [];
+    this.suggestedActionsListenerRouter_ =
+        new SuggestedActionsListenerCallbackRouter();
+    this.suggestedActionsListenerRouter_.onSuggestedActionsAvailable
+        .addListener(async (actions: SuggestedAction[]) => {
+          this.suggestedActions = [...this.suggestedActions, ...actions];
+          await this.updateComplete;
+          if (this.showFloatingPrompt) {
+            this.updateFloatingPromptPosition();
+          }
+        });
+    const handlerImpl = this.baseHandler as SelectionOverlayBaseHandlerImpl;
+    handlerImpl.getSuggestedActions(
+        this.suggestedActionsListenerRouter_.$.bindNewPipeAndPassRemote());
+  }
+
   protected override get defaultCursorIconUrl() {
     return 'url("/glic_region_selection_cursor_icon.svg")';
   }
 
+  private updateFloatingPromptPosition() {
+    if (!this.enableSelectionOverlayPrompt) {
+      this.showFloatingPrompt = false;
+      return;
+    }
+
+    if (!this.selectionElements.postSelectionRenderer.hasSelection()) {
+      this.showFloatingPrompt = false;
+      return;
+    }
+
+    const bounds = this.activeSelection;
+    if (!bounds || (bounds.width === 0 && bounds.height === 0)) {
+      this.showFloatingPrompt = false;
+      return;
+    }
+
+    const overlayRect = this.selectionOverlayRect;
+    const selLeft = overlayRect.left + bounds.left * overlayRect.width;
+    const selTop = overlayRect.top + bounds.top * overlayRect.height;
+    const selWidth = bounds.width * overlayRect.width;
+    const selHeight = bounds.height * overlayRect.height;
+    const selBottom = selTop + selHeight;
+    const selCenterX = selLeft + selWidth / 2;
+
+    const margin = 16;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+
+    const container =
+        this.shadowRoot.querySelector<HTMLElement>('#floatingPromptContainer');
+    let promptWidth = 360;
+    let promptHeight = this.enableSelectionOverlayPromptBox ? 96 : 38;
+
+    if (container) {
+      const rect = container.getBoundingClientRect();
+      if (rect.width > 0) {
+        promptWidth = rect.width;
+        promptHeight = rect.height;
+      }
+    }
+
+    const maxAvailableWidth = Math.max(0, viewportWidth - 2 * margin);
+    const effectiveWidth = Math.min(promptWidth, maxAvailableWidth);
+
+    let clampedCenterX: number;
+    if (effectiveWidth >= maxAvailableWidth) {
+      clampedCenterX = viewportWidth / 2;
+    } else {
+      const minCenter = effectiveWidth / 2 + margin;
+      const maxCenter = viewportWidth - effectiveWidth / 2 - margin;
+      clampedCenterX = Math.max(minCenter, Math.min(selCenterX, maxCenter));
+    }
+
+    let targetTop = selBottom + margin;
+    if (targetTop + promptHeight > viewportHeight - margin) {
+      const topAbove = selTop - promptHeight - margin;
+      if (topAbove >= margin) {
+        targetTop = topAbove;
+      } else {
+        targetTop = Math.max(margin, viewportHeight - promptHeight - margin);
+      }
+    }
+
+    this.floatingPromptStyle = `left: ${clampedCenterX}px; top: ${
+        targetTop}px; transform: translateX(-50%);`;
+    this.showFloatingPrompt = true;
+
+    // Refine position in the next animation frame after layout resolves to
+    // ensure any dynamic chip widths or wrapping are accounted for.
+    requestAnimationFrame(() => {
+      if (!this.showFloatingPrompt) {
+        return;
+      }
+      const currentContainer = this.shadowRoot.querySelector<HTMLElement>(
+          '#floatingPromptContainer');
+      if (currentContainer) {
+        const newRect = currentContainer.getBoundingClientRect();
+        if (newRect.width > 0 &&
+            (Math.abs(newRect.width - promptWidth) > 2 ||
+             Math.abs(newRect.height - promptHeight) > 2)) {
+          const newEffectiveWidth = Math.min(newRect.width, maxAvailableWidth);
+          let newCenterX: number;
+          if (newEffectiveWidth >= maxAvailableWidth) {
+            newCenterX = viewportWidth / 2;
+          } else {
+            const minC = newEffectiveWidth / 2 + margin;
+            const maxC = viewportWidth - newEffectiveWidth / 2 - margin;
+            newCenterX = Math.max(minC, Math.min(selCenterX, maxC));
+          }
+          let newTop = selBottom + margin;
+          if (newTop + newRect.height > viewportHeight - margin) {
+            const above = selTop - newRect.height - margin;
+            if (above >= margin) {
+              newTop = above;
+            } else {
+              newTop =
+                  Math.max(margin, viewportHeight - newRect.height - margin);
+            }
+          }
+          this.floatingPromptStyle = `left: ${newCenterX}px; top: ${
+              newTop}px; transform: translateX(-50%);`;
+        }
+      }
+    });
+  }
+
   override handleGestureStart() {
     super.handleGestureStart();
+    this.showFloatingPrompt = false;
     if (this.selectionElements.postSelectionRenderer.handleGestureStart(
             this.currentGesture)) {
       this.draggingRespondent = DragFeature.POST_SELECTION;
@@ -133,6 +383,7 @@ export class SelectionOverlayElementElement extends
 
   protected override handleGestureDrag(event: PointerEvent) {
     assert(this.currentGesture.state === GestureState.DRAGGING);
+    this.showFloatingPrompt = false;
     // Capture pointer events so gestures still work if the users pointer
     // leaves the selection overlay div. Pointer capture is implicitly
     // released after pointerup or pointercancel events.
@@ -183,6 +434,7 @@ export class SelectionOverlayElementElement extends
           this.selectionElements.regionSelectionLayer
               .handlePostSelectionDragGestureEnd();
         }
+        this.fetchSuggestedActions();
         break;
       case GestureState.STARTING:
         if (this.draggingRespondent === DragFeature.NONE) {
@@ -196,6 +448,60 @@ export class SelectionOverlayElementElement extends
     }
 
     this.resetCursor();
+    this.updateFloatingPromptPosition();
+  }
+
+  protected onInputKeydown(event: KeyboardEvent) {
+    if (event.key === 'Enter') {
+      const input =
+          this.shadowRoot.querySelector<HTMLInputElement>('#promptInput');
+      if (input && input.value.trim().length > 0) {
+        this.submitPrompt(input.value.trim());
+      }
+    } else if (event.key === 'Escape') {
+      (this.baseHandler as SelectionOverlayBaseHandlerImpl)
+          .dismissOverlay(DismissOverlayReason.kCloseButton);
+    }
+  }
+
+  protected onSuggestedActionClick(e: Event) {
+    const index = Number((e.currentTarget as HTMLElement).dataset['index']);
+    const action = this.suggestedActions[index];
+    if (action) {
+      (this.baseHandler as SelectionOverlayBaseHandlerImpl)
+          .executeSuggestedAction(action.id);
+    }
+  }
+
+  protected submitPrompt(prompt: string) {
+    (this.baseHandler as SelectionOverlayBaseHandlerImpl).submitPrompt(prompt);
+  }
+
+  protected onPromptPointerdown(event: PointerEvent) {
+    event.stopPropagation();
+  }
+
+  protected getActionIcon(title: string) {
+    switch (title.toLowerCase()) {
+      case 'explain':
+        return html`
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>
+          </svg>`;
+      case 'summarize':
+        return html`
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M14 17H4v-2h10v2zm6-8H4V7h16v2zm0 4H4v-2h16v2zm-6 8H4v-2h10v2z"/>
+          </svg>`;
+      case 'create image':
+        return html`
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>
+          </svg>`;
+      default:
+        return html`
+          <img src="/spark.svg" width="16" height="16">`;
+    }
   }
 
   override getOverlayBorderGlow(): OverlayBorderGlowElement {

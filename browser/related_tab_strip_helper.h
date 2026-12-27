@@ -69,6 +69,7 @@ class VivaldiSanitizerGuard {
   explicit VivaldiSanitizerGuard(TabStripModel* tab_strip);
   ~VivaldiSanitizerGuard();
   void Insert(TabStripModel* tab_strip);
+  void InsertAll();
 
   // Do not explicitly sanitize in destructor.
   bool postponed_sanitize = true;

@@ -14,6 +14,7 @@
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/optimization_guide/core/optimization_guide_logger.h"
 #include "components/optimization_guide/core/optimization_guide_prefs.h"
+#include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/prefs/pref_service.h"
 #include "google_apis/common/api_key_request_util.h"
 #include "net/base/url_util.h"
@@ -157,6 +158,8 @@ std::string_view GetStringNameForModelExecutionFeature(
     case proto::ModelExecutionFeature::
         MODEL_EXECUTION_FEATURE_READ_ALOUD_SYNTHESIZE:
       return "ReadAloudSynthesize";
+    case proto::ModelExecutionFeature::MODEL_EXECUTION_FEATURE_TTC:
+      return "Ttc";
     case proto::ModelExecutionFeature::MODEL_EXECUTION_FEATURE_UNSPECIFIED:
       return "Unknown";
       // Must be in sync with the ModelExecutionFeature variant in
@@ -205,7 +208,7 @@ optimization_guide::proto::ChromePlatform GetChromePlatform() {
 void LogFeatureFlagsInfo(OptimizationGuideLogger* optimization_guide_logger,
                          bool is_off_the_record,
                          PrefService* pref_service) {
-  if (!optimization_guide::switches::IsDebugLogsEnabled()) {
+  if (!optimization_guide_logger->ShouldEnableDebugLogs()) {
     return;
   }
   if (!optimization_guide::features::IsOptimizationHintsEnabled()) {
@@ -249,12 +252,6 @@ void PopulateServerTimeoutRequestHeader(
   CHECK(timeout.is_positive());
   resource_request->headers.SetHeader(
       kServerTimeoutHeader, base::NumberToString(timeout.InSeconds()));
-}
-
-bool ShouldStartModelValidator() {
-  return switches::ShouldValidateModel() ||
-         switches::ShouldValidateModelExecution() ||
-         switches::GetOnDeviceValidationRequestOverride();
 }
 
 }  // namespace optimization_guide

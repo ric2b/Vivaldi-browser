@@ -70,7 +70,8 @@ ExtensionFunction::ResponseAction DevtoolsPrivateCloseDevtoolsFunction::Run() {
   bool success = false;
 
   if (params->window_id) {
-    Browser* browser = ::vivaldi::FindBrowserByWindowId(*params->window_id);
+    BrowserWindowInterface* browser =
+        ::vivaldi::FindBrowserByWindowId(*params->window_id);
     if (browser) {
       TabStripModel* tabs = browser->tab_strip_model();
       for (int n = 0; n < tabs->count(); n++) {
@@ -114,7 +115,7 @@ ExtensionFunction::ResponseAction DevtoolsPrivateToggleDevtoolsFunction::Run() {
   PanelType panelType = params->panel_type;
   int windowId = params->window_id;
 
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(windowId);
+  BrowserWindowInterface* browser = ::vivaldi::FindBrowserByWindowId(windowId);
 
   if (!browser) {
     return RespondNow(NoArguments());

@@ -9,25 +9,80 @@
 
 :host {
   display: inline-block;
+  inset-inline-end: 16px;
+  pointer-events: auto;
   position: absolute;
-  right: 16px;
-  top: 10px;
+  top: var(--omnibox-everywhere-top-actions-top, 16px);
   z-index: 100;
+}
+
+#profileContainer {
+  align-items: center;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  box-sizing: border-box;
+  display: flex;
+  height: 28px;
+  justify-content: center;
+  outline: none;
+  padding: 0;
+  pointer-events: auto;
+  width: 28px;
+}
+
+#profileContainer:focus-visible {
+  box-shadow: 0 0 0 2px var(--cr-focus-outline-color);
+}
+
+#profileContainer.clickable {
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 #profileIcon {
   border-radius: 50%;
-  height: 36px;
-  pointer-events: auto;
-  width: 36px;
+  height: 20px;
+  object-fit: cover;
+  pointer-events: none;
+  width: 20px;
+  -webkit-user-drag: none;
 }
 
-#profileIcon.clickable {
-  cursor: pointer;
+:host([is-enterprise-profile]) #profileContainer {
+  background-color: var(--color-sys-surface-container-high, #f2f2f2);
+  border-radius: 20px;
+  gap: 4px;
+  height: 28px;
+  margin-top: 0;
+  padding-inline-end: 4px;
+  padding-inline-start: 4px;
+  width: auto;
+}
+
+:host([is-enterprise-profile]) #enterpriseBadge {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+}
+
+:host([is-enterprise-profile]) #enterpriseBadge cr-icon {
+  color: var(--color-sys-on-surface-subtle);
+  height: 16px;
+  padding: 2px;
+  width: 16px;
+}
+
+:host([is-enterprise-profile]) #profileIcon {
+  height: 20px;
+  width: 20px;
+}
+
+#profileContainer.clickable #profileIcon {
   transition: opacity 150ms ease-in-out;
 }
 
-#profileIcon.clickable:hover {
+#profileContainer.clickable:hover #profileIcon {
   opacity: 0.85;
 }
 
@@ -38,6 +93,7 @@
   --cr-action-menu-padding: 0;
   min-width: 330px;
   max-width: 360px;
+  pointer-events: auto;
 }
 
 #profileMenu::part(dialog) {
@@ -112,7 +168,7 @@
   cursor: pointer;
   display: flex;
   padding: 10px 14px;
-  text-align: left;
+  text-align: start;
   transition: background-color 150ms ease;
   width: 100%;
 }
@@ -131,7 +187,7 @@
   height: 24px;
   margin-inline-end: 12px;
   width: 24px;
-  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/account_circle.svg);
+  -webkit-mask-image: url(//resources/cr_components/searchbox/icons/account_circle_old.svg);
   -webkit-mask-position: center;
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-size: 20px 20px;
@@ -141,4 +197,10 @@
   color: var(--color-sys-on-surface, #1f1f1f);
   font-size: 14px;
   font-weight: 500;
+}
+
+:host-context([webui-rounded-icons]) {
+  .profile-card-switch-icon {
+    -webkit-mask-image: url(//resources/cr_components/searchbox/icons/account_circle.svg);
+  }
 }

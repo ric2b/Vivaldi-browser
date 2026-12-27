@@ -11,11 +11,13 @@
 #include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/json/values_util.h"
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/extensions/commands/command_service.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
 #include "chrome/browser/extensions/extension_context_menu_model.h"
@@ -28,6 +30,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/extensions/extension_action_delegate.h"
 #include "chrome/browser/ui/extensions/extension_popup_types.h"
+#include "chrome/browser/ui/extensions/extension_side_panel_utils.h"
 #include "chrome/browser/ui/extensions/icon_with_badge_image_source.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -36,8 +39,10 @@
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/permissions/site_permissions_helper.h"
+#include "extensions/browser/pref_names.h"
 #include "extensions/buildflags/buildflags.h"
 #include "extensions/common/api/extension_action/action_info.h"
 #include "extensions/common/extension.h"
@@ -49,11 +54,6 @@
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/native_theme/native_theme.h"
-
-#if BUILDFLAG(ENABLE_EXTENSIONS)
-#include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
-#include "chrome/browser/ui/extensions/extension_side_panel_utils.h"
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
@@ -444,8 +444,8 @@ void ExtensionActionViewModel::HidePopup() {
   return delegate_->HidePopup();
 }
 
-gfx::NativeView ExtensionActionViewModel::GetPopupNativeViewForTesting() {
-  return delegate_->GetPopupNativeViewForTesting();
+gfx::NativeView ExtensionActionViewModel::GetPopupNativeView() {
+  return delegate_->GetPopupNativeView();
 }
 
 ui::MenuModel* ExtensionActionViewModel::GetContextMenu(
@@ -488,6 +488,31 @@ void ExtensionActionViewModel::ExecuteUserAction(InvocationSource source) {
   }
 
   RecordInvocationSource(source);
+
+  extensions::ExtensionPrefs* prefs =
+      extensions::ExtensionPrefs::Get(browser_->GetProfile());
+  if (prefs) {
+    std::string time_str;
+    if (prefs->ReadPrefAsString(
+            extension_->id(),
+            extensions::pref_names::kPrefInstallTimeForActionMetric,
+            &time_str)) {
+      base::Time install_time =
+          base::ValueToTime(base::Value(time_str)).value_or(base::Time());
+      if (!install_time.is_null()) {
+        base::TimeDelta elapsed_time = base::Time::Now() - install_time;
+        if (!elapsed_time.is_negative()) {
+          base::UmaHistogramLongTimes(
+              "Extensions.Toolbar.TimeToFirstActionClick", elapsed_time);
+        }
+        prefs->UpdateExtensionPref(
+            extension_->id(),
+            extensions::pref_names::kPrefInstallTimeForActionMetric,
+            std::nullopt);
+      }
+    }
+  }
+
   // Asynchronously close the menu in case the action didn't trigger a
   // focus-stealing popup.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -505,10 +530,8 @@ void ExtensionActionViewModel::ExecuteUserAction(InvocationSource source) {
     TriggerPopup(PopupShowAction::kShow, kByUser, ShowPopupCallback());
   } else if (action ==
              extensions::ExtensionAction::ShowAction::kToggleSidePanel) {
-#if BUILDFLAG(ENABLE_EXTENSIONS)
     extensions::side_panel_util::ToggleExtensionSidePanel(browser_,
                                                           extension_->id());
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
   }
 }
 
@@ -593,6 +616,11 @@ void ExtensionActionViewModel::InspectPopup() {
 }
 
 content::WebContents* ExtensionActionViewModel::GetCurrentWebContents() const {
+  if (delegate_) {
+    if (auto* web_contents = delegate_->GetActiveWebContents()) {
+      return web_contents;
+    }
+  }
   tabs::TabInterface* tab = TabListInterface::From(browser_)->GetActiveTab();
   if (!tab) {
     return nullptr;
@@ -601,7 +629,7 @@ content::WebContents* ExtensionActionViewModel::GetCurrentWebContents() const {
 }
 
 void ExtensionActionViewModel::NotifyIconObservers() {
-  if (!TabListInterface::From(browser_)->GetActiveTab()) {
+  if (!GetCurrentWebContents()) {
     return;
   }
   icon_observers_.Notify();
@@ -795,9 +823,9 @@ ExtensionActionViewModel::GetIconImageSource(content::WebContents* web_contents,
   bool has_side_panel_action = false;
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
   bool is_grayscale =
+      !action_is_visible && !has_side_panel_action &&
       GetSiteInteraction(web_contents) ==
-          extensions::SitePermissionsHelper::SiteInteraction::kNone &&
-      !action_is_visible && !has_side_panel_action;
+          extensions::SitePermissionsHelper::SiteInteraction::kNone;
   image_source->set_grayscale(is_grayscale);
 
   if (base::FeatureList::IsEnabled(

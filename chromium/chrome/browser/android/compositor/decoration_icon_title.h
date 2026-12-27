@@ -41,10 +41,8 @@ class DecorationIconTitle : public DecorationTitle {
   void SetUIResourceIds() override;
   void SetShouldHideTitleText(bool should_hide_title_text);
   void SetShouldHideIcon(bool should_hide_icon);
-  void SetIconOffsetX(float offset);
   void setBounds(const gfx::Size& bounds) override;
   void setOpacity(float opacity) override;
-  const gfx::Size& size() { return size_; }
   const gfx::Size& icon_size() { return icon_size_; } // Vivaldi
   int icon_start_padding() const { return icon_start_padding_; } // Vivaldi
 
@@ -53,16 +51,14 @@ class DecorationIconTitle : public DecorationTitle {
   gfx::Size calculateSize(int icon_with) override;
 
   scoped_refptr<cc::slim::UIResourceLayer> layer_icon_;
+  std::unique_ptr<gfx::Transform> transform_;
 
   gfx::Size icon_size_;
-  gfx::Size size_;
+  gfx::PointF icon_position_;
 
   int icon_resource_id_;
   int icon_start_padding_;
   int icon_end_padding_;
-  float icon_offset_x_ = 0.f;
-  std::unique_ptr<gfx::Transform> transform_;
-  gfx::PointF icon_position_;
   bool icon_needs_refresh_ = true;
   bool should_hide_icon_ = false;
 };

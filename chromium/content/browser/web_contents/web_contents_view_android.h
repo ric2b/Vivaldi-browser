@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "content/browser/renderer_host/render_view_host_delegate_view.h"
@@ -185,6 +186,18 @@ class CONTENT_EXPORT WebContentsViewAndroid : public WebContentsView,
       RenderWidgetHostViewCreateFunction create_render_widget_host_view);
 
  private:
+  FRIEND_TEST_ALL_PREFIXES(WebContentsViewAndroidTest,
+                           DragInaccessibleImage_SameTab_Filtered);
+  FRIEND_TEST_ALL_PREFIXES(WebContentsViewAndroidTest,
+                           DragAccessibleImage_SameTab_Allowed);
+  FRIEND_TEST_ALL_PREFIXES(WebContentsViewAndroidTest,
+                           DragImage_ExternalSource_Allowed);
+  FRIEND_TEST_ALL_PREFIXES(
+      WebContentsViewAndroidTest,
+      DragInaccessibleImage_MixedMimeTypes_PreservesStringTypes);
+  FRIEND_TEST_ALL_PREFIXES(WebContentsViewAndroidTest,
+                           OnDragEnded_ResetsDropDataAndSecurityInfo);
+
   void OnDragEntered(const gfx::PointF& location,
                      const gfx::PointF& screen_location);
   void DragEnteredCallback(const gfx::PointF& location,
@@ -282,6 +295,17 @@ class CONTENT_EXPORT WebContentsViewAndroid : public WebContentsView,
 
   gfx::PointF drag_location_;
   gfx::PointF drag_screen_location_;
+
+  // The operation the target decided to perform on drop. Valid only if
+  // |drag_dropped_| is true.
+  ui::mojom::DragOperation drag_operation_ = ui::mojom::DragOperation::kNone;
+  // True if we received an ACTION_DROP. This is used to distinguish between a
+  // successfully completed drag and a cancelled drag (where the user releases
+  // the drag outside a valid target, firing ACTION_DRAG_ENDED without an
+  // ACTION_DROP). Without this, we might erroneously report a successful drop
+  // if the drag was cancelled while hovering over a valid target.
+  // This variable is only valid while handling ACTION_DRAG_ENDED.
+  bool drag_dropped_ = false;
 
   // Set to true when the document is handling the drag.  This means that
   // the document has registeted interest in the dropped data and the

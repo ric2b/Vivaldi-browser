@@ -32,6 +32,7 @@
 #include "third_party/blink/renderer/platform/wtf/cross_thread_copier_base.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_copier_skia.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_copier_std.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 
 namespace blink {
 
@@ -173,9 +174,10 @@ ImageDecoderExternal::ImageDecoderExternal(ScriptState* script_state,
     color_behavior = ColorBehavior::kIgnore;
   }
 
-  auto desired_size = SkISize::MakeEmpty();
-  if (init->hasDesiredWidth() && init->hasDesiredHeight())
-    desired_size = SkISize::Make(init->desiredWidth(), init->desiredHeight());
+  gfx::Size desired_size;
+  if (init->hasDesiredWidth() && init->hasDesiredHeight()) {
+    desired_size = gfx::Size(init->desiredWidth(), init->desiredHeight());
+  }
 
   mime_type_ = init->type().ToAsciiLower();
   if (!IsTypeSupportedInternal(mime_type_)) {
@@ -492,8 +494,7 @@ void ImageDecoderExternal::MaybeSatisfyPendingDecodes() {
     if (failed_) {
       request->exception = MakeGarbageCollected<DOMException>(
           DOMExceptionCode::kEncodingError,
-          String::Format("Failed to decode frame at index %d",
-                         request->frame_index));
+          Format("Failed to decode frame at index {}", request->frame_index));
       continue;
     }
 
@@ -595,9 +596,9 @@ void ImageDecoderExternal::OnDecodeReady(
     // Once we're data complete, if no further image can be decoded, we should
     // reject the decode() since it can't be satisfied.
     if (data_complete_) {
-      request->range_error_message = String::Format(
-          "Unexpected end of image. Request for frame index %d "
-          "can't be satisfied.",
+      request->range_error_message = Format(
+          "Unexpected end of image. Request for frame index {} can't be "
+          "satisfied.",
           request->frame_index);
     }
 

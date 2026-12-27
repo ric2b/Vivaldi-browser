@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/metrics/histogram_macros.h"
+#include "base/notreached.h"
 #include "base/task/single_thread_task_runner.h"
 #include "services/network/public/mojom/fetch_api.mojom-blink.h"
 #include "third_party/blink/public/common/cache_storage/cache_storage_utils.h"
@@ -35,6 +36,7 @@
 #include "third_party/blink/renderer/core/fetch/request.h"
 #include "third_party/blink/renderer/core/fetch/response.h"
 #include "third_party/blink/renderer/core/html/parser/text_resource_decoder.h"
+#include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/modules/cache_storage/cache_storage.h"
 #include "third_party/blink/renderer/modules/cache_storage/cache_storage_blob_client_list.h"
 #include "third_party/blink/renderer/modules/cache_storage/cache_storage_error.h"
@@ -42,12 +44,15 @@
 #include "third_party/blink/renderer/modules/cache_storage/cache_utils.h"
 #include "third_party/blink/renderer/modules/service_worker/service_worker_global_scope.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+#include "third_party/blink/renderer/platform/bindings/parkable_string.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/bindings/v8_throw_exception.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/traced_value.h"
 #include "third_party/blink/renderer/platform/loader/fetch/cached_metadata.h"
+#include "third_party/blink/renderer/platform/loader/fetch/script_cached_metadata_handler.h"
+#include "third_party/blink/renderer/platform/loader/fetch/url_loader/cached_metadata_handler.h"
 #include "third_party/blink/renderer/platform/network/http_names.h"
 #include "third_party/blink/renderer/platform/network/http_parsers.h"
 #include "third_party/blink/renderer/platform/network/mime/mime_type_registry.h"
@@ -58,6 +63,27 @@
 namespace blink {
 
 namespace {
+
+String NonOkResponseReason(const Response* response) {
+  switch (response->GetResponse()->GetType()) {
+    case network::mojom::FetchResponseType::kOpaque:
+      return "An opaque response cannot be added because its status is not "
+             "exposed. Use Cache.put() to cache opaque responses.";
+    case network::mojom::FetchResponseType::kOpaqueRedirect:
+      return "An opaque-redirect response cannot be added because its status "
+             "is not exposed. Use Cache.put() to cache opaque-redirect "
+             "responses.";
+    case network::mojom::FetchResponseType::kError:
+      // Fetch normally rejects before this handler receives an error response.
+      return "The request failed with a network error.";
+    case network::mojom::FetchResponseType::kBasic:
+    case network::mojom::FetchResponseType::kCors:
+    case network::mojom::FetchResponseType::kDefault:
+      return StrCat({"Response status ", String::Number(response->status()),
+                     " is not a successful status (200-299)."});
+  }
+  NOTREACHED();
+}
 
 bool VaryHeaderContainsAsterisk(const Response* response) {
   const FetchHeaderList* headers = response->headers()->HeaderList();
@@ -134,6 +160,7 @@ CodeCachePolicy GetCodeCachePolicy(ExecutionContext* context,
 }
 
 bool ShouldGenerateV8CodeCache(ScriptState* script_state,
+                               const Request* request,
                                const Response* response) {
   ExecutionContext* context = ExecutionContext::From(script_state);
   auto* global_scope = DynamicTo<ServiceWorkerGlobalScope>(context);
@@ -153,6 +180,14 @@ bool ShouldGenerateV8CodeCache(ScriptState* script_state,
   DCHECK_EQ(policy, CodeCachePolicy::kAuto);
   if (!global_scope->IsInstalling())
     return false;
+
+  // If the response was synthetically constructed (`new Response()`, empty
+  // URL list) or fetched from a different URL than the request URL, do not
+  // generate eager code cache.
+  if (response->InternalURLList().empty() ||
+      response->InternalURLList().back() != request->url()) {
+    return false;
+  }
 
   return true;
 }
@@ -245,6 +280,22 @@ class Cache::BarrierCallbackForPutResponse final
     Stop();
   }
 
+  void OnNonOkResponse(int index, const Response* response) {
+    ScriptState* script_state = resolver_->GetScriptState();
+    // Suppress duplicate diagnostics without changing the existing error path.
+    if (!stopped_ && script_state->ContextIsValid()) {
+      ExecutionContext::From(script_state)
+          ->AddConsoleMessage(MakeGarbageCollected<ConsoleMessage>(
+              mojom::blink::ConsoleMessageSource::kJavaScript,
+              mojom::blink::ConsoleMessageLevel::kError,
+              StrCat({method_name_, " failed for '",
+                      request_list_[index]->url().GetString(),
+                      "': ", NonOkResponseReason(response)})));
+    }
+    // Keep response details out of the script-visible exception.
+    OnError("Request failed");
+  }
+
   void Trace(Visitor* visitor) const {
     visitor->Trace(resolver_);
     visitor->Trace(abort_controller_);
@@ -302,7 +353,7 @@ class Cache::ResponseBodyLoader final
                 perfetto::Flow::Global(trace_id_));
 
     if (require_ok_response_ && !response->ok()) {
-      barrier_callback_->OnError("Request failed");
+      barrier_callback_->OnNonOkResponse(index_, response);
       return;
     }
 
@@ -353,7 +404,9 @@ class Cache::ResponseBodyLoader final
     barrier_callback_->FailedResponse();
   }
 
-  void Abort() override { barrier_callback_->AbortedResponse(); }
+  void Abort(ScriptValue reason) override {
+    barrier_callback_->AbortedResponse();
+  }
 
   Member<ScriptState> script_state_;
   Member<BarrierCallbackForPutResponse> barrier_callback_;
@@ -595,17 +648,45 @@ class Cache::CodeCacheHandleCallbackForPut final
     batch_operation->response = std::move(fetch_api_response_);
     batch_operation->response->blob = std::move(blob_handle_);
 
-    scoped_refptr<CachedMetadata> cached_metadata =
-        GenerateFullCodeCache(array_buffer);
-    if (cached_metadata) {
-      base::span<const uint8_t> serialized_data =
-          cached_metadata->SerializedData();
-      auto side_data_blob_data = std::make_unique<BlobData>();
-      side_data_blob_data->AppendBytes(serialized_data);
+    // Currently we only support UTF8 encoding.
+    // TODO: Use the charset in Content-type header of the response.
+    std::unique_ptr<TextResourceDecoder> text_decoder =
+        std::make_unique<TextResourceDecoder>(
+            TextResourceDecoderOptions::CreateUTF8Decode());
+    // Capture the initial encoding before `Decode()` potentially mutates
+    // `text_decoder->Encoding()` upon seeing a UTF-16 BOM, matching
+    // `ScriptResource::ResponseReceived()` which creates the metadata handler
+    // before decoding the response body.
+    const TextEncoding initial_encoding = text_decoder->Encoding();
+    StringBuilder script_text_builder;
+    script_text_builder.Append(text_decoder->Decode(array_buffer->ByteSpan()));
+    script_text_builder.Append(text_decoder->Flush());
+    String script_text = script_text_builder.ToString();
 
-      batch_operation->response->side_data_blob_for_cache_put =
-          BlobDataHandle::Create(std::move(side_data_blob_data),
-                                 serialized_data.size());
+    scoped_refptr<CachedMetadata> cached_metadata =
+        GenerateFullCodeCache(script_text, initial_encoding);
+    if (cached_metadata) {
+      auto side_data_blob_data = std::make_unique<BlobData>();
+      if (RuntimeEnabledFeatures::ServiceWorkerCodeCacheHashingEnabled()) {
+        ParkableString source_text(script_text.Impl());
+        const ParkableString::DigestHolder digest_holder = source_text.Digest();
+        const SecureStringDigest& digest = digest_holder.Get();
+
+        Vector<uint8_t> serialized_data =
+            ScriptCachedMetadataHandlerWithHashing::AddHashHeader(
+                base::span(digest), cached_metadata->SerializedData());
+        side_data_blob_data->AppendBytes(serialized_data);
+        batch_operation->response->side_data_blob_for_cache_put =
+            BlobDataHandle::Create(std::move(side_data_blob_data),
+                                   serialized_data.size());
+      } else {
+        base::span<const uint8_t> serialized_data =
+            cached_metadata->SerializedData();
+        side_data_blob_data->AppendBytes(serialized_data);
+        batch_operation->response->side_data_blob_for_cache_put =
+            BlobDataHandle::Create(std::move(side_data_blob_data),
+                                   serialized_data.size());
+      }
     }
 
     barrier_callback_->OnSuccess(index_, std::move(batch_operation));
@@ -615,7 +696,7 @@ class Cache::CodeCacheHandleCallbackForPut final
     barrier_callback_->OnError("network error");
   }
 
-  void Abort() override { barrier_callback_->Abort(); }
+  void Abort(ScriptValue reason) override { barrier_callback_->Abort(); }
 
   void Trace(Visitor* visitor) const override {
     visitor->Trace(script_state_);
@@ -637,21 +718,14 @@ class Cache::CodeCacheHandleCallbackForPut final
   }
 
   scoped_refptr<CachedMetadata> GenerateFullCodeCache(
-      DOMArrayBuffer* array_buffer) {
+      const String& script_text,
+      const TextEncoding& encoding) {
     TRACE_EVENT1("CacheStorage",
                  "Cache::CodeCacheHandleCallbackForPut::GenerateFullCodeCache",
                  "url", CacheStorageTracedValue(url_.GetString()));
 
-    // Currently we only support UTF8 encoding.
-    // TODO(horo): Use the charset in Content-type header of the response.
-    // See crbug.com/743311.
-    std::unique_ptr<TextResourceDecoder> text_decoder =
-        std::make_unique<TextResourceDecoder>(
-            TextResourceDecoderOptions::CreateUTF8Decode());
-
-    return V8CodeCache::GenerateFullCodeCache(
-        script_state_, text_decoder->Decode(array_buffer->ByteSpan()), url_,
-        text_decoder->Encoding(), opaque_mode_);
+    return V8CodeCache::GenerateFullCodeCache(script_state_, script_text, url_,
+                                              encoding, opaque_mode_);
   }
 
   const Member<ScriptState> script_state_;
@@ -1180,7 +1254,7 @@ void Cache::PutImpl(ScriptPromiseResolver<IDLUndefined>* resolver,
 
   for (wtf_size_t i = 0; i < requests.size(); ++i) {
     if (!blob_list[i] ||
-        !ShouldGenerateV8CodeCache(script_state, responses[i])) {
+        !ShouldGenerateV8CodeCache(script_state, requests[i], responses[i])) {
       mojom::blink::BatchOperationPtr batch_operation =
           mojom::blink::BatchOperation::New();
       batch_operation->operation_type = mojom::blink::OperationType::kPut;

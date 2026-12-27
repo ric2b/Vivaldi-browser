@@ -4,7 +4,7 @@
 
 import {assert} from 'chai';
 
-import {assertScreenshot, raf, renderElementIntoDOM} from '../../../../testing/DOMHelpers.js';
+import {assertScreenshot, doubleRaf, raf, renderElementIntoDOM} from '../../../../testing/DOMHelpers.js';
 import {describeWithEnvironment} from '../../../../testing/EnvironmentHelpers.js';
 import * as UI from '../../legacy.js';
 import * as ObjectUI from '../object_ui/object_ui.js';
@@ -23,19 +23,13 @@ describeWithEnvironment('JSONView', () => {
     const parsedJSON = new SourceFrame.JSONView.ParsedJSON({foo: 'bar'}, '', '');
     const jsonView = new SourceFrame.JSONView.JSONView(parsedJSON);
     renderElementIntoDOM(jsonView);
-    await raf();
+    await UI.Widget.Widget.allUpdatesComplete;
 
-    const treeView = jsonView.contentElement.querySelector<UI.TreeOutline.TreeViewElement>('devtools-tree');
-    assert.exists(treeView);
-    const treeOutline = treeView.getInternalTreeOutlineForTest();
-    assert.exists(treeOutline);
-
-    const rootElement = treeOutline.rootElement().childAt(0);
-    assert.exists(rootElement);
-    await raf();
-    const child = rootElement.childAt(0);
-    assert.instanceOf(child, ObjectUI.ObjectPropertiesSection.ObjectPropertyTreeElement);
-    assert.isFalse(child.editable);
+    const widgetElement = jsonView.contentElement.querySelector('devtools-widget');
+    assert.exists(widgetElement);
+    const widget = UI.Widget.Widget.get(widgetElement);
+    assert.instanceOf(widget, ObjectUI.ObjectPropertiesSection.ObjectPropertiesSectionWidget);
+    assert.isTrue(widget.objectTree?.readOnly);
     jsonView.detach();
   });
 
@@ -57,8 +51,8 @@ describeWithEnvironment('JSONView', () => {
     await raf();
 
     const searchConfig = new UI.SearchableView.SearchConfig('ba', false, false, false);
-    jsonView.performSearch(searchConfig, true);
-    await raf();
+    await jsonView.performSearch(searchConfig, true);
+    await doubleRaf();
 
     const shadowRoot = treeView.shadowRoot;
     assert.exists(shadowRoot);
@@ -73,7 +67,7 @@ describeWithEnvironment('JSONView', () => {
 
     // Jump to next match
     jsonView.jumpToNextSearchResult();
-    await raf();
+    await doubleRaf();
     highlightedMatches = CSS.highlights.get('highlighted-search-result');
     currentMatches = CSS.highlights.get('current-search-result');
     assert.strictEqual((highlightedMatches?.size ?? 0) + (currentMatches?.size ?? 0), 2);
@@ -81,7 +75,7 @@ describeWithEnvironment('JSONView', () => {
 
     // Cancel search
     jsonView.onSearchCanceled();
-    await raf();
+    await doubleRaf();
     highlightedMatches = CSS.highlights.get('highlighted-search-result');
     assert.strictEqual(highlightedMatches?.size ?? 0, 0);
     currentMatches = CSS.highlights.get('current-search-result');
@@ -97,8 +91,8 @@ describeWithEnvironment('JSONView', () => {
     await raf();
 
     const searchConfig = new UI.SearchableView.SearchConfig('ba', false, false, false);
-    jsonView.performSearch(searchConfig, true);
-    await raf();
+    await jsonView.performSearch(searchConfig, true);
+    await doubleRaf();
 
     let currentMatches = CSS.highlights.get('current-search-result');
     assert.strictEqual(currentMatches?.size, 1);
@@ -163,8 +157,8 @@ describeWithEnvironment('JSONView', () => {
     await raf();
 
     const searchConfig = new UI.SearchableView.SearchConfig('ba', false, false, false);
-    jsonView.performSearch(searchConfig, true);
-    await raf();
+    await jsonView.performSearch(searchConfig, true);
+    await doubleRaf();
 
     await assertScreenshot('source_frame/json_view_search_highlights.png');
   });

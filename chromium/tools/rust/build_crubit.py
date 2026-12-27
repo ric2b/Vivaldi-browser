@@ -23,40 +23,49 @@ officially supported by the Crubit team.
 '''
 
 import argparse
-import json
+import contextlib
 import os
-import platform
 import shutil
 import sys
 import tempfile
-import urllib
-
-from pathlib import Path
 
 # Get variables and helpers from `//tools/clang/scripts/build.py`.
 sys.path.append(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'clang',
-                 'scripts'))
-from build import (AddZlibToPath, CheckoutGitRepo, GetLatestCommit,
-                   GetLibXml2Dirs)
+    os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '..', 'clang', 'scripts'
+    )
+)
+from build import (
+    AddZlibToPath,
+    CheckoutGitRepo,
+    GetLatestCommit,
+    GetLibXml2Dirs,
+)
 
-from update_rust import (CHROMIUM_DIR, CRUBIT_REVISION, RUST_TOOLCHAIN_OUT_DIR)
+from update_rust import CHROMIUM_DIR, CRUBIT_REVISION, RUST_TOOLCHAIN_OUT_DIR
 
 # Get `RunCargo` from `//tools/crates/run_cargo.py`.
 sys.path.append(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'crates'))
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'crates')
+)
 from run_cargo import RunCargo
 
-CRUBIT_GIT = 'https://chromium.googlesource.com/external/github.com/google/crubit'
+CRUBIT_GIT = (
+    'https://chromium.googlesource.com/external/github.com/google/crubit'
+)
 
-CRUBIT_SRC_DIR = os.path.join(CHROMIUM_DIR, 'third_party',
-                              'rust-toolchain-intermediate', 'crubit')
-CC_BINDINGS_FROM_RS_CARGO_TOML_PATH = os.path.join(CRUBIT_SRC_DIR, "cargo",
-                                                   "cc_bindings_from_rs",
-                                                   "cc_bindings_from_rs",
-                                                   "Cargo.toml")
+CRUBIT_SRC_DIR = os.path.join(
+    CHROMIUM_DIR, 'third_party', 'rust-toolchain-intermediate', 'crubit'
+)
 
-EXE = '.exe' if sys.platform == 'win32' else ''
+# The Crubit binaries that this script builds and installs.  All of them are
+# members of the root cargo workspace (see Crubit's `Cargo.toml`).
+CRUBIT_BINS = ['cc_bindings_from_rs']
+
+IS_WIN = sys.platform == 'win32'
+IS_MAC = sys.platform == 'darwin'
+
+EXE = '.exe' if IS_WIN else ''
 
 
 def GetLatestCrubitCommit():
@@ -65,82 +74,105 @@ def GetLatestCrubitCommit():
     return GetLatestCommit(url)
 
 
-def GetCcBindingsFromRsRustFlags():
-    # Need to help the runtime linker find the path to
-    # `librustc_driver-xxxxxxxxxxxxxxxx.so`.  This mimics how `rustc` is built
-    # as seen in
-    # https://github.com/rust-lang/rust/blob/b889870082dd0b0e3594bbfbebb4545d54710829/src/bootstrap/src/core/builder/cargo.rs#L285-L306
-    # See also https://crbug.com/460482110#comment14 - #comment16
-    if sys.platform == 'darwin':
-        return [
-            "-Zosx-rpath-install-name",
-            "-Clink-args=-Wl,-rpath,@loader_path/../lib"
-        ]
-    elif sys.platform != 'win32':
-        return [
-            "-Clink-args=-Wl,-z,origin",
-            "-Clink-args=-Wl,-rpath,$ORIGIN/../lib"
-        ]
-    else:
+def GetRustcDriverRpathFlags():
+    """Returns rustflags that help `cc_bindings_from_rs` find `rustc_driver`.
+
+    We need to help the runtime linker find the path to
+    `librustc_driver-xxxxxxxxxxxxxxxx.so`.  This mimics how `rustc` is built
+    as seen in
+    https://github.com/rust-lang/rust/blob/b889870082dd0b0e3594bbfbebb4545d54710829/src/bootstrap/src/core/builder/cargo.rs#L285-L306
+    See also https://crbug.com/460482110#comment14 - #comment16
+    """
+    if IS_WIN:
         return []
+    if IS_MAC:
+        return [
+            '-Zosx-rpath-install-name',
+            '-Clink-args=-Wl,-rpath,@loader_path/../lib',
+        ]
+    return [
+        '-Clink-args=-Wl,-z,origin',
+        '-Clink-args=-Wl,-rpath,$ORIGIN/../lib',
+    ]
 
 
 def GetNativeLibsRustFlags():
-    if sys.platform == 'win32':
-        # See https://crbug.com/481661885 to learn why adding `zlib.lib` and
-        # `libxml2s.lib` paths is required to build `cc_bindings_from_rs` on
-        # Windows when using Chromium-built Rust sysroot.
-        #
-        # Note that some of the calls below may be expensive (e.g. downloading
-        # zlib sources and building it) so `GetNativeLibsRustFlags` probably
-        # shouldn't be called in incremental builds (e.g. when
-        # `--skip-checkout` is present).
-        libxml2_lib_path = GetLibXml2Dirs().lib_dir
-        zlib_lib_path = AddZlibToPath()
-        return [
-            f'-Clink-arg=/LIBPATH:{libxml2_lib_path}',
-            f'-Clink-arg=/LIBPATH:{zlib_lib_path}'
-        ]
+    """Returns rustflags needed to link native libs on Windows.
 
-    # No native libs needed on other platforms:
-    return []
+    See https://crbug.com/481661885 to learn why adding `zlib.lib` and
+    `libxml2s.lib` paths is required to build `cc_bindings_from_rs` on Windows
+    when using a Chromium-built Rust sysroot.
+
+    Both libraries are built by the prerequisite `build_rust.py` run (zlib
+    directly, libxml2 as part of the LLVM build), so we only compute their
+    paths here.  In particular `AddZlibToPath(dry_run=False)` must not be used:
+    it deletes and rebuilds zlib, and leaves the process CWD inside `zlib_dir`.
+    """
+    if not IS_WIN:
+        # No native libs needed on other platforms:
+        return []
+
+    libxml2_lib_dir = GetLibXml2Dirs().lib_dir
+    zlib_lib_dir = AddZlibToPath(dry_run=True)
+    # Neither `dry_run=True` nor `GetLibXml2Dirs` checks that the libraries are
+    # really there, so verify here - otherwise a missing prerequisite shows up
+    # much later as an obscure linker error.
+    for lib in [
+        os.path.join(zlib_lib_dir, 'zlib.lib'),
+        os.path.join(libxml2_lib_dir, 'libxml2s.lib'),
+    ]:
+        if not os.path.exists(lib):
+            raise RuntimeError(
+                f'{lib} not found.  Run `tools/rust/build_rust.py` first.'
+            )
+
+    return [
+        f'-Clink-arg=/LIBPATH:{libxml2_lib_dir}',
+        f'-Clink-arg=/LIBPATH:{zlib_lib_dir}',
+    ]
 
 
-def BuildCrubit(rust_sysroot, out_dir, skip_checkout):
-    target_dir = os.path.abspath(os.path.join(out_dir, 'target'))
-    release_dir = os.path.join(target_dir, 'release')
-    home_dir = os.path.join(target_dir, 'cargo_home')
-
-    print(f'Building cc_bindings_from_rs ...')
+def BuildCrubitBinaries(rust_sysroot, target_dir, home_dir):
+    """Builds all of `CRUBIT_BINS`; returns the cargo exit code."""
+    # All of `CRUBIT_BINS` are members of the root cargo workspace, so one
+    # `cargo build` against the workspace manifest builds all of them.
+    bins = ' and '.join(CRUBIT_BINS)
+    print(f'Building {bins} ...')
     cargo_args = ['build', '--release', '--verbose']
-    cargo_args += ['--locked']  # `Cargo.lock` added to Crubit in b/510364826
-    cargo_args += ['--bin', 'cc_bindings_from_rs']
+    # Crubit checks in a `Cargo.lock`; build exactly the versions it pins.
+    cargo_args += ['--locked']
+    # `-p` stops cargo from enabling dependency features that only other
+    # workspace members need.  Each binary has a package with the same name.
+    for bin_name in CRUBIT_BINS:
+        cargo_args += ['-p', bin_name, '--bin', bin_name]
     cargo_args += ['--target-dir', target_dir]
-    cargo_args += ['--manifest-path', CC_BINDINGS_FROM_RS_CARGO_TOML_PATH]
-    extra_rustflags = GetCcBindingsFromRsRustFlags()
-    if not skip_checkout:
-        extra_rustflags += GetNativeLibsRustFlags()
-    cargo_result = RunCargo(rust_sysroot, home_dir, cargo_args,
-                            extra_rustflags)
-    print(f'Building cc_bindings_from_rs ... done.  Result: {cargo_result}')
-    if cargo_result:
-        return cargo_result
+    workspace_cargo_toml = os.path.join(CRUBIT_SRC_DIR, 'Cargo.toml')
+    cargo_args += ['--manifest-path', workspace_cargo_toml]
+    extra_rustflags = GetRustcDriverRpathFlags() + GetNativeLibsRustFlags()
+    cargo_result = RunCargo(rust_sysroot, home_dir, cargo_args, extra_rustflags)
+    print(f'Building {bins} ... done.  Result: {cargo_result}')
+    return cargo_result
 
+
+def InstallCrubit(release_dir):
+    """Copies the built binaries and Crubit's support library into place."""
     print(f'Installing Crubit to {RUST_TOOLCHAIN_OUT_DIR} ...')
-    CRUBIT_BINS = ['cc_bindings_from_rs']
-    for bin in CRUBIT_BINS:
-        bin = bin + EXE
-        print(f'    Copying {bin} ...')
-        shutil.copy(os.path.join(release_dir, bin),
-                    os.path.join(RUST_TOOLCHAIN_OUT_DIR, 'bin', bin))
+    for bin_name in CRUBIT_BINS:
+        bin_exe = bin_name + EXE
+        print(f'    Copying {bin_exe} ...')
+        shutil.copy(
+            os.path.join(release_dir, bin_exe),
+            os.path.join(RUST_TOOLCHAIN_OUT_DIR, 'bin', bin_exe),
+        )
 
     # `crubit_target_dir` below helps ensure that Chromium can use the same
     # `#include` paths as other Crubit clients like google3 - e.g.
     # `#include "third_party/crubit/support/rs_std/slice_ref.h"`.
     print(f'Installing `crubit/support` to {RUST_TOOLCHAIN_OUT_DIR} ...')
-    crubit_target_dir = os.path.join(RUST_TOOLCHAIN_OUT_DIR, 'lib',
-                                     'third_party', 'crubit')
-    for item in ["BUILD.gn", "LICENSE", "crubit.gni", "support"]:
+    crubit_target_dir = os.path.join(
+        RUST_TOOLCHAIN_OUT_DIR, 'lib', 'third_party', 'crubit'
+    )
+    for item in ['BUILD.gn', 'LICENSE', 'crubit.gni', 'support']:
         source_path = os.path.join(CRUBIT_SRC_DIR, item)
         target_path = os.path.join(crubit_target_dir, item)
         os.makedirs(os.path.dirname(target_path), exist_ok=True)
@@ -149,27 +181,41 @@ def BuildCrubit(rust_sysroot, out_dir, skip_checkout):
         else:
             shutil.copy2(source_path, target_path)
 
+
+def BuildCrubit(rust_sysroot, out_dir):
+    target_dir = os.path.abspath(os.path.join(out_dir, 'target'))
+    release_dir = os.path.join(target_dir, 'release')
+    home_dir = os.path.join(target_dir, 'cargo_home')
+
+    cargo_result = BuildCrubitBinaries(rust_sysroot, target_dir, home_dir)
+    if cargo_result:
+        return cargo_result
+
+    InstallCrubit(release_dir)
     return 0
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Build and package Crubit tools')
+        description='Build and package Crubit tools'
+    )
     parser.add_argument(
         '--skip-checkout',
         action='store_true',
-        help=('skip checking out source code. Useful for trying local'
-              'changes'))
+        help=('skip checking out source code. Useful for trying localchanges'),
+    )
     parser.add_argument(
         '--out-dir',
-        help='cache artifacts in specified directory instead of a temp dir.')
-    parser.add_argument('--debug',
-                        action='store_true',
-                        help=('build Crubit in debug mode'))
-    parser.add_argument('--crubit-force-head-revision',
-                        action='store_true',
-                        help=('build the most recent commit of crubit '
-                              'instead of the current pinned version'))
+        help='cache artifacts in specified directory instead of a temp dir.',
+    )
+    parser.add_argument(
+        '--crubit-force-head-revision',
+        action='store_true',
+        help=(
+            'build the most recent commit of crubit '
+            'instead of the current pinned version'
+        ),
+    )
     args = parser.parse_args()
 
     if args.crubit_force_head_revision:
@@ -178,15 +224,13 @@ def main():
         crubit_revision = CRUBIT_REVISION
 
     if not args.skip_checkout:
-        CheckoutGitRepo("crubit", CRUBIT_GIT, crubit_revision, CRUBIT_SRC_DIR)
+        CheckoutGitRepo('crubit', CRUBIT_GIT, crubit_revision, CRUBIT_SRC_DIR)
 
-    if args.out_dir:
-        return BuildCrubit(RUST_TOOLCHAIN_OUT_DIR, args.out_dir,
-                           args.skip_checkout)
-    else:
-        with tempfile.TemporaryDirectory() as out_dir:
-            return BuildCrubit(RUST_TOOLCHAIN_OUT_DIR, out_dir,
-                               args.skip_checkout)
+    with contextlib.ExitStack() as stack:
+        out_dir = args.out_dir or stack.enter_context(
+            tempfile.TemporaryDirectory()
+        )
+        return BuildCrubit(RUST_TOOLCHAIN_OUT_DIR, out_dir)
 
 
 if __name__ == '__main__':

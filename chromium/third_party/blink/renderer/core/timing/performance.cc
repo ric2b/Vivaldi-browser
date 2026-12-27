@@ -380,14 +380,10 @@ PerformanceEntryVector Performance::GetEntriesForCurrentFrame(
                                            maybe_name);
   }
 
-  if (RuntimeEnabledFeatures::NavigationIdEnabled(GetExecutionContext())) {
-    entries = MergePerformanceEntryVectors(
-        entries, back_forward_cache_restoration_buffer_, maybe_name);
-  }
+  entries = MergePerformanceEntryVectors(
+      entries, back_forward_cache_restoration_buffer_, maybe_name);
 
-  if (RuntimeEnabledFeatures::SoftNavigationHeuristicsEnabled(
-          GetExecutionContext()) &&
-      soft_navigation_buffer_.size()) {
+  if (soft_navigation_buffer_.size()) {
     UseCounter::Count(GetExecutionContext(),
                       WebFeature::kSoftNavigationHeuristics);
     entries = MergePerformanceEntryVectors(entries, soft_navigation_buffer_,
@@ -473,10 +469,14 @@ PerformanceEntryVector Performance::getEntriesByTypeInternal(
       break;
 
     case PerformanceEntry::kContainer:
+      UseCounter::Count(GetExecutionContext(),
+                        WebFeature::kContainerTimingExplicitlyRequested);
       entries = &container_timing_buffer_;
       break;
 
     case PerformanceEntry::kElement:
+      UseCounter::Count(GetExecutionContext(),
+                        WebFeature::kElementTimingExplicitlyRequested);
       entries = &element_timing_buffer_;
       break;
 
@@ -562,17 +562,15 @@ PerformanceEntryVector Performance::getEntriesByTypeInternal(
       break;
 
     case PerformanceEntry::kBackForwardCacheRestoration:
-      if (RuntimeEnabledFeatures::NavigationIdEnabled(GetExecutionContext()))
-        entries = &back_forward_cache_restoration_buffer_;
+      entries = &back_forward_cache_restoration_buffer_;
       break;
 
     case PerformanceEntry::kSoftNavigation:
-      if (RuntimeEnabledFeatures::SoftNavigationHeuristicsEnabled(
-              GetExecutionContext())) {
-        UseCounter::Count(GetExecutionContext(),
-                          WebFeature::kSoftNavigationHeuristics);
-        entries = &soft_navigation_buffer_;
-      }
+      UseCounter::Count(GetExecutionContext(),
+                        WebFeature::kSoftNavigationHeuristics);
+      UseCounter::Count(GetExecutionContext(),
+                        WebFeature::kSoftNavigationExplicitlyRequested);
+      entries = &soft_navigation_buffer_;
       break;
 
     case PerformanceEntry::kLongAnimationFrame:
@@ -585,6 +583,7 @@ PerformanceEntryVector Performance::getEntriesByTypeInternal(
     // Performance entries. They are not retrievable through Performance
     // interface.
     case PerformanceEntry::kMarkConditional:
+    case PerformanceEntry::kMeasureConditional:
       break;
 
     case PerformanceEntry::kInvalid:
@@ -642,7 +641,8 @@ void Performance::AddResourceTiming(mojom::blink::ResourceTimingInfoPtr info,
   ExecutionContext* context = GetExecutionContext();
   auto* entry = MakeGarbageCollected<PerformanceResourceTiming>(
       std::move(info), initiator_type, time_origin_,
-      cross_origin_isolated_capability_, context, NavigationId());
+      cross_origin_isolated_capability_, context,
+      NavigationId().web_exposed_id);
   NotifyObserversOfEntry(*entry);
   // https://w3c.github.io/resource-timing/#dfn-add-a-performanceresourcetiming-entry
   if (CanAddResourceTimingEntry() &&
@@ -834,7 +834,8 @@ void Performance::AddLongTaskTiming(base::TimeTicks start_time,
       static_cast<int>(MonotonicTimeToDOMHighResTimeStamp(end_time) -
                        dom_high_res_start_time),
       name, container_type, container_src, container_id, container_name,
-      DynamicTo<LocalDOMWindow>(execution_context), NavigationId());
+      DynamicTo<LocalDOMWindow>(execution_context),
+      NavigationId().web_exposed_id);
   if (longtask_buffer_.size() < kDefaultLongTaskBufferSize) {
     InsertEntryIntoSortedBuffer(longtask_buffer_, *entry);
   } else {
@@ -857,7 +858,8 @@ void Performance::AddBackForwardCacheRestoration(
       MonotonicTimeToDOMHighResTimeStamp(start_time),
       MonotonicTimeToDOMHighResTimeStamp(pageshow_start_time),
       MonotonicTimeToDOMHighResTimeStamp(pageshow_end_time),
-      DynamicTo<LocalDOMWindow>(GetExecutionContext()), NavigationId());
+      DynamicTo<LocalDOMWindow>(GetExecutionContext()),
+      NavigationId().web_exposed_id);
   if (back_forward_cache_restoration_buffer_.size() <
       back_forward_cache_restoration_buffer_size_limit_) {
     InsertEntryIntoSortedBuffer(back_forward_cache_restoration_buffer_, *entry);
@@ -1191,7 +1193,7 @@ PerformanceMeasure* Performance::MeasureWithDetail(
     ExceptionState& exception_state) {
   PerformanceMeasure* performance_measure = GetUserTiming().Measure(
       script_state, measure_name, start, duration, end, detail, exception_state,
-      LocalDOMWindow::From(script_state), NavigationId());
+      LocalDOMWindow::From(script_state), NavigationId().web_exposed_id);
   if (performance_measure)
     NotifyObserversOfEntry(*performance_measure);
   return performance_measure;
@@ -1203,6 +1205,11 @@ void Performance::clearMeasures(const AtomicString& measure_name) {
 
 void Performance::markConditional(ScriptState* script_state,
                                   const AtomicString& mark_name) {}
+
+void Performance::measureConditional(ScriptState* script_state,
+                                     const AtomicString& measure_name,
+                                     const AtomicString& start_mark,
+                                     const AtomicString& end_mark) {}
 
 void Performance::RegisterPerformanceObserver(PerformanceObserver& observer) {
   observer_filter_options_ |= observer.FilterOptions();
@@ -1248,7 +1255,7 @@ void Performance::NotifyObserversOfContainerEntry(
   }
   if (observer_found) {
     UseCounter::Count(GetExecutionContext(),
-                      WebFeature::kContainerTimingObserverReportedEntries);
+                      WebFeature::kContainerTimingObserved);
   }
 }
 
@@ -1275,7 +1282,9 @@ void Performance::ActivateObserver(PerformanceObserver& observer) {
 }
 
 void Performance::SuspendObserver(PerformanceObserver& observer) {
-  DCHECK(!suspended_observers_.Contains(&observer));
+  if (suspended_observers_.Contains(&observer)) {
+    return;
+  }
   auto it = active_observers_.find(&observer);
   if (it == active_observers_.end())
     return;
@@ -1348,8 +1357,10 @@ DOMHighResTimeStamp Performance::now() const {
 
 // static
 bool Performance::CanExposeNode(Node* node) {
-  if (!node || !node->isConnected() || node->IsInShadowTree())
+  if (!node || !node->isConnected() || node->IsInShadowTree() ||
+      node->IsPseudoElement()) {
     return false;
+  }
 
   // Do not expose |node| when the document is not 'fully active'.
   const Document& document = node->GetDocument();
@@ -1363,7 +1374,7 @@ void Performance::AddPaintTiming(PerformancePaintTiming::PaintType type,
                                  const DOMPaintTimingInfo& paint_timing_info) {
   PerformancePaintTiming* entry = MakeGarbageCollected<PerformancePaintTiming>(
       type, paint_timing_info, DynamicTo<LocalDOMWindow>(GetExecutionContext()),
-      NavigationId());
+      NavigationId().web_exposed_id);
   DCHECK((type == PerformancePaintTiming::PaintType::kFirstPaint) ||
          (type == PerformancePaintTiming::PaintType::kFirstContentfulPaint));
 

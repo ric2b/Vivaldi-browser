@@ -324,31 +324,26 @@ cr-icon-button {
   }
 }
 
+/* The omnibox and Lens searchbox are themed, so let the favicon skeleton
+ * loader follow the ColorProvider token (light, dark, and custom themes). */
+:host([apply-context-button-background]) #entrypoint,
+:host([is-lens-searchbox_]) #entrypoint {
+  --composebox-favicon-skeleton-color: var(--color-sys-surface-variant,
+      var(--cr-fallback-color-surface-variant));
+}
+
 #entrypoint:not(:hover) {
   background-color:
       var(--cr-composebox-entrypoint-background-color, transparent);
 }
 
-:host([show-suggestion-label]) #entrypoint {
-  gap: 16px;
-}
-
-:host([show-suggestion-label]) cr-button#entrypoint {
-  color: var(
-    --color-sys-on-surface-subtle, --cr-fallback-color-on-surface-subtle);
-}
-
-:host([show-suggestion-label]) #entrypoint #description {
-  color: var(--color-searchbox-results-foreground);
-  font-size: var(--omnibox-font-size, 14px);
-  font-weight: 400;
-}
 
 :host([is-oblong-shape]) #entrypoint {
   --cr-composebox-entrypoint-width: 40px;
   border-radius: 100px;
   color: var(
-    --color-sys-on-surface, --cr-fallback-color-on-surface);
+    --composebox-context-menu-entrypoint-button-color,
+    var(--color-sys-on-surface, --cr-fallback-color-on-surface));
   /* This line handles specific margin spacing for the oblong shape in omnibox
      and the composebox. */
   margin-inline-start: var(
@@ -357,7 +352,9 @@ cr-icon-button {
 
 /* Keeps the hover color on the entrypoint button while menu is open on omnibox. */
 :host([apply-context-button-background].menu-open) #entrypoint {
-  background-color: var(--cr-active-neutral-on-subtle-background-color);
+  background-color: var(
+      --cr-icon-button-hover-background-color,
+      var(--cr-active-neutral-on-subtle-background-color));
 }
 
 :host([is-lens-searchbox_]) #entrypoint {
@@ -370,7 +367,7 @@ cr-icon-button {
   }
 }
 
-:host([has-popup-focus]) #entrypoint {
+:host([has-virtual-focus]) #entrypoint {
   box-shadow: inset 0 0 0 2px var(--cr-focus-outline-color);
 }
 

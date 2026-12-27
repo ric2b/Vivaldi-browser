@@ -29,6 +29,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
+#include "base/numerics/angle_conversions.h"
 #include "base/numerics/safe_conversions.h"
 #include "cc/paint/paint_canvas.h"
 #include "cc/paint/paint_flags.h"
@@ -1403,7 +1404,7 @@ void Canvas2DRecorderContext::rotate(double angle_in_radians) {
   }
 
   SetTransform(new_transform);
-  c->rotate(ClampTo<float>(angle_in_radians * (180.0 / kPiFloat)));
+  c->rotate(ClampTo<float>(base::RadToDeg(angle_in_radians)));
 
   if (IsTransformInvertible()) [[likely]] {
     GetModifiablePath().Transform(
@@ -1592,6 +1593,13 @@ void Canvas2DRecorderContext::DrawPathInternal(
   }
 
   if (paint_type == CanvasRenderingContext2DState::kStrokePaintType) {
+    // Zero-size bounds mean all path points are coincident — a degenerate
+    // segment that the spec requires to be pruned before stroking. Exact
+    // float equality is intentional: near-degenerate paths (non-zero but
+    // very small bounds) are not pruned, matching spec intent.
+    if (bounds.width() == 0 && bounds.height() == 0) {
+      return;
+    }
     InflateStrokeRect(bounds);
   }
 
@@ -1623,9 +1631,9 @@ void Canvas2DRecorderContext::DrawPathInternal(
         SkRect::MakeLTRB(arc.x - arc.radius, arc.y - arc.radius,
                          arc.x + arc.radius, arc.y + arc.radius);
     const float start_degrees =
-        ClampNonFiniteToZero(arc.start_angle_radians * 180 / kPiFloat);
+        ClampNonFiniteToZero(base::RadToDeg(arc.start_angle_radians));
     const float sweep_degrees =
-        ClampNonFiniteToZero(arc.sweep_angle_radians * 180 / kPiFloat);
+        ClampNonFiniteToZero(base::RadToDeg(arc.sweep_angle_radians));
     const bool closed = arc.closed;
     Draw<OverdrawOp::kNone>(
         /*draw_func=*/
@@ -1739,7 +1747,7 @@ void Canvas2DRecorderContext::fillRect(double x,
   }
 
   // clamp to float to avoid float cast overflow when used as SkScalar
-  AdjustRectForCanvas(x, y, width, height);
+  CanvasRenderingContext::AdjustRectForCanvas(x, y, width, height);
   gfx::RectF rect(ClampTo<float>(x), ClampTo<float>(y), ClampTo<float>(width),
                   ClampTo<float>(height));
   Draw<OverdrawOp::kNone>(
@@ -1784,7 +1792,7 @@ void Canvas2DRecorderContext::strokeRect(double x,
   }
 
   // clamp to float to avoid float cast overflow when used as SkScalar
-  AdjustRectForCanvas(x, y, width, height);
+  CanvasRenderingContext::AdjustRectForCanvas(x, y, width, height);
   float fx = ClampTo<float>(x);
   float fy = ClampTo<float>(y);
   float fwidth = ClampTo<float>(width);
@@ -1953,7 +1961,7 @@ void Canvas2DRecorderContext::clearRect(double x,
   cc::PaintFlags clear_flags = GetClearFlags();
 
   // clamp to float to avoid float cast overflow when used as SkScalar
-  AdjustRectForCanvas(x, y, width, height);
+  CanvasRenderingContext::AdjustRectForCanvas(x, y, width, height);
   float fx = ClampTo<float>(x);
   float fy = ClampTo<float>(y);
   float fwidth = ClampTo<float>(width);
@@ -2112,7 +2120,8 @@ void Canvas2DRecorderContext::DrawImageInternal(
     const gfx::RectF& src_rect,
     const gfx::RectF& dst_rect,
     const SkSamplingOptions& sampling,
-    const cc::PaintFlags* flags) {
+    const cc::PaintFlags* flags,
+    RespectImageOrientationEnum respect_orientation) {
   cc::RecordPaintCanvas::DisableFlushCheckScope disable_flush_check_scope(
       static_cast<cc::RecordPaintCanvas*>(c));
   int initial_save_count = c->getSaveCount();
@@ -2156,11 +2165,6 @@ void Canvas2DRecorderContext::DrawImageInternal(
   // the video into the canvas. The fast path is not always faster though (e.g.,
   // when scaling), so sometimes the `image` path may still be used by video.
   if (image) {
-    // We always use the image-orientation property on the canvas element
-    // because the alternative would result in complex rules depending on
-    // the source of the image.
-    RespectImageOrientationEnum respect_orientation =
-        RespectImageOrientationInternal(image_source);
     gfx::RectF corrected_src_rect = src_rect;
     if (respect_orientation == kRespectImageOrientation &&
         !image->HasDefaultOrientation()) {
@@ -2188,25 +2192,13 @@ void Canvas2DRecorderContext::DrawImageInternal(
     VideoFrame* frame = static_cast<VideoFrame*>(image_source);
     auto media_frame = frame->frame();
     bool ignore_transformation =
-        RespectImageOrientationInternal(image_source) ==
-        kDoNotRespectImageOrientation;
-    gfx::RectF corrected_src_rect = src_rect;
-
-    if (!ignore_transformation) {
-      auto orientation_enum = VideoTransformationToImageOrientation(
-          media_frame->metadata().transformation.value_or(
-              media::kNoTransformation));
-      if (ImageOrientation(orientation_enum).UsesWidthAsHeight()) {
-        corrected_src_rect = gfx::TransposeRect(src_rect);
-      }
-    }
-
+        respect_orientation == kDoNotRespectImageOrientation;
     c->save();
     c->clipRect(gfx::RectFToSkRect(dst_rect));
     c->translate(dst_rect.x(), dst_rect.y());
-    c->scale(dst_rect.width() / corrected_src_rect.width(),
-             dst_rect.height() / corrected_src_rect.height());
-    c->translate(-corrected_src_rect.x(), -corrected_src_rect.y());
+    c->scale(dst_rect.width() / src_rect.width(),
+             dst_rect.height() / src_rect.height());
+    c->translate(-src_rect.x(), -src_rect.y());
     DrawVideoFrameIntoCanvas(std::move(media_frame), c, image_flags,
                              ignore_transformation);
   } else {
@@ -2245,8 +2237,8 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
   }
 
   // clamp to float to avoid float cast overflow when used as SkScalar
-  AdjustRectForCanvas(sx, sy, sw, sh);
-  AdjustRectForCanvas(dx, dy, dw, dh);
+  CanvasRenderingContext::AdjustRectForCanvas(sx, sy, sw, sh);
+  CanvasRenderingContext::AdjustRectForCanvas(dx, dy, dw, dh);
   float fsx = ClampTo<float>(sx);
   float fsy = ClampTo<float>(sy);
   float fsw = ClampTo<float>(sw);
@@ -2310,8 +2302,13 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
     return;
   }
 
-  gfx::SizeF image_size = image_source->ElementSize(
-      default_object_size, RespectImageOrientationInternal(image_source));
+  // We always use the image-orientation property on the canvas element because
+  // the alternative would result in complex rules depending on the source of
+  // the image.
+  const RespectImageOrientationEnum respect_orientation =
+      RespectImageOrientationInternal(image_source);
+  gfx::SizeF image_size =
+      image_source->ElementSize(default_object_size, respect_orientation);
 
   ClipRectsToImageRect(gfx::RectF(image_size), &src_rect, &dst_rect);
 
@@ -2329,14 +2326,14 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
 
   Draw<OverdrawOp::kDrawImage>(
       /*draw_func=*/
-      [this, image_source, image, src_rect, dst_rect](
+      [this, image_source, image, src_rect, dst_rect, respect_orientation](
           MemoryManagedPaintCanvas* c, const cc::PaintFlags* flags) {
         SkSamplingOptions sampling =
             cc::PaintFlags::FilterQualityToSkSamplingOptions(
                 flags ? flags->getFilterQuality()
                       : cc::PaintFlags::FilterQuality::kNone);
         DrawImageInternal(c, image_source, image.get(), src_rect, dst_rect,
-                          sampling, flags);
+                          sampling, flags, respect_orientation);
       },
       /*draw_covers_clip_bounds=*/
       [this, dst_rect](const SkIRect& clip_bounds) {
@@ -2386,10 +2383,10 @@ CanvasGradient* Canvas2DRecorderContext::createRadialGradient(
     double r1,
     ExceptionState& exception_state) {
   if (r0 < 0 || r1 < 0) {
-    exception_state.ThrowDOMException(
-        DOMExceptionCode::kIndexSizeError,
-        UNSAFE_TODO(String::Format("The %s provided is less than 0.",
-                                   r0 < 0 ? "r0" : "r1")));
+    exception_state.ThrowDOMException(DOMExceptionCode::kIndexSizeError,
+                                      r0 < 0
+                                          ? "The r0 provided is less than 0."
+                                          : "The r1 provided is less than 0.");
     return nullptr;
   }
 
@@ -2427,7 +2424,7 @@ CanvasGradient* Canvas2DRecorderContext::createConicGradient(double startAngle,
 
   // convert |startAngle| from radians to degree and rotate 90 degree, so
   // |startAngle| at 0 starts from x-axis.
-  a = Rad2deg(a) + 90;
+  a = base::RadToDeg(a) + 90;
 
   return MakeGarbageCollected<CanvasGradient>(a, gfx::PointF(x, y));
 }
@@ -2460,6 +2457,9 @@ CanvasPattern* Canvas2DRecorderContext::createPattern(
     return nullptr;
   }
 
+  RespectImageOrientationEnum respect_orientation =
+      RespectImageOrientationInternal(image_source);
+
   SourceImageStatus status = kInvalidSourceImageStatus;
 
   gfx::SizeF default_object_size(Width(), Height());
@@ -2472,15 +2472,10 @@ CanvasPattern* Canvas2DRecorderContext::createPattern(
     case kZeroSizeCanvasSourceImageStatus:
       exception_state.ThrowDOMException(
           DOMExceptionCode::kInvalidStateError,
-          UNSAFE_TODO(String::Format(
-              "The canvas %s is 0.",
-              image_source
-                      ->ElementSize(
-                          default_object_size,
-                          RespectImageOrientationInternal(image_source))
-                      .width()
-                  ? "height"
-                  : "width")));
+          image_source->ElementSize(default_object_size, respect_orientation)
+                  .width()
+              ? "The canvas height is 0."
+              : "The canvas width is 0.");
       return nullptr;
     case kZeroSizeImageSourceStatus:
       return nullptr;
@@ -2510,7 +2505,8 @@ CanvasPattern* Canvas2DRecorderContext::createPattern(
 
   bool origin_clean = !WouldTaintCanvasOrigin(image_source);
   return MakeGarbageCollected<CanvasPattern>(std::move(image_for_rendering),
-                                             repeat_mode, origin_clean);
+                                             repeat_mode, origin_clean,
+                                             respect_orientation);
 }
 
 namespace {
@@ -2730,45 +2726,6 @@ Canvas2DRecorderContext::UsageCounters::UsageCounters()
       num_draw_focus_calls(0),
       num_frames_since_reset(0) {}
 
-namespace {
-
-void CanvasOverdrawHistogram(Canvas2DRecorderContext::OverdrawOp op) {
-  UMA_HISTOGRAM_ENUMERATION("Blink.Canvas.OverdrawOp", op);
-}
-
-}  // unnamed namespace
-
-void Canvas2DRecorderContext::WillOverwriteCanvas(
-    Canvas2DRecorderContext::OverdrawOp op) {
-  auto* host = GetCanvasRenderingContextHost();
-  if (host) {  // CSS paint use cases not counted.
-    UseCounter::Count(GetTopExecutionContext(),
-                      WebFeature::kCanvasRenderingContext2DHasOverdraw);
-    CanvasOverdrawHistogram(op);
-    CanvasOverdrawHistogram(OverdrawOp::kTotal);
-  }
-
-  // We only hit the kHasTransform bucket if the op is affected by transforms.
-  if (op == OverdrawOp::kClearRect || op == OverdrawOp::kDrawImage) {
-    const CanvasRenderingContext2DState& state = GetState();
-    bool has_clip = state.HasClip();
-    bool has_transform = !state.GetTransform().IsIdentity();
-    if (has_clip && has_transform) {
-      CanvasOverdrawHistogram(OverdrawOp::kHasClipAndTransform);
-    }
-    if (has_clip) {
-      CanvasOverdrawHistogram(OverdrawOp::kHasClip);
-    }
-    if (has_transform) {
-      CanvasOverdrawHistogram(OverdrawOp::kHasTransform);
-    }
-  }
-
-  if (MemoryManagedPaintRecorder* recorder = Recorder(); recorder != nullptr) {
-    recorder->RestartCurrentLayer();
-  }
-}
-
 HTMLCanvasElement* Canvas2DRecorderContext::HostAsHTMLCanvasElement() const {
   return nullptr;
 }
@@ -2785,7 +2742,9 @@ const Font* Canvas2DRecorderContext::AccessFont(HTMLCanvasElement* canvas) {
   if (canvas) {
     canvas->GetDocument().GetCanvasFontCache()->WillUseCurrentFont();
   }
-  return state.GetFont();
+  // Re-fetch `GetState()` as `setFont()` can synchronously execute script and
+  // reset the state stack.
+  return GetState().GetFont();
 }
 
 void Canvas2DRecorderContext::SnapshotStateForFilter() {

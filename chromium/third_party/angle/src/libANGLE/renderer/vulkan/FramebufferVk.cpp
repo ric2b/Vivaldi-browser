@@ -355,32 +355,6 @@ vk::FramebufferNonResolveAttachmentMask MakeUnresolveAttachmentMask(const vk::Re
     return unresolveMask;
 }
 
-bool IsAnyAttachment3DWithoutAllLayers(const RenderTargetCache<RenderTargetVk> &renderTargetCache,
-                                       gl::DrawBufferMask colorAttachmentsMask,
-                                       uint32_t framebufferLayerCount)
-{
-    const auto &colorRenderTargets = renderTargetCache.getColors();
-    for (size_t colorIndexGL : colorAttachmentsMask)
-    {
-        RenderTargetVk *colorRenderTarget = colorRenderTargets[colorIndexGL];
-        ASSERT(colorRenderTarget);
-
-        const vk::ImageHelper &image = colorRenderTarget->getImageForRenderPass();
-
-        if (image.getType() == VK_IMAGE_TYPE_3D && image.getExtents().depth > framebufferLayerCount)
-        {
-            return true;
-        }
-    }
-
-    // Depth/stencil attachments cannot be 3D.
-    ASSERT(renderTargetCache.getDepthStencil() == nullptr ||
-           renderTargetCache.getDepthStencil()->getImageForRenderPass().getType() !=
-               VK_IMAGE_TYPE_3D);
-
-    return false;
-}
-
 // Should be called when the image type is VK_IMAGE_TYPE_3D.  Typically, the subresource, offsets
 // and extents are filled in as if images are 2D layers (because depth slices of 3D images are also
 // specified through "layers" everywhere, particularly by gl::ImageIndex).  This function adjusts
@@ -424,12 +398,15 @@ angle::Result UnresolveYuvImage(ContextVk *contextVk,
     vk::DeviceScoped<vk::ImageView> srcViewY2Y(contextVk->getDevice());
     ANGLE_TRY(src->initLayerImageViewWithYuvModeOverride(
         contextVk, gl::TextureType::_2D, VK_IMAGE_ASPECT_COLOR_BIT, gl::SwizzleState(),
-        &srcViewY2Y.get(), vk::LevelIndex(0), 1, 0, 1, gl::YuvSamplingMode::Y2Y,
+        &srcViewY2Y.get(), vk::LevelIndex(0), 1, vk::LayerIndex(0), 1, gl::YuvSamplingMode::Y2Y,
         VK_IMAGE_USAGE_SAMPLED_BIT, GL_NONE));
     const vk::ImageView *dstView = nullptr;
     ANGLE_TRY(colorRenderTarget->getImageView(contextVk, &dstView));
 
     UtilsVk::CopyImageParameters params  = {};
+    params.srcLayer                      = vk::LayerIndex(0);
+    params.dstMip                        = gl::OwnerLevel(0);
+    params.dstLayer                      = gl::OwnerLayer(0);
     params.srcOffset[0]                  = renderArea.x;
     params.srcOffset[1]                  = renderArea.y;
     params.srcExtents[0]                 = renderArea.width;
@@ -801,10 +778,6 @@ angle::Result FramebufferVk::clearImpl(const gl::Context *context,
         const bool clearAnyWithDraw =
             clearColorWithDraw || clearDepthWithDraw || clearStencilWithDraw;
 
-        bool isAnyAttachment3DWithoutAllLayers =
-            IsAnyAttachment3DWithoutAllLayers(mRenderTargetCache, mState.getColorAttachmentsMask(),
-                                              mCurrentFramebufferDesc.getLayerCount());
-
         // If we are in an active renderpass that has recorded commands and the framebuffer hasn't
         // changed, inline the clear.
         if (isMidRenderPassClear)
@@ -838,7 +811,7 @@ angle::Result FramebufferVk::clearImpl(const gl::Context *context,
                 // corner cases, such as with 3D or external attachments.  In those cases, a clear
                 // can open a render pass that's otherwise empty, and additional clears can continue
                 // to be accumulated in the render pass loadOps.
-                ASSERT(isAnyAttachment3DWithoutAllLayers || hasAnyExternalAttachments());
+                ASSERT(hasAnyExternalAttachments());
                 clearWithLoadOp(contextVk);
             }
 
@@ -847,15 +820,9 @@ angle::Result FramebufferVk::clearImpl(const gl::Context *context,
             // flush deferred clears, which will start a render pass with deferred clear values.
             // The subsequent draw call will then operate on the cleared attachments.
             //
-            // Additionally, if the framebuffer is layered, any attachment is 3D and it has a larger
-            // depth than the framebuffer layers, clears cannot be deferred.  This is because the
-            // clear may later need to be flushed with vkCmdClearColorImage, which cannot partially
-            // clear the 3D texture.  In that case, the clears are flushed immediately too.
-            //
             // For external images such as from AHBs, the clears are not deferred so that they are
             // definitely applied before the application uses them outside of the control of ANGLE.
-            if (clearAnyWithDraw || isAnyAttachment3DWithoutAllLayers ||
-                hasAnyExternalAttachments())
+            if (clearAnyWithDraw || hasAnyExternalAttachments())
             {
                 ANGLE_TRY(flushDeferredClears(contextVk));
             }
@@ -1218,13 +1185,13 @@ angle::Result FramebufferVk::blitWithCommand(ContextVk *contextVk,
     VkImageBlit blit               = {};
     blit.srcSubresource.aspectMask = blitAspectMask;
     blit.srcSubresource.mipLevel   = srcImage->toVkLevel(readRenderTarget->getLevelIndex()).get();
-    blit.srcSubresource.baseArrayLayer = readRenderTarget->getLayerIndex();
+    blit.srcSubresource.baseArrayLayer = readRenderTarget->getLayerIndex().get();
     blit.srcSubresource.layerCount     = 1;
     blit.srcOffsets[0]                 = {sourceArea.x0(), sourceArea.y0(), 0};
     blit.srcOffsets[1]                 = {sourceArea.x1(), sourceArea.y1(), 1};
     blit.dstSubresource.aspectMask     = blitAspectMask;
     blit.dstSubresource.mipLevel = dstImage->toVkLevel(drawRenderTarget->getLevelIndex()).get();
-    blit.dstSubresource.baseArrayLayer = drawRenderTarget->getLayerIndex();
+    blit.dstSubresource.baseArrayLayer = drawRenderTarget->getLayerIndex().get();
     blit.dstSubresource.layerCount     = 1;
     blit.dstOffsets[0]                 = {destArea.x0(), destArea.y0(), 0};
     blit.dstOffsets[1]                 = {destArea.x1(), destArea.y1(), 1};
@@ -1447,7 +1414,7 @@ angle::Result FramebufferVk::blit(const gl::Context *context,
     bool flipY                          = false;
     bool noClip                         = false;
 
-    UtilsVk::BlitResolveParameters params;
+    UtilsVk::BlitResolveParameters params = {};
     params.stretch[0] = static_cast<float>(stretch[0]);
     params.stretch[1] = static_cast<float>(stretch[1]);
     params.renderArea = getRotatedCompleteRenderArea(contextVk);
@@ -1470,7 +1437,7 @@ angle::Result FramebufferVk::blit(const gl::Context *context,
         noClip = blitArea == destColorArea && stretch[0] == 1.0f && stretch[1] == 1.0f;
 
         // Multisampled images are not allowed to have mips.
-        ASSERT(!isColorResolve || readRenderTarget->getLevelIndex() == gl::LevelIndex(0));
+        ASSERT(!isColorResolve || readRenderTarget->getLevelIndex() == gl::OwnerLevel(0));
 
         // If there was no clipping and the format capabilities allow us, use Vulkan's builtin blit.
         // The reason clipping is prohibited in this path is that due to rounding errors, it would
@@ -1626,7 +1593,7 @@ angle::Result FramebufferVk::blit(const gl::Context *context,
         // glBlitFramebuffer requires that depth/stencil blits have matching formats.
         ASSERT(AreSrcAndDstFormatsIdentical(readRenderTarget, drawRenderTarget));
         // Multisampled images are not allowed to have mips.
-        ASSERT(!isDepthStencilResolve || readRenderTarget->getLevelIndex() == gl::LevelIndex(0));
+        ASSERT(!isDepthStencilResolve || readRenderTarget->getLevelIndex() == gl::OwnerLevel(0));
 
         vk::ImageHelper *srcImage = &readRenderTarget->getImageForCopy();
         vk::ImageHelper *dstImage = &drawRenderTarget->getImageForWrite();
@@ -1642,8 +1609,8 @@ angle::Result FramebufferVk::blit(const gl::Context *context,
         const vk::ImageView *dstDepthStencilView = nullptr;
         ANGLE_TRY(drawRenderTarget->getImageView(contextVk, &dstDepthStencilView));
 
-        gl::LevelIndex dstLevelIndex = drawRenderTarget->getLevelIndex();
-        uint32_t dstLayerIndex       = drawRenderTarget->getLayerIndex();
+        gl::OwnerLevel dstLevelIndex = drawRenderTarget->getLevelIndex();
+        gl::OwnerLayer dstLayerIndex = drawRenderTarget->getLayerIndex();
 
         // Get depth- and stencil-only views for reading.
         const vk::ImageView *srcDepthView = nullptr;
@@ -1872,7 +1839,7 @@ angle::Result FramebufferVk::ensureFragmentShadingRateImageAndViewInitialized(
         ANGLE_TRY(mFragmentShadingRateImage.init(
             contextVk, gl::TextureType::_2D,
             VkExtent3D{fragmentShadingRateAttachmentWidth, fragmentShadingRateAttachmentHeight, 1},
-            renderer->getFormat(angle::FormatID::R8_UINT), 1, imageUsageFlags, gl::LevelIndex(0), 1,
+            renderer->getFormat(angle::FormatID::R8_UINT), 1, imageUsageFlags, gl::OwnerLevel(0), 1,
             1, false, contextVk->getProtectionType() == vk::ProtectionType::Protected,
             vk::TileMemory::Prohibited));
 
@@ -1993,8 +1960,8 @@ angle::Result FramebufferVk::generateFragmentShadingRateWithCPU(
     // copy data from staging buffer to image
     vk::CommandResources resources;
     resources.onBufferTransferRead(buffer);
-    resources.onImageTransferWrite(gl::LevelIndex(0), 1, 0, 1, VK_IMAGE_ASPECT_COLOR_BIT,
-                                   &mFragmentShadingRateImage);
+    resources.onImageTransferWrite(gl::OwnerLevel(0), 1, gl::OwnerLayer(0), 1,
+                                   VK_IMAGE_ASPECT_COLOR_BIT, &mFragmentShadingRateImage);
     vk::OutsideRenderPassCommandBuffer *dataUpload;
     ANGLE_TRY(contextVk->getOutsideRenderPassCommandBuffer(resources, &dataUpload));
     VkBufferImageCopy copy           = {};
@@ -2022,7 +1989,7 @@ angle::Result FramebufferVk::generateFragmentShadingRateWithCompute(
 {
     ASSERT(activeFocalPoints.size() < gl::IMPLEMENTATION_MAX_FOCAL_POINTS);
 
-    UtilsVk::GenerateFragmentShadingRateParameters shadingRateParams;
+    UtilsVk::GenerateFragmentShadingRateParameters shadingRateParams = {};
     shadingRateParams.textureWidth          = foveatedAttachmentWidth;
     shadingRateParams.textureHeight         = foveatedAttachmentHeight;
     shadingRateParams.attachmentBlockWidth  = fragmentShadingRateBlockWidth;
@@ -2104,8 +2071,8 @@ angle::Result FramebufferVk::updateFoveationState(ContextVk *contextVk,
                                                       foveatedAttachmentSize));
         ASSERT(mFragmentShadingRateImage.valid());
 
-        serial = mFragmentShadingRateImageView.getSubresourceSerial(gl::LevelIndex(0), 1, 0,
-                                                                    vk::LayerMode::All);
+        serial = mFragmentShadingRateImageView.getSubresourceSerial(
+            gl::OwnerLevel(0), 1, gl::OwnerLayer(0), vk::LayerMode::All);
     }
 
     // Update state after the possible failure point.
@@ -2193,7 +2160,7 @@ angle::Result FramebufferVk::resolveColorWithCommand(ContextVk *contextVk,
     VkImageResolve resolveRegion                = {};
     resolveRegion.srcSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
     resolveRegion.srcSubresource.mipLevel       = 0;
-    resolveRegion.srcSubresource.baseArrayLayer = params.srcLayer;
+    resolveRegion.srcSubresource.baseArrayLayer = params.srcLayer.get();
     resolveRegion.srcSubresource.layerCount     = 1;
     resolveRegion.srcOffset.x                   = params.blitArea.x;
     resolveRegion.srcOffset.y                   = params.blitArea.y;
@@ -2219,8 +2186,8 @@ angle::Result FramebufferVk::resolveColorWithCommand(ContextVk *contextVk,
         vk::LevelIndex levelVk = dstImage.toVkLevel(drawRenderTarget->getLevelIndex());
         resolveRegion.dstSubresource.mipLevel       = levelVk.get();
         resolveRegion.dstSubresource.baseArrayLayer =
-            isDst3D ? 0 : drawRenderTarget->getLayerIndex();
-        resolveRegion.dstOffset.z = isDst3D ? drawRenderTarget->getLayerIndex() : 0;
+            isDst3D ? 0 : drawRenderTarget->getLayerIndex().get();
+        resolveRegion.dstOffset.z = isDst3D ? drawRenderTarget->getLayerIndex().get() : 0;
 
         srcImage->resolve(renderer, &dstImage, resolveRegion, commandBuffer);
 
@@ -2333,7 +2300,7 @@ angle::Result FramebufferVk::invalidateImpl(ContextVk *contextVk,
             }
             else if (isRobustResourceInitEnabled)
             {
-                gl::ImageIndex imageIndex = colorRenderTarget->getImageIndexForClear(
+                gl::OwnerImageIndex imageIndex = colorRenderTarget->getImageIndexForClear(
                     mCurrentFramebufferDesc.getLayerCount());
                 colorRenderTarget->getImageForWrite().stageRobustResourceClear(
                     imageIndex, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -2377,8 +2344,9 @@ angle::Result FramebufferVk::invalidateImpl(ContextVk *contextVk,
                 }
                 if (dsAspectFlags)
                 {
-                    gl::ImageIndex imageIndex = depthStencilRenderTarget->getImageIndexForClear(
-                        mCurrentFramebufferDesc.getLayerCount());
+                    gl::OwnerImageIndex imageIndex =
+                        depthStencilRenderTarget->getImageIndexForClear(
+                            mCurrentFramebufferDesc.getLayerCount());
                     depthStencilRenderTarget->getImageForWrite().stageRobustResourceClear(
                         imageIndex, dsAspectFlags);
                 }
@@ -2462,9 +2430,11 @@ angle::Result FramebufferVk::invalidateImpl(ContextVk *contextVk,
 }
 
 angle::Result FramebufferVk::updateColorAttachment(const gl::Context *context,
-                                                   uint32_t colorIndexGL)
+                                                   uint32_t colorIndexGL,
+                                                   bool *readColorTargetUpdatedOut)
 {
-    ANGLE_TRY(mRenderTargetCache.updateColorRenderTarget(context, mState, colorIndexGL));
+    ANGLE_TRY(mRenderTargetCache.updateColorRenderTarget(context, mState, colorIndexGL,
+                                                         readColorTargetUpdatedOut));
 
     // Update cached masks for masked clears.
     RenderTargetVk *renderTarget = mRenderTargetCache.getColors()[colorIndexGL];
@@ -2650,27 +2620,62 @@ angle::Result FramebufferVk::syncState(const gl::Context *context,
 
     bool shouldUpdateColorMaskAndBlend = false;
     bool shouldUpdateLayerCount        = false;
+    bool shouldUpdateReadColorTarget   = false;
+    bool readColorTargetUpdated        = false;
 
     // Cache new foveation state, if any
     const gl::FoveationState *newFoveationState = nullptr;
     gl::Extents foveatedAttachmentSize;
 
+    // Binding and contents dirty bits require the same attachment update.  Coalesce the contents
+    // bits into the corresponding binding bits so each attachment is updated only once.
+    constexpr size_t kBufferContentsDirtyBitOffset =
+        gl::Framebuffer::DIRTY_BIT_COLOR_BUFFER_CONTENTS_0 -
+        gl::Framebuffer::DIRTY_BIT_COLOR_ATTACHMENT_0;
+    static_assert(gl::Framebuffer::DIRTY_BIT_DEPTH_ATTACHMENT ==
+                      gl::Framebuffer::DIRTY_BIT_COLOR_ATTACHMENT_MAX,
+                  "Framebuffer depth dirty bit must immediately follow color dirty bits");
+    static_assert(gl::Framebuffer::DIRTY_BIT_STENCIL_ATTACHMENT ==
+                      gl::Framebuffer::DIRTY_BIT_DEPTH_ATTACHMENT + 1,
+                  "Framebuffer stencil dirty bit must immediately follow depth dirty bit");
+    static_assert(gl::Framebuffer::DIRTY_BIT_DEPTH_BUFFER_CONTENTS -
+                          gl::Framebuffer::DIRTY_BIT_DEPTH_ATTACHMENT ==
+                      kBufferContentsDirtyBitOffset,
+                  "Framebuffer depth dirty bits must have the same offset as color dirty bits");
+    static_assert(gl::Framebuffer::DIRTY_BIT_STENCIL_BUFFER_CONTENTS -
+                          gl::Framebuffer::DIRTY_BIT_STENCIL_ATTACHMENT ==
+                      kBufferContentsDirtyBitOffset,
+                  "Framebuffer stencil dirty bits must have the same offset as color dirty bits");
+
+    constexpr gl::Framebuffer::DirtyBits kBufferContentsDirtyBits =
+        gl::Framebuffer::DirtyBits::Mask(gl::Framebuffer::DIRTY_BIT_STENCIL_BUFFER_CONTENTS + 1) &
+        ~gl::Framebuffer::DirtyBits::Mask(gl::Framebuffer::DIRTY_BIT_COLOR_BUFFER_CONTENTS_0);
+    // Take all bits other than content dirty bits and then fold content dirty bits into binding
+    // bits.
+    gl::Framebuffer::DirtyBits coalescedDirtyBits = dirtyBits & ~kBufferContentsDirtyBits;
+    coalescedDirtyBits |= (dirtyBits & kBufferContentsDirtyBits) >> kBufferContentsDirtyBitOffset;
+
+    // Vulkan uses one render target for the depth and stencil attachments.  Use the depth bit as
+    // their canonical dirty bit so combined depth/stencil attachments are also updated only once.
+    if (coalescedDirtyBits.test(gl::Framebuffer::DIRTY_BIT_STENCIL_ATTACHMENT))
+    {
+        coalescedDirtyBits.set(gl::Framebuffer::DIRTY_BIT_DEPTH_ATTACHMENT, true);
+    }
+    coalescedDirtyBits.reset(gl::Framebuffer::DIRTY_BIT_STENCIL_ATTACHMENT);
+
     // For any updated attachments we'll update their Serials below
     ASSERT(dirtyBits.any());
-    for (size_t dirtyBit : dirtyBits)
+    for (size_t dirtyBit : coalescedDirtyBits)
     {
         switch (dirtyBit)
         {
             case gl::Framebuffer::DIRTY_BIT_DEPTH_ATTACHMENT:
-            case gl::Framebuffer::DIRTY_BIT_DEPTH_BUFFER_CONTENTS:
-            case gl::Framebuffer::DIRTY_BIT_STENCIL_ATTACHMENT:
-            case gl::Framebuffer::DIRTY_BIT_STENCIL_BUFFER_CONTENTS:
                 ANGLE_TRY(updateDepthStencilAttachment(context));
                 shouldUpdateLayerCount      = true;
                 dirtyDepthStencilAttachment = true;
                 break;
             case gl::Framebuffer::DIRTY_BIT_READ_BUFFER:
-                ANGLE_TRY(mRenderTargetCache.update(context, mState, dirtyBits));
+                shouldUpdateReadColorTarget = true;
                 break;
             case gl::Framebuffer::DIRTY_BIT_DRAW_BUFFERS:
                 shouldUpdateColorMaskAndBlend = true;
@@ -2699,21 +2704,11 @@ angle::Result FramebufferVk::syncState(const gl::Context *context,
             default:
             {
                 static_assert(gl::Framebuffer::DIRTY_BIT_COLOR_ATTACHMENT_0 == 0, "FB dirty bits");
-                uint32_t colorIndexGL;
-                if (dirtyBit < gl::Framebuffer::DIRTY_BIT_COLOR_ATTACHMENT_MAX)
-                {
-                    colorIndexGL = static_cast<uint32_t>(
-                        dirtyBit - gl::Framebuffer::DIRTY_BIT_COLOR_ATTACHMENT_0);
-                }
-                else
-                {
-                    ASSERT(dirtyBit >= gl::Framebuffer::DIRTY_BIT_COLOR_BUFFER_CONTENTS_0 &&
-                           dirtyBit < gl::Framebuffer::DIRTY_BIT_COLOR_BUFFER_CONTENTS_MAX);
-                    colorIndexGL = static_cast<uint32_t>(
-                        dirtyBit - gl::Framebuffer::DIRTY_BIT_COLOR_BUFFER_CONTENTS_0);
-                }
+                ASSERT(dirtyBit < gl::Framebuffer::DIRTY_BIT_COLOR_ATTACHMENT_MAX);
+                uint32_t colorIndexGL =
+                    static_cast<uint32_t>(dirtyBit - gl::Framebuffer::DIRTY_BIT_COLOR_ATTACHMENT_0);
 
-                ANGLE_TRY(updateColorAttachment(context, colorIndexGL));
+                ANGLE_TRY(updateColorAttachment(context, colorIndexGL, &readColorTargetUpdated));
 
                 // Check if attachment has foveated rendering, if so grab foveation state
                 const gl::FramebufferAttachment *attachment =
@@ -2741,6 +2736,12 @@ angle::Result FramebufferVk::syncState(const gl::Context *context,
                 break;
             }
         }
+    }
+
+    // Update the read render target unless updateColorAttachment() already did so.
+    if (shouldUpdateReadColorTarget && !readColorTargetUpdated)
+    {
+        ANGLE_TRY(mRenderTargetCache.updateReadColorRenderTarget(context, mState));
     }
 
     // Update cached value of samples. Always ensure we have at least one sample since
@@ -3221,7 +3222,7 @@ angle::Result FramebufferVk::createNewFramebuffer(ContextVk *contextVk,
                                      ? &info.renderTarget->getResolveImageForRenderPass()
                                      : &info.renderTarget->getImageForRenderPass();
 
-        const gl::LevelIndex level = info.renderTarget->getLevelIndexForImage(*image);
+        const gl::OwnerLevel level = info.renderTarget->getLevelIndexForImage(*image);
         const uint32_t layerCount  = info.renderTarget->getLayerCount();
         const gl::Extents extents  = image->getLevelExtents2D(image->toVkLevel(level));
 
@@ -3518,7 +3519,7 @@ void FramebufferVk::restageDeferredClearsImpl(ContextVk *contextVk)
     for (size_t colorIndexGL : mDeferredClears.getColorMask())
     {
         RenderTargetVk *renderTarget = getColorDrawRenderTarget(colorIndexGL);
-        gl::ImageIndex imageIndex =
+        gl::OwnerImageIndex imageIndex =
             renderTarget->getImageIndexForClear(mCurrentFramebufferDesc.getLayerCount());
         renderTarget->getImageForWrite().stageClear(imageIndex, VK_IMAGE_ASPECT_COLOR_BIT,
                                                     mDeferredClears[colorIndexGL]);
@@ -3530,7 +3531,7 @@ void FramebufferVk::restageDeferredClearsImpl(ContextVk *contextVk)
         RenderTargetVk *renderTarget = getDepthStencilRenderTarget();
         ASSERT(renderTarget);
 
-        gl::ImageIndex imageIndex =
+        gl::OwnerImageIndex imageIndex =
             renderTarget->getImageIndexForClear(mCurrentFramebufferDesc.getLayerCount());
         renderTarget->getImageForWrite().stageClear(imageIndex, dsAspectFlags, dsClearValue);
     }
@@ -4010,7 +4011,7 @@ angle::Result FramebufferVk::startNewRenderPass(ContextVk *contextVk,
             mRenderPassDesc.hasStencilUnresolveAttachment())
         {
             // Unresolve attachments using a separate renderpass.
-            UtilsVk::UnresolveParameters params;
+            UtilsVk::UnresolveParameters params = {};
             params.unresolveColorMask  = mRenderPassDesc.getColorUnresolveAttachmentMask();
             params.unresolveDepth      = mRenderPassDesc.hasDepthUnresolveAttachment();
             params.unresolveStencil    = mRenderPassDesc.hasStencilUnresolveAttachment();
@@ -4088,7 +4089,7 @@ angle::Result FramebufferVk::startNewRenderPass(ContextVk *contextVk,
     if (anyUnresolve)
     {
         // Unresolve attachments if any.
-        UtilsVk::UnresolveParameters params;
+        UtilsVk::UnresolveParameters params = {};
         params.unresolveColorMask = unresolveColorMask;
         params.unresolveDepth     = unresolveDepth;
         params.unresolveStencil   = unresolveStencil;
@@ -4146,8 +4147,8 @@ angle::Result FramebufferVk::readPixelsImpl(ContextVk *contextVk,
                                             void *pixels)
 {
     ANGLE_TRACE_EVENT0("gpu.angle", "FramebufferVk::readPixelsImpl");
-    gl::LevelIndex levelGL = renderTarget->getLevelIndex();
-    uint32_t layer         = renderTarget->getLayerIndex();
+    gl::OwnerLevel levelGL = renderTarget->getLevelIndex();
+    gl::OwnerLayer layer   = renderTarget->getLayerIndex();
     return renderTarget->getImageForCopy().readPixels(contextVk, area, packPixelsParams,
                                                       copyAspectFlags, levelGL, layer, pixels);
 }
@@ -4250,7 +4251,7 @@ angle::Result FramebufferVk::flushDepthStencilDeferredClear(ContextVk *contextVk
     range.aspectMask              = aspect;
     range.baseMipLevel            = image.toVkLevel(renderTarget->getLevelIndex()).get();
     range.levelCount              = 1;
-    range.baseArrayLayer          = renderTarget->getLayerIndex();
+    range.baseArrayLayer          = renderTarget->getLayerIndex().get();
     range.layerCount              = renderTarget->getLayerCount();
 
     VkClearDepthStencilValue clearValue = {};

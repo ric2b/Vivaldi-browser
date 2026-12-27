@@ -7,10 +7,10 @@ import("../../../scripts/build/ninja/devtools_module.gni")
 import("../../../scripts/build/typescript/typescript.gni")
 import("../visibility.gni")
 
-devtools_module("autofill_manager") {
+devtools_foundation_module("autofill_manager") {
   sources = [ "AutofillManager.ts" ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/platform:bundle",
     "../../core/sdk:bundle",
@@ -21,24 +21,25 @@ devtools_module("autofill_manager") {
 devtools_entrypoint("bundle") {
   entrypoint = "autofill_manager.ts"
 
-  deps = [ ":autofill_manager" ]
+  ts_deps = [ ":autofill_manager" ]
 
   visibility = [
     ":*",
     "../../entrypoints/main/*",
     "../../foundation/*",
     "../../panels/autofill/*",
+    "../../testing/*",
   ]
 
   visibility += devtools_models_visibility
 }
 
-ts_library("unittests") {
+devtools_foundation_module("foundation_unittests") {
   testonly = true
 
   sources = [ "AutofillManager.test.ts" ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/sdk:bundle",
     "../../generated",

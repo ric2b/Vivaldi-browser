@@ -586,6 +586,27 @@ struct GetDetailsForUpdateBnplPaymentInstrumentRequestDetails {
   std::string issuer_id;
 };
 
+// Information required to make a GetDetailsForUpdateCard request.
+struct GetDetailsForUpdateCardRequestDetails {
+  GetDetailsForUpdateCardRequestDetails();
+  GetDetailsForUpdateCardRequestDetails(
+      const GetDetailsForUpdateCardRequestDetails& other);
+  GetDetailsForUpdateCardRequestDetails& operator=(
+      const GetDetailsForUpdateCardRequestDetails& other);
+  GetDetailsForUpdateCardRequestDetails(
+      GetDetailsForUpdateCardRequestDetails&&);
+  GetDetailsForUpdateCardRequestDetails& operator=(
+      GetDetailsForUpdateCardRequestDetails&&);
+  ~GetDetailsForUpdateCardRequestDetails();
+
+  // The Chrome locale.
+  std::string app_locale;
+  // The billing customer number for the account this request is sent to.
+  int64_t billing_customer_number = 0;
+  // The platform identifier for the instrument being updated.
+  int64_t instrument_id = 0;
+};
+
 // A collection of information required to create an update BNPL payment
 // instrument request.
 struct UpdateBnplPaymentInstrumentRequestDetails {
@@ -625,6 +646,87 @@ struct UpdateBnplPaymentInstrumentRequestDetails {
   // The type of the UpdateBnplPaymentInstrument request.
   UpdateBnplPaymentInstrumentType type =
       UpdateBnplPaymentInstrumentType::kUnknown;
+};
+
+// Information required to make a GetWalletReminderNotice request.
+struct GetWalletReminderNoticeRequestDetails {
+  GetWalletReminderNoticeRequestDetails();
+  GetWalletReminderNoticeRequestDetails(
+      const GetWalletReminderNoticeRequestDetails& other);
+  GetWalletReminderNoticeRequestDetails& operator=(
+      const GetWalletReminderNoticeRequestDetails& other);
+  GetWalletReminderNoticeRequestDetails(
+      GetWalletReminderNoticeRequestDetails&&);
+  GetWalletReminderNoticeRequestDetails& operator=(
+      GetWalletReminderNoticeRequestDetails&&);
+  ~GetWalletReminderNoticeRequestDetails();
+
+  // `app_locale` is the Chrome locale.
+  std::string app_locale;
+  // The billing customer number for the account this request is sent to.
+  int64_t billing_customer_number = 0;
+  // The billable service number defined to distinguish this request.
+  int billable_service_number = 0;
+};
+
+// Information retrieved from a GetWalletReminderNotice request.
+struct GetWalletReminderNoticeResponseDetails {
+  GetWalletReminderNoticeResponseDetails();
+  GetWalletReminderNoticeResponseDetails(
+      const GetWalletReminderNoticeResponseDetails& other);
+  GetWalletReminderNoticeResponseDetails& operator=(
+      const GetWalletReminderNoticeResponseDetails& other);
+  GetWalletReminderNoticeResponseDetails(
+      GetWalletReminderNoticeResponseDetails&&);
+  GetWalletReminderNoticeResponseDetails& operator=(
+      GetWalletReminderNoticeResponseDetails&&);
+  ~GetWalletReminderNoticeResponseDetails();
+
+  // Used to show the legal message.
+  LegalMessageLines legal_message_lines;
+  // An opaque token that will be sent back to the Payments server after the
+  // user is shown the reminder.
+  std::string acknowledgement_token;
+  // Used to track if the user has already been shown the reminder.
+  bool has_user_been_shown_reminder = false;
+};
+
+// Information required to make a RecordLegalReminderAcknowledgment request.
+struct RecordLegalReminderAcknowledgmentRequestDetails {
+  RecordLegalReminderAcknowledgmentRequestDetails();
+  RecordLegalReminderAcknowledgmentRequestDetails(
+      const RecordLegalReminderAcknowledgmentRequestDetails& other);
+  RecordLegalReminderAcknowledgmentRequestDetails& operator=(
+      const RecordLegalReminderAcknowledgmentRequestDetails& other);
+  RecordLegalReminderAcknowledgmentRequestDetails(
+      RecordLegalReminderAcknowledgmentRequestDetails&&);
+  RecordLegalReminderAcknowledgmentRequestDetails& operator=(
+      RecordLegalReminderAcknowledgmentRequestDetails&&);
+  ~RecordLegalReminderAcknowledgmentRequestDetails();
+
+  // Represents the feature recording the legal reminder acknowledgment. It
+  // should stay consistent with the same enum in Google Payments server code.
+  enum class FlowType {
+    // Unknown (should not be used).
+    kUnknown = 0,
+    // The legal reminder flow was triggered by using a server card.
+    kChromeDownstream = 1,
+    // The legal reminder flow was triggered by using a Wallet pass.
+    kWalletPass = 2,
+    kMaxValue = kWalletPass,
+  };
+
+  // `app_locale` is the Chrome locale.
+  std::string app_locale;
+  // The billing customer number for the account this request is sent to.
+  int64_t billing_customer_number = 0;
+  // The billable service number defined to distinguish this request.
+  int billable_service_number = 0;
+  // An opaque token that will be sent back to the Payments server after the
+  // user is shown the reminder.
+  std::string legal_message_token;
+  // Represents the feature recording the legal reminder acknowledgment.
+  FlowType flow_type = FlowType::kUnknown;
 };
 
 }  // namespace autofill::payments

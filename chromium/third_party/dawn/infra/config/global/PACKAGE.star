@@ -45,7 +45,7 @@ pkg.depend(
         repo = "infra/chromium",
         ref = "refs/heads/main",
         path = "starlark-libs/chromium-luci",
-        revision = "d381c78e626229ce32debabaf2af7666b3e85a4a",
+        revision = "3c067cfcf061330718cee8a4c74d9cd7232595c6",
     ),
 )
 
@@ -56,11 +56,13 @@ pkg.depend(
         repo = "chromium/src",
         ref = "refs/heads/main",
         path = "infra/config/targets",
-        revision = "79a429660d99b215efd636bff4511b61f17c3250",
+        revision = "7b386895529f4088a452d178be2f75942ea11815",
     ),
 )
 
 pkg.resources([
+    "luci-analysis.cfg",
+    "luci-analysis-dev.cfg",
     "luci-bisection.cfg",
     "luci-bisection-dev.cfg",
     "milestones.json",

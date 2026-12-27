@@ -41,7 +41,6 @@ namespace tint::core::type {
 Atomic::Atomic(const core::type::Type* subtype)
     : Base(Hash(tint::TypeCode::Of<Atomic>().bits, subtype),
            core::type::Flags{
-               Flag::kCore,
                Flag::kCreationFixedFootprint,
                Flag::kFixedFootprint,
                Flag::kHostShareable,
@@ -60,6 +59,12 @@ bool Atomic::Equals(const core::type::UniqueNode& other) const {
 std::string Atomic::FriendlyName() const {
     StringStream out;
     out << "atomic<" << subtype_->FriendlyName() << ">";
+    return out.str();
+}
+
+std::string Atomic::IdentifierName() const {
+    StringStream out;
+    out << "atomic_" << subtype_->IdentifierName();
     return out.str();
 }
 

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -22,7 +23,6 @@
 #include "base/test/task_environment.h"
 #include "base/test/values_test_util.h"
 #include "base/time/time.h"
-#include "base/types/zip.h"
 #include "base/values.h"
 #include "pdf/page_orientation.h"
 #include "pdf/pdf_caret.h"
@@ -242,7 +242,7 @@ blink::WebTouchEvent CreateTouchEvent(blink::WebInputEvent::Type type,
   constexpr int kNoModifiers = 0;
   blink::WebTouchEvent touch_event(
       type, kNoModifiers, blink::WebInputEvent::GetStaticTimeStampForTests());
-  for (auto [touch, point] : base::zip(touch_event.touches, points)) {
+  for (auto [touch, point] : std::views::zip(touch_event.touches, points)) {
     touch.SetPositionInWidget(point);
   }
   touch_event.touches_length = points.size();
@@ -296,7 +296,7 @@ class FakeClient : public PdfInkModuleClient {
               DrawText,
               (int page_index,
                InkTextId id,
-               base::span<const InkTextInfo> text_info,
+               base::span<const InkTextLine> text_lines,
                float ascent,
                double pdf_zoom,
                const InkTextBoxAttributes& attributes),
@@ -590,7 +590,9 @@ TEST_P(PdfInkModuleTest, HandleGetAllTextAnnotationsMessage) {
                   "alignment": "center",
                   "styles": {
                     "bold": false,
-                    "italic": true
+                    "italic": true,
+                    "strikethrough": false,
+                    "underline": false
                   }
                 },
                 "viewportOrientation": 0
@@ -1012,16 +1014,20 @@ class PdfInkModuleTextTest : public testing::Test {
 
     std::vector<InkTextBox> test_boxes;
     InkTextBox test_box(
-        /*id=*/42, InkTextBoxAttributes(
-                       /*rect=*/gfx::RectF(10.0f, 20.0f, 100.0f, 15.0f),
-                       /*color=*/kYellow,
-                       /*css_font_size=*/12.0f,
-                       /*typeface=*/TextTypeface::kSerif,
-                       /*alignment=*/TextAlignment::kCenter,
-                       /*orientation=*/1,
-                       /*viewport_orientation=*/PageOrientation::kOriginal,
-                       /*is_bold=*/true,
-                       /*is_italic=*/true, kOriginalText));
+        /*id=*/42, InkTextBoxAttributes{
+                       .rect = gfx::RectF(10.0f, 20.0f, 100.0f, 15.0f),
+                       .color = kYellow,
+                       .css_font_size = 12.0f,
+                       .typeface = TextTypeface::kSerif,
+                       .alignment = TextAlignment::kCenter,
+                       .orientation = 1,
+                       .viewport_orientation = PageOrientation::kOriginal,
+                       .is_bold = true,
+                       .is_italic = true,
+                       .is_strikethrough = true,
+                       .is_underline = true,
+                       .text = kOriginalText,
+                   });
     test_box.ink_loaded_text_id = kLoadedTextId;
     test_boxes.push_back(std::move(test_box));
 
@@ -1204,7 +1210,7 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageNew) {
                                 ElementsAreArray(kTypefaceBlob)));
   EXPECT_CALL(client(),
               DrawText(kPageIndex, kTextId,
-                       ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                       ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                        kPdfZoom, SampleInkTextBoxAttributesMatcher()));
   EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
   EXPECT_CALL(client(), UpdateTextActiveAndInvalidate(_, _)).Times(0);
@@ -1434,9 +1440,12 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageStyleMetrics) {
   base::HistogramTester histograms;
   histograms.ExpectTotalCount("PDF.Ink2TextAnnotationBold", 0);
   histograms.ExpectTotalCount("PDF.Ink2TextAnnotationItalic", 0);
+  histograms.ExpectTotalCount("PDF.Ink2TextAnnotationStrikethrough", 0);
+  histograms.ExpectTotalCount("PDF.Ink2TextAnnotationUnderline", 0);
 
   {
-    // Send an edited message with bold=true, italic=true.
+    // Send an edited message with bold=true, italic=false, strikethrough=false,
+    // underline=false.
     base::DictValue data = SampleFinishTextAnnotationData(kFrontendId, kFontId,
                                                           kPageIndex, kPdfZoom);
 
@@ -1445,8 +1454,11 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageStyleMetrics) {
     data.Set("newTypefaces", std::move(typefaces));
 
     base::DictValue text_attributes = SampleTextAttributesDict();
-    text_attributes.Set(
-        "styles", base::DictValue().Set("bold", true).Set("italic", false));
+    text_attributes.Set("styles", base::DictValue()
+                                      .Set("bold", true)
+                                      .Set("italic", false)
+                                      .Set("strikethrough", false)
+                                      .Set("underline", false));
     data.Set("textAttributes", std::move(text_attributes));
 
     EXPECT_TRUE(ink_module().OnMessage(
@@ -1454,10 +1466,14 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageStyleMetrics) {
 
     histograms.ExpectUniqueSample("PDF.Ink2TextAnnotationBold", true, 1);
     histograms.ExpectUniqueSample("PDF.Ink2TextAnnotationItalic", false, 1);
+    histograms.ExpectUniqueSample("PDF.Ink2TextAnnotationStrikethrough", false,
+                                  1);
+    histograms.ExpectUniqueSample("PDF.Ink2TextAnnotationUnderline", false, 1);
   }
 
   {
-    // Send an edited message with bold=false, italic=true.
+    // Send an edited message with bold=false, italic=true,
+    // strikethrough=false, underline=false.
     base::DictValue data = SampleFinishTextAnnotationData(kFrontendId, kFontId,
                                                           kPageIndex, kPdfZoom);
     base::ListValue typefaces_edit;
@@ -1465,8 +1481,11 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageStyleMetrics) {
     data.Set("newTypefaces", std::move(typefaces_edit));
 
     base::DictValue text_attributes_edit = SampleTextAttributesDict();
-    text_attributes_edit.Set(
-        "styles", base::DictValue().Set("bold", false).Set("italic", true));
+    text_attributes_edit.Set("styles", base::DictValue()
+                                           .Set("bold", false)
+                                           .Set("italic", true)
+                                           .Set("strikethrough", false)
+                                           .Set("underline", false));
     data.Set("textAttributes", std::move(text_attributes_edit));
 
     EXPECT_TRUE(ink_module().OnMessage(
@@ -1474,13 +1493,83 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageStyleMetrics) {
 
     histograms.ExpectBucketCount("PDF.Ink2TextAnnotationBold", false, 1);
     histograms.ExpectBucketCount("PDF.Ink2TextAnnotationItalic", true, 1);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationStrikethrough", false,
+                                 2);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationUnderline", false, 2);
     histograms.ExpectTotalCount("PDF.Ink2TextAnnotationBold", 2);
     histograms.ExpectTotalCount("PDF.Ink2TextAnnotationItalic", 2);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationStrikethrough", 2);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationUnderline", 2);
+  }
+
+  {
+    // Send an edited message with bold=false, italic=false,
+    // strikethrough=true, underline=false.
+    base::DictValue data = SampleFinishTextAnnotationData(kFrontendId, kFontId,
+                                                          kPageIndex, kPdfZoom);
+    base::ListValue typefaces_edit;
+    typefaces_edit.Append(SampleSerializedTypeface(kFontId, kTypefaceBlob));
+    data.Set("newTypefaces", std::move(typefaces_edit));
+
+    base::DictValue text_attributes_edit = SampleTextAttributesDict();
+    text_attributes_edit.Set("styles", base::DictValue()
+                                           .Set("bold", false)
+                                           .Set("italic", false)
+                                           .Set("strikethrough", true)
+                                           .Set("underline", false));
+    data.Set("textAttributes", std::move(text_attributes_edit));
+
+    EXPECT_TRUE(ink_module().OnMessage(
+        CreateFinishTextAnnotationMessage(std::move(data))));
+
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationBold", false, 2);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationItalic", false, 2);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationStrikethrough", true,
+                                 1);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationUnderline", false, 3);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationBold", 3);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationItalic", 3);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationStrikethrough", 3);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationUnderline", 3);
+  }
+
+  {
+    // Send an edited message with bold=false, italic=false,
+    // strikethrough=false, underline=true.
+    base::DictValue data = SampleFinishTextAnnotationData(kFrontendId, kFontId,
+                                                          kPageIndex, kPdfZoom);
+    base::ListValue typefaces_edit;
+    typefaces_edit.Append(SampleSerializedTypeface(kFontId, kTypefaceBlob));
+    data.Set("newTypefaces", std::move(typefaces_edit));
+
+    base::DictValue text_attributes_edit = SampleTextAttributesDict();
+    text_attributes_edit.Set("styles", base::DictValue()
+                                           .Set("bold", false)
+                                           .Set("italic", false)
+                                           .Set("strikethrough", false)
+                                           .Set("underline", true));
+    data.Set("textAttributes", std::move(text_attributes_edit));
+
+    EXPECT_TRUE(ink_module().OnMessage(
+        CreateFinishTextAnnotationMessage(std::move(data))));
+
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationBold", false, 3);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationItalic", false, 3);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationStrikethrough", false,
+                                 3);
+    histograms.ExpectBucketCount("PDF.Ink2TextAnnotationUnderline", true, 1);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationBold", 4);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationItalic", 4);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationStrikethrough", 4);
+    histograms.ExpectTotalCount("PDF.Ink2TextAnnotationUnderline", 4);
   }
 
   RunNegativeTextAnnotationMetricsTestScenarios(
       kFrontendId, kFontId, kPageIndex, kPdfZoom, histograms,
-      {{"PDF.Ink2TextAnnotationBold", 2}, {"PDF.Ink2TextAnnotationItalic", 2}});
+      {{"PDF.Ink2TextAnnotationBold", 4},
+       {"PDF.Ink2TextAnnotationItalic", 4},
+       {"PDF.Ink2TextAnnotationStrikethrough", 4},
+       {"PDF.Ink2TextAnnotationUnderline", 4}});
 }
 
 TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageSizeMetrics) {
@@ -1561,7 +1650,7 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageNoEdit) {
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), DiscardText(_)).Times(0);
@@ -1615,7 +1704,7 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageEdit) {
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), DiscardText(_)).Times(0);
@@ -1634,22 +1723,12 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageEdit) {
     EXPECT_CALL(client(), UpdateTextActiveAndInvalidate(TextId(kTextId0),
                                                         /*active=*/false));
     EXPECT_CALL(client(), DiscardText(kTextId0));
-    EXPECT_CALL(
-        client(),
-        DrawText(kPageIndex, kTextId1,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
-                 kPdfZoom,
-                 InkTextBoxAttributesEq(
-                     /*rect=*/gfx::RectF(10.0f, 20.0f, 100.0f, 15.0f),
-                     /*color=*/kYellow,
-                     /*css_font_size=*/12.0f,
-                     /*typeface=*/TextTypeface::kSerif,
-                     /*alignment=*/TextAlignment::kCenter,
-                     /*orientation=*/1,
-                     /*viewport_orientation=*/PageOrientation::kOriginal,
-                     /*is_bold=*/true,
-                     /*is_italic=*/true,
-                     /*text=*/"ah")));
+    EXPECT_CALL(client(),
+                DrawText(kPageIndex, kTextId1,
+                         ElementsAre(SampleInkTextLineMatcher(kFontId)),
+                         kAscent, kPdfZoom,
+                         SampleInkTextBoxAttributesMatcherWith(
+                             "ah", PageOrientation::kOriginal)));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), AddFont(_, _, _)).Times(0);
 
@@ -1682,7 +1761,7 @@ TEST_F(PdfInkModuleTextTest, HandleFinishTextAnnotationMessageDelete) {
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), DiscardText(_)).Times(0);
@@ -1738,7 +1817,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), DiscardText(_)).Times(0);
@@ -1779,7 +1858,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), AddFont(_, _, _)).Times(0);
@@ -1805,7 +1884,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId1,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), AddFont(_, _, _)).Times(0);
@@ -1828,7 +1907,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), AddFont(_, _, _)).Times(0);
@@ -1871,7 +1950,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), RequestThumbnail(kPageIndex, _));
     EXPECT_CALL(client(), AddFont(_, _, _)).Times(0);
@@ -1909,7 +1988,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), DiscardText(_)).Times(0);
     EXPECT_CALL(client(), UpdateTextActiveAndInvalidate(_, _)).Times(0);
@@ -1945,7 +2024,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(
         client(),
         DrawText(kPageIndex, kTextId0,
-                 ElementsAre(SampleInkTextInfoMatcher(kFontId)), kAscent,
+                 ElementsAre(SampleInkTextLineMatcher(kFontId)), kAscent,
                  kPdfZoom, SampleInkTextBoxAttributesMatcher()));
     EXPECT_CALL(client(), AddFont(_, _, _)).Times(0);
     EXPECT_CALL(client(), DiscardText(_)).Times(0);
@@ -2092,7 +2171,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(client(), AddFont(kFontId, _, ElementsAreArray(kTypefaceBlob)));
     EXPECT_CALL(client(),
                 DrawText(kPageIndex, kTextId0,
-                         ElementsAre(SampleInkTextInfoMatcher(kFontId)),
+                         ElementsAre(SampleInkTextLineMatcher(kFontId)),
                          kAscent, kPdfZoom,
                          SampleInkTextBoxAttributesMatcherWith(
                              kModifiedText, PageOrientation::kClockwise90)));
@@ -2138,7 +2217,7 @@ TEST_F(PdfInkModuleTextTest,
                                                         /*active=*/false));
     EXPECT_CALL(client(),
                 DrawText(kPageIndex, kTextId0,
-                         ElementsAre(SampleInkTextInfoMatcher(kFontId)),
+                         ElementsAre(SampleInkTextLineMatcher(kFontId)),
                          kAscent, kPdfZoom,
                          SampleInkTextBoxAttributesMatcherWith(
                              kModifiedText, PageOrientation::kClockwise90)));
@@ -2178,7 +2257,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(client(), AddFont(kFontId, _, ElementsAreArray(kTypefaceBlob)));
     EXPECT_CALL(client(),
                 DrawText(kPageIndex, kTextId0,
-                         ElementsAre(SampleInkTextInfoMatcher(kFontId)),
+                         ElementsAre(SampleInkTextLineMatcher(kFontId)),
                          kAscent, kPdfZoom,
                          SampleInkTextBoxAttributesMatcherWith(
                              "hi", PageOrientation::kClockwise90)));
@@ -2217,7 +2296,7 @@ TEST_F(PdfInkModuleTextTest,
 
     EXPECT_CALL(client(),
                 DrawText(kPageIndex, kTextId0,
-                         ElementsAre(SampleInkTextInfoMatcher(kFontId)),
+                         ElementsAre(SampleInkTextLineMatcher(kFontId)),
                          kAscent, kPdfZoom,
                          SampleInkTextBoxAttributesMatcherWith(
                              "hi", PageOrientation::kClockwise90)));
@@ -2260,7 +2339,7 @@ TEST_F(PdfInkModuleTextTest,
     EXPECT_CALL(client(), AddFont(kFontId, _, ElementsAreArray(kTypefaceBlob)));
     EXPECT_CALL(client(),
                 DrawText(kPageIndex, kTextId0,
-                         ElementsAre(SampleInkTextInfoMatcher(kFontId)),
+                         ElementsAre(SampleInkTextLineMatcher(kFontId)),
                          kAscent, kPdfZoom,
                          SampleInkTextBoxAttributesMatcherWith(
                              "hi", PageOrientation::kClockwise270)));
@@ -2298,7 +2377,7 @@ TEST_F(PdfInkModuleTextTest,
 
     EXPECT_CALL(client(),
                 DrawText(kPageIndex, kTextId0,
-                         ElementsAre(SampleInkTextInfoMatcher(kFontId)),
+                         ElementsAre(SampleInkTextLineMatcher(kFontId)),
                          kAscent, kPdfZoom,
                          SampleInkTextBoxAttributesMatcherWith(
                              "hi", PageOrientation::kClockwise270)));

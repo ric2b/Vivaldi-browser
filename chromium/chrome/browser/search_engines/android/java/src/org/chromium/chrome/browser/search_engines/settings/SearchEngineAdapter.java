@@ -24,6 +24,7 @@ import android.widget.TextView;
 import androidx.annotation.IntDef;
 import androidx.annotation.VisibleForTesting;
 
+import org.chromium.base.CallbackUtils;
 import org.chromium.base.JavaExceptionReporter;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.version_info.VersionInfo;
@@ -44,6 +45,7 @@ import org.chromium.components.omnibox.OmniboxFeatures;
 import org.chromium.components.regional_capabilities.RegionalCapabilitiesService;
 import org.chromium.components.search_engines.ChoiceMadeLocation;
 import org.chromium.components.search_engines.PrepopulatedAndRecentlyVisitedTemplateURLs;
+import org.chromium.components.search_engines.SearchEngineSettingsDataProvider;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.url.GURL;
@@ -79,9 +81,9 @@ public class SearchEngineAdapter extends BaseAdapter
                 TemplateUrlService.TemplateUrlServiceObserver,
                 OnClickListener, /*Vivaldi*/ View.OnLongClickListener /*Vivaldi end*/  {
 
-    public static final int MAX_RECENT_ENGINE_NUM = 3;
-    public static final long MAX_DISPLAY_TIME_SPAN_MS = DateUtils.DAY_IN_MILLIS * 2;
-    private static final Runnable NO_OP = () -> {};
+    private static final int MAX_RECENT_ENGINE_NUM = 3;
+    @VisibleForTesting static final long MAX_DISPLAY_TIME_SPAN_MS = DateUtils.DAY_IN_MILLIS * 2;
+    private static final Runnable NO_OP = CallbackUtils.emptyRunnable();
 
     private static final int VIEW_TYPE_COUNT = 3;
 
@@ -104,7 +106,7 @@ public class SearchEngineAdapter extends BaseAdapter
         TemplateUrlSourceType.RECENT
     })
     @Retention(RetentionPolicy.SOURCE)
-    public @interface TemplateUrlSourceType {
+    private @interface TemplateUrlSourceType {
         int DEFAULT = 0;
         int PREPOPULATED = 1;
         int RECENT = 2;
@@ -144,10 +146,9 @@ public class SearchEngineAdapter extends BaseAdapter
 
     private boolean mHasLoadObserver;
 
-    private boolean mIsLocationPermissionChanged;
-
     private @MonotonicNonNull Runnable mDisableAutoSwitchRunnable;
     private final ContainmentItemController mContainmentItemController;
+    private final SearchEngineSettingsDataProvider mSettingsDataProvider;
 
     // Vivaldi
     long mCurrentDefaultSearchEngine;
@@ -166,6 +167,8 @@ public class SearchEngineAdapter extends BaseAdapter
             Context context, Profile profile, @Nullable Runnable siteSearchClickHandler) {
         mContext = context;
         mProfile = profile;
+        mSettingsDataProvider =
+                TemplateUrlServiceFactory.getForProfile(profile).createSettingsDataProvider();
         mLayoutInflater =
                 (LayoutInflater) mContext.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
         mContainmentItemController = new ContainmentItemController(mContext);
@@ -199,6 +202,10 @@ public class SearchEngineAdapter extends BaseAdapter
         TemplateUrlServiceFactory.getForProfile(mProfile).removeObserver(this);
     }
 
+    public void destroy() {
+        mSettingsDataProvider.close();
+    }
+
     String getValueForTesting() {
         return Integer.toString(mSelectedSearchEnginePosition);
     }
@@ -230,9 +237,6 @@ public class SearchEngineAdapter extends BaseAdapter
             return; // Flow continues in onTemplateUrlServiceLoaded below.
         }
 
-        boolean forceRefresh = mIsLocationPermissionChanged;
-        mIsLocationPermissionChanged = false;
-
         // Note: DSE may be null if explicitly blocked by policy.
         @Nullable TemplateUrl defaultSearchEngineTemplateUrl;
 
@@ -252,26 +256,26 @@ public class SearchEngineAdapter extends BaseAdapter
             mCurrentDefaultSearchEngine = defaultSearchEngineTemplateUrl.getNativePtr();
         } // End Vivaldi
 
+        List<TemplateUrl> prepopulatedUrls;
+        List<TemplateUrl> recentlyVisitedUrls;
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.SEARCH_SETTINGS_UPDATE_V2)) {
             PrepopulatedAndRecentlyVisitedTemplateURLs engines =
-                    templateUrlService.getPrepopulatedAndRecentlyVisitedTemplateURLs();
+                    mSettingsDataProvider.getPrepopulatedAndRecentlyVisitedTemplateURLs();
 
+            prepopulatedUrls = engines.getPrepopulatedUrls();
             // Recently visited search engines may be disabled as site search can set more advanced
             // settings.
-            List<TemplateUrl> recentlyVisitedUrls =
+            recentlyVisitedUrls =
                     OmniboxFeatures.sOmniboxSiteSearch.isEnabled()
                             ? Collections.emptyList()
                             : engines.getRecentlyVisitedUrls();
-
-            if (!didSearchEnginesChange(engines.getPrepopulatedUrls(), mPrepopulatedSearchEngines)
-                    && !didSearchEnginesChange(recentlyVisitedUrls, mRecentSearchEngines)) {
-                if (forceRefresh) notifyDataSetChanged();
-                return;
-            }
-
-            mPrepopulatedSearchEngines = toSnapshots(engines.getPrepopulatedUrls());
-            mRecentSearchEngines = toSnapshots(recentlyVisitedUrls);
         } else {
+            // The legacy path predates `kSearchSettingsUpdateV2` and does its list building in
+            // Java, bypassing SearchEngineSettingsDataProvider. Documenting that this is not a
+            // configuration we want to be running in prod.
+            assert !ChromeFeatureList.isEnabled(
+                    ChromeFeatureList.PREPOPULATED_ENGINES_SHADOW_VARIANTS);
+
             RegionalCapabilitiesService regionalCapabilities =
                     RegionalCapabilitiesServiceFactory.getForProfile(mProfile);
 
@@ -281,63 +285,80 @@ public class SearchEngineAdapter extends BaseAdapter
                     defaultSearchEngineTemplateUrl,
                     regionalCapabilities.isInEeaCountry());
 
-            List<TemplateUrlSnapshot> combinedLists = new ArrayList<>(mPrepopulatedSearchEngines);
-            combinedLists.addAll(mRecentSearchEngines);
-
-            if (!didSearchEnginesChange(templateUrls, combinedLists)) {
-                if (forceRefresh) notifyDataSetChanged();
-                return;
-            }
-
-            mPrepopulatedSearchEngines = new ArrayList<>();
-            mRecentSearchEngines = new ArrayList<>();
-
+            prepopulatedUrls = new ArrayList<>();
+            recentlyVisitedUrls = new ArrayList<>();
             for (int i = 0; i < templateUrls.size(); i++) {
+                TemplateUrl templateUrl = templateUrls.get(i);
                 // Vivaldi NOTE(jarle@vivaldi.com): Vivaldi for desktop does not have the concept of
-                // recent search engines, so don't populate the mRecentSearchEngines list.
+                // recent search engines, so don't populate the recent search engines list.
                 if (BuildConfig.IS_VIVALDI) {
                     // Note (nagamani@vivaldi.com): We hide the starter pack search engines from normal
                     // search engine list. Ref: VAB-11558
-                    if (templateUrls.get(i).getStarterPackId() == 0)
-                        mPrepopulatedSearchEngines.add(
-                                TemplateUrlSnapshot.from(templateUrls.get(i)));
+                    if (templateUrl.getStarterPackId() == 0) prepopulatedUrls.add(templateUrl);
                 } else { // Vivaldi End
-                TemplateUrl templateUrl = templateUrls.get(i);
-                TemplateUrlSnapshot snapshot = TemplateUrlSnapshot.from(templateUrl);
                 if (getSearchEngineSourceType(templateUrl, defaultSearchEngineTemplateUrl)
                         == TemplateUrlSourceType.RECENT) {
-                    mRecentSearchEngines.add(snapshot);
+                    recentlyVisitedUrls.add(templateUrl);
                 } else {
-                    mPrepopulatedSearchEngines.add(snapshot);
+                    prepopulatedUrls.add(templateUrl);
                 }
+                } // Vivaldi
             }
-            } // Vivaldi
         }
 
-        // Convert the TemplateUrl index into an index of mSearchEngines.
-        mSelectedSearchEnginePosition = -1;
+        // Convert the TemplateUrl index into an item index for the view.
+        int selectedSearchEnginePosition = -1;
         if (defaultSearchEngineTemplateUrl != null) {
-            for (int i = 0; i < mPrepopulatedSearchEngines.size(); ++i) {
-                TemplateUrlSnapshot snapshot = mPrepopulatedSearchEngines.get(i);
-                if (snapshot.getId() == defaultSearchEngineTemplateUrl.getId()) {
-                    mSelectedSearchEnginePosition = i;
+            for (int i = 0; i < prepopulatedUrls.size(); ++i) {
+                if (prepopulatedUrls.get(i).getId() == defaultSearchEngineTemplateUrl.getId()) {
+                    selectedSearchEnginePosition = i;
                 }
             }
 
-            for (int i = 0; i < mRecentSearchEngines.size(); ++i) {
-                TemplateUrlSnapshot snapshot = mRecentSearchEngines.get(i);
-                if (snapshot.getId() == defaultSearchEngineTemplateUrl.getId()) {
-                    // Add one to offset the title for the recent search engine list.
-                    mSelectedSearchEnginePosition = i + computeStartIndexForRecentSearchEngines();
+            for (int i = 0; i < recentlyVisitedUrls.size(); ++i) {
+                if (recentlyVisitedUrls.get(i).getId() == defaultSearchEngineTemplateUrl.getId()) {
+                    int offset =
+                            computeStartIndexForRecentSearchEngines(
+                                    prepopulatedUrls, recentlyVisitedUrls);
+                    selectedSearchEnginePosition = offset + i;
                 }
             }
         }
 
-        if (mSelectedSearchEnginePosition == -1) {
-            if (defaultSearchEngineTemplateUrl != null) {
-                mRecentSearchEngines.add(TemplateUrlSnapshot.from(defaultSearchEngineTemplateUrl));
-                mSelectedSearchEnginePosition = mRecentSearchEngines.size() - 1;
-            }
+        boolean didNotFindDseInLists = selectedSearchEnginePosition == -1;
+        if (didNotFindDseInLists && defaultSearchEngineTemplateUrl != null) {
+            // TODO(crbug.com/437052188): It's very likely this is impacting users who have selected
+            // a search engine in a country where SEC program is in effect and have moved/relocated.
+            // If true, these engines should not be suppressed/removed, but appended to recents.
+            recentlyVisitedUrls = new ArrayList<>(recentlyVisitedUrls);
+            recentlyVisitedUrls.add(defaultSearchEngineTemplateUrl);
+
+            int offset =
+                    computeStartIndexForRecentSearchEngines(prepopulatedUrls, recentlyVisitedUrls);
+            selectedSearchEnginePosition = offset + recentlyVisitedUrls.size() - 1;
+        }
+
+        // Vivaldi - Update the search engine list during Restore Defaults, Ref: VAB-13356
+        boolean hasDefaultSearchEngineChanged = mSelectedSearchEnginePosition != -1
+                && defaultSearchEngineTemplateUrl != null
+                && !Objects.equals(defaultSearchEngineTemplateUrl.getKeyword(),
+                        toKeyword(mSelectedSearchEnginePosition));
+        if (!hasDefaultSearchEngineChanged // Vivaldi End
+                && !didSearchEnginesChange(prepopulatedUrls, mPrepopulatedSearchEngines)
+                && !didSearchEnginesChange(recentlyVisitedUrls, mRecentSearchEngines)) {
+            return;
+        }
+
+        mSettingsDataProvider.maybeRecordSettingsPageLoadMetrics(
+                prepopulatedUrls, recentlyVisitedUrls);
+
+        mPrepopulatedSearchEngines = toSnapshots(prepopulatedUrls);
+        mRecentSearchEngines = toSnapshots(recentlyVisitedUrls);
+        mSelectedSearchEnginePosition = selectedSearchEnginePosition;
+
+        if (didNotFindDseInLists) {
+            // TODO(crbug.com/437052188): address exceptions linked to search engine choice
+            // program and remove the diagnostics logic.
 
             // Vivaldi NOTE(jarle@vivaldi.com): This is not so serious for Vivaldi,
             // we allow editing the template URLs. No need to throw an exception.
@@ -346,11 +367,6 @@ public class SearchEngineAdapter extends BaseAdapter
                         "Default search engine is not found in available search engines");
             else
             if (VersionInfo.isOfficialBuild()) {
-                // TODO(crbug.com/437052188): address exceptions linked to search engine choice
-                // program and remove the diagnostics logic.
-                // It's very likely this is impacting users who have selected a search engine in a
-                // country where SEC program is in effect and have moved/relocated.
-                // If true, these engines should not be suppressed/removed, but appended to recents.
                 var knownEngines = new StringBuilder(" ");
                 for (var engine : mPrepopulatedSearchEngines) {
                     knownEngines.append(engine.getShortName()).append(", ");
@@ -384,7 +400,7 @@ public class SearchEngineAdapter extends BaseAdapter
     }
 
     @VisibleForTesting
-    public static void sortAndFilterUnnecessaryTemplateUrl(
+    static void sortAndFilterUnnecessaryTemplateUrl(
             List<TemplateUrl> templateUrls,
             @Nullable TemplateUrl defaultSearchEngine,
             boolean isEeaChoiceCountry) {
@@ -472,8 +488,7 @@ public class SearchEngineAdapter extends BaseAdapter
 
     private static boolean containsTemplateUrl(
             List<TemplateUrlSnapshot> stashedUrls, TemplateUrl targetTemplateUrl) {
-        for (int i = 0; i < stashedUrls.size(); i++) {
-            TemplateUrlSnapshot snapshot = stashedUrls.get(i);
+        for (TemplateUrlSnapshot snapshot : stashedUrls) {
             if (snapshot.getId() == targetTemplateUrl.getId()) {
                 return true;
             }
@@ -593,7 +608,7 @@ public class SearchEngineAdapter extends BaseAdapter
                         .createStandardBuilder(isTop, isBottom, /* isSingleLine= */ true)
                         .build();
         // Vivaldi VAB-13361: Only style the rows as cards when containment is on.
-        if (ChromeFeatureList.sAndroidSettingsContainment.isEnabled()) {
+        if (!BuildConfig.IS_VIVALDI) {
         ContainmentViewStyler.applyBackgroundStyle(containerView, containerStyle);
         ContainmentViewStyler.applyMargins(containerView, containerStyle);
         }
@@ -716,12 +731,18 @@ public class SearchEngineAdapter extends BaseAdapter
     }
 
     private int computeStartIndexForRecentSearchEngines() {
+        return computeStartIndexForRecentSearchEngines(
+                mPrepopulatedSearchEngines, mRecentSearchEngines);
+    }
+
+    private static int computeStartIndexForRecentSearchEngines(
+            List<?> prepopulatedEngines, List<?> recentEngines) {
         // If there are custom search engines to show, add 1 for showing the
         // "Recently visited" header.
-        if (mRecentSearchEngines.size() > 0) {
-            return mPrepopulatedSearchEngines.size() + 1;
+        if (recentEngines.size() > 0) {
+            return prepopulatedEngines.size() + 1;
         }
-        return mPrepopulatedSearchEngines.size();
+        return prepopulatedEngines.size();
     }
 
     void setDisableAutoSwitchRunnable(Runnable runnable) {

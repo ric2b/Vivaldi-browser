@@ -34,6 +34,7 @@ import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CommandLineFlags;
+import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -60,6 +61,7 @@ import org.chromium.components.permissions.PermissionsAndroidFeatureList;
 import org.chromium.content_public.common.ContentSwitches;
 import org.chromium.device.geolocation.LocationProviderOverrider;
 import org.chromium.device.geolocation.MockLocationProvider;
+import org.chromium.ui.base.DeviceFormFactor;
 
 import java.util.concurrent.TimeoutException;
 
@@ -76,6 +78,7 @@ import java.util.concurrent.TimeoutException;
     ChromeFeatureList.SETTINGS_MULTI_COLUMN,
     ChromeFeatureList.ANDROID_ANIMATED_PROGRESS_BAR_IN_BROWSER
 })
+@DisableIf.Device(DeviceFormFactor.DESKTOP) // https://crbug.com/563034012
 public class SiteSettingsLocationTest {
 
     private static final String[]
@@ -180,10 +183,10 @@ public class SiteSettingsLocationTest {
         // Launch a page that uses geolocation and make sure a permission prompt shows up.
         mPermissionTestRule.runAllowTest(
                 mPermissionUpdateWaiter,
-                "/chrome/test/data/geolocation/geolocation_on_load.html",
-                "",
+                "/chrome/test/data/geolocation/geolocation.html",
+                "initiate_geolocation()",
                 0,
-                false);
+                true);
     }
 
     /** Sets Allow Location Enabled to be false and make sure it is set correctly. */
@@ -211,10 +214,10 @@ public class SiteSettingsLocationTest {
         initializeUpdateWaiter(/* expectGranted= */ false);
         mPermissionTestRule.runNoPromptTest(
                 mPermissionUpdateWaiter,
-                "/chrome/test/data/geolocation/geolocation_on_load.html",
-                "",
+                "/chrome/test/data/geolocation/geolocation.html",
+                "initiate_geolocation()",
                 0,
-                false);
+                true);
     }
 
     @Test

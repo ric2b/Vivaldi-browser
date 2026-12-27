@@ -6,6 +6,7 @@
 
 #include <string>
 
+#include "base/feature_list.h"
 #include "base/json/json_writer.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
@@ -23,11 +24,16 @@
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/base/consent_level.h"
-#include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_capabilities.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "extensions/browser/api/feedback_private/feedback_private_api.h"
 #include "third_party/re2/src/re2/re2.h"
+#include "ui/base/base_window.h"
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/feedback/feedback_disabled_dialog.h"
+#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/webui/os_feedback_ui/url_constants.h"
@@ -244,9 +250,68 @@ void RequestFeedbackFlow(const GURL& page_url,
   FeedbackDialog::CreateOrShow(profile, *info);
 }
 
+void ShowFeedbackPageImpl(gfx::NativeWindow parent,
+                          const GURL& page_url,
+                          Profile* profile,
+                          feedback::FeedbackSource source,
+                          const std::string& description_template,
+                          const std::string& description_placeholder_text,
+                          const std::string& category_tag,
+                          const std::string& extra_diagnostics,
+                          base::DictValue autofill_metadata,
+                          base::DictValue ai_metadata) {
+  if (!profile) {
+    LOG(ERROR) << "Cannot invoke feedback: No profile found!";
+    return;
+  }
+  if (!CanSubmitFeedback(profile)) {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    if (base::FeatureList::IsEnabled(features::kFeedbackDisabledDialog)) {
+      FeedbackDisabledDialogParentStatus status =
+          FeedbackDisabledDialogParentStatus::kDirectParent;
+      // The disabled dialog is browser-modal and requires an anchoring
+      // parent window. If the caller did not supply one (e.g. when triggered
+      // from WebUI such as chrome://whats-new, contextual tasks, or
+      // extensions), fall back to the most recently active browser window for
+      // this profile.
+      if (!parent) {
+        if (auto* collection =
+                ProfileBrowserCollection::GetForProfile(profile)) {
+          BrowserWindowInterface* bwi =
+              collection->FindTabbedBrowser(/*match_original_profiles=*/true);
+          if (bwi && bwi->GetWindow()) {
+            parent = bwi->GetWindow()->GetNativeWindow();
+          }
+        }
+        status = parent ? FeedbackDisabledDialogParentStatus::kFoundByFallback
+                        : FeedbackDisabledDialogParentStatus::kNotFound;
+      }
+      base::UmaHistogramEnumeration("Feedback.DisabledDialog.ParentStatus",
+                                    status);
+      if (parent) {
+        ShowFeedbackDisabledDialog(parent, profile);
+      }
+    }
+#endif
+    base::UmaHistogramEnumeration("Feedback.NotAllowed.RequestSource", source,
+                                  feedback::kFeedbackSourceCount);
+    return;
+  }
+
+  // Record an UMA histogram to know the most frequent feedback request source.
+  UMA_HISTOGRAM_ENUMERATION("Feedback.RequestSource", source,
+                            feedback::kFeedbackSourceCount);
+
+  // Show feedback dialog using feedback extension API.
+  RequestFeedbackFlow(page_url, profile, source, description_template,
+                      description_placeholder_text, category_tag,
+                      extra_diagnostics, std::move(autofill_metadata),
+                      std::move(ai_metadata));
+}
+
 }  // namespace
 
-bool CanShowFeedback(const Profile* profile) {
+bool CanSubmitFeedback(const Profile* profile) {
   if (!profile) {
     return false;
   }
@@ -257,9 +322,6 @@ bool CanShowFeedback(const Profile* profile) {
   }
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (!base::FeatureList::IsEnabled(switches::kDisableU18FeedbackDesktop)) {
-    return true;
-  }
 
   // Incognito profiles should apply the same restrictions as their original
   // profile.
@@ -284,6 +346,20 @@ bool CanShowFeedback(const Profile* profile) {
 #endif
 }
 
+bool CanShowFeedback(const Profile* profile) {
+  if (!profile) {
+    return false;
+  }
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (base::FeatureList::IsEnabled(features::kFeedbackDisabledDialog)) {
+    return true;
+  }
+#endif
+
+  return CanSubmitFeedback(profile);
+}
+
 void ShowFeedbackPage(BrowserWindowInterface* bwi,
                       feedback::FeedbackSource source,
                       const std::string& description_template,
@@ -293,16 +369,20 @@ void ShowFeedbackPage(BrowserWindowInterface* bwi,
                       base::DictValue autofill_metadata,
                       base::DictValue ai_metadata) {
   GURL page_url;
+  gfx::NativeWindow parent = gfx::NativeWindow();
   if (bwi) {
     page_url = GetTargetTabUrl(bwi, bwi->GetTabStripModel()->active_index());
+    if (bwi->GetWindow()) {
+      parent = bwi->GetWindow()->GetNativeWindow();
+    }
   }
 
   Profile* profile = GetFeedbackProfile(bwi);
 
-  ShowFeedbackPage(page_url, profile, source, description_template,
-                   description_placeholder_text, category_tag,
-                   extra_diagnostics, std::move(autofill_metadata),
-                   std::move(ai_metadata));
+  ShowFeedbackPageImpl(parent, page_url, profile, source, description_template,
+                       description_placeholder_text, category_tag,
+                       extra_diagnostics, std::move(autofill_metadata),
+                       std::move(ai_metadata));
 }
 
 void ShowFeedbackPage(const GURL& page_url,
@@ -314,25 +394,10 @@ void ShowFeedbackPage(const GURL& page_url,
                       const std::string& extra_diagnostics,
                       base::DictValue autofill_metadata,
                       base::DictValue ai_metadata) {
-  if (!profile) {
-    LOG(ERROR) << "Cannot invoke feedback: No profile found!";
-    return;
-  }
-  if (!CanShowFeedback(profile)) {
-    base::UmaHistogramEnumeration("Feedback.NotAllowed.RequestSource", source,
-                                  feedback::kFeedbackSourceCount);
-    return;
-  }
-
-  // Record an UMA histogram to know the most frequent feedback request source.
-  UMA_HISTOGRAM_ENUMERATION("Feedback.RequestSource", source,
-                            feedback::kFeedbackSourceCount);
-
-  // Show feedback dialog using feedback extension API.
-  RequestFeedbackFlow(page_url, profile, source, description_template,
-                      description_placeholder_text, category_tag,
-                      extra_diagnostics, std::move(autofill_metadata),
-                      std::move(ai_metadata));
+  ShowFeedbackPageImpl(gfx::NativeWindow(), page_url, profile, source,
+                       description_template, description_placeholder_text,
+                       category_tag, extra_diagnostics,
+                       std::move(autofill_metadata), std::move(ai_metadata));
 }
 
 }  // namespace chrome

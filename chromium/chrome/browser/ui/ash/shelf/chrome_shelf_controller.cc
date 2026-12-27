@@ -37,7 +37,6 @@
 #include "chrome/browser/apps/app_service/promise_apps/promise_app_metrics.h"
 #include "chrome/browser/apps/app_service/promise_apps/promise_app_service.h"
 #include "chrome/browser/apps/app_service/promise_apps/promise_app_update.h"
-#include "chrome/browser/apps/icon_standardizer.h"
 #include "chrome/browser/ash/app_list/app_list_client_impl.h"
 #include "chrome/browser/ash/app_list/app_list_controller_delegate.h"
 #include "chrome/browser/ash/app_list/app_list_syncable_service_factory.h"
@@ -46,8 +45,6 @@
 #include "chrome/browser/ash/app_list/arc/arc_app_utils.h"
 #include "chrome/browser/ash/app_list/md_icon_normalizer.h"
 #include "chrome/browser/ash/arc/arc_util.h"
-#include "chrome/browser/ash/browser_delegate/browser_controller.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
 #include "chrome/browser/ash/system_web_apps/system_web_app_manager.h"
 #include "chrome/browser/extensions/chrome_app_icon_loader.h"
 #include "chrome/browser/extensions/extension_util.h"
@@ -74,7 +71,6 @@
 #include "chrome/browser/ui/ash/shelf/shelf_extension_app_updater.h"
 #include "chrome/browser/ui/ash/shelf/shelf_spinner_controller.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chrome/common/extensions/manifest_handlers/app_launch_info.h"
 #include "chrome/grit/branded_strings.h"
@@ -82,6 +78,8 @@
 #include "chrome/grit/theme_resources.h"
 #include "chromeos/ash/components/browser_context_helper/annotated_account_id.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
+#include "chromeos/ash/components/browser_delegate/browser_controller.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #include "chromeos/ash/experiences/arc/arc_prefs.h"
 #include "chromeos/ash/experiences/arc/arc_util.h"
 #include "chromeos/ash/experiences/settings_ui/settings_app_manager.h"
@@ -113,6 +111,7 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/display/types/display_constants.h"
+#include "ui/gfx/image/icon_standardizer.h"
 #include "ui/resources/grit/ui_resources.h"
 
 using app_constants::kChromeAppId;
@@ -130,7 +129,7 @@ bool ItemTypeIsPinned(const ash::ShelfItem& item) {
 gfx::ImageSkia CreateStandardImageOnWorkerThread(const gfx::ImageSkia& image) {
   TRACE_EVENT0("ui",
                "chrome_shelf_controller::CreateStandardImageOnWorkerThread");
-  gfx::ImageSkia standard_image = apps::CreateStandardIconImage(image);
+  gfx::ImageSkia standard_image = gfx::CreateStandardAppIconImage(image);
   if (!standard_image.isNull()) {
     standard_image.MakeThreadSafe();
   }
@@ -351,7 +350,7 @@ ChromeShelfController::~ChromeShelfController() {
 
 void ChromeShelfController::Init() {
   TRACE_EVENT0("ui", "ChromeShelfController::Init");
-  CreateBrowserShortcutItem(/*pinned=*/true);
+  CreateBrowserShortcutItem();
   UpdateBrowserItemState();
 
   // Tag all open browser windows with the appropriate shelf id property. This
@@ -733,25 +732,7 @@ void ChromeShelfController::UpdateBrowserItemState() {
         return ash::BrowserController::kContinueIteration;
       });
 
-  if (browser_status == ash::STATUS_CLOSED) {
-    // If browser shortcut icon is not pinned, remove it.
-    // Practically, this happens when Lacros is the primary browser.
-    int item_index =
-        model_->GetItemIndexForType(ash::TYPE_UNPINNED_BROWSER_SHORTCUT);
-    if (item_index >= 0) {
-      model_->RemoveItemAt(item_index);
-      ReportUpdateShelfIconList(model_);
-      return;
-    }
-  }
-
   const ash::ShelfID chrome_id(kChromeAppId);
-  if (browser_status == ash::STATUS_RUNNING &&
-      model_->ItemIndexByID(chrome_id) < 0) {
-    // If browser short cut is not present, create it.
-    // This happens iff browser shortcut is not pinned.
-    CreateBrowserShortcutItem(/*pinned=*/false);
-  }
 
   int browser_index = model_->ItemIndexByID(chrome_id);
   if (browser_index < 0) {
@@ -1323,12 +1304,6 @@ void ChromeShelfController::RemoveShelfItem(const ash::ShelfID& id) {
 void ChromeShelfController::PinRunningAppInternal(
     int index,
     const ash::ShelfID& shelf_id) {
-  if (GetItem(shelf_id)->type == ash::TYPE_UNPINNED_BROWSER_SHORTCUT) {
-    // If the item is unpinned browser shortcut, which should never be
-    // pinned during the session, do nothing.
-    return;
-  }
-
   DCHECK_EQ(GetItem(shelf_id)->type, ash::TYPE_APP);
   SetItemType(shelf_id, ash::TYPE_PINNED_APP);
   int running_index = model_->ItemIndexByID(shelf_id);
@@ -1597,7 +1572,7 @@ ash::ShelfID ChromeShelfController::InsertAppItem(
   return item->id;
 }
 
-void ChromeShelfController::CreateBrowserShortcutItem(bool pinned) {
+void ChromeShelfController::CreateBrowserShortcutItem() {
   TRACE_EVENT0("ui", "ChromeShelfController::CreateBrowserShortcutItem");
   // Do not sync the pin position of the browser shortcut item yet; its initial
   // position before prefs have loaded is unimportant and the sync service may
@@ -1605,8 +1580,7 @@ void ChromeShelfController::CreateBrowserShortcutItem(bool pinned) {
   ScopedPinSyncDisabler scoped_pin_sync_disabler = GetScopedPinSyncDisabler();
 
   ash::ShelfItem browser_shortcut;
-  browser_shortcut.type =
-      pinned ? ash::TYPE_BROWSER_SHORTCUT : ash::TYPE_UNPINNED_BROWSER_SHORTCUT;
+  browser_shortcut.type = ash::TYPE_BROWSER_SHORTCUT;
   browser_shortcut.id = ash::ShelfID(kChromeAppId);
   ui::ResourceBundle& rb = ui::ResourceBundle::GetSharedInstance();
   browser_shortcut.image = *rb.GetImageSkiaNamed(IDR_CHROME_APP_ICON_192);
@@ -1615,15 +1589,9 @@ void ChromeShelfController::CreateBrowserShortcutItem(bool pinned) {
           kChromeAppId, browser_shortcut.image);
   browser_shortcut.title = l10n_util::GetStringUTF16(IDS_PRODUCT_NAME);
 
-  // If pinned, add the item towards the start of the shelf, it will be ordered
-  // by weight. Otherwise put at the end as usual.
-  if (pinned) {
-    model_->AddAt(0, browser_shortcut,
-                  std::make_unique<BrowserShortcutShelfItemController>(model_));
-  } else {
-    model_->Add(browser_shortcut,
+  // Add the item towards the start of the shelf, it will be ordered by weight.
+  model_->AddAt(0, browser_shortcut,
                 std::make_unique<BrowserShortcutShelfItemController>(model_));
-  }
 
   ReportUpdateShelfIconList(model_);
 }

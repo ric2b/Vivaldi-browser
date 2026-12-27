@@ -28,6 +28,9 @@
 #ifndef SRC_DAWN_NATIVE_D3D12_IMMEDIATESLAYOUTD3D12_H_
 #define SRC_DAWN_NATIVE_D3D12_IMMEDIATESLAYOUTD3D12_H_
 
+#include <array>
+
+#include "src/dawn/common/Constants.h"
 #include "src/dawn/native/ImmediatesLayout.h"
 
 namespace dawn::native::d3d12 {
@@ -40,15 +43,24 @@ DAWN_ENABLE_STRUCT_PADDING_WARNINGS
 // firstVertex and firstInstance are always set together in the immediate mask (firstVertex leads),
 // so group them so callers reference the pair instead of risking setting only one of them.
 struct FirstIndexOffset {
-    uint32_t firstVertex;
-    uint32_t firstInstance;
+    uint32_t firstVertex = 0;
+    uint32_t firstInstance = 0;
 };
+
+using DynamicStorageBufferLengths =
+    std::array<uint32_t, kMaxDynamicStorageBuffersPerPipelineLayout>;
+using DynamicStorageBufferOffsets =
+    std::array<uint32_t, kMaxDynamicStorageBuffersPerPipelineLayout>;
 
 // Define render pipeline immediates layout. Append members to expand the layout.
 struct RenderImmediates {
     UserImmediates userImmediates;
 
     FirstIndexOffset firstIndexOffset;
+
+    DynamicStorageBufferLengths storageBufferDynamicLengths{};
+
+    DynamicStorageBufferOffsets storageBufferDynamicOffsets{};
 };
 
 // Define compute pipeline immediates layout. Append members to expand the layout.
@@ -56,8 +68,18 @@ struct ComputeImmediates {
     UserImmediates userImmediates;
 
     NumWorkgroupsDimensions numWorkgroups;
+
+    DynamicStorageBufferLengths storageBufferDynamicLengths{};
+
+    DynamicStorageBufferOffsets storageBufferDynamicOffsets{};
 };
 DAWN_DISABLE_STRUCT_PADDING_WARNINGS
+
+static_assert(sizeof(ComputeImmediates) <=
+                  size_t{kMaxImmediateMaskBits} * kImmediateElementByteSize,
+              "ComputeImmediates must fit within the immediate mask budget.");
+static_assert(sizeof(RenderImmediates) <= size_t{kMaxImmediateMaskBits} * kImmediateElementByteSize,
+              "RenderImmediates must fit within the immediate mask budget.");
 
 }  // namespace dawn::native::d3d12
 

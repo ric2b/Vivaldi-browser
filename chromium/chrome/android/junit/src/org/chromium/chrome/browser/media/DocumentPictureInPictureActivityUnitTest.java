@@ -18,6 +18,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import android.app.ActivityManager.AppTask;
+import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Build;
 import android.view.WindowManager;
@@ -25,6 +26,7 @@ import android.view.WindowMetrics;
 import android.widget.FrameLayout;
 
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -35,15 +37,19 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
-import org.chromium.base.AconfigFlaggedApiDelegate;
+import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.R;
+import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.util.AndroidTaskUtils;
 import org.chromium.chrome.browser.util.PictureInPictureWindowOptions;
+import org.chromium.content_public.browser.RenderFrameHost;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.display.DisplayAndroid;
 import org.chromium.ui.display.DisplayAndroidManager;
+import org.chromium.url.GURL;
+import org.chromium.url.Origin;
 
 /** Unit tests for {@link DocumentPictureInPictureActivity}. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -56,7 +62,7 @@ public class DocumentPictureInPictureActivityUnitTest {
     @Mock private WindowManager mWindowManager;
     @Mock private WindowMetrics mWindowMetrics;
     @Mock private FrameLayout mContentLayout;
-    @Mock private AconfigFlaggedApiDelegate mAconfigFlaggedApiDelegate;
+    @Mock private AndroidTaskUtils.MoveTaskDelegate mMoveTaskDelegate;
     @Mock private AppTask mAppTask;
     @Mock private DisplayAndroidManager mDisplayAndroidManager;
     @Mock private DocumentPictureInPictureActivity.Natives mMockActivityNatives;
@@ -65,7 +71,7 @@ public class DocumentPictureInPictureActivityUnitTest {
 
     @Before
     public void setUp() {
-        AconfigFlaggedApiDelegate.setInstanceForTesting(mAconfigFlaggedApiDelegate);
+        AndroidTaskUtils.setMoveTaskDelegateForTesting(mMoveTaskDelegate);
         AndroidTaskUtils.setAppTaskForTesting(mAppTask);
         DisplayAndroidManager.setInstanceForTesting(mDisplayAndroidManager);
         DisplayAndroid.setNonMultiDisplayForTesting(mDisplayAndroid);
@@ -97,7 +103,7 @@ public class DocumentPictureInPictureActivityUnitTest {
 
     @After
     public void tearDown() {
-        AconfigFlaggedApiDelegate.setInstanceForTesting(null);
+        AndroidTaskUtils.setMoveTaskDelegateForTesting(null);
         AndroidTaskUtils.setAppTaskForTesting(null);
         DisplayAndroidManager.resetInstanceForTesting();
         DisplayAndroid.setNonMultiDisplayForTesting(null);
@@ -130,7 +136,7 @@ public class DocumentPictureInPictureActivityUnitTest {
         // localBounds (Px) = newBounds (Global Dip) (since density 1.0 and origin 0,0) = 50, 50,
         // 300, 300
 
-        verify(mAconfigFlaggedApiDelegate)
+        verify(mMoveTaskDelegate)
                 .moveTaskTo(
                         eq(mAppTask),
                         eq(0), // displayId
@@ -145,7 +151,7 @@ public class DocumentPictureInPictureActivityUnitTest {
 
         mActivity.resizeContents(100, 100);
 
-        verifyNoInteractions(mAconfigFlaggedApiDelegate);
+        verifyNoInteractions(mMoveTaskDelegate);
     }
 
     @Test
@@ -234,8 +240,7 @@ public class DocumentPictureInPictureActivityUnitTest {
         // newBounds.left = currentWindowBounds.left - widthDiff = 100 - (-140) = 240
         // newBounds.top = currentWindowBounds.top - heightDiff = 100 - (-80) = 180
         // newBounds.right = 300, newBounds.bottom = 300
-        verify(mAconfigFlaggedApiDelegate)
-                .moveTaskTo(eq(mAppTask), eq(0), eq(new Rect(240, 180, 300, 300)));
+        verify(mMoveTaskDelegate).moveTaskTo(eq(mAppTask), eq(0), eq(new Rect(240, 180, 300, 300)));
     }
 
     @Test
@@ -255,7 +260,7 @@ public class DocumentPictureInPictureActivityUnitTest {
         mActivity.revertToRequestedBounds();
 
         // It should NOT revert.
-        verifyNoInteractions(mAconfigFlaggedApiDelegate);
+        verifyNoInteractions(mMoveTaskDelegate);
     }
 
     @Test
@@ -276,7 +281,7 @@ public class DocumentPictureInPictureActivityUnitTest {
         mActivity.revertToRequestedBounds();
 
         // It should NOT revert since it was already large enough.
-        verifyNoInteractions(mAconfigFlaggedApiDelegate);
+        verifyNoInteractions(mMoveTaskDelegate);
     }
 
     @Test
@@ -349,5 +354,121 @@ public class DocumentPictureInPictureActivityUnitTest {
         mActivity.closeActivity();
 
         verify(mActivity, never()).finish();
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testCreateProfileProvider_BeforeContentsInitialized() {
+        // createProfileProvider is called during onCreateInternal() before
+        // performPreInflationStartup(). Verify it returns a valid supplier and does not throw.
+        OneshotSupplier<ProfileProvider> supplier = mActivity.createProfileProvider();
+        Assert.assertNotNull(supplier);
+        ProfileProvider profileProvider = supplier.get();
+        Assert.assertNotNull(profileProvider);
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_ValidHttpsOrigin_ReturnsTrue() {
+        GURL url = new GURL("https://example.com/page");
+        Intent intent = new Intent();
+        intent.putExtra(
+                DocumentPictureInPictureActivity.INITIAL_OPENER_ORIGIN_KEY,
+                Origin.create(url).toString());
+        WebContents parentWebContents = mock(WebContents.class);
+        when(parentWebContents.getLastCommittedUrl()).thenReturn(url);
+
+        Assert.assertTrue(mActivity.verifyOpenerOrigin(intent, parentWebContents));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_OpaqueInitialOrigin_ReturnsFalse() {
+        Intent intent = new Intent();
+        intent.putExtra(DocumentPictureInPictureActivity.INITIAL_OPENER_ORIGIN_KEY, "null");
+        WebContents parentWebContents = mock(WebContents.class);
+        when(parentWebContents.getLastCommittedUrl()).thenReturn(new GURL("about:blank#fragment"));
+
+        Assert.assertFalse(mActivity.verifyOpenerOrigin(intent, parentWebContents));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_OpaqueCurrentOrigin_ReturnsFalse() {
+        Intent intent = new Intent();
+        intent.putExtra(
+                DocumentPictureInPictureActivity.INITIAL_OPENER_ORIGIN_KEY, "https://example.com");
+        WebContents parentWebContents = mock(WebContents.class);
+        when(parentWebContents.getLastCommittedUrl()).thenReturn(new GURL("about:blank"));
+
+        Assert.assertFalse(mActivity.verifyOpenerOrigin(intent, parentWebContents));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_OriginMismatch_ReturnsFalse() {
+        Intent intent = new Intent();
+        intent.putExtra(
+                DocumentPictureInPictureActivity.INITIAL_OPENER_ORIGIN_KEY, "https://example.com");
+        WebContents parentWebContents = mock(WebContents.class);
+        when(parentWebContents.getLastCommittedUrl())
+                .thenReturn(new GURL("https://attacker.com/page"));
+
+        Assert.assertFalse(mActivity.verifyOpenerOrigin(intent, parentWebContents));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_MissingInitialOriginExtra_ReturnsFalse() {
+        Intent intent = new Intent(); // No INITIAL_OPENER_ORIGIN_KEY extra
+        WebContents parentWebContents = mock(WebContents.class);
+        when(parentWebContents.getLastCommittedUrl())
+                .thenReturn(new GURL("https://example.com/page"));
+
+        Assert.assertFalse(mActivity.verifyOpenerOrigin(intent, parentWebContents));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_NullParentWebContents_ReturnsFalse() {
+        Intent intent = new Intent();
+        intent.putExtra(
+                DocumentPictureInPictureActivity.INITIAL_OPENER_ORIGIN_KEY, "https://example.com");
+
+        Assert.assertFalse(mActivity.verifyOpenerOrigin(intent, null));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_SandboxedOpaqueFrameOrigin_ReturnsFalse() {
+        Intent intent = new Intent();
+        intent.putExtra(
+                DocumentPictureInPictureActivity.INITIAL_OPENER_ORIGIN_KEY, "https://example.com");
+        WebContents parentWebContents = mock(WebContents.class);
+        RenderFrameHost openerFrame = mock(RenderFrameHost.class);
+        when(parentWebContents.getMainFrame()).thenReturn(openerFrame);
+        // Sandboxed frame: URL is https://example.com, but frame origin is opaque
+        when(parentWebContents.getLastCommittedUrl())
+                .thenReturn(new GURL("https://example.com/page"));
+        Origin opaqueOrigin = Origin.create(new GURL("about:blank"));
+        when(openerFrame.getLastCommittedOrigin()).thenReturn(opaqueOrigin);
+
+        Assert.assertFalse(mActivity.verifyOpenerOrigin(intent, parentWebContents));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    public void testVerifyOpenerOrigin_FrameOriginMatchesInitialOrigin_ReturnsTrue() {
+        GURL url = new GURL("https://example.com/page");
+        Intent intent = new Intent();
+        intent.putExtra(
+                DocumentPictureInPictureActivity.INITIAL_OPENER_ORIGIN_KEY,
+                Origin.create(url).toString());
+        WebContents parentWebContents = mock(WebContents.class);
+        RenderFrameHost openerFrame = mock(RenderFrameHost.class);
+        when(parentWebContents.getMainFrame()).thenReturn(openerFrame);
+        when(openerFrame.getLastCommittedOrigin()).thenReturn(Origin.create(url));
+
+        Assert.assertTrue(mActivity.verifyOpenerOrigin(intent, parentWebContents));
     }
 }

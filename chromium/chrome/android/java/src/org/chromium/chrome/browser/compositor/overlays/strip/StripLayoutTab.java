@@ -27,7 +27,6 @@ import org.chromium.base.ObserverList;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.actor.ui.TabIndicatorStatus;
 import org.chromium.chrome.browser.compositor.layouts.LayoutUpdateHost;
 import org.chromium.chrome.browser.compositor.layouts.components.CompositorButton;
 import org.chromium.chrome.browser.compositor.layouts.components.CompositorButton.ButtonType;
@@ -36,12 +35,11 @@ import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutTabDeleg
 import org.chromium.chrome.browser.compositor.overlays.strip.TabLoadTracker.TabLoadTrackerCallback;
 import org.chromium.chrome.browser.layouts.animation.CompositorAnimator;
 import org.chromium.chrome.browser.layouts.components.VirtualView;
-import org.chromium.chrome.browser.tab.MediaState;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
 import org.chromium.components.browser_ui.styles.ChromeColors;
-import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.accessibility.AccessibilityState;
 import org.chromium.ui.base.LocalizationUtils;
 import org.chromium.ui.util.MotionEventUtils;
@@ -55,15 +53,12 @@ import android.graphics.Color;
 import org.chromium.base.Token;
 import org.chromium.build.BuildConfig;
 import org.chromium.chrome.browser.ChromeApplicationImpl;
-import org.chromium.chrome.browser.compositor.layouts.LayoutRenderHost;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
-import org.chromium.ui.resources.AndroidResourceType;
-import org.chromium.ui.resources.LayoutResource;
-import org.chromium.ui.resources.ResourceManager;
 import org.chromium.ui.util.ColorUtils;
 
 import org.vivaldi.browser.common.VivaldiUtils;
+import org.vivaldi.browser.compositor.overlay.strip.VivaldiCloseButtonPlacement;
 import org.vivaldi.browser.preferences.TabWidthPreference;
 import org.vivaldi.browser.preferences.VivaldiPreferences;
 import org.vivaldi.browser.tabmodel.VivaldiTabModelUtils;
@@ -124,20 +119,6 @@ public class StripLayoutTab extends StripLayoutView {
                 }
             };
 
-    /** A property for animations to use for shifting the pinned icon to the center. */
-    public static final FloatProperty<StripLayoutTab> PINNED_TAB_FAVICON_OFFSET =
-            new FloatProperty<>("pinnedTabFaviconOffset") {
-                @Override
-                public void setValue(StripLayoutTab object, float value) {
-                    object.setPinnedTabFaviconOffsetX(value);
-                }
-
-                @Override
-                public Float get(StripLayoutTab object) {
-                    return object.getPinnedTabFaviconOffsetX();
-                }
-            };
-
     /** A property for animations to use for changing the Glic underline opacity. */
     public static final FloatProperty<StripLayoutTab> UNDERLINE_OPACITY =
             new FloatProperty<>("underlineOpacity") {
@@ -178,12 +159,15 @@ public class StripLayoutTab extends StripLayoutView {
 
     // Close Button Constants
     // Close button padding value comes from the built-in padding in the source png.
+    private static final int CLOSE_BUTTON_PADDING_DESKTOP_DP = 5;
     private static final int CLOSE_BUTTON_PADDING_DP = 0; // Vivaldi
-    // 16dp(Folio foot) + 10dp(Close end offset) - 7dp(Close icon padding) = 19dp.
-    private static final int DESKTOP_CLOSE_BUTTON_OFFSET_X_DP = 0; // Vivaldi
-    // 7dp(ContentOffsetY) - (24dp(Close button height) - 20dp(Divider height)) / 2 + 2dp(TabDrawY)
-    // = 7dp.
-    private static final int DESKTOP_CLOSE_BUTTON_OFFSET_Y_DP = 7;
+    private static final int CLOSE_BUTTON_EXTRA_OFFSET_DESKTOP_DP = 3;
+    // 16dp(Folio foot) + 10dp(Close end offset) - 5dp(Close icon padding) + 3dp(desktop close
+    // button extra offset) = 24dp.
+    private static final int CLOSE_BUTTON_OFFSET_X_DESKTOP_DP = 0; // Vivaldi
+    // 7dp(ContentOffsetY) - (20dp(Close button height) - 20dp(Divider height)) / 2 + 2dp(TabDrawY)
+    // = 9dp.
+    private static final int CLOSE_BUTTON_OFFSET_Y_DESKTOP_DP = 9;
 
     // Strip Tab Offset Constants
     protected static float TOP_MARGIN_DP; // Vivaldi: This value changes according to the setting.
@@ -192,28 +176,28 @@ public class StripLayoutTab extends StripLayoutView {
 
     // Visibility Constants.
     public static final float FAVICON_WIDTH = 16.f;
-    private static final float FAVICON_PADDING = 26.f;
+    private static final float CONTENT_PADDING_X = 26.f;
     protected static final float MIN_WIDTH = FAVICON_WIDTH + (FOLIO_FOOT_LENGTH_DP * 2);
     private static final float WIDTH_TO_HIDE_ICON = 86.f;
 
-    // Media Indicator Constants.
-    private static final float MEDIA_INDICATOR_WIDTH = 16.f;
-    private static final float DYNAMIC_GLIC_ACTUATION_INDICATOR_WIDTH = 14.f;
-    private static final float TAB_INDICATOR_OVERLAY_WIDTH = 24.f;
-    // Spacing between the media indicator and the close button.
-    private static final float MEDIA_INDICATOR_TO_CLOSE_BUTTON_SPACING_DP = 12.f;
-    // The media indicator icon has internal padding of approx 2dp when scaled to 16dp.
-    private static final float MEDIA_INDICATOR_INTERNAL_PADDING_DP = 2.f;
-    // We want the visual gap between title and media indicator to be the same as the visual gap
+    // Alert Indicator Constants.
+    @VisibleForTesting static final float ALERT_INDICATOR_WIDTH = 16.f;
+    @VisibleForTesting static final float DYNAMIC_GLIC_ACTUATION_INDICATOR_WIDTH = 14.f;
+    private static final float ALERT_INDICATOR_OVERLAY_WIDTH = 24.f;
+    // Spacing between the alert indicator and the close button.
+    private static final float ALERT_INDICATOR_TO_CLOSE_BUTTON_SPACING_DP = 12.f;
+    // The alert indicator icon has internal padding of approx 2dp when scaled to 16dp.
+    private static final float ALERT_INDICATOR_INTERNAL_PADDING_DP = 2.f;
+    // We want the visual gap between title and alert indicator to be the same as the visual gap
     // between title and close button (which is CLOSE_BUTTON_PADDING_DP).
-    private static final float TITLE_TO_MEDIA_INDICATOR_SPACING_DP =
-            Math.max(0, CLOSE_BUTTON_PADDING_DP - MEDIA_INDICATOR_INTERNAL_PADDING_DP);
-    private static final float WIDTH_TO_HIDE_FAVICON_FOR_MEDIA_INDICATOR =
+    private static final float TITLE_TO_ALERT_INDICATOR_SPACING_DP =
+            getCloseButtonPadding() - ALERT_INDICATOR_INTERNAL_PADDING_DP;
+    private static final float WIDTH_TO_HIDE_FAVICON_FOR_ALERT_INDICATOR =
             WIDTH_TO_HIDE_ICON
-                    + MEDIA_INDICATOR_WIDTH
-                    + (MEDIA_INDICATOR_TO_CLOSE_BUTTON_SPACING_DP
-                            - CLOSE_BUTTON_PADDING_DP
-                            - MEDIA_INDICATOR_INTERNAL_PADDING_DP);
+                    + ALERT_INDICATOR_WIDTH
+                    + (ALERT_INDICATOR_TO_CLOSE_BUTTON_SPACING_DP
+                            - getCloseButtonPadding()
+                            - ALERT_INDICATOR_INTERNAL_PADDING_DP);
 
     // Tab Underline Constants
     public static final float TAB_UNDERLINE_THICKNESS_DP = 2.f;
@@ -235,7 +219,6 @@ public class StripLayoutTab extends StripLayoutView {
 
     private boolean mIsSelected;
     private boolean mIsPinned;
-    private float mPinnedTabFaviconOffsetX;
     private boolean mIsHovered;
     private boolean mIsMultiSelected;
     private boolean mCanShowCloseButton = true;
@@ -245,9 +228,8 @@ public class StripLayoutTab extends StripLayoutView {
     private boolean mForceHideEndDivider;
     private float mBottomMargin;
     private float mContainerOpacity;
-    private @MediaState int mMediaState;
-    private @TabIndicatorStatus int mTabIndicatorStatus;
-    private float mTabIndicatorOverlayRotation;
+    private @TabAlert int mAlertState;
+    private float mAlertIndicatorOverlayRotation;
     private boolean mIsUnderlined;
     // The offset of the left-to-right wave/shimmer effect on the tab underline (from 0.f to 1.f).
     private float mUnderlineShimmerOffset;
@@ -280,11 +262,13 @@ public class StripLayoutTab extends StripLayoutView {
     private boolean mIsStackStrip;
     private @Nullable TabModelSelector mTabModelSelector;
 
-    private @Nullable LayoutRenderHost mRenderHost;
     private static float CONTENT_OFFSET_Y;
     private static final int TITLE_SPACE_OFFSET = 12;
 
     @Nullable Token mTabGroupId;
+
+    private final VivaldiCloseButtonPlacement mCloseButtonPlacement =
+            new VivaldiCloseButtonPlacement(); // Vivaldi VAB-13760
     // End Vivaldi
 
     /**
@@ -301,7 +285,7 @@ public class StripLayoutTab extends StripLayoutView {
      * @param updateHost The {@link LayoutUpdateHost}.
      * @param incognito Whether or not this layout tab is incognito.
      * @param isPinned Whether or not this tab is pinned.
-     * @param mediaState The media state of the tab.
+     * @param alertState The {@link TabAlert} state of the tab.
      */
     public StripLayoutTab(
             Context context,
@@ -314,7 +298,7 @@ public class StripLayoutTab extends StripLayoutView {
             LayoutUpdateHost updateHost,
             boolean incognito,
             boolean isPinned,
-            @MediaState int mediaState) {
+            @TabAlert int alertState) {
         super(
                 incognito,
                 clickHandler,
@@ -323,7 +307,7 @@ public class StripLayoutTab extends StripLayoutView {
                 accessibilityFocusHandler,
                 context);
         mTabId = id;
-        mMediaState = mediaState;
+        mAlertState = alertState;
         mIsPinned = isPinned;
         mLoadTracker = new TabLoadTracker(id, loadTrackerCallback);
         mUpdateHost = updateHost;
@@ -338,8 +322,12 @@ public class StripLayoutTab extends StripLayoutView {
                         /* tooltipHandler= */ null,
                         clickHandler,
                         keyboardFocusHandler,
-                        R.drawable.btn_tab_close_normal,
-                        R.drawable.tab_close_button_bg,
+                        StyleUtils.shouldApplyDesktopDensity()
+                                ? R.drawable.ic_tab_close_tabstrip_20dp
+                                : R.drawable.ic_tab_close_tabstrip_24dp,
+                        StyleUtils.shouldApplyDesktopDensity()
+                                ? R.drawable.tab_close_button_bg_20dp
+                                : R.drawable.tab_close_button_bg_24dp,
                         /* clickSlopDp= */ 0f,
                         /* hasLongClickAction= */ true);
         mCloseButton.setOnLongClickHandler(longClickHandler);
@@ -428,107 +416,69 @@ public class StripLayoutTab extends StripLayoutView {
         return mIsPinned;
     }
 
-    /* package */ void setMediaState(@MediaState int mediaState) {
-        mMediaState = mediaState;
-    }
-
-    public @MediaState int getMediaState() {
-        return mMediaState;
+    /* package */ void setAlertState(@TabAlert int alertState) {
+        mAlertState = alertState;
     }
 
     /**
-     * Sets the status of the tab's indicator. This is only used for Glic actuation indicators and
-     * is separate from media indicators.
-     *
-     * @param status The {@link TabIndicatorStatus} to set.
+     * Returns the {@link TabAlert} state of this tab, or {@link TabAlert#NONE} if no alert is
+     * active.
      */
-    /* package */ void setTabIndicatorStatus(@TabIndicatorStatus int status) {
-        mTabIndicatorStatus = status;
+    public @TabAlert int getAlertState() {
+        return mAlertState;
     }
 
-    /** Returns the width of the tab indicator overlay. */
-    public float getTabIndicatorOverlayWidth() {
-        return TAB_INDICATOR_OVERLAY_WIDTH;
+    /** Returns the width of the alert indicator overlay. */
+    public float getAlertIndicatorOverlayWidth() {
+        return ALERT_INDICATOR_OVERLAY_WIDTH;
     }
 
-    /** Returns the rotation of the tab indicator overlay. */
-    public float getTabIndicatorOverlayRotation() {
-        return mTabIndicatorOverlayRotation;
+    /** Returns the rotation of the alert indicator overlay. */
+    public float getAlertIndicatorOverlayRotation() {
+        return mAlertIndicatorOverlayRotation;
     }
 
     /**
-     * Adds rotation to the tab indicator overlay.
+     * Adds rotation to the alert indicator overlay.
      *
      * @param degrees The degrees to add to the rotation.
      */
-    public void addTabIndicatorOverlayRotation(float degrees) {
-        mTabIndicatorOverlayRotation = (mTabIndicatorOverlayRotation + degrees) % 1080;
+    public void addAlertIndicatorOverlayRotation(float degrees) {
+        mAlertIndicatorOverlayRotation = (mAlertIndicatorOverlayRotation + degrees) % 1080;
     }
 
-    /**
-     * @return The {@link TabIndicatorStatus} representing the actuation state of the tab.
-     */
-    public @TabIndicatorStatus int getTabIndicatorStatus() {
-        return mTabIndicatorStatus;
-    }
-
-    /**
-     * @return Whether some tab indicator (actuation or media) should be shown.
-     */
-    public boolean shouldShowIndicator() {
-        return getTabIndicatorStatus() != TabIndicatorStatus.NONE
-                || (mMediaState != MediaState.NONE && !shouldHideMediaIndicator());
-    }
-
-    private boolean isRecordingOrSharingMedia() {
-        return mMediaState == MediaState.RECORDING || mMediaState == MediaState.SHARING;
-    }
-
-    /**
-     * @return The resource ID of the indicator to show, prioritizing active media recording, then
-     *     actuation, then other media indicators. For desktop counterpart, see tab alert priority
-     *     in {@code chrome/browser/ui/tabs/alert/tab_alert_controller.cc}.
-     */
-    public @DrawableRes int getIndicatorRes() {
-        if (isRecordingOrSharingMedia() && shouldShowIndicator()) {
-            return TabUtils.getMediaIndicatorDrawable(mMediaState);
+    /** Returns whether an alert indicator should be shown. */
+    public boolean shouldShowAlertIndicator() {
+        /* Not needed in Vivaldi
+        if (mAlertState == TabAlert.GLIC_ACCESSING || mAlertState == TabAlert.GLIC_SHARING) {
+            // Tab underlines replace the alert indicator for Glic accessing and sharing states on
+            // the tab strip.
+            return false;
         }
-        if (getTabIndicatorStatus() == TabIndicatorStatus.DYNAMIC) {
-            return R.drawable.ic_arrow_selector_spark_14dp;
-        } else if (getTabIndicatorStatus() == TabIndicatorStatus.STATIC) {
-            return R.drawable.ic_arrow_selector_spark_16dp;
-        }
-        if (shouldShowIndicator()) {
-            return TabUtils.getMediaIndicatorDrawable(mMediaState);
-        }
-        return Resources.ID_NULL;
+        */ // Vivaldi
+        if (BuildConfig.IS_VIVALDI && mIsSelected) return false; // Vivaldi VAB-13107
+        boolean hasSpace = mCloseButton.getOpacity() == 0.f || getWidth() > WIDTH_TO_HIDE_ICON;
+        return TabUtils.getTabAlertDrawable(mAlertState) != Resources.ID_NULL && hasSpace;
     }
 
-    /**
-     * @return The tint color for the active indicator.
-     */
-    public @ColorInt int getIndicatorTint() {
-        if (isRecordingOrSharingMedia()) {
-            return TabUtils.getMediaIndicatorTintColor(
-                    mContext, mMediaState, getCloseButton().getTint());
-        }
-        if (getTabIndicatorStatus() != TabIndicatorStatus.NONE) {
-            return SemanticColorUtils.getColorPrimary(mContext);
-        }
-        return TabUtils.getMediaIndicatorTintColor(
-                mContext, mMediaState, getCloseButton().getTint());
-    }
-
-    /**
-     * @return The resource ID of the indicator overlay to show.
-     */
-    public @DrawableRes int getIndicatorOverlayRes() {
-        if (isRecordingOrSharingMedia()) {
+    /** Returns the resource ID of the alert indicator to show. */
+    public @DrawableRes int getAlertIndicatorRes() {
+        if (!shouldShowAlertIndicator()) {
             return Resources.ID_NULL;
         }
-        if (getTabIndicatorStatus() == TabIndicatorStatus.DYNAMIC) {
-            return R.drawable.tab_indicator_spinner;
-        }
+        return TabUtils.getTabAlertDrawable(mAlertState);
+    }
+
+    /** Returns the tint color for the active alert indicator. */
+    public @ColorInt int getAlertIndicatorTint() {
+        return TabUtils.getTabAlertTintColor(mContext, mAlertState, getCloseButton().getTint());
+    }
+
+    /** Returns the resource ID of the alert indicator overlay to show. */
+    public @DrawableRes int getAlertIndicatorOverlayRes() {
+        //if (mAlertState == TabAlert.ACTOR_ACCESSING) {
+        //    return R.drawable.tab_indicator_spinner;
+        //}
         return Resources.ID_NULL;
     }
 
@@ -907,20 +857,6 @@ public class StripLayoutTab extends StripLayoutView {
     }
 
     /**
-     * @param offset How far to horizontally offset the favicon when the tab is pinned.
-     */
-    public void setPinnedTabFaviconOffsetX(float offset) {
-        mPinnedTabFaviconOffsetX = offset;
-    }
-
-    /**
-     * @return How far to horizontally offset the favicon when the tab is pinned.
-     */
-    public float getPinnedTabFaviconOffsetX() {
-        return mPinnedTabFaviconOffsetX;
-    }
-
-    /**
      * @return How far to vertically offset the tab content.
      */
     public static float getContentOffsetY() {
@@ -957,10 +893,10 @@ public class StripLayoutTab extends StripLayoutView {
     }
 
     /**
-     * @return The padding between the start of a tab and its favicon.
+     * @return The horizontal padding between the edges of a tab and its contents.
      */
-    public float getFaviconPadding() {
-        return FAVICON_PADDING;
+    public float getContentPaddingX() {
+        return CONTENT_PADDING_X;
     }
 
     /**
@@ -1130,8 +1066,17 @@ public class StripLayoutTab extends StripLayoutView {
 
         // Vivaldi: Bounds offset for shifted close button.
         if (BuildConfig.IS_VIVALDI) {
-            closeButtonOffsetX = -5;
             closeButtonWidth = 30; // In Vivaldi we have a fixed value for the close button width.
+            // Vivaldi VAB-13760: Center the hit area on the drawn close button.
+            closeButtonOffsetX =
+                    Math.round(
+                            mCloseButtonPlacement.getCenterOffset(
+                                            mContext,
+                                            getResourceId(),
+                                            getDpToPx(),
+                                            getTitleOffset(),
+                                            LocalizationUtils.isLayoutRtl())
+                                    - closeButtonWidth / 2.f);
         }
 
         if (!LocalizationUtils.isLayoutRtl()) {
@@ -1143,28 +1088,13 @@ public class StripLayoutTab extends StripLayoutView {
         }
 
         mClosePlacement.top =
-                StyleUtils.shouldApplyDesktopDensity() ? DESKTOP_CLOSE_BUTTON_OFFSET_Y_DP : 0;
+                StyleUtils.shouldApplyDesktopDensity() ? CLOSE_BUTTON_OFFSET_Y_DESKTOP_DP : 0;
         mClosePlacement.bottom =
                 StyleUtils.shouldApplyDesktopDensity()
                         ? mClosePlacement.top + closeButtonHeight
                         : getHeight();
 
-        float xOffset = 0;
-
-        if (ChromeApplicationImpl.isVivaldi() && mRenderHost != null) {
-            ResourceManager manager = mRenderHost.getResourceManager();
-            if (manager != null) {
-                LayoutResource resource =
-                        manager.getResource(AndroidResourceType.STATIC, getResourceId());
-                if (resource != null) {
-                    xOffset = LocalizationUtils.isLayoutRtl()
-                            ? resource.getPadding().left
-                            : -(resource.getBitmapSize().width() - resource.getPadding().right);
-                }
-            }
-        }
-
-        mClosePlacement.offset(getDrawX() + xOffset, getDrawY()); // Vivaldi
+        mClosePlacement.offset(getDrawX(), getDrawY());
         return mClosePlacement;
     }
 
@@ -1179,8 +1109,14 @@ public class StripLayoutTab extends StripLayoutView {
         return new Size(Math.round(widthPx / dpToPx), Math.round(heightPx / dpToPx));
     }
 
-    public int getCloseButtonPadding() {
-        return CLOSE_BUTTON_PADDING_DP;
+    public static int getCloseButtonPadding() {
+        return StyleUtils.shouldApplyDesktopDensity()
+                ? CLOSE_BUTTON_PADDING_DESKTOP_DP
+                : CLOSE_BUTTON_PADDING_DP;
+    }
+
+    public static int getCloseButtonExtraOffset() {
+        return StyleUtils.shouldApplyDesktopDensity() ? CLOSE_BUTTON_EXTRA_OFFSET_DESKTOP_DP : 0;
     }
 
     public int getTabTouchTargetEndOffsetX() {
@@ -1189,20 +1125,20 @@ public class StripLayoutTab extends StripLayoutView {
 
     public int getCloseButtonOffsetX() {
         return StyleUtils.shouldApplyDesktopDensity()
-                ? DESKTOP_CLOSE_BUTTON_OFFSET_X_DP
+                ? CLOSE_BUTTON_OFFSET_X_DESKTOP_DP
                 : getTabTouchTargetEndOffsetX();
     }
 
-    public boolean shouldHideFavicon(boolean mediaIndicatorIsPresent) {
-        if (mIsPinned) return mediaIndicatorIsPresent;
+    public boolean shouldHideFavicon(boolean alertIndicatorIsPresent) {
+        if (mIsPinned) return alertIndicatorIsPresent;
 
         final float width = getWidth();
         final boolean closeButtonVisible = mCloseButton.getOpacity() > 0.f;
 
-        if (mediaIndicatorIsPresent) {
+        if (alertIndicatorIsPresent) {
             float widthThreshold =
                     closeButtonVisible
-                            ? WIDTH_TO_HIDE_FAVICON_FOR_MEDIA_INDICATOR
+                            ? WIDTH_TO_HIDE_FAVICON_FOR_ALERT_INDICATOR
                             : WIDTH_TO_HIDE_ICON;
             return width <= widthThreshold;
         }
@@ -1210,33 +1146,24 @@ public class StripLayoutTab extends StripLayoutView {
         return closeButtonVisible && width <= WIDTH_TO_HIDE_ICON;
     }
 
-    public boolean shouldHideMediaIndicator() {
-        if (ChromeApplicationImpl.isVivaldi() && mIsSelected) return true; // Vivaldi VAB-13107
-
-        final boolean closeButtonVisible = mCloseButton.getOpacity() > 0.f;
-        return closeButtonVisible && getWidth() <= WIDTH_TO_HIDE_ICON;
+    /** Returns the width of the alert indicator. */
+    public float getAlertIndicatorWidth() {
+        //if (mAlertState == TabAlert.ACTOR_ACCESSING) {
+        //    return DYNAMIC_GLIC_ACTUATION_INDICATOR_WIDTH;
+        //}
+        return ALERT_INDICATOR_WIDTH;
     }
 
-    public float getMediaIndicatorWidth() {
-        if (isRecordingOrSharingMedia()) {
-            return MEDIA_INDICATOR_WIDTH;
-        }
-        if (getTabIndicatorStatus() == TabIndicatorStatus.DYNAMIC) {
-            return DYNAMIC_GLIC_ACTUATION_INDICATOR_WIDTH;
-        }
-        return MEDIA_INDICATOR_WIDTH;
+    public float getAlertIndicatorToCloseButtonSpacing() {
+        return ALERT_INDICATOR_TO_CLOSE_BUTTON_SPACING_DP;
     }
 
-    public float getMediaIndicatorToCloseButtonSpacing() {
-        return MEDIA_INDICATOR_TO_CLOSE_BUTTON_SPACING_DP;
+    public float getTitleToAlertIndicatorSpacing() {
+        return TITLE_TO_ALERT_INDICATOR_SPACING_DP;
     }
 
-    public float getTitleToMediaIndicatorSpacing() {
-        return TITLE_TO_MEDIA_INDICATOR_SPACING_DP;
-    }
-
-    public float getMediaIndicatorInternalPadding() {
-        return MEDIA_INDICATOR_INTERNAL_PADDING_DP;
+    public float getAlertIndicatorInternalPadding() {
+        return ALERT_INDICATOR_INTERNAL_PADDING_DP;
     }
 
     @Override
@@ -1249,12 +1176,12 @@ public class StripLayoutTab extends StripLayoutView {
                 Math.round((getDrawY() + getHeight()) * dpToPx));
     }
 
-    /** {@return The keyboard focus ring's offset (how far it is inside the tab outline) in DP} */
+    /** Returns the keyboard focus ring's offset (how far it is inside the tab outline) in DP. */
     public int getKeyboardFocusRingOffset() {
         return TabUiThemeUtil.getFocusRingOffset(mContext);
     }
 
-    /** {@return The width of the keyboard focus ring stroke and tab group color line in px} */
+    /** Returns the width of the keyboard focus ring stroke and tab group color line in px. */
     public int getLineWidth() {
         return TabUiThemeUtil.getLineWidth(mContext);
     }
@@ -1331,13 +1258,6 @@ public class StripLayoutTab extends StripLayoutView {
      */
     public float getTitleOffset() {
         return TITLE_SPACE_OFFSET;
-    }
-
-    /**
-     * Vivaldi: Sets the LayoutRenderHost.
-     */
-    public void setRenderHost(LayoutRenderHost renderHost) {
-        mRenderHost = renderHost;
     }
 
     /**

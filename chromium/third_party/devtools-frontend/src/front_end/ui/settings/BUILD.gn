@@ -8,9 +8,14 @@ import("../../../scripts/build/typescript/typescript.gni")
 import("../../visibility.gni")
 
 devtools_ui_module("settings") {
-  sources = [ "SettingUIRegistration.ts" ]
+  sources = [
+    "ConsoleSettings.ts",
+    "InspectorMainSettings.ts",
+    "MainSettings.ts",
+    "SettingUIRegistration.ts",
+  ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/platform:bundle",
   ]
@@ -19,11 +24,11 @@ devtools_ui_module("settings") {
 devtools_entrypoint("bundle") {
   entrypoint = "settings.ts"
 
-  deps = [ ":settings" ]
+  ts_deps = [ ":settings" ]
 
   visibility = [
     ":*",
-    "../../entrypoints/main/*",
+    "../../entrypoints/*",
     "../../panels/*",
     "../../testing/*",
     "../components/*",
@@ -38,8 +43,9 @@ devtools_ui_module("unittests") {
 
   sources = [ "SettingUIRegistration.test.ts" ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
+    "../../core/i18n:bundle",
   ]
 }

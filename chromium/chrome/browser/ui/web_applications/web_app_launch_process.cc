@@ -7,18 +7,20 @@
 #include "base/debug/crash_logging.h"
 #include "base/files/file_path.h"
 #include "base/memory/values_equivalent.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "build/build_config.h"
 #include "chrome/browser/apps/app_service/launch_utils.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/share_target_utils.h"
@@ -34,15 +36,17 @@
 #include "components/services/app_service/public/cpp/intent_util.h"
 #include "components/webapps/browser/launch_queue/launch_queue.h"
 #include "extensions/common/constants.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/display/scoped_display_for_new_windows.h"
+#include "ui/display/types/display_constants.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
 #include "chrome/browser/ash/system_web_apps/system_web_app_manager.h"
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #endif
 
 namespace web_app {
@@ -142,8 +146,8 @@ WebAppLaunchProcess::WebAppLaunchProcess(
       web_app_(registrar_->GetAppById(params.app_id)) {}
 
 content::WebContents* WebAppLaunchProcess::Run() {
-  if (Browser::GetCreationStatusForProfile(&profile_.get()) !=
-          Browser::CreationStatus::kOk ||
+  if (GetBrowserWindowCreationStatusForProfile(profile_.get()) !=
+          BrowserWindowInterface::CreationStatus::kOk ||
       !registrar_->AppMatches(params_->app_id,
                               WebAppFilter::IsAppSurfaceableToUser())) {
     return nullptr;
@@ -231,12 +235,16 @@ content::WebContents* WebAppLaunchProcess::Run() {
     browser = CreateBrowserForLaunch();
     is_new_browser = true;
   }
+  base::WeakPtr<BrowserWindowInterface> browser_weak = browser->GetWeakPtr();
   browser->GetWindow()->Show();
+  if (!browser_weak) {
+    return nullptr;
+  }
 
   WindowOpenDisposition navigation_disposition =
       GetNavigationDisposition(is_new_browser);
   content::WebContents* existing_tab =
-      browser->GetFeatures().tab_strip_model()->GetActiveWebContents();
+      browser->GetTabStripModel()->GetActiveWebContents();
   bool open_in_new_window =
       !existing_tab ||
       navigation_disposition != WindowOpenDisposition::CURRENT_TAB;
@@ -264,8 +272,8 @@ content::WebContents* WebAppLaunchProcess::Run() {
   // In the case of prevent-close, we do not navigate but instead focus the
   // existing window.
   bool app_wants_focus_existing_without_navigation =
-     GetLaunchHandler().NeverNavigateExistingClients() ||
-     registrar_->IsPreventCloseEnabled(params_->app_id);
+      GetLaunchHandler().NeverNavigateExistingClients() ||
+      registrar_->IsPreventCloseEnabled(params_->app_id);
   if (!open_in_new_window && app_wants_focus_existing_without_navigation) {
     auto* tab_helper = WebAppTabHelper::FromWebContents(existing_tab);
     if (tab_helper->pending_launch_app_id() == params_->app_id) {
@@ -305,9 +313,23 @@ content::WebContents* WebAppLaunchProcess::Run() {
           : NavigateParams(browser, url_to_navigate,
                            ui::PAGE_TRANSITION_AUTO_BOOKMARK);
   nav_params.disposition = navigation_disposition;
-  if (!open_in_new_window) {
+  // Only overwrite the initiator origin when the launch actually carries one.
+  // `NavigateParamsForShareTarget()` attributes share target navigations to the
+  // app itself, and share launches have no `initiator_origin`; assigning it
+  // unconditionally would reset that back to std::nullopt, which makes the
+  // navigation look like a user-typed URL to the network stack. See
+  // crbug.com/40061291.
+  if (params_->initiator_origin.has_value()) {
+    nav_params.initiator_origin = params_->initiator_origin;
+  }
+  if (params_->initiator_origin.has_value() ||
+      !params_->referrer_url.is_empty()) {
     nav_params.referrer = content::Referrer::SanitizeForRequest(
-        launch_url,
+        url_to_navigate,
+        content::Referrer(params_->referrer_url, params_->referrer_policy));
+  } else if (!open_in_new_window) {
+    nav_params.referrer = content::Referrer::SanitizeForRequest(
+        url_to_navigate,
         content::Referrer(existing_tab->GetURL(),
                           network::mojom::ReferrerPolicy::kDefault));
   }
@@ -446,14 +468,14 @@ BrowserWindowInterface* WebAppLaunchProcess::MaybeFindBrowserForLaunch() const {
   return AppBrowserController::FindForWebApp(*profile_, params_->app_id);
 }
 
-Browser* WebAppLaunchProcess::CreateBrowserForLaunch() {
+BrowserWindowInterface* WebAppLaunchProcess::CreateBrowserForLaunch() {
   if (params_->container == apps::LaunchContainer::kLaunchContainerTab) {
-    return Browser::Create(Browser::CreateParams(Browser::TYPE_NORMAL,
-                                                 &profile_.get(),
-                                                 /*user_gesture=*/true));
+    return CreateBrowserWindow(BrowserWindowCreateParams(
+        BrowserWindowInterface::TYPE_NORMAL, &profile_.get(),
+        /*from_user_gesture=*/true));
   }
 
-  Browser::CreateParams browser_params = web_app::CreateParamsForApp(
+  BrowserWindowCreateParams browser_params = web_app::CreateParamsForApp(
       params_->app_id,
       /*is_popup=*/params_->disposition == WindowOpenDisposition::NEW_POPUP,
       /*trusted_source=*/true, /*window_bounds=*/gfx::Rect(),
@@ -462,7 +484,8 @@ Browser* WebAppLaunchProcess::CreateBrowserForLaunch() {
 #if BUILDFLAG(IS_CHROMEOS)
   browser_params.restore_id = params_->restore_id;
 #endif
-  return CreateWebAppWindowMaybeWithHomeTab(params_->app_id, browser_params);
+  return CreateWebAppWindowMaybeWithHomeTab(params_->app_id,
+                                            std::move(browser_params));
 }
 
 }  // namespace web_app

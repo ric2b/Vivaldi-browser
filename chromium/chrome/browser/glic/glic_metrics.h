@@ -27,7 +27,7 @@
 #include "ui/display/display.h"
 
 class Profile;
-class Browser;
+class BrowserWindowInterface;
 
 namespace glic {
 class GlicEnabling;
@@ -99,7 +99,8 @@ enum class ShareImageResult {
   kFailedCancelled = 26,
   kFailedProfileNotEnabled = 27,
   kFailedSuperseded = 28,
-  kMaxValue = kFailedSuperseded,
+  kFailedLiveModeActive = 29,
+  kMaxValue = kFailedLiveModeActive,
 };
 
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:ShareImageResult)
@@ -199,10 +200,12 @@ class GlicMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   ~GlicMetrics() override;
 
   // `GlicInstanceMetricsBackwardsCompatibility`:
-  void OnUserInputSubmitted(mojom::WebClientMode mode) override;
+  void OnUserInputSubmitted(mojom::WebClientMode mode,
+                            mojom::PromptType prompt_type) override;
   void OnResponseStarted() override;
   void OnResponseStopped(mojom::ResponseStopCause cause) override;
-  void DidRequestContextFromTab(tabs::TabInterface& tab) override;
+
+  void DidRequestContextFromTab(tabs::TabInterface& tab);
 
   // See glic.mojom for details. These are events from the web client. The
   // lifetime of the web client is scoped to that of the window, so if these
@@ -239,7 +242,7 @@ class GlicMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // client, etc).
   void OnGlicWindowOpenInterrupted();
   // Called just after the glic window has been loaded into the UI.
-  void OnGlicWindowShown(Browser* browser,
+  void OnGlicWindowShown(BrowserWindowInterface* browser,
                          std::optional<display::Display> glic_display,
                          const gfx::Rect& glic_bounds);
   // Called when the glic window has been opened and is ready.
@@ -251,7 +254,7 @@ class GlicMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // Called when the glic window stops being resized by the user.
   void OnWidgetUserResizeEnded();
   // Called when the detached glic window finishes closing.
-  void OnGlicWindowClose(Browser* last_active_browser,
+  void OnGlicWindowClose(BrowserWindowInterface* last_active_browser,
                          std::optional<display::Display> display,
                          const gfx::Rect& glic_bounds);
 
@@ -336,7 +339,7 @@ class GlicMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // Returns the area relative to the given chrome browser a given center point
   // is.
   ChromeRelativePosition GetChromeRelativePositionOfPoint(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       const gfx::Point& glic_center_point);
 #endif
 

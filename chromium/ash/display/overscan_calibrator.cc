@@ -17,7 +17,7 @@
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/aura/window.h"
-#include "ui/compositor/layer.h"
+#include "ui/compositor/layer_textured.h"
 #include "ui/compositor/paint_recorder.h"
 #include "ui/display/manager/display_manager.h"
 #include "ui/display/manager/managed_display_info.h"
@@ -195,6 +195,7 @@ void OverscanCalibrator::UpdateUILayer() {
   ui::Layer* parent_layer =
       Shell::GetContainer(root, kShellWindowId_OverlayContainer)->layer();
   calibration_layer_ = std::make_unique<ui::LayerTextured>();
+  calibration_layer_->SetName("OverscanCalibrator:Calibration");
   calibration_layer_->SetOpacity(0.5f);
   calibration_layer_->SetBounds(parent_layer->bounds());
   calibration_layer_->set_delegate(this);

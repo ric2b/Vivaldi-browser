@@ -14,7 +14,6 @@
 #include "base/notimplemented.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/autofill/autofill_offer_manager_factory.h"
-#include "chrome/browser/autofill/merchant_promo_code_manager_factory.h"
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
@@ -53,6 +52,7 @@
 #include "components/autofill/core/browser/payments/payments_network_interface.h"
 #include "components/autofill/core/browser/payments/save_and_fill_manager_impl.h"
 #include "components/autofill/core/browser/payments/virtual_card_enrollment_manager.h"
+#include "components/autofill/core/browser/payments/wallet_reminder_notice_manager.h"
 #include "components/autofill/core/browser/single_field_fillers/payments/merchant_promo_code_manager.h"
 #include "components/autofill/core/browser/suggestions/suggestion.h"
 #include "components/autofill/core/browser/suggestions/suggestion_hiding_reason.h"
@@ -64,7 +64,9 @@
 #include "components/autofill/core/browser/ui/payments/card_unmask_otp_input_dialog_controller_impl.h"
 #include "components/autofill/core/browser/ui/payments/card_unmask_prompt_controller_impl.h"
 #include "components/autofill/core/browser/ui/payments/card_unmask_prompt_view.h"
+#include "components/autofill/core/browser/ui/payments/payments_churned_users_ui_delegate.h"
 #include "components/autofill/core/browser/ui/payments/save_and_fill_dialog_controller_impl.h"
+#include "components/autofill/core/browser/ui/payments/wallet_reminder_notice_ui_delegate.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/autofill/core/common/autofill_prefs.h"
@@ -78,6 +80,8 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -94,6 +98,7 @@
 #include "chrome/browser/ui/android/autofill/autofill_save_iban_delegate.h"
 #include "chrome/browser/ui/android/autofill/card_expiration_date_fix_flow_view_android.h"
 #include "chrome/browser/ui/android/autofill/card_name_fix_flow_view_android.h"
+#include "chrome/browser/ui/android/autofill/wallet_reminder_notice_ui_delegate_android.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #include "chrome/browser/ui/autofill/autofill_message_controller_impl.h"
 #include "chrome/browser/ui/autofill/autofill_message_model.h"
@@ -101,6 +106,7 @@
 #include "chrome/browser/ui/autofill/payments/android_bnpl_ui_delegate.h"
 #include "chrome/browser/ui/autofill/payments/android_payments_window_manager.h"
 #include "chrome/browser/ui/autofill/payments/offer_notification_controller_android.h"
+#include "chrome/browser/ui/autofill/payments/payments_churned_users_ui_delegate_android.h"
 #include "components/autofill/core/browser/payments/android_bnpl_strategy.h"
 #include "components/autofill/core/browser/payments/autofill_save_iban_ui_info.h"
 #include "components/autofill/core/browser/ui/payments/card_expiration_date_fix_flow_view.h"
@@ -112,8 +118,9 @@
 #include "chrome/browser/ui/autofill/payments/filled_card_information_bubble_controller_impl.h"
 #include "chrome/browser/ui/autofill/payments/offer_notification_bubble_controller_impl.h"
 #include "chrome/browser/ui/autofill/payments/omnibox_autofill_page_action_controller.h"
-#include "chrome/browser/ui/autofill/payments/payments_churned_users_bubble_controller.h"
+#include "chrome/browser/ui/autofill/payments/payments_churned_users_ui_delegate_desktop.h"
 #include "chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.h"
+#include "chrome/browser/ui/autofill/payments/wallet_reminder_notice_ui_delegate_desktop.h"
 #include "chrome/browser/ui/autofill/payments/webauthn_dialog_controller_impl.h"
 #include "chrome/browser/ui/autofill/payments/webauthn_dialog_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"  // nogncheck
@@ -135,6 +142,8 @@ ChromePaymentsAutofillClient::ChromePaymentsAutofillClient(
     ContentAutofillClient* client)
     : content::WebContentsObserver(&client->GetWebContents()),
       client_(CHECK_DEREF(client)),
+      merchant_promo_code_manager_(
+          std::make_unique<MerchantPromoCodeManager>(&client_.get())),
       save_and_fill_manager_(
           std::make_unique<SaveAndFillManagerImpl>(&client_.get())),
       payments_churned_users_manager_(
@@ -154,23 +163,16 @@ ChromePaymentsAutofillClient::~ChromePaymentsAutofillClient() = default;
 
 void ChromePaymentsAutofillClient::LoadRiskData(
     base::OnceCallback<void(const std::string&)> callback) {
-  if (!risk_data_.empty() &&
-      base::FeatureList::IsEnabled(
-          features::kAutofillEnablePrefetchingRiskDataForRetrieval)) {
-    // Notify tests that the cached risk data was used and new risk data was not
-    // loaded, if the callback exists.
-    if (cached_risk_data_loaded_callback_for_testing_) {
-      std::move(cached_risk_data_loaded_callback_for_testing_).Run(risk_data_);
-      return;
-    }
-    std::move(callback).Run(risk_data_);
-    return;
-  }
   risk_util::LoadRiskData(
       0, web_contents(),
-      base::BindOnce(&ChromePaymentsAutofillClient::OnRiskDataLoaded,
-                     weak_ptr_factory_.GetWeakPtr(), std::move(callback),
-                     base::TimeTicks::Now()));
+      base::BindOnce(
+          [](base::OnceCallback<void(const std::string&)> callback,
+             base::TimeTicks start_time, const std::string& risk_data) {
+            autofill_metrics::LogRiskDataLoadingLatency(base::TimeTicks::Now() -
+                                                        start_time);
+            std::move(callback).Run(risk_data);
+          },
+          std::move(callback), base::TimeTicks::Now()));
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -425,8 +427,7 @@ void ChromePaymentsAutofillClient::CreditCardUploadCompleted(
       }
 
       ios_promos_utils::MaybeOverrideCardConfirmationBubbleWithIOSPaymentPromo(
-          browser->GetBrowserForMigrationOnly(),
-          std::move(promo_will_show_callback),
+          browser, std::move(promo_will_show_callback),
           std::move(promo_not_shown_callback));
 
       return;
@@ -609,6 +610,9 @@ void ChromePaymentsAutofillClient::IbanUploadCompleted(bool iban_saved,
 void ChromePaymentsAutofillClient::ShowAutofillProgressDialog(
     AutofillProgressUiType autofill_progress_dialog_type,
     base::OnceClosure cancel_callback) {
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
   autofill_progress_dialog_controller_ =
       std::make_unique<AutofillProgressDialogControllerImpl>(
           autofill_progress_dialog_type, std::move(cancel_callback));
@@ -631,6 +635,9 @@ void ChromePaymentsAutofillClient::ShowCardUnmaskOtpInputDialog(
     CreditCard::RecordType card_type,
     const CardUnmaskChallengeOption& challenge_option,
     base::WeakPtr<OtpUnmaskDelegate> delegate) {
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
   card_unmask_otp_input_dialog_controller_ =
       std::make_unique<CardUnmaskOtpInputDialogControllerImpl>(
           card_type, challenge_option, delegate);
@@ -653,6 +660,9 @@ void ChromePaymentsAutofillClient::ShowUnmaskAuthenticatorSelectionDialog(
     base::OnceCallback<void(const std::string&)>
         confirm_unmask_challenge_option_callback,
     base::OnceClosure cancel_unmasking_closure) {
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
   card_unmask_authentication_selection_controller_ =
       std::make_unique<CardUnmaskAuthenticationSelectionDialogControllerImpl>(
           challenge_options,
@@ -703,6 +713,9 @@ ChromePaymentsAutofillClient::GetMultipleRequestPaymentsNetworkInterface() {
 
 void ChromePaymentsAutofillClient::ShowAutofillErrorDialog(
     AutofillErrorDialogContext context) {
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
   autofill_error_dialog_controller_ =
       std::make_unique<AutofillErrorDialogControllerImpl>(std::move(context));
   autofill_error_dialog_controller_->Show(
@@ -730,6 +743,9 @@ void ChromePaymentsAutofillClient::ShowUnmaskPrompt(
     const CreditCard& card,
     const CardUnmaskPromptOptions& card_unmask_prompt_options,
     base::WeakPtr<CardUnmaskDelegate> delegate) {
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
   unmask_controller_ = std::make_unique<CardUnmaskPromptControllerImpl>(
       user_prefs::UserPrefs::Get(client_->GetWebContents().GetBrowserContext()),
       card, card_unmask_prompt_options, delegate);
@@ -888,18 +904,15 @@ IbanAccessManager* ChromePaymentsAutofillClient::GetIbanAccessManager() {
 
 MerchantPromoCodeManager*
 ChromePaymentsAutofillClient::GetMerchantPromoCodeManager() {
-  Profile* profile =
-      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
-  return MerchantPromoCodeManagerFactory::GetForProfile(profile);
+  return merchant_promo_code_manager_.get();
 }
 
 void ChromePaymentsAutofillClient::OpenPromoCodeOfferDetailsURL(
     const GURL& url) {
   web_contents()->OpenURL(
-      content::OpenURLParams(url, content::Referrer(),
-                             WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                             ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL,
-                             /*is_renderer_initiated=*/false),
+      content::OpenURLParams::CreateBrowserInitiated(
+          url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+          ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL),
       /*navigation_handle_callback=*/{});
 }
 
@@ -918,7 +931,9 @@ void ChromePaymentsAutofillClient::UpdateOfferNotification(
                                      .GetCreditCardByInstrumentId(
                                          offer.GetEligibleInstrumentIds()[0]);
 
-  if (offer.IsCardLinkedOffer() && !card) {
+  if (offer.GetOfferType() ==
+          AutofillOfferData::OfferType::GPAY_CARD_LINKED_OFFER &&
+      !card) {
     return;
   }
 
@@ -1168,6 +1183,9 @@ SaveAndFillManager* ChromePaymentsAutofillClient::GetSaveAndFillManager() {
 
 void ChromePaymentsAutofillClient::ShowCreditCardLocalSaveAndFillDialog(
     CardSaveAndFillDialogCallback callback) {
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
 #if !BUILDFLAG(IS_ANDROID)
   if (!save_and_fill_dialog_controller_) {
     save_and_fill_dialog_controller_ =
@@ -1198,6 +1216,9 @@ void ChromePaymentsAutofillClient::ShowCreditCardUploadSaveAndFillDialog(
 
 void ChromePaymentsAutofillClient::ShowCreditCardSaveAndFillPendingDialog(
     CardSaveAndFillDialogCallback callback) {
+  if (!web_contents() || web_contents()->IsBeingDestroyed()) {
+    return;
+  }
 #if !BUILDFLAG(IS_ANDROID)
   if (!save_and_fill_dialog_controller_) {
     save_and_fill_dialog_controller_ =
@@ -1256,6 +1277,43 @@ BnplUiDelegate* ChromePaymentsAutofillClient::GetBnplUiDelegate() {
   return bnpl_ui_delegate_.get();
 }
 
+WalletReminderNoticeUiDelegate*
+ChromePaymentsAutofillClient::GetWalletReminderNoticeUiDelegate() {
+  if (!wallet_reminder_notice_ui_delegate_) {
+#if BUILDFLAG(IS_ANDROID)
+    wallet_reminder_notice_ui_delegate_ =
+        std::make_unique<WalletReminderNoticeUiDelegateAndroid>(&client_.get());
+#else
+    wallet_reminder_notice_ui_delegate_ =
+        std::make_unique<WalletReminderNoticeUiDelegateDesktop>(&client_.get());
+#endif
+  }
+  return wallet_reminder_notice_ui_delegate_.get();
+}
+
+WalletReminderNoticeManager*
+ChromePaymentsAutofillClient::GetWalletReminderNoticeManager() {
+  if (!wallet_reminder_notice_manager_) {
+    wallet_reminder_notice_manager_ =
+        std::make_unique<WalletReminderNoticeManager>(&client_.get());
+  }
+  return wallet_reminder_notice_manager_.get();
+}
+
+PaymentsChurnedUsersUiDelegate*
+ChromePaymentsAutofillClient::GetPaymentsChurnedUsersUiDelegate() {
+  if (!payments_churned_users_ui_delegate_) {
+#if BUILDFLAG(IS_ANDROID)
+    payments_churned_users_ui_delegate_ =
+        std::make_unique<PaymentsChurnedUsersUiDelegateAndroid>(&client_.get());
+#else
+    payments_churned_users_ui_delegate_ =
+        std::make_unique<PaymentsChurnedUsersUiDelegateDesktop>(&client_.get());
+#endif
+  }
+  return payments_churned_users_ui_delegate_.get();
+}
+
 #if !BUILDFLAG(IS_ANDROID)
 OmniboxAutofillDelegate*
 ChromePaymentsAutofillClient::GetOmniboxAutofillDelegate() {
@@ -1303,24 +1361,6 @@ void ChromePaymentsAutofillClient::HideOmniboxAutofillChip() {
 }
 
 #endif
-
-void ChromePaymentsAutofillClient::ShowPaymentsChurnedUsersUI(
-    base::OnceClosure accept_callback,
-    base::OnceClosure cancel_callback,
-    base::OnceClosure closed_callback) {
-#if !BUILDFLAG(IS_ANDROID)
-  tabs::TabInterface* tab_interface =
-      tabs::TabInterface::MaybeGetFromContents(web_contents());
-  if (!tab_interface) {
-    return;
-  }
-  if (PaymentsChurnedUsersBubbleController* controller =
-          PaymentsChurnedUsersBubbleController::From(*tab_interface)) {
-    controller->Show(std::move(accept_callback), std::move(cancel_callback),
-                     std::move(closed_callback));
-  }
-#endif
-}
 
 #if BUILDFLAG(IS_ANDROID)
 AutofillMessageController&
@@ -1384,18 +1424,6 @@ void ChromePaymentsAutofillClient::
 }
 #endif  // #if BUILDFLAG(IS_ANDROID)
 
-void ChromePaymentsAutofillClient::SetRiskDataForTesting(
-    const std::string& risk_data) {
-  risk_data_ = risk_data;
-}
-
-void ChromePaymentsAutofillClient::SetCachedRiskDataLoadedCallbackForTesting(
-    base::OnceCallback<void(const std::string&)>
-        cached_risk_data_loaded_callback_for_testing) {
-  cached_risk_data_loaded_callback_for_testing_ =
-      std::move(cached_risk_data_loaded_callback_for_testing);
-}
-
 std::u16string ChromePaymentsAutofillClient::GetAccountHolderName() const {
   if (!web_contents()) {
     return std::u16string();
@@ -1413,16 +1441,6 @@ std::u16string ChromePaymentsAutofillClient::GetAccountHolderName() const {
   AccountInfo primary_account_info = identity_manager->FindExtendedAccountInfo(
       identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin));
   return base::UTF8ToUTF16(primary_account_info.GetFullName().value_or(""));
-}
-
-void ChromePaymentsAutofillClient::OnRiskDataLoaded(
-    base::OnceCallback<void(const std::string&)> callback,
-    base::TimeTicks start_time,
-    const std::string& risk_data) {
-  autofill_metrics::LogRiskDataLoadingLatency(base::TimeTicks::Now() -
-                                              start_time);
-  risk_data_ = risk_data;
-  std::move(callback).Run(risk_data_);
 }
 
 }  // namespace autofill::payments

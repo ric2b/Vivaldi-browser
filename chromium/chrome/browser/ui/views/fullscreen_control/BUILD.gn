@@ -12,6 +12,7 @@ source_set("fullscreen_control") {
   public_deps = [
     "//base",
     "//components/fullscreen_control",
+    "//ui/base/unowned_user_data",
     "//ui/events",
   ]
 }
@@ -26,6 +27,7 @@ source_set("impl") {
     "//chrome/browser/ui/exclusive_access",
     "//chrome/browser/ui/fullscreen",
     "//chrome/browser/ui/views/exclusive_access",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//content/public/browser",
     "//ui/events",
     "//ui/views",

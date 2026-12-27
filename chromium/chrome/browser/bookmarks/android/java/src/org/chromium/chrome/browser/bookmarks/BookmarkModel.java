@@ -130,6 +130,18 @@ public class BookmarkModel extends BookmarkBridge {
      * is disabled.
      */
     public void deleteBookmarks(BookmarkId... bookmarks) {
+        deleteBookmarks(/* originator= */ null, bookmarks);
+    }
+
+    /**
+     * Deletes bookmarks.
+     *
+     * @param originator If non-null, only this observer is notified (preventing duplicate snackbars
+     *     across multi-window setups). If null, all registered observers are notified.
+     * @param bookmarks Bookmarks to delete.
+     */
+    public void deleteBookmarks(
+            @Nullable BookmarkDeleteObserver originator, BookmarkId... bookmarks) {
         assert bookmarks != null && bookmarks.length > 0;
         // Vivaldi - Reading list changes
         boolean isReadingListItem = false;
@@ -158,8 +170,13 @@ public class BookmarkModel extends BookmarkBridge {
         }
         endGroupingUndos();
 
-        for (BookmarkDeleteObserver observer : mDeleteObservers) {
-            observer.onDeleteBookmarks(titles.toArray(new String[titles.size()]), isUndoable);
+        String[] titlesArray = titles.toArray(new String[0]);
+        if (originator != null) {
+            originator.onDeleteBookmarks(titlesArray, isUndoable);
+        } else {
+            for (BookmarkDeleteObserver observer : mDeleteObservers) {
+                observer.onDeleteBookmarks(titlesArray, isUndoable);
+            }
         }
     }
 
@@ -204,9 +221,18 @@ public class BookmarkModel extends BookmarkBridge {
           Vivaldi: Vivaldi uses the Desktop folder aka the "Bookmark bar node" as
           the root shown in Bookmarks manager/panel
          */
-        //if (ChromeApplicationImpl.isVivaldi())
         if (BuildConfig.IS_VIVALDI)
             return getDesktopFolderId();
+
+        if (BookmarkUtils.isDesktopBookmarksLayoutEnabled()) {
+            BookmarkId desktopFolder =
+                    areAccountBookmarkFoldersActive()
+                            ? getAccountDesktopFolderId()
+                            : getDesktopFolderId();
+            if (desktopFolder != null && doesBookmarkExist(desktopFolder)) {
+                return desktopFolder;
+            }
+        }
         return getRootFolderId();
     }
 
@@ -291,7 +317,9 @@ public class BookmarkModel extends BookmarkBridge {
                 titles.add(bookmarkItem.getTitle());
                 if (bookmarkItem.getParentId().equals(trashFolderId)) {
                     if (THUMBNAILS_ENABLED) filesToDelete.add(bookmarkItem.getGUID());
-                    deleteBookmark(bookmarkId);
+                    // This should not happen here
+                    if (!isRemovedPartnerListNode(bookmarkId))
+                        deleteBookmark(bookmarkId);
                 } else
                     moveBookmark(bookmarkId, trashFolderId, appendIndex++);
             }

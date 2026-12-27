@@ -4,6 +4,7 @@
 
 import * as Common from '../../core/common/common.js';
 import * as i18n from '../../core/i18n/i18n.js';
+import * as Platform from '../../core/platform/platform.js';
 import * as Buttons from '../../ui/components/buttons/buttons.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import {html, nothing, render} from '../../ui/lit/lit.js';
@@ -16,27 +17,27 @@ import type {ProfilesPanel} from './ProfilesPanel.js';
 
 const UIStrings = {
   /**
-   * @description Text in Profile Launcher View of a profiler tool
+   * @description Header above the JavaScript VM instance selector in the Memory panel launcher.
    */
   selectJavascriptVmInstance: 'Select JavaScript VM instance',
   /**
-   * @description Text to load something
+   * @description Text to load something.
    */
   load: 'Load profile',
   /**
-   * @description Control button text content in Profile Launcher View of a profiler tool
+   * @description Primary button text to take an instant heap snapshot in the Memory panel.
    */
   takeSnapshot: 'Take snapshot',
   /**
-   * @description Text of an item that stops the running task
+   * @description Text of an item that stops the running task.
    */
   stop: 'Stop',
   /**
-   * @description Control button text content in Profile Launcher View of a profiler tool
+   * @description Primary button text to start recording a continuous profile in the Memory panel.
    */
   start: 'Start',
   /**
-   * @description Profile type header element text content in Profile Launcher View of a profiler tool
+   * @description Header for the profile type selection group in the Memory panel launcher.
    */
   selectProfilingType: 'Select profiling type',
 } as const;
@@ -73,7 +74,7 @@ export type View = (input: ViewInput, output: ViewOutput, target: HTMLElement) =
 export const DEFAULT_VIEW: View = (input, output, target) => {
   render(html`
     <style>${profileLauncherViewStyles}</style>
-    <div class="profile-launcher-view-content vbox">
+    <div class="profile-launcher-view-content vbox" jslog=${VisualLogging.section('profiler.launcher')}>
       <div class="vbox">
         <h1>${input.headerText}</h1>
         <form role="radiogroup" aria-label=${input.headerText}>
@@ -81,21 +82,23 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
             const radioId = `profile-type-${entry.profileType.id}`;
             const customContent = entry.customContent;
             return html`
-              <input id=${radioId} type="radio" name="profile-type"
-                  .checked=${entry.selected}
-                  ?disabled=${input.isProfiling}
-                  @change=${() => input.onProfileTypeChange(entry.profileType)}
-                  jslog=${VisualLogging.toggle().track({change: true}).context('profiler.profile-type')}
-                />
-              <label for=${radioId}>${entry.profileType.name}</label>
-              <p>${entry.profileType.description}</p>
-              ${customContent ? html`
-                <p>
-                  <span role="group" aria-labelledby=${radioId}>
-                    ${customContent}
-                  </span>
-                </p>
-              ` : nothing}
+              <div class="profile-type-option" jslog=${VisualLogging.item(Platform.StringUtilities.toKebabCase(entry.profileType.id))}>
+                <input id=${radioId} type="radio" name="profile-type"
+                    .checked=${entry.selected}
+                    ?disabled=${input.isProfiling}
+                    @change=${() => input.onProfileTypeChange(entry.profileType)}
+                    jslog=${VisualLogging.toggle().track({change: true}).context('profiler.profile-type')}
+                  />
+                <label for=${radioId}>${entry.profileType.name}</label>
+                <p>${entry.profileType.description}</p>
+                ${customContent ? html`
+                  <p>
+                    <span role="group" aria-labelledby=${radioId}>
+                      ${customContent}
+                    </span>
+                  </p>
+                ` : nothing}
+              </div>
             `;
           })}
         </form>
@@ -130,8 +133,12 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
 };
 // clang-format on
 
-export class ProfileLauncherView extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Widget.VBox>(
-    UI.Widget.VBox) {
+const ProfileLauncherViewBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.VBox> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.VBox,
+    );
+
+export class ProfileLauncherView extends ProfileLauncherViewBase {
   readonly panel: ProfilesPanel;
   readonly selectedProfileTypeSetting: Common.Settings.Setting<string>;
   readonly #view: View;

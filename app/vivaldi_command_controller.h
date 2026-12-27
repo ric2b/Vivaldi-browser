@@ -4,7 +4,7 @@
 #define APP_VIVALDI_COMMAND_CONTROLLER_H_
 
 class CommandUpdater;
-class Browser;
+class BrowserWindowInterface;
 
 namespace vivaldi {
 enum VivaldiScrollType {
@@ -19,7 +19,7 @@ bool GetIsEnabled(int action, bool hasWindow, bool* enabled);
 bool GetIsSupportedInSettings(int action);
 void SetVivaldiScrollType(int scrollType);
 void UpdateCommandsForVivaldi(CommandUpdater*);
-bool ExecuteVivaldiCommands(Browser* browser, int id);
+bool ExecuteVivaldiCommands(BrowserWindowInterface* browser, int id);
 }  // namespace vivaldi
 
 #endif  // APP_VIVALDI_COMMAND_CONTROLLER_H_

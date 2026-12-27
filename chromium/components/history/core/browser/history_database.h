@@ -15,6 +15,8 @@
 #include "build/build_config.h"
 #include "components/history/core/browser/download_database.h"
 #include "components/history/core/browser/history_types.h"
+#include "components/history/core/browser/journeys/journeys_database.h"
+#include "components/history/core/browser/journeys/journeys_sync_metadata_database.h"
 #include "components/history/core/browser/sync/history_sync_metadata_database.h"
 #include "components/history/core/browser/url_database.h"
 #include "components/history/core/browser/visit_annotations_database.h"
@@ -53,7 +55,8 @@ class HistoryDatabase : public DownloadDatabase,
                         public VisitAnnotationsDatabase,
                         public VisitedLinkDatabase,
                         public VisitSegmentDatabase,
-                        public VivaldiHistoryDatabase {
+                        public VivaldiHistoryDatabase,
+                        public journeys::JourneysDatabase {
  public:
   // Reasons for initialization to fail. These are logged to UMA. It corresponds
   // to the HistoryInitStep enum in enums.xml.
@@ -89,8 +92,7 @@ class HistoryDatabase : public DownloadDatabase,
   void reset_error_callback() { db_.reset_error_callback(); }
 
   // Must call this function to complete initialization. Will return
-  // sql::INIT_OK on success. Otherwise, no other function should be called. You
-  // may want to call BeginExclusiveMode after this when you are ready.
+  // sql::INIT_OK on success. Otherwise, no other function should be called.
   sql::InitStatus Init(const base::FilePath& history_name);
 
   // Computes and records various metrics for the database. Should only be
@@ -114,13 +116,6 @@ class HistoryDatabase : public DownloadDatabase,
                                 base::Time end_time,
                                 VisitQuery404sPolicy policy_for_404_visits);
 
-  // Call to set the mode on the database to exclusive. The default locking mode
-  // is "normal" but we want to run in exclusive mode for slightly better
-  // performance since we know nobody else is using the database. This is
-  // separate from Init() since the in-memory database attaches to slurp the
-  // data out, and this can't happen in exclusive mode.
-  void BeginExclusiveMode();
-
   // Returns the current version that we will generate history databases with.
   static int GetCurrentVersion();
 
@@ -138,9 +133,8 @@ class HistoryDatabase : public DownloadDatabase,
   // this, NOT any `HistoryDBTask`, which has a non-owning pointer to this.
   std::unique_ptr<sql::Transaction> CreateTransaction();
 
-  // We DO NOT support transaction nesting. It's considered a "misfeature", and
-  // so the return value of this should always be 0 or 1 during runtime.
-  int transaction_nesting() const { return db_.transaction_nesting(); }
+  // Returns true if at least one `Transaction` is active on the database.
+  bool HasActiveTransactions() const { return db_.HasActiveTransactions(); }
 
   // Drops all tables except the URL, and download tables, and recreates them
   // from scratch. This is done to rapidly clean up stuff when deleting all
@@ -260,13 +254,17 @@ class HistoryDatabase : public DownloadDatabase,
   // Returns the sub-database used for storing Sync metadata for History.
   HistorySyncMetadataDatabase* GetHistoryMetadataDB();
 
+  // Returns the sub-database used for storing Sync metadata for Journeys.
+  journeys::JourneysSyncMetadataDatabase* GetJourneysMetadataDB();
+
   sql::Database& GetDBForTesting();
 
  private:
   friend class ::InMemoryURLIndexTest;
 
-  // Overridden from URLDatabase, DownloadDatabase, VisitDatabase, and
-  // VisitSegmentDatabase.
+  // Overridden from URLDatabase, DownloadDatabase, VisitDatabase,
+  // VisitAnnotationsDatabase, VisitedLinkDatabase, VisitSegmentDatabase, and
+  // JourneysDatabase.
   sql::Database& GetDB() override;
 
   // Migration -----------------------------------------------------------------
@@ -298,7 +296,8 @@ class HistoryDatabase : public DownloadDatabase,
   bool DropAndroidUrlsTable();
 #endif
 
-  // ---------------------------------------------------------------------------
+  // Reports metrics related to clusters.
+  void ReportClusterDatabaseMetrics();
 
   sql::Database db_;
   sql::MetaTable meta_table_;
@@ -306,8 +305,9 @@ class HistoryDatabase : public DownloadDatabase,
   // Most of the sub-DBs (URLDatabase etc.) are integrated into HistoryDatabase
   // via inheritance. However, that can lead to "diamond inheritance" issues
   // when multiple of these base classes define the same methods. Therefore the
-  // Sync metadata DB is integrated via composition instead.
+  // Sync metadata DBs are integrated via composition instead.
   HistorySyncMetadataDatabase history_metadata_db_;
+  journeys::JourneysSyncMetadataDatabase journeys_metadata_db_;
 
   base::Time cached_early_expiration_threshold_;
 };

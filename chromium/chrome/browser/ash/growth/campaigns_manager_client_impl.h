@@ -60,7 +60,6 @@ class CampaignsManagerClientImpl : public growth::CampaignsManagerClient,
   void AddOnTrackerInitializedCallback(
       growth::OnTrackerInitializedCallback callback) override;
   bool IsDeviceInDemoMode() const override;
-  bool IsCloudGamingDevice() const override;
   bool IsFeatureAwareDevice() const override;
   bool IsAppIconOnShelf(const std::string& app_id) const override;
   const std::string& GetApplicationLocale() const override;
@@ -80,7 +79,6 @@ class CampaignsManagerClientImpl : public growth::CampaignsManagerClient,
                    bool trigger_campaigns) override;
   bool WouldTriggerHelpUI(
       const std::map<std::string, std::string>& params) override;
-  signin::IdentityManager* GetIdentityManager() const override;
 
   // UiActionPerformer::Observer:
   void OnReadyToLogImpression(int campaign_id,

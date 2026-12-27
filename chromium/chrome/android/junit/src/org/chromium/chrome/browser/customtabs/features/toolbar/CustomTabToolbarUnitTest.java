@@ -11,13 +11,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import android.app.Activity;
@@ -28,6 +25,8 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.TextView;
+
+import androidx.core.widget.ImageViewCompat;
 
 import org.junit.After;
 import org.junit.Before;
@@ -47,20 +46,20 @@ import org.chromium.base.Callback;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
+import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
-import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.cc.input.BrowserControlsState;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.browser_controls.BrowserStateBrowserControlsVisibilityDelegate;
 import org.chromium.chrome.browser.customtabs.features.minimizedcustomtab.MinimizedFeatureUtils;
 import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbar.CustomTabLocationBar;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.omnibox.UrlBarData;
 import org.chromium.chrome.browser.omnibox.status.PageInfoIphController;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
 import org.chromium.chrome.browser.theme.ThemeColorProvider;
+import org.chromium.chrome.browser.theme.ThemeUtils;
 import org.chromium.chrome.browser.toolbar.LocationBarModel;
 import org.chromium.chrome.browser.toolbar.ToolbarDataProvider;
 import org.chromium.chrome.browser.toolbar.ToolbarProgressBar;
@@ -70,7 +69,10 @@ import org.chromium.chrome.browser.toolbar.top.CaptureReadinessResult;
 import org.chromium.chrome.browser.toolbar.top.NavigationPopup.HistoryDelegate;
 import org.chromium.chrome.browser.toolbar.top.ToggleTabStackButtonCoordinator;
 import org.chromium.chrome.browser.toolbar.top.ToolbarSnapshotDifference;
+import org.chromium.chrome.browser.ui.searchactivityutils.SearchActivityClient;
+import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.chrome.browser.user_education.UserEducationHelper;
+import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.security_state.ConnectionSecurityLevel;
 import org.chromium.content_public.common.ContentUrlConstants;
@@ -81,13 +83,10 @@ import org.chromium.url.JUnitTestGURLs;
 
 import java.lang.ref.WeakReference;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 /** Tests AMP url handling in the CustomTab Toolbar. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(
-        manifest = Config.NONE,
-        shadows = {ShadowLooper.class})
+@Config(shadows = {ShadowLooper.class})
 public class CustomTabToolbarUnitTest {
     private static final GURL TEST_URL = JUnitTestGURLs.INITIAL_URL;
     private static final GURL AMP_URL =
@@ -105,7 +104,6 @@ public class CustomTabToolbarUnitTest {
     @Mock MenuButtonCoordinator mMenuButtonCoordinator;
     @Mock private ToggleTabStackButtonCoordinator mTabSwitcherButtonCoordinator;
     @Mock HistoryDelegate mHistoryDelegate;
-    @Mock BooleanSupplier mPartnerHomepageEnabledSupplier;
     @Mock UserEducationHelper mUserEducationHelper;
     @Mock Tracker mTracker;
     @Mock Tab mTab;
@@ -115,6 +113,7 @@ public class CustomTabToolbarUnitTest {
     private @Mock PageInfoIphController mPageInfoIphController;
     @Mock private ThemeColorProvider mThemeColorProvider;
     @Mock private IncognitoStateProvider mIncognitoStateProvider;
+    @Mock private SearchActivityClient mSearchActivityClient;
 
     private BrowserStateBrowserControlsVisibilityDelegate mControlsVisibleDelegate;
     private Activity mActivity;
@@ -122,7 +121,6 @@ public class CustomTabToolbarUnitTest {
     private CustomTabLocationBar mLocationBar;
     private TextView mTitleBar;
     private TextView mUrlBar;
-    private ImageButton mSecurityButton;
     private ImageButton mSecurityIcon;
     private ToolbarProgressBar mToolbarProgressBar;
 
@@ -178,15 +176,14 @@ public class CustomTabToolbarUnitTest {
                         mToolbar.createLocationBar(
                                 mLocationBarModel,
                                 mActionModeCallback,
-                                () -> null,
-                                () -> null,
+                                SupplierUtils.ofNull(),
+                                SupplierUtils.ofNull(),
                                 mControlsVisibleDelegate,
                                 null);
         mUrlBar = mToolbar.findViewById(R.id.url_bar);
         mTitleBar = mToolbar.findViewById(R.id.title_bar);
         mLocationBar.setAnimDelegateForTesting(mAnimationDelegate);
         mLocationBar.setIphControllerForTesting(mPageInfoIphController);
-        mSecurityButton = mToolbar.findViewById(R.id.security_button);
         mSecurityIcon = mToolbar.findViewById(R.id.security_icon);
     }
 
@@ -221,40 +218,17 @@ public class CustomTabToolbarUnitTest {
         verify(mLocationBarModel).notifySecurityStateChanged();
         verifyBrowserControlVisibleForRequiredDuration();
         // URL bar truncates trailing /.
-        assertUrlBarShowingText(TEST_URL.getSpec().replaceAll("/$", ""));
+        assertUrlBarShowingText(UrlUtilities.stripTrailingSlash(TEST_URL.getSpec()));
     }
 
     @Test
-    public void testToolbarBrandingDelegateImpl_EmptyToBranding() {
-        if (ChromeFeatureList.sCctNestedSecurityIcon.isEnabled()) return;
-
-        assertUrlAndTitleVisible(/* titleVisible= */ false, /* urlVisible= */ true);
+    public void testOmniboxUrlBarVisibility() {
         mLocationBar.showEmptyLocationBar();
-        assertUrlAndTitleVisible(/* titleVisible= */ false, /* urlVisible= */ false);
-
-        // Attempt to update title and URL, should noop since location bar is still in empty state.
-        mLocationBar.setShowTitle(true);
-        mLocationBar.setUrlBarHidden(false);
-        verify(mLocationBarModel, never()).notifySecurityStateChanged();
-
-        mLocationBar.showBrandingLocationBar();
-        assertUrlAndTitleVisible(/* titleVisible= */ false, /* urlVisible= */ true);
-        verify(mAnimationDelegate).updateSecurityButton(anyInt());
-        assertBrandingTextShowingOnUrlBar();
-
-        // Attempt to update title and URL to show Title only - should be ignored during branding.
-        reset(mLocationBarModel);
-        setUpForUrl(TEST_URL);
-        mLocationBar.setShowTitle(true);
-        mLocationBar.setUrlBarHidden(true);
-        verifyNoMoreInteractions(mLocationBarModel);
-
-        // After getting back to regular toolbar, title should become visible now.
+        CustomTabToolbar.OmniboxParams params =
+                new CustomTabToolbar.OmniboxParams(mSearchActivityClient, null);
+        mLocationBar.setOmniboxParams(params);
         mLocationBar.showRegularToolbar();
-        assertUrlAndTitleVisible(/* titleVisible= */ true, /* urlVisible= */ false);
-        verify(mLocationBarModel, atLeastOnce()).notifyTitleChanged();
-        verify(mLocationBarModel, atLeastOnce()).notifySecurityStateChanged();
-        verifyBrowserControlVisibleForRequiredDuration();
+        assertUrlAndTitleVisible(/* titleVisible= */ false, /* urlVisible= */ true);
     }
 
     @Test
@@ -369,14 +343,11 @@ public class CustomTabToolbarUnitTest {
     }
 
     @Test
-    @EnableFeatures({ChromeFeatureList.CCT_NESTED_SECURITY_ICON})
-    public void testSecurityIconVisibility_nestedIcon() {
-        assertEquals(View.GONE, mSecurityButton.getVisibility());
-        assertEquals(View.INVISIBLE, mSecurityIcon.getVisibility());
+    public void testSecurityIconVisibility() {
+        assertEquals(View.GONE, mSecurityIcon.getVisibility());
     }
 
     @Test
-    @EnableFeatures({ChromeFeatureList.CCT_NESTED_SECURITY_ICON})
     public void testSecurityIconHidden() {
         when(mLocationBarModel.getSecurityIconResource(anyBoolean()))
                 .thenReturn(R.drawable.omnibox_https_valid_page_info);
@@ -388,7 +359,6 @@ public class CustomTabToolbarUnitTest {
     }
 
     @Test
-    @EnableFeatures({ChromeFeatureList.CCT_NESTED_SECURITY_ICON})
     public void testSecurityIconShown() {
         when(mLocationBarModel.getSecurityIconResource(anyBoolean()))
                 .thenReturn(R.drawable.omnibox_not_secure_warning);
@@ -421,6 +391,22 @@ public class CustomTabToolbarUnitTest {
         assertEquals(View.VISIBLE, incognitoImageView.getVisibility());
     }
 
+    @Test
+    public void testOnTintChanged_NotifiesColorSchemeChanged() {
+        var observer = Mockito.mock(CustomTabToolbar.OnColorSchemeChangedObserver.class);
+        mToolbar.setOnColorSchemeChangedObserver(observer);
+
+        int initialColor = mToolbar.getBackground().getColor();
+        var tint =
+                ThemeUtils.getThemedToolbarIconTint(
+                        mActivity, BrandedColorScheme.LIGHT_BRANDED_THEME);
+        mToolbar.onTintChanged(tint, tint, BrandedColorScheme.LIGHT_BRANDED_THEME);
+
+        assertEquals(BrandedColorScheme.LIGHT_BRANDED_THEME, mToolbar.getBrandedColorScheme());
+        assertEquals(tint, ImageViewCompat.getImageTintList(mSecurityIcon));
+        verify(observer).onColorSchemeChanged(initialColor, BrandedColorScheme.LIGHT_BRANDED_THEME);
+    }
+
     private void assertUrlAndTitleVisible(boolean titleVisible, boolean urlVisible) {
         int expectedTitleVisibility = titleVisible ? View.VISIBLE : View.GONE;
         int expectedUrlVisibility = urlVisible ? View.VISIBLE : View.GONE;
@@ -433,10 +419,6 @@ public class CustomTabToolbarUnitTest {
     private void assertUrlBarShowingText(String expectedString) {
         assertEquals("URL bar is not visible.", View.VISIBLE, mUrlBar.getVisibility());
         assertEquals("URL bar text does not match.", expectedString, mUrlBar.getText().toString());
-    }
-
-    private void assertBrandingTextShowingOnUrlBar() {
-        assertUrlBarShowingText(mActivity.getResources().getString(R.string.twa_running_in_chrome));
     }
 
     private void verifyBrowserControlVisibleForRequiredDuration() {

@@ -60,7 +60,7 @@ class PersistentNotesEntity : public LoopbackServerEntity {
   std::string GetParentId() const override;
   void SerializeAsProto(sync_pb::SyncEntity* proto) const override;
   bool IsDeleted() const override;
-  bool IsFolder() const override;
+  bool IsFolder() const;
   sync_pb::LoopbackServerEntity_Type GetLoopbackServerEntityType()
       const override;
 

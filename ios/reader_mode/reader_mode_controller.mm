@@ -8,12 +8,14 @@
 #import "base/strings/sys_string_conversions.h"
 #import "components/prefs/pref_service.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
+#import "ios/components/security_interstitials/ios_blocking_page_tab_helper.h"
 #import "ios/reader_mode/vivaldi_reader_mode_java_script_feature.h"
 #import "ios/ui/helpers/vivaldi_global_helpers.h"
 #import "ios/ui/settings/appearance/vivaldi_appearance_settings_prefs_helper.h"
 #import "ios/ui/settings/reader_mode/vivaldi_reader_mode_animator.h"
 #import "ios/ui/settings/reader_mode/vivaldi_reader_mode_floating_ui.h"
 #import "ios/ui/settings/reader_mode/vivaldi_reader_mode_prefs.h"
+#import "ios/web/public/js_messaging/web_frame.h"
 #import "ios/web/public/web_state.h"
 #import "prefs/ios/vivaldi_ios_pref_names.h"
 
@@ -125,6 +127,7 @@ ReaderModeController::ReaderModeController(web::WebState* web_state)
   // Register this controller in the registry
   auto& registry = *GetControllerRegistry();
   registry[web_state] = this;
+  frames_observation_.Observe(web_state_->GetPageWorldWebFramesManager());
 }
 
 ReaderModeController::~ReaderModeController() {
@@ -167,10 +170,16 @@ void ReaderModeController::RemoveObserver(
 }
 
 void ReaderModeController::CheckReaderModeAvailability() {
-  // Don't check if reader mode is disabled in settings
-  if (!IsReaderModeEnabledInSettings()) {
-    is_reader_mode_available_ = false;
-    NotifyAvailabilityObservers(false);
+  availability_check_pending_ = false;
+  if (!CanUseReaderMode()) {
+    ResetReaderModeState();
+    return;
+  }
+
+  // PageLoaded can arrive before a cached page's main frame re-registers.
+  // Wait for the frame instead of treating its absence as a negative result.
+  if (!web_state_->GetPageWorldWebFramesManager()->GetMainWebFrame()) {
+    availability_check_pending_ = true;
     return;
   }
 
@@ -179,6 +188,16 @@ void ReaderModeController::CheckReaderModeAvailability() {
 }
 
 void ReaderModeController::CheckReaderModeEnabledState() {
+  enabled_state_check_pending_ = false;
+  if (!CanUseReaderMode()) {
+    ResetReaderModeState();
+    return;
+  }
+  if (!web_state_->GetPageWorldWebFramesManager()->GetMainWebFrame()) {
+    enabled_state_check_pending_ = true;
+    return;
+  }
+
   VivaldiReaderModeJavaScriptFeature::GetInstance()
       ->CheckReaderModeEnabledState(web_state_);
 }
@@ -197,7 +216,8 @@ bool ReaderModeController::ToggleReaderMode() {
 }
 
 void ReaderModeController::ApplyReaderMode() {
-  if (!IsReaderModeEnabledInSettings() || !web_state_) {
+  if (!CanUseReaderMode()) {
+    ResetReaderModeState();
     return;
   }
 
@@ -216,6 +236,10 @@ void ReaderModeController::ApplyReaderMode() {
                                        return;
                                      ReaderModeController* controller =
                                          weak_ptr.get();
+                                     if (!controller->CanUseReaderMode()) {
+                                       controller->ResetReaderModeState();
+                                       return;
+                                     }
                                      VivaldiReaderModeJavaScriptFeature::
                                          GetInstance()
                                              ->ApplyReaderMode(
@@ -277,6 +301,11 @@ void ReaderModeController::OnReaderModeAvailabilityResultInternal(
     web::WebState* web_state,
     bool available) {
   DCHECK_EQ(web_state_, web_state);
+  // A result from the previous page may arrive after a warning is displayed.
+  if (!CanUseReaderMode()) {
+    ResetReaderModeState();
+    return;
+  }
   is_reader_mode_available_ = available;
   NotifyAvailabilityObservers(available);
 }
@@ -287,6 +316,10 @@ void ReaderModeController::OnReaderModeEnabledStateResultInternal(
   // This method is called by the observer bridge to
   // route callbacks to this controller
   DCHECK_EQ(web_state_, web_state);
+  if (!CanUseReaderMode()) {
+    ResetReaderModeState();
+    return;
+  }
   is_reader_mode_enabled_ = enabled;
   CreateFloatingUI();
   NotifyEnabledStateObservers(enabled);
@@ -298,6 +331,9 @@ void ReaderModeController::WebStateDestroyed(web::WebState* web_state) {
   // Remove from registry before nulling web_state_
   auto& registry = *GetControllerRegistry();
   registry.erase(web_state_);
+  frames_observation_.Reset();
+  availability_check_pending_ = false;
+  enabled_state_check_pending_ = false;
   web_state_->RemoveObserver(this);
   web_state_ = nullptr;
   // Release UI state if any;
@@ -307,27 +343,74 @@ void ReaderModeController::WebStateDestroyed(web::WebState* web_state) {
 void ReaderModeController::PageLoaded(
     web::WebState* web_state,
     web::PageLoadCompletionStatus load_completion_status) {
-  if (load_completion_status == web::PageLoadCompletionStatus::SUCCESS) {
-    // Reset reader mode states when a new page loads
-    is_reader_mode_available_ = false;
-    is_reader_mode_enabled_ = false;
-    // Check both availability and enabled state for the new page
+  DCHECK_EQ(web_state_, web_state);
+  availability_check_pending_ = false;
+  enabled_state_check_pending_ = false;
+  if (!CanUseReaderMode()) {
+    ResetReaderModeState();
+    return;
+  }
+  if (load_completion_status != web::PageLoadCompletionStatus::SUCCESS) {
+    return;
+  }
+  ResetReaderModeState();
+  // Check both availability and enabled state for the new page.
+  CheckReaderModeAvailability();
+  CheckReaderModeEnabledState();
+  CreateFloatingUI();
+}
+
+void ReaderModeController::DidChangeVisibleSecurityState(
+    web::WebState* web_state) {
+  DCHECK_EQ(web_state_, web_state);
+  // Chromium sends this after updating the current interstitial in its helper.
+  if (!CanUseReaderMode()) {
+    ResetReaderModeState();
+  }
+}
+
+#pragma mark - web::WebFramesManager::Observer
+
+void ReaderModeController::WebFrameBecameAvailable(
+    web::WebFramesManager* web_frames_manager,
+    web::WebFrame* web_frame) {
+  if (!web_frame->IsMainFrame()) {
+    return;
+  }
+  if (availability_check_pending_) {
     CheckReaderModeAvailability();
+  }
+  if (enabled_state_check_pending_) {
     CheckReaderModeEnabledState();
-    CreateFloatingUI();
   }
 }
 
 #pragma mark - Private
 
-bool ReaderModeController::IsReaderModeEnabledInSettings() const {
+bool ReaderModeController::CanUseReaderMode() const {
   if (!web_state_) {
+    return false;
+  }
+  auto* blocking_page_helper =
+      security_interstitials::IOSBlockingPageTabHelper::FromWebState(
+          web_state_);
+  if (blocking_page_helper && blocking_page_helper->GetCurrentBlockingPage()) {
     return false;
   }
   ProfileIOS* profile =
       ProfileIOS::FromBrowserState(web_state_->GetBrowserState());
   return profile->GetPrefs()->GetBoolean(
       vivaldiprefs::kVivaldiReaderModeEnabled);
+}
+
+void ReaderModeController::ResetReaderModeState() {
+  availability_check_pending_ = false;
+  enabled_state_check_pending_ = false;
+  is_reader_mode_available_ = false;
+  is_reader_mode_enabled_ = false;
+  RemoveFloatingUI();
+  NotifyAvailabilityObservers(false);
+  NotifyEnabledStateObservers(false);
 }
 
 void ReaderModeController::NotifyAvailabilityObservers(bool available) {

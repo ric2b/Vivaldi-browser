@@ -18,6 +18,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/default_clock.h"
 #include "base/time/time.h"
@@ -120,7 +121,8 @@ BrowsingHistoryService::HistoryEntry::HistoryEntry(
     int visit_count,
     int typed_count,
     bool is_actor_visit,
-    std::optional<std::string> app_id)
+    std::optional<std::string> app_id,
+    history::VisitID visit_id)
     : entry_type(entry_type),
       url(url),
       title(title),
@@ -135,6 +137,9 @@ BrowsingHistoryService::HistoryEntry::HistoryEntry(
       is_actor_visit(is_actor_visit),
       app_id(app_id) {
   all_timestamps[url].insert(time);
+  if (visit_id != history::kInvalidVisitID) {
+    all_visit_ids.push_back(visit_id);
+  }
 }
 
 BrowsingHistoryService::HistoryEntry::HistoryEntry()
@@ -321,8 +326,14 @@ void BrowsingHistoryService::QueryHistoryInternal(
       // If no remote results were needed, ShouldQueryRemote() should have
       // returned false and control flow wouldn't reach here.
       CHECK(options.max_count > 0);
+      // TODO(b:549736398): Update this to support remote history matching using
+      // both hostname_suffix and text_query at the same time.
+      const std::u16string remote_query =
+          !state->search_text.empty()
+              ? state->search_text
+              : base::UTF8ToUTF16(state->original_options.hostname_suffix);
       web_history_request_ = web_history->QueryHistory(
-          state->search_text, options,
+          remote_query, options,
           base::BindOnce(&BrowsingHistoryService::WebHistoryQueryComplete,
                          weak_factory_.GetWeakPtr(), state, clock_->Now()),
           partial_traffic_annotation);
@@ -411,16 +422,15 @@ void BrowsingHistoryService::RemoveVisits(
     sync_pb::HistoryDeleteDirectiveSpecifics delete_directive;
     sync_pb::GlobalIdDirective* global_id_directive =
         delete_directive.mutable_global_id_directive();
-    ExpireHistoryArgs* expire_args = nullptr;
 
+    ExpireHistoryArgs expire_args;
     for (const auto& [url, timestamps] : entry.all_timestamps) {
-      // Add every timestamp for every similar or duplicated visit.
+      expire_args.urls.insert(url);
+
+      // Include every timestamp for every similar or duplicated visit.
       for (base::Time timestamp : timestamps) {
-        if (!expire_args) {
-          expire_list.resize(expire_list.size() + 1);
-          expire_args = &expire_list.back();
-          expire_args->SetTimeRangeForOneDay(timestamp);
-          expire_args->urls.insert(url);
+        if (expire_args.begin_time.is_null()) {
+          expire_args.SetTimeRangeForOneDay(timestamp);
         }
 
         // The local visit time is treated as a global ID for the visit.
@@ -431,21 +441,23 @@ void BrowsingHistoryService::RemoveVisits(
 
     // Set the start and end time in microseconds since the Unix epoch.
     global_id_directive->set_start_time_usec(
-        (expire_args->begin_time - base::Time::UnixEpoch()).InMicroseconds());
+        (expire_args.begin_time - base::Time::UnixEpoch()).InMicroseconds());
 
     // Delete directives shouldn't have an end time in the future.
-    base::Time end_time = std::min(expire_args->end_time, now);
+    base::Time end_time = std::min(expire_args.end_time, now);
 
     // -1 because end time in delete directives is inclusive.
     global_id_directive->set_end_time_usec(
         (end_time - base::Time::UnixEpoch()).InMicroseconds() - 1);
 
-    expire_args->restrict_app_id = entry.app_id;
+    expire_args.restrict_app_id = entry.app_id;
 
     // TODO(dubroy): Figure out the proper way to handle an error here.
     if (web_history && local_history_) {
       local_history_->ProcessLocalDeleteDirective(delete_directive);
     }
+
+    expire_list.push_back(std::move(expire_args));
   }
 
   if (local_history_) {
@@ -640,12 +652,13 @@ void BrowsingHistoryService::MergeDuplicateResults(
     GroupingKey key{.url = entry.url, .app_id = entry.app_id};
 
     // Keep this visit if it's the first visit to this URL on the current day.
-    if (current_day_entries.count(key) == 0) {
+    auto [it, inserted] = current_day_entries.try_emplace(key, nullptr);
+    if (inserted) {
       deduped.push_back(std::move(entry));
-      current_day_entries[key] = &deduped.back();
+      it->second = &deduped.back();
     } else {
       // Keep track of the timestamps of all visits to the URL on the same day.
-      HistoryEntry* matching_entry = current_day_entries[key];
+      HistoryEntry* matching_entry = it->second;
       // Since this de-duplication logic will only be performed if the grouping
       // is disabled, the entries will only have timestamps for the same URL.
       CHECK_EQ(1u, entry.all_timestamps.size());
@@ -653,6 +666,9 @@ void BrowsingHistoryService::MergeDuplicateResults(
       matching_entry->all_timestamps[entry.url].insert(
           entry.all_timestamps[entry.url].begin(),
           entry.all_timestamps[entry.url].end());
+      matching_entry->all_visit_ids.insert(matching_entry->all_visit_ids.end(),
+                                           entry.all_visit_ids.begin(),
+                                           entry.all_visit_ids.end());
 
       if (matching_entry->entry_type != entry.entry_type) {
         matching_entry->entry_type = HistoryEntry::COMBINED_ENTRY;
@@ -736,11 +752,12 @@ BrowsingHistoryService::GroupSimilarVisits(QueryHistoryState* state) {
                     .app_id = entry.app_id};
 
     // Keep this visit if it's the first visit of it's kind on the current day.
-    if (current_day_entries.find(key) == current_day_entries.end()) {
+    auto [it, inserted] = current_day_entries.try_emplace(key, nullptr);
+    if (inserted) {
       grouped.push_back(std::move(entry));
-      current_day_entries[key] = &grouped.back();
+      it->second = &grouped.back();
     } else {
-      HistoryEntry* matching_entry = current_day_entries[key];
+      HistoryEntry* matching_entry = it->second;
 
       // Merge all timestamps from the current entry into the matching entry.
       // This ensures all visits for similar URLs on the same day are tracked.
@@ -748,6 +765,9 @@ BrowsingHistoryService::GroupSimilarVisits(QueryHistoryState* state) {
         matching_entry->all_timestamps[url].insert(timestamps.begin(),
                                                    timestamps.end());
       }
+      matching_entry->all_visit_ids.insert(matching_entry->all_visit_ids.end(),
+                                           entry.all_visit_ids.begin(),
+                                           entry.all_visit_ids.end());
 
       if (matching_entry->entry_type != entry.entry_type) {
         matching_entry->entry_type = HistoryEntry::COMBINED_ENTRY;
@@ -783,7 +803,7 @@ void BrowsingHistoryService::QueryComplete(
         HistoryEntry::LOCAL_ENTRY, page.url(), page.title(), page.visit_time(),
         std::string(), !state->search_text.empty(), page.snippet().text(),
         page.blocked_visit(), GURL(), page.visit_count(), page.typed_count(),
-        page.has_actor_source(), page.app_id());
+        page.has_actor_source(), page.app_id(), page.visit_id());
   }
 
   state->local_status =
@@ -827,11 +847,8 @@ void BrowsingHistoryService::ReturnResultsToDriver(
     scoped_refptr<QueryHistoryState> state) {
   std::vector<HistoryEntry> results;
   bool has_remote_results = !state->remote_results.empty();
-  bool group_visits = false;
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-  group_visits =
+  bool group_visits =
       base::FeatureList::IsEnabled(kBrowsingHistorySimilarVisitsGrouping);
-#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
   if (group_visits) {
     results = GroupSimilarVisits(state.get());
@@ -961,13 +978,21 @@ void BrowsingHistoryService::WebHistoryQueryComplete(
 
     state->remote_results.reserve(state->remote_results.size() +
                                   query_history_result->visits.size());
-    std::string host_name_utf8 = base::UTF16ToUTF8(state->search_text);
+    const bool improved_suffix_matching = base::FeatureList::IsEnabled(
+        kBrowsingHistoryImprovedHostnameSuffixMatching);
+    std::string hostname_suffix = state->original_options.hostname_suffix;
+    if (improved_suffix_matching) {
+      hostname_suffix = base::ToLowerASCII(hostname_suffix);
+    }
     for (const WebHistoryService::QueryHistoryResult::Visit& visit :
          query_history_result->visits) {
-      if (state->original_options.host_only) {
+      if (!hostname_suffix.empty()) {
         // Do post filtering to skip entries that do not have the correct
         // hostname.
-        if (visit.url.GetHost() != host_name_utf8) {
+        const bool matches_host =
+            improved_suffix_matching ? visit.url.DomainIs(hostname_suffix)
+                                     : (visit.url.GetHost() == hostname_suffix);
+        if (!matches_host) {
           continue;
         }
       }
@@ -983,7 +1008,8 @@ void BrowsingHistoryService::WebHistoryQueryComplete(
           std::u16string(),
           /*blocked_visit=*/false, visit.favicon_url, 0, 0,
           /*is_actor_visit=*/false,
-          /*app_id=*/std::nullopt);
+          /*app_id=*/std::nullopt,
+          /*visit_id=*/history::kInvalidVisitID);
     }
     state->remote_status = query_history_result->has_more_results
                                ? MORE_RESULTS
@@ -1030,6 +1056,19 @@ void BrowsingHistoryService::OnHistoryDeletions(
   if (!delete_task_tracker_.HasTrackedTasks()) {
     driver_->HistoryDeleted();
   }
+}
+
+void BrowsingHistoryService::HistoryServiceBeingDeleted(
+    HistoryService* history_service) {
+  DCHECK(history_service == local_history_);
+  // BrowsingHistoryService is owned by UI consumers (e.g.
+  // BrowsingHistoryHandler) and can outlive HistoryService during profile
+  // shutdown or test teardown. Reset the observation while HistoryService is
+  // still alive to prevent ~ScopedObservation() from calling RemoveObserver()
+  // on freed memory during destruction, and clear `local_history_` so it does
+  // not dangle.
+  history_service_observation_.Reset();
+  local_history_ = nullptr;
 }
 
 void BrowsingHistoryService::OnWebHistoryDeleted() {

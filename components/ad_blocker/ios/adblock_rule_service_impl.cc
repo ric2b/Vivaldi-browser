@@ -14,10 +14,10 @@
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "components/ad_blocker/core/adblock_rule_manager_impl.h"
+#include "components/ad_blocker/core/utils.h"
 #include "components/ad_blocker/ios/adblock_content_injection_handler.h"
 #include "components/ad_blocker/ios/adblock_content_rule_list_provider.h"
 #include "components/ad_blocker/ios/ios_rules_compiler.h"
-#include "components/ad_blocker/public/core/adblock_known_sources_handler.h"
 #include "components/prefs/pref_service.h"
 #include "ios/web/public/browser_state.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -27,6 +27,7 @@
 namespace adblock_filter {
 
 namespace {
+
 void DeleteLeakedCompilationResult() {
   // Webkit fails to delete intermediary compilation results if the browser is
   // shut down while compilation takes place. We clean up for it here.
@@ -42,86 +43,110 @@ void DeleteLeakedCompilationResult() {
   }
 }
 
+base::FilePath ConvertPathToStorage(base::FilePath path) {
+  base::FilePath app_data_path;
+  if (!base::PathService::Get(base::DIR_APP_DATA, &app_data_path)) {
+    return path;
+  }
+
+  base::FilePath relative_path;
+  if (app_data_path.AppendRelativePath(path, &relative_path)) {
+    return relative_path;
+  }
+  return path;
+}
+
+base::FilePath ConvertPathFromStorage(base::FilePath path) {
+  if (path.IsAbsolute()) {
+    return path;
+  }
+
+  base::FilePath app_data_path;
+  if (!base::PathService::Get(base::DIR_APP_DATA, &app_data_path)) {
+    return path;
+  }
+  return app_data_path.Append(path);
+}
+
 class Loader {
- public:
-  using LoadedCallback = base::OnceCallback<void(
-      RuleGroupArray<std::unique_ptr<AdBlockerContentRuleListProvider>>
-          loaded_content_rule_list_providers,
-      RuleServiceStorageDelegate::LoadResult load_result)>;
-  using DoneApplyingRulesCallback = base::RepeatingCallback<void(RuleGroup)>;
-
-  Loader(web::BrowserState* browser_state,
-         LoadedCallback on_loaded,
-         DoneApplyingRulesCallback on_done_applying_rules)
-      : on_loaded_(std::move(on_loaded)) {
-    for (auto [group, loading_content_rule_list_providers] :
-         loading_content_rule_list_providers_) {
-      loading_content_rule_list_providers =
-          AdBlockerContentRuleListProvider::Create(
-              browser_state, group,
-              base::BindOnce(&Loader::OnContentRuleListProviderLoaded,
-                             base::Unretained(this), group),
-              base::BindRepeating(on_done_applying_rules, group));
-    }
-
-    base::ThreadPool::PostTaskAndReply(
-        FROM_HERE, {base::MayBlock()},
-        base::BindOnce(&DeleteLeakedCompilationResult),
-        base::BindOnce(&Loader::OnLeakedCompilationResultDeleted,
-                       base::Unretained(this)));
-  }
-
-  Loader(const Loader&) = delete;
-  Loader& operator=(const Loader&) = delete;
-
-  void OnContentRuleListProviderLoaded(RuleGroup rule_group) {
-    loaded_groups_.Put(rule_group);
-    CallOnLoadedIfReady();
-  }
-
-  void OnLoadedFromStorage(RuleServiceStorageDelegate::LoadResult load_result) {
-    load_result_ = std::move(load_result);
-    loaded_flags_.Put(kLoadedFromStorage);
-    CallOnLoadedIfReady();
-  }
-
-  void OnLeakedCompilationResultDeleted() {
-    loaded_flags_.Put(kLeakedCompilationResultDeleted);
-    CallOnLoadedIfReady();
-  }
-
-  void CallOnLoadedIfReady() {
-    if (!(loaded_flags_.HasAll(LoadedFlagsSet::All()) &&
-          loaded_groups_.HasAll(RuleGroupSet::All()))) {
-      return;
-    }
-
-    std::move(on_loaded_)
-        .Run(std::move(loading_content_rule_list_providers_),
-             std::move(load_result_));
-    delete this;
-  }
-
  private:
-  enum LoadedFlags {
+  enum class LoadedFlags {
     kLoadedFromStorage = 0,
+    kMigrateRuleFilesFromDeprecatedFolders,
+    kContentRuleProviderLoaded,
     kLeakedCompilationResultDeleted,
 
     kLoadedFlagsMin = kLoadedFromStorage,
     kLoadedFlagsMax = kLeakedCompilationResultDeleted,
   };
 
-  using LoadedFlagsSet =
-      base::EnumSet<LoadedFlags, kLoadedFlagsMin, kLoadedFlagsMax>;
-  using RuleGroupSet =
-      base::EnumSet<RuleGroup, RuleGroup::kFirst, RuleGroup::kLast>;
+ public:
+  using LoadedCallback = base::OnceCallback<void(
+      std::unique_ptr<AdBlockerContentRuleListProvider>
+          loaded_content_rule_list_provider,
+      RuleServiceStorageDelegate::LoadResult load_result)>;
+
+  Loader(web::BrowserState* browser_state,
+         base::FilePath ad_blocker_path,
+         LoadedCallback on_loaded,
+         base::RepeatingClosure on_done_applying_rules)
+      : on_loaded_(std::move(on_loaded)) {
+    loading_content_rule_list_provider_ =
+        AdBlockerContentRuleListProvider::Create(
+            browser_state,
+            base::BindOnce(&Loader::OnTaskComplete, base::Unretained(this),
+                           LoadedFlags::kContentRuleProviderLoaded),
+            on_done_applying_rules);
+
+    base::ThreadPool::PostTaskAndReply(
+        FROM_HERE, {base::MayBlock()},
+        base::BindOnce(&DeleteLeakedCompilationResult),
+        base::BindOnce(&Loader::OnTaskComplete, base::Unretained(this),
+                       LoadedFlags::kLeakedCompilationResultDeleted));
+
+    base::ThreadPool::PostTaskAndReply(
+        FROM_HERE, {base::MayBlock()},
+        base::BindOnce(&MigrateRuleFilesFromDeprecatedFolders, ad_blocker_path,
+                       OrganizedRulesManager::kOrganizedRulesFileName, true),
+        base::BindOnce(&Loader::OnTaskComplete, base::Unretained(this),
+                       LoadedFlags::kMigrateRuleFilesFromDeprecatedFolders));
+  }
+
+  Loader(const Loader&) = delete;
+  Loader& operator=(const Loader&) = delete;
+
+  void OnTaskComplete(LoadedFlags flag) {
+    loaded_flags_.Put(flag);
+    CallOnLoadedIfReady();
+  }
+
+  void OnLoadedFromStorage(RuleServiceStorageDelegate::LoadResult load_result) {
+    load_result_ = std::move(load_result);
+    loaded_flags_.Put(LoadedFlags::kLoadedFromStorage);
+    CallOnLoadedIfReady();
+  }
+
+  void CallOnLoadedIfReady() {
+    if (!(loaded_flags_.HasAll(LoadedFlagsSet::All()))) {
+      return;
+    }
+
+    std::move(on_loaded_)
+        .Run(std::move(loading_content_rule_list_provider_),
+             std::move(load_result_));
+    delete this;
+  }
+
+ private:
+  using LoadedFlagsSet = base::EnumSet<LoadedFlags,
+                                       LoadedFlags::kLoadedFlagsMin,
+                                       LoadedFlags::kLoadedFlagsMax>;
 
   ~Loader() = default;
   LoadedFlagsSet loaded_flags_;
-  RuleGroupSet loaded_groups_;
   LoadedCallback on_loaded_;
-  RuleGroupArray<std::unique_ptr<AdBlockerContentRuleListProvider>>
-      loading_content_rule_list_providers_;
+  std::unique_ptr<AdBlockerContentRuleListProvider>
+      loading_content_rule_list_provider_;
   RuleServiceStorageDelegate::LoadResult load_result_;
 };
 
@@ -131,7 +156,7 @@ RuleServiceImpl::RuleServiceImpl(web::BrowserState* browser_state,
                                  PrefService* prefs,
                                  std::string locale)
     : browser_state_(browser_state), prefs_(prefs), locale_(std::move(locale)) {
-  pref_change_registrar_.Init(prefs_);
+  prefs->ClearPref(vivaldiprefs::kPrivacyAdBlockerEnableDocumentBlocking);
 }
 
 RuleServiceImpl::~RuleServiceImpl() = default;
@@ -151,25 +176,34 @@ void RuleServiceImpl::Load() {
        base::TaskShutdownBehavior::BLOCK_SHUTDOWN});
   resources_.emplace(file_task_runner_.get());
 
-  content_injection_handler_ =
-      ContentInjectionHandler::Create(browser_state_, &resources_.value());
+  content_injection_handler_ = ContentInjectionHandler::Create(
+      browser_state_, this, &resources_.value());
 
-  Loader* loader =
-      new Loader(browser_state_,
-                 base::BindOnce(&RuleServiceImpl::OnFullyLoaded,
-                                weak_ptr_factory_.GetWeakPtr()),
-                 base::BindRepeating(&RuleServiceImpl::OnDoneApplyingRules,
-                                     weak_ptr_factory_.GetWeakPtr()));
+  Loader* loader = new Loader(
+      browser_state_,
+      browser_state_->GetStatePath().Append(GetAdBlockerFolderName()),
+      base::BindOnce(&RuleServiceImpl::OnFullyLoaded,
+                     weak_ptr_factory_.GetWeakPtr()),
+      base::BindRepeating(&RuleServiceImpl::OnDoneApplyingRules,
+                          weak_ptr_factory_.GetWeakPtr()));
   on_storage_loaded_ =
       base::BindOnce(&Loader::OnLoadedFromStorage, base::Unretained(loader));
 
-  state_store_.emplace(browser_state_->GetStatePath(), this, file_task_runner_);
+  state_store_.emplace(browser_state_->GetStatePath(), this, file_task_runner_,
+                       RuleServiceStorage::PathConversions{
+                           .convert_to_storage = &ConvertPathToStorage,
+                           .convert_from_storage = &ConvertPathFromStorage});
   state_store_->Load();
 }
 
 void RuleServiceImpl::OnStorageDoneLoading(
     RuleServiceStorageDelegate::LoadResult load_result) {
   std::move(on_storage_loaded_).Run(std::move(load_result));
+}
+
+const RuleManagerImpl& RuleServiceImpl::GetRuleManagerImpl() {
+  CHECK(rule_manager_);
+  return *rule_manager_;
 }
 
 bool RuleServiceImpl::IsLoaded() const {
@@ -187,34 +221,33 @@ void RuleServiceImpl::SetIncognitoBrowserState(
     web::BrowserState* browser_state) {
   incognito_browser_state_ = browser_state;
   if (is_loaded_) {
-    for (auto [group, organized_rules_manager] : organized_rules_manager_) {
-      organized_rules_manager->SetIncognitoBrowserState(browser_state);
-    }
+    organized_rules_manager_->SetIncognitoBrowserState(browser_state);
   }
 
   content_injection_handler_->SetIncognitoBrowserState(browser_state);
 }
 
-bool RuleServiceImpl::IsPartnerListAllowedDocument(RuleGroup group, GURL url) {
-  const base::ListValue& partner_list_allowed_documents =
-      organized_rules_manager_[group]->partner_list_allowed_documents();
+bool RuleServiceImpl::IsPartnerListAllowedDocument(GURL url) {
+  const BlockingCategoryArray<base::ListValue>& partner_list_allowed_documents =
+      organized_rules_manager_->partner_list_allowed_documents();
 
-  for (const auto& partner_list_allowed_document :
-       partner_list_allowed_documents) {
-    const std::string& host = partner_list_allowed_document.GetString();
-    if (!url.host().ends_with(host)) {
-      continue;
-    }
+  for (const auto [_, list] : partner_list_allowed_documents) {
+    for (const auto& partner_list_allowed_document : list) {
+      const std::string& host = partner_list_allowed_document.GetString();
+      if (!url.host().ends_with(host)) {
+        continue;
+      }
 
-    if (url.host().size() == host.size()) {
-      return true;
-    }
-
-    if (url.host().size() > host.size()) {
-      size_t size_diff = url.host().size() - host.size();
-
-      if (url.host().at(size_diff - 1) == '.') {
+      if (url.host().size() == host.size()) {
         return true;
+      }
+
+      if (url.host().size() > host.size()) {
+        size_t size_diff = url.host().size() - host.size();
+
+        if (url.host().at(size_diff - 1) == '.') {
+          return true;
+        }
       }
     }
   }
@@ -223,7 +256,7 @@ bool RuleServiceImpl::IsPartnerListAllowedDocument(RuleGroup group, GURL url) {
 }
 
 void RuleServiceImpl::OnFullyLoaded(
-    RuleGroupArray<std::unique_ptr<AdBlockerContentRuleListProvider>>
+    std::unique_ptr<AdBlockerContentRuleListProvider>
         loaded_content_rule_list_providers,
     RuleServiceStorageDelegate::LoadResult load_result) {
   // All cases of base::Unretained here are safe. We are generally passing
@@ -231,67 +264,56 @@ void RuleServiceImpl::OnFullyLoaded(
   // that we own.
   rule_manager_.emplace(
       file_task_runner_, browser_state_->GetStatePath(),
-      browser_state_->GetSharedURLLoaderFactory(),
+      browser_state_->GetSharedURLLoaderFactory(), locale_,
+      std::move(load_result.blocking_categories_details),
       std::move(load_result.rule_sources),
-      std::move(load_result.active_exceptions_lists),
-      std::move(load_result.exceptions),
+      load_result.global_blocking_categories,
+      std::move(load_result.blocking_categories_overrides),
+      load_result.document_blocking_categories,
+      std::move(load_result.document_blocking_overrides),
+      load_result.first_party_blocking_categories,
+      std::move(load_result.first_party_blocking_overrides),
+      load_result.storage_version,
       base::BindRepeating(&RuleServiceStorage::ScheduleSave,
                           base::Unretained(&state_store_.value())),
-      base::BindRepeating(
-          &CompileIosRules,
-          prefs_->GetBoolean(
-              vivaldiprefs::kPrivacyAdBlockerEnableDocumentBlocking)));
+      base::BindRepeating(&CompileIosRules));
   rule_manager_->AddObserver(this);
 
-  // Unretained is ok, since we own the registrar and it owns the callback.
-  pref_change_registrar_.Add(
-      vivaldiprefs::kPrivacyAdBlockerEnableDocumentBlocking,
-      base::BindRepeating(&RuleServiceImpl::OnEnableDocumentBlockingChanged,
-                          base::Unretained(this)));
+  organized_rules_manager_.emplace(
+      &rule_manager_.value(), std::move(loaded_content_rule_list_providers),
+      content_injection_handler_.get(), browser_state_->GetStatePath(),
+      load_result.index_checksum,
+      base::BindRepeating(&RuleServiceImpl::OnOrganizedRulesChanged,
+                          base::Unretained(this)),
+      base::BindRepeating(&RuleServiceImpl::OnStartApplyingRules,
+                          base::Unretained(this)),
+      base::BindRepeating(&RuleServiceImpl::OnDoneApplyingRules,
+                          base::Unretained(this)),
+      file_task_runner_);
 
-  known_sources_handler_.emplace(
-      &rule_manager_.value(), load_result.storage_version, locale_,
-      load_result.known_sources, std::move(load_result.deleted_presets),
-      base::BindRepeating(&RuleServiceStorage::ScheduleSave,
-                          base::Unretained(&state_store_.value())));
-
-  for (auto [group, organized_rules_manager] : organized_rules_manager_) {
-    organized_rules_manager.emplace(
-        &rule_manager_.value(),
-        std::move(loaded_content_rule_list_providers[group]),
-        content_injection_handler_.get(), group, browser_state_->GetStatePath(),
-        load_result.index_checksums[group],
-        base::BindRepeating(&RuleServiceImpl::OnRulesIndexChanged,
-                            base::Unretained(this), group),
-        base::BindRepeating(&RuleManager::OnCompiledRulesReadFailCallback,
-                            base::Unretained(&rule_manager_.value())),
-        base::BindRepeating(&RuleServiceImpl::OnStartApplyingRules,
-                            base::Unretained(this), group),
-        file_task_runner_);
-
-    organized_rules_manager->SetIncognitoBrowserState(incognito_browser_state_);
-  }
+  organized_rules_manager_->SetIncognitoBrowserState(incognito_browser_state_);
 
   is_loaded_ = true;
-  for (RuleService::Observer& observer : observers_)
-    observer.OnRuleServiceStateLoaded(this);
+  observers_.Notify(&RuleService::Observer::OnRuleServiceStateLoaded, this);
 }
 
-bool RuleServiceImpl::IsApplyingRules(RuleGroup group) {
-  return organized_rules_manager_[group]->IsApplyingRules();
-}
-
-std::string RuleServiceImpl::GetRulesIndexChecksum(RuleGroup group) {
+bool RuleServiceImpl::IsApplyingRules() {
   CHECK(is_loaded_);
-  CHECK(organized_rules_manager_[group]);
-  return organized_rules_manager_[group]->organized_rules_checksum();
+  CHECK(organized_rules_manager_);
+  return organized_rules_manager_->IsApplyingRules();
 }
 
-RuleService::IndexBuildResult RuleServiceImpl::GetRulesIndexBuildResult(
-    RuleGroup group) {
+std::optional<std::string> RuleServiceImpl::GetRulesIndexChecksum() {
   CHECK(is_loaded_);
-  CHECK(organized_rules_manager_[group]);
-  return organized_rules_manager_[group]->build_result();
+  CHECK(organized_rules_manager_);
+  return organized_rules_manager_->organized_rules_checksum();
+}
+
+BlockingCategoryArray<std::optional<RuleServiceImpl::RulesOrganizerResult>>
+RuleServiceImpl::GetOrganizerBuildResult() {
+  CHECK(is_loaded_);
+  CHECK(organized_rules_manager_);
+  return organized_rules_manager_->organizer_result();
 }
 
 RuleManager* RuleServiceImpl::GetRuleManager() {
@@ -300,56 +322,31 @@ RuleManager* RuleServiceImpl::GetRuleManager() {
   return &rule_manager_.value();
 }
 
-KnownRuleSourcesHandler* RuleServiceImpl::GetKnownSourcesHandler() {
-  CHECK(is_loaded_);
-  CHECK(known_sources_handler_);
-  return &known_sources_handler_.value();
-}
-
-void RuleServiceImpl::OnExceptionListChanged(RuleGroup group,
-                                             RuleManager::ExceptionsList list) {
-}
-
-void RuleServiceImpl::OnRulesIndexChanged(
-    RuleGroup group,
-    RuleService::IndexBuildResult build_result) {
+void RuleServiceImpl::OnOrganizedRulesChanged(
+    BlockingCategory category,
+    RuleService::RulesOrganizerResult organizer_result) {
   // The state store will read all checksums when saving. No need to worry about
   // which has changed.
   state_store_->ScheduleSave();
-  for (RuleService::Observer& observer : observers_)
-    observer.OnRulesIndexBuilt(group, build_result);
+  observers_.Notify(&RuleService::Observer::OnRulesOrganized, category,
+                    organizer_result);
 }
 
-void RuleServiceImpl::OnEnableDocumentBlockingChanged() {
-  // Force a recompilation of all sources
-  for (auto group : {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-    rule_manager_->ResetCompiler(
-        group, base::BindRepeating(
-                   &CompileIosRules,
-                   prefs_->GetBoolean(
-                       vivaldiprefs::kPrivacyAdBlockerEnableDocumentBlocking)));
-  }
+void RuleServiceImpl::OnStartApplyingRules() {
+  observers_.Notify(&RuleService::Observer::OnStartApplyingRules);
 }
 
-void RuleServiceImpl::OnStartApplyingRules(RuleGroup group) {
-  for (RuleService::Observer& observer : observers_) {
-    observer.OnStartApplyingRules(group);
-  }
-}
-
-void RuleServiceImpl::OnDoneApplyingRules(RuleGroup group) {
+void RuleServiceImpl::OnDoneApplyingRules() {
   // We receive this signal when the AdBlockerContentRuleListProvider is done
   // with all processing, but the OrganizedRulesManager may have started with
   // new processing that has not yet reached the
   // AdBlockerContentRuleListProvider. We block the signal when that happens.
-  if (IsApplyingRules(group))
+  if (IsApplyingRules())
     return;
 
   state_store_->ScheduleSave();
 
-  for (RuleService::Observer& observer : observers_) {
-    observer.OnDoneApplyingRules(group);
-  }
+  observers_.Notify(&RuleService::Observer::OnDoneApplyingRules);
 }
 
 }  // namespace adblock_filter

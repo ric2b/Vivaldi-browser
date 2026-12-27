@@ -25,10 +25,13 @@ source_set("webui_browser") {
     ":browser_mojo_bindings",
     ":headers",
     "//base",
+    "//chrome/browser/ui:unload_controller",
+    "//chrome/browser/ui/bookmarks",
     "//chrome/browser/ui/exclusive_access",
     "//chrome/browser/ui/location_bar",
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
+    "//chrome/browser/ui/views:find_bar_owner",
     "//chrome/browser/ui/views/exclusive_access",
     "//chrome/browser/ui/views/interaction",
     "//chrome/browser/ui/views/location_bar",
@@ -43,11 +46,14 @@ source_set("webui_browser") {
     "//components/browser_apis/ui_controllers/toolbar:mojom",
     "//components/guest_contents/common:mojom",
     "//content/public/browser",
+    "//ui/base/unowned_user_data",
     "//ui/color",
     "//ui/color:color_provider_key",
     "//ui/views",
     "//ui/webui",
   ]
+
+  deps = [ "//chrome/browser/ui:browser_window_header" ]
 }
 
 source_set("impl") {
@@ -92,7 +98,15 @@ source_set("impl") {
     "//chrome/browser/resources/webui_toolbar_shared:resources",
     "//chrome/browser/themes",
     "//chrome/browser/ui:accelerator_table",
+    "//chrome/browser/ui:browser_command_controller",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_init_state",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:browser_window_state",
+    "//chrome/browser/ui:browser_window_theme_observer",
     "//chrome/browser/ui/bookmarks",
+    "//chrome/browser/ui/browser_active_state_manager",
+    "//chrome/browser/ui/browser_web_contents_delegate",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/extensions",
     "//chrome/browser/ui/find_bar",
@@ -106,8 +120,12 @@ source_set("impl") {
     "//chrome/browser/ui/tabs/tab_strip_api",
     "//chrome/browser/ui/tabs/tab_strip_api/controllers",
     "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/views:bubble_anchor_util_views",
+    "//chrome/browser/ui/views:find_bar_views",
+    "//chrome/browser/ui/views:tab_search_bubble_host",
     "//chrome/browser/ui/views/exclusive_access",
     "//chrome/browser/ui/views/page_info",
+    "//chrome/browser/ui/views/profiles:profile_menu_coordinator",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/browser/ui/views/translate",
     "//chrome/browser/ui/views/zoom",
@@ -116,6 +134,7 @@ source_set("impl") {
     "//chrome/browser/ui/webui/searchbox",
     "//chrome/browser/ui/webui/util",
     "//chrome/browser/ui/webui/webui_toolbar:impl",
+    "//chrome/browser/ui/window_feature_controller",
     "//chrome/browser/ui/window_metadata",
     "//chrome/browser/ui/zoom:browser_window_zoom_observer",
     "//chrome/common:chrome_features",
@@ -125,6 +144,7 @@ source_set("impl") {
     "//components/input",
     "//components/omnibox/browser:vector_icons",
     "//components/sharing_message",
+    "//components/surface_embed/browser",
     "//components/surface_embed/common",
     "//content/public/browser",
     "//services/network/public/mojom",
@@ -148,10 +168,6 @@ source_set("impl") {
       "//ui/base/accelerators/global_accelerator_listener",
     ]
   }
-
-  # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-  # enable the diagnostic by removing this line.
-  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
 }
 
 mojom("browser_mojo_bindings") {
@@ -183,8 +199,11 @@ source_set("browser_tests") {
     ":impl",
     ":webui_browser",
     "//base/test:test_support",
+    "//build:branding_buildflags",
     "//chrome/browser/devtools",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/searchbox",
     "//chrome/common:chrome_features",
@@ -205,10 +224,6 @@ source_set("interactive_ui_tests") {
 
   sources = []
 
-  if (!is_chromeos) {
-    sources += [ "webui_browser_interactive_uitest.cc" ]
-  }
-
   deps = [
     ":impl",
     ":webui_browser",
@@ -221,4 +236,9 @@ source_set("interactive_ui_tests") {
     "//ui/gfx/geometry",
     "//ui/views:test_support",
   ]
+
+  if (!is_chromeos) {
+    deps += [ "//chrome/browser/ui:browser_window_header" ]
+    sources += [ "webui_browser_interactive_uitest.cc" ]
+  }
 }

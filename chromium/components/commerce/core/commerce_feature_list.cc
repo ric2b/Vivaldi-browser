@@ -162,9 +162,6 @@ BASE_FEATURE(kTabResumptionShopCard, base::FEATURE_DISABLED_BY_DEFAULT); // Viva
 // Discount on navigation
 BASE_FEATURE(kEnableDiscountInfoApi, base::FEATURE_DISABLED_BY_DEFAULT); // Vivaldi keep disabled
 
-// Force traffic to alternate Chrome shopping server.
-BASE_FEATURE(kShoppingAlternateServer, base::FEATURE_DISABLED_BY_DEFAULT); // Vivaldi keep disabled
-
 // TODO(crbug.com/406555154): Clean up this flag when discount on clank launched.
 const char kDiscountOnShoppyPageParam[] = "discount-on-shoppy-page";
 
@@ -230,8 +227,6 @@ BASE_FEATURE(kInStockNotification, base::FEATURE_DISABLED_BY_DEFAULT); // Vivald
 BASE_FEATURE(kShoppingPageTypes, base::FEATURE_DISABLED_BY_DEFAULT); // Vivaldi keep disabled
 
 BASE_FEATURE(kRetailCoupons, base::FEATURE_DISABLED_BY_DEFAULT); // Vivaldi Disabled
-
-BASE_FEATURE(kCommerceDeveloper, base::FEATURE_DISABLED_BY_DEFAULT); // Vivaldi keep disabled
 
 const char kRetailCouponsWithCodeParam[] = "RetailCouponsWithCodeParam";
 

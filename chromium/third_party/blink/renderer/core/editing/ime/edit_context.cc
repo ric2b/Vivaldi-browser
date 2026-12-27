@@ -18,6 +18,7 @@
 #include "third_party/blink/renderer/core/css/css_color.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/editing/ime/character_bounds_update_event.h"
+#include "third_party/blink/renderer/core/editing/ime/ime_code_point_utils.h"
 #include "third_party/blink/renderer/core/editing/ime/input_method_controller.h"
 #include "third_party/blink/renderer/core/editing/ime/text_format.h"
 #include "third_party/blink/renderer/core/editing/ime/text_format_update_event.h"
@@ -398,10 +399,8 @@ const HeapVector<Member<HTMLElement>>& EditContext::attachedElements() {
 const HeapVector<Member<DOMRect>> EditContext::characterBounds() {
   HeapVector<Member<DOMRect>> dom_rects;
   std::ranges::transform(
-      character_bounds_, std::back_inserter(dom_rects), [](const auto& bound) {
-        return DOMRect::Create(bound.x(), bound.y(), bound.width(),
-                               bound.height());
-      });
+      character_bounds_, std::back_inserter(dom_rects),
+      [](const gfx::Rect& bound) { return DOMRect::FromRect(bound); });
   return dom_rects;
 }
 
@@ -607,6 +606,16 @@ void EditContext::DeleteCurrentSelection() {
   stringBuilder.Append(StringView(text_, OrderedSelectionEnd()));
   text_ = stringBuilder.ToString();
 
+  if (RuntimeEnabledFeatures::
+          EditContextSelectionUpdateBeforeTextUpdateEventEnabled()) {
+    const uint32_t update_range_start = OrderedSelectionStart();
+    const uint32_t update_range_end = OrderedSelectionEnd();
+    SetSelection(update_range_start, update_range_start);
+    DispatchTextUpdateEvent(g_empty_string, update_range_start,
+                            update_range_end, selection_start_, selection_end_);
+    return;
+  }
+
   DispatchTextUpdateEvent(g_empty_string, OrderedSelectionStart(),
                           OrderedSelectionEnd(), OrderedSelectionStart(),
                           OrderedSelectionStart());
@@ -618,10 +627,6 @@ template <typename StateMachine>
 wtf_size_t FindNextBoundaryOffset(const String& str, wtf_size_t current);
 
 void EditContext::EnsureSelectionWithinTextBounds() {
-  if (!RuntimeEnabledFeatures::
-          UseBoundedSelectionOffsetsInEditContextDeleteOperationsEnabled()) {
-    return;
-  }
   SetSelection(std::min(selection_start_, text_.length()),
                std::min(selection_end_, text_.length()));
 }
@@ -784,10 +789,11 @@ void EditContext::DeleteSurroundingText(int before, int after) {
   const uint32_t update_range_start = OrderedSelectionStart() - clamped_before;
   const uint32_t update_range_end = OrderedSelectionEnd() + clamped_after;
 
-  text_ = StrCat({text_.subview(0, update_range_start),
-                  text_.DeprecatedSubstring(selection_start_,
-                                            selection_end_ - selection_start_),
-                  text_.DeprecatedSubstring(update_range_end)});
+  text_ =
+      StrCat({text_.subview(0, update_range_start),
+              text_.subview(OrderedSelectionStart(),
+                            OrderedSelectionEnd() - OrderedSelectionStart()),
+              text_.subview(update_range_end)});
   SetSelection(
       update_range_start,
       OrderedSelectionEnd() - (OrderedSelectionStart() - update_range_start));
@@ -801,6 +807,35 @@ void EditContext::DeleteSurroundingText(int before, int after) {
 
   DispatchTextUpdateEvent(update_event_text, update_range_start,
                           update_range_end, selection_start_, selection_end_);
+}
+
+void EditContext::DeleteSurroundingTextInCodePoints(int before, int after) {
+  TRACE_EVENT1("ime", "EditContext::DeleteSurroundingTextInCodePoints",
+               "before, after",
+               std::to_string(before) + ", " + std::to_string(after));
+  DCHECK_GE(before, 0);
+  DCHECK_GE(after, 0);
+
+  // 8-bit characters are Latin-1 characters, so the deletion lengths are
+  // trivial.
+  if (text_.Is8Bit()) {
+    return DeleteSurroundingText(before, after);
+  }
+
+  const std::optional<int> before_length =
+      CalculateBeforeDeletionLengthsInCodePoints(
+          text_, before, static_cast<int>(OrderedSelectionStart()));
+  if (!before_length) {
+    return;
+  }
+  const std::optional<int> after_length =
+      CalculateAfterDeletionLengthsInCodePoints(
+          text_, after, static_cast<int>(OrderedSelectionEnd()));
+  if (!after_length) {
+    return;
+  }
+
+  DeleteSurroundingText(*before_length, *after_length);
 }
 
 void EditContext::SetSelection(int start,

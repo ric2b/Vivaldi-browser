@@ -16,14 +16,15 @@
 #include "base/values.h"
 #include "chrome/browser/ash/base/locale_util.h"
 #include "chrome/browser/ash/login/screens/locale_switch_notification.h"
+#include "chrome/browser/ash/login/screens/sync_consent_screen.h"
 #include "chrome/browser/ash/login/users/chrome_user_manager_util.h"
 #include "chrome/browser/ash/login/wizard_context.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/ui/webui/ash/login/locale_switch_screen_handler.h"
 #include "chromeos/ash/components/osauth/public/auth_session_storage.h"
+#include "chromeos/ash/components/signin/identity_manager_provider.h"
 #include "components/application_locale_storage/application_locale_storage.h"
 #include "components/language/core/browser/pref_names.h"
 #include "components/language/core/common/locale_util.h"
@@ -46,8 +47,6 @@ namespace {
 
 constexpr char kPeopleApiURL[] =
     "https://people.googleapis.com/v1/people/me?personFields=locales";
-
-constexpr base::TimeDelta kWaitTimeout = base::Seconds(5);
 
 class GetLocaleOAuth2PeopleAPICall : public OAuth2ApiCallFlow {
  public:
@@ -228,38 +227,39 @@ void LocaleSwitchScreen::ShowImpl() {
 
   user_manager::User* user = user_manager::UserManager::Get()->GetActiveUser();
   DCHECK(user->is_profile_created());
-  Profile* profile = ProfileHelper::Get()->GetProfileByUser(user);
   if (user->GetType() == user_manager::UserType::kPublicAccount) {
     locale_ =
-        profile->GetPrefs()->GetString(language::prefs::kApplicationLocale);
+        user->GetProfilePrefs()->GetString(language::prefs::kApplicationLocale);
     SwitchLocale();
     return;
   }
 
   DCHECK(user->HasGaiaAccount());
 
-  identity_manager_ = IdentityManagerFactory::GetForProfile(profile);
+  identity_manager_ =
+      ash::IdentityManagerProvider::Get().Find(user->GetAccountId());
   if (!identity_manager_) {
     NOTREACHED();
-  }
-
-  CoreAccountId primary_account_id =
-      identity_manager_->GetPrimaryAccountId(signin::ConsentLevel::kSignin);
-  refresh_token_loaded_ =
-      identity_manager_->HasAccountWithRefreshToken(primary_account_id);
-
-  if (identity_manager_->GetErrorStateOfRefreshTokenForAccount(
-          primary_account_id) != GoogleServiceAuthError::AuthErrorNone()) {
-    exit_callback_.Run(Result::kLocaleFetchFailed);
-    return;
   }
 
   gaia_id_ = user->GetAccountId().GetGaiaId();
   const AccountInfo account_info =
       identity_manager_->FindExtendedAccountInfoByGaiaId(gaia_id_);
+  refresh_token_loaded_ =
+      !account_info.IsEmpty() && identity_manager_->HasAccountWithRefreshToken(
+                                     account_info.GetAccountId());
+
+  if (!account_info.IsEmpty() &&
+      identity_manager_->GetErrorStateOfRefreshTokenForAccount(
+          account_info.GetAccountId()) !=
+          GoogleServiceAuthError::AuthErrorNone()) {
+    exit_callback_.Run(Result::kLocaleFetchFailed);
+    return;
+  }
+
   account_capabilities_loaded_ =
-      refresh_token_loaded_ &&
-      account_info.GetAccountCapabilities().AreAllCapabilitiesKnown();
+      refresh_token_loaded_ && SyncConsentScreen::AreCapabilitiesLoaded(
+                                   account_info.GetAccountCapabilities());
   if (!account_capabilities_loaded_) {
     identity_manager_observer_.Observe(identity_manager_.get());
   }
@@ -267,9 +267,19 @@ void LocaleSwitchScreen::ShowImpl() {
   FetchPreferredUserLocaleAndSwitchAsync();
 
   // Wait for a reasonable time to fetch locale and account capabilities.
-  timeout_waiter_.Start(FROM_HERE, kWaitTimeout,
+  timeout_waiter_.Start(FROM_HERE, timeout_,
                         base::BindOnce(&LocaleSwitchScreen::OnTimeout,
                                        weak_factory_.GetWeakPtr()));
+}
+
+void LocaleSwitchScreen::OnRefreshTokenUpdatedForAccount(
+    const CoreAccountInfo& account_info) {
+  if (gaia_id_.empty() || account_info.gaia != gaia_id_) {
+    return;
+  }
+  refresh_token_loaded_ = true;
+  OnExtendedAccountInfoUpdated(
+      identity_manager_->FindExtendedAccountInfoByGaiaId(gaia_id_));
 }
 
 void LocaleSwitchScreen::OnErrorStateOfRefreshTokenUpdatedForAccount(
@@ -279,7 +289,7 @@ void LocaleSwitchScreen::OnErrorStateOfRefreshTokenUpdatedForAccount(
   if (error == GoogleServiceAuthError::AuthErrorNone()) {
     return;
   }
-  if (account_info.gaia != gaia_id_) {
+  if (gaia_id_.empty() || account_info.gaia != gaia_id_) {
     return;
   }
   AbandonPeopleAPICall();
@@ -290,12 +300,12 @@ void LocaleSwitchScreen::OnErrorStateOfRefreshTokenUpdatedForAccount(
 
 void LocaleSwitchScreen::OnExtendedAccountInfoUpdated(
     const AccountInfo& account_info) {
-  if (account_info.gaia != gaia_id_) {
+  if (gaia_id_.empty() || account_info.GetGaiaId() != gaia_id_) {
     return;
   }
   account_capabilities_loaded_ =
-      refresh_token_loaded_ &&
-      account_info.GetAccountCapabilities().AreAllCapabilitiesKnown();
+      refresh_token_loaded_ && SyncConsentScreen::AreCapabilitiesLoaded(
+                                   account_info.GetAccountCapabilities());
   if (!account_capabilities_loaded_) {
     return;
   }
@@ -310,9 +320,12 @@ void LocaleSwitchScreen::OnExtendedAccountInfoUpdated(
 void LocaleSwitchScreen::OnRefreshTokensLoaded() {
   // Account information can only be guaranteed correct after refresh tokens
   // are loaded.
-  refresh_token_loaded_ = true;
-  OnExtendedAccountInfoUpdated(
-      identity_manager_->FindExtendedAccountInfoByGaiaId(gaia_id_));
+  const AccountInfo account_info =
+      identity_manager_->FindExtendedAccountInfoByGaiaId(gaia_id_);
+  refresh_token_loaded_ =
+      !account_info.IsEmpty() && identity_manager_->HasAccountWithRefreshToken(
+                                     account_info.GetAccountId());
+  OnExtendedAccountInfoUpdated(account_info);
 }
 
 void LocaleSwitchScreen::FetchPreferredUserLocaleAndSwitchAsync() {
@@ -482,9 +495,9 @@ void LocaleSwitchScreen::AbandonPeopleAPICall() {
 
 void LocaleSwitchScreen::OnTimeout() {
   identity_manager_observer_.Reset();
-  if (refresh_token_loaded_ && !locale_.empty()) {
+  if (!locale_.empty()) {
     // We should switch locale if locale is fetched but it timed out while
-    // waiting for other account information (e.g. capabilities).
+    // waiting for other account information.
     SwitchLocale();
   } else {
     AbandonPeopleAPICall();

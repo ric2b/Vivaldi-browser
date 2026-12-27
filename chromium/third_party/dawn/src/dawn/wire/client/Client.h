@@ -86,11 +86,10 @@ class Client : public ClientBase {
 
     MemoryTransferService* GetMemoryTransferService() const { return mMemoryTransferService; }
 
-    ReservedBuffer ReserveBuffer(WGPUDevice device, const WGPUBufferDescriptor* descriptor);
-    ReservedTexture ReserveTexture(WGPUDevice device, const WGPUTextureDescriptor* descriptor);
-    ReservedSurface ReserveSurface(WGPUInstance instance,
-                                   const WGPUSurfaceCapabilities* capabilities);
-    ReservedInstance ReserveInstance(const WGPUInstanceDescriptor* descriptor);
+    ReservedBuffer ReserveBuffer(Device* device, const BufferDescriptor* descriptor);
+    ReservedTexture ReserveTexture(Device* device, const TextureDescriptor* descriptor);
+    ReservedSurface ReserveSurface(Instance* instance, const SurfaceCapabilities* capabilities);
+    ReservedInstance ReserveInstance(const InstanceDescriptor* descriptor);
 
     void ReclaimBufferReservation(const ReservedBuffer& reservation);
     void ReclaimTextureReservation(const ReservedTexture& reservation);
@@ -98,14 +97,18 @@ class Client : public ClientBase {
     void ReclaimInstanceReservation(const ReservedInstance& reservation);
 
     template <typename Cmd>
-    void SerializeCommand(const Cmd& cmd) {
-        mSerializer.SerializeCommand(cmd, *this);
+    void SerializeCommand(Cmd&& cmd) {
+        mSerializer.SerializeCommand(std::forward<Cmd>(cmd), *this);
     }
 
     template <typename Cmd, typename... Extensions>
-    void SerializeCommand(const Cmd& cmd, Extensions&&... es) {
-        mSerializer.SerializeCommand(cmd, *this, std::forward<Extensions>(es)...);
+    void SerializeCommand(Cmd&& cmd, Extensions&&... es) {
+        mSerializer.SerializeCommand(std::forward<Cmd>(cmd), *this,
+                                     std::forward<Extensions>(es)...);
     }
+
+    template <typename Cmd, typename... Args>
+    void SerializeCommand(Cmd&, Args&&...) = delete;
 
     void Disconnect();
     bool IsDisconnected() const;
@@ -144,7 +147,16 @@ class Client : public ClientBase {
     bool mDisconnected = false;
 };
 
-std::unique_ptr<MemoryTransferService> CreateInlineMemoryTransferService();
+// Right now, the Cmds are implemented with dawn::wire::* structs, but throughout the client code,
+// we are using dawn::wire::client::* structs. We don't currently generate helpers to go from
+// dawn::wire::client::* -> dawn::wire::*, but we do generate helpers to go to/from both and the C
+// API. This helper does the conversions to make that transition easier. If we ever decide to make
+// the wire Cmd explicitly use the client side structs for client commands, we could potentially
+// remove this helper.
+template <typename T>
+auto ToWireCmd(T&& value) {
+    return dawn::wire::FromAPI(ToAPI(std::forward<T>(value)));
+}
 
 }  // namespace dawn::wire::client
 

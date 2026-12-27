@@ -71,10 +71,10 @@ struct ResultPosition {
   // kAvoid: Do not put the tab into any group unless it is surrounded by tabs
   // from the same group on both sides.
   //
-  // kSticky: If the tab to the left/up belongs to a group, put the tab into
+  // kStickyLeft: If the tab to the left/up belongs to a group, put the tab into
   // that group as well.
   //
-  // kForced: Like kSticky, but if there is no group to the left/up, create a
+  // kForced: Like kStickyLeft, but if there is no group to the left/up, create a
   // new group together with the tab to the left/up.
   StackingMode stacking = StackingMode::kAvoid;
 };
@@ -112,6 +112,21 @@ LocalStrategy ToLocalStrategy(std::optional<TabPlacingStrategy> strategy) {
   }
 }
 
+enum class InvokeByTweaks {
+  kStickyRight,
+};
+
+std::optional<InvokeByTweaks> StringToTweak(const std::string &tweak) {
+  if (tweak == "stickyRight")
+    return InvokeByTweaks::kStickyRight;
+  return std::nullopt;
+}
+
+struct InvokeByExtraArg {
+  std::optional<std::string> type;
+  std::set<InvokeByTweaks> tweaks;
+};
+
 struct LocalState {
   static LocalState Create(const TabPositioningParams& params,
                            const TabBarState& state,
@@ -130,17 +145,26 @@ struct LocalState {
   std::optional<std::string> active_group;
   bool is_substrip_locked;
   TabInvokedBy invoked_by;
+  std::optional<InvokeByExtraArg> invoked_by_extra_arg;
   TabstackMode tab_stack_mode;
   TabProbe active_probe;
   bool open_in_current_tab_stack;
   bool force_avoid_stack = false;
   bool force_last = false;
+  std::optional<int> requested_index;
+  std::optional<double> requested_workspace;
 
   // forces branch of the related tabs tree
   bool direct_child = false;
 
- private:
-  LocalState() = default;
+  bool HasTweak(const InvokeByTweaks tweak) const {
+    if (!invoked_by_extra_arg)
+      return false;
+    return invoked_by_extra_arg->tweaks.count(tweak) > 0;
+  }
+
+  private:
+    LocalState() = default;
 };
 
 TabProbe GetLastInGroup(const LocalState& local) {
@@ -158,22 +182,34 @@ TabProbe GetLastRelated(const LocalState& local) {
   return GetLastRelatedInternal(local.active_probe);
 }
 
-struct InvokeByExtraArg {
-  std::string type;
-};
 
 std::optional<InvokeByExtraArg> ParseExtraArg(const std::string& json) {
+  InvokeByExtraArg res;
   std::optional<base::Value> value =
       base::JSONReader::Read(json, base::JSON_PARSE_RFC);
   if (!value || !value->is_dict())
     return std::nullopt;
   const base::DictValue& dict = value->GetDict();
   const std::string* type = dict.FindString("type");
-  if (!type) {
-    return std::nullopt;
+  if (type) {
+    res.type = *type;
   }
-  InvokeByExtraArg res;
-  res.type = *type;
+
+  const base::ListValue *tweaks = dict.FindList("tweaks");
+  if (tweaks) {
+    for (auto &val: *tweaks) {
+      if (val.is_string()) {
+        auto tweak = StringToTweak(val.GetString());
+        if (!tweak) {
+          LOG(ERROR) << "invalid tweak: " << val.GetString();
+          continue;
+        }
+        res.tweaks.insert(*tweak);
+      } else {
+        LOG(ERROR) << "invalid tweak type";
+      }
+    }
+  }
   return res;
 }
 
@@ -189,18 +225,17 @@ void SetSemiLast(LocalState& local) {
   local.is_substrip_locked = false;
 }
 
-void AdjustByInvokeByExtraArg(LocalState& local, const std::string& json) {
-  std::optional<InvokeByExtraArg> args = ParseExtraArg(json);
+void AdjustByInvokeByExtraArg(LocalState &local) {
+  const std::optional<InvokeByExtraArg> &args = local.invoked_by_extra_arg;
   if (!args) {
-    LOG(WARNING) << "Can't parse invoke_by extra arg: " << json;
     return;
   }
-  if (local.invoked_by == TabInvokedBy::kCommand) {
-    if (args->type == "COMMAND_NEW_TAB_OUTSIDE_GROUP"  // "New Top Level Tab"
-        || args->type == "INFO_PAGE_TAG") {            // "Menu->Help->..."
+  if (args->type && local.invoked_by == TabInvokedBy::kCommand) {
+    if (*args->type == "COMMAND_NEW_TAB_OUTSIDE_GROUP" // "New Top Level Tab"
+        || *args->type == "INFO_PAGE_TAG") { // "Menu->Help->..."
       SetSemiLast(local);
       return;
-    } else if (args->type == "COMMAND_NEW_TAB_LINK") {
+    } else if (*args->type == "COMMAND_NEW_TAB_LINK") {
       // VB-126235 - open by mouse gesture is equal to open by clicking a link
       local.invoked_by = TabInvokedBy::kHtml;
       // Enforce the active tab to be a parent.
@@ -208,7 +243,6 @@ void AdjustByInvokeByExtraArg(LocalState& local, const std::string& json) {
       return;
     }
   }
-  LOG(WARNING) << "Unknwon invoke_by extra arg: " << json;
 }
 
 LocalState LocalState::Create(const TabPositioningParams& params,
@@ -221,6 +255,11 @@ LocalState LocalState::Create(const TabPositioningParams& params,
   local.tab_stack_mode = state.tab_stack_mode.value_or(TabstackMode::kUnknown);
   local.active_probe = active;
   local.invoked_by = params.invoked_by;
+  local.requested_workspace = params.requested_workspace;
+
+  if (params.requested_index && *params.requested_index != -1) {
+    local.requested_index = params.requested_index;
+  }
 
   local.strategy = ToLocalStrategy(state.placement_strategy);
 
@@ -280,8 +319,10 @@ LocalState LocalState::Create(const TabPositioningParams& params,
   }
 
   if (params.invoked_by_extra_arg) {
-    AdjustByInvokeByExtraArg(local, *params.invoked_by_extra_arg);
+    local.invoked_by_extra_arg = ParseExtraArg(*params.invoked_by_extra_arg);
   }
+
+  AdjustByInvokeByExtraArg(local);
   return local;
 }
 
@@ -345,7 +386,7 @@ std::optional<ResultPosition> AlwaysLast(const LocalState& local) {
   }
   if (local.active_group) {
     auto target = GetLastInGroup(local);
-    return local.GetResultAfter(target, StackingMode::kSticky,
+    return local.GetResultAfter(target, StackingMode::kStickyLeft,
                                 tab_probe::IsPinned(target));
   } else if (local.is_substrip_locked) {
     // NOTE: 7.9 behavior. Consider removing this condition for better user
@@ -382,7 +423,7 @@ std::optional<ResultPosition> DirectRightOfCurrent(const LocalState& local) {
   bool pin = false;
   if (local.active_group) {
     pin = tab_probe::IsPinned(local.active_probe);
-    new_stacking = StackingMode::kSticky;
+    new_stacking = StackingMode::kStickyLeft;
   } else if (local.is_substrip_locked) {
     // NOTE: 7.9 behavior. Consider removing this condition for better user
     // experience.
@@ -407,7 +448,7 @@ std::optional<ResultPosition> NewRelatedCommon(const LocalState& local) {
       local.invoked_by == TabInvokedBy::kSubStrip) {
     if (local.active_group) {
       TabProbe probe = GetLastInGroup(local);
-      return local.GetResultAfter(probe, StackingMode::kSticky,
+      return local.GetResultAfter(probe, StackingMode::kStickyLeft,
                                   tab_probe::IsPinned(probe));
     }
     if (local.is_substrip_locked &&
@@ -422,7 +463,7 @@ std::optional<ResultPosition> NewRelatedCommon(const LocalState& local) {
 
   if (local.active_group) {
     auto target = GetLastRelated(local);
-    return local.GetResultAfter(target, StackingMode::kSticky,
+    return local.GetResultAfter(target, StackingMode::kStickyLeft,
                                 tab_probe::IsPinned(target));
   }
   return std::nullopt;
@@ -450,7 +491,19 @@ std::optional<ResultPosition> OpenInTabstackWithRelated(
 }
 }  // namespace decide
 
-std::optional<ResultPosition> DetermineInternal(const LocalState& local) {
+std::optional<ResultPosition> DetermineInternal(const LocalState &local) {
+  if (local.requested_index) {
+    ResultPosition rv;
+    CHECK(*local.requested_index != -1);
+    rv.index = *local.requested_index;
+
+    if (local.HasTweak(InvokeByTweaks::kStickyRight)) {
+      rv.stacking = StackingMode::kStickyRight;
+    }
+
+    return rv;
+  }
+
   switch (local.strategy) {
     // As Last Tab
     case LocalStrategy::kAlwaysLast:
@@ -482,8 +535,13 @@ std::optional<std::string> GetParentForNewTab(TabStripModel* tab_strip,
                                               content::WebContents* contents,
                                               const LocalState& local) {
   namespace tab_probe = ::vivaldi::tab_probe;
-  std::optional<::vivaldi::TabProbe> prev =
-      tab_probe::TabLookup(tab_strip->active_index(), tab_strip);
+  std::optional<::vivaldi::TabProbe> prev;
+
+  if (local.requested_index) {
+    prev = tab_probe::TabLookup(*local.requested_index, tab_strip);
+  } else {
+    prev = tab_probe::TabLookup(tab_strip->active_index(), tab_strip);
+  }
 
   if (!prev) {
     return std::nullopt;
@@ -525,8 +583,13 @@ void HandleStacking(TabStripModel* tab_strip_model,
           group_origin = TabExtData::Get(prev->contents);
           create_new_group = true;
           break;
-        case StackingMode::kSticky:
+        case StackingMode::kStickyLeft:
           group_origin = TabExtData::Get(prev->contents);
+          break;
+        case StackingMode::kStickyRight:
+          if (std::optional<TabProbe> next_probe = tab_probe::GetNext(*probe)) {
+            group_origin = TabExtData::Get(next_probe->contents);
+          }
           break;
         case StackingMode::kAvoid:
           break;
@@ -565,6 +628,9 @@ std::optional<TabPosition> DetermineInsertionIndexFromState(
   CHECK(tab_strip);
   CHECK(contents);
 
+  if (!state.placement_strategy)
+    return std::nullopt;
+
   TabExtData* ext = TabExtData::Get(contents);
 
   std::optional<TabProbe> active_probe =
@@ -574,16 +640,22 @@ std::optional<TabPosition> DetermineInsertionIndexFromState(
     return std::nullopt;
   }
 
-  if (!ext->HasWorkspaceIdSet()) {
-    // Nobody has decided workspaceId for this tab yet.
-    ext->Set(TabExtKey::kWorkspaceId, tab_strip->GetActiveWorkspace());
-  }
-
-  if (!state.placement_strategy)
-    return std::nullopt;
-
   const LocalState local =
       LocalState::Create(ext->GetPositioningParams(), state, *active_probe);
+
+  if (!ext->HasWorkspaceIdSet()) {
+    double workspace_id = 0;
+    if (local.requested_workspace) {
+      // This is triggered by chrome.tabs.create({workspaceId: ...})
+      workspace_id = *local.requested_workspace;
+    } else {
+      workspace_id = tab_strip->GetActiveWorkspace();
+    }
+
+    // Nobody has decided workspaceId for this tab yet.
+    ext->Set(TabExtKey::kWorkspaceId, workspace_id);
+  }
+
   std::optional<ResultPosition> result = DetermineInternal(local);
   auto parent = GetParentForNewTab(tab_strip, contents, local);
   if (parent) {
@@ -608,7 +680,8 @@ std::optional<TabPosition> DetermineInsertionIndexFromState(
 std::optional<int> DetermineDuplicateIndex(TabStripModel* tab_strip,
                                            content::WebContents* origin,
                                            content::WebContents* contents,
-                                           int add_type) {
+                                           int add_type,
+                                           vivaldi::TabDuplicateParams* args) {
   if (!::vivaldi::IsVivaldiRunning())
     return std::nullopt;
 
@@ -617,6 +690,10 @@ std::optional<int> DetermineDuplicateIndex(TabStripModel* tab_strip,
 
   ext->Set(TabExtKey::kWorkspaceId, origin_ext->GetWorkspaceId().value_or(0));
   ext->Set(TabExtKey::kParentExtId, origin_ext->GetExtId());
+
+  if (args && args->requested_index) {
+    return args->requested_index;
+  }
 
   ClonedTabPosition position =
       GetClonedTabPosition(tab_strip->profile()->GetPrefs());

@@ -25,6 +25,7 @@
 #include "base/test/gtest_util.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
+#include "base/time/default_tick_clock.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "cc/animation/animation.h"
@@ -72,6 +73,7 @@
 #include "cc/trees/client_layer_tree_host_impl.h"
 #include "cc/trees/clip_node.h"
 #include "cc/trees/compositor_commit_data.h"
+#include "cc/trees/damage_tracker.h"
 #include "cc/trees/draw_property_utils.h"
 #include "cc/trees/effect_node.h"
 #include "cc/trees/frame_data.h"
@@ -127,6 +129,8 @@ using ::testing::_;
 using ::testing::AnyNumber;
 using ::testing::AtLeast;
 using ::testing::ElementsAre;
+using ::testing::Field;
+using ::testing::IsEmpty;
 using ::testing::Mock;
 using ::testing::Pointee;
 using ::testing::Pointer;
@@ -639,10 +643,8 @@ TEST_P(LayerTreeHostImplTest, ScrollBeforeRootLayerAttached) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollIgnored, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
   status = GetInputHandler().RootScrollBegin(
       BeginState(gfx::Point(), gfx::Vector2dF(0, 1),
@@ -650,10 +652,8 @@ TEST_P(LayerTreeHostImplTest, ScrollBeforeRootLayerAttached) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollIgnored, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 }
 
 // Tests that receiving ScrollUpdate and ScrollEnd calls that don't have a
@@ -718,17 +718,17 @@ TEST_P(LayerTreeHostImplTest, TargetMainThreadScroller) {
   }
 
   // Now add a main-thread repaint reason. ScrollBegin should still succeed.
-  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kPreferNonCompositedScrolling;
+  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons = {
+      MainThreadRepaintReason::kPreferNonCompositedScrolling};
 
   {
     InputHandler::ScrollStatus status = GetInputHandler().ScrollBegin(
         scroll_state.get(), ui::ScrollInputType::kWheel);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     EXPECT_EQ(
-        MainThreadScrollingReason::kPreferNonCompositedScrolling,
+        MainThreadRepaintReasons{
+            MainThreadRepaintReason::kPreferNonCompositedScrolling},
         host_impl_->CurrentlyScrollingNode()->main_thread_repaint_reasons);
   }
 }
@@ -743,10 +743,8 @@ TEST_P(LayerTreeHostImplTest, ScrollRootCallsCommitAndRedraw) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
   EXPECT_TRUE(host_impl_->CurrentlyScrollingNode());
   GetInputHandler().ScrollUpdate(UpdateState(
@@ -775,10 +773,8 @@ TEST_P(LayerTreeHostImplTest, ActivelyScrollingOnlyAfterScrollMovement) {
             .get(),
         ui::ScrollInputType::kTouchscreen);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     EXPECT_EQ(host_impl_->GetActivelyScrollingType(),
               ActivelyScrollingType::kNone);
 
@@ -861,10 +857,8 @@ TEST_P(LayerTreeHostImplTest, ScrollWithoutRootLayer) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollIgnored, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 }
 
 TEST_P(LayerTreeHostImplTest, ScrollWithoutRenderer) {
@@ -887,10 +881,8 @@ TEST_P(LayerTreeHostImplTest, ScrollWithoutRenderer) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 }
 
 TEST_P(LayerTreeHostImplTest, ReplaceTreeWhileScrolling) {
@@ -950,10 +942,8 @@ TEST_P(LayerTreeHostImplTest, ScrollBlocksOnWheelEventHandlers) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 }
 
@@ -988,10 +978,8 @@ TEST_P(LayerTreeHostImplTest, ScrollBlocksOnTouchEventHandlers) {
           .get(),
       ui::ScrollInputType::kTouchscreen);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 
   EXPECT_EQ(InputHandler::TouchStartOrMoveEventListenerType::kHandler,
@@ -1011,10 +999,52 @@ TEST_P(LayerTreeHostImplTest, ScrollBlocksOnTouchEventHandlers) {
   EXPECT_EQ(TouchAction::kPanX, touch_action);
 }
 
+TEST_P(LayerTreeHostImplTest,
+       TouchEventListenerTypeOnUnscrollableLatchedViewport) {
+  SetupViewportLayersOuterScrolls(gfx::Size(50, 50), gfx::Size(100, 100));
+  host_impl_->OuterViewportScrollNode()->user_scrollable_horizontal = false;
+  host_impl_->OuterViewportScrollNode()->user_scrollable_vertical = false;
+  host_impl_->InnerViewportScrollNode()->user_scrollable_horizontal = false;
+  host_impl_->InnerViewportScrollNode()->user_scrollable_vertical = false;
+  DrawFrame();
+
+  LayerImpl* root = root_layer();
+  TouchActionRegion touch_action_region;
+  touch_action_region.Union(TouchAction::kManipulation,
+                            gfx::Rect(0, 0, 100, 100));
+  root->SetTouchActionRegion(std::move(touch_action_region));
+
+  TouchAction touch_action;
+  EXPECT_EQ(InputHandler::TouchStartOrMoveEventListenerType::kHandler,
+            GetInputHandler().EventListenerTypeForTouchStartOrMoveAt(
+                gfx::Rect(gfx::Point(10, 10), gfx::Size()), &touch_action));
+  EXPECT_EQ(TouchAction::kManipulation, touch_action);
+
+  InputHandler::ScrollStatus status = GetInputHandler().ScrollBegin(
+      BeginState(gfx::Point(10, 10), gfx::Vector2d(0, 10),
+                 ui::ScrollInputType::kTouchscreen)
+          .get(),
+      ui::ScrollInputType::kTouchscreen);
+  EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
+  EXPECT_EQ(host_impl_->OuterViewportScrollNode(),
+            host_impl_->CurrentlyScrollingNode());
+
+  // Subsequent touch event while latched to the unscrollable viewport should
+  // not crash in IsScrolledBy, and should return kHandler (not
+  // kHandlerOnScrollingLayer) since the unscrollable viewport cannot scroll
+  // content.
+  EXPECT_EQ(InputHandler::TouchStartOrMoveEventListenerType::kHandler,
+            GetInputHandler().EventListenerTypeForTouchStartOrMoveAt(
+                gfx::Rect(gfx::Point(10, 10), gfx::Size()), &touch_action));
+  EXPECT_EQ(TouchAction::kManipulation, touch_action);
+
+  GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
+}
+
 TEST_P(LayerTreeHostImplTest, ShouldScrollOnMainThread) {
   SetupViewportLayersOuterScrolls(gfx::Size(50, 50), gfx::Size(100, 100));
-  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects;
+  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons = {
+      MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects};
   DrawFrame();
 
   InputHandler::ScrollStatus status = GetInputHandler().ScrollBegin(
@@ -1023,12 +1053,15 @@ TEST_P(LayerTreeHostImplTest, ShouldScrollOnMainThread) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects,
-            host_impl_->CurrentlyScrollingNode()->main_thread_repaint_reasons);
+  EXPECT_EQ(
+      MainThreadRepaintReasons{
+          MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects},
+      status.main_thread_repaint_reasons);
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
+  EXPECT_EQ(
+      MainThreadRepaintReasons{
+          MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects},
+      host_impl_->CurrentlyScrollingNode()->main_thread_repaint_reasons);
 
   status = GetInputHandler().ScrollBegin(
       BeginState(gfx::Point(), gfx::Vector2d(0, 10),
@@ -1036,12 +1069,15 @@ TEST_P(LayerTreeHostImplTest, ShouldScrollOnMainThread) {
           .get(),
       ui::ScrollInputType::kTouchscreen);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects,
-            host_impl_->CurrentlyScrollingNode()->main_thread_repaint_reasons);
+  EXPECT_EQ(
+      MainThreadRepaintReasons{
+          MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects},
+      status.main_thread_repaint_reasons);
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
+  EXPECT_EQ(
+      MainThreadRepaintReasons{
+          MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects},
+      host_impl_->CurrentlyScrollingNode()->main_thread_repaint_reasons);
 }
 
 TEST_P(LayerTreeHostImplTest, ScrollWithOverlappingNonScrollableLayer) {
@@ -1099,10 +1135,8 @@ TEST_P(LayerTreeHostImplTest, ScrolledOverlappingDrawnScrollbarLayer) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 
   // The point hits squash2 and also scrollbar layer. Because they will scroll
@@ -1113,9 +1147,8 @@ TEST_P(LayerTreeHostImplTest, ScrolledOverlappingDrawnScrollbarLayer) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
             status.main_thread_hit_test_reasons);
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 
@@ -1127,10 +1160,8 @@ TEST_P(LayerTreeHostImplTest, ScrolledOverlappingDrawnScrollbarLayer) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 }
 
@@ -1270,10 +1301,11 @@ TEST_P(LayerTreeHostImplTest, MainThreadScrollHitTestRegionBasic) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_EQ(
+      MainThreadHitTestReasons{
+          MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+      status.main_thread_hit_test_reasons);
 
   status = GetInputHandler().ScrollBegin(
       BeginState(gfx::Point(25, 25), gfx::Vector2d(0, 10),
@@ -1281,10 +1313,11 @@ TEST_P(LayerTreeHostImplTest, MainThreadScrollHitTestRegionBasic) {
           .get(),
       ui::ScrollInputType::kTouchscreen);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_EQ(
+      MainThreadHitTestReasons{
+          MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+      status.main_thread_hit_test_reasons);
 
   // All scroll types outside this region should succeed.
   status = GetInputHandler().ScrollBegin(
@@ -1293,10 +1326,8 @@ TEST_P(LayerTreeHostImplTest, MainThreadScrollHitTestRegionBasic) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
   GetInputHandler().ScrollUpdate(UpdateState(gfx::Point(), gfx::Vector2d(0, 10),
                                              ui::ScrollInputType::kWheel));
@@ -1308,10 +1339,8 @@ TEST_P(LayerTreeHostImplTest, MainThreadScrollHitTestRegionBasic) {
           .get(),
       ui::ScrollInputType::kTouchscreen);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   GetInputHandler().ScrollUpdate(UpdateState(
       gfx::Point(), gfx::Vector2d(0, 10), ui::ScrollInputType::kTouchscreen));
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
@@ -1342,10 +1371,11 @@ TEST_P(LayerTreeHostImplTest, MainThreadScrollHitTestRegionInNonScrollingRoot) {
     layer->SetMainThreadScrollHitTestRegion(Region());
 
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_EQ(
+        MainThreadHitTestReasons{
+            MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+        status.main_thread_hit_test_reasons);
   }
 }
 
@@ -1367,10 +1397,8 @@ TEST_P(LayerTreeHostImplTest, MainThreadScrollHitTestRegionWithOffset) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
   GetInputHandler().ScrollUpdate(UpdateState(gfx::Point(), gfx::Vector2d(0, 1),
                                              ui::ScrollInputType::kWheel));
@@ -1383,10 +1411,11 @@ TEST_P(LayerTreeHostImplTest, MainThreadScrollHitTestRegionWithOffset) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_EQ(
+      MainThreadHitTestReasons{
+          MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+      status.main_thread_hit_test_reasons);
 }
 
 // Tests the following tricky case:
@@ -1437,10 +1466,11 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     ASSERT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    ASSERT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    ASSERT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-              status.main_thread_hit_test_reasons);
+    ASSERT_TRUE(status.main_thread_repaint_reasons.empty());
+    ASSERT_EQ(
+        MainThreadHitTestReasons{
+            MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+        status.main_thread_hit_test_reasons);
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
 
@@ -1466,10 +1496,8 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     ASSERT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     ASSERT_EQ(host_impl_->CurrentlyScrollingNode(),
               host_impl_->OuterViewportScrollNode());
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
@@ -1489,10 +1517,11 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_EQ(
+        MainThreadHitTestReasons{
+            MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+        status.main_thread_hit_test_reasons);
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
 }
@@ -1555,9 +1584,8 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     ASSERT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    ASSERT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    ASSERT_EQ(MainThreadScrollingReason::kFailedHitTest,
+    ASSERT_TRUE(status.main_thread_repaint_reasons.empty());
+    ASSERT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
               status.main_thread_hit_test_reasons);
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
@@ -1585,10 +1613,8 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     ASSERT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     ASSERT_EQ(host_impl_->CurrentlyScrollingNode()->id,
               layer_a->scroll_tree_index());
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
@@ -1608,9 +1634,8 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
               status.main_thread_hit_test_reasons);
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
@@ -1664,10 +1689,11 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     ASSERT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    ASSERT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    ASSERT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-              status.main_thread_hit_test_reasons);
+    ASSERT_TRUE(status.main_thread_repaint_reasons.empty());
+    ASSERT_EQ(
+        MainThreadHitTestReasons{
+            MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+        status.main_thread_hit_test_reasons);
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
 
@@ -1693,10 +1719,8 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     ASSERT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    ASSERT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    ASSERT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    ASSERT_TRUE(status.main_thread_repaint_reasons.empty());
+    ASSERT_TRUE(status.main_thread_hit_test_reasons.empty());
     ASSERT_EQ(host_impl_->CurrentlyScrollingNode(),
               host_impl_->OuterViewportScrollNode());
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
@@ -1716,10 +1740,11 @@ TEST_P(LayerTreeHostImplTest,
             .get(),
         ui::ScrollInputType::kWheel);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_EQ(
+        MainThreadHitTestReasons{
+            MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+        status.main_thread_hit_test_reasons);
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
 }
@@ -1778,10 +1803,8 @@ TEST_P(LayerTreeHostImplTest, FixedLayerOverNonFixedLayer) {
             .get(),
         ui::ScrollInputType::kWheel);
     ASSERT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    ASSERT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    ASSERT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    ASSERT_TRUE(status.main_thread_repaint_reasons.empty());
+    ASSERT_TRUE(status.main_thread_hit_test_reasons.empty());
     ASSERT_EQ(host_impl_->CurrentlyScrollingNode(),
               host_impl_->OuterViewportScrollNode());
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
@@ -1806,9 +1829,8 @@ TEST_P(LayerTreeHostImplTest, FixedLayerOverNonFixedLayer) {
             .get(),
         ui::ScrollInputType::kWheel);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
               status.main_thread_hit_test_reasons);
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
@@ -1824,10 +1846,8 @@ TEST_P(LayerTreeHostImplTest, ScrollUpdateReturnsCorrectValue) {
           .get(),
       ui::ScrollInputType::kTouchscreen);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
   // Trying to scroll to the left/top will not succeed.
   EXPECT_FALSE(
@@ -1899,25 +1919,12 @@ TEST_P(LayerTreeHostImplTest, ScrollUpdateReturnsCorrectValue) {
           .did_scroll);
 }
 
-// TODO(crbug.com/487287578): Re-enable on Android once it's non-flaky.
-#if BUILDFLAG(IS_ANDROID)
-#define DISABLED_ON_ANDROID(test_name) DISABLED_##test_name
-#else
-#define DISABLED_ON_ANDROID(test_name) test_name
-#endif
-
-TEST_P(LayerTreeHostImplTest,
-       DISABLED_ON_ANDROID(
-           ScrollEndMainThreadRepaintFastPathScrollFeatureDisabled)) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(
-      ::features::kScrollEndRepaintFollowsScrollUpdate);
-
+TEST_P(LayerTreeHostImplTest, ScrollEndMainThreadRepaintFastPathScroll) {
   SetupViewportLayersInnerScrolls(gfx::Size(100, 100), gfx::Size(200, 200));
   DrawFrame();
 
   host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kNotScrollingOnMain;
+      MainThreadRepaintReasons{};
 
   GetInputHandler().ScrollBegin(BeginState(gfx::Point(), gfx::Vector2d(0, 10),
                                            ui::ScrollInputType::kTouchscreen)
@@ -1929,64 +1936,12 @@ TEST_P(LayerTreeHostImplTest,
                    .updates_need_main_thread_repaint);
 }
 
-TEST_P(LayerTreeHostImplTest,
-       DISABLED_ON_ANDROID(
-           ScrollEndMainThreadRepaintFastPathScrollFeatureEnabled)) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      ::features::kScrollEndRepaintFollowsScrollUpdate);
-
+TEST_P(LayerTreeHostImplTest, ScrollEndMainThreadRepaintSlowPathScroll) {
   SetupViewportLayersInnerScrolls(gfx::Size(100, 100), gfx::Size(200, 200));
   DrawFrame();
 
-  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kNotScrollingOnMain;
-
-  GetInputHandler().ScrollBegin(BeginState(gfx::Point(), gfx::Vector2d(0, 10),
-                                           ui::ScrollInputType::kTouchscreen)
-                                    .get(),
-                                ui::ScrollInputType::kTouchscreen);
-  EXPECT_FALSE(GetInputHandler()
-                   .ScrollEnd(/*should_snap=*/false,
-                              /*compensated_scroll_delta=*/std::nullopt)
-                   .updates_need_main_thread_repaint);
-}
-
-TEST_P(LayerTreeHostImplTest,
-       DISABLED_ON_ANDROID(
-           ScrollEndMainThreadRepaintSlowPathScrollFeatureDisabled)) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(
-      ::features::kScrollEndRepaintFollowsScrollUpdate);
-
-  SetupViewportLayersInnerScrolls(gfx::Size(100, 100), gfx::Size(200, 200));
-  DrawFrame();
-
-  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects;
-
-  GetInputHandler().ScrollBegin(BeginState(gfx::Point(), gfx::Vector2d(0, 10),
-                                           ui::ScrollInputType::kTouchscreen)
-                                    .get(),
-                                ui::ScrollInputType::kTouchscreen);
-  EXPECT_FALSE(GetInputHandler()
-                   .ScrollEnd(/*should_snap=*/false,
-                              /*compensated_scroll_delta=*/std::nullopt)
-                   .updates_need_main_thread_repaint);
-}
-
-TEST_P(LayerTreeHostImplTest,
-       DISABLED_ON_ANDROID(
-           ScrollEndMainThreadRepaintSlowPathScrollFeatureEnabled)) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      ::features::kScrollEndRepaintFollowsScrollUpdate);
-
-  SetupViewportLayersInnerScrolls(gfx::Size(100, 100), gfx::Size(200, 200));
-  DrawFrame();
-
-  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects;
+  host_impl_->OuterViewportScrollNode()->main_thread_repaint_reasons = {
+      MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects};
 
   GetInputHandler().ScrollBegin(BeginState(gfx::Point(), gfx::Vector2d(0, 10),
                                            ui::ScrollInputType::kTouchscreen)
@@ -2937,13 +2892,11 @@ TEST_P(LayerTreeHostImplTest, ScrollNodeWithoutScrollLayer) {
       ui::ScrollInputType::kWheel);
 
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
   // We don't have a layer for the scroller but we didn't hit a
   // MainThreadScrollHitTestRegion or fail hit testing the layer - we don't
   // need a main thread hit test in this case.
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 }
 
 TEST_F(CommitToActiveTreeLayerTreeHostImplTest,
@@ -5115,10 +5068,8 @@ TEST_P(LayerTreeHostImplTest, ScrollHitTestOnScrollbar) {
             .get(),
         ui::ScrollInputType::kTouchscreen);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   }
 
   // Wheel scroll on scrollbar should process on impl thread.
@@ -5129,10 +5080,8 @@ TEST_P(LayerTreeHostImplTest, ScrollHitTestOnScrollbar) {
             .get(),
         ui::ScrollInputType::kWheel);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
   }
 
@@ -5144,10 +5093,8 @@ TEST_P(LayerTreeHostImplTest, ScrollHitTestOnScrollbar) {
             .get(),
         ui::ScrollInputType::kTouchscreen);
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   }
 }
 
@@ -5172,10 +5119,8 @@ TEST_P(LayerTreeHostImplTest, NullScrollerLayerForScrollbarLayer) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 
   // Set the scrollbar's scroll element id to be different from the scroll
@@ -5189,10 +5134,8 @@ TEST_P(LayerTreeHostImplTest, NullScrollerLayerForScrollbarLayer) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollIgnored, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 }
 
@@ -6099,10 +6042,8 @@ TEST_P(LayerTreeHostImplTest, ScrollRootIgnored) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollIgnored, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   EXPECT_FALSE(did_request_redraw_);
   EXPECT_FALSE(did_request_commit_);
 }
@@ -6235,8 +6176,8 @@ TEST_P(LayerTreeHostImplTest, ScrollLayerWithMainThreadReason) {
       AddScrollableLayer(root, scroll_container_size, surface_size);
   LayerImpl* content_layer =
       AddScrollableLayer(scroll_layer, scroll_container_size, surface_size);
-  GetScrollNode(content_layer)->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects;
+  GetScrollNode(content_layer)->main_thread_repaint_reasons = {
+      MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects};
   DrawFrame();
 
   InputHandler::ScrollStatus status = GetInputHandler().ScrollBegin(
@@ -6245,12 +6186,15 @@ TEST_P(LayerTreeHostImplTest, ScrollLayerWithMainThreadReason) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects,
-            host_impl_->CurrentlyScrollingNode()->main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects,
-            status.main_thread_repaint_reasons);
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
+  EXPECT_EQ(
+      MainThreadRepaintReasons{
+          MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects},
+      host_impl_->CurrentlyScrollingNode()->main_thread_repaint_reasons);
+  EXPECT_EQ(
+      MainThreadRepaintReasons{
+          MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects},
+      status.main_thread_repaint_reasons);
 }
 
 TEST_P(LayerTreeHostImplTest, ScrollRootAndChangePageScaleOnMainThread) {
@@ -8335,8 +8279,7 @@ TEST_P(LayerTreeHostImplTest, OverscrollOnImplThread) {
   // By default, no main thread scrolling reasons should exist.
   LayerImpl* scroll_layer = InnerViewportScrollLayer();
   ScrollNode* scroll_node = GetScrollNode(scroll_layer);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            scroll_node->main_thread_repaint_reasons);
+  EXPECT_TRUE(scroll_node->main_thread_repaint_reasons.empty());
 
   DrawFrame();
 
@@ -8848,7 +8791,7 @@ TEST_P(LayerTreeHostImplTest,
                      resourceless_software_draw, false);
 
   EXPECT_EQ(1u, last_on_draw_frame_->will_draw_layers.size());
-  EXPECT_EQ(host_impl_->active_tree()->root_layer(),
+  EXPECT_EQ(host_impl_->active_tree()->root_layer()->id(),
             last_on_draw_frame_->will_draw_layers[0]);
 }
 
@@ -8960,7 +8903,7 @@ TEST_P(LayerTreeHostImplTest, ScrollHitTestIsNotReliable) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+  EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
             status.main_thread_hit_test_reasons);
 }
 
@@ -8998,7 +8941,7 @@ TEST_P(LayerTreeHostImplTest, ScrollHitTestAncestorMismatch) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+  EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
             status.main_thread_hit_test_reasons);
 }
 
@@ -9068,7 +9011,9 @@ TEST_P(CompositorFrameProducingLayerTreeHostImplTest,
                                       gfx::Size(10, 10));
   UpdateDrawProperties(host_impl_->active_tree());
 
+  EXPECT_FALSE(did_notify_input_event_);
   host_impl_->NotifyInputEvent(/*is_fling=*/false);
+  EXPECT_TRUE(did_notify_input_event_);
   host_impl_->SetFullViewportDamage();
   host_impl_->SetNeedsRedraw(/*animation_only=*/false,
                              /*skip_if_inside_draw=*/false);
@@ -9086,6 +9031,17 @@ TEST_P(CompositorFrameProducingLayerTreeHostImplTest,
     EXPECT_TRUE(frame_interval_inputs.has_input);
     EXPECT_EQ(args.frame_time, frame_interval_inputs.frame_time);
   }
+}
+
+TEST_P(LayerTreeHostImplTest, NotifyInputEvent) {
+  EXPECT_FALSE(did_notify_input_event_);
+
+  host_impl_->NotifyInputEvent(/*is_fling=*/false);
+  EXPECT_TRUE(did_notify_input_event_);
+
+  did_notify_input_event_ = false;
+  host_impl_->NotifyInputEvent(/*is_fling=*/true);
+  EXPECT_TRUE(did_notify_input_event_);
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -11186,6 +11142,8 @@ TEST_P(LayerTreeHostImplTest,
   SetupViewportLayersOuterScrolls(viewport_size, content_size);
   DrawFrame();
 
+  base::TimeTicks scroll_begin_generated_timestamp =
+      base::TimeTicks::Now() - base::Milliseconds(1);
   base::TimeTicks scroll_begin_arrival_timestamp = base::TimeTicks::Now();
   GetInputHandler().ScrollBegin(
       BeginState(gfx::Point(250, 250), gfx::Vector2dF(),
@@ -11214,7 +11172,7 @@ TEST_P(LayerTreeHostImplTest,
         /*arrived_in_browser_main_timestamp=*/now + base::Milliseconds(1),
         /*blocking_touch_dispatched_to_renderer=*/base::TimeTicks(),
         /*trace_id=*/base::IdType64<class ui::LatencyInfo>(123),
-        scroll_begin_arrival_timestamp));
+        scroll_begin_generated_timestamp, scroll_begin_arrival_timestamp));
     host_impl_->active_tree()->AppendEventsMetricsFromMainThread(
         std::move(events_metrics));
 
@@ -11909,11 +11867,11 @@ TEST_P(LayerTreeHostImplTest, MainThreadFallback) {
             std::max(viewport_size.height() * kMinFractionToStepWhenPaging,
                      static_cast<float>(viewport_size.height() -
                                         kMaxOverlapBetweenPages)));
-  EXPECT_FALSE(GetScrollNode(scroll_layer)->main_thread_repaint_reasons);
+  EXPECT_TRUE(GetScrollNode(scroll_layer)->main_thread_repaint_reasons.empty());
 
   // Assign a main_thread_scrolling_reason to the scroll node.
-  GetScrollNode(scroll_layer)->main_thread_repaint_reasons =
-      MainThreadScrollingReason::kPreferNonCompositedScrolling;
+  GetScrollNode(scroll_layer)->main_thread_repaint_reasons = {
+      MainThreadRepaintReason::kPreferNonCompositedScrolling};
   compositor_threaded_scrolling_result = GetInputHandler().MouseDown(
       gfx::PointF(350, 500), /*jump_key_modifier*/ false);
   GetInputHandler().MouseUp(gfx::PointF(350, 500));
@@ -13191,315 +13149,17 @@ TEST_P(LayerTreeHostImplTest, ScrollUpdateDoesNotSetScrollingNode) {
   EXPECT_EQ(nullptr, scroll_tree.CurrentlyScrollingNode());
 }
 
-class HitTestRegionListGeneratingLayerTreeHostImplTest
-    : public LayerTreeHostImplTest {
- public:
-  bool CreateHostImpl(
-      const LayerTreeSettings& settings,
-      std::unique_ptr<LayerTreeFrameSink> layer_tree_frame_sink) override {
-    // Enable hit test data generation with the CompositorFrame.
-    LayerTreeSettings new_settings = settings;
-    return LayerTreeHostImplTest::CreateHostImpl(
-        new_settings, std::move(layer_tree_frame_sink));
-  }
-};
-
-INSTANTIATE_COMMIT_TO_TREE_TEST_P(
-    HitTestRegionListGeneratingLayerTreeHostImplTest);
-
-// Test to ensure that hit test data is created correctly from the active layer
-// tree.
-TEST_P(HitTestRegionListGeneratingLayerTreeHostImplTest, BuildHitTestData) {
-  // The structure of the layer tree:
-  // +-Root (1024x768)
-  // +---intermediate_layer (200, 300), 200x200
-  // +-----surface_child1 (50, 50), 100x100, Rotate(45)
-  // +---surface_child2 (450, 300), 100x100
-  // +---overlapping_layer (500, 350), 200x200
-  auto* root = SetupDefaultRootLayer(gfx::Size(1024, 768));
-  auto* intermediate_layer = AddLayerInActiveTree();
-  auto* surface_child1 = AddLayer<SurfaceLayerImpl>(host_impl_->active_tree());
-  auto* surface_child2 = AddLayer<SurfaceLayerImpl>(host_impl_->active_tree());
-  auto* overlapping_layer = AddLayerInActiveTree();
-
-  intermediate_layer->SetBounds(gfx::Size(200, 200));
-
-  surface_child1->SetBounds(gfx::Size(100, 100));
-  gfx::Transform rotate;
-  rotate.Rotate(45);
-  surface_child1->SetDrawsContent(true);
-  surface_child1->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-  surface_child1->SetSurfaceHitTestable(true);
-
-  surface_child2->SetBounds(gfx::Size(100, 100));
-  surface_child2->SetDrawsContent(true);
-  surface_child2->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-  surface_child2->SetSurfaceHitTestable(true);
-
-  overlapping_layer->SetBounds(gfx::Size(200, 200));
-  overlapping_layer->SetDrawsContent(true);
-  overlapping_layer->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-
-  viz::LocalSurfaceId child_local_surface_id(2,
-                                             base::UnguessableToken::Create());
-  viz::FrameSinkId frame_sink_id(2, 0);
-  viz::SurfaceId child_surface_id(frame_sink_id, child_local_surface_id);
-  surface_child1->SetRange(viz::SurfaceRange(std::nullopt, child_surface_id),
-                           std::nullopt);
-  surface_child2->SetRange(viz::SurfaceRange(std::nullopt, child_surface_id),
-                           std::nullopt);
-
-  CopyProperties(root, intermediate_layer);
-  intermediate_layer->SetOffsetToTransformParent(gfx::Vector2dF(200, 300));
-  CopyProperties(root, surface_child2);
-  surface_child2->SetOffsetToTransformParent(gfx::Vector2dF(450, 300));
-  CopyProperties(root, overlapping_layer);
-  overlapping_layer->SetOffsetToTransformParent(gfx::Vector2dF(500, 350));
-
-  CopyProperties(intermediate_layer, surface_child1);
-  auto& surface_child1_transform_node = CreateTransformNode(surface_child1);
-  // The post_translation includes offset of intermediate_layer.
-  surface_child1_transform_node.post_translation = gfx::Vector2dF(250, 350);
-  surface_child1_transform_node.local = rotate;
-
+TEST_P(LayerTreeHostImplTest, BuildHitTestDataUsesActiveTree) {
+  constexpr gfx::Size kViewportSize(1024, 768);
+  SetupDefaultRootLayer(kViewportSize);
   UpdateDrawProperties(host_impl_->active_tree());
-  draw_property_utils::ComputeEffects(
-      &host_impl_->active_tree()->property_trees()->effect_tree_mutable());
-
-  constexpr gfx::Rect kFrameRect(0, 0, 1024, 768);
 
   std::optional<viz::HitTestRegionList> hit_test_region_list =
       host_impl_->BuildHitTestData();
-  // Generating HitTestRegionList should have been enabled for this test.
+
   ASSERT_TRUE(hit_test_region_list);
-
-  // Since surface_child2 draws in front of surface_child1, it should also be in
-  // the front of the hit test region list.
-  uint32_t expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                            viz::HitTestRegionFlags::kHitTestTouch |
-                            viz::HitTestRegionFlags::kHitTestMine;
-  EXPECT_EQ(expected_flags, hit_test_region_list->flags);
-  EXPECT_EQ(kFrameRect, hit_test_region_list->bounds);
-  EXPECT_EQ(2u, hit_test_region_list->regions.size());
-
-  EXPECT_EQ(child_surface_id.frame_sink_id(),
-            hit_test_region_list->regions[1].frame_sink_id);
-  expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                   viz::HitTestRegionFlags::kHitTestTouch |
-                   viz::HitTestRegionFlags::kHitTestChildSurface;
-  EXPECT_EQ(expected_flags, hit_test_region_list->regions[1].flags);
-  gfx::Transform child1_transform;
-  child1_transform.Rotate(-45);
-  child1_transform.Translate(-250, -350);
-  EXPECT_TRUE(child1_transform.ApproximatelyEqual(
-      hit_test_region_list->regions[1].transform));
-  EXPECT_EQ(gfx::Rect(0, 0, 100, 100), hit_test_region_list->regions[1].rect);
-
-  EXPECT_EQ(child_surface_id.frame_sink_id(),
-            hit_test_region_list->regions[0].frame_sink_id);
-  expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                   viz::HitTestRegionFlags::kHitTestTouch |
-                   viz::HitTestRegionFlags::kHitTestChildSurface |
-                   viz::HitTestRegionFlags::kHitTestAsk;
-  EXPECT_EQ(expected_flags, hit_test_region_list->regions[0].flags);
-  gfx::Transform child2_transform;
-  child2_transform.Translate(-450, -300);
-  EXPECT_TRUE(child2_transform.ApproximatelyEqual(
-      hit_test_region_list->regions[0].transform));
-  EXPECT_EQ(gfx::Rect(0, 0, 100, 100), hit_test_region_list->regions[0].rect);
-}
-
-TEST_P(HitTestRegionListGeneratingLayerTreeHostImplTest, PointerEvents) {
-  // The structure of the layer tree:
-  // +-Root (1024x768)
-  // +---surface_child1 (0, 0), 100x100
-  // +---overlapping_surface_child2 (50, 50), 100x100, pointer-events: none,
-  // does not generate hit test region
-  auto* root = SetupDefaultRootLayer(gfx::Size(1024, 768));
-  auto* surface_child1 = AddLayer<SurfaceLayerImpl>(host_impl_->active_tree());
-  auto* surface_child2 = AddLayer<SurfaceLayerImpl>(host_impl_->active_tree());
-
-  surface_child1->SetBounds(gfx::Size(100, 100));
-  surface_child1->SetDrawsContent(true);
-  surface_child1->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-  surface_child1->SetSurfaceHitTestable(true);
-  surface_child1->SetHasPointerEventsNone(false);
-  CopyProperties(root, surface_child1);
-
-  surface_child2->SetBounds(gfx::Size(100, 100));
-  surface_child2->SetDrawsContent(true);
-  surface_child2->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-  surface_child2->SetSurfaceHitTestable(false);
-  surface_child2->SetHasPointerEventsNone(true);
-  CopyProperties(root, surface_child2);
-  surface_child2->SetOffsetToTransformParent(gfx::Vector2dF(50, 50));
-
-  viz::LocalSurfaceId child_local_surface_id(2,
-                                             base::UnguessableToken::Create());
-  viz::FrameSinkId frame_sink_id(2, 0);
-  viz::SurfaceId child_surface_id(frame_sink_id, child_local_surface_id);
-  surface_child1->SetRange(viz::SurfaceRange(std::nullopt, child_surface_id),
-                           std::nullopt);
-
-  constexpr gfx::Rect kFrameRect(0, 0, 1024, 768);
-
-  UpdateDrawProperties(host_impl_->active_tree());
-  std::optional<viz::HitTestRegionList> hit_test_region_list =
-      host_impl_->BuildHitTestData();
-  // Generating HitTestRegionList should have been enabled for this test.
-  ASSERT_TRUE(hit_test_region_list);
-
-  uint32_t expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                            viz::HitTestRegionFlags::kHitTestTouch |
-                            viz::HitTestRegionFlags::kHitTestMine;
-  EXPECT_EQ(expected_flags, hit_test_region_list->flags);
-  EXPECT_EQ(kFrameRect, hit_test_region_list->bounds);
-  // Since |surface_child2| is not |surface_hit_testable|, it does not
-  // contribute to a hit test region. Although it overlaps |surface_child1|, it
-  // does not make |surface_child1| kHitTestAsk because it has pointer-events
-  // none property.
-  EXPECT_EQ(1u, hit_test_region_list->regions.size());
-
-  EXPECT_EQ(child_surface_id.frame_sink_id(),
-            hit_test_region_list->regions[0].frame_sink_id);
-  expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                   viz::HitTestRegionFlags::kHitTestTouch |
-                   viz::HitTestRegionFlags::kHitTestChildSurface;
-  EXPECT_EQ(expected_flags, hit_test_region_list->regions[0].flags);
-  gfx::Transform child1_transform;
-  EXPECT_TRUE(child1_transform.ApproximatelyEqual(
-      hit_test_region_list->regions[0].transform));
-  EXPECT_EQ(gfx::Rect(0, 0, 100, 100), hit_test_region_list->regions[0].rect);
-}
-
-TEST_P(HitTestRegionListGeneratingLayerTreeHostImplTest, ComplexPage) {
-  // The structure of the layer tree:
-  // +-Root (1024x768)
-  // +---surface_child (0, 0), 100x100
-  // +---100x non overlapping layers (110, 110), 1x1
-  LayerImpl* root = SetupDefaultRootLayer(gfx::Size(1024, 768));
-  auto* surface_child = AddLayer<SurfaceLayerImpl>(host_impl_->active_tree());
-
-  surface_child->SetBounds(gfx::Size(100, 100));
-  surface_child->SetDrawsContent(true);
-  surface_child->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-  surface_child->SetSurfaceHitTestable(true);
-  surface_child->SetHasPointerEventsNone(false);
-
-  viz::LocalSurfaceId child_local_surface_id(2,
-                                             base::UnguessableToken::Create());
-  viz::FrameSinkId frame_sink_id(2, 0);
-  viz::SurfaceId child_surface_id(frame_sink_id, child_local_surface_id);
-  surface_child->SetRange(viz::SurfaceRange(std::nullopt, child_surface_id),
-                          std::nullopt);
-
-  CopyProperties(root, surface_child);
-
-  // Create 101 non overlapping layers.
-  for (size_t i = 0; i <= 100; ++i) {
-    LayerImpl* layer = AddLayerInActiveTree();
-    layer->SetBounds(gfx::Size(1, 1));
-    layer->SetDrawsContent(true);
-    layer->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-    CopyProperties(root, layer);
-  }
-
-  constexpr gfx::Rect kFrameRect(0, 0, 1024, 768);
-
-  UpdateDrawProperties(host_impl_->active_tree());
-  std::optional<viz::HitTestRegionList> hit_test_region_list =
-      host_impl_->BuildHitTestData();
-  // Generating HitTestRegionList should have been enabled for this test.
-  ASSERT_TRUE(hit_test_region_list);
-
-  uint32_t expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                            viz::HitTestRegionFlags::kHitTestTouch |
-                            viz::HitTestRegionFlags::kHitTestMine;
-  EXPECT_EQ(expected_flags, hit_test_region_list->flags);
-  EXPECT_EQ(kFrameRect, hit_test_region_list->bounds);
-  EXPECT_EQ(1u, hit_test_region_list->regions.size());
-
-  EXPECT_EQ(child_surface_id.frame_sink_id(),
-            hit_test_region_list->regions[0].frame_sink_id);
-  // Since the layer count is greater than 100, in order to save time, we do not
-  // check whether each layer overlaps the surface layer, instead, we are being
-  // conservative and make the surface layer slow hit testing.
-  expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                   viz::HitTestRegionFlags::kHitTestTouch |
-                   viz::HitTestRegionFlags::kHitTestChildSurface |
-                   viz::HitTestRegionFlags::kHitTestAsk;
-  EXPECT_EQ(expected_flags, hit_test_region_list->regions[0].flags);
-  gfx::Transform child1_transform;
-  EXPECT_TRUE(child1_transform.ApproximatelyEqual(
-      hit_test_region_list->regions[0].transform));
-  EXPECT_EQ(gfx::Rect(0, 0, 100, 100), hit_test_region_list->regions[0].rect);
-}
-
-TEST_P(HitTestRegionListGeneratingLayerTreeHostImplTest, InvalidFrameSinkId) {
-  // The structure of the layer tree:
-  // +-Root (1024x768)
-  // +---surface_child1 (0, 0), 100x100
-  // +---surface_child2 (0, 0), 50x50, frame_sink_id = (0, 0)
-  LayerImpl* root = SetupDefaultRootLayer(gfx::Size(1024, 768));
-  auto* surface_child1 = AddLayer<SurfaceLayerImpl>(host_impl_->active_tree());
-
-  host_impl_->active_tree()->SetDeviceViewportRect(gfx::Rect(1024, 768));
-
-  surface_child1->SetBounds(gfx::Size(100, 100));
-  surface_child1->SetDrawsContent(true);
-  surface_child1->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-  surface_child1->SetSurfaceHitTestable(true);
-  surface_child1->SetHasPointerEventsNone(false);
-  CopyProperties(root, surface_child1);
-
-  viz::LocalSurfaceId child_local_surface_id(2,
-                                             base::UnguessableToken::Create());
-  viz::FrameSinkId frame_sink_id(2, 0);
-  viz::SurfaceId child_surface_id(frame_sink_id, child_local_surface_id);
-  surface_child1->SetRange(viz::SurfaceRange(std::nullopt, child_surface_id),
-                           std::nullopt);
-
-  auto* surface_child2 = AddLayer<SurfaceLayerImpl>(host_impl_->active_tree());
-
-  surface_child2->SetBounds(gfx::Size(50, 50));
-  surface_child2->SetDrawsContent(true);
-  surface_child2->SetHitTestOpaqueness(HitTestOpaqueness::kMixed);
-  surface_child2->SetSurfaceHitTestable(true);
-  surface_child2->SetHasPointerEventsNone(false);
-  CopyProperties(root, surface_child2);
-
-  surface_child2->SetRange(viz::SurfaceRange(std::nullopt, viz::SurfaceId()),
-                           std::nullopt);
-
-  constexpr gfx::Rect kFrameRect(0, 0, 1024, 768);
-
-  UpdateDrawProperties(host_impl_->active_tree());
-  std::optional<viz::HitTestRegionList> hit_test_region_list =
-      host_impl_->BuildHitTestData();
-  // Generating HitTestRegionList should have been enabled for this test.
-  ASSERT_TRUE(hit_test_region_list);
-
-  uint32_t expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                            viz::HitTestRegionFlags::kHitTestTouch |
-                            viz::HitTestRegionFlags::kHitTestMine;
-  EXPECT_EQ(expected_flags, hit_test_region_list->flags);
-  EXPECT_EQ(kFrameRect, hit_test_region_list->bounds);
-  EXPECT_EQ(1u, hit_test_region_list->regions.size());
-
-  EXPECT_EQ(child_surface_id.frame_sink_id(),
-            hit_test_region_list->regions[0].frame_sink_id);
-  // We do not populate hit test region for a surface layer with invalid frame
-  // sink id to avoid deserialization failure. Instead we make the overlapping
-  // hit test region kHitTestAsk.
-  expected_flags = viz::HitTestRegionFlags::kHitTestMouse |
-                   viz::HitTestRegionFlags::kHitTestTouch |
-                   viz::HitTestRegionFlags::kHitTestChildSurface |
-                   viz::HitTestRegionFlags::kHitTestAsk;
-  EXPECT_EQ(expected_flags, hit_test_region_list->regions[0].flags);
-  gfx::Transform child1_transform;
-  EXPECT_TRUE(child1_transform.ApproximatelyEqual(
-      hit_test_region_list->regions[0].transform));
-  EXPECT_EQ(gfx::Rect(0, 0, 100, 100), hit_test_region_list->regions[0].rect);
+  EXPECT_EQ(gfx::Rect(kViewportSize), hit_test_region_list->bounds);
+  EXPECT_TRUE(hit_test_region_list->regions.empty());
 }
 
 TEST_P(LayerTreeHostImplTest, SkipOnDrawDoesNotUpdateDrawParams) {
@@ -13715,7 +13375,7 @@ class UnifiedScrollingTest : public LayerTreeHostImplTest {
   }
 
   void CreateScroller(
-      uint32_t main_thread_repaint_reasons,
+      MainThreadRepaintReasons main_thread_repaint_reasons = {},
       HitTestOpaqueness hit_test_opaqueness = HitTestOpaqueness::kOpaque) {
     // Creates a regular composited scroller that comes with a ScrollNode and
     // Layer.
@@ -13764,7 +13424,7 @@ class UnifiedScrollingTest : public LayerTreeHostImplTest {
     ScrollStatus status = GetInputHandler().ScrollBegin(
         scroll_state.get(), ui::ScrollInputType::kWheel);
 
-    if (status.main_thread_hit_test_reasons) {
+    if (!status.main_thread_hit_test_reasons.empty()) {
       to_be_continued_scroll_begin_ = std::move(scroll_state);
     }
 
@@ -13779,8 +13439,8 @@ class UnifiedScrollingTest : public LayerTreeHostImplTest {
         std::move(to_be_continued_scroll_begin_);
 
     scroll_state->data()->set_current_native_scrolling_element(element_id);
-    scroll_state->data()->main_thread_hit_tested_reasons =
-        MainThreadScrollingReason::kFailedHitTest;
+    scroll_state->data()->main_thread_hit_tested_reasons = {
+        MainThreadHitTestReason::kFailedHitTest};
 
     return GetInputHandler().ScrollBegin(scroll_state.get(),
                                          ui::ScrollInputType::kWheel);
@@ -13861,7 +13521,6 @@ class UnifiedScrollingTest : public LayerTreeHostImplTest {
   viz::BeginFrameArgs begin_frame_args_;
 
   std::unique_ptr<ScrollState> to_be_continued_scroll_begin_;
-  base::test::ScopedFeatureList scoped_feature_list;
 };
 
 INSTANTIATE_COMMIT_TO_TREE_TEST_P(UnifiedScrollingTest);
@@ -13879,8 +13538,10 @@ TEST_P(UnifiedScrollingTest, UnifiedScrollMainThreadScrollHitTestRegion) {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
 
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-              status.main_thread_hit_test_reasons);
+    EXPECT_EQ(
+        MainThreadHitTestReasons{
+            MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+        status.main_thread_hit_test_reasons);
 
     // The scroll hasn't started yet though.
     EXPECT_FALSE(CurrentlyScrollingNode());
@@ -13893,8 +13554,7 @@ TEST_P(UnifiedScrollingTest, UnifiedScrollMainThreadScrollHitTestRegion) {
     ScrollStatus status = ContinuedScrollBegin(ScrollerElementId());
 
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
     EXPECT_TRUE(CurrentlyScrollingNode());
     EXPECT_EQ(ScrollerNode(), CurrentlyScrollingNode());
@@ -13939,8 +13599,10 @@ TEST_P(UnifiedScrollingTest, MainThreadHitTestLatchBubbling) {
 
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
-    ASSERT_EQ(MainThreadScrollingReason::kMainThreadScrollHitTestRegion,
-              status.main_thread_hit_test_reasons);
+    ASSERT_EQ(
+        MainThreadHitTestReasons{
+            MainThreadHitTestReason::kMainThreadScrollHitTestRegion},
+        status.main_thread_hit_test_reasons);
     status = ContinuedScrollBegin(ScrollerElementId());
 
     // Since the hit tested scroller in ContinuedScrollBegin was fully
@@ -13982,10 +13644,8 @@ TEST_P(UnifiedScrollingTest, MainThreadHitTestScrollNodeNotFound) {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     status = ContinuedScrollBegin(kMixed);
     EXPECT_EQ(ScrollThread::kScrollIgnored, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_repaint_reasons);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   }
 }
 
@@ -14007,8 +13667,7 @@ TEST_P(UnifiedScrollingTest, NonCompositedScrollOnCompositor) {
 
   ScrollStatus status = ScrollBegin(gfx::Vector2d(10, 10));
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_hit_test_reasons);
+  EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   EXPECT_EQ(ScrollerNode(), CurrentlyScrollingNode());
   GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
 }
@@ -14024,7 +13683,7 @@ TEST_P(UnifiedScrollingTest,
   // a layer with mixed hit test opaqueness over top it. This simulates the
   // case where a squashing layer obscuring a scroller makes the hit test
   // unreliable.
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain);
+  CreateScroller();
   CreateLayerCoveringWholeViewportEscapingScrollers(HitTestOpaqueness::kMixed);
 
   // Scrolling over a squashing-like layer that cannot be reliably hit tested
@@ -14032,7 +13691,7 @@ TEST_P(UnifiedScrollingTest,
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+    EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
               status.main_thread_hit_test_reasons);
   }
 
@@ -14041,8 +13700,7 @@ TEST_P(UnifiedScrollingTest,
   {
     ScrollStatus status = ContinuedScrollBegin(ScrollerElementId());
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
     EXPECT_TRUE(CurrentlyScrollingNode());
     EXPECT_EQ(ScrollerNode(), CurrentlyScrollingNode());
@@ -14054,7 +13712,7 @@ TEST_P(UnifiedScrollingTest,
 // These layers should not affect the unreliable hit test on the target layer.
 TEST_P(UnifiedScrollingTest,
        LayerMixedHitTestOpaquenessCausesMainThreadHitTest2) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain);
+  CreateScroller();
   CreateLayerCoveringWholeViewportInScroller(HitTestOpaqueness::kMixed);
   CreateLayerCoveringWholeViewportEscapingScrollers(HitTestOpaqueness::kMixed);
   CreateLayerCoveringWholeViewportInScroller(HitTestOpaqueness::kMixed);
@@ -14062,15 +13720,14 @@ TEST_P(UnifiedScrollingTest,
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+    EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
               status.main_thread_hit_test_reasons);
   }
 
   {
     ScrollStatus status = ContinuedScrollBegin(ScrollerElementId());
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
 
     EXPECT_TRUE(CurrentlyScrollingNode());
     EXPECT_EQ(ScrollerNode(), CurrentlyScrollingNode());
@@ -14080,13 +13737,12 @@ TEST_P(UnifiedScrollingTest,
 // Similar to LayerMixedHitTestOpaquenessCausesMainThreadHitTest, but the layer
 // is opaque to hit test.
 TEST_P(UnifiedScrollingTest, LayerOpaqueToHitTestScrollsOnCompositor) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain);
+  CreateScroller();
   CreateLayerCoveringWholeViewportEscapingScrollers(HitTestOpaqueness::kOpaque);
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     // We can start scroll the scroll parent of the layer, which is the outer
     // viewport scroll layer.
     EXPECT_EQ(host_impl_->OuterViewportScrollNode(), CurrentlyScrollingNode());
@@ -14094,15 +13750,14 @@ TEST_P(UnifiedScrollingTest, LayerOpaqueToHitTestScrollsOnCompositor) {
 }
 
 TEST_P(UnifiedScrollingTest, FixedLayerOpaqueToHitTestScrollsOnCompositor) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain);
+  CreateScroller();
   CreateLayerCoveringWholeViewport(InnerViewportScrollLayer(),
                                    HitTestOpaqueness::kOpaque);
 
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     // See InputHandler::GetNodeToScroll() for why the scrolling node is the
     // outer viewport scroll node instead of the inner viewport scroll node.
     EXPECT_EQ(host_impl_->OuterViewportScrollNode(), CurrentlyScrollingNode());
@@ -14111,29 +13766,28 @@ TEST_P(UnifiedScrollingTest, FixedLayerOpaqueToHitTestScrollsOnCompositor) {
 
 TEST_P(UnifiedScrollingTest,
        LayerOpaqueToHitTestEscapingScrollersWithMixedToHitTestLayers) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain);
+  CreateScroller();
   CreateLayerCoveringWholeViewportInScroller(HitTestOpaqueness::kMixed);
   CreateLayerCoveringWholeViewportEscapingScrollers(HitTestOpaqueness::kOpaque);
   CreateLayerCoveringWholeViewportInScroller(HitTestOpaqueness::kMixed);
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+    EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
               status.main_thread_hit_test_reasons);
   }
 }
 
 TEST_P(UnifiedScrollingTest,
        ReliableScrollHitTestWithOpaqueAndMixedToHitTestLayers) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain);
+  CreateScroller();
   CreateLayerCoveringWholeViewportInScroller(HitTestOpaqueness::kMixed);
   CreateLayerCoveringWholeViewportInScroller(HitTestOpaqueness::kOpaque);
   CreateLayerCoveringWholeViewportInScroller(HitTestOpaqueness::kMixed);
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
     EXPECT_EQ(ScrollerNode(), CurrentlyScrollingNode());
   }
 }
@@ -14143,31 +13797,28 @@ TEST_P(UnifiedScrollingTest,
 // success without needing a main thread hit test.
 TEST_P(UnifiedScrollingTest, MainThreadScrollingReasonsScrollOnCompositor) {
   CreateScroller(
-      MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects);
+      {MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects});
 
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-              status.main_thread_hit_test_reasons);
+    EXPECT_TRUE(status.main_thread_hit_test_reasons.empty());
   }
 }
 
 TEST_P(UnifiedScrollingTest, UnreliableHitTestOnNonOpaqueToHitTestScroller) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain,
-                 HitTestOpaqueness::kMixed);
+  CreateScroller({}, HitTestOpaqueness::kMixed);
 
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
     EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-    EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+    EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
               status.main_thread_hit_test_reasons);
   }
 }
 
 TEST_P(UnifiedScrollingTest, ScrollbarLayerClippedByRoundedCorner) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain,
-                 HitTestOpaqueness::kMixed);
+  CreateScroller({}, HitTestOpaqueness::kMixed);
   auto* scrollbar_layer = AddLayer<PaintedScrollbarLayerImpl>(
       host_impl_->active_tree(), ScrollbarOrientation::kVertical, false, true);
   CreateEffectNode(ScrollerLayer()).node_or_ancestor_has_fast_rounded_corner =
@@ -14184,9 +13835,8 @@ TEST_P(UnifiedScrollingTest, ScrollbarLayerClippedByRoundedCorner) {
           .get(),
       ui::ScrollInputType::kWheel);
   EXPECT_EQ(ScrollThread::kScrollOnImplThread, status.thread);
-  EXPECT_EQ(MainThreadScrollingReason::kNotScrollingOnMain,
-            status.main_thread_repaint_reasons);
-  EXPECT_EQ(MainThreadScrollingReason::kFailedHitTest,
+  EXPECT_TRUE(status.main_thread_repaint_reasons.empty());
+  EXPECT_EQ(MainThreadHitTestReasons{MainThreadHitTestReason::kFailedHitTest},
             status.main_thread_hit_test_reasons);
 }
 
@@ -14215,7 +13865,7 @@ void UnifiedScrollingTest::TestNonCompositedScrollingState(
   // test parameter.
   {
     ScrollStatus status = ScrollBegin(gfx::Vector2d(0, 10));
-    if (status.main_thread_hit_test_reasons) {
+    if (!status.main_thread_hit_test_reasons.empty()) {
       ContinuedScrollBegin(ScrollerElementId());
     }
 
@@ -14285,12 +13935,13 @@ void UnifiedScrollingTest::TestNonCompositedScrollingState(
 // thread reason is removed.
 TEST_P(UnifiedScrollingTest, MainThreadReasonsScrollDoesntAffectTransform) {
   CreateScroller(
-      MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects);
+      {MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects});
 
   TestNonCompositedScrollingState(/*mutates_transform_tree=*/false);
 
   ASSERT_EQ(ScrollerNode()->main_thread_repaint_reasons,
-            MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects);
+            MainThreadRepaintReasons{
+                MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects});
   TransformTree& tree = GetPropertyTrees()->transform_tree_mutable();
   TransformNode& transform_node =
       tree.MutableNode(ScrollerNode()->transform_id);
@@ -14298,8 +13949,7 @@ TEST_P(UnifiedScrollingTest, MainThreadReasonsScrollDoesntAffectTransform) {
   // Removing the main thread reason bit should start mutating the transform
   // tree.
   {
-    ScrollerNode()->main_thread_repaint_reasons =
-        MainThreadScrollingReason::kNotScrollingOnMain;
+    ScrollerNode()->main_thread_repaint_reasons = MainThreadRepaintReasons{};
     UpdateDrawProperties(host_impl_->active_tree());
     host_impl_->active_tree()->DidBecomeActive();
 
@@ -14351,7 +14001,7 @@ TEST_P(UnifiedScrollingTest, NonCompositedScrollerDoesntAffectTransform) {
 // When scrolling a composited scroller that just happens to have needed a main
 // thread hit test first, we should modify the transform tree as usual.
 TEST_P(UnifiedScrollingTest, CompositedWithSquashedLayerMutatesTransform) {
-  CreateScroller(MainThreadScrollingReason::kNotScrollingOnMain);
+  CreateScroller();
   CreateLayerCoveringWholeViewportEscapingScrollers(HitTestOpaqueness::kMixed);
 
   TestNonCompositedScrollingState(/*mutates_transform_tree=*/true);
@@ -14977,6 +14627,8 @@ TEST_P(LayerTreeHostImplEventMetricPreservationTest, PreserveMetrics) {
                  base::Milliseconds(14),
              &tick_clock,
              /* trace_id= */ std::nullopt,
+             /* scroll_begin_generated_timestamp= */ base::TimeTicks() +
+                 base::Milliseconds(9),
              /* scroll_begin_arrival_timestamp= */ base::TimeTicks() +
                  base::Milliseconds(10)),
          EventMetrics::CreateForTesting(
@@ -14994,6 +14646,8 @@ TEST_P(LayerTreeHostImplEventMetricPreservationTest, PreserveMetrics) {
              /* arrived_in_browser_main_timestamp= */ base::TimeTicks() +
                  base::Milliseconds(18),
              &tick_clock,
+             /* scroll_begin_generated_timestamp= */ base::TimeTicks() +
+                 base::Milliseconds(9),
              /* scroll_begin_arrival_timestamp= */ base::TimeTicks() +
                  base::Milliseconds(10))});
     switch (GetParam().should_preserve) {
@@ -15045,6 +14699,160 @@ TEST_P(LayerTreeHostImplEventMetricPreservationTest, PreserveMetrics) {
   }
 }
 
+namespace {
+
+// Dispatches `scroll_state` as a gesture scroll update inside an event metrics
+// scope, the way `InputHandlerProxy` does, and returns the observations
+// recorded on the update's metrics.
+std::vector<ScrollUpdateEventMetrics::AppliedScrollObservation>
+ScrollUpdateAndGetObservations(LayerTreeHostImpl* host_impl,
+                               ScrollState scroll_state,
+                               ui::ScrollInputType input_type) {
+  const base::TimeTicks update_input_timestamp = base::TimeTicks::Now();
+  std::unique_ptr<ScrollUpdateEventMetrics> metrics =
+      ScrollUpdateEventMetrics::CreateForTesting(
+          ui::EventType::kGestureScrollUpdate, input_type,
+          /*is_inertial=*/false,
+          ScrollUpdateEventMetrics::ScrollUpdateType::kContinued,
+          /*delta=*/scroll_state.delta_y(),
+          /*timestamp=*/update_input_timestamp,
+          /*arrived_in_browser_main_timestamp=*/update_input_timestamp,
+          base::DefaultTickClock::GetInstance(),
+          /*trace_id=*/std::nullopt,
+          /*scroll_begin_generated_timestamp=*/
+          update_input_timestamp - base::Milliseconds(2),
+          /*scroll_begin_arrival_timestamp=*/
+          update_input_timestamp - base::Milliseconds(1));
+  {
+    auto monitor = host_impl->GetScopedEventMetricsMonitor(
+        base::BindOnce([](std::unique_ptr<EventMetrics> metrics,
+                          bool handled) { return metrics; },
+                       std::move(metrics)));
+    host_impl->GetInputHandler().ScrollUpdate(std::move(scroll_state));
+  }
+
+  // Observations are attached when the monitor ends, so read them back from the
+  // saved metrics the monitor handed to the manager.
+  EventMetrics::List saved_events =
+      host_impl->TakeSavedEventsMetricsForTesting();
+  CHECK_EQ(saved_events.size(), 1u);
+  return saved_events[0]->AsScrollUpdate()->applied_scroll_observations();
+}
+
+}  // namespace
+
+// An update that moves content records an observation naming the scroller that
+// moved.
+TEST_P(LayerTreeHostImplTest,
+       ScrollPerformanceTimingRecordsAppliedScrollWhenEnabled) {
+  LayerTreeSettings settings = DefaultSettings();
+  settings.enable_scroll_performance_timing = true;
+  CreateHostImpl(settings, CreateLayerTreeFrameSink());
+  SetupViewportLayersOuterScrolls(gfx::Size(100, 100), gfx::Size(1000, 1000));
+  LayerImpl* child_scroller = AddScrollableLayer(
+      OuterViewportScrollLayer(), gfx::Size(100, 100), gfx::Size(1000, 1000));
+  DrawFrame();
+
+  GetInputHandler().ScrollBegin(
+      BeginState(gfx::Point(50, 50), gfx::Vector2dF(0, 10),
+                 ui::ScrollInputType::kTouchscreen)
+          .get(),
+      ui::ScrollInputType::kTouchscreen);
+
+  EXPECT_THAT(
+      ScrollUpdateAndGetObservations(
+          host_impl_.get(),
+          UpdateState(gfx::Point(50, 50), gfx::Vector2dF(0, 10),
+                      ui::ScrollInputType::kTouchscreen),
+          ui::ScrollInputType::kTouchscreen),
+      ElementsAre(
+          Field(&ScrollUpdateEventMetrics::AppliedScrollObservation::element_id,
+                child_scroller->element_id())));
+
+  GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
+}
+
+// An update that moves no content because the scroller is already at its extent
+// records nothing.
+TEST_P(LayerTreeHostImplTest,
+       ScrollPerformanceTimingRecordsNothingWithoutAppliedScroll) {
+  LayerTreeSettings settings = DefaultSettings();
+  settings.enable_scroll_performance_timing = true;
+  CreateHostImpl(settings, CreateLayerTreeFrameSink());
+  SetupViewportLayersOuterScrolls(gfx::Size(100, 100), gfx::Size(1000, 1000));
+  DrawFrame();
+
+  GetInputHandler().ScrollBegin(BeginState(gfx::Point(), gfx::Vector2dF(0, -10),
+                                           ui::ScrollInputType::kTouchscreen)
+                                    .get(),
+                                ui::ScrollInputType::kTouchscreen);
+  ASSERT_TRUE(host_impl_->CurrentlyScrollingNode());
+
+  EXPECT_THAT(ScrollUpdateAndGetObservations(
+                  host_impl_.get(),
+                  UpdateState(gfx::Point(), gfx::Vector2dF(0, -10),
+                              ui::ScrollInputType::kTouchscreen),
+                  ui::ScrollInputType::kTouchscreen),
+              IsEmpty());
+  EXPECT_POINTF_EQ(gfx::PointF(0, 0),
+                   CurrentScrollOffset(OuterViewportScrollLayer()));
+
+  GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
+}
+
+// With the setting disabled, an update that moves content records nothing.
+TEST_P(LayerTreeHostImplTest,
+       ScrollPerformanceTimingRecordsNothingWhenDisabled) {
+  LayerTreeSettings settings = DefaultSettings();
+  settings.enable_scroll_performance_timing = false;
+  CreateHostImpl(settings, CreateLayerTreeFrameSink());
+  SetupViewportLayersOuterScrolls(gfx::Size(100, 100), gfx::Size(1000, 1000));
+  DrawFrame();
+
+  GetInputHandler().ScrollBegin(BeginState(gfx::Point(), gfx::Vector2dF(0, 10),
+                                           ui::ScrollInputType::kTouchscreen)
+                                    .get(),
+                                ui::ScrollInputType::kTouchscreen);
+
+  EXPECT_THAT(ScrollUpdateAndGetObservations(
+                  host_impl_.get(),
+                  UpdateState(gfx::Point(), gfx::Vector2dF(0, 10),
+                              ui::ScrollInputType::kTouchscreen),
+                  ui::ScrollInputType::kTouchscreen),
+              IsEmpty());
+  EXPECT_POINTF_EQ(gfx::PointF(0, 10),
+                   CurrentScrollOffset(OuterViewportScrollLayer()));
+
+  GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
+}
+
+// An animated scroll applies its movement on later animation ticks, so the
+// update that creates the animation records nothing.
+TEST_P(LayerTreeHostImplTest,
+       ScrollPerformanceTimingRecordsNothingForAnimatedScroll) {
+  LayerTreeSettings settings = DefaultSettings();
+  settings.enable_scroll_performance_timing = true;
+  ASSERT_TRUE(settings.enable_smooth_scroll);
+  CreateHostImpl(settings, CreateLayerTreeFrameSink());
+  SetupViewportLayersOuterScrolls(gfx::Size(100, 100), gfx::Size(1000, 1000));
+  DrawFrame();
+
+  GetInputHandler().ScrollBegin(BeginState(gfx::Point(), gfx::Vector2dF(0, 10),
+                                           ui::ScrollInputType::kWheel)
+                                    .get(),
+                                ui::ScrollInputType::kWheel);
+
+  EXPECT_THAT(ScrollUpdateAndGetObservations(
+                  host_impl_.get(),
+                  AnimatedUpdateState(gfx::Point(), gfx::Vector2dF(0, 10)),
+                  ui::ScrollInputType::kWheel),
+              IsEmpty());
+  EXPECT_POINTF_EQ(gfx::PointF(0, 0),
+                   CurrentScrollOffset(OuterViewportScrollLayer()));
+
+  GetInputHandler().ScrollEnd(/*should_snap=*/false, std::nullopt);
+}
+
 class ConcurrentImplOnlyScrollAnimationsTest : public LayerTreeHostImplTest {
  public:
   gfx::PointF CreateAndTickScrollAnimations();
@@ -15057,7 +14865,6 @@ class ConcurrentImplOnlyScrollAnimationsTest : public LayerTreeHostImplTest {
   gfx::PointF target_offset2_ = gfx::PointF(0., 4.);
   raw_ptr<LayerImpl> scroller1_;
   raw_ptr<LayerImpl> scroller2_;
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 INSTANTIATE_COMMIT_TO_TREE_TEST_P(ConcurrentImplOnlyScrollAnimationsTest);
@@ -15238,13 +15045,26 @@ class ConcurrentSnapAnimationsTest : public LayerTreeHostImplTest {
     DrawFrame();
   }
 
+  void TickScrollAnimationsUntilIdle() {
+    // Tick snap animations to completion to avoid violating
+    // deferred_scroll_end_
+    // DCHECK in InputHandler::ScrollEnd.
+    AnimationHost* animation_host = GetImplAnimationHost();
+    int t = 1;
+    while (animation_host->HasImplOnlyScrollAnimatingElement()) {
+      animation_host->TickAnimations(
+          base::TimeTicks() + base::Milliseconds(t++ * 100),
+          host_impl_->GetScrollTree(), true, nullptr);
+      animation_host->UpdateAnimationState(true, nullptr);
+    }
+  }
+
   raw_ptr<LayerImpl> snapping_layer1_ = nullptr;
   raw_ptr<LayerImpl> snapping_layer2_ = nullptr;
   raw_ptr<ScrollNode> scroll_node1_ = nullptr;
   raw_ptr<ScrollNode> scroll_node2_ = nullptr;
   ElementId container1_id_;
   ElementId container2_id_;
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 INSTANTIATE_COMMIT_TO_TREE_TEST_P(ConcurrentSnapAnimationsTest);
@@ -15296,16 +15116,7 @@ TEST_P(ConcurrentSnapAnimationsTest, TrackAnimatingSnapTargetIds) {
   EXPECT_EQ(snap_state_map.at(container2_id_).animating_snap_target_ids_.y,
             ElementId(30));
 
-  // Tick snap animations to completion to avoid violating deferred_scroll_end_
-  // DCHECK in InputHandler::ScrollEnd.
-  AnimationHost* animation_host = GetImplAnimationHost();
-  int t = 1;
-  while (animation_host->HasImplOnlyScrollAnimatingElement()) {
-    animation_host->TickAnimations(
-        base::TimeTicks() + base::Milliseconds(t++ * 100),
-        host_impl_->GetScrollTree(), true, nullptr);
-    animation_host->UpdateAnimationState(true, nullptr);
-  }
+  TickScrollAnimationsUntilIdle();
 
   // Finish the snap animation for scroll_node1.
   handler.ScrollOffsetAnimationFinished(container1_id_);
@@ -15318,6 +15129,130 @@ TEST_P(ConcurrentSnapAnimationsTest, TrackAnimatingSnapTargetIds) {
   handler.ScrollOffsetAnimationFinished(container2_id_);
   EXPECT_FALSE(snap_state_map.contains(container1_id_));
   EXPECT_FALSE(snap_state_map.contains(container2_id_));
+}
+
+// A smooth scroll animation can finish while the gesture is still ongoing
+// (e.g. one wheel tick's smooth animation completes while the user keeps
+// scrolling). SnapAtScrollEnd triggered from ScrollOffsetAnimationFinished in
+// that situation must not clear the latched node, otherwise subsequent
+// ScrollUpdate calls early-return and scrolling stalls
+// (https://crbug.com/504284803)
+TEST_P(ConcurrentSnapAnimationsTest,
+       MidGestureScrollOffsetAnimationFinishedKeepsLatchedNode) {
+  auto& handler = GetInputHandler();
+
+  gfx::Point position(50, 50);
+  ui::ScrollInputType type = ui::ScrollInputType::kWheel;
+  base::flat_map<ElementId, InputHandler::SnapAnimationData>& snap_state_map =
+      handler.get_snap_animation_data_map_for_testing();
+
+  // Begin a wheel gesture on the snap container and perform an animated
+  // (kScrollByPixel) update, which creates an impl-only smooth scroll
+  // animation.
+  handler.ScrollBegin(BeginState(position, gfx::Vector2dF(0, 150), type).get(),
+                      type);
+  host_impl_->GetScrollTree().set_currently_scrolling_node(scroll_node1_->id);
+  ASSERT_TRUE(
+      handler
+          .ScrollUpdate(AnimatedUpdateState(position, gfx::Vector2dF(0, 150)))
+          .did_scroll);
+
+  // Let the smooth scroll animation finish. No ScrollEnd is issued: the
+  // gesture is still in progress, mimicking the user keeps scrolling.
+  TickScrollAnimationsUntilIdle();
+
+  // The smooth animation finished mid-gesture -> SnapAtScrollEnd starts a
+  // snap animation. The latched node must be preserved so further updates
+  // keep working; without the fix it was cleared here.
+  handler.ScrollOffsetAnimationFinished(container1_id_);
+  EXPECT_TRUE(snap_state_map.contains(container1_id_));
+  EXPECT_TRUE(host_impl_->GetScrollTree().CurrentlyScrollingNode());
+
+  // The user keeps scrolling: the update must still be consumed (it retargets
+  // the running snap animation). Without the fix this returned
+  // did_scroll=false.
+  EXPECT_TRUE(
+      handler
+          .ScrollUpdate(AnimatedUpdateState(position, gfx::Vector2dF(0, 100)))
+          .did_scroll);
+
+  // Clean teardown: abort the retargeted animation and end without snapping so
+  // no new snap animation is created.
+  GetImplAnimationHost()->ScrollAnimationAbort(container1_id_);
+  handler.ScrollEnd(/*should_snap=*/false, std::nullopt);
+  EXPECT_FALSE(host_impl_->GetScrollTree().CurrentlyScrollingNode());
+}
+
+// When the GSE arrives while a smooth animation is still running, the
+// scroll-end is deferred. Once that animation finishes, SnapAtScrollEnd must
+// still clear the latched node so a new gesture during the snap animation can
+// latch to a different container.
+TEST_P(ConcurrentSnapAnimationsTest,
+       DeferredGestureScrollOffsetAnimationFinishedClearsLatchedNode) {
+  auto& handler = GetInputHandler();
+
+  gfx::Point position(50, 50);
+  ui::ScrollInputType type = ui::ScrollInputType::kWheel;
+  base::flat_map<ElementId, InputHandler::SnapAnimationData>& snap_state_map =
+      handler.get_snap_animation_data_map_for_testing();
+
+  handler.ScrollBegin(BeginState(position, gfx::Vector2dF(0, 150), type).get(),
+                      type);
+  host_impl_->GetScrollTree().set_currently_scrolling_node(scroll_node1_->id);
+  ASSERT_TRUE(
+      handler
+          .ScrollUpdate(AnimatedUpdateState(position, gfx::Vector2dF(0, 150)))
+          .did_scroll);
+
+  // GSE arrives while the smooth animation is still running -> ScrollEnd
+  // defers and leaves the node latched.
+  handler.ScrollEnd(/*should_snap=*/true, std::nullopt);
+  EXPECT_TRUE(host_impl_->GetScrollTree().CurrentlyScrollingNode());
+
+  // The smooth animation finishes -> gesture has ended (scroll-end deferred),
+  // so SnapAtScrollEnd clears the latched node.
+  TickScrollAnimationsUntilIdle();
+  handler.ScrollOffsetAnimationFinished(container1_id_);
+  EXPECT_FALSE(host_impl_->GetScrollTree().CurrentlyScrollingNode());
+  EXPECT_TRUE(snap_state_map.contains(container1_id_));
+
+  // Flush the snap animation + deferred scroll-end for clean teardown.
+  TickScrollAnimationsUntilIdle();
+  handler.ScrollOffsetAnimationFinished(container1_id_);
+  EXPECT_FALSE(host_impl_->GetScrollTree().CurrentlyScrollingNode());
+  EXPECT_FALSE(snap_state_map.contains(container1_id_));
+}
+
+// The ScrollEnd path (should_snap with no running animation) must continue to
+// clear the latched node -- unchanged behavior.
+TEST_P(ConcurrentSnapAnimationsTest, GestureScrollEndSnapClearsLatchedNode) {
+  auto& handler = GetInputHandler();
+
+  gfx::Point position(50, 50);
+  ui::ScrollInputType type = ui::ScrollInputType::kWheel;
+  base::flat_map<ElementId, InputHandler::SnapAnimationData>& snap_state_map =
+      handler.get_snap_animation_data_map_for_testing();
+
+  handler.ScrollBegin(BeginState(position, gfx::Vector2dF(0, 150), type).get(),
+                      type);
+  host_impl_->GetScrollTree().set_currently_scrolling_node(scroll_node1_->id);
+  ASSERT_TRUE(
+      handler
+          .ScrollUpdate(AnimatedUpdateState(position, gfx::Vector2dF(0, 150)))
+          .did_scroll);
+
+  // Finish the smooth animation first so ScrollEnd takes the direct snap path
+  // rather than deferring.
+  TickScrollAnimationsUntilIdle();
+
+  handler.ScrollEnd(/*should_snap=*/true, std::nullopt);
+  EXPECT_FALSE(host_impl_->GetScrollTree().CurrentlyScrollingNode());
+  EXPECT_TRUE(snap_state_map.contains(container1_id_));
+
+  // Flush the snap animation + deferred scroll-end for clean teardown.
+  TickScrollAnimationsUntilIdle();
+  handler.ScrollOffsetAnimationFinished(container1_id_);
+  EXPECT_FALSE(snap_state_map.contains(container1_id_));
 }
 
 class ElasticOverscrollTest : public LayerTreeHostImplTest {
@@ -15342,7 +15277,8 @@ INSTANTIATE_COMMIT_TO_TREE_TEST_P(ElasticOverscrollTest);
 
 class ElasticOverscrollInvalidationTest : public ElasticOverscrollTest {
  public:
-  void SetupScroll(bool is_composited, uint32_t main_thread_repaint_reasons) {
+  void SetupScroll(bool is_composited,
+                   MainThreadRepaintReasons main_thread_repaint_reasons = {}) {
     SetupViewportLayersOuterScrolls(gfx::Size(100, 100), gfx::Size(100, 100));
     layer = AddScrollableLayer(OuterViewportScrollLayer(), gfx::Size(100, 100),
                                gfx::Size(200, 200));
@@ -15378,8 +15314,7 @@ class ElasticOverscrollInvalidationTest : public ElasticOverscrollTest {
 TEST_P(ElasticOverscrollInvalidationTest,
        ElasticOverscrollInvalidationComposited) {
   // Setup a composited scroller.
-  SetupScroll(true /*is_composited*/,
-              MainThreadScrollingReason::kNotScrollingOnMain);
+  SetupScroll(true /*is_composited*/);
 
   CreateElasticityHelper();
 
@@ -15394,8 +15329,7 @@ TEST_P(ElasticOverscrollInvalidationTest,
 TEST_P(ElasticOverscrollInvalidationTest,
        ElasticOverscrollInvalidationThreadedOnly) {
   // Setup a non-composited, threaded scroller. (raster inducing)
-  SetupScroll(false /*is_composited*/,
-              MainThreadScrollingReason::kNotScrollingOnMain);
+  SetupScroll(false /*is_composited*/);
 
   CreateElasticityHelper();
 
@@ -15416,7 +15350,7 @@ TEST_P(ElasticOverscrollInvalidationTest,
        ElasticOverscrollInvalidationMainOnly) {
   // Setup a main thread only scroller. (disables overscroll effect)
   SetupScroll(false /*is_composited*/,
-              MainThreadScrollingReason::kPreferNonCompositedScrolling);
+              {MainThreadRepaintReason::kPreferNonCompositedScrolling});
 
   CreateElasticityHelper();
 
@@ -15430,8 +15364,7 @@ TEST_P(ElasticOverscrollInvalidationTest,
 
 TEST_P(ElasticOverscrollInvalidationTest, ElasticOverscrollSyncsToPendingTree) {
   // Configure as a threaded, non-composited scroller.
-  SetupScroll(false /*is_composited*/,
-              MainThreadScrollingReason::kNotScrollingOnMain);
+  SetupScroll(false /*is_composited*/);
 
   ElementId id = layer->element_id();
   EXPECT_EQ(id, scroll_node->element_id);
@@ -15675,7 +15608,14 @@ TEST_P(OverscrollEffectTest, RespectsOverscrollBehaviorOnRoot) {
 
 // TODO(crbug.com/508672616): Unbounded element is not implemented for
 // TreesInViz yet.
-class UnboundedElementTest : public LayerTreeHostImplTest {};
+class UnboundedElementTest : public LayerTreeHostImplTest {
+ public:
+  LayerTreeSettings DefaultSettings() override {
+    LayerTreeSettings settings = LayerTreeHostImplTest::DefaultSettings();
+    settings.enable_unbounded_element = true;
+    return settings;
+  }
+};
 INSTANTIATE_COMMIT_TO_TREE_BASE_TEST_P(UnboundedElementTest,
                                        CommitToActiveTree,
                                        CommitToPendingTree);
@@ -15693,6 +15633,81 @@ TEST_P(UnboundedElementTest, UnboundedCompositorFrameExtraction) {
   EXPECT_TRUE(effect_tree.Node(effect_node_id).HasRenderSurface());
   EXPECT_EQ(RenderSurfaceReason::kUnboundedElement,
             effect_tree.Node(effect_node_id).render_surface_reason);
+}
+
+TEST_P(UnboundedElementTest, IsUnboundedMember) {
+  auto* root = SetupDefaultRootLayer(gfx::Size(100, 100));
+  auto* unbounded_layer = AddLayerInActiveTree();
+  CopyProperties(root, unbounded_layer);
+
+  EXPECT_FALSE(root->IsUnboundedMember());
+  EXPECT_FALSE(unbounded_layer->IsUnboundedMember());
+
+  EffectNode& effect_node = CreateEffectNode(unbounded_layer);
+  effect_node.render_surface_reason = RenderSurfaceReason::kUnboundedElement;
+
+  EXPECT_FALSE(root->IsUnboundedMember());
+  EXPECT_TRUE(unbounded_layer->IsUnboundedMember());
+
+  auto* child_layer = AddLayerInActiveTree();
+  CopyProperties(unbounded_layer, child_layer);
+  EXPECT_TRUE(child_layer->IsUnboundedMember());
+}
+
+TEST_P(UnboundedElementTest, HasDamageWithUnboundedElementOutsideViewport) {
+  // Viewport is 100x100.
+  auto* root = SetupDefaultRootLayer(gfx::Size(100, 100));
+
+  LayerTreeImpl* active_tree = host_impl_->active_tree();
+
+  // Add a layer inside the unbounded element positioned at (0, 200, 50, 50),
+  // which is strictly outside the 100x100 viewport.
+  auto* unbounded_layer = AddLayerInActiveTree();
+  unbounded_layer->SetBounds(gfx::Size(50, 50));
+  unbounded_layer->SetOffsetToTransformParent(gfx::Vector2dF(0, 200));
+  unbounded_layer->SetDrawsContent(true);
+  unbounded_layer->SetHitTestOpaqueness(HitTestOpaqueness::kOpaque);
+  CopyProperties(root, unbounded_layer);
+
+  // Create an unbounded element effect node with a render surface.
+  EffectNode& effect_node = CreateEffectNode(unbounded_layer);
+  effect_node.render_surface_reason = RenderSurfaceReason::kUnboundedElement;
+
+  host_impl_->SetUnboundedFrameSink(nullptr, viz::LocalSurfaceId());
+
+  UpdateDrawProperties(active_tree);
+
+  // Initial draw clears local surface ID change and initial damage.
+  auto args1 = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, viz::BeginFrameArgs::kManualSourceId, 1,
+      base::TimeTicks() + base::Milliseconds(1));
+  host_impl_->WillBeginImplFrame(args1);
+  TestFrameData initial_frame;
+  EXPECT_EQ(DrawResult::kSuccess, host_impl_->PrepareToDraw(&initial_frame));
+  host_impl_->DrawLayers(&initial_frame);
+  host_impl_->DidDrawAllLayers(initial_frame);
+  host_impl_->DidFinishImplFrame(args1);
+
+  // Invalidate only the unbounded layer outside the viewport.
+  unbounded_layer->UnionUpdateRect(gfx::Rect(0, 0, 50, 50));
+  DamageTracker::UpdateDamageTracking(active_tree);
+
+  // The root surface damage rect does not intersect root surface content rect.
+  const RenderSurfaceImpl* root_surface = active_tree->RootRenderSurface();
+  EXPECT_FALSE(
+      root_surface->GetDamageRect().Intersects(root_surface->content_rect()));
+
+  auto args2 = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, viz::BeginFrameArgs::kManualSourceId, 2,
+      base::TimeTicks() + base::Milliseconds(2));
+  host_impl_->WillBeginImplFrame(args2);
+  TestFrameData damaged_frame;
+  damaged_frame.begin_frame_ack = viz::BeginFrameAck(args2, true);
+  EXPECT_EQ(DrawResult::kSuccess, host_impl_->PrepareToDraw(&damaged_frame));
+  EXPECT_FALSE(damaged_frame.has_no_damage);
+  host_impl_->DrawLayers(&damaged_frame);
+  host_impl_->DidDrawAllLayers(damaged_frame);
+  host_impl_->DidFinishImplFrame(args2);
 }
 
 TEST_P(LayerTreeHostImplTest, CollectTrackedElementRects) {
@@ -15943,6 +15958,32 @@ TEST_P(LayerTreeHostImplTest,
   // occluder should NOT subtract from the tracked element's visible bounds.
   // Visible bounds should remain (10, 10, 50, 50).
   EXPECT_EQ(gfx::Rect(10, 10, 50, 50), rects.at(kFeature0)[0].visible_bounds);
+}
+
+TEST_P(LayerTreeHostImplTest, NormalizedInvalidatedAreaWithHugeOutputRect) {
+  // A UI compositor draws into whatever output rect it is given, and a large
+  // enough one has an area that does not fit in an int. Drawing must not
+  // CHECK-fail computing it.
+  constexpr float kDeviceScaleFactor = 2.f;
+
+  auto draw_with_viewport = [&](const gfx::Size& viewport_in_dip,
+                                bool expect_area_fits_in_int) {
+    LayerTreeSettings settings = DefaultSettings();
+    settings.is_layer_tree_for_ui = true;
+    CreateHostImpl(settings, CreateLayerTreeFrameSink());
+    host_impl_->active_tree()->SetDeviceScaleFactor(kDeviceScaleFactor);
+
+    ASSERT_EQ(expect_area_fits_in_int,
+              DipSizeToPixelSize(viewport_in_dip).GetCheckedArea().IsValid());
+
+    SetupDefaultRootLayer(viewport_in_dip);
+    DrawFrame();
+  };
+
+  // Either side of the height at which the scaled area stops fitting in an
+  // int.
+  draw_with_viewport(gfx::Size(26000, 20000), true);
+  draw_with_viewport(gfx::Size(26000, 21000), false);
 }
 
 }  // namespace cc

@@ -12,6 +12,7 @@
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/webid/disconnect_request.h"
 #include "content/browser/webid/fake_identity_request_dialog_controller.h"
+#include "content/browser/webid/fedcm_request_spec.h"
 #include "content/browser/webid/flags.h"
 #include "content/browser/webid/idp_registration_handler.h"
 #include "content/browser/webid/metrics.h"
@@ -197,6 +198,24 @@ void RequestService::StartTokenRequest(
     return;
   }
 
+  for (auto& provider : idp_get_params[0]->providers) {
+    if (provider->config->from_idp_registration_api) {
+      if (!IsIdPRegistrationEnabled()) {
+        // In layout and web platform tests, features with "status: test" (like
+        // FedCmIdPRegistration) are enabled by default on the renderer-side,
+        // but the corresponding browser-side base::Feature may be disabled.
+        // To prevent mismatches in benign test configurations from terminating
+        // the renderer, we sanitize/reset from_idp_registration_api to false
+        // instead of reporting a bad message.
+        provider->config->from_idp_registration_api = false;
+      } else if (!provider->config->config_url.is_empty()) {
+        receivers_.ReportBadMessage(
+            "config_url must be empty for registered providers.");
+        return;
+      }
+    }
+  }
+
   RenderFrameHost& rfh = render_frame_host();
   auto new_request = std::make_unique<Request>(&rfh, *this);
   new_request->BindReceiver(std::move(request_receiver));
@@ -230,8 +249,13 @@ bool RequestService::InitiateTokenRequest(
     NavigationHandle* navigation_handle,
     const GURL& intercepted_url,
     RequestTokenCallback callback) {
-  if (ShouldCancelNewRequest(new_request.get(), idp_get_params, requirement,
-                             navigation_handle)) {
+  CHECK_EQ(idp_get_params.size(), 1u);
+  scoped_refptr<FedCmRequestSpec> spec = FedCmRequestSpec::Build(
+      &render_frame_host(), permission_delegate_, std::move(idp_get_params[0]),
+      requirement, navigation_handle, intercepted_url,
+      force_allow_redirect_to_for_testing_);
+
+  if (ShouldCancelNewRequest(new_request.get(), *spec)) {
     std::move(callback).Run(
         blink::mojom::RequestTokenStatus::kErrorTooManyRequests, std::nullopt,
         std::nullopt, /*error=*/nullptr, /*is_auto_selected=*/false);
@@ -258,8 +282,7 @@ bool RequestService::InitiateTokenRequest(
   SetActiveRequestAndResetController(std::move(new_request));
 
   // Call RequestToken on the new request.
-  if (active_request_->RequestToken(std::move(idp_get_params), requirement,
-                                    navigation_handle, intercepted_url,
+  if (active_request_->RequestToken(std::move(spec),
                                     std::move(wrapper_callback))) {
     // If it started successfully, we keep it as the active request.
     // The `old_request` on the stack will go out of scope and be destroyed
@@ -323,33 +346,20 @@ void RequestService::CleanUpCompletedRequest(Request* request) {
                 [&](const auto& r) { return r.get() == request; });
 }
 
-bool RequestService::ShouldCancelNewRequest(
-    Request* new_request,
-    const std::vector<blink::mojom::IdentityProviderGetParametersPtr>&
-        idp_get_params,
-    MediationRequirement requirement,
-    NavigationHandle* navigation_handle) {
+bool RequestService::ShouldCancelNewRequest(Request* new_request,
+                                            const FedCmRequestSpec& spec) {
   Request* pending_request =
       GetPageData(render_frame_host().GetPage())->PendingWebIdentityRequest();
   if (!pending_request) {
     return false;
   }
 
-  std::vector<GURL> new_idp_order;
-  for (auto& idp_get_params_ptr : idp_get_params) {
-    for (auto& idp_ptr : idp_get_params_ptr->providers) {
-      new_idp_order.push_back(idp_ptr->config->config_url);
-    }
-  }
-
-  bool had_transient_user_activation =
-      (navigation_handle &&
-       DidNavigationHandleHaveActivation(navigation_handle)) ||
-      render_frame_host().HasTransientUserActivation();
+  const std::vector<GURL>& new_idp_order = spec.idp_order();
+  bool had_transient_user_activation = spec.had_transient_user_activation();
 
   std::unique_ptr<Metrics> new_request_metrics = CreateFedCmMetrics();
   blink::mojom::RpMode pending_request_rp_mode = pending_request->GetRpMode();
-  blink::mojom::RpMode new_request_rp_mode = idp_get_params[0]->mode;
+  blink::mojom::RpMode new_request_rp_mode = spec.rp_mode();
   new_request_metrics->RecordMultipleRequestsRpMode(
       pending_request_rp_mode, new_request_rp_mode, new_idp_order);
 
@@ -359,12 +369,9 @@ bool RequestService::ShouldCancelNewRequest(
       pending_request_rp_mode != blink::mojom::RpMode::kActive;
   if (!can_replace_pending_request) {
     new_request_metrics->RecordRequestTokenStatus(
-        TokenStatus::kTooManyRequests, requirement, new_idp_order,
-        /*num_idps_mismatch=*/0,
-        /*selected_idp_config_url=*/std::nullopt,
-        (idp_get_params[0]->mode == blink::mojom::RpMode::kActive)
-            ? blink::mojom::RpMode::kActive
-            : blink::mojom::RpMode::kPassive,
+        TokenStatus::kTooManyRequests, spec.mediation_requirement(),
+        new_idp_order, /*num_idps_mismatch=*/0,
+        /*selected_idp_config_url=*/std::nullopt, spec.rp_mode(),
         /*use_other_account_result=*/std::nullopt,
         /*verifying_dialog_result=*/std::nullopt,
         api_permission_delegate_->AreThirdPartyCookiesEnabledInSettings()
@@ -487,21 +494,6 @@ void RequestService::CloseModalDialogView() {
 }
 void RequestService::PreventSilentAccess(PreventSilentAccessCallback callback) {
   SetRequiresUserMediation(true, std::move(callback));
-
-  if (permission_delegate_->HasSharingPermission(
-          render_frame_host().GetMainFrame()->GetLastCommittedOrigin())) {
-    // Ensure the lifecycle state as GetPageUkmSourceId doesn't support the
-    // prerendering page. As Request runs behind the
-    // BrowserInterfaceBinders, the service doesn't receive any request while
-    // prerendering, and the CHECK should always meet the condition.
-    CHECK(!render_frame_host().IsInLifecycleState(
-        RenderFrameHost::LifecycleState::kPrerendering));
-    RecordPreventSilentAccess(
-        ComputeRequesterFrameType(
-            render_frame_host(), render_frame_host().GetLastCommittedOrigin(),
-            render_frame_host().GetMainFrame()->GetLastCommittedOrigin()),
-        render_frame_host().GetPageUkmSourceId());
-  }
 }
 
 void RequestService::SetRequiresUserMediation(bool requires_user_mediation,
@@ -604,6 +596,13 @@ void RequestService::CompleteUserInfoRequest(
 void RequestService::Disconnect(
     blink::mojom::IdentityCredentialDisconnectOptionsPtr options,
     DisconnectCallback callback) {
+  if (render_frame_host().GetLastCommittedOrigin().opaque() ||
+      render_frame_host().IsNestedWithinFencedFrame() ||
+      !render_frame_host().GetPage().IsPrimary()) {
+    std::move(callback).Run(blink::mojom::DisconnectStatus::kError);
+    return;
+  }
+
   // Enforce identity-credentials-get Permissions Policy browser-side.
   // The renderer checks this, but a compromised renderer can bypass it.
   if (!render_frame_host().IsFeatureEnabled(
@@ -750,8 +749,6 @@ void RequestService::SetIdpSigninStatus(
   auto scoped_closure = base::ScopedClosureRunner(std::move(callback));
 
   if (render_frame_host().IsNestedWithinFencedFrame()) {
-    RecordSetLoginStatusIgnoredReason(
-        SetLoginStatusIgnoredReason::kInFencedFrame);
     return;
   }
   // We only allow setting the IDP signin status when the subresource is loaded
@@ -760,8 +757,6 @@ void RequestService::SetIdpSigninStatus(
   // that would set this signin status for the tracker, enabling the FedCM
   // request.
   if (!IsSameSiteWithAncestors(idp_origin, &render_frame_host())) {
-    RecordSetLoginStatusIgnoredReason(
-        SetLoginStatusIgnoredReason::kCrossOrigin);
     return;
   }
 
@@ -777,8 +772,9 @@ void RequestService::SetIdpSigninStatus(
         if (account.picture.has_value()) {
           // Guaranteed by Mojo deserialization traits (StructTraits::Read in
           // federated_request_mojom_traits.cc).
-          DCHECK(account.picture->is_valid());
-          DCHECK(network::IsUrlPotentiallyTrustworthy(account.picture.value()));
+          CHECK(account.picture->is_valid(), base::NotFatalUntil::M158);
+          CHECK(network::IsUrlPotentiallyTrustworthy(account.picture.value()),
+                base::NotFatalUntil::M158);
           picture_urls.emplace_back(account.picture.value());
         }
       }

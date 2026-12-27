@@ -4,10 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// @ts-expect-error
-import * as diffImport from 'diff';
-
-const diff: any = diffImport;
+import * as diff from 'diff';
 
 type DiffCallback = (line: string) => string;
 
@@ -20,9 +17,8 @@ function sanitize(message: string): string {
 }
 
 export function*
-    formatDiff(
-        diffBlocks: Array<{value: string, added: boolean, removed: boolean}>, onSame: DiffCallback,
-        onAdded: DiffCallback, onRemoved: DiffCallback) {
+    formatDiff(diffBlocks: Array<{value: string, added: boolean, removed: boolean}>, onSame: DiffCallback,
+               onAdded: DiffCallback, onRemoved: DiffCallback): Generator<string, void, unknown> {
   for (const block of diffBlocks) {
     const lines = block.value.split('\n').filter(l => l.length > 0);
     if (!block.added && !block.removed && lines.length > 3) {
@@ -43,7 +39,7 @@ export function*
   }
 }
 
-export function resultAssertionsDiff(assertionErrors: any[]) {
+export function resultAssertionsDiff(assertionErrors: any[]): any {
   if (!assertionErrors || assertionErrors.length === 0) {
     return [];
   }

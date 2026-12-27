@@ -3,20 +3,20 @@
 // found in the LICENSE file.
 
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/file_system_access/file_system_access_permission_request_manager.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -39,6 +39,7 @@
 #include "chrome/browser/web_applications/web_app_utils.h"
 #include "chrome/common/chrome_features.h"
 #include "components/embedder_support/switches.h"
+#include "components/permissions/permission_uma_constants.h"
 #include "components/permissions/test/permission_request_observer.h"
 #include "components/policy/core/browser/browser_policy_connector.h"
 #include "components/policy/core/common/mock_configuration_policy_provider.h"
@@ -55,7 +56,7 @@
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
-#include "third_party/blink/public/common/features.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ash/file_manager/file_manager_test_util.h"
@@ -203,15 +204,10 @@ class WebAppFileHandlingBrowserTest : public WebAppFileHandlingTestBase {
     EXPECT_EQ(expected_file_path.BaseName().AsUTF8Unsafe(),
               content::EvalJs(web_contents_.get(),
                               "window.launchParams.files[0].name"));
-    std::string check_permissions_js(
-        // clang-format off
-        "(async () => {"
-        "  return await window.launchParams.files[0].queryPermission("
-        "             {mode: 'readwrite'}) === 'granted';"
-        "})()");
-    // clang-format on
-    EXPECT_TRUE(content::EvalJs(web_contents_.get(), check_permissions_js)
-                    .ExtractBool());
+    EXPECT_EQ("granted", EvalJs(web_contents_.get(), R"(
+        window.launchParams.files[0].queryPermission({mode: 'read'}))"));
+    EXPECT_EQ("prompt", EvalJs(web_contents_.get(), R"(
+        window.launchParams.files[0].queryPermission({mode: 'readwrite'}))"));
   }
 
   GURL GetLaunchParamsTargetUrl() {
@@ -486,44 +482,6 @@ IN_PROC_BROWSER_TEST_F(WebAppFileHandlingBrowserTest,
 }
 #endif
 
-class WebAppFileHandlingIconBrowserTest
-    : public WebAppBrowserTestBase,
-      public testing::WithParamInterface<bool> {
- public:
-  WebAppFileHandlingIconBrowserTest() {
-    feature_list_.InitWithFeatures({blink::features::kFileHandlingIcons}, {});
-    WebAppFileHandlerManager::SetIconsSupportedByOsForTesting(GetParam());
-  }
-  ~WebAppFileHandlingIconBrowserTest() override = default;
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-IN_PROC_BROWSER_TEST_P(WebAppFileHandlingIconBrowserTest, Basic) {
-  ASSERT_TRUE(embedded_test_server()->Start());
-  const GURL app_url(
-      embedded_test_server()->GetURL("/web_app_file_handling/icons_app.html"));
-  const webapps::AppId app_id = InstallWebAppFromManifest(browser(), app_url);
-  ASSERT_FALSE(app_id.empty());
-  auto* provider = WebAppProvider::GetForTest(browser()->GetProfile());
-  const WebApp* web_app = provider->registrar_unsafe().GetAppById(app_id);
-  ASSERT_TRUE(web_app);
-
-  ASSERT_EQ(1U, web_app->file_handlers().size());
-  if (WebAppFileHandlerManager::IconsEnabled()) {
-    ASSERT_EQ(1U, web_app->file_handlers()[0].downloaded_icons.size());
-    EXPECT_EQ(20,
-              web_app->file_handlers()[0].downloaded_icons[0].square_size_px);
-  } else {
-    EXPECT_TRUE(web_app->file_handlers()[0].downloaded_icons.empty());
-  }
-}
-
-// TODO(crbug.com/40185556): add more tests.
-
-INSTANTIATE_TEST_SUITE_P(, WebAppFileHandlingIconBrowserTest, testing::Bool());
-
 IN_PROC_BROWSER_TEST_F(WebAppFileHandlingBrowserTest, LaunchQueueSetOnReload) {
   GURL handler_url = embedded_https_test_server().GetURL(
       "app.com", "/web_app_file_handling/handle_files.html");
@@ -577,6 +535,67 @@ IN_PROC_BROWSER_TEST_F(WebAppFileHandlingBrowserTest,
     AttachTestConsumer(web_contents_);
   }
   EXPECT_FALSE(HasLaunchParams());
+}
+
+IN_PROC_BROWSER_TEST_F(WebAppFileHandlingBrowserTest,
+                       FileLaunchParamsPermissionsAndAccess) {
+  InstallFileHandlingPWA();
+  base::FilePath test_file_path = CreateTestFileWithExtension("txt");
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    EXPECT_TRUE(base::WriteFile(test_file_path, "sample_data"));
+  }
+
+  LaunchWithFiles(app_id(), GetTextFileHandlerActionURL(), {test_file_path});
+  VerifyPwaDidReceiveFileLaunchParams(test_file_path);
+
+  // Reading the file contents succeeds with read permission.
+  EXPECT_EQ("sample_data",
+            content::EvalJs(
+                web_contents_.get(),
+                "(async () => {"
+                "  const file = await window.launchParams.files[0].getFile();"
+                "  return await file.text();"
+                "})()"));
+}
+
+IN_PROC_BROWSER_TEST_F(WebAppFileHandlingBrowserTest,
+                       FileLaunchParamsWritePermissionDeniedFails) {
+  InstallFileHandlingPWA();
+  base::FilePath test_file_path = CreateTestFileWithExtension("txt");
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    EXPECT_TRUE(base::WriteFile(test_file_path, "sample_data"));
+  }
+
+  LaunchWithFiles(app_id(), GetTextFileHandlerActionURL(), {test_file_path});
+  VerifyPwaDidReceiveFileLaunchParams(test_file_path);
+
+  // Auto-deny permission prompts for the web contents so that createWritable()
+  // immediately fails without waiting for user interaction.
+  FileSystemAccessPermissionRequestManager::FromWebContents(web_contents_.get())
+      ->set_auto_response_for_test(permissions::PermissionAction::DENIED);
+
+  // Verify that attempting to write without permission fails and does not
+  // modify the file on disk.
+  EXPECT_EQ("NotAllowedError", EvalJs(web_contents_.get(), R"(
+      (async () => {
+        try {
+          const writable = await window.launchParams.files[0].createWritable();
+          await writable.write('unauthorized_write');
+          await writable.close();
+          return 'success';
+        } catch (e) {
+          return e.name;
+        }
+      })())"));
+
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    std::string content;
+    EXPECT_TRUE(base::ReadFileToString(test_file_path, &content));
+    EXPECT_EQ("sample_data", content);
+  }
 }
 
 }  // namespace web_app

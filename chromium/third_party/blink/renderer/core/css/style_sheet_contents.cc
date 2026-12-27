@@ -616,18 +616,20 @@ Document* StyleSheetContents::AnyOwnerDocument() const {
 }
 
 static bool ChildRulesHaveFailedOrCanceledSubresources(
-    const base::span<const Member<StyleRuleBase>>& rules) {
+    const base::span<const Member<StyleRuleBase>>& rules,
+    ResourceFetcher* fetcher) {
   for (const StyleRuleBase* rule : rules) {
     switch (rule->GetType()) {
       case StyleRuleBase::kStyle:
-        if (To<StyleRule>(rule)->PropertiesHaveFailedOrCanceledSubresources()) {
+        if (To<StyleRule>(rule)->PropertiesHaveFailedOrCanceledSubresources(
+                fetcher)) {
           return true;
         }
         break;
       case StyleRuleBase::kFontFace:
         if (To<StyleRuleFontFace>(rule)
                 ->Properties()
-                .HasFailedOrCanceledSubresources()) {
+                .HasFailedOrCanceledSubresources(fetcher)) {
           return true;
         }
         break;
@@ -638,7 +640,7 @@ static bool ChildRulesHaveFailedOrCanceledSubresources(
       case StyleRuleBase::kScope:
       case StyleRuleBase::kStartingStyle:
         if (ChildRulesHaveFailedOrCanceledSubresources(
-                To<StyleRuleGroup>(rule)->ChildRules())) {
+                To<StyleRuleGroup>(rule)->ChildRules(), fetcher)) {
           return true;
         }
         break;
@@ -663,17 +665,18 @@ static bool ChildRulesHaveFailedOrCanceledSubresources(
       case StyleRuleBase::kFunction:
       case StyleRuleBase::kPositionTry:
       case StyleRuleBase::kCustomMedia:
-      case StyleRuleBase::kRoute:
+      case StyleRuleBase::kLocation:
         break;
       case StyleRuleBase::kResult:
       case StyleRuleBase::kApplyMixin:
       case StyleRuleBase::kContents:
+      case StyleRuleBase::kPrivate:
         // TODO(sesse): Should we go down into the rules here?
         // Do we need to do a new name lookup then?
         break;
       case StyleRuleBase::kCounterStyle:
-        if (To<StyleRuleCounterStyle>(rule)
-                ->HasFailedOrCanceledSubresources()) {
+        if (To<StyleRuleCounterStyle>(rule)->HasFailedOrCanceledSubresources(
+                fetcher)) {
           return true;
         }
         break;
@@ -682,9 +685,10 @@ static bool ChildRulesHaveFailedOrCanceledSubresources(
   return false;
 }
 
-bool StyleSheetContents::HasFailedOrCanceledSubresources() const {
+bool StyleSheetContents::HasFailedOrCanceledSubresources(
+    ResourceFetcher* fetcher) const {
   DCHECK(IsCacheableForResource());
-  return ChildRulesHaveFailedOrCanceledSubresources(child_rules_);
+  return ChildRulesHaveFailedOrCanceledSubresources(child_rules_, fetcher);
 }
 
 Document* StyleSheetContents::ClientAnyOwnerDocument() const {
@@ -863,28 +867,24 @@ static bool ExtractMixinsFromSheet(const StyleSheetContents& contents,
   return found;
 }
 
-MixinMap& StyleSheetContents::ExtractMixins(const MediaQueryEvaluator& medium,
-                                            uint64_t& mixin_generation) {
+MixinMap& StyleSheetContents::ExtractMixins(const MediaQueryEvaluator& medium) {
   if (has_cached_mixins_ &&
       !medium.DidResultsChange(mixins_.media_query_set_results)) {
     return mixins_;
   }
-  const bool used_to_have_at_least_one_mixin = !mixins_.mixins.empty();
   mixins_ = MixinMap();
   has_cached_mixins_ = true;
-  if (ExtractMixinsFromSheet(*this, medium, mixins_)) {
-    // We have at least one mixin.
-    ++mixin_generation;
-  } else if (used_to_have_at_least_one_mixin) {
-    // The last mixin was deleted, which is a change in itself.
-    ++mixin_generation;
-  }
+  ExtractMixinsFromSheet(*this, medium, mixins_);
   return mixins_;
 }
 
 RuleSet& StyleSheetContents::EnsureRuleSet(const MediaQueryEvaluator& medium,
                                            const MixinMap& mixins) {
-  if (rule_set_ && rule_set_->DependingOnOutdatedMixins(mixins.generation)) {
+  const bool rebuild_for_mixins =
+      rule_set_ && rule_set_->DependingOnOutdatedMixins(mixins.map_identifier);
+  if (rebuild_for_mixins) {
+    TRACE_EVENT_BEGIN("blink,blink_style",
+                      "StyleSheetContents::rebuildRuleSetForMixins");
     rule_set_ = nullptr;
     if (rule_set_diff_) {
       rule_set_diff_->MarkUnrepresentable();
@@ -904,6 +904,9 @@ RuleSet& StyleSheetContents::EnsureRuleSet(const MediaQueryEvaluator& medium,
       rule_set_diff_->NewRuleSetCreated(rule_set_);
     }
     rule_set_->CompactRulesIfNeeded();
+  }
+  if (rebuild_for_mixins) {
+    TRACE_EVENT_END("blink,blink_style");
   }
   return *rule_set_.Get();
 }

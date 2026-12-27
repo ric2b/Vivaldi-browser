@@ -165,6 +165,7 @@
 <translation id="7210863904660874423"><ph name="HOST_NAME" /> не соответствует стандартам безопасности.</translation>
 <translation id="7219179957768738017">В этом подключении используется протокол <ph name="SSL_VERSION" />.</translation>
 <translation id="7221855153210829124">Показывать уведомления</translation>
+<translation id="722454870747268814">Новая приватная вкладка</translation>
 <translation id="7353601530677266744">Командная строка</translation>
 <translation id="7419106976560586862">Путь к профилю</translation>
 <translation id="7518003948725431193">Не найдена страница для веб-адреса: <ph name="URL" /></translation>

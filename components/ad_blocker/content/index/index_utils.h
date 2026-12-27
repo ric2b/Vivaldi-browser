@@ -9,6 +9,8 @@
 
 #include "base/containers/span.h"
 #include "components/ad_blocker/public/core/adblock_request_filter_rule_types.h"
+#include "components/ad_blocker/public/core/adblock_types.h"
+#include "vivaldi/components/ad_blocker/content/index/flat/adblock_rules_index_generated.h"
 #include "vivaldi/components/ad_blocker/content/index/flat/adblock_rules_list_generated.h"
 
 class GURL;
@@ -25,8 +27,9 @@ std::string CalculateBufferChecksum(base::span<const uint8_t> data);
 
 int SizePrioritizedStringCompare(std::string_view lhs, std::string_view rhs);
 std::string_view ToStringPiece(const flatbuffers::String* string);
-int GetRulePriority(const flat::RequestFilterRule& rule);
-int GetMaxRulePriority();
+
+RulePriority GetRulePriority(const flat::RequestFilterRule& rule);
+
 bool IsFullModifierPassRule(const flat::RequestFilterRule& rule);
 bool IsGeneric(const flat::DomainConstraintsTree& tree);
 
@@ -36,6 +39,9 @@ std::weak_ordering FastCompareFlatString(const flatbuffers::String* lhs,
 std::weak_ordering FastCompareFlatStringVector(
     const flatbuffers::Vector<FlatStringOffset>* lhs,
     const flatbuffers::Vector<FlatStringOffset>* rhs);
+
+flat::BlockingCategory ToFlatBlockingCategory(BlockingCategory category);
+uint8_t ToFlatBlockingCategories(BlockingCategories categories);
 
 // These comparators only look at the rules body. This allows to avoid a string
 // copy of the body from the rule when building maps/sets keyed on those bodies.
@@ -69,14 +75,14 @@ constexpr flat::ResourceType ToFlatResourceType(ResourceType resource_type) {
       return flat::ResourceType_MEDIA;
     case ResourceType::kWebSocket:
       return flat::ResourceType_WEBSOCKET;
-    case ResourceType::kWebBundle:
-      return flat::ResourceType_WEBBUNDLE;
     case ResourceType::kWebRTC:
       return flat::ResourceType_WEBRTC;
     case ResourceType::kPing:
       return flat::ResourceType_PING;
     case ResourceType::kWebTransport:
       return flat::ResourceType_WEBTRANSPORT;
+    case ResourceType::kWebBundle:
+      return flat::ResourceType_WEBBUNDLE;
     case ResourceType::kOther:
       return flat::ResourceType_OTHER;
     case ResourceType::kDocument:

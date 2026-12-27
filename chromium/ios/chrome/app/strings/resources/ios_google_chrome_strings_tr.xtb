@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="tr">
-<translation id="1035560095760914532">İstediğiniz zaman erişmek için Chrome'u alt kısma yerleştirin</translation>
 <translation id="1076643793026027628">Chrome, YouTube Gizli mod bağlantılarını otomatik olarak Gizli modda açar.</translation>
 <translation id="1081114897601629648">Aşağıdaki şifreler, koşulları karşılamadıkları için Google Şifre Yöneticisi'ne aktarılamadı.</translation>
 <translation id="1086486568852410168">Google Lens ile ara</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chrome'dan</translation>
 <translation id="124228879633599436">Chrome'unuz güncel değil. Güvenliğiniz için güncelleyin.</translation>
 <translation id="1258531953614971819">Chrome İpucu: Chrome'u ana ekranınıza taşıyın</translation>
+<translation id="1333577334443425318">Chrome'u varsayılan tarayıcı olarak ayarlayarak diğer uygulamalardan bağlantı kopyalamayı bırakın.</translation>
 <translation id="1333745675627230582">Chrome Dinozor Oyununu Oyna</translation>
 <translation id="1343830902827845050">Chrome'da oturum açın</translation>
 <translation id="1352919863522755794">Google Şifre Yöneticisi, şifrelerinizi kontrol edemedi. İnternet bağlantınızı kontrol etmeyi deneyin.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Tüm cihazlarınızdaki sekmelerinizi, parolalarınızı ve ödeme bilgilerinizi senkronize etmek için Chrome'u varsayılan olarak ayarlayın</translation>
 <translation id="1504372625950710826">Chrome, güncellemeleri denetleyemedi. İnternet bağlantınızı kontrol etmeyi deneyin.</translation>
 <translation id="1516692594929310090">Chrome Sekme Izgarasını Açar.</translation>
-<translation id="152319127067424683">iPhone'unuzun Dock bölümünden Chrome'a daha hızlı erişin.</translation>
 <translation id="1526327845902180576">İzni kabul ederek:
 <ph name="BEGIN_INDENT" /> • Sizinkine benzer kullanımı olan kişiler için Chrome'u daha iyi hale getirmemize yardımcı olun.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Dikkate alınması gereken noktalar:
 <translation id="1554731936187952550">Zararlı web sitelerine karşı Chrome'un en güçlü güvenlik avantajına sahipsiniz</translation>
 <translation id="155816064895200734">Chrome'u varsayılan tarayıcı olarak ayarla</translation>
 <translation id="1580570086594302477">Yeni Bir Chrome gizli sekmesi açar.</translation>
+<translation id="1605168141396675642">Kopyalama zahmetinden kurtulun. Bağlantıları doğrudan Chrome'da açın.</translation>
 <translation id="1646463005043273333">Chrome'u varsayılan tarayıcı olarak ayarlamak için Chrome ayarlarını açar.</translation>
+<translation id="1665695109862533986">Bağlantıları tek dokunuşla açmak için Chrome'u varsayılan tarayıcınız olarak ayarlayın</translation>
+<translation id="1668930590094369898">Chrome'u Varsayılan Olarak Kullan</translation>
 <translation id="1670609221633730681">Chrome ipucu: Adres çubuğunuzun konumunu seçin</translation>
 <translation id="1683863426423719967">Chrome'dan sekme hatırlatıcıları almak için iOS ayarlarınızdan bildirimleri açın.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Şifrelerinizi Chrome'a Kaydedin</translation>
 <translation id="1790080846677398234">Girilen URL'leri Chrome'daki yer işaretlerinize ekler.</translation>
 <translation id="1799920918471566157">Chrome ipuçları</translation>
+<translation id="1802420021606590788">Chrome, sayfa başlıklarını ve URL'leri buluttaki özel bir alanda işler</translation>
 <translation id="1830634592642484976">Bu adres şu anda Chrome'da kayıtlı. Adresi diğer Google ürünlerinde kullanmak için Google Hesabınıza (<ph name="USER_EMAIL" />) kaydedin.</translation>
 <translation id="1891812034154776216">Chrome'dan ayrıldığınızda açık olan gizli sekmeleri gizleyin</translation>
 <translation id="1894434821386148799">Chrome ayarlarını ve daha fazlasını burada bulabilirsiniz</translation>
@@ -56,6 +59,7 @@ Dikkate alınması gereken noktalar:
 <translation id="1973910962341002002">"<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />" ayarlarından "Chrome"u etkinleştirin</translation>
 <translation id="1984705450038014246">Chrome verilerimi senkronize et</translation>
 <translation id="1987779152850321833">Chrome'dan en iyi şekilde yararlanmak için aşağıdaki önerilen işlemleri tamamlayın.</translation>
+<translation id="2049569996960148258">Chrome'u Varsayılan Olarak Kullan seçeneğini gizle</translation>
 <translation id="2055826352861631739">iPad'de varsayılan olarak Chrome'u kullanın</translation>
 <translation id="2056123005618757196">Basit, güvenli ve her zamankinden daha hızlı Google Chrome ile daha fazlasını yapın.</translation>
 <translation id="2120238739383482109">Chrome yer işaretlerini açar.</translation>
@@ -64,7 +68,6 @@ Dikkate alınması gereken noktalar:
 <translation id="2212318912894837281">Bu şifreyi kaydetmek ve Chrome verilerini tüm cihazlarınızda kullanmak için parolayı girin</translation>
 <translation id="2213327331203157297">Chrome'da Tam Gizlilik Modu'nu devre dışı bırakmak için bu ayarı iPhone'unuzda kapatın.</translation>
 <translation id="2242467532204595597">Mesajlardaki, dokümanlardaki ve diğer uygulamalardaki bağlantılara her dokunduğunuzda Chrome'u kullanın.</translation>
-<translation id="2256384876478573507">iPhone'unuzda internette gezinmeye hazır olduğunuzda Chrome'u daha hızlı açın.</translation>
 <translation id="2270691132923135296">Chrome'un faydalı temel özelliklerini öğrenin ve kullanmaya başlayın</translation>
 <translation id="2311240109311056604">Chrome Dinozor oyununu açar.</translation>
 <translation id="2339201583852607431">Şifreniz, Google Hesabınıza (<ph name="EMAIL" />) kaydedilir.</translation>
@@ -73,8 +76,9 @@ Dikkate alınması gereken noktalar:
 <translation id="2423077901494354337">Artık cihazınızda Chrome'dan en iyi şekilde yararlanabileceksiniz.</translation>
 <translation id="2427791862912929107">Chrome internet verilerinizi yönetmenize ve web sayfalarını hızlı yükleyebilmenize yardımcı olacak özelliklere sahiptir.
 <ph name="BEGIN_LINK" />Daha fazla bilgi<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Mesajlardaki ve belgelerdeki bağlantıları doğrudan Chrome'da açın.</translation>
+<translation id="2459400997522001951">Hızlı görevleri tamamlayın ve Chrome'dan en iyi şekilde yararlanmanın yollarını keşfedin:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Bu işlem, Chrome {THRESHOLD} dakika boyunca kullanılmadığında gerçekleşir. Geçmiş ve otomatik doldurma da bu kapsamda yer alabilir.}other{Bu işlem, Chrome {THRESHOLD} dakika boyunca kullanılmadığında gerçekleşir Geçmiş ve otomatik doldurma da bu kapsamda yer alabilir.}}</translation>
-<translation id="2531823184391665648">iPad'inizde internette gezinmeye hazır olduğunuzda Chrome'u daha hızlı açın.</translation>
 <translation id="2561231791489583059">Tehlikeli sitelere karşı koruma altında kalmak ve parolalarınızı güvende tutmak için varsayılan tarayıcınız olarak Chrome'u kullanın</translation>
 <translation id="2574249610672786438">Chrome kullandığınız her yerde sekmelerinizi görmek için tüm cihazlarınızda oturum açın.</translation>
 <translation id="2576431527583832481">Chrome daha da iyi hale geldi! Yeni bir sürüm var.</translation>
@@ -89,7 +93,6 @@ Dikkate alınması gereken noktalar:
 <translation id="288992067439702510">Google Chrome'un <ph name="LIMIT" /> yer işareti sınırına ulaştınız. Bu nedenle, yer işaretlerinizden bazıları henüz Google Hesabınıza kaydedilmedi.
 
 Bazı yer işaretlerini silene kadar hesabınıza yeni yer işaretleri kaydedilemez. Oturumu şimdi kapatırsanız kaydedilmemiş yer işaretleri silinir.</translation>
-<translation id="2901621928549457170">iPad'inizde Chrome'u anında açın</translation>
 <translation id="2922914028977213693">iPad'inizde Chrome'dan en iyi şekilde yararlanmak için buraya dokunun.</translation>
 <translation id="292371311537977079">Chrome ayarları</translation>
 <translation id="2923827943290349720">Chrome'u kapattığınızda Gizli sekmeler kilitlensin</translation>
@@ -107,10 +110,10 @@ Bazı yer işaretlerini silene kadar hesabınıza yeni yer işaretleri kaydedile
 <translation id="3140589780564632473">Görselleri Chrome'da ara</translation>
 <translation id="314782365035065913">Ana ekran yuvanızdan Chrome'a daha hızlı erişin</translation>
 <translation id="3167189358072330585">Hesabınız Google Chrome'da kullanılamıyor. Lütfen alan adı yöneticinizle iletişim kurun veya oturum açmak için normal bir Google Hesabı kullanın.</translation>
-<translation id="320747600144551583">Chrome İpucu: Gelişmiş Güvenli Tarama günü kurtarır</translation>
 <translation id="322254490661677575">Chrome verilerini kullanmak ve Google Hesabınıza kaydetmek için parolanızı girin.</translation>
 <translation id="3303503998967553377">iOS'te Chrome işlemler özelliğini kullanın</translation>
 <translation id="3348862487678490430">Okuma listesi öğesini Chrome'a ekle</translation>
+<translation id="3350281376951945723">Chrome'u varsayılan tarayıcı olarak ayarlayarak bağlantıları daha hızlı açın</translation>
 <translation id="3357827134511189025">Chrome’da otomatik doldurmayı kullanarak kayıtlı şifreler ve geçiş anahtarlarıyla uygulamalardan oturum açın</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Bu işlem, Chrome {THRESHOLD} dakika boyunca kullanılmadığında gerçekleşir}other{Bu işlem, Chrome {THRESHOLD} dakika boyunca kullanılmadığında gerçekleşir}}</translation>
 <translation id="3367797402528056312">Chrome kurulumunu tamamlayın</translation>
@@ -131,26 +134,29 @@ Bazı yer işaretlerini silene kadar hesabınıza yeni yer işaretleri kaydedile
 <translation id="3827545470516145620">Bu cihazda standart güvenlik korumasına sahipsiniz</translation>
 <translation id="384394811301901750">Google Chrome şu anda kameranızı kullanamıyor</translation>
 <translation id="3863841106411295595">Girilen URL'leri Chrome'daki okuma listenize ekler.</translation>
+<translation id="3878515067127964393">Kopyalamaktan kaçının. Chrome'u iOS'te varsayılan tarayıcınız olarak ayarlayın.</translation>
 <translation id="3901001113120561395">Chrome'dan en iyi şekilde yararlanın.</translation>
 <translation id="3913386780052199712">Chrome'da oturum açıldı</translation>
+<translation id="3913747277937572860">Chrome'u varsayılan tarayıcınız olarak ayarlayıp web içeriğini otomatik olarak açın.</translation>
 <translation id="3984746313391923992">Kuruluşunuz, Chrome'da oturum kapatmış olarak kalmanızı zorunlu tutuyor.</translation>
 <translation id="3988789688219830639">Google Chrome, fotoğraflarınıza veya videolarınıza erişemiyor. iOS Ayarlar &gt; Gizlilik &gt; Fotoğraflar'dan erişimi etkinleştirin.</translation>
 <translation id="4064699917955374540">Chrome verilerini kullanmak ve Google Hesabınıza kaydetmek için kimliğinizi doğrulayın.</translation>
+<translation id="4093789416346364876">Chrome'u varsayılan tarayıcınız yaparak gezindiğiniz her yerde Gemini analizlerinden yararlanın</translation>
 <translation id="411154422556990518">Fiyat takibi güncellemelerini ve Chrome ipuçlarını takip edin.</translation>
-<translation id="4167555379306984168">Chrome'daki yeniliklere göz atın</translation>
 <translation id="417201473131094001">Chrome Canary'de desteklenmiyor</translation>
 <translation id="424864128008805179">Chrome oturumu kapatılsın mı?</translation>
+<translation id="4314240881330431451">Gördüğünüz her şeyi Chrome'da Google Lens'i kullanarak arayabilirsiniz</translation>
 <translation id="4409545895715116037">Aşağıdaki geçiş anahtarları, koşulları karşılamadıkları için Google Şifre Yöneticisi'ne aktarılamadı.</translation>
 <translation id="4430797724889237570">Gmail, Haritalar, YouTube ve diğer uygulamalardaki bağlantıları Chrome'da açın</translation>
 <translation id="447252321002412580">Chrome'un özelliklerini ve performansını iyileştirmeye yardımcı ol</translation>
 <translation id="4523886039239821078">Bazı eklentiler Chrome'un kilitlenmesine neden oluyor. Lütfen şunların yüklemelerini kaldırın:</translation>
 <translation id="4568024439284012497">iPhone'unuzun ana ekranından Chrome'a daha hızlı erişin.</translation>
 <translation id="4574806550936185355">"Chrome'u kapattığınızda Gizli sekmeler kilitlensin" seçeneğini etkinleştirin</translation>
+<translation id="457825396414281646">Chrome'u varsayılan tarayıcınız olarak ayarlayarak bağlantıları tek dokunuşla açın</translation>
 <translation id="4633328489441962921">Chrome, güncellemeleri denetleyemiyor</translation>
 <translation id="4636900170638246267">Bu sitede ve Chrome'da oturum açın.</translation>
 <translation id="4647910807533196601">Chrome'daki en son sekmemi aç</translation>
 <translation id="4693084815234024320">Chrome'un Gizli modundasınız</translation>
-<translation id="4708857722625759026">iPad'inizin Dock bölümünden Chrome'a daha hızlı erişin.</translation>
 <translation id="4713740144985377441">Dosyanızı yüklemek için Chrome'a dönün</translation>
 <translation id="4724297637870447613">Chrome'u her yerde kullanın</translation>
 <translation id="4738647308035481133">Google Chrome sayfası</translation>
@@ -164,17 +170,15 @@ Bazı yer işaretlerini silene kadar hesabınıza yeni yer işaretleri kaydedile
 <translation id="4903674399067644695">Bu kartta, Chrome'dan en iyi şekilde yararlanmayla ilgili öneriler gösterilmektedir.</translation>
 <translation id="49200511069271369">Oturum açtığınız hesabı ve Chrome'un nasıl kullanılabileceğini kuruluşunuz <ph name="DOMAIN" /> yönetir. Yöneticiniz belirli özellikleri ayarlayabilir veya kısıtlayabilir.</translation>
 <translation id="4925322001044117929">iPad'de varsayılan olarak Chrome'u kullanın</translation>
-<translation id="4934496192263958600">Öğelerinizi almak için Chrome'da oturum açın</translation>
 <translation id="496747131578053942">Chrome İpucu: Gördüklerinizi Google Lens ile arayın</translation>
 <translation id="498985224078955265">Bu sekmeyi başka bir cihaza göndermek için her iki cihazda da Chrome'da oturum açın.</translation>
 <translation id="5030102366287574140">Chrome; veri ihlallerine, güvenli olmayan web sitelerine ve diğer tehditlere karşı güvende kalmanıza yardımcı olabilir.</translation>
 <translation id="5109169629909011627">Chrome yer işaretlerini göster</translation>
 <translation id="5112925986883715005">Chrome Okuma Listesi'ni Göster</translation>
+<translation id="5116239826668864748">Mesajlardaki, belgelerdeki ve diğer uygulamalardaki bağlantıları tıkladığınızda Chrome'u kullanabilirsiniz.</translation>
 <translation id="5119391094379141756">Chrome'u seçin</translation>
 <translation id="5123188916260706415">Chrome'da sesle arama yap</translation>
 <translation id="5162467219239570114">Chrome sürümü eski. <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" />'da güncelleme yoksa cihazınız artık Chrome'un yeni sürümlerini desteklemiyor olabilir.</translation>
-<translation id="5172049865623113551">iPhone'unuzda Chrome'u anında açın</translation>
-<translation id="5179095426828744632">Dock'unuzdan Chrome'a daha hızlı erişin</translation>
 <translation id="5184329579814168207">Chrome'da aç</translation>
 <translation id="5190139289262548459">Oturum açtığınız hesabı ve Chrome'un kullanılma şeklini kuruluşunuz (<ph name="DOMAIN" />) yönetiyor.</translation>
 <translation id="5209238444239954363">Chrome, güncellemeleri denetleyemedi. Daha sonra tekrar deneyin.</translation>
@@ -238,10 +242,10 @@ Hesap değiştirmeden önce birkaç dakika beklemeyi deneyin. Hesabı şimdi de�
 <translation id="6484712497741564393"><ph name="EMAIL" /> olarak oturum açtınız.
 
 Verileriniz parolanızla şifrelenir. Chrome verilerini kullanmak ve Google Hesabınıza kaydetmek için parolanızı girin.</translation>
-<translation id="6511034852811155835">Chrome'unuzu yanınızda taşıyın</translation>
 <translation id="6533470733797826516">Chrome otomatik doldurma özelliğiyle daha hızlı oturum açın</translation>
 <translation id="6536544321553662809">Bağlantıları kolayca paylaşmak ve açmak için Chrome'u varsayılan tarayıcınız olarak ayarlayın</translation>
 <translation id="6545449117344801102">Chrome, adresleri algılayıp size yol tarifleri ve yerel bilgiler vermek için Google Haritalar'ı kullanır.</translation>
+<translation id="660537754475262202">Chrome'u varsayılan tarayıcı olarak ayarlayarak bağlantıları anında burada açın.</translation>
 <translation id="6611692150236062461">Kayıtlı şifrelerinizi diğer uygulamalarda da kolayca görmek üzere otomatik doldurma için Chrome'u kullanın.</translation>
 <translation id="6636941099779251629">Kuruluşunuz, Chrome'u kullanmak için oturum açmanızı zorunlu tutuyor. <ph name="BEGIN_LINK" />Daha fazla bilgi<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">IP adresinizi gizleyen bir gizlilik sunucusu aracılığıyla URL'nin kodu karartılmış bir kısmını Google'a gönderir. Chrome, bir sitenin şifrenizi çalmaya çalışması veya zararlı bir dosya indirmeniz halinde de Google'a sayfa içeriğinden parçalarla birlikte URL'ler gönderebilir.</translation>
@@ -249,7 +253,6 @@ Verileriniz parolanızla şifrelenir. Chrome verilerini kullanmak ve Google Hesa
 <translation id="6684809838922667136">Chrome'u daha iyi hale getirin</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Bu işlem, Chrome {THRESHOLD} dakika boyunca kullanılmadığında gerçekleşir. Yalnızca oturumunuz açıkken bu cihaza kaydedilen veriler silinir. Geçmiş ve şifreler bu kapsamda yer alabilir.}other{Bu işlem, Chrome {THRESHOLD} dakika boyunca kullanılmadığında gerçekleşir Yalnızca oturumunuz açıkken bu cihaza kaydedilen veriler silinir. Geçmiş ve şifreler bu kapsamda yer alabilir.}}</translation>
 <translation id="6709398533399187136">Şifreniz bir veri ihlali nedeniyle açığa çıktı. Google Şifre Yöneticisi bu şifreyi hemen değiştirmenizi öneriyor.</translation>
-<translation id="6718973358446066955">Chrome kurulumunu tamamlamak üzeresiniz.</translation>
 <translation id="6820553595690137150">Parolayla şifreleme, ödeme yöntemlerini ve adresleri kapsamaz.
 
 Bu ayarı değiştirmek için <ph name="BEGIN_LINK" />hesabınızdaki Chrome verilerini silin<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Bu ayarı değiştirmek için <ph name="BEGIN_LINK" />hesabınızdaki Chrome ver
 Veri kullanarak Chrome deneyiminizi iyileştiren daha fazla ayar görmek için <ph name="BEGIN_LINK" />Google Hizmetleri<ph name="END_LINK" />'ne gidin.</translation>
 <translation id="6922332667202044570">Chrome'daki tarama verilerini silme</translation>
 <translation id="6924922227983877439">Bağlantıları Chrome'da açın</translation>
+<translation id="6926395711547387358">Chrome'u Varsayılan Olarak Ayarla</translation>
 <translation id="6975725306479268850">Otomatik doldurma için Chrome'u seçin</translation>
-<translation id="7001031184470316752">Chrome'u Dock bölümüne taşıyın</translation>
 <translation id="7038674195294813388">iOS'te Varsayılan Uygulamalar ayarlarını açtıktan sonra "Tarayıcı Uygulaması"na dokunup Chrome'u seçin.</translation>
 <translation id="7056826488869329999">Chrome'da Güvenlik Kontrolü'nü açar ve yürütür.</translation>
 <translation id="7061455974939528301">Chrome simgesini basılı tutup "Ana ekranı düzenle"yi tıklayın</translation>
 <translation id="7095110968493193530"><ph name="EMAIL" /> için Google Şifre Yöneticisi'ne</translation>
 <translation id="7124339256045485976">Chrome'u güncel tutun</translation>
+<translation id="7135936755418321901">Konumunuzu web siteleriyle paylaşmak için Ayarlar'a dokunup Chrome'un konumunuzu kullanmasına izin verin.</translation>
 <translation id="7145599899567697473">Chrome'da şifreleri kaydedip otomatik olarak doldurun</translation>
 <translation id="7161390184744336561">Google Chrome güncel değil</translation>
 <translation id="7165736900384873061">Google Chrome QR tarayıcısını kullanmaya başlayın</translation>
@@ -277,9 +281,11 @@ Veri kullanarak Chrome deneyiminizi iyileştiren daha fazla ayar görmek için <
 <translation id="722167379782941918">Chrome, gelişmiş korumayı önerir</translation>
 <translation id="723787869754590019">Otomatik Doldurma için Chrome'u kullanın</translation>
 <translation id="7261678641327190792">Chrome, şifrelerinizi kontrol edemiyor</translation>
+<translation id="7272091023280308138">Bir dahaki sefer önce URL'leri kopyalamadan bağlantıları doğrudan Chrome'da açın.</translation>
 <translation id="7272930098487145294">Resimleri kaydetmek için Ayarlar'a dokunup Chrome'un resimlerinize eklemesine izin verin</translation>
 <translation id="7275945473750112644">Hesabınız, <ph name="HOSTED_DOMAIN" /> tarafından yönetildiği için Chrome verileri bu cihazdan silinecek</translation>
 <translation id="7284245284340063465">Parolanızı unuttuysanız veya bu ayarı değiştirmek istiyorsanız <ph name="BEGIN_LINK" />hesabınızdaki Chrome verilerini silin<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Bir öneriyi seçerseniz veya yoksayarsanız Chrome, gelecekte daha alakalı öneriler göstermek için uyum sağlar.</translation>
 <translation id="7296102444587051536">iOS için Chrome</translation>
 <translation id="7299681342915173313">Artık e-postalardaki, dokümanlardaki ve diğer uygulamalardaki bağlantıları tıkladığınızda Chrome'u kullanabilirsiniz.</translation>
 <translation id="7334364820047587268">Google Şifre Yöneticinizde bu hesaplar için zaten şifreleriniz var. Aşağıdaki şifrelerden birini içe aktarmayı seçerseniz bu şifre mevcut şifrenin yerini alır.</translation>
@@ -292,6 +298,7 @@ Veri kullanarak Chrome deneyiminizi iyileştiren daha fazla ayar görmek için <
 <translation id="7466693328838535498">Arama widget'ları kutusuna Chrome yazın.</translation>
 <translation id="7477056987201678345">Chrome verileri siliniyor…</translation>
 <translation id="7492574581995589075">Kuruluşunuz, Chrome verilerini Google Hesabınızda kullanma ve kaydetme özelliğini devre dışı bıraktı. Yeni yer işaretleri, şifreler ve diğer öğeler yalnızca bu cihaza kaydedilecek.</translation>
+<translation id="752120807649195785">Chrome'u varsayılan tarayıcı olarak ayarlayarak bağlantıları kopyalamak yerine tek dokunuşla açın.</translation>
 <translation id="7540272326042438331">Chrome'u paylaş</translation>
 <translation id="7575971113404272499">Chrome İpucu: Varsayılan olarak Chrome'u kullanın</translation>
 <translation id="7581063337314642333">Chrome'daki Sekme Izgarasına Git</translation>
@@ -331,13 +338,13 @@ Veri kullanarak Chrome deneyiminizi iyileştiren daha fazla ayar görmek için <
 <translation id="8245080522851805544">Chrome'u kapattığınızda cihaz kimlik doğrulama özelliğiyle tarama işlemlerinizi gizli tutun</translation>
 <translation id="8248887045858762645">Chrome ipucu</translation>
 <translation id="8265730590513812063">Chrome menüsünü açın.</translation>
+<translation id="8276803169904409881">Chrome'u varsayılan tarayıcı olarak ayarlayarak diğer uygulamalardaki bağlantıları anında açın.</translation>
 <translation id="8284376267694582021">Çocuk için güvenlik özelliklerinden yararlanmak amacıyla çocuğunuz için ayarlanmış bir Google Hesabı kullanabilir veya Chrome'u hesap olmadan kullanabilirsiniz. <ph name="BEGIN_LINK" />Daha fazla bilgi edinin<ph name="END_LINK" />.</translation>
 <translation id="8317674518145175158">Ödeme yöntemleri ve adresler şifrelenmez. Chrome'daki tarama geçmişi senkronize edilmez.
 
 Sadece parolanıza sahip olan kişiler şifrelenmiş verilerinizi okuyabilir. Parola Google'a gönderilmez veya Google tarafından saklanmaz. Parolanızı unutursanız veya bu ayarı değiştirmek isterseniz <ph name="BEGIN_LINK" />hesabınızdaki Chrome verilerini silin<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Telif hakkı <ph name="YEAR" /> Google LLC. Tüm hakları saklıdır.</translation>
 <translation id="8371138994040262994">Chrome'da Ayarlar'ı açar.</translation>
-<translation id="8375378038757507658">Mesajlardaki veya diğer uygulamalardaki bağlantılara her dokunduğunuzda Chrome'u kullanın.</translation>
 <translation id="8387459386171870978">Chrome'u kullanmaya devam et</translation>
 <translation id="8392023217086447677">Chrome Gizli modda açıldı</translation>
 <translation id="840168496893712993">Bazı eklentiler Chrome'un kilitlenmesine neden oluyor. Lütfen bunların yüklemesini kaldırmayı deneyin.</translation>
@@ -351,11 +358,13 @@ Verileriniz <ph name="TIME" /> tarihinde parolanızla şifrelendi. Chrome verile
 <translation id="8540666473246803645">Google Chrome</translation>
 <translation id="8544583291890527417">Chrome'un sizin için tespit ettiği tüm gizlilik veya güvenlik sorunlarıyla ilgili uyarılar.</translation>
 <translation id="855027533751209304">Chrome İpucu: Gördüklerinizi arayın</translation>
-<translation id="8558480467877843976">Artık mesajlardaki, dokümanlardaki ve diğer uygulamalardaki bağlantılara göz attığınızda veya dokunduğunuzda Chrome'u kullanabilirsiniz.</translation>
+<translation id="8558480467877843976">Artık mesajlardaki, belgelerdeki ve diğer uygulamalardaki bağlantılara göz attığınızda veya dokunduğunuzda Chrome'u kullanabilirsiniz.</translation>
+<translation id="8589791109349384456">Önerileri devre dışı bıraksanız bile Chrome, diğer özellikler için sayfa başlıklarını ve URL'leri işlemeye devam eder. Bu verilere erişimi <ph name="BEGIN_LINK" />senkronizasyon ayarlarınızdan<ph name="END_LINK" /> yönetebilirsiniz.</translation>
 <translation id="8603022514504485810">Google Şifre Yöneticisi, şifrelerin tümünü kontrol edemedi. Yarın tekrar deneyin veya <ph name="BEGIN_LINK" />Google Hesabınızdaki şifreleri kontrol edin<ph name="END_LINK" />.</translation>
 <translation id="8610372330814566250">Safari şifrelerinizi, geçmişinizi, yer işaretlerinizi ve kredi kartlarınızı Chrome'da kullanın</translation>
 <translation id="8630122478628016441">"Chrome'u kapattığınızda Gizli sekmeler kilitlensin" seçeneğini etkinleştirin.</translation>
 <translation id="8673726683583791503">Google Lens ile Alışveriş Yapın</translation>
+<translation id="869525545193934083">Chrome'u varsayılan tarayıcı olarak ayarlama talimatlarının yer aldığı tam ekran video: iOS'te Chrome ayarlarını açın, "Varsayılan Tarayıcı Uygulaması"na dokunun ve Chrome'u seçin.</translation>
 <translation id="8765470054473112089">Adres çubuğuna veya arama kutusuna yazdığınızda Chrome, yazdıklarınızı varsayılan arama motorunuza göndererek daha iyi öneriler görmenizi sağlar. Bu ayar Gizli modda kapalıdır.</translation>
 <translation id="8772179140489533211">Chrome'da oturum açmak için istekleri gösterir.</translation>
 <translation id="8788269841521769222">Bu şifreyi hatırlamanız gerekmez. <ph name="EMAIL" /> için Google Şifre Yöneticisi'ne kaydedilir</translation>
@@ -369,6 +378,7 @@ Verileriniz <ph name="TIME" /> tarihinde parolanızla şifrelendi. Chrome verile
 <translation id="8865415417596392024">Hesabınızdaki Chrome verileri</translation>
 <translation id="8874688701962049679">Chrome'dan en iyi şekilde yararlanma ipuçları.</translation>
 <translation id="8897749957032330183">Şifreler bu cihazda Google Şifre Yöneticisi'ne kaydedilir.</translation>
+<translation id="898288749595466683">URL kopyalamayı bırakın. Chrome'u varsayılan tarayıcı olarak ayarlayarak sayfaları doğrudan yükleyin.</translation>
 <translation id="9004772704776174843">Chrome oturumu kapatıldı</translation>
 <translation id="9068336935206019333">Chrome Gizli modda aç</translation>
 <translation id="9082304295862405388">Gemini, Chrome'a verdiğiniz izne bağlı olarak tam konumunuzu kullanabilir</translation>

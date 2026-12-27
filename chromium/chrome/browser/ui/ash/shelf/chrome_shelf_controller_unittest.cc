@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "ash/constants/ash_pref_names.h"
+#include "ash/constants/chrome_switches.h"
 #include "ash/constants/web_app_id_constants.h"
 #include "ash/display/display_configuration_controller.h"
 #include "ash/multi_user/multi_user_window_manager.h"
@@ -116,9 +117,10 @@
 #include "chrome/browser/ui/ash/shelf/shelf_spinner_controller.h"
 #include "chrome/browser/ui/ash/shelf/shelf_spinner_item_controller.h"
 #include "chrome/browser/ui/ash/wallpaper/wallpaper_controller_client_impl.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/web_applications/test/isolated_web_app_test_utils.h"
@@ -135,7 +137,6 @@
 #include "chrome/browser/web_applications/web_app_install_info.h"
 #include "chrome/browser/web_applications/web_app_utils.h"
 #include "chrome/common/chrome_constants.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/browser_with_test_window_test.h"
 #include "chrome/test/base/test_browser_window_aura.h"
 #include "chrome/test/base/testing_browser_process.h"
@@ -163,6 +164,7 @@
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/prefs/pref_service.h"
 #include "components/services/app_service/public/cpp/app_registry_cache.h"
+#include "components/services/app_service/public/cpp/app_service_registry.h"
 #include "components/services/app_service/public/cpp/app_types.h"
 #include "components/services/app_service/public/cpp/app_update.h"
 #include "components/services/app_service/public/cpp/instance.h"
@@ -170,6 +172,7 @@
 #include "components/services/app_service/public/cpp/package_id.h"
 #include "components/services/app_service/public/cpp/stub_icon_loader.h"
 #include "components/services/app_service/public/cpp/types_util.h"
+#include "components/session_manager/core/session.h"
 #include "components/sync/base/data_type.h"
 #include "components/sync/model/sync_change.h"
 #include "components/sync/protocol/app_list_specifics.pb.h"
@@ -208,6 +211,7 @@
 #include "ui/display/display.h"
 #include "ui/display/display_switches.h"
 #include "ui/display/screen.h"
+#include "ui/display/types/display_constants.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/types/event_type.h"
@@ -482,7 +486,7 @@ class ChromeShelfControllerTestBase : public BrowserWithTestWindowTest,
                                       public apps::AppRegistryCache::Observer {
  protected:
   ChromeShelfControllerTestBase()
-      : BrowserWithTestWindowTest(Browser::TYPE_NORMAL),
+      : BrowserWithTestWindowTest(BrowserWindowInterface::TYPE_NORMAL),
         skip_preinstalled_web_app_startup_(
             web_app::PreinstalledWebAppManager::SkipStartupForTesting()) {}
 
@@ -491,7 +495,7 @@ class ChromeShelfControllerTestBase : public BrowserWithTestWindowTest,
     command_line->AppendSwitch(switches::kUseFirstDisplayAsInternal);
     // Prevent preinstalled apps from installing so these tests can control when
     // they are installed.
-    command_line->AppendSwitch(switches::kDisableDefaultApps);
+    command_line->AppendSwitch(ash::chrome_switches::kDisableDefaultApps);
 
     ash::ConciergeClient::InitializeFake(/*fake_cicerone_client=*/nullptr);
 
@@ -743,10 +747,10 @@ class ChromeShelfControllerTestBase : public BrowserWithTestWindowTest,
     return CreateTestBrowserWindowAura();
   }
 
-  std::unique_ptr<Browser> CreateBrowserWithTestWindowForProfile(
+  std::unique_ptr<BrowserWindowInterface> CreateBrowserWithTestWindowForProfile(
       Profile* profile) {
     auto browser_window = CreateTestBrowserWindowAura();
-    return CreateBrowser(profile, Browser::TYPE_NORMAL, false,
+    return CreateBrowser(profile, BrowserWindowInterface::TYPE_NORMAL, false,
                          browser_window.release());
   }
 
@@ -1257,19 +1261,26 @@ class ChromeShelfControllerTestBase : public BrowserWithTestWindowTest,
     extension_registrar_->RemoveExtension(extension_id, reason);
   }
 
-  const GURL& GetWebAppUrl(const std::string& web_app_id) const {
-    static const base::flat_map<std::string, GURL> web_app_id_to_start_url{
+  GURL GetWebAppUrl(const std::string& web_app_id) const {
+    struct WebAppStartUrl {
+      std::string_view app_id;
+      std::string_view start_url;
+    };
+    static constexpr WebAppStartUrl kWebAppStartUrls[] = {
         {ash::kGmailAppId,
-         GURL("https://mail.google.com/mail/?usp=installed_webapp")},
-        {ash::kGoogleCalendarAppId,
-         GURL("https://calendar.google.com/calendar/r")},
+         "https://mail.google.com/mail/?usp=installed_webapp"},
+        {ash::kGoogleCalendarAppId, "https://calendar.google.com/calendar/r"},
         {ash::kGoogleDocsAppId,
-         GURL("https://docs.google.com/document/?usp=installed_webapp")},
-        {ash::kMessagesAppId, GURL("https://messages.google.com/web/")},
-        {ash::kYoutubeAppId, GURL("https://www.youtube.com/?feature=ytca")}};
+         "https://docs.google.com/document/?usp=installed_webapp"},
+        {ash::kMessagesAppId, "https://messages.google.com/web/"},
+        {ash::kYoutubeAppId, "https://www.youtube.com/?feature=ytca"}};
 
-    DCHECK(web_app_id_to_start_url.contains(web_app_id));
-    return web_app_id_to_start_url.at(web_app_id);
+    for (const auto& entry : kWebAppStartUrls) {
+      if (entry.app_id == web_app_id) {
+        return GURL(std::string(entry.start_url));
+      }
+    }
+    NOTREACHED() << "Unknown web app id: " << web_app_id;
   }
 
   void AddWebApp(const std::string& web_app_id) {
@@ -1464,26 +1475,26 @@ class ChromeShelfControllerTest : public ChromeShelfControllerTestBase {
 class V1App {
  public:
   V1App(Profile* profile, const std::string& app_name) {
-    Browser::CreateParams params = Browser::CreateParams::CreateForApp(
+    BrowserWindowCreateParams params = BrowserWindowCreateParams::CreateForApp(
         kCrxAppPrefix + app_name, true /* trusted_source */, gfx::Rect(),
         profile, true);
     auto window = std::make_unique<TestBrowserWindow>();
     params.window = window.release();
-    browser_ = Browser::DeprecatedCreateOwnedForTesting(params);
+    browser_ = DeprecatedCreateOwnedBrowserWindowForTesting(std::move(params));
     chrome::AddTabAt(browser_.get(), GURL(), 0, true);
   }
   V1App(const V1App&) = delete;
   V1App& operator=(const V1App&) = delete;
   ~V1App() {
     // close all tabs. Note that we do not need to destroy the browser itself.
-    browser_->tab_strip_model()->CloseAllTabs();
+    browser_->GetTabStripModel()->CloseAllTabs();
   }
 
-  Browser* browser() { return browser_.get(); }
+  BrowserWindowInterface* browser() { return browser_.get(); }
 
  private:
   // The associated browser with this app.
-  std::unique_ptr<Browser> browser_;
+  std::unique_ptr<BrowserWindowInterface> browser_;
 };
 
 // A V2 application window created with an |extension| and for a |profile|.
@@ -1595,11 +1606,11 @@ class MultiProfileMultiBrowserShelfLayoutChromeShelfControllerTest
   }
 
   // Creates a browser with a |profile| and load a tab with a |title| and |url|.
-  std::unique_ptr<Browser> CreateBrowserAndTabWithProfile(
+  std::unique_ptr<BrowserWindowInterface> CreateBrowserAndTabWithProfile(
       Profile* profile,
       const std::string& title,
       const std::string& url) {
-    std::unique_ptr<Browser> browser(
+    std::unique_ptr<BrowserWindowInterface> browser(
         CreateBrowserWithTestWindowForProfile(profile));
     chrome::NewTab(browser.get(), NewTabTypes::kNoUserAction);
 
@@ -1984,7 +1995,7 @@ TEST_F(ChromeShelfControllerTest, MergePolicyAndUserPrefPinnedApps) {
   InitShelfController();
 
   // Install two versions of google docs with different install_urls.
-  const GURL& google_docs_start_url = GetWebAppUrl(ash::kGoogleDocsAppId);
+  const GURL google_docs_start_url = GetWebAppUrl(ash::kGoogleDocsAppId);
 
   const GURL google_docs_install_url_v1{
       base::StrCat({google_docs_start_url.spec(), "&v=1"})};
@@ -3224,7 +3235,7 @@ TEST_F(MultiProfileMultiBrowserShelfLayoutChromeShelfControllerTest,
       ash::Shell::Get()->multi_user_window_manager();
 
   // Create a browser window with a native window for user0.
-  std::unique_ptr<Browser> browser(
+  std::unique_ptr<BrowserWindowInterface> browser(
       CreateBrowserWithTestWindowForProfile(profile()));
   ui::BaseWindow* browser_window = browser->GetWindow();
   aura::Window* window = browser_window->GetNativeWindow();
@@ -3265,7 +3276,7 @@ TEST_F(MultiProfileMultiBrowserShelfLayoutChromeShelfControllerTest,
       web_app::test::InstallWebApp(profile(), std::move(web_app_info));
   PinAppWithIDToShelf(installed_app_id);
 
-  std::unique_ptr<Browser> profile1_browser =
+  std::unique_ptr<BrowserWindowInterface> profile1_browser =
       CreateBrowserAndTabWithProfile(profile1(), kWebAppName, kWebAppUrl);
   EXPECT_EQ(
       std::vector<std::string>({app_constants::kChromeAppId, installed_app_id}),
@@ -3687,7 +3698,7 @@ TEST_F(ChromeShelfControllerTest, BrowserMenuGeneration) {
   CheckAppMenu(shelf_controller_.get(), item_browser, 1, one_menu_item);
 
   // Create one more browser/window and check that one more was added.
-  std::unique_ptr<Browser> browser2(
+  std::unique_ptr<BrowserWindowInterface> browser2(
       CreateBrowserWithTestWindowForProfile(profile()));
   chrome::NewTab(browser2.get(), NewTabTypes::kNoUserAction);
   browser2->GetWindow()->Show();
@@ -3727,7 +3738,7 @@ TEST_F(MultiProfileMultiBrowserShelfLayoutChromeShelfControllerTest,
 
   // Create a browser for another user and check that it is not included in the
   // users running browser list.
-  std::unique_ptr<Browser> browser1(
+  std::unique_ptr<BrowserWindowInterface> browser1(
       CreateBrowserAndTabWithProfile(profile1(), "user1", "http://test1"));
   CheckAppMenu(shelf_controller_.get(), item_browser, 1, one_menu_item);
 
@@ -4666,6 +4677,18 @@ class ChromeShelfControllerArcDefaultAppsTest
     ArcDefaultAppList::UseTestAppsDirectory();
     ChromeShelfControllerTestBase::SetUp();
   }
+
+  TestingProfile* CreateProfile(const std::string& profile_name) override {
+    ash::ScopedAccountIdAnnotator annotator(
+        profile_manager()->profile_manager(),
+        session_manager::SessionManager::Get()
+            ->GetPrimarySession()
+            ->account_id());
+    return ChromeShelfControllerTestBase::CreateProfile(profile_name);
+  }
+
+ private:
+  apps::AppServiceRegistry app_service_registry_;
 };
 
 class ChromeShelfControllerPlayStoreAvailabilityTest
@@ -4969,12 +4992,16 @@ TEST_F(ChromeShelfControllerArcDefaultAppsTest, DeferredLaunchMetric) {
 
   constexpr char kHistogramName[] =
       "Arc.FirstAppLaunchDelay.TimeDeltaUntilAppLaunch";
+  // Use a HistogramTester rather than querying the StatisticsRecorder, which
+  // is process-wide: an earlier test in the same process may already have
+  // recorded this histogram.
+  base::HistogramTester histogram_tester;
 
   // Launch Play Store in deferred mode.
   arc::LaunchApp(profile(), arc::kPlayStoreAppId, ui::EF_LEFT_MOUSE_BUTTON,
                  arc::UserInteractionType::NOT_USER_INITIATED);
 
-  EXPECT_FALSE(base::StatisticsRecorder::FindHistogram(kHistogramName));
+  histogram_tester.ExpectTotalCount(kHistogramName, 0);
 
   std::vector<arc::mojom::AppInfoPtr> apps;
   apps.emplace_back(arc::mojom::AppInfo::New("", arc::kPlayStorePackage,
@@ -4982,7 +5009,7 @@ TEST_F(ChromeShelfControllerArcDefaultAppsTest, DeferredLaunchMetric) {
   arc_app_test_.app_instance()->SendRefreshAppList(apps);
 
   // No window attached at this time.
-  EXPECT_FALSE(base::StatisticsRecorder::FindHistogram(kHistogramName));
+  histogram_tester.ExpectTotalCount(kHistogramName, 0);
 
   std::string play_store_window_id("org.chromium.arc.1");
   views::Widget* const play_store_window =
@@ -4992,11 +5019,7 @@ TEST_F(ChromeShelfControllerArcDefaultAppsTest, DeferredLaunchMetric) {
       1, *apps[0], arc_app_test_.app_instance()->launch_intents()[0]);
 
   // UMA is reported since app becomes ready.
-  base::HistogramBase* const histogram =
-      base::StatisticsRecorder::FindHistogram(kHistogramName);
-  ASSERT_TRUE(histogram);
-  std::unique_ptr<base::HistogramSamples> samples = histogram->SnapshotDelta();
-  ASSERT_EQ(1, samples->TotalCount());
+  histogram_tester.ExpectTotalCount(kHistogramName, 1);
   play_store_window->Close();
 
   arc_app_test_.PreProfileTearDown();

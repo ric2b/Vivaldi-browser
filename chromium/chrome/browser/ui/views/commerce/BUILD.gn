@@ -47,10 +47,12 @@ source_set("impl") {
     "//base",
     "//chrome/browser/bookmarks",
     "//chrome/browser/ui:chrome_pages",
+    "//chrome/browser/ui:scoped_tabbed_browser_displayer",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/bookmarks",
     "//chrome/browser/ui/call_to_action",
     "//chrome/browser/ui/commerce",
+    "//chrome/browser/ui/views:chrome_constrained_window_views_client",
     "//chrome/browser/ui/views:layout_provider",
     "//chrome/browser/ui/views/accessibility",
     "//components/commerce/core:feature_list",
@@ -62,7 +64,6 @@ source_set("impl") {
     "//content/public/common",
     "//ui/base",
   ]
-  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
 }
 
 source_set("unit_tests") {
@@ -78,7 +79,7 @@ source_set("unit_tests") {
     "//chrome/browser/bookmarks",
     "//chrome/browser/commerce",
     "//chrome/browser/sync",
-    "//chrome/browser/ui",
+    "//chrome/browser/ui/views/bookmarks",
     "//chrome/test:test_support",
     "//components/commerce/core:feature_list",
     "//components/commerce/core:pref_names",
@@ -102,9 +103,12 @@ source_set("browser_tests") {
     "//base",
     "//base:build_time",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/commerce:test_support",
     "//chrome/browser/ui/test:dialog",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:top_container_view",
     "//chrome/test:test_support",
     "//components/commerce/core:shopping_service_test_support",
     "//content/test:test_support",

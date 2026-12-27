@@ -48,6 +48,8 @@ const char* const kWebViewCrashKeyAllowList[] = {
     "gr-context-type",
     "oop_read_failure",
     "gpu-gl-error-message",
+    "skia-compile-error",
+    "skia-error-shader",
 
     // components/viz
     "viz_deserialization",
@@ -225,6 +227,9 @@ const char* const kWebViewCrashKeyAllowList[] = {
     // crbug.com/456871291
     "BadHistogramArgs-name",
     "BadHistogramArgs-validity",
+
+    // crbug.com/542413274
+    "MismatchedHistogramArgs-name",
 
     // crbug.com/40260662
     "PersistentSampleMap-corrupted",

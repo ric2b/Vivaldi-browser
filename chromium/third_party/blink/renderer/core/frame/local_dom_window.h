@@ -176,7 +176,6 @@ class CORE_EXPORT LocalDOMWindow final : public DOMWindow,
   // ExecutionContext overrides:
   bool IsWindow() const final { return true; }
   bool IsContextThread() const final;
-  bool ShouldInstallV8Extensions() const final;
   ContentSecurityPolicy* GetContentSecurityPolicyForWorld(
       const DOMWrapperWorld* world) final;
   const KURL& Url() const final;
@@ -193,6 +192,8 @@ class CORE_EXPORT LocalDOMWindow final : public DOMWindow,
   void AddInspectorIssue(AuditsIssue) final;
   EventTarget* ErrorEventTarget() final { return this; }
   KURL OutgoingReferrerUrl() const final;
+  void SetInitiatorStateToken(
+      const InitiatorStateToken& initiator_state_token) final;
   CoreProbeSink* GetProbeSink() final;
   const BrowserInterfaceBrokerProxy& GetBrowserInterfaceBroker() const final;
   FrameOrWorkerScheduler* GetScheduler() final;
@@ -289,6 +290,7 @@ class CORE_EXPORT LocalDOMWindow final : public DOMWindow,
   Navigator* clientInformation() { return navigator(); }
 
   bool offscreenBuffering() const;
+  bool alwaysOnTop() const;
 
   int outerHeight() const;
   int outerWidth() const;
@@ -412,6 +414,8 @@ class CORE_EXPORT LocalDOMWindow final : public DOMWindow,
 
   DEFINE_ATTRIBUTE_EVENT_LISTENER(pagereveal, kPagereveal)
 
+  DEFINE_ATTRIBUTE_EVENT_LISTENER(openerchange, kOpenerchange)
+
   void RegisterEventListenerObserver(EventListenerObserver*);
 
   void FrameDestroyed();
@@ -515,6 +519,16 @@ class CORE_EXPORT LocalDOMWindow final : public DOMWindow,
 
   const BlinkStorageKey& GetStorageKey() const { return storage_key_; }
   void SetStorageKey(const BlinkStorageKey& storage_key);
+
+  // Returns a token used to retrieve state associated with this LocalWindow in
+  // the browser process. This should be passed to navigations started from this
+  // LocalWindow. The InitiatorStateToken remains valid as long as:
+  //   - The frame exists and its policies have not changed.
+  //   - Or there is an ongoing navigation started from the frame in the state
+  //   associated with the token.
+  const InitiatorStateToken& GetInitiatorStateToken() const {
+    return initiator_state_token_;
+  }
 
   void DidReceiveUserActivation();
 
@@ -710,6 +724,12 @@ class CORE_EXPORT LocalDOMWindow final : public DOMWindow,
   // is detached.
   const LocalFrameToken token_;
 
+  // Token tracking the state of policies in the LocalFrame. Used to find an
+  // InitiatorNavigationState in the browser process for navigations started
+  // from this LocalFrame. This will be updated if the policies of the
+  // LocalFrame change (e.g. Referrer policy, CSP).
+  InitiatorStateToken initiator_state_token_;
+
   // Tracks which document policy violation reports have already been sent in
   // this document, to avoid reporting duplicates. The value stored comes
   // from |DocumentPolicyViolationReport::MatchId()|.
@@ -725,10 +745,6 @@ class CORE_EXPORT LocalDOMWindow final : public DOMWindow,
   // due to back-forward cache. This number gets reset when the frame gets out
   // of the back-forward cache.
   size_t total_bytes_buffered_while_in_back_forward_cache_ = 0;
-
-  // Collection of fenced frame APIs.
-  // https://github.com/shivanigithub/fenced-frame/issues/14
-  Member<Fence> fence_;
 
   Member<CrashReportContext> crash_report_storage_;
 

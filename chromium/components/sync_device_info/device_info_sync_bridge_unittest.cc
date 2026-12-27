@@ -10,6 +10,7 @@
 #include <set>
 #include <utility>
 
+#include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
@@ -21,14 +22,12 @@
 #include "base/test/bind.h"
 #include "base/test/mock_callback.h"
 #include "base/test/protobuf_matchers.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_clock.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/sync/base/data_type.h"
-#include "components/sync/base/features.h"
 #include "components/sync/base/time.h"
 #include "components/sync/model/data_batch.h"
 #include "components/sync/model/data_type_activation_request.h"
@@ -64,15 +63,18 @@ using sync_pb::EntitySpecifics;
 using testing::_;
 using testing::AllOf;
 using testing::Contains;
+using testing::Field;
 using testing::InvokeWithoutArgs;
 using testing::IsEmpty;
 using testing::IsNull;
 using testing::Matcher;
+using testing::Mock;
 using testing::NiceMock;
 using testing::Not;
 using testing::NotNull;
 using testing::Pair;
 using testing::Pointee;
+using testing::Property;
 using testing::Return;
 using testing::SizeIs;
 using testing::UnorderedElementsAre;
@@ -178,6 +180,13 @@ MATCHER_P(ModelEqualsSpecifics, expected_specifics, "") {
           expected_specifics.feature_fields()
                   .glic_experimental_triggering_version() ==
               *arg.glic_experimental_triggering_version()) &&
+         base::flat_set<std::string>(
+             expected_specifics.feature_fields()
+                 .glic_experimental_triggering_capabilities()
+                 .begin(),
+             expected_specifics.feature_fields()
+                 .glic_experimental_triggering_capabilities()
+                 .end()) == arg.glic_experimental_triggering_capabilities() &&
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
          expected_specifics.has_android_os_build_fingerprint_prefix() ==
              arg.android_os_build_fingerprint_prefix().has_value() &&
@@ -188,12 +197,20 @@ MATCHER_P(ModelEqualsSpecifics, expected_specifics, "") {
              arg.server_determined_model_name().has_value() &&
          (!arg.server_determined_model_name().has_value() ||
           expected_specifics.server_determined_model_name() ==
-              *arg.server_determined_model_name());
+              *arg.server_determined_model_name()) &&
+         expected_specifics.personal_context_fields()
+                 .serialized_tink_keyset() ==
+             (arg.personal_context_info().has_value()
+                  ? std::string(arg.personal_context_info()
+                                    ->serialized_tink_keyset.begin(),
+                                arg.personal_context_info()
+                                    ->serialized_tink_keyset.end())
+                  : "");
 }
 
 Matcher<std::unique_ptr<EntityData>> HasSpecifics(
     const Matcher<sync_pb::EntitySpecifics>& m) {
-  return testing::Pointee(testing::Field(&EntityData::specifics, m));
+  return Pointee(Field(&EntityData::specifics, m));
 }
 
 MATCHER_P(HasCacheGuid, cache_guid, "") {
@@ -299,7 +316,7 @@ std::string SharingSenderIdAuthSecretForSuffix(int suffix) {
 sync_pb::SharingSpecificFields::EnabledFeatures SharingEnabledFeaturesForSuffix(
     int suffix) {
   return suffix % 2 ? sync_pb::SharingSpecificFields::REMOTE_COPY
-                    : sync_pb::SharingSpecificFields::SHARED_CLIPBOARD_V2;
+                    : sync_pb::SharingSpecificFields::SMS_FETCHER;
 }
 
 std::string SyncInvalidationsInstanceIdTokenForSuffix(int suffix) {
@@ -491,8 +508,11 @@ class TestLocalDeviceInfoProvider : public MutableLocalDeviceInfoProvider {
         glic_experimental_triggering_state,
         /*glic_experimental_triggering_version=*/
         glic_experimental_triggering_version,
+        /*glic_experimental_triggering_capabilities=*/
+        base::flat_set<std::string>(),
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-        android_os_build_fingerprint_prefix);
+        android_os_build_fingerprint_prefix,
+        personal_context_info_);
   }
 
   void Clear() override { local_device_info_.reset(); }
@@ -530,6 +550,9 @@ class TestLocalDeviceInfoProvider : public MutableLocalDeviceInfoProvider {
         local_device_info_->set_desktop_to_ios_promo_receiving_types(
             *promo_types_);
       }
+      if (personal_context_info_) {
+        local_device_info_->set_personal_context_info(*personal_context_info_);
+      }
     }
     return local_device_info_.get();
   }
@@ -558,12 +581,18 @@ class TestLocalDeviceInfoProvider : public MutableLocalDeviceInfoProvider {
     promo_types_ = promo_types;
   }
 
+  void UpdatePersonalContextInfo(
+      const DeviceInfo::PersonalContextInfo& personal_context_info) {
+    personal_context_info_ = personal_context_info;
+  }
+
  private:
   std::unique_ptr<DeviceInfo> local_device_info_;
   std::optional<std::string> fcm_registration_token_;
   std::optional<DataTypeSet> interested_data_types_;
   std::optional<DeviceInfo::PhoneAsASecurityKeyInfo> paask_info_;
   std::optional<MobilePromoOnDesktopPromoTypeSet> promo_types_;
+  std::optional<DeviceInfo::PersonalContextInfo> personal_context_info_;
 };  // namespace
 
 class DeviceInfoSyncBridgeTest : public testing::Test,
@@ -1346,12 +1375,13 @@ TEST_F(DeviceInfoSyncBridgeTest,
   EXPECT_THAT(bridge()->GetDeviceInfo(CacheGuidForSuffix(3)), NotNull());
 }
 
+// Tests that local device info is pulsed when requested in full sync mode.
 TEST_F(DeviceInfoSyncBridgeTest, SendLocalData) {
   // Ensure |last_updated| is about now, plus or minus a little bit.
   EXPECT_CALL(*processor(), Put(_, HasSpecifics(HasLastUpdatedAboutNow()), _));
   InitializeAndMergeInitialData(SyncMode::kFull);
   EXPECT_EQ(1, change_count());
-  testing::Mock::VerifyAndClearExpectations(processor());
+  Mock::VerifyAndClearExpectations(processor());
 
   // Ensure |last_updated| is about now, plus or minus a little bit.
   EXPECT_CALL(*processor(), Put(_, HasSpecifics(HasLastUpdatedAboutNow()), _));
@@ -1430,7 +1460,7 @@ TEST_F(DeviceInfoSyncBridgeTest, RefreshLocalDeviceInfo) {
   EXPECT_CALL(*processor(), Put(_, HasSpecifics(HasLastUpdatedAboutNow()), _));
   InitializeAndMergeInitialData(SyncMode::kFull);
   EXPECT_EQ(1, change_count());
-  testing::Mock::VerifyAndClearExpectations(processor());
+  Mock::VerifyAndClearExpectations(processor());
 
   // Check that the device is not updated if nothing has been changed.
   RefreshLocalDeviceInfo();
@@ -1853,31 +1883,13 @@ TEST_F(DeviceInfoSyncBridgeTest, ShouldDeriveOsFromDeviceType) {
   }
 }
 
-TEST_F(DeviceInfoSyncBridgeTest, PulseWithWallClockTimer) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kSyncDeviceInfoUseWallClockTimer);
-
-  // Ensure `last_updated` is about now, plus or minus a little bit.
-  EXPECT_CALL(*processor(), Put(_, HasSpecifics(HasLastUpdatedAboutNow()), _));
-  InitializeAndMergeInitialData(SyncMode::kFull);
-  EXPECT_EQ(1, change_count());
-  testing::Mock::VerifyAndClearExpectations(processor());
-
-  // Ensure `last_updated` is about now, plus or minus a little bit.
-  EXPECT_CALL(*processor(), Put(_, HasSpecifics(HasLastUpdatedAboutNow()), _));
-  ForcePulse();
-  EXPECT_EQ(2, change_count());
-}
-
-TEST_F(DeviceInfoSyncBridgeTest, PulseWithWallClockTimerTransportOnly) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kSyncDeviceInfoUseWallClockTimer);
-
+// Tests that local device info is pulsed when requested in transport-only mode.
+TEST_F(DeviceInfoSyncBridgeTest, SendLocalDataTransportOnly) {
   // Ensure `last_updated` is about now, plus or minus a little bit.
   EXPECT_CALL(*processor(), Put(_, HasSpecifics(HasLastUpdatedAboutNow()), _));
   InitializeAndMergeInitialData(SyncMode::kTransportOnly);
   EXPECT_EQ(1, change_count());
-  testing::Mock::VerifyAndClearExpectations(processor());
+  Mock::VerifyAndClearExpectations(processor());
 
   // Ensure `last_updated` is about now, plus or minus a little bit.
   EXPECT_CALL(*processor(), Put(_, HasSpecifics(HasLastUpdatedAboutNow()), _));
@@ -1932,6 +1944,80 @@ TEST_F(DeviceInfoSyncBridgeTest,
   EXPECT_THAT(*info, ModelEqualsSpecifics(specifics));
   EXPECT_EQ(kServerDeterminedModelName,
             info->server_determined_model_name().value_or(""));
+}
+
+TEST_F(DeviceInfoSyncBridgeTest,
+       ApplyIncrementalSyncChangesWithPersonalContextFields) {
+  InitializeAndMergeInitialData(SyncMode::kFull);
+
+  DeviceInfoSpecifics specifics = CreateSpecifics(1);
+  const std::vector<uint8_t> kSerializedKeyset = {1, 2, 3, 4, 5};
+  specifics.mutable_personal_context_fields()->set_serialized_tink_keyset(
+      kSerializedKeyset.data(), kSerializedKeyset.size());
+
+  std::optional<ModelError> error_on_add =
+      bridge()->ApplyIncrementalSyncChanges(
+          bridge()->CreateMetadataChangeList(), EntityAddList({specifics}));
+
+  ASSERT_FALSE(error_on_add);
+  const DeviceInfo* info = bridge()->GetDeviceInfo(specifics.cache_guid());
+  ASSERT_TRUE(info);
+  EXPECT_THAT(*info, ModelEqualsSpecifics(specifics));
+  ASSERT_TRUE(info->personal_context_info().has_value());
+  EXPECT_EQ(info->personal_context_info()->serialized_tink_keyset,
+            kSerializedKeyset);
+}
+
+TEST_F(DeviceInfoSyncBridgeTest, CommitLocalPersonalContextInfo) {
+  const std::string kLocalGuid = CacheGuidForSuffix(kLocalSuffix);
+  const std::vector<uint8_t> kSerializedKeyset = {1, 2, 3, 4, 5};
+
+  InitializeAndPump();
+  local_device()->UpdatePersonalContextInfo(
+      DeviceInfo::PersonalContextInfo{
+          .serialized_tink_keyset = kSerializedKeyset});
+
+  EXPECT_CALL(
+      *processor(),
+      Put(kLocalGuid,
+          HasSpecifics(Property(
+              &sync_pb::EntitySpecifics::device_info,
+              Property(
+                  &DeviceInfoSpecifics::personal_context_fields,
+                  Property(
+                      &sync_pb::PersonalContextSpecificFields::
+                          serialized_tink_keyset,
+                      std::string(kSerializedKeyset.begin(),
+                                  kSerializedKeyset.end()))))),
+          _));
+
+  EnableSyncAndMergeInitialData(SyncMode::kFull);
+
+  ASSERT_TRUE(local_device()->GetLocalDeviceInfo());
+  EXPECT_EQ(local_device()->GetLocalDeviceInfo()->guid(), kLocalGuid);
+  ASSERT_TRUE(
+      local_device()->GetLocalDeviceInfo()->personal_context_info().has_value());
+  EXPECT_EQ(local_device()
+                ->GetLocalDeviceInfo()
+                ->personal_context_info()
+                ->serialized_tink_keyset,
+            kSerializedKeyset);
+}
+
+TEST_F(DeviceInfoSyncBridgeTest, GetDataForCommitWithPersonalContextFields) {
+  const DeviceInfoSpecifics local_specifics = CreateLocalDeviceSpecifics();
+  const std::vector<uint8_t> kSerializedKeyset = {1, 2, 3, 4, 5};
+  DeviceInfoSpecifics specifics = CreateSpecifics(1);
+  specifics.mutable_personal_context_fields()->set_serialized_tink_keyset(
+      kSerializedKeyset.data(), kSerializedKeyset.size());
+
+  WriteToStoreWithMetadata({local_specifics, specifics},
+                           StateWithEncryption("ekn"));
+  InitializeAndPump();
+
+  EXPECT_THAT(GetDataForCommit({specifics.cache_guid()}),
+              UnorderedElementsAre(
+                  Pair(specifics.cache_guid(), HasDeviceInfo(specifics))));
 }
 
 }  // namespace

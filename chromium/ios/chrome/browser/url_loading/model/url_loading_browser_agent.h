@@ -16,6 +16,10 @@
 #import "ios/chrome/browser/shared/model/browser/browser_user_data.h"
 #import "url/gurl.h"
 
+// Vivaldi
+struct VivaldiTabInsertion;
+// End Vivaldi
+
 class SceneUrlLoadingService;
 class Browser;
 class UrlLoadingNotifierBrowserAgent;

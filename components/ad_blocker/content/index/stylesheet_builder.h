@@ -4,50 +4,28 @@
 #define COMPONENTS_AD_BLOCKER_CONTENT_STYLESHEET_BUILDER_H_
 
 #include <string>
-#include <utility>
-
-#include "vivaldi/components/ad_blocker/content/index/flat/adblock_rules_list_generated.h"
-
-namespace flatbuffers {
-struct String;
-}
 
 namespace adblock_filter {
-
-const flat::CosmeticRule* GetCosmeticRule(
-    const flat::CosmeticRule* cosmetic_rule);
-
-template <typename U>
-const flat::CosmeticRule* GetCosmeticRule(
-    const std::pair<const flat::CosmeticRule* const, U>& selector_item) {
-  return selector_item.first;
+namespace flat {
+struct CosmeticRule;
 }
 
-// AdBlock Plus uses this same limit to avoid running into a chromium limitation
-// regarding CSS rules maximu length.
-const int kMaxSelectorsPerCssRule = 1024;
+class StylesheetBuilder {
+ public:
+  StylesheetBuilder();
+  ~StylesheetBuilder();
 
-template <typename T>
-std::string BuildStyleSheet(const T& selectors) {
-  std::string stylesheet;
-  int selector_count = 0;
-  for (const auto& selector_item : selectors) {
-    if (selector_count >= kMaxSelectorsPerCssRule) {
-      selector_count = 0;
-      stylesheet += " {display: none !important;}\n";
-    } else if (selector_count != 0) {
-      stylesheet += ", ";
-    }
-    selector_count++;
-    stylesheet += GetCosmeticRule(selector_item)->selector()->str();
-  }
+  StylesheetBuilder(const StylesheetBuilder&) = delete;
+  StylesheetBuilder& operator=(const StylesheetBuilder&) = delete;
 
-  if (selector_count > 0)
-    stylesheet += " {display: none !important;}\n";
+  void AddCosmeticRule(const flat::CosmeticRule* cosmetic_rule);
 
-  return stylesheet;
-}
+  std::string GetStylesheet() &&;
 
+ private:
+  std::string stylesheet_;
+  int selector_count_ = 0;
+};
 }  // namespace adblock_filter
 
 #endif  // COMPONENTS_AD_BLOCKER_CONTENT_STYLESHEET_BUILDER_H_

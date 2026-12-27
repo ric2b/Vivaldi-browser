@@ -4,6 +4,7 @@
 
 package org.chromium.chrome.browser.glic;
 
+import android.content.Context;
 import android.view.View;
 
 import androidx.annotation.ColorInt;
@@ -23,9 +24,13 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab_bottom_sheet.CoBrowseComponentProvider;
 import org.chromium.chrome.browser.tab_bottom_sheet.CoBrowseComponentProvider.TabSelectionDelegate;
+import org.chromium.chrome.browser.tab_bottom_sheet.LegacyResizingPlaceholderCoordinator;
 import org.chromium.chrome.browser.tab_bottom_sheet.PeekViewManager;
+import org.chromium.chrome.browser.tab_bottom_sheet.ResizingPlaceholderCoordinator;
 import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetContent;
 import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetManager;
+import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetSkeletonCoordinator;
+import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetUtils;
 import org.chromium.components.browser_ui.widget.text.TextViewWithCompoundDrawables;
 
 /**
@@ -64,8 +69,20 @@ public class GlicBottomSheetComponentProvider implements CoBrowseComponentProvid
     }
 
     @Override
+    public ResizingPlaceholderCoordinator createResizingPlaceholderCoordinator(
+            Context context, @ColorInt int backgroundColor, @ColorInt int placeholderElemColor) {
+        if (TabBottomSheetUtils.PLACEHOLDER_SKELETON.equals(
+                TabBottomSheetUtils.getResizingPlaceholderType())) {
+            return new TabBottomSheetSkeletonCoordinator(
+                    context, backgroundColor, placeholderElemColor, R.drawable.ic_spark_blue_16dp);
+        }
+        return new LegacyResizingPlaceholderCoordinator(context, backgroundColor);
+    }
+
+    @Override
     public TabBottomSheetContent createContent(
             View contentView,
+            float defaultHeightRatio,
             float fullHeightRatio,
             @ColorInt int backgroundColor,
             @Px int peekViewHeight,
@@ -73,6 +90,7 @@ public class GlicBottomSheetComponentProvider implements CoBrowseComponentProvid
             Runnable onBackPressed) {
         return new GlicBottomSheetContent(
                 contentView,
+                defaultHeightRatio,
                 fullHeightRatio,
                 backgroundColor,
                 peekViewHeight,

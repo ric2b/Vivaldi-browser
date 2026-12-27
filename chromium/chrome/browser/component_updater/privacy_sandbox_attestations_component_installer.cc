@@ -4,8 +4,10 @@
 
 #include "chrome/browser/component_updater/privacy_sandbox_attestations_component_installer.h"
 
-#include <cstdint>
+#include <stdint.h>
+
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -133,8 +135,7 @@ PrivacySandboxAttestationsComponentInstallerPolicy::GetRelativeInstallDir()
 
 void PrivacySandboxAttestationsComponentInstallerPolicy::GetHash(
     std::vector<uint8_t>* hash) const {
-  hash->assign(std::begin(kPrivacySandboxAttestationsPublicKeySHA256),
-               std::end(kPrivacySandboxAttestationsPublicKeySHA256));
+  hash->assign_range(kPrivacySandboxAttestationsPublicKeySHA256);
 }
 
 std::string PrivacySandboxAttestationsComponentInstallerPolicy::GetName()

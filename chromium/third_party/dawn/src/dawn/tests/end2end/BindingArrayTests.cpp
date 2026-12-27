@@ -41,11 +41,6 @@ class SizedBindingArrayTests : public DawnTest {
   public:
     void SetUp() override {
         DawnTest::SetUp();
-
-        // TODO(https://issues.chromium.org/411573959) Fails using WARP but not on real hardware.
-        // WARP 10.0.19031.4355 samples the wrong textures when indexing while WARP 1.0.12.0 fails
-        // pipeline creation.
-        DAWN_SUPPRESS_TEST_IF(IsD3D12() && IsWARP());
     }
 
     // A 1x1 texture with a single value to check the correct binding is used.
@@ -349,6 +344,9 @@ TEST_P(SizedBindingArrayTests, NonArrayedBindingCompatibleWithArrayedBGLEntry) {
 
 // Test that binding_array<T, 1> is compatible with a non-arrayed layout.
 TEST_P(SizedBindingArrayTests, BindingArraySize1CompatibleWithNonArrayedBGL) {
+    // Crashes on Xclipse GPUs with ANGLE Vulkan.
+    DAWN_SUPPRESS_TEST_IF(IsSamsung() && IsOpenGLES() && IsANGLE());
+
     // Make the test pipeline
     wgpu::ShaderModule module = utils::CreateShaderModule(device, R"(
         @vertex fn vs() -> @builtin(position) vec4f {
@@ -462,6 +460,8 @@ TEST_P(SizedBindingArrayTests, BindingArrayOfSampledTexturesPassedAsArgument) {
     DAWN_SUPPRESS_TEST_IF(IsVulkan() && IsWindows() && IsIntel());
     // TODO(crbug.com/492539239): Access violation during test teardown.
     DAWN_SUPPRESS_TEST_IF(IsWindows11() && IsAMD() && IsVulkan());
+    // Crashes on Xclipse GPUs with Vulkan.
+    DAWN_SUPPRESS_TEST_IF(IsSamsung() && IsVulkan());
 
     // TODO(https://crbug.com/496253718): The OpenGL backend is not passing the correct metadata for
     // the texture builtin polyfills.

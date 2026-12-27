@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Εμφάνιση Ορθογραφικού και Γραμματικού Ελέγχου</translation>
 <translation id="159359590073980872">Προσωρινή μνήμη εικόνας</translation>
 <translation id="1601560923496285236">Εφαρμογή</translation>
-<translation id="1603914832182249871">(Ανώνυμη περιήγηση)</translation>
 <translation id="1627276047960621195">Περιγραφές αρχείων</translation>
 <translation id="166278006618318542">Αλγόριθμος δημόσιου κλειδιού υποκειμένου</translation>
 <translation id="1682548588986054654">Νέο παράθυρο ανώνυμης περιήγησης</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Επίσης, ελέγχει τη σελίδα που εμφανίζεται όταν κάνετε αναζήτηση από το κύριο πλαίσιο.</translation>
 <translation id="174123615272205933">Προσαρμοσμένη</translation>
 <translation id="1744108098763830590">σελίδα παρασκηνίου</translation>
-<translation id="176587472219019965">&amp;Νέο Παράθυρο</translation>
 <translation id="1769104665586091481">Άνοιγμα Συνδέσμου σε Νέο &amp;Παράθυρο</translation>
 <translation id="1779468444204342338">Ελάχιστο</translation>
 <translation id="1805822111539868586">Επιθεώρηση προβολών</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Μέγεθος χαρτιού</translation>
 <translation id="2322193970951063277">Κεφαλίδες και υποσέλιδα</translation>
 <translation id="2326931316514688470">Ε&amp;πανάληψη φόρτωσης εφαρμογής</translation>
-<translation id="2327492829706409234">Ενεργοποίηση εφαρμογής</translation>
 <translation id="2348176352564285430">Εφαρμογή: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Αυτή η επέκταση ενδέχεται να μην υποστηρίζεται πλέον σύντομα}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Αντικατάσταση Κειμένου</translation>
 <translation id="265390580714150011">Τιμή Πεδίου</translation>
 <translation id="2662876636500006917">Ηλεκτρονικό Κατάστημα Chrome</translation>
-<translation id="2678063897982469759">Εκ νέου ενεργοποίηση</translation>
 <translation id="2719936478972253983">Τα ακόλουθα cookie αποκλείστηκαν</translation>
 <translation id="2721037002783622288">&amp;Αναζήτηση <ph name="SEARCH_ENGINE" /> για εικόνα</translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Γραμματικός Έλεγχος Μαζί με τον Ορθογραφικό</translation>
 <translation id="2785873697295365461">Περιγραφές αρχείων</translation>
 <translation id="2825758591930162672">Δημόσιο Κλειδί Θέματος</translation>
-<translation id="2850541429955027218">Προσθήκη θέματος</translation>
 <translation id="2881076733170862447">Όταν Κάνετε Κλικ στην Επέκταση</translation>
 <translation id="2889064240420137087">Άνοιγμα συνδέσμου με...</translation>
 <translation id="2902127500170292085">Δεν ήταν δυνατή η επικοινωνία της επέκτασης <ph name="EXTENSION_NAME" /> με αυτόν τον εκτυπωτή. Βεβαιωθείτε ότι ο εκτυπωτής είναι συνδεδεμένος και δοκιμάστε ξανά.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Επιλέξτε τον κατάλογο ρίζας της επέκτασης που θέλετε να στοιβάξετε. Για να ενημερώσετε μια επέκταση, επιλέξτε επίσης το αρχείο ιδιωτικού κλειδιού που θα επαναχρησιμοποιηθεί.</translation>
 <translation id="3275778913554317645">Άνοιγμα ως παράθυρο</translation>
 <translation id="3280237271814976245">Αποθήκευση &amp;ως...</translation>
-<translation id="3285322247471302225">Νέα &amp;Καρτέλα</translation>
 <translation id="329838636886466101">Επιδιόρθωση</translation>
 <translation id="33022249435934718">Χειρισμοί GDI</translation>
 <translation id="3303818374450886607">Αντίγραφα</translation>
@@ -182,11 +176,8 @@
 <translation id="3858860766373142691">Όνομα</translation>
 <translation id="3861977424605124250">Εμφάνιση κατά την εκκίνηση</translation>
 <translation id="3867944738977021751">Πεδία πιστοποιητικού</translation>
-<translation id="3905761538810670789">Επισκευή εφαρμογής</translation>
-<translation id="3908501907586732282">Ενεργοποίηση επέκτασης</translation>
 <translation id="3909701002594999354">Εμφάνιση όλων των &amp;Στοιχείων ελέγχου</translation>
 <translation id="3909791450649380159">Απο&amp;κοπή</translation>
-<translation id="3927932062596804919">Άρνηση</translation>
 <translation id="3936390757709632190">&amp;Άνοιγμα ήχου σε νέα καρτέλα</translation>
 <translation id="3943582379552582368">&amp;Πίσω</translation>
 <translation id="3948116654032448504">&amp;Αναζήτηση <ph name="SEARCH_ENGINE" /> για εικόνα</translation>
@@ -230,7 +221,6 @@
 <translation id="4595560905247879544">Οι εφαρμογές και οι επεκτάσεις μπορούν να τροποποιηθούν μόνο από τον διαχειριστή(<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Κάποια επέκταση άλλαξε το περιεχόμενο της σελίδας όταν ανοίγετε μια νέα καρτέλα.</translation>
 <translation id="4643612240819915418">&amp;Άνοιγμα Βίντεο σε Νέα Καρτέλα</translation>
-<translation id="4644205769234414680">Να επιτρέπεται σε κατάσταση Ανώνυμης Περιήγησης</translation>
 <translation id="4654801841330730814">Όλες</translation>
 <translation id="4677772697204437347">Μνήμη GPU</translation>
 <translation id="4681930562518940301">Άνοιγμα αρχικής &amp;εικόνας σε νέα καρτέλα</translation>
@@ -244,7 +234,6 @@
 <translation id="4840096453115567876">Θέλετε να εξέλθετε από την κατάσταση ανώνυμης περιήγησης;</translation>
 <translation id="4885692421645694729">Αυτή η επέκταση δεν έχει πρόσθετη πρόσβαση στον ιστότοπο</translation>
 <translation id="488785315393301722">Εμφάνιση λεπτομερειών</translation>
-<translation id="4895799941222633551">Δημιουργία &amp;συντόμευσης…</translation>
 <translation id="4912643508233590958">Έξοδος από την κατάσταση αδράνειας</translation>
 <translation id="49265687513387605">Δεν είναι δυνατή η μετάδοση της οθόνης. Ελέγξτε ότι επιβεβαιώσατε το μήνυμα προτροπής για την έναρξης της κοινής χρήσης της οθόνης σας.</translation>
 <translation id="4927753642311223124">Δεν υπάρχει τίποτα να δεις, φύγε από εδώ.</translation>
@@ -253,7 +242,6 @@
 <translation id="4988526792673242964">Σελίδες</translation>
 <translation id="49896407730300355">Περιστροφή προς τα &amp;αριστερά</translation>
 <translation id="4989966318180235467">Έλεγχος &amp;σελίδας παρασκηνίου</translation>
-<translation id="5027562294707732951">Προσθήκη επέκτασης</translation>
 <translation id="5039804452771397117">Επιτρέπεται</translation>
 <translation id="5057110919553308744">Όταν κάνετε κλικ στην επέκταση</translation>
 <translation id="5059526285558225588">Επιλέξτε τι θα μοιράζεστε</translation>
@@ -277,11 +265,9 @@
 <translation id="536638840841140142">Καμία</translation>
 <translation id="5370819323174483825">Ε&amp;πανάληψη φόρτωσης</translation>
 <translation id="5398572795982417028">Η αναφορά της σελίδας βρίσκεται εκτός ορίων, το όριο είναι <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Δημιουργία &amp;συντόμευσης…</translation>
 <translation id="5425042808445046667">Συνέχιση λήψης</translation>
 <translation id="5427459444770871191">Περιστροφή &amp;Προς τα Δεξιά</translation>
 <translation id="5431318178759467895">Χρώμα</translation>
-<translation id="5485102783864353244">Προσθήκη εφαρμογής</translation>
 <translation id="5486561344817861625">Προσομοίωση Επανεκκίνησης Προγράμματος Περιήγησης</translation>
 <translation id="5509693895992845810">Αποθήκευση &amp;Ως...</translation>
 <translation id="5542132724887566711">Προφίλ</translation>
@@ -360,10 +346,8 @@
 <translation id="6886871292305414135">Άνοιγμα συνδέσμου σε νέα καρτέ&amp;λα</translation>
 <translation id="6892812721183419409">Άνοιγμα συνδέσμου ως <ph name="USER" /></translation>
 <translation id="6900284862687837908">Εφαρμογή παρασκηνίου: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Διαχείριση επεκτάσεων</translation>
 <translation id="6945221475159498467">Επιλογή</translation>
 <translation id="6955446738988643816">Έλεγχος αναδυόμενου παραθύρου</translation>
-<translation id="6970856801391541997">Εκτύπωση Συγκεκριμένων Σελίδων</translation>
 <translation id="6991665348624301627">Επιλογή προορισμού</translation>
 <translation id="7005848115657603926">Μη έγκυρο εύρος σελίδας, χρησιμοποιήστε το <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Κάτω περιθώριο</translation>
@@ -371,7 +355,6 @@
 <translation id="7070484045139057854">Μπορεί να Διαβάζει και να Αλλάζει τα Δεδομένα Ιστοτόπου</translation>
 <translation id="708060913198414444">Α&amp;ντιγραφή διεύθυνσης ήχου</translation>
 <translation id="7121728544325372695">Έξυπνες Παύλες</translation>
-<translation id="7144856456372460176">&amp;Εγκατάσταση <ph name="APP" />…</translation>
 <translation id="7175353351958621980">Φορτώθηκε από:</translation>
 <translation id="7186088072322679094">Διατήρηση στη Γραμμή Εργαλείων</translation>
 <translation id="7234025455364623479">Μπορείτε να χρησιμοποιήσετε τους αποθηκευμένους κωδικούς πρόσβασης σε οποιαδήποτε συσκευή. Αποθηκεύονται στο <ph name="VIVALDI_PASSWORD_MANAGER" /> για <ph name="EMAIL" />.</translation>
@@ -481,7 +464,6 @@
 <translation id="9170848237812810038">Αναί&amp;ρεση</translation>
 <translation id="9215293857209265904">Προστέθηκε η επέκταση "<ph name="EXTENSION_NAME" />"</translation>
 <translation id="9218430445555521422">Ορισμός ως προεπιλογή</translation>
-<translation id="93766956588638423">Επισκευή επέκτασης</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Διαγραφή δεδομένων περιήγησης</translation>
 <translation id="994289308992179865">&amp;Επανάληψη</translation>

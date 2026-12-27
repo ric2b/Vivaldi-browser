@@ -1,5 +1,5 @@
 project('fontconfig', 'c',
-  version: '2.18.1',
+  version: '2.18.3',
   meson_version : '>= 1.11.0',
   default_options: [
     'c_std=c11,c99',
@@ -25,7 +25,14 @@ curversion = fc_version_minor - 1
 libversion = '@0@.@1@.0'.format(soversion, curversion)
 defversion = '@0@.@1@'.format(curversion, fc_version_micro)
 osxversion = curversion + 1
-cacheversion = '11'
+cacheversion = 12
+cachemincompat = 9
+cachesnapversion = 0
+if cachesnapversion > 0
+  nextcacheversion = cacheversion + 1
+else
+  nextcacheversion = 0
+endif
 
 freetype_req = '>= 21.0.15'
 freetype_req_cmake = '>= 2.8.1'
@@ -121,6 +128,7 @@ check_headers = [
 
 check_funcs = [
   ['link'],
+  ['symlink'],
   ['mkstemp'],
   ['_mktemp_s'],
   ['mkdtemp'],
@@ -153,6 +161,7 @@ check_funcs = [
   ['gettext'],
   ['localtime_r'],
   ['strdup'],
+  ['uselocale'],
 ]
 
 check_freetype_funcs = [
@@ -216,6 +225,11 @@ endif
 
 i18n = import('i18n')
 gettext_args = [ '--msgid-bugs-address=@0@'.format(conf.get('PACKAGE_BUGREPORT')) ]
+
+# Internal test instrumentation hooks (never enable for production builds)
+if get_option('test-hooks').enabled()
+  conf.set('ENABLE_TEST_HOOKS', 1)
+endif
 
 # Check for libintl.h
 opt_nls = get_option('nls')
@@ -327,15 +341,28 @@ if cc.compiles(files('meson-cc-tests/pthread-prio-inherit-test.c'))
   conf.set('HAVE_PTHREAD_PRIO_INHERIT', 1)
 endif
 
-if cc.links(files('meson-cc-tests/stdatomic-primitives-test.c'), name: 'stdatomic.h atomics')
+if cc.compiles(files('meson-cc-tests/gnu-strerror_r-test.c'))
+  conf.set('HAVE_GNU_STRERROR_R', 1)
+endif
+
+if cc.links(
+  files('meson-cc-tests/stdatomic-primitives-test.c'),
+  name: 'stdatomic.h atomics',
+)
   conf.set('HAVE_STDATOMIC_PRIMITIVES', 1)
 endif
 
-if cc.links(files('meson-cc-tests/intel-atomic-primitives-test.c'), name: 'Intel atomics')
+if cc.links(
+  files('meson-cc-tests/intel-atomic-primitives-test.c'),
+  name: 'Intel atomics',
+)
   conf.set('HAVE_INTEL_ATOMIC_PRIMITIVES', 1)
 endif
 
-if cc.links(files('meson-cc-tests/solaris-atomic-operations.c'), name: 'Solaris atomic ops')
+if cc.links(
+  files('meson-cc-tests/solaris-atomic-operations.c'),
+  name: 'Solaris atomic ops',
+)
   conf.set('HAVE_SOLARIS_ATOMIC_OPS', 1)
 endif
 
@@ -484,6 +511,8 @@ conf.set('FC_GPERF_SIZE_T', gperf_len_type,
          description : 'The type of gperf "len" parameter')
 
 conf.set('_GNU_SOURCE', true)
+conf.set('_FILE_OFFSET_BITS', 64)
+conf.set('_TIME_BITS', 64)
 
 conf.set_quoted('GETTEXT_PACKAGE', meson.project_name())
 
@@ -505,22 +534,43 @@ fcobjs_h = files('src/fcobjs.h')[0]
 subdir('fontconfig')
 
 
-alias_input_headers = [fontconfig_h, 'src/fcdeprecate.h', 'fontconfig/fcprivate.h']
+alias_input_headers = [
+  fontconfig_h,
+  'src/fcdeprecate.h',
+  'fontconfig/fcprivate.h',
+]
 if get_option('fontations').enabled()
   alias_input_headers += ['fontconfig/fcfontations.h']
 endif
 
-alias_headers = custom_target('alias_headers',
-                              output: ['fcalias.h', 'fcaliastail.h'],
-                              input: alias_input_headers,
-                              command: [python3, makealias, join_paths(meson.current_source_dir(), 'src'), '@OUTPUT@', '@INPUT@'],
-                             )
+alias_headers = custom_target(
+  'alias_headers',
+  output: ['fcalias.h', 'fcaliastail.h'],
+  input: alias_input_headers,
+  command: [
+    python3,
+    makealias,
+    join_paths(meson.current_source_dir(), 'src'),
+    '@OUTPUT@',
+    '@INPUT@',
+  ],
+)
 
-ft_alias_headers = custom_target('ft_alias_headers',
-                                 output: ['fcftalias.h', 'fcftaliastail.h'],
-                                 input: ['fontconfig/fcfreetype.h'],
-                                 command: [python3, makealias, join_paths(meson.current_source_dir(), 'src'), '@OUTPUT@', '@INPUT@']
-                                )
+ft_alias_headers = custom_target(
+  'ft_alias_headers',
+  output: ['fcftalias.h', 'fcftaliastail.h'],
+  input: ['fontconfig/fcfreetype.h'],
+  command: [
+    python3,
+    makealias,
+    join_paths(meson.current_source_dir(), 'src'),
+    '@OUTPUT@',
+    '@INPUT@',
+  ],
+)
+
+fcint_dep = declare_dependency(sources: [alias_headers, ft_alias_headers])
+deps += [fcint_dep]
 
 tools_man_pages = []
 
@@ -538,6 +588,20 @@ if get_option('fontations').enabled()
     'link_with' : lib_fontconfig_kwargs['link_with'] + [fc_fontations, fontations_query_lib]}
 endif
 
+link_depends = []
+link_args = []
+# Needs to create an export file on IBM i and AIX
+if host_machine.system() in ['os400', 'aix']
+  export_file = custom_target('make_export_file',
+                              output: ['fontconfig.exp'],
+                              input: alias_input_headers + ['fontconfig/fcfreetype.h'],
+                              command: [python3, makealias, '--make-export-file', join_paths(meson.current_source_dir(), 'src'), '@OUTPUT@', '@INPUT@']
+                            )
+
+  link_args = ['-Wl,-bE:' + export_file.full_path()]
+  link_depends = [export_file]
+endif
+
 libfontconfig = library('fontconfig',
   lib_fontconfig_sources,
   c_shared_args: win_export_args,
@@ -545,6 +609,8 @@ libfontconfig = library('fontconfig',
   version: libversion,
   darwin_versions: osxversion,
   install: true,
+  link_args: link_args,
+  link_depends: link_depends,
   kwargs: lib_fontconfig_kwargs)
 
 if get_option('default_library') == 'both'
@@ -561,6 +627,7 @@ fontconfig_dep = declare_dependency(link_with: libfontconfig,
   include_directories: incbase,
   dependencies: deps,
 )
+meson.override_dependency('fontconfig', fontconfig_dep)
 
 pkgmod.generate(libfontconfig,
   description: 'Font configuration and customization library',
@@ -629,7 +696,6 @@ install_headers(fc_headers, subdir: meson.project_name())
 
 if not meson.is_subproject()
   meson.add_dist_script('build-aux/meson-dist-docs.py')
-  meson.add_dist_script('build-aux/meson-dist-autotools.py')
 endif
 
 if host_machine.system() != 'windows'

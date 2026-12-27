@@ -1,0 +1,74 @@
+import("//build/config/android/rules.gni")
+import("//third_party/jni_zero/jni_zero.gni")
+
+java_cpp_enum("java_enums_srcjar") {
+  visibility = [ ":*" ]
+  sources = [
+    "../../core/adblock_rule_manager.h",
+    "../../core/adblock_rule_source.h",
+    "../../core/adblock_types.h",
+  ]
+}
+
+generate_jni("adblock_jni_headers") {
+  sources = [
+    "src/org/vivaldi/browser/adblock/AdblockServiceBridge.java",
+    "src/org/vivaldi/browser/adblock/BlockingCategoryDetails.java",
+    "src/org/vivaldi/browser/adblock/NativeEnums.java",
+    "src/org/vivaldi/browser/adblock/ParsedMetadata.java",
+    "src/org/vivaldi/browser/adblock/PresetDetails.java",
+    "src/org/vivaldi/browser/adblock/RuleSource.java",
+    "src/org/vivaldi/browser/adblock/RuleSourceSettings.java",
+    "src/org/vivaldi/browser/adblock/SelectedCategory.java",
+    "src/org/vivaldi/browser/adblock/StatsData.java",
+    "src/org/vivaldi/browser/adblock/StatsEntry.java",
+  ]
+}
+
+android_library("adblock_java") {
+  srcjar_deps = [
+    ":adblock_jni_headers",
+    ":java_enums_srcjar",
+  ]
+
+  sources = [
+    "src/org/vivaldi/browser/adblock/AdblockServiceBridge.java",
+    "src/org/vivaldi/browser/adblock/AddSourceException.java",
+    "src/org/vivaldi/browser/adblock/BlockingCategoryDetails.java",
+    "src/org/vivaldi/browser/adblock/NativeEnums.java",
+    "src/org/vivaldi/browser/adblock/ParsedMetadata.java",
+    "src/org/vivaldi/browser/adblock/PresetDetails.java",
+    "src/org/vivaldi/browser/adblock/RuleSource.java",
+    "src/org/vivaldi/browser/adblock/RuleSourceSettings.java",
+    "src/org/vivaldi/browser/adblock/SelectedCategory.java",
+    "src/org/vivaldi/browser/adblock/StatsData.java",
+    "src/org/vivaldi/browser/adblock/StatsEntry.java",
+  ]
+
+  deps = [
+    "//base:base_java",
+    "//base:tasks_java",
+    "//build/android:build_java",
+    "//content/public/android:content_full_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
+    "//third_party/jni_zero:jni_zero_java",
+    "//url:url_java",
+  ]
+}
+
+source_set("android") {
+  sources = [
+    "adblock_service_bridge.cc",
+    "adblock_service_bridge.h",
+    "adblock_types_android.cc",
+    "adblock_types_android.h",
+  ]
+
+  deps = [
+    ":adblock_jni_headers",
+    "//base",
+    "//content/public/browser",
+    "//url",
+    "//vivaldi/components/ad_blocker/public/content",
+  ]
+}

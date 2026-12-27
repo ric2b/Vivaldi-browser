@@ -9,6 +9,7 @@
 #include "base/memory/raw_ptr.h"
 
 #include "components/ad_blocker/core/parser/parse_result.h"
+#include "components/ad_blocker/public/core/adblock_types.h"
 
 namespace adblock_filter {
 
@@ -24,8 +25,14 @@ class RuleParser {
     kError
   };
 
+  struct RuleSourceSettingsImpl {
+    bool allow_attribution_tracker_rules = false;
+
+    RuleSourceSettings public_settings;
+  };
+
   explicit RuleParser(ParseResult* parse_result,
-                      RuleSourceSettings source_settings);
+                      RuleSourceSettingsImpl source_settings);
   ~RuleParser();
   RuleParser(const RuleParser&) = delete;
   RuleParser& operator=(const RuleParser&) = delete;
@@ -51,7 +58,7 @@ class RuleParser {
                             std::string_view original_rule_text);
 
   const raw_ptr<ParseResult> parse_result_;
-  RuleSourceSettings source_settings_;
+  RuleSourceSettingsImpl source_settings_;
 };
 
 }  // namespace adblock_filter

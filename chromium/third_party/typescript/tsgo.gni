@@ -4,7 +4,7 @@
 
 import("//build/toolchain/rbe.gni")
 
-if (host_os == "linux" || use_remoteexec) {
+if (host_os == "linux" || (!is_vivaldi && use_remoteexec)) {
   _platform_dir = "linux-amd64"
   _binary_name = "tsc"
 } else if (host_os == "mac") {

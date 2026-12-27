@@ -106,6 +106,7 @@ if (_is_default_toolchain) {
         alias_target = ":system_webview_32_64_bundle"
       }
     }
+
     standalone_system_webview_apk_tmpl(
         _main_system_webview_base_bundle_module_target) {
       target_type = "android_app_bundle_module"
@@ -227,6 +228,7 @@ if (_is_default_toolchain) {
         alias_target = ":trichrome_webview_64_32_apk"
       }
     }
+
     trichrome_webview_tmpl(_main_trichrome_webview_apk_target) {
       apk_name = "TrichromeWebView"
       if (android_64bit_target_cpu) {
@@ -256,6 +258,7 @@ if (_is_default_toolchain) {
         alias_target = ":trichrome_webview_64_32_bundle"
       }
     }
+
     trichrome_webview_tmpl(_main_trichrome_webview_base_bundle_module_target) {
       target_type = "android_app_bundle_module"
       is_base_module = true
@@ -396,6 +399,7 @@ if (_is_default_toolchain) {
         deps = [ ":trichrome_webview_64_bundle" ]
         bundle_path = "$root_build_dir/apks/TrichromeWebView64.aab"
       }
+
       create_app_bundle_minimal_apks("trichrome_webview_32_minimal_apks") {
         deps = [ ":trichrome_webview_32_bundle" ]
         bundle_path = "$root_build_dir/apks/TrichromeWebView32.aab"
@@ -418,10 +422,10 @@ if (_is_default_toolchain) {
     ]
 
     # If we are using an unreleased Android SDK snapshot, include the downstream
-    # glue code to support any functionality specific to the in-development
-    # Android version.
+    # AconfigFlaggedApiDelegateImpl to provide implementations of flag-guarded
+    # APIs for the in-development Android version.
     if (!public_android_sdk) {
-      deps += [ "//clank/android_webview/unreleased:unreleased_glue_java" ]
+      deps += [ "//clank/base:flagged_apis_impl_java" ]
     }
   }
 
@@ -442,7 +446,6 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/AwBackForwardCacheSettings.java",
       "java/src/org/chromium/android_webview/AwBrowserContext.java",
       "java/src/org/chromium/android_webview/AwBrowserContextStore.java",
-      "java/src/org/chromium/android_webview/AwBrowserMainParts.java",
       "java/src/org/chromium/android_webview/AwBrowserProcess.java",
       "java/src/org/chromium/android_webview/AwClassPreloader.java",
       "java/src/org/chromium/android_webview/AwComputedFlags.java",
@@ -473,10 +476,12 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/AwLayoutSizer.java",
       "java/src/org/chromium/android_webview/AwLoadUrlMetricsObserver.java",
       "java/src/org/chromium/android_webview/AwMediaIntegrityApiStatusConfig.java",
+      "java/src/org/chromium/android_webview/AwMinidumpUploader.java",
       "java/src/org/chromium/android_webview/AwNavigation.java",
       "java/src/org/chromium/android_webview/AwNavigationClient.java",
       "java/src/org/chromium/android_webview/AwNavigationListener.java",
       "java/src/org/chromium/android_webview/AwNavigationParams.java",
+      "java/src/org/chromium/android_webview/AwNavigationState.java",
       "java/src/org/chromium/android_webview/AwNetLogsConnection.java",
       "java/src/org/chromium/android_webview/AwNetworkChangeNotifierRegistrationPolicy.java",
       "java/src/org/chromium/android_webview/AwNoVarySearchData.java",
@@ -484,6 +489,7 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/AwOverScrollHelper.java",
       "java/src/org/chromium/android_webview/AwPacProcessor.java",
       "java/src/org/chromium/android_webview/AwPage.java",
+      "java/src/org/chromium/android_webview/AwPageState.java",
       "java/src/org/chromium/android_webview/AwPasswordEchoSettingController.java",
       "java/src/org/chromium/android_webview/AwPdfExporter.java",
       "java/src/org/chromium/android_webview/AwPreconnector.java",
@@ -512,10 +518,12 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/AwWebResourceError.java",
       "java/src/org/chromium/android_webview/AwWebResourceInterceptResponse.java",
       "java/src/org/chromium/android_webview/AwWebResourceRequest.java",
+      "java/src/org/chromium/android_webview/AwWebSurface.java",
       "java/src/org/chromium/android_webview/AwWindowCoverageTracker.java",
       "java/src/org/chromium/android_webview/AwZoomControls.java",
       "java/src/org/chromium/android_webview/CleanupReference.java",
       "java/src/org/chromium/android_webview/ClientCertLookupTable.java",
+      "java/src/org/chromium/android_webview/CompatQuirks.java",
       "java/src/org/chromium/android_webview/DarkModeHelper.java",
       "java/src/org/chromium/android_webview/DefaultVideoPosterRequestHandler.java",
       "java/src/org/chromium/android_webview/DualTraceEvent.java",
@@ -536,6 +544,12 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/ScrollAccessibilityHelper.java",
       "java/src/org/chromium/android_webview/ShouldInterceptRequestMediator.java",
       "java/src/org/chromium/android_webview/SslUtil.java",
+      "java/src/org/chromium/android_webview/StartupCallSite.java",
+      "java/src/org/chromium/android_webview/StartupController.java",
+      "java/src/org/chromium/android_webview/StartupDiagnostics.java",
+      "java/src/org/chromium/android_webview/StartupMetrics.java",
+      "java/src/org/chromium/android_webview/StartupTasks.java",
+      "java/src/org/chromium/android_webview/StartupTasksRunner.java",
       "java/src/org/chromium/android_webview/SystemStateUtil.java",
       "java/src/org/chromium/android_webview/ViewPositionObserver.java",
       "java/src/org/chromium/android_webview/WebAddressParser.java",
@@ -545,6 +559,7 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/WebResponseCallback.java",
       "java/src/org/chromium/android_webview/WebViewChromiumRunQueue.java",
       "java/src/org/chromium/android_webview/WebviewErrorCode.java",
+      "java/src/org/chromium/android_webview/accessibility/AwAccessibilityStateVisibilityManager.java",
       "java/src/org/chromium/android_webview/autofill/AndroidAutofillSafeModeAction.java",
       "java/src/org/chromium/android_webview/client_hints/AwUserAgentMetadata.java",
       "java/src/org/chromium/android_webview/contextmenu/AwContextMenuCoordinator.java",
@@ -561,6 +576,7 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/gfx/JavaBrowserViewRendererHelper.java",
       "java/src/org/chromium/android_webview/gfx/RectUtils.java",
       "java/src/org/chromium/android_webview/gfx/RootBeginFrameSourceWebView.java",
+      "java/src/org/chromium/android_webview/http_headers/AwHeaderInterceptor.java",
       "java/src/org/chromium/android_webview/media_integrity/AwMediaIntegrityServiceFactory.java",
       "java/src/org/chromium/android_webview/media_integrity/AwMediaIntegrityServiceImpl.java",
       "java/src/org/chromium/android_webview/metrics/AndroidMetricsLogConsumer.java",
@@ -573,6 +589,7 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/metrics/AwSiteVisitLogger.java",
       "java/src/org/chromium/android_webview/metrics/HistogramsAllowlist.java",
       "java/src/org/chromium/android_webview/metrics/MetricsFilteringDecorator.java",
+      "java/src/org/chromium/android_webview/metrics/NonembeddedMetricsCollector.java",
       "java/src/org/chromium/android_webview/metrics/TrackExitReasons.java",
       "java/src/org/chromium/android_webview/payments/AwPaymentRequestFactory.java",
       "java/src/org/chromium/android_webview/payments/AwPaymentRequestService.java",
@@ -598,6 +615,7 @@ if (_is_default_toolchain) {
       "java/src/org/chromium/android_webview/variations/VariationsSeedSafeModeAction.java",
     ]
     deps = [
+      ":android_webview_product_config_java",
       ":common_aidl_java",
       ":common_java",
       ":common_origin_trials_java",
@@ -670,6 +688,7 @@ if (_is_default_toolchain) {
       "//third_party/blink/public/mojom:mojom_platform_java",
       "//third_party/jni_zero:jni_zero_java",
       "//third_party/metrics_proto:metrics_proto_java",
+      "//ui/accessibility:ax_base_java",
       "//ui/android:ui_no_recycler_view_java",
       "//url:gurl_java",
     ]
@@ -1180,7 +1199,6 @@ generate_jni("browser_jni_headers") {
     "java/src/org/chromium/android_webview/AndroidProtocolHandler.java",
     "java/src/org/chromium/android_webview/AwBrowserContext.java",
     "java/src/org/chromium/android_webview/AwBrowserContextStore.java",
-    "java/src/org/chromium/android_webview/AwBrowserMainParts.java",
     "java/src/org/chromium/android_webview/AwBrowserProcess.java",
     "java/src/org/chromium/android_webview/AwContentRestrictionManagerBridge.java",
     "java/src/org/chromium/android_webview/AwContents.java",
@@ -1196,6 +1214,7 @@ generate_jni("browser_jni_headers") {
     "java/src/org/chromium/android_webview/AwHttpCacheManager.java",
     "java/src/org/chromium/android_webview/AwInterfaceRegistrar.java",
     "java/src/org/chromium/android_webview/AwLoadUrlMetricsObserver.java",
+    "java/src/org/chromium/android_webview/AwMinidumpUploader.java",
     "java/src/org/chromium/android_webview/AwNavigationClient.java",
     "java/src/org/chromium/android_webview/AwNetLogsConnection.java",
     "java/src/org/chromium/android_webview/AwNoVarySearchData.java",
@@ -1240,6 +1259,7 @@ generate_jni("browser_jni_headers") {
     "java/src/org/chromium/android_webview/variations/VariationsSeedLoader.java",
   ]
 }
+
 generate_jni("crash_client_jni") {
   sources = [ "java/src/org/chromium/android_webview/common/crash/AwCrashReporterClient.java" ]
 }
@@ -1339,15 +1359,12 @@ template("webview_chromium_library") {
 # The shared library used by standalone WebView. Make sure we don't define it
 # in the default toolchain if we're using the WebView PGO profile, as the target
 # should always be built with a dedicated toolchain in these circumstances.
-if (!(_is_default_toolchain && use_webview_pgo_profile)) {
-  webview_chromium_library("libwebviewchromium") {
-    use_webview_orderfile = true
-    if (use_webview_pgo_profile_default_toolchain) {
-      force_current_toolchain = current_toolchain == webview_toolchain
-      jni_registration_toolchain = webview_toolchain
-    }
-  }
-} else {
+webview_chromium_library("libwebviewchromium") {
+  use_webview_orderfile = true
+  enable_target = !(_is_default_toolchain && use_webview_pgo_profile)
+}
+
+if (_is_default_toolchain && use_webview_pgo_profile) {
   copy("copy_webview_lib_unstripped") {
     _webview_toolchain_out_dir =
         get_label_info(":libwebviewchromium($webview_toolchain)",
@@ -1363,6 +1380,7 @@ if (_is_default_toolchain && enable_resource_allowlist_generation) {
   webview_chromium_library("system_webview_pak_allowlist_inputs") {
     ldflags = [ "--collect-inputs-only" ]
   }
+
   generate_resource_allowlist("system_webview_pak_allowlist") {
     deps = [ ":system_webview_pak_allowlist_inputs" ]
     inputs = [

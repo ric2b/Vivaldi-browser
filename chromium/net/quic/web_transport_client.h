@@ -5,6 +5,8 @@
 #ifndef NET_QUIC_WEB_TRANSPORT_CLIENT_H_
 #define NET_QUIC_WEB_TRANSPORT_CLIENT_H_
 
+#include <cstdint>
+#include <iosfwd>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -13,6 +15,7 @@
 #include "net/base/completion_once_callback.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/network_handle.h"
+#include "net/http/http_request_headers.h"
 #include "net/log/net_log_with_source.h"
 #include "net/quic/web_transport_error.h"
 #include "net/third_party/quiche/src/quiche/quic/core/crypto/web_transport_fingerprint_proof_verifier.h"
@@ -68,6 +71,16 @@ struct NET_EXPORT WebTransportCloseInfo final {
   bool operator==(const WebTransportCloseInfo& other) const;
 };
 
+struct NET_EXPORT WebTransportSendStreamStats final {
+  uint64_t bytes_sent = 0;
+  uint64_t bytes_acknowledged = 0;
+
+  bool operator==(const WebTransportSendStreamStats&) const = default;
+};
+
+NET_EXPORT std::ostream& operator<<(std::ostream& os,
+                                    const WebTransportSendStreamStats& stats);
+
 // Returns the string representation of `state`.
 const char* WebTransportStateString(WebTransportState state);
 
@@ -91,6 +104,8 @@ class NET_EXPORT WebTransportClientVisitor {
       scoped_refptr<HttpResponseHeaders> response_headers) = 0;
   // CONNECTING -> FAILED
   virtual void OnConnectionFailed(const WebTransportError& error) = 0;
+  // CONNECTING or CONNECTED -> draining notification
+  virtual void OnDraining() = 0;
   // CONNECTED -> CLOSED
   virtual void OnClosed(
       const std::optional<WebTransportCloseInfo>& close_info) = 0;
@@ -147,6 +162,9 @@ struct NET_EXPORT WebTransportParameters {
   std::optional<uint16_t>
       anticipated_concurrent_incoming_unidirectional_streams;
   std::optional<uint16_t> anticipated_concurrent_incoming_bidirectional_streams;
+  // Additional HTTP headers to include in the CONNECT request.
+  // https://w3c.github.io/webtransport/#dom-webtransportoptions-headers
+  std::vector<HttpRequestHeaders::HeaderKeyValuePair> additional_headers;
 };
 
 // An abstract base for a WebTransport client.  Most of the useful operations
@@ -168,8 +186,22 @@ class NET_EXPORT WebTransportClient {
 
   virtual void CloseIfNonceMatches(base::UnguessableToken nonce) = 0;
 
-  // session() can be nullptr in states other than CONNECTED.
+  // session() can be nullptr in states other than CONNECTED. Do not call
+  // session()->GetMaxDatagramSize() directly because malformed peer settings
+  // can violate its QUICHE-side preconditions. Use GetMaxDatagramSize().
   virtual quic::WebTransportSession* session() = 0;
+
+  // Returns nullopt when the maximum cannot be determined. Zero is a valid
+  // established-session value indicating no non-empty outgoing Datagram
+  // payload fits.
+  virtual std::optional<quic::QuicByteCount> GetMaxDatagramSize() const = 0;
+
+  // Registers a WebTransport stream with an outgoing direction. Stats are
+  // unavailable before registration and after unregistration.
+  virtual void RegisterSendStream(uint32_t stream_id) = 0;
+  virtual void UnregisterSendStream(uint32_t stream_id) = 0;
+  virtual std::optional<WebTransportSendStreamStats> GetSendStreamStats(
+      uint32_t stream_id) const = 0;
 };
 
 // Creates a WebTransport client for |url| accessed from |origin| with the

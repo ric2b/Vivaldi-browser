@@ -16,7 +16,6 @@ import * as Workspace from '../../models/workspace/workspace.js';
 import * as Tracing from '../../services/tracing/tracing.js';
 import {
   dispatchClickEvent,
-  doubleRaf,
   raf,
   renderElementIntoDOM,
 } from '../../testing/DOMHelpers.js';
@@ -33,7 +32,6 @@ import {
 import {
   allThreadEntriesInTrace,
   getBaseTraceHandlerData,
-  getEventOfType,
   getMainThread,
   makeCompleteEvent,
   makeInstantEvent,
@@ -93,6 +91,31 @@ function getStackTraceForDetailsElement(details: DocumentFragment): string[]|nul
     const functionName = row.querySelector<HTMLElement>('.function-name')?.innerText;
     const url = row.querySelector<HTMLElement>('.link')?.innerText;
     return `${functionName || ''} @ ${url || ''}`;
+  });
+}
+
+/**
+ * Waits for an image to be appended to the given container.
+ * This is used to fix flakiness in tests where we wait for an image to load/render.
+ * Using an arbitrary wait like `await doubleRaf()` can cause tests to flake (and hang)
+ * when run on heavily throttled CPU constrained CQ bots. Bypassing the browser's
+ * rendering loop by explicitly pausing using a `MutationObserver`
+ * ensures we correctly advance once the image actually appears in the DOM.
+ */
+async function waitForImage(container: HTMLElement): Promise<HTMLImageElement> {
+  let img = container.querySelector<HTMLImageElement>('img');
+  if (img) {
+    return img;
+  }
+  return await new Promise<HTMLImageElement>(resolve => {
+    const observer = new MutationObserver(() => {
+      img = container.querySelector<HTMLImageElement>('img');
+      if (img) {
+        observer.disconnect();
+        resolve(img);
+      }
+    });
+    observer.observe(container, {childList: true, subtree: true});
   });
 }
 
@@ -254,9 +277,9 @@ describeWithEnvironment('TimelineUIUtils', function() {
         return;
       }
       const sourceMapManager = debuggerModel.sourceMapManager();
-      const script = debuggerModel.parsedScriptSource(SCRIPT_ID_STRING, scriptUrl, 0, 0, 0, 0, 0, '', undefined, false,
-                                                      sourceMapUrl, true, false, length, false, null, null, null, null,
-                                                      null, null);
+      const script =
+          debuggerModel.parsedScriptSource(SCRIPT_ID_STRING, scriptUrl, 0, 0, 0, 0, 0, '', undefined, sourceMapUrl,
+                                           true, false, length, false, null, null, null, null, null, null);
       await sourceMapManager.sourceMapForClientPromise(script);
     });
     it('maps to the authored script when a call frame is provided', async function() {
@@ -469,6 +492,24 @@ describeWithEnvironment('TimelineUIUtils', function() {
       assert.isTrue(Timeline.TimelineUIUtils.TimelineUIUtils.testContentMatching(performConcurrentWorkEvent, /perfo/,
                                                                                  parsedTrace.data));
     });
+
+    it('matches extension track entries on their tooltip text and properties', async function() {
+      const parsedTrace = await TraceLoader.traceEngine(this, 'extension-tracks-and-marks.json.gz');
+      const extensionEntry =
+          parsedTrace.data.ExtensionTraceData.extensionTrackData[1].entriesByTrack['An Extension Track'][0];
+      assert.isOk(extensionEntry);
+      assert.strictEqual(extensionEntry.devtoolsObj.tooltipText, 'This is a rendering task');
+
+      // The tooltip text is what the user sees when hovering the entry, so it
+      // has to be searchable.
+      assert.isTrue(Timeline.TimelineUIUtils.TimelineUIUtils.testContentMatching(extensionEntry, /rendering task/,
+                                                                                 parsedTrace.data));
+      // Same for the properties shown in the details drawer.
+      assert.isTrue(Timeline.TimelineUIUtils.TimelineUIUtils.testContentMatching(
+          extensionEntry, /Do something about it/, parsedTrace.data));
+      assert.isFalse(Timeline.TimelineUIUtils.TimelineUIUtils.testContentMatching(extensionEntry, /not in this entry/,
+                                                                                  parsedTrace.data));
+    });
   });
 
   describe('traceEventDetails', function() {
@@ -491,7 +532,7 @@ describeWithEnvironment('TimelineUIUtils', function() {
       assert.deepEqual(rowData, [
         {
           title: 'Warning',
-          value: 'Long interaction is indicating poor page responsiveness.',
+          value: 'Long interaction indicates poor page responsiveness',
         },
         {title: 'Duration', value: '979.97\xA0ms'},
         {
@@ -580,7 +621,7 @@ describeWithEnvironment('TimelineUIUtils', function() {
         },
         {
           title: 'Selector stats',
-          value: 'Select "" to collect detailed CSS selector matching statistics.',
+          value: 'Select "" to collect detailed CSS selector matching statistics',
         },
         {
           // The "Recalculation forced" Stack trace
@@ -1170,7 +1211,7 @@ describeWithEnvironment('TimelineUIUtils', function() {
           [
             {
               title: 'Warning',
-              value: 'Long task took 1.30\u00A0s.',
+              value: 'Long task took 1.30\u00A0s',
             },
             {title: 'Duration', value: '1.30\xA0s (self 47\xA0μs)'},
           ],
@@ -1489,8 +1530,7 @@ describeWithEnvironment('TimelineUIUtils', function() {
     renderElementIntoDOM(container);
     container.appendChild(details);
     // Give the image element time to render and load.
-    await doubleRaf();
-    const img = container.querySelector<HTMLImageElement>('.timeline-filmstrip-preview img');
+    const img = await waitForImage(container);
     assert.isOk(img);
     const filmStripFrame = filmStrip.frames[0];
     assert.isTrue(Trace.Types.Events.isLegacySyntheticScreenshot(filmStripFrame.screenshotEvent) &&
@@ -1520,8 +1560,7 @@ describeWithEnvironment('TimelineUIUtils', function() {
     renderElementIntoDOM(container);
     container.appendChild(details);
     // Give the image element time to render and load.
-    await doubleRaf();
-    const img = container.querySelector<HTMLImageElement>('.timeline-filmstrip-preview img');
+    const img = await waitForImage(container);
     assert.isOk(img);
     const filmStripFrame = filmStrip.frames[0];
     assert.isTrue(Trace.Types.Events.isScreenshot(filmStripFrame.screenshotEvent) &&
@@ -1584,83 +1623,115 @@ describeWithEnvironment('TimelineUIUtils', function() {
   });
 
   describe('isMarkerEvent', () => {
-    it('is true for a timestamp event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const timestamp = allThreadEntriesInTrace(parsedTrace).find(Trace.Types.Events.isConsoleTimeStamp);
-      assert.isOk(timestamp);
-      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, timestamp));
+    const mockParsedTrace = {
+      data: {
+        Meta: {
+          mainFrameId: 'main-frame-id',
+        },
+      },
+    } as unknown as Trace.TraceModel.ParsedTrace;
+
+    it('is true for a timestamp event', () => {
+      const timestamp = makeInstantEvent(Trace.Types.Events.Name.TIME_STAMP, 0);
+      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, timestamp));
     });
 
-    it('is true for a Mark First Paint event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const markFirstPaint = parsedTrace.data.PageLoadMetrics.allMarkerEvents.find(Trace.Types.Events.isFirstPaint);
-      assert.isOk(markFirstPaint);
-      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, markFirstPaint));
+    it('is true for a Mark First Paint event', () => {
+      const markFirstPaint: Trace.Types.Events.FirstPaint = {
+        ...makeInstantEvent(Trace.Types.Events.Name.MARK_FIRST_PAINT, 0),
+        name: Trace.Types.Events.Name.MARK_FIRST_PAINT,
+        ph: Trace.Types.Events.Phase.MARK,
+        args: {frame: 'main-frame-id'},
+      };
+      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, markFirstPaint));
     });
 
-    it('is true for a Mark FCP event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const markFCPEvent =
-          parsedTrace.data.PageLoadMetrics.allMarkerEvents.find(Trace.Types.Events.isFirstContentfulPaint);
-      assert.isOk(markFCPEvent);
-      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, markFCPEvent));
+    it('is true for a Mark FCP event', () => {
+      const markFCPEvent: Trace.Types.Events.FirstContentfulPaint = {
+        ...makeInstantEvent(Trace.Types.Events.Name.MARK_FCP, 0),
+        name: Trace.Types.Events.Name.MARK_FCP,
+        ph: Trace.Types.Events.Phase.MARK,
+        args: {frame: 'main-frame-id'},
+      };
+      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, markFCPEvent));
     });
 
-    it('is false for a Mark FCP event not on the main frame', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const markFCPEvent =
-          parsedTrace.data.PageLoadMetrics.allMarkerEvents.find(Trace.Types.Events.isFirstContentfulPaint);
-      assert.isOk(markFCPEvent);
-      assert.isOk(markFCPEvent.args);
-      // Now make a copy (so we do not mutate any data) and pretend it is not on the main frame.
-      const copyOfEvent = {...markFCPEvent, args: {...markFCPEvent.args}};
-      copyOfEvent.args.frame = 'not-the-main-frame';
-      assert.isFalse(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, copyOfEvent));
+    it('is false for a Mark FCP event not on the main frame', () => {
+      const markFCPEvent: Trace.Types.Events.FirstContentfulPaint = {
+        ...makeInstantEvent(Trace.Types.Events.Name.MARK_FCP, 0),
+        name: Trace.Types.Events.Name.MARK_FCP,
+        ph: Trace.Types.Events.Phase.MARK,
+        args: {frame: 'not-the-main-frame'},
+      };
+      assert.isFalse(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, markFCPEvent));
     });
 
-    it('is true for a MarkDOMContent event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const markDOMContentEvent =
-          parsedTrace.data.PageLoadMetrics.allMarkerEvents.find(Trace.Types.Events.isMarkDOMContent);
-      assert.isOk(markDOMContentEvent);
-      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, markDOMContentEvent));
-    });
-
-    it('is true for a MarkLoad event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const markLoadEvent = parsedTrace.data.PageLoadMetrics.allMarkerEvents.find(Trace.Types.Events.isMarkLoad);
-      assert.isOk(markLoadEvent);
-      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, markLoadEvent));
-    });
-
-    it('is true for a LCP candiadate event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const markLCPCandidate = parsedTrace.data.PageLoadMetrics.allMarkerEvents.find(
-          Trace.Types.Events.isAnyLargestContentfulPaintCandidate);
-      assert.isOk(markLCPCandidate);
-      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, markLCPCandidate));
-    });
-
-    it('is false for a MarkDOMContent event not on outermost main frame', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev-initial-url.json.gz');
-      const markDOMContentEvent =
-          parsedTrace.data.PageLoadMetrics.allMarkerEvents.find(Trace.Types.Events.isMarkDOMContent);
-      assert.isOk(markDOMContentEvent);
-      assert.isOk(markDOMContentEvent.args);
-      assert.isOk(markDOMContentEvent.args.data);
-
-      const copyOfEventNotOutermostFrame = {
-        ...markDOMContentEvent,
+    it('is true for a MarkDOMContent event', () => {
+      const markDOMContentEvent: Trace.Types.Events.MarkDOMContent = {
+        ...makeInstantEvent(Trace.Types.Events.Name.MARK_DOM_CONTENT, 0),
+        name: Trace.Types.Events.Name.MARK_DOM_CONTENT,
         args: {
-          ...markDOMContentEvent.args,
           data: {
-            ...markDOMContentEvent.args.data,
+            frame: 'main-frame-id',
+            isMainFrame: true,
+            page: 'page',
+            isOutermostMainFrame: true,
+          },
+        },
+      };
+      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, markDOMContentEvent));
+    });
+
+    it('is true for a MarkLoad event', () => {
+      const markLoadEvent: Trace.Types.Events.MarkLoad = {
+        ...makeInstantEvent(Trace.Types.Events.Name.MARK_LOAD, 0),
+        name: Trace.Types.Events.Name.MARK_LOAD,
+        args: {
+          data: {
+            frame: 'main-frame-id',
+            isMainFrame: true,
+            page: 'page',
+            isOutermostMainFrame: true,
+          },
+        },
+      };
+      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, markLoadEvent));
+    });
+
+    it('is true for an LCP candidate event', () => {
+      const markLCPCandidate: Trace.Types.Events.LargestContentfulPaintCandidate = {
+        ...makeInstantEvent(Trace.Types.Events.Name.MARK_LCP_CANDIDATE, 0),
+        name: Trace.Types.Events.Name.MARK_LCP_CANDIDATE,
+        ph: Trace.Types.Events.Phase.MARK,
+        args: {
+          frame: 'main-frame-id',
+          data: {
+            candidateIndex: 1,
+            isOutermostMainFrame: true,
+            isMainFrame: true,
+            navigationId: 'nav-id',
+            nodeId: 1 as Protocol.DOM.BackendNodeId,
+            loadingAttr: '',
+          },
+        },
+      };
+      assert.isTrue(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, markLCPCandidate));
+    });
+
+    it('is false for a MarkDOMContent event not on outermost main frame', () => {
+      const markDOMContentEvent: Trace.Types.Events.MarkDOMContent = {
+        ...makeInstantEvent(Trace.Types.Events.Name.MARK_DOM_CONTENT, 0),
+        name: Trace.Types.Events.Name.MARK_DOM_CONTENT,
+        args: {
+          data: {
+            frame: 'main-frame-id',
+            isMainFrame: false,
+            page: 'page',
             isOutermostMainFrame: false,
           },
         },
-
       };
-      assert.isFalse(Timeline.TimelineUIUtils.isMarkerEvent(parsedTrace, copyOfEventNotOutermostFrame));
+      assert.isFalse(Timeline.TimelineUIUtils.isMarkerEvent(mockParsedTrace, markDOMContentEvent));
     });
   });
 
@@ -1702,10 +1773,9 @@ describeWithEnvironment('TimelineUIUtils', function() {
   });
 
   describe('buildDetailsNodeForMarkerEvents', () => {
-    it('builds the right link for an LCP Event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev.json.gz');
-      const markLCPEvent = getEventOfType(parsedTrace.data.PageLoadMetrics.allMarkerEvents,
-                                          Trace.Types.Events.isAnyLargestContentfulPaintCandidate);
+    it('builds the right link for an LCP Event', () => {
+      const markLCPEvent =
+          makeInstantEvent(Trace.Types.Events.Name.MARK_LCP_CANDIDATE, 0) as Trace.Types.Events.MarkerEvent;
       const html = Timeline.TimelineUIUtils.TimelineUIUtils.buildDetailsNodeForMarkerEvents(
           markLCPEvent,
       );
@@ -1714,10 +1784,8 @@ describeWithEnvironment('TimelineUIUtils', function() {
       assert.strictEqual(html.innerText, 'Learn more about Largest Contentful Paint.');
     });
 
-    it('builds the right link for an FCP Event', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev.json.gz');
-      const markFCPEvent =
-          getEventOfType(parsedTrace.data.PageLoadMetrics.allMarkerEvents, Trace.Types.Events.isFirstContentfulPaint);
+    it('builds the right link for an FCP Event', () => {
+      const markFCPEvent = makeInstantEvent(Trace.Types.Events.Name.MARK_FCP, 0) as Trace.Types.Events.MarkerEvent;
       const html = Timeline.TimelineUIUtils.TimelineUIUtils.buildDetailsNodeForMarkerEvents(
           markFCPEvent,
       );
@@ -1726,10 +1794,8 @@ describeWithEnvironment('TimelineUIUtils', function() {
       assert.strictEqual(html.innerText, 'Learn more about First Contentful Paint.');
     });
 
-    it('builds a generic event for other marker events', async function() {
-      const parsedTrace = await TraceLoader.traceEngine(this, 'web-dev.json.gz');
-      const markLoadEvent =
-          getEventOfType(parsedTrace.data.PageLoadMetrics.allMarkerEvents, Trace.Types.Events.isMarkLoad);
+    it('builds a generic event for other marker events', () => {
+      const markLoadEvent = makeInstantEvent(Trace.Types.Events.Name.MARK_LOAD, 0) as Trace.Types.Events.MarkerEvent;
       const html = Timeline.TimelineUIUtils.TimelineUIUtils.buildDetailsNodeForMarkerEvents(
           markLoadEvent,
       );
@@ -2035,5 +2101,27 @@ describeWithEnvironment('TimelineUIUtils - mapping to authored function name whe
     const stackTraceData = getStackTraceForDetailsElement(details);
     assert.exists(stackTraceData);
     assert.strictEqual(stackTraceData[0], 'minified @ gen.js:1:52');
+  });
+
+  it('renders execution duration details for a WASM profile call', async function() {
+    const parsedTrace = await TraceLoader.traceEngine(this, 'mainWasm_profile.json.gz');
+    const wasmCall = allThreadEntriesInTrace(parsedTrace)
+                         .find(
+                             e => Trace.Types.Events.isProfileCall(e) && e.callFrame.functionName === 'mainWasm',
+                         );
+    assert.exists(wasmCall);
+
+    const details = await Timeline.TimelineUIUtils.TimelineUIUtils.buildTraceEventDetails(
+        parsedTrace,
+        wasmCall,
+        new Components.Linkifier.Linkifier(),
+        /* canShowPieChart= */ true,
+        null,
+    );
+
+    const rowData = getRowDataForDetailsElement(details);
+    const durationRow = rowData.find(row => row.title === 'Duration');
+    assert.exists(durationRow);
+    assert.strictEqual(durationRow.value.replace(/\u00a0/g, ' '), '452.20 ms (self 27.18 ms)');
   });
 });

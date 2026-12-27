@@ -13,7 +13,6 @@ import gn_utils
 import soong_ast
 import common
 
-
 from arguments import CommandLineUtility
 
 
@@ -148,8 +147,7 @@ class BaseActionSanitizer():
     # Whether this target generates header files
     def is_header_generated(self):
         return any(
-            os.path.splitext(it)[1] == '.h'
-            for it in self.target.common.outputs)
+            os.path.splitext(it)[1] == '.h' for it in self.get_outputs())
 
 
 class GenerateCanonicalLocalesListSanitizer(BaseActionSanitizer):
@@ -170,6 +168,7 @@ class GenerateKnownBcp47SubtagsSanitizer(BaseActionSanitizer):
 
     def is_header_generated(self):
         return True
+
 
 class WriteBuildDateHeaderSanitizer(BaseActionSanitizer):
 
@@ -284,6 +283,32 @@ class JniGeneratorSanitizer(BaseActionSanitizer):
         self.args.update_list_arg('--input-file',
                                   self._add_location_tag_to_filepath)
 
+        # Strip jni_zero's GN metadata type catalog plumbing. The catalog lets a
+        # safe JNI pointer resolve a @JniType token that is declared in another
+        # target; it has no Soong equivalent and each of these flags would break
+        # the genrule at build time:
+        # * --type-catalogs-file points at a `*__type_catalogs.json` file that
+        #   GN's generated_file() writes at `gn gen` time (with no Ninja rule).
+        #   That file does not exist in the Android checkout, and jni_zero reads
+        #   it unconditionally, so it would raise FileNotFoundError.
+        # * --output-type-catalog writes the catalog this target publishes for
+        #   its dependents. Nothing consumes it once the above is gone, and we
+        #   drop it from the declared outputs (see get_outputs), so generating
+        #   it would leave an undeclared file behind in $(genDir).
+        # * --depfile makes jni_zero write a depfile keyed on --srcjar-path,
+        #   which we rewrite to $(genDir)/... . Soong expands $(genDir) to an
+        #   absolute sandbox path, tripping the "Found abs path in depfile"
+        #   assertion. JniRegistrationGeneratorSanitizer drops it for the same
+        #   reason.
+        # Note --enable-safe-pointers is deliberately kept: safe pointers whose
+        # token is annotated in the same .java file resolve without a catalog.
+        # Cross-target tokens will fail loudly at Soong build time with
+        # "does not resolve to a C++ type", at which point we need to teach
+        # gn2bp to propagate catalogs between generate_jni targets.
+        self.args.remove_flag('--type-catalogs-file', throw_if_absent=False)
+        self.args.remove_flag('--output-type-catalog', throw_if_absent=False)
+        self.args.remove_flag('--depfile', throw_if_absent=False)
+
         self.args.remove_flag('--package-prefix', throw_if_absent=False)
         self.args.remove_flag('--package-prefix-filter', throw_if_absent=False)
         if not self.is_test_target and not self.args.has_arg('--jar-file'):
@@ -298,6 +323,14 @@ class JniGeneratorSanitizer(BaseActionSanitizer):
     def get_outputs(self):
         outputs = set()
         for out in super().get_outputs():
+            if out.endswith('.type_catalog.json'):
+                # jni_zero's generate_jni() declares a
+                # `<target>.type_catalog.json` output holding the target's
+                # class-level @JniType annotations, so that dependents can
+                # resolve safe JNI pointer tokens across target boundaries. We
+                # don't generate it in Soong (see _sanitize_args), so declaring
+                # it would make the genrule fail its output verification.
+                continue
             # fix target.output directory to match #include statements.
             outputs.add(re.sub('^jni_headers/', '', out))
         return outputs
@@ -359,9 +392,16 @@ class JavaJniGeneratorSanitizer(JniGeneratorSanitizer):
 
 class JniRegistrationGeneratorSanitizer(BaseActionSanitizer):
 
-    def __init__(self, target, arch, is_test_target, context):
+    def __init__(self, target, arch, is_test_target, context, mode=None):
         self.is_test_target = is_test_target
+        self.mode = mode
         super().__init__(target, arch, context)
+
+    def get_name(self):
+        name = super().get_name()
+        if self.mode == 'headers':
+            name += "_headers"
+        return name
 
     def get_srcs(self):
         all_srcs = super().get_srcs()
@@ -385,14 +425,28 @@ class JniRegistrationGeneratorSanitizer(BaseActionSanitizer):
             # without any other deps. This is not used in aosp.
             if out.endswith("_placeholder.srcjar"):
                 continue
+            if self._should_exclude_output(out):
+                continue
             # fix target.output directory to match #include statements.
             outputs.add(re.sub('^jni_headers/', '', out))
         return outputs
 
+    def _should_exclude_output(self, out):
+        if self.mode == 'headers':
+            return not out.endswith(".h")
+        if self.mode == 'source':
+            return not out.endswith(".cc")
+        return out.endswith(".srcjar")
+
     def _sanitize_args(self):
         self.args.update_flag_value('--depfile', self._sanitize_filepath)
         self.args.update_flag_value('--srcjar-path', self._sanitize_filepath)
-        self.args.update_flag_value('--header-path', self._sanitize_filepath)
+        self.args.update_flag_value('--header-path',
+                                    self._sanitize_filepath,
+                                    throw_if_absent=False)
+        self.args.update_flag_value('--impl-path',
+                                    self._sanitize_filepath,
+                                    throw_if_absent=False)
         self.args.update_flag_value('--placeholder-srcjar-path',
                                     self._sanitize_filepath, False)
         self.args.remove_flag('--depfile', False)
@@ -465,10 +519,8 @@ class JavaJniRegistrationGeneratorSanitizer(JniRegistrationGeneratorSanitizer):
         name = super().get_name() + "__java"
         return name
 
-    def get_outputs(self):
-        return [
-            out for out in super().get_outputs() if out.endswith(".srcjar")
-        ]
+    def _should_exclude_output(self, out):
+        return not out.endswith(".srcjar")
 
     def get_deps(self):
         return {}
@@ -614,7 +666,13 @@ class ProtocJavaSanitizer(BaseActionSanitizer):
         return tools
 
 
-def get_action_sanitizer(gn, target, gn_type, arch, is_test_target, context):
+def get_action_sanitizer(gn,
+                         target,
+                         gn_type,
+                         arch,
+                         is_test_target,
+                         context,
+                         mode=None):
     if target.script == "//build/write_buildflag_header.py" or target.script == "//base/allocator/partition_allocator/src/partition_alloc/write_buildflag_header.py":
         # PartitionAlloc has forked the same write_buildflag_header.py script from
         # Chromium to break its dependency on //build.
@@ -673,8 +731,11 @@ def get_action_sanitizer(gn, target, gn_type, arch, is_test_target, context):
                     target.common.sources.update(gn.jni_java_sources)
                 return JavaJniRegistrationGeneratorSanitizer(
                     target, arch, is_test_target, context)
-            return JniRegistrationGeneratorSanitizer(target, arch,
-                                                     is_test_target, context)
+            return JniRegistrationGeneratorSanitizer(target,
+                                                     arch,
+                                                     is_test_target,
+                                                     context,
+                                                     mode=mode)
         if gn_type == 'cc_genrule':
             return JniGeneratorSanitizer(target, arch, is_test_target, context)
         return JavaJniGeneratorSanitizer(target, arch, is_test_target, context)

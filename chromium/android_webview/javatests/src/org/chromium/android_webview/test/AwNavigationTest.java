@@ -4,6 +4,7 @@
 
 package org.chromium.android_webview.test;
 
+import android.os.SystemClock;
 import android.util.Pair;
 
 import androidx.test.filters.SmallTest;
@@ -18,7 +19,9 @@ import org.junit.runners.Parameterized;
 import org.junit.runners.Parameterized.UseParametersRunnerFactory;
 
 import org.chromium.android_webview.AwNavigation;
+import org.chromium.android_webview.AwNavigationState;
 import org.chromium.android_webview.AwPage;
+import org.chromium.android_webview.AwPageState;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CallbackHelper;
@@ -66,8 +69,7 @@ public class AwNavigationTest extends AwParameterizedTest {
     @SmallTest
     @Feature({"AndroidWebView"})
     public void testBasicNavigationProperties() throws Throwable {
-        final String url =
-                mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
+        String url = mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
 
         mActivityTestRule.loadUrlSync(
                 mTestContainerView.getAwContents(), mContentsClient.getOnPageFinishedHelper(), url);
@@ -99,7 +101,7 @@ public class AwNavigationTest extends AwParameterizedTest {
                         new Pair<>("Custom-Header", "Value1"),
                         new Pair<>("Custom-Header", "Value2"));
 
-        final String url =
+        String url =
                 mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", headers);
 
         mActivityTestRule.loadUrlSync(
@@ -119,9 +121,9 @@ public class AwNavigationTest extends AwParameterizedTest {
     public void testRendererInitiatedNavigation() throws Throwable {
         AwActivityTestRule.enableJavaScriptOnUiThread(mTestContainerView.getAwContents());
 
-        final String page1Url =
+        String page1Url =
                 mWebServer.setResponse("/page1.html", "<html><body>Page 1</body></html>", null);
-        final String page2Url =
+        String page2Url =
                 mWebServer.setResponse("/page2.html", "<html><body>Page 2</body></html>", null);
 
         // Load Page 1
@@ -148,15 +150,18 @@ public class AwNavigationTest extends AwParameterizedTest {
     @SmallTest
     @Feature({"AndroidWebView"})
     public void testSameDocumentNavigation() throws Throwable {
-        final String url =
-                mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
-        final String fragmentUrl = url + "#fragment";
+        String url = mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
+        String fragmentUrl = url + "#fragment";
 
         // Load initial page
         mActivityTestRule.loadUrlSync(
                 mTestContainerView.getAwContents(), mContentsClient.getOnPageFinishedHelper(), url);
         AwPage initialPage = mNavigationListener.getLastCompletedNavigation().getPage();
+        AwNavigationState navigationState =
+                mNavigationListener.getLastCompletedNavigation().snapshotState();
+        AwPageState pageState = navigationState.getPageState();
         Assert.assertNotNull(initialPage);
+        Assert.assertNotNull(pageState);
 
         // Navigate to fragment
         mActivityTestRule.loadUrlSync(
@@ -165,19 +170,20 @@ public class AwNavigationTest extends AwParameterizedTest {
                 fragmentUrl);
 
         AwNavigation navigation = mNavigationListener.getLastCompletedNavigation();
+        navigationState = navigation.snapshotState();
         Assert.assertNotNull(navigation);
         Assert.assertEquals(fragmentUrl, navigation.getUrl());
         Assert.assertTrue(navigation.isSameDocument());
         Assert.assertTrue(navigation.didCommit());
         Assert.assertSame(initialPage, navigation.getPage());
+        Assert.assertSame(pageState.getPage(), navigationState.getPageState().getPage());
     }
 
     @Test
     @SmallTest
     @Feature({"AndroidWebView"})
     public void testReload() throws Throwable {
-        final String url =
-                mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
+        String url = mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
 
         // Load initial page
         mActivityTestRule.loadUrlSync(
@@ -198,9 +204,9 @@ public class AwNavigationTest extends AwParameterizedTest {
     @SmallTest
     @Feature({"AndroidWebView"})
     public void testHistoryNavigation() throws Throwable {
-        final String url1 =
+        String url1 =
                 mWebServer.setResponse("/page1.html", "<html><body>Page 1</body></html>", null);
-        final String url2 =
+        String url2 =
                 mWebServer.setResponse("/page2.html", "<html><body>Page 2</body></html>", null);
 
         // Load Page 1
@@ -244,7 +250,7 @@ public class AwNavigationTest extends AwParameterizedTest {
     @SmallTest
     @Feature({"AndroidWebView"})
     public void testErrorPageNavigation() throws Throwable {
-        final String badUrl = "http://fake.domain.test/a.html";
+        String badUrl = "http://fake.domain.test/a.html";
 
         // Load bad URL
         mActivityTestRule.loadUrlAsync(mTestContainerView.getAwContents(), badUrl);
@@ -260,5 +266,118 @@ public class AwNavigationTest extends AwParameterizedTest {
         Assert.assertTrue(navigation.didCommit()); // Error pages do commit in Chromium
         Assert.assertTrue(navigation.didCommitErrorPage());
         Assert.assertNotNull(navigation.getWebResourceError());
+    }
+
+    @Test
+    @SmallTest
+    @Feature({"AndroidWebView"})
+    public void testNavigationVisibleCallback() throws Throwable {
+        String url = mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
+
+        mActivityTestRule.loadUrlSync(
+                mTestContainerView.getAwContents(), mContentsClient.getOnPageFinishedHelper(), url);
+        // Wait for navigation to be visible
+        AwActivityTestRule.pollInstrumentationThread(
+                () -> mNavigationListener.getLastVisibleNavigation() != null);
+
+        AwNavigation navigation = mNavigationListener.getLastVisibleNavigation();
+        Assert.assertNotNull(navigation);
+        Assert.assertEquals(url, navigation.getUrl());
+    }
+
+    @Test
+    @SmallTest
+    @Feature({"AndroidWebView"})
+    public void testNavigationVisibleCallback_followUpCrossDocumentNavigation() throws Throwable {
+        String page1Url =
+mWebServer.setResponse("/page1.html", "<html><body>Page 1</body></html>", null);
+        String page2Url =
+                mWebServer.setResponse("/page2.html", "<html><body>Page 2</body></html>", null);
+        // Load initial page
+        mActivityTestRule.loadUrlSync(
+                mTestContainerView.getAwContents(),
+                mContentsClient.getOnPageFinishedHelper(),
+                page1Url);
+        // Wait for navigation to be visible
+        AwActivityTestRule.pollInstrumentationThread(
+                () -> mNavigationListener.getLastVisibleNavigation() != null);
+        AwNavigation firstNavigation = mNavigationListener.getLastVisibleNavigation();
+        Assert.assertNotNull(firstNavigation);
+        Assert.assertEquals(page1Url, firstNavigation.getUrl());
+
+        // Navigate to page 2
+        mActivityTestRule.loadUrlSync(
+                mTestContainerView.getAwContents(),
+                mContentsClient.getOnPageFinishedHelper(),
+                page2Url);
+        // Wait for navigation to be visible
+        AwActivityTestRule.pollInstrumentationThread(
+                () -> {
+                    AwNavigation visibleNavigation = mNavigationListener.getLastVisibleNavigation();
+                    return visibleNavigation != null && !visibleNavigation.equals(firstNavigation);
+                });
+
+        AwNavigation navigation = mNavigationListener.getLastVisibleNavigation();
+        Assert.assertNotNull(navigation);
+        Assert.assertEquals(page2Url, navigation.getUrl());
+    }
+
+    @Test
+    @SmallTest
+    @Feature({"AndroidWebView"})
+    public void testNavigationVisibleCallback_followUpSameDocumentNavigation() throws Throwable {
+        String url = mWebServer.setResponse("/page.html", "<html><body>Hello</body></html>", null);
+        String fragmentUrl = url + "#fragment";
+        // Load initial page
+        mActivityTestRule.loadUrlSync(
+                mTestContainerView.getAwContents(), mContentsClient.getOnPageFinishedHelper(), url);
+        // Wait for navigation to be visible
+        AwActivityTestRule.pollInstrumentationThread(
+                () -> mNavigationListener.getLastVisibleNavigation() != null);
+        AwNavigation firstNavigation = mNavigationListener.getLastVisibleNavigation();
+        Assert.assertNotNull(firstNavigation);
+        Assert.assertEquals(url, firstNavigation.getUrl());
+
+        // Navigate to fragment
+        mActivityTestRule.loadUrlSync(
+                mTestContainerView.getAwContents(),
+                mContentsClient.getOnPageFinishedHelper(),
+                fragmentUrl);
+        // Wait for navigation to be visible
+        AwActivityTestRule.pollInstrumentationThread(
+                () -> {
+                    AwNavigation visibleNavigation = mNavigationListener.getLastVisibleNavigation();
+                    return visibleNavigation != null && !visibleNavigation.equals(firstNavigation);
+                });
+
+        AwNavigation navigation = mNavigationListener.getLastVisibleNavigation();
+        Assert.assertNotNull(navigation);
+        Assert.assertEquals(fragmentUrl, navigation.getUrl());
+        Assert.assertTrue(navigation.isSameDocument());
+    }
+
+    @Test
+    @SmallTest
+    @Feature({"AndroidWebView"})
+    public void testNavigationStartTime() throws Throwable {
+        long timeBeforeStart = SystemClock.uptimeMillis();
+        String url = mWebServer.setResponse("/time.html", "<html><body>Time</body></html>", null);
+
+        mActivityTestRule.loadUrlSync(
+                mTestContainerView.getAwContents(), mContentsClient.getOnPageFinishedHelper(), url);
+
+        AwNavigation navigation = mNavigationListener.getLastCompletedNavigation();
+        Assert.assertNotNull(navigation);
+
+        long startTime = navigation.getNavigationStartUptimeMillis();
+        long timeAfterFinished = SystemClock.uptimeMillis();
+
+        Assert.assertTrue("Start time should be positive", startTime > 0);
+        Assert.assertTrue(
+                "Start time should be after test start",
+                startTime >= timeBeforeStart);
+        Assert.assertTrue(
+                "Start time should be before or equal to finish time",
+                startTime <= timeAfterFinished);
     }
 }

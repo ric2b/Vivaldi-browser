@@ -28,6 +28,7 @@ NSString* const vVivaldiRecoverPasswordUrl =
 NSString* const vVivaldiProfileUrl = @"https://login.vivaldi.net/profile/me";
 NSString* const vVivaldiDirectMatchLearnMoreUrl =
     @"https://help.vivaldi.com/desktop/navigation/what-is-direct-match";
+NSString* const vVivaldiDonationUrl = @"https://vivaldi.com/donate";
 
 const char vVivaldiSyncStatusUrl[] = "https://vivaldistatus.com";
 const char vVivaldiBugReportURL[] =

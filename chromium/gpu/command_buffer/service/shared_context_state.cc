@@ -4,10 +4,12 @@
 
 #include "gpu/command_buffer/service/shared_context_state.h"
 
+#include "base/atomic_sequence_num.h"
 #include "base/compiler_specific.h"
-#include "base/debug/crash_logging.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/immediate_crash.h"
+#include "base/memory_coordinator/memory_coordinator_features.h"
+#include "base/memory_coordinator/utils.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
@@ -61,12 +63,12 @@
 #undef Status
 #undef Success
 
-#include "components/viz/common/gpu/vulkan_context_provider.h"
+#include "gpu/command_buffer/service/vulkan_context_provider.h"
 #include "gpu/vulkan/vulkan_device_queue.h"
 #include "gpu/vulkan/vulkan_implementation.h"
 #include "gpu/vulkan/vulkan_util.h"
 
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA)
 #include "gpu/command_buffer/service/external_semaphore_pool.h"
 #endif
 
@@ -86,6 +88,9 @@
 
 namespace gpu {
 namespace {
+
+constinit thread_local SharedContextState* g_current_shared_context_state =
+    nullptr;
 
 static constexpr size_t kInitialScratchDeserializationBufferSize = 1024;
 
@@ -263,7 +268,7 @@ SharedContextState::SharedContextState(
     bool use_virtualized_gl_contexts,
     ContextLostCallback context_lost_callback,
     GrContextType gr_context_type,
-    viz::VulkanContextProvider* vulkan_context_provider,
+    VulkanContextProvider* vulkan_context_provider,
     DawnContextProvider* dawn_context_provider,
     scoped_refptr<gpu::MemoryTracker::Observer> peak_memory_monitor,
     bool direct_rendering_display_compositor_enabled,
@@ -302,8 +307,7 @@ SharedContextState::SharedContextState(
 #endif
   ) {
     if (vk_context_provider_) {
-#if BUILDFLAG(ENABLE_VULKAN) && \
-    (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_WIN))
+#if BUILDFLAG(ENABLE_VULKAN) && (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA))
       external_semaphore_pool_ = std::make_unique<ExternalSemaphorePool>(this);
 #endif
     }
@@ -343,8 +347,7 @@ SharedContextState::~SharedContextState() {
     UnbindCacheFromCurrentOpenGLContext();
   }
 
-#if BUILDFLAG(ENABLE_VULKAN) && \
-    (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_WIN))
+#if BUILDFLAG(ENABLE_VULKAN) && (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA))
   external_semaphore_pool_.reset();
 #endif
 
@@ -372,6 +375,11 @@ SharedContextState::~SharedContextState() {
 
   if (context_->IsCurrent(nullptr))
     context_->ReleaseCurrent(nullptr);
+
+  // Thread-local pointer must be explicitly cleared by the caller before
+  // destruction.
+  CHECK_NE(GetForCurrentThread(), this);
+
   base::trace_event::MemoryDumpManager::GetInstance()->UnregisterDumpProvider(
       this);
 }
@@ -381,6 +389,11 @@ gpu::GraphiteSharedContext* SharedContextState::graphite_shared_context()
 #if BUILDFLAG(SKIA_USE_DAWN)
   if (dawn_context_provider_) {
     return dawn_context_provider_->GetGraphiteSharedContext();
+  }
+#endif
+#if BUILDFLAG(SKIA_USE_GRAPHITE_VULKAN)
+  if (vk_context_provider_) {
+    return vk_context_provider_->GetGraphiteContext();
   }
 #endif
   return nullptr;
@@ -396,6 +409,11 @@ bool SharedContextState::IsUsingGL() const {
 bool SharedContextState::IsGraphiteDawn() const {
   return gr_context_type() == GrContextType::kGraphiteDawn &&
          dawn_context_provider();
+}
+
+bool SharedContextState::IsGraphiteVulkan() const {
+  return gr_context_type() == GrContextType::kGraphiteVulkan &&
+         vk_context_provider();
 }
 
 bool SharedContextState::IsGraphiteDawnMetal() const {
@@ -421,6 +439,15 @@ bool SharedContextState::IsGraphiteDawnD3D11() const {
 #if BUILDFLAG(SKIA_USE_DAWN)
   return IsGraphiteDawn() &&
          dawn_context_provider()->backend_type() == wgpu::BackendType::D3D11;
+#else
+  return false;
+#endif
+}
+
+bool SharedContextState::IsGraphiteDawnD3D12() const {
+#if BUILDFLAG(SKIA_USE_DAWN)
+  return IsGraphiteDawn() &&
+         dawn_context_provider()->backend_type() == wgpu::BackendType::D3D12;
 #else
   return false;
 #endif
@@ -458,7 +485,8 @@ bool SharedContextState::InitializeSkia(
     return true;
   }
 
-  if (gr_context_type_ == GrContextType::kGraphiteDawn) {
+  if (gr_context_type_ == GrContextType::kGraphiteDawn ||
+      gr_context_type_ == GrContextType::kGraphiteVulkan) {
     return InitializeGraphite(gpu_preferences, workarounds,
                               use_shader_cache_shm_count);
   }
@@ -496,6 +524,8 @@ bool SharedContextState::InitializeGanesh(
   if(workarounds.msaa_is_slow && !workarounds.msaa_is_slow_2)
     options.fInternalMultisampleCount = 4;
   options.fReduceOpsTaskSplitting = GrContextOptions::Enable::kNo;
+  options.fAllowMSAAOnImagination =
+      base::FeatureList::IsEnabled(features::kVulkanImaginationMSAA);
   if (persistent_cache_) {
     options.fPersistentCache = persistent_cache_.get();
   } else {
@@ -574,7 +604,8 @@ bool SharedContextState::InitializeGanesh(
     return false;
   }
 
-  gr_context_->setResourceCacheLimit(max_resource_cache_bytes);
+  max_resource_cache_bytes_ = max_resource_cache_bytes;
+  gr_context_->setResourceCacheLimit(max_resource_cache_bytes_);
   transfer_cache_ = std::make_unique<ServiceTransferCache>(
       gpu_preferences,
       base::BindRepeating(&SharedContextState::ScheduleSkiaCleanup,
@@ -592,15 +623,23 @@ bool SharedContextState::InitializeGraphite(
 
   gpu::GraphiteSharedContext* graphite_shared_context = nullptr;
 
+  if (gr_context_type_ == GrContextType::kGraphiteDawn) {
 #if BUILDFLAG(SKIA_USE_DAWN)
-  CHECK_EQ(gr_context_type_, GrContextType::kGraphiteDawn);
-  CHECK(dawn_context_provider_);
-  if (dawn_context_provider_->InitializeGraphiteContext(
-          context_options, use_shader_cache_shm_count)) {
-    graphite_shared_context =
-        dawn_context_provider_->GetGraphiteSharedContext();
-  }
+    CHECK(dawn_context_provider_);
+    if (dawn_context_provider_->InitializeGraphiteContext(
+            context_options, use_shader_cache_shm_count)) {
+      graphite_shared_context =
+          dawn_context_provider_->GetGraphiteSharedContext();
+    }
 #endif  // BUILDFLAG(SKIA_USE_DAWN)
+  } else if (gr_context_type_ == GrContextType::kGraphiteVulkan) {
+#if BUILDFLAG(SKIA_USE_GRAPHITE_VULKAN)
+    CHECK(vk_context_provider_);
+    if (vk_context_provider_->InitializeGraphiteContext(context_options)) {
+      graphite_shared_context = vk_context_provider_->GetGraphiteContext();
+    }
+#endif  // BUILDFLAG(SKIA_USE_GRAPHITE_VULKAN)
+  }
 
   if (!graphite_shared_context) {
     // Note: the caller will handle this case by exiting the GPU process.
@@ -843,8 +882,9 @@ bool SharedContextState::FlushAndSubmit(bool sync_to_cpu) {
                                           : skgpu::graphite::SyncToCpu::kNo);
     return flush_succeeded;
   } else if (gr_context()) {
-    gr_context()->flush();
-    return gr_context()->submit(sync_to_cpu ? GrSyncCpu::kYes : GrSyncCpu::kNo);
+    return gr_context()
+        ->flushAndSubmit(sync_to_cpu ? GrSyncCpu::kYes : GrSyncCpu::kNo)
+        .fSuccess;
   }
   return true;
 }
@@ -870,7 +910,7 @@ bool SharedContextState::FlushWriteAccess(
       for (int plane_index = 0; plane_index < num_planes; plane_index++) {
         auto* surface = access->surface(plane_index);
         DCHECK(surface);
-        skgpu::ganesh::Flush(surface);
+        success &= skgpu::ganesh::Flush(surface).fSuccess;
       }
     }
   }
@@ -907,8 +947,6 @@ bool SharedContextState::SubmitIfNecessary(
   // AddVulkanCleanupTaskForSkiaFlush() on gpu main thread and do skia flush.
   // This will ensure that vulkan memory allocated on gpu main thread will be
   // cleaned up.
-  SCOPED_CRASH_KEY_BOOL("gpu", "DrDcEnabled", is_drdc_enabled_);
-  SCOPED_CRASH_KEY_NUMBER("gpu", "SignalSemaphores", signal_semaphores.size());
   if (!signal_semaphores.empty() || is_drdc_enabled_) {
     GrFlushInfo flush_info = {
         .fNumSemaphores = signal_semaphores.size(),
@@ -917,13 +955,11 @@ bool SharedContextState::SubmitIfNecessary(
     gpu::AddVulkanCleanupTaskForSkiaFlush(vk_context_provider(), &flush_info);
 
     if (gr_context()->flush(flush_info) != GrSemaphoresSubmitted::kYes) {
-      base::debug::DumpWithoutCrashing();
       return false;
     }
   }
 
   bool sync_cpu = gpu::ShouldVulkanSyncCpuForSkiaSubmit(vk_context_provider());
-  SCOPED_CRASH_KEY_BOOL("gpu", "SubmitSyncCpu", sync_cpu);
 
   // If DrDc is enabled, submit the gr_context() to ensure correct ordering
   // of vulkan commands between raster and display compositor.
@@ -937,10 +973,24 @@ bool SharedContextState::SubmitIfNecessary(
 
   if (need_submit &&
       !gr_context()->submit(sync_cpu ? GrSyncCpu::kYes : GrSyncCpu::kNo)) {
-    base::debug::DumpWithoutCrashing();
     return false;
   }
   return true;
+}
+
+// static
+void SharedContextState::SetForCurrentThread(SharedContextState* state) {
+  g_current_shared_context_state = state;
+}
+
+// static
+SharedContextState* SharedContextState::GetForCurrentThread() {
+  return g_current_shared_context_state;
+}
+
+// static
+void SharedContextState::ClearForCurrentThread() {
+  g_current_shared_context_state = nullptr;
 }
 
 bool SharedContextState::MakeCurrent(gl::GLSurface* surface, bool needs_gl) {
@@ -1059,52 +1109,85 @@ void SharedContextState::RemoveContextLostObserver(ContextLostObserver* obs) {
   context_lost_observers_.RemoveObserver(obs);
 }
 
-void SharedContextState::PurgeMemory(
-    base::MemoryPressureLevel memory_pressure_level) {
-  // Ensure the context is current before doing any GPU cleanup.
-  if (!MakeCurrent(nullptr))
-    return;
+void SharedContextState::PurgeGaneshMemory(base::MemoryLimit memory_limit) {
+  DCHECK(gr_context_);
 
-  switch (memory_pressure_level) {
-    case base::MEMORY_PRESSURE_LEVEL_NONE:
-      return;
-    case base::MEMORY_PRESSURE_LEVEL_MODERATE:
-      // With moderate pressure, clear any unlocked resources.
-      sk_surface_cache_.Clear();
-      if (gr_context_) {
-        gr_context_->purgeUnlockedResources(
-            GrPurgeResourceOptions::kScratchResourcesOnly);
-      } else if (gpu_main_graphite_cache_controller_) {
-        gpu_main_graphite_cache_controller_->CleanUpScratchResources();
-      }
-      UpdateSkiaOwnedMemorySize();
-      scratch_deserialization_buffer_.resize(
-          kInitialScratchDeserializationBufferSize);
-      scratch_deserialization_buffer_.shrink_to_fit();
-      break;
-    case base::MEMORY_PRESSURE_LEVEL_CRITICAL:
-      // With critical pressure, purge as much as possible.
-      sk_surface_cache_.Clear();
-      {
-        std::optional<raster::GrShaderCache::ScopedCacheUse> cache_use;
-        // ScopedCacheUse is to avoid the empty/invalid client id DCHECKS caused
-        // while accessing GrShaderCache. Note that since the actual client_id
-        // here does not matter, we are using gpu::kDisplayCompositorClientId.
-        UseShaderCache(cache_use, kDisplayCompositorClientId);
-        if (gr_context_) {
-          gr_context_->freeGpuResources();
-        } else if (gpu_main_graphite_cache_controller_) {
-          gpu_main_graphite_cache_controller_->CleanUpAllResources();
-        }
-      }
-      UpdateSkiaOwnedMemorySize();
-      scratch_deserialization_buffer_.resize(0u);
-      scratch_deserialization_buffer_.shrink_to_fit();
-      break;
+  if (memory_limit <= base::kCriticalMemoryPressureThreshold) {
+    sk_surface_cache_.Clear();
+    std::optional<raster::GrShaderCache::ScopedCacheUse> cache_use;
+    // ScopedCacheUse is to avoid the empty/invalid client id DCHECKS caused
+    // while accessing GrShaderCache. Note that since the actual client_id
+    // here does not matter, we are using gpu::kDisplayCompositorClientId.
+    UseShaderCache(cache_use, kDisplayCompositorClientId);
+    gr_context_->freeGpuResources();
+    return;
   }
 
-  if (transfer_cache_)
-    transfer_cache_->PurgeMemory(memory_pressure_level);
+  if (base::FeatureList::IsEnabled(base::kStatefulMemoryPressure)) {
+    size_t target_resource_cache_bytes =
+        gpu::UpdateShaderCacheSizeOnMemoryLimit(max_resource_cache_bytes_,
+                                                memory_limit);
+    size_t current_skia_usage = 0;
+    gr_context_->getResourceCacheUsage(nullptr, &current_skia_usage);
+    if (current_skia_usage > target_resource_cache_bytes) {
+      size_t bytes_to_purge = current_skia_usage - target_resource_cache_bytes;
+      gr_context_->purgeUnlockedResources(bytes_to_purge,
+                                          /*preferScratchResources=*/true);
+    }
+  } else if (memory_limit <= base::kModerateMemoryPressureThreshold) {
+    sk_surface_cache_.Clear();
+    gr_context_->purgeUnlockedResources(
+        GrPurgeResourceOptions::kScratchResourcesOnly);
+  }
+}
+
+void SharedContextState::PurgeGraphiteMemory(base::MemoryLimit memory_limit) {
+  DCHECK(gpu_main_graphite_cache_controller_);
+
+  if (memory_limit <= base::kCriticalMemoryPressureThreshold) {
+    gpu_main_graphite_cache_controller_->CleanUpAllResources();
+  } else if (memory_limit <= base::kModerateMemoryPressureThreshold) {
+    gpu_main_graphite_cache_controller_->CleanUpScratchResources();
+  }
+}
+
+void SharedContextState::PurgeMemory(base::MemoryLimit memory_limit) {
+  // Ensure the context is current before doing any GPU cleanup.
+  if (!MakeCurrent(nullptr)) {
+    return;
+  }
+
+  if (memory_limit <= base::kCriticalMemoryPressureThreshold) {
+    scratch_deserialization_buffer_.clear();
+    scratch_deserialization_buffer_.shrink_to_fit();
+  } else if (memory_limit <= base::kModerateMemoryPressureThreshold) {
+    scratch_deserialization_buffer_.resize(
+        kInitialScratchDeserializationBufferSize);
+    scratch_deserialization_buffer_.shrink_to_fit();
+  }
+
+  if (gr_context_) {
+    PurgeGaneshMemory(memory_limit);
+  } else if (gpu_main_graphite_cache_controller_) {
+    PurgeGraphiteMemory(memory_limit);
+  }
+
+  if (memory_limit <= base::kModerateMemoryPressureThreshold ||
+      base::FeatureList::IsEnabled(base::kStatefulMemoryPressure)) {
+    UpdateSkiaOwnedMemorySize();
+  }
+
+  if (transfer_cache_) {
+    transfer_cache_->OnReleaseMemory(memory_limit);
+  }
+}
+
+void SharedContextState::OnUpdateMemoryLimit(base::MemoryLimit memory_limit) {
+  if (base::FeatureList::IsEnabled(base::kStatefulMemoryPressure)) {
+    if (transfer_cache_) {
+      transfer_cache_->OnUpdateMemoryLimit(memory_limit);
+    }
+  }
 }
 
 // Reports to GpuServiceImpl::GetVideoMemoryUsageStats()
@@ -1381,7 +1464,7 @@ int32_t SharedContextState::GetMaxTextureSize() {
   if (IsUsingGL()) {
     gl::GLApi* const api = gl::g_current_gl_context;
     api->glGetIntegervFn(GL_MAX_TEXTURE_SIZE, &max_texture_size);
-  } else if (GrContextIsVulkan()) {
+  } else if (GrContextIsVulkan() || IsGraphiteVulkan()) {
 #if BUILDFLAG(ENABLE_VULKAN)
     max_texture_size = vk_context_provider()
                            ->GetDeviceQueue()
@@ -1421,6 +1504,16 @@ Microsoft::WRL::ComPtr<ID3D11Device> SharedContextState::GetD3D11Device()
     default:
       NOTREACHED();
   }
+}
+
+Microsoft::WRL::ComPtr<ID3D12CommandQueue>
+SharedContextState::GetD3D12CommandQueue() const {
+#if BUILDFLAG(SKIA_USE_DAWN)
+  if (IsGraphiteDawnD3D12()) {
+    return dawn_context_provider_->GetD3D12CommandQueue();
+  }
+#endif
+  return nullptr;
 }
 #endif
 

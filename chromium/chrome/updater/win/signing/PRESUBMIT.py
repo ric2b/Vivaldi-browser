@@ -9,6 +9,8 @@ for more details about the presubmit API built into depot_tools.
 
 
 def CommonChecks(input_api, output_api):
+    if not input_api.HasAffectedFiles(extensions='.py'):
+        return []
     disabled_warnings = [
         'anomalous-backslash-in-string',
         'superfluous-parens',
@@ -19,7 +21,8 @@ def CommonChecks(input_api, output_api):
         input_api,
         output_api,
         disabled_warnings=disabled_warnings,
-        version='3.2')
+        version='3.2',
+    )
 
 
 def CheckChangeOnUpload(input_api, output_api):

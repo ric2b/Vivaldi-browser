@@ -13,9 +13,15 @@
 #include "chrome/browser/extensions/extension_tab_util.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ssl/chrome_security_state_tab_helper.h"
 #include "chrome/browser/tab_contents/tab_util.h"
+// Vivaldi VAB-12623: these desktop-only ui headers (browser_window.h /
+// tab_strip_model.h #error on Android; the rest are the desktop tab/window
+// integration) are only used by the Browser-dereferencing methods below, all
+// of which are Android-guarded. Browser / VivaldiBrowserWindow are
+// forward-declared so GetBrowser() and Browser* locals still compile.
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -23,10 +29,17 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_utils.h"
 #include "chrome/browser/ui/views/eye_dropper/eye_dropper.h"
+#else
+class Browser;
+class VivaldiBrowserWindow;
+#endif
 #include "chrome/browser/ui/webui/settings/site_settings_helper.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/custom_handlers/protocol_handler_registry.h"
+// Vivaldi VAB-12623: desktop-only permission-request UI, unused here.
+#if !BUILDFLAG(IS_ANDROID)
 #include "components/custom_handlers/register_protocol_handler_permission_request.h"
+#endif
 #include "components/guest_view/browser/guest_view_event.h"
 #include "components/guest_view/browser/guest_view_manager.h"
 #include "components/guest_view/vivaldi_guest_view_constants.h"
@@ -53,7 +66,9 @@
 #include "extensions/browser/process_manager.h"
 #include "extensions/browser/view_type_utils.h"
 #include "extensions/common/manifest_handlers/incognito_info.h"
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/helper/vivaldi_panel_helper.h"
+#endif
 #include "net/cert/x509_certificate.h"
 #include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
@@ -66,22 +81,46 @@
 #include "base/files/file_util.h"
 #include "browser/features/vivaldi_features.h"
 #include "browser/startup_vivaldi_browser.h"
+// Vivaldi VAB-12623: pulls in desktop-only browser.h; its finder free functions
+// are unused here (lookups go through VivaldiBrowserComponentWrapper).
+#if !BUILDFLAG(IS_ANDROID)
 #include "browser/vivaldi_browser_finder.h"
+#endif
 #include "browser/vivaldi_webcontents_util.h"
+// Vivaldi VAB-12623: these were previously pulled in transitively via the
+// desktop-only headers guarded above; include them directly (all Android-safe).
+#include "base/strings/stringprintf.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/common/pref_names.h"  // Vivaldi VB-125832
+#include "components/custom_handlers/protocol_handler.h"
 #include "components/guest_view/browser/guest_view_base.h"
 #include "extensions/api/events/vivaldi_ui_events.h"
+// Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/api/extension_action_utils/extension_action_utils_api.h"
 #include "extensions/api/tabs_private/tabs_private_api.h"
+#endif
 #include "extensions/api/web_view_private/parent_tab_user_data.h"
 #include "extensions/api/web_view_private/vivaldi_web_view_constants.h"
+#include "extensions/browser/extension_registry.h"
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/helper/vivaldi_init_helpers.h"
+#endif
 #include "extensions/tools/vivaldi_tools.h"
 #include "extensions/vivaldi_browser_component_wrapper.h"
 #include "prefs/vivaldi_gen_prefs.h"
 #include "ui/content/vivaldi_tab_check.h"
 #include "ui/devtools/devtools_connector.h"
+// Vivaldi VAB-12623: views is not built on Android (toolkit_views); used only
+// by the Android-guarded IsTextfieldEditCommand path.
+#if !BUILDFLAG(IS_ANDROID)
 #include "ui/views/controls/textfield/textfield.h"
+#endif
+// Vivaldi VAB-12623: desktop-only; forward-declared above on Android.
+#if !BUILDFLAG(IS_ANDROID)
 #include "ui/vivaldi_browser_window.h"
+#endif
 #include "ui/vivaldi_ui_utils.h"
 
 #if defined(USE_AURA)
@@ -108,16 +147,21 @@ namespace {
 
 // This class was just made to access GetCommandForKeyEvent which is a protected
 // member of Textfield.
+// Vivaldi VAB-12623: views is desktop-only (toolkit_views); Android-guarded.
+#if !BUILDFLAG(IS_ANDROID)
 class TextfieldInputChecker : public views::Textfield {
  public:
   ui::TextEditCommand GetCommandForKeyEvent(const ui::KeyEvent& event) {
     return Textfield::GetCommandForKeyEvent(event);
   }
 };
+#endif
 
 // Couldn't find this anywhere else. This function currently only translates the
 // key events we need to use for GetFixedAcceleratorForCommandId and is used
 // for keyboard handling in VivaldiWebViewGuest.
+// Vivaldi VAB-12623: only used by the Android-guarded shortcut path.
+#if !BUILDFLAG(IS_ANDROID)
 bool KeyEventIsEditMenuCommand(blink::WebKeyboardEvent event) {
 #if !BUILDFLAG(IS_MAC)
   const bool control = event.GetModifiers() & blink::WebInputEvent::kControlKey;
@@ -140,6 +184,7 @@ bool KeyEventIsEditMenuCommand(blink::WebKeyboardEvent event) {
       return false;
   }
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 bool IsPanelSensitiveUrl(const GURL& url) {
   // Http and https pages only can be displayed in the incognito window
@@ -213,8 +258,10 @@ std::string WindowOpenDispositionToString(
   }
 }
 
-static std::string SSLStateToString(SecurityStateTabHelper* helper) {
-  security_state::SecurityLevel status = helper->GetSecurityLevel();
+static std::string SSLStateToString(WebContents* contents) {
+  security_state::SecurityLevel status =
+      VivaldiBrowserComponentWrapper::GetInstance()
+          ->VivaldiGetBrowserSecurityLevel(contents);
   switch (status) {
     case security_state::NONE:
       // HTTP/no URL/user is editing
@@ -290,6 +337,7 @@ void SendEventToView(WebViewGuest& guest,
       std::make_unique<GuestViewEvent>(event_name, std::move(args_value)));
 }
 
+#if !BUILDFLAG(IS_ANDROID)
 bool IsPanelId(const std::string& name) {
   if (name.rfind("WEBPANEL_", 0) == 0) {
     return true;
@@ -301,11 +349,14 @@ bool IsPanelId(const std::string& name) {
 
   return false;
 }
+#endif
 
 void AttachWebContentsObservers(content::WebContents* contents) {
   VivaldiBrowserComponentWrapper::GetInstance()->CreateWebNavigationTabObserver(
       contents);
+#if !BUILDFLAG(IS_ANDROID)
   ::vivaldi::InitHelpers(contents);
+#endif
 }
 }  // namespace
 
@@ -331,11 +382,10 @@ WebViewGuest::CursorHider::~CursorHider() {
 }
 #endif  // USE_AURA
 
-Browser* WebViewGuest::GetBrowser(content::WebContents* web_contents) {
-  Browser* browser =
-      VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
-          web_contents);
-  return browser;
+BrowserWindowInterface* WebViewGuest::GetBrowser(
+    content::WebContents* web_contents) {
+  return VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
+      web_contents);
 }
 
 void WebViewGuest::VivaldiSetLoadProgressEventExtraArgs(
@@ -350,12 +400,65 @@ void WebViewGuest::VivaldiSetLoadProgressEventExtraArgs(
   dictionary.Set(webview::kTotalElements, page.vivaldi_total_resources());
 }
 
+// Vivaldi VB-125832: Gate guest (page) fullscreen behind the
+// FullscreenAllowed policy. WebContentsImpl consults this before the renderer
+// commits to fullscreen, so returning false rejects the request in its
+// tracks - the same outcome the browser-tab path gets from
+// FullscreenController, which gates on the same pref. The default
+// WebContentsDelegate answer is true, which is why the guest path was never
+// policy-checked.
+// The pref is only registered on non-Mac platforms (see
+// browser_ui_prefs.cc, kFullscreenAllowed lives in the #else of
+// BUILDFLAG(IS_MAC)), so HasPrefPath must guard the read - GetBoolean CHECKs
+// on unregistered paths. When unregistered, fall back to true, matching
+// FullscreenController which skips the check on Mac.
+bool WebViewGuest::CanEnterFullscreenModeForTab(
+    content::RenderFrameHost* requesting_frame) {
+  Profile* profile =
+      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+  return profile &&
+         (profile->GetPrefs()->HasPrefPath(prefs::kFullscreenAllowed)
+              ? profile->GetPrefs()->GetBoolean(prefs::kFullscreenAllowed)
+              : true);
+}
+
+// Vivaldi VB-125832: Move the browser window into/out of OS fullscreen to
+// follow the page (HTML5) fullscreen; in Vivaldi the guest-to-embedder
+// fullscreen coordination is disabled, so nothing else moves the window.
+// Window state is owned by C++ and reaches JS via onStateChanged. Exiting is
+// always allowed, even if entering had been blocked.
+void WebViewGuest::VivaldiSetWindowFullscreenForPage(
+    bool enter_fullscreen) {
+  // Vivaldi VB-125832: desktop-only; on Android there is no OS browser
+  // window to move (Browser / VivaldiBrowserWindow are forward-declared
+  // only).
+#if !BUILDFLAG(IS_ANDROID)
+  BrowserWindowInterface* browser = GetBrowser(web_contents());
+  if (!browser || !browser->GetWindow()) {
+    return;
+  }
+  if (enter_fullscreen) {
+    // Vivaldi VB-125832: GetDisplayNearestView, not ...Window - on macOS
+    // (and Android) NativeView and NativeWindow are unrelated types.
+    const display::Display display =
+        display::Screen::Get()->GetDisplayNearestView(
+            web_contents()->GetNativeView());
+    VivaldiBrowserComponentWrapper::GetInstance()->SetFullscreen(browser, true,
+                                                                 display.id());
+  } else {
+    VivaldiBrowserComponentWrapper::GetInstance()->SetFullscreen(
+        browser, false, display::kInvalidDisplayId);
+  }
+#endif
+}
+
+// Vivaldi VB-125832: Invoked from SetFullscreenState (chromium) exactly
+// once per committed fullscreen change, so there is no local state to
+// track here.
 void WebViewGuest::ToggleFullscreenModeForTab(
     content::WebContents* web_contents,
     bool enter_fullscreen) {
-  if (enter_fullscreen == is_fullscreen_)
-    return;
-  is_fullscreen_ = enter_fullscreen;
+  VivaldiSetWindowFullscreenForPage(enter_fullscreen);
 
 #if defined(USE_AURA)
   PrefService* pref_service =
@@ -373,7 +476,9 @@ void WebViewGuest::ToggleFullscreenModeForTab(
 
   // Proactive resize the element to fill the screen.
   if (enter_fullscreen) {
-    display::Display display = display::Screen::Get()->GetDisplayNearestWindow(
+    // Vivaldi VB-125832: GetDisplayNearestView, not ...Window - on macOS
+    // NativeView and NativeWindow are unrelated types.
+    display::Display display = display::Screen::Get()->GetDisplayNearestView(
         web_contents->GetNativeView());
     const gfx::Size display_size_in_pixel = display.GetSizeInPixel();
     content::RenderWidgetHostView* rwhv = GetGuestMainFrame()->GetView();
@@ -381,9 +486,14 @@ void WebViewGuest::ToggleFullscreenModeForTab(
   }
 #endif  // USE_AURA
 
-  Browser* browser = GetBrowser(web_contents);
   base::DictValue args;
-  args.Set("windowId", browser ? browser->session_id().id() : -1);
+  // Vivaldi VAB-12623: window id comes from the desktop-only Browser.
+#if !BUILDFLAG(IS_ANDROID)
+  BrowserWindowInterface* browser = GetBrowser(web_contents);
+  args.Set("windowId", browser ? browser->GetSessionID().id() : -1);
+#else
+  args.Set("windowId", -1);
+#endif
   args.Set("enterFullscreen", enter_fullscreen);
   SendEventToView(*this, webview::kEventOnFullscreen, std::move(args));
 }
@@ -400,14 +510,19 @@ void WebViewGuest::BeforeUnloadFired(content::WebContents* web_contents,
 void WebViewGuest::SetContentsBounds(content::WebContents* source,
                                      const gfx::Rect& bounds) {
   DCHECK_EQ(web_contents(), source);
-  Browser* browser = GetBrowser(source);
-  if (browser && browser->GetWindow() && !browser->is_type_normal() &&
-      !browser->is_type_picture_in_picture()) {
+  // Vivaldi VAB-12623: window bounds are set via the desktop-only Browser
+  // window; on Android fall through to storing the bounds for attach time.
+#if !BUILDFLAG(IS_ANDROID)
+  BrowserWindowInterface* browser = GetBrowser(source);
+  if (browser && browser->GetWindow() &&
+      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL &&
+      browser->GetType() != BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE) {
     browser->GetWindow()->SetBounds(bounds);
-  } else {
-    // Store the bounds and use the last received on attach.
-    last_set_bounds_.reset(new gfx::Rect(bounds));
+    return;
   }
+#endif
+  // Store the bounds and use the last received on attach.
+  last_set_bounds_.reset(new gfx::Rect(bounds));
 }
 
 bool WebViewGuest::IsVivaldiRegularTab() {
@@ -465,7 +580,7 @@ void WebViewGuest::ShowPageInfo(gfx::Point pos) {
   Profile* profile =
       Profile::FromBrowserContext(web_contents()->GetBrowserContext());
 
-  Browser* browser = GetBrowser(web_contents());
+  BrowserWindowInterface* browser = GetBrowser(web_contents());
   if (!browser) {
     // Happens for WebContents not in a tabstrip.
     browser = VivaldiBrowserComponentWrapper::GetInstance()
@@ -482,9 +597,13 @@ void WebViewGuest::NavigationStateChanged(
     content::InvalidateTypes changed_flags) {
   // This class is the WebContentsDelegate, so forward this event
   // to the normal delegate here.
-  Browser* browser = GetBrowser(web_contents());
+  // Vivaldi VAB-12623: forwards to the desktop-only Browser delegate / window.
+#if !BUILDFLAG(IS_ANDROID)
+  BrowserWindowInterface* browser = GetBrowser(web_contents());
   if (browser) {
-    static_cast<content::WebContentsDelegate*>(browser)->NavigationStateChanged(
+    VivaldiBrowserComponentWrapper::GetInstance()
+        ->GetBrowserWebContentsDelegate(browser)
+        ->NavigationStateChanged(
         web_contents(), changed_flags);
     // Notify the Vivaldi browser window about load state.
     VivaldiBrowserWindow* browser_window =
@@ -493,11 +612,12 @@ void WebViewGuest::NavigationStateChanged(
     VivaldiBrowserComponentWrapper::GetInstance()->NavigationStateChanged(
         browser_window, web_contents(), changed_flags);
   }
+#endif
 }
 
 void WebViewGuest::SetIsFullscreen(bool is_fullscreen) {
+  // Vivaldi VB-125832: SetFullscreenState drives ToggleFullscreenModeForTab.
   SetFullscreenState(is_fullscreen);
-  ToggleFullscreenModeForTab(web_contents(), is_fullscreen);
 }
 
 void WebViewGuest::VivaldiOnPointerLock(bool locked) {
@@ -512,19 +632,16 @@ void WebViewGuest::LostPointerLock() {
 
 void WebViewGuest::VisibleSecurityStateChanged(WebContents* source) {
   base::DictValue args;
-  SecurityStateTabHelper* helper =
-      SecurityStateTabHelper::FromWebContents(web_contents());
-  if (!helper) {
-    return;
-  }
 
-  args.Set("SSLState", SSLStateToString(helper));
+  args.Set("SSLState", SSLStateToString(web_contents()));
 
   content::NavigationController& controller = web_contents()->GetController();
   content::NavigationEntry* entry = controller.GetVisibleEntry();
   if (entry) {
     scoped_refptr<net::X509Certificate> cert(
-        helper->GetVisibleSecurityState()->certificate);
+        VivaldiBrowserComponentWrapper::GetInstance()
+            ->VivaldiGetBrowserVisibleSecurityState(web_contents())
+            ->certificate);
 
     // EV are required to have an organization name and country.
     if (cert.get() && (!cert.get()->subject().organization_names.empty() &&
@@ -670,13 +787,17 @@ bool WebViewGuest::ShouldAllowRunningInsecureContent(WebContents* web_contents,
                                                      bool allowed_per_prefs,
                                                      const url::Origin& origin,
                                                      const GURL& resource_url) {
-  Browser* browser = GetBrowser(web_contents);
+  // Vivaldi VAB-12623: delegates to the desktop-only Browser.
+#if !BUILDFLAG(IS_ANDROID)
+  BrowserWindowInterface* browser = GetBrowser(web_contents);
   if (browser) {
-    return browser->ShouldAllowRunningInsecureContent(
-        web_contents, allowed_per_prefs, origin, resource_url);
-  } else {
-    return false;
+    return VivaldiBrowserComponentWrapper::GetInstance()
+        ->GetBrowserWebContentsDelegate(browser)
+        ->ShouldAllowRunningInsecureContent(web_contents, allowed_per_prefs,
+                                            origin, resource_url);
   }
+#endif
+  return false;
 }
 
 void WebViewGuest::OnMouseEnter() {
@@ -750,7 +871,11 @@ content::WebContentsDelegate* WebViewGuest::GetDevToolsConnector() {
 }
 
 bool WebViewGuest::ShortcutFoundInPrefs(std::string shortcut_text) {
-  Browser* browser = GetBrowser(web_contents());
+  // Vivaldi VAB-12623: reads prefs via the desktop-only Browser; N/A on Android.
+#if BUILDFLAG(IS_ANDROID)
+  return false;
+#else
+  BrowserWindowInterface* browser = GetBrowser(web_contents());
   if (!browser || !browser->is_vivaldi())
     return false;
 
@@ -776,11 +901,15 @@ bool WebViewGuest::ShortcutFoundInPrefs(std::string shortcut_text) {
     }
   }
   return false;
+#endif
 }
 
 // In case we're editing text we'll let the shortcut through. Browser priority
 // will not affect text editing (i.e. shift+end will select text to the end of
 // line whether it's assigned in the browser or not).
+// Vivaldi VAB-12623: uses views::Textfield (desktop-only); its only caller
+// (ShouldForwardShortcutToBrowser) is Android-guarded, so omit on Android.
+#if !BUILDFLAG(IS_ANDROID)
 bool WebViewGuest::IsTextfieldEditCommand(
     const input::NativeWebKeyboardEvent& native_web_keyboard_event) {
   blink::WebKeyboardEvent web_keyboard_event(native_web_keyboard_event);
@@ -805,12 +934,17 @@ bool WebViewGuest::IsTextfieldEditCommand(
 #endif  // IS_MAC
   return isTextInput;
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 // Website has shortcut priority set to 'browser' and shortcut matches browser
 // shortcut.
 bool WebViewGuest::ShouldForwardShortcutToBrowser(
     const input::NativeWebKeyboardEvent& event) {
-  Browser* browser = GetBrowser(web_contents());
+  // Vivaldi VAB-12623: reads prefs via the desktop-only Browser; N/A on Android.
+#if BUILDFLAG(IS_ANDROID)
+  return false;
+#else
+  BrowserWindowInterface* browser = GetBrowser(web_contents());
   if (!browser || !browser->is_vivaldi()) {
     return false;
   }
@@ -867,6 +1001,7 @@ bool WebViewGuest::ShouldForwardShortcutToBrowser(
       VivaldiBrowserComponentWrapper::GetInstance()->HasBrowserShortcutPriority(
           profile, web_contents()->GetURL());
   return browser_priority && ShortcutFoundInPrefs(shortcut_text);
+#endif
 }
 
 content::KeyboardEventProcessingResult WebViewGuest::PreHandleKeyboardEvent(
@@ -886,7 +1021,9 @@ content::KeyboardEventProcessingResult WebViewGuest::PreHandleKeyboardEvent(
     bool handled = false;
     // Go out of fullscreen or mouse-lock and pass the event as
     // handled if any of these modes are ended.
-    Browser* browser = GetBrowser(web_contents());
+    // Vivaldi VAB-12623: gated on the desktop-only Browser.
+#if !BUILDFLAG(IS_ANDROID)
+    BrowserWindowInterface* browser = GetBrowser(web_contents());
     if (browser && browser->is_vivaldi()) {
       // If we have both an html5 full screen and a mouse lock, follow Chromium
       // and unlock both.
@@ -905,18 +1042,23 @@ content::KeyboardEventProcessingResult WebViewGuest::PreHandleKeyboardEvent(
         handled = true;
       }
     }
+#endif  // !BUILDFLAG(IS_ANDROID)
     if (handled)
       return content::KeyboardEventProcessingResult::HANDLED;
   }
 
   // Check if our shortcut has browser priority, i.e. should be handled by
   // the browser and not by the website.
-  Browser* browser = GetBrowser(web_contents());
+  // Vivaldi VAB-12623: shortcut priority needs the desktop-only Browser.
+#if !BUILDFLAG(IS_ANDROID)
+  BrowserWindowInterface* browser = GetBrowser(web_contents());
   if (browser && ShouldForwardShortcutToBrowser(event)) {
     extensions::VivaldiUIEvents::SendKeyboardShortcutEvent(
-        browser->session_id().id(), browser->GetProfile(), event, false, true);
+        browser->GetSessionID().id(), browser->GetProfile(), event, false,
+        true);
     return content::KeyboardEventProcessingResult::HANDLED;
   }
+#endif
 
   return content::KeyboardEventProcessingResult::NOT_HANDLED;
 }
@@ -1218,10 +1360,12 @@ bool WebViewGuest::VivaldiCreateWebContents(
             ->PageSpecificContentSettingsCreateForTabContents(
                 new_contents.get());
         // TODO: Is this used for panels now that it is owned by the tabstrip?
+#if !BUILDFLAG(IS_ANDROID)
         if (view_name && IsPanelId(*view_name)) {
           VivaldiPanelHelper::CreateForWebContents(new_contents.get(),
                                                    *view_name);
         }
+#endif
       } else {
         WebContents::CreateParams params(context,
                                          std::move(guest_site_instance));
@@ -1283,13 +1427,19 @@ void WebViewGuest::ActivateContents(content::WebContents* web_contents) {
   if (!attached() || !embedder_web_contents()->GetDelegate())
     return;
 
+  // Vivaldi VAB-12623: activating a Vivaldi tab goes through the desktop-only
+  // Browser; on Android fall through to the embedder focus below.
+#if !BUILDFLAG(IS_ANDROID)
   if (VivaldiTabCheck::IsVivaldiTab(web_contents)) {
-    Browser* browser = GetBrowser(web_contents);
+    BrowserWindowInterface* browser = GetBrowser(web_contents);
     if (browser) {
-      browser->ActivateContents(web_contents);
+      VivaldiBrowserComponentWrapper::GetInstance()
+          ->GetBrowserWebContentsDelegate(browser)
+          ->ActivateContents(web_contents);
     }
     return;
   }
+#endif
 
   // Fallback: will focus the embedder if attached, as in
   // GuestViewBase::ActivateContents

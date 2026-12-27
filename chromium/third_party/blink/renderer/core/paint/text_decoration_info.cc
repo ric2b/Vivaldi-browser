@@ -6,15 +6,19 @@
 
 #include <math.h>
 
+#include <algorithm>
+
 #include "base/feature_list.h"
 #include "base/types/optional_util.h"
 #include "build/build_config.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/renderer/core/layout/inline/fragment_item.h"
 #include "third_party/blink/renderer/core/layout/text_decoration_offset.h"
 #include "third_party/blink/renderer/core/paint/inline_paint_context.h"
 #include "third_party/blink/renderer/core/paint/text_paint_style.h"
 #include "third_party/blink/renderer/core/style/computed_style.h"
 #include "third_party/blink/renderer/platform/geometry/length_functions.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 
 namespace blink {
 
@@ -62,33 +66,54 @@ inline bool ShouldUseDecoratingBox(const ComputedStyle& style) {
   return true;
 }
 
-float ComputeDecorationThickness(
-    const TextDecorationThickness& text_decoration_thickness,
-    const UsedFont& used_font) {
-  float used_font_size = used_font.UsedSize();
-  const float auto_underline_thickness = used_font_size / 10.f;
+LayoutUnit InlineSizeOfItem(const FragmentItem& item) {
+  return item.IsHorizontal() ? item.Size().width : item.Size().height;
+}
 
-  if (text_decoration_thickness.IsAuto())
-    return auto_underline_thickness;
-
-  // In principle we would not need to test for PrimaryFont() if
-  // |text_decoration_thickness.Thickness()| is fixed, but a null PrimaryFont()
-  // here would be a rare / error situation anyway, so practically, we can
-  // early out here.
-  if (!used_font.PrimaryFont()) {
-    return auto_underline_thickness;
+// Returns true if |item| continues the run of fragments decorated by
+// |decoration|. Zero-sized fragments (e.g. collapsed spaces and forced line
+// breaks inside the decorated run) do not end the run, but non-text leaves
+// and fragments with different decorations do.
+bool ContinuesDecoratedRun(const FragmentItem* item,
+                           wtf_size_t decoration_index,
+                           const AppliedTextDecoration& decoration) {
+  if (!item || !item->IsText()) {
+    return false;
   }
-
-  if (text_decoration_thickness.IsFromFont()) {
-    return used_font.UnderlineThickness().value_or(auto_underline_thickness);
+  const AppliedTextDecorationVector& decorations =
+      item->Style().AppliedTextDecorations();
+  if (decoration_index >= decorations.size()) {
+    return false;
   }
+  return decorations[decoration_index] == decoration;
+}
 
-  DCHECK(!text_decoration_thickness.IsFromFont());
+bool HasSameDecorationAtIndexOnLine(const FragmentItem* item,
+                                    wtf_size_t decoration_index,
+                                    const AppliedTextDecoration& decoration) {
+  if (!item) {
+    return false;
+  }
+  DCHECK(item->IsText());
+  DCHECK(!item->IsLineBreak());
+  return ContinuesDecoratedRun(item, decoration_index, decoration) &&
+         InlineSizeOfItem(*item) > LayoutUnit();
+}
 
-  const Length& thickness_length = text_decoration_thickness.Thickness();
-  const float text_decoration_thickness_pixels =
-      FloatValueForLength(thickness_length, used_font_size);
-  return roundf(text_decoration_thickness_pixels);
+float ResolveInsetForFragment(float inset, float preceding_size) {
+  if (inset <= 0.0f) {
+    return preceding_size == 0.0f ? inset : 0.0f;
+  }
+  return std::max(inset - preceding_size, 0.0f);
+}
+
+bool NeedsFragmentContextForDecoration(
+    const AppliedTextDecoration& decoration) {
+  const TextDecorationInset& inset = decoration.DecorationInset();
+  if (inset.GetStart().IsAuto()) {
+    return false;
+  }
+  return !inset.GetStart().IsZero() || !inset.GetEnd().IsZero();
 }
 
 static enum StrokeStyle TextDecorationStyleToStrokeStyle(
@@ -122,6 +147,31 @@ WaveDefinition MakeSpellingGrammarWave(float effective_zoom) {
 
 }  // namespace
 
+TextDecorationFragmentContext ComputeTextDecorationFragmentContext(
+    const InlineCursor& cursor) {
+  CHECK(RuntimeEnabledFeatures::CSSTextDecorationInsetEnabled());
+  TextDecorationFragmentContext fragment_context;
+  InlineCursor line_cursor = cursor;
+  line_cursor.ExpandRootToContainingBlock();
+  line_cursor.MoveTo(*cursor.CurrentItem());
+  fragment_context.fragment_cursor = &cursor;
+
+  InlineCursor previous_cursor = line_cursor;
+  previous_cursor.MoveToPreviousInlineLeafOnLine();
+  if (previous_cursor.CurrentItem() &&
+      previous_cursor.CurrentItem()->IsText() &&
+      !previous_cursor.CurrentItem()->IsLineBreak()) {
+    fragment_context.previous_fragment_on_line = previous_cursor.CurrentItem();
+  }
+  InlineCursor next_cursor = line_cursor;
+  next_cursor.MoveToNextInlineLeafOnLine();
+  if (next_cursor.CurrentItem() && next_cursor.CurrentItem()->IsText() &&
+      !next_cursor.CurrentItem()->IsLineBreak()) {
+    fragment_context.next_fragment_on_line = next_cursor.CurrentItem();
+  }
+  return fragment_context;
+}
+
 TextDecorationInfo::TextDecorationInfo(
     LineRelativeOffset local_origin,
     LayoutUnit width,
@@ -132,7 +182,9 @@ TextDecorationInfo::TextDecorationInfo(
     const Color selection_decoration_color,
     const AppliedTextDecoration* decoration_override,
     IsSvgText is_svg_text,
-    float svg_resource_scaling_factor)
+    float svg_resource_scaling_factor,
+    TextDecorationFragmentContext fragment_context,
+    bool conservative_inset_bounds)
     : target_style_(target_style),
       inline_context_(inline_context),
       target_used_font_(target_font),
@@ -143,6 +195,8 @@ TextDecorationInfo::TextDecorationInfo(
       width_(width),
       target_ascent_(target_font.FloatAscent()),
       svg_resource_scaling_factor_(svg_resource_scaling_factor),
+      fragment_context_(fragment_context),
+      conservative_inset_bounds_(conservative_inset_bounds),
       // NOTE: The use of is_svg_text here is probably problematic.
       // See LayoutSVGInlineText::ComputeNewScaledFontForStyle() for
       // a workaround that is needed due to that.
@@ -157,6 +211,82 @@ TextDecorationInfo::TextDecorationInfo(
       antialias_ = true;
     }
   }
+}
+
+// static
+bool TextDecorationInfo::NeedsFragmentContextForInset(
+    const ComputedStyle& style) {
+  CHECK(style.HasAppliedTextDecorations());
+  for (const AppliedTextDecoration& decoration :
+       style.AppliedTextDecorations()) {
+    if (NeedsFragmentContextForDecoration(decoration)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+TextDecorationInfo::DecoratedRunMetrics
+TextDecorationInfo::ComputeDecoratedRunMetrics(
+    const ResolvedDecoration& decoration,
+    wtf_size_t decoration_index) const {
+  LayoutUnit size_before;
+  LayoutUnit size_after;
+  if (fragment_context_.fragment_cursor &&
+      fragment_context_.fragment_cursor->Current()) {
+    // Build the line cursor on demand; this only runs for decorated
+    // fragments whose insets need run metrics, keeping the per-fragment
+    // paint path free of `InlineCursor` copies.
+    InlineCursor line_cursor = *fragment_context_.fragment_cursor;
+    line_cursor.ExpandRootToContainingBlock();
+    line_cursor.MoveTo(*fragment_context_.fragment_cursor->CurrentItem());
+
+    const AppliedTextDecoration& applied = *decoration.applied_text_decoration;
+    for (InlineCursor cursor = line_cursor;;) {
+      cursor.MoveToPreviousInlineLeaf();
+      const FragmentItem* item = cursor.CurrentItem();
+      if (!ContinuesDecoratedRun(item, decoration_index, applied)) {
+        break;
+      }
+      size_before += InlineSizeOfItem(*item);
+    }
+    for (InlineCursor cursor = line_cursor;;) {
+      cursor.MoveToNextInlineLeaf();
+      const FragmentItem* item = cursor.CurrentItem();
+      if (!ContinuesDecoratedRun(item, decoration_index, applied)) {
+        break;
+      }
+      size_after += InlineSizeOfItem(*item);
+    }
+
+    // Visual-order traversal can encounter unrelated bidi content between
+    // fragments of the same text node. Account for all fragments of the node
+    // so wrapped insets are still accumulated in logical order.
+    const FragmentItem* current_item = line_cursor.CurrentItem();
+    DCHECK(current_item);
+    DCHECK(current_item->GetLayoutObject());
+    LayoutUnit size_before_in_node;
+    LayoutUnit size_after_in_node;
+    bool found_current = false;
+    InlineCursor cursor = line_cursor;
+    cursor.MoveTo(*current_item->GetLayoutObject());
+    for (; cursor.Current(); cursor.MoveToNextForSameLayoutObject()) {
+      const FragmentItem* item = cursor.CurrentItem();
+      if (item == current_item) {
+        found_current = true;
+      } else if (found_current) {
+        size_after_in_node += InlineSizeOfItem(*item);
+      } else {
+        size_before_in_node += InlineSizeOfItem(*item);
+      }
+    }
+    DCHECK(found_current);
+    size_before = std::max(size_before, size_before_in_node);
+    size_after = std::max(size_after, size_after_in_node);
+  }
+  return {.size_before = size_before.ToFloat(),
+          .size_after = size_after.ToFloat(),
+          .total_size = (size_before + width_ + size_after).ToFloat()};
 }
 
 wtf_size_t TextDecorationInfo::AppliedDecorationCount() const {
@@ -176,8 +306,8 @@ const ResolvedDecoration TextDecorationInfo::ResolveDecorationAt(
     wtf_size_t decoration_index) {
   DCHECK_LT(decoration_index, AppliedDecorationCount());
 
-  ResolvedDecoration decoration(target_used_font_);
-  decoration.applied_text_decoration = &AppliedDecoration(decoration_index);
+  ResolvedDecoration decoration(target_used_font_,
+                                AppliedDecoration(decoration_index));
   decoration.lines = decoration.applied_text_decoration->Lines();
   decoration.has_underline =
       EnumHasFlags(decoration.lines, TextDecorationLine::kUnderline);
@@ -202,9 +332,9 @@ const ResolvedDecoration TextDecorationInfo::ResolveDecorationAt(
       // Disable the decorating box when the baseline is central, because the
       // decorating box doesn't produce the ideal position.
       // https://drafts.csswg.org/css-text-decor-3/#:~:text=text%20is%20not%20aligned%20to%20the%20alphabetic%20baseline
-      // TODO(kojii): The vertical flow in alphabetic baseline may want to use
-      // the decorating box. It needs supporting the rotated coordinate system
-      // text painters use when painting vertical text.
+      // TODO(crbug.com/563435074): The vertical flow in alphabetic baseline
+      // should use the decorating box. It needs supporting the rotated
+      // coordinate system text painters use when painting vertical text.
       disable_decorating_box = !decorating_box_style->IsHorizontalWritingMode();
     }
 
@@ -249,6 +379,7 @@ const ResolvedDecoration TextDecorationInfo::ResolveDecorationAt(
           : LayoutUnit();
 
   decoration.resolved_thickness = ComputeThickness(decoration);
+  ResolveDecorationInsets(decoration_index, decoration);
   return decoration;
 }
 
@@ -309,15 +440,84 @@ DecorationGeometry TextDecorationInfo::ComputeLineData(
         decoration.applied_text_decoration->Style());
   }
 
-  const gfx::PointF start_point =
-      gfx::PointF(local_origin_) + gfx::Vector2dF(0, line_offset);
-  DecorationGeometry geometry = DecorationGeometry::Make(
-      style,
-      gfx::RectF(start_point,
-                 gfx::SizeF(width_, decoration.resolved_thickness)),
-      double_offset, wavy_offset, base::OptionalToPtr(spelling_wave));
+  gfx::RectF decoration_rect(
+      gfx::PointF(local_origin_) +
+          gfx::Vector2dF(decoration.line_left_inset, line_offset),
+      gfx::SizeF(std::max(0.0f, Width().ToFloat() - decoration.line_left_inset -
+                                    decoration.line_right_inset),
+                 decoration.resolved_thickness));
+
+  DecorationGeometry geometry =
+      DecorationGeometry::Make(style, decoration_rect, double_offset,
+                               wavy_offset, base::OptionalToPtr(spelling_wave));
   geometry.antialias = antialias;
   return geometry;
+}
+
+void TextDecorationInfo::ResolveDecorationInsets(
+    wtf_size_t decoration_index,
+    ResolvedDecoration& decoration) const {
+  const AppliedTextDecoration& applied_text_decoration =
+      *decoration.applied_text_decoration;
+  const TextDecorationInset& inset = applied_text_decoration.DecorationInset();
+  const bool is_auto = inset.GetStart().IsAuto();
+  if (!is_auto && inset.GetStart().IsZero() && inset.GetEnd().IsZero()) {
+    return;
+  }
+
+  float start_inset = 0.0f;
+  float end_inset = 0.0f;
+  if (is_auto) {
+    // Keep adjacent automatic underlines visually distinct, but avoid
+    // disproportionately large trims for very thick decorations.
+    const float auto_inset =
+        TextDecorationInset::ResolveAutoInset(decoration.resolved_thickness);
+    start_inset = auto_inset;
+    end_inset = auto_inset;
+  } else if (applied_text_decoration.BoxDecorationBreak() ==
+             EBoxDecorationBreak::kSlice) {
+    const DecoratedRunMetrics run_metrics =
+        ComputeDecoratedRunMetrics(decoration, decoration_index);
+    const float resolved_start =
+        FloatValueForLength(inset.GetStart(), run_metrics.total_size);
+    const float resolved_end =
+        FloatValueForLength(inset.GetEnd(), run_metrics.total_size);
+    start_inset =
+        ResolveInsetForFragment(resolved_start, run_metrics.size_before);
+    end_inset = ResolveInsetForFragment(resolved_end, run_metrics.size_after);
+  } else {
+    const bool has_previous_same_decoration = HasSameDecorationAtIndexOnLine(
+        fragment_context_.previous_fragment_on_line, decoration_index,
+        applied_text_decoration);
+    const bool has_next_same_decoration = HasSameDecorationAtIndexOnLine(
+        fragment_context_.next_fragment_on_line, decoration_index,
+        applied_text_decoration);
+    if (has_previous_same_decoration && has_next_same_decoration) {
+      return;
+    }
+
+    const float percentage_reference = Width().ToFloat();
+    if (!has_previous_same_decoration) {
+      start_inset = FloatValueForLength(inset.GetStart(), percentage_reference);
+    }
+    if (!has_next_same_decoration) {
+      end_inset = FloatValueForLength(inset.GetEnd(), percentage_reference);
+    }
+  }
+
+  if (conservative_inset_bounds_ && !is_auto) {
+    // For overflow computations, positive inset values could under-estimate
+    // bounds on interior fragments where those trims are not applied.
+    // Keep only negative (expanding) contributions.
+    start_inset = std::min(start_inset, 0.0f);
+    end_inset = std::min(end_inset, 0.0f);
+  }
+
+  if (TargetStyle().Direction() == TextDirection::kRtl) {
+    std::swap(start_inset, end_inset);
+  }
+  decoration.line_left_inset = start_inset;
+  decoration.line_right_inset = end_inset;
 }
 
 // Returns the offset of the target text/box (|local_origin_|) from the
@@ -446,8 +646,10 @@ float TextDecorationInfo::ComputeThickness(
     return 1.f * decoration.effective_zoom;
 #endif
   }
-  const float thickness = ComputeDecorationThickness(
-      decoration.applied_text_decoration->Thickness(), decoration.used_font);
+  const float thickness =
+      decoration.applied_text_decoration->Thickness().Resolve(
+          decoration.used_font.UsedSize(), decoration.used_font.PrimaryFont(),
+          decoration.used_font.ScalingFactor());
   return std::max(is_svg_text_ ? 0.0f : 1.0f, thickness);
 }
 

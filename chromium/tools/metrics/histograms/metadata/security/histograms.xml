@@ -22,6 +22,12 @@ chromium-metrics-reviews@google.com.
 
 <histograms>
 
+<variants name="RequestHeaderIntegrityResourceType">
+  <variant name="MainResource" summary="top-level frame / window navigation"/>
+  <variant name="Prefetch" summary="navigational prefetch"/>
+  <variant name="Subresource" summary="subresource / iframe request"/>
+</variants>
+
 <variants name="SafetyTip">
   <variant name=".SafetyTip_BadReputation" summary="Bad reputation Safety Tip"/>
   <variant name=".SafetyTip_BadReputationIgnored"
@@ -34,7 +40,7 @@ chromium-metrics-reviews@google.com.
 </variants>
 
 <histogram name="OSCrypt.AppBoundEncryption.SupportLevel"
-    enum="AppBoundEncryptionSupportLevel" expires_after="2027-01-17">
+    enum="AppBoundEncryptionSupportLevel" expires_after="2027-03-21">
   <owner>wfh@chromium.org</owner>
   <owner>nparker@chromium.org</owner>
   <summary>
@@ -44,7 +50,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OSCrypt.AppBoundProvider.Decrypt.ResultCode" enum="Hresult"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>wfh@chromium.org</owner>
   <owner>nparker@chromium.org</owner>
   <summary>
@@ -56,7 +62,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OSCrypt.AppBoundProvider.Decrypt.ResultLastError"
-    enum="WinGetLastError" expires_after="2027-01-17">
+    enum="WinGetLastError" expires_after="2027-03-21">
   <owner>wfh@chromium.org</owner>
   <owner>nparker@chromium.org</owner>
   <summary>
@@ -69,7 +75,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OSCrypt.AppBoundProvider.Encrypt.ResultCode" enum="Hresult"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>wfh@chromium.org</owner>
   <owner>nparker@chromium.org</owner>
   <summary>
@@ -106,7 +112,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OSCrypt.AsyncInitialization.Time" units="ms"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>wfh@chromium.org</owner>
   <owner>nparker@chromium.org</owner>
   <summary>
@@ -114,16 +120,6 @@ chromium-metrics-reviews@google.com.
     attempt to initialize the keyring during browser process initialization.
     Recorded once per browser start, if the OSCrypt Async completes the
     initialization attempt before the browser shuts down.
-  </summary>
-</histogram>
-
-<histogram name="OSCrypt.BackendUsage" enum="LinuxPasswordStoreUsage"
-    expires_after="2026-08-09">
-  <owner>mamir@chromium.org</owner>
-  <owner>chrome-password-manager-metrics-alerts@google.com</owner>
-  <summary>
-    The backend selected for this user and whether it was initialised
-    successfully.
   </summary>
 </histogram>
 
@@ -150,7 +146,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OSCrypt.EncryptorKeyCount{EncryptorKeyType}" units="key count"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>wfh@chromium.org</owner>
   <owner>chrome-platform-security-core@google.com</owner>
   <summary>
@@ -175,31 +171,8 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="OSCrypt.FreedesktopSecretKeyProvider.{InitStatus}.ErrorDetail"
-    enum="FreedesktopSecretKeyProviderErrorDetail" expires_after="2026-08-30">
-  <owner>thomasanderson@chromium.org</owner>
-  <owner>thestig@chromium.org</owner>
-  <summary>
-    The detailed error cause for each InitStatus for the org.freedesktop.secrets
-    OSCrypt Async Key Provider initialization, recorded once during browser
-    startup in case of failure (Linux only).
-  </summary>
-  <token key="InitStatus">
-    <variant name="CreateCollectionFailed"/>
-    <variant name="CreateItemFailed"/>
-    <variant name="EmptySecret"/>
-    <variant name="GetSecretFailed"/>
-    <variant name="GnomeKeyringDeadlock"/>
-    <variant name="NoService"/>
-    <variant name="ReadAliasFailed"/>
-    <variant name="SearchItemsFailed"/>
-    <variant name="SessionFailure"/>
-    <variant name="UnlockFailed"/>
-  </token>
-</histogram>
-
 <histogram name="OSCrypt.Mac.FindGenericPasswordError"
-    enum="MacSecurityFrameworkOSStatus" expires_after="2026-12-16">
+    enum="MacSecurityFrameworkOSStatus" expires_after="2027-02-14">
   <owner>avi@chromium.org</owner>
   <owner>lgrey@chromium.org</owner>
   <owner>markrowe@chromium.org</owner>
@@ -217,7 +190,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OSCrypt.Mac.FindGenericPasswordResult"
-    enum="FindGenericPasswordResult" expires_after="2026-12-16">
+    enum="FindGenericPasswordResult" expires_after="2027-02-14">
   <owner>avi@chromium.org</owner>
   <owner>lgrey@chromium.org</owner>
   <owner>markrowe@chromium.org</owner>
@@ -228,19 +201,6 @@ chromium-metrics-reviews@google.com.
     retrieval, recording an enum of whether the item was found, not found, or an
     error occurred. In the case of an error occurring, the actual error returned
     by the API will be recorded in OSCrypt.Mac.FindGenericPasswordError.
-  </summary>
-</histogram>
-
-<histogram name="OSCrypt.Mac.SuccessAfterPreviousError"
-    enum="MacSecurityFrameworkOSStatus" expires_after="2026-10-18">
-  <owner>thestig@chromium.org</owner>
-  <owner>thomasanderson@chromium.org</owner>
-  <owner>wfh@chromium.org</owner>
-  <summary>
-    Logged when a Keychain operation successfully retrieves or adds a password
-    after a previous operation in the same browser lifetime resulted in an
-    error. The logged value is the OSStatus of the *previous* error. This helps
-    track which errors are transient and can be successfully recovered from.
   </summary>
 </histogram>
 
@@ -325,7 +285,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OSCrypt.Win.KeyDecryptionError" enum="WinGetLastError"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>wfh@chromium.org</owner>
   <owner>forshaw@chromium.org</owner>
   <summary>
@@ -435,7 +395,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.HttpsFirstMode.InterstitialReason"
-    enum="HttpsFirstModeInterstitialReason" expires_after="2027-01-03">
+    enum="HttpsFirstModeInterstitialReason" expires_after="2027-03-07">
   <owner>meacer@chromium.org</owner>
   <owner>trusty-transport@chromium.org</owner>
   <summary>
@@ -458,7 +418,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.HttpsFirstMode.SettingChanged2"
-    enum="HttpsFirstModeSetting" expires_after="2027-01-03">
+    enum="HttpsFirstModeSetting" expires_after="2027-03-07">
   <owner>cthomp@chromium.org</owner>
   <owner>trusty-transport@chromium.org</owner>
   <summary>
@@ -486,7 +446,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.HttpsFirstMode.SettingEnabledAtStartup2"
-    enum="HttpsFirstModeSetting" expires_after="2027-01-17">
+    enum="HttpsFirstModeSetting" expires_after="2027-03-21">
   <owner>cthomp@chromium.org</owner>
   <owner>trusty-transport@chromium.org</owner>
   <summary>
@@ -592,7 +552,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.iOS.KeychainMigration.Result"
-    enum="IOSKeychainMigrationResult" expires_after="2026-12-20">
+    enum="IOSKeychainMigrationResult" expires_after="2027-02-21">
   <owner>marq@chromium.org</owner>
   <owner>bling-flags@google.com</owner>
   <summary>
@@ -605,7 +565,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.NavigationRequestSecurityLevel"
-    enum="NavigationRequestSecurityLevel" expires_after="2027-01-17">
+    enum="NavigationRequestSecurityLevel" expires_after="2027-03-21">
   <owner>jdeblasio@chromium.org</owner>
   <owner>trusty-transport@chromium.org</owner>
   <summary>
@@ -631,7 +591,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PageInfo.AboutThisSiteInteraction"
-    enum="AboutThisSiteInteraction" expires_after="2027-01-17">
+    enum="AboutThisSiteInteraction" expires_after="2027-03-21">
   <owner>dullweber@chromium.org</owner>
   <owner>olesiamarukhno@chromium.org</owner>
   <summary>
@@ -660,16 +620,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Security.PageInfo.AdPersonalizationRowShown" enum="Boolean"
-    expires_after="2026-04-26">
-  <owner>dullweber@chromium.org</owner>
-  <owner>sauski@google.com</owner>
-  <summary>
-    Tracks whether the Ads Personalization section was shown. Recorded every
-    time PageInfo is opened.
-  </summary>
-</histogram>
-
 <histogram name="Security.PageInfo.Cookies.HasFPSInfo" enum="Boolean"
     expires_after="2025-09-10">
   <owner>tommasin@chromium.org</owner>
@@ -684,7 +634,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PageInfo.MerchantTrustEngagement.{Event}"
-    units="EngagementScore" expires_after="2026-12-16">
+    units="EngagementScore" expires_after="2027-02-14">
   <owner>tommasin@chromium.org</owner>
   <owner>privacy-on-the-web@google.com</owner>
   <summary>
@@ -699,7 +649,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PageInfo.MerchantTrustInteraction.{SiteFamiliarity}"
-    enum="MerchantTrustInteraction" expires_after="2026-12-16">
+    enum="MerchantTrustInteraction" expires_after="2027-02-14">
   <owner>tommasin@chromium.org</owner>
   <owner>privacy-on-the-web@google.com</owner>
   <summary>
@@ -764,7 +714,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PopupBypassAllowedType" enum="PopupBypassType"
-    expires_after="2026-12-31">
+    expires_after="2027-03-07">
   <owner>evasu@chromium.org</owner>
   <owner>extensions-core@chromium.org</owner>
   <summary>
@@ -776,7 +726,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PopupBypassDeniedByContentEmbedder" enum="Boolean"
-    expires_after="2026-12-31">
+    expires_after="2027-03-07">
   <owner>evasu@chromium.org</owner>
   <owner>extensions-core@chromium.org</owner>
   <summary>
@@ -788,7 +738,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PrivateNetworkAccess.CheckResult"
-    enum="LocalNetworkAccessCheckResult" expires_after="2027-01-17">
+    enum="LocalNetworkAccessCheckResult" expires_after="2027-03-21">
   <owner>hchao@chromium.org</owner>
   <owner>clamy@chromium.org</owner>
   <owner>cthomp@chromium.org</owner>
@@ -799,6 +749,116 @@ chromium-metrics-reviews@google.com.
     Result of the Local Network Access Check on a new connection. Recorded once
     per call to network::URLLoader::OnConnected(), which may be more than once
     per URL request.
+  </summary>
+</histogram>
+
+<histogram name="Security.PrivateVerificationTokens.EmptyCache" enum="Boolean"
+    expires_after="2027-04-01">
+  <owner>aykutb@chromium.org</owner>
+  <owner>private-verification-tokens-chrome-team@google.com</owner>
+  <summary>
+    Recorded when a request meets all redemption criteria for a registered PVT
+    redeemer origin. True value is recorded when Chrome has no tokens in cache
+    to attach, False value is recorded otherwise.
+  </summary>
+</histogram>
+
+<histogram name="Security.PrivateVerificationTokens.FeatureActive"
+    units="requests" expires_after="2027-04-01">
+  <owner>aykutb@chromium.org</owner>
+  <owner>private-verification-tokens-chrome-team@google.com</owner>
+  <summary>
+    Recorded when the Private Verification Tokens feature is active on an
+    eligible browser-initiated outermost main-frame request. Operates strictly
+    as an absolute volume numerator. For Origin Trial experimentation capacity
+    percentages, this should be explicitly divided by the global Chrome page
+    load denominator metric (Navigation.MainFrameProfileTypeDifferentPage2),
+    which tracks all cross-document outermost main frame navigations.
+  </summary>
+</histogram>
+
+<histogram name="Security.PrivateVerificationTokens.FetchSetupResult"
+    enum="PrivateVerificationTokensFetchSetupResult" expires_after="2027-04-01">
+  <owner>aykutb@chromium.org</owner>
+  <owner>private-verification-tokens-chrome-team@google.com</owner>
+  <summary>
+    Recorded when attempting to initialize the Private Verification Tokens fetch
+    process. Captures whether structural parameters and the fetcher object were
+    instantiated correctly prior to deriving the batch request.
+  </summary>
+</histogram>
+
+<histogram name="Security.PrivateVerificationTokens.RedemptionLimitHit"
+    enum="Boolean" expires_after="2027-04-01">
+  <owner>aykutb@chromium.org</owner>
+  <owner>private-verification-tokens-chrome-team@google.com</owner>
+  <summary>
+    True value is recorded when a registered page in an incognito session does
+    not get a PVT because the redemption limit is hit (at most 2 distinct
+    issuers per incognito session). False value is recorded when the limit is
+    not hit.
+  </summary>
+</histogram>
+
+<histogram name="Security.PrivateVerificationTokens.TokenAttachTime"
+    units="microseconds" expires_after="2027-04-01">
+  <owner>aykutb@chromium.org</owner>
+  <owner>private-verification-tokens-chrome-team@google.com</owner>
+  <summary>
+    Measures the blocking execution time in microseconds to evaluate redemption
+    and retrieve a token from the in-memory cache during WillStartRequest. Note:
+    This metric is reported only for clients with high-resolution clocks.
+  </summary>
+</histogram>
+
+<histogram name="Security.PrivateVerificationTokens.TokenFetchTime" units="ms"
+    expires_after="2027-04-01">
+  <owner>aykutb@chromium.org</owner>
+  <owner>private-verification-tokens-chrome-team@google.com</owner>
+  <summary>
+    Measures the total round-trip time in milliseconds to issue a token request,
+    download the response, and finalize the tokens. This histogram is emitted
+    only when TokenParsingResult is success.
+  </summary>
+</histogram>
+
+<histogram name="Security.PrivateVerificationTokens.TokenParsingResult"
+    enum="PrivateVerificationTokensTokenParsingResult"
+    expires_after="2027-04-01">
+  <owner>aykutb@chromium.org</owner>
+  <owner>private-verification-tokens-chrome-team@google.com</owner>
+  <summary>
+    Records the outcome of parsing and finalizing token responses received from
+    issuers. Helps detect issuer server misconfigurations or malformed
+    responses.
+  </summary>
+</histogram>
+
+<histogram
+    name="Security.RequestHeaderIntegrity.DynamicHeaderPresent.{ResourceType}"
+    enum="BooleanPresent" expires_after="2027-09-01">
+  <owner>deepakr@google.com</owner>
+  <owner>src/chrome/common/request_header_integrity/OWNERS</owner>
+  <summary>
+    Logged each time the request integrity headers are attached to a request for
+    a {ResourceType} to a Google-associated domain: when the request starts and
+    on every redirect to a Google-associated domain. Recorded in whichever
+    process attaches the headers. Indicates whether the dynamic request
+    integrity header was available in the in-memory cache and attached to the
+    outgoing request headers.
+  </summary>
+  <token key="ResourceType" variants="RequestHeaderIntegrityResourceType"/>
+</histogram>
+
+<histogram name="Security.RequestHeaderIntegrity.TokenAvailableDelay"
+    units="ms" expires_after="2027-09-01">
+  <owner>deepakr@google.com</owner>
+  <owner>src/chrome/common/request_header_integrity/OWNERS</owner>
+  <summary>
+    The latency in milliseconds from ChromeCompaneroHost creation in the browser
+    process until the first integrity token is successfully generated by the
+    background ThreadPool task and cached in ChromeCompaneroLoader. Recorded
+    once per browser session.
   </summary>
 </histogram>
 
@@ -1105,7 +1165,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.DisabledReason.AndroidDesktop"
-    enum="SiteIsolationDisabledReason" expires_after="2026-09-26">
+    enum="SiteIsolationDisabledReason" expires_after="2027-09-26">
   <owner>alexmos@chromium.org</owner>
   <owner>creis@chromium.org</owner>
   <owner>wenz@chromium.org</owner>
@@ -1186,7 +1246,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.IsSitePerProcessOrStricter.AndroidDesktop"
-    enum="Boolean" expires_after="2026-11-01">
+    enum="Boolean" expires_after="2027-02-28">
   <owner>alexmos@chromium.org</owner>
   <owner>creis@chromium.org</owner>
   <owner>wenz@chromium.org</owner>
@@ -1198,7 +1258,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.MainFrameProcessReuse.BlockReason2"
-    enum="MainFrameProcessReuseBlockReason" expires_after="2026-12-31">
+    enum="MainFrameProcessReuseBlockReason" expires_after="2027-03-07">
   <owner>bashi@chromium.org</owner>
   <owner>gjc@google.com</owner>
   <owner>blink-network-stack@google.com</owner>
@@ -1213,7 +1273,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.MissedReuseOpportunity.Found.MainFrame"
-    enum="Boolean" expires_after="2026-11-22">
+    enum="Boolean" expires_after="2027-01-24">
   <owner>aattar@google.com</owner>
   <owner>olivierli@chromium.org</owner>
   <summary>
@@ -1225,7 +1285,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.MissedReuseOpportunity.Found.Subframe"
-    enum="Boolean" expires_after="2026-11-22">
+    enum="Boolean" expires_after="2027-01-24">
   <owner>aattar@google.com</owner>
   <owner>olivierli@chromium.org</owner>
   <summary>
@@ -1237,7 +1297,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.OutOfProcessIframes" units="oopifs"
-    expires_after="2026-10-25">
+    expires_after="2027-02-07">
   <owner>alexmos@chromium.org</owner>
   <owner>creis@chromium.org</owner>
   <owner>lukasza@chromium.org</owner>
@@ -1272,7 +1332,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.ProxyCount" units="proxies"
-    expires_after="2026-12-20">
+    expires_after="2027-02-21">
   <owner>alexmos@chromium.org</owner>
   <owner>creis@chromium.org</owner>
   <owner>lukasza@chromium.org</owner>
@@ -1307,7 +1367,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="SiteIsolation.ReusePendingOrCommittedSite.TimeSinceReusableProcessDestroyed.MainFrame2"
-    units="ms" expires_after="2026-11-22">
+    units="ms" expires_after="2027-01-24">
   <owner>aattar@google.com</owner>
   <owner>olivierli@chromium.org</owner>
   <summary>
@@ -1372,7 +1432,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.SiteInstancesPerBrowsingInstance" units="units"
-    expires_after="2026-12-27">
+    expires_after="2027-02-28">
   <owner>alexmos@chromium.org</owner>
   <owner>creis@chromium.org</owner>
   <owner>lukasza@chromium.org</owner>

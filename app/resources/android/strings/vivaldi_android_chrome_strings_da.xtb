@@ -4,19 +4,23 @@
 <translation id="1062777154504442433">Ny fanestak</translation>
 <translation id="1204037785786432551">Download link</translation>
 <translation id="1206892813135768548">Kopiér linktekst</translation>
+<translation id="1223158186497001208">Delt fanestak med ny aktivitet: <ph name="GROUP_TITLE" /></translation>
 <translation id="1328749518742029305"><ph name="TAB_GROUP_TITLE" /> fanestak lukket og gemt</translation>
 <translation id="1397811292916898096">Søg med <ph name="PRODUCT_NAME" /></translation>
 <translation id="1435593198351412143">Åbn PDF-filer automatisk</translation>
 <translation id="1456207338570705181">Tryk og Søg-funktionen er kun tilgængelig, når Google er indstillet som standardsøgemaskine i Vivaldi. Den sender det valgte ord og den aktuelle side som kontekst til Google Søgning. Du kan slå det fra i <ph name="BEGIN_LINK" />Indstillinger<ph name="END_LINK" />.</translation>
 <translation id="1598449788754183301">Skift mellem normale/private faner</translation>
+<translation id="1626105448931436644">Lær mere om delte fanestakke</translation>
 <translation id="1644574205037202324">Historik</translation>
 <translation id="1829244130665387512">Find på siden</translation>
 <translation id="1925021887439448749">Indtast brugerdefineret webadresse</translation>
 <translation id="2038563949887743358">Slå anmodning om computerside til</translation>
+<translation id="2067565353468675023">Slut dig til fanestak med <ph name="OWNER_FIRST_NAME" /></translation>
 <translation id="208033313373016095">Læsevisning for websider</translation>
 <translation id="2149973817440762519">Rediger bogmærke</translation>
 <translation id="2306442503286132111">Bogmærke gemt i mappen <ph name="FOLDER_NAME" /></translation>
-<translation id="2433507940547922241">Udseende</translation>
+<translation id="2495373685671077949">Søg i dine faner og stakke</translation>
+<translation id="2500281581698062897">Du mister med det samme adgangen til fanestakken <ph name="GROUP_NAME" />, og <ph name="BLOCKED_MEMBER_FULL_NAME" /> (<ph name="BLOCKED_MEMBER_EMAIL" />) vil ikke længere kunne interagere med dig på tværs af Google-tjenester.</translation>
 <translation id="2546283357679194313">Cookies og websitedata</translation>
 <translation id="2633278372998075009">Private faner</translation>
 <translation id="2650751991977523696">Hent filen igen?</translation>
@@ -36,6 +40,7 @@
 <translation id="3232293466644486101">Slet browserdata…</translation>
 <translation id="3234355010754616171">Ny privat fane</translation>
 <translation id="3237087289225714896">Standardforudindlæsning:</translation>
+<translation id="3298614730029636660">Forlad stak</translation>
 <translation id="3359462099791810823">Behold stakken, hvis du vil tilføje faner senere. Ellers slet den.</translation>
 <translation id="3478414204555961127">Læsevisning</translation>
 <translation id="3504699618187058974">Stabl faner</translation>
@@ -45,9 +50,11 @@
 <translation id="3700829948786686853">Velkommen til Vivaldi</translation>
 <translation id="3719826155360621982">Hjemmeside</translation>
 <translation id="3738139272394829648">Tryk og søg</translation>
+<translation id="3900825170941000696">Gendan fanestakken <ph name="TITLE_OF_GROUP" />, farve <ph name="COLOR_NAME" />, som en ny baggrundsfanestak.</translation>
 <translation id="395421286877117532">Tilpas fanestak og tryk færdig</translation>
 <translation id="3987993985790029246">Kopiér link</translation>
 <translation id="399014816462153200">Læste artikler:</translation>
+<translation id="4048089913902125176">Åbn fanestakken <ph name="TITLE_OF_GROUP" />, farve <ph name="COLOR_NAME" />, med siderne <ph name="URL_LIST" />.</translation>
 <translation id="40716919553748435">{TAB_COUNT, plural,
           =1 {<ph name="TAB_COUNT_ONE" /> fane}
           other {<ph name="TAB_COUNT_MANY" /> faner, <ph name="TAB_COUNT_INCOGNITO" /> private}}</translation>
@@ -67,6 +74,9 @@
 <translation id="4526803704855831732">Private faner</translation>
 <translation id="4532845899244822526">Vælg mappe</translation>
 <translation id="454284936014822050"><ph name="GROUP_TITLE" /> fanestak</translation>
+<translation id="4614713783237504866">Ubrugte eller duplikerede faner og stakke</translation>
+<translation id="463284870544181537">Behold denne stak for at tilføje faner senere, eller forlad den hvis du ikke vil have adgang til den længere</translation>
+<translation id="4638726726741656531">Du kan nu nemt føje faner til stakke her</translation>
 <translation id="4699172675775169585">Cachelagrede billeder og filer</translation>
 <translation id="4719086422742491124">Lær om emner på websites uden at forlade siden. Vælg et eller flere ord for at søge efter dem.
 
@@ -75,9 +85,15 @@ Tryk og Søg-funktionen er kun tilgængelig, når Google er indstillet som stand
 <translation id="4771820744342013314">Slet fanestak?</translation>
 <translation id="4850886885716139402">Vis</translation>
 <translation id="4883379392681899581">Forlad privat tilstand</translation>
+<translation id="4883812026489706387">"<ph name="TAB_GROUP_TITLE" />" har ny aktivitet</translation>
+<translation id="4887248255051238988">Forlad fanestak?</translation>
 <translation id="4943872375798546930">Ingen resultater</translation>
 <translation id="49576331685473090">Indholdsblokering</translation>
 <translation id="4964059453543967592">Genåbn lukket stak</translation>
+<translation id="4972397775068600917">{TAB_GROUP_COUNT, plural,
+          =1 {<ph name="TAB_GROUPS_ONE" /> fanestak}
+          other {<ph name="TAB_GROUPS_MANY" /> fanestakke}
+        }</translation>
 <translation id="5048396920203761159">{TAB_COUNT, plural,
           =1 {<ph name="TAB_COUNT_ONE" /> privat fane}
           other {<ph name="TAB_COUNT_NORMAL" /> private faner}}</translation>
@@ -93,16 +109,21 @@ Tryk og Søg-funktionen er kun tilgængelig, når Google er indstillet som stand
 <translation id="5375131951310889874">Lær om emner på websites uden at forlade siden. Tryk og Søg-funktionen er kun tilgængelig, når Google er indstillet som standardsøgemaskine i Vivaldi. Den sender et ord og dets omgivende kontekst til Google Søgning og returnerer definitioner, billeder, søgeresultater og andre detaljer.
 
 Hold nede for at justere søgeordet. Træk panelet helt op og tryk på søgefeltet for at præcisere søgningen.</translation>
+<translation id="5570837353202786816">Alle vil øjeblikkeligt miste adgangen til fanestakken "<ph name="GROUP_NAME" />", og alle invitationslinks vil blive slået fra</translation>
+<translation id="5614794348925178470">Delt fanestak: <ph name="GROUP_TITLE" /></translation>
 <translation id="572328651809341494">Seneste faner</translation>
 <translation id="5833984609253377421">Del link</translation>
+<translation id="6129507335719227488">Faner i stak</translation>
 <translation id="6150320133806434356">Bogmærke gemt</translation>
 <translation id="6193448654517602979">Vælg faner</translation>
 <translation id="6221225660285238685">Flyt stak til et andet vindue</translation>
+<translation id="6277377952699614191">Fanestak</translation>
 <translation id="6336451774241870485">Ny privat fane</translation>
 <translation id="6337323516034698937">For at sende denne fane til en anden enhed skal du logge på Vivaldi Sync på begge enheder. Indtast krypteringsadgangskoden, hvis nødvendigt.</translation>
 <translation id="6341580099087024258">Spørg, hvor filer skal gemmes</translation>
 <translation id="6364438453358674297">Fjern forslag fra historik?</translation>
 <translation id="6404511346730675251">Rediger bogmærke</translation>
+<translation id="6453011654157908292">Detaljer om fanestak</translation>
 <translation id="650224091954855786">{FILE_COUNT, plural,
           =1 {Fil hentet}
           other {# filer hentet}}</translation>
@@ -135,19 +156,24 @@ Hold nede for at justere søgeordet. Træk panelet helt op og tryk på søgefelt
 <translation id="8062594758852531064">Udvidet forudindlæsning:</translation>
 <translation id="8073388330009372546">Åbn billede i ny fane</translation>
 <translation id="8127542551745560481">Rediger hjemmeside</translation>
+<translation id="8149776854955817519">Gennemse dine inaktive faner og stakke her</translation>
 <translation id="8175940240143658258">{ARCHIVED_TAB_COUNT, plural,
           =1 {(1) inaktivt element}
           other {(#) inaktive elementer}}</translation>
 <translation id="8266862848225348053">Downloadplacering</translation>
 <translation id="8348430946834215779">Brug HTTPS, når muligt, og bliv advaret før indlæsning af ikke-understøttede websites</translation>
+<translation id="8480628728881718381">Åbn i ny fane i stak</translation>
 <translation id="8543049482641423692">Tilføj fane til ny stak</translation>
 <translation id="8560602726703398413">Se din læseliste i Bogmærker</translation>
 <translation id="85991616550051997">Gå til hjemmeside</translation>
+<translation id="8680308397617585416">Du vil med det samme miste adgang til fanestakken "<ph name="GROUP_NAME" />", og den vil blive slettet fra alle dine enheder</translation>
 <translation id="8738163682604285902">Vis læsetilstand?</translation>
 <translation id="8820817407110198400">Bogmærker</translation>
 <translation id="9042893549633094279">Privatliv og sikkerhed</translation>
 <translation id="9063523880881406963">Slå anmodning om computerside fra</translation>
 <translation id="9080642952018487277">Gå i privat tilstand</translation>
+<translation id="9099398755190923267">Alle vil øjeblikkeligt miste adgangen til fanestakken "<ph name="GROUP_NAME" />", og den vil blive slettet fra alle enheder</translation>
 <translation id="930124987204876019">Slet historik, cookies, websitedata, cache…</translation>
 <translation id="961856697154696964">Slet browserdata</translation>
+<translation id="992223576089545146">Søg i dine private faner</translation>
 </translationbundle>

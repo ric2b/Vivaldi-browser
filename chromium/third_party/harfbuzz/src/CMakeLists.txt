@@ -175,7 +175,17 @@ set (HB_VERSION_MINOR ${CMAKE_MATCH_3})
 set (HB_VERSION_MICRO ${CMAKE_MATCH_4})
 
 ## Define sources and headers of the project
-set (project_sources ${PROJECT_SOURCE_DIR}/src/harfbuzz.cc) # use amalgam source
+# Keep sources in separate archive members so duplicate internal sources in
+# dependent static libraries do not result in multiple definitions.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${PROJECT_SOURCE_DIR}/src/harfbuzz.cc)
+file(STRINGS ${PROJECT_SOURCE_DIR}/src/harfbuzz.cc project_source_includes
+     REGEX "^#include \".*\\.cc\"$")
+foreach (project_source_include IN LISTS project_source_includes)
+  string(REGEX REPLACE "^#include \"(.*\\.cc)\"$" "\\1"
+         project_source ${project_source_include})
+  list(APPEND project_sources ${PROJECT_SOURCE_DIR}/src/${project_source})
+endforeach ()
 set (subset_project_sources
      ${PROJECT_SOURCE_DIR}/src/hb-number.cc
      ${PROJECT_SOURCE_DIR}/src/hb-number.hh
@@ -208,6 +218,7 @@ set (subset_project_sources
      ${PROJECT_SOURCE_DIR}/src/hb-subset.cc
      ${PROJECT_SOURCE_DIR}/src/hb-subset.hh
      ${PROJECT_SOURCE_DIR}/src/hb-repacker.hh
+     ${PROJECT_SOURCE_DIR}/src/hb-result.hh
      ${PROJECT_SOURCE_DIR}/src/graph/graph.hh
      ${PROJECT_SOURCE_DIR}/src/graph/gsubgpos-graph.hh
      ${PROJECT_SOURCE_DIR}/src/graph/gsubgpos-context.hh
@@ -219,6 +230,7 @@ set (subset_project_sources
      ${PROJECT_SOURCE_DIR}/src/graph/split-helpers.hh
      ${PROJECT_SOURCE_DIR}/src/graph/serialize.hh
      ${PROJECT_SOURCE_DIR}/src/OT/Color/COLR/colrv1-closure.hh
+     ${PROJECT_SOURCE_DIR}/src/OT/Color/COLR/colrv1-depend.hh
 )
 set (project_extra_sources)
 set (project_headers
@@ -235,6 +247,7 @@ set (project_headers
      ${PROJECT_SOURCE_DIR}/src/hb-map.h
      ${PROJECT_SOURCE_DIR}/src/hb-ot-color.h
      ${PROJECT_SOURCE_DIR}/src/hb-ot-deprecated.h
+     ${PROJECT_SOURCE_DIR}/src/hb-ot-fetch.h
      ${PROJECT_SOURCE_DIR}/src/hb-ot-font.h
      ${PROJECT_SOURCE_DIR}/src/hb-ot-layout.h
      ${PROJECT_SOURCE_DIR}/src/hb-ot-math.h
@@ -635,7 +648,7 @@ if (HB_BUILD_SUBSET)
   if (MINGW)
     target_compile_options(harfbuzz-subset PRIVATE "-Wa,-mbig-obj")
   endif()
-  
+
   if (BUILD_SHARED_LIBS)
     if (BUILD_FRAMEWORK)
       set_target_properties(harfbuzz harfbuzz-subset PROPERTIES
@@ -1252,7 +1265,7 @@ if (NOT SKIP_INSTALL_LIBRARIES AND NOT SKIP_INSTALL_ALL)
       ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
       LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
       RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-      FRAMEWORK DESTINATION ${CMAKE_INSTALL_LIBDIR} 
+      FRAMEWORK DESTINATION ${CMAKE_INSTALL_LIBDIR}
       COMPONENT runtime OPTIONAL
     )
     make_pkgconfig_pc_file("harfbuzz-gobject")

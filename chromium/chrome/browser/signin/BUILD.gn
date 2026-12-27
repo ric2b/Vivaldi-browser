@@ -47,6 +47,7 @@ source_set("signin") {
     "//components/signin/core/browser",
     "//ui/base",
     "//ui/base/interaction",
+    "//url",
   ]
 
   if (enable_dice_support) {
@@ -126,6 +127,10 @@ source_set("signin") {
       "accounts_policy_manager.h",
       "accounts_policy_manager_factory.h",
     ]
+  }
+
+  if (is_mac || is_linux) {
+    public += [ "first_run_desktop_refresh_field_trial.h" ]
   }
 
   if (enable_dice_support && is_win) {
@@ -226,10 +231,10 @@ source_set("impl") {
     "//components/browser_actuator/public:feature_list",
     "//components/contextual_tasks/public:feature_list",
     "//components/embedder_support:user_agent",
-    "//components/plus_addresses/core/common:features",
     "//components/profile_metrics",
     "//components/signin/core/browser",
     "//components/signin/public/webdata",
+    "//components/site_token_provider",
     "//components/skills:features",
     "//components/supervised_user/core/browser",
     "//components/sync_bookmarks",
@@ -290,6 +295,7 @@ source_set("impl") {
       "//components/signin/public/base",
       "//components/signin/public/identity_manager",
       "//google_apis",
+      "//net",
       "//ui/base",
     ]
     if (!is_android) {
@@ -306,6 +312,8 @@ source_set("impl") {
 
   if (is_android) {
     sources += [
+      "account_preview_data_service_android.cc",
+      "account_preview_data_service_android.h",
       "android/cross_device_signin_flow_navigation_throttle.cc",
       "android/signin_bridge.cc",
       "android/signin_bridge_factory.cc",
@@ -340,7 +348,10 @@ source_set("impl") {
     deps += [
       ":signin_promo",
       "//chrome/browser/feature_engagement",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:chrome_pages",
+      "//chrome/browser/ui:scoped_tabbed_browser_displayer",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/navigator",
       "//device/bluetooth",
@@ -386,6 +397,10 @@ source_set("impl") {
       "//chrome/browser/ui/startup",
       "//chrome/browser/ui/webui:profile_helper",
     ]
+  }
+
+  if (is_mac || is_linux) {
+    sources += [ "first_run_desktop_refresh_field_trial.cc" ]
   }
 
   if (enable_dice_support && is_win) {
@@ -455,6 +470,32 @@ source_set("google_accounts_private_api") {
     "//mojo/public/cpp/bindings",
   ]
   deps = [ "//google_apis" ]
+}
+
+# SigninBrowserTestBase derives from InProcessBrowserTest, which is not
+# built on Android.
+if (!is_android) {
+  source_set("signin_browser_test_base") {
+    testonly = true
+
+    sources = [ "signin_browser_test_base.h" ]
+
+    public_deps = [
+      ":identity_test_support",
+      ":signin",
+      ":test_support",
+      "//base",
+      "//chrome/browser:browser_process",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_test_util",
+      "//chrome/browser/ui",
+      "//chrome/test:test_support_ui",
+      "//components/signin/public/identity_manager",
+      "//components/signin/public/identity_manager:test_support",
+      "//components/trusted_vault",
+      "//services/network:test_support",
+    ]
+  }
 }
 
 source_set("test_support") {
@@ -567,6 +608,8 @@ source_set("unit_tests") {
     "//chrome/common:constants",
     "//chrome/test:test_support",
     "//chrome/test:test_support_unit",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_browser_process",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
     "//components/signin/public/identity_manager:test_support",
@@ -634,6 +677,7 @@ source_set("unit_tests") {
   if (enable_dice_support) {
     sources += [
       "cross_device_signin_promo_manager_unittest.cc",
+      "dice_intercepted_session_startup_helper_unittest.cc",
       "dice_response_handler_factory_unittest.cc",
       "dice_response_handler_unittest.cc",
       "dice_signed_in_profile_creator_unittest.cc",
@@ -652,6 +696,7 @@ source_set("unit_tests") {
       "//chrome/browser/ui/webui/signin:signin_ui_error",
       "//chrome/test:test_support",
       "//components/metrics",
+      "//components/signin/core/browser:test_support",
       "//components/signin/public/base",
       "//components/signin/public/identity_manager",
       "//components/signin/public/identity_manager:test_support",
@@ -728,9 +773,12 @@ if (!is_android) {
     deps = [
       ":signin",
       ":test_support",
+      "//chrome/browser/signin:signin_browser_test_base",
       "//chrome/browser/ui",
       "//chrome/test:test_support",
       "//chrome/test:test_support_ui",
+      "//chrome/test/base:profile_lifecycle_test_utils",
+      "//chrome/test/base:testing_browser_process",
       "//components/signin/public/identity_manager",
       "//components/signin/public/identity_manager:test_support",
       "//content/test:test_support",
@@ -769,6 +817,7 @@ if (!is_android) {
         "//chrome/browser/ui:ui_features",
         "//chrome/browser/ui/hats:test_support",
         "//chrome/browser/ui/signin",
+        "//chrome/browser/ui/views/profiles:dice_web_signin_interception_bubble_view",
         "//chrome/browser/ui/webui/settings",
         "//chrome/browser/ui/webui/signin",
         "//chrome/browser/ui/webui/signin:login_ui_service",
@@ -777,8 +826,10 @@ if (!is_android) {
         "//chrome/browser/web_applications:web_applications_test_support",
         "//chrome/test:test_support",
         "//chrome/test:test_support_ui",
+        "//chrome/test/base:chrome_test_scoped_utils",
         "//chrome/test/user_education",
         "//components/embedder_support:user_agent",
+        "//components/signin/core/browser:test_support",
         "//components/signin/public/base",
         "//components/signin/public/identity_manager",
         "//components/signin/public/identity_manager:test_support",
@@ -862,7 +913,7 @@ if (!is_android && !is_chromeos_device) {
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
     sources = []
-    deps = []
+    deps = [ "//chrome/browser/signin:signin_browser_test_base" ]
 
     if (enable_dice_support) {
       sources += [ "history_sync_optin_screen_interactive_uitest.cc" ]
@@ -888,6 +939,7 @@ if (!is_android && !is_chromeos_device) {
         ":signin",
         "//chrome/browser/ash/system_web_apps",
         "//chrome/browser/ui",
+        "//chrome/browser/ui:browser_window_header",
         "//chrome/browser/ui/ash/account_manager:test_support",
         "//chrome/browser/ui/ash/system_web_apps",
         "//chrome/browser/ui/tabs:tab_strip",

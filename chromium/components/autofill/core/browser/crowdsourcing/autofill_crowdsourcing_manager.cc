@@ -333,10 +333,7 @@ net::NetworkTrafficAnnotationTag GetNetworkTrafficAnnotation(
 size_t CountActiveFieldsInForms(const std::vector<FormData>& forms) {
   size_t active_field_count = 0;
   for (const FormData& form : forms) {
-    active_field_count +=
-        std::ranges::count_if(form.fields(), [](const FormFieldData& field) {
-          return !IsCheckable(field.check_status());
-        });
+    active_field_count += form.fields().size();
   }
   return active_field_count;
 }
@@ -353,8 +350,11 @@ LogBuffer& operator<<(LogBuffer& out, const AutofillPageQueryRequest& query) {
   out << Tr{} << "client_version:" << query.client_version();
   for (const auto& form : query.forms()) {
     LogBuffer form_buffer(LogBuffer::IsActive(true));
+    bool is_first = true;
     for (const auto& field : form.fields()) {
-      form_buffer << "Signature: " << field.signature();
+      form_buffer << (is_first ? "" : ", ")
+                  << "Signature: " << field.signature();
+      is_first = false;
     }
     out << Tr{} << ("Form " + base::NumberToString(form.signature()))
         << std::move(form_buffer);
@@ -772,8 +772,6 @@ bool AutofillCrowdsourcingManager::StartQueryRequest(
   if (!payload) {
     return false;
   }
-
-  AutofillMetrics::LogServerQueryMetric(AutofillMetrics::QUERY_SENT);
 
   std::string query_data;
   if (CheckCacheForQueryRequest(queried_form_signatures, &query_data)) {

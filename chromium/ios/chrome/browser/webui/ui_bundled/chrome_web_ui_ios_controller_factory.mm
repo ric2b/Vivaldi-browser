@@ -51,7 +51,9 @@
 #import "ios/chrome/browser/webui/ui_bundled/optimization_guide_internals/optimization_guide_internals_ui.h"
 #import "ios/chrome/browser/webui/ui_bundled/policy/policy_ui.h"
 #import "ios/chrome/browser/webui/ui_bundled/prefs_internals_ui.h"
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 #import "ios/chrome/browser/webui/ui_bundled/private_ai_internals/private_ai_internals_ui.h"
+#endif // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 #import "ios/chrome/browser/webui/ui_bundled/profile_internals/profile_internals_ui.h"
 #import "ios/chrome/browser/webui/ui_bundled/regional_capabilities_internals/regional_capabilities_internals_ui.h"
 #import "ios/chrome/browser/webui/ui_bundled/signin_internals_ui_ios.h"
@@ -222,6 +224,7 @@ WebUIIOSFactoryFunction GetWebUIIOSFactoryFunction(const GURL& url) {
   if (url_host == kChromeUIVersionHost) {
     return &NewWebUIIOS<VersionUI>;
   }
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (url_host == private_ai_internals::kChromeUIPrivateAiInternalsHost) {
     return InternalDebugPagesEnabled()
                ? &NewWebUIIOS<PrivateAiInternalsUI>
@@ -233,6 +236,7 @@ WebUIIOSFactoryFunction GetWebUIIOSFactoryFunction(const GURL& url) {
                ? &NewWebUIIOS<OptimizationGuideInternalsUI>
                : &NewWebUIIOS<InternalDebugPagesDisabledUI>;
   }
+#endif // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (url_host ==
       regional_capabilities::kChromeUIRegionalCapabilitiesInternalsHost) {
     return InternalDebugPagesEnabled()
@@ -240,6 +244,7 @@ WebUIIOSFactoryFunction GetWebUIIOSFactoryFunction(const GURL& url) {
                : &NewWebUIIOS<InternalDebugPagesDisabledUI>;
   }
   // keep-sorted end
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 #if BUILDFLAG(BUILD_WITH_INTERNAL_OPTIMIZATION_GUIDE)
   if (url_host == kChromeUIOnDeviceLlmInternalsHost) {
     return &NewWebUIIOS<OnDeviceLlmInternalsUI>;
@@ -254,6 +259,7 @@ WebUIIOSFactoryFunction GetWebUIIOSFactoryFunction(const GURL& url) {
                ? &NewWebUIIOS<ActorInternalsUI>
                : &NewWebUIIOS<InternalDebugPagesDisabledUI>;
   }
+  #endif // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   return nullptr;
 }

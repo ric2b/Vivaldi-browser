@@ -137,7 +137,7 @@ class PageNode : public TypedNode<PageNode> {
   virtual bool HasPictureInPicture() const = 0;
 
   // Returns true if this page is opted-out from freezing via origin trial, i.e.
-  // if any of its current frames sets the origin trial.
+  // if any of its active frames sets the origin trial.
   virtual bool HasFreezingOriginTrialOptOut() const = 0;
 
   // Returns true if this page is off the record, false otherwise.
@@ -185,13 +185,25 @@ class PageNode : public TypedNode<PageNode> {
   // since the last navigation commit.
   virtual base::TimeDelta GetTimeSinceLastNavigation() const = 0;
 
-  // Returns the current main frame node (if there is one), otherwise returns
-  // any of the potentially multiple main frames that currently exist. If there
-  // are no main frames at the moment, returns nullptr.
-  virtual const FrameNode* GetMainFrameNode() const = 0;
+  // Returns the primary main frame node (if there is one), otherwise returns
+  // nullptr. The primary main frame is the outermost main frame of the active
+  // frame tree (i.e. not prerendering, not in the BackForwardCache, and not
+  // an inner/embedded frame tree like a fenced frame).
+  //
+  // Note: If multiple active outermost main frames exist (which can happen
+  // transiently during frame swaps), an arbitrary one is returned.
+  virtual const FrameNode* GetPrimaryMainFrameNode() const = 0;
 
-  // Returns all of the main frame nodes, both current and otherwise. If there
-  // are no main frames at the moment, returns the empty set.
+  // Returns all of the main frame nodes associated with this page, both active
+  // and otherwise. If there are no main frames at the moment, returns the empty
+  // set.
+  //
+  // Note that this includes the main frame of the primary frame tree, but also
+  // main frames of non-primary frame trees (such as prerendered pages or pages
+  // in the BackForwardCache) and inner/embedded frame trees (such as fenced
+  // frames). Because of this, it is not guaranteed that all returned nodes
+  // are "primary" or "outermost". Most callers should prefer
+  // GetPrimaryMainFrameNode().
   virtual NodeSetView<const FrameNode*> GetMainFrameNodes() const = 0;
 
   // Returns the URL the main frame last committed a navigation to, or the
@@ -348,7 +360,8 @@ class PageNodeObserver : public base::CheckedObserver {
       std::optional<blink::mojom::PermissionStatus> previous_status) {}
 
   // Invoked when the MainFrameUrl property changes.
-  virtual void OnMainFrameUrlChanged(const PageNode* page_node) {}
+  virtual void OnMainFrameUrlChanged(const PageNode* page_node,
+                                     const GURL& previous_url) {}
 
   // This is fired when a non-same document navigation commits in the main
   // frame. It indicates that the the |NavigationId| property and possibly the

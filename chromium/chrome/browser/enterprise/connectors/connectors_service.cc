@@ -90,6 +90,9 @@ std::string GetDeviceClientId(Profile* profile) {
 
 std::string MaybeGetProfileEmail(Profile* profile) {
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+  if (profile && profile->IsEnterpriseIsolatedModeProfile()) {
+    profile = profile->GetOriginalProfile();
+  }
   auto* identity_manager = IdentityManagerFactory::GetForProfile(profile);
   if (!identity_manager) {
     return std::string();
@@ -340,7 +343,8 @@ bool ConnectorsService::ConnectorsEnabled() const {
   }
 #endif
 
-  return !profile->IsOffTheRecord() || profile->IsGuestSession();
+  return !profile->IsOffTheRecord() || profile->IsGuestSession() ||
+         profile->IsEnterpriseIsolatedModeProfile();
 }
 
 PrefService* ConnectorsService::GetPrefs() {
@@ -443,11 +447,14 @@ ConnectorsServiceFactory::BuildServiceInstanceForBrowserContext(
 
 content::BrowserContext* ConnectorsServiceFactory::GetBrowserContextToUse(
     content::BrowserContext* context) const {
+  Profile* profile = Profile::FromBrowserContext(context);
+  if (!profile) {
+    return nullptr;
+  }
+
 #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
-  // Do not construct the connectors service if the extensions are disabled for
-  // the given context.
-  if (extensions::ChromeContentBrowserClientExtensionsPart::
-          AreExtensionsDisabledForProfile(context)) {
+  // Do not construct the connectors service for the system profile.
+  if (profile->IsSystemProfile()) {
     return nullptr;
   }
 #endif
@@ -456,9 +463,9 @@ content::BrowserContext* ConnectorsServiceFactory::GetBrowserContextToUse(
   // profiles, besides incognito.
   // However, the primary/main profile might not exist in tests - then the
   // provided |context| is still used.
-  if (context && !context->IsOffTheRecord() &&
-      !Profile::FromBrowserContext(context)->AsTestingProfile() &&
-      !context->ShutdownStarted()) {
+  if (!profile->IsOffTheRecord() &&
+      !profile->AsTestingProfile() &&
+      !profile->ShutdownStarted()) {
 #if BUILDFLAG(IS_CHROMEOS)
     auto* user_manager = user_manager::UserManager::Get();
     if (auto* primary_user = user_manager->GetPrimaryUser()) {
@@ -470,7 +477,7 @@ content::BrowserContext* ConnectorsServiceFactory::GetBrowserContextToUse(
     }
 #endif
   }
-  return context;
+  return profile;
 }
 
 }  // namespace enterprise_connectors

@@ -48,17 +48,20 @@ std::optional<std::vector<std::vector<uint8_t>>> DecryptTrustedVaultWrappedKeys(
 ICloudKeychainRecoveryFactor::ICloudKeychainRecoveryFactor(
     const std::string& icloud_keychain_access_group_prefix,
     SecurityDomainId security_domain_id,
-    StandaloneTrustedVaultStorage* storage,
+    RecoveryFactorRegistrationStorage* registration_storage,
+    KeyStorage* key_storage,
     TrustedVaultThrottlingConnection* connection,
     CoreAccountInfo primary_account)
     : icloud_keychain_access_group_(
           base::StrCat({icloud_keychain_access_group_prefix,
                         kICloudKeychainRecoveryKeyAccessGroupSuffix})),
       security_domain_id_(security_domain_id),
-      storage_(storage),
+      registration_storage_(registration_storage),
+      key_storage_(key_storage),
       connection_(connection),
       primary_account_(primary_account) {
-  CHECK(storage_);
+  CHECK(registration_storage_);
+  CHECK(key_storage_);
   CHECK(connection_);
 }
 ICloudKeychainRecoveryFactor::~ICloudKeychainRecoveryFactor() = default;
@@ -68,10 +71,14 @@ LocalRecoveryFactorType ICloudKeychainRecoveryFactor::GetRecoveryFactorType()
   return LocalRecoveryFactorType::kICloudKeychain;
 }
 
-void ICloudKeychainRecoveryFactor::AttemptRecovery(AttemptRecoveryCallback cb) {
-  auto* per_user_vault = GetPrimaryAccountVault();
-
-  if (StandaloneTrustedVaultStorage::HasNonConstantKey(*per_user_vault)) {
+void ICloudKeychainRecoveryFactor::AttemptRecovery(
+    SecurityDomainId security_domain_id,
+    AttemptRecoveryCallback cb) {
+  // TODO(crbug.com/542895033): Support multiple security domains in a follow-up
+  // CL.
+  CHECK_EQ(security_domain_id, security_domain_id_);
+  if (key_storage_->HasNonConstantKey(primary_account_.gaia,
+                                      security_domain_id_)) {
     // iCloud Keychain is only used to recover keys if there were no
     // non-constant keys available previously.
     FulfillRecoveryWithFailure(
@@ -85,7 +92,7 @@ void ICloudKeychainRecoveryFactor::AttemptRecovery(AttemptRecoveryCallback cb) {
   ICloudRecoveryKey::Retrieve(
       base::BindOnce(
           &ICloudKeychainRecoveryFactor::OnICloudKeysRetrievedForRecovery,
-          weak_ptr_factory_.GetWeakPtr(), std::move(cb)),
+          recovery_weak_ptr_factory_.GetWeakPtr(), std::move(cb)),
       security_domain_id_, icloud_keychain_access_group_);
 }
 
@@ -93,14 +100,15 @@ void ICloudKeychainRecoveryFactor::OnICloudKeysRetrievedForRecovery(
     AttemptRecoveryCallback cb,
     std::vector<std::unique_ptr<ICloudRecoveryKey>> local_icloud_keys) {
   if (local_icloud_keys.empty()) {
-    MarkAsNotRegistered();
+    MarkAsNotRegistered(security_domain_id_);
     FulfillRecoveryWithFailure(
         TrustedVaultDownloadKeysStatusForUMA::kDeviceNotRegistered,
         std::move(cb));
     return;
   }
 
-  if (connection_->AreRequestsThrottled(primary_account_)) {
+  if (connection_->AreRequestsThrottled(primary_account_,
+                                        security_domain_id_)) {
     // Keys download attempt is not possible.
     FulfillRecoveryWithFailure(
         TrustedVaultDownloadKeysStatusForUMA::kThrottledClientSide,
@@ -110,7 +118,7 @@ void ICloudKeychainRecoveryFactor::OnICloudKeysRetrievedForRecovery(
 
   ongoing_download_registration_state_request_for_recovery_ =
       connection_->DownloadAuthenticationFactorsRegistrationState(
-          primary_account_,
+          primary_account_, security_domain_id_,
           {trusted_vault_pb::SecurityDomainMember::MEMBER_TYPE_ICLOUD_KEYCHAIN},
           base::BindOnce(&ICloudKeychainRecoveryFactor::
                              OnRecoveryFactorStateDownloadedForRecovery,
@@ -133,7 +141,8 @@ void ICloudKeychainRecoveryFactor::OnRecoveryFactorStateDownloadedForRecovery(
 
   if (result.state ==
       DownloadAuthenticationFactorsRegistrationStateResult::State::kError) {
-    connection_->RecordFailedRequestForThrottling(primary_account_);
+    connection_->RecordFailedRequestForThrottling(primary_account_,
+                                                  security_domain_id_);
     FulfillRecoveryWithFailure(
         TrustedVaultDownloadKeysStatusForUMA::kNetworkError, std::move(cb));
     return;
@@ -175,8 +184,8 @@ void ICloudKeychainRecoveryFactor::OnRecoveryFactorStateDownloadedForRecovery(
                                    &MemberKeys::version)
               ->version;
       MarkAsRegistered();
-      std::move(cb).Run(RecoveryStatus::kSuccess, *new_vault_keys,
-                        last_vault_key_version);
+      std::move(cb).Run(security_domain_id_, RecoveryStatus::kSuccess,
+                        *new_vault_keys, last_vault_key_version);
       return;
     }
   }
@@ -185,7 +194,7 @@ void ICloudKeychainRecoveryFactor::OnRecoveryFactorStateDownloadedForRecovery(
   // fail with the last status. This makes sure to record that status only once
   // per recovery attempt rather than once per vault member, which could skew
   // the metrics.
-  MarkAsNotRegistered();
+  MarkAsNotRegistered(security_domain_id_);
   FulfillRecoveryWithFailure(last_status, std::move(cb));
 }
 
@@ -196,65 +205,102 @@ void ICloudKeychainRecoveryFactor::FulfillRecoveryWithFailure(
                                        security_domain_id_, status_for_uma);
 
   base::BindPostTaskToCurrentDefault(
-      base::BindOnce(std::move(cb), RecoveryStatus::kFailure,
+      base::BindOnce(std::move(cb), security_domain_id_,
+                     RecoveryStatus::kFailure,
                      /*new_vault_keys=*/std::vector<std::vector<uint8_t>>(),
                      /*last_vault_key_version=*/0))
       .Run();
 }
 
-bool ICloudKeychainRecoveryFactor::IsRegistered() {
-  auto* per_user_vault = GetPrimaryAccountVault();
-  return per_user_vault->icloud_keychain_registration_info().registered();
+bool ICloudKeychainRecoveryFactor::IsRegistered(
+    SecurityDomainId security_domain_id) {
+  // TODO(crbug.com/542895033): Support multiple security domains in a follow-up
+  // CL.
+  CHECK_EQ(security_domain_id, security_domain_id_);
+  return registration_storage_->IsRecoveryFactorRegistered(
+      primary_account_.gaia, security_domain_id_,
+      LocalRecoveryFactorType::kICloudKeychain);
 }
 
-void ICloudKeychainRecoveryFactor::MarkAsNotRegistered() {
-  auto* per_user_vault = GetPrimaryAccountVault();
-  per_user_vault->mutable_icloud_keychain_registration_info()->set_registered(
-      false);
-  storage_->WriteDataToDisk();
+void ICloudKeychainRecoveryFactor::MarkAsNotRegistered(
+    SecurityDomainId security_domain_id) {
+  // TODO(crbug.com/542895033): Support multiple security domains in a follow-up
+  // CL.
+  CHECK_EQ(security_domain_id, security_domain_id_);
+  registration_storage_->SetRecoveryFactorRegistered(
+      primary_account_.gaia, security_domain_id_,
+      LocalRecoveryFactorType::kICloudKeychain, false);
 }
 
 void ICloudKeychainRecoveryFactor::MarkAsRegistered() {
-  auto* per_user_vault = GetPrimaryAccountVault();
-  per_user_vault->mutable_icloud_keychain_registration_info()->set_registered(
-      true);
-  storage_->WriteDataToDisk();
+  registration_storage_->SetRecoveryFactorRegistered(
+      primary_account_.gaia, security_domain_id_,
+      LocalRecoveryFactorType::kICloudKeychain, true);
 }
 
 TrustedVaultRecoveryFactorRegistrationStateForUMA
-ICloudKeychainRecoveryFactor::MaybeRegister(RegisterCallback cb) {
-  auto* per_user_vault = GetPrimaryAccountVault();
-
-  if (per_user_vault->icloud_keychain_registration_info().registered()) {
+ICloudKeychainRecoveryFactor::MaybeRegister(SecurityDomainId security_domain_id,
+                                            RegisterCallback cb) {
+  // TODO(crbug.com/542895033): Support multiple security domains in a follow-up
+  // CL.
+  CHECK_EQ(security_domain_id, security_domain_id_);
+  if (IsRegistered(security_domain_id)) {
+    FulfillRegistrationWithFailure(
+        TrustedVaultRegistrationStatus::kRegistrationNotAttempted,
+        std::move(cb));
     return TrustedVaultRecoveryFactorRegistrationStateForUMA::
         kAlreadyRegisteredV1;
   }
 
-  if (per_user_vault->last_registration_returned_local_data_obsolete()) {
+  if (registration_storage_->GetLastRegistrationReturnedLocalDataObsolete(
+          primary_account_.gaia, security_domain_id_)) {
     // Client already knows that existing vault keys (or their absence) isn't
     // sufficient for registration. Fresh keys should be obtained first.
+    FulfillRegistrationWithFailure(
+        TrustedVaultRegistrationStatus::kRegistrationNotAttempted,
+        std::move(cb));
     return TrustedVaultRecoveryFactorRegistrationStateForUMA::
         kLocalKeysAreStale;
   }
 
-  if (connection_->AreRequestsThrottled(primary_account_)) {
+  if (connection_->AreRequestsThrottled(primary_account_,
+                                        security_domain_id_)) {
+    FulfillRegistrationWithFailure(
+        TrustedVaultRegistrationStatus::kRegistrationNotAttempted,
+        std::move(cb));
     return TrustedVaultRecoveryFactorRegistrationStateForUMA::
         kThrottledClientSide;
   }
 
-  if (!StandaloneTrustedVaultStorage::HasNonConstantKey(*per_user_vault)) {
+  if (!key_storage_->HasNonConstantKey(primary_account_.gaia,
+                                       security_domain_id_)) {
     // Registration without non-constant keys isn't supported for iCloud
     // Keychain.
+    FulfillRegistrationWithFailure(
+        TrustedVaultRegistrationStatus::kRegistrationNotAttempted,
+        std::move(cb));
     return TrustedVaultRecoveryFactorRegistrationStateForUMA::
         kRegistrationWithConstantKeyNotSupported;
   }
+
+  if (ongoing_registration_callback_) {
+    // Cancel ongoing requests before starting a new one.
+    ongoing_download_registration_state_request_for_registration_ = nullptr;
+    ongoing_registration_request_ = nullptr;
+    registration_weak_ptr_factory_.InvalidateWeakPtrs();
+    FulfillRegistrationWithFailure(
+        TrustedVaultRegistrationStatus::kRegistrationCancelled,
+        std::move(ongoing_registration_callback_));
+  }
+
+  ongoing_registration_callback_ = std::move(cb);
 
   // ICloudRecoveryKey::Retrieve() can't be cancelled, so we use a weak pointer
   // for the callback.
   ICloudRecoveryKey::Retrieve(
       base::BindOnce(
           &ICloudKeychainRecoveryFactor::OnICloudKeysRetrievedForRegistration,
-          weak_ptr_factory_.GetWeakPtr(), std::move(cb)),
+          registration_weak_ptr_factory_.GetWeakPtr()),
       security_domain_id_, icloud_keychain_access_group_);
 
   // We don't know yet whether there's an existing key pair in iCloud Keychain.
@@ -267,7 +313,6 @@ ICloudKeychainRecoveryFactor::MaybeRegister(RegisterCallback cb) {
 }
 
 void ICloudKeychainRecoveryFactor::OnICloudKeysRetrievedForRegistration(
-    RegisterCallback cb,
     std::vector<std::unique_ptr<ICloudRecoveryKey>> local_icloud_keys) {
   if (local_icloud_keys.empty()) {
     // No local iCloud Keychain key. We need to create a new one and register
@@ -275,27 +320,25 @@ void ICloudKeychainRecoveryFactor::OnICloudKeysRetrievedForRegistration(
     ICloudRecoveryKey::Create(
         base::BindOnce(
             &ICloudKeychainRecoveryFactor::OnICloudKeyCreatedForRegistration,
-            weak_ptr_factory_.GetWeakPtr(), std::move(cb)),
+            registration_weak_ptr_factory_.GetWeakPtr()),
         security_domain_id_, icloud_keychain_access_group_);
     return;
   }
 
   ongoing_download_registration_state_request_for_registration_ =
       connection_->DownloadAuthenticationFactorsRegistrationState(
-          primary_account_,
+          primary_account_, security_domain_id_,
           {trusted_vault_pb::SecurityDomainMember::MEMBER_TYPE_ICLOUD_KEYCHAIN},
           base::BindOnce(&ICloudKeychainRecoveryFactor::
                              OnRecoveryFactorStateDownloadedForRegistration,
                          // `this` outlives `ongoing_request_for_registration_`.
-                         base::Unretained(this), std::move(cb),
-                         std::move(local_icloud_keys)),
+                         base::Unretained(this), std::move(local_icloud_keys)),
           base::NullCallback());
   CHECK(ongoing_download_registration_state_request_for_registration_);
 }
 
 void ICloudKeychainRecoveryFactor::
     OnRecoveryFactorStateDownloadedForRegistration(
-        RegisterCallback cb,
         std::vector<std::unique_ptr<ICloudRecoveryKey>> local_icloud_keys,
         DownloadAuthenticationFactorsRegistrationStateResult result) {
   // This method should be called only as a result of
@@ -307,9 +350,11 @@ void ICloudKeychainRecoveryFactor::
 
   if (result.state ==
       DownloadAuthenticationFactorsRegistrationStateResult::State::kError) {
-    connection_->RecordFailedRequestForThrottling(primary_account_);
+    connection_->RecordFailedRequestForThrottling(primary_account_,
+                                                  security_domain_id_);
     FulfillRegistrationWithFailure(
-        TrustedVaultRegistrationStatus::kNetworkError, std::move(cb));
+        TrustedVaultRegistrationStatus::kNetworkError,
+        std::move(ongoing_registration_callback_));
     return;
   }
 
@@ -326,7 +371,8 @@ void ICloudKeychainRecoveryFactor::
                                    &MemberKeys::version)
               ->version;
       base::BindPostTaskToCurrentDefault(
-          base::BindOnce(std::move(cb),
+          base::BindOnce(std::move(ongoing_registration_callback_),
+                         security_domain_id_,
                          TrustedVaultRegistrationStatus::kAlreadyRegistered,
                          last_vault_key_version, /*had_local_keys=*/true))
           .Run();
@@ -339,34 +385,33 @@ void ICloudKeychainRecoveryFactor::
   ICloudRecoveryKey::Create(
       base::BindOnce(
           &ICloudKeychainRecoveryFactor::OnICloudKeyCreatedForRegistration,
-          weak_ptr_factory_.GetWeakPtr(), std::move(cb)),
+          registration_weak_ptr_factory_.GetWeakPtr()),
       security_domain_id_, icloud_keychain_access_group_);
 }
 
 void ICloudKeychainRecoveryFactor::OnICloudKeyCreatedForRegistration(
-    RegisterCallback cb,
     std::unique_ptr<ICloudRecoveryKey> local_icloud_key) {
   if (!local_icloud_key) {
     FulfillRegistrationWithFailure(TrustedVaultRegistrationStatus::kOtherError,
-                                   std::move(cb));
+                                   std::move(ongoing_registration_callback_));
     return;
   }
 
-  auto* per_user_vault = GetPrimaryAccountVault();
+  std::vector<std::vector<uint8_t>> vault_keys =
+      key_storage_->GetVaultKeys(primary_account_.gaia, security_domain_id_);
+  int last_vault_key_version = key_storage_->GetLastKeyVersion(
+      primary_account_.gaia, security_domain_id_);
 
   ongoing_registration_request_ = connection_->RegisterAuthenticationFactor(
-      primary_account_,
-      GetTrustedVaultKeysWithVersions(
-          StandaloneTrustedVaultStorage::GetAllVaultKeys(*per_user_vault),
-          per_user_vault->last_vault_key_version()),
+      primary_account_, security_domain_id_,
+      GetTrustedVaultKeysWithVersions(vault_keys, last_vault_key_version),
       local_icloud_key->key()->public_key(), ICloudKeychain(),
       base::BindOnce(&ICloudKeychainRecoveryFactor::OnRegistered,
-                     base::Unretained(this), std::move(cb)));
+                     base::Unretained(this)));
   CHECK(ongoing_registration_request_);
 }
 
 void ICloudKeychainRecoveryFactor::OnRegistered(
-    RegisterCallback cb,
     TrustedVaultRegistrationStatus status,
     int key_version) {
   // This method should be called only as a result of
@@ -375,21 +420,24 @@ void ICloudKeychainRecoveryFactor::OnRegistered(
   // needed anymore.
   CHECK(ongoing_registration_request_);
   ongoing_registration_request_ = nullptr;
+  CHECK(ongoing_registration_callback_);
+  RegisterCallback cb = std::move(ongoing_registration_callback_);
 
-  auto* per_user_vault = GetPrimaryAccountVault();
   switch (status) {
+    case TrustedVaultRegistrationStatus::kRegistrationNotAttempted:
+    case TrustedVaultRegistrationStatus::kRegistrationCancelled:
+      NOTREACHED();
     case TrustedVaultRegistrationStatus::kSuccess:
     case TrustedVaultRegistrationStatus::kAlreadyRegistered:
       // kAlreadyRegistered handled as success, because it only means that
       // client doesn't fully handled successful device registration before.
-      per_user_vault->mutable_icloud_keychain_registration_info()
-          ->set_registered(true);
-      per_user_vault->clear_last_registration_returned_local_data_obsolete();
-      storage_->WriteDataToDisk();
+      MarkAsRegistered();
+      registration_storage_->SetLastRegistrationReturnedLocalDataObsolete(
+          primary_account_.gaia, security_domain_id_, false);
       break;
     case TrustedVaultRegistrationStatus::kLocalDataObsolete:
-      per_user_vault->set_last_registration_returned_local_data_obsolete(true);
-      storage_->WriteDataToDisk();
+      registration_storage_->SetLastRegistrationReturnedLocalDataObsolete(
+          primary_account_.gaia, security_domain_id_, true);
       break;
     case TrustedVaultRegistrationStatus::kTransientAccessTokenFetchError:
     case TrustedVaultRegistrationStatus::kPersistentAccessTokenFetchError:
@@ -400,7 +448,7 @@ void ICloudKeychainRecoveryFactor::OnRegistered(
       break;
   }
 
-  std::move(cb).Run(status,
+  std::move(cb).Run(security_domain_id_, status,
                     /*key_version=*/key_version,
                     /*had_local_keys=*/true);
 }
@@ -408,19 +456,11 @@ void ICloudKeychainRecoveryFactor::OnRegistered(
 void ICloudKeychainRecoveryFactor::FulfillRegistrationWithFailure(
     TrustedVaultRegistrationStatus status,
     RegisterCallback cb) {
-  std::move(cb).Run(status,
-                    /*key_version=*/0,
-                    /*had_local_keys=*/true);
-}
-
-trusted_vault_pb::LocalTrustedVaultPerUser*
-ICloudKeychainRecoveryFactor::GetPrimaryAccountVault() {
-  auto* per_user_vault = storage_->FindUserVault(primary_account_.gaia);
-  // ICloudKeychainRecoveryFactor is only constructed by
-  // StandaloneTrustedVaultBackend when a primary account is set, and it also
-  // ensures that there is a user vault in storage at the same time.
-  CHECK(per_user_vault);
-  return per_user_vault;
+  base::BindPostTaskToCurrentDefault(base::BindOnce(std::move(cb),
+                                                    security_domain_id_, status,
+                                                    /*key_version=*/0,
+                                                    /*had_local_keys=*/true))
+      .Run();
 }
 
 }  // namespace trusted_vault

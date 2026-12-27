@@ -22,6 +22,51 @@ chromium-metrics-reviews@google.com.
 
 <histograms>
 
+<variants name="HardFaultCheckpoint">
+  <variant name="MessageLoopStart"
+      summary="from startup to the start of the main thread's message loop,
+               not including first runs of the browser"/>
+  <variant name="WindowFirstPaint"
+      summary="when the first browser window finishes painting, including
+               launches where ShouldLogStartupHistogram() is false"/>
+</variants>
+
+<!-- LINT.IfChange(IOSColdStartType) -->
+
+<variants name="IOSColdStartType">
+  <variant name="" summary="all cold start types"/>
+  <variant name=".AfterChromeUpgrade"
+      summary="cold start after a Chrome upgrade"/>
+  <variant name=".AfterDeviceRestore"
+      summary="cold start after a device restore"/>
+  <variant name=".AfterDeviceRestoreAndChromeUpgrade"
+      summary="cold start after a device restore and Chrome upgrade"/>
+  <variant name=".FirstRun" summary="cold start with first run experience"/>
+  <variant name=".Regular" summary="regular cold start"/>
+  <variant name=".UnknownDeviceRestore"
+      summary="cold start with unknown device restore"/>
+  <variant name=".UnknownDeviceRestoreAndChromeUpgrade"
+      summary="cold start with unknown device restore and Chrome upgrade"/>
+</variants>
+
+<!-- LINT.ThenChange(//ios/chrome/app/application_delegate/metrics_mediator.mm:ColdStartType) -->
+
+<!-- IOSStartupTemperature captures whether the application process was launched
+     via iOS ActivePrewarm. This is distinct from the notion of
+     StartupTemperature on other OSes, which is based on OS memory hard fault
+     levels -->
+
+<!-- LINT.IfChange(IOSStartupTemperature) -->
+
+<variants name="IOSStartupTemperature">
+  <variant name=".ActivePrewarm"
+      summary="app was pre-warmed: process initialized then suspended before
+               entering main()."/>
+  <variant name=".NotPrewarmed" summary="app was not pre-warmed"/>
+</variants>
+
+<!-- LINT.ThenChange(//ios/chrome/app/application_delegate/metrics_mediator.mm:IOSStartupTemperature) -->
+
 <variants name="StartActivityType">
   <variant name="Tabbed"
       summary="Chrome starts up with intent to ChromeTabbedActivity"/>
@@ -52,12 +97,23 @@ chromium-metrics-reviews@google.com.
   <variant name="" summary="All startups"/>
   <variant name=".ColdStartup"
       summary="Startup was cold (mostly hard faults)."/>
+  <variant name=".LukewarmStartup"
+      summary="Startup was lukewarm (hard-fault count between the warm and
+               cold thresholds)."/>
   <variant name=".WarmStartup"
       summary="Startup was warm (almost no hard faults)."/>
 </variants>
 
 <variants name="StartupType">
   <variant name="NewTabPage" summary="Chrome starts into the New Tab Page."/>
+</variants>
+
+<variants name="StartupWebExtensionState">
+  <variant name="" summary="all startups"/>
+  <variant name=".WithoutWebExtensions"
+      summary="when no web extensions were loaded at startup"/>
+  <variant name=".WithWebExtensions"
+      summary="when web extensions were loaded at startup"/>
 </variants>
 
 <histogram name="Startup.AfterStartupTaskCount" units="units"
@@ -70,7 +126,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.AfterStartupTaskDelayedUntilTime" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>michaeln@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
   <summary>
@@ -80,7 +136,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.BrowserProcessCreationReason"
-    enum="ProcessCreationReason" expires_after="2027-01-03">
+    enum="ProcessCreationReason" expires_after="2027-03-07">
   <owner>mthiesse@chromium.org</owner>
   <owner>pasko@chromium.org</owner>
   <summary>
@@ -96,7 +152,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Startup.Android.Cold.ExperimentalProcessStart.TimeToFirstContentfulPaint.{StartActivityType}"
-    units="ms" expires_after="2026-12-16">
+    units="ms" expires_after="2027-02-14">
   <owner>nafisabedin@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -115,7 +171,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Startup.Android.Cold.ExperimentalProcessStart.TimeToFirstNavigationCommit.{StartActivityType}"
-    units="ms" expires_after="2026-12-16">
+    units="ms" expires_after="2027-02-14">
   <owner>nafisabedin@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -134,7 +190,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Startup.Android.Cold.ExperimentalProcessStart.TimeToFirstVisibleContent"
-    units="ms" expires_after="2026-12-16">
+    units="ms" expires_after="2027-02-14">
   <owner>nafisabedin@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -151,7 +207,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.FirstSafeBrowsingApiResponseTime2.Tabbed"
-    units="ms" expires_after="2026-12-16">
+    units="ms" expires_after="2027-02-14">
   <owner>xinghuilu@chromium.org</owner>
   <owner>nafisabedin@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
@@ -190,7 +246,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Startup.Android.Cold.TimeToFirstContentfulPaint3.{StartActivityType}"
-    units="ms" expires_after="2026-12-16">
+    units="ms" expires_after="2027-02-14">
   <owner>pasko@chromium.org</owner>
   <owner>nafisabedin@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -350,7 +406,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.TimeToStartupFcpOrPaintPreview"
-    units="ms" expires_after="2026-12-27">
+    units="ms" expires_after="2027-02-28">
   <owner>ckitagawa@chromium.org</owner>
   <owner>nafisabedin@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -371,7 +427,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Startup.Android.Cold.WithPersistentState.TimeToFirstContentfulPaint3.{StartActivityType}"
-    units="ms" expires_after="2026-12-01">
+    units="ms" expires_after="2027-02-07">
   <owner>pasko@chromium.org</owner>
   <owner>nafisabedin@google.com</owner>
   <owner>clhager@google.com</owner>
@@ -481,7 +537,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.{FirstDrawSurface}.TimeToFirstDraw"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -505,7 +561,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.{StartupType}.TimeSpentInBinder"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -524,7 +580,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.{StartupType}.TotalBinderTransactions"
-    units="counts" expires_after="2026-11-29">
+    units="counts" expires_after="2027-02-07">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -554,7 +610,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.FirstDrawCompletedTime" units="ms"
-    expires_after="2027-01-15">
+    expires_after="2027-03-21">
   <owner>hanxi@chromium.org</owner>
   <owner>wychen@chromium.org</owner>
   <summary>
@@ -568,7 +624,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.GURLEnsureMainDexInitialized" units="ms"
-    expires_after="2027-01-10">
+    expires_after="2027-03-14">
   <owner>mthiesse@chromium.org</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -579,7 +635,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.InitializeFeatureListTime" units="ms"
-    expires_after="2026-12-01">
+    expires_after="2027-02-07">
   <owner>martinkong@google.com</owner>
   <owner>agrieve@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -628,7 +684,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.MainIntentIsColdStart" enum="Boolean"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -664,7 +720,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.StartComponent" enum="ProcessCreationReason"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>nafisabedin@google.com</owner>
   <owner>mthiesse@chromium.org</owner>
   <summary>
@@ -675,7 +731,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Temperature" enum="AndroidStartupTemperature"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -686,7 +742,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Warm.MainIntentTimeToFirstDraw" units="ms"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>nafisabedin@google.com</owner>
   <owner>mthiesse@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -697,7 +753,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.BringToForegroundReason"
-    enum="BooleanBringToForegroundReason" expires_after="2026-11-29">
+    enum="BooleanBringToForegroundReason" expires_after="2027-02-07">
   <owner>peter@chromium.org</owner>
   <summary>
     Records the cause, each time Chrome is brought to the foreground. Currently
@@ -707,7 +763,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.BrowserMainRunnerImplInitializeLongTime" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>robliao@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
   <summary>
@@ -716,7 +772,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.BrowserMessageLoopFirstIdle{StartupTemperature}"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-01-31">
   <owner>gab@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -762,41 +818,6 @@ chromium-metrics-reviews@google.com.
     Startup.FirstWebContents.NonEmptyPaint3 instead.
 
     {StartupTemperature}
-  </summary>
-</histogram>
-
-<histogram name="Startup.BrowserMessageLoopStartHardFaultBytes" units="bytes"
-    expires_after="2027-07-08">
-  <owner>aattar@google.com</owner>
-  <owner>olivierli@chromium.org</owner>
-  <summary>
-    The number of bytes loaded via hard faults in the browser process from
-    startup to the start of the main thread's message loop, not including first
-    runs of the browser.
-
-    This is a normalized metric calculated as (HardFaultCount * OSPageSize) to
-    allow comparison between platforms with different page sizes (e.g. 16KB on
-    Apple Silicon Mac vs 4KB on Windows/Linux/Intel Mac).
-  </summary>
-</histogram>
-
-<histogram name="Startup.BrowserMessageLoopStartHardFaultCount" units="faults"
-    expires_after="never">
-<!-- expires-never: calibration metric for StartupTemperature, see
-     kColdStartHardFaultCountThreshold and WarmStartHardFaultCountThreshold in
-     startup_metric_utils.cc for details -->
-
-  <owner>chrisha@chromium.org</owner>
-  <owner>fdoray@chromium.org</owner>
-  <summary>
-    The number of hard faults incurred in the browser process from startup to
-    the start of the main thread's message loop, not including first runs of the
-    browser. On Windows this is derived from
-    SYSTEM_PROCESS_INFORMATION.HardFaultCount; on macOS from Mach task_info
-    (pageins); on Linux from getrusage (ru_majflt). Absolute values are not
-    directly comparable across platforms, and may not be comparable even between
-    OS versions (as changes to how the OS starts and times the startup of
-    applications can affect the metrics).
   </summary>
 </histogram>
 
@@ -853,7 +874,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.BrowserWindow.FirstPaint{StartupTemperature}"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>gab@chromium.org</owner>
 <!-- expires-never: used to diagnose regressions to Startup.FirstWebContents.NonEmptyPaint3 -->
 
@@ -903,18 +924,59 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Startup.Browser{HardFaultCheckpoint}HardFaultBytes"
+    units="bytes" expires_after="2027-08-10">
+  <owner>aattar@google.com</owner>
+  <owner>olivierli@chromium.org</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    Approximate number of bytes loaded via hard faults in the browser process
+    {HardFaultCheckpoint}.
+
+    This is a normalized metric calculated as (HardFaultCount * OSPageSize) to
+    allow comparison between platforms with different page sizes (e.g. 16KB on
+    Apple Silicon Mac vs 4KB on Windows/Linux/Intel Mac). Note that this is a
+    lower bound since a single page-in operation can read multiple pages.
+  </summary>
+  <token key="HardFaultCheckpoint" variants="HardFaultCheckpoint"/>
+</histogram>
+
+<histogram name="Startup.Browser{HardFaultCheckpoint}HardFaultCount"
+    units="faults" expires_after="never">
+<!-- expires-never: MessageLoopStart is calibration metric for
+     StartupTemperature, see kColdStartHardFaultCountThreshold and
+     WarmStartHardFaultCountThreshold in startup_metric_utils.cc for details -->
+
+  <owner>aattar@google.com</owner>
+  <owner>olivierli@chromium.org</owner>
+  <owner>chrisha@chromium.org</owner>
+  <owner>fdoray@chromium.org</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The cumulative number of hard faults (page-in operations) recorded in the
+    browser process {HardFaultCheckpoint}.
+
+    On Windows this is derived from SYSTEM_PROCESS_INFORMATION.HardFaultCount;
+    on macOS from Mach task_info (pageins); on Linux from getrusage (ru_majflt).
+    Absolute values are not directly comparable across platforms, and may not be
+    comparable even between OS versions (as changes to how the OS starts and
+    times the startup of applications can affect the metrics). This counts
+    OS-level page-in operations rather than individual pages. A single operation
+    may read multiple pages.
+  </summary>
+  <token key="HardFaultCheckpoint" variants="HardFaultCheckpoint"/>
+</histogram>
+
 <histogram name="Startup.ColdStartFromMain" units="ms"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>justincohen@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
+  <owner>junov@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
   <summary>
     The duration of all initializations from the call to main to UI ready to
-    receive input. iOS specific, from M125+
-
-    The process can only be created in response to a user action, either tapping
-    the icon, tapping a link that opens in Chrome, or using the app switcher to
-    switch to Chrome after it has been background-killed by the OS.
+    receive input. iOS specific, all starts, all cold start types. Recorded from
+    M125+.
 
     The metric is recorded at the point where the Chrome window starts receiving
     input events like touches and keypresses. However, the Chrome splash screen
@@ -923,13 +985,73 @@ chromium-metrics-reviews@google.com.
 
     It does not include code loading and static initializers.
 
+    Samples are omitted from this metric when the app was launched into the
+    background or when the launch is classified as suspicious, because the
+    process may have been suspended for an extended duration before the user
+    brought it to the foreground, making the resulting measurement not
+    representative of a cold start.
+
     The total counts in this histogram can be compared with the number of emits
     to the user action MobileWillEnterForeground. The former reports the number
     of cold starts. The latter is only recorded when Chrome comes to the
     foreground on non-cold starts.
-
-    {StartupTemperature}
   </summary>
+</histogram>
+
+<histogram
+    name="Startup.ColdStartFromMain{IOSStartupTemperature}{IOSColdStartType}"
+    units="ms" expires_after="2027-02-14">
+  <owner>justincohen@chromium.org</owner>
+  <owner>olivierrobin@chromium.org</owner>
+  <owner>junov@chromium.org</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The duration of all initializations from the call to main to UI ready to
+    receive input. iOS specific, {IOSStartupTemperature}, {IOSColdStartType}.
+    Recorded from M156+.
+
+    The metric is recorded at the point where the Chrome window starts receiving
+    input events like touches and keypresses. However, the Chrome splash screen
+    is showing at this point, so there aren't any UI elements for a user to
+    interact with.
+
+    It does not include code loading and static initializers.
+
+    Samples are omitted from this metric when the app was launched into the
+    background or when the launch is classified as suspicious, because the
+    process may have been suspended for an extended duration before the user
+    brought it to the foreground, making the resulting measurement not
+    representative of a cold start.
+
+    The total counts in this histogram can be compared with the number of emits
+    to the user action MobileWillEnterForeground. The former reports the number
+    of cold starts. The latter is only recorded when Chrome comes to the
+    foreground on non-cold starts.
+  </summary>
+  <token key="IOSStartupTemperature" variants="IOSStartupTemperature"/>
+  <token key="IOSColdStartType" variants="IOSColdStartType"/>
+</histogram>
+
+<histogram name="Startup.ColdStartPreMain{IOSColdStartType}" units="ms"
+    expires_after="2027-02-14">
+  <owner>junov@chromium.org</owner>
+  <owner>justincohen@chromium.org</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The duration from kernel process creation to the call to main on iOS.
+    Captures pre-main startup overhead including dyld4::prepare, dynamic library
+    mapping and binding, code signature validation, and static C++/ObjC
+    initializers. iOS specific, {IOSColdStartType}.
+
+    Samples are omitted from this metric when the app was launched into the
+    background, pre-warmed, or classified as a suspicious launch, because the
+    process may have been suspended for an extended duration during startup.
+    Also, pre-main duration is not on the critical path to UI readiness, when
+    the app was pre-warmed or started in the background.
+
+    Recorded from M156+.
+  </summary>
+  <token key="IOSColdStartType" variants="IOSColdStartType"/>
 </histogram>
 
 <histogram name="Startup.ConsecutiveDidFinishLaunchingWithoutLaunch"
@@ -954,7 +1076,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.CrashBubbleShown" enum="BooleanShown"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
@@ -1118,7 +1240,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.FirstWebContents.NonEmptyPaint3.AutoLaunchByOs"
-    units="ms" expires_after="2026-12-27">
+    units="ms" expires_after="2027-02-28">
   <owner>atharvmaan@google.com</owner>
   <owner>chrome-desktop-ui-waterloo@google.com</owner>
   <summary>
@@ -1173,8 +1295,43 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram
+    name="Startup.FirstWebContents.PdfFirstContentPaint{StartupTemperature}"
+    units="ms" expires_after="2027-05-10">
+  <owner>fdoray@chromium.org</owner>
+  <owner>gab@chromium.org</owner>
+  <owner>chrdavis@microsoft.com</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    [Desktop] Measure the elapsed time from the application start to the moment
+    the PDF plugin in the first web contents first paints document content. Only
+    comprised of cases where the initial foreground tab gets to complete its
+    rendering task unimpeded.
+
+    This is the PDF counterpart of
+    Startup.FirstWebContents.FirstContentfulPaint: a full-page PDF never reports
+    a first or largest contentful paint because its content is painted by the
+    plugin rather than produced by Blink layout, so those two metrics silently
+    exclude PDF startups.
+
+    Not directly comparable to Startup.FirstWebContents.FirstContentfulPaint:
+    the end timestamp is taken in the renderer when the plugin finishes
+    rasterizing the first page of real content, whereas the contentful paints
+    are timestamped when the frame is presented. This one therefore excludes
+    compositing and presentation, and reads earlier than a true contentful paint
+    would.
+
+    Application start is a time recorded as early as possible in the startup
+    process. See Startup.FirstWebContents.NonEmptyPaint3 for a definition of
+    application start.
+
+    {StartupTemperature}
+  </summary>
+  <token key="StartupTemperature" variants="StartupTemperature"/>
+</histogram>
+
 <histogram name="Startup.GPU.LoadTime.ApplicationStartToGpuInitialized"
-    units="ms" expires_after="2026-12-13">
+    units="ms" expires_after="2027-02-14">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1198,7 +1355,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.GPU.LoadTime.ChromeMainToGpuInitialized" units="ms"
-    expires_after="2026-12-13">
+    expires_after="2027-02-14">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1213,7 +1370,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.GPU.LoadTime.ProcessCreationToGpuInitialized"
-    units="ms" expires_after="2027-01-03">
+    units="ms" expires_after="2027-03-07">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1248,6 +1405,73 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records session type for a cold start. It is recorded at cold start.
     Histogram only for iOS.
+
+    Note: This histogram includes samples from background launches (e.g. for
+    processing background refreshes, notifications, etc.). See:
+    Startup.IOSColdStartType.ForegroundLaunchesOnly to filter out background
+    launches.
+  </summary>
+</histogram>
+
+<histogram name="Startup.IOSColdStartType.ForegroundLaunchesOnly"
+    enum="IOSColdStartType" expires_after="2027-04-01">
+  <owner>junov@chromium.org</owner>
+  <owner>justincohen@chromium.org</owner>
+  <summary>
+    Records session type for cold starts that were launched directly into the
+    foreground, meaning that the app was launched in response to a
+    user-initiated foreground action (e.g. user tapped the app icon, or invoked
+    the app from Spotlight, Shortcuts, Siri, etc.). The app process may or may
+    not have been pre-warmed by iOS.
+
+    Samples are omitted from this metric when the app was launched into the
+    background or when the launch is classified as suspicious (where the process
+    was likely suspended during startup). Note: See Startup.IOSColdStartType to
+    include background and suspicious launches.
+  </summary>
+</histogram>
+
+<histogram name="Startup.IOSLaunchReason" enum="IOSLaunchReason"
+    expires_after="2027-04-01">
+  <owner>junov@chromium.org</owner>
+  <owner>justincohen@chromium.org</owner>
+  <summary>
+    Records the reason why the Chrome process was started on iOS, e.g.
+    pre-warming, foreground, background refresh, background URL session,
+    background silent notification, or suspicious if no launch reason could be
+    reliably determined.
+
+    If a launch was pre-warmed and then used to perform a background task, the
+    reported launch reason is the background launch reason. However, if a launch
+    was pre-warmed, and the first use of the app was in the foreground, the
+    reported launch reason is pre-warming. The reason for this precedence logic
+    is so that the value of Startup.IOSLaunchReason reflects the last point at
+    which the process may have been suspended during app initialization.
+
+    Prewarming: The process was last suspended before the invocation of main(),
+    at the latest, if at all.
+
+    Background *: The process was last suspended prior to UIScene connection, at
+    the latest, if at all.
+
+    Foreground: The process was never suspended during app initialization.
+
+    Suspicious: Process suspension during initialization is likely, but the
+    exact reason cannot be reliably determined.
+  </summary>
+</histogram>
+
+<histogram name="Startup.IOSLaunchReason.Foregrounded" enum="IOSLaunchReason"
+    expires_after="2027-04-01">
+  <owner>junov@chromium.org</owner>
+  <owner>justincohen@chromium.org</owner>
+  <summary>
+    Variant of Startup.IOSLaunchReason that records the initial launch reason
+    only in cases where the process was eventually foregrounded. Recorded when
+    the first scene becomes active in the foreground during cold start. If a
+    launch was pre-warmed and then used to perform a background task before
+    eventually being foregrounded, the reported launch reason is the background
+    launch reason.
   </summary>
 </histogram>
 
@@ -1331,7 +1555,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.MobileSessionStartAction"
-    enum="MobileSessionStartAction" expires_after="2026-11-29">
+    enum="MobileSessionStartAction" expires_after="2027-01-31">
   <owner>thegreenfrog@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
   <summary>
@@ -1341,7 +1565,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.MobileSessionStartFromApps"
-    enum="MobileSessionCallerApp" expires_after="2026-11-29">
+    enum="MobileSessionCallerApp" expires_after="2027-02-07">
   <owner>thegreenfrog@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
   <summary>The calling application (if any).</summary>
@@ -1374,7 +1598,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Startup.Renderer.LoadTime.ApplicationStartToRendererStartRunLoop"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-01-31">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1392,7 +1616,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Renderer.LoadTime.ChromeMainToRendererStartRunLoop"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1408,7 +1632,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Startup.Renderer.LoadTime.ProcessCreationToRendererStartRunLoop"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-01-31">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1423,18 +1647,20 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.ShowDefaultPromoFromApps"
-    enum="MobileSessionCallerApp" expires_after="2023-05-23">
+    enum="MobileSessionCallerApp" expires_after="2027-02-04">
   <owner>olivierrobin@chromium.org</owner>
   <owner>bling-pandamonium@google.com</owner>
   <summary>
     The external application requesting showing the default browser settings.
     Logged when the command is received from the external application. Histogram
     only for iOS.
+
+    Warning: This histogram expired in 2023 and was re-enabled in M153.
   </summary>
 </histogram>
 
 <histogram name="Startup.StartupBrowserCreator.LaunchBrowser" units="ms"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>hidehiko@chromium.org</owner>
   <owner>junis@google.com</owner>
   <owner>cros-sw-perf+metrics@google.com</owner>
@@ -1459,7 +1685,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Temperature" enum="StartupTemperature"
-    expires_after="2026-12-27">
+    expires_after="2027-02-28">
 <!-- expires-after: Diagnosis metric for changes in StartupTemperature suffix.
      Shouldn't truly expire but kColdStartHardFaultCountThreshold should be
      surveyed yearly. -->
@@ -1475,7 +1701,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.TimeFromMainToDidFinishLaunchingCall" units="ms"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>olivierrobin@chromium.org</owner>
   <owner>justincohen@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1483,7 +1709,36 @@ chromium-metrics-reviews@google.com.
     [IOS] The duration between the call to main and the call to
     [UIApplicationDelegate didFinishLaunching:]. Recorded when first scene is
     becomes active.
+
+    Samples are omitted from this metric when the app was launched into the
+    background or when the launch is classified as suspicious, because the
+    process may have been suspended for an extended duration during the measured
+    interval.
   </summary>
+</histogram>
+
+<histogram
+    name="Startup.TimeFromMainToFirstNavigation{StartupWebExtensionState}"
+    units="ms" expires_after="2027-09-23">
+  <owner>olivierrobin@chromium.org</owner>
+  <owner>michaeldo@chromium.org</owner>
+  <summary>
+    [IOS] The duration between the call to main and the first navigation start
+    {StartupWebExtensionState}.
+  </summary>
+  <token key="StartupWebExtensionState" variants="StartupWebExtensionState"/>
+</histogram>
+
+<histogram
+    name="Startup.TimeFromMainToFirstPageLoaded{StartupWebExtensionState}"
+    units="ms" expires_after="2027-09-23">
+  <owner>olivierrobin@chromium.org</owner>
+  <owner>michaeldo@chromium.org</owner>
+  <summary>
+    [IOS] The duration between the call to main and the first page loaded
+    {StartupWebExtensionState}.
+  </summary>
+  <token key="StartupWebExtensionState" variants="StartupWebExtensionState"/>
 </histogram>
 
 <histogram name="Startup.TimeFromMainToSceneConnection" units="ms"
@@ -1494,11 +1749,16 @@ chromium-metrics-reviews@google.com.
   <summary>
     [IOS] The duration between the call to main and the call to the first scene
     connection. Recorded when first scene is becomes active.
+
+    Samples are omitted from this metric when the app was launched into the
+    background or when the launch is classified as suspicious, because the
+    process may have been suspended for an extended duration during the measured
+    interval.
   </summary>
 </histogram>
 
 <histogram name="Startup.{Process}.LoadTime.PreReadFile" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>spvm@chromium.org</owner>
   <owner>fdoray@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>

@@ -2,8 +2,6 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import * as Common from '../../../core/common/common.js';
-import type {UrlString} from '../../../core/platform/DevToolsPath.js';
 import type * as Platform from '../../../core/platform/platform.js';
 import * as SDK from '../../../core/sdk/sdk.js';
 import * as Tracing from '../../../services/tracing/tracing.js';
@@ -11,17 +9,26 @@ import * as Bindings from '../../bindings/bindings.js';
 import * as SourceMapScopes from '../../source_map_scopes/source_map_scopes.js';
 import * as Trace from '../../trace/trace.js';
 import {
+  type AiWidget,
   type ContextDetail,
   ConversationContext,
   type ConversationSuggestions,
 } from '../agents/AiAgent.js';
-import {extractContextOrigin} from '../AiOrigins.js';
 import {
   PerformanceInsightFormatter,
 } from '../data_formatters/PerformanceInsightFormatter.js';
 import {PerformanceTraceFormatter} from '../data_formatters/PerformanceTraceFormatter.js';
 import type {AICallTree} from '../performance/AICallTree.js';
 import {AgentFocus} from '../performance/AIContext.js';
+
+type UrlString = Platform.DevToolsPath.UrlString;
+
+/**
+ * Labels used to identify specific periods or categories in the trace for getting main thread summary.
+ * Supports hardcoded phases, dynamic navigation IDs (`NAVIGATION_X`), and insight models.
+ */
+export type MainThreadSectionLabel = 'nav-to-lcp'|'lcp-ttfb'|'lcp-render-delay'|'trace-bounds'|'NO_NAVIGATION'|
+                                     `NAVIGATION_${string}`|keyof Trace.Insights.Types.InsightModels;
 
 /**
  * The conversation context for AI queries regarding performance traces.
@@ -31,10 +38,12 @@ import {AgentFocus} from '../performance/AIContext.js';
 export class PerformanceTraceContext extends ConversationContext<AgentFocus> {
   static fromParsedTrace(
       parsedTrace: Trace.TraceModel.ParsedTrace,
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       targetManager: SDK.TargetManager.TargetManager = SDK.TargetManager.TargetManager.instance(),
       freshRecordingTracker: Tracing.FreshRecording.Tracker = Tracing.FreshRecording.Tracker.instance(),
       debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding =
-          Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()): PerformanceTraceContext {
+          // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+      Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()): PerformanceTraceContext {
     return new PerformanceTraceContext(
         AgentFocus.fromParsedTrace(parsedTrace),
         targetManager,
@@ -44,11 +53,12 @@ export class PerformanceTraceContext extends ConversationContext<AgentFocus> {
   }
 
   static fromInsight(parsedTrace: Trace.TraceModel.ParsedTrace, insight: Trace.Insights.Types.InsightModel,
+                     // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
                      targetManager: SDK.TargetManager.TargetManager = SDK.TargetManager.TargetManager.instance(),
                      freshRecordingTracker: Tracing.FreshRecording.Tracker = Tracing.FreshRecording.Tracker.instance(),
                      debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding =
-                         Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()):
-      PerformanceTraceContext {
+                         // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+                     Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()): PerformanceTraceContext {
     return new PerformanceTraceContext(
         AgentFocus.fromInsight(parsedTrace, insight),
         targetManager,
@@ -58,11 +68,12 @@ export class PerformanceTraceContext extends ConversationContext<AgentFocus> {
   }
 
   static fromCallTree(callTree: AICallTree,
+                      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
                       targetManager: SDK.TargetManager.TargetManager = SDK.TargetManager.TargetManager.instance(),
                       freshRecordingTracker: Tracing.FreshRecording.Tracker = Tracing.FreshRecording.Tracker.instance(),
                       debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding =
-                          Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()):
-      PerformanceTraceContext {
+                          // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+                      Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()): PerformanceTraceContext {
     return new PerformanceTraceContext(
         AgentFocus.fromCallTree(callTree),
         targetManager,
@@ -71,16 +82,20 @@ export class PerformanceTraceContext extends ConversationContext<AgentFocus> {
     );
   }
 
+  override readonly jslogContext = 'ai-context-performance-trace' as const;
   readonly #focus: AgentFocus;
   readonly #targetManager: SDK.TargetManager.TargetManager;
   readonly #freshRecordingTracker: Tracing.FreshRecording.Tracker;
   readonly #debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding;
+  #origin?: SDK.SecurityOrigin.SecurityOrigin;
 
   constructor(focus: AgentFocus,
+              // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
               targetManager: SDK.TargetManager.TargetManager = SDK.TargetManager.TargetManager.instance(),
               freshRecordingTracker: Tracing.FreshRecording.Tracker = Tracing.FreshRecording.Tracker.instance(),
               debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding =
-                  Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()) {
+                  // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+              Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding.instance()) {
     super();
     this.#focus = focus;
     this.#targetManager = targetManager;
@@ -113,36 +128,64 @@ export class PerformanceTraceContext extends ConversationContext<AgentFocus> {
     return formatter;
   }
 
-  override getURL(): string {
-    const url = this.#focus.parsedTrace.data.Meta.mainFrameURL;
-    try {
-      new URL(url);
-      return url;
-    } catch {
-      const {min, max} = this.#focus.parsedTrace.data.Meta.traceBounds;
-      return `trace-${min}-${max}`;
-    }
+  /**
+   * Returns whether this trace was imported rather than recorded live in the current session.
+   */
+  isImported(): boolean {
+    return !this.#freshRecordingTracker.recordingIsFresh(this.#focus.parsedTrace);
   }
 
   /**
-   * Returns the origin for a performance trace in the AI context.
+   * Checks whether the AI can access the resource at the specified URL.
    *
-   * To prevent cross-origin prompt injection attacks, imported traces
-   * are isolated from live pages. We assign them a virtual origin
-   * (`imported-trace://${domain}`) so they do not share the origin of live pages
-   * (e.g., `https://${domain}`). This forces a conversation reset when transitioning
-   * between imported trace data and live pages.
+   * Access requires the resource origin to match the trace origin.
+   * Always rejects `file://` URLs to prevent local file leaks (b/523743289).
+   *
+   * @param url The URL of the resource to access.
+   * @returns `true` if the resource is same-origin with the trace and not a `file://` URL; otherwise `false`.
    */
-  override getOrigin(): string {
-    const parsedTrace = this.#focus.parsedTrace;
-    const url = this.getURL();
-    const origin = extractContextOrigin(url);
-    const isFresh = this.#freshRecordingTracker.recordingIsFresh(parsedTrace);
-    if (!isFresh) {
-      const parsed = Common.ParsedURL.ParsedURL.fromString(origin as Platform.DevToolsPath.UrlString);
-      return `imported-trace://${parsed ? parsed.domain() : origin}`;
+  canAccessResource(url: string): boolean {
+    const traceOrigin = this.getOrigin();
+    const targetOrigin = SDK.SecurityOrigin.SecurityOrigin.create(url);
+
+    // We explicitly block all file:// URLs even if same-origin (b/523743289).
+    // Allowing local file access in trace AI risks leaking local system files
+    // (such as /etc/passwd) via prompt injection across filesystem edge cases.
+    if (traceOrigin.isFile() || targetOrigin.isFile()) {
+      return false;
     }
-    return origin;
+
+    return traceOrigin.isSameOriginWith(targetOrigin);
+  }
+
+  /**
+   * Returns the security origin for the performance trace.
+   *
+   * Live traces use the origin of the main frame URL.
+   *
+   * Imported traces use a custom scheme (`imported-trace://${host}`) to isolate
+   * them from live pages (such as `https://${host}`). This isolation prevents
+   * cross-origin prompt injection and requires a new conversation when switching
+   * between imported traces and live pages.
+   *
+   * If an imported trace origin does not contain a host, this method returns a
+   * unique opaque origin.
+   *
+   * @returns The security origin for the trace.
+   */
+  override getOrigin(): SDK.SecurityOrigin.SecurityOrigin {
+    if (!this.#origin) {
+      if (this.isImported()) {
+        this.#origin = SDK.SecurityOrigin.SecurityOrigin.createForImportedTrace(
+            this.#focus.parsedTrace.data.Meta.mainFrameURL,
+        );
+      } else {
+        this.#origin = SDK.SecurityOrigin.SecurityOrigin.create(
+            this.#focus.parsedTrace.data.Meta.mainFrameURL,
+        );
+      }
+    }
+    return this.#origin;
   }
 
   override getItem(): AgentFocus {
@@ -333,4 +376,186 @@ export class PerformanceTraceContext extends ConversationContext<AgentFocus> {
 
     return details.length > 0 ? (details as [ContextDetail, ...ContextDetail[]]) : null;
   }
+
+  /**
+   * Returns initial UI widgets to display with the conversation context header
+   * depending on the active focus:
+   * - Specific task (call tree) -> timeline summary & bottom up tree widgets
+   * - Insight -> PERF_INSIGHT widget & Core Web Vitals widget
+   * - Whole Trace -> Core Web Vitals widget
+   */
+  override async getWidgets(): Promise<AiWidget[]> {
+    const widgets: AiWidget[] = [];
+    const focus = this.#focus;
+
+    // Case 1: Specific task (call tree) -> timeline summary & bottom up tree widgets
+    if (focus.callTree) {
+      const event = focus.callTree.selectedNode?.event ?? focus.callTree.rootNode.event;
+      if (event) {
+        const {startTime, endTime} = Trace.Helpers.Timing.eventTimingsMicroSeconds(event);
+        const bounds = Trace.Helpers.Timing.traceWindowFromMicroSeconds(startTime, endTime);
+        widgets.push({
+          name: 'TIMELINE_RANGE_SUMMARY',
+          data: {
+            bounds,
+            parsedTrace: focus.parsedTrace,
+            track: 'main',
+          },
+        });
+        widgets.push({
+          name: 'BOTTOM_UP_TREE',
+          data: {
+            bounds,
+            parsedTrace: focus.parsedTrace,
+          },
+        });
+      }
+      return widgets;
+    }
+
+    // Case 2: Insight -> PERF_INSIGHT widget
+    if (focus.insight) {
+      const insightKey = focus.insight.insightKey;
+      if (Trace.Insights.Common.isInsightKey(insightKey)) {
+        widgets.push({
+          name: 'PERF_INSIGHT',
+          data: {
+            insight: insightKey,
+            insightData: focus.insight,
+          },
+        });
+      }
+    }
+
+    // Case 3: Whole Trace or insight -> CWV widget
+    const primaryInsightSet = focus.primaryInsightSet;
+    if (primaryInsightSet) {
+      widgets.push({
+        name: 'CORE_VITALS',
+        data: {
+          parsedTrace: focus.parsedTrace,
+          insightSetKey: primaryInsightSet.id,
+        },
+      });
+    }
+
+    return widgets;
+  }
+
+  getBoundsForLabel(label: MainThreadSectionLabel): Trace.Types.Timing.TraceWindowMicro|null {
+    const focus = this.#focus;
+    const {parsedTrace} = focus;
+    const insightSet = focus.primaryInsightSet;
+
+    if (label === 'nav-to-lcp') {
+      if (insightSet) {
+        const lcp = Trace.Insights.Common.getLCP(insightSet);
+        if (lcp) {
+          return Trace.Helpers.Timing.traceWindowFromMicroSeconds(insightSet.bounds.min,
+                                                                  lcp.event.ts as Trace.Types.Timing.Micro);
+        }
+      }
+      return null;
+    }
+
+    if (label === 'lcp-ttfb') {
+      if (insightSet) {
+        const subparts = insightSet.model.LCPBreakdown?.subparts;
+        if (subparts?.ttfb) {
+          return subparts.ttfb;
+        }
+      }
+      return null;
+    }
+
+    if (label === 'lcp-render-delay') {
+      if (insightSet) {
+        const subparts = insightSet.model.LCPBreakdown?.subparts;
+        if (subparts?.renderDelay) {
+          return subparts.renderDelay;
+        }
+      }
+      return null;
+    }
+
+    if (label === 'trace-bounds') {
+      return parsedTrace.data.Meta.traceBounds;
+    }
+
+    const insightSetById = parsedTrace.insights?.get(label as Trace.Types.Events.NavigationId);
+    if (insightSetById) {
+      return insightSetById.bounds;
+    }
+
+    if (insightSet) {
+      const model = getInsightModel(insightSet.model, label);
+      if (model) {
+        return Trace.Insights.Common.insightBounds(model, insightSet.bounds);
+      }
+    }
+
+    for (const is of parsedTrace.insights?.values() ?? []) {
+      const model = getInsightModel(is.model, label);
+      if (model) {
+        return Trace.Insights.Common.insightBounds(model, is.bounds);
+      }
+    }
+
+    return null;
+  }
+
+  getLabelName(label: MainThreadSectionLabel): string {
+    return getLabelName(label, this.#focus.parsedTrace);
+  }
+
+  createBounds(min?: number, max?: number): Trace.Types.Timing.TraceWindowMicro|null {
+    const {min: bMin, max: bMax} = this.#focus.parsedTrace.data.Meta.traceBounds;
+    const clampedMin = Math.round(Math.max(min ?? bMin, bMin));
+    const clampedMax = Math.round(Math.min(max ?? bMax, bMax));
+
+    if (clampedMin > clampedMax) {
+      return null;
+    }
+
+    return Trace.Helpers.Timing.traceWindowFromMicroSeconds(clampedMin as Trace.Types.Timing.Micro,
+                                                            clampedMax as Trace.Types.Timing.Micro);
+  }
+}
+
+const STATIC_LABEL_NAMES: Record<string, string> = {
+  'nav-to-lcp': 'navigation to LCP',
+  'lcp-ttfb': 'LCP to TTFB',
+  'lcp-render-delay': 'LCP render delay',
+  'trace-bounds': 'the entire trace',
+  NO_NAVIGATION: 'the period before the first navigation',
+};
+
+function getInsightModel(
+    model: Trace.Insights.Types.InsightModels,
+    key: string,
+    ): Trace.Insights.Types.InsightModels[keyof Trace.Insights.Types.InsightModels]|undefined {
+  if (Object.prototype.hasOwnProperty.call(model, key)) {
+    return model[key as keyof Trace.Insights.Types.InsightModels];
+  }
+  return undefined;
+}
+
+function getLabelName(label: MainThreadSectionLabel, parsedTrace: Trace.TraceModel.ParsedTrace): string {
+  if (Object.prototype.hasOwnProperty.call(STATIC_LABEL_NAMES, label)) {
+    return STATIC_LABEL_NAMES[label];
+  }
+
+  const insightSetById = parsedTrace.insights?.get(label as Trace.Types.Events.NavigationId);
+  if (insightSetById) {
+    return `navigation to ${insightSetById.url.href}`;
+  }
+
+  for (const insightSet of parsedTrace.insights?.values() ?? []) {
+    const model = getInsightModel(insightSet.model, label);
+    if (model) {
+      return `${model.title} insight`;
+    }
+  }
+
+  return label;
 }

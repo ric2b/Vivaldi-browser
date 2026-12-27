@@ -30,7 +30,7 @@ DeveloperToolsMenuController::DeveloperToolsMenuController(
     : web_contents_(web_contents),
       browser_(
           FindBrowserForEmbedderWebContents(web_contents)
-              ? FindBrowserForEmbedderWebContents(web_contents)->AsWeakPtr()
+              ? FindBrowserForEmbedderWebContents(web_contents)->GetWeakPtr()
               : nullptr),
       location_(location),
       enabled_(HasFeature()) {}

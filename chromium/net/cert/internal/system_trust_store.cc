@@ -25,7 +25,7 @@
 #include "third_party/boringssl/src/pki/trust_store_collection.h"
 #include "third_party/boringssl/src/pki/trust_store_in_memory.h"
 
-#if BUILDFLAG(USE_NSS_CERTS)
+#if BUILDFLAG(USE_NSS_SERVER_CERTS)
 #include "net/cert/internal/trust_store_nss.h"
 #elif BUILDFLAG(IS_MAC)
 #include <Security/Security.h>
@@ -163,6 +163,10 @@ class SystemTrustStoreChromeWithUnOwnedSystemStore : public SystemTrustStore {
     return trust_store_chrome_->version();
   }
 
+  std::optional<base::Time> signer_set_timestamp() const override {
+    return trust_store_chrome_->signer_set_timestamp();
+  }
+
   std::optional<base::Time> mtc_metadata_update_time() const override {
     return trust_store_chrome_->mtc_metadata_update_time();
   }
@@ -173,24 +177,24 @@ class SystemTrustStoreChromeWithUnOwnedSystemStore : public SystemTrustStore {
   }
 
   const TrustStoreChrome::MtcAnchorExtraData* GetMTCAnchorData(
-      base::span<const uint8_t> log_id) const override {
-    return trust_store_chrome_->GetMTCAnchorData(log_id);
+      base::span<const uint8_t> ca_id) const override {
+    return trust_store_chrome_->GetMTCAnchorData(ca_id);
   }
 
   std::optional<bssl::VerifyCertificateChainDelegate::MTCCosigner>
   GetMtcMirrorKey(base::span<const uint8_t> cosigner_id) const override {
-    // TODO(crbug.com/452983502): Hook this up to TrustStoreChrome.
-    return std::nullopt;
+    return trust_store_chrome_->GetMtcMirrorKey(cosigner_id);
   }
 
   bool IsMtcCosignerPolicySatisfied(
       const bssl::ParsedCertificate& target_cert,
       base::Time current_time,
       const bssl::MTCAnchor* mtc_anchor,
-      base::span<const std::vector<uint8_t>> valid_additional_cosigners)
-      const override {
-    // TODO(crbug.com/452983502): Hook this up to TrustStoreChrome.
-    return false;
+      base::span<const std::vector<uint8_t>> valid_additional_cosigners,
+      const NetLogWithSource& net_log) const override {
+    return trust_store_chrome_->IsMtcCosignerPolicySatisfied(
+        target_cert, current_time, mtc_anchor, valid_additional_cosigners,
+        net_log);
   }
 
   std::optional<int32_t> GetCrsRootIdForCert(
@@ -244,13 +248,12 @@ std::unique_ptr<SystemTrustStore> CreateSystemTrustStoreChromeForTesting(
 }
 #endif  // CHROME_ROOT_STORE_SUPPORTED
 
-#if BUILDFLAG(USE_NSS_CERTS)
+#if BUILDFLAG(USE_NSS_SERVER_CERTS)
 
 std::unique_ptr<SystemTrustStore> CreateSslSystemTrustStoreChromeRoot(
     std::unique_ptr<TrustStoreChrome> chrome_root) {
   return std::make_unique<SystemTrustStoreChrome>(
-      std::move(chrome_root), std::make_unique<TrustStoreNSS>(
-                                  TrustStoreNSS::UseTrustFromAllUserSlots()));
+      std::move(chrome_root), std::make_unique<TrustStoreNSS>());
 }
 
 #elif BUILDFLAG(IS_MAC)

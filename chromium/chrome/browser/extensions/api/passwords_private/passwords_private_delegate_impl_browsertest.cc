@@ -43,8 +43,8 @@
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/autofill/chrome_autofill_client.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/hats/trust_safety_sentiment_service_factory.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -52,6 +52,8 @@
 #include "chrome/browser/ui/passwords/settings/mock_password_import_controller.h"
 #include "chrome/browser/ui/passwords/settings/password_import_controller_interface.h"
 #include "chrome/browser/ui/safety_hub/password_status_check_service_factory.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/browser/web_applications/web_app_command_manager.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
@@ -80,6 +82,7 @@
 #include "components/password_manager/core/browser/password_manager_test_utils.h"
 #include "components/password_manager/core/browser/password_store/password_form_converters.h"
 #include "components/password_manager/core/browser/password_store/test_password_store.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/sharing/mock_password_sender_service.h"
 #include "components/password_manager/core/common/password_manager_features.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
@@ -98,10 +101,13 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/clipboard/test/clipboard_test_util.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 using device_reauth::ReauthResult;
 using password_manager::PasswordForm;
 using password_manager::PasswordRecipient;
+using password_manager::PasswordString;
 using password_manager::TestPasswordStore;
 using ::testing::_;
 using ::testing::AllOf;
@@ -163,7 +169,7 @@ PasswordForm CreateSampleForm(
   form.signon_realm = "https://abc1.com";
   form.url = GURL("https://abc1.com");
   form.username_value = username;
-  form.password_value = u"test";
+  form.password_value = PasswordString(u"test");
   form.in_store = store;
   return form;
 }
@@ -220,23 +226,37 @@ class PasswordsPrivateDelegateImplTest : public InProcessBrowserTest {
   scoped_refptr<PasswordsPrivateDelegateImpl> CreateDelegate() {
     Profile* profile = GetProfile();
     return base::MakeRefCounted<PasswordsPrivateDelegateImpl>(
-        profile->GetPrefs(), IdentityManagerFactory::GetForProfile(profile),
-        profile->GetDefaultStoragePartition()
-            ->GetURLLoaderFactoryForBrowserProcess(),
-        PasswordSenderServiceFactory::GetForProfile(profile),
-        SyncServiceFactory::GetForProfile(profile),
-        TrustSafetySentimentServiceFactory::GetForProfile(profile),
-        AffiliationServiceFactory::GetForProfile(profile),
-        ProfilePasswordStoreFactory::GetForProfile(
-            profile, ServiceAccessType::EXPLICIT_ACCESS),
-        AccountPasswordStoreFactory::GetForProfile(
-            profile, ServiceAccessType::EXPLICIT_ACCESS),
-        PasskeyModelFactory::GetInstance()->GetForProfile(profile),
-        BulkLeakCheckServiceFactory::GetForProfile(profile),
-        PasswordsPrivateEventRouterFactory::GetForProfile(profile),
-        &web_app::WebAppProvider::GetForWebApps(profile)->install_manager(),
-        EnclaveManagerFactory::GetForProfile(profile), base::NullCallback(),
-        base::DoNothing());
+        PasswordsPrivateDelegateImpl::Dependencies{
+            .prefs = profile->GetPrefs(),
+            .identity_manager = IdentityManagerFactory::GetForProfile(profile),
+            .url_loader_factory = profile->GetDefaultStoragePartition()
+                                      ->GetURLLoaderFactoryForBrowserProcess(),
+            .password_sender_service =
+                PasswordSenderServiceFactory::GetForProfile(profile),
+            .sync_service = SyncServiceFactory::GetForProfile(profile),
+            .trust_safety_sentiment_service =
+                TrustSafetySentimentServiceFactory::GetForProfile(profile),
+            .affiliation_service =
+                AffiliationServiceFactory::GetForProfile(profile),
+            .profile_password_store =
+                ProfilePasswordStoreFactory::GetForProfile(
+                    profile, ServiceAccessType::EXPLICIT_ACCESS),
+            .account_password_store =
+                AccountPasswordStoreFactory::GetForProfile(
+                    profile, ServiceAccessType::EXPLICIT_ACCESS),
+            .passkey_model =
+                PasskeyModelFactory::GetInstance()->GetForProfile(profile),
+            .bulk_leak_check_service =
+                BulkLeakCheckServiceFactory::GetForProfile(profile),
+            .event_router =
+                PasswordsPrivateEventRouterFactory::GetForProfile(profile),
+            .web_app_install_manager =
+                &web_app::WebAppProvider::GetForWebApps(profile)
+                     ->install_manager(),
+            .enclave_manager = EnclaveManagerFactory::GetForProfile(profile),
+            .device_authenticator_factory = base::NullCallback(),
+            .maybe_show_profile_switch_iph_cb = base::DoNothing(),
+        });
   }
 
   // Queries and returns the list of saved credentials, blocking until finished.
@@ -421,7 +441,7 @@ IN_PROC_BROWSER_TEST_F(PasswordsPrivateDelegateImplTest,
       events.find(api::passwords_private::
                       OnPasswordManagerActionableErrorChanged::kEventName);
   ASSERT_TRUE(it != events.end());
-  base::Value args = base::Value(it->second->event_args.Clone());
+  base::Value args = base::Value(it->second->args().Clone());
 
   ASSERT_TRUE(args.is_list());
   ASSERT_EQ(1u, args.GetList().size());
@@ -559,7 +579,7 @@ IN_PROC_BROWSER_TEST_F(PasswordsPrivateDelegateImplTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("/empty.html")));
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_FALSE(
       provider->command_manager().IsInstallingForWebContents(web_contents));
 
@@ -603,7 +623,7 @@ class PasswordsPrivateDelegateImplMockTaskEnvironmentTest
 IN_PROC_BROWSER_TEST_F(PasswordsPrivateDelegateImplMockTaskEnvironmentTest,
                        AuthenticationTimeMetric) {
   content::WebContents* web_contents_ptr =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   auto delegate = CreateDelegate();
 
   auto biometric_authenticator =
@@ -631,7 +651,7 @@ IN_PROC_BROWSER_TEST_F(PasswordsPrivateDelegateImplMockTaskEnvironmentTest,
   chrome::AddSelectedTabWithURL(browser(), GURL(url::kAboutBlankURL),
                                 ui::PAGE_TRANSITION_LINK);
   content::WebContents* web_contents_ptr =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   auto delegate = CreateDelegate();
 
   auto biometric_authenticator =
@@ -650,8 +670,8 @@ IN_PROC_BROWSER_TEST_F(PasswordsPrivateDelegateImplMockTaskEnvironmentTest,
   delegate->ExportPasswords(callback.Get(), web_contents_ptr);
 
   // Simulate closing tab while authentication is still ongoing.
-  browser()->tab_strip_model()->CloseWebContentsAt(
-      browser()->tab_strip_model()->active_index(), CLOSE_NONE);
+  browser()->GetTabStripModel()->CloseWebContentsAt(
+      browser()->GetTabStripModel()->active_index(), CLOSE_NONE);
 
   // Now simulate auth is finished with success. Expect export to fail because
   // the tab is closed.
@@ -667,7 +687,7 @@ IN_PROC_BROWSER_TEST_F(PasswordsPrivateDelegateImplMockTaskEnvironmentTest,
   chrome::AddSelectedTabWithURL(browser(), GURL(url::kAboutBlankURL),
                                 ui::PAGE_TRANSITION_LINK);
   content::WebContents* web_contents_ptr =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   auto delegate = CreateDelegate();
 
   auto biometric_authenticator =

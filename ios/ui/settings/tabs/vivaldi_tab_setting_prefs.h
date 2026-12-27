@@ -5,12 +5,14 @@
 
 #import <UIKit/UIKit.h>
 
+#import "ios/ui/settings/tabs/vivaldi_new_tab_position.h"
 #import "ios/ui/settings/tabs/vivaldi_ntp_type.h"
 #import "ios/ui/settings/tabs/vivaldi_tab_stack_style.h"
 
 namespace user_prefs {
 class PrefRegistrySyncable;
 }  // namespace user_prefs
+class PrefRegistrySimple;
 
 class PrefService;
 
@@ -26,6 +28,8 @@ class PrefService;
 
 /// Registers the feature preferences.
 + (void)registerBrowserStatePrefs:(user_prefs::PrefRegistrySyncable*)registry;
+
++ (void)registerLocalStatePrefs:(PrefRegistrySimple*)registry;
 
 /// Applies one-time migrations for tab settings prefs.
 + (void)migratePrefsIfNeeded:(PrefService*)prefs
@@ -45,6 +49,9 @@ class PrefService;
 
 /// Get new tab settings
 + (VivaldiNTPType)getNewTabSettingWithPrefService:(PrefService*)prefService;
+
++ (VivaldiNewTabPosition)getNewTabPositionWithPrefService:
+    (PrefService*)prefService;
 
 /// Returns Newtab Url
 + (NSString*)getNewTabUrlWithPrefService:(PrefService*)prefService;
@@ -78,6 +85,9 @@ class PrefService;
 + (void)setNewTabSettingWithPrefService:(PrefService*)prefService
                              andSetting:(VivaldiNTPType)setting
                                 withURL:(NSString*)url;
+
++ (void)setNewTabPosition:(VivaldiNewTabPosition)position
+          inPrefService:(PrefService*)prefService;
 
 @end
 

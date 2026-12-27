@@ -51,7 +51,6 @@ tint_target_add_dependencies(tint_lang_wgsl_reader_program_to_ir lib
   tint_lang_core_constant
   tint_lang_core_intrinsic
   tint_lang_core_ir
-  tint_lang_core_ir_type
   tint_lang_core_type
   tint_lang_wgsl
   tint_lang_wgsl_ast
@@ -105,7 +104,9 @@ tint_target_add_dependencies(tint_lang_wgsl_reader_program_to_ir_test test
   tint_api_common
   tint_lang_core
   tint_lang_core_constant
+  tint_lang_core_intrinsic
   tint_lang_core_ir
+  tint_lang_core_ir_validator
   tint_lang_core_type
   tint_lang_wgsl
   tint_lang_wgsl_ast

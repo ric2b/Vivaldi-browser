@@ -10,19 +10,25 @@ import * as Root from '../../../core/root/root.js';
 import * as SDK from '../../../core/sdk/sdk.js';
 import {mockAidaClient} from '../../../testing/AiAssistanceHelpers.js';
 import {
-  describeWithEnvironment,
   restoreUserAgentForTesting,
   setUserAgentForTesting,
   updateHostConfig,
 } from '../../../testing/EnvironmentHelpers.js';
+import {setupLocaleHooks} from '../../../testing/LocaleHelpers.js';
 import {MockCDPConnection} from '../../../testing/MockCDPConnection.js';
+import {setupRuntimeHooks} from '../../../testing/RuntimeHelpers.js';
+import {setupSettingsHooks} from '../../../testing/SettingsHelpers.js';
 import {SnapshotTester} from '../../../testing/SnapshotTester.js';
 import {createStubbedDomNodeWithModels, getMatchedStyles, ruleMatch} from '../../../testing/StyleHelpers.js';
 import * as AiAssistance from '../ai_assistance.js';
 
 const {StylingAgent, AiAgent} = AiAssistance;
 
-describeWithEnvironment('StylingAgent', function() {
+describe('StylingAgent', function() {
+  setupLocaleHooks();
+  setupSettingsHooks();
+  setupRuntimeHooks();
+
   const snapshotTester = new SnapshotTester(this, import.meta);
   let connection: MockCDPConnection;
   beforeEach(() => {
@@ -69,9 +75,7 @@ describeWithEnvironment('StylingAgent', function() {
     element = sinon.createStubInstance(SDK.DOMModel.DOMNode);
     element.domModel.returns(domModel);
     element.backendNodeId.returns(99 as unknown as ReturnType<SDK.DOMModel.DOMNode['backendNodeId']>);
-    element.ownerDocument = {
-      documentURL: 'https://example.com',
-    } as unknown as SDK.DOMModel.DOMDocument;
+    element.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://example.com'));
   });
 
   describe('buildRequest', () => {
@@ -118,7 +122,7 @@ describeWithEnvironment('StylingAgent', function() {
         aidaClient: mockAidaClient([[{
           explanation: 'answer',
         }]]),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
       await Array.fromAsync(agent.run('question', {selected: null}));
 
@@ -743,13 +747,7 @@ describeWithEnvironment('StylingAgent', function() {
     it('returns error on origin mismatch', async () => {
       const {node: resolvedNode} = createStubbedDomNodeWithModels({nodeId: 42});
 
-      element.ownerDocument = {
-        documentURL: 'https://example.com',
-      } as unknown as SDK.DOMModel.DOMDocument;
-
-      resolvedNode.ownerDocument = {
-        documentURL: 'https://another.com',
-      } as unknown as SDK.DOMModel.DOMDocument;
+      resolvedNode.securityOrigin.returns(SDK.SecurityOrigin.SecurityOrigin.create('https://another.com'));
 
       sinon.stub(SDK.DOMModel.DeferredDOMNode.prototype, 'resolvePromise').resolves(resolvedNode);
 
@@ -919,5 +917,4 @@ describeWithEnvironment('StylingAgent', function() {
       assert.strictEqual(actionStep.output, 'Error: Could not get authored styles.');
     });
   });
-
 });

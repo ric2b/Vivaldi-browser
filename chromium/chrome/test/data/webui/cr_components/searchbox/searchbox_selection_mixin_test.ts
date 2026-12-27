@@ -2,12 +2,22 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {createAutocompleteMatch, createKeywordModelForTesting} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
-import {SearchboxSelectionMixin, selectionIsNativelySupported, selectionsEqual, selectionToString} from 'chrome://resources/cr_components/searchbox/searchbox_selection_mixin.js';
+import {createActionForTesting, createAutocompleteMatch, createAutocompleteResultForTesting, createMatchKeywordModelForTesting} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
+import {kDefaultSelection} from 'chrome://resources/cr_components/searchbox/searchbox_match.js';
+import {SearchboxSelectionMixin, selectionIsNativelySupported, selectionsEqual} from 'chrome://resources/cr_components/searchbox/searchbox_selection_mixin.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-import {PageHandlerRemote, SelectionDirection, SelectionLineState, SelectionStep} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import type {AutocompleteResult} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import {KeywordType, PageHandlerRemote, SelectionDirection, SelectionLineState, SelectionStep} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestMock} from 'chrome://webui-test/test_mock.js';
+
+interface MockInputElement {
+  inputElement: {value: string};
+  focus: () => void;
+  setInput:
+      (options:
+           {text: string, inline: string, moveCursorToEnd: boolean}) => void;
+}
 
 const TestElementBase = SearchboxSelectionMixin(CrLitElement);
 
@@ -18,10 +28,10 @@ class TestSearchboxSelectionMixinElement extends TestElementBase {
   isAimVisible: boolean = false;
   showEntrypoint: boolean = false;
   dropdownIsVisible: boolean = true;
-  result: any = null;
+  result: AutocompleteResult|null = null;
   mockPageHandler: TestMock<PageHandlerRemote> =
       TestMock.fromClass(PageHandlerRemote);
-  mockInputElement: any = {
+  mockInputElement: MockInputElement = {
     inputElement: {value: ''},
     focus: () => {},
     setInput: () => {},
@@ -71,10 +81,9 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
 
   test('getAvailableSelections', () => {
     const match1 = createAutocompleteMatch();
-    const result = {
+    const result = createAutocompleteResultForTesting({
       matches: [match1],
-      suggestionGroupsMap: {},
-    } as any;
+    });
 
     element.isAimVisible = true;
     element.showEntrypoint = false;
@@ -110,14 +119,143 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
     });
   });
 
+  test('isAiModeVirtualFocused', () => {
+    assertFalse(element.isAiModeVirtualFocused());
+
+    element.setSelection({
+      line: -1,
+      state: SelectionLineState.kFocusedButtonAim,
+      actionIndex: 0,
+    });
+    assertTrue(element.isAiModeVirtualFocused());
+
+    element.setSelection({
+      line: 0,
+      state: SelectionLineState.kNormal,
+      actionIndex: 0,
+    });
+    assertFalse(element.isAiModeVirtualFocused());
+  });
+
+  test('isContextEntrypointVirtualFocused', () => {
+    assertFalse(element.isContextEntrypointVirtualFocused());
+
+    element.setSelection({
+      line: -1,
+      state: SelectionLineState.kFocusedButtonContextEntrypoint,
+      actionIndex: 0,
+    });
+    assertTrue(element.isContextEntrypointVirtualFocused());
+
+    element.setSelection({
+      line: 0,
+      state: SelectionLineState.kNormal,
+      actionIndex: 0,
+    });
+    assertFalse(element.isContextEntrypointVirtualFocused());
+  });
+
+  test('stepCyclesSelection', () => {
+    const match1 = createAutocompleteMatch();
+    const match2 = createAutocompleteMatch();
+    const match3 = createAutocompleteMatch();
+    const result = createAutocompleteResultForTesting({
+      matches: [match1, match2, match3],
+    });
+
+    const available = element.getAvailableSelections(result);
+    assertEquals(3, available.length);
+
+    // Forward direction with kStateOrLine: only stepping from the last item
+    // cycles.
+    assertFalse(element.stepCyclesSelection(
+        result, available[0]!, SelectionDirection.kForward,
+        SelectionStep.kStateOrLine));
+    assertFalse(element.stepCyclesSelection(
+        result, available[1]!, SelectionDirection.kForward,
+        SelectionStep.kStateOrLine));
+    assertTrue(element.stepCyclesSelection(
+        result, available[2]!, SelectionDirection.kForward,
+        SelectionStep.kStateOrLine));
+
+    // Backward direction with kStateOrLine: only stepping from the first item
+    // cycles.
+    assertTrue(element.stepCyclesSelection(
+        result, available[0]!, SelectionDirection.kBackward,
+        SelectionStep.kStateOrLine));
+    assertFalse(element.stepCyclesSelection(
+        result, available[1]!, SelectionDirection.kBackward,
+        SelectionStep.kStateOrLine));
+    assertFalse(element.stepCyclesSelection(
+        result, available[2]!, SelectionDirection.kBackward,
+        SelectionStep.kStateOrLine));
+
+    // Edge case: match with trailing sub-button (e.g. remove suggestion).
+    const matchWithDeletion = createAutocompleteMatch({supportsDeletion: true});
+    const resultWithDeletion = createAutocompleteResultForTesting({
+      matches: [match1, matchWithDeletion],
+    });
+    const availableWithDeletion =
+        element.getAvailableSelections(resultWithDeletion);
+    assertEquals(3, availableWithDeletion.length);
+    // availableWithDeletion[0] = line 0 (normal)
+    // availableWithDeletion[1] = line 1 (normal)
+    // availableWithDeletion[2] = line 1 (remove suggestion button)
+
+    // Stepping from line 1 with kStateOrLine goes to the remove button (no
+    // cycle).
+    assertFalse(element.stepCyclesSelection(
+        resultWithDeletion, availableWithDeletion[1]!,
+        SelectionDirection.kForward, SelectionStep.kStateOrLine));
+
+    // Stepping from line 1 with kWholeLine skips the remove button and cycles
+    // to line 0.
+    assertTrue(element.stepCyclesSelection(
+        resultWithDeletion, availableWithDeletion[1]!,
+        SelectionDirection.kForward, SelectionStep.kWholeLine));
+
+    // Empty or null results always cycle.
+    assertTrue(element.stepCyclesSelection(
+        null, available[0]!, SelectionDirection.kForward,
+        SelectionStep.kStateOrLine));
+
+    const emptyResult = createAutocompleteResultForTesting({matches: []});
+    assertTrue(element.stepCyclesSelection(
+        emptyResult, available[0]!, SelectionDirection.kForward,
+        SelectionStep.kStateOrLine));
+
+    const singleMatchResult = createAutocompleteResultForTesting({
+      matches: [match1],
+    });
+    const singleAvailable = element.getAvailableSelections(singleMatchResult);
+    assertEquals(1, singleAvailable.length);
+
+    // Stepping forward from unselected input enters the single item (no cycle).
+    assertFalse(element.stepCyclesSelection(
+        singleMatchResult, kDefaultSelection, SelectionDirection.kForward,
+        SelectionStep.kStateOrLine));
+
+    // Stepping backward from unselected input cycles/exits immediately.
+    assertTrue(element.stepCyclesSelection(
+        singleMatchResult, kDefaultSelection, SelectionDirection.kBackward,
+        SelectionStep.kStateOrLine));
+
+    // Once already on the single item, any step in either direction cycles.
+    assertTrue(element.stepCyclesSelection(
+        singleMatchResult, singleAvailable[0]!, SelectionDirection.kForward,
+        SelectionStep.kStateOrLine));
+    assertTrue(element.stepCyclesSelection(
+        singleMatchResult, singleAvailable[0]!, SelectionDirection.kBackward,
+        SelectionStep.kStateOrLine));
+  });
+
   test('getNextSelection Forward Line', () => {
     const match1 = createAutocompleteMatch();
     const match2 = createAutocompleteMatch();
     const match3 = createAutocompleteMatch();
-    const result = {
+    const result = createAutocompleteResultForTesting({
       matches: [match1, match2, match3],
-      suggestionGroupsMap: {},
-    } as any;
+    });
 
     const available = element.getAvailableSelections(result);
     assertEquals(3, available.length);
@@ -127,20 +265,20 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
         SelectionStep.kStateOrLine);
     assertDeepEquals(available[1]!, next);
 
-    const nextEnd = element.getNextSelection(
+    // getNextSelection always wraps cyclically.
+    const nextEndCycle = element.getNextSelection(
         result, available[2]!, SelectionDirection.kForward,
         SelectionStep.kStateOrLine);
-    assertDeepEquals(available[0]!, nextEnd);
+    assertDeepEquals(available[0]!, nextEndCycle);
   });
 
   test('getNextSelection Backward Line', () => {
     const match1 = createAutocompleteMatch();
     const match2 = createAutocompleteMatch();
     const match3 = createAutocompleteMatch();
-    const result = {
+    const result = createAutocompleteResultForTesting({
       matches: [match1, match2, match3],
-      suggestionGroupsMap: {},
-    } as any;
+    });
 
     const available = element.getAvailableSelections(result);
 
@@ -149,10 +287,11 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
         SelectionStep.kStateOrLine);
     assertDeepEquals(available[0]!, prev);
 
-    const prevStart = element.getNextSelection(
+    // getNextSelection always wraps cyclically.
+    const prevStartCycle = element.getNextSelection(
         result, available[0]!, SelectionDirection.kBackward,
         SelectionStep.kStateOrLine);
-    assertDeepEquals(available[2]!, prevStart);
+    assertDeepEquals(available[2]!, prevStartCycle);
   });
 
   test('getNextSelection AllLines (PageUp/PageDown)', () => {
@@ -160,10 +299,9 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
     const match2 = createAutocompleteMatch();
     match2.supportsDeletion = true;  // adds a focused button
     const match3 = createAutocompleteMatch();
-    const result = {
+    const result = createAutocompleteResultForTesting({
       matches: [match1, match2, match3],
-      suggestionGroupsMap: {},
-    } as any;
+    });
 
     const available = element.getAvailableSelections(result);
     assertEquals(4, available.length);
@@ -180,19 +318,29 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
         result, available[3]!, SelectionDirection.kBackward,
         SelectionStep.kAllLines);
     assertDeepEquals(available[0]!, pageUp);
+
+    // Backward AllLines from unselected state (line -1) stays at line -1.
+    const defaultSelection = {
+      line: -1,
+      state: SelectionLineState.kNormal,
+      actionIndex: 0,
+    };
+    const backwardFromDefault = element.getNextSelection(
+        result, defaultSelection, SelectionDirection.kBackward,
+        SelectionStep.kAllLines);
+    assertDeepEquals(defaultSelection, backwardFromDefault);
   });
 
   test('getNextSelection All SelectionLineState types', () => {
     const match = createAutocompleteMatch();
     match.keywordModel =
-        createKeywordModelForTesting({chipHint: 'Search keyword'});
-    match.actions = [{} as any, {} as any];
+        createMatchKeywordModelForTesting({chipHint: 'Search keyword'});
+    match.actions = [createActionForTesting(), createActionForTesting()];
     match.supportsDeletion = true;
 
-    const result = {
+    const result = createAutocompleteResultForTesting({
       matches: [match],
-      suggestionGroupsMap: {},
-    } as any;
+    });
 
     const available = element.getAvailableSelections(result);
     assertEquals(5, available.length);
@@ -276,13 +424,15 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
     const match1 = createAutocompleteMatch();
     match1.supportsDeletion = true;
     const match2 = createAutocompleteMatch();
-    const result = {
+    const result = createAutocompleteResultForTesting({
       matches: [match1, match2],
-      suggestionGroupsMap: {},
-    } as any;
+    });
 
     const available = element.getAvailableSelections(result);
     assertEquals(3, available.length);
+    // available[0] = line 0 (normal)
+    // available[1] = line 0 (remove button)
+    // available[2] = line 1 (normal)
 
     assertDeepEquals(
         available[2]!,
@@ -294,6 +444,73 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
         element.getNextSelection(
             result, available[2]!, SelectionDirection.kBackward,
             SelectionStep.kWholeLine));
+
+    // Stepping backward (ArrowUp) from the remove button of line 0 should wrap
+    // to the suggestion above (line 1 normal), NOT stay on line 0 normal.
+    assertDeepEquals(
+        available[2]!,
+        element.getNextSelection(
+            result, available[1]!, SelectionDirection.kBackward,
+            SelectionStep.kWholeLine));
+
+    // Stepping forward (ArrowDown) from the remove button of line 0 should go
+    // to the suggestion below (line 1 normal).
+    assertDeepEquals(
+        available[2]!,
+        element.getNextSelection(
+            result, available[1]!, SelectionDirection.kForward,
+            SelectionStep.kWholeLine));
+
+    // Test with 3 matches where middle match has a remove button.
+    const match3 = createAutocompleteMatch();
+    const result3 = createAutocompleteResultForTesting({
+      matches: [match2, match1, match3],
+    });
+    // result3 matches:
+    // match 0 (line 0, normal)
+    // match 1 (line 1, normal + remove button)
+    // match 2 (line 2, normal)
+    const available3 = element.getAvailableSelections(result3);
+    assertEquals(4, available3.length);
+    const removeBtnLine1 = available3[2]!;
+    assertEquals(
+        SelectionLineState.kFocusedButtonRemoveSuggestion,
+        removeBtnLine1.state);
+    assertEquals(1, removeBtnLine1.line);
+
+    // ArrowUp (kBackward, kWholeLine) from remove button on line 1 should focus
+    // line 0 (suggestion above), NOT line 1.
+    assertDeepEquals(
+        available3[0]!,
+        element.getNextSelection(
+            result3, removeBtnLine1, SelectionDirection.kBackward,
+            SelectionStep.kWholeLine));
+
+    // ArrowDown (kForward, kWholeLine) from remove button on line 1 should
+    // focus line 2 (suggestion below).
+    assertDeepEquals(
+        available3[3]!,
+        element.getNextSelection(
+            result3, removeBtnLine1, SelectionDirection.kForward,
+            SelectionStep.kWholeLine));
+
+    // Single match with remove button: pressing ArrowUp or ArrowDown falls back
+    // to focusing the match itself since no other lines exist.
+    const singleMatchResult = createAutocompleteResultForTesting({
+      matches: [match1],
+    });
+    const singleAvailable = element.getAvailableSelections(singleMatchResult);
+    assertEquals(2, singleAvailable.length);
+    assertDeepEquals(
+        singleAvailable[0]!,
+        element.getNextSelection(
+            singleMatchResult, singleAvailable[1]!,
+            SelectionDirection.kBackward, SelectionStep.kWholeLine));
+    assertDeepEquals(
+        singleAvailable[0]!,
+        element.getNextSelection(
+            singleMatchResult, singleAvailable[1]!, SelectionDirection.kForward,
+            SelectionStep.kWholeLine));
   });
 
   test('getNextSelection Empty Results Edge Cases', () => {
@@ -304,10 +521,9 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
     };
 
     // Empty result matches
-    const result = {
+    const result = createAutocompleteResultForTesting({
       matches: [],
-      suggestionGroupsMap: {},
-    } as any;
+    });
     assertDeepEquals(
         selection,
         element.getNextSelection(
@@ -330,11 +546,55 @@ suite('CrComponentsSearchboxSelectionMixinTest', () => {
       state: SelectionLineState.kFocusedButtonContextEntrypoint,
       actionIndex: 0,
     }));
+    assertFalse(selectionIsNativelySupported({
+      line: -1,
+      state: SelectionLineState.kFocusedButtonVoiceSearch,
+      actionIndex: 0,
+    }));
+    assertFalse(selectionIsNativelySupported({
+      line: -1,
+      state: SelectionLineState.kFocusedButtonLensSearch,
+      actionIndex: 0,
+    }));
+    assertFalse(selectionIsNativelySupported({
+      line: -1,
+      state: SelectionLineState.kFocusedButtonContextualChip,
+      actionIndex: 0,
+    }));
   });
 
-  test('selectionToString', () => {
-    const str = selectionToString(
-        {line: 5, state: SelectionLineState.kNormal, actionIndex: 0});
-    assertEquals('{5,1,0}', str);
+  test('instant keyword match selection', () => {
+    const normalMatch = createAutocompleteMatch();
+    const instantMatch = createAutocompleteMatch();
+    instantMatch.keywordModel = createMatchKeywordModelForTesting({
+      type: KeywordType.kInstant,
+      keyword: '@bookmarks',
+      chipHint: 'Bookmarks',
+    });
+
+    const result = createAutocompleteResultForTesting({
+      matches: [normalMatch, instantMatch],
+    });
+
+    const available = element.getAvailableSelections(result);
+    assertEquals(2, available.length);
+    assertDeepEquals(
+        {line: 0, state: SelectionLineState.kNormal, actionIndex: 0},
+        available[0]);
+    assertDeepEquals(
+        {line: 1, state: SelectionLineState.kKeywordMode, actionIndex: 0},
+        available[1]);
+
+    // WholeLine stepping navigates directly to kKeywordMode on the instant
+    // match.
+    const next = element.getNextSelection(
+        result, available[0]!, SelectionDirection.kForward,
+        SelectionStep.kWholeLine);
+    assertDeepEquals(available[1]!, next);
+
+    const prev = element.getNextSelection(
+        result, available[1]!, SelectionDirection.kBackward,
+        SelectionStep.kWholeLine);
+    assertDeepEquals(available[0]!, prev);
   });
 });

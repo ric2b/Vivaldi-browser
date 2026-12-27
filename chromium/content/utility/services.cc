@@ -13,7 +13,6 @@
 #include "base/task/thread_type.h"
 #include "build/branding_buildflags.h"
 #include "build/build_config.h"
-#include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/services/storage/public/mojom/storage_service.mojom.h"
 #include "components/services/storage/storage_service_impl.h"
 #include "content/child/child_process.h"
@@ -22,6 +21,9 @@
 #include "content/public/utility/utility_thread.h"
 #include "content/services/devtools_media_encoding_service/devtools_media_encoding_service_impl.h"
 #include "content/services/devtools_media_encoding_service/public/mojom/devtools_media_encoding_service.mojom.h"
+#include "content/services/resource_broker/public/mojom/resource_broker.mojom.h"
+#include "content/services/resource_broker/resource_broker_service_impl.h"
+#include "content/utility/on_device_model/on_device_model_sandbox_init.h"
 #include "device/vr/buildflags/buildflags.h"
 #include "media/base/media_switches.h"
 #include "media/gpu/buildflags.h"
@@ -99,10 +101,13 @@ extern sandbox::TargetServices* g_utility_target_services;
 #include "chromeos/ash/experiences/arc/video_accelerator/oop_arc_video_accelerator_factory.h"
 #endif  // BUILDFLAG(IS_CHROMEOS) && BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
 
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
+#include "media/mojo/services/oop_video_decoder_factory_process_service.h"  // nogncheck
+#endif  // BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
+
 #if BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
 #include "content/common/features.h"
 #include "media/mojo/services/mojo_video_encode_accelerator_provider_factory.h"
-#include "media/mojo/services/oop_video_decoder_factory_process_service.h"  // nogncheck
 #endif
 
 #if BUILDFLAG(ENABLE_ACCESSIBILITY_SERVICE)
@@ -308,6 +313,13 @@ auto RunMediaDrmSupportService(
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
+auto RunResourceBroker(
+    mojo::PendingReceiver<resource_broker::mojom::ResourceBrokerService>
+        receiver) {
+  return std::make_unique<resource_broker::ResourceBrokerServiceImpl>(
+      std::move(receiver));
+}
+
 auto RunStorageService(
     mojo::PendingReceiver<storage::mojom::StorageService> receiver) {
   return std::make_unique<storage::StorageServiceImpl>(
@@ -365,13 +377,15 @@ auto RunOOPArcVideoAcceleratorFactoryService(
 #endif  // BUILDFLAG(IS_CHROMEOS) && \
         // BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
 
-#if BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 auto RunOOPVideoDecoderFactoryProcessService(
     mojo::PendingReceiver<media::mojom::VideoDecoderFactoryProcess> receiver) {
   return std::make_unique<media::OOPVideoDecoderFactoryProcessService>(
       std::move(receiver), ChildProcess::current()->io_task_runner());
 }
+#endif  // BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
 
+#if BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
 auto RunVideoEncodeAcceleratorProviderFactory(
     mojo::PendingReceiver<media::mojom::VideoEncodeAcceleratorProviderFactory>
         receiver) {
@@ -380,8 +394,7 @@ auto RunVideoEncodeAcceleratorProviderFactory(
   factory->BindReceiver(std::move(receiver));
   return factory;
 }
-
-#endif  // (BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
+#endif  // BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
 
 }  // namespace
 
@@ -404,17 +417,16 @@ void RegisterMainThreadServices(mojo::ServiceFactory& services) {
   services.Add(RunAudio);
 
   services.Add(RunDataDecoder);
+  services.Add(RunResourceBroker);
   services.Add(RunStorageService);
   services.Add(RunTracing);
   services.Add(RunVideoCapture);
 
-#if BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
+#if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
   services.Add(RunOOPVideoDecoderFactoryProcessService);
 #endif
 
-  if (optimization_guide::features::CanLaunchOnDeviceModelService()) {
-    services.Add(RunOnDeviceModel);
-  }
+  services.Add(RunOnDeviceModel);
 
 #if BUILDFLAG(IS_WIN) || (BUILDFLAG(GOOGLE_CHROME_BRANDING) && \
                           (BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)))

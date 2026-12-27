@@ -87,6 +87,7 @@ cc_library(
     "//src/tint/lang/core/constant",
     "//src/tint/lang/core/intrinsic",
     "//src/tint/lang/core/ir",
+    "//src/tint/lang/core/ir/validator",
     "//src/tint/lang/core/ir:test",
     "//src/tint/lang/core/type",
     "//src/tint/lang/spirv",
@@ -110,5 +111,10 @@ cc_library(
   ],
   copts = COPTS,
   visibility = ["//visibility:public"],
+)
+
+alias(
+  name = "tint_build_spv_writer",
+  actual = "//src/tint:tint_build_spv_writer_true",
 )
 

@@ -14,6 +14,8 @@
 #include "base/test/task_environment.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_cookie_synchronizer.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_permission_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
@@ -32,14 +34,20 @@
 #include "components/contextual_tasks/public/mock_contextual_tasks_service.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/web_contents_tester.h"
+#include "extensions/buildflags/buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/extensions/tab_helper.h"
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/actions/chrome_action_id.h"
@@ -290,12 +298,27 @@ class ContextualTasksSidePanelCoordinatorTest : public testing::Test {
                : nullptr;
   }
 
+  void SetPermissionControllerForTesting(
+      std::unique_ptr<ContextualTasksPermissionController> controller) {
+    coordinator_->permission_controller_ = std::move(controller);
+  }
+
   std::unique_ptr<KeyedService> CreateMockContextController(
       content::BrowserContext* context) {
     auto mock = std::make_unique<NiceMock<MockContextualTasksService>>();
     mock_controller_ = mock.get();
     return mock;
   }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+  void TriggerOnSeeExtensionsClicked() {
+    coordinator_->OnSeeExtensionsClicked();
+  }
+
+  ContextualTasksExtensionsContainer* GetExtensionsContainer() {
+    return coordinator_->extensions_container_.get();
+  }
+#endif
 
  protected:
   content::BrowserTaskEnvironment task_environment_;
@@ -379,6 +402,12 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest, ShowSidePanelSetsEntryPoint) {
   coordinator_->Show(
       false,
       omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_TOOLBAR_BUTTON);
+}
+
+TEST_F(ContextualTasksSidePanelCoordinatorTest, CloseClearsLocalTabUnderlines) {
+  EXPECT_CALL(mock_active_task_context_provider_, ClearAllLocalTabUnderlines())
+      .Times(1);
+  coordinator_->Close();
 }
 
 TEST_F(ContextualTasksSidePanelCoordinatorTest, CloseSidePanelWhenNotEligible) {
@@ -600,11 +629,37 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest, OpenInZeroStateCreatesNewTask) {
 }
 
 TEST_F(ContextualTasksSidePanelCoordinatorTest,
-       CloseZeroStateTaskDisassociatesTab) {
+       CloseZeroStateTaskPreservesTabWhenEphemeralBranded) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeatureWithParameters(
       kContextualTasksEphemeralBrandedEntryPoint,
       {{"ContextualTasksEntryPoint", "toolbar-ephemeral-branded"}});
+
+  ContextualTask zero_state_task(base::Uuid::GenerateRandomV4());
+  tabs::TabInterface* active_tab = tab_list_->GetActiveTab();
+  SessionID active_tab_id =
+      sessions::SessionTabHelper::IdForTab(active_tab->GetContents());
+
+  EXPECT_CALL(*mock_controller_, GetContextualTaskForTab(active_tab_id))
+      .WillRepeatedly(Return(zero_state_task));
+  EXPECT_CALL(*mock_controller_,
+              GetTabsAssociatedWithTask(zero_state_task.GetTaskId()))
+      .WillRepeatedly(Return(std::vector<SessionID>{active_tab_id}));
+
+  EXPECT_CALL(
+      *mock_controller_,
+      DisassociateTabFromTask(zero_state_task.GetTaskId(), active_tab_id))
+      .Times(0);
+
+  coordinator_->Close();
+}
+
+TEST_F(ContextualTasksSidePanelCoordinatorTest,
+       CloseZeroStateTaskDisassociatesTabWhenNotEphemeralBranded) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kContextualTasksEphemeralBrandedEntryPoint,
+      {{"ContextualTasksEntryPoint", "no-entry-point"}});
 
   ContextualTask zero_state_task(base::Uuid::GenerateRandomV4());
   tabs::TabInterface* active_tab = tab_list_->GetActiveTab();
@@ -1245,8 +1300,224 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest,
   content::WebContents* cached_wc =
       GetWebContentsForTaskForTesting(expected_task.GetTaskId());
   ASSERT_TRUE(cached_wc);
-  EXPECT_EQ(cached_wc->GetVisibleURL(), initial_url);
+  GURL expected_url(
+      "https://www.google.com/search?udm=50&q=test&cs=0&gsc=2&hl=en");
+  EXPECT_EQ(cached_wc->GetVisibleURL(), expected_url);
+}
+
+TEST_F(ContextualTasksSidePanelCoordinatorTest,
+       OpenInZeroState_LoadsDefaultAiPageUrl_WithRearchitectureFlag) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      kContextualTasksSidePanelRearchitecture);
+
+  auto* mock_ui_service = static_cast<MockContextualTasksUiService*>(
+      ContextualTasksUiServiceFactory::GetForBrowserContext(profile_.get()));
+
+  ContextualTask new_task(base::Uuid::GenerateRandomV4());
+  EXPECT_CALL(*mock_controller_, GetContextualTaskForTab(_))
+      .WillOnce(Return(std::nullopt))
+      .WillOnce(Return(std::nullopt))
+      .WillRepeatedly(Return(new_task));
+  EXPECT_CALL(*mock_controller_, CreateTask()).WillOnce(Return(new_task));
+
+  GURL default_ai_url("https://www.google.com/search?udm=50&aep=46");
+  ON_CALL(*mock_ui_service, GetInitialUrlForTask(new_task.GetTaskId()))
+      .WillByDefault(Return(std::nullopt));
+  ON_CALL(*mock_ui_service, GetDefaultAiPageUrlForTask(new_task.GetTaskId()))
+      .WillByDefault(Return(default_ai_url));
+
+  EXPECT_CALL(
+      *mock_ui_service,
+      SetInitialEntryPointForTask(
+          new_task.GetTaskId(),
+          omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_TOOLBAR_BUTTON))
+      .Times(1);
+  EXPECT_CALL(*mock_panel_host_, Show(_)).Times(1);
+
+  coordinator_->OpenInZeroState();
+
+  content::WebContents* cached_wc =
+      GetWebContentsForTaskForTesting(new_task.GetTaskId());
+  ASSERT_TRUE(cached_wc);
+  GURL expected_url(
+      "https://www.google.com/search?udm=50&aep=46&cs=0&gsc=2&hl=en");
+  EXPECT_EQ(cached_wc->GetVisibleURL(), expected_url);
+}
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+// The extensions menu dereferences extensions::TabHelper::FromWebContents()
+// without a null check, so the side panel's WebContents must have one attached
+// even though it is not a tab.
+TEST_F(ContextualTasksSidePanelCoordinatorTest,
+       PanelWebContentsHasExtensionsTabHelper) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeature(
+      kContextualTasksSidePanelRearchitecture);
+
+  ContextualTask expected_task(base::Uuid::GenerateRandomV4());
+  ON_CALL(*mock_controller_, GetContextualTaskForTab(_))
+      .WillByDefault(Return(expected_task));
+
+  coordinator_->Show(
+      /*transition_from_tab=*/false,
+      omnibox::ChromeAimEntryPoint::UNKNOWN_AIM_ENTRY_POINT,
+      /*use_no_animation=*/true);
+
+  content::WebContents* panel_contents =
+      GetWebContentsForTaskForTesting(expected_task.GetTaskId());
+  ASSERT_TRUE(panel_contents);
+  EXPECT_TRUE(extensions::TabHelper::FromWebContents(panel_contents));
+}
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+TEST_F(ContextualTasksSidePanelCoordinatorTest,
+       OnSeeExtensionsClicked_NoActiveContents) {
+  TriggerOnSeeExtensionsClicked();
+  EXPECT_EQ(GetExtensionsContainer(), nullptr);
+}
+#endif
+
+TEST_F(ContextualTasksSidePanelCoordinatorTest,
+       TimeToFirstContentfulPaint_RecordedOncePerSession) {
+  base::HistogramTester histogram_tester;
+
+  ContextualTask task(base::Uuid::GenerateRandomV4());
+  ON_CALL(*mock_controller_, GetContextualTaskForTab(_))
+      .WillByDefault(Return(task));
+
+  coordinator_->Show(
+      /*transition_from_tab=*/false,
+      omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_TOOLBAR_BUTTON);
+
+  content::WebContents* cached_wc =
+      GetWebContentsForTaskForTesting(task.GetTaskId());
+  ASSERT_TRUE(cached_wc);
+
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToFirstContentfulPaint", 0);
+
+  // Trigger RecordTimeToFirstContentfulPaint with unrelated WebContents (should
+  // be ignored).
+  auto other_wc = content::WebContentsTester::CreateTestWebContents(
+      profile_.get(), nullptr);
+  coordinator_->RecordTimeToFirstContentfulPaint(other_wc.get());
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToFirstContentfulPaint", 0);
+
+  // Trigger RecordTimeToFirstContentfulPaint with the cached WebContents.
+  coordinator_->RecordTimeToFirstContentfulPaint(cached_wc);
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToFirstContentfulPaint", 1);
+
+  // Duplicate paint event in the same session should NOT record again.
+  coordinator_->RecordTimeToFirstContentfulPaint(cached_wc);
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToFirstContentfulPaint", 1);
+
+  // Calling Show() again starts a new session, resetting the recorded flag.
+  coordinator_->Show(
+      /*transition_from_tab=*/false,
+      omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_TOOLBAR_BUTTON);
+
+  coordinator_->RecordTimeToFirstContentfulPaint(cached_wc);
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToFirstContentfulPaint", 2);
+}
+
+TEST_F(ContextualTasksSidePanelCoordinatorTest,
+       TimeToHandshakeComplete_RecordedOncePerSession) {
+  base::HistogramTester histogram_tester;
+
+  ContextualTask task(base::Uuid::GenerateRandomV4());
+  ON_CALL(*mock_controller_, GetContextualTaskForTab(_))
+      .WillByDefault(Return(task));
+
+  coordinator_->Show(
+      /*transition_from_tab=*/false,
+      omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_TOOLBAR_BUTTON);
+
+  content::WebContents* cached_wc =
+      GetWebContentsForTaskForTesting(task.GetTaskId());
+  ASSERT_TRUE(cached_wc);
+
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToHandshakeComplete", 0);
+
+  // Trigger RecordTimeToHandshakeComplete with unrelated WebContents (should be
+  // ignored).
+  auto other_wc = content::WebContentsTester::CreateTestWebContents(
+      profile_.get(), nullptr);
+  coordinator_->RecordTimeToHandshakeComplete(other_wc.get());
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToHandshakeComplete", 0);
+
+  // Trigger RecordTimeToHandshakeComplete with the cached WebContents.
+  coordinator_->RecordTimeToHandshakeComplete(cached_wc);
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToHandshakeComplete", 1);
+
+  // Duplicate handshake complete event in the same session should NOT record
+  // again.
+  coordinator_->RecordTimeToHandshakeComplete(cached_wc);
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToHandshakeComplete", 1);
+
+  // Calling Show() again starts a new session, resetting the recorded flag.
+  coordinator_->Show(
+      /*transition_from_tab=*/false,
+      omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_TOOLBAR_BUTTON);
+
+  coordinator_->RecordTimeToHandshakeComplete(cached_wc);
+  histogram_tester.ExpectTotalCount(
+      "ContextualTasks.SidePanel.TimeToHandshakeComplete", 2);
+}
+
+class MockContextualTasksPermissionController
+    : public ContextualTasksPermissionController {
+ public:
+  explicit MockContextualTasksPermissionController(
+      BrowserWindowInterface* browser_window)
+      : ContextualTasksPermissionController(browser_window) {}
+
+  ~MockContextualTasksPermissionController() override = default;
+
+  MOCK_METHOD(void, PushStateToWebUINow, (), (override));
+};
+
+TEST_F(ContextualTasksSidePanelCoordinatorTest,
+       OnActiveTabChanged_PushesPermissionState) {
+  auto permission_controller =
+      std::make_unique<MockContextualTasksPermissionController>(
+          browser_window_.get());
+  auto* permission_controller_ptr = permission_controller.get();
+  SetPermissionControllerForTesting(std::move(permission_controller));
+
+  tabs::TabInterface* tab1 = CreateMockTab();
+  ON_CALL(*tab_list_, GetActiveTab()).WillByDefault(Return(tab1));
+
+  base::Uuid task_id = base::Uuid::GenerateRandomV4();
+  ContextualTask task(task_id);
+  EXPECT_CALL(*mock_controller_, GetContextualTaskForTab(testing::_))
+      .WillRepeatedly(Return(task));
+  EXPECT_CALL(*mock_controller_, GetTabsAssociatedWithTask(task_id))
+      .WillRepeatedly(Return(std::vector<SessionID>{
+          sessions::SessionTabHelper::IdForTab(tab1->GetContents())}));
+
+  CreateCachedWebContentsForTesting(task_id, /*is_open=*/true);
+
+  content::WebContents* panel_contents =
+      GetWebContentsForTaskForTesting(task_id);
+  ASSERT_TRUE(panel_contents);
+
+  ON_CALL(*tab_list_, GetActiveTab()).WillByDefault(Return(tab1));
+
+  base::RunLoop run_loop;
+  EXPECT_CALL(*permission_controller_ptr, PushStateToWebUINow())
+      .WillOnce([&]() { run_loop.Quit(); });
+  coordinator_->OnActiveTabChanged(*tab_list_, tab1);
+  run_loop.Run();
 }
 
 }  // namespace contextual_tasks
-

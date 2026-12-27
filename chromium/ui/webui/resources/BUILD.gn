@@ -2,6 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//components/signin/features.gni")
 import("//crypto/features.gni")
 import("//tools/grit/grit_rule.gni")
 import("//ui/webui/resources/tools/generate_grd.gni")
@@ -54,6 +55,7 @@ generate_grd("build_grd") {
     public_deps += [
       "cr_components/app_management:build_grdp",
       "cr_components/color_change_listener:build_grdp",
+      "cr_components/cr_lottie:build_grdp",
       "cr_components/cr_shortcut_input:build_grdp",
       "cr_components/customize_color_scheme_mode:build_grdp",
       "cr_components/history:build_grdp",
@@ -76,6 +78,7 @@ generate_grd("build_grd") {
       "$root_gen_dir/ui/webui/resources/cr_components/color_change_listener/resources.grdp",
       "$root_gen_dir/ui/webui/resources/cr_components/page_image_service/resources.grdp",
       "$target_gen_dir/cr_components/app_management/resources.grdp",
+      "$target_gen_dir/cr_components/cr_lottie/resources.grdp",
       "$target_gen_dir/cr_components/cr_shortcut_input/resources.grdp",
       "$target_gen_dir/cr_components/customize_color_scheme_mode/resources.grdp",
       "$target_gen_dir/cr_components/history_clusters/resources.grdp",
@@ -120,6 +123,11 @@ generate_grd("build_grd") {
     public_deps += [ ":build_cros_styles_grdp" ]
     grdp_files += [ "$target_gen_dir/cros_styles_resources.grdp" ]
   }
+
+  if (enable_dice_support) {
+    public_deps += [ "cr_components/signin:build_grdp" ]
+    grdp_files += [ "$target_gen_dir/cr_components/signin/resources.grdp" ]
+  }
 }
 
 if (is_chromeos) {
@@ -138,6 +146,7 @@ grit("resources") {
   enable_input_discovery_for_gn_analyze = false
   source = "$target_gen_dir/webui_resources.grd"
   deps = [ ":build_grd" ]
+  public_deps = [ "//ui/base:webui_resource_path" ]
 
   outputs = [
     "grit/webui_resources.h",
@@ -163,6 +172,7 @@ if (enable_webui_generate_code_cache) {
       "$target_gen_dir/cr_elements/code_cache_resources.grdp",
       "$target_gen_dir/cr_components/color_change_listener/code_cache_resources.grdp",
       "$target_gen_dir/cr_components/commerce/code_cache_resources.grdp",
+      "$target_gen_dir/cr_components/cr_lottie/code_cache_resources.grdp",
       "$target_gen_dir/cr_components/customize_color_scheme_mode/code_cache_resources.grdp",
       "$target_gen_dir/cr_components/help_bubble/code_cache_resources.grdp",
       "$target_gen_dir/cr_components/managed_dialog/code_cache_resources.grdp",
@@ -172,6 +182,7 @@ if (enable_webui_generate_code_cache) {
     public_deps = [
       "cr_components/color_change_listener:build_code_cache_grdp",
       "cr_components/commerce:build_code_cache_grdp",
+      "cr_components/cr_lottie:build_code_cache_grdp",
       "cr_components/customize_color_scheme_mode:build_code_cache_grdp",
       "cr_components/help_bubble:build_code_cache_grdp",
       "cr_components/managed_dialog:build_code_cache_grdp",
@@ -187,6 +198,7 @@ if (enable_webui_generate_code_cache) {
     enable_input_discovery_for_gn_analyze = false
     source = "$target_gen_dir/webui_code_cache_resources.grd"
     deps = [ ":build_code_cache_grd" ]
+    public_deps = [ "//ui/base:webui_resource_path" ]
 
     outputs = [
       "grit/webui_code_cache_resources.h",

@@ -21,20 +21,25 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <utility>
 
 #include "base/bit_cast.h"
-#include "base/check_deref.h"
 #include "base/check_op.h"
+#include "base/compiler_specific.h"
 #include "base/containers/to_vector.h"
+#include "base/memory/raw_ref.h"
+#include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
 #include "base/numerics/checked_math.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
+#include "base/time/time.h"
+#include "base/timer/elapsed_timer.h"
 #include "components/cbor/cbor_buildflags.h"
 #include "components/cbor/constants.h"
-#include "components/cbor/float_conversions.h"
+#include "components/cbor/experiment_metrics.h"
 
 #if BUILDFLAG(USE_CBOR_RUST)
 #include "components/cbor/rust/cbor_rust.h"
@@ -42,12 +47,13 @@
 
 namespace cbor {
 
+BASE_FEATURE(kUseRustCborParser, base::FEATURE_DISABLED_BY_DEFAULT);
+
 #if BUILDFLAG(USE_CBOR_RUST)
 #define ASSERT_DECODER_ERROR_EQ(cpp_err, rust_err)                   \
   static_assert(std::to_underlying(Reader::DecoderError::cpp_err) == \
-                std::to_underlying(cbor::rust::ErrorCode::Tag::rust_err))
+                std::to_underlying(cbor::rust::Error::Tag::rust_err))
 // LINT.IfChange(DecoderErrorAsserts)
-ASSERT_DECODER_ERROR_EQ(CBOR_NO_ERROR, Ok);
 ASSERT_DECODER_ERROR_EQ(UNSUPPORTED_MAJOR_TYPE, UnsupportedMajorType);
 ASSERT_DECODER_ERROR_EQ(UNKNOWN_ADDITIONAL_INFO, UnknownAdditionalInfo);
 ASSERT_DECODER_ERROR_EQ(INCOMPLETE_CBOR_DATA, IncompleteCborData);
@@ -63,7 +69,7 @@ ASSERT_DECODER_ERROR_EQ(UNSUPPORTED_FLOATING_POINT_VALUE,
 ASSERT_DECODER_ERROR_EQ(OUT_OF_RANGE_INTEGER_VALUE, OutOfRangeIntegerValue);
 ASSERT_DECODER_ERROR_EQ(DUPLICATE_KEY, DuplicateKey);
 ASSERT_DECODER_ERROR_EQ(UNKNOWN_ERROR, UnknownError);
-// LINT.ThenChange(//components/cbor/reader.h:DecoderError,//components/cbor/rust/reader.rs:ErrorCode)
+// LINT.ThenChange(//components/cbor/reader.h:DecoderError,//components/cbor/rust/reader.rs:Error)
 #undef ASSERT_DECODER_ERROR_EQ
 #endif
 
@@ -105,28 +111,52 @@ const char kNonMinimalCBOREncoding[] =
 const char kUnsupportedSimpleValue[] =
     "Unsupported or unassigned simple value.";
 const char kUnsupportedFloatingPointValue[] =
-    "Floating point numbers are not supported unless the "
-    "`allow_floating_point` configuration option is set.";
+    "Floating point numbers are not supported.";
 const char kOutOfRangeIntegerValue[] =
     "Integer values must be between INT64_MIN and INT64_MAX.";
 const char kMapKeyDuplicate[] = "Duplicate map keys are not allowed.";
 const char kUnknownError[] = "An unknown error occured.";
 
-#if BUILDFLAG(USE_CBOR_RUST)
+class [[nodiscard]] ScopedMetricsReporter {
+ public:
+  ScopedMetricsReporter(size_t payload_size,
+                        const Reader::DecoderError& error_code LIFETIME_BOUND)
+      : payload_size_(payload_size), error_code_(error_code) {}
+  ScopedMetricsReporter(size_t, Reader::DecoderError&&) = delete;
 
-Value ConvertRustMapKeyToCpp(const cbor::rust::MapKey& rust_key) {
-  switch (rust_key.kind().tag) {
-    case cbor::rust::MapKeyKind::Tag::Int:
-      return Value(CHECK_DEREF(rust_key.as_int()));
-    case cbor::rust::MapKeyKind::Tag::String:
-      return Value(CHECK_DEREF(rust_key.as_string()).to_string_view(),
-                   Value::Type::STRING);
-    case cbor::rust::MapKeyKind::Tag::Bytestring:
-      return Value(CHECK_DEREF(rust_key.as_bytestring()).to_span());
+  ScopedMetricsReporter(const ScopedMetricsReporter&) = delete;
+  ScopedMetricsReporter& operator=(const ScopedMetricsReporter&) = delete;
+
+  ~ScopedMetricsReporter() {
+    const base::TimeDelta elapsed = timer_.Elapsed();
+
+    UMA_HISTOGRAM_ENUMERATION("CBOR.Read.Result", *error_code_);
+    UMA_HISTOGRAM_COUNTS_10M("CBOR.Read.Size",
+                             base::saturated_cast<int>(payload_size_));
+    if (base::TimeTicks::IsHighResolution()) {
+      UMA_HISTOGRAM_CUSTOM_MICROSECONDS_TIMES("CBOR.Read.Duration", elapsed,
+                                              base::Microseconds(1),
+                                              base::Milliseconds(100), 50);
+    }
   }
-  NOTREACHED();
-}
+
+ private:
+  const size_t payload_size_;
+  const base::raw_ref<const Reader::DecoderError> error_code_;
+  const base::ElapsedTimer timer_;
+};
+
+// Resolves `Reader::Config::use_rust`, defaulting to `kUseRustCborParser`.
+bool ShouldUseRustParser(std::optional<bool> use_rust) {
+  if (use_rust.has_value()) {
+    return *use_rust;
+  }
+#if BUILDFLAG(USE_CBOR_RUST)
+  return base::FeatureList::IsEnabled(kUseRustCborParser);
+#else
+  return false;
 #endif
+}
 
 }  // namespace
 
@@ -138,39 +168,54 @@ Reader::Reader(base::span<const uint8_t> data)
 Reader::~Reader() = default;
 
 #if BUILDFLAG(USE_CBOR_RUST)
+// static
+Value Reader::ConvertRustMapKeyToCpp(const cbor::rust::MapKey& rust_key) {
+  switch (rust_key.kind().tag) {
+    case cbor::rust::MapKeyKind::Tag::Int:
+      return Value(*rust_key.as_int());
+    case cbor::rust::MapKeyKind::Tag::String:
+      return Value(rust_key.as_string()->to_string_view());
+    case cbor::rust::MapKeyKind::Tag::Bytestring:
+      return Value(rust_key.as_bytestring()->to_span());
+    case cbor::rust::MapKeyKind::Tag::InvalidUtf8:
+      // Unreachable when parsing (`allow_invalid_utf8` does not apply to map
+      // keys); exists so `Writer` can encode test-only `INVALID_UTF8` keys.
+      return Value(rust_key.as_invalid_utf8()->to_span(),
+                   Value::Type::INVALID_UTF8);
+  }
+  NOTREACHED();
+}
+
+// static
 Value Reader::ConvertRustValueToCpp(const cbor::rust::Value& rust_val) {
   switch (rust_val.kind().tag) {
     case cbor::rust::ValueKind::Tag::Int:
-      return Value(CHECK_DEREF(rust_val.as_int()));
+      return Value(*rust_val.as_int());
     case cbor::rust::ValueKind::Tag::Boolean:
-      return Value(CHECK_DEREF(rust_val.as_bool()));
-    case cbor::rust::ValueKind::Tag::Float:
-      return Value(CHECK_DEREF(rust_val.as_float()));
+      return Value(*rust_val.as_bool());
     case cbor::rust::ValueKind::Tag::Null:
-      return Value(Value::SimpleValue::NULL_VALUE);
+      return Value(Value::Null());
     case cbor::rust::ValueKind::Tag::Undefined:
-      return Value(Value::SimpleValue::UNDEFINED);
+      return Value(Value::Undefined());
     case cbor::rust::ValueKind::Tag::Bytestring:
-      return Value(CHECK_DEREF(rust_val.as_bytestring()).to_span(),
-                   Value::Type::BYTE_STRING);
+      return Value(rust_val.as_bytestring()->to_span());
     case cbor::rust::ValueKind::Tag::String:
-      return Value(CHECK_DEREF(rust_val.as_string()).to_string_view(),
-                   Value::Type::STRING);
+      return Value(rust_val.as_string()->to_string_view());
     case cbor::rust::ValueKind::Tag::InvalidUtf8:
-      return Value(CHECK_DEREF(rust_val.as_invalid_utf8()).to_span(),
+      return Value(rust_val.as_invalid_utf8()->to_span(),
                    Value::Type::INVALID_UTF8);
     case cbor::rust::ValueKind::Tag::Array: {
-      return Value(base::ToVector(CHECK_DEREF(rust_val.as_array()).to_span(),
+      return Value(base::ToVector(rust_val.as_array()->to_span(),
                                   ConvertRustValueToCpp));
     }
     case cbor::rust::ValueKind::Tag::Map: {
       return Value(Value::MapValue(
           base::sorted_unique,
-          base::ToVector(
-              CHECK_DEREF(rust_val.map_entries()), [](const auto& entry) {
-                return std::pair(ConvertRustMapKeyToCpp(*entry.key),
-                                 ConvertRustValueToCpp(*entry.value));
-              })));
+          base::ToVector(rust_val.map_entries()->to_span(),
+                         [](const auto& entry) {
+                           return std::pair(ConvertRustMapKeyToCpp(entry.key),
+                                            ConvertRustValueToCpp(entry.value));
+                         })));
     }
   }
   NOTREACHED();
@@ -206,66 +251,67 @@ std::optional<Value> Reader::Read(base::span<uint8_t const> data,
 // static
 std::optional<Value> Reader::Read(base::span<uint8_t const> data,
                                   const Config& config) {
+  DecoderError ignored_error_code_out = DecoderError::CBOR_NO_ERROR;
+  DecoderError& error_code_out =
+      config.error_code_out ? *config.error_code_out : ignored_error_code_out;
+
+  const bool use_rust = ShouldUseRustParser(config.use_rust);
+
+  std::optional<ScopedMetricsReporter> reporter;
+  if (internal::ShouldRecordMetrics(config.use_rust)) {
+    reporter.emplace(data.size(), error_code_out);
+  }
+
 #if BUILDFLAG(USE_CBOR_RUST)
-  if (config.use_rust) {
+  if (use_rust) {
     cbor::rust::Config rust_config;
     rust_config.allow_invalid_utf8 = config.allow_invalid_utf8;
-    rust_config.allow_floating_point = config.allow_floating_point;
     rust_config.max_nesting_level = config.max_nesting_level;
 
     size_t ignored_num_bytes_consumed;
     size_t& num_bytes_consumed = config.num_bytes_consumed
                                      ? *config.num_bytes_consumed
                                      : ignored_num_bytes_consumed;
-    DecoderError ignored_error_code_out;
-    DecoderError& error_code_out =
-        config.error_code_out ? *config.error_code_out : ignored_error_code_out;
 
-    cbor::rust::ParseResult result =
-        cbor::rust::parse_with_config_ffi(data, rust_config);
+    auto result = cbor::rust::parse_with_config(data, rust_config);
 
-    if (result.error_code.tag != cbor::rust::ErrorCode::Tag::Ok) {
+    if (!result.has_value()) {
       num_bytes_consumed = 0;
       // The static_cast is currently safe because the enum values in
       // cbor::Reader::DecoderError are initialized by the values of
-      // cbor::rust::ErrorCode.
-      error_code_out = static_cast<DecoderError>(result.error_code.tag);
+      // cbor::rust::Error.
+      error_code_out = static_cast<DecoderError>(result.err().tag);
       return std::nullopt;
     }
 
-    if (!config.num_bytes_consumed && result.bytes_consumed < data.size()) {
+    if (!config.num_bytes_consumed && result->bytes_consumed < data.size()) {
       error_code_out = DecoderError::EXTRANEOUS_DATA;
       return std::nullopt;
     }
 
-    num_bytes_consumed = result.bytes_consumed;
+    num_bytes_consumed = result->bytes_consumed;
     error_code_out = DecoderError::CBOR_NO_ERROR;
 
-    return ConvertRustValueToCpp(result.value);
+    return ConvertRustValueToCpp(result->value);
   }
 #else
-  CHECK(!config.use_rust)
-      << "CBOR Rust parser is statically disabled in this build";
+  CHECK(!use_rust) << "CBOR Rust parser is statically disabled in this build";
 #endif
 
   Reader reader(data);
   std::optional<Value> value =
       reader.DecodeCompleteDataItem(config, config.max_nesting_level);
 
-  auto error = reader.GetErrorCode();
+  error_code_out = reader.GetErrorCode();
   const bool success = value.has_value();
-  DCHECK_EQ(success, error == DecoderError::CBOR_NO_ERROR);
+  DCHECK_EQ(success, error_code_out == DecoderError::CBOR_NO_ERROR);
 
   if (config.num_bytes_consumed) {
     *config.num_bytes_consumed =
         success ? data.size() - reader.num_bytes_remaining() : 0;
   } else if (success && reader.num_bytes_remaining() > 0) {
-    error = DecoderError::EXTRANEOUS_DATA;
+    error_code_out = DecoderError::EXTRANEOUS_DATA;
     value.reset();
-  }
-
-  if (config.error_code_out) {
-    *config.error_code_out = error;
   }
 
   return value;
@@ -297,11 +343,7 @@ std::optional<Value> Reader::DecodeCompleteDataItem(const Config& config,
     case Value::Type::MAP:
       return ReadMapContent(*header, config, max_nesting_level);
     case Value::Type::SIMPLE_VALUE:
-    case Value::Type::FLOAT_VALUE:
-      // Floating point values also go here since they are also type 7.
-      return DecodeToSimpleValueOrFloat(*header, config);
-    case Value::Type::TAG:  // We explicitly don't support TAG.
-    case Value::Type::NONE:
+      return DecodeToSimpleValue(*header);
     case Value::Type::INVALID_UTF8:
       break;
   }
@@ -319,15 +361,13 @@ std::optional<Reader::DataItemHeader> Reader::DecodeDataItemHeader() {
   const auto major_type = GetMajorType(initial_byte.value());
   const uint8_t additional_info = GetAdditionalInfo(initial_byte.value());
 
-  std::optional<uint64_t> value =
-      ReadVariadicLengthInteger(major_type, additional_info);
+  std::optional<uint64_t> value = ReadVariadicLengthInteger(additional_info);
   return value ? std::make_optional(
                      DataItemHeader{major_type, additional_info, value.value()})
                : std::nullopt;
 }
 
 std::optional<uint64_t> Reader::ReadVariadicLengthInteger(
-    Value::Type type,
     uint8_t additional_info) {
   uint8_t additional_bytes = 0;
   if (additional_info < 24) {
@@ -357,13 +397,6 @@ std::optional<uint64_t> Reader::ReadVariadicLengthInteger(
     int_data |= b;
   }
 
-  if (type == Value::Type::SIMPLE_VALUE && additional_info >= 25 &&
-      additional_info <= 27) {
-    // This is a floating point value and so `additional_bytes` should not be
-    // treated as an integer by minimality checking.
-    return std::make_optional(int_data);
-  }
-
   return IsEncodingMinimal(additional_bytes, int_data)
              ? std::make_optional(int_data)
              : std::nullopt;
@@ -387,52 +420,13 @@ std::optional<Value> Reader::DecodeValueToUnsigned(uint64_t value) {
   return Value(static_cast<int64_t>(unsigned_value.ValueOrDie()));
 }
 
-std::optional<Value> Reader::DecodeToSimpleValueOrFloat(
-    const DataItemHeader& header,
-    const Config& config) {
+std::optional<Value> Reader::DecodeToSimpleValue(const DataItemHeader& header) {
   // ReadVariadicLengthInteger provides this bound.
   CHECK_LE(header.additional_info, 27);
   // Floating point numbers.
   if (header.additional_info > 24) {
-    if (!config.allow_floating_point) {
-      error_code_ = DecoderError::UNSUPPORTED_FLOATING_POINT_VALUE;
-      return std::nullopt;
-    }
-
-    switch (header.additional_info) {
-      case 25:
-        return Value(DecodeHalfPrecisionFloat(header.value));
-      case 26: {
-        double result =
-            base::bit_cast<float>(static_cast<uint32_t>(header.value));
-        if (!std::isfinite(result) ||
-            result ==
-                DecodeHalfPrecisionFloat(EncodeHalfPrecisionFloat(result))) {
-          // This could have been encoded as a 16 bit float.
-          // Note that we use `isfinite()` here to handle NaN since infinity
-          // and NaN can both be encoded in 16 bits but NaN doesn't compare
-          // with equality.
-          error_code_ = DecoderError::NON_MINIMAL_CBOR_ENCODING;
-          return std::nullopt;
-        }
-        return Value(result);
-      }
-      case 27: {
-        double result = base::bit_cast<double>(header.value);
-        float result_32 = result;
-        if (!std::isfinite(result) || result == result_32) {
-          // This could have been encoded as a 16 or 32 bit float.
-          // Note that we use `isfinite()` here to handle NaN since infinity
-          // and NaN can both be encoded in 16 bits but NaN doesn't compare
-          // with equality.
-          error_code_ = DecoderError::NON_MINIMAL_CBOR_ENCODING;
-          return std::nullopt;
-        }
-        return Value(result);
-      }
-      default:
-        NOTREACHED();
-    }
+    error_code_ = DecoderError::UNSUPPORTED_FLOATING_POINT_VALUE;
+    return std::nullopt;
   }
 
   // Since |header.additional_info| <= 24, ReadVariadicLengthInteger also
@@ -444,10 +438,13 @@ std::optional<Value> Reader::DecodeToSimpleValueOrFloat(
       static_cast<Value::SimpleValue>(static_cast<int>(header.value));
   switch (possibly_unsupported_simple_value) {
     case Value::SimpleValue::FALSE_VALUE:
+      return Value(false);
     case Value::SimpleValue::TRUE_VALUE:
+      return Value(true);
     case Value::SimpleValue::NULL_VALUE:
+      return Value(Value::Null());
     case Value::SimpleValue::UNDEFINED:
-      return Value(possibly_unsupported_simple_value);
+      return Value(Value::Undefined());
   }
 
   error_code_ = DecoderError::UNSUPPORTED_SIMPLE_VALUE;
@@ -464,7 +461,7 @@ std::optional<Value> Reader::ReadStringContent(
   }
 
   if (std::string_view cbor_string_view = base::as_string_view(*bytes);
-      base::IsStringUTF8(cbor_string_view)) {
+      base::IsStringUTF8AllowingNoncharacters(cbor_string_view)) {
     return Value(cbor_string_view);
   }
 

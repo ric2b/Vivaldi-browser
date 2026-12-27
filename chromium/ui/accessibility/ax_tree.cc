@@ -802,6 +802,18 @@ void AXTree::SetFocusedNodeShouldNeverBeIgnored() {
 }
 
 // static
+bool AXTree::MightBeIgnoredChildTreeHost(const AXNodeData& node_data) {
+  // `ComputeNodeIsIgnored` reads the focus as well, but the focus can only
+  // make a node unignored. This test is thus never false for a node that
+  // `AXNode::IsIgnored` reports as ignored.
+  return node_data.HasStringAttribute(
+             ax::mojom::StringAttribute::kChildTreeId) &&
+         (node_data.HasState(ax::mojom::State::kIgnored) ||
+          node_data.role == ax::mojom::Role::kNone ||
+          node_data.role == ax::mojom::Role::kRowGroup);
+}
+
+// static
 bool AXTree::ComputeNodeIsIgnored(const AXTreeData* optional_tree_data,
                                   const AXNodeData& node_data) {
   // A node with an ARIA presentational role (role="none") should also be
@@ -2423,6 +2435,16 @@ void AXTree::UpdateReverseRelations(AXNode* node,
     }
   }
 
+  // Update the set of nodes that could be ignored and host a child tree. The
+  // ignored state and the child tree ID can each change on their own, thus
+  // both need a check here. A node that goes away arrives here with empty
+  // data, which takes it out of the set.
+  if (MightBeIgnoredChildTreeHost(new_data)) {
+    ignored_child_tree_host_ids_.insert(id);
+  } else if (!is_new_node && MightBeIgnoredChildTreeHost(old_data)) {
+    ignored_child_tree_host_ids_.erase(id);
+  }
+
   // Update child tree id reverse map.
   std::optional<AXTreeID> old_tree_id = old_data.GetChildTreeID();
   std::optional<AXTreeID> new_tree_id = new_data.GetChildTreeID();
@@ -2653,8 +2675,12 @@ AXNode* AXTree::GetUnignoredAncestorFromId(AXNodeID node_id) const {
 AXNodeID AXTree::GetNextNegativeInternalNodeId() {
   AXNodeID return_value = next_negative_internal_node_id_;
   next_negative_internal_node_id_--;
-  if (next_negative_internal_node_id_ > 0)
-    next_negative_internal_node_id_ = -1;
+  if (next_negative_internal_node_id_ < kLastGeneratedBrowserNodeID ||
+      next_negative_internal_node_id_ > kFirstGeneratedBrowserNodeID) {
+    next_negative_internal_node_id_ = kFirstGeneratedBrowserNodeID;
+  }
+  // Fail on already-claimed node ID.
+  CHECK(!GetFromId(return_value));
   return return_value;
 }
 

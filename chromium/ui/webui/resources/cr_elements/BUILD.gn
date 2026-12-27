@@ -43,6 +43,10 @@ build_webui("build") {
     "cr_toolbar/cr_toolbar.ts",
     "cr_toolbar/cr_toolbar_search_field.html.ts",
     "cr_toolbar/cr_toolbar_search_field.ts",
+    "cr_toast/cr_toast.html.ts",
+    "cr_toast/cr_toast.ts",
+    "cr_tooltip/cr_tooltip.html.ts",
+    "cr_tooltip/cr_tooltip.ts",
   ]
 
   css_files = [
@@ -62,8 +66,10 @@ build_webui("build") {
     "cr_input/cr_input_style_lit.css",
     "cr_input/cr_input.css",
     "cr_shared_style_lit.css",
+    "cr_toast/cr_toast.css",
     "cr_toolbar/cr_toolbar.css",
     "cr_toolbar/cr_toolbar_search_field.css",
+    "cr_tooltip/cr_tooltip.css",
   ]
 
   if (!is_ios) {
@@ -76,8 +82,6 @@ build_webui("build") {
       "cr_slider/cr_slider.ts",
       "cr_textarea/cr_textarea.html.ts",
       "cr_textarea/cr_textarea.ts",
-      "cr_tooltip/cr_tooltip.html.ts",
-      "cr_tooltip/cr_tooltip.ts",
       "cr_url_list_item/cr_url_list_item.html.ts",
       "cr_url_list_item/cr_url_list_item.ts",
       "mouse_hoverable_mixin_lit.ts",
@@ -88,7 +92,6 @@ build_webui("build") {
       "cr_scrollable_lit.css",
       "cr_slider/cr_slider.css",
       "cr_textarea/cr_textarea.css",
-      "cr_tooltip/cr_tooltip.css",
       "cr_url_list_item/cr_url_list_item.css",
       "md_select_lit.css",
       "mwb_shared_vars.css",
@@ -106,6 +109,8 @@ build_webui("build") {
       #  - have a checked-in *.html.ts wrapper file instead of auto-generated
       "cr_a11y_announcer/cr_a11y_announcer.html.ts",
       "cr_a11y_announcer/cr_a11y_announcer.ts",
+      "cr_chip/cr_chip.html.ts",
+      "cr_chip/cr_chip.ts",
       "cr_collapse/cr_collapse.html.ts",
       "cr_collapse/cr_collapse.ts",
       "cr_drawer/cr_drawer.html.ts",
@@ -127,8 +132,6 @@ build_webui("build") {
       "cr_search_field/cr_search_field.html.ts",
       "cr_search_field/cr_search_field.ts",
       "cr_selectable_mixin.ts",
-      "cr_toast/cr_toast.html.ts",
-      "cr_toast/cr_toast.ts",
       "cr_toast/cr_toast_manager.html.ts",
       "cr_toast/cr_toast_manager.ts",
       "cr_toggle/cr_toggle.html.ts",
@@ -143,6 +146,7 @@ build_webui("build") {
       "action_link_lit.css",
       "cr_a11y_announcer/cr_a11y_announcer.css",
       "cr_actionable_row_style_lit.css",
+      "cr_chip/cr_chip.css",
       "cr_collapse/cr_collapse.css",
       "cr_drawer/cr_drawer.css",
       "cr_expand_button/cr_expand_button.css",
@@ -156,7 +160,6 @@ build_webui("build") {
       "cr_radio_button/cr_radio_button_style_lit.css",
       "cr_radio_group/cr_radio_group.css",
       "cr_search_field/cr_search_field.css",
-      "cr_toast/cr_toast.css",
       "cr_toast/cr_toast_manager.css",
       "cr_toggle/cr_toggle.css",
       "cr_view_manager/cr_view_manager.css",
@@ -183,8 +186,6 @@ build_webui("build") {
       # Web components files that either
       #  - don't have a corresponding .html file or
       #  - have a checked-in *.html.ts wrapper file instead of auto-generated
-      "cr_chip/cr_chip.html.ts",
-      "cr_chip/cr_chip.ts",
       "cr_feedback_buttons/cr_feedback_buttons.html.ts",
       "cr_feedback_buttons/cr_feedback_buttons.ts",
       "cr_grid/cr_grid.html.ts",
@@ -192,8 +193,6 @@ build_webui("build") {
       "cr_lazy_render/cr_lazy_render.ts",
       "cr_loading_gradient/cr_loading_gradient.html.ts",
       "cr_loading_gradient/cr_loading_gradient.ts",
-      "cr_lottie/cr_lottie.html.ts",
-      "cr_lottie/cr_lottie.ts",
       "cr_profile_avatar_selector/cr_profile_avatar_selector.html.ts",
       "cr_profile_avatar_selector/cr_profile_avatar_selector.ts",
       "cr_radio_button/cr_card_radio_button.html.ts",
@@ -207,14 +206,12 @@ build_webui("build") {
     css_files += [
       "action_link.css",
       "cr_actionable_row_style.css",
-      "cr_chip/cr_chip.css",
       "cr_feedback_buttons/cr_feedback_buttons.css",
       "cr_grid/cr_grid.css",
       "cr_hidden_style.css",
       "cr_icons.css",
       "cr_input/cr_input_style.css",
       "cr_loading_gradient/cr_loading_gradient.css",
-      "cr_lottie/cr_lottie.css",
       "cr_nav_menu_item_style.css",
       "cr_page_host_style.css",
       "cr_profile_avatar_selector/cr_profile_avatar_selector.css",

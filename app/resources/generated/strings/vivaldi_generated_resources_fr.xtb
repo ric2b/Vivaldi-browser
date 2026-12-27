@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Afficher l’orthographe et la grammaire</translation>
 <translation id="159359590073980872">Cache des images</translation>
 <translation id="1601560923496285236">Appliquer</translation>
-<translation id="1603914832182249871">(Navigation privée)</translation>
 <translation id="1627276047960621195">Descripteurs de fichiers</translation>
 <translation id="166278006618318542">Algorithme de clé publique de l’objet</translation>
 <translation id="1682548588986054654">Nouvelle fenêtre privée</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Elle contrôle également la page qui s’affiche lorsque vous effectuez une recherche dans la barre d’adresses.</translation>
 <translation id="174123615272205933">Personnalisées</translation>
 <translation id="1744108098763830590">page d’arrière-plan</translation>
-<translation id="176587472219019965">&amp;Nouvelle fenêtre</translation>
 <translation id="1769104665586091481">Ouvrir le lien dans une nouvelle &amp;fenêtre</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Vues inspectables</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Taille du papier</translation>
 <translation id="2322193970951063277">En-têtes et pieds de page</translation>
 <translation id="2326931316514688470">Rech&amp;arger l’application</translation>
-<translation id="2327492829706409234">Activer l’application</translation>
 <translation id="2348176352564285430">Application : <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Cette extension pourrait bientôt ne plus être prise en charge}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Remplacement du texte</translation>
 <translation id="265390580714150011">Valeur du champ</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Réactiver</translation>
 <translation id="2719936478972253983">Les cookies suivants ont été bloqués</translation>
 <translation id="2721037002783622288">Rechercher une &amp;image avec <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Vérifier la grammaire et l’orthographe</translation>
 <translation id="2785873697295365461">Descripteurs de fichiers</translation>
 <translation id="2825758591930162672">Clé publique de l’objet</translation>
-<translation id="2850541429955027218">Ajouter un thème</translation>
 <translation id="2881076733170862447">Lorsque vous cliquez sur l’extension</translation>
 <translation id="2889064240420137087">Ouvrir le lien avec…</translation>
 <translation id="2902127500170292085">Communication impossible entre l’extension "<ph name="EXTENSION_NAME" />" et cette imprimante. Veuillez vous assurer que l’imprimante est branchée, puis réessayer.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Sélectionnez le répertoire racine de l’extension à empaqueter. Pour mettre à jour une extension, sélectionnez également le fichier de clé privée à réutiliser.</translation>
 <translation id="3275778913554317645">Ouvrir dans une fenêtre</translation>
 <translation id="3280237271814976245">Enregistrer &amp;sous…</translation>
-<translation id="3285322247471302225">Nouvel ongle&amp;t</translation>
 <translation id="329838636886466101">Réparer l’extension</translation>
 <translation id="33022249435934718">Handles GDI</translation>
 <translation id="3303818374450886607">Copies</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Retour</translation>
 <translation id="3855441664322950881">Empaqueter l’extension</translation>
 <translation id="3858860766373142691">Nom</translation>
+<translation id="3860292630623580294">(Navigation privée)</translation>
 <translation id="3861977424605124250">Afficher au démarrage</translation>
 <translation id="3867944738977021751">Champs de certificat</translation>
-<translation id="3905761538810670789">Réparer l’application</translation>
-<translation id="3908501907586732282">Activer l’extension</translation>
 <translation id="3909701002594999354">Affichier tous les contrôles</translation>
 <translation id="3909791450649380159">Cou&amp;per</translation>
-<translation id="3927932062596804919">Refuser</translation>
 <translation id="3936390757709632190">&amp;Ouvrir le fichier audio dans un nouvel onglet</translation>
 <translation id="3943582379552582368">Page pr&amp;écédente</translation>
 <translation id="3948116654032448504">&amp;Rechercher une image avec <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Seul l’administrateur (<ph name="CUSTODIAN_NAME" />) est autorisé à modifier les applications et les extensions.</translation>
 <translation id="4613271546271159013">Une extension a modifié la page qui s’affiche lorsque vous ouvrez un nouvel onglet.</translation>
 <translation id="4643612240819915418">Ou&amp;vrir la vidéo dans un nouvel onglet</translation>
-<translation id="4644205769234414680">Autoriser en navigation privée</translation>
 <translation id="4654801841330730814">Tous</translation>
 <translation id="4677772697204437347">Mémoire du processeur graphique</translation>
 <translation id="4681930562518940301">Ouvrir l’image originale dans un nouvel onglet</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Pages</translation>
 <translation id="49896407730300355">Rotation &amp;antihoraire</translation>
 <translation id="4989966318180235467">Inspecter la page d’arrière-plan</translation>
-<translation id="5027562294707732951">Ajouter l’extension</translation>
 <translation id="5039804452771397117">Autoriser</translation>
 <translation id="5057110919553308744">Lorsque vous cliquez sur l’extension</translation>
 <translation id="5059526285558225588">Choisir ce que vous partagez</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Aucune</translation>
 <translation id="5370819323174483825">&amp;Recharger la page</translation>
 <translation id="5398572795982417028">Plage de pages hors limite. Le nombre maximal de pages est <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Créer un &amp;raccourci…</translation>
 <translation id="5425042808445046667">Continuer le téléchargement</translation>
 <translation id="5427459444770871191">Rotation &amp;horaire</translation>
 <translation id="5431318178759467895">Couleur</translation>
-<translation id="5485102783864353244">Ajouter l’application</translation>
 <translation id="5486561344817861625">Simuler le redémarrage du navigateur</translation>
 <translation id="5509693895992845810">Enregistrer &amp;sous…</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Ouvrir dans <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Enregistrer votre mot de passe</translation>
 <translation id="6691936601825168937">P&amp;age suivante</translation>
+<translation id="6777775718361680843">Autoriser en navigation privée</translation>
 <translation id="6786747875388722282">Extensions</translation>
 <translation id="6787839852456839824">Raccourcis clavier</translation>
 <translation id="6812841287760418429">Conserver les modifications</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Ouvrir le lien dans un nouvel ongle&amp;t</translation>
 <translation id="6892812721183419409">Ouvrir le lien avec le compte <ph name="USER" /></translation>
 <translation id="6900284862687837908">Application en arrière-plan : <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Gérer les extensions</translation>
 <translation id="6945221475159498467">Sélectionner</translation>
 <translation id="6955446738988643816">Inspecter le pop-up</translation>
-<translation id="6970856801391541997">Imprimer des pages spécifiques</translation>
 <translation id="6991665348624301627">Sélectionner une destination</translation>
 <translation id="7005848115657603926">Plage de pages non valide, veuillez utiliser <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Marge inférieure</translation>
@@ -428,6 +415,7 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
         =1 {# favori}
         other {# favoris}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" /> Kio</translation>
+<translation id="8137559199583651773">Gérer les extensions</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD,plural,
      =1{Téléchargement en cours} other {Téléchargements en cours}}</translation>
 <translation id="8230134520748321204">Enregistrer le mot de passe pour <ph name="ORIGIN" /> ?</translation>
@@ -481,7 +469,6 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="9170848237812810038">Ann&amp;uler</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" ajoutée</translation>
 <translation id="9218430445555521422">Définir par défaut</translation>
-<translation id="93766956588638423">Réparer l’extension</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Supprimer les données de navigation</translation>
 <translation id="994289308992179865">&amp;Répéter</translation>

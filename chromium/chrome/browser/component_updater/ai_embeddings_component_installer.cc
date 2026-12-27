@@ -4,9 +4,9 @@
 
 #include "chrome/browser/component_updater/ai_embeddings_component_installer.h"
 
+#include <stdint.h>
+
 #include <array>
-#include <cstdint>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -135,8 +135,7 @@ class AIEmbeddingsComponentInstallerPolicy
   }
 
   void GetHash(std::vector<uint8_t>* hash) const override {
-    hash->assign(kAIEmbeddingsPublicKeySHA256.begin(),
-                 kAIEmbeddingsPublicKeySHA256.end());
+    hash->assign_range(kAIEmbeddingsPublicKeySHA256);
   }
 
   std::string GetName() const override { return kAIEmbeddingsManifestName; }

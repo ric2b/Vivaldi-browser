@@ -282,8 +282,9 @@ void ExtensionsToolbarViewModel::ExecuteUserAction(
 
 void ExtensionsToolbarViewModel::GrantSiteAccess(
     content::WebContents* web_contents,
-    const std::vector<extensions::ExtensionId>& extension_ids) {
-  if (!actions_model_) {
+    const std::vector<extensions::ExtensionId>& extension_ids,
+    const url::Origin& expected_origin) {
+  if (!actions_model_ || !web_contents) {
     return;
   }
 
@@ -300,8 +301,7 @@ void ExtensionsToolbarViewModel::GrantSiteAccess(
 
   extensions::SitePermissionsHelper(profile).UpdateSiteAccess(
       extensions_to_run, web_contents,
-      extensions::PermissionsManager::UserSiteAccess::kOnSite,
-      web_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin());
+      extensions::PermissionsManager::UserSiteAccess::kOnSite, expected_origin);
 }
 
 // Extensions are included in the request access button only when:
@@ -312,7 +312,8 @@ ExtensionsToolbarViewModel::RequestAccessButtonParams
 ExtensionsToolbarViewModel::GetRequestAccessButtonParams(
     content::WebContents* web_contents) const {
   RequestAccessButtonParams params;
-  if (!web_contents || !permissions_manager_observation_.IsObserving()) {
+  if (!web_contents || !permissions_manager_observation_.IsObserving() ||
+      !actions_model_) {
     return params;
   }
 
@@ -350,6 +351,8 @@ ExtensionsToolbarViewModel::GetRequestAccessButtonParams(
   if (params.extension_ids.empty()) {
     return params;
   }
+
+  params.origin = origin;
 
   std::vector<std::u16string> tooltip_parts;
   tooltip_parts.push_back(l10n_util::GetStringFUTF16(
@@ -485,6 +488,19 @@ void ExtensionsToolbarViewModel::OnActiveTabChanged(TabListInterface& tab_list,
   }
 }
 
+void ExtensionsToolbarViewModel::OnWebContentsReplaced(
+    TabListInterface& tab_list,
+    tabs::TabInterface* tab,
+    content::WebContents* old_contents,
+    content::WebContents* new_contents) {
+  if (tab == tab_list.GetActiveTab()) {
+    WebContentsObserver::Observe(new_contents);
+    for (Observer& obs : observers_) {
+      obs.OnActiveWebContentsChanged(/*is_same_document=*/false, new_contents);
+    }
+  }
+}
+
 void ExtensionsToolbarViewModel::OnTabListDestroyed(
     TabListInterface& tab_list) {
   tab_list_observation_.Reset();
@@ -597,6 +613,19 @@ void ExtensionsToolbarViewModel::OnShowAccessRequestsInToolbarChanged(
 void ExtensionsToolbarViewModel::OnToolbarActionsModelShutdown() {
   actions_model_observation_.Reset();
   actions_model_ = nullptr;
+
+  // Notify observers for each action being removed so views can be safely
+  // detached and destroyed while their action view models are still valid.
+  std::vector<ToolbarActionsModel::ActionId> action_ids;
+  action_ids.reserve(actions_.size());
+  for (const auto& [action_id, _] : actions_) {
+    action_ids.push_back(action_id);
+  }
+  for (const auto& action_id : action_ids) {
+    OnToolbarActionRemoved(action_id);
+  }
+  // All actions_ elements should be erased in the OnToolbarActionRemoved calls
+  // above, but we clear them here as well just to be safe.
   actions_.clear();
 }
 

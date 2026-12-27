@@ -11,6 +11,8 @@ import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 
+import type {VisualBrowserProxy} from '../app/visual_browser_proxy.js';
+import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
 import {DEFAULT_SETTINGS, ToolbarEvent} from '../content/read_anything_types.js';
 import type {SettingsPrefs, ShowAtConfigPrefs} from '../content/read_anything_types.js';
 import {ReadAnythingSettingsChange} from '../shared/metrics_browser_proxy.js';
@@ -52,78 +54,83 @@ export class AppearanceMenuElement extends AppearanceMenuElementBase implements
   accessor nonModal: boolean = false;
   accessor presentationState: number = 0;
 
+  private visualBrowserProxy_: VisualBrowserProxy =
+      VisualBrowserProxyImpl.getInstance();
+
   private colorOptions_: Array<MenuStateItem<number>> = [
     {
       title: loadTimeData.getString('defaultColorTitle'),
       icon: 'read-anything-20:default-theme-custom',
-      data: chrome.readingMode.defaultTheme,
+      data: this.visualBrowserProxy_.getDefaultTheme(),
     },
     {
       title: loadTimeData.getString('lightColorTitle'),
       icon: 'read-anything-20:light-theme-custom',
-      data: chrome.readingMode.lightTheme,
+      data: this.visualBrowserProxy_.getLightTheme(),
     },
     {
       title: loadTimeData.getString('darkColorTitle'),
       icon: 'read-anything-20:dark-theme-custom',
-      data: chrome.readingMode.darkTheme,
+      data: this.visualBrowserProxy_.getDarkTheme(),
     },
     {
       title: loadTimeData.getString('yellowColorTitle'),
       icon: 'read-anything-20:yellow-theme-custom',
-      data: chrome.readingMode.yellowTheme,
+      data: this.visualBrowserProxy_.getYellowTheme(),
     },
     {
       title: loadTimeData.getString('blueColorTitle'),
       icon: 'read-anything-20:blue-theme-custom',
-      data: chrome.readingMode.blueTheme,
+      data: this.visualBrowserProxy_.getBlueTheme(),
     },
     {
       title: loadTimeData.getString('highContrastColorTitle'),
       icon: 'read-anything-20:high-contrast-theme-custom',
-      data: chrome.readingMode.highContrastTheme,
+      data: this.visualBrowserProxy_.getHighContrastTheme(),
     },
     {
       title: loadTimeData.getString('lowContrastLightColorTitle'),
       icon: 'read-anything-20:low-contrast-light-theme-custom',
-      data: chrome.readingMode.lowContrastLightTheme,
+      data: this.visualBrowserProxy_.getLowContrastLightTheme(),
     },
     {
       title: loadTimeData.getString('lowContrastDarkColorTitle'),
       icon: 'read-anything-20:low-contrast-dark-theme-custom',
-      data: chrome.readingMode.lowContrastDarkTheme,
+      data: this.visualBrowserProxy_.getLowContrastDarkTheme(),
     },
   ];
 
   private viewOptions_: Array<MenuStateItem<number>> = [
     {
       title: loadTimeData.getString('sidePanelLabel'),
-      data: chrome.readingMode.inSidePanelPresentationState,
+      data: this.visualBrowserProxy_.getInSidePanelPresentationState(),
     },
     {
       title: loadTimeData.getString('fullPageLabel'),
-      data: chrome.readingMode.inImmersiveOverlayPresentationState,
+      data: this.visualBrowserProxy_.getInImmersiveOverlayPresentationState(),
     },
   ];
 
-  protected accessor groups_: Array<MenuGroup<number>> = [
-    {
-      header: {
-        title: loadTimeData.getString('themeTitle'),
-        separator: false,
-      },
-      items: this.colorOptions_,
-      eventName: ToolbarEvent.THEME,
+  private viewGroup_: MenuGroup<number> = {
+    header: {
+      title: loadTimeData.getString('viewLabel'),
+      separator: false,
     },
-    {
-      header: {
-        title: loadTimeData.getString('viewLabel'),
-        separator: true,
-      },
-      items: this.viewOptions_,
-      eventName: ToolbarEvent.PRESENTATION_CHANGE,
+    items: this.viewOptions_,
+    eventName: ToolbarEvent.PRESENTATION_CHANGE,
+  };
+
+  private themeGroup_: MenuGroup<number> = {
+    header: {
+      title: loadTimeData.getString('themeTitle'),
+      separator: true,
     },
-  ];
+    items: this.colorOptions_,
+    eventName: ToolbarEvent.THEME,
+  };
+
+  protected accessor groups_: Array<MenuGroup<number>> = this.computeGroups_();
+
   private logger_: ReadAnythingLogger = ReadAnythingLogger.getInstance();
 
   override willUpdate(changedProperties: PropertyValues<this>) {
@@ -137,11 +144,22 @@ export class AppearanceMenuElement extends AppearanceMenuElementBase implements
     }
     if (changedProperties.has('settingsPrefs') ||
         changedProperties.has('presentationState')) {
-      this.groups_ = [...this.groups_];
+      this.groups_ = this.computeGroups_();
     }
   }
 
+  // The theme options are not shown in high contrast mode because reading mode
+  // doesn't override system forced colors.
+  private computeGroups_(): Array<MenuGroup<number>> {
+    return window.matchMedia('(forced-colors: active)').matches ?
+        [this.viewGroup_] :
+        [this.viewGroup_, this.themeGroup_];
+  }
+
   open(anchor: HTMLElement, showAtConfig?: ShowAtConfigPrefs) {
+    // Recompute here in case the system forced colors setting changed since
+    // this menu was last shown.
+    this.groups_ = this.computeGroups_();
     this.$.menu.open(anchor, showAtConfig);
   }
 
@@ -151,7 +169,7 @@ export class AppearanceMenuElement extends AppearanceMenuElementBase implements
 
   protected onThemeChange_(e: CustomEvent<{data: number}>) {
     const newTheme = e.detail.data;
-    chrome.readingMode.onThemeChange(newTheme);
+    this.visualBrowserProxy_.onThemeChange(newTheme);
     this.logger_.logTextSettingsChange(ReadAnythingSettingsChange.THEME_CHANGE);
     this.settingsPrefs = {
       ...this.settingsPrefs,
@@ -162,8 +180,7 @@ export class AppearanceMenuElement extends AppearanceMenuElementBase implements
   protected onPresentationChange_(e: CustomEvent<{data: number}>) {
     const newPresentationState = e.detail.data;
     if (newPresentationState !== this.presentationState) {
-      chrome.readingMode.togglePresentation();
-      this.presentationState = newPresentationState;
+      this.visualBrowserProxy_.togglePresentation();
     }
   }
 

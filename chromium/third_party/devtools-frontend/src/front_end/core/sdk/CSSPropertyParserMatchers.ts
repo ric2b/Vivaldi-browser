@@ -1,10 +1,9 @@
 // Copyright 2023 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-/* eslint-disable @devtools/no-imperative-dom-api */
 
 import * as Common from '../../core/common/common.js';
-import type * as Platform from '../../core/platform/platform.js';
+import * as Platform from '../../core/platform/platform.js';
 import type * as CodeMirror from '../../third_party/codemirror.next/codemirror.next.js';
 
 import type {CSSMatchedStyles, CSSValueSource, CSSVariableValue} from './CSSMatchedStyles.js';
@@ -21,6 +20,7 @@ import {
   type Match,
   matchDeclaration,
   matcherBase,
+  type MatcherClass,
   type SyntaxTree,
   tokenizeDeclaration,
 } from './CSSPropertyParser.js';
@@ -56,12 +56,17 @@ export class BaseVariableMatch implements Match {
   }
 }
 
+function isVariableNameNode(node: CodeMirror.SyntaxNode|null|undefined, ast: SyntaxTree): boolean {
+  return node?.name === 'VariableName' && ast.text(node).length > 2;
+}
+
+const BaseVariableMatcherBase: MatcherClass<BaseVariableMatch> = matcherBase(BaseVariableMatch);
 // This matcher provides matching for var() functions and basic computedText support. Computed text is resolved by a
 // callback. This matcher is intended to be used directly only in environments where CSSMatchedStyles is not available.
 // A more ergonomic version of this matcher exists in VariableMatcher, which uses CSSMatchedStyles to correctly resolve
 // variable references automatically.
 // clang-format off
-export class BaseVariableMatcher extends matcherBase(BaseVariableMatch) {
+export class BaseVariableMatcher extends BaseVariableMatcherBase {
   // clang-format on
   readonly #computedTextCallback: (match: BaseVariableMatch, matching: BottomUpTreeMatching) => string | null;
   constructor(computedTextCallback: (match: BaseVariableMatch, matching: BottomUpTreeMatching) => string | null) {
@@ -82,15 +87,11 @@ export class BaseVariableMatcher extends matcherBase(BaseVariableMatch) {
     const nameNode = args[0][0];
     const fallback = args.length === 2 ? args[1] : undefined;
 
-    if (nameNode?.name !== 'VariableName') {
+    if (!isVariableNameNode(nameNode, matching.ast)) {
       return null;
     }
 
     const varName = matching.ast.text(nameNode);
-    if (!varName.startsWith('--')) {
-      return null;
-    }
-
     return new BaseVariableMatch(
         matching.ast.text(node), node, varName, fallback, matching, this.#computedTextCallback);
   }
@@ -114,8 +115,9 @@ export class VariableMatch extends BaseVariableMatch {
   }
 }
 
+const VariableMatcherBase: MatcherClass<VariableMatch> = matcherBase(VariableMatch);
 // clang-format off
-export class VariableMatcher extends matcherBase(VariableMatch) {
+export class VariableMatcher extends VariableMatcherBase {
   // clang-format on
   constructor(readonly matchedStyles: CSSMatchedStyles, readonly style: CSSStyleDeclaration) {
     super();
@@ -144,8 +146,9 @@ export class VariableNameMatch implements Match {
   }
 }
 
+const VariableNameMatcherBase: MatcherClass<VariableNameMatch> = matcherBase(VariableNameMatch);
 // clang-format off
-export class VariableNameMatcher extends matcherBase(VariableNameMatch) {
+export class VariableNameMatcher extends VariableNameMatcherBase {
   // clang-format on
   constructor(readonly matchedStyles: CSSMatchedStyles, readonly style: CSSStyleDeclaration) {
     super();
@@ -156,9 +159,14 @@ export class VariableNameMatcher extends matcherBase(VariableNameMatch) {
   }
 
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): VariableNameMatch|null {
-    if (node.name !== 'VariableName' && node.name !== 'FeatureName' && node.name !== 'KeywordQuery') {
-      // TODO(b/484268589): The result shouldn't be KeywordQuery, but currently
-      // sometimes Lezer parses it that way. Fix this when Lezer is fixed.
+    if (!node.parent) {
+      return null;
+    }
+    // TODO(b/484268589): When the misspelling is removed from Lezer we can remove that case.
+    if (node.name !== 'FeatureName' && node.name !== 'PropertyName' && node.name !== 'ProperyName') {
+      return null;
+    }
+    if (node.parent.name !== 'StyleFeature' && node.parent.name !== 'StyleRange') {
       return null;
     }
     const rawText = matching.ast.text(node);
@@ -166,32 +174,7 @@ export class VariableNameMatcher extends matcherBase(VariableNameMatch) {
       return null;
     }
 
-    let cur: CodeMirror.SyntaxNode|null = node.parent;
-    let foundStyleCall: CodeMirror.SyntaxNode|null = null;
-    while (cur) {
-      if (cur.name === 'CallExpression') {
-        return null;
-      }
-      if (cur.name === 'CallQuery') {
-        const callee = cur.getChild('QueryCallee');
-        if (callee && matching.ast.text(callee) === 'style') {
-          foundStyleCall = cur;
-          break;
-        }
-        return null;
-      }
-      cur = cur.parent;
-    }
-
-    if (!foundStyleCall) {
-      return null;
-    }
-
-    // When parsing style(--foo > 10px), Lezer thinks it is a KeywordQuery and
-    // includes the > in the token with --foo. We need to strip it.
-    const text = node.name === 'KeywordQuery' ? rawText.split(/\s|[>!=<:]/)[0] : rawText;
-
-    return new VariableNameMatch(node, text, this.matchedStyles, this.style);
+    return new VariableNameMatch(node, rawText, this.matchedStyles, this.style);
   }
 }
 
@@ -228,33 +211,6 @@ export class AttributeMatch extends BaseVariableMatch {
   }
 }
 
-let cssEvaluationElement: HTMLElement|null = null;
-function getCssEvaluationElement(): HTMLElement {
-  const id = 'css-evaluation-element';
-  if (!cssEvaluationElement) {
-    cssEvaluationElement = document.getElementById(id);
-    if (!cssEvaluationElement) {
-      cssEvaluationElement = document.createElement('div');
-      cssEvaluationElement.setAttribute('id', id);
-      cssEvaluationElement.setAttribute('style', 'hidden: true; --evaluation: attr(data-custom-expr type(*))');
-      document.body.appendChild(cssEvaluationElement);
-    }
-  }
-  return cssEvaluationElement;
-}
-
-/**
- * If a test calls localEvalCSS, an element is created on demand for this
- * purpose. This element is not removed from the DOM and will leak between tests
- * if not removed.
- */
-export function removeCSSEvaluationElement(): void {
-  if (cssEvaluationElement) {
-    document.body.removeChild(cssEvaluationElement);
-    cssEvaluationElement = null;
-  }
-}
-
 /**
  * These functions use an element in the frontend to evaluate CSS. The advantage
  * of this is that it is synchronous and doesn't require a CDP method. The
@@ -265,10 +221,7 @@ export function removeCSSEvaluationElement(): void {
  * substitutions (but not for actual evaluation) and for applying units.
  **/
 export function localEvalCSS(value: string, type: string): string|null {
-  const element = getCssEvaluationElement();
-  element.setAttribute('data-value', value);
-  element.setAttribute('data-custom-expr', `attr(data-value ${type})`);
-  return element.computedStyleMap().get('--evaluation')?.toString() ?? null;
+  return Platform.HostRuntime.HOST_RUNTIME.evaluateCSS(value, `attr(data-value ${type})`);
 }
 
 /**
@@ -277,23 +230,20 @@ export function localEvalCSS(value: string, type: string): string|null {
  * raw string, returning '' if the attribute is not set.
  **/
 export function isValidCSSType(type: string): boolean {
-  const element = getCssEvaluationElement();
-  element.setAttribute('data-custom-expr', `attr(data-nonexistent ${type}, "good")`);
-  return '"good"' === (element.computedStyleMap().get('--evaluation')?.toString() ?? null);
+  return '"good"' === Platform.HostRuntime.HOST_RUNTIME.evaluateCSS(null, `attr(data-nonexistent ${type}, "good")`);
 }
 
 export function defaultValueForCSSType(type: string|null): string|null {
-  const element = getCssEvaluationElement();
-  element.setAttribute('data-custom-expr', `attr(data-nonexistent ${type ?? ''})`);
-  return element.computedStyleMap().get('--evaluation')?.toString() ?? null;
+  return Platform.HostRuntime.HOST_RUNTIME.evaluateCSS(null, `attr(data-nonexistent ${type ?? ''})`);
 }
 
 export const RAW_STRING_TYPE = 'raw-string';
 
+const AttributeMatcherBase: MatcherClass<AttributeMatch> = matcherBase(AttributeMatch);
 // This matcher provides matching for attr() functions and basic computedText support. Computed text is resolved by a
 // callback.
 // clang-format off
-export class AttributeMatcher extends matcherBase(AttributeMatch) {
+export class AttributeMatcher extends AttributeMatcherBase {
   // clang-format on
   constructor(
       private readonly matchedStyles: CSSMatchedStyles,
@@ -367,8 +317,9 @@ export class BinOpMatch implements Match {
   }
 }
 
+const BinOpMatcherBase: MatcherClass<BinOpMatch> = matcherBase(BinOpMatch);
 // clang-format off
-export class BinOpMatcher extends matcherBase(BinOpMatch) {
+export class BinOpMatcher extends BinOpMatcherBase {
   // clang-format on
   override accepts(): boolean {
     return true;
@@ -385,15 +336,11 @@ export class TextMatch implements Match {
       this.computedText = () => '';
     }
   }
-  render(): Node[] {
-    const span = document.createElement('span');
-    span.appendChild(document.createTextNode(this.text));
-    return [span];
-  }
 }
 
+const TextMatcherBase: MatcherClass<TextMatch> = matcherBase(TextMatch);
 // clang-format off
-export class TextMatcher extends matcherBase(TextMatch) {
+export class TextMatcher extends TextMatcherBase {
   // clang-format on
   override accepts(): boolean {
     return true;
@@ -419,8 +366,9 @@ export class AngleMatch implements Match {
   }
 }
 
+const AngleMatcherBase: MatcherClass<AngleMatch> = matcherBase(AngleMatch);
 // clang-format off
-export class AngleMatcher extends matcherBase(AngleMatch) {
+export class AngleMatcher extends AngleMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return cssMetadata().isAngleAwareProperty(propertyName);
@@ -455,8 +403,9 @@ export class ColorMixMatch implements Match {
   }
 }
 
+const ColorMixMatcherBase: MatcherClass<ColorMixMatch> = matcherBase(ColorMixMatch);
 // clang-format off
-export class ColorMixMatcher extends matcherBase(ColorMixMatch) {
+export class ColorMixMatcher extends ColorMixMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return cssMetadata().isColorAwareProperty(propertyName);
@@ -476,13 +425,14 @@ export class ColorMixMatcher extends matcherBase(ColorMixMatch) {
       return null;
     }
     const computedValueArgs = ASTUtils.callArgs(value);
-    if (computedValueArgs.length !== 3) {
+    if (computedValueArgs.length !== 2 && computedValueArgs.length !== 3) {
       return null;
     }
 
-    const [space, color1, color2] = computedValueArgs;
-    // Verify that all arguments are there, and that the space starts with a literal `in`.
-    if (space.length < 2 || computedValueTree.text(ASTUtils.stripComments(space).next().value) !== 'in' ||
+    const [space, color1, color2] = computedValueArgs.length === 3 ? computedValueArgs : [[], ...computedValueArgs];
+    // Verify that all arguments are there, and that an optional interpolation method starts with a literal `in`.
+    if ((space.length > 0 &&
+         (space.length < 2 || computedValueTree.text(ASTUtils.stripComments(space).next().value) !== 'in')) ||
         color1.length < 1 || color2.length < 1) {
       return null;
     }
@@ -503,10 +453,11 @@ export class ColorMixMatcher extends matcherBase(ColorMixMatch) {
     }
 
     const args = ASTUtils.callArgs(node);
-    if (args.length !== 3) {
+    if (args.length !== computedValueArgs.length) {
       return null;
     }
-    return new ColorMixMatch(matching.ast.text(node), node, args[0], args[1], args[2]);
+    const [authoredSpace, authoredColor1, authoredColor2] = args.length === 3 ? args : [[], ...args];
+    return new ColorMixMatch(matching.ast.text(node), node, authoredSpace, authoredColor1, authoredColor2);
   }
 }
 
@@ -515,8 +466,9 @@ export class ContrastColorMatch implements Match {
   }
 }
 
+const ContrastColorMatcherBase: MatcherClass<ContrastColorMatch> = matcherBase(ContrastColorMatch);
 // clang-format off
-export class ContrastColorMatcher extends matcherBase(ContrastColorMatch) {
+export class ContrastColorMatcher extends ContrastColorMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return cssMetadata().isColorAwareProperty(propertyName);
@@ -545,8 +497,9 @@ export class URLMatch implements Match {
   }
 }
 
+const URLMatcherBase: MatcherClass<URLMatch> = matcherBase(URLMatch);
 // clang-format off
-export class URLMatcher extends matcherBase(URLMatch) {
+export class URLMatcher extends URLMatcherBase {
   // clang-format on
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): URLMatch|null {
     if (node.name !== 'CallLiteral') {
@@ -575,8 +528,9 @@ export class LinearGradientMatch implements Match {
   }
 }
 
+const LinearGradientMatcherBase: MatcherClass<LinearGradientMatch> = matcherBase(LinearGradientMatch);
 // clang-format off
-export class LinearGradientMatcher extends matcherBase(LinearGradientMatch) {
+export class LinearGradientMatcher extends LinearGradientMatcherBase {
   // clang-format on
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): Match|null {
     const text = matching.ast.text(node);
@@ -597,15 +551,16 @@ interface RelativeColor {
 
 export class ColorMatch implements Match {
   computedText: (() => string | null)|undefined;
-  constructor(
-      readonly text: string, readonly node: CodeMirror.SyntaxNode,
-      private readonly currentColorCallback?: () => string | null, readonly relativeColor?: RelativeColor) {
+  constructor(readonly text: string, readonly node: CodeMirror.SyntaxNode,
+              private readonly currentColorCallback?: () => string | null,
+              readonly relativeColor?: RelativeColor|undefined) {
     this.computedText = currentColorCallback;
   }
 }
 
+const ColorMatcherBase: MatcherClass<ColorMatch> = matcherBase(ColorMatch);
 // clang-format off
-export class ColorMatcher extends matcherBase(ColorMatch) {
+export class ColorMatcher extends ColorMatcherBase {
   constructor(private readonly currentColorCallback?: () => string|null) {
       super();
   }
@@ -742,8 +697,9 @@ export class RelativeColorChannelMatch implements Match {
   }
 }
 
+const RelativeColorChannelMatcherBase: MatcherClass<RelativeColorChannelMatch> = matcherBase(RelativeColorChannelMatch);
 // clang-format off
-export class RelativeColorChannelMatcher extends matcherBase(RelativeColorChannelMatch) {
+export class RelativeColorChannelMatcher extends RelativeColorChannelMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return cssMetadata().isColorAwareProperty(propertyName);
@@ -765,8 +721,9 @@ export class LightDarkColorMatch implements Match {
   }
 }
 
+const LightDarkColorMatcherBase: MatcherClass<LightDarkColorMatch> = matcherBase(LightDarkColorMatch);
 // clang-format off
-export class LightDarkColorMatcher extends matcherBase(LightDarkColorMatch) {
+export class LightDarkColorMatcher extends LightDarkColorMatcherBase {
   // clang-format on
   constructor(readonly style: CSSStyleDeclaration) {
     super();
@@ -794,8 +751,9 @@ export class AutoBaseMatch implements Match {
   }
 }
 
+const AutoBaseMatcherBase: MatcherClass<AutoBaseMatch> = matcherBase(AutoBaseMatch);
 // clang-format off
-export class AutoBaseMatcher extends matcherBase(AutoBaseMatch) {
+export class AutoBaseMatcher extends AutoBaseMatcherBase {
   // clang-format on
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): AutoBaseMatch|null {
     if (node.name !== 'CallExpression' || matching.ast.text(node.getChild('Callee')) !== '-internal-auto-base') {
@@ -835,8 +793,9 @@ export class LinkableNameMatch implements Match {
   }
 }
 
+const LinkableNameMatcherBase: MatcherClass<LinkableNameMatch> = matcherBase(LinkableNameMatch);
 // clang-format off
-export class LinkableNameMatcher extends matcherBase(LinkableNameMatch) {
+export class LinkableNameMatcher extends LinkableNameMatcherBase {
   // clang-format on
   private static isLinkableNameProperty(propertyName: string): propertyName is LinkableNameProperties {
     const names: string[] = [
@@ -851,29 +810,30 @@ export class LinkableNameMatcher extends matcherBase(LinkableNameMatch) {
     return names.includes(propertyName);
   }
 
-  static readonly identifierAnimationLonghandMap = new Map<string, AnimationLonghandPart>(
-      Object.entries({
-        normal: AnimationLonghandPart.DIRECTION,
-        alternate: AnimationLonghandPart.DIRECTION,
-        reverse: AnimationLonghandPart.DIRECTION,
-        'alternate-reverse': AnimationLonghandPart.DIRECTION,
-        none: AnimationLonghandPart.FILL_MODE,
-        forwards: AnimationLonghandPart.FILL_MODE,
-        backwards: AnimationLonghandPart.FILL_MODE,
-        both: AnimationLonghandPart.FILL_MODE,
-        running: AnimationLonghandPart.PLAY_STATE,
-        paused: AnimationLonghandPart.PLAY_STATE,
-        infinite: AnimationLonghandPart.ITERATION_COUNT,
-        linear: AnimationLonghandPart.EASING_FUNCTION,
-        ease: AnimationLonghandPart.EASING_FUNCTION,
-        'ease-in': AnimationLonghandPart.EASING_FUNCTION,
-        'ease-out': AnimationLonghandPart.EASING_FUNCTION,
-        'ease-in-out': AnimationLonghandPart.EASING_FUNCTION,
-        steps: AnimationLonghandPart.EASING_FUNCTION,
-        'step-start': AnimationLonghandPart.EASING_FUNCTION,
-        'step-end': AnimationLonghandPart.EASING_FUNCTION,
-      }),
-  );
+  static readonly identifierAnimationLonghandMap: Map<string, AnimationLonghandPart> =
+      new Map<string, AnimationLonghandPart>(
+          Object.entries({
+            normal: AnimationLonghandPart.DIRECTION,
+            alternate: AnimationLonghandPart.DIRECTION,
+            reverse: AnimationLonghandPart.DIRECTION,
+            'alternate-reverse': AnimationLonghandPart.DIRECTION,
+            none: AnimationLonghandPart.FILL_MODE,
+            forwards: AnimationLonghandPart.FILL_MODE,
+            backwards: AnimationLonghandPart.FILL_MODE,
+            both: AnimationLonghandPart.FILL_MODE,
+            running: AnimationLonghandPart.PLAY_STATE,
+            paused: AnimationLonghandPart.PLAY_STATE,
+            infinite: AnimationLonghandPart.ITERATION_COUNT,
+            linear: AnimationLonghandPart.EASING_FUNCTION,
+            ease: AnimationLonghandPart.EASING_FUNCTION,
+            'ease-in': AnimationLonghandPart.EASING_FUNCTION,
+            'ease-out': AnimationLonghandPart.EASING_FUNCTION,
+            'ease-in-out': AnimationLonghandPart.EASING_FUNCTION,
+            steps: AnimationLonghandPart.EASING_FUNCTION,
+            'step-start': AnimationLonghandPart.EASING_FUNCTION,
+            'step-end': AnimationLonghandPart.EASING_FUNCTION,
+          }),
+      );
 
   private matchAnimationNameInShorthand(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): LinkableNameMatch|
       null {
@@ -943,7 +903,7 @@ export class LinkableNameMatcher extends matcherBase(LinkableNameMatch) {
         propertyName === LinkableNameProperties.POSITION_TRY_FALLBACKS;
     // We only mark top level nodes or nodes that are inside `var()` expressions as linkable names.
     if (!propertyName || (node.name !== 'ValueName' && node.name !== 'VariableName') ||
-        !isAParentDeclarationOrVarCall || (node.name === 'ValueName' && shouldMatchOnlyVariableName)) {
+        !isAParentDeclarationOrVarCall || (shouldMatchOnlyVariableName && !isVariableNameNode(node, matching.ast))) {
       return null;
     }
 
@@ -967,8 +927,9 @@ export class BezierMatch implements Match {
   }
 }
 
+const BezierMatcherBase: MatcherClass<BezierMatch> = matcherBase(BezierMatch);
 // clang-format off
-export class BezierMatcher extends matcherBase(BezierMatch) {
+export class BezierMatcher extends BezierMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return cssMetadata().isBezierAwareProperty(propertyName);
@@ -993,8 +954,9 @@ export class StringMatch implements Match {
   }
 }
 
+const StringMatcherBase: MatcherClass<StringMatch> = matcherBase(StringMatch);
 // clang-format off
-export class StringMatcher extends matcherBase(StringMatch) {
+export class StringMatcher extends StringMatcherBase {
   // clang-format on
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): Match|null {
     return node.name === 'StringLiteral' ? new StringMatch(matching.ast.text(node), node) : null;
@@ -1010,8 +972,9 @@ export class ShadowMatch implements Match {
   }
 }
 
+const ShadowMatcherBase: MatcherClass<ShadowMatch> = matcherBase(ShadowMatch);
 // clang-format off
-export class ShadowMatcher extends matcherBase(ShadowMatch) {
+export class ShadowMatcher extends ShadowMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return cssMetadata().isShadowProperty(propertyName);
@@ -1035,10 +998,11 @@ export class LengthMatch implements Match {
   }
 }
 
+const LengthMatcherBase: MatcherClass<LengthMatch> = matcherBase(LengthMatch);
 // clang-format off
-export class LengthMatcher extends matcherBase(LengthMatch) {
+export class LengthMatcher extends LengthMatcherBase {
   // clang-format on
-  static readonly LENGTH_UNITS = new Set([
+  static readonly LENGTH_UNITS: Set<string> = new Set([
     'em',    'ex',    'ch',  'cap', 'ic',    'lh',    'rem',   'rex',   'rch',  'rlh',  'ric', 'rcap', 'pt',    'pc',
     'in',    'cm',    'mm',  'Q',   'vw',    'vh',    'vi',    'vb',    'vmin', 'vmax', 'dvw', 'dvh',  'dvi',   'dvb',
     'dvmin', 'dvmax', 'svw', 'svh', 'svi',   'svb',   'svmin', 'svmax', 'lvw',  'lvh',  'lvi', 'lvb',  'lvmin', 'lvmax',
@@ -1097,8 +1061,9 @@ export class MathFunctionMatch extends BaseFunctionMatch<MathFunction> {
   }
 }
 
+const MathFunctionMatcherBase: MatcherClass<MathFunctionMatch> = matcherBase(MathFunctionMatch);
 // clang-format off
-export class MathFunctionMatcher extends matcherBase(MathFunctionMatch) {
+export class MathFunctionMatcher extends MathFunctionMatcherBase {
   // clang-format on
   private static getFunctionType(callee: string|null): MathFunction|null {
     const maybeFunc = callee as MathFunction | null;
@@ -1143,8 +1108,9 @@ export class MathFunctionMatcher extends matcherBase(MathFunctionMatch) {
 
 export class CustomFunctionMatch extends BaseFunctionMatch<string> {}
 
+const CustomFunctionMatcherBase: MatcherClass<CustomFunctionMatch> = matcherBase(CustomFunctionMatch);
 // clang-format off
-export class CustomFunctionMatcher extends matcherBase(CustomFunctionMatch) {
+export class CustomFunctionMatcher extends CustomFunctionMatcherBase {
   // clang-format on
 
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): CustomFunctionMatch|null {
@@ -1152,7 +1118,7 @@ export class CustomFunctionMatcher extends matcherBase(CustomFunctionMatch) {
       return null;
     }
     const callee = matching.ast.text(node.getChild('VariableName'));
-    if (!callee?.startsWith('--')) {
+    if (!callee || callee.length <= 2 || !callee.startsWith('--')) {
       return null;
     }
     const args = ASTUtils.callArgs(node);
@@ -1175,12 +1141,13 @@ export class FlexGridGridLanesMatch implements Match {
   }
 }
 
+const FlexGridGridLanesMatcherBase: MatcherClass<FlexGridGridLanesMatch> = matcherBase(FlexGridGridLanesMatch);
 // clang-format off
-export class FlexGridGridLanesMatcher extends matcherBase(FlexGridGridLanesMatch) {
+export class FlexGridGridLanesMatcher extends FlexGridGridLanesMatcherBase {
   // clang-format on
-  static readonly FLEX = ['flex', 'inline-flex', 'block flex', 'inline flex'];
-  static readonly GRID = ['grid', 'inline-grid', 'block grid', 'inline grid'];
-  static readonly GRID_LANES = ['grid-lanes', 'inline-grid-lanes', 'block grid-lanes', 'inline grid-lanes'];
+  static readonly FLEX: string[] = ['flex', 'inline-flex', 'block flex', 'inline flex'];
+  static readonly GRID: string[] = ['grid', 'inline-grid', 'block grid', 'inline grid'];
+  static readonly GRID_LANES: string[] = ['grid-lanes', 'inline-grid-lanes', 'block grid-lanes', 'inline grid-lanes'];
   override accepts(propertyName: string): boolean {
     return propertyName === 'display';
   }
@@ -1215,8 +1182,9 @@ export class GridTemplateMatch implements Match {
   }
 }
 
+const GridTemplateMatcherBase: MatcherClass<GridTemplateMatch> = matcherBase(GridTemplateMatch);
 // clang-format off
-export class GridTemplateMatcher extends matcherBase(GridTemplateMatch) {
+export class GridTemplateMatcher extends GridTemplateMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return cssMetadata().isGridAreaDefiningProperty(propertyName);
@@ -1311,8 +1279,9 @@ export class AnchorFunctionMatch implements Match {
   }
 }
 
+const AnchorFunctionMatcherBase: MatcherClass<AnchorFunctionMatch> = matcherBase(AnchorFunctionMatch);
 // clang-format off
-export class AnchorFunctionMatcher extends matcherBase(AnchorFunctionMatch) {
+export class AnchorFunctionMatcher extends AnchorFunctionMatcherBase {
   // clang-format on
   anchorFunction(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): string|null {
     if (node.name !== 'CallExpression') {
@@ -1326,7 +1295,7 @@ export class AnchorFunctionMatcher extends matcherBase(AnchorFunctionMatch) {
   }
 
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): AnchorFunctionMatch|null {
-    if (node.name === 'VariableName') {
+    if (isVariableNameNode(node, matching.ast)) {
       // Double-dashed anchor reference to be rendered with a link to its matching anchor.
       let parent = node.parent;
       if (parent?.name !== 'ArgList') {
@@ -1347,7 +1316,7 @@ export class AnchorFunctionMatcher extends matcherBase(AnchorFunctionMatch) {
     if (calleeText === 'anchor' && args.length <= 2) {
       return null;
     }
-    if (args.find(arg => arg.name === 'VariableName')) {
+    if (args.find(arg => isVariableNameNode(arg, matching.ast))) {
       // We have an explicit anchor reference, no need to render swatch.
       return null;
     }
@@ -1361,15 +1330,16 @@ export class PositionAnchorMatch implements Match {
   }
 }
 
+const PositionAnchorMatcherBase: MatcherClass<PositionAnchorMatch> = matcherBase(PositionAnchorMatch);
 // clang-format off
-export class PositionAnchorMatcher extends matcherBase(PositionAnchorMatch) {
+export class PositionAnchorMatcher extends PositionAnchorMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return propertyName === 'position-anchor';
   }
 
   override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): PositionAnchorMatch|null {
-    if (node.name !== 'VariableName') {
+    if (!isVariableNameNode(node, matching.ast)) {
       return null;
     }
 
@@ -1391,8 +1361,9 @@ export class CSSWideKeywordMatch implements Match {
   }
 }
 
+const CSSWideKeywordMatcherBase: MatcherClass<CSSWideKeywordMatch> = matcherBase(CSSWideKeywordMatch);
 // clang-format off
-export class CSSWideKeywordMatcher extends matcherBase(CSSWideKeywordMatch) {
+export class CSSWideKeywordMatcher extends CSSWideKeywordMatcherBase {
   // clang-format on
   constructor(readonly property: CSSProperty, readonly matchedStyles: CSSMatchedStyles) {
     super();
@@ -1425,8 +1396,9 @@ export class PositionTryMatch implements Match {
   }
 }
 
+const PositionTryMatcherBase: MatcherClass<PositionTryMatch> = matcherBase(PositionTryMatch);
 // clang-format off
-export class PositionTryMatcher extends matcherBase(PositionTryMatch) {
+export class PositionTryMatcher extends PositionTryMatcherBase {
   // clang-format on
   override accepts(propertyName: string): boolean {
     return propertyName === LinkableNameProperties.POSITION_TRY ||
@@ -1470,8 +1442,9 @@ export class EnvFunctionMatch implements Match {
   }
 }
 
+const EnvFunctionMatcherBase: MatcherClass<EnvFunctionMatch> = matcherBase(EnvFunctionMatch);
 // clang-format off
-export class EnvFunctionMatcher extends matcherBase(EnvFunctionMatch) {
+export class EnvFunctionMatcher extends EnvFunctionMatcherBase {
   // clang-format on
   constructor(readonly matchedStyles: CSSMatchedStyles) {
     super();
@@ -1493,5 +1466,34 @@ export class EnvFunctionMatcher extends matcherBase(EnvFunctionMatch) {
     const value = this.matchedStyles.environmentVariable(varName);
 
     return new EnvFunctionMatch(matching.ast.text(node), node, varName, value ?? fallbackValue ?? null, Boolean(value));
+  }
+}
+
+export class PositionAreaMatch implements Match {
+  constructor(readonly text: string, readonly node: CodeMirror.SyntaxNode) {
+  }
+}
+
+const PositionAreaMatcherBase: MatcherClass<PositionAreaMatch> = matcherBase(PositionAreaMatch);
+// clang-format off
+export class PositionAreaMatcher extends PositionAreaMatcherBase {
+  // clang-format on
+  override accepts(propertyName: string): boolean {
+    return propertyName === 'position-area' || propertyName === 'inset-area';
+  }
+
+  override matches(node: CodeMirror.SyntaxNode, matching: BottomUpTreeMatching): PositionAreaMatch|null {
+    if (node.name !== 'Declaration') {
+      return null;
+    }
+    const valueNodes = ASTUtils.siblings(ASTUtils.declValue(node));
+    if (valueNodes.length === 0) {
+      return null;
+    }
+    const valueText = matching.getComputedTextRange(valueNodes[0], valueNodes[valueNodes.length - 1]);
+    if (CSSMetadata.isCSSWideKeyword(valueText)) {
+      return null;
+    }
+    return new PositionAreaMatch(valueText, node);
   }
 }

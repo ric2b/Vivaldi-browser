@@ -7,14 +7,17 @@
 #include "base/stl_util.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 
 namespace {
 
@@ -79,6 +82,12 @@ RootTabCollectionNode::RegisterOnChildMovedCallback(
 }
 
 base::CallbackListSubscription
+RootTabCollectionNode::RegisterOnChildWillBeRemovedCallback(
+    RootTabCollectionNode::ChildWillBeRemovedCallback callback) {
+  return on_child_will_be_removed_callback_list_.Add(std::move(callback));
+}
+
+base::CallbackListSubscription
 RootTabCollectionNode::RegisterOnActiveTabChangedCallback(
     RootTabCollectionNode::ActiveTabChangedCallback callback) {
   return on_active_tab_changed_callback_list_.Add(std::move(callback));
@@ -106,6 +115,10 @@ void RootTabCollectionNode::OnChildrenRemoved(
   }
 
   for (auto& handle : handles) {
+    TabCollectionNode* child_node = parent_node->GetNodeForHandle(handle);
+    if (child_node) {
+      on_child_will_be_removed_callback_list_.Notify(child_node);
+    }
     parent_node->RemoveChild(GetPassKey(), handle,
                              /*perform_deinitialization=*/false);
   }
@@ -185,6 +198,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
     for (auto index : selection.new_model.selected_indices()) {
       tabs::TabInterface* tab = tab_strip_model->GetTabAtIndex(index);
       selected_tabs.insert(tab->GetHandle());
+      if (std::optional<tab_groups::TabGroupId> group_id = tab->GetGroup();
+          group_id.has_value() && GetController() &&
+          GetController()->IsGroupCollapsed(group_id.value()) &&
+          !GetController()->GetDragHandler().IsDraggingGroups()) {
+        if (const TabGroup* group =
+                tab_strip_model->group_model()->GetTabGroup(group_id.value())) {
+          GetController()->ToggleTabGroupCollapsedState(
+              group, ToggleTabGroupCollapsedStateOrigin::kTabsSelected);
+        }
+      }
     }
     auto old_selections =
         base::STLSetDifference<SelectionHandles>(selected_tabs_, selected_tabs);
@@ -227,6 +250,14 @@ void RootTabCollectionNode::OnTabGroupChanged(const TabGroupChange& change) {
 
   if (change.type == TabGroupChange::kEditorOpened) {
     group_node->GetController()->ShowGroupEditorBubble(group_node);
+  } else if (change.type == TabGroupChange::kVisualsChanged) {
+    // If the group whose visual data (e.g., color) changed is currently
+    // focused, update the focus mode theme color.
+    if (tab_strip_model_->GetFocusedGroup() == change.group) {
+      if (auto* controller = group_node->GetController()) {
+        controller->UpdateFocusModeTheme(change.group);
+      }
+    }
   }
 }
 
@@ -240,14 +271,8 @@ void RootTabCollectionNode::OnTabGroupFocusChanged(
   tab_strip_controller_->TabGroupFocusChanged(new_focused_group_id,
                                               old_focused_group_id);
 
-  // Child container views calculate their own child visibility dynamically
-  // during layout (via CalculateProposedLayout), so invalidating layout on
-  // child containers ensures their layout calculations re-run with the updated
-  // focus state.
-  for (auto& child : children_) {
-    if (child->view()) {
-      child->view()->InvalidateLayout();
-    }
+  if (view()) {
+    view()->InvalidateLayout();
   }
 }
 

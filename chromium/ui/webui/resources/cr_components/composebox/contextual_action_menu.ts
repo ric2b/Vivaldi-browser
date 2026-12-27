@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import './icons.html.js';
+import './searchbox_config_icons.html.js';
 import './composebox_tab_favicon.js';
 import './composebox_favicon_group.js';
 import '//resources/cr_elements/icons.html.js';
@@ -11,19 +12,20 @@ import '//resources/cr_elements/cr_icon/cr_icon.js';
 
 import {ComposeboxContextAddedMethod} from '//resources/cr_components/search/constants.js';
 import {AnchorAlignment} from '//resources/cr_elements/cr_action_menu/cr_action_menu.js';
-import type {CrActionMenuElement} from '//resources/cr_elements/cr_action_menu/cr_action_menu.js';
+import type {CrActionMenuElement, ShowAtPositionConfig} from '//resources/cr_elements/cr_action_menu/cr_action_menu.js';
 import {I18nMixinLit} from '//resources/cr_elements/i18n_mixin_lit.js';
 import {assert} from '//resources/js/assert.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {PluralStringProxyImpl} from '//resources/js/plural_string_proxy.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
+import {TabAttachmentSource} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import type {TabInfo} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import type {InputState} from '//resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 import {InputType, ModelMode, ToolMode} from '//resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 import type {UnguessableToken} from '//resources/mojo/mojo/public/mojom/base/unguessable_token.mojom-webui.js';
 
-import {getLoadTimeBoolean, recordBoolean, recordContextAdditionMethod, TabUploadOrigin} from './common.js';
+import {getLoadTimeBoolean, mapMetricsSourceToTabPickerSurface, recordBoolean, recordContextAdditionMethod, recordEnumerationValue, recordTabPickerTabSelected, SmartTabSharingSurface} from './common.js';
 import {getCss} from './contextual_action_menu.css.js';
 import {getHtml} from './contextual_action_menu.html.js';
 import {WindowProxy} from './window_proxy.js';
@@ -40,9 +42,8 @@ export const VIEWPORT_BUFFER_PX = 16;
 export const MIN_MENU_HEIGHT_PX = 100;
 export const SHARE_TABS_FLYOUT_MAX_HEIGHT_PX = 344;
 export const SHARE_TABS_FLYOUT_INDENT_PX = 114;
-// From the CSS file (default max-height and min-height):
+// From the CSS file (default max-height):
 export const DEFAULT_MAX_MENU_HEIGHT_PX = 540;
-export const DEFAULT_MIN_MENU_HEIGHT_PX = 144;
 
 // Gap between tab shared menu and context menu in px.
 const MENU_GAP = 0;
@@ -109,7 +110,7 @@ export class ContextualActionMenuElement extends
     return {
       fileNum: {type: Number},
       nonTabFileNum: {type: Number},
-      disabledTabIds: {type: Object},
+      selectedTabIds: {type: Object},
       aimThreadRestoredTabs: {type: Array},
       tabSuggestions: {type: Array},
       inputState: {type: Object},
@@ -138,23 +139,33 @@ export class ContextualActionMenuElement extends
       uploadButtonDisabled: {type: Boolean},
       isSidePanel: {type: Boolean},
       recentTabId: {type: Number},
+      unboundedMenuEnabled: {
+        reflect: true,
+        type: Boolean,
+        attribute: 'unbounded-menu-enabled',
+      },
+      isOpen_: {type: Boolean},
+      contextMenuTooltipsEnabled: {type: Boolean},
     };
   }
 
   accessor recentTabId: number|null = null;
   accessor fileNum: number = 0;
   accessor nonTabFileNum: number = 0;
-  accessor disabledTabIds: Map<number, UnguessableToken> = new Map();
+  accessor selectedTabIds: Map<number, UnguessableToken> = new Map();
   accessor aimThreadRestoredTabs: TabInfo[] = [];
   accessor tabSuggestions: TabInfo[] = [];
   accessor inputState: InputState|null = null;
   accessor smartTabSharingActive: boolean = false;
   accessor smartTabSharingVisible: boolean = false;
   accessor contextManagementInComposeboxEnabled: boolean = false;
+  accessor contextMenuTooltipsEnabled: boolean =
+      getLoadTimeBoolean('composeboxContextMenuTooltipsEnabled', false);
   accessor disableAutoReposition: boolean = false;
   accessor uploadButtonDisabled: boolean = false;
   accessor isSidePanel: boolean = false;
   accessor shareTabsFlyoutOpen: boolean = false;
+  accessor unboundedMenuEnabled: boolean = false;
 
   private setShareTabsFlyoutOpen_(open: boolean) {
     if (this.shareTabsFlyoutOpen === open) {
@@ -194,6 +205,8 @@ export class ContextualActionMenuElement extends
   private anchor_: HTMLElement|null = null;
   private wasShareTabsTriggerShown_: boolean = false;
   private wasShareTabsFlyoutOpen_: boolean = false;
+  private wasSmartTabSharingOptionShown_: boolean = false;
+  private accessor isOpen_: boolean = false;
 
   protected get supportedTools_(): Map<ToolMode, {
     icon: string,
@@ -202,56 +215,19 @@ export class ContextualActionMenuElement extends
       [
         ToolMode.kImageGen,
         {
-          icon: 'composebox:nanoBanana',
+          icon: 'composebox:nanoBanana-custom',
         },
       ],
       [
         ToolMode.kDeepSearch,
         {
-          icon: 'composebox:deepSearch',
+          icon: 'composebox:travel-explore',
         },
       ],
       [
         ToolMode.kCanvas,
         {
-          icon: 'composebox:canvas',
-        },
-      ],
-    ]);
-  }
-
-  protected get supportedModels_(): Map<ModelMode, {
-    icon: string,
-  }> {
-    return new Map([
-      [
-        ModelMode.kGeminiRegular,
-        {
-          icon: 'composebox:acute',
-        },
-      ],
-      [
-        ModelMode.kGeminiProAutoroute,
-        {
-          icon: 'composebox:autoModel',
-        },
-      ],
-      [
-        ModelMode.kGeminiPro,
-        {
-          icon: 'composebox:thinkingModel',
-        },
-      ],
-      [
-        ModelMode.kGeminiProNoGenUi,
-        {
-          icon: 'composebox:thinkingModel',
-        },
-      ],
-      [
-        ModelMode.kGeminiFlashLatest,
-        {
-          icon: 'composebox:bolt',
+          icon: 'composebox:draft-spark',
         },
       ],
     ]);
@@ -270,9 +246,9 @@ export class ContextualActionMenuElement extends
   override willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
 
-    if (!this.closeMenuOnSelect && changedProperties.has('disabledTabIds') &&
+    if (!this.closeMenuOnSelect && changedProperties.has('selectedTabIds') &&
         this.pendingTabAddId_ !== null) {
-      if (this.disabledTabIds.has(this.pendingTabAddId_)) {
+      if (this.selectedTabIds.has(this.pendingTabAddId_)) {
         // Tab was added. Start the timer now to ignore pointerleave.
         this.firstTabBeingAdded_ = true;
         WindowProxy.getInstance().setTimeout(() => {
@@ -290,7 +266,7 @@ export class ContextualActionMenuElement extends
     super.updated(changedProperties);
 
     if (this.contextManagementInComposeboxEnabled) {
-      if (changedProperties.has('disabledTabIds') ||
+      if (changedProperties.has('selectedTabIds') ||
           changedProperties.has('aimThreadRestoredTabs')) {
         this.updateSharingTabsText_();
       }
@@ -319,7 +295,7 @@ export class ContextualActionMenuElement extends
       }
     }
 
-    const isShownNow = this.open &&
+    const isShownNow = this.isOpen_ &&
         this.isInputTypeAllowed_(InputType.kBrowserTab) &&
         this.contextManagementInComposeboxEnabled &&
         (this.tabSuggestions?.length > 0 || this.smartTabSharingActive) &&
@@ -340,6 +316,28 @@ export class ContextualActionMenuElement extends
           'ContextualSearch.AddTabsFlyout.Shown.' + this.metricsSource_, true);
     }
     this.wasShareTabsFlyoutOpen_ = isFlyoutOpenNow;
+
+    const isOptionVisibleDirectly = this.isOpen_ &&
+        this.smartTabSharingVisible && this.smartTabSharingActive;
+    const isOptionVisibleInFlyout =
+        isFlyoutOpenNow && this.smartTabSharingVisible;
+
+    if ((isOptionVisibleDirectly || isOptionVisibleInFlyout) &&
+        !this.wasSmartTabSharingOptionShown_) {
+      let surface: SmartTabSharingSurface|null = null;
+      if (this.metricsSource_ === 'NewTabPage' ||
+          this.metricsSource_ === 'Omnibox') {
+        surface = SmartTabSharingSurface.OMNIBOX_COMPOSEBOX;
+      } else if (this.metricsSource_ === 'ContextualTasks') {
+        surface = SmartTabSharingSurface.CONTEXTUAL_SEARCHBOX;
+      }
+      if (surface !== null) {
+        recordEnumerationValue(
+            'ContextualSearch.SmartTabSharing.MenuOptionShown', surface,
+            SmartTabSharingSurface.MAX_VALUE + 1);
+        this.wasSmartTabSharingOptionShown_ = true;
+      }
+    }
   }
   get open(): boolean {
     return this.$.menu.open;
@@ -351,7 +349,7 @@ export class ContextualActionMenuElement extends
 
   private onWindowBlur_ = this.close.bind(this);
   private layoutResizeObserver_?: ResizeObserver|null = null;
-  private lastConfig_?: unknown;
+  private lastConfig_?: Parameters<CrActionMenuElement['showAt']>[1];
 
   private reposition_() {
     if (!this.anchor_ || !this.open || !this.lastConfig_) {
@@ -368,16 +366,16 @@ export class ContextualActionMenuElement extends
     const scrollLeft = doc.scrollLeft;
     const scrollTop = doc.scrollTop;
 
-    const config =
-        Object.assign({}, this.lastConfig_ as Record<string, unknown>, {
-          top: rect.top + scrollTop,
-          left: rect.left + scrollLeft,
-          height: height,
-          width: rect.width,
-        });
+    const config: ShowAtPositionConfig = {
+      ...this.lastConfig_,
+      top: rect.top + scrollTop,
+      left: rect.left + scrollLeft,
+      height: height,
+      width: rect.width,
+    };
 
     ((this.$.menu as unknown) as {
-      positionDialog_: (c: unknown) => void,
+      positionDialog_: (c: ShowAtPositionConfig) => void,
     }).positionDialog_(config);
     if (this.shareTabsFlyoutOpen) {
       this.updateFlyoutPosition_();
@@ -408,13 +406,6 @@ export class ContextualActionMenuElement extends
     // creates larger height, which will cause the menu to overlap with the plus button.
     this.$.menu.style.setProperty(
         '--contextual-menu-max-height', `${constrainedHeight}px`);
-    // Only if constrainedHeight < CSS default, override the CSS default to allow shrinkage.
-    if (constrainedHeight < DEFAULT_MIN_MENU_HEIGHT_PX) {
-      this.$.menu.style.setProperty(
-          '--contextual-menu-min-height', `${constrainedHeight}px`);
-    } else {
-      this.$.menu.style.removeProperty('--contextual-menu-min-height');
-    }
   }
 
   private computeHorizontalLimit_(iconRect: DOMRect): number {
@@ -439,6 +430,7 @@ export class ContextualActionMenuElement extends
   }
 
   showAt(anchor: HTMLElement) {
+    this.wasSmartTabSharingOptionShown_ = false;
     this.shouldResetFlyoutScroll_ = true;
     this.anchor_ = anchor;
     const rect = anchor.getBoundingClientRect();
@@ -458,6 +450,7 @@ export class ContextualActionMenuElement extends
       anchorAlignmentY: AnchorAlignment.AFTER_END,
       noOffset: true,
     });
+    this.isOpen_ = true;
     const iconElement = anchor.querySelector('#entrypointIcon') || anchor;
     const iconRect = iconElement.getBoundingClientRect();
 
@@ -589,7 +582,7 @@ export class ContextualActionMenuElement extends
     const restoredCount = (this.aimThreadRestoredTabs?.length > 0) ?
         this.aimThreadRestoredTabs.length :
         0;
-    const totalTabs = this.disabledTabIds.size + restoredCount;
+    const totalTabs = this.selectedTabIds.size + restoredCount;
     if (!this.contextManagementInComposeboxEnabled || totalTabs === 0) {
       this.sharingTabsText_ = this.i18n('shareTabs');
       return;
@@ -658,7 +651,7 @@ export class ContextualActionMenuElement extends
           }
           return restoredTab.tabId === tabId;
         });
-    return this.disabledTabIds.has(tabId) || isAimThreadRestored;
+    return this.selectedTabIds.has(tabId) || isAimThreadRestored;
   }
 
   protected getSubmittedTabIds_(): Set<number> {
@@ -702,6 +695,41 @@ export class ContextualActionMenuElement extends
       default:
         return '';
     }
+  }
+
+  protected getToolTooltip_(tool: ToolMode): string {
+    if (!this.contextMenuTooltipsEnabled) {
+      return '';
+    }
+    if (this.inputState) {
+      const config = this.inputState.toolConfigs.find(c => c.tool === tool);
+      if (config && config.menuTooltip) {
+        return config.menuTooltip;
+      }
+    }
+    return '';
+  }
+
+  protected getModelTooltip_(model: ModelMode): string {
+    if (!this.contextMenuTooltipsEnabled) {
+      return '';
+    }
+    if (this.inputState) {
+      const config = this.inputState.modelConfigs.find(c => c.model === model);
+      if (config && config.menuTooltip) {
+        return config.menuTooltip;
+      }
+    }
+    return '';
+  }
+
+  protected getShareTabsTooltip_(): string {
+    if (!this.contextMenuTooltipsEnabled) {
+      return '';
+    }
+    return this.getSelectedTabs_().length > 0 ?
+        this.i18n('sharingTabsWithGoogle') :
+        this.i18n('addOpenTabsToAskAnything');
   }
 
   protected getToolHeader_(): string {
@@ -765,15 +793,13 @@ export class ContextualActionMenuElement extends
   }
 
   protected isShareTabsTriggerDisabled_(): boolean {
-    return (this.inputState?.disabledInputTypes || [])
-        .includes(InputType.kBrowserTab);
+    return this.selectedTabIds.size === 0 &&
+        (this.inputState?.disabledInputTypes ||
+         []).includes(InputType.kBrowserTab);
   }
 
   // Checks if a tab item in the context menu should be disabled.
   protected isTabDisabled_(tab: TabInfo): boolean {
-    if (this.isShareTabsTriggerDisabled_()) {
-      return true;
-    }
     const isRestored = this.contextManagementInComposeboxEnabled &&
         (this.aimThreadRestoredTabs || [])
             .some(
@@ -787,7 +813,7 @@ export class ContextualActionMenuElement extends
     }
 
     // Tabs selected in the current turn must remain enabled for deselection.
-    const isCurrentlySelected = this.disabledTabIds.has(tab.tabId);
+    const isCurrentlySelected = this.selectedTabIds.has(tab.tabId);
     if (isCurrentlySelected) {
       return false;
     }
@@ -801,7 +827,7 @@ export class ContextualActionMenuElement extends
       if (this.inputState && this.inputState.maxTotalInputs > 0) {
         maxTotal = this.inputState.maxTotalInputs;
       }
-      const totalSelected = this.nonTabFileNum + this.disabledTabIds.size +
+      const totalSelected = this.nonTabFileNum + this.selectedTabIds.size +
           (this.contextManagementInComposeboxEnabled ?
                (this.aimThreadRestoredTabs || []).length :
                0);
@@ -813,13 +839,13 @@ export class ContextualActionMenuElement extends
   }
 
   protected getSelectedTabs_(): TabInfo[] {
-    // Get the selected tab IDs from the `disabledTabIds` map and
+    // Get the selected tab IDs from the `selectedTabIds` map and
     // `aimThreadRestoredTabs`. Because of how maps work in JS, the order when
     // converting to an array is least recently added to most recently added.
     const suggestionsMap =
         new Map(this.tabSuggestions.map(tab => [tab.tabId, tab]));
     const allSelectedIds = [
-      ...this.disabledTabIds.keys(),
+      ...this.selectedTabIds.keys(),
     ];
 
     // Get selected tabs in the order they were added. But because the selected
@@ -893,24 +919,34 @@ export class ContextualActionMenuElement extends
         return;
       }
     }
-    this.recordTabSelectedMetric_();
+    this.recordTabSelectedMetric_(tabInfo);
     this.addTabContext_(tabInfo);
     recordContextAdditionMethod(
         ComposeboxContextAddedMethod.CONTEXT_MENU, this.metricsSource_);
   }
 
-  private recordTabSelectedMetric_() {
+  private recordTabSelectedMetric_(tabInfo: TabInfo) {
     if (this.contextManagementInComposeboxEnabled) {
       recordBoolean(
           'ContextualSearch.AddTabsFlyout.TabSelected.' + this.metricsSource_,
           true);
+    }
+    const surface = mapMetricsSourceToTabPickerSurface(this.metricsSource_);
+    if (surface) {
+      const hasActiveTab =
+          this.tabSuggestions.some(tab => tab.showInCurrentTabChip);
+      recordTabPickerTabSelected(
+          surface, tabInfo.showInCurrentTabChip,
+          this.tabSuggestions.findIndex(tab => tab.tabId === tabInfo.tabId),
+          hasActiveTab);
     }
   }
 
   protected maybeCloseMenuBasedOnEntrypoint_() {
     if (!this.enableMultiTabSelection_ ||
         (this.closeMenuOnSelect && this.metricsSource_ === 'NewTabPage') ||
-        this.metricsSource_ === 'Omnibox') {
+        this.metricsSource_ === 'Omnibox' || this.unboundedMenuEnabled ||
+        this.metricsSource_ === 'OmniboxEverywhere') {
       this.$.menu.close();
     }
   }
@@ -926,7 +962,7 @@ export class ContextualActionMenuElement extends
       title: tabInfo.title,
       url: tabInfo.url,
       delayUpload: false,
-      origin: TabUploadOrigin.CONTEXT_MENU,
+      origin: TabAttachmentSource.kContextMenu,
     });
     this.maybeCloseMenuBasedOnEntrypoint_();
   }
@@ -1065,6 +1101,8 @@ export class ContextualActionMenuElement extends
       }
 
       if (this.shouldResetFlyoutScroll_) {
+        // Reset scroll position to top when freshly opening the flyout so the
+        // recent tabs list starts from the top.
         flyout.scrollTop = 0;
         requestAnimationFrame(() => {
           if (flyout) {
@@ -1089,6 +1127,33 @@ export class ContextualActionMenuElement extends
 
       flyout.setAttribute('data-position', this.shareTabsFlyoutPosition_);
 
+      // In unbounded mode, the dialog uses a flex container to expand around
+      // both menu cards. Align the top of the flyout row with the trigger
+      // item using margin-top relative to the main menu card, and set
+      // data-flyout-position to drive the flex-direction.
+      if (this.unboundedMenuEnabled) {
+        const wrapper =
+            this.shadowRoot.querySelector<HTMLElement>('.menu-outer-wrapper');
+        if (wrapper) {
+          wrapper.setAttribute(
+              'data-flyout-position', this.shareTabsFlyoutPosition_);
+        }
+
+        if (this.shareTabsFlyoutPosition_ !== 'bottom') {
+          const card =
+              this.shadowRoot.querySelector<HTMLElement>('.main-menu-card');
+          const offsetTop = (trigger && card) ?
+              Math.max(
+                  0,
+                  trigger.getBoundingClientRect().top -
+                      card.getBoundingClientRect().top) :
+              Math.max(0, trigger.offsetTop);
+          flyout.style.marginTop = `${offsetTop}px`;
+        } else {
+          flyout.style.marginTop = '0px';
+        }
+      }
+
       let flyoutIndent = 0;
       if (this.shareTabsFlyoutPosition_ === 'bottom') {
         const rtl = getComputedStyle(this).direction === 'rtl';
@@ -1110,6 +1175,7 @@ export class ContextualActionMenuElement extends
       if (this.shareTabsFlyoutPosition_ === 'bottom') {
         flyoutTop = triggerRect.bottom + SHARE_TABS_FLYOUT_GAP_PX;
       }
+
       const spaceBelow = window.innerHeight - flyoutTop;
       const maxFlyoutHeight = Math.max(
           MIN_MENU_HEIGHT_PX,
@@ -1224,18 +1290,45 @@ export class ContextualActionMenuElement extends
     this.lastConfig_ = undefined;
     this.resetShareTabsFlyout_();
     this.$.menu.style.removeProperty('--contextual-menu-max-height');
-    this.$.menu.style.removeProperty('--contextual-menu-min-height');
     this.wasShareTabsTriggerShown_ = false;
     this.wasShareTabsFlyoutOpen_ = false;
+    this.wasSmartTabSharingOptionShown_ = false;
+    this.isOpen_ = false;
     this.fire('close');
   }
 
   protected getIconForToolMode_(mode: ToolMode): string|undefined {
+    if (getLoadTimeBoolean('useSearchboxConfigIconIds', false)) {
+      const config = this.inputState?.toolConfigs.find(c => c.tool === mode);
+      return `searchbox_config:${config ? config.icon : 0}`;
+    }
+    // Fallback to legacy hardcoded tool mapping if flag is disabled.
     return this.supportedTools_.get(mode)?.icon;
   }
 
   protected getIconForModelMode_(mode: ModelMode): string|undefined {
-    return this.supportedModels_.get(mode)?.icon;
+    if (getLoadTimeBoolean('useSearchboxConfigIconIds', false) &&
+        this.inputState) {
+      const config = this.inputState.modelConfigs.find(c => c.model === mode);
+      if (config && config.icon) {
+        return `searchbox_config:${config.icon}`;
+      }
+    }
+    // Fallback to legacy hardcoded model mapping if flag is disabled or no icon
+    // is specified in config.
+    switch (mode) {
+      case ModelMode.kGeminiRegular:
+        return 'composebox:acute';
+      case ModelMode.kGeminiProAutoroute:
+        return 'composebox:autorenew';
+      case ModelMode.kGeminiPro:
+      case ModelMode.kGeminiProNoGenUi:
+        return 'composebox:timer';
+      case ModelMode.kGeminiFlashLatest:
+        return 'composebox:bolt';
+      default:
+        return undefined;
+    }
   }
 }
 

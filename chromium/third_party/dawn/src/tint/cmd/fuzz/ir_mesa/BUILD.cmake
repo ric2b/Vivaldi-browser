@@ -34,11 +34,11 @@
 #                       Do not modify this file directly
 ################################################################################
 
-if(TINT_BUILD_FUZZER_VULKAN_SUPPORT AND TINT_BUILD_IR_BINARY AND TINT_BUILD_WGSL_READER AND TINT_BUILD_MESA)
+if(TINT_BUILD_FUZZER_VULKAN_SUPPORT AND TINT_BUILD_FUZZERS AND TINT_BUILD_IR_BINARY AND TINT_BUILD_MESA AND TINT_BUILD_WGSL_READER)
 ################################################################################
 # Target:    tint_cmd_fuzz_ir_mesa_fuzz_cmd
 # Kind:      fuzz_cmd
-# Condition: TINT_BUILD_FUZZER_VULKAN_SUPPORT AND TINT_BUILD_IR_BINARY AND TINT_BUILD_WGSL_READER AND TINT_BUILD_MESA
+# Condition: TINT_BUILD_FUZZER_VULKAN_SUPPORT AND TINT_BUILD_FUZZERS AND TINT_BUILD_IR_BINARY AND TINT_BUILD_MESA AND TINT_BUILD_WGSL_READER
 ################################################################################
 tint_add_target(tint_cmd_fuzz_ir_mesa_fuzz_cmd fuzz_cmd
   cmd/fuzz/ir_mesa/main_fuzz.cc
@@ -55,11 +55,9 @@ tint_target_add_dependencies(tint_cmd_fuzz_ir_mesa_fuzz_cmd fuzz_cmd
   tint_lang_core_ir_binary
   tint_lang_core_ir_binary_fuzz
   tint_lang_core_ir_transform_fuzz
+  tint_lang_core_ir_validator
   tint_lang_core_type
-  tint_lang_hlsl_writer_raise_fuzz
-  tint_lang_wgsl_writer_raise_fuzz
   tint_utils
-  tint_utils_bytes
   tint_utils_containers
   tint_utils_diagnostic
   tint_utils_ice
@@ -87,7 +85,11 @@ endif(TINT_BUILD_GLSL_WRITER)
 
 if(TINT_BUILD_HLSL_WRITER)
   tint_target_add_dependencies(tint_cmd_fuzz_ir_mesa_fuzz_cmd fuzz_cmd
+    tint_lang_hlsl_writer_raise_fuzz
     tint_lang_hlsl_writer_fuzz
+  )
+  tint_target_add_external_dependencies(tint_cmd_fuzz_ir_mesa_fuzz_cmd fuzz_cmd
+    "dxcompiler-for-fuzzer"
   )
 endif(TINT_BUILD_HLSL_WRITER)
 
@@ -105,10 +107,11 @@ endif(TINT_BUILD_SPV_WRITER)
 
 if(TINT_BUILD_WGSL_WRITER)
   tint_target_add_dependencies(tint_cmd_fuzz_ir_mesa_fuzz_cmd fuzz_cmd
+    tint_lang_wgsl_writer_raise_fuzz
     tint_lang_wgsl_writer_fuzz
   )
 endif(TINT_BUILD_WGSL_WRITER)
 
 tint_target_set_output_name(tint_cmd_fuzz_ir_mesa_fuzz_cmd fuzz_cmd "tint_ir_mesa_fuzzer")
 
-endif(TINT_BUILD_FUZZER_VULKAN_SUPPORT AND TINT_BUILD_IR_BINARY AND TINT_BUILD_WGSL_READER AND TINT_BUILD_MESA)
+endif(TINT_BUILD_FUZZER_VULKAN_SUPPORT AND TINT_BUILD_FUZZERS AND TINT_BUILD_IR_BINARY AND TINT_BUILD_MESA AND TINT_BUILD_WGSL_READER)

@@ -74,8 +74,41 @@ if (is_win) {
 }
 
 if (is_android) {
+  if (target_cpu == "x64") {
+    _platform_suffix = ".x64"
+  } else if (target_cpu == "arm") {
+    _platform_suffix = ".arm"
+  } else if (target_cpu == "arm64") {
+    _platform_suffix = ".arm64"
+  }
+  assert(_platform_suffix != "")
+
+  if (is_vivaldi_gas || is_vivaldi_gas2) {
+    _platform_suffix = ".aaos"+_platform_suffix
+  } else if (is_vivaldi_mahindra) {
+    _platform_suffix = ".magindra"+_platform_suffix
+  } else if (is_vivaldi_polestar) {
+    _platform_suffix = ".polestar"+_platform_suffix
+  } else if (is_vivaldi_renault) {
+    _platform_suffix = ".renault"+_platform_suffix
+  } else if (is_vivaldi_lynkco) {
+    _platform_suffix = ".lynkco"+_platform_suffix
+  } else if (is_vivaldi_mercedes) {
+    _platform_suffix = ".mercedes"+_platform_suffix
+  } else if (is_vivaldi_volvo) {
+    _platform_suffix = ".volvo"+_platform_suffix
+  }
+
+  if (force_sopranos_build) {
+    if (is_sopranos2) {
+      _platform_suffix += ".sopranos2"
+    } else {
+      _platform_suffix += ".sopranos"
+    }
+  }
+
   update_template_instance("//chrome/android:chrome_public_apk") {
-    apk_name = "Vivaldi.${vivaldi_version_full}"
+    apk_name = "Vivaldi.${vivaldi_version_full}${_platform_suffix}"
     lint_baseline_file = "//chrome/android/expectations/lint-baseline.xml"
     lint_suppressions_file =
         "$root_gen_dir/vivaldi/android/merged_suppression.xml"
@@ -89,7 +122,7 @@ if (is_android) {
   }
 
   update_template_instance("//chrome/android:chrome_public_bundle") {
-    bundle_name = "Vivaldi.${vivaldi_version_full}"
+    bundle_name = "Vivaldi.${vivaldi_version_full}${_platform_suffix}"
     if (!is_vivaldi_lynkco) {
       # enable_lint = true
     }
@@ -130,9 +163,17 @@ update_template_instance("//components/vector_icons:components_vector_icons") {
   sources -= [
     "${branding_path_component}/product.icon",
     "${branding_path_component}/product_refresh.icon",
+
+    # VAB-13381: the three extensions toolbar button states.
+    "extension_chrome_refresh_old.icon",
+    "extension_off_old.icon",
+    "extension_on_old.icon",
   ]
   sources += [
     "//vivaldi/app/resources/vector_icons/product.icon",
     "//vivaldi/app/resources/vector_icons/product_refresh.icon",
+    "//vivaldi/app/resources/vector_icons/extension_chrome_refresh_old.icon",
+    "//vivaldi/app/resources/vector_icons/extension_off_old.icon",
+    "//vivaldi/app/resources/vector_icons/extension_on_old.icon",
   ]
 }

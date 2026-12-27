@@ -6,8 +6,15 @@
 #define CHROME_BROWSER_GLIC_SERVICE_METRICS_METRICS_TYPES_H_
 
 #include <string>
+#include <string_view>
 
-#include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/glic_enums.h"
+#include "chrome/browser/glic/host/glic.mojom-shared.h"
+#include "services/metrics/public/cpp/ukm_source_id.h"
+
+namespace tabs {
+class TabInterface;
+}
 
 namespace glic {
 
@@ -184,7 +191,19 @@ enum class ResponseSegmentation {
   kTabContextMenuAttachedAudio = 166,
   kTabContextMenuDetachedText = 167,
   kTabContextMenuDetachedAudio = 168,
-  kMaxValue = kTabContextMenuDetachedAudio,
+  kWebContinuityAttachedText = 169,
+  kWebContinuityAttachedAudio = 170,
+  kWebContinuityDetachedText = 171,
+  kWebContinuityDetachedAudio = 172,
+  kHistoryPageChatLinkoutAttachedText = 173,
+  kHistoryPageChatLinkoutAttachedAudio = 174,
+  kHistoryPageChatLinkoutDetachedText = 175,
+  kHistoryPageChatLinkoutDetachedAudio = 176,
+  kContextHubTopicsAttachedText = 177,
+  kContextHubTopicsAttachedAudio = 178,
+  kContextHubTopicsDetachedText = 179,
+  kContextHubTopicsDetachedAudio = 180,
+  kMaxValue = kContextHubTopicsDetachedAudio,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicResponseSegmentation)
 
@@ -305,7 +324,7 @@ enum class GlicInstanceEvent {
   kWebUiStateDisabledByAdmin = 39,
   kUnbindEmbedder = 40,
   kUserInputSubmitted = 41,
-  kContextRequested = 42,
+  kFocusedTabContextRequested = 42,
   kResponseStarted = 43,
   kResponseStopped = 44,
   kTurnCompleted = 45,
@@ -317,7 +336,10 @@ enum class GlicInstanceEvent {
   kWebUiStateLocationMismatch = 51,
   kWebUiStateIneligibleAccount = 52,
   kClientReady = 53,
-  kMaxValue = kClientReady,
+  // Logged for all tab context requests (including focused tab requests, which
+  // also log kFocusedTabContextRequested).
+  kTabContextRequested = 54,
+  kMaxValue = kTabContextRequested,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicInstanceEvent)
 
@@ -342,6 +364,16 @@ enum class SkillBuilderEvent {
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:SkillBuilderEvent)
 
+// LINT.IfChange(GlicOnboardingFunnelStep)
+enum class OnboardingFunnelStep {
+  kNewUserOpen = 0,
+  kFreOptInShown = 1,
+  kFreOptInAccepted = 2,
+  kFirstPromptSubmitted = 3,
+  kMaxValue = kFirstPromptSubmitted,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicOnboardingFunnelStep)
+
 std::string GetDaisyChainSourceString(DaisyChainSource source);
 
 ResponseSegmentation GetResponseSegmentation(bool attached,
@@ -349,6 +381,9 @@ ResponseSegmentation GetResponseSegmentation(bool attached,
                                              mojom::InvocationSource source);
 
 std::string GetInvocationSourceString(mojom::InvocationSource source);
+std::string_view GetEmbedderTypeString(EmbedderType type);
+
+ukm::SourceId GetUkmSourceIdForTab(tabs::TabInterface* tab);
 }  // namespace glic
 
 #endif  // CHROME_BROWSER_GLIC_SERVICE_METRICS_METRICS_TYPES_H_

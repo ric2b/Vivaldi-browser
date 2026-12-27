@@ -75,9 +75,9 @@
 #include "ui/views/window/window_shape.h"
 #include "url/gurl.h"
 
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "extensions/common/constants.h"
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 namespace {
 
@@ -219,10 +219,16 @@ class DocumentPipFrameView::LocationBarModelDelegateImpl
   content::WebContents* GetActiveWebContents() const override {
     return host_->GetOpenerWebContents();
   }
+  bool ShouldTrimDisplayUrlAfterHostName() const override;
 
  private:
   const raw_ref<DocumentPipHost> host_;
 };
+
+bool DocumentPipFrameView::LocationBarModelDelegateImpl::
+    ShouldTrimDisplayUrlAfterHostName() const {
+  return true;
+}
 
 class DocumentPipFrameView::WindowEventObserver : public ui::EventObserver {
  public:
@@ -320,7 +326,8 @@ DocumentPipFrameView::DocumentPipFrameView(DocumentPipHost* host)
   // label. The gap from the chip is the chip's right margin.
   auto window_title = std::make_unique<views::Label>(
       std::u16string(), views::style::CONTEXT_LABEL,
-      views::style::STYLE_PRIMARY);
+      views::style::STYLE_PRIMARY,
+      gfx::DirectionalityMode::DIRECTIONALITY_AS_URL);
   window_title->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   window_title->SetProperty(
       views::kFlexBehaviorKey,
@@ -626,6 +633,11 @@ void DocumentPipFrameView::AddedToWidget() {
         FROM_HERE, base::BindOnce(&DocumentPipFrameView::ShowOverlayIfNeeded,
                                   weak_factory_.GetWeakPtr()));
   }
+
+  if (auto* tracker =
+          PictureInPictureWindowManager::GetInstance()->GetOcclusionTracker()) {
+    tracker->OnPictureInPictureWidgetOpened(GetWidget());
+  }
 }
 
 int DocumentPipFrameView::GetTopAreaHeight() const {
@@ -765,12 +777,12 @@ void DocumentPipFrameView::UpdateOriginAndSecurity() {
       url.SchemeIsFile() ? gfx::ELIDE_TAIL : gfx::ELIDE_HEAD;
   // Extension and isolated-app URLs are like file URLs: the tail is the
   // spoofable part, so elide it.
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   if (url.SchemeIs(extensions::kExtensionScheme) ||
       url.SchemeIs(webapps::kIsolatedAppScheme)) {
     elide_behavior = gfx::ELIDE_TAIL;
   }
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   window_title_->SetElideBehavior(elide_behavior);
 
   const security_state::SecurityLevel security_level =
@@ -821,9 +833,10 @@ const ui::ColorProvider* DocumentPipFrameView::GetTopBarColorProvider() const {
 
 void DocumentPipFrameView::OnMouseEnteredOrExitedWindow(bool entered) {
   mouse_inside_window_ = entered;
-  animation_controller_->SetTopBarActiveStatus(
-      mouse_inside_window_ || (GetWidget() && GetWidget()->IsActive()) ||
-      IsOverlayViewVisible());
+  // Match the Browser-backed frame: mouse exit hides the controls even while
+  // the widget is active, unless the auto-PiP overlay needs them visible.
+  animation_controller_->SetTopBarActiveStatus(mouse_inside_window_ ||
+                                               IsOverlayViewVisible());
 }
 
 void DocumentPipFrameView::ShowOverlayIfNeeded() {

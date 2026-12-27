@@ -19,6 +19,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
@@ -41,6 +42,7 @@
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 #include "chrome/browser/signin/dice_tab_helper.h"
 #include "chrome/browser/ui/signin/signin_qrcode_model.h"
+#include "components/signin/public/base/signin_switches.h"
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/prefs/pref_service.h"
@@ -56,6 +58,7 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/test/web_contents_tester.h"
 #include "crypto/scoped_fake_unexportable_key_provider.h"
+#include "device/bluetooth/bluetooth_adapter_factory.h"
 #include "device/fido/cable/v2_constants.h"
 #include "device/fido/discoverable_credential_metadata.h"
 #include "device/fido/fido_discovery_factory.h"
@@ -145,6 +148,11 @@ class ChromeAuthenticatorRequestDelegateTest
 
   void SetUp() override {
     ChromeRenderViewHostTestHarness::SetUp();
+    // Keeps `DiceTabHelper` from creating a real Bluetooth adapter on the
+    // Chrome sign-in page.
+    bluetooth_values_ =
+        device::BluetoothAdapterFactory::Get()->InitGlobalOverrideValues();
+    bluetooth_values_->SetLESupported(false);
     PasskeyModelFactory::GetInstance()->SetTestingFactoryAndUse(
         profile(),
         base::BindRepeating(
@@ -167,6 +175,8 @@ class ChromeAuthenticatorRequestDelegateTest
 
  protected:
   Observer observer_;
+  std::unique_ptr<device::BluetoothAdapterFactory::GlobalOverrideValues>
+      bluetooth_values_;
 };
 
 class TestAuthenticatorModelObserver final
@@ -948,6 +958,709 @@ TEST_F(ChromeAuthenticatorRequestDelegateTest, SigninQRCodeModelPopulation) {
   delegate.reset();
   EXPECT_FALSE(model->qr_code_string().has_value());
 }
+
+#if BUILDFLAG(IS_WIN)
+TEST_F(ChromeAuthenticatorRequestDelegateTest, MagiChromeForceHybridDiscovery) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      switches::kMagiChromePasskeySignIn, {{"flow_type", "autofill"}});
+
+  DiceTabHelper::CreateForWebContents(web_contents());
+  DiceTabHelper::FromWebContents(web_contents())
+      ->InitializeSigninFlow(
+          GURL(kOrigin), signin_metrics::AccessPoint::kSettings,
+          signin_metrics::Reason::kSigninPrimaryAccount,
+          signin_metrics::PromoAction::PROMO_ACTION_NO_SIGNIN_PROMO, GURL(),
+          /*record_signin_started_metrics=*/false, base::DoNothing(),
+          base::DoNothing(), base::DoNothing(), base::DoNothing());
+
+  MockCableDiscoveryFactory discovery_factory;
+  ChromeAuthenticatorRequestDelegate delegate(main_rfh());
+  delegate.SetRelyingPartyId(kRpId);
+
+  delegate.ConfigureDiscoveries(url::Origin::Create(GURL(kOrigin)), kOrigin,
+                                content::AuthenticatorRequestClientDelegate::
+                                    RequestSource::kWebAuthentication,
+                                device::FidoRequestType::kGetAssertion,
+                                device::ResidentKeyRequirement::kRequired,
+                                device::UserVerificationRequirement::kRequired,
+                                /*cmtg_key_requested=*/false,
+                                /*user_name=*/std::nullopt,
+                                /*is_enclave_authenticator_available=*/false,
+                                &discovery_factory);
+
+  EXPECT_TRUE(discovery_factory.force_hybrid_discovery());
+}
+#endif  // BUILDFLAG(IS_WIN)
+
+class ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest
+    : public ChromeAuthenticatorRequestDelegateTest {
+ public:
+  void SetUp() override {
+    ChromeAuthenticatorRequestDelegateTest::SetUp();
+    feature_list_.InitAndEnableFeatureWithParameters(
+        switches::kMagiChromePasskeySignIn, {{"flow_type", "autofill"}});
+
+    DiceTabHelper::CreateForWebContents(web_contents());
+    DiceTabHelper::FromWebContents(web_contents())
+        ->InitializeSigninFlow(
+            GURL(kOrigin), signin_metrics::AccessPoint::kSettings,
+            signin_metrics::Reason::kSigninPrimaryAccount,
+            signin_metrics::PromoAction::PROMO_ACTION_NO_SIGNIN_PROMO, GURL(),
+            /*record_signin_started_metrics=*/false, base::DoNothing(),
+            base::DoNothing(), base::DoNothing(), base::DoNothing());
+  }
+
+  std::unique_ptr<ChromeAuthenticatorRequestDelegate> CreateDelegate(
+      MockCableDiscoveryFactory* discovery_factory) {
+    auto delegate =
+        std::make_unique<ChromeAuthenticatorRequestDelegate>(main_rfh());
+    delegate->SetRelyingPartyId(kRpId);
+    delegate->ConfigureDiscoveries(
+        url::Origin::Create(GURL(kOrigin)), kOrigin,
+        content::AuthenticatorRequestClientDelegate::RequestSource::
+            kWebAuthentication,
+        device::FidoRequestType::kGetAssertion,
+        device::ResidentKeyRequirement::kRequired,
+        device::UserVerificationRequirement::kRequired,
+        /*cmtg_key_requested=*/false,
+        /*user_name=*/std::nullopt,
+        /*is_enclave_authenticator_available=*/false, discovery_factory);
+    return delegate;
+  }
+
+ protected:
+  base::test::ScopedFeatureList feature_list_;
+  base::HistogramTester histogram_tester_;
+};
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest, Success) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+
+  delegate->OnTransactionSuccessful(
+      content::AuthenticatorRequestClientDelegate::RequestSource::
+          kWebAuthentication,
+      device::FidoRequestType::kGetAssertion,
+      device::AuthenticatorType::kPhone);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::kSuccess, 1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       NonHybridSuccessDoesNotRecordOutcome) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  // When signing in with a non-hybrid passkey (e.g. Enclave), no hybrid
+  // outcome or drop-off should be logged.
+  delegate->OnTransactionSuccessful(
+      content::AuthenticatorRequestClientDelegate::RequestSource::
+          kWebAuthentication,
+      device::FidoRequestType::kGetAssertion,
+      device::AuthenticatorType::kEnclave);
+  delegate.reset();
+
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 0);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       NonPhoneFailureAfterScanRecordsOtherAuthenticatorUsed) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  base::MockCallback<base::OnceClosure> cancel_callback;
+  EXPECT_CALL(cancel_callback, Run());
+  delegate->RegisterActionCallbacks(
+      cancel_callback.Get(),
+      /*immediate_not_found_callback=*/base::DoNothing(),
+      /*start_over_callback=*/base::DoNothing(),
+      /*account_preselected_callback=*/base::DoNothing(),
+      /*password_selected_callback=*/base::DoNothing(),
+      /*request_callback=*/base::DoNothing(),
+      /*cancel_ui_timeout_callback=*/base::DoNothing(),
+      /*bluetooth_adapter_power_on_callback=*/base::DoNothing(),
+      /*bluetooth_query_status_callback=*/base::DoNothing());
+
+  // The user scans the QR code, then a different authenticator fails. This is
+  // recorded as kOtherAuthenticatorUsed, not mapped from the failure reason.
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnTransactionFailed(
+      device::AuthenticatorType::kOther,
+      ChromeAuthenticatorRequestDelegate::InterestingFailureReason::
+          kUserConsentDenied);
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kOtherAuthenticatorUsed,
+      1);
+
+  // Dismissing the resulting error dialog doesn't record another sample.
+  delegate->OnCancelRequest();
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       NoScanOnDestroyDoesNotRecordOutcome) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  // Destroying the delegate without scanning (no caBLE events) does not record
+  // an outcome.
+  delegate.reset();
+
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 0);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       NoScanOnCancelDoesNotRecordOutcome) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  base::MockCallback<base::OnceClosure> cancel_callback;
+  EXPECT_CALL(cancel_callback, Run());
+  delegate->RegisterActionCallbacks(
+      cancel_callback.Get(),
+      /*immediate_not_found_callback=*/base::DoNothing(),
+      /*start_over_callback=*/base::DoNothing(),
+      /*account_preselected_callback=*/base::DoNothing(),
+      /*password_selected_callback=*/base::DoNothing(),
+      /*request_callback=*/base::DoNothing(),
+      /*cancel_ui_timeout_callback=*/base::DoNothing(),
+      /*bluetooth_adapter_power_on_callback=*/base::DoNothing(),
+      /*bluetooth_query_status_callback=*/base::DoNothing());
+
+  // Cancelling the request without scanning (no caBLE events) does not record
+  // an outcome.
+  delegate->OnCancelRequest();
+
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 0);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       CancelledAfterBleAdvertReceived) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  base::MockCallback<base::OnceClosure> cancel_callback;
+  EXPECT_CALL(cancel_callback, Run());
+  delegate->RegisterActionCallbacks(
+      cancel_callback.Get(),
+      /*immediate_not_found_callback=*/base::DoNothing(),
+      /*start_over_callback=*/base::DoNothing(),
+      /*account_preselected_callback=*/base::DoNothing(),
+      /*password_selected_callback=*/base::DoNothing(),
+      /*request_callback=*/base::DoNothing(),
+      /*cancel_ui_timeout_callback=*/base::DoNothing(),
+      /*bluetooth_adapter_power_on_callback=*/base::DoNothing(),
+      /*bluetooth_query_status_callback=*/base::DoNothing());
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCancelRequest();
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledAfterBleAdvertReceived,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       CancelledAfterPhoneConnected) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  base::MockCallback<base::OnceClosure> cancel_callback;
+  EXPECT_CALL(cancel_callback, Run());
+  delegate->RegisterActionCallbacks(
+      cancel_callback.Get(),
+      /*immediate_not_found_callback=*/base::DoNothing(),
+      /*start_over_callback=*/base::DoNothing(),
+      /*account_preselected_callback=*/base::DoNothing(),
+      /*password_selected_callback=*/base::DoNothing(),
+      /*request_callback=*/base::DoNothing(),
+      /*cancel_ui_timeout_callback=*/base::DoNothing(),
+      /*bluetooth_adapter_power_on_callback=*/base::DoNothing(),
+      /*bluetooth_query_status_callback=*/base::DoNothing());
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnCancelRequest();
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledAfterPhoneConnected,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       CancelledWhileWaitingForPhone) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  base::MockCallback<base::OnceClosure> cancel_callback;
+  EXPECT_CALL(cancel_callback, Run());
+  delegate->RegisterActionCallbacks(
+      cancel_callback.Get(),
+      /*immediate_not_found_callback=*/base::DoNothing(),
+      /*start_over_callback=*/base::DoNothing(),
+      /*account_preselected_callback=*/base::DoNothing(),
+      /*password_selected_callback=*/base::DoNothing(),
+      /*request_callback=*/base::DoNothing(),
+      /*cancel_ui_timeout_callback=*/base::DoNothing(),
+      /*bluetooth_adapter_power_on_callback=*/base::DoNothing(),
+      /*bluetooth_query_status_callback=*/base::DoNothing());
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate->OnCancelRequest();
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledWhileWaitingForPhone,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       FailedAfterBleAdvertReceived) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate.reset();
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kFailedAfterBleAdvertReceived,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       FailedAfterPhoneConnected) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate.reset();
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kFailedAfterPhoneConnected,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       FailedWhileWaitingForPhone) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate.reset();
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kFailedWhileWaitingForPhone,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       CancelledOrNoPasskeysOnPhone_UserConsentDenied) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate->OnTransactionFailed(
+      device::AuthenticatorType::kPhone,
+      ChromeAuthenticatorRequestDelegate::InterestingFailureReason::
+          kUserConsentDenied);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledOrNoPasskeysOnPhone,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       CancelledOrNoPasskeysOnPhone_NoPasskeys) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate->OnTransactionFailed(device::AuthenticatorType::kPhone,
+                                ChromeAuthenticatorRequestDelegate::
+                                    InterestingFailureReason::kNoPasskeys);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledOrNoPasskeysOnPhone,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       CancelledOrNoPasskeysOnPhone_KeyNotRegistered) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate->OnTransactionFailed(
+      device::AuthenticatorType::kPhone,
+      ChromeAuthenticatorRequestDelegate::InterestingFailureReason::
+          kKeyNotRegistered);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledOrNoPasskeysOnPhone,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       PhoneConsentDeniedRecordsCancelledOnPhoneRegardlessOfStage) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  // E.g. a second phone's BLE advert moved the stage back after the first
+  // phone became ready.
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnTransactionFailed(
+      device::AuthenticatorType::kPhone,
+      ChromeAuthenticatorRequestDelegate::InterestingFailureReason::
+          kUserConsentDenied);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledOrNoPasskeysOnPhone,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       HybridTransportError) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnTransactionFailed(
+      device::AuthenticatorType::kPhone,
+      ChromeAuthenticatorRequestDelegate::InterestingFailureReason::
+          kHybridTransportError);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kHybridTransportError,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       NonPhoneSuccessAfterScanRecordsOtherAuthenticatorUsed) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  // The user scans the QR code, then signs in with a different authenticator
+  // (e.g. Google Password Manager).
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate->OnTransactionSuccessful(
+      content::AuthenticatorRequestClientDelegate::RequestSource::
+          kWebAuthentication,
+      device::FidoRequestType::kGetAssertion,
+      device::AuthenticatorType::kEnclave);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kOtherAuthenticatorUsed,
+      1);
+
+  // Teardown doesn't record another sample.
+  delegate.reset();
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       FailedTimeout) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnTransactionFailed(
+      /*authenticator_type=*/std::nullopt,
+      ChromeAuthenticatorRequestDelegate::InterestingFailureReason::kTimeout);
+
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::kFailedTimeout,
+      1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       TimeoutWithoutScanDoesNotRecordOutcome) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  delegate->OnTransactionFailed(
+      /*authenticator_type=*/std::nullopt,
+      ChromeAuthenticatorRequestDelegate::InterestingFailureReason::kTimeout);
+
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 0);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       RestartRequestRecordsPriorOutcome) {
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = CreateDelegate(&discovery_factory);
+
+  base::MockCallback<base::RepeatingClosure> start_over_callback;
+  delegate->RegisterActionCallbacks(
+      /*cancel_callback=*/base::DoNothing(),
+      /*immediate_not_found_callback=*/base::DoNothing(),
+      start_over_callback.Get(),
+      /*account_preselected_callback=*/base::DoNothing(),
+      /*password_selected_callback=*/base::DoNothing(),
+      /*request_callback=*/base::DoNothing(),
+      /*cancel_ui_timeout_callback=*/base::DoNothing(),
+      /*bluetooth_adapter_power_on_callback=*/base::DoNothing(),
+      /*bluetooth_query_status_callback=*/base::DoNothing());
+
+  // First attempt: phone received BLE advert.
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+
+  // Request restarts within the same delegate.
+  EXPECT_CALL(start_over_callback, Run());
+  delegate->OnStartOver();
+
+  // The first attempt should be recorded as cancelled after BLE advert
+  // received.
+  histogram_tester_.ExpectBucketCount(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::
+          kCancelledAfterBleAdvertReceived,
+      1);
+
+  // Discoveries are re-configured for the second attempt.
+  delegate->ConfigureDiscoveries(url::Origin::Create(GURL(kOrigin)), kOrigin,
+                                 content::AuthenticatorRequestClientDelegate::
+                                     RequestSource::kWebAuthentication,
+                                 device::FidoRequestType::kGetAssertion,
+                                 device::ResidentKeyRequirement::kRequired,
+                                 device::UserVerificationRequirement::kRequired,
+                                 /*cmtg_key_requested=*/false,
+                                 /*user_name=*/std::nullopt,
+                                 /*is_enclave_authenticator_available=*/false,
+                                 &discovery_factory);
+
+  // Second attempt: proceeds to success.
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate->OnTransactionSuccessful(
+      content::AuthenticatorRequestClientDelegate::RequestSource::
+          kWebAuthentication,
+      device::FidoRequestType::kGetAssertion,
+      device::AuthenticatorType::kPhone);
+
+  histogram_tester_.ExpectBucketCount(
+      "Signin.HybridPasskey.Outcome",
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyOutcome::kSuccess, 1);
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 2);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest,
+       NotChromeSigninRequestDoesNotRecordOutcome) {
+  std::unique_ptr<content::WebContents> non_signin_web_contents =
+      CreateTestWebContents();
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = std::make_unique<ChromeAuthenticatorRequestDelegate>(
+      non_signin_web_contents->GetPrimaryMainFrame());
+  delegate->SetRelyingPartyId("example.com");
+  delegate->ConfigureDiscoveries(
+      url::Origin::Create(GURL("https://example.com")), "https://example.com",
+      content::AuthenticatorRequestClientDelegate::RequestSource::
+          kWebAuthentication,
+      device::FidoRequestType::kGetAssertion,
+      device::ResidentKeyRequirement::kRequired,
+      device::UserVerificationRequirement::kRequired,
+      /*cmtg_key_requested=*/false,
+      /*user_name=*/std::nullopt,
+      /*is_enclave_authenticator_available=*/false, &discovery_factory);
+
+  // Even though caBLE events advance the hybrid stage, non-Chrome sign-in
+  // requests do not record Signin.HybridPasskey.Outcome at the recording stage.
+  delegate->OnCableEventForTesting(device::cablev2::Event::kBLEAdvertReceived);
+  delegate.reset();
+
+  histogram_tester_.ExpectTotalCount("Signin.HybridPasskey.Outcome", 0);
+}
+
+class ChromeAuthenticatorRequestDelegateHybridPasskeyEngagementTest
+    : public ChromeAuthenticatorRequestDelegateHybridPasskeyOutcomeTest {
+ protected:
+  static constexpr char kEngagement[] =
+      "Signin.HybridPasskey.InlineQrEngagement";
+
+  using Engagement =
+      ChromeAuthenticatorRequestDelegate::HybridPasskeyEngagement;
+
+  // The only signal that arms the engagement metric.
+  void ShowInlineQrCode(ChromeAuthenticatorRequestDelegate* delegate) {
+    delegate->OnHybridPasskeyQrCodeShownInAutofill();
+  }
+
+  void ScanQrCode(ChromeAuthenticatorRequestDelegate* delegate) {
+    delegate->OnCableEventForTesting(
+        device::cablev2::Event::kBLEAdvertReceived);
+  }
+};
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyEngagementTest,
+       ScanWithoutInlineQrEmitsNoSample) {
+  MockCableDiscoveryFactory discovery_factory;
+  std::unique_ptr<ChromeAuthenticatorRequestDelegate> delegate =
+      CreateDelegate(&discovery_factory);
+
+  // A scan can occur in an attempt that never showed the inline QR code, for
+  // example one that reached a QR code only through the WebAuthn modal.
+  ScanQrCode(delegate.get());
+  delegate.reset();
+
+  histogram_tester_.ExpectTotalCount(kEngagement, 0);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyEngagementTest,
+       RepeatedInlineSignalsEmitOneSample) {
+  MockCableDiscoveryFactory discovery_factory;
+  std::unique_ptr<ChromeAuthenticatorRequestDelegate> delegate =
+      CreateDelegate(&discovery_factory);
+
+  // The dropdown may be re-shown several times within a single attempt.
+  ShowInlineQrCode(delegate.get());
+  ShowInlineQrCode(delegate.get());
+  ShowInlineQrCode(delegate.get());
+
+  delegate.reset();
+
+  histogram_tester_.ExpectUniqueSample(kEngagement, Engagement::kNoScanDetected,
+                                       1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyEngagementTest,
+       ScanDetectedBucket) {
+  MockCableDiscoveryFactory discovery_factory;
+  std::unique_ptr<ChromeAuthenticatorRequestDelegate> delegate =
+      CreateDelegate(&discovery_factory);
+
+  ShowInlineQrCode(delegate.get());
+  ScanQrCode(delegate.get());
+  delegate->OnCableEventForTesting(device::cablev2::Event::kPhoneConnected);
+  delegate->OnCableEventForTesting(device::cablev2::Event::kReady);
+  delegate->OnTransactionSuccessful(
+      content::AuthenticatorRequestClientDelegate::RequestSource::
+          kWebAuthentication,
+      device::FidoRequestType::kGetAssertion,
+      device::AuthenticatorType::kPhone);
+  delegate.reset();
+
+  histogram_tester_.ExpectUniqueSample(kEngagement, Engagement::kScanDetected,
+                                       1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyEngagementTest,
+       NoScanDetectedBucket) {
+  MockCableDiscoveryFactory discovery_factory;
+  std::unique_ptr<ChromeAuthenticatorRequestDelegate> delegate =
+      CreateDelegate(&discovery_factory);
+
+  // No cable event ever arrives, whether because the user ignored the QR code
+  // or because they scanned it and the advert never reached us.
+  ShowInlineQrCode(delegate.get());
+  delegate.reset();
+
+  histogram_tester_.ExpectUniqueSample(kEngagement, Engagement::kNoScanDetected,
+                                       1);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyEngagementTest,
+       StartOverEmitsOneSamplePerAttempt) {
+  MockCableDiscoveryFactory discovery_factory;
+  std::unique_ptr<ChromeAuthenticatorRequestDelegate> delegate =
+      CreateDelegate(&discovery_factory);
+
+  base::MockCallback<base::RepeatingClosure> start_over_callback;
+  delegate->RegisterActionCallbacks(
+      /*cancel_callback=*/base::DoNothing(),
+      /*immediate_not_found_callback=*/base::DoNothing(),
+      start_over_callback.Get(),
+      /*account_preselected_callback=*/base::DoNothing(),
+      /*password_selected_callback=*/base::DoNothing(),
+      /*request_callback=*/base::DoNothing(),
+      /*cancel_ui_timeout_callback=*/base::DoNothing(),
+      /*bluetooth_adapter_power_on_callback=*/base::DoNothing(),
+      /*request_ble_permission_callback=*/base::DoNothing());
+
+  // First attempt: the QR code is shown in the Autofill dropdown and never
+  // scanned.
+  ShowInlineQrCode(delegate.get());
+
+  EXPECT_CALL(start_over_callback, Run());
+  delegate->OnStartOver();
+
+  histogram_tester_.ExpectUniqueSample(kEngagement, Engagement::kNoScanDetected,
+                                       1);
+
+  // Second attempt: the QR code is shown again and scanned.
+  ShowInlineQrCode(delegate.get());
+  ScanQrCode(delegate.get());
+  delegate.reset();
+
+  histogram_tester_.ExpectBucketCount(kEngagement, Engagement::kScanDetected,
+                                      1);
+  histogram_tester_.ExpectTotalCount(kEngagement, 2);
+}
+
+TEST_F(ChromeAuthenticatorRequestDelegateHybridPasskeyEngagementTest,
+       NotChromeSigninRequestDoesNotRecordEngagement) {
+  std::unique_ptr<content::WebContents> non_signin_web_contents =
+      CreateTestWebContents();
+  MockCableDiscoveryFactory discovery_factory;
+  auto delegate = std::make_unique<ChromeAuthenticatorRequestDelegate>(
+      non_signin_web_contents->GetPrimaryMainFrame());
+  delegate->SetRelyingPartyId("example.com");
+  delegate->ConfigureDiscoveries(
+      url::Origin::Create(GURL("https://example.com")), "https://example.com",
+      content::AuthenticatorRequestClientDelegate::RequestSource::
+          kWebAuthentication,
+      device::FidoRequestType::kGetAssertion,
+      device::ResidentKeyRequirement::kRequired,
+      device::UserVerificationRequirement::kRequired,
+      /*cmtg_key_requested=*/false,
+      /*user_name=*/std::nullopt,
+      /*is_enclave_authenticator_available=*/false, &discovery_factory);
+
+  ShowInlineQrCode(delegate.get());
+  delegate.reset();
+
+  histogram_tester_.ExpectTotalCount(kEngagement, 0);
+}
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 }  // namespace
@@ -1007,7 +1720,8 @@ TEST_F(ChromeAuthenticatorRequestDelegatePrivateTest,
       ChromeAuthenticatorRequestDelegate::RequestSource::
           kSecurePaymentConfirmation,
       /*is_active_profile_authenticator_user=*/false,
-      /*has_icloud_drive_enabled=*/true, /*request_is_for_google_com=*/true,
+      /*is_icloud_keychain_configured=*/true,
+      /*request_is_for_google_com=*/true,
       /*preference=*/true));
 
   // For the valid request type, the preference should be controlling if set.
@@ -1017,7 +1731,7 @@ TEST_F(ChromeAuthenticatorRequestDelegatePrivateTest,
                   ChromeAuthenticatorRequestDelegate::RequestSource::
                       kWebAuthentication,
                   /*is_active_profile_authenticator_user=*/false,
-                  /*has_icloud_drive_enabled=*/true,
+                  /*is_icloud_keychain_configured=*/true,
                   /*request_is_for_google_com=*/true,
                   /*preference=*/preference));
 

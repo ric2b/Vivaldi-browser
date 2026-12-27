@@ -10,13 +10,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import static org.chromium.base.test.util.Batch.UNIT_TESTS;
-
 import android.content.Context;
 import android.view.View;
 
 import androidx.activity.OnBackPressedCallback;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -25,10 +22,8 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.base.test.util.Batch;
 import org.chromium.ui.listmenu.ListMenuDelegate;
 import org.chromium.ui.modaldialog.DialogDismissalCause;
 import org.chromium.ui.modaldialog.ModalDialogManager;
@@ -37,8 +32,6 @@ import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 
 /** Robolectric tests for {@link FullScreenIncognitoReauthCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
-@Batch(UNIT_TESTS)
 public class FullScreenIncognitoReauthCoordinatorTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Mock private Context mContextMock;
@@ -86,14 +79,12 @@ public class FullScreenIncognitoReauthCoordinatorTest {
     }
 
     @Test(expected = AssertionError.class)
-    @SmallTest
     public void testNullMenuButtonDelegate_ForFullScreen_ThrowsAssertionError() {
         when(mIncognitoReauthMenuDelegateMock.getListMenuDelegate()).thenReturn(null);
         mFullScreenIncognitoReauthCoordinator.show();
     }
 
     @Test(expected = AssertionError.class)
-    @SmallTest
     public void testDialogAlreadyCreated_DuringShow_ThrowsAssertionError() {
         mFullScreenIncognitoReauthCoordinator.setIncognitoReauthDialogForTesting(
                 mIncognitoReauthDialogMock);
@@ -102,14 +93,12 @@ public class FullScreenIncognitoReauthCoordinatorTest {
     }
 
     @Test(expected = AssertionError.class)
-    @SmallTest
     public void testHide_BeforeDialogCreation_ThrowsAssertionError() {
         mFullScreenIncognitoReauthCoordinator.hide(
                 DialogDismissalCause.DIALOG_INTERACTION_DEFERRED);
     }
 
     @Test
-    @SmallTest
     public void testShow_Invoke_InternalDialogMethod() {
         when(mIncognitoReauthMenuDelegateMock.getListMenuDelegate())
                 .thenReturn(mIncognitoReauthListMenuDelegateMock);
@@ -124,7 +113,6 @@ public class FullScreenIncognitoReauthCoordinatorTest {
     }
 
     @Test
-    @SmallTest
     public void testHide_Invoke_InternalDialogMethod() {
         mFullScreenIncognitoReauthCoordinator.setIncognitoReauthDialogForTesting(
                 mIncognitoReauthDialogMock);

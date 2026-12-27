@@ -13,14 +13,32 @@ build_webui("build") {
 
   css_files = [
     "app.css",
+    "combobox.css",
+    "install_dialog.css",
+    "shared_style.css",
+    "install_update_manifest_tab.css",
     "installed_app_list_item.css",
+    "update_options_dialog.css",
   ]
 
   ts_files = [
     "app.html.ts",
     "app.ts",
+    "combobox.html.ts",
+    "combobox.ts",
+    "install_dev_proxy_tab.html.ts",
+    "install_dev_proxy_tab.ts",
+    "install_dialog.html.ts",
+    "install_dialog.ts",
+    "install_local_bundle_tab.html.ts",
+    "install_local_bundle_tab.ts",
+    "install_tab.ts",
+    "install_update_manifest_tab.html.ts",
+    "install_update_manifest_tab.ts",
     "installed_app_list_item.html.ts",
     "installed_app_list_item.ts",
+    "update_options_dialog.html.ts",
+    "update_options_dialog.ts",
   ]
 
   mojo_files_deps =

@@ -18,33 +18,33 @@ const {ref} = Lit.Directives;
 
 const UIStrings = {
   /**
-   * @description Text to indicate the progress of a profile
+   * @description Text to indicate the progress of a profile.
    */
   profiling: 'Profiling…',
   /**
-   * @description Text in Paint Profiler View of the Layers panel
+   * @description Text in paint profiler view of the Layers panel.
    */
   shapes: 'Shapes',
   /**
-   * @description Text in Paint Profiler View of the Layers panel
+   * @description Text in paint profiler view of the Layers panel.
    */
   bitmap: 'Bitmap',
   /**
-   * @description Generic label for any text
+   * @description Generic label for any text.
    */
   text: 'Text',
   /**
-   * @description Text in Paint Profiler View of the Layers panel
+   * @description Text in paint profiler view of the Layers panel.
    */
   misc: 'Misc',
   /**
-   * @description ARIA label for a pie chart that shows the results of the paint profiler
+   * @description ARIA label for a pie chart that shows the results of the paint profiler.
    */
   profilingResults: 'Profiling results',
   /**
-   * @description Label for command log tree in the Profiler tab
+   * @description Label for command log tree in the paint profiler.
    */
-  commandLog: 'Command Log',
+  commandLog: 'Command log',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/layer_viewer/PaintProfilerView.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -239,8 +239,12 @@ const DEFAULT_VIEW = (input: ViewInput, output: ViewOutput, target: HTMLElement)
 
 type View = typeof DEFAULT_VIEW;
 
-export class PaintProfilerView extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Widget.Widget>(
-    UI.Widget.Widget) {
+const PaintProfilerViewBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.Widget> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.Widget,
+    );
+
+export class PaintProfilerView extends PaintProfilerViewBase {
   private canvasContainer?: HTMLElement;
   #selectionWindow?: PerfUI.OverviewGrid.Window;
   private readonly innerBarWidth: number;

@@ -25,6 +25,7 @@
 @synthesize contentView = _contentView;
 @synthesize allowsLinkPreview = _allowsLinkPreview;
 @synthesize ignoreObscuredInsets = _ignoreObscuredInsets;
+@synthesize obscuredContentInsets = _obscuredContentInsets;
 @dynamic keyboardVisible;
 
 - (instancetype)init {
@@ -127,6 +128,11 @@
 }
 
 - (void)setObscuredInsets:(UIEdgeInsets)obscuredInsets {
+  _contentView.contentInset = obscuredInsets;
+}
+
+- (void)setObscuredInsets:(UIEdgeInsets)obscuredInsets
+          initialVelocity:(CGFloat)initialVelocity {
   _contentView.contentInset = obscuredInsets;
 }
 

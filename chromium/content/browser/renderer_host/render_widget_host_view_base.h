@@ -176,31 +176,10 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
 
   virtual void DidOverscroll(const ui::DidOverscrollParams& params) {}
 
-  // Identical to `CopyFromSurface()`, except that this method issues the
-  // `viz::CopyOutputRequest` against the exact `viz::Surface` currently
-  // embedded by this View, while `CopyFromSurface()` may return a copy of any
-  // Surface associated with this View, generated after the current Surface. The
-  // caller is responsible for making sure that the target Surface is embedded
-  // and available for copy when this API is called. This Surface can be removed
-  // from the UI after this call.
-  //
-  // TODO(crbug.com/40276723): merge this API into `CopyFromSurface()`,
-  // and enable it fully on Android.
-  virtual void CopyFromExactSurface(
-      const gfx::Rect& src_rect,
-      const gfx::Size& output_size,
-      base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback);
-
   // For testing only.
   virtual ui::FilteredGestureProvider* GetFilteredGestureProviderForTesting();
 
 #if BUILDFLAG(IS_ANDROID)
-  virtual void CopyFromExactSurfaceWithIpcDelay(
-      const gfx::Rect& src_rect,
-      const gfx::Size& output_size,
-      base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback,
-      base::TimeDelta ipc_delay);
-
   // Returns whethere there's a touch sequence active on Viz.
   //  false: There's definitely no active touch sequence on Viz.
   //  true: A touch sequence is likely active on Viz, but could be a false
@@ -217,6 +196,9 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
       blink::mojom::DragEventSourceInfoPtr event_info) = 0;
 
   virtual void SetTouchpadOverscrollHistoryNavigation(bool enabled) {}
+
+  virtual void ReportScrollJankStats(uint32_t total_frames,
+                                     uint32_t janky_frames) {}
 #endif
 
   // For HiDPI capture mode, allow applying a render scale multiplier
@@ -278,6 +260,9 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
 
   virtual void SendInitialPropertiesIfNeeded() {}
 
+  // Opts the view out of frame eviction.
+  virtual void OptOutFrameEviction() {}
+
   // Called when screen information or native widget bounds change.
   virtual void UpdateScreenInfo();
 
@@ -315,6 +300,7 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
   virtual gfx::NativeViewAccessible AccessibilityGetNativeViewAccessible();
   virtual gfx::NativeViewAccessible
   AccessibilityGetNativeViewAccessibleForWindow();
+  virtual ui::AXTreeID AccessibilityGetParentAXTreeID();
   virtual void SetMainFrameAXTreeID(ui::AXTreeID id) {}
   // Informs that the focused DOM node has changed.
   virtual void FocusedNodeChanged(bool is_editable_node,
@@ -426,8 +412,34 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
   // be suspended. Calling Show()/Hide() overrides the state set by this method.
   virtual void WasOccluded() {}
 
-  // Tells the View to destroy itself.
-  virtual void Destroy();
+  // Tells the View to destroy itself. This will be done immediately unless
+  // there are `input::ScopedInputDispatchPin` keeping `this` alive. Since input
+  // can have multiple distinct events in the queue, it is possible for an event
+  // to close our associated `RenderWidgetHostImpl` while iterating over events.
+  // The closure of the host normally leads to the destruction of `this`,
+  // however since we are on the stack input targeting risks re-entrancy to a
+  // destroyed `RenderWidgetHostViewBase`.
+  //
+  // In such a case we notify our subclass that this has occurred
+  // `OnDestroyOrDefer`. We then notify observers, while stopping out own
+  // observations. All associated `WeakPtrs` are cleared. This allows all other
+  // classes to treat `this` as if were destroyed and to gracefully stop input
+  // processing.
+  //
+  // Once the last `input::ScopedInputDispatchPin` has been removed
+  // `DestroyImpl` is called to actually `delete this`. Pins that are both
+  // acquired and released while `DestroyOrDefer` is executing (e.g. by an
+  // observer synchronously dispatching input) never trigger `DestroyImpl`;
+  // `DestroyOrDefer` itself decides once teardown is complete.
+  void DestroyOrDefer();
+  virtual void DestroyImpl() = 0;
+  virtual void OnDestroyOrDefer() {}
+
+  // RenderWidgetHostViewInput implementation:
+  void PinForInputDispatch() override;
+  void UnpinForInputDispatch() override;
+
+  bool destroy_pending() const { return destroy_pending_; }
 
   // Unbounded element API methods.
   virtual void CreateUnboundedSurface(
@@ -607,6 +619,8 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
 
   void SetIsFrameSinkIdOwner(bool is_owner);
 
+  void SetEvictOnHide(bool evict_on_hide) override {}
+
   void SetViewTransitionResources(
       std::unique_ptr<ScopedViewTransitionResources> resources);
   bool HasViewTransitionResourcesForTesting() const {
@@ -634,6 +648,8 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
  protected:
   explicit RenderWidgetHostViewBase(RenderWidgetHost* host);
   ~RenderWidgetHostViewBase() override;
+
+  virtual void CleanUpHostObservers() = 0;
 
   bool is_frame_sink_id_owner() const { return is_frame_sink_id_owner_; }
 
@@ -694,10 +710,6 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
   // RenderWidgetHostImpl::CancelSuccessfulPresentationTimeRequest, after doing
   // and platform-specific bookkeeping needed.
   virtual void CancelSuccessfulPresentationTimeRequestForHostAndDelegate() = 0;
-
-  // The model object. Access is protected to allow access to
-  // RenderWidgetHostViewChildFrame.
-  raw_ptr<RenderWidgetHostImpl, DanglingUntriaged> host_;
 
   std::unique_ptr<UnboundedSurfaceWindow> unbounded_surface_window_;
 
@@ -774,11 +786,34 @@ class CONTENT_EXPORT RenderWidgetHostViewBase
   // opaque.
   bool IsBackgroundColorOpaque();
 
+  // This is only ever assigned in the constructor and cleared in
+  // `DestroyOrDefer()`. RenderWidgetHostImpl::Destroy() always routes through
+  // `view_->DestroyOrDefer()`, so `host_` is cleared before the
+  // RenderWidgetHostImpl is destroyed. This holds even when this view outlives
+  // the host, which happens when teardown is deferred while input is being
+  // dispatched (`pin_count_ > 0`).
+  raw_ptr<RenderWidgetHostImpl> host_;
+
   bool is_evicted_ = false;
 
   bool is_frame_sink_id_owner_ = false;
 
   std::unique_ptr<ScopedViewTransitionResources> view_transition_resources_;
+
+  // The count of `input::ScopedInputDispatchPin` active for `this`. Preventing
+  // our immediate deletion during input dispatch. See `DestroyOrDefer` for
+  // details.
+  int pin_count_ = 0;
+  // Once `DestroyOrDefer` has been called this becomes `true`. Used to
+  // early-exit visual updates that are no longer required. So that we can
+  // gracefully clean up input dispatch.
+  bool destroy_pending_ = false;
+  // `true` while `DestroyOrDefer` is on the stack. Observers notified during
+  // teardown can synchronously dispatch input to, and pin, `this`. Releasing
+  // such a pin must not call `DestroyImpl` while `DestroyOrDefer` is still
+  // executing, otherwise `this` would be deleted out from under it, and then
+  // deleted a second time when `DestroyOrDefer` completes.
+  bool in_destroy_or_defer_ = false;
 
   base::WeakPtrFactory<RenderWidgetHostViewBase> weak_factory_{this};
 };

@@ -12,7 +12,6 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/path_service.h"
-#include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
@@ -30,6 +29,7 @@
 #include "chrome/browser/web_applications/isolated_web_apps/commands/install_isolated_web_app_command.h"
 #include "chrome/browser/web_applications/isolated_web_apps/install/isolated_web_app_install_source.h"
 #include "chrome/browser/web_applications/isolated_web_apps/iwa_permissions_policy_cache.h"
+#include "chrome/browser/web_applications/model/iwa_update_info.h"
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/browser/web_applications/test/web_app_test_utils.h"
 #include "chrome/browser/web_applications/web_app.h"
@@ -82,13 +82,11 @@ class ChromeShimlessRmaDelegateTest : public testing::Test {
 
 // Validates a QrCode Bitmap is correctly converted to a string.
 TEST_F(ChromeShimlessRmaDelegateTest, GenerateQrCode) {
-  base::RunLoop run_loop;
   chrome_shimless_rma_delegate_.GenerateQrCode(
       "www.sample-url.com",
       base::BindLambdaForTesting([&](const std::string& qr_code_image) {
         EXPECT_FALSE(qr_code_image.empty());
       }));
-  run_loop.RunUntilIdle();
 }
 
 class FakeServiceWorkerContext : public content::FakeServiceWorkerContext {
@@ -130,6 +128,7 @@ class FakeWebAppCommandScheduler : public web_app::WebAppCommandScheduler {
       std::unique_ptr<ScopedKeepAlive> keep_alive,
       std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive,
       web_app::WebAppCommandScheduler::InstallIsolatedWebAppCallback callback,
+      std::optional<web_app::IwaUpdateInfo> optional_update_info,
       const base::Location& call_location) override {
     EXPECT_EQ(install_source.install_surface(),
               webapps::WebappInstallSource::IWA_SHIMLESS_RMA);

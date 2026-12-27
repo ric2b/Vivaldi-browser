@@ -16,13 +16,20 @@ import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.not;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 import static org.chromium.chrome.browser.keyboard_accessory.AccessoryAction.CREDMAN_CONDITIONAL_UI_REENTRY;
 import static org.chromium.chrome.browser.keyboard_accessory.AccessoryAction.GENERATE_PASSWORD_AUTOMATIC;
@@ -34,6 +41,7 @@ import static org.chromium.chrome.browser.keyboard_accessory.bar_component.Keybo
 import static org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.HAS_STICKY_LAST_ITEM;
 import static org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.HAS_SUGGESTIONS;
 import static org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.OBFUSCATED_CHILD_AT_CALLBACK;
+import static org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.SELECTED_SUGGESTION_INDEX;
 import static org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.SHEET_OPENER_ITEM;
 import static org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.SHOW_SWIPING_IPH;
 import static org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.SKIP_CLOSING_ANIMATION;
@@ -43,19 +51,24 @@ import static org.chromium.chrome.browser.keyboard_accessory.bar_component.Keybo
 import android.widget.Button;
 import android.widget.TextView;
 
+import androidx.annotation.StringRes;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ApplicationProvider;
 
+import org.hamcrest.Matcher;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.Callback;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
@@ -68,6 +81,7 @@ import org.chromium.chrome.browser.autofill.autofill_ai.EntityDataManager;
 import org.chromium.chrome.browser.autofill.autofill_ai.EntityDataManagerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.keyboard_accessory.AccessoryAction;
+import org.chromium.chrome.browser.keyboard_accessory.NavigationDirection;
 import org.chromium.chrome.browser.keyboard_accessory.R;
 import org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.ActionBarItem;
 import org.chromium.chrome.browser.keyboard_accessory.bar_component.KeyboardAccessoryProperties.AutofillBarItem;
@@ -84,6 +98,7 @@ import org.chromium.chrome.browser.keyboard_accessory.utils.ManualFillingMetrics
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
+import org.chromium.components.autofill.Acceptability;
 import org.chromium.components.autofill.AutofillAiPayload;
 import org.chromium.components.autofill.AutofillDelegate;
 import org.chromium.components.autofill.AutofillProfile;
@@ -97,6 +112,7 @@ import org.chromium.components.autofill.autofill_ai.EntityInstance;
 import org.chromium.components.autofill.autofill_ai.EntityType;
 import org.chromium.components.autofill.autofill_ai.EntityTypeName;
 import org.chromium.components.feature_engagement.FeatureConstants;
+import org.chromium.ui.base.LocalizationUtils;
 import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogProperties;
@@ -108,15 +124,17 @@ import org.chromium.ui.test.util.modelutil.FakeViewProvider;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Supplier;
 
 /** Controller tests for the keyboard accessory component. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @Features.EnableFeatures({
     ChromeFeatureList.AUTOFILL_AI_LIMIT_SUGGESTION_WIDTH,
     ChromeFeatureList.AUTOFILL_ANDROID_DESKTOP_KEYBOARD_ACCESSORY_REVAMP,
     ChromeFeatureList.AUTOFILL_ANDROID_KEYBOARD_ACCESSORY_DYNAMIC_POSITIONING,
+    ChromeFeatureList.AUTOFILL_ANDROID_KEYBOARD_ACCESSORY_HOVER_PREVIEW,
+})
+@Features.DisableFeatures({
+    ChromeFeatureList.AUTOFILL_AMBIENT_AUTOFILL_SUPPRESSION,
 })
 public class KeyboardAccessoryControllerTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
@@ -126,6 +144,7 @@ public class KeyboardAccessoryControllerTest {
     @Mock private KeyboardAccessoryCoordinator.BarVisibilityDelegate mMockBarVisibilityDelegate;
     @Mock private AccessorySheetCoordinator.SheetVisibilityDelegate mMockSheetVisibilityDelegate;
     @Mock private KeyboardAccessoryView mMockView;
+    @Mock private RecyclerView mMockBarItemsView;
     @Mock private KeyboardAccessoryButtonGroupCoordinator mMockButtonGroup;
     @Mock private KeyboardAccessoryCoordinator.TabSwitchingDelegate mMockTabSwitchingDelegate;
     @Mock private AutofillDelegate mMockAutofillDelegate;
@@ -133,9 +152,9 @@ public class KeyboardAccessoryControllerTest {
     @Mock private PersonalDataManager mMockPersonalDataManager;
     @Mock private EntityDataManager mMockEntityDataManager;
     @Mock private EdgeToEdgeController mEdgeToEdgeController;
+    @Mock private KeyboardAccessoryCoordinator.AtMemoryDelegate mMockAtMemoryDelegate;
     @Mock private InsetObserver mInsetObserver;
     @Mock private FillingProductBridgeJni mMockFillingProductBridgeJni;
-    @Mock private Supplier<Boolean> mMockIsLargeFormFactorSupplier;
     @Mock private Runnable mMockDismissRunnable;
     @Mock private Runnable mMockAtMemoryCallback;
     @Mock private ModalDialogManager mModalDialogManager;
@@ -156,7 +175,6 @@ public class KeyboardAccessoryControllerTest {
         PersonalDataManagerFactory.setInstanceForTesting(mMockPersonalDataManager);
         EntityDataManagerFactory.setInstanceForTesting(mMockEntityDataManager);
         mEdgeToEdgeControllerSupplier = ObservableSuppliers.createNonNull(mEdgeToEdgeController);
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
 
         when(mMockFillingProductBridgeJni.getFillingProductFromSuggestionType(
                         SuggestionType.ADDRESS_ENTRY))
@@ -174,6 +192,7 @@ public class KeyboardAccessoryControllerTest {
                         SuggestionType.FILL_AUTOFILL_AI))
                 .thenReturn(FillingProduct.AUTOFILL_AI);
 
+        when(mMockButtonGroup.getAtMemoryDelegate()).thenReturn(mMockAtMemoryDelegate);
         mCoordinator =
                 new KeyboardAccessoryCoordinator(
                         ApplicationProvider.getApplicationContext(),
@@ -185,16 +204,20 @@ public class KeyboardAccessoryControllerTest {
                         mEdgeToEdgeControllerSupplier,
                         mInsetObserver,
                         new FakeViewProvider<>(mMockView),
-                        mMockIsLargeFormFactorSupplier,
                         mMockDismissRunnable);
         mMediator = mCoordinator.getMediatorForTesting();
         mModel = mMediator.getModelForTesting();
     }
 
+    @After
+    public void tearDown() {
+        DeviceInfo.resetIsDesktopForTesting();
+    }
+
     @Test
     public void testSetsAtMemoryCallback() {
         mCoordinator.setAtMemoryCallback(mMockAtMemoryCallback);
-        verify(mMockButtonGroup).setAtMemoryCallback(mMockAtMemoryCallback);
+        verify(mMockAtMemoryDelegate).setAtMemoryCallback(mMockAtMemoryCallback);
     }
 
     @Test
@@ -307,8 +330,8 @@ public class KeyboardAccessoryControllerTest {
                         .setSuggestionType(SuggestionType.AUTOCOMPLETE_ENTRY)
                         .setFeatureForIph("")
                         .build();
-        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, (a) -> {});
-        Action credManAction = new Action(CREDMAN_CONDITIONAL_UI_REENTRY, (a) -> {});
+        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, wasObscured -> {});
+        Action credManAction = new Action(CREDMAN_CONDITIONAL_UI_REENTRY, wasObscured -> {});
         mCoordinator.setSuggestions(List.of(suggestion1, suggestion2), mMockAutofillDelegate);
         generationProvider.notifyObservers(new Action[] {generationAction});
         credManProvider.notifyObservers(new Action[] {credManAction});
@@ -344,7 +367,7 @@ public class KeyboardAccessoryControllerTest {
                         .setSubLabel("passkey")
                         .setSuggestionType(SuggestionType.WEBAUTHN_CREDENTIAL)
                         .build();
-        Action credManAction = new Action(CREDMAN_CONDITIONAL_UI_REENTRY, (a) -> {});
+        Action credManAction = new Action(CREDMAN_CONDITIONAL_UI_REENTRY, wasObscured -> {});
         mCoordinator.setSuggestions(List.of(suggestion), mMockAutofillDelegate);
         credManProvider.notifyObservers(new Action[] {credManAction});
 
@@ -366,7 +389,7 @@ public class KeyboardAccessoryControllerTest {
         AutofillSuggestion.Builder builder = new AutofillSuggestion.Builder().setSubLabel("");
         AutofillSuggestion suggestion1 = builder.setLabel("kayseri").build();
         AutofillSuggestion suggestion2 = builder.setLabel("spor").build();
-        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, (a) -> {});
+        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, wasObscured -> {});
         mCoordinator.setSuggestions(List.of(suggestion1, suggestion2), mMockAutofillDelegate);
         generationProvider.notifyObservers(new Action[] {generationAction});
 
@@ -394,7 +417,7 @@ public class KeyboardAccessoryControllerTest {
                         .setSuggestionType(SuggestionType.AUTOCOMPLETE_ENTRY)
                         .setFeatureForIph("")
                         .build();
-        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, (a) -> {});
+        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, wasObscured -> {});
         mCoordinator.setSuggestions(List.of(suggestion, suggestion), mMockAutofillDelegate);
         generationProvider.notifyObservers(new Action[] {generationAction});
         List<ActionBarItem> barItems = flattenItemGroups();
@@ -436,9 +459,7 @@ public class KeyboardAccessoryControllerTest {
     }
 
     @Test
-    public void testSuggestionSelectionUpdatesViewState() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
+    public void testSuggestionAcceptanceUpdatesSuggestions() {
         AutofillSuggestion suggestion1 =
                 new AutofillSuggestion.Builder()
                         .setLabel("Loading Suggestion")
@@ -459,24 +480,90 @@ public class KeyboardAccessoryControllerTest {
 
         mCoordinator.setSuggestions(List.of(suggestion1, suggestion2), mMockAutofillDelegate);
 
-        List<ActionBarItem> barItems = flattenItemGroups();
-        assertThat(barItems.get(0).getViewState(), is(ActionBarItem.ViewState.ENABLED));
-        assertThat(barItems.get(1).getViewState(), is(ActionBarItem.ViewState.ENABLED));
+        assertTrue(getAutofillItemAt(0).isEnabled());
+        assertTrue(getAutofillItemAt(1).isEnabled());
 
         // Simulate a click on the first suggestion.
-        barItems.get(0).getAction().getCallback().onResult(barItems.get(0).getAction());
+        getAutofillItemAt(0).getAction().getCallback().onResult(false);
 
-        verify(mMockAutofillDelegate).suggestionSelected(0, true);
+        verify(mMockAutofillDelegate)
+                .suggestionAccepted(
+                        /* listIndex= */ 0,
+                        /* showLoadingOnAcceptance= */ true,
+                        /* wasObscured= */ false);
 
-        barItems = flattenItemGroups();
-        assertThat(barItems.get(0).getViewState(), is(ActionBarItem.ViewState.LOADING));
-        assertThat(barItems.get(1).getViewState(), is(ActionBarItem.ViewState.DEACTIVATED));
+        assertFalse(getAutofillItemAt(0).isEnabled());
+        assertTrue(getAutofillItemAt(0).isLoading());
+        assertFalse(getAutofillItemAt(1).isEnabled());
+        assertFalse(getAutofillItemAt(1).isLoading());
+    }
+
+    @Test
+    public void testSuggestionSelectionUsesOriginalIndex() {
+        AutofillSuggestion suggestion =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Password Suggestion")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.PASSWORD_ENTRY)
+                        .setOriginalIndex(5)
+                        .build();
+
+        mCoordinator.setSuggestions(List.of(suggestion), mMockAutofillDelegate);
+
+        List<ActionBarItem> barItems = flattenItemGroups();
+        barItems.get(0).getAction().getCallback().onResult(false);
+
+        // Verify that suggestionAccepted was called with originalIndex 5 instead of loop index 0.
+        verify(mMockAutofillDelegate)
+                .suggestionAccepted(
+                        /* listIndex= */ 5,
+                        /* showLoadingOnAcceptance= */ false,
+                        /* wasObscured= */ false);
+    }
+
+    @Test
+    public void testSuggestionHoverTriggersDelegate() {
+        AutofillSuggestion suggestion =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Test Suggestion")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.AUTOCOMPLETE_ENTRY)
+                        .setFeatureForIph("")
+                        .build();
+
+        mCoordinator.setSuggestions(List.of(suggestion), mMockAutofillDelegate);
+
+        List<ActionBarItem> barItems = flattenItemGroups();
+        assertThat(barItems.get(0).getAction().getHoverCallback(), notNullValue());
+
+        // Simulate hover enter.
+        barItems.get(0).getAction().getHoverCallback().onResult(true);
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(0, true);
+
+        // Simulate hover exit.
+        barItems.get(0).getAction().getHoverCallback().onResult(false);
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(0, false);
+    }
+
+    @Test
+    @DisableFeatures({ChromeFeatureList.AUTOFILL_ANDROID_KEYBOARD_ACCESSORY_HOVER_PREVIEW})
+    public void testSuggestionHoverDisabledWithoutFlag() {
+        AutofillSuggestion suggestion =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Test Suggestion")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.AUTOCOMPLETE_ENTRY)
+                        .setFeatureForIph("")
+                        .build();
+
+        mCoordinator.setSuggestions(List.of(suggestion), mMockAutofillDelegate);
+
+        List<ActionBarItem> barItems = flattenItemGroups();
+        assertThat(barItems.get(0).getAction().getHoverCallback(), nullValue());
     }
 
     private void verifyLongPressOnPersonalContextSuggestionOpensSettings(
             @EntityTypeName int entityTypeName) {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
         EntityInstance entityInstance = mock(EntityInstance.class);
         when(entityInstance.getRecordType())
                 .thenReturn(
@@ -501,7 +588,7 @@ public class KeyboardAccessoryControllerTest {
         assertThat(barItems.get(0).getAction().getLongPressCallback(), notNullValue());
 
         // Simulate a long press on the suggestion.
-        barItems.get(0).getAction().getLongPressCallback().onResult(barItems.get(0).getAction());
+        barItems.get(0).getAction().getLongPressCallback().run();
 
         ArgumentCaptor<PropertyModel> modelCaptor = ArgumentCaptor.forClass(PropertyModel.class);
         verify(mModalDialogManager).showDialog(modelCaptor.capture(), anyInt());
@@ -512,31 +599,19 @@ public class KeyboardAccessoryControllerTest {
                         .findViewById(R.id.description_text_view);
         assertThat(
                 description.getText().toString(),
-                equalTo(
-                        ApplicationProvider.getApplicationContext()
-                                .getString(
-                                        R.string
-                                                .autofill_ai_suggestion_long_press_dialog_description)));
-        Button positiveButton =
+                equalsString(R.string.autofill_ai_suggestion_long_press_dialog_description));
+        final Button positiveButton =
                 model.get(ModalDialogProperties.CUSTOM_BUTTON_BAR_VIEW)
                         .findViewById(R.id.button_primary);
         assertThat(
                 positiveButton.getText().toString(),
-                equalTo(
-                        ApplicationProvider.getApplicationContext()
-                                .getString(
-                                        R.string
-                                                .autofill_ai_suggestion_long_press_dialog_positive_button)));
-        Button negativeButton =
+                equalsString(R.string.autofill_ai_suggestion_long_press_dialog_positive_button));
+        final Button negativeButton =
                 model.get(ModalDialogProperties.CUSTOM_BUTTON_BAR_VIEW)
                         .findViewById(R.id.button_secondary);
         assertThat(
                 negativeButton.getText().toString(),
-                equalTo(
-                        ApplicationProvider.getApplicationContext()
-                                .getString(
-                                        R.string
-                                                .autofill_ai_suggestion_long_press_dialog_negative_button)));
+                equalsString(R.string.autofill_ai_suggestion_long_press_dialog_negative_button));
         verify(mMockAutofillDelegate, never()).deleteSuggestion(anyInt());
 
         model.get(ModalDialogProperties.CONTROLLER)
@@ -561,8 +636,6 @@ public class KeyboardAccessoryControllerTest {
 
     @Test
     public void testLongPressOnRegularSuggestionDeletesSuggestion() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
         EntityInstance entityInstance = mock(EntityInstance.class);
         when(entityInstance.getRecordType())
                 .thenReturn(org.chromium.components.autofill.autofill_ai.RecordType.LOCAL);
@@ -584,17 +657,40 @@ public class KeyboardAccessoryControllerTest {
         assertThat(barItems.get(0).getAction().getLongPressCallback(), notNullValue());
 
         // Simulate a long press on the suggestion.
-        barItems.get(0).getAction().getLongPressCallback().onResult(barItems.get(0).getAction());
+        barItems.get(0).getAction().getLongPressCallback().run();
 
-        ArgumentCaptor<PropertyModel> modelCaptor = ArgumentCaptor.forClass(PropertyModel.class);
-        verify(mModalDialogManager, never()).showDialog(modelCaptor.capture(), anyInt());
+        verify(mModalDialogManager, never()).showDialog(any(), anyInt());
         verify(mMockAutofillDelegate).deleteSuggestion(0);
     }
 
     @Test
-    public void testSuggestionSelectionWithoutLoadingKeepsViewStateEnabled() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
+    @Features.EnableFeatures({ChromeFeatureList.AUTOFILL_AMBIENT_AUTOFILL_SUPPRESSION})
+    public void
+            testLongPressOnPersonalContextSuggestionWithSuppressionEnabledShowsAutofillAiSuggestionDetails() {
+        AutofillSuggestion suggestion =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Personal Context Suggestion")
+                        .setSubLabel("Order * Water")
+                        .setSuggestionType(SuggestionType.FILL_AUTOFILL_AI)
+                        .setFeatureForIph("")
+                        .setPayload(new AutofillAiPayload("guid", false))
+                        .build();
 
+        mCoordinator.setSuggestions(List.of(suggestion), mMockAutofillDelegate);
+
+        List<ActionBarItem> barItems = flattenItemGroups();
+        assertThat(barItems.get(0).getAction().getLongPressCallback(), notNullValue());
+
+        // Simulate a long press on the suggestion.
+        barItems.get(0).getAction().getLongPressCallback().run();
+
+        verify(mModalDialogManager, never()).showDialog(any(), anyInt());
+        verify(mMockAutofillDelegate, never()).deleteSuggestion(anyInt());
+        verify(mMockAutofillDelegate).showAutofillAiSuggestionDetails(0);
+    }
+
+    @Test
+    public void testSuggestionAcceptanceWithoutLoadingKeepsSuggestionsEnabled() {
         AutofillSuggestion suggestion1 =
                 new AutofillSuggestion.Builder()
                         .setLabel("Regular Suggestion")
@@ -616,24 +712,26 @@ public class KeyboardAccessoryControllerTest {
         mCoordinator.setSuggestions(List.of(suggestion1, suggestion2), mMockAutofillDelegate);
 
         List<ActionBarItem> barItems = flattenItemGroups();
-        assertThat(barItems.get(0).getViewState(), is(ActionBarItem.ViewState.ENABLED));
-        assertThat(barItems.get(1).getViewState(), is(ActionBarItem.ViewState.ENABLED));
+        assertTrue(barItems.get(0).isEnabled());
+        assertTrue(barItems.get(1).isEnabled());
 
         // Simulate a click on the first suggestion, which does not require loading.
-        barItems.get(0).getAction().getCallback().onResult(barItems.get(0).getAction());
+        barItems.get(0).getAction().getCallback().onResult(false);
 
-        verify(mMockAutofillDelegate).suggestionSelected(0, false);
+        verify(mMockAutofillDelegate)
+                .suggestionAccepted(
+                        /* listIndex= */ 0,
+                        /* showLoadingOnAcceptance= */ false,
+                        /* wasObscured= */ false);
 
-        // The ViewState should remain ENABLED because showLoadingUIOnSuggestion is not called.
+        // The suggestions should remain enalbled because no loading UI is shown.
         barItems = flattenItemGroups();
-        assertThat(barItems.get(0).getViewState(), is(ActionBarItem.ViewState.ENABLED));
-        assertThat(barItems.get(1).getViewState(), is(ActionBarItem.ViewState.ENABLED));
+        assertTrue(barItems.get(0).isEnabled());
+        assertTrue(barItems.get(1).isEnabled());
     }
 
     @Test
-    public void testSuggestionSelectionUpdatesSheetOpenerViewState() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
+    public void testSuggestionAcceptanceDisablesSheetOpener() {
         AutofillSuggestion suggestion1 =
                 new AutofillSuggestion.Builder()
                         .setLabel("Loading Suggestion")
@@ -646,29 +744,29 @@ public class KeyboardAccessoryControllerTest {
         mCoordinator.setSuggestions(List.of(suggestion1), mMockAutofillDelegate);
 
         SheetOpenerBarItem sheetOpener = (SheetOpenerBarItem) mModel.get(SHEET_OPENER_ITEM);
-        assertThat(sheetOpener.getViewState(), is(ActionBarItem.ViewState.ENABLED));
+        assertTrue(sheetOpener.isEnabled());
 
         List<ActionBarItem> barItems = flattenItemGroups();
         // Simulate a click on the first suggestion.
-        barItems.get(0).getAction().getCallback().onResult(barItems.get(0).getAction());
+        barItems.get(0).getAction().getCallback().onResult(false);
 
-        assertThat(sheetOpener.getViewState(), is(ActionBarItem.ViewState.DEACTIVATED));
+        assertFalse(sheetOpener.isEnabled());
     }
 
     @Test
-    public void testDismissResetsViewState() {
+    public void testDismissEnablesFixedBarItems() {
         mCoordinator.show();
 
         SheetOpenerBarItem sheetOpener = (SheetOpenerBarItem) mModel.get(SHEET_OPENER_ITEM);
         DismissBarItem dismissItem = (DismissBarItem) mModel.get(DISMISS_ITEM);
 
-        sheetOpener.setViewState(ActionBarItem.ViewState.DEACTIVATED);
-        dismissItem.setViewState(ActionBarItem.ViewState.DEACTIVATED);
+        sheetOpener.setEnabled(false);
+        dismissItem.setEnabled(false);
 
         mCoordinator.dismiss();
 
-        assertThat(sheetOpener.getViewState(), is(ActionBarItem.ViewState.ENABLED));
-        assertThat(dismissItem.getViewState(), is(ActionBarItem.ViewState.ENABLED));
+        assertTrue(sheetOpener.isEnabled());
+        assertTrue(dismissItem.isEnabled());
     }
 
     @Test
@@ -925,8 +1023,8 @@ public class KeyboardAccessoryControllerTest {
     @Test
     @DisableFeatures(ChromeFeatureList.AUTOFILL_ANDROID_KEYBOARD_ACCESSORY_DYNAMIC_POSITIONING)
     @SuppressWarnings("unchecked") // Hamcrest contains(Matcher...) varargs heap pollution.
-    public void testLargeFormFactorHasDismissButton() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(true);
+    public void testAndroidDesktopHasDismissButton() {
+        DeviceInfo.setIsDesktopForTesting(true);
 
         mCoordinator.setSuggestions(List.of(mock(AutofillSuggestion.class)), mMockAutofillDelegate);
 
@@ -937,8 +1035,8 @@ public class KeyboardAccessoryControllerTest {
     }
 
     @Test
-    public void testLargeFormFactorDynamicPositioningHasNoDismissButton() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(true);
+    public void testAndroidDesktopDynamicPositioningHasNoDismissButton() {
+        DeviceInfo.setIsDesktopForTesting(true);
 
         mCoordinator.setSuggestions(List.of(mock(AutofillSuggestion.class)), mMockAutofillDelegate);
 
@@ -951,8 +1049,8 @@ public class KeyboardAccessoryControllerTest {
     @Test
     @DisableFeatures(ChromeFeatureList.AUTOFILL_ANDROID_KEYBOARD_ACCESSORY_DYNAMIC_POSITIONING)
     @SuppressWarnings("unchecked") // Hamcrest contains(Matcher...) varargs heap pollution.
-    public void testLargeFormFactorHasFixedItems() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(true);
+    public void testAndroidDesktopHasFixedItems() {
+        DeviceInfo.setIsDesktopForTesting(true);
         Provider<Action[]> generationProvider = new Provider<>(GENERATE_PASSWORD_AUTOMATIC);
         mCoordinator.registerActionProvider(generationProvider);
         AutofillSuggestion suggestion =
@@ -962,7 +1060,7 @@ public class KeyboardAccessoryControllerTest {
                         .setSuggestionType(SuggestionType.AUTOCOMPLETE_ENTRY)
                         .setFeatureForIph("")
                         .build();
-        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, (a) -> {});
+        Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, wasObscured -> {});
 
         mCoordinator.setSuggestions(List.of(suggestion), mMockAutofillDelegate);
         generationProvider.notifyObservers(new Action[] {generationAction});
@@ -980,7 +1078,6 @@ public class KeyboardAccessoryControllerTest {
     public void testGroupCreation() {
         Provider<Action[]> generationProvider = new Provider<>(GENERATE_PASSWORD_AUTOMATIC);
         mCoordinator.registerActionProvider(generationProvider);
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
 
         assertThat(mModel.get(BAR_ITEMS).size(), is(1)); // Only the tab switcher.
         assertThat(mModel.get(BAR_ITEMS).get(0), instanceOf(SheetOpenerBarItem.class));
@@ -1026,7 +1123,7 @@ public class KeyboardAccessoryControllerTest {
         // Add the generate password action, which is displayed first in the list of suggestions.
         // Verify that no suggestion group is created, because suggestion group is created only from
         // the suggestions in the beginning of the list.
-        final Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, (a) -> {});
+        final Action generationAction = new Action(GENERATE_PASSWORD_AUTOMATIC, wasObscured -> {});
         generationProvider.notifyObservers(new Action[] {generationAction});
         assertThat(mModel.get(BAR_ITEMS).size(), is(6));
         assertThat(mModel.get(BAR_ITEMS).get(0), instanceOf(ActionBarItem.class));
@@ -1038,8 +1135,6 @@ public class KeyboardAccessoryControllerTest {
 
     @Test
     public void testGroupCreationForAutofillAi() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
         final AutofillSuggestion suggestion =
                 new AutofillSuggestion.Builder()
                         .setLabel("John Doe")
@@ -1056,8 +1151,6 @@ public class KeyboardAccessoryControllerTest {
 
     @Test
     public void testGroupCreationForCreditCards() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
         final AutofillSuggestion suggestion =
                 new AutofillSuggestion.Builder()
                         .setLabel("Mastercast")
@@ -1077,8 +1170,6 @@ public class KeyboardAccessoryControllerTest {
 
     @Test
     public void testGroupCreationForIbans() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
         final AutofillSuggestion suggestion =
                 new AutofillSuggestion.Builder()
                         .setLabel("DE12 3456 **")
@@ -1098,8 +1189,6 @@ public class KeyboardAccessoryControllerTest {
 
     @Test
     public void testGroupCreationForPasswords() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
-
         final AutofillSuggestion suggestion =
                 new AutofillSuggestion.Builder()
                         .setLabel("username")
@@ -1119,7 +1208,6 @@ public class KeyboardAccessoryControllerTest {
 
     @Test
     public void testGroupCreationWhenStyleIsChanged() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
         final AutofillSuggestion suggestion =
                 new AutofillSuggestion.Builder()
                         .setLabel("John")
@@ -1135,7 +1223,7 @@ public class KeyboardAccessoryControllerTest {
         assertThat(mModel.get(BAR_ITEMS).size(), is(2));
         assertThat(mModel.get(BAR_ITEMS).get(0), instanceOf(GroupBarItem.class));
 
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(true);
+        DeviceInfo.setIsDesktopForTesting(true);
         mCoordinator.setStyle(
                 KeyboardAccessoryStyle.createUndockedKeyboardAccessoryStyle(
                         /* horizontalOffset= */ 1,
@@ -1150,7 +1238,7 @@ public class KeyboardAccessoryControllerTest {
         assertThat(mModel.get(BAR_ITEMS).get(1), instanceOf(AutofillBarItem.class));
         assertThat(mModel.get(BAR_ITEMS).get(2), instanceOf(AutofillBarItem.class));
 
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(false);
+        DeviceInfo.setIsDesktopForTesting(false);
         mCoordinator.setStyle(
                 KeyboardAccessoryStyle.createDockedKeyboardAccessoryStyle(/* verticalOffset= */ 1));
         // The suggestions should be grouped again since the style was changed to docked.
@@ -1160,7 +1248,7 @@ public class KeyboardAccessoryControllerTest {
 
     @Test
     public void testGroupCreationWhenStyleIsUndocked() {
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(true);
+        DeviceInfo.setIsDesktopForTesting(true);
 
         final AutofillSuggestion suggestion =
                 new AutofillSuggestion.Builder()
@@ -1184,7 +1272,7 @@ public class KeyboardAccessoryControllerTest {
         Provider<Action[]> credmanActionProvider = new Provider<>(CREDMAN_CONDITIONAL_UI_REENTRY);
         mCoordinator.registerActionProvider(credmanActionProvider);
 
-        when(mMockIsLargeFormFactorSupplier.get()).thenReturn(true);
+        DeviceInfo.setIsDesktopForTesting(true);
 
         final AutofillSuggestion suggestion =
                 new AutofillSuggestion.Builder()
@@ -1204,13 +1292,486 @@ public class KeyboardAccessoryControllerTest {
 
         // The suggestions should not be grouped again after the list of suggestions was updated
         // with a newly available item.
-        final Action credmanAction = new Action(CREDMAN_CONDITIONAL_UI_REENTRY, (a) -> {});
+        final Action credmanAction = new Action(CREDMAN_CONDITIONAL_UI_REENTRY, wasObscured -> {});
         credmanActionProvider.notifyObservers(new Action[] {credmanAction});
         // The suggestions should not be grouped because the style was set to undocked.
         assertThat(mModel.get(BAR_ITEMS).size(), is(4));
         assertThat(mModel.get(BAR_ITEMS).get(0), instanceOf(AutofillBarItem.class));
         assertThat(mModel.get(BAR_ITEMS).get(1), instanceOf(AutofillBarItem.class));
         assertThat(mModel.get(BAR_ITEMS).get(2), instanceOf(AutofillBarItem.class));
+    }
+
+    @Test
+    public void testSetSelectedSuggestionWithGroupedSuggestions() {
+        DeviceInfo.setIsDesktopForTesting(false);
+
+        AutofillSuggestion suggestion1 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 1")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(0)
+                        .build();
+        AutofillSuggestion suggestion2 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 2")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(1)
+                        .build();
+        AutofillSuggestion suggestion3 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 3")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(2)
+                        .build();
+        AutofillSuggestion suggestion4 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 4")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(3)
+                        .build();
+
+        mCoordinator.setSuggestions(
+                List.of(suggestion1, suggestion2, suggestion3, suggestion4), mMockAutofillDelegate);
+
+        // First 3 suggestions are grouped, 4th is individual.
+        assertThat(mModel.get(BAR_ITEMS).size(), is(3)); // Group + 4th suggestion + tab layout.
+        assertThat(mModel.get(BAR_ITEMS).get(0), instanceOf(GroupBarItem.class));
+        assertThat(mModel.get(BAR_ITEMS).get(1), instanceOf(AutofillBarItem.class));
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), nullValue());
+
+        // Select first suggestion (inside group).
+        mCoordinator.setSelectedSuggestion(0);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), is(0));
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+        assertTrue(getAutofillItemAt(0).isSelected());
+        assertFalse(getAutofillItemAt(1).isSelected());
+        assertFalse(getAutofillItemAt(2).isSelected());
+        assertFalse(getAutofillItemAt(3).isSelected());
+
+        // Select second suggestion (inside group).
+        mCoordinator.setSelectedSuggestion(1);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), is(1));
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(1));
+        assertFalse(getAutofillItemAt(0).isSelected());
+        assertTrue(getAutofillItemAt(1).isSelected());
+        assertFalse(getAutofillItemAt(2).isSelected());
+        assertFalse(getAutofillItemAt(3).isSelected());
+
+        // Select fourth suggestion (outside group).
+        mCoordinator.setSelectedSuggestion(3);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), is(3));
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(3));
+        assertFalse(getAutofillItemAt(0).isSelected());
+        assertFalse(getAutofillItemAt(1).isSelected());
+        assertFalse(getAutofillItemAt(2).isSelected());
+        assertTrue(getAutofillItemAt(3).isSelected());
+
+        // Clear suggestion selection.
+        mCoordinator.setSelectedSuggestion(null);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), nullValue());
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+        assertFalse(getAutofillItemAt(0).isSelected());
+        assertFalse(getAutofillItemAt(1).isSelected());
+        assertFalse(getAutofillItemAt(2).isSelected());
+        assertFalse(getAutofillItemAt(3).isSelected());
+    }
+
+    @Test
+    public void testSetSelectedSuggestionWithFilteredSuggestions() {
+        AutofillSuggestion addressSuggestion1 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 1")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(1)
+                        .build();
+        AutofillSuggestion addressSuggestion2 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 2")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(2)
+                        .build();
+
+        // Pass suggestions that were filtered by C++ and have original indices [1: Address1, 2:
+        // Address2].
+        mCoordinator.setSuggestions(
+                List.of(addressSuggestion1, addressSuggestion2), mMockAutofillDelegate);
+
+        // Address1 and Address2 should be shown as autofill items (plus the sheet opener).
+        assertThat(flattenItemGroups().size(), is(3));
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), nullValue());
+
+        // Select Address1 using its ground-truth index (1 in original suggestions list).
+        mCoordinator.setSelectedSuggestion(1);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), is(1));
+        assertTrue(getAutofillItemAt(0).isSelected());
+        assertFalse(getAutofillItemAt(1).isSelected());
+
+        // Select Address2 using its ground-truth index (2 in original suggestions list).
+        mCoordinator.setSelectedSuggestion(2);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), is(2));
+        assertFalse(getAutofillItemAt(0).isSelected());
+        assertTrue(getAutofillItemAt(1).isSelected());
+
+        // Selecting a non-visible index (e.g. 0, 3, or 4) updates the model.
+        mCoordinator.setSelectedSuggestion(4);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), is(4));
+        assertFalse(getAutofillItemAt(0).isSelected());
+        assertFalse(getAutofillItemAt(1).isSelected());
+
+        // Clear suggestion selection.
+        mCoordinator.setSelectedSuggestion(null);
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), nullValue());
+        assertFalse(getAutofillItemAt(0).isSelected());
+        assertFalse(getAutofillItemAt(1).isSelected());
+    }
+
+    @Test
+    public void testSetSuggestionsResetsSelection() {
+        AutofillSuggestion suggestion1 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 1")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(0)
+                        .build();
+        mCoordinator.setSuggestions(List.of(suggestion1), mMockAutofillDelegate);
+
+        mCoordinator.setSelectedSuggestion(0);
+        assertTrue(getAutofillItemAt(0).isSelected());
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), is(0));
+
+        AutofillSuggestion suggestion2 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 2")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(0)
+                        .build();
+        mCoordinator.setSuggestions(List.of(suggestion2), mMockAutofillDelegate);
+
+        assertThat(mModel.get(SELECTED_SUGGESTION_INDEX), nullValue());
+        assertFalse(getAutofillItemAt(0).isSelected());
+    }
+
+    @Test
+    public void testSetSelectedSuggestionNotifiesObserver() {
+        mModel.addObserver(mMockPropertyObserver);
+        mCoordinator.show();
+        mCoordinator.setSelectedSuggestion(1);
+        verify(mMockPropertyObserver).onPropertyChanged(mModel, SELECTED_SUGGESTION_INDEX);
+
+        mCoordinator.setSelectedSuggestion(null);
+        verify(mMockPropertyObserver, times(2))
+                .onPropertyChanged(mModel, SELECTED_SUGGESTION_INDEX);
+    }
+
+    @Test
+    public void testNavigateSuggestions() {
+        // Navigation returns false when there are no suggestions.
+        mCoordinator.setSuggestions(List.of(), mMockAutofillDelegate);
+        assertFalse(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        assertFalse(mCoordinator.navigateSuggestions(NavigationDirection.BACKWARD));
+
+        AutofillSuggestion suggestion1 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 1")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(0)
+                        .build();
+        AutofillSuggestion suggestion2 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 2")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(1)
+                        .build();
+
+        mCoordinator.setSuggestions(List.of(suggestion1, suggestion2), mMockAutofillDelegate);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+
+        // Navigate forward (Right arrow): notifies delegate for suggestion 1 (index 0).
+        // Navigation does not update visual selection directly.
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(0, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(0);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+
+        // Navigate forward again: notifies delegate for suggestion 2 (index 1).
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(1, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(1);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(1));
+
+        // Navigate forward again: wraps around to suggestion 1 (index 0).
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate, times(2)).suggestionSelectionStateChanged(0, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(1));
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(0);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+
+        // Navigate backward (Left arrow): wraps around to suggestion 2 (index 1).
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.BACKWARD));
+        verify(mMockAutofillDelegate, times(2)).suggestionSelectionStateChanged(1, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+
+        // Reset selection and navigate backward: selects first suggestion (suggestion 1, index 0).
+        mCoordinator.setSelectedSuggestion(null);
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.BACKWARD));
+        verify(mMockAutofillDelegate, times(3)).suggestionSelectionStateChanged(0, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(0);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+    }
+
+    @Test
+    public void testNavigateSuggestionsInRtl() {
+        LocalizationUtils.setRtlForTesting(true);
+
+        AutofillSuggestion suggestion1 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 1")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(0)
+                        .build();
+        AutofillSuggestion suggestion2 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 2")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(1)
+                        .build();
+        AutofillSuggestion suggestion3 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 3")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(2)
+                        .build();
+
+        mCoordinator.setSuggestions(
+                List.of(suggestion1, suggestion2, suggestion3), mMockAutofillDelegate);
+
+        InOrder inOrder = inOrder(mMockAutofillDelegate);
+
+        // Start at middle suggestion.
+        mCoordinator.setSelectedSuggestion(1);
+
+        // In RTL, navigating forward (Right arrow) moves visually right towards index 0.
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        inOrder.verify(mMockAutofillDelegate).suggestionSelectionStateChanged(0, true);
+
+        // Reset to middle suggestion.
+        mCoordinator.setSelectedSuggestion(1);
+
+        // In RTL, navigating backward (Left arrow) moves visually left towards index 2.
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.BACKWARD));
+        inOrder.verify(mMockAutofillDelegate).suggestionSelectionStateChanged(2, true);
+    }
+
+    @Test
+    public void testNavigateSuggestionsWithFilteredSuggestions() {
+        AutofillSuggestion addressSuggestion1 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 1")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(1)
+                        .build();
+        AutofillSuggestion addressSuggestion2 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 2")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(2)
+                        .build();
+
+        // Suggestions with original indices 1 and 2 (suggestion at index 0 was filtered out by the
+        // backend).
+        mCoordinator.setSuggestions(
+                List.of(addressSuggestion1, addressSuggestion2), mMockAutofillDelegate);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+
+        // Navigate forward: should notify Address1 (original index 1) without updating visual
+        // selection.
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(1, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(1);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(1));
+
+        // Navigate forward again: should notify Address2 (original index 2).
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(2, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(1));
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(2);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(2));
+
+        // Navigate forward again: wraps around to Address1 (original index 1).
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate, times(2)).suggestionSelectionStateChanged(1, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(2));
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(1);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(1));
+    }
+
+    @Test
+    public void testNavigateSuggestionsSkipsDisabledSuggestions() {
+        AutofillSuggestion suggestion1 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 1")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(0)
+                        .build();
+        AutofillSuggestion unselectableSuggestion =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 2")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setAcceptability(Acceptability.UNSELECTABLE_AND_UNACCEPTABLE)
+                        .setOriginalIndex(1)
+                        .build();
+        AutofillSuggestion suggestion3 =
+                new AutofillSuggestion.Builder()
+                        .setLabel("Suggestion 3")
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY)
+                        .setOriginalIndex(2)
+                        .build();
+
+        // Suggestions with an unselectable suggestion at index 1.
+        mCoordinator.setSuggestions(
+                List.of(suggestion1, unselectableSuggestion, suggestion3), mMockAutofillDelegate);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+
+        // Navigate forward: should notify Suggestion 1 (index 0) without updating visual selection.
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(0, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), nullValue());
+
+        // Simulate backend instructing the UI to update the selected suggestion.
+        mCoordinator.setSelectedSuggestion(0);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+
+        // Navigate forward again: skips unselectable suggestion and notifies Suggestion 3 (index
+        // 2).
+        assertTrue(mCoordinator.navigateSuggestions(NavigationDirection.FORWARD));
+        verify(mMockAutofillDelegate).suggestionSelectionStateChanged(2, true);
+        assertThat(mCoordinator.getSelectedSuggestionForTesting(), is(0));
+
+        // Verify that the unselectable suggestion at index 1 was never selected.
+        verify(mMockAutofillDelegate, never()).suggestionSelectionStateChanged(eq(1), anyBoolean());
+    }
+
+    @Test
+    public void testSelectingSuggestionScrollsItsBarItemIntoView() {
+        setUpMockBarItemsView();
+        mCoordinator.setSuggestions(createSuggestions(4), mMockAutofillDelegate);
+
+        // The first three suggestions share a group at BAR_ITEMS[0], the fourth one is
+        // BAR_ITEMS[1]. The remaining bar item is the sheet opener.
+        assertThat(mModel.get(BAR_ITEMS).size(), is(3));
+        assertThat(mModel.get(BAR_ITEMS).get(0), instanceOf(GroupBarItem.class));
+        assertThat(mModel.get(BAR_ITEMS).get(1), instanceOf(AutofillBarItem.class));
+
+        // Each of the grouped suggestions scrolls to the group's position.
+        for (int suggestionIndex = 0; suggestionIndex < 3; suggestionIndex++) {
+            clearInvocations(mMockBarItemsView);
+            selectSuggestionAndBind(suggestionIndex);
+            verify(mMockBarItemsView).smoothScrollToPosition(0);
+        }
+
+        // The ungrouped suggestion scrolls to its own position.
+        clearInvocations(mMockBarItemsView);
+        selectSuggestionAndBind(3);
+        verify(mMockBarItemsView).smoothScrollToPosition(1);
+
+        // Clearing the selection doesn't scroll anywhere.
+        clearInvocations(mMockBarItemsView);
+        selectSuggestionAndBind(null);
+        verify(mMockBarItemsView, never()).smoothScrollToPosition(anyInt());
+    }
+
+    @Test
+    public void testSelectingAlreadyAttachedSuggestionDoesNotScroll() {
+        setUpMockBarItemsView();
+        // The bar item rendering the suggestion is attached, so `updateSelection` scrolls it into
+        // view with chip precision and no coarse scroll is needed.
+        when(mMockBarItemsView.findViewHolderForAdapterPosition(anyInt()))
+                .thenReturn(mock(RecyclerView.ViewHolder.class));
+        mCoordinator.setSuggestions(createSuggestions(1), mMockAutofillDelegate);
+
+        selectSuggestionAndBind(0);
+
+        verify(mMockBarItemsView, never()).smoothScrollToPosition(anyInt());
+    }
+
+    /**
+     * Makes the mocked accessory view expose a mocked {@link RecyclerView} with an adapter. The
+     * adapter is created with its real constructor because {@link
+     * RecyclerView.Adapter#notifyItemChanged} is final and would otherwise run against an
+     * uninitialized mock.
+     */
+    private void setUpMockBarItemsView() {
+        mMockView.mBarItemsView = mMockBarItemsView;
+        doReturn(mock(RecyclerView.Adapter.class, withSettings().useConstructor()))
+                .when(mMockBarItemsView)
+                .getAdapter();
+    }
+
+    /**
+     * Creates address suggestions that differ only in label and original index.
+     *
+     * @param count The number of suggestions to create.
+     * @return The created suggestions, with original indices 0 to {@code count - 1}.
+     */
+    private static List<AutofillSuggestion> createSuggestions(int count) {
+        AutofillSuggestion.Builder builder =
+                new AutofillSuggestion.Builder()
+                        .setSubLabel("")
+                        .setSuggestionType(SuggestionType.ADDRESS_ENTRY);
+        List<AutofillSuggestion> suggestions = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            suggestions.add(builder.setLabel("Suggestion " + i).setOriginalIndex(i).build());
+        }
+        return suggestions;
+    }
+
+    /**
+     * Selects the suggestion with the given original index and dispatches the resulting property
+     * change to the view binder. The binder is invoked directly because inflating the view through
+     * the model change processor requires native code that isn't available in this test.
+     *
+     * @param suggestionIndex The original index of the suggestion to select, or null to clear the
+     *     selection.
+     */
+    private void selectSuggestionAndBind(Integer suggestionIndex) {
+        mCoordinator.setSelectedSuggestion(suggestionIndex);
+        KeyboardAccessoryViewBinder.bind(mModel, mMockView, SELECTED_SUGGESTION_INDEX);
     }
 
     private int getGenerationImpressionCount() {
@@ -1234,5 +1795,9 @@ public class KeyboardAccessoryControllerTest {
             items.addAll(item.getActionBarItems());
         }
         return items;
+    }
+
+    private static Matcher<String> equalsString(@StringRes int str) {
+        return equalTo(ApplicationProvider.getApplicationContext().getString(str));
     }
 }

@@ -25,7 +25,6 @@ import os  # Somewhat exposed through the API.
 import random
 import re  # Exposed through the API.
 import shutil
-import signal
 import sys  # Parts exposed through API.
 import tempfile  # Exposed through the API.
 import threading
@@ -35,17 +34,36 @@ import unittest  # Exposed through the API.
 import urllib.parse as urlparse
 import urllib.request as urllib_request
 import urllib.error as urllib_error
-from dataclasses import asdict, dataclass
-from typing import ClassVar, Mapping
+from typing import Mapping
 from warnings import warn
 
-# Local imports.
+# Presubmit result types re-exported for backwards compatibility.
+import presubmit_results
+from presubmit_results import (
+    _MailTextResult,  # noqa: F401
+    _PresubmitError,  # noqa: F401
+    _PresubmitNotifyResult,  # noqa: F401
+    _PresubmitPromptWarning,  # noqa: F401
+    _PresubmitResult,  # noqa: F401
+    _PresubmitResultLocation,  # noqa: F401
+)
+
+# Subprocess and thread pool primitives re-exported for
+# backwards compatibility with external callers.
+from presubmit_thread_pool import (
+    CommandData,  # noqa: F401
+    SigintHandler,  # noqa: F401
+    ThreadPool,  # noqa: F401
+    Timer,  # noqa: F401
+    sigint_handler,  # noqa: F401
+    time_time,  # noqa: F401
+)
+
 import gclient_paths  # Exposed through the API
 import gclient_utils
 import git_footers
 import gerrit_util
 from gerrit_cache import GerritCache
-import lockfile
 import owners_client
 import owners_finder
 import presubmit_canned_checks
@@ -54,252 +72,16 @@ import rdb_wrapper
 import scm
 import subprocess2 as subprocess  # Exposed through the API.
 
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
-
 # Ask for feedback only once in program lifetime.
 _ASKED_FOR_FEEDBACK = False
 
-# Set if super-verbose mode is requested, for tracking where presubmit messages
-# are coming from.
-_SHOW_CALLSTACKS = False
 
 # This is the default branch name.
 _NO_BRANCH_NAME = "no name"
 
 
-def time_time():
-    # Use this so that it can be mocked in tests without interfering with python
-    # system machinery.
-    return time.time()
-
-
 class PresubmitFailure(Exception):
     pass
-
-
-class CommandData(object):
-    def __init__(self, name, cmd, kwargs, message, python3=True):
-        # The python3 argument is ignored but has to be retained because of the
-        # many callers in other repos that pass it in.
-        del python3
-        self.name = name
-        self.cmd = cmd
-        self.stdin = kwargs.get("stdin", None)
-        self.kwargs = kwargs.copy()
-        self.kwargs["stdout"] = subprocess.PIPE
-        self.kwargs["stderr"] = subprocess.STDOUT
-        self.kwargs["stdin"] = subprocess.PIPE
-        self.message = message
-        self.info = None
-
-
-# Adapted from
-# https://github.com/google/gtest-parallel/blob/master/gtest_parallel.py#L37
-#
-# An object that catches SIGINT sent to the Python process and notices
-# if processes passed to wait() die by SIGINT (we need to look for
-# both of those cases, because pressing Ctrl+C can result in either
-# the main process or one of the subprocesses getting the signal).
-#
-# Before a SIGINT is seen, wait(p) will simply call p.wait() and
-# return the result. Once a SIGINT has been seen (in the main process
-# or a subprocess, including the one the current call is waiting for),
-# wait(p) will call p.terminate().
-class SigintHandler(object):
-    sigint_returncodes = {
-        -signal.SIGINT,  # Unix
-        -1073741510,  # Windows
-    }
-
-    def __init__(self):
-        self.__lock = threading.Lock()
-        self.__processes = set()
-        self.__got_sigint = False
-        self.__previous_signal = signal.signal(signal.SIGINT, self.interrupt)
-
-    def __on_sigint(self):
-        self.__got_sigint = True
-        while self.__processes:
-            try:
-                self.__processes.pop().terminate()
-            except OSError:
-                pass
-
-    def interrupt(self, signal_num, frame):
-        with self.__lock:
-            self.__on_sigint()
-        self.__previous_signal(signal_num, frame)
-
-    def got_sigint(self):
-        with self.__lock:
-            return self.__got_sigint
-
-    def wait(self, p, stdin):
-        with self.__lock:
-            if self.__got_sigint:
-                p.terminate()
-            self.__processes.add(p)
-        stdout, stderr = p.communicate(stdin)
-        code = p.returncode
-        with self.__lock:
-            self.__processes.discard(p)
-            if code in self.sigint_returncodes:
-                self.__on_sigint()
-        return stdout, stderr
-
-
-sigint_handler = SigintHandler()
-
-
-class Timer(object):
-    def __init__(self, timeout, fn):
-        self.completed = False
-        self._fn = fn
-        self._timer = (
-            threading.Timer(timeout, self._onTimer) if timeout else None
-        )
-
-    def __enter__(self):
-        if self._timer:
-            self._timer.start()
-        return self
-
-    def __exit__(self, _type, _value, _traceback):
-        if self._timer:
-            self._timer.cancel()
-
-    def _onTimer(self):
-        self._fn()
-        self.completed = True
-
-
-class ThreadPool(object):
-    def __init__(self, pool_size=None, timeout=None):
-        self.timeout = timeout
-        self._pool_size = pool_size or multiprocessing.cpu_count()
-        if sys.platform == "win32":
-            # TODO(crbug.com/1190269) - we can't use more than 56 child
-            # processes on Windows or Python3 may hang.
-            self._pool_size = min(self._pool_size, 56)
-        self._messages = []
-        self._messages_lock = threading.Lock()
-        self._tests = []
-        self._tests_lock = threading.Lock()
-        self._nonparallel_tests = []
-
-    def _GetCommand(self, test):
-        vpython = "vpython3"
-        if sys.platform == "win32":
-            vpython += ".bat"
-
-        cmd = test.cmd
-        if cmd[0] == "python":
-            cmd = list(cmd)
-            cmd[0] = vpython
-        elif cmd[0].endswith(".py"):
-            cmd = [vpython] + cmd
-
-        # On Windows, scripts on the current directory take precedence over
-        # PATH, so that when testing depot_tools on Windows, calling
-        # `vpython3.bat` will execute the copy of vpython of the depot_tools
-        # under test instead of the one in the bot. As a workaround, we run the
-        # tests from the parent directory instead.
-        if (
-            cmd[0] == vpython
-            and "cwd" in test.kwargs
-            and os.path.basename(test.kwargs["cwd"]) == "depot_tools"
-        ):
-            test.kwargs["cwd"] = os.path.dirname(test.kwargs["cwd"])
-            cmd[1] = os.path.join("depot_tools", cmd[1])
-
-        return cmd
-
-    def _RunWithTimeout(self, cmd, stdin, kwargs):
-        p = subprocess.Popen(cmd, **kwargs)
-        with Timer(self.timeout, p.terminate) as timer:
-            stdout, _ = sigint_handler.wait(p, stdin)
-            stdout = stdout.decode("utf-8", "ignore")
-            if timer.completed:
-                stdout = "Process timed out after %ss\n%s" % (
-                    self.timeout,
-                    stdout,
-                )
-            return p.returncode, stdout
-
-    def CallCommand(self, test, show_callstack=None):
-        """Runs an external program.
-
-        This function converts invocation of .py files and invocations of 'python'
-        to vpython invocations.
-        """
-        cmd = self._GetCommand(test)
-        try:
-            start = time_time()
-            returncode, stdout = self._RunWithTimeout(
-                cmd, test.stdin, test.kwargs
-            )
-            duration = time_time() - start
-        except Exception:
-            duration = time_time() - start
-            return test.message(
-                "%s\n%s exec failure (%4.2fs)\n%s"
-                % (test.name, " ".join(cmd), duration, traceback.format_exc()),
-                show_callstack=show_callstack,
-            )
-
-        if returncode != 0:
-            return test.message(
-                "%s\n%s (%4.2fs) failed\n%s"
-                % (test.name, " ".join(cmd), duration, stdout),
-                show_callstack=show_callstack,
-            )
-
-        if test.info:
-            return test.info(
-                "%s\n%s (%4.2fs)" % (test.name, " ".join(cmd), duration),
-                show_callstack=show_callstack,
-            )
-
-    def AddTests(self, tests, parallel=True):
-        if parallel:
-            self._tests.extend(tests)
-        else:
-            self._nonparallel_tests.extend(tests)
-
-    def RunAsync(self):
-        self._messages = []
-
-        def _WorkerFn():
-            while True:
-                test = None
-                with self._tests_lock:
-                    if not self._tests:
-                        break
-                    test = self._tests.pop()
-                result = self.CallCommand(test, show_callstack=False)
-                if result:
-                    with self._messages_lock:
-                        self._messages.append(result)
-
-        def _StartDaemon():
-            t = threading.Thread(target=_WorkerFn)
-            t.daemon = True
-            t.start()
-            return t
-
-        while self._nonparallel_tests:
-            test = self._nonparallel_tests.pop()
-            result = self.CallCommand(test)
-            if result:
-                self._messages.append(result)
-
-        if self._tests:
-            threads = [_StartDaemon() for _ in range(self._pool_size)]
-            for worker in threads:
-                worker.join()
-
-        return self._messages
 
 
 def normpath(path):
@@ -310,6 +92,23 @@ def normpath(path):
     # will replace forward slashes with backward slashes.
     path = path.replace(os.sep, "/")
     return os.path.normpath(path)
+
+
+def GetFileExtension(path):
+    """Returns the lowercase extension (or name for dotfiles) of a path."""
+    basename = os.path.basename(path).lower()
+    if basename.startswith(".") and "." not in basename[1:]:
+        return basename
+    return os.path.splitext(basename)[1]
+
+
+def PathMatches(abs_path, target_path, target_prefix, recursive):
+    """Returns True if abs_path matches target_path."""
+    if abs_path == target_path:
+        return True
+    if not recursive:
+        return os.path.dirname(abs_path) == target_path
+    return abs_path.startswith(target_prefix)
 
 
 def _RightHandSideLinesImpl(affected_files):
@@ -325,210 +124,6 @@ def prompt_should_continue(prompt_string):
     sys.stdout.flush()
     response = sys.stdin.readline().strip().lower()
     return response in ("y", "yes")
-
-
-# Top level object so multiprocessing can pickle
-# Public access through OutputApi object.
-@dataclass
-class _PresubmitResultLocation:
-    COMMIT_MSG_PATH: ClassVar[str] = "/COMMIT_MSG"
-    # path to the file where errors/warnings are reported.
-    #
-    # path MUST either be COMMIT_MSG_PATH or relative to the repo root to
-    # indicate the errors/warnings are against the commit message
-    # (a.k.a cl description).
-    file_path: str
-    # The range in the file defined by (start_line, start_col) -
-    # (end_line, end_col) where errors/warnings are reported.
-    # The semantic are the same as Gerrit comment range:
-    # https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#comment-range
-    #
-    # To specify the entire line, make start_line == end_line and
-    # start_col == end_col == 0.
-    start_line: int = 0  # inclusive 1-based
-    start_col: int = 0  # inclusive 0-based
-    end_line: int = 0  # exclusive 1-based
-    end_col: int = 0  # exclusive 0-based
-
-    def validate(self):
-        if not self.file_path:
-            raise ValueError("file path is required")
-        if self.file_path != self.COMMIT_MSG_PATH and os.path.isabs(
-            self.file_path
-        ):
-            raise ValueError(
-                f"file path must be relative path, got {self.file_path}"
-            )
-        if not self.start_line:
-            if self.end_line:
-                raise ValueError(
-                    "end_line must be empty if start line is not specified"
-                )
-            if self.start_col:
-                raise ValueError(
-                    "start_col must be empty if start line is not specified"
-                )
-            if self.end_col:
-                raise ValueError(
-                    "end_col must be empty if start line is not specified"
-                )
-        elif self.start_line < 0:
-            raise ValueError(
-                f"start_line MUST not be negative, got {self.start_line}"
-            )
-        elif self.end_line < 1:
-            raise ValueError(
-                "start_line is specified so end_line must be "
-                f"positive, got {self.end_line}"
-            )
-        elif self.start_col < 0:
-            raise ValueError(
-                f"start_col MUST not be negative, got {self.start_col}"
-            )
-        elif self.end_col < 0:
-            raise ValueError(
-                f"end_col MUST not be negative, got {self.end_col}"
-            )
-        elif self.start_line > self.end_line or (
-            self.start_line == self.end_line
-            and self.start_col > self.end_col
-            and self.end_col > 0
-        ):
-            raise ValueError(
-                "(start_line, start_col) must not be after (end_line, end_col"
-                f"), got ({self.start_line}, {self.start_col}) .. "
-                f"({self.end_line}, {self.end_col})"
-            )
-
-
-# Top level object so multiprocessing can pickle
-# Public access through OutputApi object.
-class _PresubmitResult(object):
-    """Base class for result objects."""
-
-    fatal = False
-    should_prompt = False
-
-    def __init__(
-        self,
-        message: str,
-        items: list[str] = None,
-        long_text: str = "",
-        locations: list[_PresubmitResultLocation] = None,
-        show_callstack: bool = None,
-    ):
-        """Inits _PresubmitResult.
-
-        Args:
-            message: A short one-line message to indicate errors.
-            items: A list of short strings to indicate where errors occurred.
-                Note that if you are using this parameter to print where errors
-                occurred, please use `locations` instead
-            long_text: multi-line text output, e.g. from another tool
-            locations: The locations indicate where the errors occurred.
-        """
-        self._message = _PresubmitResult._ensure_str(message)
-        self._items = items or []
-        self._long_text = _PresubmitResult._ensure_str(long_text.rstrip())
-        self._locations = locations or []
-        for loc in self._locations:
-            loc.validate()
-        if show_callstack is None:
-            show_callstack = _SHOW_CALLSTACKS
-        if show_callstack:
-            self._long_text += "Presubmit result call stack is:\n"
-            self._long_text += "".join(traceback.format_stack(None, 8))
-
-    @staticmethod
-    def _ensure_str(val):
-        """
-        val: A "stringish" value. Can be any of str or bytes.
-        returns: A str after applying encoding/decoding as needed.
-        Assumes/uses UTF-8 for relevant inputs/outputs.
-        """
-        if isinstance(val, str):
-            return val
-        if isinstance(val, bytes):
-            return val.decode()
-        raise ValueError("Unknown string type %s" % type(val))
-
-    def handle(self, out_file=None):
-        if not out_file:
-            out_file = sys.stdout
-        out_file.write(self._message)
-        out_file.write("\n")
-        for item in self._items:
-            out_file.write("  ")
-            # Write separately in case it's unicode.
-            out_file.write(str(item))
-            out_file.write("\n")
-        if self._locations:
-            out_file.write("Found in:\n")
-            for loc in self._locations:
-                if loc.file_path == _PresubmitResultLocation.COMMIT_MSG_PATH:
-                    out_file.write("  - Commit Message")
-                else:
-                    out_file.write(f"  - {loc.file_path}")
-                if not loc.start_line:
-                    pass
-                elif loc.start_line == loc.end_line and (
-                    loc.start_col == 0 and loc.end_col == 0
-                ):
-                    out_file.write(f" [Ln {loc.start_line}]")
-                elif loc.start_col == 0 and loc.end_col == 0:
-                    out_file.write(f" [Ln {loc.start_line} - {loc.end_line}]")
-                else:
-                    out_file.write(
-                        f" [Ln {loc.start_line}, Col {loc.start_col}"
-                        f" - Ln {loc.end_line}, Col {loc.end_col}]"
-                    )
-                out_file.write("\n")
-        if self._long_text:
-            out_file.write("\n***************\n")
-            # Write separately in case it's unicode.
-            out_file.write(self._long_text)
-            out_file.write("\n***************\n")
-
-    def json_format(self):
-        return {
-            "message": self._message,
-            "items": [str(item) for item in self._items],
-            "locations": [asdict(loc) for loc in self._locations],
-            "long_text": self._long_text,
-            "fatal": self.fatal,
-        }
-
-
-# Top level object so multiprocessing can pickle
-# Public access through OutputApi object.
-class _PresubmitError(_PresubmitResult):
-    """A hard presubmit error."""
-
-    fatal = True
-
-
-# Top level object so multiprocessing can pickle
-# Public access through OutputApi object.
-class _PresubmitPromptWarning(_PresubmitResult):
-    """An warning that prompts the user if they want to continue."""
-
-    should_prompt = True
-
-
-# Top level object so multiprocessing can pickle
-# Public access through OutputApi object.
-class _PresubmitNotifyResult(_PresubmitResult):
-    """Just print something to the screen -- but it's not even a warning."""
-
-
-# Top level object so multiprocessing can pickle
-# Public access through OutputApi object.
-class _MailTextResult(_PresubmitResult):
-    """A warning that should be included in the review request email."""
-
-    def __init__(self, *args, **kwargs):
-        super(_MailTextResult, self).__init__()
-        raise NotImplementedError()
 
 
 class GerritAccessor(object):
@@ -697,9 +292,6 @@ class InputApi(object):
     know stuff about the change they're looking at.
     """
 
-    # Method could be a function
-    # pylint: disable=no-self-use
-
     # File extensions that are considered source files from a style guide
     # perspective. Don't modify this list from a presubmit script!
     #
@@ -772,7 +364,7 @@ class InputApi(object):
         gerrit_obj,
         dry_run=None,
         thread_pool=None,
-        parallel=False,
+        parallel=True,
         no_diffs=False,
     ):
         """Builds an InputApi object.
@@ -848,11 +440,15 @@ class InputApi(object):
         # We carry the canned checks so presubmit scripts can easily use them.
         self.canned_checks = presubmit_canned_checks
 
-        # Temporary files we must manually remove at the end of a run.
+        # Temporary files and directories we must manually remove at the end of a run.
         self._named_temporary_files = []
+        self._temporary_directories = []
+
+        # Cached result of AffectedExtensions().
+        self._cached_affected_extensions = None
 
         self.owners_client = None
-        if self.gerrit and not "PRESUBMIT_SKIP_NETWORK" in self.environ:
+        if self.gerrit and "PRESUBMIT_SKIP_NETWORK" not in self.environ:
             try:
                 self.owners_client = owners_client.GetCodeOwnersClient(
                     host=self.gerrit.host,
@@ -869,7 +465,6 @@ class InputApi(object):
         # Replace <hash_map> and <hash_set> as headers that need to be included
         # with 'base/containers/hash_tables.h' instead.
         # Access to a protected member _XX of a client class
-        # pylint: disable=protected-access
         self.cpplint._re_pattern_templates = [
             (a, b, "base/containers/hash_tables.h")
             if header in ("<hash_map>", "<hash_set>")
@@ -936,6 +531,115 @@ class InputApi(object):
         """Returns absolute local paths of input_api.AffectedFiles()."""
         return [af.AbsoluteLocalPath() for af in self.AffectedFiles()]
 
+    def AffectedExtensions(self):
+        """Returns a frozenset of lowercase file extensions for affected files.
+
+        Includes leading dot (e.g. '.cc', '.h', '.py'). Extensionless dotfiles
+        like '.gn' or '.gitignore' return the full name (e.g. '.gn'). Files
+        without an extension return empty string ''. Always includes deleted
+        files so cleanup checks can trigger on removal.
+        """
+        if self._cached_affected_extensions is not None:
+            return self._cached_affected_extensions
+
+        exts = {
+            GetFileExtension(f.LocalPath())
+            for f in self.AffectedFiles(include_deletes=True)
+        }
+        self._cached_affected_extensions = frozenset(exts)
+        return self._cached_affected_extensions
+
+    def _HasAffectedExtensions(self, extensions, recursive, include_deletes):
+        """Helper for HasAffectedFiles when filtering by file extensions."""
+        if isinstance(extensions, str):
+            extensions = [extensions]
+        norm_exts = set()
+        for ext in extensions:
+            ext_str = ext.lower()
+            if ext_str and not ext_str.startswith("."):
+                ext_str = "." + ext_str
+            norm_exts.add(ext_str)
+        extensions = frozenset(norm_exts)
+
+        # Fast path when checking extensions under current presubmit directory
+        if recursive and include_deletes:
+            return bool(self.AffectedExtensions().intersection(extensions))
+
+        presubmit_dir = os.path.normcase(normpath(self.PresubmitLocalPath()))
+        for f in self.AffectedFiles(include_deletes=include_deletes):
+            abs_path = os.path.normcase(normpath(f.AbsoluteLocalPath()))
+            if not recursive and os.path.dirname(abs_path) != presubmit_dir:
+                continue
+            if GetFileExtension(abs_path) in extensions:
+                return True
+        return False
+
+    def _HasAffectedPaths(self, path, recursive, include_deletes):
+        """Helper for HasAffectedFiles when filtering by paths."""
+        if isinstance(path, str):
+            paths = [path]
+        else:
+            paths = list(path)
+
+        presubmit_dir = os.path.normcase(normpath(self.PresubmitLocalPath()))
+        resolved_targets = []
+        for p in paths:
+            if not os.path.isabs(p):
+                p = os.path.join(presubmit_dir, p)
+            target = os.path.normcase(normpath(p))
+            prefix = (
+                target if target.endswith(os.path.sep) else target + os.path.sep
+            )
+            resolved_targets.append((target, prefix))
+
+        for f in self.AffectedFiles(include_deletes=include_deletes):
+            abs_path = os.path.normcase(normpath(f.AbsoluteLocalPath()))
+            if any(
+                PathMatches(abs_path, target, prefix, recursive)
+                for target, prefix in resolved_targets
+            ):
+                return True
+        return False
+
+    def HasAffectedFiles(
+        self,
+        *,
+        extensions=None,
+        path=None,
+        recursive=True,
+        include_deletes=True,
+    ):
+        """Returns True if any affected file matches the specified criteria.
+
+        Must specify exactly one of 'extensions' (to match files by extension
+        under the current presubmit directory) or 'path' (to match a directory,
+        file, or list of paths). They are mutually exclusive.
+
+        Args:
+            extensions: A file extension (e.g. '.py') or sequence of
+                extensions (e.g. ('.py', '.gn')). Case-insensitive. Leading dot
+                is optional.
+            path: A directory or file path (or sequence of paths) to check.
+                Paths can be relative to PresubmitLocalPath() or absolute
+                (must still reside within the current presubmit directory
+                scope, as AffectedFiles() is intrinsically scoped).
+            recursive: If True (default), checks files in path and any
+                subdirectories. If False, checks only direct children of path.
+            include_deletes: If True (default), includes deleted files.
+        """
+        if (extensions is None) == (path is None):
+            raise ValueError(
+                "Must specify exactly one of 'extensions' or 'path' to "
+                "HasAffectedFiles()."
+            )
+
+        if extensions is not None:
+            return self._HasAffectedExtensions(
+                extensions, recursive, include_deletes
+            )
+
+        return self._HasAffectedPaths(path, recursive, include_deletes)
+
     def AffectedTestableFiles(self, include_deletes=None, **kwargs):
         """Same as input_api.change.AffectedTestableFiles() except only lists files
         in the same directory as the current presubmit script, or subdirectories
@@ -948,7 +652,6 @@ class InputApi(object):
                 category=DeprecationWarning,
                 stacklevel=2,
             )
-        # pylint: disable=consider-using-generator
         return [
             x
             for x in self.AffectedFiles(include_deletes=False, **kwargs)
@@ -1052,7 +755,6 @@ class InputApi(object):
             input_api.subprocess.check_output(['script-that', '--reads-from',
                                             f.name])
 
-
         Note that callers of CreateTemporaryFile() should not worry about removing
         any temporary file; this is done transparently by the presubmit handling
         code.
@@ -1071,6 +773,14 @@ class InputApi(object):
         self._named_temporary_files.append(temp_file.name)
         return temp_file
 
+    def CreateTemporaryDirectory(self, **kwargs):
+        """Returns a temporary directory name that is automatically cleaned up
+        after all presubmit checks (including deferred parallel tests) finish.
+        """
+        temp_dir = self.tempfile.TemporaryDirectory(**kwargs)
+        self._temporary_directories.append(temp_dir)
+        return temp_dir.name
+
     def ListSubmodules(self):
         """Returns submodule paths for current change's repo."""
         return self.change._repo_submodules()
@@ -1087,19 +797,34 @@ class InputApi(object):
             if isinstance(t, OutputApi.PresubmitResult) and t:
                 msgs.append(t)
             else:
-                assert issubclass(t.message, _PresubmitResult)
                 tests.append(t)
                 if self.verbose:
                     t.info = _PresubmitNotifyResult
                 if not t.kwargs.get("cwd"):
                     t.kwargs["cwd"] = self.PresubmitLocalPath()
-        self.thread_pool.AddTests(tests, parallel)
-        # When self.parallel is True (i.e. --parallel is passed as an option)
-        # RunTests doesn't actually run tests. It adds them to a ThreadPool that
-        # will run all tests once all PRESUBMIT files are processed.
-        # Otherwise, it will run them and return the results.
+        # When global self.parallel is False, execute tests immediately and
+        # synchronously via the ThreadPool.
+        # When global self.parallel is True but local parallel is False, execute
+        # only these specific tests directly without adding them to the
+        # ThreadPool, avoiding premature execution of previously queued parallel
+        # tests.
+        # Otherwise, queue tests in the ThreadPool for deferred execution at the
+        # end of presubmit.
         if not self.parallel:
+            self.thread_pool.AddTests(tests, parallel)
             msgs.extend(self.thread_pool.RunAsync())
+        elif not parallel:
+            if hasattr(self.thread_pool, "DrainInFlightParallelTasks"):
+                self.thread_pool.DrainInFlightParallelTasks()
+            for test in tests:
+                result = self.thread_pool.CallCommand(test)
+                if result:
+                    if isinstance(result, (list, tuple)):
+                        msgs.extend(result)
+                    else:
+                        msgs.append(result)
+        else:
+            self.thread_pool.AddTests(tests, parallel)
         return msgs
 
 
@@ -1124,11 +849,12 @@ class _GitDiffCache(_DiffCache):
         self._upstream = upstream
         self._end_commit = end_commit
         self._diffs_by_file = None
+        self._old_contents_by_file = {}
 
     def GetDiff(self, path, local_root):
         # Compare against None to distinguish between None and an initialized
         # but empty dictionary.
-        if self._diffs_by_file == None:
+        if self._diffs_by_file == None:  # noqa: E711
             # Don't specify any filenames below, because there are command line
             # length limits on some platforms and GenerateDiff would fail.
             unified_diff = scm.GIT.GenerateDiff(
@@ -1154,7 +880,11 @@ class _GitDiffCache(_DiffCache):
         return self._diffs_by_file[path]
 
     def GetOldContents(self, path, local_root):
-        return scm.GIT.GetOldContents(local_root, path, branch=self._upstream)
+        if path not in self._old_contents_by_file:
+            self._old_contents_by_file[path] = scm.GIT.GetOldContents(
+                local_root, path, branch=self._upstream
+            )
+        return self._old_contents_by_file[path]
 
 
 class _ProvidedDiffCache(_DiffCache):
@@ -1164,23 +894,30 @@ class _ProvidedDiffCache(_DiffCache):
         """Stores all diffs and diffs per file."""
         super(_ProvidedDiffCache, self).__init__()
         self._diffs_by_file = None
+        self._old_contents_by_file = {}
         self._diff = diff
 
     def GetDiff(self, path, local_root):
         """Get the diff for a particular path."""
-        if self._diffs_by_file == None:
+        if self._diffs_by_file == None:  # noqa: E711
             self._diffs_by_file = _parse_unified_diff(self._diff)
         return self._diffs_by_file.get(path, "")
 
     def GetOldContents(self, path, local_root):
         """Get the old version for a particular path."""
+        if path in self._old_contents_by_file:
+            return self._old_contents_by_file[path]
+
         full_path = os.path.join(local_root, path)
         diff = self.GetDiff(path, local_root)
         is_file = os.path.isfile(full_path)
         if not diff:
             if is_file:
-                return gclient_utils.FileRead(full_path)
-            return ""
+                res = gclient_utils.FileRead(full_path)
+            else:
+                res = ""
+            self._old_contents_by_file[path] = res
+            return res
 
         with gclient_utils.temporary_file() as diff_file:
             gclient_utils.FileWrite(diff_file, diff)
@@ -1220,8 +957,11 @@ class _ProvidedDiffCache(_DiffCache):
                 # full_path was deleted, so check if the new file at copy_dst
                 # exists.
                 if os.path.isfile(copy_dst):
-                    return gclient_utils.FileRead(copy_dst)
-                return ""
+                    res = gclient_utils.FileRead(copy_dst)
+                else:
+                    res = ""
+                self._old_contents_by_file[path] = res
+                return res
 
 
 class AffectedFile(object):
@@ -1229,8 +969,6 @@ class AffectedFile(object):
 
     DIFF_CACHE = _DiffCache
 
-    # Method could be a function
-    # pylint: disable=no-self-use
     def __init__(self, path, action, repository_root, diff_cache):
         self._path = path
         self._action = action
@@ -1238,6 +976,7 @@ class AffectedFile(object):
         self._diff_cache = diff_cache
         self._cached_changed_contents = None
         self._cached_new_contents = None
+        self._cached_old_contents = None
         self._extension = None
         self._is_testable_file = None
         logging.debug("%s(%s)", self.__class__.__name__, self._path)
@@ -1295,9 +1034,11 @@ class AffectedFile(object):
         Contents will be empty if the file is a directory or does not exist.
         Note: The carriage returns (LF or CR) are stripped off.
         """
-        return self._diff_cache.GetOldContents(
-            self.LocalPath(), self._local_root
-        ).splitlines()
+        if self._cached_old_contents is None:
+            self._cached_old_contents = self._diff_cache.GetOldContents(
+                self.LocalPath(), self._local_root
+            ).splitlines()
+        return self._cached_old_contents[:]
 
     def NewContents(self, flush_cache=False):
         """Returns an iterator over the lines in the new version of file.
@@ -1384,7 +1125,6 @@ class GitAffectedFile(AffectedFile):
     """Representation of a file in a change out of a git checkout."""
 
     # Method 'NNN' is abstract in class 'NNN' but is not overridden
-    # pylint: disable=abstract-method
 
     DIFF_CACHE = _GitDiffCache
 
@@ -1423,9 +1163,7 @@ class Change(object):
     _AFFECTED_FILES = AffectedFile
 
     # Matches key/value (or 'tag') lines in changelist descriptions.
-    TAG_LINE_RE = re.compile(
-        "^[ \t]*(?P<key>[A-Z][A-Z_0-9]*)[ \t]*=[ \t]*(?P<value>.*?)[ \t]*$"
-    )
+    TAG_LINE_RE = git_footers.TAG_LINE_RE
     scm = ""
 
     def __init__(
@@ -1948,7 +1686,7 @@ class PresubmitExecuter(object):
         gerrit_obj,
         dry_run=None,
         thread_pool=None,
-        parallel=False,
+        parallel=True,
         no_diffs=False,
     ):
         """
@@ -1972,6 +1710,7 @@ class PresubmitExecuter(object):
         self.thread_pool = thread_pool
         self.parallel = parallel
         self.no_diffs = no_diffs
+        self.input_apis = []
 
     def ExecPresubmitScript(self, script_text, presubmit_path):
         """Executes a single presubmit script.
@@ -2013,6 +1752,7 @@ class PresubmitExecuter(object):
             parallel=self.parallel,
             no_diffs=self.no_diffs,
         )
+        self.input_apis.append(input_api)
         output_api = OutputApi(self.committing)
         context = {}
 
@@ -2104,12 +1844,40 @@ class PresubmitExecuter(object):
                         output_api.more_cc = []
 
         finally:
-            for f in input_api._named_temporary_files:
-                os.remove(f)
+            if self.thread_pool and hasattr(
+                self.thread_pool, "RegisterTemporaryFiles"
+            ):
+                temp_files = []
+                while input_api._named_temporary_files:
+                    temp_files.append(input_api._named_temporary_files.pop())
+                self.thread_pool.RegisterTemporaryFiles(temp_files)
+            if self.thread_pool and hasattr(
+                self.thread_pool, "RegisterTemporaryDirectories"
+            ):
+                temp_dirs = []
+                while input_api._temporary_directories:
+                    temp_dirs.append(input_api._temporary_directories.pop())
+                self.thread_pool.RegisterTemporaryDirectories(temp_dirs)
 
         self.more_cc = sorted(set(self.more_cc))
 
         return results
+
+    def Cleanup(self):
+        """Cleans up temporary files and directories created by presubmit checks."""
+        for input_api in self.input_apis:
+            while input_api._named_temporary_files:
+                f = input_api._named_temporary_files.pop()
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            while input_api._temporary_directories:
+                d = input_api._temporary_directories.pop()
+                try:
+                    d.cleanup()
+                except OSError:
+                    pass
 
     def _run_check_function(self, function_name, context, sink, presubmit_path):
         """Evaluates and returns the result of a given presubmit function.
@@ -2208,7 +1976,7 @@ def DoPresubmitChecks(
     may_prompt,
     gerrit_obj,
     dry_run=None,
-    parallel=False,
+    parallel=True,
     json_output=None,
     no_diffs=False,
 ):
@@ -2257,35 +2025,42 @@ def DoPresubmitChecks(
         if not presubmit_files and verbose:
             sys.stdout.write("Warning, no PRESUBMIT.py found.\n")
         results = []
-        thread_pool = ThreadPool()
-        executer = PresubmitExecuter(
-            change,
-            committing,
-            verbose,
-            gerrit_obj,
-            dry_run,
-            thread_pool,
-            parallel,
-            no_diffs,
-        )
-        if default_presubmit:
-            if verbose:
-                sys.stdout.write("Running default presubmit script.\n")
-            fake_path = os.path.join(change.RepositoryRoot(), "PRESUBMIT.py")
-            results += executer.ExecPresubmitScript(
-                default_presubmit, fake_path
+        with ThreadPool() as thread_pool:
+            executer = PresubmitExecuter(
+                change,
+                committing,
+                verbose,
+                gerrit_obj,
+                dry_run,
+                thread_pool,
+                parallel,
+                no_diffs,
             )
-        for filename in presubmit_files:
-            filename = os.path.abspath(filename)
-            # Accept CRLF presubmit script.
-            presubmit_script = gclient_utils.FileRead(filename).replace(
-                "\r\n", "\n"
-            )
-            if verbose:
-                sys.stdout.write("Running %s\n" % filename)
-            results += executer.ExecPresubmitScript(presubmit_script, filename)
+            try:
+                if default_presubmit:
+                    if verbose:
+                        sys.stdout.write("Running default presubmit script.\n")
+                    fake_path = os.path.join(
+                        change.RepositoryRoot(), "PRESUBMIT.py"
+                    )
+                    results += executer.ExecPresubmitScript(
+                        default_presubmit, fake_path
+                    )
+                for filename in presubmit_files:
+                    filename = os.path.abspath(filename)
+                    # Accept CRLF presubmit script.
+                    presubmit_script = gclient_utils.FileRead(filename).replace(
+                        "\r\n", "\n"
+                    )
+                    if verbose:
+                        sys.stdout.write("Running %s\n" % filename)
+                    results += executer.ExecPresubmitScript(
+                        presubmit_script, filename
+                    )
 
-        results += thread_pool.RunAsync()
+                results += thread_pool.RunAsync()
+            finally:
+                executer.Cleanup()
 
         messages = {}
         should_prompt = False
@@ -2750,8 +2525,15 @@ def main(argv=None):
         "--parallel",
         action="store_true",
         help="Run all tests specified by input_api.RunTests in "
-        "all PRESUBMIT files in parallel.",
+        "all PRESUBMIT files in parallel (default: True).",
     )
+    parser.add_argument(
+        "--no-parallel",
+        action="store_false",
+        dest="parallel",
+        help="Do not run presubmit tests in parallel.",
+    )
+    parser.set_defaults(parallel=True)
     parser.add_argument(
         "--json_output",
         help="Write presubmit results to json output. If '-' "
@@ -2800,8 +2582,7 @@ def main(argv=None):
     # Print call stacks when _PresubmitResult objects are created with -v -v is
     # specified. This helps track down where presubmit messages are coming from.
     if options.verbose >= 2:
-        global _SHOW_CALLSTACKS
-        _SHOW_CALLSTACKS = True
+        presubmit_results._SHOW_CALLSTACKS = True
 
     if options.description_file:
         options.description = gclient_utils.FileRead(options.description_file)

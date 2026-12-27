@@ -159,9 +159,8 @@ constexpr CGFloat kEmojiCanvasPaddingRatio = 1.3;
       SymbolWithPointSize(SymbolDeleteAction, kSymbolActionPointSize);
 
   if (IsVivaldiRunning())
-    image =
-        DefaultSymbolWithPointSize(kTrashSymbol,
-                                   kSymbolActionPointSize); // End Vivaldi
+    image = SymbolWithPointSize(SymbolTrash,
+                                kSymbolActionPointSize);  // End Vivaldi
 
   UIAction* action =
       [self actionWithTitle:l10n_util::GetNSString(IDS_IOS_DELETE_ACTION_TITLE)
@@ -203,9 +202,8 @@ constexpr CGFloat kEmojiCanvasPaddingRatio = 1.3;
       SymbolWithPointSize(SymbolHideAction, kSymbolActionPointSize);
 
   if (IsVivaldiRunning())
-    image =
-        DefaultSymbolWithPointSize(kTrashSymbol,
-                                   kSymbolActionPointSize); // End Vivaldi
+    image = SymbolWithPointSize(SymbolTrash,
+                                kSymbolActionPointSize);  // End Vivaldi
 
   UIAction* action =
       [self actionWithTitle:l10n_util::GetNSString(
@@ -236,9 +234,8 @@ constexpr CGFloat kEmojiCanvasPaddingRatio = 1.3;
       SymbolWithPointSize(SymbolHideAction, kSymbolActionPointSize);
 
   if (IsVivaldiRunning())
-    image =
-        DefaultSymbolWithPointSize(kTrashSymbol,
-                                   kSymbolActionPointSize); // End Vivaldi
+    image = SymbolWithPointSize(SymbolTrash,
+                                kSymbolActionPointSize);  // End Vivaldi
 
   UIAction* action =
       [self actionWithTitle:l10n_util::GetNSString(

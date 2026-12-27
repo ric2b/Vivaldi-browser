@@ -9,6 +9,7 @@ load("@chromium-luci//ci.star", "ci")
 load("@chromium-luci//consoles.star", "consoles")
 load("@chromium-luci//gardener_rotations.star", "gardener_rotations")
 load("@chromium-luci//gn_args.star", "gn_args")
+load("@chromium-luci//gpu.star", "gpu")
 load("@chromium-luci//targets.star", "targets")
 load("//angle_shared.star", "builder_defaults")
 load("//constants.star", "default_experiments", "siso")
@@ -17,7 +18,7 @@ ci.defaults.set(
     executable = "recipe:angle/angle",
     builder_group = "ci",
     bucket = "ci",
-    pool = "luci.chromium.gpu.ci",
+    pool = gpu.ci.POOL,
     triggered_by = ["main-poller"],
     build_numbers = True,
     contact_team_email = "chrome-gpu-infra@google.com",
@@ -28,7 +29,6 @@ ci.defaults.set(
     shadow_siso_project = siso.project.DEFAULT_UNTRUSTED,
     siso_remote_jobs = siso.remote_jobs.DEFAULT,
     thin_tester_cores = 2,
-    builderless = True,
     experiments = default_experiments,
     test_presentation = resultdb.test_presentation(
         column_keys = ["v.gpu"],
@@ -47,23 +47,11 @@ targets.builder_defaults.set(
 # Parent Builders                                                              #
 ################################################################################
 
-def angle_linux_parent_builder(**kwargs):
-    kwargs = builder_defaults.apply_linux_builder_defaults(kwargs)
-    ci.builder(**kwargs)
-
-def angle_mac_parent_builder(**kwargs):
-    kwargs = builder_defaults.apply_mac_builder_defaults(kwargs)
-    ci.builder(**kwargs)
-
-def angle_win_parent_builder(**kwargs):
-    kwargs = builder_defaults.apply_win_clang_builder_defaults(kwargs)
-    ci.builder(**kwargs)
-
 def angle_win_msvc_parent_builder(**kwargs):
     kwargs = builder_defaults.apply_win_msvc_builder_defaults(kwargs)
-    ci.builder(**kwargs)
+    gpu.ci.windows_builder(**kwargs)
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-android-arm-builder-dbg",
     description_html = "Compiles debug ANGLE test binaries for Android/arm",
     schedule = "triggered",
@@ -99,7 +87,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-android-arm-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Android/arm",
     schedule = "triggered",
@@ -136,7 +124,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-android-arm64-builder-dbg",
     description_html = "Compiles debug ANGLE test binaries for Android/arm64",
     schedule = "triggered",
@@ -172,7 +160,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-android-arm64-builder-perf",
     description_html = "Compiles release ANGLE perf test binaries for Android/arm64",
     schedule = "triggered",
@@ -204,7 +192,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-android-arm64-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Android/arm64",
     schedule = "triggered",
@@ -222,12 +210,7 @@ angle_linux_parent_builder(
     ),
     gn_args = gn_args.config(
         configs = [
-            "android_clang",
-            "android_static_analysis",
-            "arm64",
-            "capture",
-            "opencl",
-            "release_with_dchecks",
+            "android_arm64_builder_rel",
         ],
     ),
     console_view_entry = consoles.console_view_entry(
@@ -236,7 +219,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-linux-x64-builder-asan",
     description_html = ("Compiles release ANGLE test binaries for Linux/x64 " +
                         "with ASan, LSan, and UBSan enabled"),
@@ -272,7 +255,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-linux-x64-builder-dbg",
     description_html = "Compiles debug ANGLE test binaries for Linux/x64",
     schedule = "triggered",
@@ -308,7 +291,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-linux-x64-builder-perf",
     description_html = "Compiles release ANGLE perf test binaries for Linux/x64",
     schedule = "triggered",
@@ -340,7 +323,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-linux-x64-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Linux/x64",
     schedule = "triggered",
@@ -358,12 +341,7 @@ angle_linux_parent_builder(
     ),
     gn_args = gn_args.config(
         configs = [
-            "capture",
-            "component",
-            "linux_clang",
-            "opencl",
-            "release_with_dchecks",
-            "x64",
+            "linux_x64_builder_rel",
         ],
     ),
     console_view_entry = consoles.console_view_entry(
@@ -372,7 +350,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-linux-x64-builder-tsan",
     description_html = "Compiles release ANGLE test binaries for Linux/x64 with TSan enabled",
     schedule = "triggered",
@@ -404,7 +382,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_mac_parent_builder(
+gpu.ci.mac_builder(
     name = "angle-mac-arm64-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Mac/arm64",
     schedule = "triggered",
@@ -422,11 +400,7 @@ angle_mac_parent_builder(
     ),
     gn_args = gn_args.config(
         configs = [
-            "arm64",
-            "capture",
-            "component",
-            "mac_clang",
-            "release_with_dchecks",
+            "mac_arm64_builder_rel",
         ],
     ),
     console_view_entry = consoles.console_view_entry(
@@ -435,7 +409,7 @@ angle_mac_parent_builder(
     ),
 )
 
-angle_mac_parent_builder(
+gpu.ci.mac_builder(
     name = "angle-mac-x64-builder-dbg",
     description_html = "Compiles debug ANGLE test binaries for Mac/x64",
     schedule = "triggered",
@@ -470,7 +444,7 @@ angle_mac_parent_builder(
     ),
 )
 
-angle_mac_parent_builder(
+gpu.ci.mac_builder(
     name = "angle-mac-x64-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Mac/x64",
     schedule = "triggered",
@@ -488,11 +462,7 @@ angle_mac_parent_builder(
     ),
     gn_args = gn_args.config(
         configs = [
-            "capture",
-            "component",
-            "mac_clang",
-            "release_with_dchecks",
-            "x64",
+            "mac_x64_builder_rel",
         ],
     ),
     console_view_entry = consoles.console_view_entry(
@@ -501,7 +471,7 @@ angle_mac_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-arm64-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Win/ARM64",
     schedule = "triggered",
@@ -533,7 +503,7 @@ angle_win_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-x64-builder-asan",
     description_html = "Compiles release ANGLE test binaries for Win/x64 with ASan enabled",
     schedule = "triggered",
@@ -565,7 +535,7 @@ angle_win_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-x64-builder-dbg",
     description_html = "Compiles debug ANGLE test binaries for Win/x64",
     schedule = "triggered",
@@ -671,7 +641,7 @@ angle_win_msvc_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-x64-builder-perf",
     description_html = "Compiles release ANGLE perf test binaries for Win/x64",
     schedule = "triggered",
@@ -703,7 +673,7 @@ angle_win_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-x64-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Win/x64",
     schedule = "triggered",
@@ -721,12 +691,7 @@ angle_win_parent_builder(
     ),
     gn_args = gn_args.config(
         configs = [
-            "capture",
-            "component",
-            "opencl",
-            "release_with_dchecks",
-            "win_clang",
-            "x64",
+            "win_x64_builder_rel",
         ],
     ),
     console_view_entry = consoles.console_view_entry(
@@ -805,7 +770,7 @@ angle_win_msvc_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-x86-builder-dbg",
     description_html = "Compiles debug ANGLE test binaries for Win/x86",
     schedule = "triggered",
@@ -911,7 +876,7 @@ angle_win_msvc_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-x86-builder-rel",
     description_html = "Compiles release ANGLE test binaries for Win/x86",
     schedule = "triggered",
@@ -1245,6 +1210,7 @@ ci.thin_tester(
             # crbug.com/419062315
             "no_tombstones",
             "samsung_s24_stable",
+            "limited_capacity_bot",
         ],
     ),
     targets_settings = targets.settings(
@@ -1255,6 +1221,7 @@ ci.thin_tester(
         category = "test|android|arm64|rel",
         short_name = "s24",
     ),
+    execution_timeout = 6 * time.hour,
 )
 
 ci.thin_tester(
@@ -1436,20 +1403,33 @@ ci.thin_tester(
         run_tests_serially = True,
     ),
     targets = targets.bundle(
-        targets = [],
+        targets = [
+            "linux_real_hardware_common_gtests",
+            "linux_nvidia_only_gtests",
+            "common_isolated_scripts",
+        ],
         mixins = [
             "linux_nvidia_gtx_1660_experimental",
         ],
+        per_test_modifications = {
+            "angle_deqp_egl_vulkan_tests": targets.mixin(
+                # TODO(crbug.com/557307486): Remove this if/when these tests
+                # have been investigated regarding performance issues.
+                args = [
+                    "--batch-size=64",
+                ],
+            ),
+        },
     ),
     targets_settings = targets.settings(
         browser_config = targets.browser_config.RELEASE,
         os_type = targets.os_type.LINUX,
     ),
     # Uncomment this entry when this experimental tester is actually in use.
-    # console_view_entry = consoles.console_view_entry(
-    #     category = "test|linux|x64|rel|exp",
-    #     short_name = "1660",
-    # ),
+    console_view_entry = consoles.console_view_entry(
+        category = "test|linux|x64|rel|exp",
+        short_name = "1660",
+    ),
     list_view = "exp",
 )
 
@@ -1943,13 +1923,30 @@ ci.thin_tester(
     ),
     targets = targets.bundle(
         targets = [
-            # TODO(crbug.com/535541754): Actually enable tests.
-            # "common_isolated_scripts",
-            # "win_common_gtests",
+            "common_isolated_scripts",
+            "win_common_gtests",
         ],
         mixins = [
             "win11_qualcomm_snapdragon_x_elite_stable",
         ],
+        per_test_modifications = {
+            "angle_end2end_tests": targets.per_test_modification(
+                # TODO(crbug.com/547996261): Remove this if/when these tests
+                # stop running into issues when run in parallel on this
+                # hardware.
+                mixins = targets.mixin(
+                    args = [
+                        "--max-processes=1",
+                    ],
+                    swarming = targets.swarming(
+                        shards = 12,
+                    ),
+                ),
+            ),
+            "angle_trace_perf_native_smoke_tests": targets.remove(
+                reason = "Native GL has issues on this config anglebug.com/546189136",
+            ),
+        },
     ),
     targets_settings = targets.settings(
         browser_config = targets.browser_config.RELEASE,
@@ -1958,6 +1955,43 @@ ci.thin_tester(
     console_view_entry = consoles.console_view_entry(
         category = "test|win|arm64|rel",
         short_name = "sxe",
+    ),
+)
+
+ci.thin_tester(
+    name = "angle-win-x64-amd-5500xt-rel",
+    description_html = "Tests release ANGLE on Win/x64 on AMD RX 5500XT GPUs",
+    parent = "angle-win-x64-builder-rel",
+    builder_spec = builder_config.builder_spec(
+        execution_mode = builder_config.execution_mode.TEST,
+        gclient_config = builder_config.gclient_config(
+            config = "angle_nointernal",
+        ),
+        chromium_config = builder_config.chromium_config(
+            config = "angle_clang",
+            build_config = builder_config.build_config.RELEASE,
+            target_arch = builder_config.target_arch.INTEL,
+            target_bits = 64,
+            target_platform = builder_config.target_platform.WIN,
+        ),
+        use_test_trigger_cas = True,
+        run_tests_serially = True,
+    ),
+    targets = targets.bundle(
+        targets = [
+            # TODO(crbug.com/559347434): Enable tests.
+        ],
+        mixins = [
+            "win11_amd_rx_5500_xt_stable",
+        ],
+    ),
+    targets_settings = targets.settings(
+        browser_config = targets.browser_config.RELEASE,
+        os_type = targets.os_type.WINDOWS,
+    ),
+    console_view_entry = consoles.console_view_entry(
+        category = "test|win|x64|rel",
+        short_name = "5500",
     ),
 )
 
@@ -2203,20 +2237,35 @@ ci.thin_tester(
         run_tests_serially = True,
     ),
     targets = targets.bundle(
-        targets = [],
+        targets = [
+            "common_isolated_scripts",
+            "win_common_gtests",
+            "win_nvidia_only_gtests",
+        ],
         mixins = [
             "win10_nvidia_gtx_1660_experimental",
         ],
+        per_test_modifications = {
+            "angle_end2end_tests": targets.per_test_modification(
+                mixins = targets.mixin(
+                    args = [
+                        # anglebug.com/539554093 suspecting test timeout caused
+                        # by conflicting tests.
+                        "--max-processes=2",
+                    ],
+                ),
+            ),
+        },
     ),
     targets_settings = targets.settings(
         browser_config = targets.browser_config.RELEASE,
         os_type = targets.os_type.WINDOWS,
     ),
     # Uncomment this entry when this experimental tester is actually in use.
-    # console_view_entry = consoles.console_view_entry(
-    #     category = "test|win|x64|rel|exp",
-    #     short_name = "1660",
-    # ),
+    console_view_entry = consoles.console_view_entry(
+        category = "test|win|x64|rel|exp",
+        short_name = "1660",
+    ),
     list_view = "exp",
 )
 
@@ -2377,7 +2426,7 @@ ci.thin_tester(
 # Trace Tests                                                                  #
 ################################################################################
 
-angle_linux_parent_builder(
+gpu.ci.linux_builder(
     name = "angle-linux-x64-trace",
     description_html = "Runs ANGLE GLES trace tests on Linux/x64 with SwiftShader",
     schedule = "triggered",
@@ -2416,7 +2465,7 @@ angle_linux_parent_builder(
     ),
 )
 
-angle_win_parent_builder(
+gpu.ci.windows_builder(
     name = "angle-win-x64-trace",
     description_html = "Runs ANGLE GLES trace tests on Windows/x64 with SwiftShader",
     schedule = "triggered",

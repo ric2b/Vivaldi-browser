@@ -7,7 +7,6 @@
 
 #include <array>
 #include <atomic>
-#include <condition_variable>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -15,19 +14,19 @@
 #include <shared_mutex>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
-#include "base/atomic_ref_count.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/ref_counted.h"
 #include "gn/c_include_iterator.h"
 #include "gn/err.h"
 #include "gn/hash_table_base.h"
 #include "gn/source_dir.h"
+#include "gn/source_file.h"
 
 class BuildSettings;
 class InputFile;
-class SourceFile;
 class Target;
 class WorkerPool;
 
@@ -54,122 +53,20 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
   };
   using Chain = std::vector<ChainLink>;
 
-  // check_generated, if true, will also check generated
-  // files. Something that can only be done after running a build that
-  // has generated them.
-  HeaderChecker(const BuildSettings* build_settings,
-                const std::vector<const Target*>& targets,
-                bool check_generated,
-                bool check_system);
+  // Represents a header dependency violation found during checking.
+  struct Violation {
+    // The diagnostic error describing the violation.
+    Err error;
 
-  // Runs the check. The targets in to_check will be checked.
-  //
-  // This assumes that the current thread already has a message loop. On
-  // error, fills the given vector with the errors and returns false. Returns
-  // true on success.
-  //
-  // force_check, if true, will override targets opting out of header checking
-  // with "check_includes = false" and will check them anyway.
-  bool Run(const std::vector<const Target*>& to_check,
-           bool force_check,
-           std::vector<Err>* errors);
+    // The target whose source file had the violation.
+    const Target* source_target;
 
- private:
-  friend class base::RefCountedThreadSafe<HeaderChecker>;
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, IsDependencyOf);
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, CheckInclude);
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, PublicFirst);
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, CheckIncludeAllowCircular);
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, CheckIncludeSwiftModule);
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, SourceFileForInclude);
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest,
-                           SourceFileForInclude_FileNotFound);
-  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, Friend);
+    // The source file that contained the invalid #include directive.
+    SourceFile source_file;
 
-  ~HeaderChecker();
-
-  // Header checking structures ------------------------------------------------
-
-  // Data for BreadcrumbNode.
-  //
-  // This class is a trivial type so it can be used in HashTableBase.
-  // To implement IsDependencyOf(from_target, to_target), a BFS starting from an
-  // arbitrary `from_target` is performed, and a BreadCrumbTable is used to
-  // record during the walk, that a given `|target|` is a dependency of
-  // `|src_target|`, with `|is_public|` indicating the type of dependency.
-  //
-  // This table only records the first (src_target->target) dependency during
-  // the BFS, since only the shortest dependency path is interesting. This also
-  // means that if a target is the dependency of two distinct parents at the
-  // same level, only the first parent will be recorded in the table. Consider
-  // the following graph:
-  //
-  // ```
-  //     A
-  //    / \
-  //   B   C
-  //    \ /
-  //     D
-  // ```
-  //
-  // The BFS will visit nodes in order: A, B, C and D, but will record only the
-  // (D, B) edge, not the (D, C) one, even if B->D is private and C->D is
-  // public.
-  //
-  // This information is later used to reconstruct the dependency chain when
-  // `to_target` is found by the walk.
-  struct BreadcrumbNode {
-    const Target* target;
-    const Target* src_target;
-    bool is_public;
-
-    bool is_null() const { return !target; }
-    static bool is_tombstone() { return false; }
-    bool is_valid() const { return !is_null(); }
-    size_t hash_value() const { return std::hash<const Target*>()(target); }
-  };
-
-  struct BreadcrumbTable : public HashTableBase<BreadcrumbNode> {
-    using Base = HashTableBase<BreadcrumbNode>;
-    using Node = Base::Node;
-
-    // Since we only insert, we don't need to return success/failure.
-    // We can also assume that key uniqueness is checked before insertion if
-    // necessary, or that we simply overwrite (though BFS usually checks
-    // existence first).
-    //
-    // In IsDependencyOf, we use the return value checking if it was already
-    // there. So we need an Insert that returns whether it was new.
-    bool Insert(const Target* target,
-                const Target* src_target,
-                bool is_public) {
-      size_t hash = std::hash<const Target*>()(target);
-      Node* node = NodeLookup(
-          hash, [target](const Node* n) { return n->target == target; });
-
-      if (node->is_valid())
-        return false;
-
-      node->target = target;
-      node->src_target = src_target;
-      node->is_public = is_public;
-      UpdateAfterInsert(false);
-      return true;
-    }
-
-    // Returns the ChainLink for the given target, or a null-target ChainLink if
-    // not found. The returned link.target, if not nullptr, is a dependent of
-    // the input target that was found during the BFS walk, with dependency
-    // type link.is_public.
-    ChainLink GetLink(const Target* target) const {
-      size_t hash = std::hash<const Target*>()(target);
-      const Node* node = NodeLookup(
-          hash, [target](const Node* n) { return n->target == target; });
-
-      if (node->is_valid())
-        return ChainLink(node->src_target, node->is_public);
-      return ChainLink();
-    }
+    // The header file that was included without appropriate build dependency.
+    // May be null if we were unable to find the header file.
+    SourceFile included_file;
   };
 
   // Store the shortest-dependency-path information for all BFS walks starting
@@ -185,6 +82,8 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
     ReachabilityCache(const Target* source) : source_target_(source) {}
     ReachabilityCache(const ReachabilityCache&) = delete;
     ReachabilityCache& operator=(const ReachabilityCache&) = delete;
+
+    const Target* source_target() const { return source_target_; }
 
     // Returns true if the given `search_for` target is reachable from
     // `source_target_`.
@@ -202,9 +101,91 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
     // shortest chain from source_target_.
     void PerformDependencyWalk(bool permitted);
 
-    const Target* source_target() const { return source_target_; }
-
    private:
+    // Header checking structures ----------------------------------------------
+
+    // Data for BreadcrumbNode.
+    //
+    // This class is a trivial type so it can be used in HashTableBase.
+    // To implement IsDependencyOf(from_target, to_target), a BFS starting from
+    // an arbitrary `from_target` is performed, and a BreadCrumbTable is used to
+    // record during the walk, that a given `|target|` is a dependency of
+    // `|src_target|`, with `|is_public|` indicating the type of dependency.
+    //
+    // This table only records the first (src_target->target) dependency during
+    // the BFS, since only the shortest dependency path is interesting. This
+    // also means that if a target is the dependency of two distinct parents at
+    // the same level, only the first parent will be recorded in the table.
+    // Consider the following graph:
+    //
+    // ```
+    //     A
+    //    / \
+    //   B   C
+    //    \ /
+    //     D
+    // ```
+    //
+    // The BFS will visit nodes in order: A, B, C and D, but will record only
+    // the (D, B) edge, not the (D, C) one, even if B->D is private and C->D is
+    // public.
+    //
+    // This information is later used to reconstruct the dependency chain when
+    // `to_target` is found by the walk.
+    struct BreadcrumbNode {
+      const Target* target;
+      const Target* src_target;
+      bool is_public;
+
+      bool is_null() const { return !target; }
+      static bool is_tombstone() { return false; }
+      bool is_valid() const { return !is_null(); }
+      size_t hash_value() const { return std::hash<const Target*>()(target); }
+    };
+
+    struct BreadcrumbTable : public HashTableBase<BreadcrumbNode> {
+      using Base = HashTableBase<BreadcrumbNode>;
+      using Node = Base::Node;
+
+      // Since we only insert, we don't need to return success/failure.
+      // We can also assume that key uniqueness is checked before insertion if
+      // necessary, or that we simply overwrite (though BFS usually checks
+      // existence first).
+      //
+      // In IsDependencyOf, we use the return value checking if it was already
+      // there. So we need an Insert that returns whether it was new.
+      bool Insert(const Target* target,
+                  const Target* src_target,
+                  bool is_public) {
+        size_t hash = std::hash<const Target*>()(target);
+        Node* node = NodeLookup(
+            hash, [target](const Node* n) { return n->target == target; });
+
+        if (node->is_valid())
+          return false;
+
+        node->target = target;
+        node->src_target = src_target;
+        node->is_public = is_public;
+        UpdateAfterInsert(false);
+        return true;
+      }
+
+      // Returns the ChainLink for the given target, or a null-target ChainLink
+      // if not found. The returned link.target, if not nullptr, is a dependent
+      // of the input target that was found during the BFS walk, with dependency
+      // type link.is_public.
+      ChainLink GetLink(const Target* target) const {
+        size_t hash = std::hash<const Target*>()(target);
+        const Node* node = NodeLookup(
+            hash, [target](const Node* n) { return n->target == target; });
+
+        if (node->is_valid())
+          return ChainLink(node->src_target, node->is_public);
+        return ChainLink();
+      }
+    };
+
     // Reconstructs the shortest dependency chain to the given target if it was
     // found during a previous walk of the given type. Returns true on success.
     bool SearchBreadcrumbs(const Target* search_for,
@@ -223,6 +204,47 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
     std::atomic<bool> any_complete_ = false;
   };
 
+  // check_generated, if true, will also check generated
+  // files. Something that can only be done after running a build that
+  // has generated them.
+  HeaderChecker(const BuildSettings* build_settings,
+                const std::vector<const Target*>& targets,
+                bool check_generated,
+                bool check_system);
+
+  // Runs the check. The targets in to_check will be checked.
+  //
+  // This assumes that the current thread already has a message loop. On
+  // error, fills the given vector with the violations and returns false.
+  // Returns true on success.
+  //
+  // force_check, if true, will override targets opting out of header checking
+  // with "check_includes = false" and will check them anyway.
+  bool Run(const std::vector<const Target*>& to_check,
+           bool force_check,
+           std::vector<Violation>* violations);
+
+ private:
+  friend class base::RefCountedThreadSafe<HeaderChecker>;
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, IsDependencyOf);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, CheckInclude);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, PublicFirst);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, CheckIncludeAllowCircular);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, CheckIncludeSwiftModule);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, SourceFileForInclude);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest,
+                           RunPrecomputesReachabilityOnlyForCheckedFiles);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest,
+                           SourceFileForInclude_FileNotFound);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, Friend);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest, CheckIncludesStrictTransitive);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest,
+                           CheckIncludesStrictPrivateInPublicHeader);
+  FRIEND_TEST_ALL_PREFIXES(HeaderCheckerTest,
+                           CheckIncludesStrictSameTargetPrivateHeader);
+
+  ~HeaderChecker();
+
   struct TargetInfo {
     TargetInfo() : target(nullptr), is_public(false), is_generated(false) {}
     TargetInfo(const Target* t, bool is_pub, bool is_gen)
@@ -238,17 +260,34 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
   };
 
   using TargetVector = std::vector<TargetInfo>;
-  using FileMap = std::map<SourceFile, TargetVector>;
+
+  struct FileInformation {
+    SourceFile file;
+    TargetVector targets;
+  };
+
+  struct StringViewHash {
+    using is_transparent = void;
+    size_t operator()(std::string_view sv) const noexcept {
+      return std::hash<std::string_view>{}(sv);
+    }
+  };
+
+  using FileMap = std::unordered_map<std::string_view,
+                                     FileInformation,
+                                     StringViewHash,
+                                     std::equal_to<>>;
   using PathExistsCallback = std::function<bool(const base::FilePath& path)>;
 
-  // Backend for Run() that takes the list of files to check. The errors_ list
-  // will be populate on failure.
-  void RunCheckOverFiles(const FileMap& files,
-                         bool force_check,
-                         WorkerPool* pool);
+  // Collects the files of the given targets that need checking, each with the
+  // targets it is checked against.
+  std::vector<FileInformation> FilesToCheck(
+      const std::unordered_set<const Target*>& to_check) const;
 
-  void DoWork(const std::vector<const Target*>& targets,
-              const SourceFile& file);
+  // Backend for Run() that checks the given files. The errors_ list will be
+  // populated on failure.
+  void RunCheckOverFiles(const std::vector<FileInformation>& files,
+                         WorkerPool& pool);
 
   // Adds the sources and public files from the given target to the given map.
   static void AddTargetToFileMap(const Target* target, FileMap* dest);
@@ -259,20 +298,20 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
   // Resolves the contents of an include to a SourceFile.
   SourceFile SourceFileForInclude(const IncludeStringWithLocation& include,
                                   const std::vector<SourceDir>& include_dirs,
-                                  const InputFile& source_file,
-                                  Err* err) const;
+                                  const InputFile& source_file) const;
 
   // targets is a list of targets using the source file. They will be used in
   // error messages.
-  bool CheckFile(const std::vector<const Target*>& targets,
+  bool CheckFile(const TargetVector& targets,
                  const SourceFile& file,
-                 std::vector<Err>* errors) const;
+                 std::vector<Violation>* violations) const;
 
   // Checks that the given file in the given target can include the
   // given include file. If disallowed, adds the error or errors to
   // the errors array.  The range indicates the location of the
   // include in the file for error reporting.
   void CheckInclude(ReachabilityCache& from_target_cache,
+                    bool is_public_header,
                     const InputFile& source_file,
                     const SourceFile& include_file,
                     const LocationRange& range,
@@ -320,10 +359,6 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
   // Maps source files to targets it appears in (usually just one target).
   FileMap file_map_;
 
-  // Number of tasks posted by RunCheckOverFiles() that haven't completed their
-  // execution.
-  base::AtomicRefCount task_count_;
-
   static constexpr size_t kNumShards = 64;
   struct DependencyCacheShard {
     mutable std::shared_mutex lock;
@@ -336,19 +371,12 @@ class HeaderChecker : public base::RefCountedThreadSafe<HeaderChecker> {
 
   mutable std::mutex errors_lock_;
 
-  std::vector<Err> errors_;
+  std::vector<Violation> violations_;
 
   mutable std::array<DependencyCacheShard, kNumShards> dependency_cache_;
 
   // Returns the cache for the given target, creating it if it doesn't exist.
   ReachabilityCache& GetReachabilityCacheForTarget(const Target* target) const;
-
-  // Separate lock for task count synchronization since std::condition_variable
-  // only works with std::unique_lock<std::mutex>.
-  std::mutex task_count_lock_;
-
-  // Signaled when |task_count_| becomes zero.
-  std::condition_variable task_count_cv_;
 
   HeaderChecker(const HeaderChecker&) = delete;
   HeaderChecker& operator=(const HeaderChecker&) = delete;

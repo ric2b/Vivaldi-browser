@@ -54,8 +54,6 @@ class CONTENT_EXPORT SiteInstanceImpl final : public SiteInstance {
   static scoped_refptr<SiteInstanceImpl> CreateForGuest(
       BrowserContext* browser_context,
       const StoragePartitionConfig& partition_config);
-  static scoped_refptr<SiteInstanceImpl> CreateForFencedFrame(
-      SiteInstanceImpl* embedder_site_instance);
   static scoped_refptr<SiteInstanceImpl> CreateForFixedStoragePartition(
       BrowserContext* browser_context,
       const GURL& url,
@@ -236,7 +234,7 @@ class CONTENT_EXPORT SiteInstanceImpl final : public SiteInstance {
   // SiteInstance. May be empty if this SiteInstance does not have a
   // |site_info_|.
   const GURL& original_url() {
-    DCHECK(!IsDefaultSiteInstance());
+    CHECK(!IsDefaultSiteInstance(), base::NotFatalUntil::M159);
     return original_url_;
   }
 
@@ -332,6 +330,10 @@ class CONTENT_EXPORT SiteInstanceImpl final : public SiteInstance {
 
   // Returns true if this SiteInstance is for a site that contains PDF contents.
   bool IsPdf();
+
+  // Returns true if this SiteInstance is for privileged contents (a WebContents
+  // created with PrivilegedParams).
+  bool IsPrivileged();
 
   // Set the web site that this SiteInstance is rendering pages for.
   // This includes the scheme and registered domain, but not the port.  If the

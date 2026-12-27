@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="theme-color" content="#fff">
-  <meta name="viewport"
-      content="initial-scale=1, minimum-scale=1, width=device-width">
+  <meta name="viewport" content="initial-scale=1, minimum-scale=1, width=device-width">
   <title>$i18n{tabTitle}</title>
   <link rel="stylesheet" href="../../../../chromium/components/security_interstitials/core/common/resources/interstitial_core.css">
   <link rel="stylesheet" href="../../../../chromium/components/security_interstitials/core/common/resources/interstitial_common.css">
@@ -17,29 +16,47 @@
       <div class="icon" id="icon"></div>
       <div id="main-message">
         <h1>$i18nRaw{heading}</h1>
-        <p><code>$i18n{rule}</code></p>
-        <div>
-          <p><span>$i18n{ruleListCaption}</span> <a href="$i18n{ruleListAddress}">$i18n{ruleListName}</a></p>
-        </div>
-        <div>
-          <p>$i18n{urlDetailsCaption}</p>
-          <div id="request-url">
-            <p><code>$i18n{requestUrl}</code> <a href="#" id="show-url-details" class="hidden"><span>$i18n{urlHideDetails}</span><span>$i18n{urlShowDetails}</span></a></p>
-            <ul id="url-details" class="hidden">
-            </ul>
+        <if expr="is_ios">
+        <p>$i18n{description}</p>
+        </if>
+        <div id="request-url">
+          <div class="code"><code>$i18n{requestUrl}</code></div>
+          <div id="show-url-details" class="hidden">
+            <a href="#"><span>▲ $i18n{urlHideDetails}</span><span>▼ $i18n{urlShowDetails}</span></a>
           </div>
+          <ul id="url-details" class="hidden">
+          </ul>
         </div>
-        <p>$i18nRaw{primaryParagraph}</p>
+        <if expr="not is_ios">
+        <div>$i18n{ruleDetailsCaption}</div>
+        <div class="code"><code>$i18n{rule}</code></div>
+        <div>
+          <p><span>$i18n{ruleListCaption}</span> <a href="$i18n{ruleListAddress}" target="_blank">$i18n{ruleListName}</a></p>
+        </div>
+        </if>
         <div id="debugging">
           <div id="error-code" class="error-code"></div>
           <div id="error-debugging-info" class="hidden"></div>
         </div>
       </div>
+      <if expr="not is_ios">
+      <div id="permanent-override">
+        <label>
+          <div class="checkboxes">
+            <input type="checkbox" id="permanent-override-checkbox">
+            <span class="checkbox"></span>
+          </div>
+          <span id="permanent-override-label">$i18nRaw{permanentOverrideText}</span>
+        </label>
+      </div>
+      </if>
     </div>
+    <if expr="not is_ios">
     <div class="nav-wrapper">
       <button id="primary-button">$i18n{primaryButtonText}</button>
       <button id="proceed-button" class="secondary-button small-link">$i18n{proceedButtonText}</button>
     </div>
+    </if>
     <div id="details" class="hidden"></div>
   </div>
 </body>

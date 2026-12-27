@@ -5,31 +5,30 @@
 #import "ios/chrome/browser/signin/model/signin_util.h"
 
 #import "base/memory/raw_ptr.h"
-#import "base/run_loop.h"
 #import "base/test/scoped_feature_list.h"
 #import "components/prefs/pref_registry_simple.h"
 #import "components/prefs/testing_pref_service.h"
 #import "google_apis/gaia/core_account_id.h"
-#import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
+#import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
-#import "ios/chrome/browser/signin/model/account_capabilities_fetcher_ios.h"
-#import "ios/chrome/browser/signin/model/chrome_account_manager_service.h"
-#import "ios/chrome/browser/signin/model/chrome_account_manager_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_system_identity.h"
-#import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
+#import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/platform_test.h"
 
 class SigninUtilTest : public PlatformTest {
  public:
   explicit SigninUtilTest() {
-    profile_ = TestProfileIOS::Builder().Build();
-    pref_service_ = profile_.get()->GetPrefs();
+    profile_ =
+        profile_manager_.AddProfileWithBuilder(TestProfileIOS::Builder());
+    pref_service_ = profile_->GetPrefs();
+  }
 
-    account_manager_service_ =
-        ChromeAccountManagerServiceFactory::GetForProfile(profile_.get());
+  void TearDown() override {
+    pref_service_ = nullptr;
+    profile_ = nullptr;
+    PlatformTest::TearDown();
   }
 
   AccountInfo FakeAccountFull() {
@@ -54,16 +53,12 @@ class SigninUtilTest : public PlatformTest {
     EXPECT_EQ(a.GetAvatarUrl(), b.GetAvatarUrl());
   }
 
-  FakeSystemIdentityManager* fake_system_identity_manager() {
-    return FakeSystemIdentityManager::FromSystemIdentityManager(
-        GetApplicationContext()->GetSystemIdentityManager());
-  }
-
  protected:
   web::WebTaskEnvironment task_environment_;
-  std::unique_ptr<TestProfileIOS> profile_;
+  IOSChromeScopedTestingLocalState scoped_testing_local_state_;
+  TestProfileManagerIOS profile_manager_;
+  raw_ptr<TestProfileIOS> profile_ = nullptr;
   raw_ptr<PrefService> pref_service_ = nullptr;
-  raw_ptr<ChromeAccountManagerService> account_manager_service_ = nullptr;
 };
 
 TEST_F(SigninUtilTest, StoreAndGetPreRestoreIdentityFull) {
@@ -105,61 +100,11 @@ TEST_F(SigninUtilTest, ClearPreRestoreIdentity) {
   EXPECT_FALSE(GetPreRestoreHistorySyncEnabled(pref_service_));
 }
 
-TEST_F(SigninUtilTest, RunSystemCapabilitiesPrefetch) {
-  FakeSystemIdentity* identity = [FakeSystemIdentity fakeIdentity1];
-  fake_system_identity_manager()->AddIdentity(identity);
-
-  AccountCapabilitiesTestMutator* mutator =
-      fake_system_identity_manager()->GetPendingCapabilitiesMutator(identity);
-  mutator->SetAllSupportedCapabilities(true);
-  ASSERT_FALSE(fake_system_identity_manager()
-                   ->GetVisibleCapabilities(identity)
-                   .AreAllCapabilitiesKnown());
-
-  RunSystemCapabilitiesPrefetch(account_manager_service_->GetAllIdentities());
-  base::RunLoop().RunUntilIdle();
-
-  EXPECT_TRUE(fake_system_identity_manager()
-                  ->GetVisibleCapabilities(identity)
-                  .AreAllCapabilitiesKnown());
-}
-
-TEST_F(SigninUtilTest, RunSystemCapabilitiesPrefetchMultipleIdentities) {
-  FakeSystemIdentity* identity1 = [FakeSystemIdentity fakeIdentity1];
-  fake_system_identity_manager()->AddIdentity(identity1);
-  FakeSystemIdentity* identity2 = [FakeSystemIdentity fakeIdentity2];
-  fake_system_identity_manager()->AddIdentity(identity2);
-
-  AccountCapabilitiesTestMutator* mutator1 =
-      fake_system_identity_manager()->GetPendingCapabilitiesMutator(identity1);
-  mutator1->SetAllSupportedCapabilities(true);
-  ASSERT_FALSE(fake_system_identity_manager()
-                   ->GetVisibleCapabilities(identity1)
-                   .AreAllCapabilitiesKnown());
-
-  AccountCapabilitiesTestMutator* mutator2 =
-      fake_system_identity_manager()->GetPendingCapabilitiesMutator(identity2);
-  mutator2->SetAllSupportedCapabilities(true);
-  ASSERT_FALSE(fake_system_identity_manager()
-                   ->GetVisibleCapabilities(identity2)
-                   .AreAllCapabilitiesKnown());
-
-  RunSystemCapabilitiesPrefetch(account_manager_service_->GetAllIdentities());
-  base::RunLoop().RunUntilIdle();
-
-  EXPECT_TRUE(fake_system_identity_manager()
-                  ->GetVisibleCapabilities(identity1)
-                  .AreAllCapabilitiesKnown());
-  EXPECT_TRUE(fake_system_identity_manager()
-                  ->GetVisibleCapabilities(identity2)
-                  .AreAllCapabilitiesKnown());
-}
-
 TEST_F(SigninUtilTest, GetSizeForIdentityAvatarSize) {
   // The avatar should be its default size.
   {
     base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitAndDisableFeature(kAiAvatarRingIos);
+    scoped_feature_list.InitAndDisableFeature(kAiSubscriptionAvatarRingIOS);
     EXPECT_EQ(GetSizeForIdentityAvatarSize(IdentityAvatarSize::Large,
                                            AITierRingSize::kNoRing)
                   .width,
@@ -168,7 +113,7 @@ TEST_F(SigninUtilTest, GetSizeForIdentityAvatarSize) {
   // The avatar should be its default size as the ring is around it.
   {
     base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitAndEnableFeature(kAiAvatarRingIos);
+    scoped_feature_list.InitAndEnableFeature(kAiSubscriptionAvatarRingIOS);
     EXPECT_EQ(GetSizeForIdentityAvatarSize(IdentityAvatarSize::Large,
                                            AITierRingSize::kImageSize)
                   .width,
@@ -177,7 +122,7 @@ TEST_F(SigninUtilTest, GetSizeForIdentityAvatarSize) {
   // The avatar should be smaller so that the ring takes the usual avatar size.
   {
     base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitAndEnableFeature(kAiAvatarRingIos);
+    scoped_feature_list.InitAndEnableFeature(kAiSubscriptionAvatarRingIOS);
     EXPECT_EQ(GetSizeForIdentityAvatarSize(IdentityAvatarSize::Large,
                                            AITierRingSize::kViewSize)
                   .width,

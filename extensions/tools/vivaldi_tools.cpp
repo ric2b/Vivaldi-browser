@@ -29,7 +29,11 @@
 #include "ui/base/accelerators/command_constants.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/strings/grit/ui_strings.h"
+// Vivaldi VAB-12623: VivaldiBrowserWindow is the desktop browser window and is
+// unused in this file.
+#if !BUILDFLAG(IS_ANDROID)
 #include "ui/vivaldi_browser_window.h"
+#endif
 
 namespace vivaldi {
 

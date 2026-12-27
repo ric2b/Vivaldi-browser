@@ -4,12 +4,16 @@
 
 #ifndef COMPONENTS_ONE_TIME_TOKENS_CORE_BROWSER_ONE_TIME_TOKEN_SERVICE_IMPL_H_
 #define COMPONENTS_ONE_TIME_TOKENS_CORE_BROWSER_ONE_TIME_TOKEN_SERVICE_IMPL_H_
+#include <optional>
+#include <string_view>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
 #include "components/one_time_tokens/core/browser/gmail_otp_backend.h"
 #include "components/one_time_tokens/core/browser/one_time_token.h"
+#include "components/one_time_tokens/core/browser/one_time_token_log_sink.h"
 #include "components/one_time_tokens/core/browser/one_time_token_retrieval_error.h"
 #include "components/one_time_tokens/core/browser/one_time_token_service.h"
 #include "components/one_time_tokens/core/browser/sms_otp_backend.h"
@@ -24,10 +28,6 @@ namespace one_time_tokens {
 // how often a request is submitted even if the API returned a SMS.
 inline constexpr base::TimeDelta kSmsRefetchInterval = base::Seconds(5);
 
-// Duration after which tokens expire and won't be returned by
-// `GetRecentOneTimeTokens`.
-inline constexpr base::TimeDelta kCacheDurationForOldTokens = base::Minutes(3);
-
 // Service to subscribe to one time tokens. One instance per profile.
 class OneTimeTokenServiceImpl : public OneTimeTokenService {
  public:
@@ -41,16 +41,24 @@ class OneTimeTokenServiceImpl : public OneTimeTokenService {
   ~OneTimeTokenServiceImpl() override;
 
   // OneTimeTokenService:
+  OneTimeTokenLogSink* log_sink() override;
   void GetRecentOneTimeTokens(Callback callback) override;
   [[nodiscard]] ExpiringSubscription Subscribe(
       OneTimeTokenSource source,
       base::Time expiration,
       Callback callback,
       base::OnceClosure expiration_callback) override;
+  [[nodiscard]] ExpiringSubscription SubscribeToTickles(
+      OneTimeTokenSource source,
+      base::Time expiration,
+      TickleCallback callback) override;
   std::vector<OneTimeToken> GetCachedOneTimeTokens() const override;
+  bool HasPendingRequests(OneTimeTokenSource source) const override;
   void RequestOneTimeToken(
       base::TimeDelta timeout,
       base::OnceCallback<void(std::optional<OneTimeToken>)> callback) override;
+  void FetchUserDataProcessingConsent(
+      FetchUserDataProcessingConsentCallback callback) override;
 
  private:
   // Retrieves SMS OTPs from `sms_.backend` if any subscriber is interested.
@@ -58,7 +66,7 @@ class OneTimeTokenServiceImpl : public OneTimeTokenService {
   void RetrieveSmsOtpIfNeeded();
   void OnResponseFromSmsOtpBackend(
       base::expected<OneTimeToken, OneTimeTokenRetrievalError> reply);
-  void RetrieveGmailOtpIfNeeded();
+  void RetrieveGmailOtpIfNeeded(base::Time expiration);
   void OnResponseFromGmailOtpBackend(
       base::expected<OneTimeToken, OneTimeTokenRetrievalError> reply);
 
@@ -79,8 +87,35 @@ class OneTimeTokenServiceImpl : public OneTimeTokenService {
 
   ExpiringSubscription gmail_subscription_;
 
-  ExpiringCache<OneTimeToken, decltype(&OneTimeToken::on_device_arrival_time)>
+  // Keys used by `cache_` to identify and deduplicate tokens. Unlike a direct
+  // comparison of `OneTimeToken` objects (which was removed because different
+  // callers have different equality requirements), this key explicitly captures
+  // the identity of a token for caching purposes: `type`, `value`, and
+  // `sender_address`, while intentionally ignoring arrival time.
+  struct CacheKey {
+    OneTimeTokenType type;
+    std::string_view value;
+    std::optional<std::string_view> sender_address;
+    bool operator==(const CacheKey&) const = default;
+  };
+
+  // Projection functor used by `ExpiringCache` to project a `OneTimeToken` to
+  // its `CacheKey`. This allows the cache to detect duplicates without
+  // requiring `OneTimeToken` to define a global `operator==`.
+  struct CacheProjection {
+    CacheKey operator()(const OneTimeToken& token) const {
+      return {token.type(), token.value(), token.sender_address()};
+    }
+  };
+
+  // Internal cache of tokens, now effectively used only for SMS OTPs as Gmail
+  // OTPs are managed in the GmailOtpBackend's cache.
+  ExpiringCache<OneTimeToken,
+                decltype(&OneTimeToken::on_device_arrival_time),
+                CacheProjection>
       cache_;
+
+  OneTimeTokenLogSink log_sink_;
 
   // Weak pointer factory (must be last member in class).
   base::WeakPtrFactory<OneTimeTokenServiceImpl> weakptr_factory_{this};

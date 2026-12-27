@@ -27,6 +27,7 @@
 #import "app/vivaldi_apptools.h"
 #import "ios/ui/vivaldi_overflow_menu/vivaldi_oveflow_menu_constants.h"
 #import "ios/ui/vivaldi_infobar_badges/vivaldi_infobar_badges_constants.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 #import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 
 using vivaldi::IsVivaldiRunning;

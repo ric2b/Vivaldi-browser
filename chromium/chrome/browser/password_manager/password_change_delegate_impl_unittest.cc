@@ -4,27 +4,34 @@
 
 #include "chrome/browser/password_manager/password_change_delegate_impl.h"
 
+#include "base/memory/weak_ptr.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/types/pass_key.h"
 #include "chrome/browser/optimization_guide/mock_optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
-#include "chrome/browser/password_manager/password_change/change_password_form_finder.h"
-#include "chrome/browser/password_manager/password_change/detached_web_contents.h"
 #include "chrome/browser/password_manager/password_change/features.h"
 #include "chrome/browser/password_manager/password_change/login_state_checker.h"
+#include "chrome/browser/password_manager/password_change/model_quality_logs_uploader.h"
+#include "chrome/browser/password_manager/password_change/password_change_actuator.h"
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
 #include "chrome/browser/ui/passwords/password_change_ui_controller.h"
 #include "chrome/browser/ui/passwords/passwords_leak_dialog_delegate_mock.h"
 #include "chrome/browser/ui/passwords/passwords_model_delegate_mock.h"
+#include "chrome/browser/ui/views/chrome_layout_provider.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
+#include "chrome/test/base/testing_browser_process.h"
 #include "components/autofill/content/browser/test_autofill_client_injector.h"
 #include "components/autofill/content/browser/test_content_autofill_client.h"
-#include "components/autofill/core/common/autofill_test_utils.h"
+#include "components/autofill/core/common/autofill_test_util.h"
 #include "components/autofill/core/common/form_data_test_api.h"
+#include "components/optimization_guide/core/model_quality/test_model_quality_logs_uploader_service.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/optimization_guide/core/optimization_guide_prefs.h"
+#include "components/optimization_guide/proto/features/password_change_submission.pb.h"
+#include "components/password_manager/core/browser/features/password_features.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/stub_password_manager_client.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
@@ -86,19 +93,49 @@ class MockManagePasswordsUIController : public ManagePasswordsUIController {
               GetModelDelegateProxy,
               (),
               (override));
+  MOCK_METHOD(void, OnPasswordChangeFinishedSuccessfully, (), (override));
+  MOCK_METHOD(void,
+              ShowChangePasswordBubble,
+              (const std::u16string&, const std::u16string&),
+              (override));
+  void PrimaryPageChanged(content::Page& page) override {}
 };
 
 class MockPasswordChangeDelegateObserver
     : public PasswordChangeDelegate::Observer {
  public:
   MOCK_METHOD(void,
-              OnStateChanged,
-              (PasswordChangeDelegate::State),
-              (override));
-  MOCK_METHOD(void,
               OnPasswordChangeStopped,
               (PasswordChangeDelegate*),
               (override));
+  MOCK_METHOD(void,
+              OnLoginCheckFailedWithServerError,
+              (PasswordChangeDelegate*),
+              (override));
+};
+
+class MockPasswordChangeActuator : public PasswordChangeActuator {
+ public:
+  MockPasswordChangeActuator() = default;
+  ~MockPasswordChangeActuator() override = default;
+
+  MOCK_METHOD(void, Start, (), (override));
+  MOCK_METHOD(void, Cancel, (), (override));
+  MOCK_METHOD(content::WebContents*,
+              GetExecutorWebContents,
+              (),
+              (const, override));
+  MOCK_METHOD(void, OpenPasswordChangeTab, (content::WebContents*), (override));
+  MOCK_METHOD(std::u16string, GetGeneratedPassword, (), (const, override));
+  MOCK_METHOD(void, AddObserver, (Observer*), (override));
+  MOCK_METHOD(void, RemoveObserver, (Observer*), (override));
+
+  base::WeakPtr<MockPasswordChangeActuator> GetWeakPtr() {
+    return weak_ptr_factory_.GetWeakPtr();
+  }
+
+ private:
+  base::WeakPtrFactory<MockPasswordChangeActuator> weak_ptr_factory_{this};
 };
 
 const ukm::mojom::UkmEntry* GetUkmEntry(
@@ -107,6 +144,29 @@ const ukm::mojom::UkmEntry* GetUkmEntry(
   CHECK_EQ(ukm_entries.size(), 1u);
   return ukm_entries[0];
 }
+
+class CustomTestOtpFieldDetector : public autofill::OtpFieldDetector {
+ public:
+  using OtpFieldDetector::AddFormAndNotifyIfNecessary;
+  using OtpFieldDetector::OtpFieldDetector;
+  using OtpFieldDetector::RemoveFormAndNotifyIfNecessary;
+};
+
+class CustomTestContentAutofillClient
+    : public autofill::TestContentAutofillClient {
+ public:
+  explicit CustomTestContentAutofillClient(content::WebContents* web_contents)
+      : autofill::TestContentAutofillClient(web_contents),
+        otp_field_detector_(this) {}
+  ~CustomTestContentAutofillClient() override = default;
+
+  CustomTestOtpFieldDetector* GetOtpFieldDetector() override {
+    return &otp_field_detector_;
+  }
+
+ private:
+  CustomTestOtpFieldDetector otp_field_detector_;
+};
 
 }  // namespace
 
@@ -134,6 +194,7 @@ class PasswordChangeDelegateImplTest : public ChromeRenderViewHostTestHarness {
 
   void SetUp() override {
     ChromeRenderViewHostTestHarness::SetUp();
+    layout_provider_ = ChromeLayoutProvider::CreateLayoutProvider();
     mock_optimization_guide_keyed_service_ =
         static_cast<MockOptimizationGuideKeyedService*>(
             OptimizationGuideKeyedServiceFactory::GetInstance()
@@ -144,8 +205,19 @@ class PasswordChangeDelegateImplTest : public ChromeRenderViewHostTestHarness {
                       return std::make_unique<
                           NiceMock<MockOptimizationGuideKeyedService>>();
                     })));
+    auto logs_uploader = std::make_unique<
+        optimization_guide::TestModelQualityLogsUploaderService>(
+        TestingBrowserProcess::GetGlobal()->local_state());
+    mock_optimization_guide_keyed_service_
+        ->SetModelQualityLogsUploaderServiceForTesting(
+            std::move(logs_uploader));
     tab_interface_ = std::make_unique<tabs::MockTabInterface>();
     ON_CALL(*tab_interface_, GetContents).WillByDefault(Return(web_contents()));
+    ON_CALL(*tab_interface_, RegisterWillDetach)
+        .WillByDefault([this](tabs::TabInterface::WillDetach callback) {
+          tab_will_detach_callback_ = std::move(callback);
+          return base::CallbackListSubscription();
+        });
     web_contents()->SetUserData(
         ManagePasswordsUIController::UserDataKey(),
         std::make_unique<::testing::NiceMock<MockManagePasswordsUIController>>(
@@ -154,34 +226,34 @@ class PasswordChangeDelegateImplTest : public ChromeRenderViewHostTestHarness {
 
   void TearDown() override {
     tab_interface_.reset();
+    actuator_.reset();
     delegate_.reset();
     mock_optimization_guide_keyed_service_ = nullptr;
+    layout_provider_.reset();
     ChromeRenderViewHostTestHarness::TearDown();
   }
 
-  PasswordChangeDelegate* delegate() { return delegate_.get(); }
+  PasswordChangeDelegateImpl* delegate() { return delegate_.get(); }
 
   void CreateDelegate() {
     password_manager::PasswordForm form;
     form.url = GURL(kChangePasswordURL);
     form.signon_realm = GURL(kChangePasswordURL).GetWithEmptyPath().spec();
     form.username_value = kTestEmail;
-    form.password_value = kPassword;
+    form.password_value =
+        password_manager::PasswordString(std::u16string(kPassword));
     delegate_ = std::make_unique<PasswordChangeDelegateImpl>(
         GURL(kChangePasswordURL), std::move(form), tab_interface_.get());
     delegate_->SetCustomUIController(
-        std::make_unique<MockPasswordChangeUIController>(delegate_.get()));
-    auto detached_web_contents = std::make_unique<DetachedWebContents>(
-        base::PassKey<PasswordChangeDelegateImplTest>(), profile(),
-        GURL(kChangePasswordURL));
-
-    ChromePasswordManagerClient::CreateForWebContents(
-        detached_web_contents->GetWebContents());
-    delegate_->inject_hidden_executor_for_testing(
-        std::move(detached_web_contents));
+        std::make_unique<NiceMock<MockPasswordChangeUIController>>(
+            delegate_.get()));
+    actuator_ = InjectMockActuator();
   }
 
-  void ResetDelegate() { delegate_.reset(); }
+  void ResetDelegate() {
+    actuator_.reset();
+    delegate_.reset();
+  }
 
   MockManagePasswordsUIController* manage_passwords_ui_controller() {
     return static_cast<MockManagePasswordsUIController*>(
@@ -189,15 +261,45 @@ class PasswordChangeDelegateImplTest : public ChromeRenderViewHostTestHarness {
             ManagePasswordsUIController::UserDataKey()));
   }
 
+  MockPasswordChangeUIController* mock_ui_controller() {
+    return static_cast<MockPasswordChangeUIController*>(
+        delegate()->ui_controller());
+  }
+
+  base::WeakPtr<MockPasswordChangeActuator> InjectMockActuator() {
+    auto mock_actuator =
+        std::make_unique<NiceMock<MockPasswordChangeActuator>>();
+    base::WeakPtr<MockPasswordChangeActuator> actuator_ptr =
+        mock_actuator->GetWeakPtr();
+    delegate()->inject_actuator_for_testing(std::move(mock_actuator));
+    return actuator_ptr;
+  }
+
+  MockPasswordChangeActuator* actuator() { return actuator_.get(); }
+
+  void SimulateTabWillDetach(tabs::TabInterface::DetachReason reason) {
+    if (tab_will_detach_callback_) {
+      tab_will_detach_callback_.Run(tab_interface_.get(), reason);
+    }
+  }
+
+  CustomTestContentAutofillClient* autofill_client() {
+    return autofill_client_injector_[web_contents()];
+  }
+
  private:
+  base::test::ScopedFeatureList feature_list_;
   raw_ptr<MockOptimizationGuideKeyedService>
       mock_optimization_guide_keyed_service_;
   MockPageNavigator navigator_;
   std::unique_ptr<tabs::MockTabInterface> tab_interface_;
   std::unique_ptr<PasswordChangeDelegateImpl> delegate_;
+  base::WeakPtr<MockPasswordChangeActuator> actuator_;
+  tabs::TabInterface::WillDetach tab_will_detach_callback_;
+  std::unique_ptr<views::LayoutProvider> layout_provider_;
 
   autofill::test::AutofillUnitTestEnvironment autofill_environment_;
-  autofill::TestAutofillClientInjector<autofill::TestContentAutofillClient>
+  autofill::TestAutofillClientInjector<CustomTestContentAutofillClient>
       autofill_client_injector_;
 };
 
@@ -236,18 +338,18 @@ TEST_F(PasswordChangeDelegateImplTest, PasswordChangeFormNotFound) {
   base::HistogramTester histogram_tester;
   ukm::TestAutoSetUkmRecorder test_ukm_recorder;
 
+  EXPECT_CALL(*actuator(), Start());
+
   delegate()->StartPasswordChangeFlow();
-  static_cast<PasswordChangeDelegateImpl*>(delegate())
-      ->login_checker()
-      ->RespondWithLoginStatus(LoginCheckResult::kLoggedIn);
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kLoggedIn);
 
   EXPECT_EQ(delegate()->GetCurrentState(),
             PasswordChangeDelegate::State::kWaitingForChangePasswordForm);
 
   FastForwardBy(base::Milliseconds(1234));
-  static_cast<PasswordChangeDelegateImpl*>(delegate())
-      ->form_finder()
-      ->RespondWithFormNotFound();
+  delegate()->OnActuationStateChanged(
+      PasswordChangeActuator::State::kChangePasswordFormNotFound);
 
   EXPECT_EQ(delegate()->GetCurrentState(),
             PasswordChangeDelegate::State::kChangePasswordFormNotFound);
@@ -338,17 +440,21 @@ TEST_F(PasswordChangeDelegateImplTest,
           PasswordChangeDelegate::CoarseFinalPasswordChangeState::kCanceled));
 }
 
-
 TEST_F(PasswordChangeDelegateImplTest, PasswordChangeFlowCanceled) {
   SetOptimizationFeatureEnabled(true);
   CreateDelegate();
   base::HistogramTester histogram_tester;
   ukm::TestAutoSetUkmRecorder test_ukm_recorder;
 
+  EXPECT_CALL(*actuator(), Start());
+
   delegate()->StartPasswordChangeFlow();
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kLoggedIn);
   EXPECT_EQ(delegate()->GetCurrentState(),
             PasswordChangeDelegate::State::kWaitingForChangePasswordForm);
 
+  EXPECT_CALL(*actuator(), Cancel());
   delegate()->CancelPasswordChangeFlow();
   EXPECT_EQ(delegate()->GetCurrentState(),
             PasswordChangeDelegate::State::kCanceled);
@@ -386,33 +492,163 @@ TEST_F(PasswordChangeDelegateImplTest, OnPasswordChangeDeclined) {
   task_environment()->RunUntilIdle();
 }
 
-TEST_F(PasswordChangeDelegateImplTest, LoginPasswordFormIsLogged) {
+TEST_F(PasswordChangeDelegateImplTest,
+       ActuationStateChangedUpdatesUIAndObservers) {
+  CreateDelegate();
+  MockPasswordChangeDelegateObserver observer;
+  delegate()->AddObserver(&observer);
+
+  const std::vector<
+      std::pair<PasswordChangeActuator::State, PasswordChangeDelegate::State>>
+      kTestStates = {
+          {PasswordChangeActuator::State::kChangingPassword,
+           PasswordChangeDelegate::State::kChangingPassword},
+          {PasswordChangeActuator::State::kOtpDetected,
+           PasswordChangeDelegate::State::kOtpDetected},
+          {PasswordChangeActuator::State::kChangePasswordFormNotFound,
+           PasswordChangeDelegate::State::kChangePasswordFormNotFound},
+          {PasswordChangeActuator::State::kPasswordChangeFailed,
+           PasswordChangeDelegate::State::kPasswordChangeFailed},
+      };
+
+  for (const auto& [actuator_state, delegate_state] : kTestStates) {
+    EXPECT_CALL(*mock_ui_controller(), UpdateState(delegate_state));
+    delegate()->OnActuationStateChanged(actuator_state);
+    EXPECT_EQ(delegate()->GetCurrentState(), delegate_state);
+  }
+
+  delegate()->RemoveObserver(&observer);
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       PasswordSuccessfullyChangedUpdatesUIAndNotifiesController) {
+  CreateDelegate();
+  MockPasswordChangeDelegateObserver observer;
+  delegate()->AddObserver(&observer);
+
+  EXPECT_CALL(
+      *mock_ui_controller(),
+      UpdateState(PasswordChangeDelegate::State::kPasswordSuccessfullyChanged));
+  EXPECT_CALL(*manage_passwords_ui_controller(),
+              OnPasswordChangeFinishedSuccessfully());
+
+  delegate()->OnActuationStateChanged(
+      PasswordChangeActuator::State::kPasswordSuccessfullyChanged);
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kPasswordSuccessfullyChanged);
+
+  delegate()->RemoveObserver(&observer);
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       LoginCheck_LoggedIn_StartsActuatorAndRecordsQuality) {
   CreateDelegate();
   delegate()->StartPasswordChangeFlow();
 
+  EXPECT_CALL(*actuator(), Start());
+
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kLoggedIn);
+
   optimization_guide::proto::PasswordChangeQuality quality =
-      static_cast<PasswordChangeDelegateImpl*>(delegate())
+      delegate()
           ->logs_uploader()
           ->GetFinalLog()
           .password_change_submission()
           .quality();
-  EXPECT_TRUE(quality.has_login_form_data());
+  EXPECT_TRUE(quality.has_logged_in_check());
 }
 
-TEST_F(PasswordChangeDelegateImplTest, DelegateNotifiesObserver) {
+TEST_F(PasswordChangeDelegateImplTest,
+       LoginCheck_LoggedOut_TransitionsToLoginFormDetected_AndRetry) {
   CreateDelegate();
+  delegate()->StartPasswordChangeFlow();
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kWaitingForChangePasswordForm);
 
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kLoggedOut);
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kLoginFormDetected);
+
+  delegate()->RetryLoginCheck();
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kWaitingForChangePasswordForm);
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       LoginCheck_Error_TransitionsToFormNotFound) {
+  CreateDelegate();
+  delegate()->StartPasswordChangeFlow();
+  ASSERT_TRUE(delegate()->login_checker());
+
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kError);
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kChangePasswordFormNotFound);
+  EXPECT_FALSE(delegate()->login_checker());
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       OnTabWillDetach_DeleteReason_CancelsActuatorAndStopsFlow) {
+  SetOptimizationFeatureEnabled(true);
+  CreateDelegate();
   MockPasswordChangeDelegateObserver observer;
   delegate()->AddObserver(&observer);
 
-  EXPECT_EQ(delegate()->GetCurrentState(),
-            PasswordChangeDelegate::State::kWaitingForAgreement);
+  delegate()->StartPasswordChangeFlow();
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kLoggedIn);
 
-  EXPECT_CALL(
-      observer,
-      OnStateChanged(
-          PasswordChangeDelegate::State::kWaitingForChangePasswordForm));
-  delegate()->OnPrivacyNoticeAccepted();
+  EXPECT_CALL(*actuator(), Cancel());
+  EXPECT_CALL(observer, OnPasswordChangeStopped(delegate()));
+  base::HistogramTester histogram_tester;
+
+  SimulateTabWillDetach(tabs::TabInterface::DetachReason::kDelete);
+
+  histogram_tester.ExpectUniqueSample(
+      "PasswordManager.PasswordChange.UserClosedTab",
+      PasswordChangeDelegate::State::kWaitingForChangePasswordForm, 1);
+  delegate()->RemoveObserver(&observer);
+}
+
+TEST_F(PasswordChangeDelegateImplTest, OnTabWillDetach_OtherReason_Ignored) {
+  CreateDelegate();
+  MockPasswordChangeDelegateObserver observer;
+  delegate()->AddObserver(&observer);
+
+  EXPECT_CALL(*actuator(), Cancel()).Times(0);
+  EXPECT_CALL(observer, OnPasswordChangeStopped).Times(0);
+
+  SimulateTabWillDetach(
+      tabs::TabInterface::DetachReason::kInsertIntoOtherWindow);
+  delegate()->RemoveObserver(&observer);
+}
+
+TEST_F(PasswordChangeDelegateImplTest, StopCalledAfterTimeout_OnCanceled) {
+  CreateDelegate();
+  MockPasswordChangeDelegateObserver observer;
+  delegate()->AddObserver(&observer);
+
+  EXPECT_CALL(observer, OnPasswordChangeStopped).Times(0);
+  delegate()->CancelPasswordChangeFlow();
+
+  EXPECT_CALL(observer, OnPasswordChangeStopped(delegate()));
+  FastForwardBy(base::Seconds(8));
+  delegate()->RemoveObserver(&observer);
+}
+
+TEST_F(PasswordChangeDelegateImplTest, StopCalledAfterTimeout_OnSuccess) {
+  CreateDelegate();
+  MockPasswordChangeDelegateObserver observer;
+  delegate()->AddObserver(&observer);
+
+  EXPECT_CALL(observer, OnPasswordChangeStopped).Times(0);
+  delegate()->OnActuationStateChanged(
+      PasswordChangeActuator::State::kPasswordSuccessfullyChanged);
+
+  EXPECT_CALL(observer, OnPasswordChangeStopped(delegate()));
+  FastForwardBy(base::Seconds(8));
   delegate()->RemoveObserver(&observer);
 }
 
@@ -420,33 +656,70 @@ TEST_F(PasswordChangeDelegateImplTest, PrivateInferenceLoginCheck_Success) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(
       password_change::features::kPasswordChangeWithPrivateInferenceLoginCheck);
+  SetOptimizationFeatureEnabled(true);
 
   CreateDelegate();
 
-  // With Private Inference, the LOGIN_CHECK is executed before showing the
-  // agreement dialog to avoid prompting the user if they are logged out.
-  // Thus, the delegate starts in kNoState and proceeds silently.
   EXPECT_EQ(delegate()->GetCurrentState(),
             PasswordChangeDelegate::State::kNoState);
+  ASSERT_TRUE(delegate()->login_checker());
 
-  PasswordChangeDelegateImpl* delegate_impl =
-      static_cast<PasswordChangeDelegateImpl*>(delegate());
-  ASSERT_TRUE(delegate_impl->login_checker());
-  EXPECT_FALSE(delegate_impl->logs_uploader());
+  auto logging_data = std::make_unique<
+      optimization_guide::proto::PasswordChangeSubmissionLoggingData>();
+  logging_data->mutable_response()
+      ->mutable_is_logged_in_data()
+      ->set_is_logged_in(true);
 
-  // Now, respond that the user is logged in.
-  delegate_impl->login_checker()->RespondWithLoginStatus(
-      LoginCheckResult::kLoggedIn);
-  // The delegate should have transitioned to the offering/agreement state.
+  // Even though Optimization Guide feature is enabled (e.g. legacy APC was
+  // accepted), the user must still agree to the new Private Inference notice.
+  EXPECT_FALSE(prefs()->GetBoolean(
+      password_manager::prefs::
+          kPasswordChangeWithPrivateInferenceNoticeAgreement));
+
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kLoggedIn, std::move(logging_data));
   EXPECT_EQ(delegate()->GetCurrentState(),
             PasswordChangeDelegate::State::kWaitingForAgreement);
-  EXPECT_FALSE(delegate_impl->login_checker());
+  EXPECT_FALSE(delegate()->login_checker());
+  EXPECT_FALSE(delegate()->logs_uploader());
+
+  EXPECT_CALL(*actuator(), Start());
 
   delegate()->OnPrivacyNoticeAccepted();
+
+  EXPECT_TRUE(prefs()->GetBoolean(
+      password_manager::prefs::
+          kPasswordChangeWithPrivateInferenceNoticeAgreement));
+  EXPECT_EQ(
+      prefs()->GetInteger(optimization_guide::prefs::GetSettingEnabledPrefName(
+          optimization_guide::UserVisibleFeatureKey::
+              kPasswordChangeSubmission)),
+      static_cast<int>(optimization_guide::prefs::FeatureOptInState::kEnabled));
+
+  optimization_guide::proto::PasswordChangeQuality quality =
+      delegate()
+          ->logs_uploader()
+          ->GetFinalLog()
+          .password_change_submission()
+          .quality();
+  EXPECT_TRUE(quality.has_logged_in_check());
+  EXPECT_TRUE(
+      quality.logged_in_check().response().is_logged_in_data().is_logged_in());
+
+  // Subsequent flow with notice already accepted transitions directly to
+  // offering without re-showing the privacy notice.
+  ResetDelegate();
+  CreateDelegate();
+  ASSERT_TRUE(delegate()->login_checker());
+  auto subsequent_logging_data = std::make_unique<
+      optimization_guide::proto::PasswordChangeSubmissionLoggingData>();
+  subsequent_logging_data->mutable_response()
+      ->mutable_is_logged_in_data()
+      ->set_is_logged_in(true);
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kLoggedIn, std::move(subsequent_logging_data));
   EXPECT_EQ(delegate()->GetCurrentState(),
-            PasswordChangeDelegate::State::kWaitingForChangePasswordForm);
-  EXPECT_FALSE(delegate_impl->login_checker());
-  EXPECT_TRUE(delegate_impl->logs_uploader());
+            PasswordChangeDelegate::State::kOfferingPasswordChange);
 }
 
 TEST_F(PasswordChangeDelegateImplTest, PrivateInferenceLoginCheck_Failure) {
@@ -457,21 +730,153 @@ TEST_F(PasswordChangeDelegateImplTest, PrivateInferenceLoginCheck_Failure) {
   CreateDelegate();
   EXPECT_EQ(delegate()->GetCurrentState(),
             PasswordChangeDelegate::State::kNoState);
-
-  PasswordChangeDelegateImpl* delegate_impl =
-      static_cast<PasswordChangeDelegateImpl*>(delegate());
-  ASSERT_TRUE(delegate_impl->login_checker());
+  ASSERT_TRUE(delegate()->login_checker());
 
   MockPasswordChangeDelegateObserver observer;
   delegate()->AddObserver(&observer);
 
-  // The delegate should call Stop() upon terminal failure during pre-offering
-  // login check.
+  EXPECT_CALL(observer, OnLoginCheckFailedWithServerError(delegate())).Times(0);
   EXPECT_CALL(observer, OnPasswordChangeStopped(delegate()));
-
-  // Respond with terminal failure.
-  delegate_impl->login_checker()->RespondWithLoginStatus(
-      LoginCheckResult::kError);
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kError, /*logging_data=*/nullptr,
+      LoginCheckResult::LoginCheckError::kTimeout);
+  EXPECT_FALSE(delegate()->logs_uploader());
 
   delegate()->RemoveObserver(&observer);
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       PrivateInferenceLoginCheck_ServerError_NotifiesObserver) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      password_change::features::kPasswordChangeWithPrivateInferenceLoginCheck);
+
+  CreateDelegate();
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kNoState);
+  ASSERT_TRUE(delegate()->login_checker());
+
+  MockPasswordChangeDelegateObserver observer;
+  delegate()->AddObserver(&observer);
+
+  EXPECT_CALL(observer, OnLoginCheckFailedWithServerError(delegate()));
+  EXPECT_CALL(observer, OnPasswordChangeStopped(delegate()));
+  delegate()->login_checker()->RespondWithLoginStatus(
+      LoginCheckResult::Status::kError, /*logging_data=*/nullptr,
+      LoginCheckResult::LoginCheckError::kServerError);
+  EXPECT_FALSE(delegate()->logs_uploader());
+
+  delegate()->RemoveObserver(&observer);
+}
+
+// Verifies there is no crash and no observer notification (and hence no
+// credential leak dialog) if the originator tab is closed while the login
+// check is still in flight.
+TEST_F(PasswordChangeDelegateImplTest,
+       PrivateInferenceLoginCheck_OriginatorDestroyed_NoNotification) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      password_change::features::kPasswordChangeWithPrivateInferenceLoginCheck);
+
+  CreateDelegate();
+  ASSERT_TRUE(delegate()->login_checker());
+
+  MockPasswordChangeDelegateObserver observer;
+  delegate()->AddObserver(&observer);
+
+  // Closing the tab stops the flow and destroys the login checker, so a late
+  // server error can no longer reach the delegate.
+  EXPECT_CALL(observer, OnLoginCheckFailedWithServerError).Times(0);
+  EXPECT_CALL(observer, OnPasswordChangeStopped(delegate()));
+  SimulateTabWillDetach(tabs::TabInterface::DetachReason::kDelete);
+
+  EXPECT_FALSE(delegate()->login_checker());
+
+  delegate()->RemoveObserver(&observer);
+}
+
+TEST_F(PasswordChangeDelegateImplTest, IsPasswordChangeOngoing) {
+  CreateDelegate();
+
+  std::unique_ptr<content::WebContents> test_executor =
+      content::WebContentsTester::CreateTestWebContents(profile(), nullptr);
+  EXPECT_CALL(*actuator(), GetExecutorWebContents())
+      .WillRepeatedly(Return(test_executor.get()));
+
+  EXPECT_TRUE(delegate()->IsPasswordChangeOngoing(web_contents()));
+  EXPECT_TRUE(delegate()->IsPasswordChangeOngoing(test_executor.get()));
+  EXPECT_FALSE(delegate()->IsPasswordChangeOngoing(nullptr));
+}
+
+TEST_F(PasswordChangeDelegateImplTest, OpenPasswordChangeTab) {
+  CreateDelegate();
+
+  EXPECT_CALL(*actuator(), OpenPasswordChangeTab(web_contents()));
+  delegate()->OpenPasswordChangeTab();
+}
+
+TEST_F(PasswordChangeDelegateImplTest, OpenPasswordDetails) {
+  CreateDelegate();
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL(kChangePasswordURL));
+
+  const std::u16string kNewPassword = u"NewSecurePassword";
+  EXPECT_CALL(*actuator(), GetGeneratedPassword())
+      .WillOnce(Return(kNewPassword));
+  EXPECT_CALL(*manage_passwords_ui_controller(),
+              ShowChangePasswordBubble(kTestEmail, kNewPassword));
+
+  delegate()->OpenPasswordDetails();
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       OpenPasswordDetails_ShowTabFeatureEnabled) {
+  base::test::ScopedFeatureList scoped_features(
+      password_manager::features::kShowTabWithPasswordChangeOnSuccess);
+  CreateDelegate();
+
+  EXPECT_CALL(*actuator(), OpenPasswordChangeTab(web_contents()));
+  EXPECT_CALL(*manage_passwords_ui_controller(), ShowChangePasswordBubble)
+      .Times(0);
+
+  delegate()->OpenPasswordDetails();
+}
+
+TEST_F(PasswordChangeDelegateImplTest, LoginPasswordFormIsLogged) {
+  CreateDelegate();
+  delegate()->StartPasswordChangeFlow();
+  optimization_guide::proto::PasswordChangeQuality quality =
+      delegate()
+          ->logs_uploader()
+          ->GetFinalLog()
+          .password_change_submission()
+          .quality();
+  EXPECT_TRUE(quality.has_login_form_data());
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       RecordsOtpPresentInMainTabHistogram_NoOtpPresent) {
+  base::HistogramTester histogram_tester;
+  CreateDelegate();
+  histogram_tester.ExpectUniqueSample(
+      PasswordChangeDelegateImpl::kOtpPresentInMainTabHistogram, false, 1);
+}
+
+TEST_F(PasswordChangeDelegateImplTest,
+       RecordsOtpPresentInMainTabHistogram_OtpPresent) {
+  base::HistogramTester histogram_tester;
+  const autofill::FormGlobalId form_id = autofill::test::MakeFormGlobalId();
+  autofill_client()->GetOtpFieldDetector()->AddFormAndNotifyIfNecessary(
+      form_id);
+
+  CreateDelegate();
+  histogram_tester.ExpectUniqueSample(
+      PasswordChangeDelegateImpl::kOtpPresentInMainTabHistogram, true, 1);
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kNoState);
+
+  autofill_client()->GetOtpFieldDetector()->RemoveFormAndNotifyIfNecessary(
+      form_id);
+  EXPECT_EQ(delegate()->GetCurrentState(),
+            PasswordChangeDelegate::State::kWaitingForAgreement);
 }

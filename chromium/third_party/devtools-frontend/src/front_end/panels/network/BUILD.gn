@@ -37,6 +37,7 @@ devtools_ui_module("network") {
   sources = [
     "BinaryResourceView.ts",
     "EventSourceMessagesView.ts",
+    "FetchHeaderCommenting.ts",
     "LinkPreloadGenerator.ts",
     "NetworkConfigView.ts",
     "NetworkDataGridNode.ts",
@@ -66,11 +67,12 @@ devtools_ui_module("network") {
     "SignedExchangeInfoView.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/i18n:bundle",
     "../../core/platform:bundle",
+    "../../core/root:bundle",
     "../../core/sdk:bundle",
     "../../core/text_utils:bundle",
     "../../generated",
@@ -89,7 +91,6 @@ devtools_ui_module("network") {
     "../../panels/sources:bundle",
     "../../panels/utils:bundle",
     "../../services/tracing:bundle",
-    "../../third_party/chromium/client-variations:bundle",
     "../../ui/components/adorners:bundle",
     "../../ui/components/buttons:bundle",
     "../../ui/components/input:bundle",
@@ -113,16 +114,19 @@ devtools_ui_module("network") {
     "./components:bundle",
     "./forward:bundle",
   ]
+  deps = [
+    ":css_files",
+    "../../ui/legacy/components/data_grid:css_files",
+    "../../ui/legacy/components/object_ui:css_files",
+  ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "network.ts"
 
-  deps = [
-    ":css_files",
+  ts_deps = [
     ":network",
-    "../../ui/legacy/components/data_grid:css_files",
-    "../../ui/legacy/components/object_ui:css_files",
+    "../../models/network_time_calculator:bundle",
   ]
 
   visibility = [
@@ -141,19 +145,23 @@ devtools_entrypoint("bundle") {
 devtools_entrypoint("meta") {
   entrypoint = "network-meta.ts"
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/i18n:bundle",
+    "../../core/platform:bundle",
+    "../../core/root:bundle",
     "../../core/sdk:bundle",
+    "../../models/logs:bundle",
     "../../models/workspace:bundle",
     "../../panels/common:bundle",
     "../../ui/legacy:bundle",
+    "../../ui/settings:bundle",
     "./forward:bundle",
   ]
 
   visibility = [
-    ":unittests",
+    ":*",
     "../../entrypoints/*",
   ]
 }
@@ -162,6 +170,8 @@ devtools_ui_module("unittests") {
   testonly = true
 
   sources = [
+    "BinaryResourceView.test.ts",
+    "FetchHeaderCommenting.test.ts",
     "LinkPreloadGenerator.test.ts",
     "NetworkConfigView.test.ts",
     "NetworkDataGridNode.test.ts",
@@ -170,6 +180,7 @@ devtools_ui_module("unittests") {
     "NetworkOverview.test.ts",
     "NetworkPanel.test.ts",
     "NetworkSearchScope.test.ts",
+    "NetworkWaterfallColumn.test.ts",
     "RequestConditionsDrawer.test.ts",
     "RequestCookiesView.test.ts",
     "RequestDeviceBoundSessionsView.test.ts",
@@ -184,9 +195,8 @@ devtools_ui_module("unittests") {
     "ShowMoreDetailsWidget.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
-    ":meta",
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/i18n:bundle",
@@ -203,6 +213,7 @@ devtools_ui_module("unittests") {
     "../../testing",
     "../../ui/components/render_coordinator:bundle",
     "../../ui/legacy:bundle",
+    "../../ui/legacy/components/data_grid:bundle",
     "../../ui/legacy/components/object_ui:bundle",
     "../../ui/legacy/components/perf_ui:bundle",
     "../../ui/legacy/components/source_frame:bundle",
@@ -210,6 +221,6 @@ devtools_ui_module("unittests") {
     "../search:bundle",
     "../utils:bundle",
     "./components:bundle",
-    "forward:bundle",
+    "./forward:bundle",
   ]
 }

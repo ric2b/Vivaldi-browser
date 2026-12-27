@@ -27,7 +27,7 @@ source_set("test_utils") {
   ]
 
   public_deps = [
-    "//chrome/browser",
+    "//chrome/browser/enterprise",
     "//chrome/browser/enterprise/platform_auth:features",
     "//net",
     "//testing/gmock",
@@ -51,6 +51,7 @@ source_set("unit_tests") {
     "//base",
     "//chrome/browser/enterprise:impl",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//testing/gtest",
   ]
 
@@ -87,6 +88,7 @@ source_set("unit_tests") {
       "scoped_cf_prefs_observer_override.h",
     ]
     deps += [
+      "//chrome/test/base:testing_browser_process",
       "//components/enterprise/platform_auth:enterprise_platform_auth",
       "//third_party/ocmock",
     ]
@@ -103,6 +105,7 @@ if (!is_android) {
       ":features",
       "//base",
       "//chrome/browser/enterprise:impl",
+      "//chrome/browser/ui/browser_window",
       "//chrome/test:test_support",
       "//chrome/test:test_support_ui",
       "//content/test:test_support",
@@ -150,6 +153,7 @@ if (is_android) {
       "//chrome/android:chrome_jni_headers",
       "//chrome/browser/enterprise:impl",
       "//chrome/test:test_support",
+      "//chrome/test/base:chrome_test_utils",
       "//content/test:test_support",
       "//testing/gmock",
     ]

@@ -9,12 +9,11 @@
 #include "base/auto_reset.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/actor/ui/actor_overlay_ui.h"
-#include "chrome/browser/devtools/devtools_window.h"
-//#include "chrome/browser/glic/host/guest_util.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/profiles/profile.h"
 #import "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_history_swiper.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_history_swiping_control.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/tabs/inactive_window_mouse_event_controller.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
@@ -36,8 +35,12 @@
 #include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
+#include "ui/base/window_open_disposition.h"
 
 #include "app/vivaldi_apptools.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 
@@ -169,7 +172,9 @@
   if (!webContents) {
     return NO;
   }
-  return !DevToolsWindow::IsDevToolsWindow(webContents);
+  auto* swiping_control =
+      history_swiper::HistorySwipingControl::FromWebContents(webContents);
+  return !swiping_control || swiping_control->ShouldAllowHistorySwiping();
 }
 
 - (NSView*)viewThatWantsHistoryOverlay {
@@ -405,11 +410,27 @@
   [self makeAnyDialogKey];
 }
 
-// If the RenderWidgetHostView is asked to resign first responder while a child
-// window is key, then the user performed some action which targets the browser
-// window, like clicking the omnibox or typing cmd+L. In that case, the browser
-// window should become key.
+// If the RenderWidgetHostView is asked to resign first responder while a dialog
+// child window is key (and not because the view itself is being hidden), then
+// the user performed some action which targets the browser window, like
+// clicking the omnibox or typing cmd+L. In that case, the browser window should
+// become key.
 - (void)resignFirstResponder {
+  if (self.nsView.hiddenOrHasHiddenAncestor) {
+    return;
+  }
+
+  content::WebContents* webContents = self.webContents;
+  if (!webContents) {
+    return;
+  }
+
+  web_modal::WebContentsModalDialogManager* manager =
+      web_modal::WebContentsModalDialogManager::FromWebContents(webContents);
+  if (!manager || !manager->IsDialogActive()) {
+    return;
+  }
+
   NSWindow* browserWindow = self.nsView.window;
   DCHECK(browserWindow);
 

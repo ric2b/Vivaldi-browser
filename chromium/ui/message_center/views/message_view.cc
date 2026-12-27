@@ -16,11 +16,12 @@
 #include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/scoped_layer_animation_settings.h"
+#include "ui/decoration/decoration_util.h"
+#include "ui/decoration/shadow.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_palette.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/image/image_skia_operations.h"
-#include "ui/gfx/shadow_util.h"
 #include "ui/gfx/shadow_value.h"
 #include "ui/message_center/message_center.h"
 #include "ui/message_center/public/cpp/message_center_constants.h"
@@ -95,12 +96,12 @@ MessageView::MessageView(const Notification& notification)
 
   // If Aero is enabled, set shadow border.
   if (ShouldShowAeroShadowBorder()) {
-    const auto& shadow = gfx::ShadowDetails::Get(2, 0);
-    gfx::Insets ninebox_insets = gfx::ShadowValue::GetBlurRegion(shadow.values);
+    const auto& shadow = ui::decoration::ShadowDetails::Get(
+        gfx::RoundedCornersF(), ui::Shadow::MakeShadowValues(/*elevation=*/2));
     SetBorder(views::CreateBorderPainter(
         views::Painter::CreateImagePainter(shadow.nine_patch_image,
-                                           ninebox_insets),
-        -gfx::ShadowValue::GetMargin(shadow.values)));
+                                           shadow.aperture_insets),
+        -shadow.margins));
   }
 }
 

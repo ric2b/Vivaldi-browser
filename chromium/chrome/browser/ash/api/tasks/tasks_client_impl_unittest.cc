@@ -49,6 +49,7 @@
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/test/test_shared_url_loader_factory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -195,7 +196,8 @@ class TasksClientImplIsDisabledByAdminTest : public testing::Test {
   TasksClientImpl CreateClientForProfile(Profile* profile) const {
     return TasksClientImpl(
         profile->GetPrefs(),
-        apps::AppServiceProxyFactory::GetForProfile(profile),
+        &apps::AppServiceProxyFactory::GetForProfile(profile)
+             ->AppRegistryCache(),
         AshPolicyBlocklistServiceFactory::GetForBrowserContext(profile),
         base::BindLambdaForTesting(
             [&](signin::OAuthConsumerId oauth_consumer_id,
@@ -299,7 +301,8 @@ class TasksClientImplTest : public testing::Test {
         /*testing_factories=*/{}, url_loader_factory_);
     client_ = std::make_unique<TasksClientImpl>(
         profile->GetPrefs(),
-        apps::AppServiceProxyFactory::GetForProfile(profile),
+        &apps::AppServiceProxyFactory::GetForProfile(profile)
+             ->AppRegistryCache(),
         AshPolicyBlocklistServiceFactory::GetForBrowserContext(profile),
         create_request_sender_callback, TRAFFIC_ANNOTATION_FOR_TESTS);
 

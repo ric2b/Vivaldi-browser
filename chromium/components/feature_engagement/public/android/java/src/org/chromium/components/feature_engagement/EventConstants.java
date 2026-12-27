@@ -235,8 +235,6 @@ public final class EventConstants {
     public static final String READ_LATER_BOOKMARK_FOLDER_OPENED =
             "read_later_bookmark_folder_opened";
 
-    public static final String READ_LATER_CONTEXT_MENU_TAPPED = "read_later_context_menu_tapped";
-
     /**
      * The user selected the 'Recent tabs' app menu option, with at least one closed window in
      * persistence.
@@ -253,6 +251,9 @@ public final class EventConstants {
             "restore_tabs_on_first_run_show_promo";
 
     public static final String RESTORE_TABS_PROMO_USED = "restore_tabs_promo_used";
+
+    /** The user clicked on the Sent Tab to Self entry point in the omnibox long-press menu. */
+    public static final String SEND_TAB_TO_SELF_OMNIBOX_USED = "send_tab_to_self_omnibox_used";
 
     /** Screenshot events */
     public static final String SHARE_SCREENSHOT_SELECTED = "share_screenshot_clicked";

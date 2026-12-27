@@ -14,6 +14,7 @@
 #include "chrome/browser/android/compositor/layer/group_indicator_layer.h"
 #include "chrome/browser/android/compositor/layer/tab_handle_layer.h"
 #include "chrome/browser/android/compositor/layer_title_cache.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "ui/android/resources/nine_patch_resource.h"
 #include "ui/android/resources/resource_manager_impl.h"
 #include "ui/base/l10n/l10n_util_android.h"
@@ -49,7 +50,6 @@ TabStripSceneLayer::TabStripSceneLayer(JNIEnv* env,
       right_fade_(cc::slim::SolidColorLayer::Create()),
       left_padding_layer_(cc::slim::SolidColorLayer::Create()),
       right_padding_layer_(cc::slim::SolidColorLayer::Create()),
-      window_controls_divider_(cc::slim::UIResourceLayer::Create()),
       glic_button_container_(cc::slim::Layer::Create()),
       glic_button_(cc::slim::UIResourceLayer::Create()),
       glic_button_background_(cc::slim::SolidColorLayer::Create()),
@@ -93,7 +93,6 @@ TabStripSceneLayer::TabStripSceneLayer(JNIEnv* env,
   scrim_layer_->SetIsDrawable(true);
   left_padding_layer_->SetIsDrawable(true);
   right_padding_layer_->SetIsDrawable(true);
-  window_controls_divider_->SetIsDrawable(true);
 
   // When the ScrollingStripStacker is used, the new tab button and tabs scroll,
   // while the incognito button and left/right fade stay fixed. Put the new tab
@@ -170,7 +169,6 @@ TabStripSceneLayer::TabStripSceneLayer(JNIEnv* env,
   tab_strip_layer_->AddChild(tab_search_button_background_);
   tab_strip_layer_->AddChild(tab_search_button_);
   tab_strip_layer_->AddChild(tab_search_button_keyboard_focus_ring_);
-  tab_strip_layer_->AddChild(window_controls_divider_);
 
   // Note(david@vivaldi.com): The correct layer child assignment will be done
   // in |SetContentTree()| as we are dealing with a pair of
@@ -283,11 +281,7 @@ void TabStripSceneLayer::UpdateTabStripLayer(JNIEnv* env,
                                              float scrim_opacity,
                                              float left_padding,
                                              float right_padding,
-                                             float top_padding,
-                                             float divider_y,
-                                             bool should_show_divider,
-                                             int32_t divider_resource_id,
-                                             int32_t divider_tint) {
+                                             float top_padding) {
   gfx::RectF content(0, y_offset, width, height);
   // Note(david@vivaldi.com): We apply a fixed height for the stack strip. The
   // |y_offset| however is only applied to the main strip of which the stacking
@@ -332,34 +326,6 @@ void TabStripSceneLayer::UpdateTabStripLayer(JNIEnv* env,
     right_padding_layer_->SetBackgroundColor(
         SkColor4f::FromColor(background_color));
     }
-  }
-
-  // Update the window controls divider.
-  if (!should_show_divider) {
-    window_controls_divider_->SetHideLayerAndSubtree(true);
-  } else {
-    window_controls_divider_->SetHideLayerAndSubtree(false);
-
-    DCHECK(resource_manager_);
-    ui::Resource* divider_resource =
-        resource_manager_->GetStaticResourceWithTint(divider_resource_id,
-                                                     divider_tint, true);
-
-    window_controls_divider_->SetUIResourceId(
-        divider_resource->ui_resource()->id());
-    window_controls_divider_->SetBounds(divider_resource->size());
-
-    // Position the window controls divider at the same y-level as the tab
-    // dividers.
-    float y_pos = divider_y;
-
-    float x_pos;
-    if (l10n_util::IsLayoutRtl()) {
-      x_pos = left_padding;
-    } else {
-      x_pos = width - right_padding - divider_resource->size().width();
-    }
-    window_controls_divider_->SetPosition(gfx::PointF(x_pos, y_pos));
   }
 
   // Hide scrim layer if it's not visible.
@@ -876,16 +842,16 @@ void TabStripSceneLayer::PutStripTabLayer(
     bool shouldShowTabOutline,
     bool close_pressed,
     bool should_hide_favicon,
-    bool should_show_media_indicator,
-    int32_t media_indicator_resource_id,
-    int32_t media_indicator_tint,
-    float media_indicator_width,
-    float media_indicator_spacing,
-    float media_indicator_internal_padding,
-    float title_to_media_indicator_spacing,
-    int32_t tab_indicator_overlay_resource_id,
-    float tab_indicator_overlay_rotation,
-    float tab_indicator_overlay_width,
+    bool should_show_alert_indicator,
+    int32_t alert_indicator_resource_id,
+    int32_t alert_indicator_tint,
+    float alert_indicator_width,
+    float alert_indicator_spacing,
+    float alert_indicator_internal_padding,
+    float title_to_alert_indicator_spacing,
+    int32_t alert_indicator_overlay_resource_id,
+    float alert_indicator_overlay_rotation,
+    float alert_indicator_overlay_width,
     float toolbar_width,
     float x,
     float y,
@@ -895,9 +861,11 @@ void TabStripSceneLayer::PutStripTabLayer(
     float divider_offset_x,
     float bottom_margin,
     float top_margin,
+    float content_padding_x,
     float close_button_padding,
+    float close_button_extra_offset,
     float close_button_alpha,
-    float width_to_hide_tab_title,
+    float desktop_min_tab_width,
     bool is_start_divider_visible,
     bool is_end_divider_visible,
     bool is_loading,
@@ -910,7 +878,6 @@ void TabStripSceneLayer::PutStripTabLayer(
     int32_t stroke_width,
     float folio_foot_length,
     bool is_pinned,
-    float pinned_icon_offset_x,
     float underline_opacity,
     float underline_shimmer_offset,
     int32_t underline_start_color,
@@ -954,23 +921,23 @@ void TabStripSceneLayer::PutStripTabLayer(
   ui::NinePatchResource* keyboard_focus_ring_drawable =
       ui::NinePatchResource::From(resource_manager_->GetStaticResourceWithTint(
           keyboard_focus_ring_resource_id, keyboard_focus_ring_color));
-  ui::Resource* media_indicator_drawable = nullptr;
-  if (should_show_media_indicator) {
-    media_indicator_drawable = resource_manager_->GetStaticResourceWithTint(
-        media_indicator_resource_id, media_indicator_tint);
+  ui::Resource* alert_indicator_drawable = nullptr;
+  if (should_show_alert_indicator) {
+    alert_indicator_drawable = resource_manager_->GetStaticResourceWithTint(
+        alert_indicator_resource_id, alert_indicator_tint);
   }
-  ui::Resource* media_indicator_overlay_drawable = nullptr;
-  if (should_show_media_indicator && tab_indicator_overlay_resource_id != 0) {
-    media_indicator_overlay_drawable =
+  ui::Resource* alert_indicator_overlay_drawable = nullptr;
+  if (should_show_alert_indicator && alert_indicator_overlay_resource_id != 0) {
+    alert_indicator_overlay_drawable =
         resource_manager_->GetStaticResourceWithTint(
-            tab_indicator_overlay_resource_id, media_indicator_tint);
+            alert_indicator_overlay_resource_id, alert_indicator_tint);
   }
 
-  float media_indicator_opacity = 1.0f;
-  if (media_indicator_tint == close_tint) {
+  float alert_indicator_opacity = 1.0f;
+  if (alert_indicator_tint == close_tint) {
     // Match close button opacity (0.7) if tints are the same, as the
-    // media indicator is expected to look like the close button in such cases.
-    media_indicator_opacity = 0.7f;
+    // alert indicator is expected to look like the close button in such cases.
+    alert_indicator_opacity = 0.7f;
   }
 
   layer->SetProperties(
@@ -978,18 +945,18 @@ void TabStripSceneLayer::PutStripTabLayer(
       is_close_keyboard_focused, close_button_keyboard_focus_ring_resource,
       divider_resource, tab_handle_resource, tab_handle_outline_resource,
       foreground, is_pinned, shouldShowTabOutline, close_pressed,
-      should_hide_favicon, should_show_media_indicator,
-      media_indicator_drawable, media_indicator_width, media_indicator_spacing,
-      media_indicator_internal_padding, title_to_media_indicator_spacing,
-      media_indicator_opacity, media_indicator_overlay_drawable,
-      tab_indicator_overlay_rotation, tab_indicator_overlay_width,
+      should_hide_favicon, should_show_alert_indicator,
+      alert_indicator_drawable, alert_indicator_width, alert_indicator_spacing,
+      alert_indicator_internal_padding, title_to_alert_indicator_spacing,
+      alert_indicator_opacity, alert_indicator_overlay_drawable,
+      alert_indicator_overlay_rotation, alert_indicator_overlay_width,
       toolbar_width, x, y, width, height, content_offset_y, divider_offset_x,
-      bottom_margin, top_margin, close_button_padding, close_button_alpha,
-      is_start_divider_visible, is_end_divider_visible, is_loading,
-      spinner_rotation, opacity, is_keyboard_focused,
-      keyboard_focus_ring_drawable, keyboard_focus_ring_offset, stroke_width,
-      folio_foot_length, width_to_hide_tab_title, pinned_icon_offset_x,
-      underline_opacity, underline_shimmer_offset,
+      bottom_margin, top_margin, content_padding_x, close_button_padding,
+      close_button_extra_offset, close_button_alpha, is_start_divider_visible,
+      is_end_divider_visible, is_loading, spinner_rotation, opacity,
+      is_keyboard_focused, keyboard_focus_ring_drawable,
+      keyboard_focus_ring_offset, stroke_width, folio_foot_length,
+      desktop_min_tab_width, underline_opacity, underline_shimmer_offset,
       static_cast<SkColor>(underline_start_color),
       static_cast<SkColor>(underline_end_color), underline_width_threshold,
 

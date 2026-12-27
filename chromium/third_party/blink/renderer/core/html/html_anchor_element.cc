@@ -103,18 +103,6 @@ FocusableState HTMLAnchorElementBase::SupportsFocus(
   return HTMLElement::SupportsFocus(update_behavior);
 }
 
-bool HTMLAnchorElementBase::ShouldHaveFocusAppearance() const {
-  if (RuntimeEnabledFeatures::AnchorFocusRingFixEnabled()) {
-    // When this flag is removed, we can remove
-    // HTMLAnchorElementBase::ShouldHaveFocusAppearance.
-    return HTMLElement::ShouldHaveFocusAppearance();
-  }
-  // TODO(crbug.com/1444450): Can't this be done with focus-visible now?
-  return (GetDocument().LastFocusType() != mojom::blink::FocusType::kMouse) ||
-         HTMLElement::SupportsFocus(UpdateBehavior::kNoneForFocusManagement) !=
-             FocusableState::kNotFocusable;
-}
-
 FocusableState HTMLAnchorElementBase::IsFocusableState(
     UpdateBehavior update_behavior) const {
   if (!IsFocusableStyle(update_behavior)) {
@@ -187,6 +175,24 @@ static void AppendServerMapMousePosition(StringBuilder& url, Event* event) {
   url.AppendNumber(clamped_point.y());
 }
 
+void HTMLAnchorElementBase::RunActivationBehaviorBeforeDOMActivate(
+    Event& event,
+    EventDispatchHandlingState*) {
+  if (!RuntimeEnabledFeatures::CleanUpActivationBehaviorEnabled()) {
+    return;
+  }
+  if (event.defaultPrevented() || event.DefaultHandled()) {
+    return;
+  }
+
+  if (AnchorElementUtils::IsLinkClick(event) && IsLiveLink()) {
+    // IsLinkClick validates that |event| is a MouseEvent. `HandleClick()` marks
+    // the event as default-handled, which suppresses the DOMActivate event that
+    // `Node::DefaultEventHandler()` would otherwise dispatch.
+    HandleClick(To<MouseEvent>(event));
+  }
+}
+
 void HTMLAnchorElementBase::DefaultEventHandler(Event& event) {
   if (IsLink()) {
     if (IsFocused() && KeyboardEvent::IsEnterKeyKeydownEvent(event) &&
@@ -196,10 +202,19 @@ void HTMLAnchorElementBase::DefaultEventHandler(Event& event) {
       return;
     }
 
-    if (AnchorElementUtils::IsLinkClick(event) && IsLiveLink()) {
-      // IsLinkClick validates that |event| is a MouseEvent.
-      HandleClick(To<MouseEvent>(event));
-      return;
+    if (!RuntimeEnabledFeatures::CleanUpActivationBehaviorEnabled()) {
+      if (AnchorElementUtils::IsLinkClick(event) && IsLiveLink()) {
+        // IsLinkClick validates that |event| is a MouseEvent.
+        HandleClick(To<MouseEvent>(event));
+        return;
+      }
+    } else {
+      if (event.type() == event_type_names::kAuxclick &&
+          AnchorElementUtils::IsLinkClick(event) && IsLiveLink()) {
+        // IsLinkClick validates that |event| is a MouseEvent.
+        HandleClick(To<MouseEvent>(event));
+        return;
+      }
     }
   }
 
@@ -240,16 +255,7 @@ void HTMLAnchorElementBase::ParseAttribute(
     if (params.old_value == params.new_value) {
       return;
     }
-    bool was_link = IsLink();
-    SetIsLink(!params.new_value.IsNull());
-    if (was_link || IsLink()) {
-      PseudoStateChanged(CSSSelector::kPseudoLink);
-      PseudoStateChanged(CSSSelector::kPseudoVisited);
-      if (was_link != IsLink()) {
-        PseudoStateChanged(CSSSelector::kPseudoWebkitAnyLink);
-        PseudoStateChanged(CSSSelector::kPseudoAnyLink);
-      }
-    }
+    AnchorElementUtils::UpdateHref(*this, params.new_value);
     if (isConnected() && params.old_value != params.new_value) {
       if (auto* document_rules =
               DocumentSpeculationRules::FromIfExists(GetDocument())) {
@@ -348,7 +354,7 @@ KURL HTMLAnchorElementBase::Url() const {
   return href;
 }
 
-void HTMLAnchorElementBase::SetURL(const KURL& url) {
+void HTMLAnchorElementBase::SetUrl(const KURL& url) {
   SetHref(AtomicString(url.GetString()));
 }
 
@@ -409,7 +415,7 @@ void HTMLAnchorElementBase::NavigateToHyperlink(
   frame_request.SetNavigationPolicy(navigation_policy);
   frame_request.SetClientNavigationReason(ClientNavigationReason::kAnchorClick);
   frame_request.SetSourceElement(this);
-  const AtomicString& target =
+  const AtomicString target =
       frame_request.CleanNavigationTarget(GetEffectiveTarget());
 
   AnchorElementUtils::HandleRelAttribute(frame_request, frame->GetSettings(),
@@ -487,8 +493,7 @@ void HTMLAnchorElementBase::HandleClick(MouseEvent& event) {
                       WebFeature::kAnchorClickDispatchForNonConnectedNode);
     // Disconnected <area> elements should not trigger navigation.
     // https://html.spec.whatwg.org/multipage/links.html#cannot-navigate
-    if (RuntimeEnabledFeatures::DisallowDisconnectedAreaNavigationEnabled() &&
-        IsA<HTMLAreaElement>(this)) {
+    if (IsA<HTMLAreaElement>(this)) {
       return;
     }
   }
@@ -515,8 +520,6 @@ void HTMLAnchorElementBase::HandleClick(MouseEvent& event) {
       link_relations_, GetDocument());
 
   LocalFrame* frame = window->GetFrame();
-  request.SetHasUserGesture(LocalFrame::HasTransientUserActivation(frame));
-
   NavigationPolicy navigation_policy = NavigationPolicyFromEvent(&event);
 
   // Respect the download attribute only if we can read the content, and the

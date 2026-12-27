@@ -37,16 +37,14 @@
 <translation id="1589055389569595240">მართლწერისა და გრამატიკის ჩვენება</translation>
 <translation id="159359590073980872">გამოსახულებების ქეში</translation>
 <translation id="1601560923496285236">გადატარება</translation>
-<translation id="1603914832182249871">(ინკოგნიტო)</translation>
 <translation id="1627276047960621195">ფაილის დესკრიპტორები</translation>
 <translation id="166278006618318542">საჯარო გასაღების ალგორითმი</translation>
 <translation id="1682548588986054654">ახალი ინკოგნიტო ფანჯარა</translation>
 <translation id="1708338024780164500">(არააქტიური)</translation>
-<translation id="1723824996674794290">ახალი &amp;ფანჯარა</translation>
+<translation id="1723824996674794290">ახალი ფა&amp;ნჯარა</translation>
 <translation id="1729533290416704613">ის ასევე აკონტროლებს, რომელი ვებგვერდია ნაჩვენები, როცა მისამართის ზოლიდან ეძებთ.</translation>
 <translation id="174123615272205933">ხელით</translation>
 <translation id="1744108098763830590">ფონური გვერდი</translation>
-<translation id="176587472219019965">&amp;ახალი ფანჯარა</translation>
 <translation id="1769104665586091481">ბმულის &amp;ახალ ფანჯარაში გახსნა</translation>
 <translation id="1779468444204342338">მინიმუმი</translation>
 <translation id="1805822111539868586">ხედების გამოკვლევა</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">გვერდის ზომა</translation>
 <translation id="2322193970951063277">თავსართები და ქვედა კოლონტიტულები</translation>
 <translation id="2326931316514688470">&amp;აპის თავიდან ჩატვირთვა</translation>
-<translation id="2327492829706409234">აპის ჩართვა</translation>
 <translation id="2348176352564285430">აპი: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {ეს გაფართოება, მალე, შეიძლება, მხარდაჭერილი აღარ იყოს}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">ტექსტის ჩანაცვლება</translation>
 <translation id="265390580714150011">ველის მნიშვნელობა</translation>
 <translation id="2662876636500006917">Chrome-ის Web Store</translation>
-<translation id="2678063897982469759">თავიდან ჩართვა</translation>
 <translation id="2719936478972253983">დაიბლოკა შემდეგი ქუქი-ჩანაწერები</translation>
 <translation id="2721037002783622288">&amp;გამოსახულების <ph name="SEARCH_ENGINE" /> ძებნა</translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">შეამოწმეთ გრამატიკა მართლწერით</translation>
 <translation id="2785873697295365461">ფაილის დესკრიპტორები</translation>
 <translation id="2825758591930162672">სუბიექტის საჯარო გასაღები</translation>
-<translation id="2850541429955027218">თემის დამატება</translation>
 <translation id="2881076733170862447">როცა დააწკაპუნებთ გაფართოებაზე</translation>
 <translation id="2889064240420137087">ბმულის გახსნა პროგრამით...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> პრინტერთან დაკავშირება შეუძლებელია. დარწმუნდით, რომ ის შეერთებულია და თავიდან სცადეთ.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">აირჩიეთ გაფართოების პაკეტის ძირითადი საქაღალდე. გაფართოების განახლებისთვის კი მისი პირადი გასაღების ფაილიც დაგჭირდებათ.</translation>
 <translation id="3275778913554317645">ფანჯრის სახით გახსნა</translation>
 <translation id="3280237271814976245">&amp;შენახვა როგორც...</translation>
-<translation id="3285322247471302225">&amp;ახალი ჩანართი</translation>
 <translation id="329838636886466101">აღდგენა</translation>
 <translation id="33022249435934718">GDI დამმუშავებლები</translation>
 <translation id="3303818374450886607">ასლები</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">უკან</translation>
 <translation id="3855441664322950881">გაფართოების შეკუმშვა</translation>
 <translation id="3858860766373142691">სახელი</translation>
+<translation id="3860292630623580294">(პირადი)</translation>
 <translation id="3861977424605124250">ჩვენება გაშვებისას</translation>
 <translation id="3867944738977021751">სერტიფიკატის ველები</translation>
-<translation id="3905761538810670789">აპის შეკეთება</translation>
-<translation id="3908501907586732282">გაფართოების ჩართვა</translation>
 <translation id="3909701002594999354">&amp;მართვის ყველა საშუალების ჩვენება</translation>
 <translation id="3909791450649380159">ამ&amp;ოჭრა</translation>
-<translation id="3927932062596804919">უარყოფა</translation>
 <translation id="3936390757709632190">აუდიოს ახალ ჩანართში &amp;გახსნა</translation>
 <translation id="3943582379552582368">&amp;უკან</translation>
 <translation id="3948116654032448504">&amp;გამოსახულების <ph name="SEARCH_ENGINE" /> ძებნა</translation>
@@ -207,7 +199,7 @@
 <translation id="4131410914670010031">შავი და თეთრი</translation>
 <translation id="4165986682804962316">საიტის მორგება</translation>
 <translation id="4170314459383239649">გასუფთავება გასვლისას</translation>
-<translation id="4200983522494130825">&amp;ახალი ჩანართი</translation>
+<translation id="4200983522494130825">ახალი &amp;ჩანართი</translation>
 <translation id="4225397296022057997">ყველა საიტზე</translation>
 <translation id="4242245038391716252">გადმოწერილია გაფართოებით: &lt;a href="<ph name="URL" />"&gt;<ph name="EXTENSION" />&lt;/a&gt;</translation>
 <translation id="4256316378292851214">&amp;ვიდეოს შენახვა, როგორც...</translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">აპების და გაფართოებების შეცვლა, მხოლოდ, მმართველით (<ph name="CUSTODIAN_NAME" />) შეგიძლიათ.</translation>
 <translation id="4613271546271159013">გაფართოებამ შეცვალა, რა გვერდს ხედავთ, როცა ახალ ჩანართს ხსნით.</translation>
 <translation id="4643612240819915418">ვიდეოს ახალ ჩანართში &amp;გახსნა</translation>
-<translation id="4644205769234414680">ინკოგნიტოში დაშვება</translation>
 <translation id="4654801841330730814">ყველა</translation>
 <translation id="4677772697204437347">GPU მეხსიერება</translation>
 <translation id="4681930562518940301">&amp;საწყისი გამოსახულების ახალ ჩანართში გახსნა</translation>
@@ -244,7 +235,7 @@
 <translation id="4840096453115567876">მაინც გსურთ ინკოგნიტო რეჟიმიდან გასვლა?</translation>
 <translation id="4885692421645694729">ამ გაფართოებას დამატებითი საიტის წვდომა არ აქვს</translation>
 <translation id="488785315393301722">დეტალების ჩვენება</translation>
-<translation id="4895799941222633551">&amp;მალსახმობის შექმნა...</translation>
+<translation id="4895799941222633551">მალსახმობი&amp;ს შექმნა...</translation>
 <translation id="4912643508233590958">უქმეს გაღვიძებები</translation>
 <translation id="49265687513387605">ეკრანის გადაცემა შეუძლებელია.  შეამოწმეთ, რომ თქვენი ეკრანის გაზიარების კითხვა დაადასტურეთ.</translation>
 <translation id="4927753642311223124">აქ სანახავი არაფერია. გაიარე, ძმაო.</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">გვერდები</translation>
 <translation id="49896407730300355">&amp;საათის ისრის საწინააღმდეგოდ შებრუნება</translation>
 <translation id="4989966318180235467">&amp;ფონური გვერდის ინსპექტირება</translation>
-<translation id="5027562294707732951">გაფართოების დამატება</translation>
 <translation id="5039804452771397117">დაშვება</translation>
 <translation id="5057110919553308744">როცა დააწკაპუნებთ გაფართოებაზე</translation>
 <translation id="5059526285558225588">აირჩიეთ, რა გაზიარდეს</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">არაფერი</translation>
 <translation id="5370819323174483825">თავიდან ჩატვირთვა</translation>
 <translation id="5398572795982417028">საზღვრებს მიღმა გვერდის მიმართვა. ზღვარია <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">&amp;მალსახმობის შექმნა...</translation>
 <translation id="5425042808445046667">გადმოწერის გაგრძელება</translation>
 <translation id="5427459444770871191">&amp;საათის ისრის მიმართულებით შებრუნება</translation>
 <translation id="5431318178759467895">ფერი</translation>
-<translation id="5485102783864353244">აპის დამატება</translation>
 <translation id="5486561344817861625">ბრაუზერის გადატვირთვის სიმულაცია</translation>
 <translation id="5509693895992845810">შეინახვა &amp;როგორც...</translation>
 <translation id="5542132724887566711">პროფილი</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">გახსნა <ph name="APP_NAME" />-ში</translation>
 <translation id="6686817083349815241">თქვენი პაროლის შენახვა</translation>
 <translation id="6691936601825168937">&amp;წინ</translation>
+<translation id="6777775718361680843">დაშვება კონფიდენციალურ რეჟიმში</translation>
 <translation id="6786747875388722282">გაფართოებები</translation>
 <translation id="6787839852456839824">კლავიატურის ბმულები</translation>
 <translation id="6812841287760418429">ცვლილებების დატოვება</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">ბმულის ახალ ფანჯარაში &amp;გახსნა</translation>
 <translation id="6892812721183419409">ბმულის გახსნა, როგორც <ph name="USER" /></translation>
 <translation id="6900284862687837908">ფონური აპი: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">პროგრამული გაფართოებები</translation>
 <translation id="6945221475159498467">არჩევა</translation>
 <translation id="6955446738988643816">მხტუნარის ინსპექტირება</translation>
-<translation id="6970856801391541997">მითითებული გვერდების დაბეჭდვა</translation>
 <translation id="6991665348624301627">აირჩიეთ სამიზნე</translation>
 <translation id="7005848115657603926">არასწორი გვერდების შუალედი. გამოიყენეთ <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">ქვედა ზღვარი</translation>
@@ -371,7 +358,7 @@
 <translation id="7070484045139057854">ამას საიტის მონაცემების წაკითხვა და შეცვლა შეუძლია</translation>
 <translation id="708060913198414444">აუდიოს ბმულის &amp;კოპირება</translation>
 <translation id="7121728544325372695">ჭკვიანი ტირეები</translation>
-<translation id="7144856456372460176"><ph name="APP" />-ის &amp;ინსტალაცია...</translation>
+<translation id="7144856456372460176"><ph name="APP" />-&amp;ის დაყენება...</translation>
 <translation id="7175353351958621980">ჩატვირთვის წყარო:</translation>
 <translation id="7186088072322679094">ხელსაწყოების პანელზე შენარჩუნება</translation>
 <translation id="7234025455364623479">შენახული პაროლების გამოყენება ნებისმიერ მოწყობილობაზე შეგიძლიათ. ისინი ინახება <ph name="VIVALDI_PASSWORD_MANAGER" />-ში ელფოსტისთვის <ph name="EMAIL" />.</translation>
@@ -428,6 +415,7 @@
         =1 {# სანიშნე}
         other {# სანიშნე}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />კ</translation>
+<translation id="8137559199583651773">გაფართოებების მართვა</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {გადმოწერა} other {გადმოწერა}}</translation>
 <translation id="8230134520748321204">შევინახო პაროლი საიტისთვის <ph name="ORIGIN" />?</translation>
@@ -481,7 +469,6 @@
 <translation id="9170848237812810038">&amp;დაბრუნება</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" დაემატა</translation>
 <translation id="9218430445555521422">ნაგულისხმებად დაყენება</translation>
-<translation id="93766956588638423">გაფართოების შეკეთება</translation>
 <translation id="961012016278832836">Microsoft Edge მოძველებული</translation>
 <translation id="961856697154696964">ბრაუზერის მონაცემების წაშლა</translation>
 <translation id="994289308992179865">&amp;მარყუჟი</translation>

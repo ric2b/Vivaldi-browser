@@ -21,9 +21,9 @@ namespace internal {
 
 template <typename MatrixType_, typename PermutationIndex_>
 struct traits<RandColPivHouseholderQR<MatrixType_, PermutationIndex_>> : traits<MatrixType_> {
-  typedef MatrixXpr XprKind;
-  typedef SolverStorage StorageKind;
-  typedef PermutationIndex_ PermutationIndex;
+  using XprKind = MatrixXpr;
+  using StorageKind = SolverStorage;
+  using PermutationIndex = PermutationIndex_;
   enum { Flags = 0 };
 };
 
@@ -31,7 +31,7 @@ struct traits<RandColPivHouseholderQR<MatrixType_, PermutationIndex_>> : traits<
 template <typename Derived, typename Engine>
 EIGEN_STRONG_INLINE std::enable_if_t<!NumTraits<typename Derived::Scalar>::IsComplex> fill_gaussian(
     MatrixBase<Derived>& mat, Engine& engine) {
-  typedef typename Derived::Scalar Scalar;
+  using Scalar = typename Derived::Scalar;
   std::normal_distribution<Scalar> dist(Scalar(0), Scalar(1));
   for (Index j = 0; j < mat.cols(); ++j)
     for (Index i = 0; i < mat.rows(); ++i) mat.coeffRef(i, j) = dist(engine);
@@ -42,8 +42,8 @@ EIGEN_STRONG_INLINE std::enable_if_t<!NumTraits<typename Derived::Scalar>::IsCom
 template <typename Derived, typename Engine>
 EIGEN_STRONG_INLINE std::enable_if_t<NumTraits<typename Derived::Scalar>::IsComplex> fill_gaussian(
     MatrixBase<Derived>& mat, Engine& engine) {
-  typedef typename Derived::Scalar Scalar;
-  typedef typename NumTraits<Scalar>::Real RealScalar;
+  using Scalar = typename Derived::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
   std::normal_distribution<RealScalar> dist(RealScalar(0), RealScalar(1));
   for (Index j = 0; j < mat.cols(); ++j)
     for (Index i = 0; i < mat.rows(); ++i) mat.coeffRef(i, j) = Scalar(dist(engine), dist(engine));
@@ -81,6 +81,9 @@ EIGEN_STRONG_INLINE void lawn176_norm_downdate(RealScalar& norm_updated, RealSca
  *
  * \tparam MatrixType_ the type of the matrix being decomposed.
  * \tparam PermutationIndex_ the type of the permutation indices.
+ *
+ * \warning This decomposition is significantly slower when \c MatrixType_
+ * uses \c RowMajor storage. Prefer \c ColMajor storage when performance matters.
  *
  * Computes \f$ \mathbf{A} \mathbf{P} = \mathbf{Q} \mathbf{R} \f$ using the
  * BQRRP framework introduced by Melnichenko, Murray, Killian, Demmel,
@@ -130,9 +133,9 @@ template <typename MatrixType_, typename PermutationIndex_>
 class RandColPivHouseholderQR : public SolverBase<RandColPivHouseholderQR<MatrixType_, PermutationIndex_>>,
                                 public RankRevealingBase<RandColPivHouseholderQR<MatrixType_, PermutationIndex_>> {
  public:
-  typedef MatrixType_ MatrixType;
-  typedef SolverBase<RandColPivHouseholderQR> Base;
-  typedef RankRevealingBase<RandColPivHouseholderQR> RankRevealingBase_;
+  using MatrixType = MatrixType_;
+  using Base = SolverBase<RandColPivHouseholderQR>;
+  using RankRevealingBase_ = RankRevealingBase<RandColPivHouseholderQR>;
   friend class SolverBase<RandColPivHouseholderQR>;
   friend class RankRevealingBase<RandColPivHouseholderQR>;
   using RankRevealingBase_::dimensionOfKernel;
@@ -144,21 +147,21 @@ class RandColPivHouseholderQR : public SolverBase<RandColPivHouseholderQR<Matrix
   using RankRevealingBase_::rank;
   using RankRevealingBase_::setThreshold;
   using RankRevealingBase_::threshold;
-  typedef PermutationIndex_ PermutationIndex;
+  using PermutationIndex = PermutationIndex_;
   EIGEN_GENERIC_PUBLIC_INTERFACE(RandColPivHouseholderQR)
 
   enum {
     MaxRowsAtCompileTime = MatrixType::MaxRowsAtCompileTime,
     MaxColsAtCompileTime = MatrixType::MaxColsAtCompileTime
   };
-  typedef typename internal::plain_diag_type<MatrixType>::type HCoeffsType;
-  typedef PermutationMatrix<ColsAtCompileTime, MaxColsAtCompileTime, PermutationIndex> PermutationType;
-  typedef typename internal::plain_row_type<MatrixType, PermutationIndex>::type IntRowVectorType;
-  typedef typename internal::plain_row_type<MatrixType>::type RowVectorType;
-  typedef typename internal::plain_row_type<MatrixType, RealScalar>::type RealRowVectorType;
-  typedef HouseholderSequence<MatrixType, internal::remove_all_t<typename HCoeffsType::ConjugateReturnType>>
-      HouseholderSequenceType;
-  typedef typename MatrixType::PlainObject PlainObject;
+  using HCoeffsType = typename internal::plain_diag_type<MatrixType>::type;
+  using PermutationType = PermutationMatrix<ColsAtCompileTime, MaxColsAtCompileTime, PermutationIndex>;
+  using IntRowVectorType = typename internal::plain_row_type<MatrixType, PermutationIndex>::type;
+  using RowVectorType = typename internal::plain_row_type<MatrixType>::type;
+  using RealRowVectorType = typename internal::plain_row_type<MatrixType, RealScalar>::type;
+  using HouseholderSequenceType =
+      HouseholderSequence<MatrixType, internal::remove_all_t<typename HCoeffsType::ConjugateReturnType>>;
+  using PlainObject = typename MatrixType::PlainObject;
 
  private:
   // Default `m_blockSize == 0` means: let computeInPlace pick a size
@@ -559,14 +562,17 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
     return;
   }
 
-  typedef Matrix<Scalar, Dynamic, Dynamic, ColMajor> WorkMatrix;
-  typedef Matrix<Scalar, Dynamic, 1> WorkVector;
+  using WorkMatrix = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
+  using WorkVector = Matrix<Scalar, Dynamic, 1>;
   // Dynamic-sized Ref types so that a fixed-size MatrixType (e.g.
   // Matrix<float, 8, 10>) and its run-time-sized blocks can both be
   // wrapped without tripping Ref's compile-time-size check.
-  typedef Ref<WorkMatrix, 0, OuterStride<>> WorkMatrixRef;
-  typedef Ref<WorkVector> HCoeffsRef;
-  typedef Transpositions<Dynamic, Dynamic, PermutationIndex> IpivType;
+  using WorkMatrixRef = Ref<WorkMatrix, 0, OuterStride<>>;
+  // Panels of m_qr carry MatrixType's storage order, which need not be the workspaces'.
+  using QrMatrix = Matrix<Scalar, Dynamic, Dynamic, MatrixType::IsRowMajor ? RowMajor : ColMajor>;
+  using QrPanelRef = Ref<QrMatrix, 0, OuterStride<>>;
+  using HCoeffsRef = Ref<WorkVector>;
+  using IpivType = Transpositions<Dynamic, Dynamic, PermutationIndex>;
 
   // Hoisted workspaces — allocated once per compute() call. Worst-case
   // sizes are computed from the first iteration (n_remain = cols,
@@ -575,7 +581,6 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
   WorkMatrix Y(b, cols);
   WorkMatrix YT(cols, b);
   WorkMatrix sketch_R(b, b);
-  WorkMatrix tmp(b, cols - b);
   IpivType ipiv(b);
   WorkVector y_hcoeffs(b);
   WorkVector y_temp(cols);
@@ -608,7 +613,7 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
     // columns of m_qr.middleCols(k, n_remain)) to bring to the front.
     auto Y_curr = Y.middleCols(k, n_remain);
     auto Y_T = YT.topRows(n_remain);
-    Y_T.noalias() = Y_curr.transpose();
+    Y_T = Y_curr.transpose();
 
     typename IpivType::StorageIndex nb_lu_transp = 0;
     internal::partial_lu_inplace(Y_T, ipiv, nb_lu_transp);
@@ -644,14 +649,17 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
     // panel QR overwrites the corresponding columns of m_qr (via the
     // trailing update); we need it for step 24.
     sketch_R = Y.block(0, k, b, b);
+    // The step-24 update below consumes R_sk_11 as a plain matrix, so clear
+    // the Householder vectors the sketch QR left below its diagonal.
+    sketch_R.template triangularView<StrictlyLower>().setZero();
 
     // === Step 12: tall unpivoted Householder QR on the panel.
     auto panel = m_qr.block(k, k, sub_rows, b);
     auto hCoeffsSegment = m_hCoeffs.segment(k, b);
     {
-      WorkMatrixRef panel_ref(panel);
+      QrPanelRef panel_ref(panel);
       HCoeffsRef hc_ref(hCoeffsSegment);
-      internal::householder_qr_inplace_blocked<WorkMatrixRef, HCoeffsRef>::run(
+      internal::householder_qr_inplace_blocked<QrPanelRef, HCoeffsRef>::run(
           panel_ref, hc_ref, /*maxBlockSize=*/(std::min)(b, Index(48)), m_temp.data());
     }
 
@@ -706,12 +714,13 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
     // the sketch above placed it there). R_sk_11 we saved into sketch_R.
     // R_11 and R_12 are the corresponding blocks of m_qr after the
     // panel QR + trailing update.
+    // Associating as (R_sk_11 * R_11^{-1}) * R_12 keeps the triangular solve at
+    // b x b and leaves a single GEMM reading R_12 straight out of m_qr: no
+    // b x trail_cols workspace, and no wide triangular solve/product (both of
+    // which run well below GEMM throughput).
     {
-      auto tmp_block = tmp.leftCols(trail_cols);
-      tmp_block = m_qr.block(k, k + b, b, trail_cols);
-      m_qr.block(k, k, b, b).template triangularView<Upper>().solveInPlace(tmp_block);
-
-      Y.middleCols(k + b, trail_cols).noalias() -= sketch_R.template triangularView<Upper>() * tmp_block;
+      m_qr.block(k, k, b, b).template triangularView<Upper>().template solveInPlace<OnTheRight>(sketch_R);
+      Y.middleCols(k + b, trail_cols).noalias() -= sketch_R * m_qr.block(k, k + b, b, trail_cols);
     }
 
     k += b;
@@ -791,8 +800,8 @@ struct Assignment<DstXprType, Inverse<RandColPivHouseholderQR<MatrixType, Permut
                   internal::assign_op<typename DstXprType::Scalar,
                                       typename RandColPivHouseholderQR<MatrixType, PermutationIndex>::Scalar>,
                   Dense2Dense> {
-  typedef RandColPivHouseholderQR<MatrixType, PermutationIndex> QrType;
-  typedef Inverse<QrType> SrcXprType;
+  using QrType = RandColPivHouseholderQR<MatrixType, PermutationIndex>;
+  using SrcXprType = Inverse<QrType>;
   static void run(DstXprType& dst, const SrcXprType& src,
                   const internal::assign_op<typename DstXprType::Scalar, typename QrType::Scalar>&) {
     dst = src.nestedExpression().solve(MatrixType::Identity(src.rows(), src.cols()));

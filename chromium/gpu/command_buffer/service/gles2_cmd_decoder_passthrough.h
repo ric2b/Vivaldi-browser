@@ -35,7 +35,6 @@
 #include "ui/gl/gl_context.h"
 #include "ui/gl/gl_fence.h"
 #include "ui/gl/gl_surface.h"
-#include "ui/gl/gpu_switching_observer.h"
 
 namespace gl {
 class GLFence;
@@ -137,9 +136,7 @@ struct PassthroughResources {
 // so we can stack-allocate load/store ops.
 static constexpr GLsizei kPassthroughMaxPLSPlanes = 8;
 
-class GPU_GLES2_EXPORT GLES2DecoderPassthroughImpl
-    : public GLES2Decoder,
-      public ui::GpuSwitchingObserver {
+class GPU_GLES2_EXPORT GLES2DecoderPassthroughImpl : public GLES2Decoder {
  public:
   GLES2DecoderPassthroughImpl(DecoderClient* client,
                               CommandBufferServiceBase* command_buffer_service,
@@ -330,9 +327,6 @@ class GPU_GLES2_EXPORT GLES2DecoderPassthroughImpl
   // directly, and needing to know if they failed due to loss.
   bool CheckResetStatus() override;
 
-  // Implement GpuSwitchingObserver.
-  void OnGpuSwitched() override;
-
   Logger* GetLogger() override;
 
   void BeginDecoding() override;
@@ -508,7 +502,8 @@ class GPU_GLES2_EXPORT GLES2DecoderPassthroughImpl
   };
 
   // A table of CommandInfo for all the commands.
-  static const CommandInfo command_info[kNumCommands - kFirstGLES2Command];
+  static const std::array<CommandInfo, kNumCommands - kFirstGLES2Command>
+      command_info;
 
   // The GLApi to make the gl calls on.
   raw_ptr<gl::GLApi> api_ = nullptr;
@@ -760,7 +755,6 @@ class GPU_GLES2_EXPORT GLES2DecoderPassthroughImpl
   std::unique_ptr<LazySharedContextState> lazy_context_;
   // Tracing
   std::unique_ptr<GPUTracer> gpu_tracer_;
-  raw_ptr<const unsigned char> gpu_decoder_category_ = nullptr;
   int gpu_trace_level_;
   bool gpu_trace_commands_;
   bool gpu_debug_commands_;

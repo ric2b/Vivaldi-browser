@@ -23,6 +23,7 @@ source_set("impl") {
   deps = [
     ":renderer_context_menu",
     "//chrome/app:command_ids",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/side_panel",
     "//chrome/common:non_code_constants",
     "//components/lens:buildflags",
@@ -42,4 +43,25 @@ source_set("impl") {
   # Reach it via browser_public_dependencies; the reverse edge is the
   # allow_circular_includes_from entry on //chrome/browser/ui:ui.
   public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+}
+
+source_set("browser_tests") {
+  testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+
+  sources = [ "render_view_context_menu_views_browsertest.cc" ]
+
+  deps = [
+    ":renderer_context_menu",
+    "//base",
+    "//chrome/app:command_ids",
+    "//chrome/browser/renderer_context_menu",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/test:test_support",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//testing/gtest",
+    "//third_party/blink/public/common:headers",
+    "//url",
+  ]
 }

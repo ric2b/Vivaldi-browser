@@ -34,7 +34,6 @@ import org.mockito.ArgumentMatcher;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -60,7 +59,6 @@ import java.util.Map;
 /** Tests for {@link TabGroupUtils}. */
 @SuppressWarnings("ResultOfMethodCallIgnored")
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class TabGroupUtilsUnitTest {
     private static final String TAB1_TITLE = "Tab1";
     private static final String TAB2_TITLE = "Tab2";
@@ -124,6 +122,20 @@ public class TabGroupUtilsUnitTest {
 
         assertThat(TabGroupUtils.getSelectedTabInGroupForTab(mTabModel, mTab1), equalTo(mTab1));
         assertThat(TabGroupUtils.getSelectedTabInGroupForTab(mTabModel, mTab2), equalTo(mTab1));
+    }
+
+    @Test
+    public void testGetFirstTabIdInGroup() {
+        createTabGroup(List.of(mTab1, mTab2), TAB_GROUP_ID1);
+        when(mTabModel.getTabsInGroup(TAB_GROUP_ID2)).thenReturn(List.of());
+
+        assertThat(TabGroupUtils.getFirstTabIdInGroup(mTabModel, TAB_GROUP_ID1), equalTo(TAB1_ID));
+        assertThat(
+                TabGroupUtils.getFirstTabIdInGroup(mTabModel, TAB_GROUP_ID2),
+                equalTo(Tab.INVALID_TAB_ID));
+        assertThat(
+                TabGroupUtils.getFirstTabIdInGroup(mTabModel, /* tabGroupId= */ null),
+                equalTo(Tab.INVALID_TAB_ID));
     }
 
     @Test
@@ -306,5 +318,30 @@ public class TabGroupUtilsUnitTest {
         assertTrue(
                 TabGroupUtils.hasTabGroups(mTabModel, List.of(mTabModelSelector, otherSelector)));
         assertFalse(TabGroupUtils.hasTabGroups(mTabModel, (Collection<TabModelSelector>) null));
+    }
+
+    @Test
+    public void testRegroupTabs_alreadyGrouped_skipsCreateTabGroupForTabGroupSync() {
+        List<Tab> tabs = new ArrayList<>(Arrays.asList(mTab1, mTab2, mTab3));
+        TabGroupMetadata tabGroupMetadata =
+                new TabGroupMetadata(
+                        /* selectedTabId= */ TAB1_ID,
+                        /* sourceWindowId= */ 1,
+                        TAB_GROUP_ID1,
+                        TAB_IDS_TO_URLS,
+                        /* tabGroupColor= */ 0,
+                        TAB_GROUP_TITLE,
+                        /* mhtmlTabTitle= */ null,
+                        /* tabGroupCollapsed= */ false,
+                        /* isGroupShared= */ false,
+                        /* isIncognito= */ false);
+        when(mTab1.getTabGroupId()).thenReturn(TAB_GROUP_ID1);
+        when(mTab2.getTabGroupId()).thenReturn(TAB_GROUP_ID1);
+        when(mTab3.getTabGroupId()).thenReturn(TAB_GROUP_ID1);
+        TabGroupUtils.regroupTabs(mTabModel, tabs, tabGroupMetadata, false);
+
+        verify(mTabModel, never()).createTabGroupForTabGroupSync(any(), any());
+        verify(mTabModel).setTabGroupColor(eq(TAB_GROUP_ID1), eq(0));
+        verify(mTabModel).setTabGroupTitle(eq(TAB_GROUP_ID1), eq(TAB_GROUP_TITLE));
     }
 }

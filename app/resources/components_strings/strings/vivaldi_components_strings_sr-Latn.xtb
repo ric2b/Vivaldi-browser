@@ -110,7 +110,7 @@ pokušajte da ga uklonite sa liste i ponovo ga dodate.</translation>
 <translation id="483241715238664915">Uključi upozorenja</translation>
 <translation id="4943872375798546930">Nema rezultata</translation>
 <translation id="5017554619425969104">Tekst koji ste kopirali</translation>
-<translation id="5023310440958281426">Proverite smernice administratora</translation>
+<translation id="5023310440958281426">Proverite politike svog administratora</translation>
 <translation id="5070335125961472645"><ph name="BEGIN_LINK" />da proverite adresu proksija<ph name="END_LINK" /></translation>
 <translation id="5115563688576182185">(64 bita)</translation>
 <translation id="5154702632169343078">Tema</translation>
@@ -141,7 +141,7 @@ ili druge mrežne uređaje koje možda koristite.</translation>
 <translation id="6165508094623778733">Saznajte više</translation>
 <translation id="6177128806592000436">Veza sa ovim sajtom nije bezbedna</translation>
 <translation id="6203231073485539293">Proverite internet vezu</translation>
-<translation id="6225522625585012689">Posetite &lt;strong&gt;vivaldi://policy&lt;/strong&gt; da biste videli listu blokiranih URL adresa i druge smernice koje je odredio administrator sistema.</translation>
+<translation id="6225522625585012689">Posetite &lt;strong&gt;vivaldi://policy&lt;/strong&gt; da biste videli listu blokiranih URL adresa i druge politike koje sprovodi administrator sistema.</translation>
 <translation id="6264485186158353794">Nazad na bezbedno</translation>
 <translation id="6305205051461490394"><ph name="URL" /> je nedostupan.</translation>
 <translation id="6321917430147971392">Proverite DNS podešavanja</translation>
@@ -166,6 +166,7 @@ ili druge mrežne uređaje koje možda koristite.</translation>
 <translation id="7210863904660874423">Host <ph name="HOST_NAME" /> ne poštuje bezbednosne standarde.</translation>
 <translation id="7219179957768738017">Veza koristi <ph name="SSL_VERSION" />.</translation>
 <translation id="7221855153210829124">prikazuje obaveštenja</translation>
+<translation id="722454870747268814">Nova privatna kartica</translation>
 <translation id="7353601530677266744">Komandna linija</translation>
 <translation id="7419106976560586862">Putanja profila</translation>
 <translation id="7518003948725431193">Nijedna veb stranica nije pronađena za veb adresu: <ph name="URL" /></translation>

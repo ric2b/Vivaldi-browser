@@ -6,6 +6,7 @@ import type * as Mocha from 'mocha';
 import * as puppeteer from 'puppeteer-core';
 
 import {querySelectorShadowTextAll, querySelectorShadowTextOne} from '../../conductor/custom-query-handlers.js';
+import type {TestStateProvider} from '../../conductor/mocha-interface-helpers.js';
 import {ScreenshotError} from '../../conductor/screenshot-error.js';
 import {TestConfig} from '../../conductor/test_config.js';
 import {startServer} from '../../conductor/test_server.js';
@@ -14,11 +15,9 @@ import {
   type BrowserWrapper,
   DEFAULT_BROWSER_SETTINGS,
   Launcher,
-} from '../shared/browser-helper.js';
-import {DEFAULT_DEVTOOLS_SETTINGS, setupDevToolsPage} from '../shared/frontend-helper.js';
-import {setupInspectedPage} from '../shared/target-helper.js';
-
-import type {TestStateProvider} from './mocha-interface-helpers.js';
+} from '../shared/BrowserWrapper.js';
+import {DEFAULT_DEVTOOLS_SETTINGS, type DevToolsPage, setupDevToolsPage} from '../shared/DevToolsPage.js';
+import {type InspectedPage, setupInspectedPage} from '../shared/InspectedPage.js';
 
 const DEFAULT_SETTINGS = {
   ...DEFAULT_BROWSER_SETTINGS,
@@ -37,23 +36,24 @@ export interface ScreenshotState {
 
 async function takeScreenshots(state: ScreenshotState): Promise<{inspectedPage?: string, devToolsPage?: string}> {
   try {
-    const {devToolsPage, inspectedPage} = state;
-    const inspectedPageScreenshot = await inspectedPage?.screenshot();
-    const devToolsPageScreenshot = devToolsPage ? await devToolsPage.screenshot() : undefined;
-    return {inspectedPage: inspectedPageScreenshot, devToolsPage: devToolsPageScreenshot};
+    // Keep the DevTools page screenshot first to minimize the
+    // time between it and the error.
+    const devToolsPage = await state.devToolsPage?.screenshot();
+    const inspectedPage = await state.inspectedPage?.screenshot();
+    return {inspectedPage, devToolsPage};
   } catch (err) {
     console.error('Error taking a screenshot', err);
     return {};
   }
 }
 
-export async function screenshotError(state: ScreenshotState, error: Error) {
+export async function screenshotError(state: ScreenshotState, error: Error): Promise<Error> {
   if (state.browser && !state.browser.connected) {
     console.error('Browser was disconnected, skipping screenshots');
     return error;
   }
 
-  console.error('Taking screenshots for the error:', error);
+  console.error('Taking screenshots for the error:\n', error);
   if (!TestConfig.debug) {
     try {
       const screenshotTimeout = 5_000;
@@ -73,14 +73,14 @@ export async function screenshotError(state: ScreenshotState, error: Error) {
       return ScreenshotError.fromBase64Images(error, inspectedPage, devToolsPage, state.devToolsPage?.screenshotLog);
     } catch (e) {
       console.error('Unexpected error saving screenshots', e);
-      return e;
+      return e instanceof Error ? e : new Error(String(e));
     }
   }
   return error;
 }
 
 export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSettings> {
-  static instance = new StateProvider();
+  static instance: StateProvider = new StateProvider();
   static serverPort: number;
 
   /**
@@ -100,9 +100,9 @@ export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSetti
    * This allows us to have a single browser between test
    * that require the same settings.
    */
-  #settingToBrowser = new Map<string, BrowserWrapper>();
+  protected settingToBrowser: Map<string, BrowserWrapper> = new Map<string, BrowserWrapper>();
 
-  private constructor() {
+  protected constructor() {
   }
 
   registerSuiteSettings(suite: Mocha.Suite, suiteSettings: E2E.SuiteSettings): void {
@@ -123,16 +123,17 @@ export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSetti
       enabledFeatures: (settings.enabledFeatures ?? []).toSorted(),
       disabledFeatures: (settings.disabledFeatures ?? []).toSorted(),
       extensions: (settings.extensions ?? []).toSorted(),
+      useCFT: settings.useCFT,
     };
     const browserKey = JSON.stringify(browserSettings);
-    browser = this.#settingToBrowser.get(browserKey);
+    browser = this.settingToBrowser.get(browserKey);
     if (browser && !browser.connected) {
       browser?.browser.process()?.kill();
     }
 
     if (!browser?.connected) {
-      browser = await Launcher.browserSetup(browserSettings, StateProvider.serverPort);
-      this.#settingToBrowser.set(browserKey, browser);
+      browser = await this.launchBrowser(browserSettings);
+      this.settingToBrowser.set(browserKey, browser);
     }
     this.#suiteToBrowser.set(suite, browser);
     // Suite needs to be aware of the browser instance to be able to create the
@@ -140,8 +141,10 @@ export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSetti
     suite.browser = browser;
   }
 
-  async resolveBrowser(suite: Mocha.Suite): Promise<void> {
-    return await this.prepareSuite(suite);
+  async resolveBrowser(suite?: Mocha.Suite): Promise<void> {
+    if (suite) {
+      await this.prepareSuite(suite);
+    }
   }
 
   async createState(suite: Mocha.Suite): Promise<E2EState> {
@@ -151,12 +154,9 @@ export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSetti
       throw new Error('Browser disconnected unexpectedly');
     }
 
-    const browsingContext = await browser.createBrowserContext();
-    const inspectedPage = await setupInspectedPage(browsingContext, StateProvider.serverPort);
-    const devToolsPage = await setupDevToolsPage(
-        inspectedPage,
-        settings,
-    );
+    const browsingContext = await this.browsingContext(browser);
+    const inspectedPage = await this.setupInspectedPage(browsingContext, StateProvider.serverPort);
+    const devToolsPage = await this.devToolsPage(inspectedPage, settings);
     const state: E2EState = {
       devToolsPage,
       inspectedPage,
@@ -169,7 +169,23 @@ export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSetti
     return state;
   }
 
-  async getState(suite: Mocha.Suite) {
+  async launchBrowser(settings: BrowserSettings): Promise<BrowserWrapper> {
+    return await Launcher.browserSetup(settings, StateProvider.serverPort);
+  }
+
+  async browsingContext(browser: BrowserWrapper): Promise<puppeteer.BrowserContext> {
+    return await browser.createBrowserContext();
+  }
+
+  async devToolsPage(inspectedPage: InspectedPage, settings: E2E.HarnessSettings): Promise<DevToolsPage> {
+    return await setupDevToolsPage(inspectedPage, settings);
+  }
+
+  async setupInspectedPage(context: puppeteer.BrowserContext, serverPort: number): Promise<InspectedPage> {
+    return await setupInspectedPage(context, serverPort);
+  }
+
+  async getState(suite: Mocha.Suite): Promise<E2EState> {
     return await this.createState(suite);
   }
 
@@ -201,9 +217,9 @@ export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSetti
   }
 
   static async #globalSetup() {
-    const serverPort = Number(await startServer(TestConfig.serverType, []));
+    const serverPort = Number(await startServer([]));
     // eslint-disable-next-line no-console
-    console.log(`Started ${TestConfig.serverType} server on port ${serverPort}`);
+    console.log(`Started server on port ${serverPort}`);
     puppeteer.Puppeteer.registerCustomQueryHandler('pierceShadowText', {
       queryOne: querySelectorShadowTextOne as ((node: Node, selector: string) => Node | null),
       queryAll: querySelectorShadowTextAll as unknown as ((node: Node, selector: string) => Node[]),
@@ -211,9 +227,9 @@ export class StateProvider implements TestStateProvider<E2EState, E2E.SuiteSetti
     return serverPort;
   }
 
-  async closeBrowsers() {
-    this.#settingToBrowser.values().next().value?.copyCrashDumps();
-    await Promise.allSettled([...this.#settingToBrowser.values()].map(async browser => {
+  async closeBrowsers(): Promise<void> {
+    this.settingToBrowser.values().next().value?.copyCrashDumps();
+    await Promise.allSettled([...this.settingToBrowser.values()].map(async browser => {
       await browser.browser.close();
     }));
   }
@@ -233,5 +249,6 @@ export function mergeSettings(s1: E2E.SuiteSettings, s2: E2E.HarnessSettings): E
     devToolsSettings: {...(s2.devToolsSettings ?? {}), ...(s1.devToolsSettings ?? {})},
     dockingMode: s1.dockingMode ?? s2.dockingMode,
     panel: s1.panel ?? s2.panel,
+    useCFT: s1.useCFT ?? s2.useCFT,
   };
 }

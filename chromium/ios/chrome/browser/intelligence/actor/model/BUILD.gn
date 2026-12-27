@@ -8,28 +8,37 @@ source_set("model") {
     "actor_browser_agent.mm",
     "actor_engine.h",
     "actor_engine.mm",
+    "actor_origin_gating_checker_delegate_ios.h",
+    "actor_origin_gating_checker_delegate_ios.mm",
     "actor_service.h",
     "actor_service.mm",
     "actor_service_factory.h",
     "actor_service_factory.mm",
     "actor_task.h",
     "actor_task.mm",
-    "snackbar_actor_task_updates_observer.h",
-    "snackbar_actor_task_updates_observer.mm",
+    "actor_web_state_policy_decider.h",
+    "actor_web_state_policy_decider.mm",
   ]
   public_deps = [ "//components/sessions:session_id" ]
   deps = [
+    ":intervention_handler",
     ":tab_helper",
     "//base",
+    "//components/actor/core",
     "//components/actor/core:journal",
     "//components/keyed_service/core",
     "//components/optimization_guide/proto:optimization_guide_proto",
-    "//components/password_manager/core/browser/actor_login:actor_login_service_impl",
+    "//components/origin_gating/core",
+
+    # TODO(crbug.com/496196467): Invert dependencies on //ios/chrome/app/.
+    "//ios/chrome/app/application_delegate:app_state",
+    "//ios/chrome/app/background_task",
+    "//ios/chrome/app/profile",
+    "//ios/chrome/browser/intelligence/actor/public:actor_control_state",
     "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_factory",
     "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_interface",
-    "//ios/chrome/browser/intelligence/actor/tools/model:page_stability",
     "//ios/chrome/browser/intelligence/actor/tools/model:tool_controller",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:actor_browser_utils",
@@ -37,20 +46,19 @@ source_set("model") {
     "//ios/chrome/browser/intelligence/actor/tools/utils:logging_util",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/intelligence/proto_wrappers",
+    "//ios/chrome/browser/origin_gating/model",
+    "//ios/chrome/browser/shared/coordinator/scene:scene_state_header",
     "//ios/chrome/browser/shared/model/browser",
+    "//ios/chrome/browser/shared/model/browser:utils",
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/model/web_state_list:utils",
-    "//ios/web/public",
-    "//third_party/perfetto:libperfetto",
-
-    # TODO(crbug.com/512521102): Remove these deps once the snackbar prototype
-    # is removed.
-    "//ios/chrome/browser/intelligence/bwg/ui",
-    "//ios/chrome/browser/shared/model/browser:utils",
     "//ios/chrome/browser/shared/public/commands",
-    "//ios/chrome/browser/shared/public/snackbar",
+    "//ios/chrome/browser/tab_insertion/model",
+    "//ios/web/public",
+    "//ios/web/public/js_messaging",
+    "//url",
   ]
 }
 
@@ -59,10 +67,25 @@ source_set("tab_helper") {
     "actor_tab_helper.h",
     "actor_tab_helper.mm",
     "actor_tab_helper_observer.h",
+    "actor_tab_helper_observer.mm",
   ]
+  public_deps =
+      [ "//ios/chrome/browser/intelligence/actor/public:actor_control_state" ]
   deps = [
     "//base",
     "//ios/web/public",
+  ]
+}
+
+source_set("intervention_handler") {
+  sources = [
+    "actor_task_intervention_handler.h",
+    "actor_task_intervention_handler.mm",
+  ]
+  deps = [
+    "//base",
+    "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
+    "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_interface",
   ]
 }
 
@@ -71,39 +94,55 @@ source_set("unit_tests") {
   sources = [
     "actor_browser_agent_unittest.mm",
     "actor_engine_unittest.mm",
+    "actor_origin_gating_checker_delegate_ios_unittest.mm",
     "actor_service_unittest.mm",
     "actor_tab_helper_unittest.mm",
     "actor_task_unittest.mm",
-    "snackbar_actor_task_updates_observer_unittest.mm",
+    "actor_web_state_policy_decider_unittest.mm",
   ]
   deps = [
     ":model",
     ":tab_helper",
     "//base/test:test_support",
+    "//components/actor/core",
     "//components/actor/core:journal",
+    "//components/actor/public/mojom:mojo_bindings",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/origin_gating/core",
+
+    # TODO(crbug.com/496196467): Invert dependencies on //ios/chrome/app/.
+    "//ios/chrome/app/application_delegate:app_state",
+    "//ios/chrome/app/background_task",
+    "//ios/chrome/app/background_task:features",
+    "//ios/chrome/app/profile",
+    "//ios/chrome/browser/intelligence/actor/public:actor_control_state",
     "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_factory",
     "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_interface",
+    "//ios/chrome/browser/intelligence/actor/tools/model:navigate_tool",
     "//ios/chrome/browser/intelligence/actor/tools/model:tool_controller",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/util:test_support",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/intelligence/proto_wrappers",
     "//ios/chrome/browser/intelligence/proto_wrappers:page_context_extractor_feature",
+    "//ios/chrome/browser/origin_gating/model",
+    "//ios/chrome/browser/shared/coordinator/scene:scene_state_header",
     "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/browser/test:test_support",
     "//ios/chrome/browser/shared/model/profile/test",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/model/web_state_list/test:test_support",
     "//ios/chrome/browser/shared/public/commands",
-    "//ios/chrome/browser/shared/public/snackbar",
     "//ios/chrome/browser/snapshots/model",
     "//ios/chrome/browser/snapshots/model:snapshot_source",
     "//ios/chrome/browser/snapshots/model:test_utils",
+    "//ios/chrome/browser/tab_insertion/model",
+    "//ios/chrome/browser/url_loading/model",
     "//ios/chrome/test:test_support",
     "//ios/web/find_in_page",
+    "//ios/web/public/js_messaging",
     "//ios/web/public/test",
     "//ios/web/public/test:util",
     "//ios/web/public/test/fakes",

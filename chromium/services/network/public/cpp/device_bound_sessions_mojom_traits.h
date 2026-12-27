@@ -137,6 +137,8 @@ struct EnumTraits<network::mojom::DeviceBoundSessionDeletionReason,
             kRefreshFatalError;
       case kDevTools:
         return network::mojom::DeviceBoundSessionDeletionReason::kDevTools;
+      case kReplaced:
+        return network::mojom::DeviceBoundSessionDeletionReason::kReplaced;
     }
   }
 
@@ -165,6 +167,8 @@ struct EnumTraits<network::mojom::DeviceBoundSessionDeletionReason,
         return kRefreshFatalError;
       case network::mojom::DeviceBoundSessionDeletionReason::kDevTools:
         return kDevTools;
+      case network::mojom::DeviceBoundSessionDeletionReason::kReplaced:
+        return kReplaced;
     }
     NOTREACHED();
   }
@@ -409,6 +413,12 @@ struct EnumTraits<network::mojom::DeviceBoundSessionError,
       case kPreProvisionedKeyNotFound:
         return network::mojom::DeviceBoundSessionError::
             kPreProvisionedKeyNotFound;
+      case kAttestationCertificationError:
+        return network::mojom::DeviceBoundSessionError::
+            kAttestationCertificationError;
+      case kAttestationSigningError:
+        return network::mojom::DeviceBoundSessionError::
+            kAttestationSigningError;
     }
   }
 
@@ -601,6 +611,11 @@ struct EnumTraits<network::mojom::DeviceBoundSessionError,
         return kPreProvisionedKeyAccessNotGranted;
       case network::mojom::DeviceBoundSessionError::kPreProvisionedKeyNotFound:
         return kPreProvisionedKeyNotFound;
+      case network::mojom::DeviceBoundSessionError::
+          kAttestationCertificationError:
+        return kAttestationCertificationError;
+      case network::mojom::DeviceBoundSessionError::kAttestationSigningError:
+        return kAttestationSigningError;
     }
     NOTREACHED();
   }

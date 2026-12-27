@@ -4,6 +4,7 @@
 
 #include "components/critical_actions/core/browser/critical_action_service.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -26,17 +27,39 @@ std::string_view ActionSourceToString(ActionSource source) {
   switch (source) {
     case ActionSource::kPasswordManager:
       return "PasswordManager";
+    case ActionSource::kActor:
+      return "Actor";
+    case ActionSource::kAutofill:
+      return "Autofill";
     case ActionSource::kUnknown:
       return "Unknown";
   }
   NOTREACHED();
 }
 
-void LogVisitIdResolutionOutcome(const CriticalActionEntry& entry,
+void LogVisitIdResolutionOutcome(ActionSource source,
                                  VisitIdResolutionOutcome outcome) {
-  std::string_view source = ActionSourceToString(entry.action_source);
   base::UmaHistogramEnumeration(
-      base::StrCat({"CriticalActions.VisitIdResolutionOutcome.", source}),
+      base::StrCat({"CriticalActions.VisitIdResolutionOutcome.",
+                    ActionSourceToString(source)}),
+      outcome);
+}
+
+void LogConversationIdResolutionOutcome(
+    ActionSource source,
+    ConversationIdResolutionOutcome outcome) {
+  base::UmaHistogramEnumeration(
+      base::StrCat({"CriticalActions.ConversationIdResolutionOutcome.",
+                    ActionSourceToString(source)}),
+      outcome);
+}
+
+void LogConversationIdDeferredResolutionOutcome(
+    ActionSource source,
+    ConversationIdDeferredResolutionOutcome outcome) {
+  base::UmaHistogramEnumeration(
+      base::StrCat({"CriticalActions.ConversationIdDeferredResolutionOutcome.",
+                    ActionSourceToString(source)}),
       outcome);
 }
 
@@ -47,7 +70,11 @@ CriticalActionService::CriticalActionService(
     scoped_refptr<base::SequencedTaskRunner> backend_task_runner,
     history::HistoryService* history_service)
     : backend_(backend_task_runner, db_path),
-      navigation_cache_(features::kMaxNavigationCacheCapacity.Get()) {
+      navigation_cache_(features::kMaxNavigationCacheCapacity.Get()),
+      task_to_conversation_cache_(
+          features::kMaxTaskToConversationCacheCapacity.Get()),
+      task_to_critical_action_ids_cache_(
+          features::kMaxTaskToCriticalActionIdsCacheCapacity.Get()) {
   backend_.AsyncCall(&CriticalActionBackend::Init);
   if (history_service) {
     history_service_observation_.Observe(history_service);
@@ -66,6 +93,16 @@ void CriticalActionService::Shutdown() {
                        VisitIdResolutionOutcome::kEvictedServiceShutdown);
   }
   navigation_cache_.Clear();
+  task_to_conversation_cache_.Clear();
+
+  for (const auto& [_, actions] : task_to_critical_action_ids_cache_) {
+    for (const auto& pending_action : actions) {
+      LogConversationIdDeferredResolutionOutcome(
+          pending_action.action_source,
+          ConversationIdDeferredResolutionOutcome::kEvictedServiceShutdown);
+    }
+  }
+  task_to_critical_action_ids_cache_.Clear();
   backend_.Reset();
 }
 
@@ -106,7 +143,8 @@ void CriticalActionService::OnURLVisitedWithNavigationId(
   for (auto& entry : state.pending_actions) {
     entry.visit_id = visit_id;
     AddCriticalAction(entry);
-    LogVisitIdResolutionOutcome(entry, VisitIdResolutionOutcome::kSuccess);
+    LogVisitIdResolutionOutcome(entry.action_source,
+                                VisitIdResolutionOutcome::kSuccess);
   }
   state.pending_actions.clear();
 }
@@ -123,7 +161,55 @@ void CriticalActionService::AddCriticalAction(
   if (!backend_) {
     return;
   }
-  backend_.AsyncCall(&CriticalActionBackend::AddCriticalAction).WithArgs(entry);
+  CriticalActionEntry resolved_entry = entry;
+  ConversationIdResolutionOutcome conversation_id_outcome =
+      MaybeSetConversationId(resolved_entry);
+  LogConversationIdResolutionOutcome(resolved_entry.action_source,
+                                     conversation_id_outcome);
+
+  base::UmaHistogramEnumeration(
+      base::StrCat({"CriticalActions.EventLogged.",
+                    ActionSourceToString(resolved_entry.action_source)}),
+      resolved_entry.action_type);
+  backend_.AsyncCall(&CriticalActionBackend::AddCriticalAction)
+      .WithArgs(resolved_entry);
+}
+
+void CriticalActionService::SetCriticalActionsConversationId(
+    const std::vector<std::string>& actor_task_ids,
+    std::string_view conversation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!backend_ || actor_task_ids.empty() || conversation_id.empty()) {
+    return;
+  }
+
+  // TODO(b/561944228): CriticalActionService needs conversation_id, this is a
+  // temporary solution while b/494212836 is in place; remove once fixed.
+  std::vector<std::string> critical_action_ids_to_update;
+  for (const std::string& task_id : actor_task_ids) {
+    // Always populate `task_to_conversation_cache_` so that any subsequent
+    // critical actions logged for this task ID can immediately resolve their
+    // conversation ID.
+    task_to_conversation_cache_.Put(task_id, std::string(conversation_id));
+
+    auto it = task_to_critical_action_ids_cache_.Get(task_id);
+    if (it != task_to_critical_action_ids_cache_.end()) {
+      for (const auto& pending_action : it->second) {
+        LogConversationIdDeferredResolutionOutcome(
+            pending_action.action_source,
+            ConversationIdDeferredResolutionOutcome::kBackfilled);
+        critical_action_ids_to_update.push_back(
+            pending_action.critical_action_id);
+      }
+      task_to_critical_action_ids_cache_.Erase(it);
+    }
+  }
+
+  if (!critical_action_ids_to_update.empty()) {
+    backend_.AsyncCall(&CriticalActionBackend::SetCriticalActionsConversationId)
+        .WithArgs(std::move(critical_action_ids_to_update),
+                  std::string(conversation_id));
+  }
 }
 
 void CriticalActionService::AddCriticalActionWithNavigationId(
@@ -132,7 +218,7 @@ void CriticalActionService::AddCriticalActionWithNavigationId(
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (navigation_id == 0) {
     LogVisitIdResolutionOutcome(
-        entry, VisitIdResolutionOutcome::kDroppedNoNavigationId);
+        entry.action_source, VisitIdResolutionOutcome::kDroppedNoNavigationId);
     return;
   }
 
@@ -141,14 +227,15 @@ void CriticalActionService::AddCriticalActionWithNavigationId(
     CriticalActionEntry resolved_entry = entry;
     resolved_entry.visit_id = *it->second.visit_id;
     AddCriticalAction(resolved_entry);
-    LogVisitIdResolutionOutcome(entry, VisitIdResolutionOutcome::kSuccess);
+    LogVisitIdResolutionOutcome(resolved_entry.action_source,
+                                VisitIdResolutionOutcome::kSuccess);
     return;
   }
 
   if (it == navigation_cache_.end()) {
     if (navigation_cache_.size() >= navigation_cache_.max_size() &&
         !navigation_cache_.empty()) {
-      DropPendingActions(navigation_cache_.begin()->second,
+      DropPendingActions(navigation_cache_.rbegin()->second,
                          VisitIdResolutionOutcome::kEvictedCapacityExceeded);
     }
     it = navigation_cache_.Put(navigation_id, NavigationState());
@@ -229,9 +316,50 @@ void CriticalActionService::DropPendingActions(
     NavigationState& state,
     VisitIdResolutionOutcome outcome) {
   for (const auto& entry : state.pending_actions) {
-    LogVisitIdResolutionOutcome(entry, outcome);
+    LogVisitIdResolutionOutcome(entry.action_source, outcome);
   }
   state.pending_actions.clear();
+}
+
+ConversationIdResolutionOutcome CriticalActionService::MaybeSetConversationId(
+    CriticalActionEntry& entry) {
+  if (!entry.conversation_id.empty()) {
+    return ConversationIdResolutionOutcome::kAlreadyPresent;
+  }
+  if (entry.actor_task_id.empty()) {
+    return ConversationIdResolutionOutcome::kMissingTaskId;
+  }
+
+  auto it = task_to_conversation_cache_.Get(entry.actor_task_id);
+  if (it != task_to_conversation_cache_.end()) {
+    entry.conversation_id = it->second;
+    return ConversationIdResolutionOutcome::kResolvedFromCache;
+  }
+
+  auto critical_action_it =
+      task_to_critical_action_ids_cache_.Get(entry.actor_task_id);
+  if (critical_action_it != task_to_critical_action_ids_cache_.end()) {
+    critical_action_it->second.push_back(
+        PendingCriticalAction{entry.critical_action_id, entry.action_source});
+    return ConversationIdResolutionOutcome::kDeferredCacheMiss;
+  }
+
+  if (task_to_critical_action_ids_cache_.size() >=
+          task_to_critical_action_ids_cache_.max_size() &&
+      task_to_critical_action_ids_cache_.max_size() > 0) {
+    for (const auto& pending_action :
+         task_to_critical_action_ids_cache_.rbegin()->second) {
+      LogConversationIdDeferredResolutionOutcome(
+          pending_action.action_source,
+          ConversationIdDeferredResolutionOutcome::kEvictedCapacityExceeded);
+    }
+  }
+  task_to_critical_action_ids_cache_.Put(
+      entry.actor_task_id,
+      std::vector<PendingCriticalAction>{
+          {entry.critical_action_id, entry.action_source}});
+
+  return ConversationIdResolutionOutcome::kDeferredCacheMiss;
 }
 
 }  // namespace critical_actions

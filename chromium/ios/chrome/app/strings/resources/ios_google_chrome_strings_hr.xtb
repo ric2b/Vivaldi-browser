@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="hr">
-<translation id="1035560095760914532">Postavite Chrome u donje područje da biste mu uvijek mogli pristupiti</translation>
 <translation id="1076643793026027628">Chrome automatski otvara anonimne veze na YouTube u anonimnom načinu.</translation>
 <translation id="1081114897601629648">Sljedeće zaporke nisu uvezene u Google upravitelj zaporki jer ne ispunjavaju zahtjeve.</translation>
 <translation id="1086486568852410168">Pretraži pomoću Google objektiva</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">U pregledniku Chrome</translation>
 <translation id="124228879633599436">Chrome je zastario. Ažurirajte ga da biste se zaštitili.</translation>
 <translation id="1258531953614971819">Savjet za Chrome: premjestite Chrome na početni zaslon</translation>
+<translation id="1333577334443425318">Postavite Chrome kao zadani preglednik da biste prestali kopirati veze iz drugih aplikacija.</translation>
 <translation id="1333745675627230582">Igraj igru Dinosaur na Chromeu</translation>
 <translation id="1343830902827845050">Prijava u Chrome</translation>
 <translation id="1352919863522755794">Google upravitelj zaporki nije uspio provjeriti vaše zaporke. Provjerite internetsku vezu.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Postavite Chrome kao zadani preglednik da biste sinkronizirali kartice, zaporke i podatke o plaćanju na svim svojim uređajima</translation>
 <translation id="1504372625950710826">Chrome nije uspio provjeriti ima li ažuriranja. Provjerite internetsku vezu.</translation>
 <translation id="1516692594929310090">Otvara rešetku kartica u Chromeu.</translation>
-<translation id="152319127067424683">Brže pristupite Chromeu putem trake na iPhoneu.</translation>
 <translation id="1526327845902180576">Kad je uključeno:
 <ph name="BEGIN_INDENT" />  • Pomozite poboljšati Chrome za korisnike koji ga upotrebljavaju na isti način kao vi.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Važne napomene:
 <translation id="1554731936187952550">Imate najjaču Chromeovu zaštitu od štetnih web-lokacija</translation>
 <translation id="155816064895200734">Postavljanje Chromea kao zadanog preglednika</translation>
 <translation id="1580570086594302477">Otvara novu anonimnu karticu u Chromeu.</translation>
+<translation id="1605168141396675642">Izbjegnite gnjavažu s kopiranjem. Pokrenite veze izravno u Chromeu.</translation>
 <translation id="1646463005043273333">Otvara postavku Chromea u kojoj se Chrome može postaviti kao zadani preglednik.</translation>
+<translation id="1665695109862533986">Postavite Chrome kao zadani preglednik da biste veze otvorili jednim dodirom</translation>
+<translation id="1668930590094369898">Upotrebljavaj Chrome kao zadani preglednik</translation>
 <translation id="1670609221633730681">Savjet za Chrome: odaberite položaj adresne trake</translation>
 <translation id="1683863426423719967">Da biste primali podsjetnike o karticama iz Chromea, uključite obavijesti u postavkama iOS-a.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Spremajte zaporke u Chromeu</translation>
 <translation id="1790080846677398234">Dodaje unesene URL-ove vašim oznakama u Chromeu.</translation>
 <translation id="1799920918471566157">Savjeti za Chrome</translation>
+<translation id="1802420021606590788">Chrome obrađuje naslove stranica i URL-ove u privatnom prostoru u oblaku</translation>
 <translation id="1830634592642484976">Ta je adresa trenutačno spremljena u Chromeu. Da biste je upotrebljavali na Googleovim proizvodima, spremite je na svoj Google račun, <ph name="USER_EMAIL" />.</translation>
 <translation id="1891812034154776216">Sakrivanje otvorenih anonimnih kartica po napuštanju Chromea</translation>
 <translation id="1894434821386148799">Ovdje možete pronaći postavke Chromea i još mnogo toga</translation>
@@ -56,6 +59,7 @@ Važne napomene:
 <translation id="1973910962341002002">U postavkama aplikacije <ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" /> uključite Chrome</translation>
 <translation id="1984705450038014246">Sinkroniziraj podatke iz Chromea</translation>
 <translation id="1987779152850321833">Dovršite predložene radnje u nastavku da biste iskoristili sve prednosti Chromea.</translation>
+<translation id="2049569996960148258">Sakrij opciju Upotrebljavaj Chrome kao zadani preglednik</translation>
 <translation id="2055826352861631739">Koristite Chrome za iPad prema zadanim postavkama</translation>
 <translation id="2056123005618757196">Veća učinkovitost uz Google Chrome, jednostavniji, sigurniji i brži nego ikad.</translation>
 <translation id="2120238739383482109">Otvara Chromeove oznake.</translation>
@@ -64,7 +68,6 @@ Važne napomene:
 <translation id="2212318912894837281">Unesite šifru da biste spremili ovu zaporku i imali pristup podacima iz Chromea na svim svojim uređajima</translation>
 <translation id="2213327331203157297">Da biste onemogućili način zaključavanja u Chromeu, isključite ga na iPhoneu.</translation>
 <translation id="2242467532204595597">Chrome možete upotrebljavati svaki put kad dodirnete veze u porukama, dokumentima i drugim aplikacijama.</translation>
-<translation id="2256384876478573507">Brže otvorite Chrome kad ste spremni za pregledavanje na iPhoneu.</translation>
 <translation id="2270691132923135296">Saznajte korisne osnove Chromea da biste započeli</translation>
 <translation id="2311240109311056604">Otvara igru Dinosaur na Chromeu.</translation>
 <translation id="2339201583852607431">Zaporka će se spremiti na vaš Google račun (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Važne napomene:
 <translation id="2423077901494354337">Sada ćete iskoristiti sve prednosti Chromea na uređaju.</translation>
 <translation id="2427791862912929107">Chrome ima značajke koje vam mogu pomoći u upravljanju internetskim podacima i brzinom kojom se učitavaju web-stranice.
 <ph name="BEGIN_LINK" />Saznajte više<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Otvorite veze iz poruka i dokumenata izravno u Chromeu.</translation>
+<translation id="2459400997522001951">Dovršite brze zadatke i otkrijte sve prednosti Chromea:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{To se događa kad se Chrome ne koristi {THRESHOLD} minutu. To može uključivati povijest i automatsko popunjavanje.}one{To se događa kada se Chrome ne koristi {THRESHOLD} minutu. To može uključivati povijest i automatsko popunjavanje.}few{To se događa kada se Chrome ne koristi {THRESHOLD} minute. To može uključivati povijest i automatsko popunjavanje.}other{To se događa kada se Chrome ne koristi {THRESHOLD} minuta. To može uključivati povijest i automatsko popunjavanje.}}</translation>
-<translation id="2531823184391665648">Brže otvorite Chrome kad ste spremni za pregledavanje na iPadu.</translation>
 <translation id="2561231791489583059">Koristite Chrome kao zadani preglednik da biste se zaštitili od opasnih web-lokacija i očuvali sigurnost svojih zaporki</translation>
 <translation id="2574249610672786438">Da biste vidjeli svoje kartice bez obzira na to gdje koristite Chrome, prijavite se na svim svojim uređajima</translation>
 <translation id="2576431527583832481">Chrome je postao još bolji! Dostupna je nova verzija.</translation>
@@ -89,7 +93,6 @@ Važne napomene:
 <translation id="288992067439702510">Dosegnuli ste ograničenje broja oznaka za Google Chrome (<ph name="LIMIT" />), pa neke vaše oznake još nisu spremljene na vaš Google račun.
 
 Nove oznake ne mogu se spremiti na vaš račun dok neke ne izbrišete. Ako se sada odjavite, nespremljene oznake će se izbrisati.</translation>
-<translation id="2901621928549457170">Odmah otvorite Chrome kad ste na iPadu</translation>
 <translation id="2922914028977213693">Dodirnite ovdje da biste iskoristili sve prednosti Chromea na iPadu.</translation>
 <translation id="292371311537977079">Postavke preglednika Chrome</translation>
 <translation id="2923827943290349720">Zaključaj anonimne kartice pri zatvaranju Chromea</translation>
@@ -107,10 +110,10 @@ Nove oznake ne mogu se spremiti na vaš račun dok neke ne izbrišete. Ako se sa
 <translation id="3140589780564632473">Pretraživanje vizualnih elemenata u Chromeu</translation>
 <translation id="314782365035065913">Brže pristupite Chromeu putem donje trake početnog zaslona</translation>
 <translation id="3167189358072330585">Vaš račun ne funkcionira na Google Chromeu. Obratite se administratoru domene ili se prijavite običnim Google računom.</translation>
-<translation id="320747600144551583">Savjet za Chrome: poboljšano sigurno pregledavanje pomoći će vam da se zaštitite</translation>
 <translation id="322254490661677575">Da biste upotrebljavali i spremili podatke Chromea na svoj Google račun, unesite šifru.</translation>
 <translation id="3303503998967553377">Koristite radnje u Chromeu na iOS-u</translation>
 <translation id="3348862487678490430">Dodavanje stavke popisa za čitanje u Chrome</translation>
+<translation id="3350281376951945723">Brže otvarajte veze kad postavite Chrome kao zadani preglednik</translation>
 <translation id="3357827134511189025">Prijavljujte se pomoću spremljenih zaporki i pristupnih ključeva iz bilo koje aplikacije pomoću Chroma za automatsko popunjavanje</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{To se događa kad se Chrome ne koristi {THRESHOLD} minutu}one{To se događa kad se Chrome ne koristi {THRESHOLD} minutu}few{To se događa kad se Chrome ne koristi {THRESHOLD} minute}other{To se događa kad se Chrome ne koristi {THRESHOLD} minuta}}</translation>
 <translation id="3367797402528056312">Dovršite postavljanje Chromea</translation>
@@ -131,26 +134,29 @@ Nove oznake ne mogu se spremiti na vaš račun dok neke ne izbrišete. Ako se sa
 <translation id="3827545470516145620">Imate standardnu zaštitu sigurnosti na ovom uređaju</translation>
 <translation id="384394811301901750">Google Chrome trenutačno ne može upotrebljavati vaš fotoaparat</translation>
 <translation id="3863841106411295595">Dodaje unesene URL-ove na vaš popis za čitanje u Chromeu.</translation>
+<translation id="3878515067127964393">Izbjegnite kopiranje. Postavite Chrome kao zadani preglednik za iOS.</translation>
 <translation id="3901001113120561395">Iskoristite sve prednosti preglednika Chrome.</translation>
 <translation id="3913386780052199712">Prijavljeni u Chrome</translation>
+<translation id="3913747277937572860">Postavite Chrome kao zadani preglednik i automatski otvorite web-sadržaj.</translation>
 <translation id="3984746313391923992">Vaša organizacija zahtijeva da ostanete odjavljeni s Chromea.</translation>
 <translation id="3988789688219830639">Chrome nema pristup fotografijama ni videozapisima. Omogućite pristup u Postavkama iOS-a &gt; Privatnost &gt; Fotografije.</translation>
 <translation id="4064699917955374540">Da biste upotrebljavali i spremali podatke iz Chromea na svoj Google račun, potvrdite da ste to vi.</translation>
+<translation id="4093789416346364876">Postavite Chrome kao zadani preglednik da biste dobili uvide Geminija gdje god pregledavate</translation>
 <translation id="411154422556990518">Pratite ažuriranja praćenja cijena i savjete za Chrome.</translation>
-<translation id="4167555379306984168">Pogledajte što je novo u Chromeu</translation>
 <translation id="417201473131094001">Nije podržano u Chrome Canaryju</translation>
 <translation id="424864128008805179">Želite li se odjaviti s Chromea?</translation>
+<translation id="4314240881330431451">Pomoću Google objektiva u Chromeu možete pretražiti sve što vidite</translation>
 <translation id="4409545895715116037">Sljedeći pristupni ključevi nisu uvezeni u Google upravitelj zaporki jer ne ispunjavaju zahtjeve.</translation>
 <translation id="4430797724889237570">Otvorite veze iz Gmaila, Karata, YouTubea i drugih aplikacija u Chromeu</translation>
 <translation id="447252321002412580">Pomozite poboljšati Chromeove značajke i izvedbu</translation>
 <translation id="4523886039239821078">Neki programski dodaci uzrokuju rušenje preglednika Chrome. Deinstalirajte:</translation>
 <translation id="4568024439284012497">Brže pristupite Chromeu putem početnog zaslona na iPhoneu.</translation>
 <translation id="4574806550936185355">Uključite opciju Zaključaj anonimne kartice pri zatvaranju Chromiuma</translation>
+<translation id="457825396414281646">Postavite Chrome kao zadani preglednik da biste veze otvorili jednim dodirom</translation>
 <translation id="4633328489441962921">Chrome ne može provjeriti ima li ažuriranja</translation>
 <translation id="4636900170638246267">Prijavite se na ovu web-lokaciju i Chrome.</translation>
 <translation id="4647910807533196601">Otvori moju najnoviju karticu u Chromeu.</translation>
 <translation id="4693084815234024320">U Chromeu ste u anonimnom načinu</translation>
-<translation id="4708857722625759026">Brže pristupite Chromeu putem trake na iPadu.</translation>
 <translation id="4713740144985377441">Vratite se na Chrome da biste prenijeli datoteku</translation>
 <translation id="4724297637870447613">Koristite Chrome na svim uređajima</translation>
 <translation id="4738647308035481133">Stranica Google Chromea</translation>
@@ -164,17 +170,15 @@ Nove oznake ne mogu se spremiti na vaš račun dok neke ne izbrišete. Ako se sa
 <translation id="4903674399067644695">Na ovoj se kartici prikazuju prijedlozi o tome kako iskoristiti sve prednosti Chromea.</translation>
 <translation id="49200511069271369">Vaša organizacija, <ph name="DOMAIN" />, upravlja računom na koji se prijavljujete i načinom na koji se Chrome može upotrebljavati. Vaš administrator može postaviti ili ograničiti određene značajke.</translation>
 <translation id="4925322001044117929">Koristite Chrome na iPadu prema zadanim postavkama</translation>
-<translation id="4934496192263958600">Prijavite se u Chrome da biste pristupili svojim podacima</translation>
 <translation id="496747131578053942">Savjet za Chrome: pretražite ono što vidite pomoću Google objektiva</translation>
 <translation id="498985224078955265">Da biste poslali ovu karticu na drugi uređaj, prijavite se na Chrome na oba uređaja.</translation>
 <translation id="5030102366287574140">Chrome vam može pomoći da se bolje zaštitite od povrede podataka, nesigurnih web-lokacija i još mnogo toga.</translation>
 <translation id="5109169629909011627">Prikaz Chromeovih oznaka</translation>
 <translation id="5112925986883715005">Pogledajte Chromeov popis za čitanje</translation>
+<translation id="5116239826668864748">Možete koristiti Chrome svaki put kad dodirnete veze u porukama, dokumentima i drugim aplikacijama.</translation>
 <translation id="5119391094379141756">Odaberite Chrome</translation>
 <translation id="5123188916260706415">Glasovno pretraživanje u Chromeu</translation>
 <translation id="5162467219239570114">Chrome je zastario. Ako u <ph name="BEGIN_LINK" />trgovini aplikacija<ph name="END_LINK" /> nema dostupnih ažuriranja, postoji mogućnost da vaš uređaj više ne podržava nove verzije Chromea.</translation>
-<translation id="5172049865623113551">Odmah otvorite Chrome kad ste na iPhoneu</translation>
-<translation id="5179095426828744632">Brže pristupite Chromeu putem trake</translation>
 <translation id="5184329579814168207">Otvori u Chromeu</translation>
 <translation id="5190139289262548459">Vaša organizacija, <ph name="DOMAIN" />, upravlja računom na koji ste prijavljeni i načinom na koji se Chrome upotrebljava.</translation>
 <translation id="5209238444239954363">Chrome nije uspio provjeriti ima li ažuriranja. Pokušajte ponovno kasnije.</translation>
@@ -238,10 +242,10 @@ Pokušajte pričekati nekoliko minuta prije prebacivanja na drugi račun. Ako sa
 <translation id="6484712497741564393">Prijavljeni ste kao <ph name="EMAIL" />.
 
 Vaši se podaci šifriraju vašom šifrom. Unesite je da biste upotrebljavali i spremali podatke Chromea na svojem Google računu.</translation>
-<translation id="6511034852811155835">Ponesite Chrome sa sobom</translation>
 <translation id="6533470733797826516">Brže se prijavite uz automatsko popunjavanje u Chromeu</translation>
 <translation id="6536544321553662809">Postavite Chrome kao zadani preglednik da biste jednostavno dijelili i otvarali veze</translation>
 <translation id="6545449117344801102">Chrome otkriva adrese i upotrebljava Google karte kako bi vam pružio upute i lokalne informacije.</translation>
+<translation id="660537754475262202">Postavite Chrome kao zadani preglednik da biste odmah pokrenuli veze ovdje.</translation>
 <translation id="6611692150236062461">Da biste lako dohvatili spremljene zaporke u drugim aplikacijama, odaberite Chrome za automatsko popunjavanje.</translation>
 <translation id="6636941099779251629">Vaša organizacija zahtijeva da se prijavite da biste koristili Chrome. <ph name="BEGIN_LINK" />Saznajte više<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">Googleu se šalje maskirani dio URL-a putem poslužitelja za zaštitu privatnosti koji skriva vašu IP adresu. Ako neka web-lokacija pokuša ukrasti vašu zaporku ili ako preuzmete štetnu datoteku, Chrome također može Googleu poslati URL-ove, uključujući dijelove sadržaja web-stranice.</translation>
@@ -249,7 +253,6 @@ Vaši se podaci šifriraju vašom šifrom. Unesite je da biste upotrebljavali i 
 <translation id="6684809838922667136">Poboljšavanje Chromea</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{To se događa kad se Chrome ne koristi {THRESHOLD} minutu. Izbrisat će se podaci koji su spremljeni samo na ovaj uređaj dok ste bili prijavljeni. To može uključivati povijest i zaporke.}one{To se događa kada se Chrome ne koristi {THRESHOLD} minutu. Izbrisat će se podaci koji su spremljeni samo na ovaj uređaj dok ste bili prijavljeni. To može uključivati povijest i zaporke.}few{To se događa kada se Chrome ne koristi {THRESHOLD} minute. Izbrisat će se podaci koji su spremljeni samo na ovaj uređaj dok ste bili prijavljeni. To može uključivati povijest i zaporke.}other{To se događa kada se Chrome ne koristi {THRESHOLD} minuta. Izbrisat će se podaci koji su spremljeni samo na ovaj uređaj dok ste bili prijavljeni. To može uključivati povijest i zaporke.}}</translation>
 <translation id="6709398533399187136">Vaša je zaporka ugrožena zbog povrede podataka. Google upravitelj zaporki preporučuje da je odmah promijenite.</translation>
-<translation id="6718973358446066955">Gotovo ste dovršili postavljanje Chromea!</translation>
 <translation id="6820553595690137150">Šifriranje šifre ne uključuje načine plaćanja i adrese.
 
 Kako biste promijenili tu postavku, <ph name="BEGIN_LINK" />izbrišite podatke Chromea na svom računu<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Kako biste promijenili tu postavku, <ph name="BEGIN_LINK" />izbrišite podatke C
 Više postavki koje upotrebljavaju podatke za poboljšanje vašeg doživljaja u Chromeu potražite u <ph name="BEGIN_LINK" />Googleovim uslugama<ph name="END_LINK" />.</translation>
 <translation id="6922332667202044570">Brisanje podataka o pregledavanju u Chromeu.</translation>
 <translation id="6924922227983877439">Otvarajte veze u Chromeu prema zadanim postavkama</translation>
+<translation id="6926395711547387358">Postavi Chrome kao zadani preglednik</translation>
 <translation id="6975725306479268850">Odabir Chromea za automatsko popunjavanje</translation>
-<translation id="7001031184470316752">Premjestite Chrome na traku</translation>
 <translation id="7038674195294813388">Otvorite postavke zadanih aplikacija na iOS-u, zatim dodirnite opciju Aplikacija preglednika i odaberite Chrome.</translation>
 <translation id="7056826488869329999">Otvara i pokreće sigurnosnu provjeru u Chromeu.</translation>
 <translation id="7061455974939528301">Pritisnite i zadržite ikonu Chromea pa kliknite Uredite početni zaslon</translation>
 <translation id="7095110968493193530">Na Google upravitelj zaporki za <ph name="EMAIL" /></translation>
 <translation id="7124339256045485976">Ažuriranje Chromea</translation>
+<translation id="7135936755418321901">Da biste podijelili svoju lokaciju s web-lokacijama, dodirnite Postavke kako biste omogućili Chromeu da upotrebljava vašu lokaciju.</translation>
 <translation id="7145599899567697473">Spremanje i automatsko popunjavanje zaporki u Chromeu</translation>
 <translation id="7161390184744336561">Google Chrome je zastario</translation>
 <translation id="7165736900384873061">Upotrijebite QR skener Google Chromea</translation>
@@ -277,9 +281,11 @@ Više postavki koje upotrebljavaju podatke za poboljšanje vašeg doživljaja u 
 <translation id="722167379782941918">Chrome preporučuje poboljšanu zaštitu</translation>
 <translation id="723787869754590019">Upotrebljavajte Chrome za automatsko popunjavanje</translation>
 <translation id="7261678641327190792">Chrome ne može provjeriti vaše zaporke</translation>
+<translation id="7272091023280308138">Sljedeći put otvorite veze izravno u Chromeu bez prethodnog kopiranja URL-ova.</translation>
 <translation id="7272930098487145294">Da bi se slike spremale, dodirnite Postavke kako biste dopustili Chromeu da dodaje vašim fotografijama</translation>
 <translation id="7275945473750112644">Vašim računom upravlja <ph name="HOSTED_DOMAIN" />, pa će se vaši podaci iz Chromea izbrisati s ovog uređaja</translation>
 <translation id="7284245284340063465">Ako ste zaboravili šifru ili želite promijeniti tu postavku, <ph name="BEGIN_LINK" />izbrišite Chromeove podatke na računu<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Ako odaberete ili zanemarite prijedlog, Chrome će se prilagoditi kako bi vam se ubuduće prikazivali relevantniji prijedlozi.</translation>
 <translation id="7296102444587051536">Chrome za iOS</translation>
 <translation id="7299681342915173313">Sad možete koristiti Chrome svaki put kad dodirnete veze u e-porukama, dokumentima i drugim aplikacijama.</translation>
 <translation id="7334364820047587268">Već imate zaporke za te račune u Google upravitelju zaporki. Ako odlučite uvesti jednu od zaporki u nastavku, ona će zamijeniti postojeću.</translation>
@@ -292,6 +298,7 @@ Više postavki koje upotrebljavaju podatke za poboljšanje vašeg doživljaja u 
 <translation id="7466693328838535498">U okvir Widgeti za pretraživanje upišite Chrome</translation>
 <translation id="7477056987201678345">Brisanje podataka Chromea…</translation>
 <translation id="7492574581995589075">Vaša organizacija isključila je mogućnost upotrebe i spremanja Chromeovih podataka na vaš Google račun. Nove oznake, zaporke i drugi podaci spremat će se samo na ovom uređaju.</translation>
+<translation id="752120807649195785">Postavite Chrome kao zadani preglednik da biste veze otvorili jednim dodirom umjesto da ih kopirate.</translation>
 <translation id="7540272326042438331">Dijeli Chrome</translation>
 <translation id="7575971113404272499">Savjet za Chrome: koristite Chrome prema zadanim postavkama</translation>
 <translation id="7581063337314642333">Otvaranje rešetke kartica u Chromeu</translation>
@@ -331,13 +338,13 @@ Više postavki koje upotrebljavaju podatke za poboljšanje vašeg doživljaja u 
 <translation id="8245080522851805544">Zaštitite privatnost pregledavanja autentifikacijom uređaja kada zatvorite Chrome</translation>
 <translation id="8248887045858762645">Savjet za Chrome</translation>
 <translation id="8265730590513812063">Otvorite izbornik preglednika Chrome</translation>
+<translation id="8276803169904409881">Postavite Chrome kao zadani preglednik da biste odmah otvorili veze iz drugih aplikacija.</translation>
 <translation id="8284376267694582021">Da biste dobili značajke za zaštitu djece, možete upotrebljavati Google račun postavljen za dijete ili upotrebljavati Chrome bez računa. <ph name="BEGIN_LINK" />Saznajte više<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Načini plaćanja i adrese neće se šifrirati. Povijest pregledavanja iz Chromea neće se sinkronizirati.
 
 Vaše šifrirane podatke može pročitati samo osoba koja ima vašu šifru. Šifra se ne šalje Googleu niti se pohranjuje na Googleu. Ako zaboravite šifru ili želite promijeniti tu postavku, <ph name="BEGIN_LINK" />izbrišite Chromeove podatke na računu<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Autorska prava <ph name="YEAR" />. Google LLC. Sva prava pridržana.</translation>
 <translation id="8371138994040262994">Otvara postavke u Chromeu.</translation>
-<translation id="8375378038757507658">Jednostavno upotrebljavajte Chrome svaki put kad dodirnete veze u porukama ili drugim aplikacijama.</translation>
 <translation id="8387459386171870978">Nastavi upotrebljavati Chrome</translation>
 <translation id="8392023217086447677">Otvoreno u anonimnom načinu Chromea</translation>
 <translation id="840168496893712993">Neki programski dodaci uzrokuju rušenje preglednika Chrome. Pokušajte ih deinstalirati.</translation>
@@ -352,10 +359,12 @@ Vaši su podaci šifrirani vašom šifrom <ph name="TIME" /> Unesite je da biste
 <translation id="8544583291890527417">Upozorenja o problemima s privatnošću ili sigurnošću koje Chrome otkrije za vas.</translation>
 <translation id="855027533751209304">Savjet za Chrome: pretražite ono što vidite</translation>
 <translation id="8558480467877843976">Sad možete koristiti Chrome svaki put kad pregledavate ili dodirnete veze u porukama, dokumentima i drugim aplikacijama.</translation>
+<translation id="8589791109349384456">Isključivanje prijedloga ne utječe na Chromeovu obradu naslova stranica i URL-ova za druge značajke. Pristupom tim podacima možete upravljati u <ph name="BEGIN_LINK" />postavkama sinkronizacije<ph name="END_LINK" />.</translation>
 <translation id="8603022514504485810">Google upravitelj zaporki nije uspio provjeriti sve zaporke. Pokušajte ponovno sutra ili <ph name="BEGIN_LINK" />provjerite zaporke na svojem Google računu<ph name="END_LINK" />.</translation>
 <translation id="8610372330814566250">Upotrebljavajte zaporke, povijest, oznake i kreditne kartice iz Safarija u Chromeu</translation>
 <translation id="8630122478628016441">Uključite opciju Zaključaj anonimne kartice pri zatvaranju Chromea.</translation>
 <translation id="8673726683583791503">Kupnja pomoću Google objektiva</translation>
+<translation id="869525545193934083">Videozapis na cijelom zaslonu s uputama za postavljanje Chromea kao zadanog preglednika: otvorite postavke Chromea na iOS-u, dodirnite opciju Zadana aplikacija preglednika i odaberite Chrome.</translation>
 <translation id="8765470054473112089">Kad upisujete u adresnu traku ili okvir za pretraživanje, ono što upisujete Chrome šalje vašoj zadanoj tražilici kako bi vam pružio bolje prijedloge. To je isključeno u anonimnom načinu.</translation>
 <translation id="8772179140489533211">Prikazuje obavijesti za prijavu u Chrome.</translation>
 <translation id="8788269841521769222">Nećete morati pamtiti tu zaporku. Spremit će se u Google upravitelj zaporki za <ph name="EMAIL" /></translation>
@@ -369,6 +378,7 @@ Vaši su podaci šifrirani vašom šifrom <ph name="TIME" /> Unesite je da biste
 <translation id="8865415417596392024">Podaci iz Chromea na vašem računu</translation>
 <translation id="8874688701962049679">Savjeti o tome kako iskoristiti sve prednosti Chromea.</translation>
 <translation id="8897749957032330183">Zaporke se spremaju u Google upravitelj zaporki na ovom uređaju.</translation>
+<translation id="898288749595466683">Prestanite kopirati URL-ove. Postavite Chrome kao zadani preglednik da biste izravno učitali stranice.</translation>
 <translation id="9004772704776174843">Chrome je odjavljen</translation>
 <translation id="9068336935206019333">Otvori u anonimnom načinu Chromea</translation>
 <translation id="9082304295862405388">Gemini može upotrebljavati vašu točnu lokaciju, ovisno o dopuštenju koje ste već dali Chromeu</translation>

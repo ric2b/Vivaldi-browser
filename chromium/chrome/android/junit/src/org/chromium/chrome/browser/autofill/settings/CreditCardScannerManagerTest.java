@@ -15,8 +15,6 @@ import static org.chromium.chrome.browser.autofill.settings.CreditCardScannerMan
 import static org.chromium.chrome.browser.autofill.settings.CreditCardScannerManager.SCAN_CARD_CLICKED_USER_ACTION;
 import static org.chromium.chrome.browser.autofill.settings.CreditCardScannerManager.SCAN_CARD_RESULT_HISTOGRAM;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -25,7 +23,6 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.HistogramWatcher;
@@ -40,7 +37,6 @@ import java.util.Set;
 
 /** Unit tests for {@link CreditCardScannerManager}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class CreditCardScannerManagerTest {
     @Rule public final MockitoRule mockito = MockitoJUnit.rule();
 
@@ -70,7 +66,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onCreate() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
 
@@ -84,7 +79,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onCreateWithScanDisabled() {
         when(mScanner.canScan()).thenReturn(false);
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
@@ -97,7 +91,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onScan() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
 
@@ -111,7 +104,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onLogScanResultWithScanDisabled() {
         when(mScanner.canScan()).thenReturn(false);
         HistogramWatcher scanCardResultHistogram =
@@ -124,7 +116,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onLogScanResultWithScanEnabled() {
         for (@ScanResult int result = 0; result < ScanResult.COUNT; result++) {
             CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
@@ -141,7 +132,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onLogScanResultMultipleTimes() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
         HistogramWatcher scanCardResultHistogram =
@@ -160,7 +150,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onFieldEditWithScanDisabled() {
         when(mScanner.canScan()).thenReturn(false);
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
@@ -174,7 +163,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onFieldEditToUnscannedField() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
         manager.setScanResultForTesting(ScanResult.SCANNED_WITHOUT_ADDITIONAL_USER_EDITS);
@@ -187,7 +175,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onFieldEditToScannedField() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
         manager.setScanResultForTesting(ScanResult.SCANNED_WITHOUT_ADDITIONAL_USER_EDITS);
@@ -202,7 +189,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onFormClosedWithScanResultScanned() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
         HistogramWatcher scanCardResultHistogram =
@@ -218,7 +204,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onFormClosedWithScanResultIgnored() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
         HistogramWatcher scanCardResultHistogram =
@@ -230,7 +215,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onFormClosedWhileAlreadyLogged() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
         // Only the `SCANNED_WITHOUT_ADDITIONAL_USER_EDITS` should be logged and
@@ -251,7 +235,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onScanCancelled() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
 
@@ -263,7 +246,6 @@ public class CreditCardScannerManagerTest {
     }
 
     @Test
-    @SmallTest
     public void onScanCompleted() {
         CreditCardScannerManager manager = new CreditCardScannerManager(mDelegate);
 

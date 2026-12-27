@@ -38,3 +38,13 @@
 cr-link-row {
   padding-inline-end: 28px;
 }
+
+<if expr="is_android">
+/* Vivaldi VAB-13431 */
+@media (max-width: 620px) {
+  #header,
+  #site-permissions-container {
+    width: 100%;
+  }
+}
+</if>

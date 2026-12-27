@@ -10,9 +10,12 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
+#include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
+#include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
 #include "chrome/browser/ui/omnibox/omnibox_tab_helper.h"
 #include "chrome/browser/ui/permission_bubble/permission_prompt.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_aim_popup_webui_content.h"
@@ -20,6 +23,7 @@
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_closer.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/permissions/permission_request_manager_test_api.h"
@@ -27,6 +31,7 @@
 #include "components/omnibox/browser/aim_eligibility_service.h"
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/permissions/permission_request_manager.h"
+#include "components/permissions/test/mock_permission_prompt_factory.h"
 #include "components/permissions/test/mock_permission_request.h"
 #include "components/permissions/test/permission_request_observer.h"
 #include "components/variations/service/variations_service.h"
@@ -85,7 +90,7 @@ class OmniboxAimPopupBrowserTest : public InProcessBrowserTest {
   OmniboxAimPopupBrowserTest() {
     feature_list_.InitWithFeatures({omnibox::internal::kWebUIOmniboxAimPopup,
                                     omnibox::internal::kWebUIOmniboxPopup},
-                                   {});
+                                   {features::kWebUILocationBar});
   }
 
   void TriggerMenuClosed(OmniboxPopupWebUIBaseContent* content) {
@@ -328,21 +333,29 @@ IN_PROC_BROWSER_TEST_F(OmniboxAimPopupBrowserTest,
   auto* presenter = location_bar()->GetOmniboxPopupAimPresenter();
   ASSERT_TRUE(presenter);
 
+  // Wait for the WebContents to finish loading and popup state transition to
+  // finish.
+  content::WaitForLoadStop(content->GetWebContents());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !location_bar()->in_popup_state_transition(); }));
+
   auto* permission_manager =
       permissions::PermissionRequestManager::FromWebContents(
           content->GetWebContents());
   ASSERT_TRUE(permission_manager);
 
+  permissions::MockPermissionPromptFactory prompt_factory(permission_manager);
+
   // Add a mock permission request for a standard origin to set
   // IsRequestInProgress() to true without auto-approving. This avoids needing
   // a page navigation while allowing for a website to request a permission.
   // Cannot be about:blank due to DCheck.
-  permissions::PermissionRequestObserver observer(content->GetWebContents());
   auto request = std::make_unique<permissions::MockPermissionRequest>(
-      GURL("https://example.com"), permissions::RequestType::kMicStream);
+      GURL("https://example.com"), permissions::RequestType::kMicStream,
+      permissions::PermissionRequestGestureType::GESTURE);
   permission_manager->AddRequest(
       content->GetWebContents()->GetPrimaryMainFrame(), std::move(request));
-  observer.Wait();
+  prompt_factory.WaitForPermissionBubble();
 
   EXPECT_TRUE(permission_manager->IsRequestInProgress());
 
@@ -815,7 +828,7 @@ class TestPermissionPromptDelegate
   }
 
   const std::vector<std::unique_ptr<permissions::PermissionRequest>>& Requests()
-      override {
+      const override {
     return request_list_;
   }
   GURL GetRequestingOrigin() const override {
@@ -890,7 +903,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxAimPopupBrowserTest,
   // (Verifies `PermissionRequestManager` did NOT set it).
   EXPECT_FALSE(presenter->IsPermissionPromptPreventingClose());
 
-  auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
   TestPermissionPromptDelegate test_delegate(web_contents);
 
   // Directly call `PermissionPromptFactory::CreatePermissionPrompt`
@@ -933,7 +946,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxAimPopupBrowserTest,
   ASSERT_TRUE(presenter);
   EXPECT_FALSE(presenter->IsShown());
 
-  auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
   TestPermissionPromptDelegate test_delegate(web_contents);
 
   // Directly call PermissionPromptFactory::CreatePermissionPrompt synchronously
@@ -960,7 +973,7 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_TRUE(presenter->IsShown());
 
   // Allow prompt to drop if it cannot show quietly.
-  auto* web_contents = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* web_contents = browser()->GetTabStripModel()->GetActiveWebContents();
   TestPermissionPromptDelegate test_delegate(web_contents);
   test_delegate.set_should_drop(true);
 
@@ -975,4 +988,112 @@ IN_PROC_BROWSER_TEST_F(
 
   // Presenter MUST NOT be locked if prompt creation returned `nullptr`.
   EXPECT_FALSE(presenter->IsPermissionPromptPreventingClose());
+}
+
+// Verifies that `OmniboxPopupCloser` does not transition `kFull` popup state to
+// `kNone` on `CloseWithReason(kRevertAll)`. RevertAll is an edit model
+// operation (called on tab switch and display text updates) and should not
+// dismiss the Full WebUI popup.
+IN_PROC_BROWSER_TEST_F(OmniboxAimPopupBrowserTest,
+                       PopupCloserDoesNotTransitionFullPopupStateToNone) {
+  auto* state_manager =
+      location_bar()->GetOmniboxController()->popup_state_manager();
+  ASSERT_TRUE(state_manager);
+
+  state_manager->SetPopupState(OmniboxPopupState::kFull);
+  EXPECT_EQ(state_manager->popup_state(), OmniboxPopupState::kFull);
+
+  auto* popup_closer =
+      location_bar()->GetOmniboxController()->client()->GetOmniboxPopupCloser();
+  ASSERT_TRUE(popup_closer);
+  popup_closer->CloseWithReason(omnibox::PopupCloseReason::kRevertAll);
+
+  // RevertAll should NOT transition kFull to kNone.
+  EXPECT_EQ(state_manager->popup_state(), OmniboxPopupState::kFull);
+}
+
+class OmniboxAimPopupFullWebUIBrowserTest : public OmniboxAimPopupBrowserTest {
+ public:
+  OmniboxAimPopupFullWebUIBrowserTest() {
+    feature_list_.InitWithFeatures({omnibox::internal::kWebUIOmniboxAimPopup,
+                                    omnibox::internal::kWebUIOmniboxFullPopup},
+                                   {features::kWebUILocationBar});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(OmniboxAimPopupFullWebUIBrowserTest,
+                       ApplyInputAndCleanupTransfersInputToOmnibox) {
+  auto* content = ShowPopupAndGetWebUIContent();
+  ASSERT_TRUE(content);
+
+  content->ApplyInputAndCleanup("test search query");
+
+  EXPECT_EQ(u"test search query", location_bar()->GetOmniboxView()->GetText());
+  EXPECT_TRUE(location_bar()
+                  ->GetOmniboxController()
+                  ->edit_model()
+                  ->user_input_in_progress());
+}
+
+IN_PROC_BROWSER_TEST_F(OmniboxAimPopupFullWebUIBrowserTest,
+                       ApplyInputAndCleanupEmptyInputReverts) {
+  auto* content = ShowPopupAndGetWebUIContent();
+  ASSERT_TRUE(content);
+
+  location_bar()->GetOmniboxView()->SetUserText(u"temporary draft");
+  content->ApplyInputAndCleanup("");
+
+  EXPECT_FALSE(location_bar()
+                   ->GetOmniboxController()
+                   ->edit_model()
+                   ->user_input_in_progress());
+}
+
+IN_PROC_BROWSER_TEST_F(OmniboxAimPopupFullWebUIBrowserTest,
+                       CloseUISetsPopupStateToFull) {
+  auto* content = ShowPopupAndGetWebUIContent();
+  ASSERT_TRUE(content);
+
+  EXPECT_EQ(location_bar()
+                ->GetOmniboxController()
+                ->popup_state_manager()
+                ->popup_state(),
+            OmniboxPopupState::kAim);
+
+  content->CloseUI();
+
+  EXPECT_EQ(location_bar()
+                ->GetOmniboxController()
+                ->popup_state_manager()
+                ->popup_state(),
+            OmniboxPopupState::kFull);
+}
+
+// Verifies that when `kWebUIOmniboxFullPopup` is enabled, opening a match
+// transitions popup state to `kNone`, while RevertAll does not dismiss it.
+IN_PROC_BROWSER_TEST_F(OmniboxAimPopupFullWebUIBrowserTest,
+                       OpenMatchTransitionsFullPopupStateToNone) {
+  auto* state_manager =
+      location_bar()->GetOmniboxController()->popup_state_manager();
+  ASSERT_TRUE(state_manager);
+
+  state_manager->SetPopupState(OmniboxPopupState::kFull);
+  EXPECT_EQ(state_manager->popup_state(), OmniboxPopupState::kFull);
+
+  // RevertAll does not dismiss the Full WebUI popup.
+  auto* popup_closer =
+      location_bar()->GetOmniboxController()->client()->GetOmniboxPopupCloser();
+  ASSERT_TRUE(popup_closer);
+  popup_closer->CloseWithReason(omnibox::PopupCloseReason::kRevertAll);
+  EXPECT_EQ(state_manager->popup_state(), OmniboxPopupState::kFull);
+
+  // Opening a match transitions popup state to kNone.
+  auto* edit_model = location_bar()->GetOmniboxController()->edit_model();
+  ASSERT_TRUE(edit_model);
+  edit_model->OpenCurrentSelection();
+
+  EXPECT_EQ(state_manager->popup_state(), OmniboxPopupState::kNone);
 }

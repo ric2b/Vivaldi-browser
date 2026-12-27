@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <optional>
-#include <variant>
 
 #include "base/check.h"
 #include "base/check_deref.h"
@@ -77,8 +76,8 @@ std::optional<password_manager::PasswordForm> GetCorrespondingPasswordForm(
     return std::nullopt;
   }
 
-  const std::vector<PasswordForm> forms =
-      presenter.GetCorrespondingPasswordForms(*found_credential_it);
+  const std::vector<PasswordForm> forms = ToPasswordForms(
+      presenter.GetCorrespondingStoredCredentials(*found_credential_it));
   const std::vector<PasswordForm>::const_iterator& found_form_it =
       std::ranges::find_if(forms, [&payload](const PasswordForm& form) {
         return form.signon_realm == payload.signon_realm;
@@ -138,6 +137,7 @@ bool PasswordManualFallbackFlow::SupportsSuggestionType(
     case autofill::SuggestionType::kViewPasswordDetails:
     case autofill::SuggestionType::kAllSavedPasswordsEntry:
     case autofill::SuggestionType::kWebauthnSignInWithAnotherDevice:
+    case autofill::SuggestionType::kWebauthnPasskeyQrCode:
       return true;
     default:
       return false;
@@ -188,15 +188,10 @@ void PasswordManualFallbackFlow::RunFlow(
   RunFlowImpl(bounds, text_direction);
 }
 
-std::variant<autofill::AutofillDriver*, PasswordManagerDriver*>
-PasswordManualFallbackFlow::GetDriver_DoNotUse() {
-  return password_manager_driver_.get();
-}
-
 void PasswordManualFallbackFlow::OnSuggestionsShown(
     base::span<const Suggestion> suggestions,
-    base::optional_ref<const SuggestionMetadata> parent_suggestion_metadata) {
-  if (parent_suggestion_metadata.has_value()) {
+    const SuggestionUiMetadata& metadata) {
+  if (metadata.is_subpopup()) {
     // This event corresponds to a sub-popup - we can ignore it.
     return;
   }
@@ -204,6 +199,15 @@ void PasswordManualFallbackFlow::OnSuggestionsShown(
       password_manager_driver_, field_id_.renderer_id);
   manual_fallback_metrics_recorder_->OnDidShowSuggestions(
       IsTriggerFieldRelevantInPasswordForm(form));
+
+  if (std::ranges::contains(suggestions,
+                            autofill::SuggestionType::kWebauthnPasskeyQrCode,
+                            &Suggestion::type)) {
+    if (autofill::PasswordManagerDelegate* password_manager_delegate =
+            password_manager_driver_->GetPasswordManagerDelegate()) {
+      password_manager_delegate->OnWebauthnInlineQrCodeSuggestionShown();
+    }
+  }
 }
 
 void PasswordManualFallbackFlow::OnSuggestionsHidden(
@@ -219,7 +223,9 @@ bool PasswordManualFallbackFlow::OnSearchSubmitted(
 }
 
 void PasswordManualFallbackFlow::DidSelectSuggestion(
-    const Suggestion& suggestion) {
+    const Suggestion& suggestion,
+    const autofill::FormGlobalId& form_id,
+    const autofill::FieldGlobalId& field_id) {
   CHECK(SupportsSuggestionType(suggestion.type));
   if (!suggestion.IsAcceptable()) {
     return;
@@ -263,6 +269,7 @@ void PasswordManualFallbackFlow::DidSelectSuggestion(
       break;
     }
     case autofill::SuggestionType::kWebauthnSignInWithAnotherDevice:
+    case autofill::SuggestionType::kWebauthnPasskeyQrCode:
       if (auto* password_manager_delegate =
               password_manager_driver_->GetPasswordManagerDelegate()) {
         password_manager_delegate->SelectSuggestion(suggestion);
@@ -281,7 +288,9 @@ void PasswordManualFallbackFlow::DidSelectSuggestion(
 
 void PasswordManualFallbackFlow::DidAcceptSuggestion(
     const Suggestion& suggestion,
-    const SuggestionMetadata& metadata) {
+    const SuggestionMetadata& metadata,
+    const autofill::FormGlobalId& form_id,
+    const autofill::FieldGlobalId& field_id) {
   CHECK(SupportsSuggestionType(suggestion.type));
   if (!suggestion.IsAcceptable()) {
     return;
@@ -370,6 +379,7 @@ void PasswordManualFallbackFlow::DidAcceptSuggestion(
           password_client_->IsOffTheRecord());
       break;
     case autofill::SuggestionType::kWebauthnSignInWithAnotherDevice:
+    case autofill::SuggestionType::kWebauthnPasskeyQrCode:
       if (auto* password_manager_delegate =
               password_manager_driver_->GetPasswordManagerDelegate()) {
         password_manager_delegate->AcceptSuggestion(suggestion, metadata);
@@ -433,8 +443,10 @@ void PasswordManualFallbackFlow::RunFlowImpl(
               IsTriggerFieldRelevantInPasswordForm(password_form) &&
               !password_form->HasNewPasswordElement()));
   // TODO(crbug.com/41474723): Set the right `form_control_ax_id`.
+  // TODO(crbug.com/563089510): Set the right FormGlobalId.
   autofill::AutofillClient::PopupOpenArgs open_args(
-      field_id_.frame_token, bounds, text_direction, std::move(suggestions),
+      autofill::FormGlobalId(), field_id_, bounds, text_direction,
+      std::move(suggestions),
       autofill::AutofillSuggestionTriggerSource::kManualFallbackPasswords,
       /*form_control_ax_id=*/0, autofill::PopupAnchorType::kField);
   autofill_client_->ShowAutofillSuggestions(open_args,

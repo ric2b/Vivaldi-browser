@@ -19,8 +19,6 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -32,7 +30,6 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.Shadows;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.educational_tip.R;
@@ -41,7 +38,6 @@ import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 
 /** Tests for {@link EducationalTipModuleTwoCellViewBinder}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -75,7 +71,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetModuleTitle() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -91,7 +86,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem1() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -123,7 +117,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem2() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -155,7 +148,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem1Icon() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -166,7 +158,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem1CompletedIcon() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -177,7 +168,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem1MarkCompleted() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -187,7 +177,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem2Icon() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -198,7 +187,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem2CompletedIcon() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -209,7 +197,6 @@ public final class EducationalTipModuleTwoCellViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetItem2MarkCompleted() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(

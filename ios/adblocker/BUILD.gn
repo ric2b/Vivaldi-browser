@@ -1,0 +1,54 @@
+# Copyright 2026 Vivaldi Technologies. All rights reserved.
+
+source_set("blocking_option") {
+  sources = [
+    "vivaldi_atb_blocking_option.h",
+    "vivaldi_atb_blocking_option.mm",
+  ]
+
+  frameworks = [ "Foundation.framework" ]
+
+  deps = [
+    "//base",
+    "//vivaldi/components/ad_blocker/public/core:types",
+  ]
+}
+
+source_set("manager") {
+  sources = [
+    "vivaldi_atb_consumer.h",
+    "vivaldi_atb_local_rule_source_file_manager.h",
+    "vivaldi_atb_local_rule_source_file_manager.mm",
+    "vivaldi_atb_manager.h",
+    "vivaldi_atb_manager.mm",
+    "vivaldi_atb_manager_bridge.h",
+    "vivaldi_atb_manager_bridge.mm",
+    "vivaldi_atb_rule_source.h",
+    "vivaldi_atb_rule_source.mm",
+  ]
+
+  public_deps = [
+    ":blocking_option",
+    "//vivaldi/components/ad_blocker/public/ios",
+  ]
+
+  deps = [
+    "//base",
+    "//base:i18n",
+    "//ios/chrome/app/strings",
+    "//ios/chrome/browser/shared/model/browser",
+    "//ios/chrome/browser/shared/model/profile",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//ui/base",
+    "//vivaldi/app:vivaldi_ios_native_strings",
+    "//vivaldi/components/ad_blocker/core",
+    "//vivaldi/ios/chrome/browser/ad_blocker",
+  ]
+
+  frameworks = [
+    "Foundation.framework",
+    "UIKit.framework",
+  ]
+}

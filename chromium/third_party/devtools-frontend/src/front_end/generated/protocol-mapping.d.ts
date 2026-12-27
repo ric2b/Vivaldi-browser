@@ -301,12 +301,6 @@ export namespace ProtocolMapping {
      */
     'Network.loadingFinished': [Protocol.Network.LoadingFinishedEvent];
     /**
-     * Details of an intercepted HTTP request, which must be either allowed, blocked, modified or
-     * mocked.
-     * Deprecated, use Fetch.requestPaused instead.
-     */
-    'Network.requestIntercepted': [Protocol.Network.RequestInterceptedEvent];
-    /**
      * Fired if request ended up loading from cache.
      */
     'Network.requestServedFromCache': [Protocol.Network.RequestServedFromCacheEvent];
@@ -781,18 +775,12 @@ export namespace ProtocolMapping {
      * The origin's IndexedDB database list has been modified.
      */
     'Storage.indexedDBListUpdated': [Protocol.Storage.IndexedDBListUpdatedEvent];
-    /**
-     * Shared storage was accessed by the associated page.
-     * The following parameters are included in all events.
-     */
-    'Storage.sharedStorageAccessed': [Protocol.Storage.SharedStorageAccessedEvent];
-    /**
-     * A shared storage run or selectURL operation finished its execution.
-     * The following parameters are included in all events.
-     */
-    'Storage.sharedStorageWorkletOperationExecutionFinished': [Protocol.Storage.SharedStorageWorkletOperationExecutionFinishedEvent];
     'Storage.storageBucketCreatedOrUpdated': [Protocol.Storage.StorageBucketCreatedOrUpdatedEvent];
     'Storage.storageBucketDeleted': [Protocol.Storage.StorageBucketDeletedEvent];
+    /**
+     * Private Verification Tokens have been stored or deleted.
+     */
+    'Storage.privateVerificationTokensUpdated': [];
     /**
      * Issued when attached to target because of auto-attach or `attachToTarget` command.
      */
@@ -1078,6 +1066,15 @@ export namespace ProtocolMapping {
     'Ads.getAdMetrics': {
       paramsType: [];
       returnType: Protocol.Ads.GetAdMetricsResponse;
+    };
+    /**
+     * Retrieves ad scripts for the current page. To minimize payload size, this
+     * only returns the newly tracked ad scripts since the last call to
+     * getAdScripts (i.e., the delta).
+     */
+    'Ads.getAdScripts': {
+      paramsType: [];
+      returnType: Protocol.Ads.GetAdScriptsResponse;
     };
     /**
      * Disables animation domain notifications.
@@ -1430,6 +1427,15 @@ export namespace ProtocolMapping {
       returnType: Protocol.Browser.GetBrowserCommandLineResponse;
     };
     /**
+     * Adds or updates a mock camera in the shared video capture device list for
+     * test automation. The mock camera is not scoped to a particular page or
+     * frame and is removed when the DevTools session that created it disconnects.
+     */
+    'Browser.addMockCamera': {
+      paramsType: [Protocol.Browser.AddMockCameraRequest];
+      returnType: void;
+    };
+    /**
      * Get Chrome histograms.
      */
     'Browser.getHistograms': {
@@ -1492,6 +1498,22 @@ export namespace ProtocolMapping {
     'Browser.addPrivacySandboxEnrollmentOverride': {
       paramsType: [Protocol.Browser.AddPrivacySandboxEnrollmentOverrideRequest];
       returnType: void;
+    };
+    /**
+     * Gets the current globally-applied privacy control status
+     * See https://www.w3.org/TR/gpc/#get-global-privacy-control
+     */
+    'Browser.getGlobalPrivacyControl': {
+      paramsType: [];
+      returnType: Protocol.Browser.GetGlobalPrivacyControlResponse;
+    };
+    /**
+     * Sets and then gets the current globally-applied privacy control status
+     * See https://www.w3.org/TR/gpc/#set-global-privacy-control
+     */
+    'Browser.setGlobalPrivacyControl': {
+      paramsType: [Protocol.Browser.SetGlobalPrivacyControlRequest];
+      returnType: Protocol.Browser.SetGlobalPrivacyControlResponse;
     };
     /**
      * Inserts a new rule with the given `ruleText` in a stylesheet with given `styleSheetId`, at the
@@ -2280,6 +2302,40 @@ export namespace ProtocolMapping {
       returnType: Protocol.DOM.ForceShowPopoverResponse;
     };
     /**
+     * Returns candidate nodes that are configured as triggers for the given popover.
+     */
+    'DOM.getImplicitAnchorCandidates': {
+      paramsType: [Protocol.DOM.GetImplicitAnchorCandidatesRequest];
+      returnType: Protocol.DOM.GetImplicitAnchorCandidatesResponse;
+    };
+    /**
+     * When enabling, this API forces an element to gain interest in its target,
+     * keeping interest active until disabled.
+     */
+    'DOM.forceShowInterest': {
+      paramsType: [Protocol.DOM.ForceShowInterestRequest];
+      returnType: void;
+    };
+    /**
+     * Sets a spelling or grammar error marker on the given range of text.
+     * See https://github.com/Igalia/explainers/blob/main/force-spelling-grammar-markers/README.md
+     * Note: exactly one between nodeId, backendNodeId and objectId should be passed
+     * to identify the node.
+     */
+    'DOM.setTextMarker': {
+      paramsType: [Protocol.DOM.SetTextMarkerRequest];
+      returnType: void;
+    };
+    /**
+     * Clears the spelling and grammar error text markers overlapping the ranges
+     * set by setTextMarker in this session. These markers are also removed when
+     * the DOM domain is disabled or the session ends.
+     */
+    'DOM.clearTextMarkers': {
+      paramsType: [];
+      returnType: void;
+    };
+    /**
      * Returns event listeners of the given object.
      */
     'DOMDebugger.getEventListeners': {
@@ -2529,6 +2585,18 @@ export namespace ProtocolMapping {
       returnType: void;
     };
     /**
+     * Overrides virtual keyboard geometry in CSS pixels, relative to the top-level viewport. The
+     * provided rect is used for navigator.virtualKeyboard.boundingRect, geometrychange events, and
+     * env(keyboard-inset-*) values on the inspected frame. The override applies independently of
+     * navigator.virtualKeyboard.overlaysContent so clients can preview overlay geometry without
+     * mutating page state. Values are rounded to the nearest CSS pixel. Omitting the rect clears the
+     * override.
+     */
+    'Emulation.setVirtualKeyboardGeometryOverride': {
+      paramsType: [Protocol.Emulation.SetVirtualKeyboardGeometryOverrideRequest?];
+      returnType: void;
+    };
+    /**
      * Overrides the values of device screen dimensions (window.screen.width, window.screen.height,
      * window.innerWidth, window.innerHeight, and "device-width"/"device-height"-related CSS media
      * query results).
@@ -2742,6 +2810,13 @@ export namespace ProtocolMapping {
     };
     'Emulation.setHardwareConcurrencyOverride': {
       paramsType: [Protocol.Emulation.SetHardwareConcurrencyOverrideRequest];
+      returnType: void;
+    };
+    /**
+     * Overrides the value of navigator.cpuPerformance
+     */
+    'Emulation.setCPUPerformanceOverride': {
+      paramsType: [Protocol.Emulation.SetCPUPerformanceOverrideRequest?];
       returnType: void;
     };
     /**
@@ -3416,20 +3491,6 @@ export namespace ProtocolMapping {
       returnType: Protocol.Memory.GetSamplingProfileResponse;
     };
     /**
-     * Sets a list of content encodings that will be accepted. Empty list means no encoding is accepted.
-     */
-    'Network.setAcceptedEncodings': {
-      paramsType: [Protocol.Network.SetAcceptedEncodingsRequest];
-      returnType: void;
-    };
-    /**
-     * Clears accepted encodings set by setAcceptedEncodings
-     */
-    'Network.clearAcceptedEncodingsOverride': {
-      paramsType: [];
-      returnType: void;
-    };
-    /**
      * Tells whether clearing browser cache is supported.
      */
     'Network.canClearBrowserCache': {
@@ -3462,17 +3523,6 @@ export namespace ProtocolMapping {
      */
     'Network.clearBrowserCookies': {
       paramsType: [];
-      returnType: void;
-    };
-    /**
-     * Response to Network.requestIntercepted which either modifies the request to continue with any
-     * modifications, or blocks it, or completes it with the provided response bytes. If a network
-     * fetch occurs as a result which encounters a redirect an additional Network.requestIntercepted
-     * event will be sent with the same InterceptionId.
-     * Deprecated, use Fetch.continueRequest, Fetch.fulfillRequest and Fetch.failRequest instead.
-     */
-    'Network.continueInterceptedRequest': {
-      paramsType: [Protocol.Network.ContinueInterceptedRequestRequest];
       returnType: void;
     };
     /**
@@ -3568,23 +3618,6 @@ export namespace ProtocolMapping {
       returnType: Protocol.Network.GetRequestPostDataResponse;
     };
     /**
-     * Returns content served for the given currently intercepted request.
-     */
-    'Network.getResponseBodyForInterception': {
-      paramsType: [Protocol.Network.GetResponseBodyForInterceptionRequest];
-      returnType: Protocol.Network.GetResponseBodyForInterceptionResponse;
-    };
-    /**
-     * Returns a handle to the stream representing the response body. Note that after this command,
-     * the intercepted request can't be continued as is -- you either need to cancel it or to provide
-     * the response body. The stream only supports sequential read, IO.read will fail if the position
-     * is specified.
-     */
-    'Network.takeResponseBodyForInterceptionAsStream': {
-      paramsType: [Protocol.Network.TakeResponseBodyForInterceptionAsStreamRequest];
-      returnType: Protocol.Network.TakeResponseBodyForInterceptionAsStreamResponse;
-    };
-    /**
      * This method sends a new XMLHttpRequest which is identical to the original one. The following
      * parameters should be identical: method, url, async, request body, extra headers, withCredentials
      * attribute, user, password.
@@ -3647,14 +3680,6 @@ export namespace ProtocolMapping {
      */
     'Network.setAttachDebugStack': {
       paramsType: [Protocol.Network.SetAttachDebugStackRequest];
-      returnType: void;
-    };
-    /**
-     * Sets the requests to intercept that match the provided patterns and optionally resource types.
-     * Deprecated, please use Fetch.enable instead.
-     */
-    'Network.setRequestInterception': {
-      paramsType: [Protocol.Network.SetRequestInterceptionRequest];
       returnType: void;
     };
     /**
@@ -4140,12 +4165,26 @@ export namespace ProtocolMapping {
       returnType: Protocol.Page.GetManifestIconsResponse;
     };
     /**
-     * Returns the unique (PWA) app id.
+     * Returns the unique (PWA) app id, along with IWA bundle ID and parent app info.
      * Only returns values if the feature flag 'WebAppEnableManifestId' is enabled
      */
     'Page.getAppId': {
       paramsType: [];
       returnType: Protocol.Page.GetAppIdResponse;
+    };
+    /**
+     * Returns the list of installed child Sub-Apps for the inspected parent app.
+     */
+    'Page.getSubApps': {
+      paramsType: [];
+      returnType: Protocol.Page.GetSubAppsResponse;
+    };
+    /**
+     * Returns the list of sibling Sub-Apps sharing the same parent app if the inspected context is a Sub-App.
+     */
+    'Page.getSiblingSubApps': {
+      paramsType: [];
+      returnType: Protocol.Page.GetSiblingSubAppsResponse;
     };
     'Page.getAdScriptAncestry': {
       paramsType: [Protocol.Page.GetAdScriptAncestryRequest];
@@ -4356,6 +4395,20 @@ export namespace ProtocolMapping {
     'Page.startScreencast': {
       paramsType: [Protocol.Page.StartScreencastRequest?];
       returnType: void;
+    };
+    /**
+     * Starts screencast video recording.
+     */
+    'Page.startScreenRecording': {
+      paramsType: [Protocol.Page.StartScreenRecordingRequest?];
+      returnType: Protocol.Page.StartScreenRecordingResponse;
+    };
+    /**
+     * Stops screencast video recording.
+     */
+    'Page.stopScreenRecording': {
+      paramsType: [];
+      returnType: Protocol.Page.StopScreenRecordingResponse;
     };
     /**
      * Force the page stop all navigations and pending resource fetches.
@@ -4894,52 +4947,40 @@ export namespace ProtocolMapping {
       returnType: Protocol.Storage.ClearTrustTokensResponse;
     };
     /**
-     * Gets metadata for an origin's shared storage.
+     * Returns all stored Private Verification Tokens for the current browsing
+     * context.
      */
-    'Storage.getSharedStorageMetadata': {
-      paramsType: [Protocol.Storage.GetSharedStorageMetadataRequest];
-      returnType: Protocol.Storage.GetSharedStorageMetadataResponse;
+    'Storage.getPrivateVerificationTokens': {
+      paramsType: [];
+      returnType: Protocol.Storage.GetPrivateVerificationTokensResponse;
     };
     /**
-     * Gets the entries in an given origin's shared storage.
+     * Returns the configured Private Verification Tokens issuers and their redeemer
+     * origins.
      */
-    'Storage.getSharedStorageEntries': {
-      paramsType: [Protocol.Storage.GetSharedStorageEntriesRequest];
-      returnType: Protocol.Storage.GetSharedStorageEntriesResponse;
+    'Storage.getPrivateVerificationTokensIssuerConfigs': {
+      paramsType: [];
+      returnType: Protocol.Storage.GetPrivateVerificationTokensIssuerConfigsResponse;
     };
     /**
-     * Sets entry with `key` and `value` for a given origin's shared storage.
+     * Removes all Private Verification Tokens issued by the provided issuerOrigin.
      */
-    'Storage.setSharedStorageEntry': {
-      paramsType: [Protocol.Storage.SetSharedStorageEntryRequest];
+    'Storage.clearPrivateVerificationTokens': {
+      paramsType: [Protocol.Storage.ClearPrivateVerificationTokensRequest];
       returnType: void;
     };
     /**
-     * Deletes entry for `key` (if it exists) for a given origin's shared storage.
+     * Removes a specific Private Verification Token by its ID.
      */
-    'Storage.deleteSharedStorageEntry': {
-      paramsType: [Protocol.Storage.DeleteSharedStorageEntryRequest];
+    'Storage.deletePrivateVerificationToken': {
+      paramsType: [Protocol.Storage.DeletePrivateVerificationTokenRequest];
       returnType: void;
     };
     /**
-     * Clears all entries for a given origin's shared storage.
+     * Set tracking for Private Verification Tokens.
      */
-    'Storage.clearSharedStorageEntries': {
-      paramsType: [Protocol.Storage.ClearSharedStorageEntriesRequest];
-      returnType: void;
-    };
-    /**
-     * Resets the budget for `ownerOrigin` by clearing all budget withdrawals.
-     */
-    'Storage.resetSharedStorageBudget': {
-      paramsType: [Protocol.Storage.ResetSharedStorageBudgetRequest];
-      returnType: void;
-    };
-    /**
-     * Enables/disables issuing of sharedStorageAccessed events.
-     */
-    'Storage.setSharedStorageTracking': {
-      paramsType: [Protocol.Storage.SetSharedStorageTrackingRequest];
+    'Storage.setPrivateVerificationTokensTracking': {
+      paramsType: [Protocol.Storage.SetPrivateVerificationTokensTrackingRequest];
       returnType: void;
     };
     /**
@@ -4962,14 +5003,6 @@ export namespace ProtocolMapping {
     'Storage.runBounceTrackingMitigations': {
       paramsType: [];
       returnType: Protocol.Storage.RunBounceTrackingMitigationsResponse;
-    };
-    /**
-     * Returns the effective Related Website Sets in use by this profile for the browser
-     * session. The effective Related Website Sets will not change during a browser session.
-     */
-    'Storage.getRelatedWebsiteSets': {
-      paramsType: [];
-      returnType: Protocol.Storage.GetRelatedWebsiteSetsResponse;
     };
     /**
      * Returns information about the system.
@@ -5566,13 +5599,7 @@ export namespace ProtocolMapping {
       returnType: void;
     };
     /**
-     * Edits JavaScript source live.
-     *
-     * In general, functions that are currently on the stack can not be edited with
-     * a single exception: If the edited function is the top-most stack frame and
-     * that is the only activation of that function on the stack. In this case
-     * the live edit will be successful and a `Debugger.restartFrame` for the
-     * top-most function is automatically triggered.
+     * Live edit is no longer supported and this command always fails with a "no longer available" error.
      */
     'Debugger.setScriptSource': {
       paramsType: [Protocol.Debugger.SetScriptSourceRequest];

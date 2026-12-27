@@ -1,10 +1,10 @@
 Name: Ink
 URL: https://github.com/google/ink.git
 Version: N/A
-Revision: e781093cb91ad22a666f1880f5122fe2ed30ecfd
+Revision: 1d5a871aefe0a401685cd4388b9b92f9b1c5cadb
 Update Mechanism: Autoroll
 License: Apache-2.0
-License File: LICENSE
+License File: src/LICENSE
 Shipped: yes
 Security Critical: yes
 

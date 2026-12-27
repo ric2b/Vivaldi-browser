@@ -9,7 +9,7 @@ import("../../../../scripts/build/typescript/typescript.gni")
 devtools_ui_module("overlays") {
   sources = [ "OverlaysImpl.ts" ]
 
-  deps = [
+  ts_deps = [
     "../../../core/common:bundle",
     "../../../core/i18n:bundle",
     "../../../core/platform:bundle",
@@ -26,7 +26,7 @@ devtools_ui_module("overlays") {
 devtools_entrypoint("bundle") {
   entrypoint = "overlays.ts"
 
-  deps = [ ":overlays" ]
+  ts_deps = [ ":overlays" ]
 
   visibility = [
     ":*",
@@ -41,17 +41,17 @@ devtools_ui_module("unittests") {
 
   sources = [ "OverlaysImpl.test.ts" ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "..:bundle",
     "../../../core/common:bundle",
     "../../../models/ai_assistance:bundle",
     "../../../models/trace:bundle",
     "../../../testing",
+    "../../../ui/components/dialogs:bundle",
     "../../../ui/components/render_coordinator:bundle",
     "../../../ui/legacy:bundle",
     "../../../ui/legacy/components/perf_ui:bundle",
-    "../../common:bundle",
     "components:bundle",
   ]
 }

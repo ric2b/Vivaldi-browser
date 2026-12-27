@@ -6,6 +6,7 @@ package org.chromium.content_public.browser;
 
 import android.os.Build;
 
+import org.chromium.base.ContextUtils;
 import org.chromium.base.MutableBooleanParamWithSafeDefault;
 import org.chromium.base.MutableFlagWithSafeDefault;
 import org.chromium.base.MutableIntParamWithSafeDefault;
@@ -14,6 +15,7 @@ import org.chromium.components.cached_flags.CachedFlag;
 import org.chromium.content.common.ContentInternalFeatures;
 import org.chromium.content_public.common.ContentFeatures;
 import org.chromium.ui.accessibility.AccessibilityFeatures;
+import org.chromium.ui.base.DeviceInput;
 
 import java.util.List;
 
@@ -28,16 +30,10 @@ public class ContentFeatureList {
     // Alphabetical:
     public static final String ACCESSIBILITY_ATOMIC_LIVE_REGIONS = "AccessibilityAtomicLiveRegions";
 
-    public static final String ACCESSIBILITY_DEPRECATE_TYPE_ANNOUNCE =
-            "AccessibilityDeprecateTypeAnnounce";
-
     public static final String ACCESSIBILITY_EXTENDED_SELECTION = "AccessibilityExtendedSelection";
 
     public static final String ACCESSIBILITY_IME_GET_FORMATTED_TEXT =
             "AccessibilityImeGetFormattedText";
-
-    public static final String ACCESSIBILITY_IMPROVE_LIVE_REGION_ANNOUNCE =
-            "AccessibilityImproveLiveRegionAnnounce";
 
     public static final String ACCESSIBILITY_PAGE_ZOOM_V2 = "AccessibilityPageZoomV2";
 
@@ -49,7 +45,6 @@ public class ContentFeatureList {
     public static final String ACCESSIBILITY_SET_SELECTABLE_ON_ALL_NODES_WITH_TEXT =
             "AccessibilitySetSelectableOnAllNodesWithText";
 
-    public static final String ACCESSIBILITY_UNIFIED_SNAPSHOTS = "AccessibilityUnifiedSnapshots";
     public static final String ACCESSIBILITY_MANAGE_BROADCAST_RECEIVER_ON_BACKGROUND =
             "AccessibilityManageBroadcastReceiverOnBackground";
 
@@ -94,6 +89,8 @@ public class ContentFeatureList {
 
     public static final String WEB_BLUETOOTH_NEW_PERMISSIONS_BACKEND =
             "WebBluetoothNewPermissionsBackend";
+
+    public static final String WEB_HID = "WebHID";
 
     public static final String WEB_IDENTITY_DIGITAL_CREDENTIALS = "WebIdentityDigitalCredentials";
 
@@ -147,7 +144,14 @@ public class ContentFeatureList {
                             ContentFeatureMap.getInstance(),
                             AccessibilityFeatures
                                     .ACCESSIBILITY_MAGNIFICATION_FOLLOWS_FOCUS_NO_KEYBOARD,
-                            false);
+                            true);
+
+    public static boolean isAccessibilityMagnificationFollowsFocusEnabled() {
+        if (DeviceInput.supportsKeyboard(ContextUtils.getApplicationContext())) {
+            return sAccessibilityMagnificationFollowsFocusKeyboardAttached.isEnabled();
+        }
+        return sAccessibilityMagnificationFollowsFocusNoKeyboard.isEnabled();
+    }
 
     public static final MutableFlagWithSafeDefault sAccessibilityRequestScopedContentChangedEvents =
             new MutableFlagWithSafeDefault(

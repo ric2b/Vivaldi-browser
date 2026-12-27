@@ -22,13 +22,17 @@
 
 #include "base/check_deref.h"
 #include "base/i18n/case_conversion.h"
+#include "base/i18n/icubridge/icu_bridge.h"
+#include "base/i18n/icubridge/normalizer.h"
 #include "base/i18n/unicodestring.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
 #include "components/autofill/core/browser/webdata/autocomplete/autocomplete_entry_label_sensitive.h"
-#include "components/autofill/core/browser/webdata/autofill_table_utils.h"
+#include "components/autofill/core/browser/webdata/autofill_table_util.h"
 #include "components/autofill/core/common/autofill_clock.h"
 #include "components/autofill/core/common/autofill_constants.h"
+#include "components/autofill/core/common/autofill_features.h"
+#include "components/autofill/core/common/autofill_prefs.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/webdata/common/web_database.h"
 #include "components/webdata/common/web_database_table.h"
@@ -37,7 +41,6 @@
 #include "sql/table_management_helpers.h"
 #include "sql/transaction.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
-#include "third_party/icu/source/common/unicode/normalizer2.h"
 #include "third_party/icu/source/common/unicode/uchar.h"
 #include "third_party/icu/source/common/unicode/unistr.h"
 #include "third_party/icu/source/common/unicode/urename.h"
@@ -93,14 +96,12 @@ time_t GetEndTime(base::Time end) {
 //   Kanji, Hangul, Greek, Cyrillic, etc.
 //   5. Unicode NFKC normalization - canonicalization for string comparison.
 std::u16string NormalizeLabel(std::u16string_view label_view) {
-  icu::UnicodeString uni_label(label_view.data(), label_view.length());
-
-  UErrorCode status = U_ZERO_ERROR;
-  const icu::Normalizer2* normalizer =
-      icu::Normalizer2::getNFKCInstance(status);
-  if (U_SUCCESS(status)) {
-    uni_label = normalizer->normalize(uni_label, status);
-  }
+  std::u16string normalized_label =
+      base::i18n::IcuBridge::GetInstance().normalizer().Normalize(
+          base::i18n::IcuBridge::Normalizer::NormalizationForm::NFKC,
+          label_view);
+  icu::UnicodeString uni_label(normalized_label.data(),
+                               normalized_label.length());
 
   int32_t start = 0;
   int32_t end = uni_label.length() - 1;
@@ -133,12 +134,14 @@ AutocompleteSearchResultLabelSensitive::AutocompleteSearchResultLabelSensitive(
     const MatchingType matching_type,
     std::u16string query_name,
     std::u16string query_label,
-    const int count)
+    const int count,
+    base::Time date_last_used)
     : value_(std::move(value)),
       matching_type_(matching_type),
       query_name_(std::move(query_name)),
       query_label_(std::move(query_label)),
-      count_(count) {}
+      count_(count),
+      date_last_used_(date_last_used) {}
 
 AutocompleteSearchResultLabelSensitive::
     ~AutocompleteSearchResultLabelSensitive() = default;
@@ -239,7 +242,8 @@ bool AutocompleteTableLabelSensitive::GetFormValuesForElementNameAndLabel(
       "  END AS matching_type, "
       "  name AS query_name, "
       "  label AS query_label, "
-      "  MAX(count) AS max_count "
+      "  MAX(count) AS max_count, "
+      "  MAX(date_last_used) AS max_date_last_used "
       "FROM autocomplete, inputs "
       "WHERE (name = inputs._name OR (label != '' AND label_normalized = "
       "inputs._label)) AND value_lower LIKE inputs._prefix ESCAPE '\\' "
@@ -271,7 +275,8 @@ bool AutocompleteTableLabelSensitive::GetFormValuesForElementNameAndLabel(
         /*matching_type=*/ToSafeMatchingType(s.ColumnInt(1)),
         /*query_name=*/s.ColumnString16(2),
         /*query_label=*/s.ColumnString16(3),
-        /*count=*/s.ColumnInt(4));
+        /*count=*/s.ColumnInt(4),
+        /*date_last_used=*/base::Time::FromTimeT(s.ColumnInt64(5)));
     if (seen_results.insert(current_result).second) {
       entries.push_back(current_result);
     }
@@ -557,6 +562,37 @@ bool AutocompleteTableLabelSensitive::InitMainTable() {
                                {kName, kLabel, kValue});
   }
   return true;
+}
+
+bool AutocompleteTableLabelSensitive::MigrateDataFromLegacyTable() {
+  sql::Transaction transaction(db());
+  if (!transaction.Begin()) {
+    return false;
+  }
+
+  if (!db()->DoesTableExist("autofill")) {
+    return true;
+  }
+
+  if (!db()->Execute("DELETE FROM autocomplete")) {
+    return false;
+  }
+  if (!db()->Execute(
+          "INSERT INTO autocomplete (name, value, label, label_normalized, "
+          "value_lower, date_created, date_last_used, count) "
+          "SELECT "
+          "    name, "
+          "    value, "
+          "    '' as label, "
+          "    '' as label_normalized, "
+          "    value_lower, "
+          "    date_created, "
+          "    date_last_used, "
+          "    count "
+          "FROM autofill")) {
+    return false;
+  }
+  return transaction.Commit();
 }
 
 }  // namespace autofill

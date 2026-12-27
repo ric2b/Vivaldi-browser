@@ -19,7 +19,7 @@ enum IsolatedWorldIDs : int32_t {
   ISOLATED_WORLD_ID_CONTENT_END,
   // If any embedder has more than 10 custom isolated worlds that will be run
   // via RenderFrameImpl::OnJavaScriptExecuteRequestInIsolatedWorld update this.
-  ISOLATED_WORLD_ID_MAX = ISOLATED_WORLD_ID_CONTENT_END + 10,
+  ISOLATED_WORLD_ID_MAX = ISOLATED_WORLD_ID_CONTENT_END + 11,
 };
 // LINT.ThenChange(//content/public/android/java/src/org/chromium/content_public/common/IsolatedWorldIds.java)
 }  // namespace content

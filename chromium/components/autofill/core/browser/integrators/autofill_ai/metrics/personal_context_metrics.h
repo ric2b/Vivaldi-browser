@@ -12,6 +12,13 @@
 
 namespace autofill {
 
+// Delay before logging the non-eligibility reason on startup. Instead of
+// reporting immediately at startup (which would incorrectly report non-eligible
+// before preferences are loaded from disk), this delay ensures initial
+// preference and device state have been populated.
+inline constexpr base::TimeDelta kNonEligibilityLoggingDelayOnStartup =
+    base::Seconds(30);
+
 class AutofillAiPersonalContextAccessManager;
 class EntityDataManager;
 
@@ -43,6 +50,30 @@ enum class PersonalContextPrefetchTriggerResult {
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/autofill/enums.xml:AutofillAiPersonalContextPrefetchTriggerResult)
 
+// LINT.IfChange(AutofillAiPersonalContextPrefetchEntityValidationResult)
+// Represents the result of validating an entity received from Personal Context
+// during Ambient Autofill prefetch. Logged to UMA.
+enum class PersonalContextPrefetchEntityValidationResult {
+  // Entity satisfies all import constraints and freshness TTL requirements.
+  kValid = 0,
+  // Entity does not meet schema import constraints (missing required
+  // attributes).
+  kFailedImportConstraints = 1,
+  // Entity has expired beyond the allowable TTL freshness window.
+  kFailedTtlExpired = 2,
+  // Entity is missing the required date attribute used for TTL evaluation.
+  kFailedTtlMissingDate = 3,
+  // Entity date attribute cannot be parsed into a valid YYYY-MM-DD date.
+  kFailedTtlInvalidDate = 4,
+  // Entity type is not supported by Ambient Autofill (e.g. KTN or Redress
+  // Number).
+  kUnsupportedEntityType = 5,
+  // Entity does not have any source attached in its payload.
+  kFailedMissingSource = 6,
+  kMaxValue = kFailedMissingSource,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/autofill/enums.xml:AutofillAiPersonalContextPrefetchEntityValidationResult)
+
 // Returns the readiness state of the prefetch cache for `entity_type` when the
 // user first interacts with an Ambient Autofill supported field of that type.
 PersonalContextCacheReadinessOnFirstInteraction GetCacheReadinessState(
@@ -53,6 +84,7 @@ PersonalContextCacheReadinessOnFirstInteraction GetCacheReadinessState(
 // Logs the readiness state of the prefetch cache on the user's first
 // interaction with an Ambient Autofill supported field.
 void LogPersonalContextCacheReadinessOnFirstInteraction(
+    EntityType type,
     PersonalContextCacheReadinessOnFirstInteraction readiness);
 
 // Logs the unique prefetch trigger outcomes present in a batch of requested
@@ -69,6 +101,15 @@ void LogPersonalContextPrefetchTotalLatency(EntityType type,
 // Logs the non-eligibility reason for personal context.
 void LogPersonalContextNonEligibilityReason(
     personal_context::PersonalContextNonEligibilityReason reason);
+
+// Logs the validation outcome when filtering entities extracted from Personal
+// Context prefetch responses for Ambient Autofill.
+void LogPersonalContextPrefetchEntityValidationResult(
+    EntityType type,
+    PersonalContextPrefetchEntityValidationResult result);
+
+// Logs the number of entities filtered out due to suppression during prefetch.
+void LogEntitySuppressionEntitiesFilteredPerPrefetch(size_t count);
 
 }  // namespace autofill
 

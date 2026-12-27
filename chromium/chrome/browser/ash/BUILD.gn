@@ -55,6 +55,8 @@ source_set("unit_tests") {
     "//chromeos/ash/services/multidevice_setup/public/cpp:test_support",
     "//chromeos/dbus/power",
     "//chromeos/dbus/tpm_manager",
+    "//components/account_id",
+    "//components/account_id:test_support",
     "//components/policy/core/browser",
     "//components/policy/core/browser:test_support",
     "//components/prefs:test_support",
@@ -139,7 +141,6 @@ source_set("unit_tests") {
     "//chrome/browser/ash/ownership:unit_tests",
     "//chrome/browser/ash/phonehub:unit_tests",
     "//chrome/browser/ash/platform_keys:unit_tests",
-    "//chrome/browser/ash/plugin_vm:unit_tests",
     "//chrome/browser/ash/policy/arc:unit_tests",
     "//chrome/browser/ash/policy/core:unit_tests",
     "//chrome/browser/ash/policy/dlp:unit_tests",
@@ -212,6 +213,7 @@ source_set("unit_tests") {
     # the other for test only modules, then let this target depend on
     # the latter.
     "//chrome/browser/ash/ownership",
+    "//chrome/test/base:testing_browser_process",
   ]
 
   if (is_cfm) {
@@ -219,10 +221,6 @@ source_set("unit_tests") {
   }
 
   data = [ "//chromeos/test/data/" ]
-
-  # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-  # enable the diagnostic by removing this line.
-  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
 }
 
 group("browser_tests") {
@@ -246,7 +244,6 @@ group("browser_tests") {
     "//chrome/browser/ash/arc:browser_tests",
     "//chrome/browser/ash/audio:browser_tests",
     "//chrome/browser/ash/base:browser_tests",
-    "//chrome/browser/ash/bluetooth:browser_tests",
     "//chrome/browser/ash/boca/on_task:browser_tests",
     "//chrome/browser/ash/boca/spotlight:browser_tests",
     "//chrome/browser/ash/bruschetta:browser_tests",
@@ -267,14 +264,12 @@ group("browser_tests") {
     "//chrome/browser/ash/file_manager:browser_tests",
     "//chrome/browser/ash/file_suggest:browser_tests",
     "//chrome/browser/ash/file_system_provider:browser_tests",
-    "//chrome/browser/ash/first_party_sets:browser_tests",
     "//chrome/browser/ash/floating_sso:browser_tests",
     "//chrome/browser/ash/frozen_update:browser_tests",
     "//chrome/browser/ash/geolocation:browser_tests",
     "//chrome/browser/ash/guest_os:browser_tests",
     "//chrome/browser/ash/input_device_settings:browser_tests",
     "//chrome/browser/ash/input_method:browser_tests",
-    "//chrome/browser/ash/isolated_web_app:browser_tests",
     "//chrome/browser/ash/kcer:browser_tests",
     "//chrome/browser/ash/kerberos:browser_tests",
     "//chrome/browser/ash/locale:browser_tests",
@@ -318,6 +313,7 @@ group("browser_tests") {
     "//chrome/browser/ash/printing/print_management:browser_tests",
     "//chrome/browser/ash/privacy_hub:browser_tests",
     "//chrome/browser/ash/remote_apps:browser_tests",
+    "//chrome/browser/ash/set_shape:browser_tests",
     "//chrome/browser/ash/smb_client:browser_tests",
     "//chrome/browser/ash/system:browser_tests",
     "//chrome/browser/ash/system_web_apps:browser_tests",
@@ -380,7 +376,6 @@ group("fuzzers") {
     deps += [
       "//chrome/browser/ash/policy/fuzzer:policy_fuzzer",
       "//chrome/browser/ash/policy/remote_commands:policy_remote_commands_fuzzer",
-      "//chrome/browser/ash/policy/reporting:policy_single_install_event_log_fuzzer",
     ]
   }
 }

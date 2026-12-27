@@ -32,10 +32,10 @@ namespace internal {
 template <typename Scalar_, typename StorageIndex_>
 class MappedSuperNodalMatrix {
  public:
-  typedef Scalar_ Scalar;
-  typedef StorageIndex_ StorageIndex;
-  typedef Matrix<StorageIndex, Dynamic, 1> IndexVector;
-  typedef Matrix<Scalar, Dynamic, 1> ScalarVector;
+  using Scalar = Scalar_;
+  using StorageIndex = StorageIndex_;
+  using IndexVector = Matrix<StorageIndex, Dynamic, 1>;
+  using ScalarVector = Matrix<Scalar, Dynamic, 1>;
 
  public:
   MappedSuperNodalMatrix() {}
@@ -291,9 +291,9 @@ void MappedSuperNodalMatrix<Scalar, Index_>::solveTransposedInPlace(MatrixBase<D
                                                                                  OuterStride<>(lda));
       typename Dest::RowsBlockXpr U = X.derived().middleRows(fsupc, nsupc);
       EIGEN_IF_CONSTEXPR (Conjugate)
-        U = U - A.adjoint() * work.topRows(nrow);
+        U.noalias() -= A.adjoint() * work.topRows(nrow);
       else
-        U = U - A.transpose() * work.topRows(nrow);
+        U.noalias() -= A.transpose() * work.topRows(nrow);
 
       // Triangular solve (of transposed diagonal block)
       new (&A) Map<const Matrix<Scalar, Dynamic, Dynamic, ColMajor>, 0, OuterStride<> >(&(Lval[luptr]), nsupc, nsupc,

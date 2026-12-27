@@ -8,7 +8,7 @@
 #include "base/timer/elapsed_timer.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_parse_html_unsafe_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_sanitizer_sanitizerconfig_sanitizerpresets.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedparseroptions.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedhtmlparseroptions.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/document_fragment.h"
 #include "third_party/blink/renderer/core/dom/element.h"
@@ -27,6 +27,7 @@
 #include "third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.h"
 #include "third_party/blink/renderer/core/sanitizer/sanitizer.h"
 #include "third_party/blink/renderer/core/sanitizer/sanitizer_api.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_html_parser_options.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_types_util.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
@@ -104,8 +105,7 @@ DocumentFragment* ParseHTMLFragmentInternal(
       // newly-created elements are using the same registry as the tree scope.
       // If they're the same, we don't need to set registry on the descendants
       // as the descendants can look up the registry from tree scope like usual.
-      if (RuntimeEnabledFeatures::ScopedCustomElementRegistryEnabled() &&
-          registry != context_element->GetTreeScope().customElementRegistry()) {
+      if (registry != context_element->GetTreeScope().customElementRegistry()) {
         for (Element& element : ElementTraversal::DescendantsOf(*fragment)) {
           element.SetCustomElementRegistry(
               CustomElementRegistryAssignment::ResolveNullableRegistry(
@@ -165,7 +165,7 @@ inline void RemoveElementPreservingChildren(DocumentFragment* fragment,
 
 }  // namespace
 
-FragmentParserOptions::FragmentParserOptions(TrustedParserOptions* options)
+FragmentParserOptions::FragmentParserOptions(TrustedHTMLParserOptions* options)
     : trust_mode_(TrustMode::kTrusted),
       run_scripts_((options->runScripts() &&
                     RuntimeEnabledFeatures::SetHTMLCanRunScriptsEnabled())
@@ -193,14 +193,14 @@ FragmentParserOptions::FragmentParserOptions(SetHTMLOptions* options)
 
 // static
 FragmentParserOptions FragmentParserOptions::From(
-    const V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions* options) {
+    const V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions* options) {
   switch (options->GetContentType()) {
-    case V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions::ContentType::
+    case V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions::ContentType::
         kSetHTMLUnsafeOptions:
       return FragmentParserOptions(options->GetAsSetHTMLUnsafeOptions());
-    case V8UnionSetHTMLUnsafeOptionsOrTrustedParserOptions::ContentType::
-        kTrustedParserOptions:
-      return FragmentParserOptions(options->GetAsTrustedParserOptions());
+    case V8UnionSetHTMLUnsafeOptionsOrTrustedHTMLParserOptions::ContentType::
+        kTrustedHTMLParserOptions:
+      return FragmentParserOptions(options->GetAsTrustedHTMLParserOptions());
   }
 }
 
@@ -211,22 +211,18 @@ FragmentParserConfig FragmentParserConfig::ForContainer(
     const AtomicString& interface_name,
     const AtomicString& property_name) {
   CHECK(context->IsElementNode() || context->IsShadowRoot());
-  return {
-      .sanitizer_mode = mode,
-      .parse_declarative_shadows =
-          FragmentParserConfig::ParseDeclarativeShadowRoots::kParse,
-      .force_html = FragmentParserConfig::ForceHtml::kForce,
-      .interface_name = interface_name,
-      .property_name = property_name,
-      .context_element = context->IsElementNode()
-                             ? To<Element>(context)
-                             : &To<ShadowRoot>(context)->host(),
-      .registry =
-          context->IsElementNode()
-              ? (RuntimeEnabledFeatures::ScopedCustomElementRegistryEnabled()
-                     ? To<Element>(context)->customElementRegistry()
-                     : nullptr)
-              : To<ShadowRoot>(context)->customElementRegistry()};
+  return {.sanitizer_mode = mode,
+          .parse_declarative_shadows =
+              FragmentParserConfig::ParseDeclarativeShadowRoots::kParse,
+          .force_html = FragmentParserConfig::ForceHtml::kForce,
+          .interface_name = interface_name,
+          .property_name = property_name,
+          .context_element = context->IsElementNode()
+                                 ? To<Element>(context)
+                                 : &To<ShadowRoot>(context)->host(),
+          .registry = context->IsElementNode()
+                          ? To<Element>(context)->customElementRegistry()
+                          : To<ShadowRoot>(context)->customElementRegistry()};
 }
 
 DocumentFragment* ParseHTMLFragment(const String& markup,
@@ -243,8 +239,17 @@ DocumentFragment* ParseHTMLFragment(const String& markup,
           : kAllowScriptingContent;
 
   const bool should_sanitize =
-      options.sanitizer_init() ||
+      options.WillSanitize() ||
       (config.sanitizer_mode == Sanitizer::Mode::kSafe);
+
+  if (should_sanitize &&
+      config.force_html != FragmentParserConfig::ForceHtml::kForce &&
+      config.context_element &&
+      config.context_element->GetDocument().IsXMLDocument()) {
+    exception_state.ThrowTypeError(
+        "Sanitization is not supported in XML documents.");
+    return nullptr;
+  }
 
   StreamingSanitizer* streaming_sanitizer = nullptr;
   if (should_sanitize && RuntimeEnabledFeatures::StreamingSanitizerEnabled()) {
@@ -289,11 +294,9 @@ DocumentFragment* CreateContextualFragment(const String& html,
   // Use null registry to create fragment if the context element is a
   // template element as the container of the document fragment will be a
   // document fragment without browsing context.
-  CustomElementRegistry* registry =
-      (RuntimeEnabledFeatures::ScopedCustomElementRegistryEnabled() &&
-       IsA<HTMLTemplateElement>(element))
-          ? nullptr
-          : element->customElementRegistry();
+  CustomElementRegistry* registry = IsA<HTMLTemplateElement>(element)
+                                        ? nullptr
+                                        : element->customElementRegistry();
 
   DocumentFragment* fragment = blink::ParseHTMLFragment(
       html,

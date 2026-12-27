@@ -372,6 +372,7 @@
 <translation id="5166345991950198590">Прикажи најпосећеније сајтове</translation>
 <translation id="5191012692655103305">Добављање картица и историје...</translation>
 <translation id="5195305454041437917">Прикажи дугме X за уклањање предлога</translation>
+<translation id="5234764350956374838">Одбаци</translation>
 <translation id="5238642303473095117">Избриши податке</translation>
 <translation id="5245732982828228444">Овде ћете пронаћи своје белешке</translation>
 <translation id="5271549068863921519">Сачувај лозинку</translation>
@@ -392,6 +393,7 @@
 <translation id="5486261815000869482">Потврдите лозинку</translation>
 <translation id="5493100027274177356">Изворни текст је <ph name="SOURCE_TEXT" />, а преведени текст је <ph name="TRANSLATED_TEXT" /></translation>
 <translation id="5494016731375030300">Недавно затворене картице</translation>
+<translation id="5513807280330619196">Калкулатор</translation>
 <translation id="5517833250460609673">Видео записи или музика се не репродукују правилно</translation>
 <translation id="5519187824830275200">Сакриј ’Додај у...’</translation>
 <translation id="5521914729572529753">Бринем се за приватност или безбедност</translation>
@@ -450,6 +452,7 @@
 <translation id="6224086034182508647">Опције изгледа веб сајтова</translation>
 <translation id="6253990869902066991">Vivaldi неочекивано поново учитава веб странице</translation>
 <translation id="6257488392933423163">Прикажи као HTML</translation>
+<translation id="6266023433482799297">Прегледате веб страницу у режиму читања.</translation>
 <translation id="6275978505813092431">Унос слике</translation>
 <translation id="6329717714920146925">Веб сајтови (само приказ)</translation>
 <translation id="6346549829676591152">Омогући историју претраге</translation>
@@ -495,6 +498,7 @@
 <translation id="6875510405870945573">Изаберите жељени ниво блокирања.</translation>
 <translation id="6878199227380123461">Предност панелу превода</translation>
 <translation id="6887143077297974801">Није успело покретање синхронизације.</translation>
+<translation id="6895316675013246042">Добијте тренутне резултате рачунања док куцате у адресну траку, користећи уграђени локални калкулатор.</translation>
 <translation id="6896758677409633944">Копирај</translation>
 <translation id="6898471994345402432">Адреса претраге слика</translation>
 <translation id="691132463664340655">Тема прегледача</translation>

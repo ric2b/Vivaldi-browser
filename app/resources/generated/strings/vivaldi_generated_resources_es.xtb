@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Mostrar ortografía y gramática</translation>
 <translation id="159359590073980872">Caché de imagen</translation>
 <translation id="1601560923496285236">Aplicar</translation>
-<translation id="1603914832182249871">(Incógnito)</translation>
 <translation id="1627276047960621195">Descriptores de archivo</translation>
 <translation id="166278006618318542">Algoritmo de la clave pública del sujeto</translation>
 <translation id="1682548588986054654">Nueva ventana de incógnito</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">También controla la página que se muestra al buscar desde Omnibox.</translation>
 <translation id="174123615272205933">Personalizado</translation>
 <translation id="1744108098763830590">página de fondo</translation>
-<translation id="176587472219019965">&amp;Nueva ventana</translation>
 <translation id="1769104665586091481">Abrir enlace en una &amp;ventana nueva</translation>
 <translation id="1779468444204342338">Mínimos</translation>
 <translation id="1805822111539868586">Inspeccionar vistas</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Tamaño de papel</translation>
 <translation id="2322193970951063277">Cabecera y pie de página</translation>
 <translation id="2326931316514688470">&amp;Recargar aplicación</translation>
-<translation id="2327492829706409234">Activar aplicación</translation>
 <translation id="2348176352564285430">Aplicación: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Es posible que esta extensión pronto deje de ser compatible}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Reemplazo de texto</translation>
 <translation id="265390580714150011">Valor de campo</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Reactivar</translation>
 <translation id="2719936478972253983">Las siguientes cookies han sido bloqueadas</translation>
 <translation id="2721037002783622288">&amp;Buscar imagen en <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Revisar la ortografía y gramática</translation>
 <translation id="2785873697295365461">Descriptores de archivo</translation>
 <translation id="2825758591930162672">Clave pública del sujeto</translation>
-<translation id="2850541429955027218">Añadir tema</translation>
 <translation id="2881076733170862447">Al hacer clic en la extensión</translation>
 <translation id="2889064240420137087">Abrir enlace con...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> no se ha podido comunicar con la impresora. Asegúrate de que la impresora esté enchufada e inténtalo de nuevo.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Selecciona el directorio raíz de la extensión a empaquetar. Para actualizar una extensión, selecciona también el archivo de clave privada que se reusará.</translation>
 <translation id="3275778913554317645">Abrir como ventana</translation>
 <translation id="3280237271814976245">Guardar &amp;como...</translation>
-<translation id="3285322247471302225">Nueva pes&amp;taña</translation>
 <translation id="329838636886466101">Reparar</translation>
 <translation id="33022249435934718">GDI administra</translation>
 <translation id="3303818374450886607">Copias</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Atrás</translation>
 <translation id="3855441664322950881">Empaquetar extensión</translation>
 <translation id="3858860766373142691">Nombre</translation>
+<translation id="3860292630623580294">(Privado)</translation>
 <translation id="3861977424605124250">Mostrar al iniciar</translation>
 <translation id="3867944738977021751">Campos de certificado</translation>
-<translation id="3905761538810670789">Reparar aplicación</translation>
-<translation id="3908501907586732282">Activar extensión</translation>
 <translation id="3909701002594999354">Mostrar todos los &amp;controles</translation>
 <translation id="3909791450649380159">&amp;Cortar</translation>
-<translation id="3927932062596804919">Denegar</translation>
 <translation id="3936390757709632190">Abrir &amp;audio en una pestaña nueva</translation>
 <translation id="3943582379552582368">&amp;Atrás</translation>
 <translation id="3948116654032448504">&amp;Buscar imagen en <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Solo el administrador (<ph name="CUSTODIAN_NAME" />) puede modificar aplicaciones y extensiones.</translation>
 <translation id="4613271546271159013">Una extensión ha cambiado la página que se muestra al abrir una pestaña nueva.</translation>
 <translation id="4643612240819915418">Abrir &amp;vídeo en una pestaña nueva</translation>
-<translation id="4644205769234414680">Permitir en modo privado</translation>
 <translation id="4654801841330730814">Todas</translation>
 <translation id="4677772697204437347">Memoria de la GPU</translation>
 <translation id="4681930562518940301">Abrir &amp;imagen original en una pestaña nueva</translation>
@@ -244,7 +235,6 @@
 <translation id="4840096453115567876">¿Quieres salir del modo incógnito de todos modos?</translation>
 <translation id="4885692421645694729">Esta extensión no tiene acceso adicional al sitio</translation>
 <translation id="488785315393301722">Mostrar detalles</translation>
-<translation id="4895799941222633551">Crear &amp;atajo...</translation>
 <translation id="4912643508233590958">Activación inactiva</translation>
 <translation id="49265687513387605">No se ha podido transmitir la pantalla.  Comprueba si has confirmado la solicitud para empezar a compartir la pantalla.</translation>
 <translation id="4927753642311223124">Aquí no hay nada que ver, circulen.</translation>
@@ -253,7 +243,6 @@
 <translation id="4988526792673242964">Páginas</translation>
 <translation id="49896407730300355">Girar a la &amp;izquierda</translation>
 <translation id="4989966318180235467">Inspeccionar página de &amp;fondo</translation>
-<translation id="5027562294707732951">Añadir extensión</translation>
 <translation id="5039804452771397117">Permitir</translation>
 <translation id="5057110919553308744">Al hacer clic en la extensión</translation>
 <translation id="5059526285558225588">Elige lo que quieres compartir</translation>
@@ -277,11 +266,9 @@
 <translation id="536638840841140142">Ninguno</translation>
 <translation id="5370819323174483825">&amp;Recargar página</translation>
 <translation id="5398572795982417028">La referencia de página está fuera del límite, el cual es <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Crear &amp;atajo...</translation>
 <translation id="5425042808445046667">Continuar descargando</translation>
 <translation id="5427459444770871191">Girar a la &amp;derecha</translation>
 <translation id="5431318178759467895">Color</translation>
-<translation id="5485102783864353244">Añadir aplicación</translation>
 <translation id="5486561344817861625">Simular reinicio del navegador</translation>
 <translation id="5509693895992845810">Guardar &amp;como...</translation>
 <translation id="5542132724887566711">Perfil</translation>
@@ -351,6 +338,7 @@ Exponente público (<ph name="PUBLIC_EXPONENT_NUM_BITS" /> bits):
 <translation id="666731172850799929">Abrir en <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Guardar tu contraseña</translation>
 <translation id="6691936601825168937">&amp;Siguiente</translation>
+<translation id="6777775718361680843">Permitir en modo privado</translation>
 <translation id="6786747875388722282">Extensiones</translation>
 <translation id="6787839852456839824">Accesos directos</translation>
 <translation id="6812841287760418429">Mantener cambios</translation>
@@ -360,10 +348,8 @@ Exponente público (<ph name="PUBLIC_EXPONENT_NUM_BITS" /> bits):
 <translation id="6886871292305414135">Abrir enlace en una pes&amp;taña nueva</translation>
 <translation id="6892812721183419409">Abrir enlace como <ph name="USER" /></translation>
 <translation id="6900284862687837908">Aplicación de fondo: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Gestionar extensiones</translation>
 <translation id="6945221475159498467">Seleccionar</translation>
 <translation id="6955446738988643816">Inspeccionar ventana emergente</translation>
-<translation id="6970856801391541997">Imprimir páginas específicas</translation>
 <translation id="6991665348624301627">Selecciona un destino</translation>
 <translation id="7005848115657603926">Intervalo de páginas no válido, usa <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Margen inferior</translation>
@@ -481,7 +467,6 @@ Guarda tu archivo de clave en un lugar seguro. Lo necesitarás para crear versio
 <translation id="9170848237812810038">&amp;Deshacer</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" añadida</translation>
 <translation id="9218430445555521422">Establecer como predeterminado</translation>
-<translation id="93766956588638423">Reparar extensión</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Eliminar datos de navegación</translation>
 <translation id="994289308992179865">&amp;En bucle</translation>

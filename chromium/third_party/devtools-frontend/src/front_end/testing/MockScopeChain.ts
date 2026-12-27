@@ -64,10 +64,21 @@ export function parseScopeChain(scopeDescriptor: string): ScopePosition[] {
   if (blockScopeStart >= 0) {
     const blockScopeEnd = scopeDescriptor.indexOf('>');
     if (blockScopeEnd < 0) {
-      throw new Error('Test descriptor must contain matching "." for "<"');
+      throw new Error('Test descriptor must contain matching ">" for "<"');
     }
     scopeChain.unshift(scopePositionFromOffsets(
         scopeDescriptor, Protocol.Debugger.ScopeType.Block, blockScopeStart, blockScopeEnd + 1));
+  }
+
+  // Find the closure scope.
+  const closureScopeStart = scopeDescriptor.indexOf('[');
+  if (closureScopeStart >= 0) {
+    const closureScopeEnd = scopeDescriptor.indexOf(']');
+    if (closureScopeEnd < 0) {
+      throw new Error('Test descriptor must contain matching "]" for "["');
+    }
+    scopeChain.push(scopePositionFromOffsets(scopeDescriptor, Protocol.Debugger.ScopeType.Closure, closureScopeStart,
+                                             closureScopeEnd + 1));
   }
 
   return scopeChain;
@@ -205,7 +216,8 @@ export class MockDebuggerBackend {
       hash: '',
       hasSourceURL: Boolean(scriptDescription.hasSourceURL),
       ...(sourceMap ? {sourceMapURL: sourceMap.url} : null),
-      embedderName: scriptDescription.embedderName,
+      embedderName:
+          scriptDescription.embedderName ?? (scriptDescription.hasSourceURL ? undefined : scriptDescription.url),
       scriptLanguage: scriptDescription.scriptLanguage,
     },
                                      target.sessionId);
@@ -231,14 +243,13 @@ export class MockDebuggerBackend {
     return {scriptId: scriptId as Protocol.Runtime.ScriptId, lineNumber, columnNumber};
   }
 
-  #createProtocolScope(
-      type: Protocol.Debugger.ScopeType, object: Protocol.Runtime.RemoteObject, scriptId: string, startLine: number,
-      startColumn: number, endLine: number, endColumn: number): {
-    type: Protocol.Debugger.ScopeType,
-    object: Protocol.Runtime.RemoteObject,
+  #createProtocolScope(type: Protocol.Debugger.ScopeType, object: Protocol.Runtime.RemoteObject, scriptId: string,
+                       startLine: number, startColumn: number, endLine: number,
+                       endColumn: number): Protocol.Debugger.Scope&{
     startLocation: Protocol.Debugger.Location,
     endLocation: Protocol.Debugger.Location,
-  } {
+  }
+  {
     return {
       type,
       object,
@@ -259,23 +270,36 @@ export class MockDebuggerBackend {
   // start and end (if '<', '>' are missing then the nested scope is the function scope).
   // Other characters in |scopeDescriptor| are not significant (so that tests can use the other characters in
   // the descriptors to describe other assertions).
-  async createCallFrame(
-      target: SDK.Target.Target, script: {url: string, content: string}, scopeDescriptor: string,
-      sourceMap: {url: string, content: string}|null,
-      scopeObjects: Protocol.Runtime.RemoteObject[] = []): Promise<SDK.DebuggerModel.CallFrame> {
+  // Positions in |scopeDescriptor| are relative to the script content. For inline scripts (i.e. scripts with
+  // a `startLine` or `startColumn` but without a sourceURL), they are shifted into raw V8 positions, which
+  // are relative to the start of the surrounding document.
+  async createCallFrame(target: SDK.Target.Target, script: ScriptDescription, scopeDescriptor: string,
+                        sourceMap: {url: string, content: string}|null,
+                        scopeObjects: Protocol.Runtime.RemoteObject[] = [],
+                        emptyScopes: boolean[] = []): Promise<SDK.DebuggerModel.CallFrame> {
     const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel) as SDK.DebuggerModel.DebuggerModel;
     const scriptObject = await this.addScript(target, script, sourceMap);
 
+    const lineOffset = script.hasSourceURL ? 0 : script.startLine ?? 0;
+    const columnOffset = script.hasSourceURL ? 0 : script.startColumn ?? 0;
+    const toRawLine = (line: number): number => line + lineOffset;
+    const toRawColumn = (line: number, column: number): number => line === 0 ? column + columnOffset : column;
+
     const parsedScopes = parseScopeChain(scopeDescriptor);
     const scopeChain = parsedScopes.map(
-        s => this.#createProtocolScope(
-            s.type, {type: Protocol.Runtime.RemoteObjectType.Object}, scriptObject.scriptId, s.startLine, s.startColumn,
-            s.endLine, s.endColumn));
+        s => this.#createProtocolScope(s.type, {type: Protocol.Runtime.RemoteObjectType.Object}, scriptObject.scriptId,
+                                       toRawLine(s.startLine), toRawColumn(s.startLine, s.startColumn),
+                                       toRawLine(s.endLine), toRawColumn(s.endLine, s.endColumn)));
 
     const innerScope = scopeChain[0];
-    console.assert(scopeObjects.length < scopeChain.length);
+    console.assert(scopeObjects.length <= scopeChain.length);
     for (let i = 0; i < scopeObjects.length; ++i) {
       scopeChain[i].object = scopeObjects[i];
+    }
+    for (let i = 0; i < emptyScopes.length && i < scopeChain.length; ++i) {
+      if (emptyScopes[i]) {
+        scopeChain[i].empty = true;
+      }
     }
 
     const payload: Protocol.Debugger.CallFrame = {
@@ -315,7 +339,7 @@ export class MockDebuggerBackend {
     };
   }
 
-  setBreakpointByUrlToFail(url: string, lineNumber: number) {
+  setBreakpointByUrlToFail(url: string, lineNumber: number): void {
     const key = this.#getBreakpointKey(url, lineNumber);
     const responsePromise = Promise.resolve(serverError('Breakpoint error'));
     this.#setBreakpointByUrlResponses.set(key, {response: responsePromise, callback: () => {}, isOneShot: false});

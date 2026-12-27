@@ -141,6 +141,7 @@ cc_library(
         "@com_google_absl//absl/base:prefetch",
         "@com_google_absl//absl/cleanup",
         "@com_google_absl//absl/container:btree",
+        "@com_google_absl//absl/container:chunked_queue",
         "@com_google_absl//absl/container:fixed_array",
         "@com_google_absl//absl/container:flat_hash_map",
         "@com_google_absl//absl/container:flat_hash_set",
@@ -262,6 +263,7 @@ cc_library(
 
 cc_library(
     name = "quic_toy_client",
+    testonly = 1,
     srcs = [
         "quic/tools/quic_toy_client.cc",
     ],
@@ -271,6 +273,7 @@ cc_library(
     deps = [
         ":io_tool_support",
         ":quiche_core",
+        ":quiche_test_support",
         ":quiche_tool_support",
         "@boringssl//:crypto",
         "@com_google_absl//absl/status",
@@ -623,6 +626,7 @@ cc_binary(
 
 cc_binary(
     name = "quic_client",
+    testonly = 1,
     srcs = ["quic/tools/quic_client_bin.cc"],
     deps = [
         ":io_tool_support",
@@ -685,6 +689,7 @@ cc_binary(
         "@boringssl//:ssl",
         "@com_google_absl//absl/cleanup",
         "@com_google_absl//absl/container:flat_hash_map",
+        "@com_google_absl//absl/container:flat_hash_set",
         "@com_google_absl//absl/memory",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",

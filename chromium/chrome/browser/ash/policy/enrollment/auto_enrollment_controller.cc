@@ -139,6 +139,7 @@ void AutoEnrollmentController::Start() {
   // If Unified State Determination is turned off (e.g. by command line switch),
   // then enrollment will not be forced.
   if (!AutoEnrollmentTypeChecker::IsUnifiedStateDeterminationEnabled()) {
+    LOG(WARNING) << "State determination not enabled";
     UpdateState(AutoEnrollmentResult::kNoEnrollment);
     return;
   }
@@ -250,8 +251,9 @@ void AutoEnrollmentController::StartCleanupForcedReEnrollment() {
 
 void AutoEnrollmentController::StartRemoveFirmwareManagementParameters(
     bool service_is_ready) {
-  DCHECK(state_ == AutoEnrollmentResult::kNoEnrollment ||
-         state_ == AutoEnrollmentResult::kSuggestedEnrollment);
+  CHECK(state_ == AutoEnrollmentResult::kNoEnrollment ||
+            state_ == AutoEnrollmentResult::kSuggestedEnrollment,
+        base::NotFatalUntil::M160);
   if (!service_is_ready) {
     LOG(ERROR) << "Failed waiting for cryptohome D-Bus service availability.";
     progress_callbacks_.Notify(state_.value());
@@ -284,8 +286,9 @@ void AutoEnrollmentController::OnFirmwareManagementParametersRemoved(
 
 void AutoEnrollmentController::StartClearBlockDevmodeVpd(
     bool service_is_ready) {
-  DCHECK(state_ == AutoEnrollmentResult::kNoEnrollment ||
-         state_ == AutoEnrollmentResult::kSuggestedEnrollment);
+  CHECK(state_ == AutoEnrollmentResult::kNoEnrollment ||
+            state_ == AutoEnrollmentResult::kSuggestedEnrollment,
+        base::NotFatalUntil::M160);
   if (!service_is_ready) {
     LOG(ERROR)
         << "Failed waiting for session_manager D-Bus service availability.";

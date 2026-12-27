@@ -20,14 +20,15 @@ import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteController;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.embedder_support.util.UrlUtilities;
-import org.chromium.components.metrics.OmniboxEventProtos.OmniboxEventProto.PageClassification;
+import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
 import org.chromium.components.omnibox.AutocompleteInput;
 import org.chromium.components.omnibox.AutocompleteInput.AutocompleteState;
 import org.chromium.components.omnibox.AutocompleteRequestType;
 import org.chromium.components.omnibox.OmniboxCapabilities;
-import org.chromium.components.omnibox.OmniboxFeatures;
 import org.chromium.components.omnibox.OmniboxFocusReason;
+import org.chromium.components.omnibox.PageClassificationUtils;
 import org.chromium.components.omnibox.TextSelection;
+import org.chromium.components.omnibox.ToolModeProtoIntDef.ToolMode;
 import org.chromium.components.omnibox.ToolModeUtils;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.url.GURL;
@@ -42,8 +43,9 @@ import org.vivaldi.browser.common.VivaldiUrlConstants;
  * Fusebox / Omnibox session state object. Captures controllers and state details needed to fulfill
  * or reconstruct the user input. This object is associated with a specific {@link Profile}.
  *
- * <p>Unlike the AutocompleteInput - this class is permitted to hold external controllers required
- * to fulfill navigation request.
+ * <p>Unlike {@link AutocompleteInput} - this class is permitted to hold heavier-weight,
+ * non-serializable objects and external controllers required to fulfill navigation requests, in
+ * addition to {@link AutocompleteInput}.
  *
  * <ul>
  *   <li>All FuseboxSessionState members should be considered `final` from the moment the session is
@@ -69,7 +71,8 @@ public class FuseboxSessionState implements UserData {
                     FuseboxSessionState.this.onAttachmentListChanged();
                 }
             };
-    private final Callback<Integer> mOnRequestTypeChanged = this::onRequestTypeChanged;
+    private final Callback<@AutocompleteRequestType Integer> mOnRequestTypeChanged =
+            this::onRequestTypeChanged;
 
     /**
      * Details about the user input in the Omnibox. Retained to allow session reconstruction, for
@@ -111,19 +114,12 @@ public class FuseboxSessionState implements UserData {
 
     /** Constructs a new, empty FuseboxSessionState. */
     public FuseboxSessionState() {
-        if (OmniboxFeatures.sShowModelPicker.getValue()) {
-            mAutocompleteInput.getRequestTypeSupplier().addSyncObserver(mOnRequestTypeChanged);
-        }
+        mAutocompleteInput.getRequestTypeSupplier().addSyncObserver(mOnRequestTypeChanged);
     }
 
     /** Returns the WebContents of the contextual tasks WebUI associated with the fusebox. */
     public @Nullable WebContents getContextualTasksWebContents() {
         return mWebContents;
-    }
-
-    /** Returns whether the session is scoped to a specific AI task. */
-    public boolean isTaskScoped() {
-        return false;
     }
 
     /** Returns the current {@link Profile} for this session. */
@@ -164,10 +160,15 @@ public class FuseboxSessionState implements UserData {
         // Use current URL if the Retention is active as the starting input.
         // On eligible LFF devices the Omnibox should, by default, present the
         // current page URL (if the URL is eligible for display).
+        // Hub and Tab Search always start with an empty search box (see below), so the page URL
+        // must not become their initial input either. Otherwise an empty search box would be
+        // treated as text edited by the user (crbug.com/561860973).
         // Vivaldi VAB-12855: Vivaldi should always retain URL.
         boolean retainUrl =
                 OmniboxCapabilities.hasDesktopExperience(context) || BuildConfig.IS_VIVALDI;
         if (retainUrl
+                && !PageClassificationUtils.isHubOrTabSearch(
+                        mAutocompleteInput.getPageClassification())
                 && UrlBarData.shouldShowUrl(
                         mAutocompleteInput.getPageUrl(), /* isOffTheRecord= */ false)) {
             GURL pageUrl = mAutocompleteInput.getPageUrl();
@@ -179,19 +180,21 @@ public class FuseboxSessionState implements UserData {
             if (canStripTrailingSlash(pageUrl)) {
                 initialUserText = UrlUtilities.stripTrailingSlash(initialUserText);
             }
-            mAutocompleteInput.setInitialUserText(initialUserText);
+            mAutocompleteInput.setPreviewMatchUrl(pageUrl);
+            mAutocompleteInput.setInitialInput(initialUserText, pageUrl);
         } else {
-            mAutocompleteInput.setInitialUserText("");
+            mAutocompleteInput.setPreviewMatchUrl(null);
+            mAutocompleteInput.setInitialInput("", null);
         }
 
         // Apply the initial default value unless user text is already set.
         if (mAutocompleteInput.getUserText().isEmpty()
                 && mAutocompleteInput.getPageClassification()
-                        != PageClassification.ANDROID_SEARCH_WIDGET_VALUE
+                        != PageClassification.ANDROID_SEARCH_WIDGET
                 && mAutocompleteInput.getPageClassification()
-                        != PageClassification.ANDROID_SHORTCUTS_WIDGET_VALUE
-                && mAutocompleteInput.getPageClassification()
-                        != PageClassification.ANDROID_HUB_VALUE) {
+                        != PageClassification.ANDROID_SHORTCUTS_WIDGET
+                && !PageClassificationUtils.isHubOrTabSearch(
+                        mAutocompleteInput.getPageClassification())) {
             mAutocompleteInput
                     .setUserText(mAutocompleteInput.getInitialUserText())
                     .setSelection(
@@ -258,7 +261,7 @@ public class FuseboxSessionState implements UserData {
 
         if (mComposeBoxQueryControllerBridge == null) {
             mComposeBoxQueryControllerBridge =
-                    ComposeboxQueryControllerBridge.create(mProfile, mWebContents, isTaskScoped());
+                    ComposeboxQueryControllerBridge.create(mProfile, mWebContents);
         }
 
         if (mComposeBoxQueryControllerBridge != null && mFuseboxAttachmentModelList == null) {
@@ -289,13 +292,17 @@ public class FuseboxSessionState implements UserData {
 
     @Override
     public void destroy() {
-        if (mIsActive) {
-            deactivate();
-        }
+        // Do not `deactivate()` from here - if TabModel is destroyed before LocationBar is,
+        // deactivate() resets AutocompleteInput, triggering Autocomplete refresh, causing a crash.
+        // When destroying - there's no point in clearing up AutocompleteInput.
         tearDownSessionControllers();
-        if (OmniboxFeatures.sShowModelPicker.getValue()) {
-            mAutocompleteInput.getRequestTypeSupplier().removeObserver(mOnRequestTypeChanged);
+        if (mProfileSupplier != null && mPendingProfileCallback != null) {
+            mProfileSupplier.removeObserver(mPendingProfileCallback);
+            mPendingProfileCallback = null;
         }
+        mWebContents = null;
+        mIsActive = false;
+        mAutocompleteInput.getRequestTypeSupplier().removeObserver(mOnRequestTypeChanged);
     }
 
     /** Unlinks and destroys session controllers. */
@@ -341,8 +348,8 @@ public class FuseboxSessionState implements UserData {
     }
 
     private void onRequestTypeChanged(@AutocompleteRequestType int requestType) {
-        assert OmniboxFeatures.sShowModelPicker.getValue();
         if (mComposeBoxQueryControllerBridge != null) {
+            @ToolMode
             int toolMode =
                     ToolModeUtils.getToolModeForRequestType(
                             requestType, /* hasAttachments= */ false);
@@ -353,11 +360,6 @@ public class FuseboxSessionState implements UserData {
     /** Returns whether the Fusebox session is active. */
     public boolean isSessionActive() {
         return mIsActive;
-    }
-
-    /** Returns whether the session is a contextual tasks session. */
-    public boolean isContextualTasksState() {
-        return false;
     }
 
     /** Modifies this session input to have the values of the given input. */
@@ -390,6 +392,15 @@ public class FuseboxSessionState implements UserData {
         return mFuseboxAttachmentModelList;
     }
 
+    private static boolean canStripTrailingSlash(GURL url) {
+        return url.isValid()
+                && !url.getScheme().equals(UrlConstants.FILE_SCHEME)
+                && !url.getScheme().equals(UrlConstants.FILESYSTEM_SCHEME)
+                && url.getQuery().isEmpty()
+                && url.getRef().isEmpty()
+                && url.getPath().equals("/");
+    }
+
     /**
      * Directly specify FuseboxSessionState object to be used to conduct tests.
      *
@@ -403,14 +414,5 @@ public class FuseboxSessionState implements UserData {
     /** Revert all overrides for testing. */
     public static void resetInstanceForTesting() {
         sInstanceForTesting = null;
-    }
-
-    private static boolean canStripTrailingSlash(GURL url) {
-        return url.isValid()
-                && !url.getScheme().equals(UrlConstants.FILE_SCHEME)
-                && !url.getScheme().equals(UrlConstants.FILESYSTEM_SCHEME)
-                && url.getQuery().isEmpty()
-                && url.getRef().isEmpty()
-                && url.getPath().equals("/");
     }
 }

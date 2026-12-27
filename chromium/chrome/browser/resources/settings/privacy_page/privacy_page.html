@@ -1,7 +1,7 @@
   <style include="cr-shared-style cr-hidden-style settings-shared"></style>
   <settings-section page-title="$i18n{privacyPageTitle}">
     <template is="dom-if" if="[[showClearBrowsingDataDialog_]]" restamp>
-      <settings-clear-browsing-data-dialog prefs="{{prefs}}"
+      <settings-clear-browsing-data-dialog
           on-close="onCbdDialogClosed_"
           on-browsing-data-deleted="onBrowsingDataDeleted_">
       </settings-clear-browsing-data-dialog>
@@ -9,7 +9,7 @@
 
     <if expr="_google_chrome">
     <template is="dom-if" if="[[showPrivacyGuideDialog_]]" restamp>
-      <settings-privacy-guide-dialog id="privacyGuideDialog" prefs="{{prefs}}"
+      <settings-privacy-guide-dialog id="privacyGuideDialog"
           on-close="onPrivacyGuideDialogClosed_">
       </settings-privacy-guide-dialog>
     </template>
@@ -23,7 +23,7 @@
     <if expr="_google_chrome">
     <template is="dom-if" if="[[isPrivacyGuideAvailable]]">
       <cr-link-row id="privacyGuideLinkRow" class="hr"
-          start-icon="[[getSignpostIcon_()]]"
+          start-icon="privacy20:signpost"
           label="$i18n{privacyGuideLabel}"
           sub-label="$i18n{privacyGuideSublabel}"
           on-click="onPrivacyGuideClick_"
@@ -32,19 +32,19 @@
     </template>
     </if> <!-- Vivaldi -->
     <cr-link-row id="thirdPartyCookiesLinkRow"
-        start-icon="[[getCookieIcon_()]]"
-        class="hr" label="$i18n{thirdPartyCookiesLinkRowLabel}"
-        sub-label="[[computeThirdPartyCookiesSublabel_(
-            prefs.profile.cookie_controls_mode.*)]]"
+        start-icon="privacy:cookie"
+        class="hr"
+        label="[[thirdPartyCookiesLabel_]]"
+        sub-label="[[thirdPartyCookiesSublabel_]]"
         on-click="onCookiesClick_"
         role-description="$i18n{subpageArrowRoleDescription}">
     </cr-link-row>
-    <cr-link-row id="securityLinkRow" start-icon="[[getLockIcon_()]]"
+    <cr-link-row id="securityLinkRow" start-icon="privacy:lock"
         class="hr" label="$i18n{securityPageTitle}"
         sub-label="$i18n{securityPageDescription}"
         on-click="onSecurityPageClick_"
         role-description="$i18n{subpageArrowRoleDescription}"></cr-link-row>
-    <cr-link-row id="siteSettingsLinkRow" start-icon="[[getPageInfoIcon_()]]"
+    <cr-link-row id="siteSettingsLinkRow" start-icon="privacy:page-info"
         class="hr" label="$i18n{siteSettings}"
         sub-label="$i18n{siteSettingsSublabel}"
         on-click="onSiteSettingsLinkRowClick_"

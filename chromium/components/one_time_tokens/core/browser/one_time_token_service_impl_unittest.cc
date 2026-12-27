@@ -4,8 +4,10 @@
 
 #include "components/one_time_tokens/core/browser/one_time_token_service_impl.h"
 
+#include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/test/gmock_callback_support.h"
+#include "base/test/gmock_expected_support.h"
 #include "base/test/mock_callback.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
@@ -17,6 +19,8 @@
 #include "components/one_time_tokens/core/browser/one_time_token.h"
 #include "components/one_time_tokens/core/browser/one_time_token_backend_notification.h"
 #include "components/one_time_tokens/core/browser/sms_otp_backend.h"
+#include "components/one_time_tokens/core/browser/user_data_processing_consent_states.h"
+#include "components/one_time_tokens/core/browser/util/expiring_cache.h"
 #include "components/one_time_tokens/core/common/one_time_token_features.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -27,6 +31,7 @@ namespace {
 
 using ::base::test::RunOnceCallback;
 using ::testing::_;
+using ::testing::AtLeast;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Mock;
@@ -84,22 +89,52 @@ class MockSmsOtpBackend : public SmsOtpBackend {
 
 class MockGmailOtpBackend : public GmailOtpBackend {
  public:
+  MockGmailOtpBackend()
+      : one_time_token_cache_(kGmailTokenCacheDuration,
+                              &OneTimeToken::on_device_arrival_time,
+                              OneTimeTokenCacheProjection()) {}
+
   MOCK_METHOD(ExpiringSubscription,
               Subscribe,
               (base::Time expiration, Callback callback),
               (override));
+
+  MOCK_METHOD(ExpiringSubscription,
+              SubscribeToTickles,
+              (base::Time expiration, TickleCallback callback),
+              (override));
+
+  std::vector<OneTimeToken> GetCachedOneTimeTokens() const override {
+    return base::ToVector(one_time_token_cache_.GetItems());
+  }
+
+  std::vector<OneTimeToken> PurgeExpiredAndGetCachedOneTimeTokens() override {
+    return base::ToVector(one_time_token_cache_.PurgeExpiredAndGetItems());
+  }
 
   MOCK_METHOD(void,
               OnIncomingOneTimeTokenBackendNotification,
               (const OneTimeTokenBackendNotification& notification),
               (override));
 
+  MOCK_METHOD(void,
+              FetchUserDataProcessingConsent,
+              (FetchUserDataProcessingConsentCallback callback),
+              (override));
+
+  MOCK_METHOD(bool, HasPendingRequests, (), (const, override));
+
   // Simulates the reception of an OTP. This will run all pending callbacks from
   // `Subscribe`.
   void SimulateOtpArrived(
       base::expected<OneTimeToken, OneTimeTokenRetrievalError> reply) {
+    if (reply.has_value()) {
+      one_time_token_cache_.PurgeExpiredAndAdd(*reply);
+    }
     subscription_manager_.Notify(reply);
   }
+
+  void SimulateTickleArrived() { tickle_subscription_manager_.Notify(); }
 
   // Notifies the mock backend that a subscription was created successfully.
   // This is needed for `SimulateOtpArrived` to have a callback to run.
@@ -112,6 +147,15 @@ class MockGmailOtpBackend : public GmailOtpBackend {
     return subscription;
   }
 
+  ExpiringSubscription CreateMockTickleSubscription(base::Time expiration,
+                                                    TickleCallback callback) {
+    auto subscription = tickle_subscription_manager_.Subscribe(
+        expiration, std::move(callback),
+        /*expiration_callback=*/base::DoNothing());
+    last_tickle_handle_ = subscription.handle();
+    return subscription;
+  }
+
   bool HasPendingRetrieveGmailOtpCallbacks() {
     return subscription_manager_.GetNumberSubscribers() > 0;
   }
@@ -120,14 +164,36 @@ class MockGmailOtpBackend : public GmailOtpBackend {
     return subscription_manager_.GetNumberSubscribers();
   }
 
+  size_t GetNumberTickleSubscribers() const {
+    return tickle_subscription_manager_.GetNumberSubscribers();
+  }
+
   base::Time GetLastSubscriptionExpirationTime() const {
     return last_handle_ ? subscription_manager_.GetExpirationTime(*last_handle_)
                         : base::Time();
   }
 
  private:
+  struct OneTimeTokenCacheKey {
+    std::string_view value;
+    std::optional<std::string_view> sender_address;
+    bool operator==(const OneTimeTokenCacheKey&) const = default;
+  };
+
+  struct OneTimeTokenCacheProjection {
+    OneTimeTokenCacheKey operator()(const OneTimeToken& token) const {
+      return {token.value(), token.sender_address()};
+    }
+  };
+
   ExpiringSubscriptionManager<CallbackSignature> subscription_manager_;
+  ExpiringSubscriptionManager<void()> tickle_subscription_manager_;
   std::optional<ExpiringSubscriptionHandle> last_handle_;
+  std::optional<ExpiringSubscriptionHandle> last_tickle_handle_;
+  ExpiringCache<OneTimeToken,
+                decltype(&OneTimeToken::on_device_arrival_time),
+                OneTimeTokenCacheProjection>
+      one_time_token_cache_;
 };
 
 // A helper class to collect results from the OneTimeTokenService callbacks.
@@ -190,13 +256,18 @@ TEST_F(OneTimeTokenServiceImplTest, NoBackend) {
                           base::Unretained(&observer)));
   EXPECT_TRUE(observer.results().empty());
 
-  // Subscribe should not trigger any backend calls.
+  // Subscribe should notify that the platform is not supported.
   auto subscription = service.Subscribe(
       OneTimeTokenSource::kOnDeviceSms, base::Time::Now() + base::Minutes(5),
       base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
                           base::Unretained(&observer)),
       /*expiration_callback=*/base::DoNothing());
-  EXPECT_TRUE(observer.results().empty());
+  EXPECT_FALSE(subscription.IsAlive());
+  EXPECT_THAT(observer.results(),
+              ElementsAre(Pair(OneTimeTokenSource::kOnDeviceSms,
+                               base::test::ErrorIs(
+                                   OneTimeTokenRetrievalError::
+                                       kSmsOtpBackendPlatformNotSupported))));
 }
 
 // Test that subscribing triggers a fetch.
@@ -571,7 +642,9 @@ TEST_F(OneTimeTokenServiceImplTest, GmailExpiredSubscription) {
   EXPECT_TRUE(expiration_future.IsReady());
   EXPECT_EQ(observer.results().size(), 0u);
 
-  EXPECT_TRUE(gmail_otp_backend_->HasPendingRetrieveGmailOtpCallbacks());
+  // Verify that the backend subscription doesn't outlive the frontend
+  // subscription.
+  EXPECT_FALSE(gmail_otp_backend_->HasPendingRetrieveGmailOtpCallbacks());
   gmail_otp_backend_->SimulateOtpArrived(
       OneTimeToken(OneTimeTokenType::kGmail, "654321", base::TimeTicks::Now(),
                    "no_reply@example.com"));
@@ -643,6 +716,8 @@ TEST_F(OneTimeTokenServiceImplTest, GmailResubscribeAfterExpiration) {
                                   gmail_otp_backend_.get());
   OneTimeTokenServiceTestObserver observer(OneTimeTokenSource::kGmail);
 
+  const base::TimeDelta kTestExpiration = base::Minutes(5);
+
   // First subscription.
   EXPECT_CALL(*gmail_otp_backend_, Subscribe)
       .WillOnce([&](base::Time expiration, GmailOtpBackend::Callback callback) {
@@ -650,15 +725,14 @@ TEST_F(OneTimeTokenServiceImplTest, GmailResubscribeAfterExpiration) {
                                                           std::move(callback));
       });
   auto subscription1 = service.Subscribe(
-      OneTimeTokenSource::kGmail, base::Time::Now() + base::Minutes(5),
+      OneTimeTokenSource::kGmail, base::Time::Now() + kTestExpiration,
       base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
                           base::Unretained(&observer)),
       /*expiration_callback=*/base::DoNothing());
   Mock::VerifyAndClearExpectations(gmail_otp_backend_.get());
 
-  // Wait for the internal backend subscription to expire (~3 minutes).
-  task_environment_.FastForwardBy(kCacheDurationForOldTokens +
-                                  base::Seconds(1));
+  // Wait for the internal backend subscription to expire.
+  task_environment_.FastForwardBy(kTestExpiration + base::Seconds(1));
 
   // Now subscribe again.
   // The backend should be queried again because the previous
@@ -669,52 +743,62 @@ TEST_F(OneTimeTokenServiceImplTest, GmailResubscribeAfterExpiration) {
                                                           std::move(callback));
       });
   auto subscription2 = service.Subscribe(
-      OneTimeTokenSource::kGmail, base::Time::Now() + base::Minutes(5),
+      OneTimeTokenSource::kGmail, base::Time::Now() + kTestExpiration,
       base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
                           base::Unretained(&observer)),
       /*expiration_callback=*/base::DoNothing());
+  Mock::VerifyAndClearExpectations(gmail_otp_backend_.get());
 }
 
-// Test that new Gmail subscriptions renew the existing Gmail backend
-// subscription.
+// Test that when a new frontend subscriber arrives, we extend an existing
+// backend subscription.
 TEST_F(OneTimeTokenServiceImplTest, GmailSubscriptionRenewal) {
   OneTimeTokenServiceImpl service(/*sms_otp_backend=*/nullptr,
                                   gmail_otp_backend_.get());
   OneTimeTokenServiceTestObserver observer(OneTimeTokenSource::kGmail);
 
-  // First subscription.
+  const base::TimeDelta kFirstExpiration = base::Minutes(5);
+  const base::TimeDelta kSecondExpiration = base::Minutes(2);
+
+  // First subscription requests 5 minutes.
   EXPECT_CALL(*gmail_otp_backend_, Subscribe)
       .WillOnce([&](base::Time expiration, GmailOtpBackend::Callback callback) {
         return gmail_otp_backend_->CreateMockSubscription(expiration,
                                                           std::move(callback));
       });
   auto subscription1 = service.Subscribe(
-      OneTimeTokenSource::kGmail, base::Time::Now() + base::Minutes(5),
+      OneTimeTokenSource::kGmail, base::Time::Now() + kFirstExpiration,
       base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
                           base::Unretained(&observer)),
       /*expiration_callback=*/base::DoNothing());
 
   base::Time initial_expiration =
       gmail_otp_backend_->GetLastSubscriptionExpirationTime();
-  EXPECT_EQ(initial_expiration, base::Time::Now() + kCacheDurationForOldTokens);
+  base::Time expected_backend_expiration = base::Time::Now() + kFirstExpiration;
+  EXPECT_EQ(initial_expiration, expected_backend_expiration);
 
   // Fast forward by 1 minute.
   task_environment_.FastForwardBy(base::Minutes(1));
 
-  // Second subscription should extend the existing backend subscription.
-  // We expect NO new call to Subscribe.
+  // Second subscription requests ONLY 2 minutes (which expires sooner than the
+  // first subscriber's active backend session).
+  // The std::max() logic should protect the backend timeout from being
+  // shortened! We expect NO new call to Subscribe.
   EXPECT_CALL(*gmail_otp_backend_, Subscribe).Times(0);
 
   auto subscription2 = service.Subscribe(
-      OneTimeTokenSource::kGmail, base::Time::Now() + base::Minutes(5),
+      OneTimeTokenSource::kGmail, base::Time::Now() + kSecondExpiration,
       base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
                           base::Unretained(&observer)),
       /*expiration_callback=*/base::DoNothing());
 
   base::Time renewed_expiration =
       gmail_otp_backend_->GetLastSubscriptionExpirationTime();
-  EXPECT_EQ(renewed_expiration, base::Time::Now() + kCacheDurationForOldTokens);
-  EXPECT_GT(renewed_expiration, initial_expiration);
+
+  // The max() logic should have chosen the original
+  // `expected_backend_expiration` because the second subscriber's requested
+  // expiration is earlier.
+  EXPECT_EQ(renewed_expiration, expected_backend_expiration);
 }
 
 // Test GetRecentOneTimeTokens returns cached Gmail tokens.
@@ -907,6 +991,154 @@ TEST_F(OneTimeTokenServiceImplTest,
                                OneTimeTokenValueEq("654321"))));
 }
 
+// Test GetRecentOneTimeTokens concatenates internal SMS cache and Gmail
+// backend cache, returning the most recent first.
+TEST_F(OneTimeTokenServiceImplTest,
+       GetRecentOneTimeTokens_ConcatenatesSmsAndGmailTokens) {
+  OneTimeTokenServiceImpl service(&sms_otp_backend_, gmail_otp_backend_.get());
+  OneTimeTokenServiceTestObserver subscriber_observer;
+
+  EXPECT_CALL(sms_otp_backend_, RetrieveSmsOtpCalled).Times(AtLeast(1));
+  EXPECT_CALL(*gmail_otp_backend_, Subscribe)
+      .WillOnce([&](base::Time expiration, GmailOtpBackend::Callback callback) {
+        return gmail_otp_backend_->CreateMockSubscription(expiration,
+                                                          std::move(callback));
+      });
+
+  auto subscription_sms = service.Subscribe(
+      OneTimeTokenSource::kOnDeviceSms, base::Time::Now() + base::Minutes(5),
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&subscriber_observer)),
+      /*expiration_callback=*/base::DoNothing());
+  auto subscription_gmail = service.Subscribe(
+      OneTimeTokenSource::kGmail, base::Time::Now() + base::Minutes(5),
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&subscriber_observer)),
+      /*expiration_callback=*/base::DoNothing());
+
+  // First, SMS OTP arrives at T = 0.
+  sms_otp_backend_.SimulateOtpArrived(OneTimeToken(
+      OneTimeTokenType::kSmsOtp, "111111", base::TimeTicks::Now()));
+
+  // 10 seconds later, Gmail OTP arrives at T = 10s.
+  task_environment_.FastForwardBy(base::Seconds(10));
+  gmail_otp_backend_->SimulateOtpArrived(
+      OneTimeToken(OneTimeTokenType::kGmail, "222222", base::TimeTicks::Now(),
+                   "no_reply@example.com"));
+
+  // GetRecentOneTimeTokens should return both, with the newer Gmail token
+  // first.
+  OneTimeTokenServiceTestObserver recent_observer;
+  service.GetRecentOneTimeTokens(
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&recent_observer)));
+
+  ASSERT_EQ(recent_observer.results().size(), 2u);
+  EXPECT_EQ(recent_observer.results()[0].first, OneTimeTokenSource::kGmail);
+  EXPECT_EQ(recent_observer.results()[0].second.value().value(), "222222");
+  EXPECT_EQ(recent_observer.results()[1].first,
+            OneTimeTokenSource::kOnDeviceSms);
+  EXPECT_EQ(recent_observer.results()[1].second.value().value(), "111111");
+}
+
+// Test GetCachedOneTimeTokens concatenates internal SMS cache and Gmail
+// backend cache.
+TEST_F(OneTimeTokenServiceImplTest,
+       GetCachedOneTimeTokens_ConcatenatesSmsAndGmailTokens) {
+  OneTimeTokenServiceImpl service(&sms_otp_backend_, gmail_otp_backend_.get());
+  OneTimeTokenServiceTestObserver subscriber_observer;
+
+  EXPECT_CALL(sms_otp_backend_, RetrieveSmsOtpCalled).Times(AtLeast(1));
+  EXPECT_CALL(*gmail_otp_backend_, Subscribe)
+      .WillOnce([&](base::Time expiration, GmailOtpBackend::Callback callback) {
+        return gmail_otp_backend_->CreateMockSubscription(expiration,
+                                                          std::move(callback));
+      });
+
+  auto subscription_sms = service.Subscribe(
+      OneTimeTokenSource::kOnDeviceSms, base::Time::Now() + base::Minutes(5),
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&subscriber_observer)),
+      /*expiration_callback=*/base::DoNothing());
+  auto subscription_gmail = service.Subscribe(
+      OneTimeTokenSource::kGmail, base::Time::Now() + base::Minutes(5),
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&subscriber_observer)),
+      /*expiration_callback=*/base::DoNothing());
+
+  // First, SMS OTP arrives at T = 0.
+  sms_otp_backend_.SimulateOtpArrived(OneTimeToken(
+      OneTimeTokenType::kSmsOtp, "111111", base::TimeTicks::Now()));
+
+  // 10 seconds later, Gmail OTP arrives at T = 10s.
+  task_environment_.FastForwardBy(base::Seconds(10));
+  gmail_otp_backend_->SimulateOtpArrived(
+      OneTimeToken(OneTimeTokenType::kGmail, "222222", base::TimeTicks::Now(),
+                   "no_reply@example.com"));
+
+  std::vector<OneTimeToken> cached_tokens = service.GetCachedOneTimeTokens();
+  ASSERT_EQ(cached_tokens.size(), 2u);
+  EXPECT_EQ(cached_tokens[0].value(), "111111");
+  EXPECT_EQ(cached_tokens[1].value(), "222222");
+}
+
+// Test that Gmail tokens expire from GetRecentOneTimeTokens after 1 minute
+// while SMS tokens remain cached for 3 minutes.
+TEST_F(OneTimeTokenServiceImplTest,
+       GetRecentOneTimeTokens_ExpiresAfterOneMinute) {
+  OneTimeTokenServiceImpl service(&sms_otp_backend_, gmail_otp_backend_.get());
+  OneTimeTokenServiceTestObserver subscriber_observer;
+
+  EXPECT_CALL(sms_otp_backend_, RetrieveSmsOtpCalled).Times(AtLeast(1));
+  EXPECT_CALL(*gmail_otp_backend_, Subscribe)
+      .WillOnce([&](base::Time expiration, GmailOtpBackend::Callback callback) {
+        return gmail_otp_backend_->CreateMockSubscription(expiration,
+                                                          std::move(callback));
+      });
+
+  auto subscription_sms = service.Subscribe(
+      OneTimeTokenSource::kOnDeviceSms, base::Time::Now() + base::Minutes(5),
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&subscriber_observer)),
+      /*expiration_callback=*/base::DoNothing());
+  auto subscription_gmail = service.Subscribe(
+      OneTimeTokenSource::kGmail, base::Time::Now() + base::Minutes(5),
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&subscriber_observer)),
+      /*expiration_callback=*/base::DoNothing());
+
+  // First, SMS OTP arrives at T = 0.
+  sms_otp_backend_.SimulateOtpArrived(OneTimeToken(
+      OneTimeTokenType::kSmsOtp, "111111", base::TimeTicks::Now()));
+
+  // 10 seconds later, Gmail OTP arrives at T = 10s.
+  task_environment_.FastForwardBy(base::Seconds(10));
+  gmail_otp_backend_->SimulateOtpArrived(
+      OneTimeToken(OneTimeTokenType::kGmail, "222222", base::TimeTicks::Now(),
+                   "no_reply@example.com"));
+
+  // Fast forward by 61 seconds (past Gmail's 1-minute cache duration).
+  task_environment_.FastForwardBy(base::Minutes(1) + base::Seconds(1));
+
+  // Gmail token has expired, but SMS OTP is still cached (3-minute expiration).
+  OneTimeTokenServiceTestObserver recent_observer;
+  service.GetRecentOneTimeTokens(
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&recent_observer)));
+  EXPECT_THAT(recent_observer.results(),
+              ElementsAre(Pair(OneTimeTokenSource::kOnDeviceSms,
+                               OneTimeTokenValueEq("111111"))));
+
+  // Fast forward another 2 minutes (past SMS OTP's 3-minute cache duration).
+  task_environment_.FastForwardBy(base::Minutes(2));
+
+  OneTimeTokenServiceTestObserver expired_observer;
+  service.GetRecentOneTimeTokens(
+      base::BindRepeating(&OneTimeTokenServiceTestObserver::OnTokenReceived,
+                          base::Unretained(&expired_observer)));
+  EXPECT_TRUE(expired_observer.results().empty());
+}
+
 // Test that RequestOneTimeToken returns a token when the backend succeeds.
 TEST_F(OneTimeTokenServiceImplTest, RequestOneTimeToken_Success) {
   OneTimeTokenServiceImpl service(&sms_otp_backend_, nullptr);
@@ -1015,6 +1247,134 @@ TEST_F(OneTimeTokenServiceImplTest, SourceIsolation) {
   EXPECT_THAT(observer_gmail.results(),
               ElementsAre(Pair(OneTimeTokenSource::kGmail,
                                OneTimeTokenValueEq("GMAIL_OTP"))));
+}
+
+TEST_F(OneTimeTokenServiceImplTest, FetchUserDataProcessingConsent) {
+  OneTimeTokenServiceImpl service(/*sms_otp_backend=*/nullptr,
+                                  gmail_otp_backend_.get());
+
+  base::test::TestFuture<std::optional<UserDataProcessingConsentStates>> future;
+
+  UserDataProcessingConsentStates expected_states{
+      .comms_apps = ConsentState::kEnabled,
+      .google_apps = ConsentState::kDisabled,
+  };
+
+  EXPECT_CALL(*gmail_otp_backend_, FetchUserDataProcessingConsent)
+      .WillOnce(base::test::RunOnceCallback<0>(expected_states));
+
+  service.FetchUserDataProcessingConsent(future.GetCallback());
+
+  std::optional<UserDataProcessingConsentStates> result = future.Get();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->comms_apps, ConsentState::kEnabled);
+  EXPECT_EQ(result->google_apps, ConsentState::kDisabled);
+}
+
+TEST_F(OneTimeTokenServiceImplTest,
+       FetchUserDataProcessingConsent_NoGmailBackend) {
+  OneTimeTokenServiceImpl service(/*sms_otp_backend=*/nullptr,
+                                  /*gmail_otp_backend=*/nullptr);
+
+  base::test::TestFuture<std::optional<UserDataProcessingConsentStates>> future;
+
+  service.FetchUserDataProcessingConsent(future.GetCallback());
+
+  std::optional<UserDataProcessingConsentStates> result = future.Get();
+  EXPECT_FALSE(result.has_value());
+}
+
+TEST_F(OneTimeTokenServiceImplTest, SubscribeToTickles_Gmail) {
+  OneTimeTokenServiceImpl service(/*sms_otp_backend=*/nullptr,
+                                  gmail_otp_backend_.get());
+
+  base::Time expiration = base::Time::Now() + base::Minutes(5);
+  EXPECT_CALL(*gmail_otp_backend_, SubscribeToTickles(expiration, _))
+      .WillOnce(
+          [this](base::Time exp, GmailOtpBackend::TickleCallback callback) {
+            return gmail_otp_backend_->CreateMockTickleSubscription(
+                exp, std::move(callback));
+          });
+
+  base::test::TestFuture<OneTimeTokenSource> future;
+  auto sub = service.SubscribeToTickles(OneTimeTokenSource::kGmail, expiration,
+                                        future.GetRepeatingCallback());
+
+  EXPECT_TRUE(sub.IsAlive());
+  gmail_otp_backend_->SimulateTickleArrived();
+
+  EXPECT_EQ(future.Take(), OneTimeTokenSource::kGmail);
+}
+
+TEST_F(OneTimeTokenServiceImplTest, SubscribeToTickles_NoGmailBackend) {
+  OneTimeTokenServiceImpl service(/*sms_otp_backend=*/nullptr,
+                                  /*gmail_otp_backend=*/nullptr);
+
+  base::test::TestFuture<OneTimeTokenSource> future;
+  auto sub = service.SubscribeToTickles(OneTimeTokenSource::kGmail,
+                                        base::Time::Now() + base::Minutes(5),
+                                        future.GetRepeatingCallback());
+
+  EXPECT_FALSE(sub.IsAlive());
+}
+
+TEST_F(OneTimeTokenServiceImplTest, HasPendingRequests_Gmail) {
+  OneTimeTokenServiceImpl service(/*sms_otp_backend=*/nullptr,
+                                  gmail_otp_backend_.get());
+
+  EXPECT_CALL(*gmail_otp_backend_, HasPendingRequests())
+      .WillOnce(testing::Return(true))
+      .WillOnce(testing::Return(false));
+
+  EXPECT_TRUE(service.HasPendingRequests(OneTimeTokenSource::kGmail));
+  EXPECT_FALSE(service.HasPendingRequests(OneTimeTokenSource::kGmail));
+}
+
+TEST_F(OneTimeTokenServiceImplTest, HasPendingRequests_NoGmailBackend) {
+  OneTimeTokenServiceImpl service(/*sms_otp_backend=*/nullptr,
+                                  /*gmail_otp_backend=*/nullptr);
+
+  EXPECT_FALSE(service.HasPendingRequests(OneTimeTokenSource::kGmail));
+}
+
+TEST_F(OneTimeTokenServiceImplTest, HasPendingRequests_Sms) {
+  OneTimeTokenServiceImpl service(&sms_otp_backend_,
+                                  /*gmail_otp_backend=*/nullptr);
+
+  EXPECT_FALSE(service.HasPendingRequests(OneTimeTokenSource::kOnDeviceSms));
+
+  base::test::TestFuture<
+      OneTimeTokenSource,
+      base::expected<OneTimeToken, OneTimeTokenRetrievalError>>
+      future;
+  auto subscription = service.Subscribe(
+      OneTimeTokenSource::kOnDeviceSms, base::Time::Now() + base::Minutes(5),
+      future.GetRepeatingCallback(),
+      /*expiration_callback=*/base::DoNothing());
+  EXPECT_TRUE(service.HasPendingRequests(OneTimeTokenSource::kOnDeviceSms));
+
+  sms_otp_backend_.SimulateOtpArrived(OneTimeToken(
+      OneTimeTokenType::kSmsOtp, "123456", base::TimeTicks::Now()));
+  EXPECT_FALSE(service.HasPendingRequests(OneTimeTokenSource::kOnDeviceSms));
+}
+
+TEST_F(OneTimeTokenServiceImplTest, HasPendingRequests_SourcesAreIsolated) {
+  OneTimeTokenServiceImpl service(&sms_otp_backend_, gmail_otp_backend_.get());
+
+  EXPECT_CALL(*gmail_otp_backend_, HasPendingRequests())
+      .WillRepeatedly(testing::Return(false));
+
+  base::test::TestFuture<
+      OneTimeTokenSource,
+      base::expected<OneTimeToken, OneTimeTokenRetrievalError>>
+      future;
+  auto subscription = service.Subscribe(
+      OneTimeTokenSource::kOnDeviceSms, base::Time::Now() + base::Minutes(5),
+      future.GetRepeatingCallback(),
+      /*expiration_callback=*/base::DoNothing());
+
+  EXPECT_TRUE(service.HasPendingRequests(OneTimeTokenSource::kOnDeviceSms));
+  EXPECT_FALSE(service.HasPendingRequests(OneTimeTokenSource::kGmail));
 }
 
 }  // namespace one_time_tokens

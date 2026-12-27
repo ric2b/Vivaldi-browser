@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//components/safe_browsing/buildflags.gni")
+
 assert(is_win || is_mac || is_linux || is_chromeos || is_android)
 
 source_set("page_info") {
@@ -44,6 +46,8 @@ source_set("impl") {
     "//chrome/browser/page_info",
     "//chrome/browser/privacy_sandbox:headers",
     "//chrome/browser/serial",
+    "//chrome/browser/ui:bubble_anchor_util",
+    "//chrome/browser/ui:tab_dialogs",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/vr",
   ]
@@ -60,6 +64,7 @@ source_set("impl") {
       "//chrome/browser/extensions",
       "//chrome/browser/smart_card",
       "//chrome/browser/ui:chrome_pages",
+      "//chrome/browser/ui/browser_web_contents_delegate",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/web_applications",
@@ -68,6 +73,14 @@ source_set("impl") {
       deps += [ "//chrome/browser/ash/floating_sso" ]
     }
   }
+
+  if (safe_browsing_mode != 0) {
+    deps += [ "//components/safe_browsing/core/browser:suspicious_site_warning_allowlist" ]
+    if (!is_android) {
+      deps += [ "//chrome/browser/safe_browsing/suspicious_site_warnings" ]
+    }
+  }
+
   deps += [
     ":page_info",
     "//base",
@@ -102,6 +115,7 @@ source_set("impl") {
     "//components/security_state/content",
     "//components/strings:components_strings",
     "//components/subresource_filter/content/browser",
+    "//components/tabs:public",
     "//components/vector_icons",
     "//components/webapps/common",
     "//content/public/common",
@@ -130,6 +144,8 @@ source_set("unit_tests") {
     "//chrome/common:chrome_features",
     "//chrome/common:constants",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_browser_process",
     "//components/content_settings/core/browser",
     "//components/infobars/content",
     "//components/page_info/core",

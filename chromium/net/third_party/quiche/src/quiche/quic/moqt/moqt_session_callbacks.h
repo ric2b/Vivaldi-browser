@@ -11,6 +11,7 @@
 #include <utility>
 #include <variant>
 
+#include "absl/base/nullability.h"
 #include "absl/strings/string_view.h"
 #include "quiche/quic/core/quic_clock.h"
 #include "quiche/quic/core/quic_default_clock.h"
@@ -31,7 +32,7 @@ using MoqtObjectAckFunction =
 
 struct SubscribeOkData {
   MessageParameters parameters;
-  TrackExtensions extensions;
+  TrackProperties properties;
 };
 
 class SubscribeVisitor {
@@ -64,6 +65,26 @@ class SubscribeVisitor {
                              DataStreamIndex stream) = 0;
 };
 
+struct FetchOkData {
+  bool end_of_track = false;
+  Location end_location;
+  MessageParameters parameters;
+  TrackProperties properties;
+  bool operator==(const FetchOkData& other) const = default;
+};
+
+using FetchResponseCallback = quiche::SingleUseCallback<void(
+    std::variant<FetchOkData, MoqtRequestErrorInfo>)>;
+
+struct TrackStatusOkData {
+  MessageParameters parameters;
+  TrackProperties properties;
+  bool operator==(const TrackStatusOkData& other) const = default;
+};
+
+using TrackStatusResponseCallback = quiche::SingleUseCallback<void(
+    std::variant<TrackStatusOkData, MoqtRequestErrorInfo>)>;
+
 // Called when the SETUP message from the peer is received.
 using MoqtSessionEstablishedCallback = quiche::SingleUseCallback<void()>;
 
@@ -84,18 +105,18 @@ using MoqtSessionDeletedCallback = quiche::SingleUseCallback<void()>;
 // track until either MoqtResponseCallback returns with an error or the
 // application calls Unsubscribe.
 using MoqtIncomingPublishCallback = quiche::MultiUseCallback<SubscribeVisitor*(
-    const FullTrackName&, const MessageParameters&, const TrackExtensions&,
+    const FullTrackName&, const MessageParameters&, const TrackProperties&,
     MoqtResponseCallback)>;
 
 // Called whenever a PUBLISH_NAMESPACE or PUBLISH_NAMESPACE_DONE message is
-// received from the peer. PUBLISH_NAMESPACE sets a value for |parameters|,
-// PUBLISH_NAMESPACE_DONE does not. This callback is not invoked by NAMESPACE or
+// received from the peer. PUBLISH_NAMESPACE sets a pointer |parameters|,
+// closing it does not. This callback is not invoked by NAMESPACE or
 // NAMESPACE_DONE messages that arrive on a SUBSCRIBE_NAMESPACE stream.
 // If the PUBLISH_NAMESPACE is updated, it will be called again, so be prepared
 // for duplicates.
 using MoqtIncomingPublishNamespaceCallback = quiche::MultiUseCallback<void(
     const TrackNamespace& track_namespace,
-    const std::optional<MessageParameters>& parameters,
+    const MessageParameters* absl_nullable parameters,
     MoqtResponseCallback callback)>;
 
 // Called whenever SUBSCRIBE_NAMESPACE is received from the peer. Unsubscribe
@@ -104,12 +125,14 @@ using MoqtIncomingPublishNamespaceCallback = quiche::MultiUseCallback<void(
 // tracks and namespaces, as appropriate, that are already present.
 using MoqtIncomingSubscribeNamespaceCallback =
     quiche::MultiUseCallback<std::unique_ptr<MoqtNamespaceTask>(
-        const TrackNamespace& prefix, SubscribeNamespaceOption option,
-        const MessageParameters& parameters,
+        const TrackNamespace& prefix, const MessageParameters& parameters,
         MoqtResponseCallback response_callback)>;
+using MoqtIncomingSubscribeTracksCallback = quiche::MultiUseCallback<void(
+    const TrackNamespace& prefix, const MessageParameters& parameters,
+    MoqtResponseCallback response_callback)>;
 
 inline void DefaultIncomingPublishNamespaceCallback(
-    const TrackNamespace&, const std::optional<MessageParameters>&,
+    const TrackNamespace&, const MessageParameters* absl_nullable,
     MoqtResponseCallback callback) {
   if (callback == nullptr) {
     return;
@@ -121,7 +144,7 @@ inline void DefaultIncomingPublishNamespaceCallback(
 
 inline std::unique_ptr<MoqtNamespaceTask>
 DefaultIncomingSubscribeNamespaceCallback(
-    const TrackNamespace&, SubscribeNamespaceOption, const MessageParameters&,
+    const TrackNamespace&, const MessageParameters&,
     MoqtResponseCallback response_callback) {
   std::move(response_callback)(
       MoqtRequestErrorInfo{RequestErrorCode::kNotSupported, std::nullopt,
@@ -129,8 +152,17 @@ DefaultIncomingSubscribeNamespaceCallback(
   return nullptr;
 }
 
+// If |response_callback| is nullptr, it's removing a subscription.
+inline void DefaultIncomingSubscribeTracksCallback(
+    const TrackNamespace&, const MessageParameters&,
+    MoqtResponseCallback response_callback) {
+  std::move(response_callback)(
+      MoqtRequestErrorInfo{RequestErrorCode::kNotSupported, std::nullopt,
+                           "This endpoint cannot publish."});
+}
+
 inline SubscribeVisitor* DefaultIncomingPublishCallback(
-    const FullTrackName&, const MessageParameters&, const TrackExtensions&,
+    const FullTrackName&, const MessageParameters&, const TrackProperties&,
     MoqtResponseCallback) {
   return nullptr;
 }
@@ -148,6 +180,8 @@ struct MoqtSessionCallbacks {
       DefaultIncomingPublishNamespaceCallback;
   MoqtIncomingSubscribeNamespaceCallback incoming_subscribe_namespace_callback =
       DefaultIncomingSubscribeNamespaceCallback;
+  MoqtIncomingSubscribeTracksCallback incoming_subscribe_tracks_callback =
+      DefaultIncomingSubscribeTracksCallback;
   MoqtIncomingPublishCallback incoming_publish_callback =
       DefaultIncomingPublishCallback;
   const quic::QuicClock* clock = quic::QuicDefaultClock::Get();

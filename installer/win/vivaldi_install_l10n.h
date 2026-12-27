@@ -6,13 +6,13 @@
 #include <string>
 
 #include "base/containers/span.h"
-#include "base/win/embedded_i18n/language_selector.h"
+#include "base/i18n/win/embedded_i18n/language_selector.h"
 #include "chrome/installer/util/l10n_string_util.h"
 
 namespace vivaldi {
 
 using InstallerLanguageOffsets =
-    base::span<const base::win::i18n::LanguageSelector::LangToOffset>;
+    base::span<const base::i18n::LanguageSelector::LangToOffset>;
 
 // Make sure that the code use proper cases etc.
 void NormalizeLanguageCode(std::wstring& language_code);
@@ -21,7 +21,7 @@ void InitInstallerLanguage(InstallerLanguageOffsets language_offsets,
                            std::wstring (*get_default_language)() = nullptr);
 void SetInstallerLanguage(std::wstring language_code);
 const std::wstring& GetInstallerLanguage();
-const base::win::i18n::LanguageSelector* GetInstallerLanguageSelector();
+const base::i18n::LanguageSelector* GetInstallerLanguageSelector();
 void WriteInstallerRegistryLanguage();
 
 }  // namespace vivaldi

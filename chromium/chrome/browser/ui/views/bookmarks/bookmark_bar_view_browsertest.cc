@@ -4,9 +4,12 @@
 
 #include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
 
+#include "base/memory/raw_ptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
+#include "base/timer/elapsed_timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/bookmarks/bookmark_merged_surface_service.h"
 #include "chrome/browser/bookmarks/bookmark_merged_surface_service_factory.h"
@@ -19,22 +22,26 @@
 #include "chrome/browser/preloading/chrome_preloading.h"
 #include "chrome/browser/preloading/scoped_prewarm_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/bookmarks/bookmark_bar_view_test_helper.h"
+#include "chrome/browser/ui/views/bookmarks/bookmark_context_menu.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/undo/bookmark_undo_service_factory.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/common/bookmark_metrics.h"
 #include "components/bookmarks/common/bookmark_pref_names.h"
 #include "components/bookmarks/test/bookmark_test_helpers.h"
 #include "components/page_load_metrics/browser/navigation_handle_user_data.h"
 #include "components/prefs/pref_service.h"
+#include "components/undo/bookmark_undo_service.h"
+#include "components/undo/undo_manager.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/test/browser_test.h"
@@ -49,10 +56,15 @@
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/network/public/cpp/features.h"
 #include "ui/accessibility/ax_action_data.h"
+#include "ui/base/clipboard/test/test_clipboard.h"
+#include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/test/test_event.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/button/menu_button.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/test/button_test_api.h"
 
 namespace {
@@ -60,10 +72,21 @@ namespace {
 class BookmarkBarTestBase : public InProcessBrowserTest {
  public:
   void SetUpOnMainThread() override {
+    ui::TestClipboard::CreateForCurrentThread();
     browser()->GetProfile()->GetPrefs()->SetBoolean(
         bookmarks::prefs::kShowBookmarkBar, true);
+    WaitForBookmarkMergedSurfaceServiceToLoad(
+        BookmarkMergedSurfaceServiceFactory::GetForProfile(
+            browser()->GetProfile()));
+    RunScheduledLayouts();
 
     test_helper_ = std::make_unique<BookmarkBarViewTestHelper>(bookmark_bar());
+  }
+
+  void TearDownOnMainThread() override {
+    test_helper_.reset();
+    ui::Clipboard::DestroyClipboardForCurrentThread();
+    InProcessBrowserTest::TearDownOnMainThread();
   }
 
  protected:
@@ -136,13 +159,12 @@ class BookmarkBarNavigationTestBase : public BookmarkBarTestBase,
   }
 
   content::WebContents* web_contents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
-
 
   std::string GetContent() {
     content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
+        browser()->GetTabStripModel()->GetActiveWebContents();
     return content::EvalJs(web_contents, "document.body.textContent")
         .ExtractString();
   }
@@ -252,15 +274,8 @@ IN_PROC_BROWSER_TEST_F(BookmarkBarNavigationTest, SecFetchFromEmptyTab) {
   }
 }
 
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-//  TODO(crbug.com/40648550): Test flaky on Mac and Windows.
-#define MAYBE_SecFetchSiteNoneFromNonEmptyTab \
-  DISABLED_SecFetchSiteNoneFromNonEmptyTab
-#else
-#define MAYBE_SecFetchSiteNoneFromNonEmptyTab SecFetchSiteNoneFromNonEmptyTab
-#endif
 IN_PROC_BROWSER_TEST_F(BookmarkBarNavigationTest,
-                       MAYBE_SecFetchSiteNoneFromNonEmptyTab) {
+                       SecFetchSiteNoneFromNonEmptyTab) {
   // Navigate to an non-empty tab
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(browser(), GURL("http://example.com/")));
@@ -440,7 +455,7 @@ class PreloadBookmarkBarNavigationTestBase
             base::Unretained(this))) {}
 
   content::WebContents* GetActiveWebContents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
   void SetUpOnMainThread() override {
@@ -489,7 +504,7 @@ class PreloadBookmarkBarNavigationTestBase
 
   BookmarkBarPreloadPipelineManager* GetBookmarkBarPreloadPipelineManager() {
     return browser()
-        ->tab_strip_model()
+        ->GetTabStripModel()
         ->GetActiveTab()
         ->GetTabFeatures()
         ->bookmarkbar_preload_pipeline_manager();
@@ -938,28 +953,23 @@ IN_PROC_BROWSER_TEST_F(
 
 // Test a scenario which prefetch fails when a search related url in the
 // redirect chain.
-// TODO(crbug.com/479511794): disabled due to flakiness.
-// TODO(crbug.com/517929772): disabled due to flakiness.
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
-#define MAYBE_PrefetchingRedirectToSearchSite \
-  DISABLED_PrefetchingRedirectToSearchSite
-#else
-#define MAYBE_PrefetchingRedirectToSearchSite PrefetchingRedirectToSearchSite
-#endif
 IN_PROC_BROWSER_TEST_F(
     PreloadBookmarkBarPrefetchEnabledPrerenderEnabledNavigationTest,
-    MAYBE_PrefetchingRedirectToSearchSite) {
+    PrefetchingRedirectToSearchSite) {
   StartServers();
   base::HistogramTester histogram_tester;
-  // Navigate to an non-empty tab
+  // Navigate to a non-empty tab
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), https_test_server()->GetURL("/empty.html")));
 
   GURL preload_url = https_test_server()->GetURL(
       "/server-redirect?https://www.google.co.jp/search?q=123");
+  content::test::PrerenderHostObserver prerender_observer(
+      *GetActiveWebContents(), preload_url);
   CreateBookmarkButton(preload_url);
   TriggerPrefetchByMouseHoverOnBookmark(preload_url);
   TriggerPrerenderAndNavigateToBookmarkByMousePressed(preload_url, false);
+  prerender_observer.WaitForDestroyed();
 
   histogram_tester.ExpectUniqueSample("Preloading.Prefetch.PrefetchStatus",
                                       kPrefetchFailedInvalidRedirect, 1);
@@ -1086,7 +1096,7 @@ IN_PROC_BROWSER_TEST_F(
                    prefs::kBookmarkBarNavigationCount));
 
   content::TestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents(), 1);
+      browser()->GetTabStripModel()->GetActiveWebContents(), 1);
   ;
   // Trigger navigation recording.
   button->OnMousePressed(ui::MouseEvent(
@@ -1113,40 +1123,36 @@ class BookmarkBarTest : public BookmarkBarTestBase {
     gfx::Point point;
     views::View::ConvertPointToScreen(view, &point);
 
+    base::test::TestFuture<void> menu_will_run;
+    BookmarkContextMenu::InstallPreRunCallback(menu_will_run.GetCallback());
+
     bookmark_bar()->ShowContextMenuForViewImpl(
         view, point, ui::mojom::MenuSourceType::kMouse);
-    if (views::InkDrop::Get(view)->GetInkDrop()->GetTargetInkDropState() !=
-        views::InkDropState::ACTIVATED) {
-      EXPECT_TRUE(base::test::RunUntil([&]() {
-        return views::InkDrop::Get(view)
-                   ->GetInkDrop()
-                   ->GetTargetInkDropState() == views::InkDropState::ACTIVATED;
-      }));
-    }
+    ASSERT_TRUE(menu_will_run.Wait());
+    EXPECT_EQ(views::InkDropState::ACTIVATED,
+              views::InkDrop::Get(view)->GetInkDrop()->GetTargetInkDropState());
 
     bookmark_bar()->OnContextMenuClosed();
-#if BUILDFLAG(IS_MAC)
-    // On Mac, the ink drop ripple is destroyed after we call
-    // AnimateToState(InkDropState::DEACTIVATED), so GetTargetInkDropState()
-    // will return InkDropState::HIDDEN instead.
-    EXPECT_EQ(views::InkDropState::HIDDEN,
-              views::InkDrop::Get(view)->GetInkDrop()->GetTargetInkDropState());
-#else
-    EXPECT_EQ(views::InkDropState::DEACTIVATED,
-              views::InkDrop::Get(view)->GetInkDrop()->GetTargetInkDropState());
-#endif
+    if (auto* menu_controller = views::MenuController::GetActiveInstance()) {
+      menu_controller->Cancel(views::MenuController::ExitType::kAll);
+    }
+
+    // When the context menu closes, the button highlight transitions to
+    // DEACTIVATED. Because ShouldAnimateToHidden(DEACTIVATED) is true, the ink
+    // drop automatically transitions from DEACTIVATED to HIDDEN as soon as the
+    // fade-out animation completes (which is immediate on Mac, on Windows VMs /
+    // reduced-motion sessions where ShouldRenderRichAnimation() is false, or
+    // when the fade-out completes before this check).
+    EXPECT_THAT(
+        views::InkDrop::Get(view)->GetInkDrop()->GetTargetInkDropState(),
+        testing::AnyOf(views::InkDropState::DEACTIVATED,
+                       views::InkDropState::HIDDEN));
   }
 };
 
 }  // namespace
 
-#if BUILDFLAG(IS_WIN)
-//  TODO(crbug.com/491651711): This test is flaky.
-#define MAYBE_AllBookmarksButtonHighlight DISABLED_AllBookmarksButtonHighlight
-#else
-#define MAYBE_AllBookmarksButtonHighlight AllBookmarksButtonHighlight
-#endif
-IN_PROC_BROWSER_TEST_F(BookmarkBarTest, MAYBE_AllBookmarksButtonHighlight) {
+IN_PROC_BROWSER_TEST_F(BookmarkBarTest, AllBookmarksButtonHighlight) {
   TestContextMenuHighlight(bookmark_bar()->all_bookmarks_button());
 }
 
@@ -1162,14 +1168,98 @@ IN_PROC_BROWSER_TEST_F(BookmarkBarTest, BookmarkFolderButtonHighlight) {
   TestContextMenuHighlight(GetBookmarkButton(0));
 }
 
-#if BUILDFLAG(IS_WIN)
-//  TODO(crbug.com/491651711): This test is flaky.
-#define MAYBE_AppsPageShortcutHighlight DISABLED_AppsPageShortcutHighlight
-#else
-#define MAYBE_AppsPageShortcutHighlight AppsPageShortcutHighlight
-#endif
-IN_PROC_BROWSER_TEST_F(BookmarkBarTest, MAYBE_AppsPageShortcutHighlight) {
+IN_PROC_BROWSER_TEST_F(BookmarkBarTest, AppsPageShortcutHighlight) {
   TestContextMenuHighlight(GetAppsPageShortCut());
+}
+
+namespace {
+
+// A TestClipboard that holds on to ReadText() requests until the test
+// explicitly completes them, so tests can make changes while an async
+// clipboard read is pending.
+class DeferredReadTextClipboard : public ui::TestClipboard {
+ public:
+  bool HasPendingReadText() const { return !pending_callback_.is_null(); }
+
+  void CompletePendingReadText() {
+    CHECK(HasPendingReadText());
+    ui::TestClipboard::ReadText(pending_buffer_, pending_data_dst_,
+                                std::move(pending_callback_));
+  }
+
+  // ui::TestClipboard:
+  void ReadText(ui::ClipboardBuffer buffer,
+                const std::optional<ui::DataTransferEndpoint>& data_dst,
+                ReadTextCallback callback) const override {
+    pending_buffer_ = buffer;
+    pending_data_dst_ = data_dst;
+    pending_callback_ = std::move(callback);
+  }
+
+ private:
+  mutable ui::ClipboardBuffer pending_buffer_ = ui::ClipboardBuffer::kCopyPaste;
+  mutable std::optional<ui::DataTransferEndpoint> pending_data_dst_;
+  mutable ReadTextCallback pending_callback_;
+};
+
+class BookmarkBarContextMenuPasteCheckTest : public BookmarkBarTest {
+ public:
+  void SetUpOnMainThread() override {
+    BookmarkBarTest::SetUpOnMainThread();
+    // Replace the default TestClipboard with one that defers reads.
+    ui::Clipboard::DestroyClipboardForCurrentThread();
+    auto clipboard = std::make_unique<DeferredReadTextClipboard>();
+    clipboard_ = clipboard.get();
+    ui::Clipboard::SetClipboardForCurrentThread(std::move(clipboard));
+  }
+
+  void TearDownOnMainThread() override {
+    clipboard_ = nullptr;
+    BookmarkBarTest::TearDownOnMainThread();
+  }
+
+ protected:
+  raw_ptr<DeferredReadTextClipboard> clipboard_ = nullptr;
+};
+
+}  // namespace
+
+// Verifies that removing a bookmark folder while the context menu's async
+// paste check is pending does not show a menu for the removed folder.
+IN_PROC_BROWSER_TEST_F(BookmarkBarContextMenuPasteCheckTest,
+                       FolderRemovedDuringPasteCheck) {
+  CreateBookmarkFolder();
+  views::View* button = GetBookmarkButton(0);
+  ASSERT_TRUE(button);
+
+  gfx::Point point;
+  views::View::ConvertPointToScreen(button, &point);
+  bookmark_bar()->ShowContextMenuForViewImpl(button, point,
+                                             ui::mojom::MenuSourceType::kMouse);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return clipboard_->HasPendingReadText();
+  })) << "The context menu paste check did not reach the clipboard read.";
+
+  bookmarks::BookmarkModel* model =
+      BookmarkModelFactory::GetForBrowserContext(browser()->GetProfile());
+  const bookmarks::BookmarkNode* folder =
+      model->bookmark_bar_node()->children()[0].get();
+  ASSERT_TRUE(folder->is_folder());
+
+  // Suspend undo tracking so the removed node is deleted immediately rather
+  // than kept alive by the undo stack.
+  UndoManager* undo_manager =
+      BookmarkUndoServiceFactory::GetForProfile(browser()->GetProfile())
+          ->undo_manager();
+  undo_manager->SuspendUndoTracking();
+  model->Remove(folder, bookmarks::metrics::BookmarkEditSource::kOther,
+                FROM_HERE);
+  undo_manager->ResumeUndoTracking();
+  RunScheduledLayouts();
+
+  clipboard_->CompletePendingReadText();
+
+  EXPECT_FALSE(views::MenuController::GetActiveInstance());
 }
 
 namespace {

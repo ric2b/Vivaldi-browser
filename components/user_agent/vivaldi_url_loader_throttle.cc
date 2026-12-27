@@ -22,7 +22,7 @@ void DecideBrandingHeader(network::ResourceRequest* request) {
   auto meta_data = blink::UserAgentOverride::GetUaMetaDataOverrideGlobal(
       request->url.GetHost());
   if (meta_data.has_value()) {
-    std::string brands = meta_data->SerializeBrandFullVersionList();
+    std::string brands = meta_data->SerializeBrandMajorVersionList();
     if (!brands.empty()) {
       request->headers.SetHeader("Sec-CH-UA", brands);
     }
@@ -46,7 +46,6 @@ VivaldiURLLoaderThrottle::~VivaldiURLLoaderThrottle() = default;
 void VivaldiURLLoaderThrottle::WillStartRequest(
     network::ResourceRequest* request,
     bool* defer) {
-  bool check_domain_meta = true;
 
   if (frame_tree_node_) {
     content::NavigationRequest* navigation_request =
@@ -61,9 +60,7 @@ void VivaldiURLLoaderThrottle::WillStartRequest(
 
     if (!ua_override.ua_string_override.empty() ||
         navigation_request->is_overriding_user_agent()) {
-      if (check_domain_meta) {
-        DecideBrandingHeader(request);
-      }
+      DecideBrandingHeader(request);
       return;
     }
   }
@@ -85,9 +82,7 @@ void VivaldiURLLoaderThrottle::WillStartRequest(
   request->headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
                              embedder_support::GetUserAgent());
 
-  if (check_domain_meta) {
-    DecideBrandingHeader(request);
-  }
+  DecideBrandingHeader(request);
 }
 
 void VivaldiURLLoaderThrottle::WillRedirectRequest(

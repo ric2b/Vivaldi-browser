@@ -7,9 +7,9 @@
 #include "base/memory/raw_ptr.h"
 #include "base/test/simple_test_clock.h"
 #include "base/time/default_clock.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/test/test_browser_ui.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/infobars/confirm_infobar.h"
@@ -36,6 +36,7 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "third_party/blink/public/common/features.h"
+#include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/test/button_test_api.h"
 #include "ui/views/test/widget_test.h"
 
@@ -44,8 +45,7 @@ namespace web_app {
 class WebAppBlockedMigrationInfoBarDelegateBrowserTest
     : public WebAppBrowserTestBase {
  public:
-  WebAppBlockedMigrationInfoBarDelegateBrowserTest()
-      : WebAppBrowserTestBase({blink::features::kWebAppMigrationApi}, {}) {}
+  WebAppBlockedMigrationInfoBarDelegateBrowserTest() = default;
   WebAppBlockedMigrationInfoBarDelegateBrowserTest(
       const WebAppBlockedMigrationInfoBarDelegateBrowserTest&) = delete;
   WebAppBlockedMigrationInfoBarDelegateBrowserTest& operator=(
@@ -107,10 +107,10 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   ForceInstallWebApp(profile(), target_app_url);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   EXPECT_TRUE(WebAppBlockedMigrationInfoBarDelegate::FindInfoBar(web_contents));
 }
@@ -127,10 +127,10 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   ForceInstallWebApp(profile(), target_app_url);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   EXPECT_TRUE(WebAppBlockedMigrationInfoBarDelegate::FindInfoBar(web_contents));
 
@@ -153,10 +153,10 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   ForceInstallWebApp(profile(), target_app_url);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   EXPECT_TRUE(WebAppBlockedMigrationInfoBarDelegate::FindInfoBar(web_contents));
 
@@ -178,11 +178,11 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   const GURL app_url = embedded_test_server()->GetURL(
       "/web_apps/migration/migrate_from/suggest.html");
   webapps::AppId app_id = ForceInstallWebApp(profile(), app_url).value();
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   // Wait for the destination app to also be installed.
   EXPECT_TRUE(test::WebAppPageWaiter(web_contents)
@@ -207,10 +207,10 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
       ForceInstallWebApp(profile(), target_app_url).value();
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   EXPECT_TRUE(test::WebAppPageWaiter(web_contents)
                   .ExpectUrl(app_url)
@@ -226,16 +226,17 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   // Navigate the target app to a page that lacks the migrate_from field in its
   // manifest using target app browser. This should trigger a manifest update
   // that removes the pending_migration_info from the source app.
-  Browser* target_app_browser =
+  BrowserWindowInterface* target_app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), target_app_id);
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(target_app_browser, no_migration_url));
 
-  EXPECT_TRUE(test::WebAppPageWaiter(
-                  target_app_browser->tab_strip_model()->GetActiveWebContents())
-                  .ExpectUrl(no_migration_url)
-                  .ExpectManifest()
-                  .WaitAndFlushCommands());
+  EXPECT_TRUE(
+      test::WebAppPageWaiter(
+          target_app_browser->GetTabStripModel()->GetActiveWebContents())
+          .ExpectUrl(no_migration_url)
+          .ExpectManifest()
+          .WaitAndFlushCommands());
 
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
   EXPECT_FALSE(
@@ -254,16 +255,16 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   ForceInstallWebApp(profile(), target_app_url);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   ClickInfoBarClose(web_contents);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
   app_browser = ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
-  web_contents = app_browser->tab_strip_model()->GetActiveWebContents();
+  web_contents = app_browser->GetTabStripModel()->GetActiveWebContents();
 
   EXPECT_FALSE(
       WebAppBlockedMigrationInfoBarDelegate::FindInfoBar(web_contents));
@@ -281,10 +282,10 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   ForceInstallWebApp(profile(), target_app_url);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   ClickInfoBarClose(web_contents);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
@@ -292,7 +293,7 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   clock()->Advance(base::Days(8));
 
   app_browser = ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
-  web_contents = app_browser->tab_strip_model()->GetActiveWebContents();
+  web_contents = app_browser->GetTabStripModel()->GetActiveWebContents();
 
   EXPECT_TRUE(WebAppBlockedMigrationInfoBarDelegate::FindInfoBar(web_contents));
 }
@@ -309,10 +310,10 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
   ForceInstallWebApp(profile(), target_app_url);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
 
-  Browser* app_browser =
+  BrowserWindowInterface* app_browser =
       ::web_app::LaunchWebAppBrowserAndWait(profile(), app_id);
   content::WebContents* web_contents =
-      app_browser->tab_strip_model()->GetActiveWebContents();
+      app_browser->GetTabStripModel()->GetActiveWebContents();
 
   ClickInfoBarClose(web_contents);
   provider().command_manager().AwaitAllCommandsCompleteForTesting();
@@ -326,11 +327,7 @@ IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateBrowserTest,
 class WebAppBlockedMigrationInfoBarDelegateUiTest
     : public SupportsTestUi<WebAppBrowserTestBase, TestBrowserUi> {
  public:
-  WebAppBlockedMigrationInfoBarDelegateUiTest()
-      : SupportsTestUi<WebAppBrowserTestBase, TestBrowserUi>(
-            std::vector<base::test::FeatureRef>{
-                blink::features::kWebAppMigrationApi},
-            std::vector<base::test::FeatureRef>{}) {}
+  WebAppBlockedMigrationInfoBarDelegateUiTest() = default;
 
   void ShowUi(const std::string& name) override {
     ASSERT_TRUE(embedded_test_server()->Start());
@@ -376,7 +373,7 @@ class WebAppBlockedMigrationInfoBarDelegateUiTest
 
  private:
   webapps::AppId app_id_;
-  raw_ptr<Browser> app_browser_ = nullptr;
+  raw_ptr<BrowserWindowInterface> app_browser_ = nullptr;
 };
 
 IN_PROC_BROWSER_TEST_F(WebAppBlockedMigrationInfoBarDelegateUiTest,

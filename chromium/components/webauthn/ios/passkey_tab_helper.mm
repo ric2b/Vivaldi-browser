@@ -4,6 +4,9 @@
 
 #import "components/webauthn/ios/passkey_tab_helper.h"
 
+#include <algorithm>
+#include <tuple>
+
 #import "base/check_deref.h"
 #import "base/containers/span.h"
 #import "base/debug/dump_without_crashing.h"
@@ -14,6 +17,7 @@
 #import "base/strings/utf_string_conversions.h"
 #import "base/uuid.h"
 #import "components/password_manager/core/browser/passkey_credential.h"
+#import "components/password_manager/core/browser/password_manager_metrics_util.h"
 #import "components/password_manager/core/browser/password_store/password_store_interface.h"
 #import "components/webauthn/core/browser/client_data_json.h"
 #import "components/webauthn/core/browser/common_utils.h"
@@ -21,6 +25,7 @@
 #import "components/webauthn/core/browser/passkey_model.h"
 #import "components/webauthn/core/browser/passkey_model_utils.h"
 #import "components/webauthn/core/browser/remote_validation.h"
+#import "components/webauthn/core/browser/signal_api_utils.h"
 #import "components/webauthn/core/browser/webauthn_security_utils.h"
 #import "components/webauthn/ios/ios_webauthn_credentials_delegate.h"
 #import "components/webauthn/ios/ios_webauthn_credentials_delegate_factory.h"
@@ -32,6 +37,7 @@
 #import "ios/web/public/web_state.h"
 #import "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #import "services/network/public/cpp/shared_url_loader_factory.h"
+#import "url/origin.h"
 
 namespace webauthn {
 
@@ -389,26 +395,9 @@ void PasskeyTabHelper::HandleSignalUnknownCredentialEvent(
 void PasskeyTabHelper::HandleSignalUnknownCredential(
     const url::Origin& origin,
     SignalUnknownCredentialParams params) {
-  PasskeyChangeQuotaTracker* quota_tracker =
-      PasskeyChangeQuotaTracker::GetInstance();
-  if (!quota_tracker->CanMakeChange(origin)) {
-    return;
-  }
-
-  std::string credential_id(params.credential_id.begin(),
-                            params.credential_id.end());
-  std::optional<sync_pb::WebauthnCredentialSpecifics> credential_specifics =
-      passkey_model_->GetPasskey(
-          params.rp_id, credential_id,
-          webauthn::PasskeyModel::ShadowedCredentials::kExclude);
-  if (!credential_specifics || credential_specifics->hidden()) {
-    return;
-  }
-
-  passkey_model_->HidePasskey(credential_id, base::Time::Now());
-  quota_tracker->TrackChange(origin);
-  // TODO(crbug.com/460487030): Display UI confirmation.
-  // TODO(crbug.com/460487030): Log metrics.
+  // TODO(crbug.com/540328660): Use the result to display appropriate UI.
+  std::ignore = webauthn::UpdatePasskeyModelForSignalUnknownCredential(
+      origin, params.rp_id, params.credential_id, *passkey_model_);
 }
 
 void PasskeyTabHelper::HandleSignalCurrentUserDetailsEvent(
@@ -434,33 +423,10 @@ void PasskeyTabHelper::HandleSignalCurrentUserDetailsEvent(
 void PasskeyTabHelper::HandleSignalCurrentUserDetails(
     const url::Origin& origin,
     SignalCurrentUserDetailsParams params) {
-  PasskeyChangeQuotaTracker* quota_tracker =
-      PasskeyChangeQuotaTracker::GetInstance();
-  if (!quota_tracker->CanMakeChange(origin)) {
-    return;
-  }
-
-  bool passkey_updated = false;
-  for (const auto& passkey : passkey_model_->GetPasskeys(
-           params.rp_id,
-           webauthn::PasskeyModel::ShadowedCredentials::kExclude)) {
-    if (base::as_byte_span(passkey.user_id()) == params.user_id &&
-        (passkey.user_name() != params.name ||
-         passkey.user_display_name() != params.display_name)) {
-      if (passkey_model_->UpdatePasskey(
-              passkey.credential_id(),
-              {.user_name = params.name,
-               .user_display_name = params.display_name},
-              /*updated_by_user=*/false)) {
-        passkey_updated = true;
-      }
-    }
-  }
-
-  if (passkey_updated) {
-    quota_tracker->TrackChange(origin);
-  }
-  // TODO(crbug.com/460487030): Log metrics.
+  // TODO(crbug.com/540328660): Use the result to display appropriate UI.
+  std::ignore = webauthn::UpdatePasskeyModelForSignalCurrentUserDetails(
+      origin, params.rp_id, params.user_id, params.name, params.display_name,
+      *passkey_model_);
 }
 
 void PasskeyTabHelper::HandleSignalAllAcceptedCredentialsEvent(
@@ -486,38 +452,10 @@ void PasskeyTabHelper::HandleSignalAllAcceptedCredentialsEvent(
 void PasskeyTabHelper::HandleSignalAllAcceptedCredentials(
     const url::Origin& origin,
     SignalAllAcceptedCredentialsParams params) {
-  PasskeyChangeQuotaTracker* quota_tracker =
-      PasskeyChangeQuotaTracker::GetInstance();
-  if (!quota_tracker->CanMakeChange(origin)) {
-    return;
-  }
-
-  std::vector<sync_pb::WebauthnCredentialSpecifics> passkeys =
-      passkey_model_->GetPasskeys(params.rp_id,
-                                  PasskeyModel::ShadowedCredentials::kExclude);
-  const auto passkey_it =
-      std::ranges::find_if(passkeys, [&params](const auto& passkey) {
-        return base::as_byte_span(passkey.user_id()) == params.user_id;
-      });
-  if (passkey_it == passkeys.end()) {
-    return;
-  }
-
-  bool passkey_in_list =
-      std::ranges::contains(params.all_accepted_credential_ids,
-                            base::as_byte_span(passkey_it->credential_id()));
-  if ((passkey_in_list && !passkey_it->hidden()) ||
-      (!passkey_in_list && passkey_it->hidden())) {
-    return;
-  }
-
-  if (passkey_in_list) {
-    passkey_model_->UnhidePasskey(passkey_it->credential_id());
-  } else {
-    passkey_model_->HidePasskey(passkey_it->credential_id(), base::Time::Now());
-  }
-  quota_tracker->TrackChange(origin);
-  // TODO(crbug.com/460487030): Log metrics.
+  // TODO(crbug.com/540328660): Use the result to display appropriate UI.
+  std::ignore = webauthn::UpdatePasskeyModelForSignalAllAcceptedCredentials(
+      origin, params.rp_id, params.user_id, params.all_accepted_credential_ids,
+      *passkey_model_);
 }
 
 void PasskeyTabHelper::HandleCreateRequestedEvent(
@@ -558,23 +496,66 @@ void PasskeyTabHelper::HandleCreateRequestedEvent(
   MaybeShowInterstitialAndRegister(std::move(params));
 }
 
+void PasskeyTabHelper::RecordPasswordLogin(std::string_view username,
+                                           const url::Origin& origin) {
+  if (origin.opaque()) {
+    return;
+  }
+  automatic_upgrade_eligibility_ = AutomaticUpgradeEligibility{
+      .username = std::string(username),
+      .domain_rp_id = GetDomainAndRegistryOrHost(origin.host()),
+      .timestamp = base::TimeTicks::Now(),
+      .consumed = false,
+  };
+}
+
+bool PasskeyTabHelper::HasAutomaticPasskeyUpgradeEligibility(
+    const RegistrationRequestParams& params) const {
+  if (!client_->IsAutomaticPasskeyUpgradeEnabled()) {
+    return false;
+  }
+  if (!automatic_upgrade_eligibility_.has_value()) {
+    return false;
+  }
+  if (automatic_upgrade_eligibility_->consumed) {
+    return false;
+  }
+  base::TimeDelta elapsed =
+      base::TimeTicks::Now() - automatic_upgrade_eligibility_->timestamp;
+  if (elapsed.is_negative() || elapsed > kPasskeyUpgradeRecencyThreshold) {
+    return false;
+  }
+  std::string username = params.UserEntity().name;
+  std::string domain_rp_id = GetDomainAndRegistryOrHost(params.RpId());
+  return automatic_upgrade_eligibility_->username == username &&
+         automatic_upgrade_eligibility_->domain_rp_id == domain_rp_id;
+}
+
 // NOTE: If you change the domain matching logic in this method, please also
 // update the corresponding logic in
 // ios/chrome/credential_provider_extension/passkey_request_details.mm
 // (hasMatchingPassword:).
 bool PasskeyTabHelper::CanPerformAutomaticPasskeyUpgrade(
     const RegistrationRequestParams& params,
-    const std::vector<password_manager::StoredCredential>& logins) const {
+    const std::vector<password_manager::StoredCredential>& logins) {
+  if (!HasAutomaticPasskeyUpgradeEligibility(params)) {
+    return false;
+  }
+
   std::string username = params.UserEntity().name;
   std::string domain_rp_id = GetDomainAndRegistryOrHost(params.RpId());
 
   for (const password_manager::StoredCredential& form : logins) {
-    if (base::UTF16ToUTF8(form.username_value) == username &&
+    if (!form.blocked_by_user &&
+        base::UTF16ToUTF8(form.username_value) == username &&
         GetDomainAndRegistryOrHost(form.url.host()) == domain_rp_id) {
+      base::Time most_recent_time = std::max(
+          {form.date_created, form.date_last_filled, form.date_last_used});
       base::TimeDelta time_since_last_use =
-          base::Time::Now() - form.date_last_used;
+          base::Time::Now() - most_recent_time;
       if (!time_since_last_use.is_negative() &&
           time_since_last_use <= kPasskeyUpgradeRecencyThreshold) {
+        automatic_upgrade_eligibility_->consumed = true;
         return true;
       }
     }
@@ -599,7 +580,8 @@ void PasskeyTabHelper::HandleRegistration(RegistrationRequestParams params) {
   bool is_conditional =
       request_type == PasskeyRequestParams::RequestType::kConditionalCreate;
 
-  if (is_conditional && !password_store_) {
+  if (is_conditional &&
+      (!password_store_ || !client_->IsAutomaticPasskeyUpgradeEnabled())) {
     // Automatic passkey upgrade is not allowed, defer to renderer.
     DeferToRenderer(std::move(request_info), request_type);
     return;
@@ -1001,6 +983,11 @@ void PasskeyTabHelper::CompletePasskeyCreation(RegistrationRequestParams params,
   PasskeyJavaScriptFeature::GetInstance()->ResolveAttestationRequest(
       web_frame, passkey_request_id, credential_id,
       std::move(attestation_data));
+
+  // Notify the client that the passkey creation process has completed.
+  if (params.Type() == PasskeyRequestParams::RequestType::kModal) {
+    client_->OnPasskeyCreated();
+  }
 }
 
 void PasskeyTabHelper::StartPasskeyAssertion(std::string request_id,
@@ -1081,6 +1068,9 @@ void PasskeyTabHelper::CompletePasskeyAssertion(
     PasskeyJavaScriptFeature::GetInstance()->ResolveAssertionRequest(
         web_frame, passkey_request_id, credential_id,
         std::move(*assertion_data));
+    password_manager::metrics_util::RecordBrowserAssistedLogin(
+        password_manager::metrics_util::BrowserAssistedLoginType::
+            kPasskeyStoredInGPM);
   } else {
     DeferToRendererForFrame(web_frame, passkey_request_id, params.Type());
   }
@@ -1178,7 +1168,9 @@ void PasskeyTabHelper::OnConditionalCreateInterstitialDecision(
 
 void PasskeyTabHelper::OnGetPasswordStoreResultsOrErrorFrom(
     password_manager::PasswordStoreInterface* store,
-    password_manager::LoginsResultOrError results_or_error) {
+    base::expected<std::vector<password_manager::StoredCredential>,
+                   password_manager::PasswordStoreBackendError>
+        results_or_error) {
   is_querying_password_store_ = false;
 
   if (!web_state_) {
@@ -1194,9 +1186,8 @@ void PasskeyTabHelper::OnGetPasswordStoreResultsOrErrorFrom(
   }
 
   const std::vector<password_manager::StoredCredential>* results = nullptr;
-  if (std::holds_alternative<password_manager::LoginsResult>(
-          results_or_error)) {
-    results = &std::get<password_manager::LoginsResult>(results_or_error);
+  if (results_or_error) {
+    results = &*results_or_error;
   }
 
   for (const std::string& request_id : request_ids_to_process) {

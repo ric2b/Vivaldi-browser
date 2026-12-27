@@ -102,6 +102,11 @@ std::u16string AutofillSaveUpdateAddressProfileDelegateIOS::GetDescription()
         IDS_IOS_AUTOFILL_MIGRATE_ADDRESS_IN_ACCOUNT_MESSAGE_SUBTITLE);
   }
   if (IsProfileAnAccountProfile() && !original_profile_.has_value()) {
+
+#if defined(VIVALDI_BUILD)
+    return u""; // We don't show the email.
+#endif // End Vivaldi
+
     DCHECK(user_email_);
     return l10n_util::GetStringFUTF16(
         IDS_IOS_AUTOFILL_SAVE_ADDRESS_IN_ACCOUNT_MESSAGE_SUBTITLE,

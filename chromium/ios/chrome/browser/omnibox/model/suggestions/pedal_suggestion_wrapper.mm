@@ -41,10 +41,6 @@
   return NO;
 }
 
-- (BOOL)isShareable {
-  return NO;
-}
-
 - (NSNumber*)suggestionGroupId {
   return nil;
 }
@@ -63,6 +59,10 @@
 
 - (NSInteger)numberOfLines {
   return 1;
+}
+
+- (BOOL)wrapSecondaryText {
+  return NO;
 }
 
 - (NSAttributedString*)text {
@@ -127,6 +127,10 @@
 }
 
 - (BOOL)isDirectMatch {
+  return NO;
+}
+
+- (BOOL)isCopyable {
   return NO;
 }
 

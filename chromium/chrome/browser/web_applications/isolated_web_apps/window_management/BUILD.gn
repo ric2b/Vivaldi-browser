@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("//build/config/ui.gni")
+import("//extensions/buildflags/buildflags.gni")
 
 source_set("window_management") {
   public = [
@@ -15,7 +16,7 @@ source_set("window_management") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/web_applications",
     "//components/keyed_service/core",
-    "//components/webapps/isolated_web_apps/service",
+    "//components/webapps/isolated_web_apps",
   ]
 }
 
@@ -58,6 +59,7 @@ if (toolkit_views) {
       "//chrome/browser/notifications",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui",
+      "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/web_applications",
       "//chrome/browser/web_applications:web_applications_test_support",
@@ -68,8 +70,11 @@ if (toolkit_views) {
       "//components/permissions",
       "//components/webapps/common",
       "//components/webapps/isolated_web_apps/test_support",
+      "//components/webapps/services/web_app_origin_association/test:test_support",
       "//content/public/browser",
       "//content/test:test_support",
+      "//testing/gmock",
+      "//testing/gtest",
       "//ui/base",
       "//ui/views:test_support",
 
@@ -81,9 +86,14 @@ if (toolkit_views) {
       "//third_party/fuzztest",
     ]
 
+    if (enable_extensions) {
+      sources += [ "isolated_web_apps_close_window_browsertest.cc" ]
+    }
+
     # Excluded on Mac: cannot reliably check window focus on this platform.
     if (!is_mac) {
       sources += [ "isolated_web_apps_focus_window_browsertest.cc" ]
+      deps += [ "//chrome/browser/ui/views/frame:browser_view_header" ]
     }
 
     if (use_aura) {

@@ -37,7 +37,7 @@ export interface SerializedImage {
 const DEFAULT_MAX_STORAGE_SIZE = 50 * 1024 * 1024;
 export const MAX_RECENT_PROMPTS_COUNT = 20;
 export const MAX_CONVERSATIONS_COUNT = 50;
-export const RECENT_PROMPTS_SIZE_LIMIT = 100 * 1024;
+export const RECENT_PROMPTS_SIZE_LIMIT: number = 100 * 1024;
 
 export const enum Events {
   HISTORY_DELETED = 'AiHistoryDeleted',
@@ -55,8 +55,9 @@ export class AiHistoryStorage extends Common.ObjectWrapper.ObjectWrapper<EventTy
   #maxStorageSize: number;
 
   constructor(
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       settings: Common.Settings.Settings = Common.Settings.Settings.instance(),
-      maxStorageSize = DEFAULT_MAX_STORAGE_SIZE,
+      maxStorageSize: number = DEFAULT_MAX_STORAGE_SIZE,
   ) {
     super();
     this.#historySetting = settings.createSetting('ai-assistance-history-entries', []);
@@ -232,11 +233,13 @@ export class AiHistoryStorage extends Common.ObjectWrapper.ObjectWrapper<EventTy
       ): AiHistoryStorage {
     const {forceNew, maxStorageSize, settings} = opts;
     if (!Root.DevToolsContext.globalInstance().has(AiHistoryStorage) || forceNew) {
-      Root.DevToolsContext.globalInstance().set(AiHistoryStorage,
-                                                new AiHistoryStorage(
-                                                    settings ?? Common.Settings.Settings.instance(),
-                                                    maxStorageSize,
-                                                    ));
+      Root.DevToolsContext.globalInstance().set(
+          AiHistoryStorage,
+          new AiHistoryStorage(
+              // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+              settings ?? Common.Settings.Settings.instance(),
+              maxStorageSize,
+              ));
     }
     return Root.DevToolsContext.globalInstance().get(AiHistoryStorage);
   }

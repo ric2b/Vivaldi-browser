@@ -63,7 +63,6 @@ class AuthenticatorRequestDialogController
   AuthenticatorRequestDialogModel* model() const;
 
   // AuthenticatorRequestDialogModel::Observer:
-  void OnModelDestroyed(AuthenticatorRequestDialogModel* model) override;
   void StartOver() override;
   void OnChromeProfileCreatePasskeyAccepted() override;
   void OnGPMRecoverSecurityDomainClosed() override;
@@ -324,7 +323,7 @@ class AuthenticatorRequestDialogController
   void RecordMacOsSuccessHistogram(device::FidoRequestType,
                                    device::AuthenticatorType);
   void set_is_active_profile_authenticator_user(bool);
-  void set_has_icloud_drive_enabled(bool);
+  void set_is_icloud_keychain_configured(bool);
 #endif
 
   void SetCredentialTypes(int types);
@@ -428,13 +427,13 @@ class AuthenticatorRequestDialogController
   // default. This only makes sense for a create() call.
   bool CanDefaultToEnclave(Profile* profile);
 
-  // Returns the render frame host associated with this request. The render
-  // frame host indirectly owns the controller, and so it should outlive it.
-  content::RenderFrameHost* GetRenderFrameHost() const;
+  // Returns the render frame host associated with this request. May return
+  // nullptr if the initiating frame or tab has been destroyed or detached.
+  content::RenderFrameHost* MaybeGetRenderFrameHost() const;
 
   void PopulatePasswords();
 
-  raw_ptr<AuthenticatorRequestDialogModel> model_;
+  scoped_refptr<AuthenticatorRequestDialogModel> model_;
 
   // Identifier for the RenderFrameHost of the frame that initiated the current
   // request.
@@ -523,10 +522,10 @@ class AuthenticatorRequestDialogController
   // only be recorded if a start event was recorded first.
   bool did_record_macos_start_histogram_ = false;
 
-  // has_icloud_drive_enabled_ is true if the current system has iCloud Drive
-  // enabled. This is used as an approximation for whether iCloud Keychain
-  // syncing is enabled.
-  bool has_icloud_drive_enabled_ = false;
+  // is_icloud_keychain_configured_ is true if iCloud Keychain is configured for
+  // passkeys on the current system (or, as a fallback on older macOS versions,
+  // if iCloud Drive is enabled).
+  bool is_icloud_keychain_configured_ = false;
 #endif
 
   // The credential types that are being asked for.

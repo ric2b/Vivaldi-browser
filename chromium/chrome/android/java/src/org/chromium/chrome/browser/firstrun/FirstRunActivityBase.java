@@ -16,6 +16,8 @@ import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.view.WindowMetrics;
 
+import androidx.annotation.RequiresApi;
+
 import org.chromium.base.FeatureList;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
@@ -28,6 +30,7 @@ import org.chromium.chrome.browser.metrics.UmaUtils;
 import org.chromium.chrome.browser.profiles.ProfileManagerUtils;
 import org.chromium.chrome.browser.signin.FullscreenSigninAndHistorySyncActivityBase;
 import org.chromium.chrome.browser.ui.desktop_windowing.BasicAppHeaderStateProvider;
+import org.chromium.components.browser_ui.desktop_windowing.AppHeaderStateProvider;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 
 // Vivaldi
@@ -62,7 +65,7 @@ public abstract class FirstRunActivityBase extends FullscreenSigninAndHistorySyn
     public static final boolean DEFAULT_METRICS_AND_CRASH_REPORTING = true;
 
     private boolean mNativeInitialized;
-    private @Nullable BasicAppHeaderStateProvider mAppHeaderStateProvider;
+    private @Nullable AppHeaderStateProvider mAppHeaderStateProvider;
 
     // Vivaldi
     private static final String KEY_ORIGINAL_LAUNCH_INTENT = "Vivaldi.OriginalLaunchIntent";
@@ -80,8 +83,13 @@ public abstract class FirstRunActivityBase extends FullscreenSigninAndHistorySyn
     public void onPostCreate() {
         super.onPostCreate();
         if (VERSION.SDK_INT >= VERSION_CODES.R) {
-            mAppHeaderStateProvider = new BasicAppHeaderStateProvider(this, getInsetObserver());
+            mAppHeaderStateProvider = createAppHeaderStateProvider();
         }
+    }
+
+    @RequiresApi(VERSION_CODES.R)
+    protected @Nullable AppHeaderStateProvider createAppHeaderStateProvider() {
+        return new BasicAppHeaderStateProvider(this, getInsetObserver());
     }
 
     @Override
@@ -156,23 +164,15 @@ public abstract class FirstRunActivityBase extends FullscreenSigninAndHistorySyn
                 // After the PendingIntent has been sent, send a first run callback to custom tabs
                 // if necessary.
                 onFinished =
-                        new PendingIntent.OnFinished() {
-                            @Override
-                            public void onSendFinished(
-                                    PendingIntent pendingIntent,
-                                    Intent intent,
-                                    int resultCode,
-                                    String resultData,
-                                    Bundle resultExtras) {
-                                // Use {@link FirstRunActivityBase#getIntent()} instead of {@link
-                                // intent} parameter in order to use a more similar code path for
-                                // completing first run and for aborting first run.
-                                if (BuildConfig.IS_VIVALDI)
-                                    notifyCustomTabCallbackFirstRunIfNecessary(
-                                            getOriginalLaunchIntent(), true);
-                                else
-                                notifyCustomTabCallbackFirstRunIfNecessary(getIntent(), true);
-                            }
+                        (_, _, _, _, _) -> {
+                            // Use {@link FirstRunActivityBase#getIntent()} instead of {@link
+                            // intent} parameter in order to use a more similar code path for
+                            // completing first run and for aborting first run.
+                            if (BuildConfig.IS_VIVALDI)
+                                notifyCustomTabCallbackFirstRunIfNecessary(
+                                        getOriginalLaunchIntent(), true);
+                            else
+                            notifyCustomTabCallbackFirstRunIfNecessary(getIntent(), true);
                         };
             }
 

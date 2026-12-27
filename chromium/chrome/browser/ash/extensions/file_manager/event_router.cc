@@ -8,16 +8,18 @@
 
 #include <cmath>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "ash/constants/ash_extension_constants.h"
+#include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
+#include "ash/constants/chrome_switches.h"
 #include "ash/webui/file_manager/file_manager_ui.h"
 #include "base/command_line.h"
-#include "base/containers/adapters.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -51,8 +53,7 @@
 #include "chrome/browser/ash/guest_os/guest_os_share_path_factory.h"
 #include "chrome/browser/ash/guest_os/public/guest_os_service.h"
 #include "chrome/browser/ash/guest_os/public/guest_os_service_factory.h"
-#include "chrome/browser/ash/login/lock/screen_locker.h"
-#include "chrome/browser/ash/plugin_vm/plugin_vm_util.h"
+#include "chrome/browser/ash/login/lock/screen_locker_controller.h"
 #include "chrome/browser/ash/policy/dlp/dialogs/files_policy_dialog.h"
 #include "chrome/browser/extensions/api/file_system/chrome_file_system_delegate_ash.h"
 #include "chrome/browser/extensions/extension_service.h"
@@ -60,16 +61,13 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/ash/login/login_display_host.h"
-#include "chrome/common/chrome_features.h"
-#include "chrome/common/chrome_switches.h"
-#include "chrome/common/extensions/api/file_manager_private.h"
 #include "chromeos/ash/components/disks/disk.h"
 #include "chromeos/ash/components/drivefs/drivefs_host.h"
 #include "chromeos/ash/components/login/login_state/login_state.h"
 #include "chromeos/ash/experiences/arc/arc_prefs.h"
 #include "chromeos/ash/experiences/arc/intent_helper/arc_intent_helper_bridge.h"
+#include "chromeos/ash/experiences/extensions/common/api/file_manager_private.h"
 #include "chromeos/components/disks/disks_prefs.h"
-#include "chromeos/constants/chromeos_features.h"
 #include "chromeos/dbus/power/power_manager_client.h"
 #include "components/drive/drive_pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -288,7 +286,7 @@ bool ShouldShowNotificationForVolume(
   // the screen is locked or running in kiosk app mode and make sure the file
   // manager is opened only for the active user.
   if (ash::LoginDisplayHost::default_host() ||
-      ash::ScreenLocker::default_screen_locker() ||
+      ash::ScreenLockerController::Get().screen_locker() ||
       IsRunningInForcedAppMode() ||
       profile != ProfileManager::GetActiveUserProfile()) {
     return false;
@@ -302,7 +300,7 @@ bool ShouldShowNotificationForVolume(
   // If the disable-default-apps flag is on, the Files app is not opened
   // automatically on device mount not to obstruct the manual test.
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kDisableDefaultApps)) {
+          ash::chrome_switches::kDisableDefaultApps)) {
     return false;
   }
 
@@ -364,7 +362,7 @@ class DeviceEventRouterImpl : public DeviceEventRouter {
   void OnDeviceEvent(fmp::DeviceEventType type,
                      const std::string& device_path,
                      const std::string& device_label) override {
-    DCHECK_CURRENTLY_ON(BrowserThread::UI);
+    CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
     fmp::DeviceEvent event;
     event.type = type;
@@ -609,7 +607,7 @@ EventRouter::EventRouter(PrefService* local_state, Profile* profile)
       dispatch_directory_change_event_impl_(
           base::BindRepeating(&EventRouter::DispatchDirectoryChangeEventImpl,
                               base::Unretained(this))) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Notification manager can call into Drive FS for dialog handling.
   notification_manager_->SetDriveFSEventRouter(drivefs_event_router_.get());
   ObserveEvents();
@@ -619,14 +617,15 @@ EventRouter::~EventRouter() = default;
 
 void EventRouter::OnIntentFiltersUpdated(
     const std::optional<std::string>& package_name) {
-  DCHECK(BrowserThread::CurrentlyOn(BrowserThread::UI));
+  CHECK(BrowserThread::CurrentlyOn(BrowserThread::UI),
+        base::NotFatalUntil::M160);
   BroadcastEvent(profile_,
                  extensions::events::FILE_MANAGER_PRIVATE_ON_APPS_UPDATED,
                  fmp::OnAppsUpdated::kEventName, fmp::OnAppsUpdated::Create());
 }
 
 void EventRouter::Shutdown() {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   if (ArcIntentHelperBridge* const bridge =
           arc::ArcIntentHelperBridge::GetForBrowserContext(profile_)) {
@@ -639,7 +638,7 @@ void EventRouter::Shutdown() {
       << "Not all file watchers are "
       << "removed. This can happen when the Files app is open during shutdown.";
   file_watchers_.clear();
-  DCHECK(profile_);
+  CHECK(profile_, base::NotFatalUntil::M160);
 
   pref_change_registrar_->RemoveAll();
 
@@ -684,7 +683,7 @@ void EventRouter::Shutdown() {
 }
 
 void EventRouter::ObserveEvents() {
-  DCHECK(profile_);
+  CHECK(profile_, base::NotFatalUntil::M160);
 
   if (!LoginState::IsInitialized() || !LoginState::Get()->IsUserLoggedIn()) {
     return;
@@ -766,7 +765,7 @@ void EventRouter::ObserveEvents() {
   if (AppServiceProxyFactory::IsAppServiceAvailableForProfile(profile_)) {
     AppServiceProxy* const proxy =
         AppServiceProxyFactory::GetForProfile(profile_);
-    DCHECK(proxy);
+    CHECK(proxy, base::NotFatalUntil::M160);
     app_registry_cache_observer_.Observe(&proxy->AppRegistryCache());
   }
 
@@ -782,8 +781,8 @@ void EventRouter::AddFileWatch(const base::FilePath& local_path,
                                const base::FilePath& virtual_path,
                                const url::Origin& listener_origin,
                                BoolCallback callback) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  DCHECK(!callback.is_null());
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
+  CHECK(!callback.is_null(), base::NotFatalUntil::M160);
 
   auto iter = file_watchers_.find(local_path);
   if (iter == file_watchers_.end()) {
@@ -805,7 +804,7 @@ void EventRouter::AddFileWatch(const base::FilePath& local_path,
 
 void EventRouter::RemoveFileWatch(const base::FilePath& local_path,
                                   const url::Origin& listener_origin) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   auto iter = file_watchers_.find(local_path);
   if (iter == file_watchers_.end()) {
@@ -845,8 +844,8 @@ void EventRouter::TimezoneChanged(const icu::TimeZone& timezone) {
 }
 
 void EventRouter::OnFileManagerPrefsChanged() {
-  DCHECK(profile_);
-  DCHECK(extensions::EventRouter::Get(profile_));
+  CHECK(profile_, base::NotFatalUntil::M160);
+  CHECK(extensions::EventRouter::Get(profile_), base::NotFatalUntil::M160);
 
   BroadcastEvent(
       profile_, extensions::events::FILE_MANAGER_PRIVATE_ON_PREFERENCES_CHANGED,
@@ -856,7 +855,7 @@ void EventRouter::OnFileManagerPrefsChanged() {
 
 void EventRouter::HandleFileWatchNotification(const base::FilePath& local_path,
                                               bool got_error) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
 
   auto iter = file_watchers_.find(local_path);
   if (iter == file_watchers_.end()) {
@@ -878,7 +877,7 @@ void EventRouter::DispatchDirectoryChangeEventImpl(
     const base::FilePath& virtual_path,
     bool got_error,
     const std::vector<url::Origin>& listeners) {
-  DCHECK(profile_);
+  CHECK(profile_, base::NotFatalUntil::M160);
 
   for (const url::Origin& origin : listeners) {
     FileDefinition file_definition;
@@ -927,28 +926,28 @@ void EventRouter::DispatchDirectoryChangeEventWithEntryDefinition(
 }
 
 void EventRouter::OnDiskAdded(const Disk& disk, bool mounting) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
 void EventRouter::OnDiskRemoved(const Disk& disk) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
 void EventRouter::OnDeviceAdded(const std::string& device_path) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
 void EventRouter::OnDeviceRemoved(const std::string& device_path) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
 void EventRouter::OnVolumeMounted(ash::MountError error_code,
                                   const Volume& volume) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // profile_ is NULL if ShutdownOnUIThread() is called earlier. This can
   // happen at shutdown. This should be removed after removing Drive mounting
   // code in addMount. (addMount -> OnFileSystemMounted -> OnVolumeMounted is
@@ -971,7 +970,7 @@ void EventRouter::OnVolumeMounted(ash::MountError error_code,
 
 void EventRouter::OnVolumeUnmounted(ash::MountError error_code,
                                     const Volume& volume) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   DispatchMountCompletedEvent(fmp::MountCompletedEventType::kUnmount,
                               error_code, volume);
 
@@ -1001,42 +1000,28 @@ void EventRouter::DispatchMountCompletedEvent(
 void EventRouter::OnFormatStarted(const std::string& device_path,
                                   const std::string& device_label,
                                   bool success) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
 void EventRouter::OnFormatCompleted(const std::string& device_path,
                                     const std::string& device_label,
                                     bool success) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  // Do nothing.
-}
-
-void EventRouter::OnPartitionStarted(const std::string& device_path,
-                                     const std::string& device_label,
-                                     bool success) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  // Do nothing.
-}
-
-void EventRouter::OnPartitionCompleted(const std::string& device_path,
-                                       const std::string& device_label,
-                                       bool success) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
 void EventRouter::OnRenameStarted(const std::string& device_path,
                                   const std::string& device_label,
                                   bool success) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
 void EventRouter::OnRenameCompleted(const std::string& device_path,
                                     const std::string& device_label,
                                     bool success) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
   // Do nothing.
 }
 
@@ -1176,25 +1161,14 @@ void EventRouter::OnDisplayTabletStateChanged(display::TabletState state) {
 }
 
 void EventRouter::NotifyDriveConnectionStatusChanged() {
-  DCHECK(profile_);
-  DCHECK(extensions::EventRouter::Get(profile_));
+  CHECK(profile_, base::NotFatalUntil::M160);
+  CHECK(extensions::EventRouter::Get(profile_), base::NotFatalUntil::M160);
 
   BroadcastEvent(profile_,
                  extensions::events::
                      FILE_MANAGER_PRIVATE_ON_DRIVE_CONNECTION_STATUS_CHANGED,
                  fmp::OnDriveConnectionStatusChanged::kEventName,
                  fmp::OnDriveConnectionStatusChanged::Create());
-}
-
-void EventRouter::DropFailedPluginVmDirectoryNotShared() {
-  fmp::CrostiniEvent event;
-  event.vm_name = plugin_vm::kPluginVmName;
-  event.event_type =
-      fmp::CrostiniEventType::kDropFailedPluginVmDirectoryNotShared;
-  BroadcastEvent(profile_,
-                 extensions::events::FILE_MANAGER_PRIVATE_ON_CROSTINI_CHANGED,
-                 fmp::OnCrostiniChanged::kEventName,
-                 fmp::OnCrostiniChanged::Create(event));
 }
 
 void EventRouter::OnDriveDialogResult(drivefs::mojom::DialogResult result) {
@@ -1227,26 +1201,24 @@ void EventRouter::OnIOTaskStatus(const io_task::ProgressStatus& status) {
   // If copying to/from ODFS, mark the provider's request manager
   // as "interacting with user" to prevent long operation warnings when
   // progress UI is already displayed.
-  if (chromeos::features::IsUploadOfficeToCloudEnabled()) {
-    if (status.IsCompleted()) {
-      office_tasks_->odfs_interactions.erase(status.task_id);
-    } else {
-      auto it = office_tasks_->odfs_interactions.find(status.task_id);
-      if (it == office_tasks_->odfs_interactions.end()) {
-        auto interaction = MaybeStartInteractionWithODFS(
-            status.GetDestinationFolder(), profile_);
-        if (!interaction) {
-          for (const io_task::EntryStatus& entry : status.sources) {
-            interaction = MaybeStartInteractionWithODFS(entry.url, profile_);
-            if (interaction) {
-              break;
-            }
+  if (status.IsCompleted()) {
+    office_tasks_->odfs_interactions.erase(status.task_id);
+  } else {
+    auto it = office_tasks_->odfs_interactions.find(status.task_id);
+    if (it == office_tasks_->odfs_interactions.end()) {
+      auto interaction = MaybeStartInteractionWithODFS(
+          status.GetDestinationFolder(), profile_);
+      if (!interaction) {
+        for (const io_task::EntryStatus& entry : status.sources) {
+          interaction = MaybeStartInteractionWithODFS(entry.url, profile_);
+          if (interaction) {
+            break;
           }
         }
-        if (interaction) {
-          office_tasks_->odfs_interactions[status.task_id] =
-              std::move(interaction);
-        }
+      }
+      if (interaction) {
+        office_tasks_->odfs_interactions[status.task_id] =
+            std::move(interaction);
       }
     }
   }
@@ -1327,7 +1299,8 @@ void EventRouter::OnIOTaskStatus(const io_task::ProgressStatus& status) {
   event_status.item_count = status.sources.size();
 
   // Get the last error occurrence in the `sources`.
-  for (const io_task::EntryStatus& source : base::Reversed(status.sources)) {
+  for (const io_task::EntryStatus& source :
+       std::views::reverse(status.sources)) {
     if (source.error && source.error.value() != base::File::FILE_OK) {
       event_status.error_name = FileErrorToErrorName(source.error.value());
     }
@@ -1335,7 +1308,8 @@ void EventRouter::OnIOTaskStatus(const io_task::ProgressStatus& status) {
   // If we have no error on 'sources', check if an error came from 'outputs'.
   if (status.state == io_task::State::kError &&
       event_status.error_name.empty()) {
-    for (const io_task::EntryStatus& dest : base::Reversed(status.outputs)) {
+    for (const io_task::EntryStatus& dest :
+         std::views::reverse(status.outputs)) {
       if (dest.error && dest.error.value() != base::File::FILE_OK) {
         event_status.error_name = FileErrorToErrorName(dest.error.value());
       }
@@ -1524,8 +1498,8 @@ void EventRouter::OnUnregistered(
 }
 
 void EventRouter::BroadcastOnAppsUpdatedEvent() {
-  DCHECK(profile_);
-  DCHECK(extensions::EventRouter::Get(profile_));
+  CHECK(profile_, base::NotFatalUntil::M160);
+  CHECK(extensions::EventRouter::Get(profile_), base::NotFatalUntil::M160);
 
   BroadcastEvent(profile_,
                  extensions::events::FILE_MANAGER_PRIVATE_ON_APPS_UPDATED,
@@ -1577,7 +1551,7 @@ void EventRouter::OnConnectionChanged(
 }
 
 void EventRouter::OnLocalUserFilesPolicyChanged() {
-  if (!base::FeatureList::IsEnabled(features::kSkyVault)) {
+  if (!base::FeatureList::IsEnabled(ash::features::kSkyVault)) {
     return;
   }
   OnFileManagerPrefsChanged();

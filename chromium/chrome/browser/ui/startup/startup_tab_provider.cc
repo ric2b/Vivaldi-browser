@@ -18,7 +18,6 @@
 #include "build/build_config.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
-#include "chrome/browser/privacy_sandbox/notice/desktop_entrypoint_handlers_helper.h"
 #include "chrome/browser/profile_resetter/triggered_profile_resetter.h"
 #include "chrome/browser/profile_resetter/triggered_profile_resetter_factory.h"
 #include "chrome/browser/profiles/profile.h"
@@ -27,7 +26,6 @@
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/sync/sync_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/chrome_pages.h"
@@ -82,7 +80,6 @@
 #include "components/custom_handlers/protocol_handler.h"
 #include "components/custom_handlers/protocol_handler_registry.h"
 #include "ui/base/l10n/l10n_util.h"
-#include "vivaldi/prefs/vivaldi_gen_prefs.h"
 
 namespace {
 
@@ -156,7 +153,14 @@ StartupTabs StartupTabProviderImpl::GetPreferencesTabs(
         StartupBrowserCreator::GetSessionStartupPref(command_line, profile);
     if (pref.type == SessionStartupPref::VIVALDI_HOMEPAGE) {
       StartupTabs tabs;
-      GURL url(profile->GetPrefs()->GetString(vivaldiprefs::kHomepage));
+      PrefService* prefs = profile->GetPrefs();
+      GURL url;
+      if (!prefs->GetBoolean(prefs::kHomePageIsNewTabPage)) {
+        url = GURL(prefs->GetString(prefs::kHomePage));
+      }
+      if (!url.is_valid()) {
+        url = GURL(vivaldi::kVivaldiNewTabURL);
+      }
       if (profile->IsIncognitoProfile() && !IsURLAllowedInIncognito(url)) {
         return tabs;
       }

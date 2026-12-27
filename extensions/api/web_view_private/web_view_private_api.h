@@ -5,14 +5,12 @@
 
 #include "extensions/browser/api/guest_view/web_view/web_view_internal_api.h"
 
-#include <memory>
 #include <string>
-#include <vector>
 
+#include "components/omnibox/browser/autocomplete_match.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "extensions/browser/extension_function.h"
 #include "extensions/schema/web_view_private.h"
-#include "mojo/public/cpp/bindings/associated_remote.h"
 #include "ui/vivaldi_skia_utils.h"
 
 namespace viz {
@@ -132,6 +130,18 @@ class WebViewPrivateGetPageSelectionFunction
 
  private:
   ~WebViewPrivateGetPageSelectionFunction() override = default;
+  ResponseAction Run() override;
+};
+
+class WebViewPrivateResetPageScaleFunction
+    : public VivaldiWebViewWithGuestFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("webViewPrivate.resetPageScale",
+                             WEBVIEWINTERNAL_RESETPAGESCALE)
+  WebViewPrivateResetPageScaleFunction() = default;
+
+ private:
+  ~WebViewPrivateResetPageScaleFunction() override = default;
   ResponseAction Run() override;
 };
 

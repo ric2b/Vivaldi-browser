@@ -11,12 +11,9 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
-import static org.chromium.base.test.util.Batch.UNIT_TESTS;
-
 import android.view.View;
 
 import androidx.activity.OnBackPressedCallback;
-import androidx.test.filters.SmallTest;
 
 import org.junit.After;
 import org.junit.Before;
@@ -26,10 +23,8 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.base.test.util.Batch;
 import org.chromium.ui.modaldialog.DialogDismissalCause;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogProperties;
@@ -37,8 +32,6 @@ import org.chromium.ui.modelutil.PropertyModel;
 
 /** Robolectric tests for {@link IncognitoReauthDialog}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
-@Batch(UNIT_TESTS)
 public class IncognitoReauthDialogTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Mock private ModalDialogManager mModalDialogManagerMock;
@@ -67,7 +60,6 @@ public class IncognitoReauthDialogTest {
     }
 
     @Test
-    @SmallTest
     public void testPropertyModelAttributes_CorrectlySet() {
         PropertyModel model = mIncognitoReauthDialog.getModalDialogPropertyModelForTesting();
         assertEquals(
@@ -84,7 +76,6 @@ public class IncognitoReauthDialogTest {
     }
 
     @Test
-    @SmallTest
     public void testShowIncognitoReauthDialog_Invokes_ModalDiaogManager() {
         PropertyModel model = mIncognitoReauthDialog.getModalDialogPropertyModelForTesting();
         doNothing()
@@ -104,7 +95,6 @@ public class IncognitoReauthDialogTest {
     }
 
     @Test
-    @SmallTest
     public void testdismissIncognitoReauthDialog_InvokesModalDiaogManager() {
         PropertyModel model = mIncognitoReauthDialog.getModalDialogPropertyModelForTesting();
         doNothing()

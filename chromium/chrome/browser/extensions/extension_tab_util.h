@@ -51,8 +51,6 @@ class WindowController;
 // Provides various utility functions that help manipulate tabs.
 class ExtensionTabUtil {
  public:
-  static constexpr char kTabNotFoundError[] = "No tab with id: *.";
-
   static constexpr char kNoCrashBrowserError[] =
       "I'm sorry. I'm afraid I can't do that.";
   static constexpr char kCanOnlyMoveTabsWithinNormalWindowsError[] =
@@ -76,6 +74,8 @@ class ExtensionTabUtil {
       "You cannot create new tabs while in locked fullscreen mode.";
   static constexpr char kCannotNavigateToChromeUntrusted[] =
       "Cannot navigate to a chrome-untrusted:// page.";
+  static constexpr char kCannotNavigateToInternalPage[] =
+      "Cannot navigate to internal page.";
   static constexpr char kFileUrlsNotAllowedInExtensionNavigations[] =
       "Cannot navigate to a file URL without local file access.";
 
@@ -83,7 +83,6 @@ class ExtensionTabUtil {
 
   enum ScrubTabBehaviorType {
     kScrubTabFully,
-    kScrubTabUrlToOrigin,
     kDontScrubTab,
   };
 
@@ -211,6 +210,16 @@ class ExtensionTabUtil {
                            tab_groups::TabGroupVisualData* out_visual_data,
                            std::string* error);
 
+  // Gets the metadata for the split with ID `split_id`. Sets the `error` if not
+  // found. `out_window` or `out_id` may be nullptr and will not be set within
+  // the function if so.
+  static bool GetSplitById(int split_id,
+                           content::BrowserContext* browser_context,
+                           bool include_incognito,
+                           WindowController** out_window,
+                           split_tabs::SplitTabId* out_id,
+                           std::string* error);
+
   // Returns whether the group is shared or not.
   static bool GetSharedStateOfGroup(const tab_groups::TabGroupId& id);
 
@@ -235,12 +244,6 @@ class ExtensionTabUtil {
   static std::vector<content::WebContents*> GetAllActiveWebContentsForContext(
       content::BrowserContext* browser_context,
       bool include_incognito);
-
-  // Determines if the `web_contents` is in `browser_context` or it's OTR
-  // BrowserContext if `include_incognito` is true.
-  static bool IsWebContentsInContext(content::WebContents* web_contents,
-                                     content::BrowserContext* browser_context,
-                                     bool include_incognito);
 
   // Takes `url_string` and returns a GURL which is either valid and absolute
   // or invalid. If `url_string` is not directly interpretable as a valid (it is

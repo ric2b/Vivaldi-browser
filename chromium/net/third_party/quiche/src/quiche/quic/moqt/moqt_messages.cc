@@ -24,15 +24,15 @@ MoqtObjectStatus IntegerToObjectStatus(uint64_t integer) {
   return static_cast<MoqtObjectStatus>(integer);
 }
 
-MoqtError SetupParametersAllowedByMessage(const SetupParameters& parameters,
-                                          quic::Perspective sender_perspective,
-                                          bool webtrans) {
+MoqtError SetupOptionsAllowedByMessage(const SetupOptions& options,
+                                       quic::Perspective sender_perspective,
+                                       bool webtrans) {
   bool should_have_path_and_authority =
       !webtrans && sender_perspective == quic::Perspective::IS_CLIENT;
-  if (should_have_path_and_authority != parameters.path.has_value()) {
+  if (should_have_path_and_authority != options.path.has_value()) {
     return MoqtError::kInvalidPath;
   }
-  if (should_have_path_and_authority != parameters.authority.has_value()) {
+  if (should_have_path_and_authority != options.authority.has_value()) {
     return MoqtError::kInvalidAuthority;
   }
   return MoqtError::kNoError;
@@ -79,14 +79,10 @@ std::string MoqtMessageTypeToString(const MoqtMessageType message_type) {
       return "SUBSCRIBE_OK";
     case MoqtMessageType::kRequestError:
       return "REQUEST_ERROR";
-    case MoqtMessageType::kUnsubscribe:
-      return "UNSUBSCRIBE";
     case MoqtMessageType::kPublishDone:
       return "PUBLISH_DONE";
     case MoqtMessageType::kRequestUpdate:
       return "REQUEST_UPDATE";
-    case MoqtMessageType::kPublishNamespaceCancel:
-      return "PUBLISH_NAMESPACE_CANCEL";
     case MoqtMessageType::kTrackStatus:
       return "TRACK_STATUS";
     case MoqtMessageType::kPublishNamespace:
@@ -97,24 +93,18 @@ std::string MoqtMessageTypeToString(const MoqtMessageType message_type) {
       return "NAMESPACE_DONE";
     case MoqtMessageType::kRequestOk:
       return "REQUEST_OK";
-    case MoqtMessageType::kPublishNamespaceDone:
-      return "PUBLISH_NAMESPACE_DONE";
     case MoqtMessageType::kGoAway:
       return "GOAWAY";
     case MoqtMessageType::kSubscribeNamespace:
       return "SUBSCRIBE_NAMESPACE";
-    case MoqtMessageType::kMaxRequestId:
-      return "MAX_REQUEST_ID";
+    case MoqtMessageType::kSubscribeTracks:
+      return "SUBSCRIBE_TRACKS";
     case MoqtMessageType::kPublish:
       return "PUBLISH";
     case MoqtMessageType::kFetch:
       return "FETCH";
-    case MoqtMessageType::kFetchCancel:
-      return "FETCH_CANCEL";
     case MoqtMessageType::kFetchOk:
       return "FETCH_OK";
-    case MoqtMessageType::kRequestsBlocked:
-      return "REQUESTS_BLOCKED";
     case MoqtMessageType::kObjectAck:
       return "OBJECT_ACK";
   }
@@ -122,17 +112,13 @@ std::string MoqtMessageTypeToString(const MoqtMessageType message_type) {
 }
 
 std::string MoqtDataStreamTypeToString(MoqtDataStreamType type) {
-  if (type.IsPadding()) {
-    return "PADDING";
-  } else if (type.IsFetch()) {
-    return "STREAM_HEADER_FETCH";
-  }
-  return absl::StrCat("STREAM_HEADER_SUBGROUP_", type.value());
+  return type.IsFetch() ? "STREAM_HEADER_FETCH"
+                        : absl::StrCat("STREAM_HEADER_SUBGROUP_", type.value());
 }
 
 std::string MoqtDatagramTypeToString(MoqtDatagramType type) {
   return absl::StrCat("DATAGRAM", type.has_status() ? "_STATUS" : "",
-                      type.has_extension() ? "_EXTENSION" : "");
+                      type.has_properties() ? "_PROPERTIES" : "");
 }
 
 std::string MoqtFetchSerializationToString(MoqtFetchSerialization type) {

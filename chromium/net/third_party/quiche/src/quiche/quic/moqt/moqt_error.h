@@ -26,7 +26,6 @@ enum QUICHE_EXPORT MoqtError : uint64_t {
   kInvalidRequestId = 0x4,
   kDuplicateTrackAlias = 0x5,
   kKeyValueFormattingError = 0x6,
-  kTooManyRequests = 0x7,
   kInvalidPath = 0x8,
   kMalformedPath = 0x9,
   kGoawayTimeout = 0x10,
@@ -52,11 +51,14 @@ inline constexpr webtransport::StreamErrorCode kResetCodeInternalError = 0x00;
 inline constexpr webtransport::StreamErrorCode kResetCodeCancelled = 0x01;
 inline constexpr webtransport::StreamErrorCode kResetCodeDeliveryTimeout = 0x02;
 inline constexpr webtransport::StreamErrorCode kResetCodeSessionClosed = 0x03;
-inline constexpr webtransport::StreamErrorCode kResetCodeUnknownObjectStatus =
-    0x04;
-inline constexpr webtransport::StreamErrorCode kResetCodeMalformedTrack = 0x12;
-// Proposed in a PR post draft-16.
+inline constexpr webtransport::StreamErrorCode kResetCodeGoingAway = 0x04;
 inline constexpr webtransport::StreamErrorCode kResetCodeTooFarBehind = 0x05;
+inline constexpr webtransport::StreamErrorCode kResetCodeUnknownObjectStatus =
+    0x06;
+inline constexpr webtransport::StreamErrorCode kResetCodeExpiredAuthToken =
+    0x07;
+inline constexpr webtransport::StreamErrorCode kResetCodeExcessiveLoad = 0x09;
+inline constexpr webtransport::StreamErrorCode kResetCodeMalformedTrack = 0x12;
 
 // Used for SUBSCRIBE_ERROR, PUBLISH_NAMESPACE_ERROR, PUBLISH_NAMESPACE_CANCEL,
 // SUBSCRIBE_NAMESPACE_ERROR, and FETCH_ERROR.
@@ -76,6 +78,7 @@ enum class QUICHE_EXPORT RequestErrorCode : uint64_t {
   kNamespacePrefixUnknown = 0x21,
   kPrefixOverlap = 0x30,
   kInvalidJoiningRequestId = 0x32,
+  kUnsupportedExtension = 0x33,
 };
 
 enum class QUICHE_EXPORT PublishDoneCode : uint64_t {
@@ -101,9 +104,11 @@ RequestErrorCode StatusToRequestErrorCode(absl::Status status);
 absl::StatusCode RequestErrorCodeToStatusCode(RequestErrorCode error_code);
 absl::Status RequestErrorCodeToStatus(RequestErrorCode error_code,
                                       absl::string_view reason_phrase);
+MoqtRequestErrorInfo StatusToMoqtRequestError(absl::Status status);
 
 absl::Status MoqtStreamErrorToStatus(webtransport::StreamErrorCode error_code,
                                      absl::string_view reason_phrase);
+webtransport::StreamErrorCode StatusToMoqtStreamError(absl::Status status);
 
 }  // namespace moqt
 

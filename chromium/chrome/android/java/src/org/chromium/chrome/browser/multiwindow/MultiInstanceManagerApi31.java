@@ -25,7 +25,6 @@ import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ApplicationStatus.ActivityStateListener;
 import org.chromium.base.Callback;
 import org.chromium.base.ContextUtils;
-import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
 import org.chromium.base.TimeUtils;
 import org.chromium.base.metrics.RecordHistogram;
@@ -48,9 +47,9 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceState.MultiInstanceStateObserver;
+import org.chromium.chrome.browser.multiwindow.TabbedStartupWindowPolicyDelegate.StartupMode;
 import org.chromium.chrome.browser.multiwindow.UiUtils.NameWindowDialogSource;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabLaunchType;
@@ -76,7 +75,6 @@ import org.chromium.components.messages.MessageDispatcher;
 import org.chromium.components.messages.MessageDispatcherProvider;
 import org.chromium.components.url_formatter.UrlFormatter;
 import org.chromium.ui.modaldialog.ModalDialogManager;
-import org.chromium.ui.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -113,7 +111,7 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
 
     private @Nullable Tab mActiveTab;
     private final TabObserver mActiveTabObserver =
-            new EmptyTabObserver() {
+            new TabObserver() {
                 @Override
                 public void onTitleUpdated(Tab tab) {
                     if (!tab.isIncognito()) {
@@ -253,7 +251,7 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
     }
 
     /* package */ void showTargetSelectorDialog(
-            Callback<InstanceInfo> moveCallback,
+            Callback<@Nullable InstanceInfo> moveCallback,
             @PersistedInstanceType int instanceType,
             @StringRes int titleId) {
         TargetSelectorCoordinator.showDialog(
@@ -393,6 +391,8 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
             Log.i(
                     TAG_MULTI_INSTANCE,
                     "Existing Instance - selected Id allocated: " + preferredInstanceId);
+            TabbedStartupWindowPolicyDelegate.getInstance()
+                    .claimStartupPolicy(isIncognitoIntent, StartupMode.EXPLICIT_INSTANCE);
             profileType = getProfileType(preferredInstanceId, isIncognitoIntent);
             return new AllocatedIdInfo(
                     preferredInstanceId,
@@ -407,6 +407,8 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
             Log.i(
                     TAG_MULTI_INSTANCE,
                     "Existing Instance - mapped Id allocated: " + instanceIdForTask);
+            TabbedStartupWindowPolicyDelegate.getInstance()
+                    .claimStartupPolicy(isIncognitoIntent, StartupMode.MAPPED_TASK);
             profileType = getProfileType(instanceIdForTask, isIncognitoIntent);
             return new AllocatedIdInfo(
                     instanceIdForTask,
@@ -425,6 +427,8 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
                 for (int i = 0; i < TabWindowManager.MAX_SELECTORS_1000; ++i) {
                     if (!ChromeMultiInstancePersistentStore.hasInstance(i)) {
                         logNewInstanceId(i);
+                        TabbedStartupWindowPolicyDelegate.getInstance()
+                                .claimStartupPolicy(isIncognitoIntent, StartupMode.NEW_WINDOW);
                         profileType = getProfileType(i, isIncognitoIntent);
                         return new AllocatedIdInfo(
                                 i,
@@ -440,43 +444,33 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
                     profileType);
         }
 
-        // Search for an unassigned ID. The index is available for the assignment if:
-        // a) there is no associated task and the instance is not marked for deletion, or
-        // b) the corresponding persistent state does not exist.
-        // Prefer a over b. Pick the MRU instance if there is more than one. Type b returns 0
-        // for |readLastAccessedTime|, so can be regarded as the least favored.
+        // Search for an unassigned instance ID. An index is eligible if it has no associated task
+        // and is not marked for deletion. Unless startup policies require allocating a fresh
+        // instance ID, prefer adopting existing persisted instances in MRU order over allocating
+        // an unmapped ID.
         int id = INVALID_WINDOW_ID;
         boolean newInstanceIdAllocated = false;
         @InstanceAllocationType int allocationType = InstanceAllocationType.INVALID_INSTANCE;
-        boolean isRelaunch =
-                IntentUtils.safeGetBooleanExtra(
-                        mActivity.getIntent(), IntentHandler.EXTRA_FROM_RELAUNCH, false);
         int maxRange =
                 ChromeFeatureList.sAllocInstanceIdIncreasedDefaultRange.isEnabled()
                         ? TabWindowManager.MAX_SELECTORS_1000
                         : getMaxInstances();
-        boolean lastWindowClosedByApp =
-                MultiWindowUtils.isNewStartupWindowPolicyEnabled()
-                        && ChromeMultiInstancePersistentStore.readLastSessionExitType()
-                                == LastSessionExitType.LAST_WINDOW_CLOSED_BY_APP;
-        if (lastWindowClosedByApp) {
-            ChromeMultiInstancePersistentStore.writeLastSessionExitType(LastSessionExitType.NORMAL);
-        }
+        boolean allocNewIdOnStartup =
+                TabbedStartupWindowPolicyDelegate.getInstance()
+                        .shouldForceNewInstancePolicy(isIncognitoIntent);
 
         for (int i = 0; i < maxRange; ++i) {
             int persistedTaskId = ChromeMultiInstancePersistentStore.readTaskId(i);
             if (persistedTaskId != INVALID_TASK_ID) {
                 continue;
             }
+
             if (ChromeMultiInstancePersistentStore.readMarkedForDeletion(i)) {
                 continue;
             }
 
             boolean instanceExists = ChromeMultiInstancePersistentStore.hasInstance(i);
-            if (instanceExists && !isRelaunch && lastWindowClosedByApp) {
-                // This supports updated default id allocation / startup behavior where a newly
-                // created activity will refrain from using existing instance state and will be
-                // created as a brand-new window instead.
+            if (instanceExists && allocNewIdOnStartup) {
                 continue;
             }
 
@@ -511,6 +505,11 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
                     TAG_MULTI_INSTANCE,
                     "Existing Instance - persisted and unmapped Id allocated: " + id);
         }
+
+        if (id != INVALID_WINDOW_ID) {
+            TabbedStartupWindowPolicyDelegate.getInstance()
+                    .claimStartupPolicy(isIncognitoIntent, StartupMode.UNMAPPED_TASK);
+        }
         profileType = getProfileType(id, isIncognitoIntent);
         return new AllocatedIdInfo(id, allocationType, profileType);
     }
@@ -530,6 +529,7 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
                             ? SupportedProfileType.OFF_THE_RECORD
                             : SupportedProfileType.REGULAR;
 
+            @SupportedProfileType
             int persistedProfileType = ChromeMultiInstancePersistentStore.readProfileType(windowId);
             if (persistedProfileType != SupportedProfileType.UNSET) {
                 // The profile type based on the new window intent and the value from the
@@ -898,8 +898,8 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
             Set<Integer> activeInstanceIds =
                     MultiWindowUtils.getPersistedInstanceIds(PersistedInstanceType.ACTIVE);
             if (!activeInstanceIds.isEmpty() && instanceIds.containsAll(activeInstanceIds)) {
-                ChromeMultiInstancePersistentStore.writeLastSessionExitType(
-                        LastSessionExitType.LAST_WINDOW_CLOSED_BY_APP);
+                TabbedStartupWindowPolicyDelegate.getInstance()
+                        .maybeSaveSessionStateOnTermination(SessionStartupPolicy.CREATE_NEW);
             }
         }
         boolean shouldCloseCurrentInstance = false;
@@ -950,11 +950,21 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
             }
             assumeNonNull(mTabModelOrchestratorSupplier.get()).cleanupInstance(instanceId);
         } else {
+            // Windows closed via keyboard shortcut (ctrl+shift+w) or menu are marked for deletion
+            // only when the new startup window policy is enabled (so they are available on Recent
+            // Tabs, but excluded from MRU instance ID allocation).
+            boolean isShortcutOrMenu =
+                    source == CloseWindowAppSource.KEYBOARD_SHORTCUT
+                            || source == CloseWindowAppSource.MENU;
+            boolean markedForDeletion =
+                    !isShortcutOrMenu || MultiWindowUtils.isNewStartupWindowPolicyEnabled();
             ChromeMultiInstancePersistentStore.writeMarkedForDeletion(
-                    instanceId, /* markedForDeletion= */ true);
+                    instanceId, markedForDeletion);
             ChromeMultiInstancePersistentStore.writeIsRecoverable(instanceId, false);
             ChromeMultiInstancePersistentStore.writeClosureTime(instanceId);
-            ChromeMultiInstancePersistentStore.removeTaskId(instanceId);
+            if (markedForDeletion) {
+                ChromeMultiInstancePersistentStore.removeTaskId(instanceId);
+            }
         }
 
         // Activity#finishAndRemoveTask() is preferred for active instances because it synchronously
@@ -1035,7 +1045,9 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
      * @param source The window closure source, from {@link CloseWindowAppSource}.
      */
     private static boolean isPermanentClosureSource(@CloseWindowAppSource int source) {
-        return source != CloseWindowAppSource.WINDOW_MANAGER;
+        return source != CloseWindowAppSource.WINDOW_MANAGER
+                && source != CloseWindowAppSource.KEYBOARD_SHORTCUT
+                && source != CloseWindowAppSource.MENU;
     }
 
     private static boolean hasRestorableRegularTabs(int instanceId) {
@@ -1081,7 +1093,7 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
         if (!isPermanentDeletion) {
             ChromeMultiInstancePersistentStore.writeClosureTime(mInstanceId);
         }
-        if (mActivity.isFinishing()) {
+        if (!shouldKeepInstanceRecoverable(mInstanceId)) {
             ChromeMultiInstancePersistentStore.writeIsRecoverable(mInstanceId, false);
             // Notify Recent Tabs page that the instance is closing.
             notifyInstancesClosed(Collections.singletonList(mInstanceId), isPermanentDeletion);
@@ -1108,7 +1120,11 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
     @Override
     public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
         super.onTopResumedActivityChanged(isTopResumedActivity);
-        if (isTopResumedActivity) {
+        // Do not update last accessed time if the activity is finishing. This is to avoid
+        // undesirably marking a finishing activity as recently accessed in a scenario where
+        // multiple activities are finishing as a result of a bulk shutdown, so that we persist
+        // accurate instance state for the window that was truly accessed last.
+        if (isTopResumedActivity && !mActivity.isFinishing()) {
             ChromeMultiInstancePersistentStore.writeLastAccessedTime(mInstanceId);
         }
     }
@@ -1119,7 +1135,7 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
         // We persist last closed time when the activity is stopped as a fallback for when
         // #onDestroy() is not called for a finishing activity.
         ChromeMultiInstancePersistentStore.writeClosureTime(mInstanceId);
-        if (mActivity.isFinishing()) {
+        if (!shouldKeepInstanceRecoverable(mInstanceId)) {
             ChromeMultiInstancePersistentStore.writeIsRecoverable(mInstanceId, false);
         }
     }
@@ -1144,10 +1160,7 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
         // which can cause ANRs. Use a sequenced task runner to ensure serial execution and
         // prevent concurrent read-modify-write races on daily max counters.
         sMetricsTaskRunner.postDelayedTask(
-                () -> {
-                    recordInstanceCountMetrics();
-                },
-                0);
+                MultiInstanceManagerApi31::recordInstanceCountMetrics, 0);
     }
 
     /** Collect instance count metrics on a background thread to avoid ANR from Binder IPC. */
@@ -1288,18 +1301,26 @@ class MultiInstanceManagerApi31 extends MultiInstanceManagerImpl
         return Objects.requireNonNullElse(MultiWindowUtils.sMaxInstancesForTesting, mMaxInstances);
     }
 
+    private boolean shouldKeepInstanceRecoverable(int instanceId) {
+        // If the activity is destroyed by the system in the background while keeping its task
+        // alive (!isFinishing()), the instance remains active and recoverable.
+        if (!mActivity.isFinishing()) return true;
+
+        // SessionStartupPolicy.RESTORE_ALL signifies that the session is terminating in bulk
+        // (e.g. app quit), requiring non-empty instances to be preserved for recovery on next
+        // launch.
+        return MultiWindowUtils.isNewStartupWindowPolicyEnabled()
+                && ChromeMultiInstancePersistentStore.readSessionStartupPolicy()
+                        == SessionStartupPolicy.RESTORE_ALL
+                && !MultiWindowUtils.hasNoNormalTabs(instanceId);
+    }
+
     @Override
     public void showInstanceCreationLimitMessage() {
-        // TODO(crbug.com/535331238): Move this to MultiWindowUtils.java and merge with the
-        //  duplicated toast.
+        // TODO(crbug.com/527595823): Remove this helper method post-launch and call
+        // MultiWindowUtils.showInstanceCreationLimitToast directly.
         if (MultiWindowUtils.isWindowManagerDeprecated()) {
-            Toast.makeText(
-                            mActivity,
-                            mActivity.getString(
-                                    R.string.multi_instance_creation_limit_message_toast,
-                                    getMaxInstances()),
-                            Toast.LENGTH_LONG)
-                    .show();
+            MultiWindowUtils.showInstanceCreationLimitToast(mActivity);
             return;
         }
 

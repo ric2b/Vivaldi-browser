@@ -2,6 +2,8 @@
 
 source_set("vivaldi_symbols") {
   sources = [
+    "vivaldi_symbol_helpers.h",
+    "vivaldi_symbol_helpers.mm",
     "vivaldi_symbol_names.h",
     "vivaldi_symbol_names.mm",
   ]

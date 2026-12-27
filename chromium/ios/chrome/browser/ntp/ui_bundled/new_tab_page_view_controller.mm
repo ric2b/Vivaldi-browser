@@ -14,10 +14,10 @@
 #import "base/ios/block_types.h"
 #import "base/task/sequenced_task_runner.h"
 #import "components/feature_engagement/public/tracker.h"
+#import "components/ntp_tiles/features.h"
 #import "ios/chrome/browser/content_suggestions/magic_stack/public/magic_stack_constants.h"
 #import "ios/chrome/browser/content_suggestions/magic_stack/ui/magic_stack_collection_view.h"
 #import "ios/chrome/browser/content_suggestions/public/ntp_home_constants.h"
-#import "ios/chrome/browser/content_suggestions/ui/cells/content_suggestions_cells_constants.h"
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_collection_utils.h"
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_view_controller.h"
 #import "ios/chrome/browser/home_customization/ui/home_customization_image_view.h"
@@ -27,6 +27,7 @@
 #import "ios/chrome/browser/ntp/ui_bundled/feed_header_view_controller.h"
 #import "ios/chrome/browser/ntp/ui_bundled/feed_wrapper_view_controller.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_color_palette.h"
+#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_color_palette_util.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_constants.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_content_delegate.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
@@ -51,6 +52,8 @@
 #import "ios/chrome/common/ui/util/ui_util.h"
 #import "ui/base/device_form_factor.h"
 
+using ntp_tiles::AimButtonRefactorArm;
+
 namespace {
 
 // Animation time for the shift up/down animations to focus/defocus omnibox.
@@ -60,11 +63,6 @@ const CGFloat kFeedContainerMinimumHeight = 1000;
 // Added height to the feed container so that it doesn't end abruptly on
 // overscroll.
 const CGFloat kFeedContainerExtraHeight = 500;
-
-// The spacing for the quick actions buttons.
-const CGFloat kQuickActionSpacingTop = 3.0;
-const CGFloat kQuickActionSpacingBottom = 19.0;
-const CGFloat kSpaceBetweenModules = 14.0;
 
 // Duration of animation to, from, and between different background images.
 const CGFloat kBackgroundImageAnimationDuration = 0.2;
@@ -184,6 +182,11 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
   // The current background image.
   UIImage* _backgroundImage;
   HomeCustomizationFramingCoordinates* _framingCoordinates;
+  // Local path for an animated background, if any.
+  NSString* _animatedBackgroundPath;
+  // Dynamic light and dark mode color providers for the animated background.
+  NSDictionary<NSString*, UIColor*>* _animatedBackgroundLightModeColorProvider;
+  NSDictionary<NSString*, UIColor*>* _animatedBackgroundDarkModeColorProvider;
   // The image view to display the current background image.
   HomeCustomizationImageView* _backgroundImageView;
   // The view controller holding the NTP quick actions buttons.
@@ -193,9 +196,17 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
   BOOL _isAIMAllowed;
   // Whether the omnibox is in bottom position.
   BOOL _isBottomOmnibox;
+  // The bottom inset for the feed.
+  CGFloat _feedBottomInset;
+  // The title for the AI Mode button.
+  NSString* _aimTitle;
+  // The icon for the AI Mode button.
+  UIImage* _aimIcon;
+  // Tracks whether the NTP was scrolled to the top before a size transition.
+  BOOL _scrolledToTop;
 }
 
-// Properties synthesized from NewTabPageConsumer.
+// Properties synthesized from NewTabPageScrollConsumer.
 @synthesize mostVisitedVisible = _mostVisitedVisible;
 @synthesize magicStackVisible = _magicStackVisible;
 
@@ -214,6 +225,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
     _inhibitScrollPositionUpdates = NO;
     _shiftTileStartTime = -1;
     _appearing = YES;
+    _scrolledToTop = YES;
   }
   return self;
 }
@@ -231,6 +243,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
       [[NewTabPageQuickActionsViewController alloc] init];
   _quickActionsViewController.layoutGuideCenter = self.layoutGuideCenter;
   _quickActionsViewController.NTPShortcutsHandler = self.NTPShortcutsHandler;
+  [_quickActionsViewController setAIMTitle:_aimTitle icon:_aimIcon];
 
   // TODO(crbug.com/40799579): Remove this when bug is fixed.
   [self.feedWrapperViewController loadViewIfNeeded];
@@ -250,7 +263,14 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 
   _backgroundImageView = [[HomeCustomizationImageView alloc] init];
   _backgroundImageView.translatesAutoresizingMaskIntoConstraints = NO;
-  [self updateBackgroundImageView];
+  if (_animatedBackgroundPath.length > 0) {
+    [_backgroundImageView
+        setAnimatedBackgroundPath:_animatedBackgroundPath
+           lightModeColorProvider:_animatedBackgroundLightModeColorProvider
+            darkModeColorProvider:_animatedBackgroundDarkModeColorProvider];
+  } else {
+    [self updateBackgroundImageView];
+  }
   [self.view addSubview:_backgroundImageView];
   AddSameConstraints(_backgroundImageView, self.view);
 
@@ -262,7 +282,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 
   NSArray<UITrait>* traits = @[
     UITraitUserInterfaceStyle.class, UITraitHorizontalSizeClass.class,
-    UITraitPreferredContentSizeCategory.class
+    UITraitVerticalSizeClass.class, UITraitPreferredContentSizeCategory.class
   ];
   __weak __typeof(self) weakSelf = self;
   UITraitChangeHandler handler = ^(id<UITraitEnvironment> traitEnvironment,
@@ -387,13 +407,24 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
            (id<UIViewControllerTransitionCoordinator>)coordinator {
   [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 
+  BOOL wasScrolledToTop = [self wasScrolledToTopBeforeTransition];
+  CGFloat previousYOffset = [self scrollPosition];
+  CGFloat previousHeightAboveFeed = [self heightAboveFeed];
+
   __weak __typeof(self) weakSelf = self;
 
   void (^transitionBlock)(id<UIViewControllerTransitionCoordinatorContext>) =
       ^(id<UIViewControllerTransitionCoordinatorContext> context) {
-        [weakSelf updateLayoutForSize:size
-                      previousYOffset:[self scrollPosition]
-              previousHeightAboveFeed:[self heightAboveFeed]];
+        NewTabPageViewController* strongSelf = weakSelf;
+        if (!strongSelf) {
+          return;
+        }
+        [strongSelf updateLayoutForSize:size
+                        previousYOffset:previousYOffset
+                previousHeightAboveFeed:previousHeightAboveFeed];
+        if (wasScrolledToTop) {
+          [strongSelf setContentOffsetToTop];
+        }
       };
 
   void (^completionBlock)(id<UIViewControllerTransitionCoordinatorContext>) =
@@ -401,8 +432,13 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
         [weakSelf completeLayoutSizeUpdate];
       };
 
-  [coordinator animateAlongsideTransition:transitionBlock
-                               completion:completionBlock];
+  if (coordinator) {
+    [coordinator animateAlongsideTransition:transitionBlock
+                                 completion:completionBlock];
+  } else {
+    transitionBlock(nil);
+    completionBlock(nil);
+  }
 
   if ([self isOrientationLandscapeForSize:size]) {
     [self.mutator notifyNtpDisplayedInLandscape];
@@ -558,11 +594,19 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 }
 
 - (void)updateNTPLayout {
-  [self updateNTPLayoutForWidth:self.collectionView.bounds.size.width];
+  if (IsNewTabPageUICleanupEnabled()) {
+    [self updateNTPLayoutForWidth:self.view.bounds.size.width];
+  } else {
+    [self updateNTPLayoutForWidth:self.collectionView.bounds.size.width];
+  }
 }
 
 - (void)updateHeightAboveFeed {
   if (self.viewDidFinishLoading) {
+    if (!self.isFakeboxPinned && self.fakeOmniboxConstraints.count == 1) {
+      self.fakeOmniboxConstraints.firstObject.constant =
+          [self headerBottomSpacing];
+    }
     CGFloat oldHeightAboveFeed = self.collectionView.contentInset.top;
     CGFloat oldOffset = self.collectionView.contentOffset.y;
     [self updateFeedInsetsForContentAbove];
@@ -615,6 +659,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
   if (self.omniboxFocused) {
     return;
   }
+  _scrolledToTop = YES;
   [self setContentOffset:-[self heightAboveFeed]];
   // TODO(crbug.com/40252945): Constraint updating should not be necessary since
   // scrollViewDidScroll: calls this if needed.
@@ -630,26 +675,10 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 
 - (CGFloat)heightAboveFeed {
   CGFloat heightAboveFeed = 0;
-  for (id obj in self.objectsAboveFeed) {
-    UIView* view = [self viewForAboveFeedObject:obj];
-    heightAboveFeed += view.frame.size.height;
-
-    // If the current object represents a module, account for the
-    // vertical spacing between modules.
-    if (obj == self.magicStackCollectionView ||
-        obj == self.contentSuggestionsViewController ||
-        obj == self.feedHeaderViewController) {
-      heightAboveFeed += kSpaceBetweenModules;
-    }
-
-    if (obj == _quickActionsViewController) {
-      // First, subtract off the "standard" space that was added in the
-      // previous iteration of the loop because this module uses custom
-      // top and bottom spacing.
-      heightAboveFeed -= kSpaceBetweenModules;
-      // Then add in the custom spacing used for this module.
-      heightAboveFeed += kQuickActionSpacingTop + kQuickActionSpacingBottom;
-    }
+  for (NSUInteger i = 0; i < self.objectsAboveFeed.count; ++i) {
+    UIView* view = [self viewForAboveFeedObject:self.objectsAboveFeed[i]];
+    heightAboveFeed +=
+        view.frame.size.height + [self topSpacingForObjectAtIndex:i];
   }
   return heightAboveFeed;
 }
@@ -671,15 +700,16 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
                          ntp_header::kScrolledToTopOmniboxBottomMargin);
   }
 
-  if (self.collectionView.contentSize.height > minimumNTPHeight) {
-    self.collectionView.contentInset =
-        UIEdgeInsetsMake(self.collectionView.contentInset.top, 0, 0, 0);
-  } else {
-    CGFloat bottomInset =
-        minimumNTPHeight - self.collectionView.contentSize.height;
-    self.collectionView.contentInset = UIEdgeInsetsMake(
-        self.collectionView.contentInset.top, 0, bottomInset, 0);
+  CGFloat bottomInset = _feedBottomInset;
+  if (self.collectionView.contentSize.height <= minimumNTPHeight) {
+    bottomInset = MAX(
+        bottomInset, minimumNTPHeight - self.collectionView.contentSize.height);
   }
+  self.collectionView.contentInset =
+      UIEdgeInsetsMake(self.collectionView.contentInset.top, 0, bottomInset, 0);
+  self.collectionView.verticalScrollIndicatorInsets =
+      UIEdgeInsetsMake(self.collectionView.verticalScrollIndicatorInsets.top, 0,
+                       _feedBottomInset, 0);
 }
 
 - (void)updateScrollPositionForFeedTopSectionClosed {
@@ -733,7 +763,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
   return _moduleLayoutGuide;
 }
 
-#pragma mark - NewTabPageConsumer
+#pragma mark - NewTabPageScrollConsumer
 
 - (void)restoreScrollPosition:(CGFloat)scrollPosition {
   if (self.view.window) {
@@ -795,16 +825,44 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 - (void)setBackgroundImage:(UIImage*)backgroundImage
         framingCoordinates:
             (HomeCustomizationFramingCoordinates*)framingCoordinates {
+  _animatedBackgroundPath = nil;
+  _animatedBackgroundLightModeColorProvider = nil;
+  _animatedBackgroundDarkModeColorProvider = nil;
   _backgroundImage = backgroundImage;
   _framingCoordinates = framingCoordinates;
 
   [self updateBackgroundImageView];
 }
 
-- (void)setAIMAllowed:(BOOL)allowed {
-  _isAIMAllowed = allowed;
+- (void)setAnimatedBackgroundPath:(NSString*)animatedBackgroundPath
+           lightModeColorProvider:
+               (NSDictionary<NSString*, UIColor*>*)lightModeColorProvider
+            darkModeColorProvider:
+                (NSDictionary<NSString*, UIColor*>*)darkModeColorProvider {
+  _animatedBackgroundPath = animatedBackgroundPath;
+  _animatedBackgroundLightModeColorProvider = [lightModeColorProvider copy];
+  _animatedBackgroundDarkModeColorProvider = [darkModeColorProvider copy];
+  _backgroundImage = nil;
+  _framingCoordinates = nil;
+  [_backgroundImageView
+      setAnimatedBackgroundPath:_animatedBackgroundPath
+         lightModeColorProvider:_animatedBackgroundLightModeColorProvider
+          darkModeColorProvider:_animatedBackgroundDarkModeColorProvider];
 }
 
+- (void)setAIMAllowed:(BOOL)allowed {
+  _isAIMAllowed = allowed;
+  if (ntp_tiles::GetAimButtonRefactorArm() ==
+      ntp_tiles::AimButtonRefactorArm::kAimAsModule) {
+    [self.contentSuggestionsViewController setAIMAllowed:allowed];
+  }
+}
+
+- (void)setAIMTitle:(NSString*)title icon:(UIImage*)icon {
+  _aimTitle = [title copy];
+  _aimIcon = icon;
+  [_quickActionsViewController setAIMTitle:title icon:icon];
+}
 - (void)setOmniboxInBottomPosition:(BOOL)isBottomOmnibox {
   if (_isBottomOmnibox == isBottomOmnibox) {
     return;
@@ -815,6 +873,16 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
       [self setMinimumHeight];
     }
     [self updateFakeOmniboxForScrollPosition];
+  }
+}
+
+- (void)setFeedBottomInset:(CGFloat)feedBottomInset {
+  if (_feedBottomInset == feedBottomInset) {
+    return;
+  }
+  _feedBottomInset = feedBottomInset;
+  if (self.feedVisible) {
+    [self updateFeedInsetsForMinimumHeight];
   }
 }
 
@@ -979,8 +1047,8 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
     // return to it on defocus.
     self.collectionShiftingOffset =
         MAX(-[self heightAboveFeed],
-            AlignValueToPixel([self.headerView pinnedOffsetY] -
-                              [self adjustedOffset].y));
+            AlignValueToLowerPixel([self.headerView pinnedOffsetY] -
+                                   [self adjustedOffset].y));
   }
 
   // If the fake omnibox is already at the final position, just focus it and
@@ -1073,6 +1141,13 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 
 #pragma mark - Private
 
+// Returns whether the vertical space above the logo and below the fakebox
+// should be redistributed for `kAimButtonRefactor` arms where the Quick Actions
+// row is removed.
+- (BOOL)shouldRedistributeHeaderSpace {
+  return content_suggestions::ShouldRedistributeHeaderSpace(_isAIMAllowed);
+}
+
 // Sets the background using the current color palette, or defaults if none is
 // set.
 - (void)applyBackgroundTheme {
@@ -1096,6 +1171,9 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
     self.view.backgroundColor = colorPalette.primaryColor;
     [_backgroundGradientView setStartColor:colorPalette.secondaryColor
                                   endColor:colorPalette.primaryColor];
+  } else if (IsNewTabPageUICleanupEnabled()) {
+    _backgroundGradientView.hidden = YES;
+    self.view.backgroundColor = [UIColor colorNamed:kNewTabPageBackgroundColor];
   } else {
     self.view.backgroundColor = [UIColor colorNamed:@"ntp_background_color"];
     [_backgroundGradientView
@@ -1119,9 +1197,16 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
   NewTabPageColorPalette* colorPalette =
       [self.traitCollection objectForNewTabPageTrait];
 
-  _feedContainer.backgroundColor = colorPalette
-                                       ? colorPalette.secondaryCellColor
-                                       : [UIColor colorNamed:kBackgroundColor];
+  _feedContainer.backgroundColor = NTPCardBackgroundColor(colorPalette);
+}
+
+- (void)setContentSuggestionsViewController:
+    (ContentSuggestionsViewController*)contentSuggestionsViewController {
+  _contentSuggestionsViewController = contentSuggestionsViewController;
+  if (ntp_tiles::GetAimButtonRefactorArm() ==
+      ntp_tiles::AimButtonRefactorArm::kAimAsModule) {
+    [_contentSuggestionsViewController setAIMAllowed:_isAIMAllowed];
+  }
 }
 
 - (void)setNTPShortcutsHandler:
@@ -1137,7 +1222,34 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 
 // Whether the quick actions button row is visible.
 - (BOOL)quickActionsVisible {
-  return _isAIMAllowed && IsAimEnabledInNtp();
+  if (!_isAIMAllowed || !IsAimEnabledInNtp()) {
+    return NO;
+  }
+  AimButtonRefactorArm arm = ntp_tiles::GetAimButtonRefactorArm();
+  return arm != AimButtonRefactorArm::kAimAsModule &&
+         arm != AimButtonRefactorArm::kAimAsMvt &&
+         arm != AimButtonRefactorArm::kNoChips;
+}
+
+// Applies the horizontal constraints for the quick actions row.
+- (void)applyQuickActionsConstraints {
+  if (IsNewTabPageUICleanupEnabled()) {
+    [NSLayoutConstraint activateConstraints:@[
+      [_quickActionsViewController.view.leadingAnchor
+          constraintEqualToAnchor:self.moduleLayoutGuide.leadingAnchor],
+      [_quickActionsViewController.view.trailingAnchor
+          constraintEqualToAnchor:self.moduleLayoutGuide.trailingAnchor],
+    ]];
+  } else {
+    [NSLayoutConstraint activateConstraints:@[
+      [_quickActionsViewController.view.leadingAnchor
+          constraintEqualToAnchor:self.headerView.fakeOmniboxView
+                                      .leadingAnchor],
+      [_quickActionsViewController.view.trailingAnchor
+          constraintEqualToAnchor:self.headerView.fakeOmniboxView
+                                      .trailingAnchor],
+    ]];
+  }
 }
 
 - (BOOL)shouldSkipScrollToFocusOmnibox {
@@ -1374,9 +1486,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
       self.fakeOmniboxConstraints = @[
         [viewBelowHeader.topAnchor
             constraintEqualToAnchor:self.headerView.bottomAnchor
-                           constant:self.quickActionsVisible
-                                        ? kQuickActionSpacingTop
-                                        : kSpaceBetweenModules],
+                           constant:[self headerBottomSpacing]],
       ];
     }
   }
@@ -1421,11 +1531,13 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
     BOOL animateScrollAnimation =
         IsChromeNextIaEnabled() ? YES : !self.disableScrollAnimation;
     UIEdgeInsets insets = self.collectionView.safeAreaInsets;
-    [self.headerView
-        updateFakeOmniboxForOffset:[self adjustedOffset].y
-                       screenWidth:self.collectionView.frame.size.width
-                    safeAreaInsets:insets
-            animateScrollAnimation:animateScrollAnimation];
+    CGFloat screenWidth = IsNewTabPageUICleanupEnabled()
+                              ? self.view.bounds.size.width
+                              : self.collectionView.frame.size.width;
+    [self.headerView updateFakeOmniboxForOffset:[self adjustedOffset].y
+                                    screenWidth:screenWidth
+                                 safeAreaInsets:insets
+                         animateScrollAnimation:animateScrollAnimation];
     [self.NTPContentDelegate
         didUpdateNTPTabOmniboxScrollProgress:self.headerView.scrollProgress];
   }
@@ -1532,18 +1644,15 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 
   if (self.feedHeaderViewController) {
     [self cleanUpCollectionViewConstraints];
-
     [NSLayoutConstraint activateConstraints:@[
-      // Apply parent collection view constraints.
-      [self.collectionView.centerXAnchor
-          constraintEqualToAnchor:self.moduleLayoutGuide.centerXAnchor],
-
       // Apply feed header constraints.
       [self.feedHeaderViewController.view.centerXAnchor
           constraintEqualToAnchor:self.collectionView.frameLayoutGuide
                                       .centerXAnchor],
       [self.feedHeaderViewController.view.widthAnchor
           constraintEqualToAnchor:self.moduleLayoutGuide.widthAnchor],
+      [self.collectionView.centerXAnchor
+          constraintEqualToAnchor:self.moduleLayoutGuide.centerXAnchor],
     ]];
     if (self.feedTopSectionViewController) {
       [NSLayoutConstraint activateConstraints:@[
@@ -1605,14 +1714,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
   if (self.quickActionsVisible) {
     _quickActionsViewController.view.translatesAutoresizingMaskIntoConstraints =
         NO;
-    [NSLayoutConstraint activateConstraints:@[
-      [_quickActionsViewController.view.leadingAnchor
-          constraintEqualToAnchor:self.headerView.fakeOmniboxView
-                                      .leadingAnchor],
-      [_quickActionsViewController.view.trailingAnchor
-          constraintEqualToAnchor:self.headerView.fakeOmniboxView
-                                      .trailingAnchor],
-    ]];
+    [self applyQuickActionsConstraints];
   }
 
   // Anchor each module except the one directly below the header, since it will
@@ -1632,17 +1734,15 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
         [self.objectsAboveFeed indexOfObject:self.headerView];
     if (headerIndex != NSNotFound && startIndex < self.objectsAboveFeed.count) {
       for (NSUInteger index = startIndex; index > headerIndex + 1; --index) {
-        BOOL isQuickActions =
-            _quickActionsViewController == self.objectsAboveFeed[index - 1];
-        UIView* view = [self viewForAboveFeedObject:self.objectsAboveFeed[index]];
+        UIView* view =
+            [self viewForAboveFeedObject:self.objectsAboveFeed[index]];
         UIView* viewAbove =
             [self viewForAboveFeedObject:self.objectsAboveFeed[index - 1]];
 
-        CGFloat spacingToUse =
-            isQuickActions ? kQuickActionSpacingBottom : kSpaceBetweenModules;
         [NSLayoutConstraint activateConstraints:@[
-          [view.topAnchor constraintEqualToAnchor:viewAbove.bottomAnchor
-                                         constant:spacingToUse],
+          [view.topAnchor
+              constraintEqualToAnchor:viewAbove.bottomAnchor
+                             constant:[self topSpacingForObjectAtIndex:index]],
         ]];
       }
     }
@@ -1676,6 +1776,15 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 // background color to this view's otherwise.
 - (void)updateModularHomeBackgroundColorForUserInterfaceStyle:
     (UIUserInterfaceStyle)style {
+  if (IsNewTabPageUICleanupEnabled()) {
+    NewTabPageColorPalette* colorPalette =
+        [self.traitCollection objectForNewTabPageTrait];
+    if (!colorPalette &&
+        ![self.traitCollection boolForNewTabPageImageBackgroundTrait]) {
+      _backgroundGradientView.hidden = YES;
+      return;
+    }
+  }
   _backgroundGradientView.hidden =
       style == UIUserInterfaceStyleLight &&
       ![self.traitCollection boolForNewTabPageImageBackgroundTrait];
@@ -1725,7 +1834,9 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
   CGFloat scrollPositionToSave = [self scrollPosition];
   scrollPositionToSave -= self.collectionShiftingOffset;
   self.mutator.scrollPositionToSave = scrollPositionToSave;
-  [self.mutator setIsScrolledToTop:[self isNTPScrolledToTop]];
+  BOOL isScrolledToTop = [self isNTPScrolledToTop];
+  _scrolledToTop = isScrolledToTop;
+  [self.mutator setIsScrolledToTop:isScrolledToTop];
 }
 
 // Updates the feed container's height constraint and z-position.
@@ -1756,9 +1867,14 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 // Updates the width constraint of `moduleLayoutGuide`.
 - (void)updateModuleWidthWithWidth:(CGFloat)viewWidth {
   CGFloat oldWidth = _moduleWidth.constant;
-  CGFloat widthMultiplier = (100 - kHomeModuleMinimumPadding) / 100;
-  CGFloat width =
-      MIN(viewWidth * widthMultiplier, kDiscoverFeedContentMaxWidth);
+  CGFloat width;
+  if (IsNewTabPageUICleanupEnabled()) {
+    width = MIN(viewWidth - (2 * kNewTabPageHorizontalMargin),
+                kDiscoverFeedContentMaxWidth);
+  } else {
+    CGFloat widthMultiplier = (100 - kHomeModuleMinimumPadding) / 100;
+    width = MIN(viewWidth * widthMultiplier, kDiscoverFeedContentMaxWidth);
+  }
 
   BOOL existingConstraintUpdated = NO;
   if (!_moduleWidth) {
@@ -1817,6 +1933,61 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 }
 
 #pragma mark - Helpers
+
+// Returns YES if the NTP was scrolled to the top before a size transition.
+- (BOOL)wasScrolledToTopBeforeTransition {
+  if (_scrolledToTop) {
+    return YES;
+  }
+  CGFloat currentInsetTop = self.collectionView.contentInset.top;
+  return (currentInsetTop > 0 &&
+          self.collectionView.contentOffset.y <= -currentInsetTop + 1.0);
+}
+
+// Spacing between the header view and the module directly below it.
+- (CGFloat)headerBottomSpacing {
+  if ([self shouldRedistributeHeaderSpace]) {
+    return content_suggestions::RedistributedHeaderBottomSpacing(
+        self.traitCollection);
+  }
+  return self.quickActionsVisible
+             ? content_suggestions::QuickActionsTopPadding(self.traitCollection)
+             : content_suggestions::ReducedModuleSpacing();
+}
+
+// Returns the vertical top spacing for the object at `index` in
+// `self.objectsAboveFeed`, unifying spacing across `-heightAboveFeed` and
+// collection view constraints.
+- (CGFloat)topSpacingForObjectAtIndex:(NSUInteger)index {
+  // Header view is at index 0, so it has no top spacing above it.
+  if (index == 0) {
+    return 0;
+  }
+  // The module directly below the header uses the header's bottom spacing.
+  if (index == 1) {
+    return [self headerBottomSpacing];
+  }
+  // Quick Actions uses its own custom bottom spacing.
+  if (self.objectsAboveFeed[index - 1] == _quickActionsViewController) {
+    return [self quickActionsBottomSpacing];
+  }
+  // Standard inter-module spacing for modules above the feed.
+  id currentObject = self.objectsAboveFeed[index];
+  if (currentObject == self.magicStackCollectionView ||
+      currentObject == self.contentSuggestionsViewController ||
+      currentObject == self.feedHeaderViewController) {
+    return content_suggestions::ReducedModuleSpacing();
+  }
+  return 0;
+}
+
+// Bottom spacing below the Quick Actions module, depending on whether Most
+// Visited is visible.
+- (CGFloat)quickActionsBottomSpacing {
+  return self.mostVisitedVisible
+             ? content_suggestions::MostVisitedTopPadding(self.traitCollection)
+             : content_suggestions::ReducedModuleSpacing();
+}
 
 - (CGFloat)minimumNTPHeight {
   CGFloat collectionViewHeight = self.collectionView.bounds.size.height;
@@ -1880,9 +2051,9 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 // The y-position content offset for when the fake omnibox
 // should stick to the top of the NTP.
 - (CGFloat)offsetToStickOmnibox {
-  return AlignValueToPixel(-([self heightAboveFeed] -
-                             [self.headerView headerHeight] +
-                             [self stickyOmniboxHeight]));
+  return AlignValueToLowerPixel(-([self heightAboveFeed] -
+                                  [self.headerView headerHeight] +
+                                  [self stickyOmniboxHeight]));
 }
 
 // Whether the collection view has attained its minimum height.
@@ -1966,7 +2137,7 @@ const CGFloat kBackgroundImageAnimationDuration = 0.2;
 // updates property.
 - (void)updateScrolledToMinimumHeight {
   CGFloat scrollPosition = [self scrollPosition];
-  CGFloat minimumHeightOffset = AlignValueToPixel([self pinnedOffsetY]);
+  CGFloat minimumHeightOffset = AlignValueToLowerPixel([self pinnedOffsetY]);
 
   self.scrolledToMinimumHeight = scrollPosition >= minimumHeightOffset;
 }

@@ -22,6 +22,7 @@ import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.partnerbookmarks.PartnerBookmark.BookmarkIterator;
 import org.chromium.chrome.browser.partnerbookmarks.PartnerBookmarksShim;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
@@ -205,10 +206,11 @@ class BookmarkBridge {
                     if (mNativeBookmarkBridge == 0) return;
 
                     provider.getIterator(
-                            (iterator) -> {
-                                PartnerBookmarksShim.kickOffReading(
-                                        ContextUtils.getApplicationContext(), mProfile, iterator);
-                            });
+                            (BookmarkIterator iterator) ->
+                                    PartnerBookmarksShim.kickOffReading(
+                                            ContextUtils.getApplicationContext(),
+                                            mProfile,
+                                            iterator));
                 });
     }
 
@@ -509,6 +511,27 @@ class BookmarkBridge {
         BookmarkBridgeJni.get().getChildIDsVivaldi(mNativeBookmarkBridge, BookmarkBridge.this,
                 id.getId(), id.getType(), getFolders, getBookmarks, getSeparators, result);
         return result;
+    }
+
+
+    /**
+     * Vivaldi
+     * Get count of visible children in folder with folderId
+     *
+     * @param folderId - id of parent
+     * @return count of visible children
+     */
+    public int getVisibleChildCount(BookmarkId folderId) {
+        List<BookmarkId> children = getChildIDsVivaldi(folderId,
+                true, true, false);
+        List<BookmarkItem> items = new ArrayList<>();
+        for (BookmarkId id : children) {
+            BookmarkItem item = getBookmarkById(id);
+            if (item != null && !isRemovedPartnerListNode(item.getId())) {
+                items.add(item);
+            }
+        }
+        return items.size();
     }
 
     /**
@@ -1302,6 +1325,7 @@ class BookmarkBridge {
         void importBookmarks(long nativeBookmarkBridge, BookmarkBridge caller, String filePath);
 
         boolean isSeparator(long nativeBookmarkBridge, BookmarkBridge caller, long id);
+        boolean isRemovedPartnerListNode(long nativeBookmarkBridge, BookmarkBridge caller, long id);
 
     }
 
@@ -1432,6 +1456,16 @@ class BookmarkBridge {
      */
     public boolean isSeparator(BookmarkId id) {
         return BookmarkBridgeJni.get().isSeparator(
+                mNativeBookmarkBridge, BookmarkBridge.this, id.getId());
+    }
+
+
+    /**
+     * Vivaldi
+     * Returns true if node is a separator.
+     */
+    public boolean isRemovedPartnerListNode(BookmarkId id) {
+        return BookmarkBridgeJni.get().isRemovedPartnerListNode(
                 mNativeBookmarkBridge, BookmarkBridge.this, id.getId());
     }
 

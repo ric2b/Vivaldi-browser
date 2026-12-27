@@ -10,34 +10,46 @@
 #include <utility>
 #include <vector>
 
+#include "base/barrier_closure.h"
 #include "base/check_deref.h"
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
-#include "base/functional/concurrent_closures.h"
+#include "base/memory/ptr_util.h"
+#include "base/memory/raw_ref.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/rand_util.h"
+#include "base/strings/string_split.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/types/expected_macros.h"
+#include "base/types/optional_util.h"
 #include "components/unexportable_keys/background_task_priority.h"
 #include "components/unexportable_keys/service_error.h"
 #include "components/unexportable_keys/unexportable_key_id.h"
 #include "components/unexportable_keys/unexportable_key_service.h"
+#include "crypto/sign.h"
+#include "crypto/unexportable_key.h"
 #include "net/base/features.h"
 #include "net/base/net_errors.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+#include "net/base/request_priority.h"
+#include "net/base/url_util.h"
 #include "net/device_bound_sessions/registration_request_param.h"
+#include "net/device_bound_sessions/session.h"
 #include "net/device_bound_sessions/session_binding_utils.h"
 #include "net/device_bound_sessions/session_challenge_param.h"
 #include "net/device_bound_sessions/session_error.h"
 #include "net/device_bound_sessions/session_json_utils.h"
 #include "net/device_bound_sessions/session_key.h"
 #include "net/device_bound_sessions/session_params.h"
+#include "net/device_bound_sessions/session_service.h"
 #include "net/device_bound_sessions/url_fetcher.h"
+#include "net/http/http_request_headers.h"
 #include "net/log/net_log_event_type.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "net/url_request/url_request_context.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
 #include "url/origin.h"
 
@@ -47,6 +59,9 @@ namespace {
 
 constexpr char kSessionIdHeaderName[] = "Sec-Secure-Session-Id";
 constexpr char kJwtSessionHeaderName[] = "Secure-Session-Response";
+
+constexpr base::TimeDelta kInteractiveFetchTimeout = base::Seconds(20);
+constexpr base::TimeDelta kBackgroundFetchTimeout = base::Seconds(30);
 
 void RecordHttpResponseOrErrorCode(std::string_view metric_name,
                                    int net_error,
@@ -75,128 +90,312 @@ void RecordNetworkResultMetrics(bool is_for_refresh,
   }
 }
 
-void OnDataSigned(
-    crypto::SignatureVerifier::SignatureAlgorithm algorithm,
-    const std::vector<uint8_t>& pubkey,
-    unexportable_keys::UnexportableKeyService& unexportable_key_service,
-    std::string header_and_payload,
+// Invokes `callback` with `result`, mapping any transient errors to
+// `kTransientSigningError` and persistent errors to `persistent_error`.
+void RunSessionCallback(
     base::OnceCallback<
         void(SessionErrorOr<RegistrationFetcher::RegistrationToken>)> callback,
-    unexportable_keys::ServiceErrorOr<std::vector<uint8_t>> result) {
-  if (!result.has_value()) {
-    std::move(callback).Run(
-        base::unexpected(unexportable_keys::IsPersistentError(result.error())
-                             ? SessionError::kSigningError
-                             : SessionError::kTransientSigningError));
-    return;
-  }
-
-  const std::vector<uint8_t>& signature = result.value();
-  std::optional<std::string> registration_token =
-      AppendSignatureToHeaderAndPayload(header_and_payload, algorithm, pubkey,
-                                        signature);
-  if (!registration_token.has_value()) {
-    std::move(callback).Run(base::unexpected(SessionError::kSigningError));
-    return;
-  }
-  std::move(callback).Run(std::move(registration_token).value());
+    SessionError::ErrorType persistent_error,
+    unexportable_keys::ServiceErrorOr<RegistrationFetcher::RegistrationToken>
+        result) {
+  std::move(callback).Run(result.transform_error(
+      [persistent_error](unexportable_keys::ServiceError error) {
+        return unexportable_keys::IsPersistentError(error)
+                   ? persistent_error
+                   : SessionError::kTransientSigningError;
+      }));
 }
 
+// Holds the signature algorithm and SubjectPublicKeyInfo (SPKI) bytes of an
+// unexportable key.
+struct KeyInfo {
+  crypto::sign::SignatureKind algorithm;
+  std::vector<uint8_t> pubkey;
+};
+
+// Retrieves the signature algorithm and SubjectPublicKeyInfo (SPKI) for
+// `key_id` from `key_service`.
+unexportable_keys::ServiceErrorOr<KeyInfo> GetKeyInfo(
+    unexportable_keys::UnexportableKeyService& key_service,
+    unexportable_keys::UnexportableSigningKeyId key_id) {
+  KeyInfo info;
+  ASSIGN_OR_RETURN(info.algorithm, key_service.GetAlgorithm(key_id));
+  ASSIGN_OR_RETURN(info.pubkey, key_service.GetSubjectPublicKeyInfo(key_id));
+  return info;
+}
+
+// Creates the unsigned JWT header and payload for either session registration
+// or refresh.
+unexportable_keys::ServiceErrorOr<std::string> CreateInnerHeaderAndPayload(
+    bool is_for_refresh,
+    unexportable_keys::UnexportableKeyService& unexportable_key_service,
+    unexportable_keys::UnexportableSigningKeyId key_id,
+    const GURL& destination_url,
+    std::optional<std::string> challenge,
+    std::optional<std::string> authorization) {
+  ASSIGN_OR_RETURN(KeyInfo key_info,
+                   GetKeyInfo(unexportable_key_service, key_id));
+  return base::OptionalToExpected(
+      is_for_refresh
+          ? CreateKeyRefreshHeaderAndPayload(
+                std::move(challenge), key_info.algorithm, destination_url)
+          : CreateKeyRegistrationHeaderAndPayload(
+                std::move(challenge), key_info.algorithm, key_info.pubkey,
+                destination_url, std::move(authorization)),
+      unexportable_keys::ServiceError::kCryptoApiFailed);
+}
+
+// Appends the signature resulting from key signing to `header_and_payload`
+// using key info from `key_service`.
+unexportable_keys::ServiceErrorOr<std::string> AppendSignature(
+    unexportable_keys::UnexportableKeyService& key_service,
+    unexportable_keys::UnexportableSigningKeyId key_id,
+    std::string_view header_and_payload,
+    unexportable_keys::ServiceErrorOr<std::vector<uint8_t>> sign_result) {
+  ASSIGN_OR_RETURN(std::vector<uint8_t> signature, std::move(sign_result));
+  ASSIGN_OR_RETURN(KeyInfo key_info, GetKeyInfo(key_service, key_id));
+  return base::OptionalToExpected(
+      AppendSignatureToHeaderAndPayload(header_and_payload, key_info.algorithm,
+                                        key_info.pubkey, signature),
+      unexportable_keys::ServiceError::kCryptoApiFailed);
+}
+
+// Asynchronously creates and signs a registration or refresh token using
+// `key_id` without attestation.
 void SignChallengeWithKey(
     bool is_for_refresh,
     unexportable_keys::UnexportableKeyService& unexportable_key_service,
     unexportable_keys::UnexportableSigningKeyId key_id,
     unexportable_keys::BackgroundTaskPriority priority,
-    const GURL& registration_url,
+    const GURL& destination_url,
     std::optional<std::string> challenge,
     std::optional<std::string> authorization,
-    std::optional<std::string> session_identifier,
     base::OnceCallback<void(
         SessionErrorOr<RegistrationFetcher::RegistrationToken>)> callback) {
-  auto expected_algorithm = unexportable_key_service.GetAlgorithm(key_id);
-  if (!expected_algorithm.has_value()) {
-    std::move(callback).Run(base::unexpected(
-        unexportable_keys::IsPersistentError(expected_algorithm.error())
-            ? SessionError::kSigningError
-            : SessionError::kTransientSigningError));
-    return;
-  }
+  ASSIGN_OR_RETURN(std::string header_and_payload,
+                   CreateInnerHeaderAndPayload(
+                       is_for_refresh, unexportable_key_service, key_id,
+                       destination_url, std::move(challenge),
+                       std::move(authorization)),
+                   [&](unexportable_keys::ServiceError error) {
+                     RunSessionCallback(std::move(callback),
+                                        SessionError::kSigningError,
+                                        base::unexpected(error));
+                   });
 
-  auto expected_public_key =
-      unexportable_key_service.GetSubjectPublicKeyInfo(key_id);
-  if (!expected_public_key.has_value()) {
-    std::move(callback).Run(base::unexpected(
-        unexportable_keys::IsPersistentError(expected_public_key.error())
-            ? SessionError::kSigningError
-            : SessionError::kTransientSigningError));
-    return;
-  }
+  // TODO(crbug.com/501306421): Encapsulate this flow into a dedicated helper
+  // class owned by `RegistrationFetcherImpl` to establish clear object
+  // ownership, consolidate signing logic, and support early cancellation via
+  // `base::WeakPtr` if `RegistrationFetcherImpl` is destroyed during background
+  // operations.
+  unexportable_key_service.SignSlowlyAsync(
+      key_id, base::as_byte_span(header_and_payload), priority,
+      base::BindOnce(&AppendSignature, std::ref(unexportable_key_service),
+                     key_id, header_and_payload)
+          .Then(base::BindOnce(&RunSessionCallback, std::move(callback),
+                               SessionError::kSigningError)));
+}
 
-  std::optional<std::string> header_and_payload;
-  if (is_for_refresh) {
-    header_and_payload =
-        CreateKeyRefreshHeaderAndPayload(challenge, expected_algorithm.value());
-  } else {
-    header_and_payload = CreateKeyRegistrationHeaderAndPayload(
-        challenge, expected_algorithm.value(), expected_public_key.value(),
-        std::move(authorization));
-  }
+// Tracks intermediate state across asynchronous operations when creating an
+// attested registration token.
+struct AttestedTokenSigningState {
+  const raw_ref<unexportable_keys::UnexportableKeyService> key_service;
+  const unexportable_keys::UnexportableAttestationKeyId attestation_key_id;
+  const unexportable_keys::BackgroundTaskPriority priority;
+  const GURL audience;
+  base::OnceCallback<void(
+      SessionErrorOr<RegistrationFetcher::RegistrationToken>)>
+      callback;
 
-  if (!header_and_payload.has_value()) {
-    std::move(callback).Run(base::unexpected(SessionError::kSigningError));
-    return;
-  }
+  std::optional<unexportable_keys::ServiceErrorOr<std::string>> inner_jws;
+  std::optional<unexportable_keys::ServiceErrorOr<crypto::AttestationStatement>>
+      attestation_statement;
+};
+
+// Creates the unsigned outer JWT header and payload wrapping `inner_jws` with
+// an attestation statement.
+unexportable_keys::ServiceErrorOr<std::string> CreateOuterHeaderAndPayload(
+    unexportable_keys::UnexportableKeyService& key_service,
+    unexportable_keys::UnexportableAttestationKeyId attestation_key_id,
+    std::string_view inner_jws,
+    const crypto::AttestationStatement& attestation_statement,
+    const GURL& audience) {
+  ASSIGN_OR_RETURN(KeyInfo aik_info,
+                   GetKeyInfo(key_service, attestation_key_id));
+  return base::OptionalToExpected(
+      CreateOuterRegistrationHeaderAndPayload(inner_jws, aik_info.algorithm,
+                                              aik_info.pubkey, audience,
+                                              attestation_statement),
+      unexportable_keys::ServiceError::kCryptoApiFailed);
+}
+
+// Combines the inner token and attestation statement into an outer token, then
+// initiates signing with the attestation identity key.
+void SignOuterToken(std::unique_ptr<AttestedTokenSigningState> state) {
+  CHECK(state->inner_jws);
+  CHECK(state->attestation_statement);
+
+  ASSIGN_OR_RETURN(const std::string& inner_jws, *state->inner_jws,
+                   [&](unexportable_keys::ServiceError error) {
+                     RunSessionCallback(std::move(state->callback),
+                                        SessionError::kSigningError,
+                                        base::unexpected(error));
+                   });
+  ASSIGN_OR_RETURN(const crypto::AttestationStatement& attestation_stmt,
+                   *state->attestation_statement,
+                   [&](unexportable_keys::ServiceError error) {
+                     RunSessionCallback(
+                         std::move(state->callback),
+                         SessionError::kAttestationCertificationError,
+                         base::unexpected(error));
+                   });
+  ASSIGN_OR_RETURN(std::string header_and_payload,
+                   CreateOuterHeaderAndPayload(
+                       *state->key_service, state->attestation_key_id,
+                       inner_jws, attestation_stmt, state->audience),
+                   [&](unexportable_keys::ServiceError error) {
+                     RunSessionCallback(std::move(state->callback),
+                                        SessionError::kAttestationSigningError,
+                                        base::unexpected(error));
+                   });
+
+  state->key_service->SignSlowlyAsync(
+      state->attestation_key_id, base::as_byte_span(header_and_payload),
+      state->priority,
+      base::BindOnce(&AppendSignature, std::ref(*state->key_service),
+                     state->attestation_key_id, header_and_payload)
+          .Then(base::BindOnce(&RunSessionCallback, std::move(state->callback),
+                               SessionError::kAttestationSigningError)));
+}
+
+// Stores `value` into `target` and runs `done_closure`.
+template <typename T>
+auto StoreAndRun(std::optional<T>& target, base::OnceClosure done_closure) {
+  return base::BindOnce(
+      [](std::optional<T>& target, base::OnceClosure done_closure, T value) {
+        target = std::move(value);
+        std::move(done_closure).Run();
+      },
+      std::ref(target), std::move(done_closure));
+}
+
+// Asynchronously creates and signs an attested registration token using
+// `key_id` and `attestation_key_id`.
+void SignChallengeWithAttestationKey(
+    unexportable_keys::UnexportableKeyService& unexportable_key_service,
+    unexportable_keys::UnexportableSigningKeyId key_id,
+    unexportable_keys::UnexportableAttestationKeyId attestation_key_id,
+    unexportable_keys::BackgroundTaskPriority priority,
+    const GURL& destination_url,
+    std::optional<std::string> challenge,
+    std::optional<std::string> authorization,
+    base::OnceCallback<void(
+        SessionErrorOr<RegistrationFetcher::RegistrationToken>)> callback) {
+  ASSIGN_OR_RETURN(std::string header_and_payload,
+                   CreateInnerHeaderAndPayload(
+                       /*is_for_refresh=*/false, unexportable_key_service,
+                       key_id, destination_url, challenge,
+                       std::move(authorization)),
+                   [&](unexportable_keys::ServiceError error) {
+                     RunSessionCallback(std::move(callback),
+                                        SessionError::kSigningError,
+                                        base::unexpected(error));
+                   });
+
+  // SAFETY: `key_service` is referenced via `raw_ref` in
+  // `AttestedTokenSigningState`. The caller ensures `unexportable_key_service`
+  // outlives the async token creation request. When both asynchronous signing
+  // and certification tasks complete, `base::BarrierClosure` synchronously
+  // invokes `SignOuterToken`, which performs the final signing step before
+  // releasing `state`.
+  auto state = base::WrapUnique(new AttestedTokenSigningState{
+      .key_service{unexportable_key_service},
+      .attestation_key_id = attestation_key_id,
+      .priority = priority,
+      .audience = destination_url,
+      .callback = std::move(callback),
+  });
+
+  // TODO(crbug.com/501306421): Encapsulate this flow into a dedicated helper
+  // class owned by `RegistrationFetcherImpl` to establish clear object
+  // ownership, consolidate signing logic, and support early cancellation via
+  // `base::WeakPtr` if `RegistrationFetcherImpl` is destroyed during background
+  // operations.
+  AttestedTokenSigningState& state_ref = *state;
+  base::RepeatingClosure barrier_closure = base::BarrierClosure(
+      2, base::BindOnce(&SignOuterToken, std::move(state)));
 
   unexportable_key_service.SignSlowlyAsync(
-      key_id, base::as_byte_span(*header_and_payload), priority,
-      base::BindOnce(&OnDataSigned, expected_algorithm.value(),
-                     std::move(expected_public_key).value(),
-                     std::ref(unexportable_key_service), *header_and_payload,
-                     std::move(callback)));
+      key_id, base::as_byte_span(header_and_payload), priority,
+      base::BindOnce(&AppendSignature, std::ref(unexportable_key_service),
+                     key_id, header_and_payload)
+          .Then(StoreAndRun(state_ref.inner_jws, barrier_closure)));
+
+  unexportable_key_service.CertifySlowlyAsync(
+      attestation_key_id, key_id, base::as_byte_span(challenge.value_or("")),
+      priority,
+      StoreAndRun(state_ref.attestation_statement, std::move(barrier_closure)));
 }
 
-// Returns the registrable origin label for `origin_str`, or empty if the origin
-// is invalid or not registrable.
-std::string GetOriginLabel(const std::string& origin_str) {
-  GURL url(origin_str);
-  if (!url.is_valid()) {
-    return "";
-  }
-
-  std::string domain = net::registry_controlled_domains::GetDomainAndRegistry(
-      url, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
-  const std::string::size_type dot_index = domain.find('.');
-  if (dot_index == std::string::npos) {
-    return "";
-  }
-
-  return domain.substr(0, dot_index);
+// Returns the registrable origin label for `origin`, or `std::nullopt` if the
+// origin is opaque or has no registrable domain.
+std::optional<std::string> GetOriginLabel(const url::Origin& origin) {
+  const std::string domain =
+      net::registry_controlled_domains::GetDomainAndRegistry(
+          origin, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  return base::SplitStringOnce(domain, '.').transform([](auto parts) {
+    return std::string(parts.first);
+  });
 }
 
-bool WithinOriginLabelLimit(const std::vector<std::string>& relying_origins,
-                            const std::string& target_origin) {
+// Returns the registrable origin label for `url`, or `std::nullopt` if the URL
+// is invalid or has no registrable domain. Note that `GURL` exposes a host
+// even when `is_valid()` is false, so the validity check is load-bearing.
+std::optional<std::string> GetOriginLabel(const GURL& url) {
+  return url.is_valid() ? GetOriginLabel(url::Origin::Create(url))
+                        : std::nullopt;
+}
+
+// Verifies that `target_origin` is authorized by `relying_origins` and that its
+// registrable origin label is among the first `kMaxLabels` (5) distinct
+// registrable origin labels in `relying_origins`. Invalid or non-registrable
+// origins are ignored and do not count toward the limit.
+SessionErrorOr<void> CheckRelyingOrigin(
+    const std::optional<std::vector<std::string>>& relying_origins,
+    const url::Origin& target_origin) {
+  if (!relying_origins ||
+      !std::ranges::contains(*relying_origins, target_origin.Serialize())) {
+    return base::unexpected(SessionError::kFederatedNotAuthorizedByProvider);
+  }
+
+  // Origins without a registrable label (e.g. IP addresses or localhost)
+  // cannot satisfy the label-limit check. Reporting
+  // `kTooManyRelyingOriginLabels` here preserves pre-existing behavior where
+  // a non-registrable target origin could never match any registrable label
+  // in `relying_origins`.
+  ASSIGN_OR_RETURN(std::string target_label, GetOriginLabel(target_origin),
+                   [] { return SessionError::kTooManyRelyingOriginLabels; });
+
   constexpr size_t kMaxLabels = 5;
-  base::flat_set<std::string> labels_seen;
-  for (const std::string& origin_str : relying_origins) {
-    std::string label = GetOriginLabel(origin_str);
-    if (label.empty()) {
+  absl::flat_hash_set<std::string> labels_seen;
+  for (std::string_view origin_str : *relying_origins) {
+    std::optional<std::string> label = GetOriginLabel(GURL(origin_str));
+    if (!label) {
       continue;
     }
-
-    if (!labels_seen.contains(label)) {
-      if (labels_seen.size() >= kMaxLabels) {
-        continue;
-      }
-
-      labels_seen.insert(std::move(label));
+    if (*label == target_label) {
+      return base::ok();
     }
-
-    if (origin_str == target_origin) {
-      return true;
+    labels_seen.insert(*std::move(label));
+    if (labels_seen.size() >= kMaxLabels) {
+      return base::unexpected(SessionError::kTooManyRelyingOriginLabels);
     }
   }
 
-  return false;
+  // Unreachable in practice: `target_origin` is in `relying_origins`, so the
+  // loop matches its label above. Fail closed rather than crash, since this
+  // data comes from the network.
+  return base::unexpected(SessionError::kTooManyRelyingOriginLabels);
 }
 
 RegistrationFetcher::FetcherType* g_mock_fetcher = nullptr;
@@ -205,6 +404,7 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
  public:
   RegistrationFetcherImpl(
       const GURL& fetcher_endpoint,
+      url::Origin referring_origin,
       std::optional<std::string> session_identifier,
       SessionService& session_service,
       unexportable_keys::UnexportableKeyService& key_service,
@@ -215,6 +415,7 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
       const std::optional<url::Origin>& original_request_initiator,
       unexportable_keys::BackgroundTaskPriority priority)
       : fetcher_endpoint_(fetcher_endpoint),
+        referring_origin_(std::move(referring_origin)),
         session_identifier_(std::move(session_identifier)),
         session_service_(session_service),
         key_service_(key_service),
@@ -231,10 +432,10 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
       base::OnceClosure closure,
       unexportable_keys::ServiceErrorOr<
           unexportable_keys::UnexportableSigningKeyId> key_id_or_error) {
+    // Returns early on error, which runs the callback and may delete `this`.
     ASSIGN_OR_RETURN(key_id_, key_id_or_error, [this](auto) {
       RunCallback(CreateErrorRegistrationResult(
           SessionError(SessionError::kSigningKeyGenerationError)));
-      // `this` may be deleted.
     });
 
     std::move(closure).Run();
@@ -244,10 +445,10 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
       base::OnceClosure closure,
       unexportable_keys::ServiceErrorOr<
           unexportable_keys::UnexportableAttestationKeyId> key_id_or_error) {
+    // Returns early on error, which runs the callback and may delete `this`.
     ASSIGN_OR_RETURN(attestation_key_id_, key_id_or_error, [this](auto) {
       RunCallback(CreateErrorRegistrationResult(
           SessionError(SessionError::kAttestationKeyGenerationError)));
-      // `this` may be deleted.
     });
 
     std::move(closure).Run();
@@ -309,8 +510,7 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
 
   void StartCreateTokenAndFetch(
       RegistrationRequestParam& registration_params,
-      base::span<const crypto::SignatureVerifier::SignatureAlgorithm>
-          supported_algos,
+      base::span<const crypto::sign::SignatureKind> supported_algos,
       RegistrationCompleteCallback callback) override {
     // Using mock fetcher for testing.
     if (g_mock_fetcher) {
@@ -321,24 +521,30 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
 
     CHECK(callback_.is_null());
     callback_ = std::move(callback);
+    CHECK(callback_);
 
-    base::ConcurrentClosures concurrent;
-    key_service_->GenerateSigningKeySlowlyAsync(
-        supported_algos, priority_,
-        base::BindOnce(&RegistrationFetcherImpl::OnSigningKeyGenerated,
-                       GetWeakPtr(), concurrent.CreateClosure()));
+    const bool aik_required =
+        registration_params.attestation_mode() == AttestationMode::kRequired;
+    if (aik_required) {
+      CHECK(registration_params.challenge().has_value());
+    }
+    base::RepeatingClosure barrier_closure = base::BarrierClosure(
+        aik_required ? 2 : 1,
+        base::BindOnce(&RegistrationFetcherImpl::StartFetch, GetWeakPtr(),
+                       registration_params.TakeChallenge(),
+                       registration_params.TakeAuthorization()));
 
-    if (registration_params.attestation_mode() == AttestationMode::kRequired) {
+    if (aik_required) {
       key_service_->GenerateAttestationKeySlowlyAsync(
           supported_algos, priority_,
           base::BindOnce(&RegistrationFetcherImpl::OnAttestationKeyGenerated,
-                         GetWeakPtr(), concurrent.CreateClosure()));
+                         GetWeakPtr(), barrier_closure));
     }
 
-    std::move(concurrent)
-        .Done(base::BindOnce(&RegistrationFetcherImpl::StartFetch, GetWeakPtr(),
-                             registration_params.TakeChallenge(),
-                             registration_params.TakeAuthorization()));
+    key_service_->GenerateSigningKeySlowlyAsync(
+        supported_algos, priority_,
+        base::BindOnce(&RegistrationFetcherImpl::OnSigningKeyGenerated,
+                       GetWeakPtr(), std::move(barrier_closure)));
     // `this` may be deleted.
   }
 
@@ -368,19 +574,14 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
       return;
     }
 
-    GURL::Replacements replacements;
-    replacements.SetPathStr("/.well-known/device-bound-sessions");
-    GURL well_known_url = provider_url_.ReplaceComponents(replacements);
+    GURL well_known_url =
+        CreateWellKnownUrl(url::Origin::Create(provider_url_));
     // TODO(crbug.com/495096658): Assert that `IsForRefreshRequest()` is false
     // once the tests are fixed.
     url_fetcher_ = std::make_unique<URLFetcher>(
-        context_, well_known_url, net_log_source_, IsForRefreshRequest());
-    url_fetcher_->request().set_method("GET");
-    url_fetcher_->request().set_disallow_credentials();
-    url_fetcher_->request().set_site_for_cookies(
-        isolation_info_.site_for_cookies());
-    url_fetcher_->request().set_initiator(original_request_initiator_);
-    url_fetcher_->request().set_isolation_info(isolation_info_);
+        context_, well_known_url, referring_origin_, net_log_source_,
+        IsForRefreshRequest(), GetRequestPriority(), GetTimeout());
+    ConfigureWellKnownRequest(url_fetcher_->request());
     url_fetcher_->Start(base::BindOnce(
         &RegistrationFetcherImpl::OnProviderWellKnownRequestComplete,
         GetWeakPtr(), request_params.TakeChallenge(),
@@ -409,16 +610,59 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
   }
 
  private:
+  base::TimeDelta GetTimeout() const {
+    return priority_ == unexportable_keys::BackgroundTaskPriority::kUserBlocking
+               ? kInteractiveFetchTimeout
+               : kBackgroundFetchTimeout;
+  }
+
+  net::RequestPriority GetRequestPriority() const {
+    return priority_ == unexportable_keys::BackgroundTaskPriority::kUserBlocking
+               ? net::HIGHEST
+               : net::IDLE;
+  }
+
+  // Consolidates common URLRequest initialization, credential isolation, and
+  // W3C Resource-Isolation 'no-cors'/'empty' Fetch-Metadata parameters utilized
+  // uniformly across both Discovery (GET) and Registration (POST) DBSC
+  // operations.
+  // TODO(crbug.com/546625323): Stop duplicating request header and
+  // Fetch-Metadata population logic, and explore offloading header construction
+  // to `SessionService` or reusing `//services/network/sec_header_helpers.h`.
+  void SetupCommonFetchMetadata(URLRequest& request) {
+    request.set_site_for_cookies(site_for_cookies_);
+    request.set_initiator(original_request_initiator_);
+    request.set_isolation_info(isolation_info_);
+
+    request.SetExtraRequestHeaderByName(kSecFetchModeHeaderName, "no-cors",
+                                        /*overwrite=*/true);
+    request.SetExtraRequestHeaderByName(kSecFetchDestHeaderName, "empty",
+                                        /*overwrite=*/true);
+    request.SetExtraRequestHeaderByName(
+        kSecFetchSiteHeaderName,
+        SecFetchSiteForReferringOrigin(referring_origin_, request.url()),
+        /*overwrite=*/true);
+  }
+
+  // Configures and decorates an outbound `.well-known` DBSC discovery
+  // URLRequest via a side-effect-free, credentialless HTTP GET operation.
+  void ConfigureWellKnownRequest(URLRequest& request) {
+    request.set_method("GET");
+    request.set_disallow_credentials();
+    SetupCommonFetchMetadata(request);
+  }
+
   void StartFetcherEndpointRequest() {
     url_fetcher_ = std::make_unique<URLFetcher>(
-        context_, fetcher_endpoint_, net_log_source_, IsForRefreshRequest());
+        context_, fetcher_endpoint_, referring_origin_, net_log_source_,
+        IsForRefreshRequest(), GetRequestPriority(), GetTimeout());
     ConfigureRequest(url_fetcher_->request());
     if (last_registration_token_.has_value()) {
       url_fetcher_->request().SetExtraRequestHeaderByName(
           kJwtSessionHeaderName, last_registration_token_.value(),
           /*overwrite=*/true);
     }
-    // `this` owns `url_fetcher_`, so it's safe to use `base::Unretained`
+    // `this` owns `url_fetcher_`, so it's safe to use `base::Unretained`.
     url_fetcher_->Start(base::BindOnce(
         &RegistrationFetcherImpl::OnRequestComplete, base::Unretained(this)));
   }
@@ -426,31 +670,25 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
   void OnProviderWellKnownRequestComplete(
       std::optional<std::string> challenge,
       std::optional<std::string> authorization) {
-    SessionError::ErrorType error =
-        OnProviderWellKnownRequestCompleteInternal();
-    if (error != SessionError::kSuccess) {
-      RunCallback(CreateErrorRegistrationResult(SessionError(error)));
-      // `this` may be deleted.
-      return;
-    }
+    // Returns early on error, which runs the callback and may delete `this`.
+    RETURN_IF_ERROR(
+        OnProviderWellKnownRequestCompleteInternal(),
+        [this](SessionError::ErrorType error) {
+          RunCallback(CreateErrorRegistrationResult(SessionError(error)));
+        });
 
-    GURL::Replacements replacements;
-    replacements.SetPathStr("/.well-known/device-bound-sessions");
-    GURL well_known_url = fetcher_endpoint_.ReplaceComponents(replacements);
+    GURL well_known_url =
+        CreateWellKnownUrl(url::Origin::Create(fetcher_endpoint_));
     url_fetcher_ = std::make_unique<URLFetcher>(
-        context_, well_known_url, net_log_source_, IsForRefreshRequest());
-    url_fetcher_->request().set_method("GET");
-    url_fetcher_->request().set_disallow_credentials();
-    url_fetcher_->request().set_site_for_cookies(
-        isolation_info_.site_for_cookies());
-    url_fetcher_->request().set_initiator(original_request_initiator_);
-    url_fetcher_->request().set_isolation_info(isolation_info_);
+        context_, well_known_url, referring_origin_, net_log_source_,
+        IsForRefreshRequest(), GetRequestPriority(), GetTimeout());
+    ConfigureWellKnownRequest(url_fetcher_->request());
     url_fetcher_->Start(base::BindOnce(
         &RegistrationFetcherImpl::OnRelyingPartyWellKnownRequestComplete,
         GetWeakPtr(), std::move(challenge), std::move(authorization)));
   }
 
-  SessionError::ErrorType OnProviderWellKnownRequestCompleteInternal() {
+  SessionErrorOr<void> OnProviderWellKnownRequestCompleteInternal() {
     HttpResponseHeaders* headers = url_fetcher_->request().response_headers();
     const int response_code = headers ? headers->response_code() : 0;
     RecordHttpResponseOrErrorCode(
@@ -458,56 +696,46 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
         url_fetcher_->net_error(), response_code);
 
     if (url_fetcher_->net_error() != OK) {
-      return SessionError::kSessionProviderWellKnownUnavailable;
+      return base::unexpected(
+          SessionError::kSessionProviderWellKnownUnavailable);
     }
 
     if (!headers || headers->response_code() != 200) {
-      return SessionError::kSessionProviderWellKnownUnavailable;
+      return base::unexpected(
+          SessionError::kSessionProviderWellKnownUnavailable);
     }
 
-    std::optional<WellKnownParams> maybe_params =
-        ParseWellKnownJson(url_fetcher_->data_received());
-    if (!maybe_params.has_value()) {
-      return SessionError::kSessionProviderWellKnownMalformed;
-    }
+    ASSIGN_OR_RETURN(WellKnownParams params,
+                     ParseWellKnownJson(url_fetcher_->data_received()), [] {
+                       return SessionError::kSessionProviderWellKnownMalformed;
+                     });
 
-    if (maybe_params->provider_origin.has_value()) {
-      return SessionError::kSessionProviderWellKnownHasProviderOrigin;
+    if (params.provider_origin.has_value()) {
+      return base::unexpected(
+          SessionError::kSessionProviderWellKnownHasProviderOrigin);
     }
 
     // TODO(crbug.com/511776603): Evaluate whether to use the final redirect URL
     // instead of the original URL here in a follow-up.
-    std::string target_origin =
-        url::Origin::Create(fetcher_endpoint_).Serialize();
-    if (!maybe_params->relying_origins.has_value() ||
-        !std::ranges::contains(*maybe_params->relying_origins, target_origin)) {
-      return SessionError::kFederatedNotAuthorizedByProvider;
-    }
-
-    if (!WithinOriginLabelLimit(*maybe_params->relying_origins,
-                                target_origin)) {
-      return SessionError::kTooManyRelyingOriginLabels;
-    }
-
-    return SessionError::kSuccess;
+    return CheckRelyingOrigin(params.relying_origins,
+                              url::Origin::Create(fetcher_endpoint_));
   }
 
   void OnRelyingPartyWellKnownRequestComplete(
       std::optional<std::string> challenge,
       std::optional<std::string> authorization) {
-    SessionError::ErrorType error =
-        OnRelyingPartyWellKnownRequestCompleteInternal();
-    if (error != SessionError::kSuccess) {
-      RunCallback(CreateErrorRegistrationResult(SessionError(error)));
-      // `this` may be deleted.
-      return;
-    }
+    // Returns early on error, which runs the callback and may delete `this`.
+    RETURN_IF_ERROR(
+        OnRelyingPartyWellKnownRequestCompleteInternal(),
+        [this](SessionError::ErrorType error) {
+          RunCallback(CreateErrorRegistrationResult(SessionError(error)));
+        });
 
     StartFetch(std::move(challenge), std::move(authorization));
     // `this` may be deleted.
   }
 
-  SessionError::ErrorType OnRelyingPartyWellKnownRequestCompleteInternal() {
+  SessionErrorOr<void> OnRelyingPartyWellKnownRequestCompleteInternal() {
     HttpResponseHeaders* headers = url_fetcher_->request().response_headers();
     const int response_code = headers ? headers->response_code() : 0;
     RecordHttpResponseOrErrorCode(
@@ -515,32 +743,33 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
         url_fetcher_->net_error(), response_code);
 
     if (url_fetcher_->net_error() != OK) {
-      return SessionError::kRelyingPartyWellKnownUnavailable;
+      return base::unexpected(SessionError::kRelyingPartyWellKnownUnavailable);
     }
 
     if (!headers || headers->response_code() != 200) {
-      return SessionError::kRelyingPartyWellKnownUnavailable;
+      return base::unexpected(SessionError::kRelyingPartyWellKnownUnavailable);
     }
 
-    std::optional<WellKnownParams> maybe_params =
-        ParseWellKnownJson(url_fetcher_->data_received());
-    if (!maybe_params.has_value()) {
-      return SessionError::kRelyingPartyWellKnownMalformed;
-    }
+    ASSIGN_OR_RETURN(WellKnownParams params,
+                     ParseWellKnownJson(url_fetcher_->data_received()), [] {
+                       return SessionError::kRelyingPartyWellKnownMalformed;
+                     });
 
-    if (maybe_params->relying_origins.has_value()) {
-      return SessionError::kRelyingPartyWellKnownHasRelyingOrigins;
+    if (params.relying_origins.has_value()) {
+      return base::unexpected(
+          SessionError::kRelyingPartyWellKnownHasRelyingOrigins);
     }
 
     // TODO(crbug.com/511776603): Evaluate whether to use the final redirect URL
     // instead of the original URL here in a follow-up.
-    if (!maybe_params->provider_origin.has_value() ||
+    if (!params.provider_origin.has_value() ||
         url::Origin::Create(provider_url_).Serialize() !=
-            *maybe_params->provider_origin) {
-      return SessionError::kFederatedNotAuthorizedByRelyingParty;
+            *params.provider_origin) {
+      return base::unexpected(
+          SessionError::kFederatedNotAuthorizedByRelyingParty);
     }
 
-    return SessionError::kSuccess;
+    return base::ok();
   }
 
   static constexpr size_t kMaxChallenges = 5;
@@ -582,10 +811,19 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
     // Track a new signing attempt.
     session_service_->AddSigningOccurrence(site);
 
-    SignChallengeWithKey(IsForRefreshRequest(), *key_service_, *key_id_,
-                         priority_, fetcher_endpoint_, current_challenge_,
-                         current_authorization_, session_identifier_,
-                         std::move(callback));
+    if (attestation_key_id_.has_value()) {
+      // AIK attestation is strictly supported for registration requests, not
+      // refresh requests.
+      CHECK(!IsForRefreshRequest());
+      SignChallengeWithAttestationKey(
+          *key_service_, *key_id_, *attestation_key_id_, priority_,
+          fetcher_endpoint_, current_challenge_, current_authorization_,
+          std::move(callback));
+    } else {
+      SignChallengeWithKey(IsForRefreshRequest(), *key_service_, *key_id_,
+                           priority_, fetcher_endpoint_, current_challenge_,
+                           current_authorization_, std::move(callback));
+    }
     // `this` may be deleted.
   }
 
@@ -594,13 +832,12 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
       unexportable_keys::UnexportableSigningKeyId key_id,
       SessionErrorOr<RegistrationFetcher::RegistrationToken>
           registration_token) {
-    if (!registration_token.has_value()) {
-      RunCallback(CreateErrorRegistrationResult(
-          SessionError(registration_token.error())));
-      // `this` may be deleted.
-      return;
-    }
-    last_registration_token_ = std::move(registration_token).value();
+    // Returns early on error, which runs the callback and may delete `this`.
+    ASSIGN_OR_RETURN(
+        last_registration_token_, std::move(registration_token),
+        [this](SessionError::ErrorType error) {
+          RunCallback(CreateErrorRegistrationResult(SessionError(error)));
+        });
 
     // Cache the signed refresh challenge in case the same challenge is
     // attempted next time (e.g. if refresh transiently fails).
@@ -624,9 +861,17 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
     request.set_method("POST");
     request.SetLoadFlags(LOAD_DISABLE_CACHE);
 
-    request.set_site_for_cookies(site_for_cookies_);
-    request.set_initiator(original_request_initiator_);
-    request.set_isolation_info(isolation_info_);
+    // Apply baseline W3C Fetch-Metadata ('no-cors', 'empty', 'Sec-Fetch-Site')
+    // and isolation boundaries utilized across all DBSC request pipelines.
+    SetupCommonFetchMetadata(request);
+
+    // The endpoint may be a different (same-site) origin from the response or
+    // session that configured it, so attach `Origin` and Fetch Metadata
+    // headers reflecting that relationship. These requests don't go through
+    // `network::URLLoader`, which would otherwise add them.
+    request.SetExtraRequestHeaderByName(HttpRequestHeaders::kOrigin,
+                                        referring_origin_.Serialize(),
+                                        /*overwrite=*/true);
 
     if (IsForRefreshRequest()) {
       request.SetExtraRequestHeaderByName(
@@ -733,28 +978,23 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
     // validate the origin that actually served the response.
     GURL final_registration_url = url_fetcher_->request().url();
 
-    base::expected<SessionParams, SessionError> params_or_error =
+    // Returns early on error, which runs the callback and may delete `this`.
+    ASSIGN_OR_RETURN(
+        SessionParams params,
         ParseSessionInstructionJson(final_registration_url, session_identifier_,
-                                    url_fetcher_->data_received());
-    if (!params_or_error.has_value()) {
-      RunCallback(
-          CreateErrorRegistrationResult(std::move(params_or_error).error()));
-      // `this` may be deleted.
-      return;
-    }
+                                    url_fetcher_->data_received()),
+        [this](SessionError error) {
+          RunCallback(CreateErrorRegistrationResult(std::move(error)));
+        });
 
-    SessionParams& params = *params_or_error;
     params.key_id = CHECK_DEREF(key_id_);
     params.attestation_key_id = attestation_key_id_;
-    base::expected<std::unique_ptr<Session>, SessionError> session_or_error =
-        Session::CreateIfValid(params);
-    if (!session_or_error.has_value()) {
-      RunCallback(
-          CreateErrorRegistrationResult(std::move(session_or_error).error()));
-      // `this` may be deleted.
-      return;
-    }
-    std::unique_ptr<Session> session = std::move(*session_or_error);
+    // Returns early on error, which runs the callback and may delete `this`.
+    ASSIGN_OR_RETURN(
+        std::unique_ptr<Session> session, Session::CreateIfValid(params),
+        [this](SessionError error) {
+          RunCallback(CreateErrorRegistrationResult(std::move(error)));
+        });
 
     // Re-process challenge headers now that a session exists so that cached
     // challenges work for the registration case as well.
@@ -768,18 +1008,16 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
     }
 
     // The registration endpoint is required to be same-site with the
-    // session. Therefore we don't need any FirstPartySetMetadata.  The
-    // normalization provided by `DbscRequest` isn't technically needed
-    // here. But `CanSetBoundCookie` needs that normalization for other
-    // callers and its cheap enough that it's not worth working around.
+    // session. The normalization provided by `DbscRequest` isn't technically
+    // needed here. But `CanSetBoundCookie` needs that normalization for other
+    // callers and it's cheap enough that it's not worth working around.
     bool can_set_bound_cookie;
     {
       // If we can't set a bound cookie, we destroy `this`, which leads
       // to a dangling pointer in the `DbscRequest`. Instead, destroy
       // `dbsc_request` before handling the returned boolean.
       DbscRequest dbsc_request(&url_fetcher_->request());
-      can_set_bound_cookie =
-          session->CanSetBoundCookie(dbsc_request, FirstPartySetMetadata());
+      can_set_bound_cookie = session->CanSetBoundCookie(dbsc_request);
     }
     if (!can_set_bound_cookie) {
       RunCallback(CreateErrorRegistrationResult(
@@ -802,19 +1040,11 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
         // rather the top-level site (which matches the origin when including
         // the site).
         final_registration_url.host() != session->origin().host()) {
-      GURL::Replacements replacements;
-      replacements.SetPathStr("/.well-known/device-bound-sessions");
-      replacements.SetHostStr(session->origin().host());
-      GURL well_known_url =
-          fetcher_endpoint_.ReplaceComponents(std::move(replacements));
+      GURL well_known_url = CreateWellKnownUrl(session->origin());
       url_fetcher_ = std::make_unique<URLFetcher>(
-          context_, well_known_url, net_log_source_, /*is_refresh=*/false);
-      url_fetcher_->request().set_method("GET");
-      url_fetcher_->request().set_disallow_credentials();
-      url_fetcher_->request().set_site_for_cookies(
-          isolation_info_.site_for_cookies());
-      url_fetcher_->request().set_initiator(original_request_initiator_);
-      url_fetcher_->request().set_isolation_info(isolation_info_);
+          context_, well_known_url, referring_origin_, net_log_source_,
+          /*is_refresh=*/false, GetRequestPriority(), GetTimeout());
+      ConfigureWellKnownRequest(url_fetcher_->request());
       url_fetcher_->Start(base::BindOnce(
           &RegistrationFetcherImpl::
               OnSubdomainRegistrationWellKnownRequestComplete,
@@ -853,16 +1083,16 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
           SessionError::kSubdomainRegistrationWellKnownUnavailable));
     }
 
-    std::optional<WellKnownParams> maybe_params =
-        ParseWellKnownJson(url_fetcher_->data_received());
-    if (!maybe_params.has_value()) {
-      return CreateErrorRegistrationResult(
-          SessionError(SessionError::kSubdomainRegistrationWellKnownMalformed));
-    }
+    ASSIGN_OR_RETURN(
+        WellKnownParams params,
+        ParseWellKnownJson(url_fetcher_->data_received()), [this] {
+          return CreateErrorRegistrationResult(SessionError(
+              SessionError::kSubdomainRegistrationWellKnownMalformed));
+        });
 
-    if (!maybe_params->registering_origins.has_value() ||
+    if (!params.registering_origins.has_value() ||
         !std::ranges::contains(
-            *maybe_params->registering_origins,
+            *params.registering_origins,
             url::Origin::Create(final_registration_url).Serialize())) {
       return CreateErrorRegistrationResult(
           SessionError(SessionError::kSubdomainRegistrationUnauthorized));
@@ -872,6 +1102,12 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
   }
 
   void RunCallback(RegistrationResult registration_result) {
+    // When generating signing and attestation keys in parallel, both steps can
+    // fail independently. If the first failure invokes `RunCallback()`,
+    // `callback_` is consumed. Ignore subsequent calls.
+    if (!callback_) {
+      return;
+    }
     AddNetLogResult(registration_result);
     if (IsForRefreshRequest()) {
       base::UmaHistogramCounts100(
@@ -926,7 +1162,11 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
   //// This section of fields is state passed into the constructor. ////
   // Refers to the endpoint this class will use when triggering a registration
   // or refresh request.
-  GURL fetcher_endpoint_;
+  const GURL fetcher_endpoint_;
+  // The origin that configured `fetcher_endpoint_`: the origin of the response
+  // carrying the registration header, or the scope origin of the session being
+  // refreshed.
+  url::Origin referring_origin_;
   // Populated iff this is a refresh request (not a registration request).
   std::optional<std::string> session_identifier_;
   const raw_ref<SessionService> session_service_;
@@ -973,6 +1213,7 @@ std::unique_ptr<RegistrationFetcher> RegistrationFetcher::CreateFetcher(
     unexportable_keys::BackgroundTaskPriority priority) {
   return std::make_unique<RegistrationFetcherImpl>(
       request_params.TakeRegistrationEndpoint(),
+      request_params.TakeReferringOrigin(),
       request_params.TakeSessionIdentifier(), session_service, key_service,
       context, isolation_info, site_for_cookies, net_log_source,
       original_request_initiator, priority);
@@ -990,33 +1231,32 @@ void RegistrationFetcher::CreateRegistrationTokenAsyncForTesting(
     std::optional<std::string> authorization,
     base::OnceCallback<void(
         SessionErrorOr<RegistrationFetcher::RegistrationToken>)> callback) {
-  static constexpr crypto::SignatureVerifier::SignatureAlgorithm
-      kSupportedAlgos[] = {crypto::SignatureVerifier::ECDSA_SHA256,
-                           crypto::SignatureVerifier::RSA_PKCS1_SHA256};
+  static constexpr crypto::sign::SignatureKind kSupportedAlgos[] = {
+      crypto::sign::ECDSA_SHA256, crypto::sign::RSA_PKCS1_SHA256};
   unexportable_key_service.GenerateSigningKeySlowlyAsync(
       kSupportedAlgos, unexportable_keys::BackgroundTaskPriority::kBestEffort,
       base::BindOnce(
-          [](unexportable_keys::UnexportableKeyService& key_service,
-             const std::string& challenge,
-             std::optional<std::string>&& authorization,
+          [](unexportable_keys::UnexportableKeyService&
+                 unexportable_key_service,
+             std::optional<std::string> challenge,
+             std::optional<std::string> authorization,
              base::OnceCallback<void(
                  SessionErrorOr<RegistrationFetcher::RegistrationToken>)>
                  callback,
              unexportable_keys::ServiceErrorOr<
                  unexportable_keys::UnexportableSigningKeyId> key_result) {
-            if (!key_result.has_value()) {
-              std::move(callback).Run(base::unexpected(
-                  unexportable_keys::IsPersistentError(key_result.error())
-                      ? SessionError::kSigningError
-                      : SessionError::kTransientSigningError));
-              return;
-            }
-
+            ASSIGN_OR_RETURN(unexportable_keys::UnexportableSigningKeyId key_id,
+                             std::move(key_result),
+                             [&](unexportable_keys::ServiceError error) {
+                               RunSessionCallback(std::move(callback),
+                                                  SessionError::kSigningError,
+                                                  base::unexpected(error));
+                             });
             SignChallengeWithKey(
-                /*is_for_refresh=*/false, key_service, key_result.value(),
+                /*is_for_refresh=*/false, unexportable_key_service, key_id,
                 unexportable_keys::BackgroundTaskPriority::kBestEffort, GURL(),
-                challenge, std::move(authorization),
-                /*session_identifier=*/std::nullopt, std::move(callback));
+                std::move(challenge), std::move(authorization),
+                std::move(callback));
           },
           std::ref(unexportable_key_service), std::move(challenge),
           std::move(authorization), std::move(callback)));

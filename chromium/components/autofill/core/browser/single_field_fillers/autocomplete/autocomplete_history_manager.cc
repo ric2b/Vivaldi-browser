@@ -22,13 +22,15 @@
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/version_info/version_info.h"
-#include "components/autofill/core/browser/at_memory/at_memory_enablement_utils.h"
+#include "components/autofill/core/browser/at_memory/at_memory_enablement_util.h"
+#include "components/autofill/core/browser/data_model/payments/iban.h"
 #include "components/autofill/core/browser/data_quality/validation.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/filling/filling_product.h"
 #include "components/autofill/core/browser/form_structure.h"
 #include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
+#include "components/autofill/core/browser/permissions/autofill_policy_service.h"
 #include "components/autofill/core/browser/single_field_fillers/single_field_fill_router.h"
 #include "components/autofill/core/browser/studies/autofill_experiments.h"
 #include "components/autofill/core/browser/suggestions/autocomplete_suggestion_generator.h"
@@ -36,6 +38,7 @@
 #include "components/autofill/core/browser/suggestions/suggestion_generator.h"
 #include "components/autofill/core/browser/suggestions/suggestion_type.h"
 #include "components/autofill/core/browser/webdata/autocomplete/autocomplete_entry.h"
+#include "components/autofill/core/browser/webdata/autocomplete/autocomplete_table_label_sensitive.h"
 #include "components/autofill/core/browser/webdata/autofill_webdata_service.h"
 #include "components/autofill/core/common/autofill_clock.h"
 #include "components/autofill/core/common/autofill_features.h"
@@ -53,10 +56,8 @@ namespace autofill {
 
 namespace {
 // Returns true if the field type is eligible to be saved in the autocomplete
-// history. Some types (promo codes, IBANs, CCs, CVCs) are excluded. Loyalty
-// card IDs are also excluded if they were autofilled.
-bool IsFieldTypeSaveable(const FormStructure* form, FieldGlobalId field_id) {
-  const AutofillField* field = form ? form->GetFieldById(field_id) : nullptr;
+// history. Some types (promo codes, IBANs, CCs, CVCs) are excluded.
+bool IsPredictedFieldTypeSaveable(const AutofillField* field) {
   if (!field) {
     return true;
   }
@@ -68,13 +69,6 @@ bool IsFieldTypeSaveable(const FormStructure* form, FieldGlobalId field_id) {
       case CREDIT_CARD_STANDALONE_VERIFICATION_CODE:
       case CREDIT_CARD_NUMBER:
         return false;
-      case LOYALTY_MEMBERSHIP_ID:
-        if (field->last_modifier() == FieldModifier::kAutofill &&
-            !base::FeatureList::IsEnabled(
-                features::kAutofillPreventAutofillFromSavingToAutocomplete)) {
-          return false;
-        }
-        break;
       case NO_SERVER_DATA:
       case UNKNOWN_TYPE:
       case EMPTY_TYPE:
@@ -170,6 +164,7 @@ bool IsFieldTypeSaveable(const FormStructure* form, FieldGlobalId field_id) {
       case PASSPORT_ISSUING_COUNTRY:
       case PASSPORT_EXPIRATION_DATE:
       case PASSPORT_ISSUE_DATE:
+      case LOYALTY_MEMBERSHIP_ID:
       case LOYALTY_MEMBERSHIP_PROGRAM:
       case LOYALTY_MEMBERSHIP_PROVIDER:
       case VEHICLE_LICENSE_PLATE:
@@ -210,6 +205,69 @@ bool IsFieldTypeSaveable(const FormStructure* form, FieldGlobalId field_id) {
   return true;
 }
 
+// An equivalent of `IsPredictedFieldTypeSaveable` that operates on the values
+// of the HTML autocomplete attribute. It serves as an additional validation
+// e.g. for cases when predicted type is `UNKNOWN_TYPE`.
+bool IsHtmlFieldTypeSaveable(const AutofillField* field) {
+  if (!field) {
+    return true;
+  }
+  switch (field->html_type()) {
+    case HtmlFieldType::kCreditCardVerificationCode:
+    case HtmlFieldType::kCreditCardNumber:
+    case HtmlFieldType::kIban:
+    case HtmlFieldType::kMerchantPromoCode:
+      return false;
+    case HtmlFieldType::kUnspecified:
+    case HtmlFieldType::kName:
+    case HtmlFieldType::kHonorificPrefix:
+    case HtmlFieldType::kGivenName:
+    case HtmlFieldType::kAdditionalName:
+    case HtmlFieldType::kFamilyName:
+    case HtmlFieldType::kOrganization:
+    case HtmlFieldType::kStreetAddress:
+    case HtmlFieldType::kAddressLine1:
+    case HtmlFieldType::kAddressLine2:
+    case HtmlFieldType::kAddressLine3:
+    case HtmlFieldType::kAddressLevel1:
+    case HtmlFieldType::kAddressLevel2:
+    case HtmlFieldType::kAddressLevel3:
+    case HtmlFieldType::kCountryCode:
+    case HtmlFieldType::kCountryName:
+    case HtmlFieldType::kPostalCode:
+    case HtmlFieldType::kCreditCardNameFull:
+    case HtmlFieldType::kCreditCardNameFirst:
+    case HtmlFieldType::kCreditCardNameLast:
+    case HtmlFieldType::kCreditCardExp:
+    case HtmlFieldType::kCreditCardExpMonth:
+    case HtmlFieldType::kCreditCardExpYear:
+    case HtmlFieldType::kCreditCardType:
+    case HtmlFieldType::kTel:
+    case HtmlFieldType::kTelCountryCode:
+    case HtmlFieldType::kTelNational:
+    case HtmlFieldType::kTelAreaCode:
+    case HtmlFieldType::kTelLocal:
+    case HtmlFieldType::kTelLocalPrefix:
+    case HtmlFieldType::kTelLocalSuffix:
+    case HtmlFieldType::kTelExtension:
+    case HtmlFieldType::kEmail:
+    case HtmlFieldType::kBirthdateDay:
+    case HtmlFieldType::kBirthdateMonth:
+    case HtmlFieldType::kBirthdateYear:
+    case HtmlFieldType::kTransactionAmount:
+    case HtmlFieldType::kTransactionCurrency:
+    case HtmlFieldType::kAdditionalNameInitial:
+    case HtmlFieldType::kCreditCardExpDate2DigitYear:
+    case HtmlFieldType::kCreditCardExpDate4DigitYear:
+    case HtmlFieldType::kCreditCardExp2DigitYear:
+    case HtmlFieldType::kCreditCardExp4DigitYear:
+    case HtmlFieldType::kOneTimeCode:
+    case HtmlFieldType::kUnrecognized:
+      return true;
+  }
+  NOTREACHED();
+}
+
 // Returns true if the given `field` in `form` and its value are valid to be
 // saved as a new or updated Autocomplete entry.
 // We put the following restriction on stored FormFields:
@@ -217,17 +275,17 @@ bool IsFieldTypeSaveable(const FormStructure* form, FieldGlobalId field_id) {
 //  - neither empty nor whitespace-only value
 //  - text field
 //  - autocomplete is not disabled
-//  - field type is eligible (e.g. not a CVC, promo code, or autofilled loyalty
-//    card)
+//  - field data category is not blocked by policy for the form's URL
+//  - field type is eligible (e.g. not a CVC or promo code)
 //  - field was not autofilled by a structured product (e.g., Address,
-//    Payments), when
-//    `features::kAutofillPreventAutofillFromSavingToAutocomplete` is enabled.
+//    Payments)
 //  - value is not a credit card number, IBAN, or Social Security Number (SSN)
 //  - field has user-typed input or is focusable (this is a mild criterion but
 //    this way it is consistent for all platforms)
 //  - not a presentation field
 bool IsFieldValueSaveable(const FormFieldData& field,
-                          const FormStructure* form) {
+                          const FormStructure* form,
+                          const PrefService* pref_service) {
   // Only save values from text-like input elements that are not password
   // or number inputs.
   if (!field.IsTextInputElement() || field.IsPasswordInputElement() ||
@@ -255,35 +313,53 @@ bool IsFieldValueSaveable(const FormFieldData& field,
     return false;
   }
 
-  // Reject fields with types that are ineligible for autocomplete such as
-  // credit card numbers, CVCs, IBANs, promo codes, or autofilled loyalty cards.
-  if (!IsFieldTypeSaveable(form, field.global_id())) {
-    return false;
-  }
+  const AutofillField* autofill_field =
+      form ? form->GetFieldById(field.global_id()) : nullptr;
 
-  if (base::FeatureList::IsEnabled(
-          features::kAutofillPreventAutofillFromSavingToAutocomplete)) {
-    const AutofillField* autofill_field =
-        form ? form->GetFieldById(field.global_id()) : nullptr;
-    if (autofill_field &&
-        autofill_field->all_modifiers().contains(FieldModifier::kAutofill) &&
-        (autofill_field->last_modifier() != FieldModifier::kUser ||
-         autofill_field->filling_product() != FillingProduct::kAutocomplete)) {
-      // If a field has been autofilled by a structured product (e.g. Address,
-      // Payments, Autofill AI), we avoid saving the submitted value to
-      // Autocomplete, even if the user edited it.
-      //
-      // However, if the field was filled by Autocomplete and then edited by
-      // the user, we should save the edited value as it represents a new
-      // user-edited autocomplete value.
+  if (pref_service && form && autofill_field) {
+    const GURL& url = form->main_frame_origin().GetURL();
+    if (std::ranges::any_of(
+            AutofillPolicyService::GetAutofillPolicyDataCategoriesForType(
+                autofill_field->Type()),
+            [&](AutofillClient::AutofillPolicyDataCategory category) {
+              return AutofillPolicyService::
+                  IsAutofillTypeBlockedByPolicyFromPref(*pref_service, url,
+                                                        category);
+            })) {
       return false;
     }
   }
 
+  // Reject fields with types that are ineligible for autocomplete such as
+  // credit card numbers, CVCs, IBANs, or promo codes.
+  if (!IsPredictedFieldTypeSaveable(autofill_field)) {
+    return false;
+  }
+
+  // Reject fields with HTML types that are ineligible for autocomplete.
+  if (!IsHtmlFieldTypeSaveable(autofill_field)) {
+    return false;
+  }
+
+  const bool was_autofilled =
+      autofill_field &&
+      autofill_field->all_modifiers().contains(FieldModifier::kAutofill);
+  const bool was_autocompleted_and_later_modified =
+      autofill_field &&
+      autofill_field->filling_product() == FillingProduct::kAutocomplete &&
+      autofill_field->last_modifier() == FieldModifier::kUser;
+
+  // Reject a field if it was autofilled by a structured product (e.g. Address,
+  // Payments, Autofill AI). The exception is when the user used Autocomplete
+  // and modified the value afterwards.
+  if (was_autofilled && !was_autocompleted_and_later_modified) {
+    return false;
+  }
+
   // Do not save sensitive values like credit card numbers, IBANs, or Social
   // Security Numbers.
-  if (IsValidCreditCardNumber(field.value()) ||
-      IsInternationalBankAccountNumber(field.value()) || IsSSN(field.value())) {
+  if (IsValidCreditCardNumber(field.value()) || Iban::IsValid(field.value()) ||
+      IsSSN(field.value())) {
     return false;
   }
 
@@ -300,7 +376,46 @@ bool IsFieldValueSaveable(const FormFieldData& field,
 
 }  // namespace
 
-AutocompleteHistoryManager::AutocompleteHistoryManager() = default;
+AutocompleteHistoryManager::AutocompleteHistoryManager(
+    scoped_refptr<AutofillWebDataService> profile_database,
+    PrefService* pref_service)
+    : profile_database_(std::move(profile_database)),
+      pref_service_(pref_service) {
+  if (!profile_database_ || !pref_service_) {
+    // In some tests, there is no database or pref service.
+    return;
+  }
+
+  // Upon successful cleanup, the last cleaned-up major version is being
+  // stored in this pref.
+  int last_cleaned_version =
+      pref_service_->GetInteger(prefs::kAutocompleteLastVersionRetentionPolicy);
+  if (version_info::GetMajorVersionNumberAsInt() > last_cleaned_version) {
+    // Trigger the cleanup.
+    profile_database_->RemoveExpiredAutocompleteEntries(
+        base::BindOnce(&AutocompleteHistoryManager::OnAutofillCleanupReturned,
+                       weak_ptr_factory_.GetWeakPtr()));
+  }
+
+  // TODO(crbug.com/346507576): After full launch, migrate unconditionally from
+  // the legacy `autofill` table and remove generation checks. Keep that logic
+  // for `kAutocompleteRetentionPolicyPeriod` days, then remove migration logic
+  // completely.
+  if (base::FeatureList::IsEnabled(
+          features::kAutofillLabelSensitiveAutocomplete)) {
+    int current_migration_generation = pref_service_->GetInteger(
+        prefs::kAutofillAutocompleteLabelSensitiveMigrationGeneration);
+    int expected_migration_generation =
+        features::kAutofillLabelSensitiveAutocompleteMigrationGeneration.Get();
+
+    if (current_migration_generation < expected_migration_generation) {
+      profile_database_->MigrateDataFromLegacyTable(base::BindOnce(
+          &AutocompleteHistoryManager::OnLegacyTableDataMigrationReturned,
+          weak_ptr_factory_.GetWeakPtr(),
+          /*new_migration_generation=*/expected_migration_generation));
+    }
+  }
+}
 
 AutocompleteHistoryManager::~AutocompleteHistoryManager() = default;
 
@@ -337,15 +452,14 @@ void AutocompleteHistoryManager::OnGetSingleFieldSuggestions(
 
 void AutocompleteHistoryManager::OnWillSubmitFormWithFields(
     const std::vector<FormFieldData>& fields,
-    const FormStructure* form,
-    bool is_autocomplete_enabled) {
-  if (!is_autocomplete_enabled || is_off_the_record_) {
+    const FormStructure* form) {
+  if (!pref_service_ || !prefs::IsAutocompleteEnabled(pref_service_)) {
     return;
   }
   std::vector<FormFieldData> autocomplete_saveable_fields;
   autocomplete_saveable_fields.reserve(fields.size());
   for (const FormFieldData& field : fields) {
-    if (IsFieldValueSaveable(field, form)) {
+    if (IsFieldValueSaveable(field, form, pref_service_)) {
       autocomplete_saveable_fields.push_back(field);
     }
   }
@@ -374,49 +488,39 @@ void AutocompleteHistoryManager::OnRemoveCurrentSingleFieldSuggestion(
 void AutocompleteHistoryManager::OnSingleFieldSuggestionSelected(
     const Suggestion& suggestion) {
   CHECK_EQ(suggestion.type, SuggestionType::kAutocompleteEntry);
-  const AutocompleteEntry& entry =
-      CHECK_DEREF(std::get_if<AutocompleteEntry>(&suggestion.payload));
-  // The AutocompleteEntry was found, use it to log the DaysSinceLastUsed.
-  base::TimeDelta time_delta = base::Time::Now() - entry.date_last_used();
-  AutofillMetrics::LogAutocompleteDaysSinceLastUse(time_delta.InDays());
+  if (base::FeatureList::IsEnabled(
+          features::kAutofillLabelSensitiveAutocomplete)) {
+    const AutocompleteSearchResultLabelSensitive& entry =
+        CHECK_DEREF(std::get_if<AutocompleteSearchResultLabelSensitive>(
+            &suggestion.payload));
+    base::TimeDelta time_delta = base::Time::Now() - entry.date_last_used();
+    AutofillMetrics::LogAutocompleteDaysSinceLastUse(time_delta.InDays());
 
-  if (profile_database_ &&
-      base::FeatureList::IsEnabled(
-          features::kAutofillPreventAutofillFromSavingToAutocomplete)) {
-    // When the feature is enabled, form submission will skip saving any fields
-    // that were autofilled. Therefore, we must update the autocomplete entry's
-    // metadata immediately when the suggestion is selected.
-    FormFieldData field;
-    field.set_name(entry.key().name());
-    field.set_value(entry.key().value());
-    profile_database_->AddFormFields({field});
-  }
-}
+    if (profile_database_) {
+      // Form submission will skip saving any fields that were autofilled.
+      // Therefore, we must update the autocomplete entry's metadata immediately
+      // when the suggestion is selected.
+      FormFieldData field;
+      field.set_name(entry.query_name());
+      field.set_label(entry.query_label());
+      field.set_value(entry.value());
+      profile_database_->AddFormFields({field});
+    }
+  } else {
+    const AutocompleteEntry& entry =
+        CHECK_DEREF(std::get_if<AutocompleteEntry>(&suggestion.payload));
+    // The AutocompleteEntry was found, use it to log the DaysSinceLastUsed.
+    base::TimeDelta time_delta = base::Time::Now() - entry.date_last_used();
+    AutofillMetrics::LogAutocompleteDaysSinceLastUse(time_delta.InDays());
 
-void AutocompleteHistoryManager::Init(
-    scoped_refptr<AutofillWebDataService> profile_database,
-    PrefService* pref_service,
-    bool is_off_the_record) {
-  profile_database_ = profile_database;
-  pref_service_ = pref_service;
-  is_off_the_record_ = is_off_the_record;
-
-  if (!profile_database_) {
-    // In some tests, there are no dbs.
-    return;
-  }
-
-  // No need to run the retention policy in OTR.
-  if (!is_off_the_record_) {
-    // Upon successful cleanup, the last cleaned-up major version is being
-    // stored in this pref.
-    int last_cleaned_version = pref_service_->GetInteger(
-        prefs::kAutocompleteLastVersionRetentionPolicy);
-    if (version_info::GetMajorVersionNumberAsInt() > last_cleaned_version) {
-      // Trigger the cleanup.
-      profile_database_->RemoveExpiredAutocompleteEntries(
-          base::BindOnce(&AutocompleteHistoryManager::OnAutofillCleanupReturned,
-                         weak_ptr_factory_.GetWeakPtr()));
+    if (profile_database_) {
+      // Form submission will skip saving any fields that were autofilled.
+      // Therefore, we must update the autocomplete entry's metadata immediately
+      // when the suggestion is selected.
+      FormFieldData field;
+      field.set_name(entry.key().name());
+      field.set_value(entry.key().value());
+      profile_database_->AddFormFields({field});
     }
   }
 }
@@ -450,6 +554,21 @@ void AutocompleteHistoryManager::OnAutofillCleanupReturned(
   // Cleanup was successful, update the latest run milestone.
   pref_service_->SetInteger(prefs::kAutocompleteLastVersionRetentionPolicy,
                             version_info::GetMajorVersionNumberAsInt());
+}
+
+void AutocompleteHistoryManager::OnLegacyTableDataMigrationReturned(
+    int new_migration_generation,
+    WebDataServiceBase::Handle current_handle,
+    std::unique_ptr<WDTypedResult> migration_result) {
+  DCHECK(migration_result);
+  DCHECK_EQ(BOOL_RESULT, migration_result->GetType());
+  const WDResult<bool>* bool_result =
+      static_cast<const WDResult<bool>*>(migration_result.get());
+  if (bool_result->GetValue()) {
+    pref_service_->SetInteger(
+        prefs::kAutofillAutocompleteLabelSensitiveMigrationGeneration,
+        new_migration_generation);
+  }
 }
 
 }  // namespace autofill

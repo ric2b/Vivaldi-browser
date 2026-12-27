@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Vivaldi Technologies AS. All rights reserved
+
+module vivaldi.mojom;
+
+struct RGB {
+   uint16 red;
+   uint16 green;
+   uint16 blue;
+};
+
+interface Utilities {
+
+  // Loads a image from the image_url and scales the image to 16x16 pixels, or
+  // the supplied resolution. Returns an sorted array of rgb values of color
+  // frequencies in the image, topped at 10 samples. On errors, empty array.
+  GetPalette(string image_url, uint32? resolution) => (array<RGB> palette);
+
+};

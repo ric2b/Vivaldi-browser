@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
@@ -28,7 +29,6 @@
 #include "third_party/metrics_proto/omnibox_input_type.pb.h"
 #include "third_party/omnibox_proto/chrome_searchbox_stats.pb.h"
 #include "third_party/omnibox_proto/suggest_inventory.pb.h"
-#include "third_party/omnibox_proto/tool_mode.pb.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 #include "url/third_party/mozilla/url_parse.h"
@@ -317,6 +317,14 @@ class TemplateURLRef {
     // The method in which the last input was entered. This is an enum that
     // gets mapped to third_party/omnibox_proto/chrome_searchbox_stats.proto.
     int input_method = 0;
+
+    // Output flag set during TemplateURLRef::HandleReplacements indicating
+    // whether the original query ("oq") parameter value was truncated.
+    mutable std::optional<bool> is_oq_truncated;
+
+    // Output flag set during TemplateURLRef::HandleReplacements indicating
+    // whether the query ("q") parameter value was truncated.
+    mutable std::optional<bool> is_q_truncated;
   };
 
   TemplateURLRef(const TemplateURL* owner, Type type);
@@ -687,7 +695,11 @@ class TemplateURL {
  public:
   using TemplateURLVector =
       std::vector<raw_ptr<TemplateURL, VectorExperimental>>;
+  using TemplateURLVectorSpan =
+      base::span<const raw_ptr<TemplateURL, VectorExperimental>>;
   using OwnedTemplateURLVector = std::vector<std::unique_ptr<TemplateURL>>;
+  using OwnedTemplateURLVectorSpan =
+      base::span<const std::unique_ptr<TemplateURL>>;
 
   // These values are not persisted and can be freely changed.
   // Their integer values are used for choosing the best engine during keyword
@@ -908,6 +920,11 @@ class TemplateURL {
   }
 
   Type type() const { return type_; }
+
+  // Returns true if this engine is eligible for keyword matching in the
+  // omnibox. Prepopulated engines and Omnibox API extensions are eligible by
+  // default; custom engines must have is_active() == ActiveStatus::kTrue.
+  bool CanBeUsedForKeywordMatching() const;
 
   const AssociatedExtensionInfo* GetExtensionInfo() const {
     return extension_info_.get();

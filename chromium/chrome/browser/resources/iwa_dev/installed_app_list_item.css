@@ -4,7 +4,9 @@
 
 /* #css_wrapper_metadata_start
  * #type=style-lit
+ * #import=//resources/cr_elements/cr_icons_lit.css.js
  * #import=//resources/cr_elements/cr_shared_vars.css.js
+ * #include=cr-icons-lit
  * #css_wrapper_metadata_end */
 
 :host {
@@ -14,9 +16,78 @@
   border-radius: var(--cr-card-border-radius);
   box-shadow: var(--cr-elevation-1);
   display: flex;
+  gap: 16px;
   justify-content: space-between;
   margin-bottom: 12px;
   padding: 16px 20px;
+}
+
+#actions {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* Allow action buttons to wrap when the viewport becomes narrower than the
+   main container's max-width (defined in app.css). */
+@media (max-width: 800px) {
+  #actions {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+  }
+}
+
+#actions > cr-button {
+  min-width: 81px;
+}
+
+#split-button {
+  align-items: center;
+  border: 1px solid var(--cr-fallback-color-tonal-outline);
+  border-radius: 100px;
+  box-sizing: border-box;
+  display: inline-flex;
+  height: var(--cr-button-height, 32px);
+  overflow: hidden;
+}
+
+#split-button cr-button {
+  --cr-button-border: none;
+  height: 100%;
+}
+
+#split-button #update-btn {
+  border-end-end-radius: 0;
+  border-end-start-radius: 100px;
+  border-start-end-radius: 0;
+  border-start-start-radius: 100px;
+  padding-inline-end: 12px;
+  padding-inline-start: 16px;
+}
+
+#split-button #update-options-btn {
+  border-end-end-radius: 100px;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid var(--cr-fallback-color-tonal-outline);
+  border-start-end-radius: 100px;
+  border-start-start-radius: 0;
+  min-width: 0;
+  padding-inline-end: 8px;
+  padding-inline-start: 4px;
+  width: 36px;
+}
+
+#split-button cr-button:focus-visible {
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.icon-16 {
+  height: 16px;
+  width: 16px;
 }
 
 #details {
@@ -37,8 +108,18 @@
 
 #name {
   color: var(--cr-primary-text-color);
+  cursor: pointer;
   font-size: 1rem;
   font-weight: 500;
+}
+
+#name:hover {
+  color: var(--cr-link-color);
+  text-decoration: underline;
+}
+
+#name cr-icon {
+  vertical-align: -2px;
 }
 
 #version {
@@ -49,8 +130,18 @@
 }
 
 #source {
+  align-items: center;
   color: var(--cr-link-color);
+  display: inline-flex;
+  gap: 4px;
   word-break: break-all;
+}
+
+#copy-btn {
+  --cr-icon-button-size: 20px;
+  --cr-icon-button-icon-size: 14px;
+  --cr-icon-button-fill-color: var(--cr-link-color);
+  margin: 0;
 }
 
 #source-text {
@@ -72,10 +163,38 @@
 #icon-circle {
   align-items: center;
   border-radius: 50%;
+  cursor: pointer;
   display: flex;
   flex-shrink: 0;
   height: 48px;
   justify-content: center;
-  margin-inline-end: 16px;
+  overflow: hidden;
+  position: relative;
   width: 48px;
+}
+
+#launch-overlay {
+  align-items: center;
+  background-color: rgba(0, 0, 0, 0.55);
+  color: white;
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  opacity: 0;
+  position: absolute;
+  transition: opacity 150ms ease-in-out;
+}
+
+#launch-overlay cr-icon {
+  --iron-icon-height: 20px;
+  --iron-icon-width: 20px;
+}
+
+#icon-circle:hover #launch-overlay {
+  opacity: 1;
+}
+
+#app-icon {
+  width: 100%;
+  height: 100%;
 }

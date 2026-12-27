@@ -50,7 +50,7 @@ DeviceMenuController::DeviceMenuController(
 DeviceMenuController::~DeviceMenuController() {}
 
 void DeviceMenuController::Populate(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     std::u16string label,
     const std::optional<std::vector<std::string>>& icons,
     bool dark_text_color,

@@ -12,7 +12,7 @@
 #include "base/timer/timer.h"
 #include "components/ad_blocker/content/index/adblock_rules_index.h"
 #include "components/ad_blocker/public/content/adblock_tab_state_and_logs.h"
-#include "components/ad_blocker/public/core/adblock_request_filter_rule_types.h"
+#include "components/ad_blocker/public/core/adblock_rule_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -29,12 +29,14 @@ class TabStateAndLogsImpl
   TabStateAndLogsImpl(const TabStateAndLogsImpl&) = delete;
   TabStateAndLogsImpl& operator=(const TabStateAndLogsImpl&) = delete;
 
-  void OnUrlBlocked(RuleGroup group, GURL url);
+  void OnUrlBlocked(GURL url, RuleSource::Purpose purpose);
   void OnMatchedAttributionTracker(const GURL& url);
 
   void SetAdQueryTriggers(const GURL& ad_url,
                           std::vector<std::string> triggers);
 
+  bool IsAdAttributionEnabled() const;
+  bool PreventDocumentBlockingForAdAttribution() const;
   std::optional<RulesIndex::AdAttributionMatchParams>
   GetAdAttributionMatchParams() const;
 
@@ -42,18 +44,13 @@ class TabStateAndLogsImpl
   const std::string& GetCurrentAdLandingDomain() const override;
   const std::set<std::string>& GetAllowedAttributionTrackers() const override;
   bool IsOnAdLandingSite() const override;
-  const TabBlockedUrlInfo& GetBlockedUrlsInfo(RuleGroup group) const override;
+  const TabBlockedUrlInfo& GetBlockedUrlsInfo() const override;
   void MaybeAddNavigationThrottle(
       content::NavigationThrottleRegistry& registry) const override;
 
  private:
   friend class content::WebContentsUserData<TabStateAndLogsImpl>;
   class PotentialPopupRecord;
-
-  struct ActivationsDetails {
-    GURL determined_for_url;
-    ActivationResults activations;
-  };
 
   TabStateAndLogsImpl(content::WebContents* contents,
                       base::WeakPtr<StateAndLogsImpl> state_and_logs);
@@ -62,16 +59,15 @@ class TabStateAndLogsImpl
   void ResetAdAttribution();
   void SetIsOnAdLandingSite(bool is_on_ad_landing_site);
 
-  void SetPotentialPopup(RuleGroup group,
-                         GURL initial_url,
-                         bool initial_disable_generic_rules_for_popup_check,
-                         bool initial_disable_generic_rules_for_popunder_check,
-                         content::WebContents* opener,
-                         content::RenderFrameHost* opener_frame,
-                         base::OnceClosure on_destruct);
+  void SetPotentialPopup(
+      GURL initial_url,
+      BlockingCategories initial_disable_generic_rules_for_popup_check,
+      BlockingCategories initial_disable_generic_rules_for_popunder_check,
+      content::WebContents* opener,
+      content::RenderFrameHost* opener_frame,
+      base::OnceClosure on_destruct);
 
-  void UpdatePotentialPopup(RuleGroup group,
-                            content::NavigationHandle* navigation_handle);
+  void UpdatePotentialPopup(content::NavigationHandle* navigation_handle);
 
   // content::WebContentsObserver implementation
   void DidStartNavigation(
@@ -96,11 +92,15 @@ class TabStateAndLogsImpl
   std::set<std::string> new_allowed_attribution_trackers_;
 
   bool has_ongoing_navigation_ = false;
-  RuleGroupArray<TabBlockedUrlInfo> blocked_urls_;
-  RuleGroupArray<TabBlockedUrlInfo> new_blocked_urls_;
+  TabBlockedUrlInfo blocked_urls_;
+  TabBlockedUrlInfo new_blocked_urls_;
 
   // Should we check if the next load is an ad?
   bool ad_attribution_enabled_ = false;
+
+  // Keep track of the last ad attribution state to reapply it in case a
+  // non-http redirect is applied.
+  bool enable_attribution_on_redirect_ = false;
 
   // Information related to clicked ad.
   std::string current_ad_click_domain_;
@@ -115,8 +115,8 @@ class TabStateAndLogsImpl
   base::OneShotTimer ad_attribution_expiration_;
 
   // Popup detection
-  RuleGroupArray<std::unique_ptr<PotentialPopupRecord>> potential_popup_record_;
-  RuleGroupArray<std::set<raw_ptr<content::WebContents>>> potential_popups_;
+  std::unique_ptr<PotentialPopupRecord> potential_popup_record_;
+  std::set<raw_ptr<content::WebContents>> potential_popups_;
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };

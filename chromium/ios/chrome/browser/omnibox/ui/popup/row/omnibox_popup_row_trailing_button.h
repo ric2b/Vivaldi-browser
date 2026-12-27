@@ -16,8 +16,12 @@ enum class TrailingIconType {
   kRefineQuery,
   /// Open existing tab icon type.
   kOpenExistingTab,
-  /// Share icon
-  kShare,
+
+  // Vivaldi
+  /// Copy icon.
+  kCopy,
+  // End Vivaldi
+
 };
 
 // Trailing button view used in the omnibox popup row.

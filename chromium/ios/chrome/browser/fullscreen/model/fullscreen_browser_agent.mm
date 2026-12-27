@@ -5,15 +5,22 @@
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 
 #import <algorithm>
+#import <utility>
 
-#import "base/check.h"
+#import "base/auto_reset.h"
+#import "base/check_op.h"
 #import "base/functional/bind.h"
 #import "base/functional/callback_helpers.h"
 #import "base/metrics/histogram_functions.h"
+#import "base/not_fatal_until.h"
+#import "ios/chrome/browser/fullscreen/model/fullscreen_constants.h"
+#import "ios/chrome/browser/fullscreen/model/fullscreen_progress_animator.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
+#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/common/material_timing.h"
 
 namespace {
+
 // Updates the fractional `progress` of the fullscreen UI layer by interpreting
 // a `scroll` distance. Evaluates the `scroll` as a percentage of the total
 // compressible space (`delta`) and clamps the result between 0.0 (fullscreen)
@@ -26,12 +33,102 @@ void UpdateProgress(CGFloat& progress, CGFloat scroll, CGFloat delta) {
   CGFloat incremental_progress = scroll / delta;
   progress = std::clamp<CGFloat>(progress - incremental_progress, 0, 1);
 }
+
+// Returns `amount` adjusted for resistance as progress approaches the
+// breakover threshold.
+CGFloat ApplyResistance(CGFloat amount,
+                        CGFloat progress,
+                        FullscreenState settled_state) {
+  if ((settled_state == FullscreenState::kUIExpanded && amount <= 0) ||
+      (settled_state == FullscreenState::kUICollapsed && amount >= 0)) {
+    return amount;
+  }
+
+  CGFloat remaining_ratio = 1.0;
+  if (settled_state == FullscreenState::kUIExpanded) {
+    remaining_ratio = (progress - kEnterFullscreenProgressThreshold) /
+                      (1.0 - kEnterFullscreenProgressThreshold);
+  } else if (settled_state == FullscreenState::kUICollapsed) {
+    remaining_ratio = (kExitFullscreenProgressThreshold - progress) /
+                      kExitFullscreenProgressThreshold;
+  }
+  remaining_ratio = std::clamp<CGFloat>(remaining_ratio, 0.0, 1.0);
+
+  CGFloat resistance_factor =
+      kEasedTransitionMinResistance +
+      (1.0 - kEasedTransitionMinResistance) * remaining_ratio;
+  return amount * resistance_factor;
+}
+
+// Animation duration and initial spring velocity for an eased transition.
+struct SpringAnimationParams {
+  base::TimeDelta duration = kEasedTransitionMaxDuration;
+  CGFloat initial_spring_velocity = 0.0;
+};
+
+// Calculates the animation duration and initial spring velocity for an eased
+// transition based on the transition trigger, starting progress, and scroll
+// velocity.
+SpringAnimationParams CalculateSpringAnimationParams(
+    FullscreenTransition transition,
+    FullscreenModeTransitionTrigger trigger,
+    CGFloat start_progress,
+    CGFloat scroll_velocity) {
+  if (trigger !=
+      FullscreenModeTransitionTrigger::kUserInitiatedFinishedByCode) {
+    return {.duration = base::Seconds(kMaterialDuration3),
+            .initial_spring_velocity = 0.0};
+  }
+
+  CGFloat progress_delta =
+      (transition == FullscreenTransition::kEnterFullscreen)
+          ? start_progress
+          : (1.0 - start_progress);
+  CGFloat remaining_distance = progress_delta * kEasedTransitionScrollDistance;
+
+  if (remaining_distance <= 0 || scroll_velocity <= 0) {
+    return {.duration = kEasedTransitionMaxDuration,
+            .initial_spring_velocity = 0.0};
+  }
+
+  CGFloat initial_spring_velocity = scroll_velocity / remaining_distance;
+  base::TimeDelta calculated_duration =
+      base::Seconds(remaining_distance / scroll_velocity);
+  base::TimeDelta duration =
+      std::clamp(calculated_duration, kEasedTransitionMinDuration,
+                 kEasedTransitionMaxDuration);
+  return {.duration = duration,
+          .initial_spring_velocity = initial_spring_velocity};
+}
+
+// Returns the target progress for a given transition.
+constexpr CGFloat TargetProgressForTransition(FullscreenTransition transition) {
+  return (transition == FullscreenTransition::kEnterFullscreen) ? 0.0 : 1.0;
+}
+
+// Returns the settled FullscreenState corresponding to a completed transition.
+constexpr FullscreenState SettledStateForTransition(
+    FullscreenTransition transition) {
+  return (transition == FullscreenTransition::kEnterFullscreen)
+             ? FullscreenState::kUICollapsed
+             : FullscreenState::kUIExpanded;
+}
+
+// Maximum number of observer broadcasts (state updates and transition
+// completions) drained by a single FlushPendingNotifications() call. One
+// nesting level queues at most two broadcasts, so this leaves room for the
+// state to settle before the queue is abandoned.
+constexpr int kMaxNotificationPasses = 4;
+
 }  // namespace
 
 FullscreenBrowserAgent::FullscreenBrowserAgent(Browser* browser)
     : BrowserUserData(browser) {}
 
 FullscreenBrowserAgent::~FullscreenBrowserAgent() {
+  // A scheduled CADisplayLink retains the animator, so it must be stopped
+  // explicitly rather than relying on the member going out of scope.
+  [progress_animator_ stop];
   for (auto& observer : observers_) {
     observer.WillShutDown(this);
   }
@@ -47,21 +144,43 @@ void FullscreenBrowserAgent::RemoveObserver(
   observers_.RemoveObserver(observer);
 }
 
-void FullscreenBrowserAgent::IncrementalScroll(CGFloat amount, PassKey) {
-  if (!IsEnabled()) {
+void FullscreenBrowserAgent::IncrementalScroll(CGFloat amount,
+                                               CGFloat velocity,
+                                               PassKey) {
+  if (!IsEnabled() || IsForceFullscreen()) {
     return;
   }
+
+  if (IsFullscreenEasedTransitionsEnabled() && is_animating_) {
+    return;
+  }
+
+  scroll_velocity_ = velocity;
 
   CGFloat pre_scroll_top_progress = top_progress_;
   CGFloat pre_scroll_bottom_progress = bottom_progress_;
 
-  CGFloat top_delta = max_insets_.top - min_insets_.top;
-  UpdateProgress(top_progress_, amount, top_delta);
-  CGFloat bottom_delta = max_insets_.bottom - min_insets_.bottom;
-  if (bottom_delta > 0) {
-    UpdateProgress(bottom_progress_, amount, bottom_delta);
-  } else {
+  if (IsFullscreenEasedTransitionsEnabled()) {
+    CGFloat effective_amount =
+        ApplyResistance(amount, top_progress_, settled_state_);
+    UpdateProgress(top_progress_, effective_amount,
+                   kEasedTransitionScrollDistance);
+    if (settled_state_ == FullscreenState::kUIExpanded) {
+      top_progress_ =
+          std::max(top_progress_, kEnterFullscreenProgressThreshold);
+    } else if (settled_state_ == FullscreenState::kUICollapsed) {
+      top_progress_ = std::min(top_progress_, kExitFullscreenProgressThreshold);
+    }
     bottom_progress_ = top_progress_;
+  } else {
+    CGFloat top_delta = max_insets_.top - min_insets_.top;
+    UpdateProgress(top_progress_, amount, top_delta);
+    CGFloat bottom_delta = max_insets_.bottom - min_insets_.bottom;
+    if (bottom_delta > 0) {
+      UpdateProgress(bottom_progress_, amount, bottom_delta);
+    } else {
+      bottom_progress_ = top_progress_;
+    }
   }
 
   if (pre_scroll_top_progress == top_progress_ &&
@@ -69,15 +188,8 @@ void FullscreenBrowserAgent::IncrementalScroll(CGFloat amount, PassKey) {
     return;
   }
 
-  if (top_progress_ == 0.0 && bottom_progress_ == 0.0) {
-    base::UmaHistogramEnumeration(
-        kEnterFullscreenModeTransitionTriggerHistogram,
-        FullscreenModeTransitionTrigger::kUserControlled);
-  } else if (top_progress_ == 1.0 && bottom_progress_ == 1.0) {
-    base::UmaHistogramEnumeration(
-        kExitFullscreenModeTransitionTriggerHistogram,
-        FullscreenModeTransitionTrigger::kUserControlled);
-  }
+  RecordIncrementalScrollMetrics(pre_scroll_top_progress,
+                                 pre_scroll_bottom_progress);
 
   NotifyObserversOfUpdatedState();
 }
@@ -88,7 +200,11 @@ void FullscreenBrowserAgent::EnterFullscreen(
     bool animated) {
   base::UmaHistogramEnumeration(kEnterFullscreenModeTransitionTriggerHistogram,
                                 trigger);
-  UpdateProgressAndBroadcast(FullscreenTransition::kEnterFullscreen, animated);
+  if (top_progress_ > 0.0 || bottom_progress_ > 0.0) {
+    RecordEnterFullscreenTiming();
+  }
+  UpdateProgressAndBroadcast(FullscreenTransition::kEnterFullscreen, trigger,
+                             animated);
 }
 
 void FullscreenBrowserAgent::ExitFullscreen(
@@ -97,47 +213,170 @@ void FullscreenBrowserAgent::ExitFullscreen(
     bool animated) {
   base::UmaHistogramEnumeration(kExitFullscreenModeTransitionTriggerHistogram,
                                 trigger);
-  UpdateProgressAndBroadcast(FullscreenTransition::kExitFullscreen, animated);
+  if (trigger == FullscreenModeTransitionTrigger::kForcedByCode) {
+    time_entered_fullscreen_ = std::nullopt;
+    time_exited_fullscreen_ = base::TimeTicks::Now();
+  } else if (top_progress_ < 1.0 || bottom_progress_ < 1.0) {
+    RecordExitFullscreenTiming();
+  }
+  UpdateProgressAndBroadcast(FullscreenTransition::kExitFullscreen, trigger,
+                             animated);
+}
+
+void FullscreenBrowserAgent::RecordIncrementalScrollMetrics(
+    CGFloat pre_scroll_top_progress,
+    CGFloat pre_scroll_bottom_progress) {
+  if (top_progress_ == 0.0 && bottom_progress_ == 0.0) {
+    if (pre_scroll_top_progress > 0.0 || pre_scroll_bottom_progress > 0.0) {
+      base::UmaHistogramEnumeration(
+          kEnterFullscreenModeTransitionTriggerHistogram,
+          FullscreenModeTransitionTrigger::kUserControlled);
+      RecordEnterFullscreenTiming();
+    }
+  } else if (top_progress_ == 1.0 && bottom_progress_ == 1.0) {
+    if (pre_scroll_top_progress < 1.0 || pre_scroll_bottom_progress < 1.0) {
+      base::UmaHistogramEnumeration(
+          kExitFullscreenModeTransitionTriggerHistogram,
+          FullscreenModeTransitionTrigger::kUserControlled);
+      RecordExitFullscreenTiming();
+    }
+  }
+}
+
+void FullscreenBrowserAgent::RecordEnterFullscreenTiming() {
+  if (time_exited_fullscreen_.has_value()) {
+    base::UmaHistogramLongTimes(
+        kTimeNotInFullscreenHistogram,
+        base::TimeTicks::Now() - time_exited_fullscreen_.value());
+  }
+  time_entered_fullscreen_ = base::TimeTicks::Now();
+  time_exited_fullscreen_ = std::nullopt;
+}
+
+void FullscreenBrowserAgent::RecordExitFullscreenTiming() {
+  if (time_entered_fullscreen_.has_value()) {
+    base::UmaHistogramLongTimes(
+        kTimeInFullscreenHistogram,
+        base::TimeTicks::Now() - time_entered_fullscreen_.value());
+  }
+  time_exited_fullscreen_ = base::TimeTicks::Now();
+  time_entered_fullscreen_ = std::nullopt;
 }
 
 void FullscreenBrowserAgent::UpdateProgressAndBroadcast(
     FullscreenTransition transition,
+    FullscreenModeTransitionTrigger trigger,
     bool animated) {
-  CGFloat top_progress =
-      (transition == FullscreenTransition::kEnterFullscreen) ? 0.0 : 1.0;
-  CGFloat bottom_progress =
-      (transition == FullscreenTransition::kEnterFullscreen) ? 0.0 : 1.0;
-
-  if (top_progress_ == top_progress && bottom_progress_ == bottom_progress) {
+  CGFloat target_progress = TargetProgressForTransition(transition);
+  // The target is already reached, so there is nothing to broadcast. A
+  // non-animated request is the exception: it must still run to interrupt an
+  // in-flight animation towards that same target and settle immediately.
+  if (top_progress_ == target_progress && bottom_progress_ == target_progress &&
+      (animated || !is_animating_)) {
     return;
   }
-  top_progress_ = top_progress;
-  bottom_progress_ = bottom_progress;
 
-  if (animated) {
-    base::TimeDelta duration = base::Seconds(kMaterialDuration1);
-    auto update_state = base::CallbackToBlock(
-        base::BindOnce(&FullscreenBrowserAgent::NotifyObserversOfUpdatedState,
-                       weak_ptr_factory_.GetWeakPtr(), duration));
-    auto completion_block = base::CallbackToBlock(
-        base::BindOnce(&FullscreenBrowserAgent::AnimationDidComplete,
-                       weak_ptr_factory_.GetWeakPtr(), transition));
-    [UIView animateWithDuration:kMaterialDuration1
-                     animations:update_state
-                     completion:completion_block];
-  } else {
+  CGFloat start_progress = top_progress_;
+  top_progress_ = target_progress;
+  bottom_progress_ = target_progress;
+
+  // Commit the settled state together with the progress: both describe the
+  // same target. Deferring it to the animation completion would let an
+  // interrupted animation leave the two permanently contradicting each other,
+  // which in turn makes the eased-transition clamps in IncrementalScroll() snap
+  // the progress back to a threshold value.
+  settled_state_ = SettledStateForTransition(transition);
+
+  // Take ownership of the animation state: the completion callback of any
+  // in-flight animation now belongs to a superseded generation and will be
+  // discarded.
+  ++animation_generation_;
+
+  if (!animated) {
+    [progress_animator_ stop];
+    is_animating_ = false;
+    interpolated_progress_ = target_progress;
+    settled_state_ = SettledStateForTransition(transition);
     NotifyObserversOfUpdatedState();
     NotifyFullscreenDidTransition(transition);
+    return;
   }
+
+  is_animating_ = true;
+  base::TimeDelta duration = base::Seconds(kMaterialDuration1);
+  animation_initial_velocity_ = 0.0;
+
+  if (IsFullscreenEasedTransitionsEnabled()) {
+    auto params = CalculateSpringAnimationParams(
+        transition, trigger, start_progress, scroll_velocity_);
+    duration = params.duration;
+    animation_initial_velocity_ = params.initial_spring_velocity;
+  }
+  scroll_velocity_ = 0.0;
+
+  // Started before the UIKit animation so both share the same duration and
+  // velocity. This must also precede NotifyObserversOfUpdatedState(), which
+  // clears `animation_initial_velocity_`.
+  StartInterpolatedProgressAnimation(start_progress, target_progress, duration);
+
+  auto update_state = base::CallbackToBlock(
+      base::BindOnce(&FullscreenBrowserAgent::NotifyObserversOfUpdatedState,
+                     weak_ptr_factory_.GetWeakPtr(), duration));
+  auto completion_block = base::CallbackToBlock(base::BindOnce(
+      &FullscreenBrowserAgent::AnimationDidComplete,
+      weak_ptr_factory_.GetWeakPtr(), transition, animation_generation_));
+
+  [UIView animateWithDuration:duration.InSecondsF()
+                        delay:0.0
+       usingSpringWithDamping:1.0
+        initialSpringVelocity:animation_initial_velocity_
+                      options:UIViewAnimationOptionAllowUserInteraction
+                   animations:update_state
+                   completion:completion_block];
 }
 
 void FullscreenBrowserAgent::NotifyObserversOfUpdatedState(
     base::TimeDelta duration) {
-  // Prevent reentrant calls that can occur when layout changes or scroll
-  // events are synchronously triggered while notifying observers.
-  if (updating_insets_) {
+  pending_notifications_.state_update_duration = duration;
+  FlushPendingNotifications();
+}
+
+void FullscreenBrowserAgent::NotifyFullscreenDidTransition(
+    FullscreenTransition transition) {
+  pending_notifications_.completed_transition = transition;
+  FlushPendingNotifications();
+}
+
+void FullscreenBrowserAgent::FlushPendingNotifications() {
+  if (notifying_observers_) {
     return;
   }
+
+  base::AutoReset<bool> notifying_observers(&notifying_observers_, true);
+
+  // Draining normally converges after the queued broadcasts run, because the
+  // insets stop changing and observers stop requesting updates. The cap only
+  // exists so observers that keep invalidating each other cannot spin forever.
+  for (int pass = 0;
+       pending_notifications_.HasAny() && pass < kMaxNotificationPasses;
+       ++pass) {
+    // Always broadcast state updates before transition completion so observers
+    // see final insets/progress before FullscreenDidTransition().
+    if (auto duration = std::exchange(
+            pending_notifications_.state_update_duration, std::nullopt)) {
+      BroadcastUpdatedState(*duration);
+    } else if (auto transition = std::exchange(
+                   pending_notifications_.completed_transition, std::nullopt)) {
+      BroadcastDidTransition(*transition);
+    }
+  }
+
+  // Discard any unsettled leftovers rather than replaying them from an
+  // unrelated notification later on.
+  pending_notifications_ = {};
+}
+
+void FullscreenBrowserAgent::BroadcastUpdatedState(base::TimeDelta duration) {
   animation_duration_ = duration;
   updating_insets_ = true;
   UIEdgeInsets old_insets = insets_;
@@ -159,20 +398,71 @@ void FullscreenBrowserAgent::NotifyObserversOfUpdatedState(
     }
   }
   animation_duration_ = base::TimeDelta();
+  animation_initial_velocity_ = 0.0;
 }
 
 void FullscreenBrowserAgent::AnimationDidComplete(
     FullscreenTransition transition,
+    int generation,
     bool finished) {
-  if (finished) {
-    NotifyFullscreenDidTransition(transition);
+  // A newer transition has already taken over the animation state; this
+  // completion belongs to the animation it superseded.
+  if (generation != animation_generation_) {
+    return;
   }
+
+  is_animating_ = false;
+
+  // The UIKit animation and the display link terminate independently, so
+  // settle the per-frame value here to guarantee opted-in observers land
+  // exactly on the target even if the display link is truncated.
+  if (progress_animator_) {
+    [progress_animator_ stop];
+    NotifyObserversOfInterpolatedProgress(top_progress_);
+  }
+
+  // `finished` is deliberately ignored. The progress and the settled state were
+  // committed when the transition started, and an interruption by an external
+  // layout pass snaps the observer views to that committed progress, so the
+  // target is reached either way. Skipping the notification here would strand
+  // observers that only react to completed transitions.
+  NotifyFullscreenDidTransition(transition);
 }
 
-void FullscreenBrowserAgent::NotifyFullscreenDidTransition(
+void FullscreenBrowserAgent::BroadcastDidTransition(
     FullscreenTransition transition) {
   for (auto& observer : observers_) {
     observer.FullscreenDidTransition(this, transition);
+  }
+}
+
+void FullscreenBrowserAgent::StartInterpolatedProgressAnimation(
+    CGFloat start_progress,
+    CGFloat target_progress,
+    base::TimeDelta duration) {
+  if (!progress_animator_) {
+    auto update_handler = base::CallbackToBlock(base::BindRepeating(
+        &FullscreenBrowserAgent::NotifyObserversOfInterpolatedProgress,
+        weak_ptr_factory_.GetWeakPtr()));
+    progress_animator_ =
+        [[FullscreenProgressAnimator alloc] initWithUpdateHandler:update_handler
+                                                       completion:nil];
+  }
+
+  [progress_animator_ animateFromProgress:start_progress
+                               toProgress:target_progress
+                                 duration:duration
+                          initialVelocity:animation_initial_velocity_];
+}
+
+void FullscreenBrowserAgent::NotifyObserversOfInterpolatedProgress(
+    CGFloat progress) {
+  interpolated_progress_ = progress;
+  // Broadcast unconditionally: the default implementation is empty, so
+  // filtering would cost an extra virtual call per observer per frame to avoid
+  // a virtual call that does nothing.
+  for (auto& observer : observers_) {
+    observer.DidUpdateInterpolatedProgress(this);
   }
 }
 
@@ -199,9 +489,49 @@ void FullscreenBrowserAgent::IncrementDisabledCounter(PassKey pass_key,
   }
 }
 
-void FullscreenBrowserAgent::DecrementDisabledCounter(PassKey) {
+void FullscreenBrowserAgent::DecrementDisabledCounter(PassKey pass_key) {
   if (disabled_count_ > 0) {
     disabled_count_--;
+    if (disabled_count_ == 0 && IsForceFullscreen()) {
+      EnterFullscreen(pass_key, FullscreenModeTransitionTrigger::kForcedByCode,
+                      /*animated=*/true);
+    }
+  }
+}
+
+bool FullscreenBrowserAgent::IsForceFullscreen() const {
+  return !forced_features_.empty();
+}
+
+void FullscreenBrowserAgent::ForceFullscreen(PassKey pass_key,
+                                             bool enable,
+                                             ForceFullscreenFeature feature) {
+  const bool was_forced = IsForceFullscreen();
+  if (enable) {
+    forced_features_.Put(feature);
+  } else {
+    forced_features_.Remove(feature);
+  }
+  if (was_forced == IsForceFullscreen() || !IsEnabled()) {
+    return;
+  }
+  if (IsForceFullscreen()) {
+    EnterFullscreen(pass_key, FullscreenModeTransitionTrigger::kForcedByCode,
+                    /*animated=*/true);
+  } else {
+    ExitFullscreen(pass_key, FullscreenModeTransitionTrigger::kForcedByCode,
+                   /*animated=*/true);
+  }
+}
+
+void FullscreenBrowserAgent::ExitForceFullscreen(PassKey pass_key) {
+  if (!IsForceFullscreen()) {
+    return;
+  }
+  forced_features_.Clear();
+  if (IsEnabled()) {
+    ExitFullscreen(pass_key, FullscreenModeTransitionTrigger::kForcedByCode,
+                   /*animated=*/true);
   }
 }
 
@@ -235,6 +565,7 @@ void FullscreenBrowserAgent::AddObscuredInsetRange(UIRectEdge edge,
                                                    CGFloat min,
                                                    CGFloat max) {
   CHECK(updating_obscured_insets_);
+  CHECK_LE(min, max, base::NotFatalUntil::M161);
   if (edge == UIRectEdgeTop) {
     min_insets_.top += min;
     max_insets_.top += max;

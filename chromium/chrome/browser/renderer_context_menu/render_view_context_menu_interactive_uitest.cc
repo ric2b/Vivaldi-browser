@@ -19,10 +19,10 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/chrome_content_browser_client.h"
 #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
-//#include "chrome/browser/glic/host/context/glic_share_image_handler.h"
+#include "chrome/browser/glic/host/context/glic_share_image_handler.h"
 //#include "chrome/browser/glic/host/glic_features.mojom.h"
-//#include "chrome/browser/glic/host/guest_util.h"
-//#include "chrome/browser/glic/test_support/interactive_glic_test.h"
+#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/test_support/interactive_glic_test.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/renderer_context_menu/render_view_context_menu.h"
@@ -62,7 +62,6 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_base.h"
 #include "content/public/test/browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/test_frame_navigation_observer.h"
 #include "net/dns/mock_host_resolver.h"
@@ -199,161 +198,6 @@ IN_PROC_BROWSER_TEST_F(ContextMenuUiTest,
 }
 #endif  // !BUILDFLAG(IS_MAC)
 
-// TODO(crbug.com/375048798): Once Kombucha framework supports querying elements
-// inside iframe and fenced frame, convert the context menu tests to use
-// Kombucha framework.
-class ContextMenuFencedFrameTest : public ContextMenuUiTest {
- public:
-  ContextMenuFencedFrameTest() = default;
-  ~ContextMenuFencedFrameTest() override = default;
-  ContextMenuFencedFrameTest(const ContextMenuFencedFrameTest&) = delete;
-  ContextMenuFencedFrameTest& operator=(const ContextMenuFencedFrameTest&) =
-      delete;
-
-  // Defines the skeleton of set up method.
-  void SetUpOnMainThread() override {
-    ContextMenuUiTest::SetUpOnMainThread();
-
-    embedded_https_test_server().AddDefaultHandlers(GetChromeTestDataDir());
-    // Add content/test/data for cross_site_iframe_factory.html.
-    embedded_https_test_server().ServeFilesFromSourceDirectory(
-        "content/test/data");
-    embedded_https_test_server().SetSSLConfig(
-        net::EmbeddedTestServer::CERT_TEST_NAMES);
-
-    override_registration_ =
-        web_app::OsIntegrationTestOverrideImpl::OverrideForTesting();
-  }
-
-  // Create a fenced frame which is navigated to `url`.
-  content::RenderFrameHost* CreateFencedFrame(const GURL& url) {
-    // Navigate fenced frame to a page with an anchor element.
-    GURL main_url(embedded_https_test_server().GetURL(
-        "a.test",
-        base::StringPrintf("/cross_site_iframe_factory.html?a.test(%s{fenced})",
-                           url.spec().c_str())));
-    EXPECT_TRUE(ui_test_utils::NavigateToURL(browser(), main_url));
-
-    // Get fenced frame render frame host.
-    std::vector<content::RenderFrameHost*> child_frames =
-        fenced_frame_test_helper().GetChildFencedFrameHosts(
-            primary_main_frame_host());
-    EXPECT_EQ(child_frames.size(), 1u);
-    content::RenderFrameHost* fenced_frame_rfh = child_frames[0];
-    EXPECT_EQ(fenced_frame_rfh->GetLastCommittedURL(), url);
-
-    return fenced_frame_rfh;
-  }
-
-  // Create a fenced frame with a nested iframe. The nested iframe is navigated
-  // to `url`.
-  content::RenderFrameHost* CreateFencedFrameWithNestedIframe(const GURL& url) {
-    // The page has a fenced frame with a nested iframe inside.
-    GURL main_url(embedded_https_test_server().GetURL(
-        "a.test",
-        base::StringPrintf(
-            "/cross_site_iframe_factory.html?a.test(a.test{fenced}(%s))",
-            url.spec().c_str())));
-    EXPECT_TRUE(ui_test_utils::NavigateToURL(browser(), main_url));
-
-    // Get fenced frame render frame host.
-    std::vector<content::RenderFrameHost*> child_frames =
-        fenced_frame_test_helper().GetChildFencedFrameHosts(
-            primary_main_frame_host());
-    EXPECT_EQ(child_frames.size(), 1u);
-    content::RenderFrameHost* fenced_frame_rfh = child_frames[0];
-
-    return fenced_frame_rfh;
-  }
-
-  content::RenderFrameHost* primary_main_frame_host() {
-    return browser()
-        ->tab_strip_model()
-        ->GetActiveWebContents()
-        ->GetPrimaryMainFrame();
-  }
-
-  void InstallTestWebApp(const GURL& start_url) {
-    auto web_app_info =
-        web_app::WebAppInstallInfo::CreateWithStartUrlForTesting(start_url);
-    web_app_info->scope = start_url;
-    web_app_info->title = u"Test app";
-    web_app_info->description = u"Test description";
-    web_app_info->user_display_mode =
-        web_app::mojom::UserDisplayMode::kStandalone;
-
-    web_app::test::InstallWebApp(browser()->GetProfile(),
-                                 std::move(web_app_info));
-  }
-
-  void CleanupWebApps() {
-    web_app::test::UninstallAllWebApps(browser()->GetProfile());
-    override_registration_.reset();
-  }
-
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_test_helper_;
-  }
-
- private:
-  content::test::FencedFrameTestHelper fenced_frame_test_helper_;
-  // OS integration is needed to be able to launch web applications. This
-  // override ensures OS integration doesn't leave any traces.
-  std::unique_ptr<web_app::OsIntegrationTestOverrideImpl::BlockingRegistration>
-      override_registration_;
-};
-
-// Check which commands are present after opening the context menu for a
-// fencedframe.
-// TODO(crbug.com/40273673): Enable the test.
-#if BUILDFLAG(IS_MAC)
-#define MAYBE_MenuContentsVerification_Fencedframe \
-  DISABLED_MenuContentsVerification_Fencedframe
-#else
-#define MAYBE_MenuContentsVerification_Fencedframe \
-  MenuContentsVerification_Fencedframe
-#endif
-IN_PROC_BROWSER_TEST_F(ContextMenuFencedFrameTest,
-                       MAYBE_MenuContentsVerification_Fencedframe) {
-  ASSERT_TRUE(embedded_test_server()->Start());
-
-  auto initial_url = embedded_test_server()->GetURL("/empty.html");
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), initial_url));
-
-  // Load a fenced frame.
-  GURL fenced_frame_url(
-      embedded_test_server()->GetURL("/fenced_frames/title1.html"));
-  auto* fenced_frame_rfh = fenced_frame_test_helper().CreateFencedFrame(
-      primary_main_frame_host(), fenced_frame_url);
-
-  // To avoid a flakiness and ensure fenced_frame_rfh is ready for hit testing.
-  content::WaitForHitTestData(fenced_frame_rfh);
-
-  // Open a context menu.
-  ContextMenuWaiter menu_observer;
-  blink::WebMouseEvent mouse_event(
-      blink::WebInputEvent::Type::kMouseDown,
-      blink::WebInputEvent::kNoModifiers,
-      blink::WebInputEvent::GetStaticTimeStampForTests());
-  mouse_event.button = blink::WebMouseEvent::Button::kRight;
-  // These coordinates are relative to the fenced frame's widget since we're
-  // forwarding this event directly to the widget.
-  mouse_event.SetPositionInWidget(50, 50);
-
-  auto* fenced_frame_widget = fenced_frame_rfh->GetRenderWidgetHost();
-  fenced_frame_widget->ForwardMouseEvent(mouse_event);
-  mouse_event.SetType(blink::WebInputEvent::Type::kMouseUp);
-  fenced_frame_widget->ForwardMouseEvent(mouse_event);
-
-  // Wait for context menu to be visible.
-  menu_observer.WaitForMenuOpenAndClose();
-  EXPECT_THAT(menu_observer.GetCapturedCommandIds(),
-              IsSupersetOf({IDC_BACK, IDC_FORWARD, IDC_RELOAD, IDC_VIEW_SOURCE,
-                            IDC_SAVE_PAGE, IDC_CONTENT_CONTEXT_VIEWFRAMESOURCE,
-                            IDC_CONTENT_CONTEXT_RELOADFRAME,
-                            IDC_CONTENT_CONTEXT_INSPECTELEMENT}));
-}
-
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 class GlicInteractiveContextMenuTestBase
     : public glic::test::InteractiveGlicTest {
@@ -363,7 +207,6 @@ class GlicInteractiveContextMenuTestBase
 
   void SetUpOnMainThread() override {
     glic::test::InteractiveGlicTest::SetUpOnMainThread();
-    ASSERT_TRUE(embedded_https_test_server().Start());
     host_resolver()->AddRule("*", "127.0.0.1");
     signin::IdentityManager* identity_manager =
         IdentityManagerFactory::GetForProfile(browser()->GetProfile());
@@ -392,6 +235,26 @@ class GlicInteractiveContextMenuTestBase
   }
 
   auto PollForAndInstrumentGlic() {
+    if (features::IsGlicNoWebviewEnabled()) {
+      return Steps(UninstrumentWebContents(glic::kGlicContentsElementId, false),
+                   UninstrumentWebContents(glic::kGlicHostElementId, false),
+                   InAnyContext(Steps(
+                       InstrumentNonTabWebView(glic::kGlicContentsElementId,
+                                               kGlicViewElementId),
+                       InstrumentNonTabWebView(glic::kGlicHostElementId,
+                                               kGlicViewElementId),
+                       WaitForWebContentsReady(glic::kGlicContentsElementId),
+                       // TODO(b:448604727): State observation is currently
+                       // unsupported with multi- instance, so we will poll.
+                       PollUntil(
+                           [this]() {
+                             if (auto* instance = GetGlicInstanceImpl()) {
+                               return instance->host().IsWebClientConnected();
+                             }
+                             return false;
+                           },
+                           "polling until web client is ready"))));
+    }
     return Steps(UninstrumentWebContents(glic::kGlicContentsElementId, false),
                  UninstrumentWebContents(glic::kGlicHostElementId, false),
                  InAnyContext(Steps(
@@ -484,7 +347,7 @@ class GlicInteractiveContextMenuTestBase
   auto CheckToastIsShowing(ToastId toast_id) {
     return PollUntil(
         [this, toast_id]() {
-          auto* controller = browser()->GetFeatures().toast_controller();
+          auto* controller = ToastController::From(browser());
           return controller && controller->IsShowingToast() &&
                  controller->GetCurrentToastId() == toast_id;
         },
@@ -948,7 +811,7 @@ IN_PROC_BROWSER_TEST_F(GlicInteractiveContextMenuPolicyTest,
 IN_PROC_BROWSER_TEST_F(GlicInteractiveContextMenuPolicyTest,
                        GlicShareImageFailsWhenGuestURLBlocked) {
   // Check that our destination is the Guest URL.
-  GURL guest_url = glic::GetGuestURL();
+  GURL guest_url = glic::GetGuestURL(browser()->GetProfile());
   data_controls::SetDataControls(
       browser()->GetProfile()->GetPrefs(),
       {base::StringPrintf(kPastePolicyTemplate, guest_url.spec())});

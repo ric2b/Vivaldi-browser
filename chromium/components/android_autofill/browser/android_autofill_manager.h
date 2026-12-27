@@ -112,7 +112,9 @@ class AndroidAutofillManager : public AutofillManager,
       const FieldGlobalId& field_id,
       const gfx::Rect& caret_bounds,
       AutofillSuggestionTriggerSource trigger_source,
-      std::optional<PasswordSuggestionRequest> password_request) override;
+      std::optional<PasswordSuggestionRequest> password_request,
+      base::ScopedClosureRunner scoped_on_after_ask_for_values_to_fill)
+      override;
 
   void OnFocusOnFormFieldImpl(const FormData& form,
                               const FieldGlobalId& field_id) override;
@@ -130,7 +132,8 @@ class AndroidAutofillManager : public AutofillManager,
       const FormData& form,
       const FieldGlobalId& trigger_field_id,
       const std::vector<autofill::JavaScriptFieldModification>&
-          field_modifications) override {}
+          field_modifications,
+      base::TimeTicks detection_start_timestamp) override {}
 
   void OnLoadedServerPredictionsImpl(
       base::span<const raw_ref<FormStructure>> forms) override {}

@@ -76,7 +76,10 @@ source_set("impl") {
 
   if (!is_android) {
     deps += [
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/read_anything",
+      "//chrome/browser/ui/side_panel",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/toasts/api:toasts",
@@ -120,7 +123,6 @@ if (!is_android) {
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
     sources = [
-      "chrome_translate_client_browsertest.cc",
       "translate_frame_binder_browsertest.cc",
       "translate_manager_browsertest.cc",
       "translate_manager_render_view_host_browsertest.cc",
@@ -137,12 +139,14 @@ if (!is_android) {
       "//chrome/browser/language",
       "//chrome/browser/prefs:util",
       "//chrome/browser/search_engines",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/toasts/api:toasts",
       "//chrome/browser/ui/translate",
       "//chrome/browser/ui/views/translate",
       "//chrome/common",
       "//chrome/test:test_support",
+      "//chrome/test/base:browser_test_waiters",
       "//components/language/core/browser",
       "//components/translate/content/browser",
       "//components/translate/core/browser",
@@ -150,6 +154,7 @@ if (!is_android) {
       "//content/public/browser",
       "//content/test:test_support",
       "//net:test_support",
+      "//pdf:buildflags",
       "//testing/gmock",
       "//testing/gtest",
       "//url",
@@ -177,8 +182,8 @@ source_set("unit_tests") {
     ":translate",
     "//base",
     "//base/test:test_support",
-    "//chrome/browser",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/infobars/content",
     "//components/translate/content/browser",
     "//components/translate/core/browser",

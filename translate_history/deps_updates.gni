@@ -1,9 +1,17 @@
 # Copyright (c) 2021 Vivaldi Technologies AS. All rights reserved
 
+import("//vivaldi/testing/testing.gni")
+
 update_target("//chrome/browser:browser") {
   public_deps += [ "//vivaldi/translate_history" ]
 }
 
 update_target("//chrome:dependencies") {
   public_deps += [ "//vivaldi/translate_history" ]
+}
+
+if (vivaldi_build_tests) {
+  update_target("//chrome/test:unit_tests") {
+    deps += [ "//vivaldi/translate_history:unit_tests" ]
+  }
 }

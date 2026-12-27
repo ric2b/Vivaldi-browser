@@ -9,6 +9,7 @@
 
 #include "base/debug/crash_logging.h"
 #include "base/debug/dump_without_crashing.h"
+#include "base/strings/string_util.h"
 #include "base/strings/to_string.h"
 #include "content/browser/bad_message.h"
 #include "content/browser/blob_storage/chrome_blob_storage_context.h"
@@ -194,10 +195,30 @@ bool VerifyDownloadUrlParams(RenderProcessHost* process,
   if (!VerifyBlobToken(process_id, params.blob_url_token, params.url))
     return false;
 
+  // Unlike OpenURL (where a renderer may legitimately navigate to an external
+  // blob: URL without a token, e.g. via drag-and-drop), renderer-initiated
+  // downloads of blob: URLs always bind a BlobURLToken.
+  if (params.url.SchemeIsBlob() && !params.blob_url_token.is_valid()) {
+    bad_message::ReceivedBadMessage(
+        process_id, bad_message::RFH_DOWNLOAD_URL_BLOB_WITHOUT_TOKEN);
+    return false;
+  }
+
   // Verify |params.initiator_origin|.
   if (params.initiator_origin &&
       !VerifyInitiatorOrigin(process_id, *params.initiator_origin))
     return false;
+
+  // Verify |params.referrer|.
+  if (params.referrer && !params.referrer->url.is_empty()) {
+    auto* policy = ChildProcessSecurityPolicyImpl::GetInstance();
+    if (!policy->HostsOrigin(process_id.GetUnsafeValue(),
+                             url::Origin::Create(params.referrer->url))) {
+      bad_message::ReceivedBadMessage(
+          process_id, bad_message::RFH_DOWNLOAD_URL_INVALID_REFERRER);
+      return false;
+    }
+  }
 
   // If |params.url| is not set, this must be a large data URL being passed
   // through |params.data_url_blob|.
@@ -365,6 +386,43 @@ bool VerifyBeginNavigationCommonParams(
   return true;
 }
 
+bool VerifyClientSideRedirectUrl(const RenderFrameHostImpl& current_rfh,
+                                 GURL* client_side_redirect_url) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK(client_side_redirect_url);
+
+  // `client_side_redirect_url` is only populated if the navigation's transition
+  // type is a client side redirect. For all other renderer-initiated
+  // navigations, it is intentionally empty.
+  if (client_side_redirect_url->is_empty()) {
+    return true;
+  }
+
+  RenderProcessHost* process = current_rfh.GetProcess();
+  CHECK(process);
+
+  process->FilterURL(false, client_side_redirect_url);
+
+  // Verify that `process` has hosted `redirect_origin` either as a standard
+  // tuple origin or as the precursor of an opaque origin (e.g. when the
+  // redirect is initiated by a sandboxed document). URLs blocked by FilterURL()
+  // are rewritten to about:blank#blocked, which is treated as the
+  // `current_rfh`'s origin.
+  url::Origin redirect_origin = url::Origin::Resolve(
+      *client_side_redirect_url, current_rfh.GetLastCommittedOrigin());
+  auto* policy = ChildProcessSecurityPolicyImpl::GetInstance();
+  ChildProcessId process_id = process->GetID();
+  if (!policy->HostsOrigin(process_id.GetUnsafeValue(), redirect_origin) &&
+      !policy->HostsOrigin(process_id.GetUnsafeValue(),
+                           redirect_origin.DeriveNewOpaqueOrigin())) {
+    bad_message::ReceivedBadMessage(
+        process, bad_message::RFHI_INVALID_CLIENT_SIDE_REDIRECT_URL);
+    return false;
+  }
+
+  return true;
+}
+
 bool VerifyCreateNewWindowParams(const RenderFrameHostImpl& current_rfh,
                                  const mojom::CreateNewWindowParams& params) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M154);
@@ -457,8 +515,15 @@ bool VerifyNavigationInitiator(
 
 bool VerifyNavigationHeaders(RenderProcessHost* process,
                              const std::string& headers) {
+  // Navigation headers may be LF-separated and are normalized to CRLF
+  // before being applied to the outgoing request.
+  // AddHeadersFromString() splits only on CRLF, so apply the same normalization
+  // here to ensure consistent header verification.
+  std::string headers_crlf;
+  base::ReplaceChars(headers, "\n", "\r\n", &headers_crlf);
+
   net::HttpRequestHeaders parsed_headers;
-  parsed_headers.AddHeadersFromString(headers);
+  parsed_headers.AddHeadersFromString(headers_crlf);
   for (net::HttpRequestHeaders::Iterator header(parsed_headers);
        header.GetNext();) {
     // Headers should be strictly allowlisted because there can be security

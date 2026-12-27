@@ -62,6 +62,7 @@ source_set("unit_tests") {
     "//components/prefs:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//ui/gfx",
     "//ui/gfx:color_utils",
     "//url",
   ]
@@ -85,12 +86,15 @@ source_set("visual_utils") {
     "//components/safe_browsing/core/common/proto:client_model_proto",
     "//components/safe_browsing/core/common/proto:csd_proto",
     "//skia",
+    "//ui/base",
+    "//ui/gfx",
     "//ui/gfx:color_utils",
   ]
 }
 
 source_set("common") {
   sources = [
+    "client_side_detection_enums.h",
     "safe_browsing_settings_metrics.cc",
     "safe_browsing_settings_metrics.h",
     "safebrowsing_constants.cc",
@@ -113,7 +117,7 @@ source_set("common") {
     "//components/policy/core/browser",
     "//components/prefs",
     "//components/safe_browsing:buildflags",
-    "//components/safe_browsing/core/browser/db:v4_protocol_manager_util",
+    "//components/safe_browsing/core/browser/db:sb_protocol_manager_util",
     "//components/safe_browsing/core/common/proto:csd_proto",
     "//components/security_interstitials/core:unsafe_resource",
     "//components/variations",
@@ -147,6 +151,7 @@ source_set("features") {
 }
 
 mojom("interfaces") {
+  generate_rust = true
   sources = [ "safe_browsing_url_checker.mojom" ]
 
   public_deps = [ "//url/mojom:url_mojom_gurl" ]

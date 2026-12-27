@@ -68,9 +68,12 @@
 #include "third_party/blink/renderer/core/frame/settings.h"
 #include "third_party/blink/renderer/core/frame/visual_viewport.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+#include "third_party/blink/renderer/core/html/html_area_element.h"
 #include "third_party/blink/renderer/core/html/html_dialog_element.h"
+#include "third_party/blink/renderer/core/html/html_element.h"
 #include "third_party/blink/renderer/core/html/html_frame_element_base.h"
 #include "third_party/blink/renderer/core/html/html_frame_set_element.h"
+#include "third_party/blink/renderer/core/html/html_image_element.h"
 #include "third_party/blink/renderer/core/html/html_plugin_element.h"
 #include "third_party/blink/renderer/core/html/menu_safe_triangle.h"
 #include "third_party/blink/renderer/core/input/event_handling_util.h"
@@ -230,10 +233,9 @@ const ComputedStyle* GetComputedStyleFromScrollbar(
       return nullptr;
     }
 
-    LayoutCustomScrollbarPart* scroll_corner_layout_object =
-        scrollable_area->ScrollCorner();
-    if (scroll_corner_layout_object) {
-      return scroll_corner_layout_object->Style();
+    if (const LayoutCustomScrollbarPart* scroll_corner_layout_object =
+            scrollable_area->ScrollCorner()) {
+      return &scroll_corner_layout_object->StyleRef();
     }
   }
 
@@ -254,11 +256,6 @@ const ComputedStyle* GetComputedStyleFromScrollbar(
 // The amount of time to wait for a cursor update on style and layout changes
 // Set to 50Hz, no need to be faster than common screen refresh rate
 static constexpr base::TimeDelta kCursorUpdateInterval = base::Milliseconds(20);
-
-// The maximum size a cursor can be without falling back to the default cursor
-// when intersecting browser native UI.
-// https://developer.mozilla.org/en-US/docs/Web/CSS/cursor#icon_size_limits.
-static const int kMaximumCursorSizeWithoutFallback = 32;
 
 // The minimum amount of time an element stays active after a ShowPress
 // This is roughly 9 frames, which should be long enough to be noticeable.
@@ -418,10 +415,15 @@ HitTestResult EventHandler::HitTestResultAtLocation(
           if (hit_type & HitTestRequest::kHitTestVisualOverflow) {
             // Apply ancestor transforms to location rect
             PhysicalRect local_rect = location.BoundingBox();
+            MapCoordinatesFlags map_flags = {
+                MapCoordinatesMode::kTraverseDocumentBoundaries};
+            if (RuntimeEnabledFeatures::
+                    UsePaintGeometryForIntersectionEnabled()) {
+              map_flags.Put(MapCoordinatesMode::kUseGeometryMapper);
+            }
             PhysicalRect main_frame_rect =
                 frame_view->GetLayoutView()->LocalToAncestorRect(
-                    local_rect, main_view->GetLayoutView(),
-                    kTraverseDocumentBoundaries);
+                    local_rect, main_view->GetLayoutView(), map_flags);
             adjusted_location = HitTestLocation(main_frame_rect);
           } else {
             // Don't apply ancestor transforms to bounding box
@@ -435,7 +437,8 @@ HitTestResult EventHandler::HitTestResultAtLocation(
               frame_view->ConvertToRootFrame(location.Point())));
         }
         return main_frame.GetEventHandler().HitTestResultAtLocation(
-            adjusted_location, hit_type, stop_node, no_lifecycle_update);
+            adjusted_location, hit_type, stop_node, no_lifecycle_update,
+            std::move(hit_node_cb));
       }
     }
   }
@@ -585,12 +588,32 @@ std::optional<ui::Cursor> EventHandler::SelectCursor(
   }
 
   Node* node = result.InnerPossiblyPseudoNode();
-  if (!node || !node->GetLayoutObject()) {
+  if (!node) {
+    return SelectAutoCursor(result, node, IBeamCursor());
+  }
+  const LayoutObject* hit_layout_object = node->GetLayoutObject();
+
+  // A default-styled <area> has no layout object, but hit testing still
+  // resolves image map hits to it (see HitTestResult::ImageAreaForImage). Use
+  // the image's box for geometry and the area's own style, retained during
+  // style recalc, for the cursor.
+  const ComputedStyle* area_style = nullptr;
+  if (auto* area = DynamicTo<HTMLAreaElement>(node);
+      area && !hit_layout_object &&
+      RuntimeEnabledFeatures::HTMLAreaElementDisplayNoneEnabled()) {
+    area_style = area->GetComputedStyle();
+    if (area_style) {
+      HTMLImageElement* image = area->ImageElement();
+      hit_layout_object = image ? image->GetLayoutObject() : nullptr;
+    }
+  }
+
+  if (!hit_layout_object) {
     return SelectAutoCursor(result, node, IBeamCursor());
   }
 
-  const LayoutObject& layout_object = *node->GetLayoutObject();
-  if (ShouldShowResizeForNode(layout_object, location)) {
+  const LayoutObject& layout_object = *hit_layout_object;
+  if (!area_style && ShouldShowResizeForNode(layout_object, location)) {
     const LayoutBox* box = layout_object.EnclosingLayer()->GetLayoutBox();
     EResize resize = box->StyleRef().UsedResize();
     switch (resize) {
@@ -624,8 +647,9 @@ std::optional<ui::Cursor> EventHandler::SelectCursor(
   const ComputedStyle* scrollbar_style =
       GetComputedStyleFromScrollbar(layout_object, result);
 
-  const ComputedStyle& style =
-      scrollbar_style ? *scrollbar_style : layout_object.StyleRef();
+  const ComputedStyle& style = area_style        ? *area_style
+                               : scrollbar_style ? *scrollbar_style
+                                                 : layout_object.StyleRef();
 
   if (const CursorList* cursors = style.Cursors()) {
     for (const auto& cursor : *cursors) {
@@ -689,50 +713,43 @@ std::optional<ui::Cursor> EventHandler::SelectCursor(
           image->AsSkBitmapForCurrentFrame(kRespectImageOrientation),
           DetermineHotSpot(*image, hot_spot_specified, hot_spot), scale);
 
-      // For large cursors below the max size, limit their ability to cover UI
-      // elements by removing them when they are not fully contained by the
-      // visual viewport. Careful, we need to make sure to translate coordinate
-      // spaces if we are in an OOPIF.
+      // Limit custom cursors from covering UI elements by removing them when
+      // they are not fully contained by the visual viewport. Careful, we need
+      // to make sure to translate coordinate spaces if we are in an OOPIF.
       //
       // TODO(csharrison): Consider sending a fallback cursor in the IPC to the
-      // browser process so we can do that calculation there instead, this would
-      // ensure even a compromised renderer could not obscure browser UI with a
-      // large cursor. Also, consider augmenting the intervention to drop the
-      // cursor for iframes if the cursor image obscures content in the parent
-      // frame.
+      // browser process so we can do that calculation there instead. Also,
+      // consider augmenting the intervention to drop the cursor for iframes if
+      // the cursor image obscures content in the parent frame.
       gfx::SizeF custom_bitmap_size(custom_cursor.custom_bitmap().width(),
                                     custom_cursor.custom_bitmap().height());
       custom_bitmap_size.Scale(1.f / custom_cursor.image_scale_factor());
-      if (custom_bitmap_size.width() > kMaximumCursorSizeWithoutFallback ||
-          custom_bitmap_size.height() > kMaximumCursorSizeWithoutFallback) {
-        PhysicalOffset ancestor_location =
-            frame_->ContentLayoutObject()->LocalToAncestorPoint(
-                location.Point(),
-                nullptr,  // no ancestor maps all the way up the hierarchy
-                kTraverseDocumentBoundaries | kApplyRemoteMainFrameTransform);
+      PhysicalOffset ancestor_location =
+          frame_->ContentLayoutObject()->LocalToAncestorPoint(
+              location.Point(),
+              nullptr,  // no ancestor maps all the way up the hierarchy
+              {MapCoordinatesMode::kTraverseDocumentBoundaries,
+               MapCoordinatesMode::kApplyRemoteMainFrameTransform});
 
-        // Check the cursor rect with device and accessibility scaling applied.
-        const float scale_factor =
-            cursor_accessibility_scale_factor_ *
-            (image->IsSVGImage() ? 1.f : device_scale_factor);
-        gfx::SizeF scaled_size(custom_bitmap_size);
-        scaled_size.Scale(scale_factor);
-        gfx::PointF scaled_hot_spot(custom_cursor.custom_hotspot());
-        scaled_hot_spot.Scale(scale_factor /
-                              custom_cursor.image_scale_factor());
-        PhysicalRect cursor_rect(
-            ancestor_location -
-                PhysicalOffset::FromPointFFloor(scaled_hot_spot),
-            PhysicalSize::FromSizeFFloor(scaled_size));
+      // Check the cursor rect with device and accessibility scaling applied.
+      const float scale_factor =
+          cursor_accessibility_scale_factor_ *
+          (image->IsSVGImage() ? 1.f : device_scale_factor);
+      gfx::SizeF scaled_size(custom_bitmap_size);
+      scaled_size.Scale(scale_factor);
+      gfx::PointF scaled_hot_spot(custom_cursor.custom_hotspot());
+      scaled_hot_spot.Scale(scale_factor / custom_cursor.image_scale_factor());
+      PhysicalRect cursor_rect(
+          ancestor_location - PhysicalOffset::FromPointFFloor(scaled_hot_spot),
+          PhysicalSize::FromSizeFFloor(scaled_size));
 
-        PhysicalRect frame_rect(
-            page->GetVisualViewport().VisibleContentRect(kExcludeScrollbars));
-        frame_->ContentLayoutObject()->MapToVisualRectInAncestorSpace(
-            nullptr, frame_rect);
+      PhysicalRect frame_rect(
+          page->GetVisualViewport().VisibleContentRect(kExcludeScrollbars));
+      frame_->ContentLayoutObject()->MapToVisualRectInAncestorSpace(nullptr,
+                                                                    frame_rect);
 
-        if (!frame_rect.Contains(cursor_rect)) {
-          continue;
-        }
+      if (!frame_rect.Contains(cursor_rect)) {
+        continue;
       }
 
       return custom_cursor;
@@ -879,8 +896,14 @@ WebInputEventResult EventHandler::HandleMousePressEvent(
   if (subframe) {
     WebInputEventResult result = PassMousePressEventToSubframe(mev, subframe);
     if (mouse_event_manager_->MousePressed()) {
-      capturing_mouse_events_element_ = mev.InnerElement();
-      capturing_subframe_element_ = mev.InnerElement();
+      if (RuntimeEnabledFeatures::SubframeMouseCaptureOwnerEnabled()) {
+        Element* subframe_owner = subframe->DeprecatedLocalOwner();
+        capturing_mouse_events_element_ =
+            subframe_owner ? subframe_owner : mev.InnerElement();
+      } else {
+        capturing_mouse_events_element_ = mev.InnerElement();
+      }
+      capturing_subframe_element_ = capturing_mouse_events_element_;
     }
 
     mouse_event_manager_->InvalidateClick();
@@ -929,8 +952,11 @@ WebInputEventResult EventHandler::HandleMousePressEvent(
   if (!mouse_event.FromTouch())
     frame_->Selection().SetCaretBlinkingSuspended(true);
 
-  if (mouse_event.button == WebPointerProperties::Button::kLeft) {
-    frame_->GetChromeClient().WillDispatchPointerDown(*frame_);
+  if (mev.GetHitTestResult().InnerNode() &&
+      mouse_event.button == WebPointerProperties::Button::kLeft) {
+    HitTestResult result = mev.GetHitTestResult();
+    result.SetToShadowHostIfInUAShadowRoot();
+    frame_->GetChromeClient().WillDispatchPointerDown(*result.InnerNode());
   }
 
   WebInputEventResult event_result = DispatchMousePointerEvent(
@@ -1700,10 +1726,21 @@ WebInputEventResult EventHandler::HandleGestureEvent(
     UpdateGestureTargetNodeForMouseEvent(targeted_event);
 
   // Route to the correct frame.
+  if (auto unbounded_result =
+          event_handling_util::SubframeForActiveUnboundedElement(
+              frame_, targeted_event.Event().PositionInRootFrame())) {
+    GestureEventWithHitTestResults subframe_event(targeted_event.Event(),
+                                                  unbounded_result->location,
+                                                  unbounded_result->result);
+    return unbounded_result->frame->GetEventHandler().HandleGestureEventInFrame(
+        subframe_event);
+  }
+
   if (LocalFrame* inner_frame =
-          targeted_event.GetHitTestResult().InnerNodeFrame())
+          targeted_event.GetHitTestResult().InnerNodeFrame()) {
     return inner_frame->GetEventHandler().HandleGestureEventInFrame(
         targeted_event);
+  }
 
   // No hit test result, handle in root instance. Perhaps we should just return
   // false instead?

@@ -13,6 +13,8 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import android.content.Context;
 import android.content.res.Resources;
@@ -29,9 +31,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
-import org.chromium.base.ObserverList.RewindableIterator;
+import org.chromium.base.ObserverList;
 import org.chromium.base.Promise;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -42,24 +43,8 @@ import org.chromium.url.JUnitTestGURLs;
 
 /** Unit tests for {@link TabFavicon}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class TabFaviconTest {
     private static final int IDEAL_SIZE = 4;
-
-    private static class EmptyIterator implements RewindableIterator<TabObserver> {
-        @Override
-        public boolean hasNext() {
-            return false;
-        }
-
-        @Override
-        public TabObserver next() {
-            return null;
-        }
-
-        @Override
-        public void rewind() {}
-    }
 
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Mock private TabFavicon.Natives mTabFaviconJni;
@@ -79,7 +64,6 @@ public class TabFaviconTest {
 
         mUserDataHost = new UserDataHost();
         doReturn(mUserDataHost).when(mTab).getUserDataHost();
-        doReturn(mContext).when(mTab).getThemedApplicationContext();
         doReturn(mContext).when(mTab).getContext();
         doReturn(mResources).when(mContext).getResources();
         doReturn(IDEAL_SIZE).when(mResources).getDimensionPixelSize(anyInt());
@@ -88,7 +72,7 @@ public class TabFaviconTest {
         doReturn(mWebContents).when(mTab).getWebContents();
         doReturn(null).when(mTab).getPendingLoadParams();
         doReturn(JUnitTestGURLs.EXAMPLE_URL).when(mTab).getUrl();
-        doReturn(new EmptyIterator()).when(mTab).getTabObservers();
+        doReturn(new ObserverList<>()).when(mTab).getTabObservers();
 
         mTabFavicon = TabFavicon.from(mTab);
     }
@@ -338,5 +322,51 @@ public class TabFaviconTest {
 
         // 5. Verify cache is not polluted (getFavicon for URL_1 should be null)
         assertNull(mTabFavicon.getFavicon());
+    }
+
+    @Test
+    public void testGetNativePtrForTab_CreatesInstanceIfNeeded() {
+        TabImpl newTab = mock(TabImpl.class);
+        UserDataHost newUserDataHost = new UserDataHost();
+        doReturn(newUserDataHost).when(newTab).getUserDataHost();
+        doReturn(mContext).when(newTab).getContext();
+        doReturn(mResources).when(mContext).getResources();
+        doReturn(IDEAL_SIZE).when(mResources).getDimensionPixelSize(anyInt());
+        doReturn(true).when(newTab).isInitialized();
+
+        long nativePtr = TabFavicon.getNativePtrForTab(newTab);
+        assertEquals(12345L, nativePtr);
+    }
+
+    @Test
+    public void testGetBitmapWithFallback_NoInstanceReturnsNull() {
+        TabImpl newTab = mock(TabImpl.class);
+        UserDataHost newUserDataHost = new UserDataHost();
+        doReturn(newUserDataHost).when(newTab).getUserDataHost();
+        doReturn(true).when(newTab).isInitialized();
+
+        assertNull(TabFavicon.getBitmapWithFallback(newTab, false));
+    }
+
+    @Test
+    public void testConstructor_InitsWebContentsIfPresent() {
+        verify(mTabFaviconJni).setWebContents(12345L, mWebContents);
+    }
+
+    @Test
+    public void testGetBitmapWithFallback_NativePageReturnsNull() {
+        doReturn(true).when(mTab).isNativePage();
+
+        Bitmap bitmap = TabFavicon.getBitmapWithFallback(mTab, /* allowFallback= */ false);
+        assertNull(bitmap);
+    }
+
+    @Test
+    public void testGetFaviconOrFallback_NativePageRejected() {
+        doReturn(true).when(mTab).isNativePage();
+
+        Promise<Bitmap> promise = mTabFavicon.getFaviconOrFallback();
+        assertNotNull(promise);
+        assertTrue(promise.isRejected());
     }
 }

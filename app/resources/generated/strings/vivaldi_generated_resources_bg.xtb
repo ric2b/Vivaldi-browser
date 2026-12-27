@@ -29,15 +29,14 @@
 <translation id="1451375123200651445">Страницата в един файл</translation>
 <translation id="1465176863081977902">Коп&amp;ирай адреса на звука</translation>
 <translation id="1476607407192946488">Настройки на &amp;езика</translation>
-<translation id="1552752544932680961">Организарай разширението</translation>
-<translation id="15662109988763471">Избраният принтер не е наличен или не е инсталиран правилно. Проверете го или изберете друг.</translation>
+<translation id="1552752544932680961">Организирай разширението</translation>
+<translation id="15662109988763471">Избраният принтер е недостъпен или не е инсталиран правилно. Проверете го или изберете друг.</translation>
 <translation id="1581962803218266616">Разкриване във Файндър</translation>
 <translation id="1588438908519853928">Обикновен</translation>
 <translation id="1588870296199743671">Отвори препратката в…</translation>
 <translation id="1589055389569595240">Покажи правопис и граматика</translation>
 <translation id="159359590073980872">Кеш на картини</translation>
 <translation id="1601560923496285236">Приложи</translation>
-<translation id="1603914832182249871">(частно)</translation>
 <translation id="1627276047960621195">Файлови описатели</translation>
 <translation id="166278006618318542">Алгоритъм на публичния ключа на лицето</translation>
 <translation id="1682548588986054654">Създай частен прозорец</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Контролира и коя страница се показва при търсене от омнибокса.</translation>
 <translation id="174123615272205933">собствени</translation>
 <translation id="1744108098763830590">фонова страница</translation>
-<translation id="176587472219019965">Създай &amp;прозорец</translation>
 <translation id="1769104665586091481">Отвори препратката в нов &amp;прозорец</translation>
 <translation id="1779468444204342338">пределни</translation>
 <translation id="1805822111539868586">Обследвай изгледите</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Размер на листа</translation>
 <translation id="2322193970951063277">Ползвай горни и долни колонтитули</translation>
 <translation id="2326931316514688470">Пре&amp;зареди приложението</translation>
-<translation id="2327492829706409234">Разреши приложението</translation>
 <translation id="2348176352564285430">Приложение: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Разширението скоро няма да се поддържа}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Замествай текста</translation>
 <translation id="265390580714150011">Стойност на полето</translation>
 <translation id="2662876636500006917">Магазин на Chrome</translation>
-<translation id="2678063897982469759">Възобнови</translation>
 <translation id="2719936478972253983">Блокирани в страницата са следните бисквитки</translation>
 <translation id="2721037002783622288">Потърси &amp;картината чрез <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ИД: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Проверявай граматиката с правописа</translation>
 <translation id="2785873697295365461">Файлови описатели</translation>
 <translation id="2825758591930162672">Публичен ключ на лицето</translation>
-<translation id="2850541429955027218">Добави темата</translation>
 <translation id="2881076733170862447">След щракване върху разширението</translation>
 <translation id="2889064240420137087">Отвори препратката в…</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> не можа да се свърже с принтера. Уверете се, че принтерът е свързан и опитайте отново.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Изберете главната директория на разширението за пакетиране. Ако обновявате, изберете и файл с частен ключ.</translation>
 <translation id="3275778913554317645">Отваряй в прозорец</translation>
 <translation id="3280237271814976245">Запиши &amp;като…</translation>
-<translation id="3285322247471302225">Създай &amp;раздел</translation>
 <translation id="329838636886466101">Поправи</translation>
 <translation id="33022249435934718">Графични обработчици</translation>
 <translation id="3303818374450886607">Копия</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Назад</translation>
 <translation id="3855441664322950881">Пакетиране на разширение</translation>
 <translation id="3858860766373142691">Заглавие</translation>
+<translation id="3860292630623580294">(частно)</translation>
 <translation id="3861977424605124250">Показвай при пускане</translation>
 <translation id="3867944738977021751">Полета на удостоверението</translation>
-<translation id="3905761538810670789">Поправи приложението</translation>
-<translation id="3908501907586732282">Разреши разширението</translation>
 <translation id="3909701002594999354">Покажи &amp;контролите</translation>
 <translation id="3909791450649380159">Изре&amp;жи</translation>
-<translation id="3927932062596804919">Откажи</translation>
 <translation id="3936390757709632190">Отвори &amp;звука в нов раздел</translation>
 <translation id="3943582379552582368">&amp;Назад</translation>
 <translation id="3948116654032448504">Потърси &amp;картината чрез <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Приложения и разширения могат да бъдат променяни само от ръководителя (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Разширение промени страницата, показвана при отваряне на нов раздел.</translation>
 <translation id="4643612240819915418">Отвори &amp;клипа в нов раздел</translation>
-<translation id="4644205769234414680">Позволи при частно сърфиране</translation>
 <translation id="4654801841330730814">всички</translation>
 <translation id="4677772697204437347">Памет на ГПУ</translation>
 <translation id="4681930562518940301">Отвори оригиналната карт&amp;ина в нов раздел</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Страници</translation>
 <translation id="49896407730300355">Завърти срещу ча&amp;совника</translation>
 <translation id="4989966318180235467">Обследвай &amp;фоновата страница</translation>
-<translation id="5027562294707732951">Добави разширението</translation>
 <translation id="5039804452771397117">Позволи</translation>
 <translation id="5057110919553308744">След щракване върху разширението</translation>
 <translation id="5059526285558225588">Посочете какво споделяте</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">незададени</translation>
 <translation id="5370819323174483825">Пре&amp;зареди</translation>
 <translation id="5398572795982417028">Препратка към страница извън обхвата. Обемът е <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Създай &amp;пряк път…</translation>
 <translation id="5425042808445046667">Продължи изтеглянето</translation>
 <translation id="5427459444770871191">Завърти по &amp;часовника</translation>
 <translation id="5431318178759467895">цветно</translation>
-<translation id="5485102783864353244">Добави приложението</translation>
 <translation id="5486561344817861625">Симулирай повторен пуск на браузъра</translation>
 <translation id="5509693895992845810">Запиши &amp;като…</translation>
 <translation id="5542132724887566711">Профил</translation>
@@ -319,7 +307,7 @@
 <translation id="6147020289383635445">Предизгледът се провали.</translation>
 <translation id="6156863943908443225">Кеш на скриптове</translation>
 <translation id="6196854373336333322">Разширение „<ph name="EXTENSION_NAME" />“ пое контрол над настройките на сървъра посредник, което значи, че може да променя, прекъсва и дори да следи всичко, докато сте в интернет. Ако не сте сигурен на какво се дължи, вероятно не искате промяната да остане в сила.</translation>
-<translation id="6200151268994853226">Организарай разширението</translation>
+<translation id="6200151268994853226">Организирай разширението</translation>
 <translation id="6206311232642889873">Коп&amp;ирай картината</translation>
 <translation id="6239558157302047471">Пре&amp;зареди рамката</translation>
 <translation id="6247802389331535091">Система: <ph name="ARC_PROCESS_NAME" /></translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Отвори в <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Записване на паролата</translation>
 <translation id="6691936601825168937">Н&amp;апред</translation>
+<translation id="6777775718361680843">Позволи в частен режим</translation>
 <translation id="6786747875388722282">Разширения</translation>
 <translation id="6787839852456839824">Бързи клавиши</translation>
 <translation id="6812841287760418429">Пази промените</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Отвори препратката в нов &amp;раздел</translation>
 <translation id="6892812721183419409">Отвори препратката като <ph name="USER" /></translation>
 <translation id="6900284862687837908">Фоново приложение: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Организирай разширенията</translation>
 <translation id="6945221475159498467">Избери</translation>
 <translation id="6955446738988643816">Обследвай изскачащия елемент</translation>
-<translation id="6970856801391541997">Отпечатване на зададени страници</translation>
 <translation id="6991665348624301627">Избиране на назначение</translation>
 <translation id="7005848115657603926">Недействителен обхват страници, ползвайте <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Долно поле</translation>
@@ -428,6 +415,7 @@
         =1 {# отметка}
         other {# отметки}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" /> КБ</translation>
+<translation id="8137559199583651773">Организирай разширенията</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {изтегляне в ход} one {изтегляне в ход} few {изтегляния в ход} many {изтегляния в ход} other {изтегляния в ход}}</translation>
 <translation id="8230134520748321204">Записване на паролата за <ph name="ORIGIN" />?</translation>
@@ -481,7 +469,6 @@
 <translation id="9170848237812810038">&amp;Отмени</translation>
 <translation id="9215293857209265904"><ph name="EXTENSION_NAME" /> е добавено</translation>
 <translation id="9218430445555521422">Задай като водещ</translation>
-<translation id="93766956588638423">Поправи разширението</translation>
 <translation id="961012016278832836">Edge на Microsoft наследен</translation>
 <translation id="961856697154696964">Изчистване на данните на сърфиране</translation>
 <translation id="994289308992179865">&amp;Пускай многократно</translation>

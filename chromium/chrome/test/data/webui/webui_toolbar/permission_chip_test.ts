@@ -4,191 +4,14 @@
 
 import 'chrome://webui-toolbar.top-chrome/app.js';
 
-import type {DragEventSource} from 'chrome://resources/mojo/ui/base/dragdrop/mojom/drag_drop_types.mojom-webui.js';
-import type {MenuSourceType} from 'chrome://resources/mojo/ui/base/mojom/menu_source_type.mojom-webui.js';
+import type {CrIconElement} from 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {BrowserProxyImpl, INVALID_FOCUS_REQUEST_HANDLE, INVALID_NAVIGATION_CONTROLS_STATE_LISTENER_HANDLE, LhsChipIdentifier, PermissionAction, PermissionChipTheme, PermissionPromptStyle} from 'chrome://webui-toolbar.top-chrome/app.js';
+import {BrowserProxyImpl, LhsChipIdentifier, PermissionAction, PermissionChipTheme, PermissionPromptStyle} from 'chrome://webui-toolbar.top-chrome/app.js';
 import type {PermissionChipElement, PermissionChipState} from 'chrome://webui-toolbar.top-chrome/app.js';
-import type {BrowserProxy} from 'chrome://webui-toolbar.top-chrome/browser_proxy.js';
-import type {BrowserControlsServiceInterface} from 'chrome://webui-toolbar.top-chrome/shared/browser_controls_api.mojom-webui.js';
-import type {ToolbarUIServiceInterface} from 'chrome://webui-toolbar.top-chrome/shared/toolbar_ui_api.mojom-webui.js';
 
-class TestToolbarUiHandler extends TestBrowserProxy implements
-    ToolbarUIServiceInterface {
-  constructor() {
-    super([
-      'onLhsChipMousePressed',
-      'onLhsChipClicked',
-      'onLhsChipCollapseAnimationEnded',
-      'onLhsChipExpandAnimationEnded',
-      'onLhsChipPointerEntered',
-      'onLhsChipPointerExited',
-      'onLhsChipDrag',
-      'movePinnedToolbarAction',
-      'movePinnedToolbarActionBy',
-    ]);
-  }
-
-  bind() {
-    return new Promise<never>(() => {});
-  }
-  showContextMenu() {}
-  onOmniboxAction() {
-    return new Promise<never>(() => {});
-  }
-
-  onPageInitialized() {}
-  showContentSettingsBubble() {
-    return new Promise<never>(() => {});
-  }
-  onPageActionClick() {
-    return new Promise<never>(() => {});
-  }
-  onPageActionChipShowingChanged() {
-    return new Promise<never>(() => {});
-  }
-  invokePinnedToolbarAction() {}
-  movePinnedToolbarAction() {}
-  movePinnedToolbarActionBy() {}
-  moveExtensionAction(_extensionId: string, _targetIndex: number) {}
-  moveExtensionActionBy(_extensionId: string, _delta: number) {}
-  onHomeButtonDropUrl() {}
-  onHomeButtonDropFile() {}
-  onToolbarDropFile() {}
-  showAvatarMenu() {
-    return new Promise<never>(() => {});
-  }
-  setAvatarButtonHovered(_hovered: boolean) {
-    return new Promise<never>(() => {});
-  }
-  setAvatarButtonFocused(_focused: boolean) {
-    return new Promise<never>(() => {});
-  }
-  setAvatarButtonIphPromoShowing(_showing: boolean) {
-    return new Promise<never>(() => {});
-  }
-  onAppMenuFocusChanged(_focused: boolean) {}
-  executeExtensionAction(_extensionId: string) {}
-  showExtensionContextMenu(_extensionId: string, _source: MenuSourceType) {}
-
-  onLocationBarFocusWithinChanged(_focusInside: boolean) {}
-
-  onLhsChipMousePressed(id: LhsChipIdentifier) {
-    this.methodCalled('onLhsChipMousePressed', id);
-  }
-
-  onLhsChipClicked(id: LhsChipIdentifier, isMouseInteraction: boolean) {
-    this.methodCalled('onLhsChipClicked', [id, isMouseInteraction]);
-  }
-
-  onLhsChipCollapseAnimationEnded(id: LhsChipIdentifier) {
-    this.methodCalled('onLhsChipCollapseAnimationEnded', id);
-  }
-
-  onLhsChipExpandAnimationEnded(id: LhsChipIdentifier) {
-    this.methodCalled('onLhsChipExpandAnimationEnded', id);
-  }
-
-  onLhsChipPointerEntered(id: LhsChipIdentifier) {
-    this.methodCalled('onLhsChipPointerEntered', id);
-  }
-
-  onLhsChipPointerExited(id: LhsChipIdentifier) {
-    this.methodCalled('onLhsChipPointerExited', id);
-  }
-
-  onLhsChipDrag(id: LhsChipIdentifier, source: DragEventSource) {
-    this.methodCalled('onLhsChipDrag', [id, source]);
-  }
-
-  adjustOmniboxTextForCopy(text: string, _selectionStart: number) {
-    return Promise.resolve({
-      adjustedText: text,
-      adjustedUrl: null,
-      pageTitle: null,
-    });
-  }
-}
-
-class TestBrowserControlsHandler extends TestBrowserProxy implements
-    BrowserControlsServiceInterface {
-  constructor() {
-    super([]);
-  }
-  stopLoad() {
-    return new Promise<never>(() => {});
-  }
-  reloadFromClick() {
-    return new Promise<never>(() => {});
-  }
-  splitActiveTab() {
-    return new Promise<never>(() => {});
-  }
-  back() {
-    return new Promise<never>(() => {});
-  }
-  forward() {
-    return new Promise<never>(() => {});
-  }
-  backButtonHovered() {
-    return new Promise<never>(() => {});
-  }
-  navigateHome() {
-    return new Promise<never>(() => {});
-  }
-  navigate() {
-    return new Promise<never>(() => {});
-  }
-  navigateText() {
-    return new Promise<never>(() => {});
-  }
-}
-
-class TestToolbarBrowserProxy extends TestBrowserProxy implements BrowserProxy {
-  toolbarUIHandler: TestToolbarUiHandler;
-  browserControlsHandler: TestBrowserControlsHandler;
-
-  constructor() {
-    super([
-      'recordInHistogram',
-      'addNavigationStateListener',
-      'removeNavigationStateListener',
-    ]);
-    this.toolbarUIHandler = new TestToolbarUiHandler();
-    this.browserControlsHandler = new TestBrowserControlsHandler();
-  }
-
-  recordInHistogram() {}
-  addNavigationStateListener() {
-    return INVALID_NAVIGATION_CONTROLS_STATE_LISTENER_HANDLE;
-  }
-  addFocusRequestListener() {
-    return INVALID_FOCUS_REQUEST_HANDLE;
-  }
-  removeNavigationStateListener() {}
-  removeFocusRequestListener() {}
-
-  onChipClicked(chip: LhsChipIdentifier, isPointerClick: boolean) {
-    this.toolbarUIHandler.onLhsChipClicked(chip, isPointerClick);
-  }
-  onChipPointerEntered(chip: LhsChipIdentifier) {
-    this.toolbarUIHandler.onLhsChipPointerEntered(chip);
-  }
-  onChipPointerExited(chip: LhsChipIdentifier) {
-    this.toolbarUIHandler.onLhsChipPointerExited(chip);
-  }
-  onChipMousePressed(chip: LhsChipIdentifier) {
-    this.toolbarUIHandler.onLhsChipMousePressed(chip);
-  }
-  onChipExpandAnimationEnded(chip: LhsChipIdentifier) {
-    this.toolbarUIHandler.onLhsChipExpandAnimationEnded(chip);
-  }
-  onChipCollapseAnimationEnded(chip: LhsChipIdentifier) {
-    this.toolbarUIHandler.onLhsChipCollapseAnimationEnded(chip);
-  }
-}
+import {TestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
+import type {TestToolbarUiHandler} from './test_toolbar_browser_proxy.js';
 
 suite('PermissionChipTest', function() {
   let chip: PermissionChipElement;
@@ -207,6 +30,7 @@ suite('PermissionChipTest', function() {
       userDecision: PermissionAction.kGranted,
       shouldShowBlockedIcon: false,
       message: 'Camera',
+      stateToken: 1,
     };
   }
 
@@ -246,9 +70,9 @@ suite('PermissionChipTest', function() {
     assertEquals('visible', style.visibility);
     assertFalse(chipEl.hasAttribute('collapsed'));
 
-    const iconEl = chip.shadowRoot.querySelector<HTMLElement>('#icon');
+    const iconEl = chip.shadowRoot.querySelector<CrIconElement>('#icon');
     assertTrue(!!iconEl);
-    assertTrue(iconEl.style.maskImage.includes('videocam_chrome_refresh.svg'));
+    assertEquals('webui-toolbar-shared:videocam', iconEl.icon);
 
     const messageEl = chip.shadowRoot.querySelector<HTMLElement>('#message');
     assertTrue(!!messageEl);
@@ -271,7 +95,7 @@ suite('PermissionChipTest', function() {
     assertEquals(1, toolbarUiHandler.getCallCount('onLhsChipMousePressed'));
     assertEquals(
         LhsChipIdentifier.kPermissionRequest,
-        toolbarUiHandler.getArgs('onLhsChipMousePressed')[0]);
+        toolbarUiHandler.getArgs('onLhsChipMousePressed')[0][0]);
 
     // Right press should not trigger pressed
     chipEl.dispatchEvent(new PointerEvent('pointerdown', {button: 2}));
@@ -284,6 +108,7 @@ suite('PermissionChipTest', function() {
         LhsChipIdentifier.kPermissionRequest,
         toolbarUiHandler.getArgs('onLhsChipClicked')[0][0]);
     assertFalse(toolbarUiHandler.getArgs('onLhsChipClicked')[0][1]);
+    assertEquals(1, toolbarUiHandler.getArgs('onLhsChipClicked')[0][2]);
 
     // Mouse click
     chipEl.dispatchEvent(new PointerEvent('click', {pointerType: 'mouse'}));
@@ -292,6 +117,20 @@ suite('PermissionChipTest', function() {
         LhsChipIdentifier.kPermissionRequest,
         toolbarUiHandler.getArgs('onLhsChipClicked')[1][0]);
     assertTrue(toolbarUiHandler.getArgs('onLhsChipClicked')[1][1]);
+    assertEquals(1, toolbarUiHandler.getArgs('onLhsChipClicked')[1][2]);
+
+    // Click with non-zero stateToken forwards the token correctly.
+    const stateWithToken = createBaseState();
+    stateWithToken.stateToken = 42;
+    chip.chipState = stateWithToken;
+    await microtasksFinished();
+
+    chipEl.click();
+    assertEquals(3, toolbarUiHandler.getCallCount('onLhsChipClicked'));
+    assertEquals(
+        LhsChipIdentifier.kPermissionRequest,
+        toolbarUiHandler.getArgs('onLhsChipClicked')[2][0]);
+    assertEquals(42, toolbarUiHandler.getArgs('onLhsChipClicked')[2][2]);
   });
 
   test('Pointer hover events', async function() {

@@ -37,7 +37,7 @@ using bookmarks::TitledUrlMatch;
 
 BookmarkNicknameProvider::BookmarkNicknameProvider(
     AutocompleteProviderClient* client)
-    : AutocompleteProvider(AutocompleteProvider::TYPE_BOOKMARK_NICKNAME),
+    : AutocompleteProvider(AutocompleteProvider::Type::kBookmarkNickname),
       client_(client),
       bookmark_model_(client ? client_->GetBookmarkModel() : nullptr) {}
 
@@ -109,7 +109,7 @@ void BookmarkNicknameProvider::DoAutocomplete(const AutocompleteInput& input) {
                          [](auto& a, int rel) { return a.relevance > rel; });
     if (matches_.size() < max_results || it != matches_.end()) {
       AutocompleteMatch match = NicknameMatchToAutocompleteMatch(
-          bookmark_match, AutocompleteMatchType::BOOKMARK_NICKNAME, relevance,
+          bookmark_match, AutocompleteMatch::Type::kBookmarkNickname, relevance,
           bookmark_count, this, client_->GetSchemeClassifier(), adjusted_input);
 
       if (match.inline_autocompletion.empty() &&

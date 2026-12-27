@@ -3,10 +3,10 @@
 #import "ios/ui/settings/sync/cells/vivaldi_table_view_sync_user_info_item.h"
 
 #import "ios/chrome/browser/shared/ui/symbols/symbol_helpers.h"
-#import "ios/chrome/browser/shared/ui/symbols/symbol_names.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/image_util.h"
 #import "ios/ui/helpers/vivaldi_uiview_layout_helper.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 #import "ui/base/l10n/l10n_util.h"
 #import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 
@@ -170,9 +170,9 @@ const UIFontTextStyle sessionTextStyle = UIFontTextStyleFootnote;
                            scale:UIImageSymbolScaleMedium];
   [editButton setPreferredSymbolConfiguration:symbolConfig
                               forImageInState:UIControlStateNormal];
-  [editButton setImage:DefaultSymbolWithPointSize(kPencilSymbol,
-                                                  kSessionInfoEditSymbolPoint)
-              forState:UIControlStateNormal];
+  [editButton
+      setImage:SymbolWithPointSize(SymbolPencil, kSessionInfoEditSymbolPoint)
+      forState:UIControlStateNormal];
   editButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
   editButton.titleLabel.font =
       [UIFont preferredFontForTextStyle:sessionTextStyle];

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_BROWSER_UI_CONTEXT_SHARING_BORDER_VIEW_CONTROLLER_IMPL_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_BROWSER_UI_CONTEXT_SHARING_BORDER_VIEW_CONTROLLER_IMPL_H_
 #define CHROME_BROWSER_GLIC_BROWSER_UI_CONTEXT_SHARING_BORDER_VIEW_CONTROLLER_IMPL_H_
 
 #include <list>
@@ -23,7 +23,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "ui/views/view_observer.h"
 
-class Browser;
+class BrowserWindowInterface;
 class ContentsWebView;
 
 namespace content {
@@ -47,7 +47,7 @@ class ContextSharingBorderViewControllerImpl
   // ContextSharingBorderViewController overrides:
   void Initialize(ContextSharingBorderView* border_view,
                   ContentsWebView* contents_web_view,
-                  Browser* browser) override;
+                  BrowserWindowInterface* browser) override;
   ContentsWebView* contents_web_view() override;
 
  private:

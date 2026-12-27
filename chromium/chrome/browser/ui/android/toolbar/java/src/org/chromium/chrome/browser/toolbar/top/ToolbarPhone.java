@@ -47,12 +47,11 @@ import android.view.ViewStub;
 import android.widget.ImageView;
 
 import androidx.annotation.ColorInt;
+import androidx.annotation.DimenRes;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.IntDef;
 import androidx.annotation.VisibleForTesting;
-import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.res.ResourcesCompat;
 import androidx.core.widget.ImageViewCompat;
 
 import org.chromium.base.MathUtils;
@@ -67,6 +66,7 @@ import org.chromium.build.annotations.NullUnmarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.ntp.NewTabPageUtils;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
 import org.chromium.chrome.browser.omnibox.LocationBar;
 import org.chromium.chrome.browser.omnibox.LocationBarBackgroundDrawable;
@@ -104,7 +104,6 @@ import org.chromium.chrome.browser.ui.theme.ChromeSemanticColorUtils;
 import org.chromium.chrome.browser.user_education.UserEducationHelper;
 import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.browser_ui.styles.IncognitoColors;
-import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.browser_ui.widget.animation.CancelAwareAnimatorListener;
 import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.feature_engagement.Tracker;
@@ -134,6 +133,8 @@ import androidx.core.widget.ImageViewCompat;
 
 import org.chromium.build.BuildConfig;
 import org.chromium.chrome.browser.tab.Tab;
+// Vivaldi VAB-12623
+import org.chromium.chrome.browser.toolbar.extensions.ExtensionsToolbarCoordinator;
 import org.chromium.ui.widget.ChromeImageButton;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 
@@ -212,6 +213,7 @@ public class ToolbarPhone extends ToolbarLayout
 
     protected boolean mDisableLocationBarRelayout;
     protected boolean mLayoutLocationBarInFocusedMode;
+    private boolean mLastUrlFocusOnNtp;
     private boolean mLayoutLocationBarWithoutExtraButton;
     private boolean mOptionalButtonShowTransitionRunning;
     private int mOptionalButtonTransitionWidthDelta;
@@ -232,9 +234,6 @@ public class ToolbarPhone extends ToolbarLayout
      * and we no longer need to manually draw the Drawable to the canvas.
      */
     private View mActiveLocationBarBackgroundView;
-
-    private Drawable mActiveLocationBarBackground;
-    private @Nullable GradientDrawable mNtpFakeboxBackground;
 
     protected boolean mForceDrawLocationBarBackground;
 
@@ -276,6 +275,7 @@ public class ToolbarPhone extends ToolbarLayout
 
     private final int mToolbarSidePadding;
     private final int mToolbarSidePaddingForNtp;
+    private final boolean mIsAuroraEnabled;
     private final int mBackgroundHeightIncreaseWhenFocus;
     private int mTopPaddingForEdgeToEdgeNtp;
 
@@ -378,17 +378,16 @@ public class ToolbarPhone extends ToolbarLayout
         super(context, attrs);
         mToolbarSidePadding = OmniboxResourceProvider.getToolbarSidePadding(context);
         mToolbarSidePaddingForNtp = OmniboxResourceProvider.getToolbarSidePaddingForNtp(context);
+        mIsAuroraEnabled = NewTabPageUtils.isNtpAuroraEnabled();
         mBackgroundHeightIncreaseWhenFocus =
                 OmniboxResourceProvider.getLocationBarBackgroundOnFocusHeightIncrease(context);
         mToolbarBackgroundColorForNtp =
                 ChromeSemanticColorUtils.getHomeSurfaceBackgroundColor(getContext());
-        float locationBarBackgroundColorAlphaForNtp =
-                ResourcesCompat.getFloat(
-                        getResources(), R.dimen.home_surface_search_box_background_alpha);
         mLocationBarBackgroundColorForNtp =
-                ColorUtils.setAlphaComponentWithFloat(
-                        SemanticColorUtils.getDefaultIconColorAccent1(context),
-                        locationBarBackgroundColorAlphaForNtp);
+                mIsAuroraEnabled
+                        ? getNtpAuroraLocationBarBackgroundColor(context)
+                        : getContext().getColor(R.color.home_surface_search_box_background_color);
+        ;
         mDisableLocationBarRelayout = ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled();
     }
 
@@ -501,7 +500,12 @@ public class ToolbarPhone extends ToolbarLayout
         mLocationBarBackgroundVerticalInset =
                 res.getDimensionPixelSize(R.dimen.location_bar_vertical_margin);
         mLocationBarBackground = createModernLocationBarBackground(getContext());
-        setActiveLocationBarBackground(mLocationBarBackground);
+        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
+            mActiveLocationBarBackgroundView.setBackground(mLocationBarBackground);
+            updateLocationBarBackgroundBounds(mLocationBarBackgroundBounds, mVisualState);
+        } else {
+            mLocationBarBackground.setCallback(this);
+        }
         if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
             mLocationBar
                     .getContainerView()
@@ -535,20 +539,6 @@ public class ToolbarPhone extends ToolbarLayout
         }
     }
 
-    private void setActiveLocationBarBackground(Drawable background) {
-        mActiveLocationBarBackground = background;
-        if (ChromeFeatureList.sToolbarPhoneAnimationRefactor.isEnabled()) {
-            mActiveLocationBarBackgroundView.setBackground(mActiveLocationBarBackground);
-            updateLocationBarBackgroundBounds(mLocationBarBackgroundBounds, mVisualState);
-        } else {
-            // With the refactor enabled, the drawable belongs to a different view
-            // (mActiveLocationBarBackgroundView) that handles its invalidations. Otherwise, we need
-            // to manually handle its invalidations since it's not registered as our background
-            // drawable.
-            mLocationBarBackground.setCallback(this);
-        }
-    }
-
     private void updateBackgroundHairline(boolean urlHasFocus, boolean shouldShowRainbowOutline) {
         if (!urlHasFocus) {
             mLocationBarBackground.setHairlineBehavior(HairlineBehavior.NONE);
@@ -561,8 +551,7 @@ public class ToolbarPhone extends ToolbarLayout
 
     @Override
     public void invalidateDrawable(Drawable who) {
-        if (who == mLocationBarBackground
-                && mActiveLocationBarBackground == mLocationBarBackground) {
+        if (who == mLocationBarBackground) {
             invalidate();
         } else {
             super.invalidateDrawable(who);
@@ -602,31 +591,28 @@ public class ToolbarPhone extends ToolbarLayout
         return drawable;
     }
 
-    private static GradientDrawable createNtpFakeboxBackground(Context context) {
-        GradientDrawable drawable =
-                (GradientDrawable)
-                        AppCompatResources.getDrawable(
-                                context, R.drawable.home_surface_search_box_background);
-        assert drawable != null;
-        drawable.mutate();
-        return drawable;
-    }
-
     private void updateBackground(final boolean hasFocus) {
         if (hasFocus) {
             mDropdownListScrolled = false;
-            setActiveLocationBarBackground(mLocationBarBackground);
         } else if (isLocationBarShownInNtp()) {
             updateToNtpBackground();
         }
     }
 
-    // Replace location bar background with NTB fakebox background.
+    private static @ColorInt int getNtpAuroraLocationBarBackgroundColor(Context context) {
+        @ColorInt int baseColor = context.getColor(R.color.fake_search_box_base_color);
+        @ColorInt int tintColor = context.getColor(R.color.color_primary_with_alpha_2);
+        return ColorUtils.overlayColor(baseColor, tintColor);
+    }
+
+    // Update location bar background to match NTP fakebox.
     private void updateToNtpBackground() {
-        if (mNtpFakeboxBackground == null) {
-            mNtpFakeboxBackground = createNtpFakeboxBackground(getContext());
-        }
-        setActiveLocationBarBackground(mNtpFakeboxBackground);
+        mLocationBarBackground.setBackgroundColor(mLocationBarBackgroundColorForNtp);
+        mCurrentLocationBarColor = mLocationBarBackgroundColorForNtp;
+        mLocationBarBackground.setCornerRadius(
+                getResources()
+                        .getDimensionPixelSize(R.dimen.home_surface_search_box_background_radius));
+        mLocationBarBackground.setHairlineBehavior(HairlineBehavior.NONE);
     }
 
     /** Set the background color of the location bar to appropriately match the theme color. */
@@ -640,9 +626,12 @@ public class ToolbarPhone extends ToolbarLayout
     }
 
     private void updateModernLocationBarCorners() {
-        int nonFocusedRadius =
-                getResources()
-                        .getDimensionPixelSize(R.dimen.modern_toolbar_background_corner_radius);
+        @DimenRes
+        int nonFocusedRadiusRes =
+                isLocationBarShownInNtp()
+                        ? R.dimen.home_surface_search_box_background_radius
+                        : R.dimen.modern_toolbar_background_corner_radius;
+        int nonFocusedRadius = getResources().getDimensionPixelSize(nonFocusedRadiusRes);
         int focusedRadius =
                 getResources()
                         .getDimensionPixelSize(R.dimen.omnibox_suggestion_bg_round_corner_radius);
@@ -780,9 +769,17 @@ public class ToolbarPhone extends ToolbarLayout
             if (!isInTabSwitcherMode()) {
                 invokeTransition();
             }
-            if (!changed) return;
+            // Vivaldi VAB-12623
+            vivaldiAllocateExtensionWidth();
+
+            if (!changed) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                return;
+            }
+            // End Vivaldi
         } else {
             updateUnfocusedLocationBarLayoutParams();
+            vivaldiAllocateExtensionWidth(); // Vivaldi VAB-12623
         }
 
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
@@ -842,6 +839,15 @@ public class ToolbarPhone extends ToolbarLayout
         if (mLayoutLocationBarInFocusedMode
                 || (mVisualState == VisualState.NEW_TAB_NORMAL
                         && mTabSwitcherState == STATIC_TAB)) {
+            if (mIsAuroraEnabled
+                    && mVisualState == VisualState.NEW_TAB_NORMAL
+                    && mTabSwitcherState == STATIC_TAB) {
+                boolean currentUrlFocus = urlHasFocus();
+                if (mLastUrlFocusOnNtp != currentUrlFocus) {
+                    changed = true;
+                    mLastUrlFocusOnNtp = currentUrlFocus;
+                }
+            }
             int priorVisibleWidth =
                     mLocationBar.getPhoneCoordinator().getOffsetOfFirstVisibleFocusedView();
             width =
@@ -1121,7 +1127,7 @@ public class ToolbarPhone extends ToolbarLayout
 
     @Override
     protected boolean verifyDrawable(Drawable who) {
-        return super.verifyDrawable(who) || who == mActiveLocationBarBackground;
+        return super.verifyDrawable(who) || who == mLocationBarBackground;
     }
 
     private void onNtpScrollChanged(float scrollFraction) {
@@ -1602,7 +1608,6 @@ public class ToolbarPhone extends ToolbarLayout
         mLocationBarNtpOffsetLeft = 0;
         mLocationBarNtpOffsetRight = 0;
         mRefactoredNtpStartingOffset = 0;
-        setActiveLocationBarBackground(mLocationBarBackground);
         mNtpSearchBoxTranslation.set(0, 0);
         mLocationBar.getPhoneCoordinator().setTranslationY(0);
         mLocationBar.getPhoneCoordinator().setTranslationX(0);
@@ -1828,6 +1833,20 @@ public class ToolbarPhone extends ToolbarLayout
             }
         }
 
+        // Vivaldi VAB-13447
+        if (BuildConfig.IS_VIVALDI) {
+            View extensionsContainer = findViewById(R.id.extensions_toolbar_container);
+            if (extensionsContainer != null
+                    && extensionsContainer.getVisibility() != View.GONE
+                    && extensionsContainer.getWidth() != 0) {
+                canvas.save();
+                ViewUtils.translateCanvasToView(
+                        mToolbarButtonsContainer, extensionsContainer, canvas);
+                extensionsContainer.draw(canvas);
+                canvas.restore();
+            }
+        } // End Vivaldi
+
         // Draw the tab stack button and associated text if necessary.
         ToggleTabStackButtonCoordinator tabSwitcherButtonCoordinator =
                 getTabSwitcherButtonCoordinator();
@@ -1969,13 +1988,13 @@ public class ToolbarPhone extends ToolbarLayout
             // If the animation refactor is enabled, the background will instead be drawn by an
             // Android view hosting the background drawable.
             if (shouldDrawLocationBarBackground()) {
-                mActiveLocationBarBackground.setBounds(
+                mLocationBarBackground.setBounds(
                         mLocationBarBackgroundBounds.left + mLocationBarBackgroundNtpOffset.left,
                         mLocationBarBackgroundBounds.top + mLocationBarBackgroundNtpOffset.top,
                         mLocationBarBackgroundBounds.right + mLocationBarBackgroundNtpOffset.right,
                         mLocationBarBackgroundBounds.bottom
                                 + mLocationBarBackgroundNtpOffset.bottom);
-                mActiveLocationBarBackground.draw(canvas);
+                mLocationBarBackground.draw(canvas);
             }
 
             float locationBarClipLeft =
@@ -2191,6 +2210,7 @@ public class ToolbarPhone extends ToolbarLayout
         if (isInTabSwitcherMode()
                 || mUrlFocusChangeInProgress
                 || urlHasFocus()
+                || isLocationBarShownInNtp()
                 || getToolbarDataProvider()
                         .getNewTabPageDelegate()
                         .transitioningAwayFromLocationBar()) {
@@ -2451,7 +2471,10 @@ public class ToolbarPhone extends ToolbarLayout
     private void populateUrlExpansionAnimatorSet(List<Animator> animators) {
         TraceEvent.begin("ToolbarPhone.populateUrlFocusingAnimatorSet");
         Animator animator = ObjectAnimator.ofFloat(this, mUrlFocusChangeFractionProperty, 1f);
-        animator.setDuration(URL_FOCUS_CHANGE_ANIMATION_DURATION_MS);
+        animator.setDuration(
+                mIsAuroraEnabled && isLocationBarShownInNtp()
+                        ? 0
+                        : URL_FOCUS_CHANGE_ANIMATION_DURATION_MS);
         animator.setInterpolator(Interpolators.FAST_OUT_SLOW_IN_INTERPOLATOR);
         animators.add(animator);
 
@@ -2563,9 +2586,7 @@ public class ToolbarPhone extends ToolbarLayout
         // - investigate what else needs to be done to make the WRAP_CONTENT work well as the
         //   default / static setting (likely leading to elimination of `toolbar_height_no_shadow`
         //   dimension).
-        if (OmniboxFeatures.sMultilineEditField.isEnabled()) {
-            updateLayoutParamsForMultiline();
-        }
+        updateLayoutParamsForMultiline();
 
         // If the refactored animations are enabled, we want to update the bg only after we've
         // started the delayed transition in order to grab the correct starting properties.
@@ -2699,12 +2720,9 @@ public class ToolbarPhone extends ToolbarLayout
     }
 
     private @Nullable GradientDrawable getActiveLocationBarGradientDrawable() {
-        if (mActiveLocationBarBackground == mLocationBarBackground) {
-            return mLocationBarBackground.getBackgroundGradient();
-        } else if (mActiveLocationBarBackground == mNtpFakeboxBackground) {
-            return mNtpFakeboxBackground;
-        }
-        return null;
+        return mLocationBarBackground != null
+                ? mLocationBarBackground.getBackgroundGradient()
+                : null;
     }
 
     private class BackgroundDrawableTransition extends Transition {
@@ -3304,7 +3322,7 @@ public class ToolbarPhone extends ToolbarLayout
         // During screen rotation, onToEdgeChange() is called and may reset the toolbar height.
         // When URL has focus, the toolbar should use WRAP_CONTENT to support multiline omnibox,
         // instead of being reset to a fixed height.
-        if (urlHasFocus() && OmniboxFeatures.sMultilineEditField.isEnabled()) {
+        if (urlHasFocus()) {
             layoutParams.height = LayoutParams.WRAP_CONTENT;
         } else {
             layoutParams.height =
@@ -3418,6 +3436,11 @@ public class ToolbarPhone extends ToolbarLayout
             mHomeButton.setAccessibilityTraversalBefore(R.id.toolbar_buttons);
         } else {
             mHomeButton.setAccessibilityTraversalBefore(View.NO_ID);
+        }
+
+        if (mIsAuroraEnabled && mVisualState != VisualState.NEW_TAB_NORMAL) {
+            // Resets this flag once NTP isn't shown.
+            mLastUrlFocusOnNtp = false;
         }
 
         // If we are navigating to or from a brand color, allow the transition animation
@@ -3569,19 +3592,16 @@ public class ToolbarPhone extends ToolbarLayout
             View optionalButton = optionalButtonStub.inflate();
 
             BooleanSupplier isAnimationAllowedPredicate =
-                    new BooleanSupplier() {
-                        @Override
-                        public boolean getAsBoolean() {
-                            boolean transitioningAwayFromLocationBarInNtp =
-                                    getToolbarDataProvider()
-                                            .getNewTabPageDelegate()
-                                            .transitioningAwayFromLocationBar();
+                    () -> {
+                        boolean transitioningAwayFromLocationBarInNtp =
+                                getToolbarDataProvider()
+                                        .getNewTabPageDelegate()
+                                        .transitioningAwayFromLocationBar();
 
-                            return mTabSwitcherState == STATIC_TAB
-                                    && !mUrlFocusChangeInProgress
-                                    && !urlHasFocus()
-                                    && !transitioningAwayFromLocationBarInNtp;
-                        }
+                        return mTabSwitcherState == STATIC_TAB
+                                && !mUrlFocusChangeInProgress
+                                && !urlHasFocus()
+                                && !transitioningAwayFromLocationBarInNtp;
                     };
 
             assert mUserEducationHelper != null
@@ -3710,14 +3730,9 @@ public class ToolbarPhone extends ToolbarLayout
     protected void updateOptionalButton(@Nullable ButtonData buttonData) {
         mButtonData = buttonData;
 
-        boolean isNtp = isNtpVisualState(mVisualState);
-        boolean shouldModifyButtons =
-                ToolbarVariationUtils.shouldModifyToolbarButtons(getContext(), isNtp);
-
         // Update location bar.
-        boolean showInLocationBar = shouldModifyButtons && !isNtp;
         if (mLocationBar != null) {
-            if (showInLocationBar) {
+            if (shouldShowOptionalButtonInLocationBar()) {
                 mLocationBar.updateOptionalButton(buttonData);
             } else {
                 mLocationBar.hideOptionalButton();
@@ -3725,18 +3740,7 @@ public class ToolbarPhone extends ToolbarLayout
         }
 
         // Update toolbar.
-        boolean showInToolbar;
-        boolean isSignInLevelUp = SigninFeatureMap.sSigninLevelUpButton.isEnabled();
-        if (shouldModifyButtons) {
-            // New IA: Only show the button on the NTP for the identity disk if needed.
-            showInToolbar =
-                    isNtp && !isSignInLevelUp && buttonData != null && buttonData.isIdentityDisc();
-        } else {
-            // Old IA: Show in toolbar except for NTP + SignInLevelUpButton which should hide it.
-            showInToolbar = !(isNtp && isSignInLevelUp);
-        }
-
-        if (showInToolbar) {
+        if (shouldShowOptionalButtonInToolbar(buttonData)) {
             if (mOptionalButtonCoordinator == null) {
                 initializeOptionalButton();
             }
@@ -3793,6 +3797,10 @@ public class ToolbarPhone extends ToolbarLayout
 
     @Override
     public @Nullable View getOptionalButtonViewForTesting() {
+        if (shouldShowOptionalButtonInLocationBar() && mLocationBar != null) {
+            return mLocationBar.getOptionalButtonViewForTesting();
+        }
+
         if (mOptionalButtonCoordinator != null) {
             return mOptionalButtonCoordinator.getButtonView();
         }
@@ -3840,6 +3848,9 @@ public class ToolbarPhone extends ToolbarLayout
 
         // On non-NTP pages, there will always be an icon when unfocused.
         if (!getToolbarDataProvider().getNewTabPageDelegate().isCurrentlyVisible()) return 0;
+
+        // Vivaldi VAB-13843
+        if (!urlHasFocus() && !mUrlFocusChangeInProgress) return 0;
 
         // This offset is only required when the focus animation is running.
         if (!hasFocus) return 0;
@@ -3978,6 +3989,23 @@ public class ToolbarPhone extends ToolbarLayout
         return mTabSwitcherState == TAB_SWITCHER || mTabSwitcherState == ENTERING_TAB_SWITCHER;
     }
 
+    private boolean shouldShowOptionalButtonInLocationBar() {
+        boolean isNtp = isNtpVisualState(mVisualState);
+        return !isNtp && ToolbarVariationUtils.shouldModifyToolbarButtons(getContext(), isNtp);
+    }
+
+    private boolean shouldShowOptionalButtonInToolbar(@Nullable ButtonData buttonData) {
+        boolean isNtp = isNtpVisualState(mVisualState);
+        boolean isSignInLevelUp = SigninFeatureMap.sSigninLevelUpButton.isEnabled();
+        if (ToolbarVariationUtils.shouldModifyToolbarButtons(getContext(), isNtp)) {
+            // New IA: Only show the button on the NTP for the identity disk if needed.
+            return isNtp && !isSignInLevelUp && buttonData != null && buttonData.isIdentityDisc();
+        } else {
+            // Old IA: Show in toolbar except for NTP + SignInLevelUpButton which should hide it.
+            return !(isNtp && isSignInLevelUp);
+        }
+    }
+
     // Vivaldi
     void drawLocationBarButton(ChromeImageButton button, Canvas canvas, float alpha) {
         if (button != null && button.getVisibility() != View.GONE) {
@@ -4070,5 +4098,56 @@ public class ToolbarPhone extends ToolbarLayout
     @Override
     public ChromeImageButton getPanelButton() { return mPanelButton; }
 
+    // Vivaldi VAB-12867: how narrow the URL bar may get before we start hiding
+    // extensions. Smaller than on the tablet, a phone has less to give away.
+    private static final int MINIMUM_LOCATION_BAR_WIDTH_DP = 160;
+    private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
+
+    // Vivaldi
+    private int mVivaldiLastExtensionWidth = -1;
+
+    @Override
+    public void setExtensionsToolbarCoordinator(
+            @Nullable ExtensionsToolbarCoordinator extensionsToolbarCoordinator) {
+        mExtensionsToolbarCoordinator = extensionsToolbarCoordinator;
+    }
+
+    // Vivaldi: distributes extra URL bar width to extensions (menu first, then actions).
+    private void vivaldiAllocateExtensionWidth() {
+        if (mExtensionsToolbarCoordinator == null) return;
+
+        int minLocBarPx = Math.round(
+                MINIMUM_LOCATION_BAR_WIDTH_DP * getResources().getDisplayMetrics().density);
+
+        View extContainer = findViewById(R.id.extensions_toolbar_container);
+        int extCurrentWidth = extContainer != null ? extContainer.getMeasuredWidth() : 0;
+
+        int locBarWidth =
+                getViewBoundsRightOfLocationBar(mVisualState)
+                        - getViewBoundsLeftOfLocationBar(mVisualState)
+                        + extCurrentWidth;
+
+        int available = Math.max(0, locBarWidth - minLocBarPx);
+
+        int menuWidth = mExtensionsToolbarCoordinator
+                .getMenuButtonWidthConsumer()
+                .updateVisibility(available);
+        available -= menuWidth;
+
+        int actionsWidth = mExtensionsToolbarCoordinator
+                .getActionListWidthConsumer()
+                .updateVisibility(available);
+
+        // Vivaldi
+        int allocated = menuWidth + actionsWidth;
+        if (extContainer != null && mVivaldiLastExtensionWidth != allocated) {
+            mVivaldiLastExtensionWidth = allocated;
+            post(
+                    () ->
+                            ViewUtils.requestLayout(
+                                    extContainer,
+                                    "ToolbarPhone.vivaldiAllocateExtensionWidth()"));
+        }
+    }
     // End Vivaldi
 }

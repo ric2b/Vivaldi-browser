@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <format>
 #include <ostream>
 
 #include "util/big_endian.h"
@@ -14,7 +15,6 @@
 #include "util/hashing.h"
 #include "util/osp_logging.h"
 #include "util/string_util.h"
-#include "util/stringprintf.h"
 
 namespace openscreen {
 
@@ -43,11 +43,10 @@ std::string GetCanonicalUuidInternal(std::string_view input, bool strict) {
       }
       lowercase[i] = '-';
     } else {
-      if (strict ? !string_util::ascii_islowerhex(current)
-                 : !string_util::ascii_ishex(current)) {
+      if (strict ? !ascii_islowerhex(current) : !ascii_ishex(current)) {
         return {};
       }
-      lowercase[i] = static_cast<char>(string_util::ascii_tolower(current));
+      lowercase[i] = static_cast<char>(ascii_tolower(current));
     }
   }
 
@@ -83,12 +82,12 @@ Uuid Uuid::FormatRandomDataAsV4Impl(ByteView input) {
 
   Uuid uuid;
   uuid.lowercase_ =
-      StringFormat("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-                   static_cast<uint32_t>(first_u64 >> 32),
-                   static_cast<uint32_t>((first_u64 >> 16) & 0x0000'ffff),
-                   static_cast<uint32_t>(first_u64 & 0x0000'ffff),
-                   static_cast<uint32_t>(second_u64 >> 48),
-                   second_u64 & 0x0000'ffff'ffff'ffffULL);
+      std::format("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+                  static_cast<uint32_t>(first_u64 >> 32),
+                  static_cast<uint32_t>((first_u64 >> 16) & 0x0000'ffff),
+                  static_cast<uint32_t>(first_u64 & 0x0000'ffff),
+                  static_cast<uint32_t>(second_u64 >> 48),
+                  second_u64 & 0x0000'ffff'ffff'ffffULL);
   return uuid;
 }
 

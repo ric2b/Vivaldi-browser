@@ -101,13 +101,6 @@ BASE_FEATURE(kSegmentationPlatformPasswordManagerUser,
 BASE_FEATURE(kSegmentationPlatformTabResumptionRanker,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kSegmentationPlatformIosModuleRanker,
-#if BUILDFLAG(IS_IOS)
-             base::FEATURE_ENABLED_BY_DEFAULT);
-#else
-             base::FEATURE_DISABLED_BY_DEFAULT);
-#endif
-
 BASE_FEATURE(kSegmentationPlatformAndroidHomeModuleRanker,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -130,13 +123,6 @@ BASE_FEATURE(kSegmentationPlatformComposePromotion,
 
 BASE_FEATURE(kSegmentationPlatformUmaFromSqlDb,
 #if !BUILDFLAG(IS_CHROMEOS)
-             base::FEATURE_ENABLED_BY_DEFAULT);
-#else
-             base::FEATURE_DISABLED_BY_DEFAULT);
-#endif
-
-BASE_FEATURE(kSegmentationPlatformIosModuleRankerSplitBySurface,
-#if BUILDFLAG(IS_IOS)
              base::FEATURE_ENABLED_BY_DEFAULT);
 #else
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -185,7 +171,12 @@ constexpr base::FeatureParam<int> kMaxAuxiliarySearchCardImpressions{
     &kAndroidAppIntegrationModule, "max_auxiliary_search_card_impressions",
     /*default_value=*/3};
 
-BASE_FEATURE(kSegmentationPlatformFedCmUser, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kSegmentationPlatformFedCmUser,
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif
 
 BASE_FEATURE(kDefaultBrowserPromoPropensityModel,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -202,7 +193,7 @@ constexpr base::FeatureParam<int> kMaxDefaultBrowserMagicStackIosImpressions{
     "max_default_browser_magic_stack_ios_impressions",
     /*default_value=*/6};
 
-BASE_FEATURE(kAndroidTipsNotifications, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kAndroidTipsNotifications, base::FEATURE_ENABLED_BY_DEFAULT);
 
 constexpr base::FeatureParam<bool> kTrustAndSafety{&kAndroidTipsNotifications,
                                                    "trust_and_safety",
@@ -210,7 +201,7 @@ constexpr base::FeatureParam<bool> kTrustAndSafety{&kAndroidTipsNotifications,
 
 constexpr base::FeatureParam<bool> kEssential{&kAndroidTipsNotifications,
                                               "essential",
-                                              /*default_value=*/false};
+                                              /*default_value=*/true};
 
 constexpr base::FeatureParam<bool> kNewFeatures{&kAndroidTipsNotifications,
                                                 "new_features",
@@ -270,10 +261,10 @@ constexpr base::FeatureParam<bool> kEnableRecentTabsTip{
     &kAndroidTipsNotificationsV2, "enable_recent_tabs_tip",
     /*default_value=*/true};
 
-BASE_FEATURE(kNewTabPageCustomizationV2, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kNewTabPageCustomizationV2, base::FEATURE_ENABLED_BY_DEFAULT);
 constexpr base::FeatureParam<bool> kNewTabPageCustomizationV2ShowPromo{
     &kNewTabPageCustomizationV2, "show_promo",
-    /*default_value=*/false};
+    /*default_value=*/true};
 constexpr base::FeatureParam<int>
     kNewTabPageCustomizationV2PromoDisplayIntervalDays{
         &kNewTabPageCustomizationV2, "promo_display_interval_days",

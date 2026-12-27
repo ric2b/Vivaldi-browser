@@ -77,6 +77,18 @@ class dot_base:
 #endif
 
 #if defined(__GNUC__)
+#define YNN_FORCE_REALIZATION(x) __asm volatile("" ::"m"(x));
+#if defined(__AVX__) || defined(__AVX2__) || defined(__AVX512F__)
+#define YNN_OPTIMIZATION_BARRIER(x) __asm volatile("" : "+v"(x));
+#else
+#define YNN_OPTIMIZATION_BARRIER(x) __asm volatile("" : "+x"(x));
+#endif
+#else
+#define YNN_FORCE_REALIZATION(x)
+#define YNN_OPTIMIZATION_BARRIER(x)
+#endif
+
+#if defined(__GNUC__)
 #define YNN_ALWAYS_INLINE inline __attribute__((__always_inline__))
 #elif defined(_MSC_VER)
 #define YNN_ALWAYS_INLINE __forceinline
@@ -93,6 +105,8 @@ class dot_base:
 #define YNN_INTRINSIC YNN_UNUSED YNN_ALWAYS_INLINE
 
 namespace ynn {
+
+struct dot_kernel_state;
 
 namespace {
 
@@ -125,7 +139,8 @@ void {func_name}(
     std::size_t M, std::size_t N, std::size_t K3, std::size_t K2, std::size_t K1,
     std::size_t A_stride_m, std::size_t A_stride_k3, std::size_t A_stride_k2, const void* A,
     std::size_t B_stride_k3, std::size_t B_stride_k2, std::size_t B_stride_k1, const void* B,
-    std::size_t C_in_stride_m, const void* C_in, std::size_t C_out_stride_m, void* C_out) {{
+    std::size_t C_in_stride_m, const void* C_in, std::size_t C_out_stride_m, void* C_out,
+    dot_kernel_state* = nullptr) {{
   assert(M > 0);
   assert(N > 0);
   assert(K3 > 0);

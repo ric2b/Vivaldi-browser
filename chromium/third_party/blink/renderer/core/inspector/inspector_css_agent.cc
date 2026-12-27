@@ -29,6 +29,7 @@
 #include <utility>
 
 #include "base/check_deref.h"
+#include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/common/metrics/document_update_reason.h"
 #include "third_party/blink/renderer/core/animation/animation_utils.h"
 #include "third_party/blink/renderer/core/animation/css/css_animation.h"
@@ -169,6 +170,7 @@
 #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
 #include "third_party/blink/renderer/platform/wtf/casting.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_concatenate.h"
 
@@ -697,8 +699,8 @@ class InspectorCSSAgent::ModifyRuleAction final
   }
 
   String MergeId() override {
-    return String::Format("ModifyRuleAction:%d %s:%d", type_,
-                          style_sheet_->Id().Utf8().c_str(), old_range_.start);
+    return Format("ModifyRuleAction:{} {}:{}", type_, style_sheet_->Id(),
+                  old_range_.start);
   }
 
   bool IsNoop() override { return old_text_ == new_text_; }
@@ -2182,7 +2184,10 @@ InspectorCSSAgent::CounterAtRulesForElement(Element* element) {
   }
 
   const ListStyleTypeData* list_style_type_data = style->ListStyleType();
-  if (!list_style_type_data || !list_style_type_data->IsCounterStyle()) {
+  if (!list_style_type_data || !list_style_type_data->IsCounterStyle() ||
+      list_style_type_data->IsSymbolsFunction()) {
+    // A symbols() counter style is anonymous, so it has no @counter-style
+    // at-rule to report.
     return nullptr;
   }
 
@@ -3046,8 +3051,7 @@ protocol::Response InspectorCSSAgent::MultipleStyleTextsActions(
         AssertStyleSheetForId(edit->getStyleSheetId(), inspector_style_sheet);
     if (!response.IsSuccess()) {
       return protocol::Response::ServerError(
-          String::Format("StyleSheet not found for edit #%zu of %zu", i + 1, n)
-              .Utf8());
+          Format("StyleSheet not found for edit #{} of {}", i + 1, n).Utf8());
     }
 
     SourceRange range;
@@ -3110,7 +3114,7 @@ protocol::Response InspectorCSSAgent::setStyleTexts(
         DCHECK(!undo_exception_state.HadException());
       }
       return protocol::Response::ServerError(
-          String::Format("Failed applying edit #%d: ", i).Utf8() +
+          Format("Failed applying edit #{}: ", i).Utf8() +
           InspectorDOMAgent::ToResponse(exception_state).Message());
     }
   }
@@ -5116,7 +5120,8 @@ void InspectorCSSAgent::SetCoverageEnabled(bool enabled) {
 }
 
 void InspectorCSSAgent::WillChangeStyleElement(Element* element) {
-  resource_container_->EraseStyleElementContent(element->GetDomNodeId());
+  resource_container_->EraseStyleElementContent(
+      DOMNodeIdType(element->GetDomNodeId()));
 }
 
 protocol::Response InspectorCSSAgent::startRuleUsageTracking() {

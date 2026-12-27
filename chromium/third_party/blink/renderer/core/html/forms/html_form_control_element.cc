@@ -38,6 +38,7 @@
 #include "third_party/blink/renderer/core/event_type_names.h"
 #include "third_party/blink/renderer/core/events/command_event.h"
 #include "third_party/blink/renderer/core/events/keyboard_event.h"
+#include "third_party/blink/renderer/core/events/ui_event.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/html/forms/html_button_element.h"
@@ -320,7 +321,7 @@ bool HTMLFormControlElement::IsDisabledFormControl() const {
   // For MHTML pages loaded through other means, we do not disable forms. This
   // avoids modification of the original page, and more closely matches other
   // saved page formats.
-  if (GetDocument().Fetcher()->Archive()) {
+  if (GetDocument().Fetcher()->Archive() && !GetDocument().IsViewSource()) {
     if (base::FeatureList::IsEnabled(blink::features::kMHTML_Improvements)) {
       if (GetDocument().Url().ProtocolIsInHttpFamily()) {
         return true;
@@ -434,13 +435,10 @@ HTMLFormControlElement::popoverTargetElement() {
   return PopoverTargetElement{.popover = target_popover, .action = action};
 }
 
-void HTMLFormControlElement::DefaultEventHandler(Event& event) {
-  HTMLElement::DefaultEventHandler(event);
+void HTMLFormControlElement::HandlePopoverTriggering(Event& event) {
   // Buttons that aren't form participants might be Invoker buttons or Popover
   // buttons.
-  if (event.DefaultHandled() ||
-      event.type() != event_type_names::kDOMActivate ||
-      !IsValidPopoverTrigger()) {
+  if (!IsValidPopoverTrigger()) {
     return;
   }
   auto popover = popoverTargetElement();
@@ -484,8 +482,29 @@ void HTMLFormControlElement::DefaultEventHandler(Event& event) {
       }
 
       CHECK(popover.popover->IsValidBuiltinCommand(*this, action));
-      popover.popover->HandleCommandInternal(*this, action);
+      popover.popover->HandleCommandInternal(*this, action,
+                                             To<UIEvent>(&event));
     }
+  }
+}
+
+void HTMLFormControlElement::RunActivationBehavior(
+    Event& event,
+    EventDispatchHandlingState* handling_state) {
+  if (RuntimeEnabledFeatures::CleanUpActivationBehaviorEnabled()) {
+    if (!event.defaultPrevented() && !event.DefaultHandled()) {
+      HandlePopoverTriggering(event);
+    }
+  }
+  HTMLElement::RunActivationBehavior(event, handling_state);
+}
+
+void HTMLFormControlElement::DefaultEventHandler(Event& event) {
+  HTMLElement::DefaultEventHandler(event);
+  if (!RuntimeEnabledFeatures::CleanUpActivationBehaviorEnabled() &&
+      !event.DefaultHandled() &&
+      event.type() == event_type_names::kDOMActivate) {
+    HandlePopoverTriggering(event);
   }
 }
 

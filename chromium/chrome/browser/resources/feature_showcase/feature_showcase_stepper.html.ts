@@ -20,17 +20,30 @@ export function getHtml(this: FeatureShowcaseStepperElement) {
     <div class="step">
       <img src="/images/product-logo.svg" alt="">
     </div>
-  ` : this.steps.map((_item, index) => html`
+  ` : html`${this.steps.map((_item, index) => html`
     <div class="step">
       ${index < this.activeIndex ? html`
-        <cr-icon icon="cr:check"></cr-icon>
-      ` : index === this.activeIndex ? html`
-        <img src="/images/product-logo.svg" alt="">
+        ${this.shouldShowStaticCheck_(index) ? html`
+          <cr-icon icon="cr:check"></cr-icon>
+        ` : html`
+          <cr-lottie class="check-animation"
+              data-index="${index}"
+              animation-url="chrome://feature-showcase/animations/showcase_stepper.json"
+              autoplay
+              single-loop
+              dynamic
+              @cr-lottie-completed="${this.onCrLottieCompleted_}">
+          </cr-lottie>
+        `}
       ` : html`
-        <div class="dot"></div>
+        ${index === this.activeIndex ? html`
+          <img src="/images/product-logo.svg" alt="">
+        ` : html`
+          <div class="dot"></div>
+        `}
       `}
     </div>
-  `)}
+  `)}`}
 </div>
 <!--_html_template_end_-->`;
   // clang-format on

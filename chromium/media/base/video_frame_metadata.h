@@ -7,7 +7,9 @@
 
 #include <optional>
 
+#include "base/containers/flat_map.h"
 #include "base/time/time.h"
+#include "base/token.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "media/base/capture_version.h"
@@ -34,20 +36,18 @@ struct EffectInfo {
 // MergeMetadataFrom() method.
 struct MEDIA_EXPORT VideoFrameMetadata {
   VideoFrameMetadata();
-  ~VideoFrameMetadata() = default;
+  ~VideoFrameMetadata();
 
   VideoFrameMetadata(const VideoFrameMetadata& other);
+  VideoFrameMetadata(VideoFrameMetadata&& other);
+  VideoFrameMetadata& operator=(const VideoFrameMetadata& other);
+  VideoFrameMetadata& operator=(VideoFrameMetadata&& other);
 
   // Merges internal values from |metadata_source|.
   void MergeMetadataFrom(const VideoFrameMetadata& metadata_source);
 
   // Clear metadata fields that only make sense for texture backed frames.
   void ClearTextureFrameMetadata();
-
-  // Sources of VideoFrames use this marker to indicate that the associated
-  // VideoFrame can be overlaid, case in which its contents do not need to be
-  // further composited but displayed directly.
-  bool allow_overlay = false;
 
   // Video capture begin/end timestamps.  Consumers can use these values for
   // dynamic optimizations, logging stats, etc.
@@ -85,6 +85,10 @@ struct MEDIA_EXPORT VideoFrameMetadata {
   // is in a different coordinate space. For more info, see
   // https://crbug.com/1327560.
   std::optional<gfx::Rect> region_capture_rect;
+
+  // In multi-track or full-frame capture mode, contains the bounding rectangles
+  // in pixel coordinates for all active RegionCaptureCropIds (CropTargets).
+  base::flat_map<base::Token, gfx::Rect> region_capture_bounds;
 
   // Represents the version of the capture according to which this frame
   // was produced. For an explanation of how that versioning works, see
@@ -138,10 +142,9 @@ struct MEDIA_EXPORT VideoFrameMetadata {
   std::optional<VideoTransformation> transformation;
 
   // Android only: For legacy overlays (SurfaceView/Dialog based) this is
-  // required for the frame to be suitable for overlays, even if `allow_overlay`
-  // is set. if `allow_overlay` is set, but `in_surface_view` is not Display
-  // Compositor will process frame and generate appropriate overlay promotion
-  // hints, but will still composite video.
+  // required for the frame to be suitable for overlays. If `in_surface_view`
+  // is not set, Display Compositor will process frame and generate appropriate
+  // overlay promotion hints, but will still composite video.
   bool in_surface_view = false;
 
   // Android & Windows only: if set, then this frame's resource would like to

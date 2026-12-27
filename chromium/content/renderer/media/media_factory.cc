@@ -17,6 +17,7 @@
 #include "base/memory/raw_ref.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/bind_post_task.h"
@@ -49,7 +50,6 @@
 #include "media/mojo/buildflags.h"
 #include "media/mojo/mojom/key_system_support.mojom.h"
 #include "media/mojo/mojom/media_metrics_provider.mojom.h"
-#include "media/renderers/decrypting_renderer_factory.h"
 #include "media/renderers/default_decoder_factory.h"
 #include "media/renderers/renderer_impl_factory.h"
 #include "media/video/gpu_video_accelerator_factories.h"
@@ -83,7 +83,6 @@
 
 #if BUILDFLAG(ENABLE_CAST_RECEIVER)
 #include "components/cast_streaming/common/public/cast_streaming_url.h"  // nogncheck
-#include "components/cast_streaming/common/public/features.h"  // nogncheck
 #include "components/cast_streaming/renderer/public/resource_provider.h"  // nogncheck
 #include "components/cast_streaming/renderer/public/wrapping_renderer_factory_selector.h"  // nogncheck
 #endif
@@ -203,8 +202,8 @@ void LogRoughness(
       std::round(measurement.frames / measurement.duration.InSecondsF());
   media_log->SetProperty<media::MediaLogProperty::kVideoPlaybackRoughness>(
       measurement.roughness);
-  media_log->SetProperty<media::MediaLogProperty::kVideoPlaybackFreezing>(
-      measurement.freezing);
+  media_log->SetProperty<media::MediaLogProperty::kVideoPlaybackFreezingRatio>(
+      measurement.freezing_ratio);
   media_log->SetProperty<media::MediaLogProperty::kFramerate>(fps);
 
   // TODO(eugene@chromium.org) All of this needs to be moved away from
@@ -530,8 +529,7 @@ MediaFactory::CreateRendererFactorySelector(
   bool is_base_renderer_factory_set = false;
 
 #if BUILDFLAG(ENABLE_CAST_RECEIVER)
-  if (cast_streaming::IsCastRemotingEnabled() &&
-      cast_streaming::IsCastStreamingMediaSourceUrl(url) &&
+  if (cast_streaming::IsCastStreamingMediaSourceUrl(url) &&
       cast_streaming_resource_provider_) {
     factory_selector =
         std::make_unique<cast_streaming::WrappingRendererFactorySelector>(
@@ -579,11 +577,7 @@ MediaFactory::CreateRendererFactorySelector(
         RendererType::kCast, std::make_unique<CastRendererClientFactory>(
                                  media_log, CreateMojoRendererFactory()));
 #else
-    // The "default" MojoRendererFactory can be wrapped by a
-    // DecryptingRendererFactory without changing any behavior.
-    factory_selector->AddBaseFactory(
-        RendererType::kMojo, std::make_unique<media::DecryptingRendererFactory>(
-                                 media_log, CreateMojoRendererFactory()));
+    NOTREACHED();
 #endif  // BUILDFLAG(ENABLE_CAST_RENDERER)
   }
 #endif  // BUILDFLAG(ENABLE_MOJO_RENDERER)

@@ -37,24 +37,6 @@ XML_RIGHT_ORDER = """
 
 </histograms>
 
-<histogram_suffixes_list>
-
-<histogram_suffixes name="suffix1" separator="." ordering="prefix">
-  <suffix base="true" name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-  <affected-histogram name="histogram2"/>
-  <affected-histogram name="histogram3"/>
-</histogram_suffixes>
-
-<histogram_suffixes name="suffix2" separator="_" ordering="prefix,2">
-  <suffix name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-  <affected-histogram name="histogram2"/>
-  <affected-histogram name="histogram3"/>
-</histogram_suffixes>
-
-</histogram_suffixes_list>
-
 </histogram-configuration>
 """.strip()
 
@@ -75,18 +57,6 @@ PRETTY_XML = """
 </histogram>
 
 </histograms>
-
-<histogram_suffixes_list>
-
-<histogram_suffixes name="suffix1" separator="." ordering="prefix">
-<!-- Comment in histogram_suffixes -->
-
-  <suffix base="true" name="suffix_name" label="label"/>
-  <suffix name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-</histogram_suffixes>
-
-</histogram_suffixes_list>
 
 </histogram-configuration>
 """.strip()
@@ -109,22 +79,10 @@ XML_WRONG_ATTRIBUTE_ORDER = """
 
 </histograms>
 
-<histogram_suffixes_list>
-
-<histogram_suffixes name="suffix1" separator="." ordering="prefix">
-<!-- Comment in histogram_suffixes -->
-
-  <suffix name="suffix_name" base="true" label="label"/>
-  <suffix label="label" name="suffix_name"/>
-  <affected-histogram name="histogram1"/>
-</histogram_suffixes>
-
-</histogram_suffixes_list>
-
 </histogram-configuration>
 """.strip()
 
-XML_MISSING_SEPARATOR = """
+XML_MISSING_KEY = """
 <histogram-configuration>
 
 <!-- Histogram definitions -->
@@ -137,21 +95,10 @@ XML_MISSING_SEPARATOR = """
   <owner>owner1@chromium.org</owner>
   <owner>owner2@chromium.org</owner>
   <summary>Summary text</summary>
+  <token variants="TestToken"/>
 </histogram>
 
 </histograms>
-
-<histogram_suffixes_list>
-
-<histogram_suffixes name="suffix1" ordering="prefix">
-<!-- Comment in histogram_suffixes -->
-
-  <suffix base="true" name="suffix_name" label="label"/>
-  <suffix name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-</histogram_suffixes>
-
-</histogram_suffixes_list>
 
 </histogram-configuration>
 """.strip()
@@ -173,18 +120,6 @@ XML_WRONG_INDENT = """
   </histogram>
 
   </histograms>
-
-  <histogram_suffixes_list>
-
-  <histogram_suffixes name="suffix1" separator="." ordering="prefix">
-  <!-- Comment in histogram_suffixes -->
-
-      <suffix base="true" name="suffix_name" label="label"/>
-      <suffix name="suffix_name" label="label"/>
-      <affected-histogram name="histogram1"/>
-  </histogram_suffixes>
-
-  </histogram_suffixes_list>
 
 </histogram-configuration>
 """.strip()
@@ -213,18 +148,6 @@ XML_WRONG_SINGLELINE = """
 
 </histograms>
 
-<histogram_suffixes_list>
-
-<histogram_suffixes name="suffix1" separator="." ordering="prefix">
-<!-- Comment in histogram_suffixes -->
-
-  <suffix base="true" name="suffix_name" label="label"/>
-  <suffix name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-</histogram_suffixes>
-
-</histogram_suffixes_list>
-
 </histogram-configuration>
 """.strip()
 
@@ -243,16 +166,6 @@ XML_WRONG_LINEBREAK = """
 
 </histogram>
 </histograms>
-
-<histogram_suffixes_list>
-<histogram_suffixes name="suffix1" separator="." ordering="prefix">
-<!-- Comment in histogram_suffixes -->
-  <suffix base="true" name="suffix_name" label="label"/>
-  <suffix name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-</histogram_suffixes>
-</histogram_suffixes_list>
-
 
 </histogram-configuration>
 """.strip()
@@ -274,18 +187,6 @@ XML_WRONG_CHILDREN_ORDER = """
 </histogram>
 
 </histograms>
-
-<histogram_suffixes_list>
-
-<histogram_suffixes name="suffix1" separator="." ordering="prefix">
-<!-- Comment in histogram_suffixes -->
-
-  <suffix base="true" name="suffix_name" label="label"/>
-  <suffix name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-</histogram_suffixes>
-
-</histogram_suffixes_list>
 
 </histogram-configuration>
 """.strip()
@@ -316,24 +217,6 @@ XML_WRONG_ORDER = """
 </histogram>
 
 </histograms>
-
-<histogram_suffixes_list>
-
-<histogram_suffixes name="suffix2" separator="_" ordering="prefix,2">
-  <suffix name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-  <affected-histogram name="histogram2"/>
-  <affected-histogram name="histogram3"/>
-</histogram_suffixes>
-
-<histogram_suffixes name="suffix1" separator="." ordering="prefix">
-  <suffix base="true" name="suffix_name" label="label"/>
-  <affected-histogram name="histogram1"/>
-  <affected-histogram name="histogram2"/>
-  <affected-histogram name="histogram3"/>
-</histogram_suffixes>
-
-</histogram_suffixes_list>
 
 </histogram-configuration>
 """.strip()
@@ -476,7 +359,8 @@ XML_WRONG_HISTOGRAM_VARIANTS_ORDER = """
 
 
 class HistogramXmlTest(unittest.TestCase):
-  @parameterized.expand([
+  @parameterized.expand(
+    [
       # Test prettify already pretty XML to verify the pretty-printed version
       # is the same.
       ('AlreadyPrettyXml', PRETTY_XML, PRETTY_XML),
@@ -484,31 +368,30 @@ class HistogramXmlTest(unittest.TestCase):
       ('Indent', XML_WRONG_INDENT, PRETTY_XML),
       ('SingleLine', XML_WRONG_SINGLELINE, PRETTY_XML),
       ('LineBreak', XML_WRONG_LINEBREAK, PRETTY_XML),
-
       # Test prettify already pretty XML with right order to verify the
       # pretty-printed version is the same.
       ('AlreadyPrettyXmlRightOrder', XML_RIGHT_ORDER, XML_RIGHT_ORDER),
       ('HistogramAndSuffixOrder', XML_WRONG_ORDER, XML_RIGHT_ORDER),
       ('ChildrenOrder', XML_WRONG_CHILDREN_ORDER, PRETTY_XML),
-  ])
+    ]
+  )
   def testPrettify(self, _, input_xml, expected_xml):
     result = histogram_configuration_model.PrettifyTree(
-        etree_util.ParseXMLString(input_xml))
+      etree_util.ParseXMLString(input_xml)
+    )
     self.maxDiff = None
     self.assertMultiLineEqual(expected_xml, result.strip())
 
   def testMissingRequiredAttribute(self):
     with self.assertRaises(Exception) as context:
       histogram_configuration_model.PrettifyTree(
-          etree_util.ParseXMLString(XML_MISSING_SEPARATOR))
-    self.assertIn('separator', str(context.exception))
+        etree_util.ParseXMLString(XML_MISSING_KEY)
+      )
+    self.assertIn('key', str(context.exception))
     self.assertIn('Missing attribute', str(context.exception))
 
-  @parameterized.expand([
-      # The "base" attribute of <suffix> only allows
-      # "true", "True", "false" or "False"
-      ('BadSuffixBaseBoolean', XML_RIGHT_ORDER, 'true', 'yes'),
-
+  @parameterized.expand(
+    [
       # The "expires-after" attribute of <histogram> only allows:
       # Date given in the format YYYY-{M, MM}-{D, DD},
       # Milestone given in the format e.g. M81
@@ -518,39 +401,43 @@ class HistogramXmlTest(unittest.TestCase):
       ('BadExpiresAfterMilestone', XML_RIGHT_ORDER, 'M85', 'Milestone 85'),
       ('BadExpiresAfterNever', XML_RIGHT_ORDER, 'never', 'NEVER'),
       ('BadExpiresAfterOtherIllegalWords', XML_RIGHT_ORDER, 'never', 'hello'),
-
       # The "enum" attribute of <histogram> only allows alphanumeric characters
       # and punctuations "." and "_". It does not allow space.
       ('BadEnumNameIllegalPunctuation', XML_RIGHT_ORDER, 'enum1', 'enum:1'),
       ('BadEnumNameWithSpace', XML_RIGHT_ORDER, 'enum1', 'enum 1'),
-
-      # The "ordering" attribute of <histogram_suffixes> only allow
-      # "suffix", "prefix" or "prefix," followed by a non-negative integer
-      ('BadOrderingIllegalPunctuation', XML_RIGHT_ORDER, 'prefix,2', 'prefix-2'
-       ),
-      ('BadOrderingNonNumber', XML_RIGHT_ORDER, 'prefix,2', 'prefix,two'),
-  ])
+    ]
+  )
   def testRegex(self, _, pretty_input_xml, original_string, bad_string):
     BAD_XML = pretty_input_xml.replace(original_string, bad_string)
     with self.assertRaises(ValueError) as context:
       histogram_configuration_model.PrettifyTree(
-          etree_util.ParseXMLString(BAD_XML))
+        etree_util.ParseXMLString(BAD_XML)
+      )
     self.assertIn(bad_string, str(context.exception))
     self.assertIn('does not match regex', str(context.exception))
 
-  @parameterized.expand([
+  @parameterized.expand(
+    [
       # Test prettify already pretty XML to verify the pretty-printed version
       # is the same.
       ('AlreadyPrettyXml', PRETTY_XML_WITH_TOKEN, PRETTY_XML_WITH_TOKEN),
-      ('ChildrenOrder', XML_WRONG_VARIANT_CHILDREN_ORDER,
-       PRETTY_XML_WITH_TOKEN),
+      (
+        'ChildrenOrder',
+        XML_WRONG_VARIANT_CHILDREN_ORDER,
+        PRETTY_XML_WITH_TOKEN,
+      ),
       ('VariantOrder', XML_WRONG_VARIANT_ORDER, PRETTY_XML_WITH_TOKEN),
-      ('HistogramVariantsOrder', XML_WRONG_HISTOGRAM_VARIANTS_ORDER,
-       PRETTY_XML_WITH_TOKEN),
-  ])
+      (
+        'HistogramVariantsOrder',
+        XML_WRONG_HISTOGRAM_VARIANTS_ORDER,
+        PRETTY_XML_WITH_TOKEN,
+      ),
+    ]
+  )
   def testTokenPrettify(self, _, input_xml, expected_xml):
     result = histogram_configuration_model.PrettifyTree(
-        etree_util.ParseXMLString(input_xml))
+      etree_util.ParseXMLString(input_xml)
+    )
     self.maxDiff = None
     self.assertMultiLineEqual(expected_xml, result.strip())
 
@@ -578,14 +465,17 @@ class HistogramXmlTest(unittest.TestCase):
     config_bad = config.format(improvement_tag=improvement_tag_bad)
 
     result = histogram_configuration_model.PrettifyTree(
-        etree_util.ParseXMLString(config_good))
+      etree_util.ParseXMLString(config_good)
+    )
     self.maxDiff = None
     self.assertMultiLineEqual(config_good.strip(), result.strip())
 
-    with self.assertRaisesRegex(ValueError,
-                                'direction "" does not match regex'):
+    with self.assertRaisesRegex(
+      ValueError, 'direction "" does not match regex'
+    ):
       histogram_configuration_model.PrettifyTree(
-          etree_util.ParseXMLString(config_bad))
+        etree_util.ParseXMLString(config_bad)
+      )
 
 
 if __name__ == '__main__':

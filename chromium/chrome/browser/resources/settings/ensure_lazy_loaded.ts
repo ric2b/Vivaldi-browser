@@ -14,27 +14,28 @@ export function ensureLazyLoaded(): Promise<void> {
     script.src = getTrustedScriptURL`./lazy_load.js`;
     document.body.appendChild(script);
 
-    lazyLoadPromise =
-        Promise
-            .all([
-              'settings-appearance-page', 'settings-autofill-section',
-              'settings-payments-section',
-              'settings-clear-browsing-data-dialog',
-              //NOTE(ondrej@vivaldi.com): VB-117777
-              //'settings-search-engines-page',
-              'settings-a11y-page', 'settings-downloads-page',
-              // <if expr="not is_chromeos">
-              'settings-languages-page',
-              // </if>
-              'settings-reset-page',
-              // <if expr="not is_chromeos">
-              'settings-system-page',
-              // </if>
-              // <if expr="not is_chromeos and not is_macosx">
-              'settings-edit-dictionary-page',
-              // </if>
-            ].map(name => customElements.whenDefined(name)))
-            .then(() => {});
+    lazyLoadPromise = Promise
+                          .all([
+                            'settings-appearance-page',
+                            'settings-contact-info-page',
+                            'settings-payments-page',
+                            'settings-clear-browsing-data-dialog',
+                            //NOTE(ondrej@vivaldi.com): VB-117777
+                            //'settings-search-engines-page',
+                            'settings-a11y-page',
+                            'settings-downloads-page',
+                            // <if expr="not is_chromeos">
+                            'settings-languages-page',
+                            // </if>
+                            'settings-reset-page',
+                            // <if expr="not is_chromeos">
+                            'settings-system-page',
+                            // </if>
+                            // <if expr="not is_chromeos and not is_macosx">
+                            'settings-edit-dictionary-page',
+                            // </if>
+                          ].map(name => customElements.whenDefined(name)))
+                          .then(() => {});
   }
   return lazyLoadPromise;
 }

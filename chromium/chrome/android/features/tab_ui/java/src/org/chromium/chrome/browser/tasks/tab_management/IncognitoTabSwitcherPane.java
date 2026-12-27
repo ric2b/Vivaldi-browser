@@ -197,7 +197,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
                         R.drawable.tab_switcher_new_tab_56dp); // Vivaldi
         mEnabledNewTabButtonData =
                 new DelegateButtonData.Builder(newTabButtonData)
-                        .setOnPress(newTabButtonClickListener::onClick)
+                        .setOnPress(this::onNewTabButtonClicked)
                         .build();
         mDisabledNewTabButtonData = new DelegateButtonData.Builder(newTabButtonData).build();
 

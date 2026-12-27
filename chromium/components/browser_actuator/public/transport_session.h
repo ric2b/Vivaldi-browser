@@ -10,11 +10,11 @@
 #include "base/types/expected.h"
 #include "components/browser_actuator/public/common.h"
 
-namespace browser_actuator {
+namespace google::protobuf {
+class MessageLite;
+}  // namespace google::protobuf
 
-enum class SendMessageError {
-  kChannelDisconnected,
-};
+namespace browser_actuator {
 
 // Represents an active session for a task shared between the browser and
 // server.
@@ -25,11 +25,13 @@ class TransportSession {
   virtual std::string_view GetSessionId() const = 0;
 
   // Sends a message upstream.
-  // TODO(crbug.com/532660606): Replace this raw payload with a structured
-  // type once outgoing payload protos are finalized.
-  virtual base::expected<void, SendMessageError> SendMessage(
+  virtual base::expected<void, SendUpstreamMessageError> SendUpstreamMessage(
       PayloadType payload_type,
-      std::string_view payload) = 0;
+      const google::protobuf::MessageLite& message) = 0;
+
+  // Dispatches an incoming message to handlers registered for payload_type.
+  virtual void OnMessage(PayloadType payload_type,
+                         const google::protobuf::MessageLite& message) = 0;
 };
 
 }  // namespace browser_actuator

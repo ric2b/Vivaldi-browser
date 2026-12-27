@@ -260,6 +260,7 @@ component("chromium_sqlite3") {
   }
 
   deps = [ "//third_party/icu" ]
+  check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
 }
 
 # Similar to component("chromium_sqlite") above, but uses the developer tools
@@ -339,6 +340,7 @@ source_set("dev_sqlite3") {
   }
 
   deps = [ "//third_party/icu" ]
+  check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
 }
 
 config("sqlite_export") {
@@ -479,6 +481,7 @@ fuzzer_test("sqlite3_lpm_fuzzer") {
   ]
   deps = [
     ":sqlite3_lpm_fuzzer_core",
+    ":sqlite3_lpm_fuzzer_input_fuzzable",
     "//base",
     "//third_party/libprotobuf-mutator",
   ]
@@ -502,6 +505,7 @@ fuzzer_test("sqlite3_fts3_lpm_fuzzer") {
   ]
   deps = [
     ":sqlite3_lpm_fuzzer_core",
+    ":sqlite3_lpm_fuzzer_input_fuzzable",
     "//base",
     "//third_party/libprotobuf-mutator",
   ]
@@ -532,6 +536,7 @@ fuzzer_test("sqlite3_select_printf_lpm_fuzzer") {
   ]
   deps = [
     ":sqlite3_lpm_fuzzer_core",
+    ":sqlite3_lpm_fuzzer_input_fuzzable",
     "//base",
     "//third_party/libprotobuf-mutator",
   ]
@@ -549,6 +554,7 @@ fuzzer_test("sqlite3_select_strftime_lpm_fuzzer") {
   ]
   deps = [
     ":sqlite3_lpm_fuzzer_core",
+    ":sqlite3_lpm_fuzzer_input_fuzzable",
     "//base",
     "//third_party/libprotobuf-mutator",
   ]
@@ -566,6 +572,7 @@ fuzzer_test("sqlite3_select_expr_lpm_fuzzer") {
   ]
   deps = [
     ":sqlite3_lpm_fuzzer_core",
+    ":sqlite3_lpm_fuzzer_input_fuzzable",
     "//base",
     "//third_party/libprotobuf-mutator",
   ]

@@ -388,6 +388,7 @@ message ClipboardExtractedData {
 }
 
 // Verdict based on IntelligentScanInfo included in ClientPhishingRequest
+// LINT.IfChange(IntelligentScanVerdict)
 enum IntelligentScanVerdict {
   INTELLIGENT_SCAN_VERDICT_UNSPECIFIED = 0;
   INTELLIGENT_SCAN_VERDICT_SAFE = 1;
@@ -395,9 +396,11 @@ enum IntelligentScanVerdict {
   SCAM_EXPERIMENT_VERDICT_2 = 3;
   SCAM_EXPERIMENT_VERDICT_3 = 4;
   SCAM_EXPERIMENT_VERDICT_4 = 5;
+  SCAM_EXPERIMENT_VERDICT_BILLING = 6;
   SCAM_EXPERIMENT_CATCH_ALL_ENFORCEMENT = 999;
   SCAM_EXPERIMENT_CATCH_ALL_TELEMETRY = 1000;
 }
+// LINT.ThenChange(//tools/metrics/histograms/metadata/sb_client/enums.xml:IntelligentScanVerdict)
 
 message ClientPhishingResponse {
   required bool phishy = 1;
@@ -1830,8 +1833,8 @@ message ClientSafeBrowsingReportRequest {
     URL_SUSPICIOUS = 15;
     BILLING = 16;
     APK_DOWNLOAD = 17;
-    BLOCKED_AD_REDIRECT = 19;
-    BLOCKED_AD_POPUP = 20;
+    BLOCKED_AD_REDIRECT = 19 [deprecated = true];
+    BLOCKED_AD_POPUP = 20 [deprecated = true];
     HASH_PREFIX_REAL_TIME_EXPERIMENT = 21 [deprecated = true];
     PHISHY_SITE_INTERACTIONS = 22;
     WARNING_SHOWN = 23;
@@ -1847,7 +1850,7 @@ message ClientSafeBrowsingReportRequest {
     URL_REALTIME_AND_HASH_REALTIME_DISCREPANCY = 27;
     // Triggered by a redirect to an external app, either through an
     // external protocol scheme (e.g. mailto://) or an Intent.
-    EXTERNAL_APP_REDIRECT = 28;
+    EXTERNAL_APP_REDIRECT = 28 [deprecated = true];
     // Analogous to DANGEROUS_DOWNLOAD_RECOVERY and DANGEROUS_DOWNLOAD_WARNING,
     // but used only for download warnings in Chrome on Android.
     DANGEROUS_DOWNLOAD_WARNING_ANDROID = 29;
@@ -2294,6 +2297,7 @@ message ClientSafeBrowsingReportRequest {
       UWS_INTERSTITIAL = 4;
       BILLING_INTERSTITIAL = 5;
       BINARY_MALWARE_DOWNLOAD_WARNING = 6;
+      SUSPICIOUS_SITE_WARNING = 7;
     }
     optional WarningUXType warning_type = 1;
 
@@ -2883,20 +2887,8 @@ message ExtensionTelemetryReportRequest {
   // Tracks the current setting of developer mode in chrome://extensions page.
   optional bool developer_mode_enabled = 4;
 
-  // DEPRECATED.
-  // TODO(crbug.com/367327319): Clean up after new proto is live.
-  enum ManagementAuthorityTrustworthiness {
-    NONE = 0;           // No management authority found.
-    LOW = 1;            // Local device management authority.
-    TRUSTED = 2;        // Non-local management authority.
-    FULLY_TRUSTED = 3;  // Cryptographically verifiable policy source
-                        // e.g. CBCM, ChromeOS.
-  }
-
-  // DEPRECATED.
-  // TODO(crbug.com/367327319): Clean up after new proto is live.
-  optional ManagementAuthorityTrustworthiness
-      management_authority_trustworthiness = 5 [deprecated = true];
+  reserved 5;
+  reserved "management_authority_trustworthiness";
 
   // Level of trustworthiness of a management authority entity.
   enum ManagementAuthority {

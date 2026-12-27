@@ -2,6 +2,22 @@
 
 import("//build/config/apple/swift_source_set.gni")
 
+source_set("vivaldi_tab_insertion") {
+  sources = [
+    "vivaldi_tab_insertion.h",
+    "vivaldi_tab_insertion.mm",
+  ]
+
+  deps = [
+    "//base",
+    "//components/prefs",
+    "//ios/chrome/browser/shared/model/application_context",
+    "//ios/chrome/browser/shared/model/web_state_list",
+    "//ios/web/public",
+    "//url",
+  ]
+}
+
 source_set("vivaldi_tab_settings") {
   sources = [
     "vivaldi_ntp_type.h",
@@ -17,6 +33,7 @@ source_set("vivaldi_tab_settings") {
     "vivaldi_tab_stack_style.h",
   ]
   deps = [
+    ":vivaldi_tab_insertion",
     ":vivaldi_tab_settings_swift",
     "resources:assets",
     "//base",

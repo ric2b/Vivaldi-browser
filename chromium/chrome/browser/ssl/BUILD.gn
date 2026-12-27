@@ -9,7 +9,7 @@ source_set("ssl") {
   public = [
     "ask_before_http_dialog_controller.h",
     "chrome_security_blocking_page_factory.h",
-    "chrome_security_state_tab_helper.h",
+    "chrome_security_state_util.h",
     "connection_help_tab_helper.h",
     "daily_navigation_counter.h",
     "https_defaulted_callbacks.h",
@@ -25,7 +25,9 @@ source_set("ssl") {
     "sct_reporting_service_factory.h",
     "secure_origin_policy_handler.h",
     "secure_origin_prefs_observer.h",
+    "security_state_event_observer.h",
     "ssl_client_certificate_selector.h",
+    "ssl_config_overlay.h",
     "ssl_config_service_manager.h",
     "ssl_error_controller_client.h",
     "stateful_ssl_host_state_delegate_factory.h",
@@ -35,6 +37,7 @@ source_set("ssl") {
   public_deps = [
     "//base",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/safe_browsing:advanced_protection",
     "//components/captive_portal/core:buildflags",
     "//components/infobars/core",
     "//components/keyed_service/core",
@@ -77,14 +80,7 @@ source_set("ssl") {
       "generated_https_first_mode_pref.h",
       "ssl_client_auth_observer.h",
     ]
-    public_deps += [
-      "//chrome/browser/safe_browsing:advanced_protection",
-      "//ui/views",
-    ]
-  }
-
-  if (is_chromeos) {
-    public += [ "ssl_config_overlay.h" ]
+    public_deps += [ "//ui/views" ]
   }
 }
 
@@ -92,7 +88,7 @@ source_set("impl") {
   sources = [
     "ask_before_http_dialog_controller.cc",
     "chrome_security_blocking_page_factory.cc",
-    "chrome_security_state_tab_helper.cc",
+    "chrome_security_state_util.cc",
     "connection_help_tab_helper.cc",
     "daily_navigation_counter.cc",
     "https_defaulted_callbacks.cc",
@@ -108,6 +104,8 @@ source_set("impl") {
     "sct_reporting_service_factory.cc",
     "secure_origin_policy_handler.cc",
     "secure_origin_prefs_observer.cc",
+    "security_state_event_observer.cc",
+    "ssl_config_overlay.cc",
     "ssl_config_service_manager.cc",
     "ssl_error_controller_client.cc",
     "stateful_ssl_host_state_delegate_factory.cc",
@@ -135,6 +133,7 @@ source_set("impl") {
     "//chrome/browser/safe_browsing:advanced_protection",
     "//chrome/browser/safe_browsing:metrics_collector",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tab_contents",
     "//chrome/browser/ui/tabs:tabs_public",
@@ -172,16 +171,18 @@ source_set("impl") {
     deps += [
       "//chrome/browser:certificate_viewer",
       "//chrome/browser/extensions",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/web_applications",
     ]
   }
 
   if (is_chromeos) {
-    sources += [ "ssl_config_overlay.cc" ]
     deps += [
       "//chrome/browser/ash/policy/core",
       "//chrome/browser/ash/profiles",
+      "//chrome/browser/ui:settings_window_manager_chromeos",
     ]
   }
 }
@@ -198,6 +199,7 @@ source_set("test_support") {
   ]
 
   public_deps = [
+    ":ssl",
     "//base",
     "//components/security_state/core",
     "//content/public/browser",
@@ -259,7 +261,7 @@ source_set("unit_tests") {
   sources = [
     "daily_navigation_counter_unittest.cc",
     "https_first_mode_settings_tracker_unittest.cc",
-    "security_state_tab_helper_unittest.cc",
+    "ssl_config_overlay_unittest.cc",
     "ssl_config_service_manager_unittest.cc",
   ]
 
@@ -269,6 +271,7 @@ source_set("unit_tests") {
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/safe_browsing:advanced_protection",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/prefs:test_support",
     "//components/site_engagement/core",
     "//content/test:test_support",
@@ -286,10 +289,6 @@ source_set("unit_tests") {
     sources += [ "known_interception_disclosure_message_delegate_unittest.cc" ]
     deps += [ "//components/messages/android:test_support" ]
   }
-
-  if (is_chromeos) {
-    sources += [ "ssl_config_overlay_unittest.cc" ]
-  }
 }
 
 if (!is_android) {
@@ -306,7 +305,6 @@ if (!is_android) {
       "ocsp_browsertest.cc",
       "security_state_tab_helper_browsertest.cc",
       "ssl_browsertest.cc",
-      "ssl_fenced_frame_browsertest.cc",
       "ssl_prerender_browsertest.cc",
       "stateful_ssl_host_state_delegate_test.cc",
     ]
@@ -316,17 +314,23 @@ if (!is_android) {
       ":ssl",
       ":test_support",
       "//base",
+      "//build:branding_buildflags",
       "//chrome/browser:chrome_content_browser_client",
       "//chrome/browser/captive_portal",
       "//chrome/browser/interstitials:idn_test_support",
       "//chrome/browser/interstitials:test_support",
       "//chrome/browser/policy:test_support",
       "//chrome/browser/preloading/prerender",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui:tab_ui_helper",
+      "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/ui/webui/certificate_viewer",
       "//chrome/browser/web_applications:web_applications_test_support",
       "//chrome/test:test_support",
       "//chrome/test:test_support_ui",
+      "//chrome/test/base:test_launcher_utils",
       "//components/captive_portal/content",
       "//components/embedder_support",
       "//components/error_page/content/browser",
@@ -369,6 +373,9 @@ if (!is_android) {
       "//base",
       "//chrome/browser/history:test_support",
       "//chrome/browser/interstitials:test_support",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/web_applications:web_applications_test_support",
       "//chrome/test:test_support",
@@ -395,8 +402,10 @@ source_set("platform_browser_tests") {
     ":ssl",
     ":test_support",
     "//base",
+    "//chrome/browser/infobars",
     "//chrome/browser/interstitials:test_support",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_test_utils",
     "//components/infobars/content",
     "//content/test:test_support",
     "//net",
@@ -405,6 +414,8 @@ source_set("platform_browser_tests") {
 
   if (is_android) {
     deps += [ "//components/messages/android:test_support" ]
+  } else {
+    deps += [ "//chrome/browser/ui/browser_window" ]
   }
 }
 
@@ -421,6 +432,7 @@ if (is_android) {
       ":ssl",
       "//base",
       "//chrome/test:test_support",
+      "//chrome/test/base:chrome_test_utils",
       "//content/test:test_support",
       "//testing/gtest",
     ]

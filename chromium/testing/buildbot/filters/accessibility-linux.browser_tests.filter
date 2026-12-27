@@ -227,6 +227,7 @@
 -AccessibilityLabelsBrowserTest.NotEnabledWithoutScreenReader
 -All/PdfOcrControllerBrowserTest.NotEnabledWithoutScreenReader/0
 -AXMainNodeAnnotatorControllerBrowserTest.NotEnabledWithoutScreenReader
+-DownloadToolbarUIControllerBrowserTest.AutoCloseDelayDefaultAndAccessibility
 -PersistentBackground/AutomationApiTestWithContextType.ImageLabels/0
 -PersistentBackground/AutomationApiTestWithContextType.TestRendererAccessibilityEnabled/0
 -ServiceWorker/AutomationApiTestWithContextType.ImageLabels/0
@@ -240,4 +241,15 @@
 -PasswordGenerationInteractiveTest.PopupShownManuallyAndPasswordErased
 -PasswordGenerationInteractiveTest.PopupShownAndPasswordSelected
 
-# Flaky on Linux accessibility: crbug.com/450169384
+# Times out on Linux accessibility: crbug.com/546479367
+-PKIMetadataComponentChromeRootStoreMtcMetadataTest.Revocation*
+
+# Flaky: crbug.com/546808320
+-CrComponentsSearchboxTest.SearchboxIconTest
+-CrComponentsSearchboxTest.SearchboxIconTest__CrComponentsSearchboxIconTest_inSearchbox_renders_favicon_for_navigation_match
+
+# Times out on Linux accessibility: https://crbug.com/553341288
+-TranslateManagerBrowserTest.IsReadingModeOpen
+
+# Fails or crashes: https://crbug.com/562962226
+NewTabPageAppTest.VoiceSearchCoherence

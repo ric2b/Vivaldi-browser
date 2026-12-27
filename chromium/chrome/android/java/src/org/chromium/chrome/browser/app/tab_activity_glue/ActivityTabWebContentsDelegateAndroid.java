@@ -15,18 +15,18 @@ import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Rect;
 import android.media.AudioManager;
+import android.os.Build;
 import android.view.KeyEvent;
 import android.view.View;
 
+import androidx.annotation.ChecksSdkIntAtLeast;
 import androidx.annotation.VisibleForTesting;
 
-import org.chromium.base.AconfigFlaggedApiDelegate;
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApiCompatibilityUtils;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.DeviceInfo;
-import org.chromium.base.JniOnceCallback;
 import org.chromium.base.Log;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
@@ -45,11 +45,10 @@ import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.fullscreen.FullscreenOptions;
 import org.chromium.chrome.browser.init.ChromeActivityNativeDelegate;
 import org.chromium.chrome.browser.media.PictureInPicture;
-import org.chromium.chrome.browser.media.immersive_playback.ImmersivePlaybackSnackbarController;
+import org.chromium.chrome.browser.media.immersive_playback.ImmersivePlaybackMessageController;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.policy.PolicyAuditor;
 import org.chromium.chrome.browser.policy.PolicyAuditor.AuditEvent;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.InterceptNavigationDelegateTabHelper;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
@@ -68,7 +67,8 @@ import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.util.PictureInPictureWindowOptions;
 import org.chromium.chrome.browser.util.WindowFeatures;
 import org.chromium.components.embedder_support.contextmenu.ContextMenuUtils;
-import org.chromium.components.embedder_support.delegate.WebContentsDelegateAndroid;
+import org.chromium.components.embedder_support.delegate.WebContentsDelegateAndroid.ImmersivePlaybackConfirmationCallback;
+import org.chromium.components.messages.MessageDispatcherProvider;
 import org.chromium.content_public.browser.ImmersivePlaybackConfirmationStatus;
 import org.chromium.content_public.browser.ImmersiveProjectionType;
 import org.chromium.content_public.browser.ImmersiveStereoMode;
@@ -84,7 +84,7 @@ import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.mojom.WindowOpenDisposition;
 import org.chromium.url.GURL;
 
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
@@ -110,8 +110,7 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
     private final Supplier<@Nullable ModalDialogManager> mModalDialogManagerSupplier;
     private final TabObserver mTabObserver;
     private final @Nullable ExclusiveAccessManager mExclusiveAccessManager;
-    private final @Nullable ImmersivePlaybackSnackbarController
-            mImmersivePlaybackSnackbarController;
+    private final @Nullable ImmersivePlaybackMessageController mImmersivePlaybackMessageController;
 
     public ActivityTabWebContentsDelegateAndroid(
             Tab tab,
@@ -137,17 +136,17 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
         mCompositorViewHolderSupplier = compositorViewHolderSupplier;
         mModalDialogManagerSupplier = modalDialogManagerSupplier;
         mExclusiveAccessManager = exclusiveAccessManager;
-        mImmersivePlaybackSnackbarController =
+        mImmersivePlaybackMessageController =
                 isImmersivePlaybackEnabled()
-                        ? new ImmersivePlaybackSnackbarController(
+                        ? new ImmersivePlaybackMessageController(
                                 activity,
-                                snackbarManagerSupplier,
+                                () -> MessageDispatcherProvider.from(tab.getWindowAndroid()),
                                 modalDialogManagerSupplier,
                                 tab,
                                 fullscreenManager)
                         : null;
         mTabObserver =
-                new EmptyTabObserver() {
+                new TabObserver() {
                     @Override
                     public void onActivityAttachmentChanged(
                             Tab tab, @Nullable WindowAndroid window) {
@@ -175,7 +174,10 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
     }
 
     @Override
-    public int getDisplayMode() {
+    public @DisplayMode.EnumType int getDisplayMode() {
+        if (isFullscreen()) {
+            return DisplayMode.FULLSCREEN;
+        }
         return DisplayMode.BROWSER;
     }
 
@@ -205,6 +207,14 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
                     ? mFullscreenManager.getPersistentFullscreenMode()
                     : false;
         }
+    }
+
+    /**
+     * Returns whether the application is confirmed to be in persistent/immersive fullscreen mode
+     * (excluding pending transitions).
+     */
+    protected boolean isFullscreen() {
+        return mFullscreenManager != null && mFullscreenManager.getPersistentFullscreenMode();
     }
 
     @Override
@@ -257,7 +267,7 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
 
     @Override
     protected boolean addNewContents(
-            WebContents sourceWebContents,
+            @Nullable WebContents sourceWebContents,
             WebContents webContents,
             GURL targetUrl,
             int disposition,
@@ -282,13 +292,29 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
                             mActivity, webContents, pictureInPictureWindowOptions);
         }
 
-        final CompletableFuture<Boolean> addTabToModel = new CompletableFuture<Boolean>();
+        boolean isGrouped = mTab.getTabGroupId() != null;
+        @TabLaunchType int tabLaunchType;
+        if (disposition == WindowOpenDisposition.NEW_BACKGROUND_TAB) {
+            tabLaunchType =
+                    isGrouped
+                            ? TabLaunchType.FROM_LONGPRESS_BACKGROUND_IN_GROUP
+                            : TabLaunchType.FROM_LONGPRESS_BACKGROUND;
+        } else if (disposition == WindowOpenDisposition.NEW_FOREGROUND_TAB) {
+            tabLaunchType =
+                    isGrouped
+                            ? TabLaunchType.FROM_LONGPRESS_FOREGROUND_IN_GROUP
+                            : TabLaunchType.FROM_LONGPRESS_FOREGROUND;
+        } else {
+            tabLaunchType = TabLaunchType.FROM_LONGPRESS_FOREGROUND;
+        }
+
+        final CompletableFuture<Boolean> addTabToModel = new CompletableFuture<>();
         final Tab tab =
                 tabCreator.createTabWithWebContents(
                         mTab,
                         /* shouldPin= */ false,
                         webContents,
-                        TabLaunchType.FROM_LONGPRESS_FOREGROUND,
+                        tabLaunchType,
                         targetUrl,
                         addTabToModel);
         if (tab == null) return false;
@@ -320,6 +346,10 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
             }
         }
 
+        if (sourceWebContents == null) {
+            return true;
+        }
+
         Tab sourceTab = fromWebContents(sourceWebContents);
         if (sourceTab == null) {
             return true;
@@ -342,9 +372,10 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
             // Set notify to false so snackbar to undo the grouping will not be shown.
             if (tabModel != null
                     && tabModel.isTabInTabGroup(sourceTab)
+                    && !Objects.equals(newTab.getTabGroupId(), sourceTab.getTabGroupId())
                     && tabModel.isTabModelRestored()) {
                 tabModel.mergeListOfTabsToGroup(
-                        Arrays.asList(newTab),
+                        Collections.singletonList(newTab),
                         sourceTab,
                         /* notify= */ TabGroupMergeNotificationType.DONT_NOTIFY);
                 if (mChromeActivityNativeDelegate != null) {
@@ -447,18 +478,34 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
     public boolean takeFocus(boolean reverse) {
         if (mActivity == null) return false;
         if (reverse) {
+            // The tab sharing toolbar is the bottommost top control, sitting directly above the
+            // web contents, so reverse traversal must land there before continuing up to the
+            // browser toolbar. FOCUS_BACKWARD makes the container walk its descendants in reverse
+            // order, so focus lands on its last focusable item. The container is absent when the
+            // feature is disabled, and hidden when no sharing session is active in this window;
+            // in both cases we fall through to the toolbar buttons below.
+            View tabSharingToolbar = mActivity.findViewById(R.id.tab_sharing_toolbar_container);
+            if (tabSharingToolbar != null
+                    && tabSharingToolbar.isShown()
+                    && tabSharingToolbar.requestFocus(View.FOCUS_BACKWARD)) {
+                return true;
+            }
+
+            // TODO(crbug.com/561238564): The bookmark bar is also a focusable top control below
+            // the browser toolbar and is skipped by reverse traversal for the same reason. It
+            // needs equivalent handling here.
             View menuButton = mActivity.findViewById(R.id.menu_button);
             if (menuButton != null && menuButton.isShown()) {
-                return menuButton.requestFocus();
+                return menuButton.requestFocus(View.FOCUS_BACKWARD);
             }
 
             View tabSwitcherButton = mActivity.findViewById(R.id.tab_switcher_button);
             if (tabSwitcherButton != null && tabSwitcherButton.isShown()) {
-                return tabSwitcherButton.requestFocus();
+                return tabSwitcherButton.requestFocus(View.FOCUS_BACKWARD);
             }
         } else {
             View urlBar = mActivity.findViewById(R.id.url_bar);
-            if (urlBar != null) return urlBar.requestFocus();
+            if (urlBar != null) return urlBar.requestFocus(View.FOCUS_FORWARD);
         }
         return false;
     }
@@ -483,9 +530,11 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
             // Handle the Escape key here (instead of in KeyboardShortcuts.java), so it doesn't
             // interfere with other parts of the activity (e.g. the URL bar).
             // TODO(crbug.com/537851949): Audit Escape key usage and behavior.
-            if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE
+                    && event.hasNoModifiers()
+                    && event.getRepeatCount() == 0) {
                 WebContents wc = mTab.getWebContents();
-                if (wc != null) wc.stop();
+                if (wc != null && wc.isLoading()) wc.stop();
                 return;
             }
         }
@@ -622,25 +671,13 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
     public void requestImmersivePlaybackConfirmation(
             @ImmersiveStereoMode int stereoMode,
             @ImmersiveProjectionType int projectionType,
-            JniOnceCallback<Integer> callback) {
-        if (!isImmersivePlaybackEnabled() || mImmersivePlaybackSnackbarController == null) {
+            ImmersivePlaybackConfirmationCallback callback) {
+        if (!isImmersivePlaybackEnabled() || mImmersivePlaybackMessageController == null) {
             callback.onResult(ImmersivePlaybackConfirmationStatus.FAILED);
             return;
         }
 
-        mImmersivePlaybackSnackbarController.show(
-                (status, selectedStereoMode, selectedProjectionType) -> {
-                    // Pack the results into a single integer:
-                    // status (4 bits) | stereoMode (4 bits) | projectionType (4 bits).
-                    int packedResult =
-                            status | (selectedStereoMode << 4) | (selectedProjectionType << 8);
-                    callback.onResult(packedResult);
-                },
-                stereoMode,
-                projectionType,
-                // TODO(b/512831252): Instead of using a delay, we should properly handle
-                // interference with the ExclusiveAccess feature snackbars.
-                /* delayMs= */ 2000);
+        mImmersivePlaybackMessageController.show(callback, stereoMode, projectionType);
     }
 
     @Override
@@ -745,15 +782,11 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
      * Checks if Document Picture-in-Picture is enabled. This is true if we both have the permission
      * to enter Picture-in-Picture mode and the Android API to go into pinned mode is supported.
      */
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.CINNAMON_BUN)
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
     protected boolean isDocumentPictureInPictureEnabled() {
-        final AconfigFlaggedApiDelegate delegate = AconfigFlaggedApiDelegate.getInstance();
-        if (delegate == null) {
-            Log.w(TAG, "isDocumentPictureInPictureEnabled: AconfigFlaggedApiDelegate is null");
-            return false;
-        }
-
-        return isPictureInPictureEnabled() && delegate.isRequestPinnedWindowingLayerSupported();
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
+                && isPictureInPictureEnabled();
     }
 
     @Override
@@ -859,14 +892,14 @@ public class ActivityTabWebContentsDelegateAndroid extends TabWebContentsDelegat
         return TabModelUtils.getTabModelByTab(tab);
     }
 
-    protected Tab fromWebContents(WebContents webContents) {
+    protected @Nullable Tab fromWebContents(WebContents webContents) {
         return TabUtils.fromWebContents(webContents);
     }
 
     @Override
     public void destroy() {
-        if (mImmersivePlaybackSnackbarController != null) {
-            mImmersivePlaybackSnackbarController.dismiss();
+        if (mImmersivePlaybackMessageController != null) {
+            mImmersivePlaybackMessageController.dismiss();
         }
         mTab.removeObserver(mTabObserver);
     }

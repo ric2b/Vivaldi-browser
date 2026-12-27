@@ -9,12 +9,10 @@
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
-#include "components/ad_blocker/core/adblock_known_sources_handler_impl.h"
 #include "components/ad_blocker/core/adblock_resources.h"
 #include "components/ad_blocker/core/adblock_rule_manager_impl.h"
 #include "components/ad_blocker/core/adblock_rule_service_storage.h"
 #include "components/ad_blocker/ios/adblock_organized_rules_manager.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
 #include "components/ad_blocker/public/ios/adblock_rule_service.h"
 #include "components/prefs/pref_change_registrar.h"
 
@@ -47,37 +45,32 @@ class RuleServiceImpl : public RuleService,
   bool IsLoaded() const override;
   void AddObserver(RuleService::Observer* observer) override;
   void RemoveObserver(RuleService::Observer* observer) override;
-  bool IsApplyingRules(RuleGroup group) override;
+  bool IsApplyingRules() override;
   void SetIncognitoBrowserState(web::BrowserState* browser_state) override;
-  bool IsPartnerListAllowedDocument(RuleGroup group, GURL url) override;
-  IndexBuildResult GetRulesIndexBuildResult(RuleGroup group) override;
+  bool IsPartnerListAllowedDocument(GURL url) override;
+  BlockingCategoryArray<std::optional<RulesOrganizerResult>>
+  GetOrganizerBuildResult() override;
   RuleManager* GetRuleManager() override;
-  KnownRuleSourcesHandler* GetKnownSourcesHandler() override;
 
   // Implementing RuleServiceStorageDelegate
   void OnStorageDoneLoading(
       RuleServiceStorageDelegate::LoadResult load_result) override;
-  std::string GetRulesIndexChecksum(RuleGroup group) override;
+  const RuleManagerImpl& GetRuleManagerImpl() override;
+  std::optional<std::string> GetRulesIndexChecksum() override;
 
   // Implementing KeyedService
   void Shutdown() override;
 
-  // Implementing RuleManager::Observer
-  void OnExceptionListChanged(RuleGroup group,
-                              RuleManager::ExceptionsList list) override;
-
  private:
-  void OnFullyLoaded(
-      RuleGroupArray<std::unique_ptr<AdBlockerContentRuleListProvider>>
-          loaded_content_rule_list_providers,
-      RuleServiceStorageDelegate::LoadResult load_result);
-  void OnRulesIndexChanged(RuleGroup group,
-                           RuleService::IndexBuildResult build_result);
+  void OnFullyLoaded(std::unique_ptr<AdBlockerContentRuleListProvider>
+                         loaded_content_rule_list_providers,
+                     RuleServiceStorageDelegate::LoadResult load_result);
+  void OnOrganizedRulesChanged(
+      BlockingCategory category,
+      RuleService::RulesOrganizerResult organizer_result);
 
-  void OnStartApplyingRules(RuleGroup group);
-  void OnDoneApplyingRules(RuleGroup group);
-
-  void OnEnableDocumentBlockingChanged();
+  void OnStartApplyingRules();
+  void OnDoneApplyingRules();
 
   const raw_ptr<web::BrowserState> browser_state_;
   raw_ptr<web::BrowserState> incognito_browser_state_ = nullptr;
@@ -92,8 +85,7 @@ class RuleServiceImpl : public RuleService,
       on_storage_loaded_;
   bool is_loaded_ = false;
   std::optional<RuleManagerImpl> rule_manager_;
-  std::optional<KnownRuleSourcesHandlerImpl> known_sources_handler_;
-  RuleGroupArray<std::optional<OrganizedRulesManager>> organized_rules_manager_;
+  std::optional<OrganizedRulesManager> organized_rules_manager_;
 
   std::optional<Resources> resources_;
   std::unique_ptr<ContentInjectionHandler> content_injection_handler_;

@@ -6,6 +6,8 @@ import("//mojo/public/tools/bindings/mojom.gni")
 import("//third_party/protobuf/proto_library.gni")
 
 mojom_component("base") {
+  generate_rust = true
+  generate_blink = true
   generate_java = true
   sources = [
     "absl_status.mojom",
@@ -28,6 +30,7 @@ mojom_component("base") {
     "jserror.mojom",
     "language_tag.mojom",
     "memory_allocator_dump_cross_process_uid.mojom",
+    "memory_limit.mojom",
     "memory_pressure_level.mojom",
     "message_pump_type.mojom",
     "process_id.mojom",
@@ -151,6 +154,20 @@ mojom_component("base") {
       ]
       traits_headers = [ "//mojo/public/cpp/base/byte_string_mojom_traits.h" ]
       traits_public_deps = [ "//mojo/public/cpp/base:shared_typemap_traits" ]
+    },
+    {
+      types = [
+        {
+          mojom = "mojo_base.mojom.MemoryLimit"
+          cpp = "::base::MemoryLimit"
+          copyable_pass_by_value = true
+        },
+      ]
+      traits_headers = [ "//mojo/public/cpp/base/memory_limit_mojom_traits.h" ]
+      traits_public_deps = [
+        "//base",
+        "//mojo/public/cpp/base:shared_typemap_traits",
+      ]
     },
     {
       types = [
@@ -340,19 +357,6 @@ mojom_component("base") {
       ]
 
       traits_headers = [ "//mojo/public/cpp/base/time_mojom_traits.h" ]
-      traits_public_deps = [
-        "//base",
-        "//mojo/public/cpp/base:shared_typemap_traits",
-      ]
-    },
-    {
-      types = [
-        {
-          mojom = "mojo_base.mojom.Token"
-          cpp = "::base::Token"
-        },
-      ]
-      traits_headers = [ "//mojo/public/cpp/base/token_mojom_traits.h" ]
       traits_public_deps = [
         "//base",
         "//mojo/public/cpp/base:shared_typemap_traits",
@@ -600,6 +604,23 @@ mojom_component("base") {
         "//mojo/public/cpp/base:typemap_traits",
       ]
     },
+
+    # Split from `common_typemaps` because `blink_cpp_typemaps` must include
+    # `base_hash_traits.h` so `base::Token` can be used as a key in
+    # `blink::HashMap`, whereas non-Blink targets cannot include Blink headers.
+    {
+      types = [
+        {
+          mojom = "mojo_base.mojom.Token"
+          cpp = "::base::Token"
+        },
+      ]
+      traits_headers = [ "//mojo/public/cpp/base/token_mojom_traits.h" ]
+      traits_public_deps = [
+        "//base",
+        "//mojo/public/cpp/base:shared_typemap_traits",
+      ]
+    },
   ]
 
   if (is_android) {
@@ -691,6 +712,25 @@ mojom_component("base") {
         "//third_party/blink/renderer/platform/mojo/string16_mojom_traits.h",
       ]
     },
+
+    # Includes `base_hash_traits.h` so `base::Token` can be used as a key in
+    # `blink::HashMap` in Blink Mojo bindings.
+    {
+      types = [
+        {
+          mojom = "mojo_base.mojom.Token"
+          cpp = "::base::Token"
+        },
+      ]
+      traits_headers = [
+        "//mojo/public/cpp/base/token_mojom_traits.h",
+        "//third_party/blink/renderer/platform/wtf/base_hash_traits.h",
+      ]
+      traits_public_deps = [
+        "//base",
+        "//mojo/public/cpp/base:shared_typemap_traits",
+      ]
+    },
   ]
 
   ts_typemaps = [
@@ -753,6 +793,8 @@ mojom_component("base") {
 }
 
 mojom_component("protobuf_support") {
+  generate_rust = true
+  generate_blink = true
   sources = [ "proto_wrapper.mojom" ]
   generate_java = true
   webui_module_path = "chrome://resources/mojo/mojo/public/mojom/base"

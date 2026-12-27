@@ -8,8 +8,8 @@ import * as path from 'node:path';
 import type * as puppeteer from 'puppeteer-core';
 
 import {GEN_DIR} from '../../conductor/paths.js';
-import type {DevToolsPage} from '../shared/frontend-helper.js';
-import type {InspectedPage} from '../shared/target-helper.js';
+import type {DevToolsPage} from '../shared/DevToolsPage.js';
+import type {InspectedPage} from '../shared/InspectedPage.js';
 
 import {openSoftContextMenuAndClickOnItem} from './context-menu-helpers.js';
 import {veImpression} from './visual-logging-helpers.js';
@@ -36,12 +36,17 @@ const CLEAR_CONFIGURATION_SELECTOR = '[aria-label="Clear configuration"]';
 export const PAUSE_ON_UNCAUGHT_EXCEPTION_SELECTOR = '.pause-on-uncaught-exceptions';
 export const BREAKPOINT_ITEM_SELECTOR = '.breakpoint-item';
 
-export async function getLineNumberElement(lineNumber: number|string, devToolsPage: DevToolsPage) {
+export async function getLineNumberElement(devToolsPage: DevToolsPage,
+                                           lineNumber: number|string): Promise<puppeteer.ElementHandle<Element>> {
   return await devToolsPage.waitForFunction(async () => {
     const visibleLines = await devToolsPage.$$(CODE_LINE_SELECTOR);
     for (let i = 0; i < visibleLines.length; i++) {
-      const lineValue = await visibleLines[i].evaluate(node => (node as HTMLElement).innerText);
-      if (lineValue === `${lineNumber}`) {
+      // Editors of tabs that aren't currently selected stay in the DOM, but are
+      // hidden. Their gutter elements must not be considered here, as they
+      // cannot be interacted with.
+      const [lineValue, isRendered] = await visibleLines[i].evaluate(
+          node => [(node as HTMLElement).innerText, node.getClientRects().length > 0] as const);
+      if (isRendered && lineValue === `${lineNumber}`) {
         return visibleLines[i];
       }
     }
@@ -49,7 +54,7 @@ export async function getLineNumberElement(lineNumber: number|string, devToolsPa
   });
 }
 
-export async function doubleClickSourceTreeItem(selector: string, devToolsPage: DevToolsPage) {
+export async function doubleClickSourceTreeItem(devToolsPage: DevToolsPage, selector: string): Promise<void> {
   await devToolsPage.click(selector, {clickOptions: {count: 2, offset: {x: 40, y: 10}}});
 }
 
@@ -58,21 +63,21 @@ export async function waitForSourcesPanel(devToolsPage: DevToolsPage): Promise<v
   await devToolsPage.waitFor('.navigator-file-tree-item, .empty-state');
 }
 
-export async function openSourcesPanel(devToolsPage: DevToolsPage) {
+export async function openSourcesPanel(devToolsPage: DevToolsPage): Promise<puppeteer.ElementHandle<Element>> {
   // Locate the button for switching to the sources tab.
   await devToolsPage.click('#tab-sources');
   await waitForSourcesPanel(devToolsPage);
   return await devToolsPage.waitForAria('sources');
 }
 
-export async function openFileInSourcesPanel(
-    testInput: string, devToolsPage: DevToolsPage, inspectedPage: InspectedPage) {
+export async function openFileInSourcesPanel(devToolsPage: DevToolsPage, inspectedPage: InspectedPage,
+                                             testInput: string): Promise<void> {
   await inspectedPage.goToResource(`sources/${testInput}`);
 
   await openSourcesPanel(devToolsPage);
 }
 
-export async function openSnippetsSubPane(devToolsPage: DevToolsPage) {
+export async function openSnippetsSubPane(devToolsPage: DevToolsPage): Promise<void> {
   const root = await devToolsPage.waitFor('.navigator-tabbed-pane');
   await devToolsPage.clickMoreTabsButton(root);
   await devToolsPage.click('[aria-label="Snippets"]');
@@ -87,7 +92,8 @@ export async function openSnippetsSubPane(devToolsPage: DevToolsPage) {
  * doesn't mirror the escaping so it won't be able to wait for the snippet
  * entry in the navigation tree to appear.
  */
-export async function createNewSnippet(snippetName: string, content: string|undefined, devToolsPage: DevToolsPage) {
+export async function createNewSnippet(devToolsPage: DevToolsPage, snippetName: string,
+                                       content?: string): Promise<void> {
   await devToolsPage.click('[aria-label="New snippet"]');
   await devToolsPage.waitFor('[aria-label^="Script snippet"]');
 
@@ -102,27 +108,27 @@ export async function createNewSnippet(snippetName: string, content: string|unde
   }
 }
 
-export async function openOverridesSubPane(devToolsPage: DevToolsPage) {
+export async function openOverridesSubPane(devToolsPage: DevToolsPage): Promise<void> {
   const root = await devToolsPage.waitFor('.navigator-tabbed-pane');
   await devToolsPage.clickMoreTabsButton(root);
   await devToolsPage.click('[aria-label="Overrides"]');
   await devToolsPage.waitFor('[aria-label="Overrides panel"]');
 }
 
-export async function openFileInEditor(sourceFile: string, devToolsPage: DevToolsPage) {
-  await waitForSourceFiles(
-      SourceFileEvents.SOURCE_FILE_LOADED, files => files.some(f => f.endsWith(sourceFile)),
-      // Open a particular file in the editor
-      () => doubleClickSourceTreeItem(`[aria-label="${sourceFile}, file"]`, devToolsPage), devToolsPage);
+export async function openFileInEditor(devToolsPage: DevToolsPage, sourceFile: string): Promise<void> {
+  await waitForSourceFiles(devToolsPage, SourceFileEvents.SOURCE_FILE_LOADED,
+                           files => files.some(f => f.endsWith(sourceFile)),
+                           // Open a particular file in the editor
+                           () => doubleClickSourceTreeItem(devToolsPage, `[aria-label="${sourceFile}, file"]`));
 }
 
-export async function openSourceCodeEditorForFile(
-    sourceFile: string, testInput: string, devToolsPage: DevToolsPage, inspectedPage: InspectedPage) {
-  await openFileInSourcesPanel(testInput, devToolsPage, inspectedPage);
-  await openFileInEditor(sourceFile, devToolsPage);
+export async function openSourceCodeEditorForFile(devToolsPage: DevToolsPage, inspectedPage: InspectedPage,
+                                                  sourceFile: string, testInput: string): Promise<void> {
+  await openFileInSourcesPanel(devToolsPage, inspectedPage, testInput);
+  await openFileInEditor(devToolsPage, sourceFile);
 }
 
-export async function getBreakpointHitLocation(devToolsPage: DevToolsPage) {
+export async function getBreakpointHitLocation(devToolsPage: DevToolsPage): Promise<string> {
   const breakpointHitHandle = await devToolsPage.waitFor('.breakpoint-item.hit');
   const locationHandle = await devToolsPage.waitFor('.location', breakpointHitHandle);
   const locationText = await locationHandle.evaluate(location => location.textContent);
@@ -134,7 +140,7 @@ export async function getBreakpointHitLocation(devToolsPage: DevToolsPage) {
   return `${groupHeaderTitle}:${locationText}`;
 }
 
-export async function getOpenSources(devToolsPage: DevToolsPage) {
+export async function getOpenSources(devToolsPage: DevToolsPage): Promise<Array<string|null>> {
   const sourceTabPane = await devToolsPage.waitFor('#sources-panel-sources-view .tabbed-pane');
   const sourceTabs = await devToolsPage.waitFor('.tabbed-pane-header-tabs', sourceTabPane);
   const openSources =
@@ -142,7 +148,7 @@ export async function getOpenSources(devToolsPage: DevToolsPage) {
   return openSources;
 }
 
-export async function waitForHighlightedLine(lineNumber: number, devToolsPage: DevToolsPage) {
+export async function waitForHighlightedLine(devToolsPage: DevToolsPage, lineNumber: number): Promise<void> {
   await devToolsPage.waitForFunction(async () => {
     const selectedLine = await devToolsPage.waitFor('.cm-highlightedLine');
     const currentlySelectedLineNumber = await selectedLine.evaluate(line => {
@@ -155,7 +161,7 @@ export async function waitForHighlightedLine(lineNumber: number, devToolsPage: D
   });
 }
 
-export async function getToolbarText(devToolsPage: DevToolsPage) {
+export async function getToolbarText(devToolsPage: DevToolsPage): Promise<string[]> {
   const toolbar = await devToolsPage.waitFor('.sources-toolbar');
   if (!toolbar) {
     return [];
@@ -164,28 +170,28 @@ export async function getToolbarText(devToolsPage: DevToolsPage) {
   return await Promise.all(textNodes.map(node => node.evaluate(node => node.textContent, node)));
 }
 
-export async function addBreakpointForLine(index: number|string, devToolsPage: DevToolsPage) {
-  await devToolsPage.waitForFunction(async () => !(await isBreakpointSet(index, devToolsPage)));
-  const breakpointLine = await getLineNumberElement(index, devToolsPage);
+export async function addBreakpointForLine(devToolsPage: DevToolsPage, index: number|string): Promise<void> {
+  await devToolsPage.waitForFunction(async () => !(await isBreakpointSet(devToolsPage, index)));
+  const breakpointLine = await getLineNumberElement(devToolsPage, index);
   assert.isOk(breakpointLine);
   await devToolsPage.clickElement(breakpointLine);
 
-  await devToolsPage.waitForFunction(async () => await isBreakpointSet(index, devToolsPage));
+  await devToolsPage.waitForFunction(async () => await isBreakpointSet(devToolsPage, index));
 }
 
-export async function removeBreakpointForLine(index: number|string, devToolsPage: DevToolsPage) {
-  await devToolsPage.waitForFunction(async () => await isBreakpointSet(index, devToolsPage));
-  const breakpointLine = await getLineNumberElement(index, devToolsPage);
+export async function removeBreakpointForLine(devToolsPage: DevToolsPage, index: number|string): Promise<void> {
+  await devToolsPage.waitForFunction(async () => await isBreakpointSet(devToolsPage, index));
+  const breakpointLine = await getLineNumberElement(devToolsPage, index);
   assert.isOk(breakpointLine);
   await devToolsPage.clickElement(breakpointLine);
-  await devToolsPage.waitForFunction(async () => !(await isBreakpointSet(index, devToolsPage)));
+  await devToolsPage.waitForFunction(async () => !(await isBreakpointSet(devToolsPage, index)));
 }
 
-export async function addLogpointForLine(index: number, condition: string, devToolsPage: DevToolsPage) {
-  const breakpointLine = await getLineNumberElement(index, devToolsPage);
+export async function addLogpointForLine(devToolsPage: DevToolsPage, index: number, condition: string): Promise<void> {
+  const breakpointLine = await getLineNumberElement(devToolsPage, index);
   assert.isOk(breakpointLine);
 
-  await devToolsPage.waitForFunction(async () => !(await isBreakpointSet(index, devToolsPage)));
+  await devToolsPage.waitForFunction(async () => !(await isBreakpointSet(devToolsPage, index)));
   await devToolsPage.clickElement(breakpointLine, {clickOptions: {button: 'right'}});
 
   await devToolsPage.click('aria/Add logpoint…');
@@ -197,11 +203,11 @@ export async function addLogpointForLine(index: number, condition: string, devTo
   await devToolsPage.typeText(condition);
   await devToolsPage.pressKey('Enter');
 
-  await devToolsPage.waitForFunction(async () => await isBreakpointSet(index, devToolsPage));
+  await devToolsPage.waitForFunction(async () => await isBreakpointSet(devToolsPage, index));
 }
 
-export async function isBreakpointSet(lineNumber: number|string, devToolsPage: DevToolsPage) {
-  const lineNumberElement = await getLineNumberElement(lineNumber, devToolsPage);
+export async function isBreakpointSet(devToolsPage: DevToolsPage, lineNumber: number|string): Promise<boolean> {
+  const lineNumberElement = await getLineNumberElement(devToolsPage, lineNumber);
   const breakpointLineParentClasses = await lineNumberElement?.evaluate(n => n.className);
   return breakpointLineParentClasses?.includes('cm-breakpoint');
 }
@@ -210,7 +216,8 @@ export async function isBreakpointSet(lineNumber: number|string, devToolsPage: D
  * @param lineNumber 1-based line number
  * @param index 1-based index of the inline breakpoint in the given line
  */
-export async function enableInlineBreakpointForLine(line: number, index: number, devToolsPage: DevToolsPage) {
+export async function enableInlineBreakpointForLine(devToolsPage: DevToolsPage, line: number,
+                                                    index: number): Promise<void> {
   const decorationSelector = `pierce/.cm-content > :nth-child(${line}) > :nth-child(${index} of .cm-inlineBreakpoint)`;
   await devToolsPage.click(decorationSelector);
   await devToolsPage.waitForFunction(
@@ -224,8 +231,8 @@ export async function enableInlineBreakpointForLine(line: number, index: number,
  * @param expectNoBreakpoint If we should wait for the line to not have any inline breakpoints after
  *                           the click instead of a disabled one.
  */
-export async function disableInlineBreakpointForLine(
-    line: number, index: number, expectNoBreakpoint = false, devToolsPage: DevToolsPage) {
+export async function disableInlineBreakpointForLine(devToolsPage: DevToolsPage, line: number, index: number,
+                                                     expectNoBreakpoint = false): Promise<void> {
   const decorationSelector = `pierce/.cm-content > :nth-child(${line}) > :nth-child(${index} of .cm-inlineBreakpoint)`;
   await devToolsPage.click(decorationSelector);
   if (expectNoBreakpoint) {
@@ -239,7 +246,7 @@ export async function disableInlineBreakpointForLine(
   }
 }
 
-export async function checkBreakpointDidNotActivate(devToolsPage: DevToolsPage) {
+export async function checkBreakpointDidNotActivate(devToolsPage: DevToolsPage): Promise<void> {
   // TODO(almuthanna): make sure this check happens at a point where the pause indicator appears if it was active
 
   // TODO: it should actually wait for rendering to finish.
@@ -247,14 +254,15 @@ export async function checkBreakpointDidNotActivate(devToolsPage: DevToolsPage) 
   await devToolsPage.waitForNone(PAUSE_INDICATOR_SELECTOR);
 }
 
-export async function getBreakpointDecorators(disabledOnly = false, expected = 0, devToolsPage: DevToolsPage) {
+export async function getBreakpointDecorators(devToolsPage: DevToolsPage, disabledOnly = false,
+                                              expected = 0): Promise<number[]> {
   const selector = `.cm-breakpoint${disabledOnly ? '-disabled' : ''}`;
   const breakpointDecorators = await devToolsPage.waitForMany(selector, expected);
   return await Promise.all(
       breakpointDecorators.map(breakpointDecorator => breakpointDecorator.evaluate(n => Number(n.textContent))));
 }
 
-export async function getNonBreakableLines(devToolsPage: DevToolsPage) {
+export async function getNonBreakableLines(devToolsPage: DevToolsPage): Promise<number[]> {
   const selector = '.cm-nonBreakableLine';
   await devToolsPage.waitFor(selector);
   const unbreakableLines = await devToolsPage.$$(selector);
@@ -262,11 +270,11 @@ export async function getNonBreakableLines(devToolsPage: DevToolsPage) {
       unbreakableLines.map(unbreakableLine => unbreakableLine.evaluate(n => Number(n.textContent))));
 }
 
-export async function executionLineHighlighted(devToolsPage: DevToolsPage) {
+export async function executionLineHighlighted(devToolsPage: DevToolsPage): Promise<puppeteer.ElementHandle<Element>> {
   return await devToolsPage.waitFor('.cm-executionLine');
 }
 
-export async function getCallFrameNames(devToolsPage: DevToolsPage) {
+export async function getCallFrameNames(devToolsPage: DevToolsPage): Promise<string[]> {
   const selector = '.call-frame-item:not(.hidden) .call-frame-item-title';
   await devToolsPage.waitFor(selector);
   const items = await devToolsPage.$$(selector);
@@ -278,7 +286,7 @@ export async function getCallFrameNames(devToolsPage: DevToolsPage) {
   return results;
 }
 
-export async function getCallFrameLocations(devToolsPage: DevToolsPage) {
+export async function getCallFrameLocations(devToolsPage: DevToolsPage): Promise<string[]> {
   const selector = '.call-frame-item:not(.hidden) .call-frame-location';
   await devToolsPage.waitFor(selector);
   const items = await devToolsPage.$$(selector);
@@ -290,14 +298,14 @@ export async function getCallFrameLocations(devToolsPage: DevToolsPage) {
   return results;
 }
 
-export async function switchToCallFrame(index: number, devToolsPage: DevToolsPage) {
+export async function switchToCallFrame(devToolsPage: DevToolsPage, index: number): Promise<void> {
   const selector = `.call-frame-item[aria-posinset="${index}"]`;
   await devToolsPage.click(selector);
   await devToolsPage.waitFor(selector + '[aria-selected="true"]');
 }
 
 export async function retrieveTopCallFrameScriptLocation(
-    script: string, target: puppeteer.Page|InspectedPage, devToolsPage: DevToolsPage) {
+    devToolsPage: DevToolsPage, target: puppeteer.Page|InspectedPage, script: string): Promise<string> {
   // The script will run into a breakpoint, which means that it will not actually
   // finish the evaluation, until we continue executing.
   // Thus, we have to await it at a later point, while stepping through the code.
@@ -318,7 +326,7 @@ export async function retrieveTopCallFrameScriptLocation(
   return scriptLocation;
 }
 
-export async function retrieveTopCallFrameWithoutResuming(devToolsPage: DevToolsPage) {
+export async function retrieveTopCallFrameWithoutResuming(devToolsPage: DevToolsPage): Promise<string> {
   // Wait for the evaluation to be paused and shown in the UI
   await devToolsPage.waitFor(PAUSE_INDICATOR_SELECTOR);
 
@@ -329,7 +337,7 @@ export async function retrieveTopCallFrameWithoutResuming(devToolsPage: DevTools
   return scriptLocation;
 }
 
-export async function waitForStackTopMatch(matcher: RegExp, devToolsPage: DevToolsPage) {
+export async function waitForStackTopMatch(devToolsPage: DevToolsPage, matcher: RegExp): Promise<string> {
   // The call stack is updated asynchronously, so let us wait until we see the correct one
   // (or report the last one we have seen before timeout).
   let stepLocation = '<no call stack>';
@@ -340,7 +348,7 @@ export async function waitForStackTopMatch(matcher: RegExp, devToolsPage: DevToo
   return stepLocation;
 }
 
-export async function waitForNewLocation(oldLocation: string, devToolsPage: DevToolsPage) {
+export async function waitForNewLocation(devToolsPage: DevToolsPage, oldLocation: string): Promise<string> {
   // The call stack is updated asynchronously, so let us wait until we see the correct one
   // (or report the last one we have seen before timeout).
   let stepLocation = '<no call stack>';
@@ -351,7 +359,8 @@ export async function waitForNewLocation(oldLocation: string, devToolsPage: DevT
   return stepLocation;
 }
 
-export async function setEventListenerBreakpoint(groupName: string, eventName: string, devToolsPage: DevToolsPage) {
+export async function setEventListenerBreakpoint(devToolsPage: DevToolsPage, groupName: string,
+                                                 eventName: string): Promise<void> {
   const eventListenerBreakpointsSection = await devToolsPage.waitForAria('Event listener breakpoints');
   const expanded = await eventListenerBreakpointsSection.evaluate(el => el.getAttribute('aria-expanded'));
   if (expanded !== 'true') {
@@ -399,9 +408,9 @@ export const enum SourceFileEvents {
 }
 
 let nextEventHandlerId = 0;
-export async function waitForSourceFiles<T>(
-    eventName: SourceFileEvents, waitCondition: (files: string[]) => boolean | Promise<boolean>, action: () => T,
-    devToolsPage: DevToolsPage): Promise<T> {
+export async function waitForSourceFiles<T>(devToolsPage: DevToolsPage, eventName: SourceFileEvents,
+                                            waitCondition: (files: string[]) => boolean | Promise<boolean>,
+                                            action?: () => T): Promise<T> {
   const eventHandlerId = nextEventHandlerId++;
 
   // Install new listener for the event
@@ -419,7 +428,7 @@ export async function waitForSourceFiles<T>(
     window.addEventListener(eventName, handler);
   }, eventName, eventHandlerId);
 
-  const result = await action();
+  const result = action ? await action() : undefined as T;
 
   await devToolsPage.waitForFunction(async logger => {
     const files = await devToolsPage.evaluate(
@@ -441,21 +450,21 @@ export async function waitForSourceFiles<T>(
   return result;
 }
 
-export async function captureAddedSourceFiles(
-    count: number, action: () => Promise<void>, devToolsPage: DevToolsPage): Promise<string[]> {
+export async function captureAddedSourceFiles(devToolsPage: DevToolsPage, count: number,
+                                              action?: () => Promise<void>): Promise<string[]> {
   let capturedFileNames!: string[];
-  await waitForSourceFiles(SourceFileEvents.ADDED_TO_SOURCE_TREE, files => {
+  await waitForSourceFiles(devToolsPage, SourceFileEvents.ADDED_TO_SOURCE_TREE, files => {
     capturedFileNames = files;
     return files.length >= count;
-  }, action, devToolsPage);
+  }, action);
   return capturedFileNames.map(f => new URL(`http://${f}`).pathname);
 }
 
-export async function reloadPageAndWaitForSourceFile(
-    sourceFile: string, devToolsPage: DevToolsPage, inspectedPage: InspectedPage) {
-  await waitForSourceFiles(
-      SourceFileEvents.SOURCE_FILE_LOADED, files => files.some(f => f.endsWith(sourceFile)),
-      () => inspectedPage.reload(), devToolsPage);
+export async function reloadPageAndWaitForSourceFile(devToolsPage: DevToolsPage, inspectedPage: InspectedPage,
+                                                     sourceFile?: string): Promise<void> {
+  await waitForSourceFiles(devToolsPage, SourceFileEvents.SOURCE_FILE_LOADED,
+                           files => files.some(f => !sourceFile || f.endsWith(sourceFile)),
+                           () => inspectedPage.reload());
 }
 
 export function isEqualOrAbbreviation(abbreviated: string, full: string): boolean {
@@ -475,9 +484,8 @@ export interface NestedFileSelector {
   fileSelector: string;
 }
 
-export function createSelectorsForWorkerFile(
-    workerName: string, folderName: string, fileName: string, workerIndex = 1,
-    inspectedPage: InspectedPage): NestedFileSelector {
+export function createSelectorsForWorkerFile(inspectedPage: InspectedPage, workerName: string, folderName: string,
+                                             fileName: string, workerIndex = 1): NestedFileSelector {
   const rootSelector = new Array(workerIndex).fill(`[aria-label="${workerName}, worker"]`).join(' ~ ');
   const domainSelector = `${rootSelector} + ol > [aria-label="localhost:${inspectedPage.serverPort}, domain"]`;
   const folderSelector = `${domainSelector} + ol > [aria-label^="${folderName}, "]`;
@@ -497,22 +505,23 @@ async function isExpanded(sourceTreeItem: puppeteer.ElementHandle<Element>): Pro
   });
 }
 
-export async function expandSourceTreeItem(selector: string, devToolsPage: DevToolsPage) {
+export async function expandSourceTreeItem(devToolsPage: DevToolsPage, selector: string): Promise<void> {
   // FIXME(crbug/1112692): Refactor test to remove the timeout.
   await devToolsPage.timeout(50);
   const sourceTreeItem = await devToolsPage.waitFor(selector);
   if (!await isExpanded(sourceTreeItem)) {
     // FIXME(crbug/1112692): Refactor test to remove the timeout.
     await devToolsPage.timeout(50);
-    await doubleClickSourceTreeItem(selector, devToolsPage);
+    await doubleClickSourceTreeItem(devToolsPage, selector);
   }
 }
 
-export async function expandFileTree(selectors: NestedFileSelector, devToolsPage: DevToolsPage) {
-  await expandSourceTreeItem(selectors.rootSelector, devToolsPage);
-  await expandSourceTreeItem(selectors.domainSelector, devToolsPage);
+export async function expandFileTree(devToolsPage: DevToolsPage,
+                                     selectors: NestedFileSelector): Promise<puppeteer.ElementHandle<Element>> {
+  await expandSourceTreeItem(devToolsPage, selectors.rootSelector);
+  await expandSourceTreeItem(devToolsPage, selectors.domainSelector);
   if (selectors.folderSelector) {
-    await expandSourceTreeItem(selectors.folderSelector, devToolsPage);
+    await expandSourceTreeItem(devToolsPage, selectors.folderSelector);
   }
   // FIXME(crbug/1112692): Refactor test to remove the timeout.
   await devToolsPage.timeout(50);
@@ -539,73 +548,70 @@ async function hasPausedEvents(devToolsPage: DevToolsPage): Promise<boolean> {
   return Boolean(events?.length);
 }
 
-export async function stepThroughTheCode(devToolsPage: DevToolsPage, checkLineChange = true) {
+export async function stepThroughTheCode(devToolsPage: DevToolsPage, checkLineChange = true): Promise<void> {
   const currentLocation = checkLineChange ? await retrieveTopCallFrameWithoutResuming(devToolsPage) : '';
   await devToolsPage.getPendingEvents(DEBUGGER_PAUSED_EVENT);
   await devToolsPage.pressKey('F9');
   await devToolsPage.waitForFunction(() => hasPausedEvents(devToolsPage));
   await devToolsPage.waitFor(PAUSE_INDICATOR_SELECTOR);
   if (checkLineChange) {
-    await waitForNewLocation(currentLocation, devToolsPage);
+    await waitForNewLocation(devToolsPage, currentLocation);
   }
 }
 
-export async function stepIn(devToolsPage: DevToolsPage, checkLineChange = true) {
+export async function stepIn(devToolsPage: DevToolsPage, checkLineChange = true): Promise<void> {
   const currentLocation = checkLineChange ? await retrieveTopCallFrameWithoutResuming(devToolsPage) : '';
   await devToolsPage.getPendingEvents(DEBUGGER_PAUSED_EVENT);
   await devToolsPage.pressKey('F11');
   await devToolsPage.waitForFunction(() => hasPausedEvents(devToolsPage));
   await devToolsPage.waitFor(PAUSE_INDICATOR_SELECTOR);
   if (checkLineChange) {
-    await waitForNewLocation(currentLocation, devToolsPage);
+    await waitForNewLocation(devToolsPage, currentLocation);
   }
 }
 
-export async function stepOver(devToolsPage: DevToolsPage, checkLineChange = true) {
+export async function stepOver(devToolsPage: DevToolsPage, checkLineChange = true): Promise<void> {
   const currentLocation = checkLineChange ? await retrieveTopCallFrameWithoutResuming(devToolsPage) : '';
   await devToolsPage.getPendingEvents(DEBUGGER_PAUSED_EVENT);
   await devToolsPage.pressKey('F10');
   await devToolsPage.waitForFunction(() => hasPausedEvents(devToolsPage));
   await devToolsPage.waitFor(PAUSE_INDICATOR_SELECTOR);
   if (checkLineChange) {
-    await waitForNewLocation(currentLocation, devToolsPage);
+    await waitForNewLocation(devToolsPage, currentLocation);
   }
 }
 
-export async function stepOut(devToolsPage: DevToolsPage, checkLineChange = true) {
+export async function stepOut(devToolsPage: DevToolsPage, checkLineChange = true): Promise<void> {
   const currentLocation = checkLineChange ? await retrieveTopCallFrameWithoutResuming(devToolsPage) : '';
   await devToolsPage.getPendingEvents(DEBUGGER_PAUSED_EVENT);
   await devToolsPage.pressKey('F11', {shift: true});
   await devToolsPage.waitForFunction(() => hasPausedEvents(devToolsPage));
   await devToolsPage.waitFor(PAUSE_INDICATOR_SELECTOR);
   if (checkLineChange) {
-    await waitForNewLocation(currentLocation, devToolsPage);
+    await waitForNewLocation(devToolsPage, currentLocation);
   }
 }
 
-export async function openNestedWorkerFile(selectors: NestedFileSelector, devToolsPage: DevToolsPage) {
-  await expandFileTree(selectors, devToolsPage);
+export async function openNestedWorkerFile(devToolsPage: DevToolsPage, selectors: NestedFileSelector): Promise<void> {
+  await expandFileTree(devToolsPage, selectors);
   // FIXME(crbug/1112692): Refactor test to remove the timeout.
   await devToolsPage.timeout(50);
   await devToolsPage.click(selectors.fileSelector);
 }
 
-export async function inspectMemory(variableName: string, devToolsPage: DevToolsPage) {
-  await openSoftContextMenuAndClickOnItem(
-      `[data-object-property-name-for-test="${variableName}"]`,
-      'Open in Memory inspector panel',
-      devToolsPage,
-  );
+export async function inspectMemory(devToolsPage: DevToolsPage, variableName: string): Promise<void> {
+  await openSoftContextMenuAndClickOnItem(devToolsPage, `[data-object-property-name-for-test="${variableName}"]`,
+                                          'Open in Memory inspector panel');
 }
 
-export async function getScopeNames(devToolsPage: DevToolsPage) {
+export async function getScopeNames(devToolsPage: DevToolsPage): Promise<string[]> {
   const scopeElements = await devToolsPage.$$('.scope-chain-sidebar-pane-section-title');
   const scopeNames = await Promise.all(scopeElements.map(nodes => nodes.evaluate(n => n.textContent)));
   return scopeNames;
 }
 
-export async function getValuesForScope(
-    scope: string, expandCount: number, waitForNoOfValues: number, devToolsPage: DevToolsPage) {
+export async function getValuesForScope(devToolsPage: DevToolsPage, scope: string, expandCount: number,
+                                        waitForNoOfValues: number): Promise<string[]> {
   const scopeSelector = `[aria-label="${scope}"]`;
   await devToolsPage.waitFor(scopeSelector);
   for (let i = 0; i < expandCount; i++) {
@@ -627,16 +633,19 @@ export async function getValuesForScope(
   });
 }
 
-export async function waitValuesForScope(
-    scope: string, expandCount: number, expectedValues: string[], devToolsPage: DevToolsPage): Promise<string[]> {
+export async function waitValuesForScope(devToolsPage: DevToolsPage, scope: string, expandCount: number,
+                                         expectedValues: string[]): Promise<string[]> {
   await devToolsPage.waitForFunction(async () => {
-    const values = await getValuesForScope(scope, expandCount, expectedValues.length, devToolsPage);
+    const values = await getValuesForScope(devToolsPage, scope, expandCount, expectedValues.length);
     return values.every((value, i) => value === expectedValues[i]);
   });
   return expectedValues;
 }
 
-export async function getPausedMessages(devToolsPage: DevToolsPage) {
+export async function getPausedMessages(devToolsPage: DevToolsPage): Promise<{
+  statusMain: string,
+  statusSub: string,
+}> {
   const messageElement = await devToolsPage.page.waitForSelector('.paused-message');
   assert.isOk(messageElement, 'getPausedMessages: did not find .paused-message element.');
   const statusMain = await devToolsPage.waitFor('.status-main', messageElement);
@@ -647,7 +656,7 @@ export async function getPausedMessages(devToolsPage: DevToolsPage) {
   };
 }
 
-export async function getWatchExpressionsValues(devToolsPage: DevToolsPage) {
+export async function getWatchExpressionsValues(devToolsPage: DevToolsPage): Promise<string[]|null> {
   await devToolsPage.waitForFunction(async () => {
     const expandedOption = await devToolsPage.$('.watch-expression-title');
     if (expandedOption) {
@@ -667,11 +676,11 @@ export async function getWatchExpressionsValues(devToolsPage: DevToolsPage) {
   return await Promise.all(values.map(value => value.evaluate(element => element.innerText)));
 }
 
-export async function runSnippet(devToolsPage: DevToolsPage) {
+export async function runSnippet(devToolsPage: DevToolsPage): Promise<void> {
   await devToolsPage.pressKey('Enter', {control: true});
 }
 
-export async function evaluateSelectedTextInConsole(devToolsPage: DevToolsPage) {
+export async function evaluateSelectedTextInConsole(devToolsPage: DevToolsPage): Promise<void> {
   await devToolsPage.pressKey('E', {control: true, shift: true});
   // TODO: it should actually wait for rendering to finish. Note: it is
   // drained three times because rendering currently takes 3 dependent
@@ -681,11 +690,11 @@ export async function evaluateSelectedTextInConsole(devToolsPage: DevToolsPage) 
   await devToolsPage.drainTaskQueue();
 }
 
-export async function addSelectedTextToWatches(devToolsPage: DevToolsPage) {
+export async function addSelectedTextToWatches(devToolsPage: DevToolsPage): Promise<void> {
   await devToolsPage.pressKey('A', {control: true, shift: true});
 }
 
-export async function enableLocalOverrides(devToolsPage: DevToolsPage) {
+export async function enableLocalOverrides(devToolsPage: DevToolsPage): Promise<void> {
   await openOverridesSubPane(devToolsPage);
   await devToolsPage.click(ENABLE_OVERRIDES_SELECTOR);
   await devToolsPage.waitFor(CLEAR_CONFIGURATION_SELECTOR);
@@ -760,7 +769,7 @@ export class WasmLocationLabels {
     return new WasmLocationLabels(source, wasm, mappings, devToolsPage, inspectedPage);
   }
 
-  async checkLocationForLabel(label: string) {
+  async checkLocationForLabel(label: string): Promise<LabelMapping> {
     const pauseLocation = await retrieveTopCallFrameWithoutResuming(this.#devToolsPage);
     const pausedLine = this.#mappings.get(label)!.find(
         line => pauseLocation === `${path.basename(this.#wasm)}:0x${line.moduleOffset.toString(16)}` ||
@@ -769,37 +778,37 @@ export class WasmLocationLabels {
     return pausedLine;
   }
 
-  async addBreakpointsForLabelInSource(label: string) {
-    await openFileInEditor(path.basename(this.#source), this.#devToolsPage);
+  async addBreakpointsForLabelInSource(label: string): Promise<void> {
+    await openFileInEditor(this.#devToolsPage, path.basename(this.#source));
     await Promise.all(
-        this.#mappings.get(label)!.map(({sourceLine}) => addBreakpointForLine(sourceLine, this.#devToolsPage)));
+        this.#mappings.get(label)!.map(({sourceLine}) => addBreakpointForLine(this.#devToolsPage, sourceLine)));
   }
 
-  async addBreakpointsForLabelInWasm(label: string) {
-    await openFileInEditor(path.basename(this.#wasm), this.#devToolsPage);
+  async addBreakpointsForLabelInWasm(label: string): Promise<void> {
+    await openFileInEditor(this.#devToolsPage, path.basename(this.#wasm));
     const visibleLines = await this.#devToolsPage.$$(CODE_LINE_SELECTOR);
     const lineNumbers = await Promise.all(visibleLines.map(line => line.evaluate(node => node.textContent)));
     const lineNumberLabels = new Map(lineNumbers.map(label => [Number(label), label]));
     await Promise.all(this.#mappings.get(label)!.map(
 
-        ({moduleOffset}) => addBreakpointForLine(lineNumberLabels.get(moduleOffset)!, this.#devToolsPage)));
+        ({moduleOffset}) => addBreakpointForLine(this.#devToolsPage, lineNumberLabels.get(moduleOffset)!)));
   }
 
-  async setBreakpointInSourceAndRun(label: string, script: string) {
+  async setBreakpointInSourceAndRun(label: string, script: string): Promise<void> {
     await this.addBreakpointsForLabelInSource(label);
 
     void this.#inspectedPage.evaluate(script);
     await this.checkLocationForLabel(label);
   }
 
-  async setBreakpointInWasmAndRun(label: string, script: string) {
+  async setBreakpointInWasmAndRun(label: string, script: string): Promise<void> {
     await this.addBreakpointsForLabelInWasm(label);
 
     void this.#inspectedPage.evaluate(script);
     await this.checkLocationForLabel(label);
   }
 
-  async continueAndCheckForLabel(label: string) {
+  async continueAndCheckForLabel(label: string): Promise<void> {
     await this.#devToolsPage.click(RESUME_BUTTON);
     await this.checkLocationForLabel(label);
   }
@@ -815,7 +824,7 @@ export async function retrieveCodeMirrorEditorContent(devToolsPage: DevToolsPage
       node => [...node.querySelectorAll('.cm-line')].map(node => node.textContent || '') || []);
 }
 
-export async function waitForLines(lineCount: number, devToolsPage: DevToolsPage): Promise<void> {
+export async function waitForLines(devToolsPage: DevToolsPage, lineCount: number): Promise<void> {
   await devToolsPage.waitFor(new Array(lineCount).fill('.cm-line').join(' ~ '));
 }
 
@@ -825,7 +834,9 @@ export async function isPrettyPrinted(devToolsPage: DevToolsPage): Promise<boole
   return isPretty === true;
 }
 
-export function veImpressionForSourcesPanel() {
+export function veImpressionForSourcesPanel(): {
+  impressions: string[],
+} {
   return veImpression('Panel', 'sources', [
     veImpression(
         'Toolbar', 'debug',

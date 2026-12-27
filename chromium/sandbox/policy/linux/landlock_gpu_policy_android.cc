@@ -51,6 +51,10 @@ bool AddRulesToPolicy(int ruleset_fd,
 
 bool ApplyLandlock(sandbox::mojom::Sandbox sandbox_type) {
 #if BUILDFLAG(IS_ANDROID)
+#if defined(VIVALDI_BUILD)
+  // Vivaldi VAB-13470
+  return false;
+#else
   // Don't try to use Landlock if blocked by Seccomp.
   if (base::android::android_info::sdk_int() <
       base::android::android_info::SdkVersion::SDK_VERSION_BAKLAVA) {
@@ -139,6 +143,7 @@ bool ApplyLandlock(sandbox::mojom::Sandbox sandbox_type) {
   }
 
   return true;
+#endif  // defined(VIVALDI_BUILD)
 #else  // !BUILDFLAG(IS_ANDROID)
   // Landlock is not applicable on non-Android platforms.
   return false;

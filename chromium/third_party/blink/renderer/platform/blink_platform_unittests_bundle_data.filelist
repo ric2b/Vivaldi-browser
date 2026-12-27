@@ -5,6 +5,8 @@
 #       If it requires updating, you should get a presubmit error with
 #       instructions on how to regenerate. Otherwise, do not edit.
 ../../web_tests/external/wpt/css/css-fonts/resources/COLR-palettes-test-font.ttf
+../../web_tests/external/wpt/css/css-fonts/resources/avar/DesignSpaceWarpTestAvar1[opsz,wdth,wght].ttf
+../../web_tests/external/wpt/css/css-fonts/resources/avar/DesignSpaceWarpTestAvar2[opsz,wdth,wght].ttf
 ../../web_tests/external/wpt/css/css-fonts/resources/vs/MPLUS1-Regular_without-cmap14-subset.ttf
 ../../web_tests/external/wpt/css/css-fonts/resources/vs/NotoColorEmoji-Regular_subset.ttf
 ../../web_tests/external/wpt/css/css-fonts/resources/vs/NotoEmoji-Regular_subset.ttf
@@ -44,6 +46,7 @@
 ../../web_tests/external/wpt/fonts/baseline-diagnostic/BaselineDiagnosticAlphabeticZero.ttf
 ../../web_tests/external/wpt/fonts/fail.woff
 ../../web_tests/external/wpt/fonts/hasubi-mono/HasubiMono-Regular.woff2
+../../web_tests/external/wpt/fonts/mark-anchor-test.ttf
 ../../web_tests/external/wpt/fonts/math/axisheight5000-verticalarrow14000.woff
 ../../web_tests/external/wpt/fonts/math/css-units.woff
 ../../web_tests/external/wpt/fonts/math/fraction-axisheight7000-rulethickness1000.woff
@@ -133,6 +136,7 @@
 ../../web_tests/external/wpt/fonts/noto/NotoSansDevanagari-Regular.ttf
 ../../web_tests/external/wpt/fonts/noto/NotoSansMongolian-regular.woff2
 ../../web_tests/external/wpt/fonts/noto/NotoSansNko-regular-webfont.woff2
+../../web_tests/external/wpt/fonts/noto/cjk-kr/NotoSansCJKkr-Regular-subset.otf
 ../../web_tests/external/wpt/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-chws.otf
 ../../web_tests/external/wpt/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt-3002.otf
 ../../web_tests/external/wpt/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt-300C.otf
@@ -150,6 +154,8 @@
 ../../web_tests/external/wpt/jpegxl/resources/3x3a_srgb_lossless.jxl
 ../../web_tests/external/wpt/jpegxl/resources/3x3a_srgb_lossy.jxl
 ../../web_tests/external/wpt/jpegxl/resources/8x8_noise.jxl
+../../web_tests/external/wpt/jpegxl/resources/adobe-rgb.jxl
+../../web_tests/external/wpt/jpegxl/resources/animated-red-green.jxl
 ../../web_tests/external/wpt/jpegxl/resources/animation-1loop.jxl
 ../../web_tests/external/wpt/jpegxl/resources/animation-2loops.jxl
 ../../web_tests/external/wpt/jpegxl/resources/animation-infiniteloop.jxl
@@ -169,6 +175,7 @@
 ../../web_tests/external/wpt/jpegxl/resources/hdr_alpha.jxl
 ../../web_tests/external/wpt/jpegxl/resources/hdr_hlg_test.jxl
 ../../web_tests/external/wpt/jpegxl/resources/hdr_pq_test.jxl
+../../web_tests/external/wpt/jpegxl/resources/incomplete-codestream-trailing-box.jxl
 ../../web_tests/external/wpt/jpegxl/resources/issue648_palette0.jxl
 ../../web_tests/external/wpt/jpegxl/resources/orientation1_identity.jxl
 ../../web_tests/external/wpt/jpegxl/resources/orientation6_rotate_90_cw.jxl
@@ -177,6 +184,8 @@
 ../../web_tests/external/wpt/jpegxl/resources/progressive-2.jxl
 ../../web_tests/external/wpt/jpegxl/resources/progressive-3.jxl
 ../../web_tests/external/wpt/jpegxl/resources/progressive_ac.jxl
+../../web_tests/external/wpt/jpegxl/resources/prophoto-rgb.jxl
+../../web_tests/external/wpt/jpegxl/resources/rec2020.jxl
 ../../web_tests/external/wpt/jpegxl/resources/sdr_alpha.jxl
 ../../web_tests/external/wpt/jpegxl/resources/smallest_valid.jxl
 ../../web_tests/external/wpt/jpegxl/resources/spline_on_first_frame.jxl
@@ -534,6 +543,7 @@
 ../../web_tests/images/resources/favicon.ico
 ../../web_tests/images/resources/flip.webp
 ../../web_tests/images/resources/flowchart.jpg
+../../web_tests/images/resources/fox-progressive.jxl
 ../../web_tests/images/resources/full2loop.gif
 ../../web_tests/images/resources/gainmap-trattore0.jpg
 ../../web_tests/images/resources/gif-loop-count.gif
@@ -800,12 +810,16 @@ image-decoders/testing/first-frame-has-greater-size-than-screen-size.gif
 image-decoders/testing/green-exif-ifd-last.jpg
 image-decoders/testing/incomplete-prev-frame-reusing-clusterfuzz-repro.gif
 image-decoders/testing/interlaced-multiframe-with-blending.png
+image-decoders/testing/interlaced-progressive.png
 image-decoders/testing/invalid-disposal-method.gif
 image-decoders/testing/many-progressive-scans.jpg
+image-decoders/testing/non-interlaced-progressive.png
 image-decoders/testing/plte-weirdness.png
 image-decoders/testing/private-critical-chunk-before-ihdr.png
 image-decoders/testing/radient-bad-terminator.gif
 image-decoders/testing/radient.gif
+testing/data/00.1.ift_gk
+testing/data/04.1.ift_gk
 testing/data/Ahem.woff
 testing/data/AhemSpaceLigature.woff
 testing/data/anim_none.gif
@@ -870,6 +884,8 @@ testing/data/red-full-ranged-8bpc.avif
 testing/data/rgb-jpeg-red.jpg
 testing/data/roboto-a-different-cmap.ttf
 testing/data/roboto-a.ttf
+testing/data/roboto-ift.ttf
+testing/data/roboto-ift.woff2
 testing/data/third_party/Amiri/amiri_arabic.woff2
 testing/data/third_party/MEgalopolis/MEgalopolisExtra.woff
 testing/data/third_party/Noto/NotoNaskhArabic-regular.woff2

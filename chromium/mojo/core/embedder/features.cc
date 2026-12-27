@@ -23,17 +23,12 @@ const char kSuppressEventfdUpgradeForWebview[] =
 #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) ||
         // BUILDFLAG(IS_ANDROID)
 
-#if BUILDFLAG(MOJO_SUPPORT_LEGACY_CORE)
-#if BUILDFLAG(IS_CHROMEOS)
-BASE_FEATURE(kMojoIpcz, base::FEATURE_DISABLED_BY_DEFAULT);
-#else
-BASE_FEATURE(kMojoIpcz, base::FEATURE_ENABLED_BY_DEFAULT);
-#endif
-#endif  // BUILDFLAG(MOJO_SUPPORT_LEGACY_CORE)
-
 BASE_FEATURE(kMojoIpczMemV2, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kMojoFixGeometricBufferGrowth, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kMojoDirectSharedMemoryAllocation,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_WIN)
 // If enabled, then only handles of types Section, File, Directory and

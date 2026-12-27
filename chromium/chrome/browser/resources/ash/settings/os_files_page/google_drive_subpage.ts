@@ -107,15 +107,6 @@ export class SettingsGoogleDriveSubpageElement extends
         readonly: true,
         value: () => loadTimeData.getBoolean('enableDriveFsBulkPinning'),
       },
-
-      /**
-       * Indicates whether the `DriveFsMirroring` flag is enabled.
-       */
-      isDriveFsMirrorSyncEnabled_: {
-        type: Boolean,
-        readonly: true,
-        value: () => loadTimeData.getBoolean('enableDriveFsMirrorSync'),
-      },
     };
   }
 
@@ -139,17 +130,17 @@ export class SettingsGoogleDriveSubpageElement extends
   /**
    * Reflects the state of `prefs.gdata.disabled` pref.
    */
-  private driveDisabled_: boolean;
+  private driveDisabled_: boolean = false;
 
   /**
    * Reflects the state of `prefs.drivefs.bulk_pinning.visible` pref.
    */
-  private bulkPinningVisible_: boolean;
+  private bulkPinningVisible_: boolean = false;
 
   /**
    * A connection with the browser process to send/receive messages.
    */
-  private proxy_: GoogleDriveBrowserProxy;
+  private proxy_ = GoogleDriveBrowserProxy.getInstance();
 
   /**
    * Keeps track of the latest response about bulk pinning from the page
@@ -189,10 +180,9 @@ export class SettingsGoogleDriveSubpageElement extends
    */
   declare private showSpinner: boolean;
 
-  private updateContentCacheSizeInterval_: number;
+  private updateContentCacheSizeInterval_: number = -1;
 
   declare private readonly isDriveFsBulkPinningEnabled_: boolean;
-  declare private readonly isDriveFsMirrorSyncEnabled_: boolean;
 
   /**
    * Returns the browser proxy page handler (to invoke functions).
@@ -611,11 +601,6 @@ export class SettingsGoogleDriveSubpageElement extends
    */
   private onCleanUpStorage_(): void {
     this.dialogType_ = ConfirmationDialogType.BULK_PINNING_CLEAN_UP_STORAGE;
-  }
-
-  /** Gets the mirror sync sub label. */
-  private getMirrorSyncDescription_(): string {
-    return this.i18n('googleDriveMirrorSyncDescription');
   }
 }
 

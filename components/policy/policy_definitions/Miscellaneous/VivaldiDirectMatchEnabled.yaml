@@ -8,6 +8,7 @@ desc: |-
         If 'Disabled' is set, the Vivaldi Direct Match is disabled.
 example_value: true
 features:
+  can_be_recommended: true
   dynamic_refresh: true
   per_profile: true
 items:

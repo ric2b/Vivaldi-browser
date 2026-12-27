@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--Copyright (c) 2026 Vivaldi Technologies AS. All rights reserved. -->
+<!-- Reader Mode WebUI specific resources (included from
+     vivaldi_native_unscaled.grd). -->
+
+<grit-part>
+
+  <include name="IDR_VIVALDI_READER_HTML" file="../../ui/webui/reader/reader.html" type="BINDATA" />
+  <include name="IDR_VIVALDI_READER_JS" file="../../ui/webui/reader/reader.js" type="BINDATA" />
+  <include name="IDR_VIVALDI_READER_CSS" file="../../ui/webui/reader/reader.css" type="BINDATA" />
+  <include name="IDR_VIVALDI_READER_READABILITY" file="../../ui/webui/reader/readability.js" type="BINDATA" />
+</grit-part>

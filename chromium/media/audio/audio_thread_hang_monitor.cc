@@ -19,7 +19,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
-#include "base/threading/thread_checker.h"
 #include "base/time/tick_clock.h"
 
 namespace media {
@@ -37,8 +36,8 @@ constexpr base::TimeDelta kDefaultHangDeadline = base::Minutes(3);
 
 }  // namespace
 
-AudioThreadHangMonitor::SharedAtomicFlag::SharedAtomicFlag() {}
-AudioThreadHangMonitor::SharedAtomicFlag::~SharedAtomicFlag() {}
+AudioThreadHangMonitor::SharedAtomicFlag::SharedAtomicFlag() = default;
+AudioThreadHangMonitor::SharedAtomicFlag::~SharedAtomicFlag() = default;
 
 // static
 AudioThreadHangMonitor::Ptr AudioThreadHangMonitor::Create(

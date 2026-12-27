@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.media.ui;
 
+import android.os.Build;
+
 import androidx.test.filters.MediumTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -35,8 +37,8 @@ import org.chromium.chrome.browser.init.AsyncInitializationActivity;
 import org.chromium.chrome.browser.media.FullscreenVideoPictureInPictureController;
 import org.chromium.chrome.browser.media.FullscreenVideoPictureInPictureController.MetricsEndReason;
 import org.chromium.chrome.browser.media.FullscreenVideoPictureInPictureController.PipEntered;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
@@ -56,8 +58,10 @@ import org.chromium.ui.test.util.DeviceRestriction;
     ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE,
     MediaSwitches.AUTOPLAY_NO_GESTURE_REQUIRED_POLICY
 })
-@Restriction(DeviceRestriction.RESTRICTION_TYPE_NON_AUTO) // PiP not supported on AAOS.
-@DisableIf.Device(DeviceFormFactor.DESKTOP) // https://crbug.com/481444525
+@Restriction({
+    DeviceRestriction.RESTRICTION_TYPE_NON_AUTO, // PiP not supported on AAOS.
+    DeviceFormFactor.PHONE_OR_TABLET // Fullscreen PiP deprecated on Desktop (crbug.com/521413134).
+})
 @EnableFeatures(ChromeFeatureList.FULLSCREEN_VIDEO_PICTURE_IN_PICTURE)
 public class FullscreenVideoPictureInPictureControllerTest {
     // TODO(peconn): Add a test for exit on Tab Reparenting.
@@ -80,17 +84,20 @@ public class FullscreenVideoPictureInPictureControllerTest {
     @After
     public void tearDown() throws Exception {
         if (mActivity != null) {
-            ThreadUtils.runOnUiThreadBlocking(
-                    () -> {
-                        if (mActivity.isInPictureInPictureMode()
-                                || mActivity.getLastPictureInPictureModeForTesting()) {
-                            mActivity.onPictureInPictureModeChanged(
-                                    false, mActivity.getResources().getConfiguration());
-                        }
-                    });
+            boolean wasInPip =
+                    ThreadUtils.runOnUiThreadBlocking(
+                            () ->
+                                    mActivity.isInPictureInPictureMode()
+                                            || mActivity.getLastPictureInPictureModeForTesting());
+            if (wasInPip) {
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                mActivity.onPictureInPictureModeChanged(
+                                        false, mActivity.getResources().getConfiguration()));
+            }
             int state = ApplicationStatus.getStateForActivity(mActivity);
-            // Restores the PAUSED/STOPPED activity back to RESUMED state.
-            if (state == ActivityState.PAUSED || state == ActivityState.STOPPED) {
+            // Restores the PAUSED/STOPPED activity or PiP window back to RESUMED state.
+            if (wasInPip || state == ActivityState.PAUSED || state == ActivityState.STOPPED) {
                 mActivityTestRule.launchMainActivityFromLauncher();
             }
         }
@@ -261,6 +268,7 @@ public class FullscreenVideoPictureInPictureControllerTest {
 
         enterFullscreen(true);
         triggerAutoPiPAndWait();
+        exitPipAndFullscreenAndWait();
     }
 
     private void exitPipAndFullscreenAndWait() throws Throwable {
@@ -371,7 +379,7 @@ public class FullscreenVideoPictureInPictureControllerTest {
     }
 
     /** A TabObserver that tracks whether a navigation has occurred. */
-    private static class NavigationObserver extends EmptyTabObserver {
+    private static class NavigationObserver implements TabObserver {
         private boolean mNavigationOccurred;
 
         public boolean didNavigationOccur() {
@@ -410,6 +418,8 @@ public class FullscreenVideoPictureInPictureControllerTest {
 
     @Test
     @MediumTest
+    @DisableIf.Build(sdk_equals = Build.VERSION_CODES.S, message = "crbug.com/540400359")
+    @DisableIf.Build(sdk_equals = Build.VERSION_CODES.S_V2, message = "crbug.com/540400359")
     public void testMetricsRecorded() throws Throwable {
         HistogramWatcher enteredWatcher =
                 HistogramWatcher.newBuilder()

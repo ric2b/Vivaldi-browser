@@ -17,12 +17,14 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/content_browser_client.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/network_service_instance.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/common/child_process_id_util.h"
 #include "content/public/common/url_utils.h"
 #include "extensions/buildflags/buildflags.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
 #include "net/http/http_util.h"
@@ -207,6 +209,18 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::Restart() {
 }
 
 void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
+    AuthorizeBypassRedirectChecks() {
+  if (info_->loader_factory_type ==
+          content::ContentBrowserClient::URLLoaderFactoryType::kNavigation &&
+      info_->navigation_id.has_value()) {
+    content::NavigationHandle::SetBypassRedirectChecksForNextRedirect(
+        content::RenderFrameHost::FromID(info_->global_id)
+            ->GetFrameTreeNodeId(),
+        info_->navigation_id.value());
+  }
+}
+
+void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
     UpdateRequestInfo() {
   // Derive a new FilteredRequestInfo value any time |Restart()| is called,
   // because the details in |request_| may have changed e.g. if we've been
@@ -386,7 +400,7 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
   // redirect, so we can trust it.
   bool redirect_url_comes_from_filter = redirect_url_ == redirect_info.new_url;
   if (redirect_url_comes_from_filter) {
-    head->bypass_redirect_checks = true;
+    AuthorizeBypassRedirectChecks();
   }
 
   if (!redirect_url_comes_from_filter &&
@@ -485,8 +499,11 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
                         OnBeforeSendHeadersCallback callback) {
   if (!current_request_uses_header_client_) {
     if (forwarding_header_client_) {
-      forwarding_header_client_->OnBeforeSendHeaders(request_url, headers,
-                                                     std::move(callback));
+      forwarding_header_client_->OnBeforeSendHeaders(
+          request_url, headers,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              std::move(callback), net::ERR_ABORTED, std::nullopt,
+              std::nullopt));
     } else {
       std::move(callback).Run(net::OK, std::nullopt, std::nullopt);
     }
@@ -513,7 +530,10 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
   if (!current_request_uses_header_client_) {
     if (forwarding_header_client_) {
       forwarding_header_client_->OnHeadersReceived(
-          headers, remote_endpoint, ssl_info, std::move(callback));
+          headers, remote_endpoint, ssl_info,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              std::move(callback), net::ERR_ABORTED, std::nullopt,
+              std::nullopt));
     } else {
       // Make sure the callback is run, otherwise XHRs would fail when
       // webrequest listeners was set.
@@ -594,7 +614,7 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
   head->headers = base::MakeRefCounted<net::HttpResponseHeaders>(
       net::HttpUtil::AssembleRawHeaders(headers));
   head->encoded_data_length = 0;
-  head->bypass_redirect_checks = true;
+  AuthorizeBypassRedirectChecks();
 
   current_response_ = std::move(head);
   ContinueToBeforeRedirect(redirect_info, net::OK);
@@ -738,11 +758,16 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
   if (current_request_uses_header_client_) {
     DCHECK(on_before_send_headers_callback_);
     if (forwarding_header_client_) {
+      // The network stack's response callback is moved into the reply handler,
+      // so the destructor can no longer abort it. Make sure it is still run if
+      // the forwarding client goes away before replying.
       forwarding_header_client_->OnBeforeSendHeaders(
           request_.url, request_.headers,
-          base::BindOnce(&ForwardOnBeforeSendHeadersCallback,
-                         std::move(on_before_send_headers_callback_),
-                         request_.headers));
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ForwardOnBeforeSendHeadersCallback,
+                             std::move(on_before_send_headers_callback_),
+                             request_.headers),
+              net::ERR_ABORTED, std::nullopt, std::nullopt));
     } else {
       std::move(on_before_send_headers_callback_)
           .Run(error_code, request_.headers, std::nullopt);
@@ -837,9 +862,11 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
     forwarding_header_client_->OnHeadersReceived(
         headers ? *headers : current_response_->headers->raw_headers(),
         current_response_->remote_endpoint, *ssl_info_,
-        base::BindOnce(&ForwardOnHeaderReceivedCallback,
-                       std::move(on_headers_received_callback_), headers,
-                       redirect_url_));
+        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            base::BindOnce(&ForwardOnHeaderReceivedCallback,
+                           std::move(on_headers_received_callback_), headers,
+                           redirect_url_),
+            net::ERR_ABORTED, std::nullopt, std::nullopt));
   } else {
     std::move(on_headers_received_callback_)
         .Run(net::OK, headers, redirect_url_);
@@ -964,7 +991,7 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
 
     // Since this is an filter-generated redirect, we need to tell
     // the client to bypass redirect checks.
-    current_response_->bypass_redirect_checks = true;
+    AuthorizeBypassRedirectChecks();
 
     // These will get re-bound if a new request is initiated by
     // |FollowRedirect()|.
@@ -1057,6 +1084,7 @@ void RequestFilterProxyingURLLoaderFactory::InProgressRequest::
         // processing.
         proxied_client_receiver_.Pause();
       }
+      return;
     }
 
     DCHECK_EQ(net::OK, result);
@@ -1416,4 +1444,5 @@ void RequestFilterProxyingURLLoaderFactory::MaybeRemoveProxy() {
 void RequestFilterProxyingURLLoaderFactory::EnsureAssociatedFactoryBuilt() {
   ShutdownNotifierFactory::GetInstance();
 }
+
 }  // namespace vivaldi

@@ -28,9 +28,9 @@
 #include "components/trusted_vault/trusted_vault_client.h"
 #include "components/trusted_vault/trusted_vault_server_constants.h"
 #include "components/trusted_vault/trusted_vault_service.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/prerender_test_util.h"
 #include "device/fido/public/features.h"
 #include "google_apis/gaia/gaia_id.h"
@@ -45,7 +45,7 @@
 #include "components/site_isolation/features.h"
 #else
 #include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/webauthn/enclave_manager.h"
 #include "chrome/browser/webauthn/enclave_manager_factory.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -64,9 +64,9 @@ using testing::IsEmpty;
 constexpr GaiaId::Literal kFakeGaiaId("fake_gaia_id");
 
 #if !BUILDFLAG(IS_ANDROID)
-const AccountInfo& FakeAccount() {
-  static const base::NoDestructor<AccountInfo> account([]() {
-    AccountInfo account;
+const CoreAccountInfo& FakeAccount() {
+  static const base::NoDestructor<CoreAccountInfo> account([]() {
+    CoreAccountInfo account;
     account.gaia = kFakeGaiaId;
     return account;
   }());
@@ -220,7 +220,7 @@ void ExecJsAddTrustedSyncEncryptionRecoveryMethod(
 std::vector<std::vector<uint8_t>> FetchTrustedVaultKeysForProfile(
     Profile* profile,
     trusted_vault::SecurityDomainId security_domain,
-    const AccountInfo& account_info) {
+    const CoreAccountInfo& account_info) {
   // Waits until the sync trusted vault keys have been received and stored.
   base::RunLoop loop;
   std::vector<std::vector<uint8_t>> actual_keys;
@@ -240,7 +240,7 @@ std::vector<std::vector<uint8_t>> FetchTrustedVaultKeysForProfile(
 int FetchLastTrustedVaultKeyVersionForProfile(
     Profile* profile,
     trusted_vault::SecurityDomainId security_domain,
-    const AccountInfo& account_info) {
+    const CoreAccountInfo& account_info) {
   base::RunLoop loop;
   int actual_last_key_version = -1;
 
@@ -314,10 +314,6 @@ class TrustedVaultEncryptionKeysTabHelperBrowserTest
     return prerender_helper_;
   }
 
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_test_helper_;
-  }
-
   signin::ConsentLevel GetConsentLevel() const {
     return syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
                ? signin::ConsentLevel::kSignin
@@ -360,7 +356,6 @@ class TrustedVaultEncryptionKeysTabHelperBrowserTest
 
   base::test::ScopedFeatureList feature_list_;
   net::EmbeddedTestServer https_server_;
-  content::test::FencedFrameTestHelper fenced_frame_test_helper_;
   content::test::PrerenderTestHelper prerender_helper_;
 };
 
@@ -776,88 +771,15 @@ IN_PROC_BROWSER_TEST_F(TrustedVaultEncryptionKeysTabHelperBrowserTest,
   EXPECT_THAT(actual_keys, IsEmpty());
 }
 
-// Tests that chrome.setSyncEncryptionKeys() works in a fenced frame.
-IN_PROC_BROWSER_TEST_F(TrustedVaultEncryptionKeysTabHelperBrowserTest,
-                       ShouldBindSyncEncryptionKeysApiInFencedFrame) {
-  const GURL initial_url =
-      https_server()->GetURL("accounts.google.com", "/title1.html");
-  ASSERT_TRUE(content::NavigateToURL(web_contents(), initial_url));
-  // EncryptionKeysApi is created for the primary page as the origin is allowed.
-  ASSERT_TRUE(HasEncryptionKeysApi(web_contents()->GetPrimaryMainFrame()));
-
-  const GURL main_url = https_server()->GetURL("accounts.google.com",
-                                               "/fenced_frames/title1.html");
-  auto* fenced_frame_host = fenced_frame_test_helper().CreateFencedFrame(
-      web_contents()->GetPrimaryMainFrame(), main_url);
-  // EncryptionKeysApi is also created for a fenced frame since it's a main
-  // frame as well.
-  EXPECT_TRUE(HasEncryptionKeysApi(fenced_frame_host));
-
-  content::WebContentsConsoleObserver console_observer(web_contents());
-  console_observer.SetPattern(kConsoleSuccessMessage);
-
-  // Calling setSyncEncryptionKeys() in the fenced frame works and it gets
-  // the callback by setSyncEncryptionKeys().
-  const std::vector<uint8_t> kEncryptionKey = {7};
-  const int kEncryptionKeyVersion = 24;
-  ExecJsSetSyncEncryptionKeys(fenced_frame_host, kEncryptionKey,
-                              kEncryptionKeyVersion);
-  ASSERT_TRUE(console_observer.Wait());
-  EXPECT_EQ(1u, console_observer.messages().size());
-
-  std::vector<std::vector<uint8_t>> actual_keys =
-      FetchTrustedVaultKeysForProfile(
-          browser()->GetProfile(), trusted_vault::SecurityDomainId::kChromeSync,
-          FakeAccount());
-  EXPECT_THAT(actual_keys, ElementsAre(kEncryptionKey));
-  EXPECT_THAT(FetchLastTrustedVaultKeyVersionForProfile(
-                  browser()->GetProfile(),
-                  trusted_vault::SecurityDomainId::kChromeSync, FakeAccount()),
-              Eq(kEncryptionKeyVersion));
-}
-
-// Tests that chrome.setClientEncryptionKeys() works in a fenced frame.
-IN_PROC_BROWSER_TEST_F(TrustedVaultEncryptionKeysTabHelperBrowserTest,
-                       ShouldBindClientEncryptionKeysApiInFencedFrame) {
-  const GURL initial_url =
-      https_server()->GetURL("accounts.google.com", "/title1.html");
-  ASSERT_TRUE(content::NavigateToURL(web_contents(), initial_url));
-  // EncryptionKeysApi is created for the primary page as the origin is allowed.
-  ASSERT_TRUE(HasEncryptionKeysApi(web_contents()->GetPrimaryMainFrame()));
-
-  const GURL main_url = https_server()->GetURL("accounts.google.com",
-                                               "/fenced_frames/title1.html");
-  auto* fenced_frame_host = fenced_frame_test_helper().CreateFencedFrame(
-      web_contents()->GetPrimaryMainFrame(), main_url);
-  // EncryptionKeysApi is also created for a fenced frame since it's a main
-  // frame as well.
-  EXPECT_TRUE(HasEncryptionKeysApi(fenced_frame_host));
-
-  content::WebContentsConsoleObserver console_observer(web_contents());
-  console_observer.SetPattern(kConsoleSuccessMessage);
-
-  // Calling setClientEncryptionKeys() in the fenced frame works.
-  const std::vector<uint8_t> kEncryptionKey = {7};
-  ExecJsSetClientEncryptionKeys(fenced_frame_host, kEncryptionKey);
-  ASSERT_TRUE(console_observer.Wait());
-  EXPECT_EQ(1u, console_observer.messages().size());
-
-  std::vector<std::vector<uint8_t>> actual_keys =
-      FetchTrustedVaultKeysForProfile(
-          browser()->GetProfile(), trusted_vault::SecurityDomainId::kChromeSync,
-          FakeAccount());
-  EXPECT_THAT(actual_keys, ElementsAre(kEncryptionKey));
-}
-
 IN_PROC_BROWSER_TEST_F(TrustedVaultEncryptionKeysTabHelperBrowserTest,
                        ShouldIgnoreSyncEncryptionsKeysInIncognito) {
   const GURL initial_url =
       https_server()->GetURL("accounts.google.com", "/title1.html");
 
-  Browser* incognito_browser =
+  BrowserWindowInterface* incognito_browser =
       OpenURLOffTheRecord(browser()->GetProfile(), initial_url);
   content::WebContents* incognito_web_contents =
-      incognito_browser->tab_strip_model()->GetActiveWebContents();
+      incognito_browser->GetTabStripModel()->GetActiveWebContents();
 
   // EncryptionKeysApi is created for the primary page as the origin is allowed.
   EXPECT_TRUE(
@@ -908,10 +830,10 @@ IN_PROC_BROWSER_TEST_F(TrustedVaultEncryptionKeysTabHelperBrowserTest,
   const GURL initial_url =
       https_server()->GetURL("accounts.google.com", "/title1.html");
 
-  Browser* incognito_browser =
+  BrowserWindowInterface* incognito_browser =
       OpenURLOffTheRecord(browser()->GetProfile(), initial_url);
   content::WebContents* incognito_web_contents =
-      incognito_browser->tab_strip_model()->GetActiveWebContents();
+      incognito_browser->GetTabStripModel()->GetActiveWebContents();
 
   // EncryptionKeysApi is created for the primary page as the origin is allowed.
   EXPECT_TRUE(
@@ -966,10 +888,10 @@ IN_PROC_BROWSER_TEST_F(TrustedVaultEncryptionKeysTabHelperBrowserTest,
   const GURL initial_url =
       https_server()->GetURL("accounts.google.com", "/title1.html");
 
-  Browser* incognito_browser =
+  BrowserWindowInterface* incognito_browser =
       OpenURLOffTheRecord(browser()->GetProfile(), initial_url);
   content::WebContents* incognito_web_contents =
-      incognito_browser->tab_strip_model()->GetActiveWebContents();
+      incognito_browser->GetTabStripModel()->GetActiveWebContents();
 
   // EncryptionKeysApi is created for the primary page as the origin is allowed.
   EXPECT_TRUE(

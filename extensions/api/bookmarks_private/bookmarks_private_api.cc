@@ -5,6 +5,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/file_util_icu.h"
@@ -188,8 +189,13 @@ BookmarksPrivateEmptyTrashFunction::RunOnReady() {
   BookmarkModel* model = GetBookmarkModel();
   const BookmarkNode* trash_node = model->trash_node();
   if (trash_node) {
-    while (!trash_node->children().empty()) {
-      const BookmarkNode* remove_node = trash_node->children()[0].get();
+    std::vector<const BookmarkNode*> remove_nodes;
+    for (const auto& child : trash_node->children()) {
+      if (!vivaldi_bookmark_kit::IsRemovedPartnerListFolder(child.get())) {
+        remove_nodes.push_back(child.get());
+      }
+    }
+    for (const BookmarkNode* remove_node : remove_nodes) {
       model->Remove(remove_node, {}, FROM_HERE);
     }
     success = true;
@@ -258,7 +264,7 @@ void BookmarksPrivateIOFunction::ShowSelectFileDialog(
     return;
 
   // Fail if we can not locate owning window
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(window_id);
+  BrowserWindowInterface* browser = ::vivaldi::FindBrowserByWindowId(window_id);
   CHECK(browser && browser->GetWindow());
   gfx::NativeWindow owning_window = browser->GetWindow()->GetNativeWindow();
 

@@ -3982,6 +3982,17 @@ CallCapture CaptureGetTranslatedShaderSourceANGLE(const State &glState,
     return CallCapture(angle::EntryPoint::GLGetTranslatedShaderSourceANGLE, std::move(paramBuffer));
 }
 
+CallCapture CaptureTrimMemoryANGLE(const State &glState,
+                                   bool isCallValid,
+                                   MemoryTrimLevel trimLevelPacked)
+{
+    ParamBuffer paramBuffer;
+
+    paramBuffer.addValueParam("trimLevelPacked", ParamType::TMemoryTrimLevel, trimLevelPacked);
+
+    return CallCapture(angle::EntryPoint::GLTrimMemoryANGLE, std::move(paramBuffer));
+}
+
 CallCapture CaptureAcquireTexturesANGLE(const State &glState,
                                         bool isCallValid,
                                         GLuint numTextures,
@@ -4175,17 +4186,6 @@ CallCapture CaptureCopySubTextureCHROMIUM(const State &glState,
                               unpackUnmultiplyAlpha);
 
     return CallCapture(angle::EntryPoint::GLCopySubTextureCHROMIUM, std::move(paramBuffer));
-}
-
-CallCapture CaptureCoverageModulationCHROMIUM(const State &glState,
-                                              bool isCallValid,
-                                              GLenum components)
-{
-    ParamBuffer paramBuffer;
-
-    paramBuffer.addEnumParam("components", GLESEnum::AllEnums, ParamType::TGLenum, components);
-
-    return CallCapture(angle::EntryPoint::GLCoverageModulationCHROMIUM, std::move(paramBuffer));
 }
 
 CallCapture CaptureLoseContextCHROMIUM(const State &glState,

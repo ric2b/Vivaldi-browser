@@ -2,8 +2,8 @@ Name: SPIR-V Tools
 Short Name: SPIRV-Tools
 URL: https://github.com/KhronosGroup/SPIRV-Tools.git
 Version: N/A
-Revision: DEPS
-Update Mechanism: Manual
+Revision: 1d0401cd2b68ae34cda9ff625bedd1be4ed6214a
+Update Mechanism: Autoroll
 Security Critical: yes
 Shipped: yes
 License: Apache-2.0

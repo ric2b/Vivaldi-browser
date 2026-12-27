@@ -552,17 +552,13 @@ ContextImplOrt::CreateTensorFromSharedImageImpl(
                           "WebGPU interop is not supported."));
   }
 
-  ComPtr<ID3D12Resource> d3d12_buffer = representation->GetD3D12Buffer();
-
-  CHECK(d3d12_buffer)
-      << "[WebNN] Failed to get D3D12 buffer from shared image.";
-
-  // Validate the shared image matches TensorInfo.
-  // Note: Shared image size is guaranteed to be at-least the required size for
-  // the D3D buffer (may be larger due to alignment requirements).
-  const size_t buffer_size =
+  // Validate the shared image logical size matches TensorInfo.
+  // The logical size must equal PackedByteLength() since read/write access
+  // requires an exact buffer size. Only the backing heap allocation may be
+  // rounded up for alignment.
+  const size_t shared_image_byte_size =
       base::checked_cast<size_t>(representation->size().width());
-  if (buffer_size < tensor_info->descriptor.PackedByteLength()) {
+  if (shared_image_byte_size != tensor_info->descriptor.PackedByteLength()) {
     return base::unexpected(mojom::Error::New(mojom::Error::Code::kUnknownError,
                                               "Failed to create tensor."));
   }
@@ -588,12 +584,14 @@ ContextImplOrt::CreateTensorFromSharedImageImpl(
     OrtExternalMemoryDescriptor memory_descriptor{};
     memory_descriptor.version = ORT_API_VERSION;
     memory_descriptor.handle_type = ORT_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_HEAP;
-    memory_descriptor.size_bytes = buffer_size;
+    memory_descriptor.size_bytes = shared_image_byte_size;
     memory_descriptor.native_handle = d3d12_heap_handle.get();
     ScopedOrtExternalMemoryHandle memory_handle;
     ScopedOrtStatus status(ort_interop_api->ImportMemory(
         external_resource_importer_.get(), &memory_descriptor,
         ScopedOrtExternalMemoryHandle::Receiver(memory_handle).get()));
+    base::UmaHistogramBoolean("WebNN.ORT.ImportMemorySuccess",
+                              status.is_valid());
     if (!status.is_valid()) {
       OrtExternalTensorDescriptor tensor_descriptor{};
       tensor_descriptor.version = ORT_API_VERSION;
@@ -619,8 +617,15 @@ ContextImplOrt::CreateTensorFromSharedImageImpl(
   }
 
   // If external resource importer is not available or import fails, fall back
-  // to using mapped D3D12 buffer.
+  // to using mapped D3D12 buffer. ORT holds no reference of its own to the
+  // buffer in this case, so `d3d12_buffer` is kept below and passed to
+  // TensorImplOrt to keep the buffer alive independent of `representation`.
+  ComPtr<ID3D12Resource> d3d12_buffer;
   if (tensor.get() == nullptr) {
+    d3d12_buffer = representation->GetD3D12Buffer();
+    CHECK(d3d12_buffer)
+        << "[WebNN] Failed to get D3D12 buffer from shared image.";
+
     void* mapped_ptr = nullptr;
     HRESULT hr = d3d12_buffer->Map(0, nullptr, &mapped_ptr);
     if (FAILED(hr)) {
@@ -636,7 +641,7 @@ ContextImplOrt::CreateTensorFromSharedImageImpl(
         ScopedOrtMemoryInfo::Receiver(memory_info).get()));
 
     CHECK_STATUS(ort_api->CreateTensorWithDataAsOrtValue(
-        memory_info.get(), mapped_ptr, buffer_size, ort_shape.data(),
+        memory_info.get(), mapped_ptr, shared_image_byte_size, ort_shape.data(),
         ort_shape.size(), ort_data_type,
         ScopedOrtValue::Receiver(tensor).get()));
     CHECK(tensor.get());
@@ -653,9 +658,12 @@ ContextImplOrt::CreateTensorFromSharedImageImpl(
 
   // ORT requires that we keep the OrtExternalMemoryHandle alive as long as the
   // tensor is alive, so we also need to pass the handle to TensorImplOrt.
+  // `env_` is also passed so the EP plugin providing the handle's release
+  // callback isn't unloaded before the tensor releases it.
   return base::MakeRefCounted<TensorImplOrt>(
       std::move(receiver), *this, std::move(tensor_info),
-      std::move(representation), buffer_size, std::move(external_memory_handle),
+      std::move(representation), shared_image_byte_size, env_,
+      std::move(external_memory_handle), std::move(d3d12_buffer),
       std::move(tensor));
 }
 

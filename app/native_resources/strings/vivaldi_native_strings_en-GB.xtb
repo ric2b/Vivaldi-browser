@@ -54,7 +54,6 @@
 <translation id="3259769196742189631">Validate</translation>
 <translation id="3291915639428159043">Autoplay blocked</translation>
 <translation id="3302905971452834934">Monster 1</translation>
-<translation id="3308738399950580893">ads</translation>
 <translation id="3334610655141903168">(no title)</translation>
 <translation id="3372505110412186107">Vivaldi <ph name="VERSION" /> is currently the newest version available.</translation>
 <translation id="3383198080133834965">You’re up to date!</translation>
@@ -77,7 +76,6 @@
 <translation id="3732439195215136813">Animal 5</translation>
 <translation id="3822431842304177896">New Separator</translation>
 <translation id="3832132597516774400">Landscape 5</translation>
-<translation id="3894751534882749287">If you wish to view the page anyway, you can change its tracking protection level in the Tracker-blocker popup or by clicking the Allow button</translation>
 <translation id="3914946330804881301">Imported From Opera</translation>
 <translation id="3921292902397893431">Monster 8</translation>
 <translation id="3943857333388298514">Paste</translation>
@@ -101,7 +99,6 @@
 <translation id="4582480609585453144">Open Link in Background Tab</translation>
 <translation id="4636708767492582204">Send by Mail</translation>
 <translation id="4677434526832593569">Animal 8</translation>
-<translation id="4736016046474602958">Tracker Blocker</translation>
 <translation id="474217410105706308">Mute Tab</translation>
 <translation id="4861715717329665002">Autosaved Sessions</translation>
 <translation id="4881695831933465202">Open</translation>
@@ -146,7 +143,6 @@
 <translation id="7086554968911045110">Landscape 7</translation>
 <translation id="7099506190679014195">Secure keystore upgrade</translation>
 <translation id="7111492742514999492">Landscape 9</translation>
-<translation id="7113310725918019676">Allow <ph name="BLOCKED_TYPE" /> from <ph name="DOMAIN" /></translation>
 <translation id="7337881442233988129">Chromium</translation>
 <translation id="7581266044164103589">Failed to launch the update installer. Please check that the computer has enough memory or disc space and try again later.</translation>
 <translation id="7658239707568436148">Cancel</translation>
@@ -160,7 +156,6 @@
 <translation id="8027581147000338959">Open in New Window</translation>
 <translation id="8044382196220116469">Don't allow sites to automatically play video</translation>
 <translation id="8099620695029051217">Copy Page Address</translation>
-<translation id="8119307142152921512">trackers and ads</translation>
 <translation id="8197810018650377191">Bookmark Page</translation>
 <translation id="8261506727792406068">Delete</translation>
 <translation id="8331671104904436324">Open in Background Tab</translation>
@@ -182,7 +177,6 @@
 <translation id="8813277370772331957">Remind me later</translation>
 <translation id="8894900864683381599">Add Link to Web Panel</translation>
 <translation id="8912720443398351457">Do You Really Want To Exit Vivaldi?</translation>
-<translation id="8940028675168378100">Blocked by <ph name="BLOCKER_NAME" /></translation>
 <translation id="8947109330183116400">Select HTML bookmark file</translation>
 <translation id="9017566390391482291">Select Vivaldi profile folder for import</translation>
 <translation id="9048058608784130603">Pending update <ph name="VERSION" /></translation>
@@ -193,7 +187,6 @@
 <translation id="912022491595344261">Open Image as <ph name="USER" /></translation>
 <translation id="9157539936604258187">Open Link</translation>
 <translation id="9169060351863393881">Opera 12.x</translation>
-<translation id="9180553614777056266">Ad Blocker</translation>
 <translation id="939305735877869636">Brave</translation>
 <translation id="970294721402795299">Landscape 16</translation>
 </translationbundle>

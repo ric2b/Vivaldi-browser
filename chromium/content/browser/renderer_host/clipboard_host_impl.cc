@@ -15,6 +15,7 @@
 #include "base/location.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr_exclusion.h"
+#include "base/memory/raw_ref.h"
 #include "base/notreached.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/pickle.h"
@@ -31,24 +32,30 @@
 #include "content/browser/permissions/permission_controller_impl.h"
 #include "content/browser/renderer_host/data_transfer_util.h"
 #include "content/browser/renderer_host/render_frame_host_delegate.h"
+#include "content/browser/renderer_host/render_frame_host_impl.h"
+#include "content/browser/service_worker/service_worker_host.h"
+#include "content/browser/service_worker/service_worker_version.h"
 #include "content/browser/storage_partition_impl.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/child_process_host.h"
 #include "content/public/browser/clipboard_types.h"
+#include "content/public/browser/disallow_activation_reason.h"
+#include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/drop_data.h"
 #include "crypto/hmac.h"
-#include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "mojo/public/cpp/system/platform_handle.h"
 #include "skia/ext/skia_utils_base.h"
+#include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/clipboard/clipboard.mojom.h"
 #include "third_party/blink/public/mojom/drag/drag.mojom-forward.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/clipboard_constants.h"
 #include "ui/base/clipboard/clipboard_format_type.h"
+#include "ui/base/clipboard/clipboard_metadata.h"
 #include "ui/base/clipboard/clipboard_monitor.h"
 #include "ui/base/clipboard/clipboard_observer.h"
 #include "ui/base/clipboard/custom_data_helper.h"
@@ -66,14 +73,287 @@ namespace content {
 
 namespace {
 
+class FrameClipboardContext : public ClipboardHostImpl::Context {
+ public:
+  explicit FrameClipboardContext(RenderFrameHost& render_frame_host)
+      : render_frame_host_(
+            static_cast<RenderFrameHostImpl&>(render_frame_host)) {}
+  ~FrameClipboardContext() override = default;
+
+  bool IsActive() override {
+    return !render_frame_host_->IsInactiveAndDisallowActivation(
+        DisallowActivationReasonId::kClipboard);
+  }
+  bool CanObserveChanges() override { return render_frame_host_->IsActive(); }
+  bool CanRead() override { return true; }
+  bool IsPasteAllowed() override {
+    return GetContentClient()->browser()->IsClipboardPasteAllowed(
+        &*render_frame_host_);
+  }
+  bool CanWrite() override { return true; }
+
+  BrowserContext* GetBrowserContext() override {
+    return render_frame_host_->GetBrowserContext();
+  }
+  StoragePartitionImpl* GetStoragePartition() override {
+    return static_cast<StoragePartitionImpl*>(
+        render_frame_host_->GetProcess()->GetStoragePartition());
+  }
+  ChildProcessId GetChildProcessId() override {
+    return render_frame_host_->GetProcess()->GetID();
+  }
+  blink::StorageKey GetStorageKey() override {
+    return render_frame_host_->GetStorageKey();
+  }
+
+  std::optional<ui::DataTransferEndpoint> CreateDataEndpoint() override {
+    return content::CreateDataEndpoint(*render_frame_host_);
+  }
+  ClipboardEndpoint CreateClipboardEndpoint() override {
+    return content::CreateClipboardEndpoint(*render_frame_host_);
+  }
+  void AddSourceDataToClipboardWriter(
+      ui::ScopedClipboardWriter& clipboard_writer) override {
+    content::AddSourceDataToClipboardWriter(clipboard_writer,
+                                            *render_frame_host_);
+  }
+
+  std::optional<std::vector<std::u16string>> GetClipboardTypesIfPolicyApplied(
+      const ui::ClipboardSequenceNumberToken& seqno) override {
+    return render_frame_host_->GetClipboardTypesIfPolicyApplied(seqno);
+  }
+  void IsClipboardPasteAllowedByPolicy(
+      const ClipboardEndpoint& source,
+      const ClipboardEndpoint& destination,
+      const ui::ClipboardMetadata& metadata,
+      ClipboardPasteData clipboard_paste_data,
+      ClipboardHostImpl::IsClipboardPasteAllowedCallback callback) override {
+    render_frame_host_->IsClipboardPasteAllowedByPolicy(
+        source, destination, metadata, std::move(clipboard_paste_data),
+        std::move(callback));
+  }
+  void OnTextCopiedToClipboard(const std::u16string& copied_text) override {
+    render_frame_host_->OnTextCopiedToClipboard(copied_text);
+  }
+
+#if BUILDFLAG(IS_CHROMEOS)
+  bool IncludeAllTypesWhenFilesPresent() override {
+    return render_frame_host_->GetMainFrame()->GetLastCommittedURL().SchemeIs(
+        kChromeUIScheme);
+  }
+#endif
+
+ private:
+  // The DocumentService that owns the host dies with the document.
+  const raw_ref<RenderFrameHostImpl> render_frame_host_;
+};
+
+BrowserContext* BrowserContextForWorker(ServiceWorkerHost& host) {
+  RenderProcessHost* process = host.GetProcessHost();
+  return process ? process->GetBrowserContext() : nullptr;
+}
+
+class ServiceWorkerClipboardContext : public ClipboardHostImpl::Context {
+ public:
+  explicit ServiceWorkerClipboardContext(ServiceWorkerHost& host)
+      : host_(host) {}
+  ~ServiceWorkerClipboardContext() override = default;
+
+  bool IsActive() override {
+    return host_->GetProcessHost() && host_->version()->running_status() ==
+                                          blink::EmbeddedWorkerStatus::kRunning;
+  }
+  bool CanObserveChanges() override { return false; }
+  bool CanRead() override { return false; }
+  bool IsPasteAllowed() override { return false; }
+  bool CanWrite() override { return false; }
+
+  BrowserContext* GetBrowserContext() override {
+    return BrowserContextForWorker(*host_);
+  }
+  StoragePartitionImpl* GetStoragePartition() override {
+    return static_cast<StoragePartitionImpl*>(host_->GetStoragePartition());
+  }
+  ChildProcessId GetChildProcessId() override {
+    return host_->worker_process_id();
+  }
+  blink::StorageKey GetStorageKey() override { return host_->version()->key(); }
+
+  std::optional<ui::DataTransferEndpoint> CreateDataEndpoint() override {
+    // The scope identifies the extension. script_url() is the background
+    // script's filename, which policy rules must not depend on. A worker has
+    // no transient user activation.
+    BrowserContext* browser_context = GetBrowserContext();
+    return ui::DataTransferEndpoint(
+        host_->version()->scope(),
+        ui::DataTransferEndpointOptions{
+            .notify_if_restricted = false,
+            .off_the_record =
+                browser_context && browser_context->IsOffTheRecord(),
+        });
+  }
+  ClipboardEndpoint CreateClipboardEndpoint() override {
+    // A worker has no WebContents, so the endpoint carries only the data
+    // endpoint and a BrowserContext fetcher.
+    return ClipboardEndpoint::ForServiceWorker(
+        CreateDataEndpoint(),
+        base::BindRepeating(
+            [](base::WeakPtr<ServiceWorkerHost> host) -> BrowserContext* {
+              return host ? BrowserContextForWorker(*host) : nullptr;
+            },
+            host_->GetWeakPtr()));
+  }
+  void AddSourceDataToClipboardWriter(
+      ui::ScopedClipboardWriter& clipboard_writer) override {
+    clipboard_writer.SetDataSourceURL(host_->version()->scope(),
+                                      host_->version()->scope());
+  }
+
+  std::optional<std::vector<std::u16string>> GetClipboardTypesIfPolicyApplied(
+      const ui::ClipboardSequenceNumberToken&) override {
+    return std::nullopt;
+  }
+  void IsClipboardPasteAllowedByPolicy(
+      const ClipboardEndpoint&,
+      const ClipboardEndpoint&,
+      const ui::ClipboardMetadata&,
+      ClipboardPasteData,
+      ClipboardHostImpl::IsClipboardPasteAllowedCallback callback) override {
+    std::move(callback).Run(std::nullopt);
+  }
+  void OnTextCopiedToClipboard(const std::u16string&) override {}
+
+#if BUILDFLAG(IS_CHROMEOS)
+  bool IncludeAllTypesWhenFilesPresent() override { return false; }
+#endif
+
+ private:
+  // Only a ServiceWorkerHost constructs a worker host, and it owns it.
+  const raw_ref<ServiceWorkerHost> host_;
+};
+
+// Deletes the ClipboardHostImpl when the connected document is destroyed.
+class ClipboardHostDocumentHelper
+    : public DocumentService<blink::mojom::ClipboardHost> {
+ public:
+  ClipboardHostDocumentHelper(
+      RenderFrameHost& render_frame_host,
+      mojo::PendingReceiver<blink::mojom::ClipboardHost> receiver)
+      : DocumentService(render_frame_host, std::move(receiver)),
+        impl_(new ClipboardHostImpl(render_frame_host)) {}
+  ~ClipboardHostDocumentHelper() override = default;
+
+  void RegisterClipboardListener(
+      mojo::PendingRemote<blink::mojom::ClipboardListener> listener) override {
+    impl_->RegisterClipboardListener(std::move(listener));
+  }
+  void GetSequenceNumber(ui::ClipboardBuffer clipboard_buffer,
+                         GetSequenceNumberCallback callback) override {
+    impl_->GetSequenceNumber(clipboard_buffer, std::move(callback));
+  }
+  void IsFormatAvailable(blink::mojom::ClipboardFormat format,
+                         ui::ClipboardBuffer clipboard_buffer,
+                         IsFormatAvailableCallback callback) override {
+    impl_->IsFormatAvailable(format, clipboard_buffer, std::move(callback));
+  }
+  void ReadAvailableTypes(ui::ClipboardBuffer clipboard_buffer,
+                          ReadAvailableTypesCallback callback) override {
+    impl_->ReadAvailableTypes(clipboard_buffer, std::move(callback));
+  }
+  void ReadText(ui::ClipboardBuffer clipboard_buffer,
+                ReadTextCallback callback) override {
+    impl_->ReadText(clipboard_buffer, std::move(callback));
+  }
+  void ReadHtml(ui::ClipboardBuffer clipboard_buffer,
+                ReadHtmlCallback callback) override {
+    impl_->ReadHtml(clipboard_buffer, std::move(callback));
+  }
+  void ReadSvg(ui::ClipboardBuffer clipboard_buffer,
+               ReadSvgCallback callback) override {
+    impl_->ReadSvg(clipboard_buffer, std::move(callback));
+  }
+  void ReadRtf(ui::ClipboardBuffer clipboard_buffer,
+               ReadRtfCallback callback) override {
+    impl_->ReadRtf(clipboard_buffer, std::move(callback));
+  }
+  void ReadPng(ui::ClipboardBuffer clipboard_buffer,
+               ReadPngCallback callback) override {
+    impl_->ReadPng(clipboard_buffer, std::move(callback));
+  }
+  void ReadFiles(ui::ClipboardBuffer clipboard_buffer,
+                 ReadFilesCallback callback) override {
+    impl_->ReadFiles(clipboard_buffer, std::move(callback));
+  }
+  void ReadDataTransferCustomData(
+      ui::ClipboardBuffer clipboard_buffer,
+      const std::u16string& type,
+      ReadDataTransferCustomDataCallback callback) override {
+    impl_->ReadDataTransferCustomData(clipboard_buffer, type,
+                                      std::move(callback));
+  }
+  void ReadAvailableCustomAndStandardFormats(
+      ReadAvailableCustomAndStandardFormatsCallback callback) override {
+    impl_->ReadAvailableCustomAndStandardFormats(std::move(callback));
+  }
+  void ReadUnsanitizedCustomFormat(
+      const std::u16string& format,
+      ReadUnsanitizedCustomFormatCallback callback) override {
+    impl_->ReadUnsanitizedCustomFormat(format, std::move(callback));
+  }
+  void WriteUnsanitizedCustomFormat(const std::u16string& format,
+                                    mojo_base::BigBuffer data) override {
+    impl_->WriteUnsanitizedCustomFormat(format, std::move(data));
+  }
+  void WriteText(const std::u16string& text) override {
+    impl_->WriteText(text);
+  }
+  void WriteHtml(const std::u16string& markup, const GURL& url) override {
+    impl_->WriteHtml(markup, url);
+  }
+  void WriteSvg(const std::u16string& markup) override {
+    impl_->WriteSvg(markup);
+  }
+  void WriteSmartPasteMarker() override { impl_->WriteSmartPasteMarker(); }
+  void WriteDataTransferCustomData(
+      const base::flat_map<std::u16string, std::u16string>& data) override {
+    impl_->WriteDataTransferCustomData(data);
+  }
+  void WriteBookmark(const std::string& url,
+                     const std::u16string& title) override {
+    impl_->WriteBookmark(url, title);
+  }
+  void WriteImage(const SkBitmap& unsafe_bitmap) override {
+    impl_->WriteImage(unsafe_bitmap);
+  }
+  void CommitWrite() override { impl_->CommitWrite(); }
+#if BUILDFLAG(IS_MAC)
+  void WriteStringToFindPboard(const std::u16string& text) override {
+    impl_->WriteStringToFindPboard(text);
+  }
+  void GetPlatformPermissionState(
+      GetPlatformPermissionStateCallback callback) override {
+    impl_->GetPlatformPermissionState(std::move(callback));
+  }
+#endif
+
+ private:
+  std::unique_ptr<ClipboardHostImpl> impl_;
+};
+
 }  // namespace
 
-ClipboardHostImpl::ClipboardHostImpl(
-    RenderFrameHost& render_frame_host,
-    mojo::PendingReceiver<blink::mojom::ClipboardHost> receiver)
-    : DocumentService(render_frame_host, std::move(receiver)) {
+ClipboardHostImpl::ClipboardHostImpl(std::unique_ptr<Context> context)
+    : context_(std::move(context)) {
   ResetClipboardWriter();
 }
+
+ClipboardHostImpl::ClipboardHostImpl(RenderFrameHost& render_frame_host)
+    : ClipboardHostImpl(
+          std::make_unique<FrameClipboardContext>(render_frame_host)) {}
+
+ClipboardHostImpl::ClipboardHostImpl(ServiceWorkerHost& service_worker_host)
+    : ClipboardHostImpl(std::make_unique<ServiceWorkerClipboardContext>(
+          service_worker_host)) {}
 
 void ClipboardHostImpl::Create(
     RenderFrameHost* render_frame_host,
@@ -81,7 +361,7 @@ void ClipboardHostImpl::Create(
   CHECK(render_frame_host);
   // The object is bound to the lifetime of |render_frame_host| and the mojo
   // connection. See DocumentService for details.
-  new ClipboardHostImpl(*render_frame_host, std::move(receiver));
+  new ClipboardHostDocumentHelper(*render_frame_host, std::move(receiver));
 }
 
 ClipboardHostImpl::~ClipboardHostImpl() {
@@ -97,9 +377,8 @@ absl::uint128 ClipboardHostImpl::GetSequenceNumberImpl(
   const ui::ClipboardSequenceNumberToken seqno =
       ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(clipboard_buffer);
   const base::UnguessableToken& salt =
-      static_cast<StoragePartitionImpl*>(
-          render_frame_host().GetProcess()->GetStoragePartition())
-          ->GetPartitionUUIDPerStorageKey(render_frame_host().GetStorageKey());
+      context_->GetStoragePartition()->GetPartitionUUIDPerStorageKey(
+          context_->GetStorageKey());
 
   // Generate a per-partition sequence number derived from the overall
   // clipboard sequence number, using HMAC-SHA256 with the domain-string
@@ -117,8 +396,9 @@ absl::uint128 ClipboardHostImpl::GetSequenceNumberImpl(
 
 void ClipboardHostImpl::GetSequenceNumber(ui::ClipboardBuffer clipboard_buffer,
                                           GetSequenceNumberCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  // The number changes whenever the clipboard does, so answering a context
+  // that cannot read tells it when a copy happened.
+  if (!context_->IsActive() || !context_->CanRead()) {
     std::move(callback).Run(absl::uint128());
     return;
   }
@@ -128,20 +408,17 @@ void ClipboardHostImpl::GetSequenceNumber(ui::ClipboardBuffer clipboard_buffer,
 void ClipboardHostImpl::ReadAvailableTypes(
     ui::ClipboardBuffer clipboard_buffer,
     ReadAvailableTypesCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run({});
     return;
   }
   auto* clipboard = ui::Clipboard::GetForCurrentThread();
-  auto data_endpoint = CreateDataEndpoint(render_frame_host());
+  auto data_endpoint = context_->CreateDataEndpoint();
 
   // If an enterprise Data Controls rule modified the clipboard, get the last
   // replaced clipboard types instead.
-  if (auto policy_types =
-          static_cast<RenderFrameHostImpl&>(render_frame_host())
-              .GetClipboardTypesIfPolicyApplied(
-                  clipboard->GetSequenceNumber(clipboard_buffer))) {
+  if (auto policy_types = context_->GetClipboardTypesIfPolicyApplied(
+          clipboard->GetSequenceNumber(clipboard_buffer))) {
     std::move(callback).Run(std::move(*policy_types));
     return;
   }
@@ -171,8 +448,7 @@ void ClipboardHostImpl::OnGetAllAvailableFormatsForReadAvailableTypes(
 #if BUILDFLAG(IS_CHROMEOS)
   // ChromeOS FilesApp must include the custom 'fs/sources', etc data for
   // paste that it put on the clipboard during copy (crbug.com/271078230).
-  if (render_frame_host().GetMainFrame()->GetLastCommittedURL().SchemeIs(
-          kChromeUIScheme)) {
+  if (context_->IncludeAllTypesWhenFilesPresent()) {
     file_type_only = false;
   }
 #endif  // BUILDFLAG(IS_CHROMEOS)
@@ -200,13 +476,12 @@ void ClipboardHostImpl::OnReadAvailableTypes(
 void ClipboardHostImpl::IsFormatAvailable(blink::mojom::ClipboardFormat format,
                                           ui::ClipboardBuffer clipboard_buffer,
                                           IsFormatAvailableCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(false);
     return;
   }
   ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
-  auto data_endpoint = CreateDataEndpoint(render_frame_host());
+  auto data_endpoint = context_->CreateDataEndpoint();
   clipboard->GetAllAvailableFormats(
       clipboard_buffer, data_endpoint,
       base::BindOnce(
@@ -245,15 +520,13 @@ void ClipboardHostImpl::IsFormatAvailable(blink::mojom::ClipboardFormat format,
 
 void ClipboardHostImpl::ReadText(ui::ClipboardBuffer clipboard_buffer,
                                  ReadTextCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(clipboard_buffer, render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(std::u16string());
     return;
   }
 
   ExtractText(
-      clipboard_buffer, CreateDataEndpoint(render_frame_host()),
+      clipboard_buffer, context_->CreateDataEndpoint(),
       base::BindOnce(&ClipboardHostImpl::OnReadText,
                      weak_ptr_factory_.GetWeakPtr(), clipboard_buffer,
                      ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(
@@ -285,14 +558,12 @@ void ClipboardHostImpl::OnReadText(ui::ClipboardBuffer clipboard_buffer,
 
 void ClipboardHostImpl::ReadHtml(ui::ClipboardBuffer clipboard_buffer,
                                  ReadHtmlCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(clipboard_buffer, render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(std::u16string(), GURL(), 0, 0);
     return;
   }
   ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
-  auto data_dst = CreateDataEndpoint(render_frame_host());
+  auto data_dst = context_->CreateDataEndpoint();
   clipboard->ReadHTML(
       clipboard_buffer, data_dst,
       base::BindOnce(&ClipboardHostImpl::OnReadHtml,
@@ -322,6 +593,12 @@ void ClipboardHostImpl::OnReadHtml(ui::ClipboardBuffer clipboard_buffer,
             std::u16string markup;
             if (clipboard_paste_data) {
               markup = std::move(clipboard_paste_data->html);
+            } else {
+              // Clear other data when pasting is blocked to not needlessly leak
+              // information to the renderer.
+              src_url = GURL();
+              fragment_start = 0;
+              fragment_end = 0;
             }
             std::move(callback).Run(std::move(markup), src_url, fragment_start,
                                     fragment_end);
@@ -332,13 +609,11 @@ void ClipboardHostImpl::OnReadHtml(ui::ClipboardBuffer clipboard_buffer,
 
 void ClipboardHostImpl::ReadSvg(ui::ClipboardBuffer clipboard_buffer,
                                 ReadSvgCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(clipboard_buffer, render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(std::u16string());
     return;
   }
-  auto data_dst = CreateDataEndpoint(render_frame_host());
+  auto data_dst = context_->CreateDataEndpoint();
   ui::Clipboard::GetForCurrentThread()->ReadSvg(
       clipboard_buffer, data_dst,
       base::BindOnce(&ClipboardHostImpl::OnReadSvg,
@@ -372,14 +647,12 @@ void ClipboardHostImpl::OnReadSvg(ui::ClipboardBuffer clipboard_buffer,
 
 void ClipboardHostImpl::ReadRtf(ui::ClipboardBuffer clipboard_buffer,
                                 ReadRtfCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(clipboard_buffer, render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(std::string());
     return;
   }
 
-  auto data_dst = CreateDataEndpoint(render_frame_host());
+  auto data_dst = context_->CreateDataEndpoint();
   ui::Clipboard::GetForCurrentThread()->ReadRTF(
       clipboard_buffer, data_dst,
       base::BindOnce(&ClipboardHostImpl::OnReadRtf,
@@ -413,13 +686,11 @@ void ClipboardHostImpl::OnReadRtf(ui::ClipboardBuffer clipboard_buffer,
 
 void ClipboardHostImpl::ReadPng(ui::ClipboardBuffer clipboard_buffer,
                                 ReadPngCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(clipboard_buffer, render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(mojo_base::BigBuffer());
     return;
   }
-  auto data_dst = CreateDataEndpoint(render_frame_host());
+  auto data_dst = context_->CreateDataEndpoint();
   ui::Clipboard::GetForCurrentThread()->ReadPng(
       clipboard_buffer, data_dst,
       base::BindOnce(&ClipboardHostImpl::OnReadPng,
@@ -434,7 +705,7 @@ void ClipboardHostImpl::OnReadPng(ui::ClipboardBuffer clipboard_buffer,
                                   ReadPngCallback callback,
                                   const std::vector<uint8_t>& data) {
   // Pass both image and associated text for content analysis.
-  ExtractText(clipboard_buffer, CreateDataEndpoint(render_frame_host()),
+  ExtractText(clipboard_buffer, context_->CreateDataEndpoint(),
               base::BindOnce(&ClipboardHostImpl::OnReadPngWithText,
                              weak_ptr_factory_.GetWeakPtr(), clipboard_buffer,
                              seqno, std::move(callback), std::move(data)));
@@ -469,15 +740,13 @@ void ClipboardHostImpl::OnReadPngWithText(
 
 void ClipboardHostImpl::ReadFiles(ui::ClipboardBuffer clipboard_buffer,
                                   ReadFilesCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(clipboard_buffer, render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(blink::mojom::ClipboardFiles::New());
     return;
   }
 
   ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
-  auto data_dst = CreateDataEndpoint(render_frame_host());
+  auto data_dst = context_->CreateDataEndpoint();
   clipboard->ReadFilenames(
       clipboard_buffer, data_dst,
       base::BindOnce(&ClipboardHostImpl::OnReadFiles,
@@ -543,18 +812,17 @@ void ClipboardHostImpl::OnReadFilesPolicyResult(
 
   // Call PrepareDataTransferFilenamesForChildProcess() to register the allowed
   // files so they can be accessed by the renderer.
-  RenderProcessHost* process = render_frame_host().GetProcess();
+  ChildProcessId child_id = context_->GetChildProcessId();
+  StoragePartitionImpl* storage_partition = context_->GetStoragePartition();
   result->file_system_id = PrepareDataTransferFilenamesForChildProcess(
       allowed_filenames, ChildProcessSecurityPolicyImpl::GetInstance(),
-      process->GetID(), process->GetStoragePartition()->GetFileSystemContext());
+      child_id, storage_partition->GetFileSystemContext());
 
   // Convert to DataTransferFiles which creates the access token for each file.
-  StoragePartitionImpl* storage_partition =
-      static_cast<StoragePartitionImpl*>(process->GetStoragePartition());
   std::vector<blink::mojom::DataTransferFilePtr> files =
       FileInfosToDataTransferFiles(
           allowed_filenames, storage_partition->GetFileSystemAccessManager(),
-          process->GetDeprecatedID());
+          child_id.GetUnsafeValue());
   std::move(files.begin(), files.end(), std::back_inserter(result->files));
 
   std::move(callback).Run(std::move(result));
@@ -564,14 +832,12 @@ void ClipboardHostImpl::ReadDataTransferCustomData(
     ui::ClipboardBuffer clipboard_buffer,
     const std::u16string& type,
     ReadDataTransferCustomDataCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(clipboard_buffer, render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(std::u16string());
     return;
   }
 
-  auto data_dst = CreateDataEndpoint(render_frame_host());
+  auto data_dst = context_->CreateDataEndpoint();
   ui::Clipboard::GetForCurrentThread()->ReadDataTransferCustomData(
       clipboard_buffer, type, data_dst,
       base::BindOnce(&ClipboardHostImpl::OnReadDataTransferCustomData,
@@ -607,17 +873,16 @@ void ClipboardHostImpl::OnReadDataTransferCustomData(
 }
 
 void ClipboardHostImpl::WriteText(const std::u16string& text) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
   ClipboardPasteData data;
   data.text = text;
   ++pending_writes_;
   GetContentClient()->browser()->IsClipboardCopyAllowedByPolicy(
-      CreateClipboardEndpoint(render_frame_host()),
+      context_->CreateClipboardEndpoint(),
       {
-          .size = text.size() * sizeof(std::u16string::value_type),
+          .size = data.size(),
           .format_type = ui::ClipboardFormatType::PlainTextType(),
       },
       data,
@@ -627,17 +892,16 @@ void ClipboardHostImpl::WriteText(const std::u16string& text) {
 
 void ClipboardHostImpl::WriteHtml(const std::u16string& markup,
                                   const GURL& url) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
   ClipboardPasteData data;
   data.html = markup;
   ++pending_writes_;
   GetContentClient()->browser()->IsClipboardCopyAllowedByPolicy(
-      CreateClipboardEndpoint(render_frame_host()),
+      context_->CreateClipboardEndpoint(),
       {
-          .size = markup.size() * sizeof(std::u16string::value_type),
+          .size = data.size(),
           .format_type = ui::ClipboardFormatType::HtmlType(),
       },
       data,
@@ -646,17 +910,16 @@ void ClipboardHostImpl::WriteHtml(const std::u16string& markup,
 }
 
 void ClipboardHostImpl::WriteSvg(const std::u16string& markup) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
   ClipboardPasteData data;
   data.svg = markup;
   ++pending_writes_;
   GetContentClient()->browser()->IsClipboardCopyAllowedByPolicy(
-      CreateClipboardEndpoint(render_frame_host()),
+      context_->CreateClipboardEndpoint(),
       {
-          .size = markup.size() * sizeof(std::u16string::value_type),
+          .size = data.size(),
           .format_type = ui::ClipboardFormatType::SvgType(),
       },
       data,
@@ -665,8 +928,7 @@ void ClipboardHostImpl::WriteSvg(const std::u16string& markup) {
 }
 
 void ClipboardHostImpl::WriteSmartPasteMarker() {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
   clipboard_writer_->WriteWebSmartPaste();
@@ -674,25 +936,17 @@ void ClipboardHostImpl::WriteSmartPasteMarker() {
 
 void ClipboardHostImpl::WriteDataTransferCustomData(
     const base::flat_map<std::u16string, std::u16string>& data) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
   ClipboardPasteData clipboard_paste_data;
   clipboard_paste_data.custom_data = data;
 
-  size_t total_size = 0;
-  for (const auto& entry : clipboard_paste_data.custom_data) {
-    total_size +=
-        (entry.first.size() + entry.second.size()) *
-        sizeof(std::u16string::value_type);
-  }
-
   ++pending_writes_;
   GetContentClient()->browser()->IsClipboardCopyAllowedByPolicy(
-      CreateClipboardEndpoint(render_frame_host()),
+      context_->CreateClipboardEndpoint(),
       {
-          .size = total_size,
+          .size = clipboard_paste_data.size(),
           .format_type = ui::ClipboardFormatType::DataTransferCustomType(),
       },
       clipboard_paste_data,
@@ -702,36 +956,41 @@ void ClipboardHostImpl::WriteDataTransferCustomData(
 
 void ClipboardHostImpl::WriteBookmark(const std::string& url,
                                       const std::u16string& title) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
+
+  GURL gurl(url);
+  // Drop file:// URLs so a renderer cannot place a local path on the clipboard
+  // via WriteBookmark and read it back via ReadFiles().
+  if (gurl.SchemeIsFile()) {
+    return;
+  }
+
   clipboard_writer_->WriteURL(
-      ui::ClipboardUrlInfo{.url = GURL(url), .title = title});
+      ui::ClipboardUrlInfo{.url = std::move(gurl), .title = title});
 }
 
 void ClipboardHostImpl::WriteImage(const SkBitmap& bitmap) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
   ClipboardPasteData data;
   data.bitmap = bitmap;
   ++pending_writes_;
   GetContentClient()->browser()->IsClipboardCopyAllowedByPolicy(
-      CreateClipboardEndpoint(render_frame_host()),
+      context_->CreateClipboardEndpoint(),
       {
-          .size = bitmap.computeByteSize(),
+          .size = data.size(),
           .format_type = ui::ClipboardFormatType::BitmapType(),
       },
-      std::move(data),
+      data,
       base::BindOnce(&ClipboardHostImpl::OnCopyAllowedResult,
                      weak_ptr_factory_.GetWeakPtr()));
 }
 
 void ClipboardHostImpl::CommitWrite() {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     clipboard_writer_->Reset();
     ResetClipboardWriter();
     pending_commit_write_ = false;
@@ -746,30 +1005,32 @@ void ClipboardHostImpl::CommitWrite() {
   }
   pending_commit_write_ = false;
 
-  if (render_frame_host().GetBrowserContext()->IsOffTheRecord()) {
+  // A worker can terminate mid-write, leaving no browser context to ask. Treat
+  // that as off the record, since persisting is the answer we cannot take back.
+  BrowserContext* browser_context = context_->GetBrowserContext();
+  if (!browser_context || browser_context->IsOffTheRecord()) {
     clipboard_writer_->MarkAsOffTheRecord();
   }
   ResetClipboardWriter();
 }
 
-bool ClipboardHostImpl::IsRendererPasteAllowed(
-    ui::ClipboardBuffer clipboard_buffer,
-    RenderFrameHost& render_frame_host) {
-  return GetContentClient()->browser()->IsClipboardPasteAllowed(
-      &render_frame_host);
+bool ClipboardHostImpl::IsPasteAllowed() {
+  return context_->IsActive() && context_->CanRead() &&
+         context_->IsPasteAllowed();
+}
+
+bool ClipboardHostImpl::IsWriteAllowed() {
+  return context_->IsActive() && context_->CanWrite();
 }
 
 void ClipboardHostImpl::ReadAvailableCustomAndStandardFormats(
     ReadAvailableCustomAndStandardFormatsCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(ui::ClipboardBuffer::kCopyPaste,
-                              render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(std::vector<std::u16string>());
     return;
   }
 
-  auto data_endpoint = CreateDataEndpoint(render_frame_host());
+  auto data_endpoint = context_->CreateDataEndpoint();
   ui::Clipboard::GetForCurrentThread()
       ->ReadAvailableStandardAndCustomFormatNames(
           ui::ClipboardBuffer::kCopyPaste, data_endpoint,
@@ -785,10 +1046,7 @@ void ClipboardHostImpl::ReadAvailableCustomAndStandardFormats(
 void ClipboardHostImpl::ReadUnsanitizedCustomFormat(
     const std::u16string& format,
     ReadUnsanitizedCustomFormatCallback callback) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard) ||
-      !IsRendererPasteAllowed(ui::ClipboardBuffer::kCopyPaste,
-                              render_frame_host())) {
+  if (!IsPasteAllowed()) {
     std::move(callback).Run(mojo_base::BigBuffer());
     return;
   }
@@ -803,7 +1061,7 @@ void ClipboardHostImpl::ReadUnsanitizedCustomFormat(
   // Extract the custom format names and then query the web custom format
   // corresponding to the MIME type.
   std::string format_name = base::UTF16ToASCII(format);
-  auto data_endpoint = CreateDataEndpoint(render_frame_host());
+  auto data_endpoint = context_->CreateDataEndpoint();
   ui::Clipboard::GetForCurrentThread()->ExtractCustomPlatformNames(
       ui::ClipboardBuffer::kCopyPaste, data_endpoint,
       base::BindOnce(&ClipboardHostImpl::OnExtractCustomPlatformNames,
@@ -874,8 +1132,7 @@ void ClipboardHostImpl::OnReadUnsanitizedCustomFormat(
 void ClipboardHostImpl::WriteUnsanitizedCustomFormat(
     const std::u16string& format,
     mojo_base::BigBuffer data) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!IsWriteAllowed()) {
     return;
   }
   // `kMaxFormatSize` & `kMaxDataSize` includes the null terminator.
@@ -892,7 +1149,7 @@ void ClipboardHostImpl::WriteUnsanitizedCustomFormat(
   size_t data_size = data.size();
   ++pending_writes_;
   GetContentClient()->browser()->IsClipboardCopyAllowedByPolicy(
-      CreateClipboardEndpoint(render_frame_host()),
+      context_->CreateClipboardEndpoint(),
       {
           .size = data_size,
           .format_type = ui::ClipboardFormatType::WebCustomFormatMap(),
@@ -911,7 +1168,7 @@ void ClipboardHostImpl::OnCopyCustomFormatAllowedResult(
   CHECK_GT(pending_writes_, 0, base::NotFatalUntil::M152);
   --pending_writes_;
 
-  AddSourceDataToClipboardWriter(*clipboard_writer_, render_frame_host());
+  context_->AddSourceDataToClipboardWriter(*clipboard_writer_);
 
   if (replacement_data) {
     clipboard_writer_->WriteText(std::move(*replacement_data));
@@ -937,7 +1194,7 @@ void ClipboardHostImpl::PasteIfPolicyAllowed(
     data_size = clipboard_paste_data.size();
   }
 
-  auto data_dst = CreateClipboardEndpoint(render_frame_host());
+  auto data_dst = context_->CreateClipboardEndpoint();
   const ui::DataTransferEndpoint* data_dst_endpoint =
       base::OptionalToPtr(data_dst.data_transfer_endpoint());
 
@@ -957,15 +1214,14 @@ void ClipboardHostImpl::OnGetSourceClipboardEndpoint(
     ui::ClipboardSequenceNumberToken seqno,
     ClipboardEndpoint data_dst,
     ClipboardEndpoint source) {
-  static_cast<RenderFrameHostImpl&>(render_frame_host())
-      .IsClipboardPasteAllowedByPolicy(std::move(source), std::move(data_dst),
-                                       {
-                                           .size = data_size,
-                                           .format_type = data_type,
-                                           .seqno = seqno,
-                                       },
-                                       std::move(clipboard_paste_data),
-                                       std::move(callback));
+  context_->IsClipboardPasteAllowedByPolicy(source, data_dst,
+                                            {
+                                                .size = data_size,
+                                                .format_type = data_type,
+                                                .seqno = seqno,
+                                            },
+                                            std::move(clipboard_paste_data),
+                                            std::move(callback));
 }
 
 void ClipboardHostImpl::OnCopyHtmlAllowedResult(
@@ -976,7 +1232,7 @@ void ClipboardHostImpl::OnCopyHtmlAllowedResult(
   CHECK_GT(pending_writes_, 0, base::NotFatalUntil::M152);
   --pending_writes_;
 
-  AddSourceDataToClipboardWriter(*clipboard_writer_, render_frame_host());
+  context_->AddSourceDataToClipboardWriter(*clipboard_writer_);
 
   if (replacement_data) {
     clipboard_writer_->WriteText(std::move(*replacement_data));
@@ -995,7 +1251,7 @@ void ClipboardHostImpl::OnCopyAllowedResult(
   CHECK_GT(pending_writes_, 0, base::NotFatalUntil::M152);
   --pending_writes_;
 
-  AddSourceDataToClipboardWriter(*clipboard_writer_, render_frame_host());
+  context_->AddSourceDataToClipboardWriter(*clipboard_writer_);
 
   // If `replacement_data` is empty, only one of these fields should be
   // non-empty depending on which "Write" method was called by the renderer.
@@ -1030,13 +1286,12 @@ void ClipboardHostImpl::OnCopyAllowedResult(
   // this only for text copies but it can be extended to other types if needed.
   if (!replacement_data &&
       data_type == ui::ClipboardFormatType::PlainTextType()) {
-    static_cast<RenderFrameHostImpl&>(render_frame_host())
-        .OnTextCopiedToClipboard(data.text);
+    context_->OnTextCopiedToClipboard(data.text);
   }
 }
 
 void ClipboardHostImpl::ResetClipboardWriter() {
-  auto data_endpoint = CreateDataEndpoint(render_frame_host());
+  auto data_endpoint = context_->CreateDataEndpoint();
   std::unique_ptr<ui::DataTransferEndpoint> data_endpoint_ptr;
   if (data_endpoint) {
     data_endpoint_ptr =
@@ -1046,9 +1301,13 @@ void ClipboardHostImpl::ResetClipboardWriter() {
       ui::ClipboardBuffer::kCopyPaste, std::move(data_endpoint_ptr));
 }
 
+bool ClipboardHostImpl::CanSendClipboardChangeNotification() const {
+  return listening_to_clipboard_ && clipboard_listener_ &&
+         context_->CanObserveChanges();
+}
+
 void ClipboardHostImpl::OnClipboardDataChanged() {
-  if (!listening_to_clipboard_ || !clipboard_listener_ ||
-      !render_frame_host().IsActive()) {
+  if (!CanSendClipboardChangeNotification()) {
     return;
   }
 
@@ -1058,7 +1317,7 @@ void ClipboardHostImpl::OnClipboardDataChanged() {
     return;
   }
 
-  auto data_endpoint = CreateDataEndpoint(render_frame_host());
+  auto data_endpoint = context_->CreateDataEndpoint();
   ui::Clipboard::GetForCurrentThread()->ReadAvailableTypes(
       ui::ClipboardBuffer::kCopyPaste, data_endpoint,
       base::BindOnce(&ClipboardHostImpl::OnReadAvailableTypesForUpdate,
@@ -1068,6 +1327,13 @@ void ClipboardHostImpl::OnClipboardDataChanged() {
 void ClipboardHostImpl::OnReadAvailableTypesForUpdate(
     absl::uint128 change_id,
     std::vector<std::u16string> types) {
+  // These are re-checked because ReadAvailableTypes() is asynchronous: the
+  // listener may have disconnected, or the document may have become inactive,
+  // while the read was in flight.
+  if (!CanSendClipboardChangeNotification()) {
+    return;
+  }
+
   if (change_id != GetSequenceNumberImpl(ui::ClipboardBuffer::kCopyPaste)) {
     // Clipboard changed meanwhile. There will be another notification anyway,
     // no need to retry here.
@@ -1125,8 +1391,7 @@ void ClipboardHostImpl::ExtractText(
 
 void ClipboardHostImpl::RegisterClipboardListener(
     mojo::PendingRemote<blink::mojom::ClipboardListener> listener) {
-  if (render_frame_host().IsInactiveAndDisallowActivation(
-          DisallowActivationReasonId::kClipboard)) {
+  if (!context_->IsActive() || !context_->CanObserveChanges()) {
     return;
   }
   // Replace the current listener with the new one

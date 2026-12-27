@@ -10,7 +10,7 @@
 
 #include "ui/menus/simple_menu_model.h"
 
-class Browser;
+class BrowserWindowInterface;
 class Profile;
 
 namespace content {
@@ -28,7 +28,7 @@ class PWALinkMenuController {
                         Profile* active_profile);
   ~PWALinkMenuController();
 
-  void Populate(Browser* browser,
+  void Populate(BrowserWindowInterface* browser,
                 std::u16string label,
                 ui::SimpleMenuModel* menu_model);
 

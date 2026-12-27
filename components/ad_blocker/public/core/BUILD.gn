@@ -2,7 +2,6 @@
 
 source_set("types") {
   sources = [
-    "adblock_request_filter_rule_types.cc",
     "adblock_request_filter_rule_types.h",
     "adblock_types.cc",
     "adblock_types.h",
@@ -16,12 +15,12 @@ source_set("types") {
 
 source_set("core") {
   sources = [
-    "adblock_known_sources_handler.cc",
-    "adblock_known_sources_handler.h",
     "adblock_rule_manager.cc",
     "adblock_rule_manager.h",
     "adblock_rule_service_core.cc",
     "adblock_rule_service_core.h",
+    "adblock_rule_source.cc",
+    "adblock_rule_source.h",
     "adblock_stats_data.cc",
     "adblock_stats_data.h",
     "adblock_stats_store.cc",
@@ -30,6 +29,10 @@ source_set("core") {
   public_deps = [ ":types" ]
   deps = [
     "//base",
+    "//build:android_buildflags",
+    "//ui/base",
     "//url",
+    "//vivaldi/app:vivaldi_native_strings",
+    "//vivaldi/base",
   ]
 }

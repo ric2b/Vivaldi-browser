@@ -10,6 +10,9 @@
 UIViewController* VivaldiFindPresentedOverflowMenuController(
     UIViewController* rootViewController);
 
+// Returns whether the popup menu handler currently presents a popup menu.
+BOOL VivaldiIsPopupMenuShowing(id popupMenuHandler);
+
 // Dismisses the popup menu handler if possible and invokes `completion` on the
 // main queue once dismissal is expected to be completed.
 BOOL VivaldiDismissPopupMenuAndRunCompletion(id popupMenuHandler,
@@ -24,12 +27,12 @@ UIView* VivaldiFindToolsMenuAnchorView(id layoutGuideCenter,
 
 // Resolves a robust share sheet anchor using `preferredAnchorView`, layout
 // guide references, and layout guide frames.
-void VivaldiResolveShareAnchor(UIViewController* baseViewController,
-                               id layoutGuideCenter,
-                               UIView* preferredAnchorView,
-                               NSString* preferredGuideName,
-                               NSString* fallbackGuideName,
-                               UIView** sourceViewOut,
-                               CGRect* sourceRectOut);
+void VivaldiFindShareAnchor(UIViewController* baseViewController,
+                            id layoutGuideCenter,
+                            UIView* preferredAnchorView,
+                            NSString* preferredGuideName,
+                            NSString* fallbackGuideName,
+                            UIView** sourceViewOut,
+                            CGRect* sourceRectOut);
 
 #endif  // IOS_CHROME_BROWSER_SHARING_UI_BUNDLED_VIVALDI_SHARING_UTILS_H_

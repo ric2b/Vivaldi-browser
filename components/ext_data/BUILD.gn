@@ -1,3 +1,18 @@
+component("stack_group_mapping_bridge") {
+  defines = [ "IS_STACK_GROUP_MAPPING_BRIDGE_IMPL" ]
+
+  sources = []
+
+  if (!is_android) {
+    sources = [
+      "stack_group_mapping_bridge.cc",
+      "stack_group_mapping_bridge.h",
+    ]
+  }
+
+  public_deps = [ "//base" ]
+}
+
 source_set("ext_data") {
   sources = [
     "tab_ext_data.cc",
@@ -12,4 +27,10 @@ source_set("ext_data") {
     "//base",
     "//content/public/browser",
   ]
+
+  if (!is_android) {
+    deps += [
+      ":stack_group_mapping_bridge"
+    ]
+  }
 }

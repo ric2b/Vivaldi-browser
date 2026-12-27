@@ -113,7 +113,6 @@ test("components_unittests") {
       "test/data/ad_tagging/",
       "test/data/autofill/",
       "test/data/bookmarks/",
-      "test/data/browsing_topics/",
       "test/data/contextual_tasks/",
       "test/data/crx_file/",
       "test/data/custom_handlers/",
@@ -184,18 +183,13 @@ test("components_unittests") {
 
   deps = [
     "//base",
-    "//components/accessibility_annotator/core/annotation_reducer:unit_tests",
-    "//components/accessibility_annotator/core/content_annotator:unit_tests",
-    "//components/accessibility_annotator/core/storage:unit_tests",
     "//components/account_settings:unit_tests",
     "//components/activity_reporter:unit_tests",
     "//components/actor/core:unit_tests",
     "//components/affiliations/core/browser:unit_tests",
     "//components/affiliations/core/browser/domain_matching:unit_tests",
-    "//components/aggregation_service:unit_tests",
     "//components/apdu:unit_tests",
     "//components/application_locale_storage:unit_tests",
-    "//components/assist_ranker:unit_tests",
     "//components/autofill/core/browser:unit_tests",
     "//components/autofill/core/browser/integrators/password_manager:unit_tests",
     "//components/autofill/core/common:unit_tests",
@@ -216,13 +210,13 @@ test("components_unittests") {
     "//components/cloud_devices/common:unit_tests",
     "//components/collaboration:unit_tests",
     "//components/commerce/core:shopping_service_unit_tests",
-    "//components/commerce/core:utils_unit_tests",
     "//components/component_updater:unit_tests",
     "//components/component_updater/installer_policies:unit_tests",
     "//components/consent_auditor:unit_tests",
     "//components/content_capture/common:unit_tests",
     "//components/content_settings/core/browser:unit_tests",
     "//components/content_settings/core/common:unit_tests",
+    "//components/contextual_cueing:unit_tests",
     "//components/contextual_search:unit_tests",
     "//components/contextual_search/footprints:unit_tests",
     "//components/contextual_search/internal:unit_tests",
@@ -241,9 +235,13 @@ test("components_unittests") {
     "//components/dom_distiller/core:unit_tests",
     "//components/download:unit_tests",
     "//components/encrypted_messages:unit_tests",
+    "//components/enterprise/device_trust/core/attestation:unit_tests",
+    "//components/enterprise/device_trust/core/signals:unit_tests",
+    "//components/enterprise/device_trust/core/signals/decorators/common:unit_tests",
     "//components/facilitated_payments/core/validation:unit_tests",
     "//components/favicon/core:unit_tests",
     "//components/favicon_base:unit_tests",
+    "//components/fcm:unit_tests",
     "//components/feature_engagement:unit_tests",
     "//components/filename_generation:unit_tests",
     "//components/gcm_driver:unit_tests",
@@ -279,12 +277,12 @@ test("components_unittests") {
     "//components/offline_items_collection/core:unit_tests",
     "//components/omnibox/browser:unit_tests",
     "//components/omnibox/common:unit_tests",
+    "//components/omnibox/composebox:unit_tests",
     "//components/open_from_clipboard:unit_tests",
     "//components/openscreen_platform:unittests",
     "//components/optimization_guide/core:unit_tests",
     "//components/origin_gating/core:unit_tests",
-    "//components/os_crypt/async/browser:unit_tests",
-    "//components/os_crypt/async/common:unit_tests",
+    "//components/os_crypt/browser:unit_tests",
     "//components/os_crypt/common:unit_tests",
     "//components/page_image_service:unit_tests",
     "//components/page_info/core:unit_tests",
@@ -308,10 +306,6 @@ test("components_unittests") {
     "//components/payments/core:unit_tests",
     "//components/persistent_cache:unit_tests",
     "//components/personal_context/core:unit_tests",
-    "//components/plus_addresses/core/browser:unit_tests",
-    "//components/plus_addresses/core/browser/metrics:unit_tests",
-    "//components/plus_addresses/core/browser/settings:unit_tests",
-    "//components/plus_addresses/core/browser/webdata:unit_tests",
     "//components/policy/core/browser:unit_tests",
     "//components/policy/core/common:unit_tests",
     "//components/policy/test_support:unittests",
@@ -359,9 +353,11 @@ test("components_unittests") {
     "//components/site_token_provider:unit_tests",
     "//components/skills:unit_tests",
     "//components/speech:unit_tests",
+    "//components/sqlite_encrypted_vfs:unit_tests",
     "//components/sqlite_proto:unit_tests",
     "//components/sqlite_vfs:unit_tests",
     "//components/ssl_errors:unit_tests",
+    "//components/streaming_client:unit_tests",
     "//components/strike_database:unit_tests",
     "//components/subresource_filter/core/browser:unit_tests",
     "//components/subresource_filter/core/common:unit_tests",
@@ -387,6 +383,7 @@ test("components_unittests") {
     "//components/unexportable_keys:unit_tests",
     "//components/unexportable_keys/mojom:unit_tests",
     "//components/unified_consent:unit_tests",
+    "//components/universal_optout:unit_tests",
     "//components/upload_list:unit_tests",
     "//components/url_deduplication:unit_tests",
     "//components/url_formatter:unit_tests",
@@ -405,6 +402,7 @@ test("components_unittests") {
     "//components/wallet/core/browser:unit_tests",
     "//components/web_resource:unit_tests",
     "//components/webauthn/core/browser:unit_tests",
+    "//components/webauthn/core/browser/device_authorization:unit_tests",
     "//components/webauthn/core/browser/import:unit_tests",
     "//components/webdata/common:unit_tests",
     "//components/webdata_services:unit_tests",
@@ -437,12 +435,9 @@ test("components_unittests") {
       "//components/fullscreen_control:unit_tests",
       "//components/global_media_controls:unit_tests",
       "//components/ui_devtools:unit_tests",
+      "//components/ui_devtools/views:unit_tests",
       "//components/user_education/views:unit_tests",
     ]
-  }
-
-  if (toolkit_views && enable_extensions) {
-    deps += [ "//components/ui_devtools/views:unit_tests" ]
   }
 
   if (is_fuchsia) {
@@ -473,8 +468,6 @@ test("components_unittests") {
       "//components/autofill/content/browser:unit_tests",
       "//components/autofill/core/common/mojom:unit_tests",
       "//components/browsing_data/content:unit_tests",
-      "//components/browsing_topics:unit_tests",
-      "//components/browsing_topics/common:unit_tests",
       "//components/captive_portal/content:unit_tests",
       "//components/capture_mode:unit_tests",
       "//components/cast_receiver:unit_tests",
@@ -498,6 +491,7 @@ test("components_unittests") {
       "//components/drive:unit_tests",
       "//components/embedder_support:unit_tests",
       "//components/endpoint_fetcher:unit_tests",
+      "//components/facilitated_payments/content/renderer:unit_tests",
       "//components/favicon/content:unit_tests",
       "//components/feed/core/v2:core_unit_tests",
       "//components/feed/core/v2:ios_shared_unit_tests",
@@ -509,12 +503,12 @@ test("components_unittests") {
       "//components/history_embeddings/core:unit_tests",
       "//components/infobars/content:unit_tests",
       "//components/input:unit_tests",
-      "//components/invalidation:legacy_topics_cleanup_unit_tests",
       "//components/invalidation:unit_tests",
       "//components/javascript_dialogs:unit_tests",
       "//components/js_injection/common:unit_tests",
       "//components/keyed_service/content:unit_tests",
       "//components/language/content/browser:unit_tests",
+      "//components/language_detection/content/browser:unit_tests",
       "//components/link_header_util:unit_tests",
       "//components/media_device_salt:unit_tests",
       "//components/media_effects:unit_tests",
@@ -528,8 +522,6 @@ test("components_unittests") {
       "//components/origin_matcher:unit_tests",
       "//components/origin_trials:unit_tests",
       "//components/page_content_annotations/core:unit_tests",
-      "//components/page_image_annotation/content/renderer:unit_tests",
-      "//components/page_image_annotation/core:unit_tests",
       "//components/page_load_metrics/browser:unit_tests",
       "//components/page_load_metrics/browser/observers/ad_metrics:unit_tests",
       "//components/page_load_metrics/common:unit_tests",
@@ -554,7 +546,6 @@ test("components_unittests") {
       "//components/record_replay/core/browser:unit_tests",
       "//components/reduce_accept_language/browser:unit_tests",
       "//components/reporting/resources:unit_tests",
-      "//components/services/heap_profiling:unit_tests",
       "//components/services/paint_preview_compositor:unit_tests",
       "//components/services/storage:tests",
       "//components/session_proto_db:unit_tests",
@@ -688,6 +679,7 @@ test("components_unittests") {
     deps += [
       "//base:base_unittest_support_java",
       "//components/android_autofill/browser:unit_tests",
+      "//components/autofill/android:main_autofill_java",
       "//components/browser_ui/accessibility/android:unit_tests",
       "//components/browser_ui/site_settings/android:unit_tests",
       "//components/cdm/browser:unit_tests",
@@ -709,6 +701,7 @@ test("components_unittests") {
       "//components/facilitated_payments/content/browser:unit_tests",
       "//components/facilitated_payments/core/browser:unit_tests",
       "//components/facilitated_payments/core/metrics:unit_tests",
+      "//components/fcm/android:fcm_java",
       "//components/gcm_driver/instance_id:test_support",
       "//components/gcm_driver/instance_id/android:instance_id_driver_java",
       "//components/gcm_driver/instance_id/android:instance_id_driver_test_support_java",
@@ -773,7 +766,6 @@ test("components_unittests") {
       "//components/feedback/redaction_tool:unit_tests",
       "//components/keep_alive_registry:unit_tests",
       "//components/manta:unit_tests",
-      "//components/trusted_vault:unit_tests",
     ]
   }
 
@@ -788,6 +780,7 @@ test("components_unittests") {
       # TODO(crbug.com/470475787): Enable this test on Android.
       "//components/soda:unit_tests",
       "//components/storage_monitor:unit_tests",
+      "//components/trusted_vault:unit_tests",
       "//components/web_modal:unit_tests",
       "//components/zoom:unit_tests",
     ]
@@ -795,14 +788,6 @@ test("components_unittests") {
 
   if (!is_fuchsia && !is_castos) {
     deps += [ "//components/private_ai:unit_tests" ]
-  }
-
-  if (!is_android && !is_ios && !is_fuchsia && !is_castos) {
-    deps += [
-      "//components/accessibility_annotator/content/content_annotator:unit_tests",
-      "//components/accessibility_annotator/content/live_tab_context:unit_tests",
-      "//components/accessibility_annotator/core/live_tab_context:unit_tests",
-    ]
   }
 
   if (enable_guest_view) {
@@ -827,7 +812,6 @@ test("components_unittests") {
       "//components/desks_storage:unit_tests",
       "//components/guest_os:unit_tests",
       "//components/ownership:unit_tests",
-      "//components/peripherals/logging:unit_tests",
       "//components/reporting/health:unit_tests",
       "//components/user_manager:unit_tests",
     ]
@@ -842,6 +826,7 @@ test("components_unittests") {
       "//components/metrics/private_metrics:unit_tests",
       "//components/metrics/structured:unit_tests",
       "//components/metrics/structured/mojom:unit_tests",
+      "//components/private_insights:unit_tests",
       "//components/stability_report:unit_tests",
       "//components/webapps/isolated_web_apps:unit_tests",
     ]
@@ -891,6 +876,7 @@ test("components_unittests") {
       "//components/safe_browsing/core/browser/utils:unit_tests",
       "//components/safe_browsing/core/common:unit_tests",
       "//components/safe_browsing/core/common/hashprefix_realtime:unit_tests",
+      "//components/safe_browsing/core/common/phishing_classifier:unit_tests",
     ]
   }
 
@@ -913,12 +899,11 @@ test("components_unittests") {
       "//components/safe_browsing/core/browser:ping_manager_unittest",
       "//components/safe_browsing/core/browser:user_population_unittest",
       "//components/safe_browsing/core/browser:verdict_cache_manager_unittest",
+      "//components/safe_browsing/core/browser/db:sb_test_util",
       "//components/safe_browsing/core/browser/db:unit_tests_local_db",
-      "//components/safe_browsing/core/browser/db:v4_test_util",
       "//components/safe_browsing/core/browser/password_protection:unit_tests",
       "//components/safe_browsing/core/browser/sync:unittests",
       "//components/safe_browsing/core/common:unit_tests",
-      "//components/safe_browsing/core/common/phishing_classifier:unit_tests",
     ]
   } else if (safe_browsing_mode == 2) {
     deps += [
@@ -1021,6 +1006,8 @@ test("components_unittests") {
   }
   fuzztests = [
     "AndroidAppDescriptionToolsFuzzTest.MaintainsSingleActivityInvariant",
+    "Base32ParityTest.EncodeParity",
+    "Base32ParityTest.DecodeParity",
     "CBORReaderFuzzTest.ReadAndWriteIsIdempotentAndDoesNotCrash",
     "CBORReaderFuzzTest.ReadValidAndTruncatedCBORDoesNotCrash",
     "CBORReaderFuzzTest.ReadValidCBORWithConfigDoesNotCrash",
@@ -1045,7 +1032,6 @@ repack("components_tests_pak") {
     "$root_gen_dir/components/components_resources_100_percent.pak",
     "$root_gen_dir/components/metrics/metrics_server_urls.pak",
     "$root_gen_dir/components/omnibox/resources/omnibox_pedal_synonyms_en-US.pak",
-    "$root_gen_dir/components/plus_addresses/core/browser/resources/strings/plus_addresses_strings_en-US.pak",
     "$root_gen_dir/components/strings/components_branded_strings_en-US.pak",
     "$root_gen_dir/components/strings/components_locale_settings_en-US.pak",
     "$root_gen_dir/components/strings/components_strings_en-US.pak",
@@ -1062,7 +1048,6 @@ repack("components_tests_pak") {
     "//components/autofill/core/browser:autofill_alternative_state_name_map_resources",
     "//components/metrics:server_urls_grd",
     "//components/omnibox/resources:omnibox_pedal_synonyms",
-    "//components/plus_addresses/core/browser/resources/strings",
     "//components/resources",
     "//components/strings",
     "//components/strings:components_variant_strings",
@@ -1090,8 +1075,6 @@ if (is_android) {
     deps = [
       ":components_browsertests_resources",
       "//base:base_java",
-      "//base:base_java_test_support",
-      "//content/public/test/android:content_java_test_support",
       "//content/shell/android:content_shell_browsertests_java",
       "//testing/android/native_test:native_browser_test_java",
       "//ui/android:ui_full_java",
@@ -1176,7 +1159,6 @@ if (use_blink) {
       "//components/autofill/content/renderer:test_support",
       "//components/autofill/core/browser",
       "//components/browsing_data/content",
-      "//components/content_capture/browser:browser_tests",
       "//components/content_extraction/content/browser:browser_tests",
       "//components/content_settings/core/common",
       "//components/content_settings/renderer",
@@ -1252,6 +1234,7 @@ if (use_blink) {
         ":components_tests_distiller_bundle_data",
         ":components_tests_pak_bundle_data",
         "test:dom_distiller_test_bundle_data",
+        "test:surface_embed_test_bundle_data",
         "test:url_rewrite_test_bundle_data",
         "//content/test:content_test_bundle_data",
         "//testing/buildbot/filters:components_browsertests_use_blink_filters_bundle_data",
@@ -1393,6 +1376,7 @@ if (use_blink) {
   test("components_perftests") {
     sources = [
       "autofill/core/browser/ml_model/field_classification_model_executor_perftest.cc",
+      "cbor/cbor_perftest.cc",
       "discardable_memory/common/discardable_shared_memory_heap_perftest.cc",
       "omnibox/browser/history_quick_provider_performance_unittest.cc",
       "subresource_filter/core/common/perftests/indexed_ruleset_perftest.cc",
@@ -1405,6 +1389,8 @@ if (use_blink) {
       "//components/autofill/content/browser",
       "//components/autofill/core/common:test_support",
       "//components/bookmarks/test",
+      "//components/cbor",
+      "//components/cbor:buildflags",
       "//components/discardable_memory/common",
       "//components/history/core/test",
       "//components/omnibox/browser",
@@ -1414,6 +1400,7 @@ if (use_blink) {
       "//components/subresource_filter/tools:tools_lib",
       "//components/test:test_support",
       "//components/visitedlink/browser",
+      "//components/web_package",
       "//testing/perf",
       "//third_party/google_benchmark",
       "//url",
@@ -1431,6 +1418,7 @@ if (use_blink) {
       "//components/subresource_filter/core/common/perftests/data/",
       "//third_party/subresource-filter-ruleset/data/",
       "test/data/autofill/",
+      "test/data/web_package/",
     ]
 
     if (is_android) {
@@ -1444,9 +1432,9 @@ if (use_blink) {
     if (safe_browsing_mode == 1 || is_ios) {
       sources += [ "safe_browsing/core/browser/db/v4_store_perftest.cc" ]
       deps += [
+        "//components/safe_browsing/core/browser/db:sb_protocol_manager_util",
         "//components/safe_browsing/core/browser/db:sb_store",
-        "//components/safe_browsing/core/browser/db:v4_protocol_manager_util",
-        "//components/safe_browsing/core/browser/db:v4_test_util",
+        "//components/safe_browsing/core/browser/db:sb_test_util",
         "//crypto",
       ]
     }
@@ -1474,6 +1462,7 @@ if (is_android) {
       "//components/browser_ui/media/android:junit",
       "//components/browser_ui/photo_picker/android:junit",
       "//components/browser_ui/settings/android:junit",
+      "//components/browser_ui/styles/android:junit",
       "//components/browser_ui/util/android:junit",
       "//components/browser_ui/webshare/android:junit",
       "//components/browser_ui/widget/android:junit",
@@ -1484,10 +1473,12 @@ if (is_android) {
       "//components/crash/android:junit",
       "//components/credential_management/android:junit_tests",
       "//components/data_sharing/internal:data_sharing_junit_tests",
+      "//components/download/internal/common:junit",
       "//components/download/network:junit",
       "//components/embedder_support/android:components_embedder_support_junit_tests",
       "//components/embedder_support/android:virtual_structure_junit_tests",
       "//components/facilitated_payments/android/junit",
+      "//components/fcm/android:components_fcm_junit_tests",
       "//components/gcm_driver/android:components_gcm_driver_junit_tests",
       "//components/image_fetcher:junit",
       "//components/installedapp/android:junit",
@@ -1495,6 +1486,7 @@ if (is_android) {
       "//components/media_router/browser/android:junit",
       "//components/messages/android:junit",
       "//components/messages/android/internal:junit",
+      "//components/metrics:components_metrics_junit_tests",
       "//components/omnibox/browser:junit",
       "//components/one_time_tokens/android/backend/common:junit",
       "//components/optimization_guide/content/browser/android:junit",
@@ -1507,8 +1499,10 @@ if (is_android) {
       "//components/saved_tab_groups:junit",
       "//components/sensitive_content:junit",
       "//components/signin/public/android:junit",
+      "//components/spellcheck/browser/android:components_spellcheck_junit_tests",
       "//components/stylus_handwriting/android:stylus_handwriting_junit_tests",
       "//components/subresource_filter/android:junit",
+      "//components/thin_webview/internal:junit",
       "//components/ukm/android:ukm_junit_tests",
       "//components/variations/android:components_variations_junit_tests",
       "//components/webapk/android/libs/client:junit",

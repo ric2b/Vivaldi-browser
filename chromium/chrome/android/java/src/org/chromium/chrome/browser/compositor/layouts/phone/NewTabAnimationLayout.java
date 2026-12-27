@@ -66,6 +66,7 @@ import org.chromium.chrome.browser.toolbar.ToolbarPositionController;
 import org.chromium.chrome.browser.toolbar.top.ToggleTabStackButton;
 import org.chromium.chrome.browser.ui.android.bars_common.TabSwitcherButtonView;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
+import org.chromium.chrome.browser.ui.bottombar.BottomBarUtils;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeUtils;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
@@ -86,6 +87,7 @@ import java.util.Collections;
 
 // Vivaldi
 import org.chromium.chrome.browser.ChromeApplicationImpl;
+import org.vivaldi.browser.tabmodel.VivaldiTabModelUtils;
 
 /**
  * Layout for showing animations when new tabs are created. This layout uses Android animators
@@ -104,10 +106,12 @@ public class NewTabAnimationLayout extends Layout {
     private final NonNullObservableSupplier<Boolean> mScrimVisibilitySupplier;
     private final NonNullObservableSupplier<Float> mNtpSearchBoxTransitionPercentageSupplier;
     private final OverridableTabCount mOverridableTabCount;
+    private final BrowserControlsManager mBrowserControlsManager;
     private final BrowserStateBrowserControlsVisibilityDelegate mBrowserVisibilityDelegate;
     private final TopInsetProvider mTopInsetProvider;
     private final TopInsetProvider.Observer mTopInsetProviderObserver;
     private final NewBackgroundTabAnimationData mNewBackgroundTabAnimationData;
+    private final boolean mIsBottomBarEnabledInNtp;
 
     private @Nullable StaticTabSceneLayer mSceneLayer;
     private @Nullable NewBackgroundTabAnimationHostView mBackgroundHostView;
@@ -167,6 +171,7 @@ public class NewTabAnimationLayout extends Layout {
         mNtpSearchBoxTransitionPercentageSupplier =
                 toolbarManager.getNtpSearchBoxTransitionPercentageSupplier();
         mOverridableTabCount = mToolbarManager.getOverridableTabCount();
+        mBrowserControlsManager = browserControlsManager;
         mBrowserVisibilityDelegate = browserControlsManager.getBrowserVisibilityDelegate();
         mTopInsetProvider = topInsetProvider;
         mNewBackgroundTabAnimationData =
@@ -175,6 +180,9 @@ public class NewTabAnimationLayout extends Layout {
         // Set up observer to handle edge-to-edge changes.
         mTopInsetProviderObserver = this::onToEdgeChange;
         mTopInsetProvider.addObserver(mTopInsetProviderObserver);
+        mIsBottomBarEnabledInNtp =
+                BottomBarConfigUtils.isBottomBarEnabled(context)
+                        && !BottomBarConfigUtils.shouldDisableOnNtp();
     }
 
     @Override
@@ -247,6 +255,8 @@ public class NewTabAnimationLayout extends Layout {
     @Override
     public void doneHiding() {
         assumeNonNull(mTabModelSelector);
+        // Note(david@vivaldi.com): Selection of next tab for two-level tab stack is not required.
+        if (VivaldiTabModelUtils.isAccordionStack())
         TabModelUtils.selectTabById(mTabModelSelector, mNextTabId, TabSelectionType.FROM_USER);
         super.doneHiding();
         updateAnimationHostViewSensitivity(Tab.INVALID_TAB_ID);
@@ -505,16 +515,14 @@ public class NewTabAnimationLayout extends Layout {
 
         boolean isNtp = UrlUtilities.isNtpUrl(tab.getUrl()) && !tab.isIncognitoBranded();
 
+        Context context = getContext();
         int height = 0;
         boolean hasBottomBar = false;
-        if (BottomBarConfigUtils.isBottomBarEnabled(getContext())) {
+        if (BottomBarConfigUtils.isBottomBarEnabled(context)) {
             // On NTP, bottom bar is only disabled if shouldDisableOnNtp() is true.
             boolean disabledOnNtp = isNtp && BottomBarConfigUtils.shouldDisableOnNtp();
             if (!disabledOnNtp) {
-                height +=
-                        getContext()
-                                .getResources()
-                                .getDimensionPixelSize(R.dimen.bottom_bar_height);
+                height += BottomBarUtils.getBottomBarHeight(context);
                 hasBottomBar = true;
             }
         }
@@ -522,8 +530,7 @@ public class NewTabAnimationLayout extends Layout {
         boolean hasBottomToolbar = false;
         if (!isNtp && !ToolbarPositionController.shouldShowToolbarOnTop(tab)) {
             height +=
-                    getContext()
-                            .getResources()
+                    context.getResources()
                             .getDimensionPixelSize(R.dimen.control_container_height);
             hasBottomToolbar = true;
         }
@@ -755,8 +762,18 @@ public class NewTabAnimationLayout extends Layout {
         mSkipForceAnimationToFinish = true;
         forceHidingImmediatelyIfNeeded(isRegularNtp);
 
-        if (!isRegularNtp && mBrowserControlsVisibilityToken == TokenHolder.INVALID_TOKEN) {
+        // Acquire a persistent controls token for non-regular NTPs or when the NTP has the bottom
+        // bar enabled. This forces BrowserControlsState.SHOWN so NtpScrollListener pauses
+        // scroll-to-hide behavior and locks controls in place during the background tab animation.
+        if ((!isRegularNtp || mIsBottomBarEnabledInNtp)
+                && mBrowserControlsVisibilityToken == TokenHolder.INVALID_TOKEN) {
             mBrowserControlsVisibilityToken = mBrowserVisibilityDelegate.showControlsPersistent();
+        }
+        // Immediately snap controls to offset 0 (fully visible) if the NTP has the bottom bar
+        // enabled, ensuring mNewBackgroundTabAnimationData.captureState() measures the target tab
+        // switcher button in its resting visible position.
+        if (isRegularNtp && mIsBottomBarEnabledInNtp) {
+            mBrowserControlsManager.showAndroidControls(/* animate= */ false);
         }
 
         Rect compositorViewRect = new Rect();

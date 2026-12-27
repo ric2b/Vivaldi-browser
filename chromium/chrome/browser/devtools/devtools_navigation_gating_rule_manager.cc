@@ -8,6 +8,7 @@
 #include <string>
 
 #include "base/command_line.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
@@ -24,12 +25,20 @@ namespace {
 constexpr char kAllowlistKey[] = "allowlist";
 constexpr char kBlocklistKey[] = "blocklist";
 
+enum class DevToolsCustomPredicate {
+  kDevToolsNavigationGatingRuleset,
+};
+
 }  // namespace
 
+template <>
+const origin_gating::CustomPredicateDomain
+    origin_gating::CustomPredicateDomain::kInstance<DevToolsCustomPredicate>{};
+
 // static
-const DevToolsNavigationGatingRuleManager&
+DevToolsNavigationGatingRuleManager&
 DevToolsNavigationGatingRuleManager::Get() {
-  static const base::NoDestructor<DevToolsNavigationGatingRuleManager> instance(
+  static base::NoDestructor<DevToolsNavigationGatingRuleManager> instance(
       base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
           switches::kDevToolsNavigationGatingRules));
   return *instance;
@@ -44,6 +53,21 @@ DevToolsNavigationGatingRuleManager::CreateForTesting(
 
 DevToolsNavigationGatingRuleManager::DevToolsNavigationGatingRuleManager(
     std::string_view rules_json) {
+  origin_gating_checker_.emplace(
+      weak_ptr_factory_.GetWeakPtr(),
+      origin_gating::OriginGatingConfiguration(
+          {
+              {origin_gating::CustomPredicate(
+                   base::BindRepeating(
+                       &DevToolsNavigationGatingRuleManager::EvaluateRules,
+                       // Safe because `origin_gating_checker_` is owned by
+                       // `this`, so the callback is guaranteed to be
+                       // destroyed before `this` is.
+                       base::Unretained(this)),
+                   DevToolsCustomPredicate::kDevToolsNavigationGatingRuleset),
+               origin_gating::GateableEventSet::All()},
+          },
+          /*use_site_keyed_cache=*/false));
   if (rules_json.empty()) {
     return;
   }
@@ -102,21 +126,60 @@ DevToolsNavigationGatingRuleManager::DevToolsNavigationGatingRuleManager(
 DevToolsNavigationGatingRuleManager::~DevToolsNavigationGatingRuleManager() =
     default;
 
+void DevToolsNavigationGatingRuleManager::IsNavigationAllowed(
+    const GURL& url,
+    base::OnceCallback<void(bool)> callback) {
+  CHECK(origin_gating_checker_);
+  origin_gating_checker_->ComputeGatingDecision(
+      /*context=*/nullptr,
+      origin_gating::GateableEvent(origin_gating::NavigationRequestEvent{
+          .source = GURL(), .destination = url}),
+      base::BindOnce([](std::unique_ptr<origin_gating::GatingDecisionContext>
+                            context,
+                        origin_gating::GatingDecision decision) {
+        return decision.is_allowed;
+      }).Then(std::move(callback)));
+}
+
 bool DevToolsNavigationGatingRuleManager::MayBlockNavigation() const {
   return !rules_.empty() || has_allowlist_;
 }
 
-bool DevToolsNavigationGatingRuleManager::IsNavigationAllowed(
-    const GURL& url) const {
+void DevToolsNavigationGatingRuleManager::DoesOriginRequireUserConfirmation(
+    origin_gating::GatingDecisionContext* context,
+    const origin_gating::GateableEvent& event,
+    DoesOriginRequireUserConfirmationCallback callback) const {
+  NOTREACHED();
+}
+
+void DevToolsNavigationGatingRuleManager::EvaluateEnterprisePolicy(
+    const GURL& destination,
+    EvaluateEnterprisePolicyCallback callback) const {
+  NOTREACHED();
+}
+
+void DevToolsNavigationGatingRuleManager::OnNoVerdict(
+    origin_gating::GatingDecisionContext* context,
+    const origin_gating::GateableEvent& event,
+    bool requires_user_confirmation,
+    base::OnceCallback<void(NoVerdictResult)> callback) {
+  NOTREACHED();
+}
+
+origin_gating::Decision DevToolsNavigationGatingRuleManager::EvaluateRules(
+    origin_gating::GatingDecisionContext*,
+    const origin_gating::GateableEvent& event) const {
   if (!MayBlockNavigation()) {
-    return true;
+    return origin_gating::Decision::kAllowed;
   }
 
   // GURL() is passed as primary_url to represent the wildcard source pattern.
-  const content_settings::RuleEntry* rule_entry = rules_.Find(GURL(), url);
+  const content_settings::RuleEntry* rule_entry =
+      rules_.Find(GURL(), event.destination());
 
   if (!rule_entry) {
-    return !has_allowlist_;
+    return has_allowlist_ ? origin_gating::Decision::kBlocked
+                          : origin_gating::Decision::kAllowed;
   }
 
   std::optional<ContentSetting> setting =
@@ -124,9 +187,9 @@ bool DevToolsNavigationGatingRuleManager::IsNavigationAllowed(
   CHECK(setting.has_value());
   switch (setting.value()) {
     case CONTENT_SETTING_ALLOW:
-      return true;
+      return origin_gating::Decision::kAllowed;
     case CONTENT_SETTING_BLOCK:
-      return false;
+      return origin_gating::Decision::kBlocked;
     case CONTENT_SETTING_DEFAULT:
     case CONTENT_SETTING_ASK:
     case CONTENT_SETTING_SESSION_ONLY:

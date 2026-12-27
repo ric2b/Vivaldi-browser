@@ -15,6 +15,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
@@ -270,9 +271,10 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       device_info_(device_info),
       enable_threaded_texture_mailboxes_(
           gpu_preferences.enable_threaded_texture_mailboxes),
-      use_block_model_(device_info_->SdkVersion() >=
-                           base::android::android_info::SDK_VERSION_V &&
-                       base::FeatureList::IsEnabled(kMediaCodecBlockModel)) {
+      use_block_model_(
+          device_info_->SdkVersionFull() >=
+              base::android::android_info::SDK_VERSION_FULL_CINNAMON_BUN_2 &&
+          base::FeatureList::IsEnabled(kMediaCodecBlockModel)) {
   DVLOG(2) << __func__;
   surface_chooser_helper_.chooser()->SetClientCallbacks(
       base::BindRepeating(&MediaCodecVideoDecoder::OnSurfaceChosen,
@@ -484,7 +486,8 @@ void MediaCodecVideoDecoder::OnMediaCryptoReady(
     bool requires_secure_video_codec) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DVLOG(1) << __func__
-           << ": requires_secure_video_codec = " << requires_secure_video_codec;
+           << ": requires_secure_video_codec = " << requires_secure_video_codec
+           << " for codec " << GetCodecName(decoder_config_.codec());
 
   DCHECK(state_ == State::kInitializing);
 
@@ -508,12 +511,18 @@ void MediaCodecVideoDecoder::OnMediaCryptoReady(
   }
 
   media_crypto_ = std::move(media_crypto);
-  requires_secure_codec_ = requires_secure_video_codec;
+  requires_secure_codec_ =
+      base::FeatureList::IsEnabled(
+          kUseMediaCryptoRequiresSecureDecoderComponent)
+          ? MediaCodecUtil::RequiresSecureDecoderComponent(
+                media_crypto_,
+                MediaCodecUtil::CodecToAndroidMimeType(decoder_config_.codec()))
+          : requires_secure_video_codec;
 
   // Request a secure surface in all cases.  For L3, it's okay if we fall back
   // to TextureOwner rather than fail composition.  For L1, it's required.
   surface_chooser_helper_.SetSecureSurfaceMode(
-      requires_secure_video_codec
+      requires_secure_codec_
           ? SurfaceChooserHelper::SecureSurfaceMode::kRequired
           : SurfaceChooserHelper::SecureSurfaceMode::kRequested);
 
@@ -569,8 +578,8 @@ void MediaCodecVideoDecoder::OnVideoFrameFactoryInitialized(
                                        "Could not allocated TextureOwner"});
     return;
   }
-  texture_owner_bundle_ =
-      new CodecSurfaceBundle(std::move(texture_owner), GetDrDcLock());
+  texture_owner_bundle_ = base::MakeRefCounted<CodecSurfaceBundle>(
+      std::move(texture_owner), GetDrDcLock());
 
   // Overlays are disabled when |enable_threaded_texture_mailboxes| is true
   // (http://crbug.com/582170).
@@ -614,7 +623,8 @@ void MediaCodecVideoDecoder::OnSurfaceChosen(
     overlay->AddSurfaceDestroyedCallback(
         base::BindOnce(&MediaCodecVideoDecoder::OnSurfaceDestroyed,
                        weak_factory_.GetWeakPtr()));
-    target_surface_bundle_ = new CodecSurfaceBundle(std::move(overlay));
+    target_surface_bundle_ =
+        base::MakeRefCounted<CodecSurfaceBundle>(std::move(overlay));
   } else {
     target_surface_bundle_ = texture_owner_bundle_;
   }

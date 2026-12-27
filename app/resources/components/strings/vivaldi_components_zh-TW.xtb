@@ -1,30 +1,30 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="zh-TW">
-<translation id="3830627370375585318">允許 Vivaldi 存取受到防火牆或防毒軟體設定
-所阻擋的網路。</translation>
+<translation id="3830627370375585318">允許 Vivaldi 在防火牆或防毒軟體
+          設定中存取網路。</translation>
 <translation id="4932161901409251843">前往
-           Vivaldi 主選單 &gt;
+          Vivaldi 主選單 &gt;
           <ph name="SETTINGS_TITLE" />
-           &gt;
+          &gt;
           <ph name="ADVANCED_TITLE" />
           &gt;
           <ph name="PROXIES_TITLE" />
-          並確認您的設定為「不使用 Proxy」或「直接連線」。</translation>
-<translation id="4949828774841497663">前往應用程式 &gt; 系統設定 &gt; 網路，選取
-          有效的網路，然後點擊詳細資訊…按鈕，並取消選取任何
-          可能已選取的 Proxy 伺服器。</translation>
+          並確認您的設定為「不使用 Proxy」或「直接連線。」</translation>
+<translation id="4949828774841497663">依序前往「應用程式」&gt;「系統設定」&gt;「網路」，選取
+          使用中的網路，按一下「詳細資訊…」按鈕，然後取消選取任何
+          可能已選取的 Proxy。</translation>
 <translation id="5248344925342018662">您正在瀏覽的是安全的 Vivaldi 網頁</translation>
 <translation id="6690242244468452299">如果您啟用了當機回報功能，此頁面會顯示您最近的當機資訊。</translation>
 <translation id="7023871570427738255">前往
-        Vivaldi 選單 &gt;
-        <ph name="SETTINGS_TITLE" />
-        &gt;
-        <ph name="ADVANCED_TITLE" />
-        取消勾選「<ph name="NO_PREFETCH_DESCRIPTION" />」。
-        如果仍然無法解決問題，建議您重新勾選這個選項
-        以增進效能。</translation>
-<translation id="7496505986576158197">Vivaldi 是基於 <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> 開放原始碼專案和其它<ph name="BEGIN_LINK_OSS" />開放原始碼軟體<ph name="END_LINK_OSS" />而實現的。</translation>
+          Vivaldi 選單 &gt;
+          <ph name="SETTINGS_TITLE" />
+          &gt;
+          <ph name="ADVANCED_TITLE" />
+          取消勾選「<ph name="NO_PREFETCH_DESCRIPTION" />」。
+          如果仍然無法解決問題，建議您重新勾選這個選項
+          以增進效能。</translation>
+<translation id="7496505986576158197">Vivaldi 採用 <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> 開放原始碼專案與其他 <ph name="BEGIN_LINK_OSS" />開放原始碼軟體<ph name="END_LINK_OSS" />。</translation>
 <translation id="89559930087159128">前往
           Vivaldi 主選單 &gt;
           <ph name="SETTINGS_TITLE" />

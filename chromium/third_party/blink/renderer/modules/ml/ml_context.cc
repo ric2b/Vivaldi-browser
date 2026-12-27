@@ -66,6 +66,7 @@
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/graphics/gpu/shared_gpu_context.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 
@@ -161,12 +162,10 @@ base::expected<viz::SharedImageFormat, String>
 OperandDataTypeToSharedImageFormat(webnn::OperandDataType data_type) {
 // TODO(crbug.com/427252761): Support other data types in CoreML backend.
 #if BUILDFLAG(IS_MAC)
-  if (data_type != webnn::OperandDataType::kFloat16) {
-    return base::unexpected(UNSAFE_TODO(String::Format(
-        "Invalid operand data type: %s", ToBlinkDataType(data_type).AsCStr())));
-  }
   // The only format supported by CoreML `MLMultiArray::initWithPixelBuffer`.
-  return viz::SinglePlaneFormat::kR_F16;
+  if (data_type == webnn::OperandDataType::kFloat16) {
+    return viz::SinglePlaneFormat::kR_F16;
+  }
 #else
   // Maps data_type to equivalent element size.
   switch (data_type) {
@@ -187,11 +186,11 @@ OperandDataTypeToSharedImageFormat(webnn::OperandDataType data_type) {
       return viz::SinglePlaneFormat::kRGBA_8888;
     // Default case is for new format types added to MLTensor.
     default:
-      return base::unexpected(
-          UNSAFE_TODO(String::Format("Invalid operand data type: %s",
-                                     ToBlinkDataType(data_type).AsCStr())));
+      break;
   }
 #endif  // BUILDFLAG(IS_MAC)
+  return base::unexpected(StrCat({"Invalid operand data type: ",
+                                  ToBlinkDataType(data_type).AsStringView()}));
 }
 
 gpu::SharedImageUsageSet OperandUsageToSharedImageUsageSet(
@@ -254,9 +253,8 @@ base::expected<void, String> ValidateNamedMLTensors(
     const MLGraph::NamedOperandDescriptors& expected_named_descriptors) {
   if (named_tensors.size() !=
       base::checked_cast<wtf_size_t>(expected_named_descriptors.size())) {
-    return base::unexpected(String::Format(
-        "The number (%u) of MLTensor(s) doesn't match the "
-        "expectation (%u).",
+    return base::unexpected(Format(
+        "The number ({}) of MLTensor(s) doesn't match the expectation ({}).",
         named_tensors.size(), expected_named_descriptors.size()));
   }
   for (const auto& [name, tensor] : named_tensors) {

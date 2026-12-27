@@ -7,6 +7,7 @@
 #include "net/http/structured_headers.h"
 #include "third_party/blink/public/common/permissions_policy/document_policy_enum_values.h"
 #include "third_party/blink/public/mojom/permissions_policy/policy_value.mojom-blink.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 
 namespace blink {
 namespace {
@@ -33,8 +34,8 @@ std::optional<PolicyValue> ItemToPolicyValue(
     mojom::blink::DocumentPolicyFeature feature) {
   switch (type) {
     case mojom::blink::PolicyValueType::kBool: {
-      if (item.is_boolean()) {
-        return PolicyValue::CreateBool(item.GetBoolean());
+      if (const bool* value = item.GetIfBoolean()) {
+        return PolicyValue::CreateBool(*value);
       } else {
         return std::nullopt;
       }
@@ -50,11 +51,12 @@ std::optional<PolicyValue> ItemToPolicyValue(
           return std::nullopt;
       }
     case mojom::blink::PolicyValueType::kEnum: {
-      if (item.Type() != net::structured_headers::Item::ItemType::kTokenType) {
+      const std::string* token = item.GetIfToken();
+      if (!token) {
         return std::nullopt;
       }
       std::optional<int32_t> enum_value =
-          DocumentPolicyEnumTokenToValue(feature, item.GetString());
+          DocumentPolicyEnumTokenToValue(feature, *token);
       if (!enum_value) {
         return std::nullopt;
       }
@@ -67,9 +69,11 @@ std::optional<PolicyValue> ItemToPolicyValue(
 
 std::optional<std::string> ItemToString(
     const net::structured_headers::Item& item) {
-  if (item.Type() != net::structured_headers::Item::ItemType::kTokenType)
+  const std::string* token = item.GetIfToken();
+  if (!token) {
     return std::nullopt;
-  return item.GetString();
+  }
+  return *token;
 }
 
 struct ParsedFeature {
@@ -86,12 +90,11 @@ std::optional<ParsedFeature> ParseFeature(
   ParsedFeature parsed_feature;
 
   const std::string& feature_name = directive.first;
-  if (directive.second.member_is_inner_list) {
-    logger.Warn(
-        String::Format("Parameter for feature %s should be single item, but "
-                       "get list of items(length=%d).",
-                       feature_name.c_str(),
-                       static_cast<uint32_t>(directive.second.member.size())));
+  const net::structured_headers::ParameterizedItem* parameterized_item =
+      directive.second.GetIfItem();
+  if (!parameterized_item) {
+    logger.Warn(StrCat({"Parameter for feature ", feature_name.c_str(),
+                        " should be single item, but got inner list."}));
     return std::nullopt;
   }
 
@@ -100,27 +103,28 @@ std::optional<ParsedFeature> ParseFeature(
   if (feature_iter != name_feature_map.end()) {
     parsed_feature.feature = feature_iter->second;
   } else {
-    logger.Warn(String::Format("Unrecognized document policy feature name %s.",
-                               feature_name.c_str()));
+    logger.Warn(StrCat({"Unrecognized document policy feature name ",
+                        feature_name.c_str(), "."}));
     return std::nullopt;
   }
 
   auto expected_policy_value_type =
       feature_info_map.at(parsed_feature.feature).default_value.Type();
-  const net::structured_headers::Item& item =
-      directive.second.member.front().item;
+  const net::structured_headers::Item& item = parameterized_item->item;
+  const net::structured_headers::Parameters& params =
+      parameterized_item->params;
   std::optional<PolicyValue> policy_value = ItemToPolicyValue(
       item, expected_policy_value_type, parsed_feature.feature);
   if (!policy_value) {
-    logger.Warn(UNSAFE_TODO(String::Format(
-        "Parameter for feature %s should be %s, not %s.", feature_name.c_str(),
-        PolicyValueTypeToString(expected_policy_value_type),
-        net::structured_headers::ItemTypeToString(item.Type()).data())));
+    logger.Warn(StrCat(
+        {"Parameter for feature ", feature_name.c_str(), " should be ",
+         PolicyValueTypeToString(expected_policy_value_type), ", not ",
+         net::structured_headers::ItemTypeToString(item.Type()).data(), "."}));
     return std::nullopt;
   }
   parsed_feature.policy_value = *policy_value;
 
-  for (const auto& param : directive.second.params) {
+  for (const auto& param : params) {
     const std::string& param_name = param.first;
     // Handle "report-to" param. "report-to" is an optional param for
     // Document-Policy header that specifies the endpoint group that the policy
@@ -129,16 +133,15 @@ std::optional<ParsedFeature> ParseFeature(
     if (param_name == kReportTo) {
       parsed_feature.endpoint_group = ItemToString(param.second);
       if (!parsed_feature.endpoint_group) {
-        logger.Warn(String::Format(
-            "\"report-to\" parameter should be a token in feature %s.",
-            feature_name.c_str()));
+        logger.Warn(
+            StrCat({"\"report-to\" parameter should be a token in feature ",
+                    feature_name.c_str(), "."}));
         return std::nullopt;
       }
     } else {
       // Unrecognized param.
-      logger.Warn(
-          String::Format("Unrecognized parameter name %s for feature %s.",
-                         param_name.c_str(), feature_name.c_str()));
+      logger.Warn(StrCat({"Unrecognized parameter name ", param_name.c_str(),
+                          " for feature ", feature_name.c_str(), "."}));
     }
   }
 

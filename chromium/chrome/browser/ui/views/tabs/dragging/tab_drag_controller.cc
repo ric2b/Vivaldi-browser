@@ -7,13 +7,13 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <utility>
 #include <variant>
 
 #include "base/auto_reset.h"
 #include "base/check.h"
-#include "base/containers/adapters.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -21,6 +21,7 @@
 #include "base/memory/weak_auto_reset.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/pickle.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/trace_event/trace_event.h"
@@ -29,19 +30,20 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
-#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/sad_tab_helper.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/split_tab_util.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_popup_presenter_base.h"
 #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
@@ -52,16 +54,19 @@
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
+#include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/browser/web_applications/web_app_registrar.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
+#include "ui/base/base_window.h"
 #include "ui/base/clipboard/clipboard_constants.h"
 #include "ui/base/dragdrop/os_exchange_data_provider_factory.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
@@ -69,6 +74,7 @@
 #include "ui/compositor/presentation_time_recorder.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
+#include "ui/events/event_observer.h"
 #include "ui/events/gestures/gesture_recognizer.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/geometry/rect.h"
@@ -80,6 +86,7 @@
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/view.h"
 #include "ui/views/view_tracker.h"
+#include "ui/views/widget/native_widget.h"
 #include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -102,6 +109,10 @@
 #include "ui/wm/core/window_modality_controller.h"  // nogncheck
 #endif
 
+#if BUILDFLAG(IS_LINUX)
+#include "ui/views/widget/desktop_aura/desktop_drag_drop_client_ozone.h"
+#endif
+
 using content::OpenURLParams;
 using content::WebContents;
 
@@ -115,6 +126,17 @@ namespace {
 // creation and makes it easier to drag tabs out of a restored window that had
 // maximized size.
 constexpr int kMaximizedWindowInset = 10;  // DIPs.
+
+// Returns true if `window` hosts a WebUI omnibox popup.
+bool IsWebUIOmniboxPopupWindow(gfx::NativeWindow window) {
+  if (!window) {
+    return false;
+  }
+  views::Widget* widget = views::Widget::GetWidgetForNativeWindow(window);
+  return widget &&
+         widget->GetNativeWindowProperty(views::kWidgetIdentifierKey) ==
+             omnibox::kOmniboxWebUIPopupWidgetId;
+}
 
 class VisibilityWaiter : public views::WidgetObserver {
  public:
@@ -147,6 +169,29 @@ constexpr char kTabDraggingPresentationTimeMaxHistogram[] =
     "Browser.TabDragging.PresentationTimeMax";
 constexpr char kDragToNewBrowserPresentationTimeHistogram[] =
     "Browser.TabDragging.DragToNewBrowserPresentationTime";
+
+// Finalizes browsers whose tab strips emptied mid-drag and whose close was
+// therefore deferred (see
+// `TabDragController::OnBrowserTabStripEmptyDuringDrag()`). A browser that is
+// still empty is closed, as `Browser::TabStripEmpty()` originally intended. A
+// browser that received a tab during the drag must not be closed, but it was
+// hidden while it was empty, so re-show it; otherwise it would linger as an
+// invisible window that the user can neither see nor close.
+void CloseOrRestoreDeferredEmptyBrowsers(
+    std::vector<base::WeakPtr<BrowserWindowInterface>> browsers) {
+  for (const base::WeakPtr<BrowserWindowInterface>& weak_browser : browsers) {
+    if (!weak_browser) {
+      continue;
+    }
+    if (weak_browser->GetTabStripModel()->empty()) {
+      weak_browser->GetWindow()->Close();
+    } else {
+#if !BUILDFLAG(IS_LINUX)
+      weak_browser->GetWindow()->ShowInactive();
+#endif
+    }
+  }
+}
 
 #if BUILDFLAG(IS_CHROMEOS)
 
@@ -388,6 +433,9 @@ TabDragController::~TabDragController() {
   }
   CHECK(!IsInObserverList());
 
+  CloseOrRestoreDeferredEmptyBrowsers(
+      std::exchange(empty_browsers_to_close_on_end_drag_, {}));
+
   DCHECK(!expect_stay_alive_)
       << "TabDragController was destroyed when it shouldn't have been. Check "
          "up the stack for reentrancy.";
@@ -434,6 +482,14 @@ TabDragController::Liveness TabDragController::Init(
       views::View::ConvertPointToScreen(source_view, offset_from_source_view);
   ref->event_source_ = event_source;
   ref->last_point_in_screen_ = start_point_in_screen_;
+#if BUILDFLAG(IS_MAC)
+  // Tracked for Mac only to enable resizing when dragging windows across
+  // displays.
+  ref->last_sized_display_id_ =
+      display::Screen::Get()
+          ->GetDisplayNearestPoint(start_point_in_screen_)
+          .id();
+#endif
   // Detachable tabs are not supported on Mac if the window is an out-of-process
   // (remote_cocoa) window, i.e. a PWA window.
   // TODO(crbug.com/40128833): Make detachable tabs work in PWAs on Mac.
@@ -451,9 +507,10 @@ TabDragController::Liveness TabDragController::Init(
   //    scenarios.
   // 2. The dragged tab strip exists in a PWA, and any of the dragged views
   //    are the Pinned Home tab.
-  Browser* source_browser = BrowserView::GetBrowserViewForNativeWindow(
-                                source_context->GetWidget()->GetNativeWindow())
-                                ->browser();
+  BrowserWindowInterface* source_browser =
+      BrowserView::GetBrowserViewForNativeWindow(
+          source_context->GetWidget()->GetNativeWindow())
+          ->browser();
   if (ash::boca::OnTaskLockedController::From(source_browser)
           ->is_locked_for_on_task()) {
     ref->detach_behavior_ = DetachBehavior::kNotDetachable;
@@ -572,6 +629,34 @@ bool TabDragController::IsAttachedTo(const TabDragContext* context) {
 // static
 bool TabDragController::IsActive() {
   return g_tab_drag_controller && g_tab_drag_controller->active();
+}
+
+// static
+bool TabDragController::OnBrowserTabStripEmptyDuringDrag(
+    BrowserWindowInterface* browser) {
+  if (!browser || !IsActive()) {
+    return false;
+  }
+
+  // Only touch drags need the deferral. The OS delivers the active touch
+  // sequence to the native window (`source_context_`) the gesture started on,
+  // so destroying that window mid-gesture strands the drag. Temporary browsers
+  // created mid-drag when detaching a subset of tabs (or unrelated browsers)
+  // do not own the initial touch sequence and can close immediately.
+  if (g_tab_drag_controller->event_source() !=
+          ui::mojom::DragEventSource::kTouch ||
+      !g_tab_drag_controller->source_context_ ||
+      browser->GetTabStripModel() !=
+          g_tab_drag_controller->source_context_->GetTabStripModel()) {
+    return false;
+  }
+
+  // Do not hide `browser` here. This runs inside a `TabStripModel`
+  // mutation, and hiding a window releases capture which would re-enter
+  // `EndDrag(EndDragReason::kCaptureLost)`.
+  g_tab_drag_controller->empty_browsers_to_close_on_end_drag_.push_back(
+      browser->GetWeakPtr());
+  return true;
 }
 
 // static
@@ -720,8 +805,17 @@ TabDragController::Liveness TabDragController::Drag(
 
     StartDrag();
 
-    if (drag_data_.num_dragging_tabs() ==
-        source_context_->GetTabStripModel()->count()) {
+    TabStripModel* const model = source_context_->GetTabStripModel();
+    const bool is_dragging_all_tabs =
+        drag_data_.num_dragging_tabs() == model->count();
+
+    // In focus mode, dragging the focused group header should move the window,
+    // as the focused group represents all visible unpinned tabs.
+    const bool is_dragging_focused_group_header =
+        model->GetFocusedGroup().has_value() &&
+        drag_data_.group_header_id() == model->GetFocusedGroup();
+
+    if (is_dragging_all_tabs || is_dragging_focused_group_header) {
       if (ShouldDragWindowUsingSystemDnD()) {
         return StartSystemDnDSessionIfNecessary(attached_context_,
                                                 point_in_screen);
@@ -1002,6 +1096,29 @@ TabDragController::Liveness TabDragController::ContinueDragging(
   }
 
   if (current_state_ == DragState::kDraggingWindow) {
+#if BUILDFLAG(IS_MAC)
+    // On Mac, resizing the window during dragging ensures that it fits within
+    // the target display's work area. This is not enabled or tested on other
+    // desktop platforms because their interactive UI test environments do not
+    // support mocking multi-display layouts.
+    display::Display current_display =
+        display::Screen::Get()->GetDisplayNearestPoint(point_in_screen);
+    if (current_display.id() != last_sized_display_id_) {
+      last_sized_display_id_ = current_display.id();
+      gfx::Size new_size = CalculateDraggedWindowSize(attached_context_);
+      views::Widget* browser_widget = GetAttachedBrowserWidget();
+      gfx::Rect bounds = browser_widget->GetWindowBoundsInScreen();
+      if (bounds.size() != new_size) {
+        browser_widget->GetRootView()->SetSize(new_size);
+        browser_widget->LayoutRootViewIfNecessary();
+        const gfx::Vector2d drag_offset = CalculateWindowDragOffset();
+        bounds.set_origin(point_in_screen - drag_offset);
+        bounds.set_size(new_size);
+        browser_widget->SetBounds(bounds);
+      }
+    }
+#endif
+
     bring_to_front_timer_.Start(
         FROM_HERE, base::Milliseconds(750),
         base::BindOnce(&TabDragController::BringWindowUnderPointToFront,
@@ -1021,7 +1138,7 @@ TabDragController::Liveness TabDragController::DragBrowserToNewTabStrip(
   TRACE_EVENT1("views", "TabDragController::DragBrowserToNewTabStrip",
                "point_in_screen", point_in_screen.ToString());
 
-  base::WeakPtr<TabDragController> weak_this = weak_factory_.GetWeakPtr();
+  base::WeakPtr<TabDragController> ref = weak_factory_.GetWeakPtr();
 
   dragging_tabs_session_ = nullptr;
 
@@ -1037,7 +1154,7 @@ TabDragController::Liveness TabDragController::DragBrowserToNewTabStrip(
       attached_native_view, target_context->GetWidget()->GetNativeView(),
       ui::TransferTouchesBehavior::kDontCancel);
 
-  CHECK(weak_this);
+  CHECK(ref);
 #endif
 
   if (current_state_ == DragState::kDraggingWindow) {
@@ -1058,17 +1175,22 @@ TabDragController::Liveness TabDragController::DragBrowserToNewTabStrip(
     }
 
 #if !BUILDFLAG(IS_LINUX)
-    // EndMoveLoop is going to snap the window back to its original location.
-    // Hide it so users don't see this. Hiding a window in Linux aura causes
-    // it to lose capture so skip it.
-    browser_widget->Hide();
+    const bool is_dragging_all_tabs =
+        source_context_ && drag_data_.num_dragging_tabs() ==
+                               source_context_->GetTabStripModel()->count();
+    if (is_dragging_new_browser_ || is_dragging_all_tabs) {
+      // EndMoveLoop is going to snap the window back to its original location.
+      // Hide it so users don't see this. Hiding a window in Linux aura causes
+      // it to lose capture so skip it.
+      browser_widget->Hide();
+    }
 #endif
     // Does not immediately exit the move loop - that only happens when control
     // returns to the event loop. The rest of this method will complete before
     // control returns to RunMoveLoop().
     VLOG(1) << "EndMoveLoop in DragBrowserToNewTabStrip";
     browser_widget->EndMoveLoop();
-    CHECK(weak_this);
+    CHECK(ref);
 
     // Ideally we would always swap the tabs now, but on non-ash Windows, it
     // seems that running the move loop implicitly activates the window when
@@ -1084,7 +1206,7 @@ TabDragController::Liveness TabDragController::DragBrowserToNewTabStrip(
       // capture.
       DetachAndAttachToNewContext(ReleaseCapture::kDontReleaseCapture,
                                   target_context);
-      CHECK(weak_this);
+      CHECK(ref);
 
       // Enter kWaitingToExitRunLoop until we actually have exited the nested
       // run loop. Otherwise, we might attempt to start another nested run loop,
@@ -1093,7 +1215,12 @@ TabDragController::Liveness TabDragController::DragBrowserToNewTabStrip(
 
       // Move the tabs into position.
       StartDraggingTabsSession(false, point_in_screen);
+      // Activate() may trigger a focus loss or window event that ends the drag
+      // and destroys `this`.
       attached_context_->GetWidget()->Activate();
+      if (!ref) {
+        return Liveness::kDeleted;
+      }
     }
 
     return Liveness::kAlive;
@@ -1114,10 +1241,15 @@ TabDragController::Liveness TabDragController::DragBrowserToNewTabStrip(
   // behaviour.
   DetachAndAttachToNewContext(ReleaseCapture::kDontReleaseCapture,
                               target_context);
-  CHECK(weak_this);
+  CHECK(ref);
 
   StartDraggingTabsSession(false, point_in_screen);
+  // Activate() may trigger a focus loss or window event that ends the drag and
+  // destroys `this`.
   attached_context_->GetWidget()->Activate();
+  if (!ref) {
+    return Liveness::kDeleted;
+  }
   return Liveness::kAlive;
 }
 
@@ -1366,15 +1498,28 @@ void TabDragController::AttachToNewContext(
   // the new model.
   CHECK(GetViewsMatchingDraggedContents(attached_context_).empty());
 
-  selection_model_before_attach_ = attached_context_->GetTabStripModel()
-                                       ->selection_model()
-                                       .GetListSelectionModel();
+  TabStripModel* tab_strip_model = attached_context_->GetTabStripModel();
+  selection_model_before_attach_ =
+      tab_strip_model->selection_model().GetListSelectionModel();
 
   // Insert at any valid index in the tabstrip. We'll fix up the insertion
   // index in MoveAttached() later, if we're transitioning to kDraggingTabs;
   // if we're transitioning to kDraggingWindow this is the correct index, 0.
-  size_t index =
-      attached_context_->GetTabStripModel()->IndexOfFirstNonPinnedTab();
+  size_t index = tab_strip_model->IndexOfFirstNonPinnedTab();
+  // When focus mode is active, initial insertion of attached dragged unpinned
+  // tabs should target the focused group's range to prevent index desync.
+  // Pinned tabs cannot be inserted into tab groups.
+  const std::optional<tab_groups::TabGroupId> focused_group =
+      tab_strip_model->GetFocusedGroup();
+  if (focused_group.has_value() &&
+      !drag_data_.group_header_drag_data_.has_value() &&
+      !std::ranges::any_of(drag_data_.tab_drag_data_, &TabDragData::pinned)) {
+    const TabGroup* group =
+        tab_strip_model->group_model()->GetTabGroup(*focused_group);
+    if (group && group->ListTabs().length() > 0) {
+      index = group->ListTabs().start();
+    }
+  }
 
   base::AutoReset<bool> setter(&is_mutating_, true);
 
@@ -1382,7 +1527,7 @@ void TabDragController::AttachToNewContext(
       [](TabStripModel* model, size_t sad_index) {
         // If a sad tab is showing, the SadTabView needs to be updated.
         SadTabHelper* const sad_tab_helper =
-            SadTabHelper::FromWebContents(model->GetWebContentsAt(sad_index));
+            SadTabHelper::From(model->GetTabAtIndex(sad_index));
         if (sad_tab_helper) {
           sad_tab_helper->ReinstallInWebView();
         }
@@ -1402,13 +1547,16 @@ void TabDragController::AttachToNewContext(
                              });
       CHECK(it != drag_data_.tab_drag_data_.end());
       TabDragData& tab_data = *it;
+      std::optional<tab_groups::TabGroupId> group_for_tab = std::nullopt;
       if (tab_data.pinned) {
         add_types |= AddTabTypes::ADD_PINNED;
+      } else {
+        group_for_tab = focused_group;
       }
 
       const size_t inserted_index =
           attached_context_->GetTabStripModel()->InsertDetachedTabAt(
-              index, std::move(tab->get()->tab), add_types);
+              index, std::move(tab->get()->tab), add_types, group_for_tab);
       CHECK_EQ(inserted_index, index);
       update_sad_tab.Run(index);
       index++;
@@ -1448,6 +1596,24 @@ void TabDragController::AttachToNewContext(
   attached_context_->OwnDragController(std::move(controller));
 
   AttachImpl();
+
+  // Safe to hide now: `AttachImpl()` moved capture to `attached_context_`, so
+  // hiding the emptied browsers can no longer release the drag's capture.
+  HideDeferredEmptyBrowsers();
+}
+
+void TabDragController::HideDeferredEmptyBrowsers() {
+#if !BUILDFLAG(IS_LINUX)
+  // `Browser::TabStripEmpty()` normally closes the window, which hides it
+  // immediately. Since the close is deferred until the drag ends, hide the
+  // window here so it doesn't linger on screen tabless for the rest of the
+  // drag. Skip on Linux, where hiding a window loses capture.
+  for (auto& weak_browser : empty_browsers_to_close_on_end_drag_) {
+    if (weak_browser && weak_browser->GetTabStripModel()->empty()) {
+      weak_browser->GetWindow()->Hide();
+    }
+  }
+#endif
 }
 
 void TabDragController::AttachImpl() {
@@ -1643,7 +1809,8 @@ TabDragController::DetachIntoNewBrowserAndRunMoveLoop(
         drag_data_.attached_views());
   }
 
-  Browser* browser = CreateBrowserForDrag(attached_context_, new_size);
+  BrowserWindowInterface* browser =
+      CreateBrowserForDrag(attached_context_, new_size);
 
   BrowserView* const dragged_browser_view =
       BrowserView::GetBrowserViewForBrowser(browser);
@@ -1705,6 +1872,7 @@ TabDragController::DetachIntoNewBrowserAndRunMoveLoop(
   }
 
   const gfx::Vector2d drag_offset = CalculateWindowDragOffset();
+
 #if (!BUILDFLAG(IS_MAC))
   // Set the window origin before making it visible, to avoid flicker on
   // Windows. See https://crbug.com/394529650
@@ -1714,8 +1882,14 @@ TabDragController::DetachIntoNewBrowserAndRunMoveLoop(
   const gfx::Size widget_size = dragged_widget->GetSize();
 #endif
 
+  base::WeakPtr<TabDragController> ref(weak_factory_.GetWeakPtr());
   dragged_widget->SetVisibilityChangedAnimationsEnabled(false);
+  // Show() may trigger platform event handlers that close the detached browser
+  // window or end the drag session, synchronously destroying `this`.
   browser->GetWindow()->Show();
+  if (!ref) {
+    return Liveness::kDeleted;
+  }
   dragged_widget->SetVisibilityChangedAnimationsEnabled(true);
 
   // When InitialWebUI is enabled, the asynchronous loading of WebUI might cause
@@ -1728,7 +1902,15 @@ TabDragController::DetachIntoNewBrowserAndRunMoveLoop(
       current_state_ = DragState::kWaitingForWindowToShow;
       VisibilityWaiter waiter(dragged_widget);
 
-      base::WeakPtr<TabDragController> ref(weak_factory_.GetWeakPtr());
+#if BUILDFLAG(IS_LINUX)
+      // VisibilityWaiter runs a kNestableTasksAllowed loop while the user holds
+      // the pointer button, before the move loop's own suppression scope is
+      // established; suppress data drags for its duration as well.
+      auto suppress_data_drag =
+          views::DesktopDragDropClientOzone::ScopedSuppressForWindowMove();
+#endif
+      // Wait() runs a nested message loop that may process events closing the
+      // window or ending the drag, destroying `this`.
       waiter.Wait();
       if (!ref) {
         return Liveness::kDeleted;
@@ -1740,17 +1922,17 @@ TabDragController::DetachIntoNewBrowserAndRunMoveLoop(
 #if BUILDFLAG(IS_MAC)
   // Set the window origin after making it visible, to avoid child windows (such
   // as the find bar) being misplaced on Mac. See https://crbug.com/403129048
-  dragged_widget->SetBoundsConstrained(
+  dragged_widget->SetBounds(
       gfx::Rect(point_in_screen - drag_offset, widget_size));
+  last_sized_display_id_ =
+      display::Screen::Get()->GetDisplayNearestPoint(point_in_screen).id();
 #endif
 
-  // Activate may trigger a focus loss, destroying us.
-  {
-    base::WeakPtr<TabDragController> ref(weak_factory_.GetWeakPtr());
-    browser->GetWindow()->Activate();
-    if (!ref) {
-      return Liveness::kDeleted;
-    }
+  // Activate() may trigger a focus loss or window event that ends the drag,
+  // destroying `this`.
+  browser->GetWindow()->Activate();
+  if (!ref) {
+    return Liveness::kDeleted;
   }
   return RunMoveLoop(point_in_screen, drag_offset);
 }
@@ -1885,6 +2067,7 @@ void TabDragController::EndDragImpl(EndDragType type) {
   VLOG(1) << __func__ << " type=" << static_cast<int>(type)
           << " state=" << static_cast<int>(current_state_);
 
+  base::WeakPtr<TabDragController> ref(weak_factory_.GetWeakPtr());
   DragState previous_state = current_state_;
   current_state_ = DragState::kStopped;
   attached_context_tabs_closed_tracker_.reset();
@@ -1928,8 +2111,13 @@ void TabDragController::EndDragImpl(EndDragType type) {
           }
 #endif  // defined(USE_AURA)
 
-          // Make the hidden window containing the dragged tabs visible.
+          // Make the hidden window containing the dragged tabs visible. Show()
+          // may trigger platform event handlers that synchronously close the
+          // window and destroy `this`.
           GetAttachedBrowserWidget()->Show();
+          if (!ref) {
+            return;
+          }
         }
         CompleteDrag();
       }
@@ -1941,6 +2129,12 @@ void TabDragController::EndDragImpl(EndDragType type) {
     }
   }  // else case the only tab we were dragging was deleted. Nothing to do.
 
+  // RevertDrag() or CompleteDrag() may have triggered window activation or
+  // closure events that synchronously destroyed the owning window and `this`.
+  if (!ref) {
+    return;
+  }
+
   // Clear out drag data so we don't attempt to do anything with it.
   drag_data_.tab_drag_data_.clear();
   if (current_drag_target_) {
@@ -1948,9 +2142,14 @@ void TabDragController::EndDragImpl(EndDragType type) {
     ResetDragTarget();
   }
 
+  std::vector<base::WeakPtr<BrowserWindowInterface>> deferred_browsers =
+      std::exchange(empty_browsers_to_close_on_end_drag_, {});
+
   TabDragContext* owning_context =
       attached_context_ ? attached_context_.get() : source_context_.get();
   owning_context->DestroyDragController();
+
+  CloseOrRestoreDeferredEmptyBrowsers(std::move(deferred_browsers));
 }
 
 void TabDragController::RevertDrag() {
@@ -1963,8 +2162,13 @@ void TabDragController::RevertDrag() {
   // Otherwise, the group will get emptied out as we revert all the tabs.
   MaybePauseTrackingSavedTabGroup();
 
-  base::AutoReset<bool> is_mutating_setter(&is_mutating_, true);
-  base::AutoReset<bool> is_removing_last_tab_setter(&is_moving_last_tab_, true);
+  // Activate() at the end of RevertDrag() may synchronously destroy `this`; use
+  // WeakAutoReset so unwinding stack frames do not write to a freed object.
+  base::WeakPtr<TabDragController> ref(weak_factory_.GetWeakPtr());
+  base::WeakAutoReset<TabDragController, bool> is_mutating_setter(
+      ref, &TabDragController::is_mutating_, true);
+  base::WeakAutoReset<TabDragController, bool> is_removing_last_tab_setter(
+      ref, &TabDragController::is_moving_last_tab_, true);
 
   // If we support a mixture of dragging between VT and HT, then update this
   // metric accordingly.
@@ -2038,6 +2242,9 @@ void TabDragController::RevertDrag() {
                          initial_selection_model_);
   }
 
+  // Clear tab drag data before Activate(), which may synchronously close the
+  // window and destroy its WebContents.
+  drag_data_.tab_drag_data_.clear();
   source_context_->GetWidget()->Activate();
 }
 
@@ -2082,7 +2289,8 @@ void TabDragController::RestoreInitialSelection() {
   // the tabs from initial_selection_model_ as it was created with the tabs
   // still there.
   ui::ListSelectionModel selection_model = initial_selection_model_;
-  for (const TabDragData& data : base::Reversed(drag_data_.tab_drag_data_)) {
+  for (const TabDragData& data :
+       std::views::reverse(drag_data_.tab_drag_data_)) {
     if (data.source_model_index.has_value()) {
       selection_model.DecrementFrom(data.source_model_index.value());
     }
@@ -2368,7 +2576,7 @@ void TabDragController::CompleteDrag() {
   // This means when dragging tabs out to create a new window, a home tab
   // needs to be added.
   if (is_dragging_new_browser_) {
-    Browser* new_browser =
+    BrowserWindowInterface* new_browser =
         BrowserView::GetBrowserViewForNativeWindow(
             attached_context_->GetWidget()->GetNativeWindow())
             ->browser();
@@ -2468,7 +2676,7 @@ void TabDragController::BringWindowUnderPointToFront(
   // it in order to avoid stacking the browser window on top of the phantom
   // drag widget created by DragWindowController in a second display.
   for (aura::Window* window :
-       base::Reversed(browser_window->parent()->children())) {
+       std::views::reverse(browser_window->parent()->children())) {
     // If the iteration reached the recipient browser window then it is
     // already topmost and it is safe to return with no stacking change.
     if (window == browser_window) {
@@ -2531,10 +2739,13 @@ gfx::Size TabDragController::CalculateDraggedWindowSize(
           ->GetDisplayNearestPoint(last_point_in_screen_)
           .work_area()
           .size();
-  if (new_size.width() >= work_area.width() &&
-      new_size.height() >= work_area.height()) {
-    new_size = work_area;
-    new_size.Enlarge(-2 * kMaximizedWindowInset, -2 * kMaximizedWindowInset);
+  if (new_size.width() > work_area.width()) {
+    new_size.set_width(
+        std::max(0, work_area.width() - 2 * kMaximizedWindowInset));
+  }
+  if (new_size.height() > work_area.height()) {
+    new_size.set_height(
+        std::max(0, work_area.height() - 2 * kMaximizedWindowInset));
   }
 
   if (source->GetWidget()->IsMaximized()) {
@@ -2617,7 +2828,7 @@ void TabDragController::AdjustTabBoundsForDrag(
 }
 
 std::optional<webapps::AppId> TabDragController::GetControllingAppForDrag(
-    Browser* browser) {
+    BrowserWindowInterface* browser) {
   content::WebContents* active_contents = drag_data_.source_dragged_contents();
   if (!base::FeatureList::IsEnabled(
           features::kTearOffWebAppTabOpensWebAppWindow) ||
@@ -2636,8 +2847,9 @@ std::optional<webapps::AppId> TabDragController::GetControllingAppForDrag(
   return all_controlling_apps.begin()->first;
 }
 
-Browser* TabDragController::CreateBrowserForDrag(TabDragContext* source,
-                                                 gfx::Size initial_size) {
+BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
+    TabDragContext* source,
+    gfx::Size initial_size) {
   source->GetWidget()
       ->GetCompositor()
       ->RequestSuccessfulPresentationTimeForNextFrame(base::BindOnce(
@@ -2651,35 +2863,37 @@ Browser* TabDragController::CreateBrowserForDrag(TabDragContext* source,
           base::TimeTicks::Now()));
 
   // Find if there's a controlling app, and thus we should open an app window.
-  Browser* from_browser = BrowserView::GetBrowserViewForNativeWindow(
-                              GetAttachedBrowserWidget()->GetNativeWindow())
-                              ->browser();
+  BrowserWindowInterface* from_browser =
+      BrowserView::GetBrowserViewForNativeWindow(
+          GetAttachedBrowserWidget()->GetNativeWindow())
+          ->browser();
 
   const std::optional<webapps::AppId> controlling_app =
       GetControllingAppForDrag(from_browser);
   const bool open_as_web_app = controlling_app.has_value();
 
-  Browser::CreateParams create_params =
-      open_as_web_app ? Browser::CreateParams::CreateForApp(
+  BrowserWindowCreateParams create_params =
+      open_as_web_app ? BrowserWindowCreateParams::CreateForApp(
                             web_app::GenerateApplicationNameFromAppId(
                                 controlling_app.value()),
                             /* trusted_source=*/true, gfx::Rect(),
                             from_browser->GetProfile(),
                             /* user_gesture=*/true)
-                      : BrowserInitState::From(from_browser)->create_params();
-
+                      : BrowserInitState::From(from_browser)
+                            ->browser_window_create_params()
+                            .Clone();
   // Web app windows have their own initial size independent of the source
   // browser window.
   if (!open_as_web_app) {
     create_params.initial_bounds = gfx::Rect(initial_size);
   }
-  create_params.user_gesture = true;
+  create_params.from_user_gesture = true;
   create_params.in_tab_dragging = true;
 #if BUILDFLAG(IS_CHROMEOS)
   // Do not copy attached window's restore id as this will cause Full Restore to
   // restore the newly created browser using the original browser's stored data.
   // See crbug.com/40181917 and crbug.com/40227947 for details.
-  create_params.restore_id = Browser::kDefaultRestoreId;
+  create_params.restore_id = BrowserWindowCreateParams::kDefaultRestoreId;
 
   // Open the window in the same display.
   display::Display display = display::Screen::Get()->GetDisplayNearestWindow(
@@ -2702,7 +2916,8 @@ Browser* TabDragController::CreateBrowserForDrag(TabDragContext* source,
   create_params.user_title = std::string();
 
   base::TimeTicks now = base::TimeTicks::Now();
-  Browser* browser = Browser::Create(create_params);
+  BrowserWindowInterface* browser =
+      CreateBrowserWindow(std::move(create_params));
   if (auto* manager = InitialWebUIWindowMetricsManager::From(browser)) {
     manager->SetWindowCreationInfo(
         waap::NewWindowCreationSource::kDragToNewWindow, now);
@@ -2769,12 +2984,8 @@ TabDragController::Liveness TabDragController::GetLocalProcessWindow(
     }
   }
 
-#if BUILDFLAG(IS_LINUX)
-  // Exclude windows which are pending deletion via Browser::TabStripEmpty().
-  // These windows can be returned in the Linux Aura port because the browser
-  // window which was used for dragging is not hidden once all of its tabs are
-  // attached to another browser window in DragBrowserToNewTabStrip().
-  // TODO(pkotwicz): Fix this properly (crbug.com/41098538)
+  // Exclude windows whose tab strips are empty and pending closure once the
+  // drag ends via Browser::TabStripEmpty().
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&exclude](BrowserWindowInterface* browser) {
         if (browser->GetTabStripModel()->empty()) {
@@ -2782,9 +2993,22 @@ TabDragController::Liveness TabDragController::GetLocalProcessWindow(
         }
         return true;
       });
-#endif
+
   base::WeakPtr<TabDragController> ref(weak_factory_.GetWeakPtr());
   *window = window_finder_->GetLocalProcessWindowAtPoint(screen_point, exclude);
+
+  // Look through a WebUI omnibox popup to whatever lies beneath it. The popup
+  // is hosted in its own native window, and its transparent top margin overlaps
+  // the bottom of the browser's tab strip. For points in that margin,
+  // `GetLocalProcessWindowAtPoint()` returns the popup instead of the browser,
+  // and `CanAttachTo()` rejects it. Without this, a tab dragged along its own
+  // strip tears off, and a dragged browser held over a strip cannot reattach.
+  if (ref && omnibox::internal::IsWebUIOmniboxFullPopupEnabled() &&
+      IsWebUIOmniboxPopupWindow(*window)) {
+    exclude.insert(*window);
+    *window =
+        window_finder_->GetLocalProcessWindowAtPoint(screen_point, exclude);
+  }
   return ref ? Liveness::kAlive : Liveness::kDeleted;
 }
 
@@ -2814,7 +3038,10 @@ bool TabDragController::CanAttachTo(gfx::NativeWindow window) {
   if (!other_browser_view || other_browser_view->GetWidget()->IsClosed()) {
     return false;
   }
-  Browser* other_browser = other_browser_view->browser();
+  BrowserWindowInterface* other_browser = other_browser_view->browser();
+  if (other_browser->GetTabStripModel()->empty()) {
+    return false;
+  }
 
   // Do not allow dragging into a window with a modal dialog, it causes a
   // weird behavior.  See crbug.com/40348569
@@ -2823,7 +3050,7 @@ bool TabDragController::CanAttachTo(gfx::NativeWindow window) {
     return false;
   }
 #else
-  TabStripModel* model = other_browser->tab_strip_model();
+  TabStripModel* model = other_browser->GetTabStripModel();
   DCHECK(model);
 
   const int active_index = model->active_index();
@@ -2860,14 +3087,16 @@ bool TabDragController::CanAttachTo(gfx::NativeWindow window) {
 #endif  // BUILDFLAG(USE_AURA)
 
   // We don't allow drops on windows that don't have tabstrips.
-  if (!other_browser->SupportsWindowFeature(
-          Browser::WindowFeature::kFeatureTabStrip)) {
+  if (!WindowFeatureController::From(other_browser)
+           ->SupportsWindowFeature(
+               WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
     return false;
   }
 
-  Browser* browser = BrowserView::GetBrowserViewForNativeWindow(
-                         GetAttachedBrowserWidget()->GetNativeWindow())
-                         ->browser();
+  BrowserWindowInterface* browser =
+      BrowserView::GetBrowserViewForNativeWindow(
+          GetAttachedBrowserWidget()->GetNativeWindow())
+          ->browser();
 
   // Profiles must be the same.
   if (other_browser->GetProfile() != browser->GetProfile()) {
@@ -2875,9 +3104,10 @@ bool TabDragController::CanAttachTo(gfx::NativeWindow window) {
   }
 
   // Ensure that browser types and app names are the same.
-  if (other_browser->type() != browser->type() ||
-      (browser->is_type_app() &&
-       browser->app_name() != other_browser->app_name())) {
+  if (other_browser->GetType() != browser->GetType() ||
+      (browser->GetType() == BrowserWindowInterface::Type::TYPE_APP &&
+       BrowserInitState::From(browser)->create_params().app_name !=
+           BrowserInitState::From(other_browser)->create_params().app_name)) {
     return false;
   }
 
@@ -2925,9 +3155,10 @@ void TabDragController::MaybePauseTrackingSavedTabGroup() {
     return;
   }
 
-  Browser* const browser = BrowserView::GetBrowserViewForNativeWindow(
-                               GetAttachedBrowserWidget()->GetNativeWindow())
-                               ->browser();
+  BrowserWindowInterface* const browser =
+      BrowserView::GetBrowserViewForNativeWindow(
+          GetAttachedBrowserWidget()->GetNativeWindow())
+          ->browser();
 
   tab_groups::TabGroupSyncService* tab_group_service =
       tab_groups::TabGroupSyncServiceFactory::GetForProfile(
@@ -2947,9 +3178,10 @@ void TabDragController::MaybeResumeTrackingSavedTabGroup() {
     return;
   }
 
-  Browser* const browser = BrowserView::GetBrowserViewForNativeWindow(
-                               GetAttachedBrowserWidget()->GetNativeWindow())
-                               ->browser();
+  BrowserWindowInterface* const browser =
+      BrowserView::GetBrowserViewForNativeWindow(
+          GetAttachedBrowserWidget()->GetNativeWindow())
+          ->browser();
 
   tab_groups::TabGroupSyncService* tab_group_service =
       tab_groups::TabGroupSyncServiceFactory::GetForProfile(

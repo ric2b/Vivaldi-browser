@@ -9,7 +9,6 @@
 #include "ash/constants/chrome_pref_names.h"
 #include "ash/system/media/media_notification_provider.h"
 #include "base/check_deref.h"
-#include "base/debug/crash_logging.h"
 #include "base/files/file_util.h"
 #include "base/path_service.h"
 #include "base/system/sys_info.h"
@@ -32,8 +31,6 @@
 #include "chrome/browser/ash/guest_os/guest_os_session_tracker_factory.h"
 #include "chrome/browser/ash/login/startup_utils.h"
 #include "chrome/browser/ash/phonehub/phone_hub_manager_factory.h"
-#include "chrome/browser/ash/plugin_vm/plugin_vm_manager.h"
-#include "chrome/browser/ash/plugin_vm/plugin_vm_manager_factory.h"
 #include "chrome/browser/ash/policy/reporting/app_install_event_log_manager_wrapper.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chrome/browser/browser_process.h"
@@ -51,10 +48,11 @@
 #include "chrome/browser/ui/ash/holding_space/holding_space_keyed_service_factory.h"
 #include "chrome/browser/ui/ash/media_client/media_client_impl.h"
 #include "chrome/browser/ui/webui/ash/settings/pages/privacy/peripheral_data_access_handler.h"
-#include "chrome/common/chrome_features.h"
 #include "chromeos/ash/components/audio/cras_audio_handler.h"
 #include "chromeos/ash/components/boca/boca_role_util.h"
+#include "chromeos/ash/components/browser_context_helper/annotated_account_id.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
+#include "chromeos/ash/components/consent_auditor/consent_auditor_provider.h"
 #include "chromeos/ash/components/cryptohome/cryptohome_parameters.h"
 #include "chromeos/ash/components/dbus/pciguard/pciguard_client.h"
 #include "chromeos/ash/components/dbus/session_manager/session_manager_client.h"
@@ -154,33 +152,8 @@ UserSessionInitializer* UserSessionInitializer::Get() {
 }
 
 void UserSessionInitializer::OnUserProfileLoaded(const AccountId& account_id) {
-  // TODO(b/371636008): Remove after fixing the crash.
-  using user_manager::UserManager;
-  SCOPED_CRASH_KEY_NUMBER("UserSessionInitializer", "LoggedInUsers",
-                          UserManager::Get()->GetLoggedInUsers().size());
-  SCOPED_CRASH_KEY_NUMBER(
-      "UserSessionInitializer", "LoadedProfiles",
-      g_browser_process->profile_manager()->GetLoadedProfiles().size());
-  SCOPED_CRASH_KEY_BOOL("UserSessionInitializer", "FindUser",
-                        UserManager::Get()->FindUser(account_id) != nullptr);
-  if (auto* found_user = UserManager::Get()->FindUser(account_id);
-      found_user != nullptr) {
-    SCOPED_CRASH_KEY_NUMBER("UserSessionInitializer", "UserType",
-                            static_cast<int>(found_user->GetType()));
-    SCOPED_CRASH_KEY_BOOL("UserSessionInitializer", "ProfileCreated",
-                          found_user->is_profile_created());
-    SCOPED_CRASH_KEY_BOOL("UserSessionInitializer", "IsPrimary",
-                          UserManager::Get()->GetPrimaryUser() == found_user);
-    SCOPED_CRASH_KEY_BOOL("UserSessionInitializer", "IsActive",
-                          UserManager::Get()->GetActiveUser() == found_user);
-    SCOPED_CRASH_KEY_NUMBER("UserSessionInitializer", "NameHashSize",
-                            found_user->username_hash().size());
-  }
-
   Profile* profile = ProfileHelper::Get()->GetProfileByAccountId(account_id);
-  CHECK(profile);
   user_manager::User* user = ProfileHelper::Get()->GetUserByProfile(profile);
-  CHECK(user);
 
   if (user_manager::UserManager::Get()->GetPrimaryUser() == user) {
     // TODO(https://crbug.com/1208416): Investigate why OnUserProfileLoaded
@@ -288,7 +261,16 @@ void UserSessionInitializer::InitializePrimaryProfileServices(
         &local_state_.get(), profile);
   }
 
-  arc::ArcServiceLauncher::Get()->OnPrimaryUserProfilePrepared(profile);
+  // ConsentAuditor exists only for regular profiles: a guest session's profile
+  // is off the record, and ARC -- the only consumer of this instance -- is not
+  // available there either.
+  consent_auditor::ConsentAuditor* consent_auditor = nullptr;
+  if (profile->IsRegularProfile()) {
+    consent_auditor = ConsentAuditorProvider::Get().Find(
+        CHECK_DEREF(AnnotatedAccountId::Get(profile)));
+  }
+  arc::ArcServiceLauncher::Get()->OnPrimaryUserProfilePrepared(profile,
+                                                               consent_auditor);
   guest_os::GuestOsSessionTrackerFactory::GetForProfile(profile);
 
   crostini::CrostiniManager* crostini_manager =
@@ -339,23 +321,18 @@ void UserSessionInitializer::OnUserSessionStarted(bool is_primary_user) {
     phonehub::PhoneHubManagerFactory::GetForProfile(profile);
     eche_app::EcheAppManagerFactory::GetForProfile(profile);
 
-    plugin_vm::PluginVmManager* plugin_vm_manager =
-        plugin_vm::PluginVmManagerFactory::GetForProfile(primary_profile_);
-    if (plugin_vm_manager)
-      plugin_vm_manager->OnPrimaryUserSessionStarted();
-
-    VmCameraMicManager::Get()->OnPrimaryUserSessionStarted(primary_profile_);
+    VmCameraMicManager::Get()->OnPrimaryUserSessionStarted();
 
     // Pciguard can only be set by non-guest, primary users. By default,
     // Pciguard is turned on.
+    const bool pref_state =
+        settings::PeripheralDataAccessHandler::GetPrefState(local_state_.get());
     if (PeripheralNotificationManager::IsInitialized()) {
       PeripheralNotificationManager::Get()->SetPcieTunnelingAllowedState(
-          settings::PeripheralDataAccessHandler::GetPrefState());
+          pref_state);
     }
-    PciguardClient::Get()->SendExternalPciDevicesPermissionState(
-        settings::PeripheralDataAccessHandler::GetPrefState());
-    TypecdClient::Get()->SetPeripheralDataAccessPermissionState(
-        settings::PeripheralDataAccessHandler::GetPrefState());
+    PciguardClient::Get()->SendExternalPciDevicesPermissionState(pref_state);
+    TypecdClient::Get()->SetPeripheralDataAccessPermissionState(pref_state);
 
     CrasAudioHandler::Get()->RefreshVoiceIsolationState();
     CrasAudioHandler::Get()->RefreshVoiceIsolationPreferredEffect();

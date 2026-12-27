@@ -4,7 +4,9 @@
 
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_picker_handler.h"
 
+#import <optional>
 #import <set>
+#import <utility>
 
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
@@ -60,11 +62,8 @@ constexpr NSUInteger kMaxTabAttachmentCount = 10;
 
   __weak __typeof(self) weakSelf = self;
   TabPickerCompletionBlock completionBlock =
-      ^(std::set<web::WebStateID> selectedIDs,
-        std::set<web::WebStateID> cachedIDs) {
-        if (weakSelf.selectionCallback) {
-          weakSelf.selectionCallback(selectedIDs);
-        }
+      ^(std::optional<TabPickerSelection> selection) {
+        [weakSelf userDidPickTabs:std::move(selection)];
       };
 
   [self.tabPickerHandler showTabPickerWithParams:params
@@ -85,21 +84,23 @@ constexpr NSUInteger kMaxTabAttachmentCount = 10;
 
 - (void)showSnackbarForTabAttachmentLimit:(NSUInteger)attachmentLimit {
   RecordGeminiTabPickerErrorAttachmentLimit();
-  [self showSnackbarWithTitle:l10n_util::GetPluralNSStringF(
-                                  IDS_IOS_COMPOSEBOX_MAXIMUM_TABS_REACHED,
-                                  attachmentLimit)];
+  [self
+      showSnackbarWithTitle:l10n_util::GetPluralNSStringF(
+                                IDS_IOS_GEMINI_TAB_PICKER_MAXIMUM_TABS_REACHED,
+                                attachmentLimit)];
 }
 
 - (void)showCannotReloadTabError {
   RecordGeminiTabPickerErrorCannotReloadTab();
-  [self showSnackbarWithTitle:l10n_util::GetNSString(
-                                  IDS_IOS_COMPOSEBOX_CANNOT_RELOAD_TAB_ERROR)];
+  [self showSnackbarWithTitle:
+            l10n_util::GetNSString(
+                IDS_IOS_GEMINI_TAB_PICKER_CANNOT_RELOAD_TAB_ERROR)];
 }
 
 - (void)showCannotAttachTabError {
   RecordGeminiTabPickerErrorCannotAttachTab();
   [self showSnackbarWithTitle:l10n_util::GetNSString(
-                                  IDS_IOS_COMPOSEBOX_UNABLE_TO_ADD_ATTACHMENT)];
+                                  IDS_IOS_GEMINI_TAB_PICKER_CANT_BE_SHARED)];
 }
 
 #pragma mark - SnackbarViewDelegate
@@ -113,6 +114,14 @@ constexpr NSUInteger kMaxTabAttachmentCount = 10;
 }
 
 #pragma mark - Private
+
+// Handles tab picker completion with `selection`. If `selection` has a value,
+// invokes `selectionCallback` with the selected tab IDs.
+- (void)userDidPickTabs:(std::optional<TabPickerSelection>)selection {
+  if (selection.has_value() && self.selectionCallback) {
+    self.selectionCallback(selection->selected_ids);
+  }
+}
 
 // Displays a snackbar with the given `title` on the window presenting the Tab
 // Picker.

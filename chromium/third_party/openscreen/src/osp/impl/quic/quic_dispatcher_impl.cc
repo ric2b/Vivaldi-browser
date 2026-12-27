@@ -10,9 +10,9 @@
 
 #include "osp/impl/quic/open_screen_server_session.h"
 #include "osp/impl/quic/quic_connection_impl.h"
-#include "osp/impl/quic/quic_packet_writer_impl.h"
 #include "osp/impl/quic/quic_server.h"
-#include "osp/impl/quic/quic_utils.h"
+#include "platform/impl/quic/quic_packet_writer_impl.h"
+#include "platform/impl/quic/quic_utils.h"
 #include "quiche/quic/core/crypto/quic_compressed_certs_cache.h"
 #include "quiche/quic/core/crypto/quic_crypto_server_config.h"
 #include "quiche/quic/core/quic_versions.h"
@@ -59,7 +59,7 @@ std::unique_ptr<quic::QuicSession> QuicDispatcherImpl::CreateQuicSession(
       // client side. So IPEndpoint is converted into a string and used as
       // instance name.
       ToIPEndpoint(peer_address).ToString(),
-      parent_factory_.server_delegate()->GetConnectionDelegate(),
+      parent_factory_->server_delegate()->GetConnectionDelegate(),
       *helper()->GetClock());
   connection_impl->set_dispacher(this);
 
@@ -69,12 +69,12 @@ std::unique_ptr<quic::QuicSession> QuicDispatcherImpl::CreateQuicSession(
           quic::ParsedQuicVersionVector{version});
   connection_impl->set_session(session.get(), /*owns_session=*/false);
 
-  parent_factory_.connection().emplace(
+  parent_factory_->connection().emplace(
       ToIPEndpoint(peer_address),
       QuicConnectionFactoryBase::OpenConnection{
           connection_impl.get(),
           static_cast<PacketWriterImpl*>(writer())->socket()});
-  parent_factory_.server_delegate()->OnIncomingConnection(
+  parent_factory_->server_delegate()->OnIncomingConnection(
       std::move(connection_impl));
 
   return session;
@@ -85,7 +85,7 @@ QuicDispatcherImpl::ValidityChecksOnFullChlo(
     const quic::ReceivedPacketInfo& /*packet_info*/,
     const quic::ParsedClientHello& parsed_chlo) const {
   QuicServer* server =
-      static_cast<QuicServer*>(parent_factory_.server_delegate());
+      static_cast<QuicServer*>(parent_factory_->server_delegate());
   // NOTE: Use instance name + domain temporarily to prevent blocking the
   // project. There is an ongoing discussion about this, see blow link：
   // https://github.com/w3c/openscreenprotocol/issues/275

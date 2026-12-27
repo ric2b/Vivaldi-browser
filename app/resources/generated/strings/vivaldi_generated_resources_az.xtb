@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Yazı qaydasını və qrammatikanı göstərmək</translation>
 <translation id="159359590073980872">Şəkil keşi</translation>
 <translation id="1601560923496285236">Tətbiq etmək</translation>
-<translation id="1603914832182249871">(Məxfi)</translation>
 <translation id="1627276047960621195">Fayl təsvirediciləri</translation>
 <translation id="166278006618318542">Subyektin ictimai açar alqoritmi</translation>
 <translation id="1682548588986054654">Yeni məxfi pəncərə</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Bu, həmçinin axtarış sahəsində axtarış edilərkən hansı səhifənin göstəriləcəyini idarə edir.</translation>
 <translation id="174123615272205933">Xüsusi</translation>
 <translation id="1744108098763830590">Arxa plan səhifəsi</translation>
-<translation id="176587472219019965">&amp;Yeni pəncərə</translation>
 <translation id="1769104665586091481">Keçidi yeni &amp;pəncərədə açın</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Görünüşü yoxlamaq</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Kağızın ölçüsü</translation>
 <translation id="2322193970951063277">Səhifə Başlıqları və Sonluqları</translation>
 <translation id="2326931316514688470">&amp;Tətbiqi yenidən başlatmaq</translation>
-<translation id="2327492829706409234">Tətbiqi aktiv etmək</translation>
 <translation id="2348176352564285430">Tətbiq: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Bu əlavə tezliklə artıq dəstəklənməyə bilər}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Mətn əvəzetməsi</translation>
 <translation id="265390580714150011">Sahə dəyəri</translation>
 <translation id="2662876636500006917">Chrome əlavələr mağazası</translation>
-<translation id="2678063897982469759">Yenidən açmaq</translation>
 <translation id="2719936478972253983">Aşağıdakı kukilər əngəllənib</translation>
 <translation id="2721037002783622288">&amp;Şəkili <ph name="SEARCH_ENGINE" />-da axtarmaq</translation>
 <translation id="2722547199758472013">ID (kimlik): <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Qrammatika və Orfoqrafiyanı yoxlamaq</translation>
 <translation id="2785873697295365461">Fayl təsvirediciləri</translation>
 <translation id="2825758591930162672">Subyektin ictimai açarı</translation>
-<translation id="2850541429955027218">Mövzu əlavə edin</translation>
 <translation id="2881076733170862447">Qoşmaya vurduğunuz zaman</translation>
 <translation id="2889064240420137087">Keçidi bununla açın...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> qoşması printer ilə bağlantı qura bilmir. Printerin qoşulduğunu yoxlayın və yenidən cəhd edin.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Paketlənən qoşmaların kök qovluğunu seçin. Həmçinin Qoşmanı yeniləmək üçün istifadə ediləcək məxfi açar faylını seçin.</translation>
 <translation id="3275778913554317645">Pəncərə kimi açın</translation>
 <translation id="3280237271814976245">&amp;Belə saxlayın...</translation>
-<translation id="3285322247471302225">Yeni &amp;vərəq</translation>
 <translation id="329838636886466101">Bərpa etmək</translation>
 <translation id="33022249435934718">GDİ təsvirediciləri</translation>
 <translation id="3303818374450886607">Kopyalar</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Geriyə</translation>
 <translation id="3855441664322950881">Əlavələri paketləmək</translation>
 <translation id="3858860766373142691">Ad</translation>
+<translation id="3860292630623580294">(Məxfi)</translation>
 <translation id="3861977424605124250">Başlanğıcda göstərmək</translation>
 <translation id="3867944738977021751">Sertifikat sahələri</translation>
-<translation id="3905761538810670789">Tətbiqi bərpa etmək</translation>
-<translation id="3908501907586732282">Əlavə qoşmanı aktiv etmək</translation>
 <translation id="3909701002594999354">Bütün &amp;nizamlayıcıları göstərmək</translation>
 <translation id="3909791450649380159">&amp;Kəsin</translation>
-<translation id="3927932062596804919">Girişə icazə verməmək</translation>
 <translation id="3936390757709632190">&amp;Səsi yeni pəncərədə açmaq</translation>
 <translation id="3943582379552582368">&amp;Geriyə</translation>
 <translation id="3948116654032448504">&amp;Şəkili <ph name="SEARCH_ENGINE" />-da axtarmaq</translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Tətbiqlər və qoşmalar yalnız menecer (<ph name="CUSTODIAN_NAME" />) dəyişə bilər .</translation>
 <translation id="4613271546271159013">Bu qoşma, yeni bir vərəq açdığınız zaman göstərilən səhifəni dəyişdirdi.</translation>
 <translation id="4643612240819915418">&amp;Videonu yeni pəncərədə açmaq</translation>
-<translation id="4644205769234414680">Məxfi rejimdə icazə vermək</translation>
 <translation id="4654801841330730814">Hamısı</translation>
 <translation id="4677772697204437347">GPU yaddaşı</translation>
 <translation id="4681930562518940301">Şəkl&amp;in əslini yeni vərəqdə açın</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Səhifələr</translation>
 <translation id="49896407730300355">Saat əqrəbinin ə&amp;ksinə döndərin</translation>
 <translation id="4989966318180235467">&amp;Fon səhifəsini yoxlamaq</translation>
-<translation id="5027562294707732951">Qoşma əlavə edin</translation>
 <translation id="5039804452771397117">İcazə vermək</translation>
 <translation id="5057110919553308744">Qoşmaya kliklədiyiniz zaman</translation>
 <translation id="5059526285558225588">Paylaşacağınız sahəni seçin</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Xeyr</translation>
 <translation id="5370819323174483825">&amp;Yenidən yükləyin</translation>
 <translation id="5398572795982417028">Səhifənin ölçüsü icazə verilən <ph name="MAXIMUM_PAGE" /> limitini aşır</translation>
-<translation id="5423753908060469325">Qısayol &amp;yaradın...</translation>
 <translation id="5425042808445046667">Yüklənməni davam etdirmək</translation>
 <translation id="5427459444770871191">Saat ə&amp;qrəbi istiqamətinə döndərin</translation>
 <translation id="5431318178759467895">Rəng</translation>
-<translation id="5485102783864353244">Tətbiq əlavə edin</translation>
 <translation id="5486561344817861625">Veb-bələdçini yenidən başladılan kimi göstərmək</translation>
 <translation id="5509693895992845810">&amp;Belə saxlayın...</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929"><ph name="APP_NAME" /> tətbiqində açın</translation>
 <translation id="6686817083349815241">Şifrənizi saxlayın</translation>
 <translation id="6691936601825168937">&amp;İrəli</translation>
+<translation id="6777775718361680843">Məxfi rejimdə icazə vermək</translation>
 <translation id="6786747875388722282">Əlavələr</translation>
 <translation id="6787839852456839824">Klaviatura qısayolları</translation>
 <translation id="6812841287760418429">Dəyişiklikləri saxlamaq</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Keçidi yeni &amp;vərəqdə açın</translation>
 <translation id="6892812721183419409">Keçidi, <ph name="USER" /> kimi açın</translation>
 <translation id="6900284862687837908">Arxa fon tətbiqi: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Əlavələri idarə edin</translation>
 <translation id="6945221475159498467">Seçim</translation>
 <translation id="6955446738988643816">Popup pəncərəsini yoxlamaq</translation>
-<translation id="6970856801391541997">Göstərilmiş səhifələrin çapı</translation>
 <translation id="6991665348624301627">Təyinat yerini seçin</translation>
 <translation id="7005848115657603926">Yalnış səhifə diapazonu, <ph name="EXAMPLE_PAGE_RANGE" /> istifadə edin</translation>
 <translation id="7006634003215061422">Aşağı sahə</translation>
@@ -428,6 +415,7 @@ Açar faylını təhlükəsiz yerdə saxlayın. Bu yeni versiya qoşma yaratmaq 
         =1 {# əlfəcin}
         other {# əlfəcinlər}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />KB</translation>
+<translation id="8137559199583651773">Əlavə qoşmaları idarə edin</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {Endirilir} other {Endirilir}}</translation>
 <translation id="8230134520748321204"><ph name="ORIGIN" /> üçün şifəni saxlanılsın?</translation>
@@ -481,7 +469,6 @@ Açar faylını təhlükəsiz yerdə saxlayın. Bu yeni versiya qoşma yaratmaq 
 <translation id="9170848237812810038">&amp;Ləğv edin</translation>
 <translation id="9215293857209265904"><ph name="EXTENSION_NAME" /> əlavə edildi</translation>
 <translation id="9218430445555521422">Standart veb-bələdçi kimi təyin etmək</translation>
-<translation id="93766956588638423">Qoşmanı bərpa etmək</translation>
 <translation id="961012016278832836">Microsoft Edge Təminatı</translation>
 <translation id="961856697154696964">Baxış verilənlərini silmək</translation>
 <translation id="994289308992179865">&amp;Təkrar</translation>

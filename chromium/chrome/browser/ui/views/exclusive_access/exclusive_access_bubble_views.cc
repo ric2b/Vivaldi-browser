@@ -12,6 +12,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
@@ -33,6 +34,7 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/animation/slide_animation.h"
 #include "ui/strings/grit/ui_strings.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget.h"
@@ -64,6 +66,25 @@ bool IsFullscreenType(ExclusiveAccessBubbleType type) {
              EXCLUSIVE_ACCESS_BUBBLE_TYPE_EXTENSION_FULLSCREEN_EXIT_INSTRUCTION;
 }
 #endif
+
+// Dismisses any open menu, so that it cannot obscure the exit instruction.
+//
+// The bubble is created at `ui::ZOrderLevel::kSecuritySurface` specifically so
+// that nothing can cover it, but Aura collapses `ZOrderLevel` into a single
+// "always on top" bit (see `DesktopWindowTreeHostWin::SetZOrderLevel()` and
+// crbug.com/40066609). That leaves the bubble and a `TYPE_MENU` widget, which
+// defaults to `kFloatingWindow`, as indistinguishable topmost peers. Windows
+// stacks such peers by most-recently-shown, so a menu opened by the same
+// gesture that requested fullscreen reliably lands on top of the bubble and
+// hides it for its entire lifetime. See crbug.com/40060516.
+//
+// `MenuController` already cancels menus when the browser widget's show state
+// changes, which covers the common case of entering fullscreen from a windowed
+// state. It does not fire when the window is *already* fullscreen, so dismiss
+// menus explicitly here as well.
+void DismissMenusObscuringBubble() {
+  views::MenuController::CancelAllActive();
+}
 
 }  // namespace
 
@@ -134,9 +155,13 @@ ExclusiveAccessBubbleViews::ExclusiveAccessBubbleViews(
   view_->SetBounds(0, 0, size.width(), size.height());
   popup_->AddObserver(this);
 
+  const bool entering_tab_fullscreen = IsTabFullscreenType(params.type);
+  if (entering_tab_fullscreen) {
+    DismissMenusObscuringBubble();
+  }
+
   ShowAndStartTimers();
 
-  const bool entering_tab_fullscreen = IsTabFullscreenType(params.type);
   // If the tab enters fullscreen without any recent user interaction, re-show
   // the bubble on the first user input event, by clearing the snooze time.
   content::WebContents* tab = bubble_view_context_->GetExclusiveAccessManager()
@@ -174,7 +199,8 @@ void ExclusiveAccessBubbleViews::Update(
          params.has_download);
   bool already_shown = IsShowing() || IsVisible();
   if (params_.type == params.type && params_.origin == params.origin &&
-      !params.force_update && already_shown) {
+      params_.has_download == params.has_download && !params.force_update &&
+      already_shown) {
     return;
   }
 
@@ -184,9 +210,13 @@ void ExclusiveAccessBubbleViews::Update(
   //    or the previous notification was about an override itself.
   // If both the previous and current notifications have a download, but
   // neither is an override, then we don't need to show an override.
-  notify_overridden_ =
-      already_shown &&
-      (notify_overridden_ || (params.has_download ^ params_.has_download));
+  if (!params.has_download && !params.origin.opaque()) {
+    notify_overridden_ = false;
+  } else {
+    notify_overridden_ =
+        already_shown &&
+        (notify_overridden_ || (params.has_download ^ params_.has_download));
+  }
   params_.has_download = params.has_download || notify_overridden_;
 
   // Bubble maybe be re-used after timeout.
@@ -197,15 +227,20 @@ void ExclusiveAccessBubbleViews::Update(
   const bool entering_tab_fullscreen =
       !IsTabFullscreenType(params_.type) && IsTabFullscreenType(params.type);
 
-  params_.origin = params.origin;
-  // When a request to notify about a download is made, the bubble type
-  // should be preserved from the old value, and not be updated.
+  // When a request to notify about a download is made, the bubble type and
+  // origin should be preserved from the old value, and not be updated.
   if (!params.has_download) {
+    params_.origin = params.origin;
     params_.type = params.type;
   }
   UpdateViewContent(params_.type);
   view_->SizeToPreferredSize();
   popup_->SetBounds(GetPopupRect());
+
+  if (entering_tab_fullscreen) {
+    DismissMenusObscuringBubble();
+  }
+
   ShowAndStartTimers();
 
   // If the tab enters fullscreen without any recent user interaction, re-show
@@ -397,6 +432,17 @@ void ExclusiveAccessBubbleViews::Hide() {
   // This function is guarded by the `ExclusiveAccessBubble::hide_timeout_`
   // timer, so the bubble has been displayed for at least
   // `ExclusiveAccessBubble::kShowTime`.
+  //
+  // Displayed is not the same as seen, however. A menu may have been covering
+  // the bubble for that entire period; see `DismissMenusObscuringBubble()` for
+  // why the bubble's z-order does not prevent that. Since `kSnoozeTime` would
+  // otherwise suppress the exit instruction for the next 15 minutes, don't let
+  // a show that may have gone unseen count. Re-show on the next user
+  // interaction instead.
+  if (views::MenuController::GetActiveInstance()) {
+    SetMustShowOnNextInteraction();
+  }
+
   RunHideCallbackIfNeeded(ExclusiveAccessBubbleHideReason::kTimeout);
   presentation_cb_.Reset();
 
@@ -416,10 +462,20 @@ void ExclusiveAccessBubbleViews::Show() {
   // fullscreen capabilities on Mac. See crbug.com/524763230 and
   // crbug.com/527790135
   // TODO(crbug.com/528276492): Reenable on Mac.
-  presentation_watchdog_timer_.Start(
-      FROM_HERE, base::Milliseconds(1500),
-      base::BindOnce(&ExclusiveAccessBubbleViews::OnPresentationTimeout,
-                     weak_ptr_factory_.GetWeakPtr()));
+  //
+  // In headless mode frames are never presented to a display, so
+  // OnFirstPresentation() never runs to stop the watchdog. There is also no
+  // human-facing browser window: fullscreen is controlled by the automation
+  // client, which can restore the window or terminate the browser without
+  // relying on visible exit instructions. Arming the watchdog would make it
+  // always fire and spuriously exit fullscreen (e.g. reverting the
+  // --start-fullscreen switch shortly after startup).
+  if (!headless::IsHeadlessMode()) {
+    presentation_watchdog_timer_.Start(
+        FROM_HERE, base::Milliseconds(1500),
+        base::BindOnce(&ExclusiveAccessBubbleViews::OnPresentationTimeout,
+                       weak_ptr_factory_.GetWeakPtr()));
+  }
 #endif
 }
 

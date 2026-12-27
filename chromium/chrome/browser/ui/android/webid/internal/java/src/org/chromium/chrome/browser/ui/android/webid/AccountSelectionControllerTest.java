@@ -43,7 +43,6 @@ import org.junit.runner.RunWith;
 import org.mockito.ArgumentMatcher;
 import org.robolectric.ParameterizedRobolectricTestRunner;
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.test.BaseRobolectricTestRule;
@@ -76,7 +75,6 @@ import java.util.Collections;
  * parameterized to run all tests for each RP mode.
  */
 @RunWith(ParameterizedRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBase {
     @Parameters
     public static Collection<Object> data() {
@@ -208,6 +206,7 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
     public void testCloseOnClickRunnableLargeFormFactor() {
         DeviceInfo.setIsDesktopForTesting(true);
         when(mMockBottomSheetController.isLargeFormFactorUiEnabled(any())).thenReturn(true);
+        when(mMockBottomSheetController.willShowFrameworkCloseButton(any())).thenReturn(true);
         mMediator.showAccounts(
                 new RelyingPartyData(
                         mTestEtldPlusOne, /* iframeForDisplay= */ "", /* rpIcon= */ null),
@@ -217,6 +216,28 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
 
         PropertyModel headerModel = mModel.get(ItemProperties.HEADER);
         assertNull(headerModel.get(CLOSE_ON_CLICK_LISTENER));
+        DeviceInfo.setIsDesktopForTesting(false);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.BOTTOM_SHEET_ON_DESKTOP_WINDOWING)
+    public void testCloseOnClickRunnableLargeFormFactor_NoFrameworkCloseButton() {
+        // The framework only supplies a close button for non-modal sheets, so being on a large
+        // form factor is not on its own enough to give up our own one.
+        DeviceInfo.setIsDesktopForTesting(true);
+        when(mMockBottomSheetController.isLargeFormFactorUiEnabled(any())).thenReturn(true);
+        when(mMockBottomSheetController.willShowFrameworkCloseButton(any())).thenReturn(false);
+        mMediator.showAccounts(
+                new RelyingPartyData(
+                        mTestEtldPlusOne, /* iframeForDisplay= */ "", /* rpIcon= */ null),
+                Arrays.asList(mAnaAccount),
+                Arrays.asList(mIdpData),
+                /* newAccounts= */ Collections.emptyList());
+
+        PropertyModel headerModel = mModel.get(ItemProperties.HEADER);
+        assertNotNull(
+                "Content must keep its own close button when the framework supplies none.",
+                headerModel.get(CLOSE_ON_CLICK_LISTENER));
         DeviceInfo.setIsDesktopForTesting(false);
     }
 

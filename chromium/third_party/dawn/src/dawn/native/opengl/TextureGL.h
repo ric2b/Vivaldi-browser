@@ -93,7 +93,8 @@ class TextureView final : public TextureViewBase {
     MaybeError BindToFramebuffer(const OpenGLFunctions& gl,
                                  GLenum target,
                                  GLenum attachment,
-                                 GLuint depthLayer = 0);
+                                 GLuint layer = 0,
+                                 std::optional<uint32_t> passSampleCount = std::nullopt);
 
   private:
     TextureView(TextureBase* texture, const UnpackedPtr<TextureViewDescriptor>& descriptor);
@@ -102,8 +103,8 @@ class TextureView final : public TextureViewBase {
     void DestroyImpl(DestroyReason reason) override;
     GLenum GetInternalFormat() const;
 
-    GLuint mTextureHandle;
-    GLuint mRenderbufferHandle;
+    GLuint mTextureHandle = 0;
+    GLuint mRenderbufferHandle = 0;
     GLenum mTarget;
     OwnsHandle mOwnsHandle = OwnsHandle::No;
 };

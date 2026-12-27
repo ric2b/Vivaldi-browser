@@ -41,6 +41,7 @@ import android.os.Build;
 import android.provider.Settings;
 import android.view.ActionMode;
 import android.view.Menu;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.textclassifier.TextClassification;
 
@@ -50,13 +51,14 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InOrder;
+import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.Spy;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 import org.robolectric.fakes.RoboMenu;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -84,16 +86,19 @@ import org.chromium.content_public.browser.SelectionMenuItem.ItemGroupOffset;
 import org.chromium.content_public.browser.SelectionPopupController;
 import org.chromium.content_public.browser.selection.SelectionActionMenuDelegate;
 import org.chromium.content_public.browser.selection.SelectionDropdownMenuDelegate;
+import org.chromium.content_public.browser.selection.SelectionDropdownMenuDelegate.ItemClickListener;
 import org.chromium.content_public.browser.test.util.TestSelectionDropdownMenuDelegate;
 import org.chromium.content_public.common.ContentFeatures;
 import org.chromium.ui.base.ViewAndroidDelegate;
 import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.listmenu.ListItemType;
 import org.chromium.ui.listmenu.ListMenuItemProperties;
 import org.chromium.ui.listmenu.ListMenuSubmenuItemProperties;
 import org.chromium.ui.listmenu.MenuModelBridge;
 import org.chromium.ui.modelutil.MVCListAdapter;
 import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
+import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.mojom.MenuSourceType;
 import org.chromium.ui.touch_selection.SelectionEventType;
@@ -106,29 +111,33 @@ import java.util.List;
 
 /** Unit tests for {@link SelectionPopupController}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
-@Features.EnableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
+@Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
 public class SelectionPopupControllerTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
-    private MenuModelBridge mMenuModelBridge;
+    @Mock private Context mContext;
+    @Mock private TypedArray mTypedArray;
+    @Mock private WindowAndroid mWindowAndroid;
+    @Mock private WebContentsImpl mWebContents;
+    @Mock private ViewGroup mView;
+    @Mock private ActionMode mActionMode;
+    @Mock private PackageManager mPackageManager;
+    @Mock private RenderWidgetHostViewImpl mRenderWidgetHostViewImpl;
+    @Mock private RenderFrameHost mRenderFrameHost;
+    @Mock private RenderCoordinatesImpl mRenderCoordinates;
+    @Mock private PopupController mPopupController;
+    @Mock private GestureListenerManagerImpl mGestureStateListenerManager;
+    @Mock private MenuModelBridge mMenuModelBridge;
+    @Mock private ActionModeCallback mActionModeCallback;
+    @Mock private MagnifierAnimator mMagnifierAnimator;
+    @Mock private View mWindowReadbackView;
+    @Mock private SelectionActionMenuDelegate mSelectionActionMenuDelegate;
+    @Mock private WindowAndroid mNewWindowAndroid;
+    @Mock private SmartSelectionEventProcessor mLogger;
+    @Captor private ArgumentCaptor<ItemClickListener> mClickListenerCaptor;
     private SelectionPopupControllerImpl mController;
-    private Context mContext;
     private WeakReference<Context> mWeakContext;
-    private TypedArray mTypedArray;
-    private WindowAndroid mWindowAndroid;
-    private WebContentsImpl mWebContents;
-    private ViewGroup mView;
     private ViewAndroidDelegate mViewAndroidDelegate;
-    private ActionMode mActionMode;
-    private PackageManager mPackageManager;
-    private SmartSelectionEventProcessor mLogger;
-    private RenderWidgetHostViewImpl mRenderWidgetHostViewImpl;
-    private RenderCoordinatesImpl mRenderCoordinates;
     private ContentResolver mContentResolver;
-    private PopupController mPopupController;
-    private GestureListenerManagerImpl mGestureStateListenerManager;
-    private RenderFrameHost mRenderFrameHost;
-    private ActionModeCallback mActionModeCallback;
     private @Spy TestSelectionClient mTestSelectionClient = new TestSelectionClient();
 
     private static final String MOUNTAIN_FULL = "585 Franklin Street, Mountain View, CA 94041";
@@ -187,24 +196,8 @@ public class SelectionPopupControllerTest {
 
     @Before
     public void setUp() {
-
-        mContext = Mockito.mock(Context.class);
         mWeakContext = new WeakReference<Context>(mContext);
-        mTypedArray = Mockito.mock(TypedArray.class);
-        mWindowAndroid = Mockito.mock(WindowAndroid.class);
-        mWebContents = Mockito.mock(WebContentsImpl.class);
-        mView = Mockito.mock(ViewGroup.class);
         mViewAndroidDelegate = ViewAndroidDelegate.createBasicDelegate(mView);
-        mActionMode = Mockito.mock(ActionMode.class);
-        mPackageManager = Mockito.mock(PackageManager.class);
-        mRenderWidgetHostViewImpl = Mockito.mock(RenderWidgetHostViewImpl.class);
-        mRenderFrameHost = Mockito.mock(RenderFrameHost.class);
-        mRenderCoordinates = Mockito.mock(RenderCoordinatesImpl.class);
-        mLogger = Mockito.mock(SmartSelectionEventProcessor.class);
-        mPopupController = Mockito.mock(PopupController.class);
-        mGestureStateListenerManager = Mockito.mock(GestureListenerManagerImpl.class);
-        mMenuModelBridge = Mockito.mock(MenuModelBridge.class);
-        mActionModeCallback = Mockito.mock(ActionModeCallback.class);
 
         setDropdownMenuFeatureEnabled(false);
 
@@ -517,47 +510,63 @@ public class SelectionPopupControllerTest {
     @Test
     @Feature({"TextInput", "Magnifier"})
     public void testHandleObserverSelectionHandle() {
-        MagnifierAnimator magnifierAnimator = Mockito.mock(MagnifierAnimator.class);
-        InOrder order = inOrder(magnifierAnimator);
-        mController.setMagnifierAnimator(magnifierAnimator);
+        InOrder order = inOrder(mMagnifierAnimator);
+        mController.setMagnifierAnimator(mMagnifierAnimator);
 
         // Selection handles shown.
         mController.onSelectionEvent(SelectionEventType.SELECTION_HANDLES_SHOWN, 0, 0, 1, 1);
 
         // Selection handles drag started.
         mController.onDragUpdate(TouchSelectionDraggableType.TOUCH_HANDLE, 0.f, 0.f);
-        order.verify(magnifierAnimator).handleDragStartedOrMoved(0.f, 0.f);
+        order.verify(mMagnifierAnimator).handleDragStartedOrMoved(0.f, 0.f);
 
         // Moving.
         mController.onDragUpdate(TouchSelectionDraggableType.TOUCH_HANDLE, 5.f, 5.f);
-        order.verify(magnifierAnimator).handleDragStartedOrMoved(5.f, 5.f);
+        order.verify(mMagnifierAnimator).handleDragStartedOrMoved(5.f, 5.f);
 
         // Selection handle drag stopped.
         mController.onSelectionEvent(SelectionEventType.SELECTION_HANDLE_DRAG_STOPPED, 0, 0, 1, 1);
-        order.verify(magnifierAnimator).handleDragStopped();
+        order.verify(mMagnifierAnimator).handleDragStopped();
     }
 
     @Test
     @Feature({"TextInput", "Magnifier"})
     public void testHandleObserverInsertionHandle() {
-        MagnifierAnimator magnifierAnimator = Mockito.mock(MagnifierAnimator.class);
-        InOrder order = inOrder(magnifierAnimator);
-        mController.setMagnifierAnimator(magnifierAnimator);
+        InOrder order = inOrder(mMagnifierAnimator);
+        mController.setMagnifierAnimator(mMagnifierAnimator);
 
         // Insertion handle shown.
         mController.onSelectionEvent(SelectionEventType.INSERTION_HANDLE_SHOWN, 0, 0, 1, 1);
 
         // Insertion handle drag started.
         mController.onDragUpdate(TouchSelectionDraggableType.TOUCH_HANDLE, 0.f, 0.f);
-        order.verify(magnifierAnimator).handleDragStartedOrMoved(0.f, 0.f);
+        order.verify(mMagnifierAnimator).handleDragStartedOrMoved(0.f, 0.f);
 
         // Moving.
         mController.onDragUpdate(TouchSelectionDraggableType.TOUCH_HANDLE, 5.f, 5.f);
-        order.verify(magnifierAnimator).handleDragStartedOrMoved(5.f, 5.f);
+        order.verify(mMagnifierAnimator).handleDragStartedOrMoved(5.f, 5.f);
 
         // Insertion handle drag stopped.
         mController.onSelectionEvent(SelectionEventType.INSERTION_HANDLE_DRAG_STOPPED, 0, 0, 1, 1);
-        order.verify(magnifierAnimator).handleDragStopped();
+        order.verify(mMagnifierAnimator).handleDragStopped();
+    }
+
+    @Test
+    @Feature({"TextInput", "Magnifier"})
+    public void testSetUseWindowReadbackView() {
+        when(mWindowAndroid.getReadbackView()).thenReturn(mWindowReadbackView);
+        SelectionPopupControllerImpl.setShouldGetReadbackViewFromWindowAndroid();
+
+        // Default: sShouldGetReadbackViewFromWindowAndroid is true, so returns windowReadbackView.
+        assertEquals(mWindowReadbackView, mController.getReadbackViewCallback().getReadbackView());
+
+        // When useWindowReadbackView is explicitly set to false, it overrides to mView.
+        mController.setUseWindowReadbackView(false);
+        assertEquals(mView, mController.getReadbackViewCallback().getReadbackView());
+
+        // When useWindowReadbackView is explicitly set to true, it returns windowReadbackView.
+        mController.setUseWindowReadbackView(true);
+        assertEquals(mWindowReadbackView, mController.getReadbackViewCallback().getReadbackView());
     }
 
     @Test
@@ -840,7 +849,6 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testMenuIsCachedForSameSelectionStateIfDelegateIsNull() {
         Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
 
@@ -863,7 +871,6 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testCacheHitBypassesClassificationRequest() {
         Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
 
@@ -896,7 +903,21 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
+    public void testMenuCacheClearedOnWindowAndroidChanged() {
+        showSelectionMenu(
+                mController,
+                AMPHITHEATRE_FULL,
+                /* selectionStartOffset= */ 0,
+                MenuSourceType.MOUSE);
+        mController.getPendingSelectionMenu(MenuType.FLOATING);
+        Assert.assertNotNull(mController.getSelectionMenuCachedResultForTesting());
+
+        mController.onWindowAndroidChanged(mNewWindowAndroid);
+
+        Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
+    }
+
+    @Test
     public void testSelectionHandlesCleared_clearsClassificationResult() {
         when(mView.startActionMode(any(), anyInt())).thenReturn(mActionMode);
         mTestSelectionClient.setResult(resultForNoChange());
@@ -920,7 +941,6 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testSelectionChangedToEmpty_clearsClassificationResult() {
         when(mView.startActionMode(any(), anyInt())).thenReturn(mActionMode);
         mTestSelectionClient.setResult(resultForNoChange());
@@ -944,7 +964,6 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testSelectionHandlesMovedDuringDrag_clearsClassificationResult() {
         when(mView.startActionMode(any(), anyInt())).thenReturn(mActionMode);
         mTestSelectionClient.setResult(resultForNoChange());
@@ -976,7 +995,6 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testSelectionHandlesMovedNotDuringDrag_doesNotClearClassificationResult() {
         when(mView.startActionMode(any(), anyInt())).thenReturn(mActionMode);
         mTestSelectionClient.setResult(resultForNoChange());
@@ -999,13 +1017,11 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testMenuIsProcessedForSameSelectionStateIfCachingNotEnabledByDelegate() {
         Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
-        SelectionActionMenuDelegate delegate = Mockito.mock(SelectionActionMenuDelegate.class);
-        mController.setSelectionActionMenuDelegate(delegate);
-        when(delegate.canReuseCachedSelectionMenu(anyInt())).thenReturn(false);
-        when(delegate.getDefaultMenuItemOrder(anyInt()))
+        mController.setSelectionActionMenuDelegate(mSelectionActionMenuDelegate);
+        when(mSelectionActionMenuDelegate.canReuseCachedSelectionMenu(anyInt())).thenReturn(false);
+        when(mSelectionActionMenuDelegate.getDefaultMenuItemOrder(anyInt()))
                 .thenReturn(SelectionActionMenuDelegate.getDefaultMenuItemOrder());
 
         // Called twice to check the selection menu has been cached properly.
@@ -1027,13 +1043,11 @@ public class SelectionPopupControllerTest {
     }
 
     @Test
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testMenuIsCachedForSameSelectionStateIfCachingEnabledByDelegate() {
         Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
-        SelectionActionMenuDelegate delegate = Mockito.mock(SelectionActionMenuDelegate.class);
-        mController.setSelectionActionMenuDelegate(delegate);
-        when(delegate.canReuseCachedSelectionMenu(anyInt())).thenReturn(true);
-        when(delegate.getDefaultMenuItemOrder(anyInt()))
+        mController.setSelectionActionMenuDelegate(mSelectionActionMenuDelegate);
+        when(mSelectionActionMenuDelegate.canReuseCachedSelectionMenu(anyInt())).thenReturn(true);
+        when(mSelectionActionMenuDelegate.getDefaultMenuItemOrder(anyInt()))
                 .thenReturn(SelectionActionMenuDelegate.getDefaultMenuItemOrder());
 
         // Called twice to check the selection menu has been cached properly.
@@ -1056,7 +1070,6 @@ public class SelectionPopupControllerTest {
 
     @Test
     @SuppressWarnings("AssertSameIncompatible")
-    @Features.DisableFeatures({ContentFeatures.NO_SELECTION_MENU_CACHING})
     public void testNewMenuIsProcessedForDifferentSelectionState() {
         Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
 
@@ -1249,18 +1262,16 @@ public class SelectionPopupControllerTest {
                 AMPHITHEATRE_FULL,
                 /* selectionStartOffset= */ 0,
                 MenuSourceType.MOUSE);
-        ArgumentCaptor<SelectionDropdownMenuDelegate.ItemClickListener> clickListenerCaptor =
-                ArgumentCaptor.forClass(SelectionDropdownMenuDelegate.ItemClickListener.class);
         Mockito.verify(dropdownMenuDelegate, times(1))
                 .show(
                         any(),
                         any(),
                         any(),
-                        clickListenerCaptor.capture(),
+                        mClickListenerCaptor.capture(),
                         any(),
                         anyInt(),
                         anyInt());
-        SelectionDropdownMenuDelegate.ItemClickListener listener = clickListenerCaptor.getValue();
+        SelectionDropdownMenuDelegate.ItemClickListener listener = mClickListenerCaptor.getValue();
 
         // Click on the main menu item with submenu, menu should not be dismissed.
         listener.onItemClick(mainListItem.model);
@@ -1388,5 +1399,188 @@ public class SelectionPopupControllerTest {
                         IntentUtils.getPendingIntentMutabilityFlag(false));
         RemoteAction action = new RemoteAction(actionIcon, title, "This is a menu item", intent);
         return new TextClassification.Builder().addAction(action).build();
+    }
+
+    @Test
+    @Feature("ExtensionContextMenuItems")
+    public void testIntersperseMenuItems() {
+        ModelList items = new ModelList();
+
+        // Add standard item (order = 16, e.g. Search Google)
+        PropertyModel searchModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.ORDER, 16)
+                        .with(TITLE, "Search Google")
+                        .build();
+        items.add(new ListItem(ListItemType.MENU_ITEM, searchModel));
+
+        // Add divider (no ORDER property)
+        PropertyModel dividerModel = new PropertyModel(new PropertyKey[] {});
+        items.add(new ListItem(ListItemType.DIVIDER, dividerModel));
+
+        // Add text processing item (order = 30)
+        PropertyModel textProcModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.ORDER, 30)
+                        .with(TITLE, "Translate")
+                        .build();
+        items.add(new ListItem(ListItemType.MENU_ITEM, textProcModel));
+
+        // Add Print item (order = 100)
+        PropertyModel printModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.ORDER, 100)
+                        .with(TITLE, "Print")
+                        .build();
+        SelectionPopupControllerImpl.intersperseMenuItems(
+                items, List.of(new ListItem(ListItemType.MENU_ITEM, printModel)));
+
+        // No existing item has order > 100, so Print is appended at the end.
+        assertEquals(4, items.size());
+        assertEquals("Print", items.get(3).model.get(TITLE));
+    }
+
+    @Test
+    @Feature("ExtensionContextMenuItems")
+    public void testIntersperseMenuItems_insertsBeforeDividerOfNextGroup() {
+        ModelList items = new ModelList();
+        items.add(
+                new ListItem(
+                        ListItemType.MENU_ITEM,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 16)
+                                .with(TITLE, "Search Google")
+                                .build()));
+        items.add(new ListItem(ListItemType.DIVIDER, new PropertyModel(new PropertyKey[] {})));
+        items.add(
+                new ListItem(
+                        ListItemType.MENU_ITEM,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 262144) // CATEGORY_ALTERNATIVE
+                                .with(TITLE, "Alternative item")
+                                .build()));
+
+        PropertyModel printModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.ORDER, 100)
+                        .with(TITLE, "Print")
+                        .build();
+        SelectionPopupControllerImpl.intersperseMenuItems(
+                items, List.of(new ListItem(ListItemType.MENU_ITEM, printModel)));
+
+        // Print (100) joins the group preceding the divider that heads the 262144 group.
+        assertEquals(4, items.size());
+        assertEquals("Print", items.get(1).model.get(TITLE));
+        assertEquals(ListItemType.DIVIDER, items.get(2).type);
+    }
+
+    @Test
+    @Feature("ExtensionContextMenuItems")
+    public void testIntersperseMenuItems_orderZeroAndNegative() {
+        ModelList items = new ModelList();
+        items.add(
+                new ListItem(
+                        ListItemType.MENU_ITEM,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 16)
+                                .with(TITLE, "Search Google")
+                                .build()));
+
+        PropertyModel topModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.ORDER, 0)
+                        .with(TITLE, "Top Item")
+                        .build();
+        PropertyModel defaultModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.ORDER, -1)
+                        .with(TITLE, "Default Item")
+                        .build();
+        SelectionPopupControllerImpl.intersperseMenuItems(
+                items,
+                List.of(
+                        new ListItem(ListItemType.MENU_ITEM, topModel),
+                        new ListItem(ListItemType.MENU_ITEM, defaultModel)));
+
+        assertEquals(3, items.size());
+        assertEquals("Top Item", items.get(0).model.get(TITLE));
+        assertEquals("Search Google", items.get(1).model.get(TITLE));
+        assertEquals("Default Item", items.get(2).model.get(TITLE));
+    }
+
+    @Test
+    @Feature("ExtensionContextMenuItems")
+    public void testIntersperseMenuItems_extensionAndInspectOrder() {
+        ModelList items = new ModelList();
+        items.add(
+                new ListItem(
+                        ListItemType.MENU_ITEM,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 262144)
+                                .with(TITLE, "Ask Gemini")
+                                .build()));
+        items.add(
+                new ListItem(
+                        ListItemType.MENU_ITEM,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 1000000)
+                                .with(TITLE, "Inspect")
+                                .build()));
+
+        PropertyModel extModel =
+                new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                        .with(ListMenuItemProperties.ORDER, 300000)
+                        .with(TITLE, "Extension")
+                        .build();
+        SelectionPopupControllerImpl.intersperseMenuItems(
+                items, List.of(new ListItem(ListItemType.MENU_ITEM, extModel)));
+
+        assertEquals(3, items.size());
+        assertEquals("Ask Gemini", items.get(0).model.get(TITLE));
+        assertEquals("Extension", items.get(1).model.get(TITLE));
+        assertEquals("Inspect", items.get(2).model.get(TITLE));
+    }
+
+    @Test
+    @Feature("ExtensionContextMenuItems")
+    public void testIntersperseMenuItems_sanitizesConsecutiveAndEdgeDividers() {
+        ModelList items = new ModelList();
+        // Leading divider.
+        items.add(new ListItem(ListItemType.DIVIDER, new PropertyModel(new PropertyKey[] {})));
+        items.add(
+                new ListItem(
+                        ListItemType.MENU_ITEM,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 100)
+                                .with(TITLE, "Item 1")
+                                .build()));
+
+        // Duplicate dividers.
+        items.add(new ListItem(ListItemType.DIVIDER, new PropertyModel(new PropertyKey[] {})));
+        items.add(new ListItem(ListItemType.DIVIDER, new PropertyModel(new PropertyKey[] {})));
+
+        List<ListItem> extraItems = new ArrayList<>();
+        extraItems.add(
+                new ListItem(
+                        ListItemType.MENU_ITEM,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 300000)
+                                .with(TITLE, "Item 2")
+                                .build()));
+        // Trailing divider.
+        extraItems.add(
+                new ListItem(
+                        ListItemType.DIVIDER,
+                        new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                                .with(ListMenuItemProperties.ORDER, 400000)
+                                .build()));
+
+        SelectionPopupControllerImpl.intersperseMenuItems(items, extraItems);
+
+        // Leading, duplicate, and trailing dividers are stripped.
+        assertEquals(3, items.size());
+        assertEquals("Item 1", items.get(0).model.get(TITLE));
+        assertEquals(ListItemType.DIVIDER, items.get(1).type);
+        assertEquals("Item 2", items.get(2).model.get(TITLE));
     }
 }

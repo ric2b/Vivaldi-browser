@@ -69,6 +69,9 @@ void TargetGenerator::Run() {
   if (!FillAssertNoDeps())
     return;
 
+  if (!FillCheckIncludesStrict())
+    return;
+
   if (!Visibility::FillItemVisibility(target_, scope_, err_))
     return;
 
@@ -207,6 +210,20 @@ bool TargetGenerator::FillPublic() {
                                   scope_->GetSourceDir(), &dest_public, err_))
     return false;
   target_->public_headers() = std::move(dest_public);
+  return true;
+}
+
+bool TargetGenerator::FillPublicInputs() {
+  const Value* value = scope_->GetValue(variables::kPublicInputs, true);
+  if (!value)
+    return true;
+
+  Target::FileList dest_public_inputs;
+  if (!ExtractListOfRelativeFiles(scope_->settings()->build_settings(), *value,
+                                  scope_->GetSourceDir(), &dest_public_inputs,
+                                  err_))
+    return false;
+  target_->public_inputs().swap(dest_public_inputs);
   return true;
 }
 
@@ -377,6 +394,16 @@ bool TargetGenerator::FillCheckIncludes() {
   if (!value->VerifyTypeIs(Value::BOOLEAN, err_))
     return false;
   target_->set_check_includes(value->boolean_value());
+  return true;
+}
+
+bool TargetGenerator::FillCheckIncludesStrict() {
+  const Value* value = scope_->GetValue(variables::kCheckIncludesStrict, true);
+  if (!value)
+    return true;
+  if (!value->VerifyTypeIs(Value::BOOLEAN, err_))
+    return false;
+  target_->set_check_includes_strict(value->boolean_value());
   return true;
 }
 

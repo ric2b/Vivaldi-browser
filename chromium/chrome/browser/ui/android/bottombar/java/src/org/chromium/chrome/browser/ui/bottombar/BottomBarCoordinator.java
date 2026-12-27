@@ -77,6 +77,12 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
                 (BottomBarView)
                         LayoutInflater.from(context)
                                 .inflate(R.layout.bottom_bar_layout, parent, false);
+        int height = BottomBarUtils.getBottomBarHeight(context);
+        ViewGroup.LayoutParams params = mView.getLayoutParams();
+        if (params != null && params.height != height) {
+            params.height = height;
+            mView.setLayoutParams(params);
+        }
 
         boolean shouldIncludeHomeButton = BottomBarConfigUtils.shouldIncludeHomeButtonIfEnabled();
         List<ActionConfig> configs = createActionConfigs(mView, shouldIncludeHomeButton);
@@ -139,14 +145,14 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
                         extraContainer,
                         GlicActionButtonBinder::bind,
                         BottomBarProperties.IS_EXTRA_BUTTON_VISIBLE,
-                        /* initiallyVisible= */ false));
+                        /* initiallyVisible= * / false));
         configs.add(
                 new ActionConfig(
                         ActionId.AI_MODE,
                         extraContainer,
                         ActionButtonBinder::bind,
                         BottomBarProperties.IS_EXTRA_BUTTON_VISIBLE,
-                        /* initiallyVisible= */ false));
+                        /* initiallyVisible= * / false));
         */ // Vivaldi
 
         BottomBarButtonContainer newTabContainer = view.getContainerForAction(ActionId.NEW_TAB);
@@ -202,7 +208,9 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
     }
 
     @Override
-    public void setParent(@Host int host) {}
+    public void setParent(@Host int host) {
+        mMediator.setParent(host);
+    }
 
     @Override
     public boolean maybeShowPromoDialog(Profile profile) {
@@ -222,6 +230,10 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
     @Override
     public void onStartupPromoFlowFinished(boolean promoShown) {
         mMediator.onStartupPromoFlowFinished(promoShown);
+    }
+
+    /*package*/ BottomBarMediator getMediatorForTesting() {
+        return mMediator;
     }
 
     @Override

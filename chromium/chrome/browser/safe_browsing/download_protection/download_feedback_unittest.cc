@@ -25,6 +25,7 @@
 #include "content/public/test/test_utils.h"
 #include "net/http/http_status_code.h"
 #include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/test/test_shared_url_loader_factory.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -32,6 +33,7 @@ namespace safe_browsing {
 
 using ::enterprise_connectors::ConnectorUploadRequest;
 using ::enterprise_connectors::ConnectorUploadRequestFactory;
+using ::enterprise_connectors::MultipartUploadRequest;
 
 namespace {
 
@@ -111,6 +113,14 @@ class FakeUploaderFactory : public ConnectorUploadRequestFactory {
       const std::string& histogram_suffix,
       const net::NetworkTrafficAnnotationTag& traffic_annotation,
       ConnectorUploadRequest::Callback callback) override;
+  std::unique_ptr<ConnectorUploadRequest> CreateNetworkRequest(
+      scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+      const GURL& base_url,
+      const std::string& metadata,
+      scoped_refptr<network::ResourceRequestBody> request_body,
+      const std::string& histogram_suffix,
+      const net::NetworkTrafficAnnotationTag& traffic_annotation,
+      ConnectorUploadRequest::Callback callback) override;
 
   raw_ptr<FakeUploader, DanglingUntriaged> uploader_ = nullptr;
 };
@@ -153,6 +163,17 @@ std::unique_ptr<ConnectorUploadRequest> FakeUploaderFactory::CreatePageRequest(
     const std::string& metadata,
     enterprise_connectors::ScanRequestUploadResult get_data_result,
     base::ReadOnlySharedMemoryRegion page_region,
+    const std::string& histogram_suffix,
+    const net::NetworkTrafficAnnotationTag& traffic_annotation,
+    ConnectorUploadRequest::Callback callback) {
+  NOTREACHED();
+}
+std::unique_ptr<ConnectorUploadRequest>
+FakeUploaderFactory::CreateNetworkRequest(
+    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+    const GURL& base_url,
+    const std::string& metadata,
+    scoped_refptr<network::ResourceRequestBody> request_body,
     const std::string& histogram_suffix,
     const net::NetworkTrafficAnnotationTag& traffic_annotation,
     ConnectorUploadRequest::Callback callback) {

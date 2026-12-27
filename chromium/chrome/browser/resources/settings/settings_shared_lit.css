@@ -11,6 +11,26 @@
  * #include=cr-shared-style-lit search-highlight-style-lit
  * #css_wrapper_metadata_end */
 
+/* Style overrides for Settings Refresh 2026 experiment */
+:host-context([settings-refresh-2026]) {
+  --cr-card-border-radius: 16px;
+  --cr-card-background-color: var(--color-settings-section-background);
+  --cr-card-shadow: none;
+  --cr-title-text-color: var(--color-settings-title-text);
+
+  .cr-title-text {
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 24px;
+    margin: 0;
+    padding: 16px 20px;
+  }
+
+  .cr-row:has(.cr-title-text) {
+    padding: 0;
+  }
+}
+
 /* Common styles for Material Design settings. */
 
 /* Prevent action-links from being selected to avoid accidental
@@ -22,17 +42,13 @@ a[is=action-link] {
 /* Use <h2> as the "sub-header" mentioned in the UX design docs. */
 h2 {
   align-items: center;
-  /* TODO(crbug.com/454617005): consider changing to auto */
-  align-self: flex-start;
   color: var(--cr-secondary-text-color);
   display: flex;
   font-size: inherit;
   font-weight: 500;
   margin: 0;
-  /* TODO(crbug.com/454617005): consider changing to 0 */
-  padding-bottom: 12px;
-  /* TODO(crbug.com/454617005): consider changing to 12px */
-  padding-top: 32px;
+  padding-bottom: 0;
+  padding-top: 12px;
 }
 
 cr-icon,

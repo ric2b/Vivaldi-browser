@@ -63,7 +63,7 @@
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/locale_utils.h"
+#include "base/i18n/android_locale.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #include <hb.h>
@@ -1544,7 +1544,7 @@ void ShapeRunWithFont(const ShapeRunWithFontInput& in,
 std::string GetApplicationLocale() {
 #if BUILDFLAG(IS_ANDROID)
   // TODO(etienneb): Android locale should work the same way than base locale.
-  return base::android::GetDefaultLocaleString();
+  return std::string(base::i18n::GetAndroidDefaultLocale().tag_string());
 #else
   return base::i18n::GetConfiguredLocale();
 #endif
@@ -2133,12 +2133,11 @@ bool RenderTextHarfBuzz::ItemizeAndShapeTextImpl(
 
   ItemizeTextToRuns(text, run_list, commonized_run_map);
   bool successfully_shaped_runs = true;
-  for (auto iter = commonized_run_map->begin();
-       iter != commonized_run_map->end(); ++iter) {
-    internal::TextRunHarfBuzz::FontParams font_params = iter->first;
+  for (auto& iter : *commonized_run_map) {
+    internal::TextRunHarfBuzz::FontParams font_params = iter.first;
     font_params.ComputeRenderParamsFontSizeAndBaselineOffset();
     successfully_shaped_runs &=
-        ShapeRuns(text, font_params, std::move(iter->second));
+        ShapeRuns(text, font_params, std::move(iter.second));
   }
   return successfully_shaped_runs;
 }

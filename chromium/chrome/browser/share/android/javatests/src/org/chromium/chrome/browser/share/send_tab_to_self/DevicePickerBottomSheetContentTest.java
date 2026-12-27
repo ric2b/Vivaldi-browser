@@ -12,8 +12,6 @@ import static org.mockito.Mockito.when;
 
 import android.app.Activity;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -22,7 +20,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
@@ -35,6 +32,7 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.components.sync_device_info.FormFactor;
+import org.chromium.components.sync_device_info.OsType;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.mock.MockWebContents;
 
@@ -42,7 +40,6 @@ import java.util.Arrays;
 import java.util.List;
 
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class DevicePickerBottomSheetContentTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -77,13 +74,16 @@ public class DevicePickerBottomSheetContentTest {
         mDevices =
                 Arrays.asList(
                         new TargetDeviceInfo(
-                                "Pixel 10", "guid", FormFactor.DESKTOP, "Active today"));
+                                "My Computer",
+                                "guid",
+                                FormFactor.DESKTOP,
+                                OsType.WINDOWS,
+                                "Active today"));
 
         when(mTab.getWebContents()).thenReturn(mWebContents);
     }
 
     @Test
-    @SmallTest
     @DisableFeatures(ChromeFeatureList.SEND_TAB_TO_SELF_POST_SEND_TOAST)
     public void testOnItemClick() {
         DevicePickerBottomSheetContent content =

@@ -6,11 +6,16 @@
 
 #import "base/memory/raw_ptr.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/test/gtest_util.h"
 #import "base/test/scoped_feature_list.h"
-#import "components/signin/ios/browser/fake_signin_enabled_datasource.h"
+#import "components/signin/public/base/signin_pref_names.h"
 #import "components/sync/test/test_sync_service.h"
 #import "components/test/ios/test_utils.h"
+#import "ios/chrome/browser/shared/coordinator/scene/scene_activation_level.h"
+#import "ios/chrome/browser/shared/coordinator/scene/test/fake_scene_state.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
+#import "ios/chrome/browser/shared/model/browser/browser_provider.h"
+#import "ios/chrome/browser/shared/model/browser/browser_provider_interface.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
@@ -20,11 +25,11 @@
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/open_new_tab_command.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
+#import "ios/chrome/browser/shared/public/commands/scene_sign_in_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/show_signin_command.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -47,17 +52,24 @@ class AccountConsistencyBrowserAgentTest : public PlatformTest {
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
                               base::BindRepeating(&CreateTestSyncService));
     profile_ = profile_manager_.AddProfileWithBuilder(std::move(builder));
-    browser_ = std::make_unique<TestBrowser>(profile_.get());
+    scene_state_ = [[FakeSceneState alloc] initWithProfile:profile_.get()];
+    scene_state_.activationLevel = SceneActivationLevelForegroundActive;
+    browser_ =
+        scene_state_.browserProviderInterface.mainBrowserProvider.browser;
 
     mock_scene_handler_ = OCMStrictProtocolMock(@protocol(SceneCommands));
     [browser_->GetCommandDispatcher()
         startDispatchingToTarget:mock_scene_handler_
                      forProtocol:@protocol(SceneCommands)];
+    mock_scene_sign_in_handler_ =
+        OCMStrictProtocolMock(@protocol(SceneSignInCommands));
+    [browser_->GetCommandDispatcher()
+        startDispatchingToTarget:mock_scene_sign_in_handler_
+                     forProtocol:@protocol(SceneSignInCommands)];
     settings_commands_mock_ =
         OCMStrictProtocolMock(@protocol(SettingsCommands));
     [browser_->GetCommandDispatcher()
@@ -70,13 +82,13 @@ class AccountConsistencyBrowserAgentTest : public PlatformTest {
                      forProtocol:@protocol(BrowserCoordinatorCommands)];
 
     base_view_controller_mock_ = OCMStrictClassMock([UIViewController class]);
-    WebNavigationBrowserAgent::CreateForBrowser(browser_.get());
+    WebNavigationBrowserAgent::CreateForBrowser(browser_);
     AccountConsistencyBrowserAgent::CreateForBrowser(
-        browser_.get(), base_view_controller_mock_,
-        &signin_enabled_data_source_);
-    agent_ = AccountConsistencyBrowserAgent::FromBrowser(browser_.get());
+        browser_, base_view_controller_mock_,
+        AuthenticationServiceFactory::GetForProfile(profile_.get()));
+    agent_ = AccountConsistencyBrowserAgent::FromBrowser(browser_);
 
-    WebStateList* web_state_list = browser_.get()->GetWebStateList();
+    WebStateList* web_state_list = browser_->GetWebStateList();
     auto test_web_state = std::make_unique<web::FakeWebState>();
     test_web_state->SetNavigationManager(
         std::make_unique<web::FakeNavigationManager>());
@@ -87,9 +99,14 @@ class AccountConsistencyBrowserAgentTest : public PlatformTest {
 
   void TearDown() override {
     EXPECT_OCMOCK_VERIFY((id)mock_scene_handler_);
+    EXPECT_OCMOCK_VERIFY((id)mock_scene_sign_in_handler_);
     EXPECT_OCMOCK_VERIFY((id)settings_commands_mock_);
     EXPECT_OCMOCK_VERIFY((id)browser_coordinator_commands_mock_);
     EXPECT_OCMOCK_VERIFY((id)base_view_controller_mock_);
+    agent_ = nullptr;
+    browser_ = nullptr;
+    [scene_state_ shutdown];
+    scene_state_ = nil;
   }
 
  protected:
@@ -110,11 +127,12 @@ class AccountConsistencyBrowserAgentTest : public PlatformTest {
   web::WebTaskEnvironment task_environment_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   TestProfileManagerIOS profile_manager_;
-  raw_ptr<TestProfileIOS> profile_;
-  std::unique_ptr<Browser> browser_;
-  raw_ptr<AccountConsistencyBrowserAgent> agent_;
+  raw_ptr<TestProfileIOS> profile_ = nullptr;
+  FakeSceneState* scene_state_ = nil;
+  raw_ptr<Browser> browser_ = nullptr;
+  raw_ptr<AccountConsistencyBrowserAgent> agent_ = nullptr;
   id<SceneCommands> mock_scene_handler_;
-  signin::FakeSigninEnabledDataSource signin_enabled_data_source_;
+  id<SceneSignInCommands> mock_scene_sign_in_handler_;
   id<SettingsCommands> settings_commands_mock_;
   id<BrowserCoordinatorCommands> browser_coordinator_commands_mock_;
   UIViewController* base_view_controller_mock_;
@@ -154,8 +172,8 @@ TEST_F(AccountConsistencyBrowserAgentTest, OnAddAccountWithPresentedView) {
       .andReturn([[UIViewController alloc] init]);
   agent_->OnAddAccount(GURL(), "",
                        browser_->GetWebStateList()->GetActiveWebState());
-  // Expect [mock_scene_handler_ showSignin:baseViewController:] to not
-  // be called. This is ensured by TearDown because mock_scene_handler_
+  // Expect [mock_scene_sign_in_handler_ showSignin:baseViewController:] to not
+  // be called. This is ensured by TearDown because mock_scene_sign_in_handler_
   // is a strict mock.
 }
 
@@ -274,12 +292,12 @@ TEST_F(AccountConsistencyBrowserAgentTest,
   web_state_list->ActivateWebStateAt(0);
   web::WebState* web_state =
       browser_.get()->GetWebStateList()->GetActiveWebState();
-  OCMExpect([mock_scene_handler_
+  OCMExpect([mock_scene_sign_in_handler_
       showWebSigninPromoFromViewController:base_view_controller_mock_
                                        URL:url_]);
   agent_->OnShowConsistencyPromo(url_, web_state);
   // Expect -showWebSigninPromoFromViewController:URL: to have been called.
-  // This is ensured by TearDown because mock_scene_handler_ is a strict
+  // This is ensured by TearDown because mock_scene_sign_in_handler_ is a strict
   // mock.
 }
 
@@ -300,7 +318,7 @@ TEST_F(AccountConsistencyBrowserAgentTest,
   web::WebState* web_state = web_state_list->GetWebStateAt(1);
   agent_->OnShowConsistencyPromo(url_, web_state);
   // Expect -showWebSigninPromoFromViewController:URL: to have not been called.
-  // This is ensured by TearDown because mock_scene_handler_ is a strict
+  // This is ensured by TearDown because mock_scene_sign_in_handler_ is a strict
   // mock.
 }
 
@@ -335,7 +353,7 @@ TEST_F(AccountConsistencyBrowserAgentTest, OnAddAccountWithOtherWebState) {
 // Tests that calling the `OnGoIncognito()` callback with a non-active
 // web state does not invoke any command.
 TEST_F(AccountConsistencyBrowserAgentTest, OnGoIncognitoWithOtherWebState) {
-  WebStateList* web_state_list = browser_.get()->GetWebStateList();
+  WebStateList* web_state_list = browser_->GetWebStateList();
   web_state_list->ActivateWebStateAt(0);
   auto test_web_state = std::make_unique<web::FakeWebState>();
   WebStateOpener opener;
@@ -344,4 +362,75 @@ TEST_F(AccountConsistencyBrowserAgentTest, OnGoIncognitoWithOtherWebState) {
       WebStateList::InsertionParams::AtIndex(1).WithOpener(opener));
   web::WebState* web_state = web_state_list->GetWebStateAt(1);
   agent_->OnGoIncognito(url_, web_state);
+}
+
+// Tests that calling `OnShowConsistencyPromo()` on a regular browser when
+// incognito is the current active browser does not invoke any command.
+TEST_F(AccountConsistencyBrowserAgentTest,
+       OnShowConsistencyPromoWhenIncognitoIsActive) {
+  [scene_state_ setCurrentBrowserProvider:scene_state_.browserProviderInterface
+                                              .incognitoBrowserProvider];
+  agent_->OnShowConsistencyPromo(
+      url_, browser_->GetWebStateList()->GetActiveWebState());
+}
+
+// Tests that calling `OnManageAccounts()` on a regular browser when incognito
+// is the current active browser does not invoke any command.
+TEST_F(AccountConsistencyBrowserAgentTest,
+       OnManageAccountsWhenIncognitoIsActive) {
+  [scene_state_ setCurrentBrowserProvider:scene_state_.browserProviderInterface
+                                              .incognitoBrowserProvider];
+  agent_->OnManageAccounts(url_,
+                           browser_->GetWebStateList()->GetActiveWebState());
+  // As the scene is changed, this OnAddAccount is dropped, and the mocks are
+  // not asked to present anything, as opposed to OnManageAccountsCallsCommand.
+}
+
+// Tests that calling `OnAddAccount()` on a regular browser when incognito
+// is the current active browser does not invoke any command.
+TEST_F(AccountConsistencyBrowserAgentTest, OnAddAccountWhenIncognitoIsActive) {
+  [scene_state_ setCurrentBrowserProvider:scene_state_.browserProviderInterface
+                                              .incognitoBrowserProvider];
+  agent_->OnAddAccount(url_, "test",
+                       browser_->GetWebStateList()->GetActiveWebState());
+  // As the scene is changed, this OnAddAccount is dropped, and the mocks are
+  // not asked to present anything, as opposed to OnAddAccountWithPresentedView.
+}
+
+// Tests that calling `OnGoIncognito()` on a regular browser when incognito
+// is the current active browser does not invoke any command.
+TEST_F(AccountConsistencyBrowserAgentTest, OnGoIncognitoWhenIncognitoIsActive) {
+  [scene_state_ setCurrentBrowserProvider:scene_state_.browserProviderInterface
+                                              .incognitoBrowserProvider];
+  agent_->OnGoIncognito(url_, browser_->GetWebStateList()->GetActiveWebState());
+  // As the scene is changed, this OnAddAccount is dropped, and the mocks are
+  // not asked to present anything, as opposed to OnGoIncognitoWithURL.
+}
+
+// Tests that `SigninEnabled()` returns true when sign-in is allowed, and false
+// when sign-in is disabled.
+TEST_F(AccountConsistencyBrowserAgentTest, SigninEnabled) {
+  EXPECT_TRUE(agent_->SigninEnabled());
+  GetApplicationContext()->GetLocalState()->SetBoolean(
+      prefs::kSigninAllowedOnDevice, false);
+  EXPECT_FALSE(agent_->SigninEnabled());
+}
+
+// Tests that calling `OnManageAccounts()` when sign-in is disabled triggers a
+// CHECK crash.
+TEST_F(AccountConsistencyBrowserAgentTest,
+       OnManageAccountsSigninDisabledCrash) {
+  GetApplicationContext()->GetLocalState()->SetBoolean(
+      prefs::kSigninAllowedOnDevice, false);
+  EXPECT_CHECK_DEATH(agent_->OnManageAccounts(
+      GURL(), browser_->GetWebStateList()->GetActiveWebState()));
+}
+
+// Tests that calling `OnAddAccount()` when sign-in is disabled triggers a
+// CHECK crash.
+TEST_F(AccountConsistencyBrowserAgentTest, OnAddAccountSigninDisabledCrash) {
+  GetApplicationContext()->GetLocalState()->SetBoolean(
+      prefs::kSigninAllowedOnDevice, false);
+  EXPECT_CHECK_DEATH(agent_->OnAddAccount(
+      GURL(), "", browser_->GetWebStateList()->GetActiveWebState()));
 }

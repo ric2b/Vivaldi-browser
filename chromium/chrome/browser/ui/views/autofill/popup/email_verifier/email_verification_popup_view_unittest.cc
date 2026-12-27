@@ -9,32 +9,44 @@
 
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ref.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/test_future.h"
-#include "base/values.h"
+#include "chrome/browser/ui/autofill/email_verifier/email_verification_controller.h"
+#include "chrome/browser/ui/autofill/email_verifier/email_verification_controller_test_api.h"
 #include "chrome/browser/ui/autofill/email_verifier/email_verification_popup_controller.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/views/chrome_views_test_base.h"
 #include "components/autofill/content/browser/test_autofill_client_injector.h"
 #include "components/autofill/content/browser/test_content_autofill_client.h"
-#include "components/autofill/core/browser/strike_databases/email_verification_strike_database.h"
+#include "components/autofill/core/browser/strike_databases/evp/email_verification_strike_database.h"
 #include "components/autofill/core/browser/strike_databases/payments/test_strike_database.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/prefs/pref_service.h"
+#include "components/strings/grit/components_strings.h"
+#include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_view_delegate.h"
 #include "content/public/test/test_renderer_host.h"
+#include "content/public/test/test_utils.h"
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/color/color_id.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/button/md_text_button.h"
+#include "ui/views/controls/throbber.h"
 #include "ui/views/controls/webview/webview.h"
+#include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 
 namespace autofill {
 namespace {
 
 using ::base::test::TestFuture;
-using EmailVerificationResult =
-    AutofillClient::EmailVerificationPermissionUiResult;
+using EmailVerificationPermissionUiStatus =
+    AutofillClient::EmailVerificationPermissionUiStatus;
 
 class MockEmailVerificationPopupView : public EmailVerificationPopupView {
  public:
@@ -56,6 +68,7 @@ class MockEmailVerificationPopupView : public EmailVerificationPopupView {
 
   MOCK_METHOD(void, Show, (), (override));
   MOCK_METHOD(void, Hide, (), (override));
+  MOCK_METHOD(void, ShowLoadingState, (), (override));
   MOCK_METHOD(bool, OverlapsWithPictureInPictureWindow, (), (const, override));
 
  private:
@@ -128,7 +141,7 @@ TEST_F(EmailVerificationPopupViewTest, Show) {
 
   SetupMockViewFactory(controller.get(), mock_view);
 
-  TestFuture<EmailVerificationResult> confirmed_future;
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
 
   controller->Show(gfx::RectF(0, 0, 10, 10),
                    net::SchemefulSite(GURL("https://issuer.com")),
@@ -140,13 +153,16 @@ TEST_F(EmailVerificationPopupViewTest, Show) {
   // Verify that controller callback is invoked on hiding / closing.
   controller->Hide(SuggestionHidingReason::kTabGone);
   EXPECT_TRUE(confirmed_future.IsReady());
-  EXPECT_EQ(confirmed_future.Get(), EmailVerificationResult::kIgnored);
+  EXPECT_EQ(confirmed_future.Get(),
+            EmailVerificationPermissionUiStatus::kTabGone);
 
   histogram_tester.ExpectUniqueSample(
       "Blink.Evp.PermissionUi.Status",
-      EmailVerificationPopupController::EvpPermissionUiStatus::kTabGone, 1);
+      EmailVerificationPermissionUiStatus::kTabGone, 1);
 }
 
+// Tests that accepting the permission prompt transitions to the loading state,
+// returns kAllowed to the caller, and logs the metric.
 TEST_F(EmailVerificationPopupViewTest, AllowedLogged) {
   base::HistogramTester histogram_tester;
   auto controller =
@@ -156,26 +172,36 @@ TEST_F(EmailVerificationPopupViewTest, AllowedLogged) {
 
   SetupMockViewFactory(controller.get(), mock_view);
 
-  TestFuture<EmailVerificationResult> confirmed_future;
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
 
   controller->Show(gfx::RectF(0, 0, 10, 10),
                    net::SchemefulSite(GURL("https://issuer.com")),
                    u"user@example.com", confirmed_future.GetCallback());
 
   ASSERT_TRUE(mock_view);
-  EXPECT_CALL(*mock_view, Hide);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  EXPECT_CALL(*mock_view, Hide).Times(0);
 
   // Simulate confirming the prompt
   std::move(mock_view->decision_callback()).Run(true);
 
   EXPECT_TRUE(confirmed_future.IsReady());
-  EXPECT_EQ(confirmed_future.Get(), EmailVerificationResult::kAccepted);
+  EXPECT_EQ(confirmed_future.Get(),
+            EmailVerificationPermissionUiStatus::kAllowed);
+  EXPECT_TRUE(controller->is_loading());
 
   histogram_tester.ExpectUniqueSample(
       "Blink.Evp.PermissionUi.Status",
-      EmailVerificationPopupController::EvpPermissionUiStatus::kAllowed, 1);
+      EmailVerificationPermissionUiStatus::kAllowed, 1);
+
+  // Flow completion dismisses the popup.
+  EXPECT_CALL(*mock_view, Hide);
+  controller->Dismiss();
+  EXPECT_FALSE(controller->is_loading());
 }
 
+// Tests that declining the permission prompt dismisses the view, returns
+// kDeclined to the caller, and logs the metric.
 TEST_F(EmailVerificationPopupViewTest, DeclinedLogged) {
   base::HistogramTester histogram_tester;
   auto controller =
@@ -185,7 +211,7 @@ TEST_F(EmailVerificationPopupViewTest, DeclinedLogged) {
 
   SetupMockViewFactory(controller.get(), mock_view);
 
-  TestFuture<EmailVerificationResult> confirmed_future;
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
 
   controller->Show(gfx::RectF(0, 0, 10, 10),
                    net::SchemefulSite(GURL("https://issuer.com")),
@@ -198,13 +224,16 @@ TEST_F(EmailVerificationPopupViewTest, DeclinedLogged) {
   std::move(mock_view->decision_callback()).Run(false);
 
   EXPECT_TRUE(confirmed_future.IsReady());
-  EXPECT_EQ(confirmed_future.Get(), EmailVerificationResult::kDeclined);
+  EXPECT_EQ(confirmed_future.Get(),
+            EmailVerificationPermissionUiStatus::kDeclined);
 
   histogram_tester.ExpectUniqueSample(
       "Blink.Evp.PermissionUi.Status",
-      EmailVerificationPopupController::EvpPermissionUiStatus::kDeclined, 1);
+      EmailVerificationPermissionUiStatus::kDeclined, 1);
 }
 
+// Tests that clicking outside the popup dismisses the view, returns
+// kUserAborted, and logs the metric.
 TEST_F(EmailVerificationPopupViewTest, ClickOutsideLogged) {
   base::HistogramTester histogram_tester;
   auto controller =
@@ -214,7 +243,7 @@ TEST_F(EmailVerificationPopupViewTest, ClickOutsideLogged) {
 
   SetupMockViewFactory(controller.get(), mock_view);
 
-  TestFuture<EmailVerificationResult> confirmed_future;
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
 
   controller->Show(gfx::RectF(0, 0, 10, 10),
                    net::SchemefulSite(GURL("https://issuer.com")),
@@ -228,13 +257,16 @@ TEST_F(EmailVerificationPopupViewTest, ClickOutsideLogged) {
   controller->DidGetUserInteraction(event);
 
   EXPECT_TRUE(confirmed_future.IsReady());
-  EXPECT_EQ(confirmed_future.Get(), EmailVerificationResult::kIgnored);
+  EXPECT_EQ(confirmed_future.Get(),
+            EmailVerificationPermissionUiStatus::kUserAborted);
 
   histogram_tester.ExpectUniqueSample(
       "Blink.Evp.PermissionUi.Status",
-      EmailVerificationPopupController::EvpPermissionUiStatus::kUserAborted, 1);
+      EmailVerificationPermissionUiStatus::kUserAborted, 1);
 }
 
+// Tests that losing focus on the target field dismisses the view, returns
+// kUserAborted, and logs the metric.
 TEST_F(EmailVerificationPopupViewTest, FocusChangedLogged) {
   base::HistogramTester histogram_tester;
   auto controller =
@@ -244,7 +276,7 @@ TEST_F(EmailVerificationPopupViewTest, FocusChangedLogged) {
 
   SetupMockViewFactory(controller.get(), mock_view);
 
-  TestFuture<EmailVerificationResult> confirmed_future;
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
 
   controller->Show(gfx::RectF(0, 0, 10, 10),
                    net::SchemefulSite(GURL("https://issuer.com")),
@@ -257,13 +289,16 @@ TEST_F(EmailVerificationPopupViewTest, FocusChangedLogged) {
   controller->Hide(SuggestionHidingReason::kFocusChanged);
 
   EXPECT_TRUE(confirmed_future.IsReady());
-  EXPECT_EQ(confirmed_future.Get(), EmailVerificationResult::kIgnored);
+  EXPECT_EQ(confirmed_future.Get(),
+            EmailVerificationPermissionUiStatus::kUserAborted);
 
   histogram_tester.ExpectUniqueSample(
       "Blink.Evp.PermissionUi.Status",
-      EmailVerificationPopupController::EvpPermissionUiStatus::kUserAborted, 1);
+      EmailVerificationPermissionUiStatus::kUserAborted, 1);
 }
 
+// Tests that accepting the permission prompt correctly records the user's
+// consent in autofill preferences.
 TEST_F(EmailVerificationPopupViewTest, AcceptUpdatesPrefs) {
   auto controller =
       std::make_unique<EmailVerificationPopupController>(web_contents());
@@ -284,7 +319,7 @@ TEST_F(EmailVerificationPopupViewTest, AcceptUpdatesPrefs) {
       },
       base::Unretained(&mock_view), base::Unretained(&saved_callback)));
 
-  TestFuture<EmailVerificationResult> confirmed_future;
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
   std::u16string email = u"user@example.com";
   net::SchemefulSite issuer_site(GURL("https://issuer.com"));
 
@@ -292,9 +327,10 @@ TEST_F(EmailVerificationPopupViewTest, AcceptUpdatesPrefs) {
       gfx::RectF(0, 0, 10, 10), issuer_site, email,
       base::BindOnce(
           [](PrefService* prefs,
-             base::OnceCallback<void(EmailVerificationResult)> cb,
-             EmailVerificationResult result) {
-            bool accepted = (result == EmailVerificationResult::kAccepted);
+             base::OnceCallback<void(EmailVerificationPermissionUiStatus)> cb,
+             EmailVerificationPermissionUiStatus status) {
+            bool accepted =
+                (status == EmailVerificationPermissionUiStatus::kAllowed);
             if (accepted) {
               base::DictValue state =
                   prefs->GetDict(prefs::kAutofillEmailVerificationState)
@@ -307,17 +343,19 @@ TEST_F(EmailVerificationPopupViewTest, AcceptUpdatesPrefs) {
               prefs->SetDict(prefs::kAutofillEmailVerificationState,
                              std::move(state));
             }
-            std::move(cb).Run(result);
+            std::move(cb).Run(status);
           },
           profile_.GetPrefs(), confirmed_future.GetCallback()));
 
   ASSERT_TRUE(mock_view);
   ASSERT_TRUE(saved_callback);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
 
   std::move(saved_callback).Run(true);  // Simulate accept
 
   EXPECT_TRUE(confirmed_future.IsReady());
-  EXPECT_EQ(confirmed_future.Get(), EmailVerificationResult::kAccepted);
+  EXPECT_EQ(confirmed_future.Get(),
+            EmailVerificationPermissionUiStatus::kAllowed);
 
   PrefService* prefs = profile_.GetPrefs();
   const auto& state = prefs->GetDict(prefs::kAutofillEmailVerificationState);
@@ -328,6 +366,8 @@ TEST_F(EmailVerificationPopupViewTest, AcceptUpdatesPrefs) {
   EXPECT_TRUE(email_data->Find("timestamp"));  // Just check it exists
 }
 
+// Tests that declining the prompt records a strike in the email verification
+// strike database.
 TEST_F(EmailVerificationPopupViewTest, IncrementsDeclineCount) {
   std::u16string email = u"test@example.com";
   base::RunLoop run_loop;
@@ -335,9 +375,9 @@ TEST_F(EmailVerificationPopupViewTest, IncrementsDeclineCount) {
       test_autofill_client_injector_[web_contents()];
   auto callback = base::BindOnce(
       [](base::OnceClosure quit_closure, TestContentAutofillClient* client,
-         std::string email, EmailVerificationResult result) {
-        EXPECT_EQ(result, EmailVerificationResult::kDeclined);
-        if (result == EmailVerificationResult::kDeclined) {
+         std::string email, EmailVerificationPermissionUiStatus status) {
+        EXPECT_EQ(status, EmailVerificationPermissionUiStatus::kDeclined);
+        if (status == EmailVerificationPermissionUiStatus::kDeclined) {
           EmailVerificationStrikeDatabase strike_db(
               client->GetStrikeDatabase());
           strike_db.AddStrike(EmailVerificationStrikeDatabase::GetId(email));
@@ -383,6 +423,8 @@ TEST_F(EmailVerificationPopupViewTest, IncrementsDeclineCount) {
             1);
 }
 
+// Tests that the prompt is still shown when the user has declined fewer than 3
+// times (the maximum strike limit).
 TEST_F(EmailVerificationPopupViewTest, ShowsPopupIfDeclinedLessThanThreeTimes) {
   std::u16string email = u"test2@example.com";
   TestContentAutofillClient* client =
@@ -394,9 +436,9 @@ TEST_F(EmailVerificationPopupViewTest, ShowsPopupIfDeclinedLessThanThreeTimes) {
   base::RunLoop run_loop;
   auto callback = base::BindOnce(
       [](base::OnceClosure quit_closure, TestContentAutofillClient* client,
-         std::string email, EmailVerificationResult result) {
-        EXPECT_EQ(result, EmailVerificationResult::kDeclined);
-        if (result == EmailVerificationResult::kDeclined) {
+         std::string email, EmailVerificationPermissionUiStatus status) {
+        EXPECT_EQ(status, EmailVerificationPermissionUiStatus::kDeclined);
+        if (status == EmailVerificationPermissionUiStatus::kDeclined) {
           EmailVerificationStrikeDatabase strike_db(
               client->GetStrikeDatabase());
           strike_db.AddStrike(EmailVerificationStrikeDatabase::GetId(email));
@@ -441,6 +483,8 @@ TEST_F(EmailVerificationPopupViewTest, ShowsPopupIfDeclinedLessThanThreeTimes) {
             3);
 }
 
+// Tests that dismissing the popup via navigation/tab change does not count as a
+// decline strike.
 TEST_F(EmailVerificationPopupViewTest, DismissalDoesNotIncrementDeclineCount) {
   std::u16string email = u"test@example.com";
   base::RunLoop run_loop;
@@ -448,8 +492,8 @@ TEST_F(EmailVerificationPopupViewTest, DismissalDoesNotIncrementDeclineCount) {
       test_autofill_client_injector_[web_contents()];
   auto callback = base::BindOnce(
       [](base::OnceClosure quit_closure, TestContentAutofillClient* client,
-         std::string email, EmailVerificationResult result) {
-        EXPECT_EQ(result, EmailVerificationResult::kIgnored);
+         std::string email, EmailVerificationPermissionUiStatus status) {
+        EXPECT_EQ(status, EmailVerificationPermissionUiStatus::kTabGone);
         std::move(quit_closure).Run();
       },
       run_loop.QuitClosure(), client, "test@example.com");
@@ -478,6 +522,444 @@ TEST_F(EmailVerificationPopupViewTest, DismissalDoesNotIncrementDeclineCount) {
   EXPECT_EQ(strike_db.GetStrikes(
                 EmailVerificationStrikeDatabase::GetId("test@example.com")),
             0);
+}
+
+// Verifies that neither button receives initial focus upon appearance.
+// For non-blocking popups, no button receives initial focus to prevent
+// unexpected focus shifts and eliminate UI keyjacking vectors.
+TEST_F(EmailVerificationPopupViewTest, NoInitialButtonFocus) {
+  auto controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+  auto view = std::make_unique<EmailVerificationPopupView>(
+      controller->GetWeakPtr(), widget_.get(),
+      net::SchemefulSite(GURL("https://issuer.com")), u"user@example.com",
+      base::DoNothing());
+
+  views::MdTextButton* cancel_button = views::AsViewClass<views::MdTextButton>(
+      view->GetViewByID(static_cast<int>(
+          EmailVerificationPopupView::PopupViewId::kCancelButton)));
+  ASSERT_THAT(cancel_button, testing::NotNull());
+
+  views::MdTextButton* confirm_button = views::AsViewClass<views::MdTextButton>(
+      view->GetViewByID(static_cast<int>(
+          EmailVerificationPopupView::PopupViewId::kConfirmButton)));
+  ASSERT_THAT(confirm_button, testing::NotNull());
+
+  EXPECT_EQ(view->GetInitiallyFocusedView(), nullptr);
+}
+
+// Tests that ShowLoadingState() transitions the confirm button into its loading
+// state with an active spinner, disables the cancel button, and keeps the
+// confirm button's size and color while hiding its text.
+TEST_F(EmailVerificationPopupViewTest, ShowLoadingStateRealView) {
+  auto controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+  base::WeakPtr<EmailVerificationPopupView> view =
+      EmailVerificationPopupView::Show(
+          controller->GetWeakPtr(), widget_.get(),
+          net::SchemefulSite(GURL("https://example.com")), u"user@example.com",
+          base::DoNothing());
+
+  ASSERT_TRUE(view);
+  ASSERT_TRUE(view->confirm_button_for_testing());
+  ASSERT_TRUE(view->cancel_button_for_testing());
+  EXPECT_TRUE(view->confirm_button_for_testing()->GetEnabled());
+  EXPECT_TRUE(view->cancel_button_for_testing()->GetEnabled());
+  EXPECT_EQ(view->throbber_for_testing(), nullptr);
+
+  const gfx::Size confirm_button_size =
+      view->confirm_button_for_testing()->GetPreferredSize();
+
+  view->ShowLoadingState();
+
+  // The confirm button keeps its size and prominent color; only its label is
+  // swapped out for the spinner.
+  EXPECT_TRUE(view->confirm_button_for_testing()->GetEnabled());
+  EXPECT_EQ(view->confirm_button_for_testing()->GetPreferredSize(),
+            confirm_button_size);
+  EXPECT_TRUE(view->confirm_button_for_testing()->GetText().empty());
+  EXPECT_EQ(
+      view->confirm_button_for_testing()
+          ->GetViewAccessibility()
+          .GetCachedName(),
+      l10n_util::GetStringUTF16(IDS_AUTOFILL_EMAIL_VERIFIER_PROMPT_VERIFY));
+  EXPECT_FALSE(view->cancel_button_for_testing()->GetEnabled());
+  ASSERT_TRUE(view->throbber_for_testing());
+  EXPECT_TRUE(view->throbber_for_testing()->GetVisible());
+  EXPECT_EQ(view->throbber_for_testing()->GetColorId(),
+            ui::kColorButtonForegroundProminent);
+
+  view->GetWidget()->CloseNow();
+}
+
+// Tests that while the popup is in the loading state, transient hide reasons
+// (such as focus changes, clicking outside, ending editing, scrolling, or
+// widget resizes) are suppressed so that the spinner remains visible.
+TEST_F(EmailVerificationPopupViewTest,
+       LoadingStateIgnoresInteractionsUntilDismissed) {
+  auto controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  SetupMockViewFactory(controller.get(), mock_view);
+
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
+  controller->Show(gfx::RectF(0, 0, 10, 10),
+                   net::SchemefulSite(GURL("https://issuer.com")),
+                   u"user@example.com", confirmed_future.GetCallback());
+
+  ASSERT_TRUE(mock_view);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  EXPECT_CALL(*mock_view, Hide).Times(0);
+
+  std::move(mock_view->decision_callback()).Run(true);
+  EXPECT_TRUE(controller->is_loading());
+
+  // Non-fatal hiding events are ignored while loading.
+  controller->Hide(SuggestionHidingReason::kFocusChanged);
+  controller->Hide(SuggestionHidingReason::kUserAborted);
+  controller->Hide(SuggestionHidingReason::kEndEditing);
+  controller->Hide(SuggestionHidingReason::kWidgetChanged);
+  controller->Hide(SuggestionHidingReason::kContentAreaMoved);
+  controller->Hide(SuggestionHidingReason::kElementOutsideOfContentArea);
+  controller->Hide(SuggestionHidingReason::kRendererEvent);
+  controller->Hide(SuggestionHidingReason::kInsufficientSpace);
+  blink::WebMouseEvent mouse_event;
+  controller->DidGetUserInteraction(mouse_event);
+  EXPECT_TRUE(controller->is_loading());
+
+  // Explicit dismissal closes the view.
+  EXPECT_CALL(*mock_view, Hide);
+  controller->Dismiss();
+  EXPECT_FALSE(controller->is_loading());
+}
+
+// Tests that HidePopup() enforces the minimum display duration (800ms) while
+// the popup is in the loading state before dismissing the view.
+TEST_F(EmailVerificationPopupViewTest, MinimumLoadingDurationEnforced) {
+  auto evp_controller =
+      std::make_unique<EmailVerificationController>(web_contents());
+  auto popup_controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  SetupMockViewFactory(popup_controller.get(), mock_view);
+
+  EmailVerificationPopupController* raw_popup_controller =
+      popup_controller.get();
+  test_api(*evp_controller).set_popup_controller(std::move(popup_controller));
+
+  TestFuture<EmailVerificationPermissionUiStatus> confirmed_future;
+  evp_controller->ShowPopup(
+      gfx::RectF(0, 0, 10, 10), net::SchemefulSite(GURL("https://issuer.com")),
+      u"user@example.com", confirmed_future.GetCallback());
+
+  ASSERT_TRUE(mock_view);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  EXPECT_CALL(*mock_view, Hide).Times(0);
+
+  std::move(mock_view->decision_callback()).Run(true);
+  EXPECT_TRUE(raw_popup_controller->is_loading());
+
+  // Calling HidePopup before minimum duration should NOT immediately hide the
+  // popup.
+  evp_controller->HidePopup();
+  EXPECT_TRUE(raw_popup_controller->is_loading());
+
+  // Fast forward by half the duration; popup should still be loading.
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration / 2);
+  EXPECT_TRUE(raw_popup_controller->is_loading());
+
+  // Fast forward the remaining duration; now it should hide.
+  EXPECT_CALL(*mock_view, Hide);
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration / 2);
+  EXPECT_FALSE(raw_popup_controller->is_loading());
+  EXPECT_FALSE(test_api(*evp_controller).loading_start_time().has_value());
+}
+
+// Tests that if a new popup is requested while a previous popup's hide timer
+// is pending, the timer is canceled and the previous view is dismissed.
+TEST_F(EmailVerificationPopupViewTest, NewPopupCancelsPendingHidePopupTimer) {
+  auto evp_controller =
+      std::make_unique<EmailVerificationController>(web_contents());
+  auto popup_controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  SetupMockViewFactory(popup_controller.get(), mock_view);
+
+  EmailVerificationPopupController* raw_popup_controller =
+      popup_controller.get();
+  test_api(*evp_controller).set_popup_controller(std::move(popup_controller));
+
+  TestFuture<EmailVerificationPermissionUiStatus> first_future;
+  evp_controller->ShowPopup(gfx::RectF(0, 0, 10, 10),
+                            net::SchemefulSite(GURL("https://issuer.com")),
+                            u"user@example.com", first_future.GetCallback());
+
+  ASSERT_TRUE(mock_view);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  EXPECT_CALL(*mock_view, Hide).Times(0);
+
+  std::move(mock_view->decision_callback()).Run(true);
+  EXPECT_TRUE(raw_popup_controller->is_loading());
+
+  // Call HidePopup, starting the anti-flicker delay timer.
+  evp_controller->HidePopup();
+  EXPECT_TRUE(test_api(*evp_controller).is_hide_popup_timer_running());
+
+  // Rapidly trigger a new popup before the 800ms timer fires.
+  // The first view should be torn down when the new popup is created.
+  EXPECT_CALL(*mock_view, Hide);
+  std::unique_ptr<MockEmailVerificationPopupView> new_mock_view;
+  SetupMockViewFactory(raw_popup_controller, new_mock_view);
+
+  TestFuture<EmailVerificationPermissionUiStatus> second_future;
+  evp_controller->ShowPopup(gfx::RectF(20, 20, 10, 10),
+                            net::SchemefulSite(GURL("https://issuer.com")),
+                            u"user@example.com", second_future.GetCallback());
+
+  // ShowPopup must have cancelled the pending hide timer and reset state.
+  EXPECT_FALSE(test_api(*evp_controller).is_hide_popup_timer_running());
+  EXPECT_FALSE(test_api(*evp_controller).loading_start_time().has_value());
+
+  // Fast forward past 800ms; the new popup view should NOT be dismissed by the
+  // previous timer.
+  EXPECT_CALL(*new_mock_view, Hide).Times(0);
+  task_environment()->FastForwardBy(base::Milliseconds(900));
+
+  // Explicitly dismiss at the end of test.
+  EXPECT_CALL(*new_mock_view, Hide);
+  raw_popup_controller->Dismiss();
+}
+
+// Tests that calling ShowVerifiedToast() while loading is in progress defers
+// displaying the toast until the minimum display duration (800ms) has elapsed.
+TEST_F(EmailVerificationPopupViewTest, ShowVerifiedToastDefersWhenLoading) {
+  auto evp_controller =
+      std::make_unique<EmailVerificationController>(web_contents());
+  auto popup_controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  SetupMockViewFactory(popup_controller.get(), mock_view);
+
+  test_api(*evp_controller).set_popup_controller(std::move(popup_controller));
+
+  TestFuture<EmailVerificationPermissionUiStatus> future;
+  evp_controller->ShowPopup(gfx::RectF(0, 0, 10, 10),
+                            net::SchemefulSite(GURL("https://issuer.com")),
+                            u"user@example.com", future.GetCallback());
+
+  ASSERT_TRUE(mock_view);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  std::move(mock_view->decision_callback()).Run(true);
+  EXPECT_TRUE(test_api(*evp_controller).loading_start_time().has_value());
+
+  // Calling ShowVerifiedToast while loading must defer display.
+  evp_controller->ShowVerifiedToast(GURL("https://issuer.com"));
+  EXPECT_TRUE(test_api(*evp_controller).is_toast_timer_running());
+
+  // Halfway through, timer is still running.
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration / 2);
+  EXPECT_TRUE(test_api(*evp_controller).is_toast_timer_running());
+
+  // Once full duration elapses, timer fires and completes.
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration / 2);
+  EXPECT_FALSE(test_api(*evp_controller).is_toast_timer_running());
+  EXPECT_FALSE(test_api(*evp_controller).loading_start_time().has_value());
+}
+
+// Tests that calling ShowErrorToast() while loading is in progress defers
+// displaying the error toast until the minimum display duration (800ms) has
+// elapsed.
+TEST_F(EmailVerificationPopupViewTest, ShowErrorToastDefersWhenLoading) {
+  auto evp_controller =
+      std::make_unique<EmailVerificationController>(web_contents());
+  auto popup_controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  SetupMockViewFactory(popup_controller.get(), mock_view);
+
+  test_api(*evp_controller).set_popup_controller(std::move(popup_controller));
+
+  TestFuture<EmailVerificationPermissionUiStatus> future;
+  evp_controller->ShowPopup(gfx::RectF(0, 0, 10, 10),
+                            net::SchemefulSite(GURL("https://issuer.com")),
+                            u"user@example.com", future.GetCallback());
+
+  ASSERT_TRUE(mock_view);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  std::move(mock_view->decision_callback()).Run(true);
+  EXPECT_TRUE(test_api(*evp_controller).loading_start_time().has_value());
+
+  // Calling ShowErrorToast while loading must defer display.
+  evp_controller->ShowErrorToast();
+  EXPECT_TRUE(test_api(*evp_controller).is_toast_timer_running());
+
+  // Halfway through, timer is still running.
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration / 2);
+  EXPECT_TRUE(test_api(*evp_controller).is_toast_timer_running());
+
+  // Once full duration elapses, timer fires and completes.
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration / 2);
+  EXPECT_FALSE(test_api(*evp_controller).is_toast_timer_running());
+  EXPECT_FALSE(test_api(*evp_controller).loading_start_time().has_value());
+}
+
+// Tests that if an error toast is requested while a verified toast is pending,
+// the pending timer is superseded and only the error toast is scheduled.
+TEST_F(EmailVerificationPopupViewTest, ToastTimersCancelEachOther) {
+  auto evp_controller =
+      std::make_unique<EmailVerificationController>(web_contents());
+  auto popup_controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  SetupMockViewFactory(popup_controller.get(), mock_view);
+
+  test_api(*evp_controller).set_popup_controller(std::move(popup_controller));
+
+  TestFuture<EmailVerificationPermissionUiStatus> future;
+  evp_controller->ShowPopup(gfx::RectF(0, 0, 10, 10),
+                            net::SchemefulSite(GURL("https://issuer.com")),
+                            u"user@example.com", future.GetCallback());
+
+  ASSERT_TRUE(mock_view);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  std::move(mock_view->decision_callback()).Run(true);
+
+  // Trigger verified toast first.
+  evp_controller->ShowVerifiedToast(GURL("https://issuer.com"));
+  EXPECT_TRUE(test_api(*evp_controller).is_toast_timer_running());
+
+  // Trigger error toast; must supersede the pending verified toast.
+  evp_controller->ShowErrorToast();
+  EXPECT_TRUE(test_api(*evp_controller).is_toast_timer_running());
+}
+
+// Tests that calling HidePopup() when the popup is not loading (e.g. during a
+// subsequent run where only the loading toast is active) does not reset the
+// loading start time.
+TEST_F(EmailVerificationPopupViewTest,
+       HidePopupDoesNotResetLoadingStartTimeWhenPopupNotLoading) {
+  auto evp_controller =
+      std::make_unique<EmailVerificationController>(web_contents());
+  auto popup_controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  test_api(*evp_controller).set_popup_controller(std::move(popup_controller));
+
+  // In subsequent run, ShowLoadingToast starts loading_start_time_.
+  evp_controller->ShowLoadingToast();
+  EXPECT_TRUE(test_api(*evp_controller).loading_start_time().has_value());
+
+  // Calling HidePopup (which EmailVerifierDelegate does unconditionally)
+  // must NOT wipe out the loading_start_time_ since the popup was not loading.
+  evp_controller->HidePopup();
+  EXPECT_TRUE(test_api(*evp_controller).loading_start_time().has_value());
+
+  // Subsequent completion toasts must still defer.
+  evp_controller->ShowVerifiedToast(GURL("https://issuer.com"));
+  EXPECT_TRUE(test_api(*evp_controller).is_toast_timer_running());
+}
+
+// A `WebContentsViewDelegate` that records calls to `WebContents::Focus()`. It
+// is installed through `FocusRecordingContentBrowserClient` because the test
+// `RenderWidgetHostView` does not track focus.
+class FocusRecordingWebContentsViewDelegate
+    : public content::WebContentsViewDelegate {
+ public:
+  explicit FocusRecordingWebContentsViewDelegate(int& focus_count)
+      : focus_count_(focus_count) {}
+
+  // `WebContentsView::Focus()` calls this on all desktop platforms (unlike
+  // `Focus()`, which the Mac implementation does not forward to the delegate).
+  void ResetStoredFocus() override { ++*focus_count_; }
+
+ private:
+  raw_ref<int> focus_count_;
+};
+
+class FocusRecordingContentBrowserClient
+    : public content::ContentBrowserClient {
+ public:
+  std::unique_ptr<content::WebContentsViewDelegate> GetWebContentsViewDelegate(
+      content::WebContents* web_contents) override {
+    return std::make_unique<FocusRecordingWebContentsViewDelegate>(
+        focus_count_);
+  }
+
+  int focus_count() const { return focus_count_; }
+
+ private:
+  int focus_count_ = 0;
+};
+
+class EmailVerificationPopupViewFocusTest
+    : public EmailVerificationPopupViewTest {
+ public:
+  void SetUp() override {
+    // The client must be installed before the test WebContents is created so
+    // that its view picks up the recording delegate.
+    scoped_client_setting_ =
+        std::make_unique<content::ScopedContentBrowserClientSetting>(
+            &browser_client_);
+    EmailVerificationPopupViewTest::SetUp();
+  }
+
+  void TearDown() override {
+    EmailVerificationPopupViewTest::TearDown();
+    scoped_client_setting_.reset();
+  }
+
+  int focus_count() const { return browser_client_.focus_count(); }
+
+ private:
+  FocusRecordingContentBrowserClient browser_client_;
+  std::unique_ptr<content::ScopedContentBrowserClientSetting>
+      scoped_client_setting_;
+};
+
+// Tests that dismissing the popup after it entered the loading state returns
+// focus to the WebContents, so that the form field regains focus instead of
+// the completion toast.
+TEST_F(EmailVerificationPopupViewFocusTest,
+       HidePopupReturnsFocusToWebContentsWhenLoading) {
+  auto evp_controller =
+      std::make_unique<EmailVerificationController>(web_contents());
+  auto popup_controller =
+      std::make_unique<EmailVerificationPopupController>(web_contents());
+
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  SetupMockViewFactory(popup_controller.get(), mock_view);
+  test_api(*evp_controller).set_popup_controller(std::move(popup_controller));
+
+  TestFuture<EmailVerificationPermissionUiStatus> future;
+  evp_controller->ShowPopup(gfx::RectF(0, 0, 10, 10),
+                            net::SchemefulSite(GURL("https://issuer.com")),
+                            u"user@example.com", future.GetCallback());
+
+  ASSERT_TRUE(mock_view);
+  EXPECT_CALL(*mock_view, ShowLoadingState);
+  std::move(mock_view->decision_callback()).Run(true);
+
+  // Let the minimum loading duration elapse so that HidePopup() dismisses the
+  // popup immediately.
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration);
+
+  const int focus_count_before = focus_count();
+  EXPECT_CALL(*mock_view, Hide);
+  evp_controller->HidePopup();
+  EXPECT_EQ(focus_count(), focus_count_before + 1);
 }
 
 }  // namespace

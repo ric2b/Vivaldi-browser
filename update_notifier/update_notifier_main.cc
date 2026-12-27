@@ -21,11 +21,11 @@
 #include "base/win/win_util.h"
 #include "chrome/install_static/product_install_details.h"
 #include "chrome/installer/util/install_util.h"
-#include "chrome/installer/util/util_constants.h"
 #include "components/version_info/version_info_values.h"
 
 #include "app/vivaldi_constants.h"
 #include "base/vivaldi_switches.h"
+#include "installer/mini_installer/util/util_constants.h"
 #include "installer/util/vivaldi_install_util.h"
 #include "update_notifier/thirdparty/winsparkle/src/config.h"
 #include "update_notifier/update_notifier_manager.h"

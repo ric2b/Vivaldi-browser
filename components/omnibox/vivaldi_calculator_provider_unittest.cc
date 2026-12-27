@@ -11,6 +11,17 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 
+namespace {
+struct LocaleGuard {
+  std::locale original;
+  explicit LocaleGuard(const std::locale& new_locale)
+      : original(std::locale()) {
+    std::locale::global(new_locale);
+  }
+  ~LocaleGuard() { std::locale::global(original); }
+};
+}  // namespace
+
 class VivaldiCalculatorProviderTest : public testing::Test {
  public:
   VivaldiCalculatorProviderTest() = default;
@@ -73,8 +84,8 @@ TEST_F(VivaldiCalculatorProviderTest, QCTests) {
   RunTest(u"2¹² - (4 - 2)⁸", true, u"3840");
 
   // Functions and Constants
-  RunTest(u"sin(9)", true, u"0.4121184852417566");
-  RunTest(u"PI", true, u"3.1415926535898");
+  RunTest(u"sin(9)", true, u"0.412118485");
+  RunTest(u"PI", false, u"");
 
   // Floating-point Dust (-0 / 0)
   RunTest(u"0.26-0.15+0.08-0.18+0.08-0.12+0.54-0.54+0.04-0.01", true, u"0");
@@ -102,6 +113,10 @@ TEST_F(VivaldiCalculatorProviderTest, LeadingAndTrailingDecimals) {
   RunTest(u",5 + ,5", true, u"1");
   RunTest(u"5. + 2.", true, u"7");
   RunTest(u"10, - 2,", true, u"8");
+}
+
+TEST_F(VivaldiCalculatorProviderTest, LargeExactIntegers) {
+  RunTest(u"123456789123456 * 1 =", true, u"1.23456789123456e+14");
 }
 
 TEST_F(VivaldiCalculatorProviderTest, ComplexMixedDecimals) {
@@ -248,6 +263,13 @@ TEST_F(VivaldiCalculatorProviderTest, FlautoMathTest) {
   RunTest(u"length(1000)", true, u"4");
 }
 
+TEST_F(VivaldiCalculatorProviderTest, Rounding) {
+  RunTest(u"19.99 x 100  =", true, u"1999");
+  RunTest(u"19,99 x 100=", true, u"1999");
+  RunTest(u"19.99 x 10000 =", true, u"199900");
+  RunTest(u"19.99 x 1000000 ", true, u"19990000");
+}
+
 TEST_F(VivaldiCalculatorProviderTest, TrailingEquals) {
   RunTest(u"5+5=", true, u"10");
   RunTest(u"5 + 5 =", true, u"10");
@@ -258,4 +280,46 @@ TEST_F(VivaldiCalculatorProviderTest, TrailingEquals) {
   RunTest(u"5 = + 5", false);
   RunTest(u"= 5 + 5", false);
   RunTest(u"5 + 5 = =", false);
+}
+
+TEST_F(VivaldiCalculatorProviderTest, LocaleIndependentRounding) {
+  // Save the original global locale, restored later
+
+  struct CommaDecimalFacet : public std::numpunct<char> {
+    char do_decimal_point() const override { return ','; }
+  };
+
+  std::locale comma_locale(std::locale::classic(), new CommaDecimalFacet());
+  LocaleGuard guard(comma_locale);
+
+  RunTest(u"0.1 + 0.2=", true, u"0.3");
+  RunTest(u"19.99 * 100=", true, u"1999");
+}
+
+TEST_F(VivaldiCalculatorProviderTest, PhoneNumbers) {
+  RunTest(u"+48123123123", false, u"");
+  RunTest(u"+48 123-123-123", false, u"");
+  RunTest(u"+1 (555) 123-4567", false, u"");
+
+  RunTest(u"  +48123123123  ", false, u"");
+  RunTest(u"\t+44 20 7123 1234\n", false, u"");
+  RunTest(u"+48 123-123-123", false, u"");
+  RunTest(u"+1 (555) 123-4567", false, u"");
+
+  RunTest(u"+48 + 12", true, u"60");
+  RunTest(u"+48 / 2", true, u"24");
+  RunTest(u"+48 * 2", true, u"96");
+  RunTest(u"+48 - 12", true, u"36");
+  RunTest(u"+4889898766 - 12", true, u"4889898754");
+
+  RunTest(u"+(48)(2)", true, u"96");
+  RunTest(u"+1 (555) / 5", true, u"111");
+  RunTest(u"+48.5", true, u"48.5");
+}
+
+TEST_F(VivaldiCalculatorProviderTest, Constants) {
+  RunTest(u"pi", false, u"");
+  RunTest(u"e", false, u"");
+  RunTest(u"pi * 2", true, u"6.28318531");
+  RunTest(u"e ^ 1", true, u"2.71828183");
 }

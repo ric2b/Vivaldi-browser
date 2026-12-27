@@ -17,6 +17,7 @@
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/common/pref_names.h"
@@ -31,6 +32,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/common/extra_mojo_js_features.mojom.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_web_contents_observer.h"
 #include "third_party/blink/public/common/input/web_gesture_event.h"
@@ -200,7 +202,8 @@ void VivaldiUIWebContentsDelegate::PrintCrossProcessSubframe(
 
 void VivaldiUIWebContentsDelegate::ActivateContents(
     content::WebContents* contents) {
-  window_->browser()->ActivateContents(contents);
+  BrowserWebContentsDelegate::From(window_->browser())
+      ->ActivateContents(contents);
 }
 
 void VivaldiUIWebContentsDelegate::RenderFrameCreated(
@@ -301,7 +304,7 @@ void VivaldiUIWebContentsDelegate::DocumentOnLoadCompletedInPrimaryMainFrame() {
   }
 
   window_->UpdateTitleBar();
-  if (!window_->browser()->is_type_normal()) {
+  if (window_->browser()->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
     // Settings & popup windows are shown once content is available. They are
     // slightly faster to show than browser window, to the point where it makes
     // more sense to skip showing the gray background.
@@ -320,7 +323,7 @@ void VivaldiUIWebContentsDelegate::DidStartNavigation(
 }
 
 void VivaldiUIWebContentsDelegate::PrimaryMainDocumentElementAvailable() {
-  if (window_->browser()->is_type_normal()) {
+  if (window_->browser()->GetType() ==  BrowserWindowInterface::TYPE_NORMAL) {
     // Browser windows are shown as early as possible, users look at the splash
     // screen while waiting for content.
     window_->ShowForReal();
@@ -400,11 +403,11 @@ content::WebContents* VivaldiUIWebContentsDelegate::AddNewContents(
 
   BrowserWindowInterface* const bwi =
       ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
-  Browser* target_browser = bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+  BrowserWindowInterface* target_browser = bwi;
   bool browser_created = false;
   if (!target_browser) {
-    Browser::CreateParams params(Browser::TYPE_NORMAL, profile, true);
-    target_browser = Browser::Create(params);
+    target_browser = CreateBrowserWindow(
+        BrowserWindowCreateParams(Browser::TYPE_NORMAL, profile, true));
     browser_created = true;
   }
 

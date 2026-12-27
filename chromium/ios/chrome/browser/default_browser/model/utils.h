@@ -15,7 +15,10 @@ class Tracker;
 namespace base {
 class TimeDelta;
 }  // namespace base
+@protocol ContextualDefaultBrowserPromoCommands;
 @protocol PictureInPictureCommands;
+
+enum class DefaultBrowserPromoOverflowMenuType;
 
 // Enum for the different types of default browser modal promo. These are stored
 // as values, if adding a new one, make sure to add it at the end.
@@ -56,6 +59,18 @@ enum class IOSDefaultBrowserVideoPromoAction {
   kTertiaryActionTapped = 3,
   kMaxValue = kTertiaryActionTapped,
 };
+
+// Enum actions for the IOS.DefaultBrowserPromo.OverflowMenu UMA metrics.
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(IOSDefaultBrowserPromoOverflowMenuAction)
+enum class IOSDefaultBrowserPromoOverflowMenuAction {
+  kNoAction = 0,
+  kHidden = 1,
+  kTapped = 2,
+  kMaxValue = kTapped,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/ios/enums.xml:IOSDefaultBrowserPromoOverflowMenuAction)
 
 // Enum actions for the IOS.DefaultBrowserBannerPromo.PromoSessionEnded UMA
 // metrics.
@@ -115,6 +130,12 @@ void LogOpenHTTPURLFromExternalURL();
 // Logs to the FET that a default browser promo has been shown.
 void LogToFETDefaultBrowserPromoShown(feature_engagement::Tracker* tracker);
 
+// Logs to the FET that a Gemini session was terminated and records whether the
+// contextual default browser promo would have triggered to the opportunity UMA
+// histogram.
+void LogDefaultBrowserPromoOpportunityForGemini(
+    feature_engagement::Tracker* tracker);
+
 // Returns whether blue dot display timestamp has already been set.
 bool HasDefaultBrowserBlueDotDisplayTimestamp();
 
@@ -127,6 +148,18 @@ void RecordDefaultBrowserBlueDotFirstDisplay();
 
 // Returns true if the default browser blue dot should be shown.
 bool ShouldTriggerDefaultBrowserHighlightFeature(
+    feature_engagement::Tracker* tracker);
+
+// Returns true if the default browser promo should be shown in the
+// overflow menu. Uses FET and tracks active menus using `UserData` in a
+// multi-window environment.
+bool ShouldShowDefaultBrowserPromoOverflowMenu(
+    DefaultBrowserPromoOverflowMenuType type,
+    feature_engagement::Tracker* tracker);
+
+// Dismisses the default browser promo overflow menu FET feature and cleans up
+// active tracking data across windows if no active menus remain.
+void DismissDefaultBrowserPromoOverflowMenu(
     feature_engagement::Tracker* tracker);
 
 // Returns the number of times the user has seen and interacted with the
@@ -221,5 +254,11 @@ void OpenIOSDefaultBrowserSettingsPage(
     bool force_default_apps_if_available = false,
     UIApplication* ui_application_to_use = nil,
     id<PictureInPictureCommands> pip_handler = nil);
+
+// Evaluates whether the contextual default browser promo is eligible with
+// `tracker`, and if so, triggers it using `promo_handler`.
+void MaybeShowContextualDefaultBrowserPromo(
+    feature_engagement::Tracker* tracker,
+    id<ContextualDefaultBrowserPromoCommands> promo_handler);
 
 #endif  // IOS_CHROME_BROWSER_DEFAULT_BROWSER_MODEL_UTILS_H_

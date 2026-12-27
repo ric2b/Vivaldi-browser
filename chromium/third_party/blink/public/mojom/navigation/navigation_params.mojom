@@ -113,6 +113,14 @@ struct BeginNavigationParams {
   // the browser process.
   blink.mojom.LocalFrameToken? initiator_frame_token;
 
+  // A token identifying the state of the document that initiated the
+  // navigation. This must be set on renderer-initiated navigations.
+  blink.mojom.InitiatorStateToken? initiator_state_token;
+
+  // A token identifying the document that initiated the navigation. This must
+  // be set on renderer-initiated navigations.
+  blink.mojom.DocumentToken? initiator_document_token;
+
   // Additional HTTP request headers.
   string headers;
 
@@ -202,6 +210,11 @@ struct BeginNavigationParams {
   // navigation with the tool that caused it.
   // This is null for navigations that were not triggered by a script tool.
   mojo_base.mojom.UnguessableToken? script_tool_invocation_id;
+
+  // The host of the entity that injected the script initiating this
+  // navigation, or empty if none. This is only populated when the initiator
+  // document's ScriptInjectionPolicy is kNavigationProtection.
+  string script_injector_host;
 
   bool vivaldi_from_trusted_event = false;
 };
@@ -395,6 +408,14 @@ struct OldPageInfo {
 struct IsolatedAppPermissionPolicyEntry {
   string feature;
   array<string> allowed_origins;
+};
+
+// Policy controlling script injection tracking and protections for a document.
+enum ScriptInjectionPolicy {
+  kNone,
+
+  // Prevents injected scripts from navigating the page without a user gesture.
+  kNavigationProtection,
 };
 
 // Used by commit IPC messages. Holds the parameters needed by the renderer to
@@ -768,6 +789,11 @@ struct CommitNavigationParams {
   // the renderer cannot independently determine if a frame is a MIME
   // handler (which requires browser-side state).
   bool is_secure_context_root = false;
+
+  // Policy controlling script injection tracking and protections for this
+  // document (e.g. preventing injected scripts from navigating the page without
+  // a user gesture).
+  ScriptInjectionPolicy script_injection_policy = kNone;
 };
 
 // Parameters used to dispatch the `pageswap` event on the old Document for

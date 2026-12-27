@@ -22,6 +22,7 @@ import org.chromium.chrome.browser.omnibox.styles.SuggestionSpannable;
 import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteUIContext;
 import org.chromium.chrome.browser.omnibox.suggestions.SuggestionCommonProperties;
 import org.chromium.chrome.browser.omnibox.suggestions.base.BaseSuggestionViewProcessor;
+import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
 import org.chromium.components.omnibox.AutocompleteInput;
 import org.chromium.components.omnibox.AutocompleteMatch;
 import org.chromium.components.omnibox.DocumentType;
@@ -47,8 +48,10 @@ import androidx.core.content.res.ResourcesCompat;
 import android.graphics.drawable.Drawable;
 import android.text.Spannable;
 import static org.chromium.components.omnibox.OmniboxSuggestionType.DIRECT_MATCH;
-import org.chromium.chrome.browser.omnibox.suggestions.SuggestionCommonProperties;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
+// Vivaldi VAB-13495
+import org.chromium.chrome.browser.omnibox.suggestions.base.BaseSuggestionViewProperties.Action;
+import org.chromium.ui.base.Clipboard;
 
 
 /** A class that handles model and view creation for the basic omnibox suggestions. */
@@ -56,7 +59,7 @@ import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
     private static final String TAKEOVER_SEPARATOR = " - ";
 
-    /** Bookmarked state of a URL */
+    /** Bookmarked state of a URL. */
     public interface BookmarkState {
         /**
          * @param url URL to check.
@@ -87,7 +90,7 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
 
     @Override
     public PropertyModel createModel() {
-        return new PropertyModel(SuggestionViewProperties.ALL_KEYS);
+        return createPropertyModel(SuggestionViewProperties.ALL_KEYS);
     }
 
     @VisibleForTesting
@@ -114,39 +117,43 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
                 return R.drawable.ic_suggestion_magnifier;
 
             case SuggestTemplateInfo.IconType.GLOBE_WITH_SEARCH_LOOP_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.travel_explore_24dp;
 
             case SuggestTemplateInfo.IconType.BANANA_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.create_image_24dp;
 
             case SuggestTemplateInfo.IconType.FAVICON_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.ic_globe_24dp;
 
             case SuggestTemplateInfo.IconType.NOTES_SPARK_VALUE:
                 return R.drawable.notes_spark;
 
             case SuggestTemplateInfo.IconType.DRAFT_SPARK_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.draft_spark_24dp;
 
             case SuggestTemplateInfo.IconType.LIGHTBULB_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.ic_lightbulb_24dp;
 
             case SuggestTemplateInfo.IconType.ATTACH_FILE_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.ic_attach_file_24dp;
 
             case SuggestTemplateInfo.IconType.SCHOOL_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.ic_school_24dp;
 
             case SuggestTemplateInfo.IconType.INK_PEN_VALUE:
-                // TODO(crbug.com/479890202): Replace with the correct symbol when it's available.
-                return R.drawable.ic_suggestion_magnifier;
+                return R.drawable.ic_ink_pen_24dp;
+
+            case SuggestTemplateInfo.IconType.TAB_VALUE:
+                return R.drawable.tab;
+
+            case SuggestTemplateInfo.IconType.PHOTO_SPARK_VALUE:
+                return R.drawable.ic_photo_spark_24dp;
+
+            case SuggestTemplateInfo.IconType.BOLT_VALUE:
+                return R.drawable.bolt_24dp;
+
+            case SuggestTemplateInfo.IconType.IMAGE_CREATE_VALUE:
+                return R.drawable.image_create_24dp;
 
             default: // Icon type is specified, but not recognized
                 assert false : "Unrecognized IconType: " + iconType;
@@ -182,6 +189,12 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
                 && suggestion.getType() == OmniboxSuggestionType.DIRECT_MATCH) {
             return OmniboxDrawableState.forImage(
                     mContext, BitmapFactory.decodeFile(suggestion.getLocalIconPath()), false);
+        }
+        // Vivaldi VAB-13495
+        if (BuildConfig.IS_VIVALDI
+                && suggestion.getType() == OmniboxSuggestionType.VIVALDI_CALCULATOR) {
+            return OmniboxDrawableState.forSmallIcon(
+                    mUiContext.resourceProvider, R.drawable.vivaldi_calculator, true);
         } // End Vivaldi
 
         boolean allowTint = true;
@@ -220,7 +233,7 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
 
         return icon == 0
                 ? super.getFallbackIcon(suggestion)
-                : OmniboxDrawableState.forSmallIcon(mContext, icon, allowTint);
+                : OmniboxDrawableState.forSmallIcon(mUiContext.resourceProvider, icon, allowTint);
     }
 
     @Override
@@ -233,6 +246,8 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
         final boolean isSearchSuggestion = suggestion.isSearchSuggestion();
         final boolean isDocumentSuggestion =
                 suggestion.getType() == OmniboxSuggestionType.DOCUMENT_SUGGESTION;
+        final boolean isTabSearch =
+                input.getPageClassification() == PageClassification.ANDROID_TAB_SEARCH_OVERLAY;
         SuggestionSpannable textLine2 = null;
         boolean urlHighlighted = false;
         @ColorInt int textLine2Color = 0;
@@ -270,7 +285,10 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
         applyTextColor(textLine1, mUiContext.resourceProvider.getSuggestionPrimaryTextColor());
         applyTextColor(textLine2, textLine2Color);
 
-        if (OmniboxCapabilities.isDesktopPlatform() && !TextUtils.isEmpty(textLine2)) {
+        // Tab search on desktop is exempt from the standard single-line desktop layout.
+        if (!isTabSearch
+                && OmniboxCapabilities.isDesktopPlatform()
+                && !TextUtils.isEmpty(textLine2)) {
             // Separate text and url with an emdash on Desktop. Desktop shows URLs as a single line.
             var separator =
                     mUiContext.resourceProvider.getString(
@@ -284,13 +302,6 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
                                     .append(textLine2));
             textLine2 = null;
         }
-
-        if (OmniboxCapabilities.isDesktopPlatform()) {
-            model.set(
-                    SuggestionViewProperties.TEXT_LINE_1_TEXT_APPEARANCE,
-                    R.style.TextAppearance_TextMedium);
-        }
-
 
         if (suggestion.getType() == DIRECT_MATCH && BuildConfig.IS_VIVALDI) { // Vivaldi VAB-10000
             // Note(simonb@vivaldi.com) The Spannable text will be replaced with a Drawable
@@ -320,7 +331,8 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
         } // End Vivaldi
 
         model.set(SuggestionViewProperties.IS_SEARCH_SUGGESTION, isSearchSuggestion);
-        model.set(SuggestionViewProperties.ALLOW_WRAP_AROUND, isSearchSuggestion);
+        model.set(SuggestionViewProperties.TEXT_LINE_1_WRAP, isSearchSuggestion);
+        model.set(SuggestionViewProperties.TEXT_LINE_2_WRAP, suggestion.shouldWrapSecondaryText());
         model.set(SuggestionViewProperties.TEXT_LINE_1_TEXT, textLine1);
         model.set(SuggestionViewProperties.TEXT_LINE_2_TEXT, textLine2);
 
@@ -362,7 +374,30 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
             fetchSuggestionFavicon(model, suggestion.getUrl());
         }
 
+        // Vivaldi VAB-13495
+        if (BuildConfig.IS_VIVALDI
+                && suggestion.getType() == OmniboxSuggestionType.VIVALDI_CALCULATOR) {
+            setCopyResultAction(model, suggestion);
+            return;
+        } // End Vivaldi
+
         setRemoveOrRefineAction(model, input, suggestion, position);
+    }
+
+    // Vivaldi VAB-13495
+    private void setCopyResultAction(PropertyModel model, AutocompleteMatch suggestion) {
+        String result = suggestion.getFillIntoEdit();
+        setActionButtons(
+                model,
+                List.of(
+                        new Action(
+                                OmniboxDrawableState.forSmallIcon(
+                                        mUiContext.resourceProvider,
+                                        R.drawable.vivaldi_copy,
+                                        false),
+                                /* description= */ "",
+                                null,
+                                () -> Clipboard.getInstance().setText(result))));
     }
 
     private int getSuggestionKindString(AutocompleteMatch suggestion) {

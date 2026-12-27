@@ -31,6 +31,7 @@ if (is_component_build) {
 } else {
   link_target_type = "static_library"
 }
+
 source_set("service_sources") {
   # External code should depend on this via //gpu/command_buffer/service above
   # rather than depending on this directly or the component build will break.
@@ -438,10 +439,7 @@ target(link_target_type, "gles2_sources") {
   }
 
   if (enable_vulkan) {
-    deps += [
-      "//components/viz/common:vulkan_context_provider",
-      "//gpu/vulkan",
-    ]
+    deps += [ "//gpu/vulkan" ]
 
     sources += [
       "shared_image/angle_vulkan_image_backing.cc",
@@ -450,9 +448,12 @@ target(link_target_type, "gles2_sources") {
       "shared_image/angle_vulkan_image_backing_factory.h",
       "shared_image/texture_holder_vk.cc",
       "shared_image/texture_holder_vk.h",
+      "vulkan_context_provider.h",
+      "vulkan_in_process_context_provider.cc",
+      "vulkan_in_process_context_provider.h",
     ]
 
-    if (is_linux || is_fuchsia || is_win) {
+    if (is_linux || is_fuchsia) {
       sources += [
         "external_semaphore.cc",
         "external_semaphore.h",
@@ -599,6 +600,12 @@ target(link_target_type, "gles2_sources") {
       "texture_owner.cc",
       "texture_owner.h",
     ]
+    if (skia_use_graphite_vulkan) {
+      sources += [
+        "shared_image/skia_graphite_vk_android_image_representation.cc",
+        "shared_image/skia_graphite_vk_android_image_representation.h",
+      ]
+    }
 
     # For AImageReader.
     libs = [ "mediandk" ]
@@ -632,6 +639,7 @@ target(link_target_type, "gles2_sources") {
       "dxgi_shared_handle_manager.h",
       "shared_image/d3d11_image_same_adapter_copy_strategy.cc",
       "shared_image/d3d11_image_same_adapter_copy_strategy.h",
+      "shared_image/d3d_access_object.h",
       "shared_image/d3d_image_backing.cc",
       "shared_image/d3d_image_backing.h",
       "shared_image/d3d_image_backing_factory.cc",

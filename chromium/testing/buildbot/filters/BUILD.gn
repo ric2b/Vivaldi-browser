@@ -96,6 +96,7 @@ source_set("browser_tests_filters") {
     "//testing/buildbot/filters/mac.mac-rel-cft.browser_tests.filter",
     "//testing/buildbot/filters/mac.mac-rel.browser_tests.filter",
     "//testing/buildbot/filters/mac.mac11-arm64-rel.browser_tests.filter",
+    "//testing/buildbot/filters/mac.mac26-arm64-rel.browser_tests.filter",
     "//testing/buildbot/filters/ozone-linux.browser_tests_mutter.filter",
     "//testing/buildbot/filters/ozone-linux.browser_tests_weston.filter",
     "//testing/buildbot/filters/pixel_tests.filter",
@@ -379,8 +380,10 @@ source_set("gl_tests_filters") {
     "//testing/buildbot/filters/android.emulator_12_12l_13.gl_tests.filter",
     "//testing/buildbot/filters/android.moto_g_power_5g.gl_tests.filter",
     "//testing/buildbot/filters/android.pixel_10.gl_tests_passthrough.filter",
+    "//testing/buildbot/filters/android.pixel_11.gl_tests_passthrough.filter",
     "//testing/buildbot/filters/android.samsung_a13.gl_tests.filter",
     "//testing/buildbot/filters/android.samsung_a23.gl_tests.filter",
+    "//testing/buildbot/filters/linux.amd.5500xt.wayland.gl_tests_passthrough.filter",
     "//testing/buildbot/filters/linux.intel.arc_b570.gl_tests_passthrough.filter",
     "//testing/buildbot/filters/linux.swiftshader.tsan.gl_tests_passthrough.filter",
     "//testing/buildbot/filters/linux.uhd_630.gl_tests_passthrough.filter",
@@ -392,6 +395,7 @@ source_set("gl_tests_filters") {
     "//testing/buildbot/filters/win.uhd_770.gl_tests_passthrough.filter",
   ]
 }
+
 source_set("gl_unittests_filters") {
   testonly = true
 

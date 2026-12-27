@@ -266,7 +266,8 @@ uint32_t TestingModuleBuilder::AddFunction(const FunctionSig* sig,
 
 void TestingModuleBuilder::InitializeWrapperCache() {
   TypeCanonicalizer::PrepareForCanonicalTypeId(
-      isolate_, module_->MaxCanonicalTypeIndex());
+      isolate_, module_->MaxCanonicalTypeIndex(),
+      SharedFlag{module_->has_shared_part});
   DirectHandle<FixedArray> maps = isolate_->factory()->NewFixedArray(
       static_cast<int>(module_->types.size()));
   for (uint32_t index = 0; index < module_->types.size(); index++) {
@@ -481,7 +482,7 @@ DirectHandle<WasmInstanceObject> TestingModuleBuilder::InitInstanceObject() {
       isolate_->factory()->NewByteArray(kMaxGlobalsSize);
   std::fill(globals_buffer->begin(), globals_buffer->end(), 0);
   DirectHandle<WasmModuleObject> module_object =
-      WasmModuleObject::New(isolate_, native_module, script);
+      WasmModuleObject::New(isolate_, script);
   native_module_ = native_module.get();
 
   DirectHandle<WasmTrustedInstanceData> trusted_data =

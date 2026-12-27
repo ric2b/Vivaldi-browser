@@ -25,12 +25,12 @@ public class ChromeAuthenticatorFactory extends AuthenticatorFactory {
                 Optional.ofNullable(WebContentsStatics.fromRenderFrameHost(renderFrameHost))
                         .map(Profile::fromWebContents)
                         .map(UserPrefs::get)
-                        // Vivaldi VAB-11691: passkeys ignore the platform-autofill setting.
+                        // Vivaldi VAB-11691 VAB-13855: passkeys ignore the autofill setting.
                         .map(
                                 prefs ->
                                         AutofillClientProviderUtils
-                                                .getAndroidAutofillFrameworkAvailability(
-                                                        prefs, /* forWebauthn= */ true))
+                                                .getAndroidAutofillFrameworkAvailabilityForWebauthn(
+                                                        prefs))
                         .orElse(AndroidAutofillAvailabilityStatus.SETTING_TURNED_OFF);
         WebauthnModeProvider.getInstance()
                 .setGlobalWebauthnMode(

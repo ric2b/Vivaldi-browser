@@ -13,6 +13,8 @@ import android.content.pm.PackageInfo;
 import android.graphics.Bitmap;
 import android.text.format.DateUtils;
 
+import androidx.annotation.VisibleForTesting;
+
 import org.chromium.base.ContextUtils;
 import org.chromium.base.Log;
 import org.chromium.base.PackageUtils;
@@ -69,6 +71,8 @@ public class WebappDataStorage {
     static final String KEY_WEBAPK_MANIFEST_URL = "webapk_manifest_url";
     static final String KEY_WEBAPK_MANIFEST_ID = "webapk_manifest_id";
     static final String KEY_WEBAPK_VERSION_CODE = "webapk_version_code";
+    static final String KEY_LOCAL_REGISTRATION_TIMESTAMP = "local_registration_timestamp";
+    static final String KEY_WEBAPK_NOTIFICATION_CHANNEL_ID = "webapk_notification_channel_id";
 
     // The completion time of the last check for whether the WebAPK's Web Manifest was updated.
     static final String KEY_LAST_CHECK_WEB_MANIFEST_UPDATE_TIME =
@@ -392,9 +396,27 @@ public class WebappDataStorage {
         mPreferences.edit().putLong(KEY_LAST_USED, TimeUtils.currentTimeMillis()).apply();
     }
 
+    /** Updates the scope for testing. */
+    @VisibleForTesting
+    public void updateScopeForTests(String scope) {
+        mPreferences.edit().putString(KEY_SCOPE, scope).apply();
+    }
+
     /** Returns the package name if the data is for a WebAPK, null otherwise. */
     public @Nullable String getWebApkPackageName() {
         return mPreferences.getString(KEY_WEBAPK_PACKAGE_NAME, null);
+    }
+
+    /**
+     * Returns the last known notification channel ID used for this WebAPK, or null if never set.
+     */
+    public @Nullable String getNotificationChannelId() {
+        return mPreferences.getString(KEY_WEBAPK_NOTIFICATION_CHANNEL_ID, null);
+    }
+
+    /** Updates the stored notification channel ID for this WebAPK. */
+    public void updateNotificationChannelId(String channelId) {
+        mPreferences.edit().putString(KEY_WEBAPK_NOTIFICATION_CHANNEL_ID, channelId).apply();
     }
 
     /**
@@ -629,6 +651,24 @@ public class WebappDataStorage {
     /** Returns the timestamp when the WebAPK was uninstalled. */
     public long getWebApkUninstallTimestamp() {
         return mPreferences.getLong(KEY_WEBAPK_UNINSTALL_TIMESTAMP, 0);
+    }
+
+    /** Resets the timestamp when the WebAPK is reinstalled. */
+    public void resetWebApkUninstallTimestamp() {
+        mPreferences.edit().remove(KEY_WEBAPK_UNINSTALL_TIMESTAMP).apply();
+    }
+
+    /** Records the current time as the local registration time. */
+    public void updateLocalRegistrationTimestamp() {
+        mPreferences
+                .edit()
+                .putLong(KEY_LOCAL_REGISTRATION_TIMESTAMP, TimeUtils.currentTimeMillis())
+                .apply();
+    }
+
+    /** Returns the local registration timestamp. */
+    public long getLocalRegistrationTimestamp() {
+        return mPreferences.getLong(KEY_LOCAL_REGISTRATION_TIMESTAMP, 0);
     }
 
     /** Increments the number of times that the webapp was launched. */

@@ -24,7 +24,8 @@
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/sync/test/integration/sync_service_impl_harness.h"
 #include "chrome/browser/sync/test/integration/sync_test.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/webauthn/enclave_keys_waiter.h"
 #include "chrome/browser/webauthn/enclave_manager.h"
 #include "chrome/browser/webauthn/enclave_manager_factory.h"
@@ -42,6 +43,7 @@
 #include "components/sync/test/fake_server.h"
 #include "components/trusted_vault/test/mock_trusted_vault_throttling_connection.h"
 #include "components/trusted_vault/trusted_vault_connection.h"
+#include "components/trusted_vault/trusted_vault_server_constants.h"
 #include "components/webauthn/core/browser/passkey_model.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/test/browser_test_utils.h"
@@ -109,7 +111,8 @@ EnclaveAuthenticatorTestBase::EnclaveAuthenticatorTestBase()
   if (__builtin_available(macOS 13.5, *)) {
     fake_icloud_keychain_ = device::fido::icloud_keychain::NewFake();
   }
-  scoped_icloud_drive_override_ = OverrideICloudDriveEnabled(false);
+  scoped_icloud_keychain_override_ =
+      OverrideICloudKeychainConfiguredForPasskeys(false);
 #endif
   scoped_vmodule_.InitWithSwitches("device_event_log_impl=2");
 
@@ -239,7 +242,7 @@ void EnclaveAuthenticatorTestBase::OverrideUVKeyAvailability(bool available) {
 
 bool EnclaveAuthenticatorTestBase::IsUVPAA() {
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   content::DOMMessageQueue message_queue(web_contents);
   content::ExecuteScriptAsync(web_contents, kIsUVPAA);
 
@@ -316,11 +319,13 @@ void EnclaveAuthenticatorTestBase::SetMockVaultConnectionOnRequestDelegate(
     content::RenderFrameHost* rfh) {
   auto connection = std::make_unique<
       testing::NiceMock<trusted_vault::MockTrustedVaultThrottlingConnection>>();
-  EXPECT_CALL(*connection, DownloadAuthenticationFactorsRegistrationState(
-                               testing::_, testing::_, testing::_))
+  EXPECT_CALL(*connection,
+              DownloadAuthenticationFactorsRegistrationState(
+                  testing::_, trusted_vault::SecurityDomainId::kPasskeys,
+                  testing::_, testing::_))
       .WillOnce(
           [result = std::move(result)](
-              const CoreAccountInfo&,
+              const CoreAccountInfo&, trusted_vault::SecurityDomainId,
               base::OnceCallback<void(AuthenticationFactorsResult)> callback,
               base::RepeatingClosure _) mutable {
             std::move(callback).Run(std::move(result));
@@ -329,7 +334,7 @@ void EnclaveAuthenticatorTestBase::SetMockVaultConnectionOnRequestDelegate(
           });
   if (rfh == nullptr) {
     rfh = browser()
-              ->tab_strip_model()
+              ->GetTabStripModel()
               ->GetActiveWebContents()
               ->GetPrimaryMainFrame();
   }
@@ -357,6 +362,7 @@ void EnclaveAuthenticatorTestBase::SetTrustedVaultRecoverable(
 
 void EnclaveAuthenticatorTestBase::SetTrustedVaultSlowAndCacheCallback() {
   auto connection_callback = [this](const CoreAccountInfo&,
+                                    trusted_vault::SecurityDomainId,
                                     base::OnceCallback<void(
                                         AuthenticationFactorsResult)> callback,
                                     base::RepeatingClosure) {
@@ -365,12 +371,14 @@ void EnclaveAuthenticatorTestBase::SetTrustedVaultSlowAndCacheCallback() {
   };
   auto connection = std::make_unique<
       testing::NiceMock<trusted_vault::MockTrustedVaultThrottlingConnection>>();
-  EXPECT_CALL(*connection, DownloadAuthenticationFactorsRegistrationState(
-                               testing::_, testing::_, testing::_))
+  EXPECT_CALL(*connection,
+              DownloadAuthenticationFactorsRegistrationState(
+                  testing::_, trusted_vault::SecurityDomainId::kPasskeys,
+                  testing::_, testing::_))
       .WillOnce(connection_callback);
   GpmTrustedVaultConnectionProvider::SetOverrideForFrame(
       browser()
-          ->tab_strip_model()
+          ->GetTabStripModel()
           ->GetActiveWebContents()
           ->GetPrimaryMainFrame(),
       std::move(connection));

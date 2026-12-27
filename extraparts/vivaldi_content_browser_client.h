@@ -10,6 +10,7 @@
 
 namespace content {
 class RenderFrameHost;
+class SiteInstance;
 class WebContents;
 }  // namespace content
 
@@ -22,10 +23,10 @@ class VivaldiContentBrowserClient : public ChromeContentBrowserClient {
   std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
       bool is_integration_test) override;
 
-#if !BUILDFLAG(IS_ANDROID)
   void CreateThrottlesForNavigation(
       content::NavigationThrottleRegistry& registry) override;
 
+#if !BUILDFLAG(IS_ANDROID)
   bool CanCommitURL(content::RenderProcessHost* process_host,
                     const GURL& url) override;
 #endif
@@ -42,6 +43,12 @@ class VivaldiContentBrowserClient : public ChromeContentBrowserClient {
       mojo::BinderMapWithContext<content::RenderFrameHost*>* map) override;
 
   void OnWebContentsCreated(content::WebContents* web_contents) override;
+
+#if !BUILDFLAG(IS_ANDROID)
+  bool WebPreferencesNeedUpdateForColorRelatedStateChanges(
+      content::WebContents& web_contents,
+      const content::SiteInstance& main_frame_site) const override;
+#endif  // !IS_ANDROID
 };
 
 #endif  // EXTRAPARTS_VIVALDI_CONTENT_BROWSER_CLIENT_H_

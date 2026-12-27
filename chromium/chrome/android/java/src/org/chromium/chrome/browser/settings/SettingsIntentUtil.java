@@ -11,8 +11,10 @@ import android.net.Uri;
 import android.os.Bundle;
 
 import androidx.annotation.VisibleForTesting;
+import androidx.fragment.app.Fragment;
 
 import org.chromium.base.IntentUtils;
+import org.chromium.base.ResettersForTesting;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
@@ -29,6 +31,12 @@ import org.chromium.components.browser_ui.site_settings.SiteSettingsCategory;
 public class SettingsIntentUtil {
     private static final String TAG = "SettingsIntentUtil";
 
+    // The last intent used to launch settings. Temporary workaround for navigating to settings
+    // sub-pages like Downloads under SettingsInTab. This will be replaced once SettingsInTabUrlNav
+    // launches. See
+    // https://crbug.com/559534170.
+    private static @Nullable Intent sLastIntent;
+
     @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
     public static final String EXTRA_SHOW_FRAGMENT = "show_fragment";
 
@@ -38,6 +46,22 @@ public class SettingsIntentUtil {
     public static final String EXTRA_FRAGMENT_TAG = "fragment_tag";
 
     private SettingsIntentUtil() {}
+
+    /**
+     * Returns the last intent used to launch settings, or null if there isn't one. The saved intent
+     * is cleared, so it is not reused by settings tabs opened later in the session.
+     */
+    public static @Nullable Intent takeLastIntent() {
+        Intent intent = sLastIntent;
+        sLastIntent = null;
+        return intent;
+    }
+
+    /** Sets the last intent used to launch settings for testing. */
+    public static void setLastIntentForTesting(@Nullable Intent intent) {
+        sLastIntent = intent;
+        ResettersForTesting.register(() -> sLastIntent = null);
+    }
 
     /**
      * Creates an {@link Intent} that launches the settings activity.
@@ -68,7 +92,13 @@ public class SettingsIntentUtil {
             @Nullable String fragmentName,
             @Nullable Bundle fragmentArgs,
             boolean addToBackStack) {
-        return createIntent(context, fragmentName, fragmentArgs, addToBackStack, /* tag= */ null);
+        return createIntent(
+                context,
+                fragmentName,
+                fragmentArgs,
+                addToBackStack,
+                /* tag= */ null,
+                SettingsInTab.shouldOpenSettingsInTab());
     }
 
     /**
@@ -80,6 +110,8 @@ public class SettingsIntentUtil {
      * @param fragmentArgs A bundle of extra arguments given to the main fragment. Can be null.
      * @param addToBackStack if true, the fragment will be added to fragment manager's back stack.
      * @param tag A tag used to identify the fragment transaction.
+     * @param useSettingsInTab whether to use SettingsInTab (if available). Pass false to force the
+     *     use of SettingsActivity.
      * @return An intent ready to launch the settings activity.
      */
     public static Intent createIntent(
@@ -87,15 +119,35 @@ public class SettingsIntentUtil {
             @Nullable String fragmentName,
             @Nullable Bundle fragmentArgs,
             boolean addToBackStack,
-            @Nullable String tag) {
+            @Nullable String tag,
+            boolean useSettingsInTab) {
         Intent intent = new Intent();
-        boolean isStandaloneFragment = isStandaloneFragment(context, fragmentName);
-        if (SettingsInTab.isEnabled() && !isStandaloneFragment) {
+        Class<?> fragmentClass = loadFragmentClass(context, fragmentName);
+        boolean isStandaloneFragment =
+                fragmentClass != null
+                        && !EmbeddableSettingsPage.class.isAssignableFrom(fragmentClass);
+        String targetUrl = null;
+        if (useSettingsInTab && !isStandaloneFragment) {
             intent.setAction(Intent.ACTION_VIEW);
-            // TODO(crbug.com/521895796): When URLs for settings subpages exist (e.g.
-            // chrome://settings/appearance) use them and stop adding fragment information
-            // below.
-            intent.setData(Uri.parse(UrlConstants.SETTINGS_URL));
+            if (ChromeFeatureList.sSettingsInTabUrlNav.isEnabled()
+                    && fragmentClass != null
+                    && Fragment.class.isAssignableFrom(fragmentClass)) {
+                targetUrl =
+                        SettingsFragmentRegistry.createUrlForFragment(
+                                fragmentClass.asSubclass(Fragment.class), fragmentArgs);
+                // A URL that cannot carry this page's arguments is not a substitute for the
+                // intent. Under URL navigation the URL is what the page is rebuilt from on tab
+                // restore, on back, and on any later replay from history, so an argument it drops
+                // - or, for an argument with no registered typed parser, silently turns into a
+                // String - is lost for good. Fall back to the intent, which carries the Bundle
+                // verbatim, and leave the page reachable until the argument is registered in
+                // SettingsFragmentRegistry.
+                if (targetUrl != null
+                        && !SettingsFragmentRegistry.urlPreservesArgs(targetUrl, fragmentArgs)) {
+                    targetUrl = null;
+                }
+            }
+            intent.setData(Uri.parse(targetUrl != null ? targetUrl : UrlConstants.SETTINGS_URL));
             intent.setClass(context, ChromeLauncherActivity.class);
             // Internal chrome URLs require trusted intents.
             IntentUtils.addTrustedIntentExtras(intent);
@@ -129,28 +181,34 @@ public class SettingsIntentUtil {
             intent.putExtra(EXTRA_ADD_TO_BACK_STACK, addToBackStack);
             if (tag != null) intent.putExtra(EXTRA_FRAGMENT_TAG, tag);
         }
+        if (useSettingsInTab && !isStandaloneFragment) {
+            // Clear rather than merely skip when the URL says everything the intent would have.
+            // sLastIntent is written when an intent is created, not when it is started, so one
+            // built for a notification that is never tapped stays behind indefinitely. The next
+            // settings tab consumes it in SettingsHostFragment#onViewCreated, where a pending
+            // intent outranks the initial URL, and would open the wrong page.
+            sLastIntent = targetUrl == null ? intent : null;
+        }
         return intent;
     }
 
     /**
-     * Checks if a given fragment is a standalone fragment.
+     * Loads the fragment class named by {@code fragmentName}, or null if it names nothing.
      *
-     * <p>A fragment is standalone if it does not implement {@link EmbeddableSettingsPage}. Such
-     * fragments are shown in separate activities and have full control over the whole UI. See
-     * {@link SettingsActivity} for details.
+     * <p>Used to decide whether a fragment is standalone, i.e. whether it does not implement {@link
+     * EmbeddableSettingsPage}. Such fragments are shown in separate activities and have full
+     * control over the whole UI. See {@link SettingsActivity} for details.
      */
-    private static boolean isStandaloneFragment(Context context, @Nullable String fragmentName) {
+    private static @Nullable Class<?> loadFragmentClass(
+            Context context, @Nullable String fragmentName) {
         if (fragmentName == null) {
-            return false;
+            return null;
         }
 
-        Class<?> fragmentClass;
         try {
-            fragmentClass = context.getClassLoader().loadClass(fragmentName);
+            return context.getClassLoader().loadClass(fragmentName);
         } catch (ClassNotFoundException e) {
             throw new RuntimeException(e);
         }
-
-        return !EmbeddableSettingsPage.class.isAssignableFrom(fragmentClass);
     }
 }

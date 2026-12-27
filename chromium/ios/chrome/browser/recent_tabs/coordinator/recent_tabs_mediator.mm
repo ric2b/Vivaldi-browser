@@ -35,6 +35,8 @@
 #import "ios/chrome/browser/signin/model/authentication_service_observer_bridge.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/sync/model/session_sync_service_factory.h"
+#import "ios/chrome/browser/sync/model/sync_observer_bridge.h"
+#import "ios/chrome/browser/synced_sessions/model/synced_sessions.h"
 #import "ios/chrome/common/ui/favicon/favicon_constants.h"
 #import "url/gurl.h"
 
@@ -76,6 +78,7 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
 
     // These errors effectively amount to disabled sync or effectively paused.
     case syncer::SyncService::UserActionableError::kSignInNeedsUpdate:
+    case syncer::SyncService::UserActionableError::kDeviceManagementError:
     case syncer::SyncService::UserActionableError::kNeedsPassphrase:
     case syncer::SyncService::UserActionableError::
         kNeedsTrustedVaultKeyForEverything:
@@ -111,20 +114,27 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
                                   // Vivaldi
                                   TabGridModeObserving,
                                   TabGridToolbarsGridDelegate,
-                                  VivaldiAccountSyncManagerConsumer
+                                  VivaldiAccountSyncManagerConsumer,
                                   // End Vivaldi
 
-                                  > {
+                                  SyncObserverModelBridge> {
   std::unique_ptr<synced_sessions::SyncedSessionsObserverBridge>
       _syncedSessionsObserver;
   std::unique_ptr<signin::IdentityManagerObserverBridge>
       _identityManagerObserver;
   std::unique_ptr<recent_tabs::ClosedTabsObserverBridge> _closedTabsObserver;
+  std::unique_ptr<SyncObserverBridge> _syncObserver;
   // Time to ensure that the updates to the consumer are only happening once all
   // the updates are complete.
   std::unique_ptr<base::RetainingOneShotTimer> _timer;
   std::unique_ptr<AuthenticationServiceObserverBridge>
       _authServiceObserverBridge;
+  std::unique_ptr<
+      base::ScopedObservation<sessions::TabRestoreService,
+                              recent_tabs::ClosedTabsObserverBridge>>
+      _restoreServiceObserver;
+  // The authentication service.
+  raw_ptr<AuthenticationService> _authService;
 
   // Vivaldi
   SessionsSyncUserState _userState;
@@ -195,6 +205,7 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
     CHECK(syncService, base::NotFatalUntil::M155);
     _sessionSyncService = sessionSyncService;
     _identityManager = identityManager;
+    _authService = authService;
     _authServiceObserverBridge =
         std::make_unique<AuthenticationServiceObserverBridge>(authService,
                                                               self);
@@ -216,48 +227,32 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
     self.tabGridPage = TabGridPageRemoteTabs;
     // End Vivaldi
 
-  }
-  return self;
-}
-
-#pragma mark - Public Interface
-
-- (void)initObservers {
-  if (!_syncedSessionsObserver) {
     _syncedSessionsObserver =
         std::make_unique<synced_sessions::SyncedSessionsObserverBridge>(
             self, self.sessionSyncService);
-  }
-  if (!_identityManagerObserver) {
     _identityManagerObserver =
         std::make_unique<signin::IdentityManagerObserverBridge>(
             self.identityManager, self);
-  }
-  if (!_closedTabsObserver) {
+    _syncObserver = std::make_unique<SyncObserverBridge>(self, syncService);
     _closedTabsObserver =
         std::make_unique<recent_tabs::ClosedTabsObserverBridge>(self);
-    if (self.restoreService) {
-      self.restoreService->AddObserver(_closedTabsObserver.get());
-    }
 
     // Vivaldi: Load tabs from previous session before setting the tab restore
     // service.
     if (self.restoreService)
       self.restoreService->LoadTabsFromLastSession();
 
-    // Start sync and account manager.
-    if (self.browser) {
-      VivaldiAccountSyncManager* syncManager =
-          [[VivaldiAccountSyncManager alloc] initWithBrowser:self.browser];
-      _syncManager = syncManager;
-      _syncManager.consumer = self;
-      [_syncManager start];
-    }
     // End Vivaldi
 
-    [self.consumer setTabRestoreService:self.restoreService];
+    _restoreServiceObserver = std::make_unique<base::ScopedObservation<
+        sessions::TabRestoreService, recent_tabs::ClosedTabsObserverBridge>>(
+        _closedTabsObserver.get());
+    _restoreServiceObserver->Observe(restoreService);
   }
+  return self;
 }
+
+#pragma mark - Public Interface
 
 - (void)disconnect {
 
@@ -270,19 +265,17 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
 
   _syncedSessionsObserver.reset();
   _identityManagerObserver.reset();
-
-  if (_closedTabsObserver) {
-    if (self.restoreService) {
-      self.restoreService->RemoveObserver(_closedTabsObserver.get());
-    }
-    _closedTabsObserver.reset();
-    _sessionSyncService = nullptr;
-    _identityManager = nullptr;
-    _restoreService = nullptr;
-    _authServiceObserverBridge.reset();
-    _faviconLoader = nullptr;
-    _syncService = nullptr;
-  }
+  _syncObserver.reset();
+  _restoreServiceObserver.reset();
+  _closedTabsObserver.reset();
+  _sessionSyncService = nullptr;
+  _identityManager = nullptr;
+  _restoreService = nullptr;
+  _authServiceObserverBridge.reset();
+  _faviconLoader = nullptr;
+  _syncService = nullptr;
+  _consumer = nil;
+  _authService = nullptr;
 
   // Vivaldi
   _sceneState = nil;
@@ -292,8 +285,12 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
 
 }
 
-- (void)configureConsumer {
-  [self refreshSessionsView];
+- (void)setConsumer:(id<RecentTabsConsumer>)consumer {
+  _consumer = consumer;
+  if (consumer) {
+    [self.consumer setTabRestoreService:self.restoreService];
+    [self refreshSessionsView];
+  }
 }
 
 - (void)refreshSessionsView {
@@ -303,12 +300,24 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
   // opt-in screen is dismissed.
   // The 2 latter calls are necessary because they can happen much more
   // immediately than the former call.
-  [self.consumer refreshUserState:[self userSignedInState]];
+  auto syncedSessions =
+      std::make_unique<synced_sessions::SyncedSessions>(_sessionSyncService);
+  [self.consumer refreshUserState:[self userSignedInState]
+                   syncedSessions:std::move(syncedSessions)
+      syncDisabledByAdministrator:[self isSyncDisabledByAdministrator]
+           signinDisabledByPolicy:[self isSigninDisabledByPolicy]
+             signinDisabledByUser:[self isSigninDisabledByUserOrInternal]];
 }
 
 #pragma mark - SyncedSessionsObserver
 
 - (void)onForeignSessionsChanged {
+  [self refreshSessionsView];
+}
+
+#pragma mark - SyncObserverModelBridge
+
+- (void)onSyncStateChanged {
   [self refreshSessionsView];
 }
 
@@ -360,6 +369,38 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
       });
 }
 
+// Returns YES if the user cannot turn on sync for enterprise policy reasons.
+- (BOOL)isSyncDisabledByAdministrator {
+  if (_syncService->HasDisableReason(
+          syncer::SyncService::DISABLE_REASON_ENTERPRISE_POLICY)) {
+    return YES;
+  }
+  if (_syncService->GetUserSettings()->IsTypeManagedByPolicy(
+          syncer::UserSelectableType::kTabs) ||
+      _syncService->GetUserSettings()->IsTypeManagedByPolicy(
+          syncer::UserSelectableType::kHistory)) {
+    return YES;
+  }
+  return _authService->GetServiceStatus() ==
+         AuthenticationService::ServiceStatus::SigninDisabledByPolicy;
+}
+
+// Returns YES if sign-in is disabled by policy.
+- (BOOL)isSigninDisabledByPolicy {
+  return _authService->GetServiceStatus() ==
+         AuthenticationService::ServiceStatus::SigninDisabledByPolicy;
+}
+
+// Returns YES if sign-in is disabled through user settings or internal reasons.
+- (BOOL)isSigninDisabledByUserOrInternal {
+  const AuthenticationService::ServiceStatus authServiceStatus =
+      _authService->GetServiceStatus();
+  return authServiceStatus ==
+             AuthenticationService::ServiceStatus::SigninDisabledByUser ||
+         authServiceStatus ==
+             AuthenticationService::ServiceStatus::SigninDisabledByInternal;
+}
+
 #pragma mark - Private
 
 // Returns whether this profile has any foreign sessions to sync.
@@ -402,6 +443,21 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
 }
 
 #pragma mark - VIVALDI
+
+- (void)setBrowser:(Browser*)browser {
+  if (_browser == browser) {
+    return;
+  }
+  [_syncManager stop];
+  _syncManager.consumer = nil;
+  _browser = browser;
+  _syncManager = nil;
+  if (browser) {
+    _syncManager = [[VivaldiAccountSyncManager alloc] initWithBrowser:browser];
+    _syncManager.consumer = self;
+    [_syncManager start];
+  }
+}
 
 // Creates and send a tab grid toolbar configuration with button that should be
 // displayed when recent grid is selected.
@@ -545,7 +601,7 @@ bool UserActionIsRequiredToHaveTabSyncWork(syncer::SyncService* sync_service) {
 
 #pragma mark: - VivaldiAccountSyncManagerConsumer
 - (void)onVivaldiSessionUpdated:(VivaldiSessionSimplifiedState)sessionState {
-  [self.consumer refreshUserState:[self userSignedInState]];
+  [self refreshSessionsView];
 }
 // End Vivaldi
 

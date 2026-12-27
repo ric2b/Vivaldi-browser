@@ -2,20 +2,22 @@
 # Copyright 2024 The Chromium Authors
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-""" Converts crossbench result into histogram format.
+"""Converts crossbench result into histogram format.
 
 See example inputs in testdata/crossbench_output folder.
 """
 
 import argparse
+import collections
 import csv
 import json
 import pathlib
 import sys
 from typing import List, Optional
 
-tracing_dir = (pathlib.Path(__file__).absolute().parents[2] /
-               'third_party/catapult/tracing')
+tracing_dir = (
+  pathlib.Path(__file__).absolute().parents[2] / 'third_party/catapult/tracing'
+)
 sys.path.append(str(tracing_dir))
 from tracing.value import histogram, histogram_set
 from tracing.value.diagnostics import generic_set
@@ -35,12 +37,14 @@ def _get_crossbench_json_paths(out_dir: pathlib.Path) -> List[pathlib.Path]:
 
   if not out_dir.exists():
     raise FileNotFoundError(
-        f'Crossbench output directory does not exist: {out_dir}')
+      f'Crossbench output directory does not exist: {out_dir}'
+    )
 
   cb_results_json_path = out_dir / 'cb.results.json'
   if not cb_results_json_path.exists():
     raise FileNotFoundError(
-        f'Missing crossbench results file: {cb_results_json_path}')
+      f'Missing crossbench results file: {cb_results_json_path}'
+    )
 
   debug_info = ''
   with cb_results_json_path.open() as f:
@@ -50,8 +54,9 @@ def _get_crossbench_json_paths(out_dir: pathlib.Path) -> List[pathlib.Path]:
   browsers = results_info.get('browsers', {})
   if len(browsers) != 1:
     raise ValueError(
-        f'Expected to have one "browsers" in {cb_results_json_path}, '
-        f'debug_info={debug_info}')
+      f'Expected to have one "browsers" in {cb_results_json_path}, '
+      f'debug_info={debug_info}'
+    )
   browser_info = list(browsers.values())[0]
   debug_info += f'browser_info={browser_info}\n'
 
@@ -68,25 +73,31 @@ def _get_crossbench_json_paths(out_dir: pathlib.Path) -> List[pathlib.Path]:
           probe_json_paths.append(pathlib.Path(candidate))
       else:
         if len(candidates) > 1:
-          raise ValueError(f'Probe {probe} generated multiple json files, '
-                           f'debug_info={debug_info}')
+          raise ValueError(
+            f'Probe {probe} generated multiple json files, '
+            f'debug_info={debug_info}'
+          )
         if len(candidates) == 1:
           probe_json_paths.append(pathlib.Path(candidates[0]))
   except AttributeError as e:
     raise AttributeError(f'debug_info={debug_info}') from e
 
   if not probe_json_paths:
-    raise ValueError(f'No output json file found in {cb_results_json_path}, '
-                     f'debug_info={debug_info}')
+    raise ValueError(
+      f'No output json file found in {cb_results_json_path}, '
+      f'debug_info={debug_info}'
+    )
 
   return probe_json_paths
 
 
-def convert(crossbench_out_dir: pathlib.Path,
-            out_filename: pathlib.Path,
-            benchmark: Optional[str] = None,
-            story: Optional[str] = None,
-            results_label: Optional[str] = None) -> None:
+def convert(
+  crossbench_out_dir: pathlib.Path,
+  out_filename: pathlib.Path,
+  benchmark: Optional[str] = None,
+  story: Optional[str] = None,
+  results_label: Optional[str] = None,
+) -> None:
   """Do the conversion of crossbench output into histogram format.
 
   Args: See the help strings passed to argparse.ArgumentParser.
@@ -94,6 +105,10 @@ def convert(crossbench_out_dir: pathlib.Path,
 
   if benchmark and benchmark.lower().startswith('loadline'):
     _loadline(crossbench_out_dir, out_filename, benchmark, results_label)
+    return
+
+  if benchmark and benchmark.lower().startswith(('web-power', 'web_power')):
+    _web_power(crossbench_out_dir, out_filename, benchmark, results_label)
     return
 
   crossbench_json_filenames = _get_crossbench_json_paths(crossbench_out_dir)
@@ -127,18 +142,21 @@ def convert(crossbench_out_dir: pathlib.Path,
         unit = 'unitless_biggerIsBetter'
 
     if metric:
+      story_name = value.get('cb_story') or story or 'Default'
       data_point = histogram.Histogram.Create(metric, unit, value['values'])
+      data_point.diagnostics[reserved_infos.STORIES.name] = (
+        generic_set.GenericSet([story_name])
+      )
       results.AddHistogram(data_point)
 
   if benchmark:
     results.AddSharedDiagnosticToAllHistograms(
-        reserved_infos.BENCHMARKS.name, generic_set.GenericSet([benchmark]))
-  if story:
-    results.AddSharedDiagnosticToAllHistograms(
-        reserved_infos.STORIES.name, generic_set.GenericSet([story]))
+      reserved_infos.BENCHMARKS.name, generic_set.GenericSet([benchmark])
+    )
   if results_label:
     results.AddSharedDiagnosticToAllHistograms(
-        reserved_infos.LABELS.name, generic_set.GenericSet([results_label]))
+      reserved_infos.LABELS.name, generic_set.GenericSet([results_label])
+    )
 
   with out_filename.open('w') as f:
     json.dump(results.AsDicts(), f)
@@ -147,7 +165,8 @@ def convert(crossbench_out_dir: pathlib.Path,
 def _loadline1_results(loadline_csv: pathlib.Path):
   if not loadline_csv.exists():
     raise FileNotFoundError(
-        f'Missing loadline CSV results file: {loadline_csv}')
+      f'Missing loadline CSV results file: {loadline_csv}'
+    )
   with loadline_csv.open() as f:
     loadline_result = next(csv.DictReader(f))
 
@@ -156,11 +175,13 @@ def _loadline1_results(loadline_csv: pathlib.Path):
     data_point = None
     if key == 'browser':
       results.AddSharedDiagnosticToAllHistograms(
-          key, generic_set.GenericSet([value]))
+        key, generic_set.GenericSet([value])
+      )
     else:
       value_float = float(value.split()[0])
-      data_point = histogram.Histogram.Create(key, 'unitless_biggerIsBetter',
-                                              value_float)
+      data_point = histogram.Histogram.Create(
+        key, 'unitless_biggerIsBetter', value_float
+      )
     if data_point:
       results.AddHistogram(data_point)
 
@@ -170,7 +191,8 @@ def _loadline1_results(loadline_csv: pathlib.Path):
 def _loadline2_results(loadline_csv: pathlib.Path):
   if not loadline_csv.exists():
     raise FileNotFoundError(
-        f'Missing loadline CSV results file: {loadline_csv}')
+      f'Missing loadline CSV results file: {loadline_csv}'
+    )
 
   results = histogram_set.HistogramSet()
   with loadline_csv.open() as f:
@@ -182,46 +204,164 @@ def _loadline2_results(loadline_csv: pathlib.Path):
       if not value_str:
         continue
       value_float = float(value_str.split()[0])
-      data_point = histogram.Histogram.Create(line[metric_key],
-                                              'unitless_biggerIsBetter',
-                                              value_float)
+      data_point = histogram.Histogram.Create(
+        line[metric_key], 'unitless_biggerIsBetter', value_float
+      )
       if data_point:
         results.AddHistogram(data_point)
     results.AddSharedDiagnosticToAllHistograms(
-        'browser', generic_set.GenericSet([value_key]))
+      'browser', generic_set.GenericSet([value_key])
+    )
 
   return results
 
 
-def _loadline(crossbench_out_dir: pathlib.Path,
-              out_filename: pathlib.Path,
-              benchmark: Optional[str] = None,
-              results_label: Optional[str] = None) -> None:
+def _loadline(
+  crossbench_out_dir: pathlib.Path,
+  out_filename: pathlib.Path,
+  benchmark: Optional[str] = None,
+  results_label: Optional[str] = None,
+) -> None:
   """Converts `loadline-*` benchmarks."""
 
   crossbench_json_filename = crossbench_out_dir / 'cb.results.json'
   if not crossbench_json_filename.exists():
     raise FileNotFoundError(
-        f'Missing crossbench results file: {crossbench_json_filename}')
+      f'Missing crossbench results file: {crossbench_json_filename}'
+    )
 
   with crossbench_json_filename.open() as f:
     crossbench_result = json.load(f)
 
   if "loadline_probe" in crossbench_result["probes"]:
     results = _loadline1_results(
-        pathlib.Path(crossbench_result["probes"]["loadline_probe"]["csv"][0]))
+      pathlib.Path(crossbench_result["probes"]["loadline_probe"]["csv"][0])
+    )
   elif "loadline2_probe" in crossbench_result["probes"]:
     results = _loadline2_results(
-        pathlib.Path(crossbench_result["probes"]["loadline2_probe"]["csv"][0]))
+      pathlib.Path(crossbench_result["probes"]["loadline2_probe"]["csv"][0])
+    )
   else:
     raise ValueError("Missing LoadLine probe results")
 
   if benchmark:
     results.AddSharedDiagnosticToAllHistograms(
-        reserved_infos.BENCHMARKS.name, generic_set.GenericSet([benchmark]))
+      reserved_infos.BENCHMARKS.name, generic_set.GenericSet([benchmark])
+    )
   if results_label:
     results.AddSharedDiagnosticToAllHistograms(
-        reserved_infos.LABELS.name, generic_set.GenericSet([results_label]))
+      reserved_infos.LABELS.name, generic_set.GenericSet([results_label])
+    )
+
+  with out_filename.open('w') as f:
+    json.dump(results.AsDicts(), f)
+
+
+def _web_power_results(
+  cpu_time_csv: pathlib.Path,
+) -> histogram_set.HistogramSet:
+  if not cpu_time_csv.exists():
+    raise FileNotFoundError(
+      f'Missing web_power CPU time CSV results file: {cpu_time_csv}'
+    )
+
+  results = histogram_set.HistogramSet()
+  story_threads = collections.defaultdict(lambda: collections.defaultdict(list))
+  story_run_totals = collections.defaultdict(
+    lambda: collections.defaultdict(float)
+  )
+  browser_name = None
+
+  with cpu_time_csv.open() as f:
+    csv_reader = csv.DictReader(f)
+    for line in csv_reader:
+      thread_name = line.get('thread_name')
+      cpu_time_str = line.get('cpu_time_ms')
+      if not thread_name or not cpu_time_str:
+        continue
+      story_name = line.get('cb_story') or 'Default'
+      run_id = line.get('cb_run') or '0'
+      cpu_time_val = float(cpu_time_str.split()[0])
+
+      story_threads[story_name][thread_name].append(cpu_time_val)
+      story_run_totals[story_name][run_id] += cpu_time_val
+
+      if not browser_name and line.get('cb_browser'):
+        browser_name = line['cb_browser']
+
+  for story_name, thread_samples in story_threads.items():
+    for thread_name, samples in thread_samples.items():
+      h = histogram.Histogram.Create(
+        f'{thread_name}_cpu_time', 'ms_smallerIsBetter', samples
+      )
+      h.diagnostics[reserved_infos.STORIES.name] = generic_set.GenericSet(
+        [story_name]
+      )
+      results.AddHistogram(h)
+
+    total_samples = list(story_run_totals[story_name].values())
+    total_h = histogram.Histogram.Create(
+      'total_cpu_time', 'ms_smallerIsBetter', total_samples
+    )
+    total_h.diagnostics[reserved_infos.STORIES.name] = generic_set.GenericSet(
+      [story_name]
+    )
+    results.AddHistogram(total_h)
+
+  if browser_name:
+    results.AddSharedDiagnosticToAllHistograms(
+      'browser', generic_set.GenericSet([browser_name])
+    )
+
+  return results
+
+
+def _web_power(
+  crossbench_out_dir: pathlib.Path,
+  out_filename: pathlib.Path,
+  benchmark: Optional[str] = None,
+  results_label: Optional[str] = None,
+) -> None:
+  """Converts `web-power*` benchmarks."""
+  crossbench_json_filename = crossbench_out_dir / 'cb.results.json'
+  if not crossbench_json_filename.exists():
+    raise FileNotFoundError(
+      f'Missing crossbench results file: {crossbench_json_filename}'
+    )
+
+  with crossbench_json_filename.open() as f:
+    crossbench_result = json.load(f)
+
+  trace_processor_data = crossbench_result.get('probes', {}).get(
+    'trace_processor', {}
+  )
+  cpu_time_csvs = [
+    p
+    for p in trace_processor_data.get('csv', [])
+    if pathlib.Path(p).name == 'web_power_cpu_time.csv'
+  ]
+  if not cpu_time_csvs:
+    # Check browser-level probes as fallback.
+    for browser_info in crossbench_result.get('browsers', {}).values():
+      for p in (
+        browser_info.get('probes', {}).get('trace_processor', {}).get('csv', [])
+      ):
+        if pathlib.Path(p).name == 'web_power_cpu_time.csv':
+          cpu_time_csvs.append(p)
+
+  if not cpu_time_csvs:
+    raise ValueError('Missing web_power_cpu_time.csv probe results')
+
+  results = _web_power_results(pathlib.Path(cpu_time_csvs[0]))
+
+  if benchmark:
+    results.AddSharedDiagnosticToAllHistograms(
+      reserved_infos.BENCHMARKS.name, generic_set.GenericSet([benchmark])
+    )
+  if results_label:
+    results.AddSharedDiagnosticToAllHistograms(
+      reserved_infos.LABELS.name, generic_set.GenericSet([results_label])
+    )
 
   with out_filename.open('w') as f:
     json.dump(results.AsDicts(), f)
@@ -229,21 +369,27 @@ def _loadline(crossbench_out_dir: pathlib.Path,
 
 def main():
   parser = argparse.ArgumentParser()
-  parser.add_argument('crossbench_out_dir',
-                      type=pathlib.Path,
-                      help='value of --out-dir passed to crossbench')
-  parser.add_argument('out_filename',
-                      type=pathlib.Path,
-                      help='name of output histogram file to generate')
+  parser.add_argument(
+    'crossbench_out_dir',
+    type=pathlib.Path,
+    help='value of --out-dir passed to crossbench',
+  )
+  parser.add_argument(
+    'out_filename',
+    type=pathlib.Path,
+    help='name of output histogram file to generate',
+  )
   parser.add_argument('--benchmark', help='name of the benchmark')
   parser.add_argument('--story', help='name of the story')
 
   args = parser.parse_args()
 
-  convert(args.crossbench_out_dir,
-          args.out_filename,
-          benchmark=args.benchmark,
-          story=args.story)
+  convert(
+    args.crossbench_out_dir,
+    args.out_filename,
+    benchmark=args.benchmark,
+    story=args.story,
+  )
 
 
 if __name__ == '__main__':

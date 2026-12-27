@@ -7,6 +7,7 @@
 #import "base/test/scoped_feature_list.h"
 #import "base/test/task_environment.h"
 #import "components/application_locale_storage/application_locale_storage.h"
+#import "ios/chrome/app/background_task/features.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/actor_tool_utils.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_variations_service.h"
@@ -76,7 +77,7 @@ TEST_F(ActorFeaturesTest, IsPageActionMenuEnabled_EnabledLocale) {
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("zh_TW");
 
   EXPECT_TRUE(IsPageActionMenuEnabled());
@@ -91,7 +92,7 @@ TEST_F(ActorFeaturesTest, IsPageActionMenuEnabled_DisabledLocale) {
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("xx-XX");
 
   EXPECT_FALSE(IsPageActionMenuEnabled());
@@ -116,7 +117,7 @@ TEST_F(ActorFeaturesTest,
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("en-US");
 
   EXPECT_TRUE(IsZeroStateSuggestionsEnabled());
@@ -138,7 +139,7 @@ TEST_F(ActorFeaturesTest,
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("en-US");
 
   EXPECT_TRUE(IsZeroStateSuggestionsEnabled());
@@ -159,7 +160,7 @@ TEST_F(ActorFeaturesTest,
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("en-US");
 
   EXPECT_FALSE(IsZeroStateSuggestionsEnabled());
@@ -181,7 +182,7 @@ TEST_F(ActorFeaturesTest,
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("en-US");
 
   EXPECT_TRUE(IsZeroStateSuggestionsEnabled());
@@ -202,7 +203,7 @@ TEST_F(ActorFeaturesTest,
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("fr-FR");
 
   EXPECT_FALSE(IsZeroStateSuggestionsEnabled());
@@ -224,7 +225,7 @@ TEST_F(ActorFeaturesTest,
 
   ApplicationLocaleStorage* locale_storage =
       TestingApplicationContext::GetGlobal()->GetApplicationLocaleStorage();
-  std::string original_locale = locale_storage->Get();
+  std::string original_locale(locale_storage->GetTag().tag_string());
   locale_storage->Set("fr-FR");
 
   EXPECT_TRUE(IsZeroStateSuggestionsEnabled());
@@ -247,6 +248,79 @@ TEST_F(ActorFeaturesTest, IsGeminiLuminousEnabled_FeatureFlagDisabled) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures({kPageActionMenu}, {kGeminiLuminous});
   EXPECT_FALSE(IsGeminiLuminousEnabled());
+}
+
+TEST_F(ActorFeaturesTest, GeminiFREExperimentVariants) {
+  // Disabled by default.
+  EXPECT_FALSE(IsGeminiFREExperimentEnabled());
+  EXPECT_FALSE(IsGeminiVisualRichFREEnabled());
+  EXPECT_FALSE(IsGeminiLightweightFREEnabled());
+
+  // Enabled with no parameters defaults to Visual Rich.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(kGeminiFREExperiment);
+    EXPECT_TRUE(IsGeminiFREExperimentEnabled());
+    EXPECT_TRUE(IsGeminiVisualRichFREEnabled());
+    EXPECT_FALSE(IsGeminiLightweightFREEnabled());
+  }
+
+  // Enabled with explicit "visual-rich" parameter.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    base::FieldTrialParams params;
+    params[kGeminiFREExperimentParam] = kGeminiFREExperimentParamVisualRich;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(kGeminiFREExperiment,
+                                                           params);
+    EXPECT_TRUE(IsGeminiFREExperimentEnabled());
+    EXPECT_TRUE(IsGeminiVisualRichFREEnabled());
+    EXPECT_FALSE(IsGeminiLightweightFREEnabled());
+  }
+
+  // Enabled with "lightweight-convenience" parameter.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    base::FieldTrialParams params;
+    params[kGeminiFREExperimentParam] =
+        kGeminiFREExperimentParamLightweightConvenience;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(kGeminiFREExperiment,
+                                                           params);
+    EXPECT_TRUE(IsGeminiFREExperimentEnabled());
+    EXPECT_FALSE(IsGeminiVisualRichFREEnabled());
+    EXPECT_TRUE(IsGeminiLightweightFREEnabled());
+    EXPECT_EQ(GetGeminiLightweightFREVariant(),
+              GeminiLightweightFREVariant::kConvenience);
+  }
+
+  // Enabled with "lightweight-page-sharing" parameter.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    base::FieldTrialParams params;
+    params[kGeminiFREExperimentParam] =
+        kGeminiFREExperimentParamLightweightPageSharing;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(kGeminiFREExperiment,
+                                                           params);
+    EXPECT_TRUE(IsGeminiFREExperimentEnabled());
+    EXPECT_FALSE(IsGeminiVisualRichFREEnabled());
+    EXPECT_TRUE(IsGeminiLightweightFREEnabled());
+    EXPECT_EQ(GetGeminiLightweightFREVariant(),
+              GeminiLightweightFREVariant::kPageSharing);
+  }
+
+  // Enabled with "lightweight-diverse" parameter.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    base::FieldTrialParams params;
+    params[kGeminiFREExperimentParam] =
+        kGeminiFREExperimentParamLightweightDiverse;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(kGeminiFREExperiment,
+                                                           params);
+    EXPECT_TRUE(IsGeminiFREExperimentEnabled());
+    EXPECT_FALSE(IsGeminiVisualRichFREEnabled());
+    EXPECT_TRUE(IsGeminiLightweightFREEnabled());
+    EXPECT_EQ(GetGeminiLightweightFREVariant(),
+              GeminiLightweightFREVariant::kDiverse);
+  }
 }
 
 TEST_F(ActorFeaturesTest, IsGeminiExperimentalGuidedOnboardingEnabled) {
@@ -283,4 +357,40 @@ TEST_F(ActorFeaturesTest, IsGeminiExperimentalGuidedOnboardingEnabled) {
     EXPECT_TRUE(IsGeminiExperimentalGuidedOnboardingEnabled());
     EXPECT_TRUE(ShouldForceGeminiExperimentalGuidedOnboarding());
   }
+}
+
+// Tests Gemini Actor backgrounding when Gemini Actor and its prerequisites are
+// enabled with default parameter values (which defaults to true).
+TEST_F(ActorFeaturesTest, TestGeminiActorBackgroundingEnabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kActorTools, kGeminiClientMigration, kGeminiActor}, {});
+
+  EXPECT_EQ(IsBackgroundContinuedProcessingEnabled(),
+            IsGeminiActorBackgroundingEnabled());
+}
+
+// Tests that Gemini Actor backgrounding returns false when explicitly disabled
+// via parameter.
+TEST_F(ActorFeaturesTest, TestGeminiActorBackgroundingDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  base::FieldTrialParams params;
+  params[kGeminiActorBackgroundingParam] = "false";
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{kPageActionMenu, {}},
+       {kActorTools, {}},
+       {kGeminiClientMigration, {}},
+       {kGeminiActor, params}},
+      {});
+  EXPECT_FALSE(IsGeminiActorBackgroundingEnabled());
+}
+
+// Tests that Gemini Actor backgrounding returns false when the Background
+// Continued Processing killswitch is disabled.
+TEST_F(ActorFeaturesTest, TestGeminiActorBackgroundingKillswitchDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kActorTools, kGeminiClientMigration, kGeminiActor},
+      {kEnableBackgroundContinuedProcessing});
+  EXPECT_FALSE(IsGeminiActorBackgroundingEnabled());
 }

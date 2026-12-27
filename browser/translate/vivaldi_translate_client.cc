@@ -183,6 +183,10 @@ VivaldiTranslateClient::GetAcceptLanguagesService() {
       web_contents()->GetBrowserContext());
 }
 
+bool VivaldiTranslateClient::IsReadingModeOpen() const {
+  return false;
+}
+
 // static
 translate::TranslateManager* VivaldiTranslateClient::GetManagerFromWebContents(
     content::WebContents* web_contents) {
@@ -391,18 +395,14 @@ void VivaldiTranslateClient::ManualTranslateWhenReady() {
 #endif
 
 void VivaldiTranslateClient::SetPredefinedTargetLanguage(
-    const std::string& translate_language_code) {
+    const base::i18n::LanguageTag& language,
+    bool should_auto_translate) {
   translate::TranslateManager* manager = GetTranslateManager();
-  manager->SetPredefinedTargetLanguage(translate_language_code);
+  manager->SetPredefinedTargetLanguage(language);
 }
 
 bool VivaldiTranslateClient::IsTranslatableURL(const GURL& url) {
   return TranslateService::IsTranslatableURL(url);
-}
-
-void VivaldiTranslateClient::CheckIfPdfIsTranslatable(
-  base::OnceCallback<void(bool)> callback) {
-  std::move(callback).Run(false);
 }
 
 void VivaldiTranslateClient::WebContentsDestroyed() {

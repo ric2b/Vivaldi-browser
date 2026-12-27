@@ -4,20 +4,25 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import base64
 import json
 import os
 import socket
 import subprocess
 import sys
-import textwrap
+import threading
 import unittest
 
+import email.message
+import http.cookiejar
+import io
 from io import StringIO
 from pathlib import Path
 from typing import Optional
 from unittest import mock
-
-import httplib2
+import urllib.error
+import urllib.request
+import urllib.response
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -244,7 +249,17 @@ class CookiesAuthenticatorTest(unittest.TestCase):
 class GceAuthenticatorTest(unittest.TestCase):
     def setUp(self):
         super(GceAuthenticatorTest, self).setUp()
-        mock.patch("httplib2.Http").start()
+        default_resp = mock.MagicMock(
+            status=200,
+            reason="OK",
+            headers={"metadata-flavor": "Google"},
+            read=mock.Mock(return_value=b""),
+        )
+        default_resp.__enter__.return_value = default_resp
+        self.mock_open = mock.patch(
+            "urllib.request.OpenerDirector.open",
+            return_value=default_resp,
+        ).start()
         mock.patch("os.getenv", return_value=None).start()
         mock.patch("gerrit_util.time_sleep").start()
         mock.patch("gerrit_util.time_time").start()
@@ -271,78 +286,118 @@ class GceAuthenticatorTest(unittest.TestCase):
         os.getenv.assert_called_once_with("SKIP_GCE_AUTH_FOR_GIT")
 
     def testIsGce_Error(self):
-        httplib2.Http().request.side_effect = httplib2.HttpLib2Error
+        self.mock_open.side_effect = urllib.error.URLError("error")
         self.assertFalse(self.GceAuthenticator.is_applicable())
 
     def testIsGce_500(self):
-        httplib2.Http().request.return_value = (mock.Mock(status=500), None)
+        self.mock_open.side_effect = urllib.error.HTTPError(
+            "", 500, "Server Error", {}, io.BytesIO(b"")
+        )
         self.assertFalse(self.GceAuthenticator.is_applicable())
         last_call = gerrit_util.time_sleep.mock_calls[-1]
         self.assertLessEqual(last_call, mock.call(43.0))
 
     def testIsGce_FailsThenSucceeds(self):
-        response = mock.Mock(status=200)
-        response.get.return_value = "Google"
-        httplib2.Http().request.side_effect = [
-            (mock.Mock(status=500), None),
-            (response, "who cares"),
+        response = mock.MagicMock(
+            status=200,
+            reason="OK",
+            headers={"metadata-flavor": "Google"},
+            read=mock.Mock(return_value=b"who cares"),
+        )
+        response.__enter__.return_value = response
+        self.mock_open.side_effect = [
+            urllib.error.HTTPError(
+                "", 500, "Server Error", {}, io.BytesIO(b"")
+            ),
+            response,
         ]
         self.assertTrue(self.GceAuthenticator.is_applicable())
 
     def testIsGce_MetadataFlavorIsNotGoogle(self):
-        response = mock.Mock(status=200)
-        response.get.return_value = None
-        httplib2.Http().request.return_value = (response, "who cares")
+        response = mock.MagicMock(
+            status=200,
+            reason="OK",
+            headers={},
+            read=mock.Mock(return_value=b"who cares"),
+        )
+        response.__enter__.return_value = response
+        self.mock_open.return_value = response
         self.assertFalse(self.GceAuthenticator.is_applicable())
-        response.get.assert_called_once_with("metadata-flavor")
 
     def testIsGce_ResultIsCached(self):
-        response = mock.Mock(status=200)
-        response.get.return_value = "Google"
-        httplib2.Http().request.side_effect = [(response, "who cares")]
+        response = mock.MagicMock(
+            status=200,
+            reason="OK",
+            headers={"metadata-flavor": "Google"},
+            read=mock.Mock(return_value=b"who cares"),
+        )
+        response.__enter__.return_value = response
+        self.mock_open.side_effect = [response]
         self.assertTrue(self.GceAuthenticator.is_applicable())
         self.assertTrue(self.GceAuthenticator.is_applicable())
-        httplib2.Http().request.assert_called_once()
+        self.mock_open.assert_called_once()
 
     def testGetAuthHeader_Error(self):
-        httplib2.Http().request.side_effect = httplib2.HttpLib2Error
+        self.mock_open.side_effect = urllib.error.URLError("error")
         self.assertAuthenticatedToken(None)
 
     def testGetAuthHeader_500(self):
-        httplib2.Http().request.return_value = (mock.Mock(status=500), None)
+        self.mock_open.side_effect = urllib.error.HTTPError(
+            "", 500, "Server Error", {}, io.BytesIO(b"")
+        )
         self.assertAuthenticatedToken(None)
 
     def testGetAuthHeader_Non200(self):
-        httplib2.Http().request.return_value = (mock.Mock(status=403), None)
+        self.mock_open.side_effect = urllib.error.HTTPError(
+            "", 403, "Forbidden", {}, io.BytesIO(b"")
+        )
         self.assertAuthenticatedToken(None)
 
     def testGetAuthHeader_OK(self):
-        httplib2.Http().request.return_value = (
-            mock.Mock(status=200),
-            '{"expires_in": 125, "token_type": "TYPE", "access_token": "TOKEN"}',
+        response = mock.MagicMock(
+            status=200,
+            reason="OK",
+            headers={},
+            read=mock.Mock(
+                return_value=b'{"expires_in": 125, "token_type": "TYPE", "access_token": "TOKEN"}'
+            ),
         )
+        response.__enter__.return_value = response
+        self.mock_open.return_value = response
         gerrit_util.time_time.return_value = 0
         self.assertAuthenticatedToken("TYPE TOKEN")
 
     def testGetAuthHeader_Cache(self):
-        httplib2.Http().request.return_value = (
-            mock.Mock(status=200),
-            '{"expires_in": 125, "token_type": "TYPE", "access_token": "TOKEN"}',
+        response = mock.MagicMock(
+            status=200,
+            reason="OK",
+            headers={},
+            read=mock.Mock(
+                return_value=b'{"expires_in": 125, "token_type": "TYPE", "access_token": "TOKEN"}'
+            ),
         )
+        response.__enter__.return_value = response
+        self.mock_open.return_value = response
         gerrit_util.time_time.return_value = 0
         self.assertAuthenticatedToken("TYPE TOKEN")
         self.assertAuthenticatedToken("TYPE TOKEN")
-        httplib2.Http().request.assert_called_once()
+        self.mock_open.assert_called_once()
 
     def testGetAuthHeader_CacheOld(self):
-        httplib2.Http().request.return_value = (
-            mock.Mock(status=200),
-            '{"expires_in": 125, "token_type": "TYPE", "access_token": "TOKEN"}',
+        response = mock.MagicMock(
+            status=200,
+            reason="OK",
+            headers={},
+            read=mock.Mock(
+                return_value=b'{"expires_in": 125, "token_type": "TYPE", "access_token": "TOKEN"}'
+            ),
         )
+        response.__enter__.return_value = response
+        self.mock_open.return_value = response
         gerrit_util.time_time.side_effect = [0, 100, 200]
         self.assertAuthenticatedToken("TYPE TOKEN")
         self.assertAuthenticatedToken("TYPE TOKEN")
-        self.assertEqual(2, len(httplib2.Http().request.mock_calls))
+        self.assertEqual(2, self.mock_open.call_count)
 
     def testAttemptAuthenticateWithReAuth(self):
         authn = self.GceAuthenticator()
@@ -397,6 +452,57 @@ class GitCredsAuthenticatorTest(unittest.TestCase):
         mock_get_access_token.assert_called_once()
         self.assertTrue(bypassable, msg=err_msg)
         self.assertEqual(err_msg, "")
+
+    @mock.patch("gerrit_util.EnsureAccountExists")
+    def testGerritAccountExists_Success(self, mock_ensure_account):
+        self.assertTrue(
+            gerrit_util.GitCredsAuthenticator.gerrit_account_exists(
+                "example.com"
+            )
+        )
+
+    @mock.patch(
+        "gerrit_util.EnsureAccountExists",
+        side_effect=auth.GitLoginRequiredError(),
+    )
+    def testGerritAccountExists_GitLoginRequired(self, mock_ensure_account):
+        self.assertFalse(
+            gerrit_util.GitCredsAuthenticator.gerrit_account_exists(
+                "example.com"
+            )
+        )
+
+    @mock.patch(
+        "gerrit_util.EnsureAccountExists",
+        side_effect=gerrit_util.GerritError(400, "Account missing"),
+    )
+    def testGerritAccountExists_400Error(self, mock_ensure_account):
+        self.assertFalse(
+            gerrit_util.GitCredsAuthenticator.gerrit_account_exists(
+                "example.com"
+            )
+        )
+
+    @mock.patch(
+        "gerrit_util.EnsureAccountExists",
+        side_effect=gerrit_util.GerritError(404, "Account missing"),
+    )
+    def testGerritAccountExists_404Error(self, mock_ensure_account):
+        self.assertFalse(
+            gerrit_util.GitCredsAuthenticator.gerrit_account_exists(
+                "example.com"
+            )
+        )
+
+    @mock.patch(
+        "gerrit_util.EnsureAccountExists",
+        side_effect=gerrit_util.GerritError(500, "Internal Server Error"),
+    )
+    def testGerritAccountExists_500ErrorRaises(self, mock_ensure_account):
+        with self.assertRaises(gerrit_util.GerritError):
+            gerrit_util.GitCredsAuthenticator.gerrit_account_exists(
+                "example.com"
+            )
 
     @mock.patch(
         "gerrit_util.GitCredsAuthenticator._is_usehttppath_set",
@@ -702,7 +808,10 @@ class GerritUtilTest(unittest.TestCase):
         gerrit_util.time_sleep.assert_called_once_with(12.0)
 
     def testReadHttpResponse_TimeoutAndSuccess(self):
-        conn = mock.Mock(req_params={"uri": "uri", "method": "method"})
+        conn = mock.Mock(
+            req_host="example.com",
+            req_params={"uri": "uri", "method": "method"},
+        )
         conn.request.side_effect = [
             socket.timeout("timeout"),
             (mock.Mock(status=200), b"content\xe2\x9c\x94"),
@@ -715,7 +824,10 @@ class GerritUtilTest(unittest.TestCase):
         gerrit_util.time_sleep.assert_called_once_with(12.0)
 
     def testReadHttpResponse_SetMaxTries(self):
-        conn = mock.Mock(req_params={"uri": "uri", "method": "method"})
+        conn = mock.Mock(
+            req_host="example.com",
+            req_params={"uri": "uri", "method": "method"},
+        )
         conn.request.side_effect = [
             (mock.Mock(status=409), b"error!"),
             (mock.Mock(status=409), b"error!"),
@@ -1028,6 +1140,49 @@ class GerritUtilTest(unittest.TestCase):
             body={"destination": "destination", "allow_conflicts": True},
         )
 
+    @mock.patch("gerrit_util.ReadHttpResponse")
+    @mock.patch("gerrit_util.CreateHttpConn")
+    def testGetPatchDefaults(self, mockCreateHttpConn, mockReadHttpResponse):
+        expected = b"From commit\nformatted patch\n"
+        mockReadHttpResponse.return_value = StringIO(
+            base64.b64encode(expected).decode()
+        )
+
+        result = gerrit_util.GetPatch("host", "change")
+
+        self.assertEqual(expected, result)
+        mockCreateHttpConn.assert_called_once_with(
+            "host",
+            "changes/change/revisions/current/patch",
+            reqtype="GET",
+        )
+        mockReadHttpResponse.assert_called_once_with(
+            mockCreateHttpConn.return_value
+        )
+
+    @mock.patch("gerrit_util.ReadHttpResponse")
+    @mock.patch("gerrit_util.CreateHttpConn")
+    def testGetPatchOptions(self, mockCreateHttpConn, mockReadHttpResponse):
+        mockReadHttpResponse.return_value = StringIO("")
+
+        gerrit_util.GetPatch(
+            "host",
+            "change",
+            revision="7",
+            path="src/file name.cc",
+            parent=2,
+            context=0,
+        )
+
+        mockCreateHttpConn.assert_called_once_with(
+            "host",
+            (
+                "changes/change/revisions/7/patch"
+                "?path=src%2Ffile+name.cc&parent=2&context=0"
+            ),
+            reqtype="GET",
+        )
+
 
 class SSOAuthenticatorTest(unittest.TestCase):
     @classmethod
@@ -1090,8 +1245,8 @@ class SSOAuthenticatorTest(unittest.TestCase):
                 "Authorization": "Basic REALLY_COOL_TOKEN",
             },
         )
-        self.assertEqual(parsed.proxy.proxy_host, b"localhost")
-        self.assertEqual(parsed.proxy.proxy_port, 12345)
+        self.assertEqual(parsed.proxy_host, "localhost")
+        self.assertEqual(parsed.proxy_port, 12345)
 
         c = parsed.cookies._cookies
         self.assertEqual(
@@ -1115,8 +1270,8 @@ class SSOAuthenticatorTest(unittest.TestCase):
                 "Authorization": "Basic REALLY_COOL_TOKEN",
             },
         )
-        self.assertEqual(info.proxy.proxy_host, b"localhost")
-        self.assertEqual(info.proxy.proxy_port, 12345)
+        self.assertEqual(info.proxy_host, "localhost")
+        self.assertEqual(info.proxy_port, 12345)
         c = info.cookies._cookies
         self.assertEqual(
             c["login.example.com"]["/"]["SSO"].value, "TUVFUE1PUlAK"
@@ -1155,6 +1310,163 @@ class SSOAuthenticatorTest(unittest.TestCase):
         out = self.sso.attempt_authenticate_with_reauth(conn, reauth_context)
         mockAuthenticate.assert_called()
         self.assertTrue(out)
+
+    @staticmethod
+    def _make_cookie(
+        name: str, value: str, domain: str
+    ) -> http.cookiejar.Cookie:
+        return http.cookiejar.Cookie(
+            version=0,
+            name=name,
+            value=value,
+            port=None,
+            port_specified=False,
+            domain=domain,
+            domain_specified=True,
+            domain_initial_dot=domain.startswith("."),
+            path="/",
+            path_specified=True,
+            secure=False,
+            expires=None,
+            discard=True,
+            comment=None,
+            comment_url=None,
+            rest={},
+        )
+
+    @staticmethod
+    def _make_http_response(
+        url: str,
+        status: int,
+        headers: dict[str, str],
+        body: bytes = b"",
+    ) -> urllib.response.addinfourl:
+        msg = email.message.Message()
+        for k, v in headers.items():
+            msg[k] = v
+        resp = urllib.response.addinfourl(io.BytesIO(body), msg, url, status)
+        resp.msg = resp.reason = "OK" if status == 200 else "Found"
+        return resp
+
+    def testAuthenticateSetsCookieJarAndUserAgent(self):
+        jar = http.cookiejar.CookieJar()
+        jar.set_cookie(self._make_cookie("sid", "val", ".google.com"))
+        sso_info = gerrit_util.SSOAuthenticator.SSOInfo(
+            proxy_host="127.0.0.1",
+            proxy_port=8080,
+            headers={"X-Custom": "1"},
+            cookies=jar,
+        )
+        conn = gerrit_util.HttpConn(
+            req_host="chromium-review.googlesource.com",
+            req_uri="https://chromium-review.googlesource.com/a/changes/",
+            req_method="GET",
+            req_headers={},
+            req_body=None,
+        )
+        with mock.patch.object(
+            self.sso, "_get_sso_info", return_value=sso_info
+        ):
+            self.sso.authenticate(conn)
+
+        self.assertEqual(conn.proxy, "http://127.0.0.1:8080")
+        self.assertIs(conn.cookie_jar, jar)
+        self.assertEqual(
+            conn.req_headers["User-Agent"], "git/0.0 (depot_tools)"
+        )
+        self.assertEqual(conn.req_headers["X-Custom"], "1")
+        self.assertEqual(
+            conn.req_uri,
+            "http://chromium-review.git.corp.google.com/a/changes/",
+        )
+
+    def testRedirectSendsAndPersistsCookies(self):
+        jar = http.cookiejar.CookieJar()
+        jar.set_cookie(self._make_cookie("session", "old", ".example.com"))
+        jar.set_cookie(
+            self._make_cookie("login_token", "secret", "login.example.com")
+        )
+        sso_info = gerrit_util.SSOAuthenticator.SSOInfo(
+            proxy_host="",
+            proxy_port=0,
+            headers={},
+            cookies=jar,
+        )
+        conn = gerrit_util.HttpConn(
+            req_host="review.example.com",
+            req_uri="https://review.example.com/a/changes/",
+            req_method="GET",
+            req_headers={},
+            req_body=None,
+        )
+        with mock.patch.object(
+            self.sso, "_get_sso_info", return_value=sso_info
+        ):
+            self.sso.authenticate(conn)
+        conn.proxy = None
+
+        seen_requests: list[tuple[str, Optional[str], Optional[str]]] = []
+
+        def fake_http_open(_handler, req: urllib.request.Request):
+            seen_requests.append(
+                (
+                    req.full_url,
+                    req.get_header("Cookie"),
+                    req.get_header("User-agent"),
+                )
+            )
+            step = len(seen_requests)
+            if step == 1:
+                return self._make_http_response(
+                    req.full_url,
+                    302,
+                    {"Location": "http://login.example.com/auth"},
+                )
+            if step == 2:
+                return self._make_http_response(
+                    req.full_url,
+                    302,
+                    {
+                        "Location": "http://review.example.com/a/changes/",
+                        "Set-Cookie": (
+                            "session=renewed; Domain=.example.com; Path=/"
+                        ),
+                    },
+                )
+            return self._make_http_response(req.full_url, 200, {}, b")]}'\n{}")
+
+        with mock.patch.object(
+            urllib.request.HTTPHandler, "http_open", autospec=True
+        ) as mock_http_open:
+            mock_http_open.side_effect = fake_http_open
+            resp, body = conn.request()
+
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(body, b")]}'\n{}")
+        self.assertEqual(
+            seen_requests,
+            [
+                (
+                    "http://review.example.com/a/changes/",
+                    "session=old",
+                    "git/0.0 (depot_tools)",
+                ),
+                (
+                    "http://login.example.com/auth",
+                    "session=old; login_token=secret",
+                    "git/0.0 (depot_tools)",
+                ),
+                (
+                    "http://review.example.com/a/changes/",
+                    "session=renewed",
+                    "git/0.0 (depot_tools)",
+                ),
+            ],
+        )
+        cookies_by_domain = {(c.domain, c.name): c.value for c in jar}
+        self.assertEqual(
+            cookies_by_domain[(".example.com", "session")], "renewed"
+        )
 
 
 class SSOHelperTest(unittest.TestCase):
@@ -1268,6 +1580,599 @@ class ShouldUseSSOTest(unittest.TestCase):
         email.assert_called_with(
             "fake-host.googlesource.com", "self", authenticator=mock.ANY
         )
+
+
+class EnsureAccountExistsTest(unittest.TestCase):
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList", return_value=["example.com:user@example.com"]
+    )
+    @mock.patch("gerrit_util.GetAccountDetails")
+    def testEnsureAccountExists_CachedWithEmail(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        gerrit_util.EnsureAccountExists("example.com")
+        mock_get_config_list.assert_called_once_with(
+            mock.ANY, "depot-tools.hosthasaccount"
+        )
+        mock_get_account.assert_not_called()
+
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch("scm.GIT.GetConfigList", return_value=["example.com"])
+    @mock.patch("gerrit_util.GetAccountDetails")
+    def testEnsureAccountExists_CachedLegacyHostOnly(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        gerrit_util.EnsureAccountExists("example.com")
+        mock_get_config_list.assert_called_once_with(
+            mock.ANY, "depot-tools.hosthasaccount"
+        )
+        mock_get_account.assert_not_called()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="new_user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=["example.com:old_user@example.com"],
+    )
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "new_user@example.com"},
+    )
+    def testEnsureAccountExists_AccountSwitchMiss(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        gerrit_util.EnsureAccountExists("example.com")
+        mock_get_account.assert_called_once_with(
+            "example.com", authenticator=None
+        )
+        mock_set_config.assert_called_once_with(
+            mock.ANY,
+            "depot-tools.hosthasaccount",
+            "example.com:new_user@example.com",
+            append=True,
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testEnsureAccountExists_UncachedSuccessWithEmail(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        gerrit_util.EnsureAccountExists("example.com")
+        mock_get_account.assert_called_once_with(
+            "example.com", authenticator=None
+        )
+        mock_set_config.assert_called_once_with(
+            mock.ANY,
+            "depot-tools.hosthasaccount",
+            "example.com:user@example.com",
+            append=True,
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value=None)
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testEnsureAccountExists_UncachedSuccessNoLocalEmail(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        gerrit_util.EnsureAccountExists("example.com")
+        mock_get_account.assert_called_once_with(
+            "example.com", authenticator=None
+        )
+        mock_set_config.assert_called_once_with(
+            mock.ANY,
+            "depot-tools.hosthasaccount",
+            "example.com",
+            append=True,
+        )
+
+    @mock.patch("scm.GIT.GetConfig", return_value=None)
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        side_effect=gerrit_util.GerritError(400, "Bad Request"),
+    )
+    def testEnsureAccountExists_NotFound400(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        with self.assertRaises(gerrit_util.GerritError) as ctx:
+            gerrit_util.EnsureAccountExists("example.com")
+        self.assertEqual(ctx.exception.http_status, 400)
+        self.assertIn(
+            "Account does not exist on Gerrit host 'example.com'",
+            str(ctx.exception),
+        )
+
+    @mock.patch("scm.GIT.GetConfig", return_value=None)
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch("gerrit_util.GetAccountDetails", return_value={})
+    def testEnsureAccountExists_NotFound404(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        with self.assertRaises(gerrit_util.GerritError) as ctx:
+            gerrit_util.EnsureAccountExists("example.com")
+        self.assertEqual(ctx.exception.http_status, 404)
+        self.assertIn(
+            "Account not found on Gerrit host 'example.com'", str(ctx.exception)
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=["example.com:user@example.com", "other.com"],
+    )
+    @mock.patch("gerrit_util.GetAccountDetails", return_value=None)
+    def testEnsureAccountExists_NotFound404InvalidatesCache(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        with self.assertRaises(gerrit_util.GerritError) as ctx:
+            gerrit_util.EnsureAccountExists("example.com", force=True)
+        self.assertEqual(ctx.exception.http_status, 404)
+        self.assertIn(
+            "Account not found on Gerrit host 'example.com'", str(ctx.exception)
+        )
+        mock_set_config.assert_has_calls(
+            [
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    None,
+                    modify_all=True,
+                ),
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    "other.com",
+                    append=True,
+                ),
+            ]
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList", return_value=["example.com:user@example.com"]
+    )
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testEnsureAccountExists_ForceBypassesCache(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        gerrit_util.EnsureAccountExists("example.com", force=True)
+        mock_get_account.assert_called_once_with(
+            "example.com", authenticator=None
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=["example.com:user@example.com", "other.com"],
+    )
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        side_effect=gerrit_util.GerritError(400, "Bad Request"),
+    )
+    def testEnsureAccountExists_InvalidatesCacheOnError(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        with self.assertRaises(gerrit_util.GerritError):
+            gerrit_util.EnsureAccountExists("example.com", force=True)
+        mock_set_config.assert_has_calls(
+            [
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    None,
+                    modify_all=True,
+                ),
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    "other.com",
+                    append=True,
+                ),
+            ]
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=[
+            "example.com:user@example.com",
+            "example.com:user@example.com.uk",
+            "other.com",
+        ],
+    )
+    def testInvalidateAccountCache(
+        self, mock_get_config_list, mock_get_config, mock_set_config
+    ):
+        gerrit_util.InvalidateAccountCache("example.com")
+        mock_set_config.assert_has_calls(
+            [
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    None,
+                    modify_all=True,
+                ),
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    "example.com:user@example.com.uk",
+                    append=True,
+                ),
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    "other.com",
+                    append=True,
+                ),
+            ]
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="User@Example.COM")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=["example.com:user@example.com"],
+    )
+    def testInvalidateAccountCache_CaseInsensitive(
+        self, mock_get_config_list, mock_get_config, mock_set_config
+    ):
+        gerrit_util.InvalidateAccountCache("HTTPS://EXAMPLE.COM/")
+        mock_set_config.assert_called_once_with(
+            mock.ANY, "depot-tools.hosthasaccount", None, modify_all=True
+        )
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=[
+            "host1.com:user1@example.com",
+            "host2.com:user2@example.com",
+            "example.com:user@example.com",
+        ],
+    )
+    def testInvalidateAccountCache_MultipleValuesUsesModifyAll(
+        self, mock_get_config_list, mock_get_config, mock_set_config
+    ):
+        gerrit_util.InvalidateAccountCache("example.com")
+        mock_set_config.assert_has_calls(
+            [
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    None,
+                    modify_all=True,
+                ),
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    "host1.com:user1@example.com",
+                    append=True,
+                ),
+                mock.call(
+                    mock.ANY,
+                    "depot-tools.hosthasaccount",
+                    "host2.com:user2@example.com",
+                    append=True,
+                ),
+            ]
+        )
+
+    @mock.patch("scm.GIT.GetConfig", return_value="User@Example.COM")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=["example.com:user@example.com"],
+    )
+    @mock.patch("gerrit_util.GetAccountDetails")
+    def testEnsureAccountExists_CaseInsensitiveHit(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        gerrit_util.EnsureAccountExists("HTTPS://EXAMPLE.COM/")
+        mock_get_account.assert_not_called()
+
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=["example.com:8080:user@example.com"],
+    )
+    @mock.patch("gerrit_util.GetAccountDetails")
+    def testEnsureAccountExists_BareHostWithPort(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        gerrit_util.EnsureAccountExists("example.com:8080")
+        mock_get_account.assert_not_called()
+
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList",
+        return_value=["example.com:user@example.com"],
+    )
+    @mock.patch("gerrit_util.GetAccountDetails")
+    def testEnsureAccountExists_ExplicitCwdPassed(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        gerrit_util.EnsureAccountExists("example.com", cwd="/custom/repo/path")
+        mock_get_config.assert_called_once_with(
+            "/custom/repo/path", "user.email"
+        )
+        mock_get_config_list.assert_called_once_with(
+            "/custom/repo/path", "depot-tools.hosthasaccount"
+        )
+        mock_get_account.assert_not_called()
+
+    @mock.patch(
+        "scm.GIT.SetConfig",
+        side_effect=subprocess2.CalledProcessError(
+            1, ["git", "config"], None, None, None
+        ),
+    )
+    @mock.patch("scm.GIT.GetConfig", return_value=None)
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"_account_id": 12345},
+    )
+    def testEnsureAccountExists_SetConfigFailureGraceful(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        gerrit_util.EnsureAccountExists("example.com")
+        mock_get_account.assert_called_once()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    def testInvalidateAccountCache_EmptyConfig(
+        self, mock_get_config_list, mock_set_config
+    ):
+        gerrit_util.InvalidateAccountCache("example.com")
+        mock_set_config.assert_not_called()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", side_effect=Exception("git error"))
+    @mock.patch("scm.GIT.GetConfigList", return_value=["other.com"])
+    def testInvalidateAccountCache_NoMatchingHost(
+        self, mock_get_config_list, mock_get_config, mock_set_config
+    ):
+        gerrit_util.InvalidateAccountCache("example.com")
+        mock_set_config.assert_not_called()
+
+    @mock.patch(
+        "scm.GIT.GetConfigList", side_effect=Exception("fatal git error")
+    )
+    def testInvalidateAccountCache_ExceptionSwallowed(
+        self, mock_get_config_list
+    ):
+        gerrit_util.InvalidateAccountCache("example.com")
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", side_effect=Exception("config error"))
+    @mock.patch("scm.GIT.GetConfigList", side_effect=Exception("config error"))
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testEnsureAccountExists_GetConfigExceptionsSwallowed(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        gerrit_util.EnsureAccountExists("example.com")
+        mock_get_account.assert_called_once()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList", return_value=["example.com:user@example.com"]
+    )
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        side_effect=gerrit_util.GerritError(500, "Internal Server Error"),
+    )
+    def testEnsureAccountExists_Non400GerritErrorDoesNotInvalidate(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        with self.assertRaises(gerrit_util.GerritError) as ctx:
+            gerrit_util.EnsureAccountExists("example.com", force=True)
+        self.assertEqual(ctx.exception.http_status, 500)
+        mock_set_config.assert_not_called()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList", return_value=["example.com:user@example.com"]
+    )
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        side_effect=auth.GitLoginRequiredError(),
+    )
+    def testEnsureAccountExists_AuthExceptionDoesNotInvalidate(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        with self.assertRaises(auth.GitLoginRequiredError):
+            gerrit_util.EnsureAccountExists("example.com", force=True)
+        mock_set_config.assert_not_called()
+
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch(
+        "scm.GIT.GetConfigList", return_value=["example.com:user@example.com"]
+    )
+    @mock.patch("gerrit_util.GetAccountDetails")
+    def testAsyncEnsureAccountExists_CachedFastReturn(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        join_fn = gerrit_util.AsyncEnsureAccountExists("example.com")
+        join_fn()
+        mock_get_account.assert_not_called()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testAsyncEnsureAccountExists_UncachedSuccess(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        join_fn = gerrit_util.AsyncEnsureAccountExists("example.com")
+        join_fn()
+        mock_get_account.assert_called_once()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testAsyncEnsureAccountExists_MultipleJoinCallsIdempotent(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        join_fn = gerrit_util.AsyncEnsureAccountExists("example.com")
+        join_fn()
+        join_fn()
+        mock_get_account.assert_called_once()
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testAsyncEnsureAccountExists_ConcurrentJoinThreadSafe(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        join_fn = gerrit_util.AsyncEnsureAccountExists("example.com")
+        barrier = threading.Barrier(4)
+        errors = []
+
+        def _caller():
+            try:
+                barrier.wait()
+                join_fn()
+            except Exception as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=_caller) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(errors, [])
+        mock_get_account.assert_called_once()
+
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        side_effect=gerrit_util.GerritError(400, "Bad Request"),
+    )
+    def testAsyncEnsureAccountExists_RaisesExceptionOnJoin(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        join_fn = gerrit_util.AsyncEnsureAccountExists("example.com")
+        with self.assertRaises(gerrit_util.GerritError):
+            join_fn()
+
+    @mock.patch("scm.GIT.GetConfig", return_value="user@example.com")
+    @mock.patch("scm.GIT.GetConfigList", return_value=[])
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        side_effect=SystemExit(1),
+    )
+    def testAsyncEnsureAccountExists_SystemExitPropagates(
+        self, mock_get_account, mock_get_config_list, mock_get_config
+    ):
+        join_fn = gerrit_util.AsyncEnsureAccountExists("example.com")
+        with self.assertRaises(SystemExit) as ctx:
+            join_fn()
+        self.assertEqual(ctx.exception.code, 1)
+
+    @mock.patch("scm.GIT.SetConfig")
+    @mock.patch("scm.GIT.GetConfig", side_effect=Exception("config error"))
+    @mock.patch("scm.GIT.GetConfigList", side_effect=Exception("config error"))
+    @mock.patch(
+        "gerrit_util.GetAccountDetails",
+        return_value={"email": "user@example.com"},
+    )
+    def testAsyncEnsureAccountExists_GetConfigExceptionsSwallowed(
+        self,
+        mock_get_account,
+        mock_get_config_list,
+        mock_get_config,
+        mock_set_config,
+    ):
+        join_fn = gerrit_util.AsyncEnsureAccountExists("example.com")
+        join_fn()
+        mock_get_account.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -9,7 +9,6 @@
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "components/country_codes/country_codes.h"
-#include "components/metrics/private_metrics/puma_histogram_functions.h"
 #include "components/metrics/profile_metrics_service.h"
 #include "components/regional_capabilities/program_settings.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
@@ -101,6 +100,8 @@ std::string ToString(SearchEngineChoiceScreenConditions condition) {
       return "EligibleForRestore";
     case SearchEngineChoiceScreenConditions::kUnavailableCurrentLocation:
       return "UnavailableCurrentLocation";
+    case SearchEngineChoiceScreenConditions::kAlreadyCompletedImported:
+      return "AlreadyCompletedImported";
   }
   NOTREACHED();
 }
@@ -134,6 +135,7 @@ bool IsEligible(SearchEngineChoiceScreenConditions condition) {
     case SearchEngineChoiceScreenConditions::
         kHasNonHighlightablePrepopulatedSearchEngine:
     case SearchEngineChoiceScreenConditions::kManaged:
+    case SearchEngineChoiceScreenConditions::kAlreadyCompletedImported:
       return false;
   }
   NOTREACHED();
@@ -178,9 +180,6 @@ void RecordFunnelStage(
     metrics::ProfileMetricsService& profile_metrics_service) {
   profile_metrics_service.UmaHistogramEnumeration(
       "RegionalCapabilities.FunnelStage.Reported", stage);
-  metrics::private_metrics::PumaHistogramEnumeration(
-      metrics::private_metrics::PumaType::kRc,
-      "PUMA.RegionalCapabilities.FunnelStage.Reported", stage);
 }
 
 void RecordEligibilityFunnelStageDetails(
@@ -188,9 +187,6 @@ void RecordEligibilityFunnelStageDetails(
     metrics::ProfileMetricsService& profile_metrics_service) {
   profile_metrics_service.UmaHistogramEnumeration(
       "RegionalCapabilities.FunnelStage.Eligibility", conditions);
-  metrics::private_metrics::PumaHistogramEnumeration(
-      metrics::private_metrics::PumaType::kRc,
-      "PUMA.RegionalCapabilities.FunnelStage.Eligibility", conditions);
 }
 
 void RecordTriggeringFunnelStageDetails(
@@ -198,9 +194,6 @@ void RecordTriggeringFunnelStageDetails(
     metrics::ProfileMetricsService& profile_metrics_service) {
   profile_metrics_service.UmaHistogramEnumeration(
       "RegionalCapabilities.FunnelStage.Triggering", conditions);
-  metrics::private_metrics::PumaHistogramEnumeration(
-      metrics::private_metrics::PumaType::kRc,
-      "PUMA.RegionalCapabilities.FunnelStage.Triggering", conditions);
 }
 
 void RecordActiveRegionalProgram(

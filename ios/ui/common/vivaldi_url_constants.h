@@ -20,6 +20,7 @@ extern NSString* const vVivaldiRecoverUsernameUrl;
 extern NSString* const vVivaldiRecoverPasswordUrl;
 extern NSString* const vVivaldiProfileUrl;
 extern NSString* const vVivaldiDirectMatchLearnMoreUrl;
+extern NSString* const vVivaldiDonationUrl;
 
 extern const char vVivaldiSyncStatusUrl[];
 extern const char vVivaldiBugReportURL[];

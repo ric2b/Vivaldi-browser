@@ -25,12 +25,6 @@ BASE_FEATURE(kAllowWindowCaptureExclusionInRemoteSessions,
 // stable.
 BASE_FEATURE(kApplyInitialUrlToWebContents, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// When disabled, HWNDMessageHandler is synchronously deleted when handling
-// WM_NCDESTROY. When enabled, HWNDMessageHandler's deletion is deferred by
-// posting a task to the UI task runner.
-BASE_FEATURE(kDeferHWNDMessageHandlerDestruction,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Enables input protection by blocking interaction with views that are
 // currently or were recently obscured by always-on-top windows, and prevents
 // unintended events on security-sensitive UI that appears and activates
@@ -44,16 +38,26 @@ BASE_FEATURE(kEnableInputProtection, base::FEATURE_DISABLED_BY_DEFAULT);
 // crbug.com/370856871.
 BASE_FEATURE(kEnableTouchDragCursorSync, base::FEATURE_ENABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_WIN)
+// When enabled, DesktopWindowTreeHostWin ensures HandleDestroying() is called
+// in HandleDestroyed() if WM_DESTROY was dropped before WM_NCDESTROY; see
+// https://crbug.com/330804494 and https://crbug.com/540755275.
+BASE_FEATURE(kHandleMissingWmDestroy, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif
+
 // Used to enable keyboard-accessible tooltips in Views UI, as opposed
 // to kKeyboardAccessibleTooltip in //ui/base/ui_base_features.cc.
 BASE_FEATURE(kKeyboardAccessibleTooltipInViews,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, NativeViewHost controls the layers of the native view.
-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
 BASE_FEATURE(kNativeViewHostManagesLayers, base::FEATURE_ENABLED_BY_DEFAULT);
-#else
-BASE_FEATURE(kNativeViewHostManagesLayers, base::FEATURE_DISABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_MAC)
+// When enabled, tell the browser compositor when the window is hidden, to allow
+// it to reclaim resources.
+BASE_FEATURE(kNotifyCompositorOfWindowVisibilityOnMacOs,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
 
 }  // namespace views::features

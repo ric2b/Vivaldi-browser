@@ -98,14 +98,10 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
   Color GetCurrentColor() const final;
 
   MemoryManagedPaintCanvas* GetOrCreatePaintCanvas() final;
-  using BaseRenderingContext2D::GetPaintCanvas;  // Pull the non-const overload.
-  const MemoryManagedPaintCanvas* GetPaintCanvas() const final;
-  const MemoryManagedPaintRecorder* Recorder() const final;
+  void RecordingCleared() override;
 
   void WillDraw(const gfx::Rect& dirty_rect,
                 CanvasPerformanceMonitor::DrawType) final;
-
-  void FlushIfRecordingLimitExceeded();
 
   // FlushForImageObserver implementation
   void OnFlushForImage(cc::PaintImage::ContentId content_id) override;
@@ -154,6 +150,7 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
 
   bool InitializeResourceProvider() override;
   bool IsResourceProviderValid() const;
+  void ResetResourceProvider();
 
   std::unique_ptr<Canvas2DResourceProvider> shared_image_provider_;
   std::unique_ptr<Canvas2DBitmapProvider> bitmap_provider_;

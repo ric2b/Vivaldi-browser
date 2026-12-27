@@ -54,10 +54,11 @@ export interface ViewInput {
   data: CookieData[];
   selectedKey?: string;
   editable?: boolean;
+  deletable?: boolean;
   renderInline?: boolean;
   portBindingEnabled?: boolean;
   schemeBindingEnabled?: boolean;
-  onEdit: (data: CookieData, columnId: string, valueBeforeEditing: string, newText: string) => void;
+  onEdit: (data: CookieData, columnId: string, valueBeforeEditing: string|boolean, newText: string|boolean) => void;
   onCreate: (data: CookieData) => void;
   onRefresh: () => void;
   onDelete: (data: CookieData) => void;
@@ -71,119 +72,125 @@ type ViewFunction = (input: ViewInput, output: object, target: HTMLElement) => v
 type AttributeWithIcon = SDK.Cookie.Attribute.NAME|SDK.Cookie.Attribute.VALUE|SDK.Cookie.Attribute.DOMAIN|
                          SDK.Cookie.Attribute.PATH|SDK.Cookie.Attribute.SECURE|SDK.Cookie.Attribute.SAME_SITE;
 
-type CookieData = Partial<Record<SDK.Cookie.Attribute, string>>&{
-  name: string,
-  value: string,
-}&{
-  key?: string,
-  flagged?: boolean,
-  icons?: Partial<Record<AttributeWithIcon, Icon>>,
-  priorityValue?: number,
-  expiresTooltip?: string,
-  dirty?: boolean,
-  inactive?: boolean,
-};
+type BooleanAttributes =
+    SDK.Cookie.Attribute.HTTP_ONLY|SDK.Cookie.Attribute.SECURE|SDK.Cookie.Attribute.HAS_CROSS_SITE_ANCESTOR;
+type CookieData = Partial<Record<Exclude<SDK.Cookie.Attribute, BooleanAttributes>, string>>&
+    Partial<Record<BooleanAttributes, string|boolean>>&{
+      name: string,
+      value: string,
+    }&{
+      key?: string,
+      flagged?: boolean,
+      icons?: Partial<Record<AttributeWithIcon, Icon>>,
+      priorityValue?: number,
+      expiresTooltip?: string,
+      dirty?: boolean,
+      inactive?: boolean,
+    };
 
 const {repeat, ifDefined} = Directives;
 
 const UIStrings = {
   /**
-   * @description Cookie table cookies table expires session value in Cookies Table of the Cookies table in the Application panel
+   * @description Table cell text in the expires or max-age column indicating that the cookie expires at the end of the session.
    */
   session: 'Session',
   /**
-   * @description Text for the name of something
+   * @description Header for the cookie name column in the cookies table.
    */
   name: 'Name',
   /**
-   * @description Text for the value of something
+   * @description Header for the cookie value column in the cookies table.
    */
   value: 'Value',
   /**
-   * @description Text for the size of something
+   * @description Header for the cookie size column in the cookies table.
    */
   size: 'Size',
   /**
-   * @description Text for the "Domain" of the cookie
+   * @description Header for the cookie domain column in the cookies table.
    * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#domaindomain-value
    */
   domain: 'Domain',
   /**
-   * @description Text for the "Path" of the cookie
+   * @description Header for the cookie path column in the cookies table.
    * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#pathpath-value
    */
   path: 'Path',
   /**
-   * @description Text for the "Secure" property of the cookie
+   * @description Header for the secure attribute column in the cookies table.
    * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#secure
    */
   secure: 'Secure',
   /**
-   * @description Text for the "Partition Key Site" property of the cookie
+   * @description Header for the partition key site column in the cookies table.
    * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#partitioned
    */
-  partitionKeySite: 'Partition Key Site',
+  partitionKeySite: 'Partition key site',
   /**
-   * @description Text for the "Priority" property of the cookie
-   * Contains Low, Medium (default), or High if using deprecated cookie Priority attribute.
+   * @description Header for the priority attribute column in the cookies table. Contains Low, Medium (default), or High if using deprecated cookie Priority attribute.
    * https://bugs.chromium.org/p/chromium/issues/detail?id=232693
    */
   priority: 'Priority',
   /**
-   * @description Data grid name for Editable Cookies data grid
+   * @description Accessible name for the editable cookies table.
    */
-  editableCookies: 'Editable Cookies',
+  editableCookies: 'Editable cookies',
   /**
-   * @description Text for web cookies
+   * @description Accessible name for the cookies table.
    */
   cookies: 'Cookies',
   /**
-   * @description Text for something not available
+   * @description Table cell text indicating that a cookie property is not available.
    */
   na: 'N/A',
   /**
-   * @description Text for Context Menu entry
+   * @description Context menu item in the cookies table to show network requests associated with the selected cookie.
    */
   showRequestsWithThisCookie: 'Show requests with this cookie',
   /**
-   * @description Text for Context Menu entry
+   * @description Context menu item in the cookies table to show the issue associated with the selected cookie.
    */
   showIssueAssociatedWithThis: 'Show issue associated with this cookie',
   /**
-   * @description Tooltip for the cell that shows the sourcePort property of a cookie in the cookie table. The source port is numberic attribute of a cookie.
+   * @description Tooltip text for the source port column cell in the cookies table. The source port is a numeric attribute indicating the port number (1-65535) on which the cookie was set, or -1 if unknown.
    */
   sourcePortTooltip:
       'Shows the source port (range 1-65535) the cookie was set on. If the port is unknown, this shows -1.',
   /**
-   * @description Tooltip for the cell that shows the sourceScheme property of a cookie in the cookie table. The source scheme is a trinary attribute of a cookie.
+   * @description Tooltip text for the source scheme column cell in the cookies table. The source scheme is a trinary (three-state) attribute indicating whether the cookie was set on a secure scheme (`Secure`), non-secure scheme (`NonSecure`), or unset (`Unset`).
    */
   sourceSchemeTooltip:
       'Shows the source scheme (`Secure`, `NonSecure`) the cookie was set on. If the scheme is unknown, this shows `Unset`.',
   /**
-   * @description Text for the date column displayed if the expiration time of the cookie is extremely far out in the future.
+   * @description Table cell text in the expires column when the expiration time of the cookie is in the far future.
    * @example {+275760-09-13T00:00:00.000Z} date
    */
   timeAfter: 'after {date}',
   /**
-   * @description Tooltip for the date column displayed if the expiration time of the cookie is extremely far out in the future.
+   * @description Tooltip text in the expires column when the expiration time of the cookie is in the far future.
    * @example {+275760-09-13T00:00:00.000Z} date
    * @example {9001628746521180} seconds
    */
   timeAfterTooltip: 'The expiration timestamp is {seconds}, which corresponds to a date after {date}',
   /**
-   * @description Text to be show in the Partition Key column in case it is an opaque origin.
+   * @description Table cell text in the partition key site column when the origin is opaque.
    */
   opaquePartitionKey: '(opaque)',
   /**
-   * @description Tooltip for the disabled AI button on HttpOnly cookies, explaining why they cannot be debugged.
+   * @description Tooltip for the disabled AI button on HttpOnly cookies explaining why they cannot be added as context.
    */
-  httpOnlyCookiesCannotBeAdded: 'HttpOnly cookies cannot be added as context',
+  httpOnlyCookiesCannotBeAdded: 'HttpOnly cookies can’t be added as context',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('ui/legacy/components/cookie_table/CookiesTable.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 const i18nLazyString = i18n.i18n.getLazilyComputedLocalizedString.bind(undefined, str_);
 
 const expiresSessionValue = i18nLazyString(UIStrings.session);
+
+function isFlagAttribute(attribute: SDK.Cookie.Attribute): attribute is BooleanAttributes {
+  return attribute === SDK.Cookie.Attribute.HTTP_ONLY || attribute === SDK.Cookie.Attribute.SECURE;
+}
 
 export interface CookiesTableData {
   cookies: SDK.Cookie.Cookie[];
@@ -227,6 +234,7 @@ export class CookiesTable extends UI.Widget.VBox {
                id="cookies-table"
                striped
                ?inline=${input.renderInline}
+               ?deletable=${input.deletable}
                @create=${(e: CustomEvent<CookieData>) => input.onCreate(e.detail)}
                @refresh=${input.onRefresh}
                @deselect=${() => input.onSelect(undefined)}
@@ -280,13 +288,13 @@ export class CookiesTable extends UI.Widget.VBox {
                 </th>` : ''}
               </tr>
               ${repeat(this.data, cookie => cookie.key, cookie => {
-                const isHttpOnly = cookie['http-only'] === 'true';
+                const isHttpOnly = Boolean(cookie['http-only']);
                 return html`
                 <tr ?selected=${cookie.key === input.selectedKey}
                     ?inactive=${cookie.inactive}
                     ?dirty=${cookie.dirty}
                     ?highlighted=${cookie.flagged}
-                    @edit=${(e: CustomEvent<{columnId: string, valueBeforeEditing: string, newText: string}>) =>
+                    @edit=${(e: CustomEvent<{columnId: string, valueBeforeEditing: string|boolean, newText: string|boolean}>) =>
                        input.onEdit(cookie, e.detail.columnId, e.detail.valueBeforeEditing, e.detail.newText)}
                     @delete=${()=> input.onDelete(cookie)}
                     @contextmenu=${(e: CustomEvent<UI.ContextMenu.ContextMenu>) => input.onContextMenu(cookie, e.detail)}
@@ -442,6 +450,7 @@ export class CookiesTable extends UI.Widget.VBox {
       data: this.data,
       selectedKey: this.selectedKey,
       editable: this.#editable,
+      deletable: Boolean(this.#deleteCallback),
       renderInline: this.renderInline,
       schemeBindingEnabled: this.schemeBindingEnabled,
       portBindingEnabled: this.portBindingEnabled,
@@ -479,7 +488,8 @@ export class CookiesTable extends UI.Widget.VBox {
     }
   }
 
-  private onUpdateCookie(oldData: CookieData, columnIdentifier: string, _oldText: string, newText: string): void {
+  private onUpdateCookie(oldData: CookieData, columnIdentifier: string, _oldText: string|boolean,
+                         newText: string|boolean): void {
     const oldCookie = this.cookies.find(cookie => cookie.key() === oldData.key);
     if (!oldCookie) {
       return;
@@ -547,7 +557,14 @@ export class CookiesTable extends UI.Widget.VBox {
              of [SDK.Cookie.Attribute.DOMAIN, SDK.Cookie.Attribute.PATH, SDK.Cookie.Attribute.HTTP_ONLY,
                  SDK.Cookie.Attribute.SECURE, SDK.Cookie.Attribute.SAME_SITE, SDK.Cookie.Attribute.SOURCE_SCHEME]) {
       if (attribute in data) {
-        cookie.addAttribute(attribute, data[attribute]);
+        const value = data[attribute];
+        if (isFlagAttribute(attribute)) {
+          if (value === true) {
+            cookie.addAttribute(attribute);
+          }
+        } else {
+          cookie.addAttribute(attribute, value);
+        }
       }
     }
     if (data.expires && data.expires !== expiresSessionValue()) {
@@ -559,11 +576,8 @@ export class CookiesTable extends UI.Widget.VBox {
           Number.parseInt(data[SDK.Cookie.Attribute.SOURCE_PORT] || '', 10) || undefined);
     }
     if (data[SDK.Cookie.Attribute.PARTITION_KEY_SITE]) {
-      cookie.setPartitionKey(
-          data[SDK.Cookie.Attribute.PARTITION_KEY_SITE],
-          Boolean(
-              data[SDK.Cookie.Attribute.HAS_CROSS_SITE_ANCESTOR] ? data[SDK.Cookie.Attribute.HAS_CROSS_SITE_ANCESTOR] :
-                                                                   false));
+      cookie.setPartitionKey(data[SDK.Cookie.Attribute.PARTITION_KEY_SITE],
+                             data[SDK.Cookie.Attribute.HAS_CROSS_SITE_ANCESTOR] === true);
     }
     cookie.setSize(data[SDK.Cookie.Attribute.NAME].length + data[SDK.Cookie.Attribute.VALUE].length);
     return cookie;
@@ -578,7 +592,11 @@ export class CookiesTable extends UI.Widget.VBox {
              of [SDK.Cookie.Attribute.HTTP_ONLY, SDK.Cookie.Attribute.SECURE, SDK.Cookie.Attribute.SAME_SITE,
                  SDK.Cookie.Attribute.SOURCE_SCHEME, SDK.Cookie.Attribute.SOURCE_PORT]) {
       if (cookie.hasAttribute(attribute)) {
-        data[attribute] = String(cookie.getAttribute(attribute) ?? true);
+        if (isFlagAttribute(attribute)) {
+          data[attribute] = true;
+        } else {
+          data[attribute] = String(cookie.getAttribute(attribute) ?? true);
+        }
       }
     }
     data[SDK.Cookie.Attribute.DOMAIN] = cookie.domain() || (isRequest ? i18nString(UIStrings.na) : '');
@@ -596,7 +614,7 @@ export class CookiesTable extends UI.Widget.VBox {
     }
     data[SDK.Cookie.Attribute.PARTITION_KEY_SITE] =
         cookie.partitionKeyOpaque() ? i18nString(UIStrings.opaquePartitionKey).toString() : cookie.topLevelSite();
-    data[SDK.Cookie.Attribute.HAS_CROSS_SITE_ANCESTOR] = cookie.hasCrossSiteAncestor() ? 'true' : '';
+    data[SDK.Cookie.Attribute.HAS_CROSS_SITE_ANCESTOR] = cookie.hasCrossSiteAncestor();
     data[SDK.Cookie.Attribute.SIZE] = String(cookie.size());
     data[SDK.Cookie.Attribute.PRIORITY] = cookie.priority();
     data.priorityValue = ['Low', 'Medium', 'High'].indexOf(cookie.priority());

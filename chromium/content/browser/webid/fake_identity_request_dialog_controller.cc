@@ -97,7 +97,7 @@ bool FakeIdentityRequestDialogController::ShowErrorDialog(
     DismissCallback dismiss_callback,
     MoreDetailsCallback more_details_callback) {
   if (!is_interception_enabled_) {
-    DCHECK(dismiss_callback);
+    CHECK(dismiss_callback, base::NotFatalUntil::M158);
     // We don't need to call PostTask here because we're returning false.
     std::move(dismiss_callback).Run(DismissReason::kOther);
     return false;
@@ -149,9 +149,9 @@ void FakeIdentityRequestDialogController::ShowUrl(LinkType link_type,
     return;
   }
 
-  OpenURLParams params(
-      url, Referrer(), WindowOpenDisposition::NEW_FOREGROUND_TAB,
-      ui::PAGE_TRANSITION_AUTO_TOPLEVEL, /*is_renderer_initiated=*/false);
+  OpenURLParams params = OpenURLParams::CreateBrowserInitiated(
+      url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   web_contents_->GetDelegate()->OpenURLFromTab(
       web_contents_, params, /*navigation_handle_callback=*/{});
 }
@@ -160,16 +160,16 @@ WebContents* FakeIdentityRequestDialogController::ShowModalDialog(
     const GURL& url,
     blink::mojom::RpMode rp_mode,
     DismissCallback dismiss_callback,
-    ShownModalAsyncCallback on_shown_async) {
+    ShownModalAsyncCallback on_shown_async,
+    NativeAppResultCallback native_result_callback) {
   if (!web_contents_) {
     return nullptr;
   }
 
   popup_dismiss_callback_ = std::move(dismiss_callback);
   // This follows the code in FedCmModalDialogView::ShowPopupWindow.
-  OpenURLParams params(url, Referrer(), WindowOpenDisposition::NEW_POPUP,
-                       ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
-                       /*is_renderer_initiated=*/false);
+  OpenURLParams params = OpenURLParams::CreateBrowserInitiated(
+      url, WindowOpenDisposition::NEW_POPUP, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   popup_window_ = web_contents_->GetDelegate()->OpenURLFromTab(
       web_contents_, params, /*navigation_handle_callback=*/{});
   Observe(popup_window_);
@@ -190,10 +190,14 @@ void FakeIdentityRequestDialogController::CloseModalDialog() {
 }
 
 void FakeIdentityRequestDialogController::WebContentsDestroyed() {
-  if (popup_dismiss_callback_) {
-    std::move(popup_dismiss_callback_).Run(DismissReason::kOther);
-  }
   popup_window_ = nullptr;
+  if (popup_dismiss_callback_) {
+    // Running `popup_dismiss_callback_` can trigger FedCM cleanup and delete
+    // `this`. Run it asynchronously to avoid destroying `this` while still
+    // handling the WebContentsDestroyed observer notification.
+    PostTask(FROM_HERE, base::BindOnce(std::move(popup_dismiss_callback_),
+                                       DismissReason::kOther));
+  }
 }
 
 void FakeIdentityRequestDialogController::RequestIdPRegistrationPermision(

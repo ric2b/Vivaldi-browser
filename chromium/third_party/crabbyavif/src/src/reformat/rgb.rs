@@ -240,6 +240,24 @@ impl Image {
         }
     }
 
+    // This function may not be used in some configurations.
+    #[allow(dead_code)]
+    pub fn pixel_slice(&self) -> AvifResult<&[u8]> {
+        self.pixels
+            .as_ref()
+            .ok_or(AvifError::NoContent)?
+            .slice(0, checked_mul!(self.height, self.row_bytes)?)
+    }
+
+    // This function may not be used in some configurations.
+    #[allow(dead_code)]
+    pub fn pixel_mut_slice(&mut self) -> AvifResult<&mut [u8]> {
+        self.pixels
+            .as_mut()
+            .ok_or(AvifError::NoContent)?
+            .slice_mut(0, checked_mul!(self.height, self.row_bytes)?)
+    }
+
     pub fn row(&self, row: u32) -> AvifResult<&[u8]> {
         self.pixels
             .as_ref()
@@ -272,11 +290,11 @@ impl Image {
         let row_bytes = checked_mul!(self.width, self.pixel_size())?;
         if self.channel_size() == 1 {
             let buffer_size: usize = usize_from_u32(checked_mul!(row_bytes, self.height)?)?;
-            let buffer: Vec<u8> = vec![0; buffer_size];
+            let buffer: Vec<u8> = try_vec_exact![0; buffer_size]?;
             self.pixels = Some(Pixels::Buffer(buffer));
         } else {
             let buffer_size: usize = usize_from_u32(checked_mul!(row_bytes / 2, self.height)?)?;
-            let buffer: Vec<u16> = vec![0; buffer_size];
+            let buffer: Vec<u16> = try_vec_exact![0; buffer_size]?;
             self.pixels = Some(Pixels::Buffer16(buffer));
         }
         self.row_bytes = row_bytes;

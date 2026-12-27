@@ -42,6 +42,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_scroll_result.h"
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/layout/geometry/physical_rect.h"
+#include "third_party/blink/renderer/core/layout/map_coordinates_flags.h"
 #include "third_party/blink/renderer/core/loader/history_item.h"
 #include "third_party/blink/renderer/core/scroll/scroll_promise_resolver.h"
 #include "third_party/blink/renderer/core/scroll/scroll_types.h"
@@ -83,8 +84,6 @@ class ScrollAnimatorBase;
 struct SerializedAnchor;
 class ScrollMarkerGroupPseudoElement;
 class TextOverflowPostLayoutSnapshot;
-
-using MainThreadScrollingReasons = uint32_t;
 
 enum IncludeScrollbarsInRect {
   kExcludeScrollbars,
@@ -314,24 +313,9 @@ class CORE_EXPORT ScrollableArea : public GarbageCollectedMixin {
   // invalidation.
   void SetScrollControlsNeedFullPaintInvalidation();
 
-  // Convert points and rects between the scrollbar and its containing
-  // EmbeddedContentView. The client needs to implement these in order to be
-  // aware of layout effects like CSS transforms.
-  virtual gfx::Rect ConvertFromScrollbarToContainingEmbeddedContentView(
-      const Scrollbar& scrollbar,
-      const gfx::Rect& scrollbar_rect) const {
-    gfx::Rect local_rect = scrollbar_rect;
-    local_rect.Offset(scrollbar.Location().OffsetFromOrigin());
-    return local_rect;
-  }
   virtual gfx::Point ConvertFromContainingEmbeddedContentViewToScrollbar(
       const Scrollbar& scrollbar,
       const gfx::Point& parent_point) const {
-    NOTREACHED();
-  }
-  virtual gfx::Point ConvertFromScrollbarToContainingEmbeddedContentView(
-      const Scrollbar& scrollbar,
-      const gfx::Point& scrollbar_point) const {
     NOTREACHED();
   }
   virtual gfx::Point ConvertFromRootFrame(
@@ -371,11 +355,23 @@ class CORE_EXPORT ScrollableArea : public GarbageCollectedMixin {
       const gfx::PointF& position) const {
     return position.OffsetFromOrigin();
   }
-  virtual gfx::Vector2d ScrollOffsetInt() const = 0;
   virtual ScrollOffset GetScrollOffset() const = 0;
-  // Returns a floored version of the scroll offset as the web-exposed scroll
-  // offset to ensure web compatibility in DOM APIs.
-  virtual ScrollOffset GetWebExposedScrollOffset() const;
+  gfx::Vector2d PixelSnappedScrollOffset() const {
+    return SnapScrollOffsetToPhysicalPixels(GetScrollOffset());
+  }
+  // Returns the scroll offset for DOM API. The caller should convert the
+  // returned value from physical pixels to DIPs for DOM API.
+  ScrollOffset GetWebExposedScrollOffset() const {
+    if (RuntimeEnabledFeatures::FractionalScrollOffsetsForWebAPIEnabled()) {
+      return GetScrollOffset();
+    }
+    // Returns the scroll offset snapped to physical pixels as the web-exposed
+    // scroll offset to ensure web compatibility in DOM APIs. Note that when
+    // this is converted to DIPs for DOM API, the result can still be fractional
+    // at a physical pixel granularity (1.0 / device_pixel_ratio in most cases).
+    // TODO(crbug.com/40384509): Enable full fractional scroll offsets.
+    return ScrollOffset(PixelSnappedScrollOffset());
+  }
   ScrollOffset GetScrollOffsetForScrollMarkerUpdate();
   virtual gfx::Vector2d MinimumScrollOffsetInt() const = 0;
   virtual ScrollOffset MinimumScrollOffset() const {
@@ -518,7 +514,7 @@ class CORE_EXPORT ScrollableArea : public GarbageCollectedMixin {
   // considered to be in the coordinate space of the overflow rect.
   virtual gfx::QuadF LocalToVisibleContentQuad(const gfx::QuadF&,
                                                const LayoutObject*,
-                                               unsigned = 0) const;
+                                               MapCoordinatesFlags = {}) const;
 
   virtual bool IsPaintLayerScrollableArea() const { return false; }
   virtual bool IsRootFrameViewport() const { return false; }
@@ -684,6 +680,7 @@ class CORE_EXPORT ScrollableArea : public GarbageCollectedMixin {
   bool HasBeenDisposed() const { return has_been_disposed_; }
 
   virtual const Document* GetDocument() const;
+  bool IsLatchedForGestureScroll() const;
 
   // Resolves into un-zoomed physical pixels a scroll |delta| based on its
   // ScrollGranularity units.

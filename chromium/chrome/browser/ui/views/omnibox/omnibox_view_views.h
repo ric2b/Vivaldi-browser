@@ -129,12 +129,15 @@ class OmniboxViewViews
   // Called when the window's active tab changes.
   void OnTabChanged(content::WebContents* web_contents);
 
-  // Called to clear the saved state for |web_contents|.
+  // Called to clear the saved state for `web_contents`.
   void ResetTabState(content::WebContents* web_contents);
 
-  // Updates the saved state for |web_contents| with the provided |text|.
+  // Updates the saved state for `web_contents` with the provided `text` and
+  // optional cursor position. The cursor position is clamped to the text
+  // bounds.
   static void SetUserTextForTab(content::WebContents* web_contents,
-                                const std::u16string& text);
+                                const std::u16string& text,
+                                size_t cursor_position = std::u16string::npos);
 
   // Installs the placeholder text with the name of the current default search
   // provider. For example, if Google is the default search provider, this shows
@@ -168,18 +171,23 @@ class OmniboxViewViews
   void EnterKeywordModeForDefaultSearchProvider() override;
   bool IsSelectAll() const override;
   gfx::Range GetSelectionBounds() const override;
+  void SetSelectionBounds(gfx::Range selection) override;
+  bool HasSelection() const override;
   void SelectAll(bool reversed) override;
   void RevertAll() override;
   void SetFocus(bool is_user_initiated) override;
+  bool is_user_initiated_focus() const { return is_user_initiated_focus_; }
   void ApplyFocusRingToAimButton(bool focus_aim) override;
   bool AimButtonVisible() const override;
   bool IsImeShowingPopup() const override;
 
   // views::Textfield:
   gfx::Size GetMinimumSize() const override;
+  bool SupportsDrag() const override;
   bool OnMousePressed(const ui::MouseEvent& event) override;
   bool OnMouseDragged(const ui::MouseEvent& event) override;
   void OnMouseReleased(const ui::MouseEvent& event) override;
+  void OnMouseCaptureLost() override;
   void OnPaint(gfx::Canvas* canvas) override;
   void ExecuteCommand(int command_id, int event_flags) override;
   void OnInputMethodChanged() override;
@@ -215,6 +223,16 @@ class OmniboxViewViews
                           bool value,
                           const gfx::Range& range);
 
+  // Whether the client has a Full WebUI Omnibox. Constant for
+  // the lifetime of the window. Use for structural decisions: tab state
+  // ownership, painting, accessibility.
+  bool IsFullWebUIOmnibox() const override;
+  // Whether the Full WebUI Omnibox's WebUI has loaded and taken over. Flips
+  // false->true once, asynchronously. Use for behavioral decisions: focus,
+  // selection, caret and mouse gestures, all of which the Views omnibox must
+  // keep handling normally until the handoff completes.
+  virtual bool IsFullWebUIOmniboxReady() const;
+
  private:
   friend class TestingOmniboxView;
   FRIEND_TEST_ALL_PREFIXES(OmniboxPopupViewViewsTest, EmitAccessibilityEvents);
@@ -237,12 +255,6 @@ class OmniboxViewViews
                            NavigationToAndFromContextualTasks);
   FRIEND_TEST_ALL_PREFIXES(OmniboxViewViewsPlaceholderTest,
                            TitleChangeUpdatesPlaceholder);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxViewViewsSendTabToSelfSubmenuEnabledTest,
-                           SendTabToSelfContextMenuSubmenuEnabled);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxViewViewsSendTabToSelfSubmenuDisabledTest,
-                           SendTabToSelfContextMenuSubmenuDisabled);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxViewViewsSendTabToSelfSubmenuEnabledTest,
-                           SendTabToSelfContextMenuNotOffered);
 
   enum class UnelisionGesture {
     kHomeKeyPressed,
@@ -405,10 +417,6 @@ class OmniboxViewViews
   // view doesn't exist.
   IconLabelBubbleView* GetAiModePageActionIconView() const;
 
-  // Helper for updating the text in the Omnibox based on current focus state
-  // and whether the user is currently on a "contextual tasks" page.
-  void UpdateTextForContextualTasksPage();
-
   // When true, the location bar view is read only and also is has a slightly
   // different presentation (smaller font size). This is used for popups.
   bool popup_window_mode_;
@@ -503,6 +511,11 @@ class OmniboxViewViews
   // Used to track whether the AIM hint has been shown during a single focus
   // session (omnibox focused -> omnibox blurred).
   bool aim_hint_shown_ = false;
+
+  // Tracks whether the most recent call to `SetFocus()` was user-initiated.
+  // Used during full WebUI omnibox startup handoff to determine whether to
+  // query zero-prefix suggestions (ZPS).
+  bool is_user_initiated_focus_ = false;
 
   base::ScopedObservation<ui::Compositor, ui::CompositorObserver>
       scoped_compositor_observation_{this};

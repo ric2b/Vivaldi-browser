@@ -178,8 +178,8 @@ absl::Status ParseKeyValuePairListWithNoPrefix(quic::QuicDataReader& reader,
   return absl::OkStatus();
 }
 
-bool ParseAuthTokenParameter(absl::string_view field,
-                             std::vector<AuthToken>& out) {
+bool ParseAuthTokenOption(absl::string_view field,
+                          std::vector<AuthToken>& out) {
   quic::QuicDataReader reader(field);
   AuthTokenAliasType alias_type;
   uint64_t alias;
@@ -267,31 +267,23 @@ absl::Status ParseSubscriptionFilter(absl::string_view field,
 
 }  // namespace
 
-absl::Status SetupParameters::FromKeyValuePairList(
-    const KeyValuePairList& list) {
+absl::Status SetupOptions::FromKeyValuePairList(const KeyValuePairList& list) {
   absl::Status status = absl::OkStatus();
   uint64_t last_key;
   bool result = list.ForEach(
       [&](uint64_t key, std::variant<uint64_t, absl::string_view> value) {
         last_key = key;
-        switch (static_cast<SetupParameter>(key)) {
-          case SetupParameter::kMaxRequestId:
-            if (max_request_id.has_value()) {
-              status = absl::InvalidArgumentError("Duplicate Setup Parameter");
-              return false;
-            }
-            max_request_id = std::get<uint64_t>(value);
-            break;
-          case SetupParameter::kMaxAuthTokenCacheSize:
+        switch (static_cast<SetupOption>(key)) {
+          case SetupOption::kMaxAuthTokenCacheSize:
             if (max_auth_token_cache_size.has_value()) {
-              status = absl::InvalidArgumentError("Duplicate Setup Parameter");
+              status = absl::InvalidArgumentError("Duplicate Setup Option");
               return false;
             }
             max_auth_token_cache_size = std::get<uint64_t>(value);
             break;
-          case SetupParameter::kPath:
+          case SetupOption::kPath:
             if (path.has_value()) {
-              status = absl::InvalidArgumentError("Duplicate Setup Parameter");
+              status = absl::InvalidArgumentError("Duplicate Setup Option");
               return false;
             }
             if (!http2::adapter::HeaderValidator::IsValidPath(
@@ -303,14 +295,14 @@ absl::Status SetupParameters::FromKeyValuePairList(
             }
             path = std::get<absl::string_view>(value);
             break;
-          case SetupParameter::kAuthorizationToken:
-            if (!ParseAuthTokenParameter(std::get<absl::string_view>(value),
-                                         authorization_tokens)) {
-              status = KeyValueFormatError("Malformed auth token parameter");
+          case SetupOption::kAuthorizationToken:
+            if (!ParseAuthTokenOption(std::get<absl::string_view>(value),
+                                      authorization_tokens)) {
+              status = KeyValueFormatError("Malformed auth token option");
               return false;
             }
             break;
-          case SetupParameter::kAuthority:
+          case SetupOption::kAuthority:
             if (!http2::adapter::HeaderValidator::IsValidAuthority(
                     std::get<absl::string_view>(value))) {
               status = MoqtErrorStatusWithCode("Invalid authority field",
@@ -319,18 +311,18 @@ absl::Status SetupParameters::FromKeyValuePairList(
             }
             authority = std::get<absl::string_view>(value);
             break;
-          case SetupParameter::kMoqtImplementation:
+          case SetupOption::kMoqtImplementation:
             if (moqt_implementation.has_value()) {
-              status = absl::InvalidArgumentError("Duplicate Setup Parameter");
+              status = absl::InvalidArgumentError("Duplicate Setup Option");
               return false;
             }
             QUICHE_LOG(INFO) << "Peer MOQT implementation: "
                              << std::get<absl::string_view>(value);
             moqt_implementation = std::get<absl::string_view>(value);
             break;
-          case SetupParameter::kSupportObjectAcks:
+          case SetupOption::kSupportObjectAcks:
             if (support_object_acks.has_value()) {
-              status = absl::InvalidArgumentError("Duplicate Setup Parameter");
+              status = absl::InvalidArgumentError("Duplicate Setup Option");
               return false;
             }
             if (std::get<uint64_t>(value) > 1) {
@@ -347,7 +339,7 @@ absl::Status SetupParameters::FromKeyValuePairList(
       });
   if (!result && status.ok()) {
     return absl::InvalidArgumentError(
-        absl::StrCat("Failed to parse the value for the setup parameter key 0x",
+        absl::StrCat("Failed to parse the value for the Setup Option key 0x",
                      absl::Hex(static_cast<uint64_t>(last_key))));
   }
   return status;
@@ -376,8 +368,8 @@ absl::Status MessageParameters::FromKeyValuePairList(
                 .value_or(quic::QuicTimeDelta::Infinite());
         break;
       case MessageParameter::kAuthorizationToken:
-        if (!ParseAuthTokenParameter(std::get<absl::string_view>(value),
-                                     authorization_tokens)) {
+        if (!ParseAuthTokenOption(std::get<absl::string_view>(value),
+                                  authorization_tokens)) {
           status = KeyValueFormatError("Malformed auth token parameter");
           return false;
         }
@@ -488,6 +480,54 @@ absl::Status MessageParameters::FromKeyValuePairList(
   return status;
 }
 
+MoqtStreamTypeParser::MoqtStreamTypeParser(
+    MoqtStreamTypeParser&& other) noexcept
+    : stream_(other.stream_), type_(other.type_), status_(other.status_) {
+  other.status_ = absl::InternalError("Accessing a moved-from parser");
+}
+
+MoqtStreamTypeParser& MoqtStreamTypeParser::operator=(
+    MoqtStreamTypeParser&& other) noexcept {
+  if (this != &other) {
+    stream_ = other.stream_;
+    type_ = other.type_;
+    status_ = other.status_;
+    other.status_ = absl::InternalError("Accessing a moved-from parser");
+  }
+  return *this;
+}
+
+absl::StatusOr<uint64_t> MoqtStreamTypeParser::ReadStreamType() {
+  if (!status_.ok()) {
+    return status_;
+  }
+  if (type_.has_value()) {
+    // The type has already been read; the rest of the stream should be only
+    // read by the next parser.
+    return *type_;
+  }
+  bool fin_read = false;
+  std::optional<uint64_t> type = ReadMoqVarIntFromStream(*stream_, fin_read);
+  if (fin_read && type != kPaddingStreamType) {
+    // Besides padding streams, all other streams require some data after the
+    // type byte.
+    status_ = absl::InvalidArgumentError(
+        "FIN received before or immediately after the stream type");
+    return status_;
+  }
+  if (!type.has_value()) {
+    return absl::UnavailableError("No complete message available");
+  }
+  type_ = *type;
+  return *type_;
+}
+
+MoqtControlStreamParser::MoqtControlStreamParser(
+    MoqtStreamTypeParser type_parser)
+    : stream_(*type_parser.stream()),
+      current_message_type_(type_parser.stream_type()),
+      fin_read_(false) {}
+
 absl::StatusOr<MoqtRawControlMessage>
 MoqtControlStreamParser::ReadNextMessage() {
   if (error_encountered_ || fin_read_) {
@@ -507,24 +547,6 @@ MoqtControlStreamParser::ReadNextMessage() {
     }
   }
   return result;
-}
-
-absl::StatusOr<MoqtMessageType>
-MoqtControlStreamParser::ReadFirstMessageType() {
-  if (first_message_type_.has_value()) {
-    return static_cast<MoqtMessageType>(*first_message_type_);
-  }
-  if (error_encountered_ || fin_read_) {
-    return absl::FailedPreconditionError(
-        "Trying to read from a control stream after an error or an EOF "
-        "occurred.");
-  }
-  absl::Status read_status = ReadMessageType();
-  if (absl::IsUnavailable(read_status) && fin_read_) {
-    return absl::InvalidArgumentError("FIN received before any type");
-  }
-  QUICHE_RETURN_IF_ERROR(read_status);
-  return static_cast<MoqtMessageType>(*first_message_type_);
 }
 
 absl::Status MoqtControlStreamParser::ReadMessageType() {
@@ -548,9 +570,6 @@ absl::Status MoqtControlStreamParser::ReadMessageType() {
     return absl::InvalidArgumentError(
         "Unexpected FIN on a control stream (FIN received immediately after "
         "type)");
-  }
-  if (!first_message_type_.has_value()) {
-    first_message_type_ = *current_message_type_;
   }
   return absl::OkStatus();
 }
@@ -618,10 +637,9 @@ absl::StatusOr<MoqtSetup> MoqtControlMessageParser::ProcessSetup(
     absl::string_view data) const {
   quic::QuicDataReader reader(data);
   MoqtSetup setup;
-  KeyValuePairList parameters;
-  QUICHE_RETURN_IF_ERROR(ParseKeyValuePairList(reader, parameters));
-  QUICHE_RETURN_IF_ERROR(
-      FillAndValidateSetupParameters(parameters, setup.parameters));
+  KeyValuePairList options;
+  QUICHE_RETURN_IF_ERROR(ParseKeyValuePairList(reader, options));
+  QUICHE_RETURN_IF_ERROR(FillAndValidateSetupOptions(options, setup.options));
   // TODO(martinduke): Validate construction of the PATH (Sec 8.3.2.1)
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
   return setup;
@@ -645,9 +663,6 @@ absl::StatusOr<MoqtSubscribeOk> MoqtControlMessageParser::ProcessSubscribeOk(
     absl::string_view data) const {
   quic::QuicDataReader reader(data);
   MoqtSubscribeOk subscribe_ok;
-  if (!reader.ReadMoqVarInt(&subscribe_ok.request_id)) {
-    return absl::InvalidArgumentError("Failed to read the request ID");
-  }
   if (!reader.ReadMoqVarInt(&subscribe_ok.track_alias)) {
     return absl::InvalidArgumentError("Failed to read the track alias");
   }
@@ -655,9 +670,9 @@ absl::StatusOr<MoqtSubscribeOk> MoqtControlMessageParser::ProcessSubscribeOk(
   QUICHE_RETURN_IF_ERROR(ParseKeyValuePairList(reader, pairs));
   QUICHE_RETURN_IF_ERROR(subscribe_ok.parameters.FromKeyValuePairList(pairs));
   QUICHE_RETURN_IF_ERROR(
-      ParseKeyValuePairListWithNoPrefix(reader, subscribe_ok.extensions));
-  if (!subscribe_ok.extensions.Validate()) {
-    return absl::InvalidArgumentError("Invalid SUBSCRIBE_OK track extensions");
+      ParseKeyValuePairListWithNoPrefix(reader, subscribe_ok.properties));
+  if (!subscribe_ok.properties.Validate()) {
+    return absl::InvalidArgumentError("Invalid SUBSCRIBE_OK track properties");
   }
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
   return subscribe_ok;
@@ -669,8 +684,7 @@ absl::StatusOr<MoqtRequestError> MoqtControlMessageParser::ProcessRequestError(
   MoqtRequestError request_error;
   uint64_t error_code;
   uint64_t raw_interval;
-  if (!reader.ReadMoqVarInt(&request_error.request_id) ||
-      !reader.ReadMoqVarInt(&error_code) ||
+  if (!reader.ReadMoqVarInt(&error_code) ||
       !reader.ReadMoqVarInt(&raw_interval) ||
       !reader.ReadStringMoqVarInt(request_error.reason_phrase)) {
     return absl::InvalidArgumentError("Message missing fields");
@@ -683,17 +697,6 @@ absl::StatusOr<MoqtRequestError> MoqtControlMessageParser::ProcessRequestError(
                 quic::QuicTimeDelta::FromMilliseconds(raw_interval - 1));
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
   return request_error;
-}
-
-absl::StatusOr<MoqtUnsubscribe> MoqtControlMessageParser::ProcessUnsubscribe(
-    absl::string_view data) const {
-  quic::QuicDataReader reader(data);
-  MoqtUnsubscribe unsubscribe;
-  if (!reader.ReadMoqVarInt(&unsubscribe.request_id)) {
-    return absl::InvalidArgumentError("Message missing fields");
-  }
-  QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
-  return unsubscribe;
 }
 
 absl::StatusOr<MoqtPublishDone> MoqtControlMessageParser::ProcessPublishDone(
@@ -766,42 +769,15 @@ absl::StatusOr<MoqtRequestOk> MoqtControlMessageParser::ProcessRequestOk(
     absl::string_view data) const {
   quic::QuicDataReader reader(data);
   MoqtRequestOk request_ok;
-  if (!reader.ReadMoqVarInt(&request_ok.request_id)) {
-    return absl::InvalidArgumentError("Request ID missing");
-  }
   QUICHE_RETURN_IF_ERROR(
       FillAndValidateMessageParameters(reader, request_ok.parameters));
+  QUICHE_RETURN_IF_ERROR(
+      ParseKeyValuePairListWithNoPrefix(reader, request_ok.properties));
+  if (!request_ok.properties.Validate()) {
+    return absl::InvalidArgumentError("Invalid REQUEST_OK track properties");
+  }
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
   return request_ok;
-}
-
-absl::StatusOr<MoqtPublishNamespaceDone>
-MoqtControlMessageParser::ProcessPublishNamespaceDone(
-    absl::string_view data) const {
-  quic::QuicDataReader reader(data);
-  MoqtPublishNamespaceDone pn_done;
-  if (!reader.ReadMoqVarInt(&pn_done.request_id)) {
-    return absl::InvalidArgumentError("Request ID missing");
-  }
-  QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
-  return pn_done;
-}
-
-absl::StatusOr<MoqtPublishNamespaceCancel>
-MoqtControlMessageParser::ProcessPublishNamespaceCancel(
-    absl::string_view data) const {
-  quic::QuicDataReader reader(data);
-  MoqtPublishNamespaceCancel publish_namespace_cancel;
-  uint64_t error_code;
-  if (!reader.ReadMoqVarInt(&publish_namespace_cancel.request_id) ||
-      !reader.ReadMoqVarInt(&error_code) ||
-      !reader.ReadStringMoqVarInt(publish_namespace_cancel.error_reason)) {
-    return absl::InvalidArgumentError("Message missing fields");
-  }
-  publish_namespace_cancel.error_code =
-      static_cast<RequestErrorCode>(error_code);
-  QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
-  return publish_namespace_cancel;
 }
 
 absl::StatusOr<MoqtTrackStatus> MoqtControlMessageParser::ProcessTrackStatus(
@@ -825,35 +801,30 @@ MoqtControlMessageParser::ProcessSubscribeNamespace(
     absl::string_view data) const {
   quic::QuicDataReader reader(data);
   MoqtSubscribeNamespace subscribe_namespace;
-  uint64_t raw_option;
   if (!reader.ReadMoqVarInt(&subscribe_namespace.request_id)) {
     return absl::InvalidArgumentError("Request ID missing");
   }
   QUICHE_RETURN_IF_ERROR(
       ReadTrackNamespace(reader, subscribe_namespace.track_namespace_prefix));
-  if (!reader.ReadMoqVarInt(&raw_option)) {
-    return absl::InvalidArgumentError("SUBSCRIBE_NAMESPACE option missing");
-  }
-  if (raw_option > kMaxSubscribeOption) {
-    return absl::InvalidArgumentError("Invalid SUBSCRIBE_NAMESPACE option");
-  }
-  subscribe_namespace.subscribe_options =
-      static_cast<SubscribeNamespaceOption>(raw_option);
   QUICHE_RETURN_IF_ERROR(
       FillAndValidateMessageParameters(reader, subscribe_namespace.parameters));
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
   return subscribe_namespace;
 }
 
-absl::StatusOr<MoqtMaxRequestId> MoqtControlMessageParser::ProcessMaxRequestId(
-    absl::string_view data) const {
+absl::StatusOr<MoqtSubscribeTracks>
+MoqtControlMessageParser::ProcessSubscribeTracks(absl::string_view data) const {
   quic::QuicDataReader reader(data);
-  MoqtMaxRequestId max_request_id;
-  if (!reader.ReadMoqVarInt(&max_request_id.max_request_id)) {
-    return absl::InvalidArgumentError("Max request ID missing");
+  MoqtSubscribeTracks subscribe_tracks;
+  if (!reader.ReadMoqVarInt(&subscribe_tracks.request_id)) {
+    return absl::InvalidArgumentError("Request ID missing");
   }
+  QUICHE_RETURN_IF_ERROR(
+      ReadTrackNamespace(reader, subscribe_tracks.track_namespace_prefix));
+  QUICHE_RETURN_IF_ERROR(
+      FillAndValidateMessageParameters(reader, subscribe_tracks.parameters));
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
-  return max_request_id;
+  return subscribe_tracks;
 }
 
 absl::StatusOr<MoqtFetch> MoqtControlMessageParser::ProcessFetch(
@@ -926,8 +897,7 @@ absl::StatusOr<MoqtFetchOk> MoqtControlMessageParser::ProcessFetchOk(
   quic::QuicDataReader reader(data);
   MoqtFetchOk fetch_ok;
   uint8_t end_of_track;
-  if (!reader.ReadMoqVarInt(&fetch_ok.request_id) ||
-      !reader.ReadUInt8(&end_of_track) ||
+  if (!reader.ReadUInt8(&end_of_track) ||
       !reader.ReadMoqVarInt(&fetch_ok.end_location.group) ||
       !reader.ReadMoqVarInt(&fetch_ok.end_location.object)) {
     return absl::InvalidArgumentError("Message missing fields");
@@ -944,34 +914,12 @@ absl::StatusOr<MoqtFetchOk> MoqtControlMessageParser::ProcessFetchOk(
   QUICHE_RETURN_IF_ERROR(
       FillAndValidateMessageParameters(reader, fetch_ok.parameters));
   QUICHE_RETURN_IF_ERROR(
-      ParseKeyValuePairListWithNoPrefix(reader, fetch_ok.extensions));
-  if (!fetch_ok.extensions.Validate()) {
-    return absl::InvalidArgumentError("Invalid FETCH_OK track extensions");
+      ParseKeyValuePairListWithNoPrefix(reader, fetch_ok.properties));
+  if (!fetch_ok.properties.Validate()) {
+    return absl::InvalidArgumentError("Invalid FETCH_OK track properties");
   }
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
   return fetch_ok;
-}
-
-absl::StatusOr<MoqtFetchCancel> MoqtControlMessageParser::ProcessFetchCancel(
-    absl::string_view data) const {
-  quic::QuicDataReader reader(data);
-  MoqtFetchCancel fetch_cancel;
-  if (!reader.ReadMoqVarInt(&fetch_cancel.request_id)) {
-    return absl::InvalidArgumentError("Request ID missing");
-  }
-  QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
-  return fetch_cancel;
-}
-
-absl::StatusOr<MoqtRequestsBlocked>
-MoqtControlMessageParser::ProcessRequestsBlocked(absl::string_view data) const {
-  quic::QuicDataReader reader(data);
-  MoqtRequestsBlocked requests_blocked;
-  if (!reader.ReadMoqVarInt(&requests_blocked.max_request_id)) {
-    return absl::InvalidArgumentError("Max request ID missing");
-  }
-  QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
-  return requests_blocked;
 }
 
 absl::StatusOr<MoqtPublish> MoqtControlMessageParser::ProcessPublish(
@@ -989,9 +937,9 @@ absl::StatusOr<MoqtPublish> MoqtControlMessageParser::ProcessPublish(
   QUICHE_RETURN_IF_ERROR(
       FillAndValidateMessageParameters(reader, publish.parameters));
   QUICHE_RETURN_IF_ERROR(
-      ParseKeyValuePairListWithNoPrefix(reader, publish.extensions));
-  if (!publish.extensions.Validate()) {
-    return absl::InvalidArgumentError("Invalid PUBLISH track extensions");
+      ParseKeyValuePairListWithNoPrefix(reader, publish.properties));
+  if (!publish.properties.Validate()) {
+    return absl::InvalidArgumentError("Invalid PUBLISH track properties");
   }
   QUICHE_RETURN_IF_ERROR(CheckForTrailingData(reader));
   return publish;
@@ -1002,8 +950,7 @@ absl::StatusOr<MoqtObjectAck> MoqtControlMessageParser::ProcessObjectAck(
   quic::QuicDataReader reader(data);
   MoqtObjectAck object_ack;
   uint64_t raw_delta;
-  if (!reader.ReadMoqVarInt(&object_ack.subscribe_id) ||
-      !reader.ReadMoqVarInt(&object_ack.group_id) ||
+  if (!reader.ReadMoqVarInt(&object_ack.group_id) ||
       !reader.ReadMoqVarInt(&object_ack.object_id) ||
       !reader.ReadMoqVarInt(&raw_delta)) {
     return absl::InvalidArgumentError("Message missing fields");
@@ -1022,8 +969,11 @@ absl::Status MoqtControlMessageParser::ReadTrackNamespace(
     return absl::InvalidArgumentError(
         "Unable to parse the number of namespace elements");
   }
-  if (num_elements == 0 || num_elements > kMaxNamespaceElements) {
+  if (num_elements > kMaxNamespaceElements) {
     return absl::InvalidArgumentError("Invalid number of namespace elements");
+  }
+  if (num_elements == 0) {
+    return absl::OkStatus();
   }
   absl::FixedArray<absl::string_view> elements(num_elements);
   for (uint64_t i = 0; i < num_elements; ++i) {
@@ -1054,13 +1004,13 @@ absl::Status MoqtControlMessageParser::ReadFullTrackName(
   return absl::OkStatus();
 }
 
-absl::Status MoqtControlMessageParser::FillAndValidateSetupParameters(
-    const KeyValuePairList& in, SetupParameters& out) const {
+absl::Status MoqtControlMessageParser::FillAndValidateSetupOptions(
+    const KeyValuePairList& in, SetupOptions& out) const {
   QUICHE_RETURN_IF_ERROR(out.FromKeyValuePairList(in));
-  MoqtError error = SetupParametersAllowedByMessage(
+  MoqtError error = SetupOptionsAllowedByMessage(
       out, FlipPerspective(perspective_), uses_web_transport_);
   if (error != MoqtError::kNoError) {
-    return MoqtErrorStatusWithCode("Setup parameter parsing error", error);
+    return MoqtErrorStatusWithCode("Setup option parsing error", error);
   }
   return absl::OkStatus();
 }
@@ -1074,6 +1024,16 @@ absl::Status MoqtControlMessageParser::FillAndValidateMessageParameters(
   return absl::OkStatus();
 }
 
+MoqtDataParser::MoqtDataParser(MoqtStreamTypeParser type_parser,
+                               MoqtDataParserVisitor* visitor)
+    : stream_(*type_parser.stream()), visitor_(*visitor) {
+  if (type_parser.stream_type().has_value()) {
+    ProcessStreamType(*type_parser.stream_type());
+  } else {
+    next_input_ = kStreamType;
+  }
+}
+
 void MoqtDataParser::ParseError(absl::string_view reason) {
   if (parsing_error_) {
     return;  // Don't send multiple parse errors.
@@ -1084,37 +1044,41 @@ void MoqtDataParser::ParseError(absl::string_view reason) {
   visitor_.OnParsingError(MoqtError::kProtocolViolation, reason);
 }
 
-std::optional<absl::string_view> ParseDatagram(absl::string_view data,
-                                               MoqtObject& object_metadata,
-                                               bool& use_default_priority) {
+absl::StatusOr<absl::string_view> ParseDatagram(absl::string_view data,
+                                                MoqtObject& object_metadata,
+                                                bool& use_default_priority) {
   uint64_t type_raw, object_status_raw;
-  absl::string_view extensions;
+  absl::string_view properties;
   quic::QuicDataReader reader(data);
   object_metadata = MoqtObject();
-  if (!reader.ReadMoqVarInt(&type_raw) ||
-      !reader.ReadMoqVarInt(&object_metadata.track_alias) ||
-      !reader.ReadMoqVarInt(&object_metadata.group_id)) {
-    return std::nullopt;
+  if (!reader.ReadMoqVarInt(&type_raw)) {
+    return absl::InvalidArgumentError("Failed to parse datagram");
   }
-
+  if (type_raw == kPaddingDatagramType) {
+    return absl::NotFoundError("Padding datagram");
+  }
   std::optional<MoqtDatagramType> datagram_type =
       MoqtDatagramType::FromValue(type_raw);
   if (!datagram_type.has_value()) {
-    return std::nullopt;
+    return absl::InvalidArgumentError("Failed to parse datagram");
+  }
+  if (!reader.ReadMoqVarInt(&object_metadata.track_alias) ||
+      !reader.ReadMoqVarInt(&object_metadata.group_id)) {
+    return absl::InvalidArgumentError("Failed to parse datagram");
   }
   if (datagram_type->end_of_group()) {
     object_metadata.object_status = MoqtObjectStatus::kEndOfGroup;
     if (datagram_type->has_status()) {
       QUICHE_BUG(Moqt_invalid_datagram_type)
           << "Invalid datagram type: " << type_raw;
-      return std::nullopt;
+      return absl::InvalidArgumentError("Failed to parse datagram");
     }
   } else {
     object_metadata.object_status = MoqtObjectStatus::kNormal;
   }
   if (datagram_type->has_object_id()) {
     if (!reader.ReadMoqVarInt(&object_metadata.object_id)) {
-      return std::nullopt;
+      return absl::InvalidArgumentError("Failed to parse datagram");
     }
   } else {
     object_metadata.object_id = 0;
@@ -1123,22 +1087,22 @@ std::optional<absl::string_view> ParseDatagram(absl::string_view data,
   use_default_priority = datagram_type->has_default_priority();
   if (!use_default_priority &&
       !reader.ReadUInt8(&object_metadata.publisher_priority)) {
-    return std::nullopt;
+    return absl::InvalidArgumentError("Failed to parse datagram");
   }
-  if (datagram_type->has_extension()) {
-    if (!reader.ReadStringPieceMoqVarInt(&extensions)) {
-      return std::nullopt;
+  if (datagram_type->has_properties()) {
+    if (!reader.ReadStringPieceMoqVarInt(&properties)) {
+      return absl::InvalidArgumentError("Failed to parse datagram");
     }
-    if (extensions.empty()) {
+    if (properties.empty()) {
       // This is a session error.
-      return std::nullopt;
+      return absl::InvalidArgumentError("Failed to parse datagram");
     }
-    object_metadata.extension_headers = std::string(extensions);
+    object_metadata.properties = std::string(properties);
   }
   if (datagram_type->has_status()) {
     object_metadata.payload_length = 0;
     if (!reader.ReadMoqVarInt(&object_status_raw)) {
-      return std::nullopt;
+      return absl::InvalidArgumentError("Failed to parse datagram");
     }
     object_metadata.object_status = IntegerToObjectStatus(object_status_raw);
     return "";
@@ -1237,12 +1201,12 @@ MoqtDataParser::NextInput MoqtDataParser::AdvanceParserState() {
         }
         [[fallthrough]];
       case kPublisherPriority:
-        if (fetch_serialization_.has_extensions()) {
-          return kExtensionSize;
+        if (fetch_serialization_.has_properties()) {
+          return kPropertiesSize;
         }
-        metadata_.extension_headers = "";
+        metadata_.properties = "";
         return kObjectPayloadLength;
-      case kExtensionBody:
+      case kPropertiesBody:
         return kObjectPayloadLength;
       case kData:
         return kSerializationFlags;
@@ -1251,7 +1215,7 @@ MoqtDataParser::NextInput MoqtDataParser::AdvanceParserState() {
       case kAwaitingNextByte:
       case kStatus:
       case kFailed:
-      case kExtensionSize:
+      case kPropertiesSize:
       case kPadding:
         QUICHE_NOTREACHED();
         return next_input_;
@@ -1289,11 +1253,11 @@ MoqtDataParser::NextInput MoqtDataParser::AdvanceParserState() {
         metadata_.first_object_in_subgroup =
             type_.HasFirstObject() && num_objects_read_ == 0;
       }
-      if (type_.AreExtensionHeadersPresent()) {
-        return kExtensionSize;
+      if (type_.ArePropertiesPresent()) {
+        return kPropertiesSize;
       }
       [[fallthrough]];
-    case kExtensionBody:
+    case kPropertiesBody:
       return kObjectPayloadLength;
     case kStatus:
     case kData:
@@ -1301,7 +1265,7 @@ MoqtDataParser::NextInput MoqtDataParser::AdvanceParserState() {
       return kObjectId;
     case kRequestId:
     case kSerializationFlags:
-    case kExtensionSize:
+    case kPropertiesSize:
     case kObjectPayloadLength:
     case kPadding:
     case kFailed:
@@ -1318,25 +1282,13 @@ void MoqtDataParser::ParseNextItemFromStream() {
   }
   switch (next_input_) {
     case kStreamType: {
+      // TODO(vasilvv): Handle padding streams (which are allowed to FIN
+      // immediately after type, unlike all other types of streams).
       std::optional<uint64_t> value_read = ReadMoqVarIntNoFin();
       if (!value_read.has_value()) {
         return;
       }
-      std::optional<MoqtDataStreamType> type =
-          MoqtDataStreamType::FromValue(*value_read);
-      if (!type.has_value()) {
-        ParseError("Invalid stream type supplied");
-        return;
-      }
-      type_ = *type;
-      if (type_.IsPadding()) {
-        next_input_ = kPadding;
-        return;
-      }
-      if (type_.EndOfGroupInStream()) {
-        contains_end_of_group_ = true;
-      }
-      next_input_ = AdvanceParserState();
+      ProcessStreamType(*value_read);
       return;
     }
 
@@ -1435,12 +1387,13 @@ void MoqtDataParser::ParseNextItemFromStream() {
       return;
     }
 
-    case kExtensionSize: {
+    case kPropertiesSize: {
       std::optional<uint64_t> value_read = ReadMoqVarIntNoFin();
       if (value_read.has_value()) {
-        metadata_.extension_headers.clear();
+        metadata_.properties.clear();
         payload_length_remaining_ = *value_read;
-        next_input_ = (value_read == 0) ? kObjectPayloadLength : kExtensionBody;
+        next_input_ =
+            (value_read == 0) ? kObjectPayloadLength : kPropertiesBody;
       }
       return;
     }
@@ -1489,7 +1442,7 @@ void MoqtDataParser::ParseNextItemFromStream() {
       return;
     }
 
-    case kExtensionBody:
+    case kPropertiesBody:
     case kData: {
       while (payload_length_remaining_ > 0) {
         webtransport::Stream::PeekResult peek_result =
@@ -1536,7 +1489,7 @@ void MoqtDataParser::ParseNextItemFromStream() {
             }
           }
         } else {
-          absl::StrAppend(&metadata_.extension_headers,
+          absl::StrAppend(&metadata_.properties,
                           peek_result.peeked_data.substr(0, chunk_size));
           if (stream_.SkipBytes(chunk_size)) {
             ParseError("FIN received at an unexpected point in the stream");
@@ -1608,6 +1561,20 @@ bool MoqtDataParser::CheckForFinWithoutData() {
   }
   visitor_.OnFin();
   return stream_.SkipBytes(0);
+}
+
+void MoqtDataParser::ProcessStreamType(uint64_t raw_type) {
+  std::optional<MoqtDataStreamType> type =
+      MoqtDataStreamType::FromValue(raw_type);
+  if (!type.has_value()) {
+    ParseError("Invalid stream type supplied");
+    return;
+  }
+  type_ = *type;
+  if (type_.EndOfGroupInStream()) {
+    contains_end_of_group_ = true;
+  }
+  next_input_ = AdvanceParserState();
 }
 
 }  // namespace moqt

@@ -3,10 +3,6 @@ include_rules = [
   # details.
   "-chrome",
 
-  # This directory is in //chrome, which violates the rule above. Allow this
-  # directory to #include its own files.
-  "+chrome/browser/ash/printing/print_management",
-
   # Existing dependencies within //chrome. There is an active effort to
   # refactor //chrome/browser/ash to break these dependencies; see b/332804822.
   # Whenever possible, avoid adding new //chrome dependencies to this list.
@@ -14,18 +10,28 @@ include_rules = [
   # Files residing in certain directories (e.g., //chrome/browser) are listed
   # individually. Other dependencies within //chrome are listed on a per-
   # directory basis. See //tools/chromeos/gen_deps.sh for details.
-  "+chrome/browser/ash/browser_delegate/browser_delegate.h",
   "+chrome/browser/ash/printing",
-  "+chrome/browser/ash/system_web_apps/test_support",
   "+chrome/browser/chromeos/printing",
-  "+chrome/browser/history",
   "+chrome/browser/printing",
   "+chrome/browser/profiles",
   "+chrome/browser/ui/ash/system_web_apps",
-  "+chrome/browser/ui/browser_commands.h",
-  "+chrome/browser/ui/browser.h",
   "+chrome/browser/ui/browser_window/public",
-  "+chrome/browser/ui/chrome_pages.h",
-  "+chrome/browser/web_applications/test",
-  "+chrome/test/base",
 ]
+
+specific_include_rules = {
+  # Only the keyed-service factory needs the Profile-keyed HistoryService
+  # factory: it DependsOn() it to order service construction, which
+  # ash::HistoryServiceProvider cannot express. Everything else in this
+  # directory uses history::HistoryService from //components/history.
+  "printing_manager_factory(_unittest)?\\.cc": [
+    "+chrome/browser/history",
+  ],
+
+  "printing_manager_unittest\\.cc": [
+    "+chrome/browser/ash/login/users/fake_chrome_user_manager.h",
+  ],
+
+  ".*_uitest\\.cc": [
+    "+chrome/browser/ui/browser_commands.h",
+  ],
+}

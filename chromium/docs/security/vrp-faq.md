@@ -66,8 +66,11 @@ reports:
   * Your PoC should be constructed to reproduce locally when at all possible.
 * Do *not* provide links to websites (public or unlisted) as PoCs.
   * The PoC should ALWAYS be a file directly attached to the report.
-* Example servers should be written only in Python, other languages may lead
-  to your report being rejected.
+* Example servers should be written only in Python (other languages will lead to
+  your report being rejected). Please name your server `server.py` so that it
+  can be run without arguments (`python3 server.py`) and serves `poc.html` at
+  `http://localhost:8000/poc.html` (with `/gen/` resolving to the build's
+  `gen` directory if MojoJS bindings are used).
 
 ### Patches to simulate a compromised renderer
 
@@ -145,7 +148,8 @@ reports:
 ### Demonstrating controlled read or write
 
 Mojom interfaces to demonstrate controlled reads or controlled writes in
-privileged processes are available in [vrp_flags.mojom](../../components/vrp_flags/vrp_flags.mojom).
+privileged processes or cross-site victim renderers are available in
+[vrp_flags.mojom](../../components/vrp_flags/vrp_flags.mojom).
 
 To prove a controlled read or write you must attach a small json file
 `vrp-flag.json` to your report:
@@ -155,7 +159,7 @@ To prove a controlled read or write you must attach a small json file
   "flag": "read",
   "params": {
     "process": "browser",
-    "poc": "poc-read.html",
+    "poc": "poc.html",
     "chrome_version": "123.6789.0.1",
     "os": "win",
     "arch": "x64",
@@ -164,16 +168,20 @@ To prove a controlled read or write you must attach a small json file
 }
 ```
 
-* attach a minimized `poc.html` that triggers the bug under ASAN
-* attach an additional `poc-read.html` or `poc-write.html`
+* attach a minimized `poc-asan.html` that triggers the bug under ASAN
+* attach an additional `poc.html` to demonstrate controlled read or write
 * provide additional command line arguments needed to run the poc
 * provide the full version of the released version of Chrome the poc targets
 * provide the operating system the poc targets
-* provide the process the poc targets
+* provide the process the poc targets (`browser`, `network`, `gpu`, or
+  `renderer`)
 
-`poc-read.html` or `poc-write.html` will be loaded from a local server, with
-mojojs files available under `/gen/`. If your poc reliably hits the VRP flag,
-your report will be eligible for the controlled read or controlled write reward.
+`poc.html` will be loaded from a local server served on `localhost:8000`, with
+mojojs files available under `/gen/`. For cross-renderer exploits, `poc.html`
+will also be loaded in the victim process with the origin
+`victim.test:<port_number>`, where the attacker can request an arbitrary
+number of port numbers. If your poc reliably hits the VRP flag, your report
+will be eligible for the controlled read or controlled write reward.
 
 If the controlled read or write is not reproducible or not reliable, but the
 minimized poc does trigger an ASAN report, your issue will receive the standard
@@ -197,6 +205,18 @@ enabled):
 
 Non-standard, debugging or unsafe command line flags and features are not
 accepted.
+
+### Reporting full-chains
+
+Please report each individual bug in the chain as distinct bugs including the
+information we need to reproduce each bug in isolation. Once you have done so,
+create an additional vulnerability report that describes how the components
+chain together and refers to each bug for its details. Attach a video or logs
+showing the chain, and the command line, Chrome version, Operating System and
+hardware that you've used to demonstrate the full-chain exploit. Finally, add
+the
+[Security-Request-Exploit-Assessment](https://issues.chromium.org/hotlists/8186895)
+hotlist to the issue (you can do this after it has been filed).
 
 ## Frequently Asked Questions (FAQ)
 
@@ -395,6 +415,13 @@ security problem, and adding necessary pocs and traces as attachments.
 * The CVE number will be updated directly on the report itself and listed in
   the Chrome Browser release notes for that Stable channel update.
 
+#### My bug got a CVE but I didn't get a reward?
+
+* Chrome sometimes issues a CVE then later reexamines a report and determines
+  that it does not have security impact. Chrome does not routinely revoke
+  CVEs when this happens, but does update the bug status to reflect our new
+  assessment.
+
 ### Disclosure / Report Visibility
 
 #### What if I disclose the bug publicly before you have fixed or disclosed it?
@@ -409,7 +436,7 @@ security problem, and adding necessary pocs and traces as attachments.
 
 #### When will the bug I reported be publicly disclosed?
 
-* Most security bugs are automatically opened for public access 14 weeks after
+* Most security bugs are automatically opened for public access 30 days after
   the bug is closed as Fixed, meaning the fix commit is landed on Chromium main.
 * Our automation removes the view restrictions, opening the report for public
   visibility at that time.

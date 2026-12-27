@@ -7,7 +7,10 @@ import {assert} from 'chai';
 import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as Platform from '../../core/platform/platform.js';
-import {describeWithEnvironment} from '../../testing/EnvironmentHelpers.js';
+import {setupLocaleHooks} from '../../testing/LocaleHelpers.js';
+import {setupRuntimeHooks} from '../../testing/RuntimeHelpers.js';
+import {setupSettingsHooks} from '../../testing/SettingsHelpers.js';
+import {TestUniverse} from '../../testing/TestUniverse.js';
 
 import * as Persistence from './persistence.js';
 
@@ -29,9 +32,23 @@ class TestPlatformFileSystem extends Persistence.PlatformFileSystem.PlatformFile
   }
 }
 
-describeWithEnvironment('IsolatedFileSystemManager', () => {
+describe('IsolatedFileSystemManager', () => {
+  setupLocaleHooks();
+  setupSettingsHooks();
+  setupRuntimeHooks();
+
+  let universe: TestUniverse;
+
+  beforeEach(() => {
+    universe = new TestUniverse();
+  });
+
+  afterEach(() => {
+    universe.dispose();
+  });
+
   it('does not propagate events for ignored files', () => {
-    const manager = Persistence.IsolatedFileSystemManager.IsolatedFileSystemManager.instance();
+    const manager = universe.isolatedFileSystemManager;
     manager.workspaceFolderExcludePatternSetting().set('[iI]gnored');
 
     const fileSystemPath = urlString`file:///var/www`;
@@ -85,5 +102,32 @@ describeWithEnvironment('IsolatedFileSystemManager', () => {
 
     assert.deepEqual(addedFiles, []);
     assert.deepEqual(changedFiles, ['file:///var/www/friendlyFile']);
+  });
+
+  it('unregisters event listeners on dispose', () => {
+    const universe = new TestUniverse();
+    const manager =
+        new Persistence.IsolatedFileSystemManager.IsolatedFileSystemManager(universe.settings, universe.console);
+    const events = Host.InspectorFrontendHost.InspectorFrontendHostInstance.events;
+
+    const registeredEvents = [
+      Host.InspectorFrontendHostAPI.Events.FileSystemRemoved,
+      Host.InspectorFrontendHostAPI.Events.FileSystemAdded,
+      Host.InspectorFrontendHostAPI.Events.FileSystemFilesChangedAddedRemoved,
+      Host.InspectorFrontendHostAPI.Events.IndexingTotalWorkCalculated,
+      Host.InspectorFrontendHostAPI.Events.IndexingWorked,
+      Host.InspectorFrontendHostAPI.Events.IndexingDone,
+      Host.InspectorFrontendHostAPI.Events.SearchCompleted,
+    ];
+
+    for (const event of registeredEvents) {
+      assert.isTrue(events.hasEventListeners(event), `Expected listener for ${event} to be registered`);
+    }
+
+    manager.dispose();
+
+    for (const event of registeredEvents) {
+      assert.isFalse(events.hasEventListeners(event), `Expected listener for ${event} to be unregistered`);
+    }
   });
 });

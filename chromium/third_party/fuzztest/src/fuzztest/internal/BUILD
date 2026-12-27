@@ -81,6 +81,7 @@ cc_library(
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/functional:any_invocable",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/random",
@@ -97,6 +98,7 @@ cc_library(
         "@com_google_fuzztest//centipede:centipede_interface",
         "@com_google_fuzztest//centipede:centipede_runner_no_main",
         "@com_google_fuzztest//centipede:environment",
+        "@com_google_fuzztest//centipede:execution_metadata",
         "@com_google_fuzztest//centipede:fuzztest_mutator",
         "@com_google_fuzztest//centipede:mutation_data",
         "@com_google_fuzztest//centipede:runner_result",
@@ -444,11 +446,21 @@ cc_library(
     name = "sanitizer_interface",
     srcs = ["sanitizer_interface.cc"],
     hdrs = ["sanitizer_interface.h"],
+    # Link statically and unconditionally into the main executable so the
+    # strong sanitizer error summary hook overrides the default weak definition
+    # in the sanitizer runtime (which is also linked statically into the
+    # executable).
+    linkstatic = True,
     deps = [
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
-    ],
+        "@com_google_fuzztest//common:logging",
+    ] + select({
+        "//conditions:default": [],
+    }),
+    alwayslink = True,
 )
 
 cc_test(
@@ -458,6 +470,7 @@ cc_test(
         ":sanitizer_interface",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest_main",
     ],
 )

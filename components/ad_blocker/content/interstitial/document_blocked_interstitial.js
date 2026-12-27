@@ -6,13 +6,18 @@ function setupEvents() {
   loadTimeData.data = window.loadTimeDataRaw;
 
   const primaryButton = document.querySelector('#primary-button');
-  primaryButton.addEventListener('click', function() {
+  primaryButton?.addEventListener('click', function() {
         sendCommand(SecurityInterstitialCommandId.CMD_DONT_PROCEED);
   });
 
   const proceedButton = document.querySelector('#proceed-button');
-  proceedButton.addEventListener('click', function(event) {
-    sendCommand(SecurityInterstitialCommandId.CMD_PROCEED);
+  proceedButton?.addEventListener('click', function(event) {
+    const permanentOverride = document.querySelector('#permanent-override-checkbox');
+    if (permanentOverride.checked) {
+        sendCommand(SecurityInterstitialCommandId.CMD_PROCEED);
+    } else {
+        sendCommand(SecurityInterstitialCommandId.CMD_RELOAD);
+    }
   });
 
   preventDefaultOnPoundLinkClicks();
@@ -43,8 +48,6 @@ function setupEvents() {
       return item;
   };
 
-  // https://github.com/uBlockOrigin/uBlock-issues/issues/1649
-  //   Limit recursion.
   const renderParams = function(parentNode, rawURL, depth = 0) {
       let url;
       try {

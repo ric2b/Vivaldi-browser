@@ -28,6 +28,9 @@ import org.chromium.net.ConnectionType;
 import org.chromium.net.NetworkChangeNotifier;
 import org.chromium.net.NetworkTrafficAnnotationTag;
 
+// Vivaldi
+import org.chromium.build.BuildConfig;
+
 import java.io.IOException;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -95,9 +98,7 @@ public class ConnectivityDetector implements NetworkChangeNotifier.ConnectionTyp
         int PROBE_FALLBACK_URL = 3;
     }
 
-    // The result of the HTTP probing. Defined in tools/metrics/histograms/enums.xml.
-    // These values are persisted to logs. Entries should not be renumbered and
-    // numeric values should never be reused.
+    // The result of the HTTP probing.
     @IntDef({
         ProbeResult.NO_INTERNET,
         ProbeResult.SERVER_ERROR,
@@ -120,8 +121,6 @@ public class ConnectivityDetector implements NetworkChangeNotifier.ConnectionTyp
         int VALIDATED_WITH_NO_CONTENT = 3;
         int VALIDATED_WITH_OK_BUT_ZERO_CONTENT_LENGTH = 4;
         int VALIDATED_WITH_OK_BUT_NO_CONTENT_LENGTH = 5;
-        // Count.
-        int RESULT_COUNT = 6;
     }
 
     /** Interface for observing network connectivity changes. */
@@ -165,7 +164,17 @@ public class ConnectivityDetector implements NetworkChangeNotifier.ConnectionTyp
                 NetworkCapabilities capabilities =
                         connectivityManager.getNetworkCapabilities(network);
                 if (capabilities == null) continue;
-                Log.i(TAG, "Reported by system: " + capabilities.toString());
+                Log.i(TAG, "Reported by system: " + capabilities);
+
+                // Vivaldi AUTO-369
+                if (BuildConfig.IS_OEM_AUTOMOTIVE_BUILD
+                        && capabilities.hasCapability(
+                                NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        && capabilities.hasCapability(
+                                NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    return ConnectionState.VALIDATED;
+                }
+
                 if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                         && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         && capabilities.hasCapability(
@@ -330,18 +339,6 @@ public class ConnectivityDetector implements NetworkChangeNotifier.ConnectionTyp
                                         + result
                                         + " and mConnectivityCheckingStage="
                                         + mConnectivityCheckingStage);
-                        if (mConnectivityCheckingStage
-                                == ConnectivityCheckingStage.PROBE_DEFAULT_URL) {
-                            RecordHistogram.recordEnumeratedHistogram(
-                                    "ConnectivityDetector.DefaultHttpProbeResult." + mClientName,
-                                    result,
-                                    ProbeResult.RESULT_COUNT);
-                        } else {
-                            RecordHistogram.recordEnumeratedHistogram(
-                                    "ConnectivityDetector.FallbackHttpProbeResult." + mClientName,
-                                    result,
-                                    ProbeResult.RESULT_COUNT);
-                        }
 
                         // If we just lose the connection, bail out.
                         if (mConnectionType == ConnectionType.CONNECTION_NONE) return;
@@ -402,10 +399,7 @@ public class ConnectivityDetector implements NetworkChangeNotifier.ConnectionTyp
             protected Integer doInBackground() {
                 HttpURLConnection urlConnection = null;
                 try {
-                    RecordHistogram.recordCount1MHistogram(
-                            "ConnectivityDetector.SentHttpProbe." + mClientName, 1);
                     Log.i(TAG, "Sending HTTP Probe now to url:" + urlString);
-
                     URL url = new URL(urlString);
                     urlConnection =
                             (HttpURLConnection)
@@ -496,13 +490,7 @@ public class ConnectivityDetector implements NetworkChangeNotifier.ConnectionTyp
         }
         Log.i(TAG, "Retry after " + mConnectivityCheckDelayMs + "ms");
 
-        mRunnable =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        performConnectivityCheck();
-                    }
-                };
+        mRunnable = this::performConnectivityCheck;
         mHandler.postDelayed(mRunnable, mConnectivityCheckDelayMs);
     }
 

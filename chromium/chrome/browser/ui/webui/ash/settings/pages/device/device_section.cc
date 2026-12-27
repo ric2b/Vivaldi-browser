@@ -30,7 +30,6 @@
 #include "chrome/browser/ui/webui/ash/settings/pages/device/inputs_section.h"
 #include "chrome/browser/ui/webui/ash/settings/pages/printing/printing_section.h"
 #include "chrome/browser/ui/webui/ash/settings/search/search_tag_registry.h"
-#include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chromeos/ash/components/demo_mode/utils/demo_session_utils.h"
 #include "chromeos/constants/chromeos_features.h"
@@ -45,6 +44,7 @@
 #include "ui/display/display_switches.h"
 #include "ui/display/manager/display_manager.h"
 #include "ui/display/manager/touch_device_manager.h"
+#include "ui/display/types/display_constants.h"
 #include "ui/events/ash/keyboard_capability.h"
 #include "ui/events/ash/keyboard_layout_util.h"
 #include "ui/events/devices/device_data_manager.h"
@@ -638,96 +638,67 @@ void AddDeviceKeyboardStrings(content::WebUIDataSource* html_source) {
       {"deviceNameLabel", IDS_SETTINGS_PER_DEVICE_NAME},
       {"deviceBatteryLabel",
        IDS_SETTINGS_PER_DEVICE_BATTERY_PERCENTAGE_A11Y_LABEL},
+      {"perDeviceKeyboardKeyQuickInsert", IDS_KEYBOARD_QUICK_INSERT_LABEL},
   };
   html_source->AddLocalizedStrings(keyboard_strings);
 
-  html_source->AddLocalizedString("perDeviceKeyboardKeyQuickInsert",
-                                  IDS_KEYBOARD_QUICK_INSERT_LABEL);
-
-  html_source->AddBoolean("enableModifierSplit",
-                          features::IsModifierSplitEnabled());
-
   if (Shell::Get()->keyboard_capability()->HasLauncherButtonOnAnyKeyboard()) {
-    html_source->AddLocalizedString(
-        "keyboardBlockMetaFunctionKeyRewrites",
-        IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_LAUNCHER);
-    html_source->AddLocalizedString(
-        "keyboardBlockMetaFunctionKeyRewritesDescription",
-        IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_DESCRIPTION_LAUNCHER);
-    html_source->AddLocalizedString(
-        "perDeviceKeyboardKeySearch",
-        IDS_SETTINGS_PER_DEVICE_KEYBOARD_KEY_LAUNCHER);
-    html_source->AddLocalizedString("keyboardKeySearch",
-                                    IDS_SETTINGS_KEYBOARD_KEY_LAUNCHER);
-    html_source->AddLocalizedString(
-        "keyboardSendFunctionKeysDescription",
-        IDS_SETTINGS_KEYBOARD_SEND_FUNCTION_KEYS_LAYOUT2_DESCRIPTION);
-    html_source->AddLocalizedString(
-        "splitModifierKeyboardSendFunctionKeysDescription",
-        IDS_SETTINGS_SPLIT_MODIFIER_KEYBOARD_SEND_FUNCTION_KEYS_LAYOUT_DESCRIPTION);
-    html_source->AddLocalizedString("sixPackKeyDeleteSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_DELETE_LAUNCHER);
-    html_source->AddLocalizedString("sixPackKeyHomeSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_HOME_LAUNCHER);
-    html_source->AddLocalizedString("sixPackKeyEndSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_END_LAUNCHER);
-    html_source->AddLocalizedString("sixPackKeyPageUpSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_PAGE_UP_LAUNCHER);
-    html_source->AddLocalizedString(
-        "sixPackKeyPageDownSearch",
-        IDS_SETTINGS_SIX_PACK_KEY_PAGE_DOWN_LAUNCHER);
-    html_source->AddLocalizedString("sixPackKeyInsertSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_INSERT_LAUNCHER);
-    html_source->AddLocalizedString(
-        "touchpadSimulateRightClickOptionSearch",
-        IDS_SETTINGS_TOUCHPAD_SIMULATE_RIGHT_CLICK_OPTION_LAUNCHER);
-    html_source->AddLocalizedString(
-        "fKeyShiftOptionSearch",
-        IDS_SETTINGS_F_KEY_SHIFT_DROPDOWN_OPTION_LAUNCHER);
-    html_source->AddLocalizedString(
-        "fKeyCtrlShiftOptionSearch",
-        IDS_SETTINGS_F_KEY_CTRL_SHIFT_DROPDOWN_OPTION_LAUNCHER);
-    html_source->AddLocalizedString(
-        "fKeyAltOptionSearch", IDS_SETTINGS_F_KEY_ALT_DROPDOWN_OPTION_LAUNCHER);
-
+    static constexpr webui::LocalizedString kLauncherStrings[] = {
+        {"keyboardBlockMetaFunctionKeyRewrites",
+         IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_LAUNCHER},
+        {"keyboardBlockMetaFunctionKeyRewritesDescription",
+         IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_DESCRIPTION_LAUNCHER},
+        {"perDeviceKeyboardKeySearch",
+         IDS_SETTINGS_PER_DEVICE_KEYBOARD_KEY_LAUNCHER},
+        {"keyboardKeySearch", IDS_SETTINGS_KEYBOARD_KEY_LAUNCHER},
+        {"keyboardSendFunctionKeysDescription",
+         IDS_SETTINGS_KEYBOARD_SEND_FUNCTION_KEYS_LAYOUT2_DESCRIPTION},
+        {"splitModifierKeyboardSendFunctionKeysDescription",
+         IDS_SETTINGS_SPLIT_MODIFIER_KEYBOARD_SEND_FUNCTION_KEYS_LAYOUT_DESCRIPTION},
+        {"sixPackKeyDeleteSearch", IDS_SETTINGS_SIX_PACK_KEY_DELETE_LAUNCHER},
+        {"sixPackKeyHomeSearch", IDS_SETTINGS_SIX_PACK_KEY_HOME_LAUNCHER},
+        {"sixPackKeyEndSearch", IDS_SETTINGS_SIX_PACK_KEY_END_LAUNCHER},
+        {"sixPackKeyPageUpSearch", IDS_SETTINGS_SIX_PACK_KEY_PAGE_UP_LAUNCHER},
+        {"sixPackKeyPageDownSearch",
+         IDS_SETTINGS_SIX_PACK_KEY_PAGE_DOWN_LAUNCHER},
+        {"sixPackKeyInsertSearch", IDS_SETTINGS_SIX_PACK_KEY_INSERT_LAUNCHER},
+        {"touchpadSimulateRightClickOptionSearch",
+         IDS_SETTINGS_TOUCHPAD_SIMULATE_RIGHT_CLICK_OPTION_LAUNCHER},
+        {"fKeyShiftOptionSearch",
+         IDS_SETTINGS_F_KEY_SHIFT_DROPDOWN_OPTION_LAUNCHER},
+        {"fKeyCtrlShiftOptionSearch",
+         IDS_SETTINGS_F_KEY_CTRL_SHIFT_DROPDOWN_OPTION_LAUNCHER},
+        {"fKeyAltOptionSearch",
+         IDS_SETTINGS_F_KEY_ALT_DROPDOWN_OPTION_LAUNCHER},
+    };
+    html_source->AddLocalizedStrings(kLauncherStrings);
   } else {
-    html_source->AddLocalizedString(
-        "keyboardBlockMetaFunctionKeyRewrites",
-        IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_SEARCH);
-    html_source->AddLocalizedString(
-        "keyboardBlockMetaFunctionKeyRewritesDescription",
-        IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_DESCRIPTION_SEARCH);
-    html_source->AddLocalizedString(
-        "perDeviceKeyboardKeySearch",
-        IDS_SETTINGS_PER_DEVICE_KEYBOARD_KEY_SEARCH);
-    html_source->AddLocalizedString("keyboardKeySearch",
-                                    IDS_SETTINGS_KEYBOARD_KEY_SEARCH);
-    html_source->AddLocalizedString(
-        "keyboardSendFunctionKeysDescription",
-        IDS_SETTINGS_KEYBOARD_SEND_FUNCTION_KEYS_DESCRIPTION);
-    html_source->AddLocalizedString("sixPackKeyDeleteSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_DELETE_SEARCH);
-    html_source->AddLocalizedString("sixPackKeyHomeSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_HOME_SEARCH);
-    html_source->AddLocalizedString("sixPackKeyEndSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_END_SEARCH);
-    html_source->AddLocalizedString("sixPackKeyPageUpSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_PAGE_UP_SEARCH);
-    html_source->AddLocalizedString("sixPackKeyPageDownSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_PAGE_DOWN_SEARCH);
-    html_source->AddLocalizedString("sixPackKeyInsertSearch",
-                                    IDS_SETTINGS_SIX_PACK_KEY_INSERT_SEARCH);
-    html_source->AddLocalizedString(
-        "touchpadSimulateRightClickOptionSearch",
-        IDS_SETTINGS_TOUCHPAD_SIMULATE_RIGHT_CLICK_OPTION_SEARCH);
-    html_source->AddLocalizedString(
-        "fKeyShiftOptionSearch",
-        IDS_SETTINGS_F_KEY_SHIFT_DROPDOWN_OPTION_SEARCH);
-    html_source->AddLocalizedString(
-        "fKeyCtrlShiftOptionSearch",
-        IDS_SETTINGS_F_KEY_CTRL_SHIFT_DROPDOWN_OPTION_SEARCH);
-    html_source->AddLocalizedString(
-        "fKeyAltOptionSearch", IDS_SETTINGS_F_KEY_ALT_DROPDOWN_OPTION_SEARCH);
+    static constexpr webui::LocalizedString kSearchStrings[] = {
+        {"keyboardBlockMetaFunctionKeyRewrites",
+         IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_SEARCH},
+        {"keyboardBlockMetaFunctionKeyRewritesDescription",
+         IDS_SETTINGS_KEYBOARD_BLOCK_META_FUNCTION_KEY_REWRITES_DESCRIPTION_SEARCH},
+        {"perDeviceKeyboardKeySearch",
+         IDS_SETTINGS_PER_DEVICE_KEYBOARD_KEY_SEARCH},
+        {"keyboardKeySearch", IDS_SETTINGS_KEYBOARD_KEY_SEARCH},
+        {"keyboardSendFunctionKeysDescription",
+         IDS_SETTINGS_KEYBOARD_SEND_FUNCTION_KEYS_DESCRIPTION},
+        {"sixPackKeyDeleteSearch", IDS_SETTINGS_SIX_PACK_KEY_DELETE_SEARCH},
+        {"sixPackKeyHomeSearch", IDS_SETTINGS_SIX_PACK_KEY_HOME_SEARCH},
+        {"sixPackKeyEndSearch", IDS_SETTINGS_SIX_PACK_KEY_END_SEARCH},
+        {"sixPackKeyPageUpSearch", IDS_SETTINGS_SIX_PACK_KEY_PAGE_UP_SEARCH},
+        {"sixPackKeyPageDownSearch",
+         IDS_SETTINGS_SIX_PACK_KEY_PAGE_DOWN_SEARCH},
+        {"sixPackKeyInsertSearch", IDS_SETTINGS_SIX_PACK_KEY_INSERT_SEARCH},
+        {"touchpadSimulateRightClickOptionSearch",
+         IDS_SETTINGS_TOUCHPAD_SIMULATE_RIGHT_CLICK_OPTION_SEARCH},
+        {"fKeyShiftOptionSearch",
+         IDS_SETTINGS_F_KEY_SHIFT_DROPDOWN_OPTION_SEARCH},
+        {"fKeyCtrlShiftOptionSearch",
+         IDS_SETTINGS_F_KEY_CTRL_SHIFT_DROPDOWN_OPTION_SEARCH},
+        {"fKeyAltOptionSearch", IDS_SETTINGS_F_KEY_ALT_DROPDOWN_OPTION_SEARCH},
+    };
+    html_source->AddLocalizedStrings(kSearchStrings);
   }
 }
 
@@ -931,16 +902,10 @@ void DeviceSection::AddLoadTimeData(content::WebUIDataSource* html_source) {
   html_source->AddBoolean("isDemoSession",
                           ash::demo_mode::IsDeviceInDemoMode());
 
-  html_source->AddBoolean("enablePeripheralCustomization",
-                          ash::features::IsPeripheralCustomizationEnabled());
 
   html_source->AddBoolean(
       "enableAltClickAndSixPackCustomization",
       ash::features::IsAltClickAndSixPackCustomizationEnabled());
-
-  html_source->AddBoolean(
-      "enableF11AndF12KeyShortcuts",
-      base::FeatureList::IsEnabled(::features::kSupportF11AndF12KeyShortcuts));
 
   AddDevicePointersStrings(html_source);
   AddDeviceGraphicsTabletStrings(html_source);
@@ -1084,39 +1049,33 @@ void DeviceSection::RegisterHierarchy(HierarchyGenerator* generator) const {
                                      mojom::SearchResultDefaultRank::kMedium,
                                      mojom::kPerDevicePointingStickSubpagePath);
 
-  if (ash::features::IsPeripheralCustomizationEnabled()) {
-    // TODO(yyhyyh@): Add icon for graphics tablet to replace the temporary
-    // stylus icon.
-    generator->RegisterTopLevelSubpage(IDS_SETTINGS_GRAPHICS_TABLET_TITLE,
-                                       mojom::Subpage::kGraphicsTablet,
-                                       mojom::SearchResultIcon::kStylus,
-                                       mojom::SearchResultDefaultRank::kMedium,
-                                       mojom::kGraphicsTabletSubpagePath);
+  // TODO(yyhyyh@): Add icon for graphics tablet to replace the temporary
+  // stylus icon.
+  generator->RegisterTopLevelSubpage(
+      IDS_SETTINGS_GRAPHICS_TABLET_TITLE, mojom::Subpage::kGraphicsTablet,
+      mojom::SearchResultIcon::kStylus, mojom::SearchResultDefaultRank::kMedium,
+      mojom::kGraphicsTabletSubpagePath);
 
-    generator->RegisterNestedSubpage(IDS_SETTINGS_CUSTOMIZE_MOUSE_BUTTONS_TITLE,
-                                     mojom::Subpage::kCustomizeMouseButtons,
-                                     mojom::Subpage::kPerDeviceMouse,
-                                     mojom::SearchResultIcon::kMouse,
-                                     mojom::SearchResultDefaultRank::kMedium,
-                                     mojom::kCustomizeMouseButtonsSubpagePath);
+  generator->RegisterNestedSubpage(
+      IDS_SETTINGS_CUSTOMIZE_MOUSE_BUTTONS_TITLE,
+      mojom::Subpage::kCustomizeMouseButtons, mojom::Subpage::kPerDeviceMouse,
+      mojom::SearchResultIcon::kMouse, mojom::SearchResultDefaultRank::kMedium,
+      mojom::kCustomizeMouseButtonsSubpagePath);
 
-    // TODO(yyhyyh@): Add icon for graphics tablet to replace the temporary
-    // stylus icon.
-    generator->RegisterNestedSubpage(
-        IDS_SETTINGS_GRAPHICS_TABLET_CUSTOMIZE_TABLET_BUTTONS_LABEL,
-        mojom::Subpage::kCustomizeTabletButtons,
-        mojom::Subpage::kGraphicsTablet, mojom::SearchResultIcon::kStylus,
-        mojom::SearchResultDefaultRank::kMedium,
-        mojom::kCustomizeTabletButtonsSubpagePath);
+  // TODO(yyhyyh@): Add icon for graphics tablet to replace the temporary
+  // stylus icon.
+  generator->RegisterNestedSubpage(
+      IDS_SETTINGS_GRAPHICS_TABLET_CUSTOMIZE_TABLET_BUTTONS_LABEL,
+      mojom::Subpage::kCustomizeTabletButtons, mojom::Subpage::kGraphicsTablet,
+      mojom::SearchResultIcon::kStylus, mojom::SearchResultDefaultRank::kMedium,
+      mojom::kCustomizeTabletButtonsSubpagePath);
 
-    // TODO(yyhyyh@): Decide whether to use stylus icon or add a new icon.
-    generator->RegisterNestedSubpage(
-        IDS_SETTINGS_GRAPHICS_TABLET_CUSTOMIZE_TABLET_BUTTONS_LABEL,
-        mojom::Subpage::kCustomizePenButtons, mojom::Subpage::kGraphicsTablet,
-        mojom::SearchResultIcon::kStylus,
-        mojom::SearchResultDefaultRank::kMedium,
-        mojom::kCustomizePenButtonsSubpagePath);
-  }
+  // TODO(yyhyyh@): Decide whether to use stylus icon or add a new icon.
+  generator->RegisterNestedSubpage(
+      IDS_SETTINGS_GRAPHICS_TABLET_CUSTOMIZE_TABLET_BUTTONS_LABEL,
+      mojom::Subpage::kCustomizePenButtons, mojom::Subpage::kGraphicsTablet,
+      mojom::SearchResultIcon::kStylus, mojom::SearchResultDefaultRank::kMedium,
+      mojom::kCustomizePenButtonsSubpagePath);
 
   // Keyboard.
   generator->RegisterTopLevelSubpage(
@@ -1628,12 +1587,10 @@ void DeviceSection::AddDeviceDisplayStrings(
       {"displayZoomLabel", IDS_OS_SETTINGS_DISPLAY_ZOOM_LABEL},
       {"displayZoomDescription", IDS_OS_SETTINGS_DISPLAY_ZOOM_DESCRIPTION},
       {"displayZoomValue", IDS_SETTINGS_DISPLAY_ZOOM_VALUE},
+      {"displayArrangementText",
+       IDS_SETTINGS_DISPLAY_ARRANGEMENT_WITH_KEYBOARD_TEXT},
   };
   html_source->AddLocalizedStrings(kDisplayStrings);
-
-  html_source->AddLocalizedString(
-      "displayArrangementText",
-      IDS_SETTINGS_DISPLAY_ARRANGEMENT_WITH_KEYBOARD_TEXT);
 
   html_source->AddBoolean(
       "isCryptohomeDataEphemeral",
@@ -1674,9 +1631,6 @@ void DeviceSection::AddDeviceDisplayStrings(
 
   html_source->AddBoolean("isDisplayPerformanceSupported",
                           IsDisplayPerformanceSupported());
-
-  html_source->AddBoolean("enableDisplayBrightnessControlInSettings",
-                          features::IsBrightnessControlInSettingsEnabled());
 
   html_source->AddBoolean("opsDisplayScaleFactorEnabled",
                           IsOpsDisplayScaleFactorEnabled());

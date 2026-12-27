@@ -65,6 +65,7 @@
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -72,6 +73,8 @@
 #include "google_apis/gaia/gaia_id.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/view.h"
@@ -87,6 +90,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
+#include "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_history_swiping_control.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -106,6 +110,9 @@ constexpr int kWindowTitleId = IDS_PRODUCT_NAME;
 
 constexpr int kWindowWidth = 1024;
 constexpr int kWindowHeight = 758;
+constexpr int kWindowWidthIncreased = 1600;
+constexpr int kWindowHeightIncreased = 1000;
+
 constexpr float kMaxRatioOfWorkArea = 0.9;
 
 constexpr int kSupportedAcceleratorCommands[] = {
@@ -353,6 +360,10 @@ void ProfilePickerView::ShowScreen(
     return;
   }
 
+  if (GetWidget()) {
+    contents->SetColorProviderSource(GetWidget());
+  }
+
   contents->GetController().LoadURL(url, content::Referrer(),
                                     ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
                                     std::string());
@@ -476,10 +487,6 @@ void ProfilePickerView::OnLocalProfileInitialized(
 
 void ProfilePickerView::SetNativeToolbarSigninButtonsVisible(bool visible) {
   CHECK_DEREF(toolbar_).SetSigninButtonsVisible(visible);
-}
-
-void ProfilePickerView::SetNativeToolbarDontSignInButtonVisible(bool visible) {
-  CHECK_DEREF(toolbar_).SetDontSignInButtonVisible(visible);
 }
 
 void ProfilePickerView::SetNativeToolbarStartBrowsingButtonVisible(
@@ -645,6 +652,15 @@ void ProfilePickerView::Init(Profile* picker_profile) {
       contents_.get());
   web_modal::WebContentsModalDialogManager::FromWebContents(contents_.get())
       ->SetDelegate(this);
+#if BUILDFLAG(IS_MAC)
+  history_swiper::HistorySwipingControl::CreateForWebContents(
+      contents_.get(),
+      base::BindRepeating(
+          [](base::WeakPtr<ProfilePickerView> view) {
+            return view ? view->CanNavigateBack() : true;
+          },
+          weak_ptr_factory_.GetWeakPtr()));
+#endif
 
   // Destroy the System Profile when the ProfilePickerView is closed (assuming
   // its refcount hits 0). We need to use GetOriginalProfile() here because
@@ -713,6 +729,7 @@ ProfilePickerView::CreateFlowController(Profile* picker_profile,
         std::move(first_run_exited_callback));
   }
 
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (params_.entry_point() == ProfilePicker::EntryPoint::kGlicManager) {
     auto profile_picked_callback =
         base::BindOnce(&ProfilePicker::Params::NotifyProfilePicked,
@@ -732,6 +749,7 @@ ProfilePickerView::CreateFlowController(Profile* picker_profile,
         /*host=*/this, std::move(clear_host_callback),
         std::move(profile_picked_callback));
   }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   DCHECK(IsClassicProfilePickerFlow(params_));
   return std::make_unique<ProfilePickerFlowController>(
@@ -761,6 +779,10 @@ void ProfilePickerView::WindowClosing() {
   // `ProfileKeepAliveOrigin::kWaitingForFirstBrowserWindow` to be able to
   // delete the profile.
   ClearLockedProfilesFirstBrowserKeepAlive();
+
+  if (flow_controller_) {
+    flow_controller_->OnWindowClosing();
+  }
 
   views::WidgetDelegateView::WindowClosing();
   // Now that the window is closed, we can allow a new one to be opened.
@@ -802,7 +824,11 @@ std::u16string ProfilePickerView::GetAccessibleWindowTitle() const {
 
 gfx::Size ProfilePickerView::CalculatePreferredSize(
     const views::SizeBounds& available_size) const {
-  gfx::Size preferred_size = gfx::Size(kWindowWidth, kWindowHeight);
+  gfx::Size preferred_size = gfx::Size(
+      switches::IsPreFirstRunDesktopRefreshEnabled() ? kWindowWidthIncreased
+                                                     : kWindowWidth,
+      switches::IsPreFirstRunDesktopRefreshEnabled() ? kWindowHeightIncreased
+                                                     : kWindowHeight);
   gfx::Size work_area_size = GetWidget()->GetWorkAreaBoundsInScreen().size();
   // Keep the window smaller then |work_area_size| so that it feels more like a
   // dialog then like the actual Chrome window.

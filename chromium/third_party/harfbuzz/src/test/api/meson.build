@@ -30,10 +30,12 @@ tests = [
   'test-ot-collect-glyphs.c',
   'test-ot-color.c',
   'test-ot-face.c',
+  'test-ot-fetch.c',
   'test-ot-glyphname.c',
   'test-ot-layout.c',
   'test-ot-ligature-carets.c',
   'test-ot-name.c',
+  'test-ot-nullable-output.c',
   'test-ot-math.c',
   'test-ot-meta.c',
   'test-ot-metrics.c',
@@ -47,6 +49,7 @@ tests = [
   'test-shape-plan.c',
   'test-style.c',
   'test-subset.c',
+  'test-subset-avar2.c',
   'test-subset-cmap.c',
   'test-subset-drop-tables.c',
   'test-subset-glyf.c',
@@ -76,6 +79,10 @@ if conf.get('HAVE_FREETYPE', 0) == 1
   ]
 endif
 
+if conf.get('HAVE_GRAPHITE2', 0) == 1
+  tests += 'test-graphite2.c'
+endif
+
 if conf.get('HAVE_CORETEXT', 0) == 1
   tests += [
     'test-coretext.c',
@@ -88,8 +95,16 @@ if conf.get('HAVE_DIRECTWRITE', 0) == 1
   ]
 endif
 
+if conf.get('HAVE_CAIRO', 0) == 1
+  tests += 'test-cairo.c'
+endif
+
 if conf.get('HAVE_PTHREAD', 0) == 1
   tests += 'test-multithread.c'
+endif
+
+if conf.get('HB_EXPERIMENTAL_API', 0) == 1
+  tests += 'test-ot-depend.c'
 endif
 
 # Default test running environment
@@ -107,7 +122,7 @@ foreach source : tests
           libharfbuzz_cairo_dep,
           libharfbuzz_icu_dep]
   suite = ['api']
-  if test_name.contains('-subset') or test_name.contains('-instance')
+  if test_name.contains('-subset') or test_name.contains('-instance') or test_name.contains('-depend')
     if get_option('subset').disabled()
       continue
     endif

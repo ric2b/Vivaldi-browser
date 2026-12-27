@@ -6,16 +6,15 @@
 #define CHROME_BROWSER_ASH_BROWSER_DELEGATE_BROWSER_DELEGATE_IMPL_H_
 
 #include "base/memory/raw_ref.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 
-class Browser;
 class BrowserWindowInterface;
 
 namespace ash {
 
 class BrowserDelegateImpl : public BrowserDelegate {
  public:
-  explicit BrowserDelegateImpl(Browser* browser);
+  explicit BrowserDelegateImpl(BrowserWindowInterface* browser);
   virtual ~BrowserDelegateImpl();
 
   // BrowserDelegate:
@@ -30,10 +29,15 @@ class BrowserDelegateImpl : public BrowserDelegate {
   content::WebContents* GetActiveWebContents() const override;
   size_t GetWebContentsCount() const override;
   content::WebContents* GetWebContentsAt(size_t index) const override;
+  std::optional<size_t> GetIndexOfWebContents(
+      const content::WebContents* contents) const override;
+  content::WebContents* GetOpenerOfTabAt(size_t index) const override;
+  tabs::TabIteratorRange GetTabIterator() const override;
   content::WebContents* GetInspectedWebContents() const override;
   ui::BaseWindow* GetWindow() const override;
   aura::Window* GetNativeWindow() const override;
   std::optional<webapps::AppId> GetAppId() const override;
+  std::optional<std::string> GetUserDefinedWindowTitle() const override;
   bool IsWebApp() const override;
   const SystemWebAppDelegate* GetSWADelegate() const override;
   bool IsClosing() const override;
@@ -41,34 +45,46 @@ class BrowserDelegateImpl : public BrowserDelegate {
   bool IsActive() const override;
   bool IsMinimized() const override;
   bool IsVisible() const override;
+  bool IsFullscreen() const override;
+  void SetFullscreen(bool fullscreen) override;
   void Show() override;
   void ShowInactive() override;
   void Activate() override;
   void Minimize() override;
   void Close() override;
+  void CloseAllTabs() override;
+  void SetSkipWarningUserOnClose(bool skip) override;
   void AddTab(const GURL& url,
               std::optional<size_t> index,
               TabDisposition disposition) override;
   void CloseWebContentsAt(size_t index, UserGesture user_gesture) override;
+  void ForceCloseWebContentsAt(size_t index) override;
   content::WebContents* NavigateWebApp(
       const GURL& url,
       TabPinning pin_tab,
       std::optional<webapps::LaunchParams> launch_params =
           std::nullopt) override;
   void CreateTabGroup(const tab_groups::TabGroupInfo& tab_group) override;
+  std::vector<tab_groups::TabGroupInfo> GetTabGroupInfos() const override;
   void PinTab(size_t tab_index) override;
   void MoveTab(size_t tab_index, BrowserDelegate& target_browser) override;
   bool CreateWebAppFromActiveWebContents() override;
   void ResetLocationBar() override;
-  void EnterLockedFullscreen(bool focus_toolbar) override;
+  void SetOnTaskState(OnTaskState state) override;
+  bool IsOnTaskState(OnTaskState state) const override;
+  void ActivateWebContentsAt(size_t index) override;
+  void SetContentsBackgroundVisible(bool visible) override;
+  void EnterLockedFullscreen() override;
   void LeaveLockedFullscreen() override;
   bool IsLockedFullscreen() const override;
-  void SetDevToolsCommandsEnabled(bool enabled) override;
-  void SetTabSwitchCommandsEnabled(bool enabled) override;
-  void ActivateWebContentsAt(size_t index) override;
 
  private:
-  const raw_ref<Browser> browser_;
+  // TODO(crbug.com/365146870): The following utility functions will be removed
+  // once the LockedStateController migration is complete.
+  void SetDevToolsCommandsEnabled(bool enabled);
+  void SetTabSwitchCommandsEnabled(bool enabled);
+
+  const raw_ref<BrowserWindowInterface> browser_;
 };
 
 }  // namespace ash

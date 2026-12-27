@@ -8,11 +8,14 @@
 
 #include "base/check.h"
 #include "base/command_line.h"
+#include "base/i18n/tag_converters.h"
+#include "base/i18n/win/embedded_i18n/language_selector.h"
+#include "base/i18n/win/preferred_languages.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/strings/string_util.h"
-#include "base/win/i18n.h"
+#include "base/strings/utf_string_conversions.h"
 #include "chrome/installer/util/google_update_constants.h"
 
 #include "installer/util/vivaldi_install_util.h"
@@ -26,7 +29,7 @@ struct LanguageState {
 
   // We need to change the selector, but it does not support assignments, so go
   // via Optional and explicit emplace.
-  std::optional<base::win::i18n::LanguageSelector> selector;
+  std::optional<base::i18n::LanguageSelector> selector;
   std::wstring language_code;
 };
 
@@ -107,19 +110,22 @@ void InitInstallerLanguage(InstallerLanguageOffsets language_offsets,
 
 void SetInstallerLanguage(std::wstring language_code) {
   LanguageState& state = GetState();
-  std::vector<std::wstring> candidates;
+  std::vector<base::i18n::LanguageTag> candidates;
   if (!language_code.empty()) {
     // An explicit language from a command line or registry overrides any system
     // preferences.
     NormalizeLanguageCode(language_code);
-    candidates.push_back(language_code);
+    auto tag =
+        base::i18n::GetLanguageTagFromString(base::WideToUTF8(language_code));
+    if (tag.has_value())
+      candidates.push_back(tag.value());
   } else {
-    base::win::i18n::GetThreadPreferredUILanguageList(&candidates);
+    candidates = base::i18n::GetThreadPreferredUILanguageList();
   }
   state.selector.emplace(candidates, state.language_offsets);
   if (language_code.empty()) {
     // The selector returns an internal all lower case form. So normalize it.
-    language_code = state.selector->selected_translation();
+    language_code = base::ASCIIToWide(state.selector->selected_translation().tag_string());
     DCHECK(!language_code.empty());
     NormalizeLanguageCode(language_code);
   }
@@ -135,7 +141,7 @@ const std::wstring& GetInstallerLanguage() {
   return GetState().language_code;
 }
 
-const base::win::i18n::LanguageSelector* GetInstallerLanguageSelector() {
+const base::i18n::LanguageSelector* GetInstallerLanguageSelector() {
   LanguageState& state = GetState();
   return state.selector ? &*state.selector : nullptr;
 }

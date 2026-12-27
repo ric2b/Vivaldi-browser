@@ -3,7 +3,6 @@
 # found in the LICENSE file.
 
 from recipe_engine import post_process
-from recipe_engine import recipe_api
 
 
 DEPS = [
@@ -19,10 +18,9 @@ DEPS = [
   "recipe_engine/runtime",
 ]
 
-from recipe_engine import engine_types
 
-from RECIPE_MODULES.depot_tools import gclient
-from PB.go.chromium.org.luci.buildbucket.proto.build import Build
+from RECIPE_MODULES.depot_tools import gclient  # noqa: E402
+from PB.go.chromium.org.luci.buildbucket.proto.build import Build  # noqa: E402
 
 
 def RunSteps(api):
@@ -450,5 +448,21 @@ def GenTests(api):
     api.bot_update.post_check_output_json(
       "bot_update (without patch)", check_revisions_ref_revision_syntax
     ),
+    api.post_process(post_process.DropExpectation),
+  )
+
+  yield api.test(
+    "invalid_revision_starts_with_hyphen",
+    ci_build(),
+    api.properties(patch=False, revisions={"src": "-bad_revision"}),
+    api.expect_status("FAILURE"),
+    api.post_process(post_process.DropExpectation),
+  )
+
+  yield api.test(
+    "invalid_revision_name_starts_with_hyphen",
+    ci_build(),
+    api.properties(patch=False, revisions={("-bad_name"): "HEAD"}),
+    api.expect_status("FAILURE"),
     api.post_process(post_process.DropExpectation),
   )

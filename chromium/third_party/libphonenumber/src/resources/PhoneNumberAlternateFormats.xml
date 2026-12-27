@@ -2325,7 +2325,7 @@
           <leadingDigits>
             [4-7]|
             80[367]|
-            90[1289]|
+            90[12589]|
             [89][1-8]
           </leadingDigits>
           <format>$1 $2 $3</format>
@@ -2334,7 +2334,7 @@
         <numberFormat pattern="(\d{2})(\d{3})(\d{2})(\d{2})">
           <leadingDigits>
             9(?:
-              0[1289]|
+              0[12589]|
               [1-8]
             )
           </leadingDigits>
@@ -2462,19 +2462,13 @@
         <!-- * Sometimes Tblisi numbers are formatted in a way to match formatting elsewhere in the country (3-digit first group)
              * Sometimes the subscriber number is formatted in one groups of six digits -->
         <numberFormat pattern="(\d{3})(\d{6})">
-          <leadingDigits>
-            [348]|
-            5545
-          </leadingDigits>
+          <leadingDigits>[348]</leadingDigits>
           <format>$1 $2</format>
         </numberFormat>
         <!-- * Sometimes Tblisi numbers are formatted in a way to match formatting elsewhere in the country (3-digit first group)
              * Sometimes the subscriber number is formatted in two groups of three digits -->
         <numberFormat pattern="(\d{3})(\d{3})(\d{3})">
-          <leadingDigits>
-            [348]|
-            5545
-          </leadingDigits>
+          <leadingDigits>[348]</leadingDigits>
           <format>$1 $2 $3</format>
         </numberFormat>
         <!-- Wikipedia variant for Tblisi formatting -->
@@ -2614,6 +2608,7 @@
                 [02-7]|
                 8[0-35-9]
               )|
+              4[02-9]|
               5[02-689]|
               6[024-9]|
               7[0235-9]|
@@ -2628,14 +2623,15 @@
               )|
               8[0-79]|
               9(?:
-                [089]|
+                [07-9]|
                 31
               )
             )|
             8(?:
               0(?:
                 [01589]|
-                6[67]
+                6[67]|
+                7[02-9]
               )|
               1[0-57-9]|
               2[235-9]|
@@ -2662,13 +2658,6 @@
               29|
               35
             )[0-46-9]|
-            (?:
-              64|
-              (?:
-                79|
-                80
-              )7
-            )[02-9]|
             (?:
               6(?:
                 [2-4]1|
@@ -2709,6 +2698,7 @@
                 [02-7]|
                 8[0-35-9]
               )|
+              4[02-9]|
               5[02-689]|
               6[024-9]|
               7[0235-9]|
@@ -2723,14 +2713,15 @@
               )|
               8[0-79]|
               9(?:
-                [089]|
+                [07-9]|
                 31
               )
             )|
             8(?:
               0(?:
                 [01589]|
-                6[67]
+                6[67]|
+                7[02-9]
               )|
               1[0-57-9]|
               2[235-9]|
@@ -2757,13 +2748,6 @@
               29|
               35
             )[0-46-9]|
-            (?:
-              64|
-              (?:
-                79|
-                80
-              )7
-            )[02-9]|
             (?:
               6(?:
                 [2-4]1|
@@ -2801,9 +2785,8 @@
         <numberFormat pattern="(\d{2})(\d{4})(\d{4})">
           <leadingDigits>
             79(?:
-              [089]|
-              31|
-              7[02-9]
+              [07-9]|
+              31
             )|
             80(?:
               [01589]|
@@ -3389,7 +3372,7 @@
           <leadingDigits>
             [2-4]|
             5(?:
-              [02-79]|
+              [02-9]|
               1[06]
             )
           </leadingDigits>

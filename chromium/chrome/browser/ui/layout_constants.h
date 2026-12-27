@@ -171,6 +171,12 @@ enum class LayoutConstant {
   // Padding before the tab title.
   kTabPreTitlePadding,
 
+  // The vertical padding inside a tab.
+  kTabVerticalPadding,
+
+  // The horizontal padding inside a tab.
+  kTabHorizontalPadding,
+
   // The distance between the edge of one tab to the corresponding edge or the
   // subsequent tab when tabs are stacked.
   kTabStackDistance,
@@ -205,6 +211,10 @@ enum class LayoutConstant {
 
   // Default margin of the toolbar icons set by the layout manager.
   kToolbarIconDefaultMargin,
+
+  // Horizontal margin for expanded toolbar buttons (e.g. app menu, avatar) with
+  // labels.
+  kToolbarButtonRefreshExpandedMargin,
 
   // corner radius on the top of the toolbar introduced in chrome refresh 2023
   kToolbarCornerRadius,

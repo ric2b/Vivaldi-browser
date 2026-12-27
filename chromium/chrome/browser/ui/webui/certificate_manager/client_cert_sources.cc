@@ -26,7 +26,6 @@
 #include "chrome/grit/generated_resources.h"
 #include "content/public/browser/browser_thread.h"
 #include "crypto/crypto_buildflags.h"
-#include "crypto/sha2.h"
 #include "net/base/hash_value.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_certificate.h"
@@ -38,14 +37,14 @@
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 
-#if BUILDFLAG(USE_NSS_CERTS)
+#if BUILDFLAG(USE_NSS_CLIENT_CERTS)
 #include "chrome/browser/net/nss_service.h"
 #include "chrome/browser/net/nss_service_factory.h"
 #include "chrome/browser/ui/crypto_module_delegate_nss.h"
 #include "net/cert/nss_cert_database.h"
 #include "net/cert/x509_util_nss.h"
 #include "net/ssl/client_cert_store_nss.h"
-#endif  // BUILDFLAG(USE_NSS_CERTS)
+#endif  // BUILDFLAG(USE_NSS_CLIENT_CERTS)
 
 #if BUILDFLAG(IS_WIN)
 #include "net/ssl/client_cert_store_win.h"
@@ -73,7 +72,6 @@
 #include "chrome/browser/ash/net/client_cert_store_kcer.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chromeos/ash/components/kcer/kcer.h"
-#include "chromeos/ash/components/kcer/kcer_histograms.h"
 #include "chromeos/components/certificate_provider/certificate_provider.h"
 #include "chromeos/constants/chromeos_features.h"
 #include "components/user_manager/user.h"
@@ -779,8 +777,6 @@ class WritableClientCertSource
 
 #if BUILDFLAG(IS_CHROMEOS)
     if (nss_import_result == net::OK) {
-      kcer::RecordPkcs12MigrationUmaEvent(
-          kcer::Pkcs12MigrationUmaEvent::kPkcs12ImportNssSuccess);
       // `import_hardware_backed_` == false indicates that the cert came from
       // the "Import" button. By default it's imported into the software NSS
       // database (aka public slot). With the experiment enabled it should also
@@ -805,9 +801,6 @@ class WritableClientCertSource
                              nss_import_result));
         }
       }
-    } else {
-      kcer::RecordPkcs12MigrationUmaEvent(
-          kcer::Pkcs12MigrationUmaEvent::kPkcs12ImportNssFailed);
     }
 #endif
 
@@ -817,16 +810,8 @@ class WritableClientCertSource
 #if BUILDFLAG(IS_CHROMEOS)
   void FinishedKcerImport(
       int nss_import_result,
-      base::expected<void, kcer::Error> kcer_import_result) {
+      base::expected<void, kcer::Error> /*kcer_import_result*/) {
     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-
-    if (kcer_import_result.has_value()) {
-      kcer::RecordPkcs12MigrationUmaEvent(
-          kcer::Pkcs12MigrationUmaEvent::kPkcs12ImportKcerSuccess);
-    } else {
-      kcer::RecordPkcs12MigrationUmaEvent(
-          kcer::Pkcs12MigrationUmaEvent::kPkcs12ImportKcerFailed);
-    }
 
     // Just return the nss_import_result. Kcer will attempt to import only if
     // NSS succeeds and even if Kcer fails, the cert should be usable.

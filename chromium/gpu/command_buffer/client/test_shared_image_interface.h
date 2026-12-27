@@ -94,7 +94,7 @@ class TestSharedImageInterface : public SharedImageInterface {
   scoped_refptr<ClientSharedImage> ImportSharedImage(
       ExportedSharedImage exported_shared_image) override;
 
-  void DestroySharedImage(const SyncToken& sync_token,
+  void DestroySharedImage(std::vector<SyncToken> sync_tokens,
                           const Mailbox& mailbox) override;
   void DestroySharedImage(
       const SyncToken& sync_token,
@@ -119,6 +119,8 @@ class TestSharedImageInterface : public SharedImageInterface {
   SyncToken GenUnverifiedSyncToken() override;
   void VerifySyncToken(SyncToken& sync_token) override;
   void WaitSyncToken(const SyncToken& sync_token) override;
+  void SignalSyncToken(std::vector<SyncToken> sync_tokens,
+                       base::OnceClosure callback) override;
   bool CanVerifySyncToken(const gpu::SyncToken& sync_token) override;
   void VerifyFlush() override;
 
@@ -177,8 +179,8 @@ class TestSharedImageInterface : public SharedImageInterface {
   const SyncToken& MostRecentGeneratedToken() const {
     return most_recent_generated_token_;
   }
-  const SyncToken& MostRecentDestroyToken() const {
-    return most_recent_destroy_token_;
+  const std::vector<SyncToken>& MostRecentDestroyTokens() const {
+    return most_recent_destroy_tokens_;
   }
   ClientSharedImage* MostRecentMappableSharedImage() const {
     return most_recent_mappable_shared_image_;
@@ -197,18 +199,10 @@ class TestSharedImageInterface : public SharedImageInterface {
     emulate_client_provided_native_buffer_ = true;
   }
 
-#if BUILDFLAG(IS_MAC)
-  void set_texture_target_for_io_surfaces(uint32_t target) {
-    shared_image_capabilities_.texture_target_for_io_surfaces = target;
-  }
-#endif
-
  protected:
   ~TestSharedImageInterface() override;
 
  private:
-  void InitializeSharedImageCapabilities();
-
   mutable base::Lock lock_;
 
   raw_ptr<TestSharedImageInterfaceClient> test_client_ = nullptr;
@@ -217,7 +211,7 @@ class TestSharedImageInterface : public SharedImageInterface {
   size_t num_update_shared_image_no_fence_calls_ = 0;
   gfx::Size most_recent_size_;
   SyncToken most_recent_generated_token_;
-  SyncToken most_recent_destroy_token_;
+  std::vector<SyncToken> most_recent_destroy_tokens_;
   raw_ptr<ClientSharedImage> most_recent_mappable_shared_image_;
   absl::flat_hash_set<Mailbox> shared_images_;
   bool emulate_client_provided_native_buffer_ = false;

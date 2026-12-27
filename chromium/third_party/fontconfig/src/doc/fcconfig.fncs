@@ -568,6 +568,18 @@ return FcFalse if 'pat' is rejected, otherwise FcTrue.
 @SINCE@		2.15.1
 @@
 
+@RET@       FcBool
+@FUNC@      FcConfigAcceptFilename
+@TYPE1@     FcConfig *          @ARG1@      config
+@TYPE2@     const FcChar8 *     @ARG2@      filename
+@PURPOSE@   Test whether the given filename matches deny list
+@DESC@
+fontconfig has the deny list which is built against &lt;rejectfont&gt; directive
+in configuration file. This function tries to match 'filename' with them and
+return FcFalse if 'filename' is rejected, otherwise FcTrue.
+@SINCE@     2.18.2
+@@
+
 @RET@       void
 @FUNC@      FcConfigPreferAppFont
 @TYPE1@     FcConfig *          @ARG1@      config
@@ -576,4 +588,14 @@ return FcFalse if 'pat' is rejected, otherwise FcTrue.
 Set 'flag' to change the priority of Application fonts. default behavior is turned off
 for backward compatibility.
 @SINCE@     2.17.0
+@@
+
+@RET@       FcStrList *
+@FUNC@      FcConfigGetAppFonts
+@TYPE1@     FcConfig *          @ARG1@      config
+@DESC@
+Returns the list of font directories and font files in <parameter>config</parameter> added by
+<function>FcConfigAppFontAddDir</function> and <function>FcConfigAppFontAddFile</function>.
+If <parameter>config</parameter> is NULL, the current configuration is used.
+@SINCE@     2.19.0
 @@

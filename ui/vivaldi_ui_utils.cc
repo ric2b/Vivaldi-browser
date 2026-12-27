@@ -44,7 +44,7 @@ namespace {
 bool IsMainVivaldiBrowserWindow(VivaldiBrowserWindow* window) {
   DCHECK(window);
   // Don't track popup windows (like settings) in the session.
-  return !window->browser()->is_type_popup();
+  return window->browser()->GetType() != BrowserWindowInterface::TYPE_POPUP;
 }
 
 }  // namespace
@@ -62,9 +62,10 @@ VivaldiBrowserWindow* GetLastActiveMainWindow() {
   VivaldiBrowserWindow* last_active_main_vivaldi_window = nullptr;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser) {
-        VivaldiBrowserWindow* window =
-            static_cast<VivaldiBrowserWindow*>(browser->GetWindow());
-        if (IsMainVivaldiBrowserWindow(window)) {
+        // VB-132371 - FromBrowser() handles null and non-Vivaldi windows.
+        VivaldiBrowserWindow* window = VivaldiBrowserWindow::FromBrowser(
+            browser);
+        if (window && IsMainVivaldiBrowserWindow(window)) {
           last_active_main_vivaldi_window = window;
           return false;  // Stop iterating.
         }
@@ -90,7 +91,8 @@ content::WebContents* GetWebContentsFromTabStrip(
   return contents;
 }
 
-Browser* FindBrowserForPersistentTabs(Browser* current_browser) {
+BrowserWindowInterface* FindBrowserForPersistentTabs(
+    BrowserWindowInterface* current_browser) {
   if (!current_browser)
     return nullptr;
   if (browser_shutdown::IsTryingToQuit() ||
@@ -100,7 +102,7 @@ Browser* FindBrowserForPersistentTabs(Browser* current_browser) {
     return nullptr;
   }
 
-  Browser* target_browser = nullptr;
+  BrowserWindowInterface* target_browser = nullptr;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser) {
         if (browser == current_browser) {
@@ -112,13 +114,15 @@ Browser* FindBrowserForPersistentTabs(Browser* current_browser) {
           // close.
           return true;  // continue
         }
-        VivaldiBrowserWindow* window =
-            static_cast<VivaldiBrowserWindow*>(browser->GetWindow());
+        // VB-132371 - FromBrowser() handles null and non-Vivaldi windows
+        // (e.g., PWA app windows) which must not be cast as such.
+        VivaldiBrowserWindow* window = VivaldiBrowserWindow::FromBrowser(
+            browser);
         if (!window || !IsMainVivaldiBrowserWindow(window)) {
           return true;  // continue
         }
         if (browser->GetType() != static_cast<BrowserWindowInterface::Type>(
-                                      current_browser->type())) {
+                                      current_browser->GetType())) {
           return true;
         }
         if (browser->GetType() == BrowserWindowInterface::TYPE_DEVTOOLS) {
@@ -128,15 +132,15 @@ Browser* FindBrowserForPersistentTabs(Browser* current_browser) {
         if (current_browser->GetProfile() != browser->GetProfile()) {
           return true;
         }
-        target_browser = browser->GetBrowserForMigrationOnly();
+        target_browser = browser;
         return false;  // done
       });
   return target_browser;
 }
 
 // Based on TabsMoveFunction::MoveTab() but greatly simplified.
-bool MoveTabToWindow(Browser* source_browser,
-                     Browser* target_browser,
+bool MoveTabToWindow(BrowserWindowInterface* source_browser,
+                     BrowserWindowInterface* target_browser,
                      int tab_index,
                      int* new_index,
                      int iteration,
@@ -166,14 +170,14 @@ bool MoveTabToWindow(Browser* source_browser,
 }
 
 content::WebContents* CloneTab(
-    Browser* source_browser,
-    Browser* target_browser,
+    BrowserWindowInterface* source_browser,
+    BrowserWindowInterface* target_browser,
     int source_index,   // of tab to move in source browser
     int* target_index,  // in target browser
     int add_types,
     std::string* error_out) {
-  if (!target_browser->CanSupportWindowFeature(
-          Browser::WindowFeature::kFeatureTabStrip)) {
+  if (!WindowFeatureController::From(target_browser)->CanSupportWindowFeature(
+               WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
     if (error_out) {
       *error_out = "Can not clone without tab strip support";
     }
@@ -202,8 +206,11 @@ content::WebContents* CloneTab(
   if (source_browser == target_browser) {
     // Using std chrome code (with a vivaldi wrapper) when cloning within a
     // window to a random index.
+    vivaldi::TabDuplicateParams dup_args;
+    dup_args.add_types = add_types;
+    dup_args.requested_index = real_target_index;
     raw_contents = chrome::VivaldiDuplicateTabAt(source_browser, source_index,
-                                                 real_target_index, add_types);
+                                                 real_target_index, &dup_args);
     if (!raw_contents) {
       if (error_out) {
         *error_out = "Can not clone within window";

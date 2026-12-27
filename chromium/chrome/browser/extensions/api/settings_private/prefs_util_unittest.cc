@@ -10,8 +10,8 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "chrome/browser/extensions/api/settings_private/prefs_util_enums.h"
-//#include "chrome/browser/glic/glic_pref_names.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_browser_process.h"
@@ -110,14 +110,7 @@ TEST_F(PrefsUtilTest, SetPref_FixesUpInvalidUrl) {
 TEST_F(PrefsUtilTest, GlicPrefsAllowlisted) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kGlic);
-  struct ScopedBypass {
-    ScopedBypass() {
-      glic::GlicEnabling::SetBypassEnablementChecksForTesting(true);
-    }
-    ~ScopedBypass() {
-      glic::GlicEnabling::SetBypassEnablementChecksForTesting(false);
-    }
-  } bypass;
+  glic::GlicEnabling::ScopedBypassEnablementChecksForTesting scoped_glic_bypass;
 
   std::optional<api::settings_private::PrefObject> pref =
       prefs_util_->GetPref(glic::prefs::kGlicHotkeyGlobalScopeEnabled);

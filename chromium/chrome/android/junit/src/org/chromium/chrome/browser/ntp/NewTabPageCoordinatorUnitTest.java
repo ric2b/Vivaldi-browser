@@ -23,9 +23,13 @@ import static org.mockito.Mockito.when;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -34,6 +38,8 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
@@ -42,31 +48,46 @@ import org.robolectric.annotation.Config;
 
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.FakeTimeTestRule;
+import org.chromium.base.FeatureOverrides;
+import org.chromium.base.TriState;
+import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplierImpl;
+import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.util.Features;
+import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.cc.input.BrowserControlsState;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsVisibilityManager;
+import org.chromium.chrome.browser.browser_controls.BrowserStateBrowserControlsVisibilityDelegate;
 import org.chromium.chrome.browser.composeplate.ComposeplateCoordinator;
 import org.chromium.chrome.browser.composeplate.ComposeplateUtils;
 import org.chromium.chrome.browser.composeplate.ComposeplateUtilsJni;
+import org.chromium.chrome.browser.feed.FeedStreamViewResizerUtils;
 import org.chromium.chrome.browser.feed.FeedSurfaceScrollDelegate;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.logo.LogoCoordinator;
+import org.chromium.chrome.browser.logo.LogoUtils;
 import org.chromium.chrome.browser.magic_stack.ModuleRegistry;
+import org.chromium.chrome.browser.ntp.NewTabPage.NtpScrollListener;
 import org.chromium.chrome.browser.ntp.search.SearchBoxCoordinator;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationCoordinator;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationCoordinatorFactory;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
 import org.chromium.chrome.browser.omnibox.SearchEngineService;
+import org.chromium.chrome.browser.omnibox.status.StatusProperties.StatusIconResource;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.segmentation_platform.client_util.HomeModulesRankingHelper;
 import org.chromium.chrome.browser.segmentation_platform.client_util.HomeModulesRankingHelperJni;
+import org.chromium.chrome.browser.signin.services.AccountPreviewDataService;
 import org.chromium.chrome.browser.signin.services.IdentityServicesProvider;
 import org.chromium.chrome.browser.signin.services.SigninManager;
 import org.chromium.chrome.browser.suggestions.tile.MostVisitedTilesCoordinator;
@@ -84,7 +105,14 @@ import org.chromium.chrome.test.util.browser.offlinepages.FakeOfflinePageBridge;
 import org.chromium.chrome.test.util.browser.suggestions.SuggestionsDependenciesRule;
 import org.chromium.chrome.test.util.browser.suggestions.mostvisited.FakeMostVisitedSites;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
+import org.chromium.components.browser_ui.widget.displaystyle.DisplayStyleObserver;
+import org.chromium.components.browser_ui.widget.displaystyle.HorizontalDisplayStyle;
 import org.chromium.components.browser_ui.widget.displaystyle.UiConfig;
+import org.chromium.components.browser_ui.widget.displaystyle.VerticalDisplayStyle;
+import org.chromium.components.omnibox.AutocompleteRequestType;
+import org.chromium.components.omnibox.OmniboxCapabilities;
+import org.chromium.components.omnibox.OmniboxFeatureList;
+import org.chromium.components.search_engines.AiModeButtonUiConfig;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.identitymanager.IdentityManager;
@@ -101,13 +129,16 @@ import java.util.function.Supplier;
 
 /** Unit tests for {@link NewTabPageCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @EnableFeatures({
     ChromeFeatureList.SEGMENTATION_PLATFORM_ANDROID_HOME_MODULE_RANKER_V2,
-    SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-    SigninFeatures.MAKE_IDENTITY_MANAGER_SOURCE_OF_ACCOUNTS
+    ChromeFeatureList.FEED_CONTAINMENT,
+    SigninFeatures.MAKE_IDENTITY_MANAGER_SOURCE_OF_ACCOUNTS,
+    SigninFeatures.ENABLE_ACCOUNT_PREVIEW_PREFERRED_ACCOUNT
 })
 public class NewTabPageCoordinatorUnitTest {
+    private static final String THIRD_PARTY_AI_MODE_NAVIGATION_URL =
+            JUnitTestGURLs.EXAMPLE_URL.getSpec();
+
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Rule public SuggestionsDependenciesRule mSuggestionsDeps = new SuggestionsDependenciesRule();
     @Rule public FakeTimeTestRule mFakeTimeTestRule = new FakeTimeTestRule();
@@ -133,11 +164,11 @@ public class NewTabPageCoordinatorUnitTest {
     @Mock private ModalDialogManager mModalDialogManager;
     @Mock private SnackbarManager mSnackbarManager;
     @Mock private Supplier<Integer> mTabStripHeightSupplier;
-    @Mock private Supplier<GURL> mComposeplateUrlSupplier;
     @Mock private SearchEngineService mSearchEngineService;
     @Mock private TemplateUrlService mTemplateUrlService;
     @Mock private IdentityManager mIdentityManager;
     @Mock private SigninManager mSigninManager;
+    @Mock private AccountPreviewDataService mAccountPreviewDataService;
     @Mock private SyncService mSyncService;
     @Mock private BackPressManager mBackPressManager;
     @Mock private SearchBoxCoordinator mMockSearchBox;
@@ -147,12 +178,19 @@ public class NewTabPageCoordinatorUnitTest {
     @Mock private View mMockSearchBoxView;
     @Mock private BrowserControlsVisibilityManager mBrowserControlsVisibilityManager;
     @Mock private RecyclerView mRecyclerView;
+    @Captor private ArgumentCaptor<DisplayStyleObserver> mDisplayStyleObserverCaptor;
 
     private Activity mActivity;
     private NewTabPageLayout mNewTabPageLayout;
     private NewTabPageCoordinator mCoordinator;
+    private BrowserStateBrowserControlsVisibilityDelegate mVisibilityDelegate;
     private final OneshotSupplierImpl<ModuleRegistry> mModuleRegistrySupplier =
             new OneshotSupplierImpl<>();
+    private final SettableNullableObservableSupplier<AiModeButtonUiConfig>
+            mAiModeButtonUiConfigSupplier = ObservableSuppliers.createNullable();
+    private final SettableNonNullObservableSupplier<StatusIconResource> mAiModeButtonIconSupplier =
+            ObservableSuppliers.createNonNull(
+                    new StatusIconResource(R.drawable.ic_search_spark_24dp, Resources.ID_NULL));
 
     @Before
     public void setUp() {
@@ -167,6 +205,7 @@ public class NewTabPageCoordinatorUnitTest {
         SyncServiceFactory.setInstanceForTesting(mSyncService);
         IdentityServicesProvider.setIdentityManagerForTesting(mIdentityManager);
         IdentityServicesProvider.setSigninManagerForTesting(mSigninManager);
+        IdentityServicesProvider.setAccountPreviewDataServiceForTesting(mAccountPreviewDataService);
 
         // Setup for the composeplate buttons.
         ComposeplateUtilsJni.setInstanceForTesting(mMockComposeplateUtilsJni);
@@ -184,11 +223,28 @@ public class NewTabPageCoordinatorUnitTest {
 
         // Setup for search.
         SearchEngineService.setInstanceForTesting(mSearchEngineService);
+        // By default the search engine offers an AI Mode entry point.
+        mAiModeButtonUiConfigSupplier.set(createAiModeButtonUiConfig(/* isGoogle= */ true));
+        when(mSearchEngineService.getAiModeButtonUiConfigSupplier())
+                .thenReturn(mAiModeButtonUiConfigSupplier);
+        when(mSearchEngineService.getAiModeButtonIconSupplier())
+                .thenReturn(mAiModeButtonIconSupplier);
 
         when(mMostRecentTab.getUrl()).thenReturn(JUnitTestGURLs.URL_1);
         when(mTab.getProfile()).thenReturn(mProfile);
         when(mProfile.isOffTheRecord()).thenReturn(false);
         TemplateUrlServiceFactory.setInstanceForTesting(mTemplateUrlService);
+        when(mUiConfig.getCurrentDisplayStyle())
+                .thenReturn(
+                        new UiConfig.DisplayStyle(
+                                HorizontalDisplayStyle.REGULAR, VerticalDisplayStyle.REGULAR));
+
+        mVisibilityDelegate =
+                new BrowserStateBrowserControlsVisibilityDelegate(
+                        ObservableSuppliers.alwaysFalse());
+        when(mBrowserControlsVisibilityManager.getBrowserVisibilityDelegate())
+                .thenReturn(mVisibilityDelegate);
+        when(mBrowserControlsVisibilityManager.getBottomControlsHeight()).thenReturn(100);
 
         createCoordinator();
     }
@@ -395,6 +451,10 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     private void createCoordinator() {
+        createCoordinator(/* isLff= */ false);
+    }
+
+    private void createCoordinator(boolean isLff) {
         mNewTabPageLayout =
                 (NewTabPageLayout)
                         LayoutInflater.from(mActivity)
@@ -414,11 +474,12 @@ public class NewTabPageCoordinatorUnitTest {
                         mBottomSheetController,
                         mModalDialogManager,
                         mSnackbarManager,
-                        /* isLff= */ false,
+                        isLff,
                         mTabStripHeightSupplier,
                         new OneshotSupplierImpl<>(),
                         mHomeSurfaceTracker,
-                        mBackPressManager);
+                        mBackPressManager,
+                        mTemplateUrlService);
 
         mCoordinator.initialize(
                 mTileGroupDelegate,
@@ -427,8 +488,7 @@ public class NewTabPageCoordinatorUnitTest {
                 mScrollDelegate,
                 mTouchEnabledDelegate,
                 mUiConfig,
-                mLifecycleDispatcher,
-                mComposeplateUrlSupplier);
+                mLifecycleDispatcher);
     }
 
     private void verifyIsHomeSurface(boolean isHomeSurface) {
@@ -457,7 +517,21 @@ public class NewTabPageCoordinatorUnitTest {
 
         View composeplateView = layout.findViewById(R.id.composeplate_view);
         assertNotNull(composeplateView);
-        assertEquals(expectedBoundedWidth, composeplateView.getLayoutParams().width);
+        int expectedComposeplateWidth = expectedBoundedWidth;
+        if (NewTabPageUtils.isNtpAuroraButtonColorEnabled()) {
+            int margin =
+                    mActivity
+                            .getResources()
+                            .getDimensionPixelSize(R.dimen.composeplate_view_lateral_margin);
+            expectedComposeplateWidth -= margin * 2;
+        } else if (NewTabPageUtils.isNtpAuroraEnabled()) {
+            int paddingForShadow =
+                    mActivity
+                            .getResources()
+                            .getDimensionPixelSize(R.dimen.search_box_padding_for_shadow_lateral);
+            expectedComposeplateWidth -= paddingForShadow * 2;
+        }
+        assertEquals(expectedComposeplateWidth, composeplateView.getLayoutParams().width);
 
         View logoView = layout.findViewById(R.id.logo_container_view);
         assertNotNull(logoView);
@@ -465,10 +539,68 @@ public class NewTabPageCoordinatorUnitTest {
 
         View mvtView = layout.findViewById(R.id.mv_tiles_container);
         assertNotNull(mvtView);
+        int feedPadding =
+                -FeedStreamViewResizerUtils.getFeedNtpCompensationMargin(
+                        mActivity.getResources(), mUiConfig);
+        assertEquals(measureWidth - (feedPadding * 2), mvtView.getLayoutParams().width);
+
+        // Verify that the applied MVT margins are non-negative on Mobile
+        ViewGroup.MarginLayoutParams mvtMarginParams =
+                (ViewGroup.MarginLayoutParams) mvtView.getLayoutParams();
+        assertTrue(mvtMarginParams.leftMargin >= 0);
+        assertTrue(mvtMarginParams.rightMargin >= 0);
+
+        // On Desktop Android, the MVT width cap is applied
+        DeviceInfo.setIsDesktopForTesting(true);
+        OmniboxCapabilities.setIsDesktopPlatformForTesting(true);
+        mvtView.setVisibility(View.VISIBLE);
+        mCoordinator.onMeasure(measureWidth);
         assertEquals(expectedBoundedWidth, mvtView.getLayoutParams().width);
+
+        // Verify that the applied MVT margins are non-negative on Desktop
+        ViewGroup.MarginLayoutParams desktopMarginParams =
+                (ViewGroup.MarginLayoutParams) mvtView.getLayoutParams();
+        assertTrue(desktopMarginParams.leftMargin >= 0);
+        assertTrue(desktopMarginParams.rightMargin >= 0);
     }
 
     @Test
+    public void testSigninPromoLateralMargins_NarrowWindowOnTablet() {
+        when(mUiConfig.getCurrentDisplayStyle())
+                .thenReturn(
+                        new UiConfig.DisplayStyle(
+                                HorizontalDisplayStyle.REGULAR, VerticalDisplayStyle.REGULAR));
+        createCoordinator(/* isLff= */ true);
+
+        mCoordinator.onMeasure(1000);
+
+        int expectedMargin =
+                mActivity
+                        .getResources()
+                        .getDimensionPixelSize(
+                                R.dimen.ntp_search_box_lateral_margin_narrow_window_tablet);
+        assertEquals(expectedMargin, mCoordinator.getStartMargin());
+    }
+
+    @Test
+    public void testSigninPromoLateralMargins_Phone() {
+        when(mUiConfig.getCurrentDisplayStyle())
+                .thenReturn(
+                        new UiConfig.DisplayStyle(
+                                HorizontalDisplayStyle.REGULAR, VerticalDisplayStyle.REGULAR));
+        createCoordinator(/* isLff= */ false);
+
+        mCoordinator.onMeasure(1000);
+
+        int expectedMargin =
+                mActivity
+                        .getResources()
+                        .getDimensionPixelSize(R.dimen.mvt_container_lateral_margin);
+        assertEquals(expectedMargin, mCoordinator.getStartMargin());
+    }
+
+    @Test
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
     public void testSetSearchProviderTopMargin_WithLogo() {
         setupMockSubCoordinators();
         mCoordinator.setSearchProviderInfo(/* hasLogo= */ true, /* isGoogle= */ true);
@@ -540,7 +672,7 @@ public class NewTabPageCoordinatorUnitTest {
         setupMockSubCoordinators();
         when(mManager.isVoiceSearchEnabled()).thenReturn(true);
         when(mMockSearchBox.isLensEnabled(anyInt())).thenReturn(false);
-        mCoordinator.setIsComposeplateEnabledForTesting(true);
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
         mCoordinator.setSearchProviderInfo(/* hasLogo= */ true, /* isGoogle= */ true);
         clearInvocations(mMockSearchBox, mMockComposeplate);
 
@@ -552,6 +684,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
+    @DisableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
     public void testInitializeComposeplate() {
         mCoordinator.destroy();
 
@@ -573,6 +706,8 @@ public class NewTabPageCoordinatorUnitTest {
      * margin and hidden composeplate.
      */
     @Test
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
+    @DisableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
     public void testSetSearchProviderInfo_ThirdPartyNoLogo() {
         int searchBoxTopMarginNoLogo =
                 mActivity
@@ -590,6 +725,8 @@ public class NewTabPageCoordinatorUnitTest {
      * margin and hidden composeplate.
      */
     @Test
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
+    @DisableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
     public void testSetSearchProviderInfo_ThirdPartyWithLogo() {
         verifySetSearchProviderInfo(
                 /* targetHasLogo= */ true,
@@ -603,6 +740,8 @@ public class NewTabPageCoordinatorUnitTest {
      * visible composeplate button.
      */
     @Test
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
+    @DisableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
     public void testSetSearchProviderInfo_GoogleWithLogo() {
         verifySetSearchProviderInfo(
                 /* targetHasLogo= */ true,
@@ -612,6 +751,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
+    @DisableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
     public void testSetSearchProviderInfo_InitializesComposeplate() {
         // Destroys the default coordinator created in setUp() since we need composeplate to start
         // disabled.
@@ -649,11 +789,113 @@ public class NewTabPageCoordinatorUnitTest {
         assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
     }
 
+    /**
+     * Verifies that the AI Mode button is shown on the first NTP when the default search engine's
+     * {@link AiModeButtonUiConfig} is already available before the coordinator is initialized.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testAiModeButtonUiConfig_AvailableBeforeInitialize() {
+        testAiModeButtonUiConfigImpl(
+                /* isGoogle= */ true, /* isConfigAvailableBeforeInitialize= */ true);
+    }
+
+    /**
+     * Verifies that a new NTP renders the AI Mode button from the config of a third party default
+     * search engine which is already available before the coordinator is initialized.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testAiModeButtonUiConfig_ThirdPartyAvailableBeforeInitialize() {
+        testAiModeButtonUiConfigImpl(
+                /* isGoogle= */ false, /* isConfigAvailableBeforeInitialize= */ true);
+    }
+
+    /**
+     * Verifies that the AI Mode button is shown once the default search engine's {@link
+     * AiModeButtonUiConfig} becomes available after the coordinator has been initialized.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testAiModeButtonUiConfig_AvailableAfterInitialize() {
+        testAiModeButtonUiConfigImpl(
+                /* isGoogle= */ true, /* isConfigAvailableBeforeInitialize= */ false);
+    }
+
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testDestroy_RemovesAiModeButtonUiConfigObserver() {
+        assertTrue(mAiModeButtonUiConfigSupplier.hasObservers());
+
+        mCoordinator.destroy();
+
+        assertFalse(mAiModeButtonUiConfigSupplier.hasObservers());
+
+        // Recreates the coordinator since #tearDown() destroys it.
+        createCoordinator();
+    }
+
+    /**
+     * Verifies that the AI Mode button stays visible when switching from Google to a third party
+     * search engine which offers an AI Mode entry point.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testSwitchSearchEngine_GoogleToThirdPartyWithConfig() {
+        testSwitchSearchEngineImpl(
+                /* initialIsGoogle= */ true,
+                /* hasInitialConfig= */ true,
+                /* targetIsGoogle= */ false,
+                /* hasTargetConfig= */ true);
+    }
+
+    /**
+     * Verifies that the AI Mode button is hidden when switching from Google to a third party search
+     * engine which doesn't offer an AI Mode entry point.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testSwitchSearchEngine_GoogleToThirdPartyWithoutConfig() {
+        testSwitchSearchEngineImpl(
+                /* initialIsGoogle= */ true,
+                /* hasInitialConfig= */ true,
+                /* targetIsGoogle= */ false,
+                /* hasTargetConfig= */ false);
+    }
+
+    /**
+     * Verifies that the AI Mode button becomes visible when switching from a third party search
+     * engine without an AI Mode entry point back to Google.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testSwitchSearchEngine_ThirdPartyWithoutConfigToGoogle() {
+        testSwitchSearchEngineImpl(
+                /* initialIsGoogle= */ false,
+                /* hasInitialConfig= */ false,
+                /* targetIsGoogle= */ true,
+                /* hasTargetConfig= */ true);
+    }
+
+    /**
+     * Verifies that the AI Mode button stays visible when switching from a third party search
+     * engine which offers an AI Mode entry point back to Google.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testSwitchSearchEngine_ThirdPartyWithConfigToGoogle() {
+        testSwitchSearchEngineImpl(
+                /* initialIsGoogle= */ false,
+                /* hasInitialConfig= */ true,
+                /* targetIsGoogle= */ true,
+                /* hasTargetConfig= */ true);
+    }
+
     @Test
     public void testUpdateActionButtonVisibility_ComposeplateHiddenWhenIncognitoDisabled() {
         setupMockSubCoordinators();
 
-        mCoordinator.setIsComposeplateEnabledForTesting(true);
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
         mCoordinator.setSearchProviderInfo(/* hasLogo= */ true, /* isGoogle= */ true);
 
         // Disables incognito mode.
@@ -663,6 +905,185 @@ public class NewTabPageCoordinatorUnitTest {
         // Verifies that even when composeplate is enabled and Google is the search provider,
         // disabling incognito mode hides the composeplate button.
         verify(mMockComposeplate).setVisibility(eq(false), anyBoolean());
+    }
+
+    /** Verifies that a monochrome resource icon is tinted like the other composeplate icons. */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testAiModeButtonIconChanged_ResourceIcon() {
+        testAiModeButtonIconChangedImpl(
+                new StatusIconResource(R.drawable.ic_search_24dp, Resources.ID_NULL),
+                /* expectedShouldTint= */ true);
+    }
+
+    /** Verifies that a full color favicon isn't tinted, which would render it as a silhouette. */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testAiModeButtonIconChanged_BitmapIcon() {
+        testAiModeButtonIconChangedImpl(
+                createBitmapAiModeButtonIcon(), /* expectedShouldTint= */ false);
+    }
+
+    /**
+     * Verifies that the icon is still updated while the AI Mode button is hidden. Otherwise, as the
+     * supplier doesn't notify an unchanged icon, the button would show a stale icon once shown.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testAiModeButtonIconChanged_WhileButtonHidden() {
+        setupMockSubCoordinators();
+        changeSearchEngine(/* isGoogle= */ false, /* hasAiModeButtonUiConfig= */ false);
+        assertEquals(TriState.FALSE, mCoordinator.getIsComposeplateEnabledForTesting());
+        clearInvocations(mMockComposeplate);
+
+        mAiModeButtonIconSupplier.set(createBitmapAiModeButtonIcon());
+
+        verify(mMockComposeplate).updateAiModeButtonIcon(any(), eq(false));
+    }
+
+    /**
+     * Verifies that a newly created composeplate shows the current icon, since the icon observer is
+     * notified before the composeplate exists.
+     */
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testAiModeButtonIcon_AppliedToNewComposeplate() {
+        mCoordinator.destroy();
+        Bitmap bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        mAiModeButtonIconSupplier.set(
+                new StatusIconResource(JUnitTestGURLs.RED_1.getSpec(), bitmap, Resources.ID_NULL));
+
+        createCoordinator();
+
+        assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
+        ImageView iconView = mNewTabPageLayout.findViewById(R.id.composeplate_button_icon);
+        assertEquals(bitmap, ((BitmapDrawable) iconView.getDrawable()).getBitmap());
+        // A full color favicon isn't tinted, even after the composeplate background is applied.
+        assertNull(iconView.getImageTintList());
+    }
+
+    @Test
+    @EnableFeatures(OmniboxFeatureList.AIM3P_ENTRYPOINT)
+    public void testDestroy_RemovesAiModeButtonIconObserver() {
+        assertTrue(mAiModeButtonIconSupplier.hasObservers());
+
+        mCoordinator.destroy();
+
+        assertFalse(mAiModeButtonIconSupplier.hasObservers());
+
+        // Recreates the coordinator since #tearDown() destroys it.
+        createCoordinator();
+    }
+
+    private void testAiModeButtonIconChangedImpl(
+            StatusIconResource icon, boolean expectedShouldTint) {
+        setupMockSubCoordinators();
+        clearInvocations(mMockComposeplate);
+
+        mAiModeButtonIconSupplier.set(icon);
+
+        verify(mMockComposeplate).updateAiModeButtonIcon(any(), eq(expectedShouldTint));
+    }
+
+    /** Returns a full color icon, as fetched from a third party search engine's favicon URL. */
+    private static StatusIconResource createBitmapAiModeButtonIcon() {
+        return new StatusIconResource(
+                JUnitTestGURLs.RED_1.getSpec(),
+                Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888),
+                Resources.ID_NULL);
+    }
+
+    private void testAiModeButtonUiConfigImpl(
+            boolean isGoogle, boolean isConfigAvailableBeforeInitialize) {
+        // Destroys the coordinator created in setUp() since the config must be supplied before
+        // NewTabPageCoordinator#initialize() is called. This also detaches its observer, so the
+        // supplier can be reset below.
+        mCoordinator.destroy();
+        AiModeButtonUiConfig config =
+                isConfigAvailableBeforeInitialize ? createAiModeButtonUiConfig(isGoogle) : null;
+        mAiModeButtonUiConfigSupplier.set(config);
+
+        createCoordinator();
+
+        if (!isConfigAvailableBeforeInitialize) {
+            // Without a config, the AI Mode button isn't eligible to be shown yet.
+            assertEquals(TriState.FALSE, mCoordinator.getIsComposeplateEnabledForTesting());
+            assertNull(mCoordinator.getComposeplateCoordinatorForTesting());
+
+            config = changeSearchEngine(isGoogle, /* hasAiModeButtonUiConfig= */ true);
+        }
+
+        assertEquals(TriState.TRUE, mCoordinator.getIsComposeplateEnabledForTesting());
+        assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
+        // The newly created composeplate must render the config, rather than the layout's default.
+        TextView buttonText = mNewTabPageLayout.findViewById(R.id.composeplate_button_text);
+        assertEquals(config.text, buttonText.getText().toString());
+    }
+
+    private void testSwitchSearchEngineImpl(
+            boolean initialIsGoogle,
+            boolean hasInitialConfig,
+            boolean targetIsGoogle,
+            boolean hasTargetConfig) {
+        setupMockSubCoordinators();
+
+        changeSearchEngine(initialIsGoogle, hasInitialConfig);
+        assertEquals(
+                hasInitialConfig ? TriState.TRUE : TriState.FALSE,
+                mCoordinator.getIsComposeplateEnabledForTesting());
+
+        clearInvocations(mMockComposeplate);
+
+        AiModeButtonUiConfig targetConfig = changeSearchEngine(targetIsGoogle, hasTargetConfig);
+
+        assertEquals(
+                hasTargetConfig ? TriState.TRUE : TriState.FALSE,
+                mCoordinator.getIsComposeplateEnabledForTesting());
+        if (hasTargetConfig) {
+            verify(mMockComposeplate).updateAiModeButtonUiConfig(eq(targetConfig));
+        } else {
+            verify(mMockComposeplate, never()).updateAiModeButtonUiConfig(any());
+        }
+        mCoordinator.updateActionButtonVisibility();
+        verify(mMockComposeplate, atLeastOnce()).setVisibility(eq(hasTargetConfig), anyBoolean());
+    }
+
+    /**
+     * Simulates a default search engine change: the search provider info is updated first, then
+     * native pushes the {@link AiModeButtonUiConfig} of the new default search engine.
+     *
+     * @param isGoogle Whether the new default search engine is Google.
+     * @param hasAiModeButtonUiConfig Whether the new default search engine offers an AI Mode entry
+     *     point.
+     * @return The config pushed to the supplier, or null if the engine doesn't offer an AI Mode
+     *     entry point.
+     */
+    private AiModeButtonUiConfig changeSearchEngine(
+            boolean isGoogle, boolean hasAiModeButtonUiConfig) {
+        mCoordinator.setSearchProviderInfo(/* hasLogo= */ isGoogle, isGoogle);
+        AiModeButtonUiConfig aiModeButtonUiConfig =
+                hasAiModeButtonUiConfig ? createAiModeButtonUiConfig(isGoogle) : null;
+        mAiModeButtonUiConfigSupplier.set(aiModeButtonUiConfig);
+        return aiModeButtonUiConfig;
+    }
+
+    /**
+     * Returns the {@link AiModeButtonUiConfig} of a search engine. Google's entry point is rendered
+     * from built-in assets, so its favicon and navigation URLs are empty, while a third party
+     * engine supplies both.
+     *
+     * @param isGoogle Whether the config belongs to Google.
+     */
+    private static AiModeButtonUiConfig createAiModeButtonUiConfig(boolean isGoogle) {
+        return new AiModeButtonUiConfig(
+                isGoogle ? "AI Mode" : "Red AI",
+                isGoogle ? "Ask AI Mode in Google Search" : "Ask AI Mode",
+                "AI Mode button",
+                "Always show AI Mode",
+                "Ask AI Mode",
+                /* faviconUrl= */ isGoogle ? GURL.emptyGURL() : JUnitTestGURLs.RED_1,
+                /* navigationUrl= */ isGoogle ? "" : THIRD_PARTY_AI_MODE_NAVIGATION_URL,
+                /* navigationUrlEmpty= */ isGoogle ? GURL.emptyGURL() : JUnitTestGURLs.URL_2);
     }
 
     private void setupMockSubCoordinators() {
@@ -685,10 +1106,20 @@ public class NewTabPageCoordinatorUnitTest {
 
         when(mManager.isVoiceSearchEnabled()).thenReturn(true);
         when(mMockSearchBox.isLensEnabled(anyInt())).thenReturn(false);
-        mCoordinator.setIsComposeplateEnabledForTesting(true);
+
+        clearInvocations(mMockSearchBox);
+        clearInvocations(mMockLogo);
+        clearInvocations(mMockTiles);
+        clearInvocations(mMockComposeplate);
 
         mCoordinator.setSearchProviderInfo(targetHasLogo, targetIsGoogle);
-        mCoordinator.updateActionButtonVisibility();
+
+        assertEquals(
+                targetHasLogo,
+                mCoordinator.getSearchProviderInfoDelegateForTesting().getSearchProviderHasLogo());
+        assertEquals(
+                targetIsGoogle,
+                mCoordinator.getSearchProviderInfoDelegateForTesting().getSearchProviderIsGoogle());
 
         Resources resources = mActivity.getResources();
         int logoTopMargin = resources.getDimensionPixelSize(R.dimen.ntp_logo_margin_top);
@@ -710,12 +1141,10 @@ public class NewTabPageCoordinatorUnitTest {
 
     @Test
     public void testNtpScrollListener_hidesControls_whenNotLoading() {
-        when(mBrowserControlsVisibilityManager.getBottomControlsHeight()).thenReturn(100);
         when(mTab.isLoading()).thenReturn(false);
 
-        NewTabPage.NtpScrollListener listener =
-                new NewTabPage.NtpScrollListener(
-                        mBrowserControlsVisibilityManager, mActivity, mTab);
+        NtpScrollListener listener =
+                new NtpScrollListener(mBrowserControlsVisibilityManager, mActivity, mTab);
 
         // Scroll past the threshold (20dp * 1.0 = 20px). Scroll down by 25px:
         listener.onScrolled(mRecyclerView, 0, 25);
@@ -724,12 +1153,10 @@ public class NewTabPageCoordinatorUnitTest {
 
     @Test
     public void testNtpScrollListener_doesNotHideControls_whenLoading() {
-        when(mBrowserControlsVisibilityManager.getBottomControlsHeight()).thenReturn(100);
         when(mTab.isLoading()).thenReturn(true);
 
-        NewTabPage.NtpScrollListener listener =
-                new NewTabPage.NtpScrollListener(
-                        mBrowserControlsVisibilityManager, mActivity, mTab);
+        NtpScrollListener listener =
+                new NtpScrollListener(mBrowserControlsVisibilityManager, mActivity, mTab);
 
         // Scroll past the threshold.
         listener.onScrolled(mRecyclerView, 0, 25);
@@ -738,13 +1165,11 @@ public class NewTabPageCoordinatorUnitTest {
 
     @Test
     public void testNtpScrollListener_showsControls_whenNotLoading() {
-        when(mBrowserControlsVisibilityManager.getBottomControlsHeight()).thenReturn(100);
         when(mBrowserControlsVisibilityManager.getBottomControlHiddenRatio()).thenReturn(1.0f);
         when(mTab.isLoading()).thenReturn(false);
 
-        NewTabPage.NtpScrollListener listener =
-                new NewTabPage.NtpScrollListener(
-                        mBrowserControlsVisibilityManager, mActivity, mTab);
+        NtpScrollListener listener =
+                new NtpScrollListener(mBrowserControlsVisibilityManager, mActivity, mTab);
 
         // Scroll up past the threshold.
         listener.onScrolled(mRecyclerView, 0, -25);
@@ -753,16 +1178,370 @@ public class NewTabPageCoordinatorUnitTest {
 
     @Test
     public void testNtpScrollListener_doesNotShowControls_whenLoading() {
-        when(mBrowserControlsVisibilityManager.getBottomControlsHeight()).thenReturn(100);
         when(mBrowserControlsVisibilityManager.getBottomControlHiddenRatio()).thenReturn(1.0f);
         when(mTab.isLoading()).thenReturn(true);
 
-        NewTabPage.NtpScrollListener listener =
-                new NewTabPage.NtpScrollListener(
-                        mBrowserControlsVisibilityManager, mActivity, mTab);
+        NtpScrollListener listener =
+                new NtpScrollListener(mBrowserControlsVisibilityManager, mActivity, mTab);
 
         // Scroll up past the threshold.
         listener.onScrolled(mRecyclerView, 0, -25);
         verify(mBrowserControlsVisibilityManager, never()).showAndroidControls(true);
+    }
+
+    @Test
+    public void testNtpScrollListener_doesNotHideControls_whenConstraintsShown() {
+        when(mTab.isLoading()).thenReturn(false);
+        mVisibilityDelegate.showControlsPersistent();
+
+        assertEquals(BrowserControlsState.SHOWN, (int) mVisibilityDelegate.get());
+
+        NtpScrollListener listener =
+                new NtpScrollListener(mBrowserControlsVisibilityManager, mActivity, mTab);
+
+        // Scroll past the threshold.
+        listener.onScrolled(mRecyclerView, 0, 25);
+        verify(mBrowserControlsVisibilityManager, never()).hideAndroidControls(true);
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
+    })
+    public void testOnCustomizedBackgroundChanged_composeplateFlagNotInitialized_earlyExit() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.NOT_SET);
+        setupDiskImageBackground();
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.NOT_SET);
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.NOT_SET);
+
+        assertTrue(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+        assertTrue(NtpCustomizationUtils.shouldApplyWhiteBackgroundOnComposeplate());
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox, never()).applyWhiteBackground(anyBoolean());
+        verify(mMockComposeplate, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
+    })
+    public void testOnCustomizedBackgroundChanged_searchBoxNotInitialized_earlyExit() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+        mCoordinator.setSearchBoxCoordinatorForTesting(null);
+        setupDiskImageBackground();
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.NOT_SET);
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.NOT_SET);
+
+        assertTrue(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+        assertTrue(NtpCustomizationUtils.shouldApplyWhiteBackgroundOnComposeplate());
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox, never()).applyWhiteBackground(anyBoolean());
+        verify(mMockComposeplate, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    public void
+            testOnCustomizedBackgroundChanged_composeplateCoordinatorNotInitialized_earlyExit() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+        mCoordinator.setComposeplateCoordinatorForTesting(null);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockComposeplate, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    @Features.DisableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
+    })
+    public void
+            testOnCustomizedBackgroundChanged_searchBox_uninitializedAndShouldNotApply_doesNotApplyBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+
+        // If shouldn't apply a white background and the background hasn't been updated before, the
+        // background is not applied.
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.NOT_SET);
+        assertFalse(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox, never()).applyWhiteBackground(anyBoolean());
+
+        // If white background is disabled and the member variable was already set to false, verify
+        // applyWhiteBackground
+        // is not called again on the search box.
+        clearInvocations(mMockSearchBox);
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.FALSE);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
+    public void
+            testOnCustomizedBackgroundChanged_searchBox_alreadyAppliedAndShouldApply_doesNotReapplyBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+        setupDiskImageBackground();
+
+        // If white background is enabled and was already set to true,verify applyWhiteBackground is
+        // not called again on the search box.
+        assertTrue(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.TRUE);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    @Features.DisableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
+    })
+    public void
+            testOnCustomizedBackgroundChanged_composeplate_uninitializedAndShouldNotApply_doesNotApplyBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+
+        // If shouldn't apply a white background and the background hasn't been updated before, the
+        // background is not applied.
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.NOT_SET);
+        assertFalse(NtpCustomizationUtils.shouldApplyWhiteBackgroundOnComposeplate());
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockComposeplate, never()).applyWhiteBackground(anyBoolean());
+
+        // If white background is disabled and the member variable was already set to false, verify
+        // applyWhiteBackground is not called again on the composeplate.
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.FALSE);
+        assertFalse(NtpCustomizationUtils.shouldApplyWhiteBackgroundOnComposeplate());
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockComposeplate, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
+    public void
+            testOnCustomizedBackgroundChanged_composeplate_alreadyAppliedAndShouldApply_doesNotReapplyBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+        setupDiskImageBackground();
+
+        // If the background has been updated to true before and it should remain true,
+        // no additional invocation of applyWhiteBackground on the composeplate.
+        clearInvocations(mMockComposeplate);
+        assertTrue(NtpCustomizationUtils.shouldApplyWhiteBackgroundOnComposeplate());
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.TRUE);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockComposeplate, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
+    public void
+            testOnCustomizedBackgroundChanged_searchBox_previouslyFalseAndShouldApply_appliesWhiteBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+        setupDiskImageBackground();
+
+        // Applies the white background if previously null.
+        assertTrue(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.NOT_SET);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox).applyWhiteBackground(true);
+
+        // Applies the white background if previously false.
+        clearInvocations(mMockSearchBox);
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.FALSE);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox).applyWhiteBackground(true);
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.NTP_AURORA)
+    public void
+            testOnCustomizedBackgroundChanged_searchBox_auroraEnabled_initialLaunchAppliesBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+
+        // On initial launch with default theme (desiredState = false), currentState is null.
+        assertFalse(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.NOT_SET);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        // Aurora forces the initial update on launch.
+        verify(mMockSearchBox).applyWhiteBackground(false);
+
+        // If called again with false, it should not re-trigger since currentState is now false.
+        clearInvocations(mMockSearchBox);
+        mCoordinator.onCustomizedBackgroundChanged();
+        verify(mMockSearchBox, never()).applyWhiteBackground(anyBoolean());
+    }
+
+    @Test
+    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
+    public void
+            testOnCustomizedBackgroundChanged_composeplate_previouslyFalseAndShouldApply_appliesWhiteBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+        setupDiskImageBackground();
+
+        // Applies the white background if previously null.
+        assertTrue(NtpCustomizationUtils.shouldApplyWhiteBackgroundOnComposeplate());
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.NOT_SET);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockComposeplate).applyWhiteBackground(true);
+
+        // Applies the white background if previously false.
+        clearInvocations(mMockComposeplate);
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.FALSE);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockComposeplate).applyWhiteBackground(true);
+    }
+
+    @Test
+    @Features.DisableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
+    })
+    public void
+            testOnCustomizedBackgroundChanged_searchBox_alreadyAppliedAndShouldNotApply_removesWhiteBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+
+        // Removes white background if previously true.
+        assertFalse(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+        mCoordinator.setIsWhiteBackgroundOnSearchBoxApplied(TriState.TRUE);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockSearchBox).applyWhiteBackground(false);
+    }
+
+    @Test
+    @Features.DisableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
+    public void
+            testOnCustomizedBackgroundChanged_composeplate_alreadyAppliedAndShouldNotApply_removesWhiteBackground() {
+        setupMockSubCoordinators();
+        mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
+
+        // Removes white background if previously true.
+        assertFalse(mCoordinator.shouldApplyWhiteBackgroundOnSearchBox());
+        mCoordinator.setIsWhiteBackgroundOnComposeplateApplied(TriState.TRUE);
+
+        mCoordinator.onCustomizedBackgroundChanged();
+
+        verify(mMockComposeplate).applyWhiteBackground(false);
+    }
+
+    private void setupDiskImageBackground() {
+        NtpCustomizationConfigManager configManager = new NtpCustomizationConfigManager();
+        NtpCustomizationConfigManager.setInstanceForTesting(configManager);
+        configManager.setBackgroundTypeForTesting(
+                NtpCustomizationUtils.NtpBackgroundType.IMAGE_FROM_DISK);
+    }
+
+    @Test
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
+    public void testOnDisplayStyleChanged_Phone_NonDefault() {
+        FeatureOverrides.overrideParam(
+                ChromeFeatureList.NTP_AURORA, "padding_style", NewTabPageUtils.PaddingStyle.MEDIUM);
+        createCoordinator(/* isLff= */ false);
+        verify(mUiConfig).addObserver(mDisplayStyleObserverCaptor.capture());
+        setupMockSubCoordinators();
+        verify(mMockLogo, never()).setTopMargin(anyInt());
+
+        mDisplayStyleObserverCaptor.getValue().onDisplayStyleChanged(null);
+
+        Resources resources = mActivity.getResources();
+        int expectedTopMargin = LogoUtils.getTopMarginForLogo(resources);
+        verify(mMockLogo).setTopMargin(eq(expectedTopMargin));
+    }
+
+    @Test
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
+    public void testOnDisplayStyleChanged_Phone_Default() {
+        FeatureOverrides.overrideParam(
+                ChromeFeatureList.NTP_AURORA,
+                "padding_style",
+                NewTabPageUtils.PaddingStyle.DEFAULT);
+        createCoordinator(/* isLff= */ false);
+        verify(mUiConfig, never()).addObserver(any());
+    }
+
+    @Test
+    @Config(qualifiers = "land")
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
+    public void testOnDisplayStyleChanged_Phone_Landscape_NonDefault() {
+        FeatureOverrides.overrideParam(
+                ChromeFeatureList.NTP_AURORA, "padding_style", NewTabPageUtils.PaddingStyle.LARGE);
+        createCoordinator(/* isLff= */ false);
+        verify(mUiConfig).addObserver(mDisplayStyleObserverCaptor.capture());
+        setupMockSubCoordinators();
+        verify(mMockLogo, never()).setTopMargin(anyInt());
+
+        mDisplayStyleObserverCaptor.getValue().onDisplayStyleChanged(null);
+
+        Resources resources = mActivity.getResources();
+        int expectedTopMargin = LogoUtils.getTopMarginForLogo(resources);
+        verify(mMockLogo).setTopMargin(eq(expectedTopMargin));
+    }
+
+    @Test
+    @EnableFeatures({ChromeFeatureList.NTP_AURORA + ":padding_style/0"})
+    public void testOnDisplayStyleChanged_Tablet() {
+        createCoordinator(/* isLff= */ true);
+        verify(mUiConfig).addObserver(mDisplayStyleObserverCaptor.capture());
+        setupMockSubCoordinators();
+        verify(mMockLogo, never()).updateDoodleOnTablet(anyBoolean());
+
+        mDisplayStyleObserverCaptor.getValue().onDisplayStyleChanged(null);
+
+        verify(mMockLogo).updateDoodleOnTablet(anyBoolean());
+    }
+
+    @Test
+    public void testSearchBoxTextWatcher_ForwardsTextAndClearsSearchBox() {
+        TextView searchBoxTextView = mNewTabPageLayout.findViewById(R.id.search_box_text);
+        assertNotNull(searchBoxTextView);
+
+        searchBoxTextView.setText("first paste");
+        verify(mManager)
+                .focusSearchBox(false, AutocompleteRequestType.SEARCH, false, "first paste");
+        assertEquals("", searchBoxTextView.getText().toString());
+
+        clearInvocations(mManager);
+        searchBoxTextView.setText("second paste");
+        verify(mManager)
+                .focusSearchBox(false, AutocompleteRequestType.SEARCH, false, "second paste");
+        assertEquals("", searchBoxTextView.getText().toString());
     }
 }

@@ -9,37 +9,24 @@
 
 #include "base/callback_list.h"
 #include "base/containers/span.h"
-#include "base/feature_list.h"
-#include "base/metrics/histogram_functions.h"
 #include "components/autofill/core/browser/autofill_field.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/form_structure.h"
 #include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/foundations/autofill_driver.h"
-#include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 
 namespace autofill {
 
-namespace {
-
-// Returns true if the form contains at least one ONE_TIME_CODE field and
-// all ONE_TIME_CODE fields in the form are same-site with the main frame's
-// origin.
-[[nodiscard]] bool IsOtpForm(const FormStructure& form) {
-  const bool restrict_to_same_tld = base::FeatureList::IsEnabled(
-      features::kAutofillRestrictOtpToSameTldPlusOne);
-
+bool OtpFieldDetector::IsOtpForm(const FormStructure& form) {
   bool has_otp_field = false;
   for (const std::unique_ptr<AutofillField>& f : form.fields()) {
-    if (!f->Type().GetTypes().contains(ONE_TIME_CODE) || !f->is_focusable()) {
+    if (!f->Type().GetTypes().contains(ONE_TIME_CODE) || !f->is_focusable() ||
+        f->IsPasswordInputElement()) {
       continue;
     }
     has_otp_field = true;
-    if (!restrict_to_same_tld) {
-      return true;
-    }
 
     if (!net::registry_controlled_domains::SameDomainOrHost(
             f->origin(), form.main_frame_origin(),
@@ -53,17 +40,6 @@ namespace {
 
   return has_otp_field;
 }
-
-// Returns true if the `form_id` in `manager` contains at least one ONE_TIME_CODE
-// field and all ONE_TIME_CODE fields in the form are same-site with the main
-// frame's origin.
-[[nodiscard]] bool IsOtpForm(const AutofillManager& manager,
-                             FormGlobalId form_id) {
-  const FormStructure* form_structure = manager.FindCachedFormById(form_id);
-  return form_structure && IsOtpForm(*form_structure);
-}
-
-}  // namespace
 
 OtpFieldDetector::OtpFieldDetector(AutofillClient* client) {
   if (client) {
@@ -85,23 +61,16 @@ OtpFieldDetector::RegisterOtpFieldsSubmittedCallback(
 }
 
 bool OtpFieldDetector::IsOtpFieldPresent() const {
-  const bool is_otp_present = !forms_with_otps_.empty();
-  // TODO(crbug.com/415273270) This metric could be improved because
-  // 1) there is no guarantee inside `OtpFieldDetector` that
-  //   `IsOneTimeTokenFieldPresent()` is called only once
-  // 2) because the `OtpFieldDetector` also also considers OTP fields
-  //    in iframes (i.e. the "InMainFrame" suffix is incorrect).
-  // This exists for legacy purposes.
-  base::UmaHistogramBoolean("PasswordManager.OtpPresentInMainTab",
-                            is_otp_present);
-  return is_otp_present;
+  return !forms_with_otps_.empty();
 }
 
 void OtpFieldDetector::OnFieldTypesDetermined(AutofillManager& manager,
                                               FormGlobalId form,
                                               FieldTypeSource source,
                                               bool small_forms_were_parsed) {
-  if (IsOtpForm(manager, form)) {
+  const FormStructure* form_structure = manager.FindCachedFormById(form);
+  if (!manager.driver().IsEmbedded() && form_structure &&
+      IsOtpForm(*form_structure)) {
     AddFormAndNotifyIfNecessary(form);
   } else {
     RemoveFormAndNotifyIfNecessary(form);
@@ -121,7 +90,8 @@ void OtpFieldDetector::OnAutofillManagerStateChanged(
     AutofillManager& manager,
     AutofillDriver::LifecycleState old_state,
     AutofillDriver::LifecycleState new_state) {
-  if (new_state != AutofillDriver::LifecycleState::kActive) {
+  if (new_state != AutofillDriver::LifecycleState::kActive ||
+      manager.driver().IsEmbedded()) {
     manager.ForEachCachedForm([&](const FormStructure& form) {
       RemoveFormAndNotifyIfNecessary(form.global_id());
     });

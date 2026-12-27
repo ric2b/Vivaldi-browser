@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<grit-part>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_AR" desc="Country name used in the adblocker list.">
+    Argentina
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_AT" desc="Country name used in the adblocker list.">
+    Austria
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_BE" desc="Country name used in the adblocker list.">
+    Belgium
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_BG" desc="Country name used in the adblocker list.">
+    Bulgaria
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_BR" desc="Country name used in the adblocker list.">
+    Brazil
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_CA" desc="Country name used in the adblocker list.">
+    Canada
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_CH" desc="Country name used in the adblocker list.">
+    Switzerland
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_CN" desc="Country name used in the adblocker list.">
+    China
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_CO" desc="Country name used in the adblocker list.">
+    Colombia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_CY" desc="Country name used in the adblocker list.">
+    Cyprus
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_CZ" desc="Country name used in the adblocker list.">
+    Czechia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_DE" desc="Country name used in the adblocker list.">
+    Germany
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_DK" desc="Country name used in the adblocker list.">
+    Denmark
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_DZ" desc="Country name used in the adblocker list.">
+    Algeria
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_EE" desc="Country name used in the adblocker list.">
+    Estonia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_EG" desc="Country name used in the adblocker list.">
+    Egypt
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_ES" desc="Country name used in the adblocker list.">
+    Spain
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_FI" desc="Country name used in the adblocker list.">
+    Finland
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_FR" desc="Country name used in the adblocker list.">
+    France
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_GR" desc="Country name used in the adblocker list.">
+    Greece
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_HR" desc="Country name used in the adblocker list.">
+    Croatia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_HU" desc="Country name used in the adblocker list.">
+    Hungary
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_ID" desc="Country name used in the adblocker list.">
+    Indonesia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_IL" desc="Country name used in the adblocker list.">
+    Israel
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_IN" desc="Country name used in the adblocker list.">
+    India
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_IS" desc="Country name used in the adblocker list.">
+    Iceland
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_IT" desc="Country name used in the adblocker list.">
+    Italy
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_KR" desc="Country name used in the adblocker list.">
+    Korea
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_KZ" desc="Country name used in the adblocker list.">
+    Kazakhstan
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_LK" desc="Country name used in the adblocker list.">
+    Sri Lanka
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_LT" desc="Country name used in the adblocker list.">
+    Lithuania
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_LV" desc="Country name used in the adblocker list.">
+    Latvia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_MA" desc="Country name used in the adblocker list.">
+    Morocco
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_MD" desc="Country name used in the adblocker list.">
+    Moldova
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_MK" desc="Country name used in the adblocker list.">
+    North Macedonia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_NO" desc="Country name used in the adblocker list.">
+    Norway
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_NP" desc="Country name used in the adblocker list.">
+    Nepal
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_NL" desc="Country name used in the adblocker list.">
+    Netherlands
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_PL" desc="Country name used in the adblocker list.">
+    Poland
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_PT" desc="Country name used in the adblocker list.">
+    Portugal
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_RO" desc="Country name used in the adblocker list.">
+    Romania
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_RS" desc="Country name used in the adblocker list.">
+    Serbia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_RU" desc="Country name used in the adblocker list.">
+    Russian Federation
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_SA" desc="Country name used in the adblocker list.">
+    Saudi Arabia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_SI" desc="Country name used in the adblocker list.">
+    Slovenia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_SK" desc="Country name used in the adblocker list.">
+    Slovakia
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_TH" desc="Country name used in the adblocker list.">
+    Thailand
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_TR" desc="Country name used in the adblocker list.">
+    Türkiye
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_TW" desc="Country name used in the adblocker list.">
+    Taiwan
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_UA" desc="Country name used in the adblocker list.">
+    Ukraine
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_UZ" desc="Country name used in the adblocker list.">
+    Uzbekistan
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_COUNTRY_VN" desc="Country name used in the adblocker list.">
+    Viet Nam
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_PARTNER" desc="Describes the partners rules list.">
+    Prevents partner ads and their attribution from being blocked. (supports Vivaldi)
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_ANTI_FACEBOOK" desc="Describes the Anti-Facebook list.">
+    Disables tracking on Facebook; breaks some functionality
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_DUCKDUCKGO" desc="Describes the DuckDuckGo List list.">
+    Main standalone tracker blocking option; prevents some ads from being blocked
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_EASYPRIVACY" desc="Describes the EasyPrivacy List list.">
+    Main tracker blocking option, which works together with the EasyList
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_FANBOY_SOCIAL" desc="Describes the Fanboy Social Blocking List list.">
+    Blocks social media buttons and trackers that follow you around the web.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_ABP_ANTICV" desc="Describes the ABP filters (anticv) list.">
+    Fixes issues with ads circumventing the ad blocker
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_ANTIADBLOCK" desc="Describes the Adblock warning removal lists list.">
+    Removes some messages asking that you turn off your ad blocker
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_EASYLIST" desc="Describes the Easylist list.">
+    Main adblocker option
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_PETER_LOWE" desc="Describes the Peter Lowe's List list.">
+    Aggressively blocks ads and trackers with no regard for site breakage
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_EASYLIST_COOKIELIST" desc="Describes the Easylist Cookie List list.">
+    Blocks dialogs requesting to allow cookies
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_EASYLIST_CHAT_WIDGET" desc="Describes the Easylist - Chat Widget list.">
+    Blocks various popups offering to start chatting within a website
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_FANBOY_ANNOYANCE" desc="Describes the Fanboy Annoyance list.">
+    Block various annoyances; breaks some sites
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_LIST_COMMENT_FANBOY_NOTIFICATION" desc="Describes the Fanboy Notification list.">
+    Block various website notification popups
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADBLOCK_LEVEL_1_NAME_IOS" desc="The name for the first (and only) ad blocker level on iOS">
+    On
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADBLOCK_LEVEL_1_NAME" desc="The name for the first ad blocker level">
+    Light
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADBLOCK_LEVEL_2_NAME" desc="The name for the second ad blocker level">
+    Strong
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADBLOCK_LEVEL_3_NAME" desc="The name for the third ad blocker level">
+    Aggressive
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADBLOCK_LEVEL_1_DESCRIPTION" desc="The description for the first ad blocker level.">
+    Blocks most trackers and some ads.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADBLOCK_LEVEL_2_DESCRIPTION" desc="The description for the second ad blocker level.">
+    Blocks more trackers and ads. Sites might break.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADBLOCK_LEVEL_3_DESCRIPTION" desc="The description for the third ad blocker level.">
+    Blocks almost all trackers and ads. Sites will break.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADD_SOURCE_INVALID_LOCATION" desc="The error reported when attempting to add a rule list with an invalid file name or url.">
+    This is not a valid ad blocker list location.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADD_SOURCE_PRESET_HOST_ERROR" desc="The error reported when attempting to add a rule list with a url that implies a Vivaldi preset source.">
+    You may not add lists from <ph name="PRESET_HOST">$1<ex>downloads.vivaldi.com</ex></ph>.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADD_SOURCE_MATCHES_PRESET_ERROR" desc="The error reported when attempting to add a rule list with a url that matches a source that we mirror as a preset.">
+    This ad blocker list is already provided by Vivaldi. Search for the <ph name="PRESET_SOURCE">$1<ex>EasyList</ex></ph> option.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_ADD_SOURCE_EXISTS_ERROR" desc="The error reported when attempting to add a rule list with a url that matches a source that we mirror as a preset.">
+    You have already added this list. Search for the list named <ph name="PRESET_SOURCE">$1<ex>MyCustomList</ex></ph>.
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_PRIVACY" desc="The localized name for the privacy ad blocker purpose">
+    Privacy
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_ADS" desc="The localized name for the ads ad blocker purpose">
+    Advertisements
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_PARTNERS" desc="The localized name for the partners ad blocker purpose">
+    Support Vivaldi
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_SECURITY" desc="The localized name for the security ad blocker purpose">
+    Security
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_ANNOYANCES" desc="The localized name for the annoyances ad blocker purpose">
+    Annoyances
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_COOKIES" desc="The localized name for the cookies ad blocker purpose">
+    Cookie Warnings
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_MOBILE" desc="The localized name for the mobile blocker purpose">
+    Mobile App Ads
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_SOCIAL_WIDGETS" desc="The localized name for the social widgets ad blocker purpose">
+    Social Media Widgets
+  </message>
+  <message name="IDS_VIVALDI_ADBLOCKER_PURPOSE_OTHER" desc="The localized name for the other ad blocker purpose">
+    Other
+  </message>
+</grit-part>

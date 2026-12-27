@@ -30,6 +30,8 @@ def __step_config(ctx, step_config):
         # Reads .gclient_entries which is outside of the source tree.
         "build/private_code_test/list_gclient_deps.py",
         "build/private_code_test/ninja_parser.py",
+        # TODO(https://crrev.com/c/8376442): Remove once fixed.
+        "chrome/browser/resources/omnibox/aim_eligibility_extension/unpack_component_extension.py",
         "chrome/installer/linux/debian/build.py",
         "chrome/installer/linux/debian/calculate_package_deps.py",
         "chrome/installer/linux/debian/merge_package_versions.py",
@@ -44,6 +46,9 @@ def __step_config(ctx, step_config):
         # under components/policy/resources/templates/ directory.
         "components/policy/resources/policy_templates.py",
         "mojo/public/tools/bindings/minify_with_terser.py",
+        # Invokes dpkg-buildpackage which requires debhelper (dh) not present in
+        # the RBE worker container image.
+        "remoting/host/installer/linux/build_deb.py",
         "remoting/tools/build/remoting_copy_locales.py",
         "testing/libfuzzer/fuzzers/generate_v8_inspector_fuzzer_corpus.py",
         "testing/scripts/rust/generate_script.py",
@@ -55,6 +60,8 @@ def __step_config(ctx, step_config):
         "third_party/blink/renderer/modules/webcodecs/fuzzer_seed_corpus/generate_image_corpus.py",
         "third_party/cast_core/public/src/build/chromium/cast_core_grpc_generator_wrapper.py",
         "third_party/catapult/tracing/bin/generate_about_tracing_contents",
+        "third_party/chromium-bidi/tools/build/scripts/compile_ts.py",
+        "third_party/chromium-bidi/tools/build/scripts/rollup.py",
         # Requires JDK to run. Additionally, it dynamically parses .js_library
         # metadata files to determine JS source files to load at runtime, making
         # input tracking too complex for static analysis without Starlark handlers.
@@ -67,6 +74,7 @@ def __step_config(ctx, step_config):
         "third_party/dawn/webgpu-cts/scripts/copy_files.py",
         "third_party/dawn/webgpu-cts/scripts/gen_ts_dep_lists.py",
         "third_party/devtools-frontend/src/scripts/build/build_inspector_overlay.py",
+        "third_party/devtools-frontend/src/scripts/build/typescript/generate_indexer_tsconfig.py",
         "third_party/inspector_protocol/check_protocol_compatibility.py",
         "third_party/inspector_protocol/code_generator.py",
         "third_party/libei/scanner.py",
@@ -95,6 +103,11 @@ def __step_config(ctx, step_config):
         "ui/webui/resources/tools/bundle_js.py",
         "ui/webui/resources/tools/generate_code_cache.py",
         "v8/third_party/inspector_protocol/code_generator.py",
+        # metagen.py executes `gn desc` at action runtime to query compile flags,
+        # which requires `.gn` and repository build files. Additionally, it
+        # parses C++ headers via libclang without declaring them as action inputs
+        # (relying on depfiles instead), making it incompatible with RBE sandboxes.
+        "v8/tools/metagen/metagen.py",
     ]
 
     for py_file in python_scripts:
@@ -109,6 +122,7 @@ def __step_config(ctx, step_config):
         "third_party/devtools-frontend/src/front_end/core/i18n/generate-locales-js.js",
         "third_party/devtools-frontend/src/node_modules/rollup/dist/bin/rollup",
         "third_party/devtools-frontend/src/scripts/build/build_ai_skills.mjs",
+        "third_party/devtools-frontend/src/scripts/build/compress_files.js",
         "third_party/devtools-frontend/src/scripts/build/generate_devtools_json.mjs",
         "third_party/devtools-frontend/src/scripts/build/generate_html_entrypoint.js",
         "third_party/devtools-frontend/src/scripts/component_docs/generate_docs.mjs",
@@ -133,12 +147,21 @@ def __step_config(ctx, step_config):
         })
 
     if config.get(ctx, "default-remote"):
-        step_config["rules"].append({
-            "name": "default",
-            "action": ".*",
-            "remote": True,
-            "timeout": "2m",
-        })
+        step_config["rules"].extend([
+            {
+                "name": "default-python",
+                "command_prefix": platform.python_bin,
+                "remote": True,
+                "remote_command": platform.remote_python_bin,
+                "timeout": "2m",
+            },
+            {
+                "name": "default",
+                "action": ".*",
+                "remote": True,
+                "timeout": "2m",
+            },
+        ])
 
     return step_config
 

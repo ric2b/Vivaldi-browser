@@ -12,8 +12,11 @@
 #import "base/metrics/histogram_macros.h"
 #import "base/numerics/safe_conversions.h"
 #import "base/strings/sys_string_conversions.h"
+#import "components/prefs/pref_service.h"
+#import "components/safe_browsing/core/browser/client_side_detection_host_base.h"
 #import "components/safe_browsing/core/browser/safe_browsing_url_checker_impl.h"
 #import "components/safe_browsing/core/common/features.h"
+#import "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #import "components/safe_browsing/core/common/safebrowsing_constants.h"
 #import "components/safe_browsing/ios/browser/safe_browsing_url_allow_list.h"
 #import "ios/components/security_interstitials/safe_browsing/safe_browsing_client.h"
@@ -139,11 +142,51 @@ void RecordTotalDelayMetricForDelayedAllowedNavigation(
 
 SafeBrowsingTabHelper::SafeBrowsingTabHelper(web::WebState* web_state,
                                              SafeBrowsingClient* client)
-    : policy_decider_(web_state, client),
+    : web_state_(web_state),
+      client_(client),
+      policy_decider_(web_state, client),
       query_observer_(web_state, &policy_decider_),
-      navigation_observer_(web_state, &policy_decider_) {}
+      navigation_observer_(web_state, &policy_decider_) {
+  if (client_ && client_->GetPrefs()) {
+    PrefService* prefs = client_->GetPrefs();
+    if (prefs->FindPreference(prefs::kSafeBrowsingEnabled)) {
+      pref_change_registrar_.Init(prefs);
+      pref_change_registrar_.Add(
+          prefs::kSafeBrowsingEnabled,
+          base::BindRepeating(
+              &SafeBrowsingTabHelper::UpdateClientSideDetectionHost,
+              base::Unretained(this)));
+      if (prefs->FindPreference(prefs::kSafeBrowsingEnhanced)) {
+        pref_change_registrar_.Add(
+            prefs::kSafeBrowsingEnhanced,
+            base::BindRepeating(
+                &SafeBrowsingTabHelper::UpdateClientSideDetectionHost,
+                base::Unretained(this)));
+      }
+    }
+  }
+  UpdateClientSideDetectionHost();
+}
 
 SafeBrowsingTabHelper::~SafeBrowsingTabHelper() = default;
+
+void SafeBrowsingTabHelper::UpdateClientSideDetectionHost() {
+  if (!client_ || !web_state_) {
+    csd_host_.reset();
+    return;
+  }
+  PrefService* prefs = client_->GetPrefs();
+  bool safe_browsing_enabled =
+      prefs && prefs->FindPreference(prefs::kSafeBrowsingEnabled) &&
+      safe_browsing::IsSafeBrowsingEnabled(*prefs);
+  if (safe_browsing_enabled) {
+    if (!csd_host_) {
+      csd_host_ = client_->CreateClientSideDetectionHost(web_state_);
+    }
+  } else {
+    csd_host_.reset();
+  }
+}
 
 void SafeBrowsingTabHelper::SetDelegate(
     id<SafeBrowsingTabHelperDelegate> delegate) {
@@ -181,6 +224,10 @@ void SafeBrowsingTabHelper::ReportSecurityInterstitialShown(
   }
 }
 
+std::vector<GURL> SafeBrowsingTabHelper::GetRedirectChain() const {
+  return policy_decider_.GetRedirectChain();
+}
+
 #pragma mark - SafeBrowsingTabHelper::PolicyDecider
 
 SafeBrowsingTabHelper::PolicyDecider::PolicyDecider(web::WebState* web_state,
@@ -208,15 +255,11 @@ bool SafeBrowsingTabHelper::PolicyDecider::IsQueryStale(
          !GetOldestPendingCommittedQuery(query_data);
 }
 
-bool SafeBrowsingTabHelper::PolicyDecider::ShouldReloadOnCommit() {
-  bool should_reload = reload_page_on_commit_;
-
-  // Flip bit to signify a reload has been triggered.
-  if (reload_page_on_commit_) {
-    reload_page_on_commit_ = false;
-  }
-
-  return should_reload;
+std::optional<GURL>
+SafeBrowsingTabHelper::PolicyDecider::TakeReloadUrlOnCommit() {
+  std::optional<GURL> reload_url = reload_url_on_commit_;
+  reload_url_on_commit_ = std::nullopt;
+  return reload_url;
 }
 
 void SafeBrowsingTabHelper::PolicyDecider::SetCommittedRedirectChain() {
@@ -225,11 +268,11 @@ void SafeBrowsingTabHelper::PolicyDecider::SetCommittedRedirectChain() {
     // If a navigation finishes without ShouldAllowResponse being called
     // (e.g., due to a DNS resolution error), `pending_main_frame_query_` is
     // still present and `to_be_committed_redirect_chain_` is empty.
-    committed_redirect_chain_.push_back(std::move(*pending_main_frame_query_));
-    pending_main_frame_query_.reset();
     for (auto& query : pending_main_frame_redirect_chain_) {
       committed_redirect_chain_.push_back(std::move(query));
     }
+    committed_redirect_chain_.push_back(std::move(*pending_main_frame_query_));
+    pending_main_frame_query_.reset();
     pending_main_frame_redirect_chain_.clear();
   } else {
     for (auto& query : to_be_committed_redirect_chain_) {
@@ -239,31 +282,65 @@ void SafeBrowsingTabHelper::PolicyDecider::SetCommittedRedirectChain() {
   to_be_committed_redirect_chain_.clear();
 }
 
-void SafeBrowsingTabHelper::PolicyDecider::ReloadPage() {
+std::vector<GURL> SafeBrowsingTabHelper::PolicyDecider::GetRedirectChain()
+    const {
+  std::vector<GURL> redirect_chain;
+  redirect_chain.reserve(committed_redirect_chain_.size());
+  for (const auto& query : committed_redirect_chain_) {
+    redirect_chain.push_back(query.url);
+  }
+  return redirect_chain;
+}
+
+bool SafeBrowsingTabHelper::PolicyDecider::IsReloadWithPendingUnsafeDecision(
+    const web::WebStatePolicyDecider::RequestInfo& request_info,
+    const GURL& request_url) const {
+  // Only reloads and back/forward navigations can be repair loads. Regular
+  // navigations and redirects on an unsafe host must stay allowed here; they
+  // are evaluated in `ShouldAllowResponse()` once their check completes.
+  bool is_reload_or_back_forward =
+      ui::PageTransitionCoreTypeIs(request_info.transition_type,
+                                   ui::PAGE_TRANSITION_RELOAD) ||
+      (request_info.transition_type & ui::PAGE_TRANSITION_FORWARD_BACK);
+  if (!is_reload_or_back_forward) {
+    return false;
+  }
+
+  // The flagged document cannot be recognized by URL: `history.replaceState()`
+  // rewrites both its NavigationItem and its WKBackForwardList item to an
+  // attacker-chosen URL before the web layer re-loads it. Since
+  // SafeBrowsingUrlAllowList keys decisions per origin, a decision still
+  // pending for `request_url` means this reload targets the origin Safe
+  // Browsing flagged, so it is blocked in favor of the stored resource.
+  SafeBrowsingUrlAllowList* allow_list =
+      SafeBrowsingUrlAllowList::FromWebState(web_state());
+  return allow_list &&
+         allow_list->IsUnsafeNavigationDecisionPending(request_url);
+}
+
+void SafeBrowsingTabHelper::PolicyDecider::ReloadPage(const GURL& url) {
   web::NavigationManager* navigation_manager =
       web_state()->GetNavigationManager();
   navigation_manager->DiscardNonCommittedItems();
 
-  web::NavigationItem* last_committed_item =
-      navigation_manager->GetLastCommittedItem();
-  if (last_committed_item) {
-    // A standard `navigation_manager->Reload()` call does nothing on iOS
-    // if the WKWebView is currently displaying a custom HTML string. Since
-    // this method is frequently called to swap out a local error page with
-    // a Safe Browsing interstitial, we must force a brand new navigation to
-    // the original URL instead of relying on the native reload command.
-    //
-    // The `last_committed_item` is used because the local error page actually
-    // commits to the navigation history using the malicious URL as its base.
-    web::NavigationManager::WebLoadParams params(last_committed_item->GetURL());
-    params.transition_type = ui::PAGE_TRANSITION_RELOAD;
-    navigation_manager->LoadURLWithParams(params);
-  } else {
-    // If there is no committed item, we cannot force a new load via URL.
-    // Fall back to the standard reload.
+  if (!navigation_manager->GetLastCommittedItem()) {
+    // Without a committed item there is nothing to swap out, so fall back to
+    // the standard reload.
     navigation_manager->Reload(web::ReloadType::NORMAL,
                                /*check_for_repost=*/false);
+    return;
   }
+
+  // A standard `navigation_manager->Reload()` call does nothing on iOS
+  // if the WKWebView is currently displaying a custom HTML string. Since
+  // this method is frequently called to swap out a local error page or a
+  // committed page with a Safe Browsing interstitial, we must force a brand
+  // new navigation to `url` instead of relying on the native reload command
+  // or the last committed item URL (which may have been rewritten by
+  // same-document history operations such as `history.replaceState()`).
+  web::NavigationManager::WebLoadParams params(url);
+  params.transition_type = ui::PAGE_TRANSITION_RELOAD;
+  navigation_manager->LoadURLWithParams(params);
 }
 
 web::WebStatePolicyDecider::PolicyDecision
@@ -323,8 +400,8 @@ void SafeBrowsingTabHelper::PolicyDecider::HandlePolicyDecision(
 }
 
 void SafeBrowsingTabHelper::PolicyDecider::UpdateForMainFrameDocumentChange() {
-  if (ShouldReloadOnCommit()) {
-    ReloadPage();
+  if (std::optional<GURL> reload_url = TakeReloadUrlOnCommit()) {
+    ReloadPage(*reload_url);
   } else {
     SetCommittedRedirectChain();
   }
@@ -383,16 +460,19 @@ void SafeBrowsingTabHelper::PolicyDecider::ShouldAllowRequest(
        [http_method caseInsensitiveCompare:@"POST"] == NSOrderedSame);
 #endif  // End Vivaldi
 
-  // If there is a pre-existing main frame unsafe resource for `request_url`
-  // that haven't yet resulted in an error page, this resource can be used to
-  // show the error page for the current load.  This can occur in back/forward
-  // navigations to safe browsing error pages, where ShouldAllowRequest() is
-  // called multiple times consecutively for the same URL.
+  // If there is a pre-existing main frame unsafe resource that hasn't yet
+  // resulted in an error page, this resource can be used to show the error page
+  // for the current load. This can occur in back/forward navigations to safe
+  // browsing error pages, where `ShouldAllowRequest()` is called multiple times
+  // consecutively for the same URL, or when the web layer re-loads a committed
+  // document whose URL was rewritten by history.replaceState().
   SafeBrowsingUnsafeResourceContainer* unsafe_resource_container =
       SafeBrowsingUnsafeResourceContainer::FromWebState(web_state());
   const security_interstitials::UnsafeResource* main_frame_resource =
       unsafe_resource_container->GetMainFrameUnsafeResource();
-  if (main_frame_resource && main_frame_resource->url == request_url) {
+  if (main_frame_resource &&
+      (main_frame_resource->url == request_url ||
+       IsReloadWithPendingUnsafeDecision(request_info, request_url))) {
     return std::move(callback).Run(
         CreateSafeBrowsingErrorDecision(*main_frame_resource));
   }
@@ -660,31 +740,27 @@ void SafeBrowsingTabHelper::PolicyDecider::OnMainFrameUrlSyncQueryDecided(
   // If ShouldAllowResponse() has already been called for this URL, and if
   // an overall decision for the redirect chain can be computed, invoke this
   // URL's callback with the overall decision.
-  auto& response_callback = pending_main_frame_query_->response_callback;
-  if (!response_callback.is_null()) {
+  if (!pending_main_frame_query_->response_callback.is_null()) {
     std::optional<web::WebStatePolicyDecider::PolicyDecision> sync_decision =
         RedirectChainDecisionWithFilter(RedirectChain::kPendingMainFrame,
                                         RedirectChainFilter::kSyncQueries);
     if (sync_decision) {
+      // Move `response_callback` out in case
+      // `UpdateToBeCommittedRedirectChain()` is called and resets
+      // `pending_main_frame_query_`.
+      web::WebStatePolicyDecider::PolicyDecisionCallback response_callback =
+          std::move(pending_main_frame_query_->response_callback);
       if (sync_decision->ShouldAllowNavigation()) {
         RecordTotalDelayMetricForDelayedAllowedNavigation(
             pending_main_frame_query_->delay_start_time, performed_check);
+        UpdateToBeCommittedRedirectChain();
       } else {
         base::TimeDelta delay = base::TimeTicks::Now() -
                                 pending_main_frame_query_->delay_start_time;
         RecordTotalDelay2MetricForNavigation(delay, performed_check);
       }
       std::move(response_callback).Run(*sync_decision);
-
-      std::optional<web::WebStatePolicyDecider::PolicyDecision>
-          overall_decision =
-              RedirectChainDecisionWithFilter(RedirectChain::kPendingMainFrame,
-                                              RedirectChainFilter::kAllQueries);
-      if (overall_decision) {
-        pending_main_frame_redirect_chain_.clear();
-      } else {
-        UpdateToBeCommittedRedirectChain();
-      }
+      pending_main_frame_redirect_chain_.clear();
     }
   } else {
     RecordTotalDelay2MetricForNavigation(base::TimeDelta(), performed_check);
@@ -711,7 +787,7 @@ void SafeBrowsingTabHelper::PolicyDecider::OnMainFrameUrlAsyncQueryDecided(
     }
 
     if (should_display_error && decision.ShouldDisplayError()) {
-      ReloadPage();
+      ReloadPage(url);
     }
     return;
   }
@@ -727,7 +803,7 @@ void SafeBrowsingTabHelper::PolicyDecider::OnMainFrameUrlAsyncQueryDecided(
     }
 
     if (should_display_error && decision.ShouldDisplayError()) {
-      reload_page_on_commit_ = true;
+      reload_url_on_commit_ = url;
     }
     return;
   }
@@ -745,22 +821,11 @@ void SafeBrowsingTabHelper::PolicyDecider::OnMainFrameUrlAsyncQueryDecided(
       std::move(response_callback).Run(decision);
       pending_main_frame_redirect_chain_.clear();
     } else if (response_callback.is_null() && decision.ShouldDisplayError()) {
-      reload_page_on_commit_ = true;
+      reload_url_on_commit_ = url;
     }
 
     if (decision.ShouldCancelNavigation()) {
       client_->OnMainFrameUrlQueryCancellationDecided(web_state(), url);
-    }
-  } else if (decision.ShouldDisplayError()) {
-    // The query may be missing if it was clobbered by a subsequent navigation
-    // loop, such as the one used to load a local HTML error page after an early
-    // navigation failure.
-    // If the WebState is currently trying to display the malicious URL
-    // (meaning the user is looking at an error page for that site), we must
-    // force a fresh navigation so the Safe Browsing interstitial is displayed.
-    if (web_state()->GetVisibleURL() == url ||
-        web_state()->GetLastCommittedURL() == url) {
-      ReloadPage();
     }
   }
 }
@@ -877,11 +942,13 @@ SafeBrowsingTabHelper::PolicyDecider::QueryDecisionFromFilter(
 
 void SafeBrowsingTabHelper::PolicyDecider::UpdateToBeCommittedRedirectChain() {
   to_be_committed_redirect_chain_.clear();
-  to_be_committed_redirect_chain_.push_back(
-      std::move(*pending_main_frame_query_));
-  pending_main_frame_query_.reset();
   for (auto& query : pending_main_frame_redirect_chain_) {
     to_be_committed_redirect_chain_.push_back(std::move(query));
+  }
+  if (pending_main_frame_query_) {
+    to_be_committed_redirect_chain_.push_back(
+        std::move(*pending_main_frame_query_));
+    pending_main_frame_query_.reset();
   }
   pending_main_frame_redirect_chain_.clear();
 }

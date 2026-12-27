@@ -11,17 +11,20 @@ import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import type {CrIconButtonElement} from '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import {assertNotReachedCase} from '//resources/js/assert.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
+import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import {IconTable} from '/shared/icon_table.js';
+import type {OverflowMenuItem} from '/shared/toolbar_ui_api.mojom-webui.js';
 import {PinnedToolbarAction} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
 import type {PinnedToolbarActionState} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
 
 import {BrowserProxyImpl} from './browser_proxy.js';
 import type {BrowserProxy} from './browser_proxy.js';
 import {ContextMenuType} from './browser_proxy.js';
+import {OverflowableToolbarActionMixin} from './overflowable_toolbar_action_mixin.js';
 import {getHtml} from './pinned_toolbar_action.html.js';
 import {ToolbarActionMixin} from './toolbar_action_mixin.js';
 import {getCss} from './toolbar_button.css.js';
-import {getContextMenuPosition, getContextMenuSourceType} from './toolbar_button.js';
+import {getContextMenuPosition, getContextMenuSourceType, shouldSkipNextClick} from './toolbar_button.js';
 
 const initialState: PinnedToolbarActionState = {
   action: PinnedToolbarAction.kUnspecified,
@@ -34,8 +37,8 @@ const initialState: PinnedToolbarActionState = {
   icon: {handleId: 0n},
 };
 
-const PinnedToolbarActionElementBase =
-    ToolbarActionMixin(CrLitElement, initialState);
+const PinnedToolbarActionElementBase = OverflowableToolbarActionMixin(
+    ToolbarActionMixin(CrLitElement, initialState));
 
 export interface PinnedToolbarActionElement {
   $: {
@@ -56,7 +59,34 @@ export class PinnedToolbarActionElement extends PinnedToolbarActionElementBase {
     return getHtml.bind(this)();
   }
 
+  override getOverflowMenuItem(): OverflowMenuItem {
+    return {
+      id: {
+        pinnedAction: this.state.action,
+      },
+      isEnabled: this.state.enabled,
+    };
+  }
+
+  static override get properties() {
+    return {
+      poppedOut: {type: Boolean},
+    };
+  }
+
+  accessor poppedOut: boolean = false;
+
   private iconTable_: IconTable = IconTable.getInstance();
+  private skipNextClick_: boolean = false;
+
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    super.willUpdate(changedProperties);
+
+    if (changedProperties.has('poppedOut')) {
+      // Popped-out actions may not be hidden due to overflow.
+      this.preventOverflow = this.poppedOut;
+    }
+  }
 
   private get browserProxy_(): BrowserProxy {
     return BrowserProxyImpl.getInstance();
@@ -84,55 +114,23 @@ export class PinnedToolbarActionElement extends PinnedToolbarActionElementBase {
     return style.length > 0 ? style : undefined;
   }
 
-  protected onActionClick_() {
+  protected onPointerdown_(e: PointerEvent) {
+    this.skipNextClick_ =
+        // `trackedHighlighted` should accurately reflect if this element has an
+        // anchored bubble. Popped out actions can be highlighted via
+        // `state.highlighted` which does not indicate they are anchoring a
+        // bubble.
+        shouldSkipNextClick(
+            e, this.trackedHighlighted, this.lastUnhighlightedTime);
+  }
+
+  protected onActionClick_(e: PointerEvent) {
+    if (this.skipNextClick_ && e.pointerType !== '') {
+      this.skipNextClick_ = false;
+      return;
+    }
     this.browserProxy_.toolbarUIHandler.invokePinnedToolbarAction(
         this.state.action);
-  }
-
-  // Delegate focus to the internal button element. Custom elements do not
-  // automatically delegate focus to their shadow DOM content unless configured
-  // with delegatesFocus, which Lit doesn't do by default for wrapper elements.
-  override focus() {
-    this.$.button.focus();
-  }
-
-  protected onDragstart_(e: DragEvent) {
-    if (!this.state.enabled || !e.dataTransfer) {
-      e.preventDefault();
-      return;
-    }
-    const payload = JSON.stringify({
-      actionId: this.state.action,
-    });
-    e.dataTransfer.setData('application/x-webui-pinned-action', payload);
-    e.dataTransfer.effectAllowed = 'move';
-
-    this.fire('pinned-action-drag-start', {action: this.state.action});
-  }
-
-  protected onDragend_(e: DragEvent) {
-    this.fire('pinned-action-drag-end', {
-      action: this.state.action,
-      dropEffect: e.dataTransfer?.dropEffect,
-    });
-  }
-
-
-  protected onKeydown_(e: KeyboardEvent) {
-    const isModifier = e.ctrlKey || e.metaKey;
-    if (!isModifier || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) {
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    const delta = e.key === 'ArrowLeft' ? -1 : 1;
-    // Notify the parent container that a keyboard reorder is occurring.
-    // The container will use this to lock and restore focus to this action
-    // button after the DOM updates with the new order.
-    this.fire('pinned-action-keyboard-reorder', {action: this.state.action});
-
-    this.browserProxy_.toolbarUIHandler.movePinnedToolbarActionBy(
-        this.state.action, delta);
   }
 
   private getContextMenuType_(): ContextMenuType {
@@ -205,12 +203,31 @@ export class PinnedToolbarActionElement extends PinnedToolbarActionElementBase {
     return this.adjustTooltipForHelpBubble(this.state.tooltip);
   }
 
+  override getMimeType() {
+    return 'application/x-webui-pinned-action';
+  }
+
+  override getItemId() {
+    return this.state.action.toString();
+  }
+
+  override isDraggable() {
+    return this.state.enabled && !this.poppedOut &&
+        this.state.action !== PinnedToolbarAction.kDivider;
+  }
+
+  override moveItemBy(delta: number) {
+    this.browserProxy_.toolbarUIHandler.movePinnedToolbarActionBy(
+        this.state.action, delta);
+  }
+
   protected onContextmenu_(e: Event) {
     e.preventDefault();
     const type = this.getContextMenuType_();
     if (type !== ContextMenuType.kUnspecified) {
       this.browserProxy_.toolbarUIHandler.showContextMenu(
-          type, getContextMenuPosition(this), getContextMenuSourceType(e));
+          type, getContextMenuPosition(this), getContextMenuSourceType(e),
+          /*showMenuToken=*/ null);
     }
   }
 }

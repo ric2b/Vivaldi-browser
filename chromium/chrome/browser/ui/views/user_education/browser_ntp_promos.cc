@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/user_education/impl/browser_user_education_context.h"
 #include "chrome/browser/user_education/ntp_promo_identifiers.h"
 #include "chrome/grit/branded_strings.h"
@@ -34,6 +35,8 @@
 #include "extensions/browser/extension_util.h"
 #include "extensions/common/extension_urls.h"
 #include "ui/actions/actions.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 using user_education::NtpPromoContent;
 using user_education::NtpPromoSpecification;
@@ -107,9 +110,8 @@ NtpPromoSpecification::Eligibility CheckCustomizationPromoEligibility(
 void InvokeCustomizationPromo(ContextPtr context) {
   actions::ActionManager::Get()
       .FindAction(kActionSidePanelShowCustomizeChrome,
-                  context->AsA<BrowserUserEducationContext>()
-                      ->GetBrowser()
-                      ->GetActions()
+                  BrowserActions::From(
+                      context->AsA<BrowserUserEducationContext>()->GetBrowser())
                       ->root_action_item())
       ->InvokeAction(
           actions::ActionInvocationContext::Builder()

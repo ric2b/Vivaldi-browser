@@ -16,12 +16,13 @@
 #include "ui/views/layout/layout_manager.h"
 
 class BookmarkBarView;
-class Browser;
+class BrowserWindowInterface;
 class BrowserViewLayoutDelegate;
 class InfoBarContainerView;
 class MultiContentsView;
-class OrganizerPanelView;
+class OrganizerTrayView;
 class SidePanel;
+class SidePanelAnimationContentView;
 class TabStrip;
 class TabStripRegionView;
 class VerticalTabStripRegionView;
@@ -60,6 +61,7 @@ struct BrowserViewLayoutViews {
   // NOTE: If you add a view, try to add it as a views::View, which makes
   // testing much easier.
   raw_ptr<views::View> window_scrim = nullptr;
+  raw_ptr<views::View> side_panel_content_transition_scrim = nullptr;
   raw_ptr<views::View> main_background_region = nullptr;
   raw_ptr<views::View> main_shadow_overlay = nullptr;
   raw_ptr<views::View> top_container = nullptr;
@@ -71,13 +73,12 @@ struct BrowserViewLayoutViews {
       vertical_tab_strip_background_blur_backdrop = nullptr;
   raw_ptr<CustomFloatingCorner> vertical_tab_strip_bottom_corner = nullptr;
   raw_ptr<CustomFloatingCorner> vertical_tab_strip_top_corner = nullptr;
-  raw_ptr<OrganizerPanelView> organizer_panel_container = nullptr;
+  raw_ptr<OrganizerTrayView> organizer_tray = nullptr;
   raw_ptr<views::View> toolbar = nullptr;
   raw_ptr<InfoBarContainerView> infobar_container = nullptr;
-  raw_ptr<views::View> contents_container = nullptr;
   raw_ptr<MultiContentsView> multi_contents_view = nullptr;
   raw_ptr<SidePanel> side_panel = nullptr;
-  raw_ptr<views::View> side_panel_animation_content = nullptr;
+  raw_ptr<SidePanelAnimationContentView> side_panel_animation_content = nullptr;
 
   // The contents separator used for when the top container is overlaid.
   // Note: when `SideBySide` feature is disabled, this separator is also
@@ -120,17 +121,18 @@ class BrowserViewLayout : public views::LayoutManager {
   // etc.
   static std::unique_ptr<BrowserViewLayout> CreateLayout(
       std::unique_ptr<BrowserViewLayoutDelegate> delegate,
-      Browser* browser,
+      BrowserWindowInterface* browser,
       BrowserViewLayoutViews views);
 
   // Sets or updates views that are not available when |this| is initialized.
   void set_bookmark_bar(BookmarkBarView* bookmark_bar) {
     views_.bookmark_bar = bookmark_bar;
   }
-  void set_side_panel_animation_content(views::View* contents_to_animate) {
+  void set_side_panel_animation_content(
+      SidePanelAnimationContentView* contents_to_animate) {
     views_.side_panel_animation_content = contents_to_animate;
   }
-  views::View* side_panel_animation_content() {
+  SidePanelAnimationContentView* side_panel_animation_content() {
     return views_.side_panel_animation_content;
   }
 
@@ -143,22 +145,13 @@ class BrowserViewLayout : public views::LayoutManager {
   // Used by BrowserView.
   web_modal::WebContentsModalDialogHost* GetWebContentsModalDialogHost();
 
-  // Test-only methods.
-
-  // Returns the minimum acceptable width for the browser web contents.
-  void SetDelegateForTesting(
-      std::unique_ptr<BrowserViewLayoutDelegate> delegate);
-
  protected:
   // |browser| may be null in tests.
   BrowserViewLayout(std::unique_ptr<BrowserViewLayoutDelegate> delegate,
-                    Browser* browser,
                     BrowserViewLayoutViews views);
 
   const BrowserViewLayoutViews& views() const { return views_; }
 
-  Browser* browser() { return browser_; }
-  const Browser* browser() const { return browser_; }
   BrowserViewLayoutDelegate& delegate() { return *delegate_; }
   const BrowserViewLayoutDelegate& delegate() const { return *delegate_; }
 
@@ -174,9 +167,6 @@ class BrowserViewLayout : public views::LayoutManager {
 
   // The delegate interface. May be a mock or replaced in tests.
   std::unique_ptr<BrowserViewLayoutDelegate> delegate_;
-
-  // The owning browser view.
-  const raw_ptr<Browser> browser_;
 
   // The collection of Views associated with the browser.
   BrowserViewLayoutViews views_;

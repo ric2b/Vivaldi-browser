@@ -12,6 +12,7 @@
 #include "base/apple/bridging.h"
 #import "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
+#include "base/feature_list.h"
 #include "base/files/file_util.h"
 #include "base/i18n/case_conversion.h"
 #import "base/mac/mac_util.h"
@@ -19,6 +20,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/threading/hang_watcher.h"
 #include "base/threading/thread_restrictions.h"
+#include "components/remote_cocoa/app_shim/features.h"
 #import "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
 #import "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
 #import "ui/base/l10n/l10n_util_mac.h"
@@ -454,7 +456,7 @@ void SelectFileDialogBridge::Show(
   // The sheet parent will be activated by AppKit on sheet close, which may
   // cause auto-dismissal of the owning window (e.g. extension popup).
   // Therefore, prevent the sheet parent from becoming key.
-  if (sheet_parent != owning_window_) {
+  if (sheet_parent && sheet_parent != owning_window_) {
     if (NativeWidgetMacNSWindow* sheet_parent_widget_window =
             base::apple::ObjCCast<NativeWidgetMacNSWindow>(sheet_parent)) {
       scoped_prevent_key_window_ =
@@ -462,10 +464,32 @@ void SelectFileDialogBridge::Show(
     }
   }
 
-  [panel_ beginSheetModalForWindow:sheet_parent
-                 completionHandler:^(NSInteger result) {
-                   ended_callback.Run(result != NSModalResponseOK);
-                 }];
+  const bool can_host_sheet =
+      sheet_parent && (sheet_parent.styleMask & NSWindowStyleMaskTitled) &&
+      sheet_parent.level == NSNormalWindowLevel;
+  const bool can_host_auxiliary_sheet =
+      base::FeatureList::IsEnabled(
+          remote_cocoa::features::kMacFullScreenAuxiliaryFileDialog) &&
+      sheet_parent &&
+      (sheet_parent.collectionBehavior &
+       NSWindowCollectionBehaviorFullScreenAuxiliary);
+
+  if (can_host_sheet || can_host_auxiliary_sheet) {
+    [panel_ beginSheetModalForWindow:sheet_parent
+                   completionHandler:^(NSInteger result) {
+                     ended_callback.Run(result != NSModalResponseOK);
+                   }];
+  } else {
+    if (owning_window_) {
+      panel_.level = std::max(owning_window_.level + 1,
+                              static_cast<NSInteger>(NSModalPanelWindowLevel));
+    } else {
+      panel_.level = NSModalPanelWindowLevel;
+    }
+    [panel_ beginWithCompletionHandler:^(NSInteger result) {
+      ended_callback.Run(result != NSModalResponseOK);
+    }];
+  }
 }
 
 void SelectFileDialogBridge::SetAccessoryView(

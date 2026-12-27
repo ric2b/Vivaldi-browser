@@ -49,6 +49,7 @@
 #include "hb-ot-cff2-table.cc"
 #include "hb-ot-color.cc"
 #include "hb-ot-face.cc"
+#include "hb-ot-fetch.cc"
 #include "hb-ot-font.cc"
 #include "hb-ot-layout.cc"
 #include "hb-ot-map.cc"
@@ -142,6 +143,7 @@
 
 #ifdef HB_HAS_SUBSET
 #include "graph/gsubgpos-context.cc"
+#include "hb-depend.cc"
 #include "hb-number.cc"
 #include "hb-ot-cff1-table.cc"
 #include "hb-ot-cff2-table.cc"

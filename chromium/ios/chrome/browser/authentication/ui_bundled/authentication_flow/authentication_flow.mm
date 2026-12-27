@@ -22,7 +22,6 @@
 #import "components/signin/public/base/consent_level.h"
 #import "components/signin/public/base/gaia_id_hash.h"
 #import "components/signin/public/base/signin_pref_names.h"
-#import "components/signin/public/base/signin_switches.h"
 #import "components/signin/public/identity_manager/tribool.h"
 #import "components/sync/base/account_pref_utils.h"
 #import "components/sync/service/sync_service.h"
@@ -38,14 +37,12 @@
 #import "ios/chrome/browser/authentication/ui_bundled/authentication_ui_util.h"
 #import "ios/chrome/browser/flags/ios_chrome_flag_descriptions.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
-#import "ios/chrome/browser/policy/model/browser_policy_connector_ios.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/browser_provider.h"
 #import "ios/chrome/browser/shared/model/browser/browser_provider_interface.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
-#import "ios/chrome/browser/shared/model/profile/features.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
@@ -318,10 +315,9 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
   if ((self = [super init])) {
     CHECK(browser);
     // Sign-in related work should be done on regular browser.
-    CHECK_EQ(browser->type(), Browser::Type::kRegular,
-             base::NotFatalUntil::M145);
-    CHECK(presentingViewController, base::NotFatalUntil::M145);
-    CHECK(identity, base::NotFatalUntil::M142);
+    CHECK_EQ(browser->type(), Browser::Type::kRegular);
+    CHECK(presentingViewController);
+    CHECK(identity);
     _browser = browser;
 
     _identityToSignIn = identity;
@@ -344,8 +340,7 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
         authenticationService->GetPrimaryIdentity();
     // The user should not be allowed to sign-in to the current primary
     // identity.
-    CHECK(![current_primary_identity isEqual:identity],
-          base::NotFatalUntil::M142);
+    CHECK(![current_primary_identity isEqual:identity]);
     if (current_primary_identity) {
       _wasPrimaryAccountManaged =
           authenticationService->HasPrimaryIdentityManaged();
@@ -579,8 +574,7 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
   id<SystemIdentity> currentIdentity =
       authenticationService->GetPrimaryIdentity();
   // AuthenticationFlow should not switch to the same identity.
-  CHECK(![currentIdentity isEqual:_identityToSignIn],
-        base::NotFatalUntil::M145);
+  CHECK(![currentIdentity isEqual:_identityToSignIn]);
   if (!currentIdentity) {
     _unsyncedDataTypes = syncer::DataTypeSet();
     [self continueFlow];
@@ -592,7 +586,11 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
 }
 
 - (void)showLeavingPrimaryAccountConfirmationIfNeededStep {
-  CHECK(_unsyncedDataTypes.has_value(), base::NotFatalUntil::M140);
+  CHECK(_unsyncedDataTypes.has_value());
+  if (_unsyncedDataTypes.value().empty()) {
+    [self continueFlow];
+    return;
+  }
   ProfileIOS* profile = [self profile];
   AuthenticationService* authenticationService =
       AuthenticationServiceFactory::GetForProfile(profile);
@@ -601,13 +599,6 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
   PrefService* profilePrefService = profile->GetPrefs();
   SignedInUserState signedInUserState = GetSignedInUserState(
       authenticationService, identityManager, profilePrefService);
-  if (!ForceLeavingPrimaryAccountConfirmationDialog(signedInUserState,
-                                                    profile,
-                                                    _identityToSignIn.gaiaId) &&
-      _unsyncedDataTypes.value().empty()) {
-    [self continueFlow];
-    return;
-  }
   [_performer
       showLeavingPrimaryAccountConfirmationWithBaseViewController:
           _presentingViewController
@@ -619,33 +610,22 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
 }
 
 - (void)fetchCanSignInToChromeCapabilityStep {
-  if (base::FeatureList::IsEnabled(switches::kBuildExternalPrivacyContext)) {
-    [_performer fetchCanSignInToChromeCapability:_identityToSignIn
-                                         profile:[self profile]];
-  } else {
-    [self continueFlow];
-  }
+  [_performer fetchCanSignInToChromeCapability:_identityToSignIn
+                                       profile:[self profile]];
 }
 
 - (void)showAgeMismatchDialogIfNeededStep {
-  if (base::FeatureList::IsEnabled(switches::kBuildExternalPrivacyContext) &&
-      !_canSignInToChrome) {
-    [_performer showAgeMismatchDialogForIdentity:_identityToSignIn
-                                  viewController:_presentingViewController
-                                         browser:_browser];
-  } else {
+  if (_canSignInToChrome) {
     [self continueFlow];
+    return;
   }
+  [_performer showAgeMismatchDialogForIdentity:_identityToSignIn
+                                viewController:_presentingViewController
+                                       browser:_browser];
 }
 
 // Fetches ManagedAccountsSigninRestriction policy, if needed.
 - (void)fetchProfileSeparationPoliciesIfNeededStep {
-  if (!AreSeparateProfilesForManagedAccountsEnabled()) {
-    // As there is a single profile, the profile separation policy is not
-    // needed.
-    [self continueFlow];
-    return;
-  }
   std::optional<signin::ManagedAccountSigninMode> mode =
       [self managedProfileCreationMode];
   if (!mode) {
@@ -729,14 +709,12 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
   std::vector<AccountInfo> accountsOnDevice =
       identityManager->GetAccountsOnDevice();
   BOOL isValidIdentityOnDevice = std::ranges::contains(
-      accountsOnDevice, _identityToSignIn.gaiaId, &AccountInfo::gaia);
+      accountsOnDevice, _identityToSignIn.gaiaId, &AccountInfo::GetGaiaId);
   std::vector<CoreAccountInfo> accountsInProfile =
       identityManager->GetAccountsWithRefreshTokens();
   BOOL isValidIdentityInCurrentProfile = std::ranges::contains(
       accountsInProfile, _identityToSignIn.gaiaId, &CoreAccountInfo::gaia);
-  if (!isValidIdentityOnDevice ||
-      (!isValidIdentityInCurrentProfile &&
-       !AreSeparateProfilesForManagedAccountsEnabled())) {
+  if (!isValidIdentityOnDevice) {
     // Handle the case where the identity is no longer valid.
     NSError* error = ios::provider::CreateMissingIdentitySigninError();
     [self handleAuthenticationError:error];
@@ -983,8 +961,9 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
 - (void)didFetchManagedStatus:(NSString*)hostedDomain {
   DCHECK_EQ(AuthenticationState::kFetchManagedStatus, _state);
   _identityToSignInHostedDomain = hostedDomain;
-  if ([self.delegate respondsToSelector:@selector
-                     (authenticationFlowDidFetchHostedDomain:)]) {
+  if ([self.delegate
+          respondsToSelector:@selector(
+                                 authenticationFlowDidFetchHostedDomain:)]) {
     [self.delegate authenticationFlowDidFetchHostedDomain:hostedDomain];
   }
   [self continueFlow];
@@ -1029,15 +1008,7 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
 
 - (void)didAcceptManagedConfirmationWithBrowsingDataSeparate:
     (BOOL)browsingDataSeparate {
-  // Only show the dialog once per account.
-  signin::GaiaIdHash gaiaIDHash =
-      signin::GaiaIdHash::FromGaiaId(_identityToSignIn.gaiaId);
-  syncer::SetAccountKeyedPrefValue([self prefs],
-                                   prefs::kSigninHasAcceptedManagementDialog,
-                                   gaiaIDHash, base::Value(true));
-
-  _shouldConvertPersonalProfileToManaged =
-      AreSeparateProfilesForManagedAccountsEnabled() && !browsingDataSeparate;
+  _shouldConvertPersonalProfileToManaged = !browsingDataSeparate;
 
   // When we show the managed profile screen, the profile is a new one, ensure
   // the history sync screen is shown then in case a separate profile is
@@ -1045,8 +1016,7 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
   // destroyed.
   // TODO(crbug.com/403183877): Make sure that only one entity is responsible
   // for showing the sync screen.
-  if (AreSeparateProfilesForManagedAccountsEnabled() &&
-      !_shouldConvertPersonalProfileToManaged) {
+  if (!_shouldConvertPersonalProfileToManaged) {
     // Note that the history sync screen may not be displayed for any reason
     // considered in `GetSkipReason`.
     _postSignInActions.Put(
@@ -1065,24 +1035,21 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
 }
 
 - (void)didFailToSwitchToProfile {
-  CHECK(AreSeparateProfilesForManagedAccountsEnabled());
   NSError* error = ios::provider::CreateMissingIdentitySigninError();
   [self handleAuthenticationError:error];
 }
 
 - (void)didSwitchToProfileWithNewProfileBrowser:(Browser*)newProfileBrowser
                                      completion:(base::OnceClosure)completion {
-  CHECK(AreSeparateProfilesForManagedAccountsEnabled());
   CHECK(completion);
   CHECK(newProfileBrowser);
   // Sign-in related work should be done on regular browser.
-  CHECK_EQ(newProfileBrowser->type(), Browser::Type::kRegular,
-           base::NotFatalUntil::M145);
+  CHECK_EQ(newProfileBrowser->type(), Browser::Type::kRegular);
   // With the profile switching `_browser` and `_presentingViewController` are
   // not valid anymore.
-  CHECK(!_browser, base::NotFatalUntil::M145);
-  CHECK(!_presentingViewController, base::NotFatalUntil::M145);
-  CHECK(!_browserForAuthenticationFlowInProfile, base::NotFatalUntil::M145);
+  CHECK(!_browser);
+  CHECK(!_presentingViewController);
+  CHECK(!_browserForAuthenticationFlowInProfile);
   _browserForAuthenticationFlowInProfile = newProfileBrowser;
   CHECK(!_signInInProfileCompletion);
   _signInInProfileCompletion = base::CallbackToBlock(
@@ -1105,37 +1072,14 @@ void RecordUnsyncedDataHistogramIfNeeded(UnsyncedDataTypeHistogram histogram,
 
 #pragma mark - Private methods
 
-// Returns the mode for Managed Profile Creation view, or any non-null value if
-// profiles are not separated. Returns nullopt if there is no need for this
-// view.
+// Returns the mode for Managed Profile Creation view. Returns nullopt if there
+// is no need for this view.
 - (std::optional<signin::ManagedAccountSigninMode>)managedProfileCreationMode {
   if ([_identityToSignInHostedDomain length] == 0) {
     // No hosted domain, don't show the dialog as there is no host.
     return std::nullopt;
   }
   GaiaId gaiaId = _identityToSignIn.gaiaId;
-  if (!AreSeparateProfilesForManagedAccountsEnabled()) {
-    BrowserPolicyConnectorIOS* policy_connector =
-        GetApplicationContext()->GetBrowserPolicyConnector();
-    bool hasMachineLevelPolicies =
-        policy_connector && policy_connector->HasMachineLevelPolicies();
-    if (hasMachineLevelPolicies) {
-      // Don't show the dialog if the browser has already machine level policies
-      // as the user already knows that their browser is managed.
-      return std::nullopt;
-    }
-
-    signin::GaiaIdHash gaia_id_hash = signin::GaiaIdHash::FromGaiaId(gaiaId);
-    const base::Value* already_seen = syncer::GetAccountKeyedPrefValue(
-        [self prefs], prefs::kSigninHasAcceptedManagementDialog, gaia_id_hash);
-
-    if (already_seen && already_seen->GetIfBool().value_or(false)) {
-      return std::nullopt;
-    }
-    // The exact value is not actually used. Only the fact that this is not
-    // nullopt.
-    return signin::ManagedAccountSigninMode::kMergeProfileData;
-  }
   if (GetApplicationContext()
           ->GetAccountProfileMapper()
           ->IsProfileForGaiaIDFullyInitialized(gaiaId)) {

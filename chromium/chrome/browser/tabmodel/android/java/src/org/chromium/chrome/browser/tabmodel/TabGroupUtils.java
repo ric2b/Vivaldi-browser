@@ -58,12 +58,28 @@ public class TabGroupUtils {
     /**
      * This method gets the selected tab of the group where {@code tab} is in.
      *
+     * <p>TODO(crbug.com/496272676): Remove once ANDROID_TAB_UI_REFACTOR is launched.
+     *
      * @param tabModel The tab model that owns the {@code tab}.
      * @param tab The {@link Tab}.
-     * @return The selected tab of the group which contains the {@code tab}
+     * @return The selected tab of the group which contains the {@code tab}.
      */
     public static Tab getSelectedTabInGroupForTab(TabModel tabModel, Tab tab) {
         return assumeNonNull(tabModel.getRepresentativeTabAt(tabModel.representativeIndexOf(tab)));
+    }
+
+    /**
+     * Returns the ID of the first tab in the tab group with {@code tabGroupId}, or {@link
+     * Tab#INVALID_TAB_ID} if the group does not exist or is empty.
+     *
+     * @param tabModel The {@link TabModel} that owns the tab group.
+     * @param tabGroupId The {@link Token} of the tab group.
+     * @return The ID of the first {@link Tab} in the group, or {@link Tab#INVALID_TAB_ID}.
+     */
+    public static @TabId int getFirstTabIdInGroup(TabModel tabModel, @Nullable Token tabGroupId) {
+        if (tabGroupId == null) return Tab.INVALID_TAB_ID;
+        List<Tab> tabsInGroup = tabModel.getTabsInGroup(tabGroupId);
+        return tabsInGroup.isEmpty() ? Tab.INVALID_TAB_ID : tabsInGroup.get(0).getId();
     }
 
     /**
@@ -130,8 +146,17 @@ public class TabGroupUtils {
         boolean tabGroupCollapsed = tabGroupMetadata.tabGroupCollapsed;
         int tabGroupColor = tabGroupMetadata.tabGroupColor;
 
-        // 2. Create the local tab group in the current TabModel.
-        tabModel.createTabGroupForTabGroupSync(tabs, tabGroupId);
+        // 2. Create the local tab group in the current TabModel if not already grouped.
+        boolean alreadyGrouped = true;
+        for (Tab tab : tabs) {
+            if (!Objects.equals(tab.getTabGroupId(), tabGroupId)) {
+                alreadyGrouped = false;
+                break;
+            }
+        }
+        if (!alreadyGrouped) {
+            tabModel.createTabGroupForTabGroupSync(tabs, tabGroupId);
+        }
         tabGroupId = tabs.get(0).getTabGroupId();
         assumeNonNull(tabGroupId);
 
@@ -258,7 +283,7 @@ public class TabGroupUtils {
         return tabGroupId;
     }
 
-    /** Creates a new group containing {@param tabs} ({@param tabs} must be non-empty). */
+    /** Creates a new group containing {@code tabs} ({@code tabs} must be non-empty). */
     public static void createNewGroupForTabs(
             List<Tab> tabs,
             TabModel tabModel,

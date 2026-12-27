@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -60,13 +61,13 @@
 #include "src/utils/assert.h"
 #include "src/utils/compiler.h"
 #include "src/utils/heap_array.h"
-#include "src/utils/log.h"
+#include "src/utils/numeric.h"
 
 namespace dawn::native {
 
 namespace {
 
-std::unique_ptr<ErrorData> ConcurrentUseError() {
+std::unique_ptr<InternalError> ConcurrentUseError() {
     return DAWN_VALIDATION_ERROR("Concurrent buffer operations are not allowed");
 }
 
@@ -75,6 +76,18 @@ class ErrorBuffer final : public BufferBase {
     ErrorBuffer(DeviceBase* device, const BufferDescriptor* descriptor)
         : BufferBase(device, descriptor, ObjectBase::kError) {
         mAllocatedSize = descriptor->size;
+
+        if (device->GetState() == DeviceBase::State::Destroyed) {
+            // If the device is destroyed, it can't track the object. Initialize mSelfTrackList
+            // instead for use below.
+            mSelfTrackList.emplace();
+        }
+        // Track the ErrorBuffer for destruction. If the device is destroyed, this will track it on
+        // an internal list so it can be unmapped when the buffer is destroyed.
+        // TODO(crbug.com/42241190): Calling device.Destroy() *again* won't unmap this buffer.
+        // Need to fix this, OR change the spec to disallow mapping-at-creation after the device
+        // is destroyed. (Note it should always be allowed on *non-destroyed* lost devices.)
+        GetObjectTrackingList()->Track(this);
     }
 
   private:
@@ -84,10 +97,11 @@ class ErrorBuffer final : public BufferBase {
         DAWN_CHECK(!mFakeMappedData);
 
         uint64_t size = GetSize();
-        if (size < uint64_t(std::numeric_limits<size_t>::max())) {
+        if (size < std::numeric_limits<size_t>::max()) {
             mFakeMappedData =
                 // SAFETY: Frontend is responsible for initializing MapAtCreation memory.
-                DAWN_UNSAFE_BUFFERS(HeapArray<std::byte>::Uninit(size, std::nothrow));
+                DAWN_UNSAFE_BUFFERS(
+                    HeapArray<std::byte>::Uninit(checked_cast<size_t>(size), std::nothrow));
         }
 
         if (!mFakeMappedData) {
@@ -104,19 +118,70 @@ class ErrorBuffer final : public BufferBase {
         DAWN_UNREACHABLE();
     }
 
-    void* GetMappedPointerImpl() override { return mFakeMappedData.data(); }
+    Span<std::byte> GetMappedRangeImpl(size_t offset, size_t size) override {
+        return mFakeMappedData.subspan(offset, size);
+    }
 
     void UnmapImpl(BufferState oldState, BufferState newState) override { mFakeMappedData = {}; }
 
+    ApiObjectList* GetObjectTrackingList() override {
+        if (mSelfTrackList) {
+            return &*mSelfTrackList;
+        }
+        return BufferBase::GetObjectTrackingList();
+    }
+
     HeapArray<std::byte> mFakeMappedData;
+    std::optional<ApiObjectList> mSelfTrackList;
 };
 
 // GetMappedRange on a zero-sized buffer returns a pointer to this value.
 static uint32_t sZeroSizedMappingData = 0xCAFED00D;
 
+// Validates the combinations of MapRead/MapWrite buffer usages with other usages against the device
+// features.
+MaybeValError ValidateBufferUsageCombinations(const DeviceBase* device, wgpu::BufferUsage usage) {
+    // With `BufferMapExtendedUsages`, both MapRead and MapWrite can be combined with any other
+    // buffer usage.
+    if (device->HasFeature(Feature::BufferMapExtendedUsages)) {
+        return {};
+    }
+
+    if (usage & wgpu::BufferUsage::MapRead) {
+        const wgpu::BufferUsage kMapReadAllowedUsages =
+            wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
+        DAWN_INVALID_IF(
+            !IsSubset(usage, kMapReadAllowedUsages),
+            "Buffer usages (%s) is invalid. If a buffer usage contains %s the only other allowed "
+            "usage is %s.",
+            usage, wgpu::BufferUsage::MapRead, wgpu::BufferUsage::CopyDst);
+    }
+
+    if (usage & wgpu::BufferUsage::MapWrite) {
+        if (device->HasFeature(Feature::BufferMapWriteExtendedUsages)) {
+            // MapWrite can be combined with any other usage except MapRead.
+            DAWN_INVALID_IF(
+                usage & wgpu::BufferUsage::MapRead,
+                "Buffer usages (%s) is invalid. %s cannot be combined with %s when %s is enabled.",
+                usage, wgpu::BufferUsage::MapWrite, wgpu::BufferUsage::MapRead,
+                ToCppAPI(Feature::BufferMapWriteExtendedUsages));
+        } else {
+            const wgpu::BufferUsage kMapWriteAllowedUsages =
+                wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc;
+            DAWN_INVALID_IF(
+                !IsSubset(usage, kMapWriteAllowedUsages),
+                "Buffer usages (%s) is invalid. If a buffer usage contains %s the only other "
+                "allowed usage is %s.",
+                usage, wgpu::BufferUsage::MapWrite, wgpu::BufferUsage::CopySrc);
+        }
+    }
+
+    return {};
+}
+
 }  // anonymous namespace
 
-ResultOrError<UnpackedPtr<TexelBufferViewDescriptor>> ValidateTexelBufferViewDescriptor(
+ResultOrValError<UnpackedPtr<TexelBufferViewDescriptor>> ValidateTexelBufferViewDescriptor(
     const BufferBase* buffer,
     const TexelBufferViewDescriptor* descriptor) {
     UnpackedPtr<TexelBufferViewDescriptor> desc;
@@ -188,10 +253,13 @@ wgpu::BufferUsage ComputeInternalBufferUsages(const DeviceBase* device,
             device->IsToggleEnabled(Toggle::UseBlitForStencilTextureToBufferCopy) ||
             device->IsToggleEnabled(Toggle::UseBlitForSnormTextureToBufferCopy) ||
             device->IsToggleEnabled(Toggle::UseBlitForBGRA8UnormTextureToBufferCopy) ||
+            device->IsToggleEnabled(Toggle::UseBlitForNonRGBAUnormTextureToBufferCopy) ||
+            device->IsToggleEnabled(Toggle::UseBlitForNonRGBAFloatTextureToBufferCopy) ||
+            device->IsToggleEnabled(Toggle::UseBlitForUintTextureToBufferCopy) ||
+            device->IsToggleEnabled(Toggle::UseBlitForSintTextureToBufferCopy) ||
             device->IsToggleEnabled(Toggle::UseBlitForRGB9E5UfloatTextureCopy) ||
             device->IsToggleEnabled(Toggle::UseBlitForRG11B10UfloatTextureCopy) ||
             device->IsToggleEnabled(Toggle::UseBlitForFloat16TextureCopy) ||
-            device->IsToggleEnabled(Toggle::UseBlitForFloat32TextureCopy) ||
             device->IsToggleEnabled(Toggle::UseBlitForT2B);
         if (useComputeForT2B) {
             if (device->CanAddStorageUsageToBufferWithoutSideEffects(kInternalStorageBuffer, usage,
@@ -238,8 +306,8 @@ class BufferBase::MapAsyncEvent final : public EventManager::TrackedEvent {
         // `this` is used as a unique ID to match begin/end events for concurrent MapAsync calls.
         // It's not a problem that same memory address could be reused for a future MapAsync call
         // since it won't be concurrent with an earlier call.
-        TRACE_EVENT_NESTABLE_ASYNC_BEGIN0(device->GetPlatform(), General, "Buffer::APIMapAsync",
-                                          this);
+        TRACE_EVENT_BEGIN(DAWN_TRACE_CATEGORY(), "Buffer::APIMapAsync",
+                          perfetto::NamedTrack::FromPointer("Buffer::APIMapAsync", this));
     }
 
     // Create an event that's ready at creation (for errors, etc.)
@@ -277,8 +345,8 @@ class BufferBase::MapAsyncEvent final : public EventManager::TrackedEvent {
     void Complete(EventCompletionType completionType) override {
         if (const auto* queueAndSerial = GetIfQueueAndSerial()) {
             if (auto queue = queueAndSerial->queue.Promote()) {
-                TRACE_EVENT_NESTABLE_ASYNC_END0(queue->GetDevice()->GetPlatform(), General,
-                                                "Buffer::APIMapAsync", this);
+                TRACE_EVENT_END(DAWN_TRACE_CATEGORY(),
+                                perfetto::NamedTrack::FromPointer("Buffer::APIMapAsync", this));
             }
         }
 
@@ -300,16 +368,34 @@ class BufferBase::MapAsyncEvent final : public EventManager::TrackedEvent {
         //    but otherwise this finishes on the same path as #2.
         // 4. Event was created for an error and `mBuffer` was always null. This uses
         //    `mErrorMessage`` and `mStatus` as set in the constructor when running the callback.
-        RecursiveMutex::AutoLock lock;
         Ref<BufferBase> buffer = mBuffer.Promote();
+        // Note that because the lock is a member of the Buffer, and because we need to hold the
+        // lock for the duration of this function if it exists, we declare the lock after the Ref to
+        // ensure that the lock is released before potentially the last Ref of the buffer is
+        // dropped. This addresses a bug found in crbug.com/552762484.
+        RecursiveMutex::AutoLock lock;
         if (buffer) {
             // Locking the mutex provides synchronization so that either path #1 or #2 is taken if
             // Complete() and Unmap() race on different threads.
             lock = RecursiveMutex::AutoLock(&buffer->mPendingMapMutex);
             if (mStatus == WGPUMapAsyncStatus_Success) {
-                // Complete() happened before Unmap().
-                DAWN_CHECK(buffer->mPendingMapEvent);
-                buffer->mPendingMapEvent = nullptr;
+                DAWN_CHECK(buffer->mPendingMapEvent == this);
+
+                // Before completing a map event, we need to be certain that any work on the buffer
+                // has actually completed. To guarantee this, any thread handling an execution
+                // failure (e.g. Metal command buffer completion handler or Vulkan fence status
+                // check) **must** mark the device lost before advancing the serial (which allows
+                // events that assume successful execution, like this one, to complete).
+                bool deviceLost = buffer->GetDevice()->IsLost();  // Atomic operation.
+                if (deviceLost) {
+                    // The device was lost while MapAsync was pending. Ensure we don't complete the
+                    // MapAsync by aborting the map now before proceeding.
+                    std::ignore = buffer->UnmapEarly(BufferState::Unmapped,
+                                                     "Device was lost before MapAsync completed.");
+                    buffer->mState.notify_all();  // Notify the wait() in UnmapInternal().
+                } else {
+                    buffer->mPendingMapEvent = nullptr;
+                }
             }
         }
 
@@ -323,12 +409,13 @@ class BufferBase::MapAsyncEvent final : public EventManager::TrackedEvent {
 
         DAWN_CHECK(buffer);
         MaybeError result = buffer->FinalizeMap(BufferState::Mapped);
-        buffer->mState.notify_all();
+        buffer->mState.notify_all();  // Notify the wait() in UnmapInternal().
         if (result.IsError()) {
-            auto error = result.AcquireError();
+            std::unique_ptr<InternalError> error = result.AcquireError();
             DAWN_CHECK(error->GetType() != InternalErrorType::Validation);
             std::string errorMsg = error->GetFormattedMessage();
-            std::ignore = buffer->GetDevice()->ConsumedError(std::move(error));
+
+            buffer->GetDevice()->ConsumeError(std::move(error));
             RunCallback(WGPUMapAsyncStatus_Error, errorMsg);
         } else {
             RunCallback(WGPUMapAsyncStatus_Success, "");
@@ -348,7 +435,7 @@ class BufferBase::MapAsyncEvent final : public EventManager::TrackedEvent {
     raw_ptr<void> mUserdata2 = nullptr;
 };
 
-ResultOrError<UnpackedPtr<BufferDescriptor>> ValidateBufferDescriptor(
+ResultOrValError<UnpackedPtr<BufferDescriptor>> ValidateBufferDescriptor(
     DeviceBase* device,
     const BufferDescriptor* descriptor) {
     UnpackedPtr<BufferDescriptor> unpacked;
@@ -361,7 +448,7 @@ ResultOrError<UnpackedPtr<BufferDescriptor>> ValidateBufferDescriptor(
             device->GetLimits().hostMappedPointerLimits.hostMappedPointerAlignment;
 
         DAWN_INVALID_IF(!device->HasFeature(Feature::HostMappedPointer), "%s requires %s.",
-                        hostMappedDesc->sType, ToAPI(Feature::HostMappedPointer));
+                        hostMappedDesc->sType, ToCppAPI(Feature::HostMappedPointer));
         DAWN_INVALID_IF(!IsAligned(static_cast<uint32_t>(descriptor->size), requiredAlignment),
                         "Buffer size (%u) wrapping host-mapped memory was not aligned to %u.",
                         descriptor->size, requiredAlignment);
@@ -384,23 +471,7 @@ ResultOrError<UnpackedPtr<BufferDescriptor>> ValidateBufferDescriptor(
                         wgpu::WGSLLanguageFeatureName::TexelBuffers);
     }
 
-    if (!device->HasFeature(Feature::BufferMapExtendedUsages)) {
-        const wgpu::BufferUsage kMapWriteAllowedUsages =
-            wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc;
-        DAWN_INVALID_IF(
-            usage & wgpu::BufferUsage::MapWrite && !IsSubset(usage, kMapWriteAllowedUsages),
-            "Buffer usages (%s) is invalid. If a buffer usage contains %s the only other allowed "
-            "usage is %s.",
-            usage, wgpu::BufferUsage::MapWrite, wgpu::BufferUsage::CopySrc);
-
-        const wgpu::BufferUsage kMapReadAllowedUsages =
-            wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
-        DAWN_INVALID_IF(
-            usage & wgpu::BufferUsage::MapRead && !IsSubset(usage, kMapReadAllowedUsages),
-            "Buffer usages (%s) is invalid. If a buffer usage contains %s the only other allowed "
-            "usage is %s.",
-            usage, wgpu::BufferUsage::MapRead, wgpu::BufferUsage::CopyDst);
-    }
+    DAWN_TRY(ValidateBufferUsageCombinations(device, usage));
 
     DAWN_INVALID_IF(descriptor->mappedAtCreation && descriptor->size % 4 != 0,
                     "Buffer is mapped at creation but its size (%u) is not a multiple of 4.",
@@ -428,7 +499,9 @@ BufferBase::BufferBase(DeviceBase* device, const UnpackedPtr<BufferDescriptor>& 
     : SharedResource(device, descriptor->label),
       mSize(descriptor->size),
       mUsage(descriptor->usage),
-      mInternalUsage(ComputeInternalBufferUsages(device, descriptor->usage, descriptor->size)),
+      mInternalUsage(ComputeInternalBufferUsages(device,
+                                                 descriptor->usage,
+                                                 checked_cast<size_t>(descriptor->size))),
       mIsHostMapped(descriptor.Has<BufferHostMappedPointer>()) {
     GetObjectTrackingList()->Track(this);
 }
@@ -440,27 +513,13 @@ BufferBase::BufferBase(DeviceBase* device,
       mSize(descriptor->size),
       mUsage(descriptor->usage),
       mInternalUsage(descriptor->usage),
-      mState(BufferState::Unmapped) {
-    // Track the ErrorBuffer for destruction so it can be unmapped on destruction.
-    // Don't do this if the device is already destroyed, so that CreateBuffer can still return
-    // a mappedAtCreation buffer after device destroy (per spec).
-    // TODO(crbug.com/42241190): Calling device.Destroy() *again* still won't unmap this
-    // buffer. Need to fix this, OR change the spec to disallow mapping-at-creation after the
-    // device is destroyed. (Note it should always be allowed on *non-destroyed* lost devices.)
-    if (device->GetState() != DeviceBase::State::Destroyed) {
-        GetObjectTrackingList()->Track(this);
-    }
-}
+      mState(BufferState::Unmapped) {}
 
 BufferBase::~BufferBase() {
     BufferState state = mState.load(std::memory_order::acquire);
     DAWN_CHECK(state == BufferState::Unmapped || state == BufferState::Destroyed ||
-               state == BufferState::SharedMemoryNoAccess ||
-               // Happens if the buffer was created mappedAtCreation *after* device destroy.
-               // TODO(crbug.com/42241190): This shouldn't be needed once the issue above is fixed,
-               // because then bufferState will just be Destroyed.
-               (state == BufferState::MappedAtCreation &&
-                GetDevice()->GetState() == DeviceBase::State::Destroyed));
+               state == BufferState::SharedMemoryNoAccess);
+    DAWN_CHECK(mMappedRange.data() == nullptr);
 }
 
 void BufferBase::DestroyImpl(DestroyReason reason) {
@@ -474,7 +533,7 @@ void BufferBase::DestroyImpl(DestroyReason reason) {
             case BufferState::Mapped:
             case BufferState::PendingMap:
             case BufferState::MappedAtCreation: {
-                [[maybe_unused]] bool hadError =
+                std::ignore =
                     GetDevice()->ConsumedError(UnmapInternal(true), "calling %s.Destroy().", this);
                 // The buffer state should be unmapped after UnmapInternal() returns. Use that state
                 // in the next compare exchange but another thread can update the state causing this
@@ -485,8 +544,7 @@ void BufferBase::DestroyImpl(DestroyReason reason) {
             case BufferState::InUse: {
                 // This is never supposed to happen but another operation is happening concurrently
                 // with API Destroy() call.
-                [[maybe_unused]] bool hadError =
-                    GetDevice()->ConsumedError(ConcurrentUseError(), "calling %s.Destroy().", this);
+                GetDevice()->ConsumeError(ConcurrentUseError(), "calling %s.Destroy().", this);
                 while (mState.load(std::memory_order::acquire) == BufferState::InUse) {
                     // Spin loop instead of wait() to avoid overhead of signal in map/unmap.
                 }
@@ -494,8 +552,17 @@ void BufferBase::DestroyImpl(DestroyReason reason) {
             }
             case BufferState::Destroyed:
                 DAWN_UNREACHABLE();
+            case BufferState::SharedMemoryNoAccess: {
+                // Since we are destroying this buffer, we need to begin access on it so that we
+                // can handle it as a normal buffer, assuming it is unmapped. Otherwise, if the
+                // buffer was mapped at creation and never unmapped, OnBeginAccess will transition
+                // |mState| to |MappedAtCreation| and this loop will run one more time to unmap it
+                // appropriately.
+                OnBeginAccess();
+                state = BufferState::Unmapped;
+                break;
+            }
             case BufferState::Unmapped:
-            case BufferState::SharedMemoryNoAccess:
                 // Buffer is ready to be destroyed.
                 break;
         }
@@ -571,16 +638,36 @@ MaybeError BufferBase::FinalizeMap(BufferState newState) {
     DAWN_TRY_WITH_CLEANUP(FinalizeMapImpl(newState),
                           { mState.store(BufferState::Unmapped, std::memory_order::release); });
 
+    // Get the full allocated range on MappedAtCreation and not just the user visible range.
+    size_t rangeSize = mMapSize;
+    if (newState == BufferState::MappedAtCreation) {
+        DAWN_ASSERT(mMapOffset == 0u);
+        rangeSize = checked_cast<size_t>(GetAllocatedSize());
+    }
+
     if (mStagingBuffer) {
-        mMappedPointer = mStagingBuffer->GetMappedPointerImpl();
+        mMappedRange = mStagingBuffer->GetMappedRangeImpl(mMapOffset, rangeSize);
     } else if (GetSize() == 0) {
-        mMappedPointer = static_cast<void*>(&sZeroSizedMappingData);
+        mMappedRange = ByteSpanFromRef(sZeroSizedMappingData);
     } else {
-        mMappedPointer = GetMappedPointerImpl();
+        mMappedRange = GetMappedRangeImpl(mMapOffset, rangeSize);
     }
 
     mState.store(newState, std::memory_order::release);
     return {};
+}
+
+bool BufferBase::TryMapAtCreation(bool fakeOOMAtNativeMap) {
+    MaybeError mapResult =
+        fakeOOMAtNativeMap
+            ? DAWN_OUT_OF_MEMORY_ERROR("DawnFakeBufferOOMForTesting fakeOOMAtNativeMap")
+            : MapAtCreation();
+    if (mapResult.IsError()) {
+        auto error = mapResult.AcquireError();
+        GetDevice()->EmitLog(wgpu::LoggingType::Error, error->GetFormattedMessage());
+        return false;
+    }
+    return true;
 }
 
 MaybeError BufferBase::MapAtCreation() {
@@ -590,9 +677,6 @@ MaybeError BufferBase::MapAtCreation() {
     if (GetSize() == 0) {
         return {};
     }
-    auto mapping = GetCurrentMapping();
-    DAWN_ASSERT(mapping.offsetFromBufferStartToMappedSpan == 0);
-    DAWN_CHECK(mapping.mappedSpan.size() == GetAllocatedSize());
 
     DeviceBase* device = GetDevice();
     // Don't zero-initialize buffers created from shared buffer memory at creation time.
@@ -607,11 +691,11 @@ MaybeError BufferBase::MapAtCreation() {
         // actually get initialized when the staging data is copied in. (But we mark the main buffer
         // as initialized now.)
         if (!usingStagingBuffer) {
-            std::ranges::fill(mapping.mappedSpan, std::byte{0});
+            GetFullMappedAllocatedRange().FillBytes(std::byte{0});
             device->IncrementLazyClearCountForTesting();
         }
     } else if (device->IsToggleEnabled(Toggle::NonzeroClearResourcesOnCreationForTesting)) {
-        std::ranges::fill(mapping.mappedSpan, std::byte{1});
+        GetFullMappedAllocatedRange().FillBytes(std::byte{1});
     }
     // Mark the buffer as initialized since we don't want to later clear it using the GPU since that
     // would overwrite what the client wrote using the CPU.
@@ -652,8 +736,8 @@ ResultOrError<bool> BufferBase::MapAtCreationInternal() {
     // staging buffer, we will have issues when we try to destroy the buffer.
     mMapMode = wgpu::MapMode::Write;
     mMapOffset = 0;
-    mMapSize = mSize;
-    mAllocatedMapSize = GetAllocatedSize();
+    mMapSize = checked_cast<size_t>(mSize);
+    mAllocatedMapSize = checked_cast<size_t>(GetAllocatedSize());
     mStagingBuffer = std::move(stagingBuffer);
     mIsMappedAtCreation = true;
     DAWN_TRY(FinalizeMap(BufferState::MappedAtCreation));
@@ -682,7 +766,7 @@ BufferBase::ScopedUseBuffer BufferBase::UseInternal() {
     return ScopedUseBuffer(this);
 }
 
-ResultOrError<BufferBase::ScopedUseBuffer> BufferBase::ValidateCanUseOnQueueNow() {
+ResultOrValError<BufferBase::ScopedUseBuffer> BufferBase::ValidateCanUseOnQueueNow() {
     DAWN_CHECK(!IsError());
 
     switch (BufferState state = mState.load(std::memory_order::acquire)) {
@@ -723,11 +807,11 @@ Future BufferBase::APIMapAsync(wgpu::MapMode mode,
         // possible to default the function argument (because there is the callback later in the
         // argument list)
         if ((size == wgpu::kWholeMapSize) && (offset <= mSize)) {
-            size = mSize - offset;
+            size = checked_cast<size_t>(mSize - offset);
         }
 
         WGPUMapAsyncStatus errorStatus = WGPUMapAsyncStatus_Aborted;
-        MaybeError maybeError = [&]() -> MaybeError {
+        MaybeValError maybeError = [&]() -> MaybeValError {
             DAWN_TRY(GetDevice()->ValidateIsAlive());
             errorStatus = WGPUMapAsyncStatus_Error;
             DAWN_TRY(ValidateMapAsync(mode, offset, size));
@@ -760,9 +844,8 @@ Future BufferBase::APIMapAsync(wgpu::MapMode mode,
         if (maybeError.IsError()) {
             auto error = maybeError.AcquireError();
             event = AcquireRef(new MapAsyncEvent(callbackInfo, error->GetMessage(), errorStatus));
-            [[maybe_unused]] bool hadError = GetDevice()->ConsumedError(
-                std::move(error), "calling %s.MapAsync(%s, %u, %u, ...).", this, mode, offset,
-                size);
+            GetDevice()->ConsumeError(std::move(error), "calling %s.MapAsync(%s, %u, %u, ...).",
+                                      this, mode, offset, size);
         } else {
             mMapMode = mode;
             mMapOffset = offset;
@@ -771,7 +854,7 @@ Future BufferBase::APIMapAsync(wgpu::MapMode mode,
 
             event =
                 AcquireRef(new MapAsyncEvent(GetDevice(), this, callbackInfo, mLastUsageSerial));
-            mMappedPointer = nullptr;
+            DAWN_CHECK(mMappedRange.data() == nullptr);
             DAWN_CHECK(!mPendingMapEvent);
             mPendingMapEvent = event;
             mState.store(BufferState::PendingMap, std::memory_order::release);
@@ -784,64 +867,58 @@ Future BufferBase::APIMapAsync(wgpu::MapMode mode,
 }
 
 void* BufferBase::APIGetMappedRange(size_t offset, size_t size) {
-    return GetMappedRange(offset, size == wgpu::kWholeMapSize ? mSize - offset : size, true);
+    return GetMappedRangeInternal(offset, size, true).value_or(Span<std::byte>{}).data();
 }
 
 const void* BufferBase::APIGetConstMappedRange(size_t offset, size_t size) {
-    return GetMappedRange(offset, size == wgpu::kWholeMapSize ? mSize - offset : size, false);
+    return GetMappedRangeInternal(offset, size, false).value_or(Span<std::byte>{}).data();
 }
 
 wgpu::Status BufferBase::APIWriteMappedRange(size_t offset, Span<const std::byte> data) {
-    // TODO(https://crbug.com/501491697) Use a GetMappedRange that returns a span.
-    void* range = APIGetMappedRange(offset, data.size());
-    if (range == nullptr) {
+    std::optional<Span<std::byte>> range = GetMappedRangeInternal(offset, data.size(), true);
+    if (!range.has_value()) {
         return wgpu::Status::Error;
     }
 
-    // // TODO(https://crbug.com/524406299): Use Span::CopyFrom.
-    DAWN_UNSAFE_TODO(memcpy(range, data.data(), data.size()));
+    range->CopyFrom(data);
     return wgpu::Status::Success;
 }
 
 wgpu::Status BufferBase::APIReadMappedRange(size_t offset, Span<std::byte> data) {
-    // TODO(https://crbug.com/501491697) Use a GetConstMappedRange that returns a span.
-    const void* range = APIGetConstMappedRange(offset, data.size());
-    if (range == nullptr) {
+    std::optional<Span<std::byte>> range = GetMappedRangeInternal(offset, data.size(), false);
+    if (!range.has_value()) {
         return wgpu::Status::Error;
     }
 
-    // // TODO(https://crbug.com/524406299): Use Span::CopyFrom.
-    DAWN_UNSAFE_TODO(memcpy(data.data(), range, data.size()));
+    data.CopyFrom(range.value());
     return wgpu::Status::Success;
 }
 
-Span<std::byte> BufferBase::CurrentMapping::GetMappedSubspan(size_t offsetFromBufferStartToSubrange,
-                                                             size_t subrangeSize) const {
-    DAWN_CHECK(offsetFromBufferStartToSubrange >= offsetFromBufferStartToMappedSpan);
-    size_t rangeOffsetFromMappedSpan =
-        offsetFromBufferStartToSubrange - offsetFromBufferStartToMappedSpan;
-
-    return mappedSpan.subspan(rangeOffsetFromMappedSpan, subrangeSize);
+Span<std::byte> BufferBase::GetMappedRange(size_t offset, size_t size) {
+    std::optional<Span<std::byte>> range = GetMappedRangeInternal(offset, size, true);
+    DAWN_ASSERT(range.has_value());
+    return range.value();
 }
 
-BufferBase::CurrentMapping BufferBase::GetCurrentMapping() {
-    if (!IsMappedState(mState.load(std::memory_order::acquire))) {
+std::optional<Span<std::byte>> BufferBase::GetMappedRangeInternal(size_t offset,
+                                                                  size_t size,
+                                                                  bool writable) {
+    if (size == wgpu::kWholeMapSize) {
+        // This can underflow but CanGetMappedRange will return false because offset is too large.
+        size = checked_cast<size_t>(mSize) - offset;
+    }
+    if (!CanGetMappedRange(writable, offset, size)) {
         return {};
     }
 
-    auto span = DAWN_UNSAFE_TODO(Span<std::byte>{
-        static_cast<std::byte*>(mMappedPointer.get()) + mMapOffset, mAllocatedMapSize});
-    return {span, mMapOffset};
+    DAWN_ASSERT(offset >= mMapOffset);
+    return mMappedRange.subspan(offset - mMapOffset, size);
 }
 
-// TODO(https://crbug.com/501491697): Return a span here for internal use, only APIGetMappedRange
-// should be unsafe.
-void* BufferBase::GetMappedRange(size_t offset, size_t size, bool writable) {
-    DAWN_ASSERT(size != wgpu::kWholeMapSize);
-    if (!CanGetMappedRange(writable, offset, size)) {
-        return nullptr;
-    }
-    return GetCurrentMapping().GetMappedSubspan(offset, size).data();
+Span<std::byte> BufferBase::GetFullMappedAllocatedRange() {
+    DAWN_ASSERT(mMappedRange.size() == GetAllocatedSize());
+    DAWN_ASSERT(mState == BufferState::MappedAtCreation);
+    return mMappedRange;
 }
 
 void BufferBase::APIDestroy() {
@@ -874,19 +951,20 @@ void BufferBase::APIUnmap() {
         DAWN_TRY(UnmapInternal(false));
         return GetDevice()->GetDynamicUploader()->MaybeSubmitPendingCommands();
     };
-    [[maybe_unused]] bool hadError =
-        GetDevice()->ConsumedError(unmap(), "calling %s.Unmap().", this);
+    std::ignore = GetDevice()->ConsumedError(unmap(), "calling %s.Unmap().", this);
 }
 
-MaybeError BufferBase::Unmap(bool forDestroy) {
+MaybeValError BufferBase::Unmap(bool forDestroy) {
     switch (mState.load(std::memory_order::acquire)) {
         case BufferState::Mapped:
             DAWN_TRY(TransitionState(BufferState::Mapped, BufferState::InUse));
+            mMappedRange = {};
             UnmapImpl(BufferState::Mapped,
                       forDestroy ? BufferState::Destroyed : BufferState::Unmapped);
             break;
         case BufferState::MappedAtCreation:
             DAWN_TRY(TransitionState(BufferState::MappedAtCreation, BufferState::InUse));
+            mMappedRange = {};
             mIsMappedAtCreation = false;
             if (mStagingBuffer != nullptr) {
                 if (forDestroy) {
@@ -920,6 +998,23 @@ MaybeError BufferBase::Unmap(bool forDestroy) {
     return {};
 }
 
+Ref<BufferBase::MapAsyncEvent> BufferBase::UnmapEarly(BufferState newState,
+                                                      std::string_view abortMessage) {
+    DAWN_ASSERT(mPendingMapMutex.IsLockedByCurrentThread());
+
+    if (!mPendingMapEvent) {
+        return nullptr;
+    }
+
+    mPendingMapEvent->UnmapEarly(abortMessage);
+
+    BufferState exchangedState = mState.exchange(newState, std::memory_order::acq_rel);
+    DAWN_CHECK(exchangedState == BufferState::PendingMap);
+    // Don't mState.notify_all(), we might not be ready to do that yet. The caller handles it.
+
+    return std::move(mPendingMapEvent);
+}
+
 MaybeError BufferBase::UnmapInternal(bool forDestroy) {
     BufferState state = mState.load(std::memory_order::acquire);
 
@@ -935,17 +1030,11 @@ MaybeError BufferBase::UnmapInternal(bool forDestroy) {
             // `mPendingMapEvent` is always reset while holding the mutex. If Complete() ran and
             // already reset the event then map is about to complete. If not, reset here and do an
             // early unmap.
-            event = std::move(mPendingMapEvent);
-            if (event) {
-                // This modifies status in MapAsyncEvent which signals the map has been aborted. It
-                // must happen with mutex locked.
-                event->UnmapEarly(forDestroy ? "Buffer was destroyed before mapping was resolved."
-                                             : "Buffer was unmapped before mapping was resolved.");
-
-                BufferState exchangedState =
-                    mState.exchange(BufferState::InUse, std::memory_order::acq_rel);
-                DAWN_CHECK(exchangedState == BufferState::PendingMap);
-            }
+            // This modifies status in MapAsyncEvent which signals the map has been aborted. It
+            // must happen with mutex locked.
+            event = UnmapEarly(BufferState::InUse,
+                               forDestroy ? "Buffer was destroyed before mapping was resolved."
+                                          : "Buffer was unmapped before mapping was resolved.");
         }
 
         if (event) {
@@ -958,7 +1047,8 @@ MaybeError BufferBase::UnmapInternal(bool forDestroy) {
             return {};
         }
 
-        // Wait until FinalizeMap() finishes before falling through to a regular unmap.
+        // Wait for the notify_all() in Complete() so we know that FinalizeMap() is done before
+        // falling through to a regular unmap.
         mState.wait(BufferState::PendingMap, std::memory_order::acquire);
     }
 
@@ -974,18 +1064,18 @@ MaybeError BufferBase::UnmapInternal(bool forDestroy) {
     return {};
 }
 
-MaybeError BufferBase::ValidateMapAsync(wgpu::MapMode mode, size_t offset, size_t size) const {
+MaybeValError BufferBase::ValidateMapAsync(wgpu::MapMode mode, size_t offset, size_t size) const {
     DAWN_TRY(GetDevice()->ValidateObject(this));
 
     DAWN_INVALID_IF(mIsHostMapped, "Host-mapped %s cannot be mapped again.", this);
 
-    DAWN_INVALID_IF(uint64_t(offset) > mSize,
+    DAWN_INVALID_IF(uint64_t{offset} > mSize,
                     "Mapping offset (%u) is larger than the size (%u) of %s.", offset, mSize, this);
 
     DAWN_INVALID_IF(offset % 8 != 0, "Offset (%u) must be a multiple of 8.", offset);
     DAWN_INVALID_IF(size % 4 != 0, "Size (%u) must be a multiple of 4.", size);
 
-    DAWN_INVALID_IF(uint64_t(size) > mSize - uint64_t(offset),
+    DAWN_INVALID_IF(uint64_t{size} > mSize - uint64_t{offset},
                     "Mapping range (offset:%u, size: %u) doesn't fit in the size (%u) of %s.",
                     offset, size, mSize, this);
 
@@ -1063,7 +1153,7 @@ bool BufferBase::CanGetMappedRange(bool writable, size_t offset, size_t size) co
     return true;
 }
 
-MaybeError BufferBase::ValidateUnmap() const {
+MaybeValError BufferBase::ValidateUnmap() const {
     DAWN_TRY(GetDevice()->ValidateIsAlive());
     DAWN_INVALID_IF(mIsHostMapped, "Persistently mapped buffer cannot be unmapped.");
     return {};
@@ -1098,8 +1188,7 @@ MaybeError BufferBase::UploadData(uint64_t bufferOffset, Span<const std::byte> d
     return GetDevice()->GetDynamicUploader()->WithUploadReservation(
         data.size(), kCopyBufferToBufferOffsetAlignment,
         [&](UploadReservation reservation) -> MaybeError {
-            // TODO(https://crbug.com/524406299): Use Span::CopyFrom.
-            DAWN_UNSAFE_TODO(memcpy(reservation.mappedPointer, data.data(), data.size()));
+            reservation.mappedData.CopyFrom(data);
             return GetDevice()->CopyFromStagingToBuffer(reservation.buffer.Get(),
                                                         reservation.offsetInBuffer, this,
                                                         bufferOffset, data.size());
@@ -1133,7 +1222,7 @@ void BufferBase::SetInitialized(bool initialized) {
     mIsDataInitialized = initialized;
 }
 
-bool BufferBase::IsInitialized() const {
+bool BufferBase::IsResourceInitialized() const {
     return mIsDataInitialized;
 }
 
@@ -1170,7 +1259,7 @@ ApiObjectList* BufferBase::GetTexelBufferViewTrackingList() {
     return &mTexelBufferViews;
 }
 
-MaybeError BufferBase::TransitionState(BufferState currentState, BufferState desiredState) {
+MaybeValError BufferBase::TransitionState(BufferState currentState, BufferState desiredState) {
     if (mState.compare_exchange_strong(currentState, desiredState, std::memory_order::acq_rel)) {
         return {};
     }

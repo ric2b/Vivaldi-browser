@@ -32,7 +32,6 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
-#include "third_party/icu/source/i18n/unicode/timezone.h"
 
 namespace base {
 
@@ -46,8 +45,11 @@ const FilePath::CharType kDefaultOutputFile[] =
 // 8601 format, without the timezone information.
 // TODO(pkasting): Consider using `TimeFormatAsIso8601()`, possibly modified.
 std::string FormatTimeAsIso8601(Time time) {
-  return base::UnlocalizedTimeFormatWithPattern(time, "yyyy-MM-dd'T'HH:mm:ss",
-                                                icu::TimeZone::getGMT());
+  base::Time::Exploded exploded;
+  time.UTCExplode(&exploded);
+  return base::StringPrintf("%04d-%02d-%02dT%02d:%02d:%02d", exploded.year,
+                            exploded.month, exploded.day_of_month,
+                            exploded.hour, exploded.minute, exploded.second);
 }
 
 struct TestSuiteResultsAggregator {
@@ -292,17 +294,16 @@ TestResultsTracker::~TestResultsTracker() {
             FormatTimeAsIso8601(Time::Now()).c_str());
 
     for (const TestResult& result : results) {
-      UNSAFE_TODO(fprintf(
-          out_.get(),
-          "    <testcase name=\"%s\" status=\"run\" time=\"%.3f\""
-          "%s classname=\"%s\">\n",
-          result.GetTestName().c_str(), result.elapsed_time.InSecondsF(),
-          (result.timestamp
-               ? StrCat({" timestamp=\"",
-                         FormatTimeAsIso8601(*result.timestamp), "\""})
-                     .c_str()
-               : ""),
-          result.GetTestCaseName().c_str()));
+      fprintf(out_.get(),
+              "    <testcase name=\"%s\" status=\"run\" time=\"%.3f\""
+              "%s classname=\"%s\">\n",
+              result.GetTestName().c_str(), result.elapsed_time.InSecondsF(),
+              (result.timestamp
+                   ? StrCat({" timestamp=\"",
+                             FormatTimeAsIso8601(*result.timestamp), "\""})
+                         .c_str()
+                   : ""),
+              result.GetTestCaseName().c_str());
       if (result.status != TestResult::TEST_SUCCESS) {
         // The actual failure message is not propagated up to here, as it's too
         // much work to escape it properly, and in case of failure, almost
@@ -702,8 +703,8 @@ void TestResultsTracker::PrintTests(InputIterator first,
     return;
   }
 
-  UNSAFE_TODO(fprintf(stdout, "%" PRIuS " test%s %s:\n", count,
-                      count != 1 ? "s" : "", description.c_str()));
+  fprintf(stdout, "%" PRIuS " test%s %s:\n", count, count != 1 ? "s" : "",
+          description.c_str());
   for (InputIterator it = first; it != last; ++it) {
     const std::string& test_name = *it;
     const auto location_it = test_locations_.find(test_name);

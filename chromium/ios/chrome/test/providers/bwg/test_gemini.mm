@@ -4,14 +4,38 @@
 
 #import <UIKit/UIKit.h>
 
+#import <optional>
+
+#import "ios/public/provider/chrome/browser/bwg/bwg_gateway_protocol.h"
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
+
+@interface FakeBWGGateway : NSObject <BWGGatewayProtocol>
+@end
+
+@implementation FakeBWGGateway
+@synthesize actuationHandler = _actuationHandler;
+@synthesize cameraHandler = _cameraHandler;
+@synthesize consentProviderHandler = _consentProviderHandler;
+@synthesize pageStateChangeHandler = _pageStateChangeHandler;
+@synthesize sessionHandler = _sessionHandler;
+@synthesize suggestionHandler = _suggestionHandler;
+@synthesize tabPickerHandler = _tabPickerHandler;
+@end
 
 namespace ios::provider {
 
 void ConfigureWithStartupConfiguration(
-    GeminiStartupConfiguration* gemini_startup_configuration) {}
+    GeminiStartupConfiguration* startup_configuration) {}
 
-void StartGeminiOverlay(GeminiConfiguration* gemini_configuration) {}
+static GeminiConfiguration* g_last_start_gemini_overlay_configuration = nil;
+
+void StartGeminiOverlay(GeminiConfiguration* gemini_configuration) {
+  g_last_start_gemini_overlay_configuration = gemini_configuration;
+}
+
+GeminiConfiguration* GetLastStartGeminiOverlayConfiguration() {
+  return g_last_start_gemini_overlay_configuration;
+}
 
 const std::u16string GetPageContextShouldDetachScript() {
   return uR"JS(
@@ -28,7 +52,7 @@ const std::u16string GetPageContextShouldDetachScript() {
 }
 
 id<BWGGatewayProtocol> CreateGeminiGateway() {
-  return nil;
+  return [[FakeBWGGateway alloc] init];
 }
 
 void CheckGeminiEligibility(AuthenticationService* auth_service,
@@ -36,14 +60,36 @@ void CheckGeminiEligibility(AuthenticationService* auth_service,
 
 static GeminiViewState g_current_view_state = GeminiViewState::kUnknown;
 static GeminiViewMode g_current_mode = GeminiViewMode::kUnknown;
+static GeminiPageContextAttachmentState g_current_attachment_state =
+    GeminiPageContextAttachmentState::kUnknown;
+static std::optional<gemini::EntryPoint>
+    g_last_update_prompt_action_entry_point;
+static NSString* g_last_update_prompt_action_prompt = nil;
+static BOOL g_last_update_prompt_action_should_auto_submit = NO;
+
+static bool g_mock_feature_mode_disabled_by_quota = false;
+static NSDate* g_mock_refill_date = nil;
+static bool g_force_refresh_quota_info_called = false;
+static int g_update_active_page_context_call_count = 0;
 
 void ResetGemini() {
   g_current_mode = GeminiViewMode::kUnknown;
   g_current_view_state = GeminiViewState::kUnknown;
+  g_current_attachment_state = GeminiPageContextAttachmentState::kUnknown;
+  g_last_update_prompt_action_entry_point.reset();
+  g_last_update_prompt_action_prompt = nil;
+  g_last_update_prompt_action_should_auto_submit = NO;
+  g_mock_feature_mode_disabled_by_quota = false;
+  g_mock_refill_date = nil;
+  g_force_refresh_quota_info_called = false;
+  g_update_active_page_context_call_count = 0;
+  g_last_start_gemini_overlay_configuration = nil;
 }
 
 void UpdatePageAttachmentState(
-    GeminiPageContextAttachmentState gemini_attachment_state) {}
+    GeminiPageContextAttachmentState gemini_attachment_state) {
+  g_current_attachment_state = gemini_attachment_state;
+}
 
 // Mock value used by unit tests to override the return value of IsProtectedUrl.
 static bool g_mock_protected_url = false;
@@ -59,10 +105,14 @@ bool IsProtectedUrl(std::string url) {
   return g_mock_protected_url;
 }
 
-void UpdatePageContext(GeminiPageContext* gemini_page_context) {}
-
 void UpdateActivePageContext(GeminiPageContext* gemini_page_context,
-                             NSArray<GeminiPageContext*>* shared_tabs) {}
+                             NSArray<GeminiPageContext*>* shared_tabs) {
+  g_update_active_page_context_call_count++;
+}
+
+int GetUpdateActivePageContextCallCount() {
+  return g_update_active_page_context_call_count;
+}
 
 NSArray<GeminiSettingsMetadata*>* GetEligibleSettings(
     AuthenticationService* auth_service) {
@@ -86,7 +136,24 @@ void UpdateGeminiViewState(GeminiViewState view_state, bool animated) {
 }
 
 void UpdatePromptAction(gemini::EntryPoint entry_point,
-                        NSString* prepopulated_prompt) {}
+                        NSString* prepopulated_prompt,
+                        bool should_auto_submit) {
+  g_last_update_prompt_action_entry_point = entry_point;
+  g_last_update_prompt_action_prompt = [prepopulated_prompt copy];
+  g_last_update_prompt_action_should_auto_submit = should_auto_submit;
+}
+
+std::optional<gemini::EntryPoint> GetLastUpdatePromptActionEntryPoint() {
+  return g_last_update_prompt_action_entry_point;
+}
+
+NSString* GetLastUpdatePromptActionPrompt() {
+  return g_last_update_prompt_action_prompt;
+}
+
+BOOL GetLastUpdatePromptActionShouldAutoSubmit() {
+  return g_last_update_prompt_action_should_auto_submit;
+}
 
 GeminiViewState GetCurrentGeminiViewState() {
   return g_current_view_state;
@@ -101,7 +168,7 @@ GeminiClientMode GetCurrentClientMode() {
 }
 
 GeminiPageContextAttachmentState GetCurrentPageContextAttachmentState() {
-  return GeminiPageContextAttachmentState::kUnknown;
+  return g_current_attachment_state;
 }
 
 void SwitchToMode(GeminiViewMode mode, bool animated) {
@@ -135,6 +202,10 @@ int GetLiveCaptionsNumberOfLines() {
 
 void SetShouldShowSuggestionChips(bool should_show) {}
 
+void SetBlockQuerySubmissionWhileLoading(bool block_submission) {}
+
+void SetShowPageLoadingSnackbarOnOpeningInvocation(bool show_snackbar) {}
+
 void ShowAccountSnackbar() {}
 
 UIViewController* GetFloatyViewControllerWithConfiguration(
@@ -144,6 +215,34 @@ UIViewController* GetFloatyViewControllerWithConfiguration(
   textField.accessibilityIdentifier = @"GeminiTestTextField";
   [viewController.view addSubview:textField];
   return viewController;
+}
+
+void SetMockFeatureModeDisabledByQuota(bool disabled) {
+  g_mock_feature_mode_disabled_by_quota = disabled;
+}
+
+void SetMockRefillDateForFeatureMode(NSDate* date) {
+  g_mock_refill_date = date;
+}
+
+bool IsFeatureModeDisabledByQuota(GeminiFeatureMode feature_mode) {
+  return g_mock_feature_mode_disabled_by_quota;
+}
+
+NSDate* GetRefillDateForFeatureMode(GeminiFeatureMode feature_mode) {
+  return g_mock_refill_date;
+}
+
+void ForceRefreshQuotaInfo() {
+  g_force_refresh_quota_info_called = true;
+}
+
+bool WasForceRefreshQuotaInfoCalled() {
+  return g_force_refresh_quota_info_called;
+}
+
+void ResetForceRefreshQuotaInfoCalled() {
+  g_force_refresh_quota_info_called = false;
 }
 
 }  // namespace ios::provider

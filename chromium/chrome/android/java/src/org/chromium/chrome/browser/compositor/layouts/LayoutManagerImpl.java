@@ -138,9 +138,7 @@ public class LayoutManagerImpl
     private TabModelSelector mTabModelSelector;
 
     private final Callback<TabModel> mCurrentTabModelObserver =
-            (tabModel) -> {
-                tabModelSwitched(tabModel.isIncognitoBranded());
-            };
+            (tabModel) -> tabModelSwitched(tabModel.isIncognitoBranded());
     private TabModelSelectorTabObserver mTabModelSelectorTabObserver;
 
     // An observer for watching TabModels changes events.
@@ -210,6 +208,8 @@ public class LayoutManagerImpl
 
     /** Vivaldi **/
     private boolean mForceOnSize;
+    // Vivaldi VAB-12623
+    private boolean mActiveEventFilterNeedsTabStripOffset;
 
     /**
      * Protected class to handle {@link TabModelObserver} related tasks. Extending classes will need
@@ -273,6 +273,14 @@ public class LayoutManagerImpl
         }
 
         @Override
+        public void willCloseTabs(List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
+            if (!isAllTabs) return;
+            assert !tabs.isEmpty();
+            boolean isIncognito = tabs.get(0).isIncognito();
+            tabsAllClosing(isIncognito);
+        }
+
+        @Override
         public void onFinishingTabClosure(Tab tab, @TabClosingSource int closingSource) {
             tabClosed(tab.getId(), tab.isIncognito(), false);
         }
@@ -298,7 +306,7 @@ public class LayoutManagerImpl
             tabClosed(tab.getId(), tab.isIncognito(), true);
         }
 
-        private boolean willAddedTabBeSelected(@TabLaunchType int launchType, boolean incognito) {
+        boolean willAddedTabBeSelected(@TabLaunchType int launchType, boolean incognito) {
             boolean isBackgroundLaunch;
             switch (launchType) {
                 case TabLaunchType.FROM_LONGPRESS_BACKGROUND:
@@ -308,6 +316,10 @@ public class LayoutManagerImpl
                 case TabLaunchType.FROM_SYNC_BACKGROUND:
                 case TabLaunchType.FROM_BROWSER_ACTIONS:
                 case TabLaunchType.FROM_COLLABORATION_BACKGROUND_IN_GROUP:
+                case TabLaunchType.FROM_TAB_LIST_INTERFACE_BACKGROUND:
+                case TabLaunchType.FROM_BOOKMARK_BAR_BACKGROUND:
+                case TabLaunchType.FROM_HISTORY_NAVIGATION_BACKGROUND:
+                case TabLaunchType.FROM_OMNIBOX_BACKGROUND:
                     isBackgroundLaunch = true;
                     break;
                 default:
@@ -353,7 +365,7 @@ public class LayoutManagerImpl
      *
      * @param host A {@link LayoutManagerHost} instance.
      * @param contentContainer A {@link ViewGroup} for Android views to be bound to.
-     * @param tabContentManagerSupplier Supplier of the {@link TabContentManager} instance.
+     * @param tabContentManagerSupplier Supplier of the manager providing tab thumbnail snapshots.
      * @param toolbarThemeColorProvider {@link ToolbarThemeColorProvider} for the toolbar.
      */
     public LayoutManagerImpl(
@@ -457,6 +469,11 @@ public class LayoutManagerImpl
 
         PointF offsets = getMotionOffsets(e);
 
+        // Vivaldi VAB-12623
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            mActiveEventFilterNeedsTabStripOffset = false;
+        }
+        // End Vivaldi
         // The last added overlay will be drawn on top of everything else, therefore the last
         // filter added should have the first chance to intercept any motion events.
         EventFilter layoutFilter = null;
@@ -468,20 +485,27 @@ public class LayoutManagerImpl
             if (offsets != null) eventFilter.setCurrentMotionEventOffsets(offsets.x, offsets.y);
             // Note(david@vivaldi.com): As the tab strip can be located in different places we need
             // to manipulated the y-offset here.
-            if (mSceneOverlays.get(i) instanceof StripLayoutHelperManager) {
-                if (((StripLayoutHelperManager) mSceneOverlays.get(i)).isSceneOffScreen()) continue;
-                // When toolbar is at the bottom we need to apply the window viewport height.
-                float yOffset = mCachedWindowViewport.height() - e.getY();
-                // When toolbar is at the top we need to consider the top controls minimum height.
-                if (VivaldiUtils.isTopToolbarOn())
-                    yOffset = e.getY()
-                            - mBrowserControlsStateProvider.getTopControlsMinHeight();
-                // Create a new motion event with the correct y-offset.
-                e = MotionEvent.obtain(e.getDownTime(), e.getEventTime(), e.getAction(), e.getX(),
-                        yOffset, e.getMetaState());
+            // NOTE(jarle@vivaldi.com) VAB-12623: Cleaned up and adapted to Android desktop.
+            MotionEvent event = e;
+            boolean needsTabStripOffset =
+                    !VivaldiUtils.isTopToolbarOn()
+                            && sceneOverlay instanceof StripLayoutHelperManager;
+
+            // Vivaldi VAB-13686
+            if (!needsTabStripOffset
+                    && sceneOverlay instanceof StripLayoutHelperManager tabStrip
+                    && tabStrip.isSceneOffScreen()) {
+                continue;
             }
-            if (isEventInterceptedByEventFilter(e, eventFilter, eventType, isKeyboardShowing)) {
+
+            if (needsTabStripOffset) {
+                if (((StripLayoutHelperManager) sceneOverlay).isSceneOffScreen()) continue;
+                event = offsetEventForTabStrip(e);
+            }
+
+            if (isEventInterceptedByEventFilter(event, eventFilter, eventType, isKeyboardShowing)) {
                 layoutFilter = eventFilter;
+                mActiveEventFilterNeedsTabStripOffset = needsTabStripOffset;
                 break;
             }
         }
@@ -536,6 +560,11 @@ public class LayoutManagerImpl
 
     private boolean onTouchEventInternal(MotionEvent e) {
         assumeNonNull(mActiveEventFilter);
+        // Vivaldi VAB-12623
+        if (mActiveEventFilterNeedsTabStripOffset) {
+            e = offsetEventForTabStrip(e);
+        }
+        // End Vivaldi
         boolean consumed = mActiveEventFilter.onTouchEvent(e);
         PointF offsets = getMotionOffsets(e);
         if (offsets != null) mActiveEventFilter.setCurrentMotionEventOffsets(offsets.x, offsets.y);
@@ -1526,6 +1555,22 @@ public class LayoutManagerImpl
         mForceOnSize = true;
         onViewportChanged();
         mForceOnSize = false;
+    }
+
+    /**
+     * Vivaldi VAB-12623: returns a copy of {@code event} with its y-coordinate
+     * flipped relative to the window height. Required because the bottom tab strip
+     * receives touch events in top-anchored layout space.
+     */
+    private MotionEvent offsetEventForTabStrip(MotionEvent event) {
+        // Vivaldi VAB-13790
+        StripLayoutHelperManager stripManager = getStripLayoutHelperManager();
+        int bottomLift = stripManager != null ? stripManager.getBottomLiftPx() : 0;
+        float targetY = mCachedWindowViewport.height() - bottomLift - event.getY();
+
+        MotionEvent offsetEvent = MotionEvent.obtain(event);
+        offsetEvent.offsetLocation(0, targetY - event.getY());
+        return offsetEvent;
     }
     // End Vivaldi
 }

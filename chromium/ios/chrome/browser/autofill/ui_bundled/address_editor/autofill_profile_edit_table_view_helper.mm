@@ -344,6 +344,7 @@ const CGFloat kLineSpacingBetweenErrorAndFooter = 12.0f;
   _hasUpdateButton = update;
   TableViewModel* model = _controller.tableViewModel;
 
+#if !defined(VIVALDI_BUILD) // Skip for Vivaldi
   if ([self isAccountProfile] || self.migrationPrompt) {
     CHECK([_userEmail length] > 0);
     [model
@@ -351,6 +352,7 @@ const CGFloat kLineSpacingBetweenErrorAndFooter = 12.0f;
     [model setFooter:[self footerItem]
         forSectionWithIdentifier:AutofillProfileDetailsSectionIdentifierFooter];
   }
+#endif // End Vivaldi
 
   [model
       addSectionWithIdentifier:AutofillProfileDetailsSectionIdentifierButton];
@@ -433,6 +435,10 @@ const CGFloat kLineSpacingBetweenErrorAndFooter = 12.0f;
 }
 
 - (void)updateErrorStatus:(BOOL)shouldShowError {
+
+#if defined(VIVALDI_BUILD)
+  return; // No need for the footer for us.
+#else
   AutofillProfileDetailsSectionIdentifier addSection =
       shouldShowError ? AutofillProfileDetailsSectionIdentifierErrorFooter
                       : AutofillProfileDetailsSectionIdentifierFooter;
@@ -441,6 +447,8 @@ const CGFloat kLineSpacingBetweenErrorAndFooter = 12.0f;
                       : AutofillProfileDetailsSectionIdentifierErrorFooter;
 
   [self changeFooterStatusToRemoveSection:removeSection addSection:addSection];
+#endif // End Vivaldi
+
 }
 
 - (void)updateErrorMessageIfRequired {

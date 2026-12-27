@@ -42,8 +42,8 @@
 #include "chrome/browser/printing/test_print_view_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/renderer_context_menu/render_view_context_menu_browsertest_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/webui/print_preview/print_preview_ui.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
@@ -59,14 +59,15 @@
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/web_ui.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/prerender_test_util.h"
 #include "extensions/common/extension.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
@@ -101,6 +102,7 @@
 #include "chrome/browser/printing/printer_query_oop.h"
 #include "chrome/services/printing/public/mojom/print_backend_service.mojom.h"
 #endif
+
 
 #if BUILDFLAG(IS_WIN)
 #include "printing/printing_utils.h"
@@ -1264,8 +1266,8 @@ IN_PROC_BROWSER_TEST_F(PrintBrowserTest,
   client->CompositeDocument(
       kDefaultDocumentCookie, *main_frame,
       *TestPrintRenderFrame::GetDefaultDidPrintContentParams(),
-      ui::AXTreeUpdate(), mojom::GenerateDocumentOutline::kNone,
-      base::DoNothing());
+      /*is_pdf=*/false, ui::AXTreeUpdate(),
+      mojom::GenerateDocumentOutline::kNone, base::DoNothing());
   ASSERT_TRUE(client->GetCompositeRequest(kDefaultDocumentCookie));
   // `requested_subframes_` should be empty.
   ASSERT_TRUE(client->requested_subframes_.empty());
@@ -1279,6 +1281,16 @@ IN_PROC_BROWSER_TEST_F(PrintBrowserTest,
 IN_PROC_BROWSER_TEST_F(SitePerProcessPrintBrowserTest, BasicPrint) {
   ASSERT_NO_FATAL_FAILURE(
       StartEmbeddedTestServerAndNavigate("/printing/test1.html"));
+
+  PrintAndWaitUntilPreviewIsReady();
+}
+
+// Printing preview a PDF file when site per process is enabled.
+// Test that PrintPreviewUI can properly route the PDF to the print compositor
+// and it doesn't cause a crash or timeout.
+IN_PROC_BROWSER_TEST_F(SitePerProcessPrintBrowserTest, BasicPdfPrint) {
+  ASSERT_NO_FATAL_FAILURE(
+      StartEmbeddedTestServerAndNavigate("/pdf/test.pdf"));
 
   PrintAndWaitUntilPreviewIsReady();
 }
@@ -2031,134 +2043,6 @@ IN_PROC_BROWSER_TEST_P(PrintPrerenderBrowserTest,
   EXPECT_EQ(false, content::EvalJs(prerender_host, "firedBeforePrint"));
   EXPECT_EQ(false, content::EvalJs(prerender_host, "firedAfterPrint"));
   EXPECT_EQ(1u, console_observer.messages().size());
-}
-
-class PrintFencedFrameBrowserTest : public PrintBrowserTest {
- public:
-  PrintFencedFrameBrowserTest() {
-    fenced_frame_helper_ =
-        std::make_unique<content::test::FencedFrameTestHelper>();
-  }
-  ~PrintFencedFrameBrowserTest() override = default;
-
-  void SetUpOnMainThread() override {
-    PrintBrowserTest::SetUpOnMainThread();
-    https_server_.ServeFilesFromSourceDirectory(GetChromeTestDataDir());
-    ASSERT_TRUE(https_server_.Start());
-  }
-
-  PrintFencedFrameBrowserTest(const PrintFencedFrameBrowserTest&) = delete;
-  PrintFencedFrameBrowserTest& operator=(const PrintFencedFrameBrowserTest&) =
-      delete;
-
-  content::WebContents* web_contents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
-  }
-
-  content::test::FencedFrameTestHelper* fenced_frame_test_helper() {
-    return fenced_frame_helper_.get();
-  }
-
- protected:
-  content::RenderFrameHost* CreateFencedFrame(
-      content::RenderFrameHost* fenced_frame_parent,
-      const GURL& url) {
-    if (fenced_frame_helper_) {
-      return fenced_frame_helper_->CreateFencedFrame(fenced_frame_parent, url);
-    }
-
-    // FencedFrameTestHelper only supports the MPArch version of fenced frames.
-    // So need to maually create a fenced frame for the ShadowDOM version.
-    content::TestNavigationManager navigation(web_contents(), url);
-    constexpr char kAddFencedFrameScript[] = R"({
-        const fenced_frame = document.createElement('fencedframe');
-        fenced_frame.src = $1;
-        document.body.appendChild(fenced_frame);
-    })";
-    EXPECT_TRUE(ExecJs(fenced_frame_parent,
-                       content::JsReplace(kAddFencedFrameScript, url)));
-    EXPECT_TRUE(navigation.WaitForNavigationFinished());
-
-    return ChildFrameAt(fenced_frame_parent, 0);
-  }
-
-  void RunScriptedPrintTest(const std::string& print_command) {
-    // Navigate to an initial page.
-    const GURL url(https_server_.GetURL("/empty.html"));
-    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
-
-    // Load a fenced frame.
-    GURL fenced_frame_url = https_server_.GetURL("/fenced_frames/title1.html");
-    content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
-    content::RenderFrameHost* fenced_frame_host = CreateFencedFrame(
-        web_contents->GetPrimaryMainFrame(), fenced_frame_url);
-    ASSERT_TRUE(fenced_frame_host);
-    content::WebContentsConsoleObserver console_observer(web_contents);
-    EXPECT_EQ(0u, console_observer.messages().size());
-
-    constexpr char kAddListenersScript[] = R"(
-        (async () => {
-          let firedBeforePrint = false;
-          let firedAfterPrint = false;
-          window.addEventListener('beforeprint', () => {
-            firedBeforePrint = true;
-          });
-          window.addEventListener('afterprint', () => {
-            firedAfterPrint = true;
-          });
-          %s
-          return 'beforeprint: ' + firedBeforePrint +
-                 ', afterprint: ' + firedAfterPrint;
-        })();
-      )";
-    const std::string test_script =
-        base::StringPrintf(kAddListenersScript, print_command.c_str());
-    EXPECT_EQ("beforeprint: false, afterprint: false",
-              content::EvalJs(fenced_frame_host, test_script));
-
-    ASSERT_TRUE(console_observer.Wait());
-    ASSERT_EQ(1u, console_observer.messages().size());
-    EXPECT_EQ(
-        "Ignored call to 'print()'. The document is in a fenced frame tree.",
-        console_observer.GetMessageAt(0));
-  }
-
-  void RunPrintTest() {
-    // Navigate to an initial page.
-    const GURL url(https_server_.GetURL("/empty.html"));
-    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
-
-    // Load a fenced frame.
-    GURL fenced_frame_url = https_server_.GetURL("/fenced_frames/title1.html");
-    content::WebContents* web_contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
-    content::RenderFrameHost* fenced_frame_host = CreateFencedFrame(
-        web_contents->GetPrimaryMainFrame(), fenced_frame_url);
-    ASSERT_TRUE(fenced_frame_host);
-
-    // `PrintViewManager` should refuse to print.
-    auto* print_view_manager = PrintViewManager::FromWebContents(web_contents);
-    ASSERT_TRUE(print_view_manager);
-    EXPECT_FALSE(print_view_manager->PrintPreviewNow(fenced_frame_host,
-                                                     /*has_selection=*/false));
-  }
-
- private:
-  std::unique_ptr<content::test::FencedFrameTestHelper> fenced_frame_helper_;
-  net::EmbeddedTestServer https_server_{net::EmbeddedTestServer::TYPE_HTTPS};
-};
-
-IN_PROC_BROWSER_TEST_F(PrintFencedFrameBrowserTest, ScriptedPrint) {
-  RunScriptedPrintTest("window.print();");
-}
-
-IN_PROC_BROWSER_TEST_F(PrintFencedFrameBrowserTest, DocumentExecCommand) {
-  RunScriptedPrintTest("document.execCommand('print');");
-}
-
-IN_PROC_BROWSER_TEST_F(PrintFencedFrameBrowserTest, BrowserPrint) {
-  RunPrintTest();
 }
 
 #if BUILDFLAG(IS_WIN)

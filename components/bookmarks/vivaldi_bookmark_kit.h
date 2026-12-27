@@ -25,6 +25,20 @@ namespace vivaldi_bookmark_kit {
 using bookmarks::BookmarkModel;
 using bookmarks::BookmarkNode;
 
+class ScopedBookmarkUpdateActive {
+ public:
+  ScopedBookmarkUpdateActive();
+  ~ScopedBookmarkUpdateActive();
+  ScopedBookmarkUpdateActive(const ScopedBookmarkUpdateActive&) = delete;
+  ScopedBookmarkUpdateActive& operator=(const ScopedBookmarkUpdateActive&) =
+      delete;
+
+  static bool IsActive() { return active_; }
+
+ private:
+  static bool active_;
+};
+
 // Run the callback after the model is loaded. model argument to the callback
 // will be null when the callback is called while the model was deleted when
 // waiting.
@@ -57,6 +71,8 @@ class CustomMetaInfo {
   void SetNickname(const std::string& nickname);
   void SetDescription(const std::string& description);
   void SetPartner(const base::Uuid& partner);
+  void SetRemovedPartnerListFolder();
+  void SetRemovedPartner(const base::Uuid& partner);
   void SetThumbnail(const std::string& thumbnail);
   void SetDisplayUrl(const GURL& display_url);
 
@@ -70,6 +86,7 @@ const std::string& GetNickname(const BookmarkNode* node);
 const std::string& GetDescription(const BookmarkNode* node);
 const base::Uuid GetPartner(const BookmarkNode::MetaInfoMap& meta_info_map);
 const base::Uuid GetPartner(const BookmarkNode* node);
+const base::Uuid GetRemovedPartnerUuid(const BookmarkNode* node);
 const std::string& GetThumbnail(const BookmarkNode* node);
 const std::string& GetThumbnail(const BookmarkNode::MetaInfoMap& meta_info_map);
 SkColor GetThemeColor(const BookmarkNode* node);
@@ -78,6 +95,8 @@ const std::string& GetDisplayURL(const BookmarkNode* node);
 
 bool IsSeparator(const BookmarkNode* node);
 bool IsTrash(const BookmarkNode* node);
+bool IsRemovedPartnerListFolder(const BookmarkNode* node);
+bool IsRemovedPartnerListNode(const BookmarkNode* node);
 
 // Returns true if the nickname exists in the bookmark model, false otherwise
 // If updated_node is null then the bookmark is being created, otherwise the

@@ -18,6 +18,7 @@ import org.chromium.chrome.ui.messages.R;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.util.Objects;
 
 /**
  * A snackbar shows a message at the bottom of the screen and optionally contains an action button.
@@ -93,7 +94,7 @@ public class Snackbar {
     // Obsolete; don't use: UMA_CONDITIONAL_TAB_STRIP_DISMISS_UNDO = 35;
     public static final int UMA_PAINT_PREVIEW_UPGRADE_NOTIFICATION = 36;
     public static final int UMA_READING_LIST_BOOKMARK_ADDED = 37;
-    public static final int UMA_PRIVACY_SANDBOX_PAGE_OPEN = 38;
+    // Obsolete; don't use: public static final int UMA_PRIVACY_SANDBOX_PAGE_OPEN = 38;
     // Obsolete; don't use: public static final int UMA_WEB_FEED_FOLLOW_SUCCESS = 39;
     // Obsolete; don't use: public static final int UMA_WEB_FEED_FOLLOW_FAILURE = 40;
     // Obsolete; don't use: public static final int UMA_WEB_FEED_UNFOLLOW_SUCCESS = 41;
@@ -149,10 +150,15 @@ public class Snackbar {
     public static final int UMA_TIPS_OPT_IN = 91;
     public static final int UMA_NTP_THEME_TIP = 92;
     public static final int UMA_SEND_TAB_TO_SELF = 93;
+    public static final int UMA_FACILITATED_PAYMENTS_PIX_ACCOUNT_LINKING_ERROR = 94;
+    public static final int UMA_GLIC_UNPIN_UNDO = 95;
+    public static final int UMA_GLIC_MIC_DISABLED = 96;
+    public static final int UMA_AUTOFILL_AI_SUPPRESSION_UNDO = 97;
+    public static final int UMA_ACTOR_EXTERNAL_TRIGGER = 98;
     // LINT.ThenChange(//tools/metrics/histograms/metadata/ui/enums.xml:SnackbarIdentifier)
 
     private final @Nullable SnackbarController mController;
-    private final @Nullable CharSequence mText;
+    private @Nullable CharSequence mText;
     private @Nullable String mTemplateText;
     private @Nullable String mActionText;
     private @Nullable Object mActionData;
@@ -216,6 +222,12 @@ public class Snackbar {
      */
     public Snackbar setHighPriority(boolean highPriority) {
         mIsHighPriority = highPriority;
+        return this;
+    }
+
+    /** Sets the text to show on the snackbar. */
+    public Snackbar setText(@Nullable CharSequence text) {
+        mText = text;
         return this;
     }
 
@@ -322,7 +334,8 @@ public class Snackbar {
         return mActionData;
     }
 
-    boolean getDefaultLines() {
+    @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
+    public boolean getDefaultLines() {
         return mDefaultLines;
     }
 
@@ -375,7 +388,8 @@ public class Snackbar {
     /**
      * @return Whether the snackbar is high priority.
      */
-    boolean isHighPriority() {
+    @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
+    public boolean isHighPriority() {
         return mIsHighPriority;
     }
 
@@ -385,5 +399,44 @@ public class Snackbar {
 
     public @Nullable CharSequence getTextForTesting() {
         return mText;
+    }
+
+    @Override
+    public boolean equals(@Nullable Object obj) {
+        if (this == obj) return true;
+        if (!(obj instanceof Snackbar other)) return false;
+        return mController == other.mController
+                && Objects.equals(mText, other.mText)
+                && Objects.equals(mTemplateText, other.mTemplateText)
+                && Objects.equals(mActionText, other.mActionText)
+                && Objects.equals(mActionData, other.mActionData)
+                && mBackgroundColor == other.mBackgroundColor
+                && mTextAppearanceResId == other.mTextAppearanceResId
+                && mDefaultLines == other.mDefaultLines
+                && mIsHighPriority == other.mIsHighPriority
+                && mDurationMs == other.mDurationMs
+                && Objects.equals(mProfileImage, other.mProfileImage)
+                && mType == other.mType
+                && mIdentifier == other.mIdentifier
+                && mTheme == other.mTheme;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(
+                mController,
+                mText,
+                mTemplateText,
+                mActionText,
+                mActionData,
+                mBackgroundColor,
+                mTextAppearanceResId,
+                mDefaultLines,
+                mIsHighPriority,
+                mDurationMs,
+                mProfileImage,
+                mType,
+                mIdentifier,
+                mTheme);
     }
 }

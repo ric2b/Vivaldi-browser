@@ -5,13 +5,21 @@
 #ifndef CHROME_BROWSER_ANDROID_HISTORY_BROWSING_HISTORY_BRIDGE_H_
 #define CHROME_BROWSER_ANDROID_HISTORY_BROWSING_HISTORY_BRIDGE_H_
 
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "base/android/scoped_java_ref.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/history/profile_based_browsing_history_driver.h"
+
+namespace syncer {
+class DeviceInfo;
+}
 
 using base::android::JavaRef;
 
@@ -27,35 +35,38 @@ class BrowsingHistoryBridge : public ProfileBasedBrowsingHistoryDriver {
   BrowsingHistoryBridge(const BrowsingHistoryBridge&) = delete;
   BrowsingHistoryBridge& operator=(const BrowsingHistoryBridge&) = delete;
 
-  void Destroy(JNIEnv*);
+  void Destroy();
 
   void QueryHistory(JNIEnv* env,
                     const JavaRef<jobject>& j_result_obj,
-                    const base::android::JavaRef<jstring>& j_query,
-                    const JavaRef<jstring>& j_app_id,
-                    bool j_host_only);
+                    const std::u16string& query,
+                    const std::optional<std::string>& app_id,
+                    const std::optional<std::string>& hostname_suffix,
+                    const std::optional<std::string>& client_id);
 
   void QueryHistoryContinuation(JNIEnv* env,
                                 const JavaRef<jobject>& j_result_obj);
 
-  void GetAllAppIds(JNIEnv* env, const JavaRef<jobject>& j_result_obj);
+  void GetAllAppIds();
+
+  std::vector<const syncer::DeviceInfo*> GetAllClients();
 
   void GetLastVisitToHostBeforeRecentNavigations(
-      JNIEnv* env,
-      const base::android::JavaRef<jstring>& j_host_name,
+      const std::string& host_name,
       const JavaRef<jobject>& jcallback_);
 
-  // Adds a HistoryEntry with the |j_url| and |j_native_timestamps| to the list
-  // of items being removed. The removal will not be committed until
-  // ::removeItems() is called.
-  void MarkItemForRemoval(JNIEnv* env,
-                          const JavaRef<jobject>& j_url,
-                          const JavaRef<jstring>& j_app_id,
-                          const JavaRef<jlongArray>& j_native_timestamps);
+  // Adds a HistoryEntry with the primary `url`, `app_id`, and
+  // `native_timestamps_map` (mapping URLs, including any grouped similar visit
+  // URLs, to their visit timestamps) to the list of items being removed. The
+  // removal will not be committed until `RemoveItems()` is called.
+  void MarkItemForRemoval(
+      const GURL& url,
+      const std::optional<std::string>& app_id,
+      const std::map<GURL, std::vector<int64_t>>& native_timestamps_map);
 
   // Removes all items that have been marked for removal through
   // ::markItemForRemoval().
-  void RemoveItems(JNIEnv* env);
+  void RemoveItems();
 
   // BrowsingHistoryDriver implementation.
   void OnQueryComplete(
@@ -79,7 +90,6 @@ class BrowsingHistoryBridge : public ProfileBasedBrowsingHistoryDriver {
   std::unique_ptr<history::BrowsingHistoryService> browsing_history_service_;
   base::android::ScopedJavaGlobalRef<jobject> j_history_service_obj_;
   base::android::ScopedJavaGlobalRef<jobject> j_query_result_obj_;
-  base::android::ScopedJavaGlobalRef<jobject> j_app_ids_result_obj_;
 
   std::vector<history::BrowsingHistoryService::HistoryEntry> items_to_remove_;
 

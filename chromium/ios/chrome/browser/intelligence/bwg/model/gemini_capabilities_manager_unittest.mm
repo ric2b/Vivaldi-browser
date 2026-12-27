@@ -10,17 +10,18 @@
 #import "base/test/scoped_feature_list.h"
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "components/signin/public/identity_manager/identity_test_utils.h"
+#import "ios/chrome/app/startup/app_startup_utils.h"
 #import "ios/chrome/browser/intelligence/bwg/model/fake_gemini_service.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_capabilities_manager_impl.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
+#import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -42,8 +43,7 @@ class GeminiCapabilitiesManagerTest : public PlatformTest {
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(
         IdentityManagerFactory::GetInstance(),
         base::BindRepeating(IdentityTestEnvironmentBrowserStateAdaptor::
@@ -56,24 +56,25 @@ class GeminiCapabilitiesManagerTest : public PlatformTest {
             [](ProfileIOS* profile) -> std::unique_ptr<KeyedService> {
               return std::make_unique<FakeGeminiService>();
             }));
-    profile_ = std::move(builder).Build();
+    profile_ = profile_manager_.AddProfileWithBuilder(std::move(builder));
 
-    auth_service_ = AuthenticationServiceFactory::GetForProfile(profile_.get());
+    auth_service_ = AuthenticationServiceFactory::GetForProfile(profile_);
     fake_gemini_service_ = static_cast<FakeGeminiService*>(
-        GeminiServiceFactory::GetForProfile(profile_.get()));
+        GeminiServiceFactory::GetForProfile(profile_));
   }
 
   void SetUp() override {
     PlatformTest::SetUp();
     // Clear NSUserDefaults before each test.
     NSUserDefaults* defaults = app_group::GetCommonGroupUserDefaults();
-    [defaults removeObjectForKey:app_group::kAppSwitcherHashedUserID];
     [defaults removeObjectForKey:app_group::kChromeCapabilitiesPreference];
   }
 
   void TearDown() override {
+    auth_service_ = nullptr;
+    fake_gemini_service_ = nullptr;
+    profile_ = nullptr;
     NSUserDefaults* defaults = app_group::GetCommonGroupUserDefaults();
-    [defaults removeObjectForKey:app_group::kAppSwitcherHashedUserID];
     [defaults removeObjectForKey:app_group::kChromeCapabilitiesPreference];
     PlatformTest::TearDown();
   }
@@ -85,54 +86,25 @@ class GeminiCapabilitiesManagerTest : public PlatformTest {
 
   web::WebTaskEnvironment task_environment_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
+  TestProfileManagerIOS profile_manager_;
+  raw_ptr<TestProfileIOS> profile_ = nullptr;
   base::test::ScopedFeatureList scoped_feature_list_;
-  std::unique_ptr<TestProfileIOS> profile_;
   raw_ptr<AuthenticationService> auth_service_;
   raw_ptr<FakeGeminiService> fake_gemini_service_;
 };
 
-// Tests that when the feature is disabled, all capabilities are cleared.
-TEST_F(GeminiCapabilitiesManagerTest, FeatureDisabledClearsCapabilities) {
-  scoped_feature_list_.InitAndDisableFeature(kAppSwitcherAISummarization);
-
-  // Pre-populate defaults to verify they get cleared.
-  NSUserDefaults* defaults = app_group::GetCommonGroupUserDefaults();
-  [defaults setObject:@"fake_hashed_id"
-               forKey:app_group::kAppSwitcherHashedUserID];
-  [defaults setObject:@{
-    app_group::kChromeSupportsAISummarizationCapability : @YES,
-    app_group::kChromeUserIsEligibleForGeminiCapability : @YES
-  }
-               forKey:app_group::kChromeCapabilitiesPreference];
-
-  // Constructor automatically calls UpdateCapabilities()!
-  GeminiCapabilitiesManagerImpl manager(profile_.get(), auth_service_,
-                                        fake_gemini_service_);
-
-  EXPECT_NSEQ(nil, [defaults objectForKey:app_group::kAppSwitcherHashedUserID]);
-  NSDictionary* capabilities =
-      [defaults dictionaryForKey:app_group::kChromeCapabilitiesPreference];
-  EXPECT_NSEQ(
-      nil, capabilities[app_group::kChromeSupportsAISummarizationCapability]);
-  EXPECT_NSEQ(
-      nil, capabilities[app_group::kChromeUserIsEligibleForGeminiCapability]);
-}
-
 // Tests that when the feature is enabled and there is no signed-in user,
-// SupportsAISummarization is YES, UserIsEligibleForGemini is NO, and
-// HashedUserID is cleared.
+// SupportsAISummarization is YES and UserIsEligibleForGemini is NO.
 TEST_F(GeminiCapabilitiesManagerTest, FeatureEnabledNoUser) {
   scoped_feature_list_.InitWithFeatures(
       {kPageActionMenu, kAppSwitcherAISummarization}, {});
 
-  // Constructor automatically calls UpdateCapabilities()!
-  GeminiCapabilitiesManagerImpl manager(profile_.get(), auth_service_,
+  GeminiCapabilitiesManagerImpl manager(profile_, auth_service_,
                                         fake_gemini_service_);
+  manager.UpdateCapabilities();
   fake_gemini_service_->SetIsEligible(false);
 
   NSUserDefaults* defaults = app_group::GetCommonGroupUserDefaults();
-  EXPECT_NSEQ(nil, [defaults objectForKey:app_group::kAppSwitcherHashedUserID]);
-
   NSDictionary* capabilities =
       [defaults dictionaryForKey:app_group::kChromeCapabilitiesPreference];
   EXPECT_TRUE([capabilities[app_group::kChromeSupportsAISummarizationCapability]
@@ -143,7 +115,7 @@ TEST_F(GeminiCapabilitiesManagerTest, FeatureEnabledNoUser) {
 }
 
 // Tests that when the feature is enabled and there is a signed-in user,
-// HashedUserID is set to the user's hashed GAIA ID.
+// SupportsAISummarization is YES and UserIsEligibleForGemini is YES.
 TEST_F(GeminiCapabilitiesManagerTest, FeatureEnabledWithUser) {
   scoped_feature_list_.InitWithFeatures(
       {kPageActionMenu, kAppSwitcherAISummarization}, {});
@@ -153,7 +125,7 @@ TEST_F(GeminiCapabilitiesManagerTest, FeatureEnabledWithUser) {
   fake_system_identity_manager()->AddIdentity(identity);
 
   signin::IdentityManager* identity_manager =
-      IdentityManagerFactory::GetForProfile(profile_.get());
+      IdentityManagerFactory::GetForProfile(profile_);
   signin::AccountAvailabilityOptionsBuilder options_builder;
   options_builder.AsPrimary(signin::ConsentLevel::kSignin);
   options_builder.WithGaiaId(identity.gaiaId);
@@ -163,23 +135,77 @@ TEST_F(GeminiCapabilitiesManagerTest, FeatureEnabledWithUser) {
 
   auth_service_->SignIn(identity, signin_metrics::AccessPoint::kStartPage);
 
-  // Constructor automatically calls UpdateCapabilities()!
-  GeminiCapabilitiesManagerImpl manager(profile_.get(), auth_service_,
+  GeminiCapabilitiesManagerImpl manager(profile_, auth_service_,
                                         fake_gemini_service_);
+  manager.UpdateCapabilities();
   fake_gemini_service_->SetIsEligible(true);
 
   NSUserDefaults* defaults = app_group::GetCommonGroupUserDefaults();
-  NSString* hashed_uid =
-      [defaults stringForKey:app_group::kAppSwitcherHashedUserID];
-  // Verify that the hashed GAIA ID is correctly set.
-  EXPECT_NSEQ(identity.hashedGaiaID, hashed_uid);
-
   NSDictionary* capabilities =
       [defaults dictionaryForKey:app_group::kChromeCapabilitiesPreference];
   EXPECT_TRUE([capabilities[app_group::kChromeSupportsAISummarizationCapability]
       boolValue]);
   EXPECT_TRUE([capabilities[app_group::kChromeUserIsEligibleForGeminiCapability]
       boolValue]);
+}
+
+// Tests that after `UpdateCapabilities` sets Gemini capabilities, a subsequent
+// app restart emulation (invoking `MockSaveFieldTrialValuesForGroupApp`)
+// preserves the existing Gemini capabilities alongside newly saved field trial
+// values.
+TEST_F(GeminiCapabilitiesManagerTest, PreservesExistingCapabilitiesOnRestart) {
+  scoped_feature_list_.InitWithFeatures(
+      {kPageActionMenu, kAppSwitcherAISummarization}, {});
+
+  GeminiCapabilitiesManagerImpl manager(profile_, auth_service_,
+                                        fake_gemini_service_);
+  manager.UpdateCapabilities();
+
+  NSUserDefaults* defaults = app_group::GetCommonGroupUserDefaults();
+  NSDictionary* capabilitiesBeforeRestart =
+      [defaults dictionaryForKey:app_group::kChromeCapabilitiesPreference];
+  ASSERT_TRUE(capabilitiesBeforeRestart);
+  EXPECT_TRUE([capabilitiesBeforeRestart
+          [app_group::kChromeSupportsAISummarizationCapability] boolValue]);
+
+  // Emulate app restart / startup capability sync.
+  SaveFieldTrialValuesForGroupApp();
+
+  NSDictionary* capabilitiesAfterRestart =
+      [defaults dictionaryForKey:app_group::kChromeCapabilitiesPreference];
+  ASSERT_TRUE(capabilitiesAfterRestart);
+
+  // Verify Gemini capability was preserved across restart.
+  EXPECT_TRUE([capabilitiesAfterRestart
+          [app_group::kChromeSupportsAISummarizationCapability] boolValue]);
+
+  // Verify non-Gemini capabilities were also saved.
+  EXPECT_NSEQ(@YES, capabilitiesAfterRestart
+                        [app_group::kChromeShowDefaultBrowserPromoCapability]);
+}
+
+// Tests that when the feature is disabled,
+// `SaveFieldTrialValuesForGroupApp` cleans up stale Gemini capabilities
+// from NSUserDefaults.
+TEST_F(GeminiCapabilitiesManagerTest, ClearsCapabilitiesWhenFeatureDisabled) {
+  scoped_feature_list_.InitAndDisableFeature(kAppSwitcherAISummarization);
+
+  // Pre-populate defaults to verify they get cleared when feature is disabled.
+  NSUserDefaults* defaults = app_group::GetCommonGroupUserDefaults();
+  [defaults setObject:@{
+    app_group::kChromeSupportsAISummarizationCapability : @YES,
+    app_group::kChromeUserIsEligibleForGeminiCapability : @YES
+  }
+               forKey:app_group::kChromeCapabilitiesPreference];
+
+  SaveFieldTrialValuesForGroupApp();
+
+  NSDictionary* capabilities =
+      [defaults dictionaryForKey:app_group::kChromeCapabilitiesPreference];
+  EXPECT_NSEQ(
+      nil, capabilities[app_group::kChromeSupportsAISummarizationCapability]);
+  EXPECT_NSEQ(
+      nil, capabilities[app_group::kChromeUserIsEligibleForGeminiCapability]);
 }
 
 }  // namespace

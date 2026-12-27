@@ -138,8 +138,8 @@ auto make_dequantize_dot_impl(dequantize_dot_kernel_fn kernel,
     // These are intentionally left uninitialized, if the extent is 1 they
     // should be unused.
     index_t b_offset_n_stride, b_scale_n_stride, offset_n_stride;
-    if (is_contiguous(dot.dim(0), dot.elem_size) &&
-        is_broadcast(a_offset.dim(0)) && is_broadcast(a_scale.dim(0))) {
+    if (is_contiguous(dot, 0, dot.elem_size) &&
+        is_broadcast(a_offset, 0) && is_broadcast(a_scale, 0)) {
       const slinky::dim& n = slice_dim0(output);
       assert(is_contiguous(n, output.elem_size));
       const slinky::in_bounds n_min{n.min()};
@@ -157,8 +157,8 @@ auto make_dequantize_dot_impl(dequantize_dot_kernel_fn kernel,
     // These are intentionally left uninitialized, if the extent is 1 they
     // should be unused.
     index_t m_stride, dot_m_stride, a_offset_m_stride, a_scale_m_stride;
-    if (is_broadcast(b_offset.dim(0)) && is_broadcast(b_scale.dim(0)) &&
-        is_broadcast(offset.dim(0))) {
+    if (is_broadcast(b_offset, 0) && is_broadcast(b_scale, 0) &&
+        is_broadcast(offset, 0)) {
       const slinky::dim& m = slice_dim0(output);
       const slinky::in_bounds m_min{m.min()};
       m_extent = m.extent();
@@ -603,22 +603,23 @@ ynn_status ynn_define_quantize(ynn_subgraph_t subgraph, uint32_t input_id,
   YNN_RETURN_IF_ERROR(
       validate_output_tensor("quantize", subgraph, "output_id", output_id));
 
-  const ynn_value& a = subgraph->value(input_id);
-  ynn_value& x = subgraph->get_output_value(output_id, output_type);
-
-  uint32_t x_scale_id = scale_id;
-  uint32_t x_zero_point_id = zero_point_id;
-  if (x_scale_id == YNN_INVALID_VALUE_ID &&
-      x_zero_point_id == YNN_INVALID_VALUE_ID) {
+  if (scale_id == YNN_INVALID_VALUE_ID &&
+      zero_point_id == YNN_INVALID_VALUE_ID) {
     return ynn_define_convert(subgraph, input_id, output_type, output_id,
                               flags);
   }
 
-  if (x_scale_id == YNN_INVALID_VALUE_ID) {
-    x_scale_id = subgraph->get_scalar_value_id(1.0f);
+  const ynn_value& a = subgraph->value(input_id);
+  ynn_value& x = subgraph->get_output_value(output_id, output_type);
+  if (flags & YNN_NODE_FLAG_NO_EXCESS_PRECISION) {
+    x.flags |= YNN_VALUE_FLAG_NO_EXCESS_PRECISION;
   }
-  if (x_zero_point_id == YNN_INVALID_VALUE_ID) {
-    x_zero_point_id = subgraph->get_scalar_value_id(0);
+
+  if (scale_id == YNN_INVALID_VALUE_ID) {
+    scale_id = subgraph->get_scalar_value_id(1.0f);
+  }
+  if (zero_point_id == YNN_INVALID_VALUE_ID) {
+    zero_point_id = subgraph->get_scalar_value_id(0);
   }
 
   ternary_op op = x.type == ynn_type_int8 ? ternary_op::quantize_int8
@@ -651,8 +652,8 @@ ynn_status ynn_define_quantize(ynn_subgraph_t subgraph, uint32_t input_id,
   }
 
   ynn_node node;
-  define_ternary(*subgraph, node, input_id, x_scale_id, x_zero_point_id,
-                 *output_id, op, kernel);
+  define_ternary(*subgraph, node, input_id, scale_id, zero_point_id, *output_id,
+                 op, kernel);
   subgraph->add_node(std::move(node));
   return ynn_status_success;
 }
@@ -673,27 +674,28 @@ ynn_status ynn_define_dequantize(ynn_subgraph_t subgraph, uint32_t input_id,
   YNN_RETURN_IF_ERROR(
       validate_output_tensor("dequantize", subgraph, "output_id", output_id));
 
-  const ynn_value& a = subgraph->value(input_id);
-  ynn_value& x = subgraph->get_output_value(output_id, output_type);
-
-  uint32_t a_scale_id = scale_id;
-  uint32_t a_zero_point_id = zero_point_id;
-  if (a_scale_id == YNN_INVALID_VALUE_ID &&
-      a_zero_point_id == YNN_INVALID_VALUE_ID) {
+  if (scale_id == YNN_INVALID_VALUE_ID &&
+      zero_point_id == YNN_INVALID_VALUE_ID) {
     return ynn_define_convert(subgraph, input_id, output_type, output_id,
                               flags);
   }
 
-  if (a_scale_id == YNN_INVALID_VALUE_ID) {
-    a_scale_id = subgraph->get_scalar_value_id(1.0f);
+  const ynn_value& a = subgraph->value(input_id);
+  ynn_value& x = subgraph->get_output_value(output_id, output_type);
+  if (flags & YNN_NODE_FLAG_NO_EXCESS_PRECISION) {
+    x.flags |= YNN_VALUE_FLAG_NO_EXCESS_PRECISION;
   }
-  if (a_zero_point_id == YNN_INVALID_VALUE_ID) {
+
+  if (scale_id == YNN_INVALID_VALUE_ID) {
+    scale_id = subgraph->get_scalar_value_id(1.0f);
+  }
+  if (zero_point_id == YNN_INVALID_VALUE_ID) {
     // First try to find a multiply kernel for this.
     binary_kernel_fn kernel =
         get_binary_kernel(ynn_binary_multiply, a.type, ynn_type_fp32, x.type);
     if (kernel) {
       ynn_node node;
-      define_binary(*subgraph, node, input_id, a_scale_id, *output_id,
+      define_binary(*subgraph, node, input_id, scale_id, *output_id,
                     ynn_binary_multiply, kernel);
       subgraph->add_node(std::move(node));
       return ynn_status_success;
@@ -712,7 +714,7 @@ ynn_status ynn_define_dequantize(ynn_subgraph_t subgraph, uint32_t input_id,
       }
 
       ynn_node node;
-      define_binary(*subgraph, node, input_id, a_scale_id, output_float_id,
+      define_binary(*subgraph, node, input_id, scale_id, output_float_id,
                     ynn_binary_multiply, kernel);
       subgraph->add_node(std::move(node));
       return ynn_define_convert(subgraph, output_float_id, x.type, output_id,
@@ -721,7 +723,7 @@ ynn_status ynn_define_dequantize(ynn_subgraph_t subgraph, uint32_t input_id,
 
     // We didn't handle it with a multiply, try to do it with a dequantize
     // kernel.
-    a_zero_point_id = subgraph->get_scalar_value_id(0);
+    zero_point_id = subgraph->get_scalar_value_id(0);
   }
 
   ternary_kernel_fn kernel = get_ternary_kernel(
@@ -729,7 +731,7 @@ ynn_status ynn_define_dequantize(ynn_subgraph_t subgraph, uint32_t input_id,
 
   if (kernel) {
     ynn_node node;
-    define_ternary(*subgraph, node, input_id, a_zero_point_id, a_scale_id,
+    define_ternary(*subgraph, node, input_id, zero_point_id, scale_id,
                    *output_id, ternary_op::dequantize, kernel);
     subgraph->add_node(std::move(node));
     return ynn_status_success;
@@ -751,7 +753,7 @@ ynn_status ynn_define_dequantize(ynn_subgraph_t subgraph, uint32_t input_id,
     }
 
     ynn_node node;
-    define_ternary(*subgraph, node, input_id, a_zero_point_id, a_scale_id,
+    define_ternary(*subgraph, node, input_id, zero_point_id, scale_id,
                    output_float_id, ternary_op::dequantize, kernel);
     subgraph->add_node(std::move(node));
 

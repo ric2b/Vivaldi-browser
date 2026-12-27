@@ -3,6 +3,9 @@
 // found in the LICENSE file.
 
 import '//resources/cr_elements/cr_button/cr_button.js';
+import '//resources/cr_elements/cr_icon/cr_icon.js';
+import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
+import '//resources/cr_elements/icons.html.js';
 
 import {assertNotReached} from '//resources/js/assert.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
@@ -66,6 +69,8 @@ export class InstalledAppListItemElement extends CrLitElement {
     return {
       app: {type: Object},
       sourceMetadata: {type: Object},
+      isUpdating: {type: Boolean},
+      copied_: {type: Boolean, state: true},
     };
   }
 
@@ -84,10 +89,54 @@ export class InstalledAppListItemElement extends CrLitElement {
     installedVersion: '',
   };
 
+  accessor isUpdating: boolean = false;
+
   protected accessor sourceMetadata: SourceMetadata = {
     label: '',
     description: '',
   };
+
+  protected accessor copied_: boolean = false;
+  private copiedTimeoutId_: number|null = null;
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    if (this.copiedTimeoutId_ !== null) {
+      window.clearTimeout(this.copiedTimeoutId_);
+      this.copiedTimeoutId_ = null;
+    }
+  }
+
+  protected isManifestApp_(): boolean {
+    return !!this.app.source.updateInfo;
+  }
+
+  protected onCopyClick() {
+    if (this.app.source.updateInfo) {
+      navigator.clipboard.writeText(
+          this.app.source.updateInfo.updateManifestUrl);
+      this.copied_ = true;
+      if (this.copiedTimeoutId_ !== null) {
+        window.clearTimeout(this.copiedTimeoutId_);
+      }
+      this.copiedTimeoutId_ = window.setTimeout(() => {
+        this.copied_ = false;
+        this.copiedTimeoutId_ = null;
+      }, 2000);
+    }
+  }
+
+  protected onLaunchClick() {
+    this.fire('request-launch', {app: this.app});
+  }
+
+  protected onUpdateOptionsClick() {
+    this.fire('request-update-options', {app: this.app});
+  }
+
+  protected onUpdateClick() {
+    this.fire('request-update', {app: this.app});
+  }
 
   protected onUninstallClick() {
     this.fire('request-uninstall', {app: this.app});
@@ -121,8 +170,7 @@ export class InstalledAppListItemElement extends CrLitElement {
       const info = this.app.source.updateInfo;
       return {
         label: 'Update manifest',
-        description:
-            `${info.updateManifestUrl} (channel: ${info.updateChannel})`,
+        description: `${info.updateManifestUrl}`,
       };
     }
     assertNotReached();

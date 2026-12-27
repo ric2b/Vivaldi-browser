@@ -2,15 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_UI_VIEWS_TABS_TAB_STRIP_ACTION_CONTAINER_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_UI_VIEWS_TABS_TAB_STRIP_ACTION_CONTAINER_H_
 #define CHROME_BROWSER_UI_VIEWS_TABS_TAB_STRIP_ACTION_CONTAINER_H_
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
-//#include "chrome/browser/glic/browser_ui/glic_split_button_delegate.h"
-//#include "chrome/browser/ui/views/glic/glic_button_interface.h"
-//#include "chrome/browser/ui/views/tabs/glic/tab_strip_glic_actor_task_icon.h"
-//#include "chrome/browser/ui/views/tabs/glic/tab_strip_glic_button.h"
+#include "chrome/browser/glic/browser_ui/glic_split_button_delegate.h"
+#include "chrome/browser/ui/views/glic/glic_button_interface.h"
+#include "chrome/browser/ui/views/tabs/glic/tab_strip_glic_actor_task_icon.h"
+#include "chrome/browser/ui/views/tabs/glic/tab_strip_glic_button.h"
 #include "chrome/common/buildflags.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/slide_animation.h"
@@ -27,8 +27,10 @@ namespace glic {
 class TabStripGlicActorTaskIcon;
 class GlicSplitButtonController;
 }
+class ActorTaskListBubble;
 class BrowserWindowInterface;
 class GlicAndActorButtonsContainer;
+class ScopedTabStripModalUI;
 
 enum class LockedExpansionMode {
   kNone = 0,
@@ -39,9 +41,7 @@ enum class LockedExpansionMode {
 class TabStripActionContainer : public views::View,
                                 public views::AnimationDelegateViews,
                                 public views::MouseWatcherListener
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
                                 public glic::GlicSplitButtonDelegate {
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 {
   METADATA_HEADER(TabStripActionContainer, views::View)
 
@@ -51,9 +51,7 @@ class TabStripActionContainer : public views::View,
     enum class AnimationSessionType { kShow, kHide };
 
     TabStripNudgeAnimationSession(
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
                                   TabStripNudgeButton* button,
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
                                   TabStripActionContainer* container,
                                   AnimationSessionType session_type,
                                   base::OnceCallback<void()> on_animation_ended,
@@ -69,17 +67,13 @@ class TabStripActionContainer : public views::View,
     void ResetOpacityAnimationForTesting(double value);
 
     void Hide();
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     TabStripNudgeButton* button() { return button_; }
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
    private:
     base::TimeDelta GetAnimationDuration(base::TimeDelta duration);
     void ShowOpacityAnimation();
     void Show();
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     raw_ptr<TabStripNudgeButton> button_ = nullptr;
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     raw_ptr<TabStripActionContainer> container_ = nullptr;
 
     gfx::SlideAnimation expansion_animation_;
@@ -112,13 +106,12 @@ class TabStripActionContainer : public views::View,
     return animation_session_.get();
   }
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  views::LabelButton* GetGlicButton() { return glic_button_; }
+  views::LabelButton* GetGlicButtonForTesting() { return glic_button_; }
+  views::Separator* GetSeparatorForTesting() { return separator_; }
 
   glic::TabStripGlicActorTaskIcon* glic_actor_task_icon() {
     return glic_actor_task_icon_;
   }
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) // Vivaldi keep disabled
 
   // views::View:
   void AddedToWidget() override;
@@ -126,7 +119,6 @@ class TabStripActionContainer : public views::View,
   // views::MouseWatcherListener:
   void MouseMovedOutOfHost() override;
 
-  #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   // GlicSplitButtonDelegate:
   void SetGlicShowState(bool show) override;
   void SetGlicPanelIsOpen(bool open) override;
@@ -137,23 +129,20 @@ class TabStripActionContainer : public views::View,
   void HideGlicActorTaskIcon() override;
   bool GetIsShowingGlicActorTaskIconNudge() override;
   void SetGlicActorNudgeLabel(const std::u16string& nudge_label) override;
-  void TriggerGlicActorNudge(const std::u16string& nudge_text) override;
+  void TriggerGlicActorNudge(const std::u16string& nudge_label) override;
   void SetGlicActorNudgePressedState(bool pressed) override;
   void ShowActorTaskListBubble() override;
+  void CloseActorTaskListBubble() override;
+  bool IsActorTaskListBubbleShowing() override;
 
   views::FlexLayoutView* glic_actor_button_container();
-  void ShowGlicActorNudge(const std::u16string& nudge_text);
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  void ShowGlicActorNudge(const std::u16string& nudge_label);
 
   void UpdateButtonBorders(gfx::Insets button_insets);
 
  private:
   friend class TabStripActionContainerBrowserTest;
 
-  void DidBecomeActive(BrowserWindowInterface* browser);
-  void DidBecomeInactive(BrowserWindowInterface* browser);
-
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   void ShowTabStripNudge(TabStripNudgeButton* button);
   void HideTabStripNudge(TabStripNudgeButton* button);
 
@@ -182,7 +171,6 @@ class TabStripActionContainer : public views::View,
   void UpdateGlicActorButtonContainerBorders();
 
   void OnTabStripNudgeButtonTimeout(TabStripNudgeButton* button);
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   // View where, if the mouse is currently over its bounds, the expansion state
   // will not change. Changes will be staged until after the mouse exits the
@@ -198,14 +186,11 @@ class TabStripActionContainer : public views::View,
   void AnimationEnded(const gfx::Animation* animation) override;
   void AnimationProgressed(const gfx::Animation* animation) override;
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   void ExecuteShowTabStripNudge(TabStripNudgeButton* button);
   void ExecuteHideTabStripNudge(TabStripNudgeButton* button);
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   void OnAnimationSessionEnded();
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   bool ButtonOwnsAnimation(const TabStripNudgeButton* button) const;
 
   // Helper to handles teardown logic when the task icon is fully gone.
@@ -217,17 +202,17 @@ class TabStripActionContainer : public views::View,
   // Update visibility of glic button and action container
   void UpdateGlicButtonVisibility(bool should_show);
 
+  // Update visibility of separator.
+  void UpdateSeparatorVisibility();
+
   // The button currently holding the lock to be shown/hidden.
   raw_ptr<TabStripNudgeButton> locked_expansion_button_ = nullptr;
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   raw_ptr<views::Separator> separator_ = nullptr;
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   raw_ptr<GlicAndActorButtonsContainer> glic_actor_button_container_ = nullptr;
   raw_ptr<glic::TabStripGlicButton> glic_button_ = nullptr;
   raw_ptr<glic::TabStripGlicActorTaskIcon> glic_actor_task_icon_ = nullptr;
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   const raw_ptr<BrowserWindowInterface> browser_window_interface_ = nullptr;
   base::WeakPtr<glic::GlicSplitButtonController> glic_split_button_controller_;
@@ -242,9 +227,8 @@ class TabStripActionContainer : public views::View,
   // Prevents other features from showing tabstrip-modal UI.
   std::unique_ptr<ScopedTabStripModalUI> scoped_tab_strip_modal_ui_;
 
-  std::list<base::CallbackListSubscription> subscriptions_;
-
   std::unique_ptr<TabStripNudgeAnimationSession> animation_session_;
+  std::unique_ptr<ActorTaskListBubble> actor_task_list_bubble_;
 
   // Border insets as passed down from the HorizontalTabStripRegionView, used to
   // update button view borders.

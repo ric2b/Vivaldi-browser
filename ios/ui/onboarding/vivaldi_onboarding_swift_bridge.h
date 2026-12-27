@@ -6,8 +6,9 @@
 /// Bridging header between Swift and Obj-C. These types/includes need to be
 /// pure Obj-C and have no C++ in them.
 
+#import "ios/adblocker/vivaldi_atb_blocking_option.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
-#import "ios/ui/ad_tracker_blocker/vivaldi_atb_setting_type.h"
+#import "ios/chrome/grit/ios_strings.h"
 #import "ios/ui/common/vivaldi_url_constants.h"
 #import "ios/ui/helpers/vivaldi_colors_helper.h"
 #import "ios/ui/helpers/vivaldi_global_helpers.h"
@@ -17,7 +18,6 @@
 #import "ios/ui/onboarding/vivaldi_onboarding_notification_constants.h"
 #import "ios/ui/onboarding/vivaldi_onboarding_promo_view.h"
 #import "ios/ui/settings/sync/vivaldi_sync_settings_constants.h"
-#import "ios/ui/site_tracker_prefs/site_tracker_prefs_view_swift.h"
 #import "ui/base/l10n/l10n_util_mac_bridge.h"
 #import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 

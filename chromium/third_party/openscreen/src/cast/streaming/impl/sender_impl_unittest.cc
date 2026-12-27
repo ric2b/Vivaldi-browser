@@ -11,6 +11,7 @@
 #include <chrono>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <utility>
 #include <vector>
@@ -39,6 +40,7 @@
 #include "util/alarm.h"
 #include "util/bit_vector.h"
 #include "util/chrono_helpers.h"
+#include "util/raw_ref.h"
 #include "util/std_util.h"
 
 using testing::_;
@@ -136,17 +138,17 @@ class SimulatedNetworkPipe {
   // The caller needs to spin the task runner before `packet` will reach the
   // other side.
   void StartPacketTransmission(std::vector<uint8_t> packet) {
-    task_runner_.PostTaskWithDelay(
+    task_runner_->PostTaskWithDelay(
         [this, pkt = std::move(packet)]() mutable {
-          remote_.OnReceivedPacket(local_endpoint_, FakeClock::now(),
-                                   std::move(pkt));
+          remote_->OnReceivedPacket(local_endpoint_, FakeClock::now(),
+                                    std::move(pkt));
         },
         network_delay_);
   }
 
  private:
-  TaskRunner& task_runner_;
-  Environment::PacketConsumer& remote_;
+  const raw_ref<TaskRunner> task_runner_;
+  const raw_ref<Environment::PacketConsumer> remote_;
 
   IPEndpoint local_endpoint_;
 
@@ -223,7 +225,7 @@ class MockReceiver : public Environment::PacketConsumer {
     uint8_t buffer[kMaxRtpPacketSizeForIpv6UdpOnEthernet];
     const ByteBuffer packet =
         rtcp_builder_.BuildPacket(FakeClock::now(), buffer);
-    pipe_to_sender_.StartPacketTransmission(
+    pipe_to_sender_->StartPacketTransmission(
         std::vector<uint8_t>(packet.begin(), packet.end()));
   }
 
@@ -314,7 +316,7 @@ class MockReceiver : public Environment::PacketConsumer {
     OnFrameComplete(frame_id);
   }
 
-  SimulatedNetworkPipe& pipe_to_sender_;
+  const raw_ref<SimulatedNetworkPipe> pipe_to_sender_;
   RtcpSession rtcp_session_;
   SenderReportParser sender_report_parser_;
   CompoundRtcpBuilder rtcp_builder_;
@@ -328,8 +330,9 @@ class MockReceiver : public Environment::PacketConsumer {
 
 class MockObserver : public Sender::Observer {
  public:
-  MOCK_METHOD1(OnFrameCanceled, void(FrameId frame_id));
-  MOCK_METHOD0(OnPictureLost, void());
+  MOCK_METHOD(void, OnFrameCanceled, (FrameId frame_id), (override));
+  MOCK_METHOD(void, OnPictureLost, (), (override));
+  MOCK_METHOD(void, OnPacketsRetransmitted, (int count), (override));
 };
 
 class SenderTest : public testing::Test {
@@ -341,17 +344,18 @@ class SenderTest : public testing::Test {
         sender_packet_router_(sender_environment_,
                               kNumPacketsPerBurst,
                               kBurstInterval),
-        sender_(sender_environment_,
-                sender_packet_router_,
-                {/* .sender_ssrc = */ kSenderSsrc,
-                 /* .receiver_ssrc = */ kReceiverSsrc,
-                 /* .rtp_timebase = */ kRtpTimebase,
-                 /* .channels = */ 2,
-                 /* .target_playout_delay = */ kTargetPlayoutDelay,
-                 /* .aes_secret_key = */ kAesKey,
-                 /* .aes_iv_mask = */ kCastIvMask,
-                 /* .is_pli_enabled = */ true},
-                kRtpPayloadType),
+        sender_(std::make_unique<SenderImpl>(
+            sender_environment_,
+            sender_packet_router_,
+            SessionConfig{/* .sender_ssrc = */ kSenderSsrc,
+                          /* .receiver_ssrc = */ kReceiverSsrc,
+                          /* .rtp_timebase = */ kRtpTimebase,
+                          /* .channels = */ 2,
+                          /* .target_playout_delay = */ kTargetPlayoutDelay,
+                          /* .aes_secret_key = */ kAesKey,
+                          /* .aes_iv_mask = */ kCastIvMask,
+                          /* .is_pli_enabled = */ true},
+            kRtpPayloadType)),
         receiver_to_sender_pipe_(task_runner_, sender_packet_router_),
         receiver_(receiver_to_sender_pipe_),
         sender_to_receiver_pipe_(task_runner_, receiver_) {
@@ -367,7 +371,7 @@ class SenderTest : public testing::Test {
 
   ~SenderTest() override = default;
 
-  SenderImpl* sender() { return &sender_; }
+  SenderImpl* sender() { return sender_.get(); }
   MockReceiver* receiver() { return &receiver_; }
 
   void SetReceiverToSenderNetworkDelay(Clock::duration delay) {
@@ -485,12 +489,12 @@ class SenderTest : public testing::Test {
     }
   }
 
- private:
+ protected:
   FakeClock fake_clock_;
   FakeTaskRunner task_runner_;
   NiceMock<MockEnvironment> sender_environment_;
   SenderPacketRouter sender_packet_router_;
-  SenderImpl sender_;
+  std::unique_ptr<SenderImpl> sender_;
   SimulatedNetworkPipe receiver_to_sender_pipe_;
   NiceMock<MockReceiver> receiver_;
   SimulatedNetworkPipe sender_to_receiver_pipe_;
@@ -738,6 +742,35 @@ TEST_F(SenderTest, EnforcesMinimumInFlightForSmallPlayoutDelays) {
   // A third of this playout delay (30ms) is below the 66ms floor, so the floor
   // wins and the std::clamp() bounds remain well-ordered.
   EXPECT_EQ(kMinSenderInFlight, MaxInFlightForPlayoutDelay(milliseconds(90)));
+}
+
+// Tests the asymmetric "fast attack, slow decay" round-trip-time smoothing
+// filter directly. See crbug.com/498036656.
+TEST(SenderRoundTripTimeSmoothingTest, ReactsQuicklyToSpikesAndDecaysSlowly) {
+  // A zero estimate adopts the first measurement directly.
+  EXPECT_EQ(Clock::to_duration(milliseconds(20)),
+            SenderImpl::SmoothRoundTripTime(Clock::duration::zero(),
+                                            milliseconds(20)));
+
+  // Fast attack: an upward spike pulls the estimate halfway to the measurement
+  // in a single step: (20 + 120) / 2 == 70ms.
+  const Clock::duration baseline = milliseconds(20);
+  const Clock::duration after_spike =
+      SenderImpl::SmoothRoundTripTime(baseline, milliseconds(120));
+  EXPECT_EQ(Clock::to_duration(milliseconds(70)), after_spike);
+
+  // Slow decay: a downward measurement only moves the estimate an eighth of the
+  // way: (7 * 70 + 20) / 8 == 63.75ms.
+  const Clock::duration after_recovery =
+      SenderImpl::SmoothRoundTripTime(after_spike, milliseconds(20));
+  EXPECT_EQ((7 * after_spike + Clock::to_duration(milliseconds(20))) / 8,
+            after_recovery);
+
+  // The upward reaction is far larger than the downward reaction.
+  EXPECT_GT(after_spike - baseline, after_spike - after_recovery);
+
+  // An equal measurement leaves the estimate unchanged.
+  EXPECT_EQ(baseline, SenderImpl::SmoothRoundTripTime(baseline, baseline));
 }
 
 // Tests that the Sender rejects frames if too large a span of FrameIds would be
@@ -999,6 +1032,54 @@ TEST_F(SenderTest, ManagesReceiverPictureLossWorkflow) {
   ExpectFramesReceivedCorrectly(frames, receiver()->TakeCompleteFrames());
 }
 
+TEST_F(SenderTest, ForcesKeyFrameOnPictureLossIfKeyFrameTimedOut) {
+  sender_.reset();
+  SessionConfig config = {/* .sender_ssrc = */ kSenderSsrc,
+                          /* .receiver_ssrc = */ kReceiverSsrc,
+                          /* .rtp_timebase = */ kRtpTimebase,
+                          /* .channels = */ 2,
+                          /* .target_playout_delay = */ kTargetPlayoutDelay,
+                          /* .aes_secret_key = */ kAesKey,
+                          /* .aes_iv_mask = */ kCastIvMask,
+                          /* .is_pli_enabled = */ true};
+  config.sender_keyframe_cooldown = std::chrono::milliseconds(3000);
+
+  SenderImpl custom_sender(sender_environment_, sender_packet_router_, config,
+                           kRtpPayloadType);
+
+  StrictMock<MockObserver> observer;
+  custom_sender.SetObserver(&observer);
+
+  // Send a key frame
+  EncodedFrameWithBuffer key_frame;
+  PopulateFrameWithDefaults(FrameId::first(), FakeClock::now() - kCaptureDelay,
+                            0, 24 /* bytes */, &key_frame);
+  key_frame.dependency = EncodedFrame::Dependency::kKeyFrame;
+  key_frame.referenced_frame_id = key_frame.frame_id;
+  ASSERT_EQ(Sender::OK, custom_sender.EnqueueFrame(key_frame));
+  SimulateExecution(kFrameDuration);
+
+  // Simulate loss and send PLI -> ignored since keyframe is in flight and
+  // hasn't timed out.
+  EXPECT_CALL(observer, OnPictureLost()).Times(0);
+  receiver()->SetPictureLossIndicator(true);
+  receiver()->TransmitRtcpFeedbackPacket();
+  SimulateExecution();  // RTCP transmitted to Sender.
+  Mock::VerifyAndClearExpectations(&observer);
+
+  // Advance time past the timeout.
+  SimulateExecution(std::chrono::milliseconds(3001));
+
+  // Simulate PLI again -> this time it's NOT ignored, because the keyframe
+  // timed out.
+  EXPECT_CALL(observer, OnPictureLost()).Times(1);
+  receiver()->SetPictureLossIndicator(true);
+  receiver()->TransmitRtcpFeedbackPacket();
+  SimulateExecution();
+  Mock::VerifyAndClearExpectations(&observer);
+  EXPECT_TRUE(custom_sender.NeedsKeyFrame());
+}
+
 // Tests that the Receiver should get a Sender Report just before the first RTP
 // packet, and at regular intervals thereafter. The Sender Report contains the
 // lip-sync information necessary for play-out timing.
@@ -1181,7 +1262,11 @@ TEST_F(SenderTest, ResendsIndividuallyNackedPackets) {
   receiver()->SetIgnoreList({});
 
   // The NACKs reach the Sender, and it acts on them by retransmitting.
+  StrictMock<MockObserver> observer;
+  sender()->SetObserver(&observer);
+  EXPECT_CALL(observer, OnPacketsRetransmitted(3));
   SimulateExecution(kOneWayNetworkDelay);
+  sender()->SetObserver(nullptr);
 
   // As each retransmitted packet arrives at the Receiver, advance the
   // checkpoint forward to notify the Sender of frames that are now completely
@@ -1239,6 +1324,7 @@ TEST_F(SenderTest, ResendsMissingFrames) {
 
   StrictMock<MockObserver> observer;
   sender()->SetObserver(&observer);
+  EXPECT_CALL(observer, OnPacketsRetransmitted(4));
 
   // The expectations below track the story and execute simulated Receiver
   // responses. The Sender will have three frames enqueued by its client, and
@@ -1306,6 +1392,79 @@ TEST_F(SenderTest, ResendsMissingFrames) {
   SimulateExecution(10 * kTargetPlayoutDelay);
 
   ExpectFramesReceivedCorrectly(frames, receiver()->TakeCompleteFrames());
+}
+
+TEST_F(SenderTest, ConfiguresMaxInFlightMediaDuration) {
+  SessionConfig config(kSenderSsrc, kReceiverSsrc + 1, kRtpTimebase, 2,
+                       kTargetPlayoutDelay, kAesKey, kCastIvMask, true);
+  config.max_in_flight_media_duration = std::chrono::milliseconds(250);
+
+  const SenderImpl custom_sender(sender_environment_, sender_packet_router_,
+                                 config, kRtpPayloadType);
+
+  EXPECT_EQ(custom_sender.GetMaxInFlightMediaDuration(),
+            std::chrono::milliseconds(250));
+}
+
+TEST_F(SenderTest, IgnoresOutOfRangeCheckpoint) {
+  StrictMock<MockObserver> observer;
+  sender()->SetObserver(&observer);
+
+  EncodedFrameWithBuffer frame;
+  PopulateFrameWithDefaults(FrameId::first(), FakeClock::now() - kCaptureDelay,
+                            0, 24 /* bytes */, &frame);
+  frame.dependency = EncodedFrame::Dependency::kKeyFrame;
+  frame.referenced_frame_id = frame.frame_id;
+  ASSERT_EQ(Sender::OK, sender()->EnqueueFrame(frame));
+  SimulateExecution(kFrameDuration);
+  EXPECT_EQ(1u, sender()->GetInFlightFrameCount());
+
+  // Checkpoint is beyond last_enqueued_frame_id_ (FrameId::first()).
+  // It should be ignored and not cancel the frame in flight.
+  EXPECT_CALL(observer, OnFrameCanceled(_)).Times(0);
+  receiver()->SetCheckpointFrame(FrameId::first() + 5);
+  receiver()->TransmitRtcpFeedbackPacket();
+  SimulateExecution();
+
+  Mock::VerifyAndClearExpectations(&observer);
+  EXPECT_EQ(1u, sender()->GetInFlightFrameCount());
+}
+
+TEST_F(SenderTest, IgnoresOutOfRangeIndividualAcks) {
+  StrictMock<MockObserver> observer;
+  sender()->SetObserver(&observer);
+
+  EncodedFrameWithBuffer frame;
+  PopulateFrameWithDefaults(FrameId::first(), FakeClock::now() - kCaptureDelay,
+                            0, 24 /* bytes */, &frame);
+  frame.dependency = EncodedFrame::Dependency::kKeyFrame;
+  frame.referenced_frame_id = frame.frame_id;
+  ASSERT_EQ(Sender::OK, sender()->EnqueueFrame(frame));
+  SimulateExecution(kFrameDuration);
+  EXPECT_EQ(1u, sender()->GetInFlightFrameCount());
+
+  // Frame ACK is beyond last_enqueued_frame_id_ (FrameId::first()).
+  // It should be ignored and not cancel the frame in flight.
+  EXPECT_CALL(observer, OnFrameCanceled(_)).Times(0);
+  receiver()->SetNacksAndAcks({}, {FrameId::first() + 5});
+  receiver()->TransmitRtcpFeedbackPacket();
+  SimulateExecution();
+
+  Mock::VerifyAndClearExpectations(&observer);
+  EXPECT_EQ(1u, sender()->GetInFlightFrameCount());
+}
+
+TEST_F(SenderTest, GetLastRtpTimestamp) {
+  auto* router_sender = static_cast<SenderPacketRouter::Sender*>(sender());
+  EXPECT_EQ(router_sender->GetLastRtpTimestamp(), RtpTimeTicks());
+
+  EncodedFrameWithBuffer frame;
+  PopulateFrameWithDefaults(FrameId::first(), FakeClock::now() - kCaptureDelay,
+                            0, 100, &frame);
+  frame.rtp_timestamp = RtpTimeTicks() + RtpTimeDelta::FromTicks(12345);
+  ASSERT_EQ(Sender::OK, sender()->EnqueueFrame(frame));
+
+  EXPECT_EQ(router_sender->GetLastRtpTimestamp(), frame.rtp_timestamp);
 }
 
 }  // namespace

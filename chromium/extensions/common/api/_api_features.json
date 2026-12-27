@@ -281,17 +281,6 @@
         "chrome://skills/*"
       ]
     }, {
-      "internal": true,
-      "channel": "stable",
-      "contexts": [
-        "webui_untrusted"
-      ],
-      "matches": [
-        "chrome-untrusted://lens/*"
-      ],
-      // "desktop_android" is not supported.
-      "platforms": ["chromeos", "linux", "mac", "win"]
-    }, {
       // This feature is used by the Controlled Frame API and is specifically
       // enabled by //chrome.
       "internal": true,
@@ -568,6 +557,22 @@
     "dependencies": ["permission:offscreen"],
     "contexts": ["privileged_extension"]
   },
+  "permissions": {
+    "channel": "stable",
+    "extension_types": [
+      "extension",
+      "legacy_packaged_app",
+      "platform_app",
+      "chromeos_system_extension"
+    ],
+    "contexts": ["privileged_extension"]
+  },
+  "permissions.addHostAccessRequest": {
+    "min_manifest_version": 3
+  },
+  "permissions.removeHostAccessRequest": {
+    "min_manifest_version": 3
+  },
   "power": {
     "dependencies": ["permission:power"],
     "contexts": ["privileged_extension"]
@@ -586,6 +591,10 @@
   },
   "proxy": {
     "dependencies": ["permission:proxy"],
+    "contexts": ["privileged_extension"]
+  },
+  "publicSuffix": {
+    "dependencies": ["permission:publicSuffix"],
     "contexts": ["privileged_extension"]
   },
   "runtime": {
@@ -669,6 +678,12 @@
     "contexts": "all",
     "extension_types": "all",
     "matches": ["<all_urls>"]
+  },
+  "runtime.markListenerRegistrationComplete": {
+    "contexts": ["privileged_extension"],
+    "extension_types": ["extension"],
+    "min_manifest_version": 3,
+    "feature_flag": "ExtensionAsyncListenerRegistration"
   },
   "runtime.onConnect": {
     "contexts": [
@@ -947,15 +962,6 @@
       "chrome://skills/*"
     ]
   }, {
-    "internal": true,
-    "channel": "stable",
-    "contexts": [
-      "webui_untrusted"
-    ],
-    "matches": [
-      "chrome-untrusted://lens/*"
-    ]
-  }, {
     // This feature is used by the Controlled Frame API and is specifically
     // enabled by //chrome.
     "internal": true,
@@ -1006,15 +1012,6 @@
       "chrome://skills/*"
     ]
   }, {
-    "internal": true,
-    "channel": "stable",
-    "contexts": [
-      "webui_untrusted"
-    ],
-    "matches": [
-      "chrome-untrusted://lens/*"
-    ]
-  }, {
     // This feature is used by the Controlled Frame API and is specifically
     // enabled by //chrome.
     "internal": true,
@@ -1045,14 +1042,6 @@
       "chrome://os-settings/*",
       "chrome://parent-access/*",
       "chrome://skills/*"
-    ]
-  }, {
-    "channel": "stable",
-    "contexts": [
-      "webui_untrusted"
-    ],
-    "matches": [
-      "chrome-untrusted://lens/*"
     ]
   }]
 }

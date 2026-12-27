@@ -309,6 +309,13 @@ ResultType ResultTypeForInput(const AutocompleteInput& input) {
     }
   }
 
+  // Omnibox Everywhere / Loomnibox.
+  if (page_class == OEP::OMNIBOX_EVERYWHERE) {
+    if (input.type() == OIT::EMPTY) {
+      return ResultType::kRemoteNoURL;
+    }
+  }
+
   // Composebox
   if (omnibox::IsComposebox(page_class)) {
     if (input.type() == OIT::EMPTY) {
@@ -756,7 +763,7 @@ void ZeroSuggestProvider::AddProviderInfo(ProvidersInfo* provider_info) const {
 
 ZeroSuggestProvider::ZeroSuggestProvider(AutocompleteProviderClient* client,
                                          AutocompleteProviderListener* listener)
-    : BaseSearchProvider(AutocompleteProvider::TYPE_ZERO_SUGGEST, client) {
+    : BaseSearchProvider(AutocompleteProvider::Type::kZeroSuggest, client) {
   AddListener(listener);
 
   if (base::FeatureList::IsEnabled(omnibox::kZeroSuggestPrefetchDebouncing)) {

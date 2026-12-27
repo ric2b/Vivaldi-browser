@@ -4,8 +4,6 @@
 # found in the LICENSE file.
 """Unit tests for gclient_scm.py."""
 
-# pylint: disable=E1103
-
 from io import StringIO
 import json
 import logging
@@ -30,9 +28,6 @@ import git_common
 import subprocess2
 from testing_support import fake_repos
 from testing_support import test_case_utils
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
 
 GIT = "git" if sys.platform != "win32" else "git.bat"
 
@@ -253,7 +248,6 @@ from :3
         return self.OptionsObject(*args, **kwargs)
 
     def checkstdout(self, expected):
-        # pylint: disable=no-member
         value = sys.stdout.getvalue()
         sys.stdout.close()
         # Check that the expected output appears.
@@ -780,6 +774,68 @@ class ManagedGitWrapperTestCase(BaseGitWrapperTestCase):
         self.assertFalse(os.path.exists(file_path))
         sys.stdout.close()
 
+    def testRejectsInvalidRevisionOverrideStartingWithHyphen(self):
+        if not self.enabled:
+            return
+        options = self.Options()
+        options.revision = "--upload-pack=touch /tmp/pwn"
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        with self.assertRaises(gclient_utils.Error):
+            git_wrapper.update(options, (), [])
+
+        git_wrapper = gclient_scm.GitWrapper(
+            f"{self.url}@--upload-pack=touch /tmp/pwn",
+            self.root_dir,
+            self.relpath,
+        )
+        options.revision = "unmanaged"
+        with self.assertRaises(gclient_utils.Error):
+            git_wrapper.update(options, (), [])
+
+    def testCheckoutRejectsInvalidRefStartingWithHyphen(self):
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        options = self.Options()
+        with self.assertRaises(gclient_utils.Error):
+            git_wrapper._Checkout(options, "--upload-pack=touch /tmp/pwn")
+        with self.assertRaises(gclient_utils.Error):
+            git_wrapper._Checkout(options, None)
+
+    @mock.patch("git_common.meets_git_version")
+    def testCheckoutEndOfOptionsGatedByGitVersion(self, mock_meets_git_version):
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        options = self.Options()
+        mock_capture = mock.Mock()
+        git_wrapper._Capture = mock_capture
+
+        mock_meets_git_version.return_value = True
+        git_wrapper._Checkout(options, "main")
+        mock_capture.assert_called_with(
+            ["checkout", "--quiet", "--end-of-options", "main"]
+        )
+
+        mock_meets_git_version.return_value = False
+        git_wrapper._Checkout(options, "main")
+        mock_capture.assert_called_with(["checkout", "--quiet", "main"])
+
+    def testFetchRejectsInvalidRefspecOrRemoteStartingWithHyphen(self):
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        options = self.Options()
+        with self.assertRaises(gclient_utils.Error):
+            git_wrapper._Fetch(options, refspec="--upload-pack=touch /tmp/pwn")
+        with self.assertRaises(gclient_utils.Error):
+            git_wrapper._Fetch(options, remote="--upload-pack=touch /tmp/pwn")
+        git_wrapper.remote = None
+        with self.assertRaises(gclient_utils.Error):
+            git_wrapper._Fetch(options, remote=None)
+
     def testUpdateConflict(self):
         if not self.enabled:
             return
@@ -849,7 +905,6 @@ class ManagedGitWrapperTestCaseMock(unittest.TestCase):
         return self.OptionsObject(*args, **kwargs)
 
     def checkstdout(self, expected):
-        # pylint: disable=no-member
         value = sys.stdout.getvalue()
         sys.stdout.close()
         # Check that the expected output appears.
@@ -874,7 +929,6 @@ class ManagedGitWrapperTestCaseMock(unittest.TestCase):
     @mock.patch("scm.GIT.IsValidRevision")
     @mock.patch("os.path.isdir", lambda _: True)
     def testGetUsableRevGit(self, mockIsValidRevision):
-        # pylint: disable=no-member
         options = self.Options(verbose=True)
 
         mockIsValidRevision.side_effect = lambda cwd, rev: rev != "1"
@@ -941,6 +995,88 @@ class ManagedGitWrapperTestCaseMock(unittest.TestCase):
 
         git_wrapper._DeleteOrMove.assert_called_with(options.force)
         mockClone.assert_called_with("revision", url, options)
+
+    @mock.patch("gclient_scm.GitWrapper._Clone")
+    def testEnsureValidHeadObjectOrCheckout_AmbiguousArgumentHEAD(
+        self, mockClone
+    ):
+        options = self.Options()
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        url = "https://chromium.googlesource.com/foo"
+
+        mock_capture = mock.Mock(
+            side_effect=subprocess2.CalledProcessError(
+                returncode=128,
+                cmd=["rev-list"],
+                cwd=None,
+                stdout=None,
+                stderr=(
+                    b"fatal: ambiguous argument 'HEAD': unknown revision or "
+                    b"path not in the working tree.\n"
+                ),
+            )
+        )
+        git_wrapper._Capture = mock_capture
+
+        git_wrapper._EnsureValidHeadObjectOrCheckout("revision", options, url)
+
+        git_wrapper._DeleteOrMove.assert_called_with(options.force)
+        mockClone.assert_called_with("revision", url, options)
+
+    @mock.patch("gclient_scm.GitWrapper._Clone")
+    def testEnsureValidHeadObjectOrCheckout_Force(self, mockClone):
+        options = self.Options(force=True)
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        url = "https://chromium.googlesource.com/foo"
+
+        mock_capture = mock.Mock(
+            side_effect=subprocess2.CalledProcessError(
+                returncode=128,
+                cmd=["rev-list"],
+                cwd=None,
+                stdout=None,
+                stderr=b"fatal: some unknown git error\n",
+            )
+        )
+        git_wrapper._Capture = mock_capture
+
+        git_wrapper._EnsureValidHeadObjectOrCheckout("revision", options, url)
+
+        git_wrapper._DeleteOrMove.assert_called_with(True)
+        mockClone.assert_called_with("revision", url, options)
+
+    @mock.patch("gclient_scm.GitWrapper._Clone")
+    def testEnsureValidHeadObjectOrCheckout_UnknownErrorWithoutForceRaises(
+        self, mockClone
+    ):
+        options = self.Options()
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        url = "https://chromium.googlesource.com/foo"
+
+        mock_capture = mock.Mock(
+            side_effect=subprocess2.CalledProcessError(
+                returncode=128,
+                cmd=["rev-list"],
+                cwd=None,
+                stdout=None,
+                stderr=b"fatal: permission denied\n",
+            )
+        )
+        git_wrapper._Capture = mock_capture
+
+        with self.assertRaises(subprocess2.CalledProcessError):
+            git_wrapper._EnsureValidHeadObjectOrCheckout(
+                "revision", options, url
+            )
+
+        self.assertFalse(git_wrapper._DeleteOrMove.called)
+        self.assertFalse(mockClone.called)
 
     @mock.patch("gclient_scm.GitWrapper._Clone")
     @mock.patch("os.path.isdir")
@@ -1224,13 +1360,11 @@ class ManagedGitWrapperTestCaseMock(unittest.TestCase):
 
 class UnmanagedGitWrapperTestCase(BaseGitWrapperTestCase):
     def checkInStdout(self, expected):
-        # pylint: disable=no-member
         value = sys.stdout.getvalue()
         sys.stdout.close()
         self.assertIn(expected, value)
 
     def checkNotInStdout(self, expected):
-        # pylint: disable=no-member
         value = sys.stdout.getvalue()
         sys.stdout.close()
         self.assertNotIn(expected, value)
@@ -1809,6 +1943,87 @@ class GerritChangesTest(fake_repos.FakeReposTestBase):
         )
         self.assertEqual(push_url, self.url)
 
+    def setUpBootstrapMode(self):
+        self.setUpMirror()
+        gclient_scm.GitWrapper.cache_mode = gclient_scm.CacheMode.BOOTSTRAP
+        self.addCleanup(
+            setattr,
+            gclient_scm.GitWrapper,
+            "cache_mode",
+            gclient_scm.CacheMode.SHARED,
+        )
+
+    def testBootstrapModeDetachesCheckoutFromMirror(self):
+        self.setUpBootstrapMode()
+
+        git_wrapper = gclient_scm.GitWrapper(self.url, self.root_dir, ".")
+        self.assertIsNotNone(git_wrapper._GetMirror(self.url, self.options))
+
+        git_wrapper.update(self.options, None, [])
+
+        # Configured like a checkout made without a cache: both remote URLs
+        # on the real remote, no alternates borrowing from the mirror.
+        fetch_url = git_wrapper._Capture(["remote", "get-url", "origin"])
+        self.assertEqual(fetch_url, self.url)
+        push_url = git_wrapper._Capture(
+            ["remote", "get-url", "--push", "origin"]
+        )
+        self.assertEqual(push_url, self.url)
+        self.assertFalse(
+            os.path.exists(
+                os.path.join(
+                    self.root_dir, ".git", "objects", "info", "alternates"
+                )
+            )
+        )
+
+        # The checkout must survive deletion of the cache.
+        gclient_utils.rmtree(self.mirror)
+        git_wrapper._Capture(["fsck", "--no-progress"])
+
+    def testBootstrapModeExistingCheckoutIgnoresMirror(self):
+        self.setUpBootstrapMode()
+
+        git_wrapper = gclient_scm.GitWrapper(self.url, self.root_dir, ".")
+        git_wrapper.update(self.options, None, [])
+
+        # Only a checkout that does not exist yet may use the mirror.
+        self.assertIsNone(git_wrapper._GetMirror(self.url, self.options))
+
+        # A later sync keeps the detached configuration.
+        git_wrapper.update(self.options, None, [])
+        fetch_url = git_wrapper._Capture(["remote", "get-url", "origin"])
+        self.assertEqual(fetch_url, self.url)
+
+    def testBootstrapModeKeepsExistingSharedCheckout(self):
+        self.setUpMirror()
+
+        # Sync in the default shared topology: origin on the mirror, objects
+        # borrowed via alternates.
+        shared = gclient_scm.GitWrapper(self.url, self.root_dir, ".")
+        shared.update(self.options, None, [])
+        alternates = os.path.join(
+            self.root_dir, ".git", "objects", "info", "alternates"
+        )
+        self.assertTrue(os.path.exists(alternates))
+
+        gclient_scm.GitWrapper.cache_mode = gclient_scm.CacheMode.BOOTSTRAP
+        self.addCleanup(
+            setattr,
+            gclient_scm.GitWrapper,
+            "cache_mode",
+            gclient_scm.CacheMode.SHARED,
+        )
+
+        # Bootstrap must not detach it, or deleting the cache corrupts it.
+        git_wrapper = gclient_scm.GitWrapper(self.url, self.root_dir, ".")
+        self.assertIsNotNone(git_wrapper._GetMirror(self.url, self.options))
+
+        git_wrapper.update(self.options, None, [])
+        self.assertTrue(os.path.exists(alternates))
+        fetch_url = git_wrapper._Capture(["remote", "get-url", "origin"])
+        self.assertTrue(fetch_url.startswith(self.mirror))
+
     def testAppliesPatchOnTopOfMasterByDefault(self):
         """Test the default case, where we apply a patch on top of main."""
         git_wrapper = gclient_scm.GitWrapper(self.url, self.root_dir, ".")
@@ -2049,7 +2264,6 @@ class GerritChangesTest(fake_repos.FakeReposTestBase):
             self.githash("repo_1", 5), self.gitrevparse(self.root_dir)
         )
 
-        # pylint: disable=attribute-defined-outside-init
         self.options.download_topics = True
         git_wrapper.url = "https://test-repo.googlesource.com/repo_1.git"
         git_wrapper.apply_patch_ref(
@@ -2169,6 +2383,36 @@ class GerritChangesTest(fake_repos.FakeReposTestBase):
         self.assertEqual(
             self.githash("repo_1", 5), self.gitrevparse(self.root_dir)
         )
+
+    def testRejectsInvalidRevisionsStartingWithHyphen(self):
+        git_wrapper = gclient_scm.GitWrapper(self.url, self.root_dir, ".")
+        file_list = []
+        invalid_cases = [
+            ("--bad_repo", "refs/changes/35/1235/1", "refs/heads/main"),
+            (None, "refs/changes/35/1235/1", "refs/heads/main"),
+            (self.url, None, "refs/heads/main"),
+            (self.url, "refs/changes/35/1235/1", None),
+            (self.url, "--upload-pack=touch /tmp/pwn", "refs/heads/main"),
+            (
+                self.url,
+                "refs/changes/35/1235/1",
+                "--upload-pack=touch /tmp/pwn",
+            ),
+        ]
+        for patch_repo, patch_rev, target_branch in invalid_cases:
+            with self.subTest(
+                patch_repo=patch_repo,
+                patch_rev=patch_rev,
+                target_branch=target_branch,
+            ):
+                with self.assertRaises(gclient_utils.Error):
+                    git_wrapper.apply_patch_ref(
+                        patch_repo,
+                        patch_rev,
+                        target_branch,
+                        self.options,
+                        file_list,
+                    )
 
 
 class DepsChangesFakeRepo(fake_repos.FakeReposBase):
@@ -2292,6 +2536,25 @@ class Submodules(BaseGitWrapperTestCase):
         # should be empty.
         self.assertEqual(git_wrapper.GetSubmoduleStateFromIndex(), {})
 
+        self.assertEqual(git_wrapper.GetSubmoduleDiff(), {})
+
+    def testGetSubmoduleAssumeUnchanged(self):
+        git_wrapper = gclient_scm.GitWrapper(
+            self.url, self.root_dir, self.relpath
+        )
+        options = self.Options()
+        git_wrapper.update(options, None, [])
+        subprocess2.check_output(
+            [
+                "git",
+                "-C",
+                self.root_dir,
+                "update-index",
+                "--assume-unchanged",
+                "submodule",
+            ]
+        )
+        self.assertEqual(git_wrapper.GetSubmoduleStateFromIndex(), {})
         self.assertEqual(git_wrapper.GetSubmoduleDiff(), {})
 
 

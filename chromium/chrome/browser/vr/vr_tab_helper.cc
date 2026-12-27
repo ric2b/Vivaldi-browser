@@ -14,9 +14,9 @@
 #include "base/feature_list.h"
 #include "chrome/browser/flags/android/chrome_feature_list.h"
 #else
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #endif
 
@@ -89,9 +89,7 @@ void VrTabHelper::SetIsContentDisplayedInHeadset(content::WebContents* contents,
     if (browser) {
       TabStripModel* tab_strip_model = browser->GetTabStripModel();
       if (tab_strip_model) {
-        tab_strip_model->UpdateWebContentsStateAt(
-            tab_strip_model->GetIndexOfWebContents(contents),
-            TabChangeType::kAll);
+        tab_strip_model->UpdateWebContentsState(contents, TabChangeType::kAll);
       }
     }
 #endif

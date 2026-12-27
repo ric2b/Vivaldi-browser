@@ -29,7 +29,6 @@
 #include "ash/shell.h"
 #include "ash/shell_delegate.h"
 #include "ash/strings/grit/ash_strings.h"
-#include "ash/style/ash_color_provider.h"
 #include "ash/style/pill_button.h"
 #include "ash/style/style_util.h"
 #include "ash/style/switch.h"
@@ -54,7 +53,7 @@
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/chromeos/styles/cros_tokens_color_mappings.h"
-#include "ui/compositor/layer.h"
+#include "ui/compositor/layer_solid_color.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
@@ -717,6 +716,8 @@ class GameDashboardMainMenuView::GameControlsDetailsRow : public views::Button {
     // Initiate pulse layer if it starts to pulse for the first time.
     if (pulse_count == 0) {
       gc_setup_button_pulse_layer_ = std::make_unique<ui::LayerSolidColor>();
+      gc_setup_button_pulse_layer_->SetName(
+          "GameDashboardMainMenuView:SetupButtonPulse");
       widget->GetLayer()->Add(gc_setup_button_pulse_layer_.get());
       gc_setup_button_pulse_layer_->SetColor(
           SkColor4f::FromColor(widget->GetColorProvider()->GetColor(

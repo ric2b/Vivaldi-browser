@@ -120,6 +120,9 @@ static_library("browser_prefs") {
     "//components/prefs",
     "//skia",
   ]
+  if (is_linux) {
+    deps += [ "//ui/native_theme" ]
+  }
   if (is_mac) {
     deps += [ ":appkit_settings_observer" ]
   }

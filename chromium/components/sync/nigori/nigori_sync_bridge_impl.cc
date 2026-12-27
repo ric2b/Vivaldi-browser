@@ -204,8 +204,7 @@ bool IsValidPassphraseTransition(
     case NigoriSpecifics::CUSTOM_PASSPHRASE:
       return false;
     case NigoriSpecifics::TRUSTED_VAULT_PASSPHRASE:
-      return new_passphrase_type == NigoriSpecifics::CUSTOM_PASSPHRASE ||
-             new_passphrase_type == NigoriSpecifics::KEYSTORE_PASSPHRASE;
+      return new_passphrase_type == NigoriSpecifics::CUSTOM_PASSPHRASE;
   }
   NOTREACHED();
 }
@@ -317,6 +316,11 @@ NigoriSyncBridgeImpl::NigoriSyncBridgeImpl(
     DCHECK(!state_.keystore_keys_cryptographer->IsEmpty());
     QueuePendingLocalCommit(
         PendingLocalNigoriCommit::ForKeystoreInitialization());
+  }
+
+  if (state_.NeedsImplicitPassphraseMigration()) {
+    QueuePendingLocalCommit(
+        PendingLocalNigoriCommit::ForImplicitPassphraseMigration());
   }
 
   if (state_.NeedsGenerateCrossUserSharingKeyPair()) {

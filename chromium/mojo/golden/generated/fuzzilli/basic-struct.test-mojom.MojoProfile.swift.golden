@@ -10,7 +10,7 @@
 //     basic-struct.test-mojom
 //
 
-private static let mojoPrefix = "golden."
+private let mojoPrefix = "golden."
 
 ///
 /// Interfaces
@@ -23,6 +23,7 @@ extension ILType {
         withMethods: [
             "useStruct",
             "getStruct",
+            "syncGetStruct",
         ])
     fileprivate static let jsGoldenPrimaryRemoteWrapper: ILType = .object(
         ofGroup: "golden.PrimaryRemoteWrapper",
@@ -40,11 +41,14 @@ extension ObjectGroup {
         methods: [
             "useStruct": [
                 .plain(.jsGoldenLargeStruct),
-                .plain(.integer),
+                .plain(.bigint),
             ] => .undefined,
             "getStruct": [
                 .plain(.string),
-            ] => .jsPromise,
+            ] => .jsPromise(resolvingTo: .jsGoldenPrimary_GetStruct_ResponseParams),
+            "syncGetStruct": [
+                .plain(.string),
+            ] => .jsGoldenPrimary_SyncGetStruct_ResponseParams,
         ]
     )
 
@@ -64,6 +68,140 @@ extension ObjectGroup {
         instanceType: .jsGoldenPrimaryPendingReceiver,
         properties: [:],
         methods: [:]
+    )
+}
+
+///
+/// Structs
+///
+extension ILType {
+    fileprivate static let jsGoldenLargeStruct: ILType = .object(
+        ofGroup: "golden.LargeStruct",
+        withProperties: [
+            "id",
+            "value",
+            "residence",
+            "optionalField",
+            "valid",
+            "data",
+        ])
+    fileprivate static let jsGoldenLargeStructConstructor: ILType = .constructor([
+        .plain(.bigint),
+        .plain(.string),
+        .plain(.jsGoldenSimpleStruct),
+        .either(.string, .undefined),
+        .plain(.boolean),
+        .plain(.jsGoldenSimpleUnion),
+    ] => .jsGoldenLargeStruct)
+    fileprivate static let jsGoldenSimpleStruct: ILType = .object(
+        ofGroup: "golden.SimpleStruct",
+        withProperties: [
+            "field",
+        ])
+    fileprivate static let jsGoldenSimpleStructConstructor: ILType = .constructor([
+        .plain(.string),
+    ] => .jsGoldenSimpleStruct)
+    fileprivate static let jsGoldenPrimary_GetStruct_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_GetStruct_ResponseParams",
+        withProperties: [
+            "result",
+        ])
+    fileprivate static let jsGoldenPrimary_SyncGetStruct_ResponseParams: ILType = .object(
+        ofGroup: "golden.Primary_SyncGetStruct_ResponseParams",
+        withProperties: [
+            "result",
+        ])
+}
+
+extension ObjectGroup {
+    fileprivate static let goldenLargeStruct = ObjectGroup(
+        name: "golden.LargeStruct",
+        instanceType: .jsGoldenLargeStruct,
+        properties: [
+            "id": .bigint,
+            "value": .string,
+            "residence": .jsGoldenSimpleStruct,
+            "optionalField": .string,
+            "valid": .boolean,
+            "data": .jsGoldenSimpleUnion,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenSimpleStruct = ObjectGroup(
+        name: "golden.SimpleStruct",
+        instanceType: .jsGoldenSimpleStruct,
+        properties: [
+            "field": .string,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimaryGetStructResponseParams = ObjectGroup(
+        name: "golden.Primary_GetStruct_ResponseParams",
+        instanceType: .jsGoldenPrimary_GetStruct_ResponseParams,
+        properties: [
+            "result": .jsGoldenSimpleStruct,
+        ],
+        methods: [:]
+    )
+    fileprivate static let goldenPrimarySyncGetStructResponseParams = ObjectGroup(
+        name: "golden.Primary_SyncGetStruct_ResponseParams",
+        instanceType: .jsGoldenPrimary_SyncGetStruct_ResponseParams,
+        properties: [
+            "result": .jsGoldenSimpleStruct,
+        ],
+        methods: [:]
+    )
+}
+
+///
+/// Arrays
+///
+extension ILType {
+    fileprivate static let jsInt64ElementArray: ILType =
+        .createJsArrayType(ofElementType: .jsInt64Element)
+}
+
+/// As Fuzzilli runs, the OperationMutator and VariadicInputReducer will modify
+/// the `CreateArray` operation to increase or decrease the element count. This
+/// allows arrays to be arbitrarily long.
+///
+/// `findOrGenerateType` is preferred over specifying `inputs` because
+/// Fuzzilli only uses CodeGenerators to produce types in `inputs`, while
+/// `findOrGenerateType` uses a variety of sources (e.g. `builtins`, other
+/// method properties and methods). An input is specified (i.e. `.one`)
+/// to prevent the CodeGenerator from being scheduled first when there are
+/// no visible variables, as `findOrGenerateType` causes a crash if there
+/// are no visibile variables.
+private let MojoInt64ArrayGenerator = CodeGenerator(
+    "MojoInt64ArrayGenerator",
+    inputs: .one,
+    produces: [.jsInt64ElementArray]
+) { b, _ in
+    let elem = b.findOrGenerateType(.bigint)
+    var elements: [Variable] = [elem]
+    b.createArray(
+        with: elements,
+        elementGroupName:
+            ILType.jsInt64Element.group)
+}
+
+///
+/// Unions
+///
+extension ILType {
+    fileprivate static let jsGoldenSimpleUnion: ILType =
+        OptionsBag.goldenSimpleUnion.group.instanceType
+}
+
+extension OptionsBag {
+    fileprivate static let goldenSimpleUnion = OptionsBag(
+        name: "golden.SimpleUnion",
+        properties: [
+            "arr": .jsInt64ElementArray,
+            "val": .integer,
+            "flag": .boolean,
+        ],
+        selectionMode: .exactlyOne,
     )
 }
 
@@ -98,7 +236,7 @@ private let MojoMethodCallGenerator = CodeGenerator("MojoMethodCallGenerator") {
     let methodName = b.type(of: obj).randomMethod()!
     let signatures = b.methodSignatures(of: methodName, on: obj)
     let signature = chooseUniform(from: signatures)
-    let arguments = b.findOrGenerateArguments(forSignature: signature)
+    let arguments = b.findOrGenerateArguments(forSignature: signature, maxNumberOfVariablesToGenerate: 1000)
     b.callMethod(methodName, on: obj, withArgs: arguments, guard: false)
 }
 
@@ -123,6 +261,8 @@ private let mojoBuiltins: [String: ILType] = [
     /// is only called once, and (2) the remote is saved to a global variable so it
     /// can be closed at the end of the program.
     "getOrCreatePrimaryRemote": .function([] => .jsGoldenPrimaryRemote),
+    "golden.LargeStruct": .jsGoldenLargeStructConstructor,
+    "golden.SimpleStruct": .jsGoldenSimpleStructConstructor,
 ]
 
 private let keepGenerators = [
@@ -142,7 +282,7 @@ let mojoPrimaryProfile = Profile(
     processEnv: [
         "ASAN_OPTIONS": "detect_odr_violation=0:abort_on_error=1", "DISPLAY": ":20",
     ],
-    maxExecsBeforeRespawn: 1000,
+    maxExecsBeforeRespawn: 50,
     timeout: Timeout.interval(11000, 11000),
     codePrefix: """
         let globalRemote = null;
@@ -169,18 +309,27 @@ let mojoPrimaryProfile = Profile(
     additionalCodeGenerators: [
         (MojoMethodCallGenerator, 10000),
         (MojoPropertyRetrievalGenerator, 10000),
+        (MojoInt64ArrayGenerator, 1),
     ] + commonMojoCodeGenerators,
     additionalProgramTemplates: WeightedList([]),
     disabledCodeGenerators: mojoDisabledGenerators,
-    disabledMutators: v8Profile.disabledMutators,
+    disabledMutators: [
+        "ExplorationMutator", "ProbingMutator", "PropertyAccessorMutator"
+    ],
     additionalBuiltins: mojoBuiltins.merging(commonMojoBuiltins) { (existing, _) in existing },
     additionalObjectGroups: [
         .goldenPrimaryRemote,
         .goldenPrimaryRemoteWrapper,
         .goldenPrimaryPendingReceiver,
+        .goldenLargeStruct,
+        .goldenSimpleStruct,
+        .goldenPrimaryGetStructResponseParams,
+        .goldenPrimarySyncGetStructResponseParams,
     ] + commonMojoObjectGroups,
     additionalEnumerations: [
     ] + commonMojoEnumerations,
-    additionalOptionsBags: [] + commonMojoOptionsBags,
+    additionalOptionsBags: [
+        .goldenSimpleUnion,
+    ] + commonMojoOptionsBags,
     optionalPostProcessor: nil
 )

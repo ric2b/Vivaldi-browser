@@ -14,9 +14,13 @@
 #import "base/strings/string_split.h"
 #import "base/strings/string_util.h"
 #import "base/time/time.h"
+#import "components/ad_blocker/core/adblock_resources.h"
 #import "components/ad_blocker/core/parser/utils.h"
+#import "components/ad_blocker/core/types.h"
 #import "components/ad_blocker/ios/ios_rule_utils.h"
 #import "components/ad_blocker/ios/utils.h"
+#import "components/ad_blocker/public/core/adblock_rule_manager.h"
+#import "components/ad_blocker/public/ios/adblock_rule_service.h"
 #import "ios/web/js_messaging/scoped_wk_script_message_handler.h"
 #import "ios/web/public/browser_state.h"
 #import "ios/web/web_state/ui/wk_web_view_configuration_provider.h"
@@ -38,12 +42,13 @@ constexpr char kMessageNamePrefix[] = "vivaldi_adblock_scriptlet_";
 constexpr size_t kMessageNamePrefixLength =
     std::string_view(kMessageNamePrefix).length();
 
-/*constexpr char kJSScriptArgRequestPart1[] = "window.webkit.messageHandlers['";
+constexpr char kJSScriptArgRequestPart1[] = "window.webkit.messageHandlers['";
 constexpr char kJSScriptArgRequestPart2[] =
     R"JsSource('].postMessage({}).then((scriptlet_arguments) => {
       if(Array.isArray(scriptlet_arguments) && scriptlet_arguments.length != 0)
-{ const source=)JsSource"; constexpr char kJSScriptArgRequestPart3[] =
-R"JsSource(; new Function(source)();
+{ const source=)JsSource";
+constexpr char kJSScriptArgRequestPart3[] =
+    R"JsSource(; new Function(source)();
   }
 });)JsSource";
 
@@ -73,7 +78,7 @@ std::string SourceToTemplatedHexString(std::string_view source) {
 
   result.push_back('`');
   return result;
-}*/
+}
 
 void AddIncludedScriptletIndices(const base::ListValue& included_list,
                                  std::set<int>& included_indices,
@@ -109,9 +114,11 @@ void UpdateScriptletIndices(const base::DictValue& node,
 }
 
 class ContentInjectionHandlerImpl : public ContentInjectionHandler,
-                                    public Resources::Observer {
+                                    public Resources::Observer,
+                                    public RuleService::Observer {
  public:
   explicit ContentInjectionHandlerImpl(web::BrowserState* browser_state,
+                                       RuleService* rule_service,
                                        Resources* resources);
   ~ContentInjectionHandlerImpl() override;
   ContentInjectionHandlerImpl(const ContentInjectionHandlerImpl&) = delete;
@@ -120,11 +127,15 @@ class ContentInjectionHandlerImpl : public ContentInjectionHandler,
 
   // Implementing ContentInjectionHandler
   void SetIncognitoBrowserState(web::BrowserState* browser_state) override;
-  void SetScriptletInjectionRules(RuleGroup group,
-                                  base::DictValue injection_rules) override;
+  void SetScriptletInjectionRules(
+      BlockingCategory category,
+      std::optional<base::DictValue> injection_rules) override;
 
   // Implementing Resources::Observer
   void OnResourcesLoaded() override;
+
+  // Implementing RuleService::Observer
+  void OnRuleServiceStateLoaded(RuleService* rule_service) override;
 
  private:
   void OnNewConfigurationCreated(
@@ -138,9 +149,10 @@ class ContentInjectionHandlerImpl : public ContentInjectionHandler,
 
   base::WeakPtr<web::WKWebViewConfigurationProvider> config_provider_;
   base::WeakPtr<web::WKWebViewConfigurationProvider> incognito_config_provider_;
-  RuleGroupArray<std::optional<base::DictValue>> injection_rules_;
+  BlockingCategoryArray<std::optional<base::DictValue>> injection_rules_;
   base::LRUCache<std::string, base::DictValue> script_arguments_cache_;
 
+  raw_ptr<RuleService> rule_service_;
   Resources* resources_;
 
   __weak WKUserContentController* user_content_controller_;
@@ -149,6 +161,8 @@ class ContentInjectionHandlerImpl : public ContentInjectionHandler,
   // CallbackListSubscription members
   base::CallbackListSubscription main_config_subscription_;
   base::CallbackListSubscription incognito_config_subscription_;
+
+  std::vector<base::OnceClosure> pending_placeholder_requests_;
 
   // NOTE(julien): Unclear why, but I am not managing to use a straight vector
   // of ScopedWKScriptMessageHandler and insert with emplace_back.
@@ -161,12 +175,16 @@ class ContentInjectionHandlerImpl : public ContentInjectionHandler,
 
 ContentInjectionHandlerImpl::ContentInjectionHandlerImpl(
     web::BrowserState* browser_state,
+    RuleService* rule_service,
     Resources* resources)
     : config_provider_(
           web::WKWebViewConfigurationProvider::FromBrowserState(browser_state)
               .AsWeakPtr()),
       script_arguments_cache_(kScriptArgumentCacheSize),
+      rule_service_(rule_service),
       resources_(resources) {
+  rule_service_->AddObserver(this);
+
   // Register callback for configuration changes in the main profile
   if (config_provider_) {
     // Apply for the existing configuration
@@ -215,8 +233,7 @@ void ContentInjectionHandlerImpl::SetIncognitoBrowserState(
 }
 
 ContentInjectionHandlerImpl::~ContentInjectionHandlerImpl() {
-  // No need to manually remove observers as
-  // subscriptions are handled by CallbackListSubscription.
+  rule_service_->RemoveObserver(this);
 }
 
 void ContentInjectionHandlerImpl::OnResourcesLoaded() {
@@ -238,10 +255,21 @@ void ContentInjectionHandlerImpl::OnNewConfigurationCreated(
   }
 }
 
+void ContentInjectionHandlerImpl::OnRuleServiceStateLoaded(
+    RuleService* rule_service) {
+  for (base::OnceClosure& pending_placeholder_request :
+       pending_placeholder_requests_) {
+    std::move(pending_placeholder_request).Run();
+  }
+
+  rule_service_->RemoveObserver(this);
+  pending_placeholder_requests_.clear();
+}
+
 void ContentInjectionHandlerImpl::SetScriptletInjectionRules(
-    RuleGroup group,
-    base::DictValue injection_rules) {
-  injection_rules_[group] = std::move(injection_rules);
+    BlockingCategory category,
+    std::optional<base::DictValue> injection_rules) {
+  injection_rules_[category] = std::move(injection_rules);
   script_arguments_cache_.Clear();
 }
 
@@ -254,51 +282,57 @@ void ContentInjectionHandlerImpl::InjectUserScripts() {
 
 void ContentInjectionHandlerImpl::InjectUserScriptsForController(
     __weak WKUserContentController* user_content_controller) {
-  /*  std::map<std::string, Resources::InjectableResource> injections =
-        resources_->GetInjections();
+  std::map<std::string, Resources::InjectableResource> injections =
+      resources_->GetInjections();
 
-    WKContentWorld* content_world =
-        [WKContentWorld worldWithName:@"vivaldi_adblock_user_scripts"];
+  WKContentWorld* content_world =
+      [WKContentWorld worldWithName:@"vivaldi_adblock_user_scripts"];
 
-    for (const auto& [name, injectable_resource] : injections) {
-      // We don't support other scriptlets yet.
-      if (name != kAbpSnippetsMainScriptletName &&
-          name != kAbpSnippetsIsolatedScriptletName) {
-        continue;
-      }
-      std::string message_name(kMessageNamePrefix);
-      message_name.append(name);
+  for (const auto& [name, injectable_resource] : injections) {
+    // We don't support other scriptlets yet.
+    if (name != kAbpSnippetsMainScriptletName &&
+        name != kAbpSnippetsIsolatedScriptletName) {
+      continue;
+    }
+    std::string message_name(kMessageNamePrefix);
+    message_name.append(name);
 
-      std::string patched_source(kJSScriptArgRequestPart1);
-      patched_source.append(message_name);
-      patched_source.append(kJSScriptArgRequestPart2);
-      patched_source.append(SourceToTemplatedHexString(injectable_resource.code));
-      patched_source.append(kJSScriptArgRequestPart3);
+    std::string patched_source(kJSScriptArgRequestPart1);
+    patched_source.append(message_name);
+    patched_source.append(kJSScriptArgRequestPart2);
+    patched_source.append(SourceToTemplatedHexString(injectable_resource.code));
+    patched_source.append(kJSScriptArgRequestPart3);
 
-      script_message_handlers_.emplace_back(
-          std::make_unique<ScopedWKScriptMessageHandler>(
-              user_content_controller,
-              [NSString stringWithUTF8String:message_name.c_str()],
-              injectable_resource.use_main_world ? WKContentWorld.pageWorld
-                                                 : content_world,
-              base::BindRepeating(
-                  &ContentInjectionHandlerImpl::HandlePlaceholderRequest,
-                  weak_ptr_factory_.GetWeakPtr())));
-      WKUserScript* user_script = [[WKUserScript alloc]
-            initWithSource:[NSString
-    stringWithUTF8String:patched_source.c_str()]
-             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-          forMainFrameOnly:false
-            inContentWorld:injectable_resource.use_main_world
-                               ? WKContentWorld.pageWorld
-                               : content_world];
-      [user_content_controller addUserScript:user_script];
-    }*/
+    script_message_handlers_.emplace_back(
+        std::make_unique<ScopedWKScriptMessageHandler>(
+            user_content_controller,
+            [NSString stringWithUTF8String:message_name.c_str()],
+            injectable_resource.use_main_world ? WKContentWorld.pageWorld
+                                               : content_world,
+            base::BindRepeating(
+                &ContentInjectionHandlerImpl::HandlePlaceholderRequest,
+                weak_ptr_factory_.GetWeakPtr())));
+    WKUserScript* user_script = [[WKUserScript alloc]
+          initWithSource:[NSString stringWithUTF8String:patched_source.c_str()]
+           injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:false
+          inContentWorld:injectable_resource.use_main_world
+                             ? WKContentWorld.pageWorld
+                             : content_world];
+    [user_content_controller addUserScript:user_script];
+  }
 }
 
 void ContentInjectionHandlerImpl::HandlePlaceholderRequest(
     WKScriptMessage* message,
     ScriptMessageReplyHandler reply_handler) {
+  if (!rule_service_->IsLoaded()) {
+    pending_placeholder_requests_.push_back(base::BindOnce(
+        &ContentInjectionHandlerImpl::HandlePlaceholderRequest,
+        weak_ptr_factory_.GetWeakPtr(), message, std::move(reply_handler)));
+    return;
+  }
+
   std::string host([message.frameInfo.securityOrigin.host
       cStringUsingEncoding:NSUTF8StringEncoding]);
 
@@ -317,18 +351,25 @@ void ContentInjectionHandlerImpl::HandlePlaceholderRequest(
     return;
   }
 
+  BlockingCategories enabled_categories = ToBlockingCategories(
+      rule_service_->GetRuleManager()->GetBlockingCategoriesForOrigin(
+          url::Origin::Create(GURL(std::string("https://") + host))));
+
   const auto labels = base::SplitStringPiece(host, ".", base::TRIM_WHITESPACE,
                                              base::SPLIT_WANT_NONEMPTY);
-  size_t registry_length =
-      net::registry_controlled_domains::GetCanonicalHostRegistryLength(
-          host, net::registry_controlled_domains::INCLUDE_UNKNOWN_REGISTRIES,
-          net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  auto registry = net::registry_controlled_domains::GetCanonicalHostRegistry(
+      host, net::registry_controlled_domains::INCLUDE_UNKNOWN_REGISTRIES,
+      net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  size_t registry_length = registry.has_value() ? registry->length() : 0;
 
   std::map<std::string,
            std::set<const base::ListValue*, ContentInjectionArgumentsCompare>>
       selected_arguments_lists_per_scriptlet;
 
-  for (auto [group, injection_rules] : injection_rules_) {
+  for (auto [category, injection_rules] : injection_rules_) {
+    if (!enabled_categories.Has(category)) {
+      continue;
+    }
     if (!injection_rules) {
       continue;
     }
@@ -430,9 +471,10 @@ ContentInjectionHandler::~ContentInjectionHandler() = default;
 /*static*/
 std::unique_ptr<ContentInjectionHandler> ContentInjectionHandler::Create(
     web::BrowserState* browser_state,
+    RuleService* rule_service,
     Resources* resources) {
   return std::make_unique<ContentInjectionHandlerImpl>(browser_state,
-                                                       resources);
+                                                       rule_service, resources);
 }
 
 }  // namespace adblock_filter

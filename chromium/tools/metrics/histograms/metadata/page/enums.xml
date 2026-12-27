@@ -291,6 +291,7 @@ chromium-metrics-reviews@google.com.
   <int value="46" label="Multistep Filter"/>
   <int value="47" label="Payments Churned Users"/>
   <int value="48" label="Fake Page Action For Debug"/>
+  <int value="49" label="Wallet Reminder Notice"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ui/page_action/page_action_icon_type.h:PageActionIconType) -->
@@ -360,26 +361,23 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//components/page_load_metrics/browser/observers/paid_content_page_load_metrics_observer.cc:PaidContentState) -->
 
-<!-- LINT.IfChange(PrerenderPrewarmNavigationStatus) -->
+<!-- LINT.IfChange(SearchPrewarmPrerenderCoverageStatus) -->
 
-<enum name="PrerenderPrewarmNavigationStatus">
-  <int value="0" label="Not prewarmed, prerender host not reused"/>
-  <int value="1" label="Not prewarmed, prerender host reused"/>
-  <int value="2" label="Prewarmed, prerender host not reused"/>
-  <int value="3" label="Prewarmed, prerender host reused"/>
+<enum name="SearchPrewarmPrerenderCoverageStatus">
+  <int value="0" label="Prerender activated"/>
+  <int value="1" label="Preload process reused (prewarm)"/>
+  <int value="2"
+      label="Current process reused (in-tab / in-process, e.g. SRP to SRP)"/>
+  <int value="3"
+      label="Current process reused with prewarm (in-tab, in process
+             originally prewarmed)"/>
+  <int value="4" label="Other process reused (from process pool or other tab)"/>
+  <int value="5" label="Cold process allocated"/>
+  <int value="6"
+      label="Blank process reused (empty process of about:blank, NTP, etc.)"/>
 </enum>
 
-<!-- LINT.ThenChange(//components/page_load_metrics/google/browser/prerender_prewarm_navigation_data.h:PrerenderPrewarmNavigationStatus) -->
-
-<!-- LINT.IfChange(PriorPrewarmCommitStatus) -->
-
-<enum name="PriorPrewarmCommitStatus">
-  <int value="0" label="No prewarm triggered"/>
-  <int value="1" label="Prewarm triggered, not committed"/>
-  <int value="2" label="Prewarm triggered, committed"/>
-</enum>
-
-<!-- LINT.ThenChange(//components/page_load_metrics/google/browser/prerender_prewarm_navigation_data.h:PriorPrewarmCommitStatus) -->
+<!-- LINT.ThenChange(//components/page_load_metrics/google/browser/search_prewarm_coverage_status.h:SearchPrewarmPrerenderCoverageStatus) -->
 
 <!-- LINT.IfChange(SoftNavigationPageLoadMetricsObserverState) -->
 

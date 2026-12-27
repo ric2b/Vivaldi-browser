@@ -12,21 +12,66 @@ enum class SearchEngineLogoState;
 namespace content_suggestions {
 
 extern const CGFloat kHintTextScale;
+extern const CGFloat kHintTextScaleUICleanup;
 
 // Bottom margin for the Return to Recent Tab tile.
 extern const CGFloat kReturnToRecentTabSectionBottomMargin;
+
+// Constants for the `kNewTabPageUICleanup` feature arms.
+// Tight Padding Arm.
+extern const CGFloat kLogoTopPaddingTight;
+extern const CGFloat kLogoToFakeboxPaddingTight;
+extern const CGFloat kDoodleTopPaddingTight;
+extern const CGFloat kDoodleToFakeboxPaddingTight;
+extern const CGFloat kMostVisitedTopPaddingTight;
+
+// Medium Padding Arm.
+extern const CGFloat kLogoTopPaddingMedium;
+extern const CGFloat kLogoToFakeboxPaddingMedium;
+extern const CGFloat kDoodleTopPaddingMedium;
+extern const CGFloat kDoodleToFakeboxPaddingMedium;
+extern const CGFloat kMostVisitedTopPaddingMedium;
+
+// Preferred Padding Arm.
+extern const CGFloat kLogoTopPaddingPreferred;
+extern const CGFloat kLogoToFakeboxPaddingPreferred;
+extern const CGFloat kDoodleTopPaddingPreferred;
+extern const CGFloat kDoodleToFakeboxPaddingPreferred;
+extern const CGFloat kMostVisitedTopPaddingPreferred;
+
+// Control Padding.
+extern const CGFloat kQuickActionsTopPaddingControl;
+extern const CGFloat kMostVisitedTopPaddingControl;
+extern const CGFloat kReducedModuleSpacingControl;
+
+// Regular x Regular (iPad) Padding.
+extern const CGFloat kLogoTopPaddingRegularXRegular;
+extern const CGFloat kDoodleTopPaddingRegularXRegular;
+extern const CGFloat kLogoToFakeboxPaddingRegularXRegular;
+extern const CGFloat kQuickActionsTopPaddingRegularXRegular;
+
+// Shared spacing constants.
+extern const CGFloat kQuickActionsTopPadding;
+extern const CGFloat kReducedModuleSpacing;
+extern const CGFloat kNTPShrunkLogoSearchFieldBottomPadding;
 
 // Returns the proper height for the doodle, based on `logo_state`. The
 // SizeClass of the `trait_collection` of the view displaying the doodle is used
 // in the computation.
 CGFloat DoodleHeight(SearchEngineLogoState logo_state,
                      UITraitCollection* trait_collection);
-// Returns the proper margin to the top of the header for the doodle.
+// Legacy helper. Use `LogoTopPadding` instead. Returns the proper margin to the
+// top of the header for the doodle.
+// TODO(crbug.com/542594099): Remove legacy helpers once
+// `kNewTabPageUICleanup` is launched.
 CGFloat DoodleTopMargin(SearchEngineLogoState logo_state,
                         UITraitCollection* trait_collection);
 // Returns the height of the separator line below the omnibox.
 CGFloat HeaderSeparatorHeight();
-// Returns the proper margin to the bottom of the doodle for the search field.
+// Legacy helper. Use `LogoToFakeboxPadding` instead. Returns the proper margin
+// to the bottom of the doodle for the search field.
+// TODO(crbug.com/542594099): Remove legacy helpers once
+// `kNewTabPageUICleanup` is launched.
 CGFloat SearchFieldTopMargin(SearchEngineLogoState logo_state);
 // Returns the height of the Fake Omnibox on Home when it is not scrolled.
 CGFloat FakeOmniboxHeight();
@@ -38,12 +83,45 @@ CGFloat FakeToolbarHeight();
 // The SizeClass of the `traitCollection` of the view displaying the search
 // field is used in the computation.
 CGFloat SearchFieldWidth(CGFloat width, UITraitCollection* trait_collection);
-// Returns the expected height of the header, based on `logo_state`.
+// Returns the expected height of the header, based on `logo_state` and whether
+// AIM is allowed (`aim_allowed`).
 CGFloat HeightForLogoHeader(SearchEngineLogoState logo_state,
-                            UITraitCollection* trait_collection);
+                            UITraitCollection* trait_collection,
+                            bool aim_allowed = false);
 // Returns the bottom padding for the header. This represents the spacing
 // between the fake omnibox and the content suggestions tiles.
 CGFloat HeaderBottomPadding(UITraitCollection* trait_collection);
+
+// Spacing helper methods for `kNewTabPageUICleanup` and `kAimButtonRefactor`
+// experiment arms.
+// Returns padding above the Google logo/doodle based on the enabled arm and
+// size class. If `aim_allowed` is true, accounts for header space
+// redistribution.
+CGFloat LogoTopPadding(SearchEngineLogoState logo_state,
+                       UITraitCollection* trait_collection,
+                       bool aim_allowed = false);
+// Returns padding between the Google logo/doodle and fakebox based on the
+// enabled arm and size class.
+CGFloat LogoToFakeboxPadding(SearchEngineLogoState logo_state,
+                             UITraitCollection* trait_collection);
+// Returns top padding for Quick Actions based on the enabled arm and size
+// class.
+CGFloat QuickActionsTopPadding(UITraitCollection* trait_collection);
+// Returns whether the vertical space above the logo and below the fakebox
+// should be redistributed for `kAimButtonRefactor` arms where the Quick Actions
+// row is removed. Requires `aim_allowed` to be true.
+bool ShouldRedistributeHeaderSpace(bool aim_allowed);
+
+// Returns the bottom spacing below the header (above the first module) when
+// Quick Actions is removed by `kAimButtonRefactor`.
+CGFloat RedistributedHeaderBottomSpacing(UITraitCollection* trait_collection);
+// Returns top padding for Most Visited Tiles based on the enabled arm and size
+// class.
+CGFloat MostVisitedTopPadding(UITraitCollection* trait_collection);
+// Returns reduced spacing used between the MVT, Magic Stack, and Discover Feed
+// based on the enabled arm.
+CGFloat ReducedModuleSpacing();
+
 // Configure the `search_hint_label` for the fake omnibox.  `hintLabelContainer`
 // is added to the `search_tab_target` with autolayout and `search_hint_label`
 // is added to `hintLabelContainer` with autoresizing.  This is done due to the
@@ -64,9 +142,6 @@ void ConfigureLensButtonAppearance(UIButton* lens_button,
 // Configure the `lens_button` new badge's alpha.
 void ConfigureLensButtonWithNewBadgeAlpha(UIButton* lens_button,
                                           CGFloat new_badge_alpha);
-
-// Returns the nearest ancestor of `view` that is kind of `of_class`.
-UIView* NearestAncestor(UIView* view, Class of_class);
 
 // Returns the color of the search hint label in the fakebox.
 UIColor* SearchHintLabelColor();

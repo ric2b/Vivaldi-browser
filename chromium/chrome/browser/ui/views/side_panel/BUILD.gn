@@ -13,15 +13,8 @@ source_set("side_panel") {
     "bookmarks/bookmarks_side_panel_coordinator.h",
     "comments/comments_side_panel_coordinator.cc",
     "comments/comments_side_panel_coordinator.h",
-    "customize_chrome/customize_chrome_utils.cc",
-    "customize_chrome/customize_chrome_utils.h",
-    "customize_chrome/side_panel_controller_views.cc",
-    "customize_chrome/side_panel_controller_views.h",
-    "extensions/extension_side_panel_coordinator.cc",
-    "extensions/extension_side_panel_coordinator.h",
-    "extensions/extension_side_panel_manager.cc",
-    "extensions/extension_side_panel_manager.h",
-    "extensions/extension_side_panel_utils.cc",
+    "extensions/extension_side_panel_action_item_util.cc",
+    "extensions/extension_side_panel_action_item_util.h",
     "history/history_side_panel_coordinator.cc",
     "history/history_side_panel_coordinator.h",
     "history_clusters/history_clusters_side_panel_controller.cc",
@@ -40,6 +33,8 @@ source_set("side_panel") {
     "reading_list/reading_list_side_panel_coordinator.h",
     "side_panel.cc",
     "side_panel.h",
+    "side_panel_animation_content_view.cc",
+    "side_panel_animation_content_view.h",
     "side_panel_coordinator.cc",
     "side_panel_coordinator.h",
     "side_panel_header.cc",
@@ -68,21 +63,21 @@ source_set("side_panel") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/actions:actions_headers",
     "//chrome/browser/ui/color:color_headers",
-    "//chrome/browser/ui/customize_chrome",
     "//chrome/browser/ui/tabs:tab_model",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
     "//chrome/browser/ui/webui/new_tab_footer",
-    "//chrome/browser/ui/webui/side_panel/customize_chrome",
     "//chrome/browser/ui/webui/side_panel/reading_list",
     "//chrome/common",
     "//chrome/common/read_anything:mojo_bindings",
     "//components/omnibox/browser",
+    "//components/performance_manager",
     "//components/prefs",
     "//components/search_engines",
     "//content/public/browser",
     "//ui/actions:actions_headers",
     "//ui/base",
     "//ui/base/mojom:ui_base_types",
+    "//ui/base/unowned_user_data",
     "//ui/color:color_headers",
     "//ui/gfx",
     "//ui/gfx/animation",
@@ -119,6 +114,7 @@ source_set("side_panel") {
     "//chrome/browser/themes",
     "//chrome/browser/ui:browser_actions",
     "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/actions",
     "//chrome/browser/ui/animation",
@@ -132,12 +128,13 @@ source_set("side_panel") {
     "//chrome/browser/ui/user_education",
     "//chrome/browser/ui/views:layout_provider",
     "//chrome/browser/ui/views/animations",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:themed_background",
     "//chrome/browser/ui/views/interaction",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/side_panel/bookmarks",
     "//chrome/browser/ui/webui/side_panel/comments",
-    "//chrome/browser/ui/webui/side_panel/customize_chrome:customize_chrome_ui",
     "//chrome/browser/ui/webui/side_panel/history",
     "//chrome/browser/ui/webui/side_panel/history_clusters",
     "//chrome/browser/ui/webui/side_panel/tabs_from_other_devices",
@@ -183,18 +180,16 @@ source_set("side_panel") {
     "//ui/webui",
   ]
 
-  if (enable_extensions) {
+  if (enable_extensions_core) {
     public_deps += [
       "//extensions/browser",
       "//extensions/common",
     ]
-    deps += [ "//chrome/common/extensions/api" ]
+    deps += [
+      "//chrome/browser/ui/views/extensions:extensions_container_views",
+      "//chrome/common/extensions/api",
+    ]
   }
 
-  allow_circular_includes_from = [
-    "//chrome/browser/ui/views/toolbar",
-    "//chrome/browser/ui/customize_chrome",
-    "//chrome/browser/ui/side_panel:side_panel",
-    "//chrome/browser/glic",
-  ]
+  allow_circular_includes_from = [ "//chrome/browser/glic" ]
 }

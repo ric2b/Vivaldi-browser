@@ -93,9 +93,13 @@ BASE_FEATURE(kDoubleClickMenu,
              "VivaldiDoubleClickMenu",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kFollowTheme,
+             "VivaldiFollowTheme",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kHorizontalPinnedTabs,
              "VivaldiHorizontalPinnedTabs",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCssMods, "VivaldiCssMods", base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -105,30 +109,30 @@ BASE_FEATURE(kChromePages,
 
 BASE_FEATURE(kInternalPageReaderMode,
              "VivaldiInternalPageReaderMode",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kLocalCalculator,
-             "VivaldiLocalCalculator",
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kNoteEditor,
              "VivaldiNewNoteEditor",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kSettings20,
-             "VivaldiSettings20",
+BASE_FEATURE(kSettings30,
+             "VivaldiSettings30",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kToolbarOverflow,
              "VivaldiToolbarOverflow",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kVivaldiStackMapping,
+             "VivaldiStackMapping",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_IOS)
 // iOS specific feature flags should be delcared within this block.
 
 BASE_FEATURE(kVivaldiIOSCopySanitizedLink,
              "VivaldiIOSCopySanitizedLink",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsVivaldiIOSCopySanitizedLinkEnabled() {
   return base::FeatureList::IsEnabled(kVivaldiIOSCopySanitizedLink);
@@ -152,7 +156,7 @@ BASE_FEATURE(kCinemaMode,
 
 BASE_FEATURE(kVivaldiUseNewUrlSanitizer,
              "VivaldiUseNewUrlSanitizer",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kMailSavingAttachments,
              "VivaldiSavingMailAttachments",

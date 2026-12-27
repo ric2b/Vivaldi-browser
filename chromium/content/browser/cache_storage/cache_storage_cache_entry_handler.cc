@@ -142,15 +142,24 @@ class EntryReaderImpl : public storage::mojom::BlobDataItemReader {
     // Use a WrappedIOBuffer so that the DiskCacheBlobEntry writes directly
     // to the BigBuffer without a copy.
     int length = blob_entry_->GetSize(side_data_disk_cache_index_);
+    if (length <= 0) {
+      std::move(callback).Run(length, mojo_base::BigBuffer());
+      return;
+    }
     mojo_base::BigBuffer output_buf(static_cast<size_t>(length));
     auto wrapped_buf = base::MakeRefCounted<net::WrappedIOBuffer>(output_buf);
 
     auto split_callback = base::SplitOnceCallback(base::BindOnce(
-        [](mojo_base::BigBuffer output_buf, ReadSideDataCallback callback,
-           int result) {
+        [](int expected_length, mojo_base::BigBuffer output_buf,
+           ReadSideDataCallback callback, int result) {
+          if (result != expected_length) {
+            std::move(callback).Run(result < 0 ? result : net::ERR_FAILED,
+                                    mojo_base::BigBuffer());
+            return;
+          }
           std::move(callback).Run(result, std::move(output_buf));
         },
-        std::move(output_buf), std::move(callback)));
+        length, std::move(output_buf), std::move(callback)));
 
     uint64_t offset = 0;
     int result =
@@ -328,7 +337,8 @@ CacheStorageCacheEntryHandler::CreateDiskCacheBlobEntry(
       base::MakeRefCounted<CacheStorageCacheEntryHandler::DiskCacheBlobEntry>(
           base::PassKey<CacheStorageCacheEntryHandler>(), GetWeakPtr(),
           std::move(cache_handle), std::move(disk_cache_entry));
-  DCHECK_EQ(blob_entries_.count(blob_entry.get()), 0u);
+  CHECK_EQ(blob_entries_.count(blob_entry.get()), 0u,
+           base::NotFatalUntil::M158);
   blob_entries_.insert(blob_entry.get());
   return blob_entry;
 }
@@ -349,6 +359,8 @@ void CacheStorageCacheEntryHandler::InvalidateDiskCacheBlobEntrys() {
 void CacheStorageCacheEntryHandler::EraseDiskCacheBlobEntry(
     DiskCacheBlobEntry* blob_entry) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // TODO(crbug.com/570546905): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
   DCHECK_NE(blob_entries_.count(blob_entry), 0u);
   blob_entries_.erase(blob_entry);
 }

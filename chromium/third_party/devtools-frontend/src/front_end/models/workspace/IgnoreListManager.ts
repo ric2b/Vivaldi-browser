@@ -47,6 +47,42 @@ export interface IgnoreListGeneralRules {
   isCurrentlyIgnoreListed?: boolean;
 }
 
+export const skipStackFramesPatternSettingDescriptor: Common.Settings.SettingDescriptor<string> = {
+  name: 'skip-stack-frames-pattern',
+  type: Common.Settings.SettingType.REGEX,
+  defaultValue: '/node_modules/|^node:',
+  storageType: Common.Settings.SettingStorageType.SYNCED,
+};
+
+export const skipContentScriptsSettingDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+  name: 'skip-content-scripts',
+  type: Common.Settings.SettingType.BOOLEAN,
+  defaultValue: true,
+  storageType: Common.Settings.SettingStorageType.SYNCED,
+};
+
+export const automaticallyIgnoreListKnownThirdPartyScriptsSettingDescriptor:
+    Common.Settings.SettingDescriptor<boolean> = {
+  name: 'automatically-ignore-list-known-third-party-scripts',
+  type: Common.Settings.SettingType.BOOLEAN,
+  defaultValue: true,
+  storageType: Common.Settings.SettingStorageType.SYNCED,
+};
+
+export const skipAnonymousScriptsSettingDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+  name: 'skip-anonymous-scripts',
+  type: Common.Settings.SettingType.BOOLEAN,
+  defaultValue: false,
+  storageType: Common.Settings.SettingStorageType.SYNCED,
+};
+
+export const enableIgnoreListingSettingDescriptor: Common.Settings.SettingDescriptor<boolean> = {
+  name: 'enable-ignore-listing',
+  type: Common.Settings.SettingType.BOOLEAN,
+  defaultValue: true,
+  storageType: Common.Settings.SettingStorageType.SYNCED,
+};
+
 export class IgnoreListManager extends Common.ObjectWrapper.ObjectWrapper<EventTypes> implements
     SDK.TargetManager.SDKModelObserver<SDK.DebuggerModel.DebuggerModel> {
   readonly #settings: Common.Settings.Settings;
@@ -70,12 +106,12 @@ export class IgnoreListManager extends Common.ObjectWrapper.ObjectWrapper<EventT
     this.#targetManager.addModelListener(
         SDK.RuntimeModel.RuntimeModel, SDK.RuntimeModel.Events.ExecutionContextDestroyed,
         this.onExecutionContextDestroyed, this, {scoped: true});
-    this.#settings.moduleSetting('skip-stack-frames-pattern').addChangeListener(this.patternChanged.bind(this));
-    this.#settings.moduleSetting('skip-content-scripts').addChangeListener(this.patternChanged.bind(this));
-    this.#settings.moduleSetting('automatically-ignore-list-known-third-party-scripts')
+    this.#settings.resolve(skipStackFramesPatternSettingDescriptor).addChangeListener(this.patternChanged.bind(this));
+    this.#settings.resolve(skipContentScriptsSettingDescriptor).addChangeListener(this.patternChanged.bind(this));
+    this.#settings.resolve(automaticallyIgnoreListKnownThirdPartyScriptsSettingDescriptor)
         .addChangeListener(this.patternChanged.bind(this));
-    this.#settings.moduleSetting('enable-ignore-listing').addChangeListener(this.patternChanged.bind(this));
-    this.#settings.moduleSetting('skip-anonymous-scripts').addChangeListener(this.patternChanged.bind(this));
+    this.#settings.resolve(enableIgnoreListingSettingDescriptor).addChangeListener(this.patternChanged.bind(this));
+    this.#settings.resolve(skipAnonymousScriptsSettingDescriptor).addChangeListener(this.patternChanged.bind(this));
 
     this.#targetManager.observeModels(SDK.DebuggerModel.DebuggerModel, this);
   }
@@ -92,7 +128,9 @@ export class IgnoreListManager extends Common.ObjectWrapper.ObjectWrapper<EventT
       Root.DevToolsContext.globalInstance().set(
           IgnoreListManager,
           new IgnoreListManager(
+              // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
               opts.settings ?? Common.Settings.Settings.instance(),
+              // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
               opts.targetManager ?? SDK.TargetManager.TargetManager.instance()));
     }
 
@@ -160,7 +198,7 @@ export class IgnoreListManager extends Common.ObjectWrapper.ObjectWrapper<EventT
   }
 
   private getSkipStackFramesPatternSetting(): Common.Settings.RegExpSetting {
-    return this.#settings.moduleSetting('skip-stack-frames-pattern') as Common.Settings.RegExpSetting;
+    return this.#settings.resolve(skipStackFramesPatternSettingDescriptor) as Common.Settings.RegExpSetting;
   }
 
   private setIgnoreListPatterns(debuggerModel: SDK.DebuggerModel.DebuggerModel): Promise<boolean> {
@@ -322,57 +360,57 @@ export class IgnoreListManager extends Common.ObjectWrapper.ObjectWrapper<EventT
   }
 
   get enableIgnoreListing(): boolean {
-    return this.#settings.moduleSetting('enable-ignore-listing').get();
+    return this.#settings.resolve(enableIgnoreListingSettingDescriptor).get();
   }
 
   set enableIgnoreListing(value: boolean) {
-    this.#settings.moduleSetting('enable-ignore-listing').set(value);
+    this.#settings.resolve(enableIgnoreListingSettingDescriptor).set(value);
   }
 
   get skipContentScripts(): boolean {
-    return this.enableIgnoreListing && this.#settings.moduleSetting('skip-content-scripts').get();
+    return this.enableIgnoreListing && this.#settings.resolve(skipContentScriptsSettingDescriptor).get();
   }
 
   get skipAnonymousScripts(): boolean {
-    return this.enableIgnoreListing && this.#settings.moduleSetting('skip-anonymous-scripts').get();
+    return this.enableIgnoreListing && this.#settings.resolve(skipAnonymousScriptsSettingDescriptor).get();
   }
 
   get automaticallyIgnoreListKnownThirdPartyScripts(): boolean {
     return this.enableIgnoreListing &&
-        this.#settings.moduleSetting('automatically-ignore-list-known-third-party-scripts').get();
+        this.#settings.resolve(automaticallyIgnoreListKnownThirdPartyScriptsSettingDescriptor).get();
   }
 
   ignoreListContentScripts(): void {
     if (!this.enableIgnoreListing) {
       this.enableIgnoreListing = true;
     }
-    this.#settings.moduleSetting('skip-content-scripts').set(true);
+    this.#settings.resolve(skipContentScriptsSettingDescriptor).set(true);
   }
 
   unIgnoreListContentScripts(): void {
-    this.#settings.moduleSetting('skip-content-scripts').set(false);
+    this.#settings.resolve(skipContentScriptsSettingDescriptor).set(false);
   }
 
   ignoreListAnonymousScripts(): void {
     if (!this.enableIgnoreListing) {
       this.enableIgnoreListing = true;
     }
-    this.#settings.moduleSetting('skip-anonymous-scripts').set(true);
+    this.#settings.resolve(skipAnonymousScriptsSettingDescriptor).set(true);
   }
 
   unIgnoreListAnonymousScripts(): void {
-    this.#settings.moduleSetting('skip-anonymous-scripts').set(false);
+    this.#settings.resolve(skipAnonymousScriptsSettingDescriptor).set(false);
   }
 
   ignoreListThirdParty(): void {
     if (!this.enableIgnoreListing) {
       this.enableIgnoreListing = true;
     }
-    this.#settings.moduleSetting('automatically-ignore-list-known-third-party-scripts').set(true);
+    this.#settings.resolve(automaticallyIgnoreListKnownThirdPartyScriptsSettingDescriptor).set(true);
   }
 
   unIgnoreListThirdParty(): void {
-    this.#settings.moduleSetting('automatically-ignore-list-known-third-party-scripts').set(false);
+    this.#settings.resolve(automaticallyIgnoreListKnownThirdPartyScriptsSettingDescriptor).set(false);
   }
 
   ignoreListURL(url: Platform.DevToolsPath.UrlString): void {

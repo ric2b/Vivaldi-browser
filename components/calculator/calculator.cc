@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <limits>
+#include <sstream>
 #include <string>
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -12,6 +14,10 @@
 namespace vivaldi::calculator {
 
 namespace {
+
+constexpr std::string_view kMathFuncs[] = {
+    "sqrt", "abs", "ceil", "floor", "round", "trunc", "length",
+    "cos",  "sin", "tan",  "log10", "log",   "ln"};
 
 void SkipSpaces(const std::string& expr, size_t& pos);
 std::optional<double> ParseTernary(const std::string& expr, size_t& pos);
@@ -74,14 +80,11 @@ std::optional<double> ParseFactor(const std::string& expr, size_t& pos) {
   double parsed_val = 0.0;
   bool has_val = false;
 
-  std::string funcs[] = {"sqrt",  "abs",    "ceil", "floor", "round",
-                         "trunc", "length", "cos",  "sin",   "tan",
-                         "log10", "log",    "ln"};
   bool matched_func = false;
 
-  for (const auto& func : funcs) {
+  for (const auto& func : kMathFuncs) {
     if (pos + func.length() <= expr.length() &&
-        expr.substr(pos, func.length()) == func) {
+        std::string_view(expr).substr(pos, func.length()) == func) {
       pos += func.length();
       std::optional<double> inner = ParseFactor(expr, pos);
       if (!inner)
@@ -303,9 +306,35 @@ std::string NormalizeMathQuery(std::string query) {
   return query;
 }
 
+bool IsPhoneNumber(const std::string& query) {
+  std::string_view trimmed = base::TrimWhitespaceASCII(query, base::TRIM_ALL);
+
+  if (trimmed.empty() || trimmed.front() != '+') {
+    return false;
+  }
+
+  for (size_t i = 1; i < trimmed.length(); i++) {
+    char c = trimmed[i];
+    if (c >= '0' && c <= '9') {
+      continue;
+    }
+    if (c == ' ') {
+      continue;  // Only spaces allowed now.
+    }
+
+    return false;
+  }
+
+  return true;
+}
+
 }  // namespace
 
 bool IsMathQuery(const std::string& query) {
+  if (IsPhoneNumber(query)) {
+    return false;
+  }
+
   std::string normalized = NormalizeMathQuery(query);
   bool has_operand = false;
   bool has_operator = false;
@@ -318,8 +347,19 @@ bool IsMathQuery(const std::string& query) {
                c == ':') {
       has_operator = true;
     } else if (std::isalpha(c)) {
-      has_operator = true;
       has_operand = true;
+    }
+  }
+
+  // Explicitly check for functions.
+  // If a string like "sqrt9" or "sin 0" is used, the function itself acts as
+  // the operator.
+  if (!has_operator) {
+    for (const auto& func : kMathFuncs) {
+      if (normalized.find(func) != std::string::npos) {
+        has_operator = true;
+        break;
+      }
     }
   }
 
@@ -348,9 +388,22 @@ std::optional<double> Evaluate(const std::string& expression) {
 
   double rounded_value = result.value();
   if (std::isfinite(rounded_value)) {
-    double rounded = std::round(rounded_value * 1e13) / 1e13;
-    if (std::abs(rounded_value - rounded) < 1e-14) {
-      rounded_value = rounded;
+    // Force floating-point values below 1e-14 to 0.0.
+    if (std::abs(rounded_value) < 1e-14) {
+      rounded_value = 0.0;
+    } else {
+      if (std::trunc(rounded_value) != rounded_value) {
+        // Clean up floating-point on larger numbers and decimals
+        // without overflowing hardware limits.
+        std::ostringstream oss;
+        oss.imbue(std::locale::classic());  // standard '.' decimal globally
+        oss << std::setprecision(9) << rounded_value;
+
+        double cleaned_val = 0.0;
+        if (base::StringToDouble(oss.str(), &cleaned_val)) {
+          rounded_value = cleaned_val;
+        }
+      }
     }
   }
 

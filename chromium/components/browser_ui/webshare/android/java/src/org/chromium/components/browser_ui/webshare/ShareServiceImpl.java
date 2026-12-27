@@ -9,7 +9,6 @@ import static org.chromium.build.NullUtil.assumeNonNull;
 import android.content.ComponentName;
 import android.net.Uri;
 
-import org.chromium.base.Callback;
 import org.chromium.base.FileProviderUtils;
 import org.chromium.base.FileUtils;
 import org.chromium.base.Log;
@@ -121,6 +120,12 @@ public class ShareServiceImpl implements ShareService {
         boolean canShare();
 
         /**
+         * Consumes transient user activation in the frame tree, returning true if an active
+         * transient user activation was consumed.
+         */
+        boolean consumeTransientUserActivation();
+
+        /**
          * Overridden by the embedder to execute the share.
          *
          * @param params the share data.
@@ -179,6 +184,11 @@ public class ShareServiceImpl implements ShareService {
                 mDelegate.terminateRendererDueToBadMessage(11); // RFH_INVALID_WEB_FRAME_URL
                 return;
             }
+        }
+
+        if (!mDelegate.consumeTransientUserActivation()) {
+            callback.call(ShareError.PERMISSION_DENIED);
+            return;
         }
 
         ShareParams.TargetChosenCallback innerCallback =
@@ -268,14 +278,11 @@ public class ShareServiceImpl implements ShareService {
                 mCollator =
                         new SharedFileCollator(
                                 files.length,
-                                new Callback<Boolean>() {
-                                    @Override
-                                    public void onResult(Boolean success) {
-                                        if (success) {
-                                            mDelegate.share(paramsBuilder.build());
-                                        } else {
-                                            callback.call(ShareError.INTERNAL_ERROR);
-                                        }
+                                success -> {
+                                    if (success) {
+                                        mDelegate.share(paramsBuilder.build());
+                                    } else {
+                                        callback.call(ShareError.INTERNAL_ERROR);
                                     }
                                 });
                 return true;

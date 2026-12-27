@@ -27,6 +27,7 @@ import androidx.activity.ComponentActivity;
 import androidx.core.pip.PictureInPictureDelegate;
 import androidx.lifecycle.Lifecycle;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -40,6 +41,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.Callback;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.actor.ui.ActorPictureInPictureOverlayCoordinator;
@@ -62,7 +64,6 @@ import java.util.function.Supplier;
 
 /** Unit tests for {@link ActorPictureInPictureController}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ActorPictureInPictureControllerTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Mock private Profile mProfile;
@@ -126,6 +127,11 @@ public class ActorPictureInPictureControllerTest {
         when(mLifecycle.getCurrentState()).thenReturn(Lifecycle.State.RESUMED);
     }
 
+    @After
+    public void tearDown() {
+        DeviceInfo.resetIsDesktopForTesting();
+    }
+
     private ActorTask createMockActorTask(int taskId, String title, @ActorTaskState int state) {
         ActorTask mockTask = mock(ActorTask.class);
         when(mockTask.getId()).thenReturn(taskId);
@@ -136,6 +142,22 @@ public class ActorPictureInPictureControllerTest {
         when(mActorService.getActiveTasksCount()).thenReturn(1);
         when(mActorService.getTask(taskId)).thenReturn(mockTask);
         return mockTask;
+    }
+
+    @Test
+    public void testShouldEnterPip_Desktop_ReturnsFalse() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        when(mActorService.getActiveTasksCount()).thenReturn(1);
+
+        assertFalse(mController.shouldEnterPip());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    public void testShouldEnterPip_Tablet_ReturnsTrue() {
+        when(mActorService.getActiveTasksCount()).thenReturn(1);
+
+        assertTrue(mController.shouldEnterPip());
     }
 
     @Test
@@ -167,6 +189,9 @@ public class ActorPictureInPictureControllerTest {
 
     @Test
     public void testOnPictureInPictureEvent_Entered_ShowsOverlay() {
+        ActorForegroundServiceManager manager = mock(ActorForegroundServiceManager.class);
+        ActorForegroundServiceManager.setInstanceForTesting(manager);
+
         createMockActorTask(101, "Test Title", ActorTaskState.ACTING);
         mController.onPictureInPictureEvent(PictureInPictureDelegate.Event.ENTERED, null);
 
@@ -174,6 +199,7 @@ public class ActorPictureInPictureControllerTest {
         verify(mMockCoordinator).updateTitle("Test Title");
         verify(mMockCoordinator).updateStatus(ActorTaskState.ACTING);
         verify(mMockCoordinator, never()).destroy();
+        verify(manager).resendWorkingNotifications();
     }
 
     @Test
@@ -371,7 +397,6 @@ public class ActorPictureInPictureControllerTest {
 
     @Test
     public void testAttemptPictureInPicture_NoTasks() {
-
         mController.attemptPictureInPicture();
 
         verify(mActivity, never()).enterPictureInPictureMode();

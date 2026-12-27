@@ -6,6 +6,46 @@ import("//ios/build/config.gni")
 import("//ios/features.gni")
 import("//ios/web/public/js_messaging/optimize_ts.gni")
 
+source_set("user_population_helper") {
+  sources = [
+    "user_population_helper.h",
+    "user_population_helper.mm",
+  ]
+  deps = [
+    "//components/prefs",
+    "//components/safe_browsing/core/browser",
+    "//components/safe_browsing/core/browser/sync",
+    "//components/signin/public/identity_manager",
+    "//components/sync/service",
+    "//ios/chrome/browser/policy/model",
+    "//ios/chrome/browser/shared/model/application_context",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/signin/model",
+    "//ios/chrome/browser/sync/model",
+  ]
+}
+
+source_set("verdict_cache_manager_factory") {
+  sources = [
+    "verdict_cache_manager_factory.h",
+    "verdict_cache_manager_factory.mm",
+  ]
+  deps = [
+    "//base",
+    "//components/keyed_service/core",
+    "//components/keyed_service/ios",
+    "//components/prefs",
+    "//components/safe_browsing/core/browser:verdict_cache_manager",
+    "//components/safe_browsing/core/browser/sync",
+    "//components/sync/service",
+    "//ios/chrome/browser/content_settings/model",
+    "//ios/chrome/browser/history/model",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
+    "//ios/chrome/browser/sync/model",
+  ]
+}
+
 source_set("model") {
   sources = [
     "chrome_enterprise_url_lookup_service_factory.h",
@@ -33,14 +73,15 @@ source_set("model") {
     "safe_browsing_helper_factory.mm",
     "safe_browsing_metrics_collector_factory.h",
     "safe_browsing_metrics_collector_factory.mm",
-    "user_population_helper.h",
-    "user_population_helper.mm",
     "v5_get_hash_protocol_manager_factory.h",
     "v5_get_hash_protocol_manager_factory.mm",
     "v5_search_hashes_cache_factory.h",
     "v5_search_hashes_cache_factory.mm",
-    "verdict_cache_manager_factory.h",
-    "verdict_cache_manager_factory.mm",
+  ]
+
+  public_deps = [
+    ":user_population_helper",
+    ":verdict_cache_manager_factory",
   ]
 
   deps = [
@@ -51,15 +92,18 @@ source_set("model") {
     "//components/feature_engagement/public",
     "//components/feature_engagement/public:feature_constants",
     "//components/keyed_service/core",
+    "//components/keyed_service/ios",
     "//components/omnibox/common",
+    "//components/optimization_guide/core",
     "//components/password_manager/core/browser",
     "//components/password_manager/core/browser/password_store:password_store_interface",
     "//components/password_manager/core/browser/ui",
     "//components/prefs",
     "//components/safe_browsing/core/browser",
+    "//components/safe_browsing/core/browser:intelligent_scan_delegate",
     "//components/safe_browsing/core/browser:safe_browsing_metrics_collector",
     "//components/safe_browsing/core/browser:verdict_cache_manager",
-    "//components/safe_browsing/core/browser/db:v4_protocol_manager_util",
+    "//components/safe_browsing/core/browser/db:sb_protocol_manager_util",
     "//components/safe_browsing/core/browser/db:v5_get_hash_protocol_manager",
     "//components/safe_browsing/core/browser/db:v5_search_hashes_cache",
     "//components/safe_browsing/core/browser/hashprefix_realtime:hash_realtime_service",
@@ -71,9 +115,12 @@ source_set("model") {
     "//components/safe_browsing/core/common:features",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
     "//components/safe_browsing/core/common/hashprefix_realtime:hash_realtime_utils",
+    "//components/safe_browsing/core/common/phishing_classifier",
+    "//components/safe_browsing/core/common/proto:client_model_proto",
     "//components/safe_browsing/core/common/proto:csd_proto",
     "//components/safe_browsing/ios/browser:allow_list",
     "//components/safe_browsing/ios/browser/password_protection",
+    "//components/safe_browsing/ios/browser/web_ui",
     "//components/security_interstitials/core",
     "//components/security_interstitials/core:unsafe_resource",
     "//components/signin/public/identity_manager",
@@ -89,14 +136,17 @@ source_set("model") {
     "//ios/chrome/browser/enterprise/connectors/reporting",
     "//ios/chrome/browser/feature_engagement/model",
     "//ios/chrome/browser/history/model",
+    "//ios/chrome/browser/optimization_guide/model",
     "//ios/chrome/browser/passwords/model:store_factory",
     "//ios/chrome/browser/policy/model",
     "//ios/chrome/browser/prerender/model",
+    "//ios/chrome/browser/safe_browsing/model/client_side_detection",
     "//ios/chrome/browser/shared/model/application_context",
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
     "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/signin/model",
+    "//ios/chrome/browser/snapshots/model",
     "//ios/chrome/browser/sync/model",
     "//ios/components/security_interstitials",
     "//ios/components/security_interstitials/safe_browsing",
@@ -133,6 +183,43 @@ source_set("infobar_delegate") {
   ]
 }
 
+source_set("eg_test_support+eg2") {
+  configs += [ "//build/config/ios:xctest_config" ]
+  testonly = true
+  sources = [
+    "safe_browsing_app_interface.h",
+    "safe_browsing_app_interface_stub.mm",
+  ]
+  deps = [ "//ios/testing/earl_grey:eg_test_support+eg2" ]
+}
+
+source_set("eg_app_support+eg2") {
+  testonly = true
+  sources = [
+    "safe_browsing_app_interface.h",
+    "safe_browsing_app_interface.mm",
+  ]
+  deps = [
+    ":model",
+    ":verdict_cache_manager_factory",
+    "//base",
+    "//base/test:test_support",
+    "//components/safe_browsing/core/browser",
+    "//components/safe_browsing/core/browser:verdict_cache_manager",
+    "//components/safe_browsing/core/common/phishing_classifier",
+    "//components/safe_browsing/core/common/proto:csd_proto",
+    "//components/safe_browsing/ios/browser:client_side_detection_images_cache",
+    "//ios/chrome/browser/safe_browsing/model/client_side_detection",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/test/app:test_support",
+    "//ios/components/security_interstitials/safe_browsing",
+    "//ios/web/public",
+    "//services/network:test_support",
+    "//services/network/public/cpp",
+    "//url",
+  ]
+}
+
 source_set("eg2_tests") {
   configs += [ "//build/config/ios:xctest_config" ]
   testonly = true
@@ -141,6 +228,7 @@ source_set("eg2_tests") {
     "safe_browsing_egtest.mm",
   ]
   deps = [
+    ":eg_test_support+eg2",
     "//base",
     "//components/enterprise/common/proto:browser_events_proto",
     "//components/enterprise/common/proto:chrome_reporting_entity",
@@ -150,6 +238,7 @@ source_set("eg2_tests") {
     "//components/policy/core/common:common_constants",
     "//components/safe_browsing/core/common",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
+    "//components/safe_browsing/core/common/proto:csd_proto",
     "//components/strings",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/bookmarks/model:bookmark_storage_type",
@@ -197,6 +286,7 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//components/enterprise:test_support",
     "//components/enterprise/connectors/core",
+    "//components/optimization_guide/core:prediction",
     "//components/password_manager/core/browser",
     "//components/password_manager/core/browser:test_support",
     "//components/policy/core/common:common_constants",
@@ -210,9 +300,14 @@ source_set("unit_tests") {
     "//components/safe_browsing/core/browser/realtime:enterprise_url_lookup_service",
     "//components/safe_browsing/core/browser/realtime:url_lookup_service",
     "//components/safe_browsing/core/browser/realtime:url_lookup_service_base",
+    "//components/safe_browsing/core/browser/sync",
     "//components/safe_browsing/core/common",
+    "//components/safe_browsing/core/common:features",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
+    "//components/safe_browsing/core/common/fbs:client_model",
     "//components/safe_browsing/core/common/hashprefix_realtime:hash_realtime_utils",
+    "//components/safe_browsing/core/common/phishing_classifier",
+    "//components/safe_browsing/core/common/proto:client_model_proto",
     "//components/safe_browsing/core/common/proto:realtimeapi_proto",
     "//components/safe_browsing/ios/browser:allow_list",
     "//components/safe_browsing/ios/browser/web_ui",
@@ -222,14 +317,18 @@ source_set("unit_tests") {
     "//components/signin/public/identity_manager:test_support",
     "//components/strings",
     "//components/sync_user_events:test_support",
+    "//components/test:safe_browsing_test_bundle_data",
     "//components/unified_consent",
     "//ios/chrome/browser/enterprise/connectors",
     "//ios/chrome/browser/history/model",
+    "//ios/chrome/browser/optimization_guide/model",
     "//ios/chrome/browser/passwords/model",
     "//ios/chrome/browser/prerender/model",
+    "//ios/chrome/browser/safe_browsing/model/client_side_detection",
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/profile/test",
     "//ios/chrome/browser/shared/public/features",
+    "//ios/chrome/browser/snapshots/model",
     "//ios/chrome/browser/sync/model",
     "//ios/chrome/test:test_support",
     "//ios/components/security_interstitials/safe_browsing",

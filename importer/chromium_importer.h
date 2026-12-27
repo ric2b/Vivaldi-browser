@@ -36,7 +36,6 @@ class ChromiumImporter : public Importer {
 
  private:
   base::FilePath profile_dir_;
-  base::FilePath::StringType bookmarkfilename_;
   ImportResult ImportBookMarks();
   ImportResult ImportHistory();
   ImportResult ImportExtensions();

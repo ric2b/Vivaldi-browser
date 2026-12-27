@@ -56,7 +56,9 @@
 
 namespace blink {
 
-typedef struct { uint32_t parts[2]; } FieldsAsUnsignedType;
+struct FieldsAsUnsignedType {
+  uint32_t parts[2];
+};
 
 class PLATFORM_EXPORT FontDescription {
   DISALLOW_NEW();
@@ -495,8 +497,8 @@ class PLATFORM_EXPORT FontDescription {
 
   bool HasLanguageOverride() const { return !language_override_.empty(); }
 
-  unsigned StyleHashWithoutFamilyList() const;
-  unsigned GetHash() const;
+  uint32_t StyleHashWithoutFamilyList() const;
+  uint32_t GetHash() const;
 
   SkFontStyle SkiaFontStyle() const;
 

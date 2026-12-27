@@ -87,7 +87,6 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "components/browser_ui/util/android/url_constants.h"
-#include "components/permissions/android/permissions_android_feature_map.h"
 #include "components/permissions/permission_request_manager.h"
 #include "components/resources/android/theme_resources.h"
 #include "components/strings/grit/components_branded_strings.h"
@@ -241,21 +240,19 @@ const PageInfo::ChooserUIInfo kChooserUIInfo[] = {
      IDS_PAGE_INFO_USB_DEVICE_SECONDARY_LABEL,
      IDS_PAGE_INFO_USB_DEVICE_ALLOWED_BY_POLICY_LABEL,
      IDS_PAGE_INFO_DELETE_USB_DEVICE_WITH_NAME},
-#if !BUILDFLAG(IS_ANDROID)
     {ContentSettingsType::HID_CHOOSER_DATA,
      IDS_PAGE_INFO_HID_DEVICE_SECONDARY_LABEL,
      IDS_PAGE_INFO_HID_DEVICE_ALLOWED_BY_POLICY_LABEL,
      IDS_PAGE_INFO_DELETE_HID_DEVICE_WITH_NAME},
+    {ContentSettingsType::SERIAL_CHOOSER_DATA,
+     IDS_PAGE_INFO_SERIAL_PORT_SECONDARY_LABEL,
+     IDS_PAGE_INFO_SERIAL_PORT_ALLOWED_BY_POLICY_LABEL,
+     IDS_PAGE_INFO_DELETE_SERIAL_PORT_WITH_NAME},
 #if BUILDFLAG(IS_CHROMEOS)
     {ContentSettingsType::SMART_CARD_DATA,
      IDS_PAGE_INFO_SMART_CARD_READER_SECONDARY_LABEL,
      IDS_PAGE_INFO_SMART_CARD_READER_ALLOWED_BY_POLICY_LABEL,
      IDS_PAGE_INFO_DELETE_SMART_CARD_READER_WITH_NAME},
-#endif
-    {ContentSettingsType::SERIAL_CHOOSER_DATA,
-     IDS_PAGE_INFO_SERIAL_PORT_SECONDARY_LABEL,
-     IDS_PAGE_INFO_SERIAL_PORT_ALLOWED_BY_POLICY_LABEL,
-     IDS_PAGE_INFO_DELETE_SERIAL_PORT_WITH_NAME},
 #endif
     {ContentSettingsType::BLUETOOTH_CHOOSER_DATA,
      IDS_PAGE_INFO_BLUETOOTH_DEVICE_SECONDARY_LABEL,
@@ -289,7 +286,7 @@ void LogTimeOpenHistogram(const std::string& name, base::TimeTicks start_time) {
 }
 
 bool HasSiteSpecificDecision(const PageInfo::PermissionInfo& permission,
-                             bool is_incognito) {
+                             bool is_off_the_record) {
   auto* info = content_settings::PermissionSettingsRegistry::GetInstance()->Get(
       permission.type);
 
@@ -298,16 +295,16 @@ bool HasSiteSpecificDecision(const PageInfo::PermissionInfo& permission,
           ->Get(permission.type)
           ->GetInitialDefaultSetting();
 
-  // Settings that are granted in regular mode get reduced to ASK in incognito
-  // mode. In this case, the site should trigger a permission prompt if/when
-  // appropriate to change the setting, and until then, the capability cannot be
-  // used, so no need to show it in page info.
-  const bool is_incognito_default =
-      is_incognito && permission.setting &&
+  // Settings that are granted in regular mode get reduced to ASK in
+  // off-the-record mode. In this case, the site should trigger a permission
+  // prompt if/when appropriate to change the setting, and until then, the
+  // capability cannot be used, so no need to show it in page info.
+  const bool is_off_the_record_default =
+      is_off_the_record && permission.setting &&
       info->delegate().IsUndecided(*permission.setting) &&
       info->delegate().IsUndecided(factory_default_setting);
 
-  return permission.setting && !is_incognito_default;
+  return permission.setting && !is_off_the_record_default;
 }
 
 bool IsDefaultSameAsFactoryDefault(const PageInfo::PermissionInfo& permission) {
@@ -370,7 +367,7 @@ PageInfo::PageInfo(std::unique_ptr<PageInfoDelegate> delegate,
 
     // TODO(crbug.com/40901748): SetCookieInfo is called twice, once from here
     // and once from InitializeUiState. This should be cleaned up.
-    cookie_controller_->Update(web_contents);
+    cookie_controller_->Update(web_contents, site_url_);
 
     auto* pscs = GetPageSpecificContentSettings();
     if (pscs) {
@@ -467,7 +464,6 @@ void PageInfo::InitializeUiState(PageInfoUI* ui, base::OnceClosure done) {
   PresentSiteIdentity();
   PresentPageFeatureInfo();
   PresentSiteData(std::move(done));
-  PresentAdPersonalizationData();
 }
 
 void PageInfo::UpdateSecurityState() {
@@ -494,34 +490,9 @@ void PageInfo::RecordPageInfoAction(page_info::PageInfoAction action) {
         .Record(ukm::UkmRecorder::Get());
   }
 
-  auto* settings = GetPageSpecificContentSettings();
-  if (!settings) {
-    return;
-  }
-
-  bool has_topic = settings->HasAccessedTopics();
-  bool has_fledge = settings->HasJoinedUserToInterestGroup();
   switch (action) {
     case page_info::PAGE_INFO_OPENED:
       base::RecordAction(base::UserMetricsAction("PageInfo.Opened"));
-      base::UmaHistogramBoolean("Security.PageInfo.AdPersonalizationRowShown",
-                                has_fledge || has_topic);
-      break;
-    case page_info::PAGE_INFO_AD_PERSONALIZATION_PAGE_OPENED:
-      if (has_fledge && has_topic) {
-        base::RecordAction(base::UserMetricsAction(
-            "PageInfo.AdPersonalization.OpenedWithFledgeAndTopics"));
-      } else if (has_fledge) {
-        base::RecordAction(base::UserMetricsAction(
-            "PageInfo.AdPersonalization.OpenedWithFledge"));
-      } else if (has_topic) {
-        base::RecordAction(base::UserMetricsAction(
-            "PageInfo.AdPersonalization.OpenedWithTopics"));
-      }
-      break;
-    case page_info::PAGE_INFO_AD_PERSONALIZATION_SETTINGS_OPENED:
-      base::RecordAction(base::UserMetricsAction(
-          "PageInfo.AdPersonalization.ManageInterestClicked"));
       break;
     case page_info::PAGE_INFO_CERTIFICATE_DIALOG_OPENED:
       base::RecordAction(
@@ -1424,13 +1395,7 @@ bool PageInfo::ShouldShowPermission(
           permissions::features::kPermanentNotificationSubscribeInPageInfo));
       return true;
     }
-    // For the Clapper experiment Chrome should display NOTIFICATIONS
-    // permission while it is being requested.
-    if ((base::FeatureList::IsEnabled(
-             permissions::kPermissionsAndroidClapperLoud) ||
-         base::FeatureList::IsEnabled(
-             permissions::kPermissionsAndroidClapperQuiet)) &&
-        web_contents_) {
+    if (web_contents_) {
       permissions::PermissionRequestManager* manager =
           permissions::PermissionRequestManager::FromWebContents(
               web_contents_.get());
@@ -1505,14 +1470,14 @@ bool PageInfo::ShouldShowPermission(
   }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
-  const bool is_incognito =
+  const bool is_off_the_record =
       web_contents_->GetBrowserContext()->IsOffTheRecord();
 #if BUILDFLAG(IS_ANDROID)
   // Special geolocation DSE settings apply only on Android, so make sure it
   // gets checked there regardless of default setting on Desktop.
   // DSE settings don't apply to incognito mode.
   if (info.type == permissions::PermissionUtil::GetGeolocationType() &&
-      !is_incognito) {
+      !is_off_the_record) {
     return true;
   }
 #else
@@ -1563,7 +1528,7 @@ bool PageInfo::ShouldShowPermission(
   //   default to a setting that prevents sites from prompting, so users must
   //   resort to making per-site decisions using page info.
 
-  if (HasSiteSpecificDecision(info, is_incognito)) {
+  if (HasSiteSpecificDecision(info, is_off_the_record)) {
     return true;
   }
 
@@ -1716,7 +1681,6 @@ void PageInfo::PresentSiteDataInternal(base::OnceClosure done) {
   cookies_info.controls_state = cookie_controls_state_;
   cookies_info.enforcement = cookie_enforcement_;
   cookies_info.expiration = cookie_exception_expiration_;
-  cookies_info.is_incognito = delegate_->IsIncognitoProfile();
   ui_->SetCookieInfo(cookies_info);
 
   std::move(done).Run();
@@ -1763,31 +1727,6 @@ void PageInfo::PresentPageFeatureInfo() {
       delegate_->IsContentDisplayedInVrHeadset();
 
   ui_->SetPageFeatureInfo(info);
-}
-
-void PageInfo::PresentAdPersonalizationData() {
-  // If the Ad Privacy UX Deprecation feature is enabled, do not set or show the
-  // ad personalization data.
-  if (base::FeatureList::IsEnabled(
-          privacy_sandbox::kPrivacySandboxAdPrivacyUxDeprecation)) {
-    return;
-  }
-  PageInfoUI::AdPersonalizationInfo info;
-  auto* settings = GetPageSpecificContentSettings();
-  if (!settings) {
-    return;
-  }
-
-  info.has_joined_user_to_interest_group =
-      settings->HasJoinedUserToInterestGroup();
-  info.accessed_topics = settings->GetAccessedTopics();
-  std::sort(info.accessed_topics.begin(), info.accessed_topics.end(),
-            [](const privacy_sandbox::CanonicalTopic& a,
-               const privacy_sandbox::CanonicalTopic& b) {
-              return a.GetLocalizedRepresentation() <
-                     b.GetLocalizedRepresentation();
-            });
-  ui_->SetAdPersonalizationInfo(info);
 }
 
 #if BUILDFLAG(FULL_SAFE_BROWSING)

@@ -4,6 +4,8 @@
 #include "decoder_context.h"
 #include "decoder.h"
 #include "decoder_core.h"
+#include "error_concealment.h"
+#include "fmo.h"
 #include "welsCodecTrace.h"
 #include "../../common/src/welsCodecTrace.cpp"
 
@@ -146,6 +148,9 @@ class DecoderParseSyntaxTest : public ::testing::Test {
   //specific bitstream test
   void TestSpecificBs();
   void TestSpecificBsError();
+  //I_PCM CAVLC bounds handling
+  void TestIPcmCavlcRegression();
+  void TestIPcmCavlcTruncated();
   //Do whole tests here
   void DecoderParseSyntaxTestAll();
 
@@ -434,12 +439,113 @@ void DecoderParseSyntaxTest::TestSpecificBsError() {
   Uninit();
 }
 
+// Regression: a valid CAVLC stream that uses I_PCM macroblocks must keep
+// decoding correctly after the I_PCM 384-byte bounds check was added.
+// CVPCMNL1_SVA_C.264 is a CAVLC I_PCM conformance stream (exercises the
+// patched WelsActualDecodeMbCavlcISlice path).
+void DecoderParseSyntaxTest::TestIPcmCavlcRegression() {
+  int32_t iRet = Init();
+  ASSERT_EQ (iRet, ERR_NONE);
+  ASSERT_TRUE (DecodeBs ("res/CVPCMNL1_SVA_C.264", CorrectDec));
+  Uninit();
+}
+
+// Security regression for SPARK-814292 (CWE-125): a CAVLC I_PCM macroblock
+// copies 384 bytes straight from the bitstream buffer. When the buffer is
+// truncated mid I_PCM, the decoder must fail closed instead of reading past
+// the allocation. Feeding a truncated all-I_PCM stream must not crash and
+// must surface a decoding error rather than dsErrorFree.
+void DecoderParseSyntaxTest::TestIPcmCavlcTruncated() {
+  int32_t iRet = Init();
+  ASSERT_EQ (iRet, ERR_NONE);
+
+  // Disable error concealment so a truncated I_PCM macroblock surfaces as a
+  // bitstream error instead of being silently concealed.
+  m_pCtx->pParam->eEcActiveIdc = ERROR_CON_DISABLE;
+  InitErrorCon (m_pCtx);
+
+  FILE* pH264File = fopen ("res/CVPCMNL1_SVA_C.264", "rb");
+  ASSERT_TRUE (pH264File != NULL);
+  fseek (pH264File, 0L, SEEK_END);
+  int32_t iFileSize = (int32_t) ftell (pH264File);
+  fseek (pH264File, 0L, SEEK_SET);
+  ASSERT_GT (iFileSize, 384);
+
+  // Drop the trailing 384 bytes so the final I_PCM macroblock is short of a
+  // full 384-byte PCM payload.
+  int32_t iTruncatedSize = iFileSize - 384;
+  uint8_t* pBuf = new uint8_t[iTruncatedSize + 4];
+  ASSERT_TRUE (pBuf != NULL);
+  size_t uiRead = fread (pBuf, 1, iTruncatedSize, pH264File);
+  fclose (pH264File);
+  ASSERT_EQ (uiRead, (size_t) iTruncatedSize);
+  uint8_t uiStartCode[4] = {0, 0, 0, 1};
+  memcpy (pBuf + iTruncatedSize, &uiStartCode[0], 4);
+
+  int32_t iBufPos = 0;
+  int32_t iAggregatedRet = 0;
+  while (iBufPos < iTruncatedSize) {
+    int32_t i = 0;
+    for (i = 0; i < iTruncatedSize - iBufPos; i++) {
+      if (pBuf[iBufPos + i] == 0 && pBuf[iBufPos + i + 1] == 0 && pBuf[iBufPos + i + 2] == 0
+          && pBuf[iBufPos + i + 3] == 1 && i > 0) {
+        break;
+      }
+    }
+    int32_t iSliceSize = i;
+    if (iSliceSize <= 0)
+      break;
+    // The key property is stability: no out-of-bounds read / crash while
+    // decoding the truncated I_PCM payload.
+    iAggregatedRet |= DecodeFrame (pBuf + iBufPos, iSliceSize, m_pData, &m_sBufferInfo, m_pCtx);
+    iBufPos += iSliceSize;
+  }
+  // Flush the decoder so any delayed/buffered picture is emitted with its status.
+  int32_t iEndOfStreamFlag = 1;
+  m_pDec->SetOption (DECODER_OPTION_END_OF_STREAM, (void*)&iEndOfStreamFlag);
+  iAggregatedRet |= DecodeFrame (NULL, 0, m_pData, &m_sBufferInfo, m_pCtx);
+
+  // Truncated I_PCM must not be reported as a clean decode.
+  EXPECT_NE (dsErrorFree, iAggregatedRet);
+
+  delete[] pBuf;
+  Uninit();
+}
+
 //TEST here for whole tests
 TEST_F (DecoderParseSyntaxTest, DecoderParseSyntaxTestAll) {
 
   TestScalingList();
   TestSpecificBs();
   TestSpecificBsError();
+  TestIPcmCavlcRegression();
+  TestIPcmCavlcTruncated();
+}
+
+TEST (DecoderFmoSecurityTest, RejectsOversizedRunLengthBeforeIndexWrap) {
+  SFmo sFmo;
+  SPps sPps;
+  memset (&sFmo, 0, sizeof (sFmo));
+  memset (&sPps, 0, sizeof (sPps));
+
+  sPps.uiNumSliceGroups = 2;
+  sPps.uiSliceGroupMapType = 0;
+  sPps.uiRunLength[0] = 0xffffffffu;
+  sPps.uiRunLength[1] = 1;
+
+  CMemoryAlign cMa (16);
+  const int32_t iRet = InitFmo (&sFmo, &sPps, 120, 68, &cMa);
+  EXPECT_NE (ERR_NONE, iRet);
+
+  // The rejection path must also free the allocation map it allocated, otherwise
+  // the FMO is left allocated-but-inactive and leaks (CMemoryAlign asserts on
+  // teardown). A non-NULL map here means the leak regressed.
+  EXPECT_TRUE (NULL == sFmo.pMbAllocMap);
+
+  if (NULL != sFmo.pMbAllocMap) {
+    cMa.WelsFree (sFmo.pMbAllocMap, "_fmo->pMbAllocMap");
+    sFmo.pMbAllocMap = NULL;
+  }
 }
 
 TEST (DecoderReorderingBufferTest, PartialResetInitializesPicBuffIdx) {
@@ -493,6 +599,56 @@ TEST (DecoderReorderingBufferTest, FullResetInitializesPicBuffIdx) {
   }
   EXPECT_FALSE (sStatus.bHasBSlice);
   EXPECT_EQ (0, sStatus.iLargestBufferedPicIndex);
+}
+
+TEST_F (DecoderParseSyntaxTest, ExpandBsBufferRetargetsQueuedNalUnitsOnly) {
+  ASSERT_EQ (ERR_NONE, Init());
+  ASSERT_TRUE (m_pCtx != NULL);
+  ASSERT_TRUE (m_pCtx->pAccessUnitList != NULL);
+
+  PAccessUnit pAu = m_pCtx->pAccessUnitList;
+  ASSERT_TRUE (pAu->uiCountUnitsNum >= 3);
+  ASSERT_TRUE (m_pCtx->sRawData.pHead != NULL);
+
+  uint8_t* pOldHead = m_pCtx->sRawData.pHead;
+  PBitStringAux pActual = &pAu->pNalUnitsList[0]->sNalData.sVclNal.sSliceBitsRead;
+  pActual->pStartBuf = pOldHead + 8;
+  pActual->pCurBuf = pOldHead + 12;
+  pActual->pEndBuf = pOldHead + 16;
+
+  PBitStringAux pQueued = &pAu->pNalUnitsList[1]->sNalData.sVclNal.sSliceBitsRead;
+  pQueued->pStartBuf = pOldHead + 24;
+  pQueued->pCurBuf = pOldHead + 28;
+  pQueued->pEndBuf = pOldHead + 32;
+
+  PBitStringAux pOnePastAvail = &pAu->pNalUnitsList[2]->sNalData.sVclNal.sSliceBitsRead;
+  pOnePastAvail->pStartBuf = pOldHead + 40;
+  pOnePastAvail->pCurBuf = pOldHead + 44;
+  pOnePastAvail->pEndBuf = pOldHead + 48;
+  uint8_t* pOnePastStartBefore = pOnePastAvail->pStartBuf;
+  uint8_t* pOnePastCurBefore = pOnePastAvail->pCurBuf;
+  uint8_t* pOnePastEndBefore = pOnePastAvail->pEndBuf;
+
+  pAu->uiAvailUnitsNum = 2;
+  pAu->uiActualUnitsNum = 1; // queued count is still 2, so index 1 must be retargeted
+
+  ASSERT_EQ (ERR_NONE, ExpandBsBuffer (m_pCtx, m_pCtx->iMaxBsBufferSizeInByte));
+  ASSERT_TRUE (m_pCtx->sRawData.pHead != pOldHead);
+
+  EXPECT_EQ (m_pCtx->sRawData.pHead + 8, pActual->pStartBuf);
+  EXPECT_EQ (m_pCtx->sRawData.pHead + 12, pActual->pCurBuf);
+  EXPECT_EQ (m_pCtx->sRawData.pHead + 16, pActual->pEndBuf);
+
+  EXPECT_EQ (m_pCtx->sRawData.pHead + 24, pQueued->pStartBuf);
+  EXPECT_EQ (m_pCtx->sRawData.pHead + 28, pQueued->pCurBuf);
+  EXPECT_EQ (m_pCtx->sRawData.pHead + 32, pQueued->pEndBuf);
+
+  // Slot at index uiAvailUnitsNum (one-past queued range) must not be touched.
+  EXPECT_EQ (pOnePastStartBefore, pOnePastAvail->pStartBuf);
+  EXPECT_EQ (pOnePastCurBefore, pOnePastAvail->pCurBuf);
+  EXPECT_EQ (pOnePastEndBefore, pOnePastAvail->pEndBuf);
+
+  Uninit();
 }
 
 

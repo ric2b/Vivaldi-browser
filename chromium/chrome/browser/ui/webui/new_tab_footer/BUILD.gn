@@ -49,9 +49,11 @@ source_set("impl") {
     "//chrome/browser/resources/new_tab_shared:resources_grit",
     "//chrome/browser/search",
     "//chrome/browser/ui:browser_actions",
+    "//chrome/browser/ui:managed_ui",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/views/side_panel",
+    "//chrome/browser/ui/views/side_panel/customize_chrome",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/customize_buttons",
     "//chrome/browser/ui/webui/new_tab_page_third_party",
@@ -102,6 +104,7 @@ source_set("unit_tests") {
     ":test_support",
     "//chrome/browser/enterprise/browser_management:management_identity",
     "//chrome/browser/ui/webui:webui_util",
+    "//chrome/test/base:testing_browser_process",
     "//components/themes",
   ]
 }

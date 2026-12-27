@@ -102,6 +102,7 @@ import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.content_public.browser.LoadUrlParams;
+import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.modelutil.PropertyModel;
 
 import java.util.ArrayList;
@@ -936,7 +937,7 @@ public class TabGroupUiMediatorUnitTest {
         List<Tab> tabs = new ArrayList<>(Arrays.asList(mTab3));
         doReturn(tabs).when(mTabModel).getRelatedTabList(TAB3_ID);
         doReturn(false).when(mTabModel).isTabInTabGroup(mTab3);
-        mTabGroupObserverArgumentCaptor.getValue().didMoveTabOutOfGroup(mTab3, 1);
+        mTabGroupObserverArgumentCaptor.getValue().didMoveTabOutOfGroup(mTab3, TAB2_GROUP_ID);
 
         verifyResetStrip(false, null);
     }
@@ -949,7 +950,7 @@ public class TabGroupUiMediatorUnitTest {
         doReturn(tabs).when(mTabModel).getRelatedTabList(TAB3_ID);
         doReturn(true).when(mTabModel).isTabInTabGroup(mTab3);
         doReturn(new Token(1L, TAB3_ROOT_ID)).when(mTab3).getTabGroupId();
-        mTabGroupObserverArgumentCaptor.getValue().didMoveTabOutOfGroup(mTab3, 1);
+        mTabGroupObserverArgumentCaptor.getValue().didMoveTabOutOfGroup(mTab3, TAB2_GROUP_ID);
 
         verifyResetStrip(true, tabs);
     }
@@ -1061,7 +1062,7 @@ public class TabGroupUiMediatorUnitTest {
     @Test
     public void testSetShowGroupDialogButtonOnClickListener() {
         initAndAssertProperties(mTab3);
-        View.OnClickListener listener = v -> {};
+        View.OnClickListener listener = ViewUtils.emptyClickListener();
 
         mModel.set(TabGroupUiProperties.SHOW_GROUP_DIALOG_ON_CLICK_LISTENER, null);
 

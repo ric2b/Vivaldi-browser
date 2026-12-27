@@ -11,16 +11,19 @@ import unittest.mock
 
 import crossbench_result_converter
 
-tracing_dir = (pathlib.Path(__file__).absolute().parents[2] /
-               'third_party/catapult/tracing')
+tracing_dir = (
+  pathlib.Path(__file__).absolute().parents[2] / 'third_party/catapult/tracing'
+)
 sys.path.append(str(tracing_dir))
+from tracing.value import histogram
+from tracing.value.diagnostics import reserved_infos
 
 
 class CrossbenchResultConverterTest(unittest.TestCase):
-
   def call_converter(self, subdir):
-    in_dir = (pathlib.Path(__file__).parent / 'testdata/crossbench_output' /
-              subdir)
+    in_dir = (
+      pathlib.Path(__file__).parent / 'testdata/crossbench_output' / subdir
+    )
 
     # Patched version of pathlib.Path.open method, to handle paths that start
     # with /example/path
@@ -39,11 +42,11 @@ class CrossbenchResultConverterTest(unittest.TestCase):
       with histogram_path.open() as f:
         return json.load(f)
 
-  def list_to_dict(self, histogram):
+  def list_to_dict(self, histograms):
     """Convert histogram data from list to dict for easier checking."""
 
     result = {}
-    for item in histogram:
+    for item in histograms:
       if 'name' in item:
         result[item['name']] = item
     return result
@@ -60,63 +63,107 @@ class CrossbenchResultConverterTest(unittest.TestCase):
 
   def test_jetstream_2_1(self):
     result = self.process_crossbench_result('jetstream_2.1')
-    self.check_result(result, 'Total', 188.41971083937912,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, '3d-cube-SP', 396.15488423869766,
-                      'unitless_biggerIsBetter')
+    self.check_result(
+      result, 'Total', 188.41971083937912, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, '3d-cube-SP', 396.15488423869766, 'unitless_biggerIsBetter'
+    )
 
   def test_motionmark_1_2(self):
     result = self.process_crossbench_result('motionmark_1.2')
-    self.check_result(result, 'score', 896.5337146572772,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'Suits', 884.8798336963456,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'scoreLowerBound', 884.16085505357,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'scoreUpperBound', 909.0555542538938,
-                      'unitless_biggerIsBetter')
+    self.check_result(
+      result, 'score', 896.5337146572772, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'Suits', 884.8798336963456, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'scoreLowerBound', 884.16085505357, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'scoreUpperBound', 909.0555542538938, 'unitless_biggerIsBetter'
+    )
 
   def test_motionmark_1_3(self):
     result = self.process_crossbench_result('motionmark_1.3')
-    self.check_result(result, 'score', 455.7206962615359,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'Suits', 443.96956820438845,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'scoreLowerBound', 440.42364915850067,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'scoreUpperBound', 469.630998093865,
-                      'unitless_biggerIsBetter')
+    self.check_result(
+      result, 'score', 455.7206962615359, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'Suits', 443.96956820438845, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'scoreLowerBound', 440.42364915850067, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'scoreUpperBound', 469.630998093865, 'unitless_biggerIsBetter'
+    )
 
   def test_speedometer_2_1(self):
     result = self.process_crossbench_result('speedometer_2.1')
-    self.check_result(result, 'Score', 245.31113999440205,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'jQuery-TodoMVC', 228.69504639975204,
-                      'ms_smallerIsBetter')
+    self.check_result(
+      result, 'Score', 245.31113999440205, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'jQuery-TodoMVC', 228.69504639975204, 'ms_smallerIsBetter'
+    )
 
   def test_speedometer_3_0(self):
     result = self.process_crossbench_result('speedometer_3.0')
-    self.check_result(result, 'Score', 13.271380101090333,
-                      'unitless_biggerIsBetter')
-    self.check_result(result, 'TodoMVC-jQuery', 259.5599999189377,
-                      'ms_smallerIsBetter')
+    self.check_result(
+      result, 'Score', 13.271380101090333, 'unitless_biggerIsBetter'
+    )
+    self.check_result(
+      result, 'TodoMVC-jQuery', 259.5599999189377, 'ms_smallerIsBetter'
+    )
 
   def test_embedder(self):
     result = self.process_crossbench_result('embedder')
-    self.check_result(result, 'Some.Histogram1_mean', 165.0,
-                      'ms_smallerIsBetter', sample_size=50)
-    self.check_result(result, 'MetricFoo', 207,
-                      'ms_smallerIsBetter', sample_size=50)
-    self.check_result(result, 'TraceDerivedMetric', 72.699335,
-                      'ms_smallerIsBetter', sample_size=50)
-    self.check_result(result, 'TraceDerivedMetric2', 123.45,
-                      'ms_smallerIsBetter', sample_size=50)
-    self.check_result(result, 'Memory_bytes', 1024,
-                      'sizeInBytes_smallerIsBetter', sample_size=50)
+    self.check_result(
+      result,
+      'Some.Histogram1_mean',
+      165.0,
+      'ms_smallerIsBetter',
+      sample_size=50,
+    )
+    self.check_result(
+      result, 'MetricFoo', 207, 'ms_smallerIsBetter', sample_size=50
+    )
+    self.check_result(
+      result,
+      'TraceDerivedMetric',
+      72.699335,
+      'ms_smallerIsBetter',
+      sample_size=50,
+    )
+    self.check_result(
+      result,
+      'TraceDerivedMetric2',
+      123.45,
+      'ms_smallerIsBetter',
+      sample_size=50,
+    )
+    self.check_result(
+      result,
+      'Memory_bytes',
+      1024,
+      'sizeInBytes_smallerIsBetter',
+      sample_size=50,
+    )
+    hist = histogram.Histogram.FromDict(result['TraceDerivedMetric'])
+    self.assertEqual(
+      hist.diagnostics[reserved_infos.STORIES.name].GetOnlyElement(),
+      'test_startup_story',
+    )
+    hist_default = histogram.Histogram.FromDict(result['MetricFoo'])
+    self.assertEqual(
+      hist_default.diagnostics[reserved_infos.STORIES.name].GetOnlyElement(),
+      'Default',
+    )
 
   def test_loadline1_results(self):
-    csv_content = ('browser,metric1,metric2\n'
-                   'BrowserA,123.45,54.321 ± 0.574\n')
+    csv_content = 'browser,metric1,metric2\nBrowserA,123.45,54.321 ± 0.574\n'
     with tempfile.TemporaryDirectory() as temp_dir:
       csv_path = pathlib.Path(temp_dir) / 'loadline1.csv'
       with open(csv_path, 'w') as f:
@@ -138,10 +185,12 @@ class CrossbenchResultConverterTest(unittest.TestCase):
     self.assertEqual(list(browser_diagnostic), ['BrowserA'])
 
   def test_loadline2_results(self):
-    csv_content = ('Metric,BrowserA\n'
-                   'metric1,123.45 units\n'
-                   'metric2,54.321 ± 0.574 units\n'
-                   'metric3,\n')
+    csv_content = (
+      'Metric,BrowserA\n'
+      'metric1,123.45 units\n'
+      'metric2,54.321 ± 0.574 units\n'
+      'metric3,\n'
+    )
     with tempfile.TemporaryDirectory() as temp_dir:
       csv_path = pathlib.Path(temp_dir) / 'loadline2.csv'
       with open(csv_path, 'w') as f:
@@ -161,6 +210,124 @@ class CrossbenchResultConverterTest(unittest.TestCase):
       browser_diagnostic = diag.AsDict()['values']
     self.assertIsNotNone(browser_diagnostic)
     self.assertEqual(list(browser_diagnostic), ['BrowserA'])
+
+  def test_web_power_results(self):
+    csv_content = (
+      'thread_name,cpu_time_ms,cb_browser,cb_story,cb_temperature,cb_run\n'
+      'CrBrowserMain,100.5,BrowserA,story1,0_default,0\n'
+      'CrRendererMain,250.25,BrowserA,story1,0_default,0\n'
+      'CrGpuMain,50.0,BrowserA,story1,0_default,0\n'
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+      csv_path = pathlib.Path(temp_dir) / 'web_power_cpu_time.csv'
+      with open(csv_path, 'w') as f:
+        f.write(csv_content)
+
+      # pylint: disable=protected-access
+      hist_set = crossbench_result_converter._web_power_results(csv_path)
+      results = self.list_to_dict(hist_set.AsDicts())
+
+    self.assertEqual(len(results), 4)
+    self.check_result(
+      results, 'CrBrowserMain_cpu_time', 100.5, 'ms_smallerIsBetter'
+    )
+    self.check_result(
+      results, 'CrRendererMain_cpu_time', 250.25, 'ms_smallerIsBetter'
+    )
+    self.check_result(results, 'CrGpuMain_cpu_time', 50.0, 'ms_smallerIsBetter')
+    self.check_result(results, 'total_cpu_time', 400.75, 'ms_smallerIsBetter')
+
+    browser_diagnostic = None
+    for diag in hist_set.shared_diagnostics:
+      browser_diagnostic = diag.AsDict()['values']
+    self.assertIsNotNone(browser_diagnostic)
+    self.assertEqual(list(browser_diagnostic), ['BrowserA'])
+
+    hist = histogram.Histogram.FromDict(results['total_cpu_time'])
+    self.assertEqual(
+      hist.diagnostics[reserved_infos.STORIES.name].GetOnlyElement(),
+      'story1',
+    )
+
+  def test_web_power_convert(self):
+    csv_content = (
+      'thread_name,cpu_time_ms,cb_browser,cb_story,cb_temperature,cb_run\n'
+      'CrBrowserMain,100.5,BrowserA,story1,0_default,0\n'
+      'CrRendererMain,250.25,BrowserA,story1,0_default,0\n'
+      'CrGpuMain,50.0,BrowserA,story1,0_default,0\n'
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+      dir_path = pathlib.Path(temp_dir)
+      csv_path = dir_path / 'web_power_cpu_time.csv'
+      with open(csv_path, 'w') as f:
+        f.write(csv_content)
+
+      cb_results = {
+        'probes': {
+          'trace_processor': {
+            'csv': [str(csv_path)],
+          }
+        }
+      }
+      with open(dir_path / 'cb.results.json', 'w') as f:
+        json.dump(cb_results, f)
+
+      out_file = dir_path / 'out.json'
+      crossbench_result_converter.convert(
+        dir_path,
+        out_file,
+        benchmark='web-power-idle',
+        results_label='canary',
+      )
+
+      with open(out_file) as f:
+        results = self.list_to_dict(json.load(f))
+
+    self.assertEqual(len(results), 4)
+    self.check_result(
+      results, 'CrBrowserMain_cpu_time', 100.5, 'ms_smallerIsBetter'
+    )
+    self.check_result(results, 'total_cpu_time', 400.75, 'ms_smallerIsBetter')
+
+  def test_web_power_convert_crossbench_name(self):
+    csv_content = (
+      'thread_name,cpu_time_ms,cb_browser,cb_story,cb_temperature,cb_run\n'
+      'CrBrowserMain,100.5,BrowserA,story1,0_default,0\n'
+      'CrRendererMain,250.25,BrowserA,story1,0_default,0\n'
+      'CrGpuMain,50.0,BrowserA,story1,0_default,0\n'
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+      dir_path = pathlib.Path(temp_dir)
+      csv_path = dir_path / 'web_power_cpu_time.csv'
+      with open(csv_path, 'w') as f:
+        f.write(csv_content)
+
+      cb_results = {
+        'probes': {
+          'trace_processor': {
+            'csv': [str(csv_path)],
+          }
+        }
+      }
+      with open(dir_path / 'cb.results.json', 'w') as f:
+        json.dump(cb_results, f)
+
+      out_file = dir_path / 'out.json'
+      crossbench_result_converter.convert(
+        dir_path,
+        out_file,
+        benchmark='web_power.crossbench',
+        results_label='canary',
+      )
+
+      with open(out_file) as f:
+        results = self.list_to_dict(json.load(f))
+
+    self.assertEqual(len(results), 4)
+    self.check_result(
+      results, 'CrBrowserMain_cpu_time', 100.5, 'ms_smallerIsBetter'
+    )
+    self.check_result(results, 'total_cpu_time', 400.75, 'ms_smallerIsBetter')
 
 
 if __name__ == '__main__':

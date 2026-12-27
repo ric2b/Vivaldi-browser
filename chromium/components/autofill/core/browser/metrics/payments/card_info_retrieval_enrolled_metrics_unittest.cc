@@ -8,7 +8,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics_test_base.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -34,8 +34,7 @@ class CardInfoRetrievalEnrolledMetricsTest : public AutofillMetricsBaseTest,
     card_.set_guid(kCardGuid);
     test_paydm().AddServerCreditCard(card_);
 
-    // Set up the form data. Reset form action to skip the IsFormMixedContent
-    // check.
+    // Set up the form data.
     form_ = GetAndAddSeenForm(
         {.description_for_logging = "CardInfoRetrievalEnrolled",
          .fields = {{.role = CREDIT_CARD_NAME_FULL},

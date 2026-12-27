@@ -14,6 +14,7 @@
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -26,7 +27,7 @@
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings_pattern.h"
@@ -361,7 +362,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest, ThemeIntegrationInIncognito) {
   }
 
   // Check unthemed incognito windows.
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
 
   EXPECT_EQ(selection_color_dark, GetSelectedColor(incognito_browser));
   // Switch to the default theme without installing a custom theme. E.g. this is
@@ -463,7 +464,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
   CreatePopupForTestQuery();
   ACMatches matches;
   AutocompleteMatch match(nullptr, 500, false,
-                          AutocompleteMatchType::HISTORY_TITLE);
+                          omnibox::AutocompleteMatchType::kHistoryTitle);
   match.destination_url = GURL("https://foobar.com");
   match.contents = u"https://foobar.com";
   match.description = u"FooBarCom";
@@ -552,7 +553,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
   CreatePopupForTestQuery();
   ACMatches matches;
   AutocompleteMatch match(nullptr, 500, false,
-                          AutocompleteMatchType::HISTORY_TITLE);
+                          omnibox::AutocompleteMatchType::kHistoryTitle);
   match.destination_url = GURL("https://foobar.com");
   match.contents = u"https://foobar.com";
   match.description = u"FooBarCom";
@@ -617,7 +618,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
   CreatePopupForTestQuery();
   ACMatches matches;
   AutocompleteMatch match(nullptr, 500, false,
-                          AutocompleteMatchType::HISTORY_TITLE);
+                          omnibox::AutocompleteMatchType::kHistoryTitle);
   match.contents = u"https://foobar.com";
   match.description = u"The Foo Of All Bars";
   match.has_tab_match = true;
@@ -647,8 +648,8 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
   EXPECT_TRUE(contains(ax_name, "press Tab then Enter"));
   EXPECT_FALSE(contains(ax_name, "2 of 2"));
 
-  edit_model()->SetPopupSelection(
-      OmniboxPopupSelection(1, OmniboxPopupSelection::FOCUSED_BUTTON_ACTION));
+  edit_model()->SetPopupSelection(OmniboxPopupSelection(
+      1, OmniboxPopupSelection::LineState::kFocusedButtonAction));
   EXPECT_TRUE(contains(observer.omnibox_value(), "Tab switch button"));
   EXPECT_EQ(observer.selected_children_changed_count(), 6);
   EXPECT_EQ(observer.selection_changed_count(), 5);
@@ -665,7 +666,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
   EXPECT_FALSE(contains(ax_name, "2 of 2"));
 
   edit_model()->SetPopupSelection(
-      OmniboxPopupSelection(1, OmniboxPopupSelection::NORMAL));
+      OmniboxPopupSelection(1, OmniboxPopupSelection::LineState::kNormal));
   EXPECT_TRUE(contains(observer.omnibox_value(), "The Foo Of All Bars"));
   EXPECT_EQ(observer.selected_children_changed_count(), 8);
   EXPECT_EQ(observer.selection_changed_count(), 7);
@@ -699,7 +700,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
   // Create a match to populate the autocomplete.
   std::u16string match_url = u"https://foobar.com";
   AutocompleteMatch match(nullptr, 500, false,
-                          AutocompleteMatchType::HISTORY_TITLE);
+                          omnibox::AutocompleteMatchType::kHistoryTitle);
   match.contents = match_url;
   match.contents_class.emplace_back(0, ACMatchClassification::URL);
   match.destination_url = GURL(match_url);
@@ -800,7 +801,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest, AccessibleResultName) {
   CreatePopupForTestQuery();
   ACMatches matches;
   AutocompleteMatch match(nullptr, 500, false,
-                          AutocompleteMatchType::HISTORY_TITLE);
+                          omnibox::AutocompleteMatchType::kHistoryTitle);
   match.destination_url = GURL("https://foobar.com");
   match.contents = u"https://foobar.com";
   match.description = u"FooBarCom";
@@ -826,14 +827,14 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest, AccessibleResultName) {
 
 IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest, DeleteSuggestion) {
   scoped_refptr<FakeAutocompleteProvider> provider =
-      new FakeAutocompleteProvider(AutocompleteProvider::TYPE_SEARCH);
+      new FakeAutocompleteProvider(AutocompleteProvider::Type::kSearch);
   controller()->autocomplete_controller()->providers_.push_back(provider);
 
   ACMatches matches;
   {
     std::u16string match_url = u"https://example.com/";
     AutocompleteMatch match(nullptr, 500, /*deletable=*/true,
-                            AutocompleteMatchType::HISTORY_TITLE);
+                            omnibox::AutocompleteMatchType::kHistoryTitle);
     match.contents = match_url;
     match.contents_class.emplace_back(0, ACMatchClassification::URL);
     match.destination_url = GURL(match_url);
@@ -846,7 +847,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest, DeleteSuggestion) {
   {
     std::u16string match_url = u"https://google.com/";
     AutocompleteMatch match(nullptr, 500, false,
-                            AutocompleteMatchType::HISTORY_TITLE);
+                            omnibox::AutocompleteMatchType::kHistoryTitle);
     match.contents = match_url;
     match.contents_class.emplace_back(0, ACMatchClassification::URL);
     match.destination_url = GURL(match_url);
@@ -963,7 +964,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
   CreatePopupForTestQuery();
   ACMatches matches;
   AutocompleteMatch match(nullptr, 500, false,
-                          AutocompleteMatchType::HISTORY_TITLE);
+                          omnibox::AutocompleteMatchType::kHistoryTitle);
   match.destination_url = GURL("https://foobar.com");
   match.contents = u"https://foobar.com";
   match.description = u"FooBarCom";
@@ -1066,7 +1067,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupViewViewsTest,
 IN_PROC_BROWSER_TEST_F(OmniboxPopupSuggestionGroupHeadersTest,
                        ShowSuggestionGroupHeadersByPageContext) {
   scoped_refptr<FakeAutocompleteProvider> provider =
-      new FakeAutocompleteProvider(AutocompleteProvider::TYPE_SEARCH);
+      new FakeAutocompleteProvider(AutocompleteProvider::Type::kSearch);
   controller()->autocomplete_controller()->providers_.push_back(provider);
 
   const auto group1 = omnibox::GroupId::GROUP_VISITED_DOC_RELATED;
@@ -1077,7 +1078,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupSuggestionGroupHeadersTest,
   {
     std::u16string match_url = u"https://google.com/search?q=foo1";
     AutocompleteMatch match(nullptr, 500, false,
-                            AutocompleteMatchType::SEARCH_SUGGEST);
+                            omnibox::AutocompleteMatchType::kSearchSuggest);
     match.contents = u"foo1";
     match.contents_class.emplace_back(0, ACMatchClassification::URL);
     match.destination_url = GURL(match_url);
@@ -1093,7 +1094,7 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupSuggestionGroupHeadersTest,
   {
     std::u16string match_url = u"https://google.com/search?q=foo2";
     AutocompleteMatch match(nullptr, 450, false,
-                            AutocompleteMatchType::SEARCH_SUGGEST);
+                            omnibox::AutocompleteMatchType::kSearchSuggest);
     match.contents = u"foo2";
     match.contents_class.emplace_back(0, ACMatchClassification::URL);
     match.destination_url = GURL(match_url);
@@ -1276,16 +1277,15 @@ class OmniboxPopupPermissionBrowserTest : public InProcessBrowserTest {
 
   views::Widget* GetPopupWidget() {
     auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
-    auto* location_bar_view = browser_view->toolbar()->location_bar_view();
+    auto* location_bar = browser_view->toolbar()->location_bar();
     auto* popup_view = static_cast<OmniboxPopupViewWebUI*>(
-        location_bar_view->GetOmniboxPopupView());
+        location_bar->GetOmniboxPopupView());
     if (!popup_view || !popup_view->presenter()) {
       return nullptr;
     }
     popup_view->presenter()->Show();
-    location_bar_view->GetOmniboxController()
-        ->popup_state_manager()
-        ->SetPopupState(OmniboxPopupState::kClassic);
+    location_bar->GetOmniboxController()->popup_state_manager()->SetPopupState(
+        OmniboxPopupState::kClassic);
     return popup_view->presenter()->get_widget_for_testing();
   }
 
@@ -1302,9 +1302,9 @@ class OmniboxPopupPermissionBrowserTest : public InProcessBrowserTest {
   void SimulateFrontendMojoMessage(bool is_showing,
                                    const gfx::Size& prompt_size) {
     auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
-    auto* location_bar_view = browser_view->toolbar()->location_bar_view();
+    auto* location_bar = browser_view->toolbar()->location_bar();
     auto* popup_view = static_cast<OmniboxPopupViewWebUI*>(
-        location_bar_view->GetOmniboxPopupView());
+        location_bar->GetOmniboxPopupView());
     if (popup_view && popup_view->presenter()) {
       views::Widget* popup_widget =
           popup_view->presenter()->get_widget_for_testing();

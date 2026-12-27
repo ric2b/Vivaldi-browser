@@ -20,27 +20,32 @@ bundle_js("bundle_js_document_blocked_interstitial") {
   ]
 }
 
-source_set("interstitial") {
-  sources = [
-    "document_blocked_controller_client.cc",
-    "document_blocked_controller_client.h",
-    "document_blocked_interstitial.cc",
-    "document_blocked_interstitial.h",
-    "document_blocked_throttle.cc",
-    "document_blocked_throttle.h",
-  ]
-  deps = [
-    "//chrome/common:buildflags",
-    "//components/security_interstitials/core/common/mojom",
-    "//components/site_engagement/core/mojom:mojo_bindings",
-    "//content/public/browser",
-    "//vivaldi/app:resources",
-    "//vivaldi/components/ad_blocker/public/content",
-  ]
-  if (!is_android) {
-    deps += [
-      "//extensions/browser:cws_item_service_proto",
-      "//extensions/common/api",
+if (!is_ios) {
+  source_set("interstitial") {
+    sources = [
+      "document_blocked_controller_client.cc",
+      "document_blocked_controller_client.h",
+      "document_blocked_interstitial.cc",
+      "document_blocked_interstitial.h",
+      "document_blocked_throttle.cc",
+      "document_blocked_throttle.h",
     ]
+    deps = [
+      "//chrome/common:buildflags",
+      "//components/security_interstitials/core/common/mojom",
+      "//components/site_engagement/core/mojom:mojo_bindings",
+      "//content/public/browser",
+      "//ui/base",
+      "//vivaldi/app:resources",
+      "//vivaldi/app:vivaldi_native_strings",
+      "//vivaldi/components/ad_blocker/core:interstitial_strings",
+      "//vivaldi/components/ad_blocker/public/content",
+    ]
+    if (!is_android) {
+      deps += [
+        "//extensions/browser:cws_item_service_proto",
+        "//extensions/common/api",
+      ]
+    }
   }
 }

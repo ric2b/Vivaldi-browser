@@ -20,20 +20,20 @@ import {
 
 const UIStrings = {
   /**
-   * @description A count of the number of rendering layers in Layer Tree Outline of the Layers panel
+   * @description A count of the number of rendering layers in layer tree outline of the Layers panel.
    * @example {10} PH1
    */
   layerCount: '{PH1} layers',
   /**
-   * @description Label for layers sidepanel tree
+   * @description Label for layers sidebar tree.
    */
-  layersTreePane: 'Layers Tree Pane',
+  layersTreePane: 'Layers tree',
   /**
-   * @description A context menu item in the DView of the Layers panel
+   * @description Context menu item in the 3D view of the Layers panel.
    */
-  showPaintProfiler: 'Show Paint Profiler',
+  showPaintProfiler: 'Show paint profiler',
   /**
-   * @description Details text content in Layer Tree Outline of the Layers panel
+   * @description Details text content in layer tree outline of the Layers panel.
    * @example {10} PH1
    * @example {10} PH2
    */
@@ -80,6 +80,9 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
     return html`
       <li role="treeitem"
           data-layer-id=${layer.id()}
+          data-backend-node-id=${domNode ? domNode.backendNodeId() : nothing}
+          data-target-id=${domNode ? domNode.domModel().target().id() : nothing}
+          jslog=${VisualLogging.treeItem('layer-item')}
           class=${isHovered ? 'hovered' : ''}
           ?selected=${isSelected}
           aria-expanded=${node.isExpanded ? 'true' : 'false'}
@@ -137,8 +140,13 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
   // clang-format on
 };
 
-export class LayerTreeOutline extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Widget.Widget>(
-    UI.Widget.Widget) implements Common.EventTarget.EventTarget<EventTypes>, LayerView {
+const LayerTreeOutlineBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.Widget> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.Widget,
+    );
+
+export class LayerTreeOutline extends LayerTreeOutlineBase implements Common.EventTarget.EventTarget<EventTypes>,
+                                                                      LayerView {
   private layerViewHost: LayerViewHost;
   private layerTree?: SDK.LayerTreeBase.LayerTreeBase|null;
   private layerSnapshotMap?: Map<SDK.LayerTreeBase.Layer, SnapshotSelection>;

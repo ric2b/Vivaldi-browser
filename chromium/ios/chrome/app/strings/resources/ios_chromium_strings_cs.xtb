@@ -8,13 +8,10 @@
 <translation id="1091252999271033193">To znamená, že Chromium bude pokaždé odesílat požadavek na mobilní web.</translation>
 <translation id="1115463765356382667">Pokud Chromium chcete využít na maximum, proveďte níže uvedené navrhované akce.</translation>
 <translation id="1185134272377778587">O prohlížeči Chromium</translation>
-<translation id="119044033865561140">Otevírejte Chromium na iPadu okamžitě</translation>
-<translation id="1211450393895337634">Až budete chtít na iPadu brouzdat po internetu, otevřete Chromium rychleji.</translation>
 <translation id="1229234641991056119">Používejte hesla, historii, záložky a kreditní karty z prohlížeče Safari v prohlížeči Chromium</translation>
 <translation id="1257458525759135959">Pokud chcete ukládat obrázky, klepněte na Nastavení a povolte prohlížeči Chromium přidávat obrázky do vašich fotek</translation>
 <translation id="1260702988262336471">Otevřete nabídku Chromium</translation>
 <translation id="12739128458173458">Pokud tuto kartu chcete odeslat do jiného zařízení, na obou zařízeních se přihlaste do prohlížeče Chromium.</translation>
-<translation id="1279797561821266129">Získejte rychlejší přístup k prohlížeči Chromium z Docku</translation>
 <translation id="1361748954329991663">Prohlížeč Chromium je zastaralý. Pokud v obchodě <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" /> není k dispozici žádná aktualizace, je možné, že vaše zařízení již nové verze prohlížeče Chromium nepodporuje.</translation>
 <translation id="1383876407941801731">Vyhledávání</translation>
 <translation id="1423007117030725713">Spustit vyhledávání na nové kartě prohlížeče Chromium.</translation>
@@ -33,7 +30,6 @@
 <translation id="1553657876656159572">Feed přizpůsobený pro vás – včetně zpráv, sportu a počasí.</translation>
 <translation id="1561849081734670621">Pokud chcete v prohlížeči Chromium deaktivovat režim blokování, vypněte ho na svém iPhonu.</translation>
 <translation id="1569258826720962327">Používání akci v prohlížeči Chromium v systému iOS</translation>
-<translation id="1573441572176948907">Přidejte si Chromium do Docku</translation>
 <translation id="159029779861043703">Chromium chrání vaše citlivá data pomocí Face ID.</translation>
 <translation id="1591119736686995611">Otevře mřížku karet prohlížeče Chromium.</translation>
 <translation id="16001233025397167">Bezpečnostní kontrola vás chrání před úniky dat, nebezpečnými weby a dalšími hrozbami. Nechte si zasílat upozornění na problémy s ochranou soukromí nebo zabezpečením, které u vás Chromium zjistí.</translation>
@@ -56,6 +52,8 @@ Nové záložky nebude možné do účtu uložit, dokud některé nesmažete. Po
 <translation id="1965068424387304464">Tip pro Chromium: Ukládání hesel</translation>
 <translation id="1992653360331625459">Hesla pro tyto účty už ve Správci hesel máte. Pokud importujete některá z níže uvedených hesel, nahradí ta stávající.</translation>
 <translation id="2006345422933397527">Chromium nemůže vyhledat dostupné aktualizace. Zkuste zkontrolovat připojení k internetu.</translation>
+<translation id="2025935492422922097">Chromium zpracovává názvy stránek a adresy URL v soukromém prostoru v cloudu</translation>
+<translation id="2027881372245801507">Vypnutí návrhů nemá vliv na zpracování názvů stránek a adres URL prohlížečem Chromium pro jiné funkce. Přístup k těmto datům můžete spravovat v <ph name="BEGIN_LINK" />nastavení synchronizace<ph name="END_LINK" />.</translation>
 <translation id="2042889939382983733">Zobrazit historii prohlížeče Chromium</translation>
 <translation id="2052320862053429062">Chromium vaše hesla pravidelně porovnává se seznamy hesel, která unikla na internet. Vaše hesla a uživatelská jména jsou při tom šifrována, takže je nemůže nikdo zobrazit (ani Google).</translation>
 <translation id="2059365270911640413">Dokončete nastavení prohlížeče Chromium</translation>
@@ -63,6 +61,7 @@ Nové záložky nebude možné do účtu uložit, dokud některé nesmažete. Po
 <translation id="2168593389981132306">Pomozte s vylepšováním prohlížeče Chromium</translation>
 <translation id="2178608107313874732">Chromium teď nemůže použít fotoaparát</translation>
 <translation id="2195025571279539885">Chcete, aby prohlížeč Chromium příště pro stránky v jazyce <ph name="LANGUAGE_NAME" /> z tohoto webu nabízel překlad?</translation>
+<translation id="2200643763959651131">Nastavte si Chromium jako výchozí a dejte sbohem kopírování odkazů z jiných aplikací.</translation>
 <translation id="22313767259766852">Tato adresa je aktuálně uložena v prohlížeči Chromium. Pokud ji chcete používat ve službách Google, uložte ji do svého účtu Google <ph name="USER_EMAIL" />.</translation>
 <translation id="2236584955986023187">To znamená, že Chromium bude pokaždé odesílat požadavek na web pro počítač.</translation>
 <translation id="2245694534483711162">V závislosti na oprávnění, které jste už udělili prohlížeči Chromium, může Gemini používat vaši přesnou polohu.</translation>
@@ -85,38 +84,39 @@ Nové záložky nebude možné do účtu uložit, dokud některé nesmažete. Po
 <translation id="2485774047568879945">Nastavte Chromium jako výchozí prohlížeč, abyste mohli snadno sdílet a otevírat odkazy</translation>
 <translation id="2512597191798760956">Podržte ikonu prohlížeče Chromium a klikněte na Upravit plochu</translation>
 <translation id="2517624234762908348">Synchronizovat data prohlížeče Chromium</translation>
-<translation id="2575968074225731646">Otevírejte Chromium rychleji přímo z Docku iPhonu.</translation>
 <translation id="2592940277904433508">Pokračovat v používání prohlížeče Chromium</translation>
 <translation id="2601766165676560303">Motiv Chromium pro iPhone a iPad</translation>
 <translation id="2607609479243848905">Pokud heslovou frázi zapomenete nebo toto nastavení budete chtít změnit, <ph name="BEGIN_LINK" />vymažte data prohlížeče Chromium ve svém účtu<ph name="END_LINK" />.</translation>
 <translation id="2640367368802736659">Tip pro Chromium: Vyhledávejte pomocí Google Lens cokoli, co vidíte</translation>
 <translation id="2650312721222849884">Chcete-li mít své karty k dispozici všude, kde používáte Chromium, zapněte synchronizaci</translation>
 <translation id="2684230048001240293">Nastavte si Chromium jako výchozí prohlížeč a karty, hesla a platební údaje se budou synchronizovat na všechna vaše zařízení</translation>
-<translation id="2729836253097154631">Přihlaste se do Chromia, ať v něm máte své věci</translation>
 <translation id="2730884209570016437">Chromium nemůže použít fotoaparát, protože jej právě používá jiná aplikace</translation>
-<translation id="2742952311155593352">Nastavení Chromia je skoro hotové!</translation>
 <translation id="2798503587425057129">Otevře seznam četby prohlížeče Chromium.</translation>
 <translation id="28276745681323897">Můžete <ph name="BEGIN_LINK" />spravovat, která data prohlížeče Chromium se ukládají<ph name="END_LINK" /> do účtu Google.
 
 Další nastavení využití dat ke zlepšení prostředí v prohlížeči Chromium najdete v sekci <ph name="BEGIN_LINK" />Služby Google<ph name="END_LINK" />.</translation>
 <translation id="2832168932648876507">Vyhledávat hlasem v prohlížeči Chromium.</translation>
 <translation id="2843571538056574338">Používejte Chromium pro automatické vyplňování</translation>
+<translation id="2844923129028437362">Už žádné kopírování. Nastavte si Chromium v systému iOS jako výchozí prohlížeč.</translation>
 <translation id="2918709798697875261">Organizace vyžaduje, abyste zůstali odhlášeni z Chromia.</translation>
 <translation id="2942241131342758843">Používejte Chromium jako výchozí prohlížeč k otevírání odkazů, vyhledávání z widgetů a automatickému vyplňování hesel v jiných aplikacích</translation>
 <translation id="2977470724722393594">Chromium je aktuální</translation>
 <translation id="3044857325852340337">Data prohlížeče Chromium byla smazána</translation>
 <translation id="3054480780637153380">V systému iOS otevřete Nastavení prohlížeče Chromium, klepněte na Výchozí prohlížeč a vyberte Chromium.</translation>
+<translation id="3072591112723064972">Nastavte si Chromium jako výchozí prohlížeč, aby se tu odkazy otevíraly okamžitě.</translation>
 <translation id="3115956258722352278">Nastavit Chromium jako výchozí prohlížeč?</translation>
 <translation id="3180939591219927904">Zapněte možnost Při zavření Chromia zamknout anonymní karty</translation>
+<translation id="3239426886813624481">Pokud chcete sdílet polohu s weby, klepněte na Nastavení a povolte prohlížeči Chromium používat vaši polohu.</translation>
 <translation id="327628223428512207">Pokud toto heslo chcete uložit a mít data prohlížeče Chromium na všech svých zařízeních, zadejte heslovou frázi</translation>
 <translation id="328933489847748230">{count,plural, =1{Je zobrazeno 1 okno prohlížeče Chromium}few{Jsou zobrazena {count} okna prohlížeče Chromium}many{Je zobrazeno {count} okna prohlížeče Chromium}other{Je zobrazeno {count} oken prohlížeče Chromium}}</translation>
+<translation id="3344204225393848305">Nastavit Chromium jako výchozí prohlížeč</translation>
 <translation id="3344973607274501920">Chromiu se nepodařilo zkontrolovat hesla. Zkuste zkontrolovat připojení k internetu.</translation>
 <translation id="3366305173356742781">Data prohlížeče Chromium ve vašem účtu</translation>
 <translation id="3387107508582892610">{THRESHOLD,plural, =1{K tomuto dochází, když Chromium {THRESHOLD} minutu nepoužíváte. Může to zahrnovat historii a automatické vyplňování.}few{K tomuto dochází, když Chromium {THRESHOLD} minuty nepoužíváte. Může to zahrnovat historii a automatické vyplňování.}many{K tomuto dochází, když Chromium {THRESHOLD} minuty nepoužíváte. Může to zahrnovat historii a automatické vyplňování.}other{K tomuto dochází, když Chromium {THRESHOLD} minut nepoužíváte. Může to zahrnovat historii a automatické vyplňování.}}</translation>
 <translation id="3410395242749598859">Některá data prohlížeče Chromium ještě nebyla uložena do účtu <ph name="EMAIL" />.
 Zkuste před přepnutím účtů pár minut počkat. Pokud teď přepnete účty, tato data se smažou.</translation>
-<translation id="3420586870838853527">Tip pro Chromium: Vylepšené Bezpečné prohlížení vám zachrání den</translation>
 <translation id="3440830787838130530">Ve Správci hesel Google můžete snadno a bezpečně sdílet kopii hesla se svou rodinnou skupinou</translation>
+<translation id="3445351634096573377">Otevírejte odkazy ze zpráv a dokumentů přímo v Chromiu.</translation>
 <translation id="3472200483164753384">V Chromium Canary není podporováno</translation>
 <translation id="347967311580159871">Další nastavení využití dat ke zlepšení prostředí v prohlížeči Chromium najdete v sekci <ph name="BEGIN_LINK" />Služby Google<ph name="END_LINK" />.</translation>
 <translation id="3512168799938877162">Vaše heslo nebylo sdíleno. Zkontrolujte připojení k internetu a ujistěte se, že jste do prohlížeče Chromium přihlášeni. Poté to zkuste znovu.</translation>
@@ -144,8 +144,10 @@ Zkuste před přepnutím účtů pár minut počkat. Pokud teď přepnete účty
 <translation id="3855938650519180865">Novinky v prohlížeči Chromium</translation>
 <translation id="3886689467633467988">Když se na tento web a do prohlížeče Chromium přihlásíte, budete mít své záložky a další položky k dispozici na všech svých zařízeních.</translation>
 <translation id="3949514465204582407">Tip pro Chromium: Používejte svá hesla v libovolné aplikaci</translation>
+<translation id="3983298990898629929">Nastavte si Chromium jako výchozí prohlížeč, ať můžete otevírat odkazy jedním klepnutím</translation>
 <translation id="4005283307739974863">Otevře a spustí bezpečnostní kontrolu v prohlížeči Chromium.</translation>
 <translation id="4043291146360695975">Hesla se ukládají pouze do Správce hesel na tomto zařízení.</translation>
+<translation id="4046625794029820944">Přestaňte kopírovat adresy URL. Nastavte si Chromium jako výchozí prohlížeč a otevírejte stránky přímo.</translation>
 <translation id="4066426933127344530">Používejte Chromium ve výchozím nastavení</translation>
 <translation id="4087314024407094071">Otevře Nastavení v prohlížeči Chromium.</translation>
 <translation id="4099085513035183040">V beta verzi prohlížeče Chromium není podporováno</translation>
@@ -180,7 +182,6 @@ Pokud toto nastavení chcete změnit, <ph name="BEGIN_LINK" />vymažte data proh
 <translation id="4790638144988730920">Pokračujte v používání dat prohlížeče Chromium ve svém účtu Google.</translation>
 <translation id="4828317641996116749">Chromiu se nepodařilo zkontrolovat všechna hesla. Zkuste to později.</translation>
 <translation id="4856138222358683580">Akce v prohlížeči Chromium</translation>
-<translation id="4869706986935301458">Otevírejte Chromium na iPhonu okamžitě</translation>
 <translation id="4904452304169763785">Upozornění na problémy s ochranou soukromí nebo zabezpečením, které u vás Chromium zjistí.</translation>
 <translation id="4962295957157529683">Dokončete akci, kterou jste prováděli v jiném otevřeném okně prohlížeče Chromium.</translation>
 <translation id="4985291216379576555">Chrome nemůže vyhledat dostupné aktualizace, protože jste offline</translation>
@@ -195,7 +196,6 @@ Pokud toto nastavení chcete změnit, <ph name="BEGIN_LINK" />vymažte data proh
 <translation id="5131565040785979529">Účet, ke kterému jste přihlášeni, a způsob používání prohlížeče Chromium spravuje doména <ph name="DOMAIN" />.</translation>
 <translation id="5134464247000681876">Otevírejte odkazy z Gmailu, Map, YouTube a dalších aplikací v prohlížeči Chromium</translation>
 <translation id="5203244847421322551">Ukládat a automaticky vyplňovat hesla v prohlížeči Chromium</translation>
-<translation id="5218806323985098884">Podívejte se, co je v Chromiu nového</translation>
 <translation id="5224391634244552924">Nemáte žádná uložená hesla. Chromium může hesla zkontrolovat, pouze když si je uložíte.</translation>
 <translation id="5259423875997548710">Vyhledat obrazový materiál v prohlížeči Chromium.</translation>
 <translation id="5284913972719948193">Pokud chcete v Chromiu používat svá hesla, historii a záložky, importujte svá data</translation>
@@ -228,6 +228,7 @@ Pokud toto nastavení chcete změnit, <ph name="BEGIN_LINK" />vymažte data proh
 
         Přístupové klíče se ukládají do Správce hesel, který umožňuje používat je v Chromiu na libovolném zařízení.</translation>
 <translation id="575593940213760950">Do Správce hesel pro účet <ph name="EMAIL" /></translation>
+<translation id="5786958731263984543">Ušetřete si starosti s kopírováním. Otevírejte odkazy přímo v Chromiu.</translation>
 <translation id="584550191241316896">Jste přihlášeni do prohlížeče Chromium</translation>
 <translation id="5862307444128926510">Vítejte v prohlížeči Chromium</translation>
 <translation id="5889847953983052353">Když je tato funkce zapnutá:
@@ -239,6 +240,7 @@ Co je třeba zvážit:
   • Pokud Chromium spadne, podrobnosti o selhání mohou zahrnovat některé osobní údaje.
 
   • Pokud svou historii synchronizujete do účtu Google, mohou metriky zahrnovat také navštívené adresy URL.<ph name="END_INDENT" /></translation>
+<translation id="5908771460212301718">Dokončete rychlé úkoly a objevte způsoby, jak Chromium využít na maximum:</translation>
 <translation id="5932787118589620366">Vymazat údaje o prohlížení v prohlížeči Chromium.</translation>
 <translation id="593808800391107017">Nechte si zasílat upozornění na jakékoli problémy s ochranou soukromí nebo zabezpečením, které u vás Chromium automaticky zjistí.</translation>
 <translation id="5951593919357934226">Využijte Chromium na maximum.</translation>
@@ -247,10 +249,12 @@ Co je třeba zvážit:
 <translation id="6104024151682120539">Otevřít v prohlížeči Chromium</translation>
 <translation id="61109258320235597">Pokud chcete používat a ukládat data prohlížeče Chromium ve svém účtu Google, zadejte svou heslovou frázi.</translation>
 <translation id="6132149203299792222">Pokud chcete synchronizovat hesla, záložky a další položky, přihlaste se pomocí účtu Google.</translation>
+<translation id="6139490926154511684">Nastavte Chromium jako výchozí prohlížeč a otevírejte odkazy jedním klepnutím, bez kopírování.</translation>
 <translation id="6148377327556085395">Přidat záložky do prohlížeče Chromium</translation>
 <translation id="6154098560469640583">Používejte Chromium pokaždé, když klepnete na odkazy ve zprávách, dokumentech a dalších aplikacích</translation>
 <translation id="6157162508956739031">Přihlašujte se do aplikací a na weby rychle automatickým vyplňováním hesel a přístupových klíčů z prohlížeče Chromium</translation>
 <translation id="6170619162539716595">Povolte prohlížeči Chromium používat Mapy Google k poskytování tras a místních informací o zjištěných adresách.</translation>
+<translation id="6170834619568075230">Pomocí Google Lens v Chromiu můžete vyhledávat cokoli, co vidíte</translation>
 <translation id="6244277266078678766">Heslo se uloží do Správce hesel pro účet <ph name="USER_EMAIL" />.</translation>
 <translation id="6268381023930128611">Odhlásit se z prohlížeče Chromium?</translation>
 <translation id="6301717043141881464">Pokud chcete mít uložená hesla snadno k dispozici v jiných aplikacích, vyberte Chromium pro automatické vyplňování</translation>
@@ -268,10 +272,11 @@ Co je třeba zvážit:
 <translation id="6566303693324540692">Tip pro Chromium: Přidejte si Chromium na plochu</translation>
 <translation id="6574750762636192517">Spravovat hesla v prohlížeči Chromium</translation>
 <translation id="6590232959690355435">Otevře stránku Historie prohlížeče Chromium.</translation>
-<translation id="6649269674808477353">Až budete chtít na iPhonu brouzdat po internetu, otevřete Chromium rychleji.</translation>
 <translation id="6674470628873622334">Otevře novou anonymní kartu prohlížeče Chromium.</translation>
 <translation id="6680609900732453726">Po zavření prohlížeče Chromium zajistit soukromí prohlížení pomocí ověření zařízení</translation>
+<translation id="6696512128741076907">Nastavte Chromium jako výchozí prohlížeč a okamžitě otevírejte odkazy z jiných aplikací.</translation>
 <translation id="6752854822223394465">Vaše organizace nastavuje Chromium…</translation>
+<translation id="6777348401413221846">Celoobrazovkový videonávod, jak nastavit Chromium jako výchozí prohlížeč: V systému iOS otevřete Nastavení prohlížeče Chromium, klepněte na Výchozí prohlížeč a vyberte Chromium.</translation>
 <translation id="6794054469102824109">Otevře dinosauří hru v prohlížeči Chromium</translation>
 <translation id="6820823224820483452">Chromiu se nepodařilo zkontrolovat všechna hesla. Zkuste to znovu zítra.</translation>
 <translation id="6830782797004194206">Přihlašujte se rychleji s automatickým vyplňováním v prohlížeči Chromium</translation>
@@ -280,9 +285,11 @@ Co je třeba zvážit:
 <translation id="6852799557929001644">Získejte přístup ke svým heslům v prohlížeči Chromium a k dalším funkcím v jiných aplikacích na tomto zařízení.</translation>
 <translation id="6887138405044152640">Pokud tuto kartu chcete odeslat do jiného zařízení, přihlaste se na něm do prohlížeče Chromium.</translation>
 <translation id="6911341667534646387">Pokračujte v používání dat prohlížeče Chromium ve svém účtu Google</translation>
+<translation id="6992760259282302305">Používat Chromium jako výchozí prohlížeč</translation>
 <translation id="7018284295775193585">Chromium nelze aktualizovat</translation>
 <translation id="7055269218854630176">Účet, ke kterému jste přihlášeni, a možné způsoby používání prohlížeče Chromium spravuje organizace <ph name="DOMAIN" />. Váš administrátor může nastavit nebo omezit určité funkce.</translation>
 <translation id="7099326575020694068">Prohlížeč Chromium nemůže používat fotoaparát v režimu Split View.</translation>
+<translation id="7110290529575835890">Příště otevírejte odkazy v Chromiu přímo, bez kopírování adres URL.</translation>
 <translation id="7165402419892018581">Vyberte Chromium pro automatické vyplňování</translation>
 <translation id="7175400662502680481">Vaše heslo bylo vyzrazeno při porušení zabezpečení údajů. Správce hesel doporučuje ihned ho změnit.</translation>
 <translation id="7185731475720473450">Platební metody a adresy nebudou šifrovány. Historie prohlížení v prohlížeči Chromium se nebude synchronizovat.
@@ -299,8 +306,8 @@ Vaše šifrovaná data mohou číst pouze uživatelé, kteří mají vaši heslo
 <translation id="7337881442233988129">Chromium</translation>
 <translation id="7395825497086981028">Heslo bude uloženo do Správce hesel pro účet <ph name="EMAIL" />.</translation>
 <translation id="7434848749522628428">Tento přístupový klíč se uloží do Správce hesel pro účet <ph name="USER_EMAIL" /></translation>
+<translation id="7453822113116681031">Nastavte si Chromium jako výchozí prohlížeč, ať můžete otevírat odkazy jedním klepnutím</translation>
 <translation id="7504829997542308412">Otevřete Chromium</translation>
-<translation id="7507535968973352823">Přidejte si Chromium do spodní oblasti, ať ho máte kdykoli k dispozici</translation>
 <translation id="7531461704633548377">Z prohlížeče Chromium</translation>
 <translation id="7554983317097061001">Tip pro Chromium: Přesuňte Chromium do Docku</translation>
 <translation id="7576863740961052505">Spravovat nastavení prohlížeče Chromium</translation>
@@ -311,6 +318,7 @@ Vaše šifrovaná data mohou číst pouze uživatelé, kteří mají vaši heslo
 <translation id="7762622637388462191">Uzamkněte anonymní karty, když prohlížeč Chromium opustíte nebo přejdete do jiné aplikace.</translation>
 <translation id="7763454117143368771">Používejte Chromium jako výchozí prohlížeč – ochrání vás před nebezpečnými weby a vaše hesla budou v bezpečí</translation>
 <translation id="7784950022329154821">Při zavření Chromia zamknout anonymní karty</translation>
+<translation id="7798616345453618228">Nastavte si Chromium jako výchozí prohlížeč a otevírejte webový obsah automaticky.</translation>
 <translation id="78025249032851484">Váš prohlížeč Chromium je zastaralý.</translation>
 <translation id="784098351033299289">K poskytování tras a místních informací u odkazů do map používá Chromium Mapy Google</translation>
 <translation id="7859018312476869945">Při psaní do adresního řádku nebo vyhledávacího pole odesílá Chromium zadaný obsah do výchozího vyhledávače, aby vám mohl nabízet lepší návrhy. V anonymním režimu je tato funkce vypnutá.</translation>
@@ -320,7 +328,6 @@ Vaše šifrovaná data mohou číst pouze uživatelé, kteří mají vaši heslo
 <translation id="7934404985878918282">Viz seznam četby prohlížeče Chromium</translation>
 <translation id="7935734571048689933">Prohlížeč Chromium je spravován</translation>
 <translation id="7951793218148208717">Otevře novou kartu v prohlížeči Chromium.</translation>
-<translation id="7957726318578167662">Snadno Chromium použijte, kdykoli klepnete na odkazy ve zprávách nebo jiných aplikacích.</translation>
 <translation id="7980860476903281594">Chromium sdílí vaši polohu s weby, u kterých to povolíte.</translation>
 <translation id="7994322153108931467">Pokud chcete dostávat užitečné tipy pro Chromium, v nastavení systému iOS zapněte oznámení.</translation>
 <translation id="7997159823054171568">Nastavit Chromium jako výchozí prohlížeč</translation>
@@ -329,6 +336,7 @@ Vaše šifrovaná data mohou číst pouze uživatelé, kteří mají vaši heslo
 <translation id="8014091604604659473">Prohlížeč Chromium je odhlášen</translation>
 <translation id="8104697640054703121">Získejte nejsilnější zabezpečení prohlížeče Chromium před nebezpečnými weby</translation>
 <translation id="8119542592987737574">Získejte rychlejší přístup k prohlížeči Chromium z Docku na ploše iPhonu.</translation>
+<translation id="8119553494985516751">Otevírejte odkazy rychleji – nastavte si Chromium jako výchozí prohlížeč</translation>
 <translation id="8164086860209325020">Přejděte do Nastavení prohlížeče Chromium</translation>
 <translation id="8197822717502700527">Nyní využijete Chromium na svém zařízení na maximum.</translation>
 <translation id="8236210361418193126">Importovat do Správce hesel</translation>
@@ -338,17 +346,19 @@ Vaše šifrovaná data mohou číst pouze uživatelé, kteří mají vaši heslo
 <translation id="8385503371191508165">Začněte si ukládat přístupové klíče pomocí Správce hesel</translation>
 <translation id="8390323835464055390">S automatickým vyplňováním přes Chromium se můžete pomocí uložených hesel a přístupových klíčů přihlašovat z libovolné aplikace</translation>
 <translation id="8409374867500149834">Máte nejsilnější zabezpečení prohlížeče Chromium proti škodlivým webům</translation>
+<translation id="8428449554948979733">Skrýt možnost Používat Chromium jako výchozí prohlížeč</translation>
 <translation id="8543509361021925846">{THRESHOLD,plural, =1{K tomuto dochází, když Chromium {THRESHOLD} minutu nepoužíváte. Data uložená pouze na tomto zařízení v době, kdy jste byli přihlášeni, se vymažou. Může to zahrnovat historii a hesla.}few{K tomuto dochází, když Chromium {THRESHOLD} minuty nepoužíváte. Data uložená pouze na tomto zařízení v době, kdy jste byli přihlášeni, se vymažou. Může to zahrnovat historii a hesla.}many{K tomuto dochází, když Chromium {THRESHOLD} minuty nepoužíváte. Data uložená pouze na tomto zařízení v době, kdy jste byli přihlášeni, se vymažou. Může to zahrnovat historii a hesla.}other{K tomuto dochází, když Chromium {THRESHOLD} minut nepoužíváte. Data uložená pouze na tomto zařízení v době, kdy jste byli přihlášeni, se vymažou. Může to zahrnovat historii a hesla.}}</translation>
 <translation id="8586442755830160949">Copyright <ph name="YEAR" /> Autoři prohlížeče Chromium. Všechna práva vyhrazena.</translation>
 <translation id="8602103377623855616">Stránka prohlížeče Chromium</translation>
 <translation id="865600487977764604">Zajišťuje vám bezpečí v prohlížeči Chromium a může zvýšit vaši bezpečnost v jiných aplikacích Google, když jste přihlášeni.</translation>
 <translation id="8663480472502753423">Udržují prohlížeč Chromium aktuální</translation>
 <translation id="8685813584220679697">Přihlaste se na tento web a do prohlížeče Chromium.</translation>
+<translation id="8697693743327341604">Pokud některý návrh vyberete nebo ignorujete, Chromium se přizpůsobí, aby se vám v budoucnu zobrazovaly relevantnější návrhy.</translation>
+<translation id="869832267508702259">Nastavte si Chromium jako výchozí prohlížeč a využívejte postřehy od Gemini, ať už procházíte cokoli</translation>
 <translation id="8698780336333802489">Importovat do Chromia</translation>
 <translation id="8730503818204408000">Otevře nastavení prohlížeče Chromium, pomocí něhož ho lze nastavit jako výchozí prohlížeč.</translation>
 <translation id="8754966941001340678">Chromium doporučuje vylepšenou ochranu</translation>
 <translation id="8759037115129007407">Člen vaší rodiny momentálně nemůže přijímat hesla. Požádejte ho, aby aktualizoval Chromium a synchronizoval svá hesla. <ph name="BEGIN_LINK" />Další informace<ph name="END_LINK" /></translation>
-<translation id="8769418653786388149">Mějte své Chromium vždycky s sebou</translation>
 <translation id="8776843108004031667">Tento účet a všechna neuložená data budou z prohlížeče Chromium odstraněny.</translation>
 <translation id="8793333988063379360">Tady teď najdete nastavení prohlížeče Chromium a další položky</translation>
 <translation id="8805148242934787134">Nastavit Chromium jako výchozí prohlížeč</translation>
@@ -357,7 +367,6 @@ Vaše šifrovaná data mohou číst pouze uživatelé, kteří mají vaši heslo
 <translation id="8860548555286245440">Otevřít adresy URL v prohlížeči Chromium v anonymním režimu</translation>
 <translation id="8880024619507699923">Vaše organizace vyžaduje, abyste se k používání prohlížeče Chromium přihlásili. <ph name="BEGIN_LINK" />Další informace<ph name="END_LINK" /></translation>
 <translation id="8900052431807804054">Aktivujte si v prohlížeči Chromium maximální zabezpečení</translation>
-<translation id="8908791447256515663">Otevírejte Chromium rychleji přímo z Docku iPadu.</translation>
 <translation id="8925569192291721236">Sledujte aktuální informace o sledování cen a tipy pro Chromium.</translation>
 <translation id="8939412301975414416">Pokud chcete mít v Chromiu funkce pro ochranu dětí, můžete buď použít účet Google nastavený pro dítě, nebo Chromium používat bez účtu.</translation>
 <translation id="8950326149985259075">{THRESHOLD,plural, =1{K tomuto dochází, když Chromium {THRESHOLD} minutu nepoužíváte}few{K tomuto dochází, když Chromium {THRESHOLD} minuty nepoužíváte}many{K tomuto dochází, když Chromium {THRESHOLD} minuty nepoužíváte}other{K tomuto dochází, když Chromium {THRESHOLD} minut nepoužíváte}}</translation>
@@ -376,6 +385,7 @@ Zkuste s odhlášením několik minut počkat. Pokud se teď odhlásíte, tato 
 <translation id="9177628952266852500"><ph name="EMAIL" />. Prohlížeč Chromium je spravován.</translation>
 <translation id="921174536258924340">Chromiu se nepodařilo zkontrolovat všechna hesla. Zkuste to znovu zítra, případně <ph name="BEGIN_LINK" />hesla zkontrolujte v účtu Google<ph name="END_LINK" />.</translation>
 <translation id="924957577793602335">Přizpůsobte si Chromium</translation>
+<translation id="925642420047255224">Chromium můžete použít pokaždé, když klepnete na odkazy ve zprávách, dokumentech a ostatních aplikacích</translation>
 <translation id="981812233959540767">Hrát dinosauří hru v prohlížeči Chromium</translation>
 <translation id="985602178874221306">Autoři prohlížeče Chromium</translation>
 <translation id="986520777495807752">Nastavte si Chromium jako výchozí prohlížeč</translation>

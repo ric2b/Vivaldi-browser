@@ -47,6 +47,7 @@
 #include "src/dawn/native/opengl/PipelineLayoutGL.h"
 #include "src/dawn/native/opengl/UtilsGL.h"
 #include "src/dawn/platform/tracing/TraceEvent.h"
+#include "src/utils/numeric.h"
 #include "tint/tint.h"
 
 namespace dawn::native::opengl {
@@ -230,7 +231,7 @@ void GenerateTextureBuiltinFromUniformData(
     if (!metadata.textureQueries.empty()) {
         textureBuiltinsFromUniform->ubo_binding = {
             .group = 0,
-            .binding = uint32_t(layout->GetInternalTextureBuiltinsUniformBinding()),
+            .binding = uint32_t{layout->GetInternalTextureBuiltinsUniformBinding()},
         };
     }
 
@@ -270,44 +271,20 @@ void GenerateTextureBuiltinFromUniformData(
     }
 }
 
-bool GenerateArrayLengthFromuniformData(
+void GenerateArrayLengthFromImmediateData(
     const BindingInfoArray& moduleBindingInfo,
-    const PipelineLayout* layout,
-    SingleShaderStage stage,
-    tint::glsl::writer::ArrayLengthFromUniformOptions& options) {
-    const PipelineLayout::BindingIndexInfo& indexInfo = layout->GetBindingIndexInfo();
-
-    for (BindGroupIndex group : layout->GetBindGroupLayoutsMask()) {
-        const BindGroupLayoutInternalBase* bgl = layout->GetBindGroupLayout(group);
-
-        for (BindingIndex binding : bgl->GetBufferIndices()) {
-            const BindingInfo& bindingInfo = bgl->GetBindingInfo(binding);
-
-            // Skip bindings that aren't visible to this stage.
-            if (!(bindingInfo.visibility & StageBit(stage))) {
+    const StorageBufferSizeImmediateInfo& storageBufferSizeInfo,
+    tint::glsl::writer::ArrayLengthFromImmediateOptions& options) {
+    for (auto [group, bindingInfos] : Enumerate(storageBufferSizeInfo.bindings)) {
+        for (const auto& bindingInfo : bindingInfos) {
+            if (!moduleBindingInfo[group].contains(bindingInfo.bindingNumber)) {
                 continue;
             }
-
-            switch (std::get<BufferBindingInfo>(bindingInfo.bindingLayout).type) {
-                case wgpu::BufferBindingType::Storage:
-                case kInternalStorageBufferBinding:
-                case wgpu::BufferBindingType::ReadOnlyStorage:
-                case kInternalReadOnlyStorageBufferBinding: {
-                    // Use ssbo index as the indices for the buffer size lookups
-                    // in the array length from uniform transform.
-                    tint::BindingPoint srcBindingPoint = {uint32_t(group),
-                                                          uint32_t(bindingInfo.binding)};
-                    FlatBindingIndex ssboIndex = indexInfo[group][binding];
-                    options.bindpoint_to_size_index.emplace(srcBindingPoint, uint32_t(ssboIndex));
-                    break;
-                }
-                default:
-                    break;
-            }
+            tint::BindingPoint srcBindingPoint = {uint32_t{group},
+                                                  uint32_t{bindingInfo.bindingNumber}};
+            options.bindpoint_to_size_index.emplace(srcBindingPoint, bindingInfo.sizeIndex);
         }
     }
-
-    return options.bindpoint_to_size_index.size() > 0;
 }
 
 }  // namespace
@@ -359,10 +336,10 @@ ResultOrError<GLuint> ShaderModule::CompileShader(
     VertexAttributeMask bgraSwizzleAttributes,
     std::vector<CombinedSampler>* combinedSamplersOut,
     const PipelineLayout* layout,
+    const StorageBufferSizeImmediateInfo& storageBufferSizeInfo,
     EmulatedTextureBuiltinRegistrar* emulatedTextureBuiltins,
-    bool* needsSSBOLengthUniformBuffer,
     Extent3D* workgroupSize) {
-    TRACE_EVENT0(GetDevice()->GetPlatform(), General, "TranslateToGLSL");
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "TranslateToGLSL");
 
     const OpenGLVersion& version = gl.GetVersion();
 
@@ -381,7 +358,7 @@ ResultOrError<GLuint> ShaderModule::CompileShader(
         GenerateBindingRemapping(layout, stage, [&](BindGroupIndex group, BindingIndex index) {
             return tint::BindingPoint{
                 .group = 0,
-                .binding = uint32_t(layout->GetBindingIndexInfo()[group][index]),
+                .binding = uint32_t{layout->GetBindingIndexInfo()[group][index]},
             };
         });
 
@@ -413,21 +390,16 @@ ResultOrError<GLuint> ShaderModule::CompileShader(
     req.adapterSupportedLimits = UnsafeUnserializedValue(
         LimitsForCompilationRequest::Create(GetDevice()->GetAdapter()->GetLimits().v1));
 
-    if (GetDevice()->IsToggleEnabled(Toggle::GLUseArrayLengthFromUniform)) {
-        *needsSSBOLengthUniformBuffer = GenerateArrayLengthFromuniformData(
-            moduleBindingInfo, layout, stage, req.tintOptions.array_length_from_uniform);
-        if (*needsSSBOLengthUniformBuffer) {
-            req.tintOptions.use_array_length_from_uniform = true;
-            req.tintOptions.array_length_from_uniform.ubo_binding = {
-                .group = kMaxBindGroups + 2,
-                .binding = 0,
-            };
-            bindings.uniform.emplace(
-                req.tintOptions.array_length_from_uniform.ubo_binding,
-                tint::BindingPoint{
-                    .group = 0,
-                    .binding = uint32_t(layout->GetInternalArrayLengthUniformBinding()),
-                });
+    if (GetDevice()->IsToggleEnabled(Toggle::GLUseArrayLengthFromImmediate)) {
+        GenerateArrayLengthFromImmediateData(moduleBindingInfo, storageBufferSizeInfo,
+                                             req.tintOptions.array_length_from_immediate);
+        if (!req.tintOptions.array_length_from_immediate.bindpoint_to_size_index.empty()) {
+            req.tintOptions.array_length_from_immediate.buffer_sizes_offset =
+                stage == SingleShaderStage::Compute
+                    ? GetImmediateByteOffsetInPipeline(&ComputeImmediates::storageBufferSizes,
+                                                       pipelineImmediateMask)
+                    : GetImmediateByteOffsetInPipeline(&RenderImmediates::storageBufferSizes,
+                                                       pipelineImmediateMask);
         }
     }
 
@@ -452,18 +424,22 @@ ResultOrError<GLuint> ShaderModule::CompileShader(
     // element byte size and pass that to Tint.
     auto immediateCount = RoundUp(pipelineImmediateMask.count(), 4u);
 
-    req.tintOptions.minimum_immediate_size = immediateCount * kImmediateElementByteSize;
-    if (HasImmediates(&RenderImmediates::firstVertex, pipelineImmediateMask)) {
+    req.tintOptions.minimum_immediate_size =
+        checked_cast<uint32_t>(immediateCount * kImmediateElementByteSize);
+    if (stage != SingleShaderStage::Compute &&
+        HasImmediates(&RenderImmediates::firstVertex, pipelineImmediateMask)) {
         req.tintOptions.first_vertex_offset = GetImmediateByteOffsetInPipelineIfAny(
             &RenderImmediates::firstVertex, pipelineImmediateMask);
     }
 
-    if (HasImmediates(&RenderImmediates::firstInstance, pipelineImmediateMask)) {
+    if (stage != SingleShaderStage::Compute &&
+        HasImmediates(&RenderImmediates::firstInstance, pipelineImmediateMask)) {
         req.tintOptions.first_instance_offset = GetImmediateByteOffsetInPipelineIfAny(
             &RenderImmediates::firstInstance, pipelineImmediateMask);
     }
 
-    if (HasImmediates(&RenderImmediates::clampFragDepth, pipelineImmediateMask)) {
+    if (stage != SingleShaderStage::Compute &&
+        HasImmediates(&RenderImmediates::clampFragDepth, pipelineImmediateMask)) {
         uint32_t offsetStartBytes = GetImmediateByteOffsetInPipeline(
             &RenderImmediates::clampFragDepth, pipelineImmediateMask);
         req.tintOptions.depth_range_offsets = {offsetStartBytes,
@@ -495,6 +471,9 @@ ResultOrError<GLuint> ShaderModule::CompileShader(
 
     req.tintOptions.use_uniform_buffers =
         !GetDevice()->IsToggleEnabled(Toggle::DecomposeUniformBuffers);
+
+    req.tintOptions.has_gl_ext_conservative_depth =
+        gl.IsGLExtensionSupported("GL_EXT_conservative_depth");
 
     CacheResult<GLSLCompilation> compilationResult;
     DAWN_TRY_LOAD_OR_RUN(
@@ -579,8 +558,8 @@ ResultOrError<GLuint> ShaderModule::CompileShader(
             std::vector<char> buffer(infoLogLength);
             DAWN_GL_TRY(gl, GetShaderInfoLog(shader, infoLogLength, nullptr, &buffer[0]));
             DAWN_GL_TRY(gl, DeleteShader(shader));
-            return DAWN_VALIDATION_ERROR("%s\nProgram compilation failed:\n%s", source,
-                                         buffer.data());
+            return DAWN_FORMAT_INTERNAL_ERROR("%s\nProgram compilation failed:\n%s", source,
+                                              buffer.data());
         }
     }
 

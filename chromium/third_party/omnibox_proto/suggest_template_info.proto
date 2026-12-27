@@ -17,12 +17,14 @@ import "chrome_searchbox_stats.proto";
 import "formatted_string.proto";
 import "input_source.proto";
 import "model_mode.proto";
+import "searchbox_tutorial.proto";
 import "suggest_inventory.proto";
 import "tool_mode.proto";
 
 // Suggest Template rendering data.
-// Next ID: 9
+// Next ID: 13
 message SuggestTemplateInfo {
+// LINT.IfChange(StandardSuggestStyle)
   enum StandardSuggestStyle {
     SUGGEST_STYLE_UNSPECIFIED = 0;
     // Suggestions with query text only
@@ -31,12 +33,15 @@ message SuggestTemplateInfo {
     ENRICHED = 2;
     // Suggestion annotated with updated data.
     ANNOTATED = 3;
+    // Suggestions with rich image only (e.g. create image suggestions).
+    RICH_IMAGE = 4;
   }
+// LINT.ThenChange(//components/omnibox/browser/searchbox.mojom:SuggestStyle)
 
   // The style of the suggestion.
   optional StandardSuggestStyle style = 1;
 
-  // Next ID: 15
+  // Next ID: 19
   enum IconType {
     // Unspecified.
     ICON_TYPE_UNSPECIFIED = 0;
@@ -51,6 +56,7 @@ message SuggestTemplateInfo {
     // A sub arrow right icon.
     SUB_ARROW_RIGHT = 5;
     // A globe with a search loop icon, typically used for deep search.
+    // Icon: Google Symbols:travel_explore
     GLOBE_WITH_SEARCH_LOOP = 6;
     // Banana icon, typically used for nano banana suggestions.
     // Uses the banana emoji.
@@ -59,17 +65,35 @@ message SuggestTemplateInfo {
     // is from.
     FAVICON = 8;
     // Notes spark icon, used for AIM More Threads suggestions.
+    // Icon: Google Symbols:notes_spark
     NOTES_SPARK = 9;
     // Draft spark icon, typically used for AIM canvas suggestions.
+    // Icon: Google Symbols:draft_spark
     DRAFT_SPARK = 10;
     // A light bulb icon, used for the Brainstorm suggestions.
+    // Icon: Google Symbols:lightbulb
     LIGHTBULB = 11;
     // Attach file icon, used in suggestions that ask the user to attach a file.
+    // Icon: Google Symbols:attach_file
     ATTACH_FILE = 12;
     // School icon, used in EDU suggestions.
+    // Icon: Google Symbols:school
     SCHOOL = 13;
     // Ink pen icon, used for writing suggestions.
+    // Icon: Google Symbols:ink_pen
     INK_PEN = 14;
+    // Tab icon, used for "Ask about tabs" suggestions.
+    // Icon: Google Symbols:tab
+    TAB = 15;
+    // Photo spark icon, used for create image suggestions.
+    // Icon: Google Symbols:photo_spark
+    PHOTO_SPARK = 16;
+    // Bolt icon, may be used for brainstorm suggestions.
+    // Icon: Google Symbols:bolt
+    BOLT = 17;
+    // Image create icon, used for create image suggestions.
+    // Icon: Luminous Symbols:image_create
+    IMAGE_CREATE = 18;
   }
 
   // The icon type of the suggestion, this is typically the icon in front of
@@ -146,7 +170,7 @@ message SuggestTemplateInfo {
 
   // This sends information about what the Fusebox action does. For example,
   // it might preselect a tool, a model or something else.
-  // Next ID: 7
+  // Next ID: 8
   message FuseboxAction {
     // Which tool gets preselected when the user clicks on the suggestion.
     optional ToolMode preselected_tool = 1;
@@ -188,7 +212,33 @@ message SuggestTemplateInfo {
       SEARCHBOX_OVERRIDE_COMPOSEBOX = 2;
     }
     optional SearchboxOverride searchbox_override = 6;
+
+    // This triggers a tutorial experience in the searchbox.
+    optional SearchboxTutorial searchbox_tutorial = 7;
   }
 
   optional FuseboxAction fusebox_action = 8;
+
+  // The entity id for ENTITY suggestions, used for logging when there is
+  // deduplication.
+  optional string entity_id = 9;
+
+  // The entity's official website uri, used to omit the thumbnail from the
+  // suggestion in case there is an entity similar to a website.
+  optional string website_uri = 10;
+
+  enum SecondaryTextPlacement {
+    SECONDARY_TEXT_PLACEMENT_UNSPECIFIED = 0;
+    // Show secondary text in front of primary text (e.g. on the same line).
+    IN_FRONT_OF_PRIMARY_TEXT = 1;
+    // Show secondary text below primary text (e.g. on a new line).
+    BELOW_PRIMARY_TEXT = 2;
+  }
+
+  // Where to display the secondary text relative to the primary text.
+  optional SecondaryTextPlacement secondary_text_placement = 11;
+
+  // Whether to wrap the secondary text to the next line. Currently only
+  // supporst wrapping to 2 total lines.
+  optional bool wrap_secondary_text = 12;
 }

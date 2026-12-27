@@ -30,6 +30,7 @@
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/css/container_query.h"
 #include "third_party/blink/renderer/core/css/container_query_set.h"
+#include "third_party/blink/renderer/core/css/css_private_variable.h"
 #include "third_party/blink/renderer/core/css/css_property_value_set.h"
 #include "third_party/blink/renderer/core/css/css_selector_list.h"
 #include "third_party/blink/renderer/core/css/css_syntax_definition.h"
@@ -37,7 +38,7 @@
 #include "third_party/blink/renderer/core/css/media_list.h"
 #include "third_party/blink/renderer/core/css/mixin_parameter_bindings.h"
 #include "third_party/blink/renderer/core/css/parser/css_at_rule_id.h"
-#include "third_party/blink/renderer/core/css/parser/css_lazy_property_parser.h"
+#include "third_party/blink/renderer/core/css/parser/css_lazy_parsing_state.h"
 #include "third_party/blink/renderer/core/css/parser/css_nesting_type.h"
 #include "third_party/blink/renderer/core/css/style_scope.h"
 #include "third_party/blink/renderer/core/route_matching/navigation_preposition.h"
@@ -51,6 +52,7 @@ class CSSStyleSheet;
 class MixinParameterBindings;
 class ExecutionContext;
 class NavigationQuery;
+class ResourceFetcher;
 
 class CORE_EXPORT StyleRuleBase : public GarbageCollected<StyleRuleBase> {
  public:
@@ -83,11 +85,12 @@ class CORE_EXPORT StyleRuleBase : public GarbageCollected<StyleRuleBase> {
     kFunction,
     kMixin,
     kResult,
+    kPrivate,
     kApplyMixin,
     kContents,
     kPositionTry,
     kCustomMedia,
-    kRoute,
+    kLocation,
   };
 
   // Name of a cascade layer as given by an @layer rule, split at '.' into a
@@ -124,7 +127,7 @@ class CORE_EXPORT StyleRuleBase : public GarbageCollected<StyleRuleBase> {
   bool IsPageRule() const { return GetType() == kPage; }
   bool IsPageRuleMargin() const { return GetType() == kPageMargin; }
   bool IsPropertyRule() const { return GetType() == kProperty; }
-  bool IsRouteRule() const { return GetType() == kRoute; }
+  bool IsLocationRule() const { return GetType() == kLocation; }
   bool IsNavigationRule() const { return GetType() == kNavigation; }
   bool IsStyleRule() const { return GetType() == kStyle; }
   bool IsScopeRule() const { return GetType() == kScope; }
@@ -139,6 +142,7 @@ class CORE_EXPORT StyleRuleBase : public GarbageCollected<StyleRuleBase> {
   bool IsFunctionRule() const { return GetType() == kFunction; }
   bool IsMixinRule() const { return GetType() == kMixin; }
   bool IsResultRule() const { return GetType() == kResult; }
+  bool IsPrivateRule() const { return GetType() == kPrivate; }
   bool IsApplyMixinRule() const { return GetType() == kApplyMixin; }
   bool IsContentsRule() const { return GetType() == kContents; }
   bool IsPositionTryRule() const { return GetType() == kPositionTry; }
@@ -210,11 +214,15 @@ class CORE_EXPORT StyleRule : public StyleRuleBase {
         base::PassKey<StyleRule>(), selectors, properties,
         mixin_parameter_bindings);
   }
+  // Creates a StyleRule whose declaration block (starting at byte offset
+  // `lazy_offset` of the sheet text held by `lazy_state`) is parsed on
+  // demand, the first time Properties() is called.
   static StyleRule* Create(base::span<CSSSelector> selectors,
-                           CSSLazyPropertyParser* lazy_property_parser) {
+                           CSSLazyParsingState* lazy_state,
+                           wtf_size_t lazy_offset) {
     return MakeGarbageCollected<StyleRule>(
         AdditionalBytesForSelectors(selectors.size()),
-        base::PassKey<StyleRule>(), selectors, lazy_property_parser);
+        base::PassKey<StyleRule>(), selectors, lazy_state, lazy_offset);
   }
 
   // See comment on the corresponding constructor.
@@ -244,7 +252,8 @@ class CORE_EXPORT StyleRule : public StyleRuleBase {
             const MixinParameterBindings*);
   StyleRule(base::PassKey<StyleRule>,
             base::span<CSSSelector> selector_vector,
-            CSSLazyPropertyParser*);
+            CSSLazyParsingState*,
+            wtf_size_t lazy_offset);
   // If you use this constructor, the object will not be fully constructed until
   // you call SetProperties().
   StyleRule(base::PassKey<StyleRule>, base::span<CSSSelector> selector_vector);
@@ -288,7 +297,7 @@ class CORE_EXPORT StyleRule : public StyleRuleBase {
   static unsigned AverageSizeInBytes();
 
   // Helper function to avoid parsing lazy properties when not needed.
-  bool PropertiesHaveFailedOrCanceledSubresources() const;
+  bool PropertiesHaveFailedOrCanceledSubresources(ResourceFetcher*) const;
 
   void TraceAfterDispatch(blink::Visitor*) const;
 
@@ -338,9 +347,17 @@ class CORE_EXPORT StyleRule : public StyleRuleBase {
   }
 
   mutable Member<CSSPropertyValueSet> properties_;
-  mutable Member<CSSLazyPropertyParser> lazy_property_parser_;
+  // If properties_ is null (and the rule is fully constructed), the
+  // declaration block has not been parsed yet; lazy_state_ holds the sheet
+  // text and lazy_offset_ (below) the offset of the block's opening brace in
+  // it. Storing these inline rather than in a separate object avoids an
+  // allocation per rule.
+  mutable Member<CSSLazyParsingState> lazy_state_;
   Member<GCedHeapVector<Member<StyleRuleBase>>> child_rules_;
   Member<const MixinParameterBindings> mixin_parameter_bindings_;
+  // See lazy_state_. (This occupies what would otherwise be padding before
+  // the trailing, 8-aligned CSSSelector array.)
+  wtf_size_t lazy_offset_ = 0;
 };
 
 class CORE_EXPORT StyleRuleFontFace : public StyleRuleBase {
@@ -706,6 +723,23 @@ class CORE_EXPORT StyleRuleResult : public StyleRuleGroup {
   void TraceAfterDispatch(blink::Visitor*) const;
 };
 
+class CORE_EXPORT StyleRulePrivate : public StyleRuleBase {
+ public:
+  explicit StyleRulePrivate(
+      HeapVector<Member<const CSSPrivateVariable>> private_variables);
+  StyleRulePrivate(const StyleRulePrivate&);
+
+  const HeapVector<Member<const CSSPrivateVariable>>& GetPrivateVariables()
+      const {
+    return private_variables_;
+  }
+
+  void TraceAfterDispatch(blink::Visitor*) const;
+
+ private:
+  HeapVector<Member<const CSSPrivateVariable>> private_variables_;
+};
+
 // An @apply rule, representing applying a mixin. Its declaration block, if
 // present, is substituted for the mixin's @contents rule.
 class CORE_EXPORT StyleRuleApplyMixin : public StyleRuleGroup {
@@ -951,6 +985,13 @@ template <>
 struct DowncastTraits<StyleRuleResult> {
   static bool AllowFrom(const StyleRuleBase& rule) {
     return rule.IsResultRule();
+  }
+};
+
+template <>
+struct DowncastTraits<StyleRulePrivate> {
+  static bool AllowFrom(const StyleRuleBase& rule) {
+    return rule.IsPrivateRule();
   }
 };
 

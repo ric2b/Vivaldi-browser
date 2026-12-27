@@ -9,13 +9,10 @@
 #include <string>
 
 #include "base/auto_reset.h"
-#include "base/callback_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
-#include "base/no_destructor.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
-#include "chrome/browser/profiles/profile_keyed_service_factory.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_types.h"
 #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
@@ -25,7 +22,7 @@
 #include "ui/base/models/image_model.h"
 #include "ui/gfx/geometry/insets.h"
 
-class Browser;
+class BrowserWindowInterface;
 class Profile;
 
 namespace ui {
@@ -41,6 +38,7 @@ class StateObserver;
 enum class AvatarToolbarButtonState {
   kGuestSession,
   kIncognitoProfile,
+  kEnterpriseIsolatedProfile,
   kExplicitTextShowing,
   kOnSignin,
   kShowIdentityName,
@@ -225,14 +223,14 @@ class AvatarToolbarButtonStateManager
 
   explicit AvatarToolbarButtonStateManager(
       AvatarToolbarButtonInterface& avatar_control,
-      Browser* browser);
+      BrowserWindowInterface* browser);
   ~AvatarToolbarButtonStateManager() override;
 
   // This needs to be separated from the constructor since it might call
   // updates, which will try to access the `StateManager`.
   void InitializeStates();
 
-  Browser* browser() const { return browser_; }
+  BrowserWindowInterface* browser() const { return browser_; }
 
   // Returns the active state provider. This is guaranteed to be non-null after
   // initialization.
@@ -302,15 +300,11 @@ class AvatarToolbarButtonStateManager
   // WARNING: Check `AvatarToolbarButton::ForceShowingPromoForTesting()` before
   // using.
   void ForceShowingPromoForTesting();
-
-  // Returns whether the delay timer was running or not.
-  // Stops the timer if it is running.
-  bool GetStateAndFireSignedOutTriggerDelayTimerForTesting();
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
  private:
   // Creates all main states and attach listeners.
-  void CreateStatesAndListeners(Browser* browser);
+  void CreateStatesAndListeners(BrowserWindowInterface* browser);
 
   // StateObserver:
   void OnStateProviderUpdateRequest(StateProvider* requesting_state) override;
@@ -364,7 +358,7 @@ class AvatarToolbarButtonStateManager
 
   base::flat_map<ButtonState, std::unique_ptr<StateProvider>> states_;
   raw_ref<AvatarToolbarButtonInterface> avatar_control_;
-  const raw_ptr<Browser> browser_;
+  const raw_ptr<BrowserWindowInterface> browser_;
 
   // Active state per the last request to `ComputeButtonActiveState()`.
   // Pointer to the active element of `states_` with the highest priority.

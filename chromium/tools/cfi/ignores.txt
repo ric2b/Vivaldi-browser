@@ -53,8 +53,8 @@ type:*SkBlockComRef*
 type:*RemoveIUnknown*
 src:*atlcomcli.h
 
-# TODO(crbug.com/504680934): Figure out, probably add _LIBCPP_NO_CFI upstream,
-# roll in, then remove this. Fires when called from __assume_valid_range.
+# TODO(crbug.com/504680934): Remove once we rolled in
+# https://github.com/llvm/llvm-project/pull/220296
 fun:*__assume_aligned*
 
 # src/base/win/event_trace_provider_unittest.cc
@@ -66,9 +66,10 @@ fun:*internal_default_instance*
 # CAtlArray<T> casts to uninitialized T*.
 src:*atlcoll.h
 
-# Temporarily disable CFI check in std::__allocate_unique_temporary_buffer
-# until upstream adds an annotation, crbug.com/367439556
-fun:*__allocate_unique_temporary_buffer*
+# Temporarily disable CFI unrelated/derived cast in std::shared_ptr
+# until upstream restores _LIBCPP_NO_CFI on __get_elem, see
+# https://github.com/llvm/llvm-project/pull/200401#pullrequestreview-5155315035
+src:*third_party/libc*/*shared_ptr.h
 
 # https://github.com/grpc/grpc/issues/19375
 src:*third_party/grpc/src/src/core/lib/gprpp/inlined_vector.h
@@ -171,6 +172,9 @@ type:sandbox::TargetServices
 
 ######### Cross-DSO icalls using dynamically resolved symbols crbug.com/771365
 
+# Dawn wire client calling dynamically loaded GPU accelerator callbacks
+src:*third_party/dawn/src/dawn/wire/client/Buffer.cpp
+
 # ANGLE
 src:*third_party/angle/src/common/vulkan/vulkan_icd.cpp
 src:*third_party/angle/src/libANGLE/*
@@ -223,6 +227,32 @@ src:*third_party/angle/third_party/vulkan-loader/src/loader*
 src:*third_party/vulkan-loader/src/loader*
 src:*third_party/vulkan-validation-layers/src/layers/*
 src:*third_party/angle/src/common/vulkan/vulkan_icd.cpp
+
+# The OpenXR loader and Chromium's OpenXR code call into the dlopen'd OpenXR
+# runtime through function pointers, like the vulkan loader above: the loader
+# and its generated dispatch table, and the Chromium files that call extension
+# entry points resolved with xrGetInstanceProcAddr (directly, through the
+# destroy function an OpenXrExtensionHandle/ScopedOpenXrObject stores, or as a
+# PFN parameter in openxr_spatial_utils.cc). The unittests' mock runtime and
+# its trampoline dispatch through the same kind of pointers, and the mock's
+# xrCreateVulkanInstanceKHR side calls through vkGetInstanceProcAddr.
+src:*third_party/openxr/src/src/*
+src:*device/vr/openxr/linux/openxr_vulkan_context.cc
+src:*device/vr/openxr/msft/openxr_anchor_manager_msft.cc
+src:*device/vr/openxr/msft/openxr_scene_msft.cc
+src:*device/vr/openxr/msft/openxr_scene_observer_msft.cc
+src:*device/vr/openxr/openxr_api_wrapper.cc
+src:*device/vr/openxr/openxr_extension_handle.h
+src:*device/vr/openxr/openxr_hand_tracker.cc
+src:*device/vr/openxr/openxr_spatial_anchor_manager.cc
+src:*device/vr/openxr/openxr_spatial_framework_manager.cc
+src:*device/vr/openxr/openxr_spatial_hit_test_manager.cc
+src:*device/vr/openxr/openxr_spatial_plane_manager.cc
+src:*device/vr/openxr/openxr_spatial_utils.cc
+src:*device/vr/openxr/openxr_visibility_mask_handler.cc
+src:*device/vr/openxr/scoped_openxr_object.h
+src:*device/vr/openxr/test/fake_openxr_impl_api.cc
+src:*device/vr/openxr/test/openxr_mock_helper.cc
 
 # Calls to TFLiteDelegate functions in a shared library.
 src:*services/webnn/tflite/graph_impl_tflite.cc
@@ -320,6 +350,8 @@ fun:*unique_ptr*TfLiteDelegate*
 
 # LiteRT: Indirect calls to dynamically loaded LiteRT runtime and accelerators.
 src:*third_party/litert/*
+src:*services/webnn/tflite/*
+src:*third_party/dawn/src/dawn/common/WGPUDeviceCallbackInfos.cpp
 
 ######### Uncategorized
 

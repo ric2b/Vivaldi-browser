@@ -44,7 +44,7 @@ import org.chromium.build.BuildConfig;
 public class AuthTabIntentDataProvider extends BrowserServicesIntentDataProvider {
     private final Intent mIntent;
     private final @Nullable String mClientPackageName;
-    private final @Nullable SessionHolder<AuthTabSessionToken> mSession;
+    private final SessionHolder.@Nullable AuthTab mSession;
     private final ColorProvider mColorProvider;
     private final Drawable mCloseButtonIcon;
     private final @Nullable String mRedirectScheme;
@@ -70,7 +70,7 @@ public class AuthTabIntentDataProvider extends BrowserServicesIntentDataProvider
         assert intent != null;
         mIntent = intent;
         AuthTabSessionToken token = AuthTabSessionToken.createSessionTokenFromIntent(intent);
-        mSession = token != null ? new SessionHolder<>(token) : null;
+        mSession = token != null ? SessionHolder.of(token) : null;
         mClientPackageName =
                 IntentUtils.safeGetStringExtra(
                         intent, IntentHandler.EXTRA_CALLING_ACTIVITY_PACKAGE);
@@ -117,7 +117,7 @@ public class AuthTabIntentDataProvider extends BrowserServicesIntentDataProvider
     }
 
     @Override
-    public @Nullable SessionHolder<AuthTabSessionToken> getSession() {
+    public SessionHolder.@Nullable AuthTab getSession() {
         return mSession;
     }
 
@@ -131,7 +131,7 @@ public class AuthTabIntentDataProvider extends BrowserServicesIntentDataProvider
                 CustomTabsSessionToken ctToken =
                         CustomTabsSessionToken.getSessionTokenFromIntent(mIntent);
                 if (ctToken != null) {
-                    pkg = connection.getClientPackageNameForSession(new SessionHolder<>(ctToken));
+                    pkg = connection.getClientPackageNameForSession(SessionHolder.of(ctToken));
                 }
             }
             if (!TextUtils.isEmpty(pkg)) return pkg;

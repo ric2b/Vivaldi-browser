@@ -4,13 +4,14 @@
 
 namespace adblock_filter {
 
-SimpleIndexRequestQuery::SimpleIndexRequestQuery(GURL url,
-                                                 url::Origin origin,
-                                                 std::string method,
-                                                 bool disable_generic_rules)
+SimpleIndexRequestQuery::SimpleIndexRequestQuery(
+    GURL url,
+    url::Origin origin,
+    std::string method,
+    BlockingCategories disable_generic_rules)
     : SimpleIndexBaseQuery(std::move(url), std::move(origin)),
       method_(std::move(method)),
-      disable_generic_rules_(disable_generic_rules) {}
+      disable_generic_rules_(std::move(disable_generic_rules)) {}
 
 SimpleIndexRequestQuery::~SimpleIndexRequestQuery() = default;
 
@@ -23,7 +24,7 @@ std::string_view SimpleIndexRequestQuery::GetMethod() const {
   return method_;
 }
 
-bool SimpleIndexRequestQuery::WantsDisableGenericRules() const {
+BlockingCategories SimpleIndexRequestQuery::WantsDisableGenericRules() const {
   return disable_generic_rules_;
 }
 

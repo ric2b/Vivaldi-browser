@@ -16,6 +16,7 @@
 #include "components/remote_cocoa/app_shim/native_widget_ns_window_host_helper.h"
 #include "components/remote_cocoa/common/native_widget_ns_window_host.mojom.h"
 #import "ui/base/cocoa/appkit_utils.h"
+#include "ui/base/cocoa/drag_permission.h"
 #include "ui/base/cocoa/find_pasteboard.h"
 #include "ui/base/cocoa/tracking_area.h"
 #include "ui/base/dragdrop/drag_drop_types.h"
@@ -305,6 +306,22 @@ ui::TextEditCommand GetTextEditCommandForMenuAction(SEL action) {
   // https://crbug.com/830962).
   if (hitTestResult ==
       remote_cocoa::mojom::HitTestResult::kDraggableBackground) {
+    NSEvent* currentEvent = [NSApp currentEvent];
+    if (currentEvent) {
+      NSEventType type = [currentEvent type];
+      // In AppKit, 2-finger trackpad swipes and scrolling gestures are
+      // dispatched as continuous NSEventTypeScrollWheel events.
+      // NSEventTypeSwipe is a discrete, high-level event that is not emitted
+      // for standard 2-finger trackpad swipes, but is instead specific to
+      // particular macOS settings (e.g. 3-finger page swipes). Allow
+      // scroll wheel events over draggable background areas (such as the
+      // VerticalTabStrip) to pass through to Views rather than being
+      // swallowed by the window manager to support swiping to switch the
+      // window's focused group.
+      if (type == NSEventTypeScrollWheel) {
+        return self;
+      }
+    }
     return nil;
   }
 
@@ -792,7 +809,7 @@ ui::TextEditCommand GetTextEditCommandForMenuAction(SEL action) {
 }
 
 - (BOOL)isOpaque {
-  return _bridge ? !_bridge->is_translucent_window() : NO;
+  return [self.window isOpaque];
 }
 
 // To maximize consistency with the Cocoa browser (mac_views_browser=0), accept
@@ -1704,11 +1721,18 @@ ui::TextEditCommand GetTextEditCommandForMenuAction(SEL action) {
 }
 
 - (void)draggingSession:(NSDraggingSession*)session
+       willBeginAtPoint:(NSPoint)screenPoint {
+  ui::SetDragSessionInProgress(true);
+}
+
+- (void)draggingSession:(NSDraggingSession*)session
            endedAtPoint:(NSPoint)screenPoint
               operation:(NSDragOperation)operation {
+  ui::SetDragSessionInProgress(false);
   remote_cocoa::DragDropClient* client = [self dragDropClient];
-  if (client)
+  if (client) {
     client->EndDrag();
+  }
 }
 
 // NSAccessibility formal protocol implementation:

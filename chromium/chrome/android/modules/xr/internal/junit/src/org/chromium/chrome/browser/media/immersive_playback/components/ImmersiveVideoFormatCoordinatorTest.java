@@ -21,12 +21,12 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.media.immersive_playback.ImmersiveVideoFormatRadioGroup;
 import org.chromium.chrome.browser.modules.xr.R;
 import org.chromium.chrome.browser.xr.scenecore.XrModuleProviderImpl;
+import org.chromium.chrome.browser.xr.scenecore.XrPixelDensityImpl;
 import org.chromium.content_public.browser.ImmersiveProjectionType;
 import org.chromium.content_public.browser.ImmersiveStereoMode;
 import org.chromium.ui.xr.scenecore.XrEntityHolder;
@@ -35,7 +35,6 @@ import org.chromium.ui.xr.scenecore.XrSceneCoreSessionManager;
 
 /** Tests for {@link ImmersiveVideoFormatCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ImmersiveVideoFormatCoordinatorTest {
     @Mock private XrSceneCoreSessionManager mSessionManager;
     @Mock private ImmersiveVideoFormatCoordinator.Delegate mDelegate;
@@ -54,6 +53,8 @@ public class ImmersiveVideoFormatCoordinatorTest {
         mActivity = Robolectric.buildActivity(Activity.class).create().get();
 
         when(mSessionManager.createPanelEntity(any(), any())).thenReturn(mHolder);
+        when(mSessionManager.getPixelDensity())
+                .thenReturn(XrPixelDensityImpl.createForTesting(1000f, 1000f));
         when(mFormatView.getRadioGroup()).thenReturn(mFormatRadioGroup);
         when(mFormatView.findViewById(R.id.format_radio_group)).thenReturn(mFormatRadioGroup);
 
@@ -127,5 +128,17 @@ public class ImmersiveVideoFormatCoordinatorTest {
         mCoordinator.dispose();
 
         verify(mHolder).dispose();
+    }
+
+    @Test
+    public void testRequestFocusForAccessibility() {
+        mCoordinator.show(
+                mParentEntity,
+                new SizeF(1f, 1f),
+                ImmersiveStereoMode.MONO,
+                ImmersiveProjectionType.QUAD);
+        mCoordinator.requestFocusForAccessibility();
+
+        verify(mFormatView).requestFocusForAccessibility();
     }
 }

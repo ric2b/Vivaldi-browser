@@ -9,16 +9,19 @@
 <translation id="1016495303386450659">Item atualizado</translation>
 <translation id="1018804590490383958">Ler e preencher automaticamente</translation>
 <translation id="1019990162050689579">Atividade da app Gemini</translation>
+<translation id="102645702181682900">Tarefa iniciada</translation>
 <translation id="102916930470544692">Chave de acesso</translation>
 <translation id="1030376737535466765">Abrir Gestor de Palavras-passe</translation>
 <translation id="1035980983510608210">Se fechar todos os separadores, os separadores fixos também são fechados.</translation>
 <translation id="1036348656032585052">Desativar</translation>
 <translation id="1036436692654972538">Guarda no seu dispositivo</translation>
+<translation id="1038106730571050514">Mostre as sugestões</translation>
 <translation id="1041322626941363065">Enviar-lhe um aviso se as palavras-passe forem expostas numa violação de dados</translation>
 <translation id="1046742265332833834">Tema azul</translation>
 <translation id="1049743911850919806">Navegação anónima</translation>
 <translation id="1053651653201045802">Sessão terminada. Volte a iniciar sessão para usar os marcadores, as palavras-passe e muito mais na sua conta.</translation>
 <translation id="1054745118061919935">Ao continuar, aceita os <ph name="BEGIN_LINK" />Termos de Utilização<ph name="END_LINK" />.</translation>
+<translation id="1056818261333183659">Quais devo comprar?</translation>
 <translation id="10614374240317010">Nunca guardadas</translation>
 <translation id="1062138828266376352">O PIN não foi alterado. Verifique a ligação à Internet e tente novamente</translation>
 <translation id="1063070031224282617">Escolha onde guardar "<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />" (<ph name="FILE_SIZE" />)</translation>
@@ -28,15 +31,17 @@
 <translation id="1074827084851510304">Está prestes a eliminar {password_count} palavras-passe e a lista de sites e apps para os quais optou por nunca guardar o início de sessão. As contas que criou para sites e apps não são eliminadas.</translation>
 <translation id="1076421457278169141">Código digitalizado</translation>
 <translation id="1081932398873105675">{count,plural, =1{{count} separador}other{{count} separadores}}</translation>
+<translation id="1081948304372277788">Desativar Level Up</translation>
 <translation id="1082554859195167538">Críticas sobre produtos para si</translation>
 <translation id="1084365883616172403">Publicação no Facebook concluída.</translation>
+<translation id="108485301461714610">Modo IA da Pesquisa Google e apps associadas</translation>
 <translation id="1085677983426914530">Não foi possível abrir o ficheiro <ph name="FILENAME" /></translation>
 <translation id="1086486568852410168">Pesquisar com o Google Lens</translation>
+<translation id="1095093219235104018">Encontrar e preencher com o Gemini</translation>
 <translation id="1096992026380844478">As definições de sincronização vão ser restauradas com base na última cópia de segurança. <ph name="BEGIN_LINK" />Veja o que pode sincronizar<ph name="END_LINK" /></translation>
-<translation id="1097049112094133492">{count,plural, =1{1 pesquisa manual ignorada}other{# pesquisas manuais ignoradas}}</translation>
-<translation id="1097807529207545420">{count,plural, =1{1 palavra-passe validada instantaneamente}other{# palavras-passe validadas instantaneamente}}</translation>
 <translation id="1103523840287552314">Traduzir sempre <ph name="LANGUAGE" /></translation>
 <translation id="1110772719190051587">Desbloqueie com o Face ID</translation>
+<translation id="1111776967764068277">Cansou-se de copiar links?</translation>
 <translation id="1112015203684611006">Falha ao imprimir.</translation>
 <translation id="1118569444314402022">Damos-lhe as boas-vindas de volta, <ph name="USER_NAME" /></translation>
 <translation id="1121850836842642159">Fotos e imagens</translation>
@@ -49,6 +54,8 @@
 <translation id="1147031633655575115">Sessão iniciada como <ph name="USER" /></translation>
 <translation id="1149401351239820326">Mês de expiração</translation>
 <translation id="1150989369772528668">Calendário</translation>
+<translation id="1158134713295836892">Gemini no Chrome</translation>
+<translation id="1159484622358475170">{count,plural, =1{Verificou 1 palavra-passe}other{Verificou # palavras-passe}}</translation>
 <translation id="1161444134753003495">Iniciar sessão</translation>
 <translation id="1161663161838091892">Sincronize os separadores e o histórico para continuar</translation>
 <translation id="1162834932051545794">{count,plural, =1{{count} cartão de crédito}other{{count} cartões de crédito}}</translation>
@@ -64,7 +71,6 @@
 <translation id="1201402288615127009">Seguinte</translation>
 <translation id="1204075260022434100">{count,plural, =1{Marcador guardado em "{title}" na sua conta, {email}}other{{count} marcadores guardados em "{title}" na sua conta, {email}}}</translation>
 <translation id="1207493287814084192">17:30</translation>
-<translation id="1215414310909588335">{count,plural, =1{1 minuto de escrita poupado}other{# minutos de escrita poupados}}</translation>
 <translation id="1217294226280635614">Vista dividida</translation>
 <translation id="1218730690561976633">Ativar/desativar a validação do utilizador para o preenchimento automático melhorado</translation>
 <translation id="1219674500290482172">Não é possível estabelecer ligação à Internet.</translation>
@@ -72,6 +78,7 @@
 <translation id="1227113644794103810">Separadores inativos</translation>
 <translation id="1231733316453485619">Ativar a sincronização?</translation>
 <translation id="1238794841176717085">Partilhar esta página</translation>
+<translation id="1248901457873510750">Abra os Pagamentos</translation>
 <translation id="1253032109800629289">Ocultar "Receba notificações de acompanhamento de preço"</translation>
 <translation id="1254424942107648268">Encontrar anterior</translation>
 <translation id="1258491128795710625">Novidades</translation>
@@ -84,6 +91,7 @@
 <translation id="126737128831326059">Exportação com êxito</translation>
 <translation id="1272079795634619415">Parar</translation>
 <translation id="1273416271143914096">{count,plural, =1{{count} palavra-passe}other{{count} palavras-passe}}</translation>
+<translation id="1274721046703404848">Faça a gestão da associação entre os serviços da Pesquisa e as apps do Google Workspace, como o Google Drive</translation>
 <translation id="1275718070701477396">Opção selecionada</translation>
 <translation id="1279024913354609713">Não permitir</translation>
 <translation id="1285320974508926690">Nunca traduzir este site</translation>
@@ -92,15 +100,20 @@
 <translation id="1293556467332435079">Ficheiros</translation>
 <translation id="129553762522093515">Fechados recentemente</translation>
 <translation id="1296581780163690620">Transferir ficheiro? (<ph name="FILE_SIZE" />)</translation>
+<translation id="1300812261204968311">Tarefa "Pesquise com o Modo IA" concluída!</translation>
 <translation id="1305822519689023679">Para se certificar de que pode sempre usar as palavras-passe na sua Conta Google, valide a sua identidade.</translation>
 <translation id="1310362642333088424">Para transferir ficheiros, fotos e muito mais, precisa de mais espaço de armazenamento.</translation>
 <translation id="1312168552565502328">Cookies, dados de sites</translation>
 <translation id="1312721752506309252">A proteção melhorada está ativada</translation>
 <translation id="1321993286294231467">Erro ao guardar a imagem.</translation>
+<translation id="1322683976135389755">Comando: resume este artigo, 1 de 3</translation>
 <translation id="1322735045095424339">A sua entidade requer o Modo de navegação anónima</translation>
 <translation id="1323735185997015385">Eliminar</translation>
 <translation id="132683371494960526">Toque duas vezes para alterar a pasta principal.</translation>
+<translation id="1327794256477341646">As funcionalidades que precisam da sua localização não funcionam</translation>
+<translation id="132969855425874290">Fechar Encontrar e preencher</translation>
 <translation id="1333455942675373522">Teclado</translation>
+<translation id="1333669029961409292">Ação "Verifique as suas palavras-passe" concluída!</translation>
 <translation id="1334485477792811969">Serviços Web</translation>
 <translation id="1335767868357998043">Escolha a posição da barra de endereço</translation>
 <translation id="1347468774581902829">Gerir atividade</translation>
@@ -130,7 +143,7 @@
 <translation id="1407135791313364759">Abrir tudo</translation>
 <translation id="1408847409015257906">Toque em "Privacidade e segurança".</translation>
 <translation id="1411386976162024013">Pesquisa visual do Lens</translation>
-<translation id="1417474386970818917">Terminar sessão e eliminar</translation>
+<translation id="1414315029670184034">Não permitir que os sites utilizem a câmara</translation>
 <translation id="1426410128494586442">Sim</translation>
 <translation id="1430915738399379752">Imprimir</translation>
 <translation id="1433478348197382180">Modo de leitura</translation>
@@ -151,7 +164,6 @@
 <translation id="1481450969185702334">Encontre e preencha</translation>
 <translation id="1483493594462132177">Enviar</translation>
 <translation id="1486096554574027028">Pesquisar palavras-passe</translation>
-<translation id="1486593497476255523">Grupos de separadores concluídos!</translation>
 <translation id="1491277525950327607">Toque duas vezes para ativar ou desativar a definição</translation>
 <translation id="1492417797159476138">Já guardou este nome de utilizador para este site.</translation>
 <translation id="1497590942294823549">Menu → Gestor de Palavras-passe</translation>
@@ -163,6 +175,7 @@
 <translation id="1506733063065214205">Cliente MLS do RCS</translation>
 <translation id="1508263560970797965">Continuar na Navegação anónima</translation>
 <translation id="1509486075633541495">Inicie sessão no Website</translation>
+<translation id="1509922846321012406">Explore mais formas de aumentar a sua privacidade e segurança</translation>
 <translation id="1513858653616922153">Eliminar palavra-passe</translation>
 <translation id="1517166097004694782">Oculte a opção "Continuar com este separador"</translation>
 <translation id="1520027731907768768">Receba alertas de descida do preço de produtos que acompanha.</translation>
@@ -181,8 +194,8 @@
 <translation id="1554043146674176775">Desativar Modo IA</translation>
 <translation id="1554477036522844996">Nova janela</translation>
 <translation id="1558391695376153246">Fechar sep. de nav. anónima</translation>
-<translation id="1559263013367304065">desde que começou a usar o Google Lens</translation>
 <translation id="1560153516220021659">Botão da barra de ferramentas secundária reduzido</translation>
+<translation id="1562601408588733317">Faça a gestão da localização e do preenchimento de informações com o Gemini</translation>
 <translation id="1565371473877914088">Novo separador de navegação anónima</translation>
 <translation id="1567960978791353852">Mostrar modo de leitura</translation>
 <translation id="1571780780926010134">Separadores de navegação anónima</translation>
@@ -201,13 +214,16 @@
 <translation id="1612754831519568745">A Navegação Segura está atualmente desativada. Proteja-se contra transferências, extensões e sites perigosos.</translation>
 <translation id="1617300545081951343">Aplicam-se os nossos <ph name="BEGIN_LINK" />Termos<ph name="END_LINK" />, os <ph name="BEGIN_LINK" />Termos de Utilização da Localização Coreanos<ph name="END_LINK" /> e o <ph name="BEGIN_LINK" />Aviso de Privacidade<ph name="END_LINK" />. O Gemini é IA e pode cometer erros, inclusive sobre pessoas.</translation>
 <translation id="1620510694547887537">Câmara</translation>
+<translation id="1621729191093924223">As funcionalidades que precisam de um microfone não funcionam</translation>
 <translation id="1622717322707146952">Selecione "Adicionar ao Calendário Google" ou "Adicionar ao Calendário Apple".</translation>
 <translation id="1629162218487290695">Validar a sua identidade…</translation>
 <translation id="1634520742547161889">MM/AA</translation>
 <translation id="1636234353664774105">Receba direções para o seu destino com as orientações passo a passo da funcionalidade de navegação</translation>
 <translation id="1641113438599504367">Navegação segura</translation>
+<translation id="1644229815617955289">Faça a gestão do seu histórico, cookies e muito mais para proteger a sua privacidade</translation>
 <translation id="1644574205037202324">Histórico</translation>
 <translation id="164673457281113247">{count,plural, =1{Marcador guardado}other{Marcadores guardados}}</translation>
+<translation id="1650979352027263879">Preferências de aspeto removidas</translation>
 <translation id="1651260071709244114">Apps</translation>
 <translation id="1652051421944182562">Ativar notificações da verificação de segurança…</translation>
 <translation id="1652333207707886577">Personalize o menu</translation>
@@ -219,9 +235,8 @@
 <translation id="1670861525135254448">Guarde o veículo</translation>
 <translation id="1671568970992212376">Guarde as fotos no Google Fotos e aceda às fotos em qualquer altura.</translation>
 <translation id="1674504678466460478">De <ph name="SOURCE_LANGUAGE" /> para <ph name="TARGET_LANGUAGE" /></translation>
+<translation id="1676102443145105381">Desenhe, realce ou toque em qualquer coisa no ecrã para pesquisar</translation>
 <translation id="1678855624321223424">Com base nas políticas da sua organização, este ficheiro pode conter informações confidenciais</translation>
-<translation id="1683276189281028863">Verificação de Palavra-passe</translation>
-<translation id="168389590065701766">Agora, pode abrir o Google Lens a partir da barra de endereço e pesquisar tudo o que vê</translation>
 <translation id="1689333818294560261">Alcunha</translation>
 <translation id="169048873465870056">Remover o separador e eliminar o grupo?</translation>
 <translation id="1692115862433274081">Usar outra conta</translation>
@@ -238,7 +253,6 @@
 <translation id="1740650426894359238">Mudar para outro perfil</translation>
 <translation id="1741219894094057085">Smartwatch</translation>
 <translation id="1743244221910283364">Rejeitar alterações</translation>
-<translation id="1744234754703485302">Gestão dos métodos de pagamento concluída!</translation>
 <translation id="1748975028205587434">Selecionar ficheiro</translation>
 <translation id="1749733017156547309">É necessária uma palavra-passe</translation>
 <translation id="174998178145075354">{count,plural, =1{{count} opção para a morada disponível acima do teclado.}other{{count} opções para a morada disponíveis acima do teclado.}}</translation>
@@ -247,7 +261,6 @@
 <translation id="1752547299766512813">Guardar Palavras-passe</translation>
 <translation id="1764070164487214210">Direções</translation>
 <translation id="1764511703783285459">O outro gestor de palavras-passe não partilhou palavras-passe nem chaves de acesso</translation>
-<translation id="1765555082983153259">O “Chrome” gostaria de aceder ao seu microfone</translation>
 <translation id="1767766085187034454">Google Tradutor</translation>
 <translation id="1771016937398045251">Menu de ferramentas</translation>
 <translation id="1772468122139624049">Não é possível atualizar os separadores</translation>
@@ -257,6 +270,7 @@
 <translation id="17906873777101817">Propor guardar palavras-passe e chaves de acesso</translation>
 <translation id="1794893174442046596">Grupo de separadores</translation>
 <translation id="1807893857950749072">Permitir notificações de acompanhamento de preço…</translation>
+<translation id="1808142805674973090">Mudar de modo</translation>
 <translation id="1809929083618343438">Esta ação remove as informações selecionadas do Chrome, mas não as elimina da sua Conta Google.</translation>
 <translation id="1810976980198522421">Cancelar</translation>
 <translation id="1815941218935345331">Código secreto</translation>
@@ -271,7 +285,6 @@
 <translation id="1836891464494477513">{count,plural, =1{Marcador guardado na sua Conta Google {email}}other{Marcadores guardados na sua Conta Google {email}}}</translation>
 <translation id="1838089197478136166">Abrir na Carteira?</translation>
 <translation id="183878838231635348">Este cartão mostra os problemas de privacidade ou segurança detetados automaticamente pela verificação de segurança.</translation>
-<translation id="1840320537320704887">Preferências da página Novo separador removidas</translation>
 <translation id="1845230888742614096">Manter grupo</translation>
 <translation id="1853558655412913122">Agora, pode alterar a posição da barra de endereço em "Definições" e, de seguida, "Barra de endereço"</translation>
 <translation id="1853692000353488670">Novo separador anónimo</translation>
@@ -290,6 +303,7 @@
 <translation id="188237709236611317">Barra de menu com ordenação inteligente</translation>
 <translation id="1883255238294161206">Fechar lista</translation>
 <translation id="1883898928879467646">Separador removido</translation>
+<translation id="188779312703122101">A processar</translation>
 <translation id="1888854257756214946">Selecionar palavra-passe…</translation>
 <translation id="1890237935065108104">Esta definição não está disponível.</translation>
 <translation id="1894023287452300670">Monitorize o preço aqui</translation>
@@ -301,8 +315,11 @@
 <translation id="1909201414196501151">Site adicionado e afixado</translation>
 <translation id="1911619930368729126">Carregar p/ Google Drive</translation>
 <translation id="1925706052394657380">Abra as definições de <ph name="BEGIN_BOLD" />Apps predefinidas<ph name="END_BOLD" /> no iOS</translation>
+<translation id="1929759944176590572">Tarefa "Use a câmara para pesquisar com o Google Lens" concluída!</translation>
+<translation id="1938871630297275912">{count,plural, =1{Link recebido}other{{count} links recebidos}}</translation>
 <translation id="1941314575388338491">Toque duas vezes para copiar.</translation>
 <translation id="1943478190258551035">Menu → Definições</translation>
+<translation id="1944477975050820119">Receba sugestões em tempo real que podem ajudar a encontrar novas formas de navegar com a IA. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="1952728750904661634">Iniciar sessão com uma conta gerida</translation>
 <translation id="1955773397805078763">Adicionar método de pagamento</translation>
 <translation id="1956138802718275401">Aceda às palavras-passe a partir do ecrã principal</translation>
@@ -329,6 +346,7 @@
 <translation id="1993126639825654370">Copiar URL do link</translation>
 <translation id="199425419756152024">Ver a palavra-passe</translation>
 <translation id="1996318269856535896">Continua a poder usar os seus dados de navegação existentes neste dispositivo. Para os usar, termine sessão na sua conta gerida.</translation>
+<translation id="2002971615187574739">Use a IA para fazer mais</translation>
 <translation id="2010008505735295285">Atualizar</translation>
 <translation id="2012723204723845092">Olá novamente!</translation>
 <translation id="2015722694326466240">Para ver as palavras-passe, tem de definir primeiro um código secreto no dispositivo.</translation>
@@ -353,6 +371,7 @@
 <translation id="2089180529062519164">Ative o microfone</translation>
 <translation id="2096239473850415494">Não foi possível transferir</translation>
 <translation id="2096716221239095980">Eliminar todos os dados</translation>
+<translation id="2102396546234652240">Não permitir que os sites utilizem o microfone</translation>
 <translation id="2104436223719117661">Pesquisas populares</translation>
 <translation id="21133533946938348">Fixar Separador</translation>
 <translation id="2117650889962717098">Mantenha a sua navegação privada mudando para o Modo de navegação anónima</translation>
@@ -361,6 +380,7 @@
 <translation id="2120553909046681540">A sua organização desativou a navegação anónima.</translation>
 <translation id="2122754583996902531">O seu navegador é gerido. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">Pesquisar o texto que copiou</translation>
+<translation id="2140913838150159519">Fixe um separador</translation>
 <translation id="2147127444698817042">Disponível apenas no iPhone</translation>
 <translation id="2148326276832455306">Os chats são revistos e usados para melhorar a IA da Google. Pode <ph name="BEGIN_LINK" />gerir a sua atividade<ph name="END_LINK" />, incluindo informações sobre a sua localização. <ph name="BEGIN_LINK" />Learn more about your choices<ph name="END_LINK" />.</translation>
 <translation id="2148799636999124959">Inicie sessão rapidamente em sites e apps com as suas palavras-passe guardadas.</translation>
@@ -369,7 +389,6 @@
 <translation id="2155663190508912427">Eliminar dentro de 1 mês</translation>
 <translation id="2161446265348023004">Mudar para a janela aberta</translation>
 <translation id="2164946989711475905">Iniciar sessão…</translation>
-<translation id="2165110345209765380">Pesquisa com o Modo IA concluída!</translation>
 <translation id="2175927920773552910">Código QR</translation>
 <translation id="2180338296831857171">Eliminar moradas</translation>
 <translation id="218350106843433823">Preencher automaticamente palavras-passe e chaves de acesso</translation>
@@ -384,8 +403,10 @@
 <translation id="2202084845446535117">Sem contas de email</translation>
 <translation id="2214453882118345682">Compre, traduza e identifique o que vê com a câmara.</translation>
 <translation id="2216366330550244277">Aceda à página de um produto</translation>
+<translation id="2218389616572918761">Os sites podem pedir acesso ao seu microfone</translation>
 <translation id="2219935992754556187">O Chrome mantém os seus dados confidenciais seguros com o Face ID</translation>
 <translation id="2220529011494928058">Comunicar um problema</translation>
+<translation id="2222149859067335623">O acesso do site "<ph name="SITE_DOMAIN" />" à sua câmara está bloqueado</translation>
 <translation id="2223461067862937305">Criar código QR</translation>
 <translation id="2230173723195178503">Página Web carregada</translation>
 <translation id="2236949375853147973">A minha atividade</translation>
@@ -393,10 +414,12 @@
 <translation id="2240256190924001613">Perfil de configuração disponível</translation>
 <translation id="2244080985779413662">Este Website quer transferir um ficheiro e abri-lo na sua Carteira.</translation>
 <translation id="2245007488813216650">A traduzir…</translation>
+<translation id="2246445006133863463">Esta definição permite-lhe conversar com o Gemini usando a sua voz</translation>
 <translation id="2249119578464404734">Na parte superior do ecrã, toque no ícone Pesquisar</translation>
 <translation id="2251686759395008410">Menu → Histórico</translation>
 <translation id="2252378061043785266">Nunca mostrar este site</translation>
 <translation id="2252749852083403809">A guardar no Drive de <ph name="USER_EMAIL" />.</translation>
+<translation id="2253113628055975493">O limite é reposto a <ph name="RESET_TIME" /></translation>
 <translation id="225614027745146050">Bem-vindo</translation>
 <translation id="2256933947031277845">A sua organização permite-lhe iniciar sessão apenas com determinadas contas.</translation>
 <translation id="2257567812274161158">A sincronização não está a funcionar.</translation>
@@ -407,9 +430,9 @@
 <translation id="2268044343513325586">Refinar</translation>
 <translation id="2271452184061378400">Os seus grupos de separadores são guardados aqui</translation>
 <translation id="2273327106802955778">Menu Mais</translation>
+<translation id="2274179746480077483">Preencha automaticamente informações de apps como o Gmail e o Fotos. Com tecnologia da Inteligência Personalizada.</translation>
 <translation id="2287614783861766820">{count,plural, =1{Esta morada vai ser eliminada deste dispositivo.}other{Estas moradas vão ser eliminadas deste dispositivo.}}</translation>
 <translation id="2295236662082735391">Mantenha premida uma imagem na Web para a editar com o Gemini</translation>
-<translation id="2296360194694387941">Utilização do Gemini no Chrome concluída!</translation>
 <translation id="2297989278479054870">Depois de terminar sessão, os marcadores, as palavras-passe e muito mais na sua Conta Google são removidos deste dispositivo.</translation>
 <translation id="2299218006564889602">As palavras-passe são encriptadas no seu dispositivo antes de serem guardadas no Gestor de palavras-passe da Google.</translation>
 <translation id="2306265833370324042">Mostrar detalhes do <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -421,6 +444,7 @@
 <translation id="2321086116217818302">A preparar palavras-passe…</translation>
 <translation id="2323697864063408084">Receba notificações no ecrã de bloqueio e como faixas para nunca perder o que é importante para si</translation>
 <translation id="2326302612031521902">Seletor de unidades</translation>
+<translation id="2326606747676847821">Entrar no modo de navegação anónima</translation>
 <translation id="2327445548174191329">De <ph name="DEVICE_NAME" /></translation>
 <translation id="2330607597130465898">Sem proteção</translation>
 <translation id="233375395665273385">Eliminar e terminar sessão</translation>
@@ -441,14 +465,17 @@
 <translation id="2381405137052800939">Noções básicas</translation>
 <translation id="2384692388811649784">Oculte os separadores de navegação anónima</translation>
 <translation id="2386793615875593361">1 selecionada</translation>
+<translation id="2388949452472546050">Os sites que visita, incluindo o Google, são responsáveis por determinar como respondem a este pedido. Consoante as leis da sua região, os sites podem responder limitando a venda e a partilha dos seus dados ou a respetiva utilização para anúncios personalizados. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="2390457533592708044">Oculte "<ph name="MODULE_NAME" />"</translation>
 <translation id="2393230427496852974">Leia o que as pessoas estão a dizer</translation>
 <translation id="2394659309569789395">Abrir site mesmo assim</translation>
 <translation id="2403129868389095715">Não é possível entregar o seu pacote</translation>
+<translation id="2408318953009664750">Permitir 1 vez</translation>
 <translation id="2410754283952462441">Selecione uma conta</translation>
 <translation id="2422174748424038845">Se o eliminar, todas as pessoas vão perder imediatamente o acesso ao grupo de separadores "<ph name="GROUP_NAME" />" e este vai ser eliminado de todos os dispositivos.</translation>
 <translation id="2424805048070062787">Continue com este separador</translation>
 <translation id="2426805022920575512">Selecionar outra conta</translation>
+<translation id="2428543302546523788">Veja os links quando o modo de leitura estiver ativado</translation>
 <translation id="243275146591958220">Cancelar transferência</translation>
 <translation id="2434405374328098816">Já guardou uma palavra-passe para "<ph name="USERNAME" />" em <ph name="WEBSITE" /></translation>
 <translation id="2434918313224755415">Pode deslocar a página para a esquerda para usar a Navegação anónima.</translation>
@@ -463,6 +490,7 @@
 <translation id="2470654816840674524">O que posso fazer com o Gemini no Chrome?</translation>
 <translation id="2473876017985765807">Já guardou uma palavra-passe para <ph name="WEBSITE" /></translation>
 <translation id="247430852844518481">Pode definir um lembrete para consultar esta página mais tarde</translation>
+<translation id="2476554421818031422">Está a ajudar a melhorar o preenchimento automático melhorado</translation>
 <translation id="2479148705183875116">Aceder às Definições</translation>
 <translation id="2482878487686419369">Notificações</translation>
 <translation id="2484459871750294497">Como posso ativar esta funcionalidade?</translation>
@@ -471,6 +499,7 @@
 <translation id="2496180316473517155">Histórico de navegação</translation>
 <translation id="2496626742194544812">Ir para o primeiro separador</translation>
 <translation id="2499505845365628575">Pode encontrar todo o seu histórico de navegação através do botão <ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />.</translation>
+<translation id="251033673027346551">Visite a Carteira do Google para gerir as <ph name="BEGIN_LINK" />preferências de privacidade e dados<ph name="END_LINK" />.</translation>
 <translation id="2511117522375201202">Tem <ph name="NUMBER_OF_PASSWORDS" /> palavras-passe comprometidas que podem pôr a sua segurança em risco.</translation>
 <translation id="2512709994717613803">Nível <ph name="LEVEL_NUMBER" /></translation>
 <translation id="2513103768503127042">Os seus grupos de separadores vão ser apresentados aqui</translation>
@@ -478,6 +507,7 @@
 <translation id="2520787026086861736">Para desativar esta funcionalidade, aceda a <ph name="BEGIN_LINK" />Preenchimento automático e palavras-passe<ph name="END_LINK" /></translation>
 <translation id="2523295204312809179">Quando fecha um grupo de separadores, este é guardado automaticamente aqui</translation>
 <translation id="2524699375503213836">Importe os seus dados do Safari</translation>
+<translation id="2526166285241366046">Guarde uma palavra-passe</translation>
 <translation id="2529021024822217800">Abrir todos</translation>
 <translation id="2536991091671391962">Pode usar palavras-passe guardadas em qualquer dispositivo. São guardadas no Gestor de Palavras-passe da Google de <ph name="EMAIL" />.</translation>
 <translation id="2538103551183528357">Palavra-passe oculta</translation>
@@ -486,7 +516,9 @@
 <translation id="2540111494300686866">Suprimir caixas diálogo</translation>
 <translation id="2542268842667970959">Oculte a opção "Verificação de segurança"</translation>
 <translation id="2551153019974022505">Erro de conta</translation>
+<translation id="2559785333866467778">Sugestões do Gemini</translation>
 <translation id="2559843230610279254">Grupo de separadores, <ph name="GROUP_TITLE" />, <ph name="TABS_NUMBER" /> separadores.</translation>
+<translation id="2568950541173263955">Tarefa "Faça uma pergunta ao Gemini" concluída!</translation>
 <translation id="257088987046510401">Temas</translation>
 <translation id="2573117291489209663">Concluir</translation>
 <translation id="2577522251608256362">Bairro</translation>
@@ -494,10 +526,12 @@
 <translation id="2580306219079937316">Abra as definições de tradução</translation>
 <translation id="2583688836549072561">Grupo de separadores, <ph name="GROUP_TITLE" />, <ph name="TABS_NUMBER" /> separadores, nova atividade.</translation>
 <translation id="2584994295315085351">Abra um novo separador quando regressar ao Chrome após 4 horas</translation>
+<translation id="2592917252160773942">Os sites podem pedir acesso à sua câmara</translation>
 <translation id="2593272815202181319">Monoespaço</translation>
 <translation id="2601778637777010194">Acompanhe as quedas de preços de produtos</translation>
 <translation id="2602372807870028932">Esta ação elimina as informações selecionadas guardadas neste dispositivo</translation>
 <translation id="260378315836159338">Na parte superior do ecrã, toque em +</translation>
+<translation id="2612625650119459859">Tarefa "Fixe um separador" concluída!</translation>
 <translation id="2612676031748830579">Número do cartão</translation>
 <translation id="261305050785128654">Permita que os Websites conheçam os idiomas que fala. Vão apresentar conteúdo nesses idiomas, sempre que possível.</translation>
 <translation id="2613747923081026172">Criar grupo</translation>
@@ -520,10 +554,12 @@
 <translation id="2666092431469916601">Parte superior</translation>
 <translation id="2669454659051515572">Qualquer pessoa que use este dispositivo pode ver os ficheiros transferidos</translation>
 <translation id="2671423594960767771">Partilhar grupo</translation>
+<translation id="2672512470874391563"><ph name="OWNER_NAME" /> • <ph name="DEVICE_NAME" /></translation>
 <translation id="2673183423393669407">Pagar em prestações</translation>
 <translation id="2673508731173059946">Aceder ao link copiado</translation>
 <translation id="2679659833697380">As informações são guardadas no seu dispositivo</translation>
 <translation id="2681572445246787428">Assinatura de documentos</translation>
+<translation id="2685514716378236873">Sem autorização</translation>
 <translation id="2688535388040882469">Faixas</translation>
 <translation id="2690858294534178585">A câmara está a ser utilizada</translation>
 <translation id="2691653761409724435">Não disponível offline</translation>
@@ -536,8 +572,10 @@
 <translation id="271033894570825754">Nova coleção</translation>
 <translation id="2712929214961145009">Sans Serif</translation>
 <translation id="2713106313042589954">Desligar câmara</translation>
+<translation id="2715440913764382254">Abra links diretamente aqui</translation>
 <translation id="2718352093833049315">Apenas em Wi-Fi</translation>
 <translation id="2721190673959776287">Exemplo de ajuda detalhada no produto para o painel de contexto, que deve aparecer várias vezes por dia.</translation>
+<translation id="273318428051150387">Não vai receber atualizações quando progredir no Level Up</translation>
 <translation id="2739887572830526131">Mantenha este grupo para adicionar separadores mais tarde ou elimine-o se já não precisar dele.</translation>
 <translation id="2747003861858887689">Campo anterior</translation>
 <translation id="2750583038402718064"><ph name="WEBSITE_TITLE" /> movido para a posição <ph name="POSITION" /></translation>
@@ -565,7 +603,6 @@
 <translation id="2816489851009559785">Menu → Definições → Navegador predefinido</translation>
 <translation id="2818821771744632548">Como parte da reposição do iPhone, a sua sessão na conta <ph name="USER_NAME" /> foi terminada. Para voltar a iniciar sessão, toque em "Continuar" abaixo.</translation>
 <translation id="2819667972867209401">Quando esta opção está ativada, os dados são guardados na sua Conta Google. Quando esta opção está desativada, os dados são guardados apenas neste dispositivo e são eliminados se terminar sessão.</translation>
-<translation id="2825777862277359739">Inicie sessão para ter acesso às suas palavras-passe, separadores, marcadores e muito mais.</translation>
 <translation id="2827760117436553203">Manter os dados separados?</translation>
 <translation id="2829172210806130158">Pesquise no ecrã</translation>
 <translation id="2831109159746537587">Experimente circundar ou tocar na imagem para pesquisar</translation>
@@ -578,6 +615,7 @@
 <translation id="2858204748079866344">Para proteger a sua privacidade, o Chrome não irá preencher automaticamente a palavra-passe neste campo.</translation>
 <translation id="2858951819750638913">Gemini Live</translation>
 <translation id="286382692684806520">{COUNT,plural, =1{1 site (mais em dispositivos sincronizados)}other{# sites (mais em dispositivos sincronizados)}}</translation>
+<translation id="286473047976978798">Aplicar as suas preferências de aspeto?</translation>
 <translation id="2865392654629180917">Pergunte o que quiser e receba respostas baseadas em IA</translation>
 <translation id="2870560284913253234">Site</translation>
 <translation id="2876369937070532032">Quando a sua segurança está em risco, envia para a Google URLs de algumas páginas que visita.</translation>
@@ -587,13 +625,17 @@
 <translation id="2893168226686371498">Navegador predefinido</translation>
 <translation id="2893791155497534382">Pode eliminar as palavras-passe e outras atividades nas respetivas definições de gestão</translation>
 <translation id="2894757982205307093">Novo separador no grupo</translation>
+<translation id="2897858638449756400">Explore mais formas de pesquisar</translation>
 <translation id="2902312830803030883">Mais ações</translation>
 <translation id="2904788871580817212">Queda de preço no separador aberto, de <ph name="PREVIOUS_PRICE" /> para <ph name="PRICE" />, <ph name="PRODUCT_NAME" />, <ph name="DOMAIN" /></translation>
 <translation id="2905479111267140204">Tem <ph name="NUMBER_OF_PASSWORDS" /> palavras-passe reutilizadas que podem pôr a sua segurança em risco.</translation>
+<translation id="2916433579958049718">Use a Gemini Intelligence em todos os links</translation>
 <translation id="291754862089661335">Posicione o código QR ou o código de barras nesta moldura</translation>
 <translation id="2918688092312652908">Marcar como não lida</translation>
 <translation id="2922210239002704889">Aceda à página inicial ou ao teclado</translation>
 <translation id="2924940770243654951">Abrir num novo separador de navegação anónima</translation>
+<translation id="2934607171563543600">desde que concluiu a ação "Verifique as suas palavras-passe"</translation>
+<translation id="2941680850471407949">Ver fontes</translation>
 <translation id="2952278131021475699">Pesquisa com a câmara do Lens</translation>
 <translation id="2953821385349876107">Escolha uma Conta Google diferente</translation>
 <translation id="2962516096219646456">Ver todos os dados de preenchimento automático</translation>
@@ -611,6 +653,7 @@
 <translation id="3016518775797983090">Impossível partilhar página</translation>
 <translation id="3020183492814296499">Atalhos</translation>
 <translation id="3021342271734507256">Desenhe, realce ou toque em qualquer coisa no ecrã para pesquisar</translation>
+<translation id="3022709384337560248">Retire as principais conclusões, esclareça conceitos, encontre respostas e muito mais</translation>
 <translation id="3023690182746510369">Aguarde enquanto usamos a IA para otimizar o seu evento de calendário com o contexto da página Web.</translation>
 <translation id="3030138564564344289">Repetir transferência</translation>
 <translation id="3032704072014531631">Vai perder imediatamente o acesso ao grupo de separadores "<ph name="GROUP_NAME" />", e <ph name="USER_NAME" /> (<ph name="USER_EMAIL" />) vai deixar de poder interagir consigo nos serviços Google</translation>
@@ -618,6 +661,7 @@
 <translation id="3037177537145227281">Monitorizar o preço</translation>
 <translation id="3038136505713492417">Valide a sua identidade para usar as suas chaves de acesso neste dispositivo</translation>
 <translation id="3039671569659952257">Eliminar pasta</translation>
+<translation id="3041835740069544003">Agora, o Chrome pode detetar e preencher mais formulários com a Compreensão de formulários mais inteligente. Para o fazer, o conteúdo e os URLs das páginas podem ser tratados num espaço privado na nuvem. Faça a gestão nas definições.</translation>
 <translation id="3050988301648974170">Abra a Verificação de Palavra-passe</translation>
 <translation id="3053332585453689122">Envia os URLs que visita e uma pequena amostra de conteúdo de páginas, transferências, atividade de extensões e informações do sistema para a Navegação Segura do Google de forma a verificar se são prejudiciais.</translation>
 <translation id="3055102495753300780">Armazenamento de informações</translation>
@@ -662,7 +706,7 @@
 <translation id="3177338796769255211">Inicie sessão para ter acesso aos seus marcadores e muito mais em todos os seus dispositivos</translation>
 <translation id="3181954750937456830">Navegação segura (protege o utilizador e o seu dispositivo contra sites perigosos)</translation>
 <translation id="3183362380688692618">Novo grupo de separadores…</translation>
-<translation id="3185760469172949183">Pesquisa com a câmara concluída!</translation>
+<translation id="3185000827934321633">Navegar</translation>
 <translation id="3186796054637504691">Limpar histórico e dados dos sites</translation>
 <translation id="3190558889382726167">Palavra-passe guardada</translation>
 <translation id="3190736958609431397">Desativar acompanhamento</translation>
@@ -685,8 +729,11 @@
 <translation id="325717987950204592">Toque em "Privacidade e segurança"</translation>
 <translation id="3259451381796379533">Esta conta não funciona com o Gemini. Inicie sessão com uma Conta Google diferente.</translation>
 <translation id="3265736395246760288">Inicie sessão mais rapidamente a partir de qualquer um dos seus dispositivos sincronizados.</translation>
+<translation id="3268166994745151153">Isto significa que vai perder o seu progresso atual</translation>
 <translation id="3272527697863656322">Cancelar</translation>
+<translation id="3272955648592358996">Os seus dados melhoram a IA da Google</translation>
 <translation id="3273510436356991673">Personalizar o ecrã principal</translation>
+<translation id="327455571215090823">Preenchimento automático mais inteligente, mantido em privado</translation>
 <translation id="3277021493514034324">Endereço do site copiado</translation>
 <translation id="3280562213547448728">Pesquisa por voz</translation>
 <translation id="3289505634533552500">Pesquisa por voz</translation>
@@ -712,7 +759,6 @@
 <translation id="3377063233124932127">Agora, os seus marcadores, palavras-passe e outros itens guardados estão na parte superior.</translation>
 <translation id="3378214228000661758">Crie uma chave de acesso para</translation>
 <translation id="3380352560400387991">Este site está a tentar abrir uma aplicação. Esta ação faz com que saia da Navegação anónima.</translation>
-<translation id="3385742921291399323">Aceda a palavras-passe guardadas, separadores, marcadores e muito mais.</translation>
 <translation id="3391765987934722383">Não perca uma queda de preço</translation>
 <translation id="3392923070107623576">Mantenha a organização criando grupos de separadores</translation>
 <translation id="3404232721752787413">Guardar no Google Fotos</translation>
@@ -720,7 +766,10 @@
 <translation id="340669334496430859">Última modificação</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">25 de outubro de 2023</translation>
-<translation id="3426715535827854458">Ocultar Ocultar barra de ferramentas</translation>
+<translation id="3416904994126232207">Tarefa "Guarde uma palavra-passe" concluída!</translation>
+<translation id="3419787211763835342">Ajude a melhorar o preenchimento automático melhorado</translation>
+<translation id="3422958112451181446">Prima sem soltar para afixar a sua ferramenta favorita aqui</translation>
+<translation id="3430407169377889553">Use o Gemini com cuidado e assuma o controlo, se necessário. É responsável pelas ações do Gemini durante as tarefas.</translation>
 <translation id="3435738964857648380">Segurança</translation>
 <translation id="3441673211568148613">Mantenha a sua navegação privada</translation>
 <translation id="3443810440409579745">Separador recebido.</translation>
@@ -732,12 +781,12 @@
 <translation id="3459644598174926977">Use o Live com o Gemini para fazer perguntas sobre uma página, debater ideias em voz alta e conversar.</translation>
 <translation id="3462768334899086950">Isto significa que vai perder o ficheiro não guardado e os separadores atuais</translation>
 <translation id="3464194322481586217">Não foi possível acompanhar o preço.</translation>
-<translation id="346831467152294287">Palavras-passe e preenchimento automático concluídos!</translation>
 <translation id="3469117812148449995">Opções para guardar a palavra-passe</translation>
 <translation id="3472469028191701821">Abre-se num novo separador</translation>
 <translation id="3474048842645761983">{COUNT,plural, =1{para {COUNT} site ou app}other{para {COUNT} sites e apps}}</translation>
 <translation id="3474624961160222204">Continuar como <ph name="NAME" /></translation>
 <translation id="3476450923187944815">Aceda às suas palavras-passe noutras apps.</translation>
+<translation id="3479552764303398839">Agora não</translation>
 <translation id="3485558910355485767">Nova janela de navegação anónima</translation>
 <translation id="3488501490964659223">Os separadores foram fechados e os dados de navegação foram eliminados. A sua sessão foi terminada</translation>
 <translation id="3490396108106323715">Partilhar separador atual</translation>
@@ -769,7 +818,6 @@
 <translation id="3565012355885596568">Não foi possível carregar as imagens</translation>
 <translation id="3565930036634619844">Separador <ph name="TAB_INDEX" /> de <ph name="NUMBER_OF_TABS" />.</translation>
 <translation id="3567168891086460374">Guardar de outra forma</translation>
-<translation id="3567446754270467567">Navegação segura melhorada concluída!</translation>
 <translation id="3572503683475187385">O separador atual é partilhado com o Gemini quando inicia um novo chat. Quando partilha um separador com o Gemini, o respetivo conteúdo e URL são enviados para a Google. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="3572607909481582402">Na sua Conta Google</translation>
 <translation id="3575234738189584619">Pesquisar com o Lens</translation>
@@ -777,7 +825,9 @@
 <translation id="3578866308944526475"><ph name="EMAIL" />, gerida pela sua organização.</translation>
 <translation id="3580448612293054698">Atualizar <ph name="ENTITY_TYPE" />?</translation>
 <translation id="3581564640715911333">Proponha a tradução de páginas noutros idiomas</translation>
+<translation id="3585482760087850407">Acesso à câmara para este site</translation>
 <translation id="3587482841069643663">Tudo</translation>
+<translation id="3587558433833997099">Identifique, compre ou traduza o que vê com a câmara ou uma imagem</translation>
 <translation id="3587885837929752825">A sua organização limita o que pode guardar na sua Conta Google.</translation>
 <translation id="3588820906588687999">Abrir imagem num novo separador</translation>
 <translation id="3595252146048399851">Pode escolher o que quer sincronizar nas <ph name="BEGIN_LINK" />definições<ph name="END_LINK" />. A Google pode personalizar a Pesquisa e outros serviços com base no seu histórico.</translation>
@@ -790,10 +840,12 @@
 <translation id="362709345066740529">Personalize os seus cartões, feed e muito mais aqui</translation>
 <translation id="3630104167004786843">Não receber atualizações</translation>
 <translation id="3631443864840848029">Certifique-se de que está a guardar a sua palavra-passe atual para este site.</translation>
+<translation id="3641456520301071208">Os sites podem solicitar a sua localização</translation>
 <translation id="3642060527569456384">Os grupos de separadores são guardados e atualizados automaticamente em todos os seus dispositivos.</translation>
 <translation id="3643338347976071250">{count,plural, =1{{count} palavra-passe está guardada apenas neste dispositivo. Para usá-la nos seus outros dispositivos, guarde-a na sua Conta Google, {email}.}other{{count} palavras-passe estão guardadas apenas neste dispositivo. Para usá-las nos seus outros dispositivos, guarde-as na sua Conta Google, {email}.}}</translation>
 <translation id="3659297405161482746">Não foram encontrados métodos de pagamento</translation>
 <translation id="3662966164093827811">{count,plural, =1{1 selecionado}other{# selecionados}}</translation>
+<translation id="3668035568083954765">Proteja a sua privacidade e mantenha-se em segurança</translation>
 <translation id="3668816008081204991">A Lista de leitura está oculta</translation>
 <translation id="3670030362669914947">Número</translation>
 <translation id="3672283986707092811">Selecionar tudo</translation>
@@ -823,6 +875,7 @@
 <translation id="3779810277399252432">Sem ligação à Internet.</translation>
 <translation id="3782614601387961027">Ignorar aviso</translation>
 <translation id="3789841737615482174">Instalar</translation>
+<translation id="3793603310364129123">Menos passos, links mais rápidos</translation>
 <translation id="380329542618494757">Nome</translation>
 <translation id="3803696231112616155">Propor tradução deste site</translation>
 <translation id="3810973564298564668">Administrar</translation>
@@ -831,10 +884,10 @@
 <translation id="3813175908845379029">Sugestões úteis que tornam a navegação melhor e mais fácil</translation>
 <translation id="3818293389945649617">Encontrar seguinte</translation>
 <translation id="3819183753496523827">Está offline. Verifique a ligação à Internet e tente novamente.</translation>
-<translation id="3826034723896327540">Separadores fixos concluídos!</translation>
 <translation id="3828924571679282172">{COUNT,plural, =1{1 método de pagamento}other{# métodos de pagamento}}</translation>
 <translation id="3831560640878483188">Ignorar o aviso?</translation>
 <translation id="3832419617903252251">Palavra-passe guardada apenas neste dispositivo</translation>
+<translation id="3835016165506903031">Permitir durante a visita</translation>
 <translation id="3835964409414434850">Aceder ao separador seguinte</translation>
 <translation id="3838691874161539578">Verifique as suas palavras-passe guardadas para reforçar a sua segurança, nomeadamente online</translation>
 <translation id="3838985624086228724">Queda de preço do seu produto acompanhado, de <ph name="PREVIOUS_PRICE" /> para <ph name="PRICE" />, <ph name="PRODUCT_NAME" />, <ph name="DOMAIN" /></translation>
@@ -842,17 +895,22 @@
 <translation id="3851938967634752633">As palavras-passe de <ph name="WEBSITE" />, <ph name="SECOND_WEBSITE" /> e outros <ph name="NUMBER_OF_ACCOUNTS" /> URLs vão ser apagadas. As suas contas não vão ser apagadas.</translation>
 <translation id="3853162385423733133">Continue a usar e guardar as palavras-passe na sua Conta Google <ph name="EMAIL" /></translation>
 <translation id="3853873210696342070">Importar</translation>
+<translation id="3854052088499589035">Vai receber atualizações quando progredir no Level Up</translation>
+<translation id="3854214753902617617">Explorar Navegação segura melhorada</translation>
 <translation id="3857113360369572832">Abra as <ph name="BEGIN_BOLD" />Definições do Safari<ph name="END_BOLD" /></translation>
 <translation id="3858860766373142691">Nome</translation>
 <translation id="386224966259596343">Vai ter a oportunidade de guardar estas informações na Carteira da próxima vez que preencher um formulário relevante.</translation>
 <translation id="3868495844258915202">Mostrar URL completo</translation>
 <translation id="3875783148670536197">Mostrar-me como</translation>
+<translation id="3877211858413020188">O acesso do site "<ph name="SITE_DOMAIN" />" ao seu microfone está bloqueado</translation>
 <translation id="3878657761594430423">Controlo da página</translation>
+<translation id="3884810423191119660">Guarde as palavras-passe em segurança para poder iniciar sessão facilmente em sites e apps</translation>
 <translation id="3885587018298784481">Adira a um grupo familiar</translation>
 <translation id="3888230626190453136">Use a Navegação anónima</translation>
 <translation id="3888863481921783344">Isto vai ser usado para lhe mostrar possíveis convidados para o seu evento.</translation>
 <translation id="3891414008432200754">Preço</translation>
 <translation id="3892144330757387737">O seu histórico será apresentado aqui</translation>
+<translation id="3892695492576181257">Quando está ativada, a sua atividade é guardada na Atividade das Apps Gemini durante 18 meses, que pode alterar para 3 ou 36 meses. A Google usa a sua atividade para desenvolver e melhorar os respetivos serviços (incluindo modelos do Gemini), bem como para proteger a Google, os respetivos utilizadores e o público com a ajuda de revisores humanos. Os dados revistos por fornecedores de serviços são desassociados da sua conta e guardados durante 3 anos.</translation>
 <translation id="3893858854379998374">Para guardar marcadores na sua conta, elimine os marcadores não usados</translation>
 <translation id="3897092660631435901">Menu</translation>
 <translation id="3904270275864974753">Edite o carrossel</translation>
@@ -899,6 +957,7 @@
 <translation id="4004204301268239848">As palavras-passe são guardadas na sua Conta Google para que as possa utilizar em qualquer dispositivo.</translation>
 <translation id="4007463141047732631">Editar grupo</translation>
 <translation id="4011489366247192265">De</translation>
+<translation id="4014099645251211155">Faça perguntas sobre qualquer coisa na sua página com o Gemini no Chrome</translation>
 <translation id="4017599800655151880">Miniatura</translation>
 <translation id="4018440314314549819">Preencha automaticamente as palavras-passe guardadas</translation>
 <translation id="4021447724486050609">Atualize o navegador</translation>
@@ -910,6 +969,7 @@
 <translation id="4047337302138771011">Partilhe as suas palavras-passe</translation>
 <translation id="4049419681095579435">Encomenda já acompanhada</translation>
 <translation id="4049507953662678203">Certifique-se de que tem uma ligação de rede e tente novamente.</translation>
+<translation id="4052951214266508382">Permita que o "Gemini" use o microfone</translation>
 <translation id="4054290211988862686">Escolher ficheiro</translation>
 <translation id="4070132839822635162">Não iniciar sessão</translation>
 <translation id="4072473499345702662">Aceder a Level Up</translation>
@@ -937,6 +997,7 @@
 <translation id="4161488339191275792">Crie grupos de separadores para organizar os separadores abertos</translation>
 <translation id="4163699139741158298">{count,plural, =1{Marcador guardado em "{title}". Está guardado apenas neste dispositivo.}other{{count} marcadores guardados em "{title}". Estão guardados apenas neste dispositivo.}}</translation>
 <translation id="4164514562270305824">Eliminar automaticamente as transferências</translation>
+<translation id="4165986682804962316">Definições de sites</translation>
 <translation id="4168651806173792090"><ph name="NETWORK_NAME" /> terminado em <ph name="LAST_FOUR_DIGITS" />.</translation>
 <translation id="4169535189173047238">Não permitir</translation>
 <translation id="417138788035229076">Gerir grupo</translation>
@@ -954,7 +1015,6 @@
 <translation id="422474357428465195">Tem vários problemas de palavras-passe que podem pôr a sua segurança em risco.</translation>
 <translation id="422477017457571619">Proteção com tecnologia de IA em tempo real contra sites, transferências e extensões perigosas, com base no envio dos seus dados de navegação para a Google</translation>
 <translation id="4231395118547300571">Notificações da verificação de segurança ativadas</translation>
-<translation id="4232376164796433044">Palavras-passe/preench. autom.</translation>
 <translation id="4232817129213135694">Configure chaves de acesso para este dispositivo</translation>
 <translation id="4237377247299956313">Toque em <ph name="BEGIN_BOLD" />App de navegador predefinida<ph name="END_BOLD" /></translation>
 <translation id="424063167283213501">Guarde o número de viajante conhecido</translation>
@@ -971,6 +1031,7 @@
 <translation id="4271575273430679392">Toque duas vezes sem soltar para abrir o histórico</translation>
 <translation id="4272631900155121838">Para ler um código QR, ative a câmara nas definições</translation>
 <translation id="4277990410970811858">Navegação segura</translation>
+<translation id="4278390842282768270">Permitido</translation>
 <translation id="4279431713294750185">Pode deslizar rapidamente na extremidade para avançar.</translation>
 <translation id="4282944936010261425">Não existem problemas de segurança para corrigir.</translation>
 <translation id="4286718549648564014">Morada movida para a sua conta <ph name="USER_EMAIL" /></translation>
@@ -983,7 +1044,6 @@
 <translation id="4304713468139749426">Gestor de palavras-passe</translation>
 <translation id="4309403553630140242">Toque duas vezes para obter mais informações.</translation>
 <translation id="4310738531374808763">Personalize a sua Página inicial</translation>
-<translation id="4316794575239200608">Nem as suas conversas com o Gemini nem os seus <ph name="BEGIN_LINK" />dados do Google Workspace<ph name="END_LINK" /> serão revistos por revisores humanos ou usados para melhorar modelos de IA generativa.</translation>
 <translation id="4320848494125124980">Recentes</translation>
 <translation id="4322394346347055525">Fechar os Outros Separadores</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -996,6 +1056,7 @@
 <translation id="4338258232580025606">Não é possível iniciar sessão</translation>
 <translation id="4338650699862464074">Envia para a Google os URLs das páginas que visita.</translation>
 <translation id="4342946437867096381">Já guardou uma palavra-passe para este site na sua Conta Google. A Google pode escolher a palavra-passe mais recente para si.</translation>
+<translation id="4355702523442402731">Navegação fluida entre apps</translation>
 <translation id="4365121137632832185">Grupo de separadores Expandido.</translation>
 <translation id="4365685757967464989">Permita que o Gemini use a sua câmara para tirar fotos</translation>
 <translation id="4367971618859387374">Nome a apresentar</translation>
@@ -1003,7 +1064,9 @@
 <translation id="4378154925671717803">Telemóvel</translation>
 <translation id="4380677808580146413">Selecionar</translation>
 <translation id="4389019817280890563">Toque para alterar o idioma.</translation>
+<translation id="4390649422783033958">Com sessão iniciada como <ph name="USER_NAME" />. <ph name="USER_EMAIL" />, subscrição da Google. Abra o menu da conta.</translation>
 <translation id="4393294364304621138">{COUNT,plural, =1{Após 1 dia}other{Após {COUNT} dias}}</translation>
+<translation id="4398257142135160064">Faça uma pergunta ao Gemini</translation>
 <translation id="4402672425188312225">{COUNT,plural, =1{1 separador}other{# separadores}}</translation>
 <translation id="4404790787924017676">Receba alertas de queda de preço de produtos que acompanha</translation>
 <translation id="4405320213589929829">Use moradas em páginas Web para obter direções e informações locais.</translation>
@@ -1016,13 +1079,18 @@
 <translation id="4430277756566635951">Seleção atual: <ph name="EMAIL" />. Selecione uma conta.</translation>
 <translation id="4430505936695785931">Aceda a palavras-passe guardadas noutras apps</translation>
 <translation id="4431224949908513835">Selecione um método de pagamento para preencher.</translation>
+<translation id="4431928532022419942">Remover do Chrome?</translation>
 <translation id="4432122368769493392">Definições…</translation>
+<translation id="443295142249850475">Os títulos das páginas e os URLs dos seus separadores abertos são usados para lhe dar sugestões relevantes.</translation>
+<translation id="4439968635693513370">Planeie o seu fim de semana com o</translation>
 <translation id="4442550905108052454">Abra as <ph name="BEGIN_BOLD" />Definições<ph name="END_BOLD" />.</translation>
+<translation id="4444574452810111637">{count,plural, =1{{count} resultado disponível.}other{{count} resultados disponíveis.}}</translation>
 <translation id="4445840280797509738">Mais opções para <ph name="CELL_ACCESSIBILITY_LABEL" /></translation>
 <translation id="4455710003856931944">Pode deslizar rapidamente na extremidade para retroceder ou avançar.</translation>
 <translation id="4460014764210899310">Desagrupar</translation>
 <translation id="446314443268698477">Compre, traduza e identifique o que vê com a câmara ou as fotos.</translation>
 <translation id="4469324811108161144">As notas podem ter até <ph name="CHARACTER_LIMIT" /> carateres.</translation>
+<translation id="4470766488397113689">Em que quer trabalhar?</translation>
 <translation id="4471472356135655769">Não é possível exportar palavras-passe</translation>
 <translation id="4472575034687746823">Começar</translation>
 <translation id="4473565697543262065">Esta ação elimina as informações selecionadas guardadas neste dispositivo e na sua Conta Google <ph name="USER_EMAIL" /></translation>
@@ -1038,6 +1106,7 @@
 <translation id="4509345063551561634">Localização:</translation>
 <translation id="4517684186578051919">Informações do dispositivo</translation>
 <translation id="4520798012560649652">Saiba mais acerca do Modo de navegação anónima</translation>
+<translation id="4524737913322680818">Compre, planeie e faça mais com o Gemini no Chrome</translation>
 <translation id="452503091941773389">{count,plural, =1{{count} marcador}other{{count} marcadores}}</translation>
 <translation id="4525629404718770519">Mostrar pré-visualizações de links</translation>
 <translation id="452750746583162491">Rever os dados sincronizados</translation>
@@ -1055,15 +1124,16 @@
 <translation id="4578835633387306383">Ativar…</translation>
 <translation id="4580621046861724270">Alguns marcadores não foram guardados</translation>
 <translation id="4580716718466706433">Aceda ao "Gestor de Palavras-passe"</translation>
-<translation id="4584778196791098089">Navegação anónima concluída!</translation>
 <translation id="4585751637295612750">Abra um novo separador para o adicionar à sua pergunta</translation>
 <translation id="4587589328781138893">Sites</translation>
 <translation id="4592672037257622855">{count,plural, =1{Página adicionada à sua Lista de leitura}other{{count} páginas adicionadas à sua Lista de leitura}}</translation>
 <translation id="459644946100970322">Ativar alertas de preços?</translation>
 <translation id="4597892826846980979">Receba notificações de separadores</translation>
+<translation id="459792494991530234">A escrever</translation>
 <translation id="4601095002996233687">Análises detalhadas de transferências suspeitas.</translation>
 <translation id="4606247758155004938">O seu navegador é gerido pela sua organização.</translation>
 <translation id="4607887340472970274">Acompanhamento de preço</translation>
+<translation id="4614482404958079763">Experimente um tema festivo por tempo limitado, com ilustrações e animações personalizadas</translation>
 <translation id="4619564267100705184">Validar identidade</translation>
 <translation id="4621768135601674446">Abrir opções do Modo de leitura</translation>
 <translation id="4627107755957573804">Permitir que os sites e as apps atualizem as contas existentes para usarem chaves de acesso</translation>
@@ -1072,7 +1142,6 @@
 <translation id="4631335160486397366"><ph name="COUNT" /> palavras-passe reutilizadas</translation>
 <translation id="4632655012900268062">Personalizar cartões</translation>
 <translation id="4634124774493850572">Usar palavra-passe</translation>
-<translation id="4634633632339959267">Os chats são revistos e usados para melhorar a IA da Google. <ph name="BEGIN_LINK" />Saiba mais sobre as suas opções.<ph name="END_LINK" /> As <ph name="BEGIN_LINK" />informações sobre a sua localização<ph name="END_LINK" /> também são armazenadas com a sua atividade.</translation>
 <translation id="4636930964841734540">Informações</translation>
 <translation id="4641425577292284174">Saiba se tem as definições mais seguras ou se precisa de rever algo</translation>
 <translation id="4642472735733036929">Acompanhamento de preços parado</translation>
@@ -1083,16 +1152,17 @@
 <translation id="4652817563047461855">Certifique-se de que as suas palavras-passe estão seguras, saiba se ficaram comprometidas e obtenha conselhos para se proteger online. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="4653053602672040238">Ative a partilha de separadores</translation>
 <translation id="4658335131052370646">Guardar</translation>
+<translation id="465947902531722727">Mudar de perfil</translation>
 <translation id="466307903888586355">A sua organização bloqueou a ação de guardar ficheiros</translation>
 <translation id="4668929960204016307">,</translation>
 <translation id="4669618761237477717">A sua organização requer que navegue em privado. Os grupos de separadores não são sincronizados no Modo de navegação anónima.
 <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
+<translation id="4670422040696550256">Compre com confiança com o</translation>
 <translation id="467189612236587057">Iniciar uma chamada telefónica para contactar uma empresa</translation>
 <translation id="4673565891421389203">Iniciar sessão com a sua conta gerida ajuda a manter a navegação relacionada com a sua organização (incluindo separadores, histórico e palavras-passe) separada da restante navegação.
 
        Escolha o que fazer com os dados de navegação existentes neste dispositivo.</translation>
 <translation id="4675298276894277358">Este site não vai ser mostrado novamente</translation>
-<translation id="4676647168422678078">Aplicar as preferências da página Novo separador?</translation>
 <translation id="4682496302933121474">Traduzir a página?</translation>
 <translation id="4682686630151240767">1. Abra as Definições do iPhone</translation>
 <translation id="4697240968720007067">Desfrute das melhores apps da Google com um toque</translation>
@@ -1108,6 +1178,7 @@
 <translation id="473775607612524610">Atualizar</translation>
 <translation id="4738968082443868320">Google Drive</translation>
 <translation id="474209246745757965">Faça compras e traduza com a câmara</translation>
+<translation id="4742142641516465928">Abra o Preenchimento automático e palavras-passe</translation>
 <translation id="4742407542027196863">Gerir palavras-passe…</translation>
 <translation id="4744428388659507035">Para ver os seus marcadores em todos os dispositivos, ative os "Marcadores" nas definições.</translation>
 <translation id="4746926359847517643">Pode sempre recuperá-los no histórico.</translation>
@@ -1124,8 +1195,8 @@
 <translation id="4792385443586519711">Nome da empresa</translation>
 <translation id="479628432297359449">Quer parar a transferência?</translation>
 <translation id="4796496140132859135">Grupo de separadores Reduzido.</translation>
+<translation id="4800912004582762296">A clicar</translation>
 <translation id="4802185666270672526">Ocultar Pedir site para computador</translation>
-<translation id="4802678077012980341">Verificação de Palavra-passe concluída!</translation>
 <translation id="4803185665210547709">Gerido pela sua organização.
 <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="4803728135431112209">Desenhe, realce ou toque para selecionar o que quer pesquisar e receba resultados sem sair do separador</translation>
@@ -1143,6 +1214,7 @@
 <translation id="484280513275854557">A sua sessão foi terminada e os dados de navegação foram eliminados</translation>
 <translation id="484462545196658690">Auto</translation>
 <translation id="4846662396507502151">Navegue mais rapidamente com a nova barra de ferramentas</translation>
+<translation id="4850669014075537160">Deslocamento</translation>
 <translation id="4850886885716139402">Ver</translation>
 <translation id="4854068532375923088">Permita que o "Gemini" use a câmara</translation>
 <translation id="4860895144060829044">Telefonar</translation>
@@ -1191,6 +1263,8 @@
 <translation id="4979397965658815378">Inicie sessão com a sua Conta Google para aceder aos marcadores, às palavras-passe, ao histórico e a outras definições em todos os dispositivos</translation>
 <translation id="4985921635659180565">Quando é agendada a eliminação de um ficheiro, não é possível cancelá-la.</translation>
 <translation id="498624032394115435">Qualquer pessoa com o link pode editar todos os separadores.</translation>
+<translation id="4986428648020277392">Comando: qual devo comprar? 2 de 3</translation>
+<translation id="498768198683310172">Começar a usar o Gemini</translation>
 <translation id="499122600724363620"><ph name="NAME" />, <ph name="EMAIL" />, gerida pela sua organização.</translation>
 <translation id="4991383000638469704"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="AI_TIER" />.</translation>
 <translation id="4992255726304765516">Cor do grupo de separadores: <ph name="COLOR" /></translation>
@@ -1210,7 +1284,9 @@
 <translation id="5055551113846164633">Esta ação elimina as moradas guardadas neste dispositivo. Também elimina as moradas guardadas na sua Conta Google <ph name="USER_EMAIL" />.</translation>
 <translation id="5056446788882570708">Problemas encontrados <ph name="TIME" />.</translation>
 <translation id="5056587122125565772">Criar imagem</translation>
+<translation id="5058813911021873087">Explore mais formas de se organizar e poupar tempo</translation>
 <translation id="5059136629401106827">OK</translation>
+<translation id="5061202435354361813">Melhore a sua navegação</translation>
 <translation id="5062321486222145940">Instalar o Google Drive</translation>
 <translation id="5067540696062462445">Transferências</translation>
 <translation id="5070314445039955096">As autorizações de "<ph name="SITE_DOMAIN" />" serão repostas para desativadas quando sair deste site</translation>
@@ -1228,6 +1304,7 @@
 <translation id="5096619236864235">As chaves de acesso são guardadas no Gestor de Palavras-passe da Google para</translation>
 <translation id="510580293474170715">Nada importado</translation>
 <translation id="5113960131843706315">A aceder ao seu conteúdo…</translation>
+<translation id="5116347248003317626">Não permitir que os sites usem a sua localização</translation>
 <translation id="5118462200606189584">Adicionar conta…</translation>
 <translation id="5118764316110575523">Desativado</translation>
 <translation id="5119329531859909472">Para acompanhar o produto, toque em Acompanhar</translation>
@@ -1241,7 +1318,6 @@
 <translation id="5148717509369231739">Importação do Safari</translation>
 <translation id="5152483358138813104">Inicie sessão mais rapidamente em todos os seus dispositivos</translation>
 <translation id="515315847398512535">O ecrã de pesquisa está desativado para a sua conta. Contacte o seu administrador para mais informações.</translation>
-<translation id="5155502059906700593">Mude a posição da barra de endereço para a parte superior ou inferior.</translation>
 <translation id="5157638238828697074">Algo correu mal. Não foi possível abrir a aplicação.</translation>
 <translation id="5163417375525818870">PDFs</translation>
 <translation id="5168414296986405587">Criado para o iPadOS</translation>
@@ -1257,6 +1333,7 @@
 <translation id="519530786644929958">A transferência falhou e não pode tentar novamente.</translation>
 <translation id="519620255540220054">Personalizar a página inicial</translation>
 <translation id="5197255632782567636">Internet</translation>
+<translation id="519726997675893421">Organize os separadores em grupos</translation>
 <translation id="5200894869889836319">Opções para definir autorizações</translation>
 <translation id="5203051773066903947">Introduzir</translation>
 <translation id="5206453674369664567">Terminar sessão e limpar dados</translation>
@@ -1273,15 +1350,16 @@
 <translation id="5233111790346066304">Guarde os ficheiros no Google Drive e aceda aos mesmos em qualquer altura.</translation>
 <translation id="5233638681132016545">Novo separador</translation>
 <translation id="5234094073825090254">{count,plural, =1{Marcador guardado na sua Conta Google, {email}.}other{Marcadores guardados na sua Conta Google, {email}.}}</translation>
+<translation id="5234162151438379838">{COUNT,plural, =1{Só é possível partilhar 1 separador.}other{Só é possível partilhar {COUNT} separadores.}}</translation>
 <translation id="5234764350956374838">Ignorar</translation>
 <translation id="5238596603078743134"><ph name="BEGIN_BOLD" /><ph name="USERNAME" /><ph name="END_BOLD" /> já pode usar o seu nome de utilizador e palavra-passe quando usar o Gestor de Palavras-passe da Google para iniciar sessão em <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />.</translation>
 <translation id="5241106044372754566"><ph name="NAME" />, <ph name="EMAIL" />, gerida pela sua organização, atualmente selecionada. Selecione uma conta.</translation>
 <translation id="5242899254250321823">Alterar palavra-passe no Website</translation>
+<translation id="524751727772074981">Pergunte o que quiser, em qualquer lugar, com o Gemini no Chrome</translation>
 <translation id="5248640482715684545">Este site está a tentar abrir outra aplicação.</translation>
 <translation id="5250371859659394278">A partir de uma fonte desconhecida</translation>
 <translation id="525510229763628836">Minimizada</translation>
 <translation id="5260842098960755113">Discussão fechada</translation>
-<translation id="5269913829202614649">Personalize a página inicial</translation>
 <translation id="5271265092610673171">{count,plural, =1{Um campo obrigatório está vazio. Preencha-o antes de guardar.}other{Alguns campos obrigatórios estão vazios. Preencha-os antes de guardar.}}</translation>
 <translation id="5271549068863921519">Guardar palavra-passe</translation>
 <translation id="5275912569557792098"><ph name="USER_NAME" /> (<ph name="USER_EMAIL" />) quer que adira a um grupo de separadores. Qualquer pessoa com o link pode editar todos os separadores, por isso adira com cuidado. O link expira em 48 horas.</translation>
@@ -1293,6 +1371,7 @@
 <translation id="5300589172476337783">Mostrar</translation>
 <translation id="5311061401280561833">Acesso à câmara e ao microfone permitido</translation>
 <translation id="5313967007315987356">Adicionar site</translation>
+<translation id="5315029634103634221">O Gemini é IA e pode cometer erros. <ph name="BEGIN_LINK" />Mais sobre os dados relevantes enviados para a Google<ph name="END_LINK" /></translation>
 <translation id="5315870524563628285">Nada para importar</translation>
 <translation id="5316356981864168850"><ph name="INDEX" /> de <ph name="NUM_SUGGESTIONS" /></translation>
 <translation id="5317780077021120954">Guardar</translation>
@@ -1305,6 +1384,7 @@
 <translation id="5351613737248079168">Tem de ter sessão iniciada para usar o Level Up</translation>
 <translation id="5352128922772839949">Guardar ficheiro</translation>
 <translation id="5355191726083956201">A Proteção melhorada está ativada.</translation>
+<translation id="5359436665022446585">Melhor abertura de links</translation>
 <translation id="536067926684072644">Mostrar marcadores</translation>
 <translation id="5364647308446127983">{count,plural, =1{Não foi possível importar {count} chave de acesso}other{Não foi possível importar {count} chaves de acesso}}</translation>
 <translation id="5371112366564891538">Aumentar tamanho do texto</translation>
@@ -1327,6 +1407,7 @@
 <translation id="5443636120437209490">Melhor navegação por predefinição</translation>
 <translation id="5444892875087332195">Marcadores</translation>
 <translation id="5447973833955560753">Palavra-passe de recuperação</translation>
+<translation id="5448623529214315261">Foto guardada <ph name="INDEX" /></translation>
 <translation id="5452354193031718372">Use uma palavra-passe forte:</translation>
 <translation id="5453088693079603292">Que atividade é recolhida</translation>
 <translation id="5454211924362324495">Para impedir que outras pessoas usem a sua palavra-passe, <ph name="BEGIN_LINK" />altere-a em <ph name="WEBSITE" /><ph name="END_LINK" /></translation>
@@ -1335,11 +1416,11 @@
 <translation id="5467163657366219870">Desativar Pré-visualizações do Maps</translation>
 <translation id="5474397204728336997">Palavras-passe familiares, novas personalizações e muito mais. Toque para saber mais.</translation>
 <translation id="5475793109165786685">{count,plural, =0{Nenhuma palavra-passe importada}=1{{count} palavra-passe importada}other{{count} palavras-passe importadas}}</translation>
+<translation id="5477188385487393357">Evite copiar e colar</translation>
 <translation id="5478327362747197944">Crie eventos do Calendário diretamente ao clicar numa data numa página Web.</translation>
 <translation id="5482922178977937393">Quer receber notificações de notícias, desporto e muito mais com base nos seus interesses?</translation>
 <translation id="5483838506518938965">Está tudo pronto</translation>
 <translation id="5487521232677179737">Limpar dados</translation>
-<translation id="5491208689472430746">Eliminação rápida concluída!</translation>
 <translation id="5494920125229734069">Selecionar tudo</translation>
 <translation id="5499648645977734083">Gerir métodos de pagamento…</translation>
 <translation id="5501346139932663133">Apps Google</translation>
@@ -1360,6 +1441,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5559567453458728487">Converta unidades de medida encontradas na Web</translation>
 <translation id="5560088892362098740">Data de validade</translation>
 <translation id="556042886152191864">Botão</translation>
+<translation id="5563910365456880646">desde que concluiu a tarefa "Use uma foto para pesquisar com o Google Lens"</translation>
 <translation id="5565871407246142825">Cartões de crédito</translation>
 <translation id="5567439033041178034">SAIBA MAIS</translation>
 <translation id="5578795271662203820">Pesquisar a imagem no <ph name="SEARCH_ENGINE" /></translation>
@@ -1373,6 +1455,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5596627076506792578">Mais opções</translation>
 <translation id="560322036295180549">Desativado pela sua entidade</translation>
 <translation id="5611398002774823980">Guardar na conta</translation>
+<translation id="5612225021788368236">Fechar promoção do navegador predefinido</translation>
 <translation id="561269594905823128">Toque em <ph name="BEGIN_BOLD" />Selecionar ficheiro<ph name="END_BOLD" /></translation>
 <translation id="5613297089029360427">Ordenar por mais recente</translation>
 <translation id="5614553682702429503">Guardar a palavra-passe?</translation>
@@ -1386,8 +1469,8 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5632194969640946913">Saiba mais à medida que navega e pesquisa o que vê em qualquer página para explorar produtos, locais e texto.</translation>
 <translation id="5632485077360054581">Mostrar-me como</translation>
 <translation id="5633237939819267663">{count,plural, =1{Marcador guardado em "{title}"}other{{count} marcadores guardados em "{title}"}}</translation>
-<translation id="564170563478022912">Terminar sessão? Os dados da conta não guardados vão ser eliminados.</translation>
 <translation id="5642707040609478753">Marcar como não lida</translation>
+<translation id="5646376287012673985">Localização</translation>
 <translation id="5647096944343801045">Ponto de entrada grande</translation>
 <translation id="5647193778876139879">Toque sem soltar numa morada.</translation>
 <translation id="5647702255748985085">Sair do grupo?</translation>
@@ -1399,8 +1482,8 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5666313630530585305">Inicie sessão num Website.</translation>
 <translation id="5669335982068190158">Como parte da reposição do iPhone, a sua sessão foi terminada. Toque em Continuar abaixo para iniciar sessão.</translation>
 <translation id="5669528293118408608">www</translation>
+<translation id="5676124785522323481">Gerir Apps Associadas</translation>
 <translation id="567881659373499783">Versão <ph name="PRODUCT_VERSION" /></translation>
-<translation id="5680012489335339762">Mudar de conta? Os dados da conta não guardados vão ser eliminados.</translation>
 <translation id="5683499062697987550">Para usar e guardar palavras-passe na sua Conta Google, valide a sua identidade.</translation>
 <translation id="5684761169742812828">Esta palavra-passe foi exposta numa violação de dados na Internet. Se não tiver tempo para a alterar neste momento, a Google recomenda que mantenha este aviso para se lembrar mais tarde.</translation>
 <translation id="5694848685995373177">Guardado no Drive de <ph name="USER_EMAIL" />.</translation>
@@ -1412,7 +1495,6 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5718049162805123412">Deve alterá-las agora</translation>
 <translation id="5721040778297053709">Posicione o cartão de crédito nesta moldura</translation>
 <translation id="572328651809341494">Separadores recentes</translation>
-<translation id="5724590854763964497">Por predefinição, o separador atual é partilhado quando inicia um novo chat. Quando os separadores são partilhados, os respetivos conteúdos e URLs são enviados para a Google, mas não são usados para melhorar os modelos de IA generativa. Pode alterar esta definição em qualquer altura.</translation>
 <translation id="5724941645893276623">Para navegar na Web em privado, adicione um novo separador.</translation>
 <translation id="5728072125198221967">Serviços Google associados</translation>
 <translation id="5728700505257787410">Lamentamos, mas houve um problema ao iniciar sessão na sua conta.</translation>
@@ -1427,6 +1509,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="574762237186762643">Eventos</translation>
 <translation id="5749158352074143502">Continue com este separador</translation>
 <translation id="5753021559215751319">Guardar palavra-passe</translation>
+<translation id="5756200167514420691">Abra separadores no modo de navegação anónima para navegar na Web com mais privacidade</translation>
 <translation id="5756525336488841345">Ocultar Marcadores</translation>
 <translation id="5758631781033351321">A sua lista de leitura será apresentada aqui</translation>
 <translation id="57586589942790530">Número de cartão inválido</translation>
@@ -1450,6 +1533,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="583281660410589416">Desconhecido</translation>
 <translation id="5838430324585198889">Desbloqueie mais funcionalidades para o seu iPad com as apps Google</translation>
 <translation id="583923961930319521">Use palavras-passe em todos os dispositivos</translation>
+<translation id="5841763734702350465">Comando: adiciona isto ao meu calendário, 3 de 3</translation>
 <translation id="5843013299019689749">Cor de fundo preta</translation>
 <translation id="5844284118433003733">Quando tem sessão iniciada, estes dados são associados à sua Conta Google para obter proteção nos serviços Google, por exemplo, para aumentar a proteção no Gmail após um incidente de segurança.</translation>
 <translation id="5854790677617711513">Com mais de 30 dias</translation>
@@ -1466,6 +1550,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5898848375214731122">Massa</translation>
 <translation id="5899314093904173337">Para partilhar com pessoas nas proximidades, permita que leiam este código QR com a câmara ou uma app de leitura de códigos QR.</translation>
 <translation id="5902752768726620872">{count,plural, =1{{count} novo separador}other{{count} novos separadores}}</translation>
+<translation id="5906163261248594192">Aniversário do Daniel</translation>
 <translation id="5911030830365207728">Google Tradutor</translation>
 <translation id="5912796581727968237">Abrir Carteira do Google</translation>
 <translation id="5922999516621365983">Arrastar o separador para aqui para o fixar.</translation>
@@ -1481,11 +1566,13 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5952641243319721872">Quer mesmo rejeitar a sua seleção?</translation>
 <translation id="5956112131836209882">Separador do grupo de separadores. <ph name="TAB_INDEX_IN_GROUP" /> de <ph name="NUMBER_OF_TABS_IN_GROUP" />.</translation>
 <translation id="595769230373966252">Pesquisar com o <ph name="SEARCH_PROVIDER" /></translation>
+<translation id="5963694076845073027">Abra os links aqui da próxima vez</translation>
 <translation id="5963939892571022323">Não é possível criar um link para o realce.</translation>
 <translation id="5968400720580217226">Modo IA</translation>
 <translation id="5971459446352190251">Pesquisa de códigos QR</translation>
 <translation id="5971872012779224351">{count,plural, =1{1 marcador eliminado}other{{count} marcadores eliminados}}</translation>
 <translation id="5972844218283131174">Desmarcar tudo</translation>
+<translation id="597482816780655631">O Gemini é IA e pode cometer erros, inclusive sobre pessoas. Algum conteúdo pode não ser adequado para todos. Os chats são revistos e usados para melhorar a IA da Google. <ph name="BEGIN_LINK" />Saiba mais sobre as suas opções<ph name="END_LINK" />. Aplicam-se os nossos <ph name="BEGIN_LINK" />Termos<ph name="END_LINK" /> e <ph name="BEGIN_LINK" />Aviso de Privacidade<ph name="END_LINK" />.</translation>
 <translation id="5976160379964388480">Outros</translation>
 <translation id="5977976211062815271">Neste dispositivo</translation>
 <translation id="5986043348928676121">Seguinte</translation>
@@ -1493,10 +1580,12 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="5988097621740394599">Veja as descidas de preços nos seus separadores</translation>
 <translation id="5988851877894965432">Abrir URLs no Chrome</translation>
 <translation id="599343768974649785">Texto explícito</translation>
+<translation id="6000893618966378846">Ação "Eliminar dados de navegação" concluída!</translation>
 <translation id="6004988584831654445">Está tudo pronto! Receba notificações quando estiverem disponíveis novas tarefas.</translation>
 <translation id="6006672969046233841">Novo separador</translation>
 <translation id="6011308810877101166">Melhorar sugestões de pesquisa</translation>
 <translation id="6012140227487808125">A encriptar...</translation>
+<translation id="6014801569448771146">Verifique as suas palavras-passe</translation>
 <translation id="6027619584715411062">Inicie sessão para obter marcadores, palavras-passe e muito mais em todos os seus dispositivos.</translation>
 <translation id="6027945736510816438">Será que quis dizer <ph name="WEBSITE" />?</translation>
 <translation id="6032845897905314562">nova funcionalidade</translation>
@@ -1558,7 +1647,6 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6193448654517602979">Selecione separadores</translation>
 <translation id="6196207969502475924">Pesquisa por Voz</translation>
 <translation id="6198252989419008588">Alterar PIN</translation>
-<translation id="6199783146233591178">Tenha proteção em tempo real com a Navegação segura melhorada</translation>
 <translation id="6210079381482819663">Os separadores que não são usados há <ph name="THRESHOLD" /> dias ou mais são movidos para aqui. Pode alterar esta definição em qualquer altura nas <ph name="BEGIN_LINK" />definições<ph name="END_LINK" />.</translation>
 <translation id="6213281885682386884">Não foram encontradas moradas</translation>
 <translation id="6218508144653756827">Tema fúcsia</translation>
@@ -1571,9 +1659,11 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6232329973559504466">Pesquisa na Navegação anónima</translation>
 <translation id="6234310016144827337">Verifique a ligação e tente novamente</translation>
 <translation id="6236952928980352967">Restaurar aviso</translation>
+<translation id="623755660902014047">Modo de leitura</translation>
 <translation id="6240553182907836376">Atualize o cartão de identificação</translation>
 <translation id="6240601837375010619">Guarde o passaporte</translation>
 <translation id="6241132809279377987">Desbloqueie mais funcionalidades para o seu iPhone com as apps Google</translation>
+<translation id="6244366663267187541">Escolha as apps às quais o Gemini estabelece ligação</translation>
 <translation id="6247557882553405851">Gestor de Palavras-passe da Google</translation>
 <translation id="6251835855431997163">Preencher automaticamente <ph name="VALUE" /></translation>
 <translation id="6253686838150111720">Inicie sessão em <ph name="URL" /></translation>
@@ -1581,6 +1671,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6259928806013786178">Falha do modo de leitura</translation>
 <translation id="626335165106398104">O Gemini funciona com outros serviços</translation>
 <translation id="6268773951964630964">Pesquisar imagem copiada</translation>
+<translation id="6270944267518310103">A aguardar</translation>
 <translation id="6271462272606946663">Ocultar Pedir site para dispositivos móveis</translation>
 <translation id="6271824294945464304">A partilhar a palavra-passe</translation>
 <translation id="628251768213143684">Pode sempre gerir o que é guardado na sua Conta Google</translation>
@@ -1592,6 +1683,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6301104306974789820">Receba notificações de acompanhamento de preço</translation>
 <translation id="6301767200000930965">Aa</translation>
 <translation id="630308129961693966">Escol. posição barra de endereço</translation>
+<translation id="6305257382500066042">Experimentar agora</translation>
 <translation id="6307241780749477694">Valide a sua identidade para aceder a todas as suas palavras-passe neste dispositivo</translation>
 <translation id="6307792728709337290">Guarde o seu cartão na sua Conta Google para o preencher automaticamente nesta compra e em compras futuras feitas no Chrome.</translation>
 <translation id="6316141353357700666">Escolha a palavra-passe que quer usar na lista que é apresentada.</translation>
@@ -1614,6 +1706,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6350745006329795504">Gerir os seus dispositivos</translation>
 <translation id="6351147166808964033">Aceder ao Switcher de separadores</translation>
 <translation id="63519665078626091">Para usar o Web Inspector, ligue-se ao Safari no computador com um cabo e aceda ao iPad a partir do menu do programador. Pode ativar o menu do programador na secção Avançadas das definições do Safari no computador.</translation>
+<translation id="6354695695659930684">A preencher a palavra-passe</translation>
 <translation id="6355820183143562453">Ocultar cartão de acompanhamento de preço</translation>
 <translation id="6355820205320395730">As palavras-passe fracas são fáceis de adivinhar. Certifique-se de que cria palavras-passe fortes. <ph name="BEGIN_LINK" />Veja mais sugestões de segurança.<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">Inicie sessão para ter acesso a todo o seu conteúdo, como palavras-passe, marcadores e muito mais.</translation>
@@ -1650,6 +1743,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6454311990702999318">Dados inválidos</translation>
 <translation id="6459411599807878608">Detalhes ocultados</translation>
 <translation id="646394917185284261">Files</translation>
+<translation id="6470721056280836221">A Google usa os seus dados de utilização de funcionalidades para recomendar tarefas e atualizar o progresso. Pode desativar o Level Up em qualquer altura.</translation>
 <translation id="6472069383518492189">As suas transferências são apresentadas aqui</translation>
 <translation id="6476253015009698798">O acompanhamento de preços não está disponível para esta página.</translation>
 <translation id="6476284679642588870">Gerir métodos de pagamento</translation>
@@ -1665,7 +1759,6 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6506996418997555004">Partilhe o grupo de separadores "<ph name="GROUP_NAME" />"</translation>
 <translation id="6507973708545996744">Inicie sessão para obter a sua Lista de leitura em todos os dispositivos.</translation>
 <translation id="6518133107902771759">Rever</translation>
-<translation id="6518861084553706202">Os separadores vão ser fechados e os dados eliminados podem incluir palavras-passe, histórico de navegação, cookies e muito mais.</translation>
 <translation id="6523575793810663688">Mostrar-me como</translation>
 <translation id="6524082013156754186">Guardar na conta</translation>
 <translation id="6524918542306337007">O Modo de navegação anónima está indisponível</translation>
@@ -1690,6 +1783,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6585618849026997638">Pode regressar a uma página importante para si ao adicionar um marcador.</translation>
 <translation id="6589001036857939353">Unir duplicados</translation>
 <translation id="659407965921887085">Este cartão mostra as descidas de preços na Web dos produtos que está a acompanhar atualmente</translation>
+<translation id="6596324345367949437">O Gemini não está disponível no Modo de navegação anónima</translation>
 <translation id="6596481460663245319">Pesquisar imagem com o Google</translation>
 <translation id="6601302169302852717">Imagem guardada no Google Fotos de <ph name="USER_EMAIL" /></translation>
 <translation id="6602173570135186741">Preenchimento automático e palavras-passe</translation>
@@ -1707,7 +1801,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6626281667717553020">URI de CPS</translation>
 <translation id="6627583120233659107">Editar pasta</translation>
 <translation id="6629759408545977279">De: <ph name="ORIGINATING_HOST" /></translation>
-<translation id="66306952800092318">Adicione esta camada extra de proteção contra ameaças online.</translation>
+<translation id="6634065271963947588">Para aceder ao histórico e muito mais, inicie sessão na sua conta</translation>
 <translation id="6634432609054530164">A sua entidade desativou o Modo de navegação anónima.</translation>
 <translation id="6637478299472506933">A Transferência Falhou</translation>
 <translation id="6638511529934826365">Aplicar zoom no texto…</translation>
@@ -1728,6 +1822,7 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="667999046851023355">Documento</translation>
 <translation id="6681791404926413601">{count,plural, =1{{count} opção para o método de pagamento disponível acima do teclado.}other{{count} opções para o método de pagamento disponíveis acima do teclado.}}</translation>
 <translation id="6682680306647339111">Lembrete removido</translation>
+<translation id="6683022854667115063">Auscultadores</translation>
 <translation id="6684262542644248484">Inicie sessão num Website</translation>
 <translation id="6685259053455152195">Atalhos para modificar rapidamente as definições e usar funcionalidades a partir da barra de endereço.</translation>
 <translation id="6689342293888598653">Cor de fundo branca</translation>
@@ -1746,8 +1841,10 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6732087373923685049">câmara</translation>
 <translation id="6736243959894955139">Endereço</translation>
 <translation id="6746338529702829275">Reveja os dados da sua conta</translation>
+<translation id="6749473226660745022">Fotos</translation>
 <translation id="6750456911389438250">{count,plural, =1{{count} item do histórico importado}other{{count} itens do histórico importados}}</translation>
 <translation id="6751817018972413719">{count,plural, =1{{count} opção para a credencial disponível acima do teclado.}other{{count} opções para a credencial disponíveis acima do teclado.}}</translation>
+<translation id="6753460329812070808">Sugestão removida do Chrome</translation>
 <translation id="6755200887046212842">Gerir contas</translation>
 <translation id="6757899787818440812">Altura média</translation>
 <translation id="6759709389246683070">Pode tocar sem soltar neste separador para definir um lembrete para consultar mais tarde</translation>
@@ -1757,12 +1854,14 @@ A Entrega também tem de estar ativada na secção Geral das Definições e os s
 <translation id="6775952316617222141">Usar Live com o Gemini no Chrome</translation>
 <translation id="6779455296366983087">Os seus dados de navegação vão ser eliminados</translation>
 <translation id="6782531425936234573">Exportar dados</translation>
+<translation id="6789665473250283877">Remover <ph name="TOOL_NAME" /></translation>
 <translation id="6791425686608802741">Toque em "Adicionar separador a novo grupo"</translation>
 <translation id="6794476726485507147">Escolha uma data e uma hora para receber uma notificação de lembrete para consultar esta página novamente</translation>
 <translation id="6797543908718012274">Ativar modo de leitura</translation>
 <translation id="6806550742467879742">Ferramentas da página</translation>
 <translation id="6807287147325542056">Palavras-passe noutras apps</translation>
 <translation id="681368974849482173">Item criado</translation>
+<translation id="6815692190508268848">Preferências de aspeto aplicadas</translation>
 <translation id="681631578600400068">Guarde a carta de condução</translation>
 <translation id="6825078212112407882">{count,plural, =1{Marcador guardado na sua Conta Google, {email}}other{{count} marcadores guardados na sua Conta Google, {email}}}</translation>
 <translation id="6826004672264649705">Está a acompanhar este produto. Abra o separador para ver o histórico de preços</translation>
@@ -1807,10 +1906,13 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="6930162026494574854">Repor definições do Tradutor</translation>
 <translation id="6930799952781667037">Toque para alterar para este idioma.</translation>
 <translation id="6932739965694346873"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="MANAGED_STATUS" />.</translation>
+<translation id="6937083164784433305">{count,plural, =1{Usou 1 foto para pesquisar}other{Usou # fotos para pesquisar}}</translation>
 <translation id="693761253105515415">Defina um código secreto</translation>
+<translation id="6938212956536472404">Não é possível partilhar este separador</translation>
 <translation id="6945221475159498467">Selecionar</translation>
 <translation id="6946722113367118030">Pensativo</translation>
 <translation id="6950522403736391608">Oculto</translation>
+<translation id="695965663642079255">Guarde e faça a gestão das informações de pagamento para fazer pagamentos mais rapidamente</translation>
 <translation id="6962809930976936328">Ver estatísticas com o Gemini</translation>
 <translation id="6964300328304469089">Seleção atual: <ph name="NAME" />, <ph name="EMAIL" />. Selecione uma conta.</translation>
 <translation id="6964760285928603117">Remover do grupo</translation>
@@ -1823,11 +1925,13 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="6987201788018524855">Explore funcionalidades úteis que ainda não conhece</translation>
 <translation id="6989636517316575338">Faça perguntas sobre qualquer página</translation>
 <translation id="6990519590575500580">FaceTime</translation>
+<translation id="6998236305642926573">Todas as tarefas</translation>
 <translation id="6998251471716094661">Acompanhe os preços dos produtos e receba alertas quando o preço descer em qualquer site</translation>
 <translation id="7004032350256606903">A sua entidade requer que navegue em privado.
 <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="7005768247344091502">Predefinir nas Definições…</translation>
 <translation id="7007970306646738803">Escolha o que fazer com os dados de navegação existentes neste dispositivo, como separadores, histórico e palavras-passe.</translation>
+<translation id="701134422972919485">Acesso ao microfone para este site</translation>
 <translation id="7012978439516925343">Valide a sua identidade para criar uma chave de acesso</translation>
 <translation id="7015418667643980944">Vista dividida</translation>
 <translation id="7016070607649558507">Tem 1 palavra-passe fraca. Corrija-a agora para manter a sua segurança.</translation>
@@ -1851,6 +1955,8 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7102005569666697658">A transferir… <ph name="FILE_SIZE" /></translation>
 <translation id="7104701424653979232">Menu → Definições → Métodos de pagamento</translation>
 <translation id="7108338896283013870">Ocultar</translation>
+<translation id="7116108700874517630">Tarefa "Faça a gestão dos métodos de pagamento" concluída!</translation>
+<translation id="7119533351103192286">Usar Gemini</translation>
 <translation id="7127922377013221748">Ocultar barra de ferramentas</translation>
 <translation id="7128693485119315539">A sua organização pode ter de ver e gerir os dados de navegação associados à sua conta gerida, como o histórico de navegação e as palavras-passe.</translation>
 <translation id="713215255510512027"><ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
@@ -1876,6 +1982,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="720399613139435155">Falha ao traduzir</translation>
 <translation id="7204922488054642675">Notícias personalizadas</translation>
 <translation id="7206979415662233817">Termos de Utilização</translation>
+<translation id="721218676460477064">Resume este artigo</translation>
 <translation id="7215621211572884440">Pop-ups permitidos</translation>
 <translation id="7218491361283758048">Código postal</translation>
 <translation id="7221173315674413369">Explore novas funcionalidades e sugestões em Novidades</translation>
@@ -1886,6 +1993,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7233006041370588369">Selecione uma palavra-passe para preencher.</translation>
 <translation id="723874023660911012">Mudar de perfil</translation>
 <translation id="7241135764990439166">O Modo de navegação anónima está indisponível</translation>
+<translation id="7245288034498365666">Organize-se e poupe tempo</translation>
 <translation id="7253951228444156601">A verificar palavras-passe…</translation>
 <translation id="7261217796641151584">Partilhar grupo</translation>
 <translation id="7266578100016339897">Isto ajuda a manter a organização. Pode alterar esta opção nas definições em qualquer altura.</translation>
@@ -1895,21 +2003,26 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7280980607183752256">Não é possível importar este ficheiro</translation>
 <translation id="7282197670900591579">Tema citrino</translation>
 <translation id="7293429513719260019">Selecionar idioma</translation>
+<translation id="72961285530871072">Esta ação elimina permanentemente o seu progresso do Level Up, e os dados de utilização das funcionalidades do Level Up deixam de ser enviados para a Google para o seu perfil.
+
+Pode reiniciar em qualquer altura.</translation>
 <translation id="7300448350764260141">Adicione uma camada extra de proteção contra ameaças online.</translation>
 <translation id="7311244614769792472">Não foram encontrados resultados</translation>
 <translation id="7312823817809783355">As suas tarefas</translation>
 <translation id="7313347584264171202">Os seus separadores de navegação anónima serão apresentados aqui</translation>
+<translation id="7318555235645532245">Ação "Entrar no modo de navegação anónima" concluída.</translation>
 <translation id="7322186060879266048">{count,plural, =1{{count} opção de preenchimento automático disponível acima do teclado.}other{{count} opções de preenchimento automático disponíveis acima do teclado.}}</translation>
 <translation id="7328162502911382168">(<ph name="COUNT" />)</translation>
 <translation id="7336264872878993241"><ph name="PERCENT" /> por cento transferido</translation>
 <translation id="7345061034321640811">Importação não permitida</translation>
+<translation id="7346922058131593019">Em que quer trabalhar, <ph name="USER_FIRST_NAME" />?</translation>
 <translation id="7347998088283246662">Importe palavras-passe, histórico, marcadores e muito mais</translation>
 <translation id="7352651011704765696">Algo correu mal</translation>
 <translation id="7357999308187750900">Ver tudo</translation>
 <translation id="736564850024123010">Mude a posição da barra de endereço para ter uma experiência personalizada.</translation>
 <translation id="7366909168761621528">Dados de navegação</translation>
 <translation id="7367530036083223701">Aceda às suas palavras-passe em segurança a partir do ecrã principal com o widget do Gestor de Palavras-passe.</translation>
-<translation id="73750335798090836">Para proteção adicional, use sempre a sua impressão digital, rosto ou outro bloqueio de ecrã quando usar informações confidenciais, como documentos de viagem e de identidade</translation>
+<translation id="73750335798090836">Para proteção adicional, use sempre a sua impressão digital, cara ou outro bloqueio de ecrã quando usar informações confidenciais, como documentos de viagem e de identidade</translation>
 <translation id="7380220816562673297">Por enquanto, só pode partilhar palavras-passe com membros da família. <ph name="BEGIN_LINK" />Crie um grupo familiar<ph name="END_LINK" /> com um máximo de 6 membros e receba mais dos seus produtos e subscrições na rede Google.</translation>
 <translation id="7380698179418029202">Selecione o ficheiro <ph name="BEGIN_BOLD" />.zip<ph name="END_BOLD" /> de exportação do Safari</translation>
 <translation id="739101637685146669">Que URL quer adicionar aos marcadores?</translation>
@@ -1926,6 +2039,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7412027924265291969">Continuar</translation>
 <translation id="741204030948306876">Sim, aceito</translation>
 <translation id="7419565702166471774">Usar sempre ligações seguras</translation>
+<translation id="7423098979219808738">Perguntar primeiro</translation>
 <translation id="7425053386765766120">Adicionar método de pagamento…</translation>
 <translation id="7425346204213733349">As alterações aos marcadores, ao histórico, às palavras-passe e a outras definições deixam de ser sincronizadas com a Conta Google. Contudo, os dados existentes permanecem armazenados na Conta Google.</translation>
 <translation id="742664698522525515">Manter o grupo?</translation>
@@ -1948,15 +2062,17 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7464143666517313304">Esta ação elimina as moradas guardadas neste dispositivo.</translation>
 <translation id="7468373585447318060">Mantenha-se a par das descidas de preços de todos os produtos que acompanha.</translation>
 <translation id="746872191028309255">Compre o que vê com a câmara ou a galeria de fotos.</translation>
-<translation id="7469215556134875318">desde que usa a Verificação de Palavra-passe</translation>
 <translation id="7471557245617580330">Criar novo separador</translation>
 <translation id="7473555040328423550">Adicionar separador</translation>
+<translation id="7474043404939621342">Personalizar barra de ferramentas</translation>
 <translation id="7476548258282096076">Este cartão mostra os sites mais visitados.</translation>
+<translation id="7482823403440483089">Preenchimento automático melhorado</translation>
 <translation id="7484645889979462775">Nunca para este site</translation>
 <translation id="7486006552035434095">Mantenha os seus dispositivos sincronizados</translation>
 <translation id="7491131399623468277">Aceder às Definições…</translation>
 <translation id="7491161827858509164">Para ver os ficheiros que transferiu anteriormente, abra a app <ph name="BEGIN_LINK" />Files<ph name="END_LINK" /></translation>
 <translation id="7498234416455752244">Continuar a editar</translation>
+<translation id="7498557042323380380">Defina um aspeto sazonal para a página Novo separador</translation>
 <translation id="7500244509706269886">Preencher automaticamente formulário</translation>
 <translation id="7504841985386528758">desde que soube dos grupos de separadores</translation>
 <translation id="750493650310597496">0 selecionados</translation>
@@ -1981,6 +2097,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7561982940498449837">Fechar menu</translation>
 <translation id="7566349809380613217">Abrir <ph name="GROUP_TITLE" />, grupo partilhado de <ph name="NUMBER_OF_TABS" />, <ph name="CREATION_TEXT" /></translation>
 <translation id="7567579665882069209">Os marcadores estão ocultos</translation>
+<translation id="7575664680938145959">Abertura de links com um toque</translation>
 <translation id="7577900504646297215">Gerir interesses</translation>
 <translation id="7582666837709186351">Traduza texto nas suas fotos ou no ambiente à sua volta com a câmara.</translation>
 <translation id="7582857256643797524">Esta definição está ativada no seu dispositivo</translation>
@@ -1991,10 +2108,10 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7603308509262646847">Preencher automaticamente o titular do cartão <ph name="NAME" /></translation>
 <translation id="7603852183842204213">Pop-ups bloqueados (<ph name="NUMBER_OF_BLOCKED_POPUPS" />)</translation>
 <translation id="7605594153474022051">A sincronização não está a funcionar</translation>
-<translation id="7606639338662398635">Grupos de separadores</translation>
 <translation id="760667371114328991">Desative as notificações da verificação de segurança</translation>
 <translation id="7612619742409846846">Iniciou sessão no Google como</translation>
 <translation id="7612849887607288481">Abrir menu Criar protótipo de IA</translation>
+<translation id="7618220760967055820">Escolha o botão que é apresentado na barra de ferramentas</translation>
 <translation id="7620522820075868385">Cancelar</translation>
 <translation id="762078666799342162">Pode ver as transferências anteriores na app <ph name="BEGIN_LINK" />Files<ph name="END_LINK" /></translation>
 <translation id="7638584964844754484">Frase de acesso incorreta</translation>
@@ -2003,7 +2120,9 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7642277834834046856">Quedas de preço nos seus separadores</translation>
 <translation id="7646263789464975852">Menu → Definições → Verificação de segurança</translation>
 <translation id="7646772052135772216">A sincronização de palavras-passe não está a funcionar</translation>
+<translation id="7647899850076995563">Use a câmara para pesquisar com o Google Lens</translation>
 <translation id="764827086632467055">Toque em App de navegador predefinida</translation>
+<translation id="7648666127045672239">Aceda aqui com um só toque</translation>
 <translation id="7649070708921625228">Ajuda</translation>
 <translation id="765555660695722850">Esta ação elimina as moradas guardadas neste dispositivo. Também elimina algumas informações da sua Conta Google, mas não informações básicas, como o seu nome ou morada de casa.</translation>
 <translation id="765631330137769217">Toque em "Guardar" para aceder facilmente a esta palavra-passe na próxima vez que iniciar sessão</translation>
@@ -2011,15 +2130,18 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7662316065255305764">Informações do site</translation>
 <translation id="7665369617277396874">Adicionar conta</translation>
 <translation id="7666861622396822790">Pode gerir esta opção nas <ph name="BEGIN_LINK" />Definições de conteúdo<ph name="END_LINK" />.</translation>
+<translation id="7669448795744969014">Sessão iniciada como <ph name="USER_EMAIL" />, subscrição da Google. Abra o menu da conta.</translation>
 <translation id="7669493687462784703">Quer continuar a transferir um perfil de configuração de <ph name="WEBSITE" />?</translation>
 <translation id="7673346542062368520">Pode deslizar rapidamente para a esquerda para navegar na Navegação anónima.</translation>
 <translation id="7679915578945954324">Endereços dos sites copiados</translation>
+<translation id="76830702375944649">Tarefa "Crie um grupo de separadores" concluída!</translation>
 <translation id="7695953765525234038">Barra de pesquisa</translation>
 <translation id="7696316012653762532">Opções de tradução da página</translation>
 <translation id="7700527812567437847">Pesquisar no ecrã com o Google Lens</translation>
 <translation id="7701040980221191251">Nenhuma</translation>
 <translation id="7702428539671224160">Preenchimento automático de informações de pagamento ativado em <ph name="URL" /></translation>
 <translation id="7708994397325774423">Tenha acesso a todas as suas palavras-passe</translation>
+<translation id="7710096647785049958">Poupe tempo em cada link</translation>
 <translation id="7711440461521638739">Não está a reutilizar nenhuma palavra-passe</translation>
 <translation id="7712361583414030698">Ver a versão offline</translation>
 <translation id="7719038820139380048">Inicie sessão para obter conteúdo com base nos seus interesses.</translation>
@@ -2032,6 +2154,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7738120385185846461">Comunicar um problema…</translation>
 <translation id="7744192722284567281">Encontrada numa violação de dados</translation>
 <translation id="7749790401023484470">Não selecionou texto.</translation>
+<translation id="7753518506804173312">Fixe os seus sites favoritos para facilitar o acesso mais tarde</translation>
 <translation id="7757015014239760147">Sem nome de utilizador ••••••••</translation>
 <translation id="775755486779745798">Preencher automaticamente o mês de validade <ph name="MONTH" /></translation>
 <translation id="7758789811447313947">Tema violeta</translation>
@@ -2041,6 +2164,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7772948288262733182">Damos-lhe as boas-vindas de volta</translation>
 <translation id="777637629667389858">Quando tem sessão iniciada, obtém proteção nos serviços Google.</translation>
 <translation id="7776604279034196531">Aceda ao modo de leitura a partir da barra de endereço, quando disponível</translation>
+<translation id="7780992949171378848">Enviar pedido de desativação aos sites relativamente à utilização dos seus dados</translation>
 <translation id="7781829728241885113">Ontem</translation>
 <translation id="7788474973847076315">Tirar foto</translation>
 <translation id="7788868432173225918">Ignorar vista expandida</translation>
@@ -2054,6 +2178,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="78146569776629510">Transferências</translation>
 <translation id="7815852444315004084">Ocultar para já</translation>
 <translation id="7825973332242257878">Grupos de separadores</translation>
+<translation id="7828344837949522075">Mostrar sugestão</translation>
 <translation id="7839994177130598711">Os membros da família já podem usar o seu nome de utilizador e palavra-passe quando usarem o Gestor de Palavras-passe da Google para iniciarem sessão em <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />.</translation>
 <translation id="7841180087127694526">Pesquisar texto copiado</translation>
 <translation id="7841418003178675048">Escolha os cartões que vê na página Novo separador.</translation>
@@ -2069,6 +2194,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7857520352710212030">Site afixado</translation>
 <translation id="7859988229622350291">Nunca traduzir</translation>
 <translation id="7863211248337747225">Obter a app</translation>
+<translation id="7863990181930071932">Acesso à localização desativado</translation>
 <translation id="7865127013871431856">Opções de tradução</translation>
 <translation id="7866872729285243843">Para obter a sua Lista de leitura em todos os dispositivos, ative a "Lista de leitura" nas definições.</translation>
 <translation id="7874107544081154809">Preencher automaticamente o formulário com <ph name="CELL_ACCESSIBILITY_LABEL" /></translation>
@@ -2103,6 +2229,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7972837668077967426">Canvas</translation>
 <translation id="7975036700432177008">Experimentar</translation>
 <translation id="797588153137233716">Menu → Histórico → Eliminar dados de navegação</translation>
+<translation id="7977029776654598145">Quando usado</translation>
 <translation id="7977451675950311423">Envia-lhe um aviso se usar uma palavra-passe que tenha sido comprometida numa violação de dados.</translation>
 <translation id="797824194429476746">Os separadores vão permanecer abertos neste dispositivo, mas o grupo vai ser eliminado permanentemente.</translation>
 <translation id="7982789257301363584">Rede</translation>
@@ -2110,6 +2237,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="7987685713885608670">Para maior segurança, encripte as palavras-passe no seu dispositivo antes de serem guardadas no Gestor de palavras-passe da Google.</translation>
 <translation id="798991908416757345">Os grupos de separadores estão indisponíveis</translation>
 <translation id="7993170188789685695">Toque duas vezes para fechar esta notificação.</translation>
+<translation id="799539252161113331">Tarefa "Pesquise no ecrã com o Google Lens" concluída!</translation>
 <translation id="7996239959906074962">Configurar…</translation>
 <translation id="800361585186029508">Abre os URLs introduzidos no Google Chrome.</translation>
 <translation id="8005666035647241369">No Gestor de Palavras-passe da Google neste dispositivo</translation>
@@ -2118,6 +2246,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8011489434346330032">Web Inspector</translation>
 <translation id="8014007212279733632">Validar a sua identidade para preencher automaticamente informações confidenciais</translation>
 <translation id="8015826420689927262">Eliminar anexo</translation>
+<translation id="8016869623424294549">Está prestes a mudar de perfil</translation>
 <translation id="8017015647846870183">Do Gestor de Palavras-passe da Google, incluindo palavras-passe e chaves de acesso</translation>
 <translation id="802154636333426148">Falha ao transferir</translation>
 <translation id="8023170444051056234">Vai perder imediatamente o acesso ao grupo de separadores "<ph name="GROUP_NAME" />", e este vai ser eliminado de todos os seus dispositivos</translation>
@@ -2129,13 +2258,14 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8035133914807600019">Nova pasta…</translation>
 <translation id="8035412398498507358">Fotos</translation>
 <translation id="8037713009824540257">Adicionar site</translation>
+<translation id="8038078082340255234">Relatório de mercado</translation>
 <translation id="8040407350301524547">Para obter as opções do trajeto, toque em "Receber direções".</translation>
 <translation id="804427445359061970">Os seus separadores de outros dispositivos serão apresentados aqui</translation>
+<translation id="8051193500142930381">As funcionalidades que precisam de uma câmara não funcionam</translation>
 <translation id="8058655154417507695">Ano de expiração</translation>
 <translation id="8059312861912872211">{count,plural, =1{{count} marcador}other{{count} marcadores}}</translation>
 <translation id="8059533439631660104">Reduz a secção.</translation>
 <translation id="8061584726507121204">Histórico</translation>
-<translation id="8064946459644399612">Preferências da página Novo separador aplicadas</translation>
 <translation id="8065136076319366194">Não é recomendado guardar</translation>
 <translation id="8065556469005366939">Partilhe os seus separadores para receber respostas mais relevantes</translation>
 <translation id="8069394452933076548">Escolha quando os separadores que não foram usados recentemente são movidos para a secção de separadores inativos.</translation>
@@ -2151,6 +2281,8 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8102130909719902723">N</translation>
 <translation id="8105368624971345109">Desativar</translation>
 <translation id="8106442513853561174">Partilhe a localização exata</translation>
+<translation id="8110348296858341492">Receba respostas com tecnologia de IA com o Modo IA na Pesquisa Google</translation>
+<translation id="8110894698020598040">{count,plural, =1{1 palavra-passe preenchida automaticamente}other{# palavra-passes preenchidas automaticamente}}</translation>
 <translation id="8114753159095730575">A transferência de ficheiros está disponível. Opções disponíveis junto à parte inferior do ecrã.</translation>
 <translation id="8123502380991596210">Ocultar Novidades</translation>
 <translation id="8123953306357309250">Quer cancelar a sincronização? Pode ativar a sincronização em qualquer altura nas definições.</translation>
@@ -2170,6 +2302,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8184895727539791845">Para permitir que o Gemini use a câmara, ative a Câmara nas definições do iOS</translation>
 <translation id="8185076488803799132">Importar</translation>
 <translation id="8187200657863701733">Nível atual do Chrome</translation>
+<translation id="8189484403434216074">Crie um grupo de separadores</translation>
 <translation id="8189615296021678665">Toque em "Guardar" para aceder facilmente a esta palavra-passe na próxima vez que iniciar sessão.</translation>
 <translation id="8193953846147532858"><ph name="BEGIN_LINK" />Os seus dispositivos<ph name="END_LINK" /> · <ph name="EMAIL" /></translation>
 <translation id="8195191503358432289">Adicione uma palavra-passe</translation>
@@ -2187,20 +2320,23 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8232956427053453090">Manter os dados</translation>
 <translation id="8233237502828137700">Fechar promoção de faixa</translation>
 <translation id="823339794112333264">Ativar microfone</translation>
+<translation id="8240217649914883113">Adiciona isto ao meu calendário</translation>
+<translation id="824379025871762038">Nunca permitir</translation>
+<translation id="8244387390464017490">Person. pág. Novo separador</translation>
 <translation id="8250920743982581267">Docs</translation>
-<translation id="8252980988000695656">Google Lens concluído!</translation>
 <translation id="8258734532103758067">Exportei os meus dados</translation>
 <translation id="8258999165172757081">Adicionado</translation>
 <translation id="8261506727792406068">Eliminar</translation>
 <translation id="82619448491672958">Ver outros separadores</translation>
+<translation id="8262563499355483764">O Chrome vai deixar de sugerir estas informações. A sua fonte original não vai ser eliminada.</translation>
 <translation id="8263228331881858381">Chave de acesso guardada</translation>
 <translation id="8263809106706527890">Pode ter ocorrido uma alteração às predefinições do seu navegador. Pode verificar esta opção nas definições.</translation>
 <translation id="8264966119170358612">Algumas das suas palavras-passe guardadas foram expostas numa violação de dados de terceiros. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
+<translation id="8265730590513812063">Abra o menu do Chrome</translation>
 <translation id="826614135184049678">Como parte da reposição do iPad, a sua sessão na conta <ph name="USER_NAME" /> foi terminada. Para voltar a iniciar sessão, toque em "Continuar" abaixo.</translation>
 <translation id="8270320981823560179">Drive</translation>
 <translation id="8274795744553482834">Está prestes a mudar de perfil</translation>
 <translation id="8275068909952022340">Mais…</translation>
-<translation id="8280797717392145626">Links recebidos</translation>
 <translation id="8281781826761538115">Predefinição – <ph name="DEFAULT_LOCALE" /></translation>
 <translation id="8281886186245836920">Ignorar</translation>
 <translation id="8282657446819506217">Abrir no grupo de separadores</translation>
@@ -2231,6 +2367,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8368198938968349418">Ativar preenchimento automático…</translation>
 <translation id="8370406443343902172">Aceder às Definições…</translation>
 <translation id="8370929854657845191">Expandir para altura média</translation>
+<translation id="8371494817541821097">Chave de acesso criada a <ph name="DATE" /></translation>
 <translation id="8372471489238799313">{count,plural, =1{Eliminar morada}other{Eliminar moradas}}</translation>
 <translation id="8378714024927312812">Gerido pela sua entidade</translation>
 <translation id="8385363453480067273">Pesquise o que vê com o Google Lens</translation>
@@ -2238,6 +2375,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8393700583063109961">Enviar mensagem</translation>
 <translation id="8393889347136007944">Separadores não usados há <ph name="THRESHOLD" /> dias</translation>
 <translation id="8395180897620197612">Parar registo</translation>
+<translation id="8399253661151100858">"<ph name="SITE_DOMAIN" />" pode aceder ao seu microfone sempre que visitar este site</translation>
 <translation id="8407669440184693619">Não foram encontradas palavras-passe para este site</translation>
 <translation id="8407831512155324054">As suas palavras-passe parecem fortes</translation>
 <translation id="8414283596511250978">Nunca se esqueça das suas palavras-passe</translation>
@@ -2252,6 +2390,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8439758443371991593">Ocultar Adicionar à Lista de leitura</translation>
 <translation id="8443986842926457191">O URL contém mais de 2048 carateres</translation>
 <translation id="8449869326050867919">Palavra-passe partilhada</translation>
+<translation id="8458009459729013424">"<ph name="SITE_DOMAIN" />" pode aceder à sua câmara sempre que visitar este site</translation>
 <translation id="8461708300275916315">Se tiver menos de 18 anos</translation>
 <translation id="8473815223723723001">Editar imagem com o Gemini</translation>
 <translation id="8473863474539038330">Moradas e mais</translation>
@@ -2343,6 +2482,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8706806585855470492">Vai poder partilhar, aderir e colaborar em grupos de separadores</translation>
 <translation id="8709409604518538305">Os separadores foram fechados</translation>
 <translation id="8712637175834984815">OK</translation>
+<translation id="8717519179050551968">Cole menos, navegue mais</translation>
 <translation id="8717864919010420084">Copiar link</translation>
 <translation id="8722229818691036192">Contas neste dispositivo</translation>
 <translation id="8722649775263832315">Toque ou realce para pesquisar qualquer coisa com o Google Lens</translation>
@@ -2370,9 +2510,11 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8786100550345425552">Editar autorizações</translation>
 <translation id="878871978861915380">Ocultar "Acompanhamento de preço"</translation>
 <translation id="8792626944327216835">microfone</translation>
+<translation id="8795809107245894196">Use a Verificação de Palavra-passe para garantir que as suas palavras-passe estão seguras</translation>
 <translation id="8796634520835503150">Modo de leitura disponível</translation>
 <translation id="8803526663383843427">Quando está ativada</translation>
 <translation id="8803639129939845298">Seguro</translation>
+<translation id="8809212245338455710">Subscrição de <ph name="AI_TIER_NAME" /></translation>
 <translation id="8813277370772331957">Lembrar-me mais tarde</translation>
 <translation id="8814308045751067027">Para usar o Live, dê ao Chrome acesso ao microfone nas definições</translation>
 <translation id="8814719628147284151">Continuar</translation>
@@ -2384,6 +2526,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="882557203579758546">Localizar na página…</translation>
 <translation id="8829809207373502270">Esta chave de acesso já não funciona. Foi eliminada de <ph name="WEBSITE" /> e vai ser eliminada daqui em breve. <ph name="BEGIN_LINK" />Acerca das chaves de acesso<ph name="END_LINK" /></translation>
 <translation id="8831208860914609320">Fechar todos os inativos</translation>
+<translation id="8831871601813227635">Aplicam-se os nossos <ph name="BEGIN_LINK" />Termos<ph name="END_LINK" />, os <ph name="BEGIN_LINK" />Termos de Utilização da Localização Coreanos<ph name="END_LINK" /> e o <ph name="BEGIN_LINK" />Aviso de Privacidade<ph name="END_LINK" />. Os chats são revistos e usados para melhorar a IA da Google. O Gemini é IA e pode cometer erros, inclusive sobre pessoas. Algum conteúdo pode não ser adequado para todos. Pode <ph name="BEGIN_LINK" />gerir a sua atividade<ph name="END_LINK" />, incluindo informações sobre a sua localização. <ph name="BEGIN_LINK" />Saiba mais sobre as suas opções<ph name="END_LINK" /></translation>
 <translation id="8837654851594567190">Ordenar por publicador</translation>
 <translation id="884351711508006491">As informações são guardadas no seu dispositivo</translation>
 <translation id="8844136307393039959">Queda de preço no produto acompanhado</translation>
@@ -2400,6 +2543,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8879952635974818770">Conteúdo personalizado</translation>
 <translation id="8887595428614802520">Fechar todos os separadores e grupos</translation>
 <translation id="8888595487174963247">Remover lembrete</translation>
+<translation id="8890516388109605451">Fontes</translation>
 <translation id="8893208530912252670">Vídeos</translation>
 <translation id="8898822736010347272">Envia URLs de algumas páginas que visita, informações limitadas do sistema e algum conteúdo das páginas para a Google para ajudar a detetar novas ameaças e a proteger todos os utilizadores na Web.</translation>
 <translation id="8900845556227858314">App do navegador</translation>
@@ -2433,17 +2577,18 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="8988107725234939347"><ph name="WEBSITE_TITLE" />, site fixado</translation>
 <translation id="8990960056509724223">Não foi possível guardar o ficheiro devido às políticas da sua organização</translation>
 <translation id="8998289560386111590">Não disponível no seu dispositivo</translation>
-<translation id="9003263770394939629">Sugerido pelo Gemini. Faça a gestão do preenchimento automático melhorado nas definições.</translation>
 <translation id="9003677638446136377">Rever novamente</translation>
 <translation id="9006453925669499173">Menu → Novo separador de navegação anónima</translation>
 <translation id="9008201768610948239">Ignorar</translation>
 <translation id="9012585441087414258">Protege contra sites, transferências e extensões identificados como perigosos. Se uma página fizer algo suspeito, os URLs e partes do conteúdo da página são enviados para a Navegação segura do Google.</translation>
 <translation id="9013605037177245304">Ativar notificações</translation>
 <translation id="9029650858822697271">A sua sessão foi terminada</translation>
+<translation id="9030785788945687215">Gmail</translation>
 <translation id="9032405509996909363">Confirmar eliminação de dados de navegação</translation>
-<translation id="9035699147763101514">Com tecnologia da Inteligência Personalizada com o Gemini. Faça a gestão das suas escolhas nas definições.</translation>
+<translation id="9038526468059454274">Resuma com o</translation>
 <translation id="9039373489628511875">Largura de banda</translation>
 <translation id="9042893549633094279">Privacidade e segurança</translation>
+<translation id="9044703854323320868">Mensagem do Gmail <ph name="INDEX" /></translation>
 <translation id="9055291197094969722">Crie grupos de separadores para organizar os separadores abertos e manter a produtividade</translation>
 <translation id="9055580485132823283">Está prestes a eliminar {password_count} palavras-passe, {passkey_count} chaves de acesso e a lista de sites e apps para os quais optou por nunca guardar as informações de início de sessão. As contas que criou para sites e apps não são eliminadas.</translation>
 <translation id="9057030985451135243">Saiba mais sobre os grupos de separadores partilhados</translation>
@@ -2480,6 +2625,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="9148126808321036104">Iniciar sessão novamente</translation>
 <translation id="9149866541089851383">Editar...</translation>
 <translation id="9152637745605628097">Escolha entre temas, cores ou carregue uma imagem</translation>
+<translation id="9153159728062222866">Evite copiar e colar</translation>
 <translation id="9159628751968616911">Envie a página Web</translation>
 <translation id="9162412286847966593">Os dados e as gravações da sua organização não são usados para melhorar os modelos de IA generativa. <ph name="BEGIN_LINK" />A sua privacidade e o Gemini<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">Ative o Preenchimento automático de palavras-passe</translation>
@@ -2494,6 +2640,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="9203951165704618409">Mude a barra de endereço de cima para baixo para ter uma experiência de navegação personalizada.</translation>
 <translation id="9205189991633470489">Bloqueio da Navegação anónima</translation>
 <translation id="9206887540681440657">Velocidade</translation>
+<translation id="9218430445555521422">Predefinir</translation>
 <translation id="9219103736887031265">Imagens</translation>
 <translation id="9219154867334666734">Pesquisar separadores…</translation>
 <translation id="9223358826628549784">Relatório de falha enviado.</translation>
@@ -2514,6 +2661,7 @@ Para continuar a partir do computador, mude para <ph name="OTHER_EMAIL" />. Tem 
 <translation id="954667170699278022">Lista de leitura</translation>
 <translation id="956066588046842680">A importação destes dados não é permitida pela política da sua organização.</translation>
 <translation id="956218893102219091">Use a sua localização exata para ver os resultados do Gemini mais precisos, em vez de uma localização estimada com base no seu endereço IP. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
+<translation id="960590623979248167">Mostrar hiperligações</translation>
 <translation id="961856697154696964">Eliminar dados de navegação</translation>
 <translation id="963102227019621224">Atividade da Web e de apps</translation>
 <translation id="965259330007686240">Criar imagem com o Gemini</translation>

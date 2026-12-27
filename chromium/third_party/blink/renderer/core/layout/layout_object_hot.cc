@@ -116,7 +116,7 @@ void LayoutObject::PropagateStyleToAnonymousChildren() {
 
     UpdateAnonymousChildStyle(child, new_style_builder);
 
-    child->SetStyle(new_style_builder.TakeStyle());
+    child->SetStyle(*new_style_builder.TakeStyle());
   }
 
   PseudoId pseudo_id = StyleRef().StyleType();
@@ -198,7 +198,7 @@ void LayoutObject::UpdateImageObservers(const ComputedStyle* old_style,
   UpdateFirstLineImageObservers(new_style);
 }
 
-LayoutBlock* LayoutObject::ContainingBlock(AncestorSkipInfo* skip_info) const {
+LayoutBox* LayoutObject::ContainingBlock(AncestorSkipInfo* skip_info) const {
   NOT_DESTROYED();
   if (!IsTextOrSVGChild()) {
     if (style_->GetPosition() == EPosition::kFixed)
@@ -214,8 +214,21 @@ LayoutBlock* LayoutObject::ContainingBlock(AncestorSkipInfo* skip_info) const {
   LayoutObject* object = Parent();
   if (!object) {
     if (const auto* part = DynamicTo<LayoutCustomScrollbarPart>(this)) {
+      if (RuntimeEnabledFeatures::LayoutContainingBlockReturnsBoxEnabled()) {
+        return part->GetScrollableArea()->GetLayoutBox();
+      }
       object = part->GetScrollableArea()->GetLayoutBox();
     }
+  }
+
+  if (RuntimeEnabledFeatures::LayoutContainingBlockReturnsBoxEnabled()) {
+    while (object && !object->IsBox()) {
+      if (skip_info) {
+        skip_info->Update(*object);
+      }
+      object = object->Parent();
+    }
+    return To<LayoutBox>(object);
   }
 
   while (object && !object->IsLayoutBlock()) {

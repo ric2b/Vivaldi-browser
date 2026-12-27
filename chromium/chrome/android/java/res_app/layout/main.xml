@@ -99,13 +99,6 @@ found in the LICENSE file.
             android:inflatedId="@+id/bookmark_bar"
             android:layout="@layout/bookmark_bar" />
 
-        <ViewStub
-            android:id="@+id/actor_overlay_stub"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:inflatedId="@+id/actor_overlay"
-            android:layout="@layout/actor_overlay" />
-
         <org.chromium.ui.AsyncViewStub
             android:id="@+id/omnibox_suggestions_container_stub"
             android:layout_width="match_parent"
@@ -119,12 +112,6 @@ found in the LICENSE file.
             android:layout_height="match_parent"
             app:inflatedId="@+id/ntp_realbox_results_container"
             app:layout="@layout/suggestions_result_container" />
-
-        <org.chromium.chrome.browser.ui.BottomContainer
-            android:id="@+id/bottom_container"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="start|bottom" />
 
         <!-- Vivaldi Start-->
         <ViewStub
@@ -160,11 +147,6 @@ found in the LICENSE file.
             android:layout="@layout/bottom_control_container" />
 
         <ViewStub
-            android:id="@+id/control_container_stub"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-
-        <ViewStub
             android:inflatedId="@+id/toolbar_progress_bar_container"
             android:id="@+id/progress_bar_stub"
             android:layout="@layout/toolbar_progress_bar"
@@ -175,19 +157,34 @@ found in the LICENSE file.
             app:layout_anchorGravity="bottom"/>
 
         <ViewStub
+            android:id="@+id/control_container_stub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <!-- Must stay after control_container_stub so the Actor handoff button can straddle the
+             line of death, and before bottom_container and bottom_app_bar_container_stub so the
+             overlay does not cover snackbars, the bottom bar, tab switcher, messages, or bottom
+             sheet. -->
+        <ViewStub
+            android:id="@+id/actor_overlay_stub"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:inflatedId="@+id/actor_overlay"
+            android:layout="@layout/actor_overlay" />
+
+        <org.chromium.chrome.browser.ui.BottomContainer
+            android:id="@+id/bottom_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="start|bottom" />
+
+        <ViewStub
             android:id="@+id/bottom_app_bar_container_stub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="start|bottom"
             android:inflatedId="@+id/bottom_app_bar_container"
             android:layout="@layout/bottom_control_container" />
-
-        <ViewStub
-            android:id="@+id/contextual_tasks_fusebox_stub"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:layout="@layout/search_activity" />
 
         <ViewStub
             android:id="@+id/tab_switcher_view_holder_stub"
@@ -209,6 +206,13 @@ found in the LICENSE file.
             android:layout_height="wrap_content"
             android:inflatedId="@+id/vertical_tab_hover_card_holder"
             android:layout="@layout/tab_hover_card_holder" />
+
+        <ViewStub
+            android:id="@+id/vertical_tab_group_hover_card_holder_stub"
+            android:layout_width="@dimen/tab_hover_card_width"
+            android:layout_height="wrap_content"
+            android:inflatedId="@+id/vertical_tab_group_hover_card_holder"
+            android:layout="@layout/tab_group_hover_card_holder" />
 
         <!-- Vivaldi: This is required to show the tab hover card on tab stacks. -->
         <ViewStub

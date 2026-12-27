@@ -7,7 +7,7 @@
 #include "base/version_info/version_info.h"
 #include "chromium/base/command_line.h"
 #include "crypto/sha2.h"
-#include "crypto/signature_verifier.h"
+#include "crypto/sign.h"
 
 #include "app/vivaldi_version_info.h"
 #include "components/signature/vivaldi_signature.h"
@@ -93,20 +93,21 @@ bool VerifyJsonSignature(const std::string& json) {
 
   base::span<const uint8_t> signature_span(signature->data(),
                                            signature->size());
-  base::span<const uint8_t> public_key_span(kECDSAPublicKey,
-                                            kECDSAPublicKeyLen);
-
-  crypto::SignatureVerifier verifier;
-  if (!verifier.VerifyInit(crypto::SignatureVerifier::ECDSA_SHA256,
-                           signature_span, public_key_span)) {
+  std::optional<crypto::keypair::PublicKey> pub_key =
+          crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(base::span(kECDSAPublicKey,
+                                            kECDSAPublicKeyLen));
+  if (!pub_key) {
     return false;
   }
+
+  crypto::sign::Verifier verifier(crypto::sign::ECDSA_SHA256, pub_key.value(),
+                                  signature_span);
 
   base::span<const uint8_t> data_span(
       reinterpret_cast<const uint8_t*>(json_view.data()), json_view.size());
 
-  verifier.VerifyUpdate(data_span);
-  if (!verifier.VerifyFinal()) {
+  verifier.Update(data_span);
+  if (!verifier.Finish()) {
     return false;
   }
   return true;

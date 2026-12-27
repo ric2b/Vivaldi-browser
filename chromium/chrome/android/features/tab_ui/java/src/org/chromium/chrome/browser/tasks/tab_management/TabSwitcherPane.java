@@ -84,14 +84,12 @@ public class TabSwitcherPane extends TabSwitcherPaneBase implements TabSwitcherD
             new TabGroupObserver() {
                 @Override
                 public void didRemoveTabGroup(
-                        int oldRootId,
-                        @Nullable Token oldTabGroupId,
-                        @DidRemoveTabGroupReason int removalReason) {
+                        Token oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
                     onDidRemoveTabGroup(oldTabGroupId, removalReason);
                 }
 
                 @Override
-                public void didCreateNewGroup(Tab destinationTab, TabModel tabModel) {
+                public void didCreateNewGroup(Tab destinationTab) {
                     // Unfortunately it's difficult to wait for a recycler view to finish  binding
                     // and fully showing views. So just wait with a short delay.
                     PostTask.postDelayedTask(
@@ -174,7 +172,7 @@ public class TabSwitcherPane extends TabSwitcherPaneBase implements TabSwitcherD
                                         R.string.button_new_tab,
                                         R.string.button_new_tab,
                                         R.drawable.tab_switcher_new_tab_56dp)) // Vivaldi
-                        .setOnPress(newTabButtonClickListener::onClick)
+                        .setOnPress(this::onNewTabButtonClicked)
                         .build());
 
         profileProviderSupplier.onAvailable(this::onProfileProviderAvailable);
@@ -290,9 +288,8 @@ public class TabSwitcherPane extends TabSwitcherPaneBase implements TabSwitcherD
             OneshotSupplier<MonotonicObservableSupplier<Boolean>> wrappedSupplier =
                     newValue.getIsScrollingSupplier();
             wrappedSupplier.onAvailable(
-                    supplier -> {
-                        supplier.addSyncObserverAndPostIfNonNull(mScrollingObserver);
-                    });
+                    (MonotonicObservableSupplier<Boolean> supplier) ->
+                            supplier.addSyncObserverAndPostIfNonNull(mScrollingObserver));
         }
     }
 
@@ -308,7 +305,7 @@ public class TabSwitcherPane extends TabSwitcherPaneBase implements TabSwitcherD
             return;
         }
         mPriceAnnotationsPrefListener =
-                (sharedPrefs, key) -> {
+                (_, key) -> {
                     if (!PriceTrackingUtilities.TRACK_PRICES_ON_TABS.equals(key)
                             || !mIsVisibleSupplier.get()) {
                         return;
@@ -449,7 +446,7 @@ public class TabSwitcherPane extends TabSwitcherPaneBase implements TabSwitcherD
     }
 
     private void onDidRemoveTabGroup(
-            @Nullable Token oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
+            Token oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
         if (removalReason != DidRemoveTabGroupReason.CLOSE) return;
 
         TabModel tabModel = mTabModelSupplier.get();

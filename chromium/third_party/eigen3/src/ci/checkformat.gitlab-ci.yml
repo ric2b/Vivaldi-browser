@@ -1,56 +1,41 @@
 # SPDX-FileCopyrightText: The Eigen Authors
 # SPDX-License-Identifier: MPL-2.0
 
-checkformat:clangformat:
+# clang-format, codespell, REUSE and the unit tests of the pipeline's Python
+# helpers, in one job: each is seconds of work behind a runner start-up, image
+# pull and clone that separate jobs paid four times.  REUSE and the helper
+# tests block; clang-format and codespell are advisory, so their failures alone
+# exit 3 and render the job as a warning.  lint-report.xml names the failing
+# check in the merge request widget.
+checkformat:lint:
   stage: checkformat
-  image: alpine:3.20
+  image: ${EIGEN_CI_IMAGE_LINUX_LINT}
   only:
     - merge_requests
-  allow_failure: true
-  before_script:
-    - apk add --no-cache git clang17-extra-tools python3
+  allow_failure:
+    exit_codes: [ 3 ]
   script:
-    - git clang-format --diff --commit ${CI_MERGE_REQUEST_DIFF_BASE_SHA}
-
-checkformat:codespell:
-  stage: checkformat
-  image: alpine:3.20
-  only:
-    - merge_requests
-  allow_failure: true
-  before_script:
-    - apk add --no-cache py3-codespell
-  script:
-    - codespell --config setup.cfg
-
-checkformat:reuse:
-  stage: checkformat
-  image: alpine:3.20
-  only:
-    - merge_requests
-  before_script:
-    - apk add --no-cache py3-pip
-    # reuse >= 6.x needs an encoding-detection backend at import time; the Alpine image
-    # ships neither libmagic nor charset-normalizer, so pull in the latter explicitly.
-    - pip install --break-system-packages 'reuse[charset-normalizer]'
-  script:
-    - reuse lint
+    - sh ci/lint/lint.sh ${CI_MERGE_REQUEST_DIFF_BASE_SHA}
+  artifacts:
+    when: always
+    reports:
+      junit: lint-report.xml
+    expire_in: 2 days
 
 checkformat:clangtidy:
   stage: checkformat
-  image: ubuntu:24.04
+  image: ${EIGEN_CI_IMAGE_LINUX_TIDY}
   only:
     - merge_requests
   allow_failure: true
-  timeout: 15m
+  # Each selected compilation-database entry is a separate one-to-two-minute
+  # parse; an MR touching several split tests (!2940: eleven test files, nine
+  # parts) needs ~20 minutes, and the 15m cap left its last files unchecked.
+  # The job is advisory, so the cap only costs runner minutes when there is
+  # that much to check.
+  timeout: 1h
   tags:
     - saas-linux-medium-amd64
-  variables:
-    DEBIAN_FRONTEND: noninteractive
-  before_script:
-    - apt-get update -y > /dev/null
-    - apt-get install -y --no-install-recommends
-        git cmake ninja-build clang-tidy clang python3 ca-certificates > /dev/null
   script:
     - mkdir -p .tidy-build
     - cmake -G Ninja -B .tidy-build
@@ -61,7 +46,8 @@ checkformat:clangtidy:
     - chmod +x ci/scripts/run-clang-tidy.sh
     - ci/scripts/run-clang-tidy.sh ${CI_MERGE_REQUEST_DIFF_BASE_SHA} .tidy-build
   cache:
-    key: clang-tidy-config
+    # Don't reuse a configuration from the apt-installed toolchain.
+    key: clang-tidy-config-image
     paths:
       - .tidy-build/compile_commands.json
       - .tidy-build/CMakeCache.txt

@@ -618,8 +618,7 @@ Node::InsertionNotificationRequest HTMLOptionElement::InsertedInto(
   // TODO(crbug.com/453705243): Call OptionInserted on the ancestor datalist if
   // it changed.
 
-  if (RuntimeEnabledFeatures::SelectedcontentSpecEnabled() && Selected() &&
-      nearest_ancestor_select_) {
+  if (Selected() && nearest_ancestor_select_) {
     if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
       return InsertionNotificationRequest::
           kInsertionShouldCallDidNotifySubtreeInsertions;
@@ -634,8 +633,7 @@ Node::InsertionNotificationRequest HTMLOptionElement::InsertedInto(
 }
 
 void HTMLOptionElement::DidNotifySubtreeInsertionsToDocument() {
-  if (RuntimeEnabledFeatures::SelectedcontentSpecEnabled() && Selected() &&
-      nearest_ancestor_select_) {
+  if (Selected() && nearest_ancestor_select_) {
     if (nearest_ancestor_select_->IsMultiple()) {
       nearest_ancestor_select_->UpdateAllSelectedcontentsMultiple();
     } else {
@@ -781,8 +779,7 @@ void HTMLOptionElement::DefaultEventHandlerInternal(Event& event) {
   int ignore_modifiers = WebInputEvent::kShiftKey | tab_ignore_modifiers;
   FocusParams focus_params(FocusTrigger::kUserGesture);
 
-  if (keyboard_event && event.type() == event_type_names::kKeydown &&
-      !keyboard_event->repeat()) {
+  if (keyboard_event && event.type() == event_type_names::kKeydown) {
     const AtomicString key(keyboard_event->key());
     if (!(keyboard_event->GetModifiers() & ignore_modifiers)) {
       if ((key == " " || key == keywords::kCapitalEnter)) {

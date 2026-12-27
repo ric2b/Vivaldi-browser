@@ -38,7 +38,7 @@ CGFloat SpacingForSize(CGSize size,
   const NSInteger spaces_count =
       TabGridColumnsCount(size, preferredContentSizeCategory) +
       kExtraSpacingSlots;
-  const CGFloat spacing = AlignValueToPixel(total_spacing / spaces_count);
+  const CGFloat spacing = AlignValueToLowerPixel(total_spacing / spaces_count);
   return MAX(spacing, kMinimumSpacing);
 }
 

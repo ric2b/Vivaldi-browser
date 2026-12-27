@@ -6,12 +6,14 @@
 #define CHROME_BROWSER_ACTOR_TOOLS_ATTEMPT_OTP_FILLING_TOOL_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
+#include "chrome/browser/actor/tools/actor_login_flow_verifier.h"
 #include "chrome/browser/actor/tools/attempt_otp_filling_tool_request.h"
 #include "chrome/browser/actor/tools/tool.h"
 #include "chrome/browser/actor/tools/tool_delegate.h"
@@ -22,10 +24,9 @@
 #include "components/actor/public/mojom/actor_types.mojom-forward.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/one_time_tokens/core/browser/one_time_token_retrieval_error.h"
+#include "components/one_time_tokens/core/browser/user_data_processing_consent_states.h"
 
 namespace actor {
-
-class ActorLoginFlowVerifier;
 
 // A tool that attempts to retrieve a one-time password (OTP) and fill it into
 // the specified fields on the page. (One field or many smaller ones.)
@@ -60,14 +61,25 @@ class AttemptOtpFillingTool : public Tool {
   tabs::TabHandle GetTargetTab() const override;
 
  private:
+  void OnUserDataProcessingConsentFetched(
+      ToolCallback callback,
+      bool gmail_otp_filling_enabled,
+      bool within_cool_off_period,
+      std::optional<one_time_tokens::UserDataProcessingConsentStates>
+          consent_states);
   void OnGmailOtpOptInResponse(ToolCallback callback,
                                webui::mojom::GmailOtpOptInResultPtr response);
+  void OnGmailOtpConfirmationResponse(
+      ToolCallback callback,
+      std::string otp,
+      webui::mojom::GmailOtpConfirmationResultPtr response);
   void OnOtpRetrieved(
       ToolCallback callback,
       base::expected<std::string, one_time_tokens::OneTimeTokenRetrievalError>
           result);
   void OnOtpFilled(ToolCallback callback, bool success);
-  void OnActorLoginFlowChecked(ToolCallback callback, bool is_actor_login);
+  void OnActorLoginFlowChecked(ToolCallback callback,
+                               ActorLoginFlowVerifier::Result result);
 
   void LogJournalEvent(std::string_view event_name,
                        std::vector<mojom::JournalDetailsPtr> journal_details);
@@ -78,6 +90,7 @@ class AttemptOtpFillingTool : public Tool {
   bool for_signin_;
   AttemptOtpFillingToolRequest::OtpType predicted_otp_type_;
 
+  bool requires_confirmation_ = false;
   std::unique_ptr<ActorLoginFlowVerifier> actor_login_flow_verifier_;
 
   base::WeakPtrFactory<AttemptOtpFillingTool> weak_factory_{this};

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -17,13 +18,17 @@
 #include "base/containers/fixed_flat_set.h"
 #include "base/containers/span.h"
 #include "base/i18n/file_util_icu.h"
+#include "base/i18n/icu4c_tag_converter.h"
+#include "base/i18n/icubridge/default_icu_locale.h"
 #include "base/i18n/language_tag.h"
 #include "base/i18n/language_tag_matcher.h"
+#include "base/i18n/legacy_language_tag_helpers.h"
 #include "base/i18n/message_formatter.h"
 #include "base/i18n/number_formatting.h"
 #include "base/i18n/rtl.h"
 #include "base/i18n/string_compare.h"
 #include "base/i18n/tag_converters.h"
+#include "base/i18n/unicodestring.h"
 #include "base/lazy_instance.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
@@ -44,7 +49,7 @@
 #include "ui/base/ui_base_paths.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/locale_utils.h"
+#include "base/i18n/android_locale.h"
 #include "ui/base/l10n/l10n_util_android.h"
 #endif
 
@@ -67,73 +72,16 @@ namespace l10n_util {
 namespace {
 
 using ::base::i18n::GetKnownLanguageTag;
+using ::base::i18n::GetLanguageTagFromString;
+using ::base::i18n::IcuLocaleConverter;
 using ::base::i18n::LanguageTag;
-using ::base::i18n::LanguageTagConverter;
 using ::base::i18n::LanguageTagMatcher;
 using ::ui_l10n::GetAcceptLanguageMatcher;
 using ::ui_l10n::GetAcceptLanguageTags;
 
-std::string NormalizeLocaleWithLanguageTag(std::string_view locale) {
-  return LanguageTagConverter::GetInstance()
-      .FromString(locale)
-      .value_or(GetKnownLanguageTag("und"))
-      .ToLegacyICUFormat();
-}
-
-// Returns true if `locale_name` has an alias in the ICU data file.
-bool IsDuplicateName(std::string_view locale_name) {
-  static constexpr auto kDuplicateNames =
-      base::MakeFixedFlatSet<std::string_view>({
-          "ar_001",
-          "en",
-          "en_001",
-          "en_150",
-          "pt",  // pt-BR and pt-PT are used.
-          "zh",
-          "zh_hans_cn",
-          "zh_hant_hk",
-          "zh_hant_mo",
-          "zh_hans_sg",
-          "zh_hant_tw",
-      });
-
-  // Skip all the es_Foo other than es_419 for now.
-  if (base::StartsWith(locale_name, "es_",
-                       base::CompareCase::INSENSITIVE_ASCII)) {
-    return !locale_name.ends_with("419");
-  }
-  return kDuplicateNames.contains(base::ToLowerASCII(locale_name));
-}
-
-// We added 30+ minimally populated locales with only a few entries
-// (exemplar character set, script, writing direction and its own
-// lanaguage name). These locales have to be distinguished from the
-// fully populated locales to which Chrome is localized.
-bool IsLocalePartiallyPopulated(const std::string& locale_name) {
-  // For partially populated locales, even the translation for "English"
-  // is not available. A more robust/elegant way to check is to add a special
-  // field (say, 'isPartial' to our version of ICU locale files) and
-  // check its value, but this hack seems to work well.
-  return !l10n_util::IsLocaleNameTranslated("en", locale_name);
-}
-
-// If `perform_io` is false, this will not perform any I/O but may return false
-// positives on Android and iOS. See the `kPlatformLocales` documentation for
-// more information.
-bool HasStringsForLocale(const LanguageTag& language_tag,
-                         l10n_util::CheckLocaleMode mode) {
-  if (mode == l10n_util::CheckLocaleMode::kUseKnownLocalesList) {
-    // Only accept exact matches.
-    return ui_l10n::GetPlatformLanguageMatcher().HasExactMatch(language_tag);
-  }
-
-  // IsLocalePartiallyPopulated() can be called here for an early return w/o
-  // checking the resource availability below. It'd help when Chrome is run
-  // under a system locale Chrome is not localized to (e.g. Farsi on Linux),
-  // but it'd slow down the start up time a little bit for locales Chrome is
-  // localized to. So, we don't call it here.
+bool IsResourceBundleLocale(const LanguageTag& locale) {
   return ui::ResourceBundle::LocaleDataPakExists(
-      language_tag, ui::ResourceBundle::Gender::kDefault);
+      locale, ui::ResourceBundle::Gender::kDefault);
 }
 
 // On Linux, the text layout engine Pango determines paragraph directionality
@@ -150,149 +98,128 @@ void AdjustParagraphDirectionality(std::u16string* paragraph) {
 #endif
 }
 
-struct AvailableLocalesTraits
-    : base::internal::DestructorAtExitLazyInstanceTraits<
-          std::vector<std::string>> {
-  static std::vector<std::string>* New(void* instance) {
-    std::vector<std::string>* locales =
-        base::internal::DestructorAtExitLazyInstanceTraits<
-            std::vector<std::string>>::New(instance);
-    int num_locales = uloc_countAvailable();
-    for (int i = 0; i < num_locales; ++i) {
-      std::string locale_name = uloc_getAvailable(i);
-      // Filter out the names that have aliases.
-      if (IsDuplicateName(locale_name))
-        continue;
-      // Filter out locales for which we have only partially populated data
-      // and to which Chrome is not localized.
-      if (IsLocalePartiallyPopulated(locale_name))
-        continue;
-      // Normalize underscores to hyphens because that's what our locale files
-      // use.
-      std::replace(locale_name.begin(), locale_name.end(), '_', '-');
-
-      // Map the Chinese locale names over to zh-CN and zh-TW.
-      if (base::EqualsCaseInsensitiveASCII(locale_name, "zh-hans")) {
-        locale_name = "zh-CN";
-      } else if (base::EqualsCaseInsensitiveASCII(locale_name, "zh-hant")) {
-        locale_name = "zh-TW";
-      }
-      locales->push_back(locale_name);
-    }
-
-    return locales;
+std::u16string GetDisplayNameForLocaleInternal(
+    const base::i18n::LanguageTag& locale,
+    const base::i18n::LanguageTag& display_locale) {
+  if (locale.tag_string() == "zh-TW") {
+    return GetDisplayNameForLocaleInternal(GetKnownLanguageTag("zh-Hant"),
+                                           display_locale);
   }
-};
+  if (locale.tag_string() == "zh-CN") {
+    return GetDisplayNameForLocaleInternal(GetKnownLanguageTag("zh-Hans"),
+                                           display_locale);
+  }
 
-base::LazyInstance<std::vector<std::string>, AvailableLocalesTraits>
-    g_available_locales = LAZY_INSTANCE_INITIALIZER;
+#if BUILDFLAG(ENABLE_PSEUDOLOCALES)
+  if (locale == GetKnownLanguageTag("en-XA")) {
+    return u"Long strings pseudolocale (en-XA)";
+  } else if (locale == GetKnownLanguageTag("ar-XB")) {
+    return u"RTL pseudolocale (ar-XB)";
+  }
+#endif  // BUILDFLAG(ENABLE_PSEUDOLOCALES)
+
+#if BUILDFLAG(IS_IOS)
+  // Use the Foundation API to get the localized display name, removing the need
+  // for the ICU data file to include this data.
+  return GetDisplayNameForLocale(locale, display_locale);
+#elif BUILDFLAG(IS_ANDROID)
+  return GetDisplayNameForLocale(locale, display_locale);
+#else   // BUILDFLAG(IS_ANDROID)
+  icu::UnicodeString display_name_unicode;
+  IcuLocaleConverter::GetInstance().FromLanguageTag(locale).getDisplayName(
+      IcuLocaleConverter::GetInstance().FromLanguageTag(display_locale),
+      display_name_unicode);
+  return base::i18n::UnicodeStringToString16(display_name_unicode);
+#endif  // BUILDFLAG(IS_IOS)
+}
+
+#if !BUILDFLAG(IS_APPLE)
+// Use --lang and the app pref on Windows.  On Linux, only look at the LC_*/LANG
+// environment variables.
+// Vivaldi: VB-15823 - takes the app locale pref into account too.
+std::vector<LanguageTag> GetCandidates(std::string_view pref_locale) {
+  std::vector<LanguageTag> candidates;
+#if BUILDFLAG(IS_WIN)
+  // Try the overridden locale.
+  candidates = l10n_util::GetLocaleOverrides();
+  if (candidates.empty()) {
+    // If no override was set, defer to ICU
+    return {base::i18n::IcuLocaleConverter::GetInstance().ToLanguageTag(
+        icu::Locale::getDefault())};
+  }
+#elif BUILDFLAG(IS_ANDROID)
+  // On Android, query java.util.Locale for the default locale.
+  candidates.push_back(base::i18n::GetAndroidDefaultLocale());
+#elif defined(USE_GLIB) && !BUILDFLAG(IS_CHROMEOS)
+  // Vivaldi: VB-15823 - the in-product language preference takes precedence
+  // over the LC_*/LANG environment variables.
+  if (vivaldi::IsVivaldiRunning() && !pref_locale.empty()) {
+    if (std::optional<LanguageTag> pref_tag =
+            GetLanguageTagFromString(pref_locale)) {
+      candidates.push_back(*pref_tag);
+    }
+  }  // End Vivaldi.
+
+  for (const char* var_name : {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}) {
+    const char* val = std::getenv(var_name);
+    if (!val || *val == '\0') {
+      continue;
+    }
+    for (std::string_view candidate : base::SplitStringPiece(
+             val, ":", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+      if (std::optional<LanguageTag> language_tag =
+              GetLanguageTagFromString(candidate)) {
+        candidates.push_back(*std::move(language_tag));
+      }
+    }
+  }
+#endif  // BUILDFLAG(IS_WIN)
+  return candidates;
+}
+
+#endif  // !BUILDFLAG(IS_APPLE)
+
+// Preferred locales are enabled everywhere but Linux systems with GLib. This
+// function parses `preferred_locale` into a `LanguageTag` if they are enabled.
+std::optional<LanguageTag> GetPreferredTag(std::string_view preferred_locale) {
+#if BUILDFLAG(IS_APPLE)
+  std::string_view locale_override = l10n_util::GetLocaleOverride();
+  return GetLanguageTagFromString(locale_override.empty() ? preferred_locale
+                                                          : locale_override);
+#elif defined(USE_GLIB) && !BUILDFLAG(IS_CHROMEOS)
+  return std::nullopt;
+#else
+  return GetLanguageTagFromString(preferred_locale);
+#endif
+}
 
 }  // namespace
 
-std::string_view GetLanguage(std::string_view locale) {
-  return locale.substr(0, locale.find('-'));
+std::optional<LanguageTag> CheckAndResolveLocale(const LanguageTag& locale,
+                                                 CheckLocaleMode mode) {
+  if (mode == CheckLocaleMode::kVerifyLocalizationDataExists &&
+      IsResourceBundleLocale(locale)) {
+    return locale;
+  }
+
+  std::optional<LanguageTag> matched =
+      ui_l10n::GetPlatformLanguageMatcher().Match(locale);
+  if (!matched || (mode == CheckLocaleMode::kVerifyLocalizationDataExists &&
+                   !IsResourceBundleLocale(*matched))) {
+    return std::nullopt;
+  }
+  return matched;
 }
 
-std::string_view GetCountry(std::string_view locale) {
-  size_t hyphen_pos = locale.find('-');
-  return (hyphen_pos == std::string::npos) ? std::string_view()
-                                           : locale.substr(hyphen_pos + 1);
-}
-
-// TODO(jshin): revamp this function completely to use a more systematic
-// and generic locale fallback based on ICU/CLDR.
 std::optional<std::string> CheckAndResolveLocale(std::string_view locale,
                                                  CheckLocaleMode mode) {
-  std::optional<LanguageTag> locale_tag =
-      LanguageTagConverter::GetInstance().FromString(locale);
-  if (!locale_tag) {
-    return std::nullopt;
-  }
-  if (HasStringsForLocale(*locale_tag, mode)) {
-    return std::string(locale_tag->tag_string());
-  }
-
-  // If there's a variant, skip over it so we can try without the region
-  // code.  For example, ca_ES@valencia should cause us to try ca@valencia
-  // before ca.
-  if (locale.find('@') != std::string::npos) {
-    return std::nullopt;
-  }
-
-  // If the locale matches language but not country, use that instead.
-  // TODO(jungshik) : Nothing is done about languages that Chrome
-  // does not support but available on Windows. We fall
-  // back to en-US in GetApplicationLocale so that it's a not critical,
-  // but we can do better.
-  const std::string_view lang = GetLanguage(locale);
-  if (lang.size() < locale.size()) {
-    const std::string_view region = locale.substr(lang.size() + 1);
-    std::string tmp_locale(lang);
-    // Map es-RR other than es-ES to es-419 (Chrome's Latin American
-    // Spanish locale).
-    if (base::EqualsCaseInsensitiveASCII(lang, "es") &&
-        !base::EqualsCaseInsensitiveASCII(region, "es")) {
-#if BUILDFLAG(IS_IOS)
-      // iOS uses a different name for es-419 (es-MX).
-      tmp_locale.append("-MX");
-#else
-      tmp_locale.append("-419");
-#endif
-    } else if (base::EqualsCaseInsensitiveASCII(lang, "pt") &&
-               !base::EqualsCaseInsensitiveASCII(region, "br")) {
-      // Map pt-RR other than pt-BR to pt-PT. Note that "pt" by itself maps to
-      // pt-BR (logic below), and we need to explicitly check for pt-BR here as
-      // it is unavailable on iOS.
-      tmp_locale.append("-PT");
-    } else if (base::EqualsCaseInsensitiveASCII(lang, "zh")) {
-      // Map zh-HK and zh-MO to zh-TW. Otherwise, zh-FOO is mapped to zh-CN.
-      if (base::EqualsCaseInsensitiveASCII(region, "hk") ||
-          base::EqualsCaseInsensitiveASCII(region, "mo")) {  // Macao
-        tmp_locale.append("-TW");
-      } else {
-        tmp_locale.append("-CN");
-      }
-    } else if (base::EqualsCaseInsensitiveASCII(lang, "en")) {
-      // Map Liberian and Filipino English to US English, and everything
-      // else to British English.
-      // TODO(jungshik): en-CA may have to change sides once
-      // we have OS locale separate from app locale (Chrome's UI language).
-      if (base::EqualsCaseInsensitiveASCII(region, "lr") ||
-          base::EqualsCaseInsensitiveASCII(region, "ph")) {
-        tmp_locale.append("-US");
-      } else {
-        tmp_locale.append("-GB");
-      }
-    }
-    if (HasStringsForLocale(LanguageTagConverter::GetInstance()
-                                .FromString(tmp_locale)
-                                .value_or(GetKnownLanguageTag("und")),
-                            mode)) {
-      return tmp_locale;
-    }
-  }
-
-  // Google updater uses no, tl, iw and en for our nb, fil, he, and en-US.
-  // Note that pt-RR is mapped to pt-PT above, but we want pt -> pt-BR here.
-  struct {
-    const char* source;
-    const char* dest;
-  } static constexpr kAliasMap[] = {
-      {"en", "en-US"}, {"iw", "he"},  {"no", "nb"},
-      {"pt", "pt-BR"}, {"tl", "fil"}, {"zh", "zh-CN"},
-  };
-  for (const auto& alias : kAliasMap) {
-    if (base::EqualsCaseInsensitiveASCII(lang, alias.source)) {
-      if (HasStringsForLocale(LanguageTagConverter::GetInstance()
-                                  .FromString(alias.dest)
-                                  .value_or(GetKnownLanguageTag("und")),
-                              mode)) {
-        return std::optional<std::string>(alias.dest);
-      }
-    }
-  }
-
-  return std::nullopt;
+  return GetLanguageTagFromString(locale).and_then(
+      [mode](const LanguageTag& language_tag) {
+        return CheckAndResolveLocale(language_tag, mode)
+            .transform([](const LanguageTag& resolved) {
+              return std::string(resolved.tag_string());
+            });
+      });
 }
 
 #if BUILDFLAG(IS_APPLE)
@@ -306,94 +233,52 @@ std::string GetApplicationLocaleInternalMac(std::string_view pref_locale) {
     }
   } // End Vivaldi
 
-  // Use any override (Cocoa for the browser), otherwise use the preference
-  // passed to the function.
-  std::string app_locale = l10n_util::GetLocaleOverride();
-  if (app_locale.empty())
-    app_locale = pref_locale;
+  std::optional<LanguageTag> preferred_locale_tag =
+      GetPreferredTag(pref_locale);
 
   // The above should handle all of the cases Chrome normally hits, but for some
-  // unit tests, we need something to fall back too.
-  if (app_locale.empty())
-    app_locale = "en-US";
+  // unit tests, fallback is needed too.
+  if (!preferred_locale_tag) {
+    return "en-US";
+  }
 
-  return app_locale;
+  return std::string(preferred_locale_tag->tag_string());
 }
 #endif
 
 #if !BUILDFLAG(IS_APPLE)
 std::string GetApplicationLocaleInternalNonMac(std::string_view pref_locale) {
-  std::vector<std::string> candidates;
-
-  // We only use --lang and the app pref on Windows.  On Linux, we only
-  // look at the LC_*/LANG environment variables.  We do, however, pass --lang
-  // to renderer and plugin processes so they know what language the parent
-  // process decided to use.
-
-#if BUILDFLAG(IS_WIN)
-  // First, try the preference value.
-  if (!pref_locale.empty())
-    candidates.push_back(base::i18n::GetCanonicalLocale(pref_locale));
-
-  // Next, try the overridden locale.
-  const std::vector<std::string>& languages = l10n_util::GetLocaleOverrides();
-  if (!languages.empty()) {
-    candidates.reserve(candidates.size() + languages.size());
-    std::ranges::transform(languages, std::back_inserter(candidates),
-                           &base::i18n::GetCanonicalLocale);
-  } else {
-    // If no override was set, defer to ICU
-    candidates.push_back(base::i18n::GetConfiguredLocale());
-  }
-#elif BUILDFLAG(IS_ANDROID)
-  // Try pref_locale first.
-  if (!pref_locale.empty())
-    candidates.push_back(base::i18n::GetCanonicalLocale(pref_locale));
-
-  // On Android, query java.util.Locale for the default locale.
-  candidates.push_back(base::android::GetDefaultLocaleString());
-#elif defined(USE_GLIB) && !BUILDFLAG(IS_CHROMEOS)
-  if (vivaldi::IsVivaldiRunning()) {
-    if (!pref_locale.empty())
-      candidates.push_back(base::i18n::GetCanonicalLocale(pref_locale));
-  }
-
-  // GLib implements correct environment variable parsing with
-  // the precedence order: LANGUAGE, LC_ALL, LC_MESSAGES and LANG.
-  // We used to use our custom parsing code along with ICU for this purpose.
-  // If we have a port that does not depend on GTK, we have to
-  // restore our custom code for that port.
-  const char* const* languages = g_get_language_names();
-  DCHECK(languages);  // A valid pointer is guaranteed.
-  DCHECK(*languages);  // At least one entry, "C", is guaranteed.
-
-  // SAFETY: g_get_language_names returns a valid NULL-terminated array.
-  // See: https://docs.gtk.org/glib/func.get_language_names.html
-  for (; *languages; UNSAFE_BUFFERS(++languages)) {
-    candidates.push_back(base::i18n::GetCanonicalLocale(*languages));
-  }
-#else
-  // By default, use the application locale preference. This applies to ChromeOS
-  // and linux systems without glib.
-  if (!pref_locale.empty())
-    candidates.emplace_back(pref_locale);
-#endif  // BUILDFLAG(IS_WIN)
-
-  for (const std::string& candidate : candidates) {
-    if (std::optional<std::string> resolved_locale =
-            CheckAndResolveLocale(candidate)) {
-      return *resolved_locale;
+  // The `preferred_tag` is separated from the other candidates.
+  std::optional<LanguageTag> preferred_tag = GetPreferredTag(pref_locale);
+  // If `preferred_tag`, it attempts to get a match for it, even if it is not
+  // exact.
+  if (preferred_tag) {
+    if (std::optional<LanguageTag> resolved = CheckAndResolveLocale(
+            *preferred_tag, CheckLocaleMode::kVerifyLocalizationDataExists)) {
+      return std::string(resolved->tag_string());
     }
   }
 
-  // Fallback on en-US.
-  const std::string fallback_locale("en-US");
-  if (HasStringsForLocale(GetKnownLanguageTag("en-US"),
-                          CheckLocaleMode::kVerifyLocalizationDataExists)) {
-    return fallback_locale;
+  for (const LanguageTag& candidate : GetCandidates(pref_locale)) {  // Vivaldi: VB-15823
+    // If an exact match is found and resource-bundle data on-disk is found, it
+    // is returned immediately.
+    if (ui_l10n::GetPlatformLanguageMatcher().HasExactMatch(candidate) &&
+        IsResourceBundleLocale(candidate)) {
+      return std::string(candidate.tag_string());
+    }
+
+    // If there was a match using `CheckAndResolveLocale`, it is stored but not
+    // returned yet because the priority is to find a candidate that has an
+    // exact match with a `ResourceBundle` locale.
+    if (std::optional<LanguageTag> resolved = CheckAndResolveLocale(
+            candidate, CheckLocaleMode::kVerifyLocalizationDataExists);
+        resolved) {
+      return std::string(resolved->tag_string());
+    }
   }
 
-  return std::string();
+  // Fallback to "en-US"
+  return IsResourceBundleLocale(GetKnownLanguageTag("en-US")) ? "en-US" : "";
 }
 #endif  // !BUILDFLAG(IS_APPLE)
 
@@ -409,7 +294,11 @@ std::string GetApplicationLocale(std::string_view pref_locale,
                                  bool set_icu_locale) {
   const std::string locale = GetApplicationLocaleInternal(pref_locale);
   if (set_icu_locale && !locale.empty()) {
-    base::i18n::SetICUDefaultLocale(locale);
+    std::optional<LanguageTag> language_tag = GetLanguageTagFromString(locale);
+    if (language_tag) {
+      base::i18n::SetDefaultIcuLocale(base::i18n::DefaultIcuLocaleSetterKey(),
+                                      *language_tag);
+    }
   }
   return locale;
 }
@@ -420,7 +309,7 @@ bool IsLocaleNameTranslated(std::string_view locale,
       l10n_util::GetDisplayNameForLocale(locale, display_locale, false);
   // Because ICU sets the error code to U_USING_DEFAULT_WARNING whether or not
   // uloc_getDisplayName returns the actual translation or the default
-  // value (locale code), we have to rely on this hack to tell whether
+  // value (locale code), it is necessary to rely on this hack to tell whether
   // the translation is available or not.  If ICU doesn't have a translated
   // name for this locale, GetDisplayNameForLocale will just return the
   // locale code.
@@ -428,118 +317,60 @@ bool IsLocaleNameTranslated(std::string_view locale,
       base::UTF16ToASCII(display_name) != locale;
 }
 
-std::u16string GetDisplayNameForLocaleWithoutCountry(
-    std::string_view locale,
-    std::string_view display_locale,
-    bool is_for_ui,
-    bool disallow_default) {
-  return GetDisplayNameForLocale(GetLanguage(locale), display_locale, is_for_ui,
-                                 disallow_default);
+std::u16string GetDisplayNameForLocale(const LanguageTag& locale,
+                                       const LanguageTag& display_locale,
+                                       bool is_for_ui,
+                                       bool disallow_default) {
+  std::u16string display_name =
+      GetDisplayNameForLocaleInternal(locale, display_locale);
+  if (display_name.empty() && !disallow_default) {
+    display_name =
+        GetDisplayNameForLocaleInternal(locale, GetKnownLanguageTag("en-US"));
+  }
+  if (is_for_ui && base::i18n::IsRTL()) {
+    base::i18n::AdjustStringForLocaleDirection(&display_name);
+  }
+  return display_name;
 }
 
 std::u16string GetDisplayNameForLocale(std::string_view locale,
                                        std::string_view display_locale,
                                        bool is_for_ui,
                                        bool disallow_default) {
-  std::string locale_code = std::string(locale);
-  std::string display_locale_code = std::string(display_locale);
-  // Internally, we use the language code of zh-CN and zh-TW, but we want the
-  // display names to be Chinese (Simplified) and Chinese (Traditional) instead
-  // of Chinese (China) and Chinese (Taiwan).
-  // Translate uses "tl" (Tagalog) to mean "fil" (Filipino). Until Google
-  // translate is changed to understand "fil", make "tl" alias to "fil".
-  // Translate also uses "gom" (Goan Konkani) for "kok" (Konkani).
-  if (locale_code == "gom") {
-    locale_code = "kok";
-  } else if (locale_code == "mo") {
-    locale_code = "ro-MD";
-  } else if (locale_code == "tl") {
-    locale_code = "fil";
-  } else if (locale_code == "zh-CN") {
-    locale_code = "zh-Hans";
-  } else if (locale_code == "zh-TW") {
-    locale_code = "zh-Hant";
-  }
-
-  std::u16string display_name;
-
-#if BUILDFLAG(ENABLE_PSEUDOLOCALES)
-  if (locale_code == "en-XA") {
-    return u"Long strings pseudolocale (en-XA)";
-  } else if (locale_code == "ar-XB") {
-    return u"RTL pseudolocale (ar-XB)";
-  }
-#endif  // BUILDFLAG(ENABLE_PSEUDOLOCALES)
-
-#if BUILDFLAG(IS_IOS)
-  // Use the Foundation API to get the localized display name, removing the need
-  // for the ICU data file to include this data.
-  display_name = GetDisplayNameForLocale(locale_code, display_locale_code);
-#else
-#if BUILDFLAG(IS_ANDROID)
-  // Use Java API to get locale display name so that we can remove most of
-  // the lang data from icu data to reduce binary size, except for zh-Hans and
-  // zh-Hant because the current Android Java API doesn't support scripts.
-  // TODO(wangxianzhu): remove the special handling of zh-Hans and zh-Hant once
-  // Android Java API supports scripts.
-  if (!locale_code.starts_with("zh-Han")) {
-    display_name = GetDisplayNameForLocale(locale_code, display_locale_code);
-  } else
-#endif  // BUILDFLAG(IS_ANDROID)
-  {
-    UErrorCode error = U_ZERO_ERROR;
-    const int kBufferSize = 1024;
-
-    int32_t actual_size;
-    // For Country code in ICU64 we need to call uloc_getDisplayCountry
-    if (locale_code[0] == '-' || locale_code[0] == '_') {
-      actual_size = uloc_getDisplayCountry(
-          locale_code.c_str(), display_locale_code.c_str(),
-          base::WriteInto(&display_name, kBufferSize), kBufferSize - 1, &error);
-    } else {
-      actual_size = uloc_getDisplayName(
-          locale_code.c_str(), display_locale_code.c_str(),
-          base::WriteInto(&display_name, kBufferSize), kBufferSize - 1, &error);
-    }
-    if (disallow_default && U_USING_DEFAULT_WARNING == error)
-      return std::u16string();
-    DCHECK(U_SUCCESS(error));
-    display_name.resize(base::checked_cast<size_t>(actual_size));
-  }
-#endif  // BUILDFLAG(IS_IOS)
-
-  // Add directional markup so parentheses are properly placed.
-  if (is_for_ui && base::i18n::IsRTL())
-    base::i18n::AdjustStringForLocaleDirection(&display_name);
-  return display_name;
-}
-
-std::u16string GetDisplayNameForCountry(std::string_view country_code,
-                                        std::string_view display_locale) {
-  if (country_code.empty()) {
+  std::optional<LanguageTag> locale_tag = GetLanguageTagFromString(locale);
+  std::optional<LanguageTag> display_locale_tag =
+      GetLanguageTagFromString(display_locale);
+  if (!locale_tag || !display_locale_tag) {
     return std::u16string();
   }
-  return GetDisplayNameForLocale(base::StrCat({"_", country_code}),
-                                 display_locale, false);
+
+  return GetDisplayNameForLocale(*locale_tag, *display_locale_tag, is_for_ui,
+                                 disallow_default);
 }
 
-std::vector<std::string> GetParentLocales(std::string_view current_locale) {
-  std::string locale = NormalizeLocaleWithLanguageTag(current_locale);
-
-  const int kNameCapacity = 256;
-  char parent[kNameCapacity];
-  base::strlcpy(parent, locale.c_str(), kNameCapacity);
-  std::vector<std::string> parent_locales = {parent};
-  UErrorCode err = U_ZERO_ERROR;
-  while (uloc_getParent(parent, parent, kNameCapacity, &err) > 0) {
-    if (U_FAILURE(err))
-      break;
-    parent_locales.push_back(parent);
+#if !BUILDFLAG(IS_IOS)
+std::u16string GetDisplayNameForCountry(std::string_view country_code,
+                                        std::string_view display_locale) {
+  if (display_locale.empty()) {
+    return std::u16string();
   }
-  return parent_locales;
+  std::optional<LanguageTag> und_with_country =
+      GetLanguageTagFromString(base::StrCat({"und-", country_code}));
+  if (!und_with_country) {
+    return std::u16string();
+  }
+
+  icu::Locale icu_display_locale =
+      IcuLocaleConverter::GetInstance().FromLanguageTag(
+          GetLanguageTagFromString(display_locale)
+              .value_or(GetKnownLanguageTag("en-US")));
+  icu::UnicodeString display_country;
+  IcuLocaleConverter::GetInstance()
+      .FromLanguageTag(*und_with_country)
+      .getDisplayCountry(icu_display_locale, display_country);
+  return base::i18n::UnicodeStringToString16(display_country);
 }
-
-
+#endif  // !BUILDFLAG(IS_IOS)
 
 std::string GetStringUTF8(int message_id) {
   return base::UTF16ToUTF8(GetStringUTF16(message_id));
@@ -557,8 +388,8 @@ std::u16string FormatString(const std::u16string& format_string,
                             const std::vector<std::u16string>& replacements,
                             std::vector<size_t>* offsets) {
 #if DCHECK_IS_ON()
-  // Make sure every replacement string is being used, so we don't just silently
-  // fail to insert one.
+  // Make sure every replacement string is being used, so one is not inserted
+  // silently.
   //
   // $9 is the highest allowed placeholder.
   for (size_t i = 0; i < 9; ++i) {
@@ -589,10 +420,10 @@ std::u16string FormatString(const std::u16string& format_string,
 std::u16string GetStringFUTF16(int message_id,
                                const std::vector<std::u16string>& replacements,
                                std::vector<size_t>* offsets) {
-  // TODO(tc): We could save a string copy if we got the raw string as
-  // a std::string_view and were able to call ReplaceStringPlaceholders with
-  // a std::string_view format string and std::u16string substitution strings.
-  // In practice, the strings should be relatively short.
+  // TODO(tc): saving a string copy here would be possible if the raw string
+  // would be taken as a std::string_view and calling ReplaceStringPlaceholders
+  // with a std::string_view format string and std::u16string substitution
+  // strings was possible. In practice, the strings should be relatively short.
   ui::ResourceBundle& rb = ui::ResourceBundle::GetSharedInstance();
   const std::u16string& format_string = rb.GetLocalizedString(message_id);
   return FormatString(format_string, replacements, offsets);
@@ -709,10 +540,6 @@ void SortStrings16(const std::string& locale,
   SortVectorWithStringKey(locale, strings, false);
 }
 
-const std::vector<std::string>& GetAvailableICULocales() {
-  return g_available_locales.Get();
-}
-
 bool IsUserFacingUILocale(std::string_view locale) {
   // As there are many callers of IsUserFacingUILocale and
   // GetUserFacingUILocaleList from threads where I/O is prohibited, do not
@@ -729,7 +556,12 @@ bool IsUserFacingUILocale(std::string_view locale) {
     return true;
   }
 
-  const std::string_view language = l10n_util::GetLanguage(locale);
+  std::optional<base::i18n::LanguageTag> language_tag =
+      base::i18n::GetLanguageTagFromString(locale);
+  if (!language_tag) {
+    return false;
+  }
+  const std::string_view language = language_tag->language_subtag();
 
   // Chinese locales (other than the ones that have strings on disk) should not
   // be shown.
@@ -790,8 +622,7 @@ void GetAcceptLanguages(std::vector<std::string>* locale_codes) {
 }
 
 bool IsPossibleAcceptLanguage(std::string_view locale) {
-  std::optional<LanguageTag> tag =
-      LanguageTagConverter::GetInstance().FromString(locale);
+  std::optional<LanguageTag> tag = GetLanguageTagFromString(locale);
   if (!tag) {
     return false;
   }

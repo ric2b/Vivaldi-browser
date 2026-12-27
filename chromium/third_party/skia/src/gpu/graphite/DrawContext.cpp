@@ -57,13 +57,14 @@ sk_sp<DrawContext> DrawContext::Make(const Caps* caps,
                                      sk_sp<TextureProxy> target,
                                      SkISize deviceSize,
                                      const SkColorInfo& colorInfo,
-                                     const SkSurfaceProps& props) {
+                                     const SkSurfaceProps& props,
+                                     bool allowUnpremul) {
     if (!target) {
         return nullptr;
     }
-    // We don't render to unknown or unpremul alphatypes
+    // We don't render to unknown or unpremul alphatypes unless allowUnpremul is explicitly enabled.
     if (colorInfo.alphaType() == kUnknown_SkAlphaType ||
-        colorInfo.alphaType() == kUnpremul_SkAlphaType) {
+        (colorInfo.alphaType() == kUnpremul_SkAlphaType && !allowUnpremul)) {
         return nullptr;
     }
     if (!caps->isRenderable(target->textureInfo())) {
@@ -100,7 +101,9 @@ DrawContext::DrawContext(const Caps* caps,
                           ? std::unique_ptr<DrawListBase>(std::make_unique<DrawListLayer>(
                                    caps->storageBufferSupport()))
                           : std::unique_ptr<DrawListBase>(std::make_unique<DrawList>()))
-        , fPendingUploads(std::make_unique<UploadList>()) {
+        , fPendingUploads(std::make_unique<UploadList>())
+        , fStorageContext(caps->resourceBindingRequirements().fMaxFallbackTextureSize,
+                          caps->storageBufferSupport()) {
     // Must determine a valid strategy to use should a dst texture read be required.
     SkASSERT(fDstReadStrategy != DstReadStrategy::kNoneRequired);
 
@@ -183,8 +186,8 @@ std::pair<DrawParams*, Layer*> DrawContext::recordDraw(
     }
 
     return fPendingDraws->recordDraw(renderer, localToDevice, geometry, clip, ordering, paintID,
-                                     dstUsage,  barrierBeforeDraws, gatherer, stroke,
-                                     lastInsertion);
+                                     dstUsage, barrierBeforeDraws, gatherer, &fStorageContext,
+                                     stroke, lastInsertion);
 }
 
 bool DrawContext::recordUpload(Recorder* recorder,
@@ -259,6 +262,8 @@ void DrawContext::flush(Recorder* recorder) {
     // subpasses are implemented, they will either be collected alongside fPendingDraws or added
     // to the RenderPassTask separately.
     std::unique_ptr<DrawPass> pass = fPendingDraws->snapDrawPass(recorder,
+                                                                 &fStorageContext,
+                                                                 this,
                                                                  fTarget.refProxy(),
                                                                  this->imageInfo(),
                                                                  drawPassDstReadStrategy);

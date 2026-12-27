@@ -6,12 +6,14 @@
 
 #include "base/feature_list.h"
 #include "build/build_config.h"
-//#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
-//#include "chrome/browser/sharing/glic_experimental_triggering/glic_experimental_triggering_message_handler.h"
+#include "chrome/browser/sharing/browser_actuator/browser_actuator_message_handler.h"
+#include "chrome/browser/sharing/glic_experimental_triggering/glic_experimental_triggering_message_handler.h"
 #include "chrome/browser/sharing/one_time_tokens/one_time_token_sharing_handler.h"
 #include "chrome/browser/sharing/optimization_guide/optimization_guide_message_handler.h"
 #include "chrome/common/chrome_features.h"
+#include "components/browser_actuator/public/features.h"
 #include "components/one_time_tokens/core/browser/gmail_otp_backend.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/sharing_message/ack_message_handler.h"
@@ -22,14 +24,48 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/sharing/sms/sms_fetch_request_handler.h"
-#else
-#include "chrome/browser/sharing/shared_clipboard/shared_clipboard_message_handler_desktop.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/sharing/shared_clipboard/remote_copy_message_handler.h"
 #endif
+
+namespace {
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+bool IsBrowserActuatorForGlicEnabled() {
+  return base::FeatureList::IsEnabled(browser_actuator::kBrowserActuator) &&
+         base::FeatureList::IsEnabled(
+             browser_actuator::
+                 kEnableBrowserActuatorForGlicExperimentalTriggering);
+}
+
+std::set<components_sharing_message::SharingMessage::PayloadCase>
+GetBrowserActuatorPayloads(Profile* profile) {
+  std::set<components_sharing_message::SharingMessage::PayloadCase> payloads;
+  if (!base::FeatureList::IsEnabled(browser_actuator::kBrowserActuator)) {
+    return payloads;
+  }
+
+  // Generic transport messages always go to BrowserActuatorMessageHandler.
+  payloads.insert(
+      components_sharing_message::SharingMessage::kActuatorDownstreamMessage);
+
+  // Route kGlicExperimentalTriggering based on whether BrowserActuator is
+  // taking over handling for it.
+  if (IsBrowserActuatorForGlicEnabled() &&
+      glic::GlicKeyedServiceFactory::GetGlicKeyedService(profile,
+                                                         /*create=*/true)) {
+    payloads.insert(components_sharing_message::SharingMessage::
+                        kGlicExperimentalTriggering);
+  }
+
+  return payloads;
+}
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
+}  // namespace
 
 SharingHandlerRegistryImpl::SharingHandlerRegistryImpl(
     Profile* profile,
@@ -61,18 +97,6 @@ SharingHandlerRegistryImpl::SharingHandlerRegistryImpl(
                            kOptimizationGuidePushNotification});
   }
 
-#if !BUILDFLAG(IS_ANDROID)
-  if (sharing_device_registration->IsSharedClipboardSupported()) {
-    std::unique_ptr<SharingMessageHandler> shared_clipboard_message_handler;
-    shared_clipboard_message_handler =
-        std::make_unique<SharedClipboardMessageHandlerDesktop>(device_source,
-                                                               profile);
-    AddSharingHandler(
-        std::move(shared_clipboard_message_handler),
-        {components_sharing_message::SharingMessage::kSharedClipboardMessage});
-  }
-#endif  // !BUILDFLAG(IS_ANDROID)
-
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
   if (sharing_device_registration->IsRemoteCopySupported()) {
@@ -93,7 +117,10 @@ SharingHandlerRegistryImpl::SharingHandlerRegistryImpl(
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  if (base::FeatureList::IsEnabled(features::kGlicExperimentalTriggering) &&
+  // Route kGlicExperimentalTriggering to legacy handler if BrowserActuator is
+  // not taking over handling for it.
+  if (!IsBrowserActuatorForGlicEnabled() &&
+      base::FeatureList::IsEnabled(features::kGlicExperimentalTriggering) &&
       glic::GlicKeyedServiceFactory::GetGlicKeyedService(profile,
                                                          /*create=*/true)) {
     AddSharingHandler(
@@ -101,6 +128,13 @@ SharingHandlerRegistryImpl::SharingHandlerRegistryImpl(
             profile, message_sender),
         {components_sharing_message::SharingMessage::
              kGlicExperimentalTriggering});
+  }
+
+  std::set<components_sharing_message::SharingMessage::PayloadCase>
+      browser_actuator_payloads = GetBrowserActuatorPayloads(profile);
+  if (!browser_actuator_payloads.empty()) {
+    AddSharingHandler(std::make_unique<BrowserActuatorMessageHandler>(profile),
+                      browser_actuator_payloads);
   }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }

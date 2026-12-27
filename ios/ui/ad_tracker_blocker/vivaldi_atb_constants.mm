@@ -19,7 +19,7 @@ const UIEdgeInsets actionButtonPadding = UIEdgeInsetsMake(4.f, 20.f, 4.f, 20.f);
 // Common container view padding for the cells
 const UIEdgeInsets commonContainerPadding =
     UIEdgeInsetsMake(0.f, 16.f, 0.f, 16.f);
-// Size for the bottom underline used to seperate one item from another
+// Size for the bottom underline used to separate one item from another
 const CGSize separatorSize = CGSizeMake(0.f, 1.f);
 // Spacing between two view on a vertical stack view
 const CGFloat vStackSpacing = 4.f;
@@ -29,9 +29,9 @@ const CGFloat vStackSpacing = 4.f;
 NSString* vATBShield = @"vivaldi_atb_shield";
 // Image name for no blocking shield
 NSString* vATBShieldNone = @"vivaldi_atb_shield_notrack";
-// Image name for trackers blocking shield
-NSString* vATBShieldTrackers = @"vivaldi_atb_shield_trackers";
 // Image name for trackers and ads blocking shield
-NSString* vATBShieldTrackesAndAds = @"vivaldi_atb_shield_trackers_and_ads";
+NSString* vATBShieldTrackersAndAds = @"vivaldi_atb_shield_trackers_and_ads";
+// Image name for the enabled blocker state
+NSString* vATBBlockingState = @"vivaldi_atb_blocking_state";
 // Image name for tracker blocker selection check
 NSString* vATBSettingsSelectionCheck = @"vivaldi_atb_settings_selection_check";

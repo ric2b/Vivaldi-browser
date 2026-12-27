@@ -1,32 +1,16 @@
 #!/usr/bin/env vpython3
 #
-# [VPYTHON:BEGIN]
-# python_version: "3.11"
-# wheel: <
-#   name: "infra/python/wheels/ruff/${vpython_platform}"
-#   version: "version:0.15.17"
-# >
-# wheel: <
-#   name: "infra/python/wheels/yapf-py3"
-#   version: "version:0.40.2"
-# >
-# wheel: <
-#   name: "infra/python/wheels/platformdirs-py3"
-#   version: "version:4.1.0"
-# >
-# wheel: <
-#   name: "infra/python/wheels/importlib-metadata-py3"
-#   version: "version:7.0.0"
-# >
-# wheel: <
-#   name: "infra/python/wheels/tomli-py3"
-#   version: "version:2.0.1"
-# >
-# wheel: <
-#  name: "infra/python/wheels/zipp-py3"
-#  version: "version:3.7.0"
-# >
-# [VPYTHON:END]
+# /// script
+# requires-python = '>=3.11,<3.12'
+# dependencies = [
+#   'ruff==0.15.17',
+#   'yapf==0.40.2',
+#   'platformdirs==4.1.0',
+#   'importlib-metadata==7.0.0',
+#   'tomli==2.0.1',
+#   'zipp==3.7.0'
+# ]
+# ///
 
 # Copyright 2026 The Chromium Authors
 # Use of this source code is governed by a BSD-style license that can be
@@ -53,6 +37,7 @@ spec = importlib.util.spec_from_loader(
 )
 assert spec is not None, f"Failed to load spec from {ruff_path}"
 depot_tools_ruff = importlib.util.module_from_spec(spec)
+depot_tools_ruff.__file__ = ruff_path
 sys.modules["depot_tools_ruff_chromium"] = depot_tools_ruff
 loader.exec_module(depot_tools_ruff)
 
@@ -173,6 +158,28 @@ class TestShouldUseRuffRouting(unittest.TestCase):
         self.assertFalse(should_use_ruff("subrepo/foo.py", root_dir=sub_dir))
         self.assertFalse(has_yapf_config("subrepo/foo.py", root_dir=sub_dir))
 
+    @unittest.skipIf(
+        sys.platform.startswith("win"),
+        "Symlinks are not supported on Windows",
+    )
+    def test_root_dir_boundary_stops_traversal_with_symlinks(self):
+        self.write_file("ruff.toml", "")
+        self.write_file(".style.yapf", "")
+        sub_dir = os.path.join(self.test_dir, "subrepo")
+        os.makedirs(sub_dir, exist_ok=True)
+        symlink_sub_dir = os.path.join(self.test_dir, "symlink_subrepo")
+        os.symlink(sub_dir, symlink_sub_dir)
+
+        test_file = os.path.join(symlink_sub_dir, "foo.py")
+        self.assertFalse(should_use_ruff(test_file, root_dir=symlink_sub_dir))
+        self.assertFalse(has_yapf_config(test_file, root_dir=symlink_sub_dir))
+        self.assertEqual(
+            "pep8",
+            depot_tools_ruff.get_yapf_style(
+                test_file, root_dir=symlink_sub_dir
+            ),
+        )
+
     def test_cache_key_depends_on_root_dir(self):
         self.write_file("a/ruff.toml", "")
         sub_dir = os.path.join(self.test_dir, "a/b")
@@ -210,11 +217,23 @@ class TestTranslateArgs(unittest.TestCase):
 
     def test_translate_diff_and_stdin(self):
         got = translate_args(["format", "--diff", "--range=1:10-3:20", "-"])
-        self.assertEqual(got, ["--diff", "--line", "1-3", "-"])
+        self.assertEqual(got, ["--diff", "--line", "1-3"])
 
     def test_translate_single_line_range(self):
         got = translate_args(["format", "--range=1:10-1:20", "foo.py"])
         self.assertEqual(got, ["--line", "1-1", "foo.py", "-i"])
+
+    def test_translate_stdin_filename_equals(self):
+        got = translate_args(
+            ["format", "--stdin-filename=/path/to/foo.py", "-"]
+        )
+        self.assertEqual(got, [])
+
+    def test_translate_stdin_filename_space(self):
+        got = translate_args(
+            ["format", "--stdin-filename", "/path/to/foo.py", "-"]
+        )
+        self.assertEqual(got, [])
 
 
 class TestBatchMode(unittest.TestCase):
@@ -795,13 +814,6 @@ class TestRunRuffWithRanges(unittest.TestCase):
             ),
             1,
         )
-        # Stdin ('-') is rejected for multiple ranges
-        self.assertEqual(
-            run_ruff_with_ranges(
-                ["format", "--range=1:1-2:1", "--range=5:1-6:1", "-"]
-            ),
-            1,
-        )
         # Missing target is rejected
         self.assertEqual(
             run_ruff_with_ranges(
@@ -941,6 +953,48 @@ class TestRunRuffWithRanges(unittest.TestCase):
         finally:
             if os.path.exists(temp_path):
                 os.unlink(temp_path)
+
+    @patch("subprocess.run")
+    @patch("sys.stdout")
+    @patch("sys.stdin")
+    def test_sequential_chaining_stdin(self, mock_stdin, mock_stdout, mock_run):
+        mock_stdin.buffer.read.return_value = (
+            b"line1\nline2\nline3\nline4\nline5\nline6\nline7\n"
+        )
+        proc1 = Mock(returncode=0, stdout=b"int_out\n")
+        proc2 = Mock(returncode=0, stdout=b"final_out\n")
+        mock_run.side_effect = [proc1, proc2]
+
+        ret = run_ruff_with_ranges(
+            [
+                "format",
+                "--range=1:1-3:1",
+                "--range=5:1-7:1",
+                "--stdin-filename=/path/to/foo.py",
+                "-",
+            ]
+        )
+        self.assertEqual(ret, 0)
+        self.assertEqual(mock_run.call_count, 2)
+        # Verify bottom-up execution (5:1-7:1 first, then 1:1-3:1) and --stdin-filename injection
+        self.assertIn("--range=5:1-7:1", mock_run.call_args_list[0][0][0])
+        self.assertIn(
+            "--stdin-filename=/path/to/foo.py",
+            mock_run.call_args_list[0][0][0],
+        )
+        self.assertIn("--force-exclude", mock_run.call_args_list[0][0][0])
+        self.assertEqual(
+            mock_run.call_args_list[0][1]["input"],
+            b"line1\nline2\nline3\nline4\nline5\nline6\nline7\n",
+        )
+        self.assertIn("--range=1:1-3:1", mock_run.call_args_list[1][0][0])
+        self.assertIn(
+            "--stdin-filename=/path/to/foo.py",
+            mock_run.call_args_list[1][0][0],
+        )
+        self.assertIn("--force-exclude", mock_run.call_args_list[1][0][0])
+        self.assertEqual(mock_run.call_args_list[1][1]["input"], b"int_out\n")
+        mock_stdout.buffer.write.assert_called_once_with(b"final_out\n")
 
     @patch("subprocess.run")
     @patch("sys.stdout")
@@ -1102,6 +1156,346 @@ class TestRunRuffWithRanges(unittest.TestCase):
         # Verify 'format' was inserted as subcommand, and './format' remains
         self.assertEqual(args_passed[1], "format")
         self.assertEqual(args_passed[2], "./format")
+
+
+class TestSubcommands(unittest.TestCase):
+    @patch("subprocess.call")
+    @patch("depot_tools_ruff_chromium.get_ruff_bin", return_value="ruff")
+    def test_check_subcommand_does_not_insert_format(
+        self, mock_get_bin, mock_call
+    ):
+        mock_call.return_value = 0
+        ret = run_ruff_with_ranges(["check", "foo.py"])
+        self.assertEqual(ret, 0)
+        mock_call.assert_called_once()
+        args_passed = mock_call.call_args[0][0]
+        self.assertEqual(
+            args_passed, ["ruff", "check", "foo.py", "--force-exclude"]
+        )
+
+    @patch("subprocess.call")
+    @patch("depot_tools_ruff_chromium.get_ruff_bin", return_value="ruff")
+    def test_main_with_check_subcommand(self, mock_get_bin, mock_call):
+        mock_call.return_value = 0
+        with patch("sys.argv", ["ruff_chromium", "check", "foo.py"]):
+            ret = depot_tools_ruff.main()
+        self.assertEqual(ret, 0)
+        mock_call.assert_called_once()
+        args_passed = mock_call.call_args[0][0]
+        self.assertEqual(
+            args_passed, ["ruff", "check", "foo.py", "--force-exclude"]
+        )
+
+    @patch("subprocess.call")
+    @patch("depot_tools_ruff_chromium.get_ruff_bin", return_value="ruff")
+    def test_main_with_rule_subcommand(self, mock_get_bin, mock_call):
+        mock_call.return_value = 0
+        with patch("sys.argv", ["ruff_chromium", "rule", "F401"]):
+            ret = depot_tools_ruff.main()
+        self.assertEqual(ret, 0)
+        mock_call.assert_called_once()
+        args_passed = mock_call.call_args[0][0]
+        self.assertEqual(
+            args_passed, ["ruff", "rule", "F401", "--force-exclude"]
+        )
+
+    def test_ruff_cache_dir_default(self):
+        self.assertIn("RUFF_CACHE_DIR", os.environ)
+        expected_cache = os.path.join(tempfile.gettempdir(), ".ruff_cache")
+        self.assertEqual(os.environ["RUFF_CACHE_DIR"], expected_cache)
+
+
+class TestYapfFallback(unittest.TestCase):
+    def setUp(self):
+        depot_tools_ruff._dir_config_cache.clear()
+        self.test_dir = tempfile.mkdtemp(prefix="ruff_yapf_test_")
+        self.old_cwd = os.getcwd()
+        os.chdir(self.test_dir)
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        shutil.rmtree(self.test_dir)
+
+    def write_file(self, rel_path, content=""):
+        abs_path = os.path.join(self.test_dir, rel_path)
+        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        with open(abs_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return abs_path
+
+    @patch("subprocess.call")
+    def test_yapf_fallback_stdin_strips_dash(self, mock_call):
+        mock_call.return_value = 0
+        self.write_file("sub/.style.yapf", "[style]\nbased_on_style = pep8\n")
+        test_file = os.path.join(self.test_dir, "sub/foo.py")
+
+        with patch(
+            "sys.argv",
+            ["ruff_chromium", f"--stdin-filename={test_file}", "-"],
+        ):
+            ret = depot_tools_ruff.main()
+
+        self.assertEqual(ret, 0)
+        mock_call.assert_called_once()
+        cmd = mock_call.call_args[0][0]
+        # Verify yapf was invoked without '-'
+        self.assertNotIn("-", cmd)
+
+
+class TestMainTargetDetection(unittest.TestCase):
+    """main() must resolve the config from the file, not from a flag value."""
+
+    def setUp(self):
+        depot_tools_ruff._dir_config_cache.clear()
+        self.test_dir = os.path.realpath(
+            tempfile.mkdtemp(prefix="ruff_target_test_")
+        )
+        self.old_cwd = os.getcwd()
+        # A working directory without any formatter config, mirroring an editor
+        # that runs the wrapper from the root of the checkout.
+        os.chdir(self.test_dir)
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        shutil.rmtree(self.test_dir)
+
+    def write_file(self, rel_path, content=""):
+        abs_path = os.path.join(self.test_dir, rel_path)
+        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        with open(abs_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return abs_path
+
+    @patch("subprocess.call")
+    @patch("depot_tools_ruff_chromium.get_ruff_bin", return_value="ruff")
+    def test_space_separated_range_does_not_shadow_target(
+        self, mock_get_bin, mock_call
+    ):
+        mock_call.return_value = 0
+        self.write_file("sub/.ruff.toml", "line-length = 80\n")
+        test_file = os.path.join(self.test_dir, "sub/foo.py")
+
+        with patch(
+            "sys.argv",
+            [
+                "ruff_chromium",
+                "--range",
+                "1:1-3:1",
+                f"--stdin-filename={test_file}",
+                "-",
+            ],
+        ):
+            ret = depot_tools_ruff.main()
+
+        self.assertEqual(ret, 0)
+        mock_call.assert_called_once()
+        self.assertEqual(mock_call.call_args[0][0][0], "ruff")
+
+    @patch("subprocess.call")
+    def test_space_separated_range_falls_back_to_yapf(self, mock_call):
+        mock_call.return_value = 0
+        self.write_file("sub/.style.yapf", "[style]\nbased_on_style = pep8\n")
+        test_file = os.path.join(self.test_dir, "sub/foo.py")
+
+        with patch(
+            "sys.argv",
+            [
+                "ruff_chromium",
+                "--range",
+                "1:1-3:1",
+                f"--stdin-filename={test_file}",
+                "-",
+            ],
+        ):
+            ret = depot_tools_ruff.main()
+
+        self.assertEqual(ret, 0)
+        mock_call.assert_called_once()
+        cmd = mock_call.call_args[0][0]
+        self.assertTrue(cmd[1].endswith("yapf"), cmd)
+        style_file = os.path.join(self.test_dir, "sub", ".style.yapf")
+        self.assertEqual(cmd[2:], ["--line", "1-2", "--style", style_file])
+
+
+class TestYapfIgnore(unittest.TestCase):
+    def setUp(self):
+        self.test_dir = tempfile.mkdtemp(prefix="ruff_yapfignore_test_")
+
+    def tearDown(self):
+        shutil.rmtree(self.test_dir)
+
+    def _make_yapfignore(self, contents):
+        with open(
+            os.path.join(self.test_dir, ".yapfignore"), "w", encoding="utf-8"
+        ) as f:
+            f.write("\n".join(contents))
+
+    def _check_yapf_filtering(self, files, expected):
+        patterns = depot_tools_ruff.get_yapfignore_patterns(self.test_dir)
+        self.assertEqual(
+            expected,
+            depot_tools_ruff.filter_yapf_ignored_files(
+                files, patterns, self.test_dir
+            ),
+        )
+
+    def test_yapfignore_explicit(self):
+        self._make_yapfignore(["foo/bar.py", "foo/bar/baz.py"])
+        files = [
+            "bar.py",
+            "foo/bar.py",
+            "foo/baz.py",
+            "foo/bar/baz.py",
+            "foo/bar/foobar.py",
+        ]
+        expected = [
+            "bar.py",
+            "foo/baz.py",
+            "foo/bar/foobar.py",
+        ]
+        self._check_yapf_filtering(files, expected)
+
+    def test_yapfignore_single_wildcards(self):
+        self._make_yapfignore(["*bar.py", "foo*", "baz*.py"])
+        files = [
+            "bar.py",
+            "bar.txt",
+            "foobar.py",
+            "foobar.txt",
+            "bazbar.py",
+            "bazbar.txt",
+            "foo/baz.txt",
+            "bar/bar.py",
+            "baz/foo.py",
+            "baz/foo.txt",
+        ]
+        expected = [
+            "bar.txt",
+            "bazbar.txt",
+            "baz/foo.txt",
+        ]
+        self._check_yapf_filtering(files, expected)
+
+    def test_yapfignore_multiple_wildcards(self):
+        self._make_yapfignore(["*bar*", "*foo*baz.txt"])
+        files = [
+            "bar.py",
+            "bar.txt",
+            "abar.py",
+            "foobaz.txt",
+            "foobaz.py",
+            "afoobaz.txt",
+        ]
+        expected = [
+            "foobaz.py",
+        ]
+        self._check_yapf_filtering(files, expected)
+
+    def test_yapfignore_comments(self):
+        self._make_yapfignore(["test.py", "#test2.py"])
+        files = ["test.py", "test2.py"]
+        expected = ["test2.py"]
+        self._check_yapf_filtering(files, expected)
+
+    def test_yapf_handle_utf8(self):
+        self._make_yapfignore(["test.py", "test_🌐.py"])
+        files = ["test.py", "test_🌐.py", "test2.py"]
+        expected = ["test2.py"]
+        self._check_yapf_filtering(files, expected)
+
+    def test_yapfignore_blank_lines(self):
+        self._make_yapfignore(["test.py", "", "", "test2.py"])
+        files = ["test.py", "test2.py", "test3.py"]
+        expected = ["test3.py"]
+        self._check_yapf_filtering(files, expected)
+
+    def test_yapfignore_whitespace(self):
+        self._make_yapfignore([" test.py "])
+        files = ["test.py", "test2.py"]
+        expected = ["test2.py"]
+        self._check_yapf_filtering(files, expected)
+
+    def test_yapfignore_no_files(self):
+        self._make_yapfignore(["test.py"])
+        self._check_yapf_filtering([], [])
+
+    def test_yapfignore_missing_yapfignore(self):
+        files = ["test.py"]
+        expected = ["test.py"]
+        self._check_yapf_filtering(files, expected)
+
+    @patch("depot_tools_ruff_chromium.format_yapf_batch")
+    def test_run_batch_filters_yapfignored_files(self, mock_format_yapf):
+        self._make_yapfignore(["third_party/*"])
+        with open(
+            os.path.join(self.test_dir, ".style.yapf"), "w", encoding="utf-8"
+        ) as f:
+            f.write("[style]\nbased_on_style = pep8\n")
+        mock_format_yapf.return_value = 0
+
+        config = {
+            "root": self.test_dir,
+            "files": [
+                {"path": "third_party/foo.py"},
+                {"path": "allowed/bar.py"},
+            ],
+        }
+        with patch("sys.stdin", io.StringIO(json.dumps(config))):
+            ret = depot_tools_ruff.run_batch()
+
+        self.assertEqual(ret, 0)
+        mock_format_yapf.assert_called_once()
+        files_arg = mock_format_yapf.call_args[0][0]
+        self.assertEqual(len(files_arg), 1)
+        self.assertTrue(files_arg[0][0].endswith("allowed/bar.py"))
+
+    @patch("subprocess.call")
+    def test_main_stdin_yapfignored_echoes_stdin_and_skips_yapf(
+        self, mock_call
+    ):
+        depot_tools_ruff._dir_config_cache.clear()
+        self._make_yapfignore(["third_party/*"])
+        with open(
+            os.path.join(self.test_dir, ".style.yapf"), "w", encoding="utf-8"
+        ) as f:
+            f.write("[style]\nbased_on_style = pep8\n")
+
+        mock_stdin = Mock()
+        mock_stdin.buffer = io.BytesIO(b"x=1+2\n")
+        mock_stdout = Mock()
+        mock_stdout.buffer = io.BytesIO()
+
+        target = os.path.join(self.test_dir, "third_party", "ignored.py")
+        with (
+            patch(
+                "sys.argv",
+                [
+                    "ruff_chromium",
+                    f"--root={self.test_dir}",
+                    "format",
+                    f"--stdin-filename={target}",
+                    "-",
+                ],
+            ),
+            patch("sys.stdin", mock_stdin),
+            patch("sys.stdout", mock_stdout),
+        ):
+            ret = depot_tools_ruff.main()
+
+        self.assertEqual(ret, 0)
+        mock_call.assert_not_called()
+        self.assertEqual(mock_stdout.buffer.getvalue(), b"x=1+2\n")
+
+    def test_translate_args_translates_check_to_quiet(self):
+        # Disk file with --check -> -q (and must NOT append -i)
+        res = depot_tools_ruff.translate_args(["format", "--check", "foo.py"])
+        self.assertEqual(res, ["-q", "foo.py"])
+
+        # Stdin with --check -> -q
+        res_stdin = depot_tools_ruff.translate_args(
+            ["format", "--check", "--stdin-filename=foo.py", "-"]
+        )
+        self.assertEqual(res_stdin, ["-q"])
 
 
 if __name__ == "__main__":

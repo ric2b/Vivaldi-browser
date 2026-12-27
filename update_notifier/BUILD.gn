@@ -1,4 +1,4 @@
-import("//base/win/embedded_i18n/generate_embedded_i18n.gni")
+import("//base/i18n/win/embedded_i18n/generate_embedded_i18n.gni")
 import("//build/config/locales.gni")
 import("//build/config/win/console_app.gni")
 import("//build/config/win/manifest.gni")

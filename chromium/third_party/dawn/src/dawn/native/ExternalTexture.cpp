@@ -37,12 +37,12 @@
 #include "src/dawn/native/Queue.h"
 #include "src/dawn/native/Texture.h"
 #include "src/dawn/native/dawn_platform.h"
-#include "src/dawn/native/utils/WGPUHelpers.h"
+#include "src/dawn/native/utils/NativeHelpers.h"
 #include "src/utils/compiler.h"
 
 namespace dawn::native {
 
-MaybeError ValidateExternalTexturePlane(const TextureViewBase* textureView) {
+MaybeValError ValidateExternalTexturePlane(const TextureViewBase* textureView) {
     DAWN_INVALID_IF(
         (textureView->GetUsage() & wgpu::TextureUsage::TextureBinding) == 0,
         "The external texture plane (%s) usage (%s) doesn't include the required usage (%s)",
@@ -63,26 +63,26 @@ MaybeError ValidateExternalTexturePlane(const TextureViewBase* textureView) {
     return {};
 }
 
-MaybeError ValidateExternalTextureDescriptor(const DeviceBase* device,
-                                             const ExternalTextureDescriptor* descriptor) {
+MaybeValError ValidateExternalTextureDescriptor(const DeviceBase* device,
+                                                const ExternalTextureDescriptor* descriptor) {
     DAWN_ASSERT(descriptor);
     DAWN_ASSERT(descriptor->plane0);
 
     DAWN_TRY(device->ValidateObject(descriptor->plane0));
 
-    DAWN_INVALID_IF(!descriptor->gamutConversionMatrix,
+    DAWN_INVALID_IF(descriptor->gamutConversionMatrix.empty(),
                     "The gamut conversion matrix must be non-null.");
 
-    DAWN_INVALID_IF(!descriptor->srcTransferFunctionParameters,
+    DAWN_INVALID_IF(descriptor->srcTransferFunctionParameters.empty(),
                     "The source transfer function parameters must be non-null.");
 
-    DAWN_INVALID_IF(!descriptor->dstTransferFunctionParameters,
+    DAWN_INVALID_IF(descriptor->dstTransferFunctionParameters.empty(),
                     "The destination transfer function parameters must be non-null.");
 
     DAWN_TRY(ValidateExternalTexturePlane(descriptor->plane0));
 
     auto CheckPlaneFormat = [](const DeviceBase* device, const Format& format,
-                               uint32_t requiredComponentCount) -> MaybeError {
+                               uint32_t requiredComponentCount) -> MaybeValError {
         DAWN_INVALID_IF(format.aspects != Aspect::Color, "The format (%s) is not a color format.",
                         format.format);
 
@@ -107,7 +107,7 @@ MaybeError ValidateExternalTextureDescriptor(const DeviceBase* device,
 
     if (descriptor->plane1) {
         DAWN_INVALID_IF(
-            !descriptor->yuvToRgbConversionMatrix,
+            descriptor->yuvToRgbConversionMatrix.empty(),
             "When more than one plane is set, the YUV-to-RGB conversion matrix must be non-null.");
 
         DAWN_TRY(device->ValidateObject(descriptor->plane1));
@@ -184,10 +184,8 @@ ExternalTextureParams ComputeExternalTextureParams(const ExternalTextureDescript
         {0, 0, 1},
         {0, 0, 0},
     });
-    if (descriptor->yuvToRgbConversionMatrix) {
-        // TODO(https://crbug.com/524405497): Spanify the input API with fixed extent spans once
-        // they are supported.
-        Span<const float> yMatIn = DAWN_UNSAFE_TODO({descriptor->yuvToRgbConversionMatrix, 12});
+    if (!descriptor->yuvToRgbConversionMatrix.empty()) {
+        auto yMatIn = descriptor->yuvToRgbConversionMatrix;
         yMat = {
             {yMatIn[0], yMatIn[1], yMatIn[2], yMatIn[3]},  //
             {yMatIn[4], yMatIn[5], yMatIn[6], yMatIn[7]},  //
@@ -213,9 +211,7 @@ ExternalTextureParams ComputeExternalTextureParams(const ExternalTextureDescript
     // Gamut correction is performed by multiplying a 3x3 matrix passed from Chromium. The
     // matrix was computed by multiplying the appropriate source and destination gamut
     // matrices sourced from ui/gfx/color_space.cc.
-    // TODO(https://crbug.com/524405497): Spanify the input API with fixed extent spans once
-    // they are supported.
-    Span<const float> gMat = DAWN_UNSAFE_TODO({descriptor->gamutConversionMatrix, 9});
+    auto gMat = descriptor->gamutConversionMatrix;
     params.gamutConversionMatrix = {{gMat[0], gMat[1], gMat[2]},  //
                                     {gMat[3], gMat[4], gMat[5]},  //
                                     {gMat[6], gMat[7], gMat[8]}};
@@ -227,10 +223,7 @@ ExternalTextureParams ComputeExternalTextureParams(const ExternalTextureDescript
     //    return pow(A * x + B, G) + E
     //
     // Constants are passed from Chromium and originally sourced from ui/gfx/color_space.cc
-    auto ToTransferFunctionParams = [](const float* paramsPtr) -> TransferFunctionParams {
-        // TODO(https://crbug.com/524405497): Spanify the input API with fixed extent spans once
-        // they are supported.
-        Span<const float> params = DAWN_UNSAFE_TODO({paramsPtr, 7});
+    auto ToTransferFunctionParams = [](Span<const float, 7> params) -> TransferFunctionParams {
         TransferFunctionMode mode = TransferFunctionMode::Gamma;
 
         // TODO(https://crbug.com/496604550): Passing the mode as a negative value for G is a hack.
@@ -265,7 +258,7 @@ ExternalTextureParams ComputeExternalTextureParams(const ExternalTextureDescript
         constexpr math::Vec3f yFactors = kYCbCrToRGB_Rec2020.Inverse().Transposed()[0];
         // Gamma is 1.2, which means that Y is multiplied 0.2 times to the color to achieve a total
         // of 1.2 gamma.
-        params.ootfParam = {yFactors[0], yFactors[1], yFactors[2], 0.2};
+        params.ootfParam = {yFactors[0], yFactors[1], yFactors[2], 0.2f};
     }
 
     // Compute the various transforms and bounds used for sampling and loading operations. They make
@@ -279,10 +272,14 @@ ExternalTextureParams ComputeExternalTextureParams(const ExternalTextureDescript
     if (params.numPlanes == 2) {
         plane1Extent = descriptor->plane1->GetSingleSubresourceVirtualSize();
     }
-    auto plane0Size = Vec2f(plane0Extent.width, plane0Extent.height);
-    auto plane1Size = Vec2f(plane1Extent.width, plane1Extent.height);
-    auto cropOrigin = Vec2f(descriptor->cropOrigin.x, descriptor->cropOrigin.y);
-    auto cropSize = Vec2f(descriptor->cropSize.width, descriptor->cropSize.height);
+    auto plane0Size =
+        Vec2f(static_cast<float>(plane0Extent.width), static_cast<float>(plane0Extent.height));
+    auto plane1Size =
+        Vec2f(static_cast<float>(plane1Extent.width), static_cast<float>(plane1Extent.height));
+    auto cropOrigin = Vec2f(static_cast<float>(descriptor->cropOrigin.x),
+                            static_cast<float>(descriptor->cropOrigin.y));
+    auto cropSize = Vec2f(static_cast<float>(descriptor->cropSize.width),
+                          static_cast<float>(descriptor->cropSize.height));
 
     // Offset the coordinates so the center texel is at the origin, so we can apply rotations and
     // y-flips. After translation, coordinates range from [-0.5 .. +0.5] in both U and V.
@@ -371,7 +368,8 @@ ExternalTextureParams ComputeExternalTextureParams(const ExternalTextureDescript
 ResultOrError<Ref<BufferBase>> MakeParamsBufferForSimpleView(DeviceBase* device,
                                                              Ref<TextureViewBase> textureView) {
     const Extent3D textureSize = textureView->GetSingleSubresourceVirtualSize();
-    std::array<float, 12> placeholderConstantArray = {};
+    std::array<float, 7> placeholderConstantArray7 = {};
+    std::array<float, 9> placeholderConstantArray9 = {};
 
     // Make a fake ExternalTextureDescriptor for the view that reuses the code computing uniform
     // parameters passed to the shader.
@@ -381,9 +379,9 @@ ResultOrError<Ref<BufferBase>> MakeParamsBufferForSimpleView(DeviceBase* device,
     desc.cropSize = {textureSize.width, textureSize.height};
     desc.apparentSize = {textureSize.width, textureSize.height};
     desc.doYuvToRgbConversionOnly = true;
-    desc.srcTransferFunctionParameters = placeholderConstantArray.data();
-    desc.dstTransferFunctionParameters = placeholderConstantArray.data();
-    desc.gamutConversionMatrix = placeholderConstantArray.data();
+    desc.srcTransferFunctionParameters = placeholderConstantArray7;
+    desc.dstTransferFunctionParameters = placeholderConstantArray7;
+    desc.gamutConversionMatrix = placeholderConstantArray9;
 
     ExternalTextureParams params = ComputeExternalTextureParams(&desc);
     return utils::CreateBufferFromData(device, "Dawn_Simple_Texture_View_Params_Buffer",
@@ -445,7 +443,7 @@ const std::array<Ref<TextureViewBase>, kMaxPlanesPerFormat>& ExternalTextureBase
     return mTextureViews;
 }
 
-MaybeError ExternalTextureBase::ValidateCanUseInSubmitNow() const {
+MaybeValError ExternalTextureBase::ValidateCanUseInSubmitNow() const {
     DAWN_ASSERT(!IsError());
     DAWN_INVALID_IF(mState != ExternalTextureState::Active,
                     "External texture %s used in a submit is not active.", this);
@@ -459,13 +457,13 @@ MaybeError ExternalTextureBase::ValidateCanUseInSubmitNow() const {
     return {};
 }
 
-MaybeError ExternalTextureBase::ValidateRefresh() {
+MaybeValError ExternalTextureBase::ValidateRefresh() {
     DAWN_TRY(GetDevice()->ValidateObject(this));
     DAWN_INVALID_IF(mState == ExternalTextureState::Destroyed, "%s is destroyed.", this);
     return {};
 }
 
-MaybeError ExternalTextureBase::ValidateExpire() {
+MaybeValError ExternalTextureBase::ValidateExpire() {
     DAWN_TRY(GetDevice()->ValidateObject(this));
     DAWN_INVALID_IF(mState != ExternalTextureState::Active, "%s is not active.", this);
     return {};

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Vivaldi Technologies AS. All rights reserved
 #include "vivaldi_url_utils.h"
+#include "chrome/browser/profiles/profile_manager.h"
 
 #if !BUILDFLAG(IS_IOS)
 #include "thirdparty/brave/common/url_cleaning.h"
@@ -7,6 +8,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/profiles/profile.h"
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "url/android/gurl_android.h"
@@ -15,22 +17,21 @@
 #include "chrome/browser/ui/android/toolbar/jni_headers/VivaldiUrlUtils_jni.h"
 #endif  // End IS_ANDROID
 
-GURL CopyUrlWithoutParameters(const GURL& gurl) {
-  if (!gurl.is_valid() || !gurl.has_query()) {
+GURL CopyUrlWithoutParameters(Profile* profile, const GURL& gurl) {
+  if (!gurl.is_valid() || !gurl.has_query() || profile == nullptr) {
     return gurl;
   }
-
-  // TODO: Needs profile ptr...: return CleanURL(profile, gurl);
-  return gurl;
+  return CleanURL(profile, gurl);
 }
 
 #if BUILDFLAG(IS_ANDROID)
 static jni_zero::ScopedJavaLocalRef<jobject>
 JNI_VivaldiUrlUtils_CopyUrlWithoutParameters(
     JNIEnv* env,
+    Profile* profile,
     const jni_zero::JavaRef<jobject>& j_url) {
-  GURL gurl =
-      CopyUrlWithoutParameters(url::GURLAndroid::ToNativeGURL(env, j_url));
+  GURL gurl = CopyUrlWithoutParameters(
+      profile, url::GURLAndroid::ToNativeGURL(env, j_url));
   return url::GURLAndroid::FromNativeGURL(env, gurl);
 }
 

@@ -47,11 +47,15 @@ export interface EventTypes {
   [Events.STYLES_UPDATE_COMPLETED]: void;
 }
 
-export class StandaloneStylesContainer extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Widget.VBox>(
-    UI.Widget.VBox) implements StylesContainer {
+const StandaloneStylesContainerBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.VBox> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.VBox,
+    );
+
+export class StandaloneStylesContainer extends StandaloneStylesContainerBase implements StylesContainer {
   activeCSSAngle: InlineEditor.CSSAngle.CSSAngle|null = null;
   isEditingStyle = false;
-  readonly sectionByElement = new WeakMap<Node, StylePropertiesSection>();
+  readonly sectionByElement: WeakMap<Node, StylePropertiesSection> = new WeakMap<Node, StylePropertiesSection>();
   // TODO: Reference the MAX_LINK_LENGTH from StylesSidebarPane at a later stage, when we have a reference to it.
   readonly linkifier: Components.Linkifier.Linkifier =
       new Components.Linkifier.Linkifier(23, /* useLinkDecorator */ true);
@@ -68,17 +72,8 @@ export class StandaloneStylesContainer extends Common.ObjectWrapper.eventMixin<E
   constructor(element?: HTMLElement, view: View = DEFAULT_VIEW) {
     super(element, {useShadowDom: true});
     this.#view = view;
-    this.#computedStyleModelInternal.addEventListener(
-        ComputedStyle.ComputedStyleModel.Events.CSS_MODEL_CHANGED, this.#onCSSModelChanged, this);
-    this.#computedStyleModelInternal.addEventListener(
-        ComputedStyle.ComputedStyleModel.Events.COMPUTED_STYLE_CHANGED, this.#onComputedStyleChanged, this);
-  }
-
-  #onComputedStyleChanged(): void {
-    if (this.isEditingStyle || this.userOperation) {
-      return;
-    }
-    this.#rebuildAndUpdate();
+    this.#computedStyleModelInternal.addEventListener(ComputedStyle.ComputedStyleModel.Events.CSS_MODEL_CHANGED,
+                                                      this.#onCSSModelChanged, this);
   }
 
   #rebuildAndUpdate(): void {
@@ -236,6 +231,9 @@ export class StandaloneStylesContainer extends Common.ObjectWrapper.eventMixin<E
 
   setEditingStyle(editing: boolean): void {
     this.isEditingStyle = editing;
+  }
+
+  suppressResets(): void {
   }
 
   setUserOperation(userOperation: boolean): void {

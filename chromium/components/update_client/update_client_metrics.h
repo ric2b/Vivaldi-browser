@@ -5,7 +5,6 @@
 #ifndef COMPONENTS_UPDATE_CLIENT_UPDATE_CLIENT_METRICS_H_
 #define COMPONENTS_UPDATE_CLIENT_UPDATE_CLIENT_METRICS_H_
 
-#include <cstddef>
 #include <string>
 
 #include "base/time/time.h"
@@ -19,8 +18,6 @@ void RecordCRXUnzipTime(base::TimeDelta time, const std::string& app_id);
 void RecordCupValidationResult(bool valid);
 
 void RecordCupValidationTime(base::TimeDelta time);
-
-void RecordCupFallbackToEtag2(bool fallback_occurred);
 
 }  // namespace update_client::metrics
 

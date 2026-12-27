@@ -50,8 +50,8 @@ namespace internal {
 template <typename MatrixType, typename Rhs, typename Dest, typename Preconditioner>
 bool bicgstabl(const MatrixType &mat, const Rhs &rhs, Dest &x, const Preconditioner &precond, Index &iters,
                typename Dest::RealScalar &tol_error, Index L) {
-  typedef typename Dest::RealScalar RealScalar;
-  typedef typename Dest::Scalar Scalar;
+  using RealScalar = typename Dest::RealScalar;
+  using Scalar = typename Dest::Scalar;
   const Index N = rhs.size();
   L = numext::mini(L, x.rows());
 
@@ -60,8 +60,8 @@ bool bicgstabl(const MatrixType &mat, const Rhs &rhs, Dest &x, const Preconditio
   const RealScalar tol = tol_error;
   const Index maxIters = iters;
 
-  typedef Matrix<Scalar, Dynamic, 1> VectorType;
-  typedef Matrix<Scalar, Dynamic, Dynamic, ColMajor> DenseMatrixType;
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  using DenseMatrixType = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
 
   DenseMatrixType rHat(N, L + 1);
   DenseMatrixType uHat(N, L + 1);
@@ -69,7 +69,7 @@ bool bicgstabl(const MatrixType &mat, const Rhs &rhs, Dest &x, const Preconditio
   // We start with an initial guess x_0 and let us set r_0 as (residual
   // calculated from x_0)
   VectorType x0 = x;
-  rHat.col(0) = rhs - mat * x0;  // r_0
+  rHat.col(0).noalias() = rhs - mat * x0;  // r_0
 
   x.setZero();  // This will contain the updates to the solution.
   // rShadow is arbitrary, but must never be orthogonal to any residual.
@@ -138,12 +138,12 @@ bool bicgstabl(const MatrixType &mat, const Rhs &rhs, Dest &x, const Preconditio
       rho0 = rho1;
       // Update search directions
       uHat.leftCols(j + 1) = rHat.leftCols(j + 1) - beta * uHat.leftCols(j + 1);
-      uHat.col(j + 1) = mat * precond.solve(uHat.col(j));
+      uHat.col(j + 1).noalias() = mat * precond.solve(uHat.col(j));
       const Scalar sigma = rShadow.dot(uHat.col(j + 1));
       alpha = rho1 / sigma;
       // Update residuals
       rHat.leftCols(j + 1) -= alpha * uHat.middleCols(1, j + 1);
-      rHat.col(j + 1) = mat * precond.solve(rHat.col(j));
+      rHat.col(j + 1).noalias() = mat * precond.solve(rHat.col(j));
       // Complete BiCG iteration by updating x
       x += alpha * uHat.col(0);
       normr = rHat.col(0).stableNorm();
@@ -173,9 +173,9 @@ bool bicgstabl(const MatrixType &mat, const Rhs &rhs, Dest &x, const Preconditio
         equations scale with condition number squared.
       */
       const VectorType gamma = rHat.rightCols(L).householderQr().solve(rHat.col(0));
-      x += rHat.leftCols(L) * gamma;
-      rHat.col(0) -= rHat.rightCols(L) * gamma;
-      uHat.col(0) -= uHat.rightCols(L) * gamma;
+      x.noalias() += rHat.leftCols(L) * gamma;
+      rHat.col(0).noalias() -= rHat.rightCols(L) * gamma;
+      uHat.col(0).noalias() -= uHat.rightCols(L) * gamma;
       normr = rHat.col(0).stableNorm();
       omega = gamma(L - 1);
     }
@@ -222,7 +222,7 @@ bool bicgstabl(const MatrixType &mat, const Rhs &rhs, Dest &x, const Preconditio
 
       // This is equivalent to the shifted version of rhs - mat *
       // (precond.solve(x)+x0)
-      rHat.col(0) = b_prime - mat * precond.solve(x);
+      rHat.col(0).noalias() = b_prime - mat * precond.solve(x);
       normr = rHat.col(0).stableNorm();
       Mr = normr;
 
@@ -272,8 +272,8 @@ namespace internal {
 
 template <typename MatrixType_, typename Preconditioner_>
 struct traits<Eigen::BiCGSTABL<MatrixType_, Preconditioner_>> {
-  typedef MatrixType_ MatrixType;
-  typedef Preconditioner_ Preconditioner;
+  using MatrixType = MatrixType_;
+  using Preconditioner = Preconditioner_;
 };
 
 }  // namespace internal
@@ -281,7 +281,7 @@ struct traits<Eigen::BiCGSTABL<MatrixType_, Preconditioner_>> {
 template <typename MatrixType_, typename Preconditioner_>
 class BiCGSTABL : public IterativeSolverBase<BiCGSTABL<MatrixType_, Preconditioner_>> {
  protected:
-  typedef IterativeSolverBase<BiCGSTABL> Base;
+  using Base = IterativeSolverBase<BiCGSTABL>;
   using Base::m_error;
   using Base::m_info;
   using Base::m_isInitialized;
@@ -290,10 +290,10 @@ class BiCGSTABL : public IterativeSolverBase<BiCGSTABL<MatrixType_, Precondition
   Index m_L = 2;
 
  public:
-  typedef MatrixType_ MatrixType;
-  typedef typename MatrixType::Scalar Scalar;
-  typedef typename MatrixType::RealScalar RealScalar;
-  typedef Preconditioner_ Preconditioner;
+  using MatrixType = MatrixType_;
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  using Preconditioner = Preconditioner_;
 
   /** Default constructor. */
   BiCGSTABL() = default;

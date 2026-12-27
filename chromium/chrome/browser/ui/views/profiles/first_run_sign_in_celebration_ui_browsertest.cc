@@ -9,7 +9,7 @@
 #include "base/strings/strcat.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/browser/ui/test/test_browser_ui.h"
 #include "chrome/browser/ui/views/profiles/first_run_flow_controller.h"
@@ -21,6 +21,7 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/signin/public/base/signin_switches.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -50,7 +51,7 @@ class SignInCelebrationStepControllerForTest
 
   void Show(StepSwitchFinishedCallback step_shown_callback,
             bool reset_state) override {
-    host()->ShowScreenInPickerContents(
+    host().ShowScreenInPickerContents(
         GURL(chrome::kChromeUIIntroURL)
             .Resolve(chrome::kChromeUIIntroSignInCelebrationSubPage),
         base::BindOnce(
@@ -60,7 +61,7 @@ class SignInCelebrationStepControllerForTest
 
   void OnCelebrationLoaded(StepSwitchFinishedCallback step_shown_callback) {
     auto* intro_ui = host()
-                         ->GetPickerContents()
+                         .GetPickerContents()
                          ->GetWebUI()
                          ->GetController()
                          ->GetAs<IntroUI>();

@@ -7,6 +7,7 @@
 #import <optional>
 #import <utility>
 
+#import "base/containers/flat_set.h"
 #import "base/feature_list.h"
 #import "base/features.h"
 #import "base/functional/bind.h"
@@ -110,6 +111,18 @@ class DeviceInfoSyncClient : public syncer::DeviceInfoSyncClient {
     return std::nullopt;
   }
 
+  // syncer::DeviceInfoSyncClient:
+  base::flat_set<std::string> GetGlicExperimentalTriggeringCapabilities()
+      const override {
+    return {};
+  }
+
+  // syncer::DeviceInfoSyncClient:
+  syncer::DeviceInfo::PersonalContextInfo::StatusOrInfo
+  GetLocalPersonalContextInfo() const override {
+    return syncer::DeviceInfo::PersonalContextInfo::NotEligible();
+  }
+
  private:
   PrefService* const prefs_;
   syncer::SyncInvalidationsService* const sync_invalidations_service_;
@@ -168,9 +181,7 @@ WebViewDeviceInfoSyncServiceFactory::BuildServiceInstanceFor(
       std::move(local_device_info_provider), std::move(device_prefs),
       std::move(device_info_sync_client), sync_invalidations_service,
       /*pulse_task_runner=*/
-      base::FeatureList::IsEnabled(base::features::kReducePPMs)
-          ? web::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
-          : web::GetUIThreadTaskRunner({}));
+      web::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT}));
 }
 
 }  // namespace ios_web_view

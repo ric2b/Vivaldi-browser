@@ -152,6 +152,12 @@ bool IsSupportedAccessPoint(signin_metrics::AccessPoint access_point) {
     case signin_metrics::AccessPoint::kOverflowMenu:
     case signin_metrics::AccessPoint::kLevelUp:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       return false;
   }
 }
@@ -268,6 +274,12 @@ void RecordImpressionsTilSigninButtonsHistogramForAccessPoint(
     case signin_metrics::AccessPoint::kOverflowMenu:
     case signin_metrics::AccessPoint::kLevelUp:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       NOTREACHED() << "Unexpected value for access point "
                    << static_cast<int>(access_point);
   }
@@ -385,6 +397,12 @@ void RecordImpressionsTilXButtonHistogramForAccessPoint(
     case signin_metrics::AccessPoint::kOverflowMenu:
     case signin_metrics::AccessPoint::kLevelUp:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       NOTREACHED() << "Unexpected value for access point "
                    << static_cast<int>(access_point);
   }
@@ -487,6 +505,12 @@ const char* DisplayedCountPreferenceKey(
     case signin_metrics::AccessPoint::kOverflowMenu:
     case signin_metrics::AccessPoint::kLevelUp:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       return nullptr;
   }
 }
@@ -588,6 +612,12 @@ const char* AlreadySeenSigninViewPreferenceKey(
     case signin_metrics::AccessPoint::kOverflowMenu:
     case signin_metrics::AccessPoint::kLevelUp:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       return nullptr;
   }
 }
@@ -616,7 +646,7 @@ const char* AlreadySeenSigninViewPreferenceKey(
   return pref_key;
 }
 
-// See documentation of displayedIdentity property.
+// See documentation of displayedIdentity property in the header.
 id<SystemIdentity> GetDisplayedIdentity(
     AuthenticationService* authService,
     signin::IdentityManager* identityManager,
@@ -846,7 +876,7 @@ id<SystemIdentity> GetDisplayedIdentity(
                           userGivenName:self.displayedIdentity.userGivenName
                               userImage:self.displayedIdentityAvatar
                          hasCloseButton:hasCloseButton
-                       hasSignInSpinner:self.showSpinner];
+                       hasSignInSpinner:self.spinnerVisible];
     switch (self.signinPromoAction) {
       case SigninPromoAction::kSigninSheet:
       case SigninPromoAction::kInstantSignin:
@@ -866,7 +896,7 @@ id<SystemIdentity> GetDisplayedIdentity(
                       userGivenName:self.displayedIdentity.userGivenName
                           userImage:self.displayedIdentityAvatar
                      hasCloseButton:hasCloseButton
-                   hasSignInSpinner:self.showSpinner];
+                   hasSignInSpinner:self.spinnerVisible];
   }
   SigninPromoViewConfigurator* configurator =
       [[SigninPromoViewConfigurator alloc]
@@ -875,7 +905,7 @@ id<SystemIdentity> GetDisplayedIdentity(
                         userGivenName:nil
                             userImage:nil
                        hasCloseButton:hasCloseButton
-                     hasSignInSpinner:self.showSpinner];
+                     hasSignInSpinner:self.spinnerVisible];
   switch (self.signinPromoAction) {
     case SigninPromoAction::kReviewAccountSettings:
       break;
@@ -889,7 +919,10 @@ id<SystemIdentity> GetDisplayedIdentity(
   return configurator;
 }
 
-- (void)signinPromoViewIsVisible {
+- (void)signingPromoDidBecomeVisible {
+  // Increments the "shown" counter used for histograms. Called when the signin
+  // promo view is visible. If the sign-in promo is already visible, this method
+  // does nothing.
   CHECK(![self isClosedOrDisconnected], base::NotFatalUntil::M156)
       << base::SysNSStringToUTF8([self description]);
   if (self.signinPromoViewVisible) {
@@ -986,18 +1019,16 @@ id<SystemIdentity> GetDisplayedIdentity(
   // a post task issue.
   self.initialSyncInProgress = (result == SigninCoordinatorResultSuccess) &&
                                [self shouldWaitForInitialSync];
-  CHECK_EQ(SigninPromoViewState::kUserInteracted, self.signinPromoViewState,
-           base::NotFatalUntil::M144)
+  CHECK_EQ(SigninPromoViewState::kUserInteracted, self.signinPromoViewState)
       << base::SysNSStringToUTF8([self description]);
-  CHECK_NE(self.signinInProgress, signin::Tribool::kFalse,
-           base::NotFatalUntil::M146)
+  CHECK_NE(self.signinInProgress, signin::Tribool::kFalse)
       << base::SysNSStringToUTF8([self description]);
   self.signinInProgress = signin::Tribool::kFalse;
 }
 
 #pragma mark - Public properties
 
-- (BOOL)showSpinner {
+- (BOOL)spinnerVisible {
   // In the unknown case, the sign-in is very probably in progress.
   // It’s quite rare that the sign-in’s view disappear silently. So it seems
   // safe to show the spinner even if the screen is not otherwise frozen.
@@ -1055,8 +1086,7 @@ id<SystemIdentity> GetDisplayedIdentity(
           respondsToSelector:@selector(promoProgressStateDidChange)]) {
     [self.consumer promoProgressStateDidChange];
   }
-  [self.consumer configureSigninPromoWithConfigurator:configurator
-                                      identityChanged:NO];
+  [self.consumer configureSigninPromoWithConfigurator:configurator];
 }
 
 - (void)setInitialSyncInProgress:(BOOL)initialSyncInProgress {
@@ -1069,8 +1099,7 @@ id<SystemIdentity> GetDisplayedIdentity(
           respondsToSelector:@selector(promoProgressStateDidChange)]) {
     [self.consumer promoProgressStateDidChange];
   }
-  [self.consumer configureSigninPromoWithConfigurator:configurator
-                                      identityChanged:NO];
+  [self.consumer configureSigninPromoWithConfigurator:configurator];
 }
 
 - (void)setSigninPromoAction:(SigninPromoAction)signinPromoAction {
@@ -1079,8 +1108,7 @@ id<SystemIdentity> GetDisplayedIdentity(
   }
   _signinPromoAction = signinPromoAction;
   SigninPromoViewConfigurator* configurator = [self createConfigurator];
-  [self.consumer configureSigninPromoWithConfigurator:configurator
-                                      identityChanged:NO];
+  [self.consumer configureSigninPromoWithConfigurator:configurator];
 }
 
 #pragma mark - Private
@@ -1088,13 +1116,12 @@ id<SystemIdentity> GetDisplayedIdentity(
 // Sends the update notification to the consumer if the sign-in is not in
 // progress. This is to avoid updating the sign-in promo view in the
 // background.
-- (void)sendConsumerNotificationWithIdentityChanged:(BOOL)identityChanged {
-  if (self.showSpinner) {
+- (void)sendConsumerNotification {
+  if (self.spinnerVisible) {
     return;
   }
   SigninPromoViewConfigurator* configurator = [self createConfigurator];
-  [self.consumer configureSigninPromoWithConfigurator:configurator
-                                      identityChanged:identityChanged];
+  [self.consumer configureSigninPromoWithConfigurator:configurator];
 }
 
 // Records in histogram, the number of time the sign-in promo is displayed
@@ -1177,12 +1204,12 @@ id<SystemIdentity> GetDisplayedIdentity(
     // Don't update the the sign-in promo if the sign-in is in progress,
     // to avoid flashes of the promo.
     self.displayedIdentity = displayedIdentity;
-    [self sendConsumerNotificationWithIdentityChanged:YES];
+    [self sendConsumerNotification];
   }
 }
 
 - (void)extendedAccountInfoDidUpdate:(const AccountInfo&)info {
-  [self sendConsumerNotificationWithIdentityChanged:NO];
+  [self sendConsumerNotification];
 }
 
 #pragma mark - SigninPromoViewDelegate

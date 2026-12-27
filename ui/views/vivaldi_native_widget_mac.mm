@@ -68,7 +68,7 @@ class VivaldiNativeWidgetMac : public views::NativeWidgetMac {
   VivaldiNativeWidgetMac(const VivaldiNativeWidgetMac&) = delete;
   VivaldiNativeWidgetMac& operator=(const VivaldiNativeWidgetMac&) = delete;
 
-  void OnWindowWillStartLiveResize();
+  void OnWindowWillStartLiveResize() override;
   void OnWindowWillEnterFullScreen();
   void OnWindowDidEnterFullScreen();
   void OnWindowWillExitFullScreen();
@@ -301,7 +301,7 @@ void VivaldiNativeWidgetMac::DispatchFullscreenMenubarChangedEvent(bool shown) {
           OnFullscreenMenubarVisibilityChanged::kEventName,
       extensions::vivaldi::window_private::
           OnFullscreenMenubarVisibilityChanged::Create(
-              browser->session_id().id(), shown),
+              browser->GetSessionID().id(), shown),
       browser->GetProfile());
 }
 
@@ -401,7 +401,7 @@ void VivaldiNativeWidgetMac::OnWindowDidChangeScreen(bool hasNotch) {
   ::vivaldi::BroadcastEvent(
       extensions::vivaldi::window_private::OnWindowDidChangeScreens::kEventName,
       extensions::vivaldi::window_private::OnWindowDidChangeScreens::Create(
-          browser->session_id().id(), hasNotch),
+          browser->GetSessionID().id(), hasNotch),
       browser->GetProfile());
 }
 

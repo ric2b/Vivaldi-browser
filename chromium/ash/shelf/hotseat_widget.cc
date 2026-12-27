@@ -21,6 +21,7 @@
 #include "ash/shelf/shelf_navigation_widget.h"
 #include "ash/shelf/shelf_view.h"
 #include "ash/shell.h"
+#include "ash/style/style_util.h"
 #include "ash/style/system_shadow.h"
 #include "ash/system/status_area_widget.h"
 #include "ash/wm/overview/overview_controller.h"
@@ -509,10 +510,11 @@ void HotseatWidgetDelegateView::Init(ScrollableShelfView* scrollable_shelf_view,
       background_container_view->AddChildView(std::make_unique<views::View>());
   translucent_background_->SetPaintToLayer();
   translucent_background_->layer()->SetFillsBoundsOpaquely(false);
-  translucent_background_->layer()->SetName("hotseat/Background");
+  translucent_background_->layer()->SetName(
+      "HotseatWidget:TranslucentBackground");
 
   // Create a shadow and stack at the bottom.
-  shadow_ = SystemShadow::CreateShadowOnTextureLayer(
+  shadow_ = SystemShadow::CreateShadowOnNinePatchLayer(
       SystemShadow::Type::kElevation12);
   auto* parent_layer = translucent_background_->layer()->parent();
   auto* shadow_layer = shadow_->GetLayer();
@@ -550,7 +552,8 @@ void HotseatWidgetDelegateView::UpdateTranslucentBackground() {
   // Update the shadow content bounds and corner radius.
   shadow_->GetLayer()->SetVisible(true);
   gfx::Rect background_bounds = translucent_background_->bounds();
-  shadow_->SetRoundedCornerRadius(background_bounds.height() / 2);
+  shadow_->SetRoundedCorners(
+      gfx::RoundedCornersF(background_bounds.height() / 2.0f));
   shadow_->SetContentBounds(background_bounds);
 }
 
@@ -644,7 +647,7 @@ void HotseatWidgetDelegateView::SetBackgroundBlur(bool enable_blur) {
   if (translucent_background_->layer()->background_blur() != blur_radius) {
     translucent_background_->layer()->SetBackgroundBlur(blur_radius);
     translucent_background_->layer()->SetBackdropFilterQuality(
-        ColorProvider::kBackgroundBlurQuality);
+        StyleUtil::kBackgroundBlurQuality);
   }
 }
 

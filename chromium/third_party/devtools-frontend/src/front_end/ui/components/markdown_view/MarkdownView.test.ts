@@ -7,13 +7,11 @@ import sinon from 'sinon';
 
 import * as i18n from '../../../core/i18n/i18n.js';
 import * as Deprecation from '../../../generated/Deprecation.js';
-/* eslint-disable @devtools/es-modules-import */
-// @ts-expect-error
 import ISSUE_DESCRIPTIONS from '../../../models/issues_manager/description_list.json' with {type : 'json'};
-/* eslint-enable @devtools/es-modules-import */
 import * as IssuesManager from '../../../models/issues_manager/issues_manager.js';
 import {renderElementIntoDOM} from '../../../testing/DOMHelpers.js';
-import {describeWithEnvironment} from '../../../testing/EnvironmentHelpers.js';
+import {setupLocaleHooks} from '../../../testing/LocaleHelpers.js';
+import {setupSettingsHooks} from '../../../testing/SettingsHelpers.js';
 import * as Marked from '../../../third_party/marked/marked.js';
 import * as Lit from '../../lit/lit.js';
 
@@ -40,7 +38,7 @@ function renderTemplateResult(templateResult: Lit.LitTemplate): HTMLElement {
   return container;
 }
 
-describeWithEnvironment('MarkdownView', () => {
+describe('MarkdownView', () => {
   describe('tokenizer', () => {
     it('tokenizers links in single quotes', () => {
       assert.deepEqual(Marked.Marked.lexer('\'https://example.test\''), [
@@ -374,6 +372,9 @@ ${paragraphText}
       };
 
   describe('component', () => {
+    setupLocaleHooks();
+    setupSettingsHooks();
+
     it('renders basic markdown correctly', () => {
       const component = new MarkdownView.MarkdownView.MarkdownView();
       renderElementIntoDOM(component);
@@ -468,18 +469,23 @@ console.log('test')
 const strDeprecation = i18n.i18n.registerUIStrings('generated/Deprecation.ts', Deprecation.UIStrings);
 const i18nDeprecationString = i18n.i18n.getLocalizedString.bind(undefined, strDeprecation);
 
-describeWithEnvironment('Issue description smoke test', () => {
+describe('Issue description smoke test', () => {
+  setupLocaleHooks();
+  setupSettingsHooks();
   // These tests load all the markdown issue descriptions and render each of them once, to make sure
   // syntax and links are valid.
   (ISSUE_DESCRIPTIONS as string[]).forEach(descriptionFile => {
     it(`renders ${descriptionFile} without throwing`, async () => {
-      let descriptionContent = await IssuesManager.MarkdownIssueDescription.getMarkdownFileContent(descriptionFile);
-      descriptionContent = descriptionContent.replaceAll(
-          /\{(PLACEHOLDER_[a-zA-Z][a-zA-Z0-9]*)\}/g, '$1');  // Identity substitute placeholders.
+      const descriptionContent = await IssuesManager.MarkdownIssueDescription.getMarkdownFileContent(descriptionFile);
+      const substitutions = new Map<string, string>();
+      for (const match of descriptionContent.matchAll(/\{(PLACEHOLDER_[a-zA-Z][a-zA-Z0-9_]*)\}/g)) {
+        substitutions.set(match[1], match[1]);
+      }
       const issueDescription =
           IssuesManager.MarkdownIssueDescription.createIssueDescriptionFromRawMarkdown(descriptionContent, {
             file: descriptionFile,
             links: [],
+            substitutions,
           });
 
       assert.isNotEmpty(issueDescription.title, 'Title of a markdown description must never be empty');
@@ -492,40 +498,38 @@ describeWithEnvironment('Issue description smoke test', () => {
 
       const component = new MarkdownView.MarkdownView.MarkdownView();
       renderElementIntoDOM(component);
-      component.data = {tokens: issueDescription.markdown};
+      component.data = {
+        tokens: issueDescription.markdown,
+        renderer: new MarkdownView.MarkdownPlaceholderLitRenderer.MarkdownPlaceholderLitRenderer(
+            issueDescription.substitutions),
+      };
 
       assert.isNotEmpty(component.shadowRoot!.deepTextContent());
     });
   });
 
   Object.keys(Deprecation.DEPRECATIONS_METADATA).forEach(deprecation => {
-    // TODO(crbug.com/430801230): Re-enable these tests once the descriptions are fixed on the chromium side.
-    if ([
-          'CanRequestURLHTTPContainingNewline',
-          'CookieWithTruncatingChar',
-          'H1UserAgentFontSizeInSection',
-          'RequestedSubresourceWithEmbeddedCredentials',
-        ].includes(deprecation)) {
-      return;
-    }
-
     it(`renders the deprecation description for ${deprecation} without throwing`, async () => {
       const description = (Deprecation.UIStrings as Record<string, string>)[deprecation];
       const issueDescription = await IssuesManager.MarkdownIssueDescription.createIssueDescriptionFromMarkdown({
         file: 'deprecation.md',
+        title: 'Deprecated feature used',
         links: [],
         substitutions: new Map([
-          ['PLACEHOLDER_title', 'Deprecated feature used'],
           ['PLACEHOLDER_message', i18nDeprecationString(description)],
         ]),
       });
 
-      assert.isNotEmpty(issueDescription.title);
+      assert.strictEqual(issueDescription.title, 'Deprecated feature used');
       assert.isNotEmpty(issueDescription.markdown);
 
       const component = new MarkdownView.MarkdownView.MarkdownView();
       renderElementIntoDOM(component);
-      component.data = {tokens: issueDescription.markdown};
+      component.data = {
+        tokens: issueDescription.markdown,
+        renderer: new MarkdownView.MarkdownPlaceholderLitRenderer.MarkdownPlaceholderLitRenderer(
+            issueDescription.substitutions),
+      };
 
       assert.isNotEmpty(component.shadowRoot!.deepTextContent());
     });

@@ -46,7 +46,8 @@ void VivaldiAccountPasswordHandler::SetPassword(const std::string& password) {
   stored_credential.url = GURL(kSyncOrigin);
   stored_credential.username_value =
       base::UTF8ToUTF16(delegate_->GetUsername());
-  stored_credential.password_value = base::UTF8ToUTF16(password);
+  stored_credential.password_value =
+      password_manager::PasswordString(base::UTF8ToUTF16(password));
   stored_credential.date_created = base::Time::Now();
 
   password_store_->AddLogin(std::move(stored_credential));
@@ -68,16 +69,15 @@ void VivaldiAccountPasswordHandler::ForgetPassword() {
 
 void VivaldiAccountPasswordHandler::OnGetPasswordStoreResultsOrErrorFrom(
     password_manager::PasswordStoreInterface* store,
-    password_manager::LoginsResultOrError results_or_error) {
-  const std::vector<password_manager::StoredCredential>* results =
-      std::get_if<std::vector<password_manager::StoredCredential>>(
-          &results_or_error);
-  if (!results) {
+    base::expected<std::vector<password_manager::StoredCredential>,
+                   password_manager::PasswordStoreBackendError>
+        results_or_error) {
+  if (!results_or_error) {
     return;
   }
-  for (const auto& result : *results) {
+  for (const auto& result : *results_or_error) {
     if (base::UTF16ToUTF8(result.username_value) == delegate_->GetUsername()) {
-      PasswordReceived(base::UTF16ToUTF8(result.password_value));
+      PasswordReceived(base::UTF16ToUTF8(result.password_value.value()));
     }
   }
 }

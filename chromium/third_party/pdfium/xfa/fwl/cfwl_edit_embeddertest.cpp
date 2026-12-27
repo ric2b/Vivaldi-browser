@@ -28,7 +28,6 @@ class CFWLEditEmbedderTest : public XFAJSEmbedderTest {
  protected:
   void SetUp() override {
     EmbedderTest::SetUp();
-    SetDelegate(&delegate_);
 
     // Arbitrary, picked nice even number, 2020-09-13 12:26:40.
     FSDK_SetTimeFunction([]() -> time_t { return 1600000000; });
@@ -44,17 +43,13 @@ class CFWLEditEmbedderTest : public XFAJSEmbedderTest {
   void CreateAndInitializeFormPDF(const char* filename) {
     ASSERT_TRUE(OpenDocument(filename));
   }
-
-  EmbedderTestTimerHandlingDelegate delegate() const { return delegate_; }
-
- private:
-  EmbedderTestTimerHandlingDelegate delegate_;
 };
 
 TEST_F(CFWLEditEmbedderTest, Trivial) {
+  auto& delegate = SetOwnedDelegate<EmbedderTestTimerHandlingDelegate>();
   CreateAndInitializeFormPDF("xfa/email_recommended.pdf");
   ScopedPage page = LoadScopedPage(0);
-  ASSERT_EQ(0u, delegate().GetAlerts().size());
+  ASSERT_EQ(0u, delegate.GetAlerts().size());
 }
 
 TEST_F(CFWLEditEmbedderTest, LeftClickMouseSelection) {
@@ -82,7 +77,7 @@ TEST_F(CFWLEditEmbedderTest, LeftClickMouseSelection) {
 TEST_F(CFWLEditEmbedderTest, DragMouseSelection) {
 #if defined(PDF_USE_SKIA)
   // TODO(crbug.com/40096188): Fix this test and enable for Skia variants.
-  if (CFX_GEModule::Get()->UseSkiaRenderer()) {
+  if (CFX_GEModule::IsSkiaRenderer()) {
     return;
   }
 #endif
@@ -118,7 +113,7 @@ TEST_F(CFWLEditEmbedderTest, DragMouseSelection) {
 TEST_F(CFWLEditEmbedderTest, SimpleFill) {
 #if defined(PDF_USE_SKIA)
   // TODO(crbug.com/40096188): Fix this test and enable for Skia variants.
-  if (CFX_GEModule::Get()->UseSkiaRenderer()) {
+  if (CFX_GEModule::IsSkiaRenderer()) {
     return;
   }
 #endif
@@ -147,7 +142,7 @@ TEST_F(CFWLEditEmbedderTest, SimpleFill) {
 TEST_F(CFWLEditEmbedderTest, FillWithNewLineWithoutMultiline) {
 #if defined(PDF_USE_SKIA)
   // TODO(crbug.com/40096188): Fix this test and enable for Skia variants.
-  if (CFX_GEModule::Get()->UseSkiaRenderer()) {
+  if (CFX_GEModule::IsSkiaRenderer()) {
     return;
   }
 #endif
@@ -224,7 +219,7 @@ TEST_F(CFWLEditEmbedderTest, FillWithNewLineWithMultiline) {
 TEST_F(CFWLEditEmbedderTest, DateTimePickerTest) {
 #if defined(PDF_USE_SKIA)
   // TODO(crbug.com/40096188): Fix this test and enable for Skia variants.
-  if (CFX_GEModule::Get()->UseSkiaRenderer()) {
+  if (CFX_GEModule::IsSkiaRenderer()) {
     return;
   }
 #endif
@@ -274,7 +269,8 @@ TEST_F(CFWLEditEmbedderTest, ImageEditTest) {
   constexpr char kFilledBasename[] = "xfa_image_edit";
   ScopedFPDFBitmap page_bitmap =
       RenderLoadedPageWithFlags(page.get(), FPDF_ANNOT);
-  CompareBitmapWithFuzzyExpectationSuffix(page_bitmap.get(), kFilledBasename);
+  CompareBitmapWithExpectationSuffix(page_bitmap.get(), kFilledBasename,
+                                     kFuzzyDiffOptions);
 }
 
 TEST_F(CFWLEditEmbedderTest, ComboBoxTest) {

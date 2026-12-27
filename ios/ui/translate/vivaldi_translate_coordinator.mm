@@ -180,7 +180,7 @@ NSUInteger halfSheetCharsThreshold = 300;
       [[UINavigationController alloc] initWithRootViewController:controller];
   self.sidePanelEditorNavController = navigationController;
   UIBarButtonItem* doneItem = [[UIBarButtonItem alloc]
-      initWithBarButtonSystemItem:UIBarButtonSystemItemClose
+      initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                            target:self
                            action:@selector(closeSidePanelEditor)];
   navigationController.topViewController.navigationItem.rightBarButtonItem =

@@ -163,6 +163,8 @@ function leaveUrlInput() {
 }
 
 interface SetUpTestOptions {
+  nonEditable: boolean;
+  hideTitle: boolean;
   singleRow: boolean;
   reflowOnOverflow: boolean;
   expandableTilesEnabled: boolean;
@@ -170,10 +172,13 @@ interface SetUpTestOptions {
   maxShortcutsInExpandedState: number;
   maxMostVisitedTilesInExpandedState: number;
   maxEnterpriseShortcuts: number;
+  maxTiles: number;
 }
 
 function setUpTest(providedOptions: Partial<SetUpTestOptions> = {}) {
   const defaultOptions = {
+    nonEditable: false,
+    hideTitle: false,
     singleRow: false,
     reflowOnOverflow: false,
     expandableTilesEnabled: false,
@@ -181,6 +186,7 @@ function setUpTest(providedOptions: Partial<SetUpTestOptions> = {}) {
     maxShortcutsInExpandedState: 10,
     maxMostVisitedTilesInExpandedState: 8,
     maxEnterpriseShortcuts: 10,
+    maxTiles: 0,
   };
   const options = {...defaultOptions, ...providedOptions};
   document.body.innerHTML = window.trustedTypes!.emptyHTML;
@@ -189,6 +195,8 @@ function setUpTest(providedOptions: Partial<SetUpTestOptions> = {}) {
   createWindowProxy();
 
   mostVisited = new MostVisitedElement();
+  mostVisited.nonEditable = options.nonEditable;
+  mostVisited.hideTitle = options.hideTitle;
   mostVisited.singleRow = options.singleRow;
   mostVisited.reflowOnOverflow = options.reflowOnOverflow;
   if (options.expandableTilesEnabled) {
@@ -205,6 +213,9 @@ function setUpTest(providedOptions: Partial<SetUpTestOptions> = {}) {
       options.maxMostVisitedTilesInExpandedState.toString());
   mostVisited.setAttribute(
       'max-enterprise-shortcuts', options.maxEnterpriseShortcuts.toString());
+  if (options.maxTiles > 0) {
+    mostVisited.setAttribute('max-tiles', options.maxTiles.toString());
+  }
   document.body.appendChild(mostVisited);
   assertEquals(1, handler.getCallCount('updateMostVisitedInfo'));
   return wide();
@@ -244,6 +255,34 @@ suite('General', () => {
         new KeyboardEvent('keyup', {key: ' '}));
     assertTrue(mostVisited.$.dialog.open);
   });
+
+  test(
+      'favicon scale factor when mostVisitedHighDpiFaviconsEnabled is false',
+      async () => {
+        document.body.innerHTML = window.trustedTypes!.emptyHTML;
+        loadTimeData.overrideValues({mostVisitedHighDpiFaviconsEnabled: false});
+        await setUpTest();
+        await addTiles(1);
+        const img = mostVisited.shadowRoot.querySelector<HTMLImageElement>(
+            '.tile-icon img')!;
+        const url = new URL(img.src);
+        assertEquals('1x', url.searchParams.get('scaleFactor'));
+      });
+
+  test(
+      'favicon scale factor when mostVisitedHighDpiFaviconsEnabled is true',
+      async () => {
+        document.body.innerHTML = window.trustedTypes!.emptyHTML;
+        loadTimeData.overrideValues({mostVisitedHighDpiFaviconsEnabled: true});
+        await setUpTest();
+        await addTiles(1);
+        const img = mostVisited.shadowRoot.querySelector<HTMLImageElement>(
+            '.tile-icon img')!;
+        const url = new URL(img.src);
+        assertEquals(
+            `${window.devicePixelRatio || 1}x`,
+            url.searchParams.get('scaleFactor'));
+      });
 });
 
 suite('ShowAddButton', () => {
@@ -1316,7 +1355,7 @@ suite('Modification', () => {
                 {
                   title: 'e1',
                   titleDirection: TextDirection.LEFT_TO_RIGHT,
-                  url: `https://e1/`,
+                  url: 'https://e1/',
                   source: TileSource.ENTERPRISE_SHORTCUTS,
                   titleSource: 0,
                   isQueryTile: false,
@@ -1326,7 +1365,7 @@ suite('Modification', () => {
                 {
                   title: 'c1',
                   titleDirection: TextDirection.LEFT_TO_RIGHT,
-                  url: `https://e1/`,
+                  url: 'https://e1/',
                   source: TileSource.CUSTOM_LINKS,
                   titleSource: 1,
                   isQueryTile: false,
@@ -1386,7 +1425,7 @@ suite('Modification', () => {
             {
               title: 'e1',
               titleDirection: TextDirection.LEFT_TO_RIGHT,
-              url: `https://e1/`,
+              url: 'https://e1/',
               source: TileSource.ENTERPRISE_SHORTCUTS,
               titleSource: 0,
               isQueryTile: false,
@@ -1396,7 +1435,7 @@ suite('Modification', () => {
             {
               title: 'c1',
               titleDirection: TextDirection.LEFT_TO_RIGHT,
-              url: `https://c1/`,
+              url: 'https://c1/',
               source: TileSource.CUSTOM_LINKS,
               titleSource: 1,
               isQueryTile: false,
@@ -1729,7 +1768,7 @@ function createDragAndDropSuite(singleRow: boolean, reflowOnOverflow: boolean) {
     const enterpriseShortcut = {
       title: 'e1',
       titleDirection: TextDirection.LEFT_TO_RIGHT,
-      url: `https://e1/`,
+      url: 'https://e1/',
       source: TileSource.ENTERPRISE_SHORTCUTS,
       titleSource: 0,
       isQueryTile: false,
@@ -1739,7 +1778,7 @@ function createDragAndDropSuite(singleRow: boolean, reflowOnOverflow: boolean) {
     const customLink1 = {
       title: 'c1',
       titleDirection: TextDirection.LEFT_TO_RIGHT,
-      url: `https://c1/`,
+      url: 'https://c1/',
       source: TileSource.CUSTOM_LINKS,
       titleSource: 1,
       isQueryTile: false,
@@ -1749,7 +1788,7 @@ function createDragAndDropSuite(singleRow: boolean, reflowOnOverflow: boolean) {
     const customLink2 = {
       title: 'c2',
       titleDirection: TextDirection.LEFT_TO_RIGHT,
-      url: `https://c2/`,
+      url: 'https://c2/',
       source: TileSource.CUSTOM_LINKS,
       titleSource: 2,
       isQueryTile: false,
@@ -1803,7 +1842,7 @@ function createDragAndDropSuite(singleRow: boolean, reflowOnOverflow: boolean) {
     const enterpriseShortcut = {
       title: 'a',
       titleDirection: TextDirection.LEFT_TO_RIGHT,
-      url: `https://a/`,
+      url: 'https://a/',
       source: TileSource.ENTERPRISE_SHORTCUTS,
       titleSource: 0,
       isQueryTile: false,
@@ -1813,7 +1852,7 @@ function createDragAndDropSuite(singleRow: boolean, reflowOnOverflow: boolean) {
     const customLink = {
       title: 'b',
       titleDirection: TextDirection.LEFT_TO_RIGHT,
-      url: `https://b/`,
+      url: 'https://b/',
       source: TileSource.CUSTOM_LINKS,
       titleSource: 1,
       isQueryTile: false,
@@ -1857,7 +1896,7 @@ function createDragAndDropSuite(singleRow: boolean, reflowOnOverflow: boolean) {
     const enterpriseShortcut = {
       title: 'a',
       titleDirection: TextDirection.LEFT_TO_RIGHT,
-      url: `https://a/`,
+      url: 'https://a/',
       source: TileSource.ENTERPRISE_SHORTCUTS,
       titleSource: 0,
       isQueryTile: false,
@@ -1867,7 +1906,7 @@ function createDragAndDropSuite(singleRow: boolean, reflowOnOverflow: boolean) {
     const customLink = {
       title: 'b',
       titleDirection: TextDirection.LEFT_TO_RIGHT,
-      url: `https://b/`,
+      url: 'https://b/',
       source: TileSource.CUSTOM_LINKS,
       titleSource: 1,
       isQueryTile: false,
@@ -2147,7 +2186,7 @@ suite('EnterpriseShortcuts', () => {
           {
             title: 'c',
             titleDirection: TextDirection.LEFT_TO_RIGHT,
-            url: `https://c/`,
+            url: 'https://c/',
             source: TileSource.CUSTOM_LINKS,
             titleSource: 1,
             isQueryTile: false,
@@ -2306,5 +2345,118 @@ suite('ShortcutsAutoRemovalToast', () => {
     const wait = handler.whenCalled('undoMostVisitedAutoRemoval');
     autoRemovalEvent!.detail.undo();
     await wait;
+  });
+});
+
+suite('NonEditable', () => {
+  setup(async () => {
+    await setUpTest({nonEditable: true});
+  });
+
+  test('add shortcut button is hidden for custom links', async () => {
+    await addTiles(1, /*customLinksEnabled=*/ true);
+    assertAddShortcutHidden();
+  });
+
+  test('action menu button is hidden for custom links', async () => {
+    await addTiles(1, /*customLinksEnabled=*/ true);
+    const actionMenuButtons = queryAll<HTMLElement>('#actionMenuButton');
+    assertEquals(1, actionMenuButtons.length);
+    assertTrue(actionMenuButtons[0]!.hidden);
+  });
+
+  test('remove button is hidden for top sites', async () => {
+    await addTiles(1, /*customLinksEnabled=*/ false);
+    const removeButtons = queryAll<HTMLElement>('#removeButton');
+    assertEquals(1, removeButtons.length);
+    assertTrue(removeButtons[0]!.hidden);
+  });
+
+  test('delete key does not delete tile', async () => {
+    await addTiles(1, /*customLinksEnabled=*/ true);
+    const tile = queryTiles()[0]!;
+    tile.dispatchEvent(new KeyboardEvent('keydown', {key: 'Delete'}));
+    assertEquals(0, handler.getCallCount('deleteMostVisitedTile'));
+  });
+
+  test('tiles are not draggable', async () => {
+    await addTiles(1, /*customLinksEnabled=*/ true);
+    const tile = queryTiles()[0]!;
+    assertEquals('false', tile.getAttribute('draggable'));
+  });
+
+  test('show more button is shown when expandable tiles enabled', async () => {
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    await setUpTest({
+      nonEditable: true,
+      expandableTilesEnabled: true,
+      maxTilesInCollapsedState: 2,
+    });
+    await addTiles(3, /*customLinksEnabled=*/ true);
+    const showMore = getShowMoreButton();
+    assertTrue(!!showMore);
+    assertFalse(showMore.hidden);
+    assertAddShortcutHidden();
+  });
+
+  test('tile titles are hidden when hideTitle is true', async () => {
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    await setUpTest({
+      nonEditable: true,
+      hideTitle: true,
+    });
+    await addTiles(1, /*customLinksEnabled=*/ true);
+    const titleElements = queryAll<HTMLElement>('.tile-title');
+    assertTrue(titleElements.length > 0);
+    titleElements.forEach(el => assertTrue(el.hidden));
+  });
+
+  test(
+      'maxTiles limits total tiles in single row and updates dynamically',
+      async () => {
+        document.body.innerHTML = window.trustedTypes!.emptyHTML;
+        await setUpTest({
+          nonEditable: true,
+          hideTitle: true,
+          singleRow: true,
+          maxTiles: 7,
+        });
+        await addTiles(10, /*customLinksEnabled=*/ false);
+        let tiles = queryTiles();
+        assertEquals(7, tiles.length);
+        tiles.forEach(el => assertFalse(el.hidden));
+
+        // Verify dynamically changing maxTiles updates rendered tiles.
+        mostVisited.maxTiles = 5;
+        await microtasksFinished();
+        tiles = queryTiles();
+        assertEquals(5, tiles.length);
+        tiles.forEach(el => assertFalse(el.hidden));
+      });
+
+  [false, true].forEach(hideTitle => {
+    test(
+        `focused tile link highlights circular tile icon, hideTitle=${
+            hideTitle}`,
+        async () => {
+          document.body.innerHTML = window.trustedTypes!.emptyHTML;
+          await setUpTest({
+            nonEditable: true,
+            hideTitle,
+          });
+          mostVisited.style.setProperty(
+              '--most-visited-focus-shadow', 'rgb(26, 115, 232) 0px 0px 0px 2px');
+          document.documentElement.classList.add('focus-outline-visible');
+          await addTiles(1, /*customLinksEnabled=*/ false);
+          const tile = queryTiles()[0]!;
+          const tileLink = tile.querySelector<HTMLElement>('a')!;
+          const tileIcon = tile.querySelector<HTMLElement>('.tile-icon')!;
+
+          tileLink.focus();
+          assertEquals('none', getComputedStyle(tileLink).boxShadow);
+          assertEquals(
+              'rgb(26, 115, 232) 0px 0px 0px 2px',
+              getComputedStyle(tileIcon).boxShadow);
+        });
   });
 });

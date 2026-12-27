@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_AUTOFILL_ANDROID_ENTITY_DATA_MANAGER_ANDROID_H_
 #define CHROME_BROWSER_AUTOFILL_ANDROID_ENTITY_DATA_MANAGER_ANDROID_H_
 
+#include <optional>
+
 #include "base/android/jni_weak_ref.h"
 #include "base/android/scoped_java_ref.h"
 #include "base/memory/raw_ref.h"
@@ -15,7 +17,8 @@
 #include "chrome/browser/autofill/android/entity_type_android.h"
 #include "components/autofill/core/browser/data_manager/autofill_ai/entity_data_manager.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
-#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_utils.h"
+#include "components/autofill/core/browser/network/autofill_ai/wallet_pass_access_manager.h"
+#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_util.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 class GoogleGroupsManager;
@@ -51,8 +54,6 @@ class PersonalContextEligibilityService;
 }
 
 namespace autofill {
-
-class WalletPassAccessManager;
 
 // Android wrapper of the EntityDataManager which provides access from the
 // Java layer.
@@ -119,7 +120,14 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
                                  const jni_zero::JavaRef<jobject>& jEntity,
                                  int32_t description_string_id,
                                  int32_t accept_button_string_id,
+                                 std::optional<std::string> context_token,
                                  base::OnceClosure on_local_save_fallback);
+
+  // Retrieves the details (legal message and context token) required to upsert
+  // a pass from Wallet servers.
+  void GetDetailsForUpsertPass(
+      int entity_type,
+      WalletPassAccessManager::GetDetailsForUpsertPassCallback callback);
 
   // Gets information about all entities to be displayed in the management
   // service.
@@ -137,6 +145,12 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
   // TODO(crbug.com/468236777): Return `ModelExecutionEnterprisePolicyValue`
   // enum instead of having a specific method to check the policy pref state.
   bool GetIsAutofillAiDisabledByEnterprisePolicy(JNIEnv* env);
+
+  // Checks whether a specific Autofill AI entity type is disabled by enterprise
+  // policy.
+  bool GetIsAutofillAiEntityTypeDisabledByEnterprisePolicy(
+      JNIEnv* env,
+      int entity_type_name);
 
   // Checks whether Autofill AI is enabled by enterprise policy including
   // logging.
@@ -159,6 +173,12 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
   // Returns true if the user can store and read public passes on Google Wallet
   // servers. Used to display a notice in the management UI.
   bool IsWalletPublicPassStorageEnabled(JNIEnv* env);
+
+  // Returns true if an entity with `entity_type` and `record_type` is eligible
+  // for the Google Wallet public pass disclosure notice.
+  bool IsEligibleForWalletNotice(JNIEnv* env,
+                                 int entity_type,
+                                 int record_type) const;
 
   // Returns whether the personal context preference is visible.
   bool IsPersonalContextPreferenceVisible(JNIEnv* env);
@@ -221,6 +241,7 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
       EntityInstance::RecordType targeted_record_type,
       int description_string_id,
       int accept_button_string_id,
+      std::optional<std::string> context_token,
       base::OnceClosure on_local_save_fallback);
 
   // Called after an attempt to save a private pass to Google Wallet.

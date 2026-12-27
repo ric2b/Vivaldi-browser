@@ -4,99 +4,277 @@
 
 #import "ios/chrome/browser/web/model/web_performance_metrics/web_performance_metrics_java_script_feature.h"
 
-#import <limits>
+#import <memory>
 
+#import "base/test/metrics/histogram_tester.h"
+#import "base/test/scoped_feature_list.h"
 #import "base/time/time.h"
+#import "base/values.h"
+#import "ios/chrome/browser/web/model/web_performance_metrics/features.h"
 #import "ios/chrome/browser/web/model/web_performance_metrics/web_performance_metrics_java_script_feature_util.h"
 #import "ios/chrome/browser/web/model/web_performance_metrics/web_performance_metrics_tab_helper.h"
+#import "ios/web/public/js_messaging/script_message.h"
+#import "ios/web/public/test/fakes/fake_navigation_context.h"
+#import "ios/web/public/test/fakes/fake_web_state.h"
+#import "testing/gmock/include/gmock/gmock.h"
+#import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
+#import "url/gurl.h"
+#import "url/origin.h"
 
 using WebPerformanceMetricsJavaScriptFeatureTest = PlatformTest;
 
-namespace {
-struct TestParams {
-  web_performance_metrics::FirstContentfulPaint frame;
-  bool is_main_frame;
+// Tests that ScriptMessageReceived parses an INP message and updates
+// the metric.
+TEST_F(WebPerformanceMetricsJavaScriptFeatureTest,
+       ScriptMessageReceived_InteractionToNextPaint) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(kIOSWebPerformanceMetricsINP);
+
+  base::HistogramTester histogram_tester;
+  web::FakeWebState fake_web_state;
+  WebPerformanceMetricsTabHelper::CreateForWebState(&fake_web_state);
+  WebPerformanceMetricsTabHelper* tab_helper =
+      WebPerformanceMetricsTabHelper::FromWebState(&fake_web_state);
+
+  base::DictValue main_frame_dict;
+  main_frame_dict.Set(web_performance_metrics::kMetricKey,
+                      web_performance_metrics::kInteractionToNextPaintMetric);
+  base::ListValue main_durations;
+  main_durations.Append(base::Milliseconds(85).InMillisecondsF());
+  main_frame_dict.Set(web_performance_metrics::kDurationsKey,
+                      std::move(main_durations));
+  main_frame_dict.Set(web_performance_metrics::kInteractionCountKey, 1.0);
+  main_frame_dict.Set(web_performance_metrics::kFrameIdKey, "main_1");
+  web::ScriptMessage main_frame_message(
+      std::make_unique<base::Value>(std::move(main_frame_dict)),
+      /*is_user_interacting=*/true, /*is_main_frame=*/true,
+      /*request_url=*/GURL("https://chromium.org"),
+      url::Origin::Create(GURL("https://chromium.org")));
+
+  WebPerformanceMetricsJavaScriptFeature::GetInstance()->ScriptMessageReceived(
+      &fake_web_state, main_frame_message);
+
+  // Directly flush the tab helper to verify that the message was recorded.
+  tab_helper->FlushInteractionToNextPaintMetrics();
+
+  histogram_tester.ExpectUniqueTimeSample(
+      web_performance_metrics::kInteractionToNextPaintMainFrameHistogram,
+      base::Milliseconds(85), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      web_performance_metrics::kAggregateInteractionToNextPaintHistogram,
+      base::Milliseconds(85), 1);
+}
+
+// Tests that ScriptMessageReceived ignores INP messages when the killswitch is
+// disabled.
+TEST_F(WebPerformanceMetricsJavaScriptFeatureTest,
+       ScriptMessageReceived_InteractionToNextPaint_FeatureDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kIOSWebPerformanceMetricsINP);
+
+  base::HistogramTester histogram_tester;
+  web::FakeWebState fake_web_state;
+  WebPerformanceMetricsTabHelper::CreateForWebState(&fake_web_state);
+  WebPerformanceMetricsTabHelper* tab_helper =
+      WebPerformanceMetricsTabHelper::FromWebState(&fake_web_state);
+
+  base::DictValue main_frame_dict;
+  main_frame_dict.Set(web_performance_metrics::kMetricKey,
+                      web_performance_metrics::kInteractionToNextPaintMetric);
+  base::ListValue main_durations;
+  main_durations.Append(base::Milliseconds(85).InMillisecondsF());
+  main_frame_dict.Set(web_performance_metrics::kDurationsKey,
+                      std::move(main_durations));
+  main_frame_dict.Set(web_performance_metrics::kInteractionCountKey, 1.0);
+  main_frame_dict.Set(web_performance_metrics::kFrameIdKey, "main_1");
+  web::ScriptMessage main_frame_message(
+      std::make_unique<base::Value>(std::move(main_frame_dict)),
+      /*is_user_interacting=*/true, /*is_main_frame=*/true,
+      /*request_url=*/GURL("https://chromium.org"),
+      url::Origin::Create(GURL("https://chromium.org")));
+
+  WebPerformanceMetricsJavaScriptFeature::GetInstance()->ScriptMessageReceived(
+      &fake_web_state, main_frame_message);
+
+  tab_helper->FlushInteractionToNextPaintMetrics();
+
+  histogram_tester.ExpectTotalCount(
+      web_performance_metrics::kInteractionToNextPaintMainFrameHistogram, 0);
+  histogram_tester.ExpectTotalCount(
+      web_performance_metrics::kInteractionToNextPaintSubFrameHistogram, 0);
+  histogram_tester.ExpectTotalCount(
+      web_performance_metrics::kAggregateInteractionToNextPaintHistogram, 0);
+}
+
+// Tests that LogInteractionToNextPaint parses dictionary payloads and records
+// interaction timing data for both main frame and subframes, while ignoring
+// payloads that report no interactions.
+TEST_F(WebPerformanceMetricsJavaScriptFeatureTest, LogInteractionToNextPaint) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(kIOSWebPerformanceMetricsINP);
+
+  base::HistogramTester histogram_tester;
+  web::FakeWebState fake_web_state;
+  WebPerformanceMetricsTabHelper::CreateForWebState(&fake_web_state);
+
+  // 1. Direct call with main frame dictionary.
+  base::DictValue main_dict;
+  base::ListValue main_durations;
+  main_durations.Append(base::Milliseconds(110).InMillisecondsF());
+  main_dict.Set(web_performance_metrics::kDurationsKey,
+                std::move(main_durations));
+  main_dict.Set(web_performance_metrics::kInteractionCountKey, 1.0);
+  main_dict.Set(web_performance_metrics::kFrameIdKey, "main_frame_1");
+
+  WebPerformanceMetricsJavaScriptFeature::GetInstance()
+      ->LogInteractionToNextPaint(&fake_web_state, main_dict,
+                                  /*is_main_frame=*/true);
+
+  // 2. Direct call with subframe dictionary.
+  base::DictValue sub_dict;
+  base::ListValue sub_durations;
+  sub_durations.Append(base::Milliseconds(75).InMillisecondsF());
+  sub_dict.Set(web_performance_metrics::kDurationsKey,
+               std::move(sub_durations));
+  sub_dict.Set(web_performance_metrics::kInteractionCountKey, 1.0);
+  sub_dict.Set(web_performance_metrics::kFrameIdKey, "sub_frame_1");
+
+  WebPerformanceMetricsJavaScriptFeature::GetInstance()
+      ->LogInteractionToNextPaint(&fake_web_state, sub_dict,
+                                  /*is_main_frame=*/false);
+
+  // 3. Direct call with a missing interaction count (safely ignored). The frame
+  // id is distinct so that a regression dropping the early return would
+  // register an extra frame entry in the tab helper.
+  base::DictValue missing_count_dict;
+  missing_count_dict.Set(web_performance_metrics::kDurationsKey,
+                         base::ListValue());
+  missing_count_dict.Set(web_performance_metrics::kFrameIdKey,
+                         "missing_count_frame_1");
+  WebPerformanceMetricsJavaScriptFeature::GetInstance()
+      ->LogInteractionToNextPaint(&fake_web_state, missing_count_dict,
+                                  /*is_main_frame=*/false);
+
+  // 4. Direct call with an explicit zero interaction count (safely ignored).
+  base::DictValue zero_count_dict;
+  zero_count_dict.Set(web_performance_metrics::kDurationsKey,
+                      base::ListValue());
+  zero_count_dict.Set(web_performance_metrics::kInteractionCountKey, 0.0);
+  zero_count_dict.Set(web_performance_metrics::kFrameIdKey,
+                      "zero_count_frame_1");
+  WebPerformanceMetricsJavaScriptFeature::GetInstance()
+      ->LogInteractionToNextPaint(&fake_web_state, zero_count_dict,
+                                  /*is_main_frame=*/false);
+
+  // Trigger navigation flush.
+  web::FakeNavigationContext navigation_context;
+  fake_web_state.OnNavigationStarted(&navigation_context);
+
+  histogram_tester.ExpectUniqueTimeSample(
+      web_performance_metrics::kInteractionToNextPaintMainFrameHistogram,
+      base::Milliseconds(110), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      web_performance_metrics::kInteractionToNextPaintSubFrameHistogram,
+      base::Milliseconds(75), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      web_performance_metrics::kAggregateInteractionToNextPaintHistogram,
+      base::Milliseconds(110), 1);
+}
+
+// Tests that LogInteractionToNextPaint records the synthesized sub-threshold
+// duration when every interaction completed below WebKit's 16ms Event Timing
+// threshold, leaving the reported durations empty.
+TEST_F(WebPerformanceMetricsJavaScriptFeatureTest,
+       LogInteractionToNextPaintSubThreshold) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(kIOSWebPerformanceMetricsINP);
+
+  base::HistogramTester histogram_tester;
+  web::FakeWebState fake_web_state;
+  WebPerformanceMetricsTabHelper::CreateForWebState(&fake_web_state);
+
+  base::DictValue main_dict;
+  main_dict.Set(web_performance_metrics::kDurationsKey, base::ListValue());
+  main_dict.Set(web_performance_metrics::kInteractionCountKey, 5.0);
+  main_dict.Set(web_performance_metrics::kFrameIdKey, "main_frame_1");
+
+  WebPerformanceMetricsJavaScriptFeature::GetInstance()
+      ->LogInteractionToNextPaint(&fake_web_state, main_dict,
+                                  /*is_main_frame=*/true);
+
+  // Trigger navigation flush.
+  web::FakeNavigationContext navigation_context;
+  fake_web_state.OnNavigationStarted(&navigation_context);
+
+  histogram_tester.ExpectUniqueTimeSample(
+      web_performance_metrics::kInteractionToNextPaintMainFrameHistogram,
+      web_performance_metrics::kSubThresholdInteractionDuration, 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      web_performance_metrics::kAggregateInteractionToNextPaintHistogram,
+      web_performance_metrics::kSubThresholdInteractionDuration, 1);
+}
+
+class MockObserver : public WebPerformanceMetricsTabHelper::Observer {
+ public:
+  MOCK_METHOD(void,
+              OnFirstContentfulPaint,
+              (WebPerformanceMetricsTabHelper * tab_helper,
+               double absolute_first_contentful_paint),
+              (override));
 };
 
-struct TestCase {
-  TestParams params;
-  base::TimeDelta expected;
-};
+// Test that observers registered with WebPerformanceMetricsTabHelper receive
+// notifications when the aggregate First Contentful Paint is updated.
+TEST_F(WebPerformanceMetricsJavaScriptFeatureTest, TabHelperObserver) {
+  auto web_state = std::make_unique<web::FakeWebState>();
+  WebPerformanceMetricsTabHelper::CreateForWebState(web_state.get());
+  WebPerformanceMetricsTabHelper* tab_helper =
+      WebPerformanceMetricsTabHelper::FromWebState(web_state.get());
+  ASSERT_THAT(tab_helper, testing::NotNull());
 
-// Iterates over the test cases and validates the results against the
-// expected value for Aggregate First Contetnful Paint test caess.
-template <int N>
-void ValidateAggregateFirstContentfulPaintTestCases(
-    const TestCase (&test_cases)[N]) {
-  double absolute_aggregate_first_contentful_paint =
-      std::numeric_limits<double>::max();
+  MockObserver observer;
+  tab_helper->AddObserver(&observer);
 
-  // Stores the first subframe's absolute first contentful paint
-  // and uses it in the calculation of the aggregate first
-  // contentful paint which occurs on the appearance of the
-  // main frame.
-  for (const TestCase& test_case : test_cases) {
-    if (test_case.params.is_main_frame) {
-      base::TimeDelta aggregate_first_contentful_paint =
-          web_performance_metrics::CalculateAggregateFirstContentfulPaint(
-              absolute_aggregate_first_contentful_paint,
-              test_case.params.frame);
-      EXPECT_EQ(aggregate_first_contentful_paint, test_case.expected);
-    } else if (absolute_aggregate_first_contentful_paint ==
-               std::numeric_limits<double>::max()) {
-      absolute_aggregate_first_contentful_paint =
-          test_case.params.frame.absolute_time;
-    }
-  }
+  EXPECT_CALL(observer, OnFirstContentfulPaint(tab_helper, 200.0));
+  tab_helper->SetAggregateAbsoluteFirstContentfulPaint(200.0);
+
+  WebPerformanceMetricsJavaScriptFeature* feature =
+      WebPerformanceMetricsJavaScriptFeature::GetInstance();
+  EXPECT_CALL(observer, OnFirstContentfulPaint(tab_helper, 150.0)).Times(1);
+  feature->LogAggregateFirstContentfulPaint(web_state.get(), 100.0, 50.0, true);
+
+  tab_helper->RemoveObserver(&observer);
 }
 
-}  // namespace
-
-// Simulates the event where a subframe loads before the main frame
-// and has a faster first contentful paint.
+// Test that LogAggregateFirstContentfulPaint updates the stored aggregate
+// FCP time when a main frame reports an earlier absolute paint time.
 TEST_F(WebPerformanceMetricsJavaScriptFeatureTest,
-       AggregateFirstContentfulPaintWithSubframeLoadingFirst) {
-  static const TestCase kTestCases[] = {
-      {{{160, 10, 170}, false}, base::TimeDelta::Max()},
-      {{{150, 30, 180}, true}, base::Milliseconds(20)}};
-  ValidateAggregateFirstContentfulPaintTestCases(kTestCases);
-}
+       LogAggregateFirstContentfulPaintUpdatesAggregate) {
+  auto web_state = std::make_unique<web::FakeWebState>();
+  WebPerformanceMetricsTabHelper::CreateForWebState(web_state.get());
+  WebPerformanceMetricsTabHelper* tab_helper =
+      WebPerformanceMetricsTabHelper::FromWebState(web_state.get());
+  ASSERT_THAT(tab_helper, testing::NotNull());
 
-// Simulates the event where the mainframe loads before the subframe
-// and has a faster first contentful paint.
-TEST_F(WebPerformanceMetricsJavaScriptFeatureTest,
-       AggregateFirstContentfulPaintWithMainFrameLoadingFirst) {
-  static const TestCase kTestCases[] = {
-      {{{100, 40, 140}, true}, base::Milliseconds(40)},
-      {{{250, 50, 300}, false}, base::TimeDelta::Max()}};
-  ValidateAggregateFirstContentfulPaintTestCases(kTestCases);
-}
+  // Set initial aggregate
+  tab_helper->SetAggregateAbsoluteFirstContentfulPaint(200.0);
 
-// Simulates the event where the mainframe loads before the subframe
-// and a slower first contentful paint.
-TEST_F(WebPerformanceMetricsJavaScriptFeatureTest,
-       AggregateFirstContentfulPaintWithOnlyMainFrame) {
-  static const TestCase kTestCases[] = {
-      {{{100, 40, 140}, true}, base::Milliseconds(40)}};
-  ValidateAggregateFirstContentfulPaintTestCases(kTestCases);
-}
+  WebPerformanceMetricsJavaScriptFeature* feature =
+      WebPerformanceMetricsJavaScriptFeature::GetInstance();
 
-// Tests the function responsible for calculating the
-// absolute first contentful paint time.
-TEST_F(WebPerformanceMetricsJavaScriptFeatureTest,
-       AbsoluteFirstContentfulPaint) {
-  static const TestCase kTestCases[] = {
-      {{{100, 40, 140}, true}, base::Milliseconds(140)},
-      {{{120, 30, 150}, true}, base::Milliseconds(150)},
-      {{{0, 90, 90}, true}, base::Milliseconds(90)},
-      {{{100, 220, 320}, true}, base::Milliseconds(320)}};
+  // Main frame reports FCP earlier than current aggregate (150 < 200)
+  // navigation_start = 100, relative_fcp = 50 -> absolute_fcp = 150
+  feature->LogAggregateFirstContentfulPaint(web_state.get(), 100.0, 50.0, true);
 
-  for (const TestCase& test_case : kTestCases) {
-    base::TimeDelta result = base::Milliseconds(
-        web_performance_metrics::CalculateAbsoluteFirstContentfulPaint(
-            test_case.params.frame.navigation_start_time,
-            test_case.params.frame.relative_time));
-    EXPECT_EQ(result, test_case.expected);
-  }
+  EXPECT_DOUBLE_EQ(tab_helper->GetAggregateAbsoluteFirstContentfulPaint(),
+                   150.0);
+
+  // Main frame reports FCP later than current aggregate (180 > 150)
+  // navigation_start = 100, relative_fcp = 80 -> absolute_fcp = 180
+  feature->LogAggregateFirstContentfulPaint(web_state.get(), 100.0, 80.0, true);
+
+  // Should NOT be updated because 180 > 150
+  EXPECT_DOUBLE_EQ(tab_helper->GetAggregateAbsoluteFirstContentfulPaint(),
+                   150.0);
 }

@@ -10,7 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/run_loop.h"
-#include "components/history/core/browser/features.h"
+#include "base/test/run_until.h"
 #include "content/browser/back_forward_cache/back_forward_cache_metrics.h"
 #include "content/browser/renderer_host/debug_urls.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
@@ -33,6 +33,7 @@
 #include "net/storage_access_api/status.h"
 #include "net/url_request/redirect_info.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
+#include "services/network/public/cpp/resource_request_body.h"
 #include "services/network/public/mojom/fetch_api.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/blink/public/common/chrome_debug_urls.h"
@@ -165,8 +166,9 @@ RenderFrameHost* NavigationSimulator::NavigateAndFailFromBrowser(
   auto simulator =
       NavigationSimulator::CreateBrowserInitiated(url, web_contents);
   simulator->Fail(net_error_code);
-  if (net_error_code == net::ERR_ABORTED)
+  if (net_error_code == net::ERR_ABORTED) {
     return nullptr;
+  }
   simulator->CommitErrorPage();
   return simulator->GetFinalRenderFrameHost();
 }
@@ -181,8 +183,9 @@ RenderFrameHost* NavigationSimulator::ReloadAndFail(WebContents* web_contents,
                                                                web_contents);
   simulator->SetReloadType(ReloadType::NORMAL);
   simulator->Fail(net_error_code);
-  if (net_error_code == net::ERR_ABORTED)
+  if (net_error_code == net::ERR_ABORTED) {
     return nullptr;
+  }
   simulator->CommitErrorPage();
   return simulator->GetFinalRenderFrameHost();
 }
@@ -201,8 +204,9 @@ RenderFrameHost* NavigationSimulator::GoToOffsetAndFail(
   auto simulator = NavigationSimulator::CreateHistoryNavigation(
       offset, web_contents, false /* is_renderer_initiated */);
   simulator->Fail(net_error_code);
-  if (net_error_code == net::ERR_ABORTED)
+  if (net_error_code == net::ERR_ABORTED) {
     return nullptr;
+  }
   simulator->CommitErrorPage();
   return simulator->GetFinalRenderFrameHost();
 }
@@ -215,8 +219,9 @@ RenderFrameHost* NavigationSimulator::NavigateAndFailFromDocument(
   auto simulator = NavigationSimulator::CreateRendererInitiated(
       original_url, render_frame_host);
   simulator->Fail(net_error_code);
-  if (net_error_code == net::ERR_ABORTED)
+  if (net_error_code == net::ERR_ABORTED) {
     return nullptr;
+  }
   simulator->CommitErrorPage();
   return simulator->GetFinalRenderFrameHost();
 }
@@ -345,8 +350,9 @@ NavigationSimulatorImpl::CreateFromPendingInFrame(
   CHECK(request);
 
   // Simulate the BeforeUnload completion callback if needed.
-  if (request->state() == NavigationRequest::WAITING_FOR_RENDERER_RESPONSE)
+  if (request->state() == NavigationRequest::WAITING_FOR_RENDERER_RESPONSE) {
     test_frame_host->SimulateBeforeUnloadCompleted(true /* proceed */);
+  }
 
   auto simulator = base::WrapUnique(new NavigationSimulatorImpl(
       GURL(), request->browser_initiated(),
@@ -383,8 +389,9 @@ NavigationSimulatorImpl::NavigationSimulatorImpl(
 
   // For renderer-initiated navigation, the RenderFrame must be initialized. Do
   // it if it hasn't happened yet.
-  if (!browser_initiated)
+  if (!browser_initiated) {
     render_frame_host->InitializeRenderFrameIfNeeded();
+  }
 
   if (render_frame_host && render_frame_host->GetParent()) {
     transition_ = ui::PAGE_TRANSITION_MANUAL_SUBFRAME;
@@ -471,22 +478,27 @@ void NavigationSimulatorImpl::Start() {
       << "NavigationSimulatorImpl::Start should only be called once.";
 
   if (browser_initiated_) {
-    if (!SimulateBrowserInitiatedStart())
+    if (!SimulateBrowserInitiatedStart()) {
       return;
+    }
   } else {
-    if (!SimulateRendererInitiatedStart())
+    if (!SimulateRendererInitiatedStart()) {
       return;
+    }
   }
   state_ = STARTED;
 
   CHECK(request_);
-  if (blink::IsRendererDebugURL(navigation_url_))
+  if (blink::IsRendererDebugURL(navigation_url_)) {
     return;
-  if (session_history_offset_)
+  }
+  if (session_history_offset_) {
     return;
+  }
 
-  if (!NeedsThrottleChecks())
+  if (!NeedsThrottleChecks()) {
     return;
+  }
 
   MaybeWaitForThrottleChecksComplete(base::BindOnce(
       &NavigationSimulatorImpl::StartComplete, weak_factory_.GetWeakPtr()));
@@ -510,8 +522,9 @@ void NavigationSimulatorImpl::Redirect(const GURL& new_url) {
 
   if (state_ < STARTED) {
     Start();
-    if (state_ == FAILED)
+    if (state_ == FAILED) {
       return;
+    }
   }
 
   navigation_url_ = new_url;
@@ -609,8 +622,9 @@ void NavigationSimulatorImpl::ReadyToCommit() {
 
       // The navigation has failed or already finished for prerendered page
       // activation.
-      if (state_ == FAILED || state_ == FINISHED)
+      if (state_ == FAILED || state_ == FINISHED) {
         return;
+      }
     }
   }
 
@@ -623,9 +637,10 @@ void NavigationSimulatorImpl::ReadyToCommit() {
   }
 
   response_headers_->SetHeader("Content-Type", contents_mime_type_);
-  if (!supports_loading_mode_header_.empty())
+  if (!supports_loading_mode_header_.empty()) {
     response_headers_->SetHeader("Supports-Loading-Mode",
                                  supports_loading_mode_header_);
+  }
   PrepareCompleteCallbackOnRequest();
   request_->set_ready_to_commit_callback_for_testing(
       base::BindOnce(&NavigationSimulatorImpl::ReadyToCommitComplete,
@@ -704,8 +719,9 @@ void NavigationSimulatorImpl::WillProcessResponseComplete() {
 void NavigationSimulatorImpl::ReadyToCommitComplete() {
   // If the commit was deferred, this completes from a RunLoop wait so exit it
   // now.
-  if (wait_closure_)
+  if (wait_closure_) {
     std::move(wait_closure_).Run();
+  }
   state_ = READY_TO_COMMIT;
 }
 
@@ -721,8 +737,9 @@ void NavigationSimulatorImpl::Commit() {
 
   if (state_ < READY_TO_COMMIT) {
     ReadyToCommit();
-    if (state_ == FAILED || state_ == FINISHED)
+    if (state_ == FAILED || state_ == FINISHED) {
       return;
+    }
   }
 
   // Keep a pointer to the current RenderFrameHost that may be pending deletion
@@ -741,8 +758,9 @@ void NavigationSimulatorImpl::Commit() {
   // If the frame is not alive we do not displatch Unload ACK. CommitPending()
   // may be called immediately and delete the old RenderFrameHost, so we need to
   // record that now while we can still access the object.
-  if (!previous_rfh->IsRenderFrameLive())
+  if (!previous_rfh->IsRenderFrameLive()) {
     drop_unload_ack_ = true;
+  }
 
   if (same_document_) {
     browser_interface_broker_receiver_.reset();
@@ -773,11 +791,13 @@ void NavigationSimulatorImpl::Commit() {
   loading_scenario_ =
       TestRenderFrameHost::LoadingScenario::NewDocumentNavigation;
   state_ = FINISHED;
-  if (!keep_loading_)
+  if (!keep_loading_) {
     StopLoading();
+  }
 
-  if (!blink::IsRendererDebugURL(navigation_url_))
+  if (!blink::IsRendererDebugURL(navigation_url_)) {
     CHECK_EQ(1, num_did_finish_navigation_called_);
+  }
 }
 
 void NavigationSimulatorImpl::AbortCommit() {
@@ -787,8 +807,9 @@ void NavigationSimulatorImpl::AbortCommit() {
          "NavigationSimulatorImpl::CommitErrorPage.";
   if (state_ < READY_TO_COMMIT) {
     ReadyToCommit();
-    if (state_ == FINISHED)
+    if (state_ == FINISHED) {
       return;
+    }
   }
 
   CHECK(render_frame_host_)
@@ -833,8 +854,9 @@ void NavigationSimulatorImpl::Fail(int error_code) {
          "navigation has finished";
   CHECK(!blink::IsRendererDebugURL(navigation_url_));
 
-  if (state_ == INITIALIZATION)
+  if (state_ == INITIALIZATION) {
     Start();
+  }
 
   state_ = FAILED;
 
@@ -893,6 +915,22 @@ void NavigationSimulatorImpl::CommitErrorPage() {
       << "NavigationSimulatorImpl::CommitErrorPage cannot be called after the "
          "navigation has finished";
 
+  // Navigations that are blocked by a NavigationThrottle do not go through
+  // FailComplete(), which is where the RenderFrameHost committing the error
+  // page is picked up for navigations failed via Fail(). Note that blocking a
+  // navigation in WillStartRequest fails it asynchronously, see
+  // NavigationRequest::OnStartChecksComplete(), so the RenderFrameHost may not
+  // have been selected yet.
+  CHECK(base::test::RunUntil([&]() {
+    return request_ && request_->HasRenderFrameHost();
+  })) << "Timed out waiting for the error page's RenderFrameHost";
+
+  // Update the RenderFrameHost now that we know which one will commit the
+  // error page. It may differ from the one selected for the original
+  // navigation, e.g. when error page isolation is enabled.
+  render_frame_host_ =
+      static_cast<TestRenderFrameHost*>(request_->GetRenderFrameHost());
+
   // Keep a pointer to the current RenderFrameHost that may be pending deletion
   // after commit.
   // RenderDocument: The |previous_rfh| might also be immediately deleted after
@@ -911,8 +949,9 @@ void NavigationSimulatorImpl::CommitErrorPage() {
   // If the frame is not alive we do not displatch Unload ACK. CommitPending()
   // may be called immediately and delete the old RenderFrameHost, so we need to
   // record that now while we can still access the object.
-  if (!previous_rfh->IsRenderFrameLive())
+  if (!previous_rfh->IsRenderFrameLive()) {
     drop_unload_ack_ = true;
+  }
 
   auto params = BuildDidCommitProvisionalLoadParams(
       false /* same_document */, true /* failed_navigation */,
@@ -924,8 +963,9 @@ void NavigationSimulatorImpl::CommitErrorPage() {
   SimulateUnloadCompletionCallbackForPreviousFrameIfNeeded(previous_rfh);
 
   state_ = FINISHED;
-  if (!keep_loading_)
+  if (!keep_loading_) {
     StopLoading();
+  }
 
   CHECK_EQ(1, num_did_finish_navigation_called_);
 }
@@ -968,8 +1008,9 @@ void NavigationSimulatorImpl::CommitSameDocument() {
   loading_scenario_ =
       TestRenderFrameHost::LoadingScenario::kSameDocumentNavigation;
   state_ = FINISHED;
-  if (!keep_loading_)
+  if (!keep_loading_) {
     StopLoading();
+  }
 
   CHECK_EQ(1, num_did_start_navigation_called_);
   CHECK_EQ(1, num_did_finish_navigation_called_);
@@ -1035,14 +1076,25 @@ void NavigationSimulatorImpl::SetReloadType(ReloadType reload_type) {
       << "The reload_type parameter cannot be set for "
          "session history navigations";
   reload_type_ = reload_type;
-  if (reload_type_ != ReloadType::NONE)
+  if (reload_type_ != ReloadType::NONE) {
     transition_ = ui::PAGE_TRANSITION_RELOAD;
+  }
 }
 
 void NavigationSimulatorImpl::SetMethod(const std::string& method) {
   CHECK_EQ(INITIALIZATION, state_) << "The method parameter cannot "
                                       "be set after the navigation has started";
   initial_method_ = method;
+}
+
+void NavigationSimulatorImpl::SetResourceRequestBody(
+    scoped_refptr<network::ResourceRequestBody> resource_request_body) {
+  CHECK_EQ(INITIALIZATION, state_) << "The resource request body cannot be set "
+                                      "after the navigation has started";
+  resource_request_body_ = std::move(resource_request_body);
+  if (resource_request_body_) {
+    post_id_ = resource_request_body_->identifier();
+  }
 }
 
 void NavigationSimulatorImpl::SetIsFormSubmission(bool is_form_submission) {
@@ -1186,8 +1238,10 @@ void NavigationSimulatorImpl::BrowserInitiatedStartAndWaitBeforeUnload() {
       load_url_params.should_replace_current_entry =
           should_replace_current_entry_;
       load_url_params.initiator_origin = initiator_origin_;
-      if (initial_method_ == "POST")
+      if (initial_method_ == "POST") {
         load_url_params.load_type = NavigationController::LOAD_TYPE_HTTP_POST;
+        load_url_params.post_data = resource_request_body_;
+      }
 
       web_contents_->GetController().LoadURLWithParams(load_url_params);
     }
@@ -1226,10 +1280,12 @@ void NavigationSimulatorImpl::DidStartNavigation(
     NavigationHandle* navigation_handle) {
   // Check if this navigation is the one we're simulating.
   NavigationRequest* request = NavigationRequest::From(navigation_handle);
-  if (request_ && request_ != request)
+  if (request_ && request_ != request) {
     return;
-  if (request->frame_tree_node() != frame_tree_node_)
+  }
+  if (request->frame_tree_node() != frame_tree_node_) {
     return;
+  }
 
   request_ = request;
   num_did_start_navigation_called_++;
@@ -1245,20 +1301,23 @@ void NavigationSimulatorImpl::DidStartNavigation(
   RegisterTestThrottle();
   PrepareCompleteCallbackOnRequest();
 
-  if (did_start_navigation_closure_)
+  if (did_start_navigation_closure_) {
     std::move(did_start_navigation_closure_).Run();
+  }
 }
 
 void NavigationSimulatorImpl::DidRedirectNavigation(
     NavigationHandle* navigation_handle) {
-  if (request_ == navigation_handle)
+  if (request_ == navigation_handle) {
     num_did_redirect_navigation_called_++;
+  }
 }
 
 void NavigationSimulatorImpl::ReadyToCommitNavigation(
     NavigationHandle* navigation_handle) {
-  if (request_ && navigation_handle == request_)
+  if (request_ && navigation_handle == request_) {
     num_ready_to_commit_called_++;
+  }
 }
 
 void NavigationSimulatorImpl::DidFinishNavigation(
@@ -1283,14 +1342,16 @@ void NavigationSimulatorImpl::DidFinishNavigation(
       // CommitPending() may be called immediately and delete the old
       // RenderFrameHost, so we need to record that now while we can still
       // access the object.
-      if (!previous_rfh->IsRenderFrameLive())
+      if (!previous_rfh->IsRenderFrameLive()) {
         drop_unload_ack_ = true;
+      }
       SimulateUnloadCompletionCallbackForPreviousFrameIfNeeded(previous_rfh);
       state_ = FINISHED;
     }
     request_ = nullptr;
-    if (was_aborted_prior_to_ready_to_commit_)
+    if (was_aborted_prior_to_ready_to_commit_) {
       CHECK_EQ(net::ERR_ABORTED, request->GetNetErrorCode());
+    }
   }
 }
 
@@ -1311,8 +1372,9 @@ void NavigationSimulatorImpl::OnWillProcessResponse() {
 }
 
 bool NavigationSimulatorImpl::SimulateBrowserInitiatedStart() {
-  if (state_ == INITIALIZATION)
+  if (state_ == INITIALIZATION) {
     BrowserInitiatedStartAndWaitBeforeUnload();
+  }
 
   // Simulate the BeforeUnload completion callback if needed.
   NavigationRequest* request = frame_tree_node_->navigation_request();
@@ -1385,12 +1447,24 @@ bool NavigationSimulatorImpl::SimulateRendererInitiatedStart() {
     return true;
   }
 
+  blink::InitiatorStateToken initiator_state_token =
+      initiator_frame_host_
+          ? static_cast<RenderFrameHostImpl*>(initiator_frame_host_)
+                ->current_initiator_state_token()
+          : render_frame_host_->current_initiator_state_token();
+  blink::DocumentToken initiator_document_token =
+      initiator_frame_host_
+          ? static_cast<RenderFrameHostImpl*>(initiator_frame_host_)
+                ->GetDocumentToken()
+          : render_frame_host_->GetDocumentToken();
+
   blink::mojom::BeginNavigationParamsPtr begin_params =
       blink::mojom::BeginNavigationParams::New(
           initiator_frame_host_
               ? std::make_optional(initiator_frame_host_->GetFrameToken())
               : std::nullopt,
-          headers_, load_flags_, skip_service_worker_, request_context_type_,
+          initiator_state_token, initiator_document_token, headers_,
+          load_flags_, skip_service_worker_, request_context_type_,
           mixed_content_context_type_, is_form_submission_,
           false /* was_initiated_by_link_click */,
           blink::mojom::ForceHistoryPush::kNo, searchable_form_url_,
@@ -1404,6 +1478,7 @@ bool NavigationSimulatorImpl::SimulateRendererInitiatedStart() {
           has_user_gesture_, false /* started_by_ad */,
           false /* is_container_initiated */, false /* has_rel_opener */,
           std::nullopt /* script_tool_invocation_id */,
+          /*script_injector_host=*/"",
 
           false /*vivaldi_from_trusted_event*/);
   auto common_params = blink::CreateCommonNavigationParams();
@@ -1413,6 +1488,7 @@ bool NavigationSimulatorImpl::SimulateRendererInitiatedStart() {
   common_params->url = navigation_url_;
   common_params->initiator_origin = initiator_origin_.value();
   common_params->method = initial_method_;
+  common_params->post_data = resource_request_body_;
   common_params->referrer = referrer_.Clone();
   common_params->transition = transition_;
   common_params->navigation_type =
@@ -1425,6 +1501,9 @@ bool NavigationSimulatorImpl::SimulateRendererInitiatedStart() {
   common_params->href_translate = href_translate_;
   common_params->request_destination =
       network::mojom::RequestDestination::kDocument;
+  if (source_location_) {
+    common_params->source_location = source_location_.Clone();
+  }
 
   mojo::PendingAssociatedRemote<mojom::NavigationClient>
       navigation_client_remote;
@@ -1439,8 +1518,9 @@ bool NavigationSimulatorImpl::SimulateRendererInitiatedStart() {
       render_frame_host_->frame_tree_node()->navigation_request();
 
   // The request failed synchronously.
-  if (!request)
+  if (!request) {
     return false;
+  }
 
   // `request_` may not have been set by DidStartNavigation() yet, due to
   // either:
@@ -1469,13 +1549,15 @@ void NavigationSimulatorImpl::MaybeWaitForThrottleChecksComplete(
   }
 
   throttle_checks_complete_closure_ = std::move(complete_closure);
-  if (auto_advance_)
+  if (auto_advance_) {
     Wait();
+  }
 }
 
 void NavigationSimulatorImpl::MaybeWaitForReadyToCommitCheckComplete() {
-  if (state_ >= READY_TO_COMMIT || !auto_advance_)
+  if (state_ >= READY_TO_COMMIT || !auto_advance_) {
     return;
+  }
 
   CHECK(!wait_closure_);
   base::RunLoop run_loop;
@@ -1485,8 +1567,9 @@ void NavigationSimulatorImpl::MaybeWaitForReadyToCommitCheckComplete() {
 
 void NavigationSimulatorImpl::Wait() {
   CHECK(!wait_closure_);
-  if (!IsDeferred())
+  if (!IsDeferred()) {
     return;
+  }
   base::RunLoop run_loop;
   wait_closure_ = run_loop.QuitClosure();
   run_loop.Run();
@@ -1501,10 +1584,12 @@ bool NavigationSimulatorImpl::OnThrottleChecksComplete(
   }
   CHECK(!last_throttle_check_result_);
   last_throttle_check_result_ = result;
-  if (wait_closure_)
+  if (wait_closure_) {
     std::move(wait_closure_).Run();
-  if (throttle_checks_complete_closure_)
+  }
+  if (throttle_checks_complete_closure_) {
     std::move(throttle_checks_complete_closure_).Run();
+  }
   return false;
 }
 
@@ -1594,6 +1679,11 @@ NavigationSimulatorImpl::BuildDidCommitProvisionalLoadParams(
   if (frame_tree_node_->IsMainFrame() && request_) {
     params->transition =
         ui::PageTransitionFromInt(request_->common_params().transition);
+    if (ui::PageTransitionCoreTypeIs(params->transition,
+                                     ui::PAGE_TRANSITION_LINK) &&
+        request_->common_params().post_data) {
+      params->transition = ui::PAGE_TRANSITION_FORM_SUBMIT;
+    }
   } else if (!params->did_create_new_entry &&
              PageTransitionCoreTypeIs(transition_,
                                       ui::PAGE_TRANSITION_MANUAL_SUBFRAME)) {
@@ -1609,22 +1699,20 @@ NavigationSimulatorImpl::BuildDidCommitProvisionalLoadParams(
   params->navigation_token = request_
                                  ? request_->commit_params().navigation_token
                                  : base::UnguessableToken::Create();
-  params->post_id = post_id_;
 
   params->method = request_ ? request_->common_params().method : "GET";
+  params->post_id = -1;
+  if (params->method == "POST") {
+    params->post_id = post_id_;
+  }
 
   if (failed_navigation) {
     params->url_is_unreachable = true;
     params->should_update_history = false;
-  } else if (same_document) {
-    params->should_update_history = true;
   } else {
     // TODO(crbug.com/40161149): Reconsider how we calculate
     // should_update_history.
-    bool are_404_navigations_saved_in_history =
-        base::FeatureList::IsEnabled(history::kVisitedLinksOn404);
-    params->should_update_history = are_404_navigations_saved_in_history ||
-                                    response_headers_->response_code() != 404;
+    params->should_update_history = true;
   }
 
   // This mirrors the calculation in
@@ -1669,8 +1757,9 @@ NavigationSimulatorImpl::BuildDidCommitProvisionalLoadParams(
   }
 
   // Simulate embedding token creation.
-  if (!same_document)
+  if (!same_document) {
     params->embedding_token = base::UnguessableToken::Create();
+  }
 
   params->page_state = page_state_.value_or(
       blink::PageState::CreateForTestingWithSequenceNumbers(
@@ -1684,8 +1773,6 @@ NavigationSimulatorImpl::BuildDidCommitProvisionalLoadParams(
 
   params->insecure_request_policy = insecure_request_policy_;
   params->insecure_navigations_set = insecure_navigations_set_;
-  params->has_potentially_trustworthy_unique_origin =
-      has_potentially_trustworthy_unique_origin_;
 
   params->commit_navigation_start = base::TimeTicks::Now();
   params->commit_navigation_end = base::TimeTicks::Now();
@@ -1707,19 +1794,23 @@ void NavigationSimulatorImpl::
         RenderFrameHostImpl* previous_rfh) {
   // Do not dispatch mojo::AgentSchedulingGroupHost::DidUnloadRenderFrame if the
   // navigation was committed in the same RenderFrameHost.
-  if (previous_rfh == render_frame_host_)
+  if (previous_rfh == render_frame_host_) {
     return;
-  if (drop_unload_ack_)
+  }
+  if (drop_unload_ack_) {
     return;
+  }
   // The previous RenderFrameHost is not live, we will not attempt to unload
   // it.
-  if (!previous_rfh->IsRenderFrameLive())
+  if (!previous_rfh->IsRenderFrameLive()) {
     return;
+  }
   // The previous RenderFrameHost entered the back-forward cache and hasn't been
   // requested to unload. The browser process do not expect
   // mojo::AgentSchedulingGroupHost::DidUnloadRenderFrame.
-  if (previous_rfh->IsInBackForwardCache())
+  if (previous_rfh->IsInBackForwardCache()) {
     return;
+  }
   previous_rfh->OnUnloadACK();
 }
 

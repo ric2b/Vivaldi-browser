@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Toon spelling en grammatica</translation>
 <translation id="159359590073980872">Afbeeldingencache</translation>
 <translation id="1601560923496285236">Toepassen</translation>
-<translation id="1603914832182249871">(Privé)</translation>
 <translation id="1627276047960621195">Bestandsdescriptors</translation>
 <translation id="166278006618318542">Algoritme van openbare sleutel van entiteit</translation>
 <translation id="1682548588986054654">Nieuw privévenster</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Hiermee wordt ook bepaald welke pagina wordt weergegeven wanneer je vanuit het adresveld zoekt.</translation>
 <translation id="174123615272205933">Aangepast</translation>
 <translation id="1744108098763830590">achtergrondpagina</translation>
-<translation id="176587472219019965">&amp;Nieuw venster</translation>
 <translation id="1769104665586091481">Koppeling openen in nieuw &amp;venster</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Weergaven inspecteren</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Papierformaat</translation>
 <translation id="2322193970951063277">Kop- en voettekst</translation>
 <translation id="2326931316514688470">App ve&amp;rnieuwen</translation>
-<translation id="2327492829706409234">App inschakelen</translation>
 <translation id="2348176352564285430">App: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Deze extensie wordt binnenkort mogelijk niet meer ondersteund}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Tekst vervangen</translation>
 <translation id="265390580714150011">Veldwaarde</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Opnieuw inschakelen</translation>
 <translation id="2719936478972253983">De volgende cookies zijn geblokkeerd</translation>
 <translation id="2721037002783622288">Afbeelding &amp;zoeken met <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Controleer grammatica met spelling</translation>
 <translation id="2785873697295365461">Bestandsdescriptors</translation>
 <translation id="2825758591930162672">Openbare sleutel van entiteit</translation>
-<translation id="2850541429955027218">Thema toevoegen</translation>
 <translation id="2881076733170862447">Wanneer je op de extensie klikt</translation>
 <translation id="2889064240420137087">Koppeling openen met...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> kan niet communiceren met deze printer. Controleer of de printer is aangesloten en probeer het opnieuw.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Selecteer de hoofddirectory van de extensie die je wilt inpakken. Als je een extensie wilt bijwerken, selecteer je ook het privésleutelbestand om dit opnieuw te gebruiken.</translation>
 <translation id="3275778913554317645">Openen als venster</translation>
 <translation id="3280237271814976245">&amp;Opslaan als...</translation>
-<translation id="3285322247471302225">Nieuwe &amp;tab</translation>
 <translation id="329838636886466101">Herstellen</translation>
 <translation id="33022249435934718">GDI-handles</translation>
 <translation id="3303818374450886607">Aantal</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Terug</translation>
 <translation id="3855441664322950881">Extensie packen</translation>
 <translation id="3858860766373142691">Naam</translation>
+<translation id="3860292630623580294">(Privé)</translation>
 <translation id="3861977424605124250">Tonen bij opstarten</translation>
 <translation id="3867944738977021751">Certificaatvelden</translation>
-<translation id="3905761538810670789">App repareren</translation>
-<translation id="3908501907586732282">Extensie inschakelen</translation>
 <translation id="3909701002594999354">Alle &amp;besturingsknoppen tonen</translation>
 <translation id="3909791450649380159">&amp;Knippen</translation>
-<translation id="3927932062596804919">Weigeren</translation>
 <translation id="3936390757709632190">Audio &amp;openen in nieuwe tab</translation>
 <translation id="3943582379552582368">&amp;Terug</translation>
 <translation id="3948116654032448504">&amp;Afbeelding zoeken met <ph name="SEARCH_ENGINE" /></translation>
@@ -207,7 +199,7 @@
 <translation id="4131410914670010031">Zwart/wit</translation>
 <translation id="4165986682804962316">Website-instellingen</translation>
 <translation id="4170314459383239649">Wissen bij het verlaten</translation>
-<translation id="4200983522494130825">Nieuwe &amp;tab</translation>
+<translation id="4200983522494130825">Nieuw &amp;tabblad</translation>
 <translation id="4225397296022057997">Op alle websites</translation>
 <translation id="4242245038391716252">Gedownload door extensie: &lt;a href="<ph name="URL" />"&gt;<ph name="EXTENSION" />&lt;/a&gt;</translation>
 <translation id="4256316378292851214">&amp;Video opslaan als...</translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Apps en extensies kunnen alleen worden aangepast door de beheerder (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Een extensie heeft de pagina gewijzigd die wordt weergegeven wanneer je een nieuwe tab opent.</translation>
 <translation id="4643612240819915418">Video &amp;openen in nieuwe tab</translation>
-<translation id="4644205769234414680">Toestaan in privémodus</translation>
 <translation id="4654801841330730814">Alles</translation>
 <translation id="4677772697204437347">GPU-geheugen</translation>
 <translation id="4681930562518940301">Oorspronkelijke &amp;afbeelding openen in nieuwe tab</translation>
@@ -244,7 +235,7 @@
 <translation id="4840096453115567876">Privémodus toch stoppen?</translation>
 <translation id="4885692421645694729">Deze extensie heeft geen extra toegang tot de website</translation>
 <translation id="488785315393301722">Details weergeven</translation>
-<translation id="4895799941222633551">&amp;Snelkoppeling maken…</translation>
+<translation id="4895799941222633551">&amp;Snelkoppeling aanmaken…</translation>
 <translation id="4912643508233590958">Activeringen vanuit inactief</translation>
 <translation id="49265687513387605">Kan scherm niet casten. Controleer of je het bericht voor het delen van je scherm hebt bevestigd.</translation>
 <translation id="4927753642311223124">Hier is niets te zien.</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Pagina's</translation>
 <translation id="49896407730300355">Linksom &amp;draaien</translation>
 <translation id="4989966318180235467">Achtergrondpagina inspecteren</translation>
-<translation id="5027562294707732951">Extensie toevoegen</translation>
 <translation id="5039804452771397117">Toestaan</translation>
 <translation id="5057110919553308744">Wanneer je op de extensie klikt</translation>
 <translation id="5059526285558225588">Kies wat je wilt delen</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Geen</translation>
 <translation id="5370819323174483825">Ve&amp;rnieuwen</translation>
 <translation id="5398572795982417028">Paginaverwijzing valt buiten bereik, limiet is <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">&amp;Snelkoppeling maken…</translation>
 <translation id="5425042808445046667">Doorgaan met downloaden</translation>
 <translation id="5427459444770871191">Rechtsom &amp;draaien</translation>
 <translation id="5431318178759467895">Kleur</translation>
-<translation id="5485102783864353244">App toevoegen</translation>
 <translation id="5486561344817861625">Browserherstart simuleren</translation>
 <translation id="5509693895992845810">Opslaan &amp;als...</translation>
 <translation id="5542132724887566711">Profiel</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Openen in <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Je wachtwoord opslaan</translation>
 <translation id="6691936601825168937">&amp;Vooruit</translation>
+<translation id="6777775718361680843">Toestaan in privémodus</translation>
 <translation id="6786747875388722282">Extensies</translation>
 <translation id="6787839852456839824">Sneltoetsen</translation>
 <translation id="6812841287760418429">Wijzigingen behouden</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Koppeling openen in nieuwe &amp;tab</translation>
 <translation id="6892812721183419409">Koppeling openen als <ph name="USER" /></translation>
 <translation id="6900284862687837908">Achtergrond-app: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Extensies beheren</translation>
 <translation id="6945221475159498467">Selecteren</translation>
 <translation id="6955446738988643816">Pop-up inspecteren</translation>
-<translation id="6970856801391541997">Specifieke pagina's afdrukken</translation>
 <translation id="6991665348624301627">Selecteer een bestemming</translation>
 <translation id="7005848115657603926">Ongeldig paginabereik, gebruik <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Marge onderkant</translation>
@@ -426,6 +413,7 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8071432093239591881">Afdrukken als afbeelding</translation>
 <translation id="8118448640060360549">{EXTENSIONS_COUNT,plural, =1{# bookmark}other{# bookmarks}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" /> kB</translation>
+<translation id="8137559199583651773">Uitbreidingen beheren</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD,plural,
           =1{Download wordt uitgevoerd} other {Downloads worden uitgevoerd}}</translation>
 <translation id="8230134520748321204">Wachtwoord opslaan voor <ph name="ORIGIN" />?</translation>
@@ -479,7 +467,6 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="9170848237812810038">Ongedaan &amp;maken</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" toegevoegd</translation>
 <translation id="9218430445555521422">Instellen als standaard</translation>
-<translation id="93766956588638423">Extensie repareren</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Browsegegevens verwijderen</translation>
 <translation id="994289308992179865">&amp;Herhalen</translation>

@@ -25,7 +25,7 @@ const UIStrings = {
   endpointsDescription: 'Here you will find the list of endpoints that receive the reports',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/application/components/EndpointsGrid.ts', UIStrings);
-export const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
+export const i18nString: i18n.LocalizeString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 
 const {render, html} = Lit;
 
@@ -71,7 +71,8 @@ export const DEFAULT_VIEW = (input: ViewInput, output: undefined, target: HTMLEl
 type View = typeof DEFAULT_VIEW;
 
 export class EndpointsGrid extends UI.Widget.Widget {
-  endpoints = new Map<string, Protocol.Network.ReportingApiEndpoint[]>();
+  endpoints: Map<string, Protocol.Network.ReportingApiEndpoint[]> =
+      new Map<string, Protocol.Network.ReportingApiEndpoint[]>();
   #view: View;
 
   constructor(element?: HTMLElement, view: View = DEFAULT_VIEW) {

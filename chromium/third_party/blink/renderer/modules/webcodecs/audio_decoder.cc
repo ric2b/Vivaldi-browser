@@ -33,6 +33,7 @@
 #include "third_party/blink/renderer/modules/webcodecs/encoded_audio_chunk.h"
 #include "third_party/blink/renderer/platform/audio/audio_utilities.h"
 #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 
 namespace blink {
 
@@ -40,12 +41,8 @@ bool VerifyDescription(const AudioDecoderConfig& config,
                        String* js_error_message) {
   // https://www.w3.org/TR/webcodecs-flac-codec-registration
   // https://www.w3.org/TR/webcodecs-vorbis-codec-registration
-  bool description_required = false;
-  if (config.codec() == "flac" || config.codec() == "vorbis") {
-    description_required = true;
-  }
-
-  if (description_required && !config.hasDescription()) {
+  if ((config.codec() == "flac" || config.codec() == "vorbis") &&
+      !config.hasDescription()) {
     *js_error_message = "Invalid config; description is required.";
     return false;
   }
@@ -63,9 +60,18 @@ bool VerifyDescription(const AudioDecoderConfig& config,
   if (config.hasDescription()) {
     auto desc_wrapper = AsSpan<const uint8_t>(config.description());
 
-    if (!desc_wrapper.data()) {
-      *js_error_message = "Invalid config; description is detached.";
-      return false;
+    // Detached buffers are already rejected in `IsValidAudioDecoderConfig()`,
+    // which is called before `VerifyDescription()`.
+    CHECK(desc_wrapper.data());
+
+    if (config.codec() == "opus") {
+      // A size of 19 bytes corresponds to the minimum length of an Opus
+      // Identification Header for a standard mono or stereo stream.
+      constexpr size_t kMinDescriptionSize = 19;
+      if (desc_wrapper.size() < kMinDescriptionSize) {
+        *js_error_message = "Invalid config; description is too short.";
+        return false;
+      }
     }
   }
 
@@ -213,15 +219,15 @@ std::optional<media::AudioType> AudioDecoder::IsValidAudioDecoderConfig(
     const AudioDecoderConfig& config,
     String* js_error_message) {
   if (config.numberOfChannels() == 0) {
-    *js_error_message = String::Format(
-        "Invalid channel count; channel count must be non-zero, received %d.",
+    *js_error_message = Format(
+        "Invalid channel count; channel count must be non-zero, received {}.",
         config.numberOfChannels());
     return std::nullopt;
   }
 
   if (config.sampleRate() == 0) {
-    *js_error_message = String::Format(
-        "Invalid sample rate; sample rate must be non-zero, received %d.",
+    *js_error_message = Format(
+        "Invalid sample rate; sample rate must be non-zero, received {}.",
         config.sampleRate());
     return std::nullopt;
   }
@@ -230,16 +236,19 @@ std::optional<media::AudioType> AudioDecoder::IsValidAudioDecoderConfig(
     *js_error_message = "Invalid codec; codec is required.";
     return std::nullopt;
   }
+  if (config.hasDescription()) {
+    auto desc_wrapper = AsSpan<const uint8_t>(config.description());
+    if (!desc_wrapper.data()) {
+      *js_error_message = "Invalid config; description is detached.";
+      return std::nullopt;
+    }
+  }
+
   // Match codec strings from the codec registry:
   // https://www.w3.org/TR/webcodecs-codec-registry/#audio-codec-registry
   std::optional<media::AudioCodec> pcm_type = TryGetPcmCodec(config.codec());
   if (pcm_type.has_value()) {
     return media::AudioType{.codec = *pcm_type};
-  }
-
-  if (!VerifyDescription(config, js_error_message)) {
-    CHECK(!js_error_message->empty());
-    return std::nullopt;
   }
 
   std::optional<media::AudioType> audio_type =
@@ -266,27 +275,14 @@ AudioDecoder::MakeMediaAudioDecoderConfig(const ConfigType& config,
     return std::nullopt;
   }
 
+  if (!VerifyDescription(config, js_error_message)) {
+    CHECK(!js_error_message->empty());
+    return std::nullopt;
+  }
+
   std::vector<uint8_t> extra_data;
   if (config.hasDescription()) {
     auto desc_wrapper = AsSpan<const uint8_t>(config.description());
-
-    if (!desc_wrapper.data()) {
-      // We should never get here, since this should be caught in
-      // IsValidAudioDecoderConfig().
-      *js_error_message = "Invalid config; description is detached.";
-      return std::nullopt;
-    }
-
-    if (config.codec() == "opus") {
-      // A size of 19 bytes corresponds to the minimum length of an Opus
-      // Identification Header for a standard mono or stereo stream.
-      constexpr size_t kMinDescriptionSize = 19;
-      if (desc_wrapper.size() < kMinDescriptionSize) {
-        *js_error_message = "Invalid config; description is too short.";
-        return std::nullopt;
-      }
-    }
-
     if (!desc_wrapper.empty()) {
       extra_data.assign(base::to_address(desc_wrapper.begin()),
                         base::to_address(desc_wrapper.end()));
@@ -373,11 +369,11 @@ media::DecoderStatus::Or<AudioDecoder::OutputType*> AudioDecoder::MakeOutput(
           output->sample_rate())) {
     return media::DecoderStatus(
         media::DecoderStatus::Codes::kInvalidArgument,
-        String::Format("Invalid decoded audio output sample rate. Got %u, "
-                       "which is outside [%f, %f]",
-                       output->sample_rate(),
-                       blink::audio_utilities::MinAudioBufferSampleRate(),
-                       blink::audio_utilities::MaxAudioBufferSampleRate())
+        Format("Invalid decoded audio output sample rate. Got {}, which is "
+               "outside [{:f}, {:f}]",
+               output->sample_rate(),
+               blink::audio_utilities::MinAudioBufferSampleRate(),
+               blink::audio_utilities::MaxAudioBufferSampleRate())
             .Ascii());
   }
 
@@ -385,10 +381,9 @@ media::DecoderStatus::Or<AudioDecoder::OutputType*> AudioDecoder::MakeOutput(
       BaseAudioContext::MaxNumberOfChannels()) {
     return media::DecoderStatus(
         media::DecoderStatus::Codes::kInvalidArgument,
-        String::Format("Invalid decoded audio output channel "
-                       "count. Got %u, which exceeds %u",
-                       output->channel_count(),
-                       BaseAudioContext::MaxNumberOfChannels())
+        Format("Invalid decoded audio output channel count. Got {}, which "
+               "exceeds {}",
+               output->channel_count(), BaseAudioContext::MaxNumberOfChannels())
             .Ascii());
   }
 

@@ -5,6 +5,17 @@
 import("//ios/web/public/js_messaging/compile_ts.gni")
 import("//ios/web/public/js_messaging/optimize_ts.gni")
 
+source_set("action_target") {
+  sources = [
+    "action_target.h",
+    "action_target.mm",
+  ]
+  deps = [
+    "//base",
+    "//components/optimization_guide/proto:optimization_guide_proto",
+  ]
+}
+
 source_set("actor_tool_factory") {
   sources = [
     "actor_tool_factory.h",
@@ -16,6 +27,7 @@ source_set("actor_tool_factory") {
     ":attempt_form_filling_tool",
     ":attempt_login_tool",
     ":click_tool",
+    ":drag_and_release_tool",
     ":history_tool",
     ":navigate_tool",
     ":scroll_to_tool",
@@ -26,6 +38,7 @@ source_set("actor_tool_factory") {
     ":wait_tool",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/origin_gating/core",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/shared/model/web_state_list",
@@ -35,6 +48,10 @@ source_set("actor_tool_factory") {
 
 source_set("actor_tool_interface") {
   sources = [
+    "actor_form_suggestion.h",
+    "actor_form_suggestion.mm",
+    "actor_task_form_filling_handler.h",
+    "actor_task_form_filling_handler.mm",
     "actor_tool.h",
     "actor_tool.mm",
     "actor_tool_java_script_feature_util.h",
@@ -45,14 +62,21 @@ source_set("actor_tool_interface") {
   ]
 
   deps = [
+    ":action_target",
     "//base",
+    "//components/actor/core:journal",
+    "//components/autofill/core/browser",
+    "//components/autofill/core/browser/actor",
+    "//components/autofill/ios/browser",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/origin_gating/core",
+    "//components/password_manager/core/browser/actor_login:actor_login_service_impl",
     "//components/password_manager/core/browser/actor_login:common",
+    "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:actor_browser_utils",
     "//ios/chrome/browser/intelligence/actor/tools/utils:actor_tool_utils",
-    "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/model/web_state_list:utils",
     "//ios/chrome/browser/url_loading/model",
@@ -66,9 +90,11 @@ source_set("web_actor_tool_interface") {
     "web_actor_tool.mm",
   ]
   deps = [
+    ":action_target",
     ":actor_tool_interface",
     ":java_script_features",
     "//base",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/web/public",
   ]
@@ -88,8 +114,10 @@ source_set("navigate_tool") {
     ":actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/origin_gating/core",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
+    "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/model/web_state_list:utils",
@@ -143,8 +171,10 @@ source_set("attempt_login_tool") {
     ":actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/password_manager/core/browser",
     "//components/password_manager/core/browser/actor_login:actor_login_service_impl",
     "//components/password_manager/core/browser/actor_login:common",
+    "//components/password_manager/ios",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
     "//ios/chrome/browser/optimization_guide/model",
@@ -160,13 +190,29 @@ source_set("attempt_form_filling_tool") {
     "attempt_form_filling_tool.mm",
   ]
 
+  public_deps = [
+    ":web_actor_tool_interface",
+    "//components/autofill/core/browser/actor",
+    "//components/autofill/core/browser/integrators/actor:actor_form_filling_types",
+  ]
+
   deps = [
+    ":action_target",
     ":actor_tool_interface",
+    ":java_script_features",
     "//base",
+    "//components/autofill/core/browser",
+    "//components/autofill/core/browser/actor",
+    "//components/autofill/core/browser/integrators/actor:actor_form_filling_types",
+    "//components/autofill/core/common",
+    "//components/autofill/ios/browser",
+    "//components/autofill/ios/browser:util",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
     "//ios/web/public",
+    "//ios/web/public/js_messaging",
   ]
 }
 
@@ -187,7 +233,10 @@ source_set("history_tool") {
 }
 
 compile_ts("actor_tool_utils_ts") {
-  sources = [ "resources/actor_tool_utils.ts" ]
+  sources = [
+    "resources/actor_tool_utils.ts",
+    "resources/safe_dom_utils.ts",
+  ]
 }
 
 optimize_ts("action_target_ts") {
@@ -212,6 +261,31 @@ optimize_ts("click_tool_ts") {
   ]
 }
 
+optimize_ts("drag_and_release_tool_ts") {
+  sources = [ "resources/drag_and_release_tool.ts" ]
+  output_name = "drag_and_release_tool"
+
+  deps = [
+    ":actor_tool_utils_ts",
+    "//ios/chrome/browser/intelligence/proto_wrappers:dom_node_ids_ts",
+    "//ios/web/public/js_messaging:gcrweb",
+  ]
+}
+
+bundle_data("drag_html_bundle_data") {
+  testonly = true
+  sources = [
+    "//components/test/data/actor/click_occluded_by_fixed.html",
+    "//components/test/data/actor/drag.html",
+    "//components/test/data/actor/oov_elements.html",
+    "//components/test/data/actor/page_with_clickable_element.html",
+    "//components/test/data/actor/positioned_iframe.html",
+  ]
+  outputs = [
+    "{{bundle_resources_dir}}/components/test/data/actor/{{source_file_part}}",
+  ]
+}
+
 optimize_ts("page_stability_ts") {
   sources = [ "resources/page_stability.ts" ]
   output_name = "page_stability"
@@ -225,6 +299,18 @@ optimize_ts("page_stability_ts") {
 optimize_ts("select_tool_ts") {
   sources = [ "resources/select_tool.ts" ]
   output_name = "select_tool"
+
+  deps = [
+    ":actor_tool_utils_ts",
+    "//components/autofill/ios/form_util:fill_js_dependencies",
+    "//ios/chrome/browser/intelligence/proto_wrappers:dom_node_ids_ts",
+    "//ios/web/public/js_messaging:gcrweb",
+  ]
+}
+
+optimize_ts("attempt_form_filling_tool_ts") {
+  sources = [ "resources/attempt_form_filling_tool.ts" ]
+  output_name = "attempt_form_filling_tool"
 
   deps = [
     ":actor_tool_utils_ts",
@@ -264,16 +350,37 @@ source_set("click_tool") {
   ]
 
   deps = [
+    ":action_target",
     ":actor_tool_interface",
     ":java_script_features",
     ":web_actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
-    "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/model/web_state_list:utils",
+    "//ios/web/public",
+    "//ios/web/public/js_messaging",
+  ]
+}
+
+source_set("drag_and_release_tool") {
+  sources = [
+    "drag_and_release_tool.h",
+    "drag_and_release_tool.mm",
+  ]
+
+  deps = [
+    ":action_target",
+    ":actor_tool_interface",
+    ":java_script_features",
+    ":web_actor_tool_interface",
+    "//base",
+    "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
+    "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/web/public",
     "//ios/web/public/js_messaging",
   ]
@@ -286,11 +393,13 @@ source_set("select_tool") {
   ]
 
   deps = [
+    ":action_target",
     ":actor_tool_interface",
     ":java_script_features",
     ":web_actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
     "//ios/chrome/browser/shared/model/profile",
@@ -306,11 +415,13 @@ source_set("type_tool") {
   ]
 
   deps = [
+    ":action_target",
     ":actor_tool_interface",
     ":java_script_features",
     ":web_actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
     "//ios/chrome/browser/shared/model/profile",
@@ -326,12 +437,14 @@ source_set("scroll_tool") {
   ]
 
   deps = [
+    ":action_target",
     ":actor_tool_constants",
     ":actor_tool_interface",
     ":java_script_features",
     ":web_actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
     "//ios/chrome/browser/shared/model/profile",
@@ -347,11 +460,13 @@ source_set("scroll_to_tool") {
   ]
 
   deps = [
+    ":action_target",
     ":actor_tool_interface",
     ":java_script_features",
     ":web_actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
     "//ios/chrome/browser/shared/model/profile",
@@ -364,8 +479,12 @@ source_set("java_script_features") {
   sources = [
     "action_target_java_script_feature.h",
     "action_target_java_script_feature.mm",
+    "attempt_form_filling_tool_java_script_feature.h",
+    "attempt_form_filling_tool_java_script_feature.mm",
     "click_tool_java_script_feature.h",
     "click_tool_java_script_feature.mm",
+    "drag_and_release_tool_java_script_feature.h",
+    "drag_and_release_tool_java_script_feature.mm",
     "page_stability_java_script_feature.h",
     "page_stability_java_script_feature.mm",
     "scroll_tool_java_script_feature.h",
@@ -377,18 +496,24 @@ source_set("java_script_features") {
   ]
 
   deps = [
+    ":action_target",
     ":action_target_ts",
     ":actor_tool_interface",
+    ":attempt_form_filling_tool_ts",
     ":click_tool_ts",
+    ":drag_and_release_tool_ts",
     ":page_stability_ts",
     ":scroll_tool_ts",
     ":select_tool_ts",
     ":type_tool_ts",
     "//base",
     "//components/autofill/core/common",
+    "//components/autofill/ios/browser",
     "//components/autofill/ios/browser:util",
+    "//components/autofill/ios/form_util:autofill_form_features",
     "//components/autofill/ios/form_util:child_frame_registrar",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/features",
     "//ios/web/public",
@@ -398,6 +523,10 @@ source_set("java_script_features") {
 
 source_set("page_stability") {
   sources = [
+    "ios_page_stability_metrics.h",
+    "ios_page_stability_metrics.mm",
+    "ios_page_stability_monitor_delegate.h",
+    "ios_page_stability_monitor_delegate.mm",
     "observation_delay_controller.h",
     "observation_delay_controller.mm",
     "page_stability_monitor.h",
@@ -406,13 +535,18 @@ source_set("page_stability") {
   deps = [
     ":java_script_features",
     "//base",
+    "//components/actor/core",
     "//components/actor/core:journal",
+    "//components/autofill/core/browser",
+    "//components/autofill/core/common",
+    "//components/autofill/ios/browser",
     "//components/page_content_annotations/core",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/features",
     "//ios/web/public",
     "//ios/web/public/js_messaging",
+    "//url",
   ]
 }
 
@@ -442,6 +576,7 @@ source_set("actor_tool_java_script_feature_test_base") {
     "actor_tool_java_script_feature_test_base.h",
     "actor_tool_java_script_feature_test_base.mm",
   ]
+  public_deps = [ ":action_target" ]
   deps = [
     "//base",
     "//base/test:test_support",
@@ -459,17 +594,26 @@ source_set("unit_tests") {
   sources = [
     "action_target_java_script_feature_unittest.mm",
     "action_target_js_unittest.mm",
+    "action_target_unittest.mm",
     "actor_tool_factory_unittest.mm",
     "actor_tool_request_unittest.mm",
+    "attempt_form_filling_tool_java_script_feature_unittest.mm",
+    "attempt_form_filling_tool_js_unittest.mm",
+    "attempt_form_filling_tool_unittest.mm",
     "attempt_login_tool_unittest.mm",
     "click_tool_java_script_feature_unittest.mm",
     "click_tool_js_unittest.mm",
     "click_tool_unittest.mm",
+    "drag_and_release_tool_java_script_feature_unittest.mm",
+    "drag_and_release_tool_js_unittest.mm",
+    "drag_and_release_tool_unittest.mm",
     "fake_tool_delegate.h",
     "fake_tool_delegate.mm",
     "history_tool_unittest.mm",
+    "ios_page_stability_metrics_unittest.mm",
     "navigate_tool_unittest.mm",
     "observation_delay_controller_unittest.mm",
+    "page_stability_java_script_feature_unittest.mm",
     "page_stability_js_unittest.mm",
     "page_stability_monitor_unittest.mm",
     "scroll_to_tool_unittest.mm",
@@ -487,14 +631,20 @@ source_set("unit_tests") {
     "wait_tool_unittest.mm",
   ]
   deps = [
+    ":action_target",
     ":action_target_ts",
     ":actor_tool_constants",
     ":actor_tool_factory",
     ":actor_tool_interface",
     ":actor_tool_java_script_feature_test_base",
+    ":attempt_form_filling_tool",
+    ":attempt_form_filling_tool_ts",
     ":attempt_login_tool",
     ":click_tool",
     ":click_tool_ts",
+    ":drag_and_release_tool",
+    ":drag_and_release_tool_ts",
+    ":drag_html_bundle_data",
     ":history_tool",
     ":java_script_features",
     ":navigate_tool",
@@ -510,21 +660,32 @@ source_set("unit_tests") {
     ":type_tool_ts",
     ":wait_tool",
     "//base/test:test_support",
+    "//components/autofill/core/browser/actor",
+    "//components/autofill/core/browser/actor:test_support",
+    "//components/autofill/core/common:features",
+    "//components/autofill/ios/browser:test_support",
     "//components/autofill/ios/browser:util",
     "//components/autofill/ios/common",
     "//components/autofill/ios/form_util",
     "//components/autofill/ios/form_util:autofill_form_features",
     "//components/autofill/ios/form_util:autofill_form_features_ts_bundling",
     "//components/autofill/ios/form_util:child_frame_registrar",
+    "//components/autofill/ios/form_util:renderer_id_test",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/origin_gating/core",
     "//components/password_manager/core/browser/actor_login:actor_login_service_impl",
     "//components/password_manager/core/browser/actor_login:common",
+    "//components/password_manager/ios",
+    "//components/tab_groups",
+    "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:actor_browser_utils",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
     "//ios/chrome/browser/intelligence/actor/util:test_support",
     "//ios/chrome/browser/intelligence/features",
+    "//ios/chrome/browser/origin_gating/model",
+    "//ios/chrome/browser/passwords/model",
     "//ios/chrome/browser/passwords/model/actor_login",
     "//ios/chrome/browser/shared/coordinator/scene:scene_state_header",
     "//ios/chrome/browser/shared/model/browser",
@@ -545,5 +706,7 @@ source_set("unit_tests") {
     "//net:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//third_party/ocmock",
+    "//url",
   ]
 }

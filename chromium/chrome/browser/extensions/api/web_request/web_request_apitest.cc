@@ -5,6 +5,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -16,7 +17,9 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/path_service.h"
 #include "base/run_loop.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
@@ -31,6 +34,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/time/time_override.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -52,8 +56,10 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/extensions/reload_page_dialog_controller.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/test/base/search_test_utils.h"
@@ -114,6 +120,7 @@
 #include "extensions/common/extension_features.h"
 #include "extensions/common/features/feature.h"
 #include "extensions/common/mojom/event_router.mojom-test-utils.h"
+#include "extensions/common/switches.h"
 #include "extensions/test/extension_test_message_listener.h"
 #include "extensions/test/result_catcher.h"
 #include "extensions/test/test_extension_dir.h"
@@ -121,6 +128,7 @@
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/features.h"
+#include "net/base/filename_util.h"
 #include "net/base/network_isolation_key.h"
 #include "net/cookies/site_for_cookies.h"
 #include "net/dns/mock_host_resolver.h"
@@ -147,6 +155,8 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/service_worker/service_worker_status_code.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/webui/buildflags.h"
 #include "ui/webui/untrusted_web_ui_browsertest_util.h"  // nogncheck
 #include "url/origin.h"
@@ -162,8 +172,8 @@
 #include "chrome/browser/extensions/test_extension_action_dispatcher_observer.h"
 #include "chrome/browser/search/search.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/login/login_handler.h"                 // nogncheck
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"  // nogncheck
 #include "chrome/browser/ui/search/ntp_test_utils.h"
@@ -442,7 +452,7 @@ class ExtensionWebRequestApiTest : public ExtensionApiTest {
 
   void SetUpCommandLine(base::CommandLine* command_line) override {
     ExtensionApiTest::SetUpCommandLine(command_line);
-    command_line->AppendSwitchASCII(switches::kGaiaUrl, "http://gaia.com");
+    command_line->AppendSwitchASCII(::switches::kGaiaUrl, "http://gaia.com");
     command_line->AppendSwitchASCII(embedder_support::kOriginTrialPublicKey,
                                     kOriginTrialPublicKeyForTesting);
   }
@@ -553,10 +563,23 @@ IN_PROC_BROWSER_TEST_F(ExtensionWebRequestApiTest,
   EXPECT_FALSE(has_connection_error);
 }
 
+// Runs tests with kWebRequestPerContextEventDispatch disabled (legacy) and
+// enabled (per-context).
+class ExtensionWebRequestApiDispatchModeTest
+    : public base::test::WithFeatureOverride,
+      public ExtensionWebRequestApiTest {
+ public:
+  ExtensionWebRequestApiDispatchModeTest()
+      : base::test::WithFeatureOverride(
+            extensions_features::kWebRequestPerContextEventDispatch) {}
+};
+
+INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(ExtensionWebRequestApiDispatchModeTest);
+
 // Tests registering webRequest events in multiple contexts in the same
 // extension (which will thus be in the same process). Regression test for
 // https://crbug.com/40215092.
-IN_PROC_BROWSER_TEST_F(ExtensionWebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiDispatchModeTest,
                        ListenersInMultipleContexts) {
   ASSERT_TRUE(StartEmbeddedTestServer());
 
@@ -617,8 +640,11 @@ IN_PROC_BROWSER_TEST_F(ExtensionWebRequestApiTest,
     ASSERT_TRUE(listener2.WaitUntilSatisfied());
   }
 
-  // Two different listeners should be registered.
-  EXPECT_EQ(2u, router->GetListenerCountForTesting(profile(), kEventName));
+  // Under per-context dispatch, identical registrations from the same process
+  // share a single browser-side record.
+  const size_t expected_listener_count = IsParamFeatureEnabled() ? 1u : 2u;
+  EXPECT_EQ(expected_listener_count,
+            router->GetListenerCountForTesting(profile(), kEventName));
 
   // Trigger an event. Both listeners should fire.
   {
@@ -756,6 +782,62 @@ class ExtensionWebRequestApiTestWithContextType
   base::test::ScopedFeatureList feature_background_resource_fetch_;
 };
 
+// Runs tests for each background context type and kBackgroundResourceFetch
+// state, with kWebRequestPerContextEventDispatch disabled (legacy) and
+// enabled (per-context).
+class ExtensionWebRequestApiDispatchModeTestWithContextType
+    : public ExtensionWebRequestApiTest,
+      public testing::WithParamInterface<
+          std::tuple<ContextType, BackgroundResourceFetchTestCase, bool>> {
+ public:
+  ExtensionWebRequestApiDispatchModeTestWithContextType()
+      : ExtensionWebRequestApiTest(GetContextType()) {
+    // Same kLocalNetworkAccessChecks and kBackgroundResourceFetch setup as
+    // ExtensionWebRequestApiTestWithContextType; see the TODO there.
+    feature_list_.InitWithFeatureStates(
+        {{network::features::kLocalNetworkAccessChecks, false},
+         {blink::features::kBackgroundResourceFetch,
+          IsBackgroundResourceFetchEnabled()},
+         {extensions_features::kWebRequestPerContextEventDispatch,
+          IsPerContextDispatch()}});
+  }
+  ExtensionWebRequestApiDispatchModeTestWithContextType(
+      const ExtensionWebRequestApiDispatchModeTestWithContextType&) = delete;
+  ExtensionWebRequestApiDispatchModeTestWithContextType& operator=(
+      const ExtensionWebRequestApiDispatchModeTestWithContextType&) = delete;
+  ~ExtensionWebRequestApiDispatchModeTestWithContextType() override = default;
+
+  // Names a test instance after its kBackgroundResourceFetch state and dispatch
+  // mode, e.g. "BackgroundResourceFetchEnabled_LegacyDispatch". The
+  // instantiation prefix names the context type.
+  struct PrintToStringParamName {
+    std::string operator()(
+        const testing::TestParamInfo<ParamType>& info) const {
+      const auto& [context_type, background_resource_fetch,
+                   per_context_dispatch] = info.param;
+      const bool background_resource_fetch_enabled =
+          background_resource_fetch ==
+          BackgroundResourceFetchTestCase::kBackgroundResourceFetchEnabled;
+      return base::StrCat(
+          {background_resource_fetch_enabled
+               ? "BackgroundResourceFetchEnabled"
+               : "BackgroundResourceFetchDisabled",
+           per_context_dispatch ? "_PerContextDispatch" : "_LegacyDispatch"});
+    }
+  };
+
+ protected:
+  static ContextType GetContextType() { return std::get<0>(GetParam()); }
+  static bool IsBackgroundResourceFetchEnabled() {
+    return std::get<1>(GetParam()) ==
+           BackgroundResourceFetchTestCase::kBackgroundResourceFetchEnabled;
+  }
+  static bool IsPerContextDispatch() { return std::get<2>(GetParam()); }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
 // Tests that use this class are checking for a sub-resource HSTS upgrade.
 // Because kHstsTopLevelNavigationsOnly explicitly disallows sub-resource
 // upgrades it needs to be disabled for these tests to pass.
@@ -861,6 +943,32 @@ INSTANTIATE_TEST_SUITE_P(
             BackgroundResourceFetchTestCase::kBackgroundResourceFetchDisabled)),
     ExtensionWebRequestApiTestWithContextType::PrintToStringParamName());
 
+INSTANTIATE_TEST_SUITE_P(
+    PersistentBackground,
+    ExtensionWebRequestApiDispatchModeTestWithContextType,
+    ::testing::Combine(
+        ::testing::Values(ContextType::kPersistentBackground),
+        ::testing::Values(
+            BackgroundResourceFetchTestCase::kBackgroundResourceFetchEnabled,
+            BackgroundResourceFetchTestCase::kBackgroundResourceFetchDisabled),
+        /*per_context_dispatch=*/::testing::Bool()),
+    ExtensionWebRequestApiDispatchModeTestWithContextType::
+        PrintToStringParamName());
+
+// These tests use webRequestBlocking and/or declarativeWebRequest.
+// See crbug.com/332512510.
+INSTANTIATE_TEST_SUITE_P(
+    ServiceWorker,
+    ExtensionWebRequestApiDispatchModeTestWithContextType,
+    ::testing::Combine(
+        ::testing::Values(ContextType::kServiceWorkerMV2),
+        ::testing::Values(
+            BackgroundResourceFetchTestCase::kBackgroundResourceFetchEnabled,
+            BackgroundResourceFetchTestCase::kBackgroundResourceFetchDisabled),
+        /*per_context_dispatch=*/::testing::Bool()),
+    ExtensionWebRequestApiDispatchModeTestWithContextType::
+        PrintToStringParamName());
+
 // These tests use webRequestBlocking and/or declarativeWebRequest.
 // See crbug.com/332512510.
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -899,7 +1007,7 @@ class DevToolsFrontendInWebRequestApiTest : public ExtensionApiTest {
     embedded_test_server()->ServeFilesFromDirectory(test_root_dir_);
     ASSERT_TRUE(StartEmbeddedTestServer());
     command_line->AppendSwitchASCII(
-        switches::kCustomDevtoolsFrontend,
+        ::switches::kCustomDevtoolsFrontend,
         embedded_test_server()
             ->GetURL("customfrontend.example.com", "/devtoolsfrontend/")
             .spec());
@@ -963,14 +1071,14 @@ IN_PROC_BROWSER_TEST_F(DevToolsFrontendInWebRequestApiTest, HiddenRequests) {
 }
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
-IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
+IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiDispatchModeTestWithContextType,
                        WebRequestApi) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   ASSERT_TRUE(RunExtensionTest("webrequest/test_api")) << message_;
 }
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
-IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
+IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiDispatchModeTestWithContextType,
                        WebRequestSimple) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   ASSERT_TRUE(RunExtensionTest("webrequest/test_simple")) << message_;
@@ -1256,6 +1364,9 @@ struct ARTestParams {
   ContextType context_type;
 };
 
+// TODO(crbug.com/371324825): Port to desktop Android. Blocked because the test
+// extensions use `declarativeWebRequest` (unavailable on desktop Android) and
+// `CreateIncognitoBrowser()` is desktop-only.
 class ExtensionWebRequestApiAuthRequiredTest
     : public ExtensionWebRequestApiTest,
       public testing::WithParamInterface<ARTestParams> {
@@ -1384,6 +1495,7 @@ INSTANTIATE_TEST_SUITE_P(
     ExtensionWebRequestApiAuthRequiredTest,
     ::testing::Values(ARTestParams(ProfileMode::kIncognito,
                                    ContextType::kServiceWorkerMV2)));
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 struct AuthRequiredServiceWorkerTestParams {
   bool under_service_worker_control;
@@ -1531,7 +1643,8 @@ IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiAuthRequiredTestVariousContext,
   RunAuthRequiredTestForSubResource();
 }
 
-IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiDispatchModeTestWithContextType,
                        WebRequestBlocking) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   ASSERT_TRUE(RunExtensionTest("webrequest/test_blocking",
@@ -1561,7 +1674,7 @@ IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
   ASSERT_TRUE(RunExtensionTest("webrequest/test_blocking_cookie")) << message_;
 }
 
-IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
+IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiDispatchModeTestWithContextType,
                        WebRequestExtraHeaders) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   ASSERT_TRUE(RunExtensionTest("webrequest/test_extra_headers")) << message_;
@@ -1589,7 +1702,7 @@ IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
 #else
 #define MAYBE_WebRequestCORSWithExtraHeaders WebRequestCORSWithExtraHeaders
 #endif
-IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
+IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiDispatchModeTestWithContextType,
                        MAYBE_WebRequestCORSWithExtraHeaders) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   ASSERT_TRUE(RunExtensionTest("webrequest/test_cors")) << message_;
@@ -1788,7 +1901,8 @@ void ExtensionWebRequestApiTest::RunPermissionTest(
             content::EvalJs(tab, "document.body.textContent"));
 
   // Test that navigation in OTR window is properly redirected.
-  Browser* otr_browser = OpenURLOffTheRecord(profile(), GURL("about:blank"));
+  BrowserWindowInterface* otr_browser =
+      OpenURLOffTheRecord(profile(), GURL("about:blank"));
 
   if (wait_for_extension_loaded_in_incognito) {
     EXPECT_TRUE(listener_incognito.WaitUntilSatisfied());
@@ -1800,7 +1914,8 @@ void ExtensionWebRequestApiTest::RunPermissionTest(
       otr_browser,
       embedded_test_server()->GetURL("/extensions/test_file.html")));
 
-  WebContents* otr_tab = otr_browser->tab_strip_model()->GetActiveWebContents();
+  WebContents* otr_tab =
+      otr_browser->GetTabStripModel()->GetActiveWebContents();
   EXPECT_EQ(exptected_content_incognito_window,
             content::EvalJs(otr_tab, "document.body.textContent"));
 }
@@ -2476,6 +2591,26 @@ IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
   EXPECT_EQ(1, GetCountFromBackgroundScript(extension, profile(),
                                             "self.controlResponseHeaderCount"));
 
+  // Navigate to the Gaia URL with a trailing dot in the hostname.
+  test_webcontents_observer.Clear();
+  url = embedded_test_server()->GetURL("gaia.com.", "/extensions/dice.html");
+  ASSERT_TRUE(NavigateToURL(web_contents, url));
+
+  // Check that the Dice header was not changed by the extension.
+  EXPECT_TRUE(test_webcontents_observer.did_finish_navigation_called());
+  EXPECT_EQ(kHeaderValueFromServer,
+            test_webcontents_observer.dice_header_value());
+  EXPECT_EQ(kHeaderValueFromExtension,
+            test_webcontents_observer.new_header_value());
+  EXPECT_EQ(kHeaderValueFromExtension,
+            test_webcontents_observer.control_header_value());
+
+  // Check that the Dice header cannot be read by the extension.
+  EXPECT_EQ(0, GetCountFromBackgroundScript(extension, profile(),
+                                            "self.diceResponseHeaderCount"));
+  EXPECT_EQ(2, GetCountFromBackgroundScript(extension, profile(),
+                                            "self.controlResponseHeaderCount"));
+
   // Navigate to a non-Gaia URL intercepted by the extension.
   test_webcontents_observer.Clear();
   url = embedded_test_server()->GetURL("example.com", "/extensions/dice.html");
@@ -2493,7 +2628,7 @@ IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
   // Check that the Dice header can be read by the extension.
   EXPECT_EQ(1, GetCountFromBackgroundScript(extension, profile(),
                                             "self.diceResponseHeaderCount"));
-  EXPECT_EQ(2, GetCountFromBackgroundScript(extension, profile(),
+  EXPECT_EQ(3, GetCountFromBackgroundScript(extension, profile(),
                                             "self.controlResponseHeaderCount"));
 }
 
@@ -3315,7 +3450,7 @@ class WebUiNtpInterceptionWebRequestAPITest
   }
   void SetUpCommandLine(base::CommandLine* command_line) override {
     ExtensionApiTest::SetUpCommandLine(command_line);
-    command_line->AppendSwitchASCII(switches::kGoogleBaseURL,
+    command_line->AppendSwitchASCII(::switches::kGoogleBaseURL,
                                     https_test_server_.base_url().spec());
   }
   void SetUpOnMainThread() override {
@@ -6397,39 +6532,6 @@ IN_PROC_BROWSER_TEST_P(ProxyCORSWebRequestApiTestWithContextTypeMv3,
 }
 
 // Depends on declarativeWebRequest. crbug.com/332512510.
-class ExtensionWebRequestApiFencedFrameTest
-    : public ExtensionWebRequestApiTest {
- protected:
-  ExtensionWebRequestApiFencedFrameTest() {
-    feature_list_.InitWithFeaturesAndParameters(
-        {{blink::features::kFencedFrames, {}},
-         {blink::features::kFencedFramesAPIChanges, {}},
-         {blink::features::kFencedFramesDefaultMode, {}},
-         {features::kPrivacySandboxAdsAPIsOverride, {}}},
-        {/* disabled_features */});
-    // Fenced frames are only allowed in secure contexts.
-    UseHttpsTestServer();
-  }
-  ~ExtensionWebRequestApiFencedFrameTest() override = default;
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-IN_PROC_BROWSER_TEST_F(ExtensionWebRequestApiFencedFrameTest, Load) {
-  ASSERT_TRUE(StartEmbeddedTestServer());
-  ASSERT_TRUE(RunExtensionTest("webrequest",
-                               {.extension_url = "test_fenced_frames.html"}))
-      << message_;
-}
-
-IN_PROC_BROWSER_TEST_F(ExtensionWebRequestApiFencedFrameTest,
-                       DeclarativeSendMessage) {
-  ASSERT_TRUE(StartEmbeddedTestServer());
-  ASSERT_TRUE(RunExtensionTest(
-      "webrequest", {.extension_url = "test_fenced_frames_send_message.html"}))
-      << message_;
-}
 
 // Depends on declarativeWebRequest. crbug.com/332512510.
 class ExtensionWebRequestApiPrerenderingTest
@@ -6492,7 +6594,8 @@ IN_PROC_BROWSER_TEST_P(WebRequestPersistentListenersTest,
   // Load an extension that listens for webRequest events.
   ASSERT_TRUE(StartEmbeddedTestServer());
   const Extension* extension =
-      LoadExtension(test_data_dir_.AppendASCII("webrequest_persistent"));
+      LoadExtension(test_data_dir_.AppendASCII("webrequest_persistent"),
+                    {.wait_for_registration_stored = true});
   ASSERT_TRUE(extension);
 
   // Navigate to example.com (a site the extension has access to).
@@ -6521,12 +6624,23 @@ IN_PROC_BROWSER_TEST_P(WebRequestPersistentListenersTest,
   }
   ASSERT_TRUE(extension);
   WaitForExtensionViewsToLoad();
-  WaitForReadyMessage();
+  // Non-service workers with webRequest permissions start up immediately on
+  // browser restart. Service workers with webRequest lazy listeners remain
+  // dormant until a matching request occurs.
+  if (GetContextType() != ContextType::kServiceWorker) {
+    WaitForReadyMessage();
+  }
 
   // Navigate once more to example.com.
   ASSERT_TRUE(NavigateToURL(
       GetActiveWebContents(),
       embedded_test_server()->GetURL("example.com", "/simple.html")));
+
+  // Now that a matching network request has occurred, the dormant service
+  // worker is woken up on demand and executes its background script.
+  if (GetContextType() == ContextType::kServiceWorker) {
+    WaitForReadyMessage();
+  }
 
   // We should now have two records seen by the extension.
   base::Value request_count = BackgroundScriptExecutor::ExecuteScript(
@@ -6614,6 +6728,20 @@ class ManifestV3WebRequestApiTest : public ExtensionWebRequestApiTest {
   }
 };
 
+// Runs tests with kWebRequestPerContextEventDispatch disabled (legacy) and
+// enabled (per-context).
+class ManifestV3WebRequestApiDispatchModeTest
+    : public base::test::WithFeatureOverride,
+      public ManifestV3WebRequestApiTest {
+ public:
+  ManifestV3WebRequestApiDispatchModeTest()
+      : base::test::WithFeatureOverride(
+            extensions_features::kWebRequestPerContextEventDispatch) {}
+};
+
+INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(
+    ManifestV3WebRequestApiDispatchModeTest);
+
 // Tests a service worker-based extension intercepting requests with
 // webRequestBlocking.
 IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, WebRequestBlocking) {
@@ -6674,7 +6802,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, WebRequestBlocking) {
 // Tests an extension returning a promise from a webRequest blocking handler to
 // deliver an async response. This is only available to policy-installed
 // extensions.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        WebRequestBlockingWithPromises_PromiseResolves) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -6733,7 +6861,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 
 // Tests an extension returning a promise that rejects from a webRequest
 // blocking handler. The request should proceed.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        WebRequestBlockingWithPromises_PromiseRejects) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -6794,7 +6922,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 // Tests an extension returning a promise that never resolves from a webRequest
 // blocking handler. The request should hang forever.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        WebRequestBlockingWithPromises_PromiseHangs) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -6849,10 +6977,10 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 // Tests a service worker-based extension registering multiple webRequest events
-// in multiple contexts. This ensures the subevent name logic for service worker
-// extensions doesn't result in any collisions of listener IDs, similar to the
-// issue found in https://crbug.com/40215092.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+// in multiple contexts. This ensures listener identities (sub-event names under
+// legacy dispatch, tracked listener IDs under per-context dispatch) don't
+// collide, similar to the issue found in https://crbug.com/40215092.
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        MultipleListenersAndContexts) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -6963,7 +7091,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 
 // Tests that a service worker-based extension with webRequestBlocking can
 // intercept requests after the service worker stops.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        WebRequestBlocking_AfterWorkerShutdown) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -7031,7 +7159,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 // Tests that a service worker-based extension with webRequestBlocking that
 // registers listeners conditionally doesn't hang the browser.
 // Regression test for crbug.com/467448815.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        WebRequestBlocking_ListenersRegisteredConditionally) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -7141,8 +7269,16 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 // versa). This test verifies that lazy events are properly scoped to the
 // originating browser context and neither service worker is unnecessarily
 // woken up.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
-                       LazyDispatchDoesNotWakeIncognitoSplitModeWorker) {
+// TODO(crbug.com/548629160): Flaky on Android.
+#if BUILDFLAG(IS_ANDROID)
+#define MAYBE_LazyDispatchDoesNotWakeIncognitoSplitModeWorker \
+  DISABLED_LazyDispatchDoesNotWakeIncognitoSplitModeWorker
+#else
+#define MAYBE_LazyDispatchDoesNotWakeIncognitoSplitModeWorker \
+  LazyDispatchDoesNotWakeIncognitoSplitModeWorker
+#endif
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
+                       MAYBE_LazyDispatchDoesNotWakeIncognitoSplitModeWorker) {
   ASSERT_TRUE(StartEmbeddedTestServer());
 
   // Ensure an incognito browser exists before loading the extension so that
@@ -7373,7 +7509,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 // Test that adding a listener right after an extension has been unloaded, but
 // before its renderer has been shut down, doesn't cause a CHECK failure in
 // WebRequestAPI. Regression test for https://crbug.com/479841044.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        DontCrashOnExtensionUnload) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -7427,11 +7563,13 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   // should ignore the request because the extension is already unloaded.
   process_watcher.Wait();
 
-  // No listener should've been registered.
+  // Verify no listener registered under either protocol's event name.
   auto* event_router = EventRouter::Get(profile());
-  const char* event_name = "webRequest.onBeforeRequest/s1";
-  EXPECT_FALSE(event_router->HasLazyEventListenerForTesting(event_name));
-  EXPECT_FALSE(event_router->HasNonLazyEventListenerForTesting(event_name));
+  for (const char* event_name :
+       {"webRequest.onBeforeRequest", "webRequest.onBeforeRequest/s1"}) {
+    EXPECT_FALSE(event_router->HasLazyEventListenerForTesting(event_name));
+    EXPECT_FALSE(event_router->HasNonLazyEventListenerForTesting(event_name));
+  }
 }
 
 // Verifies that a failed dispatch to an inactive, non-blocking listener does
@@ -7643,9 +7781,23 @@ IN_PROC_BROWSER_TEST_F(
   // NOT crash.
 }
 
+// Fixture disabling per-context dispatch to test stale sub-event
+// registrations, which only occur in legacy dispatch.
+class ManifestV3WebRequestApiLegacyDispatchTest
+    : public ManifestV3WebRequestApiTest {
+ public:
+  ManifestV3WebRequestApiLegacyDispatchTest() {
+    feature_list_.InitAndDisableFeature(
+        extensions_features::kWebRequestPerContextEventDispatch);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
 // Tests that a request resumes when a stale lazy webRequest listener has a
 // different filter than the re-registered listener.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiLegacyDispatchTest,
                        WebRequestBlocking_MismatchedLazyReregistration) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -7802,7 +7954,7 @@ IN_PROC_BROWSER_TEST_F(
 }
 
 // Tests a service worker adding and then removing a listener.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        ServiceWorkerWithWebRequest_ManuallyRemoveListener) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -7836,16 +7988,17 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
       test_dir.UnpackedPath(), {.wait_for_registration_stored = true});
   ASSERT_TRUE(extension);
 
-  // There should initially be two listeners registered, both active (since
-  // the service worker is active).
-  EXPECT_EQ(2u, web_request_router()->GetListenerCountForTesting(
-                    profile(), "webRequest.onBeforeRequest"));
+  // Both listeners are active while the worker is running. Under per-context
+  // dispatch, identical registrations share a single browser-side record.
+  const size_t initial_listener_count = IsParamFeatureEnabled() ? 1u : 2u;
+  EXPECT_EQ(initial_listener_count,
+            web_request_router()->GetListenerCountForTesting(
+                profile(), "webRequest.onBeforeRequest"));
   EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
                     profile(), "webRequest.onBeforeRequest"));
 
-  // Manually remove one of the listeners. This should result in the listener
-  // being fully removed (not deactivated), so there should only be a single
-  // listener remaining.
+  // Removing one listener in the renderer removes it without deactivation.
+  // Exactly one listener record remains on the browser side in both modes.
   static constexpr char kRemoveListener[] =
       R"(chrome.webRequest.onBeforeRequest.removeListener(self.firstListener);
          chrome.test.sendScriptResult('');)";
@@ -7874,7 +8027,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 }
 
 // Tests listeners in multiple contexts with lazy event dispatching.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        ListenersInMultipleContextsWithLazyDispatch) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -8084,13 +8237,10 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_NE(*previous_service_worker_id, *new_instance_service_worker_id);
 }
 
-#if BUILDFLAG(ENABLE_EXTENSIONS)
 // Tests that an MV3 extension can use the `webRequestAuthProvider` permission
 // to intercept and handle `onAuthRequired` events coming from a tab.
-// TODO(crbug.com/371324825): Port to desktop Android. The navigation to the
-// auth URL fails. Perhaps the webRequestAuthProvider permission isn't working,
-// or Android handles http auth differently than desktop platforms.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, TestOnAuthRequiredTab) {
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
+                       TestOnAuthRequiredTab) {
   ASSERT_TRUE(StartEmbeddedTestServer());
 
   static constexpr char kManifest[] =
@@ -8141,7 +8291,6 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, TestOnAuthRequiredTab) {
   EXPECT_EQ(auth_url, web_contents->GetLastCommittedURL());
   EXPECT_TRUE(navigation_observer.last_navigation_succeeded());
 }
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 class ManifestV3WebRequestApiTestWithBypassRedirectChecksPerRequest
     : public ManifestV3WebRequestApiTest,
@@ -8291,7 +8440,6 @@ class OnAuthRequiredApiTest : public ExtensionApiTest {
   base::ScopedTempDir service_worker_dir_;
 };
 
-#if BUILDFLAG(ENABLE_EXTENSIONS)
 // Tests that an MV3 extension can use the `webRequestAuthProvider` permission
 // to intercept and handle `onAuthRequired` events coming from an extension
 // service worker. This test does the following:
@@ -8300,7 +8448,6 @@ class OnAuthRequiredApiTest : public ExtensionApiTest {
 //   (3) The extension attempts to fetch a resource that requires http auth.
 //   (4) This triggers the listener in (3), which supplies credentials
 //   (5) Checks that the fetch succeeded.
-// Fails on Android crbug.com/371324825
 IN_PROC_BROWSER_TEST_F(OnAuthRequiredApiTest,
                        TestOnAuthRequiredExtensionServiceWorker) {
   // After the extension loads, trigger an async request to fetch an http auth
@@ -8329,7 +8476,6 @@ IN_PROC_BROWSER_TEST_F(OnAuthRequiredApiTest,
 
   ASSERT_TRUE(result_catcher.GetNextResult());
 }
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 // This test is similar to TestOnAuthRequiredExtensionServiceWorker but the
 // service worker is hosted by a website instead of the extension istelf.
@@ -8428,7 +8574,8 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerAuthTest,
 // asynchronously.
 // Regression test for https://crbug.com/40882914 and
 // https://crbug.com/40904083.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, AsyncListenerRegistration) {
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
+                       AsyncListenerRegistration) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
       R"({
@@ -8537,20 +8684,45 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, AsyncListenerRegistration) {
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 // uses ui_test_utils
 
+enum class AutoPreloadOptimizationTestMode {
+  kDisabled,
+  kEnabledDefault,
+  kEnabledAllowDNR,
+};
+
 class ManifestV3WebRequestServiceWorkerAutoPreloadTest
     : public ManifestV3WebRequestApiTest,
-      public testing::WithParamInterface<bool> {
+      public testing::WithParamInterface<AutoPreloadOptimizationTestMode> {
  public:
   ManifestV3WebRequestServiceWorkerAutoPreloadTest() {
-    scoped_feature_list_.InitWithFeatureState(
-        features::kOptimizeWebRequestProxyForServiceWorkerAutoPreload,
-        GetParam());
+    switch (GetParam()) {
+      case AutoPreloadOptimizationTestMode::kDisabled:
+        scoped_feature_list_.InitAndDisableFeature(
+            features::kOptimizeWebRequestProxyForServiceWorkerAutoPreload);
+        break;
+      case AutoPreloadOptimizationTestMode::kEnabledDefault:
+        scoped_feature_list_.InitAndEnableFeature(
+            features::kOptimizeWebRequestProxyForServiceWorkerAutoPreload);
+        break;
+      case AutoPreloadOptimizationTestMode::kEnabledAllowDNR:
+        scoped_feature_list_.InitAndEnableFeatureWithParameters(
+            features::kOptimizeWebRequestProxyForServiceWorkerAutoPreload,
+            {{"allow_declarative_net_request", "true"}});
+        break;
+    }
   }
   ~ManifestV3WebRequestServiceWorkerAutoPreloadTest() override = default;
 
   static std::string DescribeParams(
       const testing::TestParamInfo<ParamType>& info) {
-    return base::StrCat({"Optimization", info.param ? "Enabled" : "Disabled"});
+    switch (info.param) {
+      case AutoPreloadOptimizationTestMode::kDisabled:
+        return "Disabled";
+      case AutoPreloadOptimizationTestMode::kEnabledDefault:
+        return "EnabledDefault";
+      case AutoPreloadOptimizationTestMode::kEnabledAllowDNR:
+        return "EnabledAllowDNR";
+    }
   }
 
  private:
@@ -8560,7 +8732,9 @@ class ManifestV3WebRequestServiceWorkerAutoPreloadTest
 INSTANTIATE_TEST_SUITE_P(
     /* no prefix */,
     ManifestV3WebRequestServiceWorkerAutoPreloadTest,
-    testing::Bool(),
+    testing::Values(AutoPreloadOptimizationTestMode::kDisabled,
+                    AutoPreloadOptimizationTestMode::kEnabledDefault,
+                    AutoPreloadOptimizationTestMode::kEnabledAllowDNR),
     ManifestV3WebRequestServiceWorkerAutoPreloadTest::DescribeParams);
 
 IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestServiceWorkerAutoPreloadTest,
@@ -8662,8 +8836,84 @@ IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestServiceWorkerAutoPreloadTest,
   EXPECT_FALSE(error_listener.was_satisfied());
 }
 
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestServiceWorkerAutoPreloadTest,
+                       DeclarativeNetRequestNavigation) {
+  base::HistogramTester histogram_tester;
+  ASSERT_TRUE(StartEmbeddedTestServer());
+
+  static constexpr char kManifest[] =
+      R"({
+           "name": "MV3 DeclarativeNetRequest AutoPreload",
+           "version": "0.1",
+           "manifest_version": 3,
+           "permissions": ["declarativeNetRequest"],
+           "host_permissions": ["<all_urls>"]
+         })";
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(kManifest);
+
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  // Navigate to sw_register.html on localhost (secure context).
+  const GURL sw_register_url = embedded_test_server()->GetURL(
+      "localhost", "/web_apps/simple_isolated_app/sw_register.html");
+  content::WebContents* web_contents = GetActiveWebContents();
+  ASSERT_TRUE(web_contents);
+
+  {
+    content::TestNavigationObserver nav_observer(web_contents);
+    ASSERT_TRUE(NavigateToURL(web_contents, sw_register_url));
+    ASSERT_TRUE(nav_observer.last_navigation_succeeded());
+  }
+
+  EXPECT_EQ("SW_REGISTERED",
+            content::EvalJs(web_contents, "window.swActivationPromise"));
+
+  content::StoragePartition* storage_partition =
+      web_contents->GetPrimaryMainFrame()->GetStoragePartition();
+  content::ServiceWorkerContext* sw_context =
+      storage_partition->GetServiceWorkerContext();
+
+  const blink::StorageKey& sw_storage_key =
+      web_contents->GetPrimaryMainFrame()->GetStorageKey();
+  GURL sw_scope = sw_storage_key.origin().GetURL().Resolve(
+      "/web_apps/simple_isolated_app/sw/");
+
+  ASSERT_TRUE(extensions::service_worker_test_utils::StopServiceWorkerForScope(
+      sw_context, sw_scope, sw_storage_key));
+
+  // Now navigate to sw scope.
+  const GURL sw_scope_url = embedded_test_server()->GetURL(
+      "localhost", "/web_apps/simple_isolated_app/sw/index.html");
+
+  {
+    content::TestNavigationObserver nav_observer(web_contents);
+    ASSERT_TRUE(NavigateToURL(web_contents, sw_scope_url));
+    ASSERT_TRUE(nav_observer.last_navigation_succeeded());
+  }
+
+  EXPECT_EQ("SW Scope Page", content::EvalJs(web_contents, "document.title"));
+
+  switch (GetParam()) {
+    case AutoPreloadOptimizationTestMode::kDisabled:
+    case AutoPreloadOptimizationTestMode::kEnabledDefault:
+      histogram_tester.ExpectUniqueSample(
+          "ServiceWorker.AutoPreload.Dispatched", false, 1);
+      break;
+    case AutoPreloadOptimizationTestMode::kEnabledAllowDNR: {
+      const bool expected_dispatched = !base::FeatureList::IsEnabled(
+          extensions_features::kForceWebRequestProxyForTest);
+      histogram_tester.ExpectUniqueSample(
+          "ServiceWorker.AutoPreload.Dispatched", expected_dispatched, 1);
+      break;
+    }
+  }
+}
+
 // Tests behavior when a service worker is stopped while processing an event.
-IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
+IN_PROC_BROWSER_TEST_P(ManifestV3WebRequestApiDispatchModeTest,
                        ServiceWorkerGoesAwayWhileHandlingRequest) {
   ASSERT_TRUE(StartEmbeddedTestServer());
   static constexpr char kManifest[] =
@@ -9241,7 +9491,7 @@ class SecurityInfoBrokenWebRequestApiTest : public ExtensionWebRequestApiTest {
     // network::switches::kIgnoreCertificateErrorsSPKIList is a recommended
     // alternative, which does not allow to explore invalid cert, since it
     // treats any certificate as valid.
-    command_line->AppendSwitch(switches::kIgnoreCertificateErrors);
+    command_line->AppendSwitch(::switches::kIgnoreCertificateErrors);
   }
 };
 
@@ -9443,11 +9693,11 @@ IN_PROC_BROWSER_TEST_F(WebRequestProxyingWebTransportCrashTest,
   ASSERT_TRUE(extension);
 
   // Open Incognito and navigate.
-  Browser* incognito_browser = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       incognito_browser, embedded_test_server()->GetURL("/empty.html")));
   content::WebContents* web_contents =
-      incognito_browser->tab_strip_model()->GetActiveWebContents();
+      incognito_browser->GetTabStripModel()->GetActiveWebContents();
 
   // This utilizes a mix of fast-failing, hanging, and asynchronous network
   // rejections to blanket the teardown timeline, guaranteeing the IPC
@@ -9495,5 +9745,248 @@ IN_PROC_BROWSER_TEST_F(WebRequestProxyingWebTransportCrashTest,
 }
 
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+
+namespace {
+
+constexpr char kExtensionId1[] = "iegclhlplifhodhkoafiokenjoapiobj";
+constexpr char kKey1[] =
+    "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjzv7dI7Ygyh67VHE1DdidudpYf8P"
+    "Ffv8iucWvzO+3xpF/Dm5xNo7aQhPNiEaNfHwJQ7lsp4gc+C+4bbaVewBFspTruoSJhZc5uEf"
+    "qxwovJwN+v1/SUFXTXQmQBv6gs0qZB4gBbl4caNQBlqrFwAMNisnu1V6UROna8rOJQ90D7Nv"
+    "7TCwoVPKBfVshpFjdDOTeBg4iLctO3S/06QYqaTDrwVceSyHkVkvzBY6tc6mnYX0RZu78J9i"
+    "L8bdqwfllOhs69cqoHHgrLdI6JdOyiuh6pBP6vxMlzSKWJ3YTNjaQTPwfOYaLMuzdl0v+Ydz"
+    "afIzV9zwe4Xiskk+5JNGt8b2rQIDAQAB";
+
+constexpr char kExtensionId2[] = "jjeoclcdfjddkdjokiejckgcildcflpp";
+constexpr char kKey2[] =
+    "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC+uU63MD6T82Ldq5wjrDFn5mGmPnnnj"
+    "WZBWxYXfpG4kVf0s+p24VkXwTXsxeI12bRm8/ft9sOq0XiLfgQEh5JrVUZqvFlaZYoS+g"
+    "iZfUqzKFGMLa4uiSMDnvv+byxrqAepKz5G8XX/q5Wm5cvpdjwgiu9z9iM768xJy+Ca/G5"
+    "qQwIDAQAB";
+
+}  // namespace
+
+class ExtensionWebRequestFileUrlRedirectApiTest
+    : public ExtensionWebRequestApiTest {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ExtensionWebRequestApiTest::SetUpCommandLine(command_line);
+    // In MV3, webRequestBlocking is restricted to policy-installed or
+    // allowlisted extensions. Allowlist the test extension IDs.
+    command_line->AppendSwitchASCII(
+        extensions::switches::kAllowlistedExtensionID,
+        base::StringPrintf("%s,%s", kExtensionId1, kExtensionId2));
+  }
+};
+
+// Tests that an extension must have local file access to redirect to file URLs.
+IN_PROC_BROWSER_TEST_F(ExtensionWebRequestFileUrlRedirectApiTest,
+                       FileUrlRedirect) {
+  static constexpr char kManifest[] =
+      R"({
+           "name": "FileUrlRedirect",
+           "version": "0.1",
+           "manifest_version": 3,
+           "key": "%s",
+           "background": {"service_worker": "background.js"},
+           "permissions": [
+             "webRequest",
+             "webRequestBlocking"
+           ],
+           "host_permissions": [
+             "<all_urls>",
+             "file:///*"
+           ]
+         })";
+  static constexpr char kBackgroundJs[] =
+      R"(chrome.webRequest.onBeforeRequest.addListener(
+             (details) => {
+               if (details.url === $1) {
+                 return {redirectUrl: $2};
+               }
+             },
+             {urls: ['<all_urls>']},
+             ['blocking']);
+         chrome.test.sendMessage('ready');)";
+  static constexpr char kPageHtml[] = "<html><body></body></html>";
+  static constexpr char kInjectIframeScript[] =
+      R"(const frame = document.createElement('iframe');
+         frame.src = $1;
+         document.body.appendChild(frame);)";
+
+  base::FilePath test_dir;
+  ASSERT_TRUE(base::PathService::Get(chrome::DIR_TEST_DATA, &test_dir));
+  const GURL file_url =
+      net::FilePathToFileURL(test_dir.AppendASCII("simple.html"));
+  const GURL redirect_url("http://example.com/redirect");
+
+  TestExtensionDir test_extension_dir;
+  test_extension_dir.WriteManifest(base::StringPrintf(kManifest, kKey1));
+  test_extension_dir.WriteFile(
+      FILE_PATH_LITERAL("background.js"),
+      content::JsReplace(kBackgroundJs, redirect_url, file_url));
+  test_extension_dir.WriteFile(FILE_PATH_LITERAL("page.html"), kPageHtml);
+
+  ExtensionTestMessageListener ready_listener("ready");
+  ChromeTestExtensionLoader loader(profile());
+  loader.set_allow_file_access(false);
+  scoped_refptr<const Extension> extension =
+      loader.LoadExtension(test_extension_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+  // Cache the extension ID for later use.
+  const ExtensionId extension_id = extension->id();
+  ASSERT_TRUE(ready_listener.WaitUntilSatisfied());
+
+  const GURL extension_page = extension->GetResourceURL("page.html");
+
+  auto test_redirection = [&](const GURL& expected_url) {
+    ASSERT_TRUE(NavigateToURL(GetActiveWebContents(), extension_page));
+    content::TestNavigationObserver observer(GetActiveWebContents(), 1);
+    ASSERT_TRUE(
+        content::ExecJs(GetActiveWebContents(),
+                        content::JsReplace(kInjectIframeScript, redirect_url)));
+    observer.Wait();
+
+    content::RenderFrameHost* child_frame =
+        content::ChildFrameAt(GetActiveWebContents()->GetPrimaryMainFrame(), 0);
+    ASSERT_TRUE(child_frame);
+    EXPECT_EQ(expected_url, child_frame->GetLastCommittedURL());
+  };
+
+  // Initially, the extension does not have file access. The redirect to the
+  // file URL is denied, so the navigation stays at the original redirect URL.
+  test_redirection(redirect_url);
+
+  // Grant file access to the extension. This reloads the extension, so we
+  // reset the pointer to be safe.
+  ready_listener.Reset();
+  extension = nullptr;
+  util::SetAllowFileAccess(extension_id, profile(), true);
+  ASSERT_TRUE(ready_listener.WaitUntilSatisfied());
+
+  // With file access allowed, the extension successfully redirects to the file
+  // URL.
+  test_redirection(file_url);
+
+  // Revoke file access again.
+  ready_listener.Reset();
+  util::SetAllowFileAccess(extension_id, profile(), false);
+  ASSERT_TRUE(ready_listener.WaitUntilSatisfied());
+
+  // Once revoked, redirection to the file URL is denied again.
+  test_redirection(redirect_url);
+}
+
+// Tests that when an extension without file access attempts to redirect to a
+// file URL, its redirect is ignored and another extension's redirect takes
+// effect.
+IN_PROC_BROWSER_TEST_F(ExtensionWebRequestFileUrlRedirectApiTest,
+                       FileUrlRedirectPrecedence) {
+  static constexpr char kExt1Manifest[] =
+      R"({
+           "name": "ext1",
+           "version": "0.1",
+           "manifest_version": 3,
+           "key": "%s",
+           "background": {"service_worker": "background.js"},
+           "permissions": [
+             "webRequest",
+             "webRequestBlocking"
+           ],
+           "host_permissions": [
+             "<all_urls>"
+           ]
+         })";
+  static constexpr char kExt2Manifest[] =
+      R"({
+           "name": "ext2",
+           "version": "0.1",
+           "manifest_version": 3,
+           "key": "%s",
+           "background": {"service_worker": "background.js"},
+           "permissions": [
+             "webRequest",
+             "webRequestBlocking"
+           ],
+           "host_permissions": [
+             "<all_urls>",
+             "file:///*"
+           ]
+         })";
+  static constexpr char kBackgroundJs[] =
+      R"(chrome.webRequest.onBeforeRequest.addListener(
+             (details) => {
+               if (details.url === $1) {
+                 return {redirectUrl: $2};
+               }
+             },
+             {urls: ['<all_urls>']},
+             ['blocking']);
+         chrome.test.sendMessage($3);)";
+  static constexpr char kPageHtml[] = "<html><body></body></html>";
+  static constexpr char kInjectIframeScript[] =
+      R"(const frame = document.createElement('iframe');
+         frame.src = $1;
+         document.body.appendChild(frame);)";
+
+  base::FilePath test_dir;
+  ASSERT_TRUE(base::PathService::Get(chrome::DIR_TEST_DATA, &test_dir));
+  const GURL file_url =
+      net::FilePathToFileURL(test_dir.AppendASCII("simple.html"));
+  const GURL redirect_url("http://example.com/redirect");
+  const GURL ext1_redirect_url("http://example.com/ext1_redirect");
+
+  // Extension 1 (installed first, lower precedence): Redirects to
+  // http://example.com/ext1_redirect.
+  TestExtensionDir ext1_dir;
+  ext1_dir.WriteManifest(base::StringPrintf(kExt1Manifest, kKey1));
+  ext1_dir.WriteFile(FILE_PATH_LITERAL("background.js"),
+                     content::JsReplace(kBackgroundJs, redirect_url,
+                                        ext1_redirect_url, "ext1_ready"));
+  ext1_dir.WriteFile(FILE_PATH_LITERAL("page.html"), kPageHtml);
+
+  ExtensionTestMessageListener ext1_listener("ext1_ready");
+  ChromeTestExtensionLoader loader1(profile());
+  loader1.set_allow_file_access(false);
+  scoped_refptr<const Extension> extension1 =
+      loader1.LoadExtension(ext1_dir.UnpackedPath());
+  ASSERT_TRUE(extension1);
+  ASSERT_TRUE(ext1_listener.WaitUntilSatisfied());
+
+  // Extension 2 (installed second, higher precedence): Redirects to file:// URL
+  // without file access.
+  TestExtensionDir ext2_dir;
+  ext2_dir.WriteManifest(base::StringPrintf(kExt2Manifest, kKey2));
+  ext2_dir.WriteFile(
+      FILE_PATH_LITERAL("background.js"),
+      content::JsReplace(kBackgroundJs, redirect_url, file_url, "ext2_ready"));
+  ext2_dir.WriteFile(FILE_PATH_LITERAL("page.html"), kPageHtml);
+
+  ExtensionTestMessageListener ext2_listener("ext2_ready");
+  ChromeTestExtensionLoader loader2(profile());
+  loader2.set_allow_file_access(false);
+  scoped_refptr<const Extension> extension2 =
+      loader2.LoadExtension(ext2_dir.UnpackedPath());
+  ASSERT_TRUE(extension2);
+  ASSERT_TRUE(ext2_listener.WaitUntilSatisfied());
+
+  // Navigate to extension 1's page.
+  GURL extension_page = extension1->GetResourceURL("page.html");
+  ASSERT_TRUE(NavigateToURL(GetActiveWebContents(), extension_page));
+
+  // Inject an iframe navigating to http://example.com/redirect.
+  content::TestNavigationObserver observer(GetActiveWebContents(), 1);
+  ASSERT_TRUE(
+      content::ExecJs(GetActiveWebContents(),
+                      content::JsReplace(kInjectIframeScript, redirect_url)));
+  observer.Wait();
+
+  // Extension 2's file redirect should have been rejected, so extension 1's
+  // redirect to http://example.com/ext1_redirect should have been used.
+  content::RenderFrameHost* child_frame =
+      content::ChildFrameAt(GetActiveWebContents()->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(child_frame);
+  EXPECT_EQ(ext1_redirect_url, child_frame->GetLastCommittedURL());
+}
 
 }  // namespace extensions

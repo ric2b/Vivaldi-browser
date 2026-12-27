@@ -2,11 +2,10 @@ Name: Vulkan API headers
 Short Name: Vulkan
 URL: https://github.com/KhronosGroup/Vulkan-Headers
 Version: N/A
-Revision: DEPS
-Update Mechanism: Manual
+Revision: 3c65a01745e4a1134d32b9c2c456472212dba16d
+Update Mechanism: Autoroll
 Security Critical: yes
 Shipped: yes
-CPEPrefix: cpe:/a:khronos:vulkan
 License: Apache-2.0
 License File: LICENSE.txt
 

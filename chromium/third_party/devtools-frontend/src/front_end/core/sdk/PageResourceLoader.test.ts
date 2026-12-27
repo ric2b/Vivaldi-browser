@@ -230,7 +230,7 @@ describe('PageResourceLoader', () => {
           callback({statusCode: 200});
         });
 
-    settings.moduleSetting('network.enable-remote-file-loading').set(true);
+    settings.resolve(SDK.SDKSettings.enableRemoteFileLoadingSettingDescriptor).set(true);
     const response = await loader.loadResource(urlString`file://host/source-map.js.map`, initiator);
 
     assert.strictEqual(response.content, 'content of the source map');
@@ -248,7 +248,7 @@ describe('PageResourceLoader', () => {
           callback({statusCode: 200});
         });
 
-    settings.moduleSetting('network.enable-remote-file-loading').set(true);
+    settings.resolve(SDK.SDKSettings.enableRemoteFileLoadingSettingDescriptor).set(true);
     const response = await loader.loadResource(urlString`file:////127.0.0.1/share/source-map.js.map`, initiator);
 
     assert.strictEqual(response.content, 'content of the source map');
@@ -284,7 +284,7 @@ describe('PageResourceLoader', () => {
     for (const disableCache of [true, false]) {
       it(`loads with ${disableCache ? 'disabled' : 'enabled'} cache based on the setting`, async () => {
         const {loader, settings, targetManager} = setup();
-        settings.moduleSetting('cache-disabled').set(disableCache);
+        settings.resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor).set(disableCache);
         const connection = new MockCDPConnection();
         const target = createTarget({connection, targetManager});
         const initiator = {target, frameId: null, initiatorUrl};
@@ -303,7 +303,7 @@ describe('PageResourceLoader', () => {
   describe('loadResource with CSP', () => {
     it('does not fall back to host bindings if frame has restrictive CSP', async () => {
       const {loader, settings, targetManager} = setup();
-      settings.moduleSetting('cache-disabled').set(false);
+      settings.resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor).set(false);
       const connection = new MockCDPConnection();
 
       connection.setSuccessHandler('Network.getSecurityIsolationStatus', () => {
@@ -345,7 +345,7 @@ describe('PageResourceLoader', () => {
 
     it('falls back to host bindings if frame has no restrictive CSP', async () => {
       const {loader, settings, targetManager} = setup();
-      settings.moduleSetting('cache-disabled').set(false);
+      settings.resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor).set(false);
       const connection = new MockCDPConnection();
 
       connection.setSuccessHandler('Network.getSecurityIsolationStatus', () => {
@@ -376,6 +376,187 @@ describe('PageResourceLoader', () => {
 
       const result = await loader.loadResource(url, initiator);
       assert.strictEqual(result.content, 'fallback content');
+      sinon.assert.calledOnce(loadHostBindingsStub);
+    });
+
+    it('does not fall back to host bindings if security isolation status is unavailable (fail-closed)', async () => {
+      // If getSecurityIsolationStatus returns null (e.g. because the frame was removed before the query completed),
+      // the unsafe fallback must not execute.
+      const {loader, settings, targetManager} = setup();
+      settings.resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor).set(false);
+      const connection = new MockCDPConnection();
+
+      connection.setFailureHandler('Network.getSecurityIsolationStatus', () => {
+        return {
+          code: -32000 as ProtocolClient.CDPConnection.CDPErrorStatus,
+          message: 'Frame not found',
+        };
+      });
+
+      connection.setFailureHandler('Network.loadNetworkResource', () => {
+        return {
+          code: -32000 as ProtocolClient.CDPConnection.CDPErrorStatus,
+          message: 'Frame not found',
+        };
+      });
+
+      const target = createTarget({connection, targetManager});
+      const initiator = {target, frameId: '123' as Protocol.Page.FrameId, initiatorUrl: urlString`https://example.com`};
+      const url = urlString`https://example.com/source.map`;
+
+      const loadHostBindingsStub =
+          sinon.stub(Host.InspectorFrontendHost.InspectorFrontendHostInstance, 'loadNetworkResource');
+
+      try {
+        await loader.loadResource(url, initiator);
+        assert.fail('Expected loadResource to throw');
+      } catch (e) {
+        assert.strictEqual(e.message, 'Frame not found');
+      }
+
+      // Fallback must not be called, null status keeps the guard armed.
+      sinon.assert.notCalled(loadHostBindingsStub);
+    });
+
+    it('does not fall back to host bindings or retry without frameId when explicit frame status query fails',
+       async () => {
+         const {loader, settings, targetManager} = setup();
+         settings.resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor).set(false);
+         const connection = new MockCDPConnection();
+         const requestedFrameIds: Array<Protocol.Page.FrameId|undefined> = [];
+
+         connection.setHandler('Network.getSecurityIsolationStatus', params => {
+           requestedFrameIds.push(params?.frameId);
+           if (params?.frameId) {
+             return {
+               error: {
+                 code: -32000 as ProtocolClient.CDPConnection.CDPErrorStatus,
+                 message: 'Frame not found',
+               },
+             };
+           }
+           return {
+             result: {
+               status: {},
+             },
+           };
+         });
+
+         connection.setFailureHandler('Network.loadNetworkResource', () => {
+           return {
+             code: -32000 as ProtocolClient.CDPConnection.CDPErrorStatus,
+             message: 'Frame not found',
+           };
+         });
+
+         const target = createTarget({connection, targetManager});
+         const initiator = {
+           target,
+           frameId: '123' as Protocol.Page.FrameId,
+           initiatorUrl: urlString`https://example.com`,
+         };
+         const url = urlString`https://example.com/source.map`;
+
+         const loadHostBindingsStub =
+             sinon.stub(Host.InspectorFrontendHost.InspectorFrontendHostInstance, 'loadNetworkResource');
+
+         try {
+           await loader.loadResource(url, initiator);
+           assert.fail('Expected loadResource to throw');
+         } catch (e) {
+           assert.strictEqual(e.message, 'Frame not found');
+         }
+
+         assert.deepEqual(requestedFrameIds, ['123' as Protocol.Page.FrameId]);
+         sinon.assert.notCalled(loadHostBindingsStub);
+       });
+
+    it('does not fall back to host bindings if security isolation status has no csp field', async () => {
+      const {loader, settings, targetManager} = setup();
+      settings.resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor).set(false);
+      const connection = new MockCDPConnection();
+
+      connection.setSuccessHandler('Network.getSecurityIsolationStatus', () => {
+        return {
+          status: {},
+        };
+      });
+
+      connection.setFailureHandler('Network.loadNetworkResource', () => {
+        return {
+          code: -32000 as ProtocolClient.CDPConnection.CDPErrorStatus,
+          message: 'Frame not found',
+        };
+      });
+
+      const target = createTarget({connection, targetManager});
+      const initiator = {target, frameId: '123' as Protocol.Page.FrameId, initiatorUrl: urlString`https://example.com`};
+      const url = urlString`https://example.com/source.map`;
+
+      const loadHostBindingsStub =
+          sinon.stub(Host.InspectorFrontendHost.InspectorFrontendHostInstance, 'loadNetworkResource');
+
+      try {
+        await loader.loadResource(url, initiator);
+        assert.fail('Expected loadResource to throw');
+      } catch (e) {
+        assert.strictEqual(e.message, 'Frame not found');
+      }
+
+      sinon.assert.notCalled(loadHostBindingsStub);
+    });
+
+    it('uses parent frame target for worker initiators without frameId', async () => {
+      const {loader, settings, targetManager} = setup();
+      settings.resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor).set(false);
+      const frameConnection = new MockCDPConnection();
+      const requestedFrameIds: Array<Protocol.Page.FrameId|undefined> = [];
+
+      frameConnection.setHandler('Network.getSecurityIsolationStatus', params => {
+        requestedFrameIds.push(params?.frameId);
+        return {
+          result: {
+            status: {
+              csp: [],
+            },
+          },
+        };
+      });
+
+      frameConnection.setFailureHandler('Network.loadNetworkResource', () => {
+        return {
+          code: -32000 as ProtocolClient.CDPConnection.CDPErrorStatus,
+          message: 'Failed to load in target',
+        };
+      });
+
+      const frameTarget = createTarget({connection: frameConnection, targetManager});
+      const resourceTreeModel = frameTarget.model(SDK.ResourceTreeModel.ResourceTreeModel);
+      sinon.stub(resourceTreeModel!, 'mainFrame').get(() => ({id: 'main-frame-123' as Protocol.Page.FrameId}));
+
+      const workerTarget = createTarget({
+        targetManager,
+        parentTarget: frameTarget,
+        type: SDK.Target.Type.Worker,
+      });
+
+      const initiator = {
+        target: workerTarget,
+        frameId: null,
+        initiatorUrl: urlString`https://example.com/worker.js`,
+      };
+      const url = urlString`https://example.com/worker.js.map`;
+
+      const loadHostBindingsStub =
+          sinon.stub(Host.InspectorFrontendHost.InspectorFrontendHostInstance, 'loadNetworkResource')
+              .callsFake((_url, _headers, streamId, callback) => {
+                Host.ResourceLoader.streamWrite(streamId, 'worker map content');
+                callback({statusCode: 200});
+              });
+
+      const result = await loader.loadResource(url, initiator);
+      assert.strictEqual(result.content, 'worker map content');
+      assert.deepEqual(requestedFrameIds, ['main-frame-123' as Protocol.Page.FrameId]);
       sinon.assert.calledOnce(loadHostBindingsStub);
     });
   });

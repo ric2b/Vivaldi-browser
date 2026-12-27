@@ -8,9 +8,6 @@
 #include <string_view>
 
 namespace vivaldi {
-AdblockRuleServiceClient::AdblockRuleServiceClient() = default;
-AdblockRuleServiceClient::~AdblockRuleServiceClient() = default;
-
 const std::optional<std::string_view>
 AdblockRuleServiceClient::GetBrowserOwnedFrameUrlPrefix() {
   return kVivaldiAppURLDomain;

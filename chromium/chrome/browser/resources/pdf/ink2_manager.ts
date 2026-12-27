@@ -5,10 +5,10 @@
 import {assert} from 'chrome://resources/js/assert.js';
 import {PromiseResolver} from 'chrome://resources/js/promise_resolver.js';
 
-import type {AnnotationBrush, Color, Point, TextAnnotation, TextAnnotationMessageData, TextAttributes, TextStyles} from './constants.js';
+import type {AnnotationBrush, Color, Point, TextAnnotation, TextAnnotationMessageData, TextAttributes, TextBoxRect, TextStyles} from './constants.js';
 import {AnnotationBrushType, TextAlignment, TextAnnotationSource, TextStyle, TextTypeface} from './constants.js';
 import {PluginController, PluginControllerEventType} from './controller.js';
-import {screenToPageCoordinates} from './ink_text_annotation_utils.js';
+import {pageToScreenCoordinates, screenToPageCoordinates} from './ink_text_annotation_utils.js';
 import {colorsEqual} from './pdf_viewer_utils.js';
 import {UndoRedoStack} from './undo_redo_stack.js';
 import type {Viewport, ViewportRect} from './viewport.js';
@@ -16,6 +16,7 @@ import type {Viewport, ViewportRect} from './viewport.js';
 export interface TextBoxInit {
   annotation: TextAnnotation;
   pageDimensions: ViewportRect;
+  isPaste?: boolean;
 }
 
 export const DEFAULT_TEXTBOX_WIDTH: number = 222;
@@ -24,9 +25,21 @@ export const DEFAULT_TEXTBOX_WIDTH: number = 222;
 // This value is held constant regardless of zoom due to the rendering issue.
 export const MIN_TEXTBOX_SIZE_PX = 24;
 
-
 export function stylesEqual(style1: TextStyles, style2: TextStyles): boolean {
-  return style1.bold === style2.bold && style1.italic === style2.italic;
+  return style1.bold === style2.bold && style1.italic === style2.italic &&
+      style1.strikethrough === style2.strikethrough &&
+      style1.underline === style2.underline;
+}
+
+function getClampedLocation(
+    location: Point, width: number, height: number,
+    pageDimensions: ViewportRect): Point {
+  const maxX = pageDimensions.x + pageDimensions.width - width;
+  const maxY = pageDimensions.y + pageDimensions.height - height;
+  return {
+    x: Math.max(pageDimensions.x, Math.min(location.x, maxX)),
+    y: Math.max(pageDimensions.y, Math.min(location.y, maxY)),
+  };
 }
 
 export class Ink2Manager extends EventTarget {
@@ -46,6 +59,8 @@ export class Ink2Manager extends EventTarget {
     styles: {
       [TextStyle.BOLD]: false,
       [TextStyle.ITALIC]: false,
+      [TextStyle.STRIKETHROUGH]: false,
+      [TextStyle.UNDERLINE]: false,
     },
   };
   private brushResolver_: PromiseResolver<void>|null = null;
@@ -53,6 +68,11 @@ export class Ink2Manager extends EventTarget {
   // user is editing. Null if the user is not editing an annotation or is
   // creating a new annotation using |attributes_|.
   private existingAnnotationAttributes_: TextAttributes|null = null;
+  private clipboardAnnotation_: TextAnnotation|null = null;
+  private isCutAnnotation_: boolean = false;
+  // Maps page index to the page coordinates of the most recently pasted
+  // annotation on that page.
+  private pastedPageRects_: Map<number, TextBoxRect> = new Map();
   private pluginController_: PluginController = PluginController.getInstance();
   private textResolver_: PromiseResolver<void>|null = null;
   private viewport_: Viewport|null = null;
@@ -86,11 +106,14 @@ export class Ink2Manager extends EventTarget {
   }
 
   // Initialize a text annotation at `location` in screen coordinates.
-  // No-op if there is no PDF page at `location`.
-  // If `location` is not provided, creates the annotation at the center of
-  // the visible portion of the most visible page.
-  // Returns true if an annotation was initialized, and false otherwise.
-  initializeTextAnnotation(location?: Point): boolean {
+  // If a text annotation already exists at `location`, activates it for
+  // editing. If `location` is not provided, creates the annotation at the
+  // center of the visible portion of the most visible page. If `onlyExisting`
+  // is true, only existing annotations will be activated; no new annotation
+  // will be created if none exists at `location`. Returns true if an annotation
+  // was initialized or activated, and false otherwise.
+  initializeTextAnnotation(location?: Point, onlyExisting: boolean = false):
+      boolean {
     assert(this.isTextInitializationComplete());
     assert(this.viewport_);
 
@@ -99,6 +122,35 @@ export class Ink2Manager extends EventTarget {
                             this.viewport_.getMostVisiblePage();
     if (page === -1) {
       // Don't initialize an annotation if the click isn't on the PDF itself.
+      return false;
+    }
+
+    if (location) {
+      const annotationsMap = this.annotations_.get(page);
+      if (annotationsMap && annotationsMap.size > 0) {
+        let candidate: TextAnnotation|null = null;
+        let candidateScreenRect: TextBoxRect|null = null;
+        for (const annotation of annotationsMap.values()) {
+          const screenRect = pageToScreenCoordinates(
+              page, annotation.textBoxRect, this.viewport_);
+          if (location.x >= screenRect.locationX &&
+              location.x <= screenRect.locationX + screenRect.width &&
+              location.y >= screenRect.locationY &&
+              location.y <= screenRect.locationY + screenRect.height) {
+            if (!candidate || annotation.id > candidate.id) {
+              candidate = annotation;
+              candidateScreenRect = screenRect;
+            }
+          }
+        }
+        if (candidate) {
+          assert(candidateScreenRect);
+          return this.activateAnnotation_(candidate, candidateScreenRect);
+        }
+      }
+    }
+
+    if (onlyExisting) {
       return false;
     }
 
@@ -144,10 +196,8 @@ export class Ink2Manager extends EventTarget {
       // boxes.
       return false;
     }
-    const maxX = pageDimensions.x + pageDimensions.width - minWidth;
-    const maxY = pageDimensions.y + pageDimensions.height - newBoxHeight;
-    location.x = Math.max(pageDimensions.x, Math.min(location.x, maxX));
-    location.y = Math.max(pageDimensions.y, Math.min(location.y, maxY));
+    location =
+        getClampedLocation(location, minWidth, newBoxHeight, pageDimensions);
     // Check if the box should be narrowed to fit in the page while being
     // as close as possible to the original click position.
     newBoxWidth = Math.min(
@@ -172,28 +222,187 @@ export class Ink2Manager extends EventTarget {
     };
 
     this.nextAnnotationId_++;
-    this.existingAnnotationAttributes_ = null;
+    this.initializeTextBox_(annotation, pageDimensions, /*isPaste=*/ false);
+    return true;
+  }
+
+  // Activates an existing text annotation with `id` for editing.
+  // Returns true if the annotation was found and activated, and false
+  // otherwise.
+  activateAnnotationById(id: number): boolean {
+    assert(this.isTextInitializationComplete());
+    for (const pageAnnotations of this.annotations_.values()) {
+      const annotation = pageAnnotations.get(id);
+      if (annotation) {
+        assert(this.viewport_);
+        const screenRect = pageToScreenCoordinates(
+            annotation.pageIndex, annotation.textBoxRect, this.viewport_);
+        return this.activateAnnotation_(annotation, screenRect);
+      }
+    }
+    return false;
+  }
+
+  // Activates an existing text annotation for editing.
+  private activateAnnotation_(
+      annotation: TextAnnotation, screenRect: TextBoxRect): boolean {
+    assert(this.viewport_);
+    const pageDimensions =
+        this.viewport_.getPageScreenRect(annotation.pageIndex);
+    if (!pageDimensions) {
+      return false;
+    }
+
+    const annotationToActivate = structuredClone(annotation);
+    annotationToActivate.textBoxRect = screenRect;
+
+    this.initializeTextBox_(
+        annotationToActivate, pageDimensions, /*isPaste=*/ false,
+        /*isExisting=*/ true);
+    this.pluginController_.editTextAnnotation(annotation.id);
+    return true;
+  }
+
+  private initializeTextBox_(
+      annotation: TextAnnotation, pageDimensions: ViewportRect,
+      isPaste: boolean, isExisting: boolean = false) {
+    this.existingAnnotationAttributes_ = (isPaste || isExisting) ?
+        structuredClone(annotation.textAttributes) :
+        null;
 
     this.dispatchEvent(new CustomEvent('initialize-text-box', {
       detail: {
         annotation,
         pageDimensions,
+        isPaste,
       },
     }));
 
     // Notify other listeners of any changes to the viewport and/or attributes,
     // since these may change with the annotation.
     this.fireAttributesChanged_();
-    return true;
   }
 
-  // Reactivate an existing text annotation for editing.
-  reactivateTextAnnotation(annotation: TextAnnotation) {
+  saveAnnotationToClipboard(
+      annotation: TextAnnotation, isCut: boolean = false) {
+    assert(annotation.text !== '');
+    this.clipboardAnnotation_ = structuredClone(annotation);
+    this.isCutAnnotation_ = isCut;
+    this.pastedPageRects_.clear();
+    if (!isCut) {
+      this.pastedPageRects_.set(annotation.pageIndex, annotation.textBoxRect);
+    }
+    this.dispatchEvent(
+        new CustomEvent('saved-annotation-to-clipboard-for-testing', {
+          detail: {
+            annotation: this.clipboardAnnotation_,
+            isCut: this.isCutAnnotation_,
+          },
+        }));
+  }
+
+  // Computes the page, page dimensions, and screen coordinates for pasting the
+  // clipboard annotation. Falls back to the original page if the annotation
+  // does not fit on the currently visible page. Returns null if the page
+  // dimensions cannot be retrieved.
+  private getPastedAnnotationPosition_(): {
+    page: number,
+    pageDimensions: ViewportRect,
+    textBoxRect: TextBoxRect,
+  }|null {
+    assert(this.clipboardAnnotation_);
+    assert(this.viewport_);
+
+    let page = this.viewport_.getMostVisiblePage();
+    let pageDimensions = this.viewport_.getPageScreenRect(page);
+    if (pageDimensions.height === 0 || pageDimensions.width === 0) {
+      return null;
+    }
+
+    // If the annotation's dimensions are too large to fit on the target page,
+    // fall back to pasting it on the original page where it was created.
+    if (page !== this.clipboardAnnotation_.pageIndex) {
+      const screenRectOnPage = pageToScreenCoordinates(
+          page, this.clipboardAnnotation_.textBoxRect, this.viewport_);
+      if (screenRectOnPage.width > pageDimensions.width ||
+          screenRectOnPage.height > pageDimensions.height) {
+        page = this.clipboardAnnotation_.pageIndex;
+        pageDimensions = this.viewport_.getPageScreenRect(page);
+        if (pageDimensions.height === 0 || pageDimensions.width === 0) {
+          return null;
+        }
+      }
+    }
+
+    const lastRect = this.pastedPageRects_.get(page);
+    // On the first paste on a page, place the annotation at the original
+    // location (0 offset). Subsequent pastes on the same page (or copying onto
+    // the original page, which pre-populates lastRect) offset by 10px each
+    // time.
+    const offset = lastRect ? 10 : 0;
+    const basePageRect = lastRect ?? this.clipboardAnnotation_.textBoxRect;
+    const screenRect =
+        pageToScreenCoordinates(page, basePageRect, this.viewport_);
+
+    const location = getClampedLocation(
+        {x: screenRect.locationX + offset, y: screenRect.locationY + offset},
+        screenRect.width, screenRect.height, pageDimensions);
+
+    const textBoxRect: TextBoxRect = {
+      height: screenRect.height,
+      locationX: location.x,
+      locationY: location.y,
+      width: screenRect.width,
+    };
+
+    return {page, pageDimensions, textBoxRect};
+  }
+
+  // Pastes the clipboard annotation.
+  // Returns true if an annotation was pasted, and false otherwise.
+  pasteAnnotation(): boolean {
     assert(this.isTextInitializationComplete());
-    this.pluginController_.editTextAnnotation(annotation.id);
-    this.existingAnnotationAttributes_ =
-        structuredClone(annotation.textAttributes);
-    this.fireAttributesChanged_();
+    assert(this.viewport_);
+
+    if (!this.clipboardAnnotation_) {
+      return false;
+    }
+
+    const position = this.getPastedAnnotationPosition_();
+    if (!position) {
+      return false;
+    }
+
+    const {page, pageDimensions, textBoxRect} = position;
+    const viewportRotations = this.viewport_.getClockwiseRotations();
+    let id: number;
+    if (this.isCutAnnotation_) {
+      id = this.clipboardAnnotation_.id;
+      this.nextAnnotationId_ = Math.max(this.nextAnnotationId_, id + 1);
+      this.isCutAnnotation_ = false;
+    } else {
+      id = this.nextAnnotationId_++;
+    }
+
+    const annotation: TextAnnotation = {
+      id,
+      mojoTextInfo: this.clipboardAnnotation_.mojoTextInfo,
+      pageIndex: page,
+      pdfZoom: this.viewport_.getZoom(),
+      text: this.clipboardAnnotation_.text,
+      textAttributes: structuredClone(this.clipboardAnnotation_.textAttributes),
+      textBoxRect,
+      textOrientation: this.clipboardAnnotation_.textOrientation,
+      viewportOrientation: viewportRotations,
+    };
+
+    // Update the last pasted coordinates on this page for subsequent
+    // consecutive pastes (+10px cascading).
+    const pageRect = screenToPageCoordinates(page, textBoxRect, this.viewport_);
+    this.pastedPageRects_.set(page, pageRect);
+
+    this.initializeTextBox_(annotation, pageDimensions, /*isPaste=*/ true);
+    return true;
   }
 
   isInitializationStarted(): boolean {
@@ -332,6 +541,13 @@ export class Ink2Manager extends EventTarget {
 
     current.styles = styles;
     this.fireAttributesChanged_();
+  }
+
+  toggleTextStyle(style: TextStyle) {
+    const current = this.getCurrentTextAttributes();
+    const newStyles = Object.assign({}, current.styles);
+    newStyles[style] = !newStyles[style];
+    this.setTextStyles(newStyles);
   }
 
   getKnownFontIds(): number[] {
@@ -503,7 +719,6 @@ export class Ink2Manager extends EventTarget {
   saved() {
     this.stack_.setSaved();
   }
-
 
   static getInstance(): Ink2Manager {
     return instance || (instance = new Ink2Manager());

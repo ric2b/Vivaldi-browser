@@ -58,6 +58,7 @@ tint_target_add_dependencies(tint_lang_spirv_writer lib
   tint_lang_core_ir
   tint_lang_core_ir_analysis
   tint_lang_core_ir_transform
+  tint_lang_core_ir_validator
   tint_lang_core_type
   tint_lang_spirv_writer_common
   tint_lang_spirv_writer_printer
@@ -116,6 +117,7 @@ tint_target_add_dependencies(tint_lang_spirv_writer_test test
   tint_lang_core_constant
   tint_lang_core_intrinsic
   tint_lang_core_ir
+  tint_lang_core_ir_validator
   tint_lang_core_type
   tint_lang_spirv
   tint_lang_spirv_intrinsic
@@ -145,11 +147,11 @@ tint_target_add_external_dependencies(tint_lang_spirv_writer_test test
 )
 
 endif(TINT_BUILD_SPV_WRITER)
-if(TINT_BUILD_SPV_WRITER)
+if(TINT_BUILD_FUZZERS AND TINT_BUILD_SPV_WRITER)
 ################################################################################
 # Target:    tint_lang_spirv_writer_fuzz
 # Kind:      fuzz
-# Condition: TINT_BUILD_SPV_WRITER
+# Condition: TINT_BUILD_FUZZERS AND TINT_BUILD_SPV_WRITER
 ################################################################################
 tint_add_target(tint_lang_spirv_writer_fuzz fuzz
   lang/spirv/writer/writer_fuzz.cc
@@ -163,13 +165,13 @@ tint_target_add_dependencies(tint_lang_spirv_writer_fuzz fuzz
   tint_lang_core_constant
   tint_lang_core_intrinsic
   tint_lang_core_ir
+  tint_lang_core_ir_validator
   tint_lang_core_type
   tint_lang_spirv_validate
   tint_lang_spirv_writer
   tint_lang_spirv_writer_common
   tint_lang_spirv_writer_printer
   tint_utils
-  tint_utils_bytes
   tint_utils_containers
   tint_utils_diagnostic
   tint_utils_ice
@@ -194,4 +196,4 @@ if(TINT_BUILD_FUZZER_VULKAN_SUPPORT)
   )
 endif(TINT_BUILD_FUZZER_VULKAN_SUPPORT)
 
-endif(TINT_BUILD_SPV_WRITER)
+endif(TINT_BUILD_FUZZERS AND TINT_BUILD_SPV_WRITER)

@@ -2,14 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include <csignal>
-
-#include "platform/impl/logging.h"
-
-#if defined(CAST_STANDALONE_SENDER_HAVE_EXTERNAL_LIBS)
 #include <cinttypes>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -23,6 +20,7 @@
 #include "platform/api/time.h"
 #include "platform/base/error.h"
 #include "platform/base/ip_address.h"
+#include "platform/impl/logging.h"
 #include "platform/impl/network_interface.h"
 #include "platform/impl/platform_client_posix.h"
 #include "platform/impl/task_runner.h"
@@ -31,7 +29,6 @@
 #include "util/chrono_helpers.h"
 #include "util/string_parse.h"
 #include "util/string_util.h"
-#include "util/stringprintf.h"
 
 #if defined(USE_PERFETTO)
 #include "platform/impl/perfetto_trace_logging_platform.h"
@@ -63,7 +60,7 @@ options:
           TV receivers. See https://crbug.com/631828.
 
     -c, --codec: Specifies the video codec to be used. Can be one of:
-                 vp8, vp9, av1. Defaults to vp8 if not specified.
+                 vp8, vp9, av1, h264, hevc. Defaults to vp8 if not specified.
 
     -d, --developer-certificate=path-to-cert
           Specifies the path to a self-signed developer certificate that will
@@ -96,8 +93,8 @@ options:
 
 )";
 
-  std::cerr << StringFormat(kTemplate, argv0, argv0, kDefaultCastPort,
-                            kDefaultCastPort, kDefaultMaxBitrate);
+  std::cerr << std::format(kTemplate, argv0, argv0, kDefaultCastPort,
+                           kDefaultCastPort, kDefaultMaxBitrate);
 }
 
 // Attempts to parse `string_form` into an IPEndpoint. The format is a
@@ -121,14 +118,15 @@ IPEndpoint ParseAsEndpoint(const char* string_form) {
 
 std::optional<VideoCodec> ParseCodec(std::string_view arg) {
   // We can only support codecs that have a corresponding encoder library.
-  static constexpr std::array<VideoCodec, 3> kSupportedCodecs = {
-      {VideoCodec::kVp8, VideoCodec::kVp9, VideoCodec::kAv1}};
+  static constexpr std::array<VideoCodec, 5> kSupportedCodecs = {
+      {VideoCodec::kVp8, VideoCodec::kVp9, VideoCodec::kAv1, VideoCodec::kH264,
+       VideoCodec::kHevc}};
 
   const auto parsed = StringToVideoCodec(arg);
   if (!parsed || std::ranges::find(kSupportedCodecs, parsed.value()) ==
                      std::ranges::end(kSupportedCodecs)) {
-    OSP_LOG_ERROR << "Invalid --codec specified: " << arg << " is not one of: "
-                  << string_util::Join(kSupportedCodecs, " ");
+    OSP_LOG_ERROR << "Invalid --codec specified: " << arg
+                  << " is not one of: " << Join(kSupportedCodecs, " ");
     return std::nullopt;
   }
   return parsed.value();
@@ -183,8 +181,7 @@ std::optional<Arguments> ParseArgs(int argc, char* argv[]) {
         args.use_android_rtp_hack = true;
         break;
       case 'm':
-        if (!string_parse::ParseAsciiNumber(get_opt::optarg,
-                                            args.max_bitrate) ||
+        if (!ParseAsciiNumber(get_opt::optarg, args.max_bitrate) ||
             args.max_bitrate < kMinRequiredBitrate) {
           OSP_LOG_ERROR << "Invalid --max-bitrate specified: "
                         << get_opt::optarg << " is less than "
@@ -311,9 +308,20 @@ int StandaloneSenderMain(int argc, char* argv[]) {
   // SIGTERM are signaled.
   task_runner->RunUntilSignaled();
 
-  // Spin the TaskRunner to destroy the `cast_agent` and execute any lingering
-  // destruction/shutdown tasks.
+  // Request a graceful shutdown first: if a mirroring session is active,
+  // this sends a STOP request to the Cast Receiver and gives it a bounded
+  // opportunity to confirm before the connection is torn down, so the
+  // receiver reliably stops mirroring instead of the STOP message racing
+  // with immediate socket teardown. `RunUntilStopped()` keeps the event loop
+  // spinning until shutdown completes (either the receiver confirms, or the
+  // internal timeout elapses) and invokes the ShutdownCallback.
   OSP_LOG_INFO << "Shutting down...";
+  task_runner->PostTask([&] { cast_agent->RequestStop(); });
+  task_runner->RunUntilStopped();
+
+  // Spin the TaskRunner to destroy the `cast_agent` and execute any lingering
+  // destruction/shutdown tasks. Shutdown has already fully completed above,
+  // so this is just releasing already-idle resources.
   task_runner->PostTask([&] {
     cast_agent.reset();
     task_runner->RequestStopSoon();
@@ -327,7 +335,6 @@ int StandaloneSenderMain(int argc, char* argv[]) {
 
 }  // namespace
 }  // namespace openscreen::cast
-#endif
 
 int main(int argc, char* argv[]) {
   // Ignore SIGPIPE events at the application level -- tearing down the network
@@ -335,13 +342,5 @@ int main(int argc, char* argv[]) {
   // in a more graceful exit than terminating on the SIGPIPE call.
   std::signal(SIGPIPE, SIG_IGN);
 
-#if defined(CAST_STANDALONE_SENDER_HAVE_EXTERNAL_LIBS)
   return openscreen::cast::StandaloneSenderMain(argc, argv);
-#else
-  OSP_LOG_ERROR
-      << "It compiled! However, you need to configure the build to point to "
-         "external libraries in order to build a useful app. For more "
-         "information, please check the docs for external_libraries.md.";
-  return 1;
-#endif
 }

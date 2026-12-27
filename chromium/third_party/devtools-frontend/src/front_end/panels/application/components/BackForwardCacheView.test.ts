@@ -60,7 +60,7 @@ describeWithEnvironment('BackForwardCacheView', () => {
     } as unknown as SDK.ResourceTreeModel.ResourceTreeFrame;
     const component = await renderBackForwardCacheView();
     const renderedStatus = component.contentElement.querySelector('devtools-report-section');
-    assert.strictEqual(renderedStatus?.textContent?.trim(), 'Successfully served from back/forward cache.');
+    assert.strictEqual(renderedStatus?.textContent?.trim(), 'Successfully served from back/forward cache');
   });
 
   it('renders explanations if not restorable from BFCache', async () => {
@@ -92,11 +92,11 @@ describeWithEnvironment('BackForwardCacheView', () => {
     const sections = component.contentElement.querySelectorAll('devtools-report-section');
     const sectionsText = Array.from(sections).map(section => section.textContent?.trim());
     const expected = [
-      'Not served from back/forward cache: to trigger back/forward cache, use Chrome’s back/forward buttons, or use the test button below to automatically navigate away and back.',
+      'Not served from back/forward cache: to trigger back/forward cache, use Chrome’s back/forward buttons, or use the test button below to automatically navigate away and back',
       'Test back/forward cache',
-      'ServiceWorker was unregistered while a page was in back/forward cache.',
-      'Pages that use WebLocks are not currently eligible for back/forward cache.',
-      'Pages whose main resource has cache-control:no-store cannot enter back/forward cache.',
+      'ServiceWorker was unregistered while a page was in back/forward cache',
+      'Pages that use WebLocks are not currently eligible for back/forward cache',
+      'Pages whose main resource has cache-control:no-store cannot enter back/forward cache',
       'Learn more: back/forward cache eligibility',
     ];
     assert.deepEqual(sectionsText, expected);
@@ -193,9 +193,9 @@ describeWithEnvironment('BackForwardCacheView', () => {
     const sections = component.contentElement.querySelectorAll('devtools-report-section');
     const sectionsText = Array.from(sections).map(section => section.textContent?.trim());
     const expected = [
-      'Not served from back/forward cache: to trigger back/forward cache, use Chrome’s back/forward buttons, or use the test button below to automatically navigate away and back.',
+      'Not served from back/forward cache: to trigger back/forward cache, use Chrome’s back/forward buttons, or use the test button below to automatically navigate away and back',
       'Test back/forward cache',
-      'Pages that use WebLocks are not currently eligible for back/forward cache.',
+      'Pages that use WebLocks are not currently eligible for back/forward cache',
       'Learn more: back/forward cache eligibility',
     ];
     assert.deepEqual(sectionsText, expected);
@@ -234,11 +234,12 @@ describeWithEnvironment('BackForwardCacheView', () => {
     resourceTreeModel.navigationHistory = stub;
 
     resourceTreeModel.navigate = (url: Platform.DevToolsPath.UrlString) => {
-      resourceTreeModel.frameNavigated({url} as unknown as Protocol.Page.Frame, undefined);
+      resourceTreeModel.frameNavigated({url, securityOrigin: url} as unknown as Protocol.Page.Frame, undefined);
       return Promise.resolve({frameId: '' as Protocol.Page.FrameId, getError(): undefined {}});
     };
     resourceTreeModel.navigateToHistoryEntry = (entry: Protocol.Page.NavigationEntry) => {
-      resourceTreeModel.frameNavigated({url: entry.url} as unknown as Protocol.Page.Frame, undefined);
+      resourceTreeModel.frameNavigated({url: entry.url, securityOrigin: entry.url} as unknown as Protocol.Page.Frame,
+                                       undefined);
     };
     const navigateToHistoryEntrySpy = sinon.spy(resourceTreeModel, 'navigateToHistoryEntry');
     resourceTreeModel.storageKeyForFrame = () => Promise.resolve(null);

@@ -24,7 +24,6 @@ import {expectCall} from '../../testing/ExpectStubCall.js';
 import type * as Buttons from '../../ui/components/buttons/buttons.js';
 import * as RenderCoordinator from '../../ui/components/render_coordinator/render_coordinator.js';
 import * as ReportView from '../../ui/components/report_view/report_view.js';
-import * as ObjectUI from '../../ui/legacy/components/object_ui/object_ui.js';
 import * as UI from '../../ui/legacy/legacy.js';
 
 import * as Application from './application.js';
@@ -285,14 +284,8 @@ describeWithEnvironment('IDBDataView', () => {
 
     const widgetElement = valueCell.firstElementChild;
     assert.exists(widgetElement);
-    const presentation =
-        ObjectUI.ObjectPropertiesSection.getObjectPropertiesSectionFrom(widgetElement.firstElementChild as Element);
-    assert.exists(presentation);
-    const rootElement = presentation.objectTreeElement();
-    await rootElement.onpopulate();
-    const child = rootElement.childAt(0);
-    assert.instanceOf(child, ObjectUI.ObjectPropertiesSection.ObjectPropertyTreeElement);
-    assert.isFalse(child.editable);
+    const widget = UI.Widget.Widget.get(widgetElement) as Application.IndexedDBViews.ObjectPropertiesSectionWidget;
+    assert.isTrue(widget.objectTree?.readOnly);
   });
 
   it('renders toolbar and data grid', async () => {
@@ -342,6 +335,7 @@ describeWithEnvironment('IDBDataView', () => {
     // Verify datagrid exists
     const dataGrid = component.element.querySelector('devtools-data-grid');
     assert.isNotNull(dataGrid);
+    assert.strictEqual(dataGrid.getAttribute('row-height'), 'auto');
 
     // Verify rows rendered
     const bodyRows = getValuesOfAllBodyRows(dataGrid.shadowRoot!);
@@ -380,9 +374,9 @@ describeWithEnvironment('IDBDataView', () => {
 
     const dataGrid = component.element.querySelector('devtools-data-grid');
     assert.isNotNull(dataGrid);
+    assert.isNotNull(dataGrid.shadowRoot);
 
-    const allRows = getAllRows(dataGrid!.shadowRoot!, {withJslog: false});
-    const dataRows = allRows.filter(r => r.querySelector('td') !== null);
+    const dataRows = getAllRows(dataGrid.shadowRoot);
     assert.lengthOf(dataRows, 1);
     dataRows[0].click();
 
@@ -434,9 +428,9 @@ describeWithEnvironment('IDBDataView', () => {
 
     const dataGrid = component.element.querySelector('devtools-data-grid');
     assert.isNotNull(dataGrid);
+    assert.isNotNull(dataGrid.shadowRoot);
 
-    const allRows = getAllRows(dataGrid!.shadowRoot!, {withJslog: false});
-    const dataRows = allRows.filter(r => r.querySelector('td') !== null);
+    const dataRows = getAllRows(dataGrid.shadowRoot);
     assert.lengthOf(dataRows, 1);
     dataRows[0].click();
 
@@ -487,5 +481,46 @@ describeWithEnvironment('IDBDataView', () => {
     });
 
     assert.isNull(component.element.querySelector('.stale-data-warning'));
+  });
+
+  it('re-renders row values after the data is refreshed', async () => {
+    const model = sinon.createStubInstance(Application.IndexedDBModel.IndexedDBModel);
+    // Each load returns freshly allocated entries, like a real CDP roundtrip does.
+    let currentValue = 'value_before_refresh';
+    model.loadObjectStoreData.callsFake((_dbId, _storeName, _keyRange, _skipCount, _pageSize, callback) => {
+      callback([{
+                 key: SDK.RemoteObject.RemoteObject.fromLocalObject('testKey'),
+                 primaryKey: SDK.RemoteObject.RemoteObject.fromLocalObject('testKey'),
+                 value: SDK.RemoteObject.RemoteObject.fromLocalObject(currentValue),
+               }],
+               false);
+    });
+    model.getMetadata.resolves({entriesCount: 1, keyGeneratorValue: 0});
+
+    const databaseId = new Application.IndexedDBModel.DatabaseId({storageKey: 'https://example.com'}, 'My Database');
+    const objectStore = new Application.IndexedDBModel.ObjectStore('My Object Store', 'key', false);
+    const refreshCallback = sinon.spy();
+
+    const component = new Application.IndexedDBViews.IDBDataView(model, databaseId, objectStore, null, refreshCallback);
+    renderElementIntoDOM(component);
+
+    await performActionAndWaitForSettle(component, () => {
+      component.update(objectStore);
+    });
+
+    const dataGrid = component.element.querySelector('devtools-data-grid');
+    assert.isNotNull(dataGrid);
+    assert.isNotNull(dataGrid.shadowRoot);
+
+    assert.include(getValuesOfAllBodyRows(dataGrid.shadowRoot).flat().join(' '), 'value_before_refresh');
+
+    currentValue = 'value_after_refresh';
+    await performActionAndWaitForSettle(component, () => {
+      component.refreshData();
+    });
+
+    const valuesAfterRefresh = getValuesOfAllBodyRows(dataGrid.shadowRoot).flat().join(' ');
+    assert.include(valuesAfterRefresh, 'value_after_refresh');
+    assert.notInclude(valuesAfterRefresh, 'value_before_refresh');
   });
 });

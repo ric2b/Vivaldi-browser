@@ -63,9 +63,9 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.FeatureList;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.TriState;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.SupplierUtils;
-import org.chromium.base.test.params.BaseJUnit4RunnerDelegate;
 import org.chromium.base.test.params.ParameterAnnotations.UseMethodParameter;
 import org.chromium.base.test.params.ParameterAnnotations.UseRunnerDelegate;
 import org.chromium.base.test.params.ParameterProvider;
@@ -75,6 +75,7 @@ import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.base.test.util.Restriction;
 import org.chromium.blink_public.common.ContextMenuDataMediaFlags;
 import org.chromium.blink_public.common.ContextMenuDataMediaType;
 import org.chromium.chrome.R;
@@ -85,6 +86,9 @@ import org.chromium.chrome.browser.enterprise.util.DataProtectionBridge;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.firstrun.FirstRunStatus;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.glic.GlicEnabling;
+import org.chromium.chrome.browser.glic.GlicKeyedService;
+import org.chromium.chrome.browser.glic.GlicKeyedServiceFactory;
 import org.chromium.chrome.browser.gsa.GSAUtils;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.lens.LensEntryPoint;
@@ -103,6 +107,7 @@ import org.chromium.chrome.browser.tab.TabContextMenuItemDelegate;
 import org.chromium.chrome.browser.translate.TranslateBridge;
 import org.chromium.chrome.browser.translate.TranslateBridgeJni;
 import org.chromium.chrome.browser.ui.signin.ForcedSigninStatusProvider;
+import org.chromium.chrome.test.ChromeJUnit4RunnerDelegate;
 import org.chromium.chrome.test.OverrideContextWrapperTestRule;
 import org.chromium.components.embedder_support.contextmenu.ContextMenuImageFormat;
 import org.chromium.components.embedder_support.contextmenu.ContextMenuNativeDelegate;
@@ -115,6 +120,7 @@ import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.content_public.browser.RenderFrameHost;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.NativeLibraryTestUtils;
+import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.listmenu.ListItemType;
 import org.chromium.ui.listmenu.ListMenuItemProperties;
 import org.chromium.ui.listmenu.MenuModelBridge;
@@ -131,11 +137,12 @@ import java.util.List;
 
 /** Unit tests for the context menu logic of Chrome. */
 @RunWith(ParameterizedRunner.class)
-@UseRunnerDelegate(BaseJUnit4RunnerDelegate.class)
+@UseRunnerDelegate(ChromeJUnit4RunnerDelegate.class)
 @Batch(Batch.UNIT_TESTS)
 @DisableFeatures({
     ChromeFeatureList.LENS_OVERLAY_ANDROID,
     ChromeFeatureList.ENABLE_DOWNLOAD_SAVE_AS_CONTEXT_MENU,
+    ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU,
 })
 public class ChromeContextMenuPopulatorTest {
     private static final String DATA_URL = "data:encodedstringblahblah";
@@ -185,6 +192,7 @@ public class ChromeContextMenuPopulatorTest {
     @Mock private ChromeContextMenuPopulator.PendingIntentSender mMockPendingIntentSender;
     @Mock private ForcedSigninStatusProvider mMockForcedSigninStatusProvider;
     @Mock private TranslateBridge.Natives mTranslateBridgeMock;
+    @Mock private GlicKeyedService mGlicKeyedService;
 
     private ChromeContextMenuPopulator mPopulator;
 
@@ -193,7 +201,7 @@ public class ChromeContextMenuPopulatorTest {
         FeatureList.setDisableNativeForTesting(true);
         ChromeContextMenuPopulator.setIsDefaultBrowserForTesting(false);
         mAutomotiveRule.setIsAutomotive(false);
-        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(false);
+        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(TriState.FALSE);
         NativeLibraryTestUtils.loadNativeLibraryNoBrowserProcess();
         ExternalAuthUtils.setInstanceForTesting(mExternalAuthUtils);
         SendTabToSelfAndroidBridgeJni.setInstanceForTesting(mSendTabToSelfAndroidBridgeNatives);
@@ -261,7 +269,8 @@ public class ChromeContextMenuPopulatorTest {
     public void tearDown() {
         IdentityServicesProvider.setInstanceForTests(null);
         DataProtectionBridge.setInstanceForTesting(null);
-        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(null);
+        GlicKeyedServiceFactory.setForTesting(null);
+        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(TriState.NOT_SET);
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     ApplicationStatus.resetActivitiesForInstrumentationTests();
@@ -338,10 +347,8 @@ public class ChromeContextMenuPopulatorTest {
                                 mNativeDelegate));
         GSAUtils.setFakePassableGsaEnvironmentForTesting(true);
         doReturn(mTemplateUrlService).when(mPopulator).getTemplateUrlService();
-        doReturn(false).when(mPopulator).shouldTriggerEphemeralTabHelpUi();
-        doReturn(false).when(mPopulator).shouldTriggerReadLaterHelpUi();
         doReturn(true).when(mPopulator).shouldShowEmptySpaceContextMenu();
-        doReturn(false).when(mPopulator).shouldShowTranslateItem();
+        doReturn(false).when(mPopulator).shouldEnableTranslateItem();
         doReturn(true).when(mExternalAuthUtils).isGoogleSigned(IntentHandler.PACKAGE_GSA);
         doReturn(shouldShowDeveloperMenu).when(mPopulator).shouldShowDeveloperMenu();
         doReturn(shouldShowViewPageSourceMenu).when(mPopulator).shouldShowViewPageSourceMenu();
@@ -659,7 +666,7 @@ public class ChromeContextMenuPopulatorTest {
     @DisableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
     public void testHttpLinkWithDownloadBlockedByPolicy() {
         setAllMandatoryFlowsComplete();
-        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(true);
+        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(TriState.TRUE);
         ContextMenuParams params =
                 new ContextMenuParams(
                         0,
@@ -1167,10 +1174,7 @@ public class ChromeContextMenuPopulatorTest {
     @Test
     @SmallTest
     @UiThreadTest
-    @EnableFeatures({
-        ChromeFeatureList.CONTEXT_MENU_COPY_VIDEO_FRAME_ANDROID,
-        ChromeFeatureList.ENABLE_CLIPBOARD_DATA_CONTROLS_ANDROID
-    })
+    @EnableFeatures(ChromeFeatureList.CONTEXT_MENU_COPY_VIDEO_FRAME_ANDROID)
     @DisableFeatures({
         ChromeFeatureList.CONTEXT_MENU_PICTURE_IN_PICTURE_ANDROID,
         ChromeFeatureList.CONTEXT_MENU_DOWNLOAD_VIDEO_FRAME_ANDROID
@@ -1199,10 +1203,7 @@ public class ChromeContextMenuPopulatorTest {
     @Test
     @SmallTest
     @UiThreadTest
-    @EnableFeatures({
-        ChromeFeatureList.CONTEXT_MENU_COPY_VIDEO_FRAME_ANDROID,
-        ChromeFeatureList.ENABLE_CLIPBOARD_DATA_CONTROLS_ANDROID
-    })
+    @EnableFeatures(ChromeFeatureList.CONTEXT_MENU_COPY_VIDEO_FRAME_ANDROID)
     @DisableFeatures({
         ChromeFeatureList.CONTEXT_MENU_PICTURE_IN_PICTURE_ANDROID,
         ChromeFeatureList.CONTEXT_MENU_DOWNLOAD_VIDEO_FRAME_ANDROID
@@ -1392,7 +1393,7 @@ public class ChromeContextMenuPopulatorTest {
     })
     public void testVideoDownloadVideoFrame_restrictedByPolicy() {
         setAllMandatoryFlowsComplete();
-        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(true);
+        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(TriState.TRUE);
         ContextMenuParams params = createVideoParams(ContextMenuDataMediaFlags.MEDIA_NONE);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
@@ -1578,7 +1579,7 @@ public class ChromeContextMenuPopulatorTest {
     })
     public void testVideoLinkWithDownloadBlockedByPolicy() {
         setAllMandatoryFlowsComplete();
-        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(true);
+        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(TriState.TRUE);
         GURL sourceUrl = new GURL("http://www.blah.com/");
         GURL url = new GURL(sourceUrl.getSpec() + "I_love_mouse_video.avi");
         ContextMenuParams params =
@@ -2015,7 +2016,7 @@ public class ChromeContextMenuPopulatorTest {
     @UiThreadTest
     public void testImageWithDownloadBlockedByPolicy() {
         setAllMandatoryFlowsComplete();
-        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(true);
+        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(TriState.TRUE);
         ContextMenuParams params =
                 new ContextMenuParams(
                         0,
@@ -2339,6 +2340,7 @@ public class ChromeContextMenuPopulatorTest {
 
     @Test
     @SmallTest
+    @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @UiThreadTest
     public void testOpenInIncognitoWindow() {
         setAllMandatoryFlowsComplete();
@@ -2347,7 +2349,6 @@ public class ChromeContextMenuPopulatorTest {
         when(mItemDelegate.isIncognito()).thenReturn(false);
         when(mItemDelegate.isIncognitoSupported()).thenReturn(true);
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
-        doReturn(true).when(mPopulator).isTabletScreen();
 
         List<Integer> expectedItems = new ArrayList<>();
         expectedItems.add(R.id.contextmenu_open_in_new_tab);
@@ -2614,10 +2615,12 @@ public class ChromeContextMenuPopulatorTest {
                 R.id.contextmenu_open_in_reading_mode,
             },
             {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
         };
+        List<Integer> expectedDisabled = Arrays.asList(R.id.contextmenu_translate);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
     }
 
     @Test
@@ -2642,11 +2645,14 @@ public class ChromeContextMenuPopulatorTest {
                 R.id.contextmenu_share_page,
                 R.id.contextmenu_open_in_reading_mode,
             },
-            {R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
         };
+        List<Integer> expectedDisabled =
+                Arrays.asList(R.id.contextmenu_send_tab_to_self, R.id.contextmenu_translate);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
     }
 
     @Test
@@ -2668,14 +2674,16 @@ public class ChromeContextMenuPopulatorTest {
                 R.id.contextmenu_open_in_reading_mode,
             },
             {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
         };
+        List<Integer> expectedDisabled = Arrays.asList(R.id.contextmenu_translate);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         // Override the default test environment to simulate AGSA not being installed/supported.
         GSAUtils.setFakePassableGsaEnvironmentForTesting(false);
         GSAUtils.setAgsaPackageInfoForTesting(null);
         when(mExternalAuthUtils.isGoogleSigned(anyString())).thenReturn(false);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
     }
 
     @Test
@@ -2700,7 +2708,7 @@ public class ChromeContextMenuPopulatorTest {
         };
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
-        doCallRealMethod().when(mPopulator).shouldShowTranslateItem();
+        doCallRealMethod().when(mPopulator).shouldEnableTranslateItem();
         when(mTranslateBridgeMock.canManuallyTranslate(eq(mWebContents), anyBoolean()))
                 .thenReturn(true);
         when(mTranslateBridgeMock.getTargetLanguage(any())).thenReturn("en");
@@ -2726,19 +2734,21 @@ public class ChromeContextMenuPopulatorTest {
                 R.id.contextmenu_open_in_reading_mode,
             },
             {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
         };
+        List<Integer> expectedDisabled = Arrays.asList(R.id.contextmenu_translate);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.CUSTOM_TAB, params);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.WEB_APP, params);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NETWORK_BOUND_TAB, params);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         int[][] expectedThinWebView = {{R.id.contextmenu_reload, R.id.contextmenu_print_page}};
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.THIN_WEB_VIEW, params);
@@ -2763,27 +2773,33 @@ public class ChromeContextMenuPopulatorTest {
                 R.id.contextmenu_open_in_reading_mode,
             },
             {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
         };
 
         // All items are present and enabled.
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
-        checkMenuOptions(expected);
+        checkMenuOptions(Arrays.asList(R.id.contextmenu_translate), expected);
 
         // Only back is disabled.
         when(mItemDelegate.canCurrentTabGoBack()).thenReturn(false);
-        List<Integer> expectedDisabled = Arrays.asList(R.id.contextmenu_back);
+        List<Integer> expectedDisabled =
+                Arrays.asList(R.id.contextmenu_back, R.id.contextmenu_translate);
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         checkMenuOptions(expectedDisabled, expected);
 
         // Both back and forward are disabled.
         when(mItemDelegate.canCurrentTabGoForward()).thenReturn(false);
-        expectedDisabled = Arrays.asList(R.id.contextmenu_back, R.id.contextmenu_forward);
+        expectedDisabled =
+                Arrays.asList(
+                        R.id.contextmenu_back,
+                        R.id.contextmenu_forward,
+                        R.id.contextmenu_translate);
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         checkMenuOptions(expectedDisabled, expected);
 
         // Only forward is disabled.
         when(mItemDelegate.canCurrentTabGoBack()).thenReturn(true);
-        expectedDisabled = Arrays.asList(R.id.contextmenu_forward);
+        expectedDisabled = Arrays.asList(R.id.contextmenu_forward, R.id.contextmenu_translate);
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         checkMenuOptions(expectedDisabled, expected);
     }
@@ -2806,20 +2822,22 @@ public class ChromeContextMenuPopulatorTest {
                 R.id.contextmenu_open_in_reading_mode,
             },
             {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
             {R.id.contextmenu_view_page_source, R.id.contextmenu_inspect_element},
         };
+        List<Integer> expectedDisabled = Arrays.asList(R.id.contextmenu_translate);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params, true, true, true);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.CUSTOM_TAB, params, true, true, true);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.WEB_APP, params, true, true, true);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.NETWORK_BOUND_TAB,
@@ -2827,7 +2845,7 @@ public class ChromeContextMenuPopulatorTest {
                 true,
                 true,
                 true);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         int[][] expectedThinWebView = {
             {R.id.contextmenu_reload, R.id.contextmenu_print_page},
@@ -2845,7 +2863,7 @@ public class ChromeContextMenuPopulatorTest {
     public void testPageDownloadRestricted() {
         setAllMandatoryFlowsComplete();
         ContextMenuParams params = getPageParams();
-        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(true);
+        DownloadUtils.setIsDownloadRestrictedByPolicyForTesting(TriState.TRUE);
 
         int[][] expectedPage = {
             {
@@ -2858,8 +2876,10 @@ public class ChromeContextMenuPopulatorTest {
                 R.id.contextmenu_open_in_reading_mode,
             },
             {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
         };
-        List<Integer> expectedDisabled = Arrays.asList(R.id.contextmenu_save_page);
+        List<Integer> expectedDisabled =
+                Arrays.asList(R.id.contextmenu_save_page, R.id.contextmenu_translate);
 
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         checkMenuOptions(expectedDisabled, expectedPage);
@@ -2891,23 +2911,27 @@ public class ChromeContextMenuPopulatorTest {
             },
             {
                 R.id.contextmenu_save_page,
+                R.id.contextmenu_print_page,
                 R.id.contextmenu_share_page,
                 R.id.contextmenu_open_in_reading_mode,
             },
             {R.id.contextmenu_send_tab_to_self, R.id.contextmenu_create_qr_code},
+            {R.id.contextmenu_translate},
         };
+        List<Integer> expectedDisabled =
+                Arrays.asList(R.id.contextmenu_print_page, R.id.contextmenu_translate);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params, false, false, false);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.CUSTOM_TAB, params, false, false, false);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.WEB_APP, params, false, false, false);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         initializePopulator(
                 ChromeContextMenuPopulator.ContextMenuMode.NETWORK_BOUND_TAB,
@@ -2915,7 +2939,7 @@ public class ChromeContextMenuPopulatorTest {
                 false,
                 false,
                 false);
-        checkMenuOptions(expected);
+        checkMenuOptions(expectedDisabled, expected);
 
         int[][] expectedThinWebView = {
             {R.id.contextmenu_reload},
@@ -2942,13 +2966,18 @@ public class ChromeContextMenuPopulatorTest {
                                 .build()));
         when(mMenuModelBridge.populateModelList()).thenReturn(modelListFromBridge);
         ContextMenuParams params = getHttpLinkParams();
-        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        initializePopulator(
+                ChromeContextMenuPopulator.ContextMenuMode.NORMAL,
+                params,
+                /* shouldShowDeveloperMenu= */ true,
+                /* shouldShowViewPageSourceMenu= */ false,
+                /* supportPrint= */ true);
         List<ModelList> result = mPopulator.buildContextMenu();
-        assertEquals(2, result.size());
+        assertEquals(3, result.size());
         assertEquals(
-                "Expected the group of extension-injected items to be the last group",
+                "Expected the group of extension-injected items to come before developer group",
                 modelListFromBridge,
-                result.get(result.size() - 1));
+                result.get(result.size() - 2));
     }
 
     @Test
@@ -3525,7 +3554,7 @@ public class ChromeContextMenuPopulatorTest {
                         params.getUrl(),
                         params.getReferrer(),
                         /* navigateToTab= */ false,
-                        params.getAdditionalNavigationParams());
+                        params.takeAdditionalNavigationParams());
     }
 
     @Test
@@ -3534,7 +3563,11 @@ public class ChromeContextMenuPopulatorTest {
         ContextMenuParams params = getHttpLinkParams();
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         mPopulator.onItemSelected(R.id.contextmenu_open_in_new_tab_in_group);
-        verify(mItemDelegate).onOpenInNewTabInGroup(params.getUrl(), params.getReferrer());
+        verify(mItemDelegate)
+                .onOpenInNewTabInGroup(
+                        params.getUrl(),
+                        params.getReferrer(),
+                        params.takeAdditionalNavigationParams());
     }
 
     @Test
@@ -3567,7 +3600,8 @@ public class ChromeContextMenuPopulatorTest {
                         params.getUrl(),
                         params.getReferrer(),
                         /* isIncognito= */ false,
-                        /* preferNew= */ false);
+                        /* preferNew= */ false,
+                        params.takeAdditionalNavigationParams());
     }
 
     @Test
@@ -3582,7 +3616,8 @@ public class ChromeContextMenuPopulatorTest {
                         params.getUrl(),
                         params.getReferrer(),
                         /* isIncognito= */ false,
-                        /* preferNew= */ true);
+                        /* preferNew= */ true,
+                        params.takeAdditionalNavigationParams());
     }
 
     @Test
@@ -3591,16 +3626,50 @@ public class ChromeContextMenuPopulatorTest {
         ContextMenuParams params = getHttpLinkParams();
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         mPopulator.onItemSelected(R.id.contextmenu_open_in_ephemeral_tab);
-        verify(mItemDelegate).onOpenInEphemeralTab(params.getUrl(), params.getLinkText());
+        verify(mItemDelegate)
+                .onOpenInEphemeralTab(
+                        params.getUrl(),
+                        params.getLinkText(),
+                        params.takeAdditionalNavigationParams());
+    }
+
+    @Test
+    @SmallTest
+    public void testOnItemSelected_openImageInEphemeralTab() {
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        mPopulator.onItemSelected(R.id.contextmenu_open_image_in_ephemeral_tab);
+        verify(mItemDelegate)
+                .onOpenInEphemeralTab(
+                        params.getSrcUrl(),
+                        params.getTitleText(),
+                        params.takeAdditionalNavigationParams());
+    }
+
+    @Test
+    @SmallTest
+    public void testOnItemSelected_openImageInNewTab() {
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        mPopulator.onItemSelected(R.id.contextmenu_open_image_in_new_tab);
+        verify(mItemDelegate)
+                .onOpenImageInNewTab(
+                        params.getSrcUrl(),
+                        params.getReferrer(),
+                        params.takeAdditionalNavigationParams());
     }
 
     @Test
     @SmallTest
     public void testOnItemSelected_openImage() {
-        ContextMenuParams params = getHttpLinkParams();
+        ContextMenuParams params = getImageParams();
         initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
         mPopulator.onItemSelected(R.id.contextmenu_open_image);
-        verify(mItemDelegate).onOpenImageUrl(params.getSrcUrl(), params.getReferrer());
+        verify(mItemDelegate)
+                .onOpenImageUrl(
+                        params.getSrcUrl(),
+                        params.getReferrer(),
+                        params.takeAdditionalNavigationParams());
     }
 
     @Test
@@ -3988,6 +4057,7 @@ public class ChromeContextMenuPopulatorTest {
     @SmallTest
     @EnableFeatures(ChromeFeatureList.ENABLE_DOWNLOAD_SAVE_AS_CONTEXT_MENU)
     public void testSaveAsContextMenuStrings() {
+        DeviceInfo.setIsDesktopForTesting(true);
         Context context = ContextUtils.getApplicationContext();
 
         // Verify that getTitle() returns the "Save... as..." strings
@@ -3995,6 +4065,11 @@ public class ChromeContextMenuPopulatorTest {
                 context.getString(R.string.contextmenu_save_image_as),
                 ChromeContextMenuItem.getTitle(
                                 context, mProfile, ChromeContextMenuItem.Item.SAVE_IMAGE, false)
+                        .toString());
+        assertEquals(
+                context.getString(R.string.contextmenu_save_page_as),
+                ChromeContextMenuItem.getTitle(
+                                context, mProfile, ChromeContextMenuItem.Item.SAVE_PAGE, false)
                         .toString());
         assertEquals(
                 context.getString(R.string.contextmenu_save_link_as),
@@ -4014,5 +4089,284 @@ public class ChromeContextMenuPopulatorTest {
                                 ChromeContextMenuItem.Item.DOWNLOAD_VIDEO_FRAME,
                                 false)
                         .toString());
+    }
+
+    @Test
+    @SmallTest
+    @DisableFeatures(ChromeFeatureList.ENABLE_DOWNLOAD_SAVE_AS_CONTEXT_MENU)
+    public void testSaveAsContextMenuStrings_Disabled() {
+        Context context = ContextUtils.getApplicationContext();
+
+        assertEquals(
+                context.getString(R.string.contextmenu_save_image),
+                ChromeContextMenuItem.getTitle(
+                                context, mProfile, ChromeContextMenuItem.Item.SAVE_IMAGE, false)
+                        .toString());
+        assertEquals(
+                context.getString(R.string.contextmenu_save_page),
+                ChromeContextMenuItem.getTitle(
+                                context, mProfile, ChromeContextMenuItem.Item.SAVE_PAGE, false)
+                        .toString());
+        assertEquals(
+                context.getString(R.string.contextmenu_save_link),
+                ChromeContextMenuItem.getTitle(
+                                context, mProfile, ChromeContextMenuItem.Item.SAVE_LINK_AS, false)
+                        .toString());
+        assertEquals(
+                context.getString(R.string.contextmenu_save_video),
+                ChromeContextMenuItem.getTitle(
+                                context, mProfile, ChromeContextMenuItem.Item.SAVE_VIDEO, false)
+                        .toString());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU, ChromeFeatureList.TAB_BOTTOM_SHEET})
+    @DisableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
+    public void testAskGeminiForLinkEligibleWhenFlagEnabled() {
+        // Bottom sheet (mobile) presentation: side panel disabled.
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getHttpLinkParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        if (!DeviceInfo.isAutomotive()) {
+            assertTrue(mPopulator.shouldShowAskGeminiForLink());
+        }
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @DisableFeatures(ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU)
+    public void testAskGeminiForLinkIneligibleWhenFlagDisabled() {
+        ContextMenuParams params = getHttpLinkParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForLink());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures(ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU)
+    @DisableFeatures({
+        ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL,
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    public void testAskGeminiForLinkIneligibleWhenBottomSheetDisabled() {
+        // Neither side panel (desktop Android) nor bottom sheet (mobile) available.
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getHttpLinkParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForLink());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU,
+        ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL
+    })
+    public void testAskGeminiForLinkEligibleOnDesktopSidePanel() {
+        // Side panel (desktop Android) presentation.
+        DeviceInfo.setIsDesktopForTesting(true);
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getHttpLinkParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        if (!DeviceInfo.isAutomotive()) {
+            assertTrue(mPopulator.shouldShowAskGeminiForLink());
+        }
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_page/true",
+        ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL
+    })
+    public void testAskGeminiForPageEligibleOnDesktopSidePanel() {
+        // Side panel (desktop Android) presentation with the page param on.
+        DeviceInfo.setIsDesktopForTesting(true);
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getPageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        if (!DeviceInfo.isAutomotive()) {
+            assertTrue(mPopulator.shouldShowAskGeminiForPage());
+        }
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures(ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_page/true")
+    @DisableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
+    public void testAskGeminiForPageIneligibleOnMobile() {
+        // Page entry is desktop-Android (side panel) only.
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getPageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForPage());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU,
+        ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL
+    })
+    public void testAskGeminiForPageIneligibleWhenPageParamDisabled() {
+        // Feature on but show_on_page defaults to false.
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getPageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForPage());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_image_mobile/true",
+        ChromeFeatureList.GLIC_SHARE_IMAGE,
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    public void testAskGeminiForImageEligibleWhenFlagAndParamEnabled() {
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        if (!DeviceInfo.isAutomotive()) {
+            assertTrue(mPopulator.shouldShowAskGeminiForImage());
+        }
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_image_mobile/true",
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    @DisableFeatures(ChromeFeatureList.GLIC_SHARE_IMAGE)
+    public void testAskGeminiForImageIneligibleWhenShareImageDisabled() {
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForImage());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU,
+        ChromeFeatureList.GLIC_SHARE_IMAGE,
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    public void testAskGeminiForImageIneligibleWhenParamDisabled() {
+        // Feature on but show_on_image_mobile defaults to false.
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForImage());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_image_mobile/true",
+        ChromeFeatureList.GLIC_SHARE_IMAGE,
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    public void testAskGeminiForImageIneligibleWhenIncognito() {
+        GlicEnabling.setEnabledForTesting(true);
+        when(mItemDelegate.isIncognito()).thenReturn(true);
+        when(mProfile.isOffTheRecord()).thenReturn(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForImage());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_image_mobile/true",
+        ChromeFeatureList.GLIC_SHARE_IMAGE,
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    public void testAskGeminiForImageIneligibleOnAutomotive() {
+        mAutomotiveRule.setIsAutomotive(true);
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        assertFalse(mPopulator.shouldShowAskGeminiForImage());
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_image_mobile/true",
+        ChromeFeatureList.GLIC_SHARE_IMAGE,
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    public void testBuildContextMenu_askGeminiImageIncludedWhenEnabled() {
+        setAllMandatoryFlowsComplete();
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        List<ModelList> menuState = mPopulator.buildContextMenu();
+        if (!DeviceInfo.isAutomotive()) {
+            assertNotNull(findItemWithId(menuState, R.id.contextmenu_ask_gemini_image));
+        }
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_image_mobile/true",
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    @DisableFeatures(ChromeFeatureList.GLIC_SHARE_IMAGE)
+    public void testBuildContextMenu_askGeminiImageOmittedWhenDisabled() {
+        setAllMandatoryFlowsComplete();
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        List<ModelList> menuState = mPopulator.buildContextMenu();
+        assertNull(findItemWithId(menuState, R.id.contextmenu_ask_gemini_image));
+    }
+
+    @Test
+    @SmallTest
+    @UiThreadTest
+    @EnableFeatures({
+        ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_on_image_mobile/true",
+        ChromeFeatureList.GLIC_SHARE_IMAGE,
+        ChromeFeatureList.TAB_BOTTOM_SHEET
+    })
+    public void testOnItemSelected_askGemini_image() {
+        GlicKeyedServiceFactory.setForTesting(mGlicKeyedService);
+        GlicEnabling.setEnabledForTesting(true);
+        ContextMenuParams params = getImageParams();
+        initializePopulator(ChromeContextMenuPopulator.ContextMenuMode.NORMAL, params);
+        when(mNativeDelegate.getRenderFrameHost()).thenReturn(mRenderFrameHost);
+
+        HistogramWatcher watcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "ContextMenu.SelectedOptionAndroid.Image",
+                                ChromeContextMenuPopulator.ContextMenuUma.Action.ASK_GEMINI_IMAGE)
+                        .build();
+
+        mPopulator.onItemSelected(R.id.contextmenu_ask_gemini_image);
+
+        verify(mGlicKeyedService)
+                .shareContextImage(eq(mTab), eq(mRenderFrameHost), eq(params.getSrcUrl()));
+        watcher.assertExpected();
     }
 }

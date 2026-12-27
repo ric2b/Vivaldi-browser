@@ -88,7 +88,7 @@ public /* Vivaldi */ class TransitiveObservableSupplier<
     public ChildT get() {
         // If we have no observers, our copy of the value is not kept current.
         // Also - do not call any delegates after destroy(), since it might not be safe to do so.
-        if (mObservers != null && mObservers.isEmpty()) {
+        if (!isDestroyed() && !hasObservers()) {
             ChildT ret = null;
             ParentT parentValue = mParentSupplier.get();
             if (parentValue != null) {
@@ -115,8 +115,8 @@ public /* Vivaldi */ class TransitiveObservableSupplier<
         // Ensure that if we are non-null or monotonic, that the transitive supplier is non-null or
         // monotonic.
         assert mDefaultValue != null
-                        || !Boolean.FALSE.equals(mAllowSetToNull)
-                        || !Boolean.TRUE.equals(BaseObservableSupplierImpl.allowsSetToNull(other))
+                        || mAllowSetToNull
+                        || !BaseObservableSupplierImpl.allowsSetToNull(other)
                 : "Root supplier set as non-null, but the transitive one is not.";
     }
 

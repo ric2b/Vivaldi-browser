@@ -8,7 +8,7 @@ import type * as ScopesCodec from '../../third_party/source-map-scopes-codec/sou
 import type * as Platform from '../platform/platform.js';
 import type * as TextUtils from '../text_utils/text_utils.js';
 
-import type {CallFrame, ScopeChainEntry} from './DebuggerModel.js';
+import type {CallFrame, Location, Scope, ScopeChainEntry} from './DebuggerModel.js';
 import type {SourceMap} from './SourceMap.js';
 import {SourceMapScopeChainEntry} from './SourceMapScopeChainEntry.js';
 
@@ -190,13 +190,6 @@ export class SourceMapScopesInfo {
       return comparePositions(a.start, b.start);
     }
 
-    function comparePositions(a: ScopesCodec.Position, b: ScopesCodec.Position): number {
-      if (a.line !== b.line) {
-        return a.line - b.line;
-      }
-      return a.column - b.column;
-    }
-
     function positionFromOffset(offset: number): ScopesCodec.Position {
       const location = text.positionFromOffset(offset);
       return {line: location.lineNumber, column: location.columnNumber};
@@ -268,50 +261,11 @@ export class SourceMapScopesInfo {
   }
 
   /**
-   * Given a generated position, returns the original name of the surrounding function as well as
-   * all the original function names that got inlined into the surrounding generated function and their
-   * respective callsites in the original code (ordered from inner to outer).
-   *
-   * @returns a list with inlined functions. Every entry in the list has a callsite in the orignal code,
-   * except the last function (since the last function didn't get inlined).
-   */
-  findInlinedFunctions(generatedLine: number, generatedColumn: number): InlineInfo {
-    const rangeChain = this.#findGeneratedRangeChain(generatedLine, generatedColumn);
-    const result: InlineInfo = {
-      inlinedFunctions: [],
-      originalFunctionName: '',
-    };
-
-    // Walk the generated ranges from the innermost containing range outwards as long as we don't
-    // encounter a range that is a scope in the generated code and a function scope originally.
-    for (let i = rangeChain.length - 1; i >= 0; --i) {
-      const range = rangeChain[i];
-
-      if (range.callSite) {
-        // Record the name and call-site if the range corresponds to an inlined function.
-        result.inlinedFunctions.push({
-          name: range.originalScope?.name ?? '',
-          callsite: {...range.callSite, sourceURL: this.#sourceMap.sourceURLForSourceIndex(range.callSite.sourceIndex)},
-        });
-      }
-      if (range.isStackFrame) {
-        // We arrived at an actual generated JS function, don't go further.
-        // The corresponding original scope could not actually be a function
-        // (e.g. a block scope transpiled down to a JS function), but we'll
-        // filter that out later.
-        result.originalFunctionName = range.originalScope?.name ?? '';
-        break;
-      }
-    }
-
-    return result;
-  }
-
-  /**
    * Given a generated position, this returns all the surrounding generated ranges from outer
-   * to inner.
+   * to inner. When `inlineFrameIndex > 0`, drops inner ranges up to the specified virtual
+   * call frame.
    */
-  #findGeneratedRangeChain(line: number, column: number): ScopesCodec.GeneratedRange[] {
+  #findGeneratedRangeChain(line: number, column: number, inlineFrameIndex = 0): ScopesCodec.GeneratedRange[] {
     const result: ScopesCodec.GeneratedRange[] = [];
 
     (function walkRanges(ranges: ScopesCodec.GeneratedRange[]) {
@@ -323,6 +277,17 @@ export class SourceMapScopesInfo {
         walkRanges(range.children);
       }
     })(this.#generatedRanges);
+
+    // Drop ranges in the chain until we reach our desired inlined range.
+    for (let inlineIndex = 0; inlineIndex < inlineFrameIndex;) {
+      const range = result.pop();
+      if (!range) {
+        break;
+      }
+      if (range.callSite) {
+        ++inlineIndex;
+      }
+    }
 
     return result;
   }
@@ -402,16 +367,25 @@ export class SourceMapScopesInfo {
     //         w.r.t. each other.
 
     let seenFunctionScope = false;
-    const result: SourceMapScopeChainEntry[] = [];
+    const result: ScopeChainEntry[] = [];
     // Walk the original scope chain outwards and try to find the corresponding generated range along the way.
-    for (let originalScope = rangeChain.at(-1)?.originalScope; originalScope; originalScope = originalScope.parent) {
+    for (let originalScope: ScopesCodec.OriginalScope|null|undefined = innerMostOriginalScope; originalScope;
+         originalScope = originalScope.parent) {
       const range = rangeChain.findLast(r => r.originalScope === originalScope);
-      const isFunctionScope = originalScope.kind === 'function';
+      // `kind` is just a label for scope UI views and has no semantic significance, so `isStackFrame`
+      // decides whether this scope is a function scope.
+      const isFunctionScope = originalScope.isStackFrame;
       const isInnerMostFunction = isFunctionScope && !seenFunctionScope;
       const returnValue = isInnerMostFunction ? callFrame.returnValue() : null;
-      result.push(
-          new SourceMapScopeChainEntry(callFrame, originalScope, range, isInnerMostFunction, returnValue ?? undefined));
+      const scopeNumber = range ? findMatchingScopeNumber(callFrame, range) : undefined;
+      result.push(new SourceMapScopeChainEntry(callFrame, originalScope, range, isInnerMostFunction,
+                                               returnValue ?? undefined, scopeNumber));
       seenFunctionScope ||= isFunctionScope;
+    }
+
+    const globalScope = callFrame.scopeChain()?.find(s => s.type() === Protocol.Debugger.ScopeType.Global);
+    if (globalScope) {
+      result.push(globalScope);
     }
 
     // If we are paused on a return statement, we need to drop inner block scopes. This is because V8 only emits a
@@ -425,23 +399,23 @@ export class SourceMapScopesInfo {
     return result;
   }
 
-  /** Similar to #findGeneratedRangeChain, but takes inlineFrameIndex of virtual call frames into account */
   #findGeneratedRangeChainForFrame(callFrame: CallFrame): ScopesCodec.GeneratedRange[] {
-    const rangeChain =
-        this.#findGeneratedRangeChain(callFrame.location().lineNumber, callFrame.location().columnNumber);
-    if (callFrame.inlineFrameIndex === 0) {
-      return rangeChain;
-    }
+    const {line, column} = scriptRelativePosition(callFrame.location());
+    return this.#findGeneratedRangeChain(line, column, callFrame.inlineFrameIndex);
+  }
 
-    // Drop ranges in the chain until we reach our desired inlined range.
-    for (let inlineIndex = 0; inlineIndex < callFrame.inlineFrameIndex;) {
-      const range = rangeChain.pop();
-      if (range?.callSite) {
-        ++inlineIndex;
-      }
+  resolveMappedVariablesAtPosition(line: number, column: number, ignoreInnerBlockScopes = false,
+                                   inlineFrameIndex = 0): Array<Map<string, string|null>>|null {
+    const rangeChain = this.#findGeneratedRangeChain(line, column, inlineFrameIndex);
+    const startScope = rangeChain.at(-1)?.originalScope;
+    const innerMostScope =
+        (startScope && ignoreInnerBlockScopes && this.#findFunctionScopeInOriginalScopeChain(startScope)) || startScope;
+    const result: Array<Map<string, string|null>> = [];
+    for (let scope = innerMostScope; scope; scope = scope.parent) {
+      const range = rangeChain.findLast(r => r.originalScope === scope);
+      result.push(new Map(scope.variables.map((v, i) => [v, findExpression(range, i, line, column)])));
     }
-
-    return rangeChain;
+    return innerMostScope ? result : null;
   }
 
   /**
@@ -608,26 +582,11 @@ export interface TranslatedFrame {
   url?: Platform.DevToolsPath.UrlString;
 }
 
-/**
- * Represents the inlining information for a given generated position.
- *
- * It contains a list of all the inlined original functions at the generated position
- * as well as the original function name of the generated position's surrounding
- * function.
- *
- * The inlined functions are sorted from inner to outer (or top to bottom on the stack).
- */
-export interface InlineInfo {
-  inlinedFunctions: Array<{
-    name: string,
-    callsite: {
-      line: number,
-      column: number,
-      sourceIndex: number,
-      sourceURL?: Platform.DevToolsPath.UrlString,
-    },
-  }>;
-  originalFunctionName: string;
+export function findExpression(range: ScopesCodec.GeneratedRange|undefined, index: number, line = 0,
+                               column = 0): string|null {
+  const val = range?.values[index];
+  return (typeof val === 'string' ? val : val?.find(r => contains({start: r.from, end: r.to}, line, column))?.value) ??
+      null;
 }
 
 export function contains(
@@ -641,4 +600,104 @@ export function contains(
   }
 
   return true;
+}
+
+export function comparePositions(a: ScopesCodec.Position, b: ScopesCodec.Position): number {
+  if (a.line !== b.line) {
+    return a.line - b.line;
+  }
+  return a.column - b.column;
+}
+
+/**
+ * Converts a raw V8 {@link location} into a generated position relative to the start of its script.
+ *
+ * Positions in source maps (mappings and generated ranges) are relative to the start of the script,
+ * while V8 reports locations in inline `<script>`s (without `//# sourceURL`) relative to the start of
+ * the surrounding document.
+ */
+export function scriptRelativePosition(location: Location): ScopesCodec.Position {
+  const {lineNumber, columnNumber} = location.script()?.rawLocationToRelativeLocation(location) ?? location;
+  return {line: lineNumber, column: columnNumber};
+}
+
+function positionRange(callFrame: CallFrame, scope: Scope): {start: ScopesCodec.Position, end: ScopesCodec.Position}|
+    null {
+  const range = scope.range();
+  if (range === null || range.start.scriptId !== callFrame.location().scriptId ||
+      range.end.scriptId !== callFrame.location().scriptId) {
+    return null;
+  }
+  return {
+    start: scriptRelativePosition(range.start),
+    end: scriptRelativePosition(range.end),
+  };
+}
+
+/**
+ * Finds the V8 scope that corresponds to the source map's generated `range`.
+ *
+ * We need this to evaluate a scope's binding expressions in the right V8 scope. `evaluateOnCallFrame`
+ * defaults to the inner-most scope, where declarations shadow the outer variables we actually want to read.
+ *
+ * V8's scope ranges and the source map's generated ranges don't have to agree (in particular with
+ * inlining), so besides an exact match we accept the outer-most V8 scope contained in `range` (a generated
+ * range for a function spans the whole function text, while V8's scope only covers params + body), or
+ * failing that the inner-most V8 scope containing `range`.
+ *
+ * @returns The scope number, or `undefined` if nothing matched. Callers should then omit `scopeNumber`
+ *          and let CDP default to the inner-most scope.
+ */
+export function findMatchingScopeNumber(callFrame: CallFrame, range: ScopesCodec.GeneratedRange): number|undefined {
+  const scopeChain = callFrame.scopeChain();
+
+  const exactMatch = scopeChain.find(scope => {
+    const scopeRange = positionRange(callFrame, scope);
+    return scopeRange !== null && comparePositions(scopeRange.start, range.start) === 0 &&
+        comparePositions(scopeRange.end, range.end) === 0;
+  });
+  if (exactMatch !== undefined) {
+    return exactMatch.ordinal();
+  }
+
+  // A stack frame must correspond to a V8 function scope. Inlined ranges make it easy to accidentally
+  // land on an unrelated block/catch/with scope, so search the function scopes first.
+  if (range.isStackFrame) {
+    const functionScopes = scopeChain.filter(scope => scope.type() === Protocol.Debugger.ScopeType.Local ||
+                                                 scope.type() === Protocol.Debugger.ScopeType.Closure);
+    const functionScope = findBestScope(callFrame, functionScopes, range);
+    if (functionScope !== undefined) {
+      return functionScope.ordinal();
+    }
+  }
+
+  return findBestScope(callFrame, scopeChain, range)?.ordinal();
+}
+
+/**
+ * @param scopes Ordered inner-most to outer-most.
+ * @returns The outer-most scope contained in `range`, or if there is none, the inner-most scope
+ *          containing `range`.
+ */
+function findBestScope(callFrame: CallFrame, scopes: Scope[], range: ScopesCodec.GeneratedRange): Scope|undefined {
+  let outerMostContainedScope: Scope|undefined;
+  let innerMostContainingScope: Scope|undefined;
+
+  for (const scope of scopes) {
+    const scopeRange = positionRange(callFrame, scope);
+    if (scopeRange === null) {
+      continue;
+    }
+    const rangeContainsScope =
+        comparePositions(range.start, scopeRange.start) <= 0 && comparePositions(scopeRange.end, range.end) <= 0;
+    const scopeContainsRange =
+        comparePositions(scopeRange.start, range.start) <= 0 && comparePositions(range.end, scopeRange.end) <= 0;
+    if (rangeContainsScope) {
+      outerMostContainedScope = scope;
+    } else if (scopeContainsRange) {
+      innerMostContainingScope ??= scope;
+    }
+  }
+
+  return outerMostContainedScope ?? innerMostContainingScope;
 }

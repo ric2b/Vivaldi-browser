@@ -118,6 +118,12 @@ extern const base::FeatureParam<bool>
 // Specifies whether to enable triggering on detection of a credit card form.
 extern const base::FeatureParam<bool> kCsdCreditCardFormEnableDetectionTrigger;
 
+// Enables the creation of the ClientSideDetectionService on iOS.
+BASE_DECLARE_FEATURE(kClientSideDetectionEnabledIos);
+// Specifies whether to enforce on CSD verdicts on iOS by showing a blocking
+// page.
+extern const base::FeatureParam<bool> kCsdEnforceIos;
+
 // Killswitch for Llama forced trigger info redirect chain check.
 BASE_DECLARE_FEATURE(kClientSideDetectionForcedLlamaRedirectChainKillswitch);
 
@@ -145,11 +151,6 @@ BASE_DECLARE_FEATURE(kClientSideDetectionLocalResourceCheckFix);
 BASE_DECLARE_FEATURE(kClientSideDetectionNewObservers);
 extern const base::FeatureParam<double> kCsdClassificationDelay;
 
-#if BUILDFLAG(IS_ANDROID)
-// Instead of starting model download on startup, do it lazily during inference.
-BASE_DECLARE_FEATURE(kClientSideDetectionOnDeviceModelLazyDownloadAndroid);
-#endif
-
 // Deprecation of page load triggers for SSB users.
 BASE_DECLARE_FEATURE(kClientSideDetectionOnlyESBClassification);
 
@@ -159,15 +160,29 @@ BASE_DECLARE_FEATURE(kClientSideDetectionRedirectChainKillswitch);
 BASE_DECLARE_FEATURE(kClientSideDetectionRetryLimit);
 extern const base::FeatureParam<int> kClientSideDetectionRetryLimitTime;
 
+// Controls whether the URL is included in ScamDetectionRequest for
+// intelligent scan.
+BASE_DECLARE_FEATURE(kClientSideDetectionScamDetectionRequestWithUrl);
+
 // Controls whether the scam score is included in IntelligentScanInfo.
 BASE_DECLARE_FEATURE(kClientSideDetectionScamScore);
-#if BUILDFLAG(IS_ANDROID)
-// Inquire the server-side model instead of the on-device model for scam
-// detection.
-BASE_DECLARE_FEATURE(kClientSideDetectionServerModelForScamDetectionAndroid);
-extern const base::FeatureParam<int>
-    kClientSideDetectionServerModelMaxScansPerDay;
 
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+// Inquire the server-side model instead of the on-device model for scam
+// detection on Desktop.
+BASE_DECLARE_FEATURE(kClientSideDetectionServerModelForScamDetectionDesktop);
+extern const base::FeatureParam<int>
+    kClientSideDetectionServerModelMaxScansPerDayDesktop;
+#endif
+
+#if BUILDFLAG(IS_IOS)
+// Controls whether scam detection via the server-side model is enabled on iOS.
+BASE_DECLARE_FEATURE(kClientSideDetectionServerModelForScamDetectionIos);
+extern const base::FeatureParam<int>
+    kClientSideDetectionServerModelMaxScansPerDayIos;
+#endif
+
+#if BUILDFLAG(IS_ANDROID)
 // Dedicated long-lived feature flag to control future server model rollout and
 // set the model version. This flag should not be cleaned up after the server
 // model is launched. See go/mes-config-rollouts#roll-out-via-finch on the
@@ -177,6 +192,30 @@ BASE_DECLARE_FEATURE(kClientSideDetectionServerModelRolloutAndroid);
 // the model version (e.g. 1001). Update go/slams-mapping accordingly.
 extern const base::FeatureParam<int>
     kClientSideDetectionServerModelRolloutVersionAndroid;
+#endif
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+// Dedicated long-lived feature flag to control future server model rollout and
+// set the model version for Desktop. This flag should not be cleaned up after
+// the server model is launched. See go/mes-config-rollouts#roll-out-via-finch
+// on the recommended way to control rollouts.
+BASE_DECLARE_FEATURE(kClientSideDetectionServerModelRolloutDesktop);
+// Note for future finch config: Set an arbitrary integer value associated with
+// the model version (e.g. 1001). Update go/slams-mapping accordingly.
+extern const base::FeatureParam<int>
+    kClientSideDetectionServerModelRolloutVersionDesktop;
+#endif
+
+#if BUILDFLAG(IS_IOS)
+// Dedicated long-lived feature flag to control future server model rollout and
+// set the model version for iOS. This flag should not be cleaned up after
+// the server model is launched. See go/mes-config-rollouts#roll-out-via-finch
+// on the recommended way to control rollouts.
+BASE_DECLARE_FEATURE(kClientSideDetectionServerModelRolloutIos);
+// Note for future finch config: Set an arbitrary integer value associated with
+// the model version (e.g. 1001). Update go/slams-mapping accordingly.
+extern const base::FeatureParam<int>
+    kClientSideDetectionServerModelRolloutVersionIos;
 #endif
 
 BASE_DECLARE_FEATURE(kClientSideDetectionSkipErrorPage);
@@ -279,9 +318,6 @@ extern const base::FeatureParam<int>
 extern const base::FeatureParam<int>
     kExtensionTelemetrySearchHijackingSignalHeuristicThreshold;
 
-// Enables reporting of external app redirects
-BASE_DECLARE_FEATURE(kExternalAppRedirectTelemetry);
-
 // Enables querying server-side Gemini model for scam detection.
 BASE_DECLARE_FEATURE(kGeminiAntiscamProtectionForMetricsCollection);
 // The minimum scam score required to log page content to MQLS.
@@ -337,6 +373,10 @@ extern const base::FeatureParam<int> kHashPrefixRealTimeLookupsSampleRate;
 // lists uses the v5 APIs instead of the v4 Update API. There is no change to
 // how often the checks are triggered (they are still not in real time).
 BASE_DECLARE_FEATURE(kLocalListsUseSBv5);
+
+// If enabled, V5 GetHash lookups are logged to WebUIInfoSingleton for display
+// on the chrome://safe-browsing debugging page.
+BASE_DECLARE_FEATURE(kLocalListsUseSBv5WebUI);
 
 #if BUILDFLAG(IS_ANDROID)
 // Enables ClientDownloadRequests for APK downloads on Android.
@@ -409,6 +449,19 @@ extern const base::FeatureParam<std::string> kRedWarningSurveyReportTypeFilter;
 // Specifies the HaTS survey's identifier.
 extern const base::FeatureParam<std::string> kRedWarningSurveyTriggerId;
 
+// Enables HaTS surveys for Android users encountering red warnings.
+BASE_DECLARE_FEATURE(kRedWarningSurveyAndroid);
+// Specifies the HaTS survey trigger ID for general Android red warnings.
+extern const base::FeatureParam<std::string> kRedWarningSurveyAndroidTriggerId;
+// Specifies the HaTS survey trigger ID for Android red warnings when the user
+// proceeded past the warning.
+extern const base::FeatureParam<std::string>
+    kRedWarningSurveyAndroidProceedTriggerId;
+// Specifies the HaTS survey trigger ID for Android red warnings when the user
+// heeded the warning (did not proceed).
+extern const base::FeatureParam<std::string>
+    kRedWarningSurveyAndroidHeedTriggerId;
+
 // If enabled, advanced protection program users are shown relaunch to apply
 // update required.
 BASE_DECLARE_FEATURE(kRelaunchNotificationForAdvancedProtection);
@@ -428,6 +481,10 @@ extern const base::FeatureParam<int>
 BASE_DECLARE_FEATURE(kSafeBrowsingDailyPhishingReportsLimit);
 // Specifies the CSD-Phishing daily reports limit for ESB users
 extern const base::FeatureParam<int> kSafeBrowsingDailyPhishingReportsLimitESB;
+
+// Enables automatic cleanup of unrecognized or deprecated Safe Browsing stores
+// and stale hash files on disk during database startup.
+BASE_DECLARE_FEATURE(kSafeBrowsingDeleteUnusedStores);
 
 #if BUILDFLAG(IS_ANDROID)
 // Enables sync checker to check allowlist first on Chrome on Android. This is
@@ -469,6 +526,15 @@ BASE_DECLARE_FEATURE(kSkipImageClassificationScoringForNonPageLoadTriggers);
 
 // Controls the daily quota for the suspicious site trigger.
 BASE_DECLARE_FEATURE(kSuspiciousSiteTriggerQuotaFeature);
+
+// Enables HaTS surveys for users encountering suspicious site warnings.
+BASE_DECLARE_FEATURE(kSuspiciousSiteWarningSurvey);
+extern const base::FeatureParam<std::string>
+    kSuspiciousSiteWarningSurveyTriggerId;
+extern const base::FeatureParam<std::string>
+    kSuspiciousSiteWarningSurveyProceedTriggerId;
+extern const base::FeatureParam<std::string>
+    kSuspiciousSiteWarningSurveyHeedTriggerId;
 
 // Enables warnings on sites that Safe Browsing deems suspicious.
 BASE_DECLARE_FEATURE(kSuspiciousSiteWarnings);

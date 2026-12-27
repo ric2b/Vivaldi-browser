@@ -36,7 +36,6 @@ if sys.version_info.major == 2:
 else:
     import pickle
 
-from blinkbuild.name_style_converter import NameStyleConverter
 import make_runtime_features_utilities as util
 import json5_generator
 import template_expander
@@ -71,8 +70,6 @@ class BaseRuntimeFeatureWriter(json5_generator.Writer):
         for feature in self._features:
             feature['in_origin_trial'] = str(
                 feature['name']) in origin_trial_set
-            feature['data_member_name'] = self._data_member_name(
-                feature['name'])
             # If 'status' is a dict, add the values for all the not-mentioned platforms too.
             if isinstance(feature['status'], dict):
                 feature['status'] = self._status_with_all_platforms(
@@ -84,6 +81,8 @@ class BaseRuntimeFeatureWriter(json5_generator.Writer):
                 feature['base_feature'] = ''
             elif feature['base_feature'] == '':
                 feature['base_feature'] = feature['name']
+            if feature['custom_enable_check']:
+                self._validate_custom_enable_check(feature)
 
         self._origin_trial_features = [
             feature for feature in self._features if feature['in_origin_trial']
@@ -92,10 +91,28 @@ class BaseRuntimeFeatureWriter(json5_generator.Writer):
                                                     self.file_basename + '.h')
 
     @staticmethod
-    def _data_member_name(str_or_converter):
-        converter = NameStyleConverter(str_or_converter) if type(
-            str_or_converter) is str else str_or_converter
-        return converter.to_class_data_member(prefix='is', suffix='enabled')
+    def _validate_custom_enable_check(feature):
+        """Validates the config for a feature that uses a `custom_enable_check`
+
+        A `custom_enable_check` guards powerful or security-sensitive features
+        and failing the check may be fatal. Disallow configuration options that
+        provide a way of reading or writing the feature state that would likely
+        bypass the coordination required with a custom enable check, as well as
+        options that allow a feature to depend on the state of other features.
+        """
+        unsupported = (f'runtime_enabled_features.json5: {feature["name"]}: '
+                       'custom_enable_check is not supported for features ')
+        assert not feature['in_origin_trial'], \
+            unsupported + 'controlled by origin trials'
+        assert (not feature['browser_process_read_access']
+                and not feature['browser_process_read_write_access']), \
+            unsupported + 'readable or writable through ' \
+            'RuntimeFeatureStateOverrideContext'
+        assert not feature['public'], unsupported + 'with a public setter'
+        assert not feature['settable_from_internals'], \
+            unsupported + 'settable from internals'
+        assert not feature['implied_by'], unsupported + 'with implied_by'
+        assert not feature['depends_on'], unsupported + 'with depends_on'
 
     def _feature_sets(self):
         # Another way to think of the status levels is as "sets of features"
@@ -166,8 +183,20 @@ class RuntimeFeatureWriter(BaseRuntimeFeatureWriter):
             pickle.dump(features_map, pickle_file)
 
     def _template_inputs(self):
+        # Sorted by name so that the generated lookup tables can be binary
+        # searched.
+        features_by_name = sorted(self._features, key=lambda f: str(f['name']))
+        custom_enable_check_features = [
+            f for f in features_by_name if f['custom_enable_check']
+        ]
+        custom_enable_checks = sorted(
+            {f['custom_enable_check']
+             for f in custom_enable_check_features})
         return {
             'features': self._features,
+            'features_by_name': features_by_name,
+            'custom_enable_check_features': custom_enable_check_features,
+            'custom_enable_checks': custom_enable_checks,
             'feature_sets': self._feature_sets(),
             'platforms': self._platforms(),
             'input_files': self._input_files,

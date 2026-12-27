@@ -28,8 +28,8 @@
 #include "media/base/media_util.h"
 #include "media/base/test_helpers.h"
 #include "media/base/video_frame.h"
+#include "media/gfx/mock_mappable_shared_image_video_frame_pool.h"
 #include "media/video/mock_gpu_video_accelerator_factories.h"
-#include "media/video/mock_mappable_shared_image_video_frame_pool.h"
 #include "third_party/blink/public/platform/scheduler/test/renderer_scheduler_test_support.h"
 #include "third_party/blink/public/platform/web_fullscreen_video_status.h"
 #include "third_party/blink/public/platform/web_media_player.h"
@@ -1000,6 +1000,25 @@ TEST_P(WebMediaPlayerMSTest, NoWaitForFrameForAudioOnly) {
               DoReadyStateChanged(WebMediaPlayer::kReadyStateHaveEnoughData));
   LoadAndGetFrameProvider(true);
   EXPECT_CALL(*this, DoSetCcLayer(false));
+}
+
+TEST_P(WebMediaPlayerMSTest, CurrentTimeFollowsPlaybackState) {
+  InitializeWebMediaPlayerMS();
+  LoadAndGetFrameProvider(true);
+
+  EXPECT_EQ(0.0, player_->CurrentTime());
+
+  player_->Play();
+  task_environment_.AdvanceClock(base::Seconds(2));
+  EXPECT_EQ(2.0, player_->CurrentTime());
+
+  player_->Pause(WebMediaPlayer::PauseReason::kPauseCalled);
+  task_environment_.AdvanceClock(base::Seconds(2));
+  EXPECT_EQ(2.0, player_->CurrentTime());
+
+  player_->Play();
+  task_environment_.AdvanceClock(base::Seconds(1));
+  EXPECT_EQ(3.0, player_->CurrentTime());
 }
 
 TEST_P(WebMediaPlayerMSTest, Playing_Normal) {

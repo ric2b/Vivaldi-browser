@@ -161,8 +161,10 @@ TEST(ReportingUtilsTest, GetInterstitialEvent) {
                                     /*event_result=*/EventResult::WARNED,
                                     /*profile_identifier=*/"identifier",
                                     /*profile_username=*/"profile_username",
-                                    /*referrer_chain*/ referrer_chain);
+                                    /*referrer_chain=*/referrer_chain,
+                                    /*tab_title=*/"My Test Tab Title");
 
+  ASSERT_EQ(event.tab_title(), "My Test Tab Title");
   ASSERT_EQ(event.url(), "https://google.com/");
   ASSERT_EQ(
       event.reason(),
@@ -195,6 +197,7 @@ TEST(ReportingUtilsTest, GetUrlFilteringInterstitialEvent) {
   matched_url_navigation_rule->set_rule_id("123");
   matched_url_navigation_rule->set_rule_name("test rule name");
   matched_url_navigation_rule->set_matched_url_category("test rule category");
+  matched_url_navigation_rule->set_block_screenshot(true);
 
   auto event = GetUrlFilteringInterstitialEvent(
       /*url=*/GURL("https://filteredurl.com"),
@@ -202,8 +205,10 @@ TEST(ReportingUtilsTest, GetUrlFilteringInterstitialEvent) {
       /*profile_identifier=*/"identifier",
       /*profile_username=*/"profile_username",
       /*active_user=*/"active_user@example.com",
-      /*referrer_chain=*/referrer_chain);
+      /*referrer_chain=*/referrer_chain,
+      /*tab_title=*/"My Test Tab Title");
 
+  ASSERT_EQ(event.tab_title(), "My Test Tab Title");
   ASSERT_EQ(event.url(), "https://filteredurl.com/");
   ASSERT_FALSE(event.clicked_through());
   ASSERT_EQ(event.threat_type(),
@@ -221,6 +226,7 @@ TEST(ReportingUtilsTest, GetUrlFilteringInterstitialEvent) {
   ASSERT_EQ(triggered_rule_info.action(),
             chrome::cros::reporting::proto::TriggeredRuleInfo::BLOCK);
   ASSERT_FALSE(triggered_rule_info.has_watermarking());
+  ASSERT_TRUE(triggered_rule_info.has_screenshot_protection());
   ASSERT_EQ(event.profile_identifier(), "identifier");
   ASSERT_EQ(event.profile_user_name(), "profile_username");
   ASSERT_EQ(event.web_app_signed_in_account(), "active_user@example.com");
@@ -328,13 +334,11 @@ TEST(ReportingUtilsTest, GetDlpSensitiveDataEvent) {
   *frame_url_chain.Add() = "https://frame1.com/";
   *frame_url_chain.Add() = "https://frame2.com/";
 
-  ContentAnalysisResponse response;
-  response.set_request_token("123");
-  auto* result = response.add_results();
-  result->set_tag("dlp");
-  result->set_status(
+  ContentAnalysisResponse::Result result;
+  result.set_tag("dlp");
+  result.set_status(
       enterprise_connectors::ContentAnalysisResponse::Result::SUCCESS);
-  auto* rule = result->add_triggered_rules();
+  auto* rule = result.add_triggered_rules();
   rule->set_action(enterprise_connectors::TriggeredRule::BLOCK);
   rule->set_rule_name("fake rule");
   rule->set_rule_id("12345");
@@ -354,7 +358,7 @@ TEST(ReportingUtilsTest, GetDlpSensitiveDataEvent) {
       /*profile_username=*/"profile_username",
       /*user_justification*/ u"justification",
       /*content_size=*/-1,
-      /*result=*/*result,
+      /*result=*/result,
       /*referrer_chain=*/referrer_chain,
       /*frame_url_chain=*/frame_url_chain,
       /*event_result=*/EventResult::BLOCKED);
@@ -546,39 +550,18 @@ TEST(ReportingUtilsTest, TestUrlMatchingForOptInEventReturnsFalse) {
   EXPECT_FALSE(IsUrlMatched(url_matcher.get(), GURL("gmail.com")));
 }
 
-TEST(ReportingUtilsTest, TestAddReferrerChainToEvent) {
-  google::protobuf::RepeatedPtrField<safe_browsing::ReferrerChainEntry>
-      referrer_chain;
-  referrer_chain.Add(test::MakeReferrerChainEntry());
-  base::DictValue event;
-  AddReferrerChainToEvent(referrer_chain, event);
-  EXPECT_EQ(event.size(), 1u);
-  EXPECT_EQ(event.FindList(kKeyReferrers)->size(), 1u);
-}
+TEST(ReportingUtilsTest, MaybeTruncateLongUrls_InterstitialEvent) {
+  std::string long_title(3000, 'a');
+  chrome::cros::reporting::proto::Event event;
+  auto* interstitial_event = event.mutable_interstitial_event();
+  interstitial_event->set_tab_title(long_title);
+  interstitial_event->set_url("https://example.com");
 
-TEST(ReportingUtilsTest, TestEmptyReferrerChainAdded) {
-  google::protobuf::RepeatedPtrField<safe_browsing::ReferrerChainEntry>
-      referrer_chain;
-  base::DictValue event;
-  AddReferrerChainToEvent(referrer_chain, event);
-  EXPECT_EQ(event.size(), 1u);
-  EXPECT_TRUE(event.contains(kKeyReferrers));
-  EXPECT_TRUE(event.FindList(kKeyReferrers)->empty());
-}
+  MaybeTruncateLongUrls(event);
 
-TEST(ReportingUtilsTest, TestAddFrameUrlChainToEvent) {
-  google::protobuf::RepeatedPtrField<std::string> frame_url_chain;
-  *frame_url_chain.Add() = "https://frame1.com/";
-  *frame_url_chain.Add() = "https://frame2.com/";
-
-  base::DictValue event;
-  AddFrameUrlChainToEvent(frame_url_chain, event);
-
-  const base::ListValue* iframe_urls = event.FindList(kKeyIframeUrls);
-  ASSERT_TRUE(iframe_urls);
-  ASSERT_EQ(iframe_urls->size(), 2u);
-  EXPECT_EQ((*iframe_urls)[0].GetString(), "https://frame1.com/");
-  EXPECT_EQ((*iframe_urls)[1].GetString(), "https://frame2.com/");
+  EXPECT_EQ(interstitial_event->tab_title().length(), 2048u);
+  EXPECT_EQ(interstitial_event->tab_title(), std::string(2048, 'a'));
+  EXPECT_EQ(interstitial_event->url(), "https://example.com");
 }
 
 }  // namespace enterprise_connectors

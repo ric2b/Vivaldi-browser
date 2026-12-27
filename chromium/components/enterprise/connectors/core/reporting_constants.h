@@ -6,15 +6,8 @@
 #define COMPONENTS_ENTERPRISE_CONNECTORS_CORE_REPORTING_CONSTANTS_H_
 
 #include <array>
-#include <string_view>
-
-#include "base/containers/fixed_flat_map.h"
-#include "components/enterprise/common/proto/synced_from_google3/chrome_reporting_entity.pb.h"
 
 namespace enterprise_connectors {
-
-// Alias to reduce verbosity when using Event::EventCase.
-using EventCase = ::chrome::cros::reporting::proto::Event::EventCase;
 
 inline constexpr char kExtensionInstallEvent[] = "browserExtensionInstallEvent";
 inline constexpr char kExtensionTelemetryEvent[] = "extensionTelemetryEvent";
@@ -156,111 +149,6 @@ inline constexpr char kBrowserLaunchUmaMetricName[] =
     "Enterprise.ReportingEvent.BrowserLaunch.";
 inline constexpr char kUnknownUmaMetricName[] =
     "Enterprise.ReportingEvent.Unknown.";
-
-// Mapping from event name to UMA metric name.
-inline constexpr auto kEventNameToUmaMetricNameMap =
-    base::MakeFixedFlatMap<std::string_view, std::string_view>(
-        {{kKeyPasswordReuseEvent, kPasswordReuseUmaMetricName},
-         {kKeyPasswordChangedEvent, kPasswordChangedUmaMetricName},
-         {kKeyDangerousDownloadEvent, kDangerousDownloadUmaMetricName},
-         {kKeyInterstitialEvent, kInterstitialUmaMetricName},
-         {kKeySensitiveDataEvent, kSensitiveDataUmaMetricName},
-         {kKeyUnscannedFileEvent, kUnscannedFileUmaMetricName},
-         {kKeyLoginEvent, kLoginUmaMetricName},
-         {kKeyPasswordBreachEvent, kPasswordBreachUmaMetricName},
-         {kKeyUrlFilteringInterstitialEvent,
-          kUrlFilteringInterstitialUmaMetricName},
-         {kExtensionInstallEvent, kExtensionInstallUmaMetricName},
-         {kBrowserCrashEvent, kBrowserCrashUmaMetricName},
-         {kExtensionTelemetryEvent, kExtensionTelemetryUmaMetricName},
-         {kKeySaasUsageEvent, kSaasUsageUmaMetricName},
-         {kKeyBrowserLaunchEvent, kBrowserLaunchUmaMetricName}});
-
-// Mapping from event case to UMA metric name.
-inline constexpr auto kEventCaseToUmaMetricNameMap =
-    base::MakeFixedFlatMap<EventCase, std::string_view>(
-        {{EventCase::kPasswordReuseEvent, kPasswordReuseUmaMetricName},
-         {EventCase::kPasswordChangedEvent, kPasswordChangedUmaMetricName},
-         {EventCase::kDangerousDownloadEvent, kDangerousDownloadUmaMetricName},
-         {EventCase::kInterstitialEvent, kInterstitialUmaMetricName},
-         {EventCase::kSensitiveDataEvent, kSensitiveDataUmaMetricName},
-         {EventCase::kUnscannedFileEvent, kUnscannedFileUmaMetricName},
-         {EventCase::kLoginEvent, kLoginUmaMetricName},
-         {EventCase::kPasswordBreachEvent, kPasswordBreachUmaMetricName},
-         {EventCase::kUrlFilteringInterstitialEvent,
-          kUrlFilteringInterstitialUmaMetricName},
-         {EventCase::kBrowserExtensionInstallEvent,
-          kExtensionInstallUmaMetricName},
-         {EventCase::kBrowserCrashEvent, kBrowserCrashUmaMetricName},
-         {EventCase::kExtensionTelemetryEvent,
-          kExtensionTelemetryUmaMetricName},
-         {EventCase::kSaasUsageReportEvent, kSaasUsageUmaMetricName},
-         {EventCase::kBrowserLaunchEvent, kBrowserLaunchUmaMetricName}});
-
-// Mapping from event case to UMA metric name.
-inline constexpr auto kEventCaseToEventNameMap =
-    base::MakeFixedFlatMap<EventCase, std::string_view>(
-        {{EventCase::kPasswordReuseEvent, kKeyPasswordReuseEvent},
-         {EventCase::kPasswordChangedEvent, kKeyPasswordChangedEvent},
-         {EventCase::kDangerousDownloadEvent, kKeyDangerousDownloadEvent},
-         {EventCase::kInterstitialEvent, kKeyInterstitialEvent},
-         {EventCase::kSensitiveDataEvent, kKeySensitiveDataEvent},
-         {EventCase::kUnscannedFileEvent, kKeyUnscannedFileEvent},
-         {EventCase::kLoginEvent, kKeyLoginEvent},
-         {EventCase::kPasswordBreachEvent, kKeyPasswordBreachEvent},
-         {EventCase::kUrlFilteringInterstitialEvent,
-          kKeyUrlFilteringInterstitialEvent},
-         {EventCase::kBrowserExtensionInstallEvent, kExtensionInstallEvent},
-         {EventCase::kBrowserCrashEvent, kBrowserCrashEvent},
-         {EventCase::kExtensionTelemetryEvent, kExtensionTelemetryEvent},
-         {EventCase::kSaasUsageReportEvent, kKeySaasUsageEvent},
-         {EventCase::kBrowserLaunchEvent, kKeyBrowserLaunchEvent}});
-
-std::string GetPayloadSizeUmaMetricName(std::string_view event_name);
-
-std::string GetPayloadSizeUmaMetricName(EventCase event_case);
-
-std::string GetEventName(EventCase event_case);
-
-// Key names used with when building the dictionary to pass to the real-time
-// reporting API. Should be removed once the proto synced migration is complete.
-inline constexpr char kKeyTrigger[] = "trigger";
-inline constexpr char kKeyUrl[] = "url";
-inline constexpr char kKeyTabUrl[] = "tabUrl";
-inline constexpr char kKeySource[] = "source";
-inline constexpr char kKeyDestination[] = "destination";
-inline constexpr char kKeyDownloadDigestSha256[] = "downloadDigestSha256";
-inline constexpr char kKeyFileName[] = "fileName";
-inline constexpr char kKeyContentType[] = "contentType";
-inline constexpr char kKeyUnscannedReason[] = "unscannedReason";
-inline constexpr char kKeyContentSize[] = "contentSize";
-inline constexpr char kKeyIsFederated[] = "isFederated";
-inline constexpr char kKeyFederatedOrigin[] = "federatedOrigin";
-inline constexpr char kKeyLoginUserName[] = "loginUserName";
-inline constexpr char kKeyPasswordBreachIdentities[] = "identities";
-inline constexpr char kKeyPasswordBreachIdentitiesUrl[] = "url";
-inline constexpr char kKeyPasswordBreachIdentitiesUsername[] = "username";
-inline constexpr char kKeyClickedThrough[] = "clickedThrough";
-inline constexpr char kKeyContentTransferMethod[] = "contentTransferMethod";
-inline constexpr char kKeyThreatType[] = "threatType";
-inline constexpr char kKeyEventResult[] = "eventResult";
-inline constexpr char kKeyTriggeredRuleName[] = "ruleName";
-inline constexpr char kKeyTriggeredRuleId[] = "ruleId";
-inline constexpr char kKeyTriggeredRuleInfo[] = "triggeredRuleInfo";
-inline constexpr char kKeyUrlCategory[] = "urlCategory";
-inline constexpr char kKeyAction[] = "action";
-inline constexpr char kKeyHasWatermarking[] = "hasWatermarking";
-inline constexpr char kKeyReason[] = "reason";
-inline constexpr char kKeyScanId[] = "scanId";
-inline constexpr char kKeyNetErrorCode[] = "netErrorCode";
-inline constexpr char kKeyUserName[] = "userName";
-inline constexpr char kKeyIframeUrls[] = "iframeUrls";
-inline constexpr char kKeyIsPhishingUrl[] = "isPhishingUrl";
-inline constexpr char kKeyReferrers[] = "referrers";
-inline constexpr char kKeySourceWebAppSignedInAccount[] =
-    "sourceWebAppSignedInAccount";
-inline constexpr char kKeyWebAppSignedInAccount[] = "webAppSignedInAccount";
-inline constexpr char kKeyUserJustification[] = "userJustification";
 
 enum EnterpriseRealTimeUrlCheckMode : int {
   REAL_TIME_CHECK_DISABLED = 0,

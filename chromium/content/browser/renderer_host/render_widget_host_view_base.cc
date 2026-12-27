@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -45,6 +46,7 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/frame/intrinsic_sizing_info.mojom.h"
 #include "third_party/blink/public/mojom/unbounded_element/unbounded_element.mojom.h"
+#include "ui/accessibility/ax_tree_id.h"
 #include "ui/base/ui_base_types.h"
 #include "ui/display/display_util.h"
 #include "ui/display/screen.h"
@@ -64,16 +66,18 @@
 #include "content/browser/renderer_host/input/stylus_handwriting_controller_win.h"
 #endif
 
+#include "app/vivaldi_apptools.h"
+
 namespace content {
 
 void RenderWidgetHostViewBase::OnUnconfirmedTapConvertedToTap() {}
 
 RenderWidgetHostViewBase::RenderWidgetHostViewBase(RenderWidgetHost* host)
-    : host_(RenderWidgetHostImpl::From(host)),
-      // `screen_infos_` must be initialized, to permit unconditional access to
-      // its current display. A placeholder ScreenInfo is used here, so the
-      // first call to UpdateScreenInfo will trigger the expected updates.
-      screen_infos_(display::ScreenInfos(display::ScreenInfo())) {}
+    // `screen_infos_` must be initialized, to permit unconditional access to
+    // its current display. A placeholder ScreenInfo is used here, so the
+    // first call to UpdateScreenInfo will trigger the expected updates.
+    : screen_infos_(display::ScreenInfos(display::ScreenInfo())),
+      host_(RenderWidgetHostImpl::From(host)) {}
 
 RenderWidgetHostViewBase::~RenderWidgetHostViewBase() {
   CHECK(!keyboard_locked_);
@@ -85,17 +89,12 @@ RenderWidgetHostViewBase::~RenderWidgetHostViewBase() {
   }
 #endif  // BUILDFLAG(IS_WIN)
   // We call this here to guarantee that observers are notified before we go
-  // away. However, some subclasses may wish to call this earlier in their
-  // shutdown process, e.g. to force removal from
-  // RenderWidgetHostInputEventRouter's surface map before relinquishing a
-  // host pointer. There is no harm in calling NotifyObserversAboutShutdown()
-  // twice, as the observers are required to de-register on the first call, and
-  // so the second call does nothing.
+  // away. As tests may not call `DestroyOrDefer`.
   NotifyObserversAboutShutdown();
-  // If we have a live reference to |text_input_manager_|, we should unregister
-  // so that the |text_input_manager_| will free its state.
-  if (text_input_manager_)
+  if (text_input_manager_) {
     text_input_manager_->Unregister(this);
+    text_input_manager_ = nullptr;
+  }
 }
 
 RenderWidgetHostImpl* RenderWidgetHostViewBase::GetFocusedWidget() const {
@@ -246,7 +245,8 @@ void RenderWidgetHostViewBase::CopyMainAndPopupFromSurface(
   if (popup_host && popup_frame_host) {
     secondary_location = popup_host->GetView()->GetViewBounds().origin();
   } else if (unbounded_window) {
-    DCHECK(base::FeatureList::IsEnabled(blink::features::kUnboundedElement));
+    CHECK(base::FeatureList::IsEnabled(blink::features::kUnboundedElement),
+          base::NotFatalUntil::M158);
     secondary_location = unbounded_window->GetBounds().origin();
   }
 
@@ -322,8 +322,9 @@ void RenderWidgetHostViewBase::CopyMainAndPopupFromSurface(
           return;
         } else {
           CHECK(unbounded_window);
-          DCHECK(
-              base::FeatureList::IsEnabled(blink::features::kUnboundedElement));
+          CHECK(
+              base::FeatureList::IsEnabled(blink::features::kUnboundedElement),
+              base::NotFatalUntil::M158);
           gfx::Rect popup_subrect(src_subrect - offset);
           unbounded_window->CopyFromSurface(popup_subrect, dst_size, timeout,
                                             std::move(popup_done_callback));
@@ -349,31 +350,10 @@ void RenderWidgetHostViewBase::CopyFromSurface(
       content::CopyFromSurfaceError::kNotImplemented));
 }
 
-void RenderWidgetHostViewBase::CopyFromExactSurface(
-    const gfx::Rect& src_rect,
-    const gfx::Size& output_size,
-    base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback) {
-  NOTIMPLEMENTED_LOG_ONCE();
-  std::move(callback).Run(base::unexpected<content::CopyFromSurfaceError>(
-      content::CopyFromSurfaceError::kNotImplemented));
-}
-
 ui::FilteredGestureProvider*
 RenderWidgetHostViewBase::GetFilteredGestureProviderForTesting() {
   return nullptr;
 }
-
-#if BUILDFLAG(IS_ANDROID)
-void RenderWidgetHostViewBase::CopyFromExactSurfaceWithIpcDelay(
-    const gfx::Rect& src_rect,
-    const gfx::Size& output_size,
-    base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback,
-    base::TimeDelta ipc_delay) {
-  NOTIMPLEMENTED_LOG_ONCE();
-  std::move(callback).Run(base::unexpected<content::CopyFromSurfaceError>(
-      content::CopyFromSurfaceError::kNotImplemented));
-}
-#endif
 
 std::unique_ptr<viz::ClientFrameSinkVideoCapturer>
 RenderWidgetHostViewBase::CreateVideoCapturer() {
@@ -525,6 +505,10 @@ gfx::NativeViewAccessible
 gfx::NativeViewAccessible
 RenderWidgetHostViewBase::AccessibilityGetNativeViewAccessibleForWindow() {
   return gfx::NativeViewAccessible();
+}
+
+ui::AXTreeID RenderWidgetHostViewBase::AccessibilityGetParentAXTreeID() {
+  return ui::AXTreeIDUnknown();
 }
 
 bool RenderWidgetHostViewBase::ShouldInitiateStylusWriting() {
@@ -861,8 +845,64 @@ bool RenderWidgetHostViewBase::HasSize() const {
   return true;
 }
 
-void RenderWidgetHostViewBase::Destroy() {
-  host_ = nullptr;
+void RenderWidgetHostViewBase::DestroyOrDefer() {
+  if (destroy_pending_) {
+    return;
+  }
+  destroy_pending_ = true;
+  {
+    // Observers notified below can synchronously dispatch input to `this`,
+    // taking and releasing an `input::ScopedInputDispatchPin`. Prevent that
+    // release from calling `DestroyImpl()` while teardown is still on the
+    // stack; the decision is made below once teardown has completed.
+    base::AutoReset<bool> in_destroy_or_defer(&in_destroy_or_defer_, true);
+    // Release pointer lock first. While locked, the router targets mouse and
+    // wheel events at the pointer lock view regardless of hit testing, so
+    // events generated by RemoveFrameSinkIdOwner()'s touch ack flush would
+    // otherwise still be routed to `this`.
+    if (IsPointerLocked()) {
+      UnlockPointer();
+    }
+    if (is_frame_sink_id_owner_ && host() && host()->GetInputEventRouter()) {
+      host()->GetInputEventRouter()->RemoveFrameSinkIdOwner(GetFrameSinkId());
+    }
+#if BUILDFLAG(IS_WIN)
+    if (StylusHandwritingControllerWin::IsHandwritingAPIAvailable()) {
+      StylusHandwritingControllerWin::GetInstance()->OnHandwritingViewDestroyed(
+          this);
+    }
+#endif  // BUILDFLAG(IS_WIN)
+    OnDestroyOrDefer();
+    NotifyObserversAboutShutdown();
+    CleanUpHostObservers();
+    if (unbounded_surface_window_) {
+      DestroyUnboundedSurface(unbounded_surface_window_->GetWeakPtr());
+    }
+    if (text_input_manager_) {
+      text_input_manager_->Unregister(this);
+      text_input_manager_ = nullptr;
+    }
+    host_ = nullptr;
+    weak_factory_.InvalidateWeakPtrs();
+  }
+  if (pin_count_ > 0) {
+    return;
+  }
+  DestroyImpl();
+}
+
+void RenderWidgetHostViewBase::PinForInputDispatch() {
+  pin_count_++;
+}
+
+void RenderWidgetHostViewBase::UnpinForInputDispatch() {
+  CHECK(pin_count_ > 0);
+  pin_count_--;
+  // While `DestroyOrDefer()` is on the stack it owns the decision to call
+  // `DestroyImpl()`.
+  if (pin_count_ == 0 && destroy_pending_ && !in_destroy_or_defer_) {
+    DestroyImpl();
+  }
 }
 
 bool RenderWidgetHostViewBase::CanSynchronizeVisualProperties() {
@@ -1039,8 +1079,9 @@ void RenderWidgetHostViewBase::GetUnboundedSurfaceCompositorFrameSink(
 
 UnboundedSurfaceWindow* RenderWidgetHostViewBase::GetUnboundedSurfaceWindow()
     const {
-  DCHECK(!unbounded_surface_window_ ||
-         base::FeatureList::IsEnabled(blink::features::kUnboundedElement));
+  CHECK(!unbounded_surface_window_ ||
+            base::FeatureList::IsEnabled(blink::features::kUnboundedElement),
+        base::NotFatalUntil::M158);
   return unbounded_surface_window_.get();
 }
 
@@ -1140,17 +1181,22 @@ void RenderWidgetHostViewBase::SetIsFrameSinkIdOwner(bool is_owner) {
 }
 
 void RenderWidgetHostViewBase::UpdateFrameSinkIdRegistration() {
+  if (destroy_pending()) {
+    return;
+  }
   // If Destroy() has been called before we get here, host_ may be null.
-  if (!host() || !host()->delegate() ||
-      !host()->delegate()->GetInputEventRouter()) {
+  if (!host() || !host()->GetInputEventRouter()) {
     return;
   }
 
   // Let the page-level input event router know about our frame sink ID
   // for surface-based hit testing.
-  auto* router = host()->delegate()->GetInputEventRouter();
+  auto* router = host()->GetInputEventRouter();
   if (is_frame_sink_id_owner_) {
     if (!router->IsViewInMap(this)) {
+      if (vivaldi::IsVivaldiRunning()) {
+        router->RemoveFrameSinkIdOwner(GetFrameSinkId());
+      }
       router->AddFrameSinkIdOwner(GetFrameSinkId(), this);
     }
   } else if (router->IsViewInMap(this)) {

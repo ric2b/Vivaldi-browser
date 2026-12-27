@@ -55,6 +55,7 @@ import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
@@ -239,7 +240,7 @@ public class TabSwitcherPaneUnitTest {
         mTabList.add(mock(Tab.class));
         when(mTabModel.getRepresentativeTabList()).thenReturn(mTabList);
 
-        Supplier<Boolean> gridDialogVisibilitySupplier = () -> false;
+        Supplier<Boolean> gridDialogVisibilitySupplier = SupplierUtils.alwaysFalse();
         when(mTabSwitcherPaneCoordinator.getTabSwitcherCustomViewManagerDelegate())
                 .thenReturn(mCustomViewManagerDelegate);
         when(mTabSwitcherPaneCoordinator.getTabGridDialogVisibilitySupplier())
@@ -468,6 +469,7 @@ public class TabSwitcherPaneUnitTest {
 
     @Test
     public void testNewTabButton() {
+        mTabSwitcherPane.createTabSwitcherPaneCoordinator();
         FullButtonData buttonData = mTabSwitcherPane.getActionButtonDataSupplier().get();
 
         assertEquals(mContext.getString(R.string.button_new_tab), buttonData.resolveText(mContext));
@@ -480,11 +482,29 @@ public class TabSwitcherPaneUnitTest {
 
         View mockView = mock(View.class);
         buttonData.onPress(mockView);
+        verify(mTabSwitcherPaneCoordinator).prepareHiding();
         verify(mNewTabButtonClickListener).onClick(mockView);
     }
 
     @Test
     public void testCreateNewTab() {
+        mTabSwitcherPane.createTabSwitcherPaneCoordinator();
+        assertTrue(mTabSwitcherPane.createNewTab());
+        verify(mTabSwitcherPaneCoordinator).prepareHiding();
+        verify(mNewTabButtonClickListener).onClick(null);
+    }
+
+    @Test
+    public void testNewTabButton_NoCoordinator() {
+        FullButtonData buttonData = mTabSwitcherPane.getActionButtonDataSupplier().get();
+
+        View mockView = mock(View.class);
+        buttonData.onPress(mockView);
+        verify(mNewTabButtonClickListener).onClick(mockView);
+    }
+
+    @Test
+    public void testCreateNewTab_NoCoordinator() {
         assertTrue(mTabSwitcherPane.createNewTab());
         verify(mNewTabButtonClickListener).onClick(null);
     }
@@ -824,7 +844,7 @@ public class TabSwitcherPaneUnitTest {
 
         mTabGroupObserverCaptor
                 .getValue()
-                .didRemoveTabGroup(TAB_ID, groupId, DidRemoveTabGroupReason.CLOSE);
+                .didRemoveTabGroup(groupId, DidRemoveTabGroupReason.CLOSE);
         verify(mUserEducationHelper).requestShowIph(argThat(surfaceOnHideIph()));
     }
 
@@ -840,7 +860,7 @@ public class TabSwitcherPaneUnitTest {
 
         mTabGroupObserverCaptor
                 .getValue()
-                .didRemoveTabGroup(TAB_ID, groupId, DidRemoveTabGroupReason.CLOSE);
+                .didRemoveTabGroup(groupId, DidRemoveTabGroupReason.CLOSE);
         verify(mUserEducationHelper, never()).requestShowIph(any());
     }
 
@@ -856,7 +876,7 @@ public class TabSwitcherPaneUnitTest {
 
         mTabGroupObserverCaptor
                 .getValue()
-                .didRemoveTabGroup(TAB_ID, groupId, DidRemoveTabGroupReason.CLOSE);
+                .didRemoveTabGroup(groupId, DidRemoveTabGroupReason.CLOSE);
         verify(mUserEducationHelper, never()).requestShowIph(any());
     }
 
@@ -872,7 +892,7 @@ public class TabSwitcherPaneUnitTest {
 
         mTabGroupObserverCaptor
                 .getValue()
-                .didRemoveTabGroup(TAB_ID, groupId, DidRemoveTabGroupReason.CLOSE);
+                .didRemoveTabGroup(groupId, DidRemoveTabGroupReason.CLOSE);
         verify(mUserEducationHelper, never()).requestShowIph(any());
     }
 
@@ -888,7 +908,7 @@ public class TabSwitcherPaneUnitTest {
 
         mTabGroupObserverCaptor
                 .getValue()
-                .didRemoveTabGroup(TAB_ID, groupId, DidRemoveTabGroupReason.UNGROUP);
+                .didRemoveTabGroup(groupId, DidRemoveTabGroupReason.UNGROUP);
         verify(mUserEducationHelper, never()).requestShowIph(any());
     }
 
@@ -1031,7 +1051,7 @@ public class TabSwitcherPaneUnitTest {
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         reset(mUserEducationHelper);
 
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
 
         verify(mUserEducationHelper).requestShowIph(argThat(remoteGroupIph()));
@@ -1065,7 +1085,7 @@ public class TabSwitcherPaneUnitTest {
         when(mTabGroupSyncService.isRemoteDevice(any())).thenReturn(true);
         when(mTabSwitcherPaneCoordinator.getViewByIndex(anyInt())).thenReturn(mAnchorView);
         when(mTabSwitcherPaneCoordinator.getTabGridDialogVisibilitySupplier())
-                .thenReturn(() -> true);
+                .thenReturn(SupplierUtils.alwaysTrue());
 
         mTabSwitcherPane.notifyLoadHint(LoadHint.HOT);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
@@ -1111,20 +1131,20 @@ public class TabSwitcherPaneUnitTest {
 
         // Case 1: null tab.
         when(mTabModel.getRepresentativeTabAt(1)).thenReturn(null);
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         verify(mUserEducationHelper).requestShowIph(argThat(remoteGroupIph()));
 
         // Case 2: not in group.
         Tab tab = mock(Tab.class);
         when(mTabModel.getRepresentativeTabAt(1)).thenReturn(tab);
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         verify(mUserEducationHelper, times(2)).requestShowIph(argThat(remoteGroupIph()));
 
         // Case 3: no token.
         when(mTabModel.isTabInTabGroup(tab)).thenReturn(true);
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         verify(mUserEducationHelper, times(3)).requestShowIph(argThat(remoteGroupIph()));
 
@@ -1133,7 +1153,7 @@ public class TabSwitcherPaneUnitTest {
         LocalTabGroupId localTabGroupId = new LocalTabGroupId(tabGroupId);
         when(tab.getTabGroupId()).thenReturn(tabGroupId);
         when(mTabGroupSyncService.getGroup(localTabGroupId)).thenReturn(null);
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         verify(mUserEducationHelper, times(4)).requestShowIph(argThat(remoteGroupIph()));
 
@@ -1141,7 +1161,7 @@ public class TabSwitcherPaneUnitTest {
         SavedTabGroup savedTabGroup = new SavedTabGroup();
         savedTabGroup.collaborationId = "My collab";
         when(mTabGroupSyncService.getGroup(localTabGroupId)).thenReturn(savedTabGroup);
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         verify(mUserEducationHelper, times(5)).requestShowIph(argThat(remoteGroupIph()));
 
@@ -1149,13 +1169,13 @@ public class TabSwitcherPaneUnitTest {
         savedTabGroup.collaborationId = null;
         savedTabGroup.creatorCacheGuid = "test guid";
         when(mTabGroupSyncService.isRemoteDevice("test guid")).thenReturn(false);
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         verify(mUserEducationHelper, times(6)).requestShowIph(argThat(remoteGroupIph()));
 
         // Case 7: no anchor view.
         savedTabGroup.creatorCacheGuid = null;
-        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab, mTabModel);
+        mTabGroupObserverCaptor.getValue().didCreateNewGroup(mTab);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
         verify(mUserEducationHelper, times(7)).requestShowIph(argThat(remoteGroupIph()));
     }

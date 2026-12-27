@@ -16,7 +16,6 @@
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_functions.h"
-#include "base/not_fatal_until.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
@@ -42,6 +41,7 @@
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/browser/signin/account_preview_data_service_factory.h"
 #include "chrome/browser/signin/chrome_signin_pref_names.h"
 #include "chrome/browser/signin/dice_intercepted_session_startup_helper.h"
 #include "chrome/browser/signin/dice_signed_in_profile_creator.h"
@@ -52,7 +52,6 @@
 #include "chrome/browser/signin/web_signin_interceptor.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/hats/survey_config.h"
@@ -97,6 +96,7 @@
 #include "google_apis/gaia/core_account_id.h"
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "google_apis/gaia/gaia_id.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/themes.mojom.h"
 
@@ -104,6 +104,11 @@ namespace {
 
 constexpr char kChromeSingInInterceptionSupervisionStateHistogramPrefix[] =
     "Signin.Intercept.Heuristic.SupervisionState";
+
+void RecordLinkedAccountsInterceptionDeferralLatency(base::TimeDelta duration) {
+  base::UmaHistogramTimes(
+      "Signin.Dice.LinkedAccounts.Latency.InterceptionDeferral", duration);
+}
 
 constexpr size_t kMaxChromeSigninInterceptionDismissCount = 5;
 
@@ -139,8 +144,7 @@ AccountInfo GetPrimaryAccountInfo(signin::IdentityManager* manager) {
 
 // This function is based on the email rather than the GaiaID, because the Gaia
 // ID is not always available at the start of the interception process.
-bool IsFirstAccount(signin::IdentityManager* manager,
-                    const std::string& email) {
+bool IsFirstAccount(signin::IdentityManager* manager, std::string_view email) {
   std::vector<CoreAccountInfo> accounts_in_chrome =
       manager->GetAccountsWithRefreshTokens();
   // There is not guarantee that the added email/account have a refresh token
@@ -235,7 +239,7 @@ void MaybeUpdateRepromptInfoAfterDecline(SigninPrefs& signin_prefs,
 
 // Returns whether we can offer sign-in for the given account. Returns false
 // error if the account does not match the signin pattern policy.
-bool IsUsernameAllowedForInterceptionByPattern(const std::string& email) {
+bool IsUsernameAllowedForInterceptionByPattern(std::string_view email) {
   return !syncer::IsReplaceSyncPromosWithSignInPromosEnabled() ||
          signin::IsUsernameAllowedByPatternFromPrefs(
              g_browser_process->local_state(), email);
@@ -261,7 +265,7 @@ bool IsRequiredExtendedAccountInfoAvailable(const AccountInfo& account_info) {
 std::optional<bool> EnterpriseSeparationMaybeRequired(
     Profile* profile,
     signin::IdentityManager* identity_manager,
-    const std::string& email,
+    std::string_view email,
     bool is_new_account_interception,
     const std::optional<policy::ProfileSeparationPolicies>&
         intercepted_profile_separation_policies,
@@ -427,8 +431,6 @@ void DiceWebSigninInterceptor::RegisterProfilePrefs(
   registry->RegisterBooleanPref(prefs::kSigninInterceptionEnabled, true);
   registry->RegisterStringPref(prefs::kManagedAccountsSigninRestriction,
                                std::string());
-  registry->RegisterStringPref(prefs::kSigninInterceptionIDPCookiesUrl,
-                               std::string());
   registry->RegisterBooleanPref(
       prefs::kManagedAccountsSigninRestrictionScopeMachine, false);
   registry->RegisterIntegerPref(prefs::kProfileSeparationSettings, 0);
@@ -442,20 +444,20 @@ void DiceWebSigninInterceptor::RegisterProfilePrefs(
 std::optional<SigninInterceptionHeuristicOutcome>
 DiceWebSigninInterceptor::GetHeuristicOutcome(
     bool is_new_account,
-    bool is_sync_signin,
-    const std::string& email,
+    bool is_chrome_signin,
+    std::string_view email,
     const GaiaId& gaia_id,
     const ProfileAttributesEntry** entry,
     signin::Tribool primary_is_connected) const {
   bool signin_interception_enabled =
       profile_->GetPrefs()->GetBoolean(prefs::kSigninInterceptionEnabled);
 
-  if (is_sync_signin) {
-    // Do not intercept signins from the Sync startup flow.
-    // Note: |is_sync_signin| is an approximation, and in rare cases it may be
-    // true when in fact the signin was not a sync signin. In this case the
+  if (is_chrome_signin) {
+    // Do not intercept signins from the Chrome sign-in flow.
+    // Note: |is_chrome_signin| is an approximation, and in rare cases it may be
+    // true when in fact the signin was not a Chrome signin. In this case the
     // interception is missed.
-    return SigninInterceptionHeuristicOutcome::kAbortSyncSignin;
+    return SigninInterceptionHeuristicOutcome::kAbortChromeSignin;
   }
 
   // When Gaia indicates that the account is already connected to the primary
@@ -563,7 +565,7 @@ void DiceWebSigninInterceptor::MaybeInterceptWebSignin(
     CoreAccountId account_id,
     signin_metrics::AccessPoint access_point,
     bool is_new_account,
-    bool is_sync_signin,
+    bool is_chrome_signin,
     signin::Tribool primary_is_connected) {
   // If the user is in sign in pending state and signs in with a different
   // account, it means that they enter an inconsistent state. Record this event
@@ -627,8 +629,9 @@ void DiceWebSigninInterceptor::MaybeInterceptWebSignin(
   DCHECK(!account_info.IsEmpty()) << "Intercepting unknown account.";
   const ProfileAttributesEntry* entry = nullptr;
   std::optional<SigninInterceptionHeuristicOutcome> heuristic_outcome =
-      GetHeuristicOutcome(is_new_account, is_sync_signin, account_info.email,
-                          account_info.gaia, &entry, primary_is_connected);
+      GetHeuristicOutcome(is_new_account, is_chrome_signin,
+                          account_info.GetEmail(), account_info.GetGaiaId(),
+                          &entry, primary_is_connected);
   state_->account_id_ = account_id;
   state_->is_interception_in_progress_ = true;
   state_->new_account_interception_ = is_new_account;
@@ -695,6 +698,13 @@ void DiceWebSigninInterceptor::OnDiceSigninSessionComplete(
 
   if (state_->waiting_for_dice_signin_session_completion_) {
     state_->waiting_for_dice_signin_session_completion_ = false;
+    if (!state_->secondary_accounts_.empty() &&
+        state_->session_completion_wait_start_time_.has_value()) {
+      RecordLinkedAccountsInterceptionDeferralLatency(
+          base::TimeTicks::Now() -
+          *state_->session_completion_wait_start_time_);
+      state_->session_completion_wait_start_time_.reset();
+    }
     CHECK(state_->deferred_action_callback_);
     std::move(state_->deferred_action_callback_).Run();
   }
@@ -703,12 +713,13 @@ void DiceWebSigninInterceptor::OnDiceSigninSessionComplete(
 void DiceWebSigninInterceptor::Reset() {
   state_ = std::make_unique<ResetableState>();
   account_info_update_observation_.Reset();
+  weak_factory_.InvalidateWeakPtrs();
 }
 
 const ProfileAttributesEntry*
 DiceWebSigninInterceptor::ShouldShowProfileSwitchBubble(
     const GaiaId& intercepted_gaia_id,
-    const std::string& intercepted_email_fallback,
+    std::string_view intercepted_email_fallback,
     ProfileAttributesStorage* profile_attribute_storage) const {
   // TODO(crbug.com/438165525): Consider reusing parts of `CanOfferSignin()`.
   // Check if there is already an existing profile with this account.
@@ -741,12 +752,11 @@ bool DiceWebSigninInterceptor::ShouldEnforceEnterpriseProfileSeparation(
       identity_manager_->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin);
   bool intercepted_account_managed = signin::TriboolToBoolOrDie(
       intercepted_account_info.CanApplyAccountLevelEnterprisePolicies());
-
   // In case of re-auth of a managed primary account, do not show the enterprise
   // separation dialog if the user already consented to enterprise management.
   if (intercepted_account_managed &&
       IsReauthPrimaryAccount(state_->new_account_interception_,
-                             intercepted_account_info.account_id,
+                             intercepted_account_info.GetAccountId(),
                              identity_manager_) &&
       (identity_manager_->HasPrimaryAccount(signin::ConsentLevel::kSync) ||
        enterprise_util::UserAcceptedAccountManagement(profile_))) {
@@ -754,12 +764,12 @@ bool DiceWebSigninInterceptor::ShouldEnforceEnterpriseProfileSeparation(
   }
 
   if (!signin_util::IsAccountExemptedFromEnterpriseProfileSeparation(
-          profile_, intercepted_account_info.email)) {
+          profile_, intercepted_account_info.GetEmail())) {
     return true;
   }
 
   if (!signin_util::IsProfileSeparationEnforcedByProfile(
-          profile_, intercepted_account_info.email) &&
+          profile_, intercepted_account_info.GetEmail()) &&
       !signin_util::IsProfileSeparationEnforcedByPolicies(
           state_->intercepted_account_profile_separation_policies_.value_or(
               policy::ProfileSeparationPolicies()))) {
@@ -782,9 +792,10 @@ bool DiceWebSigninInterceptor::ShouldShowEnterpriseDialog(
   // When in `ChromeSigninUserChoice::kAlwaysAsk` setting mode, the decline
   // is not remembered, so the user can still see the dialog.
   if (SigninPrefs(*profile_->GetPrefs())
-          .GetChromeSigninInterceptionUserChoice(intercepted_account_info.gaia) !=
-      ChromeSigninUserChoice::kAlwaysAsk &&
-      HasUserDeclinedProfileCreation(intercepted_account_info.email)) {
+              .GetChromeSigninInterceptionUserChoice(
+                  intercepted_account_info.GetGaiaId()) !=
+          ChromeSigninUserChoice::kAlwaysAsk &&
+      HasUserDeclinedProfileCreation(intercepted_account_info.GetEmail())) {
     return false;
   }
 
@@ -799,7 +810,7 @@ bool DiceWebSigninInterceptor::ShouldShowEnterpriseDialog(
   }
 
   // Primary account re-auth should not see any dialogs.
-  if (IsPrimaryAccountInterception(intercepted_account_info.account_id,
+  if (IsPrimaryAccountInterception(intercepted_account_info.GetAccountId(),
                                    identity_manager_)) {
     return false;
   }
@@ -815,14 +826,14 @@ bool DiceWebSigninInterceptor::ShouldShowEnterpriseBubble(
   DCHECK(IsRequiredExtendedAccountInfoAvailable(intercepted_account_info));
 
   if (!IsUsernameAllowedForInterceptionByPattern(
-          intercepted_account_info.email)) {
+          intercepted_account_info.GetEmail())) {
     return false;
   }
 
   // Check if the intercepted account or the primary account is managed.
   AccountInfo primary_acccount = GetPrimaryAccountInfo(identity_manager_);
   if (primary_acccount.IsEmpty() ||
-      IsPrimaryAccountInterception(intercepted_account_info.account_id,
+      IsPrimaryAccountInterception(intercepted_account_info.GetAccountId(),
                                    identity_manager_)) {
     return false;
   }
@@ -877,7 +888,7 @@ bool DiceWebSigninInterceptor::ShouldShowMultiUserBubble(
 // signed in. Also checks if the account with `gaia_id` is eligible.
 bool DiceWebSigninInterceptor::ShouldShowChromeSigninBubble(
     const GaiaId& gaia_id,
-    const std::string& email) const {
+    std::string_view email) const {
   // If the access point is not set, we cannot accurately know if we have to
   // show the bubble or not, so we will not show it.
   if (!state_->access_point_.has_value()) {
@@ -955,7 +966,7 @@ void DiceWebSigninInterceptor::EnsureObservingExtendedAccountInfo() {
 void DiceWebSigninInterceptor::ProcessInterceptionOrWait(
     const AccountInfo& info,
     bool timed_out) {
-  DCHECK_EQ(info.account_id, state_->account_id_);
+  DCHECK_EQ(info.GetAccountId(), state_->account_id_);
 
   if (!IsRequiredExtendedAccountInfoAvailable(info)) {
     // We can't process the interception with the information currently
@@ -984,7 +995,7 @@ void DiceWebSigninInterceptor::ProcessInterceptionOrWait(
       IsFullExtendedAccountInfoAvailable(info);
   bool have_all_enterprise_info =
       EnterpriseSeparationMaybeRequired(
-          profile_, identity_manager_, info.email,
+          profile_, identity_manager_, info.GetEmail(),
           state_->new_account_interception_,
           state_->intercepted_account_profile_separation_policies_,
           /*expects_intercepted_profile_separation_policies_for_testing=*/
@@ -1019,7 +1030,7 @@ void DiceWebSigninInterceptor::ProcessInterceptionOrWait(
 
 void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
     const AccountInfo& info) {
-  DCHECK_EQ(info.account_id, state_->account_id_);
+  DCHECK_EQ(info.GetAccountId(), state_->account_id_);
   DCHECK(IsRequiredExtendedAccountInfoAvailable(info));
 
   std::optional<WebSigninInterceptor::SigninInterceptionType> interception_type;
@@ -1031,7 +1042,7 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
   SkColor profile_color = GenerateNewProfileColor(entry).color;
 
   const ProfileAttributesEntry* switch_to_entry = ShouldShowProfileSwitchBubble(
-      info.gaia, info.email,
+      info.GetGaiaId(), info.GetEmail(),
       &g_browser_process->profile_manager()->GetProfileAttributesStorage());
 
   bool force_profile_separation =
@@ -1055,7 +1066,8 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
           ->DisableManagementDisclaimerUntilReset();
 
   if (force_profile_separation) {
-    bool email_allowed = IsUsernameAllowedForInterceptionByPattern(info.email);
+    bool email_allowed =
+        IsUsernameAllowedForInterceptionByPattern(info.GetEmail());
     if (!email_allowed) {
       // Profile separation is strictly enforced, so it's not possible to leave
       // the account signed in on the web only. It's also not possible to sign
@@ -1065,7 +1077,7 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
           SigninInterceptionHeuristicOutcome::kAbortAccountInfoNotCompatible);
       delegate_->ShowSigninError(
           state_->web_contents_.get(),
-          SigninUIError::UsernameNotAllowedByPatternFromPrefs(info.email));
+          SigninUIError::UsernameNotAllowedByPatternFromPrefs(info.GetEmail()));
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE,
           base::BindOnce(
@@ -1079,7 +1091,7 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
                     signin_metrics::SourceForRefreshTokenOperation::
                         kEnterprisePolicy_AccountNotAllowedInContentArea);
               },
-              identity_manager_->GetWeakPtr(), info.account_id));
+              identity_manager_->GetWeakPtr(), info.GetAccountId()));
       Reset();
       return;
     }
@@ -1097,7 +1109,7 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
           identity_manager_->GetPrimaryAccountId(signin::ConsentLevel::kSignin);
       show_link_data_option =
           (primary_account_id.empty() ||
-           primary_account_id == info.account_id) &&
+           primary_account_id == info.GetAccountId()) &&
           signin_util::
               ProfileSeparationAllowsKeepingUnmanagedBrowsingDataInManagedProfile(
                   profile_,
@@ -1126,7 +1138,7 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
         WebSigninInterceptor::SigninInterceptionType::kProfileSwitch;
     RecordSigninInterceptionHeuristicOutcome(
         SigninInterceptionHeuristicOutcome::kInterceptProfileSwitch);
-  } else if (ShouldShowChromeSigninBubble(info.gaia, info.email)) {
+  } else if (ShouldShowChromeSigninBubble(info.GetGaiaId(), info.GetEmail())) {
     interception_type =
         WebSigninInterceptor::SigninInterceptionType::kChromeSignin;
     RecordSigninInterceptionHeuristicOutcome(
@@ -1136,7 +1148,7 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
         SigninInterceptionHeuristicOutcome::kAbortAccountNotNew);
     Reset();
     return;
-  } else if (HasUserDeclinedProfileCreation(info.email)) {
+  } else if (HasUserDeclinedProfileCreation(info.GetEmail())) {
     RecordSigninInterceptionHeuristicOutcome(
         SigninInterceptionHeuristicOutcome::
             kAbortUserDeclinedProfileForAccount);
@@ -1187,9 +1199,9 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
   switch (*interception_type) {
     case WebSigninInterceptor::SigninInterceptionType::kProfileSwitch:
     case WebSigninInterceptor::SigninInterceptionType::kProfileSwitchForced:
-      callback = base::BindOnce(
-          &DiceWebSigninInterceptor::OnProfileSwitchChoice,
-          base::Unretained(this), info.email, switch_to_entry->GetPath());
+      callback =
+          base::BindOnce(&DiceWebSigninInterceptor::OnProfileSwitchChoice,
+                         base::Unretained(this), switch_to_entry->GetPath());
       break;
     case WebSigninInterceptor::SigninInterceptionType::kEnterpriseForced:
     case WebSigninInterceptor::SigninInterceptionType::
@@ -1211,12 +1223,98 @@ void DiceWebSigninInterceptor::OnInterceptionReadyToBeProcessed(
     case WebSigninInterceptor::SigninInterceptionType::kEnterpriseOIDC:
       NOTREACHED() << "This interception type should not happen in DICE";
   }
+
+  // Treat intercepts that require account preview fetching.
+  if (!state_->account_preview_fetch_started_) {
+    switch (*interception_type) {
+      case WebSigninInterceptor::SigninInterceptionType::kMultiUser:
+      case WebSigninInterceptor::SigninInterceptionType::kChromeSignin: {
+        if (!base::FeatureList::IsEnabled(
+                switches::kEnableAccountPreviewPreferredAccount)) {
+          break;
+        }
+
+        // For supervised accounts, there is a dedicated subtitle, so there is
+        // no need to fetch and wait for the account preview data.
+        if (info.GetAccountCapabilities().is_subject_to_parental_controls() ==
+            signin::Tribool::kTrue) {
+          break;
+        }
+
+        state_->account_preview_fetch_started_ = true;
+        signin::AccountPreviewDataService* preview_service =
+            AccountPreviewDataServiceFactory::GetForProfile(profile_);
+        if (!preview_service) {
+          break;
+        }
+        state_->interception_bubble_callback_ = std::move(callback);
+        state_->account_preview_timeout_timer_.Start(
+            FROM_HERE,
+            switches::
+                kAccountPreviewPreferredAccountSingleAccountPromoFetchTimeout
+                    .Get(),
+            base::BindOnce(
+                &DiceWebSigninInterceptor::OnAccountPreviewPreferenceReceived,
+                weak_factory_.GetWeakPtr(), bubble_parameters,
+                /*is_timeout=*/true, /*preference=*/std::nullopt));
+        preview_service->GetPreviewPreferenceForAccount(
+            info.GetGaiaId(),
+            base::BindOnce(
+                &DiceWebSigninInterceptor::OnAccountPreviewPreferenceReceived,
+                weak_factory_.GetWeakPtr(), bubble_parameters,
+                /*is_timeout=*/false));
+        return;
+      }
+      case WebSigninInterceptor::SigninInterceptionType::kProfileSwitch:
+      case WebSigninInterceptor::SigninInterceptionType::kProfileSwitchForced:
+      case WebSigninInterceptor::SigninInterceptionType::kEnterpriseForced:
+      case WebSigninInterceptor::SigninInterceptionType::
+          kEnterpriseAcceptManagement:
+      case WebSigninInterceptor::SigninInterceptionType::kEnterprise:
+        break;
+      case WebSigninInterceptor::SigninInterceptionType::kEnterpriseOIDC:
+        NOTREACHED() << "This interception type should not happen in DICE";
+    }
+  }
+
   ShowSigninInterceptionBubble(bubble_parameters, std::move(callback));
+}
+
+void DiceWebSigninInterceptor::OnAccountPreviewPreferenceReceived(
+    WebSigninInterceptor::Delegate::BubbleParameters bubble_parameters,
+    bool is_timeout,
+    std::optional<signin::AccountPreviewDataService::AccountPreviewPreference>
+        preference) {
+  if (state_->was_interception_ui_displayed_ ||
+      !state_->is_interception_in_progress_ ||
+      !state_->interception_bubble_callback_) {
+    return;
+  }
+
+  base::TimeDelta elapsed_time;
+  if (is_timeout) {
+    elapsed_time = state_->account_preview_timeout_timer_.GetCurrentDelay();
+  } else {
+    CHECK(state_->account_preview_timeout_timer_.IsRunning());
+    elapsed_time = base::TimeTicks::Now() -
+                   (state_->account_preview_timeout_timer_.desired_run_time() -
+                    state_->account_preview_timeout_timer_.GetCurrentDelay());
+    state_->account_preview_timeout_timer_.Stop();
+  }
+
+  base::UmaHistogramBoolean("Signin.Intercept.AccountPreview.TimedOut",
+                            is_timeout);
+  base::UmaHistogramTimes("Signin.Intercept.AccountPreview.ResponseTime",
+                          elapsed_time);
+
+  bubble_parameters.account_preview_preference = std::move(preference);
+  ShowSigninInterceptionBubble(
+      bubble_parameters, std::move(state_->interception_bubble_callback_));
 }
 
 void DiceWebSigninInterceptor::OnExtendedAccountInfoUpdated(
     const AccountInfo& info) {
-  if (info.account_id != state_->account_id_) {
+  if (info.GetAccountId() != state_->account_id_) {
     return;
   }
   ProcessInterceptionOrWait(info, false);
@@ -1224,7 +1322,7 @@ void DiceWebSigninInterceptor::OnExtendedAccountInfoUpdated(
 
 void DiceWebSigninInterceptor::OnExtendedAccountInfoRemoved(
     const AccountInfo& info) {
-  if (info.account_id != state_->account_id_) {
+  if (info.GetAccountId() != state_->account_id_) {
     return;
   }
   RecordSigninInterceptionHeuristicOutcome(
@@ -1253,7 +1351,7 @@ void DiceWebSigninInterceptor::OnProfileCreationChoice(
   if (create != SigninInterceptionResult::kAccepted) {
     if (create == SigninInterceptionResult::kDeclined) {
       IncrementEmailToCountDictionaryPref(
-          prefs::kProfileCreationInterceptionDeclined, account_info.email);
+          prefs::kProfileCreationInterceptionDeclined, account_info.GetEmail());
     }
     Reset();
     return;
@@ -1267,10 +1365,7 @@ void DiceWebSigninInterceptor::OnProfileCreationChoice(
   // `DiceWebSigninInterceptor::OnExtendedAccountInfoRemoved()`, which will
   // cause the account_id (originating from `DiceSignedInProfileCreator`) being
   // passed around to be in turn destroyed and cause a UAF issue.
-  // TODO(crbug.com/435076172): The issue is potentially already fixed, change
-  // this to a regular `CHECK()` if no crashes are reported.
-  CHECK(!account_info_update_observation_.IsObserving(),
-        base::NotFatalUntil::M144);
+  CHECK(!account_info_update_observation_.IsObserving());
 
   DCHECK(state_->interception_bubble_handle_);
   // base::Unretained(this) is safe here because the callback is owned by
@@ -1281,9 +1376,13 @@ void DiceWebSigninInterceptor::OnProfileCreationChoice(
                      base::Unretained(this), account_info, profile_color);
 
   if (state_->dice_signin_session_complete_) {
+    if (!state_->secondary_accounts_.empty()) {
+      RecordLinkedAccountsInterceptionDeferralLatency(base::Milliseconds(0));
+    }
     std::move(proceed_with_profile_creation).Run();
   } else {
     state_->waiting_for_dice_signin_session_completion_ = true;
+    state_->session_completion_wait_start_time_ = base::TimeTicks::Now();
     state_->deferred_action_callback_ =
         std::move(proceed_with_profile_creation);
   }
@@ -1346,7 +1445,7 @@ void DiceWebSigninInterceptor::OnChromeSigninChoice(
     const AccountInfo& account_info,
     SigninInterceptionResult result) {
   SigninInterceptionResult processed_result =
-      ProcessChromeSigninUserChoice(result, account_info.gaia);
+      ProcessChromeSigninUserChoice(result, account_info.GetGaiaId());
 
   switch (processed_result) {
     case SigninInterceptionResult::kIgnored:
@@ -1359,7 +1458,7 @@ void DiceWebSigninInterceptor::OnChromeSigninChoice(
       // declining.
       break;
     case SigninInterceptionResult::kDeclined:
-      RecordChromeSigninNumberOfDismissesForAccount(account_info.gaia,
+      RecordChromeSigninNumberOfDismissesForAccount(account_info.GetGaiaId(),
                                                     processed_result);
       signin::LaunchHatsSurveyForProfile(
           kHatsSurveyTriggerIdentityDiceWebSigninDeclined, profile_);
@@ -1368,7 +1467,7 @@ void DiceWebSigninInterceptor::OnChromeSigninChoice(
       NOTREACHED()
           << "Those results are not expected within the Chrome Signin Bubble.";
     case SigninInterceptionResult::kAccepted:
-      RecordChromeSigninNumberOfDismissesForAccount(account_info.gaia,
+      RecordChromeSigninNumberOfDismissesForAccount(account_info.GetGaiaId(),
                                                     processed_result);
 
       auto access_point =
@@ -1376,7 +1475,8 @@ void DiceWebSigninInterceptor::OnChromeSigninChoice(
       signin_metrics::LogSignInStarted(access_point,
                                        profile_metrics_service_.get());
       identity_manager_->GetPrimaryAccountMutator()->SetPrimaryAccount(
-          account_info.account_id, signin::ConsentLevel::kSignin, access_point);
+          account_info.GetAccountId(), signin::ConsentLevel::kSignin,
+          access_point);
       signin::LaunchHatsSurveyForProfile(
           kHatsSurveyTriggerIdentityDiceWebSigninAccepted, profile_);
   }
@@ -1386,7 +1486,6 @@ void DiceWebSigninInterceptor::OnChromeSigninChoice(
 }
 
 void DiceWebSigninInterceptor::OnProfileSwitchChoice(
-    const std::string& email,
     const base::FilePath& profile_path,
     SigninInterceptionResult switch_profile) {
   if (switch_profile != SigninInterceptionResult::kAccepted) {
@@ -1402,10 +1501,7 @@ void DiceWebSigninInterceptor::OnProfileSwitchChoice(
   // `DiceWebSigninInterceptor::OnExtendedAccountInfoRemoved()`, which will
   // cause the account_id (originating from `DiceSignedInProfileCreator`) being
   // passed around to be in turn destroyed and cause a UAF issue.
-  // TODO(crbug.com/435076172): The issue is potentially already fixed, change
-  // this to a regular `CHECK()` if no crashes are reported.
-  CHECK(!account_info_update_observation_.IsObserving(),
-        base::NotFatalUntil::M144);
+  CHECK(!account_info_update_observation_.IsObserving());
 
   DCHECK(state_->interception_bubble_handle_);
   DCHECK(!state_->dice_signed_in_profile_creator_);
@@ -1418,9 +1514,13 @@ void DiceWebSigninInterceptor::OnProfileSwitchChoice(
                      base::Unretained(this), profile_path);
 
   if (state_->dice_signin_session_complete_) {
+    if (!state_->secondary_accounts_.empty()) {
+      RecordLinkedAccountsInterceptionDeferralLatency(base::Milliseconds(0));
+    }
     std::move(proceed_with_profile_switch).Run();
   } else {
     state_->waiting_for_dice_signin_session_completion_ = true;
+    state_->session_completion_wait_start_time_ = base::TimeTicks::Now();
     state_->deferred_action_callback_ = std::move(proceed_with_profile_switch);
   }
 }
@@ -1468,10 +1568,14 @@ void DiceWebSigninInterceptor::OnNewSignedInProfileCreated(
           .SetChromeSigninInterceptionUserChoice(
               account_info.gaia, ChromeSigninUserChoice::kSignin);
     }
-  }
 
-  enterprise_util::SetUserAcceptedAccountManagement(
-      new_profile, state_->intercepted_account_management_accepted_);
+    // Management consent recorded from the interception prompt only applies to
+    // newly created profiles. Existing profiles (such as during profile
+    // switches) preserve their pre-existing management state (b/531849282).
+    if (state_->intercepted_account_management_accepted_) {
+      enterprise_util::SetUserAcceptedAccountManagement(new_profile, true);
+    }
+  }
 
   // Work is done in this profile, the flow continues in the
   // DiceWebSigninInterceptor that is attached to the new profile.
@@ -1532,7 +1636,7 @@ void DiceWebSigninInterceptor::OnEnterpriseProfileCreationResult(
     SigninInterceptionResult create) {
   signin_util::RecordEnterpriseProfileCreationUserChoice(
       /*enforced_by_policy=*/!signin_util::IsProfileSeparationEnforcedByProfile(
-          profile_, account_info.email) &&
+          profile_, account_info.GetEmail()) &&
           !signin_util::IsProfileSeparationEnforcedByPolicies(
               state_->intercepted_account_profile_separation_policies_.value_or(
                   policy::ProfileSeparationPolicies())),
@@ -1544,7 +1648,8 @@ void DiceWebSigninInterceptor::OnEnterpriseProfileCreationResult(
     // In case of a reauth if there was no consent for management, do not create
     // a new profile.
     if (IsReauthPrimaryAccount(state_->new_account_interception_,
-                               account_info.account_id, identity_manager_)) {
+                               account_info.GetAccountId(),
+                               identity_manager_)) {
       enterprise_util::SetUserAcceptedAccountManagement(
           profile_, state_->intercepted_account_management_accepted_);
       Reset();
@@ -1562,11 +1667,12 @@ void DiceWebSigninInterceptor::OnEnterpriseProfileCreationResult(
           signin_metrics::AccessPoint::kEnterpriseDialogAfterSigninInterception,
           profile_metrics_service_.get());
       identity_manager_->GetPrimaryAccountMutator()->SetPrimaryAccount(
-          account_info.account_id, signin::ConsentLevel::kSignin,
-          signin_metrics::AccessPoint::kEnterpriseDialogAfterSigninInterception);
+          account_info.GetAccountId(), signin::ConsentLevel::kSignin,
+          signin_metrics::AccessPoint::
+              kEnterpriseDialogAfterSigninInterception);
     } else {
-      DCHECK_EQ(GetPrimaryAccountInfo(identity_manager_).account_id,
-                account_info.account_id);
+      DCHECK_EQ(GetPrimaryAccountInfo(identity_manager_).GetAccountId(),
+                account_info.GetAccountId());
     }
 
     enterprise_util::SetUserAcceptedAccountManagement(
@@ -1575,8 +1681,9 @@ void DiceWebSigninInterceptor::OnEnterpriseProfileCreationResult(
   } else {
     DCHECK_EQ(SigninInterceptionResult::kDeclined, create)
         << "The user can only accept or decline";
-    if (account_info == identity_manager_->GetPrimaryAccountInfo(
-                            signin::ConsentLevel::kSignin)) {
+    if (account_info.GetCoreAccountInfo() ==
+        identity_manager_->GetPrimaryAccountInfo(
+            signin::ConsentLevel::kSignin)) {
       auto* primary_account_mutator =
           IdentityManagerFactory::GetForProfile(profile_)
               ->GetPrimaryAccountMutator();
@@ -1587,7 +1694,7 @@ void DiceWebSigninInterceptor::OnEnterpriseProfileCreationResult(
         WebSigninInterceptor::SigninInterceptionType::kEnterpriseForced) {
       auto* accounts_mutator = identity_manager_->GetAccountsMutator();
       accounts_mutator->RemoveAccount(
-          account_info.account_id,
+          account_info.GetAccountId(),
           signin_metrics::SourceForRefreshTokenOperation::
               kEnterpriseForcedProfileCreation_UserDecline);
     }
@@ -1608,14 +1715,13 @@ void DiceWebSigninInterceptor::OnNewBrowserCreated(bool is_new_profile) {
   BrowserWindowInterface* browser =
       ProfileBrowserCollection::GetForProfile(profile_)->GetLastActiveBrowser();
   DCHECK(browser);
-  delegate_->ShowFirstRunExperienceInNewProfile(
-      browser->GetBrowserForMigrationOnly(), state_->account_id_,
+  delegate_->ShowFirstRunExperienceInNewProfile(browser, state_->account_id_,
                                                 *state_->interception_type_);
 }
 
 // static
 std::string DiceWebSigninInterceptor::GetPersistentEmailHash(
-    const std::string& email) {
+    std::string_view email) {
   int hash = base::PersistentHash(
                  gaia::CanonicalizeEmail(gaia::SanitizeEmail(email))) &
              0xFF;
@@ -1624,7 +1730,7 @@ std::string DiceWebSigninInterceptor::GetPersistentEmailHash(
 
 size_t DiceWebSigninInterceptor::IncrementEmailToCountDictionaryPref(
     const char* pref_name,
-    const std::string& email) {
+    std::string_view email) {
   // TODO(b/314079566): Consider merging the different similar pref counts into
   // a single pref where the email hash maps to multiple values.
   ScopedDictPrefUpdate update(profile_->GetPrefs(), pref_name);
@@ -1657,7 +1763,7 @@ void DiceWebSigninInterceptor::RecordChromeSigninNumberOfDismissesForAccount(
 }
 
 bool DiceWebSigninInterceptor::HasUserDeclinedProfileCreation(
-    const std::string& email) const {
+    std::string_view email) const {
   const base::DictValue& pref_data = profile_->GetPrefs()->GetDict(
       prefs::kProfileCreationInterceptionDeclined);
   std::optional<int> declined_count =
@@ -1674,7 +1780,7 @@ void DiceWebSigninInterceptor::
         base::OnceCallback<void(policy::ProfileSeparationPolicies)> callback) {
   if (state_->account_level_signin_restriction_policy_fetcher_ != nullptr) {
     // A fetch is already in progress, don't start a new one.
-    DCHECK_EQ(account_info.account_id, state_->account_id_);
+    DCHECK_EQ(account_info.GetAccountId(), state_->account_id_);
     return;
   }
 
@@ -1698,7 +1804,7 @@ void DiceWebSigninInterceptor::
               ->GetSharedURLLoaderFactory());
   state_->account_level_signin_restriction_policy_fetcher_
       ->GetManagedAccountsSigninRestriction(
-          identity_manager_, account_info.account_id, std::move(callback),
+          identity_manager_, account_info.GetAccountId(), std::move(callback),
           policy::utils::IsPolicyTestingEnabled(profile_->GetPrefs(),
                                                 chrome::GetChannel())
               ? profile_->GetPrefs()

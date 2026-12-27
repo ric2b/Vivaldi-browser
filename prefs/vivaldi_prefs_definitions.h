@@ -94,8 +94,8 @@ class VivaldiPrefsDefinitions : public sync_preferences::SyncablePrefsDatabase {
   void MigrateObsoleteProfilePrefs(PrefService* profile_prefs);
 
   // Implementing sync_preferences::SyncablePrefsDatabase
-  std::optional<sync_preferences::SyncablePrefMetadata> GetSyncablePrefMetadata(
-      const std::string_view pref_name) const override;
+  const sync_preferences::SyncablePrefMetadata* GetSyncablePrefMetadata(
+      std::string_view pref_name) const override;
 
  private:
   friend class base::NoDestructor<VivaldiPrefsDefinitions>;

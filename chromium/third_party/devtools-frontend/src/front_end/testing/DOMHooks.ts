@@ -1,7 +1,7 @@
 // Copyright 2025 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-import * as SDK from '../core/sdk/sdk.js';
+import * as Platform from '../core/platform/platform.js';
 import type * as Foundation from '../foundation/foundation.js';
 import * as TextEditor from '../ui/components/text_editor/text_editor.js';
 import * as UI from '../ui/legacy/legacy.js';
@@ -57,7 +57,7 @@ function removeAnnouncer() {
  * Completely cleans out the test DOM to ensure it's empty for the next test run.
  * This is run automatically between tests - you should not be manually calling this yourself.
  **/
-export const cleanTestDOM = (testName = '') => {
+export const cleanTestDOM = (testName = ''): void => {
   resetTestUniverseForWidgets();
   const previousContainer = document.getElementById(TEST_CONTAINER_ID);
   if (previousContainer) {
@@ -67,7 +67,7 @@ export const cleanTestDOM = (testName = '') => {
   removeGlassPanes();
   removeTextEditorTooltip();
   removeAnnouncer();
-  SDK.CSSPropertyParserMatchers.removeCSSEvaluationElement();
+  Platform.HostRuntime.HOST_RUNTIME.removeCSSEvaluationElement();
   UI.UIUtils.resetElementsBeingEditedForTest();
   // Verify that nothing was left behind
   for (const child of document.body.children) {
@@ -82,7 +82,7 @@ export const cleanTestDOM = (testName = '') => {
  * Sets up the DOM for testing,
  * If not clean logs an error and cleans itself
  **/
-export const setupTestDOM = async () => {
+export const setupTestDOM = async (): Promise<void> => {
   for (const child of document.body.children) {
     documentBodyElements.add(child);
   }

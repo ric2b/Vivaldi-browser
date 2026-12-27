@@ -13,6 +13,7 @@ source_set("extensions") {
     "activity_log_policy_util.h",
     "api/notifications/notification_style.h",
     "api/omnibox/omnibox_handler.h",
+    "api/side_panel/side_panel_info.h",
     "api/storage/storage_schema_manifest_handler.h",
     "chrome_extensions_client.h",
     "extension_constants.h",
@@ -32,6 +33,7 @@ source_set("extensions") {
     "activity_log_policy_util.cc",
     "api/notifications/notification_style.cc",
     "api/omnibox/omnibox_handler.cc",
+    "api/side_panel/side_panel_info.cc",
     "api/storage/storage_schema_manifest_handler.cc",
     "chrome_extensions_api_provider.cc",
     "chrome_extensions_api_provider.h",
@@ -93,15 +95,9 @@ source_set("extensions") {
   # cleanly on the experimental desktop-android configuration. Gradually include
   # more of them, or omit them behind more targeted GN flags.
   if (enable_extensions) {
-    public += [
-      "api/file_browser_handlers/file_browser_handler.h",
-      "api/side_panel/side_panel_info.h",
-    ]
+    public += [ "api/file_browser_handlers/file_browser_handler.h" ]
 
-    sources += [
-      "api/file_browser_handlers/file_browser_handler.cc",
-      "api/side_panel/side_panel_info.cc",
-    ]
+    sources += [ "api/file_browser_handlers/file_browser_handler.cc" ]
   }
 
   if (enable_platform_apps) {
@@ -110,11 +106,11 @@ source_set("extensions") {
   }
 
   if (is_chromeos) {
-    public += [ "api/file_system_provider_capabilities/file_system_provider_capabilities_handler.h" ]
-
-    sources += [ "api/file_system_provider_capabilities/file_system_provider_capabilities_handler.cc" ]
-
-    public_deps += [ "//ash/constants" ]
+    deps += [
+      "//ash/constants",
+      "//ash/webui/os_feedback_ui:url_constants",
+      "//chromeos/ash/experiences/extensions/common",
+    ]
   }
 }
 
@@ -171,6 +167,7 @@ source_set("unit_tests") {
     "manifest_tests/extension_manifests_options_unittest.cc",
     "manifest_tests/extension_manifests_portsinpermissions_unittest.cc",
     "manifest_tests/extension_manifests_sample_unittest.cc",
+    "manifest_tests/extension_manifests_side_panel_unittest.cc",
     "manifest_tests/extension_manifests_theme_unittest.cc",
     "manifest_tests/extension_manifests_ui_unittest.cc",
     "manifest_tests/extension_manifests_validapp_unittest.cc",
@@ -188,18 +185,12 @@ source_set("unit_tests") {
   ]
 
   if (!is_android) {
-    sources += [
-      "api/extension_action/browser_action_manifest_unittest.cc",
-
-      # Side panel is not yet supported on desktop Android.
-      "manifest_tests/extension_manifests_side_panel_unittest.cc",
-    ]
+    sources += [ "api/extension_action/browser_action_manifest_unittest.cc" ]
   }
 
   if (is_chromeos) {
     sources += [
       "api/file_browser_handlers/file_browser_handler_manifest_unittest.cc",
-      "api/file_system_provider/file_system_provider_handler_unittest.cc",
       "manifest_tests/extension_manifests_webview_accessible_resources_unittest.cc",
     ]
   }
@@ -216,6 +207,7 @@ source_set("unit_tests") {
     ":extensions",
     ":test_support",
     "//base",
+    "//base/i18n:test_support",
     "//chrome/test:test_support",
     "//extensions:test_support",
     "//extensions/common",

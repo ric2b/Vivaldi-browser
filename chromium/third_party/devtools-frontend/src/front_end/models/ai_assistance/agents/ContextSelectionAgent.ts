@@ -2,26 +2,25 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import * as Common from '../../../core/common/common.js';
 import * as Host from '../../../core/host/host.js';
 import * as i18n from '../../../core/i18n/i18n.js';
 import * as Root from '../../../core/root/root.js';
-import type {NetworkRequest} from '../../../core/sdk/NetworkRequest.js';
 import type * as SDK from '../../../core/sdk/sdk.js';
 import type * as LHModel from '../../lighthouse/lighthouse.js';
 import * as Logs from '../../logs/logs.js';
 import * as NetworkTimeCalculator from '../../network_time_calculator/network_time_calculator.js';
 import type * as Trace from '../../trace/trace.js';
 import * as Workspace from '../../workspace/workspace.js';
-import {isOpaqueOrigin} from '../AiOrigins.js';
 import {AccessibilityContext} from '../contexts/AccessibilityContext.js';
 import {DOMNodeContext} from '../contexts/DOMNodeContext.js';
 import {FileContext} from '../contexts/FileContext.js';
 import {PerformanceTraceContext} from '../contexts/PerformanceTraceContext.js';
-import {getRequestContextOrigin, RequestContext} from '../contexts/RequestContext.js';
+import {RequestContext} from '../contexts/RequestContext.js';
+import {StorageContext} from '../contexts/StorageContext.js';
 import {formatBytesToKb, seconds} from '../data_formatters/UnitFormatters.js';
 import {debugLog} from '../debug.js';
 import {StorageItem} from '../StorageItem.js';
+import {isOriginAllowedByLock} from '../tools/Tool.js';
 
 import {
   type AgentOptions,
@@ -30,7 +29,8 @@ import {
   type ContextResponse,
   type RequestOptions,
 } from './AiAgent.js';
-import {StorageContext} from './StorageAgent.js';
+
+type NetworkRequest = SDK.NetworkRequest.NetworkRequest;
 
 const lockedString = i18n.i18n.lockedString;
 /**
@@ -87,8 +87,8 @@ export interface ContextSelectionAgentOptions extends AgentOptions {
  * instance for a new conversation.
  */
 export class ContextSelectionAgent extends AiAgent<never> {
-  readonly preamble = preamble;
-  readonly clientFeature = Host.AidaClient.ClientFeature.CHROME_CONTEXT_SELECTION_AGENT;
+  readonly preamble: string = preamble;
+  readonly clientFeature: Host.AidaClient.ClientFeature = Host.AidaClient.ClientFeature.CHROME_CONTEXT_SELECTION_AGENT;
   get userTier(): string|undefined {
     // TODO: Make this depend on variable.
     return Root.Runtime.hostConfig.devToolsFreestyler?.userTier;
@@ -114,7 +114,9 @@ export class ContextSelectionAgent extends AiAgent<never> {
 
   constructor(opts: ContextSelectionAgentOptions) {
     super(opts);
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     this.#networkLog = opts.networkLog ?? Logs.NetworkLog.NetworkLog.instance();
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     this.#workspace = opts.workspace ?? Workspace.Workspace.WorkspaceImpl.instance();
     this.#performanceRecordAndReload = opts.performanceRecordAndReload;
     this.#lighthouseRecording = opts.lighthouseRecording;
@@ -146,7 +148,7 @@ export class ContextSelectionAgent extends AiAgent<never> {
           };
         }
         const origin = allowedOriginResult.origin;
-        if (origin && isOpaqueOrigin(origin)) {
+        if (!origin || origin.isOpaque()) {
           return {
             error: 'No requests recorded by DevTools',
           };
@@ -155,7 +157,6 @@ export class ContextSelectionAgent extends AiAgent<never> {
         let hasCrossOriginRequest = false;
         const requestsToShow: NetworkRequest[] = [];
         for (const request of this.#networkLog.requests()) {
-          const requestOrigin = getRequestContextOrigin(request);
           /**
            * NOTE: this origin check does not ensure that all the requests are
            * from the same origin as the target page. Instead, it ensures that
@@ -164,7 +165,7 @@ export class ContextSelectionAgent extends AiAgent<never> {
            * during the loading of the target page, and do not leak URLs from
            * other pages.
            */
-          if (origin && requestOrigin !== origin) {
+          if (!isOriginAllowedByLock({status: 'ESTABLISHED_ORIGIN', origin}, request.initiatorSecurityOrigin())) {
             hasCrossOriginRequest = true;
             continue;
           }
@@ -182,7 +183,7 @@ export class ContextSelectionAgent extends AiAgent<never> {
         if (requests.length === 0) {
           return {
             error: hasCrossOriginRequest ?
-                `No requests showing with origin ${origin}. Tell the user to start a new chat` :
+                `No requests showing with origin ${origin.siteId()}. Tell the user to start a new chat` :
                 'No requests recorded by DevTools',
           };
         }
@@ -229,7 +230,7 @@ export class ContextSelectionAgent extends AiAgent<never> {
           };
         }
         const origin = allowedOriginResult.origin;
-        if (origin && isOpaqueOrigin(origin)) {
+        if (!origin || origin.isOpaque()) {
           return {
             error: 'No request found',
           };
@@ -239,8 +240,7 @@ export class ContextSelectionAgent extends AiAgent<never> {
             return false;
           }
 
-          const requestOrigin = getRequestContextOrigin(req);
-          return !origin || requestOrigin === origin;
+          return isOriginAllowedByLock({status: 'ESTABLISHED_ORIGIN', origin}, req.initiatorSecurityOrigin());
         });
 
         if (request) {
@@ -286,14 +286,16 @@ export class ContextSelectionAgent extends AiAgent<never> {
           };
         }
         const origin = allowedOriginResult.origin;
+        if (!origin || origin.isOpaque()) {
+          return {
+            result: [],
+          };
+        }
 
         const files: Array<{file: string, id: number | undefined}> = [];
         const uiSourceCodes: Workspace.UISourceCode.UISourceCode[] = [];
         for (const file of ContextSelectionAgent.getUISourceCodes(this.#workspace)) {
-          const fileUrl = file.url();
-          const fileOrigin = Common.ParsedURL.ParsedURL.extractOrigin(fileUrl);
-
-          if (origin && fileOrigin !== origin) {
+          if (!isOriginAllowedByLock({status: 'ESTABLISHED_ORIGIN', origin}, file.securityOrigin())) {
             continue;
           }
 
@@ -346,15 +348,7 @@ export class ContextSelectionAgent extends AiAgent<never> {
           };
         }
         const origin = allowedOriginResult.origin;
-
-        const file = ContextSelectionAgent.getUISourceCodes(this.#workspace).find(file => {
-          if (ContextSelectionAgent.uiSourceCodeId.get(file) !== params.id) {
-            return false;
-          }
-          const fileUrl = file.url();
-          const fileOrigin = Common.ParsedURL.ParsedURL.extractOrigin(fileUrl);
-          return !origin || fileOrigin === origin;
-        });
+        const file = ContextSelectionAgent.getSourceById(params.id, origin, this.#workspace);
 
         if (!file) {
           return {
@@ -524,14 +518,14 @@ export class ContextSelectionAgent extends AiAgent<never> {
             };
           }
           const origin = allowedOriginResult.origin;
-          if (!origin) {
+          if (!origin || origin.isOpaque()) {
             return {
               error: 'Unable to find page storage.',
             };
           }
 
           return {
-            context: new StorageContext(new StorageItem(origin, origin)),
+            context: new StorageContext(new StorageItem(origin.siteId(), origin.siteId())),
             description: 'User selected page storage',
           };
         },
@@ -547,7 +541,8 @@ export class ContextSelectionAgent extends AiAgent<never> {
   }
 
   static lastSourceId = 0;
-  static uiSourceCodeId = new WeakMap<Workspace.UISourceCode.UISourceCode, number>();
+  static uiSourceCodeId: WeakMap<Workspace.UISourceCode.UISourceCode, number> =
+      new WeakMap<Workspace.UISourceCode.UISourceCode, number>();
   /**
    * This is a heuristic algorithm that gets all the source files coming from the
    * network and assigns unique ids to be linked from the LLM Markdown response.
@@ -562,6 +557,7 @@ export class ContextSelectionAgent extends AiAgent<never> {
    * coming from SourceMaps (usually only one) as that has simple code and
    * usually is what the user authored.
    */
+  // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
   static getUISourceCodes(workspace: Workspace.Workspace.WorkspaceImpl = Workspace.Workspace.WorkspaceImpl.instance()):
       Workspace.UISourceCode.UISourceCode[] {
     const projects =
@@ -585,5 +581,29 @@ export class ContextSelectionAgent extends AiAgent<never> {
     }
 
     return [...uiSourceCodes.values()];
+  }
+
+  /**
+   * Resolves a workspace source file by its ID, ensuring that the file's security
+   * origin is authorized by the conversation's established origin lock.
+   *
+   * Fails closed by returning `undefined` if the established origin is missing or opaque,
+   * if the file ID is invalid, or if the file origin does not match the lock.
+   */
+  static getSourceById(
+      id: number,
+      establishedOrigin?: SDK.SecurityOrigin.SecurityOrigin,
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+      workspace: Workspace.Workspace.WorkspaceImpl = Workspace.Workspace.WorkspaceImpl.instance(),
+      ): Workspace.UISourceCode.UISourceCode|undefined {
+    if (!establishedOrigin || !Number.isInteger(id) || id <= 0) {
+      return undefined;
+    }
+    return ContextSelectionAgent.getUISourceCodes(workspace).find(file => {
+      if (ContextSelectionAgent.uiSourceCodeId.get(file) !== id) {
+        return false;
+      }
+      return isOriginAllowedByLock({status: 'ESTABLISHED_ORIGIN', origin: establishedOrigin}, file.securityOrigin());
+    });
   }
 }

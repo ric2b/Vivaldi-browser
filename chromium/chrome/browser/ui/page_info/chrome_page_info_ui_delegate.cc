@@ -30,6 +30,7 @@
 #include "components/permissions/permissions_client.h"
 #include "components/prefs/pref_service.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_descriptor_util.h"
 #include "content/public/browser/permission_result.h"
@@ -44,9 +45,7 @@
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/extensions/window_controller_list.h"  // nogncheck
 #include "chrome/browser/page_info/about_this_site_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/page_info/about_this_site_side_panel.h"
-#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/web_applications/web_app_ui_utils.h"
 #endif
 
@@ -137,7 +136,8 @@ ChromePageInfoUiDelegate::GetAboutThisSiteInfo() {
           AboutThisSiteServiceFactory::GetForProfile(GetProfile())) {
     return service->GetAboutThisSiteInfo(
         site_url_, web_contents_->GetPrimaryMainFrame()->GetPageUkmSourceId(),
-        AboutThisSiteTabHelper::FromWebContents(web_contents_));
+        AboutThisSiteTabHelper::From(
+            tabs::TabInterface::MaybeGetFromContents(web_contents_)));
   }
 
   return std::nullopt;

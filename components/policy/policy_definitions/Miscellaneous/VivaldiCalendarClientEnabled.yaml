@@ -1,0 +1,30 @@
+caption: Enable Vivaldi Calendar Client
+default: null
+desc: |-
+  Enable the Vivaldi Calendar client, with support for CalDAV and WebCal.
+
+        If 'Enabled' is set, the Vivaldi Calendar client is enabled.
+
+        If 'Disabled' is set, the Vivaldi Calendar client is disabled.
+
+        If the policy is left unset, the user decides whether to enable the Vivaldi Calendar client.
+example_value: true
+features:
+  can_be_recommended: true
+  dynamic_refresh: true
+  per_profile: true
+items:
+- caption: Enable Vivaldi Calendar Client
+  value: true
+- caption: Disable Vivaldi Calendar Client
+  value: false
+- caption: Allow the user to decide
+  value: null
+owners:
+- dev@vivaldi.com
+schema:
+  type: boolean
+supported_on:
+- chrome.*:152-
+tags: []
+type: main

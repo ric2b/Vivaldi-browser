@@ -24,17 +24,19 @@
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/tab_observation_strategy.h"
 #include "chrome/browser/actor/ui/event_dispatcher.h"
-#include "chrome/browser/glic/public/glic_actuation_tracker.h"
+#include "chrome/browser/glic/public/glic_perf_traits_tracker.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/actor.mojom-forward.h"
 #include "chrome/common/actor/action_result.h"
 #include "chrome/common/actor_webui.mojom.h"
 #include "chrome/common/chrome_features.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_ui_mode.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host.h"
@@ -184,6 +186,7 @@ ActorTask::~ActorTask() {
   // The owner of the ActorTasks (ActorKeyedService) should have stopped all
   // tasks already.
   CHECK(IsCompleted());
+  ClearAllUserData();
 }
 
 // static
@@ -220,6 +223,21 @@ base::WeakPtr<ActorTask> ActorTask::GetWeakPtr() {
 
 Profile* ActorTask::GetProfile() const {
   return service_->GetProfile();
+}
+
+#if BUILDFLAG(IS_ANDROID)
+void ActorTask::SetIsInPip(bool is_in_pip) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  is_in_pip_ = is_in_pip;
+}
+#endif
+
+ActorUiMode ActorTask::GetUiMode() const {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (is_in_pip_) {
+    return ActorUiMode::kPip;
+  }
+  return has_visible_tab_ ? ActorUiMode::kForeground : ActorUiMode::kBackground;
 }
 
 void ActorTask::SetState(State new_state) {
@@ -461,7 +479,11 @@ void ActorTask::Stop(StoppedReason stop_reason) {
   }
 
   if (callback_for_act_) {
-    DCHECK(state_ == State::kActing || state_ == State::kWaitingOnUser);
+    // A task can be stopped while still in `kCreated` if an Act request is
+    // waiting on asynchronous tab addition (e.g. via `kGlicEarlyAddTaskTabs`)
+    // before transitioning to `kActing`.
+    DCHECK(state_ == State::kActing || state_ == State::kWaitingOnUser ||
+           state_ == State::kCreated);
     mojom::ActionResultPtr result = MakeResult(result_code);
     action_tracker_for_metrics_->OnFinishedAct(*result);
     std::move(callback_for_act_)
@@ -499,6 +521,9 @@ void ActorTask::Pause(bool from_actor, bool cancel_existing_action) {
   // Invoke the callback before changing states so that the client sees the Act
   // result before seeing the state transition.
   if (callback_for_act_ && cancel_existing_action) {
+    // A task can be paused while still in `kCreated` if an Act request is
+    // waiting on asynchronous tab addition (e.g. via `kGlicEarlyAddTaskTabs`)
+    // before transitioning to `kActing`.
     DCHECK(state_ == State::kActing || state_ == State::kWaitingOnUser ||
            state_ == State::kCreated);
     mojom::ActionResultPtr result =
@@ -529,12 +554,14 @@ void ActorTask::Resume() {
   SetState(State::kReflecting);
 }
 
-void ActorTask::Interrupt(bool retain_user_control) {
+void ActorTask::Interrupt(bool retain_user_control,
+                          InterruptReason interrupt_reason) {
   if (GetState() != State::kReflecting && GetState() != State::kActing) {
     return;
   }
   interrupted_task_needs_user_control_ = retain_user_control;
   execution_engine_->PauseOngoingActions();
+  interrupt_reason_ = interrupt_reason;
   SetState(State::kWaitingOnUser);
 }
 
@@ -542,6 +569,7 @@ void ActorTask::Uninterrupt(State resumed_state) {
   if (GetState() != State::kWaitingOnUser) {
     return;
   }
+  interrupt_reason_ = std::nullopt;
   interrupted_task_needs_user_control_ = false;
   SetState(resumed_state);
   execution_engine_->DidUninterruptTask();
@@ -613,7 +641,19 @@ void ActorTask::AddTab(tabs::TabHandle tab_handle,
                            : mojom::ActionResultCode::kTaskWentAway)));
     return;
   }
+  tabs::TabInterface* tab = tab_handle.Get();
+  if (CheckCrossProfileAndLog(tab, tab_handle, "ActorTask::AddTab")) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            std::move(callback),
+            MakeResult(tab ? mojom::ActionResultCode::kActionTargetCrossProfile
+                           : mojom::ActionResultCode::kTabWentAway)));
+    return;
+  }
+
   if (controlled_tabs_.contains(tab_handle)) {
+    last_actuated_tab_ = tab_handle;
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(std::move(callback), MakeOkResult()));
     return;
@@ -623,18 +663,10 @@ void ActorTask::AddTab(tabs::TabHandle tab_handle,
       GURL(), id(), "ActorTask::AddTab",
       JournalDetailsBuilder().Add("tab_id", tab_handle.raw_value()).Build());
 
-  if (CheckCrossProfileAndLog(tab_handle.Get(), tab_handle,
-                              "ActorTask::AddTab")) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(std::move(callback),
-                       MakeResult(mojom::ActionResultCode::kTaskWentAway)));
-    return;
-  }
-
   controlled_tabs_.emplace(
       tab_handle,
       std::make_unique<ActorControlledTabState>(this, stop_task_on_detach));
+  last_actuated_tab_ = tab_handle;
 
   DidTabEnterActorControl(tab_handle);
 
@@ -701,15 +733,6 @@ void ActorTask::ObserveTabOnce(tabs::TabHandle tab_handle) {
   }
 
   tabs::TabInterface* tab = tab_handle.Get();
-  if (!tab) {
-    journal_->Log(GURL(), id(), "ObserveTabOnce",
-                  JournalDetailsBuilder()
-                      .Add("tab_id", tab_handle.raw_value())
-                      .AddError("Tab is gone")
-                      .Build());
-    return;
-  }
-
   if (CheckCrossProfileAndLog(tab, tab_handle, "ObserveTabOnce")) {
     return;
   }
@@ -791,6 +814,8 @@ void ActorTask::UpdateVisibilityTimes() {
 }
 
 void ActorTask::RecomputeHasVisibleTab() {
+  // TODO(crbug.com/540512932): Track full window minimization and complete
+  // window occlusion in addition to WebContents visibility.
   bool has_any_visible_tab = false;
   for (const auto& [handle, controlled_state] : controlled_tabs_) {
     if (controlled_state->web_contents() &&
@@ -808,6 +833,7 @@ void ActorTask::RecomputeHasVisibleTab() {
   if (delegate_) {
     delegate_->OnTaskTabsVisibilityChanged(id_, has_visible_tab_);
   }
+  service_->NotifyTaskVisibilityChanged(*this);
 }
 
 void ActorTask::ResetToObserveTabsSet() {
@@ -849,6 +875,14 @@ absl::flat_hash_set<tabs::TabHandle> ActorTask::GetLastActedTabs() const {
   }
 
   return last_acted_tabs;
+}
+
+tabs::TabInterface* ActorTask::GetLastActuatedTab() const {
+  return last_actuated_tab_.Get();
+}
+
+tabs::TabHandle ActorTask::GetLastActuatedTabHandle() const {
+  return last_actuated_tab_;
 }
 
 absl::flat_hash_set<tabs::TabHandle> ActorTask::GetTabs() const {
@@ -899,7 +933,7 @@ void ActorTask::DidContentsEnterActorControl(
   // prioritization of the renderer process. This will prevent the priority of
   // the tab from dropping to BestEffort when it's not visible. When it is
   // visible, the tab's priority is already boosted.
-  glic::GlicActuationTracker::GetInstance()->NotifyActuatingChanged(
+  glic::GlicPerfTraitsTracker::GetInstance()->NotifyActuationStateChanged(
       contents, glic::GlicActuationState::kActuatingOnBackgroundTab);
 #if BUILDFLAG(IS_MAC) && BUILDFLAG(USE_EXTERNAL_POPUP_MENU)
   if (base::FeatureList::IsEnabled(features::kGlicActorInternalPopups)) {
@@ -935,7 +969,7 @@ void ActorTask::DidContentsExitActorControl(
     ActorTask::ActorControlledTabState* state,
     content::WebContents* contents) {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  glic::GlicActuationTracker::GetInstance()->NotifyActuatingChanged(
+  glic::GlicPerfTraitsTracker::GetInstance()->NotifyActuationStateChanged(
       contents, glic::GlicActuationState::kNone);
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   SetFocusState(contents, std::nullopt);
@@ -952,12 +986,12 @@ void ActorTask::DidContentsExitActorControl(
 bool ActorTask::CheckCrossProfileAndLog(tabs::TabInterface* tab,
                                         tabs::TabHandle tab_handle,
                                         std::string_view method_name) {
-  if (tab && tab->GetContents() &&
-      tab->GetContents()->GetBrowserContext() != GetProfile()) {
+  if (!tab || tab->GetProfile() != GetProfile()) {
     journal_->Log(GURL(), id(), method_name,
                   JournalDetailsBuilder()
                       .Add("tab_id", tab_handle.raw_value())
-                      .AddError("Cross-profile access denied")
+                      .AddError(!tab ? "Tab does not exist"
+                                     : "Cross-profile access denied")
                       .Build());
     return true;
   }
@@ -1001,6 +1035,14 @@ std::string ToString(const ActorTask::State& state) {
 
 std::ostream& operator<<(std::ostream& os, const ActorTask::State& state) {
   return os << ToString(state);
+}
+
+void ActorTask::SetStepProgress(std::string step_progress) {
+  if (step_progress_ == step_progress) {
+    return;
+  }
+  step_progress_ = std::move(step_progress);
+  service_->NotifyTaskStepProgressChanged(*this, step_progress_);
 }
 
 // static

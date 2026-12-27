@@ -4,7 +4,10 @@
 
 #include "components/component_updater/installer_policies/trust_token_key_commitments_component_installer_policy.h"
 
+#include <stdint.h>
+
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -148,8 +151,7 @@ TrustTokenKeyCommitmentsComponentInstallerPolicy::GetInstallerAttributes()
 void TrustTokenKeyCommitmentsComponentInstallerPolicy::GetPublicKeyHash(
     std::vector<uint8_t>* hash) {
   DCHECK(hash);
-  hash->assign(std::begin(kTrustTokenKeyCommitmentsPublicKeySHA256),
-               std::end(kTrustTokenKeyCommitmentsPublicKeySHA256));
+  hash->assign_range(kTrustTokenKeyCommitmentsPublicKeySHA256);
 }
 
 // static

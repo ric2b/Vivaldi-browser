@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_PUBLIC_CONTEXT_GLIC_SHARING_MANAGER_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_PUBLIC_CONTEXT_GLIC_SHARING_MANAGER_H_
 #define CHROME_BROWSER_GLIC_PUBLIC_CONTEXT_GLIC_SHARING_MANAGER_H_
 
 #include <optional>
@@ -48,7 +48,8 @@ enum class GlicPinTrigger {
   kWebClientUnknown,
   kContextualCue,
   kTabGroupIntegration,
-  kMaxValue = kTabGroupIntegration
+  kTabPicker,
+  kMaxValue = kTabPicker
 };
 
 enum class GlicUnpinTrigger {
@@ -63,7 +64,8 @@ enum class GlicUnpinTrigger {
   kActuation,
   kWebClientUnknown,
   kTabGroupIntegration,
-  kMaxValue = kTabGroupIntegration
+  kTabPicker,
+  kMaxValue = kTabPicker
 };
 
 struct GlicPinEvent {
@@ -176,6 +178,9 @@ class GlicSharingManager {
     return UnpinTabs(tab_handles, GlicUnpinTrigger::kUnknown);
   }
 
+  // Fetches the current list of pinned tabs.
+  virtual std::vector<tabs::TabInterface*> GetPinnedTabs() const = 0;
+
   // Queries whether the given tab has been explicitly pinned.
   virtual bool IsTabPinned(tabs::TabHandle tab_handle) const = 0;
 
@@ -286,10 +291,8 @@ class GlicSharingManagerInternal : public GlicSharingManager {
   // having more tabs currently pinned than requested.
   virtual int32_t SetMaxPinnedTabs(uint32_t max_pinned_tabs) = 0;
 
-  // Fetches the current list of pinned tabs.
-  virtual std::vector<tabs::TabInterface*> GetPinnedTabs() const = 0;
-
   // GlicSharingManager override.
+  std::vector<tabs::TabInterface*> GetPinnedTabs() const override = 0;
   bool IsTabPinned(tabs::TabHandle tab_handle) const override = 0;
   bool IsTabShared(tabs::TabInterface* tab) const override = 0;
 

@@ -11,10 +11,6 @@ Panel on origin view:
 Origin
         </DIV>
         <DIV class=origin-display >
-            <#comment >
-            </#comment>
-            <#comment >
-            </#comment>
             <DEVTOOLS-ICON role=presentation name=lock class=security-property security-property-secure >
                 <#document-fragment >
                     <STYLE >
@@ -23,47 +19,25 @@ Origin
                     </SPAN>
                 </#document-fragment>
             </DEVTOOLS-ICON>
-            <#comment >
-            </#comment>
             <SPAN class=highlighted-url >
                 <SPAN class=url-scheme-secure >
-                    <#comment >
-                    </#comment>
 https
                 </SPAN>
                 <SPAN class=url-scheme-separator >
-                    <#comment >
-                    </#comment>
 ://
                 </SPAN>
                 <SPAN >
-                    <#comment >
-                    </#comment>
 foo.test
                 </SPAN>
             </SPAN>
-            <#comment >
-            </#comment>
         </DIV>
         <DIV class=view-network-button >
-            <DEVTOOLS-BUTTON role=link jslog=Action; track: click; context: reveal-in-network >
+            <DEVTOOLS-BUTTON role=presentation >
 View requests in Network panel
                 <#document-fragment >
-                    <#comment >
-                    </#comment>
                     <STYLE >
-                        <#comment >
-                        </#comment>
-                        <#comment >
-                        </#comment>
                     </STYLE>
-                    <BUTTON class=outlined >
-                        <#comment >
-                        </#comment>
-                        <#comment >
-                        </#comment>
-                        <#comment >
-                        </#comment>
+                    <BUTTON class= outlined  jslog=Action; track: click; context: reveal-in-network >
                         <SLOT >
                         </SLOT>
                     </BUTTON>
@@ -71,11 +45,11 @@ View requests in Network panel
             </DEVTOOLS-BUTTON>
         </DIV>
     </DIV>
-    <DIV class=origin-view-section >
+    <DIV class=origin-view-section connection-section >
         <DIV class=origin-view-section-title role=heading aria-level=2 >
 Connection
         </DIV>
-        <TABLE class=details-table >
+        <TABLE class= details-table  >
             <TR class=details-table-row >
                 <TD >
 Protocol
@@ -102,11 +76,11 @@ Cypher with Mac
             </TR>
         </TABLE>
     </DIV>
-    <DIV class=origin-view-section >
+    <DIV class=origin-view-section certificate-section >
         <DIV class=origin-view-section-title role=heading aria-level=2 >
 Certificate
         </DIV>
-        <TABLE class=details-table >
+        <TABLE class= details-table  >
             <TR class=details-table-row >
                 <TD >
 Subject
@@ -120,33 +94,13 @@ foo.test
 SAN
                 </TD>
                 <TD >
-                    <DIV >
-                        <#comment >
-                        </#comment>
-                        <DIV class= san  >
-                            <#comment >
-                            </#comment>
-                            <#comment >
-                            </#comment>
-                            <SPAN class= san-entry  >
-                                <#comment >
-                                </#comment>
+                    <DIV class= san  >
+                        <SPAN class= san-entry  >
 foo.test
-                            </SPAN>
-                            <#comment >
-                            </#comment>
-                            <#comment >
-                            </#comment>
-                            <SPAN class= san-entry  >
-                                <#comment >
-                                </#comment>
+                        </SPAN>
+                        <SPAN class= san-entry  >
 *.test
-                            </SPAN>
-                            <#comment >
-                            </#comment>
-                            <#comment >
-                            </#comment>
-                        </DIV>
+                        </SPAN>
                     </DIV>
                 </TD>
             </TR>
@@ -178,24 +132,12 @@ Super CA
                 <TD >
                 </TD>
                 <TD >
-                    <DEVTOOLS-BUTTON role=button class=origin-button jslog=Action; track: click; context: security.view-certificate-for-origin title=Open full certificate details >
+                    <DEVTOOLS-BUTTON class=origin-button role=presentation title=Open full certificate details >
 Open full certificate details
                         <#document-fragment >
-                            <#comment >
-                            </#comment>
                             <STYLE >
-                                <#comment >
-                                </#comment>
-                                <#comment >
-                                </#comment>
                             </STYLE>
-                            <BUTTON class=outlined title=Open full certificate details aria-label=Open full certificate details >
-                                <#comment >
-                                </#comment>
-                                <#comment >
-                                </#comment>
-                                <#comment >
-                                </#comment>
+                            <BUTTON title=Open full certificate details class= outlined  aria-label=Open full certificate details jslog=Action; track: click; context: security.view-certificate-for-origin >
                                 <SLOT >
                                 </SLOT>
                             </BUTTON>
@@ -205,13 +147,13 @@ Open full certificate details
             </TR>
         </TABLE>
     </DIV>
-    <DIV class=origin-view-section >
+    <DIV class=origin-view-section certificate-transparency-section >
         <DIV class=origin-view-section-title role=heading aria-level=2 >
 Certificate Transparency
         </DIV>
-        <TABLE class=details-table sct-summary >
+        <TABLE class= details-table sct-summary  >
         </TABLE>
-        <DIV class=sct-details hidden >
+        <DIV class= sct-details hidden  >
         </DIV>
         <DIV class=origin-view-section-notes >
 This request complies with Chrome’s Certificate Transparency policy.

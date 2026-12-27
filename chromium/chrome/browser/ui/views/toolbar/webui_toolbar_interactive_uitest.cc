@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/i18n/base_i18n_switches.h"
 #include "base/location.h"
@@ -19,62 +21,112 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/test/test_timeouts.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
+#include "chrome/browser/extensions/chrome_test_extension_loader.h"
+#include "chrome/browser/preloading/preloading_features.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/accelerator_utils.h"
+#include "chrome/browser/ui/actions/actions_util.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
+#include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/extensions/extension_popup.h"
+#include "chrome/browser/ui/views/extensions/extensions_menu_coordinator.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/contents_web_view.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
 #include "chrome/browser/ui/views/toolbar/reload_button.h"
 #include "chrome/browser/ui/views/toolbar/reload_control.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/browser/ui/views/toolbar/webui_and_views_toolbar_interactive_uitest_base.h"
+#include "chrome/browser/ui/views/toolbar/webui_battery_saver_control.h"
+#include "chrome/browser/ui/views/toolbar/webui_overflow_button.h"
 #include "chrome/browser/ui/views/toolbar/webui_reload_control.h"
 #include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
+#include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view_test_base.h"
 #include "chrome/browser/ui/waap/initial_web_ui_manager.h"
+#include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h"
+#include "chrome/browser/user_education/user_education_service.h"
+#include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/common/webui_url_constants.h"
+#include "chrome/grit/generated_resources.h"
+#include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
+#include "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom.h"
 #include "components/prefs/pref_service.h"
+#include "components/translate/core/browser/translate_step.h"
+#include "components/translate/core/common/translate_errors.h"
+#include "components/user_education/common/help_bubble/help_bubble_params.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/scoped_accessibility_mode_override.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "extensions/common/extension.h"
+#include "extensions/common/extension_features.h"
+#include "extensions/test/extension_test_message_listener.h"
+#include "testing/gmock/include/gmock/gmock.h"
+#include "ui/accessibility/ax_enums.mojom.h"
+#include "ui/accessibility/ax_node_data.h"
+#include "ui/accessibility/platform/ax_platform_node_delegate.h"
 #include "ui/aura/client/drag_drop_client.h"
 #include "ui/aura/client/drag_drop_client_observer.h"
-#include "ui/base/clipboard//clipboard_monitor.h"
-#include "ui/base/clipboard//clipboard_observer.h"
+#include "ui/aura/env.h"
+#include "ui/aura/input_state_lookup.h"
+#include "ui/aura/test/env_test_helper.h"
+#include "ui/aura/window_observer.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/clipboard_buffer.h"
+#include "ui/base/clipboard/clipboard_monitor.h"
+#include "ui/base/clipboard/clipboard_observer.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
 #include "ui/base/dragdrop/os_exchange_data.h"
 #include "ui/base/interaction/element_identifier.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/base/ui_base_switches.h"
 #include "ui/display/screen.h"
+#include "ui/views/bubble/bubble_dialog_model_host.h"
+#include "ui/views/controls/menu/menu_item_view.h"
+#include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/controls/menu/submenu_view.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/interaction/interaction_test_util_views.h"
 #include "ui/views/metrics.h"
 #include "ui/views/test/view_skia_gold_pixel_diff.h"
+#include "ui/webui/tracked_element/tracked_element_handler.h"
+
+#if BUILDFLAG(IS_CHROMEOS)
+#include "ash/constants/ash_switches.h"
+#include "chrome/test/base/testing_profile.h"
+#include "components/user_manager/user_names.h"  // nogncheck
+#endif
 
 namespace {
 
@@ -210,14 +262,17 @@ class WebUIToolbarPixelInteractiveUiTest : public InteractiveBrowserTest {
  public:
   WebUIToolbarPixelInteractiveUiTest() {
     // All features for Webium Production should be included here.
+    // TODO(crbug.com/539786691): Re-enable kPrewarm once the feature is
+    // compatible with the test.
     feature_list_.InitWithFeatures(
         {features::kInitialWebUI, features::kWebUIReloadButton,
          features::kWebUISplitTabsButton, features::kWebUIBackForwardButton,
          features::kWebUIHomeButton, features::kWebUIPinnedToolbarActions,
          features::kWebUILocationBar, features::kWebUIAppMenuButton,
+         features::kWebUIGlicButton,
          features::kSkipIPCChannelPausingForNonGuests,
          features::kWebUIInProcessResourceLoadingV2},
-        {});
+        {features::kPrewarm});
   }
 
   void SetUp() override {
@@ -232,13 +287,29 @@ class WebUIToolbarPixelInteractiveUiTest : public InteractiveBrowserTest {
         ->SetBrowserColorScheme(ThemeService::BrowserColorScheme::kLight);
   }
 
-  void BasicPixelTest(Browser* browser, const std::string& screenshot_name) {
+  void BasicPixelTest(BrowserWindowInterface* browser,
+                      const std::string& screenshot_name) {
     ui::TrackedElement* element = nullptr;
     WebUIToolbarWebView* webui_toolbar_view = nullptr;
     views::WebView* web_view = nullptr;
     ASSERT_NO_FATAL_FAILURE(SetUpWebUI(kWebUIToolbarElementIdentifier, &element,
                                        &webui_toolbar_view, &web_view,
                                        browser));
+
+    // Force the physical mouse cursor off the toolbar and into the center of
+    // the main web page. We do this at the very beginning of the test to ensure
+    // any CSS hover fade-out transitions have time to finish while the WebUI
+    // finishes loading during `WaitForLoadStop`.
+    BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+    gfx::Point safe_page_center =
+        browser_view->GetContentsView()->GetBoundsInScreen().CenterPoint();
+    ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(safe_page_center));
+
+    // Wait for the WebContents to finish loading before checking `IsLoading()`,
+    // in case a load is triggered, which can happen whenever
+    // `WebUIToolbarWebView::AddedToWidget()` is called if WebUI is not
+    // initialized.
+    ASSERT_TRUE(content::WaitForLoadStop(web_view->GetWebContents()));
 
     // Assert that WebContents is not loading, as it affects the state of the
     // reload button.
@@ -330,7 +401,7 @@ class WebUIToolbarViewsInteractiveUiTest
     // OS.
     ASSERT_TRUE(base::test::RunUntil([browser = browser()]() {
       InitialWebUIManager* manager = InitialWebUIManager::From(browser);
-      return !manager || !manager->IsShowPending();
+      return !manager || !manager->IsInitialWebUIPending();
     }));
   }
 
@@ -406,9 +477,9 @@ class WebUIToolbarViewsInteractiveUiTest
   // started, so use with care.
   StepBuilder DoWaitForLoadStop() {
     StepBuilder step = Do(base::BindOnce(
-        [](Browser* browser) {
+        [](BrowserWindowInterface* browser) {
           content::WaitForLoadStop(
-              browser->tab_strip_model()->GetActiveWebContents());
+              browser->GetTabStripModel()->GetActiveWebContents());
         },
         base::Unretained(browser())));
     SetStepDescription(step, "DoWaitForLoadStop()");
@@ -572,8 +643,8 @@ class WebUIToolbarViewsInteractiveUiTest
   // reload button.
   StepBuilder DoStartReloadWithoutClick() {
     StepBuilder step = Do(base::BindOnce(
-        [](Browser* browser) {
-          browser->tab_strip_model()
+        [](BrowserWindowInterface* browser) {
+          browser->GetTabStripModel()
               ->GetActiveWebContents()
               ->GetController()
               .Reload(content::ReloadType::NORMAL, /*check_for_repost=*/false);
@@ -613,7 +684,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest, ReloadButton) {
   const GURL url = embedded_test_server()->GetURL("/title1.html");
 
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(SetUpReloadButtonTest(), NavigateWebContents(TabId(), url),
                   WaitForReloadButtonReady(), MoveMouseOverReloadButton(),
@@ -632,7 +703,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest, ReloadButton) {
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonMultipleClicksBeforeLoadStopIgnored) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   // Simulate having shift pressed for some of the loads, which should not make
   // a difference to the logic under test.
@@ -664,7 +735,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonMultipleClicksAfterLoadStopIgnored) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   // Simulate having shift pressed for some of the loads, which should not make
   // a difference to the logic under test.
@@ -692,7 +763,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
   const GURL url = embedded_test_server()->GetURL("/title1.html");
 
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), NavigateWebContents(TabId(), url),
@@ -719,7 +790,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonClickAgainAfterReloadInterval2) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
                   // Set a short double click interval.
@@ -774,7 +845,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
   const GURL url = embedded_test_server()->GetURL("/title1.html");
 
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), NavigateWebContents(TabId(), url),
@@ -803,7 +874,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonNotClickedMouseNeverOverButton) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
@@ -832,7 +903,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonNotClickedMouseHoverOverButton1) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
@@ -868,7 +939,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonNotClickedMouseHoverOverButton2) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
@@ -900,7 +971,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonIconMouseMovedOffOfButton) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
@@ -938,7 +1009,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonClickedMouseHoverOverButton1) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
@@ -976,7 +1047,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonClickedMouseHoverOverButton2) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
@@ -1008,7 +1079,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
                        ReloadButtonClickedThenStopClicked) {
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(
       SetUpReloadButtonTest(), DoNavigateToDelayedUrl(),
@@ -1038,6 +1109,70 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
   EXPECT_EQ(observer.num_started_navigations(), 3u);
   EXPECT_EQ(observer.num_finished_navigations(), 3u);
   EXPECT_EQ(observer.num_committed_navigations(), 2u);
+}
+
+// Test that closing a WebUI help bubble does not cause a CHECK(!iterating_)
+// crash when element hidden callbacks (such as sequence abort or tutorial
+// reset) destroy the help bubble during visibility lock cleanup.
+IN_PROC_BROWSER_TEST_P(WebUIToolbarViewsInteractiveUiTest,
+                       CloseBrowserWithHelpBubbleShowing) {
+  if (!IsWebUIReloadButtonEnabled()) {
+    GTEST_SKIP() << "Test requires WebUI toolbar buttons enabled";
+  }
+
+  ui::TrackedElement* element = nullptr;
+  RunTestSequence(
+      SetUpReloadButtonTest(),
+      InAnyContext(WaitForShow(kReloadButtonElementId)), Do([&]() {
+        element =
+            ui::ElementTracker::GetElementTracker()->GetElementInAnyContext(
+                kReloadButtonElementId);
+        ASSERT_NE(nullptr, element);
+        ASSERT_NE(nullptr, element->AsA<ui::TrackedElementWebUI>());
+      }));
+
+  user_education::HelpBubbleParams params;
+  params.body_text = u"Test help bubble";
+  auto* user_education_service =
+      UserEducationServiceFactory::GetForBrowserContext(
+          browser()->GetProfile());
+  std::unique_ptr<user_education::HelpBubble> help_bubble =
+      user_education_service->help_bubble_factory_registry().CreateHelpBubble(
+          element, std::move(params));
+  ASSERT_NE(nullptr, help_bubble);
+
+  // Hide WebContents. Because visibility_lock is held by HelpBubbleHandlerBase,
+  // effective_visibility remains true until visibility_lock is released.
+  auto* webui_element = element->AsA<ui::TrackedElementWebUI>();
+  webui_element->handler()->OnVisibilityChanged(content::Visibility::HIDDEN);
+
+  // Simulate TutorialService / InteractionSequence behavior: when element
+  // hidden notification fires (triggered when visibility_lock is released while
+  // WebContents is hidden), destroy the help_bubble.
+  base::RunLoop run_loop;
+  auto subscription =
+      ui::ElementTracker::GetElementTracker()->AddElementHiddenCallback(
+          kReloadButtonElementId, element->context(),
+          base::BindLambdaForTesting([&](ui::TrackedElement*) {
+            help_bubble.reset();
+            run_loop.Quit();
+          }));
+
+  // Close the help bubble. Without the PostTask fix in
+  // TrackedElementVisibilityLock, resetting visibility_lock inside
+  // OnFloatingHelpBubbleClosed synchronously fires
+  // ElementTracker::NotifyElementHidden (since WebContents is hidden), which
+  // invokes the callback above to destroy help_bubble while its
+  // on_closing_callbacks_ list is iterating, causing a CHECK(!iterating_)
+  // crash.
+  help_bubble->Close(
+      user_education::HelpBubble::CloseReason::kProgrammaticallyClosed);
+
+  // Wait for the deferred visibility lock destruction task to run and trigger
+  // the hidden callback.
+  run_loop.Run();
+
+  EXPECT_EQ(nullptr, help_bubble);
 }
 
 #if BUILDFLAG(IS_MAC)
@@ -1070,7 +1205,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarGlassFrameInteractiveUiTest, ReloadButton) {
   const GURL url = embedded_test_server()->GetURL("/title1.html");
 
   ReloadButtonTestNavigationObserver observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   RunTestSequence(SetUpReloadButtonTest(), NavigateWebContents(TabId(), url),
                   WaitForReloadButtonReady(), MoveMouseOverReloadButton(),
@@ -1083,18 +1218,32 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarGlassFrameInteractiveUiTest, ReloadButton) {
 #endif  // BUILDFLAG(IS_MAC)
 
 #if defined(USE_AURA)
-class TestDragDropClient : public aura::client::DragDropClient {
+class TestDragDropClient : public aura::client::DragDropClient,
+                           public aura::WindowObserver {
  public:
   explicit TestDragDropClient(aura::Window* root_window)
       : root_window_(root_window) {
-    client_ = aura::client::GetDragDropClient(root_window_);
-    aura::client::SetDragDropClient(root_window_, this);
+    if (root_window_) {
+      root_window_->AddObserver(this);
+      client_ = aura::client::GetDragDropClient(root_window_);
+      aura::client::SetDragDropClient(root_window_, this);
+    }
   }
   ~TestDragDropClient() override {
-    for (auto& observer : observers_) {
-      observer.OnDragDropClientDestroying();
+    if (root_window_) {
+      root_window_->RemoveObserver(this);
+      for (auto& observer : observers_) {
+        observer.OnDragDropClientDestroying();
+      }
+      aura::client::SetDragDropClient(root_window_, client_);
     }
-    aura::client::SetDragDropClient(root_window_, client_);
+  }
+
+  void OnWindowDestroying(aura::Window* window) override {
+    if (window == root_window_) {
+      root_window_->RemoveObserver(this);
+      root_window_ = nullptr;
+    }
   }
 
   // aura::client::DragDropClient:
@@ -1155,11 +1304,13 @@ class WebUIToolbarViewsLocationBarInteractiveUiTest
     : public WebUIAndViewsToolbarInteractiveUiTestBase {
  public:
   WebUIToolbarViewsLocationBarInteractiveUiTest() {
+    // TODO(crbug.com/539786691): Re-enable kPrewarm once the feature is
+    // compatible with the test.
     feature_list_.InitWithFeatures(
         {features::kInitialWebUI, features::kWebUIBackForwardButton,
          features::kWebUIReloadButton, features::kWebUIHomeButton,
          features::kWebUISplitTabsButton, features::kWebUILocationBar},
-        {});
+        {features::kPrewarm});
   }
 
   ~WebUIToolbarViewsLocationBarInteractiveUiTest() override = default;
@@ -1171,7 +1322,7 @@ class WebUIToolbarViewsLocationBarInteractiveUiTest
     // Wait for the toolbar to load.
     ASSERT_TRUE(base::test::RunUntil([browser = browser()]() {
       InitialWebUIManager* manager = InitialWebUIManager::From(browser);
-      return !manager || !manager->IsShowPending();
+      return !manager || !manager->IsInitialWebUIPending();
     }));
   }
 
@@ -1181,7 +1332,7 @@ class WebUIToolbarViewsLocationBarInteractiveUiTest
   const WebContentsInteractionTestUtil::DeepQuery kOmniboxDeepQuery = {
       "toolbar-app", "#location-bar", "#omnibox"};
   const WebContentsInteractionTestUtil::DeepQuery kTextInputDeepQuery = {
-      "toolbar-app", "#location-bar", "#omnibox", "#textInput"};
+      "toolbar-app", "#location-bar", "#omnibox", "#textInput", "#input"};
   const WebContentsInteractionTestUtil::DeepQuery kTextSpanDeepQuery = {
       "toolbar-app", "#location-bar", "#omnibox", "#textContainer", "span"};
 
@@ -1211,11 +1362,11 @@ class WebUIToolbarViewsLocationBarInteractiveUiTest
                           wait_copy_text_js),
         // Note: earlier version used execCommand, but that causes issues
         // the impl uses execCommand, too, and it complains about re-entry.
-        // The key press is asynchronous, however, so we may need to wait a bit
-        // for the text to show up in the clipboard.
-        SendAccelerator(WebUIToolbarId(), accelerator),
+        // Observe state before sending accelerator so the monitor observer is
+        // ready before the clipboard data changes.
         ObserveState(kClipboardText,
                      []() { return ui::ClipboardMonitor::GetInstance(); }),
+        SendAccelerator(WebUIToolbarId(), accelerator),
         WaitForState(kClipboardText, expected_clipboard_text),
         StopObservingState(kClipboardText));
   }
@@ -1228,12 +1379,17 @@ class WebUIToolbarViewsLocationBarInteractiveUiTest
                               ->GetNativeWindow()
                               ->GetRootWindow();
       drag_drop_client_ = std::make_unique<TestDragDropClient>(root_window);
+      aura::test::EnvTestHelper(aura::Env::GetInstance())
+          .SetInputStateLookup(nullptr);
     })));
   }
 
   MultiStep ResetDragDropClient() {
-    return Steps(Do(
-        base::BindLambdaForTesting([this]() { drag_drop_client_.reset(); })));
+    return Steps(Do(base::BindLambdaForTesting([this]() {
+      aura::test::EnvTestHelper(aura::Env::GetInstance())
+          .SetInputStateLookup(aura::InputStateLookup::Create());
+      drag_drop_client_.reset();
+    })));
   }
 
   std::unique_ptr<TestDragDropClient> drag_drop_client_;
@@ -1270,14 +1426,17 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
                                 ->GetNativeWindow()
                                 ->GetRootWindow();
         drag_drop_client = std::make_unique<TestDragDropClient>(root_window);
+        aura::test::EnvTestHelper(aura::Env::GetInstance())
+            .SetInputStateLookup(nullptr);
       })),
 
       // Move to icon and perform drag gesture.
       MoveMouseTo(WebUIToolbarId(), kLocationIconDeepQuery),
       DragMouseTo(base::BindOnce([]() -> gfx::Point {
-        return display::Screen::Get()->GetCursorScreenPoint() +
-               gfx::Vector2d(0, 20);
-      })),
+                    return display::Screen::Get()->GetCursorScreenPoint() +
+                           gfx::Vector2d(0, 20);
+                  }),
+                  /*release=*/false),
 
       // Verify that drag was triggered with correct data.
       PollUntil(base::BindLambdaForTesting([&]() {
@@ -1286,8 +1445,14 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
                 }),
                 "Drag was triggered with correct URL"),
 
+      ReleaseMouse(),
+
       // Cleanup.
-      Do(base::BindLambdaForTesting([&]() { drag_drop_client.reset(); })));
+      Do(base::BindLambdaForTesting([&]() {
+        aura::test::EnvTestHelper(aura::Env::GetInstance())
+            .SetInputStateLookup(aura::InputStateLookup::Create());
+        drag_drop_client.reset();
+      })));
 #endif  // defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
 }
 
@@ -1344,7 +1509,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
       MoveMouseTo(WebUIToolbarId(), kTextSpanDeepQuery),
 
       // Drag to a sibling Views-level element to trigger the move.
-      DragMouseTo(kReloadButtonElementId),
+      DragMouseTo(kReloadButtonElementId, CenterPoint(), /*release=*/false),
 
       PollUntil(base::BindLambdaForTesting([&]() {
                   return drag_drop_client_->drag_triggered() &&
@@ -1352,6 +1517,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
                          drag_drop_client_->dragged_url().is_empty();
                 }),
                 "Drag was triggered with correct plain text"),
+
+      ReleaseMouse(),
 
       ResetDragDropClient());
 #endif
@@ -1387,7 +1554,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
 
       Do(base::BindLambdaForTesting([&]() {
         EXPECT_EQ(
-            browser()->tab_strip_model()->GetActiveWebContents()->GetTitle(),
+            browser()->GetTabStripModel()->GetActiveWebContents()->GetTitle(),
             u"Title Of Awesomeness");
       })),
 
@@ -1397,7 +1564,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
       MoveMouseTo(WebUIToolbarId(), kTextSpanDeepQuery),
 
       // Drag to a sibling Views-level element to trigger the move.
-      DragMouseTo(kReloadButtonElementId),
+      DragMouseTo(kReloadButtonElementId, CenterPoint(), /*release=*/false),
 
       PollUntil(base::BindLambdaForTesting([&]() {
                   return drag_drop_client_->drag_triggered() &&
@@ -1406,6 +1573,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
                              base::UTF8ToUTF16(initial_url.spec());
                 }),
                 "Drag was triggered with correct URL and plain text"),
+
+      ReleaseMouse(),
 
       ResetDragDropClient());
 #endif
@@ -1445,7 +1614,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
       MoveMouseTo(WebUIToolbarId(), kTextSpanDeepQuery),
 
       // Drag to a sibling Views-level element to trigger the move.
-      DragMouseTo(kReloadButtonElementId),
+      DragMouseTo(kReloadButtonElementId, CenterPoint(), /*release=*/false),
 
       PollUntil(base::BindLambdaForTesting([&]() {
                   return drag_drop_client_->drag_triggered() &&
@@ -1454,6 +1623,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
                          drag_drop_client_->dragged_url().is_empty();
                 }),
                 "Drag was triggered with javascript as plain text only"),
+
+      ReleaseMouse(),
 
       ResetDragDropClient());
 #endif
@@ -1493,7 +1664,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
       MoveMouseTo(WebUIToolbarId(), kTextSpanDeepQuery),
 
       // Drag to a sibling Views-level element to trigger the move.
-      DragMouseTo(kReloadButtonElementId),
+      DragMouseTo(kReloadButtonElementId, CenterPoint(), /*release=*/false),
 
       // Verify that chrome:// URL is dragged as a URL.
       PollUntil(base::BindLambdaForTesting([&]() {
@@ -1504,6 +1675,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
                              GURL(chrome_url_to_drag);
                 }),
                 "Drag was triggered with chrome URL"),
+
+      ReleaseMouse(),
 
       ResetDragDropClient());
 #endif
@@ -1543,7 +1716,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
       MoveMouseTo(WebUIToolbarId(), kTextSpanDeepQuery),
 
       // Drag to a sibling Views-level element to trigger the move.
-      DragMouseTo(kReloadButtonElementId),
+      DragMouseTo(kReloadButtonElementId, CenterPoint(), /*release=*/false),
 
       // Verify that the adjusted URL is dragged.
       PollUntil(
@@ -1562,9 +1735,17 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
           "Drag was triggered with partial selection adjusted to full GURL and "
           "plain text"),
 
+      ReleaseMouse(),
+
       ResetDragDropClient());
 #endif
 }
+
+class WebUIToolbarViewsLocationBarClipboardInteractiveUiTest
+    : public WebUIToolbarViewsLocationBarInteractiveUiTest {
+ private:
+  content::BrowserTestClipboardScope test_clipboard_scope_;
+};
 
 #if defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
 #define MAYBE_CopyTextFromWebUIOmnibox CopyTextFromWebUIOmnibox
@@ -1585,84 +1766,110 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
   DISABLED_CopyPartialUrlFromWebUIOmnibox
 #endif
 
-IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
+IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarClipboardInteractiveUiTest,
                        MAYBE_CopyTextFromWebUIOmnibox) {
 #if defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
+  const char kAdjustTextScript[] = R"(
+    (el) => {
+      el.focus();
+      el.value = 'title1';
+      el.select();
+      // Let the element know about our new value to avoid races.
+      el.dispatchEvent(new InputEvent('input'));
+    }
+  )";
+
   RunTestSequence(RunClipboardSetTest(
       kClipboardOp::kCopy, embedded_test_server()->GetURL("/title1.html"),
-      "title1", "(el) => { el.focus(); el.value = 'title1'; el.select(); }",
+      "title1", kAdjustTextScript,
       "el => el.adjustedCopyResult?.adjustedText === 'title1'", u"title1"));
 #endif
 }
 
-IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
+IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarClipboardInteractiveUiTest,
                        MAYBE_CopyUrlFromWebUIOmnibox) {
 #if defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
   const GURL initial_url = embedded_test_server()->GetURL("/title1.html");
-  RunTestSequence(RunClipboardSetTest(kClipboardOp::kCopy, initial_url,
-                                      "title1",
-                                      "(el) => { el.focus(); el.select(); }",
-                                      "el => el.adjustedCopyResult !== null",
-                                      base::UTF8ToUTF16(initial_url.spec())));
+  RunTestSequence(RunClipboardSetTest(
+      kClipboardOp::kCopy, initial_url, "title1",
+      "(el) => { el.focus(); el.select(); }",
+      base::StringPrintf("el => el.adjustedCopyResult?.adjustedText === '%s'",
+                         initial_url.spec().c_str()),
+      base::UTF8ToUTF16(initial_url.spec())));
 #endif
 }
 
-IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
+IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarClipboardInteractiveUiTest,
                        MAYBE_CutUrlFromWebUIOmnibox) {
 #if defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
   const GURL initial_url = embedded_test_server()->GetURL("/title1.html");
-  RunTestSequence(RunClipboardSetTest(kClipboardOp::kCut, initial_url, "title1",
-                                      "(el) => { el.focus(); el.select(); }",
-                                      "el => el.adjustedCopyResult !== null",
-                                      base::UTF8ToUTF16(initial_url.spec())),
+  RunTestSequence(RunClipboardSetTest(
+                      kClipboardOp::kCut, initial_url, "title1",
+                      "(el) => { el.focus(); el.select(); }",
+                      base::StringPrintf(
+                          "el => el.adjustedCopyResult?.adjustedText === '%s'",
+                          initial_url.spec().c_str()),
+                      base::UTF8ToUTF16(initial_url.spec())),
                   WaitForJsResultAt(WebUIToolbarId(), kTextInputDeepQuery,
                                     "el => el.value === ''"));
 #endif
 }
 
-IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
+IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarClipboardInteractiveUiTest,
                        MAYBE_CopyJavascriptFromWebUIOmnibox) {
 #if defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
+  const char kAdjustTextTemplate[] = R"(
+    (el) => {
+      el.focus();
+      el.value = $1;
+      el.select();
+      // Let the element know about our new value to avoid races.
+      el.dispatchEvent(new InputEvent('input'));
+    }
+  )";
+
   const std::string js_to_copy = "javascript:alert(1)";
   RunTestSequence(RunClipboardSetTest(
       kClipboardOp::kCopy, embedded_test_server()->GetURL("/title1.html"),
-      "title1",
-      base::StringPrintf(
-          "(el) => { el.focus(); el.value = '%s'; el.select(); }",
-          js_to_copy.c_str()),
-      "el => el.adjustedCopyResult !== null", base::UTF8ToUTF16(js_to_copy)));
+      "title1", content::JsReplace(kAdjustTextTemplate, js_to_copy),
+      "el => el.adjustedCopyResult?.adjustedText.includes('alert')",
+      base::UTF8ToUTF16(js_to_copy)));
 #endif
 }
 
-IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
+IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarClipboardInteractiveUiTest,
                        MAYBE_CopyChromeUrlFromWebUIOmnibox) {
 #if defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
   const std::string chrome_url_to_copy = "chrome://version/";
-  RunTestSequence(RunClipboardSetTest(kClipboardOp::kCopy,
-                                      GURL("chrome://version/"), "version",
-                                      "(el) => { el.focus(); el.select(); }",
-                                      "el => el.adjustedCopyResult !== null",
-                                      base::UTF8ToUTF16(chrome_url_to_copy)));
+  RunTestSequence(RunClipboardSetTest(
+      kClipboardOp::kCopy, GURL("chrome://version/"), "version",
+      "(el) => { el.focus(); el.select(); }",
+      base::StringPrintf("el => el.adjustedCopyResult?.adjustedText === '%s'",
+                         chrome_url_to_copy.c_str()),
+      base::UTF8ToUTF16(chrome_url_to_copy)));
 #endif
 }
 
-IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarInteractiveUiTest,
+IN_PROC_BROWSER_TEST_F(WebUIToolbarViewsLocationBarClipboardInteractiveUiTest,
                        MAYBE_CopyPartialUrlFromWebUIOmnibox) {
 #if defined(USE_AURA) && !BUILDFLAG(IS_CHROMEOS)
   const GURL initial_url =
       embedded_test_server()->GetURL("a.test", "/title1.html");
+  const std::string expected_text = initial_url.GetWithEmptyPath().spec();
   RunTestSequence(RunClipboardSetTest(
       kClipboardOp::kCopy, initial_url, "title1",
       R"(
         (el) => {
           el.focus();
+          el.adjustedCopyResult = null;
           const slashIndex = el.value.indexOf('/');
           const selectEnd = slashIndex !== -1 ? slashIndex + 1 : el.value.length;
           el.setSelectionRange(0, selectEnd);
         }
       )",
-      "el => el.adjustedCopyResult !== null",
-      base::UTF8ToUTF16(initial_url.GetWithEmptyPath().spec())));
+      base::StringPrintf("el => el.adjustedCopyResult?.adjustedText === '%s'",
+                         expected_text.c_str()),
+      base::UTF8ToUTF16(expected_text)));
 #endif
 }
 
@@ -1671,6 +1878,9 @@ class WebUIToolbarFocusInteractiveUiTestBase
  public:
   void SetUpOnMainThread() override {
     WebUIAndViewsToolbarInteractiveUiTestBase::SetUpOnMainThread();
+    // Ignore window activation/deactivation changes to make Chrome-internal
+    // focus unaffected by OS events during test execution.
+    views::DisableActivationChangeHandlingForTests();
     // Enable/pin home and split-tabs buttons so they can be focused.
     browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton,
                                                     true);
@@ -1679,12 +1889,12 @@ class WebUIToolbarFocusInteractiveUiTestBase
     // Wait for the toolbar to load.
     ASSERT_TRUE(base::test::RunUntil([browser = browser()]() {
       InitialWebUIManager* manager = InitialWebUIManager::From(browser);
-      return !manager || !manager->IsShowPending();
+      return !manager || !manager->IsInitialWebUIPending();
     }));
   }
 
  protected:
-  views::View* GetViewForIdentifier(Browser* browser,
+  views::View* GetViewForIdentifier(BrowserWindowInterface* browser,
                                     ui::ElementIdentifier el_id) {
     auto* element_tracker_views = views::ElementTrackerViews::GetInstance();
     ui::ElementContext context = BrowserElements::From(browser)->GetContext();
@@ -1724,15 +1934,16 @@ class WebUIToolbarFocusInteractiveUiTestBase
           if (!active) return '';
           let curr = active;
           while (curr && curr !== el) {
-            if (curr.id && curr.id !== 'container' &&
-                curr.id !== 'textInput' && curr.id !== 'button') {
-              return curr.id;
+            if (curr.getAttribute('part') === 'searchbox-input') {
+              return 'omnibox-text-input';
             }
-            if (curr.id === 'container') {
+            if (curr.tagName === 'LOCATION-ICON') {
               return 'location-icon-container';
             }
-            if (curr.id === 'textInput') {
-              return 'omnibox-text-input';
+            if (curr.id && curr.id !== 'container' &&
+                curr.id !== 'buttonWrapper' && curr.id !== 'textInput' &&
+                curr.id !== 'button') {
+              return curr.id;
             }
             let parent = curr.parentElement || curr.parentNode;
             if (parent && parent.host) {
@@ -1788,8 +1999,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusMinimalInteractiveUiTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url2));
   // Navigate back once so forward is enabled too.
   content::TestNavigationObserver back_nav_observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
-  browser()->command_controller()->ExecuteCommand(IDC_BACK);
+      browser()->GetTabStripModel()->GetActiveWebContents());
+  chrome::BrowserCommandController::From(browser())->ExecuteCommand(IDC_BACK);
   back_nav_observer.Wait();
 
   RunTestSequence(
@@ -1803,7 +2014,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusMinimalInteractiveUiTest,
 
       // 2. Focus the toolbar using the browser command (Alt+Shift+T).
       Do(base::BindLambdaForTesting([this]() {
-        browser()->command_controller()->ExecuteCommand(IDC_FOCUS_TOOLBAR);
+        chrome::BrowserCommandController::From(browser())->ExecuteCommand(
+            IDC_FOCUS_TOOLBAR);
       })),
       ExpectFocusedWebUIElement("back"),
 
@@ -1948,8 +2160,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url2));
   // Navigate back once so forward is enabled too.
   content::TestNavigationObserver back_nav_observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
-  browser()->command_controller()->ExecuteCommand(IDC_BACK);
+      browser()->GetTabStripModel()->GetActiveWebContents());
+  chrome::BrowserCommandController::From(browser())->ExecuteCommand(IDC_BACK);
   back_nav_observer.Wait();
 
   RunTestSequence(
@@ -1970,7 +2182,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
 
       // 2. Focus the toolbar using the browser command (Alt+Shift+T).
       Do(base::BindLambdaForTesting([this]() {
-        browser()->command_controller()->ExecuteCommand(IDC_FOCUS_TOOLBAR);
+        chrome::BrowserCommandController::From(browser())->ExecuteCommand(
+            IDC_FOCUS_TOOLBAR);
       })),
       ExpectFocusedWebUIElement("back"),
 
@@ -2049,6 +2262,29 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
       ExpectFocusedView(kToolbarAppMenuButtonElementId));
 }
 
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
+                       FocusNextPaneFromOmnibox) {
+  RunTestSequence(
+      WaitForToolbarLoaded(),
+      WaitForElementVisible(WebUIToolbarId(),
+                            DeepQuery({"toolbar-app", "#back"})),
+      // Focus the omnibox using IDC_FOCUS_LOCATION (Cmd+L / Ctrl+L).
+      Do(base::BindLambdaForTesting([this]() {
+        chrome::BrowserCommandController::From(browser())->ExecuteCommand(
+            IDC_FOCUS_LOCATION);
+      })),
+      ExpectFocusedWebUIElement("omnibox-text-input"),
+  // Press IDC_FOCUS_PREVIOUS_PANE shortcut (Cmd+Option+UpArrow on Mac,
+  // Shift+F6 elsewhere) to wrap from ToolbarView to ContentsWebView.
+#if BUILDFLAG(IS_MAC)
+      SendKeyPress(WebUIToolbarId(), ui::VKEY_UP,
+                   ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN),
+#else
+      SendKeyPress(WebUIToolbarId(), ui::VKEY_F6, ui::EF_SHIFT_DOWN),
+#endif
+      ExpectFocusedView(ContentsWebView::kContentsWebViewElementId));
+}
+
 class WebUIToolbarFocusFullRtlInteractiveUiTest
     : public WebUIToolbarFocusFullInteractiveUiTest {
  public:
@@ -2082,8 +2318,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullRtlInteractiveUiTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url2));
   // Navigate back once so forward is enabled too.
   content::TestNavigationObserver back_nav_observer(
-      browser()->tab_strip_model()->GetActiveWebContents());
-  browser()->command_controller()->ExecuteCommand(IDC_BACK);
+      browser()->GetTabStripModel()->GetActiveWebContents());
+  chrome::BrowserCommandController::From(browser())->ExecuteCommand(IDC_BACK);
   back_nav_observer.Wait();
 
   RunTestSequence(
@@ -2097,7 +2333,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullRtlInteractiveUiTest,
 
       // 2. Focus the toolbar using the browser command (Alt+Shift+T).
       Do(base::BindLambdaForTesting([this]() {
-        browser()->command_controller()->ExecuteCommand(IDC_FOCUS_TOOLBAR);
+        chrome::BrowserCommandController::From(browser())->ExecuteCommand(
+            IDC_FOCUS_TOOLBAR);
       })),
       ExpectFocusedWebUIElement("back"),
 
@@ -2116,4 +2353,1315 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullRtlInteractiveUiTest,
       ExpectFocusedWebUIElement("home"),
       SendKeyPress(WebUIToolbarId(), ui::VKEY_RIGHT),
       ExpectFocusedWebUIElement("reload"));
+}
+
+class WebUIToolbarWebViewInteractiveUiTest
+    : public WebUIToolbarWebViewTestBase {};
+
+IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewInteractiveUiTest,
+                       ExtensionUserActionsPlumbing) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  GURL allowed_url =
+      embedded_test_server()->GetURL("allowed.com", "/title1.html");
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), allowed_url));
+
+  ui::TrackedElement* element = nullptr;
+  WebUIToolbarWebView* webui_toolbar_view = nullptr;
+  views::WebView* web_view = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpWebUI(kWebUIToolbarElementIdentifier, &element,
+                                     &webui_toolbar_view, &web_view,
+                                     browser()));
+  content::WebContents* web_contents = web_view->GetWebContents();
+
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+
+  scoped_refptr<const extensions::Extension> extension =
+      LoadAndPinExtension(webui_toolbar_view, temp_dir,
+                          /*has_background_script=*/true);
+  ASSERT_TRUE(extension);
+
+  std::string extension_id = extension->id();
+
+  // Retrieve the C++ ExtensionsContainer.
+  auto* container = static_cast<WebUIToolbarExtensionsContainer*>(
+      ExtensionsContainer::From(*browser()));
+  ASSERT_TRUE(container);
+
+  // 1. Test onClick plumbing for the extension.
+  {
+    ExtensionTestMessageListener listener("clicked");
+
+    // Click the extension button.
+    LeftClickExtensionButton(web_contents, extension_id);
+
+    EXPECT_TRUE(listener.WaitUntilSatisfied());
+  }
+
+  // 2. Test onClick plumbing for the extensions menu button (id: "").
+  {
+    auto* coordinator = container->extensions_menu_coordinator_.get();
+    ASSERT_TRUE(coordinator);
+    EXPECT_FALSE(coordinator->IsShowing());
+
+    // Click the extensions button (puzzle piece, id: "").
+    LeftClickExtensionButton(web_contents, "");
+
+    EXPECT_TRUE(
+        base::test::RunUntil([&]() { return coordinator->IsShowing(); }));
+
+    // Verify button becomes highlighted.
+    EXPECT_TRUE(base::test::RunUntil([&]() {
+      return content::EvalJs(
+                 web_contents,
+                 "document.querySelector('toolbar-app').shadowRoot"
+                 ".querySelector('#extensions').shadowRoot"
+                 ".querySelector('webui-toolbar-extension[data-key=\"\"]')"
+                 ".shadowRoot.querySelector('cr-button')"
+                 ".hasAttribute('is-menu-open')")
+          .ExtractBool();
+    }));
+
+    // Toggle it back off.
+    LeftClickExtensionButton(web_contents, "");
+
+    EXPECT_TRUE(
+        base::test::RunUntil([&]() { return !coordinator->IsShowing(); }));
+  }
+
+  // 3. Test onContextMenu plumbing for the extension.
+  {
+    EXPECT_FALSE(container->context_menu_);
+
+    // Trigger context menu event on the extension.
+    RightClickExtensionButton(web_contents, extension_id);
+
+    EXPECT_TRUE(base::test::RunUntil(
+        [&]() { return container->context_menu_ != nullptr; }));
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewInteractiveUiTest,
+                       ExtensionBubbleReopenSuppression) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  GURL allowed_url =
+      embedded_test_server()->GetURL("allowed.com", "/title1.html");
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), allowed_url));
+
+  ui::TrackedElement* element = nullptr;
+  WebUIToolbarWebView* webui_toolbar_view = nullptr;
+  views::WebView* web_view = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpWebUI(kWebUIToolbarElementIdentifier, &element,
+                                     &webui_toolbar_view, &web_view,
+                                     browser()));
+  content::WebContents* web_contents = web_view->GetWebContents();
+
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+
+  scoped_refptr<const extensions::Extension> extension =
+      LoadAndPinExtension(webui_toolbar_view, temp_dir,
+                          /*has_background_script=*/false, /*has_popup=*/true);
+  ASSERT_TRUE(extension);
+
+  std::string extension_id = extension->id();
+
+  auto* container = static_cast<WebUIToolbarExtensionsContainer*>(
+      ExtensionsContainer::From(*browser()));
+  ASSERT_TRUE(container);
+
+  container->SetSuppressionThresholdForTesting(base::Seconds(5));
+
+  // 1. Test click suppression for extensions menu button (puzzle piece, id:
+  // "").
+  {
+    auto* coordinator = container->extensions_menu_coordinator_.get();
+    ASSERT_TRUE(coordinator);
+    EXPECT_FALSE(coordinator->IsShowing());
+
+    // Click extensions button to open the menu.
+    LeftClickPointerSequenceExtensionButton(web_contents, "");
+    EXPECT_TRUE(
+        base::test::RunUntil([&]() { return coordinator->IsShowing(); }));
+    views::Widget* menu_widget = coordinator->GetExtensionsMenuWidget();
+    ASSERT_TRUE(menu_widget);
+
+    // Simulate losing focus when clicking the button while menu is open.
+    menu_widget->CloseWithReason(views::Widget::ClosedReason::kLostFocus);
+
+    // Synchronously simulate the exact IPC payload sequence from WebUI.
+    container->OnPointerDown("");
+    container->ToggleExtensionsMenuFromWebUI(/*is_pointer_interaction=*/true);
+
+    // The show attempt should be suppressed, so the menu stays closed.
+    EXPECT_FALSE(coordinator->IsShowing());
+  }
+
+  // 2. Test click suppression for pinned extension button (popup).
+  {
+    // Click the extension button to open the popup.
+    LeftClickPointerSequenceExtensionButton(web_contents, extension_id);
+    EXPECT_TRUE(base::test::RunUntil([&]() {
+      return ExtensionPopup::last_popup_for_testing() != nullptr &&
+             ExtensionPopup::last_popup_for_testing()->GetWidget()->IsVisible();
+    }));
+    views::Widget* popup_widget =
+        ExtensionPopup::last_popup_for_testing()->GetWidget();
+    ASSERT_TRUE(popup_widget);
+
+    // Simulate losing focus when clicking the button while popup is open.
+    popup_widget->CloseWithReason(views::Widget::ClosedReason::kLostFocus);
+
+    // Synchronously simulate the exact IPC payload sequence from WebUI.
+    container->OnPointerDown(extension_id);
+    container->ExecuteUserAction(extension_id,
+                                 /*is_pointer_interaction=*/true);
+
+    // The show attempt should be suppressed, so the popup finishes closing
+    // and no new popup is shown.
+    EXPECT_TRUE(base::test::RunUntil(
+        [&]() { return ExtensionPopup::last_popup_for_testing() == nullptr; }));
+  }
+}
+
+enum class ControlType {
+  kHome,
+  kSplitTabs,
+};
+
+struct RightClickContextMenuTestParam {
+  const char* test_name;
+  ControlType control_type;
+  const char* button_pref;
+  const char* button_selector;
+};
+
+class WebUIToolbarRightClickContextMenuTest
+    : public WebUIToolbarWebViewTestBase,
+      public testing::WithParamInterface<RightClickContextMenuTestParam> {};
+
+IN_PROC_BROWSER_TEST_P(WebUIToolbarRightClickContextMenuTest,
+                       RightClickShowsContextMenu) {
+  const auto& param = GetParam();
+
+  WebUIToolbarWebView* webui_toolbar_view = GetWebUIToolbarWebView(browser());
+  views::WebView* web_view = webui_toolbar_view->GetWebViewForTesting();
+  PinButton(browser(), web_view, param.button_pref);
+  EXPECT_TRUE(
+      WaitForButtonVisible(web_view->GetWebContents(), param.button_selector));
+  EXPECT_TRUE(
+      content::ExecJs(web_view->GetWebContents(),
+                      DispatchEventScript(param.button_selector, "MouseEvent",
+                                          "contextmenu", "button: 2")));
+
+  const std::unique_ptr<views::MenuRunner>* menu_runner = nullptr;
+  switch (param.control_type) {
+    case ControlType::kHome:
+      menu_runner = &webui_toolbar_view->home_control_.menu_runner_;
+      break;
+    case ControlType::kSplitTabs:
+      menu_runner = &webui_toolbar_view->split_tabs_control_.menu_runner_;
+      break;
+  }
+
+  EXPECT_TRUE(base::test::RunUntil([&]() -> bool {
+    return menu_runner->get() && (*menu_runner)->IsRunning();
+  }));
+
+  // Clean up
+  if (menu_runner->get()) {
+    (*menu_runner)->Cancel();
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    WebUIToolbarRightClickContextMenuTest,
+    testing::Values(
+        RightClickContextMenuTestParam{.test_name = "HomeButton",
+                                       .control_type = ControlType::kHome,
+                                       .button_pref = prefs::kShowHomeButton,
+                                       .button_selector = "#home"},
+        RightClickContextMenuTestParam{.test_name = "SplitTabsButton",
+                                       .control_type = ControlType::kSplitTabs,
+                                       .button_pref = prefs::kPinSplitTabButton,
+                                       .button_selector = "split-tabs-button"}),
+    [](const testing::TestParamInfo<RightClickContextMenuTestParam>& info) {
+      return info.param.test_name;
+    });
+
+class WebUIToolbarFullyEnabledInteractiveUiTest
+    : public WebUIToolbarWebViewTestBase {
+ public:
+  WebUIToolbarFullyEnabledInteractiveUiTest() {
+    feature_list_.InitAndEnableFeature(features::kWebUIToolbar);
+  }
+  ~WebUIToolbarFullyEnabledInteractiveUiTest() override = default;
+
+  // Waits until the overflow button location is available, clicks it, and spins
+  // until the menu is created.
+  [[nodiscard]] OverflowMenu* OpenOverflowMenu(
+      BrowserWindowInterface* browser_instance = nullptr) {
+    BrowserWindowInterface* target_browser =
+        browser_instance ? browser_instance : browser();
+    ui::TrackedElement* overflow_element = WaitForTrackedElementVisible(
+        kToolbarOverflowButtonElementId, target_browser);
+    if (!overflow_element) {
+      return nullptr;
+    }
+
+    // Click on overflow button.
+    gfx::Point screen_point = overflow_element->GetScreenBounds().CenterPoint();
+    if (!ui_test_utils::SendMouseMoveSync(screen_point) ||
+        !ui_test_utils::SendMouseEventsSync(
+            ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP)) {
+      return nullptr;
+    }
+
+    WebUIOverflowButton* overflow_button =
+        &GetWebUIToolbar(target_browser)->overflow_button_for_testing();
+    // Wait for overflow menu to appear.
+    if (!base::test::RunUntil([&]() -> bool {
+          auto* menu = overflow_button->overflow_menu_for_testing();
+          return menu && menu->IsMenuRunning();
+        })) {
+      return nullptr;
+    }
+
+    return overflow_button->overflow_menu_for_testing();
+  }
+
+  // Simulates a mouse click on the MenuItemView labelled with the string
+  // `label_id` within `overflow_menu`, and waits for the menu to close.
+  [[nodiscard]] bool ClickOverflowMenuItem(OverflowMenu& overflow_menu,
+                                           int label_id) {
+    views::MenuItemView* root_item = overflow_menu.root_menu_item();
+    if (!root_item || !root_item->GetSubmenu()) {
+      return false;
+    }
+
+    // Menu item titles have accelerators removed, so remove them from the
+    // string being searched for as well.
+    const std::u16string title = chrome::GetCleanTitleAndTooltipText(
+        l10n_util::GetStringUTF16(label_id));
+    views::MenuItemView* item = nullptr;
+    for (views::MenuItemView* menu_item :
+         root_item->GetSubmenu()->GetMenuItems()) {
+      if (menu_item->title() == title) {
+        item = menu_item;
+        break;
+      }
+    }
+    if (!item || !item->GetVisible()) {
+      return false;
+    }
+
+    gfx::Point center = item->GetBoundsInScreen().CenterPoint();
+    if (!ui_test_utils::SendMouseMoveSync(center) ||
+        !ui_test_utils::SendMouseEventsSync(
+            ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP)) {
+      return false;
+    }
+
+    WebUIOverflowButton* overflow_button =
+        &GetWebUIToolbar()->overflow_button_for_testing();
+    // Wait for overflow menu to fully close.
+    return base::test::RunUntil([&]() -> bool {
+      return !overflow_button->overflow_menu_for_testing();
+    });
+  }
+
+  // A single item expected to be found in the overflow menu, for use with
+  // CheckOverflowMenu().
+  struct OverflowMenuItemInfo {
+    // The expected type of the item. Only separators and commands are
+    // currently expected to appear on the overflow menu.
+    ui::MenuModel::ItemType type = ui::MenuModel::ItemType::TYPE_COMMAND;
+
+    // String ID of the expected label of the item. Ignored for separators.
+    int label_id = -1;
+
+    // Whether the item is expected to be enabled. Ignored for separators.
+    bool enabled = true;
+  };
+
+  // Convenience value for expected separators.
+  static constexpr OverflowMenuItemInfo kSeparator{
+      .type = ui::MenuModel::ItemType::TYPE_SEPARATOR,
+      .label_id = -1,
+      .enabled = true};
+
+  // Checks that `overflow_menu` contains exactly `expected_menu_items`.
+  //
+  // If `expect_avatar_button_if_not_chromeos` is true, a separator and the
+  // avatar button are appended to the expected items, except on ChromeOS,
+  // where the avatar button isn't displayed on the toolbar of normal profiles.
+  // Tests of the cases where ChromeOS does display the avatar button need to
+  // pass false and include the separator and avatar button in
+  // `expected_menu_items` themselves.
+  void CheckOverflowMenu(const OverflowMenu& overflow_menu,
+                         std::vector<OverflowMenuItemInfo> expected_menu_items,
+                         bool expect_avatar_button_if_not_chromeos) {
+#if !BUILDFLAG(IS_CHROMEOS)
+    if (expect_avatar_button_if_not_chromeos) {
+      expected_menu_items.push_back(kSeparator);
+      expected_menu_items.push_back(
+          {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_PROFILE});
+    }
+#endif  // !BUILDFLAG(IS_CHROMEOS)
+
+    const ui::SimpleMenuModel* menu_model =
+        overflow_menu.menu_model_for_testing();
+    ASSERT_TRUE(menu_model);
+    ASSERT_EQ(menu_model->GetItemCount(), expected_menu_items.size());
+
+    for (size_t i = 0; i < expected_menu_items.size(); ++i) {
+      SCOPED_TRACE(i);
+      const OverflowMenuItemInfo& expected_item = expected_menu_items[i];
+      EXPECT_EQ(menu_model->GetTypeAt(i), expected_item.type);
+
+      // If the actual menu item is a separator, no need to check the other
+      // fields. If the expected menu item is a separator, but the actual is
+      // not, comparing the actual label ID field to the expected one (-1) will
+      // output the actual value, which may have some value.
+      if (menu_model->GetTypeAt(i) == ui::MenuModel::ItemType::TYPE_SEPARATOR) {
+        continue;
+      }
+
+      // Labels of menu items have accelerators removed, so remove them from
+      // the expected strings as well. Most expected strings don't have
+      // accelerators, but it does no harm to unconditionally strip them.
+      EXPECT_EQ(menu_model->GetLabelAt(i),
+                chrome::GetCleanTitleAndTooltipText(
+                    l10n_util::GetStringUTF16(expected_item.label_id)));
+      EXPECT_EQ(menu_model->IsEnabledAt(i), expected_item.enabled);
+    }
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Test the contents of the overflow menu when all overflowable items overflow.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuOverflowAllItemsOverflow) {
+  // Enable the home and split-tabs buttons.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton, true);
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kPinSplitTabButton,
+                                                  true);
+
+  // Wait until all three overflowable buttons are visible. This step is
+  // necessary to avoid any races between causing all elements to be overflowed
+  // and enabling the buttons.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId,
+       kToolbarSplitTabsToolbarButtonElementId}));
+
+  // Set the spacer width to the full width of the window, forcing all
+  // overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for the forward, home, split-tabs, and avatar buttons to be hidden and
+  // the overflow button to be visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId,
+       kToolbarSplitTabsToolbarButtonElementId,
+       kToolbarAvatarButtonElementId}));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check that the overflow menu has the expected buttons in the expected
+  // order, and nothing else. The forward, home, and split tabs buttons should
+  // be shown on all platforms.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_HOME},
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_SPLIT_VIEW}},
+      /*expect_avatar_button_if_not_chromeos=*/true));
+}
+
+// Test the contents of the overflow menu when only some overflowable items
+// overflow.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuOverflowSomeItemsOverflow) {
+  // Enable the home and split-tabs buttons.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton, true);
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kPinSplitTabButton,
+                                                  true);
+
+  // Wait until all three overflowable buttons are visible. This step is
+  // necessary to avoid any races between causing all elements to be overflowed
+  // and enabling the buttons.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId,
+       kToolbarSplitTabsToolbarButtonElementId}));
+
+  // The width needed for the spacer to cause the home and forward buttons to
+  // overflow, but leave higher priority controls visible.
+  //
+  // To calculate this, we call into Javascript, and set the home button and all
+  // controls of higher priority than it to their preferred widths. All lower
+  // priority controls are set to their min widths. The spacer size we need is
+  // then the client width of the window, less the current width of the toolbar,
+  // plus 1, to cause the home button to overflow. Since we need to display the
+  // overflow button, too, that should cause the home button to overflow as
+  // well. This logic assumes there are no lower priority overflowable buttons.
+  // It also assumes the overflow button is not displayed at the default window
+  // width.
+  int needed_spacer_width = content::EvalJs(GetWebUIWebContents(), R"(
+        (() => {
+          const app = document.querySelector('toolbar-app');
+          const controls = app.getResponsiveControls();
+          let seenHomeButton = false;
+          for (const control of controls) {
+            if (!control.shouldBeShown()) {
+              continue;
+            }
+            if (seenHomeButton) {
+              control.setToMinWidth();
+            } else {
+              control.setToPreferredWidth();
+              if (control.id === 'home') {
+                seenHomeButton = true;
+              }
+            }
+          }
+          const neededSpacerWidth = Math.round(
+              window.innerWidth - app.getBoundingClientRect().width + 1);
+          // Restore original layout. Not strictly necessary.
+          app.layoutResponsiveControls();
+          return neededSpacerWidth;
+        })()
+      )")
+                                .ExtractInt();
+
+  // Set spacer width to `needed_spacer_width`, hiding forward and home controls
+  // (and anything of lower priority). a couple pixels of padding will likely be
+  // added around the spacer as well, but not enough to cause anything else to
+  // overflow.
+  ASSERT_EQ(SetSpacerWidth(needed_spacer_width), true);
+
+  // Wait for forward and home buttons to be hidden, and split-tabs and overflow
+  // button to be visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId,
+       kToolbarSplitTabsToolbarButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId}));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check that the overflow menu has only home and forward items.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {{.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_HOME}},
+      /*expect_avatar_button_if_not_chromeos=*/false));
+}
+
+// Test that clicking the home item on the overflow menu works.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuClickHomeButton) {
+  const GURL kHomePageUrl("data:text/plain,Home Page");
+  browser()->GetProfile()->GetPrefs()->SetString(prefs::kHomePage,
+                                                 kHomePageUrl.spec());
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kHomePageIsNewTabPage,
+                                                  false);
+
+  // Enable the home button.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton, true);
+
+  // Wait until home and forward buttons are visible. This step is necessary to
+  // avoid any races between causing all elements to be overflowed and enabling
+  // the home button.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId}));
+
+  // Set the spacer width to the full width of the window, forcing all
+  // overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for forward, home, and avatar buttons to be hidden and overflow button
+  // to be visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId,
+       kToolbarAvatarButtonElementId}));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check that the overflow menu has the expected buttons in the expected
+  // order, and nothing else. Forward and home should be shown on all
+  // platforms.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_HOME}},
+      /*expect_avatar_button_if_not_chromeos=*/true));
+
+  // Click the home button in the overflow menu and wait for navigation to
+  // commit.
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  content::TestNavigationObserver navigation_observer(web_contents);
+  ASSERT_TRUE(
+      ClickOverflowMenuItem(*overflow_menu, IDS_OVERFLOW_MENU_ITEM_TEXT_HOME));
+  navigation_observer.Wait();
+  EXPECT_EQ(web_contents->GetLastCommittedURL(), kHomePageUrl);
+}
+
+// Test that clicking the forward menu item on the overflow menu works.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuClickForwardButton) {
+  const GURL kSecondUrl("data:text/plain,Second");
+
+  // Get the original URL, which should not match `kSecondUrl`.
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  const GURL initial_url = web_contents->GetLastCommittedURL();
+  CHECK_NE(initial_url, kSecondUrl);
+
+  // Navigate to `kSecondUrl`.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), kSecondUrl));
+
+  // Press the back button, and check that we return to the original URL. This
+  // should result in the forward button being enabled, though we only check the
+  // forward button on the overflow menu is enabled.
+  content::TestNavigationObserver back_observer(web_contents);
+  chrome::BrowserCommandController::From(browser())->ExecuteCommand(IDC_BACK);
+  back_observer.Wait();
+  EXPECT_EQ(web_contents->GetLastCommittedURL(), initial_url);
+
+  // Wait until the WebUI knows the forward button should be enabled. The test
+  // would probably always pass without this, but it may technically be possible
+  // for the click on the overflow button to reach Javascript before the
+  // instruction to enable the forward button.
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    return content::EvalJs(GetWebUIWebContents(), R"(
+          (() => {
+            const app = document.querySelector('toolbar-app');
+            const forwardButton = app.shadowRoot.querySelector('#forward');
+            return forwardButton.state.enabled;
+          })()
+        )")
+        .ExtractBool();
+  }));
+
+  // Set the spacer width to the full width of the window, forcing all
+  // overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for forward and avatar buttons to be hidden and overflow button to be
+  // visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarAvatarButtonElementId}));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check that the overflow menu has the forward button, and, on platforms
+  // other than ChromeOS, a separator and the profile button.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu, {{.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD}},
+      /*expect_avatar_button_if_not_chromeos=*/true));
+
+  // Click the forward button in the overflow menu and wait for navigation to
+  // commit.
+  content::TestNavigationObserver forward_observer(web_contents);
+  ASSERT_TRUE(ClickOverflowMenuItem(*overflow_menu,
+                                    IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD));
+  forward_observer.Wait();
+  // Make sure the expected URL committed.
+  EXPECT_EQ(web_contents->GetLastCommittedURL(), kSecondUrl);
+}
+
+// Test clicking the split-tabs button when it appears on the overflow menu.
+// Clicking it once should split the tab. Clicking it again should force the
+// icon to be visible and show a menu anchored at the split-tabs button's
+// location. Closing the menu should hide the button again, due to the same lack
+// of space that made it show on the overflow menu in the first place.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuClickSplitTabsButton) {
+  // Pin the split-tabs button.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kPinSplitTabButton,
+                                                  true);
+
+  // Wait until split-tabs button is visible initially.
+  ASSERT_TRUE(
+      WaitForTrackedElements({kToolbarSplitTabsToolbarButtonElementId}));
+
+  // Force all overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for split-tabs and avatar buttons to be hidden and overflow button to
+  // be visible.
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarOverflowButtonElementId},
+                                     {kToolbarSplitTabsToolbarButtonElementId,
+                                      kToolbarAvatarButtonElementId}));
+
+  // Open the overflow menu.
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // The overflow menu should have the forward and split-tabs buttons, and, on
+  // platforms other than ChromeOS, a separator and the avatar button.
+  const std::vector<OverflowMenuItemInfo> expected_menu_items = {
+      // The forward button should be disabled, since the back button has never
+      // been pressed.
+      {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+      {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_SPLIT_VIEW}};
+  ASSERT_NO_FATAL_FAILURE(
+      CheckOverflowMenu(*overflow_menu, expected_menu_items,
+                        /*expect_avatar_button_if_not_chromeos=*/true));
+
+  // First press: Click split-tabs item on the overflow menu.
+  ASSERT_TRUE(ClickOverflowMenuItem(*overflow_menu,
+                                    IDS_OVERFLOW_MENU_ITEM_TEXT_SPLIT_VIEW));
+
+  // Wait for the active tab to be split.
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    auto* tab_strip_model = browser()->GetTabStripModel();
+    return tab_strip_model && tab_strip_model->GetActiveTab() &&
+           tab_strip_model->GetActiveTab()->IsSplit();
+  }));
+
+  // Expect the split-tabs button itself to remain overflowed / not-visible.
+  EXPECT_TRUE(WaitForTrackedElements({kToolbarOverflowButtonElementId},
+                                     {kToolbarSplitTabsToolbarButtonElementId,
+                                      kToolbarAvatarButtonElementId}));
+
+  // Open the overflow menu a second time. Its contents should not have changed.
+  overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+  ASSERT_NO_FATAL_FAILURE(
+      CheckOverflowMenu(*overflow_menu, expected_menu_items,
+                        /*expect_avatar_button_if_not_chromeos=*/true));
+
+  WebUIToolbarWebView* webui_toolbar_view = GetWebUIToolbarWebView(browser());
+  WebUISplitTabsControl* split_tabs_control =
+      &webui_toolbar_view->split_tabs_control_for_testing();
+
+  // Second press: Click split-tabs item on the overflow menu again.
+  ASSERT_TRUE(ClickOverflowMenuItem(*overflow_menu,
+                                    IDS_OVERFLOW_MENU_ITEM_TEXT_SPLIT_VIEW));
+
+  // Expect second press to both show the split-tabs button and trigger menu
+  // creation.
+  ui::TrackedElement* split_tabs_element =
+      WaitForTrackedElementVisible(kToolbarSplitTabsToolbarButtonElementId);
+  ASSERT_TRUE(split_tabs_element);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    auto* menu_runner = split_tabs_control->menu_runner_for_testing();
+    if (!menu_runner || !menu_runner->IsRunning()) {
+      return false;
+    }
+    // Close the menu as soon as it's observed.
+    menu_runner->Cancel();
+    return true;
+  }));
+
+  // Close the menu and verify that the split-tabs button is hidden again.
+  if (split_tabs_control->menu_runner_for_testing()) {
+    split_tabs_control->menu_runner_for_testing()->Cancel();
+  }
+  // Verify that the split-tabs button is hidden again, in response to closing
+  // the menu.
+  EXPECT_TRUE(
+      WaitForTrackedElementHidden(kToolbarSplitTabsToolbarButtonElementId));
+}
+
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuClickBatterySaverButton) {
+  // Enable the battery saver button.
+  EnableBatterySaverButton();
+
+  // Set the spacer width to the full width of the window, forcing all
+  // overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for forward and battery saver buttons to be hidden and overflow button
+  // to be visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarBatterySaverButtonElementId}));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check that the overflow menu has forward, a separator, and battery saver,
+  // in that order. Platforms other than ChromeOS also have the avatar button
+  // (and another separator before it).
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       kSeparator,
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_ENERGY_SAVER}},
+      /*expect_avatar_button_if_not_chromeos=*/true));
+
+  // Click the battery saver button in the overflow menu and wait for the
+  // overflow menu to close.
+  ASSERT_TRUE(ClickOverflowMenuItem(*overflow_menu,
+                                    IDS_OVERFLOW_MENU_ITEM_TEXT_ENERGY_SAVER));
+
+  // The button is hidden when the overflow menu item is clicked, so the browser
+  // has to ask the WebUI to display it before the bubble can be anchored to it.
+  ASSERT_TRUE(
+      WaitForTrackedElementVisible(kToolbarBatterySaverButtonElementId));
+
+  WebUIBatterySaverControl& battery_saver_control =
+      GetWebUIToolbarWebView(browser())->battery_saver_control_for_testing();
+
+  // The bubble should be shown once the button becomes visible.
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    return battery_saver_control.bubble_for_testing() != nullptr;
+  }));
+
+  // The bubble must be anchored to the button itself, rather than falling back
+  // to the toolbar as a whole. The element is looked up again here rather than
+  // reusing the one above, since showing the bubble may have destroyed and
+  // recreated it.
+  ui::TrackedElement* battery_saver_element =
+      WaitForTrackedElementVisible(kToolbarBatterySaverButtonElementId);
+  ASSERT_TRUE(battery_saver_element);
+  views::BubbleDialogModelHost* bubble =
+      battery_saver_control.bubble_for_testing();
+  EXPECT_EQ(bubble->GetAnchorRect(), battery_saver_element->GetScreenBounds());
+
+  // The button must stay visible for as long as the bubble is anchored to it,
+  // even though it would otherwise overflow at this window size.
+  EXPECT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId, kToolbarBatterySaverButtonElementId},
+      {kToolbarForwardButtonElementId}));
+
+  // Closing the bubble should allow the button to overflow again.
+  bubble->Close();
+  EXPECT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarBatterySaverButtonElementId}));
+}
+
+// Test clicking the media button when it appears on the overflow menu.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuClickMediaButtonEnabled) {
+  // The media button isn't supported on all platforms. There is no single
+  // #define for it, so check it at runtime, rather than redundantly hard-coding
+  // a list of platforms that can become outdated.
+  if (!IsMediaButtonSupported()) {
+    GTEST_SKIP() << "The media button is not supported on this platform.";
+  }
+
+  // Show the media button.
+  ShowMediaButton();
+
+  // Set the spacer width to the full width of the window, forcing all
+  // overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for forward and media buttons to be hidden and overflow button
+  // to be visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarMediaButtonElementId}));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check that the overflow menu has forward, a separator, and media controls,
+  // in that order.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       kSeparator,
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_MEDIA_CONTROLS}},
+      /*expect_avatar_button_if_not_chromeos=*/true));
+
+  // Click the media button in the overflow menu and wait for the
+  // overflow menu to close.
+  //
+  // TODO(crbug.com/491791965): Also verify that the media dialog is
+  // shown once clicking the overflow menu item is wired up to open the dialog.
+  ASSERT_TRUE(ClickOverflowMenuItem(
+      *overflow_menu, IDS_OVERFLOW_MENU_ITEM_TEXT_MEDIA_CONTROLS));
+}
+
+// Test that when the media button is shown but disabled (greyed out), it
+// appears on the overflow menu but is marked as disabled.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuMediaButtonDisabled) {
+  // The media button isn't supported on all platforms. There is no single
+  // #define for it, so check it at runtime, rather than redundantly hard-coding
+  // a list of platforms that can become outdated.
+  if (!IsMediaButtonSupported()) {
+    GTEST_SKIP() << "The media button is not supported on this platform.";
+  }
+
+  // Show the media button, then disable it.
+  ShowMediaButton();
+  DisableMediaButton();
+
+  // Set the spacer width to the full width of the window, forcing all
+  // overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for forward and media buttons to be hidden and overflow button
+  // to be visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarMediaButtonElementId}));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check that the overflow menu contains the media button, but it is disabled.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       kSeparator,
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_MEDIA_CONTROLS,
+        .enabled = false}},
+      /*expect_avatar_button_if_not_chromeos=*/true));
+
+  // Close the menu. Not strictly needed, but seems a good idea.
+  overflow_menu->root_menu_item()->Cancel();
+}
+
+// Test that clicking a pinned action (the Downloads button) on the overflow
+// menu works.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuClickPinnedActionsButton) {
+  // Pin the download action so it appears in the toolbar.
+  PinnedToolbarActionsModel::Get(browser()->GetProfile())
+      ->UpdatePinnedState(kActionShowDownloads, true);
+
+  auto wait_for_downloads_visible = [&](bool expected_visible) {
+    std::string script = content::JsReplace(
+        R"(
+          (() => {
+            const app = document.querySelector('toolbar-app');
+            const pinnedActions =
+                app?.shadowRoot?.querySelector('#pinnedToolbarActions');
+            const actions = pinnedActions ? pinnedActions.getActions() : [];
+            return actions.some(el => el.state?.action === $1 &&
+                el.classList.contains('overflow-display-none') !== $2);
+          })()
+        )",
+        static_cast<int>(
+            toolbar_ui_api::mojom::PinnedToolbarAction::kShowDownloads),
+        expected_visible);
+    return base::test::RunUntil([&]() -> bool {
+      return content::EvalJs(GetWebUIWebContents(), script).ExtractBool();
+    });
+  };
+
+  // Wait until the pinned download action button is displayed in WebUI toolbar.
+  ASSERT_TRUE(wait_for_downloads_visible(true));
+
+  // Set the spacer width to the full width of the window, forcing all
+  // overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait until WebUI has hidden the download action due to overflow.
+  ASSERT_TRUE(wait_for_downloads_visible(false));
+
+  // Wait for overflow button to be displayed. This may not be the case
+  // immediately, since the wait for the downloads button to be hidden, as
+  // observed in Javascript, may complete before the TrackedElementManager has
+  // been informed of the new state of the toolbar.
+  ASSERT_TRUE(WaitForTrackedElementVisible(kToolbarOverflowButtonElementId));
+
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Check menu model contents: Forward, <divider>, Downloads. Platforms other
+  // than ChromeOS also have the avatar button (and another separator before
+  // it).
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       kSeparator,
+       {.label_id = IDS_SHOW_DOWNLOADS}},
+      /*expect_avatar_button_if_not_chromeos=*/true));
+
+  // Click the download action item in the overflow menu and wait for navigation
+  // to the downloads page to commit.
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  content::TestNavigationObserver downloads_observer(web_contents);
+  ASSERT_TRUE(ClickOverflowMenuItem(*overflow_menu, IDS_SHOW_DOWNLOADS));
+  downloads_observer.Wait();
+
+  EXPECT_EQ(web_contents->GetLastCommittedURL(),
+            GURL(chrome::kChromeUIDownloadsURL));
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+// Test that on ChromeOS, the avatar button on the overflow menu is enabled
+// in an Incognito profile.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuAvatarButtonChromeOSEnabled) {
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
+  ASSERT_TRUE(incognito_browser);
+
+  // Wait until avatar button is visible initially.
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarAvatarButtonElementId}, {},
+                                     incognito_browser));
+
+  // Wait until the WebUI knows the forward button should be disabled. In a
+  // newly created window, the WebUI may initially think the forward button is
+  // enabled, before it receives an update disabling it.
+  // TODO(crbug.com/566779862): Remove this once the WebUI toolbar gets the
+  // correct initial state for the forward button.
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    return content::EvalJs(GetWebUIWebContents(incognito_browser), R"(
+          (() => {
+            const app = document.querySelector('toolbar-app');
+            const forwardButton = app.shadowRoot.querySelector('#forward');
+            return forwardButton.state.enabled === false;
+          })()
+        )")
+        .ExtractBool();
+  }));
+
+  // Force all overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = incognito_browser->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width(), incognito_browser), true);
+
+  // Wait for avatar button to be hidden and overflow button to be visible.
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarOverflowButtonElementId},
+                                     {kToolbarAvatarButtonElementId},
+                                     incognito_browser));
+
+  // Open the overflow menu.
+  OverflowMenu* overflow_menu = OpenOverflowMenu(incognito_browser);
+  ASSERT_TRUE(overflow_menu);
+
+  // The overflow menu should have the forward button, a separator, and the
+  // avatar button. In an Incognito session on ChromeOS, the avatar button is
+  // enabled.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       kSeparator,
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_PROFILE}},
+      /*expect_avatar_button_if_not_chromeos=*/false));
+}
+
+class WebUIToolbarChromeOSGuestInteractiveUiTest
+    : public WebUIToolbarFullyEnabledInteractiveUiTest {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    WebUIToolbarFullyEnabledInteractiveUiTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitch(ash::switches::kGuestSession);
+    command_line->AppendSwitchASCII(ash::switches::kLoginUser,
+                                    user_manager::kGuestUserName);
+    command_line->AppendSwitchASCII(ash::switches::kLoginProfile,
+                                    TestingProfile::kTestUserProfileDir);
+  }
+};
+
+// Test that on ChromeOS, in a Guest session, the avatar button appears on the
+// overflow menu and is disabled.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarChromeOSGuestInteractiveUiTest,
+                       OverflowMenuAvatarButtonChromeOSDisabledInGuest) {
+  // Wait until the avatar button state in WebUI is updated to disabled.
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    return content::EvalJs(GetWebUIWebContents(), R"(
+          (() => {
+            const app = document.querySelector('toolbar-app');
+            if (!app || !app.shadowRoot) {
+              return false;
+            }
+            const avatar = app.shadowRoot.querySelector('#avatar');
+            if (!avatar || !avatar.shadowRoot) {
+              return false;
+            }
+            const button = avatar.shadowRoot.querySelector('#button');
+            if (!button) {
+              return false;
+            }
+            return button.disabled === true;
+          })()
+        )")
+        .ExtractBool();
+  }));
+
+  // Wait until avatar button is visible initially.
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarAvatarButtonElementId}));
+
+  // Force all overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for avatar button to be hidden and overflow button to be visible.
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarOverflowButtonElementId},
+                                     {kToolbarAvatarButtonElementId}));
+
+  // Open the overflow menu.
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // The overflow menu should have the forward button, a separator, and the
+  // avatar button. In a Guest session on ChromeOS, the avatar button is
+  // disabled.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu,
+      {// The forward button should be disabled, since the back button has
+       // never been pressed.
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_FORWARD, .enabled = false},
+       kSeparator,
+       {.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_PROFILE, .enabled = false}},
+      /*expect_avatar_button_if_not_chromeos=*/false));
+}
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
+// Test that manual invocations of showOverflowMenu() with an empty list of
+// controls, a list of unknown controls, a list containing a combination of
+// known and unknown controls, and a list of valid controls are handled
+// appropriately.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowMenuInvalidMessages) {
+  WebUIOverflowButton* overflow_button =
+      &GetWebUIToolbar()->overflow_button_for_testing();
+
+  // Helper function that takes a Javascript Array of OverflowMenuItems as a
+  // string, and passes it to showOverflowMenu(). Returns "SUCCESS" if no
+  // exception is thrown, or the exception error message otherwise. Since it
+  // waits to receive a response, the Menu will have already been instantiated
+  // by the time the call returns, if the call were to trigger the creation of a
+  // menu.
+  auto show_overflow_menu = [&](std::string_view controls_json) -> std::string {
+    content::EvalJsResult res = content::EvalJs(
+        GetWebUIWebContents(), base::StringPrintf(R"(
+              (async () => {
+                const app = document.querySelector('toolbar-app');
+                const browserProxy = app.browserProxyForTesting;
+                try {
+                  await browserProxy.toolbarUIHandler.showOverflowMenu(
+                      %s, {x: 0, y: 0, width: 10, height: 10}, 0);
+                  return 'SUCCESS';
+                } catch (err) {
+                  return err.message;
+                }
+              })();
+            )",
+                                                  controls_json));
+    return res.ExtractString();
+  };
+
+  // Manually invoke showOverflowMenu() with an empty control array. It should
+  // not return an error, but no menu should be shown.
+  EXPECT_EQ(show_overflow_menu("[]"), "SUCCESS");
+  EXPECT_FALSE(overflow_button->overflow_menu_for_testing());
+
+  // Manually invoke showOverflowMenu() with invalid controls. It should throw
+  // an exception.
+  EXPECT_THAT(show_overflow_menu(R"([
+              {id: {trackedElementId: {nativeIdentifier: 'invalid-control-1',
+                                       secondaryIdentifier: 'sec-1'}},
+               isEnabled: true},
+              {id: {trackedElementId: {nativeIdentifier: 'invalid-control-2',
+                                       secondaryIdentifier: 'sec-2'}},
+               isEnabled: false}])"),
+              testing::HasSubstr("invalid-control-1"));
+  EXPECT_FALSE(overflow_button->overflow_menu_for_testing());
+
+  // Manually invoke showOverflowMenu() with a pinned action enum that is not
+  // mapped to an ActionId. It should throw an exception.
+  int unspecified_action = static_cast<int>(
+      toolbar_ui_api::mojom::PinnedToolbarAction::kUnspecified);
+  EXPECT_THAT(show_overflow_menu(base::StringPrintf(
+                  R"([{id: {pinnedAction: %d}, isEnabled: true}])",
+                  unspecified_action)),
+              testing::HasSubstr(base::StringPrintf(
+                  "Unknown pinned action enum: %d", unspecified_action)));
+  EXPECT_FALSE(overflow_button->overflow_menu_for_testing());
+
+  // Manually invoke showOverflowMenu() with a mix of valid and invalid
+  // controls. It should throw an exception.
+  EXPECT_THAT(show_overflow_menu(R"([
+              {id: {trackedElementId:
+                {nativeIdentifier: 'kToolbarSplitTabsToolbarButtonElementId',
+                  secondaryIdentifier: 'sec-1'}},
+                isEnabled: true},
+              {id: {trackedElementId: {nativeIdentifier: 'invalid-control',
+                                        secondaryIdentifier: 'sec-2'}},
+                isEnabled: true}])"),
+              testing::HasSubstr("invalid-control"));
+  EXPECT_FALSE(overflow_button->overflow_menu_for_testing());
+
+  // Manually invoke showOverflowMenu() with a valid control. Even though the
+  // split-tabs button isn't pinned, we still allow this - as there may have
+  // been a race between unpinning the button and showing the overflow menu.
+  EXPECT_EQ(show_overflow_menu(R"([
+            {id: {trackedElementId:
+              {nativeIdentifier: 'kToolbarSplitTabsToolbarButtonElementId',
+                secondaryIdentifier: 'sec-1'}},
+              isEnabled: true}])"),
+            "SUCCESS");
+
+  // Wait for overflow menu to appear.
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() -> bool { return overflow_button->overflow_menu_for_testing(); }));
+
+  OverflowMenu* overflow_menu = overflow_button->overflow_menu_for_testing();
+  ASSERT_TRUE(overflow_menu);
+
+  // Expect the real control (split-tabs) to be present in the menu model.
+  ASSERT_NO_FATAL_FAILURE(CheckOverflowMenu(
+      *overflow_menu, {{.label_id = IDS_OVERFLOW_MENU_ITEM_TEXT_SPLIT_VIEW}},
+      /*expect_avatar_button_if_not_chromeos=*/false));
+
+  // Close the menu. Not strictly needed, as it should be closed during
+  // teardown, anyways, but can't hurt.
+  overflow_menu->root_menu_item()->Cancel();
+}
+
+// Test the overflow button correctly affects the accessibility tree. Start with
+// the overflow button hidden, then cause some controls to overflow, then show
+// the overflow menu, and finally hide the menu, and check the accessibility
+// tree for the overflow button each time its state changes.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowButtonAccessibility) {
+  content::ScopedAccessibilityModeOverride mode_override(ui::kAXModeComplete);
+
+  std::string overflow_name =
+      l10n_util::GetStringUTF8(IDS_TOOLTIP_OVERFLOW_BUTTON);
+  // Helper to retrieve the current AXNodeData for the overflow button.
+  auto get_overflow_node_data = [&]() -> std::optional<ui::AXNodeData> {
+    content::FindAccessibilityNodeCriteria find_criteria;
+    find_criteria.name = overflow_name;
+    ui::AXPlatformNodeDelegate* overflow_node =
+        content::FindAccessibilityNode(GetWebUIWebContents(), find_criteria);
+    if (!overflow_node) {
+      return std::nullopt;
+    }
+    return overflow_node->GetData();
+  };
+
+  // Enable the home and split-tabs buttons.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton, true);
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kPinSplitTabButton,
+                                                  true);
+
+  // Wait until all three overflowable buttons are visible.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId,
+       kToolbarSplitTabsToolbarButtonElementId}));
+
+  // Wait until the split tabs button is part of the accessibility tree.
+  std::string split_tabs_name =
+      l10n_util::GetStringUTF8(IDS_ACCNAME_SPLIT_TABS_TOOLBAR_BUTTON_PINNED);
+  content::WaitForAccessibilityTreeToContainNodeWithName(GetWebUIWebContents(),
+                                                         split_tabs_name);
+
+  // Check that the overflow button is not part of the accessibility tree before
+  // anything overflows.
+  EXPECT_FALSE(get_overflow_node_data().has_value());
+
+  // Force all overflowable elements into the overflow menu.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+
+  // Wait for forward, home, split-tabs, and avatar buttons to be hidden and the
+  // overflow button to be visible. Not strictly needed.
+  ASSERT_TRUE(WaitForTrackedElements(
+      {kToolbarOverflowButtonElementId},
+      {kToolbarForwardButtonElementId, kToolbarHomeButtonElementId,
+       kToolbarSplitTabsToolbarButtonElementId,
+       kToolbarAvatarButtonElementId}));
+  // Wait for the accessibility tree to be updated.
+  content::WaitForAccessibilityTreeToContainNodeWithName(GetWebUIWebContents(),
+                                                         overflow_name);
+
+  // Verify initial accessibility properties, with the button visible before
+  // showing the menu.
+  std::optional<ui::AXNodeData> data = get_overflow_node_data();
+  ASSERT_TRUE(data.has_value());
+  EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
+  EXPECT_EQ(overflow_name,
+            data->GetStringAttribute(ax::mojom::StringAttribute::kName));
+  EXPECT_EQ(overflow_name,
+            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
+            data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
+  EXPECT_FALSE(data->HasState(ax::mojom::State::kExpanded));
+
+  // Open the overflow menu with a click.
+  OverflowMenu* overflow_menu = OpenOverflowMenu();
+  ASSERT_TRUE(overflow_menu);
+
+  // Wait until the accessibility node is updated to expanded.
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    auto node_data = get_overflow_node_data();
+    return node_data.has_value() &&
+           node_data->HasState(ax::mojom::State::kExpanded);
+  }));
+
+  // Verify properties with the menu visible.
+  data = get_overflow_node_data();
+  ASSERT_TRUE(data.has_value());
+  EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
+  EXPECT_EQ(overflow_name,
+            data->GetStringAttribute(ax::mojom::StringAttribute::kName));
+  EXPECT_EQ(overflow_name,
+            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
+            data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
+  EXPECT_TRUE(data->HasState(ax::mojom::State::kExpanded));
+
+  // Close the menu.
+  overflow_menu->root_menu_item()->Cancel();
+
+  // Wait for the node to be updated.
+  ASSERT_TRUE(base::test::RunUntil([&]() -> bool {
+    auto node_data = get_overflow_node_data();
+    return node_data.has_value() &&
+           !node_data->HasState(ax::mojom::State::kExpanded);
+  }));
+
+  // Verify properties after closing the menu.
+  data = get_overflow_node_data();
+  ASSERT_TRUE(data.has_value());
+  EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
+  EXPECT_EQ(overflow_name,
+            data->GetStringAttribute(ax::mojom::StringAttribute::kName));
+  EXPECT_EQ(overflow_name,
+            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
+            data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
+  EXPECT_FALSE(data->HasState(ax::mojom::State::kExpanded));
 }

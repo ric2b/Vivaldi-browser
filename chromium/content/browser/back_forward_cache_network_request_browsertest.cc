@@ -30,7 +30,13 @@ using NotRestoredReason = BackForwardCacheMetrics::NotRestoredReason;
 // When loading task is unfreezable with the feature flag
 // kLoadingTaskUnfreezable, a page will keep processing the in-flight network
 // requests while the page is frozen in BackForwardCache.
-IN_PROC_BROWSER_TEST_F(BackForwardCacheBrowserTest, FetchWhileStoring) {
+// TODO(crbug.com/513702772): Consistently failing on Android.
+#if BUILDFLAG(IS_ANDROID)
+#define MAYBE_FetchWhileStoring DISABLED_FetchWhileStoring
+#else
+#define MAYBE_FetchWhileStoring FetchWhileStoring
+#endif
+IN_PROC_BROWSER_TEST_F(BackForwardCacheBrowserTest, MAYBE_FetchWhileStoring) {
   net::test_server::ExpectationHandler handler(embedded_test_server());
   handler.OnRequest("/fetch").RespondWith("text/html", "TheResponse");
   ASSERT_TRUE(embedded_test_server()->Start());
@@ -1125,10 +1131,12 @@ IN_PROC_BROWSER_TEST_F(
 
   // 1) Navigate to A.
   shell()->LoadURL(url_a);
+  // Wait until the image request is received to ensure the navigation to A has
+  // committed before capturing its RenderFrameHost.
+  image_response.WaitForRequest();
   RenderFrameHostImplWrapper rfh_a(current_frame_host());
   // Start sending response before the page gets in the back-forward cache, so
   // that the readystate of the document is interactive instead of complete.
-  image_response.WaitForRequest();
   image_response.Send(net::HTTP_OK, "image/png");
   image_response.Send(" ");
   ASSERT_TRUE(WaitForDOMContentLoaded(rfh_a.get()));

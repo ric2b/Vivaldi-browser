@@ -1,7 +1,6 @@
 // Copyright 2024 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as Platform from '../../core/platform/platform.js';
 import * as Root from '../../core/root/root.js';
@@ -27,29 +26,32 @@ import {ContextSelectionAgent} from './agents/ContextSelectionAgent.js';
 import {FileAgent} from './agents/FileAgent.js';
 import {NetworkAgent} from './agents/NetworkAgent.js';
 import {PerformanceAgent} from './agents/PerformanceAgent.js';
-import {StorageAgent, StorageContext} from './agents/StorageAgent.js';
+import {StorageAgent} from './agents/StorageAgent.js';
 import {StylingAgent} from './agents/StylingAgent.js';
 import {AiAgent2} from './AiAgent2.js';
 import {AiHistoryStorage, ConversationType, type SerializedConversation} from './AiHistoryStorage.js';
+import {isContextSelectionEnabled} from './AiUtils.js';
 import type {ChangeManager} from './ChangeManager.js';
 import {AccessibilityContext} from './contexts/AccessibilityContext.js';
 import {DOMNodeContext} from './contexts/DOMNodeContext.js';
 import {FileContext} from './contexts/FileContext.js';
 import {PerformanceTraceContext} from './contexts/PerformanceTraceContext.js';
 import {RequestContext} from './contexts/RequestContext.js';
+import {StorageContext} from './contexts/StorageContext.js';
+import {type OriginLockState, ToolAnnotation} from './tools/Tool.js';
+import {ToolRegistry} from './tools/ToolRegistry.js';
 
 export const NOT_FOUND_IMAGE_DATA = '';
 export const CONTEXT_TITLE = 'Analyzing data';
 const MAX_TITLE_LENGTH = 80;
 /**
- * List of page navigations that are allowed during an AI agent run.
- * These are page navigations triggered by agents themselves:
- * - `about://` : Navigated to before initiating a trace recording to ensure a clean state.
- * - `chrome://terms`: Navigated to by Lighthouse during its Back-Forward Cache
- *    audit.
+ * Page URL prefixes permitted during an AI agent run.
+ * Agents trigger these navigations internally:
+ * - `about:blank`: Used before recording a performance trace to ensure a clean state.
+ * - `chrome://terms`: Used by Lighthouse during Back-Forward Cache audits.
  */
 export const ALLOWED_PAGE_NAVIGATIONS: Platform.DevToolsPath.UrlString[] = [
-  Platform.DevToolsPath.urlString`about://`,
+  Platform.DevToolsPath.urlString`about:blank`,
   Platform.DevToolsPath.urlString`chrome://terms`,
 ];
 
@@ -103,7 +105,7 @@ export class AiConversation {
 
   #aidaClient: Host.AidaClient.AidaClient;
   #changeManager: ChangeManager|undefined;
-  #origin?: string;
+  #origin?: SDK.SecurityOrigin.SecurityOrigin;
   #navigationOccurredDuringRun = false;
 
   #contexts: Array<ConversationContext<unknown>> = [];
@@ -128,6 +130,7 @@ export class AiConversation {
       networkTimeCalculator,
       lighthouseRecording,
       aiHistoryStorage = AiHistoryStorage.instance(),
+      // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
       targetManager = SDK.TargetManager.TargetManager.instance(),
     } = options;
     this.#changeManager = changeManager;
@@ -176,7 +179,7 @@ export class AiConversation {
     return this.history.length === 0;
   }
 
-  #setOriginIfEmpty(newOrigin: string|undefined): void {
+  #setOriginIfEmpty(newOrigin: SDK.SecurityOrigin.SecurityOrigin|undefined): void {
     if (!this.#origin) {
       this.#origin = newOrigin;
     }
@@ -185,7 +188,7 @@ export class AiConversation {
   setContext(updateContext: ConversationContext<unknown>|null): void {
     if (!updateContext) {
       this.#contexts = [];
-      if (isAiAssistanceContextSelectionAgentEnabled()) {
+      if (isContextSelectionEnabled()) {
         this.#updateAgent(ConversationType.NONE);
       }
 
@@ -194,7 +197,7 @@ export class AiConversation {
 
     this.#contexts = [updateContext];
 
-    if (isAiAssistanceContextSelectionAgentEnabled()) {
+    if (isContextSelectionEnabled()) {
       if (updateContext instanceof FileContext) {
         this.#updateAgent(ConversationType.FILE);
       } else if (updateContext instanceof DOMNodeContext) {
@@ -323,9 +326,17 @@ export class AiConversation {
                        case ResponseType.SIDE_EFFECT: {
                          return {...item, confirm: undefined};
                        }
-                       case ResponseType.CONTEXT:
-                       case ResponseType.ACTION: {
+                       case ResponseType.CONTEXT: {
                          return {...item, widgets: undefined};
+                       }
+                       case ResponseType.ACTION: {
+                         const tool = item.toolName ? ToolRegistry.get(item.toolName) : undefined;
+                         const shouldRedact = tool?.annotations?.includes(ToolAnnotation.REDACT_FROM_HISTORY);
+                         return {
+                           ...item,
+                           output: shouldRedact ? '<redacted>' : item.output,
+                           widgets: undefined,
+                         };
                        }
                        default:
                          return item;
@@ -353,27 +364,44 @@ export class AiConversation {
       return;
     }
 
-    const isTransitioningFromStorage = this.#type === ConversationType.STORAGE && type !== ConversationType.STORAGE;
-    const history = isTransitioningFromStorage ? [] : this.#filterHistoryForNewAgent();
-
+    const previousType = this.#type;
     this.#type = type;
 
-    const options = {
+    // In AI Architecture V2, DevTools uses a single unified agent (AiAgent2) that
+    // dynamically loads skills on demand. Reusing the existing agent instance across
+    // context changes preserves its loaded activeSkills and declared tools so the model
+    // does not need to re-learn skills it already acquired earlier in the conversation.
+    if (Root.Runtime.hostConfig.devToolsAiV2Architecture?.enabled && this.#agent instanceof AiAgent2) {
+      return;
+    }
+
+    // In legacy V1 architecture, agents are recreated when switching conversation types.
+    // Discard conversation history when transitioning away from Storage to prevent
+    // sensitive data (e.g. cookies or storage items) from leaking into subsequent agent queries.
+    const isTransitioningFromStorage = previousType === ConversationType.STORAGE && type !== ConversationType.STORAGE;
+    const history = isTransitioningFromStorage ? [] : this.#filterHistoryForNewAgent();
+
+    const baseOptions = {
       aidaClient: this.#aidaClient,
-      serverSideLoggingEnabled: isAiAssistanceServerSideLoggingEnabled(),
+      serverSideLoggingAllowed: isAiAssistanceServerSideLoggingAllowed(),
       sessionId: this.id,
       changeManager: this.#changeManager,
       performanceRecordAndReload: this.#performanceRecordAndReload,
       onInspectElement: this.#onInspectElement,
       networkTimeCalculator: this.#networkTimeCalculator,
       lighthouseRecording: this.#lighthouseRecording,
-      allowedOrigin: this.allowedOrigin,
       history,
       targetManager: this.#targetManager,
     };
 
-    this.#agent = Root.Runtime.hostConfig.devToolsAiV2Architecture?.enabled ? new AiAgent2(options) :
-                                                                              this.#createV1Agent(type, options);
+    this.#agent = Root.Runtime.hostConfig.devToolsAiV2Architecture?.enabled ? new AiAgent2({
+      ...baseOptions,
+      originLock: this.getOriginLock,
+    }) :
+                                                                              this.#createV1Agent(type, {
+                                                                                ...baseOptions,
+                                                                                allowedOrigin: this.allowedOrigin,
+                                                                              });
   }
 
   #createV1Agent(type: ConversationType, options: AgentOptions): AiAgent<unknown> {
@@ -406,14 +434,17 @@ export class AiConversation {
           } = {},
           ): AsyncGenerator<ResponseData, void, void> {
     this.#navigationOccurredDuringRun = false;
-    const originAtRunStart = getPrimaryPageOrigin(this.#targetManager);
+    const originAtRunStart = this.#origin ?? getPrimaryPageSecurityOrigin(this.#targetManager);
     const listener = (): void => {
-      // If an unexpected navigation to a different origin occurred
-      // during processing the user's request, we don't want to allow
-      // the agent to run any function calls and retrieve data from the new origin.
-      // Performance agent and accessibility agent navigate to 'about://' or 'chrome://terms'
-      const newOrigin = getPrimaryPageOrigin(this.#targetManager);
-      if (originAtRunStart !== newOrigin && newOrigin && !ALLOWED_PAGE_NAVIGATIONS.includes(newOrigin)) {
+      // Prevent the agent from executing tools or reading data from an untrusted origin
+      // if the page navigates unexpectedly during execution.
+      const newInspectedURL = this.#targetManager.primaryPageTarget()?.inspectedURL();
+      const newOrigin = newInspectedURL ? SDK.SecurityOrigin.SecurityOrigin.create(newInspectedURL) : undefined;
+      const isSameOrigin = Boolean(originAtRunStart && newOrigin && originAtRunStart.isSameOriginWith(newOrigin));
+      const isAllowedNavigation =
+          Boolean(newInspectedURL && ALLOWED_PAGE_NAVIGATIONS.some(allowed => newInspectedURL.startsWith(allowed)));
+
+      if (!isSameOrigin && !isAllowedNavigation) {
         this.#navigationOccurredDuringRun = true;
       }
     };
@@ -518,7 +549,7 @@ export class AiConversation {
     return !this.#contexts.every(context => context.isOriginAllowed(this.#origin));
   }
 
-  get origin(): string|undefined {
+  get origin(): SDK.SecurityOrigin.SecurityOrigin|undefined {
     return this.#origin;
   }
 
@@ -526,31 +557,64 @@ export class AiConversation {
     return this.#type;
   }
 
-  allowedOrigin = (): AllowedOriginResult => {
+  /**
+   * Returns the conversation's origin-locking state:
+   * - `BLOCKED_BY_NAVIGATION`: An unapproved cross-origin navigation occurred during the active run.
+   * - `ESTABLISHED_ORIGIN`: The conversation is locked to the established origin.
+   * - `UNINITIALIZED`: No origin lock has been established yet.
+   */
+  getOriginLock = (): OriginLockState => {
     if (this.#navigationOccurredDuringRun) {
-      return {blocked: true};
+      return {status: 'BLOCKED_BY_NAVIGATION'};
     }
     if (this.#origin) {
-      return {origin: this.#origin};
+      return {status: 'ESTABLISHED_ORIGIN', origin: this.#origin};
     }
-    this.#origin = getPrimaryPageOrigin(this.#targetManager);
+    const pageOrigin = getPrimaryPageSecurityOrigin(this.#targetManager);
+    if (pageOrigin) {
+      this.#origin = pageOrigin;
+      return {status: 'ESTABLISHED_ORIGIN', origin: this.#origin};
+    }
 
-    return {origin: this.#origin};
+    return {status: 'UNINITIALIZED'};
+  };
+
+  /**
+   * Returns the permitted origin for legacy V1 agent tool execution.
+   * Maps the OriginLockState to the AllowedOriginResult format expected by V1 agents.
+   */
+  allowedOrigin = (): AllowedOriginResult => {
+    const lock = this.getOriginLock();
+    if (lock.status === 'BLOCKED_BY_NAVIGATION') {
+      return {blocked: true};
+    }
+    if (lock.status === 'ESTABLISHED_ORIGIN') {
+      return {origin: lock.origin};
+    }
+    return {origin: undefined};
   };
 }
 
-function isAiAssistanceServerSideLoggingEnabled(): boolean {
+/**
+ * Checks whether server-side logging is allowed by the global system policy.
+ * Note that even if this returns true, individual agents can still dynamically
+ * deactivate/activate logging during their execution (e.g., when handling
+ * sensitive tools).
+ */
+function isAiAssistanceServerSideLoggingAllowed(): boolean {
   return !Root.Runtime.hostConfig.aidaAvailability?.disallowLogging;
 }
 
-function isAiAssistanceContextSelectionAgentEnabled(): boolean {
-  return Boolean(Root.Runtime.hostConfig.devToolsAiAssistanceContextSelectionAgent?.enabled);
-}
-
-function getPrimaryPageOrigin(
+/**
+ * Returns the security origin of the primary page target.
+ *
+ * @param targetManager Target manager used to locate the primary page target.
+ * @returns The parsed SecurityOrigin, or undefined if no target or inspected URL exists.
+ */
+function getPrimaryPageSecurityOrigin(
     targetManager: SDK.TargetManager.TargetManager,
-    ): Platform.DevToolsPath.UrlString|undefined {
+    ): SDK.SecurityOrigin.SecurityOrigin|undefined {
   const target = targetManager.primaryPageTarget();
   const inspectedURL = target?.inspectedURL();
-  return inspectedURL ? new Common.ParsedURL.ParsedURL(inspectedURL).securityOrigin() : undefined;
+  return inspectedURL ? SDK.SecurityOrigin.SecurityOrigin.create(inspectedURL) : undefined;
 }

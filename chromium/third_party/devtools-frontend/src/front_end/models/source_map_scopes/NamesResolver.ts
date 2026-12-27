@@ -2,19 +2,32 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import * as Root from '../../core/root/root.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as TextUtils from '../../core/text_utils/text_utils.js';
 import * as Protocol from '../../generated/protocol.js';
 import type * as Bindings from '../bindings/bindings.js';
 import * as Formatter from '../formatter/formatter.js';
 
+/**
+ * The result of resolving a generated scope via the source map's mappings/names.
+ */
+interface ResolvedScope {
+  /** Generated name -> authored name, for generated names that we could map. */
+  variableMapping: Map<string, string>;
+  thisMapping: string|null;
+  /** All generated names declared by the scope, including ones that we couldn't map. */
+  generatedNames: string[];
+}
+
 interface CachedScopeMap {
   sourceMap: SDK.SourceMap.SourceMap|undefined;
-  mappingPromise: Promise<{variableMapping: Map<string, string>, thisMapping: string|null}>;
+  mappingPromise: Promise<ResolvedScope>;
 }
 
 const scopeToCachedIdentifiersMap = new WeakMap<Formatter.FormatterWorkerPool.ScopeTreeNode, CachedScopeMap>();
-const cachedMapByCallFrame = new WeakMap<SDK.DebuggerModel.CallFrame, Map<string, string|null>>();
+const cachedMapByCallFrame =
+    new WeakMap<SDK.DebuggerModel.CallFrame, Formatter.FormatterWorkerPool.ScopeVariableMapping[]>();
 
 export async function getTextFor(contentProvider: TextUtils.ContentProvider.ContentProvider):
     Promise<TextUtils.Text.Text|null> {
@@ -118,9 +131,11 @@ export async function findScopeChainForDebuggerScope(scope: SDK.DebuggerModel.Sc
   const {scopeTree, text} = scopeTreeAndText;
 
   // Compute the offset within the scope tree coordinate space.
+  const start = script.rawLocationToRelativeLocation(startLocation);
+  const end = script.rawLocationToRelativeLocation(endLocation);
   const scopeOffsets = {
-    start: text.offsetFromPosition(startLocation.lineNumber, startLocation.columnNumber),
-    end: text.offsetFromPosition(endLocation.lineNumber, endLocation.columnNumber),
+    start: text.offsetFromPosition(start.lineNumber, start.columnNumber),
+    end: text.offsetFromPosition(end.lineNumber, end.columnNumber),
   };
 
   return findScopeChain(scopeTree, scopeOffsets);
@@ -190,13 +205,13 @@ const enum Punctuation {
 const resolveDebuggerScope =
     async(scope: SDK.DebuggerModel.ScopeChainEntry,
           debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding):
-        Promise<{variableMapping: Map<string, string>, thisMapping: string | null}> => {
+        Promise<ResolvedScope> => {
           if (!scope.callFrame()
                    .debuggerModel.target()
                    .targetManager()
                    .settings.resolve(SDK.SDKSettings.jsSourceMapsEnabledSettingDescriptor)
                    .get()) {
-            return {variableMapping: new Map(), thisMapping: null};
+            return {variableMapping: new Map(), thisMapping: null, generatedNames: []};
           }
           const script = scope.callFrame().script;
           const scopeChain = await findScopeChainForDebuggerScope(scope);
@@ -205,10 +220,10 @@ const resolveDebuggerScope =
 
 const resolveScope = async(script: SDK.Script.Script, scopeChain: Formatter.FormatterWorkerPool.ScopeTreeNode[],
                            debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding):
-    Promise<{variableMapping: Map<string, string>, thisMapping: string | null}> => {
+    Promise<ResolvedScope> => {
       const parsedScope = scopeChain[scopeChain.length - 1];
       if (!parsedScope) {
-        return {variableMapping: new Map<string, string>(), thisMapping: null};
+        return {variableMapping: new Map<string, string>(), thisMapping: null, generatedNames: []};
       }
       let cachedScopeMap = scopeToCachedIdentifiersMap.get(parsedScope);
       const sourceMap = script.sourceMap();
@@ -220,7 +235,7 @@ const resolveScope = async(script: SDK.Script.Script, scopeChain: Formatter.Form
               let thisMapping = null;
 
               if (!sourceMap) {
-                return {variableMapping, thisMapping};
+                return {variableMapping, thisMapping, generatedNames: []};
               }
               // Extract as much as possible from SourceMap and resolve
               // missing identifier names from SourceMap ranges.
@@ -258,7 +273,7 @@ const resolveScope = async(script: SDK.Script.Script, scopeChain: Formatter.Form
 
               const parsedVariables = await scopeIdentifiers(script, parsedScope, scopeChain.slice(0, -1));
               if (!parsedVariables) {
-                return {variableMapping, thisMapping};
+                return {variableMapping, thisMapping, generatedNames: []};
               }
               for (const id of parsedVariables.boundVariables) {
                 resolveEntry(id, sourceName => {
@@ -276,7 +291,8 @@ const resolveScope = async(script: SDK.Script.Script, scopeChain: Formatter.Form
                 });
               }
               await Promise.all(promises).then(getScopeResolvedForTest());
-              return {variableMapping, thisMapping};
+              const generatedNames = parsedVariables.boundVariables.map(id => id.name);
+              return {variableMapping, thisMapping, generatedNames};
             })();
         cachedScopeMap = {sourceMap, mappingPromise: identifiersPromise};
         scopeToCachedIdentifiersMap.set(parsedScope, {sourceMap, mappingPromise: identifiersPromise});
@@ -380,117 +396,146 @@ export const resolveScopeChain =
             return scopeChain;
           }
 
-          // TODO(crbug.com/465968290): Re-enable creating the scope chain from the source map once:
-          //    1) We have a flag indicating whether the source map contained variable/binding information.
-          //    2) We have a chrome feature flag.
+          if (Root.Runtime.hostConfig.devToolsSourceMapScopesInSourcesPanel?.enabled) {
+            let sourceMap = callFrame.script.sourceMap();
+            if (!sourceMap && callFrame.debuggerModel?.sourceMapManager) {
+              sourceMap = await callFrame.debuggerModel.sourceMapManager().sourceMapForClientPromise(callFrame.script);
+            }
+            const mappedScopeChain = sourceMap?.resolveScopeChain(callFrame);
+            if (mappedScopeChain) {
+              return mappedScopeChain;
+            }
+          }
 
           if (callFrame.script.isWasm()) {
-            return callFrame.scopeChain();
+            return callFrame.scopeChain().filter(scope => !scope.empty());
           }
           const thisObject = await resolveThisObject(callFrame, debuggerWorkspaceBinding);
-          return callFrame.scopeChain().map(
-              scope => new ScopeWithSourceMappedVariables(scope, thisObject, debuggerWorkspaceBinding));
+          const scopes = callFrame.scopeChain().filter(scope => !scope.empty() ||
+                                                           scope.type() === Protocol.Debugger.ScopeType.Local);
+          return scopes.map(scope => new ScopeWithSourceMappedVariables(scope, thisObject, debuggerWorkspaceBinding));
         };
 
 /**
- * @returns A mapping from original name -> compiled name. If the orignal name is unavailable (e.g. because the compiled name was
- * shadowed) we set it to `null`.
+ * Converts the generated name -> authored name mapping of a resolved scope into the
+ * authored name -> generated name form expected by `javaScriptSubstitute`.
+ */
+function toScopeVariableMapping({variableMapping, generatedNames}: ResolvedScope):
+    Formatter.FormatterWorkerPool.ScopeVariableMapping {
+  const bindings = new Map<string, string|null>();
+  for (const [generatedName, authoredName] of variableMapping) {
+    // Multiple generated names can map to the same authored name. We pick the first one. The worker still
+    // learns about the others via `generatedNames`, which it needs to detect shadowing of outer bindings.
+    if (authoredName && !bindings.has(authoredName)) {
+      bindings.set(authoredName, generatedName);
+    }
+  }
+  return {bindings, generatedNames};
+}
+
+/**
+ * Source map scopes don't tell us which generated names a generated range declares. The worker falls back
+ * to the free identifiers of the binding expressions in that case.
+ */
+function fromSourceMapScopes(mappedVariables: Array<Map<string, string|null>>):
+    Formatter.FormatterWorkerPool.ScopeVariableMapping[] {
+  return mappedVariables.map(bindings => ({bindings, generatedNames: []}));
+}
+
+/**
+ * @returns An array of scopes (from inner-most to outer-most) with their original name -> compiled name or binding expression mappings.
  */
 export const allVariablesInCallFrame = async(
     callFrame: SDK.DebuggerModel.CallFrame,
     debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding):
-    Promise<Map<string, string|null>> => {
+    Promise<Formatter.FormatterWorkerPool.ScopeVariableMapping[]> => {
       if (!callFrame.debuggerModel.target()
                .targetManager()
                .settings.resolve(SDK.SDKSettings.jsSourceMapsEnabledSettingDescriptor)
                .get()) {
-        return new Map<string, string|null>();
+        return [];
       }
-      const cachedMap = cachedMapByCallFrame.get(callFrame);
-      if (cachedMap) {
-        return cachedMap;
+      const cached = cachedMapByCallFrame.get(callFrame);
+      if (cached) {
+        return cached;
       }
 
-      const scopeChain = callFrame.scopeChain();
-      const nameMappings =
-          await Promise.all(scopeChain.map(scope => resolveDebuggerScope(scope, debuggerWorkspaceBinding)));
-      const reverseMapping = new Map<string, string|null>();
-      const compiledNames = new Set<string>();
-      for (const {variableMapping} of nameMappings) {
-        for (const [compiledName, originalName] of variableMapping) {
-          if (!originalName) {
-            continue;
-          }
-          if (!reverseMapping.has(originalName)) {
-            // An inner scope might have shadowed {compiledName}. Mark it as "unavailable" in that case.
-            const compiledNameOrNull = compiledNames.has(compiledName) ? null : compiledName;
-            reverseMapping.set(originalName, compiledNameOrNull);
-          }
-          compiledNames.add(compiledName);
+      if (Root.Runtime.hostConfig.devToolsSourceMapScopesInSourcesPanel?.enabled) {
+        const sourceMap = callFrame.script.sourceMap() ??
+            await callFrame.debuggerModel.sourceMapManager().sourceMapForClientPromise(callFrame.script);
+        const mappedVariables =
+            sourceMap?.resolveMappedVariablesAtPosition(callFrame.location(), callFrame.returnValue() !== null);
+        if (mappedVariables) {
+          const result = fromSourceMapScopes(mappedVariables);
+          cachedMapByCallFrame.set(callFrame, result);
+          return result;
         }
       }
-      cachedMapByCallFrame.set(callFrame, reverseMapping);
-      return reverseMapping;
+
+      const scopeChain = callFrame.scopeChain().filter(scope => !scope.empty());
+      const resolvedScopes =
+          await Promise.all(scopeChain.map(scope => resolveDebuggerScope(scope, debuggerWorkspaceBinding)));
+      const result = resolvedScopes.map(toScopeVariableMapping);
+      cachedMapByCallFrame.set(callFrame, result);
+      return result;
     };
 
 /**
- * @returns A mapping from original name -> compiled name. If the orignal name is unavailable (e.g. because the compiled name was
- * shadowed) we set it to `null`.
+ * @returns An array of scopes (from inner-most to outer-most) with their original name -> compiled name or binding expression mappings.
  */
 export const allVariablesAtPosition =
     async(location: SDK.DebuggerModel.Location,
           debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding):
-        Promise<Map<string, string|null>> => {
-          const reverseMapping = new Map<string, string|null>();
+        Promise<Formatter.FormatterWorkerPool.ScopeVariableMapping[]> => {
+          const result: Formatter.FormatterWorkerPool.ScopeVariableMapping[] = [];
           const script = location.script();
           if (!script) {
-            return reverseMapping;
+            return result;
           }
           if (!script.debuggerModel.target()
                    .targetManager()
                    .settings.resolve(SDK.SDKSettings.jsSourceMapsEnabledSettingDescriptor)
                    .get()) {
-            return reverseMapping;
+            return result;
+          }
+
+          if (Root.Runtime.hostConfig.devToolsSourceMapScopesInSourcesPanel?.enabled) {
+            const sourceMap =
+                script.sourceMap() ?? await script.debuggerModel.sourceMapManager().sourceMapForClientPromise(script);
+            const mappedVariables = sourceMap?.resolveMappedVariablesAtPosition(location);
+            if (mappedVariables) {
+              return fromSourceMapScopes(mappedVariables);
+            }
           }
 
           const scopeTreeAndText = await computeScopeTree(script);
           if (!scopeTreeAndText) {
-            return reverseMapping;
+            return result;
           }
 
           const {scopeTree, text} = scopeTreeAndText;
-          const locationOffset = text.offsetFromPosition(location.lineNumber, location.columnNumber);
+          const {lineNumber, columnNumber} = script.rawLocationToRelativeLocation(location);
+          const locationOffset = text.offsetFromPosition(lineNumber, columnNumber);
           const scopeChain = findScopeChain(scopeTree, {start: locationOffset, end: locationOffset});
-          const compiledNames = new Set<string>();
 
           while (scopeChain.length > 0) {
-            const {variableMapping} = await resolveScope(script, scopeChain, debuggerWorkspaceBinding);
-            for (const [compiledName, originalName] of variableMapping) {
-              if (!originalName) {
-                continue;
-              }
-              if (!reverseMapping.has(originalName)) {
-                // An inner scope might have shadowed {compiledName}. Mark it as "unavailable" in that case.
-                const compiledNameOrNull = compiledNames.has(compiledName) ? null : compiledName;
-                reverseMapping.set(originalName, compiledNameOrNull);
-              }
-              compiledNames.add(compiledName);
-            }
+            result.push(toScopeVariableMapping(await resolveScope(script, scopeChain, debuggerWorkspaceBinding)));
             scopeChain.pop();
           }
-          return reverseMapping;
+          return result;
         };
 
 export const resolveThisObject = async(
     callFrame: SDK.DebuggerModel.CallFrame,
     debuggerWorkspaceBinding:
         Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding): Promise<SDK.RemoteObject.RemoteObject|null> => {
-  const scopeChain = callFrame.scopeChain();
-  if (scopeChain.length === 0) {
+  const innermostScope =
+      callFrame.scopeChain().find(scope => !scope.empty() || scope.type() === Protocol.Debugger.ScopeType.Local);
+  if (!innermostScope) {
     return callFrame.thisObject();
   }
 
-  const {thisMapping} = await resolveDebuggerScope(scopeChain[0], debuggerWorkspaceBinding);
+  const {thisMapping} = await resolveDebuggerScope(innermostScope, debuggerWorkspaceBinding);
   if (!thisMapping) {
     return callFrame.thisObject();
   }
@@ -535,6 +580,7 @@ class ScopeWithSourceMappedVariables implements SDK.DebuggerModel.ScopeChainEntr
   /** The resolved `this` of the current call frame */
   readonly #thisObject: SDK.RemoteObject.RemoteObject|null;
   readonly #debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding;
+  #object?: SDK.RemoteObject.RemoteObject;
 
   constructor(scope: SDK.DebuggerModel.ScopeChainEntry, thisObject: SDK.RemoteObject.RemoteObject|null,
               debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding) {
@@ -564,7 +610,10 @@ class ScopeWithSourceMappedVariables implements SDK.DebuggerModel.ScopeChainEntr
   }
 
   object(): SDK.RemoteObject.RemoteObject {
-    return resolveScopeInObject(this.#debuggerScope, this.#debuggerWorkspaceBinding);
+    if (!this.#object) {
+      this.#object = resolveScopeInObject(this.#debuggerScope, this.#debuggerWorkspaceBinding);
+    }
+    return this.#object;
   }
 
   description(): string {
@@ -589,6 +638,8 @@ export class RemoteObject extends SDK.RemoteObject.RemoteObject {
   private readonly scope: SDK.DebuggerModel.ScopeChainEntry;
   private readonly object: SDK.RemoteObject.RemoteObject;
   readonly #debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding;
+  #allPropertiesPromise?: Promise<SDK.RemoteObject.GetPropertiesResult>;
+  #cachedWithPreview = false;
 
   constructor(scope: SDK.DebuggerModel.ScopeChainEntry,
               debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding) {
@@ -640,6 +691,18 @@ export class RemoteObject extends SDK.RemoteObject.RemoteObject {
 
   override async getAllProperties(accessorPropertiesOnly: boolean, generatePreview: boolean):
       Promise<SDK.RemoteObject.GetPropertiesResult> {
+    if (accessorPropertiesOnly) {
+      return await this.#resolveAllProperties(true, generatePreview);
+    }
+    if (!this.#allPropertiesPromise || (generatePreview && !this.#cachedWithPreview)) {
+      this.#cachedWithPreview = generatePreview;
+      this.#allPropertiesPromise = this.#resolveAllProperties(false, generatePreview);
+    }
+    return await this.#allPropertiesPromise;
+  }
+
+  async #resolveAllProperties(accessorPropertiesOnly: boolean,
+                              generatePreview: boolean): Promise<SDK.RemoteObject.GetPropertiesResult> {
     const allProperties = await this.object.getAllProperties(accessorPropertiesOnly, generatePreview);
     const {variableMapping} = await resolveDebuggerScope(this.scope, this.#debuggerWorkspaceBinding);
 
@@ -654,6 +717,8 @@ export class RemoteObject extends SDK.RemoteObject.RemoteObject {
 
   override async setPropertyValue(argumentName: string|Protocol.Runtime.CallArgument, value: string):
       Promise<string|undefined> {
+    this.#allPropertiesPromise = undefined;
+    this.#cachedWithPreview = false;
     const {variableMapping} = await resolveDebuggerScope(this.scope, this.#debuggerWorkspaceBinding);
 
     let name;
@@ -674,6 +739,8 @@ export class RemoteObject extends SDK.RemoteObject.RemoteObject {
   }
 
   override async deleteProperty(name: Protocol.Runtime.CallArgument): Promise<string|undefined> {
+    this.#allPropertiesPromise = undefined;
+    this.#cachedWithPreview = false;
     return await this.object.deleteProperty(name);
   }
 
@@ -711,8 +778,8 @@ export class RemoteObject extends SDK.RemoteObject.RemoteObject {
  * start or if the function scope does not start with a left paren (e.g., arrow
  * function with one parameter), the resolution returns null.
  **/
-async function getFunctionNameFromScopeStart(
-    script: SDK.Script.Script, lineNumber: number, columnNumber: number): Promise<string|null> {
+async function getFunctionNameFromScopeStart(script: SDK.Script.Script, rawLineNumber: number,
+                                             rawColumnNumber: number): Promise<string|null> {
   // To reduce the overhead of resolving function names,
   // we check for source maps first and immediately leave
   // this function if the script doesn't have a sourcemap.
@@ -720,6 +787,11 @@ async function getFunctionNameFromScopeStart(
   if (!sourceMap) {
     return null;
   }
+
+  // The source map and the script text are relative to the start of the script, whereas
+  // raw V8 positions in inline scripts are relative to the start of the document.
+  const {lineNumber, columnNumber} =
+      script.rawLocationToRelativeLocation({lineNumber: rawLineNumber, columnNumber: rawColumnNumber});
 
   const scopeName = sourceMap.findOriginalFunctionName({line: lineNumber, column: columnNumber});
   if (scopeName !== null) {

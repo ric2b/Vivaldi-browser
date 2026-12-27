@@ -17,10 +17,9 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
-#include "components/autofill/core/browser/autofill_type.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_component.h"
-#include "components/autofill/core/browser/data_model/data_model_utils.h"
+#include "components/autofill/core/browser/data_model/data_model_util.h"
 #include "components/autofill/core/browser/data_model/form_group.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/geo/autofill_country.h"
@@ -31,10 +30,9 @@ namespace autofill {
 
 namespace {
 
-// Returns the region code for this phone number, which is an ISO 3166 2-letter
-// country code.  The returned value is based on the `profile`; if the `profile`
-// does not have a country code associated with it, falls back to the country
-// code corresponding to the `app_locale`.
+// Returns the region code for `profile`, which is an ISO 3166 2-letter country
+// code. If the `profile` does not have a country code associated with it, falls
+// back to the country code corresponding to the `app_locale`.
 std::string GetRegion(const AutofillProfile& profile,
                       std::string_view app_locale) {
   std::u16string country_code = profile.GetRawInfo(ADDRESS_HOME_COUNTRY);
@@ -52,6 +50,8 @@ PhoneNumber::PhoneNumber(const PhoneNumber& number) : profile_(nullptr) {
   *this = number;
 }
 
+PhoneNumber::PhoneNumber(PhoneNumber&& number) noexcept = default;
+
 PhoneNumber::~PhoneNumber() = default;
 
 PhoneNumber& PhoneNumber::operator=(const PhoneNumber& number) {
@@ -63,6 +63,8 @@ PhoneNumber& PhoneNumber::operator=(const PhoneNumber& number) {
   cached_parsed_phone_ = number.cached_parsed_phone_;
   return *this;
 }
+
+PhoneNumber& PhoneNumber::operator=(PhoneNumber&& number) noexcept = default;
 
 bool PhoneNumber::operator==(const PhoneNumber& other) const {
   if (this == &other)
@@ -177,9 +179,8 @@ void PhoneNumber::GetMatchingTypes(std::u16string_view text,
 //   (650)2345678 -> 6502345678
 //   1-800-FLOWERS -> 18003569377
 // If the phone cannot be normalized, returns the stored value verbatim.
-std::u16string PhoneNumber::GetInfo(const AutofillType& autofill_type,
+std::u16string PhoneNumber::GetInfo(FieldType type,
                                     std::string_view app_locale) const {
-  FieldType type = autofill_type.GetAddressType();
   UpdateCacheIfNeeded(app_locale);
 
   // When the phone number autofill has stored cannot be normalized, it
@@ -290,11 +291,11 @@ std::u16string PhoneNumber::GetInfo(const AutofillType& autofill_type,
   }
 }
 
-bool PhoneNumber::SetInfoWithVerificationStatus(const AutofillType& type,
+bool PhoneNumber::SetInfoWithVerificationStatus(FieldType type,
                                                 std::u16string_view value,
                                                 std::string_view app_locale,
                                                 VerificationStatus status) {
-  SetRawInfoWithVerificationStatus(type.GetAddressType(), value, status);
+  SetRawInfoWithVerificationStatus(type, value, status);
 
   if (number_.empty()) {
     return true;
@@ -413,8 +414,9 @@ std::optional<std::u16string> PhoneNumber::PhoneCombineHelper::GetRegionCode()
         i18n::PhoneObject(number, std::string(kUnknownRegion),
                           /*infer_country_code=*/false)
             .region();
-    return region.empty() ? std::nullopt
-                          : std::optional(base::UTF8ToUTF16(region));
+    return region.empty() || region == kUnknownRegion
+               ? std::nullopt
+               : std::optional(base::UTF8ToUTF16(region));
   };
 
   // Prefer using the whole phone number over separate number components if

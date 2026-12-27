@@ -9,9 +9,12 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/contextual_search/contextual_search_service_factory.h"
+#include "chrome/browser/contextual_search/contextual_search_web_contents_helper.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
 #include "chrome/browser/contextual_tasks/entry_point_eligibility_manager.h"
 #include "chrome/browser/lens/core/mojom/geometry.mojom.h"
 #include "chrome/browser/profiles/profile.h"
@@ -39,11 +42,14 @@
 #include "chrome/browser/ui/tabs/public/tab_features.h"
 #include "chrome/browser/ui/webui/util/image_util.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
+#include "components/contextual_search/contextual_search_service.h"
+#include "components/contextual_search/contextual_search_session_handle.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/lens/lens_features.h"
 #include "components/lens/lens_overlay_permission_utils.h"
 #include "components/lens/lens_url_utils.h"
 #include "components/omnibox/browser/autocomplete_match_type.h"
+#include "components/omnibox/common/omnibox_features.h"
 #include "components/optimization_guide/content/browser/page_context_eligibility.h"
 #include "components/prefs/pref_service.h"
 #include "skia/ext/codec_utils.h"
@@ -103,6 +109,8 @@ bool UseNonBlockingPrivacyNotice(
           invocation_source == lens::LensOverlayInvocationSource::kOmnibox ||
           invocation_source ==
               lens::LensOverlayInvocationSource::kOmniboxPageAction ||
+          invocation_source ==
+              lens::LensOverlayInvocationSource::kOmniboxPopupButton ||
           invocation_source ==
               lens::LensOverlayInvocationSource::kHomeworkActionChip ||
           invocation_source ==
@@ -226,7 +234,7 @@ void LensSearchController::OpenLensOverlay(
         /*additional_query_parameters=*/{},
         // TODO(crbug.com/432490312): Match type here is likely not ideal.
         // Investigate removing match type from this function.
-        AutocompleteMatchType::Type::SEARCH_SUGGEST,
+        omnibox::AutocompleteMatchType::kSearchSuggest,
         /*is_zero_prefix_suggestion=*/false,
         /*suppress_contextualization=*/false);
     return;
@@ -288,6 +296,21 @@ void LensSearchController::OpenLensOverlayInCurrentSession() {
     return;
   }
 
+  // If the current tab origin does not match the session origin, do not allow
+  // opening the overlay in this session.
+  if (!IsCurrentTabSameOrigin()) {
+    return;
+  }
+
+  auto invocation_source = lens_session_metrics_logger_->GetInvocationSource();
+  if (!RunLensEligibilityChecks(
+          invocation_source,
+          base::BindRepeating(
+              &LensSearchController::OpenLensOverlayInCurrentSession,
+              weak_ptr_factory_.GetWeakPtr()))) {
+    return;
+  }
+
   // If the overlay was already initialized, but hidden, reshow the overlay.
   if (lens_overlay_controller_->state() ==
       LensOverlayController::State::kHidden) {
@@ -296,8 +319,7 @@ void LensSearchController::OpenLensOverlayInCurrentSession() {
   }
 
   // Otherwise, the overlay must be fully closed. Open the overlay as normal.
-  lens_overlay_controller_->ShowUI(
-      lens_session_metrics_logger_->GetInvocationSource());
+  lens_overlay_controller_->ShowUI(invocation_source);
 }
 
 void LensSearchController::StartContextualization(
@@ -323,15 +345,20 @@ void LensSearchController::StartContextualization(
 void LensSearchController::IssueContextualSearchRequest(
     lens::LensOverlayInvocationSource invocation_source,
     const GURL& destination_url,
-    AutocompleteMatchType::Type match_type,
-    bool is_zero_prefix_suggestion) {
-  // This method should only be used by the omnibox flows.
+    omnibox::AutocompleteMatchType match_type,
+    bool is_zero_prefix_suggestion,
+    bool grant_session_permission) {
+  // This method should only be used by the contextual and omnibox flows.
   // There is no dependency on the omnibox, so this check is solely to ensure a
   // new flow is not accidentally added.
   CHECK(invocation_source ==
             lens::LensOverlayInvocationSource::kOmniboxContextualSuggestion ||
         invocation_source ==
-            lens::LensOverlayInvocationSource::kOmniboxContextualQuery);
+            lens::LensOverlayInvocationSource::kOmniboxContextualQuery ||
+        invocation_source ==
+            lens::LensOverlayInvocationSource::kOmniboxPageAction ||
+        invocation_source ==
+            lens::LensOverlayInvocationSource::kContentAreaContextMenuPage);
 
   std::string query_text =
       lens::ExtractTextQueryParameterValue(destination_url);
@@ -340,16 +367,18 @@ void LensSearchController::IssueContextualSearchRequest(
 
   IssueTextSearchRequest(
       invocation_source, query_text, additional_query_parameters, match_type,
-      is_zero_prefix_suggestion, /*suppress_contextualization=*/false);
+      is_zero_prefix_suggestion, /*suppress_contextualization=*/false,
+      grant_session_permission);
 }
 
 void LensSearchController::IssueTextSearchRequest(
     lens::LensOverlayInvocationSource invocation_source,
     std::string query_text,
     std::map<std::string, std::string> additional_query_parameters,
-    AutocompleteMatchType::Type match_type,
+    omnibox::AutocompleteMatchType match_type,
     bool is_zero_prefix_suggestion,
-    bool suppress_contextualization) {
+    bool suppress_contextualization,
+    bool grant_session_permission) {
   // If the eligibility checks fail, do not procced with opening any UI.
   if (!RunLensEligibilityChecks(
           invocation_source,
@@ -357,13 +386,15 @@ void LensSearchController::IssueTextSearchRequest(
               &LensSearchController::IssueTextSearchRequest,
               weak_ptr_factory_.GetWeakPtr(), invocation_source, query_text,
               additional_query_parameters, match_type,
-              is_zero_prefix_suggestion, suppress_contextualization))) {
+              is_zero_prefix_suggestion, suppress_contextualization,
+              grant_session_permission))) {
     return;
   }
 
   if (IsOff()) {
     // If the state is off, the Lens sessions needs to be initialized.
-    StartLensSession(invocation_source, suppress_contextualization);
+    StartLensSession(invocation_source, suppress_contextualization,
+                     grant_session_permission);
   }
 
   // If routing to contextual tasks, ignore fetching context via the Lens
@@ -374,7 +405,7 @@ void LensSearchController::IssueTextSearchRequest(
     if (is_zero_prefix_suggestion) {
       lens_selection_type = lens::MULTIMODAL_SUGGEST_ZERO_PREFIX;
     } else if (match_type ==
-               AutocompleteMatchType::Type::SEARCH_WHAT_YOU_TYPED) {
+               omnibox::AutocompleteMatchType::kSearchWhatYouTyped) {
       lens_selection_type = lens::MULTIMODAL_SEARCH;
     } else {
       lens_selection_type = lens::MULTIMODAL_SUGGEST_TYPEAHEAD;
@@ -393,6 +424,65 @@ void LensSearchController::IssueTextSearchRequest(
       is_zero_prefix_suggestion, invocation_source);
 }
 
+void LensSearchController::StartZeroStateSessionInSidePanel(
+    omnibox::ChromeAimEntryPoint entry_point,
+    lens::LensOverlayInvocationSource invocation_source,
+    bool open_lens_overlay) {
+  if (!tab_ || !tab_->GetContents() || !tab_->GetBrowserWindowInterface()) {
+    return;
+  }
+
+  content::WebContents* web_contents = tab_->GetContents();
+  BrowserWindowInterface* bwi = tab_->GetBrowserWindowInterface();
+  auto* ui_service =
+      contextual_tasks::ContextualTasksUiServiceFactory::GetForBrowserContext(
+          bwi->GetProfile());
+  if (!ui_service) {
+    return;
+  }
+
+  GURL creation_url = ui_service->GetDefaultAiPageUrl();
+  auto* tab_helper =
+      ContextualSearchWebContentsHelper::GetOrCreateForWebContents(
+          web_contents);
+  std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
+      session_handle = tab_helper->TakeSessionHandle();
+
+  if (!session_handle) {
+    auto* contextual_search_service =
+        ContextualSearchServiceFactory::GetForProfile(bwi->GetProfile());
+    if (contextual_search_service) {
+      session_handle = contextual_search_service->CreateSession(
+          contextual_tasks::CreateQueryControllerConfigParams(),
+          // TODO (crbug.com/554084129) - Update
+          // toContextualSearchSource::kOmnibox or something new to decouple
+          // from lens.
+          contextual_search::ContextualSearchSource::kLens, invocation_source);
+    }
+  }
+
+  // Verify enterprise content sharing settings for the session. This is
+  // required before ContextualSearchSessionHandle::CreateContextToken() can
+  // be called (e.g., when Lens Overlay calls this handle concurrently).
+  if (session_handle) {
+    session_handle->CheckSearchContentSharingSettings(
+        bwi->GetProfile()->GetPrefs());
+  }
+
+  if (open_lens_overlay) {
+    // Concurrently launch the Lens Overlay alongside the side panel
+    // opening.
+    OpenLensOverlay(invocation_source);
+  } else {
+    SetInvocationSource(invocation_source);
+  }
+
+  contextual_tasks::StartTaskUiOptions options;
+  options.entry_point = entry_point;
+
+  ui_service->StartTaskUiInSidePanel(bwi, tab_, creation_url,
+                                     std::move(session_handle), options);
+}
 
 void LensSearchController::CloseLensAsync(
     lens::LensOverlayDismissalSource dismissal_source) {
@@ -416,7 +506,7 @@ void LensSearchController::CloseLensAsync(
   // Close the side panel if it is showing. This provides a smooth closing
   // animation.
   auto* const side_panel_ui =
-      tab_->GetBrowserWindowInterface()->GetFeatures().side_panel_ui();
+      SidePanelUI::From(tab_->GetBrowserWindowInterface());
   CHECK(side_panel_ui);
   if (state_ == State::kActive &&
       side_panel_ui->IsSidePanelEntryShowing(
@@ -551,7 +641,8 @@ tabs::TabInterface* LensSearchController::GetTabInterface() {
 }
 
 const GURL& LensSearchController::GetPageURL() const {
-  if (lens::CanSharePageURLWithLensOverlay(pref_service_)) {
+  if (lens::CanSharePageURLWithLensOverlay(pref_service_) &&
+      IsCurrentTabSameOrigin()) {
     return tab_->GetContents()->GetVisibleURL();
   }
   return GURL::EmptyGURL();
@@ -560,7 +651,8 @@ const GURL& LensSearchController::GetPageURL() const {
 std::optional<std::string> LensSearchController::GetPageTitle() {
   std::optional<std::string> page_title;
   content::WebContents* active_web_contents = tab_->GetContents();
-  if (lens::CanSharePageTitleWithLensOverlay(sync_service_, pref_service_)) {
+  if (lens::CanSharePageTitleWithLensOverlay(sync_service_, pref_service_) &&
+      IsCurrentTabSameOrigin()) {
     page_title = std::make_optional<std::string>(
         base::UTF16ToUTF8(active_web_contents->GetTitle()));
   }
@@ -789,9 +881,16 @@ bool LensSearchController::ShouldEnableContextualTasksRouting(
 
 void LensSearchController::StartLensSession(
     lens::LensOverlayInvocationSource invocation_source,
-    bool suppress_contextualization) {
+    bool suppress_contextualization,
+    bool grant_session_permission) {
   state_ = State::kInitializing;
   invocation_source_ = invocation_source;
+
+  content::WebContents* contents = tab_->GetContents();
+  session_origin_ =
+      contents && contents->GetPrimaryMainFrame()
+          ? contents->GetPrimaryMainFrame()->GetLastCommittedOrigin()
+          : url::Origin();
 
   should_route_to_contextual_tasks_ =
       ShouldEnableContextualTasksRouting(invocation_source);
@@ -799,6 +898,10 @@ void LensSearchController::StartLensSession(
   // Create the query controller to be used for the current invocation.
   CHECK(!lens_overlay_query_controller_);
   lens_overlay_query_controller_ = CreateLensQueryController(invocation_source);
+  if (grant_session_permission) {
+    lens_overlay_query_controller_->GrantPermissionForSession();
+  }
+
   query_router_ = CreateLensQueryFlowRouter();
   query_router_->SetSuggestInputsReadyCallback(
       base::BindRepeating(&LensSearchController::OnSuggestInputsReady,
@@ -849,6 +952,15 @@ bool LensSearchController::RunLensEligibilityChecks(
     return true;
   }
 
+  // If the Ask Google flag and param are enabled, omnibox contextual
+  // suggestions should bypass the permission bubble.
+  if (invocation_source ==
+          lens::LensOverlayInvocationSource::kOmniboxContextualSuggestion &&
+      base::FeatureList::IsEnabled(omnibox::kWebUIOmniboxAskGAboutThisPage) &&
+      omnibox::kAskGBypassPrivacyNotice.Get()) {
+    return true;
+  }
+
   // If the user hasn't granted permission, request user permission before
   // showing the UI.
   if (!lens::CanSharePageScreenshotWithLensOverlay(pref_service_) ||
@@ -885,6 +997,10 @@ void LensSearchController::NotifyOverlayOpened() {
 void LensSearchController::OnThumbnailProcessed(
     bool is_region_selection,
     const std::string& thumbnail_uri) {
+  if (!IsCurrentTabSameOrigin()) {
+    return;
+  }
+
   if (should_route_to_contextual_tasks()) {
     // This function returns full viewport thumbnails and region selection
     // thumbnails. Only region search selections should trigger the thumbnail
@@ -934,6 +1050,7 @@ void LensSearchController::CloseLensPart2(
   // Record end of session metrics.
   lens_session_metrics_logger_->RecordEndOfSessionMetrics(dismissal_source);
 
+  session_origin_ = url::Origin();
   state_ = State::kOff;
 }
 
@@ -1058,7 +1175,7 @@ void LensSearchController::HandlePageContentUploadProgress(uint64_t position,
 void LensSearchController::HandleThumbnailCreatedBitmap(
     const SkBitmap& thumbnail) {
   if (!lens::features::GetVisualSelectionUpdatesEnableCsbThumbnail() ||
-      thumbnail.drawsNothing()) {
+      thumbnail.drawsNothing() || !IsCurrentTabSameOrigin()) {
     return;
   }
 
@@ -1194,4 +1311,17 @@ void LensSearchController::WillDetach(tabs::TabInterface* tab,
 
 Profile* LensSearchController::GetProfile() {
   return Profile::FromBrowserContext(tab_->GetContents()->GetBrowserContext());
+}
+
+bool LensSearchController::IsCurrentTabSameOrigin() const {
+  if (state_ == State::kOff || !tab_) {
+    return false;
+  }
+  content::WebContents* contents = tab_->GetContents();
+  if (!contents || !contents->GetPrimaryMainFrame()) {
+    return false;
+  }
+  return contents->GetPrimaryMainFrame()
+      ->GetLastCommittedOrigin()
+      .IsSameOriginWith(session_origin_);
 }

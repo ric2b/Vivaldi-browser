@@ -4,21 +4,33 @@
 
 #include "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h"
 
-// clang-format off
-#include "base/test/scoped_feature_list.h"
 #include <windows.h>
-// clang-format on
 
 #include <oleacc.h>
+#include <wrl/client.h>
 
+#include <memory>
+#include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/functional/function_ref.h"
+#include "base/run_loop.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/test/scoped_feature_list.h"
+#include "base/threading/platform_thread.h"
 #include "base/win/windows_version.h"
+#include "ui/accessibility/platform/ax_fragment_root_win.h"
+#include "ui/accessibility/platform/ax_platform_node_delegate.h"
 #include "ui/accessibility/platform/ax_platform_node_win.h"
 #include "ui/accessibility/platform/ax_system_caret_win.h"
+#include "ui/aura/window.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/test/desktop_window_tree_host_win_test_api.h"
 #include "ui/views/test/widget_test.h"
+#include "ui/views/view.h"
 #include "ui/views/views_features.h"
+#include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/win/hwnd_message_handler.h"
 
@@ -395,6 +407,621 @@ TEST_F(DesktopWindowTreeHostWinTest, IsInNativeMoveResizeLoopAcrossWindows) {
   ::SendMessage(hwnd_a, WM_EXITMENULOOP, FALSE, 0);
   EXPECT_FALSE(host_a->IsInNativeMoveResizeLoop());
   EXPECT_FALSE(host_b->IsInNativeMoveResizeLoop());
+}
+
+// The native size/move modal loop is already on the stack once WM_ENTERSIZEMOVE
+// has been delivered, but no WM_SIZING/WM_MOVING arrives until the user moves
+// the mouse. That loop pumps application tasks (including Mojo IPCs from
+// renderers), so IsInNativeMoveResizeLoop() must already report true at
+// WM_ENTERSIZEMOVE. Otherwise a task running in the gap sees false and can
+// start an OS-level drag while the user is holding a resize border.
+TEST_F(DesktopWindowTreeHostWinTest, IsInNativeMoveResizeLoopOnEnterSizeMove) {
+  Widget widget;
+  widget.Init(CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                           Widget::InitParams::TYPE_WINDOW));
+  widget.Show();
+
+  DesktopWindowTreeHostWin* host = static_cast<DesktopWindowTreeHostWin*>(
+      widget.GetNativeWindow()->GetHost());
+  EXPECT_FALSE(host->IsInNativeMoveResizeLoop());
+
+  HWND hwnd = widget.GetNativeWindow()->GetHost()->GetAcceleratedWidget();
+
+  // The user has pressed the mouse on a resize border. Windows has entered the
+  // modal loop, but the mouse has not moved yet.
+  ::SendMessage(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+  EXPECT_TRUE(host->IsInNativeMoveResizeLoop());
+
+  // The user now drags, producing the first WM_SIZING.
+  RECT rect = {};
+  ::GetWindowRect(hwnd, &rect);
+  ::SendMessage(hwnd, WM_SIZING, WMSZ_RIGHT, reinterpret_cast<LPARAM>(&rect));
+  EXPECT_TRUE(host->IsInNativeMoveResizeLoop());
+
+  ::SendMessage(hwnd, WM_EXITSIZEMOVE, 0, 0);
+  EXPECT_FALSE(host->IsInNativeMoveResizeLoop());
+}
+
+namespace {
+
+DWORD GetExpectedExclusionAffinity() {
+  return (base::win::GetVersion() >= base::win::Version::WIN10_20H1)
+             ? static_cast<DWORD>(WDA_EXCLUDEFROMCAPTURE)
+             : static_cast<DWORD>(WDA_MONITOR);
+}
+
+// Helper to initialize and show a widget with simulated local session for
+// consistent capture exclusion testing.
+HWND InitTestWidget(Widget& widget,
+                    Widget::InitParams params,
+                    bool exclude_capture = false) {
+  widget.Init(std::move(params));
+  auto* host = static_cast<DesktopWindowTreeHostWin*>(
+      widget.GetNativeWindow()->GetHost());
+  DesktopWindowTreeHostWinTestApi host_api(host);
+  host_api.SetRemoteSessionForTesting(false);
+  if (exclude_capture) {
+    widget.SetExcludeFromScreenCapture(true);
+  }
+  widget.Show();
+  return host_api.GetHWND();
+}
+
+// Helper to find all active Win32 #32768 popup menu windows on the thread.
+std::vector<HWND> FindActivePopupMenuHWNDs() {
+  std::vector<HWND> hwnds;
+  ::EnumThreadWindows(
+      ::GetCurrentThreadId(),
+      [](HWND hwnd, LPARAM lParam) -> BOOL {
+        constexpr wchar_t kSystemMenuClassName[] = L"#32768";
+        wchar_t class_name[32];
+        const int len = ::GetClassName(hwnd, class_name, std::size(class_name));
+        if (len > 0 &&
+            std::wstring_view(class_name, static_cast<size_t>(len)) ==
+                kSystemMenuClassName) {
+          reinterpret_cast<std::vector<HWND>*>(lParam)->push_back(hwnd);
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&hwnds));
+  return hwnds;
+}
+
+// Helper to find the active Win32 #32768 popup menu window on the thread.
+HWND FindActivePopupMenuHWND() {
+  const std::vector<HWND> hwnds = FindActivePopupMenuHWNDs();
+  return hwnds.empty() ? nullptr : hwnds.front();
+}
+
+// Helper to verify that a child window inherits capture exclusion from its
+// parent and dynamically tracks updates when parent exclusion is toggled.
+void VerifyExclusionPropagation(Widget* parent_widget, HWND child_hwnd) {
+  SCOPED_TRACE("VerifyExclusionPropagation");
+  DWORD affinity = WDA_NONE;
+  EXPECT_TRUE(::GetWindowDisplayAffinity(child_hwnd, &affinity));
+  EXPECT_EQ(GetExpectedExclusionAffinity(), affinity);
+
+  // Verify dynamic downward propagation: when parent's capture exclusion is
+  // disabled, the child should also be updated immediately.
+  parent_widget->SetExcludeFromScreenCapture(false);
+  EXPECT_TRUE(::GetWindowDisplayAffinity(child_hwnd, &affinity));
+  EXPECT_EQ(static_cast<DWORD>(WDA_NONE), affinity);
+
+  // Toggling parent's capture exclusion back on should also propagate down.
+  parent_widget->SetExcludeFromScreenCapture(true);
+  EXPECT_TRUE(::GetWindowDisplayAffinity(child_hwnd, &affinity));
+  EXPECT_EQ(GetExpectedExclusionAffinity(), affinity);
+}
+
+// Helper to display a native popup menu modally, locate its Win32 #32768
+// window, execute a test callback, and dismiss the menu.
+void ShowTestPopupMenu(HWND hwnd, base::FunctionRef<void(HWND)> callback) {
+  struct Context {
+    base::FunctionRef<void(HWND)> callback;
+    bool callback_executed = false;
+  } context{callback};
+
+  // Use a thread-local pointer to bridge the C++ lambda into the Win32
+  // TIMERPROC callback for the duration of the synchronous modal loop.
+  static thread_local Context* g_context = nullptr;
+  g_context = &context;
+
+  // When tests run in parallel, another test process may steal foreground
+  // focus and cause TrackPopupMenu to dismiss prematurely. Retry if needed.
+  for (int attempt = 0; attempt < 5 && !context.callback_executed; ++attempt) {
+    ::BringWindowToTop(hwnd);
+    ::SetActiveWindow(hwnd);
+    ::SetForegroundWindow(hwnd);
+
+    // Use a thread timer (null HWND) to ensure timer messages are delivered
+    // directly during the modal TrackPopupMenu message loop.
+    UINT_PTR timer_id =
+        ::SetTimer(nullptr, 0, 10, [](HWND, UINT, UINT_PTR id, DWORD) {
+          if (!g_context || g_context->callback_executed) {
+            return;
+          }
+
+          if (HWND menu_hwnd = FindActivePopupMenuHWND()) {
+            // Manually pump Chromium's task queue to allow production PostTask
+            // to execute while inside this Win32 timer tick.
+            base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
+            base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+                FROM_HERE, run_loop.QuitClosure());
+            run_loop.Run();
+
+            g_context->callback_executed = true;
+            ::KillTimer(nullptr, id);
+            // Execute the callback outside of EnumThreadWindows to
+            // avoid nested EnumThreadWindows calls on the same
+            // thread when modifying widget capture exclusion inside
+            // the callback.
+            g_context->callback(menu_hwnd);
+            ::EndMenu();
+          }
+        });
+
+    HMENU menu = ::CreatePopupMenu();
+    ::AppendMenu(menu, MF_STRING, 1, L"Test Item");
+    ::TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NOANIMATION, 0, 0,
+                     0, hwnd, nullptr);
+    ::DestroyMenu(menu);
+    ::KillTimer(nullptr, timer_id);
+  }
+
+  EXPECT_TRUE(context.callback_executed);
+  g_context = nullptr;
+}
+
+// Helper to display a native popup menu with a submenu modally, locate both
+// Win32 #32768 windows, execute a test callback, and dismiss the menu.
+void ShowTestPopupMenuWithSubMenu(
+    HWND hwnd,
+    base::FunctionRef<void(const std::vector<HWND>&)> callback) {
+  struct Context {
+    base::FunctionRef<void(const std::vector<HWND>&)> callback;
+    bool callback_executed = false;
+    int tick_count = 0;
+  } context{callback};
+
+  static thread_local Context* g_context = nullptr;
+  g_context = &context;
+
+  // When tests run in parallel, another test process may steal foreground
+  // focus and cause TrackPopupMenu to dismiss prematurely. Retry if needed.
+  for (int attempt = 0; attempt < 5 && !context.callback_executed; ++attempt) {
+    g_context->tick_count = 0;
+
+    ::BringWindowToTop(hwnd);
+    ::SetActiveWindow(hwnd);
+    ::SetForegroundWindow(hwnd);
+
+    UINT_PTR timer_id =
+        ::SetTimer(nullptr, 0, 10, [](HWND, UINT, UINT_PTR id, DWORD) {
+          if (!g_context || g_context->callback_executed) {
+            return;
+          }
+
+          std::vector<HWND> hwnds = FindActivePopupMenuHWNDs();
+          if (hwnds.size() >= 2) {
+            // Manually pump Chromium's task queue to allow production PostTask
+            // to execute while inside this Win32 timer tick.
+            base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
+            base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+                FROM_HERE, run_loop.QuitClosure());
+            run_loop.Run();
+
+            g_context->callback_executed = true;
+            ::KillTimer(nullptr, id);
+            g_context->callback(hwnds);
+            ::EndMenu();
+          } else if (hwnds.size() == 1) {
+            // Send keystrokes on separate timer ticks to navigate into the
+            // submenu. VK_DOWN selects the item; VK_RIGHT expands the submenu.
+            const int step = g_context->tick_count++ % 4;
+            if (step == 0) {
+              ::PostMessage(hwnds[0], WM_KEYDOWN, VK_DOWN, 0);
+              ::PostMessage(hwnds[0], WM_KEYUP, VK_DOWN, 0);
+            } else if (step == 1) {
+              ::PostMessage(hwnds[0], WM_KEYDOWN, VK_RIGHT, 0);
+              ::PostMessage(hwnds[0], WM_KEYUP, VK_RIGHT, 0);
+            }
+          }
+        });
+
+    HMENU sub_menu = ::CreatePopupMenu();
+    ::AppendMenu(sub_menu, MF_STRING, 2, L"SubItem");
+    HMENU menu = ::CreatePopupMenu();
+    ::AppendMenu(menu, MF_POPUP | MF_STRING,
+                 reinterpret_cast<UINT_PTR>(sub_menu), L"SubMenu");
+    ::TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NOANIMATION, 0, 0,
+                     0, hwnd, nullptr);
+    ::DestroyMenu(menu);
+    ::KillTimer(nullptr, timer_id);
+  }
+
+  EXPECT_TRUE(context.callback_executed);
+  g_context = nullptr;
+}
+
+}  // namespace
+
+TEST_F(DesktopWindowTreeHostWinTest, ExcludeActiveSystemMenuFromCapture) {
+  Widget widget;
+  HWND hwnd =
+      InitTestWidget(widget,
+                     CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                  Widget::InitParams::TYPE_WINDOW),
+                     /*exclude_capture=*/true);
+
+  ShowTestPopupMenu(hwnd, [&](HWND menu_hwnd) {
+    DWORD affinity = WDA_NONE;
+    EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+    EXPECT_EQ(GetExpectedExclusionAffinity(), affinity);
+  });
+  widget.CloseNow();
+}
+
+TEST_F(DesktopWindowTreeHostWinTest, ExcludeActiveSystemSubMenuFromCapture) {
+  Widget widget;
+  HWND hwnd =
+      InitTestWidget(widget,
+                     CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                  Widget::InitParams::TYPE_WINDOW),
+                     /*exclude_capture=*/true);
+
+  ShowTestPopupMenuWithSubMenu(hwnd, [&](const std::vector<HWND>& hwnds) {
+    ASSERT_GE(hwnds.size(), 2u);
+    for (HWND menu_hwnd : hwnds) {
+      DWORD affinity = WDA_NONE;
+      EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+      EXPECT_EQ(GetExpectedExclusionAffinity(), affinity);
+    }
+  });
+  widget.CloseNow();
+}
+
+TEST_F(DesktopWindowTreeHostWinTest,
+       ExcludeActiveSystemSubMenuFromCaptureUpdate) {
+  Widget widget;
+  HWND hwnd =
+      InitTestWidget(widget,
+                     CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                  Widget::InitParams::TYPE_WINDOW),
+                     /*exclude_capture=*/false);
+
+  ShowTestPopupMenuWithSubMenu(hwnd, [&](const std::vector<HWND>& hwnds) {
+    ASSERT_GE(hwnds.size(), 2u);
+    for (HWND menu_hwnd : hwnds) {
+      DWORD affinity = WDA_NONE;
+      EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+      EXPECT_EQ(static_cast<DWORD>(WDA_NONE), affinity);
+    }
+
+    // Enable capture exclusion while sub menu is open.
+    widget.SetExcludeFromScreenCapture(true);
+    for (HWND menu_hwnd : hwnds) {
+      DWORD affinity = WDA_NONE;
+      EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+      EXPECT_EQ(GetExpectedExclusionAffinity(), affinity);
+    }
+
+    // Disable capture exclusion while sub menu is open.
+    widget.SetExcludeFromScreenCapture(false);
+    for (HWND menu_hwnd : hwnds) {
+      DWORD affinity = WDA_NONE;
+      EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+      EXPECT_EQ(static_cast<DWORD>(WDA_NONE), affinity);
+    }
+  });
+  widget.CloseNow();
+}
+
+TEST_F(DesktopWindowTreeHostWinTest, ExcludeActiveSystemMenuFromCaptureUpdate) {
+  Widget widget;
+  HWND hwnd =
+      InitTestWidget(widget,
+                     CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                  Widget::InitParams::TYPE_WINDOW),
+                     /*exclude_capture=*/false);
+
+  ShowTestPopupMenu(hwnd, [&](HWND menu_hwnd) {
+    DWORD affinity = WDA_NONE;
+    EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+    EXPECT_EQ(static_cast<DWORD>(WDA_NONE), affinity);
+
+    // Enable capture exclusion while menu is open.
+    widget.SetExcludeFromScreenCapture(true);
+    EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+    EXPECT_EQ(GetExpectedExclusionAffinity(), affinity);
+
+    // Disable capture exclusion while menu is open.
+    widget.SetExcludeFromScreenCapture(false);
+    EXPECT_TRUE(::GetWindowDisplayAffinity(menu_hwnd, &affinity));
+    EXPECT_EQ(static_cast<DWORD>(WDA_NONE), affinity);
+  });
+  widget.CloseNow();
+}
+
+TEST_F(DesktopWindowTreeHostWinTest, ExcludeOwnedWindowsFromCapture) {
+  Widget parent_widget;
+  HWND parent_hwnd =
+      InitTestWidget(parent_widget,
+                     CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                  Widget::InitParams::TYPE_WINDOW),
+                     /*exclude_capture=*/true);
+
+  // Create an owned/child top-level widget (like a bubble or menu).
+  Widget child_widget;
+  Widget::InitParams child_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_MENU);
+  child_params.parent = parent_widget.GetNativeWindow();
+  HWND child_hwnd = InitTestWidget(child_widget, std::move(child_params));
+
+  // Verify that the child window's Win32 owner is indeed the parent window.
+  EXPECT_EQ(parent_hwnd, ::GetWindow(child_hwnd, GW_OWNER));
+
+  VerifyExclusionPropagation(&parent_widget, child_hwnd);
+
+  child_widget.CloseNow();
+  parent_widget.CloseNow();
+}
+
+TEST_F(DesktopWindowTreeHostWinTest, ExcludeContextWindowsFromCapture) {
+  Widget parent_widget;
+  HWND parent_hwnd =
+      InitTestWidget(parent_widget,
+                     CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                  Widget::InitParams::TYPE_WINDOW),
+                     /*exclude_capture=*/true);
+
+  // Create a descendant aura::Window inside the parent widget (simulating a
+  // view or child window such as the search bar / FindBarHost).
+  auto* descendant_window =
+      new aura::Window(nullptr, aura::client::WINDOW_TYPE_CONTROL);
+  descendant_window->Init(ui::LAYER_NOT_DRAWN);
+  parent_widget.GetNativeWindow()->AddChild(descendant_window);
+
+  // Create a tooltip widget using params.context = descendant_window, exactly
+  // as corewm::TooltipAura does.
+  Widget tooltip_widget;
+  Widget::InitParams tooltip_params = CreateParams(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_TOOLTIP);
+  tooltip_params.context = descendant_window;
+  tooltip_params.force_software_compositing = true;
+  HWND tooltip_hwnd = InitTestWidget(tooltip_widget, std::move(tooltip_params));
+
+  // Verify that the tooltip window's Win32 owner is resolved to parent window.
+  EXPECT_EQ(parent_hwnd, ::GetWindow(tooltip_hwnd, GW_OWNER));
+
+  VerifyExclusionPropagation(&parent_widget, tooltip_hwnd);
+
+  tooltip_widget.CloseNow();
+  parent_widget.CloseNow();
+}
+
+TEST_F(DesktopWindowTreeHostWinTest, ContextTooltipAccessibilityTree) {
+  // HWND ownership: browser -> bubble -> tooltip. The context-created tooltip
+  // has no Widget parent and must not also appear directly under browser.
+  using Microsoft::WRL::ComPtr;
+  const auto root_delegate = [](Widget& widget) {
+    return ui::AXPlatformNode::FromNativeViewAccessible(
+               widget.GetRootView()->GetNativeViewAccessible())
+        ->GetDelegate();
+  };
+  const auto fragment = [](gfx::NativeViewAccessible accessible) {
+    ComPtr<IRawElementProviderFragment> result;
+    EXPECT_HRESULT_SUCCEEDED(accessible->QueryInterface(IID_PPV_ARGS(&result)));
+    return result;
+  };
+  const auto navigate = [](IRawElementProviderFragment* from,
+                           NavigateDirection direction) {
+    ComPtr<IRawElementProviderFragment> result;
+    EXPECT_HRESULT_SUCCEEDED(from->Navigate(direction, &result));
+    return result;
+  };
+
+  Widget browser;
+  HWND browser_hwnd = InitTestWidget(
+      browser, CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                            Widget::InitParams::TYPE_WINDOW));
+  auto* browser_root = root_delegate(browser);
+  const size_t browser_children = browser_root->GetChildCount();
+
+  Widget bubble;
+  auto bubble_params = CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                    Widget::InitParams::TYPE_BUBBLE);
+  bubble_params.native_widget = new DesktopNativeWidgetAura(&bubble);
+  bubble_params.bounds = gfx::Rect(100, 100, 200, 100);
+  bubble_params.parent = browser.GetNativeWindow();
+  HWND bubble_hwnd = InitTestWidget(bubble, std::move(bubble_params));
+  ASSERT_EQ(browser_hwnd, ::GetWindow(bubble_hwnd, GW_OWNER));
+  auto* bubble_root = root_delegate(bubble);
+  const size_t bubble_children = bubble_root->GetChildCount();
+
+  auto* descendant =
+      new aura::Window(nullptr, aura::client::WINDOW_TYPE_CONTROL);
+  descendant->Init(ui::LAYER_NOT_DRAWN);
+  bubble.GetNativeWindow()->AddChild(descendant);
+
+  Widget tooltip;
+  auto tooltip_params = CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                     Widget::InitParams::TYPE_TOOLTIP);
+  tooltip_params.context = descendant;
+  tooltip_params.force_software_compositing = true;
+  HWND tooltip_hwnd = InitTestWidget(tooltip, std::move(tooltip_params));
+  ASSERT_EQ(bubble_hwnd, ::GetWindow(tooltip_hwnd, GW_OWNER));
+  ASSERT_EQ(nullptr, tooltip.parent());
+  ASSERT_TRUE(
+      Widget::GetAllOwnedWidgets(browser.GetNativeView()).contains(&tooltip));
+
+  EXPECT_EQ(browser_children + 1, browser_root->GetChildCount());
+  EXPECT_EQ(bubble.GetRootView()->GetNativeViewAccessible(),
+            browser_root->ChildAtIndex(browser_children));
+  ASSERT_EQ(bubble_children + 1, bubble_root->GetChildCount());
+  EXPECT_EQ(tooltip.GetRootView()->GetNativeViewAccessible(),
+            bubble_root->ChildAtIndex(bubble_children));
+
+  auto browser_provider =
+      fragment(browser.GetRootView()->GetNativeViewAccessible());
+  auto bubble_provider =
+      fragment(bubble.GetRootView()->GetNativeViewAccessible());
+  auto* bubble_fragment_root =
+      ui::AXFragmentRootWin::GetForAcceleratedWidget(bubble_hwnd);
+  auto* tooltip_fragment_root =
+      ui::AXFragmentRootWin::GetForAcceleratedWidget(tooltip_hwnd);
+  ASSERT_NE(nullptr, bubble_fragment_root);
+  ASSERT_NE(nullptr, tooltip_fragment_root);
+  auto bubble_fragment =
+      fragment(bubble_fragment_root->GetNativeViewAccessible());
+  auto tooltip_fragment =
+      fragment(tooltip_fragment_root->GetNativeViewAccessible());
+  // Expected UIA path (ordinary view children omitted):
+  //   browser root view
+  //     bubble fragment root
+  //       bubble root view
+  //         tooltip fragment root
+  //           tooltip root view
+  EXPECT_EQ(
+      bubble_fragment.Get(),
+      navigate(browser_provider.Get(), NavigateDirection_LastChild).Get());
+  EXPECT_EQ(tooltip_fragment.Get(),
+            navigate(bubble_provider.Get(), NavigateDirection_LastChild).Get());
+  EXPECT_EQ(browser_provider.Get(),
+            navigate(bubble_fragment.Get(), NavigateDirection_Parent).Get());
+  EXPECT_EQ(bubble_provider.Get(),
+            navigate(tooltip_fragment.Get(), NavigateDirection_Parent).Get());
+  EXPECT_EQ(
+      nullptr,
+      navigate(bubble_fragment.Get(), NavigateDirection_NextSibling).Get());
+  EXPECT_EQ(
+      nullptr,
+      navigate(tooltip_fragment.Get(), NavigateDirection_NextSibling).Get());
+  auto previous =
+      navigate(tooltip_fragment.Get(), NavigateDirection_PreviousSibling);
+  ASSERT_NE(nullptr, previous.Get());
+  EXPECT_NE(tooltip_fragment.Get(), previous.Get());
+  EXPECT_EQ(tooltip_fragment.Get(),
+            navigate(previous.Get(), NavigateDirection_NextSibling).Get());
+
+  ASSERT_NE(browser.GetFocusManager(), bubble.GetFocusManager());
+  bubble.GetContentsView()->SetFocusBehavior(View::FocusBehavior::ALWAYS);
+  bubble.GetFocusManager()->SetFocusedView(bubble.GetContentsView());
+  EXPECT_EQ(browser_children + 1, browser_root->GetChildCount());
+  EXPECT_EQ(bubble_children + 1, bubble_root->GetChildCount());
+  EXPECT_EQ(browser_provider.Get(),
+            navigate(bubble_fragment.Get(), NavigateDirection_Parent).Get());
+  EXPECT_EQ(bubble_provider.Get(),
+            navigate(tooltip_fragment.Get(), NavigateDirection_Parent).Get());
+  bubble.GetFocusManager()->SetFocusedView(nullptr);
+
+  Widget sibling;
+  auto sibling_params = CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                     Widget::InitParams::TYPE_TOOLTIP);
+  sibling_params.context = descendant;
+  sibling_params.force_software_compositing = true;
+  InitTestWidget(sibling, std::move(sibling_params));
+  EXPECT_EQ(bubble_children + 2, bubble_root->GetChildCount());
+
+  // bubble -> sibling remains exposed; the cached hidden tooltip fragment
+  // must not claim a parent or navigate through that parent's child list.
+  tooltip.Hide();
+  EXPECT_EQ(bubble_children + 1, bubble_root->GetChildCount());
+  EXPECT_EQ(browser_children + 1, browser_root->GetChildCount());
+  EXPECT_EQ(nullptr,
+            navigate(tooltip_fragment.Get(), NavigateDirection_Parent).Get());
+  EXPECT_EQ(nullptr,
+            navigate(tooltip_fragment.Get(), NavigateDirection_PreviousSibling)
+                .Get());
+  EXPECT_EQ(
+      nullptr,
+      navigate(tooltip_fragment.Get(), NavigateDirection_NextSibling).Get());
+  sibling.CloseNow();
+  tooltip.Show();
+  EXPECT_EQ(bubble_children + 1, bubble_root->GetChildCount());
+  EXPECT_EQ(bubble_provider.Get(),
+            navigate(tooltip_fragment.Get(), NavigateDirection_Parent).Get());
+  tooltip.CloseNow();
+  EXPECT_EQ(bubble_children, bubble_root->GetChildCount());
+  bubble.CloseNow();
+  EXPECT_EQ(browser_children, browser_root->GetChildCount());
+  browser.CloseNow();
+}
+
+TEST_F(DesktopWindowTreeHostWinTest, NativeChildPopupAccessibilityPreserved) {
+  // Widget parenting: browser -> native_child -> tooltip.
+  // HWND ownership: browser -> tooltip; native_child shares browser's HWND.
+  Widget browser;
+  HWND browser_hwnd = InitTestWidget(
+      browser, CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                            Widget::InitParams::TYPE_WINDOW));
+  auto* browser_root = ui::AXPlatformNode::FromNativeViewAccessible(
+                           browser.GetRootView()->GetNativeViewAccessible())
+                           ->GetDelegate();
+  const size_t initial_children = browser_root->GetChildCount();
+  auto native_child = std::unique_ptr<Widget>(CreateChildNativeWidgetWithParent(
+      &browser, Widget::InitParams::CLIENT_OWNS_WIDGET));
+  native_child->Show();
+
+  Widget tooltip;
+  auto params = CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                             Widget::InitParams::TYPE_TOOLTIP);
+  params.parent = native_child->GetNativeWindow();
+  params.force_software_compositing = true;
+  HWND tooltip_hwnd = InitTestWidget(tooltip, std::move(params));
+  ASSERT_EQ(browser_hwnd, ::GetWindow(tooltip_hwnd, GW_OWNER));
+  ASSERT_EQ(native_child.get(), tooltip.parent());
+  ASSERT_FALSE(Widget::GetAllOwnedWidgets(native_child->GetNativeView())
+                   .contains(&tooltip));
+  // Preserve both native_child and tooltip in browser's root-view child list.
+  EXPECT_EQ(initial_children + 2, browser_root->GetChildCount());
+
+  tooltip.CloseNow();
+  native_child->CloseNow();
+  EXPECT_EQ(initial_children, browser_root->GetChildCount());
+  browser.CloseNow();
+}
+
+namespace {
+
+WNDPROC g_original_wndproc = nullptr;
+
+LRESULT CALLBACK DropWmDestroyWndProc(HWND hwnd,
+                                      UINT message,
+                                      WPARAM w_param,
+                                      LPARAM l_param) {
+  if (message == WM_DESTROY) {
+    // Drop WM_DESTROY to simulate anomalous window destruction (such as from
+    // third-party hooks or external subclassing) where WM_DESTROY is dropped
+    // before WM_NCDESTROY is delivered.
+    return 0;
+  }
+  return ::CallWindowProc(g_original_wndproc, hwnd, message, w_param, l_param);
+}
+
+}  // namespace
+
+// Verifies that when features::kHandleMissingWmDestroy is enabled, receiving
+// WM_NCDESTROY without a preceding WM_DESTROY is safely handled and does not
+// crash at CHECK(widget_destroying_handled_).
+TEST_F(DesktopWindowTreeHostWinTest, MissingWmDestroyDoesNotCrash) {
+  base::test::ScopedFeatureList feature_list(features::kHandleMissingWmDestroy);
+
+  Widget widget;
+  HWND widget_hwnd = InitTestWidget(
+      widget, CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                           Widget::InitParams::TYPE_WINDOW));
+
+  // Install a WndProc hook that intercepts and drops WM_DESTROY.
+  g_original_wndproc = reinterpret_cast<WNDPROC>(
+      ::SetWindowLongPtr(widget_hwnd, GWLP_WNDPROC,
+                         reinterpret_cast<LONG_PTR>(&DropWmDestroyWndProc)));
+  ASSERT_NE(g_original_wndproc, nullptr);
+
+  // Destroying the window sends WM_DESTROY (dropped by our hook) followed by
+  // WM_NCDESTROY. Ensure this cleanly destroys the widget without crashing.
+  ::DestroyWindow(widget_hwnd);
+  EXPECT_TRUE(widget.IsClosed());
+  g_original_wndproc = nullptr;
 }
 
 }  // namespace test

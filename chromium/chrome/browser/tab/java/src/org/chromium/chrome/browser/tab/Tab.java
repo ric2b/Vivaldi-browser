@@ -20,9 +20,11 @@ import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.tabmodel.TabModelType;
 import org.chromium.chrome.browser.ui.native_page.NativePage;
 import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.components.tabs.DetachReason;
+import org.chromium.components.tabs.TabAlert;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.NavigationHandle;
 import org.chromium.content_public.browser.WebContents;
@@ -241,6 +243,10 @@ public interface Tab extends TabLifecycle {
      */
     boolean isIncognitoBranded();
 
+    /** Returns the {@link TabModelType} of the tab model this tab is configured for. */
+    @TabModelType
+    int getTabModelType();
+
     /** Returns whether the {@link Tab} is currently showing an error page. */
     boolean isShowingErrorPage();
 
@@ -292,6 +298,9 @@ public interface Tab extends TabLifecycle {
      */
     LoadUrlResult loadUrl(LoadUrlParams params);
 
+    /** Opens a file chooser dialog for this tab. */
+    void openFile();
+
     /**
      * Discards the tab by saving its {@link WebContents} to an {@link WebContentsState} and
      * destroying the {@link WebContents}. If the tab is already frozen/discarded this is a no-op.
@@ -333,6 +342,20 @@ public interface Tab extends TabLifecycle {
     /** Stop the current navigation. */
     void stopLoading();
 
+    /**
+     * Sets whether the next {@code beforeunload} completion on this tab leaves the page open
+     * instead of letting Content close it.
+     *
+     * <p>A mark covers exactly one completion, and is dropped if none can arrive: the tab's {@link
+     * WebContents} goes away, its primary page changes, or the {@link WebContents} leaves this tab.
+     * A gone renderer is not one of those, because Content's {@code beforeunload} timeout still
+     * produces a completion for the mark to meet. Set it before dispatching {@code beforeunload}
+     * when the caller, rather than Content, decides whether the tab actually closes.
+     *
+     * <p>Does nothing when the tab has no {@link WebContents}: there is no dispatch to answer.
+     */
+    void setSuppressBeforeUnloadAutoClose(boolean suppress);
+
     /** Returns whether the Tab has requested a reload. */
     boolean needsReload();
 
@@ -369,6 +392,9 @@ public interface Tab extends TabLifecycle {
      * Returns true if the {@link Tab} is in the main browser app (i.e. not a CCT, TWA, or WebApk).
      */
     boolean isTabInBrowser();
+
+    /** Returns true if the {@link Tab} is hosted in a popup window. */
+    boolean isTabInPopup();
 
     /**
      * Returns the last time this tab was shown or the time of its initialization if it wasn't yet
@@ -481,7 +507,19 @@ public interface Tab extends TabLifecycle {
      */
     void setIsPinned(boolean isPinned);
 
-    /** Returns the media state of the tab. */
+    /**
+     * Returns the active alert state for this tab, or {@link TabAlert#NONE} if no alert applies.
+     */
+    @TabAlert
+    int getAlertState();
+
+    /**
+     * Returns the media state of the tab.
+     *
+     * @deprecated Android is migrating from {@link MediaState} to {@link TabAlert}. Use {@link
+     *     #getAlertState()} instead.
+     */
+    @Deprecated
     @MediaState
     int getMediaState();
 
@@ -489,7 +527,9 @@ public interface Tab extends TabLifecycle {
      * Sets the media state of the tab.
      *
      * @param mediaState The {@link MediaState} of the tab.
+     * @deprecated Android is migrating from {@link MediaState} to {@link TabAlert}.
      */
+    @Deprecated
     void setMediaState(@MediaState int mediaState);
 
     /** Called when the tab is restored from the archived tab model. */
@@ -512,9 +552,6 @@ public interface Tab extends TabLifecycle {
      * TabDragStateData}. This exists as a convenience method for plumbing the data to native.
      */
     boolean isDragging();
-
-    /** Returns whether the tab has a TabInterfaceAndroid object. */
-    boolean hasTabInterfaceAndroid();
 
     /** Returns the supplier for whether the tab is currently being used for offscreen rendering. */
     NonNullObservableSupplier<Boolean> getIsOffscreenRenderingSupplier();

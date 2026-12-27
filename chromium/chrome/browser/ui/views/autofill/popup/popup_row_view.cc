@@ -351,12 +351,15 @@ bool PopupRowView::GetNeedsNotificationWhenVisibleBoundsChange() const {
 }
 
 void PopupRowView::OnVisibleBoundsChanged() {
-  if (GetVisibleBounds().size().GetArea() >=
+  if (GetVisibleBounds().size().GetArea() <
       size().GetArea() * kAcceptingGuardVisibleAreaPortion) {
+    // Row is not visible enough, do not allow user to accept the suggestion.
+    barrier_for_accepting_.reset();
+  } else if (!barrier_for_accepting_) {
+    // If the row was out of sight before, start timer to only accept
+    // suggestions after predefined delay has passed.
     barrier_for_accepting_ = NextIdleBarrier::CreateNextIdleBarrierWithDelay(
         AutofillSuggestionController::kIgnoreEarlyClicksOnSuggestionsDuration);
-  } else {
-    barrier_for_accepting_.reset();
   }
 }
 
@@ -380,7 +383,7 @@ void PopupRowView::SetSelectedCell(std::optional<CellType> new_cell) {
     return;
   }
 
-  if (new_cell == selected_cell_) {
+  if (new_cell == selected_cell_ || (new_cell && !IsSelectable())) {
     return;
   }
 
@@ -494,13 +497,15 @@ bool PopupRowView::HandleKeyPressEvent(
 
 bool PopupRowView::IsSelectable() const {
   return controller_ && line_number_ < controller_->GetLineCount() &&
-         !controller_->GetSuggestionAt(line_number_).HasDeactivatedStyle();
+         controller_->GetSuggestionAt(line_number_).IsSelectable();
 }
 
 bool PopupRowView::Accept(
     AutofillMetrics::SuggestionAcceptedMethod method) const {
   if (controller_ && IsViewVisibleEnough()) {
-    controller_->AcceptSuggestion(line_number_, method);
+    // The Desktop popup doesn't track if the application window is obscured at
+    // the moment.
+    controller_->AcceptSuggestion(line_number_, method, /*was_obscured=*/false);
     return true;
   }
   return false;

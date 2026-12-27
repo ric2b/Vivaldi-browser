@@ -20,9 +20,9 @@
 #import "components/autofill/core/browser/foundations/test_autofill_client.h"
 #import "components/autofill/core/browser/foundations/test_browser_autofill_manager.h"
 #import "components/autofill/core/browser/suggestions/suggestion_type.h"
-#import "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#import "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #import "components/autofill/core/common/autofill_features.h"
-#import "components/autofill/core/common/autofill_test_utils.h"
+#import "components/autofill/core/common/autofill_test_util.h"
 #import "components/autofill/core/common/form_data.h"
 #import "components/autofill/core/common/form_data_test_api.h"
 #import "components/autofill/core/common/form_field_data.h"
@@ -369,6 +369,9 @@ class SharedPasswordControllerTest : public PlatformTest {
   SharedPasswordController* controller_;
 };
 
+// TODO(crbug.com/566740556): Refactor to avoid invoking completion handlers
+// inside `[OCMArg checkWithBlock:]` in test body.
+
 TEST_F(SharedPasswordControllerTest,
        PasswordManagerIsNotNotifiedAboutHeuristicsPredictions) {
   auto web_frame =
@@ -612,8 +615,8 @@ TEST_F(SharedPasswordControllerTest,
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:@"text"
-                  type:@"focus"
+             fieldType:FieldType::kText
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -653,8 +656,9 @@ TEST_F(SharedPasswordControllerTest, ReturnsNoSuggestionsIfNoneAreAvailable) {
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:kObfuscatedFieldType  // Ensures this is a password form.
-                  type:@"focus"
+             fieldType:FieldType::kObfuscated  // Ensures this is a password
+                                               // form.
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -694,8 +698,9 @@ TEST_F(SharedPasswordControllerTest, ReturnsNoSuggestionsIfFrameDestroyed) {
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:kObfuscatedFieldType  // Ensures this is a password form.
-                  type:@"focus"
+             fieldType:FieldType::kObfuscated  // Ensures this is a password
+                                               // form.
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -722,8 +727,9 @@ TEST_F(SharedPasswordControllerTest, ReturnsSuggestionsIfAvailable) {
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:kObfuscatedFieldType  // Ensures this is a password form.
-                  type:@"focus"
+             fieldType:FieldType::kObfuscated  // Ensures this is a password
+                                               // form.
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -790,8 +796,8 @@ TEST_F(SharedPasswordControllerTest,
         formRendererID:autofill::FormRendererId(1)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(2)
-             fieldType:kObfuscatedFieldType
-                  type:@"focus"
+             fieldType:FieldType::kObfuscated
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -847,8 +853,9 @@ TEST_F(SharedPasswordControllerTest,
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:kObfuscatedFieldType  // Ensures this is a password form.
-                  type:@"focus"
+             fieldType:FieldType::kObfuscated  // Ensures this is a password
+                                               // form.
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -1259,9 +1266,9 @@ TEST_F(SharedPasswordControllerTest, TriggerPasswordGeneration) {
   base::HistogramTester histogram_tester;
   autofill::FormActivityParams params;
   params.form_renderer_id = autofill::FormRendererId(0);
-  params.field_type = "password";
+  params.field_type = autofill::FormActivityParams::FieldType::kObfuscated;
   params.field_renderer_id = autofill::FieldRendererId(1);
-  params.type = "focus";
+  params.type = ActivityType::kFocus;
   params.input_missing = false;
 
   auto web_frame = web::FakeWebFrame::Create("frame-id", /*is_main_frame=*/true,
@@ -1380,9 +1387,9 @@ TEST_F(SharedPasswordControllerTest, TriggerPasswordGeneration_Proactively) {
 TEST_F(SharedPasswordControllerTest, LastFocusedFieldData) {
   autofill::FormActivityParams params;
   params.form_renderer_id = autofill::FormRendererId(0);
-  params.field_type = "password";
+  params.field_type = autofill::FormActivityParams::FieldType::kObfuscated;
   params.field_renderer_id = autofill::FieldRendererId(1);
-  params.type = "focus";
+  params.type = ActivityType::kFocus;
   params.input_missing = true;
 
   auto web_frame = web::FakeWebFrame::Create("frame-id", /*is_main_frame=*/true,
@@ -1427,7 +1434,7 @@ TEST_F(SharedPasswordControllerTest,
                                  completionHandler:mock_completion_handler]);
 
   autofill::FormActivityParams params;
-  params.type = "form_changed";
+  params.type = ActivityType::kFormChanged;
   [controller_ webState:&web_state_
       didRegisterFormActivity:params
                       inFrame:frame];
@@ -1541,8 +1548,8 @@ TEST_F(SharedPasswordControllerTestWithRealSuggestionHelper,
         formRendererID:form.renderer_id()
        fieldIdentifier:SysUTF16ToNSString(form.fields()[0].name())
        fieldRendererID:form.fields()[0].renderer_id()
-             fieldType:@"text"
-                  type:@"focus"
+             fieldType:FieldType::kText
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -1612,8 +1619,8 @@ TEST_F(SharedPasswordControllerTestWithRealSuggestionHelper,
             formRendererID:form.renderer_id()
            fieldIdentifier:SysUTF16ToNSString(form.fields()[0].name())
            fieldRendererID:form.fields()[0].renderer_id()
-                 fieldType:@"text"
-                      type:@"focus"
+                 fieldType:FieldType::kText
+                      type:ActivityType::kFocus
                 typedValue:@""
                    frameID:kTestFrameID
               onlyPassword:NO];
@@ -1640,8 +1647,8 @@ TEST_F(SharedPasswordControllerTestWithRealSuggestionHelper,
             formRendererID:form.renderer_id()
            fieldIdentifier:SysUTF16ToNSString(form.fields()[1].name())
            fieldRendererID:form.fields()[1].renderer_id()
-                 fieldType:kObfuscatedFieldType
-                      type:@"focus"
+                 fieldType:FieldType::kObfuscated
+                      type:ActivityType::kFocus
                 typedValue:@""
                    frameID:kTestFrameID
               onlyPassword:NO];
@@ -1719,8 +1726,8 @@ TEST_F(SharedPasswordControllerTestWithRealSuggestionHelper,
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:kObfuscatedFieldType
-                  type:@"focus"
+             fieldType:FieldType::kObfuscated
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -1846,8 +1853,8 @@ TEST_F(SharedPasswordControllerTest,
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:@"text"
-                  type:@"focus"
+             fieldType:FieldType::kText
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -1892,8 +1899,8 @@ TEST_F(SharedPasswordControllerTest,
         formRendererID:autofill::FormRendererId(0)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(1)
-             fieldType:@"text"
-                  type:@"focus"
+             fieldType:FieldType::kText
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:kTestFrameID
           onlyPassword:NO];
@@ -1956,7 +1963,7 @@ TEST_F(SharedPasswordControllerTest,
   web_frames_manager_->AddWebFrame(std::move(web_frame));
 
   autofill::FormActivityParams params;
-  params.type = "form_changed";
+  params.type = ActivityType::kFormChanged;
 
   OCMExpect([form_helper_ findPasswordFormsInFrame:frame
                                   completionHandler:[OCMArg any]]);
@@ -2116,8 +2123,8 @@ TEST_F(SharedPasswordControllerTestWithRealSuggestionHelper,
         formRendererID:autofill::FormRendererId(1)
        fieldIdentifier:@"field"
        fieldRendererID:autofill::FieldRendererId(2)
-             fieldType:@"text"
-                  type:@"focus"
+             fieldType:FieldType::kText
+                  type:ActivityType::kFocus
             typedValue:@""
                frameID:base::SysUTF8ToNSString(frame_id)
           onlyPassword:NO];
@@ -2191,6 +2198,263 @@ TEST_F(SharedPasswordControllerTest, FillField) {
               forFrameId:base::SysNSStringToUTF8(kTestFrameID)
        completionHandler:base::CallbackToBlock(future.GetCallback())];
   EXPECT_TRUE(future.Get());
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:`
+// reports no forms found when the web page content is not HTML.
+TEST_F(SharedPasswordControllerTest, ActorLoginToolRescansForms_NonHTML) {
+  auto web_frame =
+      web::FakeWebFrame::Create(base::SysNSStringToUTF8(kTestFrameID),
+                                /*is_main_frame=*/true, GURL(kTestURL));
+  AddWebFrame(std::move(web_frame));
+  web_state_.SetContentIsHTML(false);
+
+  base::test::TestFuture<void> future;
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:base::CallbackToBlock(
+                                                        future.GetCallback())];
+  EXPECT_TRUE(future.Wait());
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:`
+// reports no forms found when there are no web frames.
+TEST_F(SharedPasswordControllerTest, ActorLoginToolRescansForms_NoFrames) {
+  base::test::TestFuture<void> future;
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:base::CallbackToBlock(
+                                                        future.GetCallback())];
+  EXPECT_TRUE(future.Wait());
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:`
+// reports no forms found when the frame contains no password forms.
+TEST_F(SharedPasswordControllerTest,
+       ActorLoginToolRescansForms_SingleFrame_NoFormsFound) {
+  auto web_frame =
+      web::FakeWebFrame::Create(base::SysNSStringToUTF8(kTestFrameID),
+                                /*is_main_frame=*/true, GURL(kTestURL));
+  web::WebFrame* frame = web_frame.get();
+  AddWebFrame(std::move(web_frame));
+
+  OCMExpect([[suggestion_helper_ ignoringNonObjectArgs]
+                processWithNoSavedCredentialsWithFrameId:""])
+      .andCompareObjectAtIndex(SysNSStringToUTF8(kTestFrameID), 0);
+  EXPECT_CALL(password_manager_, OnPasswordFormsRendered);
+
+  id mock_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        handler({});
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:frame
+                                 completionHandler:mock_handler]);
+
+  base::test::TestFuture<void> future;
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:base::CallbackToBlock(
+                                                        future.GetCallback())];
+  EXPECT_TRUE(future.Wait());
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:`
+// processes forms and stays silent when the main frame contains a password
+// form, since that result is surfaced via `PasswordFormCache` observers.
+TEST_F(SharedPasswordControllerTest,
+       ActorLoginToolRescansForms_SingleFrame_FormsFound) {
+  auto web_frame =
+      web::FakeWebFrame::Create(base::SysNSStringToUTF8(kTestFrameID),
+                                /*is_main_frame=*/true, GURL(kTestURL));
+  web::WebFrame* frame = web_frame.get();
+  AddWebFrame(std::move(web_frame));
+
+  EXPECT_CALL(password_manager_, OnPasswordFormsParsed);
+  EXPECT_CALL(password_manager_, OnPasswordFormsRendered);
+
+  id mock_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        handler({CreateSignupForm()});
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:frame
+                                 completionHandler:mock_handler]);
+
+  base::test::TestFuture<void> future;
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:base::CallbackToBlock(
+                                                        future.GetCallback())];
+  EXPECT_FALSE(future.IsReady());
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:`
+// queries same-origin subframes (and not cross-origin subframes), and stays
+// silent when a same-origin subframe contains a form.
+TEST_F(SharedPasswordControllerTest,
+       ActorLoginToolRescansForms_MultipleFrames_QueriesSameOriginOnly) {
+  auto main_web_frame =
+      web::FakeWebFrame::Create(base::SysNSStringToUTF8(kTestFrameID),
+                                /*is_main_frame=*/true, GURL(kTestURL));
+  web::WebFrame* main_frame = main_web_frame.get();
+  AddWebFrame(std::move(main_web_frame));
+
+  auto same_origin_subframe = web::FakeWebFrame::Create(
+      "same_origin_subframe_id",
+      /*is_main_frame=*/false, GURL("https://www.chromium.org/subframe"));
+  web::WebFrame* same_origin_frame = same_origin_subframe.get();
+  AddWebFrame(std::move(same_origin_subframe));
+
+  auto cross_origin_subframe = web::FakeWebFrame::Create(
+      "cross_origin_subframe_id",
+      /*is_main_frame=*/false, GURL("https://www.google.com/"));
+  AddWebFrame(std::move(cross_origin_subframe));
+
+  // Main frame has no forms.
+  OCMExpect([[suggestion_helper_ ignoringNonObjectArgs]
+                processWithNoSavedCredentialsWithFrameId:""])
+      .andCompareObjectAtIndex(SysNSStringToUTF8(kTestFrameID), 0);
+
+  id main_frame_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        handler({});
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:main_frame
+                                 completionHandler:main_frame_handler]);
+
+  // Same-origin subframe has forms.
+  EXPECT_CALL(password_manager_, OnPasswordFormsParsed);
+  EXPECT_CALL(password_manager_, OnPasswordFormsRendered).Times(2);
+
+  id subframe_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        handler({CreateSignupForm()});
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:same_origin_frame
+                                 completionHandler:subframe_handler]);
+
+  base::test::TestFuture<void> future;
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:base::CallbackToBlock(
+                                                        future.GetCallback())];
+  EXPECT_FALSE(future.IsReady());
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:` does
+// not crash when called with a nil handler.
+TEST_F(SharedPasswordControllerTest,
+       ActorLoginToolRescansForms_NilNoFormsFoundHandler) {
+  auto web_frame =
+      web::FakeWebFrame::Create(base::SysNSStringToUTF8(kTestFrameID),
+                                /*is_main_frame=*/true, GURL(kTestURL));
+  web::WebFrame* frame = web_frame.get();
+  AddWebFrame(std::move(web_frame));
+
+  OCMExpect([[suggestion_helper_ ignoringNonObjectArgs]
+                processWithNoSavedCredentialsWithFrameId:""])
+      .andCompareObjectAtIndex(SysNSStringToUTF8(kTestFrameID), 0);
+  EXPECT_CALL(password_manager_, OnPasswordFormsRendered);
+
+  // Returns no forms so the nil handler is on the path that would be invoked.
+  id mock_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        handler({});
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:frame
+                                 completionHandler:mock_handler]);
+
+  // Calling with nil should not crash.
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:nil];
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:`
+// reports no forms found when multiple same-origin frames are queried and none
+// contain password forms.
+TEST_F(SharedPasswordControllerTest,
+       ActorLoginToolRescansForms_MultipleSameOriginFrames_NoFormsFound) {
+  auto main_web_frame =
+      web::FakeWebFrame::Create(base::SysNSStringToUTF8(kTestFrameID),
+                                /*is_main_frame=*/true, GURL(kTestURL));
+  web::WebFrame* main_frame = main_web_frame.get();
+  AddWebFrame(std::move(main_web_frame));
+
+  auto same_origin_subframe = web::FakeWebFrame::Create(
+      "same_origin_subframe_id",
+      /*is_main_frame=*/false, GURL("https://www.chromium.org/subframe"));
+  web::WebFrame* same_origin_frame = same_origin_subframe.get();
+  AddWebFrame(std::move(same_origin_subframe));
+
+  // Frames are iterated in an unspecified order, so record the notified frame
+  // IDs and compare them as an unordered collection.
+  __block std::vector<std::string> no_credentials_frame_ids;
+  OCMStub([[suggestion_helper_ ignoringNonObjectArgs]
+              processWithNoSavedCredentialsWithFrameId:""])
+      .andCallBlockWithParameterAtIndex(
+          const std::string&, 0, ^(const std::string* frame_id) {
+            no_credentials_frame_ids.push_back(*frame_id);
+          });
+  EXPECT_CALL(password_manager_, OnPasswordFormsRendered).Times(2);
+
+  id main_frame_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        handler({});
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:main_frame
+                                 completionHandler:main_frame_handler]);
+
+  id subframe_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        handler({});
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:same_origin_frame
+                                 completionHandler:subframe_handler]);
+
+  base::test::TestFuture<void> future;
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:base::CallbackToBlock(
+                                                        future.GetCallback())];
+  EXPECT_TRUE(future.Wait());
+  EXPECT_THAT(no_credentials_frame_ids,
+              testing::UnorderedElementsAre(SysNSStringToUTF8(kTestFrameID),
+                                            "same_origin_subframe_id"));
+}
+
+// Tests that `actorLoginToolRescansFormsInWebState:noFormsFoundHandler:`
+// handles a frame being detached/destroyed while extraction is pending, without
+// crashing and without treating the detached frame as a success.
+TEST_F(SharedPasswordControllerTest,
+       ActorLoginToolRescansForms_FrameDestroyedDuringExtraction) {
+  auto web_frame =
+      web::FakeWebFrame::Create(base::SysNSStringToUTF8(kTestFrameID),
+                                /*is_main_frame=*/true, GURL(kTestURL));
+  web::WebFrame* frame = web_frame.get();
+  AddWebFrame(std::move(web_frame));
+
+  __block void (^extracted_handler)(const std::vector<FormData>&) = nil;
+  id mock_handler =
+      [OCMArg checkWithBlock:^(void (^handler)(const std::vector<FormData>&)) {
+        extracted_handler = [handler copy];
+        return YES;
+      }];
+  OCMExpect([form_helper_ findPasswordFormsInFrame:frame
+                                 completionHandler:mock_handler]);
+
+  base::test::TestFuture<void> future;
+  [controller_ actorLoginToolRescansFormsInWebState:&web_state_
+                                noFormsFoundHandler:base::CallbackToBlock(
+                                                        future.GetCallback())];
+
+  ASSERT_TRUE(extracted_handler);
+
+  OCMExpect([[suggestion_helper_ ignoringNonObjectArgs] cleanupForFrameId:""]);
+  web_frames_manager_->RemoveWebFrame(base::SysNSStringToUTF8(kTestFrameID));
+
+  extracted_handler({CreateSignupForm()});
+
+  EXPECT_TRUE(future.Wait());
 }
 
 // TODO(crbug.com/40701292): Finish unit testing the rest of the public API.

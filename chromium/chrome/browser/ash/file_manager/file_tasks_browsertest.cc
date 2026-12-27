@@ -11,7 +11,6 @@
 #include <unordered_map>
 
 #include "ash/constants/ash_extension_constants.h"
-#include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
 #include "ash/constants/web_app_id_constants.h"
 #include "ash/constants/webui_url_constants.h"
@@ -70,15 +69,14 @@
 #include "chrome/browser/notifications/notification_display_service_factory.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_process.h"
 #include "chrome/browser/ui/webui/ash/cloud_upload/cloud_open_metrics.h"
 #include "chrome/browser/ui/webui/ash/cloud_upload/cloud_upload_dialog.h"
 #include "chrome/browser/ui/webui/ash/cloud_upload/cloud_upload_util.h"
-#include "chrome/browser/ui/webui/ash/cloud_upload/hats_office_trigger.h"
 #include "chrome/browser/ui/webui/ash/office_fallback/office_fallback_ui.h"
 #include "chrome/browser/web_applications/test/profile_test_helper.h"
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
@@ -86,13 +84,12 @@
 #include "chrome/browser/web_applications/web_app_registry_update.h"
 #include "chrome/browser/web_applications/web_app_sync_bridge.h"
 #include "chrome/common/chrome_paths.h"
-#include "chrome/common/extensions/api/file_manager_private.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/mixin_based_in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chromeos/ash/components/drivefs/mojom/drivefs.mojom.h"
 #include "chromeos/ash/components/file_manager/app_id.h"
-#include "chromeos/constants/chromeos_features.h"
+#include "chromeos/ash/experiences/extensions/common/api/file_manager_private.h"
 #include "components/services/app_service/public/cpp/app_instance_waiter.h"
 #include "components/services/app_service/public/cpp/app_launch_params.h"
 #include "components/services/app_service/public/cpp/app_types.h"
@@ -693,6 +690,11 @@ const FileSystemURL CreateOfficeFileSourceURL(Profile* profile,
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
 // Test that the Fallback dialog can be shown when Quick Office is installed.
 IN_PROC_BROWSER_TEST_P(FileTasksBrowserTest, FallbackSucceedsWithQuickOffice) {
+  // TODO(crbug.com/558941696): Fix and re-enable for guest profile.
+  if (profile_type() == TestProfileType::kGuest) {
+    GTEST_SKIP() << "Disabled for guest profile: crbug.com/558941696";
+  }
+
   if (profile_type() == TestProfileType::kIncognito) {
     GTEST_SKIP()
         << "There is no AppServiceProxy for incognito profiles as they are "
@@ -718,6 +720,11 @@ IN_PROC_BROWSER_TEST_P(FileTasksBrowserTest, FallbackSucceedsWithQuickOffice) {
 }
 
 IN_PROC_BROWSER_TEST_P(FileTasksBrowserTest, FallbackFailsNoQuickOffice) {
+  // TODO(crbug.com/558941696): Fix and re-enable for guest profile.
+  if (profile_type() == TestProfileType::kGuest) {
+    GTEST_SKIP() << "Disabled for guest profile: crbug.com/558941696";
+  }
+
   if (profile_type() == TestProfileType::kIncognito) {
     GTEST_SKIP()
         << "There is no AppServiceProxy, which is required to check "
@@ -831,8 +838,7 @@ IN_PROC_BROWSER_TEST_P(FileTasksPolicyBrowserTest, TasksMarkedAsBlocked) {
 }
 
 // |InProcessBrowserTest| which allows a fake user to login. Login a non-managed
-// to ensure |IsEligibleAndEnabledUploadOfficeToCloud| returns the result of
-// |IsUploadOfficeToCloudEnabled|.
+// to ensure |IsEligibleAndEnabledUploadOfficeToCloud| returns true.
 class TestAccountBrowserTest : public MixinBasedInProcessBrowserTest {
  public:
   explicit TestAccountBrowserTest(TestAccountType test_account_type) {
@@ -879,10 +885,7 @@ class TestAccountBrowserTest : public MixinBasedInProcessBrowserTest {
 
 class NonManagedAccount : public TestAccountBrowserTest {
  public:
-  NonManagedAccount() : TestAccountBrowserTest(kNonManaged) {
-    feature_list_.InitAndEnableFeature(
-        chromeos::features::kUploadOfficeToCloud);
-  }
+  NonManagedAccount() : TestAccountBrowserTest(kNonManaged) {}
 
   void SetUpOnMainThread() override {
     TestAccountBrowserTest::SetUpOnMainThread();
@@ -905,12 +908,11 @@ class NonManagedAccount : public TestAccountBrowserTest {
   }
 
  private:
-  base::test::ScopedFeatureList feature_list_;
   apps::AppServiceTest app_service_test_;
 };
 
 // Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns true when a
-// non-managed user is logged in and |kUploadOfficeToCloud| is enabled.
+// non-managed user is logged in.
 IN_PROC_BROWSER_TEST_F(NonManagedAccount,
                        IsEligibleAndEnabledUploadOfficeToCloud) {
   ASSERT_TRUE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
@@ -920,13 +922,7 @@ IN_PROC_BROWSER_TEST_F(NonManagedAccount,
 class WithEnterpriseFlag : public TestAccountBrowserTest {
  public:
   explicit WithEnterpriseFlag(bool is_managed)
-      : TestAccountBrowserTest(is_managed ? kEnterprise : kNonManaged) {
-    feature_list_.InitWithFeatures({chromeos::features::kUploadOfficeToCloud},
-                                   {});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
+      : TestAccountBrowserTest(is_managed ? kEnterprise : kNonManaged) {}
 };
 
 class NonManagedAccountWithEnterpriseFlag : public WithEnterpriseFlag {
@@ -936,7 +932,7 @@ class NonManagedAccountWithEnterpriseFlag : public WithEnterpriseFlag {
 };
 
 // Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns true when a
-// non-managed user is logged in and |kUploadOfficeToCloud| is enabled.
+// non-managed user is logged in.
 IN_PROC_BROWSER_TEST_F(NonManagedAccountWithEnterpriseFlag,
                        IsEligibleAndEnabledUploadOfficeToCloud) {
   ASSERT_TRUE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
@@ -1030,8 +1026,7 @@ INSTANTIATE_TEST_SUITE_P(
         testing::Bool()));
 
 // Test that the office PWA file handler is hidden from the available file
-// handlers when opening an office file and the |kUploadOfficeToCloud| flag is
-// enabled.
+// handlers when opening an office file.
 IN_PROC_BROWSER_TEST_F(NonManagedAccount, OfficePwaHandlerHidden) {
   struct FakeOfficeFileType {
     std::string file_extension;
@@ -1073,17 +1068,11 @@ IN_PROC_BROWSER_TEST_F(NonManagedAccount, OfficePwaHandlerHidden) {
 
 class EnterpriseAccount : public TestAccountBrowserTest {
  public:
-  EnterpriseAccount() : TestAccountBrowserTest(kEnterprise) {
-    feature_list_.InitAndEnableFeature(
-        chromeos::features::kUploadOfficeToCloud);
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
+  EnterpriseAccount() : TestAccountBrowserTest(kEnterprise) {}
 };
 
 // Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns true when an
-// enterprise user is logged in and |kUploadOfficeToCloud| is enabled.
+// enterprise user is logged in.
 IN_PROC_BROWSER_TEST_F(EnterpriseAccount,
                        IsEligibleAndEnabledUploadOfficeToCloud) {
   ASSERT_TRUE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
@@ -1092,17 +1081,11 @@ IN_PROC_BROWSER_TEST_F(EnterpriseAccount,
 
 class EnterpriseAccountWithEnterpriseFlag : public TestAccountBrowserTest {
  public:
-  EnterpriseAccountWithEnterpriseFlag() : TestAccountBrowserTest(kEnterprise) {
-    feature_list_.InitWithFeatures({chromeos::features::kUploadOfficeToCloud},
-                                   {});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
+  EnterpriseAccountWithEnterpriseFlag() : TestAccountBrowserTest(kEnterprise) {}
 };
 
 // Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns true when an
-// enterprise user is logged in and |kUploadOfficeToCloud| is enabled.
+// enterprise user is logged in.
 IN_PROC_BROWSER_TEST_F(EnterpriseAccountWithEnterpriseFlag,
                        IsEligibleAndEnabledUploadOfficeToCloud) {
   ASSERT_TRUE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
@@ -1111,17 +1094,11 @@ IN_PROC_BROWSER_TEST_F(EnterpriseAccountWithEnterpriseFlag,
 
 class ChildAccount : public TestAccountBrowserTest {
  public:
-  ChildAccount() : TestAccountBrowserTest(kChild) {
-    feature_list_.InitAndEnableFeature(
-        chromeos::features::kUploadOfficeToCloud);
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
+  ChildAccount() : TestAccountBrowserTest(kChild) {}
 };
 
 // Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns false when a
-// child user is logged in and |kUploadOfficeToCloud| is enabled.
+// child user is logged in.
 IN_PROC_BROWSER_TEST_F(ChildAccount, IsEligibleAndEnabledUploadOfficeToCloud) {
   ASSERT_FALSE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
       browser()->GetProfile()));
@@ -1129,37 +1106,12 @@ IN_PROC_BROWSER_TEST_F(ChildAccount, IsEligibleAndEnabledUploadOfficeToCloud) {
 
 class ChildAccountWithEnterpriseFlag : public TestAccountBrowserTest {
  public:
-  ChildAccountWithEnterpriseFlag() : TestAccountBrowserTest(kChild) {
-    feature_list_.InitWithFeatures({chromeos::features::kUploadOfficeToCloud},
-                                   {});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
+  ChildAccountWithEnterpriseFlag() : TestAccountBrowserTest(kChild) {}
 };
 
 // Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns false when a
-// child user is logged in and |kUploadOfficeToCloud| is enabled.
+// child user is logged in.
 IN_PROC_BROWSER_TEST_F(ChildAccountWithEnterpriseFlag,
-                       IsEligibleAndEnabledUploadOfficeToCloud) {
-  ASSERT_FALSE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
-      browser()->GetProfile()));
-}
-
-class NonManagedAccountNoFlag : public TestAccountBrowserTest {
- public:
-  NonManagedAccountNoFlag() : TestAccountBrowserTest(kNonManaged) {
-    feature_list_.InitAndDisableFeature(
-        chromeos::features::kUploadOfficeToCloud);
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-// Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns false when a
-// non-managed user is logged in but |kUploadOfficeToCloud| is disabled.
-IN_PROC_BROWSER_TEST_F(NonManagedAccountNoFlag,
                        IsEligibleAndEnabledUploadOfficeToCloud) {
   ASSERT_FALSE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
       browser()->GetProfile()));
@@ -1168,20 +1120,14 @@ IN_PROC_BROWSER_TEST_F(NonManagedAccountNoFlag,
 // |InProcessBrowserTest| which allows a user to login to Guest mode.
 class GuestMode : public MixinBasedInProcessBrowserTest {
  public:
-  GuestMode() {
-    feature_list_.InitAndEnableFeature(
-        chromeos::features::kUploadOfficeToCloud);
-  }
+  GuestMode() = default;
 
  protected:
   ash::GuestSessionMixin guest_session_{&mixin_host_};
-
- private:
-  base::test::ScopedFeatureList feature_list_;
 };
 
-// Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns false when
-// |kUploadOfficeToCloud| is enabled but the user is in Guest mode.
+// Tests that IsEligibleAndEnabledUploadOfficeToCloud() returns false when the
+// user is in Guest mode.
 IN_PROC_BROWSER_TEST_F(GuestMode, IsEligibleAndEnabledUploadOfficeToCloud) {
   ASSERT_FALSE(chromeos::IsEligibleAndEnabledUploadOfficeToCloud(
       browser()->GetProfile()));
@@ -1194,8 +1140,6 @@ IN_PROC_BROWSER_TEST_F(GuestMode, IsEligibleAndEnabledUploadOfficeToCloud) {
 class DriveTest : public TestAccountBrowserTest {
  public:
   DriveTest() : TestAccountBrowserTest(kNonManaged) {
-    feature_list_.InitAndEnableFeature(
-        chromeos::features::kUploadOfficeToCloud);
     EXPECT_TRUE(temp_dir_.CreateUniqueTempDir());
     drive_mount_point_ = temp_dir_.GetPath();
     // Path of test file relative to the DriveFs mount point.
@@ -1230,7 +1174,8 @@ class DriveTest : public TestAccountBrowserTest {
         std::make_unique<test::FakeSimpleDriveFsHelper>(profile,
                                                         drive_mount_point_);
     return new DriveIntegrationService(
-        g_browser_process->local_state(), profile, "", drive_mount_point_,
+        g_browser_process->local_state(), profile,
+        IdentityManagerFactory::GetForProfile(profile), "", drive_mount_point_,
         fake_drivefs_helpers_[profile]->CreateFakeDriveFsListenerFactory());
   }
 
@@ -1688,8 +1633,6 @@ class OneDriveTest : public TestAccountBrowserTest,
                      public NotificationDisplayService::Observer {
  public:
   OneDriveTest() : TestAccountBrowserTest(kNonManaged) {
-    feature_list_.InitAndEnableFeature(
-        chromeos::features::kUploadOfficeToCloud);
     // Relative paths for files on ODFS and Android OneDrive.
     relative_test_path_1_ = base::FilePath(test_docx_file_name_1_);
     relative_test_path_2_ = base::FilePath(test_pptx_file_name_2_);
@@ -2953,193 +2896,6 @@ IN_PROC_BROWSER_TEST_F(OneDriveTest, FileNotInOneDriveOpensSetUpDialog) {
       ash::cloud_upload::kOpenInitialCloudProviderMetric,
       ash::cloud_upload::CloudProvider::kOneDrive, 1);
 }
-
-class OfficeDriveHatsSurvey : public DriveTest {
- public:
-  OfficeDriveHatsSurvey() {
-    feature_list_.InitWithFeatures({chromeos::features::kUploadOfficeToCloud,
-                                    ash::features::kHappinessTrackingOffice},
-                                   {});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-// Test that the Office HaTS survey for Drive gets triggered when an Office file
-// gets opened in Drive.
-IN_PROC_BROWSER_TEST_F(OfficeDriveHatsSurvey, OpenInDrive) {
-  SetUpTest(/*disable_set_up=*/true, /*launch_files_app=*/false);
-
-  // Install Google Docs PWA.
-  webapps::AppId docs_app_id = web_app::test::InstallDummyWebApp(
-      profile(), "Google Docs",
-      GURL("https://docs.google.com/document/?usp=installed_webapp"));
-  ASSERT_EQ(docs_app_id, ash::kGoogleDocsAppId);
-  apps::AppReadinessWaiter(profile(), ash::kGoogleDocsAppId).Await();
-
-  base::test::TestFuture<std::string, ash::cloud_upload::HatsOfficeLaunchingApp>
-      hats_survey_executed_future;
-  ash::cloud_upload::HatsOfficeTrigger::Get().SetShowSurveyCallbackForTesting(
-      hats_survey_executed_future.GetCallback());
-
-  auto expected_state = apps::InstanceState(apps::kStarted | apps::kRunning |
-                                            apps::kActive | apps::kVisible);
-  apps::AppInstanceWaiter waiter(
-      apps::AppServiceProxyFactory::GetForProfile(profile())
-          ->InstanceRegistry(),
-      ash::kGoogleDocsAppId, expected_state);
-
-  base::test::TestFuture<TaskResult, std::string> task_executed_future;
-  ExecuteFileTask(profile(), CreateWebDriveOfficeTask(), file_urls_,
-                  task_executed_future.GetCallback());
-
-  CHECK_EQ(task_executed_future.Get<0>(), TaskResult::kOpened);
-  waiter.Await();
-
-  // Check that the Drive HaTS survey has been triggered.
-  const auto [app_id, launching_app] = hats_survey_executed_future.Get();
-  ASSERT_EQ(app_id, ash::kGoogleDocsAppId);
-  ASSERT_EQ(launching_app, ash::cloud_upload::HatsOfficeLaunchingApp::kDrive);
-}
-
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
-class OfficeMS365HatsSurvey : public OneDriveTest {
- public:
-  OfficeMS365HatsSurvey() {
-    feature_list_.InitWithFeatures({chromeos::features::kUploadOfficeToCloud,
-                                    ash::features::kHappinessTrackingOffice},
-                                   {});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-// Test that the right HaTS survey gets triggered when an Office file gets
-// opened in MS365.
-IN_PROC_BROWSER_TEST_F(OfficeMS365HatsSurvey, OpenInMS365) {
-  SetUpTest(/*disable_set_up=*/true, /*launch_files_app=*/false);
-  base::test::TestFuture<std::string, ash::cloud_upload::HatsOfficeLaunchingApp>
-      hats_survey_executed_future;
-  ash::cloud_upload::HatsOfficeTrigger::Get().SetShowSurveyCallbackForTesting(
-      hats_survey_executed_future.GetCallback());
-
-  base::test::TestFuture<TaskResult, std::string> task_executed_future;
-  ExecuteFileTask(profile(), CreateOpenInOfficeTask(), file_urls_,
-                  task_executed_future.GetCallback());
-
-  CHECK_EQ(task_executed_future.Get<0>(), TaskResult::kOpened);
-
-  // Check that the MS365 HaTS survey has been triggered.
-  const auto [app_id, launching_app] = hats_survey_executed_future.Get();
-  ASSERT_EQ(app_id, ash::kMicrosoft365AppId);
-  ASSERT_EQ(launching_app, ash::cloud_upload::HatsOfficeLaunchingApp::kMS365);
-}
-
-// Test that the right HaTS survey for gets triggered when an Office file gets
-// opened in QuickOffice through the fallback dialog.
-IN_PROC_BROWSER_TEST_F(OfficeMS365HatsSurvey, FallbackQuickOffice) {
-  SetUpTest(/*disable_set_up=*/true, /*launch_files_app=*/false,
-            /*connect_to_network=*/false);
-
-  // Watch for dialog URL chrome://office-fallback.
-  GURL expected_dialog_URL(ash::kChromeUIOfficeFallbackURL);
-  content::TestNavigationObserver navigation_observer_dialog(
-      expected_dialog_URL);
-  navigation_observer_dialog.StartWatchingNewWebContents();
-
-  // Launches the office fallback dialog as the system is offline.
-  base::test::TestFuture<TaskResult, std::string> task_executed_future;
-  ExecuteFileTask(profile(), open_in_office_task_, file_urls_,
-                  task_executed_future.GetCallback());
-
-  CHECK_EQ(task_executed_future.Get<0>(), TaskResult::kOpened);
-
-  // Wait for office fallback dialog to open.
-  navigation_observer_dialog.Wait();
-  ASSERT_TRUE(navigation_observer_dialog.last_navigation_succeeded());
-
-  base::test::TestFuture<std::string, ash::cloud_upload::HatsOfficeLaunchingApp>
-      hats_survey_executed_future;
-  ash::cloud_upload::HatsOfficeTrigger::Get().SetShowSurveyCallbackForTesting(
-      hats_survey_executed_future.GetCallback());
-
-  // Run dialog callback, with the "quick-office" option.
-  OnDialogChoiceReceived(profile(), open_in_office_task_, file_urls_,
-                         ash::office_fallback::FallbackReason::kOffline,
-                         std::move(cloud_open_metrics_),
-                         ash::office_fallback::kDialogChoiceQuickOffice);
-
-  // Check that the QuickOffice HaTS survey has been triggered.
-  const auto [app_id, launching_app] = hats_survey_executed_future.Get();
-  ASSERT_EQ(app_id, std::string());
-  ASSERT_EQ(launching_app,
-            ash::cloud_upload::HatsOfficeLaunchingApp::kQuickOffice);
-}
-
-class OfficeQuickOfficeHatsSurveyClippyOn : public InProcessBrowserTest {
- public:
-  OfficeQuickOfficeHatsSurveyClippyOn() {
-    feature_list_.InitWithFeatures({chromeos::features::kUploadOfficeToCloud,
-                                    ash::features::kHappinessTrackingOffice},
-                                   {});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-// Test that the right HaTS survey gets triggered when an Office file gets
-// opened in QuickOffice and the Clippy flag is enabled.
-IN_PROC_BROWSER_TEST_F(OfficeQuickOfficeHatsSurveyClippyOn, OpenInQuickOffice) {
-  storage::FileSystemURL test_url;
-  std::vector<FileSystemURL> file_url{test_url};
-  base::test::TestFuture<std::string, ash::cloud_upload::HatsOfficeLaunchingApp>
-      hats_survey_executed_future;
-  ash::cloud_upload::HatsOfficeTrigger::Get().SetShowSurveyCallbackForTesting(
-      hats_survey_executed_future.GetCallback());
-
-  file_manager::file_tasks::LaunchQuickOffice(browser()->GetProfile(),
-                                              file_url);
-
-  const auto [app_id, launching_app] = hats_survey_executed_future.Get();
-  ASSERT_EQ(app_id, std::string());
-  ASSERT_EQ(launching_app,
-            ash::cloud_upload::HatsOfficeLaunchingApp::kQuickOffice);
-}
-
-class OfficeQuickOfficeHatsSurveyClippyOff : public InProcessBrowserTest {
- public:
-  OfficeQuickOfficeHatsSurveyClippyOff() {
-    feature_list_.InitWithFeatures({ash::features::kHappinessTrackingOffice},
-                                   {chromeos::features::kUploadOfficeToCloud});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-// Test that the right HaTS survey gets triggered when an Office file gets
-// opened in QuickOffice and the Clippy flag is disabled.
-IN_PROC_BROWSER_TEST_F(OfficeQuickOfficeHatsSurveyClippyOff,
-                       OpenInQuickOffice) {
-  storage::FileSystemURL test_url;
-  std::vector<FileSystemURL> file_url{test_url};
-  base::test::TestFuture<std::string, ash::cloud_upload::HatsOfficeLaunchingApp>
-      hats_survey_executed_future;
-  ash::cloud_upload::HatsOfficeTrigger::Get().SetShowSurveyCallbackForTesting(
-      hats_survey_executed_future.GetCallback());
-
-  file_manager::file_tasks::LaunchQuickOffice(browser()->GetProfile(),
-                                              file_url);
-
-  const auto [app_id, launching_app] = hats_survey_executed_future.Get();
-  ASSERT_EQ(app_id, std::string());
-  ASSERT_EQ(launching_app,
-            ash::cloud_upload::HatsOfficeLaunchingApp::kQuickOfficeClippyOff);
-}
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
 INSTANTIATE_SYSTEM_WEB_APP_MANAGER_TEST_SUITE_ALL_PROFILE_TYPES_P(
     FileTasksBrowserTest);

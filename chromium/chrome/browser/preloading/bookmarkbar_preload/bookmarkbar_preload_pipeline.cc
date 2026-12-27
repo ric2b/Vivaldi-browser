@@ -21,6 +21,7 @@
 #include "content/public/browser/preloading_trigger_type.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/mojom/loader/referrer.mojom.h"
+#include "ui/base/page_transition_types.h"
 
 namespace {
 
@@ -82,7 +83,9 @@ void BookmarkBarPreloadPipeline::StartPrefetch(
       /*no_vary_search_hint=*/std::nullopt, /*priority=*/std::nullopt,
       pipeline_info_, attempt->GetWeakPtr(),
       /*holdback_status_override=*/
-      content::PreloadingHoldbackStatus::kUnspecified, /*ttl=*/std::nullopt);
+      content::PreloadingHoldbackStatus::kUnspecified, /*ttl=*/std::nullopt,
+      /*should_ignore_saver_modes=*/false,
+      /*is_ahead_of_actual_navigation=*/false);
 }
 
 void BookmarkBarPreloadPipeline::StartPrerender(

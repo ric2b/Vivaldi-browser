@@ -6,11 +6,14 @@
 
 #include <memory>
 
+#include "base/functional/bind.h"
+#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "components/facilitated_payments/core/browser/facilitated_payments_app_info_list.h"
 #include "components/facilitated_payments/core/browser/pix_account_linking_manager.h"
 #include "components/facilitated_payments/core/features/features.h"
 #include "components/optimization_guide/core/hints/mock_optimization_guide_decider.h"
+#include "components/signin/public/identity_manager/identity_test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/origin.h"
@@ -39,14 +42,22 @@ class MockFacilitatedPaymentsController : public FacilitatedPaymentsController {
        base::OnceCallback<void(payments::facilitated::SelectedFopData)>
            on_fop_selected),
       (override));
-  MOCK_METHOD(void, ShowProgressScreen, (), (override));
+  MOCK_METHOD(void,
+              ShowProgressScreen,
+              (payments::facilitated::ProgressScreenType),
+              (override));
   MOCK_METHOD(void, ShowErrorScreen, (), (override));
   MOCK_METHOD(void, Dismiss, (), (override));
   MOCK_METHOD(void,
               ShowPixAccountLinkingPrompt,
               (int strike_count,
+               const std::string& account_email,
                base::OnceCallback<void()> on_accepted,
                base::OnceCallback<void()> on_declined),
+              (override));
+  MOCK_METHOD(void,
+              ShowAccountLinkingFailureNotification,
+              (payments::facilitated::FacilitatedPaymentsType),
               (override));
 };
 
@@ -119,13 +130,16 @@ TEST_F(ChromeFacilitatedPaymentsClientTest,
 }
 
 // Test that the `A2A_MERCHANT_ALLOWLIST`, `EWALLET_MERCHANT_ALLOWLIST`,
-// `PIX_PAYMENT_MERCHANT_ALLOWLIST` and `PIX_PSP_ALLOWLIST` optimization types
-// are registered when the `ChromeFacilitatedPaymentClient` is created.
+// `PIX_PAYMENT_MERCHANT_ALLOWLIST`, `PIX_PSP_ALLOWLIST` and
+// `PAYMENT_QR_CODE_MERCHANT_URL_REGEX_ALLOWLIST` optimization types are
+// registered when the `ChromeFacilitatedPaymentClient` is created.
 TEST_F(ChromeFacilitatedPaymentsClientTest, RegisterAllowlists) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeatures(
       /*enabled_features=*/{payments::facilitated::kEwalletPayments,
-                            payments::facilitated::kEnableIframeForPix},
+                            payments::facilitated::kEnableIframeForPix,
+                            payments::facilitated::
+                                kEnableDesktopQrCodeDetection},
       /*disabled_features=*/{});
   EXPECT_CALL(optimization_guide_decider_,
               RegisterOptimizationTypes(testing::ElementsAre(
@@ -143,8 +157,51 @@ TEST_F(ChromeFacilitatedPaymentsClientTest, RegisterAllowlists) {
               RegisterOptimizationTypes(testing::ElementsAre(
                   optimization_guide::proto::PIX_PSP_ALLOWLIST)))
       .Times(1);
+  EXPECT_CALL(optimization_guide_decider_,
+              RegisterOptimizationTypes(testing::ElementsAre(
+                  optimization_guide::proto::
+                      PAYMENT_QR_CODE_MERCHANT_URL_REGEX_ALLOWLIST)))
+      .Times(1);
 
   // Re-create the client; it should register the allowlist.
+  client_ = std::make_unique<ChromeFacilitatedPaymentsClient>(
+      web_contents(), &optimization_guide_decider_);
+}
+
+// Test that the `PAYMENT_QR_CODE_MERCHANT_URL_REGEX_ALLOWLIST` optimization
+// type is not registered when the `ChromeFacilitatedPaymentClient` is created
+// and the QR code detection experiment is disabled. The other allowlists are
+// unaffected; `EWALLET_MERCHANT_ALLOWLIST` and `PIX_PSP_ALLOWLIST` are still
+// registered because their gating features are enabled by default.
+TEST_F(ChromeFacilitatedPaymentsClientTest,
+       RegisterAllowlists_QrCodeDetectionExpOff) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      payments::facilitated::kEnableDesktopQrCodeDetection);
+
+  EXPECT_CALL(optimization_guide_decider_,
+              RegisterOptimizationTypes(testing::ElementsAre(
+                  optimization_guide::proto::PIX_MERCHANT_ORIGINS_ALLOWLIST)))
+      .Times(1);
+  EXPECT_CALL(optimization_guide_decider_,
+              RegisterOptimizationTypes(testing::ElementsAre(
+                  optimization_guide::proto::A2A_MERCHANT_ALLOWLIST)))
+      .Times(1);
+  EXPECT_CALL(optimization_guide_decider_,
+              RegisterOptimizationTypes(testing::ElementsAre(
+                  optimization_guide::proto::EWALLET_MERCHANT_ALLOWLIST)))
+      .Times(1);
+  EXPECT_CALL(optimization_guide_decider_,
+              RegisterOptimizationTypes(testing::ElementsAre(
+                  optimization_guide::proto::PIX_PSP_ALLOWLIST)))
+      .Times(1);
+  EXPECT_CALL(optimization_guide_decider_,
+              RegisterOptimizationTypes(testing::ElementsAre(
+                  optimization_guide::proto::
+                      PAYMENT_QR_CODE_MERCHANT_URL_REGEX_ALLOWLIST)))
+      .Times(0);
+
+  // Re-create the client; it should not register the allowlist.
   client_ = std::make_unique<ChromeFacilitatedPaymentsClient>(
       web_contents(), &optimization_guide_decider_);
 }
@@ -163,6 +220,10 @@ TEST_F(ChromeFacilitatedPaymentsClientTest, RegisterAllowlists_EWalletExpOff) {
   EXPECT_CALL(optimization_guide_decider_,
               RegisterOptimizationTypes(testing::ElementsAre(
                   optimization_guide::proto::A2A_MERCHANT_ALLOWLIST)))
+      .Times(1);
+  EXPECT_CALL(optimization_guide_decider_,
+              RegisterOptimizationTypes(testing::ElementsAre(
+                  optimization_guide::proto::PIX_PSP_ALLOWLIST)))
       .Times(1);
   EXPECT_CALL(optimization_guide_decider_,
               RegisterOptimizationTypes(testing::ElementsAre(
@@ -207,9 +268,12 @@ TEST_F(ChromeFacilitatedPaymentsClientTest, RegisterAllowlists_IframeExpOff) {
 // Test the client forwards call for showing the progress screen to the
 // controller.
 TEST_F(ChromeFacilitatedPaymentsClientTest, ShowProgressScreen) {
-  EXPECT_CALL(controller(), ShowProgressScreen);
+  EXPECT_CALL(
+      controller(),
+      ShowProgressScreen(payments::facilitated::ProgressScreenType::kPayment));
 
-  base_client().ShowProgressScreen();
+  base_client().ShowProgressScreen(
+      payments::facilitated::ProgressScreenType::kPayment);
 }
 
 // Test the client forwards call for showing the error screen to the controller.
@@ -224,10 +288,13 @@ TEST_F(ChromeFacilitatedPaymentsClientTest, ShowErrorScreen) {
 TEST_F(ChromeFacilitatedPaymentsClientTest,
        ControllerIsAbleToProcessBackToBackShowRequests) {
   EXPECT_CALL(controller(), Show);
-  EXPECT_CALL(controller(), ShowProgressScreen);
+  EXPECT_CALL(
+      controller(),
+      ShowProgressScreen(payments::facilitated::ProgressScreenType::kPayment));
 
   base_client().ShowPixPaymentPrompt({}, base::DoNothing());
-  base_client().ShowProgressScreen();
+  base_client().ShowProgressScreen(
+      payments::facilitated::ProgressScreenType::kPayment);
 }
 
 // Test that DismissPrompt is called when the client is destroyed.
@@ -289,10 +356,72 @@ TEST_F(ChromeFacilitatedPaymentsClientTest, InitPixAccountLinkingFlow) {
 }
 
 // Test that the client forwards call to show Pix account linking prompt to the
-// controller.
+// controller when an account email is available.
 TEST_F(ChromeFacilitatedPaymentsClientTest, ShowPixAccountLinkingPrompt) {
-  EXPECT_CALL(controller(), ShowPixAccountLinkingPrompt(0, _, _));
+  signin::SetPrimaryAccount(IdentityManagerFactory::GetForProfile(profile()),
+                            "test@example.com", signin::ConsentLevel::kSignin);
+  EXPECT_CALL(controller(),
+              ShowPixAccountLinkingPrompt(0, "test@example.com", _, _));
 
   base_client().ShowPixAccountLinkingPrompt(
       /*strike_count=*/0, base::DoNothing(), base::DoNothing());
+}
+
+// Test that the client does not show Pix account linking prompt when no account
+// email is available.
+TEST_F(ChromeFacilitatedPaymentsClientTest,
+       ShowPixAccountLinkingPrompt_NoAccount_DoesNotShowPrompt) {
+  EXPECT_CALL(controller(), ShowPixAccountLinkingPrompt).Times(0);
+
+  base_client().ShowPixAccountLinkingPrompt(
+      /*strike_count=*/0, base::DoNothing(), base::DoNothing());
+}
+
+// Test that the client forwards call to show Pix account linking failure
+// notification to the controller.
+TEST_F(ChromeFacilitatedPaymentsClientTest,
+       ShowAccountLinkingFailureNotification) {
+  EXPECT_CALL(controller(),
+              ShowAccountLinkingFailureNotification(
+                  payments::facilitated::FacilitatedPaymentsType::kPix));
+
+  base_client().ShowAccountLinkingFailureNotification(
+      payments::facilitated::FacilitatedPaymentsType::kPix);
+}
+
+TEST_F(ChromeFacilitatedPaymentsClientTest,
+       IsInChromeCustomTabMode_NullCallback) {
+  EXPECT_FALSE(base_client().IsInChromeCustomTabMode());
+}
+
+TEST_F(ChromeFacilitatedPaymentsClientTest,
+       IsInChromeCustomTabMode_CallbackReturnsTrue) {
+  client_ = std::make_unique<ChromeFacilitatedPaymentsClient>(
+      web_contents(), &optimization_guide_decider_,
+      base::BindRepeating([](content::WebContents*) { return true; }));
+
+  EXPECT_TRUE(base_client().IsInChromeCustomTabMode());
+}
+
+TEST_F(ChromeFacilitatedPaymentsClientTest,
+       IsInChromeCustomTabMode_CallbackReturnsFalse) {
+  client_ = std::make_unique<ChromeFacilitatedPaymentsClient>(
+      web_contents(), &optimization_guide_decider_,
+      base::BindRepeating([](content::WebContents*) { return false; }));
+
+  EXPECT_FALSE(base_client().IsInChromeCustomTabMode());
+}
+
+// Test that initializing ChromeFacilitatedPaymentsClient creates a default
+// PixAccountLinkingManager that handles flow initialization without crashing.
+TEST_F(ChromeFacilitatedPaymentsClientTest,
+       PixAccountLinkingManager_InitializedByDefault) {
+  const url::Origin kPageOrigin =
+      url::Origin::Create(GURL("https://example.com"));
+  auto client = std::make_unique<ChromeFacilitatedPaymentsClient>(
+      web_contents(), &optimization_guide_decider_);
+
+  EXPECT_NO_FATAL_FAILURE(
+      static_cast<payments::facilitated::FacilitatedPaymentsClient&>(*client)
+          .InitPixAccountLinkingFlow(kPageOrigin));
 }

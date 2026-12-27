@@ -18,6 +18,8 @@ import androidx.core.widget.ImageViewCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.chromium.base.Callback;
+import org.chromium.base.TimeUtils;
 import org.chromium.base.lifetime.Destroyable;
 import org.chromium.base.supplier.NullableObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
@@ -31,7 +33,6 @@ import org.chromium.chrome.browser.toolbar.MenuBuilderHelper;
 import org.chromium.chrome.browser.toolbar.extensions.ExtensionsToolbarCoordinatorImpl.MenuButtonPinningDelegate;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
 import org.chromium.chrome.browser.ui.extensions.ExtensionsMenuButtonState;
-import org.chromium.chrome.browser.ui.extensions.ExtensionsMenuTypes;
 import org.chromium.chrome.browser.ui.extensions.ExtensionsToolbarBridge;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.chrome.browser.user_education.IphCommandBuilder;
@@ -57,6 +58,13 @@ import org.chromium.ui.widget.AnchoredPopupWindow;
 import org.chromium.ui.widget.AnchoredPopupWindow.HorizontalOrientation;
 import org.chromium.ui.widget.RectProvider;
 
+// Vivaldi
+import static org.chromium.build.NullUtil.assumeNonNull;
+
+import org.chromium.base.Callback;
+import org.chromium.base.supplier.LazyOneshotSupplier;
+import org.chromium.build.BuildConfig;
+import org.chromium.chrome.browser.ui.toolbar.InvocationSource;
 import java.util.ArrayList;
 
 /**
@@ -68,18 +76,24 @@ public class ExtensionsMenuCoordinator
         implements Destroyable,
                 ExtensionsToolbarBridge.Observer,
                 ExtensionsToolbarBridge.MenuDelegate {
+    /**
+     * Threshold to ignore click events on the menu button immediately following a popup dismissal.
+     * Touch-down on the button dismisses the popup, and the subsequent touch-up generates a click
+     * event that should not immediately re-open the menu.
+     */
+    private static final long CLICK_TO_DISMISS_THRESHOLD_MS = 200;
+
     private final Context mContext;
     private final ListMenu mExtensionsMenu;
     private final ListMenuButton mExtensionsMenuButton;
     private final ThemeColorProvider mThemeColorProvider;
     private final NullableObservableSupplier<Tab> mCurrentTabSupplier;
     private final TabCreator mTabCreator;
-    private final View mContentView;
     private final Profile mProfile;
     private final PropertyModel mMainPageModel;
     private final PropertyModel mSitePermissionsPageModel;
-    private final PropertyModelChangeProcessor mMainPageChangeProcessor;
-    private final PropertyModelChangeProcessor mSitePermissionsPageChangeProcessor;
+    private @Nullable PropertyModelChangeProcessor mMainPageChangeProcessor; // Vivaldi
+    private @Nullable PropertyModelChangeProcessor mSitePermissionsPageChangeProcessor; // Vivaldi
     private final ModelList mExtensionModels;
     private final ChromeAndroidTask mTask;
     private final WindowAndroid mWindowAndroid;
@@ -95,7 +109,22 @@ public class ExtensionsMenuCoordinator
             };
     private final ModalDialogManager mModalDialogManager;
 
+    // Vivaldi
+    private final Callback<@Nullable Tab> mTabSupplierObserver =
+            (tab) -> {
+                // Vivaldi VAB-13411: on phone the menu does not lose focus when a
+                // context menu entry opens a tab, so dismiss it here.
+                closeExtensionsMenuIfOpen();
+                updateButtonState(tab == null ? null : tab.getWebContents());
+            };
+
     @Nullable @VisibleForTesting ExtensionsMenuMediator mMediator;
+    private long mLastDismissalTimeMs;
+    private boolean mIsMenuOpen;
+    private final boolean mIsWebApp;
+
+    // Vivaldi
+    private final LazyOneshotSupplier<View> mContentViewSupplier;
 
     /**
      * Constructor.
@@ -112,6 +141,7 @@ public class ExtensionsMenuCoordinator
      * @param MenuButtonPinningDelegate The {@link MenuButtonPinningDelegate} to handle pinning the
      *     icon.
      * @param modalDialogManager The {@link ModalDialogManager}.
+     * @param isWebApp Whether this extensions menu is in a web app.
      */
     public ExtensionsMenuCoordinator(
             Context context,
@@ -124,7 +154,8 @@ public class ExtensionsMenuCoordinator
             TabCreator tabCreator,
             ExtensionsToolbarBridge extensionsToolbarBridge,
             MenuButtonPinningDelegate menuButtonPinningDelegate,
-            ModalDialogManager modalDialogManager) {
+            ModalDialogManager modalDialogManager,
+            boolean isWebApp) {
         mContext = context;
         mCurrentTabSupplier = currentTabSupplier;
         mProfile = profile;
@@ -134,16 +165,22 @@ public class ExtensionsMenuCoordinator
         mExtensionsToolbarBridge = extensionsToolbarBridge;
         mMenuButtonPinningDelegate = menuButtonPinningDelegate;
         mModalDialogManager = modalDialogManager;
+        mIsWebApp = isWebApp;
 
         mExtensionsToolbarBridge.setMenuDelegate(this);
 
-        mContentView = LayoutInflater.from(mContext).inflate(R.layout.extensions_menu, null, false);
+        // disabled Vivaldi
+        // mContentView = LayoutInflater.from(mContext).inflate(R.layout.extensions_menu, null, false);
+
+        // Vivaldi VAB-13654
+        mContentViewSupplier = LazyOneshotSupplier.fromSupplier(this::initContentView);
 
         mExtensionsMenu =
                 new ListMenu() {
                     @Override
                     public View getContentView() {
-                        return mContentView;
+                        // Vivaldi VAB-13654
+                        return assumeNonNull(mContentViewSupplier.get());
                     }
 
                     @Override
@@ -159,6 +196,7 @@ public class ExtensionsMenuCoordinator
         mExtensionsMenuButton = extensionsMenuButton;
         mExtensionsMenuButton.setMenuMaxWidth(
                 context.getResources().getDimensionPixelSize(R.dimen.extension_menu_max_width));
+        mExtensionsMenuButton.getHost().setMenuTouchModal(true); // Vivaldi VAB-13552
         mExtensionsMenuButton.setDelegate(
                 new ListMenuDelegate() {
                     @Override
@@ -176,6 +214,19 @@ public class ExtensionsMenuCoordinator
         // Menu mediator is created when menu is triggered.
         mExtensionsMenuButton.setOnClickListener(
                 (view) -> {
+                    // Vivaldi VAB-13552
+                    if (mExtensionsMenuButton.getHost().isMenuShowing()) {
+                        mExtensionsMenuButton.dismiss();
+                        return;
+                    } // End Vivaldi
+
+                    // Ignore clicks triggered by the touch-up of the gesture that just dismissed
+                    // the menu.
+                    if (mLastDismissalTimeMs != 0
+                            && TimeUtils.elapsedRealtimeMillis() - mLastDismissalTimeMs
+                                    < CLICK_TO_DISMISS_THRESHOLD_MS) {
+                        return;
+                    }
                     TrackerFactory.getTrackerForProfile(mProfile)
                             .notifyEvent(EventConstants.EXTENSIONS_MENU_BUTTON_CLICKED);
                     createMediator();
@@ -184,10 +235,14 @@ public class ExtensionsMenuCoordinator
         mExtensionsMenuButton.addPopupListener(
                 new ListMenuHost.PopupMenuShownListener() {
                     @Override
-                    public void onPopupMenuShown() {}
+                    public void onPopupMenuShown() {
+                        mIsMenuOpen = true;
+                    }
 
                     @Override
                     public void onPopupMenuDismissed() {
+                        mIsMenuOpen = false;
+                        mLastDismissalTimeMs = TimeUtils.elapsedRealtimeMillis();
                         mMenuButtonPinningDelegate.requestLayoutWithViewUtils();
                         destroyMediator();
                         mExtensionModels.clear();
@@ -196,30 +251,29 @@ public class ExtensionsMenuCoordinator
 
         mThemeColorProvider = themeColorProvider;
         mThemeColorProvider.addTintObserver(mTintObserver);
+        // Vivaldi: addTintObserver() does not fire, so apply the current tint.
+        onTintChanged(
+                mThemeColorProvider.getTint(),
+                mThemeColorProvider.getActivityFocusTint(),
+                mThemeColorProvider.getBrandedColorScheme());
         mExtensionsToolbarBridge.addObserver(this);
 
         // Create the main page property model and bind it to its view.
         mMainPageModel = new PropertyModel.Builder(ExtensionsMenuProperties.ALL_KEYS).build();
         setupMainPageModel();
-        mMainPageChangeProcessor =
-                PropertyModelChangeProcessor.create(
-                        mMainPageModel, mContentView, ExtensionsMenuViewBinder::bind);
 
         // Create the site permissions page property model and bind it to its view.
         mSitePermissionsPageModel =
                 new PropertyModel.Builder(SitePermissionsPageProperties.ALL_KEYS).build();
         setupSitePermissionsPageModel();
-        View sitePermissionsView =
-                mContentView.findViewById(R.id.extensions_menu_site_permissions_page);
-        mSitePermissionsPageChangeProcessor =
-                PropertyModelChangeProcessor.create(
-                        mSitePermissionsPageModel,
-                        sitePermissionsView,
-                        SitePermissionsPageViewBinder::bind);
 
         mExtensionModels = new ModelList();
-        setUpExtensionsRecyclerView(mContentView, mContext, mExtensionModels);
+        // Disabled Vivaldi
+        //setUpExtensionsRecyclerView(mContentView, mContext, mExtensionModels);
+        mCurrentTabSupplier.addSyncObserver(mTabSupplierObserver);
         updateButtonState();
+        // Vivaldi VAB-13381: not every tab switch reaches the native observer.
+        mCurrentTabSupplier.addSyncObserver(mTabSupplierObserver);
 
         mModalDialogManager.addObserver(mModalDialogManagerObserver);
     }
@@ -252,6 +306,12 @@ public class ExtensionsMenuCoordinator
                         mMainPageModel,
                         mSitePermissionsPageModel,
                         /* onDismissMenu= */ mExtensionsMenuButton::dismiss,
+                        // Vivaldi VAB-12623: tapping an extension item runs its action.
+                        /* onExtensionItemClicked= */ (actionId) -> {
+                            mExtensionsMenuButton.dismiss();
+                            mExtensionsToolbarBridge.executeUserAction(
+                                    actionId, InvocationSource.MENU_ENTRY);
+                        },
                         /* onReady= */ () -> {
                             mExtensionsMenuButton.showMenu();
                         });
@@ -287,7 +347,7 @@ public class ExtensionsMenuCoordinator
 
     /** Returns whether the extensions menu is open. */
     public boolean isExtensionsMenuOpen() {
-        return mExtensionsMenuButton.getHost().isMenuShowing();
+        return mIsMenuOpen;
     }
 
     private void setupMainPageModel() {
@@ -313,13 +373,15 @@ public class ExtensionsMenuCoordinator
                 (view) -> {
                     boolean willBePinned = !mMenuButtonPinningDelegate.isMenuButtonPinned();
                     mMenuButtonPinningDelegate.setMenuButtonPinned(willBePinned);
-                    if (!willBePinned) {
+                    // Vivaldi VAB-12865: Vivaldi app menu has a permanent Extensions entry instead.
+                    if (!willBePinned && !BuildConfig.IS_VIVALDI) {
                         showManageExtensionsAppMenuIph();
                     }
                 });
         mMainPageModel.set(
                 ExtensionsMenuProperties.MENU_BUTTON_PINNED,
                 mMenuButtonPinningDelegate.isMenuButtonPinned());
+        mMainPageModel.set(ExtensionsMenuProperties.MENU_BUTTON_PINNING_VISIBLE, !mIsWebApp);
         mMainPageModel.set(ExtensionsMenuProperties.SITE_SETTINGS_CONTAINER_VISIBLE, true);
         mMainPageModel.set(ExtensionsMenuProperties.SITE_SETTINGS_TOGGLE_VISIBLE, true);
         mMainPageModel.set(ExtensionsMenuProperties.SITE_SETTINGS_TOGGLE_CHECKED, true);
@@ -331,9 +393,6 @@ public class ExtensionsMenuCoordinator
                     }
                 });
         mMainPageModel.set(ExtensionsMenuProperties.SITE_SETTINGS_LABEL, "");
-        mMainPageModel.set(
-                ExtensionsMenuProperties.OPTIONAL_SECTION_TYPE,
-                ExtensionsMenuTypes.OptionalSectionType.NONE);
         mMainPageModel.set(ExtensionsMenuProperties.HOST_ACCESS_REQUESTS, new ArrayList<>());
         mMainPageModel.set(
                 ExtensionsMenuProperties.ALLOW_EXTENSION_CLICK_LISTENER,
@@ -440,9 +499,8 @@ public class ExtensionsMenuCoordinator
         extensionRecyclerView.setItemAnimator(null);
     }
 
-    private void updateButtonState() {
-        Tab currentTab = mCurrentTabSupplier.get();
-        if (currentTab == null || currentTab.getWebContents() == null) return;
+    private void updateButtonState(@Nullable WebContents webContents) {
+        if (webContents == null) return;
 
         int color = SemanticColorUtils.getDefaultIconColor(mContext);
 
@@ -454,9 +512,14 @@ public class ExtensionsMenuCoordinator
 
         ExtensionsMenuButtonState state =
                 mExtensionsToolbarBridge.getMenuButtonState(
-                        currentTab.getWebContents(), iconSizeDp, iconSizeDp, density, color);
+                        webContents, iconSizeDp, iconSizeDp, density, color);
 
         if (state.getIcon() != null) {
+            // Vivaldi VAB-13488
+            if (BuildConfig.IS_VIVALDI) {
+                state.getIcon()
+                        .setDensity(mContext.getResources().getDisplayMetrics().densityDpi);
+            }
             mExtensionsMenuButton.setImageBitmap(state.getIcon());
         } else {
             // Fallback just in case.
@@ -468,6 +531,11 @@ public class ExtensionsMenuCoordinator
         mExtensionsMenuButton.setContentDescription(state.getAccessibleText());
     }
 
+    private void updateButtonState() {
+        Tab currentTab = mCurrentTabSupplier.get();
+        updateButtonState(currentTab != null ? currentTab.getWebContents() : null);
+    }
+
     @Override
     public void onToolbarControlStateUpdated() {
         updateButtonState();
@@ -475,7 +543,7 @@ public class ExtensionsMenuCoordinator
 
     @Override
     public void onActiveWebContentsChanged(WebContents webContents) {
-        updateButtonState();
+        updateButtonState(webContents);
     }
 
     @Override
@@ -505,21 +573,49 @@ public class ExtensionsMenuCoordinator
 
     @Override
     public void destroy() {
+        mIsMenuOpen = false;
+        mCurrentTabSupplier.removeObserver(mTabSupplierObserver);
         destroyMediator();
         mModalDialogManager.removeObserver(mModalDialogManagerObserver);
         mExtensionsMenuButton.setOnClickListener(null);
         mThemeColorProvider.removeTintObserver(mTintObserver);
-        mMainPageChangeProcessor.destroy();
-        mSitePermissionsPageChangeProcessor.destroy();
+        // Vivaldi VAB-13654
+        if (mMainPageChangeProcessor != null) mMainPageChangeProcessor.destroy();
+        if (mSitePermissionsPageChangeProcessor != null) {
+            mSitePermissionsPageChangeProcessor.destroy();
+        }
+        mCurrentTabSupplier.removeObserver(mTabSupplierObserver); // Vivaldi
     }
 
     @VisibleForTesting
     View getContentView() {
-        return mContentView;
+        // Vivaldi VAB-13654
+        return assumeNonNull(mContentViewSupplier.get());
     }
 
     @VisibleForTesting
     PropertyModel getMainPageModel() {
         return mMainPageModel;
+    }
+
+    // Vivaldi VAB-13654
+    private View initContentView() {
+        View contentView =
+                LayoutInflater.from(mContext).inflate(R.layout.extensions_menu, null, false);
+
+        mMainPageChangeProcessor =
+                PropertyModelChangeProcessor.create(
+                        mMainPageModel, contentView, ExtensionsMenuViewBinder::bind);
+
+        View sitePermissionsView =
+                contentView.findViewById(R.id.extensions_menu_site_permissions_page);
+        mSitePermissionsPageChangeProcessor =
+                PropertyModelChangeProcessor.create(
+                        mSitePermissionsPageModel,
+                        sitePermissionsView,
+                        SitePermissionsPageViewBinder::bind);
+
+        setUpExtensionsRecyclerView(contentView, mContext, mExtensionModels);
+        return contentView;
     }
 }

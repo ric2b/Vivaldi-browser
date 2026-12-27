@@ -31,6 +31,9 @@ import org.chromium.ui.listmenu.ListMenuItemProperties;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.GURL;
 
+// Vivaldi
+import org.vivaldi.browser.contextmenu.VivaldiContextMenuTextLimits;
+
 @NullMarked
 class ContextMenuHeaderCoordinator {
     private final PropertyModel mModel;
@@ -112,6 +115,13 @@ class ContextMenuHeaderCoordinator {
             CharSequence url,
             CharSequence secondaryUrl,
             CharSequence tertiaryUrl) {
+        // Vivaldi VAB-13750
+        pageTitle = VivaldiContextMenuTextLimits.limitHeaderText(pageTitle).toString();
+        altText = VivaldiContextMenuTextLimits.limitHeaderText(altText).toString();
+        url = VivaldiContextMenuTextLimits.limitHeaderText(url);
+        secondaryUrl = VivaldiContextMenuTextLimits.limitHeaderText(secondaryUrl);
+        tertiaryUrl = VivaldiContextMenuTextLimits.limitHeaderText(tertiaryUrl);
+
         boolean usePopupContextMenu = ContextMenuUtils.isPopupSupported(context);
 
         int monogramSizeDimen =

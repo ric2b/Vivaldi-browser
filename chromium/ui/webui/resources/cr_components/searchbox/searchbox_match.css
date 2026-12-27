@@ -219,27 +219,27 @@
   padding-inline-end: 4px;
 }
 
-:host([is-rich-suggestion]) #text-container {
+:host([is-two-row-suggestion]) #text-container {
   align-items: flex-start;
   flex-direction: column;
 }
 
-:host([is-rich-suggestion]) #separator {
+:host([is-two-row-suggestion]) #separator {
   display: none;
 }
 
-:host([is-rich-suggestion]) #contents,
-:host([is-rich-suggestion]) #description {
+:host([is-two-row-suggestion]) #contents,
+:host([is-two-row-suggestion]) #description {
   width: 100%;
 }
 
-/* Deemphasizes description for rich suggestions. */
-:host([is-rich-suggestion]) #description {
+/* Deemphasizes description for two-row suggestions. */
+:host([is-two-row-suggestion]) #description {
   font-size: .875em;
 }
 
-:host([is-contextual-suggestion_]) #description,
-:host([is-contextual-suggestion_]) #separator {
+:host([is-contextual-suggestion_]:not([show-contextual-description])) #description,
+:host([is-contextual-suggestion_]:not([show-contextual-description])) #separator {
   display: none;
 }
 
@@ -289,6 +289,17 @@
   color: var(--color-searchbox-results-url-selected);
 }
 
+/* For URL suggestions, allow customizing the text-to-URL distribution ratio via
+ * custom properties (e.g. for narrow displays like small Loomnibox). */
+#suggestion:has(.url) #contents {
+  flex-shrink: var(--cr-searchbox-url-contents-flex-shrink, 1);
+  max-width: var(--cr-searchbox-url-contents-max-width, 100%);
+}
+
+#description:has(.url) {
+  flex-shrink: var(--cr-searchbox-url-description-flex-shrink, 1);
+}
+
 #remove {
   display: none;
   margin-inline-end: 1px;
@@ -304,8 +315,10 @@
       var(--color-searchbox-results-button-selected-hover);
 }
 
-:host-context(.vertical) .container:hover #remove,
-:host-context(cr-searchbox-match:-webkit-any(:focus-within, [selected])):host-context(.vertical) #remove {
+:host-context(.vertical) .container:hover #remove:not([hidden]),
+:host-context(cr-searchbox-match[selected]):host-context(.vertical) #remove:not([hidden]),
+#remove:focus-visible:not([hidden]),
+#remove.selected:not([hidden]) {
   display: inline-flex;
 }
 

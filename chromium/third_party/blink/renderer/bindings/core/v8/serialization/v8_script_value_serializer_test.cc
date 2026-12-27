@@ -68,6 +68,7 @@
 #include "third_party/blink/renderer/core/testing/file_backed_blob_factory_test_helper.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/blob/blob_data.h"
+#include "third_party/blink/renderer/platform/blob/testing/fake_blob_registry.h"
 #include "third_party/blink/renderer/platform/file_metadata.h"
 #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
@@ -1630,6 +1631,7 @@ TEST(V8ScriptValueSerializerTest, TransferOffscreenCanvas) {
 
 TEST(V8ScriptValueSerializerTest, RoundTripBlob) {
   test::TaskEnvironment task_environment;
+  ScopedFakeBlobRegistry blob_registry;
   V8TestingScope scope;
   const char kHelloWorld[] = "Hello world!";
   Blob* blob = Blob::Create(
@@ -1665,6 +1667,7 @@ TEST(V8ScriptValueSerializerTest, DecodeBlobWithoutHandles) {
 
 TEST(V8ScriptValueSerializerTest, RoundTripBlobIndex) {
   test::TaskEnvironment task_environment;
+  ScopedFakeBlobRegistry blob_registry;
   V8TestingScope scope;
   const char kHelloWorld[] = "Hello world!";
   Blob* blob = Blob::Create(
@@ -1690,7 +1693,7 @@ TEST(V8ScriptValueSerializerTest, RoundTripBlobIndex) {
   ASSERT_EQ(1u, blob_info_array.size());
   const WebBlobInfo& info = blob_info_array[0];
   EXPECT_FALSE(info.IsFile());
-  EXPECT_EQ(uuid, String(info.Uuid()));
+  EXPECT_EQ(uuid, info.GetBlobHandle()->Uuid());
   EXPECT_EQ("text/plain", info.GetType());
   EXPECT_EQ(sizeof(kHelloWorld), static_cast<size_t>(info.size()));
 }
@@ -1757,6 +1760,7 @@ TEST(V8ScriptValueSerializerTest, RoundTripFileNative) {
 
 TEST(V8ScriptValueSerializerTest, RoundTripFileBackedByBlob) {
   test::TaskEnvironment task_environment;
+  ScopedFakeBlobRegistry blob_registry;
   V8TestingScope scope;
   const base::Time kModificationTime = base::Time::UnixEpoch();
   scoped_refptr<BlobDataHandle> blob_data_handle = BlobDataHandle::Create();
@@ -1795,6 +1799,7 @@ TEST(V8ScriptValueSerializerTest, RoundTripFileNativeSnapshot) {
 
 TEST(V8ScriptValueSerializerTest, RoundTripFileNonNativeSnapshot) {
   test::TaskEnvironment task_environment;
+  ScopedFakeBlobRegistry blob_registry;
   // Preserving behavior, filesystem URL is not preserved across cloning.
   KURL url("filesystem:http://example.com/isolated/hash/non-native-file");
   V8TestingScope scope;
@@ -1879,7 +1884,7 @@ TEST(V8ScriptValueSerializerTest, RoundTripFileIndex) {
   const WebBlobInfo& info = blob_info_array[0];
   EXPECT_TRUE(info.IsFile());
   EXPECT_EQ("path", info.FileName());
-  EXPECT_EQ(file->Uuid(), String(info.Uuid()));
+  EXPECT_EQ(file->Uuid(), info.GetBlobHandle()->Uuid());
 }
 
 TEST(V8ScriptValueSerializerTest, DecodeFileIndex) {
@@ -2231,60 +2236,6 @@ TEST(V8ScriptValueSerializerTest, CanDeserializeIn_OldValues) {
   EXPECT_TRUE(input->CanDeserializeIn(scope.GetExecutionContext()));
 }
 
-TEST(V8ScriptValueSerializerTest, RoundTripFencedFrameConfig) {
-  test::TaskEnvironment task_environment;
-  ScopedFencedFramesForTest fenced_frames(true);
-  V8TestingScope scope;
-  FencedFrameConfig* config = FencedFrameConfig::Create(
-      KURL("https://example.com"), "some shared storage context",
-      KURL("urn:uuid:37665e6f-f3fd-4393-8429-719d02843a54"), gfx::Size(64, 48),
-      gfx::Size(32, 16), FencedFrameConfig::AttributeVisibility::kOpaque, true);
-  v8::Local<v8::Value> wrapper =
-      ToV8Traits<FencedFrameConfig>::ToV8(scope.GetScriptState(), config);
-  v8::Local<v8::Value> result =
-      RoundTrip(wrapper, scope, scope.GetExceptionState());
-  FencedFrameConfig* new_config =
-      V8FencedFrameConfig::ToWrappable(scope.GetIsolate(), result);
-  ASSERT_NE(new_config, nullptr);
-  EXPECT_NE(config, new_config);
-  EXPECT_EQ(config->url_, new_config->url_);
-  EXPECT_EQ(config->shared_storage_context_,
-            new_config->shared_storage_context_);
-  EXPECT_EQ(config->urn_uuid_, new_config->urn_uuid_);
-  EXPECT_EQ(config->container_size_, new_config->container_size_);
-  EXPECT_EQ(config->content_size_, new_config->content_size_);
-  EXPECT_EQ(config->url_attribute_visibility_,
-            new_config->url_attribute_visibility_);
-  EXPECT_EQ(config->deprecated_should_freeze_initial_size_,
-            new_config->deprecated_should_freeze_initial_size_);
-}
-
-TEST(V8ScriptValueSerializerTest, RoundTripFencedFrameConfigNullValues) {
-  test::TaskEnvironment task_environment;
-  ScopedFencedFramesForTest fenced_frames(true);
-  V8TestingScope scope;
-  FencedFrameConfig* config = FencedFrameConfig::Create(g_empty_string);
-  ASSERT_FALSE(config->urn_uuid_.has_value());
-  ASSERT_FALSE(config->container_size_.has_value());
-  ASSERT_FALSE(config->content_size_.has_value());
-  v8::Local<v8::Value> wrapper =
-      ToV8Traits<FencedFrameConfig>::ToV8(scope.GetScriptState(), config);
-  v8::Local<v8::Value> result =
-      RoundTrip(wrapper, scope, scope.GetExceptionState());
-  FencedFrameConfig* new_config =
-      V8FencedFrameConfig::ToWrappable(scope.GetIsolate(), result);
-  ASSERT_NE(new_config, nullptr);
-  EXPECT_NE(config, new_config);
-  EXPECT_EQ(config->shared_storage_context_,
-            new_config->shared_storage_context_);
-  EXPECT_EQ(config->urn_uuid_, new_config->urn_uuid_);
-  EXPECT_FALSE(new_config->urn_uuid_.has_value());
-  EXPECT_EQ(config->container_size_, new_config->container_size_);
-  EXPECT_FALSE(new_config->container_size_.has_value());
-  EXPECT_EQ(config->content_size_, new_config->content_size_);
-  EXPECT_FALSE(new_config->content_size_.has_value());
-}
-
 namespace {
 
 class GinWrappable : public gin::Wrappable<GinWrappable> {
@@ -2321,6 +2272,184 @@ TEST(V8ScriptValueSerializerTest, CoexistWithGin) {
   // We just want to make sure it does not crash.
   EXPECT_TRUE(try_catch.HasCaught());
   EXPECT_FALSE(serialized_script_value);
+}
+
+TEST(V8ScriptValueSerializerTest, RoundTripImmutableArrayBufferShared) {
+  ScopedSharedArrayBufferForTest enable_sab(true);
+  v8::V8::SetFlagsFromString("--js-immutable-arraybuffer");
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+
+  v8::Local<v8::Value> result =
+      Eval("new Uint8Array([1, 2, 3, 4]).buffer.transferToImmutable()", scope);
+  ASSERT_TRUE(result->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> input_ab = result.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(input_ab->IsImmutable());
+
+  V8ScriptValueSerializer::Options serialize_options;
+  serialize_options.for_storage = SerializedScriptValue::kNotForStorage;
+  V8ScriptValueSerializer serializer(scope.GetScriptState(), serialize_options);
+  scoped_refptr<SerializedScriptValue> serialized_script_value =
+      serializer.Serialize(input_ab, PassThroughException(scope.GetIsolate()));
+  ASSERT_TRUE(serialized_script_value);
+  EXPECT_TRUE(serialized_script_value->IsLockedToAgentCluster());
+  EXPECT_EQ(
+      serialized_script_value->SharedImmutableArrayBuffersContents().size(),
+      1u);
+
+  V8ScriptValueDeserializer deserializer(scope.GetScriptState(),
+                                         serialized_script_value);
+  v8::Local<v8::Value> deserialized = deserializer.Deserialize();
+  ASSERT_TRUE(deserialized->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> output_ab = deserialized.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(output_ab->IsImmutable());
+  EXPECT_EQ(input_ab->GetBackingStore()->Data(),
+            output_ab->GetBackingStore()->Data());
+}
+
+TEST(V8ScriptValueSerializerTest, RoundTripImmutableArrayBufferSlowMode) {
+  ScopedSharedArrayBufferForTest enable_sab(true);
+  v8::V8::SetFlagsFromString("--js-immutable-arraybuffer");
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+
+  v8::Local<v8::Value> result =
+      Eval("new Uint8Array([1, 2, 3, 4]).buffer.transferToImmutable()", scope);
+  ASSERT_TRUE(result->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> input_ab = result.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(input_ab->IsImmutable());
+
+  V8ScriptValueSerializer::Options serialize_options;
+  serialize_options.for_storage = SerializedScriptValue::kNotForStorage;
+  V8ScriptValueSerializer serializer(scope.GetScriptState(), serialize_options);
+  scoped_refptr<SerializedScriptValue> serialized_script_value =
+      serializer.Serialize(input_ab, PassThroughException(scope.GetIsolate()));
+  ASSERT_TRUE(serialized_script_value);
+  EXPECT_TRUE(serialized_script_value->IsLockedToAgentCluster());
+  EXPECT_EQ(
+      serialized_script_value->SharedImmutableArrayBuffersContents().size(),
+      1u);
+
+  V8ScriptValueDeserializer::Options deserialize_options;
+  deserialize_options.slow_mode = true;
+  V8ScriptValueDeserializer deserializer(
+      scope.GetScriptState(), serialized_script_value, deserialize_options);
+  v8::Local<v8::Value> deserialized = deserializer.Deserialize();
+  ASSERT_TRUE(deserialized->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> output_ab = deserialized.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(output_ab->IsImmutable());
+  EXPECT_EQ(input_ab->GetBackingStore()->Data(),
+            output_ab->GetBackingStore()->Data());
+}
+
+TEST(V8ScriptValueSerializerTest,
+     RoundTripImmutableArrayBufferWithoutSABPermission) {
+  ScopedSharedArrayBufferForTest disable_sab(false);
+  v8::V8::SetFlagsFromString("--js-immutable-arraybuffer");
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+
+  v8::Local<v8::Value> result =
+      Eval("new Uint8Array([1, 2, 3, 4]).buffer.transferToImmutable()", scope);
+  ASSERT_TRUE(result->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> input_ab = result.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(input_ab->IsImmutable());
+
+  V8ScriptValueSerializer::Options serialize_options;
+  serialize_options.for_storage = SerializedScriptValue::kNotForStorage;
+  V8ScriptValueSerializer serializer(scope.GetScriptState(), serialize_options);
+  scoped_refptr<SerializedScriptValue> serialized_script_value =
+      serializer.Serialize(input_ab, PassThroughException(scope.GetIsolate()));
+  ASSERT_TRUE(serialized_script_value);
+  // Without SAB permission, backing store is not shared and SSV is not locked.
+  EXPECT_FALSE(serialized_script_value->IsLockedToAgentCluster());
+  EXPECT_TRUE(
+      serialized_script_value->SharedImmutableArrayBuffersContents().empty());
+
+  V8ScriptValueDeserializer deserializer(scope.GetScriptState(),
+                                         serialized_script_value);
+  v8::Local<v8::Value> deserialized = deserializer.Deserialize();
+  ASSERT_TRUE(deserialized->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> output_ab = deserialized.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(output_ab->IsImmutable());
+  EXPECT_NE(input_ab->GetBackingStore()->Data(),
+            output_ab->GetBackingStore()->Data());
+  // SAFETY: The ArrayBuffer was constructed with 4 elements above.
+  auto input_span = UNSAFE_BUFFERS(base::span(
+      static_cast<const uint8_t*>(input_ab->GetBackingStore()->Data()), 4u));
+  // SAFETY: The ArrayBuffer was constructed with 4 elements above.
+  auto output_span = UNSAFE_BUFFERS(base::span(
+      static_cast<const uint8_t*>(output_ab->GetBackingStore()->Data()), 4u));
+  EXPECT_EQ(input_span, output_span);
+}
+
+TEST(V8ScriptValueSerializerTest, RoundTripImmutableArrayBufferForStorage) {
+  ScopedSharedArrayBufferForTest enable_sab(true);
+  v8::V8::SetFlagsFromString("--js-immutable-arraybuffer");
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+
+  v8::Local<v8::Value> result =
+      Eval("new Uint8Array([1, 2, 3, 4]).buffer.transferToImmutable()", scope);
+  ASSERT_TRUE(result->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> input_ab = result.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(input_ab->IsImmutable());
+
+  V8ScriptValueSerializer::Options serialize_options;
+  serialize_options.for_storage = SerializedScriptValue::kForStorage;
+  V8ScriptValueSerializer serializer(scope.GetScriptState(), serialize_options);
+  scoped_refptr<SerializedScriptValue> serialized_script_value =
+      serializer.Serialize(input_ab, PassThroughException(scope.GetIsolate()));
+  ASSERT_TRUE(serialized_script_value);
+  EXPECT_FALSE(serialized_script_value->IsLockedToAgentCluster());
+  EXPECT_TRUE(
+      serialized_script_value->SharedImmutableArrayBuffersContents().empty());
+
+  V8ScriptValueDeserializer deserializer(scope.GetScriptState(),
+                                         serialized_script_value);
+  v8::Local<v8::Value> deserialized = deserializer.Deserialize();
+  ASSERT_TRUE(deserialized->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> output_ab = deserialized.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(output_ab->IsImmutable());
+  EXPECT_NE(input_ab->GetBackingStore()->Data(),
+            output_ab->GetBackingStore()->Data());
+  // SAFETY: The ArrayBuffer was constructed with 4 elements above.
+  auto input_span = UNSAFE_BUFFERS(base::span(
+      static_cast<const uint8_t*>(input_ab->GetBackingStore()->Data()), 4u));
+  // SAFETY: The ArrayBuffer was constructed with 4 elements above.
+  auto output_span = UNSAFE_BUFFERS(base::span(
+      static_cast<const uint8_t*>(output_ab->GetBackingStore()->Data()), 4u));
+  EXPECT_EQ(input_span, output_span);
+}
+
+TEST(V8ScriptValueSerializerTest, RoundTripImmutableArrayBufferUnpacked) {
+  ScopedSharedArrayBufferForTest enable_sab(true);
+  v8::V8::SetFlagsFromString("--js-immutable-arraybuffer");
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+
+  v8::Local<v8::Value> result =
+      Eval("new Uint8Array([1, 2, 3, 4]).buffer.transferToImmutable()", scope);
+  ASSERT_TRUE(result->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> input_ab = result.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(input_ab->IsImmutable());
+
+  V8ScriptValueSerializer::Options serialize_options;
+  serialize_options.for_storage = SerializedScriptValue::kNotForStorage;
+  V8ScriptValueSerializer serializer(scope.GetScriptState(), serialize_options);
+  scoped_refptr<SerializedScriptValue> serialized_script_value =
+      serializer.Serialize(input_ab, PassThroughException(scope.GetIsolate()));
+  ASSERT_TRUE(serialized_script_value);
+
+  UnpackedSerializedScriptValue* unpacked =
+      SerializedScriptValue::Unpack(serialized_script_value);
+  V8ScriptValueDeserializer deserializer(scope.GetScriptState(), unpacked);
+  v8::Local<v8::Value> deserialized = deserializer.Deserialize();
+  ASSERT_TRUE(deserialized->IsArrayBuffer());
+  v8::Local<v8::ArrayBuffer> output_ab = deserialized.As<v8::ArrayBuffer>();
+  EXPECT_TRUE(output_ab->IsImmutable());
+  EXPECT_EQ(input_ab->GetBackingStore()->Data(),
+            output_ab->GetBackingStore()->Data());
 }
 
 }  // namespace blink

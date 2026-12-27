@@ -32,16 +32,16 @@
 #include <memory>
 #include <utility>
 
-#include "base/compiler_specific.h"
-#include "base/numerics/safe_conversions.h"
+#include "third_party/blink/renderer/platform/audio/direct_convolver.h"
+#include "third_party/blink/renderer/platform/audio/fft_convolver.h"
 #include "third_party/blink/renderer/platform/audio/reverb_accumulation_buffer.h"
-#include "third_party/blink/renderer/platform/audio/reverb_convolver.h"
-#include "third_party/blink/renderer/platform/audio/reverb_input_buffer.h"
 #include "third_party/blink/renderer/platform/audio/vector_math.h"
+
+#include "base/memory/ptr_util.h"
 
 namespace blink {
 
-ReverbConvolverStage::ReverbConvolverStage(
+std::unique_ptr<ReverbConvolverStage> ReverbConvolverStage::TryCreate(
     base::span<const float> impulse_response,
     size_t reverb_total_latency,
     size_t stage_offset,
@@ -51,12 +51,35 @@ ReverbConvolverStage::ReverbConvolverStage(
     unsigned render_slice_size,
     ReverbAccumulationBuffer* accumulation_buffer,
     float scale,
+    bool direct_mode) {
+  auto stage = base::WrapUnique(
+      new ReverbConvolverStage(accumulation_buffer, direct_mode));
+  if (!stage->Initialize(impulse_response, reverb_total_latency, stage_offset,
+                         stage_length, fft_size, render_phase,
+                         render_slice_size, scale)) {
+    return nullptr;
+  }
+  return stage;
+}
+
+ReverbConvolverStage::ReverbConvolverStage(
+    ReverbAccumulationBuffer* accumulation_buffer,
     bool direct_mode)
     : accumulation_buffer_(accumulation_buffer),
       accumulation_read_index_(0),
-      input_read_index_(0),
       direct_mode_(direct_mode) {
   DCHECK(accumulation_buffer);
+}
+
+bool ReverbConvolverStage::Initialize(
+    base::span<const float> impulse_response,
+    size_t reverb_total_latency,
+    size_t stage_offset,
+    unsigned stage_length,
+    unsigned fft_size,
+    size_t render_phase,
+    unsigned render_slice_size,
+    float scale) {
 
   if (!direct_mode_) {
     DCHECK_LE(stage_length + stage_offset, impulse_response.size());
@@ -89,7 +112,9 @@ ReverbConvolverStage::ReverbConvolverStage(
     direct_convolver_ = std::make_unique<DirectConvolver>(
         render_slice_size, std::move(direct_kernel));
   }
-  temporary_buffer_.Allocate(render_slice_size);
+  if (!temporary_buffer_.TryAllocate(render_slice_size)) {
+    return false;
+  }
 
   // The convolution stage at offset stageOffset needs to have a corresponding
   // delay to cancel out the offset.
@@ -111,6 +136,10 @@ ReverbConvolverStage::ReverbConvolverStage(
   // same time...
   size_t max_pre_delay_length = std::min(half_size, total_delay);
   pre_delay_length_ = total_delay > 0 ? render_phase % max_pre_delay_length : 0;
+  if (render_slice_size > 0) {
+    pre_delay_length_ =
+        (pre_delay_length_ / render_slice_size) * render_slice_size;
+  }
   if (pre_delay_length_ > total_delay) {
     pre_delay_length_ = 0;
   }
@@ -123,13 +152,10 @@ ReverbConvolverStage::ReverbConvolverStage(
       pre_delay_length_ < fft_size ? fft_size : pre_delay_length_;
   delay_buffer_size = delay_buffer_size < render_slice_size ? render_slice_size
                                                             : delay_buffer_size;
-  pre_delay_buffer_.Allocate(delay_buffer_size);
-}
-
-void ReverbConvolverStage::ProcessInBackground(ReverbConvolver* convolver,
-                                               uint32_t frames_to_process) {
-  Process(convolver->InputBuffer()->DirectReadFrom(&input_read_index_,
-                                                   frames_to_process));
+  if (!pre_delay_buffer_.TryAllocate(delay_buffer_size)) {
+    return false;
+  }
+  return true;
 }
 
 void ReverbConvolverStage::Process(base::span<const float> source) {
@@ -218,7 +244,7 @@ void ReverbConvolverStage::Reset() {
   }
   pre_delay_buffer_.Zero();
   accumulation_read_index_ = 0;
-  input_read_index_ = 0;
+  pre_read_write_index_ = 0;
   frames_processed_ = 0;
 }
 

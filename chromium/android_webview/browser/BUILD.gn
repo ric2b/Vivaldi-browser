@@ -8,7 +8,6 @@ import("//printing/buildflags/buildflags.gni")
 
 java_cpp_enum("browser_enums") {
   sources = [
-    "aw_apk_type.h",
     "aw_backforward_cache_not_restored_reason.h",
     "aw_renderer_priority.h",
     "aw_settings.h",
@@ -21,11 +20,34 @@ java_cpp_enum("browser_enums") {
   ]
 }
 
+# This is deliberately a separate target from ":browser" so that
+# lower-level targets which ":browser" itself depends on (notably
+# "//android_webview/browser/metrics") can query the renderer lifecycle
+# without creating a dependency cycle.
+source_set("render_process") {
+  sources = [
+    "aw_render_process.cc",
+    "aw_render_process.h",
+    "aw_render_process_keep_alive.cc",
+    "aw_render_process_keep_alive.h",
+    "aw_render_process_lifecycle.cc",
+    "aw_render_process_lifecycle.h",
+  ]
+  deps = [
+    "//android_webview:browser_jni_headers",
+    "//android_webview/common",
+    "//android_webview/common:mojom",
+    "//base",
+    "//content/public/browser",
+    "//ipc",
+    "//mojo/public/cpp/bindings",
+  ]
+}
+
 source_set("browser") {
   sources = [
     "android_protocol_handler.cc",
     "android_protocol_handler.h",
-    "aw_apk_type.h",
     "aw_backforward_cache_not_restored_reason.h",
     "aw_browser_context.cc",
     "aw_browser_context.h",
@@ -89,8 +111,6 @@ source_set("browser") {
     "aw_navigation_client.h",
     "aw_net_logs_connection.cc",
     "aw_net_logs_connection.h",
-    "aw_origin_matched_header.cc",
-    "aw_origin_matched_header.h",
     "aw_pac_processor.cc",
     "aw_pac_processor.h",
     "aw_pdf_exporter.cc",
@@ -106,11 +126,7 @@ source_set("browser") {
     "aw_proxy_controller.cc",
     "aw_quota_manager_bridge.cc",
     "aw_quota_manager_bridge.h",
-    "aw_render_process.cc",
-    "aw_render_process.h",
     "aw_render_process_gone_delegate.h",
-    "aw_render_process_keep_alive.cc",
-    "aw_render_process_keep_alive.h",
     "aw_renderer_priority.h",
     "aw_settings.cc",
     "aw_settings.h",
@@ -147,6 +163,10 @@ source_set("browser") {
     "file_system_access/aw_file_system_access_permission_context.h",
     "find_helper.cc",
     "find_helper.h",
+    "http_headers/aw_header_interceptor_store.cc",
+    "http_headers/aw_header_interceptor_store.h",
+    "http_headers/aw_origin_matched_header.cc",
+    "http_headers/aw_origin_matched_header.h",
     "icon_helper.cc",
     "icon_helper.h",
     "js_java_interaction/aw_web_message_host_factory.cc",
@@ -218,6 +238,8 @@ source_set("browser") {
     "renderer_host/auto_login_parser.h",
     "renderer_host/aw_render_view_host_ext.cc",
     "renderer_host/aw_render_view_host_ext.h",
+    "request_matcher/aw_request_matcher.cc",
+    "request_matcher/aw_request_matcher.h",
     "safe_browsing/aw_advanced_protection_status_manager_bridge.cc",
     "safe_browsing/aw_advanced_protection_status_manager_bridge.h",
     "safe_browsing/aw_ping_manager_factory.cc",
@@ -255,6 +277,7 @@ source_set("browser") {
   ]
 
   deps = [
+    ":render_process",
     "//android_webview:browser_jni_headers",
     "//android_webview:generate_components_strings",
     "//android_webview/browser/gfx",
@@ -284,7 +307,6 @@ source_set("browser") {
     "//components/google/core/common",
     "//components/heap_profiling/in_process",
     "//components/heap_profiling/in_process:mojom",
-    "//components/heap_profiling/multi_process",
     "//components/history/core/browser",
     "//components/input",
     "//components/js_injection/browser",
@@ -297,12 +319,13 @@ source_set("browser") {
     "//components/minidump_uploader",
     "//components/navigation_interception",
     "//components/network_hints/browser",
+    "//components/network_session_configurator/common",
     "//components/optimization_guide/core:bloomfilter",
     "//components/origin_matcher",
     "//components/origin_trials:browser",
     "//components/origin_trials:common",
-    "//components/os_crypt/async/browser",
-    "//components/os_crypt/async/browser:posix_key_provider",
+    "//components/os_crypt/browser",
+    "//components/os_crypt/browser:posix_key_provider",
     "//components/page_load_metrics/browser",
     "//components/page_load_metrics/google/browser",
     "//components/payments/content/android",
@@ -323,8 +346,8 @@ source_set("browser") {
     "//components/safe_browsing/core/browser",
     "//components/safe_browsing/core/browser/db:database_manager",
     "//components/safe_browsing/core/browser/db:safebrowsing_proto",
-    "//components/safe_browsing/core/browser/db:v4_protocol_config",
-    "//components/safe_browsing/core/browser/db:v4_protocol_manager_util",
+    "//components/safe_browsing/core/browser/db:sb_protocol_config",
+    "//components/safe_browsing/core/browser/db:sb_protocol_manager_util",
     "//components/safe_browsing/core/browser/web_ui:local_state_delegate",
     "//components/safe_browsing/core/common",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
@@ -332,8 +355,9 @@ source_set("browser") {
     "//components/sampling_profiler:profile_params",
     "//components/security_interstitials/content:security_interstitial_page",
     "//components/security_interstitials/core",
+    "//components/security_state/content",
+    "//components/security_state/core",
     "//components/sensitive_content",
-    "//components/services/heap_profiling/public/cpp",
     "//components/spellcheck:buildflags",
     "//components/strings:components_strings_grit",
     "//components/tracing:background_tracing_utils",
@@ -341,6 +365,7 @@ source_set("browser") {
     "//components/tracing:tracing_metrics",
     "//components/url_formatter",
     "//components/url_matcher",
+    "//components/url_pattern",
     "//components/user_prefs",
     "//components/variations",
     "//components/variations/service",

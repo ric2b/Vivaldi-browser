@@ -2,12 +2,19 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import '//resources/cr_components/searchbox/searchbox_input.js';
+
+import type {SearchboxInputElement} from '//resources/cr_components/searchbox/searchbox_input.js';
+import {sanitizeTextForPaste} from '//resources/cr_components/searchbox/utils.js';
+import {getInstance as getA11yAnnouncer} from '//resources/cr_elements/cr_a11y_announcer/cr_a11y_announcer.js';
 import {assertNotReachedCase} from '//resources/js/assert.js';
+import {loadTimeData} from '//resources/js/load_time_data.js';
+import {TrackedElementManager} from '//resources/js/tracked_element/tracked_element_manager.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import {type Range as MojomRange} from '//resources/mojo/ui/gfx/range/mojom/range.mojom-webui.js';
 import type {AdjustOmniboxTextForCopyResult} from '/shared/toolbar_ui_api.mojom-webui.js';
-import type {OmniboxTextPortion, OmniboxViewState} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
+import type {OmniboxActionDropFile, OmniboxActionDropText, OmniboxActionFocusChange, OmniboxActionPointer, OmniboxActionTextInput, OmniboxTextPortion, OmniboxViewState} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
 import {FocusRequestTarget, OmniboxTextColor} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
 import {getFaviconUrl} from 'chrome://resources/js/icon.js';
 
@@ -15,17 +22,165 @@ import {BrowserProxyImpl, INVALID_FOCUS_REQUEST_HANDLE} from './browser_proxy.js
 import type {BrowserProxy, FocusRequestHandle} from './browser_proxy.js';
 import {getCss} from './readonly_omnibox.css.js';
 import {getHtml} from './readonly_omnibox.html.js';
-import {getEventDispositionFlags} from './toolbar_button.js';
+import {BUTTON_LEFT, BUTTON_RIGHT, getEventDispositionFlags} from './toolbar_button.js';
 
 export interface ReadonlyOmniboxElement {
   $: {
     additionalText: HTMLElement,
+    announcementDistraction: HTMLElement,
     dragTemplate: HTMLElement,
     inlineAutocomplete: HTMLElement,
     textContainer: HTMLElement,
     textContainerWrap: HTMLElement,
-    textInput: HTMLInputElement,
+    textInput: SearchboxInputElement,
   };
+}
+
+interface OmniboxInputDelegate {
+  handleFocusChange(
+      element: ReadonlyOmniboxElement, focusOp: OmniboxActionFocusChange): void;
+  handleTextInput(
+      element: ReadonlyOmniboxElement, textInput: OmniboxActionTextInput): void;
+  handleKey(
+      element: ReadonlyOmniboxElement, isKeyUp: boolean,
+      event: KeyboardEvent): void;
+  handlePointer(element: ReadonlyOmniboxElement, pointer: OmniboxActionPointer):
+      void;
+  handleDropText(
+      element: ReadonlyOmniboxElement, dragText: OmniboxActionDropText): void;
+  handleDropFile(
+      element: ReadonlyOmniboxElement, dragFile: OmniboxActionDropFile): void;
+}
+
+// Implementation of input handling that works by forwarding the relevant
+// events to the browser via Mojo.
+class MojoOmniboxInputDelegate implements OmniboxInputDelegate {
+  private browserProxy_: BrowserProxy = BrowserProxyImpl.getInstance();
+  // Keys that may need to be forwarded to the browser.
+  private maybeForwardKeys_: Set<string> = new Set([
+    'Control',
+    'Enter',
+    'Escape',
+    'ArrowUp',
+    'ArrowDown',
+    ' ',
+    'Backspace',
+    'Delete',
+    'PageUp',
+    'PageDown',
+    'Tab',
+  ]);
+
+  handleFocusChange(
+      _: ReadonlyOmniboxElement, focusChange: OmniboxActionFocusChange): void {
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      focusChange,
+    });
+  }
+
+  handleTextInput(
+      _element: ReadonlyOmniboxElement,
+      textInput: OmniboxActionTextInput): void {
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      textInput,
+    });
+  }
+
+  handleKey(
+      element: ReadonlyOmniboxElement, isKeyUp: boolean,
+      event: KeyboardEvent): void {
+    if (!this.maybeForwardKeys_.has(event.key)) {
+      return;
+    }
+
+    // Let the IME handle keys during active text composition (e.g. Enter to
+    // commit raw Pinyin text, Space/arrows to pick candidates, Escape to
+    // cancel).
+    if (event.isComposing) {
+      return;
+    }
+
+    // OmniboxEditModel keeps track of state of control key separately, and
+    // needs to be notified of its releases. Everything else is handled on
+    // keydown.
+    if (isKeyUp && event.key !== 'Control') {
+      return;
+    }
+
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      // Arrow keys navigate suggestions unless modifiers are pressed.
+      if (!event.ctrlKey && !event.altKey && !event.shiftKey &&
+          !event.metaKey) {
+        event.preventDefault();
+      } else {
+        return;
+      }
+    }
+
+    // Backspace is only relevant to the other end if we're at the very
+    // beginning (where it deletes the search keyword rather than a
+    // character).
+    if (event.key === 'Backspace' && !element.isCaretAtStart()) {
+      return;
+    }
+
+    // Shift-Delete can delete suggestion entries.
+    if (event.key === 'Delete') {
+      if (event.shiftKey && element.isPopupOpen) {
+        event.preventDefault();
+      } else {
+        return;
+      }
+    }
+
+    // Page keys navigate selection unless modifiers are pressed.
+    if (event.key === 'PageUp' || event.key === 'PageDown') {
+      if (!event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+      } else {
+        return;
+      }
+    }
+
+    if (event.key === 'Tab') {
+      // See FocusManager::IsTabTraversalKeyEvent
+      if (!event.ctrlKey && !event.altKey && element.isPopupOpen) {
+        event.preventDefault();
+      } else {
+        return;
+      }
+    }
+
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      key: {
+        key: event.key,
+        isKeyDown: !isKeyUp,
+        selection: element.getMojoSelection(),
+        modifiers: getEventDispositionFlags(event),
+      },
+    });
+  }
+
+  handlePointer(_: ReadonlyOmniboxElement, pointer: OmniboxActionPointer):
+      void {
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      pointer,
+    });
+  }
+
+  handleDropText(_: ReadonlyOmniboxElement, dropText: OmniboxActionDropText):
+      void {
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      dropText,
+    });
+  }
+
+  handleDropFile(_: ReadonlyOmniboxElement, dropFile: OmniboxActionDropFile):
+      void {
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      dropFile,
+    });
+  }
 }
 
 enum UnelisionGesture {
@@ -38,7 +193,12 @@ enum UnelisionGesture {
 function isOnlyLeftButton(event: MouseEvent): boolean {
   // Left button has button # 0, and mask 1. We allow it to be both on
   // and off in buttons to handle both mousedown and mouseup.
-  return event.button === 0 && (event.buttons === 0 || event.buttons === 1);
+  return event.button === BUTTON_LEFT &&
+      (event.buttons === 0 || event.buttons === 1);
+}
+
+function isRightButton(event: MouseEvent): boolean {
+  return event.button === BUTTON_RIGHT;
 }
 
 function copyMaybeSelection(selection: MojomRange|null): MojomRange|null {
@@ -48,6 +208,15 @@ function copyMaybeSelection(selection: MojomRange|null): MojomRange|null {
     return Object.assign(selection);
   }
 }
+
+// Movement threshold (in pixels) for touch and pen pointer events to
+// distinguish a single tap from a drag-select gesture. Set to 10px to align
+// with: 1) Chrome's native stylus click slop (10px in
+//    ui/events/gesture_detection/gesture_configuration_aura.cc),
+// 2) Chrome's touch slop range (6px on ChromeOS in
+//    ui/events/gesture_detection/gesture_configuration_aura.cc up to 15px
+//    default in ui/events/gesture_detection/gesture_configuration.h).
+const POINTER_DRAG_THRESHOLD_PX = 10;
 
 // TODO(crbug.com/500653057): Rename since it's no longer readonly.
 export class ReadonlyOmniboxElement extends CrLitElement {
@@ -75,6 +244,8 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       isComposing: {type: Boolean},
 
       adjustedCopyResult: {type: Object},
+
+      isPopupOpen: {type: Boolean},
     };
   }
 
@@ -86,6 +257,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     placeholder: null,
     inlineAutocompletion: '',
     additionalText: '',
+    a11yFriendlySuggestionText: '',
     // This follows the semantics of gfx::Range, where backwards
     // direction is indicated by having `selection.start` > `selection.end`.
     selection: null,
@@ -99,17 +271,19 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   accessor isComposing: boolean = false;
   accessor adjustedCopyResult: AdjustOmniboxTextForCopyResult|null = null;
 
+  // True if the suggestions popup is open.
+  accessor isPopupOpen: boolean = false;
+
   private focusRequestHandle_: FocusRequestHandle =
       INVALID_FOCUS_REQUEST_HANDLE;
+
+  private trackedElementManager_: TrackedElementManager;
 
   // The portion of the text that the user entered or accepted (rather than
   // what's being merely suggested by inline autocompletion).
   private userText: string = '';
 
   private browserProxy_: BrowserProxy = BrowserProxyImpl.getInstance();
-
-  // Keys that may need to be forwarded to the browser.
-  private maybeForwardKeys: Set<string>;
 
   // If this is true, the sequence of events thus far suggests that the next
   // mouse release should select all.
@@ -136,17 +310,24 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   private clientXAtMouseDown_: number = 0;
   private clientYAtMouseDown_: number = 0;
 
+  // If this is true, the sequence of events thus far suggests that the next
+  // touch release should select all.
+  private selectAllOnTouchRelease_: boolean = false;
+  private clientXAtTouchDown_: number = 0;
+  private clientYAtTouchDown_: number = 0;
+  // Tracks active touch/pen pointer IDs to detect multi-finger gestures.
+  private activeTouchIds_: Set<number> = new Set();
+  // Remembers if the current touch sequence involved multiple touch points at
+  // any time, ensuring that release of the final finger does not trigger
+  // single-tap select-all.
+  private wasMultiTouch_: boolean = false;
+  private isHandlingFocusRequest_: boolean = false;
+
+  private inputDelegate_: OmniboxInputDelegate = new MojoOmniboxInputDelegate();
+
   constructor() {
     super();
-    this.maybeForwardKeys = new Set([
-      'Control',
-      'Enter',
-      'Escape',
-      'ArrowUp',
-      'ArrowDown',
-      ' ',
-      'Backspace',
-    ]);
+    this.trackedElementManager_ = TrackedElementManager.getInstance();
   }
 
   override connectedCallback() {
@@ -161,6 +342,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     this.browserProxy_.removeFocusRequestListener(this.focusRequestHandle_);
     document.removeEventListener(
         'selectionchange', this.onSelectionChangeBound_);
+    this.trackedElementManager_.stopTracking(this.$.textInput);
   }
 
   override willUpdate(changedProperties: PropertyValues<this>): void {
@@ -190,23 +372,36 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     super.firstUpdated(changedProperties);
     this.$.textContainerWrap.addEventListener(
         'focus', this.onWrapFocus.bind(this));
-    const textInput = this.$.textInput;
+    const textInput: HTMLInputElement =
+        this.$.textInput.inputElement as HTMLInputElement;
     textInput.addEventListener('focus', this.onInputFocus.bind(this));
     textInput.addEventListener('blur', this.onInputBlur.bind(this));
-    // TODO(crbug.com/503784990): we need to handle gesture events; perhaps
-    // in part by switching these to pointer versions.
+    // Handle gesture/pointer events for touch interactions.
+    textInput.addEventListener(
+        'pointerdown', this.onInputPointerDown_.bind(this));
+    textInput.addEventListener('pointerup', this.onInputPointerUp_.bind(this));
+    textInput.addEventListener(
+        'pointermove', this.onInputPointerMove_.bind(this));
+    textInput.addEventListener(
+        'pointercancel', this.onInputPointerCancel_.bind(this));
     textInput.addEventListener('mousedown', this.onInputMouseDown.bind(this));
     textInput.addEventListener('mouseup', this.onInputMouseUp.bind(this));
     textInput.addEventListener('mousemove', this.onInputMouseMove_.bind(this));
-    textInput.addEventListener('input', this.onInputInput.bind(this));
     textInput.addEventListener('keydown', this.onInputKeyDown.bind(this));
     textInput.addEventListener('keyup', this.onInputKeyUp.bind(this));
     textInput.addEventListener('copy', this.onInputCopy_.bind(this));
     textInput.addEventListener('cut', this.onInputCut_.bind(this));
+    textInput.addEventListener('paste', this.onInputPaste_.bind(this));
     textInput.addEventListener(
         'compositionstart', this.onInputCompositionstart_.bind(this));
     textInput.addEventListener(
         'compositionend', this.onInputCompositionend_.bind(this));
+
+    this.trackedElementManager_.startTracking(
+        this.$.textInput, 'kOmniboxElementId');
+    textInput.ariaLabel = this.getAriaLabel_();
+    textInput.ariaAutoComplete = 'both';
+    textInput.ariaKeyShortcuts = this.getAriaKeyShortcut_();
 
     this.addEventListener('contextmenu', this.onContextMenu_.bind(this));
     this.addEventListener('dragstart', this.onDragStart_.bind(this));
@@ -226,8 +421,9 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       this.userText = this.$.textContainer.textContent;
       let selection = this.omniboxViewState.selection;
 
-      // If there is an inline autocompletion, render it as selected text
-      // after the input.
+      // If there is an inline autocompletion, SearchBoxInputElement will
+      // render it as selected text after the input, unless we're composing,
+      // in which case we'll handle it ourselves.
       if (this.omniboxViewState.inlineAutocompletion.length > 0 &&
           !this.isComposing) {
         selection = {
@@ -237,11 +433,12 @@ export class ReadonlyOmniboxElement extends CrLitElement {
         };
       }
 
-      const allText = this.userText +
-          (this.isComposing ? '' : this.omniboxViewState.inlineAutocompletion);
-      if (this.$.textInput.value !== allText) {
-        this.$.textInput.value = allText;
-      }
+      this.$.textInput.setInput({
+        text: this.userText,
+        inline: this.isComposing ? '' :
+                                   this.omniboxViewState.inlineAutocompletion,
+        moveCursorToEnd: false,  // we will set selection separately.
+      });
 
       if (selection) {
         let selectionDirection: SelectionDirection = 'forward';
@@ -251,6 +448,10 @@ export class ReadonlyOmniboxElement extends CrLitElement {
         }
 
         this.setSelection(selection.start, selection.end, selectionDirection);
+      } else {
+        // If we're not changing selection, save what the input element
+        // tells us so we can check it when seeing if we unelide.
+        this.omniboxViewState.selection = this.getMojoSelection();
       }
 
       // Make sure we set the right view visible. Normally we want the <input>
@@ -264,6 +465,34 @@ export class ReadonlyOmniboxElement extends CrLitElement {
         // focused.
         this.$.textContainer.scrollLeft = 0;
       }
+
+      if (hasFocus &&
+          this.omniboxViewState.a11yFriendlySuggestionText !==
+              changedProperties.get('omniboxViewState')!
+                  .a11yFriendlySuggestionText) {
+        const input = this.$.textInput.inputElement;
+        // Mac VoiceOver seems to prefer announcing change to `input` to
+        // the notification; distract it from the input by changing
+        // ariaActiveDescendantElement to make it read the right thing.
+        input.ariaActiveDescendantElement = this.$.announcementDistraction;
+        this.readAnnouncement_(
+            input, this.omniboxViewState.a11yFriendlySuggestionText);
+      } else {
+        this.maybeClearAccessibilityPseudoFocus_();
+      }
+    } else if (
+        changedProperties.has('isComposing') && !this.isComposing &&
+        this.omniboxViewState.inlineAutocompletion.length > 0) {
+      this.$.textInput.setInput({
+        text: this.userText,
+        inline: this.omniboxViewState.inlineAutocompletion,
+        moveCursorToEnd: false,
+      });
+      this.setSelection(
+          this.userText.length,
+          this.userText.length +
+              this.omniboxViewState.inlineAutocompletion.length,
+          'forward');
     }
   }
 
@@ -279,106 +508,97 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   // This includes some key shortcuts (Ctrl-L, Ctrl-K) and the browser
   // auto-focusing the location bar for some pages (the NTP and about:blank).
   private onFocusRequest(target: FocusRequestTarget): void {
-    let isUserInitiated = false;
-    let activateDefaultSearch = false;
-    switch (target) {
-      case FocusRequestTarget.kLocationBar:
-        // Default values of flags are fine.
-        break;
+    this.isHandlingFocusRequest_ = true;
+    try {
+      let isUserInitiated = false;
+      let activateDefaultSearch = false;
+      switch (target) {
+        case FocusRequestTarget.kLocationBar:
+          // Default values of flags are fine.
+          break;
 
-      case FocusRequestTarget.kLocationBarUserInitiated:
-        isUserInitiated = true;
-        break;
+        case FocusRequestTarget.kLocationBarUserInitiated:
+          isUserInitiated = true;
+          break;
 
-      case FocusRequestTarget.kSearch:
-        isUserInitiated = true;
-        activateDefaultSearch = true;
-        break;
+        case FocusRequestTarget.kSearch:
+          isUserInitiated = true;
+          activateDefaultSearch = true;
+          break;
 
-      default:
-        // Not relevant here.
-        return;
-    }
-
-    const wasAlreadyFocused = this.hasFocus();
-    if (activateDefaultSearch && !this.omniboxViewState.userInputInProgress) {
-      // If activateDefaultSearch is on, and text has not been entered,
-      // the search will activate with empty box. Do that on this side
-      // as well to avoid flicker.
-      this.$.textInput.value = '';
-      this.updateStateFromTextInput();
-    } else if (isUserInitiated) {
-      this.unelide();
-    }
-    this.$.textInput.focus();
-    this.switchView_(/*hasFocus=*/ true);
-
-    // The following comments are from OmniboxViewViews::SetFocus:
-    // If the user initiated the focus, then we always select-all, even if the
-    // omnibox is already focused. This can happen if the user pressed Ctrl+L
-    // while already typing in the omnibox.
-    //
-    // For renderer initiated focuses (like NTP or about:blank page load
-    // finish):
-    //  - If the omnibox was not already focused, select-all. This handles the
-    //    about:blank homepage case, where the location bar has initial focus.
-    //    It annoys users if the URL is not pre-selected.
-    //    https://crbug.com/40402896.
-    //  - If the omnibox is already focused, DO NOT select-all. This can happen
-    //    if the user starts typing before the NTP finishes loading. If the NTP
-    //    finishes loading and then does a renderer-initiated focus, performing
-    //    a select-all here would surprisingly overwrite the user's first few
-    //    typed characters. https://crbug.com/40610912.
-    if (isUserInitiated || !wasAlreadyFocused) {
-      if (activateDefaultSearch) {
-        this.selectAllForward();
-      } else {
-        this.selectAllBackwards();
+        default:
+          // Not relevant here.
+          return;
       }
-    }
-    // It's important this is done after updating the selection since that
-    // prevents inline completion, which isn't desired for these shortcuts.
-    this.sendInputToBrowser();
 
-    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-      focusChange: {
+      const wasAlreadyFocused = this.hasFocus();
+      let unelision = false;
+      if (activateDefaultSearch && !this.omniboxViewState.userInputInProgress) {
+        // If activateDefaultSearch is on, and text has not been entered,
+        // the search will activate with empty box. Do that on this side
+        // as well to avoid flicker.
+        this.$.textInput.setInputText('');
+        this.updateStateFromTextInput();
+      } else if (isUserInitiated) {
+        unelision = this.unelide();
+      }
+      this.$.textInput.focus();
+
+      // The following comments are from OmniboxViewViews::SetFocus:
+      // If the user initiated the focus, then we always select-all, even if the
+      // omnibox is already focused. This can happen if the user pressed Ctrl+L
+      // while already typing in the omnibox.
+      //
+      // For renderer initiated focuses (like NTP or about:blank page load
+      // finish):
+      //  - If the omnibox was not already focused, select-all. This handles the
+      //    about:blank homepage case, where the location bar has initial focus.
+      //    It annoys users if the URL is not pre-selected.
+      //    https://crbug.com/40402896.
+      //  - If the omnibox is already focused, DO NOT select-all. This can
+      //  happen
+      //    if the user starts typing before the NTP finishes loading. If the
+      //    NTP finishes loading and then does a renderer-initiated focus,
+      //    performing a select-all here would surprisingly overwrite the user's
+      //    first few typed characters. https://crbug.com/40610912.
+      if (isUserInitiated || !wasAlreadyFocused) {
+        if (activateDefaultSearch) {
+          this.selectAllForward();
+        } else {
+          this.selectAllBackwards();
+        }
+      }
+      // It's important this is done after updating the selection since that
+      // prevents inline completion, which isn't desired for these shortcuts.
+      this.sendInputToBrowser(unelision, /*paste=*/ false);
+
+      this.inputDelegate_.handleFocusChange(this, {
+        browserVersion: this.omniboxViewState.browserVersion,
         hasFocus: true,
         selection: this.getMojoSelection(),
-        requestClearKeyword: wasAlreadyFocused,
+        // We shouldn't clear search keyword on auto-focus, since it may
+        // result in us overwriting a restored one on tab switch.
+        requestClearKeyword:
+            wasAlreadyFocused && !activateDefaultSearch && isUserInitiated,
         startZeroSuggest: isUserInitiated,
         activateDefaultSearch: activateDefaultSearch,
-      },
-    });
+      });
+    } finally {
+      this.isHandlingFocusRequest_ = false;
+    }
   }
 
   private onInputBlur(): void {
-    // Blink has somewhat strange behavior when it comes to mouse interaction
-    // w/elements that lost focus, particularly due to their document losing
-    // focus: the selection isn't visible, but on click it acts as if it's
-    // there, so for example trying to drag-select in an element with a
-    // "secret" select all state (quite common for the location bar!) results
-    // in a text drag instead.
-    //
-    // So, if we lose focus due to document losing focus, clear both focus
-    // and selection, so mouse interactions are more predictable. Unfortunately
-    // this does result in location bar losing selection on window switch.
-    //
-    // TODO(crbug.com/503784990): Perhaps there is a better way.
-    if (!document.hasFocus()) {
-      document.getSelection()!.removeAllRanges();
-      this.$.textInput.blur();
-    }
     this.switchView_(/*hasFocus=*/ false);
     this.lastFocusAcquisition_ = null;
 
-    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-      focusChange: {
-        hasFocus: false,
-        selection: this.getMojoSelection(),
-        requestClearKeyword: false,
-        startZeroSuggest: false,
-        activateDefaultSearch: false,
-      },
+    this.inputDelegate_.handleFocusChange(this, {
+      browserVersion: this.omniboxViewState.browserVersion,
+      hasFocus: false,
+      selection: this.getMojoSelection(),
+      requestClearKeyword: false,
+      startZeroSuggest: false,
+      activateDefaultSearch: false,
     });
   }
 
@@ -386,14 +606,17 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     this.lastFocusAcquisition_ = performance.now();
     this.switchView_(/*hasFocus=*/ true);
 
-    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-      focusChange: {
-        hasFocus: true,
-        selection: this.getMojoSelection(),
-        requestClearKeyword: false,
-        startZeroSuggest: false,
-        activateDefaultSearch: false,
-      },
+    if (this.isHandlingFocusRequest_) {
+      return;
+    }
+
+    this.inputDelegate_.handleFocusChange(this, {
+      browserVersion: this.omniboxViewState.browserVersion,
+      hasFocus: true,
+      selection: this.getMojoSelection(),
+      requestClearKeyword: false,
+      startZeroSuggest: false,
+      activateDefaultSearch: false,
     });
   }
 
@@ -409,7 +632,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       wasAlreadyFocused = false;
     }
 
-    const input = this.$.textInput;
+    const input = this.$.textInput.inputElement;
 
     // Normally, we will select-all when the user releases the button.
     //
@@ -424,6 +647,17 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     if (this.selectAllOnMouseRelease_) {
       this.clientXAtMouseDown_ = event.clientX;
       this.clientYAtMouseDown_ = event.clientY;
+    }
+
+    // Blink has somewhat strange behavior when it comes to mouse interaction
+    // w/unfocused input elements: the selection isn't visible, but on mouse
+    // down it acts as if it's there, so for example trying to drag-select in an
+    // element with a "secret" select all state (quite common for the location
+    // bar!) results in a text drag instead, so clear the selection to extent we
+    // can on first focus-in mouse down.
+    if (event.detail === 1 && !wasAlreadyFocused) {
+      input.setSelectionRange(0, 0);
+      document.getSelection()!.removeAllRanges();
     }
 
     if (event.detail === 2 && isOnlyLeftButton(event)) {
@@ -443,12 +677,13 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       }
     }
 
-    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-      mouse: {
-        isMouseDown: true,
+    if (!isRightButton(event)) {
+      this.inputDelegate_.handlePointer(this, {
+        isPointerDown: true,
         startZeroSuggest: false,
-      },
-    });
+        selection: this.getMojoSelection(),
+      });
+    }
   }
 
   private onInputMouseUp(event: MouseEvent): void {
@@ -467,11 +702,12 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     // This isn't enough for double-click select, since things still
     // move between clicks; but the second clicks mouseDown takes advantage
     // of us fixing up the caret to know what to do.
+    let unelision = false;
     if (!willSelectAll) {
       // We don't want to use MOUSE_RELEASE on double-click since that would
       // extend the word-selection of first word to https://word, which is
       // not desirable.
-      this.unelideAndUpdateSelection(
+      unelision = this.unelideAndUpdateSelection(
           event.detail === 1 ? UnelisionGesture.MOUSE_RELEASE :
                                UnelisionGesture.DOUBLE_CLICK);
     }
@@ -483,16 +719,17 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     // Make sure we stop accepting incremental selection updates from browser
     // at this point.
     ++this.omniboxViewState.uiVersion;
-    this.sendInputToBrowser();
+    this.sendInputToBrowser(unelision, /*paste=*/ false);
 
     const zeroSuggest = isOnlyLeftButton(event) &&
         (this.selectAllOnMouseRelease_ || this.userText.length === 0);
-    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-      mouse: {
-        isMouseDown: false,
+    if (!isRightButton(event)) {
+      this.inputDelegate_.handlePointer(this, {
+        isPointerDown: false,
         startZeroSuggest: zeroSuggest,
-      },
-    });
+        selection: this.getMojoSelection(),
+      });
+    }
 
     this.selectAllOnMouseRelease_ = false;
     this.updateAdjustedCopyResult_();
@@ -511,6 +748,116 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     }
   }
 
+  private isTouchOrPen_(event: PointerEvent): boolean {
+    return event.pointerType === 'touch' || event.pointerType === 'pen';
+  }
+
+  private onInputPointerDown_(event: PointerEvent): void {
+    if (!this.isTouchOrPen_(event)) {
+      return;
+    }
+
+    this.activeTouchIds_.add(event.pointerId);
+    if (this.activeTouchIds_.size > 1) {
+      // More than one finger touches the screen (e.g. pinch-to-zoom or
+      // two-finger tap). Mark sequence as multi-touch and cancel select-all.
+      this.wasMultiTouch_ = true;
+      this.selectAllOnTouchRelease_ = false;
+      return;
+    }
+
+    let wasAlreadyFocused = this.hasFocus();
+
+    if (wasAlreadyFocused && this.lastFocusAcquisition_ !== null &&
+        (performance.now() - this.lastFocusAcquisition_ < 100)) {
+      wasAlreadyFocused = false;
+    }
+
+    this.selectAllOnTouchRelease_ = !wasAlreadyFocused;
+    if (this.selectAllOnTouchRelease_) {
+      this.clientXAtTouchDown_ = event.clientX;
+      this.clientYAtTouchDown_ = event.clientY;
+    }
+
+    this.inputDelegate_.handlePointer(this, {
+      isPointerDown: true,
+      startZeroSuggest: false,
+      selection: this.getMojoSelection(),
+    });
+  }
+
+  private onInputPointerUp_(event: PointerEvent): void {
+    if (!this.isTouchOrPen_(event)) {
+      return;
+    }
+
+    this.activeTouchIds_.delete(event.pointerId);
+    const isMultiTouch = this.wasMultiTouch_;
+    if (this.activeTouchIds_.size === 0) {
+      this.wasMultiTouch_ = false;
+    }
+
+    if (isMultiTouch || this.activeTouchIds_.size > 0) {
+      // Any finger release during or after a multi-touch sequence must not
+      // trigger single-tap select-all.
+      this.selectAllOnTouchRelease_ = false;
+      if (isMultiTouch && this.activeTouchIds_.size === 0) {
+        this.inputDelegate_.handlePointer(this, {
+          isPointerDown: false,
+          startZeroSuggest: false,
+          selection: this.getMojoSelection(),
+        });
+      }
+      return;
+    }
+
+    const willSelectAll = this.selectAllOnTouchRelease_;
+
+    if (willSelectAll) {
+      this.selectAllBackwards();
+    }
+
+    ++this.omniboxViewState.uiVersion;
+    this.sendInputToBrowser(/*unelision=*/ false, /*paste=*/ false);
+
+    const zeroSuggest = willSelectAll || this.userText.length === 0;
+    this.inputDelegate_.handlePointer(this, {
+      isPointerDown: false,
+      startZeroSuggest: zeroSuggest,
+      selection: this.getMojoSelection(),
+    });
+
+    this.selectAllOnTouchRelease_ = false;
+  }
+
+  private onInputPointerMove_(event: PointerEvent): void {
+    if (!this.isTouchOrPen_(event)) {
+      return;
+    }
+
+    if (this.selectAllOnTouchRelease_ &&
+        ((Math.abs(event.clientX - this.clientXAtTouchDown_) >
+          POINTER_DRAG_THRESHOLD_PX) ||
+         (Math.abs(event.clientY - this.clientYAtTouchDown_) >
+          POINTER_DRAG_THRESHOLD_PX))) {
+      this.selectAllOnTouchRelease_ = false;
+    }
+  }
+
+  // Fallback in case multi-finger gesture detection fails: if the system or
+  // browser cancels the pointer interaction (e.g. system gesture takeover like
+  // pinch-to-zoom or scroll begin), reset touch selection and active touches.
+  private onInputPointerCancel_(event: PointerEvent): void {
+    if (!this.isTouchOrPen_(event)) {
+      return;
+    }
+    this.activeTouchIds_.delete(event.pointerId);
+    if (this.activeTouchIds_.size === 0) {
+      this.wasMultiTouch_ = false;
+    }
+    this.selectAllOnTouchRelease_ = false;
+  }
+
   // Sync ups the textPieces to be an unhighlighted version of `userText`.
   private updateTextPiecesFromUserText() {
     this.omniboxViewState.textPieces = [{
@@ -522,32 +869,38 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   }
 
   // Update our `omniboxViewState` to match what got entered into `textInput`.
-  // Also bumps the version.
-  private updateStateFromTextInput(): void {
-    const newValue = this.$.textInput.value;
+  // Returns if changed (and if so, also bumps the version).
+  private updateStateFromTextInput(): boolean {
+    let changed = false;
+    const inputState = this.$.textInput.lastInput();
+    const newUserText = inputState ? inputState.text : '';
     const oldValue = this.userText;
     const oldInline = this.omniboxViewState.inlineAutocompletion;
     const oldAll = oldValue + oldInline;
-
-    this.userText = newValue;
-    ++this.omniboxViewState.uiVersion;
-
-    if (this.isComposing && oldInline.length > 0 &&
-        newValue.length > oldValue.length && oldAll.startsWith(newValue)) {
+    if (oldInline.length > 0 && newUserText.length > oldValue.length &&
+        oldAll.startsWith(newUserText)) {
+      changed = true;
       this.omniboxViewState.inlineAutocompletion =
-          oldAll.substring(newValue.length);
+          oldAll.substring(newUserText.length);
     } else {
-      this.omniboxViewState.inlineAutocompletion = '';
+      const newInlineAutocompletion = inputState ? inputState.inline : '';
+      if (this.userText !== newUserText ||
+          this.omniboxViewState.inlineAutocompletion !==
+              newInlineAutocompletion) {
+        changed = true;
+        this.omniboxViewState.inlineAutocompletion = newInlineAutocompletion;
+        this.omniboxViewState.additionalText = '';
+      }
     }
 
-    this.omniboxViewState.selection = this.getMojoSelection();
-    this.updateTextPiecesFromUserText();
-  }
-
-  private onInputInput(): void {
-    this.omniboxViewState.userInputInProgress = true;
-    this.updateStateFromTextInput();
-    this.sendInputToBrowser();
+    if (changed) {
+      this.omniboxViewState.userInputInProgress = true;
+      ++this.omniboxViewState.uiVersion;
+      this.userText = newUserText;
+      this.omniboxViewState.selection = this.getMojoSelection();
+      this.updateTextPiecesFromUserText();
+    }
+    return changed;
   }
 
   private onInputKeyDown(event: KeyboardEvent): void {
@@ -561,98 +914,37 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       this.selectAllOnMouseRelease_ = false;
     }
 
-
-    const inlineAutocompletion = this.omniboxViewState.inlineAutocompletion;
-    if (inlineAutocompletion.length > 0 && !this.isComposing) {
-      // If the current input state (its value and selection) matches its last
-      // state (text and inline autocompletion) and the user types the next
-      // character in the inline autocompletion, stop the keydown event. Just
-      // move the selection. This is needed to avoid flicker. (Shamelessly
-      // adapted from searchbox_input.ts).
-      const inputValue = this.$.textInput.value;
-      let textPortionLength = this.$.textInput.selectionStart!;
-      const inputSelection = inputValue.substring(
-          textPortionLength, this.$.textInput.selectionEnd!);
-      if (inlineAutocompletion[0]!.toLocaleLowerCase() ===
-              event.key.toLocaleLowerCase() &&
-          inputSelection === inlineAutocompletion &&
-          inputValue === (this.userText + inlineAutocompletion)) {
-        ++textPortionLength;
-        this.$.textInput.selectionStart = textPortionLength;
-        this.userText = inputValue.substr(0, textPortionLength);
-        this.omniboxViewState.inlineAutocompletion =
-            inlineAutocompletion.substr(1);
-        this.omniboxViewState.userInputInProgress = true;
-        this.omniboxViewState.selection = this.getMojoSelection();
-        ++this.omniboxViewState.uiVersion;
-        this.updateTextPiecesFromUserText();
-
-        this.sendInputToBrowser();
-        event.preventDefault();
-        return;
-      }
-    }
-
-    if (this.maybeForwardKeys.has(event.key)) {
-      // TODO(crbug.com/503785596): shouldn't do this if shift is down.
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-        event.preventDefault();
-      }
-
-      // Backspace is only relevant to the other end if we're at the very
-      // beginning (where it deletes the search keyword rather than a
-      // character).
-      if (event.key === 'Backspace' &&
-          (this.$.textInput.selectionStart! !== 0 ||
-           this.$.textInput.selectionEnd! !== 0)) {
-        return;
-      }
-
-      this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-        key: {
-          key: event.key,
-          isKeyDown: true,
-          selection: this.getMojoSelection(),
-          modifiers: getEventDispositionFlags(event),
-        },
-      });
-    }
-
     if (event.key === 'Home') {
       if (this.unelideAndUpdateSelection(UnelisionGesture.HOME_KEY_PRESSED)) {
         if (event.shiftKey) {
+          const input = this.$.textInput.inputElement;
           // Shift-home should select from old selection's start to 0.
           // Note that start here depends on the direction.
           this.setSelection(
               0,
-              this.$.textInput.selectionDirection! === 'backward' ?
-                  this.$.textInput.selectionEnd! :
-                  this.$.textInput.selectionStart!,
+              input.selectionDirection! === 'backward' ? input.selectionEnd! :
+                                                         input.selectionStart!,
               'backward');
         } else {
           // Otherwise just set caret.
           this.setSelection(0, 0);
         }
-        this.sendInputToBrowser();
+        this.sendInputToBrowser(/*unelision=*/ true, /*paste=*/ false);
         event.preventDefault();
       }
     }
+
+    // Default behavior of <input type="search"> on Esc is to clear the box,
+    // which is very much not what we want.
+    if (event.key === 'Escape') {
+      event.preventDefault();
+    }
+
+    this.inputDelegate_.handleKey(this, /*isKeyUp=*/ false, event);
   }
 
   private onInputKeyUp(event: KeyboardEvent): void {
-    // OmniboxEditModel keeps track of state of control key separately, and
-    // needs to be notified of its releases. Everything else is handled on
-    // keydown.
-    if (event.key === 'Control') {
-      this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-        key: {
-          key: event.key,
-          isKeyDown: false,
-          selection: this.getMojoSelection(),
-          modifiers: getEventDispositionFlags(event),
-        },
-      });
-    }
+    this.inputDelegate_.handleKey(this, /*isKeyUp=*/ true, event);
     this.checkForSelectionChange_();
   }
 
@@ -660,6 +952,12 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     // We want the menu handled on the C++ side, so we let default handling
     // happen, and prevent the toolbar's own handling.
     event.stopPropagation();
+  }
+
+  protected onSearchboxInputTextUpdated_(): void {
+    if (this.updateStateFromTextInput()) {
+      this.sendInputToBrowser(/*unelision=*/ false, /*paste=*/ false);
+    }
   }
 
   private checkForSelectionChange_(): void {
@@ -673,19 +971,37 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     const currentSelection = this.getMojoSelection();
     if (currentSelection.start !== this.omniboxViewState.selection?.start ||
         currentSelection.end !== this.omniboxViewState.selection?.end) {
-      this.unelideAndUpdateSelection(UnelisionGesture.OTHER);
+      this.omniboxViewState.selection = currentSelection;
+      const unelided = this.unelideAndUpdateSelection(UnelisionGesture.OTHER);
+      ++this.omniboxViewState.uiVersion;  // may be taking control of selection.
+      this.sendInputToBrowser(unelided, /*paste=*/ false);
     }
   }
 
   // Returns the selection with gfx::Range-compatible semantics, suitable for
   // sending over mojo.
-  private getMojoSelection(): MojomRange {
+  getMojoSelection(): MojomRange {
     // If we're displaying an inline autocompletion, conceptually the selection
     // is a caret at the input end.
     if (this.omniboxViewState.inlineAutocompletion.length !== 0) {
       return {start: this.userText.length, end: this.userText.length};
     }
-    return this.getSelection();
+    // selectionStart/End should work since <input> is of appropriate type
+    // for them.
+    const input = this.$.textInput.inputElement;
+    let selection: MojomRange = {
+      start: input.selectionStart || 0,
+      end: input.selectionEnd || 0,
+    };
+
+    if (input.selectionDirection === 'backward') {
+      selection = {
+        end: selection.start,
+        start: selection.end,
+      };
+    }
+
+    return selection;
   }
 
   protected getDragFaviconUrl_(): string {
@@ -702,15 +1018,16 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     return this.adjustedCopyResult?.pageTitle || '';
   }
 
-  private populateDataTransfer_(dataTransfer: DataTransfer): boolean {
-    const input = this.$.textInput;
+  private populateDataTransfer_(
+      dataTransfer: DataTransfer, forClipboard: boolean): boolean {
+    const input = this.$.textInput.inputElement;
     const selectionStart = input.selectionStart!;
     const selectionEnd = input.selectionEnd!;
 
     if (selectionStart !== selectionEnd && this.adjustedCopyResult) {
       dataTransfer.setData('text/plain', this.adjustedCopyResult.adjustedText);
 
-      if (this.adjustedCopyResult.adjustedUrl) {
+      if (this.adjustedCopyResult.adjustedUrl && !forClipboard) {
         dataTransfer.setData(
             'text/uri-list', this.adjustedCopyResult.adjustedUrl);
       }
@@ -722,7 +1039,8 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   private onDragStart_(e: DragEvent): void {
     this.isDraggingFromSelf_ = true;
 
-    if (e.dataTransfer && this.populateDataTransfer_(e.dataTransfer)) {
+    if (e.dataTransfer &&
+        this.populateDataTransfer_(e.dataTransfer, /*forClipboard=*/ false)) {
       e.dataTransfer.effectAllowed = 'copy';
 
       if (this.adjustedCopyResult?.adjustedUrl) {
@@ -736,17 +1054,49 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   }
 
   private onInputCopy_(e: ClipboardEvent): void {
-    if (e.clipboardData && this.populateDataTransfer_(e.clipboardData)) {
+    if (e.clipboardData &&
+        this.populateDataTransfer_(e.clipboardData, /*forClipboard=*/ true)) {
       e.preventDefault();
     }
   }
 
   private onInputCut_(e: ClipboardEvent): void {
-    if (e.clipboardData && this.populateDataTransfer_(e.clipboardData)) {
+    if (e.clipboardData &&
+        this.populateDataTransfer_(e.clipboardData, /*forClipboard=*/ true)) {
       e.preventDefault();
       // Go via execCommand to keep Ctrl-Z happy.
       document.execCommand('delete');
-      this.onInputInput();
+      this.onSearchboxInputTextUpdated_();
+    }
+  }
+
+  private onInputPaste_(e: ClipboardEvent): void {
+    if (!e.clipboardData) {
+      return;
+    }
+
+    // Extract text/plain or fall back to text/uri-list (for link/file drops
+    // when text/plain is missing). Other text formats like text/html already
+    // provide a text/plain representation. Non-text formats and unhandled
+    // clipboard MIME types are explicitly blocked by preventDefault().
+    let rawText = e.clipboardData.getData('text/plain');
+    if (!rawText) {
+      rawText = e.clipboardData.getData('text/uri-list');
+    }
+
+    if (rawText) {
+      e.preventDefault();
+      const sanitizedText = sanitizeTextForPaste(rawText);
+      document.execCommand('insertText', false, sanitizedText);
+
+      let unelided = false;
+      if (!this.updateStateFromTextInput()) {
+        // In case paste changed only selection.
+        this.omniboxViewState.selection = this.getMojoSelection();
+        unelided = this.unelideAndUpdateSelection(UnelisionGesture.OTHER);
+        ++this.omniboxViewState.uiVersion;
+      }
+      this.sendInputToBrowser(unelided, /*paste=*/ true);
     }
   }
 
@@ -759,7 +1109,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   }
 
   private updateAdjustedCopyResult_(): void {
-    const input = this.$.textInput;
+    const input = this.$.textInput.inputElement;
     const start = input.selectionStart!;
     const end = input.selectionEnd!;
     if (start !== end) {
@@ -778,8 +1128,15 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   }
 
   private onSelectionChange_(): void {
+    this.maybeClearAccessibilityPseudoFocus_();
     if (this.mouseButtonDown_ !== 0) {
       return;
+    }
+    if (this.hasFocus()) {
+      // Sync selection changes that happen without a keyup event (e.g., Edit >
+      // Select All menu action, mouse/touch gestures, key repeat, accessibility
+      // actions).
+      this.checkForSelectionChange_();
     }
     this.updateAdjustedCopyResult_();
   }
@@ -850,52 +1207,40 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       }
 
       if (url) {
-        this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-          dropText: {
-            text: url.split('\n')[0]!,
-          },
+        this.inputDelegate_.handleDropText(this, {
+          text: url.split('\n')[0]!,
         });
       }
     } else if (types.includes('Files')) {
-      this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-        dropFile: {
-          dropPosition: {x: e.clientX, y: e.clientY},
-        },
+      this.inputDelegate_.handleDropFile(this, {
+        dropPosition: {x: e.clientX, y: e.clientY},
       });
     } else if (types.includes('text/plain')) {
       const text = e.dataTransfer.getData('text/plain');
       if (text) {
-        this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-          dropText: {
-            text: text,
-          },
+        this.inputDelegate_.handleDropText(this, {
+          text,
         });
       }
     }
   }
 
-  private getSelection(): MojomRange {
-    // selectionStart/End should work since <input> is of appropriate type
-    // for them.
-    let selection: MojomRange = {
-      start: this.$.textInput.selectionStart || 0,
-      end: this.$.textInput.selectionEnd || 0,
-    };
-
-    if (this.$.textInput.selectionDirection === 'backward') {
-      selection = {
-        end: selection.start,
-        start: selection.end,
-      };
-    }
-
-    return selection;
-  }
-
   private isAllSelected(): boolean {
-    const input = this.$.textInput;
+    const input = this.$.textInput.inputElement;
     return input.selectionStart === 0 &&
         input.selectionEnd === input.value.length;
+  }
+
+  isCaretAtStart(): boolean {
+    const input = this.$.textInput.inputElement;
+    return input.selectionStart === 0 && input.selectionEnd === 0;
+  }
+
+  isCaretAtEnd(): boolean {
+    const input = this.$.textInput.inputElement;
+    const valueLength = input.value.length;
+    return input.selectionStart === valueLength &&
+        input.selectionEnd === valueLength;
   }
 
   private selectAllBackwards(): void {
@@ -933,7 +1278,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       return false;
     }
 
-    const input = this.$.textInput;
+    const input = this.$.textInput.inputElement;
     const originalText = this.userText;
     // Save selection before unelide() since it changes it.
     let selectionStart: number = input.selectionStart!;
@@ -1003,7 +1348,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       return false;
     }
 
-    this.$.textInput.value = this.omniboxViewState.formattedFullUrl;
+    this.$.textInput.setInputText(this.omniboxViewState.formattedFullUrl);
     this.updateStateFromTextInput();
     return true;
   }
@@ -1024,15 +1369,15 @@ export class ReadonlyOmniboxElement extends CrLitElement {
     }
   }
 
-  private sendInputToBrowser(): void {
-    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
-      textInput: {
-        uiVersion: this.omniboxViewState.uiVersion,
-        browserVersion: this.omniboxViewState.browserVersion,
-        text: this.userText,
-        inlineAutocompletion: this.omniboxViewState.inlineAutocompletion,
-        selection: this.getMojoSelection(),
-      },
+  private sendInputToBrowser(unelision: boolean, paste: boolean): void {
+    this.inputDelegate_.handleTextInput(this, {
+      uiVersion: this.omniboxViewState.uiVersion,
+      browserVersion: this.omniboxViewState.browserVersion,
+      text: this.userText,
+      inlineAutocompletion: this.omniboxViewState.inlineAutocompletion,
+      selection: this.getMojoSelection(),
+      unelision,
+      paste,
     });
   }
 
@@ -1099,11 +1444,63 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       return undefined;
     }
   }
+
+  protected getAriaLabel_(): string {
+    return loadTimeData.getString('locationAccName');
+  }
+
+  protected getAriaKeyShortcut_(): string {
+    // <if expr="not is_macosx">
+    return 'Ctrl+L';
+    // </if>
+
+    // <if expr="is_macosx">
+    return 'Meta+L';
+    // </if>
+  }
+
+  private maybeClearAccessibilityPseudoFocus_(): void {
+    const input = this.$.textInput.inputElement;
+    // Make sure we make it clear to the screenreader that the input
+    // is what's active if we don't have a friendly announcement text for
+    // pseudo-focused suggestion, or if the caret isn't at end, suggesting
+    // user is interacting with the input.
+    if (this.omniboxViewState.a11yFriendlySuggestionText.length === 0 ||
+        !this.isCaretAtEnd()) {
+      input.ariaActiveDescendantElement = null;
+    }
+  }
+
+  private readAnnouncement_(target: HTMLElement, message: string): void {
+    // ariaNotify is unavailable on ChromeOS.
+    if (target.ariaNotify) {
+      target.ariaNotify(message, {priority: 'high'});
+    } else {
+      getA11yAnnouncer(target).announce(message);
+    }
+  }
+
+  clearInput(): void {
+    this.$.textInput.setInputText('');
+    this.onSearchboxInputTextUpdated_();
+    this.$.textInput.focus();
+  }
+}
+
+interface AriaNotificationOptions {
+  priority: 'normal'|'high';
 }
 
 declare global {
   interface HTMLElementTagNameMap {
     'readonly-omnibox': ReadonlyOmniboxElement;
+  }
+
+  interface HTMLElement {
+    // The typescript description for ariaNotify is missing the options
+    // argument, so provide a two-argument overfload.
+    // See https://www.w3.org/TR/wai-aria-1.3/#ARIANotifyMixin
+    ariaNotify?(message: string, options: AriaNotificationOptions): void;
   }
 }
 

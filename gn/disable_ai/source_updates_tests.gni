@@ -1,34 +1,26 @@
-update_template_instance("//chrome/test:unit_tests") {
-  sources -= [
-    "../browser/ui/views/bookmarks/saved_tab_groups/saved_tab_group_bar_unittest.cc",
-    "../browser/ui/views/profiles/feature_showcase/gemini_step_eligibility_checker_unittest.cc",
-    "../browser/ui/views/tabs/tab_strip_action_container_unittest.cc",
-    "../browser/ui/webui/feature_showcase/gemini_disclosure_unittest.cc",
-    "../browser/ui/webui/feature_showcase/gemini_handler_unittest.cc",
-  ]
-}
-
 update_template_instance("//chrome/browser/page_load_metrics:unit_tests") {
   sources -= [ "observers/captcha_metrics_observer_unittest.cc" ]
 }
 
-update_template_instance("//chrome/test:interactive_ui_tests") {
+update_template_instance("//chrome/browser/ui/views/user_education:interactive_ui_tests") {
   sources -= [
-    "../browser/ui/views/user_education/impl/browser_feature_promo_preconditions_interactive_uitest.cc",
-    "../browser/ui/webui/skills/skills_page_interactive_uitest.cc",
+    "impl/browser_feature_promo_preconditions_interactive_uitest.cc",
   ]
 }
 
 update_template_instance("//chrome/test:browser_tests") {
   sources -= [
     "../browser/ui/views/frame/system_menu_model_builder_browsertest.cc",
-    "../browser/ui/views/tabs/glic/glic_button_browsertest.cc",
-    "../browser/ui/views/tabs/tab_strip_action_container_browsertest.cc",
+    "../browser/ui/views/profiles/profile_picker_glic_flow_controller_browsertest.cc",
   ]
 }
 
-update_template_instance("//chrome/browser/password_manager:browser_tests") {
+update_target("//chrome/browser/password_manager:browser_tests") {
   sources -= [ "password_change_from_checkup_browsertest.cc" ]
+}
+
+update_target("//chrome/browser/password_manager:unit_tests") {
+  sources -= [ "password_change/glic_password_change_actuator_unittest.cc" ]
 }
 
 update_template_instance("//chrome/browser/devtools:platform_browser_tests") {
@@ -60,16 +52,22 @@ update_template_instance("//chrome/test/data/webui/settings:build") {
     "ai_policy_indicator_test.ts",
     "autofill_ai_add_or_edit_dialog_test.ts",
     "autofill_ai_entries_list_test.ts",
-    "autofill_ai_section_test.ts",
+    "autofill_page_index_test.ts",
+    "autofill_page_test.ts",
     "dictation_page_test.ts",
     "glic_login_permissions_page_test.ts",
     "glic_page_test.ts",
     "glic_subpage_focus_test.ts",
     "glic_subpage_test.ts",
+    "inline_cue_menu_page_test.ts",
+    "omnibox_everywhere_section_test.ts",
+    "settings_menu_test.ts",
     "skills_page_test.ts",
-    "suggestions_from_gemini_subpage_test.ts",
+    "speed_page_test.ts",
+    "suggestions_from_gemini_page_test.ts",
     "test_dictation_browser_proxy.ts",
     "test_glic_browser_proxy.ts",
+    "test_omnibox_everywhere_browser_proxy.ts",
   ]
 }
 
@@ -79,4 +77,79 @@ update_template_instance("//chrome/browser/ui/tabs:browser_tests") {
 
 update_target("//chrome/browser/ui/webui/settings:browser_tests") {
   sources -= [ "glic_handler_browsertest.cc" ]
+}
+
+update_target("//chrome/browser/ui/webui/feature_showcase:unit_tests") {
+  sources -= [
+    "gemini_disclosure_unittest.cc",
+    "gemini_handler_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/ui/views/profiles/feature_showcase:unit_tests") {
+  sources -= [
+    "gemini_step_eligibility_checker_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/ui/views/tabs:browser_tests") {
+  sources -= [
+    "tab_strip_action_container_browsertest.cc",
+  ]
+}
+
+update_target("//chrome/browser/ui/views/tabs:unit_tests") {
+  sources -= [
+    "tab_strip_action_container_unittest.cc",
+    "tab_strip_nudge_button_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/policy:unit_tests") {
+  sources -= [
+    "gemini_enterprise_settings_policy_handler_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/enterprise/data_protection:unit_tests") {
+  sources -= [
+    "data_protection_clipboard_utils_types_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/critical_actions:unit_tests") {
+  sources -= [
+    "glic_linkout_handler_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/ui/webui/context_hub:unit_tests") {
+  sources -= [
+    "context_hub_page_handler_unittest.cc",
+    "context_hub_tab_provider_desktop_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/ui/views/toolbar:unit_tests") {
+  sources -= [
+    "webui_glic_control_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/password_manager/remote_actor:unit_tests") {
+  sources -= [
+    "remote_actor_credential_sharing_impl_unittest.cc",
+  ]
+}
+
+update_target("//chrome/browser/dictation:browser_tests") {
+  sources -= [
+    "dictation_keyed_service_browsertest.cc",
+  ]
+}
+
+update_target("//chrome/browser/ui/views/contextual_tasks:interactive_ui_tests") {
+  sources -= [
+    "contextual_tasks_button_interactive_ui_test.cc",
+  ]
 }

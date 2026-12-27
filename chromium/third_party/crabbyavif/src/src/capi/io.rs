@@ -19,40 +19,24 @@ use std::os::raw::c_char;
 use std::os::raw::c_void;
 
 use crate::decoder::GenericIO;
+use crate::internal_utils::create_vec_exact;
 use crate::internal_utils::io::DecoderFileIO;
 use crate::internal_utils::io::DecoderRawIO;
+use crate::internal_utils::VecExtension;
 use crate::*;
 
 #[repr(C)]
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct avifROData {
     pub data: *const u8,
     pub size: usize,
 }
 
-impl Default for avifROData {
-    fn default() -> Self {
-        avifROData {
-            data: std::ptr::null(),
-            size: 0,
-        }
-    }
-}
-
 #[repr(C)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct avifRWData {
     pub data: *mut u8,
     pub size: usize,
-}
-
-impl Default for avifRWData {
-    fn default() -> Self {
-        avifRWData {
-            data: std::ptr::null_mut(),
-            size: 0,
-        }
-    }
 }
 
 impl From<&Vec<u8>> for avifRWData {
@@ -64,12 +48,16 @@ impl From<&Vec<u8>> for avifRWData {
     }
 }
 
-impl From<&avifRWData> for Vec<u8> {
-    fn from(data: &avifRWData) -> Vec<u8> {
+impl TryFrom<&avifRWData> for Vec<u8> {
+    type Error = AvifError;
+    fn try_from(data: &avifRWData) -> AvifResult<Vec<u8>> {
         if data.size == 0 {
-            Vec::new()
+            Ok(Vec::new())
         } else {
-            unsafe { std::slice::from_raw_parts(data.data, data.size).to_vec() }
+            let slice = unsafe { std::slice::from_raw_parts(data.data, data.size) };
+            let mut vec = create_vec_exact(data.size)?;
+            vec.try_extend_from_slice(slice)?;
+            Ok(vec)
         }
     }
 }
@@ -97,8 +85,10 @@ pub unsafe extern "C" fn crabby_avifRWDataRealloc(
         // free()'ing the manually managed memory.
         let oldData = unsafe { Box::from_raw(std::slice::from_raw_parts_mut(raw.data, raw.size)) };
         let sizeToCopy = std::cmp::min(newSize, oldData.len());
+        #[allow(clippy::disallowed_methods)]
         newData.extend_from_slice(&oldData[..sizeToCopy]);
     }
+    #[allow(clippy::disallowed_methods)]
     newData.resize(newSize, 0);
     let mut b = newData.into_boxed_slice();
     raw.data = b.as_mut_ptr();
@@ -270,6 +260,7 @@ unsafe extern "C" fn cioRead(
             if cio.buf.try_reserve_exact(data.len()).is_err() {
                 return avifResult::OutOfMemory;
             }
+            #[allow(clippy::disallowed_methods)]
             cio.buf.extend_from_slice(data);
         }
         Err(_) => return avifResult::IoError,

@@ -148,26 +148,17 @@ namespace {
 // structured headers as described in
 // https://www.rfc-editor.org/rfc/rfc8941.html.
 const AtomicString SerializeStringHeader(const std::string& str) {
-  std::string output;
-
-  // See https://crbug.com/1416925.
-  if (str.empty() &&
-      !base::FeatureList::IsEnabled(
-          blink::features::kQuoteEmptySecChUaStringHeadersConsistently)) {
-    return AtomicString(output.c_str());
-  }
-
-  output =
-      net::structured_headers::SerializeItem(net::structured_headers::Item(str))
-          .value_or(std::string());
+  std::string output = net::structured_headers::SerializeItem(
+                           net::structured_headers::ItemView(
+                               net::structured_headers::ItemView::string, str))
+                           .value_or(std::string());
 
   return AtomicString(output.c_str());
 }
 
 AtomicString GenerateBoolHeaderValue(bool value) {
-  const std::string output = net::structured_headers::SerializeItem(
-                                 net::structured_headers::Item(value))
-                                 .value_or(std::string());
+  const std::string output =
+      net::structured_headers::SerializeItem(value).value_or(std::string());
   return AtomicString(output.c_str());
 }
 
@@ -446,19 +437,6 @@ void FrameFetchContext::PrepareRequest(
   request.SetStorageAccessApiStatus(
       document_->GetExecutionContext()->GetStorageAccessApiStatus());
 
-  // If the original request included the attribute to opt-in to shared storage,
-  // then update eligibility for the current (possibly redirected) request. Note
-  // that if the original request didn't opt-in, then the original request and
-  // any subsequent redirects are ineligible for shared storage writing by
-  // response header.
-  if (request.GetSharedStorageWritableOptedIn()) {
-    auto* policy = GetPermissionsPolicy();
-    request.SetSharedStorageWritableEligible(
-        policy &&
-        request.IsFeatureEnabledForSubresourceRequestAssumingOptIn(
-            policy, network::mojom::PermissionsPolicyFeature::kSharedStorage,
-            SecurityOrigin::Create(request.Url())->ToUrlOrigin()));
-  }
 
   request.SetSharedDictionaryWriterEnabled(
       RuntimeEnabledFeatures::CompressionDictionaryTransportEnabled(
@@ -487,9 +465,22 @@ void FrameFetchContext::PrepareRequest(
 // calculation for resource timing and dev tools.
 void FrameFetchContext::FillInitiatorInfo(FetchInitiatorInfo& initiator_info) {
   CHECK(RuntimeEnabledFeatures::ResourceTimingInitiatorEnabled());
+  // A module script reaches one of three branches below depending on how it is
+  // requested:
+  //   - Statically imported (import "leaf.js";): the imported-module branch
+  //     just below. |initiator_info.referrer| is the importing module's URL.
+  //     Unlike the stylesheet case, it is non-empty even when the document
+  //     imports the module itself, e.g.
+  //       <script type="module">import "leaf.js";</script>
+  //   - Dynamically imported (import("leaf.js")), or loaded by a module script
+  //     element that JavaScript adds to the document (e.g. via
+  //     document.createElement("script")): the running-script branch, since a
+  //     script is executing when the fetch is initiated.
+  //   - Loaded directly by the parser (<script type="module" src="leaf.js">):
+  //     the document-fallback branch at the end.
   if (initiator_info.is_imported_module && !initiator_info.referrer.empty()) {
-    // TODO(crbug.com/40919714): Fill |initiator_url|.
     // Initiator is a referrer of an imported js file.
+    initiator_info.initiator_url = KURL(initiator_info.referrer);
     return;
   }
   bool was_requested_by_stylesheet =
@@ -499,7 +490,6 @@ void FrameFetchContext::FillInitiatorInfo(FetchInitiatorInfo& initiator_info) {
   // the document.
   if (was_requested_by_stylesheet && !initiator_info.referrer.empty()) {
     initiator_info.initiator_url = KURL(initiator_info.referrer);
-
     return;
   }
 
@@ -1199,12 +1189,14 @@ void FrameFetchContext::CountDeprecation(WebFeature feature) const {
 }
 
 bool FrameFetchContext::ShouldBlockWebSocketByMixedContentCheck(
-    const KURL& url) const {
+    const KURL& url,
+    network::mojom::blink::IPAddressSpace target_address_space) const {
   if (GetResourceFetcherProperties().IsDetached()) {
     // TODO(yhirano): Implement the detached case.
     return false;
   }
-  return !MixedContentChecker::IsWebSocketAllowed(*this, GetFrame(), url);
+  return !MixedContentChecker::IsWebSocketAllowed(*this, GetFrame(), url,
+                                                  target_address_space);
 }
 
 std::unique_ptr<WebSocketHandshakeThrottle>

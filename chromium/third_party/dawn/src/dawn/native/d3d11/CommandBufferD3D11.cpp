@@ -95,7 +95,7 @@ class VertexBufferTracker {
         }
 
         mD3D11Buffers[slot] = buffer;
-        mOffsets[slot] = offset;
+        mOffsets[slot] = checked_cast<unsigned int>(offset);
 
         mDirtyVertexBuffers.set(slot);
     }
@@ -111,7 +111,8 @@ class VertexBufferTracker {
                     continue;
                 }
 
-                mStrides[slot] = renderPipeline->GetVertexBuffer(slot).arrayStride;
+                mStrides[slot] =
+                    checked_cast<unsigned int>(renderPipeline->GetVertexBuffer(slot).arrayStride);
                 mDirtyVertexBuffers.set(slot);
             }
         }
@@ -121,7 +122,7 @@ class VertexBufferTracker {
 
         for (VertexBufferSlot slot : vertexBuffersToApply) {
             mCommandContext->GetD3D11DeviceContext3()->IASetVertexBuffers(
-                uint8_t(slot), 1, &mD3D11Buffers[slot], &mStrides[slot], &mOffsets[slot]);
+                uint8_t{slot}, 1, &mD3D11Buffers[slot], &mStrides[slot], &mOffsets[slot]);
 
             mDirtyVertexBuffers.reset(slot);
         }
@@ -266,8 +267,8 @@ class ImmediateTracker : public T {
                 GetImmediateIndexInPipeline(static_cast<uint32_t>(offset), pipelineMask);
             commandContext->WriteUniformBufferRange(
                 immediateRangeStartOffset,
-                this->mContent.template Get<uint32_t>(immediateContentStartOffset),
-                size * kImmediateElementByteSize);
+                this->mContent.GetDataBytes(immediateContentStartOffset,
+                                            size * kImmediateElementByteSize));
         }
 
         // Reset all dirty bits after uploading.
@@ -279,7 +280,8 @@ class ImmediateTracker : public T {
     uint32_t GetFirstIndexContentStartOffset() {
         uint32_t startIndex = offsetof(RenderImmediates, firstVertex) / kImmediateElementByteSize;
         ImmediateMask prefixBits = ImmediateMask((1u << startIndex) - 1u);
-        return (prefixBits & this->mDirty).count() * kImmediateElementByteSize;
+        return static_cast<uint32_t>((prefixBits & this->mDirty).count() *
+                                     kImmediateElementByteSize);
     }
 };
 
@@ -383,8 +385,9 @@ MaybeError CommandBuffer::Execute(const ScopedSwapStateCommandRecordingContext* 
                 DAWN_TRY(destination->TrackUsage(commandContext, pendingSerial));
 
                 // Buffer::Copy() will ensure the source and destination buffers are initialized.
-                DAWN_TRY(Buffer::Copy(commandContext, source, copy->sourceOffset, copy->size,
-                                      destination, copy->destinationOffset));
+                DAWN_TRY(Buffer::Copy(commandContext, source, copy->sourceOffset,
+                                      checked_cast<size_t>(copy->size), destination,
+                                      copy->destinationOffset));
                 break;
             }
 
@@ -419,8 +422,8 @@ MaybeError CommandBuffer::Execute(const ScopedSwapStateCommandRecordingContext* 
                                                                   Unpack(&desc), commandContext));
                     use = stagingBuffer->UseInternal();
                     DAWN_TRY(Buffer::Copy(commandContext, buffer, src.offset,
-                                          stagingBuffer->GetSize(), ToBackend(stagingBuffer.Get()),
-                                          0));
+                                          checked_cast<size_t>(stagingBuffer->GetSize()),
+                                          ToBackend(stagingBuffer.Get()), 0));
                     buffer = ToBackend(stagingBuffer.Get());
                     bufferOffset = 0;
                 }
@@ -434,8 +437,9 @@ MaybeError CommandBuffer::Execute(const ScopedSwapStateCommandRecordingContext* 
                 DAWN_TRY(texture->SynchronizeTextureBeforeUse(commandContext));
                 SubresourceRange subresources = GetSubresourcesAffectedByCopy(dst, copy->copySize);
 
-                DAWN_ASSERT(scopedMap.GetMappedData());
-                const uint8_t* data = DAWN_UNSAFE_TODO(scopedMap.GetMappedData() + bufferOffset);
+                DAWN_ASSERT(!scopedMap.GetMappedData().empty());
+                Span<std::byte> data =
+                    scopedMap.GetMappedData().subspan(checked_cast<size_t>(bufferOffset));
                 uint64_t bytesPerRow = blockInfo.ToBytes(src.blocksPerRow);
                 DAWN_TRY(texture->Write(commandContext, subresources, dst.origin.ToOrigin3D(),
                                         copy->copySize.ToExtent3D(), data,
@@ -469,10 +473,10 @@ MaybeError CommandBuffer::Execute(const ScopedSwapStateCommandRecordingContext* 
 
                 DAWN_TRY(buffer->EnsureDataInitializedAsDestination(commandContext, copy));
 
-                Texture::ReadCallback callback = [&](const uint8_t* data, uint64_t offset,
-                                                     uint64_t size) -> MaybeError {
-                    DAWN_TRY(ToBackend(dst.buffer)
-                                 ->Write(commandContext, dst.offset + offset, data, size));
+                Texture::ReadCallback callback = [&](Span<const std::byte> data,
+                                                     size_t offset) -> MaybeError {
+                    DAWN_TRY(
+                        ToBackend(dst.buffer)->Write(commandContext, dst.offset + offset, data));
                     return {};
                 };
 
@@ -531,7 +535,7 @@ MaybeError CommandBuffer::Execute(const ScopedSwapStateCommandRecordingContext* 
 
             case Command::WriteBuffer: {
                 WriteBufferCmd* cmd = mCommands.NextCommand<WriteBufferCmd>();
-                Span<const uint8_t> data = mCommands.NextData<uint8_t>(cmd->size);
+                Span<const std::byte> data = mCommands.NextData<std::byte>(cmd->size);
 
                 if (data.empty()) {
                     // Skip no-op writes.
@@ -540,7 +544,7 @@ MaybeError CommandBuffer::Execute(const ScopedSwapStateCommandRecordingContext* 
 
                 Buffer* dstBuffer = ToBackend(cmd->buffer.Get());
                 DAWN_TRY(dstBuffer->TrackUsage(commandContext, pendingSerial));
-                DAWN_TRY(dstBuffer->Write(commandContext, cmd->offset, data.data(), data.size()));
+                DAWN_TRY(dstBuffer->Write(commandContext, cmd->offset, data));
 
                 break;
             }
@@ -606,7 +610,7 @@ MaybeError CommandBuffer::ExecuteComputePass(
                 DAWN_TRY_ASSIGN(d3dBuffer,
                                 indirectBuffer->GetD3D11NonConstantBuffer(commandContext));
                 commandContext->GetD3D11DeviceContext3()->DispatchIndirect(
-                    d3dBuffer, dispatch->indirectOffset);
+                    d3dBuffer, checked_cast<UINT>(dispatch->indirectOffset));
                 break;
             }
 
@@ -645,9 +649,8 @@ MaybeError CommandBuffer::ExecuteComputePass(
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = mCommands.NextCommand<SetImmediatesCmd>();
                 DAWN_ASSERT(cmd->size > 0);
-                Span<const uint8_t> data = mCommands.NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = mCommands.NextData<std::byte>(cmd->size);
+                immediates.SetImmediates(cmd->offset, data);
                 break;
             }
 
@@ -729,9 +732,9 @@ MaybeError CommandBuffer::ExecuteRenderPass(
             clearFlags |= D3D11_CLEAR_STENCIL;
         }
 
-        d3d11DeviceContext->ClearDepthStencilView(d3d11DepthStencilView, clearFlags,
-                                                  attachmentInfo->clearDepth,
-                                                  attachmentInfo->clearStencil);
+        d3d11DeviceContext->ClearDepthStencilView(
+            d3d11DepthStencilView, clearFlags, attachmentInfo->clearDepth,
+            dchecked_cast<UINT8>(attachmentInfo->clearStencil));
     }
 
     d3d11DeviceContext->OMSetRenderTargets(static_cast<uint8_t>(attachmentCount),
@@ -747,8 +750,8 @@ MaybeError CommandBuffer::ExecuteRenderPass(
     D3D11_VIEWPORT defautViewport;
     defautViewport.TopLeftX = 0;
     defautViewport.TopLeftY = 0;
-    defautViewport.Width = renderPass->width;
-    defautViewport.Height = renderPass->height;
+    defautViewport.Width = static_cast<float>(renderPass->width);
+    defautViewport.Height = static_cast<float>(renderPass->height);
     defautViewport.MinDepth = 0.0f;
     defautViewport.MaxDepth = 1.0f;
     d3d11DeviceContext->RSSetViewports(1, &defautViewport);
@@ -828,7 +831,7 @@ MaybeError CommandBuffer::ExecuteRenderPass(
                 DAWN_TRY_ASSIGN(d3dBuffer,
                                 indirectBuffer->GetD3D11NonConstantBuffer(commandContext));
                 commandContext->GetD3D11DeviceContext3()->DrawInstancedIndirect(
-                    d3dBuffer, validatedDraw.indirectOffset);
+                    d3dBuffer, checked_cast<UINT>(validatedDraw.indirectOffset));
 
                 break;
             }
@@ -862,7 +865,7 @@ MaybeError CommandBuffer::ExecuteRenderPass(
                 DAWN_TRY_ASSIGN(d3dBuffer,
                                 indirectBuffer->GetD3D11NonConstantBuffer(commandContext));
                 commandContext->GetD3D11DeviceContext3()->DrawIndexedInstancedIndirect(
-                    d3dBuffer, validatedDraw.indirectOffset);
+                    d3dBuffer, checked_cast<UINT>(validatedDraw.indirectOffset));
 
                 break;
             }
@@ -893,7 +896,7 @@ MaybeError CommandBuffer::ExecuteRenderPass(
             case Command::SetIndexBuffer: {
                 SetIndexBufferCmd* cmd = iter->NextCommand<SetIndexBufferCmd>();
 
-                UINT indexBufferBaseOffset = cmd->offset;
+                UINT indexBufferBaseOffset = checked_cast<UINT>(cmd->offset);
                 DXGI_FORMAT indexBufferFormat = DXGIIndexFormat(cmd->format);
 
                 ID3D11Buffer* d3dBuffer;
@@ -924,9 +927,8 @@ MaybeError CommandBuffer::ExecuteRenderPass(
             case Command::SetImmediates: {
                 SetImmediatesCmd* cmd = iter->NextCommand<SetImmediatesCmd>();
                 DAWN_ASSERT(cmd->size > 0);
-                Span<const uint8_t> data = iter->NextData<uint8_t>(cmd->size);
-                // TODO(https://crbug.com/532946455): Spanify ImmediateTracker.
-                immediates.SetImmediates(cmd->offset, data.data(), data.size());
+                Span<const std::byte> data = iter->NextData<std::byte>(cmd->size);
+                immediates.SetImmediates(cmd->offset, data);
                 break;
             }
 
@@ -1090,20 +1092,20 @@ void CommandBuffer::HandleDebugCommands(
     switch (command) {
         case Command::InsertDebugMarker: {
             InsertDebugMarkerCmd* cmd = iter->NextCommand<InsertDebugMarkerCmd>();
-            std::wstring label = UTF8ToWStr(iter->NextData<char>(cmd->length + 1).data());
+            std::wstring label = UTF8ToWStr(iter->NextData<char>(cmd->length).data());
             commandContext->GetD3DUserDefinedAnnotation()->SetMarker(label.c_str());
             break;
         }
 
         case Command::PopDebugGroup: {
-            [[maybe_unused]] auto cmd = iter->NextCommand<PopDebugGroupCmd>();
+            std::ignore = iter->NextCommand<PopDebugGroupCmd>();
             commandContext->GetD3DUserDefinedAnnotation()->EndEvent();
             break;
         }
 
         case Command::PushDebugGroup: {
             PushDebugGroupCmd* cmd = iter->NextCommand<PushDebugGroupCmd>();
-            std::wstring label = UTF8ToWStr(iter->NextData<char>(cmd->length + 1).data());
+            std::wstring label = UTF8ToWStr(iter->NextData<char>(cmd->length).data());
             commandContext->GetD3DUserDefinedAnnotation()->BeginEvent(label.c_str());
             break;
         }

@@ -89,7 +89,8 @@ export function getHtml(this: ContextualTasksInnerComposeboxElement) {
             .cancelButtonTitle="${this.computeCancelButtonTitle()}"
             @input-input="${this.onInputInput}"
             @input-focusin="${this.onInputFocusin}"
-            @cancel-click="${this.onCancelClick}">
+            @cancel-click="${this.onCancelClick}"
+            @clear-smart-compose="${this.onClearSmartCompose}">
         </cr-composebox-input>
         <cr-composebox-file-inputs id="fileInputs"
             @file-change="${this.onFileChange}"
@@ -119,7 +120,7 @@ export function getHtml(this: ContextualTasksInnerComposeboxElement) {
               .maxSuggestions="${this.maxSuggestions}"
               .toolMode="${this.inputState?.activeTool || ToolMode.kUnspecified}"
               .lastQueriedInput="${this.lastQueriedInput}"
-              ?hidden="${!this.showDropdown || !this.dropdownNeeded}"
+              ?hidden="${this.shouldHideDropdown()}"
               @selected-match-index-changed="${this.onSelectedMatchIndexChanged}"
               @match-focusin="${this.onMatchFocusin}"
               @match-click="${this.onMatchClick}">
@@ -128,7 +129,7 @@ export function getHtml(this: ContextualTasksInnerComposeboxElement) {
           ${this.shouldShowVoiceSearchAtBottom() ? html`
             <cr-icon-button id="voiceSearchButton" class="voice-icon"
                 part="voice-icon"
-                iron-icon="cr:mic" @click="${this.onVoiceSearchButtonClick}"
+                iron-icon="cr:mic-filled" @click="${this.onVoiceSearchButtonClick}"
                 title="${this.i18n('voiceSearchButtonLabel')}">
             </cr-icon-button>
           ` : ''}

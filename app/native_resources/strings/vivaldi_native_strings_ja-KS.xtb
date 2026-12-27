@@ -47,10 +47,8 @@
 <translation id="2141974047387702305">更新ファイルのダウンロード中にエラー出たわ。インターネット接続確認して、後でもう一回やってみて。</translation>
 <translation id="2142146492302700970">ソースプロファイルに「encrypted_key」エントリないわ</translation>
 <translation id="2209970441698102782">ソースプロファイルのLocal Stateないわ</translation>
-<translation id="2225863440766607138">トラッカー</translation>
 <translation id="2226825946708954262">⚠ データ損失あるけど続行</translation>
 <translation id="2339641773402824483">アップデートあるかな...</translation>
-<translation id="2429571091666452569">リストから：</translation>
 <translation id="2441056087170876076">怪獣２</translation>
 <translation id="2443880093901730341">履歴データベースファイル問い合わせられへんかったわ</translation>
 <translation id="2444387452209867610">メモ入れ込む</translation>
@@ -86,7 +84,6 @@
 <translation id="3259769196742189631">W3Cサービスで検証</translation>
 <translation id="3291915639428159043">自動再生、ブロックされてるで</translation>
 <translation id="3302905971452834934">怪獣１</translation>
-<translation id="3308738399950580893">広告</translation>
 <translation id="3334610655141903168">（無名）</translation>
 <translation id="3372505110412186107"><ph name="VERSION" /> は最新版のVivaldiやで。</translation>
 <translation id="3378346665180477942">ブックマークファイル無効やわ</translation>
@@ -104,7 +101,6 @@
 <translation id="3588820906588687999">さらのタブで画像開く</translation>
 <translation id="3601066750251199488">怪獣３</translation>
 <translation id="3620979700683094848">サイトは自動で動画再生できるで</translation>
-<translation id="3650023731264842343">次のページ読み込み中：</translation>
 <translation id="3658651522139217005">Opera GX</translation>
 <translation id="3680031241659195730">新しいVivaldiあるわ！</translation>
 <translation id="3694122362646626770">ウェブサイト</translation>
@@ -118,7 +114,6 @@
 <translation id="3822431842304177896">さらの区切り線</translation>
 <translation id="3832132597516774400">風景５</translation>
 <translation id="3861977424605124250">起動時に出す</translation>
-<translation id="3894751534882749287">ページ見たいんやったら、トラッカーブロッカーポップアップで許可ボタンを押したらトラッキング保護レベル変えれるで</translation>
 <translation id="3914946330804881301">Operaからインポート</translation>
 <translation id="3921292902397893431">怪獣８</translation>
 <translation id="3943857333388298514">貼り付け</translation>
@@ -154,7 +149,6 @@
 <translation id="4636708767492582204">メールで送る</translation>
 <translation id="4677434526832593569">動物８</translation>
 <translation id="4729666228450010210">スピードダイヤルファイル読み込まれへんかったわ</translation>
-<translation id="4736016046474602958">トラッカーブロッカー</translation>
 <translation id="474217410105706308">ミュート</translation>
 <translation id="4861715717329665002">自動保存したセッション</translation>
 <translation id="4881695831933465202">開く</translation>
@@ -194,7 +188,6 @@
 <translation id="6234173136417926046">画像をスタートページの背景に使う</translation>
 <translation id="630690498669249215">Operaのブックマークファイル</translation>
 <translation id="6339818817272922368">ローカルアカウント</translation>
-<translation id="6376435169746695498">このページの読み込みは<ph name="BLOCKER_NAME" /> にブロックされたで</translation>
 <translation id="6398710281890660037">プロファイル保護</translation>
 <translation id="6438786710866753178">風景４</translation>
 <translation id="6477028720702061455">インポートするOperaのプロファイルフォルダーどれにするん</translation>
@@ -217,7 +210,6 @@
 <translation id="7086554968911045110">風景７</translation>
 <translation id="7099506190679014195">安全なキーストアアップグレード</translation>
 <translation id="7111492742514999492">風景９</translation>
-<translation id="7113310725918019676"><ph name="DOMAIN" />からの<ph name="BLOCKED_TYPE" />はOKする</translation>
 <translation id="7230790743794586907">ログインデータベースファイル開かれへんかったわ</translation>
 <translation id="7277237102285741596">https://vivaldi.com/blog/manifest-v3-webrequest-and-ad-blockers/</translation>
 <translation id="7283555985781738399">ゲストモード</translation>
@@ -225,7 +217,6 @@
 <translation id="7321500017121629018">昨日アクティブ</translation>
 <translation id="7337881442233988129">Chromium</translation>
 <translation id="7382439465323652245">ソースプロファイルに「os_crypt」エントリないわ</translation>
-<translation id="7421665776469827022">保存したデータ</translation>
 <translation id="7454640759045234067">ブロックしたトラッカー数</translation>
 <translation id="7508642657131162635">Braveブラウザが開かれている間は、Braveの設定は使えへんで。Vivaldiに設定インポートするんやったら、作業内容保存して、Braveのウィンドウ全部閉じてから［続行］クリックしてちょうだい。</translation>
 <translation id="7515032462649518126">個人設定のアバター画像選ぶ</translation>
@@ -246,7 +237,6 @@
 <translation id="8034402064393340023">みんなのプライバシーに対するうちらの取り組み</translation>
 <translation id="8044382196220116469">サイトに自動で動画再生できへんようにする</translation>
 <translation id="8099620695029051217">アドレスをコピー</translation>
-<translation id="8119307142152921512">トラッカーと広告</translation>
 <translation id="8197810018650377191">ブックマークに追加</translation>
 <translation id="8248593573177859437">プライバシーレポート</translation>
 <translation id="8261506727792406068">ほかす</translation>
@@ -273,7 +263,6 @@
 <translation id="8894900864683381599">リンク先をウェブパネルに追加する</translation>
 <translation id="8912720443398351457">ほんまにVivaldi終了すんの？</translation>
 <translation id="8924818205225323428">履歴ファイルないわ</translation>
-<translation id="8940028675168378100"><ph name="BLOCKER_NAME" />にブロックされたわ</translation>
 <translation id="8947109330183116400">HTMLブックマークファイルどれにするん</translation>
 <translation id="9017566390391482291">インポートするVivaldiのプロファイルフォルダーどれにするん</translation>
 <translation id="9048058608784130603">アップデートちょっとタンマ<ph name="VERSION" /></translation>
@@ -287,7 +276,6 @@
 <translation id="9149866541089851383">編集...</translation>
 <translation id="9157539936604258187">リンク開く</translation>
 <translation id="9169060351863393881">Opera 12.x</translation>
-<translation id="9180553614777056266">広告ブロッカー</translation>
 <translation id="9188210215803842004">ウェブサイトとトラッカーの詳細</translation>
 <translation id="939305735877869636">Brave</translation>
 <translation id="970294721402795299">風景１６</translation>

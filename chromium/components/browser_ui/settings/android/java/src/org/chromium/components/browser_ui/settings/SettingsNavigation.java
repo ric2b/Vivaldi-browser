@@ -24,7 +24,6 @@ public interface SettingsNavigation {
     @IntDef({
         SettingsFragment.ABOUT_CHROME,
         SettingsFragment.ACCESSIBILITY,
-        SettingsFragment.AD_MEASUREMENT,
         SettingsFragment.ADAPTIVE_TOOLBAR,
         SettingsFragment.ADDRESS_BAR,
         SettingsFragment.ALL_SITES,
@@ -69,14 +68,6 @@ public interface SettingsNavigation {
         SettingsFragment.PRELOAD_PAGES_STANDARD,
         SettingsFragment.PRICE_NOTIFICATION,
         SettingsFragment.PRIVACY,
-        SettingsFragment.PRIVACY_SANDBOX_FLEDGE,
-        SettingsFragment.PRIVACY_SANDBOX_FLEDGE_ALL_SITES,
-        SettingsFragment.PRIVACY_SANDBOX_FLEDGE_BLOCKED_SITES,
-        SettingsFragment.PRIVACY_SANDBOX_FLEDGE_LEARN_MORE,
-        SettingsFragment.PRIVACY_SANDBOX_SETTINGS,
-        SettingsFragment.PRIVACY_SANDBOX_TOPICS,
-        SettingsFragment.PRIVACY_SANDBOX_TOPICS_BLOCKED,
-        SettingsFragment.PRIVACY_SANDBOX_TOPICS_MANAGE,
         SettingsFragment.SAFE_BROWSING,
         SettingsFragment.SAFE_BROWSING_ENHANCED,
         SettingsFragment.SAFE_BROWSING_STANDARD,
@@ -102,7 +93,7 @@ public interface SettingsNavigation {
     @interface SettingsFragment {
         int ABOUT_CHROME = 0;
         int ACCESSIBILITY = 1;
-        int AD_MEASUREMENT = 2;
+        // int AD_MEASUREMENT = 2; (OBSOLETE)
         int ADAPTIVE_TOOLBAR = 3;
         int ADDRESS_BAR = 4;
         int ALL_SITES = 5;
@@ -147,14 +138,14 @@ public interface SettingsNavigation {
         int PRELOAD_PAGES_STANDARD = 44;
         int PRICE_NOTIFICATION = 45;
         int PRIVACY = 46;
-        int PRIVACY_SANDBOX_FLEDGE = 47;
-        int PRIVACY_SANDBOX_FLEDGE_ALL_SITES = 48;
-        int PRIVACY_SANDBOX_FLEDGE_BLOCKED_SITES = 49;
-        int PRIVACY_SANDBOX_FLEDGE_LEARN_MORE = 50;
-        int PRIVACY_SANDBOX_SETTINGS = 51;
-        int PRIVACY_SANDBOX_TOPICS = 52;
-        int PRIVACY_SANDBOX_TOPICS_BLOCKED = 53;
-        int PRIVACY_SANDBOX_TOPICS_MANAGE = 54;
+        // int PRIVACY_SANDBOX_FLEDGE = 47; (OBSOLETE)
+        // int PRIVACY_SANDBOX_FLEDGE_ALL_SITES = 48; (OBSOLETE)
+        // int PRIVACY_SANDBOX_FLEDGE_BLOCKED_SITES = 49; (OBSOLETE)
+        // int PRIVACY_SANDBOX_FLEDGE_LEARN_MORE = 50; (OBSOLETE)
+        // int PRIVACY_SANDBOX_SETTINGS = 51; (OBSOLETE)
+        // int PRIVACY_SANDBOX_TOPICS = 52; (OBSOLETE)
+        // int PRIVACY_SANDBOX_TOPICS_BLOCKED = 53; (OBSOLETE)
+        // int PRIVACY_SANDBOX_TOPICS_MANAGE = 54; (OBSOLETE)
         int SAFE_BROWSING = 55;
         int SAFE_BROWSING_ENHANCED = 56;
         int SAFE_BROWSING_STANDARD = 57;
@@ -348,6 +339,31 @@ public interface SettingsNavigation {
     void finishCurrentSettings(Fragment fragment);
 
     /**
+     * Finishes the current settings page and lands on {@code parentFragment}.
+     *
+     * <p>Use this instead of {@link #finishCurrentSettings(Fragment)} when the current page is
+     * being left because the data behind it no longer exists, for example after the user deletes
+     * the site group the page is showing. Naming the destination matters under URL navigation:
+     * there is no fragment back stack to pop, and the page occupies a navigation entry that is now
+     * dead. Implementations navigate to the parent's URL in place of that entry, so the user lands
+     * on a useful page and does not run into the dead entry again by going back.
+     *
+     * <p>The default implementation ignores the parent and behaves like {@link
+     * #finishCurrentSettings(Fragment)}, which is correct when the page was shown by a fragment
+     * transaction: popping the back stack already returns to the parent.
+     *
+     * @param fragment The expected current fragment.
+     * @param parentFragment The page to land on, or null to just finish.
+     * @param parentArgs Arguments for {@code parentFragment}, if any.
+     */
+    default void finishCurrentSettings(
+            Fragment fragment,
+            @Nullable Class<? extends Fragment> parentFragment,
+            @Nullable Bundle parentArgs) {
+        finishCurrentSettings(fragment);
+    }
+
+    /**
      * Executes pending navigations immediately.
      *
      * <p>See {@link finishCurrentSettings} for a valid use case of this method.
@@ -355,4 +371,13 @@ public interface SettingsNavigation {
      * @param activity The settings activity.
      */
     void executePendingNavigations(Activity activity);
+
+    /**
+     * Forces the SettingsNavigation to use SettingsActivity, even if it would normally open
+     * settings in a tab. TODO(crbug.com/521895796): Remove this after collecting data from canary
+     * channel.
+     *
+     * @param value Whether to use SettingsActivity for testing.
+     */
+    void setUseSettingsActivityForTesting(boolean value);
 }

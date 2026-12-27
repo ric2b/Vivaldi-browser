@@ -93,39 +93,61 @@ void HTMLMediaCaptureElementBase::OnEmbeddedPermissionsDecided(
   }
 }
 
-void HTMLMediaCaptureElementBase::DefaultEventHandler(Event& event) {
-  if (event.type() == event_type_names::kDOMActivate) {
-    if ((!GetExecutionContext() || !GetExecutionContext()->IsSecureContext()) &&
-        !RuntimeEnabledFeatures::BypassPepcSecurityForTestingEnabled()) {
-      AuditsIssue::ReportPermissionElementIssue(
-          GetExecutionContext(), GetDomNodeId(),
-          protocol::Audits::PermissionElementIssueTypeEnum::NonSecureContext,
-          GetType(), /*is_warning=*/false);
-      event.SetDefaultHandled();
-      return;
-    }
-    if (!GetDocument().GetFrame() ||
-        (!LocalFrame::HasTransientUserActivation(GetDocument().GetFrame()) &&
-         !RuntimeEnabledFeatures::BypassPepcSecurityForTestingEnabled())) {
-      AuditsIssue::ReportPermissionElementIssue(
-          GetExecutionContext(), GetDomNodeId(),
-          protocol::Audits::PermissionElementIssueTypeEnum::
-              MissingTransientUserActivation,
-          GetType(), /*is_warning=*/false);
-      OnActivationFailed(
-          "The permission element activation must be triggered by a user "
-          "gesture.");
-      event.SetDefaultHandled();
-      return;
-    }
+bool HTMLMediaCaptureElementBase::HandleMediaCaptureActivation(Event& event) {
+  if ((!GetExecutionContext() || !GetExecutionContext()->IsSecureContext()) &&
+      !RuntimeEnabledFeatures::BypassPepcSecurityForTestingEnabled()) {
+    AuditsIssue::ReportPermissionElementIssue(
+        GetExecutionContext(), GetDomNodeId(),
+        protocol::Audits::PermissionElementIssueTypeEnum::NonSecureContext,
+        GetType(), /*is_warning=*/false);
+    event.SetDefaultHandled();
+    return true;
+  }
+  if (!GetDocument().GetFrame() ||
+      (!LocalFrame::HasTransientUserActivation(GetDocument().GetFrame()) &&
+       !RuntimeEnabledFeatures::BypassPepcSecurityForTestingEnabled())) {
+    AuditsIssue::ReportPermissionElementIssue(
+        GetExecutionContext(), GetDomNodeId(),
+        protocol::Audits::PermissionElementIssueTypeEnum::
+            MissingTransientUserActivation,
+        GetType(), /*is_warning=*/false);
+    OnActivationFailed(
+        "The permission element activation must be triggered by a user "
+        "gesture.");
+    event.SetDefaultHandled();
+    return true;
   }
 
-  if (event.type() == event_type_names::kDOMActivate && PermissionsGranted()) {
+  if (PermissionsGranted()) {
     HTMLCapabilityElementBase::HandleActivation(
         event,
         blink::BindOnce(&HTMLMediaCaptureElementBase::StartMediaStreamRequest,
                         WrapWeakPersistent(this)));
-    return;
+    return true;
+  }
+  return false;
+}
+
+void HTMLMediaCaptureElementBase::RunActivationBehavior(
+    Event& event,
+    EventDispatchHandlingState* handling_state) {
+  if (RuntimeEnabledFeatures::CleanUpActivationBehaviorEnabled()) {
+    if (event.defaultPrevented() || event.DefaultHandled()) {
+      return;
+    }
+    if (HandleMediaCaptureActivation(event)) {
+      return;
+    }
+  }
+  HTMLCapabilityElementBase::RunActivationBehavior(event, handling_state);
+}
+
+void HTMLMediaCaptureElementBase::DefaultEventHandler(Event& event) {
+  if (!RuntimeEnabledFeatures::CleanUpActivationBehaviorEnabled() &&
+      event.type() == event_type_names::kDOMActivate) {
+    if (HandleMediaCaptureActivation(event)) {
+      return;
+    }
   }
   HTMLCapabilityElementBase::DefaultEventHandler(event);
 }
@@ -186,6 +208,14 @@ void HTMLMediaCaptureElementBase::UpdateAppearance() {
   UpdateIcon(permission_count == 1 ? permission_name
                                    : PermissionName::VIDEO_CAPTURE);
 
+  if (IsIconOnly()) {
+    if (permission_text_span() &&
+        !permission_text_span()->textContent().empty()) {
+      permission_text_span()->setInnerText(g_empty_string);
+    }
+    return;
+  }
+
   AtomicString language_string = ComputeInheritedLanguage().ToAsciiLower();
   bool granted = ShouldShowGrantedAppearance();
 
@@ -214,31 +244,6 @@ void HTMLMediaCaptureElementBase::UpdateIcon(PermissionName permission) {
       return;
   }
   permission_internal_icon()->SetIcon(icon_type);
-}
-
-Node::InsertionNotificationRequest HTMLMediaCaptureElementBase::InsertedInto(
-    ContainerNode& insertion_point) {
-  HTMLCapabilityElementBase::InsertedInto(insertion_point);
-  if (permission_descriptors_.empty()) {
-    GetTaskRunner()->PostTask(
-        FROM_HERE,
-        blink::BindOnce(
-            [](HTMLMediaCaptureElementBase* element) {
-              if (element) {
-                element->ApplyDefaultConstraints();
-              }
-            },
-            WrapWeakPersistent(this)));
-  }
-  return kInsertionDone;
-}
-
-void HTMLMediaCaptureElementBase::ApplyDefaultConstraints() {
-  if (isConnected() && !permission_descriptors_.empty()) {
-    MaybeRegisterCacheClient();
-    MaybeRegisterPageEmbeddedPermissionControl();
-    UpdatePermissionStatusAndAppearance();
-  }
 }
 
 }  // namespace blink

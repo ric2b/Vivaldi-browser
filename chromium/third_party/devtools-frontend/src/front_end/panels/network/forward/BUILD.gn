@@ -8,12 +8,14 @@ import("../../visibility.gni")
 
 devtools_ui_module("forward") {
   sources = [
+    "BackendLinking.ts",
     "NetworkRequestId.ts",
     "UIFilter.ts",
     "UIRequestLocation.ts",
   ]
 
-  deps = [
+  ts_deps = [
+    "../../../core/common:bundle",
     "../../../core/sdk:bundle",
     "../../../core/text_utils:bundle",
   ]
@@ -22,7 +24,7 @@ devtools_ui_module("forward") {
 devtools_entrypoint("bundle") {
   entrypoint = "forward.ts"
 
-  deps = [ ":forward" ]
+  ts_deps = [ ":forward" ]
 
   visibility = [
     "../../../models/*",

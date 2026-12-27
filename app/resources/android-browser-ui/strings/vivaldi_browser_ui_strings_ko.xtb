@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="ko">
+<translation id="3110967157686007724">시크릿 탭</translation>
 <translation id="4165986682804962316">사이트 설정</translation>
+<translation id="509133520954049755">데스크톱 버전 요청</translation>
 <translation id="5216942107514965959">오늘 마지막으로 방문함</translation>
+<translation id="5802121420922181398">사용 가능한 경우 주소 표시줄에 읽기 도구로 보기 버튼을 표시합니다.</translation>
 <translation id="5860033963881614850">꺼짐</translation>
 <translation id="5939518447894949180">초기화</translation>
+<translation id="6877535416649928189">웹 페이지 읽기 모드</translation>
 </translationbundle>

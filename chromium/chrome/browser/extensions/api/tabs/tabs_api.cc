@@ -6,6 +6,7 @@
 
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
+#include "base/notimplemented.h"
 #include "base/strings/pattern.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -26,6 +27,7 @@
 #include "chrome/browser/extensions/tab_helper.h"
 #include "chrome/browser/extensions/window_controller.h"
 #include "chrome/browser/extensions/window_controller_list.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom-forward.h"
 #include "chrome/browser/resource_coordinator/utils.h"
@@ -39,13 +41,15 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
-#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/translate/core/browser/language_state.h"
@@ -60,6 +64,7 @@
 #include "extensions/browser/extensions_browser_client.h"
 #include "extensions/buildflags/buildflags.h"
 #include "extensions/common/extension.h"
+#include "extensions/common/extension_features.h"
 #include "extensions/common/manifest_constants.h"
 #include "extensions/common/manifest_handlers/incognito_info.h"
 #include "extensions/common/mojom/api_permission_id.mojom-shared.h"
@@ -71,10 +76,15 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/display/screen.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
+#include "extensions/api/tabs_private/tabs_motion_helper.h"
+#include "extensions/api/tabs_private/tabs_private_api_helper.h"
+#include "extensions/ext_data/stack_group_mapping.h"
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -82,6 +92,7 @@
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/browser/ui/window_sizer/window_sizer.h"
@@ -95,9 +106,10 @@
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_features.h"
 #include "ash/wm/window_pin_util.h"
-#include "chrome/browser/ash/browser_delegate/browser_controller.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
+#include "chrome/common/chrome_features.h"
+#include "chromeos/ash/components/browser_delegate/browser_controller.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(FULL_SAFE_BROWSING)
@@ -106,7 +118,14 @@
 
 #include "app/vivaldi_apptools.h"
 #include "browser/translate/vivaldi_translate_client.h"
+// Vivaldi VAB-12623: browser.h is desktop-only. Every Browser / TabStripModel use
+// in this file is already inside an IS_CHROMEOS / !IS_ANDROID guard, so the include
+// is only needed off Android (upstream includes it under IS_CHROMEOS at line 100).
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/browser.h"
+#endif
+#include "browser/related_tab_strip_helper.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "components/ext_data/tab_ext_data_impl.h"
 #include "components/extensions/vivaldi_panel_utils.h"
 #include "content/public/common/url_constants.h"
@@ -221,10 +240,6 @@ bool SetOpenerOfTab(Profile& profile,
 
   BrowserWindowInterface* opener_browser =
       browser_window_util::GetBrowserForTabContents(*opener.GetContents());
-  // NOTE: This would be more efficient if there were a
-  // TabListInterface::GetIndexOfWebContents() or similar, since then we could
-  // just check `opener_browser->GetIndexOfWebContents(&tab)` instead of looking
-  // up the tab's browser.
   BrowserWindowInterface* tab_browser =
       browser_window_util::GetBrowserForTabContents(*tab.GetContents());
   if (!opener_browser || opener_browser != tab_browser) {
@@ -334,17 +349,6 @@ bool MatchesBool(const std::optional<bool>& boolean, bool value) {
   return !boolean || *boolean == value;
 }
 
-// Returns true if the given browser window is in locked fullscreen mode
-// (a special type of fullscreen where the user is locked into one browser
-// window).
-// TODO(https://crbug.com/432056907): Determine if we need locked-fullscreen
-// support on desktop android.
-#if BUILDFLAG(IS_CHROMEOS)
-bool IsLockedFullscreen(BrowserWindowInterface* browser) {
-  return platform_util::IsBrowserLockedFullscreen(browser);
-}
-#endif
-
 // Returns the tab group ID for the tab at `index`. Returns nullopt if the index
 // is out of range, the tab is not found, or the tab is not part of a group.
 std::optional<tab_groups::TabGroupId> GetTabGroupForTab(
@@ -358,21 +362,60 @@ std::optional<tab_groups::TabGroupId> GetTabGroupForTab(
   return tab->GetGroup();
 }
 
-// Places the window in a special type of fullscreen where the user is locked
-// into one browser window based on `is_locked_fullscreen`.
 #if BUILDFLAG(IS_CHROMEOS)
-void MaybeSetLockedFullscreenState(const api::windows::Update::Params& params,
-                                   BrowserWindowInterface* browser,
-                                   bool is_locked_fullscreen) {
+// Returns true if the given browser window is in locked fullscreen mode
+// (a special type of fullscreen where the user is locked into one browser
+// window).
+// TODO(https://crbug.com/432056907): Determine if we need locked-fullscreen
+// support on desktop android.
+bool IsLockedFullscreen(BrowserWindowInterface* browser) {
+  if (features::IsUseUnifiedLockedStateControllerEnabled()) {
+    return chromeos::LockedStateController::From(browser)->IsLockedFullscreen();
+  }
+  return platform_util::IsBrowserLockedFullscreen(browser);
+}
+
+// Places the window in a special type of fullscreen where the user is locked
+// into one browser window if requested. Returns base::ok() on success, or an
+// error message on failure.
+base::expected<void, std::string> MaybeSetLockedFullscreenState(
+    const api::windows::Update::Params& params,
+    const Extension* extension,
+    BrowserWindowInterface* browser) {
+  // Don't allow locked fullscreen operations on a window without the proper
+  // permission (also don't allow any operations on a locked window if the
+  // extension doesn't have the permission).
+  const bool is_locked_fullscreen = IsLockedFullscreen(browser);
+  if ((params.update_info.state == windows::WindowState::kLockedFullscreen ||
+       is_locked_fullscreen) &&
+      !tabs_internal::ExtensionHasLockedFullscreenPermission(extension)) {
+    return base::unexpected(
+        tabs_internal::kMissingLockWindowFullscreenPrivatePermission);
+  }
+
   // State will be WINDOW_STATE_NONE if the state parameter wasn't passed from
   // the JS side, and in that case we don't want to change the locked state.
-  Browser* const target_browser = browser->GetBrowserForMigrationOnly();
-  if (target_browser) {
+  if (features::IsUseUnifiedLockedStateControllerEnabled()) {
+    auto* locked_state_controller =
+        chromeos::LockedStateController::From(browser);
+    if (is_locked_fullscreen &&
+        params.update_info.state != windows::WindowState::kLockedFullscreen &&
+        params.update_info.state != windows::WindowState::kNone) {
+      locked_state_controller->Unlock(chromeos::LockedState::kExtensionLocked);
+    } else if (!is_locked_fullscreen &&
+               params.update_info.state ==
+                   windows::WindowState::kLockedFullscreen) {
+      locked_state_controller->Lock(chromeos::LockedState::kExtensionLocked);
+    }
+    return base::ok();
+  }
+
+  if (browser) {
     if (is_locked_fullscreen &&
         params.update_info.state != windows::WindowState::kLockedFullscreen &&
         params.update_info.state != windows::WindowState::kNone) {
       auto* delegate =
-          ash::BrowserController::GetInstance()->GetDelegate(target_browser);
+          ash::BrowserController::GetInstance()->GetDelegate(browser);
       if (delegate && delegate->IsLockedFullscreen()) {
         delegate->LeaveLockedFullscreen();
       }
@@ -380,12 +423,13 @@ void MaybeSetLockedFullscreenState(const api::windows::Update::Params& params,
                params.update_info.state ==
                    windows::WindowState::kLockedFullscreen) {
       auto* delegate =
-          ash::BrowserController::GetInstance()->GetDelegate(target_browser);
+          ash::BrowserController::GetInstance()->GetDelegate(browser);
       if (delegate && !delegate->IsLockedFullscreen()) {
-        delegate->EnterLockedFullscreen(/*focus_toolbar=*/false);
+        delegate->EnterLockedFullscreen();
       }
     }
   }
+  return base::ok();
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
@@ -430,8 +474,7 @@ int MoveTabToWindow(ExtensionFunction* function,
   if (!tabs_internal::GetTabById(tab_id, function->browser_context(),
                                  function->include_incognito_information(),
                                  &source_window, &web_contents, &source_index,
-                                 error, /* Vivaldi */ function->extension()) ||
-      !source_window) {
+                                 error, /* Vivaldi */ function->extension())) {
     return -1;
   }
 
@@ -488,7 +531,7 @@ int MoveTabToWindow(ExtensionFunction* function,
   TabListInterface* source_tab_list = TabListInterface::From(source_browser);
   ::tabs::TabInterface* tab = source_tab_list->GetTab(source_index);
   if (!tab) {
-    *error = ErrorUtils::FormatErrorMessage(ExtensionTabUtil::kTabNotFoundError,
+    *error = ErrorUtils::FormatErrorMessage(kTabNotFoundError,
                                             base::NumberToString(tab_id));
     return -1;
   }
@@ -605,10 +648,10 @@ bool IsDSERedirect(const ExtensionId& extension_id,
                    content::WebContents& tab_web_contents,
                    const GURL& destination_url,
                    bool extension_function_user_gesture) {
-  auto is_dse_redirect = [&browser_context,
-                          &destination_url](const GURL& source_url) {
+  auto is_dse_redirect = [&browser_context, &destination_url,
+                          &extension_id](const GURL& source_url) {
     return ExtensionsBrowserClient::Get()->IsDefaultSearchEngineRedirect(
-        &browser_context, source_url, destination_url);
+        &browser_context, extension_id, source_url, destination_url);
   };
 
   // If there is a pending entry, proceed to checking user gestures since the
@@ -651,9 +694,18 @@ bool IsDSERemoval(const ExtensionId& extension_id,
                   content::RenderFrameHost* calling_render_frame_host,
                   content::WebContents& tab_web_contents,
                   bool extension_function_user_gesture) {
-  auto is_dse = [&browser_context](const GURL& source_url) {
+  // If the tab was created in the background and NEVER became the active
+  // foreground tab, it could be an automated pop-under/background tab.
+  if (tab_web_contents.GetVisibility() != content::Visibility::VISIBLE &&
+      tab_web_contents.HasOpener()) {
+    base::UmaHistogramEnumeration("Extensions.Tabs.RemoveAction",
+                                  RemoveActionType::kOtherRemovals);
+    return false;
+  }
+
+  auto is_dse = [&browser_context, &extension_id](const GURL& source_url) {
     return ExtensionsBrowserClient::Get()->IsDefaultSearchEngineRedirect(
-        &browser_context, source_url, GURL());
+        &browser_context, extension_id, source_url, GURL());
   };
 
   // If there is a pending entry, proceed to checking user gestures since the
@@ -721,8 +773,29 @@ ui::PageTransition HistoryExtensionTransitionToUiTransition(
   // We have to return something
   return ui::PAGE_TRANSITION_LINK;
 }
-// End Vivaldi
 
+// NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+std::optional<int> GetVivaldiMappedGroupId(::tabs::TabInterface* tab) {
+  CHECK(tab);
+  ::vivaldi::TabExtData* ext_data = tab->GetTabExtData();
+  if (!ext_data) {
+    return std::nullopt;
+  }
+
+  std::optional<std::string> stack_id = ext_data->GetGroupId();
+  if (!stack_id || !tab->GetContents() ||
+      !tab->GetContents()->GetBrowserContext()) {
+    return std::nullopt;
+  }
+
+  return ExtensionTabUtil::GetGroupId(
+      ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+          tab->GetContents()->GetBrowserContext())
+          ->GetOrCreateTabGroupId(*stack_id));
+}
+#endif
+// End Vivaldi
 }  // namespace
 
 namespace tabs_internal {
@@ -779,8 +852,8 @@ bool GetTabById(int tab_id,
   }
 
   if (error_out) {
-    *error_out = ErrorUtils::FormatErrorMessage(
-        ExtensionTabUtil::kTabNotFoundError, base::NumberToString(tab_id));
+    *error_out = ErrorUtils::FormatErrorMessage(kTabNotFoundError,
+                                                base::NumberToString(tab_id));
   }
 
   return false;
@@ -864,13 +937,22 @@ bool WindowBoundsIntersectDisplays(const gfx::Rect& bounds) {
     return false;
   }
 
-  int intersect_area = 0;
+  // An empty rect cannot intersect any display.
+  if (bounds.IsEmpty()) {
+    return false;
+  }
+
+  const int bounds_area = checked_area.ValueOrDie();
+
+  int64_t intersect_area = 0;
   for (const auto& display : display::Screen::Get()->GetAllDisplays()) {
     gfx::Rect display_bounds = display.bounds();
     display_bounds.Intersect(bounds);
     intersect_area += display_bounds.size().GetArea();
   }
-  return intersect_area >= (bounds.size().GetArea() / 2);
+  // Compare using multiplication rather than division, which would truncate
+  // to zero for areas smaller than two.
+  return 2 * intersect_area >= bounds_area;
 }
 
 }  // namespace tabs_internal
@@ -1135,7 +1217,7 @@ ExtensionFunction::ResponseAction WindowsCreateFunction::Run() {
     }
 
       // Initialize default window bounds according to window type.
-      // TODO(https://crbug.com/431004500): Properly initialize window bounds.
+      // TODO(https://crbug.com/545671279): Properly initialize window bounds.
 #if !BUILDFLAG(IS_ANDROID)
     ui::mojom::WindowShowState ignored_show_state =
         ui::mojom::WindowShowState::kDefault;
@@ -1195,7 +1277,7 @@ ExtensionFunction::ResponseAction WindowsCreateFunction::Run() {
         BrowserWindowInterface::TYPE_APP_POPUP;
 #endif
 
-    // TODO(https://crbug.com/431004500): Initialize app name on android, or
+    // TODO(https://crbug.com/545671279): Initialize app name on android, or
     // verify this is unnecessary.
 #if !BUILDFLAG(IS_ANDROID)
     create_params.app_name =
@@ -1251,7 +1333,6 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
   if (!new_window) {
     return Error(ExtensionTabUtil::kBrowserWindowNotAllowed);
   }
-
   // NOTE: Even though `new_window` was returned, it may not be fully
   // initialized on non-desktop platforms. See documentation on
   // CreateBrowserWindow().
@@ -1419,14 +1500,13 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
 
   // Create a new tab if the created window is still empty. Don't create a new
   // tab when it is intended to create an empty popup.
-  // TODO(https://crbug.com/431004500): Port to desktop android.
+  // TODO(https://crbug.com/545671279): Port to desktop android.
 #if !BUILDFLAG(IS_ANDROID)
   if (!moved_tab && urls_.empty() &&
-      new_window->GetType() == Browser::TYPE_NORMAL) {
+      new_window->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
     // TODO(crbug.com/452431839) Make a new NewTabTypes value for
     // when new tabs are made because of an empty window.
-    chrome::NewTab(new_window->GetBrowserForMigrationOnly(),
-                   NewTabTypes::kNewTabCommand);
+    chrome::NewTab(new_window, NewTabTypes::kNoUserAction);
   }
 #endif
 
@@ -1441,16 +1521,10 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
     focused = *create_data_->focused;
   }
 
-  // Some of the Show() operations below may feasibly cause the window to
-  // destruct. Guard appropriately.
-  base::WeakPtr<BrowserWindowInterface> weak_window = new_window->GetWeakPtr();
-  // Reset `new_window` to prevent it from being used.
-  new_window = nullptr;
-
   if (focused) {
-    weak_window->GetWindow()->Show();
+    new_window->GetWindow()->Show();
   } else {
-    // TODO(https://crbug.com/431004500): Port to desktop android.
+    // TODO(https://crbug.com/545671279): Port to desktop android.
 #if !BUILDFLAG(IS_ANDROID)
     // Show an unfocused new window.
     BrowserWindowInterface* const last_active_bwi =
@@ -1461,17 +1535,13 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
     // the old active browser.
     if (last_active_bwi && last_active_bwi->IsActive()) {
       ScopedPinBrowserAtFront scoper(last_active_bwi);
-      weak_window->GetWindow()->ShowInactive();
+      new_window->GetWindow()->ShowInactive();
     } else {
-      weak_window->GetWindow()->ShowInactive();
+      new_window->GetWindow()->ShowInactive();
     }
 #else
-    weak_window->GetWindow()->ShowInactive();
+    new_window->GetWindow()->ShowInactive();
 #endif  // BUILDFLAG(IS_ANDROID)
-  }
-
-  if (!weak_window || weak_window->IsDeleteScheduled()) {
-    return Error(ExtensionTabUtil::kBrowserWindowNotAllowed);
   }
 
 // Despite creating the window with initial_show_state() ==
@@ -1480,9 +1550,9 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
 // TODO(crbug.com/40254339): Remove this workaround when linux is fixed.
 // TODO(crbug.com/40254339): Find a fix for wayland as well.
 #if BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
-  if (BrowserInitState::From(weak_window.get())->initial_show_state() ==
+  if (BrowserInitState::From(new_window)->initial_show_state() ==
       ui::mojom::WindowShowState::kMinimized) {
-    weak_window->GetWindow()->Minimize();
+    new_window->GetWindow()->Minimize();
   }
 #endif  // BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
 
@@ -1493,18 +1563,22 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
   if (create_data_ &&
       create_data_->state == windows::WindowState::kLockedFullscreen) {
 #if BUILDFLAG(IS_CHROMEOS)
-    Browser* const target_browser = weak_window->GetBrowserForMigrationOnly();
-    if (target_browser) {
-      auto* delegate =
-          ash::BrowserController::GetInstance()->GetDelegate(target_browser);
-      if (delegate) {
-        delegate->EnterLockedFullscreen(/*focus_toolbar=*/false);
+    if (features::IsUseUnifiedLockedStateControllerEnabled()) {
+      chromeos::LockedStateController::From(new_window)
+          ->Lock(chromeos::LockedState::kExtensionLocked);
+    } else {
+      if (new_window) {
+        auto* delegate =
+            ash::BrowserController::GetInstance()->GetDelegate(new_window);
+        if (delegate) {
+          delegate->EnterLockedFullscreen();
+        }
       }
     }
 #endif  // BUILDFLAG(IS_CHROMEOS)
   }
 
-  if (weak_window->GetProfile()->IsOffTheRecord() &&
+  if (new_window->GetProfile()->IsOffTheRecord() &&
       !browser_context()->IsOffTheRecord() &&
       !include_incognito_information()) {
     // Don't expose incognito windows if extension itself works in non-incognito
@@ -1513,7 +1587,7 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
   }
 
   return WithArguments(ExtensionTabUtil::CreateWindowValueForExtension(
-      *weak_window, extension(), WindowController::kPopulateTabs,
+      *new_window, extension(), WindowController::kPopulateTabs,
       source_context_type()));
 }
 
@@ -1532,7 +1606,7 @@ base::expected<void, std::string> WindowsCreateFunction::ValidateTab(
         ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError);
   }
 #if !BUILDFLAG(IS_ANDROID)
-  Browser* source_browser = source_window->GetBrowser();
+  BrowserWindowInterface* source_browser = source_window->GetBrowser();
   CHECK(source_browser);
   if (web_app::AppBrowserController* controller =
           web_app::AppBrowserController::From(source_browser);
@@ -1592,8 +1666,12 @@ std::string WindowsCreateFunction::SetWindowBounds(
     window_bounds.AdjustToFit(display.bounds());
   }
 
-  // Immediately fail if the window bounds don't intersect the displays.
-  if ((set_window_position || set_window_size) &&
+  // Immediately fail if the window bounds don't intersect the displays. If
+  // only a position was specified and the default bounds have not been
+  // initialized (see above), there is no size to validate against yet.
+  const bool has_bounds_to_validate =
+      set_window_size || (set_window_position && !window_bounds.IsEmpty());
+  if (has_bounds_to_validate &&
       !tabs_internal::WindowBoundsIntersectDisplays(window_bounds)) {
     return tabs_constants::kInvalidWindowBoundsError;
   }
@@ -1637,19 +1715,6 @@ ExtensionFunction::ResponseAction WindowsUpdateFunction::Run() {
   }
   ui::BaseWindow* browser_window = browser->GetWindow();
 
-#if BUILDFLAG(IS_CHROMEOS)
-  // Don't allow locked fullscreen operations on a window without the proper
-  // permission (also don't allow any operations on a locked window if the
-  // extension doesn't have the permission).
-  const bool is_locked_fullscreen = IsLockedFullscreen(browser);
-  if ((params->update_info.state == windows::WindowState::kLockedFullscreen ||
-       is_locked_fullscreen) &&
-      !tabs_internal::ExtensionHasLockedFullscreenPermission(extension())) {
-    return RespondNow(
-        Error(tabs_internal::kMissingLockWindowFullscreenPrivatePermission));
-  }
-#endif
-
   // Before changing any of a window's state, validate the update parameters.
   // This prevents Chrome from performing "half" an update.
 
@@ -1673,6 +1738,19 @@ ExtensionFunction::ResponseAction WindowsUpdateFunction::Run() {
        show_state == ui::mojom::WindowShowState::kMaximized ||
        show_state == ui::mojom::WindowShowState::kFullscreen)) {
     return RespondNow(Error(tabs_constants::kInvalidWindowStateError));
+  }
+
+  // Prevent Picture-in-Picture windows from being updated to fullscreen,
+  // maximized, or minimized states (https://crbug.com/514080341).
+  content::WebContents* active_contents = window_controller->GetActiveTab();
+  if (active_contents &&
+      PictureInPictureWindowManager::IsChildWebContents(active_contents)) {
+    if (show_state == ui::mojom::WindowShowState::kFullscreen ||
+        show_state == ui::mojom::WindowShowState::kMaximized ||
+        show_state == ui::mojom::WindowShowState::kMinimized) {
+      return RespondNow(
+          Error(tabs_constants::kNotAllowedForPictureInPictureError));
+    }
   }
 
   if (params->update_info.focused) {
@@ -1706,7 +1784,11 @@ ExtensionFunction::ResponseAction WindowsUpdateFunction::Run() {
 
   // Parameters are valid. Now to perform the actual updates.
 #if BUILDFLAG(IS_CHROMEOS)
-  MaybeSetLockedFullscreenState(*params, browser, is_locked_fullscreen);
+  if (base::expected<void, std::string> result =
+          MaybeSetLockedFullscreenState(*params, extension(), browser);
+      !result.has_value()) {
+    return RespondNow(Error(std::move(result.error())));
+  }
 #endif
 
   UpdateWindowState(*params, browser, window_controller, show_state,
@@ -1770,6 +1852,9 @@ void WindowsUpdateFunction::UpdateWindowState(
     browser_window->FlashFrame(*params.update_info.draw_attention);
   }
 
+  // Vivaldi VAB-12623: VivaldiBrowserUiData is defined in the desktop-only
+  // //vivaldi/ui target; window ext data is not tracked on Android.
+#if !BUILDFLAG(IS_ANDROID)
   if (params.update_info.viv_ext_data) {
     ::vivaldi::VivaldiBrowserUiData* browser_ui_data =
         ::vivaldi::VivaldiBrowserUiData::From(browser);
@@ -1777,6 +1862,7 @@ void WindowsUpdateFunction::UpdateWindowState(
       browser_ui_data->set_viv_ext_data(*params.update_info.viv_ext_data);
     }
   }
+#endif
 }
 
 ExtensionFunction::ResponseAction WindowsRemoveFunction::Run() {
@@ -2001,7 +2087,16 @@ base::ListValue TabsQueryFunction::BuildTabList(
       if (!MatchesTab(tab, url_patterns)) {
         continue;
       }
-
+      // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+      if (::vivaldi::UseVivaldiStackMapping()) {
+        api::tabs::Tab tab_object = tabs_internal::CreateTabObjectHelper(
+            tab->GetContents(), extension(), source_context_type(), browser, i);
+        tab_object.group_id = GetVivaldiMappedGroupId(tab).value_or(-1);
+        result.Append(tab_object.ToValue());
+        continue;
+      }
+#endif
       result.Append(tabs_internal::CreateTabObjectHelper(
                         tab->GetContents(), extension(), source_context_type(),
                         browser, i)
@@ -2103,6 +2198,19 @@ bool TabsQueryFunction::MatchesTab(::tabs::TabInterface* candidate_tab,
   }
 
   if (query_info_.group_id.has_value()) {
+    // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+    if (::vivaldi::UseVivaldiStackMapping()) {
+      std::optional<int> mapped_group_id =
+          GetVivaldiMappedGroupId(candidate_tab);
+      if (query_info_.group_id.value() == -1) {
+        return !mapped_group_id.has_value();
+      }
+
+      return mapped_group_id.has_value() &&
+             mapped_group_id.value() == query_info_.group_id.value();
+    }
+#endif
     std::optional<tab_groups::TabGroupId> group = candidate_tab->GetGroup();
     if (query_info_.group_id.value() == -1) {
       if (group.has_value()) {
@@ -2163,28 +2271,38 @@ bool TabsQueryFunction::MatchesTab(::tabs::TabInterface* candidate_tab,
     return false;
   }
 
-  bool check_title = query_info_.title && !query_info_.title->empty();
-  if (check_title || !target_url_patterns.is_empty()) {
-    // "title" and "url" properties are considered privileged data and can
-    // only be checked if the extension has the "tabs" permission or it has
-    // access to the WebContents's origin. Otherwise, this tab is considered
-    // not matched.
-    if (!extension_->permissions_data()->HasAPIPermissionForTab(
-            ExtensionTabUtil::GetTabId(web_contents),
-            mojom::APIPermissionID::kTab) &&
-        !extension_->permissions_data()->HasHostPermission(
-            web_contents->GetURL())) {
+  // "title" and "url" properties are considered privileged data and can
+  // only be checked if the extension has access to the tab's data.
+  // Otherwise, this tab is considered not matched.
+  ExtensionTabUtil::ScrubTabBehavior scrub_tab_behavior =
+      ExtensionTabUtil::GetScrubTabBehavior(extension(), source_context_type(),
+                                            web_contents);
+  if (query_info_.title && !query_info_.title->empty()) {
+    bool matches_title =
+        scrub_tab_behavior.committed_info != ExtensionTabUtil::kScrubTabFully &&
+        base::MatchPattern(web_contents->GetTitle(),
+                           base::UTF8ToUTF16(*query_info_.title));
+    if (!matches_title) {
       return false;
     }
+  }
 
-    if (check_title &&
-        !base::MatchPattern(web_contents->GetTitle(),
-                            base::UTF8ToUTF16(*query_info_.title))) {
-      return false;
-    }
+  if (!target_url_patterns.is_empty()) {
+    bool matches_committed =
+        scrub_tab_behavior.committed_info != ExtensionTabUtil::kScrubTabFully &&
+        target_url_patterns.MatchesURL(web_contents->GetLastCommittedURL());
 
-    if (!target_url_patterns.is_empty() &&
-        !target_url_patterns.MatchesURL(web_contents->GetURL())) {
+    content::NavigationEntry* pending_entry =
+        web_contents->GetController().GetPendingEntry();
+    bool matches_pending =
+        pending_entry &&
+        scrub_tab_behavior.pending_info != ExtensionTabUtil::kScrubTabFully &&
+        target_url_patterns.MatchesURL(pending_entry->GetVirtualURL());
+
+    // Note: It's okay to indicate the tab matched even if it only has access
+    // to one of [pending, committed]. The tab will be scrubbed appropriately
+    // when it's returned below.
+    if (!matches_committed && !matches_pending) {
       return false;
     }
   }
@@ -2215,6 +2333,15 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
   pinned_ = create_properties.pinned;
   index_ = create_properties.index;
   original_url_ = std::move(create_properties.url);
+  split_with_tab_id_ = create_properties.split_with_tab_id;
+
+#if BUILDFLAG(IS_ANDROID)
+  // TODO(https://crbug.com/480192698): Remove this restriction once split tabs
+  // are supported on Desktop Android.
+  if (split_with_tab_id_) {
+    return RespondNow(Error(tabs_constants::kSplitViewCreationFailedError));
+  }
+#endif
 
   // Vivaldi, need to store these until the window has been created.
   ignore_link_routing_ = std::move(params->create_properties.ignore_link_routing);
@@ -2229,6 +2356,8 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
       positioning_params_ =
           ::vivaldi::GetTabPositioningParamsFromCreateProperties(
               params->create_properties);
+      positioning_params_.requested_index = create_properties.index;
+      positioning_params_.requested_workspace = create_properties.workspace_id;
     } else {
       positioning_params_.invoked_by =
           ::vivaldi::TabInvokedBy::kChromiumExtension;
@@ -2264,8 +2393,7 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
                                       include_incognito_information(), nullptr,
                                       &opener, nullptr)) {
       return RespondNow(Error(ErrorUtils::FormatErrorMessage(
-          ExtensionTabUtil::kTabNotFoundError,
-          base::NumberToString(*opener_tab_id_))));
+          kTabNotFoundError, base::NumberToString(*opener_tab_id_))));
     }
   }
 
@@ -2293,6 +2421,50 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
     return RespondNow(Error(std::move(error)));
   }
 
+  if (base::FeatureList::IsEnabled(extensions_features::kApiTabsSplitView)) {
+    if (split_with_tab_id_) {
+      int target_index = -1;
+      WindowController* target_window_controller = nullptr;
+      content::WebContents* target_contents = nullptr;
+      // 1. Check that the split-with tab exists.
+      if (!ExtensionTabUtil::GetTabById(*split_with_tab_id_, browser_context(),
+                                        include_incognito_information(),
+                                        &target_window_controller,
+                                        &target_contents, &target_index)) {
+        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+            kTabNotFoundError, base::NumberToString(*split_with_tab_id_))));
+      }
+
+      // 2. Check that the split-with tab is not already in a split view.
+      if (::tabs::TabInterface::GetFromContents(target_contents)->IsSplit()) {
+        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+            tabs_constants::kSplitWithTabAlreadyInSplitViewError,
+            base::NumberToString(*split_with_tab_id_))));
+      }
+
+      // 3. Check that the split-with tab is in the same window as the new tab.
+      BrowserWindowInterface* split_with_browser =
+          target_window_controller
+              ? target_window_controller->GetBrowserWindowInterface()
+              : nullptr;
+      if (split_with_browser != browser) {
+        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+            tabs_constants::kSplitWithTabsMatchingStateError,
+            tabs_constants::kWindowIdKey)));
+      }
+
+      // 4. Check that the index (if specified) is adjacent to the split-with
+      // tab.
+      if (create_properties.index) {
+        int index = *create_properties.index;
+        if (index < target_index || index > target_index + 1) {
+          return RespondNow(
+              Error(tabs_constants::kSplitWithTabIndexNotAdjacentError));
+        }
+      }
+    }
+  }
+
   // We can't load extension URLs into incognito windows unless the extension
   // uses split mode. Special case to fall back to a tabbed window or, if
   // needed, create one.
@@ -2313,10 +2485,8 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
   // browser *and* it's attempting to close? Should that be *or*? This goes
   // back to the dawn of time, AKA the initial implementation in 2014:
   // https://codereview.chromium.org/245933002.
-  if (browser && (browser->IsDeleteScheduled() ||
-                  (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL &&
-                   UnloadController::From(browser->GetBrowserForMigrationOnly())
-                       ->is_attempting_to_close_browser()))) {
+  if (browser && browser->GetType() != BrowserWindowInterface::TYPE_NORMAL &&
+      UnloadController::From(browser)->is_attempting_to_close_browser()) {
     browser = nullptr;
     fallback_to_tabbed_browser = true;
   }
@@ -2407,18 +2577,7 @@ void TabsCreateFunction::OnBrowserWindowCreated(
     return;
   }
 
-  // The Show() call below could feasibly cause the window to close on some
-  // platforms.
-  base::WeakPtr<BrowserWindowInterface> weak_browser = browser->GetWeakPtr();
-  // Reset `browser` to prevent it from being used.
-  browser = nullptr;
-
-  weak_browser->GetWindow()->Show();
-
-  if (!weak_browser || weak_browser->IsDeleteScheduled()) {
-    Respond(Error(ExtensionTabUtil::kBrowserWindowNotAllowed));
-    return;
-  }
+  browser->GetWindow()->Show();
 
   // Re-fetch the opener, if one was specified. This call might fail if the
   // opener tab was destroyed while the window was being created. In that case,
@@ -2431,7 +2590,7 @@ void TabsCreateFunction::OnBrowserWindowCreated(
                                  &opener, nullptr);
   }
 
-  OpenTabInBrowser(*weak_browser, opener);
+  OpenTabInBrowser(*browser, opener);
 }
 
 void TabsCreateFunction::OpenTabInBrowser(BrowserWindowInterface& browser,
@@ -2441,6 +2600,8 @@ void TabsCreateFunction::OpenTabInBrowser(BrowserWindowInterface& browser,
   options.active = active_;
   options.pinned = pinned_;
   options.index = index_;
+  options.split_with_tab_id = split_with_tab_id_;
+
   // Vivaldi VB-128442
   options.positioning_params = positioning_params_;
   options.ignore_link_routing = ignore_link_routing_;
@@ -2771,9 +2932,8 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
     if (!ExtensionTabUtil::GetTabById(opener_id, browser_context(),
                                       include_incognito_information(), nullptr,
                                       &opener_contents, nullptr)) {
-      return RespondNow(Error(
-          ErrorUtils::FormatErrorMessage(ExtensionTabUtil::kTabNotFoundError,
-                                         base::NumberToString(opener_id))));
+      return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+          kTabNotFoundError, base::NumberToString(opener_id))));
     }
 
     ::tabs::TabInterface* opener_tab =
@@ -3138,8 +3298,12 @@ bool TabsMoveFunction::MoveTab(int tab_id,
   int tab_index = -1;
   if (!tabs_internal::GetTabById(
           tab_id, browser_context(), include_incognito_information(),
-          &source_window, &contents, &tab_index, error) ||
-      !source_window) {
+          &source_window, &contents, &tab_index, error)) {
+    return false;
+  }
+
+  if (!source_window) {
+    *error = tabs_constants::kInvalidWindowStateError;
     return false;
   }
 
@@ -3405,7 +3569,11 @@ bool TabsRemoveFunction::RemoveTab(int tab_id, std::string* error) {
   AddRef();
   remaining_tabs_count_++;
 
+  // Vivaldi VAB-12623: is_loaded only feeds the desktop-only close-from-here
+  // below (WindowController::GetBrowser() is desktop-only).
+#if !BUILDFLAG(IS_ANDROID)
   bool is_loaded = contents->GetDelegate() != nullptr;
+#endif
 
   // There's a chance that the tab is being dragged, or we're in some other
   // nested event loop. This code path ensures that the tab is safely closed
@@ -3413,9 +3581,14 @@ bool TabsRemoveFunction::RemoveTab(int tab_id, std::string* error) {
   // does not.
   contents->Close();
 
-  // If the tab wasn't loaded, make sure to close it from here
+  // If the tab wasn't loaded, make sure to close it from here.
+  // Vivaldi VAB-12623: desktop-only (WindowController::GetBrowser()); on Android
+  // the contents->Close() above is sufficient.
+#if !BUILDFLAG(IS_ANDROID)
   if (!is_loaded)
-    window->GetBrowser()->DoCloseContents(contents);
+    BrowserWebContentsDelegate::From(window->GetBrowser())
+        ->CloseContents(contents);
+#endif
   return true;
 }
 
@@ -3494,6 +3667,64 @@ ExtensionFunction::ResponseAction TabsGroupFunction::Run() {
     EXTENSION_FUNCTION_VALIDATE(params->options.tab_ids.as_integer);
     tab_ids.push_back(*params->options.tab_ids.as_integer);
   }
+
+  // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (::vivaldi::UseVivaldiStackMapping()) {
+    auto* mapper = ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+        browser_context());
+    ::vivaldi::related_tabs::VivaldiSanitizerGuard sanitizer_guard;
+    sanitizer_guard.InsertAll();
+
+    using ::vivaldi::TabsMotionHelper;
+    using ::extensions::vivaldi::tabs_private::TabMotionTweaks;
+
+    TabsMotionHelper::LocalParams local;
+    if (group_id != -1) {
+      std::optional<std::string> stack_id = mapper->GetStackId(group_id);
+      if (stack_id) {
+        local.target = *stack_id;
+      } else {
+        return RespondNow(Error("vivaldi stack not found"));
+      }
+      local.tweaks.push_back(TabMotionTweaks::kOn);
+      local.tweaks.push_back(TabMotionTweaks::kBelow);
+    } else {
+      local.target = tab_ids[0];  // tab_ids is not empty, checked above!
+      local.tweaks.push_back(TabMotionTweaks::kCreateNewGroup);
+    }
+
+    local.tab_ids = tab_ids;
+    local.tweaks.push_back(TabMotionTweaks::kDoNotReparent);
+
+    auto helper_or_error = TabsMotionHelper::Create(local);
+    if (!helper_or_error.has_value()) {
+      return RespondNow(Error(helper_or_error.error().error_message));
+    }
+
+    auto& helper = helper_or_error.value();
+
+    std::optional<std::string> ext_id = helper->SuggestGroup();
+    if (!ext_id) {
+      return RespondNow(Error("failed"));
+    }
+
+    for (const ::vivaldi::TabProbe& info : helper->GetExpandedProbes()) {
+      helper->ConfigureGroup(info);
+    }
+
+    for (auto move : helper->GetMoves()) {
+      if (!::extensions::VivaldiMoveTab(move.id, move.insert_index,
+                                        helper->GetWindowId(), this, &error)) {
+        return RespondNow(Error(error));
+      }
+    }
+
+    group_id = ExtensionTabUtil::GetGroupId(
+        mapper->GetOrCreateTabGroupId(*ext_id));
+    return RespondNow(WithArguments(group_id));
+  } // NOTE(ondrej@vivaldi.com): VB-131507
+#endif
 
   // Get each tab's current window. All tabs will need to be moved into the
   // target window before grouping.
@@ -3594,6 +3825,43 @@ ExtensionFunction::ResponseAction TabsUngroupFunction::Run() {
     tab_ids.push_back(*params->tab_ids.as_integer);
   }
 
+  // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (::vivaldi::UseVivaldiStackMapping()) {
+    using ::extensions::vivaldi::tabs_private::TabMotionTweaks;
+    using ::vivaldi::TabsMotionHelper;
+
+    ::vivaldi::related_tabs::VivaldiSanitizerGuard sanitizer_guard;
+    sanitizer_guard.InsertAll();
+
+    TabsMotionHelper::LocalParams local;
+    local.tweaks.push_back(TabMotionTweaks::kUngroup);
+    local.tweaks.push_back(TabMotionTweaks::kUntile);
+    local.target = "last";
+    local.tab_ids = tab_ids;
+    auto helper_or_error = TabsMotionHelper::Create(local);
+    if (!helper_or_error.has_value()) {
+      return RespondNow(Error(helper_or_error.error().error_message));
+    }
+
+    auto& helper = helper_or_error.value();
+    for (const ::vivaldi::TabProbe& info : helper->GetExpandedProbes()) {
+      helper->ConfigureGroup(info);
+    }
+
+    std::string error;
+    for (auto move : helper->GetMoves()) {
+      if (!::extensions::VivaldiMoveTab(move.id, move.insert_index,
+                                        helper->GetWindowId(), this, &error)) {
+        return RespondNow(Error(error));
+      }
+    }
+    ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(browser_context())
+        ->CollectGarbage();
+    return RespondNow(NoArguments());
+  }
+#endif
+
   std::string error;
   for (int tab_id : tab_ids) {
     if (!UngroupTab(tab_id, &error)) {
@@ -3642,6 +3910,126 @@ bool TabsUngroupFunction::UngroupTab(int tab_id, std::string* error) {
 
   tab_list->Ungroup(tabs);
   return true;
+}
+
+TabsCreateSplitFunction::~TabsCreateSplitFunction() = default;
+
+ExtensionFunction::ResponseAction TabsCreateSplitFunction::Run() {
+  std::optional<tabs::CreateSplit::Params> params =
+      tabs::CreateSplit::Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+  EXTENSION_FUNCTION_VALIDATE(params->tab_ids.size() == 2u);
+
+  const std::vector<int>& tab_ids = params->tab_ids;
+  if (tab_ids[0] == tab_ids[1]) {
+    return RespondNow(Error(tabs_constants::kSplitWithDuplicateTabsError));
+  }
+
+  std::string error;
+  WindowController* window = nullptr;
+  bool pinned = false;
+  std::optional<tab_groups::TabGroupId> group_id;
+  int previous_tab_index = -1;
+  std::vector<::tabs::TabHandle> tab_handles;
+  tab_handles.reserve(tab_ids.size());
+
+  for (size_t i = 0; i < tab_ids.size(); ++i) {
+    WindowController* tab_window = nullptr;
+    content::WebContents* web_contents = nullptr;
+    int tab_index = -1;
+    if (!tabs_internal::GetTabById(tab_ids[i], browser_context(),
+                                   include_incognito_information(), &tab_window,
+                                   &web_contents, &tab_index, &error)) {
+      return RespondNow(Error(std::move(error)));
+    }
+    // 1. Check that the tab is not a DevTools tab.
+    if (DevToolsWindow::IsDevToolsWindow(web_contents)) {
+      return RespondNow(Error(tabs_constants::kNotAllowedForDevToolsError));
+    }
+    ::tabs::TabInterface* tab =
+        ::tabs::TabInterface::GetFromContents(web_contents);
+    CHECK(tab);
+    // 2. Check that the tab is not already in a split view.
+    if (tab->IsSplit()) {
+      return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+          tabs_constants::kSplitWithTabAlreadyInSplitViewError,
+          base::NumberToString(tab_ids[i]))));
+    }
+
+    // 3. Check that tab is in the same window, has matching pinned and group ID
+    // states, and is adjacent.
+    if (i == 0) {
+      // Use the first tab to set the baseline state for validation.
+      window = tab_window;
+      pinned = tab->IsPinned();
+      group_id = tab->GetGroup();
+      CHECK(window);
+      if (!ExtensionTabUtil::IsTabStripEditable(*window->profile())) {
+        return RespondNow(Error(ExtensionTabUtil::kTabStripNotEditableError));
+      }
+    } else {
+      if (tab_window != window) {
+        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+            tabs_constants::kSplitWithTabsMatchingStateError,
+            tabs_constants::kWindowIdKey)));
+      }
+      if (tab->IsPinned() != pinned) {
+        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+            tabs_constants::kSplitWithTabsMatchingStateError,
+            tabs_constants::kPinnedKey)));
+      }
+      if (tab->GetGroup() != group_id) {
+        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
+            tabs_constants::kSplitWithTabsMatchingStateError,
+            tabs_constants::kGroupIdKey)));
+      }
+      if (std::abs(tab_index - previous_tab_index) != 1) {
+        return RespondNow(
+            Error(tabs_constants::kSplitWithTabIndexNotAdjacentError));
+      }
+    }
+    previous_tab_index = tab_index;
+    tab_handles.push_back(tab->GetHandle());
+  }
+
+  BrowserWindowInterface* browser = window->GetBrowserWindowInterface();
+  CHECK(browser);
+  TabListInterface* tab_list = TabListInterface::From(browser);
+  std::optional<split_tabs::SplitTabId> split_id =
+      tab_list ? tab_list->CreateSplit(tab_handles) : std::nullopt;
+  if (!split_id) {
+    return RespondNow(Error(tabs_constants::kSplitViewCreationFailedError));
+  }
+  return RespondNow(WithArguments(ExtensionTabUtil::GetSplitId(*split_id)));
+}
+
+TabsUnsplitFunction::~TabsUnsplitFunction() = default;
+
+ExtensionFunction::ResponseAction TabsUnsplitFunction::Run() {
+  std::optional<tabs::Unsplit::Params> params =
+      tabs::Unsplit::Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  int split_view_id = params->split_view_id;
+  std::string error;
+  WindowController* window = nullptr;
+  split_tabs::SplitTabId split_id = split_tabs::SplitTabId::CreateEmpty();
+  if (!ExtensionTabUtil::GetSplitById(split_view_id, browser_context(),
+                                      include_incognito_information(), &window,
+                                      &split_id, &error)) {
+    return RespondNow(Error(std::move(error)));
+  }
+
+  if (!ExtensionTabUtil::IsTabStripEditable(*window->profile())) {
+    return RespondNow(Error(ExtensionTabUtil::kTabStripNotEditableError));
+  }
+  BrowserWindowInterface* browser = window->GetBrowserWindowInterface();
+  CHECK(browser);
+  TabListInterface* tab_list = TabListInterface::From(browser);
+  CHECK(tab_list);
+  tab_list->Unsplit(split_id);
+
+  return RespondNow(NoArguments());
 }
 
 ExtensionFunction::ResponseAction TabsDetectLanguageFunction::Run() {

@@ -15,6 +15,7 @@ import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
 import org.chromium.base.Callback;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.keyboard_accessory.data.KeyboardAccessoryData.AccessorySheetData;
 import org.chromium.chrome.browser.keyboard_accessory.data.KeyboardAccessoryData.Action;
 import org.chromium.chrome.browser.keyboard_accessory.data.KeyboardAccessoryData.FooterCommand;
@@ -70,27 +71,10 @@ class ManualFillingComponentBridge {
 
     @CalledByNative
     private static ManualFillingComponentBridge create(
-            long nativeView, WindowAndroid windowAndroid, WebContents webContents) {
+            long nativeView,
+            @JniType("ui::WindowAndroid*") WindowAndroid windowAndroid,
+            @JniType("content::WebContents*") WebContents webContents) {
         return new ManualFillingComponentBridge(nativeView, windowAndroid, webContents);
-    }
-
-    @CalledByNative
-    private static boolean isLargeFormFactor(WebContents webContents) {
-        if (webContents == null) {
-            return false;
-        }
-        WindowAndroid windowAndroid = webContents.getTopLevelNativeWindow();
-        if (windowAndroid == null) {
-            return false;
-        }
-
-        android.app.Activity activity = windowAndroid.getActivity().get();
-        if (activity == null) {
-            return false;
-        }
-
-        return KeyboardAccessoryUtils.isLargeFormFactor(
-                activity, windowAndroid.getKeyboardDelegate());
     }
 
     @CalledByNative
@@ -103,19 +87,23 @@ class ManualFillingComponentBridge {
 
     @CalledByNative
     private void onAccessoryActionAvailabilityChanged(
-            boolean available, @AccessoryAction int actionType) {
+            boolean available,
+            @JniType("autofill::AccessoryAction") @AccessoryAction int actionType) {
         createOrClearAction(available, actionType);
     }
 
     @CalledByNative
-    void show(boolean waitForKeyboard, boolean isCredentialFieldOrHasAutofillSuggestions) {
+    void show(
+            boolean waitForKeyboard,
+            boolean shouldShowOnLargeFormFactor,
+            boolean isContentEditable) {
         // Note(david@vivaldi.com): We only show the filling ui when setting is on.
         if (VivaldiPreferences.getSharedPreferencesManager().readBoolean(
                     VivaldiPreferences.SHOW_KEYBOARD_ACCESSORY_VIEW, true)) {
             try { // Vivaldi: Catch potential exceptions here to avoid native crash, ref. VAB-4732.
         if (getManualFillingComponent() != null) {
             getManualFillingComponent()
-                    .show(waitForKeyboard, isCredentialFieldOrHasAutofillSuggestions);
+                    .show(waitForKeyboard, shouldShowOnLargeFormFactor, isContentEditable);
         }
             } catch (Exception ignored) { // Vivaldi
             }
@@ -156,17 +144,38 @@ class ManualFillingComponentBridge {
 
     @CalledByNative
     private static AccessorySheetData createAccessorySheetData(
-            @AccessoryTabType int type,
+            @JniType("autofill::AccessoryTabType") @AccessoryTabType int type,
             @JniType("std::u16string") String userInfoTitle,
             @JniType("std::u16string") String warning) {
         return new AccessorySheetData(type, userInfoTitle, warning);
     }
 
     @CalledByNative
-    private void showAccessorySheetTab(int tabType) {
+    private void showAccessorySheetTab(
+            @JniType("autofill::AccessoryTabType") @AccessoryTabType int tabType) {
         if (getManualFillingComponent() != null) {
             getManualFillingComponent().showAccessorySheetTab(tabType);
         }
+    }
+
+    @CalledByNative
+    private void setSelectedSuggestion(
+            @JniType("std::optional<int32_t>") @Nullable Integer suggestionIndex) {
+        ManualFillingComponent component = getManualFillingComponent();
+        if (component == null) {
+            return;
+        }
+        component.setSelectedSuggestion(suggestionIndex);
+    }
+
+    @CalledByNative
+    private boolean navigateSuggestions(
+            @JniType("autofill::NavigationDirection") @NavigationDirection int direction) {
+        ManualFillingComponent component = getManualFillingComponent();
+        if (component == null) {
+            return false;
+        }
+        return component.navigateSuggestions(direction);
     }
 
     @CalledByNative
@@ -174,7 +183,7 @@ class ManualFillingComponentBridge {
             AccessorySheetData accessorySheetData,
             @JniType("std::u16string") String displayText,
             boolean enabled,
-            @AccessoryAction int accessoryAction) {
+            @JniType("autofill::AccessoryAction") @AccessoryAction int accessoryAction) {
         accessorySheetData.setOptionToggle(
                 new OptionToggle(
                         displayText,
@@ -193,7 +202,7 @@ class ManualFillingComponentBridge {
             AccessorySheetData accessorySheetData,
             @JniType("std::string") String origin,
             boolean isExactMatch,
-            GURL iconUrl,
+            @JniType("GURL") GURL iconUrl,
             boolean isBackupCredential) {
         UserInfo userInfo = new UserInfo(origin, isExactMatch, iconUrl, isBackupCredential);
         accessorySheetData.getUserInfoList().add(userInfo);
@@ -203,8 +212,9 @@ class ManualFillingComponentBridge {
     @CalledByNative
     private void addFieldToUserInfo(
             UserInfo userInfo,
-            @AccessoryTabType int sheetType,
-            @AccessorySuggestionType int suggestionType,
+            @JniType("autofill::AccessoryTabType") @AccessoryTabType int sheetType,
+            @JniType("autofill::AccessorySuggestionType") @AccessorySuggestionType
+                    int suggestionType,
             @JniType("std::u16string") String displayText,
             @JniType("std::u16string") String textToFill,
             @JniType("std::u16string") String a11yDescription,
@@ -248,7 +258,7 @@ class ManualFillingComponentBridge {
     @CalledByNative
     private void addPasskeySectionToAccessorySheetData(
             AccessorySheetData accessorySheetData,
-            @AccessoryTabType int sheetType,
+            @JniType("autofill::AccessoryTabType") @AccessoryTabType int sheetType,
             @JniType("std::string") String displayName,
             @JniType("std::vector<uint8_t>") byte[] passkeyId) {
         accessorySheetData
@@ -267,8 +277,9 @@ class ManualFillingComponentBridge {
     @CalledByNative
     private void addPromoCodeInfoToAccessorySheetData(
             AccessorySheetData accessorySheetData,
-            @AccessoryTabType int sheetType,
-            @AccessorySuggestionType int suggestionType,
+            @JniType("autofill::AccessoryTabType") @AccessoryTabType int sheetType,
+            @JniType("autofill::AccessorySuggestionType") @AccessorySuggestionType
+                    int suggestionType,
             @JniType("std::u16string") String displayText,
             @JniType("std::u16string") String textToFill,
             @JniType("std::u16string") String a11yDescription,
@@ -304,8 +315,9 @@ class ManualFillingComponentBridge {
     @CalledByNative
     private void addIbanInfoToAccessorySheetData(
             AccessorySheetData accessorySheetData,
-            @AccessoryTabType int sheetType,
-            @AccessorySuggestionType int suggestionType,
+            @JniType("autofill::AccessoryTabType") @AccessoryTabType int sheetType,
+            @JniType("autofill::AccessorySuggestionType") @AccessorySuggestionType
+                    int suggestionType,
             @JniType("std::string") String guid,
             @JniType("std::u16string") String value,
             @JniType("std::u16string") String textToFill) {
@@ -334,10 +346,11 @@ class ManualFillingComponentBridge {
     @CalledByNative
     private void addLoyaltyCardInfoToAccessorySheetData(
             AccessorySheetData accessorySheetData,
-            @AccessoryTabType int sheetType,
-            @AccessorySuggestionType int suggestionType,
+            @JniType("autofill::AccessoryTabType") @AccessoryTabType int sheetType,
+            @JniType("autofill::AccessorySuggestionType") @AccessorySuggestionType
+                    int suggestionType,
             @JniType("std::string") String merchantName,
-            GURL programLogoUrl,
+            @JniType("GURL") GURL programLogoUrl,
             @JniType("std::u16string") String loyaltyCardNumber) {
         Callback<UserInfoField> callback =
                 (field) -> {
@@ -370,7 +383,7 @@ class ManualFillingComponentBridge {
     private void addFooterCommandToAccessorySheetData(
             AccessorySheetData accessorySheetData,
             @JniType("std::u16string") String displayText,
-            int accessoryAction) {
+            @JniType("autofill::AccessoryAction") @AccessoryAction int accessoryAction) {
         accessorySheetData
                 .getFooterCommands()
                 .add(
@@ -382,6 +395,10 @@ class ManualFillingComponentBridge {
                                     ManualFillingComponentBridgeJni.get()
                                             .onOptionSelected(mNativeView, accessoryAction);
                                 }));
+    }
+
+    public static boolean isAtMemoryEnabled(WebContents webContents) {
+        return ManualFillingComponentBridgeJni.get().isAtMemoryEnabled(webContents);
     }
 
     @VisibleForTesting
@@ -442,7 +459,8 @@ class ManualFillingComponentBridge {
     }
 
     private Action[] createSingleAction(@AccessoryAction int actionType) {
-        return new Action[] {new Action(actionType, this::onActionSelected)};
+        // TODO: crbug.com/561395976 - Pass the `wasObscured` flag further.
+        return new Action[] {new Action(actionType, wasObscured -> onActionSelected(actionType))};
     }
 
     private Provider<Action[]> getOrCreateActionProvider(@AccessoryAction int actionType) {
@@ -457,10 +475,10 @@ class ManualFillingComponentBridge {
         return actionProvider;
     }
 
-    private void onActionSelected(Action action) {
+    private void onActionSelected(@AccessoryAction int actionType) {
         if (mNativeView == 0) return; // Component was destroyed already.
-        ManualFillingMetricsRecorder.recordActionSelected(action.getActionType());
-        ManualFillingComponentBridgeJni.get().onOptionSelected(mNativeView, action.getActionType());
+        ManualFillingMetricsRecorder.recordActionSelected(actionType);
+        ManualFillingComponentBridgeJni.get().onOptionSelected(mNativeView, actionType);
     }
 
     static void onOptionSelectedForWebContents(WebContents webContents, int accessoryAction) {
@@ -468,38 +486,59 @@ class ManualFillingComponentBridge {
                 .onOptionSelectedForWebContents(webContents, accessoryAction);
     }
 
+    static void hideAtMemoryBottomSheet(WebContents webContents) {
+        ManualFillingComponentBridgeJni.get().hideAtMemoryBottomSheet(webContents);
+    }
+
     @NativeMethods
     interface Natives {
         void onFillingTriggered(
-                long nativeManualFillingViewAndroid, int tabType, UserInfoField userInfoField);
+                long nativeManualFillingViewAndroid,
+                @JniType("autofill::AccessoryTabType") @AccessoryTabType int tabType,
+                UserInfoField userInfoField);
 
         void onPasskeySelected(
                 long nativeManualFillingViewAndroid,
-                int tabType,
+                @JniType("autofill::AccessoryTabType") @AccessoryTabType int tabType,
                 @JniType("std::vector<uint8_t>") byte[] passkeyId);
 
-        void onOptionSelected(long nativeManualFillingViewAndroid, int accessoryAction);
+        void onOptionSelected(
+                long nativeManualFillingViewAndroid,
+                @JniType("autofill::AccessoryAction") @AccessoryAction int accessoryAction);
 
-        void onOptionSelectedForWebContents(WebContents webContents, int accessoryAction);
+        void onOptionSelectedForWebContents(
+                @JniType("content::WebContents*") @Nullable WebContents webContents,
+                @JniType("autofill::AccessoryAction") @AccessoryAction int accessoryAction);
 
         void onToggleChanged(
-                long nativeManualFillingViewAndroid, int accessoryAction, boolean enabled);
+                long nativeManualFillingViewAndroid,
+                @JniType("autofill::AccessoryAction") @AccessoryAction int accessoryAction,
+                boolean enabled);
 
         void onViewDestroyed(long nativeManualFillingViewAndroid);
 
-        void requestAccessorySheet(long nativeManualFillingViewAndroid, int sheetType);
+        void requestAccessorySheet(
+                long nativeManualFillingViewAndroid,
+                @JniType("autofill::AccessoryTabType") @AccessoryTabType int sheetType);
 
         void cachePasswordSheetDataForTesting(
-                WebContents webContents,
-                @JniType("std::vector<std::string>") String[] userNames,
-                @JniType("std::vector<std::string>") String[] passwords,
+                @JniType("content::WebContents*") WebContents webContents,
+                @JniType("std::vector<std::u16string>") String[] userNames,
+                @JniType("std::vector<std::u16string>") String[] passwords,
                 boolean originDenylisted);
 
         void notifyFocusedFieldTypeForTesting(
-                WebContents webContents, long focusedFieldId, int focusedFieldType);
+                @JniType("content::WebContents*") WebContents webContents,
+                long focusedFieldId,
+                @JniType("autofill::mojom::FocusedFieldType") int focusedFieldType);
 
-        void signalAutoGenerationStatusForTesting(WebContents webContents, boolean available);
+        void signalAutoGenerationStatusForTesting(
+                @JniType("content::WebContents*") WebContents webContents, boolean available);
 
         void disableServerPredictionsForTesting();
+
+        boolean isAtMemoryEnabled(@JniType("content::WebContents*") WebContents webContents);
+
+        void hideAtMemoryBottomSheet(@JniType("content::WebContents*") WebContents webContents);
     }
 }

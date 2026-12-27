@@ -11,6 +11,7 @@
 
 #include "ash/constants/web_app_id_constants.h"
 #include "base/check.h"
+#include "base/check_deref.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -42,7 +43,6 @@
 #include "chrome/common/extensions/api/passwords_private.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
-#include "chromeos/constants/chromeos_features.h"
 #include "components/affiliations/core/browser/affiliation_utils.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "components/keyed_service/core/service_access_type.h"
@@ -53,12 +53,13 @@
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/browser/password_manager_metrics_util.h"
 #include "components/password_manager/core/browser/password_manager_util.h"
+#include "components/password_manager/core/browser/password_store/password_form_converters.h"
+#include "components/password_manager/core/browser/password_store/password_store_util.h"
 #include "components/password_manager/core/browser/password_sync_util.h"
 #include "components/password_manager/core/browser/sharing/password_sender_service.h"
 #include "components/password_manager/core/browser/sharing/recipients_fetcher_impl.h"
 #include "components/password_manager/core/browser/ui/credential_ui_entry.h"
 #include "components/password_manager/core/browser/ui/credential_utils.h"
-#include "components/password_manager/core/browser/ui/passwords_provider.h"
 #include "components/password_manager/core/browser/ui/saved_passwords_presenter.h"
 #include "components/password_manager/core/common/password_manager_constants.h"
 #include "components/password_manager/core/common/password_manager_features.h"
@@ -72,10 +73,12 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/clipboard_sequence_number_token.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/l10n/time_format.h"
 #include "url/gurl.h"
 #include "url/scheme_host_port.h"
 
@@ -300,54 +303,42 @@ ToActionableApiError(password_manager::ActionableError error) {
 
 namespace extensions {
 
-PasswordsPrivateDelegateImpl::PasswordsPrivateDelegateImpl(
-    PrefService* prefs,
-    signin::IdentityManager* identity_manager,
-    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-    password_manager::PasswordSenderService* password_sender_service,
-    syncer::SyncService* sync_service,
-    TrustSafetySentimentService* trust_safety_sentiment_service,
-    affiliations::AffiliationService* affiliation_service,
-    scoped_refptr<password_manager::PasswordStoreInterface>
-        profile_password_store,
-    scoped_refptr<password_manager::PasswordStoreInterface>
-        account_password_store,
-    webauthn::PasskeyModel* passkey_model,
-    password_manager::BulkLeakCheckServiceInterface* bulk_leak_check_service,
-    PasswordsPrivateEventRouter* event_router,
-    web_app::WebAppInstallManager* web_app_install_manager,
-    EnclaveManagerInterface* enclave_manager,
-    const DeviceAuthenticatorFactory& device_authenticator_factory,
-    const base::RepeatingClosure& maybe_show_profile_switch_iph_cb)
-    : prefs_(prefs),
-      identity_manager_(identity_manager),
-      url_loader_factory_(std::move(url_loader_factory)),
-      password_sender_service_(password_sender_service),
-      sync_service_(sync_service),
-      trust_safety_sentiment_service_(trust_safety_sentiment_service),
-      profile_password_store_(profile_password_store),
-      account_password_store_(account_password_store),
-      event_router_(event_router),
-      enclave_manager_(enclave_manager),
-      device_authenticator_factory_(device_authenticator_factory),
-      maybe_show_profile_switch_iph_cb_(maybe_show_profile_switch_iph_cb),
-      saved_passwords_presenter_(affiliation_service,
-                                 profile_password_store,
-                                 account_password_store,
-                                 passkey_model),
+PasswordsPrivateDelegateImpl::PasswordsPrivateDelegateImpl(Dependencies deps)
+    : prefs_(&CHECK_DEREF(deps.prefs)),
+      identity_manager_(deps.identity_manager),
+      url_loader_factory_(std::move(deps.url_loader_factory)),
+      password_sender_service_(deps.password_sender_service),
+      sync_service_(deps.sync_service),
+      trust_safety_sentiment_service_(deps.trust_safety_sentiment_service),
+      profile_password_store_(deps.profile_password_store),
+      account_password_store_(deps.account_password_store),
+      event_router_(deps.event_router),
+      enclave_manager_(deps.enclave_manager),
+      device_authenticator_factory_(
+          std::move(deps.device_authenticator_factory)),
+      maybe_show_profile_switch_iph_cb_(
+          std::move(deps.maybe_show_profile_switch_iph_cb)),
+      saved_passwords_presenter_(&CHECK_DEREF(deps.affiliation_service),
+                                 std::move(deps.profile_password_store),
+                                 std::move(deps.account_password_store),
+                                 deps.passkey_model),
       password_import_controller_(std::make_unique<PasswordImportController>(
-          &saved_passwords_presenter_)),
+          saved_passwords_presenter_)),
       password_export_controller_(std::make_unique<PasswordExportController>(
-          &saved_passwords_presenter_,
+          saved_passwords_presenter_,
           base::BindRepeating(
               &PasswordsPrivateDelegateImpl::OnPasswordsExportProgress,
               base::Unretained(this)))),
       password_check_delegate_(prefs_,
-                               bulk_leak_check_service,
+                               &CHECK_DEREF(deps.bulk_leak_check_service),
                                &saved_passwords_presenter_,
                                &credential_id_generator_,
                                event_router_),
       current_entries_initialized_(false) {
+  CHECK(identity_manager_);
+  CHECK(url_loader_factory_);
+  CHECK(maybe_show_profile_switch_iph_cb_);
+
   auth_timeout_handler_.Init(
       base::BindRepeating(&PasswordsPrivateDelegateImpl::OsReauthTimeoutCall,
                           weak_ptr_factory_.GetWeakPtr()));
@@ -366,7 +357,8 @@ PasswordsPrivateDelegateImpl::PasswordsPrivateDelegateImpl(
   }
 
 #if !BUILDFLAG(IS_CHROMEOS)
-  install_manager_observation_.Observe(web_app_install_manager);
+  CHECK(deps.web_app_install_manager);
+  install_manager_observation_.Observe(deps.web_app_install_manager.get());
 #endif
 }
 
@@ -740,7 +732,8 @@ void PasswordsPrivateDelegateImpl::SharePassword(
   }
 
   std::vector<password_manager::PasswordForm> corresponding_credentials =
-      saved_passwords_presenter_.GetCorrespondingPasswordForms(*entry);
+      password_manager::ToPasswordForms(
+          saved_passwords_presenter_.GetCorrespondingStoredCredentials(*entry));
   if (corresponding_credentials.empty()) {
     return;
   }
@@ -830,22 +823,6 @@ bool PasswordsPrivateDelegateImpl::IsAccountStorageActive() {
   return password_manager::features_util::IsAccountStorageActive(sync_service_);
 }
 
-void PasswordsPrivateDelegateImpl::SetAccountStorageEnabled(bool enabled) {
-  // TODO(crbug.com/470332074): Verify whether this should check for "enabled"
-  // instead of "active".
-  if (enabled ==
-      password_manager::features_util::IsAccountStorageActive(sync_service_)) {
-    return;
-  }
-  sync_service_->GetUserSettings()->SetSelectedType(
-      syncer::UserSelectableType::kPasswords, enabled);
-}
-
-bool PasswordsPrivateDelegateImpl::ShouldShowAccountStorageSettingToggle() {
-  return password_manager::features_util::ShouldShowAccountStorageSettingToggle(
-      sync_service_);
-}
-
 std::vector<api::passwords_private::PasswordUiEntry>
 PasswordsPrivateDelegateImpl::GetInsecureCredentials() {
   return password_check_delegate_.GetInsecureCredentials();
@@ -914,8 +891,7 @@ void PasswordsPrivateDelegateImpl::ShowAddShortcutDialog(
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents);
   DCHECK(browser);
   web_app::CreateWebAppFromCurrentWebContents(
-      browser->GetBrowserForMigrationOnly(),
-      web_app::WebAppInstallFlow::kInstallSite);
+      browser, web_app::WebAppInstallFlow::kInstallSite);
   base::UmaHistogramEnumeration(
       "PasswordManager.ShortcutMetric",
       password_manager::metrics_util::PasswordManagerShortcutMetric::
@@ -966,18 +942,8 @@ bool PasswordsPrivateDelegateImpl::IsConnectedToCloudAuthenticator() {
 
 password_manager::ActionableError
 PasswordsPrivateDelegateImpl::GetActionableError() {
-  // Only propagate profile errors if there aren't any account store errors.
-  password_manager::ActionableError error =
-      password_manager::ActionableError::kNoError;
-  if (account_password_store_) {
-    error = account_password_store_->GetError();
-  }
-  if (error == password_manager::ActionableError::kNoError &&
-      profile_password_store_) {
-    error = profile_password_store_->GetError();
-  }
-
-  return error;
+  return password_manager::GetActionableErrorFromPasswordStores(
+      account_password_store_.get(), profile_password_store_.get());
 }
 
 void PasswordsPrivateDelegateImpl::DeleteAllPasswordManagerData(
@@ -1241,8 +1207,6 @@ void PasswordsPrivateDelegateImpl::OnStateChanged(
     syncer::SyncService* sync_service) {
   if (event_router_) {
     event_router_->OnAccountStorageActiveStateChanged(IsAccountStorageActive());
-    event_router_->OnShouldShowAccountStorageSettingToggleChanged(
-        ShouldShowAccountStorageSettingToggle());
   }
 }
 
@@ -1402,6 +1366,12 @@ PasswordsPrivateDelegateImpl::CreatePasswordUiEntryFromCredentialUiEntry(
     entry.backup_password = std::move(backup_password_info);
   }
   entry.hidden = credential.hidden;
+  if (base::FeatureList::IsEnabled(
+          password_manager::features::
+              kPasswordCompromiseWarningInDetailsCard) &&
+      !credential.password_issues.empty()) {
+    entry.compromised_info = CreateCompromiseInfo(credential);
+  }
   entry.id = credential_id_generator_.GenerateId(std::move(credential));
   return entry;
 }

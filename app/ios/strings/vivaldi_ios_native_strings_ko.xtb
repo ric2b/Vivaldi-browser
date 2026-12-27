@@ -20,7 +20,7 @@
 <translation id="1201402288615127009">다음</translation>
 <translation id="1208495925646914304">제목</translation>
 <translation id="1254117744268754948">폴더 선택</translation>
-<translation id="1265555169187992603">3-30자리 사이의 영문(a-z 또는 A-Z) 또는 숫자(0-9)에서 아이디를 설정해주세요.</translation>
+<translation id="1265555169187992603">3-30자리 사이의 영문(a-z 또는 A-Z) 또는 숫자(0-9)에서 사용자 이름을 설정해주세요.</translation>
 <translation id="1267954839079880017">이탈리아어 (<ph name="ORIGIN" />)</translation>
 <translation id="1272729688996227528">동기화가 활성화됨</translation>
 <translation id="1275213816424141989">나중에</translation>
@@ -55,6 +55,7 @@
 <translation id="1573784689611551537">광고 차단 소스 관리</translation>
 <translation id="1577761519530347814">저장된 웹페이지 비밀번호 동기화</translation>
 <translation id="1620921465699122417">번역할 텍스트를 입력하세요</translation>
+<translation id="1624621765073396937">스와이프하여 탭 닫기</translation>
 <translation id="1631998297781042533">인기있는 사이트</translation>
 <translation id="1644574205037202324">방문 기록</translation>
 <translation id="1655816024544228768">스포츠</translation>
@@ -81,16 +82,19 @@
 <translation id="1861262398884155592">폴더가 비어있음</translation>
 <translation id="1871058849247304245"><ph name="HOST" /> 배율 설정</translation>
 <translation id="1921508034244765766">Vivaldi가 느리거나, 충돌하거나, 장치가 뜨거워지는 경우</translation>
+<translation id="1928274985738642694">사진: <ph name="PROVIDER_NAME" />의 <ph name="PHOTOGRAPHER_NAME" /></translation>
 <translation id="1929299157575856072">기본 차단 수준</translation>
+<translation id="1933618400514506228">세르보크로아티아어 (<ph name="ORIGIN" />)</translation>
 <translation id="1968240832686794952">이미지를 백그라운드 탭에서 열기</translation>
 <translation id="1986733655397734221">해당 없음</translation>
 <translation id="1994506778397655062">새 백그라운드 탭에서 열기</translation>
 <translation id="1996915956617647318">수정 숨기기</translation>
 <translation id="2030706494969937066">정보를 가져올 수 없습니다. 다시 로그인해주세요.</translation>
-<translation id="2034405583989639424">스피드 다이얼 편지</translation>
+<translation id="2034405583989639424">Speed Dial 편지</translation>
 <translation id="2048247880942380698">아라비아어 (<ph name="ORIGIN" />)</translation>
 <translation id="2079545284768500474">되돌리기</translation>
 <translation id="2138901399878617625">검색하면서 나무 심기</translation>
+<translation id="2142450595713867677">매일 새로운 이미지 사용</translation>
 <translation id="2148384276939959392">선택한 항목만 동기화</translation>
 <translation id="2179052183774520942">검색 엔진 추가</translation>
 <translation id="2195713384412091023">이렇게 하면 서버에 저장된 모든 동기화 데이터가 제거되고, 암호화 비밀번호가 초기화되면서 로그아웃됩니다.</translation>
@@ -105,6 +109,7 @@
 <translation id="2330644510603114741">탭 동작</translation>
 <translation id="233493642829799329">변경 시 탭이 새로고침될 수도 있습니다</translation>
 <translation id="2336309953058658733">휴지통 비우기</translation>
+<translation id="2336679896177818431">주소 표시줄에서 위아래로 스와이프하면 탭 전환기가 열립니다</translation>
 <translation id="2359808026110333948">계속</translation>
 <translation id="2386793615875593361">1 선택됨</translation>
 <translation id="2387049655823108978">다른 기기 탭을 동기화</translation>
@@ -113,7 +118,7 @@
 <translation id="2392369802118427583">활성화</translation>
 <translation id="2414886740292270097">다크</translation>
 <translation id="2434910957904013691">모두 동기화</translation>
-<translation id="2448144008809286557"><ph name="BEGIN_LINK" />아이디<ph name="END_LINK" />이나 <ph name="BEGIN_LINK" />비밀번호<ph name="END_LINK" />를 잊어버리셨나요?</translation>
+<translation id="2448144008809286557"><ph name="BEGIN_LINK" />사용자 이름<ph name="END_LINK" />이나 <ph name="BEGIN_LINK" />비밀번호<ph name="END_LINK" />를 잊어버리셨나요?</translation>
 <translation id="2478478121390627077">현재 선택된 색상</translation>
 <translation id="2496616243169085015">사진</translation>
 <translation id="2536780277491102902">예외</translation>
@@ -126,6 +131,7 @@
 <translation id="261264557609353020">시작 페이지</translation>
 <translation id="2619628557366098325">포르투갈어 (<ph name="ORIGIN" />)</translation>
 <translation id="2620436844016719705">시스템</translation>
+<translation id="2638305832232696831">주소 표시줄 스와이프 제스처 활성화</translation>
 <translation id="2653659639078652383">제출</translation>
 <translation id="2666092431469916601">상단</translation>
 <translation id="2677862276555105603">광고
@@ -136,6 +142,7 @@
 <translation id="2709516037105925701">자동 채우기</translation>
 <translation id="271033894570825754">신규</translation>
 <translation id="2712076950889800659">계속하면 Vivaldi의 <ph name="BEGIN_LINK" />최종 사용자 라이선스 계약<ph name="END_LINK" /> 및 <ph name="BEGIN_LINK" />개인정보 처리방침<ph name="END_LINK" />에 동의합니다</translation>
+<translation id="2720646732332242062">별명 활성화</translation>
 <translation id="2725892265692641195">새 <ph name="ITEM_TYPE" /></translation>
 <translation id="2745324713975967671">암호화 비밀번호</translation>
 <translation id="276436995507680929">읽기 목록 동기화</translation>
@@ -151,6 +158,7 @@
 <translation id="2862504765180635001">안타깝습니다!</translation>
 <translation id="2878511608894704031">모두 삭제</translation>
 <translation id="2884735088411646852">정렬</translation>
+<translation id="2892480112292889945"><ph name="ORIGIN" /> (다양한 성가신 요소 차단)</translation>
 <translation id="2898963176829412617">새 폴더…</translation>
 <translation id="2918704853620385162">마지막 탭을 닫으면 새 탭 열기</translation>
 <translation id="2924890236896835588">그룹 이름</translation>
@@ -158,18 +166,19 @@
 <translation id="2961573414320947355">Vivaldi에서 모든 링크를 여시겠어요? 기본값으로 설정되어 있는지 확인해주세요.</translation>
 <translation id="3006429105107822794">이 비밀번호를 기억하지 않아도 됩니다. Vivaldi 비밀번호 관리자에 저장되었습니다.</translation>
 <translation id="3018244467214569202">그리스어 (<ph name="ORIGIN" />)</translation>
-<translation id="3029426144711327484">스피드 다이얼 표시</translation>
+<translation id="3029426144711327484">Speed Dial 표시</translation>
 <translation id="3039671569659952257">폴더 삭제</translation>
 <translation id="3073196329485613487">내 계정으로 로그인</translation>
 <translation id="3086746722712840547">메모</translation>
 <translation id="3087734570205094154">하단</translation>
-<translation id="309084557304084991">사전 추가된 북마크와 스피드 다이얼이 필요하지 않아요</translation>
-<translation id="3091563570137981919">추적기 및 광고 차단</translation>
+<translation id="309084557304084991">사전 추가된 북마크와 Speed Dial이 필요하지 않아요</translation>
+<translation id="3091563570137981919">트래커 및 광고 차단</translation>
 <translation id="3097968995088564986">추가 버튼 표시</translation>
 <translation id="3134385238404760368">최근 방문한 탭 없음</translation>
 <translation id="3142562627629111859">새 그룹</translation>
 <translation id="3157931365184549694">복구</translation>
 <translation id="3159285901314605198">배경 이미지</translation>
+<translation id="317084213044777332">기본 검색으로 설정</translation>
 <translation id="3177673846235066154">서버가 정보를 거절했습니다.</translation>
 <translation id="3180057018690062250">스트리밍</translation>
 <translation id="3180358318770512945">자녀 보호</translation>
@@ -187,6 +196,7 @@
 <translation id="3368960138304620657">리투아니아어 (<ph name="ORIGIN" />)</translation>
 <translation id="3377025655491224618">시크릿 탭</translation>
 <translation id="3394474617110693560">카테고리</translation>
+<translation id="3405080914346191957">여기에서 탭 그룹을 확인할 수 있습니다</translation>
 <translation id="3435896845095436175">활성화</translation>
 <translation id="3438160227308459316">루마니아어 (<ph name="ORIGIN" />)</translation>
 <translation id="3451109402849920193">Lingvanex에서 제공하며 Vivaldi에서 호스팅합니다.</translation>
@@ -198,6 +208,7 @@
 <translation id="3527085408025491307">폴더</translation>
 <translation id="3530991200302302959">불가리아어 (<ph name="ORIGIN" />)</translation>
 <translation id="3588477659268085586">번역 열기</translation>
+<translation id="3591006724568464696">최근 탭을 사용할 수 없습니다</translation>
 <translation id="3597069850377878155">URL의 검색어 자리에 %s를 넣어주세요.</translation>
 <translation id="3601414719864711130">날짜</translation>
 <translation id="3602290021589620013">미리보기</translation>
@@ -208,6 +219,7 @@
 <translation id="3638687955382971136">텍스트 배율</translation>
 <translation id="3646647753063635401">모두 동기화하고 새로 추가되는 유형도 자동으로 동기화 활성화하기</translation>
 <translation id="3682791711395736890">데스크톱 버전으로 보기</translation>
+<translation id="3685766651529450469">정제된 링크 복사</translation>
 <translation id="3689125468279190285">홈 버튼 표시</translation>
 <translation id="3694122362646626770">웹사이트</translation>
 <translation id="3699026013955941879">코드가 만료되었습니다. 새 활성화 코드를 요청해주세요.</translation>
@@ -222,6 +234,7 @@
 <translation id="383723620494271391">추가하고 싶으신 것이 있으신가요?</translation>
 <translation id="3842727926262967527">탭 및 주소 표시줄을 어디에 표시할 지 선택해주세요.</translation>
 <translation id="3845564230651302310">새 차단기 설정 적용 중...</translation>
+<translation id="385051799172605136">뒤로</translation>
 <translation id="3858860766373142691">이름</translation>
 <translation id="3861379244432690245">완전 일치 활성화</translation>
 <translation id="3866249974567520381">설명</translation>
@@ -233,7 +246,7 @@
 <translation id="3921585859122905677">주소표시줄 위치</translation>
 <translation id="3934481038955624945">모두 초기화</translation>
 <translation id="3953599441418463312">일본어 (<ph name="ORIGIN" />)</translation>
-<translation id="395506590020066151">추적기 차단됨</translation>
+<translation id="395506590020066151">트래커 차단됨</translation>
 <translation id="3958433364221339259"><ph name="SEARCH_ENGINE" /> 검색</translation>
 <translation id="3960532956440723967">텍스트 크기가 너무 작거나 커요</translation>
 <translation id="3972953605944268742">UI가 혼란스럽거나 복잡해요</translation>
@@ -256,17 +269,17 @@
 <translation id="4145489350420416595">예기치 못한 오류입니다.</translation>
 <translation id="4151468644762710975">기본 검색 엔진 복구</translation>
 <translation id="4152011295694446843">여기에서 북마크 찾기</translation>
-<translation id="4152623049003960417">추적기 정보</translation>
+<translation id="4152623049003960417">트래커 정보</translation>
 <translation id="4176463684765177261">비활성화됨</translation>
 <translation id="4181792832006033883">Vivaldi는 빅테크나 투자자들이 아닌 사용자들이 만들어나갑니다. 모든 후원은 우리의 개인정보가 보호되는 열린 인터넷을 위한 목표를 직접적으로 지원합니다. 변화에 함께해주세요.</translation>
-<translation id="4184746246941929945">Vivaldi는 이 페이지의 광고를 차단하지 않기 위해 <ph name="PARTNER_NAME" />와 파트너십을 맺었습니다. 이 광고는 비발디의 발전에 자금을 지원하는 데 도움이 됩니다.</translation>
+<translation id="4184746246941929945">Vivaldi는 이 페이지의 광고를 차단하지 않기 위해 <ph name="PARTNER_NAME" />와 파트너십을 맺었습니다. 이 광고는 Vivaldi의 발전에 자금을 지원하는 데 도움이 됩니다.</translation>
 <translation id="4193549853510262477">자동 감지</translation>
 <translation id="4209092469652827314">크게</translation>
 <translation id="4219175188138757774">체코어 및 슬로바키아어 (<ph name="ORIGIN" />)</translation>
 <translation id="4222285809803895512">생성된 날짜</translation>
-<translation id="4274598629843497594">이 그룹을 시작 페이지에 표시하려면 스피드 다이얼 표시를 활성화하세요. 북마크 패널을 통해 그룹에 계속 액세스할 수 있습니다.</translation>
+<translation id="4274598629843497594">이 그룹을 시작 페이지에 표시하려면 Speed Dial 표시를 활성화하세요. 북마크 패널을 통해 그룹에 계속 액세스할 수 있습니다.</translation>
 <translation id="4276839458685471670">생성 날짜</translation>
-<translation id="4277085371281330061">추적기
+<translation id="4277085371281330061">트래커
 차단됨</translation>
 <translation id="4299298331965375737">Vivaldi 브라우저를 기본으로 설정하시겠어요?</translation>
 <translation id="4304224509867189079">로그인</translation>
@@ -320,7 +333,7 @@
 <translation id="4750394297954878236">제안</translation>
 <translation id="4759238208242260848">다운로드</translation>
 <translation id="4759399863961855552">정렬 순서</translation>
-<translation id="4780953868408193639">추적기
+<translation id="4780953868408193639">트래커
 차단됨</translation>
 <translation id="4807415245238822255">비밀번호가 일치해야 합니다.</translation>
 <translation id="4818836520802586445">강조 색상</translation>
@@ -337,10 +350,12 @@
 <translation id="4929196061847506605">강력함. 맞춤형. 개인정보 보호.</translation>
 <translation id="4936675324097895694">금융</translation>
 <translation id="4936710149174207991">동기화되지 않음</translation>
-<translation id="4943266325467647391">Vivaldi의 내장된 추적기 및 광고 차단기는 멀웨어나 광고로부터 당신을 보호합니다.</translation>
+<translation id="4943266325467647391">Vivaldi의 내장된 트래커 및 광고 차단기는 멀웨어나 광고로부터 당신을 보호합니다.</translation>
 <translation id="4950266778127803750">비활성 탭에 닫기 버튼 표시</translation>
 <translation id="495421405224926623">이용약관과 개인정보 처리방침을 확인했으며 이에 동의합니다</translation>
 <translation id="497942794017668482">트래커 및 광고 차단</translation>
+<translation id="4983968022327077496">소속 조직의 정책에 따라 비공개 모드로만 탐색할 수 있습니다. 비공개 모드에서는 탭이 저장되지 않습니다. <ph name="BEGIN_LINK" />자세히 알아보기<ph name="END_LINK" /></translation>
+<translation id="4991261712398289852">2단계</translation>
 <translation id="4993477362660748586">동기화</translation>
 <translation id="500392125908657603">주소 표시줄 설정</translation>
 <translation id="5037761343305489956">노트에 복사됨</translation>
@@ -349,7 +364,7 @@
 <translation id="505774819758747674">도구표시줄 및 선택한 강조 색상 미리보기</translation>
 <translation id="5094183365876568934">특정 웹사이트는 사용자가 설정한 색상 값을 사용합니다. 사이트에서 사용할 색상 값을 선택해주세요.</translation>
 <translation id="5094376253685335202">동기화 활성화</translation>
-<translation id="5116316489033177455">북마크 및 스피드 다이얼 동기화</translation>
+<translation id="5116316489033177455">북마크 및 Speed Dial 동기화</translation>
 <translation id="5122095890854520072">라트비아어 (<ph name="ORIGIN" />)</translation>
 <translation id="5128025282874907098">기부금 전액은 Vivaldi 장기 개발 자금으로 사용되며 더 나은 웹을 만들기 위해 사용됩니다.</translation>
 <translation id="5153806174841856652">로그인 실패</translation>
@@ -357,6 +372,7 @@
 <translation id="5166345991950198590">상위 사이트 표시</translation>
 <translation id="5191012692655103305">탭 및 방문 기록 불러오는 중...</translation>
 <translation id="5195305454041437917">검색 제안을 제거할 수 있도록 닫기 버튼(X) 표시</translation>
+<translation id="5234764350956374838">무시</translation>
 <translation id="5238642303473095117">데이터 삭제</translation>
 <translation id="5245732982828228444">메모 찾기</translation>
 <translation id="5271549068863921519">비밀번호 저장</translation>
@@ -381,8 +397,9 @@
 <translation id="5519187824830275200">추가하기 숨기기...</translation>
 <translation id="5521914729572529753">개인정보 보호나 보안이 걱정돼요</translation>
 <translation id="5564687523685713029">그룹만 표시</translation>
+<translation id="5573958851654978486">아코디언</translation>
 <translation id="5577770221789895760">홈 버튼을 탭할 때 열리는 페이지를 선택합니다.</translation>
-<translation id="5600792731098584229">스피드 다이얼 크기</translation>
+<translation id="5600792731098584229">Speed Dial 크기</translation>
 <translation id="5639137028584114536">귀하의 조직에서 시크릿 브라우징을 요구합니다. 시크릿 모드에서는 탭이 저장되지 않습니다.
         <ph name="BEGIN_LINK" />자세히 알아보기<ph name="END_LINK" /></translation>
 <translation id="5669616832972782345">삭제 제안</translation>
@@ -399,9 +416,10 @@
 <translation id="5869217094746242845">개인정보 보호 및 보안에 대해 자세히 알아보기</translation>
 <translation id="5871497086027727873">1 항목 이동됨</translation>
 <translation id="5881883194519164706">신규 엔진</translation>
+<translation id="5894313460141624172">탭 그룹</translation>
 <translation id="5896446121684606536">별칭은 필수입니다.</translation>
 <translation id="5898502570200301364">Vivaldi 비밀번호 관리자에 저장한 비밀번호를 iPhone의 다른 앱에 사용할 수 있습니다.</translation>
-<translation id="5900160494089383343">사용할 수 없는 아이디입니다.</translation>
+<translation id="5900160494089383343">사용할 수 없는 사용자 이름입니다.</translation>
 <translation id="5907851754429991366">App Store에 대한 여러분의 피드백을 듣고 싶습니다.</translation>
 <translation id="5914847543920496660">투명성을 위해 오픈 소스 소프트웨어를 선호해요</translation>
 <translation id="591684450784861763">다음에 페이지 추가...</translation>
@@ -418,7 +436,7 @@
 <translation id="604930981600990598">번역 완료!</translation>
 <translation id="6052689967593623141">Vivaldi는 이러한 링크 중 일부를 클릭한 후 구매를 하면 제휴 수수료를 받을 수 있습니다. 이는 Vivaldi의 개발을 지원하고 브라우저를 독립적으로 유지하는 데 도움이 됩니다. 지원해 주셔서 감사합니다!</translation>
 <translation id="6056094614114332761">주소 표시줄 제안</translation>
-<translation id="6077943432358741146">스피드 다이얼</translation>
+<translation id="6077943432358741146">Speed Dial</translation>
 <translation id="6079696972035130497">무제한</translation>
 <translation id="6093557041367452381">시작 페이지에서 주소표시줄을 선택할 때 입력 기록을 표시합니다.</translation>
 <translation id="6110857187283700804">검색어 제안을 위해서 검색 엔진에 입력을 제공합니다. 시크릿 창에서는 사용할 수 없습니다.</translation>
@@ -427,18 +445,19 @@
 <translation id="6147094071357011481">최근에 닫을 탭을 사용할 수 없음</translation>
 <translation id="6171727814244883097">Vivaldi를 지원할 수 있는 쉬운 방법</translation>
 <translation id="6177301865411451337">Vivaldi Sync 서비스에 문제가 발생할 수 있습니다.다음에서 상태를 확인할 수 있습니다: <ph name="BEGIN_LINK" />VivaldiStatus.com<ph name="END_LINK" /></translation>
-<translation id="6180515952840978051">웹사이트를 스피드 다이얼로 저장하는 것이 어렵습니다</translation>
+<translation id="6180515952840978051">웹사이트를 Speed Dial로 저장하는 것이 어렵습니다</translation>
 <translation id="6193995664633100765">힌디어 (<ph name="ORIGIN" />)</translation>
 <translation id="6209408431919042972">기부하기</translation>
 <translation id="6224086034182508647">웹사이트 모양 설정</translation>
 <translation id="6253990869902066991">Vivaldi가 웹페이지를 예기치 않게 다시 로드해요</translation>
 <translation id="6257488392933423163">HTML로 보기</translation>
+<translation id="6266023433482799297">현재 읽기 모드로 웹페이지를 보고 있습니다.</translation>
 <translation id="6275978505813092431">이미지 입력</translation>
 <translation id="6329717714920146925">웹사이트 (읽기 전용)</translation>
 <translation id="6346549829676591152">검색 기록 활성화</translation>
 <translation id="6365929278691047681">독일어 (<ph name="ORIGIN" />)</translation>
 <translation id="638249699236255123">웹사이트 레이아웃이 깨졌거나 이상하게 보여요</translation>
-<translation id="6383855939619098095">비발디의 시작 페이지를 맞춤 설정하기가 어려워요</translation>
+<translation id="6383855939619098095">Vivaldi의 시작 페이지를 맞춤 설정하기가 어려워요</translation>
 <translation id="6406506848690869874">동기화</translation>
 <translation id="641394169129472837">새 탭 버튼을 탭할 때 열리는 페이지를 선택합니다.</translation>
 <translation id="6438416544409849235"><ph name="NUMBER_OF_SELECTED_NOTES" /> 선택됨</translation>
@@ -455,9 +474,9 @@
 <translation id="6609906162587123522">외부 앱에서 링크 열지 않기</translation>
 <translation id="6614744450826097546">광고 정보</translation>
 <translation id="6631760746795162665">컬럼비아어 (<ph name="ORIGIN" />)</translation>
-<translation id="6639866709520319699">추적기와 광고가 차단 중입니다. 일부 사이트에 문제가 발생할 수 있습니다.</translation>
+<translation id="6639866709520319699">트래커와 광고가 차단 중입니다. 일부 사이트에 문제가 발생할 수 있습니다.</translation>
 <translation id="6642196070615520677">서버 동기화 데이터 삭제</translation>
-<translation id="6645228090427373820">추적기는 차단 중이지만 광고는 차단되지 않습니다. 일부 사이트에 문제가 발생할 수 있습니다.</translation>
+<translation id="6645228090427373820">트래커는 차단 중이지만 광고는 차단되지 않습니다. 일부 사이트에 문제가 발생할 수 있습니다.</translation>
 <translation id="6656103420185847513">폴더 변경</translation>
 <translation id="6657585470893396449">비밀번호</translation>
 <translation id="6659376785721135061">입력 필드 지우기</translation>
@@ -489,6 +508,7 @@
 <translation id="6946395294519639514">패널을 사용하면 브라우저 사이드바에서 자주 사용하는 도구를 쉽게 찾을 수 있습니다.</translation>
 <translation id="6951435330868954105">기본 설정 관리</translation>
 <translation id="6951948201878750661">탭해서 색상 선택</translation>
+<translation id="6954630860045222581">패널 표시</translation>
 <translation id="6967884871145366229">기본 개인정보 보호 설정 관리</translation>
 <translation id="6973630695168034713">폴더</translation>
 <translation id="7000227144065890583">제안 URL</translation>
@@ -532,8 +552,9 @@
 <translation id="7400418766976504921">URL</translation>
 <translation id="7417521636956146248">검색 엔진이 기본값으로 재설정되며 커스텀 검색 엔진도 초기화됩니다.</translation>
 <translation id="7451784507428459503">YouTube 동영상이 재생되지 않거나 문제가 발생해요</translation>
-<translation id="7454640759045234067">추적기 차단됨</translation>
+<translation id="7454640759045234067">트래커 차단됨</translation>
 <translation id="7461899062138731833">소스</translation>
+<translation id="7468954955637197279">키보드 보조 뷰(Keyboard Accessory View)</translation>
 <translation id="7473891865547856676">괜찮습니다</translation>
 <translation id="749277285729135008">새 탭을 열면 키보드 열기</translation>
 <translation id="7504733216949066481">번역 실패!</translation>
@@ -556,9 +577,10 @@
 <translation id="7658239707568436148">취소</translation>
 <translation id="767363698559661695">탭 스타일 선택</translation>
 <translation id="7702907602086592255">도메인</translation>
-<translation id="7703885416803110670">스피드 다이얼 그룹은 북마크를 정리하기 위한 좋은 방법입니다.</translation>
+<translation id="7703885416803110670">Speed Dial 그룹은 북마크를 정리하기 위한 좋은 방법입니다.</translation>
 <translation id="7730831244010940855">iPad Vivaldi로 기본값을 변경하시겠어요?</translation>
-<translation id="7732622593814325274">추적기 차단 소스 관리</translation>
+<translation id="7732622593814325274">트래커 차단 소스 관리</translation>
+<translation id="7739890399071376339">탭 그룹 스타일을 설정하려면 이중 탭하세요.</translation>
 <translation id="7765158879357617694">이동</translation>
 <translation id="7771452384635174008">레이아웃</translation>
 <translation id="7781069478569868053">새 탭 페이지</translation>
@@ -567,12 +589,14 @@
 <translation id="7801204999757211519">계정을 가지고 계신가요? <ph name="BEGIN_LINK" />로그인 ➔<ph name="END_LINK" /></translation>
 <translation id="780301667611848630">괜찮습니다</translation>
 <translation id="7850070199083838600">새 그룹을 생성하시겠어요?</translation>
+<translation id="7856347297971871396">동기화된 탭 목록</translation>
 <translation id="7862984977194621600">검색 제안 활성화</translation>
 <translation id="7870765213383950011">첫 번째 그룹</translation>
 <translation id="7914995060146784406">메모 편집</translation>
 <translation id="7925340978147141704">비밀번호 표시</translation>
 <translation id="7930665886069596866">기능이 정상적으로 작동하지 않아요</translation>
 <translation id="7931102520806266819">시크릿 탭에서 열기</translation>
+<translation id="7932430723325928206">키보드 상단에 자동 완성 추천 항목을 표시합니다</translation>
 <translation id="7961270736686975887">언어 전환</translation>
 <translation id="7967161908152532036">웹사이트 주소</translation>
 <translation id="7979036127916589816">동기화 오류</translation>
@@ -585,6 +609,7 @@
 <translation id="8066170816074394954">서버 오류.</translation>
 <translation id="8076492880354921740">탭</translation>
 <translation id="8077675488769462025">비활성 탭</translation>
+<translation id="8079925180539182073">기본 검색엔진은 삭제할 수 없습니다.</translation>
 <translation id="8112996065264879835">입력한 코드가 일치하지 않습니다.
         최대 시도 횟수에 도달했습니다. 하단의 재전송 옵션을 선택해서 새 코드를 요청해주세요.</translation>
 <translation id="8131740175452115882">확인</translation>
@@ -601,6 +626,7 @@
 <translation id="8289933454364510719">상단 또는 하단</translation>
 <translation id="8304044605002588416">시작 페이지 꾸미기 버튼</translation>
 <translation id="8304538706952727936">빅테크에서 벗어나기</translation>
+<translation id="8316087354921793295">동기화가 활성화되면 데이터가 Vivaldi 계정에 저장됩니다.</translation>
 <translation id="8323167517179506834">URL 입력</translation>
 <translation id="8326104954595890674">새 시크릿 탭</translation>
 <translation id="8329813750766387010">업데이트됨: <ph name="DATE" /></translation>
@@ -620,14 +646,17 @@
 <translation id="846569642435104154">모든 페이지에 대해 선택한 배율이 설정됩니다</translation>
 <translation id="8466547766474747336">원하는 기능이 없어요</translation>
 <translation id="8500459200727969761">내장 목록 복구</translation>
-<translation id="8503813439785031346">아이디</translation>
+<translation id="8503813439785031346">사용자 이름</translation>
+<translation id="851451113245350202">최근 닫은 탭 목록</translation>
 <translation id="8515808232153642813">해독</translation>
 <translation id="8517852590337319813">계정 활성화</translation>
+<translation id="8529159259480052204">확인 배너 숨기기</translation>
 <translation id="8546963963006468833">Vivaldi를 사용하면 다른 앱에서 링크를 원활하게 열고, 위젯에서 검색하고, 비밀번호를 자동 입력할 수 있습니다.</translation>
 <translation id="8562452229998620586">저장된 비밀번호가 여기에 표시됩니다.</translation>
 <translation id="856439694359429369">한 번 눌러서 더 많은 옵션을 사용하거나 두 번 눌러서 여세요.</translation>
 <translation id="8591818185775466306"><ph name="ITEM_TYPE" /> 삭제</translation>
-<translation id="8605953154325672921">아이디 필수</translation>
+<translation id="8605953154325672921">사용자 이름 필수</translation>
+<translation id="861259508026988871">검색엔진으로 추가</translation>
 <translation id="8675578805254882416">불러오는 중</translation>
 <translation id="8677007239430848917">아래의 더하기 아이콘을 눌러서 첫번째 노트를 추가해주세요</translation>
 <translation id="8684294196284714094">Vivlaidi를 기본 브라우저로 설정할 준비가 되셨나요?</translation>
@@ -639,8 +668,10 @@
 <translation id="8740815429790728127"><ph name="NUMBER_OF_SELECTED_NOTES" /> 항목 삭제됨</translation>
 <translation id="8763006697839582351">Vivaldi 시크릿 탭으로 열기</translation>
 <translation id="8765173886020357878">제안 검색ㄷ</translation>
+<translation id="8786689981011401964">배경화면</translation>
 <translation id="8804164990146287819">개인정보 취급방침</translation>
 <translation id="8805346136361295421">페이지에서 찾기 숨기기</translation>
+<translation id="8806518325449247164">광고나 트래커 없는 프리미엄 검색</translation>
 <translation id="8818152010000655963">배경화면</translation>
 <translation id="8819841443522803117">기본 브라우저를 바꾸실 때가 되셨나요? Vivaldi를 선택해보세요.</translation>
 <translation id="8820817407110198400">북마크</translation>
@@ -653,30 +684,35 @@
 <translation id="8948792607467387336">배경화면 선택</translation>
 <translation id="8964449607824577665">현재 암호화 비밀번호가 없다면 데이터를 해독할 수 없습니다. 비밀번호를 초기화하면 Vivaldi 서버에 있는 모든 동기화 데이터가 삭제됩니다.</translation>
 <translation id="8965371804397726192">모든 데이터 동기화 시작</translation>
+<translation id="896787570003733070">번역 제공 전후에 배너 표시하지 않기</translation>
 <translation id="8993821994276892302">{count, plural,
           =1 {북마크가 "{title}"로 이동됨}
           other {북마크가 "{title}"로 이동됨}}</translation>
 <translation id="9028089729841356743">네트워크 오류.</translation>
 <translation id="9043882097999887291">광고
 차단됨</translation>
-<translation id="9065203028668620118">수정</translation>
+<translation id="9065203028668620118">편집</translation>
 <translation id="9077265667054763280">웹사이트가 너무 느리게 불러와져요</translation>
 <translation id="9079251484401922158">핀란드어 (<ph name="ORIGIN" />)</translation>
 <translation id="9083392325882095631">1 항목</translation>
 <translation id="9091665118798175641">자동 완성 정보 동기화</translation>
 <translation id="9097127519290088802">암호화 비밀번호 필요</translation>
+<translation id="9098677815358623834">탭 그룹 스타일</translation>
 <translation id="9139318394846604261">쇼핑</translation>
+<translation id="9148058034647219655">종료</translation>
 <translation id="9152984048904392513">모두 백그라운드에서 열기</translation>
 <translation id="9157459516617966251">링크 수정</translation>
 <translation id="9157539936604258187">링크 열기</translation>
+<translation id="9165758833825521812">읽기 전용 보기</translation>
 <translation id="9195659219948942754">Vivaldi 계정으로 데이터를 동기화 상태로 유지하세요</translation>
 <translation id="9195802773917252923">북마크 별칭 활성화</translation>
 <translation id="9212737146310746733">페르시아어 (<ph name="ORIGIN" />)</translation>
 <translation id="9218693288527810093">트래커 차단</translation>
+<translation id="9222340187757024053">키보드 보조 뷰(Keyboard Accessory View) 표시</translation>
 <translation id="924053859552461110">시작 페이지 편집</translation>
 <translation id="925891113183098411">여러 기기에서 데이터를 동기화하는 데 문제가 있어요</translation>
 <translation id="932327136139879170">홈</translation>
-<translation id="937440209447114831">광고 또는 추적기가 차단되지 않습니다.</translation>
+<translation id="937440209447114831">광고 또는 트래커가 차단되지 않습니다.</translation>
 <translation id="941088499334202542">링크를 변경, 제거하거나 새 탭에서 열 수 있습니다.</translation>
 <translation id="958688202859970851">최근에 닫은 탭이 여기에 표시됨</translation>
 <translation id="984650419570014454">활성화 코드는 6자리에요.</translation>

@@ -2751,8 +2751,6 @@ TEST_F(ManifestParserTest, ShortcutIconsParseRules) {
 }
 
 TEST_F(ManifestParserTest, FileHandlerParseRules) {
-  base::test::ScopedFeatureList feature_list(
-      blink::features::kFileHandlingIcons);
   // Does not contain file_handlers field.
   {
     auto& manifest = ParseManifest("{ }");
@@ -2795,7 +2793,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "accept": {
                 "image/png": [
                   ".png"
@@ -2817,7 +2814,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "https://example.com/files",
               "accept": {
                 "image/png": [
@@ -2845,7 +2841,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": [
@@ -2870,7 +2865,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
         R"({
           "file_handlers": [
             {
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": [
@@ -2911,7 +2905,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files"
             }
           ]
@@ -2929,7 +2922,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": "image/png"
             }
@@ -2948,7 +2940,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": {}
@@ -2973,7 +2964,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": 3
@@ -2998,7 +2988,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": []
@@ -3019,7 +3008,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": [
@@ -3033,7 +3021,36 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
 
     ASSERT_EQ(2u, GetErrorCount());
     EXPECT_EQ(
-        "property 'accept' file extension ignored, must start with a '.'.",
+        "property 'accept' file extension ignored, must start with a '.' and "
+        "contain at least one extension character.",
+        errors()[0]);
+    EXPECT_EQ("FileHandler ignored. Property 'accept' is invalid.",
+              errors()[1]);
+    ASSERT_EQ(0u, file_handlers.size());
+  }
+
+  // Extensions that only consist of a '.' are invalid.
+  {
+    auto& manifest = ParseManifest(
+        R"({
+          "file_handlers": [
+            {
+              "name": "name",
+              "action": "/files",
+              "accept": {
+                "image/png": [
+                  "."
+                ]
+              }
+            }
+          ]
+        })");
+    auto& file_handlers = manifest->file_handlers;
+
+    ASSERT_EQ(2u, GetErrorCount());
+    EXPECT_EQ(
+        "property 'accept' file extension ignored, must start with a '.' and "
+        "contain at least one extension character.",
         errors()[0]);
     EXPECT_EQ("FileHandler ignored. Property 'accept' is invalid.",
               errors()[1]);
@@ -3103,12 +3120,13 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "Foo",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image_png": ".png",
                 "foo/bar": ".foo",
                 "application/foobar;parameter=25": ".foobar",
+                "x-scheme-handler/mailto": ".eml",
+                "X-Scheme-Handler/http": ".html",
                 "application/its+xml": ".itsml"
               }
             }
@@ -3116,16 +3134,16 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
         })");
     auto& file_handlers = manifest->file_handlers;
 
-    ASSERT_EQ(3u, GetErrorCount());
+    ASSERT_EQ(5u, GetErrorCount());
     EXPECT_EQ("invalid MIME type: image_png", errors()[0]);
     EXPECT_EQ("invalid MIME type: foo/bar", errors()[1]);
     EXPECT_EQ("invalid MIME type: application/foobar;parameter=25",
               errors()[2]);
+    EXPECT_EQ("invalid MIME type: x-scheme-handler/mailto", errors()[3]);
+    EXPECT_EQ("invalid MIME type: X-Scheme-Handler/http", errors()[4]);
     ASSERT_EQ(1u, file_handlers.size());
 
     EXPECT_EQ("Foo", file_handlers[0]->name);
-    EXPECT_EQ("http://foo.com/foo.jpg",
-              file_handlers[0]->icons[0]->src.GetString());
     EXPECT_EQ(KURL("http://foo.com/files"), file_handlers[0]->action);
     ASSERT_EQ(1U, file_handlers[0]->accept.size());
     ASSERT_TRUE(file_handlers[0]->accept.Contains("application/its+xml"));
@@ -3141,7 +3159,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": ".png"
@@ -3155,8 +3172,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
     ASSERT_EQ(1u, file_handlers.size());
 
     EXPECT_EQ("name", file_handlers[0]->name);
-    EXPECT_EQ("http://foo.com/foo.jpg",
-              file_handlers[0]->icons[0]->src.GetString());
     EXPECT_EQ(KURL("http://foo.com/files"), file_handlers[0]->action);
     ASSERT_TRUE(file_handlers[0]->accept.Contains("image/png"));
     ASSERT_EQ(1u, file_handlers[0]->accept.find("image/png")->value.size());
@@ -3170,7 +3185,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "name",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/jpg": [
@@ -3187,8 +3201,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
     ASSERT_EQ(1u, file_handlers.size());
 
     EXPECT_EQ("name", file_handlers[0]->name);
-    EXPECT_EQ("http://foo.com/foo.jpg",
-              file_handlers[0]->icons[0]->src.GetString());
     EXPECT_EQ(KURL("http://foo.com/files"), file_handlers[0]->action);
     ASSERT_TRUE(file_handlers[0]->accept.Contains("image/jpg"));
     ASSERT_EQ(2u, file_handlers[0]->accept.find("image/jpg")->value.size());
@@ -3203,7 +3215,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "Image",
-              "icons": [{ "src": "foo.jpg" }],
               "action": "/files",
               "accept": {
                 "image/png": ".png",
@@ -3221,8 +3232,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
     ASSERT_EQ(1u, file_handlers.size());
 
     EXPECT_EQ("Image", file_handlers[0]->name);
-    EXPECT_EQ("http://foo.com/foo.jpg",
-              file_handlers[0]->icons[0]->src.GetString());
     EXPECT_EQ(KURL("http://foo.com/files"), file_handlers[0]->action);
 
     ASSERT_TRUE(file_handlers[0]->accept.Contains("image/jpg"));
@@ -3242,7 +3251,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
           "file_handlers": [
             {
               "name": "Graph",
-              "icons": [{ "src": "graph.jpg" }],
               "action": "/graph",
               "accept": {
                 "text/svg+xml": [
@@ -3253,7 +3261,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
             },
             {
               "name": "Raw",
-              "icons": [{ "src": "raw.jpg" }],
               "action": "/raw",
               "accept": {
                 "text/csv": ".csv"
@@ -3267,8 +3274,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
     ASSERT_EQ(2u, file_handlers.size());
 
     EXPECT_EQ("Graph", file_handlers[0]->name);
-    EXPECT_EQ("http://foo.com/graph.jpg",
-              file_handlers[0]->icons[0]->src.GetString());
     EXPECT_EQ(KURL("http://foo.com/graph"), file_handlers[0]->action);
     ASSERT_TRUE(file_handlers[0]->accept.Contains("text/svg+xml"));
     ASSERT_EQ(2u, file_handlers[0]->accept.find("text/svg+xml")->value.size());
@@ -3277,8 +3282,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
               file_handlers[0]->accept.find("text/svg+xml")->value[1]);
 
     EXPECT_EQ("Raw", file_handlers[1]->name);
-    EXPECT_EQ("http://foo.com/raw.jpg",
-              file_handlers[1]->icons[0]->src.GetString());
     EXPECT_EQ(KURL("http://foo.com/raw"), file_handlers[1]->action);
     ASSERT_TRUE(file_handlers[1]->accept.Contains("text/csv"));
     ASSERT_EQ(1u, file_handlers[1]->accept.find("text/csv")->value.size());
@@ -3397,142 +3400,6 @@ TEST_F(ManifestParserTest, FileHandlerParseRules) {
     ASSERT_EQ(1u, GetErrorCount());
     EXPECT_EQ("launch_type value 'multiple-client' ignored, unknown value.",
               errors()[0]);
-  }
-}
-
-TEST_F(ManifestParserTest, FileHandlerIconsParseRules) {
-  // Smoke test: if no icons, file_handler->icon has no value.
-  {
-    auto& manifest = ParseManifest(
-        R"({
-          "file_handlers": [
-            {
-              "icons": [],
-              "action": "/files",
-              "accept": {
-                "image/png": ".png"
-              }
-            }
-          ]
-        })");
-    EXPECT_FALSE(IsManifestEmpty(manifest));
-    EXPECT_FALSE(manifest->file_handlers.empty());
-    EXPECT_TRUE(manifest->file_handlers[0]->icons.empty());
-    EXPECT_EQ(0u, GetErrorCount());
-  }
-
-  // Smoke test: if empty icon, file_handler->icons has no value.
-  {
-    auto& manifest = ParseManifest(
-        R"({
-          "file_handlers": [
-            {
-              "icons": [{}],
-              "action": "/files",
-              "accept": {
-                "image/png": ".png"
-              }
-            }
-          ]
-        })");
-    EXPECT_FALSE(IsManifestEmpty(manifest));
-    EXPECT_FALSE(manifest->file_handlers.empty());
-    EXPECT_TRUE(manifest->file_handlers[0]->icons.empty());
-    EXPECT_EQ(0u, GetErrorCount());
-  }
-
-  // Smoke test: icon with invalid src, file_handler->icons has no value.
-  {
-    auto& manifest = ParseManifest(
-        R"({
-          "file_handlers": [
-            {
-              "icons": [{ "icons": [] }],
-              "action": "/files",
-              "accept": {
-                "image/png": ".png"
-              }
-            }
-          ]
-        })");
-    EXPECT_FALSE(IsManifestEmpty(manifest));
-    EXPECT_FALSE(manifest->file_handlers.empty());
-    EXPECT_TRUE(manifest->file_handlers[0]->icons.empty());
-    EXPECT_EQ(0u, GetErrorCount());
-  }
-
-  // Smoke test: if icon with empty src, it will be present in
-  // file_handler->icons.
-  {
-    auto& manifest = ParseManifest(
-        R"({
-          "file_handlers": [
-            {
-              "icons": [{ "src": "" }],
-              "action": "/files",
-              "accept": {
-                "image/png": ".png"
-              }
-            }
-          ]
-        })");
-    EXPECT_FALSE(IsManifestEmpty(manifest));
-    EXPECT_FALSE(manifest->file_handlers.empty());
-    EXPECT_FALSE(manifest->file_handlers[0]->icons.empty());
-
-    auto& icons = manifest->file_handlers[0]->icons;
-    EXPECT_EQ(icons.size(), 1u);
-    EXPECT_EQ(icons[0]->src.GetString(), "http://foo.com/manifest.json");
-    EXPECT_EQ(0u, GetErrorCount());
-  }
-
-  // Smoke test: if one icon with valid src, it will be present in
-  // file_handler->icons.
-  {
-    auto& manifest = ParseManifest(
-        R"({
-          "file_handlers": [
-            {
-              "icons": [{ "src": "foo.jpg" }],
-              "action": "/files",
-              "accept": {
-                "image/png": ".png"
-              }
-            }
-          ]
-        })");
-    EXPECT_FALSE(IsManifestEmpty(manifest));
-    EXPECT_FALSE(manifest->file_handlers.empty());
-    EXPECT_FALSE(manifest->file_handlers[0]->icons.empty());
-    auto& icons = manifest->file_handlers[0]->icons;
-    EXPECT_EQ(icons.size(), 1u);
-    EXPECT_EQ(icons[0]->src.GetString(), "http://foo.com/foo.jpg");
-    EXPECT_EQ(0u, GetErrorCount());
-  }
-
-  // Smoke test: if >1 icon with valid src, it will be present in
-  // file_handler->icons.
-  {
-    auto& manifest = ParseManifest(
-        R"({
-          "file_handlers": [
-            {
-              "icons": [{ "src": "foo.jpg" }, { "src": "bar.jpg" }],
-              "action": "/files",
-              "accept": {
-                "image/png": ".png"
-              }
-            }
-          ]
-        })");
-    EXPECT_FALSE(IsManifestEmpty(manifest));
-    EXPECT_FALSE(manifest->file_handlers.empty());
-    EXPECT_FALSE(manifest->file_handlers[0]->icons.empty());
-    auto& icons = manifest->file_handlers[0]->icons;
-    EXPECT_EQ(icons.size(), 2u);
-    EXPECT_EQ(icons[0]->src.GetString(), "http://foo.com/foo.jpg");
-    EXPECT_EQ(icons[1]->src.GetString(), "http://foo.com/bar.jpg");
-    EXPECT_EQ(0u, GetErrorCount());
   }
 }
 
@@ -5038,6 +4905,35 @@ TEST_F(ManifestParserTest, ShareTargetUrlTemplateParseRules) {
     EXPECT_EQ(0u, GetErrorCount());
   }
 
+  // Wildcard */* and <type>/* are valid in share_target.
+  {
+    auto& manifest = ParseManifestWithURLs(
+        R"({ "share_target": { "action": "https://foo.com/#", "method":
+        "POST", "enctype": "multipart/form-data", "params":
+        { "title": "mytitle", "files": [{ "name": "name",
+        "accept": ["*/*", "image/*", ".csv"]}] } }
+        })",
+        manifest_url, document_url);
+    EXPECT_TRUE(manifest->share_target.get());
+    EXPECT_TRUE(manifest->share_target->params->files.has_value());
+    EXPECT_EQ(1u, manifest->share_target->params->files->size());
+    EXPECT_EQ(0u, GetErrorCount());
+  }
+
+  // Pseudo-MIME types like x-scheme-handler are invalid in share_target.
+  {
+    auto& manifest = ParseManifestWithURLs(
+        R"({ "share_target": { "action": "https://foo.com/#", "method":
+        "POST", "enctype": "multipart/form-data", "params":
+        { "title": "mytitle", "files": [{ "name": "name",
+        "accept": ["x-scheme-handler/mailto"]}] } }
+        })",
+        manifest_url, document_url);
+    EXPECT_FALSE(manifest->share_target.get());
+    EXPECT_EQ(1u, GetErrorCount());
+    EXPECT_EQ("invalid mime type inside files.", errors()[0]);
+  }
+
   // Invalid mimetype.
   {
     auto& manifest = ParseManifestWithURLs(
@@ -5522,9 +5418,6 @@ TEST_F(ManifestParserTest, ParsePreferRelatedApplicationsParseRules) {
 }
 
 TEST_F(ManifestParserTest, MigrateToParseRules) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(blink::features::kWebAppMigrationApi);
-
   // If no migrate_to, null.
   {
     auto& manifest = ParseManifest(R"({})");
@@ -5643,9 +5536,6 @@ TEST_F(ManifestParserTest, MigrateToParseRules) {
 }
 
 TEST_F(ManifestParserTest, MigrateFromParseRules) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(blink::features::kWebAppMigrationApi);
-
   // If no migrate_from, empty.
   {
     auto& manifest = ParseManifest(R"({})");

@@ -73,7 +73,7 @@
 #include "src/tint/lang/core/ir/terminate_invocation.h"
 #include "src/tint/lang/core/ir/unreachable.h"
 #include "src/tint/lang/core/ir/user_call.h"
-#include "src/tint/lang/core/ir/validator.h"
+#include "src/tint/lang/core/ir/validator/validate.h"
 #include "src/tint/lang/core/ir/value.h"
 #include "src/tint/lang/core/ir/var.h"
 #include "src/tint/lang/core/type/array.h"
@@ -156,6 +156,7 @@ StringStream& operator<<(StringStream& s, const RegisterAndSpace& rs) {
 
 // The list of properties that are not supported.
 const core::ir::Properties kUnsupportedProperties{
+    core::ir::Property::kAllow8BitIntegers,
     core::ir::Property::kAllowMultipleEntryPoints,
     core::ir::Property::kAllowOverrides,
 };
@@ -210,7 +211,7 @@ class Printer : public tint::TextGenerator {
     const core::ir::Block* current_block_ = nullptr;
 
     /// Block to emit for a continuing
-    std::function<void()> emit_continuing_;
+    std::vector<std::unique_ptr<std::function<void()>>> emit_continuing_;
 
     /// `true` if the linalg.h header has been included.
     bool linalg_included = false;
@@ -379,10 +380,11 @@ class Printer : public tint::TextGenerator {
 
     void EmitDiscard() { Line() << "discard;"; }
 
-    void EmitVectorAccess(StringStream& out, const core::ir::Value* index) {
+    void EmitVectorAccess(StringStream& out, const core::ir::Value* index, uint32_t max) {
         if (auto* cnst = index->As<core::ir::Constant>()) {
+            uint32_t val = std::min(cnst->Value()->ValueAs<uint32_t>(), max);
             out << ".";
-            switch (cnst->Value()->ValueAs<uint32_t>()) {
+            switch (val) {
                 case 0:
                     out << "x";
                     break;
@@ -410,7 +412,8 @@ class Printer : public tint::TextGenerator {
         auto out = Line();
 
         EmitValue(out, l->To());
-        EmitVectorAccess(out, l->Index());
+        EmitVectorAccess(out, l->Index(),
+                         l->To()->Type()->UnwrapPtr()->As<core::type::Vector>()->Width() - 1);
         out << " = ";
         EmitValue(out, l->Value());
         out << ";";
@@ -418,7 +421,8 @@ class Printer : public tint::TextGenerator {
 
     void EmitLoadVectorElement(StringStream& out, const core::ir::LoadVectorElement* l) {
         EmitValue(out, l->From());
-        EmitVectorAccess(out, l->Index());
+        EmitVectorAccess(out, l->Index(),
+                         l->From()->Type()->UnwrapPtr()->As<core::type::Vector>()->Width() - 1);
     }
 
     void EmitExitSwitch() { Line() << "break;"; }
@@ -493,8 +497,9 @@ class Printer : public tint::TextGenerator {
     }
 
     void EmitContinue(const core::ir::Continue* c) {
-        if (emit_continuing_) {
-            emit_continuing_();
+        if (!emit_continuing_.empty()) {
+            auto fn = emit_continuing_.back().get();
+            (*fn)();
         }
         if (c->Block() != c->Loop()->Body()) {
             Line() << "continue;";
@@ -557,20 +562,19 @@ class Printer : public tint::TextGenerator {
                 Line() << "while(true) {";
             }
 
-            auto emit_continuing = [&] {
-                if (uses_for_loop_update) {
-                    return;
-                }
-                Line() << "{";
-                {
-                    const ScopedIndent si(current_buffer_);
-                    EmitBlock(l->Continuing());
-                }
-                Line() << "}";
-            };
-            TINT_SCOPED_ASSIGNMENT(emit_continuing_, emit_continuing);
-
             {
+                emit_continuing_.push_back(std::make_unique<std::function<void()>>([&] {
+                    if (uses_for_loop_update) {
+                        return;
+                    }
+                    Line() << "{";
+                    {
+                        const ScopedIndent si(current_buffer_);
+                        EmitBlock(l->Continuing());
+                    }
+                    Line() << "}";
+                }));
+
                 const ScopedIndent si(current_buffer_);
                 if (has_loop_condition) {
                     EmitBlock(l->Body(), [&analysis](const core::ir::Instruction* inst) {
@@ -579,6 +583,8 @@ class Printer : public tint::TextGenerator {
                 } else {
                     EmitBlock(l->Body());
                 }
+
+                emit_continuing_.pop_back();
             }
             Line() << "}";
         }
@@ -837,7 +843,23 @@ class Printer : public tint::TextGenerator {
         }
 
         EmitValue(out, c->Object());
-        out << "." << fn << suffix << "(";
+        out << "." << fn << suffix;
+
+        auto params = c->ExplicitTemplateParams();
+        if (!params.IsEmpty()) {
+            out << "<";
+            bool first = true;
+            for (auto p : params) {
+                if (!first) {
+                    out << ", ";
+                }
+                out << SubgroupMatrixComponentTypeToEnum(std::get<const core::type::Type*>(p));
+                first = false;
+            }
+            out << ">";
+        }
+
+        out << "(";
 
         bool needs_comma = false;
         for (const auto* arg : c->Args()) {
@@ -1062,9 +1084,9 @@ class Printer : public tint::TextGenerator {
                     out << "." << NameOf(member);
                     current_type = member->Type();
                 },
-                [&](const core::type::Vector*) {
+                [&](const core::type::Vector* vec) {
                     TINT_IR_ASSERT(ir_, index == a->Indices().back());
-                    EmitVectorAccess(out, index);
+                    EmitVectorAccess(out, index, vec->Width() - 1);
                 },
                 [&](Default) {
                     out << "[";

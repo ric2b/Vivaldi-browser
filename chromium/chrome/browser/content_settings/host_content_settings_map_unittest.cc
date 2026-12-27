@@ -60,6 +60,7 @@
 #include "components/safe_browsing/core/common/features.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "content/public/test/browser_task_environment.h"
+#include "extensions/buildflags/buildflags.h"
 #include "net/base/schemeful_site.h"
 #include "net/cookies/site_for_cookies.h"
 #include "net/cookies/static_cookie_policy.h"
@@ -1518,10 +1519,11 @@ TEST_F(HostContentSettingsMapTest, IncognitoDontInheritWebsiteSetting) {
   }
 }
 
+#if !BUILDFLAG(IS_ANDROID)
 TEST_F(HostContentSettingsMapTest, IncognitoDontInheritContentSetting) {
   // Content settings marked DONT_INHERIT_IN_INCOGNITO in
-  // ContentSettingsRegistry (e.g. Storage Access Header origin trial, which is
-  // a special case) don't inherit any values from from regular to incognito.
+  // ContentSettingsRegistry (e.g. DISPLAY_MEDIA_SYSTEM_AUDIO) don't inherit any
+  // values from regular to incognito.
   TestingProfile profile;
   Profile* otr_profile =
       profile.GetPrimaryOTRProfile(/*create_if_needed=*/true);
@@ -1532,30 +1534,27 @@ TEST_F(HostContentSettingsMapTest, IncognitoDontInheritContentSetting) {
 
   GURL host("https://example.com/");
 
-  // Storage Access Header origin trial content settings defaults to BLOCK.
-  EXPECT_EQ(
-      CONTENT_SETTING_BLOCK,
-      map->GetContentSetting(
-          host, host, ContentSettingsType::STORAGE_ACCESS_HEADER_ORIGIN_TRIAL));
-  EXPECT_EQ(
-      CONTENT_SETTING_BLOCK,
-      otr_map->GetContentSetting(
-          host, host, ContentSettingsType::STORAGE_ACCESS_HEADER_ORIGIN_TRIAL));
+  // Default is BLOCK.
+  EXPECT_EQ(CONTENT_SETTING_BLOCK,
+            map->GetContentSetting(
+                host, host, ContentSettingsType::DISPLAY_MEDIA_SYSTEM_AUDIO));
+  EXPECT_EQ(CONTENT_SETTING_BLOCK,
+            otr_map->GetContentSetting(
+                host, host, ContentSettingsType::DISPLAY_MEDIA_SYSTEM_AUDIO));
 
   map->SetContentSettingDefaultScope(
-      host, host, ContentSettingsType::STORAGE_ACCESS_HEADER_ORIGIN_TRIAL,
+      host, host, ContentSettingsType::DISPLAY_MEDIA_SYSTEM_AUDIO,
       CONTENT_SETTING_ALLOW);
 
   // The setting is not inherited by |otr_map|.
-  EXPECT_EQ(
-      CONTENT_SETTING_ALLOW,
-      map->GetContentSetting(
-          host, host, ContentSettingsType::STORAGE_ACCESS_HEADER_ORIGIN_TRIAL));
-  EXPECT_EQ(
-      CONTENT_SETTING_BLOCK,
-      otr_map->GetContentSetting(
-          host, host, ContentSettingsType::STORAGE_ACCESS_HEADER_ORIGIN_TRIAL));
+  EXPECT_EQ(CONTENT_SETTING_ALLOW,
+            map->GetContentSetting(
+                host, host, ContentSettingsType::DISPLAY_MEDIA_SYSTEM_AUDIO));
+  EXPECT_EQ(CONTENT_SETTING_BLOCK,
+            otr_map->GetContentSetting(
+                host, host, ContentSettingsType::DISPLAY_MEDIA_SYSTEM_AUDIO));
 }
+#endif
 
 TEST_F(HostContentSettingsMapTest, PrefExceptionsOperation) {
   const char kUrl1[] = "http://user_exception_allow.com";
@@ -3214,4 +3213,58 @@ TEST_F(HostContentSettingsMapTest, RecordDefaultSensorsSetting) {
 
     map->ShutdownOnUIThread();
   }
+}
+
+TEST_F(HostContentSettingsMapTest, DeleteStorageAccessRwsGrantsOnStartup) {
+  TestingProfile profile;
+
+  // 1. Enable the feature.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      content_settings::features::kStorageAccessAPIRelatedWebsiteSets);
+
+  // Create map and inject grant.
+  scoped_refptr<HostContentSettingsMap> map_with_feature_enabled =
+      base::MakeRefCounted<HostContentSettingsMap>(
+          profile.GetPrefs(), /*is_off_the_record=*/false,
+          /*store_last_modified=*/false, /*restore_session=*/false,
+          /*should_record_metrics=*/false);
+
+  GURL requesting_url("https://requester.com");
+  GURL embedding_url("https://embedder.com");
+
+  content_settings::ContentSettingConstraints constraints;
+  constraints.set_decided_by_related_website_sets(true);
+
+  map_with_feature_enabled->SetContentSettingDefaultScope(
+      requesting_url, embedding_url, ContentSettingsType::STORAGE_ACCESS,
+      CONTENT_SETTING_ALLOW, constraints);
+
+  // Verify it is there.
+  EXPECT_EQ(CONTENT_SETTING_ALLOW, map_with_feature_enabled->GetContentSetting(
+                                       requesting_url, embedding_url,
+                                       ContentSettingsType::STORAGE_ACCESS));
+
+  // Shutdown map_with_feature_enabled to make sure it is not used anymore.
+  map_with_feature_enabled->ShutdownOnUIThread();
+  map_with_feature_enabled.reset();
+
+  // 2. Disable the feature.
+  feature_list.Reset();
+  feature_list.InitAndDisableFeature(
+      content_settings::features::kStorageAccessAPIRelatedWebsiteSets);
+
+  // Create a new map with the same prefs.
+  scoped_refptr<HostContentSettingsMap> map_after_feature_disabled =
+      base::MakeRefCounted<HostContentSettingsMap>(
+          profile.GetPrefs(), /*is_off_the_record=*/false,
+          /*store_last_modified=*/false, /*restore_session=*/false,
+          /*should_record_metrics=*/false);
+
+  // Verify the grant is gone (deleted on startup).
+  EXPECT_EQ(CONTENT_SETTING_ASK, map_after_feature_disabled->GetContentSetting(
+                                     requesting_url, embedding_url,
+                                     ContentSettingsType::STORAGE_ACCESS));
+
+  map_after_feature_disabled->ShutdownOnUIThread();
 }

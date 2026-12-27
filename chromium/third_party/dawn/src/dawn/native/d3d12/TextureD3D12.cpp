@@ -251,7 +251,7 @@ MaybeError Texture::InitializeAsInternalTexture() {
     const Extent3D& size = GetBaseSize();
     resourceDescriptor.Width = size.width;
     resourceDescriptor.Height = size.height;
-    resourceDescriptor.DepthOrArraySize = size.depthOrArrayLayers;
+    resourceDescriptor.DepthOrArraySize = checked_cast<UINT16>(size.depthOrArrayLayers);
 
     Device* device = ToBackend(GetDevice());
     // When the depth stencil texture is created on a not-zeroed heap, its first usage will also be
@@ -355,8 +355,6 @@ void Texture::DestroyImpl(DestroyReason reason) {
     // ID3D12SharingContract::Present again.
     mIsExternalSwapChainTexture = false;
 }
-
-
 
 DXGI_FORMAT Texture::GetD3D12Format() const {
     return d3d::DXGITextureFormat(GetDevice(), GetFormat().format);
@@ -486,7 +484,7 @@ void Texture::TrackUsageAndTransitionNow(CommandRecordingContext* commandContext
     std::vector<D3D12_RESOURCE_BARRIER> barriers;
 
     uint32_t aspectCount = sign_dcast(std::popcount(static_cast<uint8_t>(range.aspects)));
-    barriers.reserve(range.levelCount * range.layerCount * aspectCount);
+    barriers.reserve(size_t{range.levelCount} * range.layerCount * aspectCount);
 
     TransitionUsageAndGetResourceBarrier(commandContext, &barriers, newState, range);
     if (barriers.size()) {
@@ -499,7 +497,7 @@ void Texture::TransitionSubresourceRange(std::vector<D3D12_RESOURCE_BARRIER>* ba
                                          const SubresourceRange& range,
                                          StateAndDecay* state,
                                          D3D12_RESOURCE_STATES newState,
-                                         ExecutionSerial pendingCommandSerial) const {
+                                         ExecutionSerial pendingCommandSerial) {
     D3D12_RESOURCE_STATES lastState = state->lastState;
 
     // If the transition is from-UAV-to-UAV, then a UAV barrier is needed.
@@ -532,6 +530,7 @@ void Texture::TransitionSubresourceRange(std::vector<D3D12_RESOURCE_BARRIER>* ba
 
     // Update the tracked state.
     state->lastState = newState;
+    MarkDirtyInResourceTables();
 
     // The COMMON state represents a state where no write operations can be pending, and
     // where all pixels are uncompressed. This makes it possible to transition to and
@@ -887,10 +886,9 @@ MaybeError Texture::ClearTexture(CommandRecordingContext* commandContext,
                 blocksPerRow * largestMipSize.height * largestMipSize.depthOrArrayLayers;
             uint64_t uploadSize = blockInfo.ToBytes(uploadBlocks);
 
-            // TODO(https://crbug.com/534203108): Spanify WithUploadReservation.
             DAWN_TRY(device->GetDynamicUploader()->WithUploadReservation(
                 uploadSize, blockInfo.byteSize, [&](UploadReservation reservation) -> MaybeError {
-                    DAWN_UNSAFE_TODO(memset(reservation.mappedPointer, clearColor, uploadSize));
+                    reservation.mappedData.FillBytes(std::byte(clearColor));
 
                     for (uint32_t level = range.baseMipLevel;
                          level < range.baseMipLevel + range.levelCount; ++level) {

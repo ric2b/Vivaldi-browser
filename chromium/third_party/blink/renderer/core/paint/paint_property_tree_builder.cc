@@ -195,7 +195,21 @@ void PaintPropertyTreeBuilder::SetupContextForFrame(
   PaintPropertyTreeBuilderFragmentContext& context =
       full_context.fragment_context;
 
-  // Disable svg filters applied to restricted local frames.
+  // Disable SVG reference filters on in-process cross-origin frames (e.g.,
+  // sandboxed iframes without `allow-same-origin`, `data:` URLs, or when Site
+  // Isolation is disabled).
+  //
+  // Because a LocalFrameView paints a full subtree of LayoutObjects that each
+  // switch the PaintController to their own pre-computed paint properties
+  // (`FragmentData::LocalBorderBoxProperties()`), the filter must be stripped
+  // from `current_effect` here during PrePaint so that all descendant effect
+  // nodes in the child frame inherit an unfiltered ancestor.
+  //
+  // Note: Out-of-process frames (`RemoteFrameView`) and plugins
+  // (`WebPluginContainerImpl`) are not walked by PrePaint and instead have SVG
+  // filters stripped at paint time in
+  // `EmbeddedContentPainter::RemoveSvgFilterPaint` (which also records the
+  // deprecation counter for both local and remote frames).
   if (frame_view.GetFrame().IsCrossOriginToParentOrOuterDocument()) {
     const blink::EffectPaintPropertyNode* candidate_effect =
         GetFirstParentEffectWithoutReferenceFilter(context.current_effect);
@@ -207,7 +221,11 @@ void PaintPropertyTreeBuilder::SetupContextForFrame(
   // Block fragmentation doesn't cross frame boundaries.
   context.current.is_in_block_fragmentation = false;
 
-  context.current.paint_offset += PhysicalOffset(frame_view.Location());
+  if (!RuntimeEnabledFeatures::AvoidEmbeddedContentViewLocationEnabled()) {
+    context.current.paint_offset +=
+        PhysicalOffset(frame_view.DeprecatedLocation());
+  }
+  context.current.line_clamp_float_clip_state.reset();
   context.rendering_context_id = 0;
   context.should_flatten_inherited_transform = true;
   context.absolute_position = context.current;
@@ -279,6 +297,8 @@ class FragmentPaintPropertyTreeBuilder {
   ALWAYS_INLINE void UpdateStickyTranslation(
       const PhysicalOffset& sticky_offset);
   ALWAYS_INLINE void UpdateAnchorPositionScrollTranslation();
+  ALWAYS_INLINE void UpdateElementCanvasTransform();
+  ALWAYS_INLINE void UpdateElementCanvasClip();
 
   void UpdateIndividualTransform(
       bool (*needs_property)(const LayoutObject&, CompositingReasons),
@@ -322,6 +342,7 @@ class FragmentPaintPropertyTreeBuilder {
   ALWAYS_INLINE void UpdateInnerBorderRadiusClip();
   ALWAYS_INLINE void UpdateInnerBorderShapeClip();
   ALWAYS_INLINE void UpdateOverflowClip();
+  ALWAYS_INLINE void UpdateLineClampFloatClip();
   ALWAYS_INLINE void UpdatePerspective();
   ALWAYS_INLINE void UpdateReplacedContentTransform();
   ALWAYS_INLINE void UpdateScrollAndScrollTranslation();
@@ -464,7 +485,7 @@ class FragmentPaintPropertyTreeBuilder {
                                                  namespace_id);
   }
 
-  MainThreadScrollingReasons GetMainThreadRepaintReasonsForScroll(
+  cc::MainThreadRepaintReasons GetMainThreadRepaintReasonsForScroll(
       bool user_scrollable) const;
 
   const LayoutObject& object_;
@@ -504,7 +525,7 @@ static bool NeedsScrollAndScrollTranslation(
   if (!object.IsScrollContainer()) {
     return false;
   }
-  if (direct_compositing_reasons & CompositingReason::kRootScroller) {
+  if (direct_compositing_reasons.Has(CompositingReason::kRootScroller)) {
     return true;
   }
 
@@ -585,16 +606,29 @@ static bool NeedsAnchorPositionScrollTranslation(const LayoutObject& object) {
   return false;
 }
 
-static HTMLCanvasElement* FindCanvasParent(const LayoutObject& object) {
-  const Element* element = DynamicTo<Element>(object.GetNode());
-  if (!element) {
-    return nullptr;
+static bool NeedsElementCanvasTransform(const LayoutObject& object) {
+  // TODO(crbug.com/532229486): Support element canvas transform for SVG.
+  if (object.IsText() || object.IsSVGChild() || !object.IsBoxModelObject()) {
+    return false;
   }
-  const Element* parent =
-      FlatTreeTraversal::ParentElementSkippingSlots(*element);
-  return DynamicTo<HTMLCanvasElement>(const_cast<Element*>(parent));
+  const auto* element = DynamicTo<Element>(object.GetNode());
+  if (!element || !element->IsInCanvasSubtree()) {
+    return false;
+  }
+  if (!RuntimeEnabledFeatures::ElementCanvasTransformEnabled(
+          object.GetDocument().GetExecutionContext())) {
+    return false;
+  }
+  // Note: Create a canvas transform node even if no canvas element transform
+  // is set to avoid paint invalidation from adding a canvas element transform.
+  return element->CanvasForDrawing();
 }
 
+static bool NeedsElementCanvasClip(const LayoutObject& object) {
+  // Note: Create a canvas clip node even if no canvas element clip is set to
+  // avoid paint invalidation from adding a canvas element clip.
+  return NeedsElementCanvasTransform(object);
+}
 static bool NeedsPaintOffsetTranslation(
     const LayoutObject& object,
     CompositingReasons direct_compositing_reasons,
@@ -622,16 +656,18 @@ static bool NeedsPaintOffsetTranslation(
 
   // TODO(crbug.com/349835587): Should Element or LayoutObject have a public
   // IsCanvasDrawElementImage() function?
-  if (FindCanvasParent(object)) {
-    // The object may be drawn with drawElementImage and should ignore the paint
-    // offset.
-    return true;
+  if (auto* element = DynamicTo<Element>(object.GetNode())) {
+    if (element->CanvasForDrawing()) {
+      // The object may be drawn with drawElementImage and should ignore the
+      // paint offset.
+      return true;
+    }
   }
 
   if (RuntimeEnabledFeatures::CanvasDrawElementEnabled(
           object.GetDocument().GetExecutionContext())) {
     if (const auto* canvas = DynamicTo<HTMLCanvasElement>(object.GetNode())) {
-      if (canvas->layoutSubtree()) {
+      if (canvas->IsContentDrawable()) {
         return true;
       }
     }
@@ -674,7 +710,7 @@ static bool NeedsPaintOffsetTranslation(
   // to avoid unnecessary full layer paint/raster invalidation when paint
   // offset in ancestor transform node changes which should not affect the
   // descendants of the composited layer.
-  if (direct_compositing_reasons != CompositingReason::kNone ||
+  if (!direct_compositing_reasons.empty() ||
       // Though we don't treat hidden backface as a direct compositing reason,
       // it's very likely that the object will be composited, so a paint offset
       // translation will be beneficial.
@@ -693,14 +729,14 @@ FragmentPaintPropertyTreeBuilder::CanPropagateSubpixelAccumulation() const {
   if (!object_.HasLayer())
     return {true, true};
 
-  if (full_context_.direct_compositing_reasons &
-      CompositingReason::kPreventingSubpixelAccumulationReasons) {
+  if (full_context_.direct_compositing_reasons.HasAny(
+          CompositingReasonCombos::kPreventingSubpixelAccumulationReasons)) {
     return {false, false};
   }
-  if (full_context_.direct_compositing_reasons &
-      (CompositingReason::kActiveTransformAnimation |
-       CompositingReason::kActiveRotateAnimation |
-       CompositingReason::kActiveScaleAnimation)) {
+  if (full_context_.direct_compositing_reasons.HasAny(
+          {CompositingReason::kActiveTransformAnimation,
+           CompositingReason::kActiveRotateAnimation,
+           CompositingReason::kActiveScaleAnimation})) {
     if (const auto* element = DynamicTo<Element>(object_.GetNode())) {
       DCHECK(element->GetElementAnimations());
       if (element->GetElementAnimations()->IsIdentityOrTranslation()) {
@@ -771,8 +807,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateForPaintOffsetTranslation(
 
   ResetPaintOffset(subpixel_accumulation);
 
-  if (full_context_.direct_compositing_reasons == CompositingReason::kNone)
+  if (full_context_.direct_compositing_reasons.empty()) {
     return;
+  }
 
   if (paint_offset_translation && properties_ &&
       properties_->PaintOffsetTranslation()) {
@@ -800,8 +837,9 @@ void FragmentPaintPropertyTreeBuilder::UpdatePaintOffsetTranslation(
         context_.should_flatten_inherited_transform;
     state.rendering_context_id = context_.rendering_context_id;
     state.direct_compositing_reasons =
-        full_context_.direct_compositing_reasons &
-        CompositingReason::kDirectReasonsForPaintOffsetTranslationProperty;
+        base::Intersection(full_context_.direct_compositing_reasons,
+                           CompositingReasonCombos::
+                               kDirectReasonsForPaintOffsetTranslationProperty);
     if (auto* box = DynamicTo<LayoutBox>(object_)) {
       if (box->IsFixedToView(full_context_.container_for_fixed_position) &&
           object_.View()->FirstFragment().PaintProperties()->Scroll()) {
@@ -911,8 +949,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateStickyTranslation(
       TransformPaintPropertyNode::State state{{gfx::Transform::MakeTranslation(
           ToRoundedVector2d(rounded_sticky_offset))}};
       state.direct_compositing_reasons =
-          full_context_.direct_compositing_reasons &
-          CompositingReason::kStickyPosition;
+          base::Intersection(full_context_.direct_compositing_reasons,
+                             {CompositingReason::kStickyPosition});
       // TODO(wangxianzhu): Not using GetCompositorElementId() here because
       // sticky elements don't work properly under multicol for now, to keep
       // consistency with CompositorElementIdFromUniqueObjectId() below.
@@ -924,7 +962,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateStickyTranslation(
       state.flattens_inherited_transform =
           context_.should_flatten_inherited_transform;
 
-      if (state.direct_compositing_reasons) {
+      if (!state.direct_compositing_reasons.empty()) {
         const auto layout_constraint = box_model.StickyConstraints();
         DCHECK(layout_constraint.HasAnyConstraint());
         const CompositorElementId x_compositor_scroll_ancestor_id =
@@ -1005,8 +1043,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateStickyTranslation(
           state.sticky_constraint = std::move(constraint);
 
           if (object_.StyleRef().IsBottomRelativeToSafeAreaInset()) {
-            state.direct_compositing_reasons |=
-                CompositingReason::kAffectedBySafeAreaBottom;
+            state.direct_compositing_reasons.Put(
+                CompositingReason::kAffectedBySafeAreaBottom);
           }
         }
       }
@@ -1043,15 +1081,12 @@ void FragmentPaintPropertyTreeBuilder::UpdateAnchorPositionScrollTranslation() {
       // TODO(crbug.com/1309178): We should disable composited scrolling if the
       // snapshot's scrollers do not match the current scrollers.
 
-      DCHECK(object_.GetDocument().Printing() ||
-             (RuntimeEnabledFeatures::CanvasDrawElementEnabled(
-                  object_.GetDocument().GetExecutionContext()) &&
-              object_.IsInCanvasSubtree()) ||
-             (full_context_.direct_compositing_reasons &
-              CompositingReason::kAnchorPosition));
+      DCHECK(object_.GetDocument().Printing() || object_.IsInCanvasSubtree() ||
+             full_context_.direct_compositing_reasons.Has(
+                 CompositingReason::kAnchorPosition));
       state.direct_compositing_reasons =
-          full_context_.direct_compositing_reasons &
-          CompositingReason::kAnchorPosition;
+          base::Intersection(full_context_.direct_compositing_reasons,
+                             {CompositingReason::kAnchorPosition});
 
       // TODO(crbug.com/1309178): Not using GetCompositorElementId() here
       // because anchor-positioned elements don't work properly under multicol
@@ -1093,6 +1128,94 @@ void FragmentPaintPropertyTreeBuilder::UpdateAnchorPositionScrollTranslation() {
 
   if (properties_->AnchorPositionScrollTranslation()) {
     context_.current.transform = properties_->AnchorPositionScrollTranslation();
+  }
+}
+
+void FragmentPaintPropertyTreeBuilder::UpdateElementCanvasTransform() {
+  DCHECK(properties_);
+  if (NeedsPaintPropertyUpdate()) {
+    if (NeedsElementCanvasTransform(object_)) {
+      const auto& element = *To<Element>(object_.GetNode());
+      gfx::Transform transform;
+      if (const auto* canvas_transform = element.GetUsedCanvasTransform()) {
+        transform = *canvas_transform;
+        float zoom = object_.StyleRef().EffectiveZoom();
+        if (zoom != 1.f) {
+          transform.Zoom(zoom);
+        }
+      }
+      TransformPaintPropertyNode::State state{{transform}};
+      state.flattens_inherited_transform =
+          context_.should_flatten_inherited_transform;
+      state.rendering_context_id = context_.rendering_context_id;
+      state.compositor_element_id = GetCompositorElementId(
+          CompositorElementIdNamespace::kElementCanvasTransform);
+      const TransformPaintPropertyNodeOrAlias* parent_transform =
+          context_.current.transform;
+      if (auto* canvas_for_drawing = object_.CanvasForDrawingLayoutObject()) {
+        parent_transform = &canvas_for_drawing->FirstFragment()
+                                .ContentsProperties()
+                                .Transform();
+      }
+      auto change = properties_->UpdateElementCanvasTransform(*parent_transform,
+                                                              std::move(state));
+      // Do not call `OnUpdateTransform()` here because canvas transform changes
+      // do not affect the element's rendering and should not trigger a paint
+      // invalidation.
+      if (change >= PaintPropertyChangeType::kChangedOnlySimpleValues) {
+        object_.GetFrameView()->SetPaintArtifactCompositorNeedsUpdate();
+      }
+    } else {
+      // Do not call `OnClearTransform()` here to avoid a paint invalidation.
+      if (properties_->ClearElementCanvasTransform()) {
+        object_.GetFrameView()->SetPaintArtifactCompositorNeedsUpdate();
+      }
+    }
+  }
+
+  if (properties_->ElementCanvasTransform()) {
+    context_.current.transform = properties_->ElementCanvasTransform();
+    if (auto* canvas_for_drawing = object_.CanvasForDrawingLayoutObject()) {
+      context_.current.clip =
+          &canvas_for_drawing->FirstFragment().ContentsProperties().Clip();
+    }
+  }
+}
+
+void FragmentPaintPropertyTreeBuilder::UpdateElementCanvasClip() {
+  DCHECK(properties_);
+  if (NeedsPaintPropertyUpdate()) {
+    if (NeedsElementCanvasClip(object_)) {
+      ClipPaintPropertyNode::State state(*context_.current.transform,
+                                         /*pixel_moving_filter=*/nullptr);
+      const auto& element = *To<Element>(object_.GetNode());
+      FloatClipRect canvas_clip = element.GetUsedCanvasClip();
+      if (!canvas_clip.IsInfinite()) {
+        gfx::RectF clip_rect = canvas_clip.Rect();
+        float zoom = object_.StyleRef().EffectiveZoom();
+        if (zoom != 1.f) {
+          clip_rect.Scale(zoom);
+        }
+        state.SetClipRect(clip_rect, FloatRoundedRect(clip_rect));
+      }
+      auto change = properties_->UpdateElementCanvasClip(*context_.current.clip,
+                                                         std::move(state));
+      // Do not call `OnUpdateClip()` here because canvas clip changes
+      // do not affect the element's rendering and should not trigger a paint
+      // invalidation.
+      if (change >= PaintPropertyChangeType::kChangedOnlySimpleValues) {
+        object_.GetFrameView()->SetPaintArtifactCompositorNeedsUpdate();
+      }
+    } else {
+      // Do not call `OnClearClip()` here to avoid a paint invalidation.
+      if (properties_->ClearElementCanvasClip()) {
+        object_.GetFrameView()->SetPaintArtifactCompositorNeedsUpdate();
+      }
+    }
+  }
+
+  if (properties_->ElementCanvasClip()) {
+    context_.current.clip = properties_->ElementCanvasClip();
   }
 }
 
@@ -1140,13 +1263,13 @@ static void DirectlyUpdateCcOpacity(const LayoutObject& object,
 
 // TODO(dbaron): Remove this function when we can remove the
 // BackfaceVisibilityInteropEnabled() check, and have the caller use
-// CompositingReason::kDirectReasonsForTransformProperty directly.
+// CompositingReasonCombos::kDirectReasonsForTransformProperty directly.
 static CompositingReasons CompositingReasonsForTransformProperty() {
   CompositingReasons reasons =
-      CompositingReason::kDirectReasonsForTransformProperty;
+      CompositingReasonCombos::kDirectReasonsForTransformProperty;
 
   if (RuntimeEnabledFeatures::BackfaceVisibilityInteropEnabled())
-    reasons |= CompositingReason::kBackfaceInvisibility3DAncestor;
+    reasons.Put(CompositingReason::kBackfaceInvisibility3DAncestor);
 
   return reasons;
 }
@@ -1157,19 +1280,20 @@ static bool NeedsTransformForSVGChild(
     CompositingReasons direct_compositing_reasons) {
   if (!object.IsSVGChild() || object.IsText())
     return false;
-  if (direct_compositing_reasons &
-      (CompositingReasonsForTransformProperty() |
-       CompositingReason::kDirectReasonsForTranslateProperty |
-       CompositingReason::kDirectReasonsForRotateProperty |
-       CompositingReason::kDirectReasonsForScaleProperty))
+  CompositingReasons reasons = CompositingReasonsForTransformProperty();
+  reasons.PutAll(CompositingReasonCombos::kDirectReasonsForTranslateProperty);
+  reasons.PutAll(CompositingReasonCombos::kDirectReasonsForRotateProperty);
+  reasons.PutAll(CompositingReasonCombos::kDirectReasonsForScaleProperty);
+  if (direct_compositing_reasons.HasAny(reasons)) {
     return true;
+  }
   return !object.LocalToSVGParentTransform().IsIdentity();
 }
 
 TransformPaintPropertyNode::TransformAndOrigin
 FragmentPaintPropertyTreeBuilder::TransformAndOriginForSVGChild() const {
-  if (full_context_.direct_compositing_reasons &
-      CompositingReason::kActiveTransformAnimation) {
+  if (full_context_.direct_compositing_reasons.Has(
+          CompositingReason::kActiveTransformAnimation)) {
     if (CompositorAnimations::CanStartTransformAnimationOnCompositorForSVG(
             *To<SVGElement>(object_.GetNode()))) {
       const gfx::RectF reference_box =
@@ -1198,6 +1322,7 @@ FragmentPaintPropertyTreeBuilder::TransformAndOriginForSVGChild() const {
 // SVG does not use the general transform update of |UpdateTransform|, instead
 // creating a transform node for SVG-specific transforms without 3D.
 // TODO(crbug.com/1278452): Merge SVG handling into the primary codepath.
+// TODO(crbug.com/532229486): Support element canvas transform for SVG.
 void FragmentPaintPropertyTreeBuilder::UpdateTransformForSVGChild(
     CompositingReasons direct_compositing_reasons) {
   DCHECK(properties_);
@@ -1216,8 +1341,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateTransformForSVGChild(
       // TODO(pdr): There is additional logic in
       // FragmentPaintPropertyTreeBuilder::UpdateTransform that likely needs to
       // be included here, such as setting animation_is_axis_aligned.
-      state.direct_compositing_reasons =
-          direct_compositing_reasons & CompositingReasonsForTransformProperty();
+      state.direct_compositing_reasons = base::Intersection(
+          direct_compositing_reasons, CompositingReasonsForTransformProperty());
       state.flattens_inherited_transform =
           context_.should_flatten_inherited_transform;
       state.rendering_context_id = context_.rendering_context_id;
@@ -1268,8 +1393,9 @@ static bool NeedsIndividualTransform(
   if (object.IsText() || object.IsSVGChild())
     return false;
 
-  if (relevant_compositing_reasons)
+  if (!relevant_compositing_reasons.empty()) {
     return true;
+  }
 
   if (!object.IsBox())
     return false;
@@ -1284,8 +1410,9 @@ static bool NeedsTranslate(const LayoutObject& object,
                            CompositingReasons direct_compositing_reasons) {
   return NeedsIndividualTransform(
       object,
-      direct_compositing_reasons &
-          CompositingReason::kDirectReasonsForTranslateProperty,
+      base::Intersection(
+          direct_compositing_reasons,
+          CompositingReasonCombos::kDirectReasonsForTranslateProperty),
       [](const ComputedStyle& style) {
         return style.Translate() || style.HasCurrentTranslateAnimation();
       });
@@ -1295,8 +1422,9 @@ static bool NeedsRotate(const LayoutObject& object,
                         CompositingReasons direct_compositing_reasons) {
   return NeedsIndividualTransform(
       object,
-      direct_compositing_reasons &
-          CompositingReason::kDirectReasonsForRotateProperty,
+      base::Intersection(
+          direct_compositing_reasons,
+          CompositingReasonCombos::kDirectReasonsForRotateProperty),
       [](const ComputedStyle& style) {
         return style.Rotate() || style.HasCurrentRotateAnimation();
       });
@@ -1306,8 +1434,9 @@ static bool NeedsScale(const LayoutObject& object,
                        CompositingReasons direct_compositing_reasons) {
   return NeedsIndividualTransform(
       object,
-      direct_compositing_reasons &
-          CompositingReason::kDirectReasonsForScaleProperty,
+      base::Intersection(
+          direct_compositing_reasons,
+          CompositingReasonCombos::kDirectReasonsForScaleProperty),
       [](const ComputedStyle& style) {
         return style.Scale() || style.HasCurrentScaleAnimation();
       });
@@ -1316,8 +1445,7 @@ static bool NeedsScale(const LayoutObject& object,
 static bool NeedsOffset(const LayoutObject& object,
                         CompositingReasons direct_compositing_reasons) {
   return NeedsIndividualTransform(
-      object, CompositingReason::kNone,
-      [](const ComputedStyle& style) { return style.HasOffset(); });
+      object, {}, [](const ComputedStyle& style) { return style.HasOffset(); });
 }
 
 static bool NeedsTransform(const LayoutObject& object,
@@ -1328,8 +1456,10 @@ static bool NeedsTransform(const LayoutObject& object,
   if (object.StyleRef().BackfaceVisibility() == EBackfaceVisibility::kHidden)
     return true;
 
-  if (direct_compositing_reasons & CompositingReasonsForTransformProperty())
+  if (direct_compositing_reasons.HasAny(
+          CompositingReasonsForTransformProperty())) {
     return true;
+  }
 
   if (!object.IsBox())
     return false;
@@ -1345,11 +1475,13 @@ static bool NeedsTransform(const LayoutObject& object,
 static bool UpdateBoxSizeAndCheckActiveAnimationAxisAlignment(
     const LayoutBox& object,
     CompositingReasons compositing_reasons) {
-  if (!(compositing_reasons & (CompositingReason::kActiveTransformAnimation |
-                               CompositingReason::kActiveScaleAnimation |
-                               CompositingReason::kActiveRotateAnimation |
-                               CompositingReason::kActiveTranslateAnimation)))
+  if (!compositing_reasons.HasAny(
+          {CompositingReason::kActiveTransformAnimation,
+           CompositingReason::kActiveScaleAnimation,
+           CompositingReason::kActiveRotateAnimation,
+           CompositingReason::kActiveTranslateAnimation})) {
     return false;
+  }
 
   if (!object.GetNode() || !object.GetNode()->IsElementNode())
     return false;
@@ -1467,8 +1599,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateIndividualTransform(
       }
 
       state.direct_compositing_reasons =
-          full_context_.direct_compositing_reasons &
-          compositing_reasons_for_property;
+          base::Intersection(full_context_.direct_compositing_reasons,
+                             compositing_reasons_for_property);
 
       state.flattens_inherited_transform =
           context_.should_flatten_inherited_transform;
@@ -1538,7 +1670,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateTranslate() {
         if (style.Translate())
           style.Translate()->Apply(matrix, gfx::SizeF(reference_box.size));
       },
-      CompositingReason::kDirectReasonsForTranslateProperty,
+      CompositingReasonCombos::kDirectReasonsForTranslateProperty,
       CompositorElementIdNamespace::kTranslateTransform,
       &ComputedStyle::IsRunningTranslateAnimationOnCompositor,
       &ObjectPaintProperties::Translate,
@@ -1555,7 +1687,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateRotate() {
         if (style.Rotate())
           style.Rotate()->Apply(matrix, gfx::SizeF(reference_box.size));
       },
-      CompositingReason::kDirectReasonsForRotateProperty,
+      CompositingReasonCombos::kDirectReasonsForRotateProperty,
       CompositorElementIdNamespace::kRotateTransform,
       &ComputedStyle::IsRunningRotateAnimationOnCompositor,
       &ObjectPaintProperties::Rotate, &ObjectPaintProperties::UpdateRotate,
@@ -1571,7 +1703,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateScale() {
         if (style.Scale())
           style.Scale()->Apply(matrix, gfx::SizeF(reference_box.size));
       },
-      CompositingReason::kDirectReasonsForScaleProperty,
+      CompositingReasonCombos::kDirectReasonsForScaleProperty,
       CompositorElementIdNamespace::kScaleTransform,
       &ComputedStyle::IsRunningScaleAnimationOnCompositor,
       &ObjectPaintProperties::Scale, &ObjectPaintProperties::UpdateScale,
@@ -1591,7 +1723,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateOffset() {
             ComputedStyle::kIncludeMotionPath,
             ComputedStyle::kExcludeIndependentTransformProperties);
       },
-      CompositingReason::kNone,
+      {},
       // TODO(dbaron): When we support animating offset on the
       // compositor, we need to use an element ID specific to offset.
       // This is currently unused.
@@ -1750,14 +1882,15 @@ static bool NeedsEffectIgnoringClipPathAnd2DScale(
     const LayoutObject& object,
     CompositingReasons direct_compositing_reasons) {
   if (object.IsText()) {
-    DCHECK(!(direct_compositing_reasons &
-             CompositingReason::kDirectReasonsForEffectProperty));
+    DCHECK(!direct_compositing_reasons.HasAny(
+        CompositingReasonCombos::kDirectReasonsForEffectProperty));
     return false;
   }
 
-  if (direct_compositing_reasons &
-      CompositingReason::kDirectReasonsForEffectProperty)
+  if (direct_compositing_reasons.HasAny(
+          CompositingReasonCombos::kDirectReasonsForEffectProperty)) {
     return true;
+  }
 
   const ComputedStyle& style = object.StyleRef();
 
@@ -1830,8 +1963,8 @@ bool FragmentPaintPropertyTreeBuilder::NeedsEffect() const {
       if (properties_ && properties_->ClipPathClip()) {
         return true;
       }
-      if (full_context_.direct_compositing_reasons &
-          CompositingReason::kAuxiliaryReasonsForBackdropRoot) {
+      if (full_context_.direct_compositing_reasons.HasAny(
+              CompositingReasonCombos::kAuxiliaryReasonsForBackdropRoot)) {
         return true;
       }
     }
@@ -1926,10 +2059,12 @@ FragmentPaintPropertyTreeBuilder::ParentForViewTransitionPseudoEffect() const {
 }
 
 static void PopulateCanvasChildPaintState(HTMLCanvasElement* canvas,
+                                          Element* canvas_child,
                                           CanvasChildPaintState& paint_state) {
   const LayoutReplaced* replaced = To<LayoutReplaced>(canvas->GetLayoutBox());
   const ComputedStyle& style = replaced->StyleRef();
 
+  paint_state.canvas_size = canvas->Size();
   paint_state.canvas_content_size =
       gfx::SizeF(replaced->ReplacedContentRect().size);
   paint_state.canvas_device_pixel_content_box =
@@ -1938,18 +2073,27 @@ static void PopulateCanvasChildPaintState(HTMLCanvasElement* canvas,
                         style.GetWritingMode()),
           *replaced, style);
   paint_state.canvas_node_id = canvas->GetDomNodeId();
+  paint_state.canvas_child_node_id = canvas_child->GetDomNodeId();
   paint_state.animated_image_frame_index_map =
       canvas->GetDocument().View()->GetAnimatedImageFrameIndexes();
 }
 
-static void PopulateCanvasChildState(const LayoutObject& object,
-                                     EffectPaintPropertyNode::State& state) {
-  CHECK(IsA<LayoutBox>(object));
-  HTMLCanvasElement* canvas = FindCanvasParent(object);
+static void PopulateCanvasChildState(
+    const LayoutObject& object,
+    EffectPaintPropertyNode::State& state,
+    const TransformPaintPropertyNodeOrAlias& current_transform) {
+  CHECK(IsA<LayoutBoxModelObject>(object));
+  CHECK(object.GetNode());
+  HTMLCanvasElement* canvas = To<Element>(object.GetNode())->CanvasForDrawing();
   CHECK(canvas && canvas->GetLayoutObject());
+
   auto& canvas_fragment = canvas->GetLayoutObject()->FirstFragment();
 
-  gfx::RectF reference_box(To<LayoutBox>(object).PhysicalBorderBoxRect());
+  PaintLayer* layer = To<LayoutBoxModelObject>(object).Layer();
+  CHECK(layer);
+  gfx::RectF reference_box = layer->BackdropFilterReferenceBox();
+  gfx::SizeF box_size = reference_box.size();
+  gfx::Vector2dF reference_box_offset = reference_box.OffsetFromOrigin();
   gfx::Point3F transform_origin(
       FloatValueForLength(object.StyleRef().GetTransformOrigin().X(),
                           reference_box.width()),
@@ -1963,19 +2107,32 @@ static void PopulateCanvasChildState(const LayoutObject& object,
       object.StyleRef().EffectiveZoom();
   state.canvas_child_state->paint_state.transform_origin = gfx::ScalePoint(
       transform_origin, 1.0f / object.StyleRef().EffectiveZoom());
-  state.canvas_child_state->paint_state.box_size =
-      gfx::SizeF(To<LayoutBox>(object).StitchedSize());
-  PopulateCanvasChildPaintState(canvas, state.canvas_child_state->paint_state);
+  state.canvas_child_state->paint_state.box_size = box_size;
+  state.canvas_child_state->paint_state.reference_box_offset =
+      reference_box_offset;
+  PopulateCanvasChildPaintState(canvas, To<Element>(object.GetNode()),
+                                state.canvas_child_state->paint_state);
   state.canvas_child_state->content_effect = canvas_fragment.ContentsEffect();
-  state.canvas_child_state->content_clip = canvas_fragment.ContentsClip();
+  const auto* properties = object.FirstFragment().PaintProperties();
+  DCHECK(properties);
+  state.canvas_child_state->content_clip =
+      properties->ElementCanvasClip() ? properties->ElementCanvasClip()
+                                      : &canvas_fragment.ContentsClip();
+  state.canvas_child_state->content_transform =
+      properties->ElementCanvasTransform()
+          ? properties->ElementCanvasTransform()
+          : &current_transform;
 }
 
 static bool NeedsUnboundedWrapperNodes(const LayoutObject& object) {
-  if (!RuntimeEnabledFeatures::UnboundedElementEnabled()) {
-    return false;
+  if (object.StyleRef().IsUnboundedElementActive()) {
+    DCHECK(RuntimeEnabledFeatures::UnboundedElementEnabled());
+    auto* html_element = DynamicTo<HTMLElement>(object.GetNode());
+    DCHECK(!html_element || object.StyleRef().IsUnboundedElementActive() ==
+                                html_element->IsUnboundedElementActive());
+    return true;
   }
-  const auto* html_element = DynamicTo<HTMLElement>(object.GetNode());
-  return html_element && html_element->IsUnboundedElementActive();
+  return false;
 }
 
 void FragmentPaintPropertyTreeBuilder::UpdateUnboundedWrapperNodes(
@@ -2030,8 +2187,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateUnboundedWrapperNodes(
   wrapper_effect_state.local_transform_space =
       properties_->UnboundedWrapperTransform();
   wrapper_effect_state.output_clip = &ClipPaintPropertyNode::Root();
-  wrapper_effect_state.direct_compositing_reasons =
-      CompositingReason::kUnboundedElement;
+  wrapper_effect_state.direct_compositing_reasons = {
+      CompositingReason::kUnboundedElement};
   wrapper_effect_state.compositor_element_id = GetCompositorElementId(
       CompositorElementIdNamespace::kUnboundedWrapperEffect);
   OnUpdateEffect(properties_->UpdateUnboundedWrapperEffect(
@@ -2040,8 +2197,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateUnboundedWrapperNodes(
 
   // Clear the kUnboundedElement bit from the direct compositing reasons for the
   // inner nodes, so that the element's own effect node doesn't duplicate it.
-  full_context_.direct_compositing_reasons &=
-      ~CompositingReason::kUnboundedElement;
+  full_context_.direct_compositing_reasons.Remove(
+      CompositingReason::kUnboundedElement);
 
   ResetPaintOffset();
   context_.current.directly_composited_container_paint_offset_subpixel_delta =
@@ -2087,7 +2244,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
       }
 
       EffectPaintPropertyNode::State state;
-      state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
+      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+      state.is_in_drawable_canvas_subtree =
+          context_.is_in_drawable_canvas_subtree;
       state.local_transform_space = context_.current.transform;
       if (EffectCanUseCurrentClipAsOutputClip())
         state.output_clip = context_.current.clip;
@@ -2124,9 +2283,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
       // backdrop in other cases.
       auto* transition =
           ViewTransitionUtils::TransitionForParticipantOrScope(object_);
-      if (!RuntimeEnabledFeatures::
-              ViewTransitionHoistBackdropFilterEffectEnabled() ||
-          !transition || !transition->IsCapturing() ||
+      if (!transition || !transition->IsCapturing() ||
           !context_.current_effect->Unalias()
                .ViewTransitionElementResourceId()
                .IsValid()) {
@@ -2136,27 +2293,27 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
       state.needs_effect_for_2d_scale_transform =
           NeedsEffectFor2DScaleTransform();
 
-      state.direct_compositing_reasons =
-          full_context_.direct_compositing_reasons &
-          CompositingReason::kDirectReasonsForEffectProperty;
+      state.direct_compositing_reasons = base::Intersection(
+          full_context_.direct_compositing_reasons,
+          CompositingReasonCombos::kDirectReasonsForEffectProperty);
 
       // If an effect node exists, add an additional direct compositing reason
       // for 3d transforms and will-change:transform to ensure it is composited.
-      state.direct_compositing_reasons |=
-          (full_context_.direct_compositing_reasons &
-           CompositingReason::kAdditionalEffectCompositingTrigger);
+      state.direct_compositing_reasons.PutAll(base::Intersection(
+          full_context_.direct_compositing_reasons,
+          CompositingReasonCombos::kAdditionalEffectCompositingTrigger));
 
       // We may begin to composite our subtree prior to an animation starts, but
       // a compositor element ID is only needed when an animation is current.
       // Currently, we use the existence of this id to check if effect nodes
       // have been created for animations on this element.
-      if (state.direct_compositing_reasons) {
+      if (!state.direct_compositing_reasons.empty()) {
         state.compositor_element_id = GetCompositorElementId(
             CompositorElementIdNamespace::kPrimaryEffect);
 
-        if (state.direct_compositing_reasons &
-            CompositingReason::kCanvasChild) {
-          PopulateCanvasChildState(object_, state);
+        if (state.direct_compositing_reasons.Has(
+                CompositingReason::kCanvasChild)) {
+          PopulateCanvasChildState(object_, state, *context_.current.transform);
         }
       } else {
         // The effect node CompositorElementId is used to uniquely identify
@@ -2190,15 +2347,18 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
       DirectlyUpdateCcOpacity(object_, *properties_, effective_change_type);
       OnUpdateEffect(effective_change_type);
 
-      auto mask_direct_compositing_reasons =
-          full_context_.direct_compositing_reasons &
-                  CompositingReason::kDirectReasonsForBackdropFilter
-              ? CompositingReason::kBackdropFilterMask
-              : CompositingReason::kNone;
+      CompositingReasons mask_direct_compositing_reasons;
+      if (full_context_.direct_compositing_reasons.HasAny(
+              CompositingReasonCombos::kDirectReasonsForBackdropFilter)) {
+        mask_direct_compositing_reasons = {
+            CompositingReason::kBackdropFilterMask};
+      }
 
       if (mask_clip) {
         EffectPaintPropertyNode::State mask_state;
-        mask_state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
+        mask_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+        mask_state.is_in_drawable_canvas_subtree =
+            context_.is_in_drawable_canvas_subtree;
         mask_state.local_transform_space = context_.current.transform;
         mask_state.output_clip = context_.current.clip;
         mask_state.blend_mode = SkBlendMode::kDstIn;
@@ -2222,7 +2382,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
 
       if (needs_mask_based_clip_path_) {
         EffectPaintPropertyNode::State clip_path_state;
-        clip_path_state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
+        clip_path_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+        clip_path_state.is_in_drawable_canvas_subtree =
+            context_.is_in_drawable_canvas_subtree;
         clip_path_state.local_transform_space = context_.current.transform;
         clip_path_state.output_clip = context_.current.clip;
         clip_path_state.blend_mode = SkBlendMode::kDstIn;
@@ -2269,8 +2431,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateElementCaptureEffect() {
     return;
   }
 
-  if (!(full_context_.direct_compositing_reasons &
-        CompositingReason::kElementCapture)) {
+  if (!full_context_.direct_compositing_reasons.Has(
+          CompositingReason::kElementCapture)) {
     OnClearEffect(properties_->ClearElementCaptureEffect());
     return;
   }
@@ -2283,8 +2445,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateElementCaptureEffect() {
   CHECK(context_.current.clip);
   CHECK(context_.current.transform);
   EffectPaintPropertyNode::State state;
-  state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
-  state.direct_compositing_reasons = CompositingReason::kElementCapture;
+  state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+  state.is_in_drawable_canvas_subtree = context_.is_in_drawable_canvas_subtree;
+  state.direct_compositing_reasons = {CompositingReason::kElementCapture};
   state.local_transform_space = context_.current.transform;
   state.output_clip = context_.current.clip;
   state.restriction_target_id = *element->GetRestrictionTargetId();
@@ -2303,7 +2466,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionScopeRootEffect() {
 
     if (transition) {
       EffectPaintPropertyNode::State state;
-      state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
+      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+      state.is_in_drawable_canvas_subtree =
+          context_.is_in_drawable_canvas_subtree;
       state.local_transform_space = context_.current.transform;
       state.output_clip = context_.current.clip;
       state.compositor_element_id = CompositorElementIdFromUniqueObjectId(
@@ -2313,9 +2478,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionScopeRootEffect() {
         state.view_transition_element_resource_id =
             layer->ViewTransitionResourceId();
         // TODO(vmpstr): This may not be necessary for subframe layers.
-        if (RuntimeEnabledFeatures::
-                ViewTransitionHoistBackdropFilterEffectEnabled() &&
-            transition->IsCapturing()) {
+        if (transition->IsCapturing()) {
           PopulateBackdropFilterIfNeeded(
               state, /*mask_compositor_element_id=*/CompositorElementId());
         }
@@ -2353,8 +2516,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionEffect() {
             ->SelfOrAncestorParticipatesInViewTransition();
 
     const bool needs_view_transition_effect =
-        full_context_.direct_compositing_reasons &
-        CompositingReason::kViewTransitionElement;
+        full_context_.direct_compositing_reasons.Has(
+            CompositingReason::kViewTransitionElement);
 
     if (needs_view_transition_effect) {
       auto* transition =
@@ -2362,9 +2525,11 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionEffect() {
       DCHECK(transition);
 
       EffectPaintPropertyNode::State state;
-      state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
-      state.direct_compositing_reasons =
-          CompositingReason::kViewTransitionElement;
+      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+      state.is_in_drawable_canvas_subtree =
+          context_.is_in_drawable_canvas_subtree;
+      state.direct_compositing_reasons = {
+          CompositingReason::kViewTransitionElement};
       state.local_transform_space = context_.current.transform;
       state.output_clip = context_.current.clip;
       state.compositor_element_id = CompositorElementIdFromUniqueObjectId(
@@ -2375,9 +2540,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionEffect() {
 
       CompositorFilterOperations operations;
       SkPath bounds;
-      if (RuntimeEnabledFeatures::
-              ViewTransitionHoistBackdropFilterEffectEnabled() &&
-          transition->IsCapturing()) {
+      if (transition->IsCapturing()) {
         PopulateBackdropFilterIfNeeded(
             state, /*mask_compositor_element_id=*/CompositorElementId());
       }
@@ -2423,8 +2586,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionEffect() {
 
 void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionClip() {
   if (NeedsPaintPropertyUpdate()) {
-    if (full_context_.direct_compositing_reasons &
-        CompositingReason::kViewTransitionElement) {
+    if (full_context_.direct_compositing_reasons.Has(
+            CompositingReason::kViewTransitionElement)) {
       auto* transition =
           ViewTransitionUtils::TransitionForParticipantOrScope(object_);
       DCHECK(transition);
@@ -2465,9 +2628,10 @@ static bool IsClipPathDescendant(const LayoutObject& object) {
 
 static bool NeedsFilter(const LayoutObject& object,
                         const PaintPropertyTreeBuilderContext& full_context) {
-  if (full_context.direct_compositing_reasons &
-      CompositingReason::kDirectReasonsForFilterProperty)
+  if (full_context.direct_compositing_reasons.HasAny(
+          CompositingReasonCombos::kDirectReasonsForFilterProperty)) {
     return true;
+  }
 
   if (object.IsBoxModelObject() &&
       To<LayoutBoxModelObject>(object).HasLayer()) {
@@ -2525,21 +2689,25 @@ static void UpdateFilterEffect(
 
 void FragmentPaintPropertyTreeBuilder::UpdateFilter() {
   DCHECK(properties_);
+  bool was_tainted = properties_->Filter() && properties_->Filter()->Filter() &&
+                     properties_->Filter()->Filter()->OriginTainted();
   if (NeedsPaintPropertyUpdate()) {
     if (NeedsFilter(object_, full_context_)) {
       EffectPaintPropertyNode::State state;
-      state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
+      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+      state.is_in_drawable_canvas_subtree =
+          context_.is_in_drawable_canvas_subtree;
       state.local_transform_space = context_.current.transform;
       EffectPaintPropertyNode::FilterInfo filter_info;
       UpdateFilterEffect(object_, properties_->Filter(), filter_info);
+      bool is_filter_tainted = filter_info.operations.OriginTainted();
       bool is_filter_disallowed =
-          RuntimeEnabledFeatures::CanvasDrawElementEnabled(
-              object_.GetDocument().GetExecutionContext()) &&
-          object_.IsInCanvasSubtree() && filter_info.operations.OriginTainted();
+          state.is_in_drawable_canvas_subtree && is_filter_tainted;
       if (!(filter_info.operations.IsEmpty() || is_filter_disallowed)) {
         state.filter_info =
             std::make_unique<EffectPaintPropertyNode::FilterInfo>(
                 std::move(filter_info));
+        state.is_in_tainted_subtree |= is_filter_tainted;
       }
 
       // The CSS filter spec didn't specify how filters interact with overflow
@@ -2564,15 +2732,15 @@ void FragmentPaintPropertyTreeBuilder::UpdateFilter() {
       // We may begin to composite our subtree prior to an animation starts,
       // but a compositor element ID is only needed when an animation is
       // current.
-      state.direct_compositing_reasons =
-          full_context_.direct_compositing_reasons &
-          CompositingReason::kDirectReasonsForFilterProperty;
+      state.direct_compositing_reasons = base::Intersection(
+          full_context_.direct_compositing_reasons,
+          CompositingReasonCombos::kDirectReasonsForFilterProperty);
 
       // If a filter node exists, add an additional direct compositing reason
       // for 3d transforms and will-change:transform to ensure it is composited.
-      state.direct_compositing_reasons |=
-          (full_context_.direct_compositing_reasons &
-           CompositingReason::kAdditionalEffectCompositingTrigger);
+      state.direct_compositing_reasons.PutAll(base::Intersection(
+          full_context_.direct_compositing_reasons,
+          CompositingReasonCombos::kAdditionalEffectCompositingTrigger));
 
       state.compositor_element_id =
           GetCompositorElementId(CompositorElementIdNamespace::kEffectFilter);
@@ -2600,13 +2768,24 @@ void FragmentPaintPropertyTreeBuilder::UpdateFilter() {
     }
   }
 
+  bool is_tainted = false;
   if (properties_->Filter()) {
     context_.current_effect = properties_->Filter();
     if (const auto* input_clip = properties_->PixelMovingFilterClipExpander()) {
       context_.current.clip = input_clip;
     }
+    if (auto* filter_ops = properties_->Filter()->Filter()) {
+      if (filter_ops->OriginTainted()) {
+        is_tainted = true;
+        context_.is_in_tainted_subtree = true;
+      }
+    }
   } else {
     DCHECK(!properties_->PixelMovingFilterClipExpander());
+  }
+  if (was_tainted != is_tainted) {
+    full_context_.force_subtree_update_reasons |=
+        PaintPropertyTreeBuilderContext::kSubtreeUpdateIsolationPiercing;
   }
 }
 
@@ -2732,10 +2911,11 @@ void FragmentPaintPropertyTreeBuilder::UpdateClipPathClip() {
           // TODO(crbug.com/337191311): The optimization breaks
           // view-transition if the bounding box of clip-path is larger than
           // the contents.
-          if (!(full_context_.direct_compositing_reasons &
-                (CompositingReason::kViewTransitionElement |
-                 CompositingReason::
-                     kViewTransitionElementDescendantWithClipPath))) {
+          CompositingReasons view_transition_reasons{
+              CompositingReason::kViewTransitionElement,
+              CompositingReason::kViewTransitionElementDescendantWithClipPath};
+          if (!full_context_.direct_compositing_reasons.HasAny(
+                  view_transition_reasons)) {
             rrect = PathToRRect(*path);
           }
           ClipPaintPropertyNode::State state(
@@ -2937,6 +3117,44 @@ void FragmentPaintPropertyTreeBuilder::UpdateOverflowControlsClip() {
 
   // We don't walk into custom scrollbars in PrePaintTreeWalk because
   // LayoutObjects under custom scrollbars don't support paint properties.
+}
+
+static bool NeedsLineClampFloatClip(const LayoutObject& object,
+                                    PrePaintInfo* pre_paint_info) {
+  if (!object.IsFloating()) [[likely]] {
+    return false;
+  }
+
+  const PhysicalBoxFragment* fragment;
+  if (pre_paint_info && pre_paint_info->box_fragment) {
+    fragment = pre_paint_info->box_fragment;
+  } else {
+    fragment = To<LayoutBox>(object).GetPhysicalFragment(0);
+  }
+
+  DCHECK(fragment);
+  return !fragment->IsHiddenForPaint() && fragment->IsLineClampClippedFloat();
+}
+
+void FragmentPaintPropertyTreeBuilder::UpdateLineClampFloatClip() {
+  DCHECK(properties_);
+
+  if (NeedsPaintPropertyUpdate()) {
+    if (NeedsLineClampFloatClip(object_, pre_paint_info_)) {
+      DCHECK(context_.current.line_clamp_float_clip_state);
+      const auto& state = *context_.current.line_clamp_float_clip_state;
+      OnUpdateClip(properties_->UpdateLineClampFloatClip(
+          *context_.current.clip,
+          ClipPaintPropertyNode::State(*state.transform, gfx::RectF(state.rect),
+                                       ToSnappedClipRect(state.rect))));
+    } else {
+      OnClearClip(properties_->ClearLineClampFloatClip());
+    }
+  }
+
+  if (properties_->LineClampFloatClip()) {
+    context_.current.clip = properties_->LineClampFloatClip();
+  }
 }
 
 static bool NeedsBackgroundClip(const LayoutObject& object) {
@@ -3206,8 +3424,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateOverflowClip() {
             pseudo_element->UltimateOriginatingElement()
                     .GetOverscrollContainer()
                     ->GetComputedStyle()
-                    ->InternalOverscrollArea() ==
-                EInternalOverscrollArea::kOverlay);
+                    ->EffectiveOverscrollContainerType() ==
+                EOverscrollContainerType::kOverlay);
       }
     } else {
       OnClearClip(properties_->ClearOverflowClip());
@@ -3304,19 +3522,19 @@ void FragmentPaintPropertyTreeBuilder::UpdateReplacedContentTransform() {
   }
 }
 
-MainThreadScrollingReasons
+cc::MainThreadRepaintReasons
 FragmentPaintPropertyTreeBuilder::GetMainThreadRepaintReasonsForScroll(
     bool user_scrollable) const {
   DCHECK(IsA<LayoutBox>(object_));
   auto* scrollable_area = To<LayoutBox>(object_).GetScrollableArea();
   DCHECK(scrollable_area);
-  MainThreadScrollingReasons reasons = 0;
+  cc::MainThreadRepaintReasons reasons;
   if (full_context_.requires_main_thread_for_background_attachment_fixed) {
-    reasons |=
-        cc::MainThreadScrollingReason::kHasBackgroundAttachmentFixedObjects;
+    reasons.Put(
+        cc::MainThreadRepaintReason::kHasBackgroundAttachmentFixedObjects);
   }
   if (scrollable_area->BackgroundNeedsRepaintOnScroll()) {
-    reasons |= cc::MainThreadScrollingReason::kBackgroundNeedsRepaintOnScroll;
+    reasons.Put(cc::MainThreadRepaintReason::kBackgroundNeedsRepaintOnScroll);
   }
   // Use main-thread scrolling if the scroller is not user scrollable
   // because the cull rect is not expanded (see CanExpandForScroll in
@@ -3327,9 +3545,8 @@ FragmentPaintPropertyTreeBuilder::GetMainThreadRepaintReasonsForScroll(
   // will still time out, which will need investigating if we want to improve
   // scroll performance of non-user-scrollable scrollers.
   if (!user_scrollable) {
-    reasons |= cc::MainThreadScrollingReason::kPreferNonCompositedScrolling;
+    reasons.Put(cc::MainThreadRepaintReason::kPreferNonCompositedScrolling);
   }
-  DCHECK(cc::MainThreadScrollingReason::AreRepaintReasons(reasons));
   return reasons;
 }
 
@@ -3351,8 +3568,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateContentTranslation() {
     OverscrollAreaTracker* overscroll_area_tracker =
         overscroll_container->GetOverscrollAreaTracker();
     if (!overscroll_area_tracker ||
-        overscroll_container->GetLayoutBox()->InternalOverscrollArea() !=
-            EInternalOverscrollArea::kAuto) {
+        !overscroll_container->GetLayoutBox()
+             ->IsContentMovingOverscrollContainer()) {
       OnClearTransform(properties_->ClearContentTranslation());
       return;
     }
@@ -3411,8 +3628,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateScrollAndScrollTranslation() {
             pseudo_element->UltimateOriginatingElement()
                     .GetOverscrollContainer()
                     ->GetComputedStyle()
-                    ->InternalOverscrollArea() ==
-                EInternalOverscrollArea::kOverlay);
+                    ->EffectiveOverscrollContainerType() ==
+                EOverscrollContainerType::kOverlay);
       }
       object_.GetFrameView()->AddScrollableAreaWithScrollNode(
           *To<LayoutBox>(object_).GetScrollableArea());
@@ -3583,15 +3800,17 @@ void FragmentPaintPropertyTreeBuilder::UpdateOverflowControlEffects() {
 
     if (needs_effect_node) {
       EffectPaintPropertyNode::State effect_state;
-      effect_state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
+      effect_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+      effect_state.is_in_drawable_canvas_subtree =
+          context_.is_in_drawable_canvas_subtree;
       effect_state.local_transform_space = context_.current.transform;
       effect_state.output_clip = output_clip;
       effect_state.compositor_element_id =
           scrollable_area->GetScrollbarElementId(orientation);
 
-      if (scrollbar_is_overlay && !effect_state.is_in_canvas_subtree) {
-        effect_state.direct_compositing_reasons =
-            CompositingReason::kActiveOpacityAnimation;
+      if (scrollbar_is_overlay && !effect_state.is_in_drawable_canvas_subtree) {
+        effect_state.direct_compositing_reasons = {
+            CompositingReason::kActiveOpacityAnimation};
       }
 
       const EffectPaintPropertyNodeOrAlias* parent =
@@ -3629,7 +3848,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateOverflowControlEffects() {
     // transition, for the same reason as explained above. Scroll corners
     // are only painted for non-overlay scrollbars.
     EffectPaintPropertyNode::State effect_state;
-    effect_state.is_in_canvas_subtree = context_.is_in_canvas_subtree;
+    effect_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
+    effect_state.is_in_drawable_canvas_subtree =
+        context_.is_in_drawable_canvas_subtree;
     effect_state.local_transform_space = context_.current.transform;
     effect_state.output_clip = output_clip;
     effect_state.compositor_element_id =
@@ -3658,9 +3879,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateScrollTranslation() {
   state.flattens_inherited_transform =
       context_.should_flatten_inherited_transform;
   state.rendering_context_id = context_.rendering_context_id;
-  state.direct_compositing_reasons =
-      full_context_.direct_compositing_reasons &
-      CompositingReason::kDirectReasonsForScrollTranslationProperty;
+  state.direct_compositing_reasons = base::Intersection(
+      full_context_.direct_compositing_reasons,
+      CompositingReasonCombos::kDirectReasonsForScrollTranslationProperty);
   state.scroll = properties_->Scroll();
 
   // The scroll translation node always inherits backface visibility, which
@@ -3885,7 +4106,7 @@ void FragmentPaintPropertyTreeBuilder::UpdatePaintOffset() {
               DynamicTo<ViewTransitionTransitionElement>(object_.GetNode())) {
         auto* scope = DynamicTo<LayoutBox>(
             transition_element->UltimateOriginatingElement().GetLayoutObject());
-        LayoutBlock* containing_block = object_.ContainingBlock();
+        LayoutBox* containing_block = object_.ContainingBlock();
         if (scope && containing_block == scope) {
           // Undo the scroll origin offset that was applied during
           // UpdateScrollAndScrollTranslation().
@@ -3928,7 +4149,7 @@ void FragmentPaintPropertyTreeBuilder::SetNeedsPaintPropertyUpdateIfNeeded() {
     // clip-path on LayoutInline.
     if (object_.IsLayoutInline() &&
         object_.ShouldCheckLayoutForPaintInvalidation() &&
-        object_.HasClipPath()) {
+        (object_.HasClipPath() || object_.CanvasForDrawingLayoutObject())) {
       object_.GetMutableForPainting().SetOnlyThisNeedsPaintPropertyUpdate();
     }
 
@@ -3938,6 +4159,8 @@ void FragmentPaintPropertyTreeBuilder::SetNeedsPaintPropertyUpdateIfNeeded() {
   const LayoutBox& box = To<LayoutBox>(object_);
 
   if (box.IsLayoutReplaced() &&
+      (!RuntimeEnabledFeatures::PrePaintBoxInvalidatorUsesFragmentsEnabled() ||
+       box.HavePhysicalFragmentsChanged()) &&
       box.PreviousPhysicalContentBoxRect() != box.PhysicalContentBoxRect()) {
     box.GetMutableForPainting().SetOnlyThisNeedsPaintPropertyUpdate();
     if (box.IsLayoutEmbeddedContent()) {
@@ -3959,9 +4182,8 @@ void FragmentPaintPropertyTreeBuilder::SetNeedsPaintPropertyUpdateIfNeeded() {
   // If we reach FragmentPaintPropertyTreeBuilder for an object needing a
   // pending transform update, we need to go ahead and do a regular transform
   // update so that the context (e.g.,
-  // |translation_2d_to_layout_shift_root_delta|) is updated properly.
-  // See: ../paint/README.md#Transform-update-optimization for more on
-  // optimized transform updates
+  // |translation_2d_to_layout_shift_root_delta|) is updated properly. See:
+  // README.md#Property-tree-update-optimization
   if (object_.GetFrameView()->RemovePendingTransformUpdate(object_))
     object_.GetMutableForPainting().SetOnlyThisNeedsPaintPropertyUpdate();
   if (object_.GetFrameView()->RemovePendingOpacityUpdate(object_))
@@ -3977,7 +4199,7 @@ void FragmentPaintPropertyTreeBuilder::SetNeedsPaintPropertyUpdateIfNeeded() {
   if (NeedsOverflowClip(box) || NeedsInnerBorderRadiusClip(box) ||
       // The used value of CSS clip may depend on size of the box, e.g. for
       // clip: rect(auto auto auto -5px).
-      NeedsCssClip(box) ||
+      NeedsCssClip(box) || NeedsLineClampFloatClip(object_, pre_paint_info_) ||
       // Relative lengths (e.g., percentage values) in transform, perspective,
       // transform-origin, and perspective-origin can depend on the size of the
       // frame rect, so force a property update if it changes. TODO(pdr): We
@@ -3986,7 +4208,9 @@ void FragmentPaintPropertyTreeBuilder::SetNeedsPaintPropertyUpdateIfNeeded() {
       // CSS mask and clip-path comes with an implicit clip to the border box.
       box.HasMask() || box.HasClipPath() ||
       // Backdrop-filter's bounds use the border box rect.
-      !box.StyleRef().BackdropFilter().IsEmpty()) {
+      !box.StyleRef().BackdropFilter().IsEmpty() ||
+      // Canvas drawable elements cache box size and transform origin.
+      box.CanvasForDrawingLayoutObject()) {
     box.GetMutableForPainting().SetOnlyThisNeedsPaintPropertyUpdate();
   }
 
@@ -4000,7 +4224,7 @@ void FragmentPaintPropertyTreeBuilder::SetNeedsPaintPropertyUpdateIfNeeded() {
   if (RuntimeEnabledFeatures::CanvasDrawElementEnabled(
           object_.GetDocument().GetExecutionContext())) {
     const auto* canvas = DynamicTo<HTMLCanvasElement>(object_.GetNode());
-    if (canvas && canvas->layoutSubtree()) {
+    if (canvas && canvas->IsContentDrawable()) {
       // Invalidate the child's paint properties so that its cached
       // CanvasChildPaintState is updated with the new canvas size.
       for (LayoutObject* child = object_.SlowFirstChild(); child;
@@ -4121,9 +4345,11 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
   // and effect nodes to isolate the unbounded element in its own coordinate
   // space and render surface.
   bool is_unbounded_active = false;
-  if (auto* html_element = DynamicTo<HTMLElement>(object_.GetNode());
-      html_element && html_element->IsUnboundedElementActive()) {
+  if (object_.StyleRef().IsUnboundedElementActive()) {
     DCHECK(RuntimeEnabledFeatures::UnboundedElementEnabled());
+    auto* html_element = DynamicTo<HTMLElement>(object_.GetNode());
+    DCHECK(!html_element || object_.StyleRef().IsUnboundedElementActive() ==
+                                html_element->IsUnboundedElementActive());
     context_.current.clip = &ClipPaintPropertyNode::Root();
     is_unbounded_active = true;
   }
@@ -4148,9 +4374,9 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
 #endif
 
   if (properties_) {
-    if (full_context_.direct_compositing_reasons &
-        CompositingReason::kCanvasChild) {
-      context_.is_in_canvas_subtree = true;
+    if (full_context_.direct_compositing_reasons.Has(
+            CompositingReason::kCanvasChild)) {
+      context_.is_in_drawable_canvas_subtree = true;
     }
     UpdateStickyTranslation(sticky_offset);
     UpdateAnchorPositionScrollTranslation();
@@ -4158,6 +4384,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
       // TODO(crbug.com/1278452): Merge SVG handling into the primary codepath.
       UpdateTransformForSVGChild(full_context_.direct_compositing_reasons);
     } else {
+      UpdateElementCanvasTransform();
+      UpdateElementCanvasClip();
       UpdateTranslate();
       UpdateRotate();
       UpdateScale();
@@ -4174,6 +4402,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
     UpdateCssClip();
     UpdateFilter();
     UpdateOverflowControlsClip();
+    UpdateLineClampFloatClip();
     UpdateBackgroundClip();
   } else if (!object_.IsAnonymous()) {
     // 3D rendering contexts follow the DOM ancestor chain, so
@@ -4183,6 +4412,33 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
   }
   UpdateLocalBorderBoxContext();
   UpdateLayoutShiftRootChanged(IsLayoutShiftRoot(object_, fragment_data_));
+
+  // Update `line_clamp_float_clip_state`.
+  if (IsA<LayoutBlockFlow>(object_) &&
+      RuntimeEnabledFeatures::CSSLineClampEnabled()) {
+    if (object_.StyleRef().HasLineClamp()) {
+      // Floats inside a line-clamp container are clipped to the container's
+      // block-end content line, so we make the clip rect infinite in all other
+      // directions.
+      PhysicalRect content_rect = BoxFragment().ContentRect();
+      content_rect.offset += context_.current.paint_offset;
+      PhysicalRect clip_rect(InfiniteIntRect());
+      if (object_.StyleRef().IsHorizontalWritingMode()) {
+        clip_rect.ShiftBottomEdgeTo(content_rect.Bottom());
+      } else if (object_.StyleRef().IsFlippedBlocksWritingMode()) {
+        clip_rect.ShiftLeftEdgeTo(content_rect.X());
+      } else {
+        clip_rect.ShiftRightEdgeTo(content_rect.Right());
+      }
+      DCHECK(context_.current.transform);
+      context_.current.line_clamp_float_clip_state.emplace(
+          *context_.current.transform, clip_rect);
+      full_context_.force_subtree_update_reasons |=
+          PaintPropertyTreeBuilderContext::kSubtreeUpdateIsolationBlocked;
+    } else if (To<LayoutBlockFlow>(object_).CreatesNewFormattingContext()) {
+      context_.current.line_clamp_float_clip_state.reset();
+    }
+  }
 
   // For LayoutView, additional_offset_to_layout_shift_root_delta applies to
   // neither itself nor descendants. For other layout shift roots, we clear the
@@ -4293,9 +4549,7 @@ void FragmentPaintPropertyTreeBuilder::PopulateBackdropFilterIfNeeded(
   }
   if (!operations.IsEmpty()) {
     bool is_filter_disallowed =
-        RuntimeEnabledFeatures::CanvasDrawElementEnabled(
-            object_.GetDocument().GetExecutionContext()) &&
-        object_.IsInCanvasSubtree() && operations.OriginTainted();
+        state.is_in_drawable_canvas_subtree && operations.OriginTainted();
     if (!is_filter_disallowed) {
       state.backdrop_filter_info =
           base::WrapUnique(new EffectPaintPropertyNode::BackdropFilterInfo{
@@ -4314,6 +4568,8 @@ void PaintPropertyTreeBuilder::InitPaintProperties() {
                                    context_.painting_layer) ||
        NeedsStickyTranslation(object_) ||
        NeedsAnchorPositionScrollTranslation(object_) ||
+       NeedsElementCanvasTransform(object_) ||
+       NeedsElementCanvasClip(object_) ||
        NeedsTranslate(object_, context_.direct_compositing_reasons) ||
        NeedsRotate(object_, context_.direct_compositing_reasons) ||
        NeedsScale(object_, context_.direct_compositing_reasons) ||
@@ -4330,7 +4586,8 @@ void PaintPropertyTreeBuilder::InitPaintProperties() {
        NeedsOverflowClip(object_) || NeedsPerspective(object_) ||
        NeedsReplacedContentTransform(object_) ||
        NeedsScrollAndScrollTranslation(object_,
-                                       context_.direct_compositing_reasons));
+                                       context_.direct_compositing_reasons) ||
+       NeedsLineClampFloatClip(object_, pre_paint_info_));
 
   // If the object is a text, none of the above function should return true.
   DCHECK(!needs_paint_properties || !object_.IsText());
@@ -4501,15 +4758,15 @@ void PaintPropertyTreeBuilder::UpdateForSelf() {
   if (Platform::Current()->IsLowEndDevice()) {
     // Don't composite "trivial" 3D transforms such as translateZ(0).
     // These transforms still force comosited scrolling (see above).
-    context_.direct_compositing_reasons &=
-        ~CompositingReason::kTrivial3DTransform;
+    context_.direct_compositing_reasons.Remove(
+        CompositingReason::kTrivial3DTransform);
   }
 
   if (context_.fragment_context
           .self_or_ancestor_participates_in_view_transition &&
       object_.StyleRef().HasClipPath()) {
-    context_.direct_compositing_reasons |=
-        CompositingReason::kViewTransitionElementDescendantWithClipPath;
+    context_.direct_compositing_reasons.Put(
+        CompositingReason::kViewTransitionElementDescendantWithClipPath);
   }
 
   context_.was_layout_shift_root =
@@ -4630,6 +4887,13 @@ void PaintPropertyTreeBuilder::UpdateForChildren() {
           PaintPropertyChangeType::kUnchanged) {
     object_.GetFrameView()->SetIntersectionObservationState(
         LocalFrameView::kDesired);
+  }
+
+  if (const auto* canvas = DynamicTo<HTMLCanvasElement>(object_.GetNode())) {
+    if (canvas->IsContentDrawable() && object_.NeedsPaintPropertyUpdate()) {
+      context_.force_subtree_update_reasons |=
+          PaintPropertyTreeBuilderContext::kSubtreeUpdateIsolationPiercing;
+    }
   }
 
   if (is_isolated) {
@@ -4809,9 +5073,7 @@ void PaintPropertyTreeBuilder::IssueInvalidationsAfterUpdate() {
     // Elements under canvas can only be rendered with `drawElementImage` and
     // need to use regular paint invalidation to ensure js is notified of
     // invalidations.
-    if (RuntimeEnabledFeatures::CanvasDrawElementEnabled(
-            object_.GetDocument().GetExecutionContext()) &&
-        object_.IsInCanvasSubtree()) {
+    if (object_.IsInCanvasSubtree()) {
       context_.painting_layer->SetNeedsRepaint();
     }
     object_.GetFrameView()->SetPaintArtifactCompositorNeedsUpdate();
@@ -4863,9 +5125,7 @@ bool PaintPropertyTreeBuilder::CanDoDeferredTransformNodeUpdate(
   // Elements under canvas can only be rendered with `drawElementImage` and need
   // to use regular paint invalidation to ensure js is notified of
   // invalidations.
-  if (RuntimeEnabledFeatures::CanvasDrawElementEnabled(
-          object.GetDocument().GetExecutionContext()) &&
-      object.IsInCanvasSubtree()) {
+  if (object.IsInCanvasSubtree()) {
     return false;
   }
   return true;
@@ -4915,9 +5175,7 @@ bool PaintPropertyTreeBuilder::CanDoDeferredOpacityNodeUpdate(
   // Elements under canvas can only be rendered with `drawElementImage` and need
   // to use regular paint invalidation to ensure js is notified of
   // invalidations.
-  if (RuntimeEnabledFeatures::CanvasDrawElementEnabled(
-          object.GetDocument().GetExecutionContext()) &&
-      object.IsInCanvasSubtree()) {
+  if (object.IsInCanvasSubtree()) {
     return false;
   }
 

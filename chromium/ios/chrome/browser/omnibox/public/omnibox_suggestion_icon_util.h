@@ -31,6 +31,7 @@ enum class OmniboxSuggestionIconType {
 
   // Vivaldi
   kDirectMatch,
+  kVivaldiCalculator,
   // End Vivaldi
 
 };

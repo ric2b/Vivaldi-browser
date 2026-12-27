@@ -18,6 +18,7 @@ import static org.mockito.Mockito.when;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -30,6 +31,7 @@ import android.webkit.MimeTypeMap;
 
 import androidx.core.content.ContextCompat;
 
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -68,10 +70,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Tests logic in the SelectFileDialog class. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 @DisableFeatures({
     UiAndroidFeatures.DEPRECATED_EXTERNAL_PICKER_FUNCTION,
-    UiAndroidFeatures.SELECT_FILE_OPEN_DOCUMENT
 })
 @EnableFeatures({UiAndroidFeatures.DISABLE_PHOTO_PICKER_FOR_VIDEO_CAPTURE})
 public class SelectFileDialogTest {
@@ -81,6 +81,11 @@ public class SelectFileDialogTest {
     public final CallbackHelper mOnActionCallback = new CallbackHelper();
 
     @Mock FileUtils.Natives mFileUtilsMocks;
+
+    @Before
+    public void setUp() {
+        SelectFileDialog.clearActiveDialogsForTesting();
+    }
 
     private void runAllAsyncTasks() {
         RobolectricUtil.runAllBackgroundAndUi();
@@ -142,6 +147,9 @@ public class SelectFileDialogTest {
         private void resetFileSelectionAttempts() {
             mFileSelectionAborted = 0;
             mFileSelectionSuccess = 0;
+            // Clear that state here so the next selectFile() is not rejected as a concurrent
+            // request.
+            SelectFileDialog.clearActiveDialogsForTesting();
         }
     }
 
@@ -331,19 +339,70 @@ public class SelectFileDialogTest {
     }
 
     @Test
-    @EnableFeatures({UiAndroidFeatures.SELECT_FILE_OPEN_DOCUMENT})
     public void testFileSystemAccessOpenDocument() throws Exception {
         verifyFileSystemAccessIntent(Intent.ACTION_OPEN_DOCUMENT);
     }
 
     @Test
-    @EnableFeatures({UiAndroidFeatures.SELECT_FILE_OPEN_DOCUMENT})
     public void testFileSystemAccessCreateDocument() throws Exception {
         verifyFileSystemAccessIntent(Intent.ACTION_CREATE_DOCUMENT);
     }
 
+    private void verifyCreateDocumentIntent(
+            String[] fileTypes,
+            String suggestedName,
+            String expectedMimeType,
+            String expectedTitle) {
+        TestSelectFileDialog selectFileDialog = new TestSelectFileDialog(0);
+        WindowAndroid windowAndroid = Mockito.mock(WindowAndroid.class);
+
+        IntentArgumentMatcher intentArgumentMatcher =
+                new IntentArgumentMatcher(Intent.ACTION_CREATE_DOCUMENT);
+        Mockito.doAnswer(
+                        (invocation) -> {
+                            Intent intent = (Intent) invocation.getArguments()[0];
+                            assertEquals(expectedMimeType, intent.getType());
+                            assertEquals(expectedTitle, intent.getExtra(Intent.EXTRA_TITLE));
+                            assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE));
+                            return true;
+                        })
+                .when(windowAndroid)
+                .showIntent(
+                        ArgumentMatchers.argThat(intentArgumentMatcher),
+                        (WindowAndroid.IntentCallback) any(),
+                        anyInt());
+
+        selectFileDialog.selectFile(
+                Intent.ACTION_CREATE_DOCUMENT,
+                fileTypes,
+                /* capture= */ false,
+                /* multiple= */ false,
+                /* defaultDirectory= */ null,
+                suggestedName,
+                windowAndroid);
+    }
+
     @Test
-    @EnableFeatures({UiAndroidFeatures.SELECT_FILE_OPEN_DOCUMENT})
+    public void testCreateDocumentInfersMimeTypeFromSuggestedName() throws Exception {
+        ShadowMimeTypeMap shadowMimeTypeMap = Shadows.shadowOf(MimeTypeMap.getSingleton());
+        shadowMimeTypeMap.addExtensionMimeTypeMapping("webp", "image/webp");
+        shadowMimeTypeMap.addExtensionMimeTypeMapping("gz", "application/gzip");
+
+        verifyCreateDocumentIntent(new String[] {}, "images.webp", "image/webp", "images.webp");
+        verifyCreateDocumentIntent(new String[] {}, "my photo.webp", "image/webp", "my photo.webp");
+        verifyCreateDocumentIntent(
+                new String[] {}, "archive.tar.gz", "application/gzip", "archive.tar.gz");
+        verifyCreateDocumentIntent(
+                new String[] {".tar.gz"}, "archive.tar.gz", "application/gzip", "archive.tar.gz");
+        verifyCreateDocumentIntent(
+                new String[] {},
+                "archive.this_is_not_a_real_extension",
+                "application/octet-stream",
+                "archive.this_is_not_a_real_extension");
+        verifyCreateDocumentIntent(new String[] {}, "Makefile", "*/*", "Makefile");
+    }
+
+    @Test
     public void testFileSystemAccessOpenDocumentTree() throws Exception {
         verifyFileSystemAccessIntent(Intent.ACTION_OPEN_DOCUMENT_TREE);
     }
@@ -903,10 +962,12 @@ public class SelectFileDialogTest {
         shadowMimeTypeMap.addExtensionMimeTypeMapping("gif", "image/gif");
         shadowMimeTypeMap.addExtensionMimeTypeMapping("txt", "text/plain");
         shadowMimeTypeMap.addExtensionMimeTypeMapping("mpg", "video/mpeg");
+        shadowMimeTypeMap.addExtensionMimeTypeMapping("gz", "application/gzip");
 
         assertEquals("", SelectFileDialog.ensureMimeType(""));
         assertEquals("image/jpeg", SelectFileDialog.ensureMimeType(".jpg"));
         assertEquals("image/jpeg", SelectFileDialog.ensureMimeType("image/jpeg"));
+        assertEquals("application/gzip", SelectFileDialog.ensureMimeType(".tar.gz"));
         // Unknown extension, expect default response:
         assertEquals(
                 "application/octet-stream",
@@ -958,6 +1019,62 @@ public class SelectFileDialogTest {
         task.doInBackground();
         assertEquals("///storage/emulated/0/DCIM/Camera/IMG_0.jpg", task.mFilePaths[0].toString());
         assertEquals("///storage/emulated/0/DCIM/Camera/IMG_1.jpg", task.mFilePaths[1].toString());
+    }
+
+    @Test
+    public void testMultipleFileSelectorWithCaseVariantFileUris() {
+        SelectFileDialog selectFileDialog = new SelectFileDialog(0);
+        Uri[] filePathArray =
+                new Uri[] {
+                    Uri.parse("FILE:///storage/emulated/0/DCIM/Camera/IMG_0.jpg"),
+                    Uri.parse("File:///storage/emulated/0/DCIM/Camera/IMG_1.jpg")
+                };
+        SelectFileDialog.GetDisplayNameTask task =
+                selectFileDialog
+                .new GetDisplayNameTask(ContextUtils.getApplicationContext(), true, filePathArray);
+        task.doInBackground();
+        assertEquals("///storage/emulated/0/DCIM/Camera/IMG_0.jpg", task.mFilePaths[0].toString());
+        assertEquals("///storage/emulated/0/DCIM/Camera/IMG_1.jpg", task.mFilePaths[1].toString());
+    }
+
+    @Test
+    public void testMultipleFileSelectorWithCaseVariantAppDirUris() {
+        SelectFileDialog selectFileDialog = new SelectFileDialog(0);
+        File dataDir = ContextCompat.getDataDir(ContextUtils.getApplicationContext());
+        File appFile = new File(dataDir, "app_data.txt");
+        Uri[] filePathArray = new Uri[] {Uri.parse("FILE://" + appFile.getAbsolutePath())};
+        SelectFileDialog.GetDisplayNameTask task =
+                selectFileDialog
+                .new GetDisplayNameTask(ContextUtils.getApplicationContext(), true, filePathArray);
+        assertEquals(null, task.doInBackground());
+    }
+
+    @Test
+    @DisableFeatures({UiAndroidFeatures.CHECK_INTENT_CALLER_PERMISSION})
+    public void testIntentCompletedWithCaseVariantClipDataUri() {
+        TestSelectFileDialog selectFileDialog = new TestSelectFileDialog(0);
+        ClipData clipData =
+                ClipData.newUri(
+                        ContextUtils.getApplicationContext().getContentResolver(),
+                        "label",
+                        Uri.parse("FILE:///storage/emulated/0/DCIM/Camera/IMG_0.jpg"));
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setClipData(clipData);
+        selectFileDialog.onIntentCompleted(Activity.RESULT_OK, intent);
+        runAllAsyncTasks();
+        assertEquals(1, selectFileDialog.mFileSelectionSuccess);
+        assertEquals(0, selectFileDialog.mFileSelectionAborted);
+    }
+
+    @Test
+    @DisableFeatures({UiAndroidFeatures.CHECK_INTENT_CALLER_PERMISSION})
+    public void testIntentCompletedWithCaseVariantDataUri() {
+        TestSelectFileDialog selectFileDialog = new TestSelectFileDialog(0);
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("CONTENT://com.example.test/xyz"));
+        selectFileDialog.onIntentCompleted(Activity.RESULT_OK, intent);
+        runAllAsyncTasks();
+        assertEquals(1, selectFileDialog.mFileSelectionSuccess);
+        assertEquals(0, selectFileDialog.mFileSelectionAborted);
     }
 
     @Test
@@ -1217,6 +1334,11 @@ public class SelectFileDialogTest {
         assertEquals(
                 SelectFileDialog.convertToSupportedMimeTypes(Arrays.asList("image/gif", ".", "")),
                 Arrays.asList("image/gif"));
+
+        // Compound extension (.tar.gz) resolves to application/gzip.
+        assertEquals(
+                SelectFileDialog.convertToSupportedMimeTypes(Arrays.asList(".tar.gz")),
+                Arrays.asList("application/gzip"));
     }
 
     ContentResolver getMockContentResolver(String mimeType) {
@@ -1559,6 +1681,193 @@ public class SelectFileDialogTest {
                 /* defaultDirectory= */ null,
                 /* suggestedName= */ null,
                 windowAndroid);
+
+        runAllAsyncTasks();
+    }
+
+    @Test
+    public void testExternalPickerMediaMimeTypeDesktopDoesNotUsePhotoPicker() throws Exception {
+        DeviceInfo.setIsDesktopForTesting(true);
+        assertTrue(DeviceInfo.isDesktop());
+
+        TestSelectFileDialog selectFileDialog = new TestSelectFileDialog(0);
+        WindowAndroid windowAndroid = Mockito.mock(WindowAndroid.class);
+
+        // Mock camera intent resolution.
+        IntentArgumentMatcher imageCaptureIntentArgumentMatcher =
+                new IntentArgumentMatcher(MediaStore.ACTION_IMAGE_CAPTURE);
+        when(windowAndroid.canResolveActivity(
+                        ArgumentMatchers.argThat(imageCaptureIntentArgumentMatcher)))
+                .thenReturn(true);
+
+        // Setup WindowAndroid#showIntent to succeed and validate the chooser intent.
+        IntentArgumentMatcher chooserIntentArgumentMatcher =
+                new IntentArgumentMatcher(Intent.ACTION_CHOOSER);
+        Mockito.doAnswer(
+                        (invocation) -> {
+                            Intent chooserIntent = (Intent) invocation.getArguments()[0];
+                            Intent getContentIntent =
+                                    (Intent) chooserIntent.getExtra(Intent.EXTRA_INTENT);
+                            assertEquals("*/*", getContentIntent.getType());
+                            String[] mimeTypes =
+                                    (String[]) getContentIntent.getExtra(Intent.EXTRA_MIME_TYPES);
+                            assertArrayEquals(
+                                    new String[] {"image/*", "type/nonexistent"}, mimeTypes);
+                            // On desktop, EXTRA_INITIAL_INTENTS should be null or empty.
+                            assertFalse(chooserIntent.hasExtra(Intent.EXTRA_INITIAL_INTENTS));
+                            return true;
+                        })
+                .when(windowAndroid)
+                .showIntent(
+                        ArgumentMatchers.argThat(chooserIntentArgumentMatcher),
+                        (WindowAndroid.IntentCallback) any(),
+                        anyInt());
+
+        selectFileDialog.selectFile(
+                Intent.ACTION_GET_CONTENT,
+                new String[] {"image/*"},
+                /* capture= */ false,
+                /* multiple= */ false,
+                /* defaultDirectory= */ null,
+                /* suggestedName= */ null,
+                windowAndroid);
+
+        // On desktop, redundant camera/audio permissions should not be requested.
+        Mockito.verify(windowAndroid, Mockito.never()).requestPermissions(any(), any());
+
+        runAllAsyncTasks();
+    }
+
+    @Test
+    public void testSelectFileBlockedByDelegate() throws Exception {
+        TestSelectFileDialog selectFileDialog = new TestSelectFileDialog(0);
+        WindowAndroid windowAndroid = Mockito.mock(WindowAndroid.class);
+
+        PhotoPickerDelegate delegate = Mockito.mock(PhotoPickerDelegate.class);
+        when(delegate.shouldBlockFilePicker(windowAndroid)).thenReturn(true);
+        SelectFileDialog.setPhotoPickerDelegateForTesting(delegate);
+
+        int callCount = mOnActionCallback.getCallCount();
+        selectFileDialog.selectFile(
+                Intent.ACTION_GET_CONTENT,
+                new String[] {"image/*"},
+                /* capture= */ false,
+                /* multiple= */ false,
+                /* defaultDirectory= */ null,
+                /* suggestedName= */ null,
+                windowAndroid);
+        mOnActionCallback.waitForCallback(callCount, 1);
+        assertEquals(0, selectFileDialog.mFileSelectionSuccess);
+        assertEquals(1, selectFileDialog.mFileSelectionAborted);
+        Mockito.verify(windowAndroid, Mockito.never())
+                .showIntent(any(Intent.class), any(), anyInt());
+    }
+
+    @Test
+    public void testIsSelectingFile() {
+        WindowAndroid window1 = Mockito.mock(WindowAndroid.class);
+        WindowAndroid window2 = Mockito.mock(WindowAndroid.class);
+
+        assertFalse(SelectFileDialog.isSelectingFile(window1));
+        assertFalse(SelectFileDialog.isSelectingFile(window2));
+
+        // Setup WindowAndroid#showIntent to succeed, so that the dialog stays active while it is
+        // waiting for the result of the chooser intent.
+        IntentArgumentMatcher chooserIntentArgumentMatcher =
+                new IntentArgumentMatcher(Intent.ACTION_CHOOSER);
+        doReturn(true)
+                .when(window1)
+                .showIntent(
+                        ArgumentMatchers.argThat(chooserIntentArgumentMatcher),
+                        (WindowAndroid.IntentCallback) any(),
+                        anyInt());
+
+        // Note: This intentionally uses SelectFileDialog (as opposed to TestSelectFileDialog),
+        // because the test subclass stubs out the onFile*Selected functions, which is where the
+        // dialog unregisters itself as active.
+        SelectFileDialog dialog = new SelectFileDialog(0);
+        dialog.selectFile(
+                Intent.ACTION_GET_CONTENT,
+                new String[] {"text/plain"},
+                /* capture= */ false,
+                /* multiple= */ false,
+                /* defaultDirectory= */ null,
+                /* suggestedName= */ null,
+                window1);
+
+        assertTrue(SelectFileDialog.isSelectingFile(window1));
+        assertFalse(SelectFileDialog.isSelectingFile(window2));
+
+        // Simulate the user dismissing the picker without selecting a file.
+        dialog.onIntentCompleted(Activity.RESULT_CANCELED, null);
+        assertFalse(SelectFileDialog.isSelectingFile(window1));
+        assertFalse(SelectFileDialog.isSelectingFile(window2));
+
+        runAllAsyncTasks();
+    }
+
+    @Test
+    public void testSelectFileBlockedWhenAlreadySelectingFile() {
+        WindowAndroid window = Mockito.mock(WindowAndroid.class);
+        IntentArgumentMatcher chooserIntentArgumentMatcher =
+                new IntentArgumentMatcher(Intent.ACTION_CHOOSER);
+        doReturn(true)
+                .when(window)
+                .showIntent(
+                        ArgumentMatchers.argThat(chooserIntentArgumentMatcher),
+                        (WindowAndroid.IntentCallback) any(),
+                        anyInt());
+
+        SelectFileDialog dialog1 = new SelectFileDialog(0);
+        dialog1.selectFile(
+                Intent.ACTION_GET_CONTENT,
+                new String[] {"text/plain"},
+                /* capture= */ false,
+                /* multiple= */ false,
+                /* defaultDirectory= */ null,
+                /* suggestedName= */ null,
+                window);
+
+        assertTrue(SelectFileDialog.isSelectingFile(window));
+
+        // Second attempt to open a file dialog on the same window while dialog1 is active.
+        TestSelectFileDialog dialog2 = new TestSelectFileDialog(0);
+        dialog2.selectFile(
+                Intent.ACTION_GET_CONTENT,
+                new String[] {"text/plain"},
+                /* capture= */ false,
+                /* multiple= */ false,
+                /* defaultDirectory= */ null,
+                /* suggestedName= */ null,
+                window);
+
+        // Second dialog is immediately aborted without showing a second intent.
+        assertEquals(0, dialog2.mFileSelectionSuccess);
+        assertEquals(1, dialog2.mFileSelectionAborted);
+        Mockito.verify(window, Mockito.times(1))
+                .showIntent(any(Intent.class), (WindowAndroid.IntentCallback) any(), anyInt());
+
+        // The rejected request must not release the window: dialog1 is still showing, so further
+        // requests (including the Ctrl+O shortcut, which consults isSelectingFile()) stay blocked.
+        assertTrue(SelectFileDialog.isSelectingFile(window));
+
+        dialog1.onIntentCompleted(Activity.RESULT_CANCELED, null);
+        assertFalse(SelectFileDialog.isSelectingFile(window));
+
+        // Once the window is free again, a new request proceeds normally.
+        TestSelectFileDialog dialog3 = new TestSelectFileDialog(0);
+        dialog3.selectFile(
+                Intent.ACTION_GET_CONTENT,
+                new String[] {"text/plain"},
+                /* capture= */ false,
+                /* multiple= */ false,
+                /* defaultDirectory= */ null,
+                /* suggestedName= */ null,
+                window);
+        assertEquals(0, dialog3.mFileSelectionAborted);
+        assertTrue(SelectFileDialog.isSelectingFile(window));
+        Mockito.verify(window, Mockito.times(2))
+                .showIntent(any(Intent.class), (WindowAndroid.IntentCallback) any(), anyInt());
 
         runAllAsyncTasks();
     }

@@ -91,6 +91,8 @@ constexpr APIPermissionInfo::InitInfo permissions_to_register[] = {
      APIPermissionInfo::kFlagDoesNotRequireManagedSessionFullLoginWarning},
     {APIPermissionID::kEnterprisePlatformKeys, "enterprise.platformKeys",
      APIPermissionInfo::kFlagDoesNotRequireManagedSessionFullLoginWarning},
+    {APIPermissionID::kEnterpriseWebrtc, "enterprise.webrtc",
+     APIPermissionInfo::kFlagDoesNotRequireManagedSessionFullLoginWarning},
     {APIPermissionID::kFavicon, "favicon"},
     {APIPermissionID::kFileBrowserHandler, "fileBrowserHandler",
      APIPermissionInfo::kFlagCannotBeOptional |
@@ -165,13 +167,9 @@ constexpr APIPermissionInfo::InitInfo permissions_to_register[] = {
      APIPermissionInfo::kFlagCannotBeOptional},
     {APIPermissionID::kEnterpriseReportingPrivate,
      "enterprise.reportingPrivate", APIPermissionInfo::kFlagCannotBeOptional},
-    {APIPermissionID::kFileManagerPrivate, "fileManagerPrivate",
-     APIPermissionInfo::kFlagCannotBeOptional},
     {APIPermissionID::kImageLoaderPrivate, "imageLoaderPrivate",
      APIPermissionInfo::kFlagCannotBeOptional},
     {APIPermissionID::kImageWriterPrivate, "imageWriterPrivate",
-     APIPermissionInfo::kFlagCannotBeOptional},
-    {APIPermissionID::kInputMethodPrivate, "inputMethodPrivate",
      APIPermissionInfo::kFlagCannotBeOptional},
     {APIPermissionID::kLanguageSettingsPrivate, "languageSettingsPrivate",
      APIPermissionInfo::kFlagCannotBeOptional},
@@ -217,10 +215,6 @@ constexpr APIPermissionInfo::InitInfo permissions_to_register[] = {
      APIPermissionInfo::kFlagImpliesFullURLAccess},
     {APIPermissionID::kTabCaptureForTab, "tabCaptureForTab",
      APIPermissionInfo::kFlagInternal},
-
-    // Platform-app permissions.
-    {APIPermissionID::kFileSystemProvider, "fileSystemProvider",
-     APIPermissionInfo::kFlagDoesNotRequireManagedSessionFullLoginWarning},
 
     // Settings override permissions.
     {APIPermissionID::kHomepage, "homepage",

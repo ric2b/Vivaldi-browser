@@ -120,6 +120,10 @@ bool RenderWidgetHostDelegate::GetResizable() {
 #endif
 }
 
+bool RenderWidgetHostDelegate::GetIsAlwaysOnTop() {
+  return false;
+}
+
 gfx::Rect RenderWidgetHostDelegate::GetWindowsControlsOverlayRect() const {
   return gfx::Rect();
 }
@@ -182,6 +186,11 @@ ukm::SourceId RenderWidgetHostDelegate::GetCurrentPageUkmSourceId() {
 
 bool RenderWidgetHostDelegate::IsShowingContextMenuOnPage() const {
   return false;
+}
+
+gfx::Rect RenderWidgetHostDelegate::ConstrainPopupBounds(
+    const gfx::Rect& bounds) {
+  return bounds;
 }
 
 int RenderWidgetHostDelegate::GetVirtualKeyboardResizeHeight() {

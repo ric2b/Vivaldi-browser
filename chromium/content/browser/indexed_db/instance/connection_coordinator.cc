@@ -32,7 +32,6 @@
 #include "base/trace_event/trace_event.h"
 #include "components/services/storage/indexed_db/locks/partitioned_lock.h"
 #include "components/services/storage/indexed_db/locks/partitioned_lock_manager.h"
-#include "components/services/storage/privileged/mojom/indexed_db_client_state_checker.mojom.h"
 #include "content/browser/indexed_db/indexed_db_data_loss_info.h"
 #include "content/browser/indexed_db/indexed_db_database_error.h"
 #include "content/browser/indexed_db/indexed_db_reporting.h"
@@ -199,7 +198,7 @@ class ConnectionCoordinator::OpenRequest
     // a queue of outstanding lock requests to contend with.
     lock_receiver_.SetUserData(
         LockRequestData::kKey,
-        std::make_unique<LockRequestData>(pending_->client_token,
+        std::make_unique<LockRequestData>(pending_->client_token(),
                                           /*scheduling_priority=*/0));
   }
 
@@ -289,12 +288,12 @@ class ConnectionCoordinator::OpenRequest
          new_version == IndexedDBDatabaseMetadata::NO_VERSION)) {
       Log(DatabaseConnectionOpenResult::kSuccessDirectOpen,
           bucket_context_->GetHistogramSuffix());
-      if (pending_->request_shared_connection && db_->ConnectionCount() > 0) {
+      if (pending_->request_shared_connection &&
+          db_->HasConnectionForClient(pending_->client_token())) {
         OnOpenSuccess(nullptr);
       } else {
         OnOpenSuccess(db_->CreateConnection(
-            std::move(pending_->database_callbacks),
-            std::move(pending_->client_state_checker), pending_->client_token,
+            std::move(pending_->database_callbacks), pending_->client_info,
             pending_->scheduling_priority));
       }
       state_ = RequestState::kDone;
@@ -393,8 +392,7 @@ class ConnectionCoordinator::OpenRequest
 
     CHECK(!lock_receiver_.locks.empty());
     upgrade_connection_ = db_->CreateConnection(
-        std::move(pending_->database_callbacks),
-        std::move(pending_->client_state_checker), pending_->client_token,
+        std::move(pending_->database_callbacks), pending_->client_info,
         pending_->scheduling_priority,
         base::BindOnce(&OpenRequest::OnConnectionClosedDuringUpgrade,
                        weak_factory_.GetWeakPtr()));
@@ -603,7 +601,14 @@ class ConnectionCoordinator::DeleteRequest
 
     base::ScopedClosureRunner scoped_tasks_available(tasks_available_callback_);
     if (old_version.has_value()) {
-      TakeFactoryClient()->DeleteSuccess(old_version.value());
+      // `NO_VERSION` could occur if there was an error while opening the
+      // database, causing the database to be re-created. All we can do is
+      // pretend it never existed.
+      int64_t sanitized_old_value =
+          old_version.value() == IndexedDBDatabaseMetadata::NO_VERSION
+              ? IndexedDBDatabaseMetadata::DEFAULT_VERSION
+              : old_version.value();
+      TakeFactoryClient()->DeleteSuccess(sanitized_old_value);
       state_ = RequestState::kDone;
       LogDuration(synchronous_duration_ += timer.Elapsed(),
                   "IndexedDB.BackendDuration.DeleteDatabase",
@@ -733,7 +738,8 @@ ConnectionCoordinator::ExecuteTask(bool has_connections) {
   auto& request = request_queue_.front();
   if (request->state() == RequestState::kNotStarted) {
     request->Perform(has_connections);
-    DCHECK(request->state() != RequestState::kNotStarted);
+    CHECK(request->state() != RequestState::kNotStarted,
+          base::NotFatalUntil::M158);
   }
 
   StatusOr<RequestState> state = request->state();

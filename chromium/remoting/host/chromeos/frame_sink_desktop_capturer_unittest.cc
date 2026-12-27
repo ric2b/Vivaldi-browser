@@ -196,6 +196,7 @@ class MockFrameSinkVideoCapturer : public viz::mojom::FrameSinkVideoCapturer {
   MOCK_METHOD(void, SetMinSizeChangePeriod, (base::TimeDelta min_period));
 
   MOCK_METHOD(void, SetAutoThrottlingEnabled, (bool enabled));
+  MOCK_METHOD(void, SetIsSecure, (bool is_secure));
 
   MOCK_METHOD(void,
               SetAnimationFpsLockIn,
@@ -220,6 +221,7 @@ class MockFrameSinkVideoCapturer : public viz::mojom::FrameSinkVideoCapturer {
   MOCK_METHOD(void, Stop, ());
 
   MOCK_METHOD(void, RequestRefreshFrame, ());
+  MOCK_METHOD(void, InvalidateBuffers, (), (override));
 
   MOCK_METHOD(void,
               CreateOverlay,

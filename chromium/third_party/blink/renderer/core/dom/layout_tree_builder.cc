@@ -39,6 +39,7 @@
 #include "third_party/blink/renderer/core/layout/layout_text.h"
 #include "third_party/blink/renderer/core/layout/layout_view.h"
 #include "third_party/blink/renderer/core/layout/layout_view_transition_root.h"
+#include "third_party/blink/renderer/core/overscroll/overscroll_area_tracker.h"
 #include "third_party/blink/renderer/core/svg/svg_element.h"
 #include "third_party/blink/renderer/core/svg_names.h"
 
@@ -62,8 +63,13 @@ LayoutObject* LayoutTreeBuilderForElement::NextLayoutObject() const {
     return nullptr;
   }
   // Overscroll areas are the last child within their
-  // ::-internal-overscroll-area-parent.
-  if (style_->IsInternalOverscrollPositionAuto()) {
+  // ::-internal-overscroll-area-parent. GetOverscrollContainer() caches
+  // whether `node_` is a valid overscroll area (computed in
+  // Element::RecalcOwnStyle).
+  DCHECK_EQ(!!node_->GetOverscrollContainer(),
+            OverscrollAreaTracker::IsValidOverscrollArea(
+                *node_, style_, node_->ParentComputedStyle()));
+  if (node_->GetOverscrollContainer()) {
     return nullptr;
   }
 
@@ -87,11 +93,12 @@ LayoutObject* LayoutTreeBuilderForElement::ParentLayoutObject() const {
     return node_->GetDocument().GetLayoutView();
   }
 #if DCHECK_IS_ON()
-  // Box of ::scroll-marker-group and ::scroll-button is previous/next
-  // sibling of its originating element, so the parent should be originating
-  // element's parent. But not in case of <html> element.
+  // Box of ::scroll-marker-group, ::scroll-button, and ::interest-button is
+  // previous/next sibling of its originating element, so the parent should be
+  // originating element's parent. But not in case of <html> element.
   if ((node_->IsScrollMarkerGroupPseudoElement() ||
-       node_->IsScrollButtonPseudoElement()) &&
+       node_->IsScrollButtonPseudoElement() ||
+       node_->IsInterestButtonPseudoElement()) &&
       !node_->parentElement()->IsDocumentElement()) {
     ContainerNode* parent_element =
         LayoutTreeBuilderTraversal::LayoutParent(*node_->parentElement());
@@ -142,8 +149,10 @@ void LayoutTreeBuilderForElement::CreateLayoutObject() {
   LayoutObject* next_layout_object = NextLayoutObject();
   node_->SetLayoutObject(new_layout_object);
 
-  DCHECK(!new_layout_object->Style());
-  new_layout_object->SetStyle(style_);
+#if DCHECK_IS_ON()
+  DCHECK(!new_layout_object->HasStyle());
+#endif
+  new_layout_object->SetStyle(*style_);
 
   parent_layout_object->AddChild(new_layout_object, next_layout_object);
 }
@@ -153,8 +162,9 @@ LayoutTreeBuilderForText::CreateInlineWrapperStyleForDisplayContentsIfNeeded()
     const {
   // If the parent element is not a display:contents element, the style and the
   // parent style will be the same ComputedStyle object. Early out here.
-  if (style_ == context_.parent->Style())
+  if (style_ == &context_.parent->StyleRef()) {
     return nullptr;
+  }
 
   return node_->GetDocument()
       .GetStyleResolver()
@@ -173,8 +183,8 @@ LayoutTreeBuilderForText::CreateInlineWrapperForDisplayContentsIfNeeded(
   // inherited properties because the layout code expects the LayoutObject
   // parent of text nodes to have the same inherited properties.
   LayoutObject* inline_wrapper =
-      LayoutInline::CreateAnonymous(&node_->GetDocument());
-  inline_wrapper->SetStyle(wrapper_style);
+      LayoutInline::CreateAnonymous(node_->GetDocument());
+  inline_wrapper->SetStyle(*wrapper_style);
   if (!context_.parent->IsChildAllowed(inline_wrapper, *wrapper_style)) {
     inline_wrapper->Destroy();
     return nullptr;
@@ -211,8 +221,10 @@ void LayoutTreeBuilderForText::CreateLayoutObject() {
   new_layout_object->SetIsInsideMulticol(context_.parent->IsInsideMulticol());
 
   node_->SetLayoutObject(new_layout_object);
-  DCHECK(!new_layout_object->Style());
-  new_layout_object->SetStyle(style);
+#if DCHECK_IS_ON()
+  DCHECK(!new_layout_object->HasStyle());
+#endif
+  new_layout_object->SetStyle(*style);
 
   layout_object_parent->AddChild(new_layout_object, next_layout_object);
 }

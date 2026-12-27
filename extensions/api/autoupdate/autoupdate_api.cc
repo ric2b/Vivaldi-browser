@@ -27,10 +27,8 @@
 #include "update/vivaldi_update_service_factory.h"
 #include "v8/include/v8-version-string.h"
 
-#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/browser_process.h"
 #include "chrome/updater/constants.h"
-#endif
 
 #if BUILDFLAG(IS_WIN)
 #include "base/win/windows_version.h"
@@ -49,10 +47,8 @@ namespace extensions {
 
 namespace {
 
-#if !BUILDFLAG(IS_ANDROID)
 static constexpr char kWidevineComponentID[] =
     "oimompecagnajdejgnnjijobebaeigek";
-#endif
 
 std::string GetVersionString(const base::Version& version) {
   if (!version.IsValid())
@@ -121,9 +117,7 @@ AutoUpdateAPI::AutoUpdateAPI(content::BrowserContext* context)
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   InitUpgradeDetection();
 #endif
-#if !BUILDFLAG(IS_ANDROID)
   InitWidevineMonitoring();
-#endif
 
   EventRouter* event_router = EventRouter::Get(context);
   event_router->RegisterObserver(this, OnUpdateProgress::kEventName);
@@ -248,7 +242,6 @@ void AutoUpdateAPI::SendUpdateProgress(const AutoUpdateStatus& status,
                                             progress));
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void AutoUpdateAPI::InitWidevineMonitoring() {
   auto* component_updater = g_browser_process->component_updater();
 
@@ -346,7 +339,6 @@ void AutoUpdateAPI::HandleWidevineRequested() {
   HandleRequestedWidevineUpdate();
 }
 
-#endif  // !BUILDFLAG(IS_ANDROID)
 
 void AutoUpdateGetUpdateStatusFunction::SendResult(
     std::optional<AutoUpdateStatus> status,

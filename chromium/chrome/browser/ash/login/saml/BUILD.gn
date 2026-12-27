@@ -56,7 +56,6 @@ static_library("saml") {
     "//chrome/browser/ash/policy/core",
     "//chrome/browser/ash/profiles",
     "//chrome/browser/ash/settings",
-    "//chrome/browser/notifications",
     "//chrome/browser/signin",
     "//chrome/common:chrome_features",
     "//chromeos/ash/components/install_attributes",
@@ -71,7 +70,7 @@ static_library("saml") {
     "//net/traffic_annotation",
     "//services/network/public/mojom:url_loader_base",
     "//ui/base",
-    "//ui/message_center/public/cpp",
+    "//ui/message_center",
   ]
 }
 
@@ -177,7 +176,6 @@ source_set("browser_tests") {
     "//chrome/browser/ash/settings",
     "//chrome/browser/ash/settings:test_support",
     "//chrome/browser/content_settings:content_settings_factory",
-    "//chrome/browser/enterprise/connectors/device_trust/common",
     "//chrome/browser/policy:extension_force_install_mixin",
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile",
@@ -210,6 +208,7 @@ source_set("browser_tests") {
     "//components/account_id",
     "//components/content_settings/core/browser",
     "//components/content_settings/core/common",
+    "//components/enterprise/device_trust/core:metrics",
     "//components/network_session_configurator/common",
     "//components/policy:generated",
     "//components/policy:policy_code_generate",
@@ -263,6 +262,7 @@ source_set("unit_tests") {
     "//chrome/browser/ash/login/lock/online_reauth",
     "//chrome/browser/ash/login/users:test_support",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//chromeos/ash/components/dbus/userdataauth",
     "//chromeos/ash/components/login/auth/public:authpublic",
     "//components/prefs",
@@ -271,5 +271,6 @@ source_set("unit_tests") {
     "//content/test:test_support",
     "//net",
     "//testing/gtest",
+    "//ui/message_center",
   ]
 }

@@ -12,6 +12,7 @@
 #include "components/notes/note_node.h"
 #include "components/sync/base/deletion_origin.h"
 #include "components/sync/engine/commit_and_get_updates_types.h"
+#include "components/sync/protocol/entity_data.h"
 #include "components/sync/protocol/entity_metadata.pb.h"
 #include "components/sync/protocol/entity_specifics.pb.h"
 #include "components/sync/protocol/unique_position.pb.h"
@@ -120,8 +121,11 @@ void SyncedNoteTrackerEntity::RecordLocalUpdate(
     const sync_pb::EntitySpecifics& specifics,
     base::Time modification_time) {
   CHECK(!IsDeleted());
-  metadata_.UpdateMetadataForLocalUpdate(specifics, modification_time,
-                                         specifics.notes().unique_position());
+  syncer::EntityData data;
+  data.specifics = specifics;
+  data.modification_time = modification_time;
+  metadata_.RecordLocalUpdate(data, /*trimmed_specifics=*/{},
+                              specifics.notes().unique_position());
 }
 
 void SyncedNoteTrackerEntity::RecordCommitResponse(
@@ -147,8 +151,12 @@ void SyncedNoteTrackerEntity::UndeleteTombstoneForNoteNode(
   DCHECK(node);
   DCHECK(IsDeleted());
   note_node_ = node;
-  metadata_.UpdateMetadataForLocalUpdate(
-      specifics, modification_time, specifics.bookmark().unique_position());
+
+  syncer::EntityData data;
+  data.specifics = specifics;
+  data.modification_time = modification_time;
+  metadata_.RecordLocalUpdate(data, /*trimmed_specifics=*/{},
+                              specifics.notes().unique_position());
 }
 
 }  // namespace sync_notes

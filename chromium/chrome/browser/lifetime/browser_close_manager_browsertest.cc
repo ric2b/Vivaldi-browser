@@ -29,7 +29,7 @@
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
 #include "chrome/browser/download/download_prefs.h"
-//#include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
@@ -39,7 +39,6 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/sessions/tab_restore_service_load_waiter.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -77,6 +76,7 @@
 #include "content/public/test/slow_download_http_response.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_switches.h"
@@ -297,7 +297,7 @@ class BrowserCloseManagerBrowserTest : public InProcessBrowserTest {
 #endif
   }
 
-  void CreateStalledDownload(Browser* browser) {
+  void CreateStalledDownload(BrowserWindowInterface* browser) {
     ASSERT_TRUE(embedded_test_server()->Started());
 
     GURL slow_download_url = embedded_test_server()->GetURL(
@@ -333,7 +333,7 @@ class BrowserCloseManagerBrowserTest : public InProcessBrowserTest {
     }));
   }
 
-  std::vector<raw_ptr<Browser, VectorExperimental>> browsers_;
+  std::vector<raw_ptr<BrowserWindowInterface, VectorExperimental>> browsers_;
 };
 
 IN_PROC_BROWSER_TEST_F(BrowserCloseManagerBrowserTest, TestSingleTabShutdown) {
@@ -1073,7 +1073,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCloseManagerBrowserTest,
                        TestWithOffTheRecordDownloads) {
   Profile* otr_profile =
       browser()->GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
-  Browser* otr_browser = CreateBrowser(otr_profile);
+  BrowserWindowInterface* otr_browser = CreateBrowser(otr_profile);
   {
     ui_test_utils::BrowserDestroyedObserver observer(browser());
     browser()->GetWindow()->Close();
@@ -1108,7 +1108,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCloseManagerBrowserTest,
                        DISABLED_TestWithOffTheRecordWindowAndRegularDownload) {
   Profile* otr_profile =
       browser()->GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
-  Browser* otr_browser = CreateBrowser(otr_profile);
+  BrowserWindowInterface* otr_browser = CreateBrowser(otr_profile);
   ASSERT_NO_FATAL_FAILURE(CreateStalledDownload(browser()));
 
   content::TestNavigationObserver navigation_observer(
@@ -1167,7 +1167,8 @@ IN_PROC_BROWSER_TEST_F(BrowserCloseManagerBrowserTest,
   }
   Profile* other_profile_ptr = other_profile.get();
   profile_manager->RegisterTestingProfile(std::move(other_profile), true);
-  Browser* other_profile_browser = CreateBrowser(other_profile_ptr);
+  BrowserWindowInterface* other_profile_browser =
+      CreateBrowser(other_profile_ptr);
   ui_test_utils::WaitUntilBrowserBecomeActive(other_profile_browser);
 
   ASSERT_NO_FATAL_FAILURE(CreateStalledDownload(browser()));
@@ -1183,7 +1184,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCloseManagerBrowserTest,
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
   TestBrowserCloseManager::AttemptClose(
       TestBrowserCloseManager::USER_CHOICE_USER_CANCELS_CLOSE);
-  Browser* opened_browser = browser_created_observer.Wait();
+  BrowserWindowInterface* opened_browser = browser_created_observer.Wait();
   ASSERT_TRUE(opened_browser);
   ui_test_utils::WaitUntilBrowserBecomeActive(opened_browser);
   EXPECT_FALSE(browser_shutdown::IsTryingToQuit());

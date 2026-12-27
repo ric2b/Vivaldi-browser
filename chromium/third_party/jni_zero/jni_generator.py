@@ -4,14 +4,14 @@
 """Entry point for "from-source" and "from-jar" commands."""
 
 import collections
-import os
+import json
 import logging
+import os
 import pathlib
 import pickle
 import shutil
 import subprocess
 import sys
-from typing import Optional
 import zipfile
 
 from codegen import called_by_native_header
@@ -42,7 +42,7 @@ class NativeMethod:
     # The method name. For non-proxy natives, this omits the "native" prefix.
     self.name = parsed_method.name
     self.capitalized_name = common.capitalize(self.name)
-    self.is_test_only = NameIsTestOnly(parsed_method.name)
+    self.is_test_only = _NameIsTestOnly(parsed_method.name)
     self.signature = parsed_method.signature
     self.static = self.is_proxy or parsed_method.static
     # Value of @NativeClassQualifiedName.
@@ -56,7 +56,7 @@ class NativeMethod:
     if self.is_proxy:
       class_without_prefix = java_class.class_without_prefix
       # Signature with all reference types changed to "Object".
-      self.proxy_signature = self.signature.to_proxy()
+      self.proxy_signature = self.signature.to_proxy(unwrap_safe_pointers=True)
       if self.needs_implicit_array_element_class_param:
         self.proxy_signature = proxy.add_implicit_array_element_class_param(
             self.proxy_signature)
@@ -84,15 +84,33 @@ class NativeMethod:
     # Set when the first param dictates this is implemented as a member
     # function of the native class given as the first parameter.
     first_param = self.params and self.params[0]
-    if (first_param and first_param.java_type.is_primitive()
-        and first_param.java_type.primitive_name == 'long'
-        and first_param.name.startswith('native')):
-      if parsed_method.native_class_name:
-        self.first_param_cpp_type = parsed_method.native_class_name
-      else:
-        self.first_param_cpp_type = first_param.name[len('native'):]
+    is_long_member = (first_param and first_param.java_type.is_primitive()
+                      and first_param.java_type.primitive_name == 'long'
+                      and first_param.name.startswith('native'))
+    is_safe_ptr_member = (first_param
+                          and first_param.java_type.is_safe_pointer()
+                          and first_param.name == 'self')
+    if is_long_member or is_safe_ptr_member:
+      self._member_first_param = first_param
     else:
-      self.first_param_cpp_type = None
+      self._member_first_param = None
+
+  @property
+  def first_param_cpp_type(self):
+    # Resolved lazily: the link step builds NativeMethod without a type
+    # catalog, so a safe pointer token has no C++ type there.
+    first_param = self._member_first_param
+    if not first_param:
+      return None
+    if first_param.java_type.is_safe_pointer():
+      backend_type = first_param.java_type.to_backend_cpp_type()
+      assert backend_type.endswith('*'), (
+          'Only JniPtr<T> may be used as the "self" first parameter; '
+          f'got {first_param.java_type.java_class.name}.')
+      return backend_type[:-1]
+    if self.native_class_name:
+      return self.native_class_name
+    return first_param.name[len('native'):]
 
   @property
   def params(self):
@@ -160,7 +178,10 @@ class CalledByNative:
                class_type_resolver,
                parsed_called_by_native,
                *,
+               is_weak=False,
                unchecked=False):
+    self.java_class = class_type_resolver.java_class
+    self.is_weak = is_weak
     self.name = parsed_called_by_native.name
     self.signature = parsed_called_by_native.signature
     self.static = parsed_called_by_native.static
@@ -171,11 +192,14 @@ class CalledByNative:
 
     # Computed once we know if overloads exist.
     self.method_id_function_name = None
+    # Suffix for the kCbnIdx_ variable used in multiplexed builds.
+    self.muxed_name = None
+    self.is_test_only = _NameIsTestOnly(self.name)
 
     # Set the return type & static of constructors to for simpler codegen logic.
     if self.is_constructor:
       self.static = True
-      self.return_type = class_type_resolver.java_class.as_type()
+      self.return_type = self.java_class.as_type()
       # Constructors are non-static, so can use class generics, but we expose
       # them as static methods, so merge the method and class generics.
       all_params = class_type_resolver.type_params
@@ -214,7 +238,7 @@ class JniField:
 
 class JniClass:
 
-  def __init__(self, parsed_class, *, unchecked=False):
+  def __init__(self, parsed_class, *, is_weak=False, unchecked=False):
     self.type_resolver = parsed_class.type_resolver
     self.java_type = java_types.JavaType(java_class=self.java_class,
                                          generics=self.type_params.get_types())
@@ -225,6 +249,7 @@ class JniClass:
       called_by_natives.append(
           CalledByNative(self.type_resolver,
                          parsed_called_by_native,
+                         is_weak=is_weak,
                          unchecked=unchecked))
 
     _AssignMethodIdFunctionNames(self.type_resolver, called_by_natives)
@@ -243,7 +268,7 @@ class JniClass:
         cbn for cbn in self.called_by_natives if cbn.static == is_static)
 
 
-def NameIsTestOnly(name):
+def _NameIsTestOnly(name):
   return name.endswith(('ForTest', 'ForTests', 'ForTesting'))
 
 
@@ -263,7 +288,8 @@ def _MangleMethodName(type_resolver, name, param_types):
 
 
 def _AssignMethodIdFunctionNames(type_resolver, called_by_natives):
-  # Mangle names for overloads with different number of parameters.
+  # Mangle names for overloads with same number of parameters (for C++ function
+  # overloading).
   def key(called_by_native):
     return (called_by_native.name, len(called_by_native.params))
 
@@ -271,16 +297,20 @@ def _AssignMethodIdFunctionNames(type_resolver, called_by_natives):
 
   for called_by_native in called_by_natives:
     if called_by_native.is_constructor:
-      method_id_function_name = 'Constructor'
+      base_name = 'Constructor'
     else:
-      method_id_function_name = called_by_native.name
+      base_name = called_by_native.name
 
+    mangled_name = _MangleMethodName(type_resolver, base_name,
+                                     called_by_native.signature.param_types)
     if method_counts[key(called_by_native)] > 1:
-      method_id_function_name = _MangleMethodName(
-          type_resolver, method_id_function_name,
-          called_by_native.signature.param_types)
+      method_id_function_name = mangled_name
+    else:
+      method_id_function_name = base_name
 
     called_by_native.method_id_function_name = method_id_function_name
+    called_by_native.muxed_name = (
+        f'{type_resolver.java_class.to_cpp()}_{mangled_name}')
 
 
 class JniObject:
@@ -292,8 +322,10 @@ class JniObject:
                from_javap,
                default_namespace=None,
                javap_unchecked_exceptions=False,
-               module_name=None):
+               module_name=None,
+               use_weak_called_by_natives=False):
     self.from_javap = from_javap
+    self.use_weak_called_by_natives = use_weak_called_by_natives
     self.filename = parsed_file.filename
     self.type_resolver = parsed_file.outer_class.type_resolver
     self.module_name = module_name
@@ -302,13 +334,15 @@ class JniObject:
 
     # These are different only for legacy reasons.
     if from_javap:
-      self.jni_namespace = default_namespace or 'JNI_' + self.java_class.name.replace(
-          '$', '__')
+      replaced_name = self.java_class.name.replace('$', '__')
+      self.jni_namespace = default_namespace or f'JNI_{replaced_name}'
     else:
       self.jni_namespace = parsed_file.jni_namespace or default_namespace
 
     self.jni_classes = [
-        JniClass(c, unchecked=javap_unchecked_exceptions)
+        JniClass(c,
+                 is_weak=use_weak_called_by_natives,
+                 unchecked=javap_unchecked_exceptions)
         for c in parsed_file.classes_with_jni if c.called_by_natives or c.fields
     ]
 
@@ -340,6 +374,17 @@ class JniObject:
   @property
   def non_proxy_natives(self):
     return [n for n in self.natives if not n.is_proxy]
+
+  @property
+  def muxed_called_by_natives(self):
+    if self.from_javap:
+      return []
+    ret = []
+    # Omit ForTesting methods to ensure that -gc-sections will remove them in
+    # non-test binaries.
+    for jni_class in self.jni_classes:
+      ret.extend(c for c in jni_class.called_by_natives if not c.is_test_only)
+    return ret
 
   def IterFields(self):
     for c in self.jni_classes:
@@ -426,7 +471,10 @@ class JniObject:
       return_type = native.return_type
       if return_type.is_object_array() and return_type.converted_type:
         ret.add(return_type.java_class)
-    return sorted(ret)
+    # Filter out those ones that have a global variable for.
+    ret = [c for c in ret if c not in java_types.JCLASS_GLOBALS_CLASSES]
+    ret.sort()
+    return ret
 
 
 def _generate_headers(jni_mode,
@@ -447,9 +495,6 @@ def _generate_headers(jni_mode,
   if extra_includes:
     user_includes += extra_includes
   system_includes = ['jni.h']
-  if any(f.const_value in ('Infinity', '-Infinity', 'NaN')
-         for f in jni_obj.IterFields()):
-    system_includes.append('limits')
 
   preamble, epilogue = header_common.header_preamble(
       GetScriptName(),
@@ -466,13 +511,18 @@ def _generate_headers(jni_mode,
   sb(epilogue)
   shared_header_content = sb.to_string()
 
+  if any(f.const_value in ('Infinity', '-Infinity', 'NaN')
+         for f in jni_obj.IterFields()):
+    system_includes.append('limits')
+  # For std::move().
+  system_includes.append('utility')
   user_includes.append(os.path.basename(shared_header_file))
   preamble, epilogue = header_common.header_preamble(
       GetScriptName(),
       java_class=jni_obj.java_class,
       system_includes=system_includes,
-      user_includes=user_includes,
-      is_shared_header=False)
+      user_includes=user_includes)
+
   sb = common.StringBuilder()
   sb(preamble)
 
@@ -483,7 +533,11 @@ def _generate_headers(jni_mode,
   java_classes = jni_obj.CollectClassesThatRequireAccessors()
   if java_classes:
     with sb.section('Class Accessors'):
-      header_common.class_accessors(sb, java_classes)
+      header_common.class_accessors(
+          sb,
+          java_classes,
+          is_muxing=jni_mode.is_muxing,
+          use_weak_called_by_natives=jni_obj.use_weak_called_by_natives)
 
   has_field_getters = any(f.NeedsAccessor() for f in jni_obj.IterFields())
   if has_field_getters:
@@ -494,13 +548,25 @@ def _generate_headers(jni_mode,
             called_by_native_header.field_accessor(sb, jni_class, f)
 
   has_called_by_natives = any(c.called_by_natives for c in jni_obj.jni_classes)
+  if jni_mode.is_muxing and has_called_by_natives:
+    if jni_obj.use_weak_called_by_natives:
+      with sb.section('Weak Native to Java functions'):
+        called_by_native_header.weak_muxed_methods(sb, jni_obj.jni_classes)
+    else:
+      called_by_native_header.index_decls(sb, jni_obj.jni_classes)
+
   with sb.namespace(jni_obj.jni_namespace):
     if has_called_by_natives:
       with sb.section('Native to Java functions'):
         for jni_class in jni_obj.jni_classes:
           for cbn in jni_class.called_by_natives:
             called_by_native_header.method_definition(
-                sb, jni_class, cbn, allow_unused=jni_obj.from_javap)
+                sb,
+                jni_class,
+                cbn,
+                is_muxing=jni_mode.is_muxing and not cbn.is_test_only,
+                use_weak_called_by_natives=jni_obj.use_weak_called_by_natives,
+                allow_unused=jni_obj.from_javap)
 
   if jni_obj.jni_classes:
     with sb.section('jobject-subclass-aware definitions:'):
@@ -543,12 +609,13 @@ def _RemoveStaleHeaders(path, shared_header_names, unshared_header_names):
           os.remove(file_path)
 
 
-def _CheckNotEmpty(jni_objs):
+def _CheckNotEmpty(parsed_files):
   has_empty = False
-  for jni_obj in jni_objs:
-    if not jni_obj.natives and not jni_obj.jni_classes:
+  for pf in parsed_files:
+    if not (pf.proxy_methods or pf.classes_with_jni
+            or pf.outer_class.non_proxy_methods or pf.type_tokens):
       has_empty = True
-      sys.stderr.write(f'No native methods found in {jni_obj.filename}.\n')
+      sys.stderr.write(f'No native methods found in {pf.filename}.\n')
   if has_empty:
     sys.exit(1)
 
@@ -632,7 +699,10 @@ def _CreatePlaceholderSrcJar(srcjar_path, jni_objs, *, script_name):
       # write a stubbed version of the class if it's imported by another class.
       for jni_obj in jni_objs:
         for java_class in jni_obj.CollectClassesToBeImported():
-          if java_class.full_name_with_slashes.startswith('java/'):
+          # JniPtr is already in gendeps_java; JniUniquePtr and JniRawPtr are in
+          # jni_zero_java and still need placeholders.
+          if (java_class.full_name_with_slashes.startswith('java/')
+              or java_class == java_types.JNI_PTR_CLASS):
             continue
           # TODO(mheikal): handle more than 1 nesting layer.
           if java_class.is_nested():
@@ -695,8 +765,8 @@ def _WriteResolvedTypes(resolved_types_path, jni_objs):
 
 
 def GenerateFromSource(parser, args, jni_mode):
-  if not args.use_std_primitive_types:
-    java_types.SetUseJniPrimitiveTypes()
+  if args.depfile and not (args.srcjar_path or args.output_type_catalog):
+    parser.error('--depfile requires --srcjar-path or --output-type-catalog')
 
   # Remove existing headers so that moving .java source files but not updating
   # the corresponding C++ include will be a compile failure (otherwise
@@ -707,6 +777,10 @@ def GenerateFromSource(parser, args, jni_mode):
   try:
     errors = []
     parsed_files = []
+    type_catalog, loaded_type_catalogs = common.load_type_catalogs(
+        type_catalogs_file=args.type_catalogs_file,
+        type_catalogs=args.type_catalogs)
+
     for f in args.input_files:
       try:
         parsed_files.append(
@@ -715,7 +789,9 @@ def GenerateFromSource(parser, args, jni_mode):
                 package_prefix=args.package_prefix,
                 package_prefix_filter=args.package_prefix_filter,
                 allow_private_called_by_natives=args.
-                allow_private_called_by_natives))
+                allow_private_called_by_natives,
+                type_catalog=type_catalog,
+                enable_safe_pointers=args.enable_safe_pointers))
       except parse.ParseError as e:
         errors.append(e)
 
@@ -724,13 +800,33 @@ def GenerateFromSource(parser, args, jni_mode):
         sys.stderr.write(f'\n--- JNI Parsing Error ---\n{e}\n')
       sys.exit(1)
 
+    _CheckNotEmpty(parsed_files)
+
+    for pf in parsed_files:
+      common.merge_type_catalogs(type_catalog, pf.type_tokens, pf.filename)
+
+    if args.enable_safe_pointers:
+      parse.resolve_safe_pointers(parsed_files, type_catalog)
+
+    if args.output_type_catalog:
+      local_type_catalog = {}
+      for parsed_file in parsed_files:
+        common.merge_type_catalogs(local_type_catalog, parsed_file.type_tokens,
+                                   parsed_file.filename)
+      with common.atomic_output(args.output_type_catalog, 'w') as f:
+        json.dump(local_type_catalog, f, indent=2, sort_keys=True)
+
     jni_objs = [
         JniObject(x,
                   from_javap=False,
                   default_namespace=args.namespace,
-                  module_name=args.module_name) for x in parsed_files
+                  module_name=args.module_name,
+                  use_weak_called_by_natives=args.weak_called_by_natives)
+        for x in parsed_files
     ]
-    _CheckNotEmpty(jni_objs)
+    if args.depfile:
+      first_out = args.srcjar_path or args.output_type_catalog
+      common.write_depfile(args.depfile, first_out, loaded_type_catalogs)
     if args.resolved_types_path:
       _WriteResolvedTypes(args.resolved_types_path, jni_objs)
   except parse.ParseError as e:
@@ -771,7 +867,9 @@ def GenerateFromSource(parser, args, jni_mode):
       zipfile.ZipFile(args.srcjar_path, 'w').close()
   if args.jni_pickle:
     with common.atomic_output(args.jni_pickle, 'wb') as f:
-      pickle.dump((args.module_name, parsed_files), f)
+      pickle.dump(
+          (args.module_name, getattr(args, 'weak_called_by_natives',
+                                     False), parsed_files), f)
 
   if args.placeholder_srcjar_path:
     if jni_objs_with_proxy_natives:
@@ -788,10 +886,6 @@ def GenerateFromJar(parser, args, jni_mode):
     if not args.javap:
       parser.error('Could not find "javap" on your PATH. Use --javap to '
                    'specify its location.')
-
-  if not args.use_std_primitive_types:
-    java_types.CPP_UNDERLYING_TYPE_BY_JAVA_TYPE = \
-        java_types.CPP_TYPE_BY_JAVA_TYPE
 
   # Remove existing headers so that moving .java source files but not updating
   # the corresponding C++ include will be a compile failure (otherwise

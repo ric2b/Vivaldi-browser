@@ -87,7 +87,7 @@ SharedResourceMemoryContents* SharedResourceMemory::GetContents() const {
     return mContents.Get();
 }
 
-MaybeError SharedResourceMemory::ValidateResourceCreatedFromSelf(SharedResource* resource) {
+MaybeValError SharedResourceMemory::ValidateResourceCreatedFromSelf(SharedResource* resource) {
     auto* contents = resource->GetSharedResourceMemoryContents();
     DAWN_INVALID_IF(contents == nullptr, "%s was not created from %s.", resource, this);
 
@@ -204,9 +204,7 @@ MaybeError SharedResourceMemory::BeginAccess(Resource* resource,
             // it is never called again after the initial buffer creation, so zero-initialize
             // manually here.
             if (!descriptor->initialized) {
-                auto mapping = resource->GetCurrentMapping();
-                DAWN_ASSERT(!mapping.mappedSpan.empty());
-                std::ranges::fill(mapping.mappedSpan, std::byte{0});
+                resource->GetFullMappedAllocatedRange().FillBytes(std::byte{0});
             }
             resource->SetInitialized(true);
         } else {
@@ -293,12 +291,15 @@ MaybeError SharedResourceMemory::EndAccess(Resource* resource, EndAccessState* s
             mExclusiveAccess = nullptr;
         }
     } else if constexpr (std::is_same_v<Resource, BufferBase>) {
-        DAWN_INVALID_IF(
-            static_cast<BufferBase*>(resource)->APIGetMapState() != wgpu::BufferMapState::Unmapped,
-            "%s is currently mapped or pending map.", resource);
         DAWN_INVALID_IF(mExclusiveAccess != resource,
                         "Cannot end access with %s on %s which is currently accessed by %s.",
                         resource, this, mExclusiveAccess.Get());
+        auto* buffer = static_cast<BufferBase*>(resource);
+        if (buffer->APIGetMapState() != wgpu::BufferMapState::Unmapped) {
+            // Unmap the buffer on the caller's behalf instead of failing so that EndAccess always
+            // succeeds, regardless of the buffer's map state.
+            DAWN_TRY(buffer->Unmap());
+        }
         mContents->mSharedResourceAccessState = SharedResourceAccessState::NotAccessed;
         mExclusiveAccess = nullptr;
     }
@@ -350,7 +351,7 @@ MaybeError SharedResourceMemory::EndAccess(Resource* resource, EndAccessState* s
         state->fences = {};
         state->signaledValues = {};
     }
-    state->initialized = resource->IsInitialized();
+    state->initialized = resource->IsResourceInitialized();
     return err;
 }
 

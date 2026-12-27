@@ -5,11 +5,22 @@
 
 #include "base/files/file.h"
 #include "base/values.h"
+#include "build/build_config.h"
+// Vivaldi VAB-12623: the session service is built on the desktop-only SessionService
+// (browser.h); not available on (desktop-)Android. Forward-declare the one type this header's
+// declarations reference so they still compile (the functions using it aren't built on Android).
+#if !BUILDFLAG(IS_ANDROID)
 #include "browser/sessions/vivaldi_session_service.h"
+#else
+namespace vivaldi {
+struct SessionOptions;
+}
+#endif
 #include "components/datasource/vivaldi_image_store.h"
 #include "components/sessions/core/tab_restore_types.h"
 #include "components/sessions/vivaldi_session_service_commands.h"
 
+class Browser;
 class BrowserWindowInterface;
 
 namespace content {
@@ -73,7 +84,7 @@ struct GroupAlias {
 };
 
 // Opens a session.
-int Open(Browser* browser,
+int Open(BrowserWindowInterface* browser,
          Index_Node* node,
          const ::vivaldi::SessionOptions& opts);
 // Opens a session with persistent tabs or just removes them if discard is true.
@@ -196,7 +207,7 @@ void GetContent(base::FilePath name, SessionContent& content);
 void DumpContent(base::FilePath name);
 
 // Add index to list of tabs opened on the command-line, before tab to window
-bool AddCommandLineTab(Browser* browser);
+bool AddCommandLineTab(BrowserWindowInterface* browser);
 
 // Returns true if the entry is a web-widget or a panel.
 bool IsVivaldiPanel(const sessions::tab_restore::Entry& entry);

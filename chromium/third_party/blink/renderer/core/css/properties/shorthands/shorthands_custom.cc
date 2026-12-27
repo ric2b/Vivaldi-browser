@@ -35,6 +35,7 @@
 #include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/style/computed_style.h"
+#include "third_party/blink/renderer/core/style/scoped_css_name.h"
 #include "third_party/blink/renderer/core/style_property_shorthand.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/wtf/casting.h"
@@ -1151,13 +1152,6 @@ bool ColumnRule::ParseShorthand(
     CSSParserLocalContext& local_context,
     HeapVector<CSSPropertyValue, 64>& properties) const {
   DCHECK_EQ(columnRuleShorthand().length(), 3u);
-  // If the CSSGapDecorations feature is not enabled, consume greedily since
-  // only single values are supported by 'column-rule' today.
-  if (!RuntimeEnabledFeatures::CSSGapDecorationEnabled()) {
-    return css_parsing_utils::ConsumeShorthandGreedilyViaLonghands(
-        columnRuleShorthand(), important, context, stream, properties);
-  }
-
   CSSValueList* rule_widths = nullptr;
   CSSValueList* rule_styles = nullptr;
   CSSValueList* rule_colors = nullptr;
@@ -5177,33 +5171,40 @@ bool ParseTimelineShorthand(CSSPropertyID shorthand_id,
 }
 
 static CSSValue* CSSValueForTimelineShorthand(
-    const Vector<AtomicString>& name_vector,
+    const ScopedCSSNameList* name_list,
     const Vector<TimelineAxis>& axis_vector,
     const Vector<TimelineInset>* inset_vector,
     const ComputedStyle& style) {
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
 
-  if (name_vector.empty()) {
-    list->Append(*ComputedStyleUtils::SingleValueForTimelineShorthand(
-        /*name=*/g_null_atom, TimelineAxis::kBlock, /*inset=*/std::nullopt,
-        style));
+  const HeapVector<Member<const ScopedCSSName>>* names =
+      name_list ? &name_list->GetNames() : nullptr;
+  const wtf_size_t name_length =
+      (!names || names->empty()) ? 1u : names->size();
+  const bool axis_is_initial =
+      axis_vector.empty() ||
+      (axis_vector.size() == 1u && axis_vector[0] == TimelineAxis::kBlock);
+  const bool inset_is_initial =
+      !inset_vector || inset_vector->empty() ||
+      (inset_vector->size() == 1u && (*inset_vector)[0] == TimelineInset());
+  if ((!axis_is_initial && axis_vector.size() != name_length) ||
+      (inset_vector && !inset_is_initial &&
+       inset_vector->size() != name_length)) {
     return list;
   }
 
-  // Per https://drafts.csswg.org/css-values-4/#linked-properties,
-  // the *-name property is the coordinating list base property, which
-  // determines the length of the coordinated value list. Other properties
-  // cycle if shorter or are truncated if longer.
-  for (wtf_size_t i = 0; i < name_vector.size(); ++i) {
-    TimelineAxis axis = axis_vector.empty()
-                            ? TimelineAxis::kBlock
-                            : axis_vector[i % axis_vector.size()];
+  for (wtf_size_t i = 0; i < name_length; ++i) {
+    const AtomicString& name = (names && i < names->size() && (*names)[i])
+                                   ? (*names)[i]->GetName()
+                                   : g_null_atom;
+    const TimelineAxis axis =
+        axis_is_initial ? TimelineAxis::kBlock : axis_vector[i];
     std::optional<TimelineInset> inset = std::nullopt;
     if (inset_vector && !inset_vector->empty()) {
-      inset = (*inset_vector)[i % inset_vector->size()];
+      inset = (*inset_vector)[inset_is_initial ? 0u : i];
     }
     list->Append(*ComputedStyleUtils::SingleValueForTimelineShorthand(
-        name_vector[i], axis, inset, style));
+        name, axis, inset, style));
   }
 
   return list;
@@ -5227,9 +5228,9 @@ const CSSValue* ScrollTimeline::CSSValueFromComputedStyleInternal(
     const LayoutObject* layout_object,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  const Vector<AtomicString>& name_vector = style.ScrollTimelineName();
+  const ScopedCSSNameList* name_list = style.ScrollTimelineName();
   const Vector<TimelineAxis>& axis_vector = style.ScrollTimelineAxis();
-  return CSSValueForTimelineShorthand(name_vector, axis_vector,
+  return CSSValueForTimelineShorthand(name_list, axis_vector,
                                       /* inset_vector */ nullptr, style);
 }
 
@@ -5350,8 +5351,8 @@ const CSSValue* TimelineTrigger::CSSValueFromComputedStyleInternal(
       if (std::optional<Member<const ScopedCSSName>> name =
               animation_data->TimelineTriggerNameList().at(i)) {
         if (name->Get()) {
-          before_slash->Append(*MakeGarbageCollected<CSSCustomIdentValue>(
-              name->Get()->GetName()));
+          before_slash->Append(
+              *MakeGarbageCollected<CSSCustomIdentValue>(*name->Get()));
         }
       }
 
@@ -5688,10 +5689,10 @@ const CSSValue* ViewTimeline::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  const Vector<AtomicString>& name_vector = style.ViewTimelineName();
+  const ScopedCSSNameList* name_list = style.ViewTimelineName();
   const Vector<TimelineAxis>& axis_vector = style.ViewTimelineAxis();
   const Vector<TimelineInset>& inset_vector = style.ViewTimelineInset();
-  return CSSValueForTimelineShorthand(name_vector, axis_vector, &inset_vector,
+  return CSSValueForTimelineShorthand(name_list, axis_vector, &inset_vector,
                                       style);
 }
 

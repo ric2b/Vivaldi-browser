@@ -11,6 +11,8 @@ mojom("frame_service") {
 }
 
 mojom("frame_host_service") {
+  generate_blink = true
+
   sources = [ "vivaldi_frame_host_service.mojom" ]
   input_root_override = "//vivaldi/"
 
@@ -21,6 +23,8 @@ mojom("frame_host_service") {
 }
 
 mojom("encrypted_media_access") {
+  generate_blink = true
+
   sources = [ "vivaldi_encrypted_media_access.mojom" ]
   input_root_override = "//vivaldi/"
 

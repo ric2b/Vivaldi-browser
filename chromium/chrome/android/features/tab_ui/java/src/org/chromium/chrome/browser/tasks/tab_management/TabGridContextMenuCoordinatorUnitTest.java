@@ -57,11 +57,15 @@ import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tabmodel.TabClosureParams;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabRemover;
+import org.chromium.chrome.browser.tabmodel.TabUngrouper;
 import org.chromium.chrome.browser.tasks.tab_management.TabGridContextMenuCoordinator.ShowTabListEditor;
 import org.chromium.components.browser_ui.util.motion.MotionEventTestUtils;
 import org.chromium.components.browser_ui.widget.list_view.FakeListViewTouchTracker;
 import org.chromium.components.browser_ui.widget.list_view.ListViewTouchTracker;
 import org.chromium.components.collaboration.CollaborationService;
+import org.chromium.components.tab_group_sync.LocalTabGroupId;
+import org.chromium.components.tab_group_sync.SavedTabGroup;
+import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.listmenu.ListMenuItemProperties;
@@ -78,7 +82,6 @@ import java.util.function.Supplier;
 @DisableFeatures(ChromeFeatureList.SEND_TAB_TO_SELF_EXTRA_ENTRY_POINTS)
 public class TabGridContextMenuCoordinatorUnitTest {
     private static @TabId final int TAB_ID = 1;
-    private static final int MENU_WIDTH = 300;
     private static final String LOCALHOST_URL = "localhost://";
     private static final String CHROME_URL = "chrome://";
 
@@ -96,6 +99,7 @@ public class TabGridContextMenuCoordinatorUnitTest {
     @Mock private CollaborationService mCollaborationService;
     @Mock private TabModel mTabModel;
     @Mock private TabRemover mTabRemover;
+    @Mock private TabUngrouper mTabUngrouper;
     @Mock private Tab mTab;
     @Mock private ShareDelegate mShareDelegate;
     @Mock private Profile mProfile;
@@ -115,10 +119,28 @@ public class TabGridContextMenuCoordinatorUnitTest {
     @Before
     public void setUp() {
         mTabGroupId = Token.createRandom();
+        Token otherGroupId = Token.createRandom();
         mTabBookmarkerSupplier = ObservableSuppliers.createNonNull(mTabBookmarker);
 
-        when(mTabModel.getTabGroupCount()).thenReturn(1);
+        when(mTabModel.getTabGroupCount()).thenReturn(2);
+        when(mTabModel.tabGroupExists(mTabGroupId)).thenReturn(true);
+        when(mTabModel.tabGroupExists(otherGroupId)).thenReturn(true);
+        SavedTabGroup savedGroup = new SavedTabGroup();
+        savedGroup.syncId = "sync_group_id";
+        savedGroup.localId = new LocalTabGroupId(mTabGroupId);
+        SavedTabGroupTab savedTab = new SavedTabGroupTab();
+        savedGroup.savedTabs.add(savedTab);
+        SavedTabGroup otherSavedGroup = new SavedTabGroup();
+        otherSavedGroup.syncId = "other_sync_group_id";
+        otherSavedGroup.localId = new LocalTabGroupId(otherGroupId);
+        SavedTabGroupTab otherSavedTab = new SavedTabGroupTab();
+        otherSavedGroup.savedTabs.add(otherSavedTab);
+        when(mTabGroupSyncService.getAllGroupIds())
+                .thenReturn(new String[] {"sync_group_id", "other_sync_group_id"});
+        when(mTabGroupSyncService.getGroup("sync_group_id")).thenReturn(savedGroup);
+        when(mTabGroupSyncService.getGroup("other_sync_group_id")).thenReturn(otherSavedGroup);
         when(mTabModel.getTabRemover()).thenReturn(mTabRemover);
+        when(mTabModel.getTabUngrouper()).thenReturn(mTabUngrouper);
         when(mTabModel.getProfile()).thenReturn(mProfile);
         when(mShareDelegateSupplier.get()).thenReturn(mShareDelegate);
         when(mTab.getTabGroupId()).thenReturn(mTabGroupId);
@@ -590,10 +612,25 @@ public class TabGridContextMenuCoordinatorUnitTest {
     }
 
     @Test
+    public void testBuildMenuActionItems_onlyInCurrentGroup() {
+        when(mTabModel.getTabGroupCount()).thenReturn(1);
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"sync_group_id"});
+
+        mUrl = new GURL(LOCALHOST_URL);
+        when(mTab.getUrl()).thenReturn(mUrl);
+        mCoordinator.buildMenuActionItems(mMenuItemList, TAB_ID);
+
+        assertEquals(7, mMenuItemList.size());
+        assertEquals(R.string.menu_add_tab_to_new_group, getMenuItemTitleId(0));
+    }
+
+    @Test
     public void testBuildMenuActionItems_noGroups() {
         mUrl = new GURL(LOCALHOST_URL);
         when(mTab.getUrl()).thenReturn(mUrl);
         when(mTabModel.getTabGroupCount()).thenReturn(0);
+        when(mTabModel.tabGroupExists(any())).thenReturn(false);
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[0]);
         mCoordinator.buildMenuActionItems(mMenuItemList, TAB_ID);
 
         assertEquals(7, mMenuItemList.size());
@@ -613,6 +650,8 @@ public class TabGridContextMenuCoordinatorUnitTest {
         mUrl = new GURL(LOCALHOST_URL);
         when(mTab.getUrl()).thenReturn(mUrl);
         when(mTabModel.getTabGroupCount()).thenReturn(0);
+        when(mTabModel.tabGroupExists(any())).thenReturn(false);
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[0]);
         mCoordinator.buildMenuActionItems(mMenuItemList, TAB_ID);
 
         assertEquals(7, mMenuItemList.size());

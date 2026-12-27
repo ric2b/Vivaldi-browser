@@ -51,7 +51,7 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
-import org.chromium.components.browser_ui.bottomsheet.EmptyBottomSheetObserver;
+import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
 import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.KeyboardVisibilityDelegate;
@@ -133,6 +133,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
     private final NonNullObservableSupplier<Boolean> mIsOmniboxFocusedSupplier;
     private final NonNullObservableSupplier<Boolean> mIsFormFieldFocusedSupplier;
     private final NonNullObservableSupplier<Boolean> mIsFindInPageShowingSupplier;
+    private final NonNullObservableSupplier<Boolean> mIsPictureInPictureShowingSupplier;
     private final ControlContainer mControlContainer;
     private final ToolbarLayout mToolbarLayout;
     private final TopControlsStacker mTopControlsStacker;
@@ -147,7 +148,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
     private final TopInsetProvider mTopInsetProvider;
     private final MonotonicObservableSupplier<Profile> mProfileSupplier;
     private final Supplier<@Nullable Tab> mActiveTabSupplier;
-    private final Supplier<Integer> mBookmarkBarIdSupplier;
+    private final Supplier<Integer> mTopAnchorViewIdSupplier;
     private final Handler mHandler;
     private @LayerVisibility int mLayerVisibility;
     private int mControlContainerHeight;
@@ -159,6 +160,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
     private final Callback<Boolean> mIsOmniboxFocusedObserver;
     private final Callback<Boolean> mIsFormFieldFocusedObserver;
     private final Callback<Boolean> mIsFindInPageShowingObserver;
+    private final Callback<Boolean> mIsPictureInPictureShowingObserver;
     private final KeyboardVisibilityListener mKeyboardVisibilityListener;
     private final Callback<Integer> mKeyboardHeightToolbarCallback;
     private final Callback<Integer> mKeyboardHeightProgressBarCallback;
@@ -166,7 +168,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
     private final Callback<Boolean> mFormFieldViewOffsetCallback;
     private final Callback<Integer> mControlContainerTranslationCallback;
     private final Callback<Integer> mControlContainerHeightCallback;
-    private final EmptyBottomSheetObserver mBottomSheetObserver;
+    private final BottomSheetObserver mBottomSheetObserver;
     private final BrowserControlsStateProvider.Observer mBrowserControlsObserver;
     private final SharedPreferences mSharedPreferences;
     private final TopInsetProvider.Observer mTopInsetProviderObserver;
@@ -196,6 +198,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
      * @param isFormFieldFocusedSupplier Supplier of the current form field focus state for the
      *     active WebContents. Must have a non-null value immediately available.
      * @param isFindInPageShowingSupplier Supplier telling us if the "find in page" UI is showing.
+     * @param isPictureInPictureShowingSupplier Supplier telling us if Picture-in-Picture is active.
      * @param keyboardAccessoryHeightSupplier Supplier of the height of the keyboard accessory,
      *     which stacks on top of the soft keyboard.
      * @param controlContainer The control container for the current context.
@@ -219,6 +222,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
             NonNullObservableSupplier<Boolean> isOmniboxFocusedSupplier,
             NonNullObservableSupplier<Boolean> isFormFieldFocusedSupplier,
             NonNullObservableSupplier<Boolean> isFindInPageShowingSupplier,
+            NonNullObservableSupplier<Boolean> isPictureInPictureShowingSupplier,
             NonNullObservableSupplier<Integer> keyboardAccessoryHeightSupplier,
             KeyboardVisibilityDelegate keyboardVisibilityDelegate,
             ControlContainer controlContainer,
@@ -237,7 +241,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
             MonotonicObservableSupplier<Profile> profileSupplier,
             Supplier<@Nullable Tab> activeTabSupplier,
             NonNullObservableSupplier<Integer> keyboardHeightSupplier,
-            Supplier<Integer> bookmarkBarIdSupplier,
+            Supplier<Integer> topAnchorViewIdSupplier,
             WindowAndroid windowAndroid) {
         mBrowserControlsSizer = browserControlsSizer;
         mIsNtpWithFakeboxShowingSupplier = isNtpWithFakeboxShowingSupplier;
@@ -245,6 +249,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         mIsOmniboxFocusedSupplier = isOmniboxFocusedSupplier;
         mIsFormFieldFocusedSupplier = isFormFieldFocusedSupplier;
         mIsFindInPageShowingSupplier = isFindInPageShowingSupplier;
+        mIsPictureInPictureShowingSupplier = isPictureInPictureShowingSupplier;
         mKeyboardAccessoryHeightSupplier = keyboardAccessoryHeightSupplier;
         mKeyboardVisibilityDelegate = keyboardVisibilityDelegate;
         mControlContainer = controlContainer;
@@ -263,7 +268,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         mCurrentPosition.set(mBrowserControlsSizer.getControlsPosition());
         mProfileSupplier = profileSupplier;
         mActiveTabSupplier = activeTabSupplier;
-        mBookmarkBarIdSupplier = bookmarkBarIdSupplier;
+        mTopAnchorViewIdSupplier = topAnchorViewIdSupplier;
 
         mIsFirstPositionChange = true;
         mHairlineHeight =
@@ -275,6 +280,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         mIsFormFieldFocusedObserver =
                 (focused) -> updateCurrentPosition(/* prefStateChanged= */ false);
         mIsFindInPageShowingObserver = (showing) -> updateCurrentPosition();
+        mIsPictureInPictureShowingObserver = (showing) -> updateCurrentPosition();
         mKeyboardVisibilityListener =
                 (showing) -> updateCurrentPosition(/* prefStateChanged= */ false);
 
@@ -284,6 +290,8 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         mIsOmniboxFocusedSupplier.addSyncObserverAndPostIfNonNull(mIsOmniboxFocusedObserver);
         mIsFormFieldFocusedSupplier.addSyncObserverAndPostIfNonNull(mIsFormFieldFocusedObserver);
         mIsFindInPageShowingSupplier.addSyncObserverAndPostIfNonNull(mIsFindInPageShowingObserver);
+        mIsPictureInPictureShowingSupplier.addSyncObserverAndPostIfNonNull(
+                mIsPictureInPictureShowingObserver);
         mKeyboardVisibilityDelegate.addKeyboardVisibilityListener(mKeyboardVisibilityListener);
         mSharedPreferences = sharedPreferences;
         mSharedPreferences.registerOnSharedPreferenceChangeListener(this);
@@ -396,7 +404,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
                 mControlContainerHeightCallback);
 
         mBottomSheetObserver =
-                new EmptyBottomSheetObserver() {
+                new BottomSheetObserver() {
                     @Override
                     public void onSheetStateChanged(
                             @SheetState int newState, @StateChangeReason int reason) {
@@ -458,6 +466,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         mIsOmniboxFocusedSupplier.removeObserver(mIsOmniboxFocusedObserver);
         mIsFormFieldFocusedSupplier.removeObserver(mIsFormFieldFocusedObserver);
         mIsFindInPageShowingSupplier.removeObserver(mIsFindInPageShowingObserver);
+        mIsPictureInPictureShowingSupplier.removeObserver(mIsPictureInPictureShowingObserver);
         mKeyboardVisibilityDelegate.removeKeyboardVisibilityListener(mKeyboardVisibilityListener);
         mSharedPreferences.unregisterOnSharedPreferenceChangeListener(this);
         mKeyboardAccessoryHeightSupplier.removeObserver(mKeyboardHeightToolbarCallback);
@@ -495,8 +504,9 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
      * customization.
      *
      * <p>NOTE: this method controls whether feature can take effect, and is separate from code
-     * controlling whether feature can be configured - {@see
-     * org.chromium.chrome.browser.settings.MainSettings#updateAddressBarPreference()}.
+     * controlling whether feature can be configured.
+     *
+     * @see org.chromium.chrome.browser.settings.MainSettings#updateAddressBarPreference()
      */
     public static boolean isToolbarPositionCustomizationEnabled(
             Context context, boolean isCustomTab) {
@@ -536,6 +546,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         boolean tabSwitcherShowing = mIsTabSwitcherFinishedShowingSupplier.get();
         boolean isOmniboxFocused = mIsOmniboxFocusedSupplier.get();
         boolean isFindInPageShowing = mIsFindInPageShowingSupplier.get();
+        boolean isPictureInPictureShowing = mIsPictureInPictureShowingSupplier.get();
         boolean isFormFieldFocusedWithKeyboardVisible =
                 mIsFormFieldFocusedSupplier.get()
                         && mKeyboardVisibilityDelegate.isKeyboardShowing(
@@ -550,6 +561,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
                         tabSwitcherShowing,
                         isOmniboxFocused,
                         isFindInPageShowing,
+                        isPictureInPictureShowing,
                         isFormFieldFocusedWithKeyboardVisible,
                         isBrowserControlsHidden,
                         isToolbarConfiguredToShowOnTop(),
@@ -582,7 +594,6 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
             updateLayerVisibility(animatingToTop);
             mControlContainer.getView().setTranslationY(0);
             mToolbarProgressBarContainer.setTranslationY(0);
-            updateProgressBarAnchor();
         } else {
             maybeForceBottomToolbarLayoutUpdateAndCapture(ntpShowing);
 
@@ -665,6 +676,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
             boolean tabSwitcherShowing,
             boolean isOmniboxFocused,
             boolean isFindInPageShowing,
+            boolean isPictureInPictureShowing,
             boolean isFormFieldFocusedWithKeyboardVisible,
             boolean isBrowserControlsHidden,
             boolean doesUserPreferTopToolbar,
@@ -674,6 +686,8 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
                 || tabSwitcherShowing
                 || isOmniboxFocused
                 || isFindInPageShowing
+                || (isPictureInPictureShowing
+                        && ChromeFeatureList.sPictureInPictureMovesToolbarAndroid.isEnabled())
                 || doesUserPreferTopToolbar) {
             newControlsPosition = ControlsPosition.TOP;
         } else {
@@ -802,6 +816,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
                         /* tabSwitcherShowing= */ false,
                         /* isOmniboxFocused= */ false,
                         /* isFindInPageShowing= */ false,
+                        /* isPictureInPictureShowing= */ false,
                         /* isFormFieldFocusedWithKeyboardVisible= */ false,
                         /* isBrowserControlsHidden= */ false,
                         isToolbarConfiguredToShowOnTop(),
@@ -913,11 +928,22 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         boolean isLayoutChanged =
                 onToEdgeChange(
                         /* systemTopInset= */ 0, /* consumeTopInset= */ false, LayoutType.BROWSING);
+
+        // isLayoutChanged only says whether the call above changed anything. Selecting a tab in
+        // the tab switcher already removed the padding, through onToEdgeChange() with
+        // LayoutType.HUB on the inset observer, and ToolbarPhone#onToEdgeChange only asks for a
+        // layout, so mControlContainerHeight can still be the padded height when we get here.
+        int laidOutHeight = mControlContainer.getToolbarHeight() + mHairlineHeight;
+
         // During toolbar swiping, it is possible that the toolbar's layout has been forced to
         // update before its position is moved to the bottom. In this case, skips calling
         // doSynchronousLayoutAndCapture() again.
         if (isLayoutChanged) {
             mControlContainer.doSynchronousLayout(/* forceCaptureAfterLayout= */ true);
+        } else if (mControlContainerHeight > laidOutHeight) {
+            // No need to capture here. The controls are locked shown, so the user is looking
+            // at the real view; the texture catches up when the compositor settles.
+            mControlContainer.doSynchronousLayout(/* forceCaptureAfterLayout= */ false);
         }
     }
 
@@ -994,7 +1020,10 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
         return mIsFirstPositionChange;
     }
 
-    private void updateProgressBarAnchor() {
+    // Applies the progress bar's TOP-position anchor + gravity. Invoked reactively via
+    // ToolbarProgressBarLayer (TopControlsStacker); wired in ToolbarManager through
+    // setCustomizationAnchorUpdater().
+    void updateProgressBarAnchor() {
         Runnable progressBarChangeRunnable =
                 () -> {
                     // Bail out if there was a state change while we waited for the runnable to
@@ -1003,12 +1032,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
                     LayoutParams progressBarLayoutParams =
                             (LayoutParams) mToolbarProgressBarContainer.getLayoutParams();
 
-                    int targetAnchorId = mControlContainer.getView().getId();
-                    if (mTopControlsStacker.isLayerAtBottom(TopControlType.BOOKMARK_BAR)
-                            && mBookmarkBarIdSupplier.get() != 0) {
-                        targetAnchorId = mBookmarkBarIdSupplier.get();
-                    }
-                    progressBarLayoutParams.setAnchorId(targetAnchorId);
+                    progressBarLayoutParams.setAnchorId(mTopAnchorViewIdSupplier.get());
 
                     progressBarLayoutParams.anchorGravity = Gravity.BOTTOM;
                     if (ChromeFeatureList.sAndroidAnimatedProgressBarInBrowser.isEnabled()

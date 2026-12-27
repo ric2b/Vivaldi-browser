@@ -8,6 +8,7 @@
     "exclusions": [
       ".*isolate",
       ".vpython",
+      "vpython\\.toml.*",
       "build/check_gn_headers.py",
       "build/check_gn_headers_allowlist.txt",
       "build/config/siso/.*",
@@ -38,7 +39,6 @@
   },
   "chromium": {
     "exclusions": [
-      ".*/README.chromium",
       "buildtools/checkdeps/.*",
       "chrome/android/profiles/newest.txt",
       "chrome/browser/resources/chromeos/about_os_credits.html",

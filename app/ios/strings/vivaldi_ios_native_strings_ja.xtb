@@ -372,6 +372,7 @@
 <translation id="5166345991950198590">トップサイトを表示する</translation>
 <translation id="5191012692655103305">タブと履歴をフェッチしています...</translation>
 <translation id="5195305454041437917">X を表示して候補を削除できるようにする</translation>
+<translation id="5234764350956374838">閉じる</translation>
 <translation id="5238642303473095117">データを消去する</translation>
 <translation id="5245732982828228444">メモはここに表示されます。</translation>
 <translation id="5271549068863921519">パスワードを保存</translation>
@@ -392,6 +393,7 @@
 <translation id="5486261815000869482">パスワード確認</translation>
 <translation id="5493100027274177356">原文は <ph name="SOURCE_TEXT" /> で、翻訳結果は <ph name="TRANSLATED_TEXT" /> です</translation>
 <translation id="5494016731375030300">最近閉じたタブ</translation>
+<translation id="5513807280330619196">電卓</translation>
 <translation id="5517833250460609673">動画や音楽が正常に再生されない</translation>
 <translation id="5519187824830275200">... へ追加を非表示にする</translation>
 <translation id="5521914729572529753">プライバシーとセキュリティー面が心配</translation>
@@ -450,6 +452,7 @@
 <translation id="6224086034182508647">ウェブサイトの外観のオプション</translation>
 <translation id="6253990869902066991">Vivaldi がウェブページを予期せず再読み込みする</translation>
 <translation id="6257488392933423163">HTML として表示</translation>
+<translation id="6266023433482799297">リーダービューでウェブページを表示しています。</translation>
 <translation id="6275978505813092431">画像を追加</translation>
 <translation id="6329717714920146925">ウェブサイト（表示のみ）</translation>
 <translation id="6346549829676591152">検索履歴を有効にする</translation>
@@ -495,6 +498,7 @@
 <translation id="6875510405870945573">ブロックする優先レベルを選択してください。</translation>
 <translation id="6878199227380123461">翻訳パネルを優先する</translation>
 <translation id="6887143077297974801">同期が開始できませんでした。</translation>
+<translation id="6895316675013246042">内蔵のローカル電卓機能を使って、アドレスバーに入力するだけですぐに計算結果を確認できます。</translation>
 <translation id="6896758677409633944">コピー</translation>
 <translation id="6898471994345402432">画像検索 URL</translation>
 <translation id="691132463664340655">ブラウザーテーマ</translation>

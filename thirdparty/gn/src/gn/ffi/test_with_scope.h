@@ -7,9 +7,20 @@
 
 #include <memory>
 
+#include "base/command_line.h"
+#include "gn/scheduler.h"
 #include "gn/test_with_scope.h"
 
 inline std::unique_ptr<TestWithScope> NewTestWithScope() {
+  if (!base::CommandLine::InitializedForCurrentProcess()) {
+    int argc = 1;
+    const char* argv[] = {"gn_rust_tests", nullptr};
+    base::CommandLine::Init(argc, argv);
+  }
+  // Initialize a single Scheduler instance that lives for the lifetime of the
+  // test process. This ensures g_scheduler is always set and never cleared
+  // between tests.
+  static Scheduler scheduler;
   return std::make_unique<TestWithScope>();
 }
 

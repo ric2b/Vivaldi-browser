@@ -3,22 +3,28 @@
 // found in the LICENSE file.
 
 import 'chrome://new-tab-page/strings.m.js';
+import 'chrome://resources/cr_components/searchbox/searchbox_compose_button.js';
 import 'chrome://resources/cr_components/searchbox/searchbox_dropdown.js';
 import 'chrome://resources/cr_components/searchbox/searchbox_input.js';
 
-import {createAutocompleteMatch, createAutocompleteResultForTesting, createSearchMatchForTesting, SearchboxBrowserProxy} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
+import {KeywordModeEntryMethod} from 'chrome://resources/cr_components/searchbox/keyword_mode_manager.js';
+import {createAutocompleteMatch, createAutocompleteResultForTesting, createMatchKeywordModelForTesting, createSearchMatchForTesting, SearchboxBrowserProxy} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
+import type {ComposeClickEventDetail} from 'chrome://resources/cr_components/searchbox/searchbox_compose_button.js';
 import type {SearchboxDropdownElement} from 'chrome://resources/cr_components/searchbox/searchbox_dropdown.js';
 import type {SearchboxInputElement} from 'chrome://resources/cr_components/searchbox/searchbox_input.js';
+import {kDefaultSelection} from 'chrome://resources/cr_components/searchbox/searchbox_match.js';
 import type {SearchboxMatchElement} from 'chrome://resources/cr_components/searchbox/searchbox_match.js';
 import {SearchboxMixin} from 'chrome://resources/cr_components/searchbox/searchbox_mixin.js';
+import type {AriaNotificationOptions} from 'chrome://resources/cr_components/searchbox/utils.js';
+import {afterNextPaint} from 'chrome://resources/cr_components/searchbox/utils.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {isMac} from 'chrome://resources/js/platform.js';
 import {CrLitElement, html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import {NavigationPredictor} from 'chrome://resources/mojo/components/omnibox/browser/omnibox.mojom-webui.js';
 import type {AutocompleteMatch} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
-import {SelectionLineState} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
-import {assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {$$, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
+import {KeywordType, SelectionLineState} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import {assertDeepEquals, assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {$$, eventToPromise, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 import {assertIconMaskImageUrl, assertStyle, createClipboardEvent, createKeyboardEvent, createUrlMatch} from './searchbox_test_utils.js';
 import {TestSearchboxBrowserProxy} from './test_searchbox_browser_proxy.js';
@@ -45,20 +51,49 @@ class TestSearchboxMixinElement extends TestElementBase {
           @keydown="${this.onInputWrapperKeydown}">
         <cr-searchbox-input id="input"
             searchbox-icon="search.svg"
+            ?multi-line-enabled="${this.multiLineEnabled}"
+            .singleLineOnInlineAutocomplete="${
+        this.singleLineOnInlineAutocomplete}"
             .result="${this.result}"
             .selectedMatch="${this.selectedMatch}"
+            .inputKeywordModel="${this.inputKeywordModel}"
             @input-focus-changed="${this.onInputFocusChanged}"
             @searchbox-input-text-updated="${this.onSearchboxInputTextUpdated}">
         </cr-searchbox-input>
+        <cr-searchbox-compose-button id="composeButton"
+            slot="compose-button"
+            ?has-virtual-focus="${this.isAiModeVirtualFocused()}"
+            ?dropdown-is-visible="${this.dropdownIsVisible}"
+            .virtualFocusEnabled="${this.virtualFocusEnabled}">
+        </cr-searchbox-compose-button>
         <cr-searchbox-dropdown id="matches"
             role="listbox"
             .result="${this.result}"
             .selectedMatchIndex="${this.selectedMatchIndex}"
+            .virtualFocusEnabled="${this.virtualFocusEnabled}"
+            .selection="${this.selection}"
+            @selection-changed="${this.onSelectionChanged}"
             @match-focusin="${this.onMatchFocusin}"
-            @selected-match-index-changed="${this.onSelectedMatchIndexChanged}">
+            @selected-match-index-changed="${this.onSelectedMatchIndexChanged}"
+            @keyword-click="${this.onKeywordClick}">
         </cr-searchbox-dropdown>
       </div>
     `;
+  }
+
+  isAimButtonVisibleOverride = false;
+  override get isAimButtonVisible(): boolean {
+    return this.isAimButtonVisibleOverride;
+  }
+
+  showContextEntrypointOverride = false;
+  override get showContextEntrypoint(): boolean {
+    return this.showContextEntrypointOverride;
+  }
+
+  virtualFocusEnabledOverride = false;
+  override get virtualFocusEnabled(): boolean {
+    return this.virtualFocusEnabledOverride;
   }
 
   override getInputElement(): SearchboxInputElement {
@@ -92,8 +127,19 @@ customElements.define(TestSearchboxMixinElement.is, TestSearchboxMixinElement);
 function simulateUserTextInput(
     inputElement: SearchboxInputElement, value: string): Promise<void> {
   inputElement.inputElement.value = value;
-  inputElement.inputElement.dispatchEvent(new InputEvent('input'));
+  inputElement.inputElement.dispatchEvent(new InputEvent('input', {
+    inputType: 'insertText',
+    data: value ? value.slice(-1) : '',
+  }));
   return microtasksFinished();
+}
+
+/**
+ * Resolves once callbacks scheduled with `afterNextPaint()` before this call
+ * have run, e.g. the input's deferred selection notification.
+ */
+function paintFinished(): Promise<void> {
+  return new Promise(resolve => afterNextPaint(resolve));
 }
 
 function createCalculatorMatch(modifiers: Partial<AutocompleteMatch>):
@@ -114,22 +160,21 @@ function createCalculatorMatch(modifiers: Partial<AutocompleteMatch>):
 
 function verifyMatch(match: AutocompleteMatch, matchEl: SearchboxMatchElement) {
   assertEquals('option', matchEl.getAttribute('role'));
-  const matchContents = match.answer ? match.answer.firstLine : match.contents;
-  const matchDescription =
-      match.answer ? match.answer.secondLine : match.description;
   const separatorText =
-      (match.swapContentsAndDescription ? match.contents : match.description) ?
-      loadTimeData.getString('searchboxSeparator') :
-      '';
+      match.description ? loadTimeData.getString('searchboxSeparator') : '';
   const contents = matchEl.$.contents.textContent;
   const separator = matchEl.$.separator.textContent;
   const description = matchEl.$.description.textContent;
   const text = contents + separator + description;
-  assertEquals(
-      match.swapContentsAndDescription ?
-          matchDescription + separatorText + matchContents :
-          matchContents + separatorText + matchDescription,
-      text);
+  assertEquals(match.contents + separatorText + match.description, text);
+}
+
+const FOCUS_EVENTS = ['blur', 'focus', 'focusin', 'focusout'] as const;
+
+function stopTrustedFocusEvents(e: Event) {
+  if (e.isTrusted) {
+    e.stopImmediatePropagation();
+  }
 }
 
 suite('SearchboxMixinTest', () => {
@@ -137,6 +182,9 @@ suite('SearchboxMixinTest', () => {
   let testProxy: TestSearchboxBrowserProxy;
 
   setup(() => {
+    for (const eventName of FOCUS_EVENTS) {
+      window.addEventListener(eventName, stopTrustedFocusEvents, true);
+    }
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
 
     testProxy = new TestSearchboxBrowserProxy();
@@ -145,6 +193,12 @@ suite('SearchboxMixinTest', () => {
     element = document.createElement('test-searchbox-mixin') as
         TestSearchboxMixinElement;
     document.body.appendChild(element);
+  });
+
+  teardown(() => {
+    for (const eventName of FOCUS_EVENTS) {
+      window.removeEventListener(eventName, stopTrustedFocusEvents, true);
+    }
   });
 
   test('autocomplete should not query for empty inputs', async () => {
@@ -948,28 +1002,6 @@ suite('SearchboxMixinTest', () => {
     assertTrue(matchEls[0]!.hasAttribute('selected'));
   });
 
-  test('renders rich suggestion answer and hides separator', async () => {
-    const matches = [createSearchMatchForTesting({
-      answer: {
-        firstLine: 'When is Christmas Day',
-        secondLine: 'Saturday, December 25, 2021',
-      },
-      isRichSuggestion: true,
-    })];
-    const mockInput = element.getInputElement();
-    await simulateUserTextInput(mockInput, 'When is Christmas Day');
-    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
-      queryId: element.activeQueryId,
-      input: 'When is Christmas Day',
-      matches: matches,
-    }));
-    await microtasksFinished();
-
-    const matchEl = element.getDropdownElement().shadowRoot.querySelector(
-        'cr-searchbox-match')!;
-    assertEquals(window.getComputedStyle(matchEl.$.separator).display, 'none');
-  });
-
   test('autocomplete response', async () => {
     const mockInput = element.getInputElement();
     await simulateUserTextInput(mockInput, '      hello world');
@@ -1326,7 +1358,7 @@ suite('SearchboxMixinTest', () => {
 
   test('match calculator answer type', async () => {
     const mockInput = element.getInputElement();
-    const matches = [createCalculatorMatch({isRichSuggestion: true})];
+    const matches = [createCalculatorMatch({isTwoRowSuggestion: true})];
 
     await simulateUserTextInput(mockInput, '2 + 3');
 
@@ -1731,4 +1763,2358 @@ suite('SearchboxMixinTest', () => {
     assertEquals(removeButton, matchEls[0]!.shadowRoot.activeElement);
     assertFalse(isVisible(focusIndicator));
   });
+
+  test('space-at-end keyword entry', async () => {
+    const mockInput = element.getInputElement();
+    const keyword = 'google.com';
+    await simulateUserTextInput(mockInput, keyword);
+
+    const matches = [createSearchMatchForTesting({
+      allowedToBeDefaultMatch: true,
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kChip,
+        keyword,
+        chipHint: 'Search Google',
+      }),
+    })];
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: keyword,
+      matches: matches,
+    }));
+    await microtasksFinished();
+
+    await simulateUserTextInput(mockInput, keyword + ' ');
+
+    assertTrue(element.inputKeywordModel !== null);
+    assertEquals(KeywordType.kInKeyword, element.inputKeywordModel.type);
+    assertEquals('', mockInput.inputElement.value);
+
+    const keywordMatches = [createSearchMatchForTesting({
+      allowedToBeDefaultMatch: true,
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kInKeyword,
+        keyword,
+        chipHint: 'Search Google',
+      }),
+    })];
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: '',
+      matches: keywordMatches,
+    }));
+    await microtasksFinished();
+
+    assertTrue(element.inputKeywordModel !== null);
+    assertEquals(KeywordType.kInKeyword, element.inputKeywordModel.type);
+  });
+
+  test('question mark keyword entry', async () => {
+    testProxy.callbackRouterRemote.setAvailableKeywordModels(
+        [{
+          type: KeywordType.kChip,
+          keyword: 'google.com',
+          displayText: 'Search Google',
+          iconPath: '',
+          placeholder: 'Search Google',
+        }],
+        'google.com');
+    await testProxy.callbackRouterRemote.$.flushForTesting();
+
+    const mockInput = element.getInputElement();
+
+    await simulateUserTextInput(mockInput, '?');
+
+    assertTrue(element.inputKeywordModel !== null);
+    assertEquals(KeywordType.kInKeyword, element.inputKeywordModel.type);
+    assertEquals('google.com', element.inputKeywordModel.keyword);
+    assertEquals('Search Google', element.inputKeywordModel.displayText);
+    assertEquals('', mockInput.inputElement.value);
+
+    const keywordMatches = [createSearchMatchForTesting({
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kInKeyword,
+        keyword: 'google.com',
+        chipHint: 'Search Google',
+      }),
+    })];
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: '',
+      matches: keywordMatches,
+    }));
+    await microtasksFinished();
+
+    assertTrue(element.inputKeywordModel !== null);
+    assertEquals(KeywordType.kInKeyword, element.inputKeywordModel.type);
+  });
+
+  test('chip click keyword entry', async () => {
+    const mockInput = element.getInputElement();
+    const keyword = 'google.com';
+
+    const match = createSearchMatchForTesting({
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kChip,
+        keyword,
+        chipHint: 'Search Google',
+        placeholder: 'Search Google',
+      }),
+    });
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: keyword,
+      matches: [match],
+    }));
+    await microtasksFinished();
+
+    const dropdown = element.getDropdownElement();
+    dropdown.fire('keyword-click', {match, matchIndex: 0});
+    await microtasksFinished();
+
+    assertEquals(0, element.selection.line);
+    assertEquals(SelectionLineState.kKeywordMode, element.selection.state);
+    assertTrue(element.inputKeywordModel !== null);
+    assertEquals(KeywordType.kInKeyword, element.inputKeywordModel.type);
+    assertEquals(keyword, element.inputKeywordModel.keyword);
+    assertEquals('Search Google', element.inputKeywordModel.displayText);
+    assertEquals('Search Google', element.inputKeywordModel.placeholder);
+    assertEquals('Search Google', mockInput.inputElement.placeholder);
+    assertEquals('', mockInput.inputElement.value);
+    assertEquals(0, testProxy.handler.getCallCount('queryAutocomplete'));
+  });
+
+  test('chip click keyword entry with additional input text', async () => {
+    const mockInput = element.getInputElement();
+    const keyword = 'bing.com';
+
+    const match = createSearchMatchForTesting({
+      fillIntoEdit: 'bing.com bad',
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kChip,
+        keyword,
+        chipHint: 'Search Bing',
+        placeholder: 'Search Bing',
+      }),
+    });
+    element.lastQueriedInput = 'bing.com bad';
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'bing.com bad',
+      matches: [match],
+    }));
+    await microtasksFinished();
+    testProxy.handler.resetResolver('queryAutocomplete');
+
+    const dropdown = element.getDropdownElement();
+    dropdown.fire('keyword-click', {match, matchIndex: 0});
+    await microtasksFinished();
+
+    assertTrue(element.inputKeywordModel !== null);
+    assertEquals(KeywordType.kInKeyword, element.inputKeywordModel.type);
+    assertEquals(keyword, element.inputKeywordModel.keyword);
+    assertEquals('bad', mockInput.inputElement.value);
+    assertEquals('bad', element.lastQueriedInput);
+    assertEquals(1, testProxy.handler.getCallCount('queryAutocomplete'));
+    const args = testProxy.handler.getArgs('queryAutocomplete')[0];
+    assertEquals('bad', args.input);
+    assertEquals(keyword, args.keyword);
+  });
+
+  test(
+      'navigating matches in keyword mode exits on non-keyword match',
+      async () => {
+        const mockInput = element.getInputElement();
+        const keyword = 'google.com';
+
+        const match0 = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: true,
+          keywordModel: createMatchKeywordModelForTesting({
+            type: KeywordType.kInKeyword,
+            keyword,
+            chipHint: 'Search Google',
+          }),
+        });
+        const match1 = createUrlMatch({
+          destinationUrl: 'https://youtube.com/',
+        });
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: '',
+          matches: [match0, match1],
+        }));
+        await microtasksFinished();
+
+        element.inputKeywordModel = {
+          type: KeywordType.kInKeyword,
+          keyword,
+          displayText: 'Search Google',
+          iconPath: '',
+          placeholder: '',
+        };
+        await microtasksFinished();
+        await mockInput.updateComplete;
+        await mockInput.$.icon.updateComplete;
+
+        assertIconMaskImageUrl(
+            mockInput.$.icon,
+            '//resources/cr_components/searchbox/icons/search_cr23.svg');
+
+        // Select the 2nd match (which does not have a keywordModel).
+        element.selectedMatchIndex = 1;
+        await microtasksFinished();
+        await mockInput.updateComplete;
+        await mockInput.$.icon.updateComplete;
+
+        assertEquals(null, element.inputKeywordModel);
+      });
+
+  test(
+      'acceptInlineAutocomplete accepts text and queries autocomplete',
+      async () => {
+        const mockInput = element.getInputElement();
+        mockInput.setInput({
+          text: 'you',
+          inline: 'tube.com',
+        });
+        await microtasksFinished();
+
+        const tabEvent = new KeyboardEvent('keydown', {
+          key: 'Tab',
+          cancelable: true,
+        });
+        const handled = element.acceptInlineAutocomplete(tabEvent);
+        assertTrue(handled);
+        await microtasksFinished();
+
+        assertTrue(tabEvent.defaultPrevented);
+        assertEquals('youtube.com', mockInput.inputElement.value);
+        assertEquals(11, mockInput.inputElement.selectionStart);
+        assertEquals(11, mockInput.inputElement.selectionEnd);
+        assertEquals(1, testProxy.handler.getCallCount('queryAutocomplete'));
+        const args = await testProxy.handler.whenCalled('queryAutocomplete');
+        assertEquals('youtube.com', args.input);
+        assertFalse(args.preventInlineAutocomplete);
+        assertEquals(11, args.cursorPosition);
+        assertFalse(args.isOnFocus);
+      });
+
+  test(
+      'acceptInlineAutocomplete with Shift clears inline text without preventDefault',
+      async () => {
+        const mockInput = element.getInputElement();
+        mockInput.setInput({
+          text: 'you',
+          inline: 'tube.com',
+        });
+        await microtasksFinished();
+
+        const shiftTabEvent = new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          cancelable: true,
+        });
+        const handled = element.acceptInlineAutocomplete(shiftTabEvent);
+        assertTrue(handled);
+        await microtasksFinished();
+
+        assertFalse(shiftTabEvent.defaultPrevented);
+        const lastInput = mockInput.lastInput();
+        assertTrue(!!lastInput);
+        assertEquals('', lastInput.inline);
+        assertEquals('you', lastInput.text);
+      });
+
+  test(
+      'acceptInlineAutocomplete returns false when no inline text exists',
+      async () => {
+        const mockInput = element.getInputElement();
+        mockInput.setInput({
+          text: 'youtube.com',
+          inline: '',
+        });
+        await microtasksFinished();
+
+        const tabEvent = new KeyboardEvent('keydown', {
+          key: 'Tab',
+          cancelable: true,
+        });
+        const handled = element.acceptInlineAutocomplete(tabEvent);
+        assertFalse(handled);
+        assertFalse(tabEvent.defaultPrevented);
+        assertEquals(0, testProxy.handler.getCallCount('queryAutocomplete'));
+      });
+
+  test(
+      'Tab key enters keyword mode when default match has keyword model',
+      async () => {
+        const mockInput = element.getInputElement();
+        const keyword = 'google.com';
+
+        const match = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: true,
+          keywordModel: createMatchKeywordModelForTesting({
+            type: KeywordType.kChip,
+            keyword,
+            chipHint: 'Search Google',
+            placeholder: 'Search Google',
+          }),
+        });
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'google',
+          matches: [match],
+        }));
+        await microtasksFinished();
+
+        const event = new KeyboardEvent('keydown', {
+          key: 'Tab',
+          bubbles: true,
+          cancelable: true,
+        });
+        element.handleKeyNavigation(event);
+        await microtasksFinished();
+
+        assertTrue(element.inputKeywordModel !== null);
+        assertEquals(KeywordType.kInKeyword, element.inputKeywordModel.type);
+        assertEquals(keyword, element.inputKeywordModel.keyword);
+        assertEquals('Search Google', element.inputKeywordModel.placeholder);
+        assertEquals('Search Google', mockInput.inputElement.placeholder);
+        assertEquals('', mockInput.inputElement.value);
+        assertTrue(event.defaultPrevented);
+      });
+
+  test('Tab key on non-default match does not enter keyword mode', async () => {
+    const defaultMatch = createSearchMatchForTesting({
+      allowedToBeDefaultMatch: true,
+      contents: 'google search',
+    });
+    const secondaryMatchWithKeyword = createSearchMatchForTesting({
+      allowedToBeDefaultMatch: false,
+      contents: 'google bookmarks',
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kChip,
+        keyword: 'google.com',
+        chipHint: 'Search Google',
+      }),
+    });
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'google',
+      matches: [defaultMatch, secondaryMatchWithKeyword],
+    }));
+    await microtasksFinished();
+
+    // Select the second (non-default) match.
+    await element.getDropdownElement().selectIndex(1);
+    await microtasksFinished();
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    });
+    element.handleKeyNavigation(event);
+    await microtasksFinished();
+
+    assertFalse(
+        element.inputKeywordModel !== null &&
+        element.inputKeywordModel.type === KeywordType.kInKeyword);
+    assertFalse(event.defaultPrevented);
+  });
+
+  test(
+      'Tab key during IME composition does not enter keyword mode',
+      async () => {
+        const keyword = 'google.com';
+
+        const match = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: true,
+          keywordModel: createMatchKeywordModelForTesting({
+            type: KeywordType.kChip,
+            keyword,
+            chipHint: 'Search Google',
+          }),
+        });
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'google',
+          matches: [match],
+        }));
+        await microtasksFinished();
+
+        const event = new KeyboardEvent('keydown', {
+          key: 'Tab',
+          bubbles: true,
+          cancelable: true,
+          isComposing: true,
+        });
+        element.handleKeyNavigation(event);
+        await microtasksFinished();
+
+        assertFalse(
+            element.inputKeywordModel !== null &&
+            element.inputKeywordModel.type === KeywordType.kInKeyword);
+        assertFalse(event.defaultPrevented);
+      });
+
+  test('backspace at start exits keyword mode and restores text', async () => {
+    const mockInput = element.getInputElement();
+    const match = createSearchMatchForTesting({
+      allowedToBeDefaultMatch: true,
+      contents: 'youtube',
+      fillIntoEdit: 'youtube.com',
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kChip,
+        keyword: 'youtube.com',
+        chipHint: 'Search YouTube',
+      }),
+    });
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'youtube',
+      matches: [match],
+    }));
+    await microtasksFinished();
+
+    // Enter keyword mode via Tab key.
+    const tabEvent = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    });
+    element.handleKeyNavigation(tabEvent);
+    await microtasksFinished();
+
+    assertTrue(element.keywordModeManager.isInKeywordMode);
+    assertEquals('', mockInput.inputElement.value);
+
+    // Press Backspace when input is empty.
+    const backspaceEvent = new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      bubbles: true,
+      cancelable: true,
+    });
+    element.handleKeyNavigation(backspaceEvent);
+    await microtasksFinished();
+
+    assertFalse(element.keywordModeManager.isInKeywordMode);
+    assertEquals('youtube.com', mockInput.inputElement.value);
+    assertTrue(backspaceEvent.defaultPrevented);
+  });
+
+  test(
+      'backspace at start after typing restores keyword with space and ' +
+          'remaining text',
+      async () => {
+        const mockInput = element.getInputElement();
+        const match = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: true,
+          contents: 'youtube',
+          fillIntoEdit: 'youtube.com',
+          keywordModel: createMatchKeywordModelForTesting({
+            type: KeywordType.kChip,
+            keyword: 'youtube.com',
+            chipHint: 'Search YouTube',
+          }),
+        });
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'youtube',
+          matches: [match],
+        }));
+        await microtasksFinished();
+
+        // Enter keyword mode via Tab key.
+        const tabEvent = new KeyboardEvent('keydown', {
+          key: 'Tab',
+          bubbles: true,
+          cancelable: true,
+        });
+        element.handleKeyNavigation(tabEvent);
+        await microtasksFinished();
+
+        // Type query 'q' in keyword mode.
+        await simulateUserTextInput(mockInput, 'q');
+
+        // Move cursor to start (selectionStart = 0).
+        mockInput.inputElement.selectionStart = 0;
+        mockInput.inputElement.selectionEnd = 0;
+
+        // Press Backspace.
+        const backspaceEvent = new KeyboardEvent('keydown', {
+          key: 'Backspace',
+          bubbles: true,
+          cancelable: true,
+        });
+        element.handleKeyNavigation(backspaceEvent);
+        await microtasksFinished();
+
+        assertFalse(element.keywordModeManager.isInKeywordMode);
+        assertEquals('youtube.com q', mockInput.inputElement.value);
+        assertEquals(12, mockInput.inputElement.selectionStart);
+        assertTrue(backspaceEvent.defaultPrevented);
+      });
+});
+
+suite('SearchboxMixinVirtualFocusTest', () => {
+  let element: TestSearchboxMixinElement;
+  let testProxy: TestSearchboxBrowserProxy;
+
+  setup(async () => {
+    for (const eventName of FOCUS_EVENTS) {
+      window.addEventListener(eventName, stopTrustedFocusEvents, true);
+    }
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+
+    testProxy = new TestSearchboxBrowserProxy();
+    SearchboxBrowserProxy.setInstance(testProxy);
+
+    element = document.createElement('test-searchbox-mixin') as
+        TestSearchboxMixinElement;
+    element.virtualFocusEnabledOverride = true;
+    document.body.appendChild(element);
+    await microtasksFinished();
+  });
+
+  teardown(() => {
+    for (const eventName of FOCUS_EVENTS) {
+      window.removeEventListener(eventName, stopTrustedFocusEvents, true);
+    }
+    // Remove any stub of the native ariaNotify() installed by a test.
+    delete document.ariaNotify;
+  });
+
+  test('matchIndex returns selection line when virtual focus enabled', () => {
+    element.virtualFocusEnabledOverride = true;
+
+    // Line selection >= 0 returns selection.line directly.
+    element.setSelection(
+        {line: 2, state: SelectionLineState.kNormal, actionIndex: 0});
+    assertEquals(2, element.matchIndex);
+
+    // When selection line is -1 (input focused), falls back to default match.
+    element.setSelection(
+        {line: -1, state: SelectionLineState.kNormal, actionIndex: 0});
+    element.result = createAutocompleteResultForTesting({
+      matches: [createSearchMatchForTesting({allowedToBeDefaultMatch: true})],
+    });
+    assertEquals(0, element.matchIndex);
+
+    element.result = createAutocompleteResultForTesting({
+      matches: [createSearchMatchForTesting({allowedToBeDefaultMatch: false})],
+    });
+    assertEquals(-1, element.matchIndex);
+
+    element.result = null;
+    assertEquals(-1, element.matchIndex);
+
+    // When virtual focus is disabled, uses selectedMatchIndex or default match
+    // fallback.
+    element.virtualFocusEnabledOverride = false;
+    element.selectedMatchIndex = 3;
+    assertEquals(3, element.matchIndex);
+
+    element.selectedMatchIndex = -1;
+    element.result = createAutocompleteResultForTesting({
+      matches: [createSearchMatchForTesting({allowedToBeDefaultMatch: true})],
+    });
+    assertEquals(0, element.matchIndex);
+
+    element.result = createAutocompleteResultForTesting({
+      matches: [createSearchMatchForTesting({allowedToBeDefaultMatch: false})],
+    });
+    assertEquals(-1, element.matchIndex);
+  });
+
+  test(
+      'ArrowDown and ArrowUp navigate selections in virtual focus mode',
+      async () => {
+        const mockInput = element.getInputElement();
+        mockInput.inputElement.focus();
+        await simulateUserTextInput(mockInput, 'hello');
+
+        const matches = [
+          createSearchMatchForTesting({
+            allowedToBeDefaultMatch: false,
+            fillIntoEdit: 'hello world',
+            inlineAutocompletion: ' world',
+          }),
+          createSearchMatchForTesting({
+            fillIntoEdit: 'hello there',
+            destinationUrl: 'https://example.com/hello_there',
+          }),
+        ];
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'hello',
+          matches: matches,
+        }));
+        await microtasksFinished();
+        assertTrue(element.dropdownIsVisible);
+
+        // ArrowDown navigates to first match (line 0).
+        const arrowDownEvent = createKeyboardEvent('ArrowDown');
+        mockInput.inputElement.dispatchEvent(arrowDownEvent);
+        await microtasksFinished();
+
+        assertEquals(0, element.selection.line);
+        assertEquals(SelectionLineState.kNormal, element.selection.state);
+        assertEquals('hello world', mockInput.inputElement.value);
+        assertEquals(1, testProxy.handler.getCallCount('onNavigationLikely'));
+        assertEquals(1, testProxy.handler.getCallCount('stopAutocomplete'));
+        assertFalse(
+            testProxy.handler.getArgs('stopAutocomplete')[0].clearResult);
+
+        // ArrowDown navigates to second match (line 1).
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+
+        assertEquals(1, element.selection.line);
+        assertEquals('hello there', mockInput.inputElement.value);
+
+        // ArrowUp navigates back to first match (line 0).
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowUp'));
+        await microtasksFinished();
+
+        assertEquals(0, element.selection.line);
+        assertEquals('hello world', mockInput.inputElement.value);
+
+        // ArrowUp from first match (line 0) wraps around to the last match
+        // (line 1).
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowUp'));
+        await microtasksFinished();
+
+        assertEquals(1, element.selection.line);
+        assertEquals('hello there', mockInput.inputElement.value);
+      });
+
+  test(
+      'Input narrates the selected match label instead of its preview',
+      async () => {
+        const mockInput = element.getInputElement();
+        const inputElement = mockInput.inputElement;
+        const distraction = mockInput.$.selectionAnnouncement;
+        inputElement.focus();
+        await simulateUserTextInput(mockInput, 'hello');
+        assertEquals(null, inputElement.ariaActiveDescendantElement);
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'hello',
+          matches: [
+            createSearchMatchForTesting({
+              allowedToBeDefaultMatch: false,
+              fillIntoEdit: 'hello world',
+              a11yLabel: 'hello world, search suggestion, 1 of 2',
+            }),
+            createSearchMatchForTesting({
+              fillIntoEdit: 'hello there',
+              destinationUrl: 'https://example.com/hello_there',
+              a11yLabel: 'hello there, search suggestion, 2 of 2',
+            }),
+          ],
+        }));
+        await microtasksFinished();
+
+        // Notifications are posted on the document, so these are all the
+        // announcements made, i.e. matches do not announce themselves too.
+        // Each one records the input's value at the time, to check the label
+        // is notified only after the preview value is in place.
+        const notifications: Array<{
+          message: string,
+          options: AriaNotificationOptions,
+          inputValue: string,
+        }> = [];
+        document.ariaNotify =
+            (message: string, options: AriaNotificationOptions) => {
+              notifications.push(
+                  {message, options, inputValue: inputElement.value});
+            };
+
+        inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        assertEquals('hello world', inputElement.value);
+        // The distraction keeps screen readers from narrating the input's new
+        // value. It has no role, so it does not become their focus.
+        assertEquals(distraction, inputElement.ariaActiveDescendantElement);
+        assertEquals(null, distraction.getAttribute('role'));
+        assertEquals(
+            'hello world, search suggestion, 1 of 2', distraction.textContent);
+        // Pointing aria-activedescendant at the distraction is reported to
+        // screen readers as a focus change, so the first label is notified
+        // only with the following accessibility tree update.
+        assertEquals(0, notifications.length);
+        await paintFinished();
+        assertEquals(1, notifications.length);
+        assertEquals(
+            'hello world, search suggestion, 1 of 2',
+            notifications[0]!.message);
+        assertEquals('high', notifications[0]!.options.priority);
+        assertEquals('hello world', notifications[0]!.inputValue);
+
+        inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        assertEquals('hello there', inputElement.value);
+        assertEquals(distraction, inputElement.ariaActiveDescendantElement);
+        assertEquals(
+            'hello there, search suggestion, 2 of 2', distraction.textContent);
+        // Screen readers are on the distraction already, so the label is
+        // notified right away.
+        assertEquals(2, notifications.length);
+        assertEquals(
+            'hello there, search suggestion, 2 of 2',
+            notifications[1]!.message);
+        assertEquals('hello there', notifications[1]!.inputValue);
+
+        // Editing the text narrates the input itself again, silently.
+        await simulateUserTextInput(mockInput, 'hello t');
+        assertEquals(null, inputElement.ariaActiveDescendantElement);
+        assertEquals('', distraction.textContent);
+        await paintFinished();
+        assertEquals(2, notifications.length);
+
+        // Editing before a deferred notification goes out cancels it.
+        mockInput.setSelectionA11yLabel('hello t, search suggestion, 1 of 1');
+        assertEquals(distraction, inputElement.ariaActiveDescendantElement);
+        await simulateUserTextInput(mockInput, 'hello th');
+        assertEquals(null, inputElement.ariaActiveDescendantElement);
+        await paintFinished();
+        assertEquals(2, notifications.length);
+      });
+
+  test(
+      'Input narrates the AI Mode button label when it is selected',
+      async () => {
+        element.isAimButtonVisibleOverride = true;
+        const mockInput = element.getInputElement();
+        const inputElement = mockInput.inputElement;
+        inputElement.focus();
+        await simulateUserTextInput(mockInput, 'test');
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'test',
+          matches: [createSearchMatchForTesting({
+            fillIntoEdit: 'test',
+            a11yLabel: 'test, search suggestion, 1 of 1',
+          })],
+        }));
+        await microtasksFinished();
+
+        const composeButton =
+            element.shadowRoot.querySelector('cr-searchbox-compose-button');
+        assertTrue(!!composeButton);
+        composeButton.a11yLabel = 'AI Mode';
+        // Notifications are posted on the document, so these are all the
+        // announcements made, i.e. the button does not announce itself too.
+        const notifications: string[] = [];
+        document.ariaNotify = (message: string) => {
+          notifications.push(message);
+        };
+
+        inputElement.dispatchEvent(createKeyboardEvent('Tab'));
+        await microtasksFinished();
+        assertEquals(
+            SelectionLineState.kFocusedButtonAim, element.selection.state);
+        assertEquals(
+            mockInput.$.selectionAnnouncement,
+            inputElement.ariaActiveDescendantElement);
+        assertEquals('AI Mode', mockInput.$.selectionAnnouncement.textContent);
+        // As the first selection, the label is notified only with the
+        // following accessibility tree update.
+        assertDeepEquals([], notifications);
+        await paintFinished();
+        assertDeepEquals(['AI Mode'], notifications);
+      });
+
+  test('PageDown and PageUp jump through selections', async () => {
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, 'test');
+
+    const matches = [
+      createSearchMatchForTesting({fillIntoEdit: 'test 1'}),
+      createSearchMatchForTesting({fillIntoEdit: 'test 2'}),
+      createSearchMatchForTesting({fillIntoEdit: 'test 3'}),
+    ];
+
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'test',
+      matches: matches,
+    }));
+    await microtasksFinished();
+
+    // PageDown navigates to the last match.
+    mockInput.inputElement.dispatchEvent(createKeyboardEvent('PageDown'));
+    await microtasksFinished();
+    assertEquals(2, element.selection.line);
+
+    // PageUp navigates to the first match.
+    mockInput.inputElement.dispatchEvent(createKeyboardEvent('PageUp'));
+    await microtasksFinished();
+    assertEquals(0, element.selection.line);
+  });
+
+  test('Escape clears matches and resets input text', async () => {
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, 'test query');
+
+    const matches = [createSearchMatchForTesting({fillIntoEdit: 'test query'})];
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'test query',
+      matches: matches,
+    }));
+    await microtasksFinished();
+    assertTrue(element.dropdownIsVisible);
+
+    // When unselected (line -1), a single Escape clears input and closes
+    // dropdown.
+    const escapeEvent = createKeyboardEvent('Escape');
+    mockInput.inputElement.dispatchEvent(escapeEvent);
+    await microtasksFinished();
+
+    assertTrue(escapeEvent.defaultPrevented);
+    assertEquals('', mockInput.inputElement.value);
+    assertFalse(element.dropdownIsVisible);
+
+    // Re-query and select match 1 to test unwinding.
+    await simulateUserTextInput(mockInput, 'test query 2');
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'test query 2',
+      matches: [
+        createSearchMatchForTesting({fillIntoEdit: 'test query 2a'}),
+        createSearchMatchForTesting({fillIntoEdit: 'test query 2b'}),
+      ],
+    }));
+    await microtasksFinished();
+    assertTrue(element.dropdownIsVisible);
+
+    element.setSelection(
+        {line: 1, state: SelectionLineState.kNormal, actionIndex: 0});
+    await microtasksFinished();
+    assertEquals(1, element.selection.line);
+
+    // First Escape from navigated match jumps back to first match (line 0).
+    let unwindEscape = createKeyboardEvent('Escape');
+    mockInput.inputElement.dispatchEvent(unwindEscape);
+    await microtasksFinished();
+    assertEquals(0, element.selection.line);
+
+    // Second Escape clears input and closes dropdown.
+    unwindEscape = createKeyboardEvent('Escape');
+    mockInput.inputElement.dispatchEvent(unwindEscape);
+    await microtasksFinished();
+    assertEquals('', mockInput.inputElement.value);
+    assertFalse(element.dropdownIsVisible);
+  });
+
+  test('Tab exits natively on boundary', async () => {
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, 'tab test');
+
+    const matches = [
+      createSearchMatchForTesting({fillIntoEdit: 'tab test 1'}),
+      createSearchMatchForTesting({fillIntoEdit: 'tab test 2'}),
+    ];
+
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'tab test',
+      matches: matches,
+    }));
+    await microtasksFinished();
+
+    // Select the last match (line 1).
+    element.setSelection(
+        {line: 1, state: SelectionLineState.kNormal, actionIndex: 0});
+    await microtasksFinished();
+
+    // Forward Tab from the last selection exits forward to kDefaultSelection.
+    const tabEvent = createKeyboardEvent('Tab');
+    mockInput.inputElement.dispatchEvent(tabEvent);
+    await microtasksFinished();
+
+    assertEquals(-1, element.selection.line);
+    assertFalse(tabEvent.defaultPrevented);
+
+    // Shift+Tab from index 0 resets selection to kDefaultSelection.
+    const available = element.getAvailableSelections(element.result);
+    if (available.length > 0) {
+      element.setSelection(available[0]!);
+      await microtasksFinished();
+      const shiftTabEvent = createKeyboardEvent('Tab', {shiftKey: true});
+      mockInput.inputElement.dispatchEvent(shiftTabEvent);
+      await microtasksFinished();
+      assertFalse(shiftTabEvent.defaultPrevented);
+      assertEquals(-1, element.selection.line);
+    }
+  });
+
+  test('Tab allows native focus when dropdown is not visible', async () => {
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, 'test');
+
+    const matches = [createSearchMatchForTesting({fillIntoEdit: 'test match'})];
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'test',
+      matches: matches,
+    }));
+    await microtasksFinished();
+
+    element.dropdownIsVisible = false;
+    await microtasksFinished();
+
+    const tabEvent = createKeyboardEvent('Tab');
+    mockInput.inputElement.dispatchEvent(tabEvent);
+    await microtasksFinished();
+
+    assertFalse(tabEvent.defaultPrevented);
+  });
+
+  test('Enter on focused AIM button fires compose-click event', async () => {
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, 'aim query');
+
+    const matches = [createSearchMatchForTesting({fillIntoEdit: 'aim query'})];
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'aim query',
+      matches: matches,
+    }));
+    await microtasksFinished();
+
+    element.setSelection({
+      line: -1,
+      state: SelectionLineState.kFocusedButtonAim,
+      actionIndex: 0,
+    });
+    await microtasksFinished();
+
+    let composeClicked = false;
+    const composeButton =
+        element.shadowRoot.querySelector('cr-searchbox-compose-button');
+    assertTrue(!!composeButton);
+    composeButton.addEventListener('compose-click', () => {
+      composeClicked = true;
+    });
+
+    const enterEvent = createKeyboardEvent('Enter');
+    mockInput.inputElement.dispatchEvent(enterEvent);
+    await microtasksFinished();
+
+    assertTrue(enterEvent.defaultPrevented);
+    assertTrue(composeClicked);
+  });
+
+  test('Enter on focused action executes action', async () => {
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, 'action query');
+
+    const matches = [createSearchMatchForTesting({
+      actions: [{
+        hint: 'Test Action',
+        suggestionContents: '',
+        iconPath: '',
+        a11yLabel: '',
+      }],
+      fillIntoEdit: 'action query',
+      destinationUrl: 'https://example.com/action',
+    })];
+
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'action query',
+      matches: matches,
+    }));
+    await microtasksFinished();
+
+    element.setSelection({
+      line: 0,
+      state: SelectionLineState.kFocusedButtonAction,
+      actionIndex: 0,
+    });
+    await microtasksFinished();
+
+    const enterEvent = createKeyboardEvent('Enter');
+    mockInput.inputElement.dispatchEvent(enterEvent);
+    await microtasksFinished();
+
+    assertTrue(enterEvent.defaultPrevented);
+    assertEquals(1, testProxy.handler.getCallCount('executeAction'));
+    const args = await testProxy.handler.whenCalled('executeAction');
+    assertEquals(0, args.line);
+    assertEquals(0, args.actionIndex);
+    assertEquals('https://example.com/action', args.url);
+  });
+
+  test(
+      'Enter on focused context entrypoint button calls openContextMenu',
+      async () => {
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'context query');
+
+        let openContextMenuCalled = false;
+        element.openContextMenu = () => {
+          openContextMenuCalled = true;
+        };
+
+        element.setSelection({
+          line: -1,
+          state: SelectionLineState.kFocusedButtonContextEntrypoint,
+          actionIndex: 0,
+        });
+        await microtasksFinished();
+
+        const enterEvent = createKeyboardEvent('Enter');
+        mockInput.inputElement.dispatchEvent(enterEvent);
+        await microtasksFinished();
+
+        assertTrue(enterEvent.defaultPrevented);
+        assertTrue(openContextMenuCalled);
+      });
+
+  test(
+      'Enter on remove suggestion button deletes match and unfreezes query ID',
+      async () => {
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'delete query');
+
+        const matches = [createSearchMatchForTesting({
+          fillIntoEdit: 'delete query',
+          supportsDeletion: true,
+          destinationUrl: 'https://example.com/delete',
+        })];
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'delete query',
+          matches: matches,
+        }));
+        await microtasksFinished();
+
+        element.setSelection({
+          line: 0,
+          state: SelectionLineState.kFocusedButtonRemoveSuggestion,
+          actionIndex: 0,
+        });
+        await microtasksFinished();
+
+        const enterEvent = createKeyboardEvent('Enter');
+        mockInput.inputElement.dispatchEvent(enterEvent);
+        await microtasksFinished();
+
+        assertTrue(enterEvent.defaultPrevented);
+        assertEquals(
+            1, testProxy.handler.getCallCount('deleteAutocompleteMatch'));
+        const args =
+            await testProxy.handler.whenCalled('deleteAutocompleteMatch');
+        assertEquals(0, args.line);
+        assertEquals('https://example.com/delete', args.url);
+      });
+
+  test(
+      'post-deletion updates selection and fills input with sliding match',
+      async () => {
+        element.virtualFocusEnabledOverride = true;
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'query');
+
+        const match0 = createSearchMatchForTesting({
+          fillIntoEdit: 'match 0',
+          supportsDeletion: true,
+          destinationUrl: 'https://example.com/0',
+        });
+        const match1 = createSearchMatchForTesting({
+          fillIntoEdit: 'match 1',
+          supportsDeletion: true,
+          destinationUrl: 'https://example.com/1',
+        });
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          matches: [match0, match1],
+        }));
+        await microtasksFinished();
+
+        element.setSelection({
+          line: 0,
+          state: SelectionLineState.kFocusedButtonRemoveSuggestion,
+          actionIndex: 0,
+        });
+        await microtasksFinished();
+
+        // Simulate new result arriving after deletion where match 1 slides to
+        // index 0.
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          matches: [match1],
+        }));
+        await microtasksFinished();
+
+        // Selection should reset to kNormal on line 0.
+        assertDeepEquals(element.selection, {
+          line: 0,
+          state: SelectionLineState.kNormal,
+          actionIndex: 0,
+        });
+        // Input should be filled with sliding match text.
+        assertEquals('match 1', mockInput.inputElement.value);
+      });
+
+  test(
+      'Space activates focused buttons except AIM and keyword mode',
+      async () => {
+        element.virtualFocusEnabledOverride = true;
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'query');
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'query',
+          matches: [createSearchMatchForTesting({
+            fillIntoEdit: 'query',
+            supportsDeletion: true,
+            destinationUrl: 'https://example.com/delete',
+          })],
+        }));
+        await microtasksFinished();
+
+        // 1. Space on kNormal or kKeywordMode does not prevent default.
+        for (const state
+                 of [SelectionLineState.kNormal,
+                     SelectionLineState.kKeywordMode]) {
+          element.setSelection({line: 0, state, actionIndex: 0});
+          const event = createKeyboardEvent(' ');
+          mockInput.inputElement.dispatchEvent(event);
+          await microtasksFinished();
+          assertFalse(event.defaultPrevented);
+        }
+
+        // 2. Space on kFocusedButtonAim resets selection to kNormal without
+        // preventing default.
+        element.setSelection({
+          line: 0,
+          state: SelectionLineState.kFocusedButtonAim,
+          actionIndex: 0,
+        });
+        const aimSpace = createKeyboardEvent(' ');
+        mockInput.inputElement.dispatchEvent(aimSpace);
+        await microtasksFinished();
+        assertFalse(aimSpace.defaultPrevented);
+        assertEquals(SelectionLineState.kNormal, element.selection.state);
+
+        // 3. Space on kFocusedButtonRemoveSuggestion prevents default and
+        // deletes the match via handleVirtualFocusEnter.
+        element.setSelection({
+          line: 0,
+          state: SelectionLineState.kFocusedButtonRemoveSuggestion,
+          actionIndex: 0,
+        });
+        const removeSpace = createKeyboardEvent(' ');
+        mockInput.inputElement.dispatchEvent(removeSpace);
+        await microtasksFinished();
+        assertTrue(removeSpace.defaultPrevented);
+        assertEquals(
+            1, testProxy.handler.getCallCount('deleteAutocompleteMatch'));
+      });
+
+  test(
+      'Shift + Arrow keys do not trigger virtual focus navigation',
+      async () => {
+        element.virtualFocusEnabledOverride = true;
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'query');
+
+        const matches = [
+          createSearchMatchForTesting({fillIntoEdit: 'match 0'}),
+          createSearchMatchForTesting({fillIntoEdit: 'match 1'}),
+        ];
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          matches: matches,
+        }));
+        await microtasksFinished();
+
+        const shiftDownEvent =
+            createKeyboardEvent('ArrowDown', {shiftKey: true});
+        mockInput.inputElement.dispatchEvent(shiftDownEvent);
+        await microtasksFinished();
+
+        // Default should NOT be prevented, letting the native text input handle
+        // selection.
+        assertFalse(shiftDownEvent.defaultPrevented);
+        // Selection should remain unselected (line -1).
+        assertEquals(-1, element.selection.line);
+
+        const shiftUpEvent = createKeyboardEvent('ArrowUp', {shiftKey: true});
+        mockInput.inputElement.dispatchEvent(shiftUpEvent);
+        await microtasksFinished();
+
+        assertFalse(shiftUpEvent.defaultPrevented);
+        assertEquals(-1, element.selection.line);
+      });
+
+  test('unfreezeActiveQueryId resets activeQueryId', () => {
+    element.activeQueryId = 5;
+    element.unfreezeActiveQueryId();
+    assertEquals(-1, element.activeQueryId);
+  });
+
+  test('computeMatchFillIntoEdit strips keyword when in keyword mode', () => {
+    element.inputKeywordModel = {
+      type: KeywordType.kInKeyword,
+      keyword: '@tabs',
+      displayText: 'Tabs',
+      iconPath: '',
+      placeholder: '',
+    };
+
+    const match = createSearchMatchForTesting({
+      fillIntoEdit: '@tabs search text',
+    });
+
+    const computed = element.computeMatchFillIntoEdit(match);
+    assertEquals('search text', computed);
+  });
+
+  test(
+      'Navigating off selections to line -1 restores lastQueriedInput',
+      async () => {
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'typed query');
+
+        const matches = [createSearchMatchForTesting({
+          fillIntoEdit: 'suggested query',
+        })];
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'typed query',
+          matches: matches,
+        }));
+        await microtasksFinished();
+
+        // ArrowDown to match 0.
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        assertEquals(0, element.selection.line);
+        assertEquals('suggested query', mockInput.inputElement.value);
+
+        // Setting selection to line -1 and calling updateInputForSelection_
+        // restores typed input.
+        element.setSelection(
+            {line: -1, state: SelectionLineState.kNormal, actionIndex: 0});
+        await microtasksFinished();
+
+        (element as unknown as {
+          updateInputForSelection_: (s: unknown, k: string) => void,
+        })
+            .updateInputForSelection_(
+                {line: -1, state: SelectionLineState.kNormal, actionIndex: 0},
+                'Tab');
+        await microtasksFinished();
+        assertEquals('typed query', mockInput.inputElement.value);
+      });
+
+  test('Ctrl+Enter opens match via openCtrlEnterMatch', async () => {
+    element.shouldAppendDotCom = true;
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, 'ctrl enter query');
+
+    const matches = [createSearchMatchForTesting({
+      fillIntoEdit: 'ctrl enter query',
+      destinationUrl: 'https://example.com/ctrl_enter',
+    })];
+
+    element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+      queryId: element.activeQueryId,
+      input: 'ctrl enter query',
+      matches: matches,
+    }));
+    await microtasksFinished();
+
+    element.setSelection(
+        {line: 0, state: SelectionLineState.kNormal, actionIndex: 0});
+    await microtasksFinished();
+
+    const ctrlEnterEvent = createKeyboardEvent('Enter', {
+      ctrlKey: true,
+    });
+    mockInput.inputElement.dispatchEvent(ctrlEnterEvent);
+    await microtasksFinished();
+
+    assertTrue(ctrlEnterEvent.defaultPrevented);
+    const args = await testProxy.handler.whenCalled('openPopupSelection');
+    assertEquals(0, args.selection.line);
+    assertEquals(SelectionLineState.kCtrlEnter, args.selection.state);
+  });
+
+  test('isVirtualFocusEventTarget identifies valid targets', () => {
+    const isVirtualFocusEventTarget =
+        (element as unknown as {
+          isVirtualFocusEventTarget_: (e: KeyboardEvent) => boolean,
+        }).isVirtualFocusEventTarget_.bind(element);
+
+    let inputResult = false;
+    element.getInputElement().inputElement.addEventListener(
+        'keydown', (e: Event) => {
+          inputResult = isVirtualFocusEventTarget(e as KeyboardEvent);
+        });
+    element.getInputElement().inputElement.dispatchEvent(
+        createKeyboardEvent('Enter'));
+    assertTrue(inputResult);
+
+    let dropdownResult = false;
+    element.getDropdownElement().addEventListener(
+        'keydown', (e: KeyboardEvent) => {
+          dropdownResult = isVirtualFocusEventTarget(e);
+        });
+    element.getDropdownElement().dispatchEvent(createKeyboardEvent('Enter'));
+    assertTrue(dropdownResult);
+
+    const composeButton =
+        element.shadowRoot.querySelector('cr-searchbox-compose-button');
+    if (composeButton) {
+      let composeResult = false;
+      composeButton.addEventListener('keydown', (e: KeyboardEvent) => {
+        composeResult = isVirtualFocusEventTarget(e);
+      });
+      composeButton.dispatchEvent(createKeyboardEvent('Enter'));
+      assertTrue(composeResult);
+    }
+
+    const contextChip = document.createElement('button');
+    contextChip.slot = 'contextual-entrypoint';
+    element.getInputElement().appendChild(contextChip);
+    let contextChipResult = true;
+    contextChip.addEventListener('keydown', (e: Event) => {
+      contextChipResult = isVirtualFocusEventTarget(e as KeyboardEvent);
+    });
+    contextChip.dispatchEvent(createKeyboardEvent('Tab'));
+    assertFalse(contextChipResult);
+
+    const actionBtn = document.createElement('button');
+    actionBtn.slot = 'action-buttons';
+    element.getInputElement().appendChild(actionBtn);
+    let actionBtnResult = true;
+    actionBtn.addEventListener('keydown', (e: Event) => {
+      actionBtnResult = isVirtualFocusEventTarget(e as KeyboardEvent);
+    });
+    actionBtn.dispatchEvent(createKeyboardEvent('Tab'));
+    assertFalse(actionBtnResult);
+  });
+
+  test(
+      'handleVirtualFocusEnter passes modifiers to compose-click', async () => {
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'aim query');
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'aim query',
+          matches: [createSearchMatchForTesting({fillIntoEdit: 'aim query'})],
+        }));
+        await microtasksFinished();
+
+        element.setSelection({
+          line: -1,
+          state: SelectionLineState.kFocusedButtonAim,
+          actionIndex: 0,
+        });
+        await microtasksFinished();
+
+        const composeButton =
+            element.shadowRoot.querySelector('cr-searchbox-compose-button');
+        assertTrue(!!composeButton);
+        const composeClickPromise =
+            eventToPromise('compose-click', composeButton);
+
+        const enterEvent = createKeyboardEvent('Enter', {
+          ctrlKey: true,
+          metaKey: false,
+          shiftKey: true,
+        });
+        mockInput.inputElement.dispatchEvent(enterEvent);
+        const clickEvent =
+            await composeClickPromise as CustomEvent<ComposeClickEventDetail>;
+
+        assertTrue(enterEvent.defaultPrevented);
+        const eventDetail = clickEvent.detail;
+        assertEquals(0, eventDetail.button);
+        assertTrue(eventDetail.ctrlKey);
+        assertFalse(eventDetail.metaKey);
+        assertTrue(eventDetail.shiftKey);
+      });
+
+  test(
+      'handleVirtualFocusEnter returns false for normal line states',
+      async () => {
+        element.setSelection({
+          line: 0,
+          state: SelectionLineState.kNormal,
+          actionIndex: 0,
+        });
+        await microtasksFinished();
+
+        const handled =
+            element.handleVirtualFocusEnter(createKeyboardEvent('Enter'));
+        assertFalse(handled);
+      });
+
+  test(
+      'handleEnterNavigation ignores Shift+Enter when multiLineEnabled',
+      async () => {
+        element.multiLineEnabled = true;
+        const mockInput = element.getInputElement();
+        const shiftEnterEvent = createKeyboardEvent('Enter', {shiftKey: true});
+        mockInput.inputElement.dispatchEvent(shiftEnterEvent);
+        await microtasksFinished();
+
+        assertFalse(shiftEnterEvent.defaultPrevented);
+      });
+
+  test(
+      'updateDropdownVisibility suppresses dropdown when multiLineEnabled ' +
+          'and input is multiline',
+      async () => {
+        element.multiLineEnabled = true;
+        const inputElement = element.getInputElement();
+        inputElement.multiLineEnabled = true;
+        await microtasksFinished();
+
+        element.result = createAutocompleteResultForTesting({
+          input: 'hello world',
+          matches: [createSearchMatchForTesting()],
+        });
+        element.dropdownIsVisible = true;
+
+        Object.defineProperty(inputElement.$.input, 'scrollHeight', {
+          value: 64,
+          configurable: true,
+        });
+
+        element.updateDropdownVisibility();
+        assertFalse(element.dropdownIsVisible);
+      });
+
+  test(
+      'updateDropdownVisibility suppresses dropdown when multiline input ' +
+          'contains only newlines or whitespace',
+      async () => {
+        element.multiLineEnabled = true;
+        const inputElement = element.getInputElement();
+        inputElement.multiLineEnabled = true;
+        await microtasksFinished();
+
+        element.result = createAutocompleteResultForTesting({
+          input: '\n\n',
+          matches: [createSearchMatchForTesting()],
+        });
+        element.dropdownIsVisible = true;
+
+        Object.defineProperty(inputElement.$.input, 'scrollHeight', {
+          value: 64,
+          configurable: true,
+        });
+
+        element.updateDropdownVisibility();
+        assertFalse(element.dropdownIsVisible);
+      });
+
+  test(
+      'updateDropdownVisibility keeps dropdown when ' +
+          'singleLineOnInlineAutocomplete is true and ' +
+          'multiline is caused by inline autocompletion',
+      async () => {
+        element.multiLineEnabled = true;
+        element.singleLineOnInlineAutocomplete = true;
+        const inputElement = element.getInputElement();
+        inputElement.multiLineEnabled = true;
+        inputElement.singleLineOnInlineAutocomplete = true;
+        await microtasksFinished();
+
+        inputElement.setInput({text: 'm', inline: 'essages.google.com'});
+
+        element.result = createAutocompleteResultForTesting({
+          input: 'm',
+          matches: [createSearchMatchForTesting({
+            allowedToBeDefaultMatch: true,
+            inlineAutocompletion: 'essages.google.com',
+          })],
+        });
+        element.dropdownIsVisible = true;
+
+        // When single-line on inline autocomplete is active, isMultiline() is
+        // suppressed and the dropdown remains visible even if the input
+        // content would otherwise exceed the multiline height threshold.
+        Object.defineProperty(inputElement.$.input, 'scrollHeight', {
+          get: () => 64,
+          configurable: true,
+        });
+
+        element.updateDropdownVisibility();
+        assertTrue(element.dropdownIsVisible);
+      });
+
+  test(
+      'updateDropdownVisibility suppresses dropdown when ' +
+          'singleLineOnInlineAutocomplete is true and ' +
+          'raw input is multiline',
+      async () => {
+        element.multiLineEnabled = true;
+        element.singleLineOnInlineAutocomplete = true;
+        const inputElement = element.getInputElement();
+        inputElement.multiLineEnabled = true;
+        inputElement.singleLineOnInlineAutocomplete = true;
+        await microtasksFinished();
+
+        inputElement.setInput({text: 'first line\nsecond line', inline: ''});
+
+        element.result = createAutocompleteResultForTesting({
+          input: 'first line\nsecond line',
+          matches: [createSearchMatchForTesting()],
+        });
+        element.dropdownIsVisible = true;
+
+        Object.defineProperty(inputElement.$.input, 'scrollHeight', {
+          get: () => 64,
+          configurable: true,
+        });
+
+        element.updateDropdownVisibility();
+        assertFalse(element.dropdownIsVisible);
+      });
+
+  test(
+      'arrow down to match keeps single line mode when ' +
+          'singleLineOnInlineAutocomplete is true',
+      async () => {
+        element.multiLineEnabled = true;
+        element.singleLineOnInlineAutocomplete = true;
+        const inputElement = element.getInputElement();
+        inputElement.multiLineEnabled = true;
+        inputElement.singleLineOnInlineAutocomplete = true;
+        await microtasksFinished();
+
+        inputElement.inputElement.focus();
+        await simulateUserTextInput(inputElement, 'query');
+
+        await element.onAutocompleteResultChanged(
+            createAutocompleteResultForTesting({
+              queryId: element.activeQueryId,
+              input: 'query',
+              matches: [
+                createSearchMatchForTesting({
+                  allowedToBeDefaultMatch: false,
+                  fillIntoEdit: 'query',
+                }),
+                createSearchMatchForTesting({
+                  allowedToBeDefaultMatch: false,
+                  fillIntoEdit: 'query with a very long second suggestion text',
+                }),
+              ],
+            }));
+        element.dropdownIsVisible = true;
+        await microtasksFinished();
+
+        // Arrow down to match 0.
+        element.getWrapperElement().dispatchEvent(
+            createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+
+        // Arrow down to match 1 (match preview).
+        element.getWrapperElement().dispatchEvent(
+            createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        await inputElement.updateComplete;
+
+        // Even if the long preview text would exceed the multiline threshold,
+        // force-single-line ensures single-line mode is preserved and the
+        // dropdown stays visible.
+        Object.defineProperty(inputElement.$.input, 'scrollHeight', {
+          get: () => 64,
+          configurable: true,
+        });
+
+        assertEquals(1, element.selection.line);
+        assertTrue(inputElement.hasAttribute('force-single-line'));
+        assertFalse(inputElement.isMultiline());
+        assertTrue(element.dropdownIsVisible);
+      });
+
+  test(
+      'ArrowUp and ArrowDown do not prevent default when multiLineEnabled ' +
+          'and isMultiline',
+      async () => {
+        element.multiLineEnabled = true;
+        const inputElement = element.getInputElement();
+        inputElement.multiLineEnabled = true;
+        await microtasksFinished();
+        element.dropdownIsVisible = false;
+
+        Object.defineProperty(inputElement.$.input, 'scrollHeight', {
+          value: 64,
+          configurable: true,
+        });
+
+        const upEvent = createKeyboardEvent('ArrowUp');
+        inputElement.inputElement.dispatchEvent(upEvent);
+        await microtasksFinished();
+        assertFalse(upEvent.defaultPrevented);
+
+        const downEvent = createKeyboardEvent('ArrowDown');
+        inputElement.inputElement.dispatchEvent(downEvent);
+        await microtasksFinished();
+        assertFalse(downEvent.defaultPrevented);
+      });
+
+  test(
+      'updateInputForSelection only sets inline autocomplete for default ' +
+          'match at line 0',
+      async () => {
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'test');
+
+        const matches = [
+          createSearchMatchForTesting({
+            fillIntoEdit: 'test default',
+            inlineAutocompletion: ' default',
+            allowedToBeDefaultMatch: false,
+          }),
+          createSearchMatchForTesting({
+            fillIntoEdit: 'test secondary',
+            inlineAutocompletion: ' secondary',
+            allowedToBeDefaultMatch: true,
+          }),
+        ];
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'test',
+          matches: matches,
+        }));
+        await microtasksFinished();
+
+        // Line 0 without allowedToBeDefaultMatch has no inline autocompletion.
+        element.setSelection(
+            {line: 0, state: SelectionLineState.kNormal, actionIndex: 0});
+        await element.updateComplete;
+        (element as unknown as {
+          updateInputForSelection_: (s: unknown, k: string) => void,
+        })
+            .updateInputForSelection_(
+                {line: 0, state: SelectionLineState.kNormal, actionIndex: 0},
+                'ArrowDown');
+        await microtasksFinished();
+        assertEquals('test default', mockInput.inputElement.value);
+
+        // Line 1 does not get inline autocompletion even if
+        // allowedToBeDefaultMatch is true.
+        element.setSelection(
+            {line: 1, state: SelectionLineState.kNormal, actionIndex: 0});
+        await element.updateComplete;
+        (element as unknown as {
+          updateInputForSelection_: (s: unknown, k: string) => void,
+        })
+            .updateInputForSelection_(
+                {line: 1, state: SelectionLineState.kNormal, actionIndex: 0},
+                'ArrowDown');
+        await microtasksFinished();
+        assertEquals('test secondary', mockInput.inputElement.value);
+      });
+
+  test(
+      'updateInputForSelection clears inline autocompletion when advancing ' +
+          'focus to AIM button',
+      async () => {
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'test');
+
+        const matches = [
+          createSearchMatchForTesting({
+            fillIntoEdit: 'test default',
+            inlineAutocompletion: ' default',
+            allowedToBeDefaultMatch: true,
+          }),
+        ];
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'test',
+          matches: matches,
+        }));
+        await microtasksFinished();
+
+        // Default match has inline autocompletion.
+        element.setSelection(
+            {line: 0, state: SelectionLineState.kNormal, actionIndex: 0});
+        await element.updateComplete;
+        (element as unknown as {
+          updateInputForSelection_: (s: unknown, k: string) => void,
+        })
+            .updateInputForSelection_(
+                {line: 0, state: SelectionLineState.kNormal, actionIndex: 0},
+                'ArrowDown');
+        await microtasksFinished();
+        assertEquals('test default', mockInput.inputElement.value);
+        assertEquals(' default', mockInput.lastInput()?.inline);
+
+        // Advancing focus to AIM button clears inline autocompletion and
+        // restores the typed input text.
+        element.setSelection({
+          line: 0,
+          state: SelectionLineState.kFocusedButtonAim,
+          actionIndex: 0,
+        });
+        await element.updateComplete;
+        (element as unknown as {
+          updateInputForSelection_: (s: unknown, k: string) => void,
+        })
+            .updateInputForSelection_(
+                {
+                  line: 0,
+                  state: SelectionLineState.kFocusedButtonAim,
+                  actionIndex: 0,
+                },
+                'Tab');
+        await microtasksFinished();
+        assertEquals('test', mockInput.inputElement.value);
+        assertEquals('', mockInput.lastInput()?.inline);
+      });
+
+  test(
+      'handleKeyNavigation allows native Tab focus from ' +
+          'contextual-entrypoint slot',
+      async () => {
+        const contextChip = document.createElement('button');
+        contextChip.slot = 'contextual-entrypoint';
+        element.getInputElement().appendChild(contextChip);
+
+        element.virtualFocusEnabledOverride = true;
+        element.dropdownIsVisible = true;
+
+        const tabEvent = new KeyboardEvent('keydown', {
+          key: 'Tab',
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+
+        contextChip.dispatchEvent(tabEvent);
+        await microtasksFinished();
+
+        // The event should not be intercepted with preventDefault.
+        assertFalse(tabEvent.defaultPrevented);
+        assertDeepEquals(kDefaultSelection, element.selection);
+      });
+
+  test(
+      'two tabs from contextual-entrypoint reach virtual AI mode focus',
+      async () => {
+        loadTimeData.overrideValues({realboxVirtualFocusNavigation: true});
+        element.virtualFocusEnabledOverride = true;
+        element.isAimButtonVisibleOverride = true;
+        element.dropdownIsVisible = true;
+
+        const matches = [createSearchMatchForTesting({fillIntoEdit: 'test'})];
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'test',
+          matches: matches,
+        }));
+        await microtasksFinished();
+
+        const contextChip = document.createElement('button');
+        contextChip.slot = 'contextual-entrypoint';
+        element.getInputElement().appendChild(contextChip);
+
+        // Tab 1 from contextual entrypoint: native tab into input,
+        // virtual selection remains at default (input).
+        const tab1 = createKeyboardEvent('Tab');
+        contextChip.dispatchEvent(tab1);
+        await microtasksFinished();
+        assertFalse(tab1.defaultPrevented);
+        assertDeepEquals(kDefaultSelection, element.selection);
+
+        // Tab 2 from input element: virtual focus moves to AI Mode button.
+        const tab2 = createKeyboardEvent('Tab');
+        element.getInputElement().inputElement.dispatchEvent(tab2);
+        await microtasksFinished();
+        assertTrue(tab2.defaultPrevented);
+        assertEquals(
+            SelectionLineState.kFocusedButtonAim, element.selection.state);
+
+        // Shift+Tab 1 from AI Mode: moves virtual focus back to input.
+        const shiftTab1 = createKeyboardEvent('Tab', {shiftKey: true});
+        element.getInputElement().inputElement.dispatchEvent(shiftTab1);
+        await microtasksFinished();
+        assertTrue(shiftTab1.defaultPrevented);
+        assertDeepEquals(kDefaultSelection, element.selection);
+
+        // Shift+Tab 2 from input: boundary reached, native Shift+Tab allowed.
+        const shiftTab2 = createKeyboardEvent('Tab', {shiftKey: true});
+        element.getInputElement().inputElement.dispatchEvent(shiftTab2);
+        await microtasksFinished();
+        assertFalse(shiftTab2.defaultPrevented);
+      });
+
+  test(
+      'ArrowDown through instant keyword mode matches enters keyword mode',
+      async () => {
+        loadTimeData.overrideValues({realboxVirtualFocusNavigation: true});
+        element.virtualFocusEnabledOverride = true;
+
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, '@');
+
+        const defaultMatch = createSearchMatchForTesting({
+          fillIntoEdit: '@',
+          allowedToBeDefaultMatch: true,
+        });
+        const instantMatch = createSearchMatchForTesting({
+          fillIntoEdit: '@bookmarks',
+          allowedToBeDefaultMatch: false,
+          keywordModel: createMatchKeywordModelForTesting({
+            type: KeywordType.kInstant,
+            keyword: '@bookmarks',
+            chipHint: 'Bookmarks',
+          }),
+        });
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: '@',
+          matches: [defaultMatch, instantMatch],
+        }));
+        await microtasksFinished();
+
+        // ArrowDown to instant keyword match.
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+
+        assertEquals(1, element.selection.line);
+        assertEquals(SelectionLineState.kKeywordMode, element.selection.state);
+        assertTrue(element.keywordModeManager.isInKeywordMode);
+        assertEquals('@bookmarks', element.inputKeywordModel?.keyword);
+        assertEquals('', mockInput.inputElement.value);
+
+        // ArrowUp back to default search match.
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowUp'));
+        await microtasksFinished();
+
+        assertEquals(0, element.selection.line);
+        assertEquals(SelectionLineState.kNormal, element.selection.state);
+        assertFalse(element.keywordModeManager.isInKeywordMode);
+        assertEquals(null, element.inputKeywordModel);
+        assertEquals('@', mockInput.inputElement.value);
+      });
+
+  test(
+      'Tab key in Virtual Focus activates keyword mode on keyword chip',
+      async () => {
+        loadTimeData.overrideValues({realboxVirtualFocusNavigation: true});
+        element.virtualFocusEnabledOverride = true;
+
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'youtube.com');
+
+        const defaultMatch = createSearchMatchForTesting({
+          fillIntoEdit: 'youtube.com',
+          allowedToBeDefaultMatch: true,
+          keywordModel: createMatchKeywordModelForTesting({
+            type: KeywordType.kChip,
+            keyword: 'youtube.com',
+            chipHint: 'Search YouTube',
+          }),
+        });
+
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'youtube.com',
+          matches: [defaultMatch],
+        }));
+        await microtasksFinished();
+
+        // Tab selects the keyword chip on the default match.
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('Tab'));
+        await microtasksFinished();
+
+        assertEquals(0, element.selection.line);
+        assertEquals(SelectionLineState.kKeywordMode, element.selection.state);
+        assertTrue(element.keywordModeManager.isInKeywordMode);
+        assertEquals('youtube.com', element.inputKeywordModel?.keyword);
+        assertEquals('', mockInput.inputElement.value);
+      });
+
+  test('dynamic keyword space triggering pref change', async () => {
+    assertTrue(element.keywordModeManager.keywordSpaceTriggeringEnabled);
+
+    testProxy.callbackRouterRemote.setKeywordSpaceTriggeringEnabled(false);
+    await testProxy.callbackRouterRemote.$.flushForTesting();
+    assertFalse(element.keywordModeManager.keywordSpaceTriggeringEnabled);
+
+    testProxy.callbackRouterRemote.setKeywordSpaceTriggeringEnabled(true);
+    await testProxy.callbackRouterRemote.$.flushForTesting();
+    assertTrue(element.keywordModeManager.keywordSpaceTriggeringEnabled);
+  });
+
+  test('dynamic available keyword models update', async () => {
+    assertEquals(0, element.keywordModeManager.availableKeywordModels.length);
+
+    testProxy.callbackRouterRemote.setAvailableKeywordModels(
+        [
+          {
+            type: KeywordType.kChip,
+            keyword: 'google.com',
+            displayText: 'Search Google',
+            iconPath: '',
+            placeholder: '',
+          },
+          {
+            type: KeywordType.kInstant,
+            keyword: '@history',
+            displayText: '@history',
+            iconPath: '',
+            placeholder: '',
+          },
+        ],
+        'google.com');
+    await testProxy.callbackRouterRemote.$.flushForTesting();
+    assertEquals(2, element.keywordModeManager.availableKeywordModels.length);
+    assertEquals(
+        'google.com',
+        element.keywordModeManager.availableKeywordModels[0]?.keyword);
+    assertEquals(
+        '@history',
+        element.keywordModeManager.availableKeywordModels[1]?.keyword);
+
+    testProxy.callbackRouterRemote.setAvailableKeywordModels([], '');
+    await testProxy.callbackRouterRemote.$.flushForTesting();
+    assertEquals(0, element.keywordModeManager.availableKeywordModels.length);
+  });
+
+  test(
+      'space in middle enters keyword mode and queries remainder', async () => {
+        testProxy.callbackRouterRemote.setAvailableKeywordModels(
+            [{
+              type: KeywordType.kChip,
+              keyword: 'youtube.com',
+              displayText: 'Search YouTube',
+              iconPath: '',
+              placeholder: '',
+            }],
+            '');
+        await testProxy.callbackRouterRemote.$.flushForTesting();
+
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'youtube.comquery');
+
+        testProxy.handler.reset();
+
+        // Type space at cursor index 12 -> 'youtube.com query'
+        mockInput.inputElement.value = 'youtube.com query';
+        mockInput.inputElement.selectionStart = 12;
+        mockInput.inputElement.selectionEnd = 12;
+        mockInput.inputElement.dispatchEvent(
+            new InputEvent('input', {inputType: 'insertText', data: ' '}));
+        await microtasksFinished();
+
+        assertTrue(element.keywordModeManager.isInKeywordMode);
+        assertEquals('youtube.com', element.keywordModeManager.activeKeyword);
+        assertEquals('query', mockInput.inputElement.value);
+
+        // Verify cursor is placed before the remaining query (at 0), not after.
+        assertEquals(0, mockInput.inputElement.selectionStart);
+        assertEquals(0, mockInput.inputElement.selectionEnd);
+
+        // Verify queryAutocomplete was called with remainder 'query',
+        // keyword 'youtube.com', cursor position 0, and
+        // preventInlineAutocomplete true.
+        const args = await testProxy.handler.whenCalled('queryAutocomplete');
+        assertEquals('query', args.input);
+        assertEquals('youtube.com', args.keyword);
+        assertEquals(0, args.cursorPosition);
+        assertTrue(args.preventInlineAutocomplete);
+      });
+
+  test(
+      'space in middle with case-insensitive keyword enters keyword mode',
+      async () => {
+        testProxy.callbackRouterRemote.setAvailableKeywordModels(
+            [{
+              type: KeywordType.kChip,
+              keyword: 'youtube.com',
+              displayText: 'Search YouTube',
+              iconPath: '',
+              placeholder: '',
+            }],
+            '');
+        await testProxy.callbackRouterRemote.$.flushForTesting();
+
+        const mockInput = element.getInputElement();
+        await simulateUserTextInput(mockInput, 'YOUTUBE.COMquery');
+
+        testProxy.handler.reset();
+
+        // Type space at cursor index 12 -> 'YOUTUBE.COM query'
+        mockInput.inputElement.value = 'YOUTUBE.COM query';
+        mockInput.inputElement.selectionStart = 12;
+        mockInput.inputElement.selectionEnd = 12;
+        mockInput.inputElement.dispatchEvent(
+            new InputEvent('input', {inputType: 'insertText', data: ' '}));
+        await microtasksFinished();
+
+        assertTrue(element.keywordModeManager.isInKeywordMode);
+        assertEquals('youtube.com', element.keywordModeManager.activeKeyword);
+        assertEquals('query', mockInput.inputElement.value);
+        assertEquals(0, mockInput.inputElement.selectionStart);
+        assertEquals(0, mockInput.inputElement.selectionEnd);
+
+        const args = await testProxy.handler.whenCalled('queryAutocomplete');
+        assertEquals('query', args.input);
+        assertEquals('youtube.com', args.keyword);
+        assertEquals(0, args.cursorPosition);
+        assertTrue(args.preventInlineAutocomplete);
+      });
+
+  test(
+      'starter pack keyword followed by space enters keyword mode',
+      async () => {
+        testProxy.callbackRouterRemote.setAvailableKeywordModels(
+            [{
+              type: KeywordType.kInstant,
+              keyword: '@history',
+              displayText: 'History',
+              iconPath: '',
+              placeholder: '',
+            }],
+            '');
+        await testProxy.callbackRouterRemote.$.flushForTesting();
+
+        const mockInput = element.getInputElement();
+        testProxy.handler.reset();
+
+        await simulateUserTextInput(mockInput, '@history ');
+
+        assertTrue(element.keywordModeManager.isInKeywordMode);
+        assertEquals('@history', element.keywordModeManager.activeKeyword);
+        assertEquals('', mockInput.inputElement.value);
+
+        const args = await testProxy.handler.whenCalled('queryAutocomplete');
+        assertEquals('', args.input);
+        assertEquals('@history', args.keyword);
+      });
+
+  test(
+      'available keyword followed by space enters keyword mode without chip',
+      async () => {
+        testProxy.callbackRouterRemote.setAvailableKeywordModels(
+            [{
+              type: KeywordType.kChip,
+              keyword: 'google.com',
+              displayText: 'Google',
+              iconPath: '',
+              placeholder: '',
+            }],
+            '');
+        await testProxy.callbackRouterRemote.$.flushForTesting();
+
+        const mockInput = element.getInputElement();
+        testProxy.handler.reset();
+
+        await simulateUserTextInput(mockInput, 'google.com ');
+
+        assertTrue(element.keywordModeManager.isInKeywordMode);
+        assertEquals('google.com', element.keywordModeManager.activeKeyword);
+        assertEquals('', mockInput.inputElement.value);
+
+        const args = await testProxy.handler.whenCalled('queryAutocomplete');
+        assertEquals('', args.input);
+        assertEquals('google.com', args.keyword);
+      });
+
+  test('deleting trailing space does not enter keyword mode', async () => {
+    testProxy.callbackRouterRemote.setAvailableKeywordModels(
+        [{
+          type: KeywordType.kInstant,
+          keyword: '@history',
+          displayText: 'History',
+          iconPath: '',
+          placeholder: '',
+        }],
+        '');
+    await testProxy.callbackRouterRemote.$.flushForTesting();
+
+    const mockInput = element.getInputElement();
+    await simulateUserTextInput(mockInput, '@history  ');
+    assertFalse(element.keywordModeManager.isInKeywordMode);
+
+    testProxy.handler.reset();
+
+    // Backspace to delete the second trailing space -> '@history '
+    mockInput.inputElement.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Backspace'}));
+    mockInput.inputElement.value = '@history ';
+    mockInput.inputElement.selectionStart = 9;
+    mockInput.inputElement.selectionEnd = 9;
+    mockInput.inputElement.dispatchEvent(
+        new InputEvent('input', {inputType: 'deleteContentBackward'}));
+    await microtasksFinished();
+
+    assertFalse(element.keywordModeManager.isInKeywordMode);
+    assertEquals('@history ', mockInput.inputElement.value);
+
+    const args = await testProxy.handler.whenCalled('queryAutocomplete');
+    assertEquals('@history ', args.input);
+    assertEquals('', args.keyword);
+  });
+
+  test('navigateToMatch exits keyword mode', async () => {
+    element.keywordModeManager.enter(
+        'google.com', 'Google', KeywordModeEntryMethod.TAB);
+    assertTrue(element.keywordModeManager.isInKeywordMode);
+
+    element.activeQueryId = 0;
+    await element.onAutocompleteResultChanged(
+        createAutocompleteResultForTesting({
+          queryId: 0,
+          matches: [
+            createSearchMatchForTesting({
+              allowedToBeDefaultMatch: true,
+              fillIntoEdit: 'google.com query',
+            }),
+          ],
+        }));
+
+    element.navigateToMatch(
+        0, new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+    assertFalse(element.keywordModeManager.isInKeywordMode);
+  });
+
+  test('openCtrlEnterMatch exits keyword mode', async () => {
+    element.keywordModeManager.enter(
+        'google.com', 'Google', KeywordModeEntryMethod.TAB);
+    assertTrue(element.keywordModeManager.isInKeywordMode);
+
+    element.activeQueryId = 0;
+    await element.onAutocompleteResultChanged(
+        createAutocompleteResultForTesting({
+          queryId: 0,
+          matches: [
+            createSearchMatchForTesting({
+              allowedToBeDefaultMatch: true,
+              fillIntoEdit: 'google.com query',
+            }),
+          ],
+        }));
+
+    element.openCtrlEnterMatch(0);
+    assertFalse(element.keywordModeManager.isInKeywordMode);
+  });
+
+  test('onMatchClick exits keyword mode', () => {
+    element.keywordModeManager.enter(
+        'google.com', 'Google', KeywordModeEntryMethod.TAB);
+    assertTrue(element.keywordModeManager.isInKeywordMode);
+
+    element.onMatchClick();
+    assertFalse(element.keywordModeManager.isInKeywordMode);
+  });
+
+  test(
+      'mousedown on match prevents focus loss and does not prematurely fill ' +
+          'input in zero state under virtual focus',
+      async () => {
+        element.activeQueryId = 0;
+        await element.onAutocompleteResultChanged(
+            createAutocompleteResultForTesting({
+              matches: [createSearchMatchForTesting()],
+            }));
+        await microtasksFinished();
+
+        const matchEl = element.getDropdownElement().shadowRoot.querySelector(
+            'cr-searchbox-match');
+        assertTrue(!!matchEl);
+
+        const mousedownEvent = new MouseEvent('mousedown', {
+          button: 0,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        });
+        matchEl.dispatchEvent(mousedownEvent);
+        assertTrue(mousedownEvent.defaultPrevented);
+
+        // Even if focusin fires on the match element, virtual focus should
+        // ignore it and keep the input empty until click/navigation.
+        matchEl.dispatchEvent(new FocusEvent('focusin', {
+          bubbles: true,
+          composed: true,
+        }));
+        await microtasksFinished();
+
+        assertEquals('', element.getInputElement().inputElement.value);
+        assertDeepEquals(kDefaultSelection, element.selection);
+      });
+
+  test(
+      'Shift+Delete removes virtually focused match in ZPS and typed queries',
+      async () => {
+        element.virtualFocusEnabledOverride = true;
+        const mockInput = element.getInputElement();
+
+        // 1. Zero-prefix state (allowedToBeDefaultMatch: false):
+        const zpsMatches = [
+          createSearchMatchForTesting({
+            allowedToBeDefaultMatch: false,
+            supportsDeletion: true,
+            fillIntoEdit: 'zps 0',
+            destinationUrl: 'https://example.com/zps0',
+          }),
+          createSearchMatchForTesting({
+            allowedToBeDefaultMatch: false,
+            supportsDeletion: true,
+            fillIntoEdit: 'zps 1',
+            destinationUrl: 'https://example.com/zps1',
+          }),
+        ];
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: '',
+          matches: zpsMatches,
+        }));
+        await microtasksFinished();
+
+        // ArrowDown to select first ZPS match (selection.line = 0, while legacy
+        // selectedMatchIndex remains -1).
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        assertEquals(0, element.selection.line);
+
+        const zpsDeleteEvent = createKeyboardEvent('Delete', {shiftKey: true});
+        mockInput.inputElement.dispatchEvent(zpsDeleteEvent);
+        await microtasksFinished();
+
+        assertTrue(zpsDeleteEvent.defaultPrevented);
+        const zpsArgs =
+            await testProxy.handler.whenCalled('deleteAutocompleteMatch');
+        assertEquals(0, zpsArgs.line);
+        assertEquals('https://example.com/zps0', zpsArgs.url);
+
+        // 2. Typed query where match 0 has allowedToBeDefaultMatch: true, and
+        // user arrows down to match 1:
+        testProxy.handler.reset();
+        await simulateUserTextInput(mockInput, 'typed');
+        const typedMatch0 = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: true,
+          supportsDeletion: true,
+          fillIntoEdit: 'typed 0',
+          destinationUrl: 'https://example.com/typed0',
+        });
+        const typedMatch1 = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: false,
+          supportsDeletion: true,
+          fillIntoEdit: 'typed 1',
+          destinationUrl: 'https://example.com/typed1',
+        });
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: 'typed',
+          matches: [typedMatch0, typedMatch1],
+        }));
+        await microtasksFinished();
+        assertEquals(0, element.selection.line);
+
+        // ArrowDown to match 1.
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        assertEquals(1, element.selection.line);
+
+        const typedDeleteEvent =
+            createKeyboardEvent('Delete', {shiftKey: true});
+        mockInput.inputElement.dispatchEvent(typedDeleteEvent);
+        await microtasksFinished();
+
+        assertTrue(typedDeleteEvent.defaultPrevented);
+        const typedArgs =
+            await testProxy.handler.whenCalled('deleteAutocompleteMatch');
+        assertEquals(1, typedArgs.line);
+        assertEquals('https://example.com/typed1', typedArgs.url);
+      });
+
+  test(
+      'post-deletion clamps selection on last match and resets when all ' +
+          'matches are deleted',
+      async () => {
+        element.virtualFocusEnabledOverride = true;
+        const mockInput = element.getInputElement();
+
+        const match0 = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: false,
+          supportsDeletion: true,
+          fillIntoEdit: 'history 0',
+          destinationUrl: 'https://example.com/0',
+        });
+        const match1 = createSearchMatchForTesting({
+          allowedToBeDefaultMatch: false,
+          supportsDeletion: true,
+          fillIntoEdit: 'history 1',
+          destinationUrl: 'https://example.com/1',
+        });
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: '',
+          matches: [match0, match1],
+        }));
+        await microtasksFinished();
+
+        // ArrowDown twice to select the last match (line 1) and delete it via
+        // Shift+Delete.
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        mockInput.inputElement.dispatchEvent(createKeyboardEvent('ArrowDown'));
+        await microtasksFinished();
+        assertEquals(1, element.selection.line);
+        assertEquals('history 1', mockInput.inputElement.value);
+
+        mockInput.inputElement.dispatchEvent(
+            createKeyboardEvent('Delete', {shiftKey: true}));
+        await testProxy.handler.whenCalled('deleteAutocompleteMatch');
+
+        // Backend returns only match0; selection clamps to line 0.
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: '',
+          matches: [match0],
+        }));
+        await microtasksFinished();
+
+        assertDeepEquals(element.selection, {
+          line: 0,
+          state: SelectionLineState.kNormal,
+          actionIndex: 0,
+        });
+        assertEquals('history 0', mockInput.inputElement.value);
+
+        // Delete the last remaining match (line 0).
+        testProxy.handler.reset();
+        mockInput.inputElement.dispatchEvent(
+            createKeyboardEvent('Delete', {shiftKey: true}));
+        await testProxy.handler.whenCalled('deleteAutocompleteMatch');
+
+        // Backend returns empty matches; selection resets to kDefaultSelection.
+        element.onAutocompleteResultChanged(createAutocompleteResultForTesting({
+          queryId: element.activeQueryId,
+          input: '',
+          matches: [],
+        }));
+        await microtasksFinished();
+
+        assertDeepEquals(kDefaultSelection, element.selection);
+      });
 });

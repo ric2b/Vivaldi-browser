@@ -7,8 +7,8 @@
 #include "base/check_is_test.h"
 #include "base/functional/bind.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -35,6 +35,9 @@ toolbar_ui_api::mojom::AvatarToolbarButtonState MapAvatarState(
       return toolbar_ui_api::mojom::AvatarToolbarButtonState::kGuestSession;
     case ::AvatarToolbarButtonState::kIncognitoProfile:
       return toolbar_ui_api::mojom::AvatarToolbarButtonState::kIncognitoProfile;
+    case ::AvatarToolbarButtonState::kEnterpriseIsolatedProfile:
+      return toolbar_ui_api::mojom::AvatarToolbarButtonState::
+          kEnterpriseIsolatedProfile;
     case ::AvatarToolbarButtonState::kExplicitTextShowing:
       return toolbar_ui_api::mojom::AvatarToolbarButtonState::
           kExplicitTextShowing;
@@ -74,12 +77,17 @@ toolbar_ui_api::mojom::AvatarToolbarButtonState MapAvatarState(
 }  // namespace
 
 WebUIAvatarToolbarButton::WebUIAvatarToolbarButton(
-    WebUIToolbarControlDelegate* delegate,
-    Browser* browser)
+    WebUIToolbarControlDelegate* delegate)
     : delegate_(delegate) {
-  if (browser) {
-    state_manager_ =
-        std::make_unique<AvatarToolbarButtonStateManager>(*this, browser);
+  EnsureProfileMenuCoordinatorObserved();
+  // Only build the state manager when `delegate_` provides a browser and
+  // ProfileManager exists -- lightweight test doubles don't set up a full
+  // browser_process environment (notably no ProfileManager), which
+  // AvatarToolbarButtonStateManager's initialization depends on.
+  if (delegate_->GetBrowser() && g_browser_process &&
+      g_browser_process->profile_manager()) {
+    state_manager_ = std::make_unique<AvatarToolbarButtonStateManager>(
+        *this, delegate_->GetBrowser());
     state_manager_->InitializeStates();
   }
 }
@@ -87,10 +95,54 @@ WebUIAvatarToolbarButton::WebUIAvatarToolbarButton(
 WebUIAvatarToolbarButton::~WebUIAvatarToolbarButton() = default;
 
 void WebUIAvatarToolbarButton::Initialize() {
+  EnsureProfileMenuCoordinatorObserved();
   if (delegate_->GetView()->GetWidget()) {
     CHECK(!is_initialized_);
     is_initialized_ = true;
     UpdateState();
+  }
+}
+
+void WebUIAvatarToolbarButton::OnClicked(bool is_pointer_interaction) {
+  EnsureProfileMenuCoordinatorObserved();
+  const bool suppress =
+      reopen_suppressor_.ShouldSuppressBubbleShow(is_pointer_interaction);
+  if (reopen_suppressor_.IsShowing()) {
+    reopen_suppressor_.Close();
+    return;
+  }
+  if (suppress) {
+    return;
+  }
+  ButtonPressed(/*is_source_accelerator=*/false);
+}
+
+void WebUIAvatarToolbarButton::OnMousePressed() {
+  EnsureProfileMenuCoordinatorObserved();
+  reopen_suppressor_.OnMousePressed();
+}
+
+void WebUIAvatarToolbarButton::OnProfileMenuShown(views::Widget* widget) {
+  reopen_suppressor_.Observe(widget);
+}
+
+void WebUIAvatarToolbarButton::OnProfileMenuCoordinatorDestroyed() {
+  profile_menu_observation_.Reset();
+}
+
+void WebUIAvatarToolbarButton::EnsureProfileMenuCoordinatorObserved() {
+  if (profile_menu_observation_.IsObserving()) {
+    return;
+  }
+  if (!delegate_->GetBrowser()) {
+    return;
+  }
+  if (auto* coordinator =
+          ProfileMenuCoordinator::From(delegate_->GetBrowser())) {
+    profile_menu_observation_.Observe(coordinator);
+    if (coordinator->IsShowing()) {
+      reopen_suppressor_.Observe(coordinator->GetProfileMenuWidget());
+    }
   }
 }
 
@@ -241,13 +293,6 @@ void WebUIAvatarToolbarButton::ClearActiveStateForTesting() {
 void WebUIAvatarToolbarButton::ForceShowingPromoForTesting() {
   CHECK(state_manager_);
   state_manager_->ForceShowingPromoForTesting();  // IN-TEST
-}
-
-bool WebUIAvatarToolbarButton::
-    GetStateAndFireSignedOutTriggerDelayTimerForTesting() {
-  CHECK(state_manager_);
-  return state_manager_
-      ->GetStateAndFireSignedOutTriggerDelayTimerForTesting();  // IN-TEST
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 

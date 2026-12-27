@@ -18,7 +18,7 @@ extern const CGFloat iOS26ActionButtonCornerRadius;
 extern const UIEdgeInsets actionButtonPadding;
 // Common container view padding for the cells
 extern const UIEdgeInsets commonContainerPadding;
-// Size for the bottom underline used to seperate one item from another
+// Size for the bottom underline used to separate one item from another
 extern const CGSize separatorSize;
 // Spacing between two view on a vertical stack view
 extern const CGFloat vStackSpacing;
@@ -28,10 +28,10 @@ extern const CGFloat vStackSpacing;
 extern NSString* vATBShield;
 // Image name for no blocking shield
 extern NSString* vATBShieldNone;
-// Image name for trackers blocking shield
-extern NSString* vATBShieldTrackers;
 // Image name for trackers and ads blocking shield
-extern NSString* vATBShieldTrackesAndAds;
+extern NSString* vATBShieldTrackersAndAds;
+// Image name for the enabled blocker state
+extern NSString* vATBBlockingState;
 // Image name for tracker blocker selection check
 extern NSString* vATBSettingsSelectionCheck;
 

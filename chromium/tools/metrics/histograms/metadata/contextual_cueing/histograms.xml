@@ -56,7 +56,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualCueing.GlicSuggestions.FocusedTabEligibleForSuggestions"
-    enum="Boolean" expires_after="2027-01-17">
+    enum="Boolean" expires_after="2027-03-21">
   <owner>sophiechang@chromium.org</owner>
   <owner>zekunjiang@google.com</owner>
   <summary>
@@ -67,7 +67,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.GlicSuggestions.MesFetchLatency" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>sophiechang@chromium.org</owner>
   <owner>zekunjiang@google.com</owner>
   <summary>
@@ -79,7 +79,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualCueing.GlicSuggestions.PageContextFetchlatency.{PageContextType}"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>zekunjiang@google.com</owner>
   <owner>rajendrant@google.com</owner>
   <owner>sophiechang@chromium.org</owner>
@@ -117,7 +117,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualCueing.GlicSuggestions.PinnedTabsEligibleForSuggestions"
-    enum="Boolean" expires_after="2026-12-27">
+    enum="Boolean" expires_after="2027-02-28">
   <owner>sophiechang@chromium.org</owner>
   <owner>zekunjiang@google.com</owner>
   <summary>
@@ -129,7 +129,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualCueing.GlicSuggestions.SuggestionsFetchLatency.{ResultType}{EngagementType}"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>sophiechang@chromium.org</owner>
   <owner>zekunjiang@google.com</owner>
   <summary>
@@ -152,7 +152,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualCueing.NudgeDecision.{ContextualCueingOptimizationType}"
-    enum="ContextualCueingNudgeDecision" expires_after="2026-11-29">
+    enum="ContextualCueingNudgeDecision" expires_after="2027-01-31">
   <owner>sophiechang@chromium.org</owner>
   <owner>zekunjiang@google.com</owner>
   <summary>
@@ -164,7 +164,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.NudgeInteraction{CueType}"
-    enum="ContextualCueingNudgeInteraction" expires_after="2026-11-29">
+    enum="ContextualCueingNudgeInteraction" expires_after="2027-01-31">
   <owner>sophiechang@chromium.org</owner>
   <owner>zekunjiang@google.com</owner>
   <summary>
@@ -175,7 +175,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.V2.ChipClicked.CollapsedDuration" units="ms"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>sophiechang@chromium.org</owner>
   <owner>iwells@chromium.org</owner>
   <summary>
@@ -186,7 +186,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.V2.CueFormFactor.Hidden" enum="CueFormFactor"
-    expires_after="2026-11-15">
+    expires_after="2027-02-14">
   <owner>sophiechang@chromium.org</owner>
   <owner>iwells@chromium.org</owner>
   <summary>
@@ -196,7 +196,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.V2.CueFormFactor.Shown" enum="CueFormFactor"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>sophiechang@chromium.org</owner>
   <owner>iwells@chromium.org</owner>
   <summary>
@@ -206,7 +206,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.V2.CueInteraction"
-    enum="ContextualCueingInteraction" expires_after="2026-11-22">
+    enum="ContextualCueingInteraction" expires_after="2027-01-24">
   <owner>sophiechang@chromium.org</owner>
   <owner>iwells@chromium.org</owner>
   <summary>
@@ -215,8 +215,19 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="ContextualCueing.V2.CueInteraction.PageType.Pdf"
+    enum="ContextualCueingInteraction" expires_after="2027-01-24">
+  <owner>sophiechang@chromium.org</owner>
+  <owner>iwells@chromium.org</owner>
+  <owner>xiaochenzh@chromium.org</owner>
+  <summary>
+    The user interaction for a Contextual Cueing V2 cue on a PDF document.
+    Recorded when a user interacts with a contextual cue on a PDF page.
+  </summary>
+</histogram>
+
 <histogram name="ContextualCueing.V2.CueInteraction.{InteractionType}"
-    units="hash" expires_after="2026-11-29">
+    units="hash" expires_after="2027-02-07">
   <owner>sophiechang@chromium.org</owner>
   <owner>pulkitaga@google.com</owner>
   <summary>
@@ -235,7 +246,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.V2.CueShown" units="hash"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>sophiechang@chromium.org</owner>
   <owner>pulkitaga@google.com</owner>
   <summary>
@@ -244,8 +255,19 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="ContextualCueing.V2.CueShown.PageType.Pdf" units="hash"
+    expires_after="2027-02-07">
+  <owner>sophiechang@chromium.org</owner>
+  <owner>pulkitaga@google.com</owner>
+  <owner>xiaochenzh@chromium.org</owner>
+  <summary>
+    The hashed string of the CUJ for a contextual cue shown on a PDF document.
+    Recorded when the contextual cue is shown to the user on a PDF page.
+  </summary>
+</histogram>
+
 <histogram name="ContextualCueing.V2.CueShownLatency" units="ms"
-    expires_after="2026-12-20">
+    expires_after="2027-02-28">
   <owner>sophiechang@chromium.org</owner>
   <owner>pulkitaga@google.com</owner>
   <summary>
@@ -255,7 +277,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.V2.Decision" enum="ContextualCueingDecision"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>sophiechang@chromium.org</owner>
   <owner>iwells@chromium.org</owner>
   <summary>
@@ -265,7 +287,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualCueing.V2.MissingFaviconCount" units="count"
-    expires_after="2026-11-15">
+    expires_after="2027-02-14">
   <owner>sophiechang@chromium.org</owner>
   <owner>iwells@chromium.org</owner>
   <summary>

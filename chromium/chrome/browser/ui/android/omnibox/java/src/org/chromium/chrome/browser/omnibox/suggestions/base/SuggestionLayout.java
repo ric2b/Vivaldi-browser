@@ -15,7 +15,6 @@ import androidx.annotation.VisibleForTesting;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.browser.omnibox.R;
-import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
 import org.chromium.chrome.browser.omnibox.suggestions.base.SuggestionLayout.LayoutParams.SuggestionViewType;
 import org.chromium.components.browser_ui.widget.RoundedCornerOutlineProvider;
 
@@ -30,22 +29,23 @@ import java.lang.annotation.RetentionPolicy;
  */
 @NullMarked
 class SuggestionLayout extends ViewGroup {
-    @VisibleForTesting public final @Px int mDecorationIconWidthPx;
     @VisibleForTesting public final @Px int mLargeDecorationIconWidthPx;
-    @VisibleForTesting public final @Px int mContentHeightPx;
-    @VisibleForTesting public final @Px int mCompactContentHeightPx;
     @VisibleForTesting public final RoundedCornerOutlineProvider mOutlineProvider;
+    @VisibleForTesting public @Px int mDecorationIconWidthPx;
+    @VisibleForTesting public @Px int mContentHeightPx;
+    @VisibleForTesting public @Px int mCompactContentHeightPx;
     private final @Px int mActionButtonWidthPx;
-    private final @Px int mContentVerticalPaddingPx;
     private final @Px int mMinimumContentPadding;
     private final @Px int mSuggestionEndPaddingNoActionButtonPx;
+    private final @Px int mSuggestionPopoverShift;
+    private @Px int mContentVerticalPaddingPx;
     private boolean mUseLargeDecoration;
     private boolean mShowDecoration;
 
     /**
      * SuggestionLayout's LayoutParams.
      *
-     * <p>Additional parameters define the role of an element..
+     * <p>Additional parameters define the role of an element.
      */
     public static class LayoutParams extends ViewGroup.LayoutParams {
 
@@ -105,27 +105,23 @@ class SuggestionLayout extends ViewGroup {
             mIsLargeDecoration = isLargeDecoration;
         }
 
-        /** Create LayoutParams for particular SuggestionViewType. */
+        /** Creates LayoutParams for particular SuggestionViewType. */
         public static LayoutParams forViewType(@SuggestionViewType int type) {
             return new LayoutParams(WRAP_CONTENT, WRAP_CONTENT, type, false);
         }
 
-        /** Create LayoutParams for particular SuggestionViewType. */
+        /** Creates LayoutParams for large decoration icon. */
         public static LayoutParams forLargeDecorationIcon() {
             return new LayoutParams(
                     WRAP_CONTENT, WRAP_CONTENT, SuggestionViewType.DECORATION, true);
         }
 
-        /**
-         * @return The role of the view.
-         */
+        /** Returns the role of the view. */
         private @SuggestionViewType int getViewType() {
             return mSuggestionViewType;
         }
 
-        /**
-         * @return The placement of the view, relative to Suggestion area start.
-         */
+        /** Returns the placement of the view, relative to the suggestion area start. */
         private Rect getPlacement() {
             return mPlacement;
         }
@@ -157,24 +153,18 @@ class SuggestionLayout extends ViewGroup {
         int endSpace = res.getDimensionPixelSize(R.dimen.omnibox_suggestion_end_padding);
         setPaddingRelative(0, 0, endSpace, 0);
 
-        mDecorationIconWidthPx =
-                OmniboxResourceProvider.getSuggestionDecorationIconSizeWidth(context);
         mLargeDecorationIconWidthPx =
                 context.getResources()
                         .getDimensionPixelSize(R.dimen.omnibox_suggestion_icon_area_size_large);
 
         mActionButtonWidthPx =
                 res.getDimensionPixelSize(R.dimen.omnibox_suggestion_action_button_width);
-        mCompactContentHeightPx =
-                OmniboxResourceProvider.getSuggestionCompactContentHeight(context);
-        mContentHeightPx = OmniboxResourceProvider.getSuggestionContentHeight(context);
-
-        mContentVerticalPaddingPx =
-                OmniboxResourceProvider.getSuggestionContentVerticalPadding(context);
         mMinimumContentPadding = res.getDimensionPixelSize(R.dimen.omnibox_simple_card_lead_in);
 
         mSuggestionEndPaddingNoActionButtonPx =
                 res.getDimensionPixelSize(R.dimen.omnibox_suggestion_end_padding_no_action_button);
+        mSuggestionPopoverShift =
+                res.getDimensionPixelSize(R.dimen.omnibox_suggestion_popover_shift);
 
         mOutlineProvider =
                 new RoundedCornerOutlineProvider(
@@ -182,6 +172,17 @@ class SuggestionLayout extends ViewGroup {
                                 R.dimen.omnibox_suggestion_bg_round_corner_radius));
         setOutlineProvider(mOutlineProvider);
         setRoundingEdges(false, false);
+    }
+
+    void setSuggestionDimensions(
+            @Px int decorationIconWidthPx,
+            @Px int contentHeightPx,
+            @Px int compactContentHeightPx,
+            @Px int contentVerticalPaddingPx) {
+        mDecorationIconWidthPx = decorationIconWidthPx;
+        mContentHeightPx = contentHeightPx;
+        mCompactContentHeightPx = compactContentHeightPx;
+        mContentVerticalPaddingPx = contentVerticalPaddingPx;
     }
 
     public void setRoundingEdges(boolean roundTopEdge, boolean roundBottomEdge) {
@@ -196,6 +197,26 @@ class SuggestionLayout extends ViewGroup {
         // Make sure the view redraws. Otherwise, the on-screen visuals may not reflect our desired
         // rounding effect.
         invalidateOutline();
+    }
+
+    public void applySideSpacing(boolean applyOuterMargins, @Px int sideSpacing) {
+        ViewGroup.LayoutParams layoutParams = getLayoutParams();
+        if (layoutParams == null) {
+            layoutParams =
+                    new MarginLayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        }
+
+        @Px int marginSpacing = applyOuterMargins ? sideSpacing : 0;
+        if (layoutParams instanceof MarginLayoutParams) {
+            ((MarginLayoutParams) layoutParams).setMargins(marginSpacing, 0, marginSpacing, 0);
+        }
+        setLayoutParams(layoutParams);
+        // If outer margins are not applied, then the content in the suggestion becomes too close to
+        // the border of the Omnibox suggestions container. To avoid this, we need to add padding to
+        // the left and right of the suggestion. This allows the suggestion hover highlight to span
+        // the whole width and the content inside to be aligned correctly.
+        int padding = applyOuterMargins ? 0 : mSuggestionPopoverShift;
+        setPaddingRelative(padding, getPaddingTop(), padding, getPaddingBottom());
     }
 
     @Override
@@ -329,7 +350,7 @@ class SuggestionLayout extends ViewGroup {
      * <p>NOTE: this is invoked directly by the measure cycle. Do not allocate memory, and avoid any
      * calls that trigger measurement invalidation and restart.
      *
-     * @param suggestionWidthPx The width of the suggestion content area
+     * @param suggestionWidthPx The width of the suggestion content area.
      * @return The computed width of the CONTENT views.
      */
     private @Px int measureContentViewsWidthPx(@Px int suggestionWidthPx) {
@@ -415,7 +436,7 @@ class SuggestionLayout extends ViewGroup {
      * <p>NOTE: this is invoked directly by the measure cycle. Do not allocate memory, and avoid any
      * calls that trigger measurement invalidation and restart.
      *
-     * @param suggestionWidthPx The width of the suggestion content area
+     * @param suggestionWidthPx The width of the suggestion content area.
      * @return The cumulative height of the FOOTER views.
      */
     private @Px int measureFooterViewsHeightPx(@Px int suggestionWidthPx) {
@@ -487,7 +508,7 @@ class SuggestionLayout extends ViewGroup {
      *
      * <ul>
      *   <li>to the RIGHT, when the layout direction is LTR, and
-     *   <li>to the LEFT, when the layout direction ir RTL.
+     *   <li>to the LEFT, when the layout direction is RTL.
      * </ul>
      *
      * @param suggestionWidthPx The width of the Suggestion area.

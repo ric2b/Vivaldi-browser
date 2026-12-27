@@ -58,8 +58,7 @@
 #include "gpu/ipc/service/gpu_channel_manager.h"
 #include "gpu/ipc/service/gpu_watchdog_thread.h"
 #include "gpu/vulkan/buildflags.h"
-#include "ipc/ipc_channel.h"
-#include "ipc/ipc_sync_channel.h"
+#include "ipc/ipc_channel_proxy.h"
 #include "media/base/media_log.h"
 #include "media/base/media_switches.h"
 #include "media/gpu/buildflags.h"
@@ -87,6 +86,8 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "base/android/scudo_features.h"
+#include "base/android/scudo_purge_coordinator.h"
 #include "components/viz/service/gl/throw_uncaught_exception.h"
 #include "media/base/android/media_codec_util.h"
 #endif
@@ -118,8 +119,8 @@
 #endif
 
 #if BUILDFLAG(ENABLE_VULKAN)
-#include "components/viz/common/gpu/vulkan_context_provider.h"
-#include "components/viz/common/gpu/vulkan_in_process_context_provider.h"
+#include "gpu/command_buffer/service/vulkan_context_provider.h"
+#include "gpu/command_buffer/service/vulkan_in_process_context_provider.h"
 #endif
 
 #if BUILDFLAG(IS_OZONE)
@@ -250,7 +251,7 @@ GpuServiceImpl::GpuServiceImpl(
 
     // If GL is using a real GPU, the gpu_info will be passed in and vulkan will
     // use the same GPU.
-    vulkan_context_provider_ = VulkanInProcessContextProvider::Create(
+    vulkan_context_provider_ = gpu::VulkanInProcessContextProvider::Create(
         vulkan_implementation_, gpu_preferences_.vulkan_heap_memory_limit,
         gpu_preferences_.vulkan_sync_cpu_memory_limit, is_thread_safe,
         (is_native_vulkan && is_native_gl) ? &gpu_info_ : nullptr);
@@ -296,7 +297,19 @@ GpuServiceImpl::GpuServiceImpl(
   }
 #endif  // BUILDFLAG(SKIA_USE_DAWN)
 
+  bind_webnn_browser_host_ = std::move(init_params.bind_webnn_browser_host);
+
   weak_ptr_ = weak_ptr_factory_.GetWeakPtr();
+
+#if BUILDFLAG(IS_ANDROID)
+  if (!in_host_process()) {
+    scudo_purge_coordinator_ =
+        base::android::ScudoPurgeCoordinator::CreateIfEnabled();
+    if (scudo_purge_coordinator_) {
+      scudo_purge_coordinator_->Start();
+    }
+  }
+#endif
 }
 
 GpuServiceImpl::GpuServiceImpl()
@@ -339,6 +352,10 @@ GpuServiceImpl::~GpuServiceImpl() {
 
   if (watchdog_thread_)
     watchdog_thread_->OnGpuProcessTearDown();
+
+#if BUILDFLAG(IS_ANDROID)
+  scudo_purge_coordinator_.reset();
+#endif
 
   compositor_gpu_thread_.reset();
   media_gpu_channel_manager_.reset();
@@ -689,11 +706,16 @@ void GpuServiceImpl::CreateWebNNContextProviderIfNeeded() {
     return;
   }
 
+  // Bind the WebNNBrowserHost pipe now, on first WebNN use.
+  mojo::PendingRemote<webnn::mojom::WebNNBrowserHost> webnn_browser_host;
+  std::move(bind_webnn_browser_host_)
+      .Run(webnn_browser_host.InitWithNewPipeAndPassReceiver());
+
   webnn_context_provider_ = webnn::WebNNContextProviderImpl::Create(
       gpu_feature_info_, gpu_info_, shared_image_manager(),
       gpu_channel_manager_->peak_memory_monitor(),
       base::BindOnce(&GpuServiceImpl::LoseAllContexts, weak_ptr_),
-      main_runner(), GetGpuScheduler(), gpu_host_);
+      main_runner(), GetGpuScheduler(), std::move(webnn_browser_host));
 }
 
 void GpuServiceImpl::BindWebNNServiceIntrospection(
@@ -807,8 +829,7 @@ std::string GpuServiceImpl::GetShaderPrefixKey() {
   base::AutoLock lock(shader_prefix_key_lock_);
   if (shader_prefix_key_.empty()) {
     const gpu::GPUInfo::GPUDevice& active_gpu = gpu_info_.active_gpu();
-    std::string product =
-        std::string(version_info::GetProductNameAndVersionForUserAgent());
+    std::string product = version_info::GetProductNameAndVersionForUserAgent();
 
     shader_prefix_key_ =
         product + "-" + gpu_info_.gl_vendor + "-" + gpu_info_.gl_renderer +
@@ -939,7 +960,7 @@ void GpuServiceImpl::EstablishGpuChannel(
   if (features::IsLegacyIpcDisabled()) {
     gpu_channel->Start(std::move(channel_handle));
   } else {
-    gpu_channel->Init(channel_handle.release(), shutdown_event_);
+    gpu_channel->Init(channel_handle.release());
   }
 
   media_gpu_channel_manager_->AddChannel(client_id, channel_token);
@@ -1042,23 +1063,6 @@ void GpuServiceImpl::WakeUpGpuOnMainThread() {
     NOTREACHED() << "WakeUpGpu() not supported on this platform.";
 #endif
   }
-}
-
-void GpuServiceImpl::GpuSwitched() {
-  if (!main_runner_->BelongsToCurrentThread()) {
-    main_runner_->PostTask(
-        FROM_HERE, base::BindOnce(&GpuServiceImpl::GpuSwitched, weak_ptr_));
-    return;
-  }
-  DVLOG(1) << "GPU: GPU has switched";
-
-  if (watchdog_thread_)
-    watchdog_thread_->ReportProgress();
-
-  if (!in_host_process()) {
-    ui::GpuSwitchingManager::GetInstance()->NotifyGpuSwitched();
-  }
-  GpuServiceImpl::UpdateGPUInfoGL();
 }
 
 void GpuServiceImpl::DisplayAdded() {
@@ -1165,6 +1169,11 @@ void GpuServiceImpl::OnBackgroundedOnMainThread() {
   }
 
   base::allocator::PartitionAllocSupport::Get()->OnBackgrounded();
+#if BUILDFLAG(IS_ANDROID)
+  if (scudo_purge_coordinator_) {
+    scudo_purge_coordinator_->OnBackgrounded();
+  }
+#endif
 }
 
 void GpuServiceImpl::OnForegrounded() {
@@ -1189,6 +1198,11 @@ void GpuServiceImpl::OnForegroundedOnMainThread() {
   }
   gpu_channel_manager_->OnApplicationForegounded();
   base::allocator::PartitionAllocSupport::Get()->OnForegrounded();
+#if BUILDFLAG(IS_ANDROID)
+  if (scudo_purge_coordinator_) {
+    scudo_purge_coordinator_->OnForegrounded();
+  }
+#endif
 }
 
 #if BUILDFLAG(IS_APPLE)

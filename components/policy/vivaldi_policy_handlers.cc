@@ -15,6 +15,7 @@
 #include "components/policy/core/common/policy_map.h"
 #include "components/policy/policy_constants.h"
 #include "components/prefs/pref_value_map.h"
+#include "prefs/vivaldi_pref_names.h"
 #include "vivaldi/prefs/vivaldi_gen_prefs.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -112,10 +113,11 @@ void AddVivaldiPolicyHandlers(
                       vivaldiprefs::kPanelsTranslatePaste,
                       vivaldiprefs::kPanelsTranslateRedirect})));
 
-  // QRCodeGeneratorEnabled -> mirror to vivaldi kAddressBarShowQrGenerator.
-  handlers->AddHandler(std::make_unique<policy::SimplePolicyHandler>(
-      policy::key::kQRCodeGeneratorEnabled,
-      vivaldiprefs::kAddressBarShowQrGenerator, base::Value::Type::BOOLEAN));
+  // QRCodeGeneratorEnabled (false) -> disable kAddressBarShowQrGenerator.
+  handlers->AddHandler(std::make_unique<VivaldiCallbackPolicyHandler>(
+      policy::key::kQRCodeGeneratorEnabled, base::Value::Type::BOOLEAN,
+      set_bool_prefs(false, false,
+                     {vivaldiprefs::kAddressBarShowQrGenerator})));
 
   // BookmarkBarEnabled -> mirror to vivaldi kBookmarksBarVisible.
   handlers->AddHandler(std::make_unique<policy::SimplePolicyHandler>(
@@ -132,6 +134,12 @@ void AddVivaldiPolicyHandlers(
                       vivaldiprefs::kAddressBarOmniboxSearchHistoryEnable,
                       vivaldiprefs::kQuickCommandsShowHistory})));
 
+  // VivaldiDefaultBookmarksEnabled -> mirror to
+  // kPolicyEnableDefaultBookmarks.
+  handlers->AddHandler(std::make_unique<policy::SimplePolicyHandler>(
+      policy::key::kVivaldiDefaultBookmarksEnabled,
+      vivaldiprefs::kPolicyEnableDefaultBookmarks, base::Value::Type::BOOLEAN));
+
 #if !BUILDFLAG(IS_ANDROID)
   // Handler for vivaldiprefs::kPolicyVpnEnabled
   handlers->AddHandler(std::make_unique<VivaldiVpnPolicyHandler>());
@@ -142,6 +150,21 @@ void AddVivaldiPolicyHandlers(
       set_bool_prefs(false, false,
                      {vivaldiprefs::kAddressBarSearchDirectMatchEnabled,
                       vivaldiprefs::kAddressBarSearchDirectMatchBoosted})));
+
+  // VivaldiFeedReaderEnabled -> mirror to vivaldi kFeaturesFeeds.
+  handlers->AddHandler(std::make_unique<policy::SimplePolicyHandler>(
+      policy::key::kVivaldiFeedReaderEnabled, vivaldiprefs::kFeaturesFeeds,
+      base::Value::Type::BOOLEAN));
+
+  // VivaldiMailClientEnabled -> mirror to vivaldi kFeaturesMail.
+  handlers->AddHandler(std::make_unique<policy::SimplePolicyHandler>(
+      policy::key::kVivaldiMailClientEnabled, vivaldiprefs::kFeaturesMail,
+      base::Value::Type::BOOLEAN));
+
+  // VivaldiCalendarClientEnabled -> mirror to vivaldi kFeaturesCalendar.
+  handlers->AddHandler(std::make_unique<policy::SimplePolicyHandler>(
+      policy::key::kVivaldiCalendarClientEnabled,
+      vivaldiprefs::kFeaturesCalendar, base::Value::Type::BOOLEAN));
 #endif
 }
 

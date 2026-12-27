@@ -18,8 +18,6 @@ source_set("model") {
     "account_fetcher_factory_ios.mm",
     "account_investigator_factory.h",
     "account_investigator_factory.mm",
-    "account_preview_data_service_factory.h",
-    "account_preview_data_service_factory.mm",
     "account_profile_mapper.h",
     "account_profile_mapper.mm",
     "account_reconcilor_factory.cc",
@@ -89,6 +87,7 @@ source_set("model") {
     "//ios/chrome/browser/crash_report/model",
     "//ios/chrome/browser/metrics/model:profile_metrics_service_factory",
     "//ios/chrome/browser/policy/model:policy_util",
+    "//ios/chrome/browser/shared/coordinator/scene:scene_state_header",
     "//ios/chrome/browser/shared/model/application_context",
     "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
@@ -131,7 +130,6 @@ source_set("authentication_service") {
   sources = [
     "authentication_service.h",
     "authentication_service.mm",
-    "authentication_service_delegate.h",
     "authentication_service_observer.h",
     "authentication_service_observer_bridge.h",
     "authentication_service_observer_bridge.mm",
@@ -143,7 +141,6 @@ source_set("authentication_service") {
     ":system_identity_manager",
     ":system_identity_util",
     "//base",
-    "//components/browser_sync",
     "//components/policy/core/common",
     "//components/pref_registry",
     "//components/prefs",
@@ -177,8 +174,6 @@ source_set("authentication_service") {
 
 source_set("authentication_service_factory") {
   sources = [
-    "authentication_service_delegate_impl.cc",
-    "authentication_service_delegate_impl.h",
     "authentication_service_factory.h",
     "authentication_service_factory.mm",
   ]
@@ -186,15 +181,32 @@ source_set("authentication_service_factory") {
     ":authentication_service",
     ":model",
     "//base",
-    "//components/browsing_data/core",
-    "//components/signin/ios/browser:signin_enabled_datasource",
-    "//ios/chrome/browser/browsing_data/model",
-    "//ios/chrome/browser/ntp/ui_bundled:feature_flags",
-    "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/browser/shared/model/profile",
-    "//ios/chrome/browser/shared/model/profile:features",
     "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
     "//ios/chrome/browser/sync/model",
+  ]
+}
+
+source_set("account_preview_data_service_factory") {
+  sources = [
+    "account_preview_data_service_factory.h",
+    "account_preview_data_service_factory.mm",
+  ]
+  deps = [
+    ":model",
+    "//base",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//components/signin/core/browser",
+    "//components/signin/ios/browser",
+    "//components/signin/public/base:signin_switches",
+    "//ios/chrome/browser/metrics/model:profile_metrics_service_factory",
+    "//ios/chrome/browser/shared/model/application_context",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
+    "//ios/chrome/browser/sync/model",
+    "//ios/chrome/common",
+    "//services/network/public/cpp",
   ]
 }
 
@@ -334,6 +346,7 @@ source_set("fake_system_identity_manager") {
     "//components/signin/public/identity_manager:test_support",
     "//google_apis",
     "//ios/chrome/browser/signin/model:constants",
+    "//ios/chrome/common/ui/util",
     "//ios/public/provider/chrome/browser/signin:signin_error_api",
     "//ui/base",
     "//ui/base:test_support",
@@ -352,6 +365,7 @@ source_set("fake_account_details_view_controller") {
     ":system_identity",
     "//base",
     "//ios/chrome/browser/signin/model:test_constants",
+    "//ios/chrome/common/ui/util",
   ]
   frameworks = [ "UIKit.framework" ]
 }
@@ -401,8 +415,6 @@ source_set("test_constants") {
 source_set("test_support") {
   testonly = true
   sources = [
-    "fake_authentication_service_delegate.h",
-    "fake_authentication_service_delegate.mm",
     "identity_test_environment_browser_state_adaptor.h",
     "identity_test_environment_browser_state_adaptor.mm",
   ]
@@ -485,6 +497,7 @@ source_set("unit_tests") {
     "//ios/chrome/browser/lens/model",
     "//ios/chrome/browser/policy/model:policy_util",
     "//ios/chrome/browser/shared/coordinator/scene:scene_state_header",
+    "//ios/chrome/browser/shared/coordinator/scene/test",
     "//ios/chrome/browser/shared/model/application_context",
     "//ios/chrome/browser/shared/model/browser/test:test_support",
     "//ios/chrome/browser/shared/model/prefs:browser_prefs",

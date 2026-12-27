@@ -9,16 +9,19 @@
 <translation id="1016495303386450659">అంశం అప్‌డేట్ చేయబడింది</translation>
 <translation id="1018804590490383958">స్కాన్ చేసి, ఆటోఫిల్ చేయండి</translation>
 <translation id="1019990162050689579">Gemini యాప్ యాక్టివిటీ</translation>
+<translation id="102645702181682900">టాస్క్ మొదలైంది</translation>
 <translation id="102916930470544692">పాస్-కీ</translation>
 <translation id="1030376737535466765">పాస్‌వర్డ్ మేనేజర్‌ను తెరవండి</translation>
 <translation id="1035980983510608210">అన్ని ట్యాబ్‌లను మూసివేయడం వలన పిన్ చేసిన ట్యాబ్‌లు కూడా మూసివేయబడతాయి.</translation>
 <translation id="1036348656032585052">ఆఫ్ చేయి</translation>
 <translation id="1036436692654972538">మీ డివైజ్‌లో సేవ్ అవుతుంది</translation>
+<translation id="1038106730571050514">సూచనలను చూపు</translation>
 <translation id="1041322626941363065">మీరు ఉపయోగించే పాస్‌వర్డ్‌లు, ఏదైనా డేటా ఉల్లంఘనలో బహిర్గతమైతే మిమ్మల్ని హెచ్చరిస్తుంది</translation>
 <translation id="1046742265332833834">నీలం రంగు థీమ్</translation>
 <translation id="1049743911850919806">అజ్ఞాత మోడ్</translation>
 <translation id="1053651653201045802">సైన్ అవుట్ చేశారు. మీ ఖాతాలో బుక్‌మార్క్‌లను, పాస్‌వర్డ్‌లను, అలాగే మరిన్నింటిని ఉపయోగించడానికి తిరిగి సైన్ ఇన్ చేయండి.</translation>
 <translation id="1054745118061919935">కొనసాగించడం ద్వారా మీరు <ph name="BEGIN_LINK" />సర్వీస్ నియమాలకు<ph name="END_LINK" /> అంగీకరిస్తున్నారు.</translation>
+<translation id="1056818261333183659">నేను ఏది కొనాలి?</translation>
 <translation id="10614374240317010">ఎప్పటికి సేవ్ చేయబడవు</translation>
 <translation id="1062138828266376352">మీ PINను మార్చలేదు. మీ ఇంటర్నెట్ కనెక్షన్‌ను చెక్ చేసి, మళ్లీ ట్రై చేయండి</translation>
 <translation id="1063070031224282617">"<ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" />" (<ph name="FILE_SIZE" />)ను ఎక్కడ సేవ్ చేయాలో ఎంచుకోండి</translation>
@@ -28,15 +31,17 @@
 <translation id="1074827084851510304">మీరు {password_count} పాస్‌వర్డ్‌లను, ఇంకా సైన్ ఇన్ చేసేటప్పుడు సేవ్ చేయకూడదని మీరు ఎంచుకున్న సైట్‌లు, యాప్‌ల లిస్ట్‌ను తొలగించబోతున్నారు. మీరు సైట్‌లు లేదా యాప్‌ల కోసం క్రియేట్ చేసిన ఏ ఖాతా కూడా తొలగించబడదు.</translation>
 <translation id="1076421457278169141">కోడ్ స్కాన్ చేయబడింది</translation>
 <translation id="1081932398873105675">{count,plural, =1{{count} ట్యాబ్}other{{count} ట్యాబ్‌లు}}</translation>
+<translation id="1081948304372277788">Level Upను ఆఫ్ చేయండి</translation>
 <translation id="1082554859195167538">మీ కోసం ప్రోడక్ట్ రివ్యూలు</translation>
 <translation id="1084365883616172403">Facebook పోస్ట్ పూర్తయింది.</translation>
+<translation id="108485301461714610">Google Search AI మోడ్, కనెక్టెడ్ యాప్స్</translation>
 <translation id="1085677983426914530"><ph name="FILENAME" />‌ను తెరవడం సాధ్యపడలేదు</translation>
 <translation id="1086486568852410168">Google Lensతో సెర్చ్ చేయండి</translation>
+<translation id="1095093219235104018">Geminiతో కనుగొని, ఫిల్ చేయండి</translation>
 <translation id="1096992026380844478">మీ చివరి బ్యాకప్ ఆధారంగా మీ సింక్ సెట్టింగ్‌లు రీస్టోర్ చేయబడతాయి. <ph name="BEGIN_LINK" />మీరు వేటిని సింక్ చేయగలరో చూడండి<ph name="END_LINK" /></translation>
-<translation id="1097049112094133492">{count,plural, =1{1 మాన్యువల్ సెర్చ్ స్కిప్ అయింది}other{# మాన్యువల్ సెర్చ్‌లు స్కిప్ అయ్యాయి}}</translation>
-<translation id="1097807529207545420">{count,plural, =1{1 పాస్‌వర్డ్ ఇన్‌స్టంట్‌గా వెరిఫై అయింది}other{# పాస్‌వర్డ్‌లు ఇన్‌స్టంట్‌గా వెరిఫై అయ్యాయి}}</translation>
 <translation id="1103523840287552314"><ph name="LANGUAGE" />‌ను ఎల్లప్పుడూ అనువదించండి</translation>
 <translation id="1110772719190051587">ముఖం IDతో అన్‌లాక్ చేయండి</translation>
+<translation id="1111776967764068277">లింక్‌లను కాపీ చేస్తూ విసిగెత్తిపోయారా?</translation>
 <translation id="1112015203684611006">ముద్రణ విఫలమైంది.</translation>
 <translation id="1118569444314402022">తిరిగి స్వాగతం, <ph name="USER_NAME" /></translation>
 <translation id="1121850836842642159">ఫోటోలు, ఇమేజ్‌లు</translation>
@@ -49,6 +54,8 @@
 <translation id="1147031633655575115"><ph name="USER" />గా సైన్ ఇన్ చేశారు</translation>
 <translation id="1149401351239820326">గడువు ముగింపు నెల</translation>
 <translation id="1150989369772528668">క్యాలెండర్</translation>
+<translation id="1158134713295836892">Chromeలో Gemini</translation>
+<translation id="1159484622358475170">{count,plural, =1{మీరు 1 పాస్‌వర్డ్‌ను చెక్ చేశారు}other{మీరు # పాస్‌వర్డ్‌లను చెక్ చేశారు}}</translation>
 <translation id="1161444134753003495">సైన్ ఇన్ చేయి</translation>
 <translation id="1161663161838091892">కొనసాగించడానికి ట్యాబ్‌లను, హిస్టరీని సింక్ చేయండి</translation>
 <translation id="1162834932051545794">{count,plural, =1{{count} క్రెడిట్ కార్డ్}other{{count} క్రెడిట్ కార్డ్‌లు}}</translation>
@@ -64,7 +71,6 @@
 <translation id="1201402288615127009">తర్వాత</translation>
 <translation id="1204075260022434100">{count,plural, =1{బుక్‌మార్క్ మీ {email} ఖాతాలోని "{title}"లో సేవ్ అయ్యింది}other{{count} బుక్‌మార్క్‌లు మీ {email} ఖాతాలోని "{title}"లో సేవ్ అయ్యాయి}}</translation>
 <translation id="1207493287814084192">5:30 PM</translation>
-<translation id="1215414310909588335">{count,plural, =1{1 నిమిషం టైపింగ్ సమయం ఆదా అయింది}other{# నిమిషాల టైపింగ్ సమయం ఆదా అయింది}}</translation>
 <translation id="1217294226280635614">స్ప్లిట్ వ్యూ</translation>
 <translation id="1218730690561976633">మెరుగుపరిచిన ఆటోఫిల్ యూజర్ వెరిఫికేషన్‌ను టోగుల్ చేయండి</translation>
 <translation id="1219674500290482172">ఇంటర్నెట్‌కు కనెక్ట్ చేయడం సాధ్యపడలేదు.</translation>
@@ -72,6 +78,7 @@
 <translation id="1227113644794103810">ఇన్‌యాక్టివ్ ట్యాబ్‌లు</translation>
 <translation id="1231733316453485619">సింక్‌ను ఆన్ చేయాలా?</translation>
 <translation id="1238794841176717085">ఈ పేజీని షేర్ చేయండి</translation>
+<translation id="1248901457873510750">పేమెంట్‌లను తెరవండి</translation>
 <translation id="1253032109800629289">"ధర ట్రాకింగ్ నోటిఫికేషన్‌లను పొందండి" అనే ఆప్షన్‌ను దాచండి</translation>
 <translation id="1254424942107648268">మునుపటిది కనుగొనండి</translation>
 <translation id="1258491128795710625">కొత్తగా ఏమి ఉన్నాయి</translation>
@@ -84,6 +91,7 @@
 <translation id="126737128831326059">ఎగుమతి విజయవంతమైంది</translation>
 <translation id="1272079795634619415">ఆపు</translation>
 <translation id="1273416271143914096">{count,plural, =1{{count} పాస్‌వర్డ్}other{{count} పాస్‌వర్డ్‌లు}}</translation>
+<translation id="1274721046703404848">Google Drive వంటి Search సర్వీస్‌లు, Google Workspace యాప్‌ల మధ్య కనెక్షన్‌ను మేనేజ్ చేయండి</translation>
 <translation id="1275718070701477396">ఎంచుకోబడింది</translation>
 <translation id="1279024913354609713">అనుమతించవద్దు</translation>
 <translation id="1285320974508926690">ఈ సైట్‌ను ఎప్పటికీ అనువదించవద్దు</translation>
@@ -92,15 +100,20 @@
 <translation id="1293556467332435079">Files</translation>
 <translation id="129553762522093515">ఇటీవల మూసివేయబడినవి</translation>
 <translation id="1296581780163690620">ఫైల్‌ను డౌన్‌లోడ్ చేయాలా? (<ph name="FILE_SIZE" />)</translation>
+<translation id="1300812261204968311">"AI మోడ్‌తో సెర్చ్" పూర్తయింది!</translation>
 <translation id="1305822519689023679">మీరు మీ Google ఖాతాలోని పాస్‌వర్డ్‌లను ఎల్లప్పుడూ ఉపయోగించగలరని నిర్ధారించుకోవడానికి, ఇది మీరేనని వెరిఫై చేయండి.</translation>
 <translation id="1310362642333088424">ఫైల్స్‌ను, ఫోటోలను, ఇంకా మరిన్నింటిని డౌన్‌లోడ్ చేయడానికి మీకు మరింత స్టోరేజ్ స్పేస్ అవసరం.</translation>
 <translation id="1312168552565502328">కుక్కీలు, సైట్ డేటా</translation>
 <translation id="1312721752506309252">మెరుగైన రక్షణ ఆన్‌లో ఉంది</translation>
 <translation id="1321993286294231467">ఇమేజ్‌ని సేవ్ చేయడంలో ఎర్రర్ ఏర్పడింది.</translation>
+<translation id="1322683976135389755">ప్రాంప్ట్: ఈ ఆర్టికల్ సారాంశాన్ని అందించు, 3లో 1</translation>
 <translation id="1322735045095424339">మీ సంస్థకు అజ్ఞాత మోడ్ అవసరం</translation>
 <translation id="1323735185997015385">తొలగించండి</translation>
 <translation id="132683371494960526">మూలాధారిత ఫోల్డర్‌ను మార్చడానికి రెండుసార్లు నొక్కండి.</translation>
+<translation id="1327794256477341646">ఏ ఫీచర్‌లకు మీ లొకేషన్ అవసరం అవుతుందో అవి పని చేయవు</translation>
+<translation id="132969855425874290">'కనుగొని, ఫిల్ చేయండి'ని మూసివేయండి</translation>
 <translation id="1333455942675373522">కీబోర్డ్</translation>
+<translation id="1333669029961409292">"మీ పాస్‌వర్డ్‌లను చెక్ చేయండి" పూర్తయింది!</translation>
 <translation id="1334485477792811969">వెబ్ సర్వీస్‌లు</translation>
 <translation id="1335767868357998043">అడ్రస్ బార్ పొజిషన్‌ను ఎంచుకోండి</translation>
 <translation id="1347468774581902829">యాక్టివిటీని మేనేజ్ చేయండి</translation>
@@ -130,7 +143,7 @@
 <translation id="1407135791313364759">అన్నీ తెరువు</translation>
 <translation id="1408847409015257906">"గోప్యత &amp; సెక్యూరిటీ"ని ట్యాప్ చేయండి.</translation>
 <translation id="1411386976162024013">Lens విజువల్ సెర్చ్</translation>
-<translation id="1417474386970818917">సైన్ అవుట్ చేయండి, తొలగించండి</translation>
+<translation id="1414315029670184034">కెమెరాను ఉపయోగించడానికి సైట్‌లను అనుమతించకండి</translation>
 <translation id="1426410128494586442">అవును</translation>
 <translation id="1430915738399379752">ప్రింట్</translation>
 <translation id="1433478348197382180">రీడింగ్ మోడ్</translation>
@@ -151,7 +164,6 @@
 <translation id="1481450969185702334">కనుగొని, ఫిల్ చేయండి</translation>
 <translation id="1483493594462132177">పంపు</translation>
 <translation id="1486096554574027028">పాస్‌వర్డ్‌లను వెతకండి</translation>
-<translation id="1486593497476255523">ట్యాబ్ గ్రూప్‌లు పూర్తయ్యాయి!</translation>
 <translation id="1491277525950327607">సెట్టింగ్‌ను టోగుల్ చేయడానికి రెండుసార్లు నొక్కండి</translation>
 <translation id="1492417797159476138">మీరు ఇప్పటికే ఈ సైట్ కోసం ఈ యూజర్‌నేమ్‌ను సేవ్ చేశారు</translation>
 <translation id="1497590942294823549">మెనూ → Password Manager</translation>
@@ -163,6 +175,7 @@
 <translation id="1506733063065214205">RCS MLS క్లయింట్</translation>
 <translation id="1508263560970797965">అజ్ఞాత మోడ్‌లో కొనసాగించండి</translation>
 <translation id="1509486075633541495">వెబ్‌సైట్‌కు సైన్ ఇన్ చేయండి</translation>
+<translation id="1509922846321012406">మీ గోప్యతను, భద్రతను పెంచుకోవడానికి మరికొన్ని మార్గాలను అన్వేషించండి</translation>
 <translation id="1513858653616922153">పాస్‌వర్డ్‌ను తొలగించండి</translation>
 <translation id="1517166097004694782">"ఈ ట్యాబ్‌తో కొనసాగించండి"ని దాచండి</translation>
 <translation id="1520027731907768768">మీరు ట్రాక్ చేసే ప్రోడక్ట్‌ల కోసం ధర తగ్గుదల అలర్ట్‌లను స్వీకరించండి.</translation>
@@ -181,8 +194,8 @@
 <translation id="1554043146674176775">AI మోడ్‌ను ఆఫ్ చేయండి</translation>
 <translation id="1554477036522844996">కొత్త విండో</translation>
 <translation id="1558391695376153246">అజ్ఞాత ట్యాబ్‌లను మూసివేయండి</translation>
-<translation id="1559263013367304065">Google Lensను ఉపయోగించినప్పటి నుండి</translation>
 <translation id="1560153516220021659">కుదించబడిన సెకండరీ టూల్‌బార్ బటన్</translation>
+<translation id="1562601408588733317">Geminiతో సమాచారాన్ని కనుగొనడాన్ని, ఫిల్ చేయడాన్ని మేనేజ్ చేయండి</translation>
 <translation id="1565371473877914088">కొత్త అజ్ఞాత ట్యాబ్</translation>
 <translation id="1567960978791353852">రీడింగ్ మోడ్‌ను చూడండి</translation>
 <translation id="1571780780926010134">అజ్ఞాత ట్యాబ్‌లు</translation>
@@ -201,13 +214,16 @@
 <translation id="1612754831519568745">మీ సురక్షిత బ్రౌజింగ్ ప్రస్తుతం ఆఫ్‌లో ఉంది. హానికరమైన సైట్‌లు, డౌన్‌లోడ్‌లు, ఎక్స్‌టెన్షన్‌ల నుండి రక్షణ పొందండి.</translation>
 <translation id="1617300545081951343">మా <ph name="BEGIN_LINK" />నియమాలు<ph name="END_LINK" />, <ph name="BEGIN_LINK" />కొరియన్ లొకేషన్ నియమాలు<ph name="END_LINK" />, ఇంకా <ph name="BEGIN_LINK" />గోప్యతా ప్రకటన<ph name="END_LINK" /> వర్తిస్తాయి. Gemini అనేది AI, అది పొరపాట్లు చేయవచ్చు, వ్యక్తుల గురించి కూడా అది సరైన సమాచారం ఇవ్వకపోవచ్చు.</translation>
 <translation id="1620510694547887537">కెమెరా</translation>
+<translation id="1621729191093924223">మైక్రోఫోన్ అవసరం అయ్యే ఫీచర్‌లు పని చేయవు</translation>
 <translation id="1622717322707146952">"Google Calendarకు జోడించు" లేదా "Apple Calendarకు జోడించు" ఆప్షన్‌ను ఎంచుకోండి.</translation>
 <translation id="1629162218487290695">ఇది మీరే అని వెరిఫై చేయండి…</translation>
 <translation id="1634520742547161889">MM/YY</translation>
 <translation id="1636234353664774105">నావిగేషన్ ఫీచర్‌ను ఉపయోగించి 'సులువైన దిశల' గైడెన్స్‌తో మీ గమ్యస్థానానికి దిశలను పొందండి</translation>
 <translation id="1641113438599504367">సురక్షిత బ్రౌజింగ్</translation>
+<translation id="1644229815617955289">మీ గోప్యతను రక్షించుకోవడానికి మీ హిస్టరీ, కుక్కీలు, మరిన్నింటిని మేనేజ్ చేయండి</translation>
 <translation id="1644574205037202324">హిస్టరీ</translation>
 <translation id="164673457281113247">{count,plural, =1{బుక్‌మార్క్ సేవ్ అయింది}other{బుక్‌మార్క్‌లు సేవ్ అయ్యాయి}}</translation>
+<translation id="1650979352027263879">మీ కనిపించే తీరు ప్రాధాన్యతలు తీసివేయబడ్డాయి</translation>
 <translation id="1651260071709244114">యాప్‌లు</translation>
 <translation id="1652051421944182562">సేఫ్టీ చెక్ నోటిఫికేషన్‌లను ఆన్ చేయండి…</translation>
 <translation id="1652333207707886577">మీ మెనూను అనుకూలంగా మార్చండి</translation>
@@ -219,9 +235,8 @@
 <translation id="1670861525135254448">వెహికిల్ సమాచారాన్ని సేవ్ చేయండి</translation>
 <translation id="1671568970992212376">మీ Google Photosలో ఫోటోలను సేవ్ చేసి, వాటిని ఎప్పుడైనా యాక్సెస్ చేయండి.</translation>
 <translation id="1674504678466460478"><ph name="SOURCE_LANGUAGE" /> నుండి <ph name="TARGET_LANGUAGE" />లోకి</translation>
+<translation id="1676102443145105381">సెర్చ్ చేయడానికి మీ స్క్రీన్‌పై గీయండి, హైలైట్ చేయండి, లేదా ట్యాప్ చేయండి</translation>
 <translation id="1678855624321223424">మీ సంస్థ పాలసీల ప్రకారం, ఈ ఫైల్‌లో గోప్యమైన సమాచారం ఉండవచ్చు</translation>
-<translation id="1683276189281028863">పాస్‌వర్డ్ చెకప్</translation>
-<translation id="168389590065701766">ఇప్పుడు మీ అడ్రస్ బార్‌లో మీరు Google Lensను తెరిచి, మీకు కనిపించే దేని గురించి అయినా సెర్చ్ చేయవచ్చు</translation>
 <translation id="1689333818294560261">మారుపేరు</translation>
 <translation id="169048873465870056">ట్యాబ్‌ను తీసివేసి, గ్రూప్‌ను తొలగించాలా?</translation>
 <translation id="1692115862433274081">మరో ఖాతాను ఉపయోగించండి</translation>
@@ -238,7 +253,6 @@
 <translation id="1740650426894359238">మరొక ప్రొఫైల్‌కు మారండి</translation>
 <translation id="1741219894094057085">స్మార్ట్ వాచ్</translation>
 <translation id="1743244221910283364">మార్పులను విస్మరించండి</translation>
-<translation id="1744234754703485302">పేమెంట్ ఆప్షన్‌లను మేనేజ్ చేయడం పూర్తయింది!</translation>
 <translation id="1748975028205587434">మీ ఫైల్‌ను ఎంచుకోండి</translation>
 <translation id="1749733017156547309">పాస్‌వర్డ్‌ను తప్పక అందించాలి</translation>
 <translation id="174998178145075354">{count,plural, =1{అడ్రస్ కోసం {count} ఆప్షన్ మీ కీబోర్డ్ పైన అందుబాటులో ఉంది.}other{అడ్రస్ కోసం {count} ఆప్షన్‌లు మీ కీబోర్డ్ పైన అందుబాటులో ఉన్నాయి.}}</translation>
@@ -247,7 +261,6 @@
 <translation id="1752547299766512813">పాస్‌వర్డ్‌లను సేవ్ చేయండి</translation>
 <translation id="1764070164487214210">దిశలు (డైరెక్షన్స్)</translation>
 <translation id="1764511703783285459">ఇతర పాస్‌వర్డ్ మేనేజర్ పాస్‌వర్డ్‌లను లేదా పాస్-కీలను షేర్ చేయలేదు</translation>
-<translation id="1765555082983153259">“Chrome” మీ మైక్రోఫోన్‌ను యాక్సెస్ చేయాలనుకుంటోంది</translation>
 <translation id="1767766085187034454">Google Translate</translation>
 <translation id="1771016937398045251">టూల్స్ మెనూ</translation>
 <translation id="1772468122139624049">ట్యాబ్‌లను రీలోడ్ చేయడం సాధ్యపడదు</translation>
@@ -257,6 +270,7 @@
 <translation id="17906873777101817">పాస్‌వర్డ్‌లను, పాస్-కీలను సేవ్ చేసే ఆప్షన్</translation>
 <translation id="1794893174442046596">ట్యాబ్ గ్రూప్</translation>
 <translation id="1807893857950749072">ధర ట్రాకింగ్ నోటిఫికేషన్‌లను అనుమతించండి…</translation>
+<translation id="1808142805674973090">మోడ్స్ మార్చండి</translation>
 <translation id="1809929083618343438">ఇది Chrome నుండి ఎంచుకున్న సమాచారాన్ని తొలగిస్తుంది, కానీ మీ Google ఖాతా నుండి ఈ సమాచారాన్ని తొలగించదు.</translation>
 <translation id="1810976980198522421">రద్దు చేయండి</translation>
 <translation id="1815941218935345331">పాస్‌కోడ్</translation>
@@ -271,7 +285,6 @@
 <translation id="1836891464494477513">{count,plural, =1{బుక్‌మార్క్ మీ Google ఖాతా, {email}‌లో సేవ్ అయింది}other{బుక్‌మార్క్‌లు మీ Google ఖాతా, {email}‌లో సేవ్ అయ్యాయి}}</translation>
 <translation id="1838089197478136166">Walletలో తెరవాలా?</translation>
 <translation id="183878838231635348">మీ కోసం సేఫ్టీ చెక్ ఆటోమేటిక్‌గా గుర్తించే ఏవైనా గోప్యత లేదా సెక్యూరిటీ సమస్యలను ఈ కార్డ్ చూపుతుంది.</translation>
-<translation id="1840320537320704887">మీ కొత్త ట్యాబ్ పేజీ ప్రాధాన్యతలు తీసివేయబడ్డాయి</translation>
 <translation id="1845230888742614096">గ్రూప్‌ను అలాగే ఉంచండి</translation>
 <translation id="1853558655412913122">మీరు ఇప్పుడు "సెట్టింగ్‌లు", ఆపై "అడ్రస్ బార్" విభాగంలో అడ్రస్ బార్ స్థానాన్ని మార్చుకోవచ్చు</translation>
 <translation id="1853692000353488670">కొత్త అజ్ఞాత ట్యాబ్</translation>
@@ -290,6 +303,7 @@
 <translation id="188237709236611317">స్మార్ట్‌గా క్రమపద్ధతిలో అమర్చే మెనూ బార్</translation>
 <translation id="1883255238294161206">లిస్ట్‌ను కుదించు</translation>
 <translation id="1883898928879467646">ట్యాబ్ రిమూవ్ అయింది</translation>
+<translation id="188779312703122101">పనిచేస్తోంది</translation>
 <translation id="1888854257756214946">పాస్‌వర్డ్‌ను ఎంచుకోండి…</translation>
 <translation id="1890237935065108104">ఈ సెట్టింగ్ అందుబాటులో లేదు.</translation>
 <translation id="1894023287452300670">ధరను ఇక్కడ ట్రాక్ చేయండి</translation>
@@ -301,8 +315,11 @@
 <translation id="1909201414196501151">సైట్ జోడించబడింది, పిన్ చేయబడింది</translation>
 <translation id="1911619930368729126">Google Driveకు అప్‌. చే.</translation>
 <translation id="1925706052394657380">iOSలో <ph name="BEGIN_BOLD" />ఆటోమేటిక్ సెట్టింగ్ యాప్స్<ph name="END_BOLD" /> సెట్టింగ్‌లను తెరవండి</translation>
+<translation id="1929759944176590572">"Google Lensతో సెర్చ్ చేయడానికి మీ కెమెరాను ఉపయోగించండి" పూర్తయింది!</translation>
+<translation id="1938871630297275912">{count,plural, =1{లింక్ అందింది}other{{count} లింక్‌లు అందాయి}}</translation>
 <translation id="1941314575388338491">కాపీ చేయడానికి రెండుసార్లు నొక్కండి.</translation>
 <translation id="1943478190258551035">మెనూ → సెట్టింగ్‌లు</translation>
+<translation id="1944477975050820119">AIతో బ్రౌజ్ చేయడానికి కొత్త మార్గాలను కనుగొనడంలో మీకు సహాయపడే రియల్ టైమ్ సూచనలను పొందండి. <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="1952728750904661634">నిర్వాహిత‌ ఖాతాతో సైన్ ఇన్ చేయండి</translation>
 <translation id="1955773397805078763">పేమెంట్ ఆప్షన్‌ను జోడించండి</translation>
 <translation id="1956138802718275401">మొదటి స్క్రీన్ నుండి పాస్‌వర్డ్‌లను పొందండి</translation>
@@ -329,6 +346,7 @@
 <translation id="1993126639825654370">లింక్ URLను కాపీ చేయండి</translation>
 <translation id="199425419756152024">పాస్‌వర్డ్‌ను చూడండి</translation>
 <translation id="1996318269856535896">ఈ డివైజ్‌లో ఇప్పటికే ఉన్న మీ బ్రౌజింగ్ డేటాను మీరు ఇప్పుడు కూడా ఉపయోగించవచ్చు. దాన్ని ఉపయోగించడానికి, మేనేజ్ చేయబడే మీ ఖాతా నుండి సైన్ అవుట్ చేయండి.</translation>
+<translation id="2002971615187574739">మరికొన్ని పనులు పూర్తి చేయడానికి AIని ఉపయోగించండి</translation>
 <translation id="2010008505735295285">మళ్లీ లోడ్ చేయండి</translation>
 <translation id="2012723204723845092">తిరిగి స్వాగతం!</translation>
 <translation id="2015722694326466240">పాస్‌వర్డ్‌లను చూడటానికి, మీరు ముందుగా తప్పక మీ పరికరంలో పాస్‌కోడ్‌ను సెట్ చేయాలి.</translation>
@@ -353,6 +371,7 @@
 <translation id="2089180529062519164">మైక్రోఫోన్‌ను ఆన్ చేయండి</translation>
 <translation id="2096239473850415494">డౌన్‌లోడ్ చేయడం సాధ్యపడలేదు</translation>
 <translation id="2096716221239095980">మొత్తం డేటాను తొలగించండి</translation>
+<translation id="2102396546234652240">మీ మైక్రోఫోన్‌ను ఉపయోగించడానికి సైట్‌లను అనుమతించకండి</translation>
 <translation id="2104436223719117661">ట్రెండింగ్‌లో ఉన్న సెర్చ్ క్వెరీలు</translation>
 <translation id="21133533946938348">ట్యాబ్‌ను పిన్ చేయి</translation>
 <translation id="2117650889962717098">అజ్ఞాత మోడ్‌కు మారడం ద్వారా మీ బ్రౌజింగ్‌ను ప్రైవేట్‌గా ఉంచండి</translation>
@@ -361,6 +380,7 @@
 <translation id="2120553909046681540">మీ సంస్థ, ప్రైవేట్ బ్రౌజింగ్‌ను ఆఫ్ చేసింది.</translation>
 <translation id="2122754583996902531">మీ బ్రౌజర్ మేనేజ్ చేయబడుతుంది. <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">మీరు కాపీ చేసిన వచనం కోసం వెతకండి</translation>
+<translation id="2140913838150159519">ట్యాబ్‌ను పిన్ చేయండి</translation>
 <translation id="2147127444698817042">iPhoneలో మాత్రమే అందుబాటులో ఉంది</translation>
 <translation id="2148326276832455306">చాట్‌లను రివ్యూ చేస్తాము, ఆపై వాటిని Googleకు చెందిన AI టెక్నాలజీలను మెరుగుపరచడానికి ఉపయోగిస్తాము. మీ లొకేషన్ గురించిన సమాచారంతో సహా మీరు <ph name="BEGIN_LINK" />మీ యాక్టివిటీని మేనేజ్ చేయవచ్చు<ph name="END_LINK" />. <ph name="BEGIN_LINK" />మీ ఎంపికల గురించి మరింత తెలుసుకోండి<ph name="END_LINK" />.</translation>
 <translation id="2148799636999124959">సేవ్ చేసిన మీ పాస్‌వర్డ్‌లతో సైట్‌లు, యాప్‌లకు త్వరగా సైన్ ఇన్ చేయండి.</translation>
@@ -369,7 +389,6 @@
 <translation id="2155663190508912427">1 నెలలో తొలగించండి</translation>
 <translation id="2161446265348023004">తెరిచి ఉన్న విండోకు స్విచ్ అవ్వండి</translation>
 <translation id="2164946989711475905">సైన్ ఇన్ చేయండి…</translation>
-<translation id="2165110345209765380">AI మోడ్‌తో సెర్చ్ పూర్తయింది!</translation>
 <translation id="2175927920773552910">QR కోడ్</translation>
 <translation id="2180338296831857171">అడ్రస్‌లను తొలగించండి</translation>
 <translation id="218350106843433823">ఆటోఫిల్ పాస్‌వర్డ్‌లు &amp; పాస్-కీలు</translation>
@@ -384,8 +403,10 @@
 <translation id="2202084845446535117">ఈమెయిల్ ఖాతాలు లేవు</translation>
 <translation id="2214453882118345682">షాపింగ్ చేయండి, అనువదించండి, మీ కెమెరాతో మీరు చూసే వాటిని గుర్తించండి.</translation>
 <translation id="2216366330550244277">ప్రోడక్ట్‌కు సంబంధించిన పేజీకి వెళ్లండి</translation>
+<translation id="2218389616572918761">మీ మైక్రోఫోన్‌ను ఉపయోగించడానికి సైట్స్ అనుమతి కోరవచ్చు</translation>
 <translation id="2219935992754556187">Chrome, మీ సున్నితమైన వ్యక్తిగత సమాచారాన్ని ఫేస్ IDతో సురక్షితంగా ఉంచుతుంది</translation>
 <translation id="2220529011494928058">సమస్యను రిపోర్ట్ చేయండి</translation>
+<translation id="2222149859067335623">"<ph name="SITE_DOMAIN" />" మీ కెమెరాను యాక్సెస్ చేయకుండా బ్లాక్ చేయడం జరిగింది</translation>
 <translation id="2223461067862937305">QR కోడ్‌ను క్రియేట్ చేయండి</translation>
 <translation id="2230173723195178503">వెబ్‌పేజీ లోడ్ అయ్యింది</translation>
 <translation id="2236949375853147973">నా యాక్టివిటీ</translation>
@@ -393,10 +414,12 @@
 <translation id="2240256190924001613">కాన్ఫిగరేషన్ ప్రొఫైల్ అందుబాటులో ఉంది</translation>
 <translation id="2244080985779413662">ఈ వెబ్‌సైట్ ఒక ఫైల్‌ను డౌన్‌లోడ్ చేసి మీ Walletలో తెరవాలనుకుంటోంది.</translation>
 <translation id="2245007488813216650">అనువదిస్తోంది…</translation>
+<translation id="2246445006133863463">ఇది మీ వాయిస్‌ను ఉపయోగించి Geminiతో చాట్ చేయడానికి మిమ్మల్ని అనుమతిస్తుంది</translation>
 <translation id="2249119578464404734">స్క్రీన్ ఎగువున, సెర్చ్ చిహ్నాన్ని ట్యాప్ చేయండి</translation>
 <translation id="2251686759395008410">మెనూ → హిస్టరీ</translation>
 <translation id="2252378061043785266">ఈ సైట్‌ను ఎప్పుడూ చూపవద్దు</translation>
 <translation id="2252749852083403809"><ph name="USER_EMAIL" /> కోసం Driveలో సేవ్ చేస్తోంది.</translation>
+<translation id="2253113628055975493"><ph name="RESET_TIME" />‌కు పరిమితి రీసెట్ అవుతుంది</translation>
 <translation id="225614027745146050">స్వాగతం</translation>
 <translation id="2256933947031277845">మీ సంస్థ మిమ్మల్ని కొన్ని ఖాతాలతో మాత్రమే సైన్ ఇన్ చేయడానికి అనుమతిస్తుంది.</translation>
 <translation id="2257567812274161158">సింక్ పని చేయడం లేదు.</translation>
@@ -407,9 +430,9 @@
 <translation id="2268044343513325586">మరింత మెరుగుపరచండి</translation>
 <translation id="2271452184061378400">మీ ట్యాబ్ గ్రూప్‌లు ఇక్కడ సేవ్ చేయబడ్డాయి</translation>
 <translation id="2273327106802955778">మరిన్ని మెనూ</translation>
+<translation id="2274179746480077483">Gmail, Photos వంటి యాప్‌ల నుండి సమాచారాన్ని ఆటోఫిల్ చేయండి. పర్సనల్ ఇంటెలిజెన్స్ అందించినది.</translation>
 <translation id="2287614783861766820">{count,plural, =1{ఈ అడ్రస్ ఈ పరికరం నుండి తొలగించబడుతుంది.}other{ఈ అడ్రస్‌లు ఈ పరికరం నుండి తొలగించబడతాయి.}}</translation>
 <translation id="2295236662082735391">Geminiతో ఎడిట్ చేయడానికి వెబ్‌లోని ఇమేజ్‌ను ఎక్కువసేపు నొక్కి, ఉంచండి</translation>
-<translation id="2296360194694387941">Chromeలో Geminiని ఉపయోగించడం పూర్తయింది!</translation>
 <translation id="2297989278479054870">మీరు సైన్ అవుట్ చేసిన తర్వాత, మీ Google ఖాతాలోని బుక్‌మార్క్‌లు, పాస్‌వర్డ్‌లు, ఇంకా మరిన్ని ఈ పరికరం నుండి తీసివేయబడతాయి.</translation>
 <translation id="2299218006564889602">మీ పాస్‌వర్డ్‌లు Google Password Managerలో సేవ్ కావడానికి ముందు, అవి మీ పరికరంలో ఎన్‌క్రిప్ట్ చేయబడ్డాయి.</translation>
 <translation id="2306265833370324042"><ph name="SEARCH_ENGINE_NAME" /> వివరాలను చూడండి</translation>
@@ -421,6 +444,7 @@
 <translation id="2321086116217818302">పాస్‌వర్డ్‌లను సిద్ధం చేస్తోంది…</translation>
 <translation id="2323697864063408084">మీకు ముఖ్యమైన వాటిని ఎప్పటికీ కోల్పోకుండా మీ లాక్ స్క్రీన్‌పై, బ్యానర్‌లుగా నోటిఫికేషన్‌లను పొందండి</translation>
 <translation id="2326302612031521902">యూనిట్ ఎంపిక సాధనం</translation>
+<translation id="2326606747676847821">అజ్ఞాతంలోకి వెళ్లు</translation>
 <translation id="2327445548174191329"><ph name="DEVICE_NAME" /> నుండి</translation>
 <translation id="2330607597130465898">రక్షణ లేదు</translation>
 <translation id="233375395665273385">తొలగించి, సైన్ అవుట్ చేయండి</translation>
@@ -441,14 +465,17 @@
 <translation id="2381405137052800939">ప్రాథమికాలు</translation>
 <translation id="2384692388811649784">అజ్ఞాత ట్యాబ్‌లను దాచండి</translation>
 <translation id="2386793615875593361">1 ఎంచుకోబడింది</translation>
+<translation id="2388949452472546050">ఈ రిక్వెస్ట్‌కు ఎలా స్పందించాలనేది Googleతో సహా మీరు సందర్శించే సైట్‌లపైన ఆధారపడి ఉంటుంది. మీ ప్రాంతంలోని చట్టాలను బట్టి, మీ డేటా సేల్ &amp; షేరింగ్‌ను పరిమితం చేయడం ద్వారా లేదా వ్యక్తిగతీకరించిన యాడ్‌ల కోసం ఆ డేటా వినియోగాన్ని కంట్రోల్ చేయడం ద్వారా సైట్‌లు రెస్పాండ్ అయ్యే అవకాశం ఉంది. <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="2390457533592708044">"<ph name="MODULE_NAME" />"ను దాచండి</translation>
 <translation id="2393230427496852974">వ్యక్తులు ఏం చెబుతున్నారో చదవండి</translation>
 <translation id="2394659309569789395">ఎదేమైనా సైట్‌ను తెరవండి</translation>
 <translation id="2403129868389095715">మీ ప్యాకేజీని డెలివరీ చేయడం సాధ్యపడదు</translation>
+<translation id="2408318953009664750">ఒకసారి అనుమతించండి</translation>
 <translation id="2410754283952462441">ఖాతాను ఎంచుకోండి</translation>
 <translation id="2422174748424038845">మీరు దీన్ని తొలగించినట్లయితే, అందరూ వెంటనే "<ph name="GROUP_NAME" />" ట్యాబ్ గ్రూప్‌నకు యాక్సెస్ కోల్పోతారు, ఇంకా ఇది అన్ని పరికరాల నుండి తొలగించబడుతుంది.</translation>
 <translation id="2424805048070062787">ఈ ట్యాబ్‌తో కొనసాగించండి</translation>
 <translation id="2426805022920575512">మరొక ఖాతాను ఎంచుకోండి</translation>
+<translation id="2428543302546523788">రీడింగ్ మోడ్ ఆన్ అయిన తర్వాత లింక్‌లను చూడండి</translation>
 <translation id="243275146591958220">డౌన్‌లోడ్‌ను రద్దు చేయండి</translation>
 <translation id="2434405374328098816">మీరు "<ph name="USERNAME" />" కోసం పాస్‌వర్డ్‌ను <ph name="WEBSITE" />లో ఇప్పటికే సేవ్ చేశారు</translation>
 <translation id="2434918313224755415">మీరు అజ్ఞాతంలో బ్రౌజ్ చేయడానికి ఎడమ వైపునకు స్క్రోల్ చేయవచ్చు.</translation>
@@ -463,6 +490,7 @@
 <translation id="2470654816840674524">Chromeలో Geminiతో నేను ఏమి చేయగలను?</translation>
 <translation id="2473876017985765807"><ph name="WEBSITE" />లో మీరు ఇప్పటికే పాస్‌వర్డ్‌ను సేవ్ చేశారు</translation>
 <translation id="247430852844518481">ఈ పేజీని తర్వాత మళ్ళీ సందర్శించడానికి మీరు రిమైండర్‌ను సెట్ చేయవచ్చు</translation>
+<translation id="2476554421818031422">మెరుగైన ఆటోఫిల్‌ను మరింత ఇంప్రూవ్ చేయడంలో మీరు సాయం చేస్తున్నారు</translation>
 <translation id="2479148705183875116">సెట్టింగ్‌లకు వెళ్లు</translation>
 <translation id="2482878487686419369">నోటిఫికేషన్‌లు</translation>
 <translation id="2484459871750294497">నేను ఈ ఫీచర్‌ను ఎలా ఎనేబుల్ చేయగలను?</translation>
@@ -471,6 +499,7 @@
 <translation id="2496180316473517155">బ్రౌజింగ్ హిస్టరీ</translation>
 <translation id="2496626742194544812">మొదటి ట్యాబ్‌కు వెళ్లండి</translation>
 <translation id="2499505845365628575">మీరు <ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />‌లో మీ మొత్తం బ్రౌజింగ్ హిస్టరీని కనుగొనవచ్చు.</translation>
+<translation id="251033673027346551"><ph name="BEGIN_LINK" />డేటా, గోప్యతా ప్రాధాన్యతల<ph name="END_LINK" />ను మేనేజ్ చేయడానికి Google Walletకు వెళ్లండి.</translation>
 <translation id="2511117522375201202">మీ సెక్యూరిటీని ప్రమాదంలో ఉంచే <ph name="NUMBER_OF_PASSWORDS" /> చోరీకి గురైన పాస్‌వర్డ్‌లు మీ వద్ద ఉన్నాయి.</translation>
 <translation id="2512709994717613803">స్థాయి <ph name="LEVEL_NUMBER" /></translation>
 <translation id="2513103768503127042">మీ ట్యాబ్ గ్రూప్‌లు ఇక్కడ ఉంటాయి</translation>
@@ -478,6 +507,7 @@
 <translation id="2520787026086861736">ఆఫ్ చేయడానికి, <ph name="BEGIN_LINK" />ఆటోఫిల్ &amp; పాస్‌వర్డ్‌ల<ph name="END_LINK" />కు వెళ్లండి</translation>
 <translation id="2523295204312809179">మీరు ట్యాబ్ గ్రూప్‌ను మూసివేసినప్పుడు, అది ఆటోమేటిక్‌గా ఇక్కడ సేవ్ అవుతుంది</translation>
 <translation id="2524699375503213836">Safari నుండి మీ డేటాను దిగుమతి చేసుకోండి</translation>
+<translation id="2526166285241366046">పాస్‌వర్డ్‌ను సేవ్ చేయండి</translation>
 <translation id="2529021024822217800">అన్నీ తెరువు</translation>
 <translation id="2536991091671391962">మీరు సేవ్ చేసిన పాస్‌వర్డ్‌లను ఏ పరికరంలోనైనా ఉపయోగించవచ్చు. <ph name="EMAIL" /> కోసం అవి Google Password Managerలో సేవ్ చేయబడతాయి.</translation>
 <translation id="2538103551183528357">దాచబడింది, పాస్‌వర్డ్</translation>
@@ -486,7 +516,9 @@
 <translation id="2540111494300686866">డైలాగ్‌లను నిరోధించండి</translation>
 <translation id="2542268842667970959">"సేఫ్టీ చెక్"ను దాచండి</translation>
 <translation id="2551153019974022505">ఖాతా ఎర్రర్</translation>
+<translation id="2559785333866467778">Gemini సూచనలు</translation>
 <translation id="2559843230610279254">ట్యాబ్ గ్రూప్, <ph name="GROUP_TITLE" />, <ph name="TABS_NUMBER" /> ట్యాబ్‌లు.</translation>
+<translation id="2568950541173263955">"Geminiని ప్రశ్న అడగడం" పూర్తయింది!</translation>
 <translation id="257088987046510401">థీమ్‌లు</translation>
 <translation id="2573117291489209663">పూర్తయింది</translation>
 <translation id="2577522251608256362">పరిసరాలు</translation>
@@ -494,10 +526,12 @@
 <translation id="2580306219079937316">అనువాదం సెట్టింగ్‌లను తెరవండి</translation>
 <translation id="2583688836549072561">ట్యాబ్ గ్రూప్, <ph name="GROUP_TITLE" />, <ph name="TABS_NUMBER" /> ట్యాబ్‌లు, కొత్త యాక్టివిటీ.</translation>
 <translation id="2584994295315085351">మీరు 4 గంటల తర్వాత Chromeకు తిరిగి వచ్చినప్పుడు కొత్త ట్యాబ్‌ను ఓపెన్ చేయండి</translation>
+<translation id="2592917252160773942">సైట్‌లు మీ కెమెరాను ఉపయోగించడానికి అనుమతి కోరవచ్చు</translation>
 <translation id="2593272815202181319">మోనోస్పేస్</translation>
 <translation id="2601778637777010194">ప్రోడక్ట్‌లకు సంబంధించిన ధర తగ్గుదలను ట్రాక్ చేయండి</translation>
 <translation id="2602372807870028932">ఇది ఈ డివైజ్‌లో సేవ్ చేసిన, ఎంపిక చేసిన సమాచారాన్ని తొలగిస్తుంది</translation>
 <translation id="260378315836159338">స్క్రీన్‌కు ఎగువున ఉన్న, + చిహ్నాన్ని ట్యాప్ చేయండి</translation>
+<translation id="2612625650119459859">"ట్యాబ్‌ను పిన్ చేయడం" పూర్తయింది!</translation>
 <translation id="2612676031748830579">కార్డ్ నంబర్</translation>
 <translation id="261305050785128654">మీరు మాట్లాడే భాషలను వెబ్‌సైట్‌లకు తెలియజేయండి. వీలైనప్పుడు అవి ఆ భాషల్లో కంటెంట్‌ను చూపిస్తాయి.</translation>
 <translation id="2613747923081026172">గ్రూప్‌ను క్రియేట్ చేయండి</translation>
@@ -520,10 +554,12 @@
 <translation id="2666092431469916601">పైన</translation>
 <translation id="2669454659051515572">డౌన్‌లోడ్ చేసిన ఫైల్స్‌ను ఈ డివైజ్‌ను ఉపయోగించే ఎవరైనా చూడగలరు</translation>
 <translation id="2671423594960767771">గ్రూప్‌ను షేర్ చేయండి</translation>
+<translation id="2672512470874391563"><ph name="OWNER_NAME" /> • <ph name="DEVICE_NAME" /></translation>
 <translation id="2673183423393669407">వాయిదాల్లో పేమెంట్ చేయండి</translation>
 <translation id="2673508731173059946">కాపీ చేసిన లింక్‌కు వెళ్లండి</translation>
 <translation id="2679659833697380">మీ సమాచారాన్ని మీ డివైజ్‌లో సేవ్ చేశారు</translation>
 <translation id="2681572445246787428">డాక్యుమెంట్ సైనింగ్</translation>
+<translation id="2685514716378236873">అనుమతించబడనివి</translation>
 <translation id="2688535388040882469">బ్యానర్‌లు</translation>
 <translation id="2690858294534178585">కెమెరా వినియోగంలో ఉంది</translation>
 <translation id="2691653761409724435">ఆఫ్‌లైన్‌లో అందుబాటులో లేదు</translation>
@@ -536,8 +572,10 @@
 <translation id="271033894570825754">కొత్త సేకరణ</translation>
 <translation id="2712929214961145009">సాన్స్ సెరిఫ్</translation>
 <translation id="2713106313042589954">కెమెరాను ఆఫ్ చేయి</translation>
+<translation id="2715440913764382254">లింక్‌లను నేరుగా ఇక్కడే ఓపెన్ చేయండి</translation>
 <translation id="2718352093833049315">Wi-Fiలో మాత్రమే</translation>
 <translation id="2721190673959776287">ప్రోడక్ట్‌లోని శాంపిల్ రిచ్ సందర్భోచిత ప్యానెల్‌కు సహాయపడుతుంది, ఇది రోజులో చాలా సార్లు కనిపిస్తుంది.</translation>
+<translation id="273318428051150387">మీరు లెవెల్ అప్‌లో ప్రోగ్రెస్ అయినప్పుడు అప్‌డేట్‌లను అందుకోరు</translation>
 <translation id="2739887572830526131">ట్యాబ్‌లను తర్వాత జోడించడానికి ఈ గ్రూప్‌ను కొనసాగించండి, లేదా మీకు ఇది అవసరం లేకపోతే, దాన్ని తొలగించండి.</translation>
 <translation id="2747003861858887689">మునుపటి ఫీల్డ్</translation>
 <translation id="2750583038402718064"><ph name="WEBSITE_TITLE" /><ph name="POSITION" />వ స్థానానికి తరలించబడింది</translation>
@@ -565,7 +603,6 @@
 <translation id="2816489851009559785">మెనూ → సెట్టింగ్‌లు → ఆటోమేటిక్ బ్రౌజర్</translation>
 <translation id="2818821771744632548">మీ iPhone రీసెట్ ప్రాసెస్‌లో భాగంగా మీరు మీ ఖాతా <ph name="USER_NAME" /> నుండి సైన్ అవుట్ చేయబడ్డారు. తిరిగి సైన్ ఇన్ చేయడానికి, దిగువున ఉన్న "కొనసాగండి" అనే ఆప్షన్‌ను ట్యాప్ చేయండి.</translation>
 <translation id="2819667972867209401">ఆన్‌లో ఉన్నప్పుడు, మీ Google ఖాతాలో డేటా సేవ్ చేయబడుతుంది. ఆఫ్‌లో ఉన్నప్పుడు, డేటా ఈ పరికరంలో మాత్రమే సేవ్ అవుతుంది, మీరు సైన్ అవుట్ చేస్తే తొలగించబడుతుంది.</translation>
-<translation id="2825777862277359739">మీ పాస్‌వర్డ్‌లు, ట్యాబ్‌లు, బుక్‌మార్క్‌లు, ఇంకా మరిన్నింటిని పొందడానికి సైన్ ఇన్ చేయండి.</translation>
 <translation id="2827760117436553203">డేటాను వేరుగా ఉంచాలా?</translation>
 <translation id="2829172210806130158">మీ స్క్రీన్‌ను సెర్చ్ చేయండి</translation>
 <translation id="2831109159746537587">సెర్చ్ చేయడానికి ఫోటో చుట్టూ సర్కిల్ చేసి లేదా ట్యాప్ చేసి ట్రై చేయండి</translation>
@@ -578,6 +615,7 @@
 <translation id="2858204748079866344">మీ గోప్యతను సంరక్షించడానికి, Chrome ఈ ఫీల్డ్‌లో మీ పాస్‌వర్డ్‌ను ఆటోమేటిక్‌గా పూరించదు.</translation>
 <translation id="2858951819750638913">Gemini Live</translation>
 <translation id="286382692684806520">{COUNT,plural, =1{1 సైట్ (సింక్ చేసిన పరికరాల్లో మరిన్ని)}other{# సైట్‌లు (సింక్ చేసిన పరికరాల్లో మరిన్ని)}}</translation>
+<translation id="286473047976978798">మీ కనిపించే తీరు ప్రాధాన్యతలను వర్తింపజేయాలా?</translation>
 <translation id="2865392654629180917">ఏదైనా అడగండి, AI-ఆధారిత సమాధానాలను పొందండి</translation>
 <translation id="2870560284913253234">సైట్</translation>
 <translation id="2876369937070532032">మీ భద్రతకు ప్రమాదం పొంచి ఉన్నప్పుడు, మీరు సందర్శించే కొన్ని పేజీల URLలను Googleకు పంపుతుంది</translation>
@@ -587,13 +625,17 @@
 <translation id="2893168226686371498">ఆటోమేటిక్ బ్రౌజర్</translation>
 <translation id="2893791155497534382">పాస్‌వర్డ్‌లను, ఇతర యాక్టివిటీని వాటి మేనేజ్‌మెంట్ సెట్టింగ్‌లలో తొలగించవచ్చు</translation>
 <translation id="2894757982205307093">గ్రూప్‌లో కొత్త ట్యాబ్</translation>
+<translation id="2897858638449756400">సెర్చ్ చేయడానికి మరికొన్ని మార్గాలను అన్వేషించండి</translation>
 <translation id="2902312830803030883">మరిన్ని చర్యలు</translation>
 <translation id="2904788871580817212"><ph name="DOMAIN" />‌కు చెందిన <ph name="PRODUCT_NAME" /> ధర <ph name="PREVIOUS_PRICE" /> నుండి <ph name="PRICE" />‌కు తగ్గింది, ఆ ధర తెరిచిన మీ ట్యాబ్‌లో చూపబడింది</translation>
 <translation id="2905479111267140204">మీ సెక్యూరిటీని ప్రమాదంలో ఉంచే <ph name="NUMBER_OF_PASSWORDS" /> వేరే చోట వాడిన పాస్‌వర్డ్‌లు మీ వద్ద ఉన్నాయి.</translation>
+<translation id="2916433579958049718">ప్రతి లింక్‌లోనూ Gemini ఇంటెలిజెన్స్‌ను పొందండి</translation>
 <translation id="291754862089661335">QR కోడ్ లేదా బార్‌కోడ్‌ను ఈ ఫ్రేమ్‌లో ఉంచండి</translation>
 <translation id="2918688092312652908">చదవనిదిగా మార్క్ చేయండి</translation>
 <translation id="2922210239002704889">మీ హోమ్ పేజీ లేదా కీబోర్డ్‌కు వెళ్లండి</translation>
 <translation id="2924940770243654951">కొత్త అజ్ఞాత ట్యాబ్‌ను తెరవండి</translation>
+<translation id="2934607171563543600">"మీ పాస్‌వర్డ్‌లను చెక్ చేయండి"ని పూర్తి చేసినప్పటి నుండి</translation>
+<translation id="2941680850471407949">సోర్స్‌లను చూడండి</translation>
 <translation id="2952278131021475699">Lens కెమెరా సెర్చ్</translation>
 <translation id="2953821385349876107">వేరొక Google ఖాతాను ఎంచుకోండి</translation>
 <translation id="2962516096219646456">మొత్తం ఆటోఫిల్ డేటాను చూడండి</translation>
@@ -611,6 +653,7 @@
 <translation id="3016518775797983090">పేజీని షేర్ చేయడం సాధ్యపడదు</translation>
 <translation id="3020183492814296499">షార్ట్‌కట్‌లు</translation>
 <translation id="3021342271734507256">సెర్చ్ చేయడానికి మీ స్క్రీన్‌పై గీయండి, హైలైట్ చేయండి, లేదా ట్యాప్ చేయండి</translation>
+<translation id="3022709384337560248">కీలకమైన అంశాలను పొందండి, కాన్సెప్ట్‌లను స్పష్టం చేయండి, సమాధానాలను కనుగొనండి, మరిన్ని చేయండి</translation>
 <translation id="3023690182746510369">వెబ్ పేజీ కాంటెక్స్ట్‌కు అనుగుణంగా మీ క్యాలెండర్ ఈవెంట్‌ను మరింత అందంగా తీర్చిదిద్దడానికి మేము AIని ఉపయోగిస్తున్నప్పుడు వేచి ఉండండి.</translation>
 <translation id="3030138564564344289">డౌన్‌లోడ్‌ చేయడానికి మళ్లీ ట్రై చేయండి</translation>
 <translation id="3032704072014531631">మీరు తక్షణమే “<ph name="USER_EMAIL" />" ట్యాబ్ గ్రూప్‌నకు యాక్సెస్‌ను కోల్పోతారు, <ph name="GROUP_NAME" /> (<ph name="USER_NAME" />) ఇకపై Google సర్వీస్‌లలో మీతో ఇంటరాక్ట్ అవ్వలేరు</translation>
@@ -618,6 +661,7 @@
 <translation id="3037177537145227281">ధరను ట్రాక్ చేయడం</translation>
 <translation id="3038136505713492417">ఈ పరికరంలో మీ పాస్-కీలను ఉపయోగించడానికి ఇది మీరేనని వెరిఫై చేయండి</translation>
 <translation id="3039671569659952257">ఫోల్డర్‌ని తొలగించండి</translation>
+<translation id="3041835740069544003">Chrome ఇప్పుడు మెరుగైన ఫారమ్-ఫిల్లింగ్‌తో మరిన్ని ఫారమ్‌లను గుర్తించి, ఫిల్ చేయగలదు. దీన్ని చేయడానికి, పేజీ కంటెంట్‌ను, URLలను క్లౌడ్‌లోని ప్రైవేట్ స్పేస్‌లో ప్రాసెస్ చేయవచ్చు. సెట్టింగ్‌లలో మేనేజ్ చేయండి.</translation>
 <translation id="3050988301648974170">పాస్‌వర్డ్ చెకప్‌ను తెరవండి</translation>
 <translation id="3053332585453689122">మీరు చూసే URLలు, పేజీ కంటెంట్, డౌన్‌లోడ్‌లు, ఎక్స్‌టెన్షన్ యాక్టివిటీ మరియు సిస్టమ్ సమాచారం తాలూకు చిన్న శాంపిల్‌ను Google సురక్షిత బ్రౌజింగ్‌కు పంపి, అవి హానికరంగా ఉన్నాయో లేదో చెక్ చేస్తుంది.</translation>
 <translation id="3055102495753300780">సమాచార స్టోరేజ్</translation>
@@ -662,7 +706,7 @@
 <translation id="3177338796769255211">మీ అన్ని పరికరాలలో మీ బుక్‌మార్క్‌లు, అలాగే మరిన్నింటిని పొందడానికి సైన్ ఇన్ చేయండి</translation>
 <translation id="3181954750937456830">సురక్షిత బ్రౌజింగ్ (ప్రమాదకరమైన సైట్‌ల నుండి మిమ్మల్ని, మీ డివైజ్‌ను రక్షిస్తుంది)</translation>
 <translation id="3183362380688692618">కొత్త ట్యాబ్ గ్రూప్...</translation>
-<translation id="3185760469172949183">కెమెరాతో సెర్చ్ పూర్తయింది!</translation>
+<translation id="3185000827934321633">నావిగేట్ చేస్తోంది</translation>
 <translation id="3186796054637504691">హిస్టరీ, వెబ్‌సైట్ డేటాను క్లియర్ చేయండి</translation>
 <translation id="3190558889382726167">పాస్‌వర్డ్ సేవ్ చేయబడింది</translation>
 <translation id="3190736958609431397">అన్‌ట్రాక్ చేయండి</translation>
@@ -685,8 +729,11 @@
 <translation id="325717987950204592">"గోప్యత, సెక్యూరిటీ" అనే ఆప్షన్‌ను ట్యాప్ చేయండి</translation>
 <translation id="3259451381796379533">ఈ ఖాతా Geminiతో పని చేయదు. వేరే Google ఖాతాతో సైన్ ఇన్ చేయండి.</translation>
 <translation id="3265736395246760288">సింక్ చేసిన మీ డివైజ్‌లలో దేని నుండైనా వేగంగా సైన్ ఇన్ చేయండి.</translation>
+<translation id="3268166994745151153">దీని అర్థం మీరు మీ ప్రస్తుత ప్రోగ్రెస్‌ను కోల్పోతారు</translation>
 <translation id="3272527697863656322">రద్దు చేయండి</translation>
+<translation id="3272955648592358996">మీ డేటా Googleకు చెందిన AI టెక్నాలజీలను మెరుగుపరుస్తుంది</translation>
 <translation id="3273510436356991673">మీ మొదటి స్క్రీన్‌ను అనుకూలంగా మార్చుకోండి</translation>
+<translation id="327455571215090823">స్మార్ట్ ఆటోఫిల్, ప్రైవేట్‌గా ఉంటుంది</translation>
 <translation id="3277021493514034324">సైట్ అడ్రస్‌ కాపీ చేయబడింది</translation>
 <translation id="3280562213547448728">వాయిస్ సెర్చ్</translation>
 <translation id="3289505634533552500">వాయిస్ సెర్చ్</translation>
@@ -712,7 +759,6 @@
 <translation id="3377063233124932127">ఇప్పుడు మీరు సేవ్ చేసిన మీ బుక్‌మార్క్‌లు, పాస్‌వర్డ్‌లు, ఇంకా మరిన్ని పేజీ ఎగువున కనిపిస్తాయి.</translation>
 <translation id="3378214228000661758">కింది వాటి కోసం పాస్-కీని క్రియేట్ చేయండి</translation>
 <translation id="3380352560400387991">ఈ సైట్ యాప్‌ను తెరవడానికి ట్రై చేస్తోంది. ఇది మిమ్మల్ని అజ్ఞాత మోడ్ నుండి బయటకు తీసుకువెళుతుంది.</translation>
-<translation id="3385742921291399323">మీరు సేవ్ చేసిన పాస్‌వర్డ్‌లు, ట్యాబ్‌లు, బుక్‌మార్క్‌లు, ఇంకా మరిన్నింటిని పొందండి.</translation>
 <translation id="3391765987934722383">ధర తగ్గింపును మిస్ కావద్దు</translation>
 <translation id="3392923070107623576">ట్యాబ్ గ్రూపులను క్రియేట్ చేయడం ద్వారా ఆర్గనైజ్డ్‌గా ఉండండి</translation>
 <translation id="3404232721752787413">Google Photosలో సేవ్ చేయండి</translation>
@@ -720,7 +766,10 @@
 <translation id="340669334496430859">చివరిగా ఎడిట్ చేసినది</translation>
 <translation id="3409785640040772790">Maps</translation>
 <translation id="3416023309465857378">అక్టో 25, 2023</translation>
-<translation id="3426715535827854458">టూల్‌బార్‌ను దాచండి</translation>
+<translation id="3416904994126232207">"పాస్‌వర్డ్‌ను సేవ్ చేయడం" పూర్తయింది!</translation>
+<translation id="3419787211763835342">మెరుగైన ఆటోఫిల్‌ను మెరుగుపరచడంలో సహాయపడండి</translation>
+<translation id="3422958112451181446">మీకు ఇష్టమైన టూల్‌ను ఇక్కడ పిన్ చేయడానికి నొక్కి, పట్టుకోండి</translation>
+<translation id="3430407169377889553">Geminiని జాగ్రత్తగా వాడండి, అవసరమైతే కంట్రోల్‌ను మీ చేతుల్లోకి తీసుకోండి. టాస్క్‌ల సమయంలో Gemini చర్యలకు మీరే బాధ్యత వహించాలి.</translation>
 <translation id="3435738964857648380">భద్రత</translation>
 <translation id="3441673211568148613">మీ బ్రౌజింగ్‌ను ప్రైవేట్‌గా ఉంచండి</translation>
 <translation id="3443810440409579745">ట్యాబ్‌ను అందుకున్నారు.</translation>
@@ -732,12 +781,12 @@
 <translation id="3459644598174926977">ఏదైనా పేజీ గురించి అడగడానికి, కొత్త ఆలోచనల కోసం చర్చించడానికి, నేరుగా సంభాషించడానికి Geminiతో Liveలో మాట్లాడండి.</translation>
 <translation id="3462768334899086950">దీని అర్థం మీరు సేవ్ చేయని ఫైల్‌ను, ప్రస్తుత ట్యాబ్‌లను కోల్పోతారు</translation>
 <translation id="3464194322481586217">ధరను ట్రాక్ చేయడం సాధ్యపడలేదు.</translation>
-<translation id="346831467152294287">పాస్‌వర్డ్‌లు, ఆటోఫిల్ పూర్తయ్యాయి!</translation>
 <translation id="3469117812148449995">అనుమతులను సెట్ చేయడానికి ఆప్షన్‌లు</translation>
 <translation id="3472469028191701821">కొత్త ట్యాబ్‌లో తెరవబడుతుంది</translation>
 <translation id="3474048842645761983">{COUNT,plural, =1{{COUNT} సైట్ లేదా యాప్ కోసం}other{{COUNT} సైట్‌లు, యాప్‌ల కోసం}}</translation>
 <translation id="3474624961160222204"><ph name="NAME" /> లాగా కొనసాగించండి</translation>
 <translation id="3476450923187944815">ఇతర యాప్‌లలోని మీ పాస్‌వర్డ్‌లను యాక్సెస్ చేయండి.</translation>
+<translation id="3479552764303398839">ఇప్పుడు కాదు</translation>
 <translation id="3485558910355485767">కొత్త అజ్ఞాత విండో</translation>
 <translation id="3488501490964659223">ట్యాబ్‌లు మూసివేయబడ్డాయి, ఆపై బ్రౌజింగ్ డేటా తొలగించబడింది. మీరు సైన్ అవుట్ చేయబడ్డారు</translation>
 <translation id="3490396108106323715">ప్రస్తుత ట్యాబ్‌ను షేర్ చేయండి</translation>
@@ -769,7 +818,6 @@
 <translation id="3565012355885596568">ఇమేజ్‌లను లోడ్ చేయడం సాధ్యపడలేదు</translation>
 <translation id="3565930036634619844">Tab. <ph name="NUMBER_OF_TABS" />లో <ph name="TAB_INDEX" />.</translation>
 <translation id="3567168891086460374">మరోలా సేవ్ చేయండి</translation>
-<translation id="3567446754270467567">మెరుగైన సురక్షిత బ్రౌజింగ్ పూర్తయింది!</translation>
 <translation id="3572503683475187385">మీరు కొత్త చాట్‌ను ప్రారంభించినప్పుడు, ప్రస్తుత ట్యాబ్‌లోని కంటెంట్ Geminiతో షేర్ అవుతుంది. మీరు Geminiతో ట్యాబ్‌ను షేర్ చేసినప్పుడు, వాటి కంటెంట్‌లు, URL అనేవి Googleకు పంపబడతాయి. <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="3572607909481582402">మీ Google ఖాతాలో</translation>
 <translation id="3575234738189584619">Lens ద్వారా సెర్చ్ చేయండి</translation>
@@ -777,7 +825,9 @@
 <translation id="3578866308944526475"><ph name="EMAIL" />, మీ సంస్థ ద్వారా మేనేజ్ చేయబడుతోంది.</translation>
 <translation id="3580448612293054698"><ph name="ENTITY_TYPE" />‌ను అప్‌డేట్ చేయాలా?</translation>
 <translation id="3581564640715911333">ఇతర భాషలలో ఉన్న పేజీలను అనువదించడాన్ని ఆఫర్ చేస్తుంది</translation>
+<translation id="3585482760087850407">ఈ సైట్‌కు కెమెరా యాక్సెస్</translation>
 <translation id="3587482841069643663">మొత్తం</translation>
+<translation id="3587558433833997099">మీ కెమెరా లేదా ఇమేజ్‌తో మీరు చూసే వాటిని గుర్తించండి, షాపింగ్ చేయండి లేదా అనువదించండి</translation>
 <translation id="3587885837929752825">మీ Google ఖాతాలో మీరు సేవ్ చేయగల వాటిని మీ సంస్థ పరిమితం చేస్తుంది.</translation>
 <translation id="3588820906588687999">ఇమేజ్‌ను కొత్త ట్యాబ్‌లో తెరవండి</translation>
 <translation id="3595252146048399851">ఏది సింక్ చేయాలనే దాన్ని, మీరు ఎప్పుడైనా <ph name="BEGIN_LINK" />సెట్టింగ్‌లలో<ph name="END_LINK" /> ఎంచుకోవచ్చు. Google మీ హిస్టరీ ఆధారంగా Search, ఇతర సర్వీస్‌లను వ్యక్తిగతీకరించవచ్చు.</translation>
@@ -790,10 +840,12 @@
 <translation id="362709345066740529">మీ కార్డ్‌లు, ఫీడ్, అలాగే మరిన్నింటిని ఇక్కడ అనుకూలంగా మార్చండి</translation>
 <translation id="3630104167004786843">అప్‌డేట్‌లు వద్దు</translation>
 <translation id="3631443864840848029">మీరు ఈ సైట్‌లో మీ ప్రస్తుత పాస్‌వర్డ్‌ను సేవ్ చేస్తున్నారని నిర్ధారించుకోండి.</translation>
+<translation id="3641456520301071208">సైట్‌లు మీ లొకేషన్‌ను అడగవచ్చు</translation>
 <translation id="3642060527569456384">ట్యాబ్ గ్రూప్‌లు ఆటోమేటిక్‌గా సేవ్ అయి, మీ పరికరాలన్నింటిలో అప్‌డేట్ అవుతాయి.</translation>
 <translation id="3643338347976071250">{count,plural, =1{ఈ పరికరంలో {count} పాస్‌వర్డ్ మాత్రమే సేవ్ చేయబడుతుంది. దీన్ని మీ ఇతర పరికరాలలో ఉపయోగించడానికి, మీ Google ఖాతా, {email}లో దీన్ని సేవ్ చేయండి.}other{ఈ పరికరంలో {count} పాస్‌వర్డ్‌లు మాత్రమే సేవ్ చేయబడతాయి. వాటిని మీ ఇతర పరికరాలలో ఉపయోగించడానికి, వాటిని మీ Google ఖాతా, {email}‌లో సేవ్ చేయండి.}}</translation>
 <translation id="3659297405161482746">ఎటువంటి పేమెంట్ ఆప్షన్‌లూ లేవు</translation>
 <translation id="3662966164093827811">{count,plural, =1{1 ఎంచుకోబడింది}other{# ఎంచుకున్నారు}}</translation>
+<translation id="3668035568083954765">మీ గోప్యతను రక్షించుకోండి, సురక్షితంగా ఉండండి</translation>
 <translation id="3668816008081204991">చదవాల్సిన లిస్ట్ దాచబడింది</translation>
 <translation id="3670030362669914947">నంబర్</translation>
 <translation id="3672283986707092811">అన్నీ ఎంచుకోండి</translation>
@@ -823,6 +875,7 @@
 <translation id="3779810277399252432">ఇంటర్నెట్ కనెక్షన్ లేదు.</translation>
 <translation id="3782614601387961027">హెచ్చరికను విస్మరించండి</translation>
 <translation id="3789841737615482174">ఇన్‌స్టాల్ చేయండి</translation>
+<translation id="3793603310364129123">తక్కువ దశలు, వేగవంతమైన లింక్‌లు</translation>
 <translation id="380329542618494757">పేరు</translation>
 <translation id="3803696231112616155">ఈ సైట్‌కు అనువాదం అందించే సూచన</translation>
 <translation id="3810973564298564668">మేనేజ్ చేయండి</translation>
@@ -831,10 +884,10 @@
 <translation id="3813175908845379029">బ్రౌజింగ్‌ను మరింత మెరుగ్గా, సులభంగా చేయడానికి సహాయకరమైన సూచనలు</translation>
 <translation id="3818293389945649617">తరువాతది కనుగొనండి</translation>
 <translation id="3819183753496523827">మీరు ఆఫ్‌లైన్‌లో ఉన్నారు. మీ ఇంటర్నెట్ కనెక్షన్‌ను చెక్ చేసి, మళ్లీ ట్రై చేయండి.</translation>
-<translation id="3826034723896327540">ట్యాబ్‌లను పిన్ చేయడం పూర్తయింది!</translation>
 <translation id="3828924571679282172">{COUNT,plural, =1{1 పేమెంట్ ఆప్షన్}other{# పేమెంట్ ఆప్షన్‌లు}}</translation>
 <translation id="3831560640878483188">హెచ్చరికను విస్మరించాలనుకుంటున్నారా?</translation>
 <translation id="3832419617903252251">పాస్‌వర్డ్ ఈ డివైజ్‌లో మాత్రమే సేవ్ అయింది</translation>
+<translation id="3835016165506903031">సందర్శించేటప్పుడు అనుమతించండి</translation>
 <translation id="3835964409414434850">తర్వాతి ట్యాబ్‌కు వెళ్లండి</translation>
 <translation id="3838691874161539578">మీ సెక్యూరిటీని బలపరచడానికి, ఆన్‌లైన్‌లో సురక్షితంగా ఉండటానికి మీ సేవ్ చేసిన పాస్‌వర్డ్‌లను చెక్ చేయండి</translation>
 <translation id="3838985624086228724">మీరు ట్రాక్ చేస్తోన్న ప్రోడక్ట్ ధర <ph name="PREVIOUS_PRICE" /> నుండి <ph name="PRICE" />‌కు తగ్గింది, <ph name="PRODUCT_NAME" />, <ph name="DOMAIN" /></translation>
@@ -842,17 +895,22 @@
 <translation id="3851938967634752633"><ph name="WEBSITE" />, <ph name="SECOND_WEBSITE" />, మరో <ph name="NUMBER_OF_ACCOUNTS" /> URLలకు సంబంధించిన పాస్‌వర్డ్‌లు తొలగించబడతాయి. మీ ఖాతాలు తొలగించబడవు.</translation>
 <translation id="3853162385423733133">మీ Google ఖాతా <ph name="EMAIL" />‌లో ఉన్న పాస్‌వర్డ్‌లను ఉపయోగించడం, దానిలో పాస్‌వర్డ్‌లను సేవ్ చేయడం కొనసాగించండి</translation>
 <translation id="3853873210696342070">దిగుమతి చేయండి</translation>
+<translation id="3854052088499589035">మీరు లెవెల్ అప్‌లో ప్రోగ్రెస్ అయినప్పుడు అప్‌డేట్‌లను అందుకుంటారు</translation>
+<translation id="3854214753902617617">మెరుగైన సురక్షిత బ్రౌజింగ్‌ను అన్వేషించండి</translation>
 <translation id="3857113360369572832"><ph name="BEGIN_BOLD" />Safari సెట్టింగ్‌ల<ph name="END_BOLD" />ను తెరవండి</translation>
 <translation id="3858860766373142691">పేరు</translation>
 <translation id="386224966259596343">తర్వాతిసారి మీరు సంబంధిత ఫారమ్‌ను పూరించినప్పుడు ఈ సమాచారాన్ని Walletలో సేవ్ చేసే అవకాశం మీకు లభిస్తుంది.</translation>
 <translation id="3868495844258915202">పూర్తి URLను చూడండి</translation>
 <translation id="3875783148670536197">ఎలా చేయాలో నాకు చూపించు</translation>
+<translation id="3877211858413020188">మీ మైక్రోఫోన్‌ను యాక్సెస్ చేయకుండా "<ph name="SITE_DOMAIN" />" బ్లాక్ చేయడం జరిగింది</translation>
 <translation id="3878657761594430423">షీట్ గ్రాబర్</translation>
+<translation id="3884810423191119660">పాస్‌వర్డ్‌లను సురక్షితంగా సేవ్ చేయండి, తద్వారా మీరు సైట్‌లు, యాప్‌లకు సులభంగా సైన్ ఇన్ చేయవచ్చు</translation>
 <translation id="3885587018298784481">ఫ్యామిలీ గ్రూప్‌లో చేరండి</translation>
 <translation id="3888230626190453136">అజ్ఞాతంలో బ్రౌజ్ చేయండి</translation>
 <translation id="3888863481921783344">మీ ఈవెంట్‌కు హాజరయ్యే అవకాశం ఉన్న ఆహ్వానితులను చూపడానికి ఇది ఉపయోగించబడుతుంది.</translation>
 <translation id="3891414008432200754">ధర</translation>
 <translation id="3892144330757387737">మీ హిస్టరీని ఇక్కడ చూడగలరు</translation>
+<translation id="3892695492576181257">ఈ సెట్టింగ్ ఆన్ చేసి ఉన్నప్పుడు, మీ యాక్టివిటీ Gemini యాప్స్ యాక్టివిటీలో 18 నెలల వరకు సేవ్ అవుతుంది, దీన్ని మీరు 3 నెలలకు లేదా 36 నెలలకు మార్చవచ్చు. Google, దాని సర్వీస్‌లను (Gemini మోడల్స్‌తో సహా), డెవలప్ చేయడానికి, మెరుగుపరచడానికి, అలాగే రివ్యూవర్‌ల సాయంతో Googleను, దాని యూజర్‌లను, పబ్లిక్‌ను రక్షించడానికి మీ యాక్టివిటీని ఉపయోగిస్తుంది. సర్వీస్ ప్రొవైడర్‌లు రివ్యూ చేసిన డేటా, మీ ఖాతా నుండి డిస్‌కనెక్ట్ అవుతుంది ఇంకా అది 3 సంవత్సరాల వరకు సేవ్ అవుతుంది.</translation>
 <translation id="3893858854379998374">మీ ఖాతాలో బుక్‌మార్క్‌లను సేవ్ చేయడానికి, వినియోగించని మీ బుక్‌మార్క్‌లను తొలగించండి</translation>
 <translation id="3897092660631435901">మెనూ</translation>
 <translation id="3904270275864974753">స్క్రోల్ బార్‌ను ఎడిట్ చేయండి</translation>
@@ -899,6 +957,7 @@
 <translation id="4004204301268239848">మీ Google ఖాతాలో పాస్‌వర్డ్‌లు సేవ్ చేయబడతాయి కాబట్టి మీరు వాటిని ఏ పరికరంలోనైనా ఉపయోగించవచ్చు.</translation>
 <translation id="4007463141047732631">గ్రూప్‌ను ఎడిట్ చేయండి</translation>
 <translation id="4011489366247192265">ఈ భాష నుండి</translation>
+<translation id="4014099645251211155">Chromeలో Geminiతో మీ పేజీలో దేని గురించి అయినా అడగండి</translation>
 <translation id="4017599800655151880">థంబ్‌నెయిల్</translation>
 <translation id="4018440314314549819">సేవ్ చేసిన పాస్‌వర్డ్‌లను ఆటోఫిల్ చేయండి</translation>
 <translation id="4021447724486050609">మీ బ్రౌజర్‌ను అప్‌డేట్ చేయండి</translation>
@@ -910,6 +969,7 @@
 <translation id="4047337302138771011">మీ పాస్‌వర్డ్‌లను షేర్ చేయండి</translation>
 <translation id="4049419681095579435">ప్యాకేజీ ఇప్పటికే ట్రాక్ చేయబడింది</translation>
 <translation id="4049507953662678203">మీ ఇంట‌ర్నెట్ ప‌ని చేస్తోందో లేదో చెక్ చేసుకుని మళ్లీ ట్రై చేయండి.</translation>
+<translation id="4052951214266508382">మీ మైక్రోఫోన్‌ను ఉపయోగించడానికి “Gemini”ని అనుమతించండి</translation>
 <translation id="4054290211988862686">ఫైల్‌ను ఎంచుకోండి</translation>
 <translation id="4070132839822635162">సైన్ ఇన్ చేయవద్దు</translation>
 <translation id="4072473499345702662">Level Upకు వెళ్లండి</translation>
@@ -937,6 +997,7 @@
 <translation id="4161488339191275792">మీ తెరిచిన ట్యాబ్‌లను ఆర్గనైజ్ చేయడానికి ట్యాబ్ గ్రూప్‌లను క్రియేట్ చేయండి</translation>
 <translation id="4163699139741158298">{count,plural, =1{బుక్‌మార్క్ "{title}"కు సేవ్ అయింది. ఇది ఈ డివైజ్‌లో మాత్రమే సేవ్ అవుతుంది.}other{{count} బుక్‌మార్క్‌లు "{title}"లో సేవ్ అయ్యాయి. అవి ఈ డివైజ్‌లో మాత్రమే సేవ్ అవుతాయి.}}</translation>
 <translation id="4164514562270305824">డౌన్‌లోడ్‌లను ఆటోమేటిక్‌గా తొలగించండి</translation>
+<translation id="4165986682804962316">సైట్ సెట్టింగ్‌లు</translation>
 <translation id="4168651806173792090"><ph name="LAST_FOUR_DIGITS" />తో ముగిసే <ph name="NETWORK_NAME" /></translation>
 <translation id="4169535189173047238">అనుమతించవద్దు</translation>
 <translation id="417138788035229076">గ్రూప్‌ను మేనేజ్ చేయండి</translation>
@@ -954,7 +1015,6 @@
 <translation id="422474357428465195">మీ సెక్యూరిటీని ప్రమాదంలో ఉంచే అనేక పాస్‌వర్డ్ సమస్యలు మీకు ఉన్నాయి.</translation>
 <translation id="422477017457571619">Googleకు పంపబడే మీ బ్రౌజింగ్ డేటా ఆధారంగా ప్రమాదకరమైన సైట్‌లు, డౌన్‌లోడ్‌లు, ఇంకా ఎక్స్‌టెన్షన్‌ల నుండి రియల్-టైమ్, AI-అందించే రక్షణ</translation>
 <translation id="4231395118547300571">సేఫ్టీ చెక్ నోటిఫికేషన్‌లు ఆన్ చేయబడ్డాయి</translation>
-<translation id="4232376164796433044">పాస్‌వర్డ్‌లు, ఆటోఫిల్</translation>
 <translation id="4232817129213135694">ఈ పరికరం కోసం పాస్-కీలను సెటప్ చేయండి</translation>
 <translation id="4237377247299956313"><ph name="BEGIN_BOLD" />ఆటోమేటిక్ బ్రౌజర్ యాప్<ph name="END_BOLD" />‌ను ట్యాప్ చేయండి</translation>
 <translation id="424063167283213501">తెలిసిన ప్రయాణీకుల నంబర్‌ను సేవ్ చేయండి</translation>
@@ -971,6 +1031,7 @@
 <translation id="4271575273430679392">హిస్టరీని తెరవడానికి డబుల్ ట్యాప్ చేసి ఉంచండి</translation>
 <translation id="4272631900155121838">QR కోడ్‌ను స్కాన్ చేయడానికి, సెట్టింగ్‌ల్లో కెమెరాను ప్రారంభించండి</translation>
 <translation id="4277990410970811858">సురక్షిత బ్రౌజింగ్</translation>
+<translation id="4278390842282768270">అనుమతించబడింది</translation>
 <translation id="4279431713294750185">మీరు ముందుకు వెళ్లడానికి అంచును స్వైప్ చేయవచ్చు.</translation>
 <translation id="4282944936010261425">మీరు పరిష్కరించడానికి ఎటువంటి భద్రతా సమస్యలు లేవు.</translation>
 <translation id="4286718549648564014">అడ్రస్ మీ ఖాతా <ph name="USER_EMAIL" />‌కు తరలించబడింది</translation>
@@ -983,7 +1044,6 @@
 <translation id="4304713468139749426">పాస్‌వర్డ్ మేనేజర్</translation>
 <translation id="4309403553630140242">మరింత సమాచారం కోసం రెండుసార్లు నొక్కండి</translation>
 <translation id="4310738531374808763">మీ మొదటి పేజీని అనుకూలంగా మార్చండి</translation>
-<translation id="4316794575239200608">Geminiతో మీరు జరిపే సంభాషణలను కానీ లేదా మీ <ph name="BEGIN_LINK" />Google Workspace డేటా<ph name="END_LINK" />ను కానీ రివ్యూవర్‌లు రివ్యూ చేయరు, అలాగే జెనరేటివ్ AI మోడల్స్‌ను మెరుగుపరచడానికి కూడా వీటిని ఉపయోగించము.</translation>
 <translation id="4320848494125124980">ఇటీవలివి</translation>
 <translation id="4322394346347055525">ఇతర ట్యాబ్‌లను మూసివేయండి</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -996,6 +1056,7 @@
 <translation id="4338258232580025606">సైన్ ఇన్ చేయలేరు</translation>
 <translation id="4338650699862464074">మీరు సందర్శించే పేజీల URLలను Googleకు పంపుతుంది.</translation>
 <translation id="4342946437867096381">మీరు ఇప్పటికే మీ Google ఖాతాలో ఈ సైట్ కోసం పాస్‌వర్డ్‌ను సేవ్ చేశారు. Google మీ కోసం అత్యంత ఇటీవలి పాస్‌వర్డ్‌ను ఎంపిక చేయగలదు.</translation>
+<translation id="4355702523442402731">ఫ్లూయిడ్ క్రాస్-యాప్ బ్రౌజింగ్</translation>
 <translation id="4365121137632832185">ట్యాబ్ గ్రూప్. విస్తరించబడింది.</translation>
 <translation id="4365685757967464989">ఫోటోలు తీయడానికి మీ కెమెరాను ఉపయోగించడానికి Geminiని అనుమతించండి</translation>
 <translation id="4367971618859387374">డిస్‌ప్లే పేరు</translation>
@@ -1003,7 +1064,9 @@
 <translation id="4378154925671717803">ఫోన్</translation>
 <translation id="4380677808580146413">ఎంచుకోండి</translation>
 <translation id="4389019817280890563">భాషను మార్చడానికి నొక్కండి.</translation>
+<translation id="4390649422783033958"><ph name="USER_NAME" />‌గా సైన్ ఇన్ చేశారు. <ph name="USER_EMAIL" />, Google మెంబర్‌షిప్. ఖాతా మెనూను తెరవండి.</translation>
 <translation id="4393294364304621138">{COUNT,plural, =1{1 రోజు తర్వాత}other{{COUNT} రోజుల తర్వాత}}</translation>
+<translation id="4398257142135160064">Geminiని ప్రశ్న అడగండి</translation>
 <translation id="4402672425188312225">{COUNT,plural, =1{1 ట్యాబ్}other{# ట్యాబ్‌లు}}</translation>
 <translation id="4404790787924017676">మీరు ట్రాక్ చేసే ప్రోడక్ట్‌ల కోసం ధర తగ్గుదల అలర్ట్‌లను పొందండి</translation>
 <translation id="4405320213589929829">లోకల్ సమాచారం, దిశలను పొందడానికి వెబ్ పేజీలలో అడ్రస్‌లను ఉపయోగించండి.</translation>
@@ -1016,13 +1079,18 @@
 <translation id="4430277756566635951"><ph name="EMAIL" /> ప్రస్తుతం ఎంచుకోబడింది. ఒక ఖాతాను ఎంచుకోండి.</translation>
 <translation id="4430505936695785931">ఇతర యాప్‌లలో సేవ్ చేసిన పాస్‌వర్డ్‌లను పొందండి</translation>
 <translation id="4431224949908513835">పూరించడం కోసం ఒక పేమెంట్ ఆప్షన్‌ను ఎంచుకోండి.</translation>
+<translation id="4431928532022419942">Chrome నుండి తీసివేయాలా?</translation>
 <translation id="4432122368769493392">సెట్టింగ్‌లు…</translation>
+<translation id="443295142249850475">మీకు సందర్భోచిత సూచనలను అందించడానికి, ఓపెన్ అయి ఉన్న ట్యాబ్‌ల పేజీ టైటిల్స్, URLలను ఉపయోగిస్తాము.</translation>
+<translation id="4439968635693513370">దీనితో మీ వీకెండ్‌ను ప్లాన్ చేసుకోండి</translation>
 <translation id="4442550905108052454"><ph name="BEGIN_BOLD" />సెట్టింగ్‌ల<ph name="END_BOLD" />ను తెరవండి</translation>
+<translation id="4444574452810111637">{count,plural, =1{{count} ఫలితం అందుబాటులో ఉంది.}other{{count} ఫలితాలు అందుబాటులో ఉన్నాయి.}}</translation>
 <translation id="4445840280797509738"><ph name="CELL_ACCESSIBILITY_LABEL" /> కోసం మరిన్ని ఆప్షన్‌లు</translation>
 <translation id="4455710003856931944">మీరు వెనుకకు లేదా ముందుకు వెళ్లడానికి అంచుని స్వైప్ చేయవచ్చు.</translation>
 <translation id="4460014764210899310">విడివిడిగా ఉంచు</translation>
 <translation id="446314443268698477">షాపింగ్ చేయండి, అనువదించండి, మీ కెమెరా లేదా ఫోటోలతో మీరు చూసే వాటిని గుర్తించండి.</translation>
 <translation id="4469324811108161144">గమనికలు <ph name="CHARACTER_LIMIT" /> వరకు అక్షరాలను సేవ్ చేయగలవు.</translation>
+<translation id="4470766488397113689">మీరు దేనిపై పని చేయాలని అనుకుంటున్నారు?</translation>
 <translation id="4471472356135655769">పాస్‌వర్డ్‌లను ఎగుమతి చేయడం సాధ్యం కాదు</translation>
 <translation id="4472575034687746823">ప్రారంభించండి</translation>
 <translation id="4473565697543262065">ఇది ఈ డివైజ్‌లో, మీ Google ఖాతా <ph name="USER_EMAIL" />‌లో సేవ్ చేసిన, ఎంపిక చేసిన సమాచారాన్ని తొలగిస్తుంది</translation>
@@ -1038,6 +1106,7 @@
 <translation id="4509345063551561634">స్థానం:</translation>
 <translation id="4517684186578051919">డివైజ్ సమాచారం</translation>
 <translation id="4520798012560649652">అజ్ఞాత మోడ్ గురించి మరింత తెలుసుకోండి</translation>
+<translation id="4524737913322680818">Chromeలో Geminiతో షాపింగ్ చేయండి, ప్లాన్ చేయండి, మరిన్ని చేయండి</translation>
 <translation id="452503091941773389">{count,plural, =1{{count} బుక్‌మార్క్}other{{count} బుక్‌మార్క్‌లు}}</translation>
 <translation id="4525629404718770519">లింక్ ప్రివ్యూలను చూడండి</translation>
 <translation id="452750746583162491">సింక్ చేసిన మీ డేటాను రివ్యూ చేయండి</translation>
@@ -1055,15 +1124,16 @@
 <translation id="4578835633387306383">ఆన్ చేయండి…</translation>
 <translation id="4580621046861724270">కొన్ని బుక్‌మార్క్‌లు సేవ్ కాలేదు</translation>
 <translation id="4580716718466706433">"Password Manager"కు వెళ్లండి</translation>
-<translation id="4584778196791098089">అజ్ఞాత మోడ్‌కు వెళ్లడం పూర్తయింది!</translation>
 <translation id="4585751637295612750">మీ ప్రశ్నకు జోడించడానికి కొత్త ట్యాబ్‌ను తెరవండి</translation>
 <translation id="4587589328781138893">సైట్‌లు</translation>
 <translation id="4592672037257622855">{count,plural, =1{మీ చదవాల్సిన లిస్ట్‌కు పేజీ జోడించబడింది}other{మీ చదవాల్సిన లిస్ట్‌కు {count} పేజీలు జోడించబడ్డాయి}}</translation>
 <translation id="459644946100970322">ప్రైస్ అలర్ట్‌లను ఆన్ చేయాలా?</translation>
 <translation id="4597892826846980979">Tabల నోటిఫికేషన్‌లను పొందండి</translation>
+<translation id="459792494991530234">టైపింగ్</translation>
 <translation id="4601095002996233687">అనుమానాస్పద డౌన్‌లోడ్‌ల కోసం లోతైన స్కాన్‌లు చేయండి.</translation>
 <translation id="4606247758155004938">మీ బ్రౌజర్‌ను మీ సంస్థ మేనేజ్ చేస్తోంది.</translation>
 <translation id="4607887340472970274">ధర ట్రాకింగ్</translation>
+<translation id="4614482404958079763">ప్రత్యేకమైన ఇలస్ట్రేషన్లు, యానిమేషన్‌లతో కూడిన ఈ పరిమిత కాలపు పండగ థీమ్‌ను ట్రై చేయండి</translation>
 <translation id="4619564267100705184">ఇది మీరే అని వెరిఫై చేయండి</translation>
 <translation id="4621768135601674446">రీడింగ్ మోడ్ ఆప్షన్‌లను తెరవండి</translation>
 <translation id="4627107755957573804">పాస్-కీలను ఉపయోగించడానికి ఇప్పటికే ఉన్న ఖాతాలను అప్‌గ్రేడ్ చేయడానికి సైట్‌లు, యాప్‌లను అనుమతించండి</translation>
@@ -1072,7 +1142,6 @@
 <translation id="4631335160486397366"><ph name="COUNT" /> వేరే చోట వాడిన పాస్‌వర్డ్‌లు</translation>
 <translation id="4632655012900268062">కార్డ్‌లను అనుకూలంగా మార్చండి</translation>
 <translation id="4634124774493850572">పాస్‌వర్డ్‌ను ఉపయోగించండి</translation>
-<translation id="4634633632339959267">చాట్‌లను రివ్యూ చేస్తాము, ఆపై వాటిని Googleకు చెందిన AI టెక్నాలజీలను మెరుగుపరచడానికి ఉపయోగిస్తాము. <ph name="BEGIN_LINK" />మీ ఎంపికల గురించి తెలుసుకోండి.<ph name="END_LINK" /> మీ యాక్టివిటీతో పాటు <ph name="BEGIN_LINK" />మీ లొకేషన్ గురించిన సమాచారం<ph name="END_LINK" /> కూడా స్టోర్ అవుతుంది.</translation>
 <translation id="4636930964841734540">సమాచారం</translation>
 <translation id="4641425577292284174">మీరు అత్యంత సురక్షితమైన సెట్టింగ్‌లను కలిగి ఉన్నారా లేదా దేన్నైనా రివ్యూ చేయాల్సిన అవసరం ఉందా అనే విషయాలను తెలుసుకోండి</translation>
 <translation id="4642472735733036929">ధర ట్రాకింగ్ స్టాప్ అయింది</translation>
@@ -1083,16 +1152,17 @@
 <translation id="4652817563047461855">మీ పాస్‌వర్డ్‌లు సురక్షితంగా ఉన్నాయని నిర్ధారించుకోండి, అవి చోరీకి గురయ్యాయో లేదో తెలుసుకోండి, అదనంగా, ఆన్‌లైన్‌లో మిమ్మల్ని మీరు రక్షించుకోవడంలో సహాయపడటానికి సలహాను పొందండి. <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="4653053602672040238">ట్యాబ్ షేరింగ్‌ను ఆన్ చేయండి</translation>
 <translation id="4658335131052370646">సేవ్ చేయండి</translation>
+<translation id="465947902531722727">ప్రొఫైళ్లను మార్చండి</translation>
 <translation id="466307903888586355">ఫైళ్లను సేవ్ చేయడాన్ని మీ సంస్థ బ్లాక్ చేసింది</translation>
 <translation id="4668929960204016307">,</translation>
 <translation id="4669618761237477717">మీ సంస్థ పాలసీ ప్రకారం మీరు ప్రైవేట్‌గా బ్రౌజ్ చేయాలి. అజ్ఞాత మోడ్‌లో ట్యాబ్ గ్రూప్‌లు సింక్ అవ్వవు.
 <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
+<translation id="4670422040696550256">దీనితో నమ్మకంగా షాపింగ్ చేయండి</translation>
 <translation id="467189612236587057">ఫోన్ కాల్ చేసి బిజినెస్‌తో కనెక్ట్ అవ్వండి</translation>
 <translation id="4673565891421389203">మీ మేనేజ్ చేయబడే ఖాతాతో సైన్ ఇన్ చేయడం వలన మీ సంస్థకు సంబంధించిన బ్రౌజింగ్‌ను (ట్యాబ్‌లు, హిస్టరీ, ఇంకా పాస్‌వర్డ్‌లతో సహా) మీ ఇతర బ్రౌజింగ్ నుండి వేరుగా ఉంచడంలో మీకు సహాయపడుతుంది.
 
        ఈ డివైజ్‌లో ఉన్న బ్రౌజింగ్ డేటాతో ఏమి చేయాలో ఎంచుకోండి.</translation>
 <translation id="4675298276894277358">ఈ సైట్ మళ్లీ కనిపించదు</translation>
-<translation id="4676647168422678078">మీ కొత్త ట్యాబ్ పేజీ ప్రాధాన్యతలను వర్తింపజేయాలా?</translation>
 <translation id="4682496302933121474">పేజీని అనువదించాలా?</translation>
 <translation id="4682686630151240767">1. iPhone సెట్టింగ్‌లను తెరవండి</translation>
 <translation id="4697240968720007067">ఒకే ట్యాప్‌తో Googleకు చెందిన అత్యుత్తమ యాప్‌లను పొందండి</translation>
@@ -1108,6 +1178,7 @@
 <translation id="473775607612524610">అప్‌డేట్‌</translation>
 <translation id="4738968082443868320">Google Drive</translation>
 <translation id="474209246745757965">మీ కెమెరాతో షాపింగ్ చేయండి, అనువదించండి</translation>
+<translation id="4742142641516465928">ఆటోఫిల్, పాస్‌వర్డ్‌లను తెరవండి</translation>
 <translation id="4742407542027196863">పాస్‌వర్డ్‌లను మేనేజ్ చేయండి…</translation>
 <translation id="4744428388659507035">మీ పరికరాలన్నింటిలో ఉన్న మీ బుక్‌మార్క్‌లను పొందడానికి, సెట్టింగ్‌లలో “బుక్‌మార్క్‌లు” ఆప్షన్‌ను ఆన్ చేయండి.</translation>
 <translation id="4746926359847517643">మీరు వాటిని హిస్టరీ నుండి ఎప్పుడైనా తిరిగి పొందవచ్చు.</translation>
@@ -1124,8 +1195,8 @@
 <translation id="4792385443586519711">కంపెనీ పేరు</translation>
 <translation id="479628432297359449">డౌన్‌లోడ్‌ను ఆపివేయాలా?</translation>
 <translation id="4796496140132859135">ట్యాబ్ గ్రూప్. కుదించబడింది.</translation>
+<translation id="4800912004582762296">క్లిక్ చేస్తోంది</translation>
 <translation id="4802185666270672526">'డెస్క్‌టాప్ సైట్‌ను రిక్వెస్ట్ చేయండి'ని దాచండి</translation>
-<translation id="4802678077012980341">పాస్‌వర్డ్ చెకప్ పూర్తయింది!</translation>
 <translation id="4803185665210547709">మీ సంస్థ ద్వారా మేనేజ్ చేయబడుతోంది.
 <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="4803728135431112209">మీ స్క్రీన్‌పై ఉన్న కంటెంట్ గురించి సమాచారాన్ని కనుగొనడానికి, దానిని సర్కిల్ చేయండి, హైలైట్ చేయండి లేదా దానిపై ట్యాప్ చేయండి. ఇది ప్రస్తుత ట్యాబ్‌ను మూసివేయకుండానే ఫలితాలను పొందడానికి వీలు కల్పిస్తుంది</translation>
@@ -1143,6 +1214,7 @@
 <translation id="484280513275854557">మీరు సైన్ అవుట్ చేయబడ్డారు; బ్రౌజింగ్ డేటా తొలగించబడింది</translation>
 <translation id="484462545196658690">ఆటో</translation>
 <translation id="4846662396507502151">కొత్త టూల్‌బార్‌తో వేగంగా బ్రౌజ్ చేయండి</translation>
+<translation id="4850669014075537160">స్క్రోలింగ్</translation>
 <translation id="4850886885716139402">వీక్షణ</translation>
 <translation id="4854068532375923088">మీ కెమెరాను ఉపయోగించడానికి “Gemini”ని అనుమతించండి</translation>
 <translation id="4860895144060829044">కాల్ చేయండి</translation>
@@ -1191,6 +1263,8 @@
 <translation id="4979397965658815378">మీ బుక్‌మార్క్‌లు, పాస్‌వర్డ్‌లు, హిస్టరీ మరియు ఇతర సెట్టింగ్‌లను మీ అన్ని పరికరాలలో పొందడానికి మీ Google ఖాతాతో సైన్ ఇన్ చేయండి</translation>
 <translation id="4985921635659180565">ఒక ఫైల్‌ను తొలగించడానికి షెడ్యూల్ చేసిన తర్వాత, దానిని రద్దు చేయడం సాధ్యం కాదు.</translation>
 <translation id="498624032394115435">లింక్ ఉన్న వారు ఎవరైనా అన్ని ట్యాబ్‌లను ఎడిట్ చేయగలరు.</translation>
+<translation id="4986428648020277392">ప్రాంప్ట్: నేను ఏది కొనాలి? 3లో 2</translation>
+<translation id="498768198683310172">Geminiని ఉపయోగించడం ప్రారంభించండి</translation>
 <translation id="499122600724363620"><ph name="NAME" />, <ph name="EMAIL" /> మీ సంస్థ ద్వారా మేనేజ్ చేయబడుతోంది.</translation>
 <translation id="4991383000638469704"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="AI_TIER" />.</translation>
 <translation id="4992255726304765516">ట్యాబ్ గ్రూప్ రంగు <ph name="COLOR" /></translation>
@@ -1210,7 +1284,9 @@
 <translation id="5055551113846164633">ఇది ఈ డివైజ్‌లో సేవ్ చేసిన అడ్రస్‌లను తొలగిస్తుంది. ఇది మీ Google ఖాతాకు చెందిన <ph name="USER_EMAIL" />‌ లో సేవ్ చేసిన అడ్రస్‌లను కూడా తొలగిస్తుంది.</translation>
 <translation id="5056446788882570708">సమస్యలు కనుగొనబడింది: <ph name="TIME" />.</translation>
 <translation id="5056587122125565772">ఇమేజ్‌ను క్రియేట్ చేయండి</translation>
+<translation id="5058813911021873087">ఆర్గనైజ్ చేయడానికి, సమయాన్ని ఆదా చేయడానికి మరికొన్ని మార్గాలను అన్వేషించండి</translation>
 <translation id="5059136629401106827">సరే</translation>
+<translation id="5061202435354361813">మీ బ్రౌజింగ్‌ను మెరుగుపరుచుకోండి</translation>
 <translation id="5062321486222145940">ఇన్‌స్టాల్ Google Drive‌</translation>
 <translation id="5067540696062462445">డౌన్‌లోడ్‌లు</translation>
 <translation id="5070314445039955096">మీరు ఈ సైట్ నుండి నిష్క్రమించినప్పుడు "<ph name="SITE_DOMAIN" />" అనుమతులు ఆఫ్‌నకు రీసెట్ అవుతాయి</translation>
@@ -1228,6 +1304,7 @@
 <translation id="5096619236864235">పాస్-కీలు Google Password Managerలో కింది వాటి కోసం సేవ్ చేయబడతాయి</translation>
 <translation id="510580293474170715">ఏదీ దిగుమతి కాలేదు</translation>
 <translation id="5113960131843706315">మీ డేటాను పొందుతోంది…</translation>
+<translation id="5116347248003317626">మీ లొకేషన్‌ను ఉపయోగించడానికి సైట్‌లను అనుమతించవద్దు</translation>
 <translation id="5118462200606189584">ఖాతాను జోడించండి…</translation>
 <translation id="5118764316110575523">ఆఫ్ చేయబడి ఉంది</translation>
 <translation id="5119329531859909472">ప్రోడక్ట్‌ను ట్రాక్ చేయడానికి, 'ట్రాక్ చేయండి' ఆప్షన్‌ను ట్యాప్ చేయండి</translation>
@@ -1241,7 +1318,6 @@
 <translation id="5148717509369231739">Safari దిగుమతి</translation>
 <translation id="5152483358138813104">మీ పరికరాల్లో వేగంగా సైన్ ఇన్ చేయండి</translation>
 <translation id="515315847398512535">మీ ఖాతా కోసం సెర్చ్ స్క్రీన్ ఆఫ్ చేయబడింది. మరింత సమాచారం కోసం మీ అడ్మిన్‌ను కాంటాక్ట్ చేయండి.</translation>
-<translation id="5155502059906700593">మీ అడ్రస్ బార్ స్థానాన్ని పైకి లేదా కిందికి మార్చండి.</translation>
 <translation id="5157638238828697074">ఏదో పొరపాటు జరిగింది. ఈ యాప్‌ను తెరవడం సాధ్యం కాదు.</translation>
 <translation id="5163417375525818870">PDFలు</translation>
 <translation id="5168414296986405587">iPadOS కోసం బిల్డ్ చేయబడింది</translation>
@@ -1257,6 +1333,7 @@
 <translation id="519530786644929958">డౌన్‌లోడ్ విఫలమైంది, మళ్లీ ట్రై చేయడం సాధ్యం కాదు.</translation>
 <translation id="519620255540220054">మొదటి పేజీని అనుకూలంగా మార్చండి</translation>
 <translation id="5197255632782567636">ఇంటర్నెట్</translation>
+<translation id="519726997675893421">మీ ట్యాబ్‌లను గ్రూప్‌లుగా ఆర్గనైజ్ చేయండి</translation>
 <translation id="5200894869889836319">అనుమతులను సెట్ చేయడానికి ఆప్షన్‌లు</translation>
 <translation id="5203051773066903947">Enter</translation>
 <translation id="5206453674369664567">సైన్ అవుట్ చేసి, డేటాను క్లియర్ చేయండి</translation>
@@ -1273,15 +1350,16 @@
 <translation id="5233111790346066304">మీ Google Driveలో ఫైల్స్‌ను సేవ్ చేయండి, వాటిని ఎప్పుడైనా యాక్సెస్ చేయండి.</translation>
 <translation id="5233638681132016545">కొత్త‌ ట్యాబ్</translation>
 <translation id="5234094073825090254">{count,plural, =1{మీ Google ఖాతా, {email}‌లో బుక్‌మార్క్ సేవ్ అయింది.}other{మీ Google ఖాతా, {email}‌లో బుక్‌మార్క్‌లు సేవ్ అయ్యాయి.}}</translation>
+<translation id="5234162151438379838">{COUNT,plural, =1{1 ట్యాబ్‌ను మాత్రమే షేర్ చేయగలరు.}other{{COUNT} ట్యాబ్‌లను మాత్రమే షేర్ చేయవచ్చు.}}</translation>
 <translation id="5234764350956374838">తొలగించండి</translation>
 <translation id="5238596603078743134"><ph name="BEGIN_BOLD" /><ph name="USERNAME" /><ph name="END_BOLD" />, <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />‌కు సైన్ ఇన్ చేయడానికి Google Password Managerను ఉపయోగించినప్పుడు, వారు ఇప్పుడు మీ యూజర్‌నేమ్‌ను, పాస్‌వర్డ్‌ను ఉపయోగించవచ్చు.</translation>
 <translation id="5241106044372754566">ప్రస్తుతం <ph name="NAME" />, <ph name="EMAIL" />, ప్రస్తుతంఎంపిక చేయబడింది, ఇది మీ సంస్థ ద్వారా మేనేజ్ చేయబడుతోంది. ఒక ఖాతాను ఎంచుకోండి.</translation>
 <translation id="5242899254250321823">వెబ్‌సైట్‌లో పాస్‌వర్డ్‌ను మార్చండి</translation>
+<translation id="524751727772074981">Chromeలో Geminiతో, మీరు ఎక్కడ ఉన్నా సరే, ఏదైనా అడగండి</translation>
 <translation id="5248640482715684545">ఈ సైట్ మరొక యాప్‌ను తెరవడానికి ట్రై చేస్తోంది.</translation>
 <translation id="5250371859659394278">తెలియని సోర్స్ నుండి డౌన్‌లోడ్ అవుతోంది</translation>
 <translation id="525510229763628836">కుదించబడింది</translation>
 <translation id="5260842098960755113">థ్రెడ్ మూసివేయబడింది</translation>
-<translation id="5269913829202614649">హోమ్ పేజీని అనుకూలంగా మార్చండి</translation>
 <translation id="5271265092610673171">{count,plural, =1{అవసరమైన ఫీల్డ్ ఖాళీగా ఉంది. సేవ్ చేయడానికి ముందు దాన్ని పూరించండి.}other{కొన్ని అవసరమైన ఫీల్డ్స్ ఖాళీగా ఉన్నాయి. సేవ్ చేయడానికి ముందు వాటిని పూరించండి.}}</translation>
 <translation id="5271549068863921519">పాస్‌వర్డ్‌ను సేవ్ చేయండి</translation>
 <translation id="5275912569557792098">మీరు ట్యాబ్ గ్రూప్‌లో చేరాలని, <ph name="USER_NAME" /> (<ph name="USER_EMAIL" />) కోరుకుంటున్నారు. లింక్ ఉన్న ఎవరైనా అన్ని ట్యాబ్‌లను ఎడిట్ చేయగలరు, కాబట్టి జాగ్రత్తగా చేరండి. లింక్ గడువు 48 గంటలలో ముగుస్తుంది.</translation>
@@ -1293,6 +1371,7 @@
 <translation id="5300589172476337783">చూపించు</translation>
 <translation id="5311061401280561833">కెమెరా, మైక్రోఫోన్ యాక్సెస్ అనుమతించబడ్డాయి</translation>
 <translation id="5313967007315987356">సైట్‌ను జోడించండి</translation>
+<translation id="5315029634103634221">Gemini అనేది AI, అది పొరపాట్లు చేయవచ్చు. <ph name="BEGIN_LINK" />Googleకు పంపే సంబంధిత డేటా గురించి మరింత సమాచారం<ph name="END_LINK" /></translation>
 <translation id="5315870524563628285">దిగుమతి చేయడానికి ఏవీ లేవు</translation>
 <translation id="5316356981864168850"><ph name="NUM_SUGGESTIONS" />లో <ph name="INDEX" /></translation>
 <translation id="5317780077021120954">సేవ్ చేయండి</translation>
@@ -1305,6 +1384,7 @@
 <translation id="5351613737248079168">Level Upను ఉపయోగించడానికి మీరు సైన్ ఇన్ చేసి ఉండాలి</translation>
 <translation id="5352128922772839949">ఫైల్‌ను సేవ్ చేయండి</translation>
 <translation id="5355191726083956201">మెరుగైన రక్షణ ఆన్‌లో ఉంది</translation>
+<translation id="5359436665022446585">మెరుగైన లింక్ ఓపెనింగ్</translation>
 <translation id="536067926684072644">బుక్‌మార్క్‌లను చూడండి</translation>
 <translation id="5364647308446127983">{count,plural, =1{{count} పాస్-కీని దిగుమతి చేయడం సాధ్యపడలేదు}other{{count} పాస్-కీలను దిగుమతి చేయడం సాధ్యపడలేదు}}</translation>
 <translation id="5371112366564891538">టెక్స్ట్ సైజ్‌ను పెంచండి</translation>
@@ -1327,6 +1407,7 @@
 <translation id="5443636120437209490">ఆటోమేటిక్‌గా మెరుగైన బ్రౌజింగ్ అందించబడుతుంది</translation>
 <translation id="5444892875087332195">బుక్‌మార్క్‌లు</translation>
 <translation id="5447973833955560753">రికవరీ పాస్‌వర్డ్</translation>
+<translation id="5448623529214315261">సేవ్ అయిన ఫోటో <ph name="INDEX" /></translation>
 <translation id="5452354193031718372">శక్తివంతమైన పాస్‌వర్డ్‌ను ఉపయోగించండి:</translation>
 <translation id="5453088693079603292">ఏ యాక్టివిటీ కలెక్ట్ చేయబడుతుంది</translation>
 <translation id="5454211924362324495">ఇతరులు మీ పాస్‌వర్డ్‌ను ఉపయోగించకుండా ఆపడానికి, దాన్ని <ph name="BEGIN_LINK" /><ph name="WEBSITE" /><ph name="END_LINK" />‌లో మార్చండి</translation>
@@ -1335,11 +1416,11 @@
 <translation id="5467163657366219870">Maps ప్రివ్యూలను ఆఫ్ చేయండి</translation>
 <translation id="5474397204728336997">ఫ్యామిలీ పాస్‌వర్డ్‌లు, కొత్త అనుకూలీకరణలు, మరిన్ని. మరింత తెలుసుకోవడానికి ట్యాప్ చేయండి.</translation>
 <translation id="5475793109165786685">{count,plural, =0{పాస్‌వర్డ్ ఏదీ దిగుమతి కాలేదు}=1{{count} పాస్‌వర్డ్ దిగుమతి అయ్యింది}other{{count} పాస్‌వర్డ్‌లు దిగుమతి అయ్యాయి}}</translation>
+<translation id="5477188385487393357">కాపీ &amp; పేస్ట్‌ను స్కిప్ చేయండి</translation>
 <translation id="5478327362747197944">వెబ్ పేజీలోని తేదీని క్లిక్ చేయడం ద్వారా నేరుగా క్యాలెండర్ ఈవెంట్‌లను క్రియేట్ చేయండి.</translation>
 <translation id="5482922178977937393">మీరు మీ ఆసక్తుల ఆధారంగా వార్తలు, క్రీడలు, అలాగే మరిన్నింటి కోసం నోటిఫికేషన్‌లను పొందాలనుకుంటున్నారా?</translation>
 <translation id="5483838506518938965">మీరు అంతా పూర్తి చేశారు</translation>
 <translation id="5487521232677179737">డేటాను తీసివేయండి</translation>
-<translation id="5491208689472430746">క్విక్ డిలీట్ పూర్తయింది!</translation>
 <translation id="5494920125229734069">అన్నీ ఎంచుకోండి</translation>
 <translation id="5499648645977734083">పేమెంట్ ఆప్షన్‌లను మేనేజ్ చేయండి…</translation>
 <translation id="5501346139932663133">Google యాప్‌లు</translation>
@@ -1360,6 +1441,7 @@
 <translation id="5559567453458728487">వెబ్‌లో కనుగొనబడిన మెజర్‌మెంట్ యూనిట్‌లను మార్చండి</translation>
 <translation id="5560088892362098740">గడువు ముగింపు తేదీ</translation>
 <translation id="556042886152191864">బటన్</translation>
+<translation id="5563910365456880646">"Google Lensతో సెర్చ్ చేయడానికి ఫోటోను ఉపయోగించండి"ని పూర్తి చేసినప్పటి నుండి</translation>
 <translation id="5565871407246142825">క్రెడిట్ కార్డ్‌లు</translation>
 <translation id="5567439033041178034">మరింత తెలుసుకోండి</translation>
 <translation id="5578795271662203820">ఈ చిత్రం కోసం <ph name="SEARCH_ENGINE" />లో వెతకండి</translation>
@@ -1373,6 +1455,7 @@
 <translation id="5596627076506792578">మరిన్ని ఆప్షన్‌లు</translation>
 <translation id="560322036295180549">మీ సంస్థ ఆఫ్ చేసింది</translation>
 <translation id="5611398002774823980">ఖాతాలో సేవ్ చేయండి</translation>
+<translation id="5612225021788368236">ఆటోమేటిక్ బ్రౌజర్ ప్రోమోను మూసివేయండి</translation>
 <translation id="561269594905823128"><ph name="BEGIN_BOLD" />మీ ఫైల్‌ను ఎంచుకోండి<ph name="END_BOLD" /> అనే ఆప్షన్‌ను ట్యాప్ చేయండి</translation>
 <translation id="5613297089029360427">ఇటీవలి లేబుల్ టెక్స్ట్ ఆధారంగా క్రమపద్ధతిలో అమర్చండి</translation>
 <translation id="5614553682702429503">పాస్‌వర్డ్‌ను సేవ్ చేయాలా?</translation>
@@ -1386,8 +1469,8 @@
 <translation id="5632194969640946913">ఏదైనా పేజీలో మీకు కనిపించే వాటిని బ్రౌజ్ చేసి, సెర్చ్ చేసి, ప్రోడక్ట్‌లను, ప్రదేశాలను, టెక్స్ట్‌ను అన్వేషించడం గురించి మరింత తెలుసుకోండి.</translation>
 <translation id="5632485077360054581">ఎలా చేయాలో నాకు చూపించు</translation>
 <translation id="5633237939819267663">{count,plural, =1{బుక్‌మార్క్ "{title}"లో సేవ్ అయింది}other{{count} బుక్‌మార్క్‌లు "{title}"లో సేవ్ అయ్యాయి}}</translation>
-<translation id="564170563478022912">సైన్ అవుట్ చేయాలా? సేవ్ చేయని ఖాతా డేటా తొలగించబడుతుంది.</translation>
 <translation id="5642707040609478753">చదవనివిగా మార్క్ చేయండి</translation>
+<translation id="5646376287012673985">లొకేషన్</translation>
 <translation id="5647096944343801045">పెద్ద ఎంట్రీ పాయింట్</translation>
 <translation id="5647193778876139879">అడ్రస్‌ను తాకి, నొక్కి ఉంచండి.</translation>
 <translation id="5647702255748985085">గ్రూప్ నుండి నిష్క్రమించాలా?</translation>
@@ -1399,8 +1482,8 @@
 <translation id="5666313630530585305">ఏదైనా వెబ్‌సైట్‌కు సైన్ ఇన్ చేయండి.</translation>
 <translation id="5669335982068190158">మీ iPhone రీసెట్ ప్రాసెస్‌లో భాగంగా మీరు సైన్ అవుట్ చేయబడ్డారు. సైన్ ఇన్ చేయడానికి దిగువున ఉన్న కొనసాగించండి ఆప్షన్‌ను ట్యాప్ చేయండి.</translation>
 <translation id="5669528293118408608">www</translation>
+<translation id="5676124785522323481">కనెక్ట్ అయిన యాప్‌లను మేనేజ్ చేయండి</translation>
 <translation id="567881659373499783"><ph name="PRODUCT_VERSION" /> వెర్షన్</translation>
-<translation id="5680012489335339762">ఖాతాలను స్విచ్ చేయాలా? సేవ్ చేయని ఖాతా డేటా తొలగించబడుతుంది.</translation>
 <translation id="5683499062697987550">మీ Google ఖాతాలో పాస్‌వర్డ్‌లను ఉపయోగించడానికి, సేవ్ చేయడానికి ఇది మీరేనని వెరిఫై చేయండి.</translation>
 <translation id="5684761169742812828">డేటా ఉల్లంఘన కారణంగా ఈ పాస్‌వర్డ్ ఇంటర్నెట్‌లో బహిర్గతమైంది. ఈ హెచ్చరికను మార్చడానికి మీకు ఇప్పుడు సమయం లేకుంటే దాన్ని సేవ్ చేయమని Google సిఫార్సు చేస్తోంది, ఇది మీ పాస్‌వర్డ్‌ను తర్వాత మార్చమని మీకు గుర్తు చేస్తుంది.</translation>
 <translation id="5694848685995373177"><ph name="USER_EMAIL" /> కోసం Driveలో సేవ్ అయింది.</translation>
@@ -1412,7 +1495,6 @@
 <translation id="5718049162805123412">మీరు ఇప్పుడు వీటిని మార్చాలి</translation>
 <translation id="5721040778297053709">క్రెడిట్ కార్డ్‌ను ఈ ఫ్రేమ్‌లో ఉంచండి</translation>
 <translation id="572328651809341494">ఇటీవలి ట్యాబ్‌లు</translation>
-<translation id="5724590854763964497">ఆటోమేటిక్‌గా, మీరు కొత్త చాట్‌ను ప్రారంభించినప్పుడు మీ ప్రస్తుత ట్యాబ్ షేర్ అవుతుంది. ట్యాబ్‌లను షేర్ చేసినప్పుడు, వాటి కంటెంట్‌లు, URLలు Googleకు పంపబడతాయి, కానీ జెనరేటివ్ AI మోడల్స్‌ను మెరుగుపరచడానికి ఉపయోగించబడవు. మీరు ఈ సెట్టింగ్‌ను ఎప్పుడు కావాలంటే అప్పుడు మార్చవచ్చు.</translation>
 <translation id="5724941645893276623">వెబ్‌ను ప్రైవేట్‌గా బ్రౌజ్ చేయడానికి, కొత్త ట్యాబ్‌ను జోడించండి</translation>
 <translation id="5728072125198221967">లింక్ అయిన Google సర్వీస్‌లు</translation>
 <translation id="5728700505257787410">క్షమించండి, మీ ఖాతాకు సైన్ ఇన్ చేయడంలో సమస్య ఉంది.</translation>
@@ -1427,6 +1509,7 @@
 <translation id="574762237186762643">ఈవెంట్‌లు</translation>
 <translation id="5749158352074143502">ఈ ట్యాబ్‌తో కొనసాగించండి</translation>
 <translation id="5753021559215751319">పాస్‌వర్డ్‌ను సేవ్ చేయండి</translation>
+<translation id="5756200167514420691">వెబ్‌ను మరింత ప్రైవేట్‌గా బ్రౌజ్ చేయడానికి అజ్ఞాత మోడ్‌లో ట్యాబ్‌లను తెరవండి</translation>
 <translation id="5756525336488841345">బుక్‌మార్క్‌లను దాచండి</translation>
 <translation id="5758631781033351321">మీ చదివే అంశాల లిస్ట్‌ను ఇక్కడ చూడగలరు</translation>
 <translation id="57586589942790530">చెల్లని కార్డ్ నంబర్</translation>
@@ -1450,6 +1533,7 @@
 <translation id="583281660410589416">తెలియని</translation>
 <translation id="5838430324585198889">Google యాప్‌లతో మీ iPad కోసం మరిన్ని ఫీచర్‌లను అన్‌లాక్ చేయండి</translation>
 <translation id="583923961930319521">మీ పరికరాలన్నింటిలో పాస్‌వర్డ్‌లను ఉపయోగించండి</translation>
+<translation id="5841763734702350465">ప్రాంప్ట్: దీన్ని నా క్యాలెండర్‌కు జోడించు, 3లో 3</translation>
 <translation id="5843013299019689749">నలుపు బ్యాక్‌గ్రౌండ్ రంగు</translation>
 <translation id="5844284118433003733">మీరు సైన్ ఇన్ చేసినప్పుడు, Google సర్వీస్‌లన్నింటిలో మిమ్మల్ని సురక్షితంగా ఉంచడం కోసం ఈ డేటా మీ Google ఖాతాకు లింక్ చేయబడుతుంది, ఉదాహరణకు సెక్యూరిటీకి సంబంధించిన ఒక సంఘటన జరిగిన తర్వాత Gmailలో రక్షణను పెంచడం జరుగుతుంది.</translation>
 <translation id="5854790677617711513">30 రోజుల కన్నా పాతవి</translation>
@@ -1466,6 +1550,7 @@
 <translation id="5898848375214731122">ద్రవ్యరాశి</translation>
 <translation id="5899314093904173337">సమీపంలోని వ్యక్తులతో షేర్ చేయడానికి, వారి కెమెరా లేదా QR స్కానర్ యాప్‌తో ఈ QR కోడ్‌ను స్కాన్ చేయడానికి వారిని అనుమతించండి</translation>
 <translation id="5902752768726620872">{count,plural, =1{{count} కొత్త ట్యాబ్}other{{count} కొత్త ట్యాబ్‌లు}}</translation>
+<translation id="5906163261248594192">డాన్ పుట్టినరోజు</translation>
 <translation id="5911030830365207728">Google Translate</translation>
 <translation id="5912796581727968237">Google Walletను తెరవండి</translation>
 <translation id="5922999516621365983">దాన్ని పిన్ చేయడానికి ట్యాబ్‌ను ఇక్కడకు లాగండి.</translation>
@@ -1481,11 +1566,13 @@
 <translation id="5952641243319721872">మీరు చేసిన ఎంపికను మీరు ఖచ్చితంగా విస్మరించాలనుకుంటున్నారా?</translation>
 <translation id="5956112131836209882">ట్యాబ్ గ్రూప్ ట్యాబ్. <ph name="NUMBER_OF_TABS_IN_GROUP" />లో <ph name="TAB_INDEX_IN_GROUP" />.</translation>
 <translation id="595769230373966252"><ph name="SEARCH_PROVIDER" />తో సెర్చ్ చేస్తోంది</translation>
+<translation id="5963694076845073027">నెక్స్ట్ టైమ్, లింక్‌లను నేరుగా ఇక్కడే ఓపెన్ చేయండి</translation>
 <translation id="5963939892571022323">హైలైట్‌కు లింక్‌ను క్రియేట్ చేయడం సాధ్యం కాదు.</translation>
 <translation id="5968400720580217226">AI మోడ్</translation>
 <translation id="5971459446352190251">QR కోడ్ సెర్చ్</translation>
 <translation id="5971872012779224351">{count,plural, =1{1 బుక్‌మార్క్ తొలగించబడింది}other{{count} బుక్‌మార్క్‌లు తొలగించబడ్డాయి}}</translation>
 <translation id="5972844218283131174">అన్నింటి ఎంపికను తొలగించండి</translation>
+<translation id="597482816780655631">Gemini అనేది AI, అది పొరపాట్లు చేయవచ్చు, వ్యక్తుల గురించి కూడా అది సరైన సమాచారం ఇవ్వకపోవచ్చు. కొంత కంటెంట్ అందరికీ తగినది కాకపోవచ్చు. చాట్‌లను రివ్యూ చేస్తాము, ఆపై వాటిని Googleకు చెందిన AI టెక్నాలజీలను మెరుగుపరచడానికి ఉపయోగిస్తాము. <ph name="BEGIN_LINK" />మీకు అందుబాటులో ఉన్న ఎంపికల గురించి తెలుసుకోండి<ph name="END_LINK" />. మా <ph name="BEGIN_LINK" />నియమాలు<ph name="END_LINK" />, <ph name="BEGIN_LINK" />గోప్యతా ప్రకటన<ph name="END_LINK" /> వర్తిస్తాయి.</translation>
 <translation id="5976160379964388480">ఇతరం</translation>
 <translation id="5977976211062815271">ఈ పరికరంలో</translation>
 <translation id="5986043348928676121">తర్వాత</translation>
@@ -1493,10 +1580,12 @@
 <translation id="5988097621740394599">మీ ట్యాబ్‌లలో ధర తగ్గింపు వివరాలను చూడండి.</translation>
 <translation id="5988851877894965432">URLలను Chromeలో తెరవండి</translation>
 <translation id="599343768974649785">అందరికీ తగని టెక్స్ట్</translation>
+<translation id="6000893618966378846">"బ్రౌజింగ్ డేటాను తొలగించండి" పూర్తయింది!</translation>
 <translation id="6004988584831654445">మీరు సిద్ధంగా ఉన్నారు! కొత్త టాస్క్‌లు వచ్చినప్పుడు నోటిఫికేషన్‌ను పొందండి.</translation>
 <translation id="6006672969046233841">కొత్త ట్యాబ్</translation>
 <translation id="6011308810877101166">సెర్చ్ సూచనలను మెరుగుపరుస్తుంది</translation>
 <translation id="6012140227487808125">గుప్తీకరిస్తోంది…</translation>
+<translation id="6014801569448771146">మీ పాస్‌వర్డ్‌లను చెక్ చేయండి</translation>
 <translation id="6027619584715411062">మీ అన్ని పరికరాలలో మీ బుక్‌మార్క్‌లు, పాస్‌వర్డ్‌లు, అలాగే మరిన్నింటిని పొందడానికి సైన్ ఇన్ చేయండి.</translation>
 <translation id="6027945736510816438">మీరు <ph name="WEBSITE" /> గురించి అడిగారా?</translation>
 <translation id="6032845897905314562">కొత్త ఫీచర్</translation>
@@ -1558,7 +1647,6 @@
 <translation id="6193448654517602979">ట్యాబ్‌లను ఎంచుకోండి</translation>
 <translation id="6196207969502475924">వాయిస్ శోధన</translation>
 <translation id="6198252989419008588">పిన్ మార్పు</translation>
-<translation id="6199783146233591178">మెరుగైన సురక్షిత బ్రౌజింగ్‌తో రియల్-టైమ్ రక్షణను పొందండి</translation>
 <translation id="6210079381482819663"><ph name="THRESHOLD" /> రోజులు లేదా అంతకంటే ఎక్కువ రోజులు ఉపయోగించని ట్యాబ్‌లు ఇక్కడికి తరలించబడ్డాయి. మీరు దీన్ని ఎప్పుడైనా <ph name="BEGIN_LINK" />సెట్టింగ్‌లు<ph name="END_LINK" />ఆప్షన్‌లో మార్చవచ్చు.</translation>
 <translation id="6213281885682386884">ఎటువంటి అడ్రస్‌లూ లేవు</translation>
 <translation id="6218508144653756827">గులాబి ఎరుపు రంగు థీమ్</translation>
@@ -1571,9 +1659,11 @@
 <translation id="6232329973559504466">అజ్ఞాత సెర్చ్</translation>
 <translation id="6234310016144827337">మీ కనెక్షన్‌ను చెక్ చేసి, మళ్లీ ట్రై చేయండి</translation>
 <translation id="6236952928980352967">హెచ్చరికను రీస్టోర్ చేయండి</translation>
+<translation id="623755660902014047">రీడింగ్ మోడ్</translation>
 <translation id="6240553182907836376">ఐడెంటిటీ కార్డ్‌ను అప్‌డేట్ చేయండి</translation>
 <translation id="6240601837375010619">పాస్‌పోర్ట్‌ను సేవ్ చేయండి</translation>
 <translation id="6241132809279377987">Google యాప్‌లతో మీ iPhone కోసం మరిన్ని ఫీచర్‌లను అన్‌లాక్ చేయండి</translation>
+<translation id="6244366663267187541">Gemini ఏ యాప్‌లకు కనెక్ట్ అవ్వాలో ఎంచుకోండి</translation>
 <translation id="6247557882553405851">Google Password Manager</translation>
 <translation id="6251835855431997163"><ph name="VALUE" />‌ను ఆటోఫిల్ చేయండి</translation>
 <translation id="6253686838150111720"><ph name="URL" />‌కు సైన్ ఇన్ చేయండి</translation>
@@ -1581,6 +1671,7 @@
 <translation id="6259928806013786178">రీడింగ్ మోడ్ విఫలమైంది</translation>
 <translation id="626335165106398104">Gemini, ఇతర సర్వీస్‌లతో కలిసి పని చేస్తుంది</translation>
 <translation id="6268773951964630964">కాపీ చేయబడిన ఇమేజ్ కోసం సెర్చ్ చేయండి</translation>
+<translation id="6270944267518310103">వేచి ఉన్నారు</translation>
 <translation id="6271462272606946663">'మొబైల్ సైట్‌ను రిక్వెస్ట్ చేయండి'ని దాచండి</translation>
 <translation id="6271824294945464304">పాస్‌వర్డ్‌లను షేర్ చేయడం</translation>
 <translation id="628251768213143684">మీ Google ఖాతాలో సేవ్ అయిన దానిని మీరు ఎప్పుడైనా మేనేజ్ చేయవచ్చు</translation>
@@ -1592,6 +1683,7 @@
 <translation id="6301104306974789820">ధర ట్రాకింగ్ నోటిఫికేషన్‌లను పొందండి</translation>
 <translation id="6301767200000930965">Aa</translation>
 <translation id="630308129961693966">మీ అడ్రస్ బార్ పొజిషన్ ఎంచుకోండి</translation>
+<translation id="6305257382500066042">దీన్ని ఇప్పుడే ట్రై చేయండి</translation>
 <translation id="6307241780749477694">ఈ పరికరంలో మీ పాస్‌వర్డ్‌లన్నింటిని పొందడానికి ఇది మీరేనని వెరిఫై చేయండి</translation>
 <translation id="6307792728709337290">ఈ కొనుగోలు కోసమే కాకుండా, Chromeలో మీరు భవిష్యత్తులో చేసే కొనుగోళ్ల కోసం కూడా కార్డ్ వివరాలను ఆటోఫిల్ చేయడానికి, వాటిని మీ Google ఖాతాలో సేవ్ చేసుకోండి.</translation>
 <translation id="6316141353357700666">కనిపించే లిస్ట్ నుండి మీరు ఉపయోగించాలనుకునే పాస్‌వర్డ్‌ను ఎంచుకోండి.</translation>
@@ -1614,6 +1706,7 @@
 <translation id="6350745006329795504">మీ డివైజ్‌లను మేనేజ్ చేయండి</translation>
 <translation id="6351147166808964033">ట్యాబ్ స్విచర్‌లోకి ప్రవేశించండి</translation>
 <translation id="63519665078626091">వెబ్ ఇన్స్‌పెక్టర్‌ను ఉపయోగించడానికి, కేబుల్‌ను ఉపయోగించి మీ కంప్యూటర్‌లో Safariకి కనెక్ట్ అయ్యి, డెవలప్ మెనూ నుండి మీ iPadను యాక్సెస్ చేయండి. మీ కంప్యూటర్‌లోని Safari సెట్టింగ్‌లలోని అధునాతన విభాగంలో మీరు డెవలప్ మెనూను ఎనేబుల్ చేయవచ్చు.</translation>
+<translation id="6354695695659930684">పాస్‌వర్డ్‌ను పూరిస్తోంది</translation>
 <translation id="6355820183143562453">ధర ట్రాకింగ్ కార్డ్‌ను దాచండి</translation>
 <translation id="6355820205320395730">బలహీనమైన పాస్‌వర్డ్‌లను ఊహించడం చాలా సులభం. మీరు శక్తివంతమైన పాస్‌వర్డ్‌లను క్రియేట్ చేస్తున్నారని నిర్ధారించుకోండి. <ph name="BEGIN_LINK" />మరిన్ని సెక్యూరిటీ చిట్కాలను చూడండి.<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">పాస్‌వర్డ్‌లు, బుక్‌మార్క్‌లు, ఇంకా మరిన్నింటి వంటి మీకు సంబంధించిన అన్నీ అంశాలను పొందడానికి సైన్ ఇన్ చేయండి.</translation>
@@ -1650,6 +1743,7 @@
 <translation id="6454311990702999318">చెల్లని డేటా</translation>
 <translation id="6459411599807878608">వివరాలు దాచబడ్డాయి</translation>
 <translation id="646394917185284261">Files</translation>
+<translation id="6470721056280836221">టాస్క్‌లను సిఫార్సు చేయడానికి, ప్రోగ్రెస్‌ను అప్‌డేట్ చేయడానికి Google మీ ఫీచర్ వినియోగ డేటాను ఉపయోగిస్తుంది. మీరు ఏ సమయంలోనైనా లెవెల్ అప్‌ను ఆఫ్ చేయవచ్చు.</translation>
 <translation id="6472069383518492189">మీ డౌన్‌లోడ్‌లు మీకు ఇక్కడ కనిపిస్తాయి</translation>
 <translation id="6476253015009698798">ఈ పేజీకి ధర ట్రాకింగ్ అందుబాటులో లేదు.</translation>
 <translation id="6476284679642588870">పేమెంట్ ఆప్షన్‌లను నిర్వహించండి</translation>
@@ -1665,7 +1759,6 @@
 <translation id="6506996418997555004">"<ph name="GROUP_NAME" />" ట్యాబ్ గ్రూప్‌ను షేర్ చేయండి</translation>
 <translation id="6507973708545996744">సైన్ ఇన్ చేసి, మీ చదవాల్సిన లిస్ట్‌ను మీ పరికరాలన్నింటిలో పొందండి.</translation>
 <translation id="6518133107902771759">ధృవీకరించు</translation>
-<translation id="6518861084553706202">ట్యాబ్‌లు మూసివేయబడతాయి, తొలగించబడిన డేటాలో పాస్‌వర్డ్‌లు, బ్రౌజింగ్ హిస్టరీ, కుక్కీలు, అలాగే మరిన్ని ఉండవచ్చు.</translation>
 <translation id="6523575793810663688">ఎలా చేయాలో చూడండి</translation>
 <translation id="6524082013156754186">ఖాతాలో సేవ్ చేయండి</translation>
 <translation id="6524918542306337007">అజ్ఞాత మోడ్ అందుబాటులో లేదు</translation>
@@ -1690,6 +1783,7 @@
 <translation id="6585618849026997638">బుక్‌మార్క్‌ను జోడించడం ద్వారా మీకు ముఖ్యమైన పేజీకి మళ్ళీ చేరుకోవచ్చు</translation>
 <translation id="6589001036857939353">డూప్లికేట్‌లను విలీనం చేయండి</translation>
 <translation id="659407965921887085">ఈ కార్డ్ మీరు ప్రస్తుతం ట్రాక్ చేస్తున్న ప్రోడక్ట్‌లపై వెబ్ అంతటా ధర తగ్గుదలను చూపుతుంది</translation>
+<translation id="6596324345367949437">Gemini, అజ్ఞాత మోడ్‌లో అందుబాటులో లేదు</translation>
 <translation id="6596481460663245319">Google ద్వారా ఇమేజ్‌ను సెర్చ్ చేయండి</translation>
 <translation id="6601302169302852717"><ph name="USER_EMAIL" /> కోసం Google Photosలో ఇమేజ్ సేవ్ అయింది</translation>
 <translation id="6602173570135186741">ఆటోఫిల్, పాస్‌వర్డ్‌లు</translation>
@@ -1707,7 +1801,7 @@
 <translation id="6626281667717553020">CPS URI</translation>
 <translation id="6627583120233659107">ఫోల్డర్‌ను ఎడిట్ చేయండి</translation>
 <translation id="6629759408545977279">దీని నుండి: <ph name="ORIGINATING_HOST" /></translation>
-<translation id="66306952800092318">ఆన్‌లైన్ అపాయాల నుండి సురక్షితంగా ఉండేలా ఈ అదనపు భద్రతను జోడించండి.</translation>
+<translation id="6634065271963947588">హిస్టరీని, ఇంకా మరిన్నింటిని యాక్సెస్ చేయడానికి, మీ ఖాతాకు సైన్ ఇన్ చేయండి</translation>
 <translation id="6634432609054530164">మీ సంస్థ అజ్ఞాత మోడ్‌ను ఆఫ్ చేసింది</translation>
 <translation id="6637478299472506933">డౌన్‌లోడ్ చేయడం విఫలమైంది</translation>
 <translation id="6638511529934826365">వచనాన్ని జూమ్ చేయి…</translation>
@@ -1728,6 +1822,7 @@
 <translation id="667999046851023355">డాక్యుమెంట్‌</translation>
 <translation id="6681791404926413601">{count,plural, =1{పేమెంట్ ఆప్షన్ కోసం {count} ఆప్షన్ మీ కీబోర్డ్ పైన అందుబాటులో ఉంది.}other{పేమెంట్ ఆప్షన్ కోసం {count} ఆప్షన్‌లు మీ కీబోర్డ్ పైన అందుబాటులో ఉన్నాయి.}}</translation>
 <translation id="6682680306647339111">రిమైండర్ తీసివేయబడింది</translation>
+<translation id="6683022854667115063">హెడ్‌ఫోన్స్</translation>
 <translation id="6684262542644248484">ఏదైనా వెబ్‌సైట్‌కు సైన్ ఇన్ చేయండి</translation>
 <translation id="6685259053455152195">అడ్రస్ బార్ నుండి సెట్టింగ్‌లను త్వరగా సవరించడానికి, ఫీచర్‌లను ఉపయోగించడానికి షార్ట్‌కట్‌లు.</translation>
 <translation id="6689342293888598653">తెలుపు బ్యాక్‌గ్రౌండ్ రంగు</translation>
@@ -1746,8 +1841,10 @@
 <translation id="6732087373923685049">కెమెరా</translation>
 <translation id="6736243959894955139">అడ్రస్‌</translation>
 <translation id="6746338529702829275">మీ ఖాతా డేటాను రివ్యూ చేయండి</translation>
+<translation id="6749473226660745022">Photos</translation>
 <translation id="6750456911389438250">{count,plural, =1{{count} హిస్టరీ ఐటెమ్ దిగుమతి అయ్యింది}other{{count} హిస్టరీ ఐటెమ్‌లు దిగుమతి అయ్యాయి}}</translation>
 <translation id="6751817018972413719">{count,plural, =1{క్రెడెన్షియల్ కోసం {count} ఆప్షన్, మీ కీబోర్డ్ పైన అందుబాటులో ఉంది.}other{క్రెడెన్షియల్ కోసం {count} ఆప్షన్‌లు, మీ కీబోర్డ్ పైన అందుబాటులో ఉన్నాయి.}}</translation>
+<translation id="6753460329812070808">Chrome నుండి సూచనను తీసివేశారు</translation>
 <translation id="6755200887046212842">ఖాతాలను మేనేజ్ చేయండి</translation>
 <translation id="6757899787818440812">మధ్యస్థ ఎత్తు</translation>
 <translation id="6759709389246683070">తర్వాత మళ్ళీ వెళ్లడానికి రిమైండర్‌ను సెట్ చేయడానికి మీరు ఈ ట్యాబ్‌ను నొక్కి, పట్టుకోవచ్చు</translation>
@@ -1757,12 +1854,14 @@
 <translation id="6775952316617222141">Chromeలో Geminiతో Live చాట్ చేయండి</translation>
 <translation id="6779455296366983087">మీ బ్రౌజింగ్ డేటా తొలగించబడుతుంది</translation>
 <translation id="6782531425936234573">డేటాను ఎగుమతి చేయండి</translation>
+<translation id="6789665473250283877"><ph name="TOOL_NAME" />‌ను తీసివేయండి</translation>
 <translation id="6791425686608802741">"కొత్త గ్రూప్‌నకు ట్యాబ్‌ను జోడించు" ట్యాప్ చేయండి</translation>
 <translation id="6794476726485507147">ఈ పేజీని మళ్లీ చూడటానికి రిమైండర్ నోటిఫికేషన్‌ను స్వీకరించడానికి తేదీ, సమయాన్ని ఎంచుకోండి</translation>
 <translation id="6797543908718012274">రీడింగ్ మోడ్‌ను ఆన్ చేయండి</translation>
 <translation id="6806550742467879742">పేజీ టూల్స్</translation>
 <translation id="6807287147325542056">ఇతర యాప్స్‌లోని పాస్‌వర్డ్‌లు</translation>
 <translation id="681368974849482173">అంశం క్రియేట్ చేయబడింది</translation>
+<translation id="6815692190508268848">మీ కనిపించే తీరు ప్రాధాన్యతలు వర్తింపజేయబడ్డాయి</translation>
 <translation id="681631578600400068">డ్రైవింగ్ లైసెన్స్‌ను సేవ్ చేయండి</translation>
 <translation id="6825078212112407882">{count,plural, =1{బుక్‌మార్క్ మీ Google ఖాతా, {email}‌లో సేవ్ అయింది}other{{count} బుక్‌మార్క్‌లు మీ Google ఖాతా, {email}‌లో సేవ్ అయ్యాయి}}</translation>
 <translation id="6826004672264649705">ప్రస్తుతం ఈ ప్రోడక్ట్‌ను ట్రాక్ చేస్తున్నారు. ధర హిస్టరీని చూడటానికి తెరవండి</translation>
@@ -1807,10 +1906,13 @@
 <translation id="6930162026494574854">అనువాద సెట్టింగ్‌లను రీసెట్ చేయండి</translation>
 <translation id="6930799952781667037">ఈ భాషకు మార్చడానికి నొక్కండి.</translation>
 <translation id="6932739965694346873"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="MANAGED_STATUS" />.</translation>
+<translation id="6937083164784433305">{count,plural, =1{సెర్చ్ చేయడానికి మీరు 1 ఫోటోను ఉపయోగించారు}other{మీరు సెర్చ్ చేయడానికి # ఫోటోలను ఉపయోగించారు}}</translation>
 <translation id="693761253105515415">పాస్‌కోడ్‌ను సెట్ చేయండి</translation>
+<translation id="6938212956536472404">ఈ ట్యాబ్‌ను షేర్ చేయడం సాధ్యపడదు</translation>
 <translation id="6945221475159498467">ఎంచుకోండి</translation>
 <translation id="6946722113367118030">ఆలోచించడం</translation>
 <translation id="6950522403736391608">దాచబడింది</translation>
+<translation id="695965663642079255">వేగంగా చెక్ అవుట్ చేయడానికి పేమెంట్ సమాచారాన్ని సేవ్ చేయండి, మేనేజ్ చేయండి</translation>
 <translation id="6962809930976936328">Geminiతో గణాంకాలను పొందండి</translation>
 <translation id="6964300328304469089"><ph name="NAME" /> <ph name="EMAIL" /> ప్రస్తుతం ఎంచుకోబడింది. ఒక ఖాతాను ఎంచుకోండి.</translation>
 <translation id="6964760285928603117">గుంపు నుండి తీసివేయండి</translation>
@@ -1823,11 +1925,13 @@
 <translation id="6987201788018524855">మీరు మిస్ అయిన ఉపయోగకరమైన ఫీచర్‌లను అన్వేషించండి</translation>
 <translation id="6989636517316575338">ఏ పేజీ గురించి అయినా అడగండి</translation>
 <translation id="6990519590575500580">Facetime</translation>
+<translation id="6998236305642926573">అన్ని టాస్క్‌లు</translation>
 <translation id="6998251471716094661">ప్రోడక్ట్‌లకు సంబంధించిన ధరలను ట్రాక్ చేయండి, ఏదైనా సైట్‌లో ధర తగ్గినప్పుడు అలర్ట్‌లను పొందండి</translation>
 <translation id="7004032350256606903">మీరు ప్రైవేట్‌గా బ్రౌజ్ చేయాల్సిందిగా మీ సంస్థ కోరుతోంది.
 <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="7005768247344091502">సెట్టింగ్‌లకు వెళ్లి దానిని 'ఆటోమేటిక్ సెట్టింగ్'గా సెట్ చేయండి…</translation>
 <translation id="7007970306646738803">ఈ పరికరంలో ఇప్పటికే ఉన్న ట్యాబ్‌లు, హిస్టరీ, పాస్‌వర్డ్‌ల వంటి బ్రౌజింగ్ డేటాతో ఏమి చేయాలో ఎంచుకోండి.</translation>
+<translation id="701134422972919485">ఈ సైట్‌కు మైక్రోఫోన్ యాక్సెస్</translation>
 <translation id="7012978439516925343">పాస్-కీని క్రియేట్ చేసేది మీరేనని వెరిఫై చేయండి</translation>
 <translation id="7015418667643980944">స్ప్లిట్ వ్యూ</translation>
 <translation id="7016070607649558507">మీ వద్ద 1 బలహీనమైన పాస్‌వర్డ్ ఉంది. సురక్షితంగా ఉండటానికి ఇప్పుడే దాన్ని పరిష్కరించండి.</translation>
@@ -1851,6 +1955,8 @@
 <translation id="7102005569666697658">డౌన్‌లోడ్ చేస్తోంది… <ph name="FILE_SIZE" /></translation>
 <translation id="7104701424653979232">మెనూ → సెట్టింగ్‌లు → పేమెంట్ ఆప్షన్‌లు</translation>
 <translation id="7108338896283013870">దాచిపెట్టు</translation>
+<translation id="7116108700874517630">"పేమెంట్ ఆప్షన్‌లను మేనేజ్ చేయడం" పూర్తయింది!</translation>
+<translation id="7119533351103192286">Geminiని ఉపయోగించండి</translation>
 <translation id="7127922377013221748">ఉపకరణపట్టీని దాచిపెట్టు</translation>
 <translation id="7128693485119315539">మీ బ్రౌజింగ్ హిస్టరీ, పాస్‌వర్డ్‌ల వంటి మీ మేనేజ్ చేయబడే ఖాతాతో ముడిపడి ఉన్న బ్రౌజింగ్ డేటాను మీ సంస్థ చూడవలసి రావచ్చు, మేనేజ్ చేయవలసి రావచ్చు.</translation>
 <translation id="713215255510512027"><ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
@@ -1876,6 +1982,7 @@
 <translation id="720399613139435155">అనువాదం విఫలమైంది</translation>
 <translation id="7204922488054642675">వ్యక్తిగతీకరించిన వార్తలు</translation>
 <translation id="7206979415662233817">సర్వీస్ నియమాలు</translation>
+<translation id="721218676460477064">ఈ ఆర్టికల్ సారాంశాన్ని అందించు</translation>
 <translation id="7215621211572884440">పాప్-అప్‌లు అనుమతించబడ్డాయి</translation>
 <translation id="7218491361283758048">పిన్ కోడ్</translation>
 <translation id="7221173315674413369">'కొత్తగా ఏమి ఉన్నాయి' విభాగంలో కొత్త ఫీచర్‌లు, చిట్కాలను అన్వేషించండి</translation>
@@ -1886,6 +1993,7 @@
 <translation id="7233006041370588369">పూరించడం కోసం ఒక పాస్‌వర్డ్‌ను ఎంచుకోండి.</translation>
 <translation id="723874023660911012">ప్రొఫైళ్లను మార్చండి</translation>
 <translation id="7241135764990439166">అజ్ఞాత మోడ్ అందుబాటులో లేదు</translation>
+<translation id="7245288034498365666">ఆర్గనైజ్ చేయండి, సమయాన్ని ఆదా చేసుకోండి</translation>
 <translation id="7253951228444156601">పాస్‌వర్డ్‌లను చెక్ చేస్తోంది…</translation>
 <translation id="7261217796641151584">గ్రూప్‌ను షేర్ చేయండి</translation>
 <translation id="7266578100016339897">మీరు క్రమబద్ధంగా ఉండటంలో ఇది సహాయపడుతుంది. మీరు దీన్ని ఎప్పుడైనా సెట్టింగ్‌లలో మార్చవచ్చు.</translation>
@@ -1895,14 +2003,19 @@
 <translation id="7280980607183752256">ఈ ఫైల్‌ను దిగుమతి చేసుకోవడం సాధ్యం కాదు</translation>
 <translation id="7282197670900591579">సిట్రాన్ థీమ్</translation>
 <translation id="7293429513719260019">భాషను ఎంచుకోండి</translation>
+<translation id="72961285530871072">ఇది మీ Level Up ప్రోగ్రెస్‌ను శాశ్వతంగా తొలగిస్తుంది. అలాగే మీ ప్రొఫైల్ తాలూకు Level Up ఫీచర్ వినియోగ డేటా ఇకపై Googleకు వెళ్లదు.
+
+మీరు ఎప్పుడైనా రీస్టార్ట్ చేయవచ్చు.</translation>
 <translation id="7300448350764260141">ఆన్‌లైన్ అపాయాల నుండి సురక్షితంగా ఉండేలా అదనపు భద్రతను జోడించండి.</translation>
 <translation id="7311244614769792472">ఫలితాలు ఏవీ కనుగొనబడలేదు</translation>
 <translation id="7312823817809783355">మీ టాస్క్‌లు</translation>
 <translation id="7313347584264171202">మీ అజ్ఞాత ట్యాబ్‌లను ఇక్కడ చూడగలరు</translation>
+<translation id="7318555235645532245">"అజ్ఞాత మోడ్‌కు వెళ్లడం" పూర్తయింది!</translation>
 <translation id="7322186060879266048">{count,plural, =1{మీ కీబోర్డ్ పైన {count} ఆటోఫిల్ ఆప్షన్ అందుబాటులో ఉంది.}other{మీ కీబోర్డ్ పైన {count} ఆటోఫిల్ ఆప్షన్‌లు అందుబాటులో ఉన్నాయి.}}</translation>
 <translation id="7328162502911382168">(<ph name="COUNT" />)</translation>
 <translation id="7336264872878993241"><ph name="PERCENT" /> శాతం డౌన్‌లోడ్ అయ్యింది</translation>
 <translation id="7345061034321640811">దిగుమతి చేయడం అనుమతించబడదు</translation>
+<translation id="7346922058131593019"><ph name="USER_FIRST_NAME" />, మీరు దేనిపై పని చేయాలని అనుకుంటున్నారు?</translation>
 <translation id="7347998088283246662">పాస్‌వర్డ్‌లు, హిస్టరీ, బుక్‌మార్క్‌లు, ఇంకా మరిన్నింటిని దిగుమతి చేయండి</translation>
 <translation id="7352651011704765696">ఏదో తప్పు జరిగింది</translation>
 <translation id="7357999308187750900">అన్నీ చూడండి</translation>
@@ -1926,6 +2039,7 @@
 <translation id="7412027924265291969">కొనసాగించండి</translation>
 <translation id="741204030948306876">సరే, సమ్మతమే</translation>
 <translation id="7419565702166471774">ఎల్లప్పుడూ సురక్షిత కనెక్షన్‌లను ఉపయోగించండి</translation>
+<translation id="7423098979219808738">ముందుగా అడుగుతుంది</translation>
 <translation id="7425053386765766120">పేమెంట్ ఆప్షన్‌ను జోడించండి…</translation>
 <translation id="7425346204213733349">మీ బుక్‌మార్క్‌లు, హిస్టరీ, పాస్‌వర్డ్‌లు, ఇతర సెట్టింగ్‌లకు చేసే మార్పులు ఇకపై మీ Google ఖాతాకు సింక్ చేయ‌బడవు. అయితే, ఇప్పటికే ఉన్న మీ డేటా మీ Google ఖాతాలో అలాగే స్టోరేజ్‌ చేయబడి ఉంటుంది.</translation>
 <translation id="742664698522525515">గ్రూప్‌ను అలాగే ఉంచాలా?</translation>
@@ -1948,15 +2062,17 @@
 <translation id="7464143666517313304">ఇది ఈ డివైజ్‌లో సేవ్ చేసిన అడ్రస్‌లను తొలగిస్తుంది.</translation>
 <translation id="7468373585447318060">మీరు ట్రాక్ చేసే అన్ని ప్రోడక్ట్‌లపై ఉన్న ధర తగ్గింపులను ఎప్పటికప్పుడు తెలుసుకోండి.</translation>
 <translation id="746872191028309255">మీ కెమెరా లేదా ఫోటో గ్యాలరీని ఉపయోగించి, మీరు చూసే వాటిని షాపింగ్ చేయండి.</translation>
-<translation id="7469215556134875318">పాస్‌వర్డ్ చెకప్‌ను ఉపయోగించినప్పటి నుండి</translation>
 <translation id="7471557245617580330">కొత్త ట్యాబ్‌ను క్రియేట్ చేయండి</translation>
 <translation id="7473555040328423550">ట్యాబ్‌ను జోడించండి</translation>
+<translation id="7474043404939621342">మీ టూల్‌బార్‌ను అనుకూలంగా మార్చండి</translation>
 <translation id="7476548258282096076">ఈ కార్డ్ మీరు ఎక్కువగా సందర్శించిన సైట్‌లను చూపుతుంది.</translation>
+<translation id="7482823403440483089">మెరుగైన ఆటోఫిల్</translation>
 <translation id="7484645889979462775">ఈ సైట్‌కోసం ఎప్పటికీ వద్దు</translation>
 <translation id="7486006552035434095">మీ పరికరాలను సింక్‌లో ఉంచండి</translation>
 <translation id="7491131399623468277">సెట్టింగ్‌లకు వెళ్లండి…</translation>
 <translation id="7491161827858509164">మీరు ఇంతకు ముందు డౌన్‌లోడ్ చేసిన ఫైల్స్‌ను చూడటానికి, <ph name="BEGIN_LINK" />Files<ph name="END_LINK" />ను తెరవండి</translation>
 <translation id="7498234416455752244">ఎడిట్‌ను కొనసాగించండి</translation>
+<translation id="7498557042323380380">మీ కొత్త ట్యాబ్ పేజీ కోసం సీజనల్ లుక్‌ను సెట్ చేయండి</translation>
 <translation id="7500244509706269886">ఆటోఫిల్ ఫారమ్</translation>
 <translation id="7504841985386528758">ట్యాబ్ గ్రూప్‌ల గురించి తెలుసుకున్నప్పటి నుండి</translation>
 <translation id="750493650310597496">0 ఎంచుకోబడ్డాయి</translation>
@@ -1981,6 +2097,7 @@
 <translation id="7561982940498449837">మెనూను మూసివేయండి</translation>
 <translation id="7566349809380613217"><ph name="NUMBER_OF_TABS" /> షేర్డ్ గ్రూప్ అయిన <ph name="GROUP_TITLE" />‌ను తెరవండి, ఇది <ph name="CREATION_TEXT" /></translation>
 <translation id="7567579665882069209">బుక్‌మార్క్‌లు దాచబడ్డాయి</translation>
+<translation id="7575664680938145959">ఒకే ట్యాప్‌తో ఓపెన్ చేయండి</translation>
 <translation id="7577900504646297215">ఆసక్తులను మేనేజ్ చేయండి</translation>
 <translation id="7582666837709186351">మీ కెమెరాను ఉపయోగించి, మీ ఫోటోలు లేదా మీ పరిసరాలలోని టెక్స్ట్‌ను అనువదించండి.</translation>
 <translation id="7582857256643797524">మీ పరికరంలో ఈ సెట్టింగ్ ఎనేబుల్ చేయబడింది</translation>
@@ -1991,10 +2108,10 @@
 <translation id="7603308509262646847">కార్డ్‌హోల్డర్ <ph name="NAME" />‌ను ఆటోఫిల్ చేయండి</translation>
 <translation id="7603852183842204213">పాప్-అప్‌లు బ్లాక్ చేయబడ్డాయి (<ph name="NUMBER_OF_BLOCKED_POPUPS" />)</translation>
 <translation id="7605594153474022051">సింక్‌ పని చేయడం లేదు</translation>
-<translation id="7606639338662398635">ట్యాబ్ గ్రూప్‌లు</translation>
 <translation id="760667371114328991">సేఫ్టీ చెక్ కోసం నోటిఫికేషన్‌లను ఆఫ్ చేయండి</translation>
 <translation id="7612619742409846846">Googleకు ఇలా సైన్ ఇన్ చేశారు</translation>
 <translation id="7612849887607288481">AI ప్రోటోటైప్ మెనూను తెరవండి</translation>
+<translation id="7618220760967055820">టూల్‌బార్‌లో ఏ బటన్‌ను చూపించాలో ఎంచుకోండి</translation>
 <translation id="7620522820075868385">రద్దు చేయండి</translation>
 <translation id="762078666799342162">మీరు <ph name="BEGIN_LINK" />Files<ph name="END_LINK" />లో మీ మునుపటి డౌన్‌లోడ్‌లను చూడవచ్చు</translation>
 <translation id="7638584964844754484">రహస్య పదబంధం చెల్లదు</translation>
@@ -2003,7 +2120,9 @@
 <translation id="7642277834834046856">మీ ట్యాబ్‌లలో ధర తగ్గింపు వివరాలు</translation>
 <translation id="7646263789464975852">మెనూ → సెట్టింగ్‌లు → భద్రతా తనిఖీ</translation>
 <translation id="7646772052135772216">పాస్‌వర్డ్ సింక్ పనిచేయడం లేదు</translation>
+<translation id="7647899850076995563">Google Lensతో సెర్చ్ చేయడానికి మీ కెమెరాను ఉపయోగించండి</translation>
 <translation id="764827086632467055">ఆటోమేటిక్ బ్రౌజర్ యాప్‌ను ట్యాప్ చేయండి</translation>
+<translation id="7648666127045672239">ఒకే ట్యాప్‌లో ఇక్కడ పొందండి</translation>
 <translation id="7649070708921625228">సహాయం</translation>
 <translation id="765555660695722850">ఇది ఈ డివైజ్‌లో సేవ్ చేసిన అడ్రస్‌లను తొలగిస్తుంది. ఇది మీ Google ఖాతా నుండి కొంత సమాచారాన్ని కూడా తొలగిస్తుంది కానీ మీ పేరు లేదా ఇంటి అడ్రస్ వంటి ప్రాథమిక సమాచారాన్ని తొలగించదు.</translation>
 <translation id="765631330137769217">మీరు తదుపరిసారి సైన్ ఇన్ చేసినప్పుడు ఈ పాస్‌వర్డ్‌ను సులభంగా యాక్సెస్ చేయడానికి "సేవ్ చేయండి" ఆప్షన్‌ను ట్యాప్ చేయండి</translation>
@@ -2011,15 +2130,18 @@
 <translation id="7662316065255305764">సైట్ సమాచారం</translation>
 <translation id="7665369617277396874">ఖాతాను జోడించండి</translation>
 <translation id="7666861622396822790">మీరు దీన్ని <ph name="BEGIN_LINK" />కంటెంట్ సెట్టింగ్‌లు<ph name="END_LINK" />లో మేనేజ్ చేయవచ్చు.</translation>
+<translation id="7669448795744969014">Google మెంబర్‌షిప్‌ ఉన్న <ph name="USER_EMAIL" />గా సైన్ ఇన్ చేశారు. ఖాతా మెనూను తెరవండి.</translation>
 <translation id="7669493687462784703"><ph name="WEBSITE" /> నుండి కాన్ఫిగరేషన్ ప్రొఫైల్‌ను డౌన్‌లోడ్ చేయడాన్ని కొనసాగించాలా?</translation>
 <translation id="7673346542062368520">మీరు అజ్ఞాతంలో బ్రౌజ్ చేయడానికి ఎడమ వైపునకు స్వైప్ చేయవచ్చు.</translation>
 <translation id="7679915578945954324">సైట్ అడ్రస్‌లు కాపీ చేయబడ్డాయి</translation>
+<translation id="76830702375944649">"ట్యాబ్ గ్రూప్‌ను క్రియేట్ చేయడం" పూర్తయింది!</translation>
 <translation id="7695953765525234038">సెర్చ్ బార్</translation>
 <translation id="7696316012653762532">పేజీని అనువాదం చేయడానికి ఆప్షన్‌లు</translation>
 <translation id="7700527812567437847">Google Lensతో స్క్రీన్‌ను సెర్చ్ చేయండి</translation>
 <translation id="7701040980221191251">ఏదీ లేదు</translation>
 <translation id="7702428539671224160"><ph name="URL" />‌లో పేమెంట్ సమాచారాన్ని ఆటోఫిల్ చేయండి</translation>
 <translation id="7708994397325774423">మీ పాస్‌వర్డ్‌లన్నింటినీ పొందండి</translation>
+<translation id="7710096647785049958">ప్రతి లింక్‌లో సమయాన్ని ఆదా చేసుకోండి</translation>
 <translation id="7711440461521638739">మీరు ఏ పాస్‌వర్డ్‌లను మళ్లీ ఉపయోగించడం లేదు</translation>
 <translation id="7712361583414030698">ఆఫ్‌లైన్ వెర్షన్‌ను చూస్తున్నారు</translation>
 <translation id="7719038820139380048">మీ ఆసక్తుల ఆధారంగా కంటెంట్‌ను పొందడానికి సైన్ ఇన్ చేయండి.</translation>
@@ -2032,6 +2154,7 @@
 <translation id="7738120385185846461">ఒక సమస్యను రిపోర్ట్ చేయండి…</translation>
 <translation id="7744192722284567281">డేటా ఉల్లంఘనలో కనుగొనబడింది</translation>
 <translation id="7749790401023484470">మీరు ఏ టెక్స్ట్‌నూ ఎంచుకోలేదు.</translation>
+<translation id="7753518506804173312">తర్వాత సులభంగా యాక్సెస్ చేయడానికి మీకు ఇష్టమైన సైట్‌లను పిన్ చేయండి</translation>
 <translation id="7757015014239760147">యూజర్‌నేమ్ ఏదీ లేదు ••••••••</translation>
 <translation id="775755486779745798">గడువు ముగింపు నెలను <ph name="MONTH" />‌తో ఆటోఫిల్ చేయండి</translation>
 <translation id="7758789811447313947">నీలి ఊదా రంగు థీమ్</translation>
@@ -2041,6 +2164,7 @@
 <translation id="7772948288262733182">తిరిగి స్వాగతం</translation>
 <translation id="777637629667389858">మీరు సైన్ ఇన్ చేసినప్పుడు, Google సర్వీస్‌లన్నింటిలో మిమ్మల్ని సురక్షితంగా ఉంచుతుంది.</translation>
 <translation id="7776604279034196531">అందుబాటులో ఉన్నప్పుడు అడ్రస్ బార్ నుండి రీడింగ్ మోడ్‌ను యాక్సెస్ చేయండి</translation>
+<translation id="7780992949171378848">మీ డేటా వినియోగానికి సంబంధించి సైట్‌లకు సమ్మతి నిలిపివేత రిక్వెస్ట్‌ను పంపండి</translation>
 <translation id="7781829728241885113">నిన్న</translation>
 <translation id="7788474973847076315">ఫోటో తీయండి</translation>
 <translation id="7788868432173225918">విస్తరించిన వీక్షణను విస్మరించండి</translation>
@@ -2054,6 +2178,7 @@
 <translation id="78146569776629510">డౌన్‌లోడ్‌లు</translation>
 <translation id="7815852444315004084">ప్రస్తుతానికి దాచండి</translation>
 <translation id="7825973332242257878">ట్యాబ్ గ్రూప్‌లు</translation>
+<translation id="7828344837949522075">సూచనను చూడండి</translation>
 <translation id="7839994177130598711">మీ ఫ్యామిలీ మెంబర్‌లు, <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />‌కు సైన్ ఇన్ చేయడానికి Google Password Managerను ఉపయోగించినప్పుడు, వారు ఇప్పుడు మీ యూజర్‌నేమ్‌ను, పాస్‌వర్డ్‌ను ఉపయోగించవచ్చు.</translation>
 <translation id="7841180087127694526">కాపీ చేసిన టెక్స్ట్ కోసం సెర్చ్ చేయండి</translation>
 <translation id="7841418003178675048">మీ కొత్త ట్యాబ్ పేజీలో మీకు ఏ కార్డ్స్ కనిపించాలో ఎంచుకోండి.</translation>
@@ -2069,6 +2194,7 @@
 <translation id="7857520352710212030">సైట్ పిన్ చేయబడింది</translation>
 <translation id="7859988229622350291">వీటిని ఎప్పటికీ అనువదించవద్దు</translation>
 <translation id="7863211248337747225">యాప్‌ను పొందండి</translation>
+<translation id="7863990181930071932">లొకేషన్ యాక్సెస్ డిజేబుల్ చేసి ఉంది</translation>
 <translation id="7865127013871431856">Translate ఆప్షన్‌లు</translation>
 <translation id="7866872729285243843">మీ అన్ని పరికరాలలో మీ చదవాల్సిన లిస్ట్‌ను పొందడానికి, సెట్టింగ్‌లలో “చదవాల్సిన లిస్ట్”ను ఆన్ చేయండి.</translation>
 <translation id="7874107544081154809"><ph name="CELL_ACCESSIBILITY_LABEL" />‌తో ఫారమ్‌ను ఆటోఫిల్ చేయండి</translation>
@@ -2103,6 +2229,7 @@
 <translation id="7972837668077967426">కాన్వాస్</translation>
 <translation id="7975036700432177008">ప్రయత్నించు</translation>
 <translation id="797588153137233716">మెనూ → హిస్టరీ → బ్రౌజింగ్ డేటాను తొలగించండి</translation>
+<translation id="7977029776654598145">దీన్ని ఉపయోగించడం ద్వారా</translation>
 <translation id="7977451675950311423">మీరు డేటా ఉల్లంఘనలో చోరీకి గురైన పాస్‌వర్డ్‌ని ఉపయోగిస్తే అది మిమ్మల్ని హెచ్చరిస్తుంది.</translation>
 <translation id="797824194429476746">ఈ పరికరంలో ట్యాబ్‌లు అలాగే తెరిచి ఉంటాయి, కానీ గ్రూప్ శాశ్వతంగా తొలగించబడుతుంది.</translation>
 <translation id="7982789257301363584">నెట్‌వర్క్</translation>
@@ -2110,6 +2237,7 @@
 <translation id="7987685713885608670">అదనపు భద్రత కోసం, పాస్‌వర్డ్‌లు Google Password Managerలో సేవ్ కావడానికి ముందు, వాటిని మీ పరికరంలో ఎన్‌క్రిప్ట్ చేయండి.</translation>
 <translation id="798991908416757345">ట్యాబ్ గ్రూప్‌లు అందుబాటులో లేవు</translation>
 <translation id="7993170188789685695">ఈ నోటిఫికేషన్‌ను మూసివేయడానికి డబుల్ ట్యాప్ చేయండి.</translation>
+<translation id="799539252161113331">"Google Lensతో మీ స్క్రీన్‌పై సెర్చ్ చేయడం" పూర్తయింది!</translation>
 <translation id="7996239959906074962">సెటప్ చేయండి…</translation>
 <translation id="800361585186029508">ఇన్‌పుట్ చేసిన URLలను Google Chromeలో తెరుస్తుంది.</translation>
 <translation id="8005666035647241369">ఈ పరికరంలో Google Password Managerకు</translation>
@@ -2118,6 +2246,7 @@
 <translation id="8011489434346330032">వెబ్ ఇన్స్‌పెక్టర్</translation>
 <translation id="8014007212279733632">గోప్యమైన సమాచారాన్ని ఆటోఫిల్ చేయడానికి ఇది మీరేనని వెరిఫై చేయండి</translation>
 <translation id="8015826420689927262">అటాచ్‌మెంట్‌ను తొలగించండి</translation>
+<translation id="8016869623424294549">మీరు ప్రొఫైల్స్‌ను మార్చబోతున్నారు</translation>
 <translation id="8017015647846870183">పాస్‌వర్డ్‌లు ఇంకా పాస్‌కీలతో సహా, Google Password Manager నుండి</translation>
 <translation id="802154636333426148">డౌన్‌లోడ్ విఫలమైంది</translation>
 <translation id="8023170444051056234">మీరు వెంటనే "<ph name="GROUP_NAME" />" ట్యాబ్ గ్రూప్‌నకు యాక్సెస్‌ను కోల్పోతారు, అది మీ అన్ని పరికరాల నుండి తొలగించబడుతుంది</translation>
@@ -2129,13 +2258,14 @@
 <translation id="8035133914807600019">కొత్త ఫోల్డర్…</translation>
 <translation id="8035412398498507358">Photos</translation>
 <translation id="8037713009824540257">సైట్‌ను జోడించండి</translation>
+<translation id="8038078082340255234">మార్కెట్ రిపోర్ట్</translation>
 <translation id="8040407350301524547">మార్గం ఆప్షన్‌ల కోసం, "దిశలను పొందండి"ని ట్యాప్ చేయండి.</translation>
 <translation id="804427445359061970">ఇతర పరికరాలలో ఉన్న మీ ట్యాబ్‌లను మీరు ఇక్కడ చూడవచ్చు</translation>
+<translation id="8051193500142930381">ఏ ఫీచర్‌లకు కెమెరా అవసరం అవుతుందో అవి పని చేయవు</translation>
 <translation id="8058655154417507695">గడువు ముగింపు సంవత్సరం</translation>
 <translation id="8059312861912872211">{count,plural, =1{{count} బుక్‌మార్క్‌లు}other{{count} బుక్‌మార్క్‌లు}}</translation>
 <translation id="8059533439631660104">విభాగాన్ని కుదిస్తుంది.</translation>
 <translation id="8061584726507121204">హిస్టరీ</translation>
-<translation id="8064946459644399612">మీ కొత్త ట్యాబ్ పేజీ ప్రాధాన్యతలు వర్తింపజేయబడ్డాయి</translation>
 <translation id="8065136076319366194">సేవ్ చేయవద్దని సూచిస్తున్నాము</translation>
 <translation id="8065556469005366939">మీ ట్యాబ్‌లను షేర్ చేయడం ద్వారా మరింత సందర్భోచితమైన సమాధానాలను పొందండి</translation>
 <translation id="8069394452933076548">ఇటీవల ఉపయోగించని ట్యాబ్‌లను ఇన్‌యాక్టివ్ ట్యాబ్ విభాగానికి ఎప్పుడు తరలించాలో ఎంచుకోండి.</translation>
@@ -2151,6 +2281,8 @@
 <translation id="8102130909719902723">కొత్త</translation>
 <translation id="8105368624971345109">ఆఫ్ చేయి</translation>
 <translation id="8106442513853561174">ఖచ్చితమైన లొకేషన్‌ను షేర్ చేయండి</translation>
+<translation id="8110348296858341492">Google Searchలో AI మోడ్‌ను ఉపయోగించి AI-ఆధారిత సమాధానాలను పొందండి</translation>
+<translation id="8110894698020598040">{count,plural, =1{1 పాస్‌వర్డ్ ఆటోఫిల్ అయింది}other{# పాస్‌వర్డ్‌లు ఆటోఫిల్ అయ్యాయి}}</translation>
 <translation id="8114753159095730575">ఫైల్ డౌన్‌లోడ్ అందుబాటులో ఉంది. ఎంపికలు స్క్రీన్ దిగువ భాగంలో అందుబాటులో ఉంటాయి.</translation>
 <translation id="8123502380991596210">కొత్తగా ఏమి ఉన్నాయో వాటిని దాచండి</translation>
 <translation id="8123953306357309250">సింక్‌ను రద్దు చేయాలా? సింక్‌ను సెట్టింగ్‌లలో మీరు ఎప్పుడైనా ఆన్ చేయవచ్చు.</translation>
@@ -2170,6 +2302,7 @@
 <translation id="8184895727539791845">మీ కెమెరాను ఉపయోగించడానికి Geminiని అనుమతించడానికి, iOS సెట్టింగ్‌లలో కెమెరాను ఆన్ చేయండి</translation>
 <translation id="8185076488803799132">దిగుమతి చేయండి</translation>
 <translation id="8187200657863701733">ప్రస్తుత Chrome స్థాయి</translation>
+<translation id="8189484403434216074">ట్యాబ్ గ్రూప్‌ను క్రియేట్ చేయండి</translation>
 <translation id="8189615296021678665">మీరు తదుపరిసారి సైన్ ఇన్ చేసినప్పుడు ఈ పాస్‌వర్డ్‌ను సులభంగా యాక్సెస్ చేయడానికి "సేవ్ చేయండి" ఆప్షన్‌ను ట్యాప్ చేయండి.</translation>
 <translation id="8193953846147532858"><ph name="BEGIN_LINK" />మీ పరికరాలు<ph name="END_LINK" /> · <ph name="EMAIL" /></translation>
 <translation id="8195191503358432289">పాస్‌వర్డ్‌ను జోడించండి</translation>
@@ -2187,20 +2320,23 @@
 <translation id="8232956427053453090">డేటాను అలాగే ఉంచు</translation>
 <translation id="8233237502828137700">బ్యానర్ ప్రోమోను మూసివేయండి</translation>
 <translation id="823339794112333264">మైక్రోఫోన్‌ను ఆన్ చేయండి</translation>
+<translation id="8240217649914883113">దీన్ని నా క్యాలెండర్‌కు జోడించు</translation>
+<translation id="824379025871762038">ఎప్పటికీ అనుమతించవద్దు</translation>
+<translation id="8244387390464017490">ట్యాబ్ పేజీ అనుకూలీకరించండి</translation>
 <translation id="8250920743982581267">డాక్యుమెంట్లు</translation>
-<translation id="8252980988000695656">Google Lens పూర్తయింది!</translation>
 <translation id="8258734532103758067">నేను నా డేటాను ఎగుమతి చేశాను</translation>
 <translation id="8258999165172757081">జోడించబడింది</translation>
 <translation id="8261506727792406068">తొలగించండి</translation>
 <translation id="82619448491672958">ఇతర ట్యాబ్‌లను చూడండి</translation>
+<translation id="8262563499355483764">Chrome ఈ సమాచారాన్ని సూచించడం ఆపివేస్తుంది. మీ ఒరిజినల్ సోర్స్ డిలీట్ అవదు.</translation>
 <translation id="8263228331881858381">పాస్-కీ సేవ్ అయింది</translation>
 <translation id="8263809106706527890">మీ ఆటోమేటిక్ బ్రౌజర్ సెట్టింగ్‌లలో మార్పు జరిగి ఉండవచ్చు. మీరు దీన్ని సెట్టింగ్‌లలో చెక్ చేయవచ్చు.</translation>
 <translation id="8264966119170358612">సేవ్ చేసిన మీ పాస్‌వర్డ్‌లలో కొన్ని, Google-యేతర డేటా ఉల్లంఘనలో బహిర్గతమయ్యాయి. <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
+<translation id="8265730590513812063">Chrome మెనూను తెరవండి</translation>
 <translation id="826614135184049678">మీ iPad రీసెట్ ప్రాసెస్‌లో భాగంగా మీరు మీ <ph name="USER_NAME" /> ఖాతా నుండి సైన్ అవుట్ చేయబడ్డారు. తిరిగి సైన్ ఇన్ చేయడానికి, దిగువున ఉన్న "కొనసాగండి" అనే ఆప్షన్‌ను ట్యాప్ చేయండి.</translation>
 <translation id="8270320981823560179">Drive</translation>
 <translation id="8274795744553482834">మీరు ప్రొఫైల్స్‌ను మార్చబోతున్నారు</translation>
 <translation id="8275068909952022340">మరిన్ని…</translation>
-<translation id="8280797717392145626">లింక్‌లు అందాయి</translation>
 <translation id="8281781826761538115">డిఫాల్ట్ - <ph name="DEFAULT_LOCALE" /></translation>
 <translation id="8281886186245836920">స్కిప్ చేయండి</translation>
 <translation id="8282657446819506217">ట్యాబ్ గ్రూప్‌లో తెరవండి</translation>
@@ -2231,6 +2367,7 @@
 <translation id="8368198938968349418">ఆటోఫిల్‌ను ఆన్ చేయండి…</translation>
 <translation id="8370406443343902172">సెట్టింగ్‌లకు వెళ్లండి...</translation>
 <translation id="8370929854657845191">మధ్యస్థానికి విస్తరించండి</translation>
+<translation id="8371494817541821097"><ph name="DATE" /> తేదీన పాస్-కీ క్రియేట్ అయింది</translation>
 <translation id="8372471489238799313">{count,plural, =1{అడ్రస్‌ను తొలగించండి}other{అడ్రస్‌లను తొలగించండి}}</translation>
 <translation id="8378714024927312812">మీ సంస్థ ద్వారా నిర్వహించబడుతున్నవి</translation>
 <translation id="8385363453480067273">మీరు కంటితో చూసే ప్రతి దాన్ని Google Lensతో సెర్చ్ చేయండి</translation>
@@ -2238,6 +2375,7 @@
 <translation id="8393700583063109961">మెసేజ్‌ను పంపండి</translation>
 <translation id="8393889347136007944">ట్యాబ్‌లు <ph name="THRESHOLD" /> రోజుల పాటు ఉపయోగించబడలేదు</translation>
 <translation id="8395180897620197612">లాగ్ చేయడం ఆపివేయండి</translation>
+<translation id="8399253661151100858">మీరు ఈ సైట్‌ను సందర్శించినప్పుడల్లా "<ph name="SITE_DOMAIN" />" మీ మైక్రోఫోన్‌ను యాక్సెస్ చేయగలదు</translation>
 <translation id="8407669440184693619">ఈ సైట్ కోసం పాస్‌వర్డ్‌లు కనుగొనబడలేదు</translation>
 <translation id="8407831512155324054">మీ పాస్‌వర్డ్‌లు శక్తివంతమైనవిగా కనిపిస్తున్నాయి</translation>
 <translation id="8414283596511250978">మీ పాస్‌వర్డ్‌లను ఎప్పటికీ మర్చిపోకండి</translation>
@@ -2252,6 +2390,7 @@
 <translation id="8439758443371991593">'చదవాల్సిన లిస్ట్‌కు జోడించండి'ని దాచండి</translation>
 <translation id="8443986842926457191">URLలో 2048 కంటే ఎక్కువ అక్షరాలు ఉన్నాయి</translation>
 <translation id="8449869326050867919">పాస్‌వర్డ్ షేర్ చేయబడింది</translation>
+<translation id="8458009459729013424">మీరు ఈ సైట్‌ను సందర్శించినప్పుడల్లా "<ph name="SITE_DOMAIN" />" మీ కెమెరాను యాక్సెస్ చేయగలదు</translation>
 <translation id="8461708300275916315">మీ వయస్సు 18 సంవత్సరాల కంటే తక్కువ అయితే</translation>
 <translation id="8473815223723723001">Gemini సాయంతో ఇమేజ్‌ను ఎడిట్ చేయండి</translation>
 <translation id="8473863474539038330">అడ్రస్‌లు, మరికొన్ని వివరాలు</translation>
@@ -2343,6 +2482,7 @@
 <translation id="8706806585855470492">ట్యాబ్ గ్రూప్‌లలో మీరు షేర్ చేయవచ్చు, చేరవచ్చు, సహకరించవచ్చు</translation>
 <translation id="8709409604518538305">ట్యాబ్‌లు మూసివేయబడ్డాయి</translation>
 <translation id="8712637175834984815">అర్థమైంది</translation>
+<translation id="8717519179050551968">తక్కువ పేస్ట్ చేయండి, ఎక్కువ బ్రౌజ్ చేయండి</translation>
 <translation id="8717864919010420084">లింక్‌ని కాపీ చేయి</translation>
 <translation id="8722229818691036192">ఈ పరికరంలోని ఖాతాలు</translation>
 <translation id="8722649775263832315">Google Lensతో ఏదైనా సెర్చ్ చేయడానికి ట్యాప్ చేయండి లేదా హైలైట్ చేయండి</translation>
@@ -2370,9 +2510,11 @@
 <translation id="8786100550345425552">అనుమతులను ఎడిట్ చేయండి</translation>
 <translation id="878871978861915380">"ధర ట్రాకింగ్"‌ను దాచండి</translation>
 <translation id="8792626944327216835">మైక్రోఫోన్</translation>
+<translation id="8795809107245894196">మీ పాస్‌వర్డ్‌లు సురక్షితంగా ఉన్నాయని నిర్ధారించుకోవడానికి పాస్‌వర్డ్ చెకప్‌ను ఉపయోగించండి</translation>
 <translation id="8796634520835503150">రీడింగ్ మోడ్ అందుబాటులో ఉంది</translation>
 <translation id="8803526663383843427">ఆన్‌లో ఉన్నప్పుడు</translation>
 <translation id="8803639129939845298">సురక్షితం</translation>
+<translation id="8809212245338455710"><ph name="AI_TIER_NAME" /> మెంబర్‌షిప్</translation>
 <translation id="8813277370772331957">నాకు తర్వాత గుర్తు చేయి</translation>
 <translation id="8814308045751067027">Liveను ఉపయోగించడానికి, సెట్టింగ్‌లలో మీ మైక్రోఫోన్‌కు Chrome యాక్సెస్‌ను ఇవ్వండి</translation>
 <translation id="8814719628147284151">కొనసాగించండి</translation>
@@ -2384,6 +2526,7 @@
 <translation id="882557203579758546">పేజీలో కనుగొనండి…</translation>
 <translation id="8829809207373502270">ఈ పాస్-కీ ఇకపై పని చేయదు. అది <ph name="WEBSITE" /> నుండి తొలగించబడింది, అలాగే త్వరలో ఇక్కడి నుండి కూడా తొలగించబడుతుంది. <ph name="BEGIN_LINK" />పాస్-కీల సమాచారం<ph name="END_LINK" /></translation>
 <translation id="8831208860914609320">ఇన్‌యాక్టివ్ ట్యాబ్‌లన్నింటినీ మూసివేయండి</translation>
+<translation id="8831871601813227635">మా <ph name="BEGIN_LINK" />నియమాలు<ph name="END_LINK" />, <ph name="BEGIN_LINK" />కొరియన్ లొకేషన్ నియమాలు<ph name="END_LINK" />, <ph name="BEGIN_LINK" />గోప్యతా ప్రకటన<ph name="END_LINK" /> వర్తిస్తాయి. చాట్‌లను రివ్యూ చేస్తాము, ఆపై వాటిని Googleకు చెందిన AI టెక్నాలజీలను మెరుగుపరచడానికి ఉపయోగిస్తాము. Gemini అనేది AI, అది పొరపాట్లు చేయవచ్చు, వ్యక్తుల గురించి కూడా అది సరైన సమాచారం ఇవ్వకపోవచ్చు. కొంత కంటెంట్ అందరికీ తగినది కాకపోవచ్చు. మీ లొకేషన్ సమాచారంతో సహా, మీరు <ph name="BEGIN_LINK" />మీ యాక్టివిటీని మేనేజ్ చేసుకోవచ్చు<ph name="END_LINK" />. <ph name="BEGIN_LINK" />మీకు అందుబాటులో ఉన్న ఎంపికల గురించి మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
 <translation id="8837654851594567190">పబ్లిషర్ ఆధారంగా క్రమపద్ధతిలో అమర్చండి</translation>
 <translation id="884351711508006491">మీ సమాచారాన్ని మీ డివైజ్‌లో సేవ్ చేశారు.</translation>
 <translation id="8844136307393039959">మీరు ట్రాక్ చేసిన ప్రోడక్ట్‌పై ధర తగ్గింపు</translation>
@@ -2400,6 +2543,7 @@
 <translation id="8879952635974818770">వ్యక్తిగతీకరించిన కంటెంట్</translation>
 <translation id="8887595428614802520">అన్ని ట్యాబ్‌లను, గ్రూప్‌లను మూసివేయండి</translation>
 <translation id="8888595487174963247">రిమైండర్‌ను తీసివేయండి</translation>
+<translation id="8890516388109605451">సోర్స్‌లు</translation>
 <translation id="8893208530912252670">వీడియోలు</translation>
 <translation id="8898822736010347272">కొత్త థ్రెట్స్‌ను గుర్తించడంలో, వెబ్‌లోని అందరు యూజర్‌లను రక్షించడంలో సహాయపడేందుకు మీరు సందర్శించే కొన్ని పేజీల URLలను, కొంత సిస్టమ్ సమాచారాన్ని, కొంత పేజీ కంటెంట్‌ను Googleకు పంపుతుంది.</translation>
 <translation id="8900845556227858314">బ్రౌజర్ యాప్</translation>
@@ -2433,17 +2577,18 @@
 <translation id="8988107725234939347"><ph name="WEBSITE_TITLE" />, పిన్ చేసిన సైట్</translation>
 <translation id="8990960056509724223">మీ సంస్థ పాలసీల కారణంగా ఫైల్‌ను సేవ్ చేయడం సాధ్యపడలేదు</translation>
 <translation id="8998289560386111590">ఈ మోడ్ మీ పరికరంలో అందుబాటులో లేదు</translation>
-<translation id="9003263770394939629">Gemini ద్వారా సూచించినది. సెట్టింగ్‌లలో మెరుగైన ఆటోఫిల్‌ను మేనేజ్ చేయండి.</translation>
 <translation id="9003677638446136377">మళ్లీ చెక్ చేయండి</translation>
 <translation id="9006453925669499173">మెనూ → కొత్త అజ్ఞాత ట్యాబ్</translation>
 <translation id="9008201768610948239">విస్మరించు</translation>
 <translation id="9012585441087414258">ప్రమాదకరమని తెలిసిన సైట్‌లు, డౌన్‌లోడ్‌లు, అలాగే ఎక్స్‌టెన్షన్‌ల నుండి రక్షిస్తుంది. ఏదైనా పేజీ అనుమానాస్పదంగా ఉంటే, URLలు, పేజీ కంటెంట్‌‌కు సంబంధించిన బిట్‌లు Google సురక్షిత బ్రౌజింగ్‌కు పంపబడతాయి.</translation>
 <translation id="9013605037177245304">నోటిఫికేషన్‌లను ఆన్ చేయండి</translation>
 <translation id="9029650858822697271">మీరు సైన్ అవుట్ చేయబడ్డారు</translation>
+<translation id="9030785788945687215">Gmail</translation>
 <translation id="9032405509996909363">బ్రౌజింగ్ డేటాను తొలగించడాన్ని నిర్ధారించండి</translation>
-<translation id="9035699147763101514">Geminiలోని పర్సనల్ ఇంటెలిజెన్స్ సహాయంతో పని చేస్తుంది. సెట్టింగ్‌లలో మీ ఎంపికలను మేనేజ్ చేయండి.</translation>
+<translation id="9038526468059454274">దీనితో సారాంశాన్ని పొందండి</translation>
 <translation id="9039373489628511875">బ్యాండ్‌విడ్త్</translation>
 <translation id="9042893549633094279">గోప్యత, సెక్యూరిటీ</translation>
+<translation id="9044703854323320868">Gmail మెసేజ్ <ph name="INDEX" /></translation>
 <translation id="9055291197094969722">ట్యాబ్ గ్రూప్‌లను క్రియేట్ చేసి, తెరిచి ఉన్న మీ ట్యాబ్‌లను ఆర్గనైజ్ చేసి, ప్రొడక్టివ్‌గా ఉండండి</translation>
 <translation id="9055580485132823283">మీరు {password_count} పాస్‌వర్డ్‌లను, {passkey_count} పాస్-కీలను, ఇంకా సైన్ ఇన్ చేసేటప్పుడు సేవ్ చేయకూడదని మీరు ఎంచుకున్న సైట్‌లు, యాప్‍‌ల లిస్ట్‌ను తొలగించబోతున్నారు. మీరు సైట్‌లు లేదా యాప్‌ల కోసం క్రియేట్ చేసిన ఏ ఖాతా కూడా తొలగించబడదు.</translation>
 <translation id="9057030985451135243">షేర్ చేసిన ట్యాబ్ గ్రూప్‌ల గురించి తెలుసుకోండి</translation>
@@ -2480,6 +2625,7 @@
 <translation id="9148126808321036104">మళ్ళీ సైన్ ఇన్ చేయండి</translation>
 <translation id="9149866541089851383">ఎడిట్ చేయండి...</translation>
 <translation id="9152637745605628097">థీమ్‌లు, రంగుల నుండి ఎంచుకోండి లేదా ఇమేజ్‌ను అప్‌లోడ్ చేయండి</translation>
+<translation id="9153159728062222866">కాపీ &amp; పేస్ట్‌ను స్కిప్ చేయండి</translation>
 <translation id="9159628751968616911">వెబ్‌పేజీని పంపండి</translation>
 <translation id="9162412286847966593">మీ సంస్థ డేటా, రికార్డింగ్‌లు జెనరేటివ్ AI మోడల్స్‌ను మెరుగుపరచడానికి ఉపయోగపడవు. <ph name="BEGIN_LINK" />Gemini విషయంలో మీ గోప్యత<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">పాస్‌వర్డ్‌లను ఆటోఫిల్ చేసే ఆప్షన్‌ను ఆన్ చేయండి</translation>
@@ -2494,6 +2640,7 @@
 <translation id="9203951165704618409">అనుకూలంగా మార్చబడిన బ్రౌజింగ్ ఎక్స్‌పీరియన్స్‌ను పొందడానికి, మీ అడ్రస్ బార్‌ను పై నుండి కిందికి మార్చండి.</translation>
 <translation id="9205189991633470489">అజ్ఞాత లాక్</translation>
 <translation id="9206887540681440657">వేగం</translation>
+<translation id="9218430445555521422">ఆటోమేటిక్ ఆప్షన్‌గా సెట్ చేయండి</translation>
 <translation id="9219103736887031265">ఇమేజ్‌లు</translation>
 <translation id="9219154867334666734">సెర్చ్ ట్యాబ్‌లు…</translation>
 <translation id="9223358826628549784">క్రాష్ రిపోర్ట్‌ పంపబడింది.</translation>
@@ -2514,6 +2661,7 @@
 <translation id="954667170699278022">చదవాల్సిన లిస్ట్</translation>
 <translation id="956066588046842680">మీ సంస్థ పాలసీ ప్రకారం ఈ డేటాను దిగుమతి చేసుకోవడానికి అనుమతి లేదు.</translation>
 <translation id="956218893102219091">మీ IP అడ్రస్ ఆధారంగా అందే ఎస్టిమేటెడ్ లొకేషన్‌కు బదులుగా, మీ ఖచ్చితమైన లొకేషన్‌ను ఉపయోగించి, అత్యంత ఖచ్చితమైన Gemini ఫలితాలను పొందండి. <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి<ph name="END_LINK" /></translation>
+<translation id="960590623979248167">హైపర్‌లింక్‌లను చూపించండి</translation>
 <translation id="961856697154696964">బ్రౌజింగ్ డేటాను తొలగించండి</translation>
 <translation id="963102227019621224">వెబ్ &amp; యాప్ యాక్టివిటీ</translation>
 <translation id="965259330007686240">Geminiతో ఇమేజ్‌ను క్రియేట్ చేయండి</translation>

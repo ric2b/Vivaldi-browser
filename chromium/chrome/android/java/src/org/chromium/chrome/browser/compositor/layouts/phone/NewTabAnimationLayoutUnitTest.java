@@ -46,6 +46,7 @@ import org.robolectric.annotation.Config;
 
 import org.chromium.base.MathUtils;
 import org.chromium.base.UserDataHost;
+import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
@@ -82,12 +83,14 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.toolbar.ToolbarManager;
 import org.chromium.chrome.browser.toolbar.ToolbarPositionController;
 import org.chromium.chrome.browser.toolbar.top.ToggleTabStackButton;
+import org.chromium.chrome.browser.ui.bottombar.BottomBarUtils;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
 import org.chromium.chrome.browser.ui.edge_to_edge.TransitiveTopInsetProvider;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.url.GURL;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -143,8 +146,9 @@ public class NewTabAnimationLayoutUnitTest {
             new TransitiveTopInsetProvider();
     private final SettableNonNullObservableSupplier<Float>
             mNtpSearchBoxTransitionPercentageSupplier = ObservableSuppliers.createNonNull(0f);
-    private final BrowserStateBrowserControlsVisibilityDelegate mBrowserVisibilityDelegate =
-            new BrowserStateBrowserControlsVisibilityDelegate(ObservableSuppliers.alwaysFalse());
+    private final FakeBrowserStateBrowserControlsVisibilityDelegate mBrowserVisibilityDelegate =
+            new FakeBrowserStateBrowserControlsVisibilityDelegate(
+                    ObservableSuppliers.alwaysFalse());
     private NewTabAnimationLayout mNewTabAnimationLayout;
     private FrameLayout mContentContainer;
     private FrameLayout mAnimationHostView;
@@ -165,11 +169,7 @@ public class NewTabAnimationLayoutUnitTest {
                         })
                 .when(mStaticTabSceneLayerJni)
                 .init(any());
-        doCallback(
-                        /* index= */ 0,
-                        (Long nativePointer) -> {
-                            mSceneLayer.setNativePtr(0L);
-                        })
+        doCallback(/* index= */ 0, (Long nativePointer) -> mSceneLayer.setNativePtr(0L))
                 .when(mSceneLayerJni)
                 .destroy(anyLong());
 
@@ -210,8 +210,7 @@ public class NewTabAnimationLayoutUnitTest {
         // Mock TopInsetProvider to trigger observer callback when addObserver is called
         doAnswer(
                         invocation -> {
-                            TopInsetProvider.Observer observer =
-                                    (TopInsetProvider.Observer) invocation.getArgument(0);
+                            TopInsetProvider.Observer observer = invocation.getArgument(0);
                             // Trigger the callback immediately with systemTopInset=100
                             observer.onToEdgeChange(100, true, LayoutType.BROWSING);
                             return null;
@@ -253,7 +252,7 @@ public class NewTabAnimationLayoutUnitTest {
         when(mAnimationHostView.getHeight()).thenReturn(40);
         doAnswer(
                         invocation -> {
-                            Rect rect = (Rect) invocation.getArgument(0);
+                            Rect rect = invocation.getArgument(0);
                             rect.set(0, 0, 1080, 1920);
                             return true;
                         })
@@ -269,8 +268,7 @@ public class NewTabAnimationLayoutUnitTest {
     @After
     public void tearDown() throws Exception {
         mNewTabAnimationLayout.destroy();
-        java.lang.reflect.Field field =
-                ToolbarPositionController.class.getDeclaredField("sToolbarShouldShowOnTop");
+        Field field = ToolbarPositionController.class.getDeclaredField("sToolbarShouldShowOnTop");
         field.setAccessible(true);
         field.set(null, null);
     }
@@ -480,7 +478,7 @@ public class NewTabAnimationLayoutUnitTest {
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -504,7 +502,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -532,17 +530,14 @@ public class NewTabAnimationLayoutUnitTest {
         when(mNewTab.isIncognitoBranded()).thenReturn(false);
 
         int bottomBarHeight =
-                mNewTabAnimationLayout
-                        .getContext()
-                        .getResources()
-                        .getDimensionPixelSize(R.dimen.bottom_bar_height);
+                BottomBarUtils.getBottomBarHeight(mNewTabAnimationLayout.getContext());
 
         // Viewport of Web page excludes bottom controls
         Rect compositorRect = new Rect(0, 0, 1080, 1920 - bottomBarHeight);
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -566,7 +561,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -598,7 +593,7 @@ public class NewTabAnimationLayoutUnitTest {
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -622,7 +617,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -639,8 +634,7 @@ public class NewTabAnimationLayoutUnitTest {
     @DisableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testOnTabCreated_NtpToWebPage_bottomToolbarCoordination() throws Exception {
         // Configure bottom toolbar preference
-        java.lang.reflect.Field field =
-                ToolbarPositionController.class.getDeclaredField("sToolbarShouldShowOnTop");
+        Field field = ToolbarPositionController.class.getDeclaredField("sToolbarShouldShowOnTop");
         field.setAccessible(true);
         field.set(null, false); // Set static field to false (bottom toolbar)
 
@@ -658,7 +652,7 @@ public class NewTabAnimationLayoutUnitTest {
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -682,7 +676,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -697,8 +691,7 @@ public class NewTabAnimationLayoutUnitTest {
     @DisableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testOnTabCreated_WebPageToNtp_bottomToolbarCoordination() throws Exception {
         // Configure bottom toolbar preference
-        java.lang.reflect.Field field =
-                ToolbarPositionController.class.getDeclaredField("sToolbarShouldShowOnTop");
+        Field field = ToolbarPositionController.class.getDeclaredField("sToolbarShouldShowOnTop");
         field.setAccessible(true);
         field.set(null, false); // Set static field to false (bottom toolbar)
 
@@ -722,7 +715,7 @@ public class NewTabAnimationLayoutUnitTest {
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -746,7 +739,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -775,17 +768,14 @@ public class NewTabAnimationLayoutUnitTest {
         when(mNewTab.isIncognitoBranded()).thenReturn(false);
 
         int bottomBarHeight =
-                mNewTabAnimationLayout
-                        .getContext()
-                        .getResources()
-                        .getDimensionPixelSize(R.dimen.bottom_bar_height);
+                BottomBarUtils.getBottomBarHeight(mNewTabAnimationLayout.getContext());
 
         // Viewport of Web page excludes bottom controls
         Rect compositorRect = new Rect(0, 0, 1080, 1920 - bottomBarHeight);
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -809,7 +799,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -847,17 +837,14 @@ public class NewTabAnimationLayoutUnitTest {
         when(mEdgeToEdgeController.getSystemBottomInsetPx()).thenReturn(bottomChinHeight);
 
         int bottomBarHeight =
-                mNewTabAnimationLayout
-                        .getContext()
-                        .getResources()
-                        .getDimensionPixelSize(R.dimen.bottom_bar_height);
+                BottomBarUtils.getBottomBarHeight(mNewTabAnimationLayout.getContext());
 
         // Viewport of NTP is full screen
         Rect compositorRect = new Rect(0, 0, 1080, 1920);
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -881,7 +868,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -919,17 +906,14 @@ public class NewTabAnimationLayoutUnitTest {
         when(mEdgeToEdgeController.getSystemBottomInsetPx()).thenReturn(bottomChinHeight);
 
         int bottomBarHeight =
-                mNewTabAnimationLayout
-                        .getContext()
-                        .getResources()
-                        .getDimensionPixelSize(R.dimen.bottom_bar_height);
+                BottomBarUtils.getBottomBarHeight(mNewTabAnimationLayout.getContext());
 
         // Viewport of starting Web page excludes bottom controls & bottom chin
         Rect compositorRect = new Rect(0, 0, 1080, 1920 - bottomBarHeight - bottomChinHeight);
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -953,7 +937,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -989,7 +973,7 @@ public class NewTabAnimationLayoutUnitTest {
         when(mNtp.supportsEdgeToEdge()).thenReturn(true);
 
         // Configure bottom toolbar preference (remains on bottom on Incognito NTP)
-        java.lang.reflect.Field prefField =
+        Field prefField =
                 ToolbarPositionController.class.getDeclaredField("sToolbarShouldShowOnTop");
         prefField.setAccessible(true);
         prefField.set(null, false); // Bottom toolbar
@@ -1000,10 +984,7 @@ public class NewTabAnimationLayoutUnitTest {
         when(mEdgeToEdgeController.getSystemBottomInsetPx()).thenReturn(bottomChinHeight);
 
         int bottomBarHeight =
-                mNewTabAnimationLayout
-                        .getContext()
-                        .getResources()
-                        .getDimensionPixelSize(R.dimen.bottom_bar_height);
+                BottomBarUtils.getBottomBarHeight(mNewTabAnimationLayout.getContext());
         int controlContainerHeight =
                 mNewTabAnimationLayout
                         .getContext()
@@ -1015,7 +996,7 @@ public class NewTabAnimationLayoutUnitTest {
         RectF compositorRectF = new RectF(compositorRect);
         doAnswer(
                         invocation -> {
-                            RectF rectF = (RectF) invocation.getArgument(0);
+                            RectF rectF = invocation.getArgument(0);
                             rectF.set(compositorRectF);
                             return null;
                         })
@@ -1039,7 +1020,7 @@ public class NewTabAnimationLayoutUnitTest {
         NewForegroundTabAnimationHostView hostView = viewCaptor.getValue();
 
         // Use reflection to access private mInitialRect
-        java.lang.reflect.Field initialRectField =
+        Field initialRectField =
                 NewForegroundTabAnimationHostView.class.getDeclaredField("mInitialRect");
         initialRectField.setAccessible(true);
         Rect initialRect = (Rect) initialRectField.get(hostView);
@@ -1073,6 +1054,7 @@ public class NewTabAnimationLayoutUnitTest {
         assertEquals(CURRENT_TAB_ID, layoutTabs[0].getId());
         verify(mNewTabAnimationLayout, times(1)).forceAnimationToFinish();
         assertTrue(mNewTabAnimationLayout.isStartingToHide());
+        assertEquals(1, mBrowserVisibilityDelegate.showControlsPersistentCallCount);
         assertThat(mBrowserVisibilityDelegate.get()).isEqualTo(BrowserControlsState.SHOWN);
         verify(mAnimationHostView, times(1)).addView(any(NewBackgroundTabAnimationHostView.class));
 
@@ -1081,6 +1063,7 @@ public class NewTabAnimationLayoutUnitTest {
         verify(mAnimationHostView, times(1))
                 .removeView(any(NewBackgroundTabAnimationHostView.class));
         verify(mTabModelSelector, never()).selectModel(false);
+        assertEquals(1, mBrowserVisibilityDelegate.releasePersistentShowingTokenCallCount);
         assertThat(mBrowserVisibilityDelegate.get()).isEqualTo(BrowserControlsState.BOTH);
     }
 
@@ -1127,8 +1110,35 @@ public class NewTabAnimationLayoutUnitTest {
                 /* originX= */ 0f,
                 /* originY= */ 0f);
 
+        assertEquals(0, mBrowserVisibilityDelegate.showControlsPersistentCallCount);
+
         RobolectricUtil.runAllBackgroundAndUi();
 
+        assertThat(mBrowserVisibilityDelegate.get()).isEqualTo(BrowserControlsState.BOTH);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR + ":disable_on_ntp/false")
+    public void testOnTabCreated_tabCreatedInBackground_ntp_bottomBarEnabled() {
+        setNtp();
+        when(mNtp.supportsEdgeToEdgeOnTop()).thenReturn(true);
+        mNewTabAnimationLayout.onTabCreated(
+                FAKE_TIME,
+                NEW_TAB_ID,
+                /* index= */ 1,
+                CURRENT_TAB_ID,
+                /* newIsIncognito= */ false,
+                /* background= */ true,
+                /* originX= */ 0f,
+                /* originY= */ 0f);
+
+        assertEquals(1, mBrowserVisibilityDelegate.showControlsPersistentCallCount);
+        verify(mBrowserControlsManager).showAndroidControls(false);
+        assertThat(mBrowserVisibilityDelegate.get()).isEqualTo(BrowserControlsState.SHOWN);
+
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        assertEquals(1, mBrowserVisibilityDelegate.releasePersistentShowingTokenCallCount);
         assertThat(mBrowserVisibilityDelegate.get()).isEqualTo(BrowserControlsState.BOTH);
     }
 
@@ -1162,6 +1172,29 @@ public class NewTabAnimationLayoutUnitTest {
         RobolectricUtil.runAllBackgroundAndUi();
 
         assertThat(mBrowserVisibilityDelegate.get()).isEqualTo(BrowserControlsState.BOTH);
+    }
+
+    private static class FakeBrowserStateBrowserControlsVisibilityDelegate
+            extends BrowserStateBrowserControlsVisibilityDelegate {
+        public int showControlsPersistentCallCount;
+        public int releasePersistentShowingTokenCallCount;
+
+        public FakeBrowserStateBrowserControlsVisibilityDelegate(
+                NonNullObservableSupplier<Boolean> persistentFullscreenMode) {
+            super(persistentFullscreenMode);
+        }
+
+        @Override
+        public int showControlsPersistent() {
+            showControlsPersistentCallCount++;
+            return super.showControlsPersistent();
+        }
+
+        @Override
+        public void releasePersistentShowingToken(int token) {
+            releasePersistentShowingTokenCallCount++;
+            super.releasePersistentShowingToken(token);
+        }
     }
 
     private void setNtp() {

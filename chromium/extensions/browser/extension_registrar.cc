@@ -59,8 +59,6 @@ namespace {
 BASE_FEATURE(kExtensionUpdatesImmediatelyUnregisterWorker,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-bool g_disable_lazy_context_spinup_for_test = false;
-
 // The browser version at the time a component extension was last added.
 // Component extensions are packaged with the browser, so their code can
 // change whenever the browser updates, even if the version in their manifest
@@ -386,6 +384,7 @@ void ExtensionRegistrar::EnableExtension(const ExtensionId& extension_id) {
   registry_->AddEnabled(extension);
   registry_->RemoveDisabled(extension->id());
   ActivateExtension(extension, false);
+  registry_->TriggerOnEnabled(extension);
 }
 
 void ExtensionRegistrar::DisableExtension(
@@ -487,7 +486,8 @@ void ExtensionRegistrar::DisableExtensionWithSource(
     disable_reason::DisableReason disable_reason) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   DCHECK(disable_reason == disable_reason::DISABLE_USER_ACTION ||
-         disable_reason == disable_reason::DISABLE_BLOCKED_BY_POLICY);
+         disable_reason == disable_reason::DISABLE_BLOCKED_BY_POLICY ||
+         disable_reason == disable_reason::DISABLE_BY_ANOTHER_EXTENSION);
   if (disable_reason == disable_reason::DISABLE_BLOCKED_BY_POLICY) {
     DCHECK(Manifest::IsPolicyLocation(source_extension->location()) ||
            Manifest::IsComponentLocation(source_extension->location()));
@@ -497,7 +497,16 @@ void ExtensionRegistrar::DisableExtensionWithSource(
       registry_->GetExtensionById(extension_id, ExtensionRegistry::EVERYTHING);
   CHECK(extension_system_->management_policy()->ExtensionMayModifySettings(
       source_extension, extension, nullptr));
+
   DisableExtension(extension_id, {disable_reason});
+
+  // Always update the disabling extension to the latest one, as it's simpler
+  // and reflects the most recent attempt to disable.
+  if (disable_reason == disable_reason::DISABLE_BY_ANOTHER_EXTENSION &&
+      extension_prefs_->HasDisableReason(extension_id, disable_reason)) {
+    extension_prefs_->SetStringPref(extension_id, kDisableReasonByExtensionId,
+                                    source_extension->id());
+  }
 }
 
 void ExtensionRegistrar::EnabledReloadableExtensions() {
@@ -1007,12 +1016,6 @@ void ExtensionRegistrar::GreylistExtensionForTest(
   }
 }
 
-// static
-base::AutoReset<bool> ExtensionRegistrar::DisableLazyContextSpinupForTest() {
-  CHECK_IS_TEST();
-  return base::AutoReset<bool>(&g_disable_lazy_context_spinup_for_test, true);
-}
-
 void ExtensionRegistrar::OnUnpackedExtensionReloadFailed(
     const base::FilePath& path) {
   failed_to_reload_unpacked_extensions_.insert(path);
@@ -1020,6 +1023,12 @@ void ExtensionRegistrar::OnUnpackedExtensionReloadFailed(
 
 void ExtensionRegistrar::GrantPermissionsAndEnableExtension(
     const Extension& extension) {
+  // Only proceed when the requested input extension still matches the installed
+  // version; otherwise, reject early.
+  const Extension* installed = registry_->GetInstalledExtension(extension.id());
+  if (!installed || installed->version() != extension.version()) {
+    return;
+  }
   delegate_->GrantActivePermissions(&extension);
   EnableExtension(extension.id());
 }
@@ -1346,10 +1355,6 @@ void ExtensionRegistrar::MaybeSpinUpLazyContext(const Extension* extension,
                                                 bool is_newly_added) {
   DCHECK(BackgroundInfo::HasLazyContext(extension));
 
-  if (g_disable_lazy_context_spinup_for_test) {
-    return;
-  }
-
   // For orphaned devtools, we will reconnect devtools to it later in
   // DidCreateMainFrameForBackgroundPage().
   bool has_orphaned_dev_tools = orphaned_dev_tools_.contains(extension->id());
@@ -1359,19 +1364,6 @@ void ExtensionRegistrar::MaybeSpinUpLazyContext(const Extension* extension,
   // background page.
   bool is_component_extension =
       Manifest::IsComponentLocation(extension->location());
-
-  // TODO(crbug.com/40107353): This is either a workaround or something
-  // that will be part of the permanent solution for service worker-
-  // based extensions.
-  // We spin up extensions with the webRequest permission so their
-  // listeners are reconstructed on load.
-  // Event page-based extension cannot have the webRequest permission, but
-  // a bug allowed them to specify it in optional permissions, so filter
-  // out those extensions. See crbug.com/40912377.
-  bool needs_spinup_for_web_request =
-      extension->permissions_data()->HasAPIPermission(
-          mojom::APIPermissionID::kWebRequest) &&
-      BackgroundInfo::IsServiceWorkerBased(extension);
 
   // It's possible that the worker has been registered but hasn't fully run yet,
   // as in the case where a service worker may have been interrupted during it's
@@ -1386,23 +1378,17 @@ void ExtensionRegistrar::MaybeSpinUpLazyContext(const Extension* extension,
 
   // If there aren't any special cases, we're done.
   if (!has_orphaned_dev_tools && !is_component_extension &&
-      !needs_spinup_for_web_request && !needs_spinup_because_hasnt_started) {
-    return;
-  }
-
-  // If the extension's not being reloaded (`is_newly_added` == true),
-  // only wake it up if it has the webRequest permission or hasn't fully
-  // started.
-  if (is_newly_added && !needs_spinup_for_web_request &&
       !needs_spinup_because_hasnt_started) {
     return;
   }
 
-  // Wake up the extension by posting a no-op task. In the case of a service
-  // worker-based extension with the webRequest permission that's being newly
-  // installed, this will result in a no-op task that's not necessary, since
-  // this is really only needed for a previously-installed extension. However,
-  // that cost is minimal, since the worker is already active.
+  // If the extension's not being reloaded (`is_newly_added` == true),
+  // only wake it up if it hasn't fully started.
+  if (is_newly_added && !needs_spinup_because_hasnt_started) {
+    return;
+  }
+
+  // Wake up the extension by posting a no-op task.
   const auto context_id =
       LazyContextId::ForExtension(browser_context_, extension);
   context_id.GetTaskQueue()->AddPendingTask(context_id, base::DoNothing());

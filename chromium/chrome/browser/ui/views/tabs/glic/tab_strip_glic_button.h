@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_UI_VIEWS_TABS_GLIC_TAB_STRIP_GLIC_BUTTON_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_UI_VIEWS_TABS_GLIC_TAB_STRIP_GLIC_BUTTON_H_
 #define CHROME_BROWSER_UI_VIEWS_TABS_GLIC_TAB_STRIP_GLIC_BUTTON_H_
 
 #include "base/callback_list.h"
@@ -71,8 +71,14 @@ class TabStripGlicButton : public GlicButton<TabStripNudgeButton>,
   gfx::SlideAnimation* GetExpansionAnimationForTesting() override;
 
  private:
-  void OnLabelVisibilityChanged() override;
+  // GlicButton:
+  ui::ColorId GetCustomThemeForegroundId() const override;
+  ui::ColorId GetCustomThemeBackgroundActiveId() const override;
+  ui::ColorId GetCustomThemeBackgroundInactiveId() const override;
+  ui::ColorId GetCustomThemeForegroundActiveId() const override;
+  ui::ColorId GetCustomThemeForegroundInactiveId() const override;
 
+  void OnLabelVisibilityChanged() override;
   float GetWidthFactor() const override;
 
   base::WeakPtrFactory<TabStripGlicButton> weak_ptr_factory_{this};

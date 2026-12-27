@@ -301,14 +301,6 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
-        BundleUtils.restoreLoadedSplits(savedInstanceState);
-        if (savedInstanceState != null) {
-            Bundle fragmentsState = savedInstanceState.getBundle("android:support:fragments");
-            if (fragmentsState != null) {
-                setRecursiveClassLoader(
-                        fragmentsState, BundleUtils.getSplitCompatClassLoader());
-            }
-        }
         mInMultiWindowMode = isInMultiWindowMode();
 
         mEdgeToEdgeStateProvider = new EdgeToEdgeStateProvider(getWindow());
@@ -373,7 +365,7 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
 
         if (NtpCustomizationUtils.isNtpThemeCustomizationEnabled()) {
             if (mNtpThemeStateObserver == null) {
-                mNtpThemeStateObserver = () -> recreate();
+                mNtpThemeStateObserver = this::recreate;
                 NtpThemeStateProvider.getInstance().addObserver(mNtpThemeStateObserver);
             }
         }
@@ -544,24 +536,6 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
         super.onSaveInstanceState(outState);
         BundleUtils.saveLoadedSplits(outState);
         mActivityResultTracker.onSaveInstanceState(outState);
-    }
-
-    // This method has different Nullness than Activity.onRestoreInstanceState().
-    @SuppressWarnings("NullAway")
-    @Override
-    protected void onRestoreInstanceState(@Nullable Bundle state) {
-        if (state != null) {
-            // Ensure that classes from previously loaded splits can be read from the bundle.
-            // https://crbug.com/40877199
-            ClassLoader splitClassLoader = BundleUtils.getSplitCompatClassLoader();
-            state.setClassLoader(splitClassLoader);
-            // See: https://cs.android.com/search?q=Activity.java%20symbol:onRestoreInstanceState
-            Bundle windowState = state.getBundle("android:viewHierarchyState");
-            if (windowState != null) {
-                windowState.setClassLoader(splitClassLoader);
-            }
-        }
-        super.onRestoreInstanceState(state);
     }
 
     @Override
@@ -786,7 +760,9 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
 
         if (!BuildConfig.IS_VIVALDI) { // Vivaldi VAB-9114
         if (shouldApplyDynamicColors()) {
-            applyDynamicColors();
+            if (!maybeApplyCustomizedColors()) {
+                DynamicColors.applyToActivityIfAvailable(this);
+            }
         }
         } // End Vivaldi
 
@@ -853,15 +829,19 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
 
     @Override
     public void setContentView(@LayoutRes int layoutResID) {
-        if (DeviceInfo.isAutomotive()
-                && getAutomotiveToolbarImplementation()
-                        == AutomotiveToolbarImplementation.WITH_TOOLBAR_VIEW &&
-                VivaldiUtils.isAutomotiveToolbarEnabled()) { // Vivaldi
-            super.setContentView(AutomotiveUtils.getAutomotiveLayoutWithBackButtonToolbar(this));
-            setAutomotiveToolbarBackButtonAction();
-            ViewStub stub = findViewById(R.id.original_layout);
+        if (isAutomotiveWithToolbarView()) {
+            View automotiveLayout = inflateAutomotiveToolbarLayout();
+            ViewStub stub = automotiveLayout.findViewById(R.id.original_layout);
             stub.setLayoutResource(layoutResID);
             stub.inflate();
+
+            if (wrapContentWithEdgeToEdgeLayout()) {
+                automotiveLayout =
+                        ensureEdgeToEdgeLayoutCoordinator().wrapContentView(automotiveLayout);
+            }
+            super.setContentView(automotiveLayout);
+
+            setAutomotiveToolbarBackButtonAction();
         } else if (wrapContentWithEdgeToEdgeLayout()) {
             FrameLayout baseLayout = new FrameLayout(this);
             super.setContentView(ensureEdgeToEdgeLayoutCoordinator().wrapContentView(baseLayout));
@@ -873,60 +853,76 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
 
     @Override
     public void setContentView(View view) {
-        if (DeviceInfo.isAutomotive()
-                && getAutomotiveToolbarImplementation()
-                        == AutomotiveToolbarImplementation.WITH_TOOLBAR_VIEW &&
-                VivaldiUtils.isAutomotiveToolbarEnabled()) { // Vivaldi
-            super.setContentView(AutomotiveUtils.getAutomotiveLayoutWithBackButtonToolbar(this));
-            setAutomotiveToolbarBackButtonAction();
-            LinearLayout linearLayout = findViewById(R.id.automotive_base_linear_layout);
+        boolean showToolbarOnAutomotive = isAutomotiveWithToolbarView();
+        if (showToolbarOnAutomotive) {
+            View automotiveLayout = inflateAutomotiveToolbarLayout();
+            LinearLayout linearLayout =
+                    automotiveLayout.findViewById(R.id.automotive_base_linear_layout);
             linearLayout.addView(view, LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
-        } else if (wrapContentWithEdgeToEdgeLayout()) {
-            super.setContentView(ensureEdgeToEdgeLayoutCoordinator().wrapContentView(view));
-        } else {
-            super.setContentView(view);
+            view = automotiveLayout;
         }
+
+        if (wrapContentWithEdgeToEdgeLayout()) {
+            view = ensureEdgeToEdgeLayoutCoordinator().wrapContentView(view);
+        }
+        super.setContentView(view);
+
+        if (showToolbarOnAutomotive) setAutomotiveToolbarBackButtonAction();
     }
 
     @Override
     public void setContentView(View view, ViewGroup.LayoutParams params) {
-        if (DeviceInfo.isAutomotive()
-                && getAutomotiveToolbarImplementation()
-                        == AutomotiveToolbarImplementation.WITH_TOOLBAR_VIEW &&
-                VivaldiUtils.isAutomotiveToolbarEnabled()) { // Vivaldi
-            super.setContentView(AutomotiveUtils.getAutomotiveLayoutWithBackButtonToolbar(this));
-            setAutomotiveToolbarBackButtonAction();
-            LinearLayout linearLayout = findViewById(R.id.automotive_base_linear_layout);
+        boolean showToolbarOnAutomotive = isAutomotiveWithToolbarView();
+        if (showToolbarOnAutomotive) {
+            View automotiveLayout = inflateAutomotiveToolbarLayout();
+            LinearLayout linearLayout =
+                    automotiveLayout.findViewById(R.id.automotive_base_linear_layout);
             linearLayout.setLayoutParams(params);
             linearLayout.addView(view, LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
-        } else if (wrapContentWithEdgeToEdgeLayout()) {
-            super.setContentView(ensureEdgeToEdgeLayoutCoordinator().wrapContentView(view, params));
-        } else {
-            super.setContentView(view, params);
+            view = automotiveLayout;
         }
+
+        if (wrapContentWithEdgeToEdgeLayout()) {
+            view = ensureEdgeToEdgeLayoutCoordinator().wrapContentView(view, params);
+        }
+        super.setContentView(view, params);
+
+        if (showToolbarOnAutomotive) setAutomotiveToolbarBackButtonAction();
     }
 
     @Override
     public void addContentView(View view, ViewGroup.LayoutParams params) {
-        if (DeviceInfo.isAutomotive()
-                && params.width == MATCH_PARENT
-                && params.height == MATCH_PARENT) {
-            ViewGroup automotiveLayout =
-                    (ViewGroup)
-                            getLayoutInflater()
-                                    .inflate(
-                                            AutomotiveUtils
-                                                    .getAutomotiveLayoutWithBackButtonToolbar(this),
-                                            null);
-            super.addContentView(
-                    automotiveLayout, new LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
-            setAutomotiveToolbarBackButtonAction();
+        boolean showToolbarOnAutomotive =
+                DeviceInfo.isAutomotive()
+                        && params.width == MATCH_PARENT
+                        && params.height == MATCH_PARENT;
+
+        if (showToolbarOnAutomotive) {
+            ViewGroup automotiveLayout = (ViewGroup) inflateAutomotiveToolbarLayout();
             automotiveLayout.addView(view, params);
-        } else if (wrapContentWithEdgeToEdgeLayout()) {
+            view = automotiveLayout;
+            params = new LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT);
+        }
+
+        if (wrapContentWithEdgeToEdgeLayout()) {
             super.setContentView(ensureEdgeToEdgeLayoutCoordinator().wrapContentView(view, params));
         } else {
             super.addContentView(view, params);
         }
+
+        if (showToolbarOnAutomotive) setAutomotiveToolbarBackButtonAction();
+    }
+
+    private boolean isAutomotiveWithToolbarView() {
+        return DeviceInfo.isAutomotive()
+                && VivaldiUtils.isAutomotiveToolbarEnabled() // Vivaldi
+                && getAutomotiveToolbarImplementation()
+                        == AutomotiveToolbarImplementation.WITH_TOOLBAR_VIEW;
+    }
+
+    private View inflateAutomotiveToolbarLayout() {
+        return getLayoutInflater()
+                .inflate(AutomotiveUtils.getAutomotiveLayoutWithBackButtonToolbar(this), null);
     }
 
     protected int getAutomotiveToolbarImplementation() {
@@ -978,7 +974,8 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
         return new InsetObserver(
                 new ImmutableWeakReference<>(getWindow().getDecorView().getRootView()),
                 new ImmutableWeakReference<>(this),
-                ChromeFeatureList.sAccountForSuppressedKeyboardInsets.isEnabled(),
+                ChromeFeatureList.isEnabled(
+                        ChromeFeatureList.ACCOUNT_FOR_SUPPRESSED_KEYBOARD_INSETS),
                 ChromeFeatureList.sEdgeToEdgeExtraLogs.isEnabled());
     }
 
@@ -986,9 +983,7 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
         Toolbar backButtonToolbarForAutomotive = findViewById(R.id.back_button_toolbar);
         if (backButtonToolbarForAutomotive != null) {
             backButtonToolbarForAutomotive.setNavigationOnClickListener(
-                    backButtonClick -> {
-                        getOnBackPressedDispatcher().onBackPressed();
-                    });
+                    _ -> getOnBackPressedDispatcher().onBackPressed());
         }
         AutomotiveBackButtonToolbarCoordinator.hideBackButtonToolbar(this);
     }
@@ -998,35 +993,21 @@ public class ChromeBaseAppCompatActivity extends AppCompatActivity
         return true;
     }
 
-    /** Applies dynamic colors or a selected color theme generated using DynamicColors API. */
-    private void applyDynamicColors() {
+    /**
+     * Applies a selected color theme generated using DynamicColors API if exists.
+     *
+     * @return whether a color theme has been applied.
+     */
+    protected boolean maybeApplyCustomizedColors() {
         @ColorInt
         Integer primaryColor =
                 NtpCustomizationUtils.getPrimaryColorFromCustomizedThemeColor(
                         this, /* checkDailyRefresh= */ true);
         if (primaryColor != null) {
             NtpCustomizationUtils.applyDynamicColorToActivity(this, primaryColor);
-        } else {
-            DynamicColors.applyToActivityIfAvailable(this);
+            return true;
         }
-    }
-
-    // Recursively sets the classloader on the given bundle and all nested bundles.
-    // Note: Iterating through a bundle can cause early unmarshalling, which can have side
-    // effects on framework-redirected data like intents (see crbug.com/527604007).
-    // It is safer to only call this on targeted nested bundles (like "android:support:fragments").
-    private static void setRecursiveClassLoader(Bundle bundle, ClassLoader classLoader) {
-        bundle.setClassLoader(classLoader);
-        for (String key : bundle.keySet()) {
-            try {
-                Object value = bundle.get(key);
-                if (value instanceof Bundle) {
-                    setRecursiveClassLoader((Bundle) value, classLoader);
-                }
-            } catch (Exception e) {
-                // Ignore any unmarshalling errors for unknown types.
-            }
-        }
+        return false;
     }
 
     // Vivaldi OEM (Lynk&Co)

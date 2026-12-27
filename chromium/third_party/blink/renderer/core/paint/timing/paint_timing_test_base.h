@@ -7,12 +7,15 @@
 
 #include "base/time/time.h"
 #include "third_party/blink/public/strings/grit/blink_strings.h"
+#include "third_party/blink/renderer/core/html/html_image_element.h"
 #include "third_party/blink/renderer/core/loader/resource/image_resource_content.h"
 #include "third_party/blink/renderer/core/paint/timing/mock_paint_timing_callback_manager.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing.h"
+#include "third_party/blink/renderer/core/paint/timing/paint_timing_client.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing_detector.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing_record.h"
 #include "third_party/blink/renderer/core/scroll/scroll_types.h"
+#include "third_party/blink/renderer/core/svg/svg_image_element.h"
 #include "third_party/blink/renderer/core/testing/core_unit_test_helper.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
@@ -21,6 +24,23 @@
 #include "third_party/skia/include/core/SkSurface.h"
 
 namespace blink {
+
+#define SIMPLE_IMAGE       \
+  "data:image/gif;base64," \
+  "R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
+
+#define LARGE_IMAGE                                                            \
+  "data:image/gif;base64,"                                                     \
+  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABHNCSVQICAgIfAhkiAAAAAlwSF" \
+  "lzAAAN1wAADdcBQiibeAAAAb5JREFUOMulkr1KA0EQgGdvTwwnYmER0gQsrFKmSy+pLESw9Qm0" \
+  "F/ICNnba+h6iEOuAEWslKJKTOyJJvIT72d1xZuOFC0giOLA77O7Mt/PnNptN+I+49Xr9GhH3f3" \
+  "mb0v1ht9vtLAUYYw5ItkgDL3KyD8PhcLvdbl/WarXT3DjLMnAcR/f7/YfxeKwtgC5RKQVhGILW" \
+  "eg4hQ6hUKjWyucmhLFEUuWR3QYBWAZABQ9i5CCmXy16pVALP80BKaaG+70MQBLvzFMjRKKXh8j" \
+  "6FSYKF7ITdEWLa4/ktokN74wiqjSMpnVcbQZqmEJHz+ckeCPFjWKwULpyspAqhdXVXdcnZcPjs" \
+  "Ign+2BsVA8jVYuWlgJ3yBj0icgq2uoK+lg4t+ZvLomSKamSQ4AI5BcMADtMhyNoSgNIISUaFNt" \
+  "wlazcDcBc4gjjVwCWid2usCWroYEhnaqbzFJLUzAHIXRDChXCcQP8zhkSZ5eNLgHAUzwDcRu4C" \
+  "oIRn/wsGUQIIy4Vr9TH6SYFCNzw4nALn5627K4vIttOUOwfa5YnrDYzt/9OLv9I5l8kk5hZ3XL" \
+  "O20b7tbR7zHLy/BX8G0IeBEM7ZN1NGIaFUaKLgAAAAAElFTkSuQmCC"
 
 // Mock platform support to provide localized string resources (such as button
 // labels) during tests so shadow DOM form controls (e.g. <input type="file">)
@@ -34,6 +54,56 @@ class PaintTimingTestingPlatformSupport : public TestingPlatformSupport {
     }
     return TestingPlatformSupport::QueryLocalizedString(message_id);
   }
+};
+
+// A `PaintTimingClient` that tracks the number of `PaintTimingRecord`s waiting
+// for presentation time by observing paint and presentation for each record.
+class PendingPaintTimingRecordObserverClient
+    : public GarbageCollected<PendingPaintTimingRecordObserverClient>,
+      public PaintTimingClient {
+ public:
+  void Trace(Visitor* visitor) const override {
+    visitor->Trace(pending_text_records_);
+    visitor->Trace(pending_image_records_);
+  }
+
+  void OnElementLastContentfulPaint(TextRecord* record,
+                                    bool was_previously_presented) override {
+    // Only track records that are needed by some other client. This works
+    // because this observer is added after the default clients, specifically
+    // LCP for these tests.
+    if (record->IsNeededForPaintTiming()) {
+      pending_text_records_.insert(record);
+    }
+  }
+
+  void OnElementLastContentfulPaint(ImageRecord* record) override {
+    // Only track records that are needed by some other client. This works
+    // because this observer is added after the default clients, specifically
+    // LCP for these tests.
+    if (record->IsNeededForPaintTiming()) {
+      pending_image_records_.insert(record);
+    }
+  }
+
+  void OnFramePresented(const HeapVector<Member<ImageRecord>>& image_records,
+                        const HeapVector<Member<TextRecord>>& text_records,
+                        const HeapVector<Member<ElementTimingInfo>>&,
+                        const DOMPaintTimingInfo&) override {
+    for (TextRecord* record : text_records) {
+      pending_text_records_.erase(record);
+    }
+    for (ImageRecord* record : image_records) {
+      pending_image_records_.erase(record);
+    }
+  }
+
+  wtf_size_t PendingTextRecordsSize() { return pending_text_records_.size(); }
+  wtf_size_t PendingImageRecordsSize() { return pending_image_records_.size(); }
+
+ private:
+  HeapHashSet<Member<TextRecord>> pending_text_records_;
+  HeapHashSet<Member<ImageRecord>> pending_image_records_;
 };
 
 class PaintTimingTestBase : public RenderingTest {
@@ -126,7 +196,8 @@ class PaintTimingTestBase : public RenderingTest {
 
   void SimulatePresentationTime() {
     AdvanceClock(kQuantumOfTime);
-    mock_callback_manager_->InvokeCallbacksForOneAnimationFrame(NowTicks());
+    mock_callback_manager_->OnAnimationFramePresented(NowTicks());
+    mock_callback_manager_->InvokeCallbacksForNextAnimationFrame();
   }
 
   void SimulateRenderingAndPresentationTime() {
@@ -134,9 +205,23 @@ class PaintTimingTestBase : public RenderingTest {
     SimulatePresentationTime();
   }
 
+  // Returns the `MockPaintTimingCallbackManager` controlling presentation
+  // callbacks. Tests should not typically need this and should instead use
+  // `SimulateRendering` and `SimulatePresentationTime()`, but this can be used
+  // for advanced cases, e.g. simulating out-of-order presentation feedback.
+  MockPaintTimingCallbackManager* GetMockPaintTimingCallbackManager() {
+    return mock_callback_manager_.Get();
+  }
+
   void SimulatePassOfTime() { AdvanceClock(kQuantumOfTime); }
 
   base::TimeTicks NowTicks() { return base::TimeTicks::Now(); }
+
+  PaintTiming& GetPaintTiming() { return PaintTiming::From(GetDocument()); }
+
+  PaintTiming& GetChildFramePaintTiming() {
+    return PaintTiming::From(ChildDocument());
+  }
 
   PaintTimingDetector& GetPaintTimingDetector() {
     return PaintTimingDetector::From(GetDocument());
@@ -152,16 +237,58 @@ class PaintTimingTestBase : public RenderingTest {
     return scrollable_area->VisibleContentRect(kExcludeScrollbars);
   }
 
-  void SimulateScroll() {
-    GetPaintTimingDetector().NotifyScroll(mojom::blink::ScrollType::kUser);
+  void SimulateScroll(
+      mojom::blink::ScrollType type = mojom::blink::ScrollType::kUser) {
+    GetPaintTiming().NotifyScroll(type);
   }
 
   void SimulateKeyDown() {
-    GetPaintTimingDetector().NotifyInputEvent(WebInputEvent::Type::kKeyDown);
+    GetPaintTiming().NotifyInputEvent(WebInputEvent::Type::kKeyDown);
   }
 
   void SimulateKeyUp() {
-    GetPaintTimingDetector().NotifyInputEvent(WebInputEvent::Type::kKeyUp);
+    GetPaintTiming().NotifyInputEvent(WebInputEvent::Type::kKeyUp);
+  }
+
+  // Sets the image content the given `id`, which must be an `ImageElement` or
+  // `SVGImageElement`. Returns the corresponding `ImageResourceContent`.
+  ImageResourceContent* SetImageContent(
+      const char* id,
+      int width,
+      int height,
+      int bytes = 0,
+      ImageStatus status = ImageStatus::kLoaded) {
+    return SetImageContentImpl(GetElementById(id), width, height, bytes,
+                               status);
+  }
+
+  ImageResourceContent* SetChildFrameImageContent(
+      const char* id,
+      int width,
+      int height,
+      int bytes = 0,
+      ImageStatus status = ImageStatus::kLoaded) {
+    return SetImageContentImpl(ChildDocument().getElementById(AtomicString(id)),
+                               width, height, bytes, status);
+  }
+
+ private:
+  ImageResourceContent* SetImageContentImpl(
+      Element* element,
+      int width,
+      int height,
+      int bytes = 0,
+      ImageStatus status = ImageStatus::kLoaded) {
+    ImageResourceContent* content =
+        CreateImageForTest(width, height, bytes, status);
+    if (auto* image = DynamicTo<HTMLImageElement>(element)) {
+      image->SetImageForTest(content);
+    } else if (auto* svg_image = DynamicTo<SVGImageElement>(element)) {
+      svg_image->SetImageForTest(content);
+    } else {
+      NOTREACHED();
+    }
+    return content;
   }
 
   ScopedTestingPlatformSupport<PaintTimingTestingPlatformSupport> platform_;

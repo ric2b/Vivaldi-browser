@@ -54,6 +54,7 @@ export interface ExtensionsDetailViewElement {
     extensionsActivityLogLink: HTMLElement,
     extensionsOptions: CrLinkRowElement,
     parentDisabledPermissionsToolTip: CrTooltipIconElement,
+    rateLink: CrLinkRowElement,
     safetyCheckWarningContainer: HTMLElement,
     source: HTMLElement,
   };
@@ -419,6 +420,14 @@ export class ExtensionsDetailViewElement extends
 
   protected onViewInStoreClick_() {
     this.delegate.openUrl(this.data.webStoreUrl);
+  }
+
+  protected showOpenReviewPageLink_(): boolean {
+    return this.data.canShowReviewPrompt;
+  }
+
+  protected onOpenReviewPageClick_() {
+    this.delegate.openReviewPage(this.data.id);
   }
 
   protected computeDependentEntry_(

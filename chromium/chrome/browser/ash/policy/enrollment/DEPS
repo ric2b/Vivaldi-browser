@@ -17,17 +17,19 @@ include_rules = [
   "+chrome/browser/ash/login",
   "+chrome/browser/ash/ownership",
   "+chrome/browser/ash/policy/core",
-  "+chrome/browser/ash/policy/dev_mode",
   "+chrome/browser/ash/policy/server_backed_state",
   "+chrome/browser/ash/settings",
-  "+chrome/browser/browser_process.h",
-  "+chrome/browser/browser_process_platform_part.h",
   "+chrome/browser/enterprise/util",
   "+chrome/browser/net",
   "+chrome/browser/policy",
-  "+chrome/browser/prefs",
   "+chrome/browser/profiles",
   "+chrome/browser/ui/ash/login",
-  "+chrome/common/chrome_content_client.h",
   "+chrome/test/base",
 ]
+
+specific_include_rules = {
+  ".*unittest\\.cc": [
+    "+chrome/browser/browser_process.h",
+    "+chrome/browser/prefs",
+  ],
+}

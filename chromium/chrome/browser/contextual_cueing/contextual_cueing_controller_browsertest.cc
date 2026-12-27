@@ -11,10 +11,10 @@
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/contextual_cueing/contextual_cueing_enums.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_service.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_service_factory.h"
 #include "chrome/browser/contextual_cueing/features.h"
@@ -22,23 +22,29 @@
 #include "chrome/browser/contextual_cueing/test_cue_target.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/optimization_guide/browser_test_util.h"
+#include "chrome/browser/optimization_guide/mock_optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
 #include "chrome/browser/private_insights/private_insights_service_factory.h"
 #include "chrome/browser/signin/signin_browser_test_base.h"
 #include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/hats/hats_service_factory.h"
+#include "chrome/browser/ui/hats/mock_hats_service.h"
+#include "chrome/browser/ui/hats/survey_config.h"
 #include "chrome/browser/ui/page_action/page_action_controller.h"
 #include "chrome/browser/ui/page_action/page_action_model.h"
 #include "chrome/browser/ui/page_action/page_action_model_observer.h"
 #include "chrome/browser/ui/page_action/page_action_observer.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
-#include "chrome/browser/ui/side_panel/side_panel_ui_provider.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
@@ -46,26 +52,30 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/user_education/mock_browser_user_education_interface.h"
+#include "components/contextual_cueing/contextual_cueing_enums.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/confirm_infobar_delegate.h"
 #include "components/infobars/core/infobar.h"
-#include "components/metrics/private_metrics/private_insights/events/contextual_cue_log_event.pb.h"
-#include "components/metrics/private_metrics/private_insights/private_insights_features.h"
-#include "components/metrics/private_metrics/private_insights/private_insights_service.h"
 #include "components/optimization_guide/core/feature_registry/feature_registration.h"
 #include "components/optimization_guide/core/model_execution/model_execution_prefs.h"
 #include "components/optimization_guide/core/optimization_guide_prefs.h"
 #include "components/optimization_guide/proto/features/contextual_cueing.pb.h"
 #include "components/prefs/pref_service.h"
+#include "components/private_insights/events/contextual_cue_log_event.pb.h"
+#include "components/private_insights/private_insights_features.h"
+#include "components/private_insights/private_insights_service.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/signin/public/identity_manager/account_capabilities_test_mutator.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/sync/test/test_sync_service.h"
 #include "components/ukm/test_ukm_recorder.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_navigation_observer.h"
 #include "services/metrics/public/cpp/metrics_utils.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -129,7 +139,7 @@ class ContextualCueingControllerBrowserTestBase : public SigninBrowserTestBase,
   void SetUpOnMainThread() override {
     SigninBrowserTestBase::SetUpOnMainThread();
 
-    browser()->tab_strip_model()->AddObserver(this);
+    browser()->GetTabStripModel()->AddObserver(this);
 
     RegisterTestCueTargetForTab(browser()->GetActiveTabInterface());
 
@@ -153,7 +163,7 @@ class ContextualCueingControllerBrowserTestBase : public SigninBrowserTestBase,
   }
 
   void TearDownOnMainThread() override {
-    browser()->tab_strip_model()->RemoveObserver(this);
+    browser()->GetTabStripModel()->RemoveObserver(this);
     SigninBrowserTestBase::TearDownOnMainThread();
   }
 
@@ -233,7 +243,7 @@ class ContextualCueingControllerBrowserTestBase : public SigninBrowserTestBase,
   void SimulateFilterPassed(
       const GURL& url = GURL("https://www.activetab.com/abc")) {
     content::WebContents* active_web_contents =
-        browser()->tab_strip_model()->GetActiveWebContents();
+        browser()->GetTabStripModel()->GetActiveWebContents();
     ASSERT_TRUE(active_web_contents);
     contextual_cueing_controller()->OnPageContentAnnotated(
         page_content_annotations::HistoryVisit(
@@ -268,12 +278,6 @@ class ContextualCueingControllerBrowserTestBase : public SigninBrowserTestBase,
             browser()->GetProfile()));
   }
 
- private:
-  syncer::TestSyncService* GetTestSyncService() {
-    return static_cast<syncer::TestSyncService*>(
-        SyncServiceFactory::GetForProfile(browser()->GetProfile()));
-  }
-
   void OnWillCreateBrowserContextServices(
       content::BrowserContext* context) override {
     SigninBrowserTestBase::OnWillCreateBrowserContextServices(context);
@@ -282,6 +286,12 @@ class ContextualCueingControllerBrowserTestBase : public SigninBrowserTestBase,
     private_insights::PrivateInsightsServiceFactory::GetInstance()
         ->SetTestingFactory(
             context, base::BindRepeating(&CreateMockPrivateInsightsService));
+  }
+
+ private:
+  syncer::TestSyncService* GetTestSyncService() {
+    return static_cast<syncer::TestSyncService*>(
+        SyncServiceFactory::GetForProfile(browser()->GetProfile()));
   }
 
   ui::UserDataFactory::ScopedOverride user_ed_override_;
@@ -338,7 +348,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerTabListNeverTest,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
 
   content::WebContents* background_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(0);
+      browser()->GetTabStripModel()->GetWebContentsAt(0);
   SessionID background_tab_id =
       sessions::SessionTabHelper::IdForTab(background_contents);
 
@@ -447,12 +457,12 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerTabListOnlyIfMultipleTest,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
 
   content::WebContents* background_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(0);
+      browser()->GetTabStripModel()->GetWebContentsAt(0);
   SessionID background_tab_id =
       sessions::SessionTabHelper::IdForTab(background_contents);
 
   content::WebContents* active_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   SessionID active_tab_id =
       sessions::SessionTabHelper::IdForTab(active_contents);
 
@@ -525,12 +535,12 @@ IN_PROC_BROWSER_TEST_F(
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
 
   content::WebContents* background_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(0);
+      browser()->GetTabStripModel()->GetWebContentsAt(0);
   SessionID background_tab_id =
       sessions::SessionTabHelper::IdForTab(background_contents);
 
   content::WebContents* active_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   SessionID active_tab_id =
       sessions::SessionTabHelper::IdForTab(active_contents);
 
@@ -566,7 +576,7 @@ IN_PROC_BROWSER_TEST_F(
   }));
 
   // Close the background tab.
-  browser()->tab_strip_model()->CloseWebContentsAt(
+  browser()->GetTabStripModel()->CloseWebContentsAt(
       0, TabCloseTypes::CLOSE_USER_GESTURE);
 
   // The contextual cue anchored message should not be shown on the active tab.
@@ -587,12 +597,12 @@ IN_PROC_BROWSER_TEST_F(
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
 
   content::WebContents* background_contents =
-      browser()->tab_strip_model()->GetWebContentsAt(0);
+      browser()->GetTabStripModel()->GetWebContentsAt(0);
   SessionID background_tab_id =
       sessions::SessionTabHelper::IdForTab(background_contents);
 
   content::WebContents* active_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   SessionID active_tab_id =
       sessions::SessionTabHelper::IdForTab(active_contents);
 
@@ -628,12 +638,12 @@ IN_PROC_BROWSER_TEST_F(
   }));
 
   // Activate the background tab and have it navigate to a new URL.
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
                                            GURL("https://www.othertab.com/2")));
 
   // Activate the original foreground tab.
-  browser()->tab_strip_model()->ActivateTabAt(1);
+  browser()->GetTabStripModel()->ActivateTabAt(1);
 
   // The contextual cue anchored message should not be shown on the active tab.
   ASSERT_TRUE(base::test::RunUntil([&]() {
@@ -683,7 +693,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   ukm::TestAutoSetUkmRecorder ukm_recorder;
 
   content::WebContents* active_web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(active_web_contents);
   cue_target()->page_eligible = false;
   contextual_cueing_controller()->OnPageContentAnnotated(
@@ -721,7 +731,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   SeedExecutionResult(std::move(result));
 
   content::WebContents* active_web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(active_web_contents);
   contextual_cueing_controller()->OnPageContentAnnotated(
       page_content_annotations::HistoryVisit(
@@ -779,7 +789,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   cue->set_suggested_cuj("TestCUJ");
 
   content::WebContents* active_web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(active_web_contents);
 
   // Add a valid tab to the response.
@@ -1040,6 +1050,89 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest, ShowCueAndClick) {
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       ShowCueAndClick_DoesNotHideIfIsPersistent) {
+#if BUILDFLAG(IS_ANDROID)
+  GTEST_SKIP()
+      << "Contextual cueing anchored message not implemented for Android";
+#endif
+
+  ASSERT_FALSE(cue_target()->HasClickData());
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  page_actions::PageActionController* page_action_controller =
+      GetPageActionController();
+  CHECK(page_action_controller);
+  page_actions::PageActionObserver observer(kActionAnchoredContextualCue);
+  observer.RegisterAsPageActionObserver(*page_action_controller);
+
+  cue_target()->is_persistent = true;
+
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  // Expect Shown event.
+  EXPECT_CALL(*GetMockPrivateInsightsService(),
+              LogContextualCueEvent(testing::Property(
+                  &private_insights::events::ContextualCueLogEvent::event_type,
+                  private_insights::events::ContextualCueLogEvent::SHOWN)))
+      .Times(1);
+
+  SeedExecutionResult(MakeCompleteResponse());
+  SimulateFilterPassed();
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+  VerifyProactiveCueDecision(ukm_recorder, ContextualCueingDecision::kSuccess);
+
+  auto* action =
+      actions::ActionManager::Get().FindAction(kActionAnchoredContextualCue);
+  ASSERT_TRUE(action);
+
+  // Initially, the contextual cue anchored message is shown on the screen.
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return observer.GetCurrentPageActionState().anchored_message_showing;
+  }));
+
+  // Expect Clicked event.
+  EXPECT_CALL(
+      *GetMockPrivateInsightsService(),
+      LogContextualCueEvent(testing::AllOf(
+          testing::Property(
+              &private_insights::events::ContextualCueLogEvent::event_type,
+              private_insights::events::ContextualCueLogEvent::CLICKED),
+          testing::Property(
+              &private_insights::events::ContextualCueLogEvent::cue_context,
+              testing::ResultOf(
+                  [](const auto& ctx) { return ctx.active_page().url(); },
+                  testing::Eq("https://www.activetab.com/abc"))))))
+      .Times(1);
+
+  action->InvokeAction();
+
+  ASSERT_TRUE(cue_target()->HasClickData());
+  EXPECT_EQ("Prompt",
+            std::get<GlicCueActionData>(cue_target()->click_data).prompt);
+
+  // The cue should still be showing.
+  base::RunLoop run_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, run_loop.QuitClosure(), base::Milliseconds(200));
+  run_loop.Run();
+
+  EXPECT_TRUE(observer.GetCurrentPageActionState().showing);
+
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.CueInteraction",
+                                      ContextualCueingInteraction::kCueClicked,
+                                      1);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
                        ShowCueAndClickAsIcon) {
 #if BUILDFLAG(IS_ANDROID)
   GTEST_SKIP()
@@ -1234,31 +1327,174 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
     return state_observer.GetCurrentPageActionState().anchored_message_showing;
   }));
 
-  // 7. Click again while anchored message is shown to invoke the cue and hide it.
+  // 7. Click again while anchored message is shown to invoke the cue and hide
+  // it.
   action->InvokeAction();
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return !state_observer.GetCurrentPageActionState().showing;
-  }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !state_observer.GetCurrentPageActionState().showing; }));
   EXPECT_EQ(tooltip_observer.tooltip_, u"");
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
-                       NoLongerActiveTabAfterResponse) {
+class ContextualCueingControllerMockOptGuideBrowserTest
+    : public ContextualCueingControllerBrowserTest {
+ public:
+  void OnWillCreateBrowserContextServices(
+      content::BrowserContext* context) override {
+    ContextualCueingControllerBrowserTest::OnWillCreateBrowserContextServices(
+        context);
+    OptimizationGuideKeyedServiceFactory::GetInstance()->SetTestingFactory(
+        context, base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+          return std::make_unique<
+              testing::NiceMock<MockOptimizationGuideKeyedService>>();
+        }));
+  }
+
+  MockOptimizationGuideKeyedService* mock_opt_guide() {
+    return static_cast<MockOptimizationGuideKeyedService*>(
+        OptimizationGuideKeyedServiceFactory::GetForProfile(
+            browser()->GetProfile()));
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMockOptGuideBrowserTest,
+                       InactiveTabShowsQuietCueAfterModelExecution) {
+#if BUILDFLAG(IS_ANDROID)
+  GTEST_SKIP()
+      << "Contextual cueing anchored message not implemented for Android";
+#else
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
       browser(), GURL("https://www.activetab.com/abc"),
       WindowOpenDisposition::NEW_FOREGROUND_TAB,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
 
+  tabs::TabInterface* tab_1 = browser()->GetActiveTabInterface();
+  page_actions::PageActionController* tab_1_page_action_controller =
+      tab_1->GetTabFeatures()->page_action_controller();
+  CHECK(tab_1_page_action_controller);
+
+  class TestObserver : public page_actions::PageActionModelObserver {
+   public:
+    void OnPageActionModelChanged(
+        const page_actions::PageActionModelInterface& model) override {
+      visible_ = model.GetVisible();
+      anchored_message_showing_ = model.ShouldShowAnchoredMessage();
+    }
+    bool visible_ = false;
+    bool anchored_message_showing_ = false;
+  };
+
+  TestObserver observer;
+  base::ScopedObservation<page_actions::PageActionModelInterface,
+                          page_actions::PageActionModelObserver>
+      observation(&observer);
+  tab_1_page_action_controller->AddObserver(kActionAnchoredContextualCue,
+                                            observation);
+
+  optimization_guide::OptimizationGuideModelExecutionResultCallback
+      saved_callback;
+  EXPECT_CALL(
+      *mock_opt_guide(),
+      ExecuteModel(
+          optimization_guide::ModelBasedCapabilityKey::kContextualCueing,
+          testing::_, testing::_, testing::_))
+      .WillOnce(
+          [&](optimization_guide::ModelBasedCapabilityKey feature,
+              const google::protobuf::MessageLite& request_metadata,
+              const optimization_guide::ModelExecutionOptions& options,
+              optimization_guide::OptimizationGuideModelExecutionResultCallback
+                  callback) { saved_callback = std::move(callback); });
+
   base::HistogramTester histogram_tester;
   ukm::TestAutoSetUkmRecorder ukm_recorder;
-  SeedExecutionResult(MakeCompleteResponse());
   SimulateFilterPassed();
+  ASSERT_TRUE(saved_callback);
 
   // Open new tab in foreground right away.
   ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
       browser(), GURL("https://www.example.com/abc"),
       WindowOpenDisposition::NEW_FOREGROUND_TAB,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  // Run the saved callback with the response while tab 1 is inactive.
+  auto response = MakeCompleteResponse();
+  optimization_guide::proto::Any response_any;
+  response.SerializeToString(response_any.mutable_value());
+  response_any.set_type_url(
+      base::StrCat({"type.googleapis.com/", response.GetTypeName()}));
+  std::move(saved_callback)
+      .Run(optimization_guide::OptimizationGuideModelExecutionResult(
+               response_any, /*execution_info=*/nullptr),
+           nullptr);
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+  VerifyProactiveCueDecision(ukm_recorder, ContextualCueingDecision::kSuccess);
+
+  // Switch back to Tab 1.
+  browser()->GetTabStripModel()->ActivateTabAt(
+      browser()->GetTabStripModel()->GetIndexOfTab(tab_1));
+
+  // Once Tab 1 is active, the suggestion chip should be visible quietly without
+  // showing the anchored message bubble.
+  EXPECT_TRUE(observer.visible_);
+  EXPECT_FALSE(observer.anchored_message_showing_);
+
+  // Click the suggestion chip to expand the anchored message.
+  auto* action =
+      actions::ActionManager::Get().FindAction(kActionAnchoredContextualCue);
+  ASSERT_TRUE(action);
+  action->InvokeAction();
+
+  EXPECT_TRUE(observer.visible_);
+  EXPECT_TRUE(observer.anchored_message_showing_);
+#endif
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMockOptGuideBrowserTest,
+                       TabNavigatedAwayAfterModelExecution) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  optimization_guide::OptimizationGuideModelExecutionResultCallback
+      saved_callback;
+  EXPECT_CALL(
+      *mock_opt_guide(),
+      ExecuteModel(
+          optimization_guide::ModelBasedCapabilityKey::kContextualCueing,
+          testing::_, testing::_, testing::_))
+      .WillOnce(
+          [&](optimization_guide::ModelBasedCapabilityKey feature,
+              const google::protobuf::MessageLite& request_metadata,
+              const optimization_guide::ModelExecutionOptions& options,
+              optimization_guide::OptimizationGuideModelExecutionResultCallback
+                  callback) { saved_callback = std::move(callback); });
+
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  SimulateFilterPassed();
+  ASSERT_TRUE(saved_callback);
+
+  // Navigate the tab away to a different URL before model execution response
+  // arrives.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("https://www.example.com/def")));
+
+  // Run the saved callback with the response.
+  auto response = MakeCompleteResponse();
+  optimization_guide::proto::Any response_any;
+  response.SerializeToString(response_any.mutable_value());
+  response_any.set_type_url(
+      base::StrCat({"type.googleapis.com/", response.GetTypeName()}));
+  std::move(saved_callback)
+      .Run(optimization_guide::OptimizationGuideModelExecutionResult(
+               response_any, /*execution_info=*/nullptr),
+           nullptr);
 
   optimization_guide::RetryForHistogramUntilCountReached(
       &histogram_tester, "ContextualCueing.V2.Decision", 1);
@@ -1353,10 +1589,10 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   SeedExecutionResult(MakeCompleteResponse());
 
   // Put the active tab in split view.
-  browser()->tab_strip_model()->AddToNewSplit(
+  browser()->GetTabStripModel()->AddToNewSplit(
       {1}, split_tabs::SplitTabVisualData(),
       split_tabs::SplitTabCreatedSource::kToolbarButton);
-  ASSERT_TRUE(browser()->tab_strip_model()->GetActiveTab()->IsSplit());
+  ASSERT_TRUE(browser()->GetTabStripModel()->GetActiveTab()->IsSplit());
 
   SimulateFilterPassed();
 
@@ -1594,7 +1830,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   SeedExecutionResult(MakeCompleteResponse());
 
   // Open side panel.
-  auto* side_panel_ui = SidePanelUIProvider::From(browser());
+  auto* side_panel_ui = SidePanelUI::From(browser());
   ASSERT_TRUE(side_panel_ui);
   side_panel_ui->Show(SidePanelEntryId::kBookmarks);
   ASSERT_TRUE(base::test::RunUntil([&]() {
@@ -1650,7 +1886,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   }));
 
   // Open the side panel (we use Bookmarks here as a standard global entry).
-  auto* side_panel_ui = SidePanelUIProvider::From(browser());
+  auto* side_panel_ui = SidePanelUI::From(browser());
   ASSERT_TRUE(side_panel_ui);
   side_panel_ui->Show(SidePanelEntryId::kBookmarks);
 
@@ -1658,6 +1894,58 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   // and hid the contextual cue dynamically.
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return !observer.GetCurrentPageActionState().showing; }));
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       CueDoesNotHideWhenSidePanelOpenedIfIsPersistent) {
+#if BUILDFLAG(IS_ANDROID)
+  GTEST_SKIP()
+      << "Contextual cueing anchored message not implemented for Android";
+#endif
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  cue_target()->is_persistent = true;
+
+  page_actions::PageActionController* page_action_controller =
+      GetPageActionController();
+  CHECK(page_action_controller);
+  page_actions::PageActionObserver observer(kActionAnchoredContextualCue);
+  observer.RegisterAsPageActionObserver(*page_action_controller);
+
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  SeedExecutionResult(MakeCompleteResponse());
+  SimulateFilterPassed();
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+  VerifyProactiveCueDecision(ukm_recorder, ContextualCueingDecision::kSuccess);
+
+  // Initially, the contextual cue anchored message is shown on the screen.
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return observer.GetCurrentPageActionState().anchored_message_showing;
+  }));
+
+  // Open the side panel (we use Bookmarks here as a standard global entry).
+  auto* side_panel_ui = SidePanelUI::From(browser());
+  ASSERT_TRUE(side_panel_ui);
+  side_panel_ui->Show(SidePanelEntryId::kBookmarks);
+
+  // Verify that the cue remains showing.
+  // Wait a short duration to ensure it doesn't get hidden.
+  base::RunLoop run_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, run_loop.QuitClosure(), base::Milliseconds(200));
+  run_loop.Run();
+
+  EXPECT_TRUE(observer.GetCurrentPageActionState().showing);
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
@@ -1673,7 +1961,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
 
   // Add an infobar to the active tab.
   content::WebContents* web_contents =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   auto* infobar_manager =
       infobars::ContentInfoBarManager::FromWebContents(web_contents);
   infobar_manager->AddInfoBar(
@@ -1822,7 +2110,7 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   // Perform a back/forward (history) navigation using the back button.
   chrome::GoBack(browser(), WindowOpenDisposition::CURRENT_TAB);
   content::WaitForLoadStop(
-      browser()->tab_strip_model()->GetActiveWebContents());
+      browser()->GetTabStripModel()->GetActiveWebContents());
 
   // Verify that the cue is hidden.
   ASSERT_TRUE(base::test::RunUntil(
@@ -1898,9 +2186,16 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
   action->InvokeAction();
 
   // 7. Verify that the interaction was logged with the hashed CUJ!
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.CueInteraction",
+                                      ContextualCueingInteraction::kCueClicked,
+                                      1);
   histogram_tester.ExpectUniqueSample(
       "ContextualCueing.V2.CueInteraction.Clicked",
       base::HashMetricName("test_cuj_string"), 1);
+  histogram_tester.ExpectTotalCount("ContextualCueing.V2.CueShown.PageType.Pdf",
+                                    0);
+  histogram_tester.ExpectTotalCount(
+      "ContextualCueing.V2.CueInteraction.PageType.Pdf", 0);
 
   // Verify UKM metric.
   auto entries = ukm_recorder.GetEntriesByName(
@@ -1912,6 +2207,89 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
       ukm::builders::ContextualCueing_CueInteraction::
           kProactiveCueInteractionName,
       static_cast<int64_t>(ContextualCueingInteraction::kCueClicked));
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       RecordsCueInteractionOnPdfPage) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL pdf_url = embedded_test_server()->GetURL("/pdf/test.pdf");
+
+  // 1. Navigate to a PDF document URL.
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), pdf_url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  base::HistogramTester histogram_tester;
+
+  // 2. Mock the server response and inject a fake CUJ string.
+  auto response = MakeCompleteResponse();
+  response.mutable_contextual_cues(0)->set_suggested_cuj("pdf_cuj_string");
+  SeedExecutionResult(std::move(response));
+
+  // 3. Trigger the cue execution flow.
+  SimulateFilterPassed(pdf_url);
+
+  // 4. Wait for the flow to successfully finish.
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+
+  // 5. Confirm flow was completed successfully. There is a sample recorded to
+  // both the general and PDF-specific "CueShown" metric.
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.CueShown",
+                                      base::HashMetricName("pdf_cuj_string"),
+                                      1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.CueShown.PageType.Pdf",
+      base::HashMetricName("pdf_cuj_string"), 1);
+
+  // 6. Simulate user clicking the cue.
+  auto* action =
+      actions::ActionManager::Get().FindAction(kActionAnchoredContextualCue);
+  ASSERT_TRUE(action);
+  action->InvokeAction();
+
+  // 7. Verify that the interaction was logged to both the general and
+  // PDF-specific "CueInteraction" metric.
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.CueInteraction",
+                                      ContextualCueingInteraction::kCueClicked,
+                                      1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.CueInteraction.PageType.Pdf",
+      ContextualCueingInteraction::kCueClicked, 1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.CueInteraction.Clicked",
+      base::HashMetricName("pdf_cuj_string"), 1);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       RecordsFallbackToTargetNameWhenCUJEmpty) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  base::HistogramTester histogram_tester;
+
+  auto response = MakeCompleteResponse();
+  response.mutable_contextual_cues(0)->clear_suggested_cuj();
+  SeedExecutionResult(std::move(response));
+
+  SimulateFilterPassed();
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.ShownCueCUJ",
+      base::HashMetricName(GetName(CueTargetType::kGlic)), 1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.CueShown",
+      base::HashMetricName(GetName(CueTargetType::kGlic)), 1);
 }
 
 class ContextualCueingControllerBrowserTestWithAgeRestriction
@@ -2010,10 +2388,10 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerShowInSplitViewBrowserTest,
   SeedExecutionResult(MakeCompleteResponse());
 
   // Put the active tab in split view.
-  browser()->tab_strip_model()->AddToNewSplit(
+  browser()->GetTabStripModel()->AddToNewSplit(
       {1}, split_tabs::SplitTabVisualData(),
       split_tabs::SplitTabCreatedSource::kToolbarButton);
-  ASSERT_TRUE(browser()->tab_strip_model()->GetActiveTab()->IsSplit());
+  ASSERT_TRUE(browser()->GetTabStripModel()->GetActiveTab()->IsSplit());
 
   SimulateFilterPassed();
 
@@ -2102,5 +2480,1016 @@ IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
           kProactiveCueInteractionName,
       static_cast<int64_t>(ContextualCueingInteraction::kCueEditPrompt));
 }
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       TabMovedToNewWindowMaintainsContextualCue) {
+#if BUILDFLAG(IS_ANDROID)
+  GTEST_SKIP()
+      << "Contextual cueing anchored message not implemented for Android";
+#endif
+
+  ASSERT_FALSE(cue_target()->HasClickData());
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  page_actions::PageActionController* first_controller =
+      GetPageActionController();
+  CHECK(first_controller);
+  page_actions::PageActionObserver first_observer(kActionAnchoredContextualCue);
+  first_observer.RegisterAsPageActionObserver(*first_controller);
+
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  SeedExecutionResult(MakeCompleteResponse());
+  SimulateFilterPassed();
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return first_observer.GetCurrentPageActionState().anchored_message_showing;
+  }));
+
+  // Create second browser and move the active tab to it.
+  BrowserWindowInterface* second_browser =
+      CreateBrowser(browser()->GetProfile());
+  std::unique_ptr<tabs::TabModel> detached_tab =
+      browser()->GetTabStripModel()->DetachTabAtForInsertion(/*index=*/1);
+  second_browser->GetTabStripModel()->InsertDetachedTabAt(
+      /*index=*/0, std::move(detached_tab), AddTabTypes::ADD_ACTIVE);
+
+  page_actions::PageActionController* second_controller =
+      second_browser->GetActiveTabInterface()
+          ->GetTabFeatures()
+          ->page_action_controller();
+  CHECK(second_controller);
+  page_actions::PageActionObserver second_observer(
+      kActionAnchoredContextualCue);
+  second_observer.RegisterAsPageActionObserver(*second_controller);
+
+  // The page action should still be showing on the tab in the second window.
+  EXPECT_TRUE(second_observer.GetCurrentPageActionState().showing);
+  EXPECT_FALSE(
+      second_observer.GetCurrentPageActionState().anchored_message_showing);
+
+  // Invoke the action on the second browser window. The first click opens the
+  // anchored message.
+  auto* action = actions::ActionManager::Get().FindAction(
+      kActionAnchoredContextualCue,
+      BrowserActions::From(second_browser)->root_action_item());
+  ASSERT_TRUE(action);
+  action->InvokeAction();
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return second_observer.GetCurrentPageActionState().anchored_message_showing;
+  }));
+
+  // Second click invokes the action.
+  action->InvokeAction();
+
+  TestCueTarget* second_cue_target =
+      static_cast<TestCueTarget*>(second_browser->GetActiveTabInterface()
+                                      ->GetTabFeatures()
+                                      ->contextual_cueing_controller()
+                                      ->GetTarget(CueTargetType::kGlic));
+  ASSERT_TRUE(second_cue_target);
+  ASSERT_TRUE(second_cue_target->HasClickData());
+  EXPECT_EQ("Prompt",
+            std::get<GlicCueActionData>(second_cue_target->click_data).prompt);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !second_observer.GetCurrentPageActionState().showing; }));
+}
+
+class ContextualCueingControllerMultiSourceBrowserTest
+    : public ContextualCueingControllerBrowserTestBase {
+ public:
+  void InitializeFeatureList() override {
+    scoped_feature_list_.InitWithFeaturesAndParameters(
+        {{kContextualCueingV2,
+          {{"ContextualCueingV2DiscardShoppingPdfs", "true"},
+           {"ContextualCueingV2TabListVisibility", "always"},
+           {"ContextualCueingV2EnablePrivateInsightsLogging", "true"}}},
+         {kContextualCueingV2MultiSource, {}},
+         {kContextualCueingV2AllowOverridingUcbScoring, {}}},
+        /*disabled_features=*/{kContextualCueingV2EnforceAgeRestriction});
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       HistorySyncOff_LocalGeneratorSucceeds) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  cue_target()->eligible = false;
+  auto test_source_target = std::make_unique<TestCueTarget>();
+  test_source_target->eligible = true;
+  test_source_target->generate_result =
+      MakeCompleteResponse().contextual_cues(0);
+  contextual_cueing_controller()->RegisterCueTarget(
+      CueTargetType::kTestSource, std::move(test_source_target));
+
+  EnableHistorySync(false);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("https://www.activetab.com/abc")));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+  VerifyProactiveCueDecision(ukm_recorder, ContextualCueingDecision::kSuccess);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       HistorySyncOff_ModelExecutionTargetBlocked) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  cue_target()->eligible = true;
+  cue_target()->generate_result = std::nullopt;
+  SeedExecutionResult(MakeCompleteResponse());
+
+  EnableHistorySync(false);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("https://www.activetab.com/abc")));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kHistorySyncOff,
+                                      1);
+  VerifyProactiveCueDecision(ukm_recorder,
+                             ContextualCueingDecision::kHistorySyncOff);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       Navigation_EvaluatesCuesWithEarlySignals) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  cue_target()->eligible = false;
+  auto test_source_target = std::make_unique<TestCueTarget>();
+  test_source_target->eligible = true;
+  test_source_target->generate_result =
+      MakeCompleteResponse().contextual_cues(0);
+  contextual_cueing_controller()->RegisterCueTarget(
+      CueTargetType::kTestSource, std::move(test_source_target));
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("https://www.activetab.com/abc")));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+  VerifyProactiveCueDecision(ukm_recorder, ContextualCueingDecision::kSuccess);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       TabActivation_DoesNotTriggerEvaluation) {
+  base::HistogramTester histogram_tester;
+
+  // Start embedded test server to serve real pages.
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  // Seed the execution result so we get kSuccess instead of failure.
+  SeedExecutionResult(MakeCompleteResponse());
+
+  // 1. Load First Tab
+  GURL url1 = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url1));
+
+  // Wait for initial load evaluation to complete.
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectTotalCount("ContextualCueing.V2.Decision", 1);
+
+  // 2. Open and Load Second Tab (Foreground)
+  GURL url2 = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), url2, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  // Wait for second load evaluation to complete.
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 2);
+  histogram_tester.ExpectTotalCount("ContextualCueing.V2.Decision", 2);
+
+  // 3. Switch back to First Tab
+  browser()->tab_strip_model()->ActivateTabAt(0);
+
+  // 4. Verify Evaluation DID NOT happen again
+  // yield control to ensure no async tasks were accidentally queued.
+  base::ThreadPoolInstance::Get()->FlushForTesting();
+
+  // Total count should still be 2.
+  histogram_tester.ExpectTotalCount("ContextualCueing.V2.Decision", 2);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       SameDocumentNavigation_TriggersEvaluation) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  // Start embedded test server to serve real pages.
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  // Disable initial eligibility so the first page load doesn't trigger a cue.
+  cue_target()->eligible = false;
+  auto test_source_target = std::make_unique<TestCueTarget>();
+  test_source_target->eligible = false;
+  test_source_target->generate_result =
+      MakeCompleteResponse().contextual_cues(0);
+  auto* test_source_target_ptr = test_source_target.get();
+  contextual_cueing_controller()->RegisterCueTarget(
+      CueTargetType::kTestSource, std::move(test_source_target));
+
+  // 1. Load initial page with ineligible target.
+  GURL url1 = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url1));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.Decision",
+      ContextualCueingDecision::kTargetFeatureNotEligible, 1);
+
+  // 2. Make the target eligible and perform same-document navigation.
+  test_source_target_ptr->eligible = true;
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  content::TestNavigationObserver observer(web_contents);
+  ASSERT_TRUE(content::ExecJs(web_contents,
+                              "history.pushState({}, '', '/title2.html');"));
+  observer.Wait();
+
+  // 3. Verify cue evaluation triggers on same-document navigation.
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 2);
+  histogram_tester.ExpectBucketCount("ContextualCueing.V2.Decision",
+                                     ContextualCueingDecision::kSuccess, 1);
+  auto entries = ukm_recorder.GetEntriesByName(
+      ukm::builders::ContextualCueing_CueShown::kEntryName);
+  ASSERT_EQ(2u, entries.size());
+  ukm_recorder.ExpectEntryMetric(
+      entries[1].get(),
+      ukm::builders::ContextualCueing_CueShown::kProactiveCueDecisionName,
+      static_cast<int64_t>(ContextualCueingDecision::kSuccess));
+}
+
+class TargetRegisteringObserver : public TabStripModelObserver {
+ public:
+  explicit TargetRegisteringObserver(TabStripModel* tab_strip_model)
+      : tab_strip_model_(tab_strip_model) {
+    tab_strip_model_->AddObserver(this);
+  }
+  ~TargetRegisteringObserver() override {
+    tab_strip_model_->RemoveObserver(this);
+  }
+
+  void OnTabStripModelChanged(
+      TabStripModel* tab_strip_model,
+      const TabStripModelChange& change,
+      const TabStripSelectionChange& selection) override {
+    if (change.type() == TabStripModelChange::kInserted) {
+      for (const auto& contents : change.GetInsert()->contents) {
+        auto non_mes_target = std::make_unique<TestCueTarget>();
+        non_mes_target->requires_model_execution = false;
+        non_mes_target->supported_intrusiveness = {CueIntrusiveness::kLoud,
+                                                   CueIntrusiveness::kQuiet};
+        non_mes_target->generate_result =
+            MakeCompleteResponse().contextual_cues(0);
+        contents.tab->GetTabFeatures()
+            ->contextual_cueing_controller()
+            ->RegisterCueTarget(CueTargetType::kTestSource,
+                                std::move(non_mes_target));
+      }
+    }
+  }
+
+ private:
+  raw_ptr<TabStripModel> tab_strip_model_;
+};
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       InactiveTab_EvaluatesQuietCuesButNotLoudCues) {
+  base::HistogramTester histogram_tester;
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  SeedExecutionResult(MakeCompleteResponse());
+
+  // 1. Open a background tab with only Glic target (which only supports loud
+  // cues). Because the tab is inactive, intrusiveness is downgraded from loud
+  // to quiet. Since Glic target does not support quiet cues, no candidate
+  // targets are eligible.
+  GURL url1 = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), url1, WindowOpenDisposition::NEW_BACKGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.Decision",
+      ContextualCueingDecision::kTargetFeatureNotEligible, 1);
+
+  // 2. Set up observer to register quiet-capable target on newly inserted tabs.
+  TargetRegisteringObserver target_observer(browser()->tab_strip_model());
+
+  // 3. Open a background tab with quiet-capable target.
+  // Even though service allowed tier is loud, it is downgraded to quiet because
+  // tab is inactive. The quiet-capable target evaluates successfully.
+  GURL url2 = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), url2, WindowOpenDisposition::NEW_BACKGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  // The background tab navigated to url2 and triggered quiet cue evaluation on
+  // load.
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 2);
+  histogram_tester.ExpectBucketCount("ContextualCueing.V2.Decision",
+                                     ContextualCueingDecision::kSuccess, 1);
+}
+
+class AsyncTestCueTarget : public TestCueTarget {
+ public:
+  void CheckEligibility(base::WeakPtr<content::WebContents> web_contents,
+                        CueIntrusiveness intrusiveness,
+                        EligibilityCallback callback) override {
+    saved_callback_ = std::move(callback);
+  }
+
+  void ReplyEligibility(bool eligible, ContentGenerator generator) {
+    if (saved_callback_) {
+      std::move(saved_callback_).Run(eligible, std::move(generator));
+    }
+  }
+
+ private:
+  EligibilityCallback saved_callback_;
+};
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualCueingControllerMultiSourceBrowserTest,
+    TabDeactivatedDuringEligibilityChecks_FiltersOutLoudOnlyTargetsAndEvaluatesQuiet) {
+  base::HistogramTester histogram_tester;
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  SeedExecutionResult(MakeCompleteResponse());
+
+  GURL url1 = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url1));
+
+  auto loud_target = std::make_unique<AsyncTestCueTarget>();
+  loud_target->supported_intrusiveness = {CueIntrusiveness::kLoud};
+  auto* loud_target_ptr = loud_target.get();
+  contextual_cueing_controller()->RegisterCueTarget(CueTargetType::kGlic,
+                                                    std::move(loud_target));
+
+  auto quiet_target = std::make_unique<AsyncTestCueTarget>();
+  quiet_target->supported_intrusiveness = {CueIntrusiveness::kLoud,
+                                           CueIntrusiveness::kQuiet};
+  auto* quiet_target_ptr = quiet_target.get();
+  contextual_cueing_controller()->RegisterCueTarget(CueTargetType::kTestSource,
+                                                    std::move(quiet_target));
+
+  // Trigger evaluation on active tab (intrusiveness is loud).
+  contextual_cueing_controller()->EvaluateCues();
+
+  // Deactivate tab 0 by opening a new foreground tab.
+  GURL url2 = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), url2, WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  // Complete async eligibility checks for tab 0 while it is inactive.
+  loud_target_ptr->ReplyEligibility(true, base::NullCallback());
+  quiet_target_ptr->ReplyEligibility(
+      true,
+      base::BindOnce(
+          [](optimization_guide::proto::ContextualCue cue,
+             base::OnceCallback<void(
+                 std::optional<optimization_guide::proto::ContextualCue>)> cb) {
+            std::move(cb).Run(std::move(cue));
+          },
+          MakeCompleteResponse().contextual_cues(0)));
+
+  // Quiet target should be selected and succeed on tab 0 despite tab 0 becoming
+  // inactive.
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 3);
+  histogram_tester.ExpectBucketCount("ContextualCueing.V2.Decision",
+                                     ContextualCueingDecision::kSuccess, 1);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       MultiSourceOverridesUcbScoring) {
+  base::HistogramTester histogram_tester;
+
+  auto low_priority_target = std::make_unique<TestCueTarget>();
+  low_priority_target->eligible = true;
+  low_priority_target->generate_result =
+      MakeCompleteResponse().contextual_cues(0);
+
+  auto override_target = std::make_unique<TestCueTarget>();
+  override_target->eligible = true;
+  override_target->overrides_ucb_scoring = true;
+  override_target->generate_result = MakeCompleteResponse().contextual_cues(0);
+  auto* override_target_ptr = override_target.get();
+
+  contextual_cueing_controller()->RegisterCueTarget(
+      CueTargetType::kGlic, std::move(low_priority_target));
+  contextual_cueing_controller()->RegisterCueTarget(CueTargetType::kIndigo,
+                                                    std::move(override_target));
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("https://www.activetab.com/abc")));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+
+  EXPECT_TRUE(override_target_ptr->chip_shown ||
+              override_target_ptr->anchored_message_shown_priority.has_value());
+}
+
+class ContextualCueingControllerMultiSourceWithAgeRestrictionBrowserTest
+    : public ContextualCueingControllerBrowserTestBase {
+ public:
+  void InitializeFeatureList() override {
+    scoped_feature_list_.InitWithFeatures(
+        {kContextualCueingV2, kContextualCueingV2MultiSource,
+         kContextualCueingV2EnforceAgeRestriction},
+        /*disabled_features=*/{});
+  }
+
+  void SetUserRestriction(bool is_restricted) {
+    auto account_info = identity_test_env()->MakePrimaryAccountAvailable(
+        "user@gmail.com", signin::ConsentLevel::kSignin);
+    AccountCapabilitiesTestMutator mutator(&account_info);
+    mutator.set_can_use_model_execution_features(!is_restricted);
+    identity_test_env()->UpdateAccountInfoForAccount(account_info);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualCueingControllerMultiSourceWithAgeRestrictionBrowserTest,
+    AgeRestriction_LocalGeneratorSucceeds) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  cue_target()->eligible = false;
+  auto test_source_target = std::make_unique<TestCueTarget>();
+  test_source_target->eligible = true;
+  test_source_target->generate_result =
+      MakeCompleteResponse().contextual_cues(0);
+  contextual_cueing_controller()->RegisterCueTarget(
+      CueTargetType::kTestSource, std::move(test_source_target));
+
+  SetUserRestriction(/*is_restricted=*/true);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("https://www.activetab.com/abc")));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+  VerifyProactiveCueDecision(ukm_recorder, ContextualCueingDecision::kSuccess);
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualCueingControllerMultiSourceWithAgeRestrictionBrowserTest,
+    AgeRestriction_ModelExecutionTargetBlocked) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder ukm_recorder;
+
+  cue_target()->eligible = true;
+  cue_target()->generate_result = std::nullopt;
+  SeedExecutionResult(MakeCompleteResponse());
+
+  SetUserRestriction(/*is_restricted=*/true);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("https://www.activetab.com/abc")));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.Decision",
+      ContextualCueingDecision::kAgeRestrictionEnforced, 1);
+  VerifyProactiveCueDecision(ukm_recorder,
+                             ContextualCueingDecision::kAgeRestrictionEnforced);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       QuietCueFallbackWhenLoudCapsExceeded) {
+  auto* service =
+      ContextualCueingServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_TRUE(service);
+
+  // Register a non-MES target that supports quiet cues.
+  auto non_mes_target = std::make_unique<TestCueTarget>();
+  non_mes_target->requires_model_execution = false;
+  non_mes_target->supported_intrusiveness = {CueIntrusiveness::kLoud,
+                                             CueIntrusiveness::kQuiet};
+  non_mes_target->generate_result = MakeCompleteResponse().contextual_cues(0);
+  browser()
+      ->GetActiveTabInterface()
+      ->GetTabFeatures()
+      ->contextual_cueing_controller()
+      ->RegisterCueTarget(CueTargetType::kTestSource,
+                          std::move(non_mes_target));
+
+  // Exhaust loud caps by showing a loud cue.
+  service->OnCueShown(GURL("https://example.com"), CueTargetType::kGlic,
+                      /*record_ucb_stats=*/true, CueIntrusiveness::kLoud);
+
+  class TestObserver : public page_actions::PageActionModelObserver {
+   public:
+    void OnPageActionModelChanged(
+        const page_actions::PageActionModelInterface& model) override {
+      visible_ = model.GetVisible();
+      anchored_message_showing_ = model.ShouldShowAnchoredMessage();
+    }
+    bool visible_ = false;
+    bool anchored_message_showing_ = false;
+  };
+
+  TestObserver observer;
+  base::ScopedObservation<page_actions::PageActionModelInterface,
+                          page_actions::PageActionModelObserver>
+      observation(&observer);
+  GetPageActionController()->AddObserver(kActionAnchoredContextualCue,
+                                         observation);
+
+  base::HistogramTester histogram_tester;
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::CURRENT_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+
+  // The chip should be visible, but anchored message should NOT be showing
+  // (quiet mode).
+  EXPECT_TRUE(observer.visible_);
+  EXPECT_FALSE(observer.anchored_message_showing_);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       MESOnlyTargetBlockedWhenCapsExceeded) {
+  auto* service =
+      ContextualCueingServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_TRUE(service);
+
+  // Override the default target on the tab to explicitly require MES.
+  cue_target()->requires_model_execution = true;
+
+  // Exhaust loud caps by showing a loud cue.
+  service->OnCueShown(GURL("https://example.com"), CueTargetType::kGlic,
+                      /*record_ucb_stats=*/true, CueIntrusiveness::kLoud);
+
+  class TestObserver : public page_actions::PageActionModelObserver {
+   public:
+    void OnPageActionModelChanged(
+        const page_actions::PageActionModelInterface& model) override {
+      visible_ = model.GetVisible();
+    }
+    bool visible_ = false;
+  };
+
+  TestObserver observer;
+  base::ScopedObservation<page_actions::PageActionModelInterface,
+                          page_actions::PageActionModelObserver>
+      observation(&observer);
+  GetPageActionController()->AddObserver(kActionAnchoredContextualCue,
+                                         observation);
+
+  base::HistogramTester histogram_tester;
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::CURRENT_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample(
+      "ContextualCueing.V2.Decision",
+      ContextualCueingDecision::kTargetFeatureNotEligible, 1);
+
+  EXPECT_FALSE(observer.visible_);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       DowngradesToQuietOnDismiss) {
+  cue_target()->eligible = false;
+  auto target = std::make_unique<TestCueTarget>();
+  target->requires_model_execution = false;
+  target->supported_intrusiveness = {CueIntrusiveness::kLoud,
+                                     CueIntrusiveness::kQuiet};
+  target->downgrades_to_quiet_on_dismiss = true;
+  target->generate_result = MakeCompleteResponse().contextual_cues(0);
+  TestCueTarget* target_ptr = target.get();
+  browser()
+      ->GetActiveTabInterface()
+      ->GetTabFeatures()
+      ->contextual_cueing_controller()
+      ->RegisterCueTarget(CueTargetType::kTestSource, std::move(target));
+
+  class TestObserver : public page_actions::PageActionModelObserver {
+   public:
+    void OnPageActionModelChanged(
+        const page_actions::PageActionModelInterface& model) override {
+      visible_ = model.GetVisible();
+      anchored_message_showing_ = model.ShouldShowAnchoredMessage();
+    }
+    bool visible_ = false;
+    bool anchored_message_showing_ = false;
+  };
+
+  TestObserver observer;
+  base::ScopedObservation<page_actions::PageActionModelInterface,
+                          page_actions::PageActionModelObserver>
+      observation(&observer);
+  GetPageActionController()->AddObserver(kActionAnchoredContextualCue,
+                                         observation);
+
+  base::HistogramTester histogram_tester;
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::CURRENT_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+
+  EXPECT_TRUE(observer.visible_);
+  EXPECT_TRUE(observer.anchored_message_showing_);
+
+  // Now dismiss the cue.
+  browser()
+      ->GetActiveTabInterface()
+      ->GetTabFeatures()
+      ->contextual_cueing_controller()
+      ->OnCueInteraction(ContextualCueingInteraction::kCueDismissed,
+                         CueTargetType::kTestSource,
+                         *target_ptr->generate_result, {}, {}, "cuj", {},
+                         "fake_id");
+
+  // The chip should still be visible, but anchored message is NOT showing.
+  EXPECT_TRUE(observer.visible_);
+  EXPECT_FALSE(observer.anchored_message_showing_);
+
+  // When clicking the suggestion chip, it should expand out into an anchored
+  // message.
+  auto* action =
+      actions::ActionManager::Get().FindAction(kActionAnchoredContextualCue);
+  ASSERT_TRUE(action);
+  action->InvokeAction();
+
+  EXPECT_TRUE(observer.anchored_message_showing_);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerMultiSourceBrowserTest,
+                       QuietCueAllowedAfterDismissal) {
+  auto* service =
+      ContextualCueingServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_TRUE(service);
+
+  // Register a non-MES target that supports quiet cues.
+  auto non_mes_target = std::make_unique<TestCueTarget>();
+  non_mes_target->requires_model_execution = false;
+  non_mes_target->supported_intrusiveness = {CueIntrusiveness::kLoud,
+                                             CueIntrusiveness::kQuiet};
+  non_mes_target->generate_result = MakeCompleteResponse().contextual_cues(0);
+  TestCueTarget* target_ptr = non_mes_target.get();
+  browser()
+      ->GetActiveTabInterface()
+      ->GetTabFeatures()
+      ->contextual_cueing_controller()
+      ->RegisterCueTarget(CueTargetType::kTestSource,
+                          std::move(non_mes_target));
+
+  // User dismisses a cue.
+  service->OnCueDismissed(CueTargetType::kGlic, /*record_ucb_stats=*/true);
+
+  class TestObserver : public page_actions::PageActionModelObserver {
+   public:
+    void OnPageActionModelChanged(
+        const page_actions::PageActionModelInterface& model) override {
+      visible_ = model.GetVisible();
+      anchored_message_showing_ = model.ShouldShowAnchoredMessage();
+    }
+    bool visible_ = false;
+    bool anchored_message_showing_ = false;
+  };
+
+  TestObserver observer;
+  base::ScopedObservation<page_actions::PageActionModelInterface,
+                          page_actions::PageActionModelObserver>
+      observation(&observer);
+  GetPageActionController()->AddObserver(kActionAnchoredContextualCue,
+                                         observation);
+
+  base::HistogramTester histogram_tester;
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::CURRENT_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  optimization_guide::RetryForHistogramUntilCountReached(
+      &histogram_tester, "ContextualCueing.V2.Decision", 1);
+  histogram_tester.ExpectUniqueSample("ContextualCueing.V2.Decision",
+                                      ContextualCueingDecision::kSuccess, 1);
+
+  // The chip should still be visible, but anchored message is NOT showing.
+  EXPECT_TRUE(observer.visible_);
+  EXPECT_FALSE(observer.anchored_message_showing_);
+  EXPECT_TRUE(target_ptr->chip_shown);
+
+  // When clicking the suggestion chip, it should expand out into an anchored
+  // message.
+  auto* action =
+      actions::ActionManager::Get().FindAction(kActionAnchoredContextualCue);
+  ASSERT_TRUE(action);
+  action->InvokeAction();
+
+  EXPECT_TRUE(observer.visible_);
+  EXPECT_TRUE(observer.anchored_message_showing_);
+  EXPECT_TRUE(target_ptr->chip_clicked);
+  EXPECT_EQ(target_ptr->anchored_message_shown_priority,
+            page_actions::PageActionPriorityCategory::kUserInteraction);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       HatsSurveyLaunchedOnDismiss_EducationAndShopping) {
+  MockHatsService* mock_hats_service = static_cast<MockHatsService*>(
+      HatsServiceFactory::GetInstance()->SetTestingFactoryAndUse(
+          browser()->GetProfile(), base::BindRepeating(&BuildMockHatsService)));
+  ASSERT_TRUE(mock_hats_service);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  EXPECT_FALSE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kEducation));
+  EXPECT_FALSE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kShopping));
+
+  auto response = MakeCompleteResponse();
+  auto* cue = &response.contextual_cues(0);
+
+  base::OnceClosure edu_success_callback;
+  EXPECT_CALL(
+      *mock_hats_service,
+      LaunchSurveyForWebContents(
+          kHatsSurveyTriggerContextualCueingDismissed, testing::_,
+          testing::IsEmpty(),
+          testing::UnorderedElementsAre(testing::Pair("CUJ", "LEARNING")),
+          testing::_, testing::_, testing::_, testing::_))
+      .WillOnce([&](const std::string& trigger,
+                    content::WebContents* web_contents,
+                    const SurveyBitsData& product_specific_bits_data,
+                    const SurveyStringData& product_specific_string_data,
+                    base::OnceClosure success_callback,
+                    base::OnceClosure failure_callback,
+                    const std::optional<std::string>& supplied_trigger_id,
+                    const HatsService::SurveyOptions& survey_options) {
+        edu_success_callback = std::move(success_callback);
+        return HatsService::LaunchError::kNone;
+      });
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueDismissed, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"LEARNING",
+      /*action=*/{}, /*cue_id=*/"fake_id");
+
+  // Before success callback runs, pref should still be false (Option 2A).
+  EXPECT_FALSE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kEducation));
+  ASSERT_TRUE(edu_success_callback);
+  std::move(edu_success_callback).Run();
+  EXPECT_TRUE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kEducation));
+
+  // Dismissing another EDU cue should NOT launch the survey again.
+  EXPECT_CALL(
+      *mock_hats_service,
+      LaunchSurveyForWebContents(kHatsSurveyTriggerContextualCueingDismissed,
+                                 testing::_, testing::_, testing::_, testing::_,
+                                 testing::_, testing::_, testing::_))
+      .Times(0);
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueDismissed, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"QUIZ_ME",
+      /*action=*/{}, /*cue_id=*/"fake_id_2");
+
+  // Dismissing a Shopping cue SHOULD launch the survey because Shopping is
+  // tracked independently from EDU.
+  base::OnceClosure shopping_success_callback;
+  EXPECT_CALL(
+      *mock_hats_service,
+      LaunchSurveyForWebContents(
+          kHatsSurveyTriggerContextualCueingDismissed, testing::_,
+          testing::IsEmpty(),
+          testing::UnorderedElementsAre(testing::Pair("CUJ", "SHOPPING")),
+          testing::_, testing::_, testing::_, testing::_))
+      .WillOnce([&](const std::string& trigger,
+                    content::WebContents* web_contents,
+                    const SurveyBitsData& product_specific_bits_data,
+                    const SurveyStringData& product_specific_string_data,
+                    base::OnceClosure success_callback,
+                    base::OnceClosure failure_callback,
+                    const std::optional<std::string>& supplied_trigger_id,
+                    const HatsService::SurveyOptions& survey_options) {
+        shopping_success_callback = std::move(success_callback);
+        return HatsService::LaunchError::kNone;
+      });
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueDismissed, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"SHOPPING",
+      /*action=*/{}, /*cue_id=*/"fake_id_3");
+
+  ASSERT_TRUE(shopping_success_callback);
+  std::move(shopping_success_callback).Run();
+  EXPECT_TRUE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kShopping));
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       HatsSurveyLaunchedOnDismiss_Indigo) {
+  MockHatsService* mock_hats_service = static_cast<MockHatsService*>(
+      HatsServiceFactory::GetInstance()->SetTestingFactoryAndUse(
+          browser()->GetProfile(), base::BindRepeating(&BuildMockHatsService)));
+  ASSERT_TRUE(mock_hats_service);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  EXPECT_FALSE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kIndigo));
+
+  auto response = MakeCompleteResponse();
+  auto* cue = &response.contextual_cues(0);
+
+  base::OnceClosure indigo_success_callback;
+  EXPECT_CALL(
+      *mock_hats_service,
+      LaunchSurveyForWebContents(
+          kHatsSurveyTriggerContextualCueingDismissed, testing::_,
+          testing::IsEmpty(),
+          testing::UnorderedElementsAre(testing::Pair("CUJ", "TRY_ON_YOU")),
+          testing::_, testing::_, testing::_, testing::_))
+      .WillOnce([&](const std::string& trigger,
+                    content::WebContents* web_contents,
+                    const SurveyBitsData& product_specific_bits_data,
+                    const SurveyStringData& product_specific_string_data,
+                    base::OnceClosure success_callback,
+                    base::OnceClosure failure_callback,
+                    const std::optional<std::string>& supplied_trigger_id,
+                    const HatsService::SurveyOptions& survey_options) {
+        indigo_success_callback = std::move(success_callback);
+        return HatsService::LaunchError::kNone;
+      });
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueDismissed, CueTargetType::kIndigo, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"Indigo",
+      /*action=*/{}, /*cue_id=*/"fake_id");
+
+  ASSERT_TRUE(indigo_success_callback);
+  std::move(indigo_success_callback).Run();
+  EXPECT_TRUE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kIndigo));
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       HatsSurveyDismiss_RetryOnFailure) {
+  MockHatsService* mock_hats_service = static_cast<MockHatsService*>(
+      HatsServiceFactory::GetInstance()->SetTestingFactoryAndUse(
+          browser()->GetProfile(), base::BindRepeating(&BuildMockHatsService)));
+  ASSERT_TRUE(mock_hats_service);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  auto response = MakeCompleteResponse();
+  auto* cue = &response.contextual_cues(0);
+
+  base::OnceClosure failure_cb;
+  EXPECT_CALL(
+      *mock_hats_service,
+      LaunchSurveyForWebContents(kHatsSurveyTriggerContextualCueingDismissed,
+                                 testing::_, testing::_, testing::_, testing::_,
+                                 testing::_, testing::_, testing::_))
+      .WillOnce([&](const std::string& trigger,
+                    content::WebContents* web_contents,
+                    const SurveyBitsData& product_specific_bits_data,
+                    const SurveyStringData& product_specific_string_data,
+                    base::OnceClosure success_callback,
+                    base::OnceClosure failure_callback,
+                    const std::optional<std::string>& supplied_trigger_id,
+                    const HatsService::SurveyOptions& survey_options) {
+        failure_cb = std::move(failure_callback);
+        return HatsService::LaunchError::kNone;
+      });
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueDismissed, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"LEARNING",
+      /*action=*/{}, /*cue_id=*/"fake_id");
+
+  ASSERT_TRUE(failure_cb);
+  std::move(failure_cb).Run();
+  EXPECT_FALSE(prefs::HasDismissSurveyBeenShown(
+      prefs, ContextualCueSurveyCategory::kEducation));
+
+  // Subsequent dismissal should retry launching the survey since previous
+  // attempt failed.
+  EXPECT_CALL(
+      *mock_hats_service,
+      LaunchSurveyForWebContents(kHatsSurveyTriggerContextualCueingDismissed,
+                                 testing::_, testing::_, testing::_, testing::_,
+                                 testing::_, testing::_, testing::_))
+      .WillOnce(testing::Return(HatsService::LaunchError::kNone));
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueDismissed, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"LEARNING",
+      /*action=*/{}, /*cue_id=*/"fake_id_2");
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualCueingControllerBrowserTest,
+                       HatsSurveyNotLaunchedOnNonDismissInteractions) {
+  MockHatsService* mock_hats_service = static_cast<MockHatsService*>(
+      HatsServiceFactory::GetInstance()->SetTestingFactoryAndUse(
+          browser()->GetProfile(), base::BindRepeating(&BuildMockHatsService)));
+  ASSERT_TRUE(mock_hats_service);
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.activetab.com/abc"),
+      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  EXPECT_CALL(*mock_hats_service,
+              LaunchSurveyForWebContents(testing::_, testing::_, testing::_,
+                                         testing::_, testing::_, testing::_,
+                                         testing::_, testing::_))
+      .Times(0);
+
+  auto response = MakeCompleteResponse();
+  auto* cue = &response.contextual_cues(0);
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueClicked, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"LEARNING",
+      /*action=*/{}, /*cue_id=*/"fake_id_1");
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueEditPrompt, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"LEARNING",
+      /*action=*/{}, /*cue_id=*/"fake_id_2");
+
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueSuggestionsSettings,
+      CueTargetType::kGlic, *cue, /*tabs_to_show=*/{}, /*background_tabs=*/{},
+      /*cuj=*/"LEARNING", /*action=*/{}, /*cue_id=*/"fake_id_3");
+
+  // Dismissing a cue with an unknown survey category should not launch a
+  // survey.
+  contextual_cueing_controller()->OnCueInteraction(
+      ContextualCueingInteraction::kCueDismissed, CueTargetType::kGlic, *cue,
+      /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"TRAVEL",
+      /*action=*/{}, /*cue_id=*/"fake_id_4");
+}
+
 }  // namespace
 }  // namespace contextual_cueing

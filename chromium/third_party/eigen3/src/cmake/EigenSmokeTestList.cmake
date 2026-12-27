@@ -18,6 +18,8 @@ set(ei_smoke_test_list
   bdcsvd_9
   bdcsvd_fastmath
   bessel_functions_1
+  bfloat16_classification
+  bfloat16_classification_fastmath
   bfloat16_float
   blasutil_1
   block_5
@@ -26,8 +28,8 @@ set(ei_smoke_test_list
   bunchkaufman_5
   BVH
   cholesky_1
-  cholmod_support_23
-  cholmod_support_24
+  cholmod_support_21
+  cholmod_support_22
   conservative_resize_1
   constructor_1
   corners_1
@@ -76,9 +78,9 @@ set(ei_smoke_test_list
   unaryview_3
   matrix_square_root_1
   meta
-  minres_2
+  minres_1
   miscmatrices_1
-  mixingtypes_7
+  mixingtypes_4
   nestbyvalue
   nesting_ops_1
   nomalloc_1
@@ -132,6 +134,7 @@ set(ei_smoke_test_list
   spqr_support_2
   stable_norm_1
   stable_norm_fastmath
+  stack_allocation_limit
   stddeque_1
   stddeque_overload_1
   stdlist_1
@@ -139,8 +142,11 @@ set(ei_smoke_test_list
   stdvector_1
   stdvector_overload_1
   stl_iterators_1
+  structured_cauchy
+  structured_dpr1_1
   structured_matrices_1
   structured_matrices_5
+  structured_matrices_13
   swap_1
   symbolic_index_1
   triangular_1

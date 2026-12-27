@@ -6,12 +6,15 @@
 
 #include <stddef.h>
 
+#include <string_view>
 #include <utility>
 
+#include "base/check.h"
 #include "base/check_op.h"
 #include "base/containers/fixed_flat_map.h"
 #include "base/containers/fixed_flat_set.h"
 #include "base/debug/dump_without_crashing.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
@@ -24,6 +27,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/external_protocol/auto_launch_protocols_policy_handler.h"
 #include "chrome/browser/external_protocol/constants.h"
+#include "chrome/browser/external_protocol/features.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
@@ -52,10 +56,6 @@
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #endif
 
-#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-#include "chrome/browser/safe_browsing/safe_browsing_service.h"
-#endif
-
 #include "app/vivaldi_apptools.h"
 
 namespace {
@@ -69,6 +69,10 @@ bool g_accept_requests = true;
 
 ExternalProtocolHandler::Delegate* g_external_protocol_handler_delegate =
     nullptr;
+
+// Prefix for schemes that apps declare must not be launched by web content.
+// See crbug.com/539667062.
+constexpr std::string_view kLocalOnlySchemePrefix = "local+";
 
 constexpr auto kDeniedSchemes = base::MakeFixedFlatSet<std::string_view>({
     "afp",
@@ -172,15 +176,9 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
     content::WeakDocumentPtr initiator_document,
     ExternalProtocolHandler::Delegate* delegate) {
   if (delegate) {
-    delegate->ReportExternalAppRedirectToSafeBrowsing(url, web_contents);
     delegate->LaunchUrlWithoutSecurityCheck(url, web_contents);
     return;
   }
-
-#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-  g_browser_process->safe_browsing_service()->ReportExternalAppRedirect(
-      web_contents, url.GetScheme(), url.possibly_invalid_spec());
-#endif
 
   // |web_contents| is only passed in to find browser context. Do not assume
   // that the external protocol request came from the main frame.
@@ -265,20 +263,25 @@ void OnDefaultSchemeClientWorkerFinished(
 
     // Anchor to the outermost WebContents, for e.g. embedded <webview>s.
     web_contents = web_contents->GetOutermostWebContents();
+    CHECK(web_contents);
 
     // Skip if the WebContents instance is not prepared to show a dialog.
     if (!web_modal::WebContentsModalDialogManager::FromWebContents(
             web_contents)) {
-      LOG(ERROR) << "Skipping ExternalProtocolDialog"
-                 << ", escaped_url=" << escaped_url.possibly_invalid_spec()
-                 << ", initiating_origin="
-                 << url_formatter::FormatOriginForSecurityDisplay(
-                        initiating_origin.value_or(url::Origin()))
-                 << ", web_contents?" << !!web_contents << ", browser?"
-                 << (web_contents &&
-                     GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
-                         web_contents));
-      base::debug::DumpWithoutCrashing();
+      // Only dump if this WebContents was expected to have a modal dialog
+      // manager (i.e. it is an active tab in a browser window). Background
+      // WebContents used for tasks like PWA installation do not have one.
+      if (GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+              web_contents)) {
+        LOG(ERROR) << "Skipping ExternalProtocolDialog"
+                   << ", escaped_url=" << escaped_url.possibly_invalid_spec()
+                   << ", initiating_origin="
+                   << url_formatter::FormatOriginForSecurityDisplay(
+                          initiating_origin.value_or(url::Origin()))
+                   << ", web_contents?" << !!web_contents << ", browser?"
+                   << true;
+        base::debug::DumpWithoutCrashing();
+      }
       return;
     }
 
@@ -328,6 +331,17 @@ bool IsSchemeOriginPairAllowedByPolicy(const std::string& scheme,
 
   auto matching_set = matcher.MatchURL(initiating_origin->GetURL());
   return !matching_set.empty();
+}
+
+// A nullptr initiating_origin is treated by external_protocol code as not
+// initiated by web content, for example omnibox code does this.
+bool ShouldBlockLocalOnlyAppProtocolPrefix(
+    std::string_view scheme,
+    const url::Origin* initiating_origin) {
+  return initiating_origin &&
+         base::FeatureList::IsEnabled(features::kLocalOnlyAppProtocolPrefix) &&
+         base::StartsWith(scheme, kLocalOnlySchemePrefix,
+                          base::CompareCase::SENSITIVE);
 }
 
 // These values are persisted to logs. Entries should not be renumbered and
@@ -421,7 +435,16 @@ ExternalProtocolHandler::BlockState ExternalProtocolHandler::GetBlockState(
           kBlockStateMetric, BlockStateMetric::kAllowedByEnterprisePolicy);
       return DONT_BLOCK;
     }
+  }
 
+  // Administrator policy overrides local-only registration, but remembered
+  // user decisions do not. URLAllowlist is handled by the caller.
+  if (ShouldBlockLocalOnlyAppProtocolPrefix(scheme, initiating_origin)) {
+    // TODO(crbug.com/539667060): Record local-only enforcement telemetry.
+    return BLOCK;
+  }
+
+  if (profile_prefs) {
     if (MayRememberAllowDecisionsForThisOrigin(initiating_origin)) {
       // Check if there is a matching {Origin+Protocol} pair exemption:
       const base::DictValue& allowed_origin_protocol_pairs =

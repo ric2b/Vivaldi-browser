@@ -25,7 +25,25 @@ enum class ActorOneTimeTokenFillingServiceRetrieveOtp {
   kMockOtp = 6,
   // kNoCallback = 7,  // Obsolete.
   kSuccessReceivedMatchFound = 8,
-  kMaxValue = kSuccessReceivedMatchFound,
+  kRetrievalTimeout = 9,
+  kGmailOtpBackendAuthError = 10,
+  kGmailOtpBackendNetworkError = 11,
+  kGmailOtpBackendInvalidResponse = 12,
+  kGmailOtpUnknown = 13,
+  kGmailOtpBackendApiNotAvailable = 14,
+  kGmailOtpBackendInitializationFailed = 15,
+  kGmailOtpBackendSmartFeaturesInGmailConsentRequired = 16,
+  kGmailOtpBackendSmartFeaturesInOtherGoogleProductsConsentRequired = 17,
+  kGmailOtpBackendDmaCrossProductSharingConsentRequired = 18,
+  kGmailOtpBackendBadMessageReference = 19,
+  kGmailOtpBackendMessageIdNotFound = 20,
+  kGmailOtpBackendWrongTokenTypeRequested = 21,
+  kGmailOtpBackendOneTimeTokenExpired = 22,
+  kGmailOtpBackendOtpAttributeNotFound = 23,
+  kGmailOtpBackendServerError = 24,
+  kUnknownError = 25,
+  kGmailOtpBackendMessageAuthenticationFailed = 26,
+  kMaxValue = kGmailOtpBackendMessageAuthenticationFailed,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/one_time_tokens/enums.xml:ActorOneTimeTokenFillingServiceRetrieveOtpEvent)
 

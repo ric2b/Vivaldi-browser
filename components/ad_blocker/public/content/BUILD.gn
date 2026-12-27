@@ -2,6 +2,8 @@
 
 static_library("content") {
   sources = [
+    "adblock_activation_states.cc",
+    "adblock_activation_states.h",
     "adblock_navigation_tracker.cc",
     "adblock_navigation_tracker.h",
     "adblock_rule_service.cc",

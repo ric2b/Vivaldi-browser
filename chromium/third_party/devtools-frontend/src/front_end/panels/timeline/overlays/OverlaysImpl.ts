@@ -15,29 +15,32 @@ import {html, render} from '../../../ui/lit/lit.js';
 import * as VisualLogging from '../../../ui/visual_logging/visual_logging.js';
 
 import * as Components from './components/components.js';
-import type {SectionPosition} from './components/TimespanBreakdownOverlay.js';
 
 const UIStrings = {
   /**
-   * @description Text for showing that a metric was observed in the local environment.
+   * @description Tooltip text indicating that a metric was observed in the local environment in the Performance panel.
    * @example {LCP} PH1
    */
   fieldMetricMarkerLocal: '{PH1} - Local',
 
   /**
-   * @description Text for showing that a metric was observed in the field, from real use data (CrUX). Also denotes if from URL or Origin dataset.
+   * @description Tooltip text indicating that a metric was observed in the field (from Chrome UX Report data) for a specific page scope in the Performance panel.
    * @example {LCP} PH1
    * @example {URL} PH2
    */
   fieldMetricMarkerField: '{PH1} - Field ({PH2})',
   /**
-   * @description Label for an option that selects the page's specific URL as opposed to it's entire origin/domain.
+   * @description Text for the page scope option that selects the specific URL instead of its entire origin in the Performance panel.
    */
   urlOption: 'URL',
   /**
-   * @description Label for an option that selects the page's entire origin/domain as opposed to it's specific URL.
+   * @description Text for the page scope option that selects the entire origin instead of its specific URL in the Performance panel.
    */
   originOption: 'Origin',
+  /**
+   * @description Accessible label for the comment pin overlay button on a flame chart entry.
+   */
+  commentPin: 'Comment',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/timeline/overlays/OverlaysImpl.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -117,6 +120,10 @@ export function entriesForOverlay(overlay: Trace.Types.Overlays.Overlay): readon
     }
     case 'BOTTOM_INFO_BAR':
       break;
+    case 'COMMENT_PIN': {
+      entries.push(overlay.entry);
+      break;
+    }
     default:
       Platform.assertNever(overlay, `Unknown overlay type ${JSON.stringify(overlay)}`);
   }
@@ -269,6 +276,16 @@ export class EventReferenceClick extends Event {
 
   constructor(public event: Trace.Types.Events.Event) {
     super(EventReferenceClick.eventName, {bubbles: true, composed: true});
+  }
+}
+
+/**
+ * Dispatched when a comment pin overlay on a flame chart entry is clicked.
+ */
+export class CommentPinClick extends Event {
+  static readonly eventName = 'commentpinclick';
+  constructor(public overlay: Trace.Types.Overlays.CommentPin) {
+    super(CommentPinClick.eventName, {composed: true, bubbles: true});
   }
 }
 
@@ -573,7 +590,7 @@ export class Overlays extends EventTarget {
 
   /**
    * Update the dimensions of a chart.
-   * IMPORTANT: this does not trigger a re-draw. You must call the render() method manually.
+   * IMPORTANT: this does not trigger a re-draw. You must call the update() method manually.
    */
   updateChartDimensions(chart: EntryChartLocation, dimensions: FlameChartDimensions): void {
     this.#dimensions.charts[chart] = dimensions;
@@ -581,7 +598,7 @@ export class Overlays extends EventTarget {
 
   /**
    * Update the visible window of the UI.
-   * IMPORTANT: this does not trigger a re-draw. You must call the render() method manually.
+   * IMPORTANT: this does not trigger a re-draw. You must call the update() method manually.
    */
   updateVisibleWindow(visibleWindow: Trace.Types.Timing.TraceWindowMicro): void {
     this.#dimensions.trace.visibleWindow = visibleWindow;
@@ -820,6 +837,15 @@ export class Overlays extends EventTarget {
         break;
       }
 
+      case 'COMMENT_PIN': {
+        const isVisible = this.entryIsVisibleOnChart(overlay.entry);
+        this.#setOverlayElementVisibility(element, isVisible);
+        if (isVisible) {
+          this.#positionEntryBorderOutlineType(overlay.entry, element);
+        }
+        break;
+      }
+
       default: {
         Platform.TypeScriptUtilities.assertNever(overlay, `Unknown overlay: ${JSON.stringify(overlay)}`);
       }
@@ -874,6 +900,9 @@ export class Overlays extends EventTarget {
     // (it has height as now it's visible on the screen)
     // We do this by removing the default banner height (to reset our
     // calculation back to "0") and adding the actual height.
+    if (!(overlay.infobar.element instanceof HTMLElement)) {
+      return;
+    }
     const actualBannerHeight = overlay.infobar.element.clientHeight;
     const adjustedVisiblePixels = visiblePixelsOfBanner - defaultBannerHeight + actualBannerHeight;
     // Use Math.min here to ensure the infobar never grows beyond the size it
@@ -939,7 +968,7 @@ export class Overlays extends EventTarget {
     widget.left = leftEdgePixel;
     widget.width = rangeWidth;
 
-    const widths: SectionPosition[] = [];
+    const widths: Components.TimespanBreakdownOverlay.SectionPosition[] = [];
     for (const section of overlay.sections) {
       const leftPixel = this.#xPixelForMicroSeconds('main', section.bounds.min);
       const rightPixel = this.#xPixelForMicroSeconds('main', section.bounds.max);
@@ -1586,6 +1615,30 @@ export class Overlays extends EventTarget {
         overlayElement.style.setProperty('--marker-color', color);
         return overlayElement;
       }
+      case 'COMMENT_PIN': {
+        const pin = document.createElement('div');
+        pin.classList.add('comment-pin');
+        pin.setAttribute('role', 'button');
+        pin.setAttribute('tabindex', '0');
+        UI.ARIAUtils.setLabel(pin, i18nString(UIStrings.commentPin));
+        const cursor = document.createElement('div');
+        cursor.classList.add('comment-cursor');
+        pin.appendChild(cursor);
+
+        const handleActivation = (event: Event): void => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.dispatchEvent(new CommentPinClick(overlay));
+        };
+        pin.addEventListener('click', handleActivation);
+        pin.addEventListener('keydown', (event: KeyboardEvent) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            handleActivation(event);
+          }
+        });
+        overlayElement.appendChild(pin);
+        return overlayElement;
+      }
       default: {
         return overlayElement;
       }
@@ -1721,6 +1774,9 @@ export class Overlays extends EventTarget {
       case 'TIMINGS_MARKER':
         break;
       case 'BOTTOM_INFO_BAR': {
+        if (!(overlay.infobar.element instanceof HTMLElement)) {
+          return;
+        }
         if (element.contains(overlay.infobar.element)) {
           return;
         }
@@ -1730,9 +1786,10 @@ export class Overlays extends EventTarget {
         // before appending the infobar, just in case.
         element.innerHTML = '';
         element.appendChild(overlay.infobar.element);
+        break;
       }
-
-      break;
+      case 'COMMENT_PIN':
+        break;
       default:
         Platform.TypeScriptUtilities.assertNever(overlay, `Unexpected overlay ${overlay}`);
     }
@@ -1776,6 +1833,8 @@ export class Overlays extends EventTarget {
       case 'TIMINGS_MARKER':
         break;
       case 'BOTTOM_INFO_BAR':
+        break;
+      case 'COMMENT_PIN':
         break;
       default:
         Platform.TypeScriptUtilities.assertNever(overlay, `Unexpected overlay ${overlay}`);
@@ -2108,6 +2167,9 @@ export function jsLogContext(overlay: Trace.Types.Overlays.Overlay): string|null
     }
     case 'BOTTOM_INFO_BAR':
       return 'timeline.overlays.info-bar';
+    case 'COMMENT_PIN': {
+      return 'timeline.overlays.comment-pin';
+    }
     default:
       Platform.assertNever(overlay, 'Unknown overlay type');
   }

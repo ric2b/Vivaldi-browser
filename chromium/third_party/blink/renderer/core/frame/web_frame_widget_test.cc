@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -34,6 +35,7 @@
 #include "third_party/blink/renderer/core/frame/visual_viewport.h"
 #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
+#include "third_party/blink/renderer/core/fullscreen/fullscreen.h"
 #include "third_party/blink/renderer/core/geometry/dom_rect.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_text_area_element.h"
@@ -93,7 +95,12 @@ class TouchMoveEventListener final : public NativeEventListener {
 
 }  // namespace
 
-class WebFrameWidgetSimTest : public SimTest {};
+class WebFrameWidgetSimTest : public SimTest {
+ protected:
+  bool IsFullscreenGranted() {
+    return WebView().MainFrameViewWidget()->IsFullscreenGranted();
+  }
+};
 
 // Tests that if a WebView is auto-resized, the associated
 // WebFrameWidgetImpl requests a new viz::LocalSurfaceId to be allocated on the
@@ -183,6 +190,99 @@ TEST_F(WebFrameWidgetSimTest, ColorGamutChangeTriggersMediaQuery) {
   v8::Local<v8::Value> changed = MainFrame().ExecuteScriptAndReturnValue(
       WebScriptSource("window.__changed"));
   EXPECT_TRUE(changed->BooleanValue(Window().GetIsolate()));
+}
+
+TEST_F(WebFrameWidgetSimTest, CoalescedFullscreenEnterAndExitRejectsRequest) {
+  class CountingEventListener final : public NativeEventListener {
+   public:
+    void Invoke(ExecutionContext*, Event*) override { ++count_; }
+    int count() const { return count_; }
+
+   private:
+    int count_ = 0;
+  };
+
+  SimRequest request("https://example.com/test.html", "text/html");
+  LoadURL("https://example.com/test.html");
+  request.Complete("<!DOCTYPE html><div id='target'></div>");
+  Compositor().BeginFrame();
+
+  Document& document = GetDocument();
+  Element* target = document.getElementById(AtomicString("target"));
+  ASSERT_TRUE(target);
+
+  auto* fullscreen_change_listener =
+      MakeGarbageCollected<CountingEventListener>();
+  document.addEventListener(event_type_names::kFullscreenchange,
+                            fullscreen_change_listener, false);
+  auto* fullscreen_error_listener =
+      MakeGarbageCollected<CountingEventListener>();
+  document.addEventListener(event_type_names::kFullscreenerror,
+                            fullscreen_error_listener, false);
+
+  LocalFrame::NotifyUserActivation(
+      document.GetFrame(), mojom::blink::UserActivationNotificationType::kTest);
+  Fullscreen::RequestFullscreen(*target);
+  EXPECT_EQ(nullptr, Fullscreen::FullscreenElementFrom(document));
+
+  // Simulate a coalesced false -> true -> false transition arriving in a single
+  // VisualProperties update (`is_fullscreen_granted = false`,
+  // `fullscreen_grant_count` incremented by 1 for the intermediate entry).
+  VisualProperties visual_properties;
+  visual_properties.screen_infos = display::ScreenInfos(display::ScreenInfo());
+  visual_properties.new_size_device_px = gfx::Size(800, 600);
+  visual_properties.visible_viewport_size_device_px = gfx::Size(800, 600);
+  visual_properties.is_fullscreen_granted = false;
+  visual_properties.fullscreen_grant_count = 1;
+  WebView().MainFrameWidget()->ApplyVisualProperties(visual_properties);
+  Compositor().BeginFrame();
+
+  // The intermediate entry was not granted, so the pending request is rejected:
+  // no `fullscreenchange` events fired, one `fullscreenerror` event fired,
+  // and `FullscreenController` returned to `State::kInitial`.
+  EXPECT_EQ(0, fullscreen_change_listener->count());
+  EXPECT_EQ(1, fullscreen_error_listener->count());
+  EXPECT_EQ(nullptr, Fullscreen::FullscreenElementFrom(document));
+
+  visual_properties.is_fullscreen_granted = true;
+  visual_properties.fullscreen_grant_count = 2;
+  WebView().MainFrameWidget()->ApplyVisualProperties(visual_properties);
+  EXPECT_EQ(nullptr, Fullscreen::FullscreenElementFrom(document));
+}
+
+TEST_F(WebFrameWidgetSimTest,
+       CoalescedFullscreenExitAndReenterStaysInFullscreen) {
+  SimRequest request("https://example.com/test.html", "text/html");
+  LoadURL("https://example.com/test.html");
+  request.Complete("<!DOCTYPE html><div id='target'></div>");
+  Compositor().BeginFrame();
+
+  Document& document = GetDocument();
+  Element* target = document.getElementById(AtomicString("target"));
+  ASSERT_TRUE(target);
+
+  LocalFrame::NotifyUserActivation(
+      document.GetFrame(), mojom::blink::UserActivationNotificationType::kTest);
+  Fullscreen::RequestFullscreen(*target);
+
+  VisualProperties visual_properties;
+  visual_properties.screen_infos = display::ScreenInfos(display::ScreenInfo());
+  visual_properties.new_size_device_px = gfx::Size(800, 600);
+  visual_properties.visible_viewport_size_device_px = gfx::Size(800, 600);
+  visual_properties.is_fullscreen_granted = true;
+  visual_properties.fullscreen_grant_count = 1;
+  WebView().MainFrameWidget()->ApplyVisualProperties(visual_properties);
+  ASSERT_EQ(target, Fullscreen::FullscreenElementFrom(document));
+
+  // Simulate a coalesced true -> false -> true transition
+  // (`is_fullscreen_granted = true`, `fullscreen_grant_count` incremented by 1
+  // for the new fullscreen entry). The document must remain in fullscreen
+  // rather than getting exited to State::kInitial.
+  visual_properties.is_fullscreen_granted = true;
+  visual_properties.fullscreen_grant_count = 2;
+  WebView().MainFrameWidget()->ApplyVisualProperties(visual_properties);
+  EXPECT_EQ(target, Fullscreen::FullscreenElementFrom(document));
+  EXPECT_TRUE(IsFullscreenGranted());
 }
 
 TEST_F(WebFrameWidgetSimTest, FrameSinkIdHitTestAPI) {
@@ -454,21 +554,6 @@ TEST_F(WebFrameWidgetImplRemoteFrameSimTest,
   EXPECT_FALSE(layer_tree_host->is_external_pinch_gesture_active_for_testing());
 }
 
-const char EVENT_LISTENER_RESULT_HISTOGRAM[] = "Event.PassiveListeners";
-
-// Keep in sync with enum defined in
-// RenderWidgetInputHandler::LogPassiveEventListenersUma.
-enum {
-  PASSIVE_LISTENER_UMA_ENUM_PASSIVE,
-  PASSIVE_LISTENER_UMA_ENUM_UNCANCELABLE,
-  PASSIVE_LISTENER_UMA_ENUM_SUPPRESSED,
-  PASSIVE_LISTENER_UMA_ENUM_CANCELABLE,
-  PASSIVE_LISTENER_UMA_ENUM_CANCELABLE_AND_CANCELED,
-  PASSIVE_LISTENER_UMA_ENUM_FORCED_NON_BLOCKING_DUE_TO_FLING,
-  PASSIVE_LISTENER_UMA_ENUM_FORCED_NON_BLOCKING_DUE_TO_MAIN_THREAD_RESPONSIVENESS_DEPRECATED,
-  PASSIVE_LISTENER_UMA_ENUM_COUNT
-};
-
 // Since std::unique_ptr<InputHandlerProxy::DidOverscrollParams> isn't copyable
 // we can't use the MockCallback template.
 class MockHandledEventCallback {
@@ -565,13 +650,6 @@ class WebFrameWidgetImplSimTest : public SimTest {
 #endif  // BUILDFLAG(IS_WIN)
         base::DoNothing());
   }
-
-  const base::HistogramTester& histogram_tester() const {
-    return histogram_tester_;
-  }
-
- private:
-  base::HistogramTester histogram_tester_;
 };
 
 TEST_F(WebFrameWidgetImplSimTest, CursorChange) {
@@ -599,69 +677,6 @@ TEST_F(WebFrameWidgetImplSimTest, CursorChange) {
   MockMainFrameWidget()->SetCursor(cursor);
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(widget_host.CursorSetCount(), 2u);
-}
-
-TEST_F(WebFrameWidgetImplSimTest, RenderWidgetInputEventUmaMetrics) {
-  SyntheticWebTouchEvent touch;
-  touch.PressPoint(10, 10);
-  touch.touch_start_or_first_touch_move = true;
-
-  EXPECT_CALL(*MockMainFrameWidget(), HandleInputEvent(_))
-      .Times(5)
-      .WillRepeatedly(::testing::Return(WebInputEventResult::kNotHandled));
-  EXPECT_CALL(*MockMainFrameWidget(), DispatchBufferedTouchEvents())
-      .Times(5)
-      .WillRepeatedly(::testing::Return(WebInputEventResult::kNotHandled));
-  SendInputEvent(touch, base::DoNothing());
-  histogram_tester().ExpectBucketCount(EVENT_LISTENER_RESULT_HISTOGRAM,
-                                       PASSIVE_LISTENER_UMA_ENUM_CANCELABLE, 1);
-
-  touch.dispatch_type = WebInputEvent::DispatchType::kEventNonBlocking;
-  SendInputEvent(touch, base::DoNothing());
-  histogram_tester().ExpectBucketCount(EVENT_LISTENER_RESULT_HISTOGRAM,
-                                       PASSIVE_LISTENER_UMA_ENUM_UNCANCELABLE,
-                                       1);
-
-  touch.dispatch_type =
-      WebInputEvent::DispatchType::kListenersNonBlockingPassive;
-  SendInputEvent(touch, base::DoNothing());
-  histogram_tester().ExpectBucketCount(EVENT_LISTENER_RESULT_HISTOGRAM,
-                                       PASSIVE_LISTENER_UMA_ENUM_PASSIVE, 1);
-
-  touch.dispatch_type =
-      WebInputEvent::DispatchType::kListenersForcedNonBlockingDueToFling;
-  SendInputEvent(touch, base::DoNothing());
-  histogram_tester().ExpectBucketCount(
-      EVENT_LISTENER_RESULT_HISTOGRAM,
-      PASSIVE_LISTENER_UMA_ENUM_FORCED_NON_BLOCKING_DUE_TO_FLING, 1);
-
-  touch.MovePoint(0, 10, 10);
-  touch.touch_start_or_first_touch_move = true;
-  touch.dispatch_type =
-      WebInputEvent::DispatchType::kListenersForcedNonBlockingDueToFling;
-  SendInputEvent(touch, base::DoNothing());
-  histogram_tester().ExpectBucketCount(
-      EVENT_LISTENER_RESULT_HISTOGRAM,
-      PASSIVE_LISTENER_UMA_ENUM_FORCED_NON_BLOCKING_DUE_TO_FLING, 2);
-
-  EXPECT_CALL(*MockMainFrameWidget(), HandleInputEvent(_))
-      .WillOnce(::testing::Return(WebInputEventResult::kNotHandled));
-  EXPECT_CALL(*MockMainFrameWidget(), DispatchBufferedTouchEvents())
-      .WillOnce(::testing::Return(WebInputEventResult::kHandledSuppressed));
-  touch.dispatch_type = WebInputEvent::DispatchType::kBlocking;
-  SendInputEvent(touch, base::DoNothing());
-  histogram_tester().ExpectBucketCount(EVENT_LISTENER_RESULT_HISTOGRAM,
-                                       PASSIVE_LISTENER_UMA_ENUM_SUPPRESSED, 1);
-
-  EXPECT_CALL(*MockMainFrameWidget(), HandleInputEvent(_))
-      .WillOnce(::testing::Return(WebInputEventResult::kNotHandled));
-  EXPECT_CALL(*MockMainFrameWidget(), DispatchBufferedTouchEvents())
-      .WillOnce(::testing::Return(WebInputEventResult::kHandledApplication));
-  touch.dispatch_type = WebInputEvent::DispatchType::kBlocking;
-  SendInputEvent(touch, base::DoNothing());
-  histogram_tester().ExpectBucketCount(
-      EVENT_LISTENER_RESULT_HISTOGRAM,
-      PASSIVE_LISTENER_UMA_ENUM_CANCELABLE_AND_CANCELED, 1);
 }
 
 // Ensures that the compositor thread gets sent the gesture event & overscroll
@@ -1781,9 +1796,8 @@ TEST_P(WebFrameWidgetInputEventsSimTest, DispatchBufferedTouchEvents) {
   auto* widget = WebView().MainFrameViewWidget();
 
   auto* listener = MakeGarbageCollected<TouchMoveEventListener>();
-  Window().addEventListener(
-      event_type_names::kTouchmove, listener,
-      MakeGarbageCollected<AddEventListenerOptionsResolved>());
+  AddEventListenerOptionsResolved options;
+  Window().addEventListener(event_type_names::kTouchmove, listener, options);
   widget->UpdateAllLifecyclePhases(DocumentUpdateReason::kTest);
 
   // Send a start.
@@ -2804,7 +2818,7 @@ class EventHandlingWebFrameWidgetSimTest : public SimTest {
     int64_t GetTraceId() const override { return 0; }
 
    private:
-    State* const state_;
+    const raw_ptr<State, UnprotectedInRelease | DanglingUntriaged> state_;
   };
 
   // A test `WebFrameWidget` implementation that fakes handling of an event.

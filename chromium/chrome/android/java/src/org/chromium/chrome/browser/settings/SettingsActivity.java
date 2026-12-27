@@ -156,6 +156,7 @@ import org.vivaldi.browser.preferences.VivaldiAddressBarPreferences;
 import org.vivaldi.browser.preferences.VivaldiContentPreferences;
 import org.vivaldi.browser.preferences.VivaldiPreferences;
 import org.vivaldi.browser.preferences.VivaldiPreferencesBridge;
+import org.vivaldi.browser.preferences.VivaldiSearchAccessibilityPrefs;
 import org.vivaldi.browser.preferences.VivaldiRelaunchDialogHost;
 import org.vivaldi.browser.prompts.AddWidgetBottomSheet;
 
@@ -185,7 +186,10 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
                 PreferenceUpdateObserver,
                 SettingsMenuHelper.Delegate,
                 SettingsContainmentHelper.Delegate,
-                VivaldiRelaunchDialogHost { // Vivaldi
+                VivaldiRelaunchDialogHost, // Vivaldi
+                MultiColumnSettings.Observer,
+                SettingsActivityInterface,
+                SettingsHost {
     private static final String TAG = "SettingsActivity";
 
     // Key used to store activity start time in the Bundle to have it survive activity re-creation.
@@ -237,7 +241,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
     private static final String MAIN_FRAGMENT_TAG = "settings_main";
     public static final String MULTI_COLUMN_FRAGMENT_TAG = "multi_column_settings";
 
-    private final SettingsContainmentHelper mContainmentHelper =
+    private SettingsContainmentHelper mContainmentHelper =
             new SettingsContainmentHelper(this, this);
 
     private @Nullable SettingsSearchCoordinator mSearchCoordinator;
@@ -273,6 +277,10 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
 
     private final ArrayList<Preference> mCurrentPrefs = new ArrayList<>();
     private @Nullable SearchView mSearchView;
+    // Vivaldi VAB-13701
+    private @Nullable String mActiveSearchQuery;
+    private @Nullable WeakReference<PreferenceFragmentCompat> mSearchFragment;
+    private boolean mRestoringSearch;
     // End Vivaldi
 
     @SuppressLint("InlinedApi")
@@ -316,6 +324,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
         fragmentManager.registerFragmentLifecycleCallbacks(
                 new FragmentDependencyProvider(
                         this,
+                        /* shownInTab= */ false,
                         mProfile,
                         mWindowAndroidSupplier,
                         getActivityResultTracker(),
@@ -428,6 +437,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
         if (!mStandalone) {
             if (isMultiColumnSettingEnabled()) {
                 assert mMultiColumnSettings != null;
+                mMultiColumnSettings.addObserver(this);
                 createMultiColumnTitleUpdater(savedInstanceState);
                 createSearchCoordinator(savedInstanceState);
             } else {
@@ -514,7 +524,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
     public void onAppHeaderStateChanged(AppHeaderState newState) {
         setCaptionBarHeight(newState.getAppHeaderHeight());
         assumeNonNull(mAppHeaderCoordinator)
-                .updateForegroundColor(SemanticColorUtils.getSettingsBackgroundColor(this));
+                .onBackgroundColorChanged(SemanticColorUtils.getSettingsBackgroundColor(this));
     }
 
     private void setCaptionBarHeight(int height) {
@@ -534,15 +544,14 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (mMultiColumnSettings != null) {
-            for (Fragment fragment :
-                    mMultiColumnSettings.getChildFragmentManager().getFragments()) {
-                if (fragment.isAdded()
-                        && fragment instanceof PreferenceFragmentCompat preferenceFragmentCompat) {
-                    mContainmentHelper.postUpdateContainmentOnLayout(preferenceFragmentCompat);
-                }
-            }
+            mContainmentHelper.updateContainmentForAttachedFragments(getSupportFragmentManager());
         }
         if (mSearchCoordinator != null) mSearchCoordinator.onConfigurationChanged(newConfig);
+    }
+
+    @Override
+    public void onHeaderLayoutUpdated() {
+        mContainmentHelper.updateContainmentForAttachedFragments(getSupportFragmentManager());
     }
 
     @Override
@@ -591,11 +600,12 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
                 new MultiColumnTitleUpdater(
                         savedInstanceState,
                         mMultiColumnSettings,
-                        titleContainer.getContext(),
+                        /* shownInTab= */ false,
                         titleContainer,
                         this::setTitle,
                         this::onTitleTapped,
-                        mInitialBreadcrumbPath);
+                        mInitialBreadcrumbPath,
+                        /* onSearchVisibilityChanged= */ null);
         mMultiColumnSettings.addObserver(mMultiColumnTitleUpdater);
     }
 
@@ -614,7 +624,8 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
                         mContainmentHelper.getItemDecorations(),
                         mProfile,
                         updateFirstVisibleTitle,
-                        getModalDialogManagerSupplier());
+                        getModalDialogManagerSupplier(),
+                        /* shownInTab= */ false);
         if (mMultiColumnSettings != null) {
             if (savedState != null) {
                 // Title text view gets temporarily hidden while restoring the
@@ -638,7 +649,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
         if (mSearchCoordinator != null) mSearchCoordinator.onTitleTapped(entryName);
     }
 
-    /** Returns true if the AndroidSettingsContainment feature is enabled. */
+    /** Returns true if the SettingsMultiColumn feature is enabled. */
     private static boolean isMultiColumnSettingEnabled() {
         return ChromeFeatureList.sSettingsMultiColumn.isEnabled();
     }
@@ -646,6 +657,8 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
     @Override
     public void onPreferencesUpdated(PreferenceFragmentCompat fragment) {
         mContainmentHelper.postUpdateContainmentOnLayout(fragment);
+        // Vivaldi VAB-13701
+        restoreSearchResults(fragment);
     }
 
     /** Returns true if two-column mode is visible. */
@@ -754,7 +767,18 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
      * @param args Arguments to pass to Fragment.instantiate(), or null.
      */
     public void startSettings(@Nullable String fragmentClass, @Nullable Bundle args) {
-        Intent intent = SettingsIntentUtil.createIntent(this, fragmentClass, args);
+        // Pass this host's isShownInTab() rather than letting SettingsIntentUtil consult the
+        // global SettingsInTab state. Settings hosted by this activity must keep navigating
+        // within the activity, even if the global state changed (e.g. the device was unfolded)
+        // after settings was opened. See crbug.com/562619494.
+        Intent intent =
+                SettingsIntentUtil.createIntent(
+                        this,
+                        fragmentClass,
+                        args,
+                        /* addToBackStack= */ false,
+                        /* tag= */ null,
+                        /* useSettingsInTab= */ isShownInTab());
         if (BuildConfig.IS_VIVALDI)
             startActivityForResult(intent, REQUEST_EXIT);
         else // End Vivaldi
@@ -894,6 +918,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
     protected void onStop() {
         super.onStop();
         if (sResumedInstance == this) sResumedInstance = null;
+        if (mSearchCoordinator != null) mSearchCoordinator.onStop();
     }
 
     @Override
@@ -915,6 +940,9 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
                 mMultiColumnSettings.removeObserver(mSearchCoordinator);
             }
             mSearchCoordinator.destroy();
+        }
+        if (mMultiColumnSettings != null) {
+            mMultiColumnSettings.removeObserver(this);
         }
 
         WindowAndroid windowAndroid = mWindowAndroidSupplier.get();
@@ -962,6 +990,12 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
         return this;
     }
 
+    @Override
+    public boolean isShownInTab() {
+        // This activity hosts settings itself, so settings is never shown in a browser tab here.
+        return false;
+    }
+
     /**
      * Returns the intent request tracker for the Settings Activity. If the tracker does not exist
      * yet create one and return that.
@@ -993,6 +1027,9 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
                 if (getSupportActionBar() != null) {
                     getSupportActionBar().setDisplayHomeAsUpEnabled(false);
                 }
+                // Vivaldi VAB-13701
+                if (mRestoringSearch) return;
+                mSearchFragment = new WeakReference<>(fragment);
                 mCurrentPrefs.clear();
                 PreferenceScreen searchResultScreen;
                 if (fragment.getPreferenceManager() != null) {
@@ -1011,6 +1048,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
             mSearchView.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
                 @Override
                 public boolean onQueryTextSubmit(String s) {
+                    mActiveSearchQuery = s; // Vivaldi VAB-13701
                     ArrayList<Preference> searchResult =
                             PreferenceSearchManager.getInstance().searchForPreference(s);
 
@@ -1028,9 +1066,11 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
                 @Override
                 public boolean onQueryTextChange(String s) {
                     if (s.length() >= MINIMUM_SEARCH_LENGTH) {
+                        mActiveSearchQuery = s; // Vivaldi VAB-13701
                         displayPreferences(PreferenceSearchManager.getInstance()
                                 .searchForPreference(s));
                     } else if (s.isEmpty()) {
+                        mActiveSearchQuery = null; // Vivaldi VAB-13701
                         rebuildCurrentPrefs(mCurrentPrefs);
                     }
                     return false;
@@ -1038,12 +1078,16 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
             });
 
             mSearchView.setOnCloseListener(() -> {
+                mActiveSearchQuery = null; // Vivaldi VAB-13701
                 rebuildCurrentPrefs(mCurrentPrefs);
                 if (getSupportActionBar() != null) {
                     getSupportActionBar().setDisplayHomeAsUpEnabled(showBackbutton);
                 }
                 return false;
             });
+
+            // Vivaldi VAB-13701
+            restoreSearchResults(fragment);
         }
         if (BuildConfig.IS_VIVALDI) {
             Fragment fragment = getMainFragment();
@@ -1069,13 +1113,13 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
         }
         // End Vivaldi
 
-        SettingsMenuHelper.onCreateOptionsMenu(menu, this);
+        SettingsMenuHelper.onCreateOptionsMenu(menu, this, this);
         return super.onCreateOptionsMenu(menu);
     }
 
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
-        SettingsMenuHelper.onPrepareOptionsMenu(menu);
+        SettingsMenuHelper.onPrepareOptionsMenu(menu, this);
         return super.onPrepareOptionsMenu(menu);
     }
 
@@ -1353,6 +1397,14 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
         return mSearchCoordinator;
     }
 
+    void setContainmentHelperForTesting(SettingsContainmentHelper containmentHelper) {
+        mContainmentHelper = containmentHelper;
+    }
+
+    void setMultiColumnSettingsForTesting(@Nullable MultiColumnSettings multiColumnSettings) {
+        mMultiColumnSettings = multiColumnSettings;
+    }
+
     // Vivaldi (VAB-8621)
     @SuppressLint("RestrictedApi")
     private void rebuildCurrentPrefs(ArrayList<Preference> prefs) {
@@ -1375,6 +1427,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
             if (preference instanceof ProfileDependentSetting) {
                 ((ProfileDependentSetting) preference).setProfile(mProfile);
             }
+            VivaldiSearchAccessibilityPrefs.bind(preference, mProfile); // Vivaldi VAB-13850
             String prefStr = preference.getKey();
             if (prefStr != null) {
                 switch (prefStr) {
@@ -1390,12 +1443,6 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
                         return true;
                     });
                     break;
-                    case PREF_UI_THEME:
-                        preference.getExtras()
-                                .putInt(
-                                        ThemeSettingsFragment.KEY_THEME_SETTINGS_ENTRY,
-                                        NightModeMetrics.ThemeSettingsEntry.SETTINGS);
-                        break;
                     case AccessibilitySettings.PREF_CAPTIONS:
                         preference.setOnPreferenceClickListener(pref -> {
                             Intent intent = new Intent(Settings.ACTION_CAPTIONING_SETTINGS);
@@ -1611,6 +1658,26 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
     @Override
     public void showRelaunchDialog(@Nullable String message) {
         VivaldiRelaunchUtils.showRelaunchDialog(this, message);
+    }
+
+    /**
+     * Vivaldi VAB-13701: re-opens the search and shows the results for the active query again
+     * on the fragment the search was started from. Does nothing when no search is active.
+     */
+    private void restoreSearchResults(PreferenceFragmentCompat fragment) {
+        String query = mActiveSearchQuery;
+        if (query == null || mRestoringSearch) return;
+        if (mSearchFragment == null || mSearchFragment.get() != fragment) return;
+        SearchView searchView = mSearchView;
+        if (searchView == null) return;
+        searchView.post(() -> {
+            mRestoringSearch = true;
+            searchView.setIconified(false);
+            searchView.setQuery(query, false);
+            searchView.clearFocus();
+            displayPreferences(PreferenceSearchManager.getInstance().searchForPreference(query));
+            mRestoringSearch = false;
+        });
     }
     // End Vivaldi
 }

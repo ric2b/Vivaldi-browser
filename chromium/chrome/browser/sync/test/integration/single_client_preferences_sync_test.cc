@@ -54,12 +54,12 @@
 #include "content/public/test/test_launcher.h"
 #include "testing/gmock/include/gmock/gmock.h"
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_ANDROID)  // Vivaldi keep disabled
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
 #include "chrome/browser/glic/test_support/glic_test_util.h"
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+#endif
 
 namespace {
 
@@ -1768,8 +1768,8 @@ class SingleClientTrackedPreferencesSyncTestWithAttack
   }
 
   void AttackTrackedSyncablePreference() {
-    const auto& filename = IsProtectionEnforced()
-                               ? chrome::kSecurePreferencesFilename
+    const base::FilePath::StringViewType filename =
+        IsProtectionEnforced() ? chrome::kSecurePreferencesFilename
                                : chrome::kPreferencesFilename;
 
     base::FilePath user_data_dir;

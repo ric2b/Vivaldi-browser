@@ -112,7 +112,7 @@ constexpr auto kPageActionProperties = base::MakeFixedFlatMap<
         },
     },
     {
-        kActionZoomNormal,
+        kActionShowZoomBubble,
         {
             .histogram_name = "Zoom",
             .type = PageActionIconType::kZoom,
@@ -318,6 +318,8 @@ constexpr auto kPageActionProperties = base::MakeFixedFlatMap<
             .histogram_name = "AutofillPayment",
             .type = PageActionIconType::kAutofillPayment,
             .element_identifier = kAutofillPaymentIconElementId,
+            .priority =
+                page_actions::PageActionPriorityCategory::kContextualCue,
         },
     },
     {
@@ -334,7 +336,15 @@ constexpr auto kPageActionProperties = base::MakeFixedFlatMap<
             .histogram_name = "FakePageActionForDebug",
             .type = PageActionIconType::kFakePageActionForDebug,
             .priority =
-                page_actions::PageActionPriorityCategory::kUserInteraction,
+                page_actions::PageActionPriorityCategory::kPrivacySecurity,
+        },
+    },
+    {
+        kActionWalletReminderNotice,
+        {
+            .histogram_name = "WalletReminderNotice",
+            .type = PageActionIconType::kWalletReminderNotice,
+            .element_identifier = kPageActionWalletReminderNoticeElementId,
         },
     },
 });
@@ -356,6 +366,20 @@ static_assert(
     CheckIgnoreFlagUsage(),
     "ignore_should_hide_page_actions should only be used by kActionAiMode");
 
+constexpr bool CheckNoUserInteractionDefaultPriority() {
+  for (const auto& [action_id, properties] : kPageActionProperties) {
+    if (properties.priority ==
+        page_actions::PageActionPriorityCategory::kUserInteraction) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static_assert(
+    CheckNoUserInteractionDefaultPriority(),
+    "kUserInteraction priority should not be the default for any page action");
+
 }  // namespace
 
 namespace page_actions {
@@ -365,6 +389,18 @@ PageActionPropertiesProvider::~PageActionPropertiesProvider() = default;
 
 bool PageActionPropertiesProvider::Contains(actions::ActionId action_id) const {
   return kPageActionProperties.contains(action_id);
+}
+
+// static
+std::vector<ui::ElementIdentifier>
+PageActionPropertiesProvider::GetAllElementIdentifiers() {
+  std::vector<ui::ElementIdentifier> result;
+  for (const auto& [action_id, properties] : kPageActionProperties) {
+    if (properties.element_identifier) {
+      result.push_back(properties.element_identifier);
+    }
+  }
+  return result;
 }
 
 const PageActionProperties& PageActionPropertiesProvider::GetProperties(

@@ -52,6 +52,7 @@
 #include "content/public/browser/prefetch_request_status_listener.h"
 #include "content/public/browser/preload_pipeline_info.h"
 #include "content/public/browser/preloading.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
@@ -62,6 +63,7 @@
 #include "content/public/test/preloading_test_util.h"
 #include "content/public/test/test_browser_context.h"
 #include "content/public/test/test_content_browser_client.h"
+#include "content/test/test_web_contents.h"
 #include "net/base/load_flags.h"
 #include "net/base/load_timing_internal_info.h"
 #include "net/base/proxy_chain.h"
@@ -86,18 +88,6 @@
 
 namespace content {
 namespace {
-
-#if BUILDFLAG(IS_CHROMEOS)
-#define DISABLED_CHROMEOS(x) DISABLED_##x
-#else
-#define DISABLED_CHROMEOS(x) x
-#endif
-
-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_CASTOS)
-#define DISABLED_CHROMEOS_AND_CASTOS(x) DISABLED_##x
-#else
-#define DISABLED_CHROMEOS_AND_CASTOS(x) x
-#endif
 
 // Represents the duration between prefetch is added and its URLRequest is
 // started (`URLResponseHead.LoadTimingInfo.request_start`).
@@ -408,12 +398,6 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
 
     SetTerminalPrefetchURLLoaderFactoryForTesting(
         test_shared_url_loader_factory_.get());
-    // `PrePrefetchServiceImpl::SetURLLoaderFactoryForTesting()` is called for
-    // catching network requests in:
-    // - PrePrefetch-related tests, and
-    // - Tests with `kPrefetchOffTheMainThreadForceForTesting` enabled.
-    PrePrefetchServiceImpl::SetURLLoaderFactoryForTesting(
-        test_shared_url_loader_factory_.get());
 
     PrefetchService::SetHostNonUniqueFilterForTesting(
         [](std::string_view) { return false; });
@@ -429,7 +413,6 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
     mock_navigation_handle_.reset();
 
     SetTerminalPrefetchURLLoaderFactoryForTesting(nullptr);
-    PrePrefetchServiceImpl::SetURLLoaderFactoryForTesting(nullptr);
 
     PrefetchService::SetHostNonUniqueFilterForTesting(nullptr);
     PrefetchService::SetServiceWorkerContextForTesting(nullptr);
@@ -509,18 +492,23 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
       const GURL& prefetch_url,
       const PrefetchType& prefetch_type,
       const blink::mojom::Referrer& referrer = blink::mojom::Referrer(),
-      const std::optional<url::Origin> referring_origin = std::nullopt) {
+      const std::optional<url::Origin> referring_origin = std::nullopt,
+      bool is_ahead_of_actual_navigation = false,
+      std::optional<net::HttpNoVarySearchData> no_vary_search_hint =
+          std::nullopt) {
     CHECK(!prefetch_type.IsRendererInitiated());
 
     auto prefetch_request = PrefetchRequest::CreateBrowserInitiated(
         *web_contents(), prefetch_url, prefetch_type,
         test::kPreloadingEmbedderHistogramSuffixForTesting, referrer,
-        std::move(referring_origin),
-        /*no_vary_search_hint=*/std::nullopt,
+        std::move(referring_origin), std::move(no_vary_search_hint),
         /*priority=*/std::nullopt,
         PreloadPipelineInfo::Create(
             /*planned_max_preloading_type=*/PreloadingType::kPrefetch),
-        /*attempt=*/nullptr);
+        /*attempt=*/nullptr,
+        /*holdback_status_override=*/PreloadingHoldbackStatus::kUnspecified,
+        /*ttl=*/std::nullopt,
+        /*should_ignore_saver_modes=*/false, is_ahead_of_actual_navigation);
     return prefetch_service().AddPrefetchRequestWithHandle(
         std::move(prefetch_request));
   }
@@ -668,7 +656,8 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
       const GURL& url,
       net::HttpStatusCode http_status = net::HTTP_PERMANENT_REDIRECT,
       net::ReferrerPolicy referrer_policy =
-          net::ReferrerPolicy::REDUCE_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN) {
+          net::ReferrerPolicy::REDUCE_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN,
+      bool use_prefetch_proxy = true) {
     network::TestURLLoaderFactory::PendingRequest* request =
         test_url_loader_factory_.GetPendingRequest(0);
     ASSERT_TRUE(request);
@@ -681,7 +670,7 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
     request->client->OnReceiveRedirect(
         redirect_info,
         CreateURLResponseHeadForPrefetch(http_status, kHTMLMimeType,
-                                         /*use_prefetch_proxy=*/true, {}, url));
+                                         use_prefetch_proxy, {}, url));
     task_environment()->RunUntilIdle();
   }
 
@@ -757,6 +746,23 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
     ASSERT_TRUE(request);
     SendHeadOfResponseAndWait(http_status, mime_type, use_prefetch_proxy,
                               headers, expected_total_body_size, request);
+    ASSERT_TRUE(producer_handle_for_gurl_.count(url));
+  }
+
+  void SendHeadOfResponseWithoutWaiting(
+      net::HttpStatusCode http_status,
+      const std::string mime_type,
+      bool use_prefetch_proxy,
+      std::vector<std::pair<std::string, std::string>> headers,
+      uint32_t expected_total_body_size) {
+    network::TestURLLoaderFactory::PendingRequest* request =
+        test_url_loader_factory_.GetPendingRequest(0);
+    GURL url = request->request.url;
+    ASSERT_FALSE(producer_handle_for_gurl_.count(url));
+    ASSERT_TRUE(request);
+    SendHeadOfResponseWithoutWaiting(http_status, mime_type, use_prefetch_proxy,
+                                     headers, expected_total_body_size,
+                                     request);
     ASSERT_TRUE(producer_handle_for_gurl_.count(url));
   }
 
@@ -978,7 +984,7 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
                                       browser_context());
   }
 
-  void SendHeadOfResponseAndWait(
+  void SendHeadOfResponseWithoutWaiting(
       net::HttpStatusCode http_status,
       const std::string mime_type,
       bool use_prefetch_proxy,
@@ -1001,6 +1007,18 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
 
     request->client->OnReceiveResponse(std::move(head), std::move(body),
                                        std::nullopt);
+  }
+
+  void SendHeadOfResponseAndWait(
+      net::HttpStatusCode http_status,
+      const std::string mime_type,
+      bool use_prefetch_proxy,
+      std::vector<std::pair<std::string, std::string>> headers,
+      uint32_t expected_total_body_size,
+      network::TestURLLoaderFactory::PendingRequest* request) {
+    SendHeadOfResponseWithoutWaiting(http_status, mime_type, use_prefetch_proxy,
+                                     headers, expected_total_body_size,
+                                     request);
     task_environment()->RunUntilIdle();
   }
 
@@ -1017,7 +1035,16 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
     task_environment()->RunUntilIdle();
   }
 
-  void CompleteResponseAndWait(
+  void CompleteResponseWithoutWaiting(net::Error net_error,
+                                      uint32_t expected_total_body_size) {
+    network::TestURLLoaderFactory::PendingRequest* request =
+        test_url_loader_factory_.GetPendingRequest(0);
+    ASSERT_TRUE(request);
+    CompleteResponseWithoutWaiting(net_error, expected_total_body_size,
+                                   request);
+  }
+
+  void CompleteResponseWithoutWaiting(
       net::Error net_error,
       uint32_t expected_total_body_size,
       network::TestURLLoaderFactory::PendingRequest* request) {
@@ -1032,9 +1059,17 @@ class PrefetchServiceTestBase : public PrefetchingMetricsTestBase {
     completion_status.decoded_body_length =
         base::ByteSize(expected_total_body_size);
     request->client->OnComplete(completion_status);
-    task_environment()->RunUntilIdle();
 
     test_url_loader_factory_.ClearResponses();
+  }
+
+  void CompleteResponseAndWait(
+      net::Error net_error,
+      uint32_t expected_total_body_size,
+      network::TestURLLoaderFactory::PendingRequest* request) {
+    CompleteResponseWithoutWaiting(net_error, expected_total_body_size,
+                                   request);
+    task_environment()->RunUntilIdle();
   }
 
   base::ScopedMockElapsedTimersForTest scoped_test_timer_;
@@ -1185,8 +1220,7 @@ TEST_P(PrefetchServiceTest, SuccessCase) {
 
 TEST_P(PrefetchServiceTest, SuccessCase_Browser) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   net::HttpRequestHeaders request_additional_headers = {};
   request_additional_headers.SetHeader("foo", "bar");
@@ -1257,8 +1291,7 @@ TEST_P(PrefetchServiceTest, SuccessCase_Browser) {
 
 TEST_P(PrefetchServiceTest, SuccessCase_Browser_NoVarySearch) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   net::HttpRequestHeaders request_additional_headers = {};
   request_additional_headers.SetHeader("foo", "bar");
@@ -1315,8 +1348,7 @@ TEST_P(PrefetchServiceTest, SuccessCase_Browser_NoVarySearch) {
 
 TEST_P(PrefetchServiceTest, FailureCase_Browser_ServerErrorResponseCode) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   std::unique_ptr<ProbePrefetchRequestStatusListener> probe_listener =
       std::make_unique<ProbePrefetchRequestStatusListener>();
@@ -1357,8 +1389,7 @@ TEST_P(PrefetchServiceTest, FailureCase_Browser_ServerErrorResponseCode) {
 
 TEST_P(PrefetchServiceTest, FailureCase_Browser_NetError) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   std::unique_ptr<ProbePrefetchRequestStatusListener> probe_listener =
       std::make_unique<ProbePrefetchRequestStatusListener>();
@@ -1412,8 +1443,7 @@ TEST_P(PrefetchServiceTest, FailureCase_Browser_NotEligibleNonHttps) {
   }
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   std::unique_ptr<ProbePrefetchRequestStatusListener> probe_listener =
       std::make_unique<ProbePrefetchRequestStatusListener>();
@@ -1453,8 +1483,7 @@ TEST_P(PrefetchServiceTest, FailureCase_Browser_NotEligibleNonHttps) {
 
 TEST_P(PrefetchServiceTest, BrowserContextPrefetchRespectsTTL) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   net::HttpRequestHeaders request_additional_headers = {};
   request_additional_headers.SetHeader("foo", "bar");
@@ -1518,8 +1547,7 @@ TEST_P(PrefetchServiceTest, PrefetchDoesNotMatchIfDocumentTokenDoesNotMatch) {
 
 TEST_P(PrefetchServiceTest, SuccessCase_Embedder) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
   const PrefetchType prefetch_type = PrefetchType(
       PreloadingTriggerType::kEmbedder, /*use_prefetch_proxy=*/false);
   auto handle =
@@ -1565,8 +1593,7 @@ TEST_P(PrefetchServiceTest, SuccessCase_Embedder) {
 TEST_P(PrefetchServiceTest,
        PrefetchDoesNotMatchIfDocumentTokenDoesNotMatch_Embedder) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto handle =
       MakePrefetchFromEmbedder(GURL("https://example.com"),
@@ -1596,8 +1623,7 @@ TEST_P(PrefetchServiceTest,
 // Test that Prefetch from PrePrefetch can be served successfully.
 TEST_P(PrefetchServicePrePrefetchTest, SuccessCase_Embedder_PrePrefetch) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const PrefetchType prefetch_type =
       PrefetchType(PreloadingTriggerType::kEmbedder,
@@ -1647,8 +1673,7 @@ TEST_P(PrefetchServicePrePrefetchTest, SuccessCase_Embedder_PrePrefetch) {
 
 TEST_P(PrefetchServiceTest, NoPrefetchingPreloadingDisabled) {
   std::unique_ptr<MockPrefetchServiceDelegate> mock_prefetch_service_delegate =
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0);
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>();
 
   // When preloading is disabled, then |PrefetchService| doesn't take the
   // prefetch at all.
@@ -1673,8 +1698,7 @@ TEST_P(PrefetchServiceTest, NoPrefetchingPreloadingDisabled) {
 
 TEST_P(PrefetchServiceTest, NoPrefetchingDomainNotInAllowList) {
   std::unique_ptr<MockPrefetchServiceDelegate> mock_prefetch_service_delegate =
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0);
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>();
 
   // When referring page is not in allow list, then |PrefetchService| doesn't
   // take the prefetch at all.
@@ -1689,9 +1713,7 @@ TEST_P(PrefetchServiceTest, NoPrefetchingDomainNotInAllowList) {
 
   EXPECT_EQ(RequestCount(), 0);
 
-  // `IsDomainInPrefetchAllowList` returns false so we did not reach the
-  // eligibility check.
-  ExpectPrefetchNotEligible(PreloadingEligibility::kUnspecified);
+  ExpectPrefetchNotEligible(PreloadingEligibility::kCrossOrigin);
 
   NavigateInitiatedByRenderer(GURL("https://example.com"));
   EXPECT_FALSE(GetPrefetchToServe(GURL("https://example.com")));
@@ -1812,8 +1834,7 @@ TEST_P(PrefetchServiceAllowAllDomainsForExtendedPreloadingTest,
 TEST_P(PrefetchServiceAllowAllDomainsForExtendedPreloadingTest,
        ExtendedPreloadingDisabled) {
   std::unique_ptr<MockPrefetchServiceDelegate> mock_prefetch_service_delegate =
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0);
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>();
 
   // If extended preloading is disabled, then we check the allow list.
   EXPECT_CALL(*mock_prefetch_service_delegate, IsExtendedPreloadingEnabled)
@@ -1830,7 +1851,7 @@ TEST_P(PrefetchServiceAllowAllDomainsForExtendedPreloadingTest,
 
   EXPECT_EQ(RequestCount(), 0);
 
-  ExpectPrefetchNotEligible(PreloadingEligibility::kUnspecified);
+  ExpectPrefetchNotEligible(PreloadingEligibility::kCrossOrigin);
 
   NavigateInitiatedByRenderer(GURL("https://example.com"));
   EXPECT_FALSE(GetPrefetchToServe(GURL("https://example.com")));
@@ -1893,8 +1914,7 @@ TEST_P(PrefetchServiceTest, NotEligibleHostnameNonUnique) {
 
 TEST_P(PrefetchServiceTest, NotEligibleDataSaverEnabled) {
   std::unique_ptr<MockPrefetchServiceDelegate> mock_prefetch_service_delegate =
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0);
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>();
 
   // When data saver is enabled, then |PrefetchService| doesn't start the
   // prefetch at all.
@@ -2353,9 +2373,7 @@ TEST_P(PrefetchServiceTest, EligibleSameOriginPrefetchCanHaveExistingCookies) {
   ExpectServingReaderSuccess(GetPrefetchToServe(GURL("https://example.com")));
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(FailedCookiesChangedAfterPrefetchStarted)) {
+TEST_P(PrefetchServiceTest, FailedCookiesChangedAfterPrefetchStarted) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -2392,9 +2410,7 @@ TEST_P(PrefetchServiceTest,
       PrefetchStatus::kPrefetchNotUsedCookiesChanged, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(SameOriginPrefetchIgnoresProxyRequirement)) {
+TEST_P(PrefetchServiceTest, SameOriginPrefetchIgnoresProxyRequirement) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -2419,9 +2435,8 @@ TEST_P(PrefetchServiceTest,
   ExpectServingReaderSuccess(GetPrefetchToServe(GURL("https://example.com")));
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(NotEligibleSameSiteCrossOriginPrefetchRequiresProxy)) {
+       NotEligibleSameSiteCrossOriginPrefetchRequiresProxy) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -2616,7 +2631,7 @@ TEST_P(PrefetchServiceTest,
   base::test::TestFuture<PrefetchServingHandle> future_1;
   GetPrefetchToServe(future_1, GURL("https://example.com"),
                      MainDocumentToken());
-  EXPECT_TRUE(future_1.IsReady());
+  EXPECT_TRUE(future_1.Wait());
   // No prefetch should be returned (the example.com prefetch had its cookies
   // changed).
   EXPECT_FALSE(future_1.Get().GetPrefetchContainer());
@@ -2625,7 +2640,7 @@ TEST_P(PrefetchServiceTest,
   base::test::TestFuture<PrefetchServingHandle> future_2;
   GetPrefetchToServe(future_2, GURL("https://example.com"),
                      MainDocumentToken());
-  EXPECT_TRUE(future_2.IsReady());
+  EXPECT_TRUE(future_2.Wait());
   EXPECT_FALSE(future_2.Get().GetPrefetchContainer());
 }
 
@@ -2794,9 +2809,7 @@ TEST_P(PrefetchServiceAlwaysMakeDecoyRequestTest,
   EXPECT_FALSE(GetPrefetchToServe(GURL("https://example.com")));
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceAlwaysMakeDecoyRequestTest,
-       DISABLED_CHROMEOS(RedirectDecoyRequest)) {
+TEST_P(PrefetchServiceAlwaysMakeDecoyRequestTest, RedirectDecoyRequest) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -2890,8 +2903,32 @@ TEST_P(PrefetchServiceTest, NonDefaultStoragePartition) {
   EXPECT_FALSE(GetPrefetchToServe(GURL("https://example.com")));
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(StreamingURLLoaderSuccessCase)) {
+TEST_P(PrefetchServiceTest, NonDefaultStoragePartitionReferringFrame) {
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  const StoragePartitionConfig kGuestPartitionConfig =
+      StoragePartitionConfig::Create(browser_context(), "someapp",
+                                     "somepartition", /*in_memory=*/false);
+  scoped_refptr<SiteInstance> guest_site_instance =
+      SiteInstance::CreateForGuest(browser_context(), kGuestPartitionConfig);
+  SetContents(TestWebContents::Create(browser_context(), guest_site_instance));
+
+  MakePrefetchOnMainFrame(
+      GURL("https://example.com"),
+      PrefetchType(PreloadingTriggerType::kSpeculationRule,
+                   /*use_prefetch_proxy=*/false,
+                   blink::mojom::SpeculationEagerness::kImmediate));
+
+  EXPECT_EQ(RequestCount(), 0);
+
+  histogram_tester().ExpectUniqueSample(
+      "Preloading.Prefetch.PrefetchStatus",
+      PrefetchStatus::kPrefetchIneligibleNonDefaultStoragePartition, 1);
+  ExpectPrefetchNotEligible(PreloadingEligibility::kNonDefaultStoragePartition);
+}
+
+TEST_P(PrefetchServiceTest, StreamingURLLoaderSuccessCase) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -2941,8 +2978,7 @@ TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(StreamingURLLoaderSuccessCase)) {
   ExpectServingReaderSuccess(serving_handle);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(NoVarySearchSuccessCase)) {
+TEST_P(PrefetchServiceTest, NoVarySearchSuccessCase) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -2968,8 +3004,7 @@ TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(NoVarySearchSuccessCase)) {
 
 TEST_P(PrefetchServiceTest, NoVarySearchSuccessCase_Embedder) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto handle =
       MakePrefetchFromEmbedder(GURL("https://example.com?a=1"),
@@ -3003,8 +3038,7 @@ TEST_P(PrefetchServiceTest, NoVarySearchSuccessCase_Embedder) {
 TEST_P(PrefetchServicePrePrefetchTest,
        NoVarySearchSuccessCase_Embedder_PrePrefetch) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const PrefetchType prefetch_type =
       PrefetchType(PreloadingTriggerType::kEmbedder,
@@ -3037,8 +3071,7 @@ TEST_P(PrefetchServicePrePrefetchTest,
             GURL("https://example.com/?a=1"));
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(PrefetchEligibleRedirect)) {
+TEST_P(PrefetchServiceTest, PrefetchEligibleRedirect) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3071,8 +3104,7 @@ TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(PrefetchEligibleRedirect)) {
       "PrefetchProxy.AfterClick.RedirectChainSize", 2, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(IneligibleRedirectCookies)) {
+TEST_P(PrefetchServiceTest, IneligibleRedirectCookies) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3115,9 +3147,7 @@ TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(IneligibleRedirectCookies)) {
       "PrefetchProxy.AfterClick.RedirectChainSize", 0);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(IneligibleRedirectServiceWorker)) {
+TEST_P(PrefetchServiceTest, IneligibleRedirectServiceWorker) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3156,8 +3186,7 @@ TEST_P(PrefetchServiceTest,
       "PrefetchProxy.AfterClick.RedirectChainSize", 0);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(InvalidRedirect)) {
+TEST_P(PrefetchServiceTest, InvalidRedirect) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3187,9 +3216,7 @@ TEST_P(PrefetchServiceTest, DISABLED_CHROMEOS(InvalidRedirect)) {
       "PrefetchProxy.AfterClick.RedirectChainSize", 0);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(PrefetchSameOriginEligibleRedirect)) {
+TEST_P(PrefetchServiceTest, PrefetchSameOriginEligibleRedirect) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -3228,11 +3255,10 @@ TEST_P(PrefetchServiceTest,
       "PrefetchProxy.AfterClick.RedirectChainSize", 2, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 // TODO(crbug.com/40265797): This test is testing the current
 // functionality, and should be removed while fixing this bug.
 TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(IneligibleSameSiteCrossOriginRequiresProxyRedirect)) {
+       IneligibleSameSiteCrossOriginRequiresProxyRedirect) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -3269,9 +3295,7 @@ TEST_P(PrefetchServiceTest,
       "PrefetchProxy.AfterClick.RedirectChainSize", 0);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(RedirectDefaultToIsolatedNetworkContextTransition)) {
+TEST_P(PrefetchServiceTest, RedirectDefaultToIsolatedNetworkContextTransition) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -3316,10 +3340,9 @@ TEST_P(PrefetchServiceTest,
       "PrefetchProxy.AfterClick.RedirectChainSize", 2, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(
-           RedirectDefaultToIsolatedNetworkContextTransitionWithProxy)) {
+
+       RedirectDefaultToIsolatedNetworkContextTransitionWithProxy) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -3363,9 +3386,7 @@ TEST_P(PrefetchServiceTest,
       "PrefetchProxy.AfterClick.RedirectChainSize", 2, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(RedirectIsolatedToDefaultNetworkContextTransition)) {
+TEST_P(PrefetchServiceTest, RedirectIsolatedToDefaultNetworkContextTransition) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -3412,9 +3433,7 @@ TEST_P(PrefetchServiceTest,
       "PrefetchProxy.AfterClick.RedirectChainSize", 2, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(RedirectNetworkContextTransitionBlockUntilHead)) {
+TEST_P(PrefetchServiceTest, RedirectNetworkContextTransitionBlockUntilHead) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://example.com/referrer"));
 
@@ -3471,9 +3490,7 @@ TEST_P(PrefetchServiceTest,
       "PrefetchProxy.AfterClick.RedirectChainSize", 2, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(RedirectInsufficientReferrerPolicy)) {
+TEST_P(PrefetchServiceTest, RedirectInsufficientReferrerPolicy) {
   NavigationSimulator::NavigateAndCommitFromBrowser(
       web_contents(), GURL("https://referrer.com"));
 
@@ -3563,9 +3580,7 @@ INSTANTIATE_TEST_SUITE_P(
         testing::Values(blink::mojom::SpeculationEagerness::kModerate,
                         blink::mojom::SpeculationEagerness::kConservative)));
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(BlockUntilHeadReceived)) {
+TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest, BlockUntilHeadReceived) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3627,9 +3642,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       true, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(NVSBlockUntilHeadReceived)) {
+TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest, NVSBlockUntilHeadReceived) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3706,9 +3719,8 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       PrefetchPotentialCandidateServingResult::kServed, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(NVSBlockUntilHeadReceivedNoMatchNoNVSHeader)) {
+       NVSBlockUntilHeadReceivedNoMatchNoNVSHeader) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3786,9 +3798,8 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(NVSBlockUntilHeadReceivedNoMatchByNVSHeader)) {
+       NVSBlockUntilHeadReceivedNoMatchByNVSHeader) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3868,9 +3879,8 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(FailedCookiesChangedWhileBlockUntilHead)) {
+       FailedCookiesChangedWhileBlockUntilHead) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
   const PrefetchType prefetch_type =
@@ -3943,9 +3953,8 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       PrefetchPotentialCandidateServingResult::kNotServedCookiesChanged, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(FailedTimeoutWhileBlockUntilHead)) {
+       FailedTimeoutWhileBlockUntilHead) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -3978,9 +3987,6 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
 
   std::string histogram_suffix =
       GetMetricsSuffixTriggerTypeAndEagerness(prefetch_type, std::nullopt);
-  base::TimeDelta block_until_head_timeout = PrefetchBlockUntilHeadTimeout(
-      prefetch_type, /*should_disable_block_until_head_timeout=*/false,
-      /*is_nav_prerender=*/false);
   histogram_tester().ExpectTotalCount(
       base::StrCat(
           {"Prefetch.BlockUntilHeadDuration.PerMatchingCandidate.Served.",
@@ -3990,7 +3996,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       base::StrCat(
           {"Prefetch.BlockUntilHeadDuration.PerMatchingCandidate.NotServed.",
            histogram_suffix}),
-      block_until_head_timeout, 1);
+      base::Milliseconds(kBlockUntilHeadTimeout), 1);
   histogram_tester().ExpectUniqueSample(
       base::StrCat(
           {"Prefetch.PrefetchMatchingBlockedNavigation.PerMatchingCandidate.",
@@ -4005,9 +4011,8 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(FailedTimeoutWhileBlockUntilHeadForOlderNavigation)) {
+       FailedTimeoutWhileBlockUntilHeadForOlderNavigation) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
   const PrefetchType prefetch_type =
@@ -4100,9 +4105,8 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       true, 2);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(FailedNetErrorWhileBlockUntilHead)) {
+       FailedNetErrorWhileBlockUntilHead) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
   const PrefetchType prefetch_type =
@@ -4165,10 +4169,8 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
 // FailedCookiesChangedAfterPrefetchStartedNVSHintPrefetch and
 // NVSBlockUntilHeadReceivedMultipleMatchesByNVSHint, consider only keeping one
 // of them and removing the remaining, as they almost test the same logic.
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(
-    PrefetchServiceAlwaysBlockUntilHeadTest,
-    DISABLED_CHROMEOS_AND_CASTOS(NVSBlockUntilHeadReceivedOneMatchOneTimeout)) {
+TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
+       NVSBlockUntilHeadReceivedOneMatchOneTimeout) {
   // The scenario is:
   // * Prefetch https://example.com/index.html?a=5 with NVS hint to
   //   ignore "a" and send request.
@@ -4181,7 +4183,7 @@ TEST_P(
   const std::string kTestUrl = "https://example.com/index.html";
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const PrefetchType prefetch_type =
       PrefetchType(PreloadingTriggerType::kSpeculationRule,
@@ -4268,10 +4270,9 @@ TEST_P(
       true, 1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS_AND_CASTOS(
-           FailedCookiesChangedAfterPrefetchStartedTimedoutNVSHintPrefetch)) {
+
+       FailedCookiesChangedAfterPrefetchStartedTimedoutNVSHintPrefetch) {
   // The scenario is:
   // * Prefetch https://example.com/index.html.
   // * Queue a prefetch for https://example.com/index.html?a=1 with NVS hint to
@@ -4282,7 +4283,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
   const std::string kTestUrl = "https://example.com/index.html";
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   MakePrefetchOnMainFrame(
       GURL(kTestUrl),
@@ -4330,10 +4331,9 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
   EXPECT_FALSE(GetPrefetchToServe(GURL("https://example.com/index.html")));
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS_AND_CASTOS(
-           FailedCookiesChangedAfterPrefetchStartedNVSHintPrefetch)) {
+
+       FailedCookiesChangedAfterPrefetchStartedNVSHintPrefetch) {
   // The scenario is:
   // * Start prefetching https://example.com/index.html but send no head/body.
   // * Queue a prefetch for https://example.com/index.html?a=1 with NVS hint to
@@ -4347,7 +4347,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
   const std::string kTestUrl = "https://example.com/index.html";
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
   MakePrefetchOnMainFrame(
       GURL(kTestUrl),
       PrefetchType(PreloadingTriggerType::kSpeculationRule,
@@ -4415,10 +4415,9 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
   // completion.
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
 TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS_AND_CASTOS(
-           NVSBlockUntilHeadReceivedMultipleMatchesByNVSHint)) {
+
+       NVSBlockUntilHeadReceivedMultipleMatchesByNVSHint) {
   // The scenario is:
   // * Prefetch https://example.com/index.html?a=5 with NVS hint to ignore "a"
   //   but mismatched NVS header and send head/body.
@@ -4432,7 +4431,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
   const std::string kTestUrl = "https://example.com/index.html";
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const PrefetchType prefetch_type =
       PrefetchType(PreloadingTriggerType::kSpeculationRule,
@@ -4524,8 +4523,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       true, 1);
 }
 
-TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(BlockUntilHeadTimedout)) {
+TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest, BlockUntilHeadTimedout) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -4590,8 +4588,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       1);
 }
 
-TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(HeadReceivedBeforeTimeout)) {
+TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest, HeadReceivedBeforeTimeout) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -4655,9 +4652,7 @@ TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
       1);
 }
 
-// TODO(crbug.com/40249481): Test flaky on trybots.
-TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest,
-       DISABLED_CHROMEOS(MultipleGetPrefetchToServe)) {
+TEST_P(PrefetchServiceAlwaysBlockUntilHeadTest, MultipleGetPrefetchToServe) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -4759,10 +4754,9 @@ INSTANTIATE_TEST_SUITE_P(ParametrizedTests,
 // Tests that the default `BlockUntilHeadTimeout` is used if
 // `should_disable_block_until_head_timeout` is false.
 TEST_P(PrefetchServiceDisableBlockUntilHeadTimeoutTest,
-       DISABLED_CHROMEOS(DisableBlockUntilHeadTimeoutFalse)) {
+       DisableBlockUntilHeadTimeoutFalse) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   // Set `should_disable_block_until_head_timeout` to false.
   std::unique_ptr<content::PrefetchHandle> handle =
@@ -4812,10 +4806,9 @@ TEST_P(PrefetchServiceDisableBlockUntilHeadTimeoutTest,
 // Tests that the default `BlockUntilHeadTimeout` is ignored if
 // `should_disable_block_until_head_timeout` is true.
 TEST_P(PrefetchServiceDisableBlockUntilHeadTimeoutTest,
-       DISABLED_CHROMEOS(DisableBlockUntilHeadTimeoutTrue)) {
+       DisableBlockUntilHeadTimeoutTrue) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   // Set `should_disable_block_until_head_timeout` to true.
   std::unique_ptr<content::PrefetchHandle> handle =
@@ -4868,6 +4861,301 @@ TEST_P(PrefetchServiceDisableBlockUntilHeadTimeoutTest,
       0);
 }
 
+// Test suite for a prefetch ahead of an actual navigation, i.e.
+// `PrefetchRequest::is_ahead_of_actual_navigation()`.
+class PrefetchServiceAheadOfActualNavigationTest
+    : public PrefetchServiceTestBase,
+      public WithPrefetchRearchParam,
+      public ::testing::WithParamInterface<PrefetchRearchParam> {
+ public:
+  PrefetchServiceAheadOfActualNavigationTest()
+      : WithPrefetchRearchParam(GetParam()) {}
+
+  static constexpr int kBlockUntilHeadTimeout = 1000;
+
+  void InitScopedFeatureList() override {
+    InitBaseParams();
+    InitRearchFeatures();
+    // Override `kPrefetchUseContentRefactor`.
+    scoped_feature_list_.InitWithFeaturesAndParameters(
+        {{features::kPrefetchUseContentRefactor,
+          {
+              {"ineligible_decoy_request_probability", "0"},
+              {"prefetch_container_lifetime_s", "-1"},
+              {"prefetch_timeout_ms", "10000"},
+              // Initialize > 0ms timeouts for testing purposes.
+              {"block_until_head_timeout_embedder_prefetch",
+               base::NumberToString(kBlockUntilHeadTimeout)},
+          }},
+         {features::kPrefetchAheadOfActualNavigation,
+          {
+              {"force_wait_no_vary_search_header_policy", "UseIfNoHint"},
+          }}},
+        {});
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(,
+                         PrefetchServiceAheadOfActualNavigationTest,
+                         testing::ValuesIn(PrefetchRearchParam::Params()));
+
+// Tests that a prefetch ahead of an actual navigation is matched by the
+// No-Vary-Search header even if no hint is given, and that the navigation is
+// blocked until the head is received without the block-until-head timeout.
+//
+// Scenario: An embedder starts a prefetch of "?a=1" without a No-Vary-Search
+// hint. Then a navigation to the URL without the query starts before the head
+// is received. It keeps blocked beyond the block-until-head timeout, and is
+// eventually served once the head with the No-Vary-Search header arrives.
+TEST_P(PrefetchServiceAheadOfActualNavigationTest,
+       ForceWaitNoVarySearchHeader) {
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  std::unique_ptr<PrefetchHandle> handle = MakePrefetchFromEmbedder(
+      GURL("https://example.com/?a=1"),
+      PrefetchType(PreloadingTriggerType::kEmbedder,
+                   /*use_prefetch_proxy=*/false),
+      /*referrer=*/{}, /*referring_origin=*/std::nullopt,
+      /*is_ahead_of_actual_navigation=*/true);
+  task_environment()->RunUntilIdle();
+
+  VerifyCommonRequestStateForWebContentsPrefetch(
+      GURL("https://example.com/?a=1"), {.use_prefetch_proxy = false});
+
+  std::unique_ptr<NavigationResult> navigation_result =
+      SimulatePartOfNavigation(GURL("https://example.com/"),
+                               /*is_renderer_initiated=*/false,
+                               /*is_nav_prerender=*/false);
+  task_environment()->RunUntilIdle();
+  ASSERT_FALSE(navigation_result->serving_handle_future.IsReady());
+
+  task_environment()->FastForwardBy(base::Milliseconds(kBlockUntilHeadTimeout));
+  ASSERT_FALSE(navigation_result->serving_handle_future.IsReady());
+
+  MakeResponseAndWait(
+      net::HTTP_OK, net::OK, kHTMLMimeType,
+      /*use_prefetch_proxy=*/false,
+      {{"X-Testing", "Hello World"}, {"No-Vary-Search", R"(params=("a"))"}},
+      kHTMLBody);
+
+  ASSERT_TRUE(navigation_result->serving_handle_future.IsReady());
+  PrefetchServingHandle serving_handle =
+      navigation_result->serving_handle_future.Take();
+  ExpectServingReaderSuccess(serving_handle);
+  EXPECT_EQ(serving_handle.GetPrefetchContainer()->GetURL(),
+            GURL("https://example.com/?a=1"));
+}
+
+// Tests that a prefetch that is not ahead of an actual navigation is not
+// matched without a No-Vary-Search hint, i.e. the behavior is unchanged.
+TEST_P(PrefetchServiceAheadOfActualNavigationTest,
+       NotAheadOfActualNavigationIsNotAffected) {
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  std::unique_ptr<PrefetchHandle> handle = MakePrefetchFromEmbedder(
+      GURL("https://example.com/?a=1"),
+      PrefetchType(PreloadingTriggerType::kEmbedder,
+                   /*use_prefetch_proxy=*/false),
+      /*referrer=*/{}, /*referring_origin=*/std::nullopt,
+      /*is_ahead_of_actual_navigation=*/false);
+  task_environment()->RunUntilIdle();
+
+  VerifyCommonRequestStateForWebContentsPrefetch(
+      GURL("https://example.com/?a=1"), {.use_prefetch_proxy = false});
+
+  std::unique_ptr<NavigationResult> navigation_result =
+      SimulatePartOfNavigation(GURL("https://example.com/"),
+                               /*is_renderer_initiated=*/false,
+                               /*is_nav_prerender=*/false);
+  task_environment()->RunUntilIdle();
+
+  ASSERT_TRUE(navigation_result->serving_handle_future.IsReady());
+  EXPECT_FALSE(navigation_result->serving_handle_future.Take());
+}
+
+// Tests that a blocked navigation unblocks and falls back to network when the
+// response head arrives without a matching No-Vary-Search header.
+//
+// Scenario: An embedder starts a prefetch of "?a=1" with
+// `is_ahead_of_actual_navigation` true and without a No-Vary-Search hint. A
+// navigation to the URL without the query starts and is blocked beyond the
+// block-until-head timeout. When the response head arrives with a non-matching
+// `No-Vary-Search: params=("b")` header, the navigation unblocks and falls back
+// to network instead of hanging.
+TEST_P(PrefetchServiceAheadOfActualNavigationTest,
+       ForceWaitNoVarySearchHeader_MismatchUnblocks) {
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  std::unique_ptr<PrefetchHandle> handle = MakePrefetchFromEmbedder(
+      GURL("https://example.com/?a=1"),
+      PrefetchType(PreloadingTriggerType::kEmbedder,
+                   /*use_prefetch_proxy=*/false),
+      /*referrer=*/{}, /*referring_origin=*/std::nullopt,
+      /*is_ahead_of_actual_navigation=*/true);
+  task_environment()->RunUntilIdle();
+
+  VerifyCommonRequestStateForWebContentsPrefetch(
+      GURL("https://example.com/?a=1"), {.use_prefetch_proxy = false});
+
+  std::unique_ptr<NavigationResult> navigation_result =
+      SimulatePartOfNavigation(GURL("https://example.com/"),
+                               /*is_renderer_initiated=*/false,
+                               /*is_nav_prerender=*/false);
+  task_environment()->RunUntilIdle();
+  ASSERT_FALSE(navigation_result->serving_handle_future.IsReady());
+
+  task_environment()->FastForwardBy(base::Milliseconds(kBlockUntilHeadTimeout));
+  ASSERT_FALSE(navigation_result->serving_handle_future.IsReady());
+
+  MakeResponseAndWait(
+      net::HTTP_OK, net::OK, kHTMLMimeType,
+      /*use_prefetch_proxy=*/false,
+      {{"X-Testing", "Hello World"}, {"No-Vary-Search", R"(params=("b"))"}},
+      kHTMLBody);
+
+  ASSERT_TRUE(navigation_result->serving_handle_future.IsReady());
+  EXPECT_FALSE(navigation_result->serving_handle_future.Take());
+}
+
+// Tests that `UseIfNoHint` policy does not force-wait when a non-matching
+// No-Vary-Search hint is present on the request.
+//
+// Scenario: Under the default `UseIfNoHint` policy, an embedder starts a
+// prefetch of "?a=1" with a non-matching hint `params=("b")` and
+// `is_ahead_of_actual_navigation` true. A navigation to the URL without the
+// query does not wait for the response head and immediately falls back to
+// network.
+TEST_P(PrefetchServiceAheadOfActualNavigationTest,
+       UseIfNoHintPolicy_NonMatchingHintDoesNotWait) {
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  std::unique_ptr<PrefetchHandle> handle = MakePrefetchFromEmbedder(
+      GURL("https://example.com/?a=1"),
+      PrefetchType(PreloadingTriggerType::kEmbedder,
+                   /*use_prefetch_proxy=*/false),
+      /*referrer=*/{}, /*referring_origin=*/std::nullopt,
+      /*is_ahead_of_actual_navigation=*/true,
+      net::HttpNoVarySearchData::CreateFromNoVaryParams({"b"}, false));
+  task_environment()->RunUntilIdle();
+
+  VerifyCommonRequestStateForWebContentsPrefetch(
+      GURL("https://example.com/?a=1"), {.use_prefetch_proxy = false});
+
+  std::unique_ptr<NavigationResult> navigation_result =
+      SimulatePartOfNavigation(GURL("https://example.com/"),
+                               /*is_renderer_initiated=*/false,
+                               /*is_nav_prerender=*/false);
+  task_environment()->RunUntilIdle();
+
+  ASSERT_TRUE(navigation_result->serving_handle_future.IsReady());
+  EXPECT_FALSE(navigation_result->serving_handle_future.Take());
+}
+
+// Tests that `AlwaysUse` policy ignores a non-matching No-Vary-Search hint on
+// the request and force-waits for the response head's No-Vary-Search header.
+//
+// Scenario: Under the `AlwaysUse` policy, an embedder starts a prefetch of
+// "?a=1" with a non-matching hint `params=("b")` and
+// `is_ahead_of_actual_navigation` true. A navigation to the URL without the
+// query ignores the hint and blocks beyond the block-until-head timeout. When
+// the response head arrives with `No-Vary-Search: params=("a")`, the prefetch
+// is served.
+TEST_P(PrefetchServiceAheadOfActualNavigationTest,
+       AlwaysUsePolicy_IgnoresNonMatchingHintAndWaitsForHeader) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      features::kPrefetchAheadOfActualNavigation,
+      {{"force_wait_no_vary_search_header_policy", "AlwaysUse"}});
+
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  std::unique_ptr<PrefetchHandle> handle = MakePrefetchFromEmbedder(
+      GURL("https://example.com/?a=1"),
+      PrefetchType(PreloadingTriggerType::kEmbedder,
+                   /*use_prefetch_proxy=*/false),
+      /*referrer=*/{}, /*referring_origin=*/std::nullopt,
+      /*is_ahead_of_actual_navigation=*/true,
+      net::HttpNoVarySearchData::CreateFromNoVaryParams({"b"}, false));
+  task_environment()->RunUntilIdle();
+
+  VerifyCommonRequestStateForWebContentsPrefetch(
+      GURL("https://example.com/?a=1"), {.use_prefetch_proxy = false});
+
+  std::unique_ptr<NavigationResult> navigation_result =
+      SimulatePartOfNavigation(GURL("https://example.com/"),
+                               /*is_renderer_initiated=*/false,
+                               /*is_nav_prerender=*/false);
+  task_environment()->RunUntilIdle();
+  ASSERT_FALSE(navigation_result->serving_handle_future.IsReady());
+
+  task_environment()->FastForwardBy(base::Milliseconds(kBlockUntilHeadTimeout));
+  ASSERT_FALSE(navigation_result->serving_handle_future.IsReady());
+
+  MakeResponseAndWait(
+      net::HTTP_OK, net::OK, kHTMLMimeType,
+      /*use_prefetch_proxy=*/false,
+      {{"X-Testing", "Hello World"}, {"No-Vary-Search", R"(params=("a"))"}},
+      kHTMLBody);
+
+  ASSERT_TRUE(navigation_result->serving_handle_future.IsReady());
+  PrefetchServingHandle serving_handle =
+      navigation_result->serving_handle_future.Take();
+  ExpectServingReaderSuccess(serving_handle);
+  EXPECT_EQ(serving_handle.GetPrefetchContainer()->GetURL(),
+            GURL("https://example.com/?a=1"));
+}
+
+// Tests that setting `use_block_until_head_timeout` to true re-enables the
+// block-until-head timeout for a prefetch ahead of an actual navigation.
+//
+// Scenario: With `use_block_until_head_timeout` set to true, an embedder starts
+// a prefetch of "?a=1" with `is_ahead_of_actual_navigation` true. A navigation
+// to the URL without the query starts and is blocked, then times out after
+// `kBlockUntilHeadTimeout` and falls back to network.
+TEST_P(PrefetchServiceAheadOfActualNavigationTest,
+       UseBlockUntilHeadTimeout_TimesOut) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      features::kPrefetchAheadOfActualNavigation,
+      {
+          {"force_wait_no_vary_search_header_policy", "UseIfNoHint"},
+          {"use_block_until_head_timeout", "true"},
+      });
+
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  std::unique_ptr<PrefetchHandle> handle = MakePrefetchFromEmbedder(
+      GURL("https://example.com/?a=1"),
+      PrefetchType(PreloadingTriggerType::kEmbedder,
+                   /*use_prefetch_proxy=*/false),
+      /*referrer=*/{}, /*referring_origin=*/std::nullopt,
+      /*is_ahead_of_actual_navigation=*/true);
+  task_environment()->RunUntilIdle();
+
+  VerifyCommonRequestStateForWebContentsPrefetch(
+      GURL("https://example.com/?a=1"), {.use_prefetch_proxy = false});
+
+  std::unique_ptr<NavigationResult> navigation_result =
+      SimulatePartOfNavigation(GURL("https://example.com/"),
+                               /*is_renderer_initiated=*/false,
+                               /*is_nav_prerender=*/false);
+  task_environment()->RunUntilIdle();
+  ASSERT_FALSE(navigation_result->serving_handle_future.IsReady());
+
+  task_environment()->FastForwardBy(base::Milliseconds(kBlockUntilHeadTimeout));
+  ASSERT_TRUE(navigation_result->serving_handle_future.IsReady());
+  EXPECT_FALSE(navigation_result->serving_handle_future.Take());
+}
+
 // Tests that browsing data removal for prefetch is performed per 1) its
 // `referring_origin` 2) if that is std::nullopt, then prefetch url.
 TEST_P(PrefetchServiceTest, PrefetchEviction) {
@@ -4885,8 +5173,7 @@ TEST_P(PrefetchServiceTest, PrefetchEviction) {
   };
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   std::vector<std::unique_ptr<PrefetchHandle>> handles;
   for (const auto& test_case : test_cases) {
@@ -4938,12 +5225,12 @@ TEST_P(PrefetchServiceTest, PrefetchEviction) {
 TEST_P(PrefetchServiceTest, PrefetchEvictionForEligibleButNotStartedPrefetch) {
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const auto url_1 = GURL("https://example.com/one");
   const auto url_2 = GURL("https://example.com/two");
   auto candidate_1 = blink::mojom::SpeculationCandidate::New();
+  candidate_1->tags = {std::nullopt};
   candidate_1->url = url_1;
   candidate_1->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate_1->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5028,8 +5315,7 @@ TEST_P(PrefetchServiceTest, PrefetchEvictionForEligibleButNotStartedPrefetch) {
 TEST_P(PrefetchServiceTest, PrefetchEvictionDuringEligiblityCheck) {
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/1));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   // Pause the elibility check.
   PrefetchServiceInjectedEligibilityCheckFuture
@@ -5037,6 +5323,7 @@ TEST_P(PrefetchServiceTest, PrefetchEvictionDuringEligiblityCheck) {
 
   const auto url_1 = GURL("https://example.com/one");
   auto candidate_1 = blink::mojom::SpeculationCandidate::New();
+  candidate_1->tags = {std::nullopt};
   candidate_1->url = url_1;
   candidate_1->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate_1->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5099,8 +5386,7 @@ TEST_P(PrefetchServiceTest, PrefetchEvictionDuringEligiblityCheck) {
 TEST_P(PrefetchServiceTest, PrefetchEvictionDuringProxyLookup) {
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/1));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   // Pause the elibility check at proxy lookup. The content of `proxy_info` is
   // not used anyway.
@@ -5114,6 +5400,7 @@ TEST_P(PrefetchServiceTest, PrefetchEvictionDuringProxyLookup) {
   // The URL is cross-site to trigger proxy lookup.
   const auto url_1 = GURL("https://cross-site.example.org/one");
   auto candidate_1 = blink::mojom::SpeculationCandidate::New();
+  candidate_1->tags = {std::nullopt};
   candidate_1->url = url_1;
   candidate_1->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate_1->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5181,11 +5468,11 @@ TEST_P(PrefetchServiceTest, PrefetchEvictionWhenHoldback) {
 
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/1));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const auto url_1 = GURL("https://example.com/one");
   auto candidate_1 = blink::mojom::SpeculationCandidate::New();
+  candidate_1->tags = {std::nullopt};
   candidate_1->url = url_1;
   candidate_1->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate_1->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5295,9 +5582,7 @@ TEST_P(PrefetchServiceLimitsTest,
   NavigateAndCommit(GURL("https://example.com"));
 
   MakePrefetchService(std::make_unique<
-                      testing::NiceMock<MockPrefetchServiceDelegate>>(
-      /*num_on_prefetch_likely_calls=*/kMaxNumberOfImmediatePrefetchesPerPage +
-      2));
+                      testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   for (int i = 0; i < kMaxNumberOfImmediatePrefetchesPerPage; ++i) {
     const GURL url("https://example.com/" + base::NumberToString(i));
@@ -5338,8 +5623,7 @@ TEST_P(PrefetchServiceLimitsTest, NonImmediatePrefetchEvictedAtLimit) {
   ASSERT_EQ(kMaxNumberOfConservativePrefetchesPerPage, 2);
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/4));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   base::MockRepeatingCallback<void(const GURL& url)> mock_destruction_callback;
   EXPECT_CALL(mock_destruction_callback, Run(url_1)).Times(1);
@@ -5447,10 +5731,10 @@ TEST_P(PrefetchServiceLimitsTest, PrefetchWithNoCandidateIsNotStarted) {
   NavigateAndCommit(GURL("https://example.com"));
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/3));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto candidate_1 = blink::mojom::SpeculationCandidate::New();
+  candidate_1->tags = {std::nullopt};
   candidate_1->url = url_1;
   candidate_1->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate_1->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5508,10 +5792,10 @@ TEST_P(PrefetchServiceLimitsTest,
   NavigateAndCommit(GURL("https://example.com"));
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto candidate_1 = blink::mojom::SpeculationCandidate::New();
+  candidate_1->tags = {std::nullopt};
   candidate_1->url = url_1;
   candidate_1->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate_1->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5569,10 +5853,10 @@ TEST_P(PrefetchServiceLimitsTest, CompletedPrefetchWithNoCandidateIsEvicted) {
   NavigateAndCommit(GURL("https://example.com"));
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto candidate_1 = blink::mojom::SpeculationCandidate::New();
+  candidate_1->tags = {std::nullopt};
   candidate_1->url = url_1;
   candidate_1->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate_1->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5624,8 +5908,7 @@ TEST_P(PrefetchServiceLimitsTest, PrefetchReset) {
 
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/2));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto* prefetch_document_manager =
       PrefetchDocumentManager::GetOrCreateForCurrentDocument(main_rfh());
@@ -5637,6 +5920,7 @@ TEST_P(PrefetchServiceLimitsTest, PrefetchReset) {
       mock_destruction_callback.Get());
 
   auto candidate = blink::mojom::SpeculationCandidate::New();
+  candidate->tags = {std::nullopt};
   candidate->url = url;
   candidate->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5710,9 +5994,7 @@ TEST_P(PrefetchServiceLimitsTest, NextPrefetchQueuedImmediatelyAfterReset) {
   NavigateAndCommit(GURL("https://example.com"));
 
   MakePrefetchService(std::make_unique<
-                      testing::NiceMock<MockPrefetchServiceDelegate>>(
-      /*num_on_prefetch_likely_calls=*/kMaxNumberOfImmediatePrefetchesPerPage +
-      1));
+                      testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto* prefetch_document_manager =
       PrefetchDocumentManager::GetOrCreateForCurrentDocument(main_rfh());
@@ -5732,6 +6014,7 @@ TEST_P(PrefetchServiceLimitsTest, NextPrefetchQueuedImmediatelyAfterReset) {
       mock_destruction_callback.Get());
 
   auto base_candidate = blink::mojom::SpeculationCandidate::New();
+  base_candidate->tags = {std::nullopt};
   base_candidate->action = blink::mojom::SpeculationAction::kPrefetch;
   base_candidate->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
   base_candidate->referrer = blink::mojom::Referrer::New();
@@ -5776,8 +6059,7 @@ TEST_P(PrefetchServiceLimitsTest, NextPrefetchQueuedImmediatelyAfterReset) {
 TEST_P(PrefetchServiceTest, PrefetchQueueNotStuckWhenResettingRunningPrefetch) {
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const auto url_1 = GURL("https://example.com/one");
   const auto url_2 = GURL("https://example.com/two");
@@ -5822,8 +6104,7 @@ TEST_P(PrefetchServiceLimitsTest, PrefetchFailsAndIsReset) {
 
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/1));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto* prefetch_document_manager =
       PrefetchDocumentManager::GetOrCreateForCurrentDocument(main_rfh());
@@ -5835,6 +6116,7 @@ TEST_P(PrefetchServiceLimitsTest, PrefetchFailsAndIsReset) {
       mock_destruction_callback.Get());
 
   auto candidate = blink::mojom::SpeculationCandidate::New();
+  candidate->tags = {std::nullopt};
   candidate->url = url;
   candidate->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -5874,9 +6156,7 @@ TEST_P(PrefetchServiceLimitsTest, ImmediatePrefetchLimitIsDynamic) {
   NavigateAndCommit(GURL("https://example.com"));
 
   MakePrefetchService(std::make_unique<
-                      testing::NiceMock<MockPrefetchServiceDelegate>>(
-      /*num_on_prefetch_likely_calls=*/kMaxNumberOfImmediatePrefetchesPerPage +
-      2));
+                      testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto* prefetch_document_manager =
       PrefetchDocumentManager::GetOrCreateForCurrentDocument(main_rfh());
@@ -5889,6 +6169,7 @@ TEST_P(PrefetchServiceLimitsTest, ImmediatePrefetchLimitIsDynamic) {
       destruction_cb.Get());
 
   auto base_candidate = blink::mojom::SpeculationCandidate::New();
+  base_candidate->tags = {std::nullopt};
   base_candidate->action = blink::mojom::SpeculationAction::kPrefetch;
   base_candidate->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
   base_candidate->referrer = blink::mojom::Referrer::New();
@@ -6053,10 +6334,10 @@ TEST_P(PrefetchServiceLimitsTest, RemoveCandidateForFailedPrefetch) {
   NavigateAndCommit(GURL("https://example.com"));
 
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/1));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   auto candidate = blink::mojom::SpeculationCandidate::New();
+  candidate->tags = {std::nullopt};
   candidate->url = url;
   candidate->action = blink::mojom::SpeculationAction::kPrefetch;
   candidate->eagerness = blink::mojom::SpeculationEagerness::kImmediate;
@@ -6853,6 +7134,13 @@ class RecordingPrefetchContainerObserver final
               PrefetchContainer::LoadState::kFailed);
     AddEvent(Event::kObserverOnPrefetchCompletedOrFailed);
   }
+  void OnPrefetchStale(const PrefetchContainer& prefetch_container) override {
+    CHECK_EQ(&prefetch_container, prefetch_container_.get());
+    CHECK(prefetch_container.IsPrefetchStale() ||
+          prefetch_container.is_in_dtor());
+    // TODO(crbug.com/551306029): Revisit what and how to record here once
+    // `OnPrefetchStale()` has complete notification semantics.
+  }
 
   base::WeakPtr<PrefetchContainer> prefetch_container_;
   std::vector<Event> actual_output_event_sequence_;
@@ -6987,9 +7275,8 @@ INSTANTIATE_TEST_SUITE_P(
 // `PrefetchService` calls `PrefetchStreamingURLLoader::HandleRedirect`) causes
 // no crash, and the corresponding prefetch should not be served.
 // A regression test for crbug.com/396133768.
-TEST_P(
-    PrefetchServiceTest,
-    DISABLED_CHROMEOS(URLLoaderDisconnectedWhileHandlingRedirectEligibilty)) {
+TEST_P(PrefetchServiceTest,
+       URLLoaderDisconnectedWhileHandlingRedirectEligibilty) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -7034,7 +7321,7 @@ TEST_P(
       SimulatePartOfNavigation(GURL("https://example.com"),
                                /*is_renderer_initiated=*/true,
                                /*is_nav_prerender=*/true);
-  ASSERT_TRUE(navigation_result->serving_handle_future.IsReady());
+  ASSERT_TRUE(navigation_result->serving_handle_future.Wait());
   EXPECT_FALSE(navigation_result->serving_handle_future.Take());
 }
 
@@ -7043,10 +7330,9 @@ TEST_P(
 // unblocks the navigation that potentially matches the corresponding
 // prefetch and thus was blocked in the match resolver (BlockUntilHead).
 // A regression test for crbug.com/396133768.√
-TEST_P(
-    PrefetchServiceTest,
-    DISABLED_CHROMEOS(
-        URLLoaderDisconnectedWhileHandlingRedirectEligibilty_BlockUntilHead)) {
+TEST_P(PrefetchServiceTest,
+
+       URLLoaderDisconnectedWhileHandlingRedirectEligibilty_BlockUntilHead) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -7108,9 +7394,8 @@ TEST_P(
 //   success.
 // - Navigation Y started, which matches to A. Unblocked synchronously as
 //   success.
-TEST_P(
-    PrefetchServiceTest,
-    DISABLED_CHROMEOS(MultipleConcurrentNavigationSuccessBeforeNavigations)) {
+TEST_P(PrefetchServiceTest,
+       MultipleConcurrentNavigationSuccessBeforeNavigations) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -7156,9 +7441,8 @@ TEST_P(
 // - Navigation X started, which matches to A. Blocked by A.
 // - Navigation Y started, which matches to A. Blocked by A.
 // - A received non-redirect header. Unblocks them as success.
-TEST_P(
-    PrefetchServiceTest,
-    DISABLED_CHROMEOS(MultipleConcurrentNavigationBlockUntilHeadThenSuccess)) {
+TEST_P(PrefetchServiceTest,
+       MultipleConcurrentNavigationBlockUntilHeadThenSuccess) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -7215,8 +7499,7 @@ TEST_P(
 //   matches to A. Blocked by A.
 // - A received non-redirect header. Unblocks them as success/fail.
 TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(
-           MultipleConcurrentNavigationBlockUntilHeadThenSuccessFail)) {
+       MultipleConcurrentNavigationBlockUntilHeadThenSuccessFail) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -7288,8 +7571,8 @@ TEST_P(PrefetchServiceTest,
 // This test checks that it is safe to call
 // `PrefetchContainer::OnDetectedCookiesChange()` multiple times.
 TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(
-           MultipleConcurrentNavigationBlockUntilHeadThenCookiesChanged)) {
+
+       MultipleConcurrentNavigationBlockUntilHeadThenCookiesChanged) {
   MakePrefetchService(
       std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
@@ -7342,8 +7625,7 @@ TEST_P(PrefetchServiceTest,
 //   this test actually.)
 // - The eligibility check of A scceeds. Matching process proceeds and ends as
 //   success.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(PrefetchAheadOfPrerenderSuccess)) {
+TEST_P(PrefetchServiceTest, PrefetchAheadOfPrerenderSuccess) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures(
       {features::kPrerender2FallbackPrefetchSpecRules}, {});
@@ -7415,8 +7697,7 @@ TEST_P(PrefetchServiceTest,
 //   (Regard X as prerender, while we don't assume that in this test actually.)
 // - The eligibility check of A failed (due to non https). Matching process ends
 //   with no prefetch.
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(PrefetchAheadOfPrerenderIneligible)) {
+TEST_P(PrefetchServiceTest, PrefetchAheadOfPrerenderIneligible) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures(
       {features::kPrerender2FallbackPrefetchSpecRules}, {});
@@ -7459,11 +7740,9 @@ TEST_P(PrefetchServiceTest,
   // `PrefetchContainer::UpdateServingPageMetrics()`.
 }
 
-TEST_P(PrefetchServiceTest,
-       DISABLED_CHROMEOS(IsPrefetchDuplicateSameNoVarySearchHint)) {
+TEST_P(PrefetchServiceTest, IsPrefetchDuplicateSameNoVarySearchHint) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   std::unique_ptr<ProbePrefetchRequestStatusListener> probe_listener =
       std::make_unique<ProbePrefetchRequestStatusListener>();
@@ -7698,8 +7977,7 @@ TEST_P(PrefetchServiceTest, PrefetchScheduler_RunsTwoConcurrentPrefetches) {
 
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const auto url_1 = GURL("https://example.com/one");
   const auto url_2 = GURL("https://example.com/two");
@@ -7759,8 +8037,7 @@ TEST_P(PrefetchServiceTest, PrefetchScheduler_Prioritize) {
 
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   prefetch_service()
       .GetPrefetchSchedulerForTesting()
@@ -7837,8 +8114,7 @@ TEST_P(PrefetchServiceTest, PrefetchScheduler_Burst) {
 
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   prefetch_service()
       .GetPrefetchSchedulerForTesting()
@@ -7935,8 +8211,7 @@ TEST_P(PrefetchServiceTest, PrefetchScheduler_BurstTakesPriority) {
 
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   prefetch_service()
       .GetPrefetchSchedulerForTesting()
@@ -8011,12 +8286,254 @@ TEST_P(PrefetchServiceTest, PrefetchScheduler_BurstTakesPriority) {
             PrefetchContainer::LoadState::kStarted);
 }
 
+// Tests bursting behavior with `kWebViewPrefetchHighestPrefetchPriority`.
+//
+// Scenario:
+//
+// - `kPrefetchSchedulerTesting`, `kPrerender2FallbackPrefetchSpecRules`, and
+//   `kPrefetchMultipleActiveSetSizeLimitForBase` are disabled (simulating
+//   Android WebView), and `kWebViewPrefetchHighestPrefetchPriority` is enabled
+//   with burst limit 3.
+// - Three prefetches with highest priority are triggered.
+// - `PrefetchScheduler` starts all three of them concurrently.
+// - A fourth prefetch is triggered and stays eligible as the burst limit is 3.
+TEST_P(PrefetchServiceTest,
+       PrefetchScheduler_BurstWithWebViewPrefetchHighestPrefetchPriority) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {
+          {features::kWebViewPrefetchHighestPrefetchPriority,
+           {{"WebViewPrefetchHighestPrefetchPriorityBurstLimit", "3"}}},
+      },
+      {features::kPrerender2FallbackPrefetchSpecRules,
+       features::kPrefetchMultipleActiveSetSizeLimitForBase,
+       features::kPrefetchSchedulerTesting});
+
+  NavigateAndCommit(GURL("https://example.com"));
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  const auto url_1 = GURL("https://example.com/one");
+  const auto url_2 = GURL("https://example.com/two");
+  const auto url_3 = GURL("https://example.com/three");
+  const auto url_4 = GURL("https://example.com/four");
+  auto handle_1 =
+      MakePrefetchFromBrowserContext(url_1, std::nullopt, {}, nullptr);
+  auto handle_2 =
+      MakePrefetchFromBrowserContext(url_2, std::nullopt, {}, nullptr);
+  auto handle_3 =
+      MakePrefetchFromBrowserContext(url_3, std::nullopt, {}, nullptr);
+  auto handle_4 =
+      MakePrefetchFromBrowserContext(url_4, std::nullopt, {}, nullptr);
+  task_environment()->RunUntilIdle();
+
+  base::WeakPtr<PrefetchContainer> prefetch_container1, prefetch_container2,
+      prefetch_container3, prefetch_container4;
+  std::tie(std::ignore, prefetch_container1) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_1))[0];
+  std::tie(std::ignore, prefetch_container2) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_2))[0];
+  std::tie(std::ignore, prefetch_container3) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_3))[0];
+  std::tie(std::ignore, prefetch_container4) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_4))[0];
+
+  ASSERT_EQ(prefetch_container1->GetLoadState(),
+            PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(prefetch_container2->GetLoadState(),
+            PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(prefetch_container3->GetLoadState(),
+            PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(prefetch_container4->GetLoadState(),
+            PrefetchContainer::LoadState::kEligible);
+}
+
+// Tests bursting behavior with `kPrefetchSchedulerBurstLimitPerPriority`.
+//
+// Scenario:
+//
+// - `kPrefetchSchedulerBurstLimitPerPriority` is enabled.
+// - `kPrerender2FallbackPrefetchSpecRules` is enabled with `kBurst` policy
+//   (limit is base + 1 = 2).
+// - `kWebViewPrefetchHighestPrefetchPriority` is enabled with burst limit 4.
+// - `kPrefetchMultipleActiveSetSizeLimitForBase` is disabled (base limit is 1).
+// - Interleaved prefetches are triggered in order:
+//   `webview_1` -> `prerender_1` -> `webview_2` -> `prerender_2` ->
+//   `webview_3` -> `prerender_3` -> `webview_4`.
+// - Initial saturation:
+//   - `webview_1` starts (active: 1).
+//   - `prerender_1` starts (active: 2).
+//   - `webview_2` starts (active: 3).
+//   - `prerender_2` stays eligible because prerender burst limit (2) is
+//     exceeded.
+//   - `webview_3` starts (active: 4) because webview burst limit (4) allows it,
+//     bypassing queued higher-priority `prerender_2`.
+//   - `prerender_3` stays eligible because prerender burst limit is exceeded.
+//   - `webview_4` stays eligible because webview burst limit (4) is reached.
+// - Drain phase:
+//   - Reset `handle_w1` (active: 4 -> 3). `webview_4` starts because webview
+//     burst limit is 4 (active: 3 -> 4), bypassing `prerender_2`/`prerender_3`
+//     whose limit (2) is still exceeded.
+//   - Reset `handle_w2` and `handle_w3` (active: 4 -> 2). `prerender_2` and
+//     `prerender_3` remain eligible because active set size is still >= 2.
+//   - Reset `handle_w4` (active: 2 -> 1). Prerender limit (2) is no longer
+//     exceeded; higher-priority `prerender_2` starts (active: 1 -> 2).
+//   - Reset `handle_p1` (active: 2 -> 1). `prerender_3` starts (active: 1 ->
+//   2).
+TEST_P(PrefetchServiceTest,
+       PrefetchScheduler_BurstLimitPerPriority_MixedBurst) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {
+          {features::kPrefetchSchedulerBurstLimitPerPriority, {}},
+          {features::kPrerender2FallbackPrefetchSpecRules,
+           {{"kPrerender2FallbackPrefetchSchedulerPolicy", "Burst"}}},
+          {features::kWebViewPrefetchHighestPrefetchPriority,
+           {{"WebViewPrefetchHighestPrefetchPriorityBurstLimit", "4"}}},
+      },
+      {features::kPrefetchMultipleActiveSetSizeLimitForBase,
+       features::kPrefetchSchedulerTesting});
+
+  NavigateAndCommit(GURL("https://example.com"));
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  prefetch_service()
+      .GetPrefetchSchedulerForTesting()
+      .SetCalculatePriorityForTesting(
+          base::BindRepeating([](const PrefetchContainer& prefetch_container) {
+            const std::string& spec =
+                prefetch_container.GetURL().possibly_invalid_spec();
+            if (spec.find("prerender") != std::string::npos) {
+              return PrefetchSchedulerPriority::kBurstAheadOfPrerender;
+            }
+
+            if (spec.find("webview") != std::string::npos) {
+              return PrefetchSchedulerPriority::kBurstForPrefetchPriority;
+            }
+
+            return PrefetchSchedulerPriority::kBase;
+          }));
+
+  const auto url_prerender_1 = GURL("https://example.com/prerender_1");
+  const auto url_prerender_2 = GURL("https://example.com/prerender_2");
+  const auto url_prerender_3 = GURL("https://example.com/prerender_3");
+  const auto url_webview_1 = GURL("https://example.com/webview_1");
+  const auto url_webview_2 = GURL("https://example.com/webview_2");
+  const auto url_webview_3 = GURL("https://example.com/webview_3");
+  const auto url_webview_4 = GURL("https://example.com/webview_4");
+
+  auto handle_w1 =
+      MakePrefetchFromBrowserContext(url_webview_1, std::nullopt, {}, nullptr);
+  auto handle_p1 = MakePrefetchFromBrowserContext(url_prerender_1, std::nullopt,
+                                                  {}, nullptr);
+  auto handle_w2 =
+      MakePrefetchFromBrowserContext(url_webview_2, std::nullopt, {}, nullptr);
+  auto handle_p2 = MakePrefetchFromBrowserContext(url_prerender_2, std::nullopt,
+                                                  {}, nullptr);
+  auto handle_w3 =
+      MakePrefetchFromBrowserContext(url_webview_3, std::nullopt, {}, nullptr);
+  auto handle_p3 = MakePrefetchFromBrowserContext(url_prerender_3, std::nullopt,
+                                                  {}, nullptr);
+  auto handle_w4 =
+      MakePrefetchFromBrowserContext(url_webview_4, std::nullopt, {}, nullptr);
+  task_environment()->RunUntilIdle();
+
+  base::WeakPtr<PrefetchContainer> pc_p1, pc_p2, pc_p3, pc_w1, pc_w2, pc_w3,
+      pc_w4;
+  std::tie(std::ignore, pc_p1) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_prerender_1))[0];
+  std::tie(std::ignore, pc_p2) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_prerender_2))[0];
+  std::tie(std::ignore, pc_p3) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_prerender_3))[0];
+  std::tie(std::ignore, pc_w1) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_webview_1))[0];
+  std::tie(std::ignore, pc_w2) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_webview_2))[0];
+  std::tie(std::ignore, pc_w3) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_webview_3))[0];
+  std::tie(std::ignore, pc_w4) =
+      prefetch_service().GetAllForUrlWithoutRefAndQueryForTesting(
+          PrefetchKey(std::nullopt, url_webview_4))[0];
+
+  ASSERT_TRUE(pc_p1);
+  ASSERT_TRUE(pc_p2);
+  ASSERT_TRUE(pc_p3);
+  ASSERT_TRUE(pc_w1);
+  ASSERT_TRUE(pc_w2);
+  ASSERT_TRUE(pc_w3);
+  ASSERT_TRUE(pc_w4);
+
+  // Prerender burst limit is 2. `pc_p1` started (active set size was 1 -> 2),
+  // but `pc_p2` and `pc_p3` remained eligible because active set size was >= 2.
+  ASSERT_EQ(pc_p1->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(pc_p2->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+  ASSERT_EQ(pc_p3->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+
+  // WebView burst limit is 4. `pc_w1`, `pc_w2`, and `pc_w3` started (active
+  // set size reached 4). `pc_w4` remained eligible as limit 4 was reached.
+  ASSERT_EQ(pc_w1->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(pc_w2->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(pc_w3->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(pc_w4->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+
+  // 1. Reset `handle_w1`. Active set drops from 4 -> 3. `pc_w4` (WebView limit
+  // 4) should start (3 < 4), bypassing `pc_p2`/`pc_p3` whose limit (2) is still
+  // exceeded (3 >= 2). Active set returns to 4.
+  handle_w1.reset();
+  EXPECT_FALSE(pc_w1);
+  task_environment()->RunUntilIdle();
+
+  ASSERT_EQ(pc_p2->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+  ASSERT_EQ(pc_p3->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+  ASSERT_EQ(pc_w4->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+
+  // 2. Reset `handle_w2` and `handle_w3`. Active set drops from 4 -> 2.
+  // `pc_p2` and `pc_p3` remain eligible because active set size is still >= 2.
+  handle_w2.reset();
+  EXPECT_FALSE(pc_w2);
+  handle_w3.reset();
+  EXPECT_FALSE(pc_w3);
+  task_environment()->RunUntilIdle();
+
+  ASSERT_EQ(pc_p2->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+  ASSERT_EQ(pc_p3->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+
+  // 3. Reset `handle_w4`. Active set drops from 2 -> 1 (`pc_p1`).
+  // Prerender limit (2) is no longer exceeded; higher-priority `pc_p2` starts.
+  handle_w4.reset();
+  EXPECT_FALSE(pc_w4);
+  task_environment()->RunUntilIdle();
+
+  ASSERT_EQ(pc_p2->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(pc_p3->GetLoadState(), PrefetchContainer::LoadState::kEligible);
+
+  // 4. Reset `handle_p1`. Active set drops from 2 -> 1 (`pc_p2`).
+  // `pc_p3` now starts.
+  handle_p1.reset();
+  EXPECT_FALSE(pc_p1);
+  task_environment()->RunUntilIdle();
+
+  ASSERT_EQ(pc_p2->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+  ASSERT_EQ(pc_p3->GetLoadState(), PrefetchContainer::LoadState::kStarted);
+}
+
 TEST_P(PrefetchServiceTest,
        UMA_Prefetch_PrefetchContainer_AddedTo_Embedder_Success) {
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const auto url = GURL("https://example.com/prefetched");
   auto handle = MakePrefetchFromBrowserContext(url, std::nullopt, {}, nullptr);
@@ -8058,12 +8575,22 @@ TEST_P(PrefetchServiceTest,
       0, 1);
   histogram_tester().ExpectUniqueSample(
       base::StrCat(
+          {"Prefetch.PrefetchContainer.AddedToFirstURLRequestStarted.Embedder_",
+           test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      kAddedToURLRequestStartLatency, 1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat({"Prefetch.PrefetchContainer."
+                    "PrefetchStartedToFirstURLRequestStarted.Embedder_",
+                    test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      kAddedToURLRequestStartLatency, 1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat(
           {"Prefetch.PrefetchContainer.AddedToURLRequestStarted.Embedder_",
            test::kPreloadingEmbedderHistogramSuffixForTesting}),
       kAddedToURLRequestStartLatency, 1);
   histogram_tester().ExpectUniqueSample(
       base::StrCat(
-          {"Prefetch.PrefetchContainer.AddedToDomainLookupStarted.Embedder_",
+          {"Prefetch.PrefetchContainer.AddedToDomainLookupStarted2.Embedder_",
            test::kPreloadingEmbedderHistogramSuffixForTesting}),
       kAddedToURLRequestStartLatency +
           url_request_to_domain_lookup.InMilliseconds(),
@@ -8095,11 +8622,105 @@ TEST_P(PrefetchServiceTest,
 }
 
 TEST_P(PrefetchServiceTest,
+       UMA_Prefetch_PrefetchContainer_AddedTo_Embedder_Redirect_Success) {
+  NavigateAndCommit(GURL("https://example.com"));
+  MakePrefetchService(
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
+
+  const auto url = GURL("https://example.com/prefetched");
+  const auto redirect_url1 = GURL("https://example.com/redirected1");
+  const auto redirect_url2 = GURL("https://example.com/redirected2");
+  auto handle = MakePrefetchFromBrowserContext(url, std::nullopt, {}, nullptr);
+  task_environment()->RunUntilIdle();
+  ASSERT_EQ(test_url_loader_factory_.NumPending(), 1);
+
+  task_environment()->FastForwardBy(
+      base::Milliseconds(kAddedToURLRequestStartLatency + kHeaderLatency));
+
+  // The first request hop start time will be at
+  // `kAddedToURLRequestStartLatency`.
+  MakeSingleRedirectAndWait(
+      redirect_url1, net::HTTP_MOVED_PERMANENTLY,
+      net::ReferrerPolicy::REDUCE_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN,
+      /*use_prefetch_proxy=*/false);
+
+  constexpr base::TimeDelta kRedirectHop1Duration = base::Milliseconds(20);
+  task_environment()->FastForwardBy(kRedirectHop1Duration);
+
+  // The second request hop start time will be at
+  // `kAddedToURLRequestStartLatency + kRedirectHop1Duration`.
+  MakeSingleRedirectAndWait(
+      redirect_url2, net::HTTP_MOVED_PERMANENTLY,
+      net::ReferrerPolicy::REDUCE_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN,
+      /*use_prefetch_proxy=*/false);
+
+  constexpr base::TimeDelta kRedirectHop2Duration = base::Milliseconds(30);
+  task_environment()->FastForwardBy(kRedirectHop2Duration);
+
+  constexpr base::TimeDelta kTotalRedirectDuration =
+      kRedirectHop1Duration + kRedirectHop2Duration;
+
+  // The third request hop start time will be at
+  // `kAddedToURLRequestStartLatency + kTotalRedirectDuration`.
+  auto head = CreateURLResponseHeadForPrefetch(net::HTTP_OK, kHTMLMimeType,
+                                               /*use_prefetch_proxy=*/false,
+                                               {{"X-Testing", "Hello World"}},
+                                               redirect_url2);
+
+  MakeResponseAndWait(
+      test_url_loader_factory_.GetPendingRequest(0)->request.url, net::OK,
+      std::move(head), kHTMLBody);
+
+  // Call `PrefetchContainer::dtor()` to record UMAs.
+  handle.reset();
+
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat(
+          {"Prefetch.PrefetchContainer.AddedToInitialEligibility.Embedder_",
+           test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      0, 1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat(
+          {"Prefetch.PrefetchContainer.AddedToPrefetchStarted.Embedder_",
+           test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      0, 1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat(
+          {"Prefetch.PrefetchContainer.AddedToFirstURLRequestStarted.Embedder_",
+           test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      kAddedToURLRequestStartLatency, 1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat({"Prefetch.PrefetchContainer."
+                    "PrefetchStartedToFirstURLRequestStarted.Embedder_",
+                    test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      kAddedToURLRequestStartLatency, 1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat(
+          {"Prefetch.PrefetchContainer.AddedToURLRequestStarted.Embedder_",
+           test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      kAddedToURLRequestStartLatency + kTotalRedirectDuration.InMilliseconds(),
+      1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat({"Prefetch.PrefetchContainer."
+                    "AddedToHeaderDeterminedSuccessfully.Embedder_",
+                    test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      kAddedToURLRequestStartLatency + kTotalRedirectDuration.InMilliseconds() +
+          kHeaderLatency,
+      1);
+  histogram_tester().ExpectUniqueSample(
+      base::StrCat({"Prefetch.PrefetchContainer."
+                    "AddedToPrefetchCompletedSuccessfully.Embedder_",
+                    test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      kAddedToURLRequestStartLatency + kTotalRedirectDuration.InMilliseconds() +
+          kHeaderLatency,
+      1);
+}
+
+TEST_P(PrefetchServiceTest,
        UMA_Prefetch_PrefetchContainer_AddedTo_Embedder_Fail) {
   NavigateAndCommit(GURL("https://example.com"));
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/0));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
 
   const auto url = GURL("https://example.com/prefetched");
   auto handle = MakePrefetchFromBrowserContext(url, std::nullopt, {}, nullptr);
@@ -8121,6 +8742,16 @@ TEST_P(PrefetchServiceTest,
           {"Prefetch.PrefetchContainer.AddedToPrefetchStarted.Embedder_",
            test::kPreloadingEmbedderHistogramSuffixForTesting}),
       0, 1);
+  histogram_tester().ExpectTotalCount(
+      base::StrCat(
+          {"Prefetch.PrefetchContainer.AddedToFirstURLRequestStarted.Embedder_",
+           test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      0);
+  histogram_tester().ExpectTotalCount(
+      base::StrCat({"Prefetch.PrefetchContainer."
+                    "PrefetchStartedToFirstURLRequestStarted.Embedder_",
+                    test::kPreloadingEmbedderHistogramSuffixForTesting}),
+      0);
   histogram_tester().ExpectTotalCount(
       base::StrCat(
           {"Prefetch.PrefetchContainer.AddedToURLRequestStarted.Embedder_",
@@ -8209,8 +8840,7 @@ TEST_P(
 // redirection.
 TEST_P(PrefetchServiceTest, BlockCertainEmbedderPrefetchOnRedirectToSearch) {
   MakePrefetchService(
-      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>(
-          /*num_on_prefetch_likely_calls=*/std::nullopt));
+      std::make_unique<testing::NiceMock<MockPrefetchServiceDelegate>>());
   const PrefetchType prefetch_type = PrefetchType(
       PreloadingTriggerType::kEmbedder, /*use_prefetch_proxy=*/false);
   auto handle = MakePrefetchFromEmbedder(

@@ -208,22 +208,6 @@ class {{OptionalBoolCppType}} {
     inline const {{OptionalBoolCppType}} {{OptionalBoolCppType}}::{{as_cppEnum(value.name)}} = {{OptionalBoolCppType}}({{as_cEnum(OptionalBool.name, value.name)}});
 {% endfor %}
 
-// Helper class to wrap Status which allows implicit conversion to bool.
-// Used while callers switch to checking the Status enum instead of booleans.
-// TODO(crbug.com/42241199): Remove when all callers check the enum.
-struct ConvertibleStatus {
-    explicit(false) constexpr ConvertibleStatus(Status status) : status(status) {}
-    // NOLINTNEXTLINE(google-explicit-constructor)
-    constexpr operator bool() const {
-        return status == Status::Success;
-    }
-    // NOLINTNEXTLINE(google-explicit-constructor)
-    constexpr operator Status() const {
-        return status;
-    }
-    Status status;
-};
-
 template<typename Derived, typename CType>
 class ObjectBase {
   public:
@@ -303,7 +287,7 @@ class ObjectBase {
     {%- if forced_default_value -%}
         {{" "}}= {{forced_default_value}}
     {%- elif member.json_data.get("no_default", false) -%}
-    {%- elif member.annotation in ["*", "const*", "const*const*"] and (is_struct or member.optional or member.default_value == "nullptr") -%}
+    {%- elif (member.annotation in ["*", "const*", "const*const*"] or member.type.name.get() in ["void *", "void const *"]) and (is_struct or member.optional or member.default_value == "nullptr") -%}
         {{" "}}= nullptr
     {%- elif member.type.category == "object" and (is_struct or member.optional) -%}
         {{" "}}= nullptr
@@ -327,13 +311,22 @@ class ObjectBase {
                 {{" "}}= {{as_cppType(member.type.name)}}::{{as_cppEnum(Name("none"))}}
             {%- endif -%}
         {%- endif -%}
-    {%- elif member.type.category == "native" and member.default_value != None -%}
-        //* Check to see if the default value is a known constant.
-        {%- set constant = find_by_name(by_category["constant"], member.default_value) -%}
-        {%- if constant -%}
-            {{" "}}= k{{constant.name.CamelCase()}}
-        {%- else -%}
-            {{" "}}= {{member.default_value}}
+    {%- elif member.type.category == "native" -%}
+        {%- if member.default_value != None -%}
+            //* Check to see if the default value is a known constant.
+            {%- set constant = find_by_name(by_category["constant"], member.default_value) -%}
+            {%- if constant -%}
+                {{" "}}= k{{constant.name.CamelCase()}}
+            {%- else -%}
+                {{" "}}= {{member.default_value}}
+            {%- endif -%}
+        {%- elif is_struct -%}
+            //* Init member primitive variables to fit cppcoreguidelines-pro-type-member-init check.
+            {%- if member.type.name.get() == "bool" -%}
+                {{" "}}= false
+            {%- else -%}
+                {{" "}}= 0
+            {%- endif -%}
         {%- endif -%}
     {%- elif member.default_value != None -%}
         {{" "}}= {{member.default_value}}
@@ -341,7 +334,7 @@ class ObjectBase {
         {{" "}}= {}
     {%- else -%}
         {{assert(member.default_value == None)}}
-        {%- if force_default -%}
+        {%- if force_default or is_struct -%}
             {{" "}}= {}
         {%- endif -%}
     {%- endif -%}
@@ -387,7 +380,7 @@ class ObjectBase {
     {% set CppType = as_cppType(type.name) %}
     {% set MethodName = method.name.CamelCase() %}
     {% set MethodName = CppType + "::" + MethodName if dfn else MethodName %}
-    {{"ConvertibleStatus" if method.returns and method.returns.type.name.get() == "status" else as_annotated_cppType(method.returns)}} {{MethodName}}(
+    {{"Status" if method.returns and method.returns.type.name.get() == "status" else as_annotated_cppType(method.returns)}} {{MethodName}}(
         {%- for arg in method.arguments -%}
             {%- if not loop.first %}, {% endif -%}
             {%- if arg.type.category == "object" and arg.annotation == "value" -%}
@@ -806,7 +799,8 @@ template <typename CInfoT, typename CppArgs>
 struct CArgConverter;
 {% set SpecialCallbackInfos = [
            "device lost callback info", "uncaptured error callback info",
-           "dawn load cache data callback info", "dawn store cache data callback info" ] %}
+           "dawn load cache data callback info", "dawn store cache data callback info",
+           "dispose callback"] %}
 {% for type in by_category["callback info"] if type.name.get() not in SpecialCallbackInfos %}
     {% set CallbackType = find_by_name(type.members, "callback").type %}
     template <>
@@ -1019,7 +1013,7 @@ struct CallbackInfoHelper {
         //* Init struct allows for designated initializers and constructors.
         struct {{CppType}}::Init {
             {% if type.extensible or type.chained %}
-                ChainedStruct{{Out}} * {{Const}} nextInChain;
+                ChainedStruct{{Out}} * {{Const}} nextInChain = nullptr;
             {% endif %}
             {% for member in type.members if member.type.category != "callback info" %}
                 {{render_member_declaration(member, type.has_free_members_function)}};

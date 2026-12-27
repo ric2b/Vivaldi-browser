@@ -16,12 +16,18 @@
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params_utils.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+
+#if defined(VIVALDI_BUILD)
+#include "browser/android/tabmodel/vivaldi_tab_user_agent.h"
+#endif
 
 namespace {
 
@@ -502,6 +508,19 @@ base::WeakPtr<content::NavigationHandle> GetTabAndPerformNavigation(
   content::NavigationController::LoadURLParams load_url_params =
       LoadURLParamsFromNavigateParams(params->navigated_or_inserted_contents,
                                       params);
+#if defined(VIVALDI_BUILD)
+  // Vivaldi VAB-13705
+  if (!load_url_params.is_renderer_initiated &&
+      load_url_params.override_user_agent ==
+          content::NavigationController::UA_OVERRIDE_INHERIT &&
+      params->navigated_or_inserted_contents->GetController()
+          .IsInitialNavigation() &&
+      vivaldi::ShouldRequestDesktopSiteForNewTab(
+          params->navigated_or_inserted_contents, load_url_params.url)) {
+    load_url_params.override_user_agent =
+        content::NavigationController::UA_OVERRIDE_TRUE;
+  }
+#endif
   return params->navigated_or_inserted_contents->GetController()
       .LoadURLWithParams(load_url_params);
 }

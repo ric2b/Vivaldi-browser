@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 .test:windows:
-  extends: .common:windows
+  extends: [ .common:windows, .artifacts:test:results ]
   stage: test
   script:
     - ./ci/scripts/test.windows.script.ps1
@@ -29,10 +29,10 @@ test:windows:x86-64:msvc-14.29:default:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:windows:x86-64:msvc-14.29:default:unsupported:
+test:windows:x86-64:msvc-14.29:default:contrib:
   extends: .test:windows:x86-64:msvc-14.29:default
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:windows:x86-64:msvc-14.29:avx2:
   extends: .test:windows
@@ -43,10 +43,10 @@ test:windows:x86-64:msvc-14.29:avx2:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:windows:x86-64:msvc-14.29:avx2:unsupported:
+test:windows:x86-64:msvc-14.29:avx2:contrib:
   extends: .test:windows:x86-64:msvc-14.29:avx2
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 .test:windows:x86-64:msvc-14.29:avx512dq:
   extends: .test:windows
@@ -62,10 +62,10 @@ test:windows:x86-64:msvc-14.29:avx512dq:official:
   variables:
     EIGEN_CI_CTEST_LABEL: Official
 
-test:windows:x86-64:msvc-14.29:avx512dq:unsupported:
+test:windows:x86-64:msvc-14.29:avx512dq:contrib:
   extends: .test:windows:x86-64:msvc-14.29:avx512dq
   variables:
-    EIGEN_CI_CTEST_LABEL: Unsupported
+    EIGEN_CI_CTEST_LABEL: Contrib
 
 # MSVC 14.29 (VS 2019) + CUDA
 
@@ -74,6 +74,10 @@ test:windows:x86-64:msvc-14.29:avx512dq:unsupported:
   allow_failure: true
   variables:
     EIGEN_CI_CTEST_LABEL: gpu
+  # Name the GPU and driver the tests run on.
+  before_script:
+    - nvidia-smi
+    - . ci/scripts/common.windows.before_script.ps1
   rules: !reference [.rules:libeigen:gpu, rules]
   tags:
     - eigen-runner
@@ -81,7 +85,35 @@ test:windows:x86-64:msvc-14.29:avx512dq:unsupported:
     - x86-64
     - cuda
 
-# MSVC 14.29 + CUDA 12.2
-test:windows:x86-64:cuda-12.2:msvc-14.29:
+# MSVC 14.29 + CUDA 13.0
+test:windows:x86-64:cuda-13.0:msvc-14.29:
   extends: .test:windows:cuda
-  needs: [ build:windows:x86-64:cuda-12.2:msvc-14.29 ]
+  needs: [ build:windows:x86-64:cuda-13.0:msvc-14.29 ]
+
+##### MR Affected Tests ########################################################
+# Paired with the affected Windows build job.  No CTest label is set: the regex
+# from select:tests is the only filter, so a selection spanning Official and
+# Contrib tests runs in one job rather than the two the labelled jobs above
+# need.
+#
+# Dropping the label filter is what makes the exclusion below necessary.  The
+# failtest suite and the buildsystem tests carry no CTest label, so every other
+# Windows job skips them by construction, and their test action is a compile
+# rather than the running of a prebuilt binary.  Only the build script runs
+# vcvarsall, so cl.exe is not invocable here: every compile fails with
+# "CreateProcess failed: The system cannot find the file specified", and with it
+# every `_ok` and `_ko` test.  Excluding them keeps this job's
+# coverage equal to what Windows has always run.  Giving the Windows test runner
+# a compiler environment would be a separate change with its own fallout.
+
+test:windows:x86-64:msvc-14.29:default:affected:
+  extends: [ .test:windows, .affected:test ]
+  needs: [ build:windows:x86-64:msvc-14.29:default:affected, select:tests ]
+  variables:
+    # `$` last: GitLab expands $NAME inside a variable value, and a trailing `$`
+    # cannot begin an expansion. Verified against the registered test names --
+    # `_(ok|ko)$` matches the 124 failtest entries and nothing else.  The
+    # buildfailtests fixture they require is named too, as an "ALL" selection
+    # applies no -R filter and would otherwise run it alone.
+    EIGEN_CI_CTEST_EXCLUDE: "^buildsystem_|^buildfailtests$|_(ok|ko)$"
+  rules: !reference [.rules:libeigen:affected-tests:windows, rules]

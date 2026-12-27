@@ -6,8 +6,8 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/signin/signin_browser_test_base.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/profiles/profile_ui_test_utils.h"
 #include "chrome/browser/ui/signin/signin_view_controller.h"
 #include "chrome/browser/ui/views/profiles/profile_picker_test_base.h"
@@ -69,9 +69,9 @@ class DeviceSignalsDisclaimerInteractiveTest : public SigninBrowserTestBase {
   }
 
  protected:
-  content::WebContents* GetModalDialogWebContents(Browser* browser) {
-    return browser->GetFeatures()
-        .signin_view_controller()
+  content::WebContents* GetModalDialogWebContents(
+      BrowserWindowInterface* browser) {
+    return SigninViewController::From(browser)
         ->GetModalDialogWebContentsForTesting();
   }
 
@@ -87,14 +87,11 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerInteractiveTest,
   base::test::TestFuture<signin::DeviceSignalsDisclaimerResult> result_future;
   views::NamedWidgetShownWaiter widget_waiter(
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
-  browser()
-      ->GetFeatures()
-      .signin_view_controller()
-      ->ShowModalManagedUserNoticeDialog(
-          signin::EnterpriseProfileCreationDialogParams::
-              CreateForDeviceSignalsDisclaimer(account_info,
-                                               result_future.GetCallback(),
-                                               /*is_modal_dialog=*/true));
+  SigninViewController::From(browser())->ShowModalManagedUserNoticeDialog(
+      signin::EnterpriseProfileCreationDialogParams::
+          CreateForDeviceSignalsDisclaimer(account_info,
+                                           result_future.GetCallback(),
+                                           /*is_modal_dialog=*/true));
 
   views::Widget* modal_widget = widget_waiter.WaitIfNeededAndGet();
   ASSERT_TRUE(modal_widget);

@@ -25,6 +25,7 @@
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_activation_tracker.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
+#include "chrome/common/url_constants.h"
 #include "components/send_tab_to_self/features.h"
 #include "components/send_tab_to_self/metrics_util.h"
 #include "components/send_tab_to_self/send_tab_to_self_entry.h"
@@ -35,8 +36,10 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/base/window_open_disposition_utils.h"
 #include "ui/message_center/public/cpp/notification.h"
 #include "ui/strings/grit/ui_strings.h"
 #include "url/origin.h"
@@ -215,6 +218,15 @@ void ShowTabSentFailure(content::WebContents* web_contents,
         NotificationHandler::Type::SHARING, notification,
         /*metadata=*/nullptr);
   }
+}
+
+void OpenManageDevicesPage(Profile* profile,
+                           WindowOpenDisposition disposition) {
+  CHECK(profile);
+  NavigateParams params(profile, GURL(chrome::kGoogleAccountDeviceActivityURL),
+                        ui::PAGE_TRANSITION_LINK);
+  params.disposition = disposition;
+  Navigate(&params);
 }
 
 }  // namespace send_tab_to_self

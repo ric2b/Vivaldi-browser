@@ -12,7 +12,6 @@ if (is_android) {
 
 source_set("pref_names") {
   sources = [ "pref_names.h" ]
-  public_deps = [ "//build:branding_buildflags" ]
 }
 
 static_library("ntp_tiles") {
@@ -145,6 +144,7 @@ source_set("unit_tests") {
     "//components/pref_registry",
     "//components/prefs",
     "//components/search",
+    "//components/strings",
     "//components/supervised_user/core/common:buildflags",
     "//components/sync_preferences:test_support",
     "//components/webapps/common",

@@ -11,7 +11,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -19,7 +18,6 @@ import android.content.Context;
 import android.view.ViewGroup;
 
 import androidx.test.core.app.ApplicationProvider;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -55,9 +53,7 @@ import org.chromium.ui.shadows.ShadowAppCompatResources;
 
 /** Test relating to {@link EducationalTipModuleBuilder} */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(
-        manifest = Config.NONE,
-        shadows = {ShadowAppCompatResources.class})
+@Config(shadows = {ShadowAppCompatResources.class})
 @EnableFeatures({ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER})
 public class EducationalTipModuleBuilderUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
@@ -110,7 +106,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCreateView_CelebratoryPromoUsesCustomLayout() {
         EducationalTipModuleBuilder celebratoryBuilder =
                 new EducationalTipModuleBuilder(
@@ -120,7 +115,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCreateView_RegularPromoUsesStandardLayout() {
         EducationalTipModuleBuilder regularBuilder =
                 new EducationalTipModuleBuilder(ModuleType.QUICK_DELETE_PROMO, mActionDelegate);
@@ -129,7 +123,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER})
     public void testBuildEducationalTipModule_Eligible() {
         assertTrue(mModuleBuilder.build(mModuleDelegate, mBuildCallback));
@@ -137,19 +130,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
-    @EnableFeatures({ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER})
-    @DisableFeatures({ChromeFeatureList.EDUCATIONAL_TIP_DEFAULT_BROWSER_PROMO_CARD})
-    public void testBuildEducationalTipDefaultBrowserModule_NotEligible() {
-        EducationalTipModuleBuilder moduleBuilderForDefaultBrowser =
-                new EducationalTipModuleBuilder(ModuleType.DEFAULT_BROWSER_PROMO, mActionDelegate);
-
-        assertFalse(moduleBuilderForDefaultBrowser.build(mModuleDelegate, mBuildCallback));
-        verify(mBuildCallback, never()).onResult(any(ModuleProvider.class));
-    }
-
-    @Test
-    @SmallTest
     @EnableFeatures({
         ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER,
     })
@@ -162,7 +142,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     @EnableFeatures({ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER})
     public void testCreateInputContext() {
         when(mSetupListManager.isSetupListActive()).thenReturn(true);
@@ -195,7 +174,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIsEligible_SetupList_StrictlyFollowsManager() {
         // Mock Setup List module.
         int setupListModule = ModuleType.SIGN_IN_PROMO;
@@ -214,7 +192,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIsEligible_RegularTip_RequiresProfile() {
         // Mock regular Educational Tip module.
         int regularTipModule = ModuleType.QUICK_DELETE_PROMO;
@@ -233,7 +210,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     @DisableFeatures({ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER})
     public void testBuild_SetupList_BypassesGlobalKillSwitch() {
         int setupListModule = ModuleType.DEFAULT_BROWSER_PROMO;
@@ -248,23 +224,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
-    @EnableFeatures({ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER})
-    @DisableFeatures({ChromeFeatureList.EDUCATIONAL_TIP_DEFAULT_BROWSER_PROMO_CARD})
-    public void testBuild_SetupList_BypassesSpecificKillSwitch() {
-        int dbModule = ModuleType.DEFAULT_BROWSER_PROMO;
-        when(mSetupListManager.isSetupListActive()).thenReturn(true);
-        when(mSetupListManager.isSetupListModule(dbModule)).thenReturn(true);
-        EducationalTipModuleBuilder builder =
-                new EducationalTipModuleBuilder(dbModule, mActionDelegate);
-
-        // Even though the DB specific flag is disabled, it should build because SUL is active.
-        assertTrue(builder.build(mModuleDelegate, mBuildCallback));
-        verify(mBuildCallback).onResult(any(ModuleProvider.class));
-    }
-
-    @Test
-    @SmallTest
     public void testGetManualRank_ReturnsRankForSetupListModuleWhenActive() {
         when(mSetupListManager.isSetupListActive()).thenReturn(true);
         when(mSetupListManager.getManualRank(ModuleType.ADDRESS_BAR_PLACEMENT_PROMO)).thenReturn(0);
@@ -308,7 +267,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetManualRank_ReturnsEmptyForNonSetupListModuleWhenActive() {
         when(mSetupListManager.isSetupListActive()).thenReturn(true);
 
@@ -318,7 +276,6 @@ public class EducationalTipModuleBuilderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetManualRank_ReturnsEmptyWhenSetupListInactive() {
         EducationalTipModuleBuilder builder =
                 new EducationalTipModuleBuilder(

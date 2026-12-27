@@ -25,6 +25,7 @@
 #include "base/check.h"
 #include "base/check_deref.h"
 #include "base/check_op.h"
+#include "base/containers/extend.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/containers/map_util.h"
@@ -47,9 +48,9 @@
 #include "base/strings/stringprintf.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
-#include "components/autofill/core/browser/at_memory/at_memory_enablement_utils.h"
+#include "components/autofill/core/browser/at_memory/at_memory_enablement_util.h"
 #include "components/autofill/core/browser/at_memory/at_memory_manager.h"
-#include "components/autofill/core/browser/autofill_browser_util.h"
+#include "components/autofill/core/browser/at_memory/at_memory_search_state.h"
 #include "components/autofill/core/browser/autofill_field.h"
 #include "components/autofill/core/browser/autofill_trigger_source.h"
 #include "components/autofill/core/browser/autofill_type.h"
@@ -63,10 +64,11 @@
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/addresses/phone_number.h"
 #include "components/autofill/core/browser/data_model/payments/credit_card.h"
+#include "components/autofill/core/browser/data_model/payments/iban.h"
 #include "components/autofill/core/browser/data_quality/addresses/profile_token_quality.h"
 #include "components/autofill/core/browser/data_quality/autofill_data_util.h"
 #include "components/autofill/core/browser/data_quality/validation.h"
-#include "components/autofill/core/browser/field_type_utils.h"
+#include "components/autofill/core/browser/field_type_util.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/filling/addresses/field_filling_address_util.h"
 #include "components/autofill/core/browser/filling/autofill_ai/autofill_ai_access_manager.h"
@@ -97,6 +99,7 @@
 #include "components/autofill/core/browser/metrics/form_events/credit_card_form_event_logger.h"
 #include "components/autofill/core/browser/metrics/form_events/form_event_logger_base.h"
 #include "components/autofill/core/browser/metrics/form_interactions_ukm_logger.h"
+#include "components/autofill/core/browser/metrics/javascript_dropdown_metrics.h"
 #include "components/autofill/core/browser/metrics/log_event.h"
 #include "components/autofill/core/browser/metrics/loyalty_cards_metrics.h"
 #include "components/autofill/core/browser/metrics/per_fill_metrics.h"
@@ -111,7 +114,7 @@
 #include "components/autofill/core/browser/payments/credit_card_access_manager.h"
 #include "components/autofill/core/browser/payments/iban_manager.h"
 #include "components/autofill/core/browser/payments/save_and_fill_manager.h"
-#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_utils.h"
+#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_util.h"
 #include "components/autofill/core/browser/proto/api_v1.pb.h"
 #include "components/autofill/core/browser/single_field_fillers/autocomplete/autocomplete_history_manager.h"
 #include "components/autofill/core/browser/single_field_fillers/payments/merchant_promo_code_manager.h"
@@ -132,7 +135,6 @@
 #include "components/autofill/core/browser/suggestions/suggestion_hiding_reason.h"
 #include "components/autofill/core/browser/suggestions/suggestion_type.h"
 #include "components/autofill/core/browser/suggestions/suggestion_util.h"
-#include "components/autofill/core/browser/suggestions/suggestions_context.h"
 #include "components/autofill/core/browser/suggestions/valuables/valuable_suggestion_generator.h"
 #include "components/autofill/core/browser/ui/autofill_external_delegate.h"
 #include "components/autofill/core/browser/ui/payments/bubble_show_options.h"
@@ -159,9 +161,9 @@
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/personal_context/core/personal_context_types.h"
 #include "components/prefs/pref_service.h"
-#include "components/security_interstitials/core/pref_names.h"
 #include "components/strings/grit/components_strings.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
@@ -177,11 +179,82 @@ using payments::AmountExtractionManager;
 
 namespace {
 
+// Returns the type of JS dropdown Autofill believes to have filled `form`, or
+// `kNone` otherwise.
+JavaScriptDropdownType DetectJavaScriptDropdown(
+    const FormStructure& form,
+    const AutofillField& trigger_field,
+    base::span<const JavaScriptFieldModification> field_modifications) {
+  // Below are the strategies to detect various types of JS dropdowns. It is
+  // important that these strategies remain disjoint (at most one of them can
+  // return true) in order not to break correctness.
+
+  auto detect_address_picker = [&] {
+    // Set of field type and value stored in the corresponding field.
+    base::flat_set<std::pair<FieldType, std::u16string_view>>
+        modified_address_fields;
+
+    // Indicator if all modified fields are address-classified fields.
+    bool all_address_fields = true;
+
+    // Whether the field that triggered the JavaScript autofill operation had
+    // the typed value extended by said operation.
+    bool trigger_field_prefix_completed = false;
+
+    for (const JavaScriptFieldModification& mod : field_modifications) {
+      const AutofillField* field = form.GetFieldById(mod.field_id);
+      if (!field) {
+        continue;
+      }
+      if (field->Type().GetGroups().contains(FieldTypeGroup::kAddress)) {
+        // Websites often maintain hidden "mirror" inputs with the same semantic
+        // type and value as visible fields to aid browser autofill. Track
+        // unique (Type, Value) pairs so mirror inputs do not artificially
+        // inflate the number of modified address fields, while still keeping
+        // distinct fields that happen to share a value (e.g., City = "New York"
+        // and State = "New York").
+        modified_address_fields.insert(
+            {field->Type().GetAddressType(), field->value()});
+      } else {
+        all_address_fields = false;
+      }
+      if (mod.field_id == trigger_field.global_id() &&
+          mod.modification_type ==
+              mojom::JavaScriptModificationType::kPrefixCompletion) {
+        trigger_field_prefix_completed = true;
+      }
+    }
+
+    // Declare the operation as triggered by an address picker if at least 3
+    // distinct address fields changed, or if all modified fields were address
+    // fields and the trigger field was prefix completed.
+    constexpr size_t kMinFieldsChangedAddressPicker = 3;
+    return modified_address_fields.size() >= kMinFieldsChangedAddressPicker ||
+           (all_address_fields && trigger_field_prefix_completed);
+  };
+
+  auto detect_email_picker = [&] {
+    return field_modifications.size() == 1u &&
+           trigger_field.Type().GetAddressType() == EMAIL_ADDRESS &&
+           field_modifications.front().field_id == trigger_field.global_id() &&
+           field_modifications.front().modification_type ==
+               mojom::JavaScriptModificationType::kPrefixCompletion;
+  };
+
+  if (detect_email_picker()) {
+    return JavaScriptDropdownType::kEmail;
+  }
+  if (detect_address_picker()) {
+    return JavaScriptDropdownType::kAddress;
+  }
+  return JavaScriptDropdownType::kNone;
+}
+
 ValuePatternsMetric GetValuePattern(std::u16string_view value) {
   if (IsUPIVirtualPaymentAddress(value)) {
     return ValuePatternsMetric::kUpiVpa;
   }
-  if (IsInternationalBankAccountNumber(value)) {
+  if (Iban::IsValid(value)) {
     return ValuePatternsMetric::kIban;
   }
   if (IsAchRoutingTransitNumber(value)) {
@@ -275,16 +348,20 @@ FillDataType GetEventTypeFromSingleFieldSuggestionType(SuggestionType type) {
     case SuggestionType::kAllLoyaltyCardsEntry:
     case SuggestionType::kAllSavedPasswordsEntry:
     case SuggestionType::kAtMemoryAiDisclosure:
+    case SuggestionType::kAtMemoryFetching:
     case SuggestionType::kAtMemoryGenericError:
     case SuggestionType::kAtMemoryInactivityNudge:
     case SuggestionType::kAtMemoryNoConnection:
+    case SuggestionType::kAtMemoryOpenGemini:
     case SuggestionType::kAtMemorySearchAffordance:
     case SuggestionType::kAtMemorySearchResult:
+    case SuggestionType::kAtMemoryShortcutSettingsPromo:
     case SuggestionType::kAtMemorySourceAttribution:
     case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
     case SuggestionType::kAutofillAiPrivateInferenceNotice:
+    case SuggestionType::kAutofillAiSourceAttribution:
     case SuggestionType::kBackupPasswordEntry:
     case SuggestionType::kBnplEntry:
     case SuggestionType::kBnplFootnote:
@@ -304,6 +381,7 @@ FillDataType GetEventTypeFromSingleFieldSuggestionType(SuggestionType type) {
     case SuggestionType::kFillPassword:
     case SuggestionType::kFreeformFooter:
     case SuggestionType::kGeneratePasswordEntry:
+    case SuggestionType::kGmailOneTimePasswordEntry:
     case SuggestionType::kIdentityCredential:
     case SuggestionType::kInsecureContextPaymentDisabledMessage:
     case SuggestionType::kLoadingThrobber:
@@ -315,22 +393,23 @@ FillDataType GetEventTypeFromSingleFieldSuggestionType(SuggestionType type) {
     case SuggestionType::kManageCreditCard:
     case SuggestionType::kManageIban:
     case SuggestionType::kManageLoyaltyCard:
+    case SuggestionType::kManageOffers:
     case SuggestionType::kManageEnhancedAutofill:
     case SuggestionType::kMaximizeCreditCardBenefitsEntry:
-    case SuggestionType::kMixedFormMessage:
     case SuggestionType::kOneTimePasswordEntry:
-    case SuggestionType::kOpenGemini:
+    case SuggestionType::kOpenGmailForOtps:
     case SuggestionType::kPasswordEntry:
     case SuggestionType::kPasswordFieldByFieldFilling:
     case SuggestionType::kPendingStateSignin:
     case SuggestionType::kPersonalContextNotice:
+    case SuggestionType::kRemoveAutofillAi:
     case SuggestionType::kSaveAndFillCreditCardEntry:
     case SuggestionType::kScanCreditCard:
     case SuggestionType::kSeePromoCodeDetails:
     case SuggestionType::kSeparator:
     case SuggestionType::kTitle:
     case SuggestionType::kTroubleSigningInEntry:
-    case SuggestionType::kUndoOrClear:
+    case SuggestionType::kUndo:
     case SuggestionType::kViewPasswordDetails:
     case SuggestionType::kVirtualCreditCardEntry:
     case SuggestionType::kWebauthnCredential:
@@ -432,13 +511,13 @@ bool IsTriggerSourceOnlyRelevantForCompose(
     case AutofillSuggestionTriggerSource::kiOS:
     case AutofillSuggestionTriggerSource::kManualFallbackPasswords:
     case AutofillSuggestionTriggerSource::kPasswordManagerProcessedFocusedField:
-    case AutofillSuggestionTriggerSource::kPlusAddressUpdatedInBrowserProcess:
     case AutofillSuggestionTriggerSource::kProactivePasswordRecovery:
+    case AutofillSuggestionTriggerSource::kGmailOneTimePasswordAvailable:
     case AutofillSuggestionTriggerSource::kGlic:
     case AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
+    case AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
     case AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
     case AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
-    case AutofillSuggestionTriggerSource::kAtMemoryTriggerString:
       return false;
   }
   NOTREACHED();
@@ -462,68 +541,18 @@ bool CanReplaceCurrentSuggestions(AutofillSuggestionTriggerSource source) {
     case mojom::AutofillSuggestionTriggerSource::kComposeDialogLostFocus:
     case mojom::AutofillSuggestionTriggerSource::
         kPasswordManagerProcessedFocusedField:
-    case mojom::AutofillSuggestionTriggerSource::
-        kPlusAddressUpdatedInBrowserProcess:
     case mojom::AutofillSuggestionTriggerSource::kProactivePasswordRecovery:
+    case mojom::AutofillSuggestionTriggerSource::kGmailOneTimePasswordAvailable:
     case mojom::AutofillSuggestionTriggerSource::kGlic:
     case mojom::AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
+    case mojom::AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
     case mojom::AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
-    case mojom::AutofillSuggestionTriggerSource::kAtMemoryTriggerString:
       return true;
     case mojom::AutofillSuggestionTriggerSource::kComposeDelayedProactiveNudge:
     case mojom::AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
       return false;
   }
   NOTREACHED();
-}
-
-void LogSuggestionsCount(const SuggestionsContext& context,
-                         const std::vector<Suggestion>& suggestions) {
-  if (suggestions.empty()) {
-    return;
-  }
-
-  if (context.filling_product == FillingProduct::kCreditCard) {
-    // TODO(crbug.com/41484171): Move to payments_suggestion_generator_util.cc.
-    autofill_metrics::LogSuggestionsCount(
-        std::ranges::count_if(suggestions,
-                              [](const Suggestion& suggestion) {
-                                return GetFillingProductFromSuggestionType(
-                                           suggestion.type) ==
-                                       FillingProduct::kCreditCard;
-                              }),
-        FillingProduct::kCreditCard);
-  }
-  if (context.filling_product == FillingProduct::kAddress) {
-    // TODO(crbug.com/41484171): Move to address_suggestion_generator.cc.
-    autofill_metrics::LogSuggestionsCount(
-        std::ranges::count_if(suggestions,
-                              [](const Suggestion& suggestion) {
-                                return GetFillingProductFromSuggestionType(
-                                           suggestion.type) ==
-                                       FillingProduct::kAddress;
-                              }),
-        FillingProduct::kAddress);
-  }
-}
-
-// Returns whether suggestions should be suppressed for the given reason.
-bool ShouldSuppressSuggestions(SuppressReason suppress_reason,
-                               LogManager* log_manager) {
-  switch (suppress_reason) {
-    case SuppressReason::kNotSuppressed:
-      return false;
-    case SuppressReason::kAblation:
-      LOG_AF(log_manager) << LoggingScope::kFilling
-                          << LogMessage::kSuggestionSuppressed
-                          << " Reason: Ablation experiment";
-      return true;
-    case SuppressReason::kAutocompleteUnrecognized:
-      LOG_AF(log_manager) << LoggingScope::kFilling
-                          << LogMessage::kSuggestionSuppressed
-                          << " Reason: autocomplete=unrecognized";
-      return true;
-  }
 }
 
 void MaybeAddAddressSuggestionStrikes(AutofillClient& client,
@@ -564,7 +593,6 @@ FillingProductSet GetFillingProductsToSuggest(
     case kPasswordManagerProcessedFocusedField:
     case kManualFallbackPasswords:
       return {FillingProduct::kPassword, FillingProduct::kPasskey};
-    case kPlusAddressUpdatedInBrowserProcess:
     case kOpenTextDataListChooser:
     case kFormControlElementClicked:
     case kTextFieldValueChanged:
@@ -575,58 +603,14 @@ FillingProductSet GetFillingProductsToSuggest(
       return {FillingProduct::kAddress, FillingProduct::kCreditCard,
               FillingProduct::kPassword};
     case kAtMemoryContextMenu:
+    case kAtMemoryDoubleCtrl:
     case kAtMemoryKeyboardShortcut:
-    case kAtMemoryTriggerString:
       return {FillingProduct::kAtMemory};
     case kAtMemoryInactivityNudge:
       return {FillingProduct::kNone};
+    case kGmailOneTimePasswordAvailable:
+      return {FillingProduct::kOneTimePassword};
   }
-}
-
-// Populates all the fields (except for ablation study related fields) in
-// `SuggestionsContext` based on the given params.
-SuggestionsContext BuildSuggestionsContext(
-    const FormData& form,
-    const FormStructure* form_structure,
-    const FormFieldData& field,
-    const AutofillField* autofill_field,
-    AutofillSuggestionTriggerSource trigger_source,
-    AutocompleteUnrecognizedBehavior ac_unrecognized_behavior) {
-  SuggestionsContext context;
-
-  // When Compose suggestions are requested, there is no need to load Autofill
-  // suggestions.
-  if (IsTriggerSourceOnlyRelevantForCompose(trigger_source)) {
-    context.do_not_generate_autofill_suggestions = true;
-  }
-
-  // Don't send suggestions or track forms that should not be parsed.
-  if (!form_structure || !autofill_field ||
-      !ShouldBeParsed(*form_structure, /*log_manager=*/nullptr)) {
-    return context;
-  }
-
-  context.filling_product =
-      GetPreferredSuggestionFillingProduct(autofill_field->Type());
-
-  if (SuppressSuggestionsForAutocompleteUnrecognizedField(
-          *autofill_field, ac_unrecognized_behavior)) {
-    // If non-Autocomplete suggestions may be shown on some other field of the
-    // form, we want to suppress Autocomplete suggestions on this field.
-    // Setting `SuggestionsContext::suppress_reason` to
-    // `kAutocompleteUnrecognized` achieves that.
-    if (!std::ranges::all_of(
-            *form_structure, [ac_unrecognized_behavior](
-                                 const std::unique_ptr<AutofillField>& field) {
-              return field->ShouldSuppressSuggestionsAndFillingByDefault(
-                         ac_unrecognized_behavior) ||
-                     field->Type().GetTypes().contains(UNKNOWN_TYPE);
-            })) {
-      context.suppress_reason = SuppressReason::kAutocompleteUnrecognized;
-    }
-    context.do_not_generate_autofill_suggestions = true;
-  }
-  return context;
 }
 
 // Triggers the possible import of submitted data at submission time.
@@ -648,8 +632,7 @@ void MaybeImportFromSubmittedForm(AutofillClient& client,
         client.GetPaymentsAutofillClient()->IsAutofillPaymentMethodsEnabled(),
         ukm_source_id);
   }
-  client.GetSingleFieldFillRouter().OnWillSubmitForm(
-      form.ToFormData(), &form, client.IsAutocompleteEnabled());
+  client.GetSingleFieldFillRouter().OnWillSubmitForm(form.ToFormData(), &form);
 }
 
 // Generates a compose suggestion for the given `form` and `field` if conditions
@@ -693,83 +676,29 @@ bool ShouldShowWebauthnHybridEntryPoint(const FormFieldData& field) {
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 }
 
-bool IsManagementFooterOption(const Suggestion& suggestion) {
-  switch (suggestion.type) {
-    case SuggestionType::kComposeGoToSettings:
-    case SuggestionType::kManageAddress:
-    case SuggestionType::kManageAutofillAi:
-    case SuggestionType::kManageAutofillAiIdentityDocs:
-    case SuggestionType::kManageAutofillAiShopping:
-    case SuggestionType::kManageAutofillAiTravel:
-    case SuggestionType::kManageCreditCard:
-    case SuggestionType::kManageIban:
-    case SuggestionType::kManageLoyaltyCard:
-    case SuggestionType::kManageEnhancedAutofill:
-    case SuggestionType::kOpenGemini:
-    case SuggestionType::kWebauthnPasskeyQrCode:
-    case SuggestionType::kWebauthnSignInWithAnotherDevice:
-      return true;
-    case SuggestionType::kAccountStoragePasswordEntry:
-    case SuggestionType::kAddressEntry:
-    case SuggestionType::kAddressEntryOnTyping:
-    case SuggestionType::kAddressFieldByFieldFilling:
-    case SuggestionType::kAllLoyaltyCardsEntry:
-    case SuggestionType::kAllSavedPasswordsEntry:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemorySourceAttribution:
-    case SuggestionType::kAutocompleteAtMemoryButton:
-    case SuggestionType::kAutocompleteEntry:
-    case SuggestionType::kAutofillAiOtherOrders:
-    case SuggestionType::kAutofillAiOtherShipments:
-    case SuggestionType::kAutofillAiPrivateInferenceNotice:
-    case SuggestionType::kBackupPasswordEntry:
-    case SuggestionType::kBnplEntry:
-    case SuggestionType::kBnplFootnote:
-    case SuggestionType::kComposeDisable:
-    case SuggestionType::kComposeNeverShowOnThisSiteAgain:
-    case SuggestionType::kComposeProactiveNudge:
-    case SuggestionType::kComposeResumeNudge:
-    case SuggestionType::kComposeSavedStateNotification:
-    case SuggestionType::kCreditCardEntry:
-    case SuggestionType::kDatalistEntry:
-    case SuggestionType::kDevtoolsTestAddressByCountry:
-    case SuggestionType::kDevtoolsTestAddressEntry:
-    case SuggestionType::kDevtoolsTestAddresses:
-    case SuggestionType::kFetchingAmbientData:
-    case SuggestionType::kFillAutofillAi:
-    case SuggestionType::kFillPassword:
-    case SuggestionType::kFreeformFooter:
-    case SuggestionType::kGeneratePasswordEntry:
-    case SuggestionType::kIbanEntry:
-    case SuggestionType::kIdentityCredential:
-    case SuggestionType::kInsecureContextPaymentDisabledMessage:
-    case SuggestionType::kLoadingThrobber:
-    case SuggestionType::kLoyaltyCardEntry:
-    case SuggestionType::kMaximizeCreditCardBenefitsEntry:
-    case SuggestionType::kMerchantPromoCodeEntry:
-    case SuggestionType::kMixedFormMessage:
-    case SuggestionType::kOneTimePasswordEntry:
-    case SuggestionType::kPasswordEntry:
-    case SuggestionType::kPasswordFieldByFieldFilling:
-    case SuggestionType::kPendingStateSignin:
-    case SuggestionType::kPersonalContextNotice:
-    case SuggestionType::kSaveAndFillCreditCardEntry:
-    case SuggestionType::kScanCreditCard:
-    case SuggestionType::kSeePromoCodeDetails:
-    case SuggestionType::kSeparator:
-    case SuggestionType::kTitle:
-    case SuggestionType::kTroubleSigningInEntry:
-    case SuggestionType::kUndoOrClear:
-    case SuggestionType::kViewPasswordDetails:
-    case SuggestionType::kVirtualCreditCardEntry:
-    case SuggestionType::kWebauthnCredential:
-      return false;
+void LogSuggestionGenerationMetrics(
+    const std::vector<Suggestion>& suggestions,
+    base::TimeTicks suggestion_generation_start_time) {
+  if (suggestions.empty()) {
+    return;
   }
+
+  auto generated_filling_products =
+      DenseSet<FillingProduct>(suggestions, [&](const Suggestion& suggestion) {
+        return GetFillingProductFromSuggestionType(suggestion.type);
+      });
+  generated_filling_products.erase(FillingProduct::kNone);
+  for (FillingProduct filling_product : generated_filling_products) {
+    base::UmaHistogramEnumeration(
+        "Autofill.SuggestionGeneration.GeneratedFillingProduct",
+        filling_product);
+  }
+
+  base::UmaHistogramTimes(
+      "Autofill.Timing.SuggestionGeneration2",
+      base::TimeTicks::Now() - suggestion_generation_start_time);
+
+  autofill_metrics::LogSuggestionsCount(suggestions);
 }
 
 // Finds the footer section with "Manage" suggestions or adds a separator to
@@ -807,6 +736,58 @@ void ReorderWebAuthnSuggestionsToFooter(std::vector<Suggestion>& suggestions) {
                              &Suggestion::type)) {
     suggestions.emplace(manage_pos, SuggestionType::kSeparator);
   }
+
+  // Ensure a line separator between the inline QR code item and the item that
+  // is after it.
+  std::vector<Suggestion>::iterator qr_pos = std::ranges::find(
+      suggestions, SuggestionType::kWebauthnPasskeyQrCode, &Suggestion::type);
+  if (qr_pos == suggestions.end()) {
+    return;
+  }
+  std::vector<Suggestion>::iterator next_pos = std::next(qr_pos);
+  if (next_pos != suggestions.end() &&
+      next_pos->type != SuggestionType::kSeparator) {
+    Suggestion separator(SuggestionType::kSeparator);
+    separator.filtration_policy = Suggestion::FiltrationPolicy::kStatic;
+    suggestions.insert(next_pos, std::move(separator));
+  }
+}
+
+// Clears some of the suggestions based on priorities, and then converts the
+// map's key from `SuggestionDataSource` to `FillingProduct`.
+std::map<FillingProduct, std::vector<Suggestion>>
+FilterSuggestionsByPrioritization(
+    base::flat_map<SuggestionGenerator::SuggestionDataSource,
+                   std::vector<Suggestion>> all_suggestions) {
+  using SuggestionDataSource = SuggestionGenerator::SuggestionDataSource;
+
+  // 1. Find the highest priority suggestion data source S that returned data.
+  // 2. Keep only data from sources that are mergeable with S, discard the rest.
+  const DenseSet<SuggestionDataSource>* supported_mergeable_sources = nullptr;
+  std::map<FillingProduct, std::vector<Suggestion>> prioritized_suggestions;
+
+  for (SuggestionDataSource source :
+       SuggestionGenerator::kOrderedPrioritizedSources) {
+    if (!all_suggestions.contains(source) || all_suggestions[source].empty()) {
+      continue;
+    }
+
+    if (!supported_mergeable_sources) {
+      supported_mergeable_sources =
+          &SuggestionGenerator::kSupportedMerges.at(source);
+    } else if (!supported_mergeable_sources->contains(source)) {
+      continue;
+    }
+
+    // This checks that no two `SuggestionDataSource` mapping to the same
+    // `FillingProduct` returned non-empty suggestions.
+    CHECK(prioritized_suggestions
+              .emplace(GetFillingProductFromSuggestionDataSource(source),
+                       std::move(all_suggestions[source]))
+              .second);
+  }
+
+  return prioritized_suggestions;
 }
 
 }  // namespace
@@ -835,7 +816,6 @@ BrowserAutofillManager::BrowserAutofillManager(AutofillDriver* driver)
           std::make_unique<AutofillAiAccessManager>(this)),
       otp_manager_(
           new OtpManagerImpl(*this, client().GetOneTimeTokenService())),
-      at_memory_manager_(std::make_unique<AtMemoryManager>(this)),
       account_name_email_strike_manager_(
           std::make_unique<AccountNameEmailStrikeManager>(*this)),
       address_on_typing_manager_(client()) {}
@@ -864,10 +844,6 @@ const CreditCardAccessManager*
 BrowserAutofillManager::GetCreditCardAccessManager() const {
   return const_cast<BrowserAutofillManager*>(this)
       ->GetCreditCardAccessManager();
-}
-
-AtMemoryManager& BrowserAutofillManager::GetAtMemoryManager() {
-  return *at_memory_manager_;
 }
 
 AutofillAiAccessManager& BrowserAutofillManager::GetAutofillAiAccessManager() {
@@ -912,35 +888,39 @@ bool BrowserAutofillManager::ShouldParseForms() {
   // need to parse the forms and query the server as the password manager
   // depends on server classifications.
   bool password_manager_enabled = client().IsPasswordManagerEnabled();
-  metrics_->signin_state_for_metrics = client()
-                                           .GetPersonalDataManager()
-                                           .payments_data_manager()
-                                           .GetPaymentsSigninStateForMetrics();
   if (!metrics_->has_logged_autofill_enabled) {
-    autofill_metrics::LogIsAutofillEnabledAtPageLoad(
-        autofill_enabled, metrics_->signin_state_for_metrics);
-    autofill_metrics::LogIsAutofillProfileEnabledAtPageLoad(
-        client().IsAutofillProfileEnabled(),
-        metrics_->signin_state_for_metrics);
-    if (!client().IsAutofillProfileEnabled()) {
-      autofill_metrics::LogAutofillProfileDisabledReasonAtPageLoad(client());
-    }
-    autofill_metrics::LogIsAutofillPaymentMethodsEnabledAtPageLoad(
-        client().GetPaymentsAutofillClient()->IsAutofillPaymentMethodsEnabled(),
-        metrics_->signin_state_for_metrics);
-    if (!client()
-             .GetPaymentsAutofillClient()
-             ->IsAutofillPaymentMethodsEnabled()) {
-      autofill_metrics::LogAutofillPaymentMethodsDisabledReasonAtPageLoad(
-          client());
-    }
-    metrics_->has_logged_autofill_enabled = true;
+    LogPageLoadSettingsMetrics(autofill_enabled);
   }
 
   // Enable the parsing also for the password manager, so that we fetch server
   // classifications if the password manager is enabled but autofill is
   // disabled.
   return autofill_enabled || password_manager_enabled;
+}
+
+void BrowserAutofillManager::LogPageLoadSettingsMetrics(bool autofill_enabled) {
+  metrics_->signin_state_for_metrics = client()
+                                           .GetPersonalDataManager()
+                                           .payments_data_manager()
+                                           .GetPaymentsSigninStateForMetrics();
+  autofill_metrics::LogIsAutofillEnabledAtPageLoad(
+      autofill_enabled, metrics_->signin_state_for_metrics);
+  autofill_metrics::LogIsAutofillProfileEnabledAtPageLoad(
+      client().IsAutofillProfileEnabled(), metrics_->signin_state_for_metrics);
+  if (!client().IsAutofillProfileEnabled()) {
+    autofill_metrics::LogAutofillProfileDisabledReasonAtPageLoad(client());
+  }
+  autofill_metrics::LogIsAutofillPaymentMethodsEnabledAtPageLoad(
+      client().GetPaymentsAutofillClient()->IsAutofillPaymentMethodsEnabled(),
+      metrics_->signin_state_for_metrics);
+  if (!client()
+           .GetPaymentsAutofillClient()
+           ->IsAutofillPaymentMethodsEnabled()) {
+    autofill_metrics::LogAutofillPaymentMethodsDisabledReasonAtPageLoad(
+        client());
+  }
+  autofill_metrics::LogAutofillAiSettingsAtPageLoad(client());
+  metrics_->has_logged_autofill_enabled = true;
 }
 
 void BrowserAutofillManager::OnFormSubmittedImpl(const FormData& form,
@@ -979,8 +959,9 @@ void BrowserAutofillManager::OnFormSubmittedImpl(const FormData& form,
 
   if (!submitted_form) {
     // We always give Autocomplete a chance to save the data.
-    client().GetSingleFieldFillRouter().OnWillSubmitForm(
-        form, nullptr, client().IsAutocompleteEnabled());
+    if (!client().IsOffTheRecord()) {
+      client().GetSingleFieldFillRouter().OnWillSubmitForm(form, nullptr);
+    }
     return;
   }
 
@@ -1004,7 +985,7 @@ void BrowserAutofillManager::OnFormSubmittedImpl(const FormData& form,
 
 void BrowserAutofillManager::OnFormWithEmailVerificationTokenSubmittedImpl(
     const FormData& form,
-    const FieldGlobalId& field_id) {}
+    const FieldGlobalId& email_field_id) {}
 
 void BrowserAutofillManager::UpdatePendingForm(const FormData& form) {
   // Process the current pending form if different than supplied |form|.
@@ -1045,6 +1026,14 @@ void BrowserAutofillManager::LogSubmissionMetrics(
 
   // Log metrics about the autocomplete attribute usage in the submitted form.
   LogAutocompletePredictionCollisionTypeMetrics(*submitted_form);
+
+  // Log metrics about the filling readiness of the submitted form.
+  // Unlike standard filling readiness metrics which are logged per-form-type
+  // (e.g. Address or Credit Card) in their respective FormEventLoggers, this
+  // metric evaluates the overall form globally to check how many different
+  // data sources (Address, Payments, Forms AI) the user has available versus
+  // what the form actually accepts.
+  AutofillMetrics::LogFillingReadinessMetrics(*submitted_form, client());
 
   // Log interaction time metrics for the ablation study.
   if (!metrics_->initial_interaction_timestamp.is_null()) {
@@ -1151,7 +1140,8 @@ void BrowserAutofillManager::OnAskForValuesToFillImpl(
     const FieldGlobalId& field_id,
     const gfx::Rect& caret_bounds,
     AutofillSuggestionTriggerSource trigger_source,
-    std::optional<PasswordSuggestionRequest> password_request) {
+    std::optional<PasswordSuggestionRequest> password_request,
+    base::ScopedClosureRunner scoped_on_after) {
   base::TimeTicks suggestion_generation_start_time = base::TimeTicks::Now();
 
   const FormFieldData& field = CHECK_DEREF(form.FindFieldByGlobalId(field_id));
@@ -1163,7 +1153,8 @@ void BrowserAutofillManager::OnAskForValuesToFillImpl(
   auto [form_structure, autofill_field] =
       FindMutableFormAndField(form.global_id(), field_id);
 
-  if (password_request.has_value()) {
+  if (password_request.has_value() &&
+      !IsAtMemoryTriggerSource(trigger_source)) {
     if (PasswordManagerDelegate* password_delegate =
             client().GetPasswordManagerDelegate(field_id)) {
       // This block implements the following behavior: For an <input
@@ -1205,8 +1196,7 @@ void BrowserAutofillManager::OnAskForValuesToFillImpl(
                                    driver().GetPageUkmSourceId());
     }
     if (autofill_metrics::FormEventLoggerBase* logger =
-            GetEventFormLogger(*autofill_field);
-        logger && ShouldBeParsed(*form_structure, /*log_manager=*/nullptr)) {
+            GetEventFormLogger(*autofill_field)) {
       if (logger == &metrics_->credit_card_form_event_logger) {
         metrics_->credit_card_form_event_logger.set_signin_state_for_metrics(
             metrics_->signin_state_for_metrics);
@@ -1231,22 +1221,32 @@ void BrowserAutofillManager::OnAskForValuesToFillImpl(
   if (IsAtMemoryTriggerSource(trigger_source)) {
     const GURL& main_frame_url = client().GetLastCommittedPrimaryMainFrameURL();
     const GURL& field_url = field.origin().GetURL();
+    std::string debug_reason;
     if (!MayPerformAtMemoryAction(AtMemoryAction::kTriggerSearchUI, client(),
-                                  main_frame_url) ||
-        !MayPerformAtMemoryAction(AtMemoryAction::kTriggerSearchUI, client(),
-                                  field_url)) {
+                                  main_frame_url, std::nullopt,
+                                  &debug_reason)) {
+      LogAtMemorySuppression(AtMemoryAction::kTriggerSearchUI, log_manager(),
+                             debug_reason);
+      return;
+    }
+    if (!MayPerformAtMemoryAction(AtMemoryAction::kTriggerSearchUI, client(),
+                                  field_url, std::nullopt, &debug_reason)) {
+      LogAtMemorySuppression(AtMemoryAction::kTriggerSearchUI, log_manager(),
+                             debug_reason);
       return;
     }
   }
 
   external_delegate_->OnQuery(form, field, caret_bounds, trigger_source);
 
-  if (IsAtMemoryTriggerSource(trigger_source)) {
-    std::vector<Suggestion> suggestions;
-    GetAtMemoryManager().MaybeAppendPersonalContextNotice(suggestions);
+  if (AtMemoryManager* amm = client().GetAtMemoryManager();
+      amm && IsAtMemoryTriggerSource(trigger_source)) {
+    AtMemorySearchState state =
+        amm->GetStateForField(field.global_id(), field.origin());
 
     // Show suggestions with a search bar to start the flow.
-    external_delegate_->OnSuggestionsReturned(field, suggestions);
+    external_delegate_->OnSuggestionsReturned(
+        field, std::move(state.suggestions), std::move(state.filter));
     return;
   }
 
@@ -1254,22 +1254,19 @@ void BrowserAutofillManager::OnAskForValuesToFillImpl(
   if (!base::FeatureList::IsEnabled(
           features::kAutofillNewSuggestionGeneration)) {
     GenerateSuggestionsAndMaybeShowUIPhase1(form, field, trigger_source,
-                                            suggestion_generation_start_time);
+                                            suggestion_generation_start_time,
+                                            std::move(scoped_on_after));
     return;
   }
 
-  SuggestionsContext context = BuildSuggestionsContext(
-      form, form_structure, field, autofill_field, trigger_source,
-      GetAcUnrecognizedBehavior(client()));
   InitializeSuggestionGenerators(trigger_source, form.global_id(), field);
-
   auto barrier_callback =
       base::BarrierCallback<SuggestionGenerator::ReturnedSuggestions>(
           suggestion_generators_.size(),
           base::BindOnce(
               &BrowserAutofillManager::OnIndividualSuggestionsGenerated,
               weak_ptr_factory_.GetWeakPtr(), form, field, trigger_source,
-              context, suggestion_generation_start_time));
+              suggestion_generation_start_time, std::move(scoped_on_after)));
 
   for (const std::unique_ptr<SuggestionGenerator>& suggestion_generator :
        suggestion_generators_) {
@@ -1283,14 +1280,11 @@ void BrowserAutofillManager::OnIndividualSuggestionsGenerated(
     const FormData& form,
     const FormFieldData& field,
     AutofillSuggestionTriggerSource trigger_source,
-    SuggestionsContext context,
     base::TimeTicks suggestion_generation_start_time,
+    base::ScopedClosureRunner scoped_on_after,
     std::vector<SuggestionGenerator::ReturnedSuggestions>
         returned_suggestions) {
-  using SuggestionDataSource = SuggestionGenerator::SuggestionDataSource;
-
-  // Suggestion generators lifespan should be limited to only when they are
-  // needed.
+  // `SuggestionGenerator`s' lifespan is limited to only when they are needed.
   suggestion_generators_.clear();
 
   // In case we cannot fetch the parsed `FormStructure` and `AutofillField`, we
@@ -1301,61 +1295,15 @@ void BrowserAutofillManager::OnIndividualSuggestionsGenerated(
       FindMutableFormAndField(form.global_id(), field.global_id())
           .autofill_field;
 
-  base::flat_map<SuggestionDataSource, std::vector<Suggestion>> all_suggestions(
-      std::move(returned_suggestions));
+  std::map<FillingProduct, std::vector<Suggestion>> prioritized_suggestions =
+      FilterSuggestionsByPrioritization(std::move(returned_suggestions));
 
-  // Clear some of the suggestions based on the ablation study.
   if (autofill_field &&
-      all_suggestions.contains(SuggestionDataSource::kAddress) &&
-      !all_suggestions[SuggestionDataSource::kAddress].empty() &&
-      EvaluateAblationStudy(*autofill_field, FillingProduct::kAddress,
-                            /*has_suggestions=*/true)) {
-    all_suggestions[SuggestionDataSource::kAddress].clear();
-  }
-  if (autofill_field &&
-      all_suggestions.contains(SuggestionDataSource::kCreditCard) &&
-      !all_suggestions[SuggestionDataSource::kCreditCard].empty() &&
-      EvaluateAblationStudy(*autofill_field, FillingProduct::kCreditCard,
-                            /*has_suggestions=*/true)) {
-    all_suggestions[SuggestionDataSource::kCreditCard].clear();
+      EvaluateAblationStudy(prioritized_suggestions, *autofill_field)) {
+    prioritized_suggestions.clear();
   }
 
-  // Clear some of the suggestions based on priorities:
-  // 1. Find the highest priority suggestion data source S that returned data.
-  // 2. Keep only data from sources that are mergeable with S, discard the rest.
-  std::optional<SuggestionDataSource> highest_priority_source;
-  const DenseSet<SuggestionDataSource>* supported_mergeable_sources;
-  for (SuggestionDataSource source :
-       SuggestionGenerator::kOrderedPrioritizedSources) {
-    if (!all_suggestions.contains(source) || all_suggestions[source].empty()) {
-      continue;
-    }
-    if (!highest_priority_source.has_value()) {
-      highest_priority_source = source;
-      supported_mergeable_sources =
-          base::FindOrNull(SuggestionGenerator::kSupportedMerges,
-                           highest_priority_source.value());
-      continue;
-    }
-    if (!supported_mergeable_sources ||
-        !supported_mergeable_sources->contains(source)) {
-      all_suggestions.erase(source);
-    }
-  }
-
-  std::map<FillingProduct, std::vector<Suggestion>> prioritized_suggestions;
-  for (auto& [suggestion_data_source, suggestions] : all_suggestions) {
-    if (suggestions.empty()) {
-      continue;
-    }
-    FillingProduct filling_product =
-        GetFillingProductFromSuggestionDataSource(suggestion_data_source);
-    base::UmaHistogramEnumeration(
-        "Autofill.SuggestionGeneration.GeneratedFillingProduct",
-        filling_product);
-    prioritized_suggestions[filling_product] = std::move(suggestions);
-  }
-
+  // Handle passkeys separately, since they merge with any suggestions.
   auto passkey_suggestions =
       prioritized_suggestions.extract(FillingProduct::kPasskey);
 
@@ -1366,22 +1314,20 @@ void BrowserAutofillManager::OnIndividualSuggestionsGenerated(
       [&](std::vector<Suggestion> suggestions) {
         if (TryToShowTouchToFillSuggestions(form, field, autofill_field,
                                             suggestions, trigger_source)) {
-          OnGenerateSuggestionsComplete(
-              form.global_id(), field, trigger_source, context,
-              suggestion_generation_start_time,
-              /*show_suggestions=*/false, suggestions);
+          OnGenerateSuggestionsComplete(form.global_id(), field, trigger_source,
+                                        suggestion_generation_start_time,
+                                        /*show_suggestions=*/false, suggestions,
+                                        std::move(scoped_on_after));
           return;
         }
-
-        // Handle passkeys separately, since they can merge with every
-        // suggestion.
         if (!passkey_suggestions.empty()) {
           MergePasskeysAndExistingSuggestions(
               suggestions, std::move(passkey_suggestions.mapped()));
         }
         OnGenerateSuggestionsComplete(form.global_id(), field, trigger_source,
-                                      context, suggestion_generation_start_time,
-                                      /*show_suggestions=*/true, suggestions);
+                                      suggestion_generation_start_time,
+                                      /*show_suggestions=*/true, suggestions,
+                                      std::move(scoped_on_after));
       };
 
   if (prioritized_suggestions.empty()) {
@@ -1390,8 +1336,8 @@ void BrowserAutofillManager::OnIndividualSuggestionsGenerated(
   }
 
   if (prioritized_suggestions.contains(FillingProduct::kAddress)) {
-    on_generate_suggestions_complete(
-        MergeWithAddressSuggestions(prioritized_suggestions, trigger_source));
+    on_generate_suggestions_complete(MergeWithAddressSuggestions(
+        std::move(prioritized_suggestions), autofill_field, trigger_source));
     return;
   }
 
@@ -1445,8 +1391,59 @@ bool BrowserAutofillManager::TryToShowTouchToFillSuggestions(
              form, trigger_field);
 }
 
+bool BrowserAutofillManager::MaybeShowPrivateInferenceNotice(
+    base::span<const Suggestion> autofill_ai_suggestions) {
+  if (!driver().CanShowAutofillUi()) {
+    return false;
+  }
+
+  if (std::ranges::contains(autofill_ai_suggestions,
+                            SuggestionType::kAutofillAiPrivateInferenceNotice,
+                            &Suggestion::type)) {
+    // Shows a message-based UI on mobile instead of the private inference
+    // notice suggestion, because suggestions can't have buttons on mobile
+    // platforms.
+    client().ShowAutofillAiPrivateInferenceNotice();
+  }
+
+  return false;
+}
+
+std::vector<Suggestion>
+BrowserAutofillManager::CreatePasskeySuggestionsForMerge(
+    const FormFieldData& field) {
+  if (!ShouldShowWebauthnHybridEntryPoint(field)) {
+    return {};
+  }
+  PasswordManagerDelegate* password_delegate =
+      client().GetPasswordManagerDelegate(field.global_id());
+  if (!password_delegate) {
+    return {};
+  }
+
+  // If any field **on the page** allows starting the hybrid passkey flow,
+  // these suggestions become available.
+  std::vector<Suggestion> suggestions;
+  if (std::optional<Suggestion> inline_qr_suggestion =
+          password_delegate->GetWebauthnInlineQrCodeSuggestion()) {
+    suggestions.push_back(*std::move(inline_qr_suggestion));
+  }
+  if (std::optional<Suggestion> passkey_suggestion =
+          password_delegate->GetWebauthnSignInWithAnotherDeviceSuggestion()) {
+    suggestions.push_back(*std::move(passkey_suggestion));
+  }
+  return suggestions;
+}
+
+void BrowserAutofillManager::MergePasskeysAndExistingSuggestions(
+    std::vector<Suggestion>& suggestions,
+    std::vector<Suggestion> passkey_suggestions) {
+  base::Extend(suggestions, std::move(passkey_suggestions));
+}
+
 std::vector<Suggestion> BrowserAutofillManager::MergeWithAddressSuggestions(
-    std::map<FillingProduct, std::vector<Suggestion>>& suggestions_map,
+    std::map<FillingProduct, std::vector<Suggestion>> suggestions_map,
+    const AutofillField* trigger_field,
     AutofillSuggestionTriggerSource trigger_source) {
   auto extract_vector = [&suggestions_map](FillingProduct product) {
     auto node = suggestions_map.extract(product);
@@ -1455,10 +1452,10 @@ std::vector<Suggestion> BrowserAutofillManager::MergeWithAddressSuggestions(
 
   std::vector<Suggestion> address_suggestions =
       extract_vector(FillingProduct::kAddress);
-  std::vector<Suggestion> identity_credentials_suggestions =
-      extract_vector(FillingProduct::kIdentityCredential);
   std::vector<Suggestion> loyalty_card_suggestions =
       extract_vector(FillingProduct::kLoyaltyCard);
+  std::vector<Suggestion> autocomplete_suggestions =
+      extract_vector(FillingProduct::kAutocomplete);
 
   CHECK(suggestions_map.empty())
       << "Some suggestions not currently supported with addresses were "
@@ -1470,37 +1467,105 @@ std::vector<Suggestion> BrowserAutofillManager::MergeWithAddressSuggestions(
                                            std::move(loyalty_card_suggestions));
   }
 
-  if (!identity_credentials_suggestions.empty()) {
-    MergeIdentityCredentialsAndAddressSuggestions(
-        address_suggestions, std::move(identity_credentials_suggestions));
+  if (!autocomplete_suggestions.empty() && trigger_field) {
+    MergeAutocompleteAndAddressSuggestions(
+        address_suggestions, std::move(autocomplete_suggestions),
+        trigger_field->Type().GetAddressType());
   }
   return address_suggestions;
+}
+
+void BrowserAutofillManager::MergeAutocompleteAndAddressSuggestions(
+    std::vector<Suggestion>& suggestions,
+    std::vector<Suggestion> autocomplete_suggestions,
+    FieldType trigger_field_type) {
+  if (trigger_field_type != EMAIL_ADDRESS) {
+    return;
+  }
+
+  // Avoid noise of untrusted autocomplete data by limiting the number of
+  // suggestions that can be shown when Autofill address data are shown as well.
+  constexpr size_t kMaxAutocompleteEntriesInMergedSuggestions = 3;
+
+  // Delete all autocomplete suggestions that are not a valid email address or
+  // that are duplicates to existing suggestions.
+  std::erase_if(
+      autocomplete_suggestions, [&](const Suggestion& autocomplete_suggestion) {
+        const std::u16string& autocomplete_value =
+            autocomplete_suggestion.main_text.value;
+        return !IsValidEmailAddress(autocomplete_value) ||
+               std::ranges::any_of(suggestions,
+                                   [&](const Suggestion& address_suggestion) {
+                                     return base::EqualsCaseInsensitiveASCII(
+                                         address_suggestion.main_text.value,
+                                         autocomplete_value);
+                                   });
+      });
+
+  if (autocomplete_suggestions.empty() ||
+      !base::FeatureList::IsEnabled(
+          features::kAutofillMergeAddressAndAutocompleteEmailSuggestions)) {
+    return;
+  }
+
+  // Limit number of autocomplete suggestions to
+  // `kMaxAutocompleteEntriesInMergedSuggestions`.
+  autocomplete_suggestions.erase(
+      std::ranges::next(autocomplete_suggestions.begin(),
+                        kMaxAutocompleteEntriesInMergedSuggestions,
+                        autocomplete_suggestions.end()),
+      autocomplete_suggestions.end());
+
+  autofill_metrics::LogMergedEmailSuggestionCounts(
+      /*num_address_suggestions=*/std::ranges::count_if(
+          suggestions,
+          [](const Suggestion& suggestion) {
+            return !IsManagementFooterOption(suggestion) &&
+                   GetFillingProductFromSuggestionType(suggestion.type) ==
+                       FillingProduct::kAddress;
+          }),
+      autocomplete_suggestions.size());
+
+  InsertBeforeFooter(suggestions, std::move(autocomplete_suggestions));
 }
 
 void BrowserAutofillManager::GenerateSuggestionsAndMaybeShowUIPhase1(
     const FormData& form,
     const FormFieldData& field,
     AutofillSuggestionTriggerSource trigger_source,
-    base::TimeTicks suggestion_generation_start_time) {
+    base::TimeTicks suggestion_generation_start_time,
+    base::ScopedClosureRunner scoped_on_after) {
   // In case we cannot fetch the parsed `FormStructure` and `AutofillField`, we
   // still need to offer Autocomplete.
   // TODO(crbug.com/433224307): Consider early returning here when the cache
   // starts storing all forms and fields.
-  AutofillField* autofill_field =
-      FindMutableFormAndField(form.global_id(), field.global_id())
-          .autofill_field;
+  MutableFormAndField form_and_field =
+      FindMutableFormAndField(form.global_id(), field.global_id());
+  FormStructure* form_structure = form_and_field.form_structure;
+  AutofillField* autofill_field = form_and_field.autofill_field;
+
+  // Cancels pending tasks from previous AskForValuesToFillImpl() calls.
+  generate_suggestions_and_maybe_show_ui_phase2_weak_ptr_factory_
+      .InvalidateWeakPtrs();
 
   auto generate_suggestions_and_maybe_show_ui_phase2 = base::BindOnce(
       &BrowserAutofillManager::GenerateSuggestionsAndMaybeShowUIPhase2,
-      weak_ptr_factory_.GetWeakPtr(), form, field, trigger_source,
-      suggestion_generation_start_time);
+      generate_suggestions_and_maybe_show_ui_phase2_weak_ptr_factory_
+          .GetWeakPtr(),
+      form, field, trigger_source, suggestion_generation_start_time,
+      std::move(scoped_on_after));
 
   // `otp_manager_` may not be instantiated on all platforms. If a focused field
   // is not classified, `autofill_field` is null but the field may be filled by
   // autocomplete.
-  if (otp_manager_ && autofill_field &&
+  if (otp_manager_ && form_structure && autofill_field &&
       autofill_field->Type().GetTypes().contains(ONE_TIME_CODE)) {
+    if (!client().IsContextSecure()) {
+      std::move(generate_suggestions_and_maybe_show_ui_phase2).Run({});
+      return;
+    }
     otp_manager_->GetOtpSuggestions(
+        *form_structure, field,
         std::move(generate_suggestions_and_maybe_show_ui_phase2));
     return;
   }
@@ -1514,6 +1579,7 @@ void BrowserAutofillManager::GenerateSuggestionsAndMaybeShowUIPhase2(
     const FormFieldData& field,
     AutofillSuggestionTriggerSource trigger_source,
     base::TimeTicks suggestion_generation_start_time,
+    base::ScopedClosureRunner scoped_on_after,
     std::vector<std::string> one_time_passwords) {
   // In case we cannot fetch the parsed `FormStructure` and `AutofillField`, we
   // still need to offer Autocomplete.
@@ -1521,45 +1587,30 @@ void BrowserAutofillManager::GenerateSuggestionsAndMaybeShowUIPhase2(
   // starts storing all forms and fields.
   auto [form_structure, autofill_field] =
       FindMutableFormAndField(form.global_id(), field.global_id());
-  SuggestionsContext context = BuildSuggestionsContext(
-      form, form_structure, field, autofill_field, trigger_source,
-      GetAcUnrecognizedBehavior(client()));
 
   OnGenerateSuggestionsCallback callback = base::BindOnce(
       &BrowserAutofillManager::GenerateFooter, weak_ptr_factory_.GetWeakPtr(),
-      form, field, trigger_source, context, suggestion_generation_start_time);
+      form, field, trigger_source, suggestion_generation_start_time,
+      std::move(scoped_on_after));
 
-  // If this is a mixed content form, we show a warning message and don't offer
-  // autofill. The warning is shown even if there are no autofill suggestions
-  // available.
-  if (IsFormMixedContent(client(), form) &&
-      client().GetPrefs()->FindPreference(
-          ::prefs::kMixedFormsWarningsEnabled) &&
-      client().GetPrefs()->GetBoolean(::prefs::kMixedFormsWarningsEnabled)) {
-    LOG_AF(log_manager()) << LoggingScope::kFilling
-                          << LogMessage::kSuggestionSuppressed
-                          << " Reason: Insecure form";
-    // If the user begins typing, we interpret that as dismissing the warning.
-    // No suggestions are allowed, but the warning is no longer shown.
-    std::vector<Suggestion> suggestions;
-    if (!(field.properties_mask() & kUserTyped)) {
-      suggestions.emplace_back(
-          l10n_util::GetStringUTF16(IDS_AUTOFILL_WARNING_MIXED_FORM),
-          SuggestionType::kMixedFormMessage);
-    }
-    std::move(callback).Run(/*show_suggestions=*/true, suggestions);
-    return;
-  }
-
+  const bool do_not_generate_autofill_suggestions =
+      !form_structure || !autofill_field ||
+      SuppressSuggestionsForAutocompleteUnrecognizedField(
+          *autofill_field, GetAcUnrecognizedBehavior(client())) ||
+      IsTriggerSourceOnlyRelevantForCompose(trigger_source);
   std::vector<Suggestion> suggestions =
-      GetAvailableSuggestions(form, form_structure, field, autofill_field,
-                              trigger_source, one_time_passwords, context);
+      !do_not_generate_autofill_suggestions
+          ? GetAvailableSuggestions(form, *form_structure, field,
+                                    *autofill_field, trigger_source,
+                                    one_time_passwords)
+          : std::vector<Suggestion>{};
 
-  if (ShouldSuppressSuggestions(context.suppress_reason, log_manager())) {
-    if (context.suppress_reason == SuppressReason::kAblation) {
-      CHECK(suggestions.empty());
-      client().GetSingleFieldFillRouter().CancelPendingQueries();
-    }
+  if (autofill_field &&
+      EvaluateAblationStudy(
+          *autofill_field,
+          GetPreferredSuggestionFillingProduct(autofill_field->Type()),
+          !suggestions.empty())) {
+    client().GetSingleFieldFillRouter().CancelPendingQueries();
     std::move(callback).Run(/*show_suggestions=*/true, /*suggestions=*/{});
     return;
   }
@@ -1572,19 +1623,17 @@ void BrowserAutofillManager::GenerateSuggestionsAndMaybeShowUIPhase2(
 
   AutofillAiManager* ai_manager = client().GetAutofillAiManager();
   if (form_structure && autofill_field && ai_manager &&
-      !context.do_not_generate_autofill_suggestions &&
-      GetFieldsFillableByAutofillAi(*form_structure, client())
-          .contains(field.global_id())) {
-    std::move(callback).Run(
-        /*show_suggestions=*/true,
-        ai_manager->GetSuggestions(*form_structure, field));
-    return;
-  } else if (suggestions.empty() && ai_manager && form_structure &&
-             ai_manager->ShouldDisplayIph(*form_structure, field.global_id()) &&
-             client().ShowAutofillFieldIphForFeature(
-                 field, AutofillClient::IphFeature::kAutofillAi)) {
-    std::move(callback).Run(/*show_suggestions=*/false, /*suggestions=*/{});
-    return;
+      !do_not_generate_autofill_suggestions) {
+    const bool is_fillable_by_ai =
+        GetFieldsFillableByAutofillAi(*form_structure, client())
+            .contains(field.global_id());
+    std::vector<Suggestion> autofill_ai_suggestions =
+        ai_manager->GetSuggestions(*form_structure, field);
+    if (is_fillable_by_ai || !autofill_ai_suggestions.empty()) {
+      std::move(callback).Run(
+          /*show_suggestions=*/true, std::move(autofill_ai_suggestions));
+      return;
+    }
   }
 
   if (!suggestions.empty()) {
@@ -1646,46 +1695,12 @@ void BrowserAutofillManager::GenerateSuggestionsAndMaybeShowUIPhase2(
       std::move(on_suggestions_returned));
 }
 
-std::vector<Suggestion>
-BrowserAutofillManager::CreatePasskeySuggestionsForMerge(
-    const FormFieldData& field) {
-  if (!ShouldShowWebauthnHybridEntryPoint(field)) {
-    return {};
-  }
-  PasswordManagerDelegate* password_delegate =
-      client().GetPasswordManagerDelegate(field.global_id());
-  if (!password_delegate) {
-    return {};
-  }
-
-  // If any field **on the page** allows starting the hybrid passkey flow,
-  // these suggestions become available.
-  std::vector<Suggestion> suggestions;
-  if (std::optional<Suggestion> inline_qr_suggestion =
-          password_delegate->GetWebauthnInlineQrCodeSuggestion()) {
-    suggestions.push_back(*std::move(inline_qr_suggestion));
-  }
-  if (std::optional<Suggestion> passkey_suggestion =
-          password_delegate->GetWebauthnSignInWithAnotherDeviceSuggestion()) {
-    suggestions.push_back(*std::move(passkey_suggestion));
-  }
-  return suggestions;
-}
-
-void BrowserAutofillManager::MergePasskeysAndExistingSuggestions(
-    std::vector<Suggestion>& suggestions,
-    std::vector<Suggestion> passkey_suggestions) {
-  for (Suggestion& passkey_suggestion : passkey_suggestions) {
-    suggestions.push_back(std::move(passkey_suggestion));
-  }
-}
-
 void BrowserAutofillManager::GenerateFooter(
     const FormData& form,
     const FormFieldData& field,
     AutofillSuggestionTriggerSource trigger_source,
-    const SuggestionsContext& context,
     base::TimeTicks suggestion_generation_start_time,
+    base::ScopedClosureRunner scoped_on_after,
     bool show_suggestions,
     std::vector<Suggestion> suggestions) {
   std::vector<Suggestion> passkey_suggestions =
@@ -1695,9 +1710,9 @@ void BrowserAutofillManager::GenerateFooter(
                                         std::move(passkey_suggestions));
   }
 
-  OnGenerateSuggestionsComplete(form.global_id(), field, trigger_source,
-                                context, suggestion_generation_start_time,
-                                show_suggestions, std::move(suggestions));
+  OnGenerateSuggestionsComplete(
+      form.global_id(), field, trigger_source, suggestion_generation_start_time,
+      show_suggestions, std::move(suggestions), std::move(scoped_on_after));
 }
 
 void BrowserAutofillManager::OnGeneratedSingleFieldFillSuggestions(
@@ -1732,28 +1747,17 @@ void BrowserAutofillManager::OnGenerateSuggestionsComplete(
     const FormGlobalId& form_id,
     const FormFieldData& trigger_field,
     AutofillSuggestionTriggerSource trigger_source,
-    const SuggestionsContext& context,
     base::TimeTicks suggestion_generation_start_time,
     bool show_suggestions,
-    std::vector<Suggestion> suggestions) {
+    std::vector<Suggestion> suggestions,
+    base::ScopedClosureRunner scoped_on_after) {
   ReorderWebAuthnSuggestionsToFooter(suggestions);
 
-  if (!suggestions.empty()) {
-    base::UmaHistogramTimes(
-        "Autofill.Timing.SuggestionGeneration2",
-        base::TimeTicks::Now() - suggestion_generation_start_time);
-  }
-
-  LogSuggestionsCount(context, suggestions);
-  // When focusing on a field, log whether there is a suggestion for the user
-  // and whether the suggestion is shown.
   auto [form_structure, autofill_field] =
       FindMutableFormAndField(form_id, trigger_field.global_id());
-  if (form_structure &&
-      context.filling_product == FillingProduct::kCreditCard) {
-    AutofillMetrics::LogIsQueriedCreditCardFormSecure(
-        client().IsContextSecure());
-  }
+
+  LogSuggestionGenerationMetrics(suggestions, suggestion_generation_start_time);
+
   if (trigger_source ==
           AutofillSuggestionTriggerSource::kFormControlElementClicked &&
       autofill_field) {
@@ -1771,9 +1775,7 @@ void BrowserAutofillManager::OnGenerateSuggestionsComplete(
             client()
                 .GetPaymentsAutofillClient()
                 ->IsAutofillPaymentMethodsEnabled(),
-            ShouldSuppressSuggestions(context.suppress_reason, log_manager()),
-            suggestions, context.filling_product,
-            autofill_field->Type().GetCreditCardType());
+            suggestions, autofill_field->Type().GetCreditCardType());
 
     for (AmountExtractionManager::EligibleFeature eligible_feature :
          eligible_features) {
@@ -1816,8 +1818,10 @@ void BrowserAutofillManager::OnGenerateSuggestionsComplete(
   }
 
   if (show_suggestions) {
+    MaybeShowPrivateInferenceNotice(suggestions);
     // Send Autofill suggestions (could be an empty list).
-    external_delegate_->OnSuggestionsReturned(trigger_field, suggestions);
+    external_delegate_->OnSuggestionsReturned(trigger_field, suggestions,
+                                              /*prefilled_query=*/{});
   }
 }
 
@@ -2010,6 +2014,7 @@ void BrowserAutofillManager::FillOrPreviewCreditCardForm(
       case AutofillTriggerSource::kManualFallback:
       case AutofillTriggerSource::kNone:
       case AutofillTriggerSource::kProactivePasswordRecovery:
+      case AutofillTriggerSource::kGmailOneTimePasswordAvailable:
       case AutofillTriggerSource::kProgrammaticRefill:
         NOTREACHED();
     }
@@ -2227,14 +2232,13 @@ void BrowserAutofillManager::RequestRefillImpl(const FillId& fill_id) {
 
 void BrowserAutofillManager::DidShowSuggestions(
     base::span<const Suggestion> suggestions,
-    base::optional_ref<const AutofillSuggestionDelegate::SuggestionMetadata>
-        parent_suggestion_metadata,
+    const AutofillSuggestionDelegate::SuggestionUiMetadata& metadata,
     const FormGlobalId& form_id,
     const FieldGlobalId& field_id,
     AutofillExternalDelegate::UpdateSuggestionsCallback
         update_suggestions_callback,
     AutofillSuggestionTriggerSource trigger_source) {
-  if (!parent_suggestion_metadata) {
+  if (!metadata.is_subpopup()) {
     // `OnSuggestionsHidden` does not (yet) get notified when a sub-popup (or
     // equivalent mobile UI) is shown. To keep the observer event symmetric,
     // we only emit it for root popups.
@@ -2244,11 +2248,12 @@ void BrowserAutofillManager::DidShowSuggestions(
   auto [form_structure, autofill_field] =
       FindMutableFormAndField(form_id, field_id);
 
-  GetAtMemoryManager().OnPopupShown(
-      form_id, field_id, trigger_source, parent_suggestion_metadata,
-      client().IsContextSecure(), update_suggestions_callback,
-      driver().GetPageUkmSourceId());
-  if (parent_suggestion_metadata.has_value()) {
+  if (AtMemoryManager* amm = client().GetAtMemoryManager()) {
+    amm->OnPopupShown(*this, form_id, field_id, trigger_source, metadata,
+                      update_suggestions_callback,
+                      driver().GetPageUkmSourceId());
+  }
+  if (metadata.is_subpopup()) {
     // The shown suggestions were in a sub-popup and the code below is not
     // relevant for those.
     return;
@@ -2256,6 +2261,13 @@ void BrowserAutofillManager::DidShowSuggestions(
 
   const DenseSet<SuggestionType> shown_suggestion_types(suggestions,
                                                         &Suggestion::type);
+
+  if (shown_suggestion_types.contains(SuggestionType::kWebauthnPasskeyQrCode)) {
+    if (PasswordManagerDelegate* password_delegate =
+            client().GetPasswordManagerDelegate(field_id)) {
+      password_delegate->OnWebauthnInlineQrCodeSuggestionShown();
+    }
+  }
 
   if (shown_suggestion_types.contains(SuggestionType::kIbanEntry) &&
       client().GetPaymentsAutofillClient()->GetIbanManager()) {
@@ -2291,6 +2303,15 @@ void BrowserAutofillManager::DidShowSuggestions(
       shown_suggestion_types.contains(SuggestionType::kCreditCardEntry)) {
     bnpl_manager->OnCreditCardSuggestionsShown(suggestions,
                                                update_suggestions_callback);
+  }
+
+  if (shown_suggestion_types.contains(
+          SuggestionType::kMerchantPromoCodeEntry)) {
+    if (auto* promo_code_manager = client()
+                                       .GetPaymentsAutofillClient()
+                                       ->GetMerchantPromoCodeManager()) {
+      promo_code_manager->DidShowSuggestions();
+    }
   }
 
   if (shown_suggestion_types.contains(SuggestionType::kDevtoolsTestAddresses)) {
@@ -2481,49 +2502,20 @@ void BrowserAutofillManager::OnJavaScriptChangedAutofilledValueImpl(
 void BrowserAutofillManager::OnDidDetectJavaScriptAutofillImpl(
     const FormData& form,
     const FieldGlobalId& trigger_field_id,
-    const std::vector<JavaScriptFieldModification>& field_modifications) {
+    const std::vector<JavaScriptFieldModification>& field_modifications,
+    base::TimeTicks detection_start_timestamp) {
   auto [form_structure, trigger_field] =
       FindMutableFormAndField(form.global_id(), trigger_field_id);
   if (!form_structure || !trigger_field) {
     return;
   }
 
-  auto detect_address_picker = [&] {
-    size_t address_fields_count = std::ranges::count_if(
-        field_modifications, [&](const JavaScriptFieldModification& mod) {
-          const AutofillField* field =
-              form_structure->GetFieldById(mod.field_id);
-          return field &&
-                 field->Type().GetGroups().contains(FieldTypeGroup::kAddress);
-        });
+  const JavaScriptDropdownType dropdown_type = DetectJavaScriptDropdown(
+      *form_structure, *trigger_field, field_modifications);
+  autofill_metrics::LogJavaScriptDropdownDetectionMetrics(
+      dropdown_type, field_modifications, detection_start_timestamp);
 
-    // If multiple address fields where changed at once, declare the operation
-    // as triggered by an address picker.
-    constexpr size_t kMinFieldsChangedAddressPicker = 3;
-    if (address_fields_count >= kMinFieldsChangedAddressPicker) {
-      return true;
-    }
-
-    // Otherwise ensure all modified fields were address fields and that the
-    // trigger field was prefix completed.
-    return address_fields_count == field_modifications.size() &&
-           std::ranges::contains(
-               field_modifications,
-               JavaScriptFieldModification(
-                   trigger_field_id,
-                   mojom::JavaScriptModificationType::kPrefixCompletion));
-  };
-
-  auto detect_email_picker = [&] {
-    return field_modifications.size() == 1u &&
-           trigger_field->Type().GetAddressType() == EMAIL_ADDRESS &&
-           field_modifications.front() ==
-               JavaScriptFieldModification(
-                   trigger_field_id,
-                   mojom::JavaScriptModificationType::kPrefixCompletion);
-  };
-
-  if (detect_address_picker() || detect_email_picker()) {
+  if (dropdown_type != JavaScriptDropdownType::kNone) {
     trigger_field->set_did_trigger_javascript_autofill(true);
     if (base::FeatureList::IsEnabled(
             features::debug::kAutofillShowTypePredictions)) {
@@ -2552,7 +2544,9 @@ void BrowserAutofillManager::HandleLoadedServerPredictionsForAutofillAi(
   }
 
   for (const raw_ref<FormStructure>& form : forms) {
-    if (model_cache->Contains(form->form_signature())) {
+    if (model_cache->Contains(form->form_signature()) &&
+        !base::FeatureList::IsEnabled(
+            features::kAutofillAiAlwaysTriggerServerModel)) {
       if (MayPerformAutofillAiAction(
               client(),
               AutofillAiAction::kUseCachedServerClassificationModelResults)) {
@@ -2669,7 +2663,9 @@ void BrowserAutofillManager::AddCachedAutofillAiPredictions(
       server_prediction.set_source(ServerPrediction::SOURCE_AUTOFILL_AI);
       field->MaybeAddServerPrediction(std::move(server_prediction));
     }
-    if (prediction.format_string) {
+    if (prediction.format_string &&
+        AutofillFormatString::IsValid(prediction.format_string->value,
+                                      prediction.format_string->type)) {
       field->set_format_string_unless_overruled(
           *prediction.format_string, AutofillFormatStringSource::kModelResult);
     }
@@ -2715,7 +2711,9 @@ void BrowserAutofillManager::OnDidEndTextFieldEditingImpl() {
 
 bool BrowserAutofillManager::ShouldUploadForm(const FormStructure& form) {
   return client().IsAutofillEnabled() && !client().IsOffTheRecord() &&
-         ShouldBeUploaded(form);
+         GetFormParsingPermissions(
+             form, /*ignore_small_forms=*/!client().IsTabInActorMode())
+             .contains(FormParsingPermission::kServerUpload);
 }
 
 void BrowserAutofillManager::
@@ -2758,6 +2756,8 @@ void BrowserAutofillManager::Reset() {
   ProcessPendingFormForUpload();
   DCHECK(!pending_form_data_);
 
+  generate_suggestions_and_maybe_show_ui_phase2_weak_ptr_factory_
+      .InvalidateWeakPtrs();
   suggestion_generators_.clear();
   four_digit_combinations_in_dom_.clear();
   last_unlocked_credit_card_cvc_.clear();
@@ -2771,11 +2771,14 @@ void BrowserAutofillManager::Reset() {
 
   credit_card_access_manager_.reset();
   autofill_ai_access_manager_->Reset();
+  if (auto* promo_code_manager =
+          client().GetPaymentsAutofillClient()->GetMerchantPromoCodeManager()) {
+    promo_code_manager->Reset();
+  }
   // Forget stored data (e.g. active subscriptions and pending callbacks) after
   // a navigation.
   otp_manager_ = std::make_unique<OtpManagerImpl>(
       *this, client().GetOneTimeTokenService());
-  at_memory_manager_ = std::make_unique<AtMemoryManager>(this);
   account_name_email_strike_manager_ =
       std::make_unique<AccountNameEmailStrikeManager>(*this);
   metrics_.reset();
@@ -2809,7 +2812,6 @@ void BrowserAutofillManager::OnDidFillOrPreviewForm(
     const FormStructure& form,
     const AutofillField& trigger_field,
     base::span<const AutofillField* const> safe_filled_fields,
-    const base::flat_set<FieldGlobalId>& filled_field_ids,
     const base::flat_map<FieldGlobalId, DenseSet<FieldFillingSkipReason>>&
         skip_reasons,
     const FillingPayload& filling_payload,
@@ -2831,6 +2833,10 @@ void BrowserAutofillManager::OnDidFillOrPreviewForm(
     autofill_metrics::LogNumberOfFieldsModifiedByRefill(
         *refill_trigger_reason, safe_filled_fields.size());
   }
+  if (std::optional<FieldType> field_type = trigger_field.autofilled_type()) {
+    autofill_metrics::LogFieldTypeOfFillingTriggerField(
+        *field_type, trigger_field.filling_product());
+  }
 
   std::visit(
       absl::Overload{[&](const AutofillProfile* profile) {
@@ -2840,8 +2846,8 @@ void BrowserAutofillManager::OnDidFillOrPreviewForm(
                      },
                      [&](const CreditCard* credit_card) {
                        LogAndRecordCreditCardFill(
-                           form, trigger_field, filled_field_ids,
-                           safe_filled_field_ids, *credit_card, trigger_source,
+                           form, trigger_field, safe_filled_field_ids,
+                           skip_reasons, *credit_card, trigger_source,
                            refill_trigger_reason.has_value());
                      },
                      [&](const EntityInstance* entity) {
@@ -2884,8 +2890,9 @@ void BrowserAutofillManager::OnDidFillOrPreviewField(
 void BrowserAutofillManager::LogAndRecordCreditCardFill(
     const FormStructure& form_structure,
     const AutofillField& trigger_field,
-    const base::flat_set<FieldGlobalId>& filled_field_ids,
     const base::flat_set<FieldGlobalId>& safe_field_ids,
+    const base::flat_map<FieldGlobalId, DenseSet<FieldFillingSkipReason>>&
+        skip_reasons,
     const CreditCard& card,
     AutofillTriggerSource trigger_source,
     bool is_refill) {
@@ -2903,8 +2910,8 @@ void BrowserAutofillManager::LogAndRecordCreditCardFill(
       card_copy.SetNumber(card_copy.LastFourDigits());
     }
     metrics_->credit_card_form_event_logger.OnDidFillFormFillingSuggestion(
-        card_copy, form_structure, trigger_field, filled_field_ids,
-        safe_field_ids, metrics_->signin_state_for_metrics, trigger_source);
+        card_copy, form_structure, trigger_field, safe_field_ids, skip_reasons,
+        metrics_->signin_state_for_metrics, trigger_source);
 
     client().GetPersonalDataManager().payments_data_manager().RecordUseOfCard(
         card);
@@ -2993,19 +3000,22 @@ std::vector<Suggestion> BrowserAutofillManager::GetProfileSuggestions(
     const FormFieldData& trigger_field,
     const AutofillField& trigger_autofill_field,
     AutofillSuggestionTriggerSource trigger_source) {
-  std::vector<Suggestion> suggestions;
+  std::vector<Suggestion> address_suggestions;
   AddressSuggestionGenerator address_suggestion_generator(trigger_source);
 
   auto on_suggestions_generated =
-      [&suggestions](
+      [&address_suggestions](
           SuggestionGenerator::ReturnedSuggestions returned_suggestions) {
-        suggestions = std::move(returned_suggestions.second);
+        auto& [source, suggestions] = returned_suggestions;
+        if (source == SuggestionGenerator::SuggestionDataSource::kAddress) {
+          address_suggestions = std::move(returned_suggestions.second);
+        }
       };
 
   address_suggestion_generator.GenerateSuggestions(
       form, trigger_field, &form_structure, &trigger_autofill_field, client(),
       on_suggestions_generated);
-  return suggestions;
+  return address_suggestions;
 }
 
 std::vector<Suggestion> BrowserAutofillManager::GetLoyaltyCardSuggestions(
@@ -3128,6 +3138,28 @@ void BrowserAutofillManager::UpdateInitialInteractionTimestamp(
 }
 
 bool BrowserAutofillManager::EvaluateAblationStudy(
+    const std::map<FillingProduct, std::vector<Suggestion>>& suggestions,
+    AutofillField& field) {
+  if (const std::vector<Suggestion>* address_suggestions =
+          base::FindOrNull(suggestions, FillingProduct::kAddress);
+      address_suggestions &&
+      EvaluateAblationStudy(field, FillingProduct::kAddress,
+                            /*has_suggestions=*/true)) {
+    CHECK(!address_suggestions->empty());
+    return true;
+  }
+  if (const std::vector<Suggestion>* credit_card_suggestions =
+          base::FindOrNull(suggestions, FillingProduct::kCreditCard);
+      credit_card_suggestions &&
+      EvaluateAblationStudy(field, FillingProduct::kCreditCard,
+                            /*has_suggestions=*/true)) {
+    CHECK(!credit_card_suggestions->empty());
+    return true;
+  }
+  return false;
+}
+
+bool BrowserAutofillManager::EvaluateAblationStudy(
     AutofillField& autofill_field,
     FillingProduct filling_product,
     bool has_suggestions) {
@@ -3203,33 +3235,13 @@ bool BrowserAutofillManager::EvaluateAblationStudy(
   return false;
 }
 
-void BrowserAutofillManager::MergeIdentityCredentialsAndAddressSuggestions(
-    std::vector<Suggestion>& suggestion,
-    std::vector<Suggestion> identity_credential_suggestions) {
-  // TODO(crbug.com/380367784): figure out what to do when both verified
-  // and unverified suggestions point to the same email address.
-  suggestion.insert(
-      suggestion.begin(),
-      std::make_move_iterator(identity_credential_suggestions.begin()),
-      std::make_move_iterator(identity_credential_suggestions.end()));
-}
-
 std::vector<Suggestion> BrowserAutofillManager::GetAvailableSuggestions(
     const FormData& form,
-    const FormStructure* form_structure,
+    const FormStructure& form_structure,
     const FormFieldData& field,
-    AutofillField* autofill_field,
+    const AutofillField& autofill_field,
     AutofillSuggestionTriggerSource trigger_source,
-    const std::vector<std::string>& one_time_passwords,
-    SuggestionsContext& context) {
-  if (context.do_not_generate_autofill_suggestions) {
-    return {};
-  }
-
-  if (!form_structure || !autofill_field) {
-    return {};
-  }
-
+    const std::vector<std::string>& one_time_passwords) {
   // TODO(crbug.com/489659527): This currently overrides Autofill suggestions if
   // suggestions were presented to the user after typing started. Fix that.
   if (trigger_source ==
@@ -3240,24 +3252,25 @@ std::vector<Suggestion> BrowserAutofillManager::GetAvailableSuggestions(
   }
 
   std::vector<Suggestion> suggestions;
-  switch (context.filling_product) {
+  switch (GetPreferredSuggestionFillingProduct(autofill_field.Type())) {
     case FillingProduct::kAddress:
       if (client().IsAutofillProfileEnabled()) {
-        suggestions = GetProfileSuggestions(form, *form_structure, field,
-                                            *autofill_field, trigger_source);
+        suggestions = GetProfileSuggestions(form, form_structure, field,
+                                            autofill_field, trigger_source);
       }
-      if (autofill_field->Type().GetLoyaltyCardType() ==
+      if (autofill_field.Type().GetLoyaltyCardType() ==
           EMAIL_OR_LOYALTY_MEMBERSHIP_ID) {
         if (ValuablesDataManager* valuables_manager =
                 client().GetValuablesDataManager()) {
           if (suggestions.empty()) {
-            suggestions = GetLoyaltyCardSuggestions(form, form_structure, field,
-                                                    autofill_field);
+            suggestions = GetLoyaltyCardSuggestions(form, &form_structure,
+                                                    field, &autofill_field);
           } else {
             std::vector<Suggestion> loyalty_cards_suggestions_for_merge =
                 CreateLoyaltyCardSuggestionsForMerge(
                     *valuables_manager,
-                    client().GetLastCommittedPrimaryMainFrameURL());
+                    client().GetLastCommittedPrimaryMainFrameURL(),
+                    field.origin());
             MergeLoyaltyCardsAndAddressSuggestions(
                 suggestions, std::move(loyalty_cards_suggestions_for_merge));
           }
@@ -3269,7 +3282,7 @@ std::vector<Suggestion> BrowserAutofillManager::GetAvailableSuggestions(
               .GetPaymentsAutofillClient()
               ->IsAutofillPaymentMethodsEnabled()) {
         suggestions = GetSuggestionsForCreditCards(
-            form, *form_structure, field, *autofill_field, client(),
+            form, form_structure, field, autofill_field, client(),
             four_digit_combinations_in_dom_, &GetAmountExtractionManager(),
             GetPaymentsBnplManager(), metrics_->credit_card_form_event_logger,
             metrics_->signin_state_for_metrics,
@@ -3278,43 +3291,21 @@ std::vector<Suggestion> BrowserAutofillManager::GetAvailableSuggestions(
       break;
     case FillingProduct::kLoyaltyCard:
       // Only loyalty card numbers filling is supported.
-      if (autofill_field->Type().GetLoyaltyCardType() ==
-          LOYALTY_MEMBERSHIP_ID) {
-        suggestions = GetLoyaltyCardSuggestions(form, form_structure, field,
-                                                autofill_field);
+      if (autofill_field.Type().GetLoyaltyCardType() == LOYALTY_MEMBERSHIP_ID) {
+        suggestions = GetLoyaltyCardSuggestions(form, &form_structure, field,
+                                                &autofill_field);
       }
       break;
     case FillingProduct::kOneTimePassword:
-      suggestions = BuildOtpSuggestions(one_time_passwords);
+      if (client().IsContextSecure()) {
+        suggestions = BuildOtpSuggestions(one_time_passwords);
+      }
       break;
     case FillingProduct::kAtMemory:
       return {};
     default:
       // Skip other filling products.
       break;
-  }
-
-  if (EvaluateAblationStudy(CHECK_DEREF(autofill_field),
-                            context.filling_product, !suggestions.empty())) {
-    // Logic for disabling/ablating autofill.
-    context.suppress_reason = SuppressReason::kAblation;
-    return {};
-  }
-
-  if (const IdentityCredentialDelegate* identity_credential_delegate =
-          client().GetIdentityCredentialDelegate()) {
-    // Only <input autocomplete="email webidentity"> fields are considered.
-    if (std::optional<AutocompleteParsingResult> autocomplete =
-            ParseAutocompleteAttribute(
-                autofill_field->autocomplete_attribute());
-        autocomplete && autocomplete->webidentity) {
-      std::vector<Suggestion> verified_suggestions =
-          identity_credential_delegate->GetVerifiedAutofillSuggestions(
-              form, form_structure, field, autofill_field, client());
-      // Insert verified suggestions above unverified ones.
-      MergeIdentityCredentialsAndAddressSuggestions(
-          suggestions, std::move(verified_suggestions));
-    }
   }
 
   return suggestions;

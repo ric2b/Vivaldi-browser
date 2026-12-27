@@ -7,10 +7,12 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
 #include "base/base64url.h"
+#include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
@@ -156,7 +158,7 @@ class V4GetHashProtocolManagerFactoryImpl
   std::unique_ptr<V4GetHashProtocolManager> CreateProtocolManager(
       scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
       const StoresToCheck& stores_to_check,
-      const V4ProtocolConfig& config) override {
+      const SBProtocolConfig& config) override {
     return base::WrapUnique(new V4GetHashProtocolManager(
         url_loader_factory, stores_to_check, config));
   }
@@ -215,7 +217,7 @@ V4GetHashProtocolManagerFactory* V4GetHashProtocolManager::factory_ = nullptr;
 std::unique_ptr<V4GetHashProtocolManager> V4GetHashProtocolManager::Create(
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
     const StoresToCheck& stores_to_check,
-    const V4ProtocolConfig& config) {
+    const SBProtocolConfig& config) {
   if (!factory_)
     factory_ = new V4GetHashProtocolManagerFactoryImpl();
   return factory_->CreateProtocolManager(url_loader_factory, stores_to_check,
@@ -232,7 +234,7 @@ void V4GetHashProtocolManager::RegisterFactory(
 V4GetHashProtocolManager::V4GetHashProtocolManager(
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
     const StoresToCheck& stores_to_check,
-    const V4ProtocolConfig& config)
+    const SBProtocolConfig& config)
     : gethash_error_count_(0),
       gethash_back_off_mult_(1),
       next_gethash_time_(Time::FromSecondsSinceUnixEpoch(0)),
@@ -266,6 +268,21 @@ void V4GetHashProtocolManager::GetFullHashes(
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DCHECK(!full_hash_to_store_and_hash_prefixes.empty());
 
+  base::flat_set<SBThreatType> unique_attempt_threat_types;
+  for (const auto& [full_hash, store_and_prefixes] :
+       full_hash_to_store_and_hash_prefixes) {
+    for (const auto& store_and_prefix : store_and_prefixes) {
+      unique_attempt_threat_types.insert(
+          GetSBThreatTypeForList(store_and_prefix.list_id));
+    }
+  }
+  for (SBThreatType threat_type : unique_attempt_threat_types) {
+    base::UmaHistogramEnumeration("SafeBrowsing.V4GetHash.AttemptThreatType",
+                                  threat_type);
+    base::UmaHistogramEnumeration("SafeBrowsing.SBGetHash.AttemptThreatType",
+                                  threat_type);
+  }
+
   std::vector<HashPrefixStr> prefixes_to_request;
   std::vector<FullHashInfo> cached_full_hash_infos;
   GetFullHashCachedResults(full_hash_to_store_and_hash_prefixes, Time::Now(),
@@ -296,6 +313,24 @@ void V4GetHashProtocolManager::GetFullHashes(
     }
     std::move(callback).Run(cached_full_hash_infos);
     return;
+  }
+
+  base::flat_set<HashPrefixStr> requested_prefixes(prefixes_to_request);
+  base::flat_set<SBThreatType> unique_network_threat_types;
+  for (const auto& [full_hash, store_and_prefixes] :
+       full_hash_to_store_and_hash_prefixes) {
+    for (const auto& store_and_prefix : store_and_prefixes) {
+      if (requested_prefixes.contains(store_and_prefix.hash_prefix)) {
+        unique_network_threat_types.insert(
+            GetSBThreatTypeForList(store_and_prefix.list_id));
+      }
+    }
+  }
+  for (SBThreatType threat_type : unique_network_threat_types) {
+    base::UmaHistogramEnumeration(
+        "SafeBrowsing.V4GetHash.Network.RequestThreatType", threat_type);
+    base::UmaHistogramEnumeration(
+        "SafeBrowsing.SBGetHash.Network.RequestThreatType", threat_type);
   }
 
   net::NetworkTrafficAnnotationTag traffic_annotation =

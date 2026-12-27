@@ -422,6 +422,12 @@
                 "optional": true,
                 "description": "The ID of the tab that opened this tab. If specified, the opener tab must be in the same window as the newly created tab."
               },
+              "splitWithTabId": {
+                "type": "integer",
+                "minimum": 0,
+                "optional": true,
+                "description": "The ID of an existing tab to create a split view with. If specified, the split-with tab must meet the following conditions: <ul><li>It must not be an already split tab.</li><li>It must be in the same window as the newly created tab.</li><li>If <var>windowId</var> is specified, it must be the same as the split-with tab's window ID.</li><li>If <var>index</var> is specified, it must be an index adjacent to the split-with tab and will affect the relative positioning of the newly created tab.</li></ul>"
+              },
               "transition": {
                 "$ref": "history.TransitionType",
                 "optional": true,
@@ -451,6 +457,11 @@
                 "type": "string",
                 "optional": true,
                 "description": "Ext data for the tab."
+              },
+              "workspaceId": {
+                "type": "number",
+                "optional": true,
+                "description": "Vivaldi workspaceId."
               }
             }
           }
@@ -463,6 +474,31 @@
               "name": "tab",
               "$ref": "Tab",
               "description": "The created tab."
+            }
+          ]
+        }
+      },
+      {
+        "name": "createSplit",
+        "type": "function",
+        "description": "Splits two existing tabs into a Split View.",
+        "parameters": [
+          {
+            "type": "array",
+            "name": "tabIds",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"type": "integer", "minimum": 0},
+            "description": "An array of exactly two tab IDs to pair into a Split View. All tabs must meet the following conditions: <ul><li>They must be adjacent.</li><li>They must not already be in a split view.</li><li>They must have matching <code>windowId</code>, <code>pinned</code>, and <code>groupId</code> states.</li></ul>"
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "splitViewId",
+              "type": "integer",
+              "description": "The ID of the newly created Split View containing the tabs specified."
             }
           ]
         }
@@ -884,6 +920,24 @@
           }
         ],
         "returns_async": {"name": "callback", "optional": true, "parameters": []}
+      },
+      {
+        "name": "unsplit",
+        "type": "function",
+        "description": "Separates the tabs in a Split View into independent tabs.",
+        "parameters": [
+          {
+            "type": "integer",
+            "name": "splitViewId",
+            "minimum": 0,
+            "description": "The ID of the Split View to separate."
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "optional": true,
+          "parameters": []
+        }
       },
       {
         "name": "detectLanguage",

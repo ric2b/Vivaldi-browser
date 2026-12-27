@@ -637,6 +637,18 @@ enum xnn_status xnn_create_runtime_v4(
     }
   }
 
+  if (flags & XNN_FLAG_FORCE_FP16_INFERENCE) {
+    xnn_log_warning(
+        "XNN_FLAG_FORCE_FP16_INFERENCE is deprecated and will be removed soon: "
+        "convert your tensors to FP16 instead.");
+  }
+
+  if (flags & XNN_FLAG_HINT_FP16_INFERENCE) {
+    xnn_log_warning(
+        "XNN_FLAG_HINT_FP16_INFERENCE is deprecated and will be removed soon: "
+        "convert your tensors to FP16 instead.");
+  }
+
   if (flags & XNN_FLAG_SLOW_CONSISTENT_ARITHMETIC) {
     xnn_log_warning(
         "XNN_FLAG_SLOW_CONSISTENT_ARITHMETIC is enabled: performance will be "
@@ -665,6 +677,11 @@ enum xnn_status xnn_create_runtime_v4(
   if (runtime->profiling) {
     for (size_t i = 0; i < subgraph->num_nodes; i++) {
       runtime->opdata[i].end_ts = xnn_allocate_zero_memory(sizeof(xnn_timestamp) * XNN_MAX_OPERATOR_OBJECTS);
+      if (runtime->opdata[i].end_ts == NULL) {
+        xnn_log_error("failed to allocate %zu bytes for profiling timestamps",
+          sizeof(xnn_timestamp) * XNN_MAX_OPERATOR_OBJECTS);
+        goto error;
+      }
     }
   }
 
@@ -769,6 +786,11 @@ enum xnn_status xnn_create_threadpool_v2(struct xnn_scheduler_v2 scheduler,
                                          uint32_t flags,
                                          xnn_threadpool_t* threadpool_out) {
   *threadpool_out = xnn_allocate_memory(sizeof(struct xnn_threadpool));
+  if (*threadpool_out == NULL) {
+    xnn_log_error("failed to allocate %zu bytes for threadpool descriptor",
+                  sizeof(struct xnn_threadpool));
+    return xnn_status_out_of_memory;
+  }
   (*threadpool_out)->scheduler = scheduler;
   (*threadpool_out)->scheduler_context = scheduler_context;
   return xnn_status_success;
@@ -824,7 +846,10 @@ enum xnn_status xnn_plan_memory(
     xnn_runtime_t runtime) {
   enum xnn_status status = xnn_status_invalid_state;
   struct xnn_value_allocation_tracker mem_alloc_tracker;
-  xnn_init_value_allocation_tracker(&mem_alloc_tracker, runtime);
+  status = xnn_init_value_allocation_tracker(&mem_alloc_tracker, runtime);
+  if (status != xnn_status_success) {
+    return status;
+  }
 
   for (uint32_t i = 0; i < runtime->num_values; i++) {
     const struct xnn_runtime_value* value = &runtime->values[i];
@@ -851,7 +876,10 @@ enum xnn_status xnn_plan_memory(
   }
 
   optimize_tensor_allocation_for_in_place_operations(&mem_alloc_tracker, runtime);
-  xnn_plan_value_allocation_tracker(&mem_alloc_tracker);
+  status = xnn_plan_value_allocation_tracker(&mem_alloc_tracker);
+  if (status != xnn_status_success) {
+    goto error;
+  }
 
   status = initialize_workspace_values(runtime, &mem_alloc_tracker);
   if (status != xnn_status_success) {

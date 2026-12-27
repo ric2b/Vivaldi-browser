@@ -192,6 +192,8 @@ uint8_t OptionsFromRequestFilterRule(const RequestFilterRule& rule) {
     options |= flat::OptionFlag_MODIFY_BLOCK;
   if (rule.is_case_sensitive)
     options |= flat::OptionFlag_IS_CASE_SENSITIVE;
+  if (rule.for_ad_query_trigger)
+    options |= flat::OptionFlag_FOR_AD_QUERY_TRIGGER;
   return options;
 }
 
@@ -248,17 +250,15 @@ flat::Decision DecisionFromRequestFilterRule(const RequestFilterRule& rule) {
   }
 }
 
-flat::Modifier ModifierFromRequestFilterModifier(
-    const RequestFilterRule& rule) {
-  switch (rule.modifier) {
-    case ModifierType::kNoModifier:
-      return flat::Modifier_NO_MODIFIER;
+flat::ModifierType ModifierFromRequestFilterModifier(
+    const ModifierType& modifier_type) {
+  switch (modifier_type) {
     case ModifierType::kRedirect:
-      return flat::Modifier_REDIRECT;
+      return flat::ModifierType_REDIRECT;
     case ModifierType::kCsp:
-      return flat::Modifier_CSP;
+      return flat::ModifierType_CSP;
     case ModifierType::kAdQueryTrigger:
-      return flat::Modifier_AD_QUERY_TRIGGER;
+      return flat::ModifierType_AD_QUERY_TRIGGER;
   }
 }
 
@@ -362,8 +362,9 @@ void AddRuleToBuffer(
       PatternTypeFromRequestFilterRule(rule),
       AnchorTypeFromRequestFilterRule(rule), host_offset,
       ad_domains_and_query_triggers, domains_constraints_offset,
-      ModifierFromRequestFilterModifier(rule), modifier_value_offset,
-      pattern_offset, ngram_search_string_offset, original_rule_text);
+      rule.modifier.transform(ModifierFromRequestFilterModifier),
+      modifier_value_offset, pattern_offset, ngram_search_string_offset,
+      original_rule_text);
 
   if (rule.bad_filter) {
     bad_rules_offsets->push_back(rule_offset);
@@ -419,41 +420,38 @@ void AddRuleToBuffer(
       *builder, rule_core_offset, builder->CreateVector(scriptlets)));
 }
 
-bool SaveRulesList(const base::FilePath& output_path,
-                   base::span<const uint8_t> data,
-                   std::string& checksum) {
+std::optional<std::string> SaveRulesList(const base::FilePath& output_path,
+                                         base::span<const uint8_t> data) {
   if (!base::CreateDirectoryAndGetError(output_path.DirName(), nullptr))
-    return false;
+    return std::nullopt;
 
   base::File output_file(
       output_path, base::File::FLAG_CREATE_ALWAYS | base::File::FLAG_WRITE);
   if (!output_file.IsValid())
-    return false;
+    return std::nullopt;
 
   // Write the version header.
   std::string version_header = GetRulesListVersionHeader();
   if (!output_file.WriteAtCurrentPosAndCheck(
           base::as_byte_span(version_header))) {
-    return false;
+    return std::nullopt;
   }
 
   // Write the flatbuffer ruleset.
   if (!base::IsValueInRangeForNumericType<int>(data.size()))
-    return false;
+    return std::nullopt;
   if (!output_file.WriteAtCurrentPosAndCheck(data)) {
-    return false;
+    return std::nullopt;
   }
 
-  checksum = CalculateBufferChecksum(data);
-
-  return true;
+  return CalculateBufferChecksum(data);
 }
 }  // namespace
 
-bool CompileFlatRules(const ParseResult& parse_result,
-                      const RuleSourceSettings& source_settings,
-                      const base::FilePath& output_path,
-                      std::string& checksum) {
+std::optional<std::string> CompileFlatRules(
+    const ParseResult& parse_result,
+    const RuleParser::RuleSourceSettingsImpl& source_settings,
+    const base::FilePath& output_path) {
   flatbuffers::FlatBufferBuilder builder;
   std::vector<FlatOffset<flat::RequestFilterRule>> request_filter_rules_offsets;
   std::vector<FlatOffset<flat::RequestFilterRule>>
@@ -487,7 +485,6 @@ bool CompileFlatRules(const ParseResult& parse_result,
   flat::FinishRulesListBuffer(builder, root_offset);
 
   return SaveRulesList(
-      output_path, base::span(builder.GetBufferPointer(), builder.GetSize()),
-      checksum);
+      output_path, base::span(builder.GetBufferPointer(), builder.GetSize()));
 }
 }  // namespace adblock_filter

@@ -3,6 +3,10 @@
 policies:
   10000: VivaldiVPNEnabled
   10001: VivaldiDirectMatchEnabled
+  10002: VivaldiDefaultBookmarksEnabled
+  10003: VivaldiFeedReaderEnabled
+  10004: VivaldiMailClientEnabled
+  10005: VivaldiCalendarClientEnabled
 
 atomic_groups:
 # Noting yet, start with at least 1000 ID

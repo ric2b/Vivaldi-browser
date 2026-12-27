@@ -17,11 +17,16 @@
 namespace Eigen {
 
 namespace internal {
+template <typename DecompositionType>
+struct kernel_retval;
+template <typename DecompositionType>
+struct image_retval;
+
 template <typename MatrixType_, typename PermutationIndex_>
 struct traits<FullPivLU<MatrixType_, PermutationIndex_> > : traits<MatrixType_> {
-  typedef MatrixXpr XprKind;
-  typedef SolverStorage StorageKind;
-  typedef PermutationIndex_ StorageIndex;
+  using XprKind = MatrixXpr;
+  using StorageKind = SolverStorage;
+  using StorageIndex = PermutationIndex_;
   enum { Flags = 0 };
 };
 
@@ -64,9 +69,9 @@ template <typename MatrixType_, typename PermutationIndex_>
 class FullPivLU : public SolverBase<FullPivLU<MatrixType_, PermutationIndex_> >,
                   public RankRevealingBase<FullPivLU<MatrixType_, PermutationIndex_> > {
  public:
-  typedef MatrixType_ MatrixType;
-  typedef SolverBase<FullPivLU> Base;
-  typedef RankRevealingBase<FullPivLU> RankRevealingBase_;
+  using MatrixType = MatrixType_;
+  using Base = SolverBase<FullPivLU>;
+  using RankRevealingBase_ = RankRevealingBase<FullPivLU>;
   friend class SolverBase<FullPivLU>;
   friend class RankRevealingBase<FullPivLU>;
   using RankRevealingBase_::dimensionOfKernel;
@@ -85,11 +90,11 @@ class FullPivLU : public SolverBase<FullPivLU<MatrixType_, PermutationIndex_> >,
     MaxColsAtCompileTime = MatrixType::MaxColsAtCompileTime
   };
   using PermutationIndex = PermutationIndex_;
-  typedef typename internal::plain_row_type<MatrixType, PermutationIndex>::type IntRowVectorType;
-  typedef typename internal::plain_col_type<MatrixType, PermutationIndex>::type IntColVectorType;
-  typedef PermutationMatrix<ColsAtCompileTime, MaxColsAtCompileTime, PermutationIndex> PermutationQType;
-  typedef PermutationMatrix<RowsAtCompileTime, MaxRowsAtCompileTime, PermutationIndex> PermutationPType;
-  typedef typename MatrixType::PlainObject PlainObject;
+  using IntRowVectorType = typename internal::plain_row_type<MatrixType, PermutationIndex>::type;
+  using IntColVectorType = typename internal::plain_col_type<MatrixType, PermutationIndex>::type;
+  using PermutationQType = PermutationMatrix<ColsAtCompileTime, MaxColsAtCompileTime, PermutationIndex>;
+  using PermutationPType = PermutationMatrix<RowsAtCompileTime, MaxRowsAtCompileTime, PermutationIndex>;
+  using PlainObject = typename MatrixType::PlainObject;
 
   /** \brief Reports whether the LU factorization was successful.
    *
@@ -269,10 +274,65 @@ class FullPivLU : public SolverBase<FullPivLU<MatrixType_, PermutationIndex_> >,
    *
    * \warning a determinant can be very big or small, so for matrices
    * of large enough dimension, there is a risk of overflow/underflow.
+   * One way to work around that is to use logAbsDeterminant() and signDeterminant() instead.
+   * Also, do not rely on the determinant being exactly zero for testing
+   * singularity or rank-deficiency.
    *
-   * \sa MatrixBase::determinant()
+   * \sa absDeterminant(), logAbsDeterminant(), signDeterminant(), MatrixBase::determinant()
    */
   typename internal::traits<MatrixType>::Scalar determinant() const;
+
+  /** \returns the absolute value of the determinant of the matrix of which
+   * *this is the LU decomposition. It has only linear complexity
+   * (that is, O(n) where n is the dimension of the square matrix)
+   * as the LU decomposition has already been computed.
+   *
+   * \note This is only for square matrices.
+   *
+   * \warning a determinant can be very big or small, so for matrices
+   * of large enough dimension, there is a risk of overflow/underflow.
+   * One way to work around that is to use logAbsDeterminant() instead.
+   *
+   * \note Returns exactly zero when rank() finds the decomposition rank-deficient, as the
+   * rank-revealing QR decompositions do. determinant() is not gated that way: it returns the
+   * product of the pivots whatever the rank.
+   *
+   * \sa determinant(), logAbsDeterminant(), signDeterminant(), MatrixBase::determinant()
+   */
+  RealScalar absDeterminant() const;
+
+  /** \returns the natural log of the absolute value of the determinant of the matrix of which
+   * *this is the LU decomposition. It has only linear complexity
+   * (that is, O(n) where n is the dimension of the square matrix)
+   * as the LU decomposition has already been computed.
+   *
+   * \note This is only for square matrices.
+   *
+   * \note This method is useful to work around the risk of overflow/underflow that's inherent
+   * to determinant computation.
+   *
+   * \note Returns \c -infinity when rank() finds the decomposition rank-deficient.
+   *
+   * \sa determinant(), absDeterminant(), signDeterminant(), MatrixBase::determinant()
+   */
+  RealScalar logAbsDeterminant() const;
+
+  /** \returns the sign of the determinant of the matrix of which
+   * *this is the LU decomposition. It has only linear complexity
+   * (that is, O(n) where n is the dimension of the square matrix)
+   * as the LU decomposition has already been computed.
+   *
+   * \note This is only for square matrices.
+   *
+   * \note This method is useful to work around the risk of overflow/underflow that's inherent
+   * to determinant computation.
+   *
+   * \note Returns zero when rank() finds the decomposition rank-deficient, matching the documented
+   * sign of a singular matrix.
+   *
+   * \sa determinant(), absDeterminant(), logAbsDeterminant(), MatrixBase::determinant()
+   */
+  Scalar signDeterminant() const;
 
   /** \returns the absolute value of the i-th pivot coefficient (for RankRevealingBase). */
   RealScalar pivotCoeff(Index i) const {
@@ -362,7 +422,10 @@ void FullPivLU<MatrixType, PermutationIndex>::computeInPlace() {
   eigen_assert(m_lu.rows() <= NumTraits<PermutationIndex>::highest() &&
                m_lu.cols() <= NumTraits<PermutationIndex>::highest());
 
-  m_l1_norm = m_lu.cwiseAbs().colwise().sum().maxCoeff();
+  if (m_lu.cols() > 0)
+    m_l1_norm = m_lu.cwiseAbs().colwise().sum().maxCoeff();
+  else
+    m_l1_norm = RealScalar(0);
 
   const Index size = m_lu.diagonalSize();
   const Index rows = m_lu.rows();
@@ -382,8 +445,8 @@ void FullPivLU<MatrixType, PermutationIndex>::computeInPlace() {
 
     // biggest coefficient in the remaining bottom-right corner (starting at row k, col k)
     Index row_of_biggest_in_corner, col_of_biggest_in_corner;
-    typedef internal::scalar_score_coeff_op<Scalar> Scoring;
-    typedef typename Scoring::result_type Score;
+    using Scoring = internal::scalar_score_coeff_op<Scalar>;
+    using Score = typename Scoring::result_type;
     Score biggest_in_corner;
     biggest_in_corner = m_lu.bottomRightCorner(rows - k, cols - k)
                             .unaryExpr(Scoring())
@@ -450,6 +513,30 @@ typename internal::traits<MatrixType>::Scalar FullPivLU<MatrixType, PermutationI
   return Scalar(m_det_pq) * Scalar(m_lu.diagonal().prod());
 }
 
+template <typename MatrixType, typename PermutationIndex>
+typename FullPivLU<MatrixType, PermutationIndex>::RealScalar FullPivLU<MatrixType, PermutationIndex>::absDeterminant()
+    const {
+  eigen_assert(m_isInitialized && "LU is not initialized.");
+  eigen_assert(m_lu.rows() == m_lu.cols() && "You can't take the determinant of a non-square matrix!");
+  return isInjective() ? numext::abs(m_lu.diagonal().prod()) : RealScalar(0);
+}
+
+template <typename MatrixType, typename PermutationIndex>
+typename FullPivLU<MatrixType, PermutationIndex>::RealScalar
+FullPivLU<MatrixType, PermutationIndex>::logAbsDeterminant() const {
+  eigen_assert(m_isInitialized && "LU is not initialized.");
+  eigen_assert(m_lu.rows() == m_lu.cols() && "You can't take the determinant of a non-square matrix!");
+  return isInjective() ? m_lu.diagonal().cwiseAbs().array().log().sum() : -NumTraits<RealScalar>::infinity();
+}
+
+template <typename MatrixType, typename PermutationIndex>
+typename FullPivLU<MatrixType, PermutationIndex>::Scalar FullPivLU<MatrixType, PermutationIndex>::signDeterminant()
+    const {
+  eigen_assert(m_isInitialized && "LU is not initialized.");
+  eigen_assert(m_lu.rows() == m_lu.cols() && "You can't take the determinant of a non-square matrix!");
+  return isInjective() ? Scalar(m_det_pq) * m_lu.diagonal().array().sign().prod() : Scalar(0);
+}
+
 /** \returns the matrix represented by the decomposition,
  * i.e., it returns the product: \f$ P^{-1} L U Q^{-1} \f$.
  * This function is provided for debug purposes. */
@@ -460,8 +547,8 @@ MatrixType FullPivLU<MatrixType, PermutationIndex>::reconstructedMatrix() const 
   // LU
   MatrixType res(m_lu.rows(), m_lu.cols());
   // FIXME: the .toDenseMatrix() calls should not be needed.
-  res = m_lu.leftCols(smalldim).template triangularView<UnitLower>().toDenseMatrix() *
-        m_lu.topRows(smalldim).template triangularView<Upper>().toDenseMatrix();
+  res.noalias() = m_lu.leftCols(smalldim).template triangularView<UnitLower>().toDenseMatrix() *
+                  m_lu.topRows(smalldim).template triangularView<Upper>().toDenseMatrix();
 
   // P^{-1}(LU)
   res = m_p.inverse() * res;
@@ -475,113 +562,126 @@ MatrixType FullPivLU<MatrixType, PermutationIndex>::reconstructedMatrix() const 
 /********* Implementation of kernel() **************************************************/
 
 namespace internal {
-template <typename MatrixType_, typename PermutationIndex_>
-struct kernel_retval<FullPivLU<MatrixType_, PermutationIndex_> >
-    : kernel_retval_base<FullPivLU<MatrixType_, PermutationIndex_> > {
-  using DecompositionType = FullPivLU<MatrixType_, PermutationIndex_>;
-  EIGEN_MAKE_KERNEL_HELPERS(DecompositionType)
+template <typename MatrixType, typename PermutationIndex>
+auto fullpivlu_nonzero_pivots(const FullPivLU<MatrixType, PermutationIndex>& dec, Index rank) {
+  constexpr int MaxSmallDimAtCompileTime =
+      min_size_prefer_fixed(MatrixType::MaxColsAtCompileTime, MatrixType::MaxRowsAtCompileTime);
+  Matrix<Index, Dynamic, 1, 0, MaxSmallDimAtCompileTime, 1> pivots(rank);
+  const typename MatrixType::RealScalar premultiplied_threshold = dec.maxPivot() * dec.threshold();
+  Index p = 0;
+  for (Index i = 0; i < dec.nonzeroPivots(); ++i)
+    if (numext::abs(dec.matrixLU().coeff(i, i)) > premultiplied_threshold) pivots.coeffRef(p++) = i;
+  eigen_internal_assert(p == rank);
+  return pivots;
+}
 
-  enum {
-    MaxSmallDimAtCompileTime = min_size_prefer_fixed(MatrixType::MaxColsAtCompileTime, MatrixType::MaxRowsAtCompileTime)
-  };
+template <typename MatrixType_, typename PermutationIndex_>
+struct traits<kernel_retval<FullPivLU<MatrixType_, PermutationIndex_>>> {
+  using ReturnType = Matrix<typename MatrixType_::Scalar, MatrixType_::ColsAtCompileTime, Dynamic,
+                            plain_object_options<MatrixType_>::value, MatrixType_::MaxColsAtCompileTime,
+                            MatrixType_::MaxColsAtCompileTime>;
+};
+
+template <typename MatrixType_, typename PermutationIndex_>
+struct kernel_retval<FullPivLU<MatrixType_, PermutationIndex_>>
+    : ReturnByValue<kernel_retval<FullPivLU<MatrixType_, PermutationIndex_>>> {
+  using DecompositionType = FullPivLU<MatrixType_, PermutationIndex_>;
+  using MatrixType = MatrixType_;
+  using Scalar = typename MatrixType::Scalar;
+
+  static constexpr int MaxSmallDimAtCompileTime =
+      min_size_prefer_fixed(MatrixType::MaxColsAtCompileTime, MatrixType::MaxRowsAtCompileTime);
+
+  explicit kernel_retval(const DecompositionType& dec)
+      : m_dec(dec), m_rank(dec.rank()), m_cols(m_rank == dec.cols() ? 1 : dec.cols() - m_rank) {}
+
+  Index rows() const { return m_dec.cols(); }
+  Index cols() const { return m_cols; }
 
   template <typename Dest>
   void evalTo(Dest& dst) const {
-    using std::abs;
-    const Index cols = dec().matrixLU().cols(), dimker = cols - rank();
+    const Index cols = m_dec.matrixLU().cols(), dimker = cols - m_rank;
     if (dimker == 0) {
-      // The Kernel is just {0}, so it doesn't have a basis properly speaking, but let's
-      // avoid crashing/asserting as that depends on floating point calculations. Let's
-      // just return a single column vector filled with zeros.
+      // Represent the zero space by a single zero column.
       dst.setZero();
       return;
     }
 
-    /* Let us use the following lemma:
-     *
-     * Lemma: If the matrix A has the LU decomposition PAQ = LU,
-     * then Ker A = Q(Ker U).
-     *
-     * Proof: trivial: just keep in mind that P, Q, L are invertible.
-     */
-
-    /* Thus, all we need to do is to compute Ker U, and then apply Q.
-     *
-     * U is upper triangular, with eigenvalues sorted so that any zeros appear at the end.
-     * Thus, the diagonal of U ends with exactly
-     * dimKer zero's. Let us use that to construct dimKer linearly
-     * independent vectors in Ker U.
-     */
-
-    Matrix<Index, Dynamic, 1, 0, MaxSmallDimAtCompileTime, 1> pivots(rank());
-    RealScalar premultiplied_threshold = dec().maxPivot() * dec().threshold();
-    Index p = 0;
-    for (Index i = 0; i < dec().nonzeroPivots(); ++i)
-      if (abs(dec().matrixLU().coeff(i, i)) > premultiplied_threshold) pivots.coeffRef(p++) = i;
-    eigen_internal_assert(p == rank());
+    // PAQ = LU implies ker(A) = Q ker(U).
+    const auto pivots = fullpivlu_nonzero_pivots(m_dec, m_rank);
 
     // Construct a temporary trapezoid matrix m by taking the U matrix and permuting
     // the rows and cols to bring the nonnegligible pivots to the top of the main diagonal.
     // This is needed to apply our triangular solvers.
     // FIXME: simplify once triangularView supports rectangular matrices.
-    Matrix<typename MatrixType::Scalar, Dynamic, Dynamic, traits<MatrixType>::Options, MaxSmallDimAtCompileTime,
-           MatrixType::MaxColsAtCompileTime>
-        m(dec().matrixLU().block(0, 0, rank(), cols));
-    for (Index i = 0; i < rank(); ++i) {
+    Matrix<typename MatrixType::Scalar, Dynamic, Dynamic, plain_object_options<MatrixType>::value,
+           MaxSmallDimAtCompileTime, MatrixType::MaxColsAtCompileTime>
+        m(m_dec.matrixLU().block(0, 0, m_rank, cols));
+    for (Index i = 0; i < m_rank; ++i) {
       if (i) m.row(i).head(i).setZero();
-      m.row(i).tail(cols - i) = dec().matrixLU().row(pivots.coeff(i)).tail(cols - i);
+      m.row(i).tail(cols - i) = m_dec.matrixLU().row(pivots.coeff(i)).tail(cols - i);
     }
-    m.block(0, 0, rank(), rank()).template triangularView<StrictlyLower>().setZero();
-    for (Index i = 0; i < rank(); ++i) m.col(i).swap(m.col(pivots.coeff(i)));
+    m.block(0, 0, m_rank, m_rank).template triangularView<StrictlyLower>().setZero();
+    for (Index i = 0; i < m_rank; ++i) m.col(i).swap(m.col(pivots.coeff(i)));
 
     // ok, we have our trapezoid matrix, we can apply the triangular solver.
     // notice that the math behind this suggests that we should apply this to the
     // negative of the RHS, but for performance we just put the negative sign elsewhere, see below.
-    m.topLeftCorner(rank(), rank()).template triangularView<Upper>().solveInPlace(m.topRightCorner(rank(), dimker));
+    m.topLeftCorner(m_rank, m_rank).template triangularView<Upper>().solveInPlace(m.topRightCorner(m_rank, dimker));
 
     // now we must undo the column permutation that we had applied!
-    for (Index i = rank() - 1; i >= 0; --i) m.col(i).swap(m.col(pivots.coeff(i)));
+    for (Index i = m_rank - 1; i >= 0; --i) m.col(i).swap(m.col(pivots.coeff(i)));
 
     // see the negative sign in the next line, that's what we were talking about above.
-    for (Index i = 0; i < rank(); ++i) dst.row(dec().permutationQ().indices().coeff(i)) = -m.row(i).tail(dimker);
-    for (Index i = rank(); i < cols; ++i) dst.row(dec().permutationQ().indices().coeff(i)).setZero();
-    for (Index k = 0; k < dimker; ++k) dst.coeffRef(dec().permutationQ().indices().coeff(rank() + k), k) = Scalar(1);
+    for (Index i = 0; i < m_rank; ++i) dst.row(m_dec.permutationQ().indices().coeff(i)) = -m.row(i).tail(dimker);
+    for (Index i = m_rank; i < cols; ++i) dst.row(m_dec.permutationQ().indices().coeff(i)).setZero();
+    for (Index k = 0; k < dimker; ++k) dst.coeffRef(m_dec.permutationQ().indices().coeff(m_rank + k), k) = Scalar(1);
   }
+
+ private:
+  const DecompositionType& m_dec;
+  Index m_rank, m_cols;
 };
 
 /***** Implementation of image() *****************************************************/
 
 template <typename MatrixType_, typename PermutationIndex_>
-struct image_retval<FullPivLU<MatrixType_, PermutationIndex_> >
-    : image_retval_base<FullPivLU<MatrixType_, PermutationIndex_> > {
-  using DecompositionType = FullPivLU<MatrixType_, PermutationIndex_>;
-  EIGEN_MAKE_IMAGE_HELPERS(DecompositionType)
+struct traits<image_retval<FullPivLU<MatrixType_, PermutationIndex_>>> {
+  using ReturnType = Matrix<typename MatrixType_::Scalar, MatrixType_::RowsAtCompileTime, Dynamic,
+                            plain_object_options<MatrixType_>::value, MatrixType_::MaxRowsAtCompileTime,
+                            MatrixType_::MaxColsAtCompileTime>;
+};
 
-  enum {
-    MaxSmallDimAtCompileTime = min_size_prefer_fixed(MatrixType::MaxColsAtCompileTime, MatrixType::MaxRowsAtCompileTime)
-  };
+template <typename MatrixType_, typename PermutationIndex_>
+struct image_retval<FullPivLU<MatrixType_, PermutationIndex_>>
+    : ReturnByValue<image_retval<FullPivLU<MatrixType_, PermutationIndex_>>> {
+  using DecompositionType = FullPivLU<MatrixType_, PermutationIndex_>;
+  using MatrixType = MatrixType_;
+
+  image_retval(const DecompositionType& dec, const MatrixType& originalMatrix)
+      : m_dec(dec), m_rank(dec.rank()), m_originalMatrix(originalMatrix) {}
+
+  Index rows() const { return m_dec.rows(); }
+  Index cols() const { return m_rank == 0 ? 1 : m_rank; }
 
   template <typename Dest>
   void evalTo(Dest& dst) const {
-    using std::abs;
-    if (rank() == 0) {
-      // The Image is just {0}, so it doesn't have a basis properly speaking, but let's
-      // avoid crashing/asserting as that depends on floating point calculations. Let's
-      // just return a single column vector filled with zeros.
+    if (m_rank == 0) {
+      // Represent the zero space by a single zero column.
       dst.setZero();
       return;
     }
 
-    Matrix<Index, Dynamic, 1, 0, MaxSmallDimAtCompileTime, 1> pivots(rank());
-    RealScalar premultiplied_threshold = dec().maxPivot() * dec().threshold();
-    Index p = 0;
-    for (Index i = 0; i < dec().nonzeroPivots(); ++i)
-      if (abs(dec().matrixLU().coeff(i, i)) > premultiplied_threshold) pivots.coeffRef(p++) = i;
-    eigen_internal_assert(p == rank());
-
-    for (Index i = 0; i < rank(); ++i)
-      dst.col(i) = originalMatrix().col(dec().permutationQ().indices().coeff(pivots.coeff(i)));
+    // Select pivots before writing: dst may overlap an inplace decomposition's storage.
+    const auto pivots = fullpivlu_nonzero_pivots(m_dec, m_rank);
+    for (Index i = 0; i < m_rank; ++i)
+      dst.col(i) = m_originalMatrix.col(m_dec.permutationQ().indices().coeff(pivots.coeff(i)));
   }
+
+ private:
+  const DecompositionType& m_dec;
+  Index m_rank;
+  const MatrixType& m_originalMatrix;
 };
 
 /***** Implementation of solve() *****************************************************/
@@ -684,8 +784,8 @@ struct Assignment<
     DstXprType, Inverse<FullPivLU<MatrixType, PermutationIndex> >,
     internal::assign_op<typename DstXprType::Scalar, typename FullPivLU<MatrixType, PermutationIndex>::Scalar>,
     Dense2Dense> {
-  typedef FullPivLU<MatrixType, PermutationIndex> LuType;
-  typedef Inverse<LuType> SrcXprType;
+  using LuType = FullPivLU<MatrixType, PermutationIndex>;
+  using SrcXprType = Inverse<LuType>;
   static void run(DstXprType& dst, const SrcXprType& src,
                   const internal::assign_op<typename DstXprType::Scalar, typename MatrixType::Scalar>&) {
     dst = src.nestedExpression().solve(MatrixType::Identity(src.rows(), src.cols()));

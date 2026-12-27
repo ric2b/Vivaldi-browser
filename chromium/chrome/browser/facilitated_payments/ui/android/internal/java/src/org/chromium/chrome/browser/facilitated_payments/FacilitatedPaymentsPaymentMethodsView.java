@@ -22,7 +22,8 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
-import org.chromium.components.browser_ui.bottomsheet.EmptyBottomSheetObserver;
+import org.chromium.components.browser_ui.bottomsheet.BottomSheetType;
+import org.chromium.components.browser_ui.bottomsheet.UserCriticalFeature;
 import org.chromium.components.facilitated_payments.core.ui_utils.UiEvent;
 import org.chromium.ui.base.LocalizationUtils;
 
@@ -33,6 +34,11 @@ import org.chromium.ui.base.LocalizationUtils;
  */
 @NullMarked
 class FacilitatedPaymentsPaymentMethodsView implements BottomSheetContent {
+    private static final BottomSheetType BOTTOM_SHEET_TYPE =
+            new BottomSheetType.Builder()
+                    .setUserCritical(UserCriticalFeature.FACILITATED_PAYMENTS_PAYMENT_METHODS)
+                    .build();
+
     // Contains everything to be shown in the bottom sheet. Includes the drag handler.
     private final LinearLayout mView;
     // Holds the screens to be displayed in the bottom sheet. To show different screens, simply swap
@@ -47,7 +53,7 @@ class FacilitatedPaymentsPaymentMethodsView implements BottomSheetContent {
     private boolean mHasCustomLifecycle;
 
     private final BottomSheetObserver mBottomSheetObserver =
-            new EmptyBottomSheetObserver() {
+            new BottomSheetObserver() {
                 @Override
                 public void onSheetClosed(@StateChangeReason int reason) {
                     assert mUiEventListener != null;
@@ -176,6 +182,11 @@ class FacilitatedPaymentsPaymentMethodsView implements BottomSheetContent {
     }
 
     @Override
+    public BottomSheetType getSheetType() {
+        return BOTTOM_SHEET_TYPE;
+    }
+
+    @Override
     public int getPriority() {
         return ContentPriority.HIGH;
     }
@@ -206,12 +217,6 @@ class FacilitatedPaymentsPaymentMethodsView implements BottomSheetContent {
     @Override
     public int getVerticalScrollOffset() {
         return assumeNonNull(mCurrentScreen).getVerticalScrollOffset();
-    }
-
-    @Override
-    public String getSheetContentDescription(Context context) {
-        return context.getString(
-                R.string.facilitated_payments_payment_methods_bottom_sheet_content_description);
     }
 
     @Override

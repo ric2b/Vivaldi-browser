@@ -49,8 +49,8 @@ CHROMIUM_SRC_URL = CHROMIUM_GIT_HOST + "/chromium/src.git"
 BRANCH_HEADS_REFSPEC = "+refs/branch-heads/*"
 TAGS_REFSPEC = "+refs/tags/*"
 
-# Regular expression to match sha1 git revision.
-COMMIT_HASH_RE = re.compile(r"[0-9a-f]{5,40}", re.IGNORECASE)
+# Regular expression to match SHA-1 (Git 2) or SHA-256 (Git 3) git revision.
+COMMIT_HASH_RE = re.compile(r"[0-9a-f]{5,64}", re.IGNORECASE)
 
 # Regular expression that matches a single commit footer line.
 COMMIT_FOOTER_ENTRY_RE = re.compile(r"([^:]+):\s*(.*)")
@@ -429,7 +429,7 @@ def git_config_if_not_set(key, value):
   try:
     git("config", "--global", key)
     should_unset = False
-  except SubprocessFailed as e:
+  except SubprocessFailed:
     git("config", "--global", key, value)
   try:
     yield
@@ -525,7 +525,7 @@ def create_manifest():
   fd, fname = tempfile.mkstemp()
   os.close(fd)
   try:
-    revinfo = call_gclient(
+    revinfo = call_gclient(  # noqa: F841
       "revinfo", "-a", "--ignore-dep-type", "cipd", "--output-json", fname
     )
     with open(fname) as f:
@@ -895,7 +895,7 @@ def parse_got_revision(manifest, got_revision_mapping):
     dir_name = "%s/" % dir_name.rstrip("/")
     if dir_name not in manifest:
       continue
-    info = manifest[dir_name]
+    info = manifest[dir_name]  # noqa: F841
     revision = git("rev-parse", "HEAD", cwd=dir_name).strip()
     commit_position = get_commit_position(dir_name)
 
@@ -1009,6 +1009,10 @@ def parse_revisions(revisions, root):
   We will always return a dict with {root: something}.  By default if root
   is unspecified, or if revisions is [], then revision will be assigned 'HEAD'
   """
+  if root.startswith("-"):
+    raise ValueError(
+      "Invalid revision root '%s': root cannot start with '-'" % root
+    )
   results = {root.strip("/"): "HEAD"}
   expanded_revisions = []
   for revision in revisions:
@@ -1019,10 +1023,24 @@ def parse_revisions(revisions, root):
     split_revision = revision.split("@", 1)
     if len(split_revision) == 1:
       # This is just a plain revision, set it as the revision for root.
-      results[root] = split_revision[0]
+      current_rev = split_revision[0]
+      if current_rev.startswith("-"):
+        raise ValueError(
+          "Invalid revision '%s': revisions cannot start with '-'" % current_rev
+        )
+      results[root] = current_rev
     else:
       # This is an alt_root@revision argument.
       current_root, current_rev = split_revision
+      if current_root.startswith("-"):
+        raise ValueError(
+          "Invalid revision root '%s': root cannot start with '-'"
+          % current_root
+        )
+      if current_rev.startswith("-"):
+        raise ValueError(
+          "Invalid revision '%s': revisions cannot start with '-'" % current_rev
+        )
 
       parsed_root = urlparse(current_root)
       if parsed_root.scheme in ["http", "https"]:
@@ -1239,7 +1257,7 @@ def checkout(options, git_slns, specs, revisions, step_text):
   try:
     protocol = git("config", "--get", "protocol.version")
     print("Using git protocol version %s" % protocol)
-  except SubprocessFailed as e:
+  except SubprocessFailed:
     print("git protocol version is not specified.")
 
   first_sln = git_slns[0]["name"]

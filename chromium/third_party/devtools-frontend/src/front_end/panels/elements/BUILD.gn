@@ -40,13 +40,13 @@ devtools_ui_module("elements") {
     "ColorSwatchPopoverIcon.ts",
     "ComputedStyleWidget.ts",
     "DOMPath.ts",
+    "DOMTreeContextMenu.ts",
+    "DOMTreeWidget.ts",
     "ElementIssueUtils.ts",
     "ElementStatePaneWidget.ts",
     "ElementsPanel.ts",
     "ElementsSidebarPane.ts",
     "ElementsTreeElement.ts",
-    "ElementsTreeOutline.ts",
-    "ElementsTreeOutlineRenderer.ts",
     "EventListenersWidget.ts",
     "ImagePreviewPopover.ts",
     "InspectElementModeController.ts",
@@ -72,7 +72,7 @@ devtools_ui_module("elements") {
     "WebCustomData.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/i18n:bundle",
@@ -85,6 +85,7 @@ devtools_ui_module("elements") {
     "../../models/ai_code_completion:bundle",
     "../../models/badges:bundle",
     "../../models/bindings:bundle",
+    "../../models/change_tracker:bundle",
     "../../models/computed_style:bundle",
     "../../models/elements:bundle",
     "../../models/issues_manager:bundle",
@@ -120,21 +121,20 @@ devtools_ui_module("elements") {
   ]
 
   visibility = [ "../../component_docs/*" ]
+  deps = [ ":css_files" ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "elements.ts"
 
-  deps = [
-    ":css_files",
-    ":elements",
-  ]
+  ts_deps = [ ":elements" ]
 
   visibility = [
     ":*",
     "../../entrypoints/*",
     "../../models/ai_assistance/*",
     "../../panels/ai_assistance/*",
+    "../../panels/console/*",
     "../../panels/profiler/*",
     "../../panels/recorder/*",
     "../../ui/components/docs/computed_style_property/*",
@@ -152,14 +152,14 @@ devtools_entrypoint("bundle") {
 devtools_entrypoint("meta") {
   entrypoint = "elements-meta.ts"
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/i18n:bundle",
     "../../core/root:bundle",
     "../../core/sdk:bundle",
     "../../ui/legacy:bundle",
-    "./components:bundle",
+    "../../ui/settings:bundle",
   ]
 
   visibility = [
@@ -181,6 +181,7 @@ devtools_ui_module("unittests") {
     "ColorSwatchPopoverIcon.test.ts",
     "ComputedStyleWidget.test.ts",
     "DOMPath.test.ts",
+    "DOMTreeContextMenu.test.ts",
     "DOMTreeWidget.test.ts",
     "ElementStatePaneWidget.test.ts",
     "ElementsPanel.test.ts",
@@ -204,7 +205,7 @@ devtools_ui_module("unittests") {
     "WebCustomData.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../core/common:bundle",
     "../../core/host:bundle",
@@ -215,12 +216,16 @@ devtools_ui_module("unittests") {
     "../../core/text_utils:bundle",
     "../../generated",
     "../../models/ai_code_completion:bundle",
+    "../../models/badges:bundle",
     "../../models/bindings:bundle",
+    "../../models/change_tracker:bundle",
     "../../models/computed_style:bundle",
     "../../models/issues_manager:bundle",
     "../../models/workspace:bundle",
     "../../testing",
     "../../third_party/codemirror.next:bundle",
+    "../../ui/components/adorners:bundle",
+    "../../ui/components/highlighting:bundle",
     "../../ui/components/text_editor:bundle",
     "../../ui/components/tooltips:bundle",
     "../../ui/components/tree_outline:bundle",

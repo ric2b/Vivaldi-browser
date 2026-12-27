@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Vis stavning og grammatik</translation>
 <translation id="159359590073980872">Billedcache</translation>
 <translation id="1601560923496285236">Anvend</translation>
-<translation id="1603914832182249871">(Inkognito)</translation>
 <translation id="1627276047960621195">Filbeskrivelser</translation>
 <translation id="166278006618318542">Algoritme for emnets offentlige nøgle</translation>
 <translation id="1682548588986054654">Nyt inkognitovindue</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Den styrer også, hvilken side der vises, når du søger via omnifeltet.</translation>
 <translation id="174123615272205933">Brugerdefineret</translation>
 <translation id="1744108098763830590">baggrundsside</translation>
-<translation id="176587472219019965">&amp;Nyt vindue</translation>
 <translation id="1769104665586091481">Åbn link i nyt &amp;vindue</translation>
 <translation id="1779468444204342338">Minimum</translation>
 <translation id="1805822111539868586">Inspicer visninger</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Papirstørrelse</translation>
 <translation id="2322193970951063277">Sidehoveder og -fødder</translation>
 <translation id="2326931316514688470">&amp;Genindlæs app</translation>
-<translation id="2327492829706409234">Aktivér app</translation>
 <translation id="2348176352564285430">App: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Denne udvidelse er måske snart ikke længere understøttet}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Teksterstatning</translation>
 <translation id="265390580714150011">Feltværdi</translation>
 <translation id="2662876636500006917">Chrome Webshop</translation>
-<translation id="2678063897982469759">Genaktiver</translation>
 <translation id="2719936478972253983">Følgende cookies blev blokeret</translation>
 <translation id="2721037002783622288">&amp;Søg efter billedet på <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Kontrollér grammatik med stavning</translation>
 <translation id="2785873697295365461">Filbeskrivelser</translation>
 <translation id="2825758591930162672">Emnets offentlige nøgle</translation>
-<translation id="2850541429955027218">Tilføj tema</translation>
 <translation id="2881076733170862447">Når du klikker på udvidelsen</translation>
 <translation id="2889064240420137087">Åbn link med...</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> kunne ikke kommunikere med denne printer. Sørg for, at printeren er tilsluttet, og prøv igen.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Vælg rodmappen for udvidelsen, der skal pakkes. For at opdatere en udvidelse, vælg også den private nøglefil til genbrug.</translation>
 <translation id="3275778913554317645">Åbn som vindue</translation>
 <translation id="3280237271814976245">Gem &amp;som...</translation>
-<translation id="3285322247471302225">Ny &amp;fane</translation>
 <translation id="329838636886466101">Reparer</translation>
 <translation id="33022249435934718">GDI-håndtag</translation>
 <translation id="3303818374450886607">Kopier</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Tilbage</translation>
 <translation id="3855441664322950881">Pak udvidelse</translation>
 <translation id="3858860766373142691">Navn</translation>
+<translation id="3860292630623580294">(Privat)</translation>
 <translation id="3861977424605124250">Vis ved opstart</translation>
 <translation id="3867944738977021751">Certifikatfelter</translation>
-<translation id="3905761538810670789">Reparer appen</translation>
-<translation id="3908501907586732282">Aktivér udvidelse</translation>
 <translation id="3909701002594999354">Vis alle &amp;knapper</translation>
 <translation id="3909791450649380159">Kli&amp;p</translation>
-<translation id="3927932062596804919">Afvis</translation>
 <translation id="3936390757709632190">&amp;Åbn lyd i ny fane</translation>
 <translation id="3943582379552582368">&amp;Tilbage</translation>
 <translation id="3948116654032448504">&amp;Søg efter billedet på <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Apps og udvidelser kan kun ændres af administratoren (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">En udvidelse har ændret, hvilken side der vises, når du åbner en ny fane.</translation>
 <translation id="4643612240819915418">&amp;Åbn video i ny fane</translation>
-<translation id="4644205769234414680">Tillad i inkognito</translation>
 <translation id="4654801841330730814">Alle</translation>
 <translation id="4677772697204437347">GPU-hukommelse</translation>
 <translation id="4681930562518940301">Åbn originalt &amp;billede i ny fane</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Sider</translation>
 <translation id="49896407730300355">Roter m&amp;od uret</translation>
 <translation id="4989966318180235467">Inspicer &amp;baggrundsside</translation>
-<translation id="5027562294707732951">Tilføj udvidelse</translation>
 <translation id="5039804452771397117">Tillad</translation>
 <translation id="5057110919553308744">Når du klikker på udvidelsen</translation>
 <translation id="5059526285558225588">Vælg, hvad du vil dele</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Ingen</translation>
 <translation id="5370819323174483825">&amp;Genindlæs</translation>
 <translation id="5398572795982417028">Sidereferencen er ugyldig. Grænsen er <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Opret &amp;genvej...</translation>
 <translation id="5425042808445046667">Fortsæt download</translation>
 <translation id="5427459444770871191">Roter med &amp;uret</translation>
 <translation id="5431318178759467895">Farve</translation>
-<translation id="5485102783864353244">Tilføj app</translation>
 <translation id="5486561344817861625">Simuler genstart af browser</translation>
 <translation id="5509693895992845810">Gem &amp;som...</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Åbn i <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Gem din adgangskode</translation>
 <translation id="6691936601825168937">&amp;Frem</translation>
+<translation id="6777775718361680843">Tillad i privat tilstand</translation>
 <translation id="6786747875388722282">Udvidelser</translation>
 <translation id="6787839852456839824">Tastaturgenveje</translation>
 <translation id="6812841287760418429">Behold ændringer</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Åbn link i ny &amp;fane</translation>
 <translation id="6892812721183419409">Åbn link som <ph name="USER" /></translation>
 <translation id="6900284862687837908">Baggrundsapp: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Administrer udvidelser</translation>
 <translation id="6945221475159498467">Vælg</translation>
 <translation id="6955446738988643816">Inspicer pop op-vindue</translation>
-<translation id="6970856801391541997">Udskriv bestemte sider</translation>
 <translation id="6991665348624301627">Vælg en destination</translation>
 <translation id="7005848115657603926">Ugyldigt sideinterval. Brug <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Margen i bunden</translation>
@@ -428,6 +415,7 @@ Opbevar din nøglefil et sikkert sted. Du skal bruge den til at oprette nye vers
         =1 {# bogmærke}
         other {# bogmærker}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />K</translation>
+<translation id="8137559199583651773">Administrer udvidelser</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {Download er i gang} other {Downloads er i gang}}</translation>
 <translation id="8230134520748321204">Gem adgangskode til <ph name="ORIGIN" />?</translation>
@@ -481,7 +469,6 @@ Opbevar din nøglefil et sikkert sted. Du skal bruge den til at oprette nye vers
 <translation id="9170848237812810038">&amp;Fortryd</translation>
 <translation id="9215293857209265904">“<ph name="EXTENSION_NAME" />” blev tilføjet</translation>
 <translation id="9218430445555521422">Indstil som standard</translation>
-<translation id="93766956588638423">Reparer udvidelsen</translation>
 <translation id="961012016278832836">Microsoft Edge (Ældre)</translation>
 <translation id="961856697154696964">Slet browserdata</translation>
 <translation id="994289308992179865">&amp;Gentag</translation>

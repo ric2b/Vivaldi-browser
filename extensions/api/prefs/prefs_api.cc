@@ -49,6 +49,11 @@ PrefService* GetPrefService(
   if ((*properties)->local_pref)
     return g_browser_process->local_state();
   Profile* profile = Profile::FromBrowserContext(browser_context);
+  // The private theme export is private-profile state: it must reach the
+  // caller's own store, not the shared redirect below, so that the private
+  // profile's NativeWebThemeObserver sees its own theme's darkness.
+  if (pref_path == vivaldiprefs::kThemeIsDarkPrivate)
+    return profile->GetPrefs();
   return profile->GetOriginalProfile()->GetPrefs();
 }
 

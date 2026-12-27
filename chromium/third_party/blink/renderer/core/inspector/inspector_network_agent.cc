@@ -85,6 +85,7 @@
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
 #include "third_party/blink/renderer/platform/blob/blob_data.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+#include "third_party/blink/renderer/platform/heap/self_keep_alive.h"
 #include "third_party/blink/renderer/platform/loader/fetch/fetch_initiator_info.h"
 #include "third_party/blink/renderer/platform/loader/fetch/fetch_initiator_type_names.h"
 #include "third_party/blink/renderer/platform/loader/fetch/memory_cache.h"
@@ -112,6 +113,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_utf8_adaptor.h"
 #include "third_party/boringssl/src/include/openssl/ssl.h"
+#include "third_party/blink/renderer/platform/heap/self_keep_alive.h"
 #include "third_party/inspector_protocol/crdtp/json.h"
 
 using crdtp::SpanFrom;
@@ -194,7 +196,7 @@ static std::unique_ptr<protocol::Network::Headers> BuildObjectForHeaders(
   return protocol::Network::Headers::fromValue(headers_object.get(), &errors);
 }
 
-String NetErrorToString(int net_error) {
+String NetErrorToProtocolEnum(int net_error) {
   switch (net_error) {
     case net::ERR_ABORTED:
       return protocol::Network::ErrorReasonEnum::Aborted;
@@ -227,6 +229,8 @@ String NetErrorToString(int net_error) {
   }
 }
 
+}  // namespace
+
 class InspectorFileReaderLoaderClient final
     : public GarbageCollected<InspectorFileReaderLoaderClient>,
       public FileReaderClient {
@@ -239,7 +243,7 @@ class InspectorFileReaderLoaderClient final
         callback_(std::move(callback)),
         loader_(MakeGarbageCollected<FileReaderLoader>(this,
                                                        std::move(task_runner))),
-        keep_alive_(this) {}
+        keep_alive_({}, this) {}
 
   InspectorFileReaderLoaderClient(const InspectorFileReaderLoaderClient&) =
       delete;
@@ -285,6 +289,8 @@ class InspectorFileReaderLoaderClient final
   SegmentedBuffer raw_data_;
   SelfKeepAlive<InspectorFileReaderLoaderClient> keep_alive_;
 };
+
+namespace {
 
 static void ResponseBodyFileReaderLoaderDone(
     const String& mime_type,
@@ -739,6 +745,17 @@ std::unique_ptr<protocol::Network::TrustTokenParams> BuildTrustTokenParams(
   return protocol_params;
 }
 
+// According to the Chrome DevTools Protocol, negative throughput values
+// disable throttling. Any non-negative value (>= 0) is considered an active
+// override, with 0 representing full throttling.
+bool IsActiveNetworkStateOverride(bool offline,
+                                  double latency,
+                                  double download_throughput,
+                                  double upload_throughput) {
+  return offline || latency > 0 || download_throughput >= 0 ||
+         upload_throughput >= 0;
+}
+
 void SetNetworkStateOverride(bool offline,
                              double latency,
                              double download_throughput,
@@ -746,12 +763,8 @@ void SetNetworkStateOverride(bool offline,
                              WebConnectionType type) {
   // TODO(dgozman): networkStateNotifier is per-process. It would be nice to
   // have per-frame override instead.
-
-  // According to the Chrome DevTools Protocol, negative throughput values
-  // disable throttling. Any non-negative value (>= 0) is considered an active
-  // override, with 0 representing full throttling.
-  if (offline || latency > 0 || download_throughput >= 0 ||
-      upload_throughput >= 0) {
+  if (IsActiveNetworkStateOverride(offline, latency, download_throughput,
+                                   upload_throughput)) {
     std::optional<double> download_mbps;
     if (download_throughput >= 0) {
       download_mbps = download_throughput / (1024 * 1024 / 8);
@@ -770,34 +783,6 @@ String IPAddressToString(const net::IPAddress& address) {
   }
 
   return StrCat({"[", unbracketed, "]"});
-}
-
-namespace ContentEncodingEnum = protocol::Network::ContentEncodingEnum;
-
-String AcceptedEncodingFromProtocol(
-    const protocol::Network::ContentEncoding& encoding) {
-  String result;
-  if (ContentEncodingEnum::Gzip == encoding ||
-      ContentEncodingEnum::Br == encoding ||
-      ContentEncodingEnum::Deflate == encoding ||
-      ContentEncodingEnum::Zstd == encoding) {
-    result = encoding;
-  }
-  return result;
-}
-
-using SourceTypeEnum = net::SourceStreamType;
-SourceTypeEnum SourceTypeFromString(const String& type) {
-  if (type == ContentEncodingEnum::Gzip)
-    return SourceTypeEnum::kGzip;
-  if (type == ContentEncodingEnum::Deflate)
-    return SourceTypeEnum::kDeflate;
-  if (type == ContentEncodingEnum::Br)
-    return SourceTypeEnum::kBrotli;
-  if (type == ContentEncodingEnum::Zstd) {
-    return SourceTypeEnum::kZstd;
-  }
-  NOTREACHED();
 }
 
 String RenderBlockingBehaviorToString(RenderBlockingBehavior behavior) {
@@ -853,6 +838,19 @@ void InspectorNetworkAgent::Init(CoreProbeSink* instrumenting_agents,
 void InspectorNetworkAgent::Restore() {
   if (enabled_.Get()) {
     Enable();
+  }
+  if (IsActiveNetworkStateOverride(network_state_offline_.Get(),
+                                   network_state_latency_.Get(),
+                                   network_state_download_throughput_.Get(),
+                                   network_state_upload_throughput_.Get())) {
+    std::optional<String> connection_type;
+    if (!network_state_connection_type_.Get().empty()) {
+      connection_type = network_state_connection_type_.Get();
+    }
+    overrideNetworkState(
+        network_state_offline_.Get(), network_state_latency_.Get(),
+        network_state_download_throughput_.Get(),
+        network_state_upload_throughput_.Get(), std::move(connection_type));
   }
   if (!blocked_patterns_cbor_.Get().empty()) {
     protocol::Array<protocol::Network::BlockPattern> blocked_patterns;
@@ -1593,20 +1591,6 @@ void InspectorNetworkAgent::PrepareRequest(DocumentLoader* loader,
       request.SetDevToolsStackId(stack_id);
     }
   }
-  if (!accepted_encodings_.IsEmpty()) {
-    scoped_refptr<base::RefCountedData<base::flat_set<net::SourceStreamType>>>
-        accepted_stream_types = request.GetDevToolsAcceptedStreamTypes();
-    if (!accepted_stream_types) {
-      accepted_stream_types = base::MakeRefCounted<
-          base::RefCountedData<base::flat_set<net::SourceStreamType>>>();
-    }
-    if (!accepted_encodings_.Get("none")) {
-      for (auto key : accepted_encodings_.Keys()) {
-        accepted_stream_types->data.insert(SourceTypeFromString(key));
-      }
-    }
-    request.SetDevToolsAcceptedStreamTypes(std::move(accepted_stream_types));
-  }
 }
 
 void InspectorNetworkAgent::WillSendRequest(
@@ -2262,7 +2246,7 @@ void InspectorNetworkAgent::DirectTCPSocketAborted(uint64_t identifier,
                                                    int net_error) {
   GetFrontend()->directTCPSocketAborted(
       IdentifiersFactory::SubresourceRequestId(identifier),
-      NetErrorToString(net_error),
+      NetErrorToProtocolEnum(net_error),
       base::TimeTicks::Now().since_origin().InSecondsF());
 }
 
@@ -2335,7 +2319,7 @@ void InspectorNetworkAgent::DirectUDPSocketAborted(uint64_t identifier,
                                                    int net_error) {
   GetFrontend()->directUDPSocketAborted(
       IdentifiersFactory::SubresourceRequestId(identifier),
-      NetErrorToString(net_error),
+      NetErrorToProtocolEnum(net_error),
       base::TimeTicks::Now().since_origin().InSecondsF());
 }
 
@@ -2447,7 +2431,6 @@ protocol::Response InspectorNetworkAgent::disable() {
   extra_request_headers_.clear();
   resources_data_->Clear();
   streaming_request_ids_.clear();
-  clearAcceptedEncodingsOverride();
   return protocol::Response::Success();
 }
 
@@ -2610,36 +2593,6 @@ protocol::Response InspectorNetworkAgent::canClearBrowserCookies(bool* result) {
   return protocol::Response::Success();
 }
 
-protocol::Response InspectorNetworkAgent::setAcceptedEncodings(
-    std::unique_ptr<protocol::Array<protocol::Network::ContentEncoding>>
-        encodings) {
-  HashSet<String> accepted_encodings;
-  for (const protocol::Network::ContentEncoding& encoding : *encodings) {
-    String value = AcceptedEncodingFromProtocol(encoding);
-    if (value.IsNull()) {
-      return protocol::Response::InvalidParams("Unknown encoding type: " +
-                                               encoding.Utf8());
-    }
-    accepted_encodings.insert(value);
-  }
-  // If invoked with an empty list, it means none of the encodings should be
-  // accepted. See InspectorNetworkAgent::PrepareRequest.
-  if (accepted_encodings.empty())
-    accepted_encodings.insert("none");
-
-  // Set the inspector state.
-  accepted_encodings_.Clear();
-  for (auto encoding : accepted_encodings)
-    accepted_encodings_.Set(encoding, true);
-
-  return protocol::Response::Success();
-}
-
-protocol::Response InspectorNetworkAgent::clearAcceptedEncodingsOverride() {
-  accepted_encodings_.Clear();
-  return protocol::Response::Success();
-}
-
 protocol::Response InspectorNetworkAgent::emulateNetworkConditions(
     bool offline,
     double latency,
@@ -2675,6 +2628,12 @@ protocol::Response InspectorNetworkAgent::overrideNetworkState(
     if (type == kWebConnectionTypeUnknown)
       return protocol::Response::ServerError("Unknown connection type");
   }
+
+  network_state_offline_.Set(offline);
+  network_state_latency_.Set(latency);
+  network_state_download_throughput_.Set(download_throughput);
+  network_state_upload_throughput_.Set(upload_throughput);
+  network_state_connection_type_.Set(connection_type.value_or(String()));
 
   if (worker_or_worklet_global_scope_) {
     if (worker_or_worklet_global_scope_->IsServiceWorkerGlobalScope() ||
@@ -2900,12 +2859,16 @@ InspectorNetworkAgent::InspectorNetworkAgent(
       resource_buffer_size_(&agent_state_,
                             /*default_value=*/kDefaultResourceBufferSize),
       max_post_data_size_(&agent_state_, /*default_value=*/0),
-      accepted_encodings_(&agent_state_,
-                          /*default_value=*/false),
       report_direct_socket_traffic_(&agent_state_,
                                     /*default_value=*/false),
       is_durable_messages_enabled_(&agent_state_,
-                                   /*default_value=*/false) {
+                                   /*default_value=*/false),
+      network_state_offline_(&agent_state_, /*default_value=*/false),
+      network_state_latency_(&agent_state_, /*default_value=*/0),
+      network_state_download_throughput_(&agent_state_, /*default_value=*/-1),
+      network_state_upload_throughput_(&agent_state_, /*default_value=*/-1),
+      network_state_connection_type_(&agent_state_,
+                                     /*default_value=*/String()) {
   DCHECK((IsMainThread() &&
           (!worker_or_worklet_global_scope_ ||
            worker_or_worklet_global_scope_->IsWorkletGlobalScope())) ||

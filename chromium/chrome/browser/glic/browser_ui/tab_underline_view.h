@@ -2,19 +2,21 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_BROWSER_UI_TAB_UNDERLINE_VIEW_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_BROWSER_UI_TAB_UNDERLINE_VIEW_H_
 #define CHROME_BROWSER_GLIC_BROWSER_UI_TAB_UNDERLINE_VIEW_H_
+
+#include <optional>
 
 #include "base/scoped_observation.h"
 #include "cc/paint/paint_shader.h"
 #include "chrome/browser/glic/browser_ui/animated_effect_view.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
 #include "components/tabs/public/tab_interface.h"
-#include "content/public/browser/gpu_data_manager_observer.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/compositor/compositor_animation_observer.h"
 #include "ui/compositor/compositor_observer.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/views/metadata/view_factory.h"
 #include "ui/views/view.h"
 
@@ -78,6 +80,7 @@ class TabUnderlineView : public AnimatedEffectView,
   };
 
   void SetOrientation(Orientation orientation);
+  void SetInsets(const gfx::Insets& insets);
 
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kGlicTabUnderlineElementId);
 
@@ -115,6 +118,7 @@ class TabUnderlineView : public AnimatedEffectView,
   tabs::TabHandle tab_handle_;
 
   Orientation orientation_ = Orientation::kHorizontal;
+  std::optional<gfx::Insets> insets_;
 
   base::CallbackListSubscription active_tab_subscription_;
 };

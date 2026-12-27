@@ -13,7 +13,7 @@ chromium::import! {
 }
 
 use crate::message_header::*;
-use system::message::{
+pub use system::message::{
     BadMessageError, ReadableBytesOnlyMessage, ReadableWithHandlesMessage, SendableMessage,
     WritableMessage,
 };
@@ -70,6 +70,26 @@ impl MojomMessage {
         }
     }
 
+    /// Extract any associated interface IDs serialized into this message's
+    /// payload.
+    ///
+    /// This function is meant to be called for outgoing messages only, in
+    /// order to close any contained associated interfaces if the message
+    /// fails to send. The associated interface IDs for incoming messages
+    /// will be handled by the normal deserialization process.
+    /// TODO(crbug.com/540355135): We should handle associated interfaces
+    /// better, maybe track them in the type instead of re-reading them each
+    /// time.
+    pub fn associated_interface_ids(&self) -> Vec<u32> {
+        let Ok((_, ids)) = mojom_value_parser::extract_interface_ids(
+            &self.payload,
+            self.header.interface_ids_offset(),
+        ) else {
+            unreachable!("Outgoing messages should always be well-formed.")
+        };
+        ids.into_iter().map(|id| id.get()).collect()
+    }
+
     /// Serialize this message into its binary equivalent, and return the
     /// attached handles
     pub fn into_data(self) -> (Vec<u8>, Vec<UntypedHandle>) {
@@ -81,9 +101,10 @@ impl MojomMessage {
 
 impl From<MojomMessage> for SendableMessage {
     fn from(msg: MojomMessage) -> Self {
-        // This is more of a sanity check. There is nothing stopping us from re-sending
-        // a message given that the handle is there, but we should never end up in that
-        // situation, hence a technical bug somewhere.
+        // This is more of a sanity check. There is nothing stopping us from
+        // re-sending a message given that the handle is there, but we
+        // should never end up in that situation, hence a technical bug
+        // somewhere.
         assert!(msg.raw_message_handle.is_none(), "Cannot re-send an incoming message");
         let (payload, handles) = msg.into_data();
         // This can only fail if we're out of memory

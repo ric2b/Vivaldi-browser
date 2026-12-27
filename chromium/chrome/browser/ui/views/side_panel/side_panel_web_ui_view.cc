@@ -10,8 +10,8 @@
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_content_proxy.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_scope.h"
 #include "chrome/browser/ui/side_panel/side_panel_util.h"
@@ -37,6 +37,15 @@ SidePanelWebUIView::SidePanelWebUIView(SidePanelEntryScope& scope,
   const bool is_ready_to_show = contents_wrapper->is_ready_to_show();
   SidePanelUtil::GetSidePanelContentProxy(this)->SetAvailable(is_ready_to_show);
   SetVisible(is_ready_to_show);
+  if (!is_ready_to_show) {
+    // Until the entry reports availability from ShowUI(), it is not added to
+    // the side panel, so its WebContents is never shown and PerformanceManager
+    // would deprioritize the very load being waited on. See
+    // crbug.com/549552319.
+    withheld_from_view_ =
+        performance_manager::PageLiveStateDecorator::MarkWithheldFromView(
+            contents_wrapper->web_contents());
+  }
   SetID(kSidePanelWebViewId);
   contents_wrapper->SetHost(weak_factory_.GetWeakPtr());
   SetWebContents(contents_wrapper->web_contents());
@@ -91,6 +100,7 @@ void SidePanelWebUIView::ViewHierarchyChanged(
 void SidePanelWebUIView::ShowUI() {
   SetVisible(true);
   SidePanelUtil::GetSidePanelContentProxy(this)->SetAvailable(true);
+  withheld_from_view_.reset();
   if (on_show_cb_) {
     on_show_cb_.Run();
   }

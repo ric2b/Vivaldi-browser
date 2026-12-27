@@ -583,7 +583,8 @@ ExtensionFunction::ResponseAction UtilitiesShowPasswordDialogFunction::Run() {
   using vivaldi::utilities::ShowPasswordDialog::Params;
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(params->window_id);
+  BrowserWindowInterface* browser =
+      ::vivaldi::FindBrowserByWindowId(params->window_id);
   if (browser) {
     chrome::ManagePasswordsForPage(browser);
     return RespondNow(NoArguments());
@@ -597,7 +598,8 @@ ExtensionFunction::ResponseAction UtilitiesPrintFunction::Run() {
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
 
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(params->window_id);
+  BrowserWindowInterface* browser =
+      ::vivaldi::FindBrowserByWindowId(params->window_id);
   if (!browser) {
     return RespondNow(Error("No Browser instance."));
   }
@@ -616,7 +618,8 @@ ExtensionFunction::ResponseAction UtilitiesClearCacheFunction::Run() {
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
 
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(params->window_id);
+  BrowserWindowInterface* browser =
+      ::vivaldi::FindBrowserByWindowId(params->window_id);
   if (!browser) {
     return RespondNow(Error("No Browser instance."));
   }
@@ -1454,11 +1457,12 @@ ExtensionFunction::ResponseAction UtilitiesOpenPageFunction::Run() {
   namespace Results = vivaldi::utilities::OpenPage::Results;
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(params->window_id);
+  BrowserWindowInterface* browser =
+      ::vivaldi::FindBrowserByWindowId(params->window_id);
   if (!browser) {
     return RespondNow(Error("No browser with the supplied ID."));
   }
-  browser->GetFeatures().browser_select_file_dialog_controller()->OpenFile();
+  BrowserSelectFileDialogController::From(browser)->OpenFile();
   return RespondNow(ArgumentList(Results::Create()));
 }
 
@@ -1602,28 +1606,6 @@ ExtensionFunction::ResponseAction UtilitiesOpenTaskManagerFunction::Run() {
   }
 
   chrome::OpenTaskManager(window->browser());
-  return RespondNow(ArgumentList(Results::Create()));
-}
-
-ExtensionFunction::ResponseAction UtilitiesCreateQRCodeFunction::Run() {
-  using vivaldi::utilities::CreateQRCode::Params;
-  namespace Results = vivaldi::utilities::CreateQRCode::Results;
-
-  std::optional<Params> params = Params::Create(args());
-  EXTENSION_FUNCTION_VALIDATE(params);
-
-  std::string error;
-  content::WebContents* web_contents =
-      ::vivaldi::ui_tools::GetWebContentsFromTabStrip(
-          params->id, browser_context(), &error);
-  if (!web_contents)
-    return RespondNow(Error(error));
-  qrcode_generator::QRCodeGeneratorBubbleController* bubble_controller =
-      qrcode_generator::QRCodeGeneratorBubbleController::Get(web_contents);
-  content::NavigationEntry* entry =
-      web_contents->GetController().GetLastCommittedEntry();
-  bubble_controller->ShowBubble(entry->GetURL());
-
   return RespondNow(ArgumentList(Results::Create()));
 }
 
@@ -1925,7 +1907,8 @@ ExtensionFunction::ResponseAction UtilitiesStartChromecastFunction::Run() {
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
   if (media_router::MediaRouterEnabled(browser_context())) {
-    Browser* browser = ::vivaldi::FindBrowserByWindowId(params->window_id);
+    BrowserWindowInterface* browser =
+        ::vivaldi::FindBrowserByWindowId(params->window_id);
     if (!browser) {
       return RespondNow(Error("No Browser instance."));
     }
@@ -2009,6 +1992,33 @@ ExtensionFunction::ResponseAction UtilitiesGenerateQRCodeFunction::Run() {
   using vivaldi::utilities::GenerateQRCode::Params;
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
+
+  const PrefService* local_state = g_browser_process->local_state();
+  if (local_state &&
+      !local_state->GetBoolean(prefs::kQRCodeGeneratorEnabled)) {
+    RespondOnUiThread("");
+    return AlreadyResponded();
+  }
+
+  if (params->destination ==
+      vivaldi::utilities::CaptureQRDestination::kPopup) {
+    if (!params->tab_id) {
+      return RespondNow(Error("tabId is required for the 'popup' destination"));
+    }
+    std::string error;
+    content::WebContents* web_contents =
+        ::vivaldi::ui_tools::GetWebContentsFromTabStrip(
+            *params->tab_id, browser_context(), &error);
+    if (!web_contents)
+      return RespondNow(Error(error));
+    qrcode_generator::QRCodeGeneratorBubbleController* bubble_controller =
+        qrcode_generator::QRCodeGeneratorBubbleController::Get(web_contents);
+    content::NavigationEntry* entry =
+        web_contents->GetController().GetLastCommittedEntry();
+    bubble_controller->ShowBubble(entry->GetURL());
+    RespondOnUiThread("");
+    return AlreadyResponded();
+  }
 
   base::expected<SkBitmap, qr_code_generator::Error> qr_code;
   qr_code = qr_code_generator::GenerateBitmap(
@@ -2678,7 +2688,8 @@ ExtensionFunction::ResponseAction UtilitiesDownloadsDragFunction::Run() {
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
 
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(params->window_id);
+  BrowserWindowInterface* browser =
+      ::vivaldi::FindBrowserByWindowId(params->window_id);
   if (!browser) {
     return RespondNow(Error("No Browser instance."));
   }
@@ -2741,7 +2752,8 @@ UtilitiesAcknowledgeCrashedSessionFunction::Run() {
   std::optional<Params> params = Params::Create(args());
   EXTENSION_FUNCTION_VALIDATE(params);
 
-  Browser* browser = ::vivaldi::FindBrowserByWindowId(params->window_id);
+  BrowserWindowInterface* browser =
+      ::vivaldi::FindBrowserByWindowId(params->window_id);
   if (!browser) {
     return RespondNow(Error("No Browser instance."));
   }

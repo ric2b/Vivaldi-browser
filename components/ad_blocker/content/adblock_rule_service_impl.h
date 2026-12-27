@@ -8,20 +8,21 @@
 
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
-#include "base/uuid.h"
 #include "components/ad_blocker/content/adblock_content_injection_provider.h"
 #include "components/ad_blocker/content/adblock_state_and_logs_impl.h"
 #include "components/ad_blocker/content/index/adblock_rules_index_manager.h"
-#include "components/ad_blocker/core/adblock_known_sources_handler_impl.h"
 #include "components/ad_blocker/core/adblock_resources.h"
 #include "components/ad_blocker/core/adblock_rule_manager_impl.h"
 #include "components/ad_blocker/core/adblock_rule_service_storage.h"
 #include "components/ad_blocker/core/adblock_rule_service_storage_delegate.h"
-#include "components/ad_blocker/core/adblock_rule_source_handler.h"
 #include "components/ad_blocker/core/adblock_stats_store_impl.h"
 #include "components/ad_blocker/public/content/adblock_rule_service.h"
 #include "components/ad_blocker/public/core/adblock_stats_store.h"
 #include "components/ad_blocker/public/core/adblock_types.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "components/ad_blocker/public/content/android/adblock_service_bridge.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 
 class PrefService;
 
@@ -55,28 +56,33 @@ class RuleServiceImpl : public RuleService,
   void Load(vivaldi::RequestFilterRegistry* request_filter_registry,
             PrefService* prefs);
 
-  RulesIndex* GetRuleIndex(RuleGroup group);
+  const RulesIndex* GetRuleIndex();
   StateAndLogsImpl& GetStateAndLogsImpl();
+  StatsStoreImpl& GetStatsStoreImpl();
   Resources& GetResources();
+
+  static const ActivationStatesImpl& GetDefaultActivations();
 
   const std::optional<std::string_view> GetBrowserOwnedFrameUrlPrefix();
 
   // Implementing RuleService
   bool IsLoaded() const override;
+  RuleManager* GetRuleManager() override;
   void AddObserver(RuleService::Observer* observer) override;
   void RemoveObserver(RuleService::Observer* observer) override;
-  bool HasDocumentActivationForRuleSource(adblock_filter::RuleGroup group,
-                                          content::WebContents* web_contents,
-                                          base::Uuid preset_id) override;
+  bool HasDocumentActivationFromPartnerRule(
+      content::WebContents* web_contents) override;
   std::unique_ptr<mojom::CosmeticFilter> MakeCosmeticFilter(
       content::RenderFrameHost* frame) override;
-  RuleManager* GetRuleManager() override;
-  KnownRuleSourcesHandler* GetKnownSourcesHandler() override;
   StateAndLogs* GetStateAndLogs() override;
   StatsStore* GetStatsStore() override;
+#if BUILDFLAG(IS_ANDROID)
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaService() override;
+#endif  // BUILDFLAG(IS_ANDROID)
 
   // Implementing RuleServiceStorageDelegate
-  std::string GetRulesIndexChecksum(RuleGroup group) override;
+  const RuleManagerImpl& GetRuleManagerImpl() override;
+  std::optional<std::string> GetRulesIndexChecksum() override;
   void OnStorageDoneLoading(
       RuleServiceStorageDelegate::LoadResult load_result) override;
 
@@ -84,26 +90,33 @@ class RuleServiceImpl : public RuleService,
   void Shutdown() override;
 
   // Implementing RuleManager::Observer
-  void OnExceptionListChanged(RuleGroup group,
-                              RuleManager::ExceptionsList list) override;
+  void OnGlobalBlockingCategoryChanged(CategoryGroup group,
+                                       SelectedCategory category) override;
+  void OnBlockingCategoryOverrideChanged(
+      CategoryGroup group,
+      const std::optional<std::string_view> domain,
+      std::optional<SelectedCategory> category) override;
+  void OnDocumentBlockingCategoriesChanged(
+      BlockingCategories categories) override;
+  void OnDocumentBlockingOverrideChanged(
+      const std::optional<std::string_view> domain,
+      std::optional<RuleManager::DocumentBlockingOverrideType> do_override)
+      override;
+  void OnFirstPartyBlockingCategoriesChanged(
+      BlockingCategories categories) override;
+  void OnFirstPartyBlockingOverrideChanged(
+      const std::optional<std::string_view> domain,
+      bool do_override) override;
 
  private:
-  void MigrateOldStatsData(
-      const RuleServiceStorageDelegate::LoadResult* load_result);
-
-  void OnRulesIndexLoaded(RuleGroup group);
-  void OnRulesIndexChanged(RuleGroup group);
-
-  void AddRequestFilter(RuleGroup group);
+  void OnRulesIndexLoaded();
+  void OnRulesIndexChanged();
 
   const std::unique_ptr<Client> client_;
   const raw_ptr<content::BrowserContext> context_;
 
   std::string locale_;
 
-  // We can't have one injection manager per rule group, because they all use
-  // the same resources and we only want to provide one copy of the static
-  // injections to the content injection module.
   std::optional<ContentInjectionProvider> content_injection_provider_;
 
   std::optional<StateAndLogsImpl> state_and_logs_;
@@ -111,11 +124,14 @@ class RuleServiceImpl : public RuleService,
   std::optional<StatsStoreImpl> stats_store_;
   std::optional<Resources> resources_;
 
+#if BUILDFLAG(IS_ANDROID)
+  AdblockServiceBridge service_android_{this};
+#endif  // BUILDFLAG(IS_ANDROID)
+
   bool is_loaded_ = false;
   std::optional<RuleManagerImpl> rule_manager_;
-  std::optional<KnownRuleSourcesHandlerImpl> known_sources_handler_;
 
-  RuleGroupArray<std::optional<RulesIndexManager>> index_managers_;
+  std::optional<RulesIndexManager> index_manager_;
 
   scoped_refptr<base::SequencedTaskRunner> file_task_runner_;
 

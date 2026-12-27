@@ -14,8 +14,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
@@ -26,7 +24,6 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.android_webview.AwContentRestrictionManagerBridge;
@@ -44,7 +41,6 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 
 /** Unit tests for the AwContentRestrictionManagerBridge. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class AwContentRestrictionManagerBridgeTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Mock AconfigFlaggedApiDelegate mFlaggedApiDelegate;
@@ -100,7 +96,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @DisableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testIsContentRestrictionEnabled_featureDisabled() {
@@ -109,7 +104,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testIsContentRestrictionEnabled_featureEnabled() {
@@ -123,7 +117,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testIsContentRestrictionEnabled_appOptOut() {
@@ -133,7 +126,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testRequestContentClassification_invalidUrl() {
@@ -144,7 +136,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testRequestContentClassification_delegateMissing() {
@@ -158,7 +149,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testRequestContentClassification_allowed() {
@@ -177,7 +167,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testRequestContentClassification_blocked() {
@@ -196,7 +185,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testRequestContentClassification_exception() {
@@ -216,7 +204,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testRequestContentClassification_withRequestBody() {
@@ -236,7 +223,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testDestroyCleansUpReadFileDescriptorMap() {
@@ -260,7 +246,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testSendShowRestrictedContentIntent_invalidUrl() {
@@ -269,7 +254,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testSendShowRestrictedContentIntent_delegateMissing() {
@@ -279,7 +263,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testSendShowRestrictedContentIntent_success() {
@@ -291,7 +274,6 @@ public class AwContentRestrictionManagerBridgeTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     @EnableFeatures({AwFeatures.WEBVIEW_CONTENT_RESTRICTION_SUPPORT})
     public void testSendShowRestrictedContentIntent_failure() {

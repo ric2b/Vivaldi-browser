@@ -234,8 +234,9 @@ class AshTestBase : public testing::Test {
       std::list<base::OnceClosure>* tasks,
       bool is_touch);
 
-  // Called when AshTestHelper will be soon destroyed.
-  virtual void OnHelperWillBeDestroyed() {}
+  // Called during AshTestHelper::TearDown() after Ash subsystems are torn down,
+  // before low-level environment (e.g. SessionManager) is torn down.
+  virtual void OnSubsystemsTornDown() {}
 
  protected:
   enum UserSessionBlockReason {
@@ -282,6 +283,12 @@ class AshTestBase : public testing::Test {
     CHECK(init_params_)
         << "create_quick_pair_mediator must set before calling SetUp()";
     init_params_->create_quick_pair_mediator = create_quick_pair_mediator;
+  }
+
+  void set_add_default_shelf_icon(bool add_default_shelf_icon) {
+    CHECK(init_params_)
+        << "add_default_shelf_icon must be set before calling SetUp()";
+    init_params_->add_default_shelf_icon = add_default_shelf_icon;
   }
 
   void set_shell_delegate(std::unique_ptr<ShellDelegate> shell_delegate) {

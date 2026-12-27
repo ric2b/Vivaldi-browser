@@ -60,11 +60,11 @@ namespace {
 
 struct BufferZeroInitInCopyT2BSpec {
     wgpu::Extent3D textureSize;
-    uint64_t bufferOffset;
-    uint64_t extraBytes;
-    uint32_t bytesPerRow;
-    uint32_t rowsPerImage;
-    uint32_t lazyClearCount;
+    uint64_t bufferOffset = 0;
+    uint64_t extraBytes = 0;
+    uint32_t bytesPerRow = 0;
+    uint32_t rowsPerImage = 0;
+    uint32_t lazyClearCount = 0;
 };
 
 class BufferZeroInitTest : public DawnTest {
@@ -147,8 +147,12 @@ class BufferZeroInitTest : public DawnTest {
         wgpu::CommandBuffer commandBuffer = encoder.Finish();
 
         // TODO(b/513631768): SetInitialized is now skipped for use_blit_for_t2b path.
+        // Blit is also used for the R32Float format when
+        // use_blit_for_non_rgba_float_texture_to_buffer_copy is enabled.
         uint32_t expectedLazyClearCount = spec.lazyClearCount;
-        if (expectedLazyClearCount == 0u && (HasToggleEnabled("use_blit_for_t2b"))) {
+        if (expectedLazyClearCount == 0u &&
+            (HasToggleEnabled("use_blit_for_t2b") ||
+             HasToggleEnabled("use_blit_for_non_rgba_float_texture_to_buffer_copy"))) {
             expectedLazyClearCount = 1u;
         }
 
@@ -646,7 +650,7 @@ TEST_P(BufferZeroInitTest, CopyBufferToBufferDestination) {
 
         EXPECT_LAZY_CLEAR(1u, queue.Submit(1, &commandBuffer));
 
-        std::array<uint8_t, kBufferSize> expectedData;
+        std::array<uint8_t, kBufferSize> expectedData{};
         expectedData.fill(0);
         for (uint32_t index = kDstOffset; index < kDstOffset + kCopySize; ++index) {
             expectedData[index] = kInitialData[index - kDstOffset];
@@ -669,7 +673,7 @@ TEST_P(BufferZeroInitTest, CopyBufferToBufferDestination) {
 
         EXPECT_LAZY_CLEAR(1u, queue.Submit(1, &commandBuffer));
 
-        std::array<uint8_t, kBufferSize> expectedData;
+        std::array<uint8_t, kBufferSize> expectedData{};
         expectedData.fill(0);
         for (uint32_t index = kDstOffset; index < kDstOffset + kCopySize; ++index) {
             expectedData[index] = kInitialData[index - kDstOffset];
@@ -692,7 +696,7 @@ TEST_P(BufferZeroInitTest, CopyBufferToBufferDestination) {
 
         EXPECT_LAZY_CLEAR(1u, queue.Submit(1, &commandBuffer));
 
-        std::array<uint8_t, kBufferSize> expectedData;
+        std::array<uint8_t, kBufferSize> expectedData{};
         expectedData.fill(0);
         for (uint32_t index = kDstOffset; index < kDstOffset + kCopySize; ++index) {
             expectedData[index] = kInitialData[index - kDstOffset];
@@ -1232,6 +1236,9 @@ TEST_P(BufferZeroInitTest, PaddingInitialized) {
     // TODO(crbug.com/513631768): Skip D3D11 as they may use intermediate buffer for blit
     // path and fail for EXPECT_LAZY_CLEAR.
     DAWN_SUPPRESS_TEST_IF(IsD3D11());
+
+    // Fails on Xclipse with Vulkan.
+    DAWN_SUPPRESS_TEST_IF(IsSamsung() && IsVulkan());
 
     constexpr wgpu::TextureFormat kColorAttachmentFormat = wgpu::TextureFormat::RGBA8Unorm;
     // A small sub-4-byte format means a single vertex can fit entirely within the padded buffer,

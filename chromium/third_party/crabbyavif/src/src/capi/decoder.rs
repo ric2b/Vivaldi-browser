@@ -184,8 +184,9 @@ pub unsafe extern "C" fn crabby_avifDecoderSetSource(
     avifResult::Ok
 }
 
-impl From<&avifDecoder> for Settings {
-    fn from(decoder: &avifDecoder) -> Self {
+impl TryFrom<&avifDecoder> for Settings {
+    type Error = AvifError;
+    fn try_from(decoder: &avifDecoder) -> AvifResult<Self> {
         let strictness = if decoder.strictFlags == AVIF_STRICT_DISABLED {
             Strictness::None
         } else if decoder.strictFlags == AVIF_STRICT_ENABLED {
@@ -193,18 +194,24 @@ impl From<&avifDecoder> for Settings {
         } else {
             let mut flags: Vec<StrictnessFlag> = Vec::new();
             if (decoder.strictFlags & AVIF_STRICT_PIXI_REQUIRED) != 0 {
-                flags.push(StrictnessFlag::PixiRequired);
+                flags.try_push(StrictnessFlag::PixiRequired)?;
             }
             if (decoder.strictFlags & AVIF_STRICT_CLAP_VALID) != 0 {
-                flags.push(StrictnessFlag::ClapValid);
+                flags.try_push(StrictnessFlag::ClapValid)?;
             }
             if (decoder.strictFlags & AVIF_STRICT_ALPHA_ISPE_REQUIRED) != 0 {
-                flags.push(StrictnessFlag::AlphaIspeRequired);
+                flags.try_push(StrictnessFlag::AlphaIspeRequired)?;
+            }
+            if (decoder.strictFlags & AVIF_STRICT_EXIF_VALID) != 0 {
+                flags.try_push(StrictnessFlag::ExifValid)?;
             }
             if (decoder.strictFlags & AVIF_STRICT_MULTIPLE_ILOC_ENTRIES_FOR_SAME_ITEM_DISALLOWED)
                 != 0
             {
-                flags.push(StrictnessFlag::MultipleIlocEntriesForSameItemDisallowed);
+                flags.try_push(StrictnessFlag::MultipleIlocEntriesForSameItemDisallowed)?;
+            }
+            if (decoder.strictFlags & AVIF_STRICT_HEVC_BRAND_REQUIRES_MOOV) != 0 {
+                flags.try_push(StrictnessFlag::HevcBrandRequiresMoov)?;
             }
             Strictness::SpecificInclude(flags)
         };
@@ -217,7 +224,7 @@ impl From<&avifDecoder> for Settings {
             // Alpha only is not currently supported and is mapped to ImageContentType::None.
             _ => ImageContentType::None,
         };
-        Self {
+        Ok(Self {
             source: decoder.requestedSource,
             strictness,
             allow_progressive: decoder.allowProgressive == AVIF_TRUE,
@@ -237,19 +244,20 @@ impl From<&avifDecoder> for Settings {
             max_threads: u32::try_from(decoder.maxThreads).unwrap_or(0),
             android_mediacodec_output_color_format: decoder.androidMediaCodecOutputColorFormat,
             allow_sample_transform: decoder.allowSampleTransform == AVIF_TRUE,
-        }
+        })
     }
 }
 
 fn rust_decoder_to_avifDecoder(src: &Decoder, dst: &mut avifDecoder) {
     // Copy image.
-    let image = src.image().unwrap();
-    dst.image_object = image.into();
+    if let Some(image) = src.image() {
+        dst.image_object = image.into();
 
-    // Copy decoder properties.
-    dst.alphaPresent = to_avifBool(image.alpha_present);
-    dst.imageSequenceTrackPresent = to_avifBool(image.image_sequence_track_present);
-    dst.progressiveState = image.progressive_state;
+        // Copy decoder properties.
+        dst.alphaPresent = to_avifBool(image.alpha_present);
+        dst.imageSequenceTrackPresent = to_avifBool(image.image_sequence_track_present);
+        dst.progressiveState = image.progressive_state;
+    }
 
     dst.imageTiming = src.image_timing();
     dst.imageCount = src.image_count() as i32;
@@ -273,7 +281,11 @@ fn rust_decoder_to_avifDecoder(src: &Decoder, dst: &mut avifDecoder) {
         }
         dst.image_object.gainMap = (&mut dst.gainmap_object) as *mut avifGainMap;
     }
-    dst.image = (&mut dst.image_object) as *mut avifImage;
+    dst.image = if src.image().is_some() {
+        (&mut dst.image_object) as *mut avifImage
+    } else {
+        std::ptr::null_mut()
+    };
 }
 
 /// # Safety
@@ -283,7 +295,12 @@ fn rust_decoder_to_avifDecoder(src: &Decoder, dst: &mut avifDecoder) {
 pub unsafe extern "C" fn crabby_avifDecoderParse(decoder: *mut avifDecoder) -> avifResult {
     check_pointer!(decoder);
     let rust_decoder = rust_decoder(decoder);
-    rust_decoder.settings = deref_const!(decoder).into();
+    let res = deref_const!(decoder).try_into();
+    deref_mut!(decoder).diag.set_from_result(&res);
+    if res.is_err() {
+        return res.into();
+    }
+    rust_decoder.settings = res.unwrap();
     let res = rust_decoder.parse();
     deref_mut!(decoder).diag.set_from_result(&res);
     if res.is_err() {
@@ -300,24 +317,15 @@ pub unsafe extern "C" fn crabby_avifDecoderParse(decoder: *mut avifDecoder) -> a
 pub unsafe extern "C" fn crabby_avifDecoderNextImage(decoder: *mut avifDecoder) -> avifResult {
     check_pointer!(decoder);
     let rust_decoder = rust_decoder(decoder);
-    rust_decoder.settings = deref_const!(decoder).into();
-
-    let previous_decoded_row_count = rust_decoder.decoded_row_count();
+    let res = deref_const!(decoder).try_into();
+    deref_mut!(decoder).diag.set_from_result(&res);
+    if res.is_err() {
+        return res.into();
+    }
+    rust_decoder.settings = res.unwrap();
 
     let res = rust_decoder.next_image();
     deref_mut!(decoder).diag.set_from_result(&res);
-    let mut early_return = false;
-    if res.is_err() {
-        early_return = true;
-        if rust_decoder.settings.allow_incremental
-            && matches!(res.as_ref().err().unwrap(), AvifError::WaitingOnIo)
-        {
-            early_return = previous_decoded_row_count == rust_decoder.decoded_row_count();
-        }
-    }
-    if early_return {
-        return res.into();
-    }
     rust_decoder_to_avifDecoder(rust_decoder, deref_mut!(decoder));
     res.into()
 }
@@ -332,29 +340,15 @@ pub unsafe extern "C" fn crabby_avifDecoderNthImage(
 ) -> avifResult {
     check_pointer!(decoder);
     let rust_decoder = rust_decoder(decoder);
-    rust_decoder.settings = deref_const!(decoder).into();
-
-    let previous_decoded_row_count = rust_decoder.decoded_row_count();
-    let image_index = (rust_decoder.image_index() + 1) as u32;
+    let res = deref_const!(decoder).try_into();
+    deref_mut!(decoder).diag.set_from_result(&res);
+    if res.is_err() {
+        return res.into();
+    }
+    rust_decoder.settings = res.unwrap();
 
     let res = rust_decoder.nth_image(frameIndex);
     deref_mut!(decoder).diag.set_from_result(&res);
-    let mut early_return = false;
-    if res.is_err() {
-        early_return = true;
-        if rust_decoder.settings.allow_incremental
-            && matches!(res.as_ref().err().unwrap(), AvifError::WaitingOnIo)
-        {
-            if image_index != frameIndex {
-                early_return = false;
-            } else {
-                early_return = previous_decoded_row_count == rust_decoder.decoded_row_count();
-            }
-        }
-    }
-    if early_return {
-        return res.into();
-    }
     rust_decoder_to_avifDecoder(rust_decoder, deref_mut!(decoder));
     res.into()
 }
@@ -402,7 +396,12 @@ pub unsafe extern "C" fn crabby_avifDecoderRead(
     check_pointer!(decoder);
     check_pointer!(image);
     let rust_decoder = rust_decoder(decoder);
-    rust_decoder.settings = deref_const!(decoder).into();
+    let res = deref_const!(decoder).try_into();
+    deref_mut!(decoder).diag.set_from_result(&res);
+    if res.is_err() {
+        return res.into();
+    }
+    rust_decoder.settings = res.unwrap();
 
     let res = rust_decoder.parse();
     if res.is_err() {

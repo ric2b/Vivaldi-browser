@@ -6,7 +6,7 @@
 
 #include <stddef.h>
 
-#include <array>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -21,10 +21,8 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/web_applications/model/display_override.h"
-#include "chrome/browser/web_applications/os_integration/web_app_file_handler_manager.h"
 #include "chrome/browser/web_applications/test/web_app_icon_test_utils.h"
 #include "chrome/browser/web_applications/test/web_app_test_utils.h"
 #include "chrome/browser/web_applications/web_app.h"
@@ -39,15 +37,12 @@
 #include "mojo/public/cpp/bindings/struct_ptr.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/manifest/manifest.h"
 #include "third_party/blink/public/common/safe_url_pattern.h"
 #include "third_party/blink/public/mojom/manifest/manifest.mojom.h"
 #include "third_party/liburlpattern/part.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
-#include "ui/gfx/image/image_unittest_util.h"
-#include "ui/gfx/skia_util.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -308,15 +303,7 @@ TEST(WebAppInstallUtils, PopulateHomeTabIconsNoHomeTabIcons_TabStrip) {
   EXPECT_EQ(0U, web_app_info.other_icon_bitmaps.size());
 }
 
-class FileHandlersFromManifestTest : public ::testing::TestWithParam<bool> {
- public:
-  FileHandlersFromManifestTest() {
-    feature_list_.InitAndEnableFeature(blink::features::kFileHandlingIcons);
-    WebAppFileHandlerManager::SetIconsSupportedByOsForTesting(GetParam());
-  }
-
-  ~FileHandlersFromManifestTest() override = default;
-
+class FileHandlersFromManifestTest : public ::testing::Test {
  protected:
   static std::vector<blink::mojom::ManifestFileHandlerPtr>
   CreateManifestFileHandlers(unsigned count) {
@@ -327,20 +314,6 @@ class FileHandlersFromManifestTest : public ::testing::TestWithParam<bool> {
       file_handler->name = base::UTF8ToUTF16(base::StringPrintf("n%u", i));
       file_handler->accept[base::UTF8ToUTF16(MakeMimeType(i))] = {
           base::UTF8ToUTF16(MakeExtension(i))};
-
-      blink::Manifest::ImageResource icon;
-      icon.src = MakeImageUrl(i);
-      icon.sizes = {{16, 16}, {32, 32}, {64, 64}};
-      icon.purpose = {blink::mojom::ManifestImageResource_Purpose::ANY};
-      file_handler->icons.push_back(std::move(icon));
-
-      blink::Manifest::ImageResource icon2;
-      icon2.src = MakeImageUrlForSecondImage(i);
-      icon2.sizes = {{16, 16}};
-      icon2.purpose = {blink::mojom::ManifestImageResource_Purpose::ANY,
-                       blink::mojom::ManifestImageResource_Purpose::MASKABLE};
-      file_handler->icons.push_back(std::move(icon2));
-
       manifest_file_handlers.push_back(std::move(file_handler));
     }
     return manifest_file_handlers;
@@ -348,14 +321,6 @@ class FileHandlersFromManifestTest : public ::testing::TestWithParam<bool> {
 
   static GURL MakeActionUrl(unsigned index) {
     return GetStartUrl().Resolve(base::StringPrintf("a%u", index));
-  }
-
-  static GURL MakeImageUrl(unsigned index) {
-    return GetStartUrl().Resolve(base::StringPrintf("image%u.png", index));
-  }
-
-  static GURL MakeImageUrlForSecondImage(unsigned index) {
-    return GetStartUrl().Resolve(base::StringPrintf("image%u-2.png", index));
   }
 
   static std::string MakeMimeType(unsigned index) {
@@ -369,11 +334,9 @@ class FileHandlersFromManifestTest : public ::testing::TestWithParam<bool> {
   static GURL GetStartUrl() {
     return GURL("https://www.example.com/index.html");
   }
-
-  base::test::ScopedFeatureList feature_list_;
 };
 
-TEST_P(FileHandlersFromManifestTest, Basic) {
+TEST_F(FileHandlersFromManifestTest, Basic) {
   std::vector<blink::mojom::ManifestFileHandlerPtr> manifest_file_handlers =
       CreateManifestFileHandlers(6);
 
@@ -389,117 +352,145 @@ TEST_P(FileHandlersFromManifestTest, Basic) {
     EXPECT_EQ(file_handlers[i].accept[0].file_extensions.size(), 1U);
     EXPECT_EQ(*file_handlers[i].accept[0].file_extensions.begin(),
               MakeExtension(i));
-
-    if (WebAppFileHandlerManager::IconsEnabled()) {
-      ASSERT_EQ(file_handlers[i].downloaded_icons.size(), 3U);
-
-      // The manifest-specified `sizes` are ignored.
-      EXPECT_FALSE(file_handlers[i].downloaded_icons[0].square_size_px);
-      EXPECT_EQ(MakeImageUrl(i), file_handlers[i].downloaded_icons[0].url);
-      EXPECT_EQ(apps::IconInfo::Purpose::kAny,
-                file_handlers[i].downloaded_icons[0].purpose);
-
-      EXPECT_FALSE(file_handlers[i].downloaded_icons[1].square_size_px);
-      EXPECT_EQ(MakeImageUrlForSecondImage(i),
-                file_handlers[i].downloaded_icons[1].url);
-      EXPECT_EQ(apps::IconInfo::Purpose::kAny,
-                file_handlers[i].downloaded_icons[1].purpose);
-
-      EXPECT_FALSE(file_handlers[i].downloaded_icons[2].square_size_px);
-      EXPECT_EQ(MakeImageUrlForSecondImage(i),
-                file_handlers[i].downloaded_icons[2].url);
-      EXPECT_EQ(apps::IconInfo::Purpose::kMaskable,
-                file_handlers[i].downloaded_icons[2].purpose);
-    } else {
-      EXPECT_TRUE(file_handlers[i].downloaded_icons.empty());
-    }
   }
 }
 
-TEST_P(FileHandlersFromManifestTest, PopulateFileHandlerIcons) {
-  if (!WebAppFileHandlerManager::IconsEnabled()) {
-    return;
+TEST_F(FileHandlersFromManifestTest,
+       MultipleValidHandlersWithMultipleAcceptAndExtensions) {
+  std::vector<blink::mojom::ManifestFileHandlerPtr> manifest_file_handlers;
+
+  // Handler 1: Images with multiple MIME types and multiple extensions.
+  {
+    auto file_handler = blink::mojom::ManifestFileHandler::New();
+    file_handler->action = MakeActionUrl(0);
+    file_handler->name = u"Image Handler";
+    file_handler->accept[u"image/png"] = {u".png"};
+    file_handler->accept[u"image/jpeg"] = {u".jpg", u".jpeg"};
+    manifest_file_handlers.push_back(std::move(file_handler));
   }
 
-  std::vector<blink::mojom::ManifestFileHandlerPtr> manifest_file_handlers =
-      CreateManifestFileHandlers(1);
+  // Handler 2: Documents with a single MIME type.
+  {
+    auto file_handler = blink::mojom::ManifestFileHandler::New();
+    file_handler->action = MakeActionUrl(1);
+    file_handler->name = u"PDF Handler";
+    file_handler->accept[u"application/pdf"] = {u".pdf"};
+    manifest_file_handlers.push_back(std::move(file_handler));
+  }
+
   auto web_app_info = CreateWebAppInstallInfo();
   PopulateFileHandlerInfoFromManifest(manifest_file_handlers, GetStartUrl(),
                                       &web_app_info);
+  const apps::FileHandlers& file_handlers = web_app_info.file_handlers;
+  ASSERT_EQ(file_handlers.size(), 2U);
 
-  const GURL first_image_url = MakeImageUrl(0);
-  const GURL second_image_url = MakeImageUrlForSecondImage(0);
-  IconsMap icons_map;
-  // The first URL returns two valid bitmaps and one invalid (non-square), which
-  // should be ignored.
-  std::vector<SkBitmap> bmps1 = {CreateSquareIcon(17, SK_ColorWHITE),
-                                 CreateSquareIcon(29, SK_ColorBLUE),
-                                 gfx::test::CreateBitmap(16, 15)};
-  icons_map.emplace(first_image_url, bmps1);
-  std::vector<SkBitmap> bmps2 = {CreateSquareIcon(79, SK_ColorRED),
-                                 CreateSquareIcon(134, SK_ColorRED)};
-  icons_map.emplace(second_image_url, bmps2);
-  PopulateOtherIcons(&web_app_info, icons_map);
+  EXPECT_EQ(file_handlers[0].action, MakeActionUrl(0));
+  EXPECT_EQ(file_handlers[0].display_name, u"Image Handler");
+  ASSERT_EQ(file_handlers[0].accept.size(), 2U);
 
-  // Make sure bitmaps are copied from `icons_map` into `web_app_info`.
-  // Images downloaded from two distinct URLs.
-  ASSERT_EQ(2U, web_app_info.other_icon_bitmaps.size());
-  // First URL correlates to two bitmaps.
-  ASSERT_EQ(2U, web_app_info.other_icon_bitmaps[first_image_url].size());
-  EXPECT_TRUE(
-      gfx::BitmapsAreEqual(web_app_info.other_icon_bitmaps[first_image_url][0],
-                           icons_map[first_image_url][0]));
-  EXPECT_TRUE(
-      gfx::BitmapsAreEqual(web_app_info.other_icon_bitmaps[first_image_url][1],
-                           icons_map[first_image_url][1]));
-  // Second URL correlates to two more bitmaps.
-  ASSERT_EQ(2U, web_app_info.other_icon_bitmaps[second_image_url].size());
-  EXPECT_TRUE(
-      gfx::BitmapsAreEqual(web_app_info.other_icon_bitmaps[second_image_url][0],
-                           icons_map[second_image_url][0]));
-  EXPECT_TRUE(
-      gfx::BitmapsAreEqual(web_app_info.other_icon_bitmaps[second_image_url][1],
-                           icons_map[second_image_url][1]));
-
-  // We end up with one file handler with 6 icon infos. The second URL produces
-  // 4 IconInfos because it has two bitmaps and two purposes: 2 x 2 = 4.
-  ASSERT_EQ(1U, web_app_info.file_handlers.size());
-
-  // The metadata we expect to be saved after icons are finished downloading and
-  // processing. Note that the icon sizes saved to `apps::FileHandler::icons`
-  // match downloaded sizes, not those specified in the manifest.
-  struct Expectations {
-    GURL expected_url;
-    apps::IconInfo::SquareSizePx expected_size;
-    apps::IconInfo::Purpose expected_purpose;
-  };
-  auto expectations = std::to_array<Expectations>({
-      {first_image_url, 17, apps::IconInfo::Purpose::kAny},
-      {first_image_url, 29, apps::IconInfo::Purpose::kAny},
-      {second_image_url, 79, apps::IconInfo::Purpose::kAny},
-      {second_image_url, 134, apps::IconInfo::Purpose::kAny},
-      {second_image_url, 79, apps::IconInfo::Purpose::kMaskable},
-      {second_image_url, 134, apps::IconInfo::Purpose::kMaskable},
-  });
-
-  const size_t num_expectations =
-      sizeof(expectations) / sizeof(expectations[0]);
-  ASSERT_EQ(num_expectations,
-            web_app_info.file_handlers[0].downloaded_icons.size());
-
-  for (size_t i = 0; i < num_expectations; ++i) {
-    const auto& icon = web_app_info.file_handlers[0].downloaded_icons[i];
-    EXPECT_EQ(expectations[i].expected_url, icon.url);
-    EXPECT_EQ(expectations[i].expected_size, icon.square_size_px);
-    EXPECT_EQ(expectations[i].expected_purpose, icon.purpose);
-  }
+  EXPECT_EQ(file_handlers[1].action, MakeActionUrl(1));
+  EXPECT_EQ(file_handlers[1].display_name, u"PDF Handler");
+  ASSERT_EQ(file_handlers[1].accept.size(), 1U);
+  EXPECT_EQ(file_handlers[1].accept[0].mime_type, "application/pdf");
+  EXPECT_EQ(file_handlers[1].accept[0].file_extensions.size(), 1U);
+  EXPECT_EQ(*file_handlers[1].accept[0].file_extensions.begin(), ".pdf");
 }
 
-// Test duplicate icon download urls that from the manifest.
-TEST(WebAppInstallUtils, DuplicateIconDownloadURLs) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({blink::features::kFileHandlingIcons}, {});
+TEST_F(FileHandlersFromManifestTest, InvalidMimeTypesAndExtensions) {
+  std::vector<blink::mojom::ManifestFileHandlerPtr> manifest_file_handlers;
 
+  // Invalid MIME type: x-scheme-handler/mailto
+  {
+    auto file_handler = blink::mojom::ManifestFileHandler::New();
+    file_handler->action = MakeActionUrl(0);
+    file_handler->name = u"Invalid1";
+    file_handler->accept[u"x-scheme-handler/mailto"] = {u".eml"};
+    manifest_file_handlers.push_back(std::move(file_handler));
+  }
+
+  // Invalid MIME type: not a valid format (missing slash)
+  {
+    auto file_handler = blink::mojom::ManifestFileHandler::New();
+    file_handler->action = MakeActionUrl(1);
+    file_handler->name = u"Invalid2";
+    file_handler->accept[u"image_png"] = {u".png"};
+    manifest_file_handlers.push_back(std::move(file_handler));
+  }
+
+  // Invalid extension: missing leading dot
+  {
+    auto file_handler = blink::mojom::ManifestFileHandler::New();
+    file_handler->action = MakeActionUrl(2);
+    file_handler->name = u"Invalid3";
+    file_handler->accept[u"image/png"] = {u"png"};
+    manifest_file_handlers.push_back(std::move(file_handler));
+  }
+
+  // Invalid extension: single dot only
+  {
+    auto file_handler = blink::mojom::ManifestFileHandler::New();
+    file_handler->action = MakeActionUrl(3);
+    file_handler->name = u"Invalid4";
+    file_handler->accept[u"image/png"] = {u"."};
+    manifest_file_handlers.push_back(std::move(file_handler));
+  }
+
+  auto web_app_info = CreateWebAppInstallInfo();
+  PopulateFileHandlerInfoFromManifest(manifest_file_handlers, GetStartUrl(),
+                                      &web_app_info);
+  // Verify that all invalid file handlers were skipped and no file handlers
+  // were added.
+  EXPECT_TRUE(web_app_info.file_handlers.empty());
+}
+
+TEST_F(FileHandlersFromManifestTest, MixedValidAndInvalidFileHandlers) {
+  std::vector<blink::mojom::ManifestFileHandlerPtr> manifest_file_handlers;
+
+  // File handler containing a mix of valid and invalid accept entries /
+  // extensions:
+  // - "x-scheme-handler/https": invalid MIME type, should be dropped.
+  // - "image/png": valid MIME type with valid (".png") and invalid
+  // ("invalid_ext", ".") extensions.
+  // - "text/plain": valid MIME type with valid (".txt") extension.
+  {
+    auto file_handler = blink::mojom::ManifestFileHandler::New();
+    file_handler->action = MakeActionUrl(0);
+    file_handler->name = u"Mixed";
+    file_handler->accept[u"x-scheme-handler/https"] = {u".html"};
+    file_handler->accept[u"image/png"] = {u"invalid_ext", u".", u".png"};
+    file_handler->accept[u"text/plain"] = {u".txt"};
+    manifest_file_handlers.push_back(std::move(file_handler));
+  }
+
+  auto web_app_info = CreateWebAppInstallInfo();
+  PopulateFileHandlerInfoFromManifest(manifest_file_handlers, GetStartUrl(),
+                                      &web_app_info);
+  const apps::FileHandlers& file_handlers = web_app_info.file_handlers;
+  ASSERT_EQ(file_handlers.size(), 1U);
+  EXPECT_EQ(file_handlers[0].action, MakeActionUrl(0));
+  ASSERT_EQ(file_handlers[0].accept.size(), 2U);
+
+  // Find image/png accept entry. Note that only one extension (".png") is
+  // retained; the invalid extensions ("invalid_ext" missing a leading dot and
+  // "." having length <= 1) are filtered out.
+  auto img_it = std::ranges::find(file_handlers[0].accept, "image/png",
+                                  &apps::FileHandler::AcceptEntry::mime_type);
+  ASSERT_NE(img_it, file_handlers[0].accept.end());
+  EXPECT_EQ(img_it->file_extensions.size(), 1U);
+  EXPECT_EQ(*img_it->file_extensions.begin(), ".png");
+  EXPECT_FALSE(img_it->file_extensions.contains("invalid_ext"));
+  EXPECT_FALSE(img_it->file_extensions.contains("."));
+
+  // Find text/plain accept entry
+  auto txt_it = std::ranges::find(file_handlers[0].accept, "text/plain",
+                                  &apps::FileHandler::AcceptEntry::mime_type);
+  ASSERT_NE(txt_it, file_handlers[0].accept.end());
+  EXPECT_EQ(txt_it->file_extensions.size(), 1U);
+  EXPECT_EQ(*txt_it->file_extensions.begin(), ".txt");
+}
+
+// Test duplicate icon download URLs from the manifest.
+TEST(WebAppInstallUtils, DuplicateIconDownloadURLs) {
   auto web_app_info = CreateWebAppInstallInfo();
 
   // manifest icons
@@ -584,41 +575,9 @@ TEST(WebAppInstallUtils, DuplicateIconDownloadURLs) {
     web_app_info.shortcuts_menu_item_infos.push_back(std::move(shortcut_item));
   }
 
-  // file handler icons
-  {
-    apps::FileHandler file_handler;
-    std::vector<apps::IconInfo> downloaded_icons;
-    {
-      apps::IconInfo info;
-      info.url = GURL("http://www.chromium.org/image/icon6.png");
-      web_app_info.manifest_icons.push_back(info);
-    }
-    {
-      apps::IconInfo info;
-      info.url = GURL("http://www.chromium.org/image/icon7.png");
-      web_app_info.manifest_icons.push_back(info);
-    }
-    web_app_info.file_handlers.push_back(file_handler);
-  }
-  {
-    apps::FileHandler file_handler;
-    std::vector<apps::IconInfo> downloaded_icons;
-    {
-      apps::IconInfo info;
-      info.url = GURL("http://www.chromium.org/image/icon7.png");
-      web_app_info.manifest_icons.push_back(info);
-    }
-    {
-      apps::IconInfo info;
-      info.url = GURL("http://www.chromium.org/image/icon8.png");
-      web_app_info.manifest_icons.push_back(info);
-    }
-    web_app_info.file_handlers.push_back(file_handler);
-  }
-
   IconUrlSizeSet download_urls = GetValidIconUrlsToDownload(web_app_info);
 
-  const size_t download_urls_size = 8;
+  const size_t download_urls_size = 6;
   EXPECT_EQ(download_urls_size, download_urls.size());
   for (size_t i = 0; i < download_urls_size; i++) {
     std::string url_str = "http://www.chromium.org/image/icon" +
@@ -627,8 +586,6 @@ TEST(WebAppInstallUtils, DuplicateIconDownloadURLs) {
                       GURL(url_str))));
   }
 }
-
-INSTANTIATE_TEST_SUITE_P(, FileHandlersFromManifestTest, testing::Bool());
 
 TEST(WebAppInstallUtils, SetWebAppManifestFields_Summary) {
   GURL start_url("https://www.chromium.org/index.html");

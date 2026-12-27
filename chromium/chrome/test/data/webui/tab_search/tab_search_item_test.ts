@@ -49,10 +49,12 @@ suite('TabSearchItemTest', () => {
   }
 
   function assertHighlight(node: HTMLElement, expected: string[]) {
-    assertDeepEquals(
-        expected,
-        Array.from(node.querySelectorAll('.search-highlight-hit'))
-            .map(e => e ? e.textContent : ''));
+    const hits =
+        Array.from(node.querySelectorAll<HTMLElement>('.search-highlight-hit'));
+    assertDeepEquals(expected, hits.map(e => e ? e.textContent : ''));
+    for (const hit of hits) {
+      assertEquals('700', getComputedStyle(hit).fontWeight);
+    }
   }
 
   test('Highlight', () => {
@@ -107,7 +109,7 @@ suite('TabSearchItemTest', () => {
     assertEquals(null, tabSearchItemCloseButton);
   });
 
-  test('GroupDetailsPresence', () => {
+  test('GroupDetailsPresence', async () => {
     const token = sampleToken(1n, 1n);
     const tab: Tab = createTab({
       active: true,
@@ -125,6 +127,7 @@ suite('TabSearchItemTest', () => {
     const tabData = new TabData(tab, TabItemType.OPEN_TAB, 'example');
     tabData.tabGroup = tabGroup;
     setupTest(tabData);
+    await microtasksFinished();
 
     const groupDotElement =
         tabSearchItem.shadowRoot.querySelector('#groupDot')!;

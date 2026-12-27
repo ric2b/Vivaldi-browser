@@ -36,7 +36,7 @@ const char kOnBulkDataEntryPref[] = "enterprise_connectors.on_bulk_data_entry";
 
 const char kOnPrintPref[] = "enterprise_connectors.on_print";
 
-const char kOnTextCopiedPref[] = "enterprise_connectors.on_text_copied";
+const char kOnDataCopiedPref[] = "enterprise_connectors.on_data_copied";
 
 const char kOnNetworkRequestPref[] = "enterprise_connectors.on_network_request";
 
@@ -53,8 +53,8 @@ const char kOnFileDownloadedScopePref[] =
 const char kOnBulkDataEntryScopePref[] =
     "enterprise_connectors.scope.on_bulk_data_entry";
 const char kOnPrintScopePref[] = "enterprise_connectors.scope.on_print";
-const char kOnTextCopiedScopePref[] =
-    "enterprise_connectors.scope.on_text_copied";
+const char kOnDataCopiedScopePref[] =
+    "enterprise_connectors.scope.on_data_copied";
 const char kOnNetworkRequestScopePref[] =
     "enterprise_connectors.scope.on_network_request";
 
@@ -93,21 +93,22 @@ void RegisterProfilePrefs(PrefRegistrySimple* registry) {
                                kWatermarkStyleTimestampTimezoneDefault);
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-  registry->RegisterListPref(kOnFileAttachedPref);
+  registry->RegisterListPref(kOnDataCopiedPref);
   registry->RegisterListPref(kOnPrintPref);
-  registry->RegisterListPref(kOnTextCopiedPref);
-#if BUILDFLAG(IS_CHROMEOS)
-  registry->RegisterListPref(kOnFileTransferPref);
-#endif
-  registry->RegisterIntegerPref(kOnFileAttachedScopePref, 0);
   registry->RegisterIntegerPref(kOnPrintScopePref, 0);
-  registry->RegisterIntegerPref(kOnTextCopiedScopePref, 0);
+  registry->RegisterIntegerPref(kOnDataCopiedScopePref, 0);
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_CHROMEOS)
+  registry->RegisterListPref(kOnFileTransferPref);
   registry->RegisterIntegerPref(kOnFileTransferScopePref, 0);
 #endif
+
+#if !BUILDFLAG(IS_IOS)
   RegisterDeviceTrustConnectorProfilePrefs(registry);
-#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+  registry->RegisterListPref(kOnFileAttachedPref);
+  registry->RegisterIntegerPref(kOnFileAttachedScopePref, 0);
+#endif  // !BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(ENTERPRISE_CLIENT_CERTIFICATES)
   client_certificates::RegisterProfilePrefs(registry);

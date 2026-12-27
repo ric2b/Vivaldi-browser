@@ -307,6 +307,18 @@
         ]
       },
       {
+        "name": "toggleFullscreen",
+        "type": "function",
+        "description": "Toggles the fullscreen state of a window, without needing to know its current state.",
+        "parameters": [
+          {
+            "name": "windowId",
+            "type": "integer",
+            "description": "The window id of the window to change the state for."
+          }
+        ]
+      },
+      {
         "name": "updateMaximizeButtonPosition",
         "type": "function",
         "description": "Notify C++ about the position of the maximize button to show extra native GUI like the split window menu in Windows 11.",

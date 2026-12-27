@@ -459,7 +459,7 @@ MinMaxSizesResult ComputeMinAndMaxContentContribution(
     const ComputedStyle& parent_style,
     const BlockNode& child,
     const ConstraintSpace& space,
-    const MinMaxSizesFloatInput float_input) {
+    const MinMaxSizesInput& input) {
   const auto& child_style = child.Style();
   const auto parent_writing_mode = parent_style.GetWritingMode();
   const auto child_writing_mode = child_style.GetWritingMode();
@@ -470,8 +470,7 @@ MinMaxSizesResult ComputeMinAndMaxContentContribution(
   }
 
   auto MinMaxSizesFunc = [&](SizeType type) -> MinMaxSizesResult {
-    return child.ComputeMinMaxSizes(parent_writing_mode, type, space,
-                                    float_input);
+    return child.ComputeMinMaxSizes(parent_writing_mode, type, space, input);
   };
 
   return ComputeMinAndMaxContentContributionInternal(parent_writing_mode, child,
@@ -480,7 +479,8 @@ MinMaxSizesResult ComputeMinAndMaxContentContribution(
 
 MinMaxSizesResult ComputeMinAndMaxContentContributionForSelf(
     const BlockNode& child,
-    const ConstraintSpace& space) {
+    const ConstraintSpace& space,
+    const MinMaxSizesInput& input) {
   DCHECK(child.CreatesNewFormattingContext());
 
   const ComputedStyle& child_style = child.Style();
@@ -490,7 +490,7 @@ MinMaxSizesResult ComputeMinAndMaxContentContributionForSelf(
     return ComputeMinAndMaxContentContributionForReplaced(child, space);
 
   auto MinMaxSizesFunc = [&](SizeType type) -> MinMaxSizesResult {
-    return child.ComputeMinMaxSizes(writing_mode, type, space);
+    return child.ComputeMinMaxSizes(writing_mode, type, space, input);
   };
 
   return ComputeMinAndMaxContentContributionInternal(writing_mode, child, space,
@@ -1392,8 +1392,8 @@ LayoutUnit ResolveFlowToleranceForGridLanes(const ComputedStyle& style,
                                             const LogicalSize& available_size) {
   return ResolveFlowToleranceLength(
              style, (style.GridLanesTrackSizingDirection() == kForColumns)
-                        ? available_size.block_size
-                        : available_size.inline_size)
+                        ? available_size.inline_size
+                        : available_size.block_size)
       .value_or(LayoutUnit(style.GetFontDescription().ComputedPixelSize()));
 }
 
@@ -1494,6 +1494,10 @@ BoxStrut ComputeBorders(const ConstraintSpace& constraint_space,
 
   if (node.IsTable()) {
     return To<TableNode>(node).GetTableBorders()->TableBorder();
+  }
+
+  if (node.IsTableSection() || node.IsTableRow()) {
+    return BoxStrut();
   }
 
   return ComputeBordersInternal(node.Style());
@@ -1750,7 +1754,9 @@ FragmentGeometry CalculateInitialFragmentGeometry(
     const BlockBreakToken* break_token,
     bool is_intrinsic) {
   auto MinMaxSizesFunc = [&](SizeType type) -> MinMaxSizesResult {
-    return node.ComputeMinMaxSizes(space.GetWritingMode(), type, space);
+    DCHECK(!is_intrinsic);
+    return node.ComputeMinMaxSizes(space.GetWritingMode(), type, space,
+                                   MinMaxSizesInput::Unconstrained());
   };
 
   return CalculateInitialFragmentGeometry(space, node, break_token,
@@ -1979,6 +1985,26 @@ void AddScrollbarFreeze(const BoxStrut& scrollbars_before,
                         (!physical_before.bottom && physical_after.bottom);
   *freeze_vertical |= (!physical_before.left && physical_after.left) ||
                       (!physical_before.right && physical_after.right);
+}
+
+LayoutUnit CalculateReverseChildOffset(
+    LayoutUnit offset,
+    LayoutUnit fragment_size,
+    LayoutUnit container_size,
+    LayoutUnit border_scrollbar_padding_start,
+    LayoutUnit margin_start,
+    LayoutUnit margin_end) {
+  // `container_size` is the content-box size, while `offset` is measured from
+  // the border-box start. Convert the offset to the content-box coordinate
+  // space before reflecting it, then convert the result back.
+  const LayoutUnit content_offset = offset - border_scrollbar_padding_start;
+  LayoutUnit reversed_offset = container_size - content_offset - fragment_size;
+  reversed_offset += border_scrollbar_padding_start;
+
+  // Margins keep their physical sides under reversal (e.g., margin-bottom stays
+  // on the bottom of the box). Leave room for both physical-side margins.
+  reversed_offset += margin_start - margin_end;
+  return reversed_offset;
 }
 
 }  // namespace blink

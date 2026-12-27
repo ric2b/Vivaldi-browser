@@ -38,10 +38,13 @@
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "components/user_manager/user.h"
 #include "components/user_manager/user_type.h"
-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
+    BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/supervised_user/supervised_user_verification_controller_client.h"
 #include "chrome/browser/supervised_user/supervised_user_verification_page_blocked_sites.h"
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "chrome/browser/supervised_user/supervised_user_verification_page_youtube.h"
+#endif
 #endif
 
 namespace supervised_user {
@@ -144,6 +147,14 @@ std::string GetAccountGivenName(Profile& profile) {
 
 void AssertChildStatusOfTheUser(Profile* profile, bool is_child) {
 #if BUILDFLAG(IS_CHROMEOS)
+  if (profile->AsTestingProfile() != nullptr) {
+    // Bail out during unit tests using TestingProfile. They have hard time
+    // simulating ChromeOS user types.
+    // TODO(crbug.com/561937726: Consider creating a drop-in test utility that
+    // would seamlessly assert expected ChromeOS user type, or better: preset
+    // such user type alongside with the TestingProfile.
+    return;
+  }
   user_manager::User* user =
       ash::ProfileHelper::Get()->GetUserByProfile(profile);
   if (user && is_child != (user->GetType() == user_manager::UserType::kChild)) {
@@ -180,7 +191,10 @@ std::string CreateReauthenticationInterstitialForYouTube(
       &navigation_handle, std::move(blocking_page));
   return interstitial_html;
 }
+#endif
 
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
+    BUILDFLAG(IS_ANDROID)
 std::string CreateReauthenticationInterstitialForBlockedSites(
     content::NavigationHandle& navigation_handle) {
   content::WebContents* web_contents = navigation_handle.GetWebContents();

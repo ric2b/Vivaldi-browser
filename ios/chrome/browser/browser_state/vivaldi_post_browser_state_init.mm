@@ -8,10 +8,10 @@
 #import "base/files/file_util.h"
 #import "base/memory/raw_ptr.h"
 #import "base/task/thread_pool.h"
+#import "browser/features/vivaldi_features.h"
 #import "browser/removed_partners_tracker.h"
 #import "browser/search_engines/vivaldi_search_engines_updater.h"
 #import "browser/vivaldi_default_bookmarks.h"
-#import "components/ad_blocker/core/utils.h"
 #import "components/application_locale_storage/application_locale_storage.h"
 #import "components/bookmarks/browser/bookmark_model.h"
 #import "components/datasource/vivaldi_image_store_constants.h"
@@ -27,6 +27,9 @@
 #import "ios/notes/notes_factory.h"
 #import "ios/translate/vivaldi_ios_translate_client.h"
 #import "ios/translate/vivaldi_ios_translate_service.h"
+#import "ios/url_sanitizer/debounce_service_factory.h"
+#import "ios/url_sanitizer/query_filter_service_factory.h"
+#import "ios/url_sanitizer/url_sanitizer_service_factory.h"
 #import "services/network/public/cpp/shared_url_loader_factory.h"
 
 namespace vivaldi_default_bookmarks {
@@ -112,6 +115,11 @@ void PostBrowserStateInit(ProfileIOS* profile) {
 
   NotesModelFactory::GetForProfile(profile);
   adblock_filter::RuleServiceFactory::GetForProfile(profile);
+  if (vivaldi_features::IsVivaldiIOSCopySanitizedLinkEnabled()) {
+    debounce::DebounceServiceFactory::GetForProfile(profile);
+    query_filter::QueryFilterServiceFactory::GetForProfile(profile);
+    url_sanitizer::URLSanitizerServiceFactory::GetForProfile(profile);
+  }
 
   VivaldiIOSTranslateService::Initialize();
   VivaldiIOSTranslateClient::LoadTranslationScript();
@@ -124,8 +132,6 @@ void PostBrowserStateInit(ProfileIOS* profile) {
 
   std::vector<base::FilePath> backup_exclusion_paths;
   backup_exclusion_paths.reserve(5);
-  backup_exclusion_paths.push_back(
-      profile_path.Append(adblock_filter::GetRulesFolderName()));
   backup_exclusion_paths.push_back(
       profile_path.DirName().DirName().DirName().Append("WebKit").Append(
           "ContentRuleLists"));

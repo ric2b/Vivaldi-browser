@@ -17,7 +17,6 @@
 #include "services/webnn/ort/environment.h"
 #include "services/webnn/ort/graph_builder_ort.h"
 #include "services/webnn/ort/model_editor.h"
-#include "services/webnn/ort/ort_data_type.h"
 #include "services/webnn/ort/ort_session_options.h"
 #include "services/webnn/ort/ort_status.h"
 #include "services/webnn/ort/platform_functions_ort.h"
@@ -45,16 +44,18 @@ struct CompilerContextImplOrt::CompilationResult {
 };
 
 CompilerContextImplOrt::CompilerContextImplOrt(
+    WebNNCompilerServiceImpl& service,
     const EpDeviceInfo& target_device,
     mojom::CreateContextOptionsPtr options,
     ContextProperties properties,
     mojo::PendingRemote<mojom::WebNNModelLoader> model_loader)
-    : properties_(std::move(properties)),
+    : service_(service),
+      properties_(std::move(properties)),
       options_(std::move(options)),
       model_loader_(std::move(model_loader)),
       // The environment is guaranteed to be initialized in PreSandboxInit().
       env_(Environment::GetInstance().value()) {
-  session_options_ = SessionOptions::Create(target_device, env_);
+  session_options_ = SessionOptions::CreateForCompilation(target_device, env_);
 
   model_loader_.set_disconnect_handler(
       base::BindOnce(&CompilerContextImplOrt::OnModelLoaderDisconnected,
@@ -62,6 +63,12 @@ CompilerContextImplOrt::CompilerContextImplOrt(
 }
 
 CompilerContextImplOrt::~CompilerContextImplOrt() = default;
+
+void CompilerContextImplOrt::SetId(
+    mojo::ReceiverId id,
+    base::PassKey<WebNNCompilerServiceImpl> /*pass_key*/) {
+  id_ = id;
+}
 
 const ContextProperties& CompilerContextImplOrt::properties() const {
   return properties_;
@@ -78,7 +85,7 @@ void CompilerContextImplOrt::CreateGraphBuilder(
 
 void CompilerContextImplOrt::BuildGraph(
     mojom::GraphInfoPtr graph_info,
-    WebNNGraphImpl::ComputeResourceInfo compute_resource_info,
+    WebNNGraphImpl::ComputeResourceInfo /*compute_resource_info*/,
     base::flat_map<OperandId, std::unique_ptr<WebNNConstantOperand>>
         constant_operands,
     BuildGraphCallback callback) {
@@ -99,8 +106,7 @@ void CompilerContextImplOrt::BuildGraph(
                      std::move(graph_info), session_options_, env_, properties_,
                      std::move(constant_operands)),
       base::BindOnce(&CompilerContextImplOrt::DidCompile,
-                     base::Unretained(this), std::move(compute_resource_info),
-                     std::move(wrapped_callback)));
+                     base::Unretained(this), std::move(wrapped_callback)));
 }
 
 // static
@@ -114,11 +120,10 @@ CompilerContextImplOrt::CompileOnBackgroundThread(
     base::flat_map<OperandId, std::unique_ptr<WebNNConstantOperand>>
         constant_operands) {
   // Step 1: Build the ORT model from GraphInfo.
-  ASSIGN_OR_RETURN(std::unique_ptr<ModelEditor::ModelInfo> model_info,
-                   GraphBuilderOrt::CreateAndBuild(
-                       *graph_info, std::move(context_properties),
-                       std::move(constant_operands),
-                       session_options->batched_matmul_k_dimension_limit()));
+  std::unique_ptr<ModelEditor::ModelInfo> model_info =
+      GraphBuilderOrt::CreateAndBuild(*graph_info,
+                                      std::move(context_properties),
+                                      std::move(constant_operands));
 
   // Step 2: Compile the model using ORT Compile API.
   const OrtApi* ort_api = PlatformFunctions::GetInstance()->ort_api();
@@ -212,7 +217,6 @@ CompilerContextImplOrt::CompileOnBackgroundThread(
 }
 
 void CompilerContextImplOrt::DidCompile(
-    WebNNGraphImpl::ComputeResourceInfo compute_resource_info,
     BuildGraphCallback callback,
     base::expected<std::unique_ptr<CompilationResult>, mojom::ErrorPtr>
         result) {
@@ -226,28 +230,10 @@ void CompilerContextImplOrt::DidCompile(
 
   auto& compilation = result.value();
 
-  base::flat_map<std::string, mojom::CompiledOperandDescriptorPtr> inputs;
-  for (auto& [name, descriptor] :
-       compute_resource_info.input_names_to_descriptors) {
-    inputs.emplace(
-        name,
-        mojom::CompiledOperandDescriptor::New(
-            std::move(compilation->operand_input_name_to_onnx_input_name[name]),
-            std::move(descriptor)));
-  }
-  base::flat_map<std::string, mojom::CompiledOperandDescriptorPtr> outputs;
-  for (auto& [name, descriptor] :
-       compute_resource_info.output_names_to_descriptors) {
-    outputs.emplace(
-        name,
-        mojom::CompiledOperandDescriptor::New(
-            std::move(
-                compilation->operand_output_name_to_onnx_output_name[name]),
-            std::move(descriptor)));
-  }
-  auto compiled_graph =
-      mojom::CompiledGraph::New(std::move(compilation->compiled_model_data),
-                                std::move(inputs), std::move(outputs));
+  auto compiled_graph = mojom::CompiledGraph::New(
+      std::move(compilation->compiled_model_data),
+      std::move(compilation->operand_input_name_to_onnx_input_name),
+      std::move(compilation->operand_output_name_to_onnx_output_name));
 
   // Send compiled graph to GPU process.
   model_loader_->LoadCompiledGraph(
@@ -272,6 +258,13 @@ void CompilerContextImplOrt::OnModelLoaderDisconnected() {
   // Cancel any ongoing compilation tasks since the GPU process is no longer
   // available to load the compiled graphs.
   cancelable_task_tracker_.TryCancelAll();
+
+  // Destroy the context now instead of waiting for the WebNNCompilerContext
+  // receiver to disconnect: that end is held by the renderer, which may keep it
+  // open indefinitely while requesting replacement contexts (each replacing the
+  // GPU process's ModelLoader pipe), accumulating dead contexts in this
+  // process.
+  service_->RemoveCompilerContext(id_, base::PassKey<CompilerContextImplOrt>());
 }
 
 }  // namespace webnn::ort

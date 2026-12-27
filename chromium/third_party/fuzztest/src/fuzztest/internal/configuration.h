@@ -76,6 +76,9 @@ struct Configuration {
   bool replay_coverage_inputs = false;
   // If set, further steps are skipped after replaying.
   bool only_replay = false;
+  // If set, update the corpus database. In replay mode, the coverage inputs are
+  // not updated regardless of this value.
+  bool update_corpus_database = false;
   // If set, replay without spawning subprocesses.
   bool replay_in_single_process = false;
   // If set, will be used when working on a corpus database to resume
@@ -106,6 +109,9 @@ struct Configuration {
 
   // When set, `FuzzTestFuzzer` replays only one input (no fuzzing is done).
   std::optional<std::string> crashing_input_to_reproduce;
+
+  // Number of attempts to replay a crash input.
+  size_t replay_crash_attempts = 1;
 
   // A command template that could be used to replay a crashing input.
   // The reproduction command template must have the following place holders:

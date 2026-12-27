@@ -5,23 +5,26 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
 
-#include "base/compiler_specific.h"
 #include "base/containers/circular_deque.h"
+#include "base/containers/extend.h"
+#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/format_macros.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_span.h"
+#include "base/notreached.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
-#include "base/threading/platform_thread.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "crypto/hash.h"
@@ -42,6 +45,7 @@
 #include "media/filters/ffmpeg_audio_decoder.h"
 #include "media/filters/in_memory_url_protocol.h"
 #include "media/filters/opus_audio_decoder.h"
+#include "media/formats/common/opus_constants.h"
 #include "media/media_buildflags.h"
 #include "media/mojo/services/gpu_mojo_media_client_test_util.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -84,8 +88,6 @@ namespace {
 // The number of packets to read and then decode from each file.
 constexpr size_t kDecodeRuns = 3;
 
-// Corresponds to the 7.1.4 layout.
-constexpr int kIamfDiscreteChannelCount = 12;
 
 struct DecodedBufferExpectations {
   int64_t timestamp;
@@ -194,34 +196,55 @@ class AudioDecoderTest
         break;
 #endif
       default:
-        EXPECT_TRUE(false) << "Decoder is not supported by this test.";
-        break;
+        NOTREACHED() << "Decoder is not supported by this test.";
     }
   }
 
   AudioDecoderTest(const AudioDecoderTest&) = delete;
   AudioDecoderTest& operator=(const AudioDecoderTest&) = delete;
 
-  virtual ~AudioDecoderTest() {
+  ~AudioDecoderTest() override = default;
+
+  void TearDown() override {
     EXPECT_FALSE(pending_decode_);
     EXPECT_FALSE(pending_reset_);
   }
 
   void SetUp() override {
+    std::vector<base::test::FeatureRef> enabled_features;
+    std::vector<base::test::FeatureRef> disabled_features;
+
 #if BUILDFLAG(ENABLE_SYMPHONIA)
-    const std::vector<base::test::FeatureRef> features = {
+    const std::vector<base::test::FeatureRef> symphonia_features = {
         { kSymphoniaAudioDecoding,
           kSymphoniaMp3Decoding,
           kSymphoniaPcmDecoding,
           kSymphoniaVorbisDecoding }};
 
     if (decoder_type_ == AudioDecoderType::kSymphonia) {
-      scoped_feature_list_.InitWithFeatures(features,
-                                            /*disabled_features=*/{});
+      enabled_features.insert(enabled_features.end(),
+                              symphonia_features.begin(),
+                              symphonia_features.end());
     } else {
-      scoped_feature_list_.InitWithFeatures(/*enabled_features=*/{}, features);
+      disabled_features.insert(disabled_features.end(),
+                               symphonia_features.begin(),
+                               symphonia_features.end());
     }
 #endif
+
+    if (decoder_type_ == AudioDecoderType::kOpus) {
+      enabled_features.push_back(kDirectOpusAudioDecoding);
+    } else if (decoder_type_ == AudioDecoderType::kFFmpeg) {
+      disabled_features.push_back(kDirectOpusAudioDecoding);
+    }
+
+#if BUILDFLAG(IS_ANDROID)
+    if (decoder_type_ == AudioDecoderType::kMediaCodec) {
+      disabled_features.push_back(kStrictMediaCodecAudioDecoderSupport);
+    }
+#endif
+
+    scoped_feature_list_.InitWithFeatures(enabled_features, disabled_features);
     if (!IsSupported()) {
       GTEST_SKIP() << "Unsupported platform.";
     }
@@ -233,10 +256,19 @@ class AudioDecoderTest
       return IsDecoderSupportedAudioType(
           {AudioCodec::kAAC, AudioCodecProfile::kXHE_AAC, false});
     }
-    return true;
+    switch (decoder_type_) {
+#if BUILDFLAG(ENABLE_SYMPHONIA)
+      case AudioDecoderType::kSymphonia:
+        return SymphoniaAudioDecoder::IsCodecSupported(params_.codec);
+#endif
+      case AudioDecoderType::kOpus:
+        return params_.codec == AudioCodec::kOpus;
+      default:
+        return true;
+    }
   }
 
-  bool IsIamfTest() const { return params_.codec == AudioCodec::kIAMF; }
+  bool IsIamfTest() const { return codec() == AudioCodec::kIAMF; }
 
   void VerifyIamfOutputLayout() {
     ASSERT_GT(decoded_audio_size(), 0u);
@@ -244,19 +276,10 @@ class AudioDecoderTest
 
     ChannelLayout expected_layout = params_.target_channel_layout;
     if (expected_layout == CHANNEL_LAYOUT_NONE) {
-      expected_layout = (params_.channel_layout == CHANNEL_LAYOUT_DISCRETE)
-                            ? CHANNEL_LAYOUT_7_1_4
-                            : params_.channel_layout;
+      expected_layout = params_.channel_layout;
     }
 
-    if (expected_layout == CHANNEL_LAYOUT_7_1_4 &&
-        !base::FeatureList::IsEnabled(kEnableHighChannelLayouts)) {
-      expected_layout = CHANNEL_LAYOUT_DISCRETE;
-    }
-
-    int expected_channels = (expected_layout == CHANNEL_LAYOUT_DISCRETE)
-                                ? kIamfDiscreteChannelCount
-                                : ChannelLayoutToChannelCount(expected_layout);
+    int expected_channels = ChannelLayoutToChannelCount(expected_layout);
 
     EXPECT_EQ(expected_layout, buffer->channel_layout());
     EXPECT_EQ(expected_channels, buffer->channel_count());
@@ -284,7 +307,7 @@ class AudioDecoderTest
 
   void SetReinitializeParams();
 
-  // Initializes the AudioFileReader from the `filename_` property.
+  // Initializes the AudioFileReader from `params_.filename`.
   void InitializeReader() {
     // Load the test data file.
     data_ = ReadTestDataFile(params_.filename);
@@ -294,15 +317,12 @@ class AudioDecoderTest
   }
 
   void Initialize() {
-    filename_ = params_.filename;
     InitializeReader();
 
     // Load the first packet and check its timestamp.
     auto packet = ScopedAVPacket::Allocate();
     ASSERT_TRUE(reader_->ReadPacketForTesting(packet.get()));
     EXPECT_EQ(params_.first_packet_pts, packet->pts);
-    start_timestamp_ = ConvertFromTimeBase(
-        reader_->GetAVStreamForTesting()->time_base, packet->pts);
 
     // Reset the reader back to the beginning.
     InitializeReader();
@@ -318,7 +338,7 @@ class AudioDecoderTest
     // streams we need to extract it with a separate procedure.
     if ((decoder_type_ == AudioDecoderType::kMediaCodec ||
          decoder_type_ == AudioDecoderType::kMediaFoundation) &&
-        params_.codec == AudioCodec::kAAC && config.extra_data().empty()) {
+        codec() == AudioCodec::kAAC && config.extra_data().empty()) {
       const auto header = ADTSStreamParser::ParseHeader(AVPacketData(*packet));
       ASSERT_TRUE(header.has_value());
       config.Initialize(AudioCodec::kAAC, kSampleFormatS16,
@@ -333,9 +353,7 @@ class AudioDecoderTest
 
     if (IsIamfTest()) {
       ASSERT_FALSE(params_.extra_data.empty());
-      int channels = (params_.channel_layout == CHANNEL_LAYOUT_DISCRETE)
-                         ? kIamfDiscreteChannelCount
-                         : ChannelLayoutToChannelCount(params_.channel_layout);
+      int channels = ChannelLayoutToChannelCount(params_.channel_layout);
       std::vector<uint8_t> extra_data(params_.extra_data.begin(),
                                       params_.extra_data.end());
       config.Initialize(AudioCodec::kIAMF, kSampleFormatS32,
@@ -343,16 +361,8 @@ class AudioDecoderTest
                         params_.samples_per_second, extra_data,
                         EncryptionScheme::kUnencrypted, base::TimeDelta(), 0);
       if (params_.target_channel_layout != CHANNEL_LAYOUT_NONE) {
-        ChannelLayoutConfig target_config;
-        if (params_.target_channel_layout == CHANNEL_LAYOUT_7_1_4 &&
-            !base::FeatureList::IsEnabled(kEnableHighChannelLayouts)) {
-          target_config = ChannelLayoutConfig(CHANNEL_LAYOUT_DISCRETE,
-                                              kIamfDiscreteChannelCount);
-        } else {
-          target_config =
-              ChannelLayoutConfig::FromLayout(params_.target_channel_layout);
-        }
-        config.set_target_output_channel_layout(target_config);
+        config.set_target_output_channel_layout(
+            ChannelLayoutConfig::FromLayout(params_.target_channel_layout));
       }
     }
 
@@ -381,9 +391,11 @@ class AudioDecoderTest
     base::RunLoop().RunUntilIdle();
   }
 
-  void Decode() {
+  bool ReadAndDecodeNextPacket() {
     auto packet = ScopedAVPacket::Allocate();
-    ASSERT_TRUE(reader_->ReadPacketForTesting(packet.get()));
+    if (!reader_->ReadPacketForTesting(packet.get())) {
+      return false;
+    }
 
     scoped_refptr<DecoderBuffer> buffer =
         DecoderBuffer::CopyFrom(AVPacketData(*packet));
@@ -405,6 +417,24 @@ class AudioDecoderTest
     // DecodeBuffer() shouldn't need the original packet since it uses the copy.
     av_packet_unref(packet.get());
     DecodeBuffer(std::move(buffer));
+    return true;
+  }
+
+  void Decode() { ASSERT_TRUE(ReadAndDecodeNextPacket()); }
+
+  // Decodes all remaining packets from reader_ until EOF and sends EOS.
+  void DecodeAllPackets() {
+    while (ReadAndDecodeNextPacket()) {
+    }
+    SendEndOfStream();
+  }
+
+  int GetTotalDecodedFrames() const {
+    int total_frames = 0;
+    for (const auto& buffer : decoded_audio_) {
+      total_frames += buffer->frame_count();
+    }
+    return total_frames;
   }
 
   void ResetDecoder() {
@@ -476,21 +506,17 @@ class AudioDecoderTest
 
     const DecodedBufferExpectations& sample_info = params_.expectations[i];
 
-    // Accept either set of timestamp/duration values if both exist.
+    const DecodedBufferExpectations* matched_info = &sample_info;
     if (params_.alt_expectations.has_value()) {
       const DecodedBufferExpectations& alt_info =
           (*params_.alt_expectations)[i];
-      EXPECT_TRUE(buffer->timestamp().InMicroseconds() ==
-                      sample_info.timestamp ||
-                  buffer->timestamp().InMicroseconds() == alt_info.timestamp)
-          << "Timestamp: " << buffer->timestamp().InMicroseconds()
-          << " expected: " << sample_info.timestamp
-          << " or: " << alt_info.timestamp;
-      EXPECT_TRUE(buffer->duration().InMicroseconds() == sample_info.duration ||
-                  buffer->duration().InMicroseconds() == alt_info.duration)
-          << "Duration: " << buffer->duration().InMicroseconds()
-          << " expected: " << sample_info.duration
-          << " or: " << alt_info.duration;
+      if (buffer->timestamp().InMicroseconds() == alt_info.timestamp &&
+          buffer->duration().InMicroseconds() == alt_info.duration) {
+        matched_info = &alt_info;
+      } else {
+        EXPECT_EQ(sample_info.timestamp, buffer->timestamp().InMicroseconds());
+        EXPECT_EQ(sample_info.duration, buffer->duration().InMicroseconds());
+      }
     } else {
       EXPECT_EQ(sample_info.timestamp, buffer->timestamp().InMicroseconds());
       EXPECT_EQ(sample_info.duration, buffer->duration().InMicroseconds());
@@ -502,11 +528,11 @@ class AudioDecoderTest
     buffer->ReadFrames(buffer->frame_count(), 0, 0, output.get());
 
     // Generate a lossy hash of the audio used for comparison across platforms.
-    if (sample_info.hash) {
+    if (matched_info->hash) {
       AudioHash audio_hash;
       audio_hash.Update(output.get(), output->frames());
-      EXPECT_TRUE(audio_hash.IsEquivalent(sample_info.hash, 0.03))
-          << "Audio hashes differ. Expected: " << sample_info.hash
+      EXPECT_TRUE(audio_hash.IsEquivalent(matched_info->hash, 0.03))
+          << "Audio hashes differ. Expected: " << matched_info->hash
           << " Actual: " << audio_hash.ToString();
     }
 
@@ -522,22 +548,24 @@ class AudioDecoderTest
   }
 
   size_t decoded_audio_size() const { return decoded_audio_.size(); }
-  base::TimeDelta start_timestamp() const { return start_timestamp_; }
   const DecoderStatus& last_decode_status() const {
     return last_decode_status_;
   }
-  base::test::ScopedFeatureList scoped_feature_list_;
 
  protected:
+  AudioCodec codec() const { return params_.codec; }
+  AudioDecoderType decoder_type() const { return decoder_type_; }
+
   std::unique_ptr<AudioFileReader> reader_;
   std::unique_ptr<AudioDecoder> decoder_;
   base::circular_deque<scoped_refptr<AudioBuffer>> decoded_audio_;
 
  private:
+  base::test::ScopedFeatureList scoped_feature_list_;
   const AudioDecoderType decoder_type_;
 
   // Current TestParams used to initialize the test and decoder. The initial
-  // valie is std::get<1>(GetParam()). Could be overridden by set_param() so
+  // value is std::get<1>(GetParam()). Could be overridden by set_param() so
   // that the decoder can be reinitialized with different parameters.
   TestParams params_;
 
@@ -550,13 +578,10 @@ class AudioDecoderTest
 
   NullMediaLog media_log_;
   scoped_refptr<DecoderBuffer> data_;
-  const char* filename_ = nullptr;
   std::unique_ptr<InMemoryUrlProtocol> protocol_;
   bool pending_decode_ = false;
   bool pending_reset_ = false;
   DecoderStatus last_decode_status_ = DecoderStatus::Codes::kFailed;
-
-  base::TimeDelta start_timestamp_;
 };
 
 constexpr DataExpectations kBearOpusExpectations = {{
@@ -699,7 +724,34 @@ constexpr DataExpectations kSfxFlacExpectations = {{
     {208979, 79433, "2.84,2.70,3.23,4.06,4.59,4.44,"},
 }};
 
-constexpr TestParams kFFmpegTestParams[] = {
+constexpr DataExpectations kBearFlac192kHzExpectations = {
+    {{0, 85333, "-0.30,-0.76,0.01,0.52,2.09,0.90,"},
+     {85333, 85333, "-3.54,-1.84,-3.22,-0.56,-1.13,-0.17,"},
+     {170666, 85333, "0.79,-0.39,1.11,0.89,3.22,1.28,"}}};
+
+constexpr DataExpectations kSfxVorbisSymphoniaExpectations = {{
+    {0, 13061, nullptr},
+    {13061, 23219, nullptr},
+    {36281, 23219, nullptr},
+}};
+
+constexpr DataExpectations kBearVorbisSymphoniaExpectations = {{
+    {-2902, 2902, nullptr},
+    {0, 13061, nullptr},
+    {13061, 23219, nullptr},
+}};
+
+constexpr TestParams kFlacMonoParams = {
+    AudioCodec::kFLAC,  "sfx-flac.mp4", kSfxFlacExpectations, 0, 44100,
+    CHANNEL_LAYOUT_MONO};
+constexpr TestParams kFlacStereoParams = {AudioCodec::kFLAC,
+                                          "bear-flac-192kHz.mp4",
+                                          kBearFlac192kHzExpectations,
+                                          0,
+                                          192000,
+                                          CHANNEL_LAYOUT_STEREO};
+
+constexpr TestParams kCommonTestParams[] = {
     {AudioCodec::kMP3,
      "sfx.mp3",
      {{
@@ -709,7 +761,13 @@ constexpr TestParams kFFmpegTestParams[] = {
      }},
      0,
      44100,
-     CHANNEL_LAYOUT_MONO},
+     CHANNEL_LAYOUT_MONO,
+     AudioCodecProfile::kUnknown,
+     DataExpectations{{
+         {0, 26122, nullptr},
+         {26122, 26122, nullptr},
+         {52244, 26122, nullptr},
+     }}},
 #if BUILDFLAG(USE_PROPRIETARY_CODECS)
     {AudioCodec::kAAC,
      "sfx.adts",
@@ -722,10 +780,10 @@ constexpr TestParams kFFmpegTestParams[] = {
      44100,
      CHANNEL_LAYOUT_MONO},
 #endif
-    {AudioCodec::kFLAC, "sfx-flac.mp4", kSfxFlacExpectations, 0, 44100,
-     CHANNEL_LAYOUT_MONO},
+    kFlacMonoParams,
     {AudioCodec::kFLAC, "sfx.flac", kSfxFlacExpectations, 0, 44100,
      CHANNEL_LAYOUT_MONO},
+    kFlacStereoParams,
     {AudioCodec::kPCM,
      "sfx_f32le.wav",
      {{
@@ -753,40 +811,25 @@ constexpr TestParams kFFmpegTestParams[] = {
          {13061, 23219, "-2.79,-2.42,-1.06,0.33,0.93,-0.64,"},
          {36281, 23219, "-1.19,-0.80,0.57,1.97,2.08,0.51,"},
      }},
-     0,
+     -128,
      44100,
-     CHANNEL_LAYOUT_MONO},
-    // Note: bear.ogv is incorrectly muxed such that valid samples are given
-    // negative timestamps, this marks them for discard per the ogg vorbis spec.
+     CHANNEL_LAYOUT_MONO,
+     AudioCodecProfile::kUnknown,
+     kSfxVorbisSymphoniaExpectations},
     {AudioCodec::kVorbis,
      "bear.ogv",
      {{
-         {0, 2902, "-1.08,0.61,0.81,0.43,-0.60,-1.06,"},
-         {2902, 23219, "-1.44,-1.27,0.18,1.37,1.95,0.13,"},
-         {26122, 23219, "-1.80,-1.41,-0.13,1.30,1.65,0.01,"},
+         {0, 13061, "-2.09,-0.21,1.34,2.09,0.76,-0.95,"},
+         {13061, 23219, "-1.44,-1.27,0.18,1.37,1.95,0.13,"},
+         {36281, 23219, "-1.80,-1.41,-0.13,1.30,1.65,0.01,"},
      }},
-     -704,
+     -256,
      44100,
-     CHANNEL_LAYOUT_STEREO},
+     CHANNEL_LAYOUT_STEREO,
+     AudioCodecProfile::kUnknown,
+     kBearVorbisSymphoniaExpectations},
     kSfxOpusParams,
-    kBearOpusParams,
-};
-
-#if BUILDFLAG(ENABLE_SYMPHONIA)
-constexpr DataExpectations kBearFlac192kHzExpectations = {
-    {{0, 85333, "-0.30,-0.76,0.01,0.52,2.09,0.90,"},
-     {85333, 85333, "-3.54,-1.84,-3.22,-0.56,-1.13,-0.17,"},
-     {170666, 85333, "0.79,-0.39,1.11,0.89,3.22,1.28,"}}};
-
-// Currently, Symphonia is only enabled for FLAC audio.
-constexpr TestParams kSymphoniaTestParams[] = {
-    {AudioCodec::kFLAC, "sfx-flac.mp4", kSfxFlacExpectations, 0, 44100,
-     CHANNEL_LAYOUT_MONO},
-    {AudioCodec::kFLAC, "sfx.flac", kSfxFlacExpectations, 0, 44100,
-     CHANNEL_LAYOUT_MONO},
-    {AudioCodec::kFLAC, "bear-flac-192kHz.mp4", kBearFlac192kHzExpectations, 0,
-     192000, CHANNEL_LAYOUT_STEREO}};
-#endif
+    kBearOpusParams};
 
 #if BUILDFLAG(ENABLE_IAMF_TOOLS)
 constexpr DataExpectations kIamfExpectations = {{
@@ -795,39 +838,39 @@ constexpr DataExpectations kIamfExpectations = {{
     {40000, 20000, nullptr}   // Timestamp 40ms, Duration 20ms
 }};
 
-static const uint8_t kIamf714ExtraData[] = {
-    0xf8, 0x06, 0x69, 0x61, 0x6d, 0x66, 0x00, 0x00, 0x00, 0x14, 0x00, 0x4f,
-    0x70, 0x75, 0x73, 0xc0, 0x07, 0xff, 0xfc, 0x01, 0x02, 0x01, 0x38, 0x00,
-    0x00, 0xbb, 0x80, 0x00, 0x00, 0x00, 0x08, 0x1c, 0x01, 0x00, 0x00, 0x07,
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x01, 0x01, 0x00, 0x80, 0xf7,
-    0x02, 0x00, 0xc0, 0x07, 0xc0, 0x07, 0x00, 0x00, 0x20, 0x70, 0x07, 0x05,
-    0x10, 0x41, 0x03, 0x01, 0x65, 0x6e, 0x2d, 0x75, 0x73, 0x00, 0x64, 0x65,
-    0x66, 0x61, 0x75, 0x6c, 0x74, 0x5f, 0x6d, 0x69, 0x78, 0x5f, 0x70, 0x72,
-    0x65, 0x73, 0x65, 0x6e, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x00, 0x01,
-    0x01, 0x01, 0x37, 0x2e, 0x31, 0x2e, 0x34, 0x00, 0x40, 0x00, 0x65, 0x80,
-    0xf7, 0x02, 0x80, 0x00, 0x00, 0x64, 0x80, 0xf7, 0x02, 0x80, 0x00, 0x00,
-    0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00};
+constexpr auto kIamf714ExtraData = std::to_array<uint8_t>(
+    {0xf8, 0x06, 0x69, 0x61, 0x6d, 0x66, 0x00, 0x00, 0x00, 0x14, 0x00, 0x4f,
+     0x70, 0x75, 0x73, 0xc0, 0x07, 0xff, 0xfc, 0x01, 0x02, 0x01, 0x38, 0x00,
+     0x00, 0xbb, 0x80, 0x00, 0x00, 0x00, 0x08, 0x1c, 0x01, 0x00, 0x00, 0x07,
+     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x01, 0x01, 0x00, 0x80, 0xf7,
+     0x02, 0x00, 0xc0, 0x07, 0xc0, 0x07, 0x00, 0x00, 0x20, 0x70, 0x07, 0x05,
+     0x10, 0x41, 0x03, 0x01, 0x65, 0x6e, 0x2d, 0x75, 0x73, 0x00, 0x64, 0x65,
+     0x66, 0x61, 0x75, 0x6c, 0x74, 0x5f, 0x6d, 0x69, 0x78, 0x5f, 0x70, 0x72,
+     0x65, 0x73, 0x65, 0x6e, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x00, 0x01,
+     0x01, 0x01, 0x37, 0x2e, 0x31, 0x2e, 0x34, 0x00, 0x40, 0x00, 0x65, 0x80,
+     0xf7, 0x02, 0x80, 0x00, 0x00, 0x64, 0x80, 0xf7, 0x02, 0x80, 0x00, 0x00,
+     0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00});
 
-static const uint8_t kIamfStereoExtraData[] = {
-    0xf8, 0x06, 0x69, 0x61, 0x6d, 0x66, 0x00, 0x00, 0x00, 0x14, 0x00,
-    0x4f, 0x70, 0x75, 0x73, 0xc0, 0x07, 0xff, 0xfc, 0x01, 0x02, 0x01,
-    0x38, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x00, 0x08, 0x0a, 0x01,
-    0x00, 0x00, 0x01, 0x00, 0x00, 0x20, 0x10, 0x01, 0x01, 0x10, 0x42,
-    0x03, 0x01, 0x65, 0x6e, 0x2d, 0x75, 0x73, 0x00, 0x64, 0x65, 0x66,
-    0x61, 0x75, 0x6c, 0x74, 0x5f, 0x6d, 0x69, 0x78, 0x5f, 0x70, 0x72,
-    0x65, 0x73, 0x65, 0x6e, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x00,
-    0x01, 0x01, 0x01, 0x73, 0x74, 0x65, 0x72, 0x65, 0x6f, 0x00, 0x00,
-    0x00, 0x65, 0x80, 0xf7, 0x02, 0x80, 0x00, 0x00, 0x64, 0x80, 0xf7,
-    0x02, 0x80, 0x00, 0x00, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00};
+constexpr auto kIamfStereoExtraData = std::to_array<uint8_t>(
+    {0xf8, 0x06, 0x69, 0x61, 0x6d, 0x66, 0x00, 0x00, 0x00, 0x14, 0x00,
+     0x4f, 0x70, 0x75, 0x73, 0xc0, 0x07, 0xff, 0xfc, 0x01, 0x02, 0x01,
+     0x38, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x00, 0x08, 0x0a, 0x01,
+     0x00, 0x00, 0x01, 0x00, 0x00, 0x20, 0x10, 0x01, 0x01, 0x10, 0x42,
+     0x03, 0x01, 0x65, 0x6e, 0x2d, 0x75, 0x73, 0x00, 0x64, 0x65, 0x66,
+     0x61, 0x75, 0x6c, 0x74, 0x5f, 0x6d, 0x69, 0x78, 0x5f, 0x70, 0x72,
+     0x65, 0x73, 0x65, 0x6e, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x00,
+     0x01, 0x01, 0x01, 0x73, 0x74, 0x65, 0x72, 0x65, 0x6f, 0x00, 0x00,
+     0x00, 0x65, 0x80, 0xf7, 0x02, 0x80, 0x00, 0x00, 0x64, 0x80, 0xf7,
+     0x02, 0x80, 0x00, 0x00, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00});
 
 // Only IAMF Audio Streams can be decoded by this decoder.
 constexpr TestParams kIamfTestParams[] = {
     {AudioCodec::kIAMF, "iamf_alternating_sine_waves_714.mp4",
-     kIamfExpectations, 0, 48000, CHANNEL_LAYOUT_DISCRETE,
+     kIamfExpectations, 0, 48000, CHANNEL_LAYOUT_7_1_4,
      AudioCodecProfile::kUnknown, std::nullopt, kIamf714ExtraData,
      CHANNEL_LAYOUT_NONE},
     {AudioCodec::kIAMF, "iamf_alternating_sine_waves_714.mp4",
-     kIamfExpectations, 0, 48000, CHANNEL_LAYOUT_DISCRETE,
+     kIamfExpectations, 0, 48000, CHANNEL_LAYOUT_7_1_4,
      AudioCodecProfile::kUnknown, std::nullopt, kIamf714ExtraData,
      CHANNEL_LAYOUT_STEREO},
     {AudioCodec::kIAMF, "iamf_alternating_sine_waves_stereo.mp4",
@@ -856,12 +899,12 @@ void AudioDecoderTest::SetReinitializeParams() {
 #endif
 
 #if BUILDFLAG(ENABLE_SYMPHONIA)
-  // Currently, Symphonia only supports FLAC audio, so we can't use the Opus
+  // Currently, Symphonia does not support Opus audio, so we can't use the Opus
   // params for reinitialization. Modify the channel layout instead.
   if (decoder_type_ == AudioDecoderType::kSymphonia) {
-    set_params(params_.channel_layout == kSymphoniaTestParams[0].channel_layout
-                   ? kSymphoniaTestParams[2]
-                   : kSymphoniaTestParams[0]);
+    set_params(params_.channel_layout == kFlacMonoParams.channel_layout
+                   ? kFlacStereoParams
+                   : kFlacMonoParams);
     return;
   }
 #endif
@@ -944,14 +987,390 @@ TEST_P(AudioDecoderTest, ProduceAudioSamples) {
   }
 }
 
-TEST_P(AudioDecoderTest, VerifyIamfOutputLayout) {
-  if (!IsIamfTest()) {
-    GTEST_SKIP() << "Only for IAMF";
-  }
+#if BUILDFLAG(ENABLE_IAMF_TOOLS)
+class IamfDecodingTest : public AudioDecoderTest {};
+
+TEST_P(IamfDecodingTest, VerifyOutputLayout) {
   ASSERT_NO_FATAL_FAILURE(Initialize());
   ASSERT_NO_FATAL_FAILURE(Decode());
   EXPECT_TRUE(last_decode_status().is_ok());
   VerifyIamfOutputLayout();
+}
+#endif
+
+class OpusDecodingTest : public AudioDecoderTest {};
+
+// Verifies that disabling decoder delay discard (disable_discard_decoder_delay)
+// causes the decoder to output all decoded samples (including the initial
+// codec delay / pre-skip samples) rather than discarding them.
+TEST_P(OpusDecodingTest, DisableDiscardDecoderDelay) {
+  // 1. Decode the entire file with default discard_decoder_delay enabled.
+  ASSERT_NO_FATAL_FAILURE(Initialize());
+  DecodeAllPackets();
+  const int total_frames_default = GetTotalDecodedFrames();
+
+  // 2. Re-initialize the decoder with disable_discard_decoder_delay().
+  ResetReader();
+  decoded_audio_.clear();
+
+  AudioDecoderConfig config;
+  ASSERT_TRUE(AVCodecContextToAudioDecoderConfig(
+      reader_->codec_context_for_testing(), EncryptionScheme::kUnencrypted,
+      &config));
+  config.disable_discard_decoder_delay();
+  EXPECT_FALSE(config.should_discard_decoder_delay());
+
+  InitializeDecoder(config);
+  DecodeAllPackets();
+  const int total_frames_disabled_discard = GetTotalDecodedFrames();
+
+  // 3. Verify that disabling delay discard outputs extra samples corresponding
+  // to the Opus header skip_samples (312 samples for sfx-opus and bear-opus).
+  EXPECT_GT(total_frames_disabled_discard, total_frames_default);
+  EXPECT_EQ(total_frames_disabled_discard - total_frames_default, 312);
+}
+
+// Verifies that configuring with a non-48 kHz sample rate (such as 44100 Hz
+// from WebCodecs) decodes successfully and outputs 48000 Hz buffers in both
+// OpusAudioDecoder and FFmpegAudioDecoder.
+TEST_P(OpusDecodingTest, Non48kSampleRate) {
+  ASSERT_NO_FATAL_FAILURE(Initialize());
+
+  // 1. Decode with default config (48000 Hz) to record baseline decoded audio.
+  DecodeAllPackets();
+  const int total_frames_default = GetTotalDecodedFrames();
+  EXPECT_GT(total_frames_default, 0);
+
+  // 2. Re-initialize with 44100 Hz config.
+  ResetReader();
+  decoded_audio_.clear();
+
+  AudioDecoderConfig config;
+  ASSERT_TRUE(AVCodecContextToAudioDecoderConfig(
+      reader_->codec_context_for_testing(), EncryptionScheme::kUnencrypted,
+      &config));
+  config.Initialize(config.codec(), config.sample_format(),
+                    config.channel_layout_config(), 44100, config.extra_data(),
+                    config.encryption_scheme(), config.seek_preroll(),
+                    config.codec_delay());
+
+  InitializeDecoder(config);
+  DecodeAllPackets();
+  EXPECT_EQ(GetTotalDecodedFrames(), total_frames_default);
+  for (const auto& buffer : decoded_audio_) {
+    EXPECT_EQ(buffer->sample_rate(), 48000);
+  }
+}
+
+// Verifies that configuring with empty extra_data (as permitted by WebCodecs
+// for 1 or 2 channels) decodes successfully in both OpusAudioDecoder and
+// FFmpegAudioDecoder.
+TEST_P(OpusDecodingTest, EmptyExtraData) {
+  ASSERT_NO_FATAL_FAILURE(Initialize());
+
+  // 1. Decode with default config to record baseline decoded audio.
+  DecodeAllPackets();
+  const int total_frames_default = GetTotalDecodedFrames();
+  EXPECT_GT(total_frames_default, 0);
+
+  // 2. Re-initialize with empty extra_data.
+  ResetReader();
+  decoded_audio_.clear();
+
+  AudioDecoderConfig config;
+  ASSERT_TRUE(AVCodecContextToAudioDecoderConfig(
+      reader_->codec_context_for_testing(), EncryptionScheme::kUnencrypted,
+      &config));
+  config.Initialize(config.codec(), config.sample_format(),
+                    config.channel_layout_config(), config.samples_per_second(),
+                    /*extra_data=*/{}, config.encryption_scheme(),
+                    config.seek_preroll(), 0);
+
+  InitializeDecoder(config);
+  DecodeAllPackets();
+  EXPECT_GT(GetTotalDecodedFrames(), 0);
+  for (const auto& buffer : decoded_audio_) {
+    EXPECT_EQ(buffer->sample_rate(), 48000);
+    EXPECT_EQ(buffer->channel_count(), config.channels());
+  }
+}
+
+TEST_P(OpusDecodingTest, MultichannelVorbis) {
+  struct MultichannelTestCase {
+    ChannelLayout layout;
+    int channels;
+    uint8_t streams;
+    uint8_t coupled;
+    std::vector<uint8_t> stream_map;
+  };
+
+  const MultichannelTestCase kTestCases[] = {
+      // 3 channels: FL, FR, FC (Vorbis mapping: 2 streams, 1 coupled)
+      {CHANNEL_LAYOUT_SURROUND, 3, 2, 1, {0, 2, 1}},
+      // 4 channels: FL, FR, BL, BR (Vorbis mapping: 2 streams, 2 coupled)
+      {CHANNEL_LAYOUT_QUAD, 4, 2, 2, {0, 1, 2, 3}},
+      // 5 channels: FL, FR, FC, BL, BR (Vorbis mapping: 3 streams, 2 coupled)
+      {CHANNEL_LAYOUT_5_0_BACK, 5, 3, 2, {0, 4, 1, 2, 3}},
+      // 6 channels: 5.1 Back (Vorbis mapping: 4 streams, 2 coupled)
+      {CHANNEL_LAYOUT_5_1_BACK, 6, 4, 2, {0, 4, 1, 2, 3, 5}},
+      // 7 channels: 6.1 (Vorbis mapping: 5 streams, 2 coupled)
+      {CHANNEL_LAYOUT_6_1, 7, 5, 2, {0, 4, 1, 2, 3, 5, 6}},
+      // 8 channels: 7.1 (Vorbis mapping: 6 streams, 2 coupled)
+      {CHANNEL_LAYOUT_7_1, 8, 6, 2, {0, 6, 1, 2, 3, 4, 5, 7}},
+  };
+
+  for (const auto& [layout, channels, streams, coupled, stream_map] :
+       kTestCases) {
+    SCOPED_TRACE(base::StringPrintf("Channels: %d, Layout: %s", channels,
+                                    ChannelLayoutToString(layout)));
+
+    std::vector<uint8_t> extra_data = {
+        'O',
+        'p',
+        'u',
+        's',
+        'H',
+        'e',
+        'a',
+        'd',                             // Magic
+        1,                               // Version
+        static_cast<uint8_t>(channels),  // Channels
+        0x38,
+        0x01,  // Skip samples = 312
+        0x80,
+        0xBB,
+        0x00,
+        0x00,  // Sample rate = 48000
+        0x00,
+        0x00,  // Gain = 0
+        1,     // Mapping family = 1 (Vorbis)
+        streams,
+        coupled,
+    };
+    base::Extend(extra_data, stream_map);
+
+    AudioDecoderConfig config;
+    config.Initialize(AudioCodec::kOpus, kSampleFormatF32,
+                      ChannelLayoutConfig(layout, channels), 48000, extra_data,
+                      EncryptionScheme::kUnencrypted, base::TimeDelta(), 312);
+
+    InitializeDecoderWithResult(config, true);
+  }
+}
+
+TEST_P(OpusDecodingTest, MultichannelAmbisonicsAndDiscrete) {
+  struct NonVorbisTestCase {
+    uint8_t family;
+    int channels;
+    uint8_t streams;
+    uint8_t coupled;
+    std::vector<uint8_t> stream_map;
+  };
+
+  const NonVorbisTestCase kTestCases[] = {
+      // Family 2: Ambisonics (4 channels, first order)
+      {2, 4, 4, 0, {0, 1, 2, 3}},
+      // Family 255: Discrete / custom (4 channels)
+      {255, 4, 4, 0, {0, 1, 2, 3}},
+      // Family 255: Discrete / custom (6 channels)
+      {255, 6, 6, 0, {0, 1, 2, 3, 4, 5}},
+  };
+
+  for (const auto& [family, channels, streams, coupled, stream_map] :
+       kTestCases) {
+    SCOPED_TRACE(
+        base::StringPrintf("Family: %d, Channels: %d", family, channels));
+
+    std::vector<uint8_t> extra_data = {
+        'O',
+        'p',
+        'u',
+        's',
+        'H',
+        'e',
+        'a',
+        'd',                             // Magic
+        1,                               // Version
+        static_cast<uint8_t>(channels),  // Channels
+        0x38,
+        0x01,  // Skip samples = 312
+        0x80,
+        0xBB,
+        0x00,
+        0x00,  // Sample rate = 48000
+        0x00,
+        0x00,  // Gain = 0
+        family,
+        streams,
+        coupled,
+    };
+    base::Extend(extra_data, stream_map);
+
+    AudioDecoderConfig config;
+    config.Initialize(AudioCodec::kOpus, kSampleFormatF32,
+                      ChannelLayoutConfig(CHANNEL_LAYOUT_DISCRETE, channels),
+                      48000, extra_data, EncryptionScheme::kUnencrypted,
+                      base::TimeDelta(), 312);
+
+    InitializeDecoderWithResult(config, true);
+  }
+}
+
+class OpusAudioDecoderTest : public AudioDecoderTest {};
+
+TEST_P(OpusAudioDecoderTest, MismatchedExtraDataChannels) {
+  ASSERT_NO_FATAL_FAILURE(Initialize());
+
+  // Construct Opus extradata for 2 channels with Vorbis mapping family 1.
+  constexpr auto kExtraDataVorbis2ch = std::to_array<uint8_t>({
+      'O',  'p',  'u',  's',  'H', 'e', 'a', 'd',  // Magic
+      1,                                           // Version
+      2,                                           // Channels = 2
+      0x38, 0x01,                                  // Skip samples = 312
+      0x80, 0xBB, 0x00, 0x00,                      // Sample rate = 48000
+      0x00, 0x00,                                  // Gain = 0
+      1,       // Channel mapping family = 1 (Vorbis)
+      1,       // Streams = 1
+      1,       // Coupled = 1
+      0,    1  // Stream map (2 bytes)
+  });
+
+  AudioDecoderConfig config;
+  config.Initialize(AudioCodec::kOpus, kSampleFormatF32,
+                    ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_5_1>(),
+                    48000,
+                    std::vector<uint8_t>(kExtraDataVorbis2ch.begin(),
+                                         kExtraDataVorbis2ch.end()),
+                    EncryptionScheme::kUnencrypted, base::TimeDelta(), 312);
+
+  InitializeDecoderWithResult(config, false);
+}
+
+TEST_P(OpusAudioDecoderTest, InconsistentChannelMappingSucceeds) {
+  // 6 channels, but streams=3, coupled=2 (3 + 2 = 5 != 6).
+  // FFmpeg and libopus allow it with a warning if stream_map references valid
+  // streams.
+  constexpr auto kExtraDataInconsistent = std::to_array<uint8_t>({
+      'O',  'p',  'u',  's',  'H', 'e', 'a', 'd',  // Magic
+      1,                                           // Version
+      6,                                           // Channels = 6
+      0x38, 0x01,                                  // Skip samples = 312
+      0x80, 0xBB, 0x00, 0x00,                      // Sample rate = 48000
+      0x00, 0x00,                                  // Gain = 0
+      1,                                           // Mapping family = 1
+      3,                                           // Streams = 3
+      2,                                           // Coupled = 2
+      0,    4,    1,    2,    3,   4               // Stream map (6 bytes)
+  });
+
+  AudioDecoderConfig config;
+  config.Initialize(AudioCodec::kOpus, kSampleFormatF32,
+                    ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_5_1_BACK>(),
+                    48000,
+                    std::vector<uint8_t>(kExtraDataInconsistent.begin(),
+                                         kExtraDataInconsistent.end()),
+                    EncryptionScheme::kUnencrypted, base::TimeDelta(), 312);
+
+  InitializeDecoderWithResult(config, true);
+}
+
+TEST_P(OpusAudioDecoderTest, InvalidExtraDataHeaderFails) {
+  ASSERT_NO_FATAL_FAILURE(Initialize());
+
+  // 1. Truncated extra data (< 19 bytes header).
+  AudioDecoderConfig config;
+  config.Initialize(AudioCodec::kOpus, kSampleFormatF32,
+                    ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_STEREO>(),
+                    48000, {0x00, 0x01, 0x02}, EncryptionScheme::kUnencrypted,
+                    base::TimeDelta(), 0);
+  InitializeDecoderWithResult(config, false);
+
+  // 2. Unsupported channel mapping family (e.g. 42).
+  constexpr auto kBadMapping = std::to_array<uint8_t>({
+      'O', 'p', 'u', 's', 'H', 'e', 'a', 'd',  // Magic
+      1,                                       // Version
+      2,                                       // Channels = 2
+      0x38, 0x01,                              // Skip samples = 312
+      0x80, 0xBB, 0x00, 0x00,                  // Sample rate = 48000
+      0x00, 0x00,                              // Gain = 0
+      42                                       // Invalid mapping family
+  });
+  config.Initialize(
+      AudioCodec::kOpus, kSampleFormatF32,
+      ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_STEREO>(), 48000,
+      std::vector<uint8_t>(kBadMapping.begin(), kBadMapping.end()),
+      EncryptionScheme::kUnencrypted, base::TimeDelta(), 0);
+  InitializeDecoderWithResult(config, false);
+}
+
+TEST(OpusAudioDecoderStandaloneTest, VorbisChannelMappingVerification) {
+  // RFC 7845 Section 5.1.1.2 defines the Vorbis channel order:
+  // 1 channel: mono (FC)
+  // 2 channels: stereo (FL, FR)
+  // 3 channels: 3.0 (FL, FC, FR)
+  // 4 channels: quad (FL, FR, BL, BR)
+  // 5 channels: 5.0 (FL, FC, FR, BL, BR)
+  // 6 channels: 5.1 (FL, FC, FR, BL, BR, LFE)
+  // 7 channels: 6.1 (FL, FC, FR, SL, SR, BC, LFE)
+  // 8 channels: 7.1 (FL, FC, FR, SL, SR, BL, BR, LFE)
+  //
+  // Chromium's channel ordering (matching FFmpeg):
+  // 1 channel: FC
+  // 2 channels: FL, FR
+  // 3 channels: FL, FR, FC
+  // 4 channels: FL, FR, BL, BR
+  // 5 channels: FL, FR, FC, BL, BR
+  // 6 channels: FL, FR, FC, LFE, BL, BR
+  // 7 channels: FL, FR, FC, LFE, BC, SL, SR
+  // 8 channels: FL, FR, FC, LFE, BL, BR, SL, SR
+
+  struct MappingTestCase {
+    int channels;
+    // Standard stream map from RFC 7845 Table 2 (Vorbis header order).
+    std::vector<uint8_t> rfc7845_stream_map;
+    // Expected stream map translated into Chromium/FFmpeg output channel order.
+    std::vector<uint8_t> expected_chromium_map;
+  };
+
+  const MappingTestCase kTestCases[] = {
+      // 1ch: Vorbis [FC] -> Chromium [FC]
+      {1, {0}, {0}},
+      // 2ch: Vorbis [FL, FR] -> Chromium [FL, FR]
+      {2, {0, 1}, {0, 1}},
+      // 3ch: Vorbis [FL, FC, FR] -> Chromium [FL, FR, FC]
+      {3, {0, 2, 1}, {0, 1, 2}},
+      // 4ch: Vorbis [FL, FR, BL, BR] -> Chromium [FL, FR, BL, BR]
+      {4, {0, 1, 2, 3}, {0, 1, 2, 3}},
+      // 5ch: Vorbis [FL, FC, FR, BL, BR] -> Chromium [FL, FR, FC, BL, BR]
+      {5, {0, 4, 1, 2, 3}, {0, 1, 4, 2, 3}},
+      // 6ch (5.1): Vorbis [FL, FC, FR, BL, BR, LFE] -> Chromium [FL, FR, FC,
+      // LFE, BL, BR]
+      {6, {0, 4, 1, 2, 3, 5}, {0, 1, 4, 5, 2, 3}},
+      // 7ch (6.1): Vorbis [FL, FC, FR, SL, SR, BC, LFE] -> Chromium [FL, FR,
+      // FC, LFE, BC, SL, SR]
+      {7, {0, 4, 1, 2, 3, 5, 6}, {0, 1, 4, 6, 5, 2, 3}},
+      // 8ch (7.1): Vorbis [FL, FC, FR, SL, SR, BL, BR, LFE] -> Chromium [FL,
+      // FR, FC, LFE, BL, BR, SL, SR]
+      {8, {0, 6, 1, 2, 3, 4, 5, 7}, {0, 1, 6, 7, 4, 5, 2, 3}},
+  };
+
+  for (const auto& test_case : kTestCases) {
+    SCOPED_TRACE(base::StringPrintf("Channels: %d", test_case.channels));
+    ASSERT_EQ(test_case.rfc7845_stream_map.size(),
+              static_cast<size_t>(test_case.channels));
+    ASSERT_EQ(test_case.expected_chromium_map.size(),
+              static_cast<size_t>(test_case.channels));
+
+    const auto layout_offsets =
+        GetVorbisToChromiumChannelLayoutOffsets(test_case.channels);
+
+    std::vector<uint8_t> remapped(test_case.channels);
+    for (int ch = 0; ch < test_case.channels; ++ch) {
+      remapped[ch] = test_case.rfc7845_stream_map[layout_offsets[ch]];
+    }
+
+    EXPECT_EQ(remapped, test_case.expected_chromium_map);
+  }
 }
 
 TEST_P(AudioDecoderTest, Decode) {
@@ -963,7 +1382,7 @@ TEST_P(AudioDecoderTest, Decode) {
 TEST_P(AudioDecoderTest, MismatchedSubsampleBuffer) {
   ASSERT_NO_FATAL_FAILURE(Initialize());
   DecodeBuffer(CreateMismatchedBufferForTest());
-  EXPECT_TRUE(!last_decode_status().is_ok());
+  EXPECT_FALSE(last_decode_status().is_ok());
 }
 
 // The AudioDecoders do not support encrypted buffers since they were
@@ -971,7 +1390,7 @@ TEST_P(AudioDecoderTest, MismatchedSubsampleBuffer) {
 TEST_P(AudioDecoderTest, EncryptedBuffer) {
   ASSERT_NO_FATAL_FAILURE(Initialize());
   DecodeBuffer(CreateFakeEncryptedBuffer());
-  EXPECT_TRUE(!last_decode_status().is_ok());
+  EXPECT_FALSE(last_decode_status().is_ok());
 }
 
 TEST_P(AudioDecoderTest, DecodeEOSFirst) {
@@ -980,8 +1399,23 @@ TEST_P(AudioDecoderTest, DecodeEOSFirst) {
   EXPECT_TRUE(last_decode_status().is_ok());
 }
 
+TEST_P(AudioDecoderTest, DecodeEOSFirstThenResetAndDecode) {
+  ASSERT_NO_FATAL_FAILURE(Initialize());
+  SendEndOfStream();
+  EXPECT_TRUE(last_decode_status().is_ok());
+  ResetDecoder();
+  ASSERT_NO_FATAL_FAILURE(Decode());
+  EXPECT_TRUE(last_decode_status().is_ok());
+}
+
 TEST_P(AudioDecoderTest, Reset) {
   ASSERT_NO_FATAL_FAILURE(Initialize());
+  ResetDecoder();
+}
+
+TEST_P(AudioDecoderTest, MultipleResets) {
+  ASSERT_NO_FATAL_FAILURE(Initialize());
+  ResetDecoder();
   ResetDecoder();
 }
 
@@ -1058,23 +1492,39 @@ INSTANTIATE_TEST_SUITE_P(
 INSTANTIATE_TEST_SUITE_P(FFmpeg,
                          AudioDecoderTest,
                          Combine(Values(AudioDecoderType::kFFmpeg),
-                                 ValuesIn(kFFmpegTestParams)));
+                                 ValuesIn(kCommonTestParams)));
 
 INSTANTIATE_TEST_SUITE_P(Opus,
                          AudioDecoderTest,
                          Combine(Values(AudioDecoderType::kOpus),
                                  ValuesIn(kOpusTestParams)));
 
+INSTANTIATE_TEST_SUITE_P(OpusDecoding,
+                         OpusDecodingTest,
+                         Combine(Values(AudioDecoderType::kOpus,
+                                        AudioDecoderType::kFFmpeg),
+                                 ValuesIn(kOpusTestParams)));
+
+INSTANTIATE_TEST_SUITE_P(OpusOnly,
+                         OpusAudioDecoderTest,
+                         Combine(Values(AudioDecoderType::kOpus),
+                                 Values(kBearOpusParams)));
+
 #if BUILDFLAG(ENABLE_SYMPHONIA)
 INSTANTIATE_TEST_SUITE_P(Symphonia,
                          AudioDecoderTest,
                          Combine(Values(AudioDecoderType::kSymphonia),
-                                 ValuesIn(kSymphoniaTestParams)));
+                                 ValuesIn(kCommonTestParams)));
 #endif
 
 #if BUILDFLAG(ENABLE_IAMF_TOOLS)
 INSTANTIATE_TEST_SUITE_P(Iamf,
                          AudioDecoderTest,
+                         Combine(Values(AudioDecoderType::kIamf),
+                                 ValuesIn(kIamfTestParams)));
+
+INSTANTIATE_TEST_SUITE_P(IamfDecoding,
+                         IamfDecodingTest,
                          Combine(Values(AudioDecoderType::kIamf),
                                  ValuesIn(kIamfTestParams)));
 #endif

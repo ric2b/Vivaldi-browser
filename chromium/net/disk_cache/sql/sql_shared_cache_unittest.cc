@@ -15,21 +15,25 @@
 #include "base/run_loop.h"
 #include "base/task/thread_pool.h"
 #include "base/test/bind.h"
-#include "base/test/scoped_feature_list.h"
-#include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "net/base/features.h"
 #include "net/disk_cache/backend_cleanup_tracker.h"
+#include "net/disk_cache/sql/mock_shared_cache_client_remote.h"
 #include "net/disk_cache/sql/sql_persistent_store.h"
 #include "net/disk_cache/sql/sql_shared_cache_handle.h"
 #include "net/disk_cache/sql/sql_shared_cache_isolated_database.h"
+#include "net/disk_cache/sql/sql_shared_cache_manager.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_response_info.h"
+#include "net/test/test_with_task_environment.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace disk_cache {
 
 namespace {
+
+constexpr SqlSharedCacheDbId kTestDbId(42);
 
 scoped_refptr<net::IOBufferWithSize> CreateHeadBuffer(
     const net::HttpResponseInfo& response_info,
@@ -58,11 +62,20 @@ net::HttpResponseInfo CreateTestHttpResponseInfo() {
 
 }  // namespace
 
-class SqlSharedCacheTest : public testing::TestWithParam<bool> {
+class SqlSharedCacheTest : public testing::TestWithParam<bool>,
+                           public net::WithTaskEnvironment {
  public:
   static std::string DescribeParams(
       const testing::TestParamInfo<ParamType>& info) {
     return info.param ? "WalEnabled" : "WalDisabled";
+  }
+
+  SqlSharedCacheTest() {
+    AddScopedFeatureList().InitWithFeaturesAndParameters(
+        {{net::features::kRendererAccessibleHttpCache,
+          {{net::features::kRendererAccessibleHttpCacheWalMode.name,
+            GetParam() ? "true" : "false"}}}},
+        {});
   }
 
   void SetUp() override {
@@ -70,19 +83,6 @@ class SqlSharedCacheTest : public testing::TestWithParam<bool> {
     cleanup_tracker_ = BackendCleanupTracker::TryCreate(temp_dir_.GetPath(),
                                                         base::DoNothing());
     CHECK(cleanup_tracker_);
-    if (GetParam()) {
-      feature_list_.InitWithFeaturesAndParameters(
-          {{net::features::kRendererAccessibleHttpCache,
-            {{net::features::kRendererAccessibleHttpCacheWalMode.name,
-              "true"}}}},
-          {});
-    } else {
-      feature_list_.InitWithFeaturesAndParameters(
-          {{net::features::kRendererAccessibleHttpCache,
-            {{net::features::kRendererAccessibleHttpCacheWalMode.name,
-              "false"}}}},
-          {});
-    }
     task_runners_.push_back(base::ThreadPool::CreateSequencedTaskRunner(
         {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
          base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
@@ -147,28 +147,24 @@ class SqlSharedCacheTest : public testing::TestWithParam<bool> {
     }
   }
 
-  std::unique_ptr<SqlSharedCache> CreateAndInitStoreAndCache() {
-    auto cache = std::make_unique<SqlSharedCache>(
-        "test_nik", *store_, temp_dir_.GetPath(), base::DoNothing(),
-        base::ThreadPool::CreateSequencedTaskRunner(
-            {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
-             base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
-        cleanup_tracker_);
-
-    SqlSharedCacheDbId db_id(42);
-    bool init_success = false;
-    cache->InitIsolatedDatabase(
-        db_id, base::BindLambdaForTesting(
-                   [&](bool success) { init_success = success; }));
-    async_task_manager_.RunUntilAllTasksCompleteForTest();
-    EXPECT_TRUE(init_success);
-
+  scoped_refptr<SqlSharedCacheHandle> CreateAndInitStoreAndCache() {
     base::test::TestFuture<SqlPersistentStore::Error> store_init_future;
     store_->Initialize(store_init_future.GetCallback());
     async_task_manager_.RunUntilAllTasksCompleteForTest();
     EXPECT_EQ(store_init_future.Get(), SqlPersistentStore::Error::kOk);
 
-    return cache;
+    auto* manager = store_->shared_cache_manager_for_testing();
+    EXPECT_TRUE(manager);
+
+    net::NetworkIsolationKey nik(net::SchemefulSite(GURL("https://foo.test")),
+                                 net::SchemefulSite(GURL("https://bar.test")));
+    base::test::TestFuture<scoped_refptr<SqlSharedCacheHandle>> handle_future;
+    manager->GetCacheByNik(nik, /*require_shared_cache_db_id=*/true,
+                           handle_future.GetCallback());
+    async_task_manager_.RunUntilAllTasksCompleteForTest();
+    scoped_refptr<SqlSharedCacheHandle> handle = handle_future.Take();
+    EXPECT_TRUE(handle);
+    return handle;
   }
 
   SqlPersistentStore::SharedCacheEligibleEntry CreateEligibleEntry(
@@ -193,7 +189,8 @@ class SqlSharedCacheTest : public testing::TestWithParam<bool> {
         read_future;
     cache.isolated_database_for_testing()
         .AsyncCall(&SqlSharedCacheIsolatedDatabase::Read)
-        .WithArgs(key, row_id, /*offset=*/0, read_buffer)
+        .WithArgs(key, row_id, static_cast<int>(expected_data.size()),
+                  /*offset=*/0, read_buffer)
         .Then(read_future.GetCallback());
     async_task_manager_.RunUntilAllTasksCompleteForTest();
     auto read_result = read_future.Take();
@@ -214,7 +211,7 @@ class SqlSharedCacheTest : public testing::TestWithParam<bool> {
         read_future;
     cache.isolated_database_for_testing()
         .AsyncCall(&SqlSharedCacheIsolatedDatabase::Read)
-        .WithArgs(key, row_id, /*offset=*/0, read_buffer)
+        .WithArgs(key, row_id, /*body_size=*/100, /*offset=*/0, read_buffer)
         .Then(read_future.GetCallback());
     async_task_manager_.RunUntilAllTasksCompleteForTest();
     auto read_result = read_future.Take();
@@ -223,8 +220,25 @@ class SqlSharedCacheTest : public testing::TestWithParam<bool> {
               SqlSharedCacheIsolatedDatabase::Error::kEntryNotFound);
   }
 
-  base::test::ScopedFeatureList feature_list_;
-  base::test::TaskEnvironment task_environment_;
+  SqlPersistentStore::EntryInfoOrError OpenStoreEntry(
+      const CacheEntryKey& key) {
+    base::test::TestFuture<SqlPersistentStore::EntryInfoOrError> future;
+    store_->OpenEntry(key, future.GetCallback());
+    async_task_manager_.RunUntilAllTasksCompleteForTest();
+    return future.Take();
+  }
+
+  void VerifyStoreEntrySharedCacheResourceId(
+      const CacheEntryKey& key,
+      SqlSharedCacheDbId expected_db_id,
+      SqlSharedCacheRowId expected_row_id) {
+    auto open_result = OpenStoreEntry(key);
+    ASSERT_TRUE(open_result.has_value());
+    ASSERT_TRUE(open_result->shared_cache_resource_id.has_value());
+    EXPECT_EQ(open_result->shared_cache_resource_id->db_id, expected_db_id);
+    EXPECT_EQ(open_result->shared_cache_resource_id->row_id, expected_row_id);
+  }
+
   base::ScopedTempDir temp_dir_;
   std::vector<scoped_refptr<base::SequencedTaskRunner>> task_runners_;
   SqlAsyncTaskManager async_task_manager_;
@@ -250,7 +264,7 @@ TEST_P(SqlSharedCacheTest, BasicLifecycleAndHandleCount) {
       base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
-      cleanup_tracker_);
+      /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
 
   EXPECT_EQ(cache->nik_string(), "test_nik");
   EXPECT_FALSE(cache->shared_cache_db_id().has_value());
@@ -282,18 +296,17 @@ TEST_P(SqlSharedCacheTest, InitIsolatedDatabaseAndCleanup) {
       base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
-      cleanup_tracker_);
+      /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
 
-  SqlSharedCacheDbId db_id(42);
   bool init_success = false;
 
   cache->InitIsolatedDatabase(
-      db_id, base::BindLambdaForTesting(
-                 [&](bool success) { init_success = success; }));
+      kTestDbId, base::BindLambdaForTesting(
+                     [&](bool success) { init_success = success; }));
 
   async_task_manager_.RunUntilAllTasksCompleteForTest();
 
-  EXPECT_EQ(cache->shared_cache_db_id(), db_id);
+  EXPECT_EQ(cache->shared_cache_db_id(), kTestDbId);
   EXPECT_TRUE(init_success);
 
   bool cleanup_done = false;
@@ -310,7 +323,7 @@ TEST_P(SqlSharedCacheTest, CleanupWithoutIsolatedDatabase) {
       base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
-      cleanup_tracker_);
+      /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
 
   bool cleanup_done = false;
   cache->Cleanup(base::BindLambdaForTesting([&]() { cleanup_done = true; }));
@@ -319,19 +332,18 @@ TEST_P(SqlSharedCacheTest, CleanupWithoutIsolatedDatabase) {
 }
 
 TEST_P(SqlSharedCacheTest, DestructionTriggersCleanup) {
-  SqlSharedCacheDbId db_id(42);
   {
     auto cache = std::make_unique<SqlSharedCache>(
         "test_nik", *store_, temp_dir_.GetPath(), base::DoNothing(),
         base::ThreadPool::CreateSequencedTaskRunner(
             {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
              base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
-        cleanup_tracker_);
+        /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
 
     bool init_success = false;
     cache->InitIsolatedDatabase(
-        db_id, base::BindLambdaForTesting(
-                   [&](bool success) { init_success = success; }));
+        kTestDbId, base::BindLambdaForTesting(
+                       [&](bool success) { init_success = success; }));
     async_task_manager_.RunUntilAllTasksCompleteForTest();
     EXPECT_TRUE(init_success);
     // `cache` goes out of scope here. Its destruction triggers the destruction
@@ -350,18 +362,19 @@ TEST_P(SqlSharedCacheTest, DestructionTriggersCleanup) {
       base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
-      cleanup_tracker_);
+      /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
 
   bool reinit_success = false;
   new_cache->InitIsolatedDatabase(
-      db_id, base::BindLambdaForTesting(
-                 [&](bool success) { reinit_success = success; }));
+      kTestDbId, base::BindLambdaForTesting(
+                     [&](bool success) { reinit_success = success; }));
   async_task_manager_.RunUntilAllTasksCompleteForTest();
   EXPECT_TRUE(reinit_success);
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntries) {
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kKey("credential_key/post_key/https://www.example.com/");
   const std::string kData = "example data";
@@ -386,10 +399,13 @@ TEST_P(SqlSharedCacheTest, CopyEntries) {
   EXPECT_TRUE(unprocessed.empty());
 
   VerifyIsolatedDatabaseEntryData(*cache, kKey, SqlSharedCacheRowId(1), kData);
+  VerifyStoreEntrySharedCacheResourceId(kKey, *cache->shared_cache_db_id(),
+                                        SqlSharedCacheRowId(1));
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntriesMultiple) {
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kKey1(
       "credential_key/post_key/https://example.com/1.png");
@@ -436,15 +452,65 @@ TEST_P(SqlSharedCacheTest, CopyEntriesMultiple) {
                                   kData2);
   VerifyIsolatedDatabaseEntryData(*cache, kKey3, SqlSharedCacheRowId(3),
                                   kData3);
+  VerifyStoreEntrySharedCacheResourceId(kKey1, *cache->shared_cache_db_id(),
+                                        SqlSharedCacheRowId(1));
+  VerifyStoreEntrySharedCacheResourceId(kKey2, *cache->shared_cache_db_id(),
+                                        SqlSharedCacheRowId(2));
+  VerifyStoreEntrySharedCacheResourceId(kKey3, *cache->shared_cache_db_id(),
+                                        SqlSharedCacheRowId(3));
+}
+
+TEST_P(SqlSharedCacheTest,
+       CopyEntriesMoveBlobsToSharedCacheFailureCleansUpPartialEntry) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey(
+      "credential_key/post_key/https://example.com/fail_move");
+  std::string kData = "payload for move blobs failure test";
+  auto response_info = CreateTestHttpResponseInfo();
+
+  PopulateStoreEntry(kKey, response_info, kData);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(CreateEligibleEntry(kKey, GURL("https://example.com/fail_move"),
+                                   response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+  // OpenEntry task is already enqueued on store runner. Enabling simulate
+  // failure now will cause MoveBlobsToSharedCache (which is enqueued later) to
+  // fail.
+  store_->SetSimulateDbFailureForTesting(true);
+
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto unprocessed = copy_future.Take();
+  EXPECT_TRUE(unprocessed.empty());
+
+  // Verify that row 1 was cleaned up (deleted) from isolated database upon
+  // failure.
+  base::test::TestFuture<bool> has_row_future;
+  cache->isolated_database_for_testing()
+      .AsyncCall(&SqlSharedCacheIsolatedDatabase::HasRowForTesting)
+      .WithArgs(SqlSharedCacheRowId(1))
+      .Then(has_row_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_FALSE(has_row_future.Get());
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntriesExceedingMaxCopySizeSkipped) {
-  base::test::ScopedFeatureList custom_feature_list;
-  custom_feature_list.InitAndEnableFeatureWithParameters(
+  AddScopedFeatureList().InitAndEnableFeatureWithParameters(
       net::features::kDiskCacheBackendExperiment,
       {{net::features::kSqlDiskCacheMaxSharedCacheCopyEntrySize.name, "100"}});
 
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kKeySmall(
       "credential_key/post_key/https://example.com/small");
@@ -486,7 +552,8 @@ TEST_P(SqlSharedCacheTest, CopyEntriesExceedingMaxCopySizeSkipped) {
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntriesOpenEntryFailed) {
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kNonExistentKey(
       "credential_key/post_key/https://example.com/non_existent");
@@ -514,7 +581,8 @@ TEST_P(SqlSharedCacheTest, CopyEntriesOpenEntryFailed) {
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntriesParseResponseInfoMismatch) {
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kKey(
       "credential_key/post_key/https://example.com/mismatch");
@@ -545,8 +613,192 @@ TEST_P(SqlSharedCacheTest, CopyEntriesParseResponseInfoMismatch) {
   VerifyIsolatedDatabaseEntryNotFound(*cache, kKey, SqlSharedCacheRowId(1));
 }
 
+TEST_P(SqlSharedCacheTest, RegisterClientEmptyCacheNotifiesInitialHashes) {
+  base::test::TestFuture<SqlPersistentStore::Error> store_init_future;
+  store_->Initialize(store_init_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_EQ(store_init_future.Get(), SqlPersistentStore::Error::kOk);
+
+  auto* manager = store_->shared_cache_manager_for_testing();
+  ASSERT_TRUE(manager);
+
+  net::NetworkIsolationKey nik(net::SchemefulSite(GURL("https://foo.test")),
+                               net::SchemefulSite(GURL("https://bar.test")));
+
+  // 1. Get cache without DB ID so isolated database is not yet initialized.
+  base::test::TestFuture<scoped_refptr<SqlSharedCacheHandle>> handle_future1;
+  manager->GetCacheByNik(nik, /*require_shared_cache_db_id=*/false,
+                         handle_future1.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  scoped_refptr<SqlSharedCacheHandle> handle1 = handle_future1.Take();
+  ASSERT_TRUE(handle1);
+  auto* cache = handle1->get();
+
+  // 2. Register client1 before database initialization.
+  auto client1 = std::make_unique<MockSharedCacheClientRemote>();
+  auto* client_ptr1 = client1.get();
+  cache->RegisterClient(std::move(client1));
+
+  client_ptr1->WaitUntilDisconnectHandlerSet();
+  EXPECT_FALSE(client_ptr1->initialize_called());
+  EXPECT_FALSE(client_ptr1->on_resources_added_called());
+
+  // 3. Trigger DB initialization on the empty cache.
+  base::test::TestFuture<scoped_refptr<SqlSharedCacheHandle>> handle_future2;
+  manager->GetCacheByNik(nik, /*require_shared_cache_db_id=*/true,
+                         handle_future2.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  scoped_refptr<SqlSharedCacheHandle> handle2 = handle_future2.Take();
+  ASSERT_TRUE(handle2);
+
+  // client1 should receive OnResourcesAdded with empty hashes upon DB load.
+  client_ptr1->WaitUntilInitialized();
+  client_ptr1->WaitUntilOnResourcesAdded(1);
+  EXPECT_EQ(client_ptr1->on_resources_added_call_count(), 1u);
+  EXPECT_TRUE(client_ptr1->new_hashes().empty());
+
+  // 4. Register client2 after database initialization is complete.
+  auto client2 = std::make_unique<MockSharedCacheClientRemote>();
+  auto* client_ptr2 = client2.get();
+  cache->RegisterClient(std::move(client2));
+
+  // client2 should immediately receive OnResourcesAdded with empty hashes from
+  // cached_hashes_.
+  client_ptr2->WaitUntilInitialized();
+  client_ptr2->WaitUntilOnResourcesAdded(1);
+  EXPECT_EQ(client_ptr2->on_resources_added_call_count(), 1u);
+  EXPECT_TRUE(client_ptr2->new_hashes().empty());
+
+  client_ptr1->RunDisconnectHandler();
+  client_ptr2->RunDisconnectHandler();
+}
+
+TEST_P(SqlSharedCacheTest, RegisterClientLoadHashesErrorNotifiesEmptyHashes) {
+  base::test::TestFuture<SqlPersistentStore::Error> store_init_future;
+  store_->Initialize(store_init_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_EQ(store_init_future.Get(), SqlPersistentStore::Error::kOk);
+
+  auto* manager = store_->shared_cache_manager_for_testing();
+  ASSERT_TRUE(manager);
+
+  net::NetworkIsolationKey nik(net::SchemefulSite(GURL("https://foo.test")),
+                               net::SchemefulSite(GURL("https://bar.test")));
+
+  // 1. Get cache without DB ID so isolated database is not yet initialized.
+  base::test::TestFuture<scoped_refptr<SqlSharedCacheHandle>> handle_future1;
+  manager->GetCacheByNik(nik, /*require_shared_cache_db_id=*/false,
+                         handle_future1.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  scoped_refptr<SqlSharedCacheHandle> handle1 = handle_future1.Take();
+  ASSERT_TRUE(handle1);
+  auto* cache = handle1->get();
+
+  // 2. Register client1 before database initialization.
+  auto client1 = std::make_unique<MockSharedCacheClientRemote>();
+  auto* client_ptr1 = client1.get();
+  cache->RegisterClient(std::move(client1));
+
+  client_ptr1->WaitUntilDisconnectHandlerSet();
+  EXPECT_FALSE(client_ptr1->initialize_called());
+  EXPECT_FALSE(client_ptr1->on_resources_added_called());
+
+  // 3. Simulate failure when loading hashes from the isolated database.
+  SqlSharedCacheIsolatedDatabase::SetGlobalSimulateDbFailureCallbackForTesting(
+      base::BindRepeating(
+          [](SqlSharedCacheIsolatedDatabase::OperationForTesting op) {
+            return op ==
+                   SqlSharedCacheIsolatedDatabase::OperationForTesting::kRead;
+          }));
+  base::ScopedClosureRunner reset_simulate_failure(
+      base::BindOnce(&SqlSharedCacheIsolatedDatabase::
+                         SetGlobalSimulateDbFailureCallbackForTesting,
+                     SqlSharedCacheIsolatedDatabase::SimFailedCallback()));
+
+  // 4. Trigger DB initialization on the cache.
+  base::test::TestFuture<scoped_refptr<SqlSharedCacheHandle>> handle_future2;
+  manager->GetCacheByNik(nik, /*require_shared_cache_db_id=*/true,
+                         handle_future2.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  scoped_refptr<SqlSharedCacheHandle> handle2 = handle_future2.Take();
+  ASSERT_TRUE(handle2);
+
+  // client1 should receive OnResourcesAdded with empty hashes even though
+  // loading hashes failed, allowing ShouldEarlyReturn to return true.
+  client_ptr1->WaitUntilInitialized();
+  client_ptr1->WaitUntilOnResourcesAdded(1);
+  EXPECT_EQ(client_ptr1->on_resources_added_call_count(), 1u);
+  EXPECT_TRUE(client_ptr1->new_hashes().empty());
+
+  // 5. Register client2 after database initialization is complete.
+  auto client2 = std::make_unique<MockSharedCacheClientRemote>();
+  auto* client_ptr2 = client2.get();
+  cache->RegisterClient(std::move(client2));
+
+  // client2 should immediately receive OnResourcesAdded with empty hashes from
+  // cached_hashes_.
+  client_ptr2->WaitUntilInitialized();
+  client_ptr2->WaitUntilOnResourcesAdded(1);
+  EXPECT_EQ(client_ptr2->on_resources_added_call_count(), 1u);
+  EXPECT_TRUE(client_ptr2->new_hashes().empty());
+
+  client_ptr1->RunDisconnectHandler();
+  client_ptr2->RunDisconnectHandler();
+}
+
+TEST_P(SqlSharedCacheTest,
+       CopyEntriesPartialFailureNotifiesOnlySuccessfulHashes) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  auto client = std::make_unique<MockSharedCacheClientRemote>();
+  auto* client_ptr = client.get();
+  cache->RegisterClient(std::move(client));
+
+  client_ptr->WaitUntilInitialized();
+  client_ptr->WaitUntilOnResourcesAdded(1);
+  EXPECT_TRUE(client_ptr->new_hashes().empty());
+
+  const CacheEntryKey kKeyValid(
+      "credential_key/post_key/https://example.com/valid");
+  const CacheEntryKey kKeyInvalid(
+      "credential_key/post_key/https://example.com/invalid");
+  const std::string kData = "valid data";
+  auto response_info = CreateTestHttpResponseInfo();
+
+  PopulateStoreEntry(kKeyValid, response_info, kData);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(CreateEligibleEntry(kKeyValid, GURL("https://example.com/valid"),
+                                   response_info));
+  // kKeyInvalid does not exist in store, so opening it will fail.
+  entries.push(CreateEligibleEntry(
+      kKeyInvalid, GURL("https://example.com/invalid"), response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+
+  client_ptr->WaitUntilOnResourcesAdded(2);
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto unprocessed = copy_future.Take();
+  EXPECT_TRUE(unprocessed.empty());
+
+  EXPECT_EQ(client_ptr->on_resources_added_call_count(), 2u);
+  EXPECT_THAT(client_ptr->new_hashes(),
+              testing::ElementsAre(static_cast<uint32_t>(
+                  kKeyValid.resource_url_hash().value())));
+
+  client_ptr->RunDisconnectHandler();
+}
+
 TEST_P(SqlSharedCacheTest, CopyEntriesResponseTruncatedSkipped) {
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kKey(
       "credential_key/post_key/https://example.com/truncated");
@@ -573,13 +825,81 @@ TEST_P(SqlSharedCacheTest, CopyEntriesResponseTruncatedSkipped) {
   VerifyIsolatedDatabaseEntryNotFound(*cache, kKey, SqlSharedCacheRowId(1));
 }
 
+TEST_P(SqlSharedCacheTest, CopyEntriesAlreadyInSharedCacheSkipped) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey("credential_key/post_key/https://www.example.com/");
+  const std::string kData = "example data";
+  auto response_info = CreateTestHttpResponseInfo();
+
+  PopulateStoreEntry(kKey, response_info, kData);
+
+  // Initial copy: should succeed and populate the isolated database.
+  {
+    base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+    entries.push(CreateEligibleEntry(kKey, GURL("https://www.example.com/"),
+                                     response_info));
+
+    auto abort_flag =
+        base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+            std::in_place, false);
+    base::test::TestFuture<
+        base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+        copy_future;
+    cache->CopyEntries(std::move(entries), abort_flag,
+                       copy_future.GetCallback());
+
+    async_task_manager_.RunUntilAllTasksCompleteForTest();
+    auto unprocessed = copy_future.Take();
+    EXPECT_TRUE(unprocessed.empty());
+
+    VerifyIsolatedDatabaseEntryData(*cache, kKey, SqlSharedCacheRowId(1),
+                                    kData);
+    VerifyStoreEntrySharedCacheResourceId(kKey, *cache->shared_cache_db_id(),
+                                          SqlSharedCacheRowId(1));
+  }
+
+  // Second copy: the entry is already in the shared cache
+  // (shared_cache_resource_id is set). It should be skipped and not re-inserted
+  // with a zero-filled body.
+  {
+    base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+    entries.push(CreateEligibleEntry(kKey, GURL("https://www.example.com/"),
+                                     response_info));
+
+    auto abort_flag =
+        base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+            std::in_place, false);
+    base::test::TestFuture<
+        base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+        copy_future;
+    cache->CopyEntries(std::move(entries), abort_flag,
+                       copy_future.GetCallback());
+
+    async_task_manager_.RunUntilAllTasksCompleteForTest();
+    auto unprocessed = copy_future.Take();
+    EXPECT_TRUE(unprocessed.empty());
+
+    // A second entry must not have been created in the isolated database.
+    VerifyIsolatedDatabaseEntryNotFound(*cache, kKey, SqlSharedCacheRowId(2));
+
+    // The original entry data must remain intact and not overwritten with
+    // zeros.
+    VerifyIsolatedDatabaseEntryData(*cache, kKey, SqlSharedCacheRowId(1),
+                                    kData);
+    VerifyStoreEntrySharedCacheResourceId(kKey, *cache->shared_cache_db_id(),
+                                          SqlSharedCacheRowId(1));
+  }
+}
+
 TEST_P(SqlSharedCacheTest, CopyEntriesReadSuccessAndFailure) {
-  base::test::ScopedFeatureList custom_feature_list;
-  custom_feature_list.InitAndEnableFeatureWithParameters(
+  AddScopedFeatureList().InitAndEnableFeatureWithParameters(
       net::features::kDiskCacheBackendExperiment,
       {{net::features::kSqlDiskCacheMaxSharedCacheCopyEntrySize.name, "100"}});
 
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kSuccessKey(
       "credential_key/post_key/https://example.com/success");
@@ -624,12 +944,12 @@ TEST_P(SqlSharedCacheTest, CopyEntriesReadSuccessAndFailure) {
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntriesExceedingReadBufferSize) {
-  base::test::ScopedFeatureList custom_feature_list;
-  custom_feature_list.InitAndEnableFeatureWithParameters(
+  AddScopedFeatureList().InitAndEnableFeatureWithParameters(
       net::features::kDiskCacheBackendExperiment,
       {{net::features::kSqlDiskCacheSharedCacheReadBufferSize.name, "50"}});
 
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kKey(
       "credential_key/post_key/https://example.com/chunked");
@@ -664,7 +984,8 @@ TEST_P(SqlSharedCacheTest, CopyEntriesExceedingReadBufferSize) {
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntriesAborted) {
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
   entries.push(CreateEligibleEntry(
@@ -685,12 +1006,12 @@ TEST_P(SqlSharedCacheTest, CopyEntriesAborted) {
 }
 
 TEST_P(SqlSharedCacheTest, CopyEntriesWriteBodyFailureCleansUpPartialEntry) {
-  base::test::ScopedFeatureList custom_feature_list;
-  custom_feature_list.InitAndEnableFeatureWithParameters(
+  AddScopedFeatureList().InitAndEnableFeatureWithParameters(
       net::features::kDiskCacheBackendExperiment,
       {{net::features::kSqlDiskCacheSharedCacheReadBufferSize.name, "50"}});
 
-  auto cache = CreateAndInitStoreAndCache();
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
 
   const CacheEntryKey kKey(
       "credential_key/post_key/https://example.com/fail_write");
@@ -736,6 +1057,357 @@ TEST_P(SqlSharedCacheTest, CopyEntriesWriteBodyFailureCleansUpPartialEntry) {
       .Then(has_row_future.GetCallback());
   async_task_manager_.RunUntilAllTasksCompleteForTest();
   EXPECT_FALSE(has_row_future.Get());
+}
+
+TEST_P(SqlSharedCacheTest, DeleteEntries) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey1("credential_key/post_key/https://example.com/1");
+  const CacheEntryKey kKey2("credential_key/post_key/https://example.com/2");
+  std::string kData = "test_data";
+  auto response_info = CreateTestHttpResponseInfo();
+
+  PopulateStoreEntry(kKey1, response_info, kData);
+  PopulateStoreEntry(kKey2, response_info, kData);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(
+      CreateEligibleEntry(kKey1, GURL("https://example.com/1"), response_info));
+  entries.push(
+      CreateEligibleEntry(kKey2, GURL("https://example.com/2"), response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(copy_future.Take().empty());
+
+  // Verify row 1 and row 2 exist in isolated database.
+  VerifyIsolatedDatabaseEntryData(*cache, kKey1, SqlSharedCacheRowId(1), kData);
+  VerifyIsolatedDatabaseEntryData(*cache, kKey2, SqlSharedCacheRowId(2), kData);
+
+  // Delete row 1.
+  base::test::TestFuture<
+      base::expected<void, SqlSharedCacheIsolatedDatabase::Error>>
+      delete_future1;
+  cache->DeleteEntries({SqlSharedCacheRowId(1)}, delete_future1.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(delete_future1.Get().has_value());
+
+  // Delete row 2.
+  base::test::TestFuture<
+      base::expected<void, SqlSharedCacheIsolatedDatabase::Error>>
+      delete_future2;
+  cache->DeleteEntries({SqlSharedCacheRowId(2)}, delete_future2.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(delete_future2.Get().has_value());
+}
+
+TEST_P(SqlSharedCacheTest, DeleteMultipleEntriesAtOnce) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey1("credential_key/post_key/https://example.com/1");
+  const CacheEntryKey kKey2("credential_key/post_key/https://example.com/2");
+  const CacheEntryKey kKey3("credential_key/post_key/https://example.com/3");
+  std::string kData = "test_data";
+  auto response_info = CreateTestHttpResponseInfo();
+
+  PopulateStoreEntry(kKey1, response_info, kData);
+  PopulateStoreEntry(kKey2, response_info, kData);
+  PopulateStoreEntry(kKey3, response_info, kData);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(
+      CreateEligibleEntry(kKey1, GURL("https://example.com/1"), response_info));
+  entries.push(
+      CreateEligibleEntry(kKey2, GURL("https://example.com/2"), response_info));
+  entries.push(
+      CreateEligibleEntry(kKey3, GURL("https://example.com/3"), response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(copy_future.Take().empty());
+
+  // Delete row 1 and row 2 simultaneously.
+  base::test::TestFuture<
+      base::expected<void, SqlSharedCacheIsolatedDatabase::Error>>
+      delete_future1;
+  cache->DeleteEntries({SqlSharedCacheRowId(1), SqlSharedCacheRowId(2)},
+                       delete_future1.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(delete_future1.Get().has_value());
+
+  // Delete remaining row 3.
+  base::test::TestFuture<
+      base::expected<void, SqlSharedCacheIsolatedDatabase::Error>>
+      delete_future2;
+  cache->DeleteEntries({SqlSharedCacheRowId(3)}, delete_future2.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(delete_future2.Get().has_value());
+}
+
+TEST_P(SqlSharedCacheTest, DeleteNonExistentEntries) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey1("credential_key/post_key/https://example.com/1");
+  std::string kData = "test_data";
+  auto response_info = CreateTestHttpResponseInfo();
+
+  PopulateStoreEntry(kKey1, response_info, kData);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(
+      CreateEligibleEntry(kKey1, GURL("https://example.com/1"), response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(copy_future.Take().empty());
+
+  // Delete non-existent row 999.
+  base::test::TestFuture<
+      base::expected<void, SqlSharedCacheIsolatedDatabase::Error>>
+      delete_future1;
+  cache->DeleteEntries({SqlSharedCacheRowId(999)},
+                       delete_future1.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(delete_future1.Get().has_value());
+
+  // Delete existing row 1 and non-existent row 999 together.
+  base::test::TestFuture<
+      base::expected<void, SqlSharedCacheIsolatedDatabase::Error>>
+      delete_future2;
+  cache->DeleteEntries({SqlSharedCacheRowId(1), SqlSharedCacheRowId(999)},
+                       delete_future2.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  EXPECT_TRUE(delete_future2.Get().has_value());
+}
+
+TEST_P(SqlSharedCacheTest, DeleteEntriesWithoutIsolatedDatabase) {
+  auto cache = std::make_unique<SqlSharedCache>(
+      "test_nik", *store_, temp_dir_.GetPath(), base::DoNothing(),
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
+      /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
+
+  base::test::TestFuture<
+      base::expected<void, SqlSharedCacheIsolatedDatabase::Error>>
+      delete_future;
+  cache->DeleteEntries({SqlSharedCacheRowId(1)}, delete_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto result = delete_future.Take();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(
+      result.error(),
+      SqlSharedCacheIsolatedDatabase::Error::kIsolatedDatabaseNotAvailable);
+}
+
+TEST_P(SqlSharedCacheTest, GetBlobHandleSuccess) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey(
+      "credential_key/post_key/https://example.com/blob_test");
+  auto response_info = CreateTestHttpResponseInfo();
+  std::string body_data = "Blob data test";
+  PopulateStoreEntry(kKey, response_info, body_data);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(CreateEligibleEntry(kKey, GURL("https://example.com/blob_test"),
+                                   response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto unprocessed = copy_future.Take();
+  EXPECT_TRUE(unprocessed.empty());
+
+  base::test::TestFuture<base::expected<scoped_refptr<SqlSharedCacheBlobHandle>,
+                                        SqlSharedCacheIsolatedDatabase::Error>>
+      blob_future;
+  cache->GetBlobHandle(kKey, SqlSharedCacheRowId(1), body_data.size(),
+                       blob_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto result = blob_future.Take();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(result.value());
+}
+
+TEST_P(SqlSharedCacheTest, GetBlobHandleWithoutIsolatedDatabase) {
+  auto cache = std::make_unique<SqlSharedCache>(
+      "test_nik", *store_, temp_dir_.GetPath(), base::DoNothing(),
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
+      /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
+
+  const CacheEntryKey kKey("https://example.com/blob_test");
+  base::test::TestFuture<base::expected<scoped_refptr<SqlSharedCacheBlobHandle>,
+                                        SqlSharedCacheIsolatedDatabase::Error>>
+      blob_future;
+  cache->GetBlobHandle(kKey, SqlSharedCacheRowId(1), 10,
+                       blob_future.GetCallback());
+  auto result = blob_future.Take();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(
+      result.error(),
+      SqlSharedCacheIsolatedDatabase::Error::kIsolatedDatabaseNotAvailable);
+}
+
+TEST_P(SqlSharedCacheTest, ReadSuccess) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey(
+      "credential_key/post_key/https://example.com/read_test");
+  auto response_info = CreateTestHttpResponseInfo();
+  std::string body_data = "Read data test";
+  PopulateStoreEntry(kKey, response_info, body_data);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(CreateEligibleEntry(kKey, GURL("https://example.com/read_test"),
+                                   response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto unprocessed = copy_future.Take();
+  EXPECT_TRUE(unprocessed.empty());
+
+  auto read_buf = base::MakeRefCounted<net::IOBufferWithSize>(body_data.size());
+  base::test::TestFuture<SqlPersistentStore::ReadResultOrError> read_future;
+  cache->Read(kKey, SqlSharedCacheRowId(1), body_data.size(), /*offset=*/0,
+              read_buf, read_future.GetCallback());
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+
+  auto result = read_future.Take();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->read_bytes, static_cast<int>(body_data.size()));
+  EXPECT_EQ(std::string_view(read_buf->data(), body_data.size()), body_data);
+}
+
+TEST_P(SqlSharedCacheTest, ReadWithoutIsolatedDatabase) {
+  auto cache = std::make_unique<SqlSharedCache>(
+      "test_nik", *store_, temp_dir_.GetPath(), base::DoNothing(),
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN}),
+      /*read_cache_memory_monitor=*/nullptr, cleanup_tracker_);
+
+  const CacheEntryKey kKey("https://example.com/read_test");
+  auto read_buf = base::MakeRefCounted<net::IOBufferWithSize>(10);
+  base::test::TestFuture<SqlPersistentStore::ReadResultOrError> read_future;
+  cache->Read(kKey, SqlSharedCacheRowId(1), /*body_size=*/10, /*offset=*/0,
+              read_buf, read_future.GetCallback());
+
+  auto result = read_future.Take();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error(), SqlPersistentStore::Error::kNotFound);
+}
+
+TEST_P(SqlSharedCacheTest, ReadOffsetExceedsIntMax) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey("https://example.com/read_test");
+  auto read_buf = base::MakeRefCounted<net::IOBufferWithSize>(10);
+  base::test::TestFuture<SqlPersistentStore::ReadResultOrError> read_future;
+  cache->Read(
+      kKey, SqlSharedCacheRowId(1), /*body_size=*/10,
+      /*offset=*/static_cast<int64_t>(std::numeric_limits<int>::max()) + 1,
+      read_buf, read_future.GetCallback());
+
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto result = read_future.Take();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error(), SqlPersistentStore::Error::kFailedToExecute);
+}
+
+TEST_P(SqlSharedCacheTest, ReadEntryNotFound) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey("https://example.com/read_test");
+  auto read_buf = base::MakeRefCounted<net::IOBufferWithSize>(10);
+  base::test::TestFuture<SqlPersistentStore::ReadResultOrError> read_future;
+  cache->Read(kKey, SqlSharedCacheRowId(9999), /*body_size=*/10, /*offset=*/0,
+              read_buf, read_future.GetCallback());
+
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto result = read_future.Take();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error(), SqlPersistentStore::Error::kNotFound);
+}
+
+TEST_P(SqlSharedCacheTest, ReadOtherError) {
+  auto handle = CreateAndInitStoreAndCache();
+  auto* cache = handle->get();
+
+  const CacheEntryKey kKey(
+      "credential_key/post_key/https://example.com/read_other_error");
+  auto response_info = CreateTestHttpResponseInfo();
+  std::string body_data = "Read error data";
+  PopulateStoreEntry(kKey, response_info, body_data);
+
+  base::queue<SqlPersistentStore::SharedCacheEligibleEntry> entries;
+  entries.push(CreateEligibleEntry(
+      kKey, GURL("https://example.com/read_other_error"), response_info));
+
+  auto abort_flag =
+      base::MakeRefCounted<base::RefCountedData<std::atomic_bool>>(
+          std::in_place, false);
+  base::test::TestFuture<
+      base::queue<SqlPersistentStore::SharedCacheEligibleEntry>>
+      copy_future;
+  cache->CopyEntries(std::move(entries), abort_flag, copy_future.GetCallback());
+
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto unprocessed = copy_future.Take();
+  EXPECT_TRUE(unprocessed.empty());
+
+  // Pass a buffer larger than body_data.size() (100 > 15) so offset + buf_len >
+  // body_size, triggering Error::kInvalidReadRange in
+  // SqlSharedCacheIsolatedDatabase::Read.
+  auto invalid_buf = base::MakeRefCounted<net::IOBufferWithSize>(100);
+  base::test::TestFuture<SqlPersistentStore::ReadResultOrError> read_future;
+  cache->Read(kKey, SqlSharedCacheRowId(1), body_data.size(), /*offset=*/0,
+              invalid_buf, read_future.GetCallback());
+
+  async_task_manager_.RunUntilAllTasksCompleteForTest();
+  auto result = read_future.Take();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error(), SqlPersistentStore::Error::kFailedToExecute);
 }
 
 }  // namespace disk_cache

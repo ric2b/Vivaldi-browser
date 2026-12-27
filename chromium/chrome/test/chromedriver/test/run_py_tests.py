@@ -115,6 +115,8 @@ _OS_SPECIFIC_FILTER['linux'] = [
 _OS_SPECIFIC_FILTER['mac'] = [
     # Flaky: crbug.com/40651570
     'ChromeDriverTest.testActionsMultiTouchPoint',
+    # Flaky: https://crbug.com/535680157
+    'ChromeDriverTest.testCloseWindowWhileExecutingCommands',
     # Flaky: https://crbug.com/446461733 (consistently times out on first attempt
     # then succeeds on retry)
     'ChromeDriverTest.testDoesntCrashOnClosingBrowserFromAsyncScript',
@@ -253,7 +255,8 @@ _ANDROID_NEGATIVE_FILTER['chrome'] = (
         'ChromeDownloadDirTest.*',
         # https://crbug.com/41037474
         'ChromeDriverTest.testCloseWindow',
-        # Most window operations don't make sense on Android.
+        # The Android test configuration does not provide a resizable
+        # desktop-windowing environment.
         'ChromeDriverTest.testWindowFullScreen',
         'ChromeDriverTest.testWindowPosition',
         'ChromeDriverTest.testWindowSize',
@@ -277,7 +280,7 @@ _ANDROID_NEGATIVE_FILTER['chrome'] = (
         'ChromeDriverTest.testCanClickAlertInIframes',
         # Tests of the desktop Chrome launch process.
         'LaunchDesktopTest.*',
-        # setWindowBounds not supported on Android
+        # The Android test configuration cannot resize the browser window.
         'ChromeDriverTest.testTakeLargeElementScreenshot',
         # Android has no concept of tab or window, and will always lose focus
         # on tab creation. https://crbug.com/chromedriver/3018
@@ -899,6 +902,38 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual(unrenderedHeaderElement.GetComputedLabel(), '')
     self.assertEqual(unrenderedHeaderElement.GetComputedRole(), 'none')
 
+  def testGetElementTagNamePreservesQualifiedName(self):
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
+
+    html_element, parsed_svg_element = self._driver.ExecuteScript("""
+      document.body.innerHTML =
+          '<INPUT><svg><linearGradient></linearGradient></svg>';
+      return [
+        document.body.firstElementChild,
+        document.querySelector('svg').firstElementChild,
+      ];
+    """)
+    # HTML parsing normalizes uppercase tag names to lowercase.
+    self.assertEqual('input', html_element.GetTagName())
+    self.assertEqual('linearGradient', parsed_svg_element.GetTagName())
+
+    script_created_svg_element = self._driver.ExecuteScript("""
+      const element = document.createElementNS(
+          'http://www.w3.org/2000/svg', 'textPath');
+      document.body.appendChild(element);
+      return element;
+    """)
+    self.assertEqual('textPath', script_created_svg_element.GetTagName())
+
+    prefixed_svg_element = self._driver.ExecuteScript("""
+      const element = document.createElementNS(
+          'http://www.w3.org/2000/svg', 'SvG:linearGradient');
+      document.body.appendChild(element);
+      return element;
+    """)
+    self.assertEqual('SvG:linearGradient',
+                     prefixed_svg_element.GetTagName())
+
   def testLoadUrl(self):
     self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
 
@@ -1267,6 +1302,83 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual(
         4,
         self._driver.ExecuteScript('return 4'))
+
+  def testExecuteAsyncScriptZeroTimeout(self):
+    # A genuinely pending async operation must respect a zero driver timeout.
+    self._driver.SetTimeouts({'script': 0})
+    with self.assertRaises(chromedriver.ScriptTimeout):
+      self._driver.ExecuteAsyncScript('void 0;')
+
+    # Regular script can still run after an async timeout.
+    self._driver.SetTimeouts({'script': 1000})
+    self.assertEqual(
+        4,
+        self._driver.ExecuteScript('return 4'))
+
+  def testExecuteAsyncScriptRejectsRaisesJavaScriptError(self):
+    # A returned-promise rejection that wins over the callback should map to
+    # JavaScriptError, not ScriptTimeout.
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
+    self._driver.SetTimeouts({'script': 1000})
+    with self.assertRaisesRegex(chromedriver.JavaScriptError, 'boom'):
+      self._driver.ExecuteAsyncScript(
+          'setTimeout(() => arguments[0](42), 50);'
+          'return Promise.reject(new Error("boom"));')
+
+  def testExecuteAsyncScriptReturnedPromiseFulfillmentDoesNotBeatCallback(
+      self):
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
+    self._driver.SetTimeouts({'script': 1000})
+    self.assertEqual(
+        42,
+        self._driver.ExecuteAsyncScript(
+            'setTimeout(() => arguments[0](42), 50);'
+            'return Promise.resolve(24);'))
+
+  def testExecuteAsyncScriptUnboundedTimeout(self):
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
+    # Replace a short finite timeout with null, then wait longer than the old
+    # timeout to prove that null is applied rather than ignored.
+    self._driver.SetTimeouts({'script': 10})
+    self._driver.SetTimeouts({'script': None})
+    self.assertIsNone(self._driver.GetTimeouts()['script'])
+    self.assertEqual(
+        7,
+        self._driver.ExecuteAsyncScript(
+            'setTimeout(()=>arguments[0](7), 100);'))
+
+    # Reset script to a finite value so this also proves that the mixed request
+    # forwards its null value rather than silently dropping it.
+    self._driver.SetTimeouts({'script': 10})
+    self._driver.SetTimeouts({'script': None, 'implicit': 0})
+    timeouts = self._driver.GetTimeouts()
+    self.assertIsNone(timeouts['script'])
+    self.assertEqual(0, timeouts['implicit'])
+
+  def testExecuteAsyncScriptLargeTimeout(self):
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
+    timeout = 2**31
+    # Bypass the test client's independent HTTP timeout guard. This verifies
+    # that the WebDriver endpoint accepts a timeout beyond setTimeout's signed
+    # 32-bit delay range and that an immediate callback still completes.
+    self._driver.ExecuteCommand(
+        chromedriver.Command.SET_TIMEOUTS, {'script': timeout})
+    self.assertEqual(timeout, self._driver.GetTimeouts()['script'])
+    self.assertEqual(
+        7,
+        self._driver.ExecuteAsyncScript('arguments[0](7);'))
+
+  def testExecuteAsyncScriptDoesNotUsePageSetTimeout(self):
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
+    try:
+      self._driver.ExecuteScript(
+          'window.setTimeout = function() { throw new Error("unexpected"); };')
+      self._driver.SetTimeouts({'script': 1000})
+      self.assertEqual(
+          7,
+          self._driver.ExecuteAsyncScript('arguments[0](7);'))
+    finally:
+      self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
 
   def testSwitchToFrame(self):
     self._driver.ExecuteScript(
@@ -2468,7 +2580,18 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual('', value)
 
   def testSendKeysToInputFileElement(self):
-    file_name = os.path.join(_TEST_DATA_DIR, 'anchor_download_test.png')
+    host_file_name = os.path.join(_TEST_DATA_DIR, 'anchor_download_test.png')
+    file_name = host_file_name
+    if _ANDROID_PACKAGE_KEY:
+      device_dir = '/data/local/tmp/chromedriver_file_input_%d' % os.getpid()
+      self._device.RemovePath(device_dir, force=True, recursive=True)
+      self._device.RunShellCommand(
+          ['mkdir', '-p', device_dir], check_return=True)
+      self.addCleanup(
+          self._device.RemovePath, device_dir, force=True, recursive=True)
+      file_name = device_dir + '/anchor_download_test.png'
+      self._device.PushChangedFiles([(host_file_name, file_name)])
+
     self._driver.Load(ChromeDriverTest.GetHttpUrlForFile(
         '/chromedriver/file_input.html'))
     elem = self._driver.FindElement('css selector', '#id_file')
@@ -2477,9 +2600,10 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
         'var input = document.getElementById("id_file").value;'
         'return input;')
     self.assertEqual('C:\\fakepath\\anchor_download_test.png', text)
+
     if not _ANDROID_PACKAGE_KEY:
       self.assertRaises(chromedriver.InvalidArgument,
-                                  elem.SendKeys, "/blah/blah/blah")
+                        elem.SendKeys, "/blah/blah/blah")
 
   def testSendKeysToNonTypeableInputElement(self):
     self._driver.Load("about:blank")
@@ -4119,7 +4243,9 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual(
         is_desktop,
         self._driver.capabilities['webauthn:virtualAuthenticators'])
-    for extension in ['largeBlob', 'minPinLength', 'credBlob', 'prf']:
+    for extension in [
+        'largeBlob', 'minPinLength', 'credBlob', 'prf', 'cmtgKey'
+    ]:
       self.assertEqual(
           is_desktop,
           self._driver.capabilities['webauthn:extension:' + extension])
@@ -4785,6 +4911,49 @@ class ChromeDriverSecureContextTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual("marisa", credentials[0]["userName"])
     self.assertEqual("Marisa Kirisame", credentials[0]["userDisplayName"])
 
+  def testAddCredentialNullSignCount(self):
+    script = """
+      let done = arguments[0];
+      getCredential({
+        type: "public-key",
+        id: new TextEncoder().encode("cred-1"),
+        transports: ["usb"],
+      }).then(done);
+    """
+    self._driver.Load(self.GetHttpsUrlForFile(
+        '/chromedriver/webauthn_test.html', 'chromedriver.test'))
+
+    authenticatorId = self._driver.AddVirtualAuthenticator(
+        protocol = 'ctap2',
+        transport = 'usb',
+        hasResidentKey = True,
+        hasUserVerification = False,
+    )
+
+    # Register a credential with null signCount.
+    self._driver.AddCredential(
+      userHandle = self.URLSafeBase64Encode("marisa"),
+      authenticatorId = authenticatorId,
+      credentialId = self.URLSafeBase64Encode("cred-1"),
+      isResidentCredential=True,
+      rpId="chromedriver.test",
+      privateKey=self.privateKey,
+      signCount=None,
+      userName="marisa",
+      userDisplayName="Marisa Kirisame",
+    )
+
+    # Try authenticating with the credential.
+    # Assertion should return signature counter 0.
+    result = self._driver.ExecuteAsyncScript(script)
+    self.assertEqual('OK', result['status'])
+    self.assertEqual(0, result['signCount'])
+
+    # GetCredentials should return signCount as None.
+    credentials = self._driver.GetCredentials(authenticatorId)
+    self.assertEqual(1, len(credentials))
+    self.assertIsNone(credentials[0]["signCount"])
+
   def testAddCredentialLargeBlob(self):
     script = """
       let done = arguments[0];
@@ -5118,6 +5287,210 @@ class ChromeDriverSecureContextTest(ChromeDriverBaseTestWithWebServer):
         self.assertEqual(credentialId, credentials[0]['credentialId'])
         self.assertEqual(backupEligibility, credentials[0]['backupEligibility'])
         self.assertEqual(backupState, credentials[0]['backupState'])
+
+  def testSetCredentialPropertiesSignCount(self):
+    script = """
+      let done = arguments[0];
+      getCredential({
+        type: "public-key",
+        id: new Uint8Array([0xfb, 0xff, 0xff]),
+        transports: ["usb"],
+      }).then(done);
+    """
+    self._driver.Load(self.GetHttpsUrlForFile(
+        '/chromedriver/webauthn_test.html', 'chromedriver.test'))
+
+    authenticatorId = self._driver.AddVirtualAuthenticator(
+        protocol = 'ctap2',
+        transport = 'usb',
+        hasResidentKey = True,
+        hasUserVerification = True,
+        isUserVerified = True,
+    )
+    raw_credential_id = bytes([0xfb, 0xff, 0xff])
+    credentialId = self.URLSafeBase64Encode(raw_credential_id)
+
+    self._driver.AddCredential(
+      authenticatorId = authenticatorId,
+      credentialId = credentialId,
+      userHandle = self.URLSafeBase64Encode('melia'),
+      isResidentCredential = True,
+      rpId = "chromedriver.test",
+      privateKey = self.privateKey,
+      signCount = 1,
+    )
+
+    # Update signCount to 10.
+    self._driver.SetCredentialProperties(
+        authenticatorId = authenticatorId, credentialId = credentialId,
+        signCount = 10)
+
+    # Next assertion should increment it to 11.
+    result = self._driver.ExecuteAsyncScript(script)
+    self.assertEqual('OK', result['status'])
+    self.assertEqual(11, result['signCount'])
+
+    # GetCredentials should return 11.
+    credentials = self._driver.GetCredentials(authenticatorId)
+    self.assertEqual(11, credentials[0]['signCount'])
+
+    # Update signCount to None (null).
+    self._driver.SetCredentialProperties(
+        authenticatorId = authenticatorId, credentialId = credentialId,
+        signCount = None)
+
+    # Next assertion should return 0.
+    result = self._driver.ExecuteAsyncScript(script)
+    self.assertEqual('OK', result['status'])
+    self.assertEqual(0, result['signCount'])
+
+    # GetCredentials should return None.
+    credentials = self._driver.GetCredentials(authenticatorId)
+    self.assertIsNone(credentials[0]['signCount'])
+
+    # Update signCount to 2**32 - 1.
+    self._driver.SetCredentialProperties(
+        authenticatorId = authenticatorId, credentialId = credentialId,
+        signCount = 2**32 - 1)
+    credentials = self._driver.GetCredentials(authenticatorId)
+    self.assertEqual(2**32 - 1, credentials[0]['signCount'])
+
+    # Invalid signCount values should raise InvalidArgument.
+    for invalid_sign_count in [-1, 2**32, "zero", True]:
+      self.assertRaises(
+          chromedriver.InvalidArgument,
+          self._driver.SetCredentialProperties,
+          authenticatorId = authenticatorId,
+          credentialId = credentialId,
+          signCount = invalid_sign_count,
+      )
+
+  def testCmtgKeys(self):
+    self._driver.Load(self.GetHttpsUrlForFile(
+        '/chromedriver/webauthn_test.html', 'chromedriver.test'))
+
+    authenticatorId = self._driver.AddVirtualAuthenticator(
+        protocol = 'ctap2',
+        transport = 'usb',
+        hasResidentKey = True,
+        hasUserVerification = True,
+        isUserVerified = True,
+        extensions = ['cmtgKey'],
+    )
+
+    safe_credential_id = self.URLSafeBase64Encode("cred-safe")
+    # Inject a credential with a CMTG key.
+    self._driver.AddCredential(
+        authenticatorId = authenticatorId,
+        credentialId = safe_credential_id,
+        userHandle = self.URLSafeBase64Encode('melia'),
+        isResidentCredential = True,
+        rpId = "chromedriver.test",
+        privateKey = self.privateKey,
+        signCount = 1,
+        cmtgKeys = [self.privateKey],
+        activeCmtgKeyIndex = 0,
+        generateCmtgKeyOnNextOperation = False,
+    )
+
+    # Verify it was injected correctly.
+    credentials = self._driver.GetCredentials(authenticatorId)
+    self.assertEqual(1, len(credentials))
+    self.assertEqual(safe_credential_id, credentials[0]['credentialId'])
+    self.assertEqual(1, len(credentials[0]['cmtgKeys']))
+    self.assertEqual(self.privateKey, credentials[0]['cmtgKeys'][0])
+    self.assertEqual(0, credentials[0]['activeCmtgKeyIndex'])
+    self.assertFalse(credentials[0]['generateCmtgKeyOnNextOperation'])
+
+    # Set generateCmtgKeyOnNextOperation to True.
+    self._driver.SetCredentialProperties(
+        authenticatorId = authenticatorId,
+        credentialId = safe_credential_id,
+        generateCmtgKeyOnNextOperation = True,
+    )
+
+    # Verify it updated.
+    credentials = self._driver.GetCredentials(authenticatorId)
+    self.assertTrue(credentials[0]['generateCmtgKeyOnNextOperation'])
+
+    # Assert and verify a new CMTG key is generated.
+    assert_script = """
+      let done = arguments[0];
+      getCredential({
+        type: "public-key",
+        id: new TextEncoder().encode("cred-safe"),
+        transports: ["usb"],
+      }, {
+        extensions: {
+          cmtgKey: true,
+        }
+      }).then(done);
+    """
+    result = self._driver.ExecuteAsyncScript(assert_script)
+    self.assertEqual("OK", result['status'])
+    self.assertIn('cmtgKey', result['extensions'])
+
+    # Verify the store now has 2 CMTG keys and active index is updated.
+    credentials = self._driver.GetCredentials(authenticatorId)
+    self.assertEqual(2, len(credentials[0]['cmtgKeys']))
+    self.assertEqual(1, credentials[0]['activeCmtgKeyIndex'])
+    self.assertFalse(credentials[0]['generateCmtgKeyOnNextOperation'])
+
+  def testAddCredentialCmtgKeysErrors(self):
+    self._driver.Load(self.GetHttpsUrlForFile(
+        '/chromedriver/webauthn_test.html', 'chromedriver.test'))
+
+    authenticatorId = self._driver.AddVirtualAuthenticator(
+        protocol = 'ctap2',
+        transport = 'usb',
+        hasResidentKey = True,
+        hasUserVerification = True,
+        isUserVerified = True,
+        extensions = ['cmtgKey'],
+    )
+
+    # Try adding a credential with cmtgKeys not being a list.
+    self.assertRaisesRegex(
+        chromedriver.InvalidArgument,
+        'cmtgKeys must be a list',
+        self._driver.AddCredential,
+        authenticatorId = authenticatorId,
+        credentialId = self.URLSafeBase64Encode('cred-1'),
+        userHandle = self.URLSafeBase64Encode('melia'),
+        isResidentCredential = True,
+        rpId = 'chromedriver.test',
+        privateKey = self.privateKey,
+        cmtgKeys = 'not-a-list',
+    )
+
+    # Try adding a credential with cmtgKeys containing non-base64url encoded
+    # items.
+    self.assertRaisesRegex(
+        chromedriver.InvalidArgument,
+        'cmtgKeys items must be base64url encoded strings',
+        self._driver.AddCredential,
+        authenticatorId = authenticatorId,
+        credentialId = self.URLSafeBase64Encode('cred-2'),
+        userHandle = self.URLSafeBase64Encode('melia'),
+        isResidentCredential = True,
+        rpId = 'chromedriver.test',
+        privateKey = self.privateKey,
+        cmtgKeys = [self.privateKey, 'invalid+base64url'],
+    )
+
+    # Try adding a credential with cmtgKeys containing non-string items.
+    self.assertRaisesRegex(
+        chromedriver.InvalidArgument,
+        'cmtgKeys items must be base64url encoded strings',
+        self._driver.AddCredential,
+        authenticatorId = authenticatorId,
+        credentialId = self.URLSafeBase64Encode('cred-3'),
+        userHandle = self.URLSafeBase64Encode('melia'),
+        isResidentCredential = True,
+        rpId = 'chromedriver.test',
+        privateKey = self.privateKey,
+        cmtgKeys = [self.privateKey, 42],
+    )
 
   def testCreateVirtualSensorWithInvalidSensorName(self):
     self.assertRaisesRegex(chromedriver.InvalidArgument,
@@ -5960,99 +6333,6 @@ class ChromeDriverTestLegacy(ChromeDriverBaseTestWithWebServer):
     events = self._driver.FindElement('css selector', '#events')
     self.assertEqual('events: touchstart touchend', events.GetText())
 
-class ChromeDriverFencedFrame(ChromeDriverBaseTestWithWebServer):
-  def setUp(self):
-    super().setUp()
-    self._https_server.SetDataForPath('/main.html', bytes("""
-      <!DOCTYPE html>
-        <html>
-          <body>
-            <fencedframe></fencedframe>
-            <script>
-              const url = new URL("fencedframe.html", location.href);
-              document.querySelector("fencedframe").config =
-                  new FencedFrameConfig(url);
-            </script>
-          </body>
-        </html>
-      """, 'utf-8'))
-
-    self._https_server.SetDataForPath('/nesting.html', bytes("""
-      <!DOCTYPE html>
-        <html>
-          <body>
-            <iframe src="/main.html"></iframe>
-          </body>
-        </html>
-    """, 'utf-8'))
-
-    def respondWithFencedFrameContents(request):
-      return {'Supports-Loading-Mode': 'fenced-frame'}, bytes("""
-        <!DOCTYPE html>
-        <html>
-          <body>
-            <button></button>
-          </body>
-        </html>""", 'utf-8')
-    self._https_server.SetCallbackForPath('/fencedframe.html',
-                                          respondWithFencedFrameContents)
-
-    self._driver = self.CreateDriver(
-        accept_insecure_certs = True,
-        chrome_switches=['--site-per-process',
-          '--enable-features=FencedFrames,PrivacySandboxAdsAPIsOverride,'
-          'FencedFramesAPIChanges,FencedFramesDefaultMode,'
-          'FencedFramesEnforceFocus,SharedStorageAPI'])
-
-  @staticmethod
-  def GetHttpsUrlForFile(file_path):
-    return ChromeDriverFencedFrame._https_server.GetUrl() + file_path
-
-  def tearDown(self):
-    super().tearDown()
-    self._https_server.SetDataForPath('/main.html', None)
-    self._https_server.SetDataForPath('/nesting.html', None)
-    self._https_server.SetCallbackForPath('/fencedframe.html', None)
-
-  def testCanSwitchToFencedFrame(self):
-    self._driver.Load(self.GetHttpsUrlForFile('/main.html'))
-    self._driver.SetTimeouts({'implicit': 2000})
-    fencedframe = self._driver.FindElement('tag name', 'fencedframe')
-    self._driver.SwitchToFrame(fencedframe)
-    button = self._driver.FindElement('tag name', 'button')
-    self.assertIsNotNone(button)
-
-  def testAppendEmptyFencedFrame(self):
-    self._driver.Load(self.GetHttpsUrlForFile('/chromedriver/empty.html'))
-    self._driver.ExecuteScript(
-        'document.body.appendChild(document.createElement("fencedframe"));')
-    fencedframe = self._driver.FindElement('tag name', 'fencedframe')
-    self.assertIsNotNone(fencedframe)
-    self._driver.SwitchToFrame(fencedframe)
-
-  def testFencedFrameInsideIframe(self):
-    self._driver.Load(self.GetHttpsUrlForFile('/nesting.html'))
-    self._driver.SwitchToFrameByIndex(0)
-    fencedframe = self._driver.FindElement('tag name', 'fencedframe')
-    self.assertIsNotNone(fencedframe)
-    self._driver.SwitchToFrame(fencedframe)
-
-  def testSharedStorageWorkletTarget(self):
-    self._http_server.SetDataForPath('/simple_module.js', bytes('''
-       class Simple {
-          async run(urls, data) {
-            return 0;
-          }
-       }
-       register('simple', Simple);
-    ''', 'utf-8'))
-
-    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
-    self._driver.ExecuteScript('''
-       window.sharedStorage.worklet.addModule(
-                               "/shared-storage/resources/simple-module.js")''')
-    window_handles = self._driver.GetWindowHandles()
-    self.assertEqual(len(window_handles), 1)
 
 class ChromeDriverSiteIsolation(ChromeDriverBaseTestWithWebServer):
   """Tests for ChromeDriver with the new Site Isolation Chrome feature.
@@ -6651,6 +6931,76 @@ class ChromeDriverPageLoadTimeoutTest(ChromeDriverBaseTestWithWebServer):
 class ChromeDriverAndroidTest(ChromeDriverBaseTestWithWebServer):
   """End to end tests for Android-specific tests."""
 
+  def testSendKeysToInputFileElementRejectsMalformedPaths(self):
+    self._driver = self.CreateDriver()
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/file_input.html'))
+    elem = self._driver.FindElement('css selector', '#id_file')
+    self._driver.ExecuteScript(
+        'document.getElementById("id_file").multiple = true;')
+
+    for malformed_path in (
+        'data/local/tmp/file.txt',
+        '/data/local/tmp/../file.txt'):
+      with self.subTest(path=malformed_path):
+        self.assertRaises(chromedriver.InvalidArgument,
+                          elem.SendKeys, malformed_path)
+        self.assertEqual('', elem.GetProperty('value'))
+        self.assertEqual(0, self._driver.ExecuteScript(
+            'return document.getElementById("id_file").files.length;'))
+
+    # Reject the whole request without assigning the valid first path.
+    valid_absolute_path = '/data/local/tmp/file.txt'
+    malformed_path = '/data/local/tmp/../file.txt'
+    self.assertRaises(chromedriver.InvalidArgument, elem.SendKeys,
+                      valid_absolute_path + '\n' + malformed_path)
+    self.assertEqual('', elem.GetProperty('value'))
+    self.assertEqual(0, self._driver.ExecuteScript(
+        'return document.getElementById("id_file").files.length;'))
+
+  def testSendKeysToInputFileElementMultipleDeviceLocalFiles(self):
+    self._driver = self.CreateDriver()
+    host_file = os.path.join(_TEST_DATA_DIR, 'anchor_download_test.png')
+    with open(host_file, 'rb') as file:
+      expected_bytes = list(file.read())
+    device_dir = ('/data/local/tmp/chromedriver_file_input_multiple_%d' %
+                  os.getpid())
+    self._device.RemovePath(device_dir, force=True, recursive=True)
+    self._device.RunShellCommand(
+        ['mkdir', '-p', device_dir], check_return=True)
+    self.addCleanup(
+        self._device.RemovePath, device_dir, force=True, recursive=True)
+    first_file = device_dir + '/first.png'
+    second_file = device_dir + '/second.png'
+    self._device.PushChangedFiles([
+        (host_file, first_file),
+        (host_file, second_file),
+    ])
+
+    self._driver.Load(self.GetHttpUrlForFile('/chromedriver/file_input.html'))
+    elem = self._driver.FindElement('css selector', '#id_file')
+    self._driver.ExecuteScript(
+        'document.getElementById("id_file").multiple = true;')
+
+    elem.SendKeys(first_file + '\n' + second_file)
+    files = self._driver.ExecuteAsyncScript('''
+        const resolve = arguments[0];
+        const files = Array.from(
+            document.getElementById('id_file').files);
+        Promise.all(files.map(async file => ({
+          name: file.name,
+          size: file.size,
+          bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+        }))).then(resolve);
+    ''')
+    expected_file = {
+      'size': len(expected_bytes),
+      'bytes': expected_bytes,
+    }
+    self.assertEqual([
+      dict(expected_file, name='first.png'),
+      dict(expected_file, name='second.png'),
+    ], files)
+
   def testLatestAndroidAppInstalled(self):
     if ('stable' not in _ANDROID_PACKAGE_KEY and
         'beta' not in _ANDROID_PACKAGE_KEY):
@@ -7228,22 +7578,22 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
 
   def testDeviceName(self):
     driver = self.CreateDriver(
-        mobile_emulation = {'deviceName': 'Nexus 5'})
+        mobile_emulation = {'deviceName': 'Pixel 10'})
     driver.Load(self._http_server.GetUrl() + '/userAgentUseDeviceWidth')
-    self.assertEqual(360, driver.ExecuteScript('return window.screen.width'))
-    self.assertEqual(640, driver.ExecuteScript('return window.screen.height'))
+    self.assertEqual(412, driver.ExecuteScript('return window.screen.width'))
+    self.assertEqual(924, driver.ExecuteScript('return window.screen.height'))
     body_tag = driver.FindElement('tag name', 'body')
     self.assertRegex(
         body_tag.GetText(),
         '^' +
-        re.escape('Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) '
+        re.escape('Mozilla/5.0 (Linux; Android 16; Pixel 10) '
                   'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/') +
         r'\d+\.\d+\.\d+\.\d+' +
         re.escape(' Mobile Safari/537.36') + '$')
 
   def testSendKeysToElement(self):
     driver = self.CreateDriver(
-        mobile_emulation = {'deviceName': 'Nexus 5'})
+        mobile_emulation = {'deviceName': 'Pixel 10'})
     text = driver.ExecuteScript(
         'document.body.innerHTML = \'<input type="text">\';'
         'var input = document.getElementsByTagName("input")[0];'
@@ -7258,7 +7608,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
 
   def testClickElement(self):
     driver = self.CreateDriver(
-        mobile_emulation = {'deviceName': 'Nexus 5'})
+        mobile_emulation = {'deviceName': 'Pixel 10'})
     driver.Load('about:blank')
     div = driver.ExecuteScript(
         'document.body.innerHTML = "<div>old</div>";'
@@ -7274,7 +7624,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
   def testTapElement(self):
     driver = self.CreateDriver(
         send_w3c_capability=False, send_w3c_request=False,
-        mobile_emulation = {'deviceName': 'Nexus 5'})
+        mobile_emulation = {'deviceName': 'Pixel 10'})
     driver.Load('about:blank')
     div = driver.ExecuteScript(
         'document.body.innerHTML = "<div>old</div>";'
@@ -7303,7 +7653,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
   def testNetworkConnectionEnabled(self):
     # mobileEmulation must be enabled for networkConnection to be enabled
     driver = self.CreateDriver(
-        mobile_emulation={'deviceName': 'Nexus 5'},
+        mobile_emulation={'deviceName': 'Pixel 10'},
         network_connection=True,
         send_w3c_capability=False, send_w3c_request=False)
     self.assertTrue(driver.capabilities['mobileEmulationEnabled'])
@@ -7311,7 +7661,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
 
   def testEmulateNetworkConnection4g(self):
     driver = self.CreateDriver(
-        mobile_emulation={'deviceName': 'Nexus 5'},
+        mobile_emulation={'deviceName': 'Pixel 10'},
         network_connection=True)
     # Test 4G connection.
     connection_type = 0x8
@@ -7322,7 +7672,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
 
   def testEmulateNetworkConnectionMultipleBits(self):
     driver = self.CreateDriver(
-        mobile_emulation={'deviceName': 'Nexus 5'},
+        mobile_emulation={'deviceName': 'Pixel 10'},
         network_connection=True)
     # Connection with 4G, 3G, and 2G bits on.
     # Tests that 4G takes precedence.
@@ -7334,7 +7684,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
 
   def testWifiAndAirplaneModeEmulation(self):
     driver = self.CreateDriver(
-        mobile_emulation={'deviceName': 'Nexus 5'},
+        mobile_emulation={'deviceName': 'Pixel 10'},
         network_connection=True)
     # Connection with both Wifi and Airplane Mode on.
     # Tests that Wifi takes precedence over Airplane Mode.
@@ -7355,7 +7705,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
       '/helloworld', respondWithString)
 
     driver = self.CreateDriver(
-        mobile_emulation={'deviceName': 'Nexus 5'},
+        mobile_emulation={'deviceName': 'Pixel 10'},
         network_connection=True)
 
     # Set network to online
@@ -7389,7 +7739,7 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
 
   def testNetworkConnectionTypeIsAppliedToAllTabs(self):
     driver = self.CreateDriver(
-        mobile_emulation={'deviceName': 'Nexus 5'},
+        mobile_emulation={'deviceName': 'Pixel 10'},
         network_connection=True)
     driver.Load(self._http_server.GetUrl() +'/chromedriver/page_test.html')
     window1_handle = driver.GetCurrentWindowHandle()
@@ -7565,9 +7915,9 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual('12', hints['platformVersion'])
     self.assertEqual(False, hints['wow64'])
 
-  def testClientHintsDeviceNameNexus5(self):
+  def testClientHintsDeviceNamePixel10(self):
     driver = self.CreateDriver(
-        mobile_emulation = {'deviceName': 'Nexus 5'})
+        mobile_emulation = {'deviceName': 'Pixel 10'})
     driver.Load(self._http_server.GetUrl() + '/userAgent')
     self.assertEqual('Android', driver.ExecuteScript(
         'return navigator.userAgentData.platform'))
@@ -7576,21 +7926,21 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
     hints = self.getHighEntropyClientHints(driver)
     self.assertEqual('', hints['architecture'])
     self.assertEqual('', hints['bitness'])
-    self.assertEqual('Nexus 5', hints['model'])
-    self.assertEqual('6.0', hints['platformVersion'])
+    self.assertEqual('Pixel 10', hints['model'])
+    self.assertEqual('16', hints['platformVersion'])
     self.assertEqual(False, hints['wow64'])
     major_version = driver.capabilities['browserVersion'].split('.')[0]
     expected_ua = ''.join(('Mozilla/5.0 ',
-                           '(Linux; Android 6.0; Nexus 5 Build/MRA58N) ',
+                           '(Linux; Android 16; Pixel 10) ',
                            'AppleWebKit/537.36 (KHTML, like Gecko) ',
                            f'Chrome/{major_version}.0.0.0 ',
                            'Mobile Safari/537.36'))
     actual_ua = driver.ExecuteScript('return navigator.userAgent')
     self.assertEqual(expected_ua, actual_ua)
 
-  def testClientHintsDeviceNameIPhoneX(self):
+  def testClientHintsDeviceNameIPhone16(self):
     driver = self.CreateDriver(
-        mobile_emulation = {'deviceName': 'iPhone X'})
+        mobile_emulation = {'deviceName': 'iPhone 16'})
     driver.Load(self._http_server.GetUrl() + '/userAgent')
     self.assertEqual('iOS', driver.ExecuteScript(
         'return navigator.userAgentData.platform'))
@@ -7600,19 +7950,19 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual('', hints['architecture'])
     self.assertEqual('', hints['bitness'])
     self.assertEqual('iPhone', hints['model'])
-    self.assertEqual('13.2.3', hints['platformVersion'])
+    self.assertEqual('18.5', hints['platformVersion'])
     self.assertEqual(False, hints['wow64'])
     expected_ua = ''.join(('Mozilla/5.0 ',
-                           '(iPhone; CPU iPhone OS 13_2_3 like Mac OS X) ',
+                           '(iPhone; CPU iPhone OS 18_5 like Mac OS X) ',
                            'AppleWebKit/605.1.15 (KHTML, like Gecko) ',
-                           'Version/13.0.3 ',
+                           'Version/18.5 ',
                            'Mobile/15E148 Safari/604.1'))
     actual_ua = driver.ExecuteScript('return navigator.userAgent')
     self.assertEqual(expected_ua, actual_ua)
 
   def testClientHintsDeviceNameIPad(self):
     driver = self.CreateDriver(
-        mobile_emulation = {'deviceName': 'iPad'})
+        mobile_emulation = {'deviceName': 'iPad Mini'})
     driver.Load(self._http_server.GetUrl() + '/userAgent')
     self.assertEqual('iOS', driver.ExecuteScript(
         'return navigator.userAgentData.platform'))
@@ -7622,11 +7972,11 @@ class MobileEmulationCapabilityTest(ChromeDriverBaseTestWithWebServer):
     self.assertEqual('', hints['architecture'])
     self.assertEqual('', hints['bitness'])
     self.assertEqual('iPad', hints['model'])
-    self.assertEqual('11.0', hints['platformVersion'])
+    self.assertEqual('18.5', hints['platformVersion'])
     self.assertEqual(False, hints['wow64'])
-    expected_ua = ''.join(('Mozilla/5.0 (iPad; CPU OS 11_0 like Mac OS X) ',
-                           'AppleWebKit/604.1.34 (KHTML, like Gecko) ',
-                           'Version/11.0 Mobile/15A5341f Safari/604.1'
+    expected_ua = ''.join(('Mozilla/5.0 (iPad; CPU OS 18_5 like Mac OS X) ',
+                           'AppleWebKit/605.1.15 (KHTML, like Gecko) ',
+                           'Version/18.5 Mobile/15E148 Safari/604.1'
                            ))
     actual_ua = driver.ExecuteScript('return navigator.userAgent')
     self.assertEqual(expected_ua, actual_ua)

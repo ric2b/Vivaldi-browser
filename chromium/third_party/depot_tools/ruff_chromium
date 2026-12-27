@@ -1,32 +1,16 @@
 #!/usr/bin/env vpython3
 #
-# [VPYTHON:BEGIN]
-# python_version: "3.11"
-# wheel: <
-#   name: "infra/python/wheels/ruff/${vpython_platform}"
-#   version: "version:0.15.17"
-# >
-# wheel: <
-#   name: "infra/python/wheels/yapf-py3"
-#   version: "version:0.40.2"
-# >
-# wheel: <
-#   name: "infra/python/wheels/platformdirs-py3"
-#   version: "version:4.1.0"
-# >
-# wheel: <
-#   name: "infra/python/wheels/importlib-metadata-py3"
-#   version: "version:7.0.0"
-# >
-# wheel: <
-#   name: "infra/python/wheels/tomli-py3"
-#   version: "version:2.0.1"
-# >
-# wheel: <
-#  name: "infra/python/wheels/zipp-py3"
-#  version: "version:3.7.0"
-# >
-# [VPYTHON:END]
+# /// script
+# requires-python = '>=3.11,<3.12'
+# dependencies = [
+#   'ruff==0.15.17',
+#   'yapf==0.40.2',
+#   'platformdirs==4.1.0',
+#   'importlib-metadata==7.0.0',
+#   'tomli==2.0.1',
+#   'zipp==3.7.0'
+# ]
+# ///
 
 # Copyright 2026 The Chromium Authors
 # Use of this source code is governed by a BSD-style license that can be
@@ -35,11 +19,47 @@
 import os
 import sys
 import argparse
+import fnmatch
 import subprocess
 import json
 import difflib
 import tomllib
+import tempfile
 from typing import NamedTuple
+
+if "RUFF_CACHE_DIR" not in os.environ:
+    os.environ["RUFF_CACHE_DIR"] = os.path.join(
+        tempfile.gettempdir(), ".ruff_cache"
+    )
+
+KNOWN_SUBCOMMANDS = {
+    "check",
+    "format",
+    "linter",
+    "rule",
+    "config",
+    "explain",
+    "clean",
+    "timezone",
+    "version",
+    "help",
+    "server",
+    "analyze",
+}
+
+# Flags that consume the argument that follows them. Anything listed here must
+# be skipped when scanning argv for positional arguments, otherwise a flag value
+# such as the "1:1-5:1" of "--range 1:1-5:1" is mistaken for a file name.
+FLAGS_WITH_VALUES = {
+    "--config",
+    "-c",
+    "--target-version",
+    "--line-length",
+    "--stdin-filename",
+    "--exclude",
+    "--extension",
+    "--range",
+}
 
 
 class LineRange(NamedTuple):
@@ -62,6 +82,7 @@ class FormattingOptions(NamedTuple):
     has_format: bool
     has_diff: bool
     has_check: bool
+    subcommand: str | None
     target_files: list[str]
     chain_base_args: list[str]
     subcmd_idx: int
@@ -73,8 +94,8 @@ _dir_config_cache: dict[tuple[str, str | None], str | None] = {}
 def resolve_config_for_dir(
     target_dir: str, root_dir: str | None = None
 ) -> str | None:
-    search_dir = os.path.abspath(target_dir)
-    abs_root = os.path.abspath(root_dir) if root_dir else None
+    search_dir = os.path.realpath(os.path.abspath(target_dir))
+    abs_root = os.path.realpath(os.path.abspath(root_dir)) if root_dir else None
     cache_key = (search_dir, abs_root)
     traversed_dirs = []
 
@@ -134,7 +155,7 @@ def resolve_config_for_dir(
             resolved = None
             break
 
-        parent_dir = os.path.dirname(search_dir)
+        parent_dir = os.path.realpath(os.path.dirname(search_dir))
         if parent_dir == search_dir:
             resolved = None
             break
@@ -317,18 +338,9 @@ def parse_formatting_options(pass_through_args: list[str]) -> FormattingOptions:
     has_format = False
     has_diff = False
     has_check = False
+    subcommand: str | None = None
     target_files: list[str] = []
     chain_base_args: list[str] = []
-
-    flags_with_values = {
-        "--config",
-        "-c",
-        "--target-version",
-        "--line-length",
-        "--stdin-filename",
-        "--exclude",
-        "--extension",
-    }
     skip_next = False
     subcmd_idx = -1
     for arg in pass_through_args:
@@ -336,8 +348,10 @@ def parse_formatting_options(pass_through_args: list[str]) -> FormattingOptions:
             skip_next = False
             chain_base_args.append(arg)
             continue
-        if arg == "format" and not has_format:
-            has_format = True
+        if arg in KNOWN_SUBCOMMANDS and subcommand is None:
+            subcommand = arg
+            if arg == "format":
+                has_format = True
             subcmd_idx = len(chain_base_args)
             chain_base_args.append(arg)
         elif arg == "--diff":
@@ -346,7 +360,7 @@ def parse_formatting_options(pass_through_args: list[str]) -> FormattingOptions:
             has_check = True
         elif arg in ("-i", "--in-place"):
             pass
-        elif arg in flags_with_values:
+        elif arg in FLAGS_WITH_VALUES:
             chain_base_args.append(arg)
             skip_next = True
         elif not arg.startswith("-") and arg != "-":
@@ -360,6 +374,7 @@ def parse_formatting_options(pass_through_args: list[str]) -> FormattingOptions:
         has_format=has_format,
         has_diff=has_diff,
         has_check=has_check,
+        subcommand=subcommand,
         target_files=target_files,
         chain_base_args=chain_base_args,
         subcmd_idx=subcmd_idx,
@@ -476,7 +491,7 @@ def run_ruff_with_ranges(args: list[str]) -> int:
 
     opts = parse_formatting_options(parsed_args.pass_through_args)
 
-    if not opts.has_format:
+    if opts.subcommand is None:
         ruff_args.insert(0, "format")
         try:
             parsed_args = parse_ranges(ruff_args)
@@ -495,35 +510,56 @@ def run_ruff_with_ranges(args: list[str]) -> int:
             "multiple ranges are only supported for the 'format' subcommand\n"
         )
         return 1
-    if len(opts.target_files) != 1 or "-" in parsed_args.pass_through_args:
+    is_stdin = "-" in parsed_args.pass_through_args
+    if not is_stdin and len(opts.target_files) != 1:
         sys.stderr.write(
-            "multi-range formatting requires exactly one target file on disk (stdin '-' is not supported)\n"
+            "multi-range formatting requires either stdin '-' or exactly one target file on disk\n"
         )
         return 1
 
-    target = opts.target_files[0]
-
-    try:
-        with open(target, "rb") as f:
-            original_val = f.read()
-    except Exception as e:
-        sys.stderr.write(f"failed to read {target}: {e}\n")
-        return 1
+    if is_stdin:
+        original_val = sys.stdin.buffer.read()
+        target = opts.target_files[0] if opts.target_files else "stdin"
+    else:
+        target = opts.target_files[0]
+        try:
+            with open(target, "rb") as f:
+                original_val = f.read()
+        except Exception as e:
+            sys.stderr.write(f"failed to read {target}: {e}\n")
+            return 1
 
     has_stdin_filename = any(
         a == "--stdin-filename" or a.startswith("--stdin-filename=")
         for a in opts.chain_base_args
     )
-    if not has_stdin_filename:
+    if not has_stdin_filename and not is_stdin:
         opts.chain_base_args.append(f"--stdin-filename={target}")
-    opts.chain_base_args.append("--force-exclude")
-    opts.chain_base_args.append("-")
+    if "--force-exclude" not in opts.chain_base_args:
+        opts.chain_base_args.append("--force-exclude")
+    if not is_stdin:
+        opts.chain_base_args.append("-")
 
     exit_code, formatted_val = execute_ranges_chain(
         opts.chain_base_args, opts.subcmd_idx, parsed_args.ranges, original_val
     )
     if exit_code != 0:
         return exit_code
+
+    if is_stdin:
+        if opts.has_diff:
+            return dispatch_output(
+                target,
+                original_val,
+                formatted_val,
+                opts.has_check,
+                opts.has_diff,
+            )
+        if opts.has_check:
+            return 1 if formatted_val != original_val else 0
+        sys.stdout.buffer.write(formatted_val)
+        sys.stdout.buffer.flush()
+        return 0
 
     return dispatch_output(
         target, original_val, formatted_val, opts.has_check, opts.has_diff
@@ -541,6 +577,7 @@ def translate_args(args: list[str]) -> list[str]:
     """
     yapf_args = []
     has_diff = False
+    has_check = False
     has_stdin = False
     files = []
 
@@ -577,12 +614,19 @@ def translate_args(args: list[str]) -> list[str]:
             has_diff = True
             yapf_args.append(arg)
             i += 1
+        elif arg == "--check":
+            has_check = True
+            yapf_args.append("-q")
+            i += 1
         elif arg == "-":
             has_stdin = True
-            yapf_args.append(arg)
             i += 1
+        elif arg.startswith("--stdin-filename="):
+            i += 1
+        elif arg == "--stdin-filename":
+            i += 2
         elif arg.startswith("-"):
-            # Pass through other flags (like --stdin-filename)
+            # Pass through other flags
             yapf_args.append(arg)
             i += 1
         else:
@@ -591,10 +635,58 @@ def translate_args(args: list[str]) -> list[str]:
             i += 1
 
     # Ruff formats files in-place by default; YAPF prints to stdout unless -i is explicitly passed.
-    if files and not has_diff and not has_stdin:
+    if files and not has_diff and not has_check and not has_stdin:
         yapf_args.append("-i")
 
     return yapf_args
+
+
+def get_yapfignore_patterns(root_dir: str | None = None) -> set[str]:
+    """Returns all fnmatch patterns listed in the repository's .yapfignore file."""
+    base_dir = root_dir or os.getcwd()
+    yapfignore_file = os.path.join(base_dir, ".yapfignore")
+    ignore_patterns: set[str] = set()
+    if not os.path.isfile(yapfignore_file):
+        return ignore_patterns
+
+    try:
+        with open(yapfignore_file, "r", encoding="utf-8") as f:
+            for line in f:
+                stripped = line.strip()
+                if stripped and not stripped.startswith("#"):
+                    ignore_patterns.add(stripped)
+    except Exception:
+        pass
+    return ignore_patterns
+
+
+def is_yapf_ignored(
+    filepath: str, patterns: set[str], root_dir: str | None = None
+) -> bool:
+    """Checks whether filepath matches any pattern in .yapfignore."""
+    if not patterns:
+        return False
+    candidates = {filepath, filepath.replace("\\", "/")}
+    base_dir = root_dir or os.getcwd()
+    try:
+        rel = os.path.relpath(
+            os.path.abspath(filepath), os.path.abspath(base_dir)
+        )
+        if not rel.startswith(".."):
+            candidates.add(rel)
+            candidates.add(rel.replace("\\", "/"))
+    except ValueError:
+        pass
+    return any(
+        fnmatch.fnmatch(cand, pat) for cand in candidates for pat in patterns
+    )
+
+
+def filter_yapf_ignored_files(
+    filepaths: list[str], patterns: set[str], root_dir: str | None = None
+) -> list[str]:
+    """Filters out any filepaths that match any of the given .yapfignore patterns."""
+    return [f for f in filepaths if not is_yapf_ignored(f, patterns, root_dir)]
 
 
 def get_yapf_style(target_path: str, root_dir: str | None = None) -> str:
@@ -620,12 +712,12 @@ def get_yapf_style(target_path: str, root_dir: str | None = None) -> str:
             except Exception:
                 pass
 
-        if root_dir and os.path.abspath(search_dir) == os.path.abspath(
-            root_dir
-        ):
+        if root_dir and os.path.realpath(
+            os.path.abspath(search_dir)
+        ) == os.path.realpath(os.path.abspath(root_dir)):
             break
 
-        parent_dir = os.path.dirname(search_dir)
+        parent_dir = os.path.realpath(os.path.dirname(search_dir))
         if parent_dir == search_dir:
             break
         search_dir = parent_dir
@@ -791,9 +883,11 @@ def run_batch() -> int:
     diff = config.get("diff", False)
     dry_run = config.get("dry_run", False)
     full = config.get("full", False)
+    force_python = config.get("force_python", False)
 
     ruff_files_no_range = []
     yapf_files = []
+    yapfignore_patterns = get_yapfignore_patterns(root_dir)
 
     for f in files_cfg:
         path = f["path"]
@@ -807,8 +901,9 @@ def run_batch() -> int:
             # fully formatted, so formatting the whole file won't affect
             # untouched lines.
             ruff_files_no_range.append(path)
-        elif has_yapf_config(path, root_dir):
-            yapf_files.append((path, ranges))
+        elif has_yapf_config(path, root_dir) or force_python:
+            if not is_yapf_ignored(path, yapfignore_patterns, root_dir):
+                yapf_files.append((path, ranges))
 
     has_changes = False
     has_error = False
@@ -842,29 +937,57 @@ def main() -> int:
     """
     root_dir, args = extract_root_flag(sys.argv[1:])
 
+    force_python = False
+    if "--force-python" in args:
+        force_python = True
+        args = [a for a in args if a != "--force-python"]
+
     if args and args[0] == "--batch":
         return run_batch()
 
-    # Determine target path for config detection
+    # Determine target path for config detection.
     target_path = os.getcwd()
+    skip_next = False
     for i, arg in enumerate(args):
+        if skip_next:
+            skip_next = False
+            continue
         if arg.startswith("--stdin-filename="):
             target_path = arg.split("=", 1)[1]
             break
         elif arg == "--stdin-filename" and i + 1 < len(args):
             target_path = args[i + 1]
             break
-        elif not arg.startswith("-") and arg != "format":
+        elif arg in FLAGS_WITH_VALUES:
+            skip_next = True
+        elif not arg.startswith("-") and arg not in KNOWN_SUBCOMMANDS:
             target_path = arg
             break
+
+    try:
+        parsed_args = parse_ranges(args)
+        opts = parse_formatting_options(parsed_args.pass_through_args)
+        if opts.subcommand is not None and opts.subcommand != "format":
+            return run_ruff_with_ranges(args)
+    except Exception:
+        pass
 
     if should_use_ruff(target_path, root_dir):
         return run_ruff_with_ranges(args)
     else:
+        yapfignore_patterns = get_yapfignore_patterns(root_dir)
+        is_stdin = "-" in args
+        has_diff = "--diff" in args or "-d" in args
+        has_check = "--check" in args or "-q" in args or "--quiet" in args
+
         # Before attempting YAPF as a backoff, ascertain that a YAPF formatter/config
-        # is present. If the file was rejected by Ruff (e.g. excluded in ruff.toml)
-        # and no YAPF config governs the directory, return 0 (no-op).
-        if not has_yapf_config(target_path, root_dir):
+        # is present (or --force-python was passed), and the file is not ignored by .yapfignore.
+        if (
+            not has_yapf_config(target_path, root_dir) and not force_python
+        ) or is_yapf_ignored(target_path, yapfignore_patterns, root_dir):
+            if is_stdin and not has_diff and not has_check:
+                sys.stdout.buffer.write(sys.stdin.buffer.read())
+                sys.stdout.buffer.flush()
             return 0
 
         # Fallback to YAPF
@@ -873,6 +996,9 @@ def main() -> int:
         yapf_script = os.path.join(depot_tools_dir, "yapf")
 
         yapf_args = translate_args(args)
+        style_config = get_yapf_style(target_path, root_dir)
+        if style_config and "--style" not in yapf_args:
+            yapf_args.extend(["--style", style_config])
 
         # We must invoke the yapf wrapper via vpython3 so it gets its own env
         vpython_bin = "vpython3"

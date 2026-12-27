@@ -12,7 +12,7 @@
 #import "components/content_settings/core/browser/content_settings_uma_util.h"
 #import "components/content_settings/core/common/content_settings_types.h"
 #import "components/feature_engagement/public/feature_constants.h"
-#import "components/optimization_guide/core/optimization_guide_switches.h"
+#import "components/optimization_guide/core/optimization_guide_permissions_util.h"
 #import "components/page_info/core/page_info_action.h"
 #import "components/strings/grit/components_branded_strings.h"
 #import "components/strings/grit/components_strings.h"
@@ -154,7 +154,7 @@ void AddEntryToHistoryService(GURL url, base::Time timestamp) {
       feature_engagement::kIPHiOSInlineEnhancedSafeBrowsingPromoFeature);
   config.additional_args.push_back(
       std::string("-") +
-      optimization_guide::switches::kDisableCheckingUserPermissionsForTesting);
+      optimization_guide::kDisableCheckingUserPermissionsForTestingSwitch);
   return config;
 }
 
@@ -333,11 +333,6 @@ void AddEntryToHistoryService(GURL url, base::Time timestamp) {
 // Tests that two accessible permissions are shown in Permissions section with
 // toggle.
 - (void)testShowTwoAccessiblePermissionsInPageInfo {
-  // TODO(crbug.com/342245057): Camera access is broken in the simulator on iOS
-  // 17.
-  if (!@available(iOS 18, *)) {
-    EARL_GREY_TEST_DISABLED(@"Test disabled on iOS 17.");
-  }
   // Open a page that requests microphone permissions.
   GREYAssertTrue(self.testServer->Start(), @"Test server failed to start.");
   [ChromeEarlGrey loadURL:self.testServer->GetURL(
@@ -672,7 +667,9 @@ void AddEntryToHistoryService(GURL url, base::Time timestamp) {
 // Tests that tapping on a history entry from the Last Visited subpage dismisses
 // Page Info (which presents the Last Visited subpage) and opens the
 // corresponding URL.
-- (void)testOpeningURLFromLastVisitedDismissesPageInfo {
+// TODO(crbug.com/567149253): Re-enable. The live www.example.com page no longer
+// contains "Example Domain" in its body.
+- (void)DISABLED_testOpeningURLFromLastVisitedDismissesPageInfo {
   GREYAssertTrue(self.testServer->Start(), @"Test server failed to start.");
 
   // Create an entry in History which took place one day ago on
@@ -710,7 +707,9 @@ void AddEntryToHistoryService(GURL url, base::Time timestamp) {
 
 // Tests that tapping on a history entry dismisses both full history and the
 // underlying Page Info (which presents the Last Visited subpage).
-- (void)testOpeningURLFromFullHistoryDismissesPageInfo {
+// TODO(crbug.com/567156614): Re-enable. The live www.example.com page no longer
+// contains "Example Domain" in its body.
+- (void)DISABLED_testOpeningURLFromFullHistoryDismissesPageInfo {
   GREYAssertTrue(self.testServer->Start(), @"Test server failed to start.");
 
   // Create an entry in History which took place one day ago on

@@ -10,7 +10,7 @@
 #include <memory>
 #include <optional>
 
-#include "base/test/scoped_feature_list.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_mock_clock_override.h"
 #include "base/time/time.h"
 #include "cc/base/features.h"
@@ -18,9 +18,11 @@
 #include "cc/layers/layer_impl.h"
 #include "cc/test/fake_impl_task_runner_provider.h"
 #include "cc/test/fake_layer_tree_host_impl.h"
+#include "cc/test/scoped_browser_controls_linear_animation.h"
 #include "cc/test/test_task_graph_runner.h"
 #include "cc/trees/browser_controls_params.h"
 #include "cc/trees/layer_tree_impl.h"
+#include "components/viz/common/quads/offset_tag.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/gfx/geometry/vector2d_f.h"
 
@@ -28,6 +30,12 @@ namespace cc {
 namespace {
 
 constexpr int kDeviceFramesPerSecond = 60;
+
+// Use the linear animation to avoid flakiness in tests that control the
+// browser controls position by scrolling.
+class BrowserControlsOffsetManagerTest
+    : public ::testing::Test,
+      private test::ScopedBrowserControlsLinearAnimation {};
 
 class MockBrowserControlsOffsetManagerClient
     : public BrowserControlsOffsetManagerClient {
@@ -83,6 +91,14 @@ class MockBrowserControlsOffsetManagerClient
     return viewport_scroll_offset_;
   }
 
+  float MaxViewportScrollOffsetY() const override {
+    return max_viewport_scroll_offset_y_;
+  }
+
+  void SetMaxViewportScrollOffsetY(float max_y) {
+    max_viewport_scroll_offset_y_ = max_y;
+  }
+
   void SetCurrentBrowserControlsShownRatio(float top_ratio,
                                            float bottom_ratio) override {
     AssertAndClamp(&top_ratio);
@@ -135,6 +151,8 @@ class MockBrowserControlsOffsetManagerClient
     gfx::Vector2dF viewport_scroll_delta =
         manager()->ScrollBy({0.0f, dy}, is_inertial);
     viewport_scroll_offset_ += viewport_scroll_delta;
+    viewport_scroll_offset_.set_y(
+        std::min(viewport_scroll_offset_.y(), max_viewport_scroll_offset_y_));
   }
 
   base::TimeDelta CurrentFrameInterval() const override {
@@ -159,9 +177,10 @@ class MockBrowserControlsOffsetManagerClient
   float browser_controls_show_threshold_;
   float browser_controls_hide_threshold_;
   gfx::PointF viewport_scroll_offset_;
+  float max_viewport_scroll_offset_y_ = 10000.0f;
 };
 
-TEST(BrowserControlsOffsetManagerTest, EnsureScrollThresholdApplied) {
+TEST_F(BrowserControlsOffsetManagerTest, EnsureScrollThresholdApplied) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -205,8 +224,8 @@ TEST(BrowserControlsOffsetManagerTest, EnsureScrollThresholdApplied) {
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     EnsureScrollThresholdAppliedWithMinHeight) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       EnsureScrollThresholdAppliedWithMinHeight) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -254,7 +273,7 @@ TEST(BrowserControlsOffsetManagerTest,
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest, PartialShownHideAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest, PartialShownHideAnimation) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
   manager->ScrollBegin();
@@ -289,8 +308,8 @@ TEST(BrowserControlsOffsetManagerTest, PartialShownHideAnimation) {
   EXPECT_FLOAT_EQ(0.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     BottomControlsPartialShownHideAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       BottomControlsPartialShownHideAnimation) {
   MockBrowserControlsOffsetManagerClient client(0.0f, 0.5f, 0.5f);
   client.SetBrowserControlsParams({0, 0, 100, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -326,7 +345,7 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, PartialShownShowAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest, PartialShownShowAnimation) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
   manager->ScrollBegin();
@@ -361,8 +380,8 @@ TEST(BrowserControlsOffsetManagerTest, PartialShownShowAnimation) {
   EXPECT_FLOAT_EQ(100.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     BottomControlsPartialShownShowAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       BottomControlsPartialShownShowAnimation) {
   MockBrowserControlsOffsetManagerClient client(0.0f, 0.5f, 0.5f);
   client.SetBrowserControlsParams({0, 0, 100, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -393,8 +412,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     PartialHiddenWithAmbiguousThresholdShows) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       PartialHiddenWithAmbiguousThresholdShows) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.25f, 0.25f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -425,8 +444,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(100.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     PartialHiddenWithAmbiguousThresholdHides) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       PartialHiddenWithAmbiguousThresholdHides) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.25f, 0.25f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -457,8 +476,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     PartialShownWithAmbiguousThresholdHides) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       PartialShownWithAmbiguousThresholdHides) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.25f, 0.25f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -493,8 +512,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     PartialShownWithAmbiguousThresholdShows) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       PartialShownWithAmbiguousThresholdShows) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.25f, 0.25f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -529,7 +548,7 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(100.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, PinchIgnoresScroll) {
+TEST_F(BrowserControlsOffsetManagerTest, PinchIgnoresScroll) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -558,7 +577,7 @@ TEST(BrowserControlsOffsetManagerTest, PinchIgnoresScroll) {
   EXPECT_TRUE(manager->HasAnimation());
 }
 
-TEST(BrowserControlsOffsetManagerTest, PinchBeginStartsAnimationIfNecessary) {
+TEST_F(BrowserControlsOffsetManagerTest, PinchBeginStartsAnimationIfNecessary) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -622,7 +641,8 @@ TEST(BrowserControlsOffsetManagerTest, PinchBeginStartsAnimationIfNecessary) {
   EXPECT_FLOAT_EQ(0.0f, manager->ControlsTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, HeightIncreaseWhenFullyShownAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       HeightIncreaseWhenFullyShownAnimation) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -657,7 +677,8 @@ TEST(BrowserControlsOffsetManagerTest, HeightIncreaseWhenFullyShownAnimation) {
   EXPECT_FLOAT_EQ(0.0f, manager->TopControlsMinHeightOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, HeightDecreaseWhenFullyShownAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       HeightDecreaseWhenFullyShownAnimation) {
   MockBrowserControlsOffsetManagerClient client(150.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -689,7 +710,7 @@ TEST(BrowserControlsOffsetManagerTest, HeightDecreaseWhenFullyShownAnimation) {
   EXPECT_FLOAT_EQ(100.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, MinHeightIncreaseWhenHiddenAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest, MinHeightIncreaseWhenHiddenAnimation) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -734,8 +755,8 @@ TEST(BrowserControlsOffsetManagerTest, MinHeightIncreaseWhenHiddenAnimation) {
   EXPECT_FLOAT_EQ(20.0f, manager->TopControlsMinHeightOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     MinHeightSetToZeroWhenAtMinHeightAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       MinHeightSetToZeroWhenAtMinHeightAnimation) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -783,7 +804,7 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->TopControlsMinHeightOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, EnsureNoAnimationCases) {
+TEST_F(BrowserControlsOffsetManagerTest, EnsureNoAnimationCases) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -813,8 +834,8 @@ TEST(BrowserControlsOffsetManagerTest, EnsureNoAnimationCases) {
   EXPECT_FALSE(manager->HasAnimation());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     HeightChangeAnimationJumpsToEndOnScroll) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       HeightChangeAnimationJumpsToEndOnScroll) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -851,8 +872,8 @@ TEST(BrowserControlsOffsetManagerTest,
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     HeightChangeMaintainsFullyVisibleControls) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       HeightChangeMaintainsFullyVisibleControls) {
   MockBrowserControlsOffsetManagerClient client(0.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -869,8 +890,28 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->ControlsTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     ShrinkingHeightKeepsBrowserControlsHidden) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       MetadataShownRatioClampedDuringHeightChangeAnimation) {
+  MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
+  BrowserControlsOffsetManager* manager = client.manager();
+
+  EXPECT_FLOAT_EQ(100.0f, manager->ContentTopOffset());
+  EXPECT_FLOAT_EQ(1.0f, manager->TopControlsShownRatio());
+
+  // Shrinking the height with animation initiates an animation where
+  // the initial shown ratio exceeds 1.0f (old_height / new_height = 2.0f).
+  client.SetBrowserControlsParams({50, 0, 0, 0, true, false});
+  EXPECT_TRUE(manager->HasAnimation());
+
+  // GetMetadata() must clamp the ratio to [0.0f, 1.0f].
+  BrowserControlsMetadata metadata = manager->GetMetadata();
+  EXPECT_GE(metadata.top_controls_shown_ratio, 0.0f);
+  EXPECT_LE(metadata.top_controls_shown_ratio, 1.0f);
+  EXPECT_FLOAT_EQ(1.0f, metadata.top_controls_shown_ratio);
+}
+
+TEST_F(BrowserControlsOffsetManagerTest,
+       ShrinkingHeightKeepsBrowserControlsHidden) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -891,8 +932,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     HeightChangeWithAnimateFalseDoesNotTriggerAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       HeightChangeWithAnimateFalseDoesNotTriggerAnimation) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -907,8 +948,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->ControlsTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     MinHeightChangeWithAnimateFalseSnapsToNewMinHeight) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       MinHeightChangeWithAnimateFalseSnapsToNewMinHeight) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -942,8 +983,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(0.0f, manager->TopControlsMinHeightOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     MinHeightChangeInHiddenStateSnapsToNewMinHeight) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       MinHeightChangeInHiddenStateSnapsToNewMinHeight) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -968,8 +1009,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(-100.0f, manager->ControlsTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     MinHeightChangeInHiddenStateAnimatesToNewMinHeight) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       MinHeightChangeInHiddenStateAnimatesToNewMinHeight) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1010,7 +1051,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(-100.0f, manager->ControlsTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, ControlsStayAtMinHeightOnHeightChange) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ControlsStayAtMinHeightOnHeightChange) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1042,8 +1084,8 @@ TEST(BrowserControlsOffsetManagerTest, ControlsStayAtMinHeightOnHeightChange) {
   EXPECT_FLOAT_EQ(20.0f, manager->ContentTopOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     ControlsStayAtFullHeightWhenPreviousMinHeightEqualledFullHeight) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ControlsStayAtFullHeightWhenPreviousMinHeightEqualledFullHeight) {
   MockBrowserControlsOffsetManagerClient client(20.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1070,7 +1112,7 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(100.0f, manager->ContentBottomOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, ControlsAdjustToNewHeight) {
+TEST_F(BrowserControlsOffsetManagerTest, ControlsAdjustToNewHeight) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1088,7 +1130,7 @@ TEST(BrowserControlsOffsetManagerTest, ControlsAdjustToNewHeight) {
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest, ScrollByWithZeroHeightControlsIsNoop) {
+TEST_F(BrowserControlsOffsetManagerTest, ScrollByWithZeroHeightControlsIsNoop) {
   MockBrowserControlsOffsetManagerClient client(0.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
   manager->UpdateBrowserControlsState(BrowserControlsState::kBoth,
@@ -1104,7 +1146,7 @@ TEST(BrowserControlsOffsetManagerTest, ScrollByWithZeroHeightControlsIsNoop) {
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest, ScrollThenRestoreBottomControls) {
+TEST_F(BrowserControlsOffsetManagerTest, ScrollThenRestoreBottomControls) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   client.SetBrowserControlsParams({0, 0, 100, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1121,8 +1163,8 @@ TEST(BrowserControlsOffsetManagerTest, ScrollThenRestoreBottomControls) {
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     ScrollThenRestoreBottomControlsNoTopControls) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ScrollThenRestoreBottomControlsNoTopControls) {
   MockBrowserControlsOffsetManagerClient client(0.0f, 0.5f, 0.5f);
   client.SetBrowserControlsParams({0, 0, 100, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1139,7 +1181,7 @@ TEST(BrowserControlsOffsetManagerTest,
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest, HideAndPeekBottomControls) {
+TEST_F(BrowserControlsOffsetManagerTest, HideAndPeekBottomControls) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   client.SetBrowserControlsParams({0, 0, 100, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1156,8 +1198,8 @@ TEST(BrowserControlsOffsetManagerTest, HideAndPeekBottomControls) {
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     HideAndImmediateShowKeepsControlsVisible) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       HideAndImmediateShowKeepsControlsVisible) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   client.SetBrowserControlsParams({0, 0, 100, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1176,8 +1218,8 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(1.0f, client.CurrentBottomControlsShownRatio());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     ScrollWithMinHeightSetForTopControlsOnly) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ScrollWithMinHeightSetForTopControlsOnly) {
   MockBrowserControlsOffsetManagerClient client(100, 0.5f, 0.5f);
   client.SetBrowserControlsParams({100, 30, 100, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1199,7 +1241,8 @@ TEST(BrowserControlsOffsetManagerTest,
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest, ScrollWithMinHeightSetForBothControls) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ScrollWithMinHeightSetForBothControls) {
   MockBrowserControlsOffsetManagerClient client(100, 0.5f, 0.5f);
   client.SetBrowserControlsParams({100, 30, 100, 20, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1220,7 +1263,7 @@ TEST(BrowserControlsOffsetManagerTest, ScrollWithMinHeightSetForBothControls) {
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest, ChangingBottomHeightFromZeroAnimates) {
+TEST_F(BrowserControlsOffsetManagerTest, ChangingBottomHeightFromZeroAnimates) {
   MockBrowserControlsOffsetManagerClient client(100, 0.5f, 0.5f);
   client.SetBrowserControlsParams({100, 30, 0, 0, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1253,8 +1296,8 @@ TEST(BrowserControlsOffsetManagerTest, ChangingBottomHeightFromZeroAnimates) {
   EXPECT_FLOAT_EQ(1.0f, client.CurrentBottomControlsShownRatio());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     ChangingControlsHeightToZeroWithAnimationIsNoop) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ChangingControlsHeightToZeroWithAnimationIsNoop) {
   MockBrowserControlsOffsetManagerClient client(100, 0.5f, 0.5f);
   client.SetBrowserControlsParams({100, 20, 80, 10, false, false});
   BrowserControlsOffsetManager* manager = client.manager();
@@ -1276,7 +1319,7 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(1.0f, client.CurrentBottomControlsShownRatio());
 }
 
-TEST(BrowserControlsOffsetManagerTest, OnlyExpandTopControlsAtPageTop) {
+TEST_F(BrowserControlsOffsetManagerTest, OnlyExpandTopControlsAtPageTop) {
   MockBrowserControlsOffsetManagerClient client(0.0f, 0.5f, 0.5f);
   client.SetBrowserControlsParams(
       {/*top_controls_height=*/100.0f, 0, 0, 0, false, false,
@@ -1317,7 +1360,7 @@ TEST(BrowserControlsOffsetManagerTest, OnlyExpandTopControlsAtPageTop) {
 
 // Tests that if the min-height changes while we're animating to the previous
 // min-height, the animation gets updated to end at the new value.
-TEST(BrowserControlsOffsetManagerTest, MinHeightChangeUpdatesAnimation) {
+TEST_F(BrowserControlsOffsetManagerTest, MinHeightChangeUpdatesAnimation) {
   MockBrowserControlsOffsetManagerClient client(100, 0.5f, 0.5f);
   client.SetBrowserControlsParams(
       {/*top_controls_height=*/100, /*top_controls_min_height=*/50, 0, 0,
@@ -1351,8 +1394,8 @@ TEST(BrowserControlsOffsetManagerTest, MinHeightChangeUpdatesAnimation) {
 // Tests that setting a top height and min-height with animation when both were
 // 0 doesn't cause invalid |TopControlsMinHeightOffset| values.
 // See: https://crbug.com/1184902.
-TEST(BrowserControlsOffsetManagerTest,
-     ChangingTopMinHeightFromInitialZeroAnimatesCorrectly) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ChangingTopMinHeightFromInitialZeroAnimatesCorrectly) {
   MockBrowserControlsOffsetManagerClient client(0, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1382,8 +1425,8 @@ TEST(BrowserControlsOffsetManagerTest,
 
 // Tests that reducing both height and min-height with animation doesn't cause
 // invalid |TopControlsMinHeightOffset| values.
-TEST(BrowserControlsOffsetManagerTest,
-     ReducingTopHeightAndMinHeightAnimatesCorrectly) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ReducingTopHeightAndMinHeightAnimatesCorrectly) {
   MockBrowserControlsOffsetManagerClient client(0, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1415,8 +1458,8 @@ TEST(BrowserControlsOffsetManagerTest,
 
 // Tests that a "show" animation that's interrupted by a scroll is restarted
 // when the gesture completes.
-TEST(BrowserControlsOffsetManagerTest,
-     InterruptedShowAnimationsAreRestartedAfterScroll) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       InterruptedShowAnimationsAreRestartedAfterScroll) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
   // Start off with the controls mostly hidden, so that they will, by default,
@@ -1445,8 +1488,8 @@ TEST(BrowserControlsOffsetManagerTest,
 
 // If chrome tries to animate in browser controls during a scroll gesture, it
 // should animate them in after the scroll completes.
-TEST(BrowserControlsOffsetManagerTest,
-     ShowingControlsDuringScrollStartsAnimationAfterScroll) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ShowingControlsDuringScrollStartsAnimationAfterScroll) {
   MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
   // Start off with the controls mostly hidden, so that they will, by default,
@@ -1475,7 +1518,7 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_TRUE(manager->IsAnimatingToShowControls());
 }
 
-TEST(BrowserControlsOffsetManagerTest, MinHeightIncreasedByMoreThanHeight) {
+TEST_F(BrowserControlsOffsetManagerTest, MinHeightIncreasedByMoreThanHeight) {
   MockBrowserControlsOffsetManagerClient client(150.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1538,7 +1581,7 @@ TEST(BrowserControlsOffsetManagerTest, MinHeightIncreasedByMoreThanHeight) {
   EXPECT_FLOAT_EQ(1.0f, manager->BottomControlsShownRatio());
 }
 
-TEST(BrowserControlsOffsetManagerTest, MinHeightDecreasedByMoreThanHeight) {
+TEST_F(BrowserControlsOffsetManagerTest, MinHeightDecreasedByMoreThanHeight) {
   MockBrowserControlsOffsetManagerClient client(150.0f, 0.5f, 0.5f);
   BrowserControlsOffsetManager* manager = client.manager();
 
@@ -1596,7 +1639,7 @@ TEST(BrowserControlsOffsetManagerTest, MinHeightDecreasedByMoreThanHeight) {
   EXPECT_FLOAT_EQ(0.0f, manager->BottomControlsMinHeightOffset());
 }
 
-TEST(BrowserControlsOffsetManagerTest, ShowAnimateToleratesTopAlreadyShown) {
+TEST_F(BrowserControlsOffsetManagerTest, ShowAnimateToleratesTopAlreadyShown) {
   MockBrowserControlsOffsetManagerClient client(
       /*top_controls_height=*/100.0f,
       /*browser_controls_show_threshold=*/0.5f,
@@ -1623,8 +1666,8 @@ TEST(BrowserControlsOffsetManagerTest, ShowAnimateToleratesTopAlreadyShown) {
   EXPECT_FALSE(manager->HasAnimation());
 }
 
-TEST(BrowserControlsOffsetManagerTest,
-     ScrollWithMinBottomHeightEqualToTotalBottomHeight) {
+TEST_F(BrowserControlsOffsetManagerTest,
+       ScrollWithMinBottomHeightEqualToTotalBottomHeight) {
   MockBrowserControlsOffsetManagerClient client(
       /*top_controls_height=*/100.0f,
       /*browser_controls_show_threshold=*/0.5f,
@@ -1646,7 +1689,7 @@ TEST(BrowserControlsOffsetManagerTest,
   EXPECT_FLOAT_EQ(30.0f, client.ViewportScrollOffset().y());
 }
 
-TEST(BrowserControlsOffsetManagerTest, SmoothScrollPreventsInstantJump) {
+TEST_F(BrowserControlsOffsetManagerTest, SmoothScrollPreventsInstantJump) {
   constexpr float kControlsHeight = 100.0f;
   MockBrowserControlsOffsetManagerClient client(
       /*top_controls_height=*/kControlsHeight,
@@ -1680,7 +1723,7 @@ TEST(BrowserControlsOffsetManagerTest, SmoothScrollPreventsInstantJump) {
   manager->ScrollEnd();
 }
 
-TEST(BrowserControlsOffsetManagerTest, ScrollWithLatencyCompensation) {
+TEST_F(BrowserControlsOffsetManagerTest, ScrollWithLatencyCompensation) {
   constexpr float kControlsHeight = 100.0f;
   MockBrowserControlsOffsetManagerClient client(
       /*top_controls_height=*/kControlsHeight,
@@ -1711,6 +1754,70 @@ TEST(BrowserControlsOffsetManagerTest, ScrollWithLatencyCompensation) {
   }
   EXPECT_FALSE(manager->HasAnimation());
   EXPECT_FLOAT_EQ(manager->TopControlsShownRatio(), 1.0f);
+}
+
+TEST_F(BrowserControlsOffsetManagerTest, GetOffsetTagValues) {
+  MockBrowserControlsOffsetManagerClient client(100.0f, 0.5f, 0.5f);
+  client.SetBrowserControlsParams({100.0f, 0.0f, 50.0f, 0.0f, false, false});
+  BrowserControlsOffsetManager* manager = client.manager();
+
+  viz::OffsetTag top_tag = viz::OffsetTag::CreateRandom();
+  viz::OffsetTag content_tag = viz::OffsetTag::CreateRandom();
+  viz::OffsetTag bottom_tag = viz::OffsetTag::CreateRandom();
+
+  BrowserControlsOffsetTagModifications modifications;
+  modifications.tags.top_controls_offset_tag = top_tag;
+  modifications.tags.content_offset_tag = content_tag;
+  modifications.tags.bottom_controls_offset_tag = bottom_tag;
+  modifications.top_controls_additional_height = 5;
+  modifications.bottom_controls_additional_height = 10;
+
+  manager->SetOffsetTagModifications(modifications);
+
+  // 1. Fully shown controls (top_ratio = 1.0, bottom_ratio = 1.0)
+  client.SetCurrentBrowserControlsShownRatio(1.0f, 1.0f);
+  {
+    std::vector<viz::OffsetTagValue> values = manager->GetOffsetTagValues();
+    ASSERT_EQ(3u, values.size());
+    EXPECT_EQ(top_tag, values[0].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, 0.0f), values[0].offset);
+    EXPECT_EQ(content_tag, values[1].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, 0.0f), values[1].offset);
+    EXPECT_EQ(bottom_tag, values[2].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, 0.0f), values[2].offset);
+  }
+
+  // 2. Partially shown controls (top_ratio = 0.5, bottom_ratio = 0.5)
+  // Top: visible_height = 50, offset = 100 - 50 = 50 -> offset2d = (0, -50)
+  // Content: offset = 100 - 50 = 50 -> offset2d = (0, -50)
+  // Bottom: visible_height = 25, offset = 50 - 25 = 25 -> offset2d = (0, 25)
+  client.SetCurrentBrowserControlsShownRatio(0.5f, 0.5f);
+  {
+    std::vector<viz::OffsetTagValue> values = manager->GetOffsetTagValues();
+    ASSERT_EQ(3u, values.size());
+    EXPECT_EQ(top_tag, values[0].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, -50.0f), values[0].offset);
+    EXPECT_EQ(content_tag, values[1].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, -50.0f), values[1].offset);
+    EXPECT_EQ(bottom_tag, values[2].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, 25.0f), values[2].offset);
+  }
+
+  // 3. Fully hidden controls (top_ratio = 0.0, bottom_ratio = 0.0)
+  // Top: visible_height = 0, offset = 100 - 0 + 5 = 105 -> offset2d = (0, -105)
+  // Content: offset = 100 - 0 = 100 -> offset2d = (0, -100)
+  // Bottom: visible_height = 0, offset = 50 - 0 + 10 = 60 -> offset2d = (0, 60)
+  client.SetCurrentBrowserControlsShownRatio(0.0f, 0.0f);
+  {
+    std::vector<viz::OffsetTagValue> values = manager->GetOffsetTagValues();
+    ASSERT_EQ(3u, values.size());
+    EXPECT_EQ(top_tag, values[0].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, -105.0f), values[0].offset);
+    EXPECT_EQ(content_tag, values[1].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, -100.0f), values[1].offset);
+    EXPECT_EQ(bottom_tag, values[2].tag);
+    EXPECT_EQ(gfx::Vector2dF(0.0f, 60.0f), values[2].offset);
+  }
 }
 
 class BrowserControlsOffsetManagerCancelAnimationTest : public testing::Test {
@@ -1789,8 +1896,7 @@ class BrowserControlsOffsetManagerSnapAnimationTest : public testing::Test {
  public:
   BrowserControlsOffsetManagerSnapAnimationTest()
       : client_(kControlsHeight, 0.5f, 0.5f) {
-    feature_list_.InitAndEnableFeature(
-        features::kBrowserControlsScrollSnapAnimation);
+    client_.SetMaxViewportScrollOffsetY(kMaxScrollY);
   }
 
  protected:
@@ -1827,6 +1933,8 @@ class BrowserControlsOffsetManagerSnapAnimationTest : public testing::Test {
     raw_ptr<BrowserControlsOffsetManagerSnapAnimationTest> test_;
     AnimationDirection scroll_end_animation_direction_;
   };
+
+  static constexpr float kMaxScrollY = 1000.0f;
 
   void ScrollBy(float scroll_y,
                 base::TimeDelta time_delta_from_previous_scroll_update =
@@ -1909,7 +2017,7 @@ class BrowserControlsOffsetManagerSnapAnimationTest : public testing::Test {
     ASSERT_EQ(manager->BottomControlsShownRatio(), final_shown_ratio);
   }
 
-  float MeasureScrollDeltaToHide(
+  std::optional<float> MeasureScrollDeltaToHide(
       float step_size,
       base::TimeDelta interval_between_scroll_updates) {
     float scroll_delta = step_size;
@@ -1918,6 +2026,9 @@ class BrowserControlsOffsetManagerSnapAnimationTest : public testing::Test {
       while (!ScrollDidAnimate(step_size, AnimationDirection::kHidingControls,
                                interval_between_scroll_updates)) {
         scroll_delta += step_size;
+        if (client_.ViewportScrollOffset().y() == kMaxScrollY) {
+          return std::nullopt;
+        }
       }
     }
     return scroll_delta;
@@ -1937,6 +2048,22 @@ class BrowserControlsOffsetManagerSnapAnimationTest : public testing::Test {
     return did_animate;
   }
 
+  float MinimumTopCanHideRegionHeight() {
+    return client_.manager()->SnapAnimationCanHideRegionHeights(0.0f).first;
+  }
+
+  float MaximumTopCanHideRegionHeight() {
+    return client_.manager()->SnapAnimationCanHideRegionHeights(1.0f).first;
+  }
+
+  float MinimumBottomCanHideRegionHeight() {
+    return client_.manager()->SnapAnimationCanHideRegionHeights(0.0f).second;
+  }
+
+  float MaximumBottomCanHideRegionHeight() {
+    return client_.manager()->SnapAnimationCanHideRegionHeights(1.0f).second;
+  }
+
   // Returns a large scroll delta that is guaranteed to trigger the snap
   // animation when the top of the page is in the can-hide region.
   float LargeScrollDelta() {
@@ -1945,19 +2072,20 @@ class BrowserControlsOffsetManagerSnapAnimationTest : public testing::Test {
 
   constexpr static float kControlsHeight = 100.0f;
 
+  // Initialize the feature list before the client is created to avoid
+  // other threads from being created before the feature list is initialized,
+  // which can cause crashes (see crbug.com/487287578 for details).
+  base::test::ScopedFeatureList feature_list_{
+      features::kBrowserControlsScrollSnapAnimation};
   MockBrowserControlsOffsetManagerClient client_;
-  base::test::ScopedFeatureList feature_list_;
   base::ScopedMockClockOverride mock_clock_;
 };
 
 TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
        HideAnimationTriggeredOncePerScroll) {
-  BrowserControlsOffsetManager* manager = client_.manager();
-
   // Start well inside in the can-hide region.
   client_.SetViewportScrollOffset(
-      0.0f,
-      manager->SnapAnimationCanHideRegionHeight(1.0f) + 2 * LargeScrollDelta());
+      0.0f, MaximumTopCanHideRegionHeight() + 2 * LargeScrollDelta());
 
   {
     // Controls should hide at the end of this scroll sequence.
@@ -1980,12 +2108,9 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
 TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
        ShowAnimationTriggeredMoreThanOncePerScroll) {
-  BrowserControlsOffsetManager* manager = client_.manager();
-
   // Start in the can-hide region.
   client_.SetViewportScrollOffset(
-      0.0f,
-      manager->SnapAnimationCanHideRegionHeight(1.0f) + 2 * LargeScrollDelta());
+      0.0f, MaximumTopCanHideRegionHeight() + 2 * LargeScrollDelta());
 
   {
     ScrollSequence scroll_sequence(this);
@@ -2018,12 +2143,9 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
 TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
        HideAnimationTriggeredMoreThanOncePerScrollIfInertial) {
-  BrowserControlsOffsetManager* manager = client_.manager();
-
   // Start in the can-hide region.
   client_.SetViewportScrollOffset(
-      0.0f,
-      manager->SnapAnimationCanHideRegionHeight(1.0f) + 2 * LargeScrollDelta());
+      0.0f, MaximumTopCanHideRegionHeight() + 2 * LargeScrollDelta());
 
   {
     ScrollSequence scroll_sequence(this);
@@ -2059,7 +2181,13 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
 TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
        ControlsHideOnlyInCanHideRegion) {
-  BrowserControlsOffsetManager* manager = client_.manager();
+  constexpr float kTopControlsHeight = 100.0f;
+  constexpr float kBottomControlsHeight = 50.0f;
+
+  BrowserControlsParams params;
+  params.top_controls_height = kTopControlsHeight;
+  params.bottom_controls_height = kBottomControlsHeight;
+  client_.SetBrowserControlsParams(params);
 
   client_.SetViewportScrollOffset(0.0f, 0.0f);
   {
@@ -2067,18 +2195,16 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
     // Before the top of the page is in the can-hide region, the controls should
     // not be hidden.
-    float can_hide_region_height_min =
-        manager->SnapAnimationCanHideRegionHeight(0.0f);
-    while (client_.ViewportScrollOffset().y() < can_hide_region_height_min) {
+    while (client_.ViewportScrollOffset().y() <
+           MinimumTopCanHideRegionHeight()) {
       EXPECT_TRUE(ScrollDidNotAnimate(1.0f));
     }
 
     // Once the top of the page is in the can-hide region, the controls should
     // be hidden.
     bool did_animate = false;
-    float can_hide_region_height_max =
-        manager->SnapAnimationCanHideRegionHeight(1.0f);
-    while (client_.ViewportScrollOffset().y() <= can_hide_region_height_max) {
+    while (client_.ViewportScrollOffset().y() <=
+           MaximumTopCanHideRegionHeight()) {
       if (ScrollDidAnimate(1.0f, AnimationDirection::kHidingControls)) {
         did_animate = true;
         break;
@@ -2086,10 +2212,44 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
     }
     EXPECT_TRUE(did_animate);
   }
+
+  // Scroll to top to show the controls.
+  ASSERT_TRUE(ScrollToTop());
+  ASSERT_EQ(client_.CurrentBottomControlsShownRatio(), 1.0f);
+
+  client_.SetViewportScrollOffset(
+      0.0f, kMaxScrollY - MinimumBottomCanHideRegionHeight() / 2.0f);
+  {
+    ScrollSequence scroll_sequence(this);
+    // If the top of the page is in the bottom gap (below the can-hide region),
+    // scrolling down should not trigger hide animation.
+    EXPECT_TRUE(ScrollDidNotAnimate(1.0f));
+  }
+
+  client_.SetViewportScrollOffset(
+      0.0f, kMaxScrollY - MinimumBottomCanHideRegionHeight());
+  {
+    ScrollSequence scroll_sequence(this);
+    // At boundary (viewport_offset_y >= kMaxScrollY - min_bottom_can_hide),
+    // should not animate.
+    EXPECT_TRUE(ScrollDidNotAnimate(1.0f));
+  }
+
+  const float offset_y =
+      kMaxScrollY - MaximumBottomCanHideRegionHeight() - 2 * LargeScrollDelta();
+  ASSERT_GT(offset_y, MaximumTopCanHideRegionHeight());
+  client_.SetViewportScrollOffset(0.0f, offset_y);
+  {
+    ScrollSequence scroll_sequence(this);
+    // If the top of the page is in the can-hide region, scrolling down should
+    // trigger hide animation.
+    EXPECT_TRUE(ScrollDidAnimate(LargeScrollDelta(),
+                                 AnimationDirection::kHidingControls));
+  }
 }
 
 TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
-       CanHideRegionHeightIsSmallerForFasterScrolls) {
+       TopCanHideRegionHeightIsSmallerForFasterScrolls) {
   constexpr base::TimeDelta kSlowScrollUpdateInterval = base::Milliseconds(1);
   constexpr base::TimeDelta kFastScrollUpdateInterval =
       kSlowScrollUpdateInterval / 2;
@@ -2098,26 +2258,92 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
   ASSERT_EQ(manager->TopControlsShownRatio(), 1.0f);
 
-  float can_hide_region_height_slow_scroll = MeasureScrollDeltaToHide(
-      /*step_size=*/1.0f,
-      /*interval_between_scroll_updates=*/kSlowScrollUpdateInterval);
+  std::optional<float> can_hide_region_height_slow_scroll =
+      MeasureScrollDeltaToHide(
+          /*step_size=*/1.0f,
+          /*interval_between_scroll_updates=*/kSlowScrollUpdateInterval);
+  ASSERT_TRUE(can_hide_region_height_slow_scroll.has_value());
   EXPECT_GT(can_hide_region_height_slow_scroll, 0.0f);
   EXPECT_EQ(manager->TopControlsShownRatio(), 0.0f);
+  EXPECT_EQ(manager->BottomControlsShownRatio(), 0.0f);
 
   // Scroll up to page top and reveal the controls.
   EXPECT_TRUE(ScrollToTop());
   ASSERT_EQ(manager->TopControlsShownRatio(), 1.0f);
+  ASSERT_EQ(manager->BottomControlsShownRatio(), 1.0f);
 
-  float can_hide_region_height_fast_scroll = MeasureScrollDeltaToHide(
-      /*step_size=*/1.0f,
-      /*interval_between_scroll_updates=*/kFastScrollUpdateInterval);
+  std::optional<float> can_hide_region_height_fast_scroll =
+      MeasureScrollDeltaToHide(
+          /*step_size=*/1.0f,
+          /*interval_between_scroll_updates=*/kFastScrollUpdateInterval);
+  ASSERT_TRUE(can_hide_region_height_fast_scroll.has_value());
   EXPECT_GT(can_hide_region_height_fast_scroll, 0.0f);
   EXPECT_EQ(manager->TopControlsShownRatio(), 0.0f);
+  EXPECT_EQ(manager->BottomControlsShownRatio(), 0.0f);
 
   EXPECT_GT(can_hide_region_height_slow_scroll,
             can_hide_region_height_fast_scroll);
   EXPECT_LT(can_hide_region_height_fast_scroll,
-            manager->SnapAnimationCanHideRegionHeight(1.0f));
+            MaximumTopCanHideRegionHeight());
+}
+
+TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
+       BottomCanHideRegionHeightIsSmallerForFasterScrolls) {
+  constexpr base::TimeDelta kSlowScrollUpdateInterval = base::Milliseconds(50);
+  constexpr base::TimeDelta kFastScrollUpdateInterval = base::Milliseconds(1);
+
+  BrowserControlsParams params;
+  params.top_controls_height = 100.0f;
+  params.bottom_controls_height = 100.0f;
+  client_.SetBrowserControlsParams(params);
+
+  BrowserControlsOffsetManager* manager = client_.manager();
+
+  ASSERT_EQ(manager->BottomControlsShownRatio(), 1.0f);
+
+  // Measure the height of the bottom can-hide region for a given scroll update
+  // interval using binary search.
+  auto measure_can_hide_region_height =
+      [this, manager](base::TimeDelta interval_between_scroll_updates) {
+        float low = MaximumTopCanHideRegionHeight();
+        float high = kMaxScrollY;
+
+        while (high - low > 0.1f) {
+          float mid = (low + high) / 2.0f;
+
+          // Start at the top of the page with the controls shown.
+          ScrollToTop();
+          EXPECT_EQ(manager->BottomControlsShownRatio(), 1.0f);
+
+          client_.SetViewportScrollOffset(0.0f, mid);
+          if (MeasureScrollDeltaToHide(
+                  /*step_size=*/1.0f, interval_between_scroll_updates)) {
+            // If the controls were hidden, the can-hide region is at least as
+            // large as `mid`. Search in the upper half.
+            low = mid;
+          } else {
+            // If the controls were not hidden, the can-hide region is smaller
+            // than `mid`. Search in the lower half.
+            high = mid;
+          }
+        }
+
+        return kMaxScrollY - (low + high) / 2.0f;
+      };
+
+  float can_hide_region_height_slow_scroll =
+      measure_can_hide_region_height(kSlowScrollUpdateInterval);
+  EXPECT_GT(can_hide_region_height_slow_scroll, 0.0f);
+
+  // Scroll up to page top and reveal the controls.
+  ScrollToTop();
+  ASSERT_EQ(manager->BottomControlsShownRatio(), 1.0f);
+
+  float can_hide_region_height_fast_scroll =
+      measure_can_hide_region_height(kFastScrollUpdateInterval);
+  EXPECT_GT(can_hide_region_height_fast_scroll, 0.0f);
+  EXPECT_GT(can_hide_region_height_slow_scroll,
+            can_hide_region_height_fast_scroll);
 }
 
 TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
@@ -2130,13 +2356,13 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
   // Start well inside in the can-hide region.
   client_.SetViewportScrollOffset(
-      0.0f,
-      manager->SnapAnimationCanHideRegionHeight(1.0f) + 2 * LargeScrollDelta());
+      0.0f, MaximumTopCanHideRegionHeight() + 2 * LargeScrollDelta());
 
   ASSERT_EQ(manager->TopControlsShownRatio(), 1.0f);
-  float trigger_threshold_slow_scroll = MeasureScrollDeltaToHide(
+  std::optional<float> trigger_threshold_slow_scroll = MeasureScrollDeltaToHide(
       /*step_size=*/1.0f,
       /*interval_between_scroll_updates=*/kSlowScrollUpdateInterval);
+  ASSERT_TRUE(trigger_threshold_slow_scroll.has_value());
   EXPECT_GT(trigger_threshold_slow_scroll, 0.0f);
   ASSERT_EQ(manager->TopControlsShownRatio(), 0.0f);
 
@@ -2148,9 +2374,10 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
   }
   ASSERT_EQ(manager->TopControlsShownRatio(), 1.0f);
 
-  float trigger_threshold_fast_scroll = MeasureScrollDeltaToHide(
+  std::optional<float> trigger_threshold_fast_scroll = MeasureScrollDeltaToHide(
       /*step_size=*/1.0f,
       /*interval_between_scroll_updates=*/kFastScrollUpdateInterval);
+  ASSERT_TRUE(trigger_threshold_fast_scroll.has_value());
   EXPECT_GT(trigger_threshold_fast_scroll, 0.0f);
   ASSERT_EQ(manager->TopControlsShownRatio(), 0.0f);
 
@@ -2162,8 +2389,7 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
   BrowserControlsOffsetManager* manager = client_.manager();
 
   client_.SetViewportScrollOffset(
-      0.0f,
-      manager->SnapAnimationCanHideRegionHeight(1.0f) + LargeScrollDelta());
+      0.0f, MaximumTopCanHideRegionHeight() + LargeScrollDelta());
   {
     ScrollSequence scroll_sequence(this);
     ASSERT_TRUE(ScrollDidAnimate(LargeScrollDelta(),
@@ -2189,12 +2415,9 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
 TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
        ScrollEndAnimatesOnlyInDirectionOfScrollVelocity) {
-  BrowserControlsOffsetManager* manager = client_.manager();
-
   // Start well inside in the can-hide region.
   client_.SetViewportScrollOffset(
-      0.0f,
-      manager->SnapAnimationCanHideRegionHeight(1.0f) + 2 * LargeScrollDelta());
+      0.0f, MaximumTopCanHideRegionHeight() + 2 * LargeScrollDelta());
 
   {
     // Controls should not hide at the end of this scroll sequence since the
@@ -2215,8 +2438,7 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
 
   // Start well inside the can-hide region.
   client_.SetViewportScrollOffset(
-      0.0f,
-      manager->SnapAnimationCanHideRegionHeight(1.0f) + 2 * LargeScrollDelta());
+      0.0f, MaximumTopCanHideRegionHeight() + 2 * LargeScrollDelta());
 
   // Trigger a hide animation by scrolling down. `ScrollDidAnimate` is not used
   // here because we want to simulate the user scrolling up and down in
@@ -2260,6 +2482,106 @@ TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
   }
   EXPECT_TRUE(hide_animation_completed);
   EXPECT_EQ(manager->TopControlsShownRatio(), 1.0f);
+}
+
+TEST_F(BrowserControlsOffsetManagerSnapAnimationTest,
+       HasExistingAnimationHistogram) {
+  constexpr std::string_view kHistogramName =
+      "Android.BrowserControlsAnimationUpdate.HasExistingAnimation";
+  BrowserControlsOffsetManager* manager = client_.manager();
+
+  ASSERT_EQ(manager->TopControlsShownRatio(), 1.0f);
+  ASSERT_FALSE(manager->HasAnimation());
+
+  // 1. ResetAnimations() when no animation is running records false.
+  {
+    base::HistogramTester histogram_tester;
+    manager->ResetAnimations();
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/false, 1);
+  }
+
+  // 2. Start a snap hide animation via scroll when no animation is running.
+  {
+    base::HistogramTester histogram_tester;
+    client_.SetViewportScrollOffset(
+        0.0f, MaximumTopCanHideRegionHeight() + 2 * LargeScrollDelta());
+    // ScrollBegin() calls ResetAnimations() internally when idle (false).
+    manager->ScrollBegin();
+    // ScrollBy triggers SetupAnimation(kHidingControls) with no existing
+    // animation (false).
+    ScrollBy(LargeScrollDelta());
+    ASSERT_TRUE(manager->HasAnimation());
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/false, 2);
+  }
+
+  // 3. ResetAnimations() while snap animation is running records true.
+  {
+    base::HistogramTester histogram_tester;
+    manager->ResetAnimations();
+    ASSERT_FALSE(manager->HasAnimation());
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/true, 1);
+  }
+
+  // 4. Trigger height change animation when no animation is running records
+  // false.
+  {
+    base::HistogramTester histogram_tester;
+    BrowserControlsParams params;
+    params.top_controls_height = 150.0f;
+    params.animate_browser_controls_height_changes = true;
+    client_.SetBrowserControlsParams(params);
+    ASSERT_TRUE(manager->HasAnimation());
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/false, 1);
+  }
+
+  // 5. ResetAnimations() while height change animation is running records true.
+  {
+    base::HistogramTester histogram_tester;
+    manager->ResetAnimations();
+    ASSERT_FALSE(manager->HasAnimation());
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/true, 1);
+  }
+
+  // 6. Trigger a height change animation while another height change animation
+  // is already in progress.
+  // Position controls at min-height (ratio 0.0f) with min-height = 0.
+  BrowserControlsParams params;
+  params.top_controls_height = kControlsHeight;
+  params.top_controls_min_height = 0.0f;
+  params.animate_browser_controls_height_changes = false;
+  client_.SetBrowserControlsParams(params);
+  client_.SetCurrentBrowserControlsShownRatio(0.0f, 0.0f);
+  ASSERT_EQ(manager->TopControlsShownRatio(), 0.0f);
+  ASSERT_FALSE(manager->HasAnimation());
+
+  // Start min-height animation from 0 to 50 when no animation is running
+  // (records false).
+  {
+    base::HistogramTester histogram_tester;
+    params.top_controls_min_height = 50.0f;
+    params.animate_browser_controls_height_changes = true;
+    client_.SetBrowserControlsParams(params);
+    ASSERT_TRUE(manager->HasAnimation());
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/false, 1);
+  }
+
+  // Update min-height from 50 to 10 while the previous min-height animation is
+  // still active (records true).
+  {
+    base::HistogramTester histogram_tester;
+    params.top_controls_min_height = 10.0f;
+    client_.SetBrowserControlsParams(params);
+    ASSERT_TRUE(manager->HasAnimation());
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/true, 1);
+  }
+
+  // ResetAnimations() while min-height animation is active records true.
+  {
+    base::HistogramTester histogram_tester;
+    manager->ResetAnimations();
+    ASSERT_FALSE(manager->HasAnimation());
+    histogram_tester.ExpectUniqueSample(kHistogramName, /*sample=*/true, 1);
+  }
 }
 
 class BrowserControlsOffsetManagerScrollSpeedTest
@@ -2309,9 +2631,7 @@ class BrowserControlsOffsetManagerScrollSpeedTest
 
 TEST_P(BrowserControlsOffsetManagerScrollSpeedTest,
        ScrollEndingInCanHideRegionAlwaysHides) {
-  BrowserControlsOffsetManager* manager = client_.manager();
-  const float min_can_hide_region =
-      manager->SnapAnimationCanHideRegionHeight(0.0f);
+  const float min_can_hide_region = MinimumTopCanHideRegionHeight();
 
   // No matter the scroll speed, the controls should be hidden if the scroll
   // ends in the can-hide region.

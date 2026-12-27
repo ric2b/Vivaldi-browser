@@ -17,21 +17,22 @@ found in the LICENSE file.
 
     <include
         layout="@layout/fusebox_horizontal_attachment_item"
-        android:id="@+id/fusebox_add_current_tab"/>
+        style="@style/Fusebox.CarouselItem.Weighted"
+        android:id="@+id/fusebox_add_current_tab"
+        android:visibility="gone"/>
 
     <include
         layout="@layout/fusebox_horizontal_attachment_item"
-        android:id="@+id/fusebox_pick_tabs_button"/>
-
-    <include
-        layout="@layout/fusebox_horizontal_attachment_item"
+        style="@style/Fusebox.CarouselItem.Weighted"
         android:id="@+id/fusebox_pick_picture_button"/>
 
     <include
         layout="@layout/fusebox_horizontal_attachment_item"
+        style="@style/Fusebox.CarouselItem.Weighted"
         android:id="@+id/fusebox_camera_button"/>
 
     <include
         layout="@layout/fusebox_horizontal_attachment_item"
-        android:id="@+id/fusebox_pick_file_button"/>
+        style="@style/Fusebox.CarouselItem.Weighted"
+        android:id="@+id/fusebox_pick_tabs_button"/>
 </LinearLayout>

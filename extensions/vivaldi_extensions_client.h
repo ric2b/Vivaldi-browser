@@ -7,13 +7,8 @@
 
 namespace extensions {
 
-class VivaldiExtensionsClient : public ChromeExtensionsClient {
- public:
-  VivaldiExtensionsClient();
-  ~VivaldiExtensionsClient() override;
-  VivaldiExtensionsClient(const VivaldiExtensionsClient&) = delete;
-  VivaldiExtensionsClient& operator=(const VivaldiExtensionsClient&) = delete;
-};
+void VivaldiAddAPIProvider(ChromeExtensionsClient* client);
+
 
 }  // namespace extensions
 

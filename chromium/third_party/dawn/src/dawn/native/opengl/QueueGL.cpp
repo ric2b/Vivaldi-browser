@@ -43,6 +43,8 @@
 #include "src/dawn/native/opengl/UtilsGL.h"
 #include "src/dawn/platform/tracing/TraceEvent.h"
 #include "src/utils/compiler.h"
+#include "src/utils/numeric.h"
+#include "src/utils/span.h"
 
 namespace dawn::native::opengl {
 
@@ -79,12 +81,13 @@ Queue::Queue(Device* device, const QueueDescriptor* descriptor) : QueueBase(devi
 
 MaybeError Queue::SubmitImpl(Span<CommandBufferBase* const> commands) {
     Device* device = ToBackend(GetDevice());
-    return device->EnqueueAndFlushGL([this, commands](const OpenGLFunctions& gl) -> MaybeError {
-        TRACE_EVENT_BEGIN0(GetDevice()->GetPlatform(), Recording, "CommandBufferGL::Execute");
-        for (CommandBufferBase* commandBuffer : commands) {
-            DAWN_TRY(ToBackend(commandBuffer)->Execute(gl));
+    return device->EnqueueAndFlushGL([commands](const OpenGLFunctions& gl) -> MaybeError {
+        {
+            TRACE_EVENT(DAWN_TRACE_CATEGORY("recording"), "CommandBufferGL::Execute");
+            for (CommandBufferBase* commandBuffer : commands) {
+                DAWN_TRY(ToBackend(commandBuffer)->Execute(gl));
+            }
         }
-        TRACE_EVENT_END0(GetDevice()->GetPlatform(), Recording, "CommandBufferGL::Execute");
         return {};
     });
 }
@@ -99,8 +102,9 @@ MaybeError Queue::WriteBufferImpl(BufferBase* buffer,
                     [buffer = Ref<Buffer>(ToBackend(buffer)), bufferOffset](
                         const OpenGLFunctions& gl, Span<const std::byte> data) -> MaybeError {
                         DAWN_GL_TRY(gl, BindBuffer(GL_ARRAY_BUFFER, buffer->GetHandle()));
-                        DAWN_GL_TRY(gl, BufferSubData(GL_ARRAY_BUFFER, bufferOffset, data.size(),
-                                                      data.data()));
+                        DAWN_GL_TRY(
+                            gl, BufferSubData(GL_ARRAY_BUFFER, checked_cast<GLintptr>(bufferOffset),
+                                              checked_cast<GLsizeiptr>(data.size()), data.data()));
                         return {};
                     });
 }
@@ -233,7 +237,7 @@ MaybeError Queue::SubmitFenceSync() {
         SubmitMode::Passive, [&](const OpenGLFunctions& gl) -> MaybeError {
             Ref<WrappedEGLSync> sync;
             DisplayEGL* display = ToBackend(device->GetPhysicalDevice())->GetDisplay();
-            DAWN_TRY_ASSIGN(sync, WrappedEGLSync::Create(display, gl, mEGLSyncType, nullptr));
+            DAWN_TRY_ASSIGN(sync, WrappedEGLSync::Create(display, gl, mEGLSyncType, {}));
 
             // Signal the sync if it is EGL_SYNC_REUSABLE_KHR. On the other hand,
             // EGL_SYNC_FENCE_KHR has its signal scheduled on creation.
@@ -277,8 +281,7 @@ ResultOrError<Ref<SharedFence>> Queue::GetOrCreateSharedFence(ExecutionSerial la
         SubmitMode::Passive, [&](const OpenGLFunctions& gl) -> ResultOrError<Ref<SharedFence>> {
             if (sync == nullptr) {
                 DisplayEGL* display = ToBackend(device->GetPhysicalDevice())->GetDisplay();
-                DAWN_TRY_ASSIGN(sync,
-                                WrappedEGLSync::Create(display, gl, requestedSyncType, nullptr));
+                DAWN_TRY_ASSIGN(sync, WrappedEGLSync::Create(display, gl, requestedSyncType, {}));
             }
             DAWN_ASSERT(sync != nullptr);
 
@@ -287,12 +290,12 @@ ResultOrError<Ref<SharedFence>> Queue::GetOrCreateSharedFence(ExecutionSerial la
             // the sync.
             DAWN_GL_TRY(gl, Flush());
 
-            utils::SystemHandle handle;
+            SystemHandle handle;
             if (type == wgpu::SharedFenceType::SyncFD) {
                 EGLint fd;
                 DAWN_TRY_ASSIGN(fd, sync->DupFD(gl));
 
-                handle = utils::SystemHandle::Acquire(fd);
+                handle = SystemHandle::Acquire(fd);
             }
             return AcquireRef(new SharedFenceEGL(ToBackend(GetDevice()), "Internal EGLSync", type,
                                                  std::move(handle), sync));

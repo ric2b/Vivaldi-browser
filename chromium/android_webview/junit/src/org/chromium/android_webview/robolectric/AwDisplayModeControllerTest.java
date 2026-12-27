@@ -14,8 +14,6 @@ import android.graphics.Matrix;
 import android.view.View;
 import android.view.ViewGroup;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -29,7 +27,6 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.mockito.stubbing.Answer;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 
 import org.chromium.android_webview.AwDisplayModeController;
 import org.chromium.base.Log;
@@ -39,7 +36,6 @@ import org.chromium.blink.mojom.DisplayMode;
 
 /** JUnit tests for AwDisplayModeController. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class AwDisplayModeControllerTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -62,7 +58,6 @@ public class AwDisplayModeControllerTest {
 
     private Matrix mGlobalTransformMatrix;
 
-    private float mDipScale;
     private int mDisplayWidth;
     private int mDisplayHeight;
 
@@ -145,7 +140,6 @@ public class AwDisplayModeControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testFullscreen() {
         Assert.assertEquals(DisplayMode.FULLSCREEN, mController.getDisplayMode());
@@ -159,7 +153,6 @@ public class AwDisplayModeControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testNotFullscreen_NotOccupyingFullDisplay() {
         // View is not occupying the entire display, so no insets applied.
@@ -175,7 +168,6 @@ public class AwDisplayModeControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testNotFullscreen_NotOccupyingFullWindow() {
         // View is not occupying the entire window, so no insets applied.
@@ -191,7 +183,6 @@ public class AwDisplayModeControllerTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testNotFullscreen_ParentLayoutRotated() {
         mGlobalTransformMatrix.postRotate(30.0f);

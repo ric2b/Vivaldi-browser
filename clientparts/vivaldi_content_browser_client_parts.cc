@@ -10,10 +10,17 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/platform_locale_settings.h"
+#include "components/browser/vivaldi_brand_select.h"
 #include "components/embedder_support/user_agent_utils.h"
 #include "components/ext_data/tab_ext_data.h"
 #include "components/prefs/pref_service.h"
 #include "components/request_filter/request_filter_manager.h"
+#if !BUILDFLAG(IS_ANDROID)
+// Used only under !IS_ANDROID below. On Android this header would drag in
+// generated extensions mojom headers that //vivaldi/clientparts must not
+// depend on (they are not in its deps with enable_extensions=false).
+#include "components/theme/native_web_theme_observer.h"
+#endif  // !IS_ANDROID
 #include "components/user_agent/vivaldi_user_agent.h"
 #include "content/public/browser/browser_url_handler.h"
 #include "content/public/browser/web_contents.h"
@@ -95,6 +102,14 @@ void VivaldiContentBrowserClientParts::OverrideWebPreferences(
     Profile* profile =
         Profile::FromBrowserContext(web_contents->GetBrowserContext());
     PrefService* prefs = profile->GetPrefs();
+    // Per-profile website color scheme; re-applied on every WebPreferences
+    // recomputation, so tabs of profiles with different themes (e.g.
+    // private) resolve independently. Stores with no export yet keep the
+    // computed (system) scheme.
+    if (auto scheme = vivaldi::ResolveWebColorSchemeForProfile(profile)) {
+      web_prefs->preferred_color_scheme =
+          vivaldi::ToMojomPreferredColorScheme(*scheme);
+    }
     web_prefs->tabs_to_links =
         prefs->GetBoolean(vivaldiprefs::kWebpagesTabFocusesLinks);
 
@@ -194,9 +209,12 @@ void VivaldiContentBrowserClientParts::OverrideWebPreferences(
       // also push it to the renderer
       blink::RendererPreferences* renderer_prefs =
           web_contents->GetMutableRendererPrefs();
-      renderer_prefs->user_agent_override = override_ua_with_metadata;
+      renderer_prefs->user_agent_override = std::move(override_ua_with_metadata);
 
       web_contents->SyncRendererPrefs();
+
+      vivaldi::ConfigureClientHintsOverrides();
+
     }
 
 #endif  // ENABLE_EXTENSIONS

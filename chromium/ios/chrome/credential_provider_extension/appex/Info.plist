@@ -26,17 +26,20 @@
 	<dict>
 		<key>NSExtensionAttributes</key>
 		<dict>
-      <!-- Remove for "VIB-1434 Remove Vivaldi as an Autofill Passkeys provider"
-			<key>ASCredentialProviderExtensionCapabilities</key>
+      <key>ASCredentialProviderExtensionCapabilities</key>
 			<dict>
+        <!-- Remove for "VIB-1434 Remove Vivaldi as an Autofill Passkeys provider"
 				<key>ProvidesPasskeys</key>
 				<true/>
+        End Vivaldi -->
 				<key>ProvidesPasswords</key>
 				<true/>
 				<key>ShowsConfigurationUI</key>
 				<true/>
+        <!-- Remove for "VIB-1434 Remove Vivaldi as an Autofill Passkeys provider"
 				<key>SupportsConditionalPasskeyRegistration</key>
 				<true/>
+        End Vivaldi -->
 				<key>SupportsCredentialUpdate</key>
 				<true/>
 				<key>SupportsCredentialExchange</key>
@@ -46,7 +49,6 @@
 					<string>1.0</string>
 				</array>
 			</dict>
-      End Vivaldi -->
 			<key>ASCredentialProviderExtensionShowsConfigurationUI</key>
 			<true/>
 		</dict>

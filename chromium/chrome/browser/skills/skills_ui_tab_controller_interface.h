@@ -45,8 +45,22 @@ class SkillsUiTabControllerInterface {
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
                           ) = 0;
 
+  // Closes the skills dialog if open.
+  virtual void CloseDialog() = 0;
+
+  // Returns true if the skills dialog is currently being shown.
+  virtual bool IsShowing() const = 0;
+
   // Invokes the skill with skill_id in sidepanel.
-  virtual void InvokeSkill(std::string_view skill_id) = 0;
+  virtual void InvokeSkill(std::string_view skill_id,
+                           std::string_view skill_name,
+                           std::string_view skill_icon,
+                           bool auto_submit) = 0;
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  // Sends a prompt to the side panel.
+  virtual void SendPrompt(std::string_view prompt) = 0;
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
  private:
   ::ui::ScopedUnownedUserData<SkillsUiTabControllerInterface>

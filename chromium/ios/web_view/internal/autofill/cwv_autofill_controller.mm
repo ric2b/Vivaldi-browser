@@ -4,6 +4,7 @@
 
 #import <algorithm>
 #import <memory>
+#import <optional>
 #import <string>
 #import <vector>
 
@@ -73,10 +74,13 @@
 #import "ios/web_view/public/cwv_autofill_controller_delegate.h"
 #import "ios/web_view/public/cwv_web_view.h"
 #import "net/base/apple/url_conversions.h"
+#import "url/gurl.h"
 
 using autofill::FieldRendererId;
 using autofill::FormData;
 using autofill::FormRendererId;
+using ActivityType = autofill::FormActivityParams::ActivityType;
+using FieldType = autofill::FormActivityParams::FieldType;
 using UserDecision = autofill::AutofillClient::AddressPromptUserDecision;
 
 NSErrorDomain const CWVAutofillErrorDomain =
@@ -122,6 +126,19 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
   }
   return CWVAutofillProgressDialogTypeUnspecified;
 }
+
+// State tracked for the form field that last received focus.
+struct FocusedFieldState {
+  NSString* form_name = nil;
+  NSString* field_identifier = nil;
+  NSString* frame_id = nil;
+  NSString* typed_value = nil;
+  ActivityType activity_type = ActivityType::kUnknown;
+  FormRendererId form_renderer_id;
+  FieldRendererId field_renderer_id;
+  BOOL has_user_gesture = NO;
+};
+
 }  // namespace
 
 @implementation CWVAutofillController {
@@ -177,22 +194,16 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
   std::unique_ptr<autofill::FormActivityObserverBridge>
       _formActivityObserverBridge;
 
-  NSString* _lastFormActivityFormName;
-  NSString* _lastFormActivityFieldIdentifier;
-  NSString* _lastFormActivityFrameID;
-  std::string _lastFormActivityWebFrameID;
-  NSString* _lastFormActivityTypedValue;
-  NSString* _lastFormActivityType;
-  FormRendererId _lastFormActivityFormRendererID;
-  FieldRendererId _lastFormActivityFieldRendererID;
-  BOOL _lastFormActivityHasUserGesture;
-
-  // YES to support xframe submission to correctly handle form submission when
-  // autofill across iframes is enabled.
-  BOOL _supportXframeSubmission;
+  // State tracked for the form field that last received focus, or
+  // `std::nullopt` when no field is tracked.
+  std::optional<FocusedFieldState> _focusedField;
 
   // YES if CWVAutofillController is hardened against WebState destruction.
   BOOL _safeLifecycleEnabled;
+
+  // YES if CWVAutofillController scopes cached form activity to the focused
+  // field.
+  BOOL _scopedFormActivityEnabled;
 }
 
 @synthesize delegate = _delegate;
@@ -261,10 +272,10 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
   if (self) {
     DCHECK(webState);
     _webState = webState;
-    _supportXframeSubmission = base::FeatureList::IsEnabled(
-        autofill::features::kAutofillAcrossIframesIos);
     _safeLifecycleEnabled =
         ios_web_view::IsAutofillSafeLifecycleEnabled(prefService);
+    _scopedFormActivityEnabled =
+        ios_web_view::IsAutofillScopedFormActivityEnabled(prefService);
 
     _autofillAgent = autofillAgent;
 
@@ -275,23 +286,21 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
     _autofillManagerObserverBridge =
         std::make_unique<autofill::AutofillManagerObserverBridge>(self);
 
-    if (_supportXframeSubmission) {
-      _autofillManagerObservations =
-          std::make_unique<base::ScopedMultiSourceObservation<
-              autofill::AutofillManager, autofill::AutofillManager::Observer>>(
-              _autofillManagerObserverBridge.get());
+    _autofillManagerObservations =
+        std::make_unique<base::ScopedMultiSourceObservation<
+            autofill::AutofillManager, autofill::AutofillManager::Observer>>(
+            _autofillManagerObserverBridge.get());
 
-      _webFramesManagerObserverBridge =
-          std::make_unique<web::WebFramesManagerObserverBridge>(self);
-      web::WebFramesManager* framesManager =
-          autofill::AutofillJavaScriptFeature::GetInstance()
-              ->GetWebFramesManager(_webState);
-      framesManager->AddObserver(_webFramesManagerObserverBridge.get());
+    _webFramesManagerObserverBridge =
+        std::make_unique<web::WebFramesManagerObserverBridge>(self);
+    web::WebFramesManager* framesManager =
+        autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
+            _webState);
+    framesManager->AddObserver(_webFramesManagerObserverBridge.get());
 
-      // Observe existing frames.
-      for (web::WebFrame* frame : framesManager->GetAllWebFrames()) {
-        [self webFramesManager:framesManager frameBecameAvailable:frame];
-      }
+    // Observe existing frames.
+    for (web::WebFrame* frame : framesManager->GetAllWebFrames()) {
+      [self webFramesManager:framesManager frameBecameAvailable:frame];
     }
 
     _formActivityObserverBridge =
@@ -313,12 +322,10 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 
 - (void)dealloc {
   if (_webState) {
-    if (_supportXframeSubmission) {
-      autofill::AutofillJavaScriptFeature::GetInstance()
-          ->GetWebFramesManager(_webState)
-          ->RemoveObserver(_webFramesManagerObserverBridge.get());
-      _autofillManagerObservations->RemoveAllObservations();
-    }
+    autofill::AutofillJavaScriptFeature::GetInstance()
+        ->GetWebFramesManager(_webState)
+        ->RemoveObserver(_webFramesManagerObserverBridge.get());
+    _autofillManagerObservations->RemoveAllObservations();
     _formActivityObserverBridge.reset();
     _webState->RemoveObserver(_webStateObserverBridge.get());
     _webStateObserverBridge.reset();
@@ -337,27 +344,9 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
       ->SetForceSubmittedByUserForTesting(force);  // IN-TEST
 }
 
-- (void)clearFormWithName:(NSString*)formName
-          fieldIdentifier:(NSString*)fieldIdentifier
-                  frameID:(NSString*)frameID
-        completionHandler:(nullable void (^)(void))completionHandler {
-  autofill::AutofillJavaScriptFeature* feature =
-      autofill::AutofillJavaScriptFeature::GetInstance();
-  web::WebFrame* frame =
-      feature->GetWebFramesManager(_webState)->GetFrameWithId(
-          base::SysNSStringToUTF8(frameID));
-  feature->ClearAutofilledFieldsForForm(frame, _lastFormActivityFormRendererID,
-                                        _lastFormActivityFieldRendererID,
-                                        base::BindOnce(^(NSString*) {
-                                          if (completionHandler) {
-                                            completionHandler();
-                                          }
-                                        }));
-}
-
 - (void)fetchSuggestionsForFormWithName:(NSString*)formName
                         fieldIdentifier:(NSString*)fieldIdentifier
-                              fieldType:(NSString*)fieldType
+                              fieldType:(NSInteger)fieldType
                                 frameID:(NSString*)frameID
                       completionHandler:
                           (void (^)(NSArray<CWVAutofillSuggestion*>* _Nonnull))
@@ -377,21 +366,37 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
         }
       };
 
-  BOOL hasUserGesture = NO;
-  if ([formName isEqualToString:_lastFormActivityFormName] &&
-      [fieldIdentifier isEqualToString:_lastFormActivityFieldIdentifier] &&
-      [frameID isEqualToString:_lastFormActivityFrameID]) {
-    hasUserGesture = _lastFormActivityHasUserGesture;
-  }
-
+  // The cached form activity state describes the field that last received
+  // focus. Reusing it for a query aimed at a different field or frame would let
+  // that query inherit the focused field's renderer IDs and redirect the fill,
+  // so fall back to empty values, which match no form.
+  BOOL isFocusedField = [self isFocusedFieldWithFormName:formName
+                                         fieldIdentifier:fieldIdentifier
+                                                 frameID:frameID];
+  BOOL useFocusedFieldState =
+      _scopedFormActivityEnabled ? isFocusedField : _focusedField.has_value();
+  // The gesture has always required an exact match; only the renderer IDs,
+  // activity type and typed value fall back to the legacy unscoped behavior.
+  BOOL hasUserGesture = isFocusedField && _focusedField->has_user_gesture;
   autofill::FormRendererId targetFormRendererID =
-      _lastFormActivityFormRendererID;
+      useFocusedFieldState ? _focusedField->form_renderer_id
+                           : autofill::FormRendererId();
   autofill::FieldRendererId targetFieldRendererID =
-      _lastFormActivityFieldRendererID;
-
-  _lastFormActivityFormName = formName;
-  _lastFormActivityFrameID = frameID;
-  _lastFormActivityFieldIdentifier = fieldIdentifier;
+      useFocusedFieldState ? _focusedField->field_renderer_id
+                           : autofill::FieldRendererId();
+  ActivityType targetActivityType = useFocusedFieldState
+                                        ? _focusedField->activity_type
+                                        : ActivityType::kUnknown;
+  NSString* targetTypedValue =
+      useFocusedFieldState ? _focusedField->typed_value : nil;
+  if (!_scopedFormActivityEnabled) {
+    if (!_focusedField) {
+      _focusedField.emplace();
+    }
+    _focusedField->form_name = formName;
+    _focusedField->frame_id = frameID;
+    _focusedField->field_identifier = fieldIdentifier;
+  }
 
   // Construct query.
   FormSuggestionProviderQuery* formQuery = [[FormSuggestionProviderQuery alloc]
@@ -399,9 +404,9 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
         formRendererID:targetFormRendererID
        fieldIdentifier:fieldIdentifier
        fieldRendererID:targetFieldRendererID
-             fieldType:fieldType
-                  type:_lastFormActivityType
-            typedValue:_lastFormActivityTypedValue
+             fieldType:(FieldType)fieldType
+                  type:targetActivityType
+            typedValue:targetTypedValue
                frameID:frameID
           onlyPassword:NO];
   // It is necessary to call |checkIfSuggestionsAvailableForForm| before
@@ -506,18 +511,21 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
                   payload:autofill::Suggestion::Guid(card.internalCard->guid())
            requiresReauth:NO];
 
-  [_autofillAgent didSelectSuggestion:suggestion
-                              atIndex:index
-                                 form:_lastFormActivityFormName
-                       formRendererID:_lastFormActivityFormRendererID
-                      fieldIdentifier:_lastFormActivityFieldIdentifier
-                      fieldRendererID:_lastFormActivityFieldRendererID
-                              frameID:_lastFormActivityFrameID
-                    completionHandler:^{
-                      if (completionHandler) {
-                        completionHandler();
-                      }
-                    }];
+  [_autofillAgent
+      didSelectSuggestion:suggestion
+                  atIndex:index
+                     form:_focusedField ? _focusedField->form_name : nil
+           formRendererID:_focusedField ? _focusedField->form_renderer_id
+                                        : autofill::FormRendererId()
+          fieldIdentifier:_focusedField ? _focusedField->field_identifier : nil
+          fieldRendererID:_focusedField ? _focusedField->field_renderer_id
+                                        : autofill::FieldRendererId()
+                  frameID:_focusedField ? _focusedField->frame_id : nil
+        completionHandler:^{
+          if (completionHandler) {
+            completionHandler();
+          }
+        }];
 }
 
 - (void)fetchFullCardDetailsForCard:(CWVCreditCard*)card
@@ -532,9 +540,7 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
     }
     return;
   }
-  web::WebFrame* frame = autofill::AutofillJavaScriptFeature::GetInstance()
-                             ->GetWebFramesManager(_webState)
-                             ->GetFrameWithId(_lastFormActivityWebFrameID);
+  web::WebFrame* frame = [self frameForFocusedField];
 
   if (!frame) {
     if (completionHandler) {
@@ -576,11 +582,7 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 }
 
 - (void)focusPreviousField {
-  web::WebFramesManager* framesManager =
-      autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
-          _webState);
-  web::WebFrame* frame =
-      framesManager->GetFrameWithId(_lastFormActivityWebFrameID);
+  web::WebFrame* frame = [self frameForFocusedField];
 
   if (!frame) {
     return;
@@ -591,11 +593,7 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 }
 
 - (void)focusNextField {
-  web::WebFramesManager* framesManager =
-      autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
-          _webState);
-  web::WebFrame* frame =
-      framesManager->GetFrameWithId(_lastFormActivityWebFrameID);
+  web::WebFrame* frame = [self frameForFocusedField];
 
   if (!frame) {
     return;
@@ -607,11 +605,11 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 
 - (void)checkIfPreviousAndNextFieldsAreAvailableForFocusWithCompletionHandler:
     (void (^)(BOOL previous, BOOL next))completionHandler {
-  web::WebFramesManager* framesManager =
-      autofill::AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
-          _webState);
-  web::WebFrame* frame =
-      framesManager->GetFrameWithId(_lastFormActivityWebFrameID);
+  web::WebFrame* frame = [self frameForFocusedField];
+
+  if (!frame) {
+    return;
+  }
 
   autofill::SuggestionControllerJavaScriptFeature::GetInstance()
       ->FetchPreviousAndNextElementsPresenceInFrame(
@@ -622,8 +620,9 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 
 - (void)showAutofillPopup:(const std::vector<autofill::Suggestion>&)suggestions
        suggestionDelegate:
-           (const base::WeakPtr<autofill::AutofillSuggestionDelegate>&)
-               delegate {
+           (const base::WeakPtr<autofill::AutofillSuggestionDelegate>&)delegate
+                   formId:(autofill::FormGlobalId)formId
+                  fieldId:(autofill::FieldGlobalId)fieldId {
   // We only want Autofill suggestions.
   std::vector<autofill::Suggestion> filtered_suggestions;
 
@@ -651,7 +650,9 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
                suggestion.type == autofill::SuggestionType::kCreditCardEntry;
       });
   [_autofillAgent showAutofillPopup:filtered_suggestions
-                 suggestionDelegate:delegate];
+                 suggestionDelegate:delegate
+                             formId:formId
+                            fieldId:fieldId];
 }
 
 - (void)hideAutofillPopup {
@@ -921,19 +922,23 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 #pragma mark - AutofillDriverIOSBridge
 
 - (void)fillData:(const std::vector<autofill::FormFieldData::FillData>&)fields
-           section:(const autofill::Section&)section
            inFrame:(web::WebFrame*)frame
     withActionType:(autofill::mojom::FormActionType)actionType {
   [_autofillAgent fillData:fields
-                   section:section
                    inFrame:frame
             withActionType:(autofill::mojom::FormActionType::kFill)];
 }
 
 - (void)fillSpecificFormField:(const autofill::FieldRendererId&)field
                     withValue:(const std::u16string)value
+                   actionType:(autofill::mojom::FieldActionType)actionType
                       inFrame:(web::WebFrame*)frame {
   // Not supported.
+}
+
+- (void)scrollFieldIntoView:(const autofill::FieldRendererId&)field
+                    inFrame:(web::WebFrame*)frame {
+  [_autofillAgent scrollFieldIntoView:field inFrame:frame];
 }
 
 - (void)handleParsedForms:
@@ -981,40 +986,102 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
                     inFrame:(web::WebFrame*)frame {
   DCHECK_EQ(_webState, webState);
 
-  std::string frame_id = frame ? frame->GetFrameId() : "";
+  if (_scopedFormActivityEnabled) {
+    // A malformed payload carries no trustworthy target, so it is dropped
+    // without touching the cache. Resetting here instead would let any frame
+    // clear a legitimate focus target just by reporting an incomplete event.
+    if (params.input_missing) {
+      return;
+    }
+
+    // The two guards below do reset, unlike the one above: losing the page
+    // identity or the originating frame means the cached target can no longer
+    // be attributed to anything, so keeping it risks aiming a later suggestion
+    // query or focus traversal at a stale field.
+    std::optional<GURL> pageURL = webState->GetLastCommittedURLIfTrusted();
+    if (!pageURL || !pageURL->is_valid()) {
+      [self resetLastFormActivity];
+      return;
+    }
+
+    if (!frame) {
+      [self resetLastFormActivity];
+      return;
+    }
+  }
 
   NSString* nsFormName = base::SysUTF8ToNSString(params.form_name);
-  _lastFormActivityFormRendererID = params.form_renderer_id;
   NSString* nsFieldIdentifier =
       base::SysUTF8ToNSString(params.field_identifier);
-  _lastFormActivityFieldRendererID = params.field_renderer_id;
-  NSString* nsFieldType = base::SysUTF8ToNSString(params.field_type);
-  NSString* nsFrameID = base::SysUTF8ToNSString(frame_id);
+  FieldType fieldType = params.field_type;
+  NSString* nsFrameID =
+      frame ? base::SysUTF8ToNSString(frame->GetFrameId()) : @"";
   NSString* nsValue = base::SysUTF8ToNSString(params.value);
-  NSString* nsType = base::SysUTF8ToNSString(params.type);
   BOOL userInitiated = params.has_user_gesture;
 
-  _lastFormActivityWebFrameID = frame_id;
-  _lastFormActivityTypedValue = nsValue;
-  _lastFormActivityType = nsType;
-  _lastFormActivityHasUserGesture = userInitiated;
-  _lastFormActivityFormName = nsFormName;
-  _lastFormActivityFieldIdentifier = nsFieldIdentifier;
-  _lastFormActivityFrameID = nsFrameID;
-  if (params.type == "focus") {
+  if (!_scopedFormActivityEnabled || params.type == ActivityType::kFocus) {
+    _focusedField = FocusedFieldState{
+        .form_name = nsFormName,
+        .field_identifier = nsFieldIdentifier,
+        .frame_id = nsFrameID,
+        .typed_value = nsValue,
+        .activity_type = params.type,
+        .form_renderer_id = params.form_renderer_id,
+        .field_renderer_id = params.field_renderer_id,
+        .has_user_gesture = userInitiated,
+    };
+  } else if ([self isFocusedFieldWithFormName:nsFormName
+                              fieldIdentifier:nsFieldIdentifier
+                                      frameID:nsFrameID]) {
+    // Only the field that currently holds focus may refresh the cached value. A
+    // value reported by any other frame or field must not end up attached to
+    // the suggestion query issued for the focused field.
+    switch (params.type) {
+      case ActivityType::kInput:
+      case ActivityType::kKeyUp:
+        _focusedField->typed_value = nsValue;
+        _focusedField->activity_type = params.type;
+        // Editing the focused field is at least as strong a signal of user
+        // intent as focusing it, so a trusted edit may promote the cached
+        // gesture. This matters for a field focused by a script dispatched
+        // event, which reports no gesture even though the user then really
+        // types into it. The value is assigned rather than OR'ed so that a
+        // later script synthesized edit demotes the bit again.
+        _focusedField->has_user_gesture = userInitiated;
+        break;
+      case ActivityType::kChange:
+      case ActivityType::kBlur:
+        // Change and blur events can fire when leaving a field (e.g. when the
+        // user clicks elsewhere on the page), so they refresh the value and
+        // activity type without promoting `has_user_gesture`.
+        _focusedField->typed_value = nsValue;
+        _focusedField->activity_type = params.type;
+        break;
+      case ActivityType::kFocus:
+        NOTREACHED();
+      case ActivityType::kFormChanged:
+      case ActivityType::kUnknown:
+        break;
+    }
+  } else if (_scopedFormActivityEnabled) {
+    return;
+  }
+
+  if (params.type == ActivityType::kFocus) {
     if ([_delegate respondsToSelector:@selector
                    (autofillController:
                        didFocusOnFieldWithIdentifier:fieldType:formName:frameID
                                                     :value:userInitiated:)]) {
       [_delegate autofillController:self
           didFocusOnFieldWithIdentifier:nsFieldIdentifier
-                              fieldType:nsFieldType
+                              fieldType:(NSInteger)fieldType
                                formName:nsFormName
                                 frameID:nsFrameID
                                   value:nsValue
                           userInitiated:userInitiated];
     }
-  } else if (params.type == "input" || params.type == "keyup") {
+  } else if (params.type == ActivityType::kInput ||
+             params.type == ActivityType::kKeyUp) {
     // Some fields only emit 'keyup' events and not 'input' events, which would
     // result in the delegate not being notified when the field is updated.
     if ([_delegate respondsToSelector:@selector
@@ -1023,54 +1090,25 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
                                                     :value:userInitiated:)]) {
       [_delegate autofillController:self
           didInputInFieldWithIdentifier:nsFieldIdentifier
-                              fieldType:nsFieldType
+                              fieldType:(NSInteger)fieldType
                                formName:nsFormName
                                 frameID:nsFrameID
                                   value:nsValue
                           userInitiated:userInitiated];
     }
-  } else if (params.type == "blur") {
+  } else if (params.type == ActivityType::kBlur) {
     if ([_delegate respondsToSelector:@selector
                    (autofillController:
                        didBlurOnFieldWithIdentifier:fieldType:formName:frameID
                                                    :value:userInitiated:)]) {
       [_delegate autofillController:self
           didBlurOnFieldWithIdentifier:nsFieldIdentifier
-                             fieldType:nsFieldType
+                             fieldType:(NSInteger)fieldType
                               formName:nsFormName
                                frameID:nsFrameID
                                  value:nsValue
                          userInitiated:userInitiated];
     }
-  }
-}
-
-- (void)webState:(web::WebState*)webState
-    didSubmitDocumentWithFormData:(const autofill::FormData&)formData
-                   hasUserGesture:(BOOL)userInitiated
-                          inFrame:(web::WebFrame*)frame
-                   perfectFilling:(BOOL)perfectFilling {
-  if (_supportXframeSubmission) {
-    return;
-  }
-  if ([_delegate respondsToSelector:@selector
-                 (autofillController:
-                     didSubmitFormWithName:frameID:perfectFilling:)]) {
-    [_delegate autofillController:self
-            didSubmitFormWithName:base::SysUTF16ToNSString(formData.name())
-                          frameID:base::SysUTF8ToNSString(frame->GetFrameId())
-                   perfectFilling:perfectFilling];
-  }
-
-  if ([_delegate
-          respondsToSelector:@selector
-          (autofillController:
-              didSubmitFormWithName:frameID:userInitiated:perfectFilling:)]) {
-    [_delegate autofillController:self
-            didSubmitFormWithName:base::SysUTF16ToNSString(formData.name())
-                          frameID:base::SysUTF8ToNSString(frame->GetFrameId())
-                    userInitiated:userInitiated
-                   perfectFilling:perfectFilling];
   }
 }
 
@@ -1158,18 +1196,17 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 
 - (void)webStateDestroyed:(web::WebState*)webState {
   DCHECK_EQ(_webState, webState);
-  if (_supportXframeSubmission) {
-    autofill::AutofillJavaScriptFeature::GetInstance()
-        ->GetWebFramesManager(_webState)
-        ->RemoveObserver(_webFramesManagerObserverBridge.get());
-    _autofillManagerObservations->RemoveAllObservations();
-  }
+  autofill::AutofillJavaScriptFeature::GetInstance()
+      ->GetWebFramesManager(_webState)
+      ->RemoveObserver(_webFramesManagerObserverBridge.get());
+  _autofillManagerObservations->RemoveAllObservations();
   _formActivityObserverBridge.reset();
   _autofillClient.reset();
   _webState->RemoveObserver(_webStateObserverBridge.get());
   _webStateObserverBridge.reset();
   _passwordManager.reset();
   _passwordManagerClient.reset();
+  [self resetLastFormActivity];
   _webState = nullptr;
 }
 
@@ -1347,6 +1384,37 @@ CWVAutofillProgressDialogType ToCWVAutofillProgressDialogType(
 }
 
 #pragma mark - Private
+
+// Resets state tracked from the last form activity.
+- (void)resetLastFormActivity {
+  _focusedField.reset();
+}
+
+// Returns the `WebFrame` for the field that last received focus, or `nullptr`
+// if no field is tracked or the frame no longer exists.
+- (web::WebFrame*)frameForFocusedField {
+  if (!_focusedField || !_webState) {
+    return nullptr;
+  }
+  return autofill::AutofillJavaScriptFeature::GetInstance()
+      ->GetWebFramesManager(_webState)
+      ->GetFrameWithId(base::SysNSStringToUTF8(_focusedField->frame_id));
+}
+
+// Returns YES if `formName`, `fieldIdentifier`, and `frameID` identify the
+// currently focused field. State cached for the focused field must never be
+// applied to, or updated from, another field or frame: doing so would let any
+// frame on the page retarget autofill at the field the user is actually
+// interacting with. Returns NO when no field is focused (`_focusedField` is
+// `std::nullopt`).
+- (BOOL)isFocusedFieldWithFormName:(NSString*)formName
+                   fieldIdentifier:(NSString*)fieldIdentifier
+                           frameID:(NSString*)frameID {
+  return _focusedField.has_value() &&
+         [formName isEqualToString:_focusedField->form_name] &&
+         [fieldIdentifier isEqualToString:_focusedField->field_identifier] &&
+         [frameID isEqualToString:_focusedField->frame_id];
+}
 
 - (void)onDecidedSavePolicy:(CWVPasswordUserDecision)decision
             forPasswordForm:(password_manager::PasswordFormManagerForUI*)form {

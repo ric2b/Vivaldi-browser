@@ -115,10 +115,11 @@ class ColorChooser;
 #endif
 class EyeDropperListener;
 class FileSelectListener;
+class InitiatorNavigationState;
 class JavaScriptDialogManager;
 class RenderFrameHost;
 class RenderWidgetHost;
-class SessionStorageNamespace;
+class SessionStorageNamespaceHandle;
 class SiteInstance;
 class WebContents;
 struct ContextMenuParams;
@@ -435,7 +436,7 @@ class CONTENT_EXPORT WebContentsDelegate {
       WindowOpenDisposition disposition,
       const blink::mojom::WindowFeatures& window_features,
       const StoragePartitionConfig& partition_config,
-      SessionStorageNamespace* session_storage_namespace);
+      SessionStorageNamespaceHandle* session_storage_namespace);
 
   // Notifies the delegate about the creation of a new WebContents. This
   // typically happens when popups are created.
@@ -542,6 +543,9 @@ class CONTENT_EXPORT WebContentsDelegate {
   // Returns the overall resizability of the `BrowserView` when considering
   // both the value set by the AWC API and browser's "native" resizability.
   virtual bool GetCanResize();
+
+  // Returns whether the window is pinned always-on-top.
+  virtual bool GetIsAlwaysOnTop();
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
   // Returns whether the RFH can use Additional Windowing Controls (AWC) APIs.
@@ -751,6 +755,7 @@ class CONTENT_EXPORT WebContentsDelegate {
       const GURL& blocked_url,
       const GURL& initiator_url,
       const url::Origin& initiator_origin,
+      scoped_refptr<InitiatorNavigationState> initiator_navigation_state,
       blink::mojom::NavigationBlockedReason reason) {}
 
   // Reports that passive mixed content was found at the specified url.
@@ -932,11 +937,13 @@ class CONTENT_EXPORT WebContentsDelegate {
       base::OnceCallback<void(const SkBitmap&)> callback);
 
   // Gets the page content annotations for the given WebContents.
-  // The callback gets a serialized AnnotatedPageContent proto.
+  // The callback gets a serialized AnnotatedPageContent proto or an error
+  // message string if extraction failed or is unsupported by the embedder.
   virtual void GetAIPageContent(
       WebContents* web_contents,
       bool include_actionable_elements,
-      base::OnceCallback<void(const std::string&)> callback);
+      base::OnceCallback<void(base::expected<std::string, std::string>)>
+          callback);
 
 #if BUILDFLAG(IS_ANDROID)
   // Allow delegate to override how to take a snapshot of this WebContents into

@@ -48,13 +48,13 @@ class Device;
 
 class Buffer final : public RefCountedWithExternalCount<ObjectWithEventsBase> {
   public:
-    static WGPUBuffer Create(Device* device, const WGPUBufferDescriptor* descriptor);
-    static WGPUBuffer CreateError(Device* device, const WGPUBufferDescriptor* descriptor);
+    static Buffer* Create(Device* device, const BufferDescriptor* descriptor);
+    static Buffer* CreateError(Device* device, const BufferDescriptor* descriptor);
 
     Buffer(const ObjectBaseParams& params,
            Ref<Instance> instance,
            Device* device,
-           const WGPUBufferDescriptor* descriptor);
+           const BufferDescriptor* descriptor);
     void DeleteThis() override;
 
     ObjectType GetObjectType() const override;
@@ -65,8 +65,8 @@ class Buffer final : public RefCountedWithExternalCount<ObjectWithEventsBase> {
                        const WGPUBufferMapCallbackInfo& callbackInfo);
     void* APIGetMappedRange(size_t offset, size_t size);
     const void* APIGetConstMappedRange(size_t offset, size_t size);
-    WGPUStatus APIWriteMappedRange(size_t offset, void const* data, size_t size);
-    WGPUStatus APIReadMappedRange(size_t offset, void* data, size_t size);
+    wgpu::Status APIWriteMappedRange(size_t offset, Span<const std::byte> data);
+    wgpu::Status APIReadMappedRange(size_t offset, Span<std::byte> data);
     void APIUnmap();
     void APIDestroy();
 
@@ -105,8 +105,7 @@ class Buffer final : public RefCountedWithExternalCount<ObjectWithEventsBase> {
         MapState mappedState = MapState::Unmapped;
         std::optional<MapRequest> pendingMapRequest = std::nullopt;
 
-        // TODO(https://crbug.com/526537224): Use RawSpan instead of Span.
-        Span<std::byte> mappedData = {};
+        RawSpan<std::byte> mappedData = {};
         size_t mappedOffset = 0;
         size_t mappedSize = 0;
 
@@ -117,7 +116,7 @@ class Buffer final : public RefCountedWithExternalCount<ObjectWithEventsBase> {
     void WillDropLastExternalRef() override;
 
     // Prepares the callbacks to be called and potentially calls them.
-    void SetFutureStatus(WGPUMapAsyncStatus status, std::string_view message);
+    void SetFutureStatus(wgpu::MapAsyncStatus status, std::string_view message);
 
     void FreeMappedData(GuardedState& state);
 

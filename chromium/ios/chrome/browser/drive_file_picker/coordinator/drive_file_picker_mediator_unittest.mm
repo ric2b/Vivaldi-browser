@@ -7,7 +7,6 @@
 #import "base/memory/raw_ptr.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/test/metrics/histogram_tester.h"
-#import "base/test/scoped_feature_list.h"
 #import "components/image_fetcher/core/cached_image_fetcher.h"
 #import "components/image_fetcher/core/image_data_fetcher.h"
 #import "components/signin/public/base/consent_level.h"
@@ -32,12 +31,10 @@
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/drive_file_picker_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -51,6 +48,7 @@
 #import "ios/web/public/test/web_task_environment.h"
 #import "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #import "services/network/test/test_url_loader_factory.h"
+#import "testing/gmock/include/gmock/gmock.h"
 #import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
 
@@ -58,6 +56,19 @@ namespace {
 
 // Fake icon URL to test fetching icons.
 constexpr char kFakeIconURL[] = "http://www.example.com/image";
+
+// Mock image fetcher for DriveFilePickerMediatorTest.
+class MockDriveFilePickerImageFetcher : public DriveFilePickerImageFetcher {
+ public:
+  MockDriveFilePickerImageFetcher() : DriveFilePickerImageFetcher(nullptr) {}
+  ~MockDriveFilePickerImageFetcher() override = default;
+
+  MOCK_METHOD(void,
+              FetchImage,
+              (DriveItem item, DriveFilePickerImageFetcherCallback callback),
+              (override));
+  MOCK_METHOD(BOOL, IsFetchInProgress, (const DriveItem& item), (override));
+};
 
 }  // namespace
 
@@ -71,6 +82,7 @@ constexpr char kFakeIconURL[] = "http://www.example.com/image";
 @property(nonatomic, assign) DriveFilePickerOptions options;
 
 @property(nonatomic, assign) BOOL fileSelectionSubmitted;
+@property(nonatomic, assign) NSUInteger attachmentLimitReachedCount;
 
 @end
 
@@ -115,6 +127,10 @@ constexpr char kFakeIconURL[] = "http://www.example.com/image";
     didPickDriveItems:(const std::vector<DriveItem>&)driveItems {
 }
 
+- (void)mediatorDidReachAttachmentLimit:(DriveFilePickerMediator*)mediator {
+  self.attachmentLimitReachedCount++;
+}
+
 @end
 
 // Fake drive file picker commands for `DriveFilePickerMediator`.
@@ -130,10 +146,13 @@ constexpr char kFakeIconURL[] = "http://www.example.com/image";
 }
 - (void)setDriveFilePickerSelectedIdentity:(id<SystemIdentity>)identity {
 }
-- (void)showDriveFilePickerWithComposeboxDelegate:
-            (id<ComposeboxPickerPresenterDelegate>)delegate
-                               baseViewController:
-                                   (UIViewController*)baseViewController {
+- (void)
+    showDriveFilePickerWithResponseHandler:
+        (id<DriveFilePickerResponseCommands>)responseHandler
+                        baseViewController:(UIViewController*)baseViewController
+                        maxAttachmentCount:(NSUInteger)maxAttachmentCount
+                         snackbarPresenter:
+                             (ComposeboxSnackbarPresenter*)snackbarPresenter {
 }
 @end
 
@@ -145,7 +164,12 @@ constexpr char kFakeIconURL[] = "http://www.example.com/image";
 @property(nonatomic, assign) DriveFilePickerSortingDirection sortingDirection;
 @property(nonatomic, strong) NSArray<DriveFilePickerItem*>* primaryItems;
 @property(nonatomic, strong) NSArray<DriveFilePickerItem*>* secondaryItems;
+@property(nonatomic, strong) NSSet<NSString*>* enabledItems;
+@property(nonatomic, assign) BOOL allFilesEnabled;
 @property(nonatomic, assign) DriveFilePickerFilter filter;
+@property(nonatomic, assign) BOOL setFetchedIconCalled;
+@property(nonatomic, strong) UIImage* lastFetchedIcon;
+@property(nonatomic, strong) NSSet<NSString*>* lastFetchedIconItems;
 
 @end
 
@@ -198,6 +222,9 @@ constexpr char kFakeIconURL[] = "http://www.example.com/image";
 - (void)setFetchedIcon:(UIImage*)iconImage
               forItems:(NSSet<NSString*>*)itemIdentifiers
            isThumbnail:(BOOL)isThumbnail {
+  self.setFetchedIconCalled = YES;
+  self.lastFetchedIcon = iconImage;
+  self.lastFetchedIconItems = itemIdentifiers;
 }
 
 - (void)setDownloadStatus:(DriveFileDownloadStatus)downloadStatus {
@@ -205,9 +232,11 @@ constexpr char kFakeIconURL[] = "http://www.example.com/image";
 }
 
 - (void)setEnabledItems:(NSSet<NSString*>*)identifiers {
+  _enabledItems = identifiers;
 }
 
 - (void)setAllFilesEnabled:(BOOL)allFilesEnabled {
+  _allFilesEnabled = allFilesEnabled;
 }
 
 - (void)setFilter:(DriveFilePickerFilter)filter {
@@ -266,12 +295,10 @@ class DriveFilePickerMediatorTest : public PlatformTest {
  protected:
   void SetUp() final {
     PlatformTest::SetUp();
-    scoped_feature_list_.InitAndEnableFeature(kIOSChooseFromDrive);
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
                               base::BindRepeating(&CreateTestSyncService));
     builder.AddTestingFactory(
@@ -279,13 +306,15 @@ class DriveFilePickerMediatorTest : public PlatformTest {
         base::BindRepeating(IdentityTestEnvironmentBrowserStateAdaptor::
                                 BuildIdentityManagerForTests));
     profile_ = std::move(builder).Build();
+    browser_ = std::make_unique<TestBrowser>(profile_.get());
     auth_service_ = AuthenticationServiceFactory::GetForProfile(profile_.get());
     drive_service_ = drive::DriveServiceFactory::GetForProfile(profile_.get());
     _identityManager = IdentityManagerFactory::GetForProfile(profile_.get());
     _accountManagerService =
         ChromeAccountManagerServiceFactory::GetForProfile(profile_.get());
-    image_fetcher_ =
-        std::make_unique<DriveFilePickerImageFetcher>(shared_factory_);
+    auto image_fetcher = std::make_unique<MockDriveFilePickerImageFetcher>();
+    image_fetcher_ = image_fetcher.get();
+    owned_image_fetcher_ = std::move(image_fetcher);
     images_pending_ = [NSMutableSet set];
     image_cache_ = [[NSCache alloc] init];
     web_state_ = std::make_unique<web::FakeWebState>();
@@ -359,7 +388,7 @@ class DriveFilePickerMediatorTest : public PlatformTest {
     mediator_.accountManagerService = _accountManagerService;
     mediator_.driveFilePickerHandler = fake_drive_file_picker_handler_;
     [mediator_ setCollection:std::move(collection)];
-    mediator_.imageFetcher = image_fetcher_.get();
+    mediator_.imageFetcher = image_fetcher_;
     mediator_.metricsHelper = metrics_helper_;
     mediator_.consumer = fake_consumer_;
     if (drive_list_->IsExecutingQuery()) {
@@ -396,8 +425,10 @@ class DriveFilePickerMediatorTest : public PlatformTest {
     auth_service_ = nullptr;
     drive_list_ = nullptr;
     file_downloader_ = nullptr;
+    image_fetcher_ = nullptr;
     [mediator_ disconnect];
     mediator_ = nil;
+    browser_ = nullptr;
     PlatformTest::TearDown();
   }
 
@@ -405,7 +436,6 @@ class DriveFilePickerMediatorTest : public PlatformTest {
   TaskEnvironment task_environment_{TaskEnvironment::MainThreadType::IO,
                                     TaskEnvironment::TimeSource::MOCK_TIME};
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
-  base::test::ScopedFeatureList scoped_feature_list_;
   NSMutableSet<NSString*>* images_pending_;
   NSCache<NSString*, UIImage*>* image_cache_;
   DriveFilePickerMediator* mediator_;
@@ -413,12 +443,14 @@ class DriveFilePickerMediatorTest : public PlatformTest {
   raw_ptr<ChooseFileTabHelper> choose_file_tab_helper_;
   raw_ptr<drive::DriveService> drive_service_;
   std::unique_ptr<TestProfileIOS> profile_;
+  std::unique_ptr<TestBrowser> browser_;
   raw_ptr<signin::IdentityManager> _identityManager;
   raw_ptr<ChromeAccountManagerService> _accountManagerService;
   raw_ptr<AuthenticationService> auth_service_;
   network::TestURLLoaderFactory test_url_loader_factory_;
   scoped_refptr<network::SharedURLLoaderFactory> shared_factory_;
-  std::unique_ptr<DriveFilePickerImageFetcher> image_fetcher_;
+  raw_ptr<MockDriveFilePickerImageFetcher> image_fetcher_ = nullptr;
+  std::unique_ptr<DriveFilePickerImageFetcher> owned_image_fetcher_;
   FakeDriveFilePickerMediatorDelegate* fake_delegate_;
   FakeDriveFilePickerConsumer* fake_consumer_;
   FakeDriveFilePickerCommands* fake_drive_file_picker_handler_;
@@ -497,6 +529,38 @@ TEST_F(DriveFilePickerMediatorTest, SelectCollectionItemBrowsesCollection) {
   EXPECT_EQ(DriveFilePickerCollectionType::kFolder,
             fake_delegate_.collectionType);
   EXPECT_NSEQ(folder_to_browse.identifier, fake_delegate_.folderIdentifier);
+}
+
+// Tests that leaving search at root cancels any pending query and does not
+// forward stale items to the consumer or trigger a crash.
+TEST_F(DriveFilePickerMediatorTest, LeavingSearchAtRootCancelsQuery) {
+  InitializeMediator(DriveFilePickerCollectionType::kRoot);
+
+  DriveItem drive_item;
+  drive_item.identifier = @"item_id";
+  drive_item.name = @"item_name";
+  drive_item.is_folder = NO;
+  drive_item.can_download = YES;
+  DriveListResult fake_result;
+  fake_result.items = {drive_item};
+  drive_list_->SetDriveListResult(fake_result);
+
+  // Focus search bar to initiate search query at root.
+  [mediator_ setSearchBarFocused:YES];
+  EXPECT_TRUE(drive_list_->IsExecutingQuery());
+
+  // Immediately dismiss search before query returns.
+  [mediator_ setSearchBarFocused:NO];
+  EXPECT_FALSE(drive_list_->IsExecutingQuery());
+
+  // Fast forward mock time to allow any posted callbacks to execute.
+  task_environment_.FastForwardBy(base::Days(1));
+
+  // Ensure consumer has root collection items rather than Drive items.
+  EXPECT_NE(nil, fake_consumer_.primaryItems);
+  for (DriveFilePickerItem* item in fake_consumer_.primaryItems) {
+    EXPECT_NE(DriveItemType::kFile, item.type);
+  }
 }
 
 // Tests that setting the sorting criteria and direction updates the consumer
@@ -595,9 +659,86 @@ TEST_F(DriveFilePickerMediatorTest, FetchIcon) {
   [mediator_ loadFirstPage];
   task_environment_.RunUntilQuit();
 
-  // Fetch an icon for the folder, test that the URL loader was invoked.
+  // Fetch an icon for the folder, test that the image fetcher was invoked.
+  EXPECT_CALL(*image_fetcher_, IsFetchInProgress(testing::_))
+      .WillRepeatedly(testing::Return(NO));
+  EXPECT_CALL(*image_fetcher_, FetchImage(testing::_, testing::_));
+
   [mediator_ fetchIconForDriveItem:folder.identifier];
-  EXPECT_TRUE(test_url_loader_factory_.IsPending(kFakeIconURL, nullptr));
+}
+
+// Tests that when an icon is successfully fetched, the mediator passes the
+// non-nil image to the consumer.
+TEST_F(DriveFilePickerMediatorTest, FetchIconSuccess) {
+  InitializeMediator(DriveFilePickerCollectionType::kFolder);
+  // Set up Drive list to return a folder with an icon link.
+  DriveItem folder;
+  folder.is_folder = true;
+  folder.identifier = [[NSUUID UUID] UUIDString];
+  folder.name = @"Fake Folder";
+  folder.icon_link = @(kFakeIconURL);
+  DriveListResult fake_result;
+  fake_result.items = {folder};
+  drive_list_->SetDriveListResult(fake_result);
+
+  // Fetch items.
+  drive_list_->SetListItemsCompletionQuitClosure(
+      task_environment_.QuitClosure());
+  [mediator_ loadFirstPage];
+  task_environment_.RunUntilQuit();
+
+  // Configure image fetcher mock to invoke callback with a non-nil image.
+  UIImage* test_image = [[UIImage alloc] init];
+  EXPECT_CALL(*image_fetcher_, IsFetchInProgress(testing::_))
+      .WillRepeatedly(testing::Return(NO));
+  EXPECT_CALL(*image_fetcher_, FetchImage(testing::_, testing::_))
+      .WillOnce([test_image](DriveItem item,
+                             DriveFilePickerImageFetcherCallback callback) {
+        std::move(callback).Run(std::move(item), test_image);
+      });
+
+  [mediator_ fetchIconForDriveItem:folder.identifier];
+
+  // Verify setFetchedIcon was called on the consumer with the non-nil image.
+  EXPECT_TRUE(fake_consumer_.setFetchedIconCalled);
+  EXPECT_NSEQ(test_image, fake_consumer_.lastFetchedIcon);
+  EXPECT_TRUE(
+      [fake_consumer_.lastFetchedIconItems containsObject:folder.identifier]);
+}
+
+// Tests that when fetching an icon fails (e.g. nil fetchedIcon), the mediator
+// does not pass a nil image to the consumer.
+TEST_F(DriveFilePickerMediatorTest, FetchIconFailure) {
+  InitializeMediator(DriveFilePickerCollectionType::kFolder);
+  // Set up Drive list to return a folder with an icon link.
+  DriveItem folder;
+  folder.is_folder = true;
+  folder.identifier = [[NSUUID UUID] UUIDString];
+  folder.name = @"Fake Folder";
+  folder.icon_link = @(kFakeIconURL);
+  DriveListResult fake_result;
+  fake_result.items = {folder};
+  drive_list_->SetDriveListResult(fake_result);
+
+  // Fetch items.
+  drive_list_->SetListItemsCompletionQuitClosure(
+      task_environment_.QuitClosure());
+  [mediator_ loadFirstPage];
+  task_environment_.RunUntilQuit();
+
+  // Configure image fetcher mock to invoke callback with nil (fetch failure).
+  EXPECT_CALL(*image_fetcher_, IsFetchInProgress(testing::_))
+      .WillRepeatedly(testing::Return(NO));
+  EXPECT_CALL(*image_fetcher_, FetchImage(testing::_, testing::_))
+      .WillOnce(
+          [](DriveItem item, DriveFilePickerImageFetcherCallback callback) {
+            std::move(callback).Run(std::move(item), nil);
+          });
+
+  [mediator_ fetchIconForDriveItem:folder.identifier];
+
+  // Verify setFetchedIcon was not called on the consumer.
+  EXPECT_FALSE(fake_consumer_.setFetchedIconCalled);
 }
 
 // Tests that setting the filter updates the consumer and fetches new items,
@@ -643,4 +784,84 @@ TEST_F(DriveFilePickerMediatorTest, SigninDisabledClosesFilePicker) {
   GetApplicationContext()->GetLocalState()->SetBoolean(
       prefs::kSigninAllowedOnDevice, false);
   EXPECT_TRUE(fake_drive_file_picker_handler_.hideDriveFilePickerCalled);
+}
+
+// Tests that when presented for Composebox, attachment limit is enforced and
+// disabled state is communicated.
+TEST_F(DriveFilePickerMediatorTest, ComposeboxSelectionLimitEnforced) {
+  id<SystemIdentity> identity = [FakeSystemIdentity fakeIdentity1];
+  signin::MakePrimaryAccountAvailable(
+      _identityManager, base::SysNSStringToUTF8(identity.userEmail),
+      signin::ConsentLevel::kSignin);
+  std::unique_ptr<DriveFilePickerCollection> collection =
+      DriveFilePickerCollection::GetRoot(identity)->GetFolder(@"title", @"id");
+
+  mediator_ = [[DriveFilePickerMediator alloc]
+           initWithWebState:web_state_.get()
+                    options:DriveFilePickerOptions::Default()
+                     isRoot:NO
+              forComposebox:YES
+            identityManager:_identityManager
+      authenticationService:auth_service_];
+  mediator_.delegate = fake_delegate_;
+  mediator_.driveService = drive_service_;
+  mediator_.accountManagerService = _accountManagerService;
+  mediator_.driveFilePickerHandler = fake_drive_file_picker_handler_;
+  [mediator_ setCollection:std::move(collection)];
+  mediator_.imageFetcher = image_fetcher_;
+  mediator_.consumer = fake_consumer_;
+  mediator_.maxAttachmentCount = 2;
+
+  DriveItem file1;
+  file1.identifier = @"file_1";
+  file1.can_download = YES;
+  file1.mime_type = @"image/png";
+
+  DriveItem file2;
+  file2.identifier = @"file_2";
+  file2.can_download = YES;
+  file2.mime_type = @"image/png";
+
+  DriveItem file3;
+  file3.identifier = @"file_3";
+  file3.can_download = YES;
+  file3.mime_type = @"image/png";
+
+  DriveItem folder;
+  folder.identifier = @"folder_1";
+  folder.is_folder = YES;
+
+  DriveListResult fake_result;
+  fake_result.items = {file1, file2, file3, folder};
+  drive_list_->SetDriveListResult(fake_result);
+  drive_list_->SetListItemsCompletionQuitClosure(
+      task_environment_.QuitClosure());
+  [mediator_ loadFirstPage];
+  task_environment_.RunUntilQuit();
+
+  // Select file 1.
+  [mediator_ selectOrDeselectDriveItem:file1.identifier];
+  EXPECT_EQ(0u, fake_delegate_.attachmentLimitReachedCount);
+
+  // Select file 2. Limit (2) is reached.
+  [mediator_ selectOrDeselectDriveItem:file2.identifier];
+  EXPECT_EQ(1u, fake_delegate_.attachmentLimitReachedCount);
+  EXPECT_FALSE(fake_consumer_.allFilesEnabled);
+  EXPECT_TRUE([fake_consumer_.enabledItems containsObject:file1.identifier]);
+  EXPECT_TRUE([fake_consumer_.enabledItems containsObject:file2.identifier]);
+  EXPECT_TRUE([fake_consumer_.enabledItems containsObject:folder.identifier]);
+  EXPECT_FALSE([fake_consumer_.enabledItems containsObject:file3.identifier]);
+
+  // Attempting to select file 3 is blocked and notifies delegate.
+  [mediator_ selectOrDeselectDriveItem:file3.identifier];
+  EXPECT_EQ(2u, fake_delegate_.attachmentLimitReachedCount);
+
+  // Tapping a disabled item directly notifies delegate.
+  [mediator_ didTapDisabledDriveItem:file3.identifier];
+  EXPECT_EQ(3u, fake_delegate_.attachmentLimitReachedCount);
+
+  // Deselecting file 2 opens up capacity again.
+  [mediator_ selectOrDeselectDriveItem:file2.identifier];
+  EXPECT_TRUE(fake_consumer_.allFilesEnabled);
+  EXPECT_TRUE([fake_consumer_.enabledItems containsObject:file3.identifier]);
 }

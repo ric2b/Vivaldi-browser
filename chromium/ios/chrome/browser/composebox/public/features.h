@@ -43,17 +43,11 @@ bool ShowDeepSearchTool();
 // Whether to enable the server side state.
 bool EnableComposeboxServerSideState();
 
-// Whether to enable compact mode.
-bool IsComposeboxCompactModeEnabled();
-
-// Whether to force the composebox on top.
-bool IsComposeboxForceTopEnabled();
+// Weather verbatim suggestion is enabled in AIM in composebox.
+bool IsComposeboxVerbatimSuggestionInAIMEnabled();
 
 // Used to enable the extra advanced controls in the composebox.
 BASE_DECLARE_FEATURE(kComposeboxAdditionalAdvancedTools);
-
-// Used to enable the compact "one line" mode in the composebox.
-BASE_DECLARE_FEATURE(kComposeboxCompactMode);
 
 // Used to enable deep search in the composebox.
 BASE_DECLARE_FEATURE(kComposeboxDeepSearch);
@@ -61,8 +55,8 @@ BASE_DECLARE_FEATURE(kComposeboxDeepSearch);
 // Used to enable server side state in the composebox.
 BASE_DECLARE_FEATURE(kComposeboxServerSideState);
 
-// Used to force top input plate in the composebox.
-BASE_DECLARE_FEATURE(kComposeboxForceTop);
+// Used to enable verbatim suggestions in AIM.
+BASE_DECLARE_FEATURE(kComposeboxVerbatimSuggestionInAIM);
 
 // Used to enable the AIM nudge button in the composebox.
 BASE_DECLARE_FEATURE(kComposeboxAIMNudge);
@@ -116,5 +110,11 @@ BASE_DECLARE_FEATURE(kComposeboxAimRichAPCExtraction);
 
 // Returns whether rich APC extraction is enabled when attaching tabs in Aim.
 bool IsComposeboxAimRichAPCExtractionEnabled();
+
+// Used to enable the Connected Apps setting entry.
+BASE_DECLARE_FEATURE(kComposeboxConnectedAppsSetting);
+
+// Returns whether to enable the Connected Apps setting entry.
+bool IsComposeboxConnectedAppsSettingEnabled();
 
 #endif  // IOS_CHROME_BROWSER_COMPOSEBOX_PUBLIC_FEATURES_H_

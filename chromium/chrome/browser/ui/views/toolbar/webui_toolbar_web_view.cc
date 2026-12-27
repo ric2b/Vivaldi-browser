@@ -24,13 +24,14 @@
 #include "base/time/time.h"
 #include "base/trace_event/named_trigger.h"
 #include "base/types/expected.h"
+#include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/external_protocol/external_protocol_handler.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
@@ -39,6 +40,7 @@
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
 #include "chrome/browser/ui/omnibox/omnibox_view.h"
+#include "chrome/browser/ui/profiles/profile_colors_util.h"
 #include "chrome/browser/ui/tabs/split_tab_util.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar_controller_util.h"
@@ -51,6 +53,9 @@
 #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
+#include "chrome/browser/ui/views/toolbar/webui_home_control.h"
+#include "chrome/browser/ui/views/toolbar/webui_overflow_button.h"
+#include "chrome/browser/ui/views/toolbar/webui_performance_intervention_control.h"
 #include "chrome/browser/ui/views/toolbar/webui_split_tabs_control.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_extensions_container_wrapper.h"
 #include "chrome/browser/ui/waap/initial_web_ui_manager.h"
@@ -67,13 +72,17 @@
 #include "chrome/common/webui_url_constants.h"
 #include "components/ukm/content/source_url_recorder.h"
 #include "components/user_education/common/user_education_class_properties.h"
+#include "components/viz/common/features.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/browser_accessibility_state.h"
 #include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/render_view_host.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -86,18 +95,23 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/accessibility/ax_enums.mojom-shared.h"
+#include "ui/base/interaction/element_tracker.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/display/screen.h"
+#include "ui/events/blink/web_input_event.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
+#include "ui/views/controls/webview/web_contents_set_background_color.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/layout/flex_layout_types.h"
@@ -140,6 +154,53 @@ WebUIToolbarUI* GetWebUIToolbarUIFromWebContents(
   return controller ? controller->GetAs<WebUIToolbarUI>() : nullptr;
 }
 
+//  The approach used by RoundedOmniboxResultsFrame on Mac to forward mouse
+//  events received by the popup to the underlying windows ultimately ends up
+//  with the event received at Views level at NativeViewHost, which doesn't know
+//  what to do with them. This is set up as a fallback handler to receive these,
+//  and forward them on further till the WebView.
+class WebUIToolbarEventForwarder : public ui::EventHandler {
+ public:
+  WebUIToolbarEventForwarder(WebUIToolbarControlDelegate& control_delegate,
+                             views::WebView& web_view)
+      : control_delegate_(control_delegate), web_view_(web_view) {}
+
+  void OnMouseEvent(ui::MouseEvent* event) override {
+    if (!HaveOpenOmniboxPopup()) {
+      return;
+    }
+    content::RenderWidgetHost* target =
+        web_view_->GetWebContents()->GetRenderViewHost()->GetWidget();
+    if (event->type() == ui::EventType::kMousewheel) {
+      // We purposefully don't forward wheel events. They need special phase
+      // handling and it doesn't seem like we actually do anything with them.
+      return;
+    }
+    if (event->type() == ui::EventType::kMousePressed) {
+      web_view_->RequestFocus();
+    }
+    target->ForwardMouseEvent(ui::MakeWebMouseEvent(*event));
+  }
+
+  bool HaveOpenOmniboxPopup() {
+    auto* bwi = control_delegate_->GetBrowser();
+    if (!bwi) {
+      return false;
+    }
+    // Note that this may be WebUILocationBar or LocationBarView, dependent
+    // on flags.
+    auto* location_bar = BrowserWindow::FromBrowser(bwi)->GetLocationBar();
+    if (!location_bar) {
+      return false;
+    }
+    return location_bar->GetOmniboxController()->IsPopupOpen();
+  }
+
+ private:
+  const raw_ref<WebUIToolbarControlDelegate> control_delegate_;
+  const raw_ref<views::WebView> web_view_;
+};
+
 }  // namespace
 
 class WebUIToolbarInternalWebView : public views::WebView {
@@ -149,32 +210,52 @@ class WebUIToolbarInternalWebView : public views::WebView {
   WebUIToolbarInternalWebView(content::BrowserContext* browser_context,
                               WebUIToolbarWebView* webui_toolbar_web_view)
       : views::WebView(browser_context),
-        webui_toolbar_web_view_(webui_toolbar_web_view) {}
-  ~WebUIToolbarInternalWebView() override = default;
+        webui_toolbar_web_view_(webui_toolbar_web_view) {
+    SetBackground(nullptr);
+#if BUILDFLAG(IS_MAC)
+    forwarder_ = std::make_unique<WebUIToolbarEventForwarder>(
+        *webui_toolbar_web_view, *this);
+    holder()->SetMouseEventFallback(forwarder_.get());
+#endif
+  }
+
+  ~WebUIToolbarInternalWebView() override {
+#if BUILDFLAG(IS_MAC)
+    holder()->SetMouseEventFallback(nullptr);
+#endif
+  }
 
   // views::WebView:
   void PreHandleDragUpdate(const content::DropData& drop_data,
                            const gfx::PointF& client_pt) override {
-    if (!drop_data.filenames.empty()) {
+    bool did_originate_from_renderer = drop_data.did_originate_from_renderer;
+#if BUILDFLAG(IS_CHROMEOS)
+    // On ChromeOS, drag origin provenance cannot be reliably distinguished
+    // between OS-local and renderer sources (b/256022714). To ensure security
+    // by default, all drags are conservatively treated as renderer-originated.
+    did_originate_from_renderer = true;
+#endif
+    if (!did_originate_from_renderer && !drop_data.filenames.empty()) {
       cached_dragged_file_path_ = drop_data.filenames.front().path;
       cached_dragged_file_position_ = client_pt;
+    } else {
+      ClearCachedDraggedFile();
     }
-    webui_toolbar::WebUIToolbarDragState::GetOrCreateForWebContents(
-        web_contents())
-        ->set_drag_originated_from_renderer(
-            drop_data.did_originate_from_renderer);
+    const bool has_javascript_url =
+        !drop_data.url_infos.empty() &&
+        drop_data.url_infos.front().url.SchemeIs(url::kJavaScriptScheme);
+    auto* drag_state =
+        webui_toolbar::WebUIToolbarDragState::GetOrCreateForWebContents(
+            web_contents());
+    drag_state->set_drag_originated_from_renderer(did_originate_from_renderer);
+    drag_state->set_drag_has_javascript_url(has_javascript_url);
   }
+
+  void PreHandleDragExit() override { ClearCachedDraggedFile(); }
 
   bool CanDragEnter(content::WebContents* source,
                     const content::DropData& data,
                     blink::DragOperationsMask operations_allowed) override {
-    // Cache the drag origin on the WebContents. This is needed because the
-    // subsequent Mojo navigation calls (Navigate/NavigateText) do not receive
-    // did_originate_from_renderer information from the drop event directly.
-    webui_toolbar::WebUIToolbarDragState::GetOrCreateForWebContents(
-        web_contents())
-        ->set_drag_originated_from_renderer(data.did_originate_from_renderer);
-
     // TODO(xtlsheep): We ideally want to block `javascript:` text drags over
     // the general toolbar area (showing a forbidden cursor) to prevent
     // self-XSS, while still allowing them to be dropped specifically into the
@@ -238,19 +319,37 @@ class WebUIToolbarInternalWebView : public views::WebView {
     return true;
   }
 
+  void OnBlur() override {
+    views::WebView::OnBlur();
+    webui_toolbar_web_view_->OnBlur();
+  }
+
   std::optional<GURL> ConsumeDroppedUrl(const gfx::PointF& point) {
     std::optional<GURL> url;
-    if (cached_dragged_file_position_.has_value() &&
-        point == *cached_dragged_file_position_ &&
+    if (GetLocalBounds().Contains(gfx::ToRoundedPoint(point)) &&
+        cached_dragged_file_position_.has_value() &&
         cached_dragged_file_path_.has_value()) {
-      url = net::FilePathToFileURL(*cached_dragged_file_path_);
+      // Allow 1.0f DIP tolerance to account for floating-point differences.
+      constexpr float kMaxAllowedDelta = 1.0f;
+      const gfx::Vector2dF delta = *cached_dragged_file_position_ - point;
+      if (std::abs(delta.x()) <= kMaxAllowedDelta &&
+          std::abs(delta.y()) <= kMaxAllowedDelta) {
+        url = net::FilePathToFileURL(*cached_dragged_file_path_);
+      }
     }
-    cached_dragged_file_path_.reset();
-    cached_dragged_file_position_.reset();
+    ClearCachedDraggedFile();
     return url;
   }
 
  private:
+  void ClearCachedDraggedFile() {
+    cached_dragged_file_path_.reset();
+    cached_dragged_file_position_.reset();
+  }
+
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<WebUIToolbarEventForwarder> forwarder_;
+#endif
   // owns `this` as a child view.
   raw_ptr<WebUIToolbarWebView> webui_toolbar_web_view_;
   // A handler to handle unhandled keyboard messages coming back from the
@@ -273,14 +372,20 @@ WebUIToolbarWebView::WebUIToolbarWebView(
       reload_control_(this),
       split_tabs_control_(this),
       home_control_(this),
+      performance_intervention_control_(this),
       app_menu_control_(*this),
       battery_saver_control_(this),
-      avatar_control_(this, browser->GetBrowserForMigrationOnly()),
+      avatar_control_(this),
+      media_control_(this),
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+      glic_control_(this),
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
       location_bar_(std::move(location_bar)),
       extensions_container_(this),
       back_control_(this, BackForwardButton::Direction::kBack),
       forward_control_(this, BackForwardButton::Direction::kForward),
       pinned_toolbar_actions_(this),
+      overflow_button_(this, &pinned_toolbar_actions_),
       clock_(base::DefaultTickClock::GetInstance()),
       touch_ui_subscription_(ui::TouchUiController::Get()->RegisterCallback(
           base::BindRepeating(&WebUIToolbarWebView::OnTouchUiChanged,
@@ -292,8 +397,10 @@ WebUIToolbarWebView::WebUIToolbarWebView(
       toolbar_ui_api::mojom::ReloadControlState::New();
   last_queued_state_.home_control_state =
       toolbar_ui_api::mojom::HomeControlState::New();
-  last_queued_state_.battery_saver_button_visible =
-      battery_saver_control_.IsVisible();
+  last_queued_state_.battery_saver_control_state =
+      battery_saver_control_.CreateState();
+  last_queued_state_.performance_intervention_control_state =
+      toolbar_ui_api::mojom::PerformanceInterventionControlState::New();
   last_queued_state_.location_bar_state =
       toolbar_ui_api::mojom::LocationBarState::New();
   last_queued_state_.location_bar_state->omnibox_view_state =
@@ -306,11 +413,13 @@ WebUIToolbarWebView::WebUIToolbarWebView(
               toolbar_ui_api::IconHandle(),
               toolbar_ui_api::mojom::SecurityLevel::kNone,
               /*text=*/std::u16string(),
+              /*tooltip=*/std::u16string(),
               toolbar_ui_api::mojom::SecurityChipAccessibilityState::New(
+                  /*role=*/toolbar_ui_api::mojom::SecurityChipRole::kButton,
                   /*label=*/std::u16string(),
                   /*description=*/std::u16string()),
               /*is_clickable=*/false, /*is_text_dangerous=*/false,
-              /*is_visible=*/true),
+              /*is_visible=*/true, /*is_context_menu_visible=*/false),
           /*activity_indicators=*/
           std::vector<toolbar_ui_api::mojom::ContentSettingImageStatePtr>(),
           /*permission_dashboard=*/nullptr);
@@ -320,6 +429,12 @@ WebUIToolbarWebView::WebUIToolbarWebView(
   last_queued_state_.app_menu_control_state = app_menu_control_.GetState();
   last_queued_state_.avatar_control_state =
       toolbar_ui_api::mojom::AvatarControlState::New();
+  last_queued_state_.overflow_button_control_state =
+      toolbar_ui_api::mojom::OverflowButtonControlState::New();
+  last_queued_state_.media_control_state =
+      toolbar_ui_api::mojom::MediaControlState::New();
+  last_queued_state_.glic_button_state =
+      toolbar_ui_api::mojom::GlicButtonState::New();
 
   if (auto* manager = InitialWebUIWindowMetricsManager::From(browser_)) {
     manager->OnReloadButtonCreated();
@@ -368,6 +483,8 @@ WebUIToolbarWebView::WebUIToolbarWebView(
 
   content::WebContents* web_contents = web_view->GetWebContents();
   if (web_contents) {
+    views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
+        web_contents, SK_ColorTRANSPARENT);
     WebUIToolbarUIDependencyProviderUserData::CreateForWebContents(web_contents,
                                                                    this);
     scoped_accessibility_mode_ =
@@ -392,9 +509,22 @@ WebUIToolbarWebView::WebUIToolbarWebView(
 }
 
 WebUIToolbarWebView::~WebUIToolbarWebView() {
+  DestroyWebContents();
+}
+
+void WebUIToolbarWebView::DestroyWebContents() {
+  if (auto* ui = GetWebUIToolbarUI()) {
+    ui->DependenciesDestroying();
+  }
   if (web_contents()) {
     web_contents()->RemoveUserData(
         WebUIToolbarUIDependencyProviderUserData::UserDataKey());
+  }
+  if (web_view_) {
+    // Resetting the WebContents in the child WebView immediately destroys the
+    // owned WebContents unique_ptr and terminates its renderer process before
+    // browser-side IPC services disconnect.
+    web_view_->SetWebContents(nullptr);
   }
 }
 
@@ -441,12 +571,25 @@ void WebUIToolbarWebView::AddedToWidget() {
     if (features::IsWebUIBatterySaverButtonEnabled()) {
       battery_saver_control_.Init();
     }
+    if (features::IsWebUIPerformanceInterventionButtonEnabled()) {
+      performance_intervention_control_.Init();
+    }
     if (features::IsWebUIPinnedToolbarActionsEnabled()) {
       pinned_toolbar_actions_.Init();
     }
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+    if (features::IsWebUIGlicButtonEnabled()) {
+      glic_control_.Init();
+    }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     if (features::IsWebUIExtensionsContainerEnabled()) {
       extensions_container_.Init(web_contents());
     }
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    if (features::IsWebUIMediaButtonEnabled()) {
+      media_control_.Init();
+    }
+#endif
 
     // Safe-initialize page-dependent controls if the WebUI finished loading
     // early when the widget was still null during `OnPageInitialized()` due to
@@ -457,6 +600,7 @@ void WebUIToolbarWebView::AddedToWidget() {
 
 void WebUIToolbarWebView::OnThemeChanged() {
   views::View::OnThemeChanged();
+  UpdateProfileThemeColors(browser_, GetColorProvider());
   avatar_control_.UpdateIcon();
   if (location_bar_) {
     location_bar_->OnThemeChanged();
@@ -465,6 +609,7 @@ void WebUIToolbarWebView::OnThemeChanged() {
     pinned_toolbar_actions_.OnThemeChanged();
   }
   extensions_container_.OnThemeChanged();
+  icon_table_.OnThemeChanged();
 }
 
 gfx::Size WebUIToolbarWebView::GetMinimumSize() const {
@@ -488,24 +633,20 @@ void WebUIToolbarWebView::PreferredSizeChanged() {
   View::PreferredSizeChanged();
 }
 
+void WebUIToolbarWebView::OnBlur() {
+  View::OnBlur();
+  if (location_bar_) {
+    location_bar_->OnBlur();
+  }
+}
+
 void WebUIToolbarWebView::HandleContextMenu(
     toolbar_ui_api::mojom::ContextMenuType menu_type,
     const gfx::RectF& bounds_in_css_pixels,
-    ui::mojom::MenuSourceType source) {
-  CHECK(web_view_);
-  // The coordinates are in CSS pixels relative the viewport origin. We need
-  // to multiply by the page scaling factor to convert them to DIPs before we
-  // can use them as the bounding rectangle relative to the viewport origin to
-  // show the menu.
-  double page_zoom_scale = blink::ZoomLevelToZoomFactor(
-      zoom::ZoomController::GetZoomLevelForWebContents(
-          web_view_->web_contents()));
-  gfx::Rect screen_rect = gfx::ToEnclosingRect(
-      gfx::ScaleRect(bounds_in_css_pixels, page_zoom_scale));
-
-  // Add the offset of the WebView's top-left corner in screen coordinates to
-  // convert the relative rect to an absolute screen rect.
-  screen_rect.Offset(GetBoundsInScreen().origin().OffsetFromOrigin());
+    ui::mojom::MenuSourceType source,
+    std::optional<uint32_t> show_menu_token) {
+  gfx::Rect screen_rect =
+      ConvertBoundsFromCssPixelsToScreenCoords(bounds_in_css_pixels);
 
   switch (menu_type) {
     case toolbar_ui_api::mojom::ContextMenuType::kBack:
@@ -519,13 +660,17 @@ void WebUIToolbarWebView::HandleContextMenu(
       break;
     case toolbar_ui_api::mojom::ContextMenuType::kSplitTabsAction:
     case toolbar_ui_api::mojom::ContextMenuType::kSplitTabsContext:
-      split_tabs_control_.HandleContextMenu(menu_type, screen_rect, source);
+      split_tabs_control_.HandleContextMenu(menu_type, screen_rect, source,
+                                            show_menu_token);
       break;
     case toolbar_ui_api::mojom::ContextMenuType::kHome:
       home_control_.HandleContextMenu(screen_rect, source);
       break;
     case toolbar_ui_api::mojom::ContextMenuType::kBatterySaver:
       battery_saver_control_.ShowBubble(screen_rect);
+      break;
+    case toolbar_ui_api::mojom::ContextMenuType::kMedia:
+      media_control_.HandleContextMenu(screen_rect, source);
       break;
     case toolbar_ui_api::mojom::ContextMenuType::
         kPinnedActionNewIncognitoWindow:
@@ -576,24 +721,56 @@ void WebUIToolbarWebView::HandleContextMenu(
     case toolbar_ui_api::mojom::ContextMenuType::kAppMenu:
       app_menu_control_.HandleContextMenu(screen_rect, source);
       break;
+    case toolbar_ui_api::mojom::ContextMenuType::kGlic:
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+      glic_control_.HandleContextMenu(screen_rect, source);
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+      break;
     case toolbar_ui_api::mojom::ContextMenuType::kUnspecified:
       NOTREACHED() << "Unexpected ContextMenuType::kUnspecified.";
   }
 }
 
+void WebUIToolbarWebView::ShowOverflowMenu(
+    std::vector<toolbar_ui_api::mojom::OverflowMenuItemPtr> controls,
+    const gfx::RectF& bounds_in_css_pixels,
+    ui::mojom::MenuSourceType source,
+    toolbar_ui_api::mojom::ToolbarUIService::ShowOverflowMenuCallback
+        callback) {
+  overflow_button_.ShowOverflowMenu(
+      controls, ConvertBoundsFromCssPixelsToScreenCoords(bounds_in_css_pixels),
+      source, std::move(callback));
+}
+
 void WebUIToolbarWebView::ShowContentSettingsBubble(
     ::toolbar_ui_api::mojom::ContentSettingImageType type,
+    bool is_pointer_interaction,
     toolbar_ui_api::ToolbarUIService::ShowContentSettingsBubbleCallback
         callback) {
   if (location_bar_) {
     location_bar_->content_setting_image_control().ShowContentSettingsBubble(
-        type, std::move(callback));
+        type, is_pointer_interaction, std::move(callback));
   } else {
     std::move(callback).Run(base::unexpected(Error::New(
         Code::kFailedPrecondition,
         base::StringPrintf("WebUIToolbarWebView: cannot create bubble without "
                            "location_bar_ for type: %d",
                            static_cast<int32_t>(type)))));
+  }
+}
+
+void WebUIToolbarWebView::OnContentSettingImagePointerDown(
+    ::toolbar_ui_api::mojom::ContentSettingImageType type) {
+  if (location_bar_) {
+    location_bar_->content_setting_image_control()
+        .OnContentSettingImagePointerDown(type);
+  }
+}
+
+void WebUIToolbarWebView::OnPageActionPointerDown(
+    ::toolbar_ui_api::mojom::PageActionId action_id) {
+  if (location_bar_) {
+    location_bar_->page_action_control().OnPageActionPointerDown(action_id);
   }
 }
 
@@ -617,11 +794,12 @@ void WebUIToolbarWebView::OnPageActionClick(
 
 void WebUIToolbarWebView::OnPageActionChipShowingChanged(
     ::toolbar_ui_api::mojom::PageActionId action_id,
+    bool is_showing,
     ::toolbar_ui_api::mojom::ToolbarUIService::
         OnPageActionChipShowingChangedCallback callback) {
   if (location_bar_) {
     location_bar_->page_action_control().OnPageActionChipShowingChanged(
-        action_id, std::move(callback));
+        action_id, is_showing, std::move(callback));
   } else {
     std::move(callback).Run(base::unexpected(Error::New(
         Code::kFailedPrecondition,
@@ -649,6 +827,13 @@ void WebUIToolbarWebView::MaybeInitializePageDependentControls() {
 void WebUIToolbarWebView::OnPageInitialized() {
   SetInitializationState(InitializationState::kInitialized);
   MaybeInitializePageDependentControls();
+
+  if (pending_focus_request_) {
+    if (WebUIToolbarUI* web_ui = GetWebUIToolbarUI()) {
+      web_ui->OnFocusRequested(*pending_focus_request_);
+    }
+    pending_focus_request_.reset();
+  }
 
   if (auto* manager = InitialWebUIManager::From(browser_)) {
     manager->OnWebUIToolbarLoaded();
@@ -700,8 +885,12 @@ WebUIToolbarWebView::OnOmniboxAction(
   }
 }
 
-void WebUIToolbarWebView::ShowAvatarMenu() {
-  avatar_control_.ButtonPressed(/*is_source_accelerator=*/false);
+void WebUIToolbarWebView::ShowAvatarMenu(bool is_pointer_interaction) {
+  avatar_control_.OnClicked(is_pointer_interaction);
+}
+
+void WebUIToolbarWebView::OnAvatarButtonMousePressed() {
+  avatar_control_.OnMousePressed();
 }
 
 void WebUIToolbarWebView::SetAvatarButtonHovered(bool hovered) {
@@ -721,8 +910,14 @@ void WebUIToolbarWebView::OnAppMenuFocusChanged(bool focused) {
 }
 
 void WebUIToolbarWebView::ExecuteExtensionAction(
+    const std::string& extension_id,
+    bool is_pointer_interaction) {
+  extensions_container_.ExecuteUserAction(extension_id, is_pointer_interaction);
+}
+
+void WebUIToolbarWebView::OnExtensionActionPointerDown(
     const std::string& extension_id) {
-  extensions_container_.ExecuteUserAction(extension_id);
+  extensions_container_.OnPointerDown(extension_id);
 }
 
 void WebUIToolbarWebView::ShowExtensionContextMenu(
@@ -739,7 +934,8 @@ WebUIToolbarWebView::AdjustOmniboxTextForCopy(const std::u16string& text,
   GURL url;
   bool write_url = false;
 
-  LocationBar* location_bar = browser_->GetFeatures().location_bar();
+  LocationBar* location_bar =
+      BrowserWindow::FromBrowser(browser_)->GetLocationBar();
   if (location_bar) {
     OmniboxController* controller = location_bar->GetOmniboxController();
     if (controller && controller->edit_model()) {
@@ -771,6 +967,29 @@ WebUIToolbarWebView::AdjustOmniboxTextForCopy(const std::u16string& text,
   return result;
 }
 
+void WebUIToolbarWebView::OnPerformanceInterventionButtonClicked(
+    bool is_mouse_interaction) {
+  performance_intervention_control_.OnClicked(is_mouse_interaction);
+}
+
+void WebUIToolbarWebView::OnPerformanceInterventionButtonMousePressed() {
+  performance_intervention_control_.OnMousePressed();
+}
+
+void WebUIToolbarWebView::OnMediaButtonClicked(bool is_mouse_interaction) {
+  media_control_.OnClicked(is_mouse_interaction);
+}
+
+void WebUIToolbarWebView::OnMediaButtonMousePressed() {
+  media_control_.OnMousePressed();
+}
+
+void WebUIToolbarWebView::OnGlicButtonClicked() {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  glic_control_.OnClicked();
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+}
+
 ReloadControl* WebUIToolbarWebView::GetReloadControl() {
   return &reload_control_;
 }
@@ -781,6 +1000,11 @@ WebUIToolbarWebView::GetAvatarToolbarButtonInterface() {
 }
 
 MediaToolbarButton* WebUIToolbarWebView::GetMediaToolbarButton() {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (features::IsWebUIMediaButtonEnabled()) {
+    return &media_control_;
+  }
+#endif
   return nullptr;
 }
 
@@ -798,6 +1022,10 @@ chrome::BrowserCommandController* WebUIToolbarWebView::GetCommandController() {
 
 views::View* WebUIToolbarWebView::GetView() {
   return this;
+}
+
+views::View* WebUIToolbarWebView::GetInternalWebView() {
+  return web_view_.get();
 }
 
 content::WebContents* WebUIToolbarWebView::GetWebContents() {
@@ -849,7 +1077,11 @@ WebUIToolbarWebView::GetIconTableFetcher() {
 }
 
 CommandUpdater* WebUIToolbarWebView::GetCommandUpdater() {
-  return browser_->GetFeatures().browser_command_controller();
+  return controller_;
+}
+
+OmniboxController* WebUIToolbarWebView::GetOmniboxController() {
+  return location_bar_ ? location_bar_->GetOmniboxController() : nullptr;
 }
 
 toolbar_ui_api::mojom::NavigationControlsStatePtr
@@ -894,16 +1126,13 @@ void WebUIToolbarWebView::DidFinishNavigation(
   ui->Init(this);
 }
 
-void WebUIToolbarWebView::SetBackButtonLeadingMargin(int margin) {
-  // This is called every time ToolbarView::Layout() is called, almost always
-  // with the same value as before. Best to avoid the expensive
-  // PreferredSizeChanged() call if nothing actually changed.
-  if (margin == back_button_leading_margin_) {
+void WebUIToolbarWebView::SetIsMaximizedOrFullscreen(
+    bool maximized_or_fullscreen) {
+  if (maximized_or_fullscreen == window_is_maximized_or_fullscreen_) {
     return;
   }
-  back_button_leading_margin_ = margin;
+  window_is_maximized_or_fullscreen_ = maximized_or_fullscreen;
   OnBackForwardStateChanged();
-  PreferredSizeChanged();
 }
 
 void WebUIToolbarWebView::SetBackForwardEnabled(int command_id, bool enabled) {
@@ -952,6 +1181,11 @@ void WebUIToolbarWebView::PrimaryMainFrameRenderProcessGone(
   if (browser_->capabilities() &&
       browser_->capabilities()->IsAttemptingToCloseBrowser()) {
     return;
+  }
+
+  if (auto* metrics_manager =
+          InitialWebUIWindowMetricsManager::From(browser_)) {
+    metrics_manager->OnReloadButtonRenderProcessGone();
   }
 
   // Reset the crash count if when the reset interval is reached.
@@ -1053,6 +1287,16 @@ void WebUIToolbarWebView::OverflowButtonClicked(
   } else if (identifier == kToolbarHomeButtonElementId) {
     browser_controls_adapter_->NavigateHome(WindowOpenDisposition::CURRENT_TAB);
     return;
+  } else if (identifier == kToolbarSplitTabsToolbarButtonElementId) {
+    split_tabs_control_.HandleContextMenuOverflowClick();
+    return;
+  } else if (identifier == kToolbarBatterySaverButtonElementId) {
+    battery_saver_control_.ShowBubble();
+    return;
+  } else if (identifier == kToolbarAvatarButtonElementId ||
+             identifier == kToolbarMediaButtonElementId) {
+    // TODO(crbug.com/556290451): Make buttons work with overflow menu clicks.
+    return;
   }
   NOTREACHED();
 }
@@ -1071,6 +1315,12 @@ float WebUIToolbarWebView::GetScaleFactor() const {
 views::FlexSpecification WebUIToolbarWebView::GetFlexSpecification(
     int navigation_button_flex_order,
     int location_bar_flex_order) {
+  // If the all controls are using WebUI, don't need to integrate with the Views
+  // overflow logic, and flex orders don't really make any sense, so this method
+  // should not be called. Instead, the caller should set a basic
+  // FlexSpecification itself.
+  CHECK(!is_webui_toolbar_fully_enabled_);
+
   // This is the base flex rule when using the lowest order / highest priority
   // for the WebUIToolbarWebView. If there's enough space for all the highest
   // priority controls, then we'll switch to the lower priority flex rule for
@@ -1171,10 +1421,15 @@ void WebUIToolbarWebView::SetSurfaceSyncDeadline(
   if (auto* rwhv = web_view_->web_contents()->GetRenderWidgetHostView()) {
     rwhv->SetForceSpecifiedDeadline(deadline_in_frames);
   }
-  if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    if (auto* active_contents = browser_view->GetActiveWebContents()) {
-      if (auto* main_rwhv = active_contents->GetRenderWidgetHostView()) {
-        main_rwhv->SetForceSpecifiedDeadline(deadline_in_frames);
+  // When per-dependency deadlines are enabled, the toolbar and active tab
+  // surfaces have independent deadlines. We do not need to impose the
+  // toolbar's deadline on the active web contents tab.
+  if (!features::UsePerDependencyDeadlines()) {
+    if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+      if (auto* active_contents = browser_view->GetActiveWebContents()) {
+        if (auto* main_rwhv = active_contents->GetRenderWidgetHostView()) {
+          main_rwhv->SetForceSpecifiedDeadline(deadline_in_frames);
+        }
       }
     }
   }
@@ -1237,6 +1492,15 @@ void WebUIToolbarWebView::OnHomeButtonDropFile(
   }
 }
 
+void WebUIToolbarWebView::OnHomeButtonDropText(const std::string& text) {
+  if (!home_control_.ShouldHandleDropText()) {
+    return;
+  }
+  if (browser_controls_adapter_) {
+    browser_controls_adapter_->NavigateText(text);
+  }
+}
+
 void WebUIToolbarWebView::OnToolbarDropFile(const gfx::PointF& drop_position) {
   if (std::optional<GURL> url = web_view_->ConsumeDroppedUrl(drop_position)) {
     browser_->OpenGURL(*url, WindowOpenDisposition::CURRENT_TAB);
@@ -1275,6 +1539,15 @@ void WebUIToolbarWebView::OnHomeControlStateChanged(
   }
 }
 
+void WebUIToolbarWebView::OnPerformanceInterventionControlStateChanged(
+    toolbar_ui_api::mojom::PerformanceInterventionControlStatePtr state) {
+  if (*state != *last_queued_state_.performance_intervention_control_state) {
+    last_queued_state_.performance_intervention_control_state =
+        std::move(state);
+    PostPushNavigationState();
+  }
+}
+
 void WebUIToolbarWebView::OnAppMenuControlStateChanged(
     toolbar_ui_api::mojom::AppMenuControlStatePtr state) {
   if (*state != *last_queued_state_.app_menu_control_state) {
@@ -1283,9 +1556,18 @@ void WebUIToolbarWebView::OnAppMenuControlStateChanged(
   }
 }
 
-void WebUIToolbarWebView::OnBatterySaverControlStateChanged(bool is_showing) {
-  if (is_showing != last_queued_state_.battery_saver_button_visible) {
-    last_queued_state_.battery_saver_button_visible = is_showing;
+void WebUIToolbarWebView::OnOverflowButtonControlStateChanged(
+    toolbar_ui_api::mojom::OverflowButtonControlStatePtr state) {
+  if (*state != *last_queued_state_.overflow_button_control_state) {
+    last_queued_state_.overflow_button_control_state = std::move(state);
+    PostPushNavigationState();
+  }
+}
+
+void WebUIToolbarWebView::OnBatterySaverControlStateChanged(
+    toolbar_ui_api::mojom::BatterySaverControlStatePtr state) {
+  if (*state != *last_queued_state_.battery_saver_control_state) {
+    last_queued_state_.battery_saver_control_state = std::move(state);
     PostPushNavigationState();
   }
 }
@@ -1334,17 +1616,20 @@ void WebUIToolbarWebView::OnLocationBarFocusWithinChanged(bool focused) {
 }
 
 void WebUIToolbarWebView::OnLhsChipMousePressed(
-    toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
+    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
+    bool is_middle_click) {
   if (location_bar_) {
-    location_bar_->OnLhsChipMousePressed(identifier);
+    location_bar_->OnLhsChipMousePressed(identifier, is_middle_click);
   }
 }
 
 void WebUIToolbarWebView::OnLhsChipClicked(
     toolbar_ui_api::mojom::LhsChipIdentifier identifier,
-    bool is_mouse_interaction) {
+    bool is_mouse_interaction,
+    uint32_t state_token) {
   if (location_bar_) {
-    location_bar_->OnLhsChipClicked(identifier, is_mouse_interaction);
+    location_bar_->OnLhsChipClicked(identifier, is_mouse_interaction,
+                                    state_token);
   }
 }
 
@@ -1428,12 +1713,31 @@ void WebUIToolbarWebView::OnAvatarControlStateChanged(
   }
 }
 
+void WebUIToolbarWebView::OnMediaControlStateChanged(
+    toolbar_ui_api::mojom::MediaControlStatePtr state) {
+  if (!mojo::Equals(state, last_queued_state_.media_control_state)) {
+    last_queued_state_.media_control_state = std::move(state);
+    PostPushNavigationState();
+  }
+}
+
+void WebUIToolbarWebView::OnGlicButtonStateChanged(
+    toolbar_ui_api::mojom::GlicButtonStatePtr state) {
+  if (!mojo::Equals(state, last_queued_state_.glic_button_state)) {
+    last_queued_state_.glic_button_state = std::move(state);
+    PostPushNavigationState();
+  }
+}
 void WebUIToolbarWebView::OnFocusRequested(
     toolbar_ui_api::mojom::FocusRequestTarget target) {
   // We need to focus the WebView as well, besides the JS focus.
   web_view_->RequestFocus();
-  if (WebUIToolbarUI* web_ui = GetWebUIToolbarUI()) {
-    web_ui->OnFocusRequested(target);
+  if (initialization_state_ == InitializationState::kInitialized) {
+    if (WebUIToolbarUI* web_ui = GetWebUIToolbarUI()) {
+      web_ui->OnFocusRequested(target);
+    }
+  } else {
+    pending_focus_request_ = target;
   }
 }
 
@@ -1456,7 +1760,6 @@ void WebUIToolbarWebView::OnTouchUiChanged() {
   last_queued_state_.touch_ui = ui::TouchUiController::Get()->touch_ui();
   PostPushNavigationState();
 }
-
 
 void WebUIToolbarWebView::PostPushNavigationState() {
   // The toolbar is implemented by many individual elements that all update
@@ -1494,7 +1797,7 @@ WebUIToolbarWebView::GetBackForwardState() const {
   auto state = toolbar_ui_api::mojom::BackForwardControlState::New();
   state->back_button_state = back_control_.GetButtonState();
   state->forward_button_state = forward_control_.GetButtonState();
-  state->back_button_leading_margin = back_button_leading_margin_;
+  state->window_is_maximized_or_fullscreen = window_is_maximized_or_fullscreen_;
   return state;
 }
 
@@ -1513,6 +1816,17 @@ gfx::Size WebUIToolbarWebView::ComputeLayout(
   button_count += features::IsWebUIAvatarButtonEnabled();
   button_count += features::IsWebUIBatterySaverButtonEnabled() &&
                   battery_saver_control_.IsVisible();
+  button_count += features::IsWebUIPerformanceInterventionButtonEnabled() &&
+                  performance_intervention_control_.IsButtonShowing();
+  button_count += features::IsWebUIAppMenuButtonEnabled();
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  button_count +=
+      features::IsWebUIGlicButtonEnabled() && glic_control_.IsVisible();
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  button_count +=
+      features::IsWebUIMediaButtonEnabled() && media_control_.IsButtonShowing();
+#endif
 
   const int size = GetLayoutConstant(LayoutConstant::kToolbarButtonHeight);
   const int gap = GetLayoutConstant(LayoutConstant::kToolbarIconDefaultMargin);
@@ -1523,7 +1837,15 @@ gfx::Size WebUIToolbarWebView::ComputeLayout(
 
   // TODO(crbug.com/517948314): This isn't sizing the forward button correctly.
   if (features::IsWebUIBackForwardButtonEnabled()) {
-    width += back_button_leading_margin_;
+    const gfx::Insets default_insets =
+        ::GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
+    width += GetMirrored() ? default_insets.right() : default_insets.left();
+  }
+
+  if (features::IsWebUIAppMenuButtonEnabled()) {
+    const gfx::Insets default_insets =
+        ::GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
+    width += GetMirrored() ? default_insets.left() : default_insets.right();
   }
 
   // Handle overflowable / resizable controls here, with highest priority
@@ -1636,6 +1958,12 @@ gfx::Size WebUIToolbarWebView::ComputeLayout(
 }
 
 void WebUIToolbarWebView::UpdateButtonOverflowState() {
+  // If all controls are being managed by WebUI, overflow is handled entirely in
+  // Javascript instead of C++.
+  if (is_webui_toolbar_fully_enabled_) {
+    return;
+  }
+
   // Compute layout to determine which buttons to hide. Ignore the returned
   // Size.
   ButtonOverflowInfo button_overflow_info;
@@ -1703,6 +2031,25 @@ bool WebUIToolbarWebView::RuleEnabledPredicate(
     return button_overflow_info.is_forward_button_overflowed ||
            button_overflow_info.is_home_button_overflowed;
   }
+}
+
+gfx::Rect WebUIToolbarWebView::ConvertBoundsFromCssPixelsToScreenCoords(
+    const gfx::RectF& bounds_in_css_pixels) const {
+  CHECK(web_view_);
+  // The coordinates are in CSS pixels relative the viewport origin. We need
+  // to multiply by the page scaling factor to convert them to DIPs before we
+  // can use them as the bounding rectangle relative to the viewport origin to
+  // show the menu.
+  double page_zoom_scale = blink::ZoomLevelToZoomFactor(
+      zoom::ZoomController::GetZoomLevelForWebContents(
+          web_view_->web_contents()));
+  gfx::Rect screen_rect = gfx::ToEnclosingRect(
+      gfx::ScaleRect(bounds_in_css_pixels, page_zoom_scale));
+
+  // Add the offset of the WebView's top-left corner in screen coordinates to
+  // convert the relative rect to an absolute screen rect.
+  screen_rect.Offset(GetBoundsInScreen().origin().OffsetFromOrigin());
+  return screen_rect;
 }
 
 BEGIN_METADATA(WebUIToolbarWebView)

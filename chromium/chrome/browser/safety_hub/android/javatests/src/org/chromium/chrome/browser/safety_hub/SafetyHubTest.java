@@ -55,6 +55,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.hamcrest.Matcher;
 import org.hamcrest.Matchers;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -95,8 +96,8 @@ import org.chromium.chrome.browser.safe_browsing.SafeBrowsingState;
 import org.chromium.chrome.browser.safety_hub.SafetyHubMetricUtils.DashboardInteractions;
 import org.chromium.chrome.browser.safety_hub.SafetyHubMetricUtils.NotificationsModuleInteractions;
 import org.chromium.chrome.browser.safety_hub.SafetyHubMetricUtils.PermissionsModuleInteractions;
-import org.chromium.chrome.browser.settings.SettingsActivity;
-import org.chromium.chrome.browser.settings.SettingsActivityTestRule;
+import org.chromium.chrome.browser.settings.SettingsInTab;
+import org.chromium.chrome.browser.settings.SettingsTestRule;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
@@ -110,7 +111,6 @@ import org.chromium.components.policy.test.annotations.Policies;
 import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.common.ContentUrlConstants;
-import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.test.util.DeviceRestriction;
 import org.chromium.ui.test.util.GmsCoreVersionRestriction;
 import org.chromium.ui.test.util.RenderTestRule;
@@ -233,27 +233,28 @@ public final class SafetyHubTest {
             NotificationPermissions.create("http://example2.com", "*", 8);
 
     private static final String PREF_NOTIFICATIONS_REVIEW = "notifications_review";
-    private static final int RENDER_TEST_REVISION = 3;
+    private static final int RENDER_TEST_REVISION = 4;
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
     @Rule
-    public SettingsActivityTestRule<SafetyHubPermissionsFragment> mPermissionsFragmentTestRule =
-            new SettingsActivityTestRule<>(SafetyHubPermissionsFragment.class);
+    public SettingsTestRule<SafetyHubPermissionsFragment> mPermissionsFragmentTestRule =
+            new SettingsTestRule<>(SafetyHubPermissionsFragment.class);
 
     @Rule
-    public SettingsActivityTestRule<SafetyHubNotificationsFragment> mNotificationsFragmentTestRule =
-            new SettingsActivityTestRule<>(SafetyHubNotificationsFragment.class);
+    public SettingsTestRule<SafetyHubNotificationsFragment> mNotificationsFragmentTestRule =
+            new SettingsTestRule<>(SafetyHubNotificationsFragment.class);
 
     @Rule
-    public SettingsActivityTestRule<SafetyHubFragment> mSafetyHubFragmentTestRule =
-            new SettingsActivityTestRule<>(SafetyHubFragment.class);
+    public SettingsTestRule<SafetyHubFragment> mSafetyHubFragmentTestRule =
+            new SettingsTestRule<>(SafetyHubFragment.class);
 
     @Rule
     public ChromeRenderTestRule mRenderTestRule =
             ChromeRenderTestRule.Builder.withPublicCorpus()
                     .setBugComponent(RenderTestRule.Component.UI_SETTINGS_PRIVACY)
                     .setRevision(RENDER_TEST_REVISION)
+                    .setDescription("Ligatures and contextual alternates disabled in UI text")
                     .build();
 
     @Rule
@@ -507,13 +508,13 @@ public final class SafetyHubTest {
     @LargeTest
     @Feature({"SafetyHubPermissions"})
     public void testPermissionsToSiteSettings() {
-        SettingsActivity activity = mPermissionsFragmentTestRule.startSettingsActivity();
+        mPermissionsFragmentTestRule.startSettingsActivity();
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         PERMISSIONS_INTERACTIONS_HISTOGRAM_NAME,
                         PermissionsModuleInteractions.GO_TO_SETTINGS);
 
-        openActionBarOverflowOrOptionsMenu(activity);
+        openActionBarOverflowOrOptionsMenu(mPermissionsFragmentTestRule.getActivity());
         onViewWaiting(withText(R.string.safety_hub_go_to_site_settings_button)).perform(click());
         onViewWaiting(withText(R.string.prefs_site_settings)).check(matches(isDisplayed()));
 
@@ -692,13 +693,13 @@ public final class SafetyHubTest {
     @LargeTest
     @Feature({"SafetyHubNotifications"})
     public void testNotificationsToNotificationSettings() {
-        SettingsActivity activity = mNotificationsFragmentTestRule.startSettingsActivity();
+        mNotificationsFragmentTestRule.startSettingsActivity();
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         NOTIFICATIONS_INTERACTIONS_HISTOGRAM_NAME,
                         NotificationsModuleInteractions.GO_TO_SETTINGS);
 
-        openActionBarOverflowOrOptionsMenu(activity);
+        openActionBarOverflowOrOptionsMenu(mNotificationsFragmentTestRule.getActivity());
         onViewWaiting(withText(R.string.safety_hub_go_to_notification_settings_button))
                 .perform(click());
         onViewWaiting(
@@ -2274,8 +2275,10 @@ public final class SafetyHubTest {
 
     @Test
     @MediumTest
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511289088
     public void testHelpCenterArticle() {
+        // Settings in a tab doesn't have a help button or menu.
+        Assume.assumeTrue(!SettingsInTab.shouldOpenSettingsInTab());
+
         mSafetyHubFragmentTestRule.startSettingsActivity();
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(

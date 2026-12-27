@@ -20,7 +20,6 @@ source_set("content_settings") {
 
   public_deps = [
     "//base",
-    "//chrome/browser/permissions",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/safe_browsing:advanced_protection",
     "//chrome/browser/ui/tabs:tabs_public",
@@ -31,7 +30,9 @@ source_set("content_settings") {
     "//components/custom_handlers",
     "//components/permissions",
     "//components/prefs",
+    "//components/tabs:public",
     "//content/public/browser",
+    "//ui/base/unowned_user_data",
   ]
 
   deps = []
@@ -212,8 +213,11 @@ source_set("content_settings_util_impl") {
 
   if (!is_android) {
     deps += [
+      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/location_bar",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/frame:picture_in_picture_browser_frame_view",
       "//chrome/browser/ui/views/picture_in_picture",
     ]
   }
@@ -236,6 +240,8 @@ if (!is_android) {
       "//chrome/browser/browsing_data",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_content_setting_bubble_model_delegate",
       "//chrome/browser/ui:view_ids",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/content_settings",
@@ -263,6 +269,7 @@ if (!is_android) {
         "//chrome/common:chrome_features",
         "//chrome/common:constants",
         "//chrome/test:test_support",
+        "//chrome/test/base:test_launcher_utils",
         "//components/browsing_data/content",
         "//components/content_settings/core/browser:cookie_settings",
         "//components/content_settings/core/common",
@@ -313,12 +320,10 @@ source_set("unit_tests") {
     ":content_settings_factory",
     "//base/test:test_support",
     "//build:chromeos_buildflags",
-    "//chrome/browser",
     "//chrome/browser/browsing_data",
     "//chrome/browser/permissions",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile",
-    "//chrome/browser/ui",
     "//chrome/browser/ui:recently_audible_helper",
     "//chrome/browser/ui/tabs:tab_enums",
     "//chrome/browser/ui/tabs:utils",
@@ -326,6 +331,7 @@ source_set("unit_tests") {
     "//chrome/common:constants",
     "//chrome/common:non_code_constants",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/client_hints/common",
     "//components/content_settings/browser",
     "//components/content_settings/browser/ui",
@@ -333,6 +339,7 @@ source_set("unit_tests") {
     "//components/content_settings/core/browser:test_support",
     "//components/content_settings/core/common:features",
     "//components/content_settings/core/test:test_support",
+    "//components/enterprise/isolated_mode",
     "//components/permissions",
     "//components/permissions:permissions_common",
     "//components/pref_registry",
@@ -341,6 +348,7 @@ source_set("unit_tests") {
     "//components/safe_browsing/core/common:features",
     "//components/sync_preferences",
     "//components/sync_preferences:test_support",
+    "//components/tabs:test_support",
     "//components/ukm:test_support",
     "//components/ukm/content",
     "//content/public/browser",

@@ -28,6 +28,8 @@
 #include "ui/base/cocoa/remote_accessibility_api.h"
 
 using base::apple::CFToNSPtrCast;
+using base::apple::ObjCCast;
+using base::apple::ObjCCastStrict;
 
 namespace {
 
@@ -148,7 +150,7 @@ void BrowserAccessibilityManagerMac::FireGeneratedEvent(
   BrowserAccessibility* wrapper = GetFromAXNode(node);
   DCHECK(wrapper);
   BrowserAccessibilityCocoa* native_node =
-      base::apple::ObjCCastStrict<BrowserAccessibilityCocoa>(
+      ObjCCastStrict<BrowserAccessibilityCocoa>(
           wrapper->GetNativeViewAccessible().Get());
 
   // Refer to |AXObjectCache::postPlatformNotification| in WebKit source code.
@@ -215,14 +217,8 @@ void BrowserAccessibilityManagerMac::FireGeneratedEvent(
 
       NSAccessibilityPostNotificationWithUserInfo(
           focus->GetNativeViewAccessible().Get(), mac_notification, user_info);
-
-      NSDictionary* root_user_info =
-          GetUserInfoForSelectedTextChangedNotification(
-              /*omit_keys=*/{NSAccessibilityTextChangeElement});
-
       NSAccessibilityPostNotificationWithUserInfo(
-          root->GetNativeViewAccessible().Get(), mac_notification,
-          root_user_info);
+          root->GetNativeViewAccessible().Get(), mac_notification, user_info);
       return;
     }
     case AXEventGenerator::Event::EXPANDED:
@@ -380,13 +376,8 @@ void BrowserAccessibilityManagerMac::FireGeneratedEvent(
         NSAccessibilityPostNotificationWithUserInfo(
             native_node, mac_notification, user_info);
 
-        NSDictionary* root_user_info = GetUserInfoForValueChangedNotification(
-            native_node, deleted_text, inserted_text, edit_text_marker,
-            /*omit_keys=*/{NSAccessibilityTextChangeElement});
-
         NSAccessibilityPostNotificationWithUserInfo(
-            root->GetNativeViewAccessible().Get(), mac_notification,
-            root_user_info);
+            root->GetNativeViewAccessible().Get(), mac_notification, user_info);
         return;
       }
       break;
@@ -508,8 +499,11 @@ void BrowserAccessibilityManagerMac::FireNativeMacNotification(
     NSString* mac_notification,
     BrowserAccessibility& node) {
   DCHECK(mac_notification);
+  if (!node.CanFireEvents()) {
+    return;
+  }
   BrowserAccessibilityCocoa* native_node =
-      base::apple::ObjCCastStrict<BrowserAccessibilityCocoa>(
+      ObjCCastStrict<BrowserAccessibilityCocoa>(
           node.GetNativeViewAccessible().Get());
   // The native node should not be null, but could theoretically be null if
   // events fire during tree mutations before platform nodes are fully
@@ -551,7 +545,7 @@ void BrowserAccessibilityManagerMac::OnAtomicUpdateFinished(
       if (ancestor) {
         BrowserAccessibility* obj = GetFromAXNode(ancestor);
         const BrowserAccessibilityCocoa* editable_root =
-            base::apple::ObjCCastStrict<BrowserAccessibilityCocoa>(
+            ObjCCastStrict<BrowserAccessibilityCocoa>(
                 obj->GetNativeViewAccessible().Get());
         if ([editable_root instanceActive]) {
           changed_editable_roots.insert(editable_root);
@@ -624,36 +618,49 @@ void BrowserAccessibilityManagerMac::OnSubtreeWillBeReparented(AXTree* tree,
   }
 }
 
-NSDictionary*
-BrowserAccessibilityManagerMac::GetUserInfoForSelectedTextChangedNotification(
-    std::initializer_list<NSString*> omit_keys) {
+// TODO(crbug.com/545879268): the userInfo object returned by this function is
+// has different values than the userInfo object returned by WebKit for
+// selection changed notifications. WebKit's userInfo object respects
+// userIntent. If there is a VoiceOver bug that occurs at the same time this
+// event is emitted, it may be due to a difference in these values. See the
+// linked bug for a proposed refactor of this logic.
+NSDictionary* BrowserAccessibilityManagerMac::
+    GetUserInfoForSelectedTextChangedNotification() {
   NSMutableDictionary* user_info = [NSMutableDictionary dictionary];
   user_info[NSAccessibilityTextStateSyncKey] = @YES;
   user_info[NSAccessibilityTextSelectionDirection] =
       @(AXTextSelectionDirectionUnknown);
   user_info[NSAccessibilityTextSelectionGranularity] =
       @(AXTextSelectionGranularityUnknown);
+  user_info[NSAccessibilityTextSelectionChangedFocus] = @YES;
+
+  // Try to detect when the text selection changes due to a focus change.
   BrowserAccessibility* focus_object = GetFocus();
   DCHECK(focus_object);
+  bool focus_changed = focus_object != GetFromAXNode(GetLastFocusedNode());
 
-  // Detect when the text selection changes due to a focus change.
-  // This ensures VoiceOver announces element information when focus moves,
-  // but avoids redundant announcements when only the caret moves within the
-  // same field.
-  bool focus_changed = (focus_object != GetFromAXNode(GetLastFocusedNode()));
-  user_info[NSAccessibilityTextSelectionChangedFocus] = @(focus_changed);
+  // Detect when the text selection changes due to character inputs or
+  // deletions.
+  bool text_changed = !text_edits_.empty();
 
-  if (focus_changed) {
-    user_info[NSAccessibilityTextStateChangeTypeKey] =
-        @(AXTextStateChangeTypeSelectionMove);
-  } else {
+  if (focus_changed == text_changed) {
     user_info[NSAccessibilityTextStateChangeTypeKey] =
         @(AXTextStateChangeTypeUnknown);
+  } else if (focus_changed) {
+    // This key is necessary so that VoiceOver also announces information about
+    // the element that contains this selection.
+    user_info[NSAccessibilityTextStateChangeTypeKey] =
+        @(AXTextStateChangeTypeSelectionMove);
+  } else if (text_changed) {
+    // This key prevents a bug where VoiceOver repeats placeholder
+    // information in text inputs while the user is typing.
+    user_info[NSAccessibilityTextStateChangeTypeKey] =
+        @(AXTextStateChangeTypeEdit);
   }
 
   focus_object = focus_object->PlatformGetLowestPlatformAncestor();
   BrowserAccessibilityCocoa* native_focus_object =
-      base::apple::ObjCCast<BrowserAccessibilityCocoa>(
+      ObjCCast<BrowserAccessibilityCocoa>(
           focus_object->GetNativeViewAccessible().Get());
   if (native_focus_object && [native_focus_object instanceActive]) {
     user_info[NSAccessibilityTextChangeElement] = native_focus_object;
@@ -665,10 +672,6 @@ BrowserAccessibilityManagerMac::GetUserInfoForSelectedTextChangedNotification(
     }
   }
 
-  for (NSString* key : omit_keys) {
-    [user_info removeObjectForKey:key];
-  }
-
   return user_info;
 }
 
@@ -677,8 +680,7 @@ BrowserAccessibilityManagerMac::GetUserInfoForValueChangedNotification(
     const BrowserAccessibilityCocoa* native_node,
     const std::u16string& deleted_text,
     const std::u16string& inserted_text,
-    id edit_text_marker,
-    std::initializer_list<NSString*> omit_keys) const {
+    id edit_text_marker) const {
   DCHECK(native_node);
   if (deleted_text.empty() && inserted_text.empty())
     return nil;
@@ -715,19 +717,11 @@ BrowserAccessibilityManagerMac::GetUserInfoForValueChangedNotification(
     [changes addObject:change];
   }
 
-  NSMutableDictionary* user_info =
-      [NSMutableDictionary dictionaryWithDictionary:@{
-        NSAccessibilityTextStateSyncKey : @YES,
-        NSAccessibilityTextStateChangeTypeKey : @(AXTextStateChangeTypeEdit),
-        NSAccessibilityTextChangeValues : changes,
-        NSAccessibilityTextChangeElement : native_node
-      }];
-
-  for (NSString* key : omit_keys) {
-    [user_info removeObjectForKey:key];
-  }
-
-  return user_info;
+  return @{
+    NSAccessibilityTextStateChangeTypeKey : @(AXTextStateChangeTypeEdit),
+    NSAccessibilityTextChangeValues : changes,
+    NSAccessibilityTextChangeElement : native_node
+  };
 }
 
 id BrowserAccessibilityManagerMac::GetParentView() {

@@ -27,14 +27,13 @@ devtools_ui_module("layer_viewer") {
     "TransformController.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/i18n:bundle",
     "../../core/platform:bundle",
     "../../core/sdk:bundle",
     "../../generated",
-    "../../models/geometry:bundle",
-    "../../ui/components/tree_outline:bundle",
+    "../../ui/geometry:bundle",
     "../../ui/i18n:bundle",
     "../../ui/kit:bundle",
     "../../ui/legacy:bundle",
@@ -42,15 +41,13 @@ devtools_ui_module("layer_viewer") {
     "../../ui/lit:bundle",
     "../../ui/visual_logging:bundle",
   ]
+  deps = [ ":css_files" ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "layer_viewer.ts"
 
-  deps = [
-    ":css_files",
-    ":layer_viewer",
-  ]
+  ts_deps = [ ":layer_viewer" ]
 
   visibility = [
     ":*",
@@ -65,8 +62,8 @@ devtools_entrypoint("bundle") {
 devtools_entrypoint("meta") {
   entrypoint = "layer_viewer-meta.ts"
 
-  deps = [
-    ":bundle",
+  ts_deps = [
+    "../../core/common:bundle",
     "../../core/i18n:bundle",
     "../../ui/legacy:bundle",
   ]
@@ -82,8 +79,10 @@ devtools_ui_module("unittests") {
     "layer_viewer.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
+    "../../core/sdk:bundle",
     "../../testing",
+    "../../ui/components/render_coordinator:bundle",
   ]
 }

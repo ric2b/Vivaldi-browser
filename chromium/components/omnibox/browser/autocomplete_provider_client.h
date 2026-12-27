@@ -168,6 +168,7 @@ class AutocompleteProviderClient : public OmniboxAction::Client {
   // In mobile platforms, we don't have a guest mode and therefore, it returns
   // true only for Incognito mode.
   virtual bool IsOffTheRecord() const = 0;
+  virtual bool IsPrimaryOTRProfileWithRegularParent() const = 0;
   virtual bool IsIncognitoProfile() const = 0;
   virtual bool IsGuestSession() const = 0;
 
@@ -275,8 +276,9 @@ class AutocompleteProviderClient : public OmniboxAction::Client {
 
   virtual void set_in_background_state(bool in_background_state) {}
 
-  // Whether the "Omnibox Next" Lens search chip feature is enabled.
-  virtual bool IsOmniboxNextLensSearchChipEnabled() const;
+
+  // Whether the Ask G search chip is enabled.
+  virtual bool IsAskGShowChipEnabled() const;
 
   // Whether the "Omnibox Next" AIM popup is enabled.
   virtual bool IsOmniboxNextAimPopupEnabled() const;
@@ -312,6 +314,8 @@ class AutocompleteProviderClient : public OmniboxAction::Client {
   // NOTE(ondrej@vivaldi.com): VB-116850
   virtual bool IsAddressBarAutocompleteEnabled() { return false; }
   virtual bool AddressBarOmniboxShowBrowserHistory() { return false; }
+  // Vivaldi VAB-13495
+  virtual bool AddressBarShowCalculator() { return true; }
   // End Vivaldi
 };
 

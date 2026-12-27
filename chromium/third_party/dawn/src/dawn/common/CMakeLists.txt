@@ -62,6 +62,7 @@ set(private_headers
     "LRUCache.h"
     "MatchVariant.h"
     "Math.h"
+    "MemoryBlockAllocator.h"
     "Mutex.h"
     "MutexProtected.h"
     "NSRef.h"
@@ -82,6 +83,7 @@ set(private_headers
     "StackAllocated.h"
     "Strings.h"
     "StringViewUtils.h"
+    "SystemHandle.h"
     "SystemUtils.h"
     "ThreadLocal.h"
     "Time.h"
@@ -101,11 +103,13 @@ set(sources
     "FutureUtils.cpp"
     "GPUInfo.cpp"
     "Math.cpp"
+    "MemoryBlockAllocator.cpp"
     "RefCounted.cpp"
     "Result.cpp"
     "Sha3.cpp"
     "SlabAllocator.cpp"
     "StringViewUtils.cpp"
+    "SystemHandle.cpp"
     "SystemUtils.cpp"
     "ThreadLocal.cpp"
     "WeakRefSupport.cpp"
@@ -156,6 +160,15 @@ if (DAWN_ENABLE_VULKAN)
     list(APPEND conditional_private_depends
         Vulkan::Headers)
 endif ()
+
+if (DAWN_ENABLE_VULKAN AND UNIX AND NOT ANDROID AND NOT APPLE)
+    list(APPEND private_headers
+        "DRMUtils.h"
+    )
+    list(APPEND sources
+        "DRMUtils.cpp"
+    )
+endif()
 
 list(APPEND conditional_private_depends
     ${CMAKE_DL_LIBS})

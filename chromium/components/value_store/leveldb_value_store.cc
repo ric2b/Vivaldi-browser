@@ -254,13 +254,23 @@ bool LeveldbValueStore::OnMemoryDump(
   if (!tracker_dump)
     return true;
 
-  auto* dump = pmd->CreateAllocatorDump(base::StringPrintf(
+  std::string dump_name = base::StringPrintf(
       "extensions/value_store/%s/0x%" PRIXPTR, open_histogram_name(),
-      reinterpret_cast<uintptr_t>(this)));
+      reinterpret_cast<uintptr_t>(this));
+  // Vivaldi VAB-12623: guard against being invoked twice on the same pmd if the
+  // DB is closed and reopened mid-dump; a second AddOwnershipEdge would DCHECK.
+  if (pmd->GetAllocatorDump(dump_name))
+    return true;
+
+  auto* dump = pmd->CreateAllocatorDump(dump_name);
   dump->AddScalar(base::trace_event::MemoryAllocatorDump::kNameSize,
                   base::trace_event::MemoryAllocatorDump::kUnitsBytes,
                   tracker_dump->GetSizeInternal());
-  pmd->AddOwnershipEdge(dump->guid(), tracker_dump->guid());
+  // Vivaldi VAB-12623: skip the ownership edge if CreateAllocatorDump gave us
+  // the shared black-hole dump (background mode, name not allowlisted);
+  // multiple instances sharing a guid would DCHECK in AddOwnershipEdge.
+  if (dump->absolute_name() == dump_name)
+    pmd->AddOwnershipEdge(dump->guid(), tracker_dump->guid());
 
   return true;
 }

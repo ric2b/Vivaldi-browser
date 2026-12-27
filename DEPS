@@ -1,7 +1,7 @@
 # DO NOT EDIT EXCEPT FOR LOCAL TESTING.
 
 vars = {
-  "upstream_commit_id": "Ia6de93b76dc562d4c785ef03e196d4b4f4dd7fe5",
+  "upstream_commit_id": "I628d81762cafcb39aa43ca16b06fc1b2bb8ba96c",
 
   # The path of the sysroots.json file.
   # This is used by vendor builds like Electron.
@@ -17,7 +17,7 @@ hooks = [
     'name': 'vpython3_common',
     'pattern': '.',
     'action': [ 'vpython3',
-                '-vpython-spec', 'chromium/.vpython3',
+                '-vpython-spec', 'chromium/vpython.toml',
                 '-vpython-tool', 'install',
     ],
   },
@@ -370,16 +370,6 @@ hooks = [
                 '--check-v8-revision',
                 "--force",
                 '--quiet',
-    ],
-  },
-  # devtools hook entry for init of platform node modules
-  {
-    'name': 'sync_rollup_libs',
-    'pattern': '.',
-    'cwd': 'chromium/third_party/devtools-frontend/src',
-    'action': [
-      'python3',
-      'scripts/deps/sync_rollup_libs.py',
     ],
   },
   #{ # Vivaldi don't do libc++ roll and reverts; disabling

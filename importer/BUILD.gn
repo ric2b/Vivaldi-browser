@@ -36,11 +36,11 @@ static_library("importer") {
       "//chrome/common:buildflags",
       "//components/autofill/core/common",
       "//components/bookmarks/browser",
-      "//components/facilitated_payments/core/mojom:pix_code_validator_mojom",
       "//components/paint_preview/buildflags",
       "//components/policy:generated",
       "//components/policy/proto",
       "//components/safe_browsing:buildflags",
+      "//components/strings",
       "//components/sync/protocol",
 
       #"//chrome/app:generated_resources",

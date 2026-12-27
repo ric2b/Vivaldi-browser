@@ -49,9 +49,10 @@ class WebPaymentsWebDataServiceAndroid {
       const base::android::JavaRef<jstring>& jmethod_name,
       const base::android::JavaRef<jobjectArray>& japp_package_names);
 
-  // Adds the web app |jmanifest_sections|.
+  // Adds the web app |jmanifest_sections| for |jmethod_name|.
   void AddPaymentWebAppManifest(
       JNIEnv* env,
+      const base::android::JavaRef<jstring>& jmethod_name,
       const base::android::JavaRef<JArray<JWebAppManifestSection>>&
           jmanifest_sections);
 
@@ -62,22 +63,22 @@ class WebPaymentsWebDataServiceAndroid {
       const base::android::JavaRef<jstring>& jmethod_name,
       const base::android::JavaRef<jobject>& jcallback);
 
-  // Gets the payment |japp_package_name|'s manifest asynchronously from the web
-  // data service. Return true if the result will be returned through
-  // |jcallback|.
+  // Gets the payment |japp_package_name|'s manifest for |jmethod_name|
+  // asynchronously from the web data service. Return true if the result will be
+  // returned through |jcallback|.
   bool GetPaymentWebAppManifest(
       JNIEnv* env,
+      const base::android::JavaRef<jstring>& jmethod_name,
       const base::android::JavaRef<jstring>& japp_package_name,
       const base::android::JavaRef<jobject>& jcallback);
 
  private:
-  void OnWebDataServiceRequestDone(WebDataServiceBase::Handle h,
-                                   std::unique_ptr<WDTypedResult> result);
-  void OnWebAppManifestRequestDone(JNIEnv* env,
-                                   WebDataServiceBase::Handle h,
-                                   std::unique_ptr<WDTypedResult> result);
+  void OnWebAppManifestRequestDone(
+      base::android::ScopedJavaGlobalRef<jobject> jcallback,
+      WebDataServiceBase::Handle h,
+      std::unique_ptr<WDTypedResult> result);
   void OnPaymentMethodManifestRequestDone(
-      JNIEnv* env,
+      base::android::ScopedJavaGlobalRef<jobject> jcallback,
       WebDataServiceBase::Handle h,
       std::unique_ptr<WDTypedResult> result);
   scoped_refptr<WebPaymentsWebDataService> GetWebPaymentsWebDataService();
@@ -86,11 +87,6 @@ class WebPaymentsWebDataServiceAndroid {
 
   // Pointer to the java counterpart.
   JavaObjectWeakGlobalRef weak_java_obj_;
-
-  // Map of request handle and its correspond callback.
-  std::map<WebDataServiceBase::Handle,
-           std::unique_ptr<base::android::ScopedJavaGlobalRef<jobject>>>
-      web_data_service_requests_;
 
   base::WeakPtrFactory<WebPaymentsWebDataServiceAndroid> weak_ptr_factory_{
       this};

@@ -15,7 +15,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "components/autofill/core/browser/integrators/at_memory/memory_search_result.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
-#include "components/autofill/core/browser/metrics/autofill_metrics_utils.h"
+#include "components/autofill/core/browser/metrics/autofill_metrics_util.h"
 #include "components/autofill/core/common/aliases.h"
 #include "components/optimization_guide/core/model_quality/model_quality_log_entry.h"
 #include "components/optimization_guide/core/model_quality/model_quality_logs_uploader_service.h"
@@ -86,7 +86,6 @@ std::string_view MemoryDataTypeToCategoryString(MemoryDataType type) {
     case MemoryDataType::kCreditCardNickname:
       return "CreditCard";
 
-    case MemoryDataType::kDriversLicenseFull:
     case MemoryDataType::kDriversLicenseName:
     case MemoryDataType::kDriversLicenseState:
     case MemoryDataType::kDriversLicenseNumber:
@@ -94,7 +93,6 @@ std::string_view MemoryDataTypeToCategoryString(MemoryDataType type) {
     case MemoryDataType::kDriversLicenseExpirationDate:
       return "DriversLicense";
 
-    case MemoryDataType::kFlightReservationFull:
     case MemoryDataType::kFlightReservationFlightNumber:
     case MemoryDataType::kFlightReservationTicketNumber:
     case MemoryDataType::kFlightReservationConfirmationCode:
@@ -109,13 +107,11 @@ std::string_view MemoryDataTypeToCategoryString(MemoryDataType type) {
     case MemoryDataType::kIbanNickname:
       return "Iban";
 
-    case MemoryDataType::kKnownTravelerNumberFull:
     case MemoryDataType::kKnownTravelerNumberName:
     case MemoryDataType::kKnownTravelerNumberNumber:
     case MemoryDataType::kKnownTravelerNumberExpirationDate:
       return "KnownTravelerNumber";
 
-    case MemoryDataType::kNationalIdCardFull:
     case MemoryDataType::kNationalIdCardName:
     case MemoryDataType::kNationalIdCardCountry:
     case MemoryDataType::kNationalIdCardNumber:
@@ -123,7 +119,6 @@ std::string_view MemoryDataTypeToCategoryString(MemoryDataType type) {
     case MemoryDataType::kNationalIdCardExpirationDate:
       return "NationalIdCard";
 
-    case MemoryDataType::kOrderFull:
     case MemoryDataType::kOrderId:
     case MemoryDataType::kOrderAccount:
     case MemoryDataType::kOrderDate:
@@ -133,7 +128,6 @@ std::string_view MemoryDataTypeToCategoryString(MemoryDataType type) {
     case MemoryDataType::kOrderGrandTotal:
       return "Order";
 
-    case MemoryDataType::kPassportFull:
     case MemoryDataType::kPassportName:
     case MemoryDataType::kPassportCountry:
     case MemoryDataType::kPassportNumber:
@@ -141,12 +135,10 @@ std::string_view MemoryDataTypeToCategoryString(MemoryDataType type) {
     case MemoryDataType::kPassportExpirationDate:
       return "Passport";
 
-    case MemoryDataType::kRedressNumberFull:
     case MemoryDataType::kRedressNumberName:
     case MemoryDataType::kRedressNumberNumber:
       return "RedressNumber";
 
-    case MemoryDataType::kShipmentFull:
     case MemoryDataType::kShipmentTrackingNumber:
     case MemoryDataType::kShipmentAssociatedOrderId:
     case MemoryDataType::kShipmentDeliveryAddress:
@@ -157,7 +149,6 @@ std::string_view MemoryDataTypeToCategoryString(MemoryDataType type) {
     case MemoryDataType::kShipmentShippedDate:
       return "Shipment";
 
-    case MemoryDataType::kVehicle:
     case MemoryDataType::kVehicleMake:
     case MemoryDataType::kVehicleModel:
     case MemoryDataType::kVehicleYear:
@@ -222,12 +213,38 @@ AtMemoryMetricsRecorder::~AtMemoryMetricsRecorder() {
     return;
   }
 
+  AtMemoryUiSessionOutcome session_outcome;
+  if (suggestion_filled_in_session_) {
+    session_outcome = AtMemoryUiSessionOutcome::kSuggestionFilled;
+  } else if (suggestion_accepted_in_session_) {
+    session_outcome = AtMemoryUiSessionOutcome::kSuggestionAcceptedNotFilled;
+  } else if (query_count_ == 0) {
+    session_outcome = AtMemoryUiSessionOutcome::kDismissedBeforeQuery;
+  } else if (query_response_count_ == 0) {
+    // TODO(crbug.com/535486238): Reconsider calculating this once statefulness
+    // is implemented.
+    session_outcome = AtMemoryUiSessionOutcome::kDismissedBeforeResults;
+  } else if (suggestion_acceptance_.suggestions_received) {
+    session_outcome =
+        AtMemoryUiSessionOutcome::kDismissedResultsBeforeAcceptance;
+  } else {
+    session_outcome = AtMemoryUiSessionOutcome::kDismissedEmptyResults;
+  }
+  base::UmaHistogramEnumeration("Autofill.AtMemory.UiSessionOutcome",
+                                session_outcome);
+  if (session_outcome == AtMemoryUiSessionOutcome::kDismissedBeforeResults &&
+      query_to_suggestions_shown_timer_) {
+    base::UmaHistogramMediumTimes(
+        "Autofill.AtMemory.Latency.DismissedBeforeResults",
+        query_to_suggestions_shown_timer_->Elapsed());
+  }
+
   base::UmaHistogramBoolean("Autofill.AtMemory.QuerySubmitted",
                             query_count_ > 0);
   MaybeLogSuggestionAccepted();
   base::UmaHistogramBoolean("Autofill.AtMemory.SuggestionAcceptedInSession",
                             suggestion_accepted_in_session_);
-  if (suggestion_acceptance_.accepted_data_type.has_value()) {
+  if (suggestion_accepted_in_session_) {
     base::UmaHistogramBoolean("Autofill.AtMemory.SuggestionFilled",
                               suggestion_filled_in_session_);
     if (fetch_pii_.duration && fetch_pii_.source) {
@@ -257,16 +274,14 @@ AtMemoryMetricsRecorder::~AtMemoryMetricsRecorder() {
 
 void AtMemoryMetricsRecorder::OnPopupShown(
     AutofillSuggestionTriggerSource trigger_source,
-    base::optional_ref<const AutofillSuggestionDelegate::SuggestionMetadata>
-        parent_suggestion_metadata) {
-  if (parent_suggestion_metadata.has_value()) {
-    if (pending_log_entry_ &&
-        !parent_suggestion_metadata->multi_index.empty()) {
+    const AutofillSuggestionDelegate::SuggestionUiMetadata& metadata) {
+  if (metadata.is_subpopup()) {
+    if (pending_log_entry_) {
       optimization_guide::proto::AtMemoryQuality* quality =
           pending_log_entry_->log_ai_data_request()
               ->mutable_at_memory()
               ->mutable_quality();
-      size_t root_index = parent_suggestion_metadata->multi_index[0];
+      size_t root_index = metadata.multi_index[0];
       if (root_index < static_cast<size_t>(quality->suggestions_size())) {
         auto* root_suggestion = quality->mutable_suggestions(root_index);
         root_suggestion->set_action(
@@ -284,11 +299,11 @@ void AtMemoryMetricsRecorder::OnPopupShown(
     case AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
       source_ = AutofillMetrics::AtMemoryTriggerSource::kContextMenu;
       break;
+    case AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
+      source_ = AutofillMetrics::AtMemoryTriggerSource::kDoubleCtrl;
+      break;
     case AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
       source_ = AutofillMetrics::AtMemoryTriggerSource::kKeyboardShortcut;
-      break;
-    case AutofillSuggestionTriggerSource::kAtMemoryTriggerString:
-      source_ = AutofillMetrics::AtMemoryTriggerSource::kTypedTrigger;
       break;
     case AutofillSuggestionTriggerSource::kUnspecified:
     case AutofillSuggestionTriggerSource::kFormControlElementClicked:
@@ -303,11 +318,11 @@ void AtMemoryMetricsRecorder::OnPopupShown(
     case AutofillSuggestionTriggerSource::kComposeDialogLostFocus:
     case AutofillSuggestionTriggerSource::kComposeDelayedProactiveNudge:
     case AutofillSuggestionTriggerSource::kPasswordManagerProcessedFocusedField:
-    case AutofillSuggestionTriggerSource::kPlusAddressUpdatedInBrowserProcess:
     case AutofillSuggestionTriggerSource::kProactivePasswordRecovery:
+    case AutofillSuggestionTriggerSource::kGmailOneTimePasswordAvailable:
     case AutofillSuggestionTriggerSource::kGlic:
     case AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
-      // This class should only be used for @memory searches.
+      // This class should only be used for AtMemory searches.
       NOTREACHED();
   }
 
@@ -354,9 +369,15 @@ void AtMemoryMetricsRecorder::OnSuggestionAccepted(
     MemorySourcesBitmask sources_bitmask,
     base::optional_ref<const AutofillSuggestionDelegate::SuggestionMetadata>
         metadata) {
-  suggestion_acceptance_.accepted_data_type = memory_data_type;
+  suggestion_acceptance_.suggestion_accepted = true;
   suggestion_accepted_in_session_ = true;
-  suggestion_acceptance_.accepted_sources_bitmask = sources_bitmask;
+
+  base::UmaHistogramEnumeration("Autofill.AtMemory.AcceptedSuggestionDataType",
+                                memory_data_type);
+  base::UmaHistogramCounts100("Autofill.AtMemory.QueryCountBeforeAcceptance",
+                              query_count_);
+  base::UmaHistogramSparse("Autofill.AtMemory.AcceptedSuggestionDataSources",
+                           sources_bitmask);
 
   if (ukm_search_query_builder_) {
     ukm_search_query_builder_->SetSuggestionAccepted(true);
@@ -405,6 +426,7 @@ void AtMemoryMetricsRecorder::OnSuggestionAccepted(
 
 void AtMemoryMetricsRecorder::OnQueryResponseReceived(
     const MemorySearchResults& result) {
+  ++query_response_count_;
   if (std::optional<AtMemoryQueryCompletedStatus> status =
           GetQueryCompletedStatus(result)) {
     base::UmaHistogramEnumeration("Autofill.AtMemory.QueryCompleted", *status);
@@ -422,11 +444,12 @@ void AtMemoryMetricsRecorder::OnQueryResponseReceived(
 
   base::TimeDelta time_since_query_submitted =
       query_to_suggestions_shown_timer_->Elapsed();
-  base::UmaHistogramTimes("Autofill.AtMemory.Latency.Query",
-                          time_since_query_submitted);
-  base::UmaHistogramTimes(base::StrCat({"Autofill.AtMemory.Latency.Query.",
-                                        GetQueryDatatypeCategory(result)}),
-                          time_since_query_submitted);
+  base::UmaHistogramMediumTimes("Autofill.AtMemory.Latency.Query",
+                                time_since_query_submitted);
+  base::UmaHistogramMediumTimes(
+      base::StrCat({"Autofill.AtMemory.Latency.Query.",
+                    GetQueryDatatypeCategory(result)}),
+      time_since_query_submitted);
   if (ukm_search_query_builder_) {
     ukm_search_query_builder_->SetQueryLatencyMs(
         time_since_query_submitted.InMilliseconds());
@@ -486,20 +509,8 @@ void AtMemoryMetricsRecorder::MarkFilled() {
 
 void AtMemoryMetricsRecorder::MaybeLogSuggestionAccepted() {
   if (suggestion_acceptance_.suggestions_received) {
-    base::UmaHistogramBoolean(
-        "Autofill.AtMemory.SuggestionAccepted",
-        suggestion_acceptance_.accepted_data_type.has_value());
-  }
-  if (suggestion_acceptance_.accepted_data_type.has_value()) {
-    base::UmaHistogramEnumeration(
-        "Autofill.AtMemory.AcceptedSuggestionDataType",
-        *suggestion_acceptance_.accepted_data_type);
-    base::UmaHistogramCounts100("Autofill.AtMemory.QueryCountBeforeAcceptance",
-                                query_count_);
-  }
-  if (suggestion_acceptance_.accepted_sources_bitmask.has_value()) {
-    base::UmaHistogramSparse("Autofill.AtMemory.AcceptedSuggestionDataSources",
-                             *suggestion_acceptance_.accepted_sources_bitmask);
+    base::UmaHistogramBoolean("Autofill.AtMemory.SuggestionAccepted",
+                              suggestion_acceptance_.suggestion_accepted);
   }
 }
 

@@ -1,7 +1,6 @@
 // Copyright 2014 The Chromium Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-
 [
   {
     "namespace": "webViewPrivate",
@@ -192,6 +191,12 @@
             "type": "string",
             "name": "extraHeaders",
             "description": "Extra headers to pass with the request. See OpenURLParams in chromium code."
+          },
+          {
+            "name": "item",
+            "$ref": "omniboxPrivate.OmniboxItem",
+            "description": "Used to create entry in Omnibox shortcuts database. What the user typed into address field.",
+            "optional": true
           }
         ]
       },
@@ -215,6 +220,17 @@
             }
           ]
         }
+      },
+      {
+        "name": "resetPageScale",
+        "type": "function",
+        "description": "Undo a trackpad pinch zoom.",
+        "parameters": [
+          {
+            "type": "integer",
+            "name": "instanceId"
+          }
+        ]
       }
     ]
   }

@@ -33,6 +33,7 @@
 #include "chrome/browser/ui/views/toolbar/toolbar_divider.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+#include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "ui/actions/action_id.h"
@@ -465,7 +466,7 @@ actions::ActionItem* PinnedToolbarActionsContainer::GetActionItemFor(
     return nullptr;
   }
   return actions::ActionManager::Get().FindAction(
-      id, browser_view_->browser()->browser_actions()->root_action_item());
+      id, BrowserActions::From(browser_view_->browser())->root_action_item());
 }
 
 PinnedActionToolbarButton* PinnedToolbarActionsContainer::AddPoppedOutButtonFor(
@@ -526,9 +527,10 @@ void PinnedToolbarActionsContainer::AddPinnedActionButtonFor(
   // Pinned buttons shouldn't appear in web apps or browsers without a tabstrip
   // (like popups).
   if (auto* browser = browser_view_->browser();
-      browser && (web_app::AppBrowserController::From(browser) ||
-                  !browser->SupportsWindowFeature(
-                      Browser::WindowFeature::kFeatureTabStrip))) {
+      browser &&
+      (web_app::AppBrowserController::From(browser) ||
+       !WindowFeatureController::From(browser)->SupportsWindowFeature(
+           WindowFeatureController::WindowFeature::kFeatureTabStrip))) {
     return;
   }
 
@@ -656,17 +658,15 @@ views::View* PinnedToolbarActionsContainer::GetContainerView() {
 
 bool PinnedToolbarActionsContainer::ShouldAnyButtonsOverflow(
     gfx::Size available_size) const {
-  views::ProposedLayout proposed_layout;
-  if (GetAnimatingLayoutManager()->is_animating()) {
-    proposed_layout = GetAnimatingLayoutManager()->target_layout();
-  } else {
-    proposed_layout =
-        GetAnimatingLayoutManager()->target_layout_manager()->GetProposedLayout(
-            available_size);
-  }
+  const views::ProposedLayout& proposed_layout =
+      GetAnimatingLayoutManager()->is_animating()
+          ? GetAnimatingLayoutManager()->target_layout()
+          : GetAnimatingLayoutManager()
+                ->target_layout_manager()
+                ->GetProposedLayout(available_size);
 
   auto is_button_overflowing = [&](PinnedActionToolbarButton* button) {
-    if (views::ChildLayout* child_layout =
+    if (const views::ChildLayout* child_layout =
             proposed_layout.GetLayoutFor(button)) {
       if (GetAnimatingLayoutManager()->target_layout_manager()->CanBeVisible(
               button) &&

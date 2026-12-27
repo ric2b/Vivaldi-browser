@@ -21,6 +21,9 @@
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+// Vivaldi VB-125832: Browser::ToggleFullscreenModeWithExtension was moved
+// off Browser upstream; call the fullscreen controller directly.
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/window_sizer/window_sizer.h"
@@ -112,7 +115,6 @@ class VivaldiBrowserObserver : public TabStripModelObserver,
 
   // TabStripModelObserver implementation
   void OnTabChangedAt(tabs::TabInterface* tab,
-                      int index,
                       TabChangeType change_type) override;
   void OnTabStripModelChanged(
       TabStripModel* tab_strip_model,
@@ -168,7 +170,6 @@ size_t VivaldiBrowserObserver::FindClosingWindow(int32_t browser_id) {
 }
 
 void VivaldiBrowserObserver::OnTabChangedAt(tabs::TabInterface* tab,
-                                            int index,
                                             TabChangeType change_type) {
   // Ignore 'loading' and 'title' changes.
   if (change_type != TabChangeType::kAll)
@@ -268,7 +269,7 @@ void VivaldiWindowsAPI::WindowsForProfileClosing(Profile* profile) {
 // static
 bool VivaldiWindowsAPI::IsWindowClosingBecauseProfileClose(Browser* browser) {
   size_t i = VivaldiBrowserObserver::GetInstance().FindClosingWindow(
-      browser->session_id().id());
+      browser->GetSessionID().id());
   return i != SIZE_MAX;
 }
 
@@ -373,12 +374,14 @@ ExtensionFunction::ResponseAction WindowPrivateGetCurrentIdFunction::Run() {
   // It is OK to use GetSenderWebContents() as JS will call this function from
   // the proper window.
   content::WebContents* web_contents = GetSenderWebContents();
-  Browser* browser = VivaldiBrowserComponentWrapper::GetInstance()
+  BrowserWindowInterface* browser =
+      VivaldiBrowserComponentWrapper::GetInstance()
                          ->FindBrowserForEmbedderWebContents(web_contents);
   if (!browser)
     return RespondNow(Error("No Browser instance"));
 
-  return RespondNow(ArgumentList(Results::Create(browser->session_id().id())));
+  return RespondNow(
+      ArgumentList(Results::Create(browser->GetSessionID().id())));
 }
 
 ExtensionFunction::ResponseAction WindowPrivateSetStateFunction::Run() {
@@ -394,16 +397,17 @@ ExtensionFunction::ResponseAction WindowPrivateSetStateFunction::Run() {
           this, params->window_id, &controller, &error)) {
     return RespondNow(Error(error));
   }
-  Browser* browser = controller->GetBrowser();
+  BrowserWindowInterface* browser = controller->GetBrowser();
   ui::mojom::WindowShowState show_state =
       vivaldi::ConvertToWindowShowState(params->state);
 
-  // Don't trigger onStateChanged event for changes coming from JS. The
-  // assumption is that JS updates its state as needed after each
-  // windowPrivate.setState() call.
-  static_cast<VivaldiBrowserWindow*>(browser->GetWindow())
-      ->SetWindowState(show_state);
-
+  // Vivaldi VB-125832: The window state is owned by C++; VivaldiBrowserWindow
+  // tracks the real state in OnNativeWindowChanged and reports changes to JS
+  // via onStateChanged, including changes requested from JS. The requested
+  // state is deliberately NOT pre-cached here - if the change doesn't
+  // actually happen (e.g. blocked by the FullscreenAllowed policy), the
+  // cache would be poisoned and later real state changes would go
+  // unreported.
   switch (show_state) {
     case ui::mojom::WindowShowState::kMinimized:
       was_fullscreen = browser->GetWindow()->IsFullscreen();
@@ -455,6 +459,32 @@ ExtensionFunction::ResponseAction WindowPrivateSetStateFunction::Run() {
     default:
       break;
   }
+  return RespondNow(NoArguments());
+}
+
+ExtensionFunction::ResponseAction WindowPrivateToggleFullscreenFunction::Run() {
+  using vivaldi::window_private::ToggleFullscreen::Params;
+
+  std::optional<Params> params = Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  extensions::WindowController* controller;
+  std::string error;
+
+  if (!VivaldiBrowserComponentWrapper::GetInstance()->GetControllerFromWindowID(
+          this, params->window_id, &controller, &error)) {
+    return RespondNow(Error(error));
+  }
+
+  BrowserWindowInterface* browser = controller->GetBrowser();
+
+  // Vivaldi VB-125832: The toggle may be a no-op (e.g. blocked by the
+  // FullscreenAllowed policy); JS then simply doesn't get the
+  // onStateChanged callback.
+  ExclusiveAccessManager::From(browser)
+      ->fullscreen_controller()
+      ->ToggleBrowserFullscreenModeWithExtension(extension()->url());
+
   return RespondNow(NoArguments());
 }
 

@@ -5,15 +5,12 @@
 #import "ios/chrome/browser/reader_mode/model/reader_mode_panel_item_configuration.h"
 
 #import "base/strings/sys_string_conversions.h"
-#import "components/feature_engagement/public/event_constants.h"
 #import "ios/chrome/browser/contextual_panel/model/contextual_panel_item_type.h"
 #import "ios/chrome/browser/contextual_panel/model/contextual_panel_tab_helper.h"
-#import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/reader_mode/model/constants.h"
-#import "ios/chrome/browser/reader_mode/model/features.h"
 #import "ios/chrome/browser/reader_mode/model/reader_mode_tab_helper.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/reader_mode_commands.h"
@@ -40,21 +37,17 @@ void ActivateReaderModeInWebState(base::WeakPtr<web::WebState> web_state) {
 }  // namespace
 
 ReaderModePanelItemConfiguration::ReaderModePanelItemConfiguration(
-    ProfileIOS* profile,
     web::WebState* web_state)
-    : ContextualPanelItemConfiguration(ContextualPanelItemType::ReaderModeItem),
-      engagement_tracker_(
-          feature_engagement::TrackerFactory::GetForProfile(profile)) {
+    : ContextualPanelItemConfiguration(
+          ContextualPanelItemType::ReaderModeItem) {
   entrypoint_message = l10n_util::GetStringUTF8(
       IDS_IOS_CONTEXTUAL_PANEL_READER_MODE_MODEL_ENTRYPOINT_MESSAGE);
-  entrypoint_message_large_entrypoint_always_shown =
-      CanShowLargeEntrypointMessage();
+  entrypoint_message_large_entrypoint_always_shown = true;
   accessibility_label = l10n_util::GetStringUTF8(
       IDS_IOS_CONTEXTUAL_PANEL_READER_MODE_MODEL_ENTRYPOINT_MESSAGE);
   accessibility_hint = l10n_util::GetStringUTF8(
       IDS_IOS_CONTEXTUAL_PANEL_READER_MODE_MODEL_ENTRYPOINT_HINT);
-  entrypoint_image_name = base::SysNSStringToUTF8(kReaderModeSymbol);
-  image_type = ContextualPanelItemConfiguration::EntrypointImageType::SFSymbol;
+  entrypoint_symbol = SymbolReaderMode;
   relevance = ContextualPanelItemConfiguration::low_relevance - 1;
   entrypoint_custom_action = base::BindRepeating(&ActivateReaderModeInWebState,
                                                  web_state->GetWeakPtr());
@@ -71,10 +64,6 @@ ReaderModePanelItemConfiguration::~ReaderModePanelItemConfiguration() = default;
 #pragma mark - ContextualPanelItemConfiguration
 
 void ReaderModePanelItemConfiguration::DidTransitionToSmallEntrypoint() {
-  if (!ShouldIgnoreReaderModeBadgeThreshold() && engagement_tracker_) {
-    engagement_tracker_->Dismissed(
-        feature_engagement::kIPHiOSReaderModeLargeOmniboxEntrypointFeature);
-  }
   if (IsProfileEligibleForGemini() ||
       IsProactiveSuggestionsFrameworkEnabled()) {
     Invalidate();
@@ -141,14 +130,4 @@ bool ReaderModePanelItemConfiguration::IsProfileEligibleForGemini() {
       ProfileIOS::FromBrowserState(web_state->GetBrowserState());
   GeminiService* gemini_service = GeminiServiceFactory::GetForProfile(profile);
   return gemini_service && gemini_service->IsProfileEligibleForGemini();
-}
-
-bool ReaderModePanelItemConfiguration::CanShowLargeEntrypointMessage() {
-  if (ShouldIgnoreReaderModeBadgeThreshold()) {
-    return true;
-  }
-  return engagement_tracker_ &&
-         engagement_tracker_->ShouldTriggerHelpUI(
-             feature_engagement::
-                 kIPHiOSReaderModeLargeOmniboxEntrypointFeature);
 }

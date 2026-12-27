@@ -8,7 +8,6 @@ import * as Host from '../../core/host/host.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import * as Platform from '../../core/platform/platform.js';
 import * as Protocol from '../../generated/protocol.js';
-import type {AggregatedIssue} from '../../models/issues_manager/IssueAggregator.js';
 import * as IssuesManager from '../../models/issues_manager/issues_manager.js';
 import * as NetworkForward from '../../panels/network/forward/forward.js';
 import * as Adorners from '../../ui/components/adorners/adorners.js';
@@ -17,6 +16,7 @@ import * as MarkdownView from '../../ui/components/markdown_view/markdown_view.j
 import {Icon} from '../../ui/kit/kit.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import {html, render} from '../../ui/lit/lit.js';
+import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 
 import {AffectedBlockedByResponseView} from './AffectedBlockedByResponseView.js';
 import {AffectedCookiesView, AffectedRawCookieLinesView} from './AffectedCookiesView.js';
@@ -35,55 +35,53 @@ import {AffectedSharedArrayBufferIssueDetailsView} from './AffectedSharedArrayBu
 import {AffectedSourcesView} from './AffectedSourcesView.js';
 import {AffectedTrackingSitesView} from './AffectedTrackingSitesView.js';
 import * as Components from './components/components.js';
-import type {HiddenIssuesMenuData} from './components/HideIssuesMenu.js';
 import {CorsIssueDetailsView} from './CorsIssueDetailsView.js';
 import {GenericIssueDetailsView} from './GenericIssueDetailsView.js';
 
 const UIStrings = {
   /**
-   * @description Noun, singular. Label for a column or field containing the name of an entity.
+   * @description Column header in the Issues panel for the resource name in the mixed content affected resources table.
    */
   name: 'Name',
   /**
-   * @description The kind of resolution for a mixed content issue
+   * @description Resolution status in the Issues panel indicating that a mixed content resource was blocked.
    */
-  blocked: 'blocked',
+  blocked: 'Blocked',
   /**
-   * @description Label for a type of issue that can appear in the Issues view. Noun for singular or plural number of network requests.
+   * @description Label in the Issues panel for the number of affected network requests.
    */
   nRequests: '{n, plural, =1 {# request} other {# requests}}',
   /**
-   * @description Label for singular or plural number of affected resources in issue view
+   * @description Label in the Issues panel for the number of affected mixed content resources.
    */
   nResources: '{n, plural, =1 {# resource} other {# resources}}',
   /**
-   * @description Label for mixed content issue's restriction status
+   * @description Column header in the Issues panel for the restriction status of a mixed content resource.
    */
-  restrictionStatus: 'Restriction Status',
+  restrictionStatus: 'Restriction status',
   /**
-   * @description When there is a Heavy Ad, the browser can choose to deal with it in different ways.
-   * This string indicates that the ad was only warned, and not removed.
+   * @description Resolution status in the Issues panel indicating that a mixed content resource produced a warning.
    */
   warned: 'Warned',
   /**
-   * @description Header for the section listing affected resources
+   * @description Header in the Issues panel for the section listing affected resources for an issue.
    */
-  affectedResources: 'Affected Resources',
+  affectedResources: 'Affected resources',
   /**
-   * @description Title for a link to further information in issue view
+   * @description Link text in the Issues panel to learn more about an issue.
    * @example {SameSite Cookies Explained} PH1
    */
   learnMoreS: 'Learn more: {PH1}',
   /**
-   * @description The kind of resolution for a mixed content issue
+   * @description Resolution status in the Issues panel indicating that a mixed content resource was automatically upgraded to HTTPS.
    */
-  automaticallyUpgraded: 'automatically upgraded',
+  automaticallyUpgraded: 'Automatically upgraded',
   /**
-   * @description Menu entry for hiding a particular issue, in the Hide Issues context menu.
+   * @description Context menu item in the Issues panel to hide issues of the same type.
    */
   hideIssuesLikeThis: 'Hide issues like this',
   /**
-   * @description Menu entry for unhiding a particular issue, in the Hide Issues context menu.
+   * @description Context menu item in the Issues panel to unhide issues of the same type.
    */
   unhideIssuesLikeThis: 'Unhide issues like this',
 } as const;
@@ -96,6 +94,10 @@ class AffectedRequestsView extends AffectedResourcesView {
     for (const affectedRequest of affectedRequests) {
       const element = document.createElement('tr');
       element.classList.add('affected-resource-request');
+      element.setAttribute('jslog', `${VisualLogging.tableRow('affected-request')}`);
+      if (affectedRequest.requestId) {
+        element.setAttribute('data-network-request-id', affectedRequest.requestId);
+      }
       const category = this.issue.getCategory();
       const tab =
           issueTypeToNetworkHeaderMap.get(category) || NetworkForward.UIRequestLocation.UIRequestTabs.HEADERS_COMPONENT;
@@ -216,7 +218,7 @@ class AffectedMixedContentView extends AffectedResourcesView {
 }
 
 export class IssueView extends UI.TreeOutline.TreeElement {
-  #issue: AggregatedIssue;
+  #issue: IssuesManager.IssueAggregator.AggregatedIssue;
   #description: IssuesManager.MarkdownIssueDescription.IssueDescription;
   override toggleOnClick: boolean;
   affectedResources: UI.TreeOutline.TreeElement;
@@ -229,7 +231,8 @@ export class IssueView extends UI.TreeOutline.TreeElement {
   #hiddenIssuesMenu?: Components.HideIssuesMenu.HideIssuesMenu;
   #contentCreated = false;
 
-  constructor(issue: AggregatedIssue, description: IssuesManager.MarkdownIssueDescription.IssueDescription) {
+  constructor(issue: IssuesManager.IssueAggregator.AggregatedIssue,
+              description: IssuesManager.MarkdownIssueDescription.IssueDescription) {
     super(undefined, undefined, Platform.StringUtilities.toKebabCase(issue.getCategory()));
     this.#issue = issue;
     this.#description = description;
@@ -273,7 +276,7 @@ export class IssueView extends UI.TreeOutline.TreeElement {
    * this IssueView was initialized with fits the new issue as well, i.e.
    * title and issue description will not be updated.
    */
-  setIssue(issue: AggregatedIssue): void {
+  setIssue(issue: IssuesManager.IssueAggregator.AggregatedIssue): void {
     if (this.#issue !== issue) {
       this.#needsUpdateOnExpand = true;
     }
@@ -393,7 +396,7 @@ export class IssueView extends UI.TreeOutline.TreeElement {
     }
     this.listItemElement.classList.toggle('hidden-issue', this.#issue.isHidden());
     if (this.#hiddenIssuesMenu) {
-      const data: HiddenIssuesMenuData = {
+      const data: Components.HideIssuesMenu.HiddenIssuesMenuData = {
         menuItemLabel: this.#issue.isHidden() ? i18nString(UIStrings.unhideIssuesLikeThis) :
                                                 i18nString(UIStrings.hideIssuesLikeThis),
         menuItemAction: () => {
@@ -414,7 +417,7 @@ export class IssueView extends UI.TreeOutline.TreeElement {
   }
 
   #createAffectedResources(): UI.TreeOutline.TreeElement {
-    const wrapper = new UI.TreeOutline.TreeElement();
+    const wrapper = new UI.TreeOutline.TreeElement(undefined, false, 'affected-resources');
     wrapper.setCollapsible(false);
     wrapper.setExpandable(true);
     wrapper.expand();
@@ -428,11 +431,15 @@ export class IssueView extends UI.TreeOutline.TreeElement {
   }
 
   #createBody(): void {
-    const messageElement = new UI.TreeOutline.TreeElement();
+    const messageElement = new UI.TreeOutline.TreeElement(undefined, false, 'issue-description');
     messageElement.setCollapsible(false);
     messageElement.selectable = false;
     const markdownComponent = new MarkdownView.MarkdownView.MarkdownView();
-    markdownComponent.data = {tokens: this.#description.markdown};
+    markdownComponent.data = {
+      tokens: this.#description.markdown,
+      renderer: new MarkdownView.MarkdownPlaceholderLitRenderer.MarkdownPlaceholderLitRenderer(
+          this.#description.substitutions),
+    };
     messageElement.listItemElement.appendChild(markdownComponent);
     UI.ARIAUtils.setPositionInSet(messageElement.listItemElement, 1);
     UI.ARIAUtils.setSetSize(messageElement.listItemElement, this.#description.links.length === 0 ? 2 : 3);

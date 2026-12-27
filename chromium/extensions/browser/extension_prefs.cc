@@ -18,6 +18,7 @@
 #include "base/containers/flat_set.h"
 #include "base/json/values_util.h"
 #include "base/logging.h"
+#include "base/notreached.h"
 #include "base/observer_list.h"
 #include "base/stl_util.h"
 #include "base/strings/string_number_conversions.h"
@@ -193,11 +194,6 @@ constexpr const char kPrefAPIs[] = "api";
 constexpr const char kPrefManifestPermissions[] = "manifest_permissions";
 constexpr const char kPrefExplicitHosts[] = "explicit_host";
 constexpr const char kPrefScriptableHosts[] = "scriptable_host";
-
-// A preference that indicates when an extension was installed/updated.
-// TODO(anunoy): DEPRECATED! Remove after M113.
-// Use kPrefLastUpdateTime instead.
-constexpr const char kPrefDeprecatedInstallTime[] = "install_time";
 
 // A preference which saves the creation flags for extensions.
 constexpr const char kPrefCreationFlags[] = "creation_flags";
@@ -1108,12 +1104,8 @@ void ExtensionPrefs::AddRawDisableReasons(
   const base::flat_set<int> new_reasons =
       base::STLSetUnion<base::flat_set<int>>(current_reasons, incoming_reasons);
 
-  if (new_reasons == current_reasons) {
-    return;
-  }
-
-  WriteDisableReasonsToPrefs(extension_id, new_reasons);
-  OnDisableReasonsChanged(extension_id, current_reasons, new_reasons);
+  ReplaceRawDisableReasons(DisableReasonRawManipulationPasskey(), extension_id,
+                           new_reasons);
 }
 
 void ExtensionPrefs::RemoveDisableReason(
@@ -1130,12 +1122,9 @@ void ExtensionPrefs::RemoveDisableReasons(const ExtensionId& extension_id,
 
   base::flat_set<int> new_reasons =
       base::STLSetDifference<base::flat_set<int>>(current_reasons, to_remove);
-  if (new_reasons == current_reasons) {
-    return;
-  }
 
-  WriteDisableReasonsToPrefs(extension_id, new_reasons);
-  OnDisableReasonsChanged(extension_id, current_reasons, new_reasons);
+  ReplaceRawDisableReasons(disable_reason_raw_manipulation_passkey_,
+                           extension_id, new_reasons);
 }
 
 void ExtensionPrefs::ReplaceRawDisableReasons(
@@ -1151,18 +1140,16 @@ void ExtensionPrefs::ReplaceRawDisableReasons(
   WriteDisableReasonsToPrefs(extension_id, disable_reasons);
   OnDisableReasonsChanged(extension_id, current_disable_reasons,
                           disable_reasons);
+
+  if (!disable_reasons.contains(disable_reason::DISABLE_BY_ANOTHER_EXTENSION)) {
+    UpdateExtensionPref(extension_id, kDisableReasonByExtensionId.name,
+                        std::nullopt);
+  }
 }
 
 void ExtensionPrefs::ClearDisableReasons(const ExtensionId& extension_id) {
-  const base::flat_set<int> current_disable_reasons =
-      ReadDisableReasonsFromPrefs(extension_id);
-
-  if (current_disable_reasons.empty()) {
-    return;
-  }
-
-  WriteDisableReasonsToPrefs(extension_id, {});
-  OnDisableReasonsChanged(extension_id, current_disable_reasons, {});
+  ReplaceRawDisableReasons(disable_reason_raw_manipulation_passkey_,
+                           extension_id, {});
 }
 
 void ExtensionPrefs::ClearInapplicableDisableReasonsForComponentExtension(
@@ -2221,13 +2208,13 @@ ExtensionPrefs::ExtensionPrefs(
 
   InitPrefStore();
 
-  BackfillAndMigrateInstallTimePrefs();
-
   MigrateDeprecatedDisableReasons();
 
   CleanUpCdpInstalledExtensions();
 
   CleanUpDuplicateSubEventFilters();
+
+  CleanUpEmptyFilteredEventLists();
 
 #if BUILDFLAG(IS_CHROMEOS)
   ApplyPendingUpdates();
@@ -2553,28 +2540,6 @@ void ExtensionPrefs::FinishExtensionInfoPrefs(
   }
 }
 
-void ExtensionPrefs::BackfillAndMigrateInstallTimePrefs() {
-  // Get information for for all extensions including component extensions
-  // since the install time pref is saved for them too.
-  const InstallRecords extensions_info =
-      GetInstalledExtensionsInfo(/*include_component_extensions=*/true);
-
-  for (const auto& info : extensions_info) {
-    ScopedExtensionPrefUpdate update(prefs_, info.extension_id);
-    auto ext_dict = update.Get();
-    if (ext_dict->HasKey(kPrefDeprecatedInstallTime)) {
-      std::string install_time_string;
-      ext_dict->GetString(kPrefDeprecatedInstallTime, &install_time_string);
-      // Populate the new 'last_update_time' pref.
-      ext_dict->SetString(kPrefLastUpdateTime, install_time_string);
-      // Backfill the 'first_install_time' pref with the existing install time.
-      ext_dict->SetString(kPrefFirstInstallTime, install_time_string);
-      // Remove the deprecated 'install_time' pref.
-      ext_dict->Remove(kPrefDeprecatedInstallTime);
-    }
-  }
-}
-
 #if BUILDFLAG(IS_CHROMEOS)
 void ExtensionPrefs::ApplyPendingUpdates() {
   const InstallRecords extensions_info = GetInstalledExtensionsInfo();
@@ -2682,6 +2647,40 @@ void ExtensionPrefs::CleanUpDuplicateSubEventFilters() {
       }
       for (auto& [name, list] : replacements) {
         filtered_events->SetKey(name, base::Value(std::move(list)));
+      }
+    }
+  }
+}
+
+void ExtensionPrefs::CleanUpEmptyFilteredEventLists() {
+  const base::DictValue& extensions = prefs_->GetDict(pref_names::kExtensions);
+  for (const auto [extension_id, _] : extensions) {
+    if (!crx_file::id_util::IdIsValid(extension_id)) {
+      continue;
+    }
+    // Clean up both standard and service worker filtered event preferences.
+    for (auto* pref_key : {EventRouter::kFilteredEvents,
+                           EventRouter::kFilteredServiceWorkerEvents}) {
+      const base::DictValue* filtered_events =
+          ReadPrefAsDict(extension_id, pref_key);
+      if (!filtered_events) {
+        continue;
+      }
+      // Rebuild the dictionary, omitting empty filter lists and malformed
+      // non-list values.
+      base::DictValue cleaned;
+      for (const auto [event_name, value] : *filtered_events) {
+        if (value.is_list() && !value.GetList().empty()) {
+          cleaned.Set(event_name, value.Clone());
+        }
+      }
+      if (cleaned.empty()) {
+        // If no valid entries remain, delete the preference entirely.
+        UpdateExtensionPref(extension_id, pref_key, std::nullopt);
+      } else if (cleaned != *filtered_events) {
+        // Otherwise, write back the dictionary if any entries were removed.
+        UpdateExtensionPref(extension_id, pref_key,
+                            base::Value(std::move(cleaned)));
       }
     }
   }

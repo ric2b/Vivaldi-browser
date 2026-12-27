@@ -21,6 +21,7 @@
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
@@ -46,6 +47,7 @@
 #include "components/omnibox/browser/omnibox_prefs.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 
 namespace {
@@ -128,12 +130,10 @@ LensOverlayEntryPointController::LensOverlayEntryPointController(
 void LensOverlayEntryPointController::Initialize(
     BrowserWindowInterface* browser_window_interface,
     CommandUpdater* command_updater,
-    views::View* location_bar) {
+    LocationBar* location_bar) {
   browser_window_interface_ = browser_window_interface;
-  location_bar_ = location_bar;
-  if (location_bar_) {
-    focus_manager_observation_.Observe(location_bar_->GetFocusManager());
-    location_bar_->AddObserver(this);
+  if (location_bar) {
+    location_bar_observation_.Observe(location_bar);
   }
 
   pref_change_registrar_.Init(
@@ -175,12 +175,7 @@ void LensOverlayEntryPointController::Initialize(
   }
 }
 
-LensOverlayEntryPointController::~LensOverlayEntryPointController() {
-  // Initialize may not have been called (e.g. for non-normal browser windows).
-  if (location_bar_) {
-    location_bar_->RemoveObserver(this);
-  }
-}
+LensOverlayEntryPointController::~LensOverlayEntryPointController() = default;
 
 bool LensOverlayEntryPointController::IsEnabled() const {
   // This class is initialized if and only if it is subscribed.
@@ -193,12 +188,16 @@ bool LensOverlayEntryPointController::IsEnabled() const {
   }
 
   // Disable in fullscreen without top-chrome.
-  if (!lens::features::GetLensOverlayEnableInFullscreen() &&
-      ExclusiveAccessManager::From(browser_window_interface_)
-          ->context()
-          ->IsFullscreen() &&
-      !browser_window_interface_->IsTabStripVisible()) {
-    return false;
+  if (!lens::features::GetLensOverlayEnableInFullscreen()) {
+    auto* const exclusive_access_manager =
+        ExclusiveAccessManager::From(browser_window_interface_);
+    if (exclusive_access_manager &&
+        exclusive_access_manager->context()->IsFullscreen() &&
+        (!browser_window_interface_->IsTabStripVisible() ||
+         exclusive_access_manager->fullscreen_controller()
+             ->IsWindowFullscreenForTabOrPending())) {
+      return false;
+    }
   }
 
   return true;
@@ -229,13 +228,11 @@ void LensOverlayEntryPointController::UpdateEntryPointsState(
 
   CHECK(browser_window_interface_);
 
-  if (IsPageActionMigrated(PageActionIconType::kLensOverlayHomework)) {
-    // `tab_interface` can be null early during browser startup.
-    if (auto* tab_interface =
-            browser_window_interface_->GetActiveTabInterface()) {
-      LensOverlayHomeworkPageActionController::From(*tab_interface)
-          ->UpdatePageActionIcon();
-    }
+  // `tab_interface` can be null early during browser startup.
+  if (auto* tab_interface =
+          browser_window_interface_->GetActiveTabInterface()) {
+    LensOverlayHomeworkPageActionController::From(*tab_interface)
+        ->UpdatePageActionIcon();
   }
 }
 
@@ -279,9 +276,8 @@ void LensOverlayEntryPointController::InvokeAction(
     if (static_cast<page_actions::PageActionTrigger>(page_action_trigger) ==
             page_actions::PageActionTrigger::kKeyboard &&
         !lens::features::IsLensOverlayKeyboardSelectionEnabled()) {
-      active_tab->GetBrowserWindowInterface()
-          ->GetFeatures()
-          .lens_region_search_controller()
+      lens::LensRegionSearchController::From(
+          active_tab->GetBrowserWindowInterface())
           ->Start(active_tab->GetContents(), /*use_fullscreen_capture=*/true,
                   /*is_google_default_search_provider=*/true,
                   lens::AmbientSearchEntryPoint::
@@ -314,32 +310,17 @@ void LensOverlayEntryPointController::InvokeAction(
   }
 }
 
-void LensOverlayEntryPointController::OnViewAddedToWidget(views::View* view) {
-  CHECK(location_bar_);
-  focus_manager_observation_.Observe(location_bar_->GetFocusManager());
-}
-
-void LensOverlayEntryPointController::OnViewRemovedFromWidget(
-    views::View* view) {
-  CHECK(location_bar_);
-  CHECK(location_bar_->GetFocusManager());
-  focus_manager_observation_.Reset();
-}
-
-void LensOverlayEntryPointController::OnDidChangeFocus(views::View* before,
-                                                       views::View* now) {
+void LensOverlayEntryPointController::OnLocationBarFocusChanged() {
   UpdatePageActionState();
 
-  if (IsPageActionMigrated(PageActionIconType::kLensOverlayHomework)) {
-    // `tab_interface` can be null early during browser startup.
-    if (auto* tab_interface =
-            browser_window_interface_->GetActiveTabInterface()) {
-      // The controller may be null during tab destruction, which triggers the
-      // focus change leading to this.
-      if (auto* controller =
-              LensOverlayHomeworkPageActionController::From(*tab_interface)) {
-        controller->UpdatePageActionIcon();
-      }
+  // `tab_interface` can be null early during browser startup.
+  if (auto* tab_interface =
+          browser_window_interface_->GetActiveTabInterface()) {
+    // The controller may be null during tab destruction, which triggers the
+    // focus change leading to this.
+    if (auto* controller =
+            LensOverlayHomeworkPageActionController::From(*tab_interface)) {
+      controller->UpdatePageActionIcon();
     }
   }
 }
@@ -365,12 +346,13 @@ void LensOverlayEntryPointController::OnTemplateURLServiceShuttingDown() {
 actions::ActionItem* LensOverlayEntryPointController::GetToolbarEntrypoint() {
   return actions::ActionManager::Get().FindAction(
       kActionSidePanelShowLensOverlayResults,
-      /*scope=*/browser_window_interface_->GetActions()->root_action_item());
+      /*scope=*/BrowserActions::From(browser_window_interface_)
+          ->root_action_item());
 }
 
 void LensOverlayEntryPointController::UpdatePageActionState() {
   // This may not have been initialized (e.g. for non-normal browser types).
-  if (!location_bar_) {
+  if (!location_bar()) {
     return;
   }
   CHECK(browser_window_interface_);
@@ -473,8 +455,7 @@ bool LensOverlayEntryPointController::ShouldShowPageAction(
   }
 
   if (!features::IsOmniboxEntrypointAlwaysVisible() &&
-      !location_bar_->Contains(
-          location_bar_->GetFocusManager()->GetFocusedView())) {
+      !location_bar()->IsFocusWithin()) {
     return false;
   }
 

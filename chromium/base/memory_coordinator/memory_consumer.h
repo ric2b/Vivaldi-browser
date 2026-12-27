@@ -5,7 +5,6 @@
 #ifndef BASE_MEMORY_COORDINATOR_MEMORY_CONSUMER_H_
 #define BASE_MEMORY_COORDINATOR_MEMORY_CONSUMER_H_
 
-#include <optional>
 #include <string>
 #include <string_view>
 
@@ -14,6 +13,7 @@
 #include "base/check_op.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory_coordinator/memory_consumer_registry_destruction_observer.h"
+#include "base/memory_coordinator/memory_limit.h"
 #include "base/memory_coordinator/traits.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/observer_list_types.h"
@@ -52,9 +52,10 @@ class MemoryConsumerRegistry;
 // a consumer should wait for a subsequent call to `OnReleaseMemory()` to free
 // any memory that exceeds that limit.
 //
-// IMPORTANT: For synchronous registrations (via `MemoryConsumerRegistration`),
-// `OnUpdateMemoryLimit()` is NOT invoked during registration to avoid
-// re-entrancy during construction. If your implementation maintains state
+// IMPORTANT: `OnUpdateMemoryLimit()` and `OnReleaseMemory()` are NOT invoked
+// while a consumer is being registered, because synchronous registrations (via
+// `MemoryConsumerRegistration`) typically happen during construction. The
+// initial limit is still applied, so if your implementation maintains state
 // derived from the limit, you must query `memory_limit()` in your constructor
 // body to initialize it correctly. (Asynchronous registrations do not have
 // this limitation as they notify asynchronously after construction).
@@ -70,13 +71,12 @@ class MemoryConsumerRegistry;
 //   void OnUpdateMemoryLimit() override {
 //     // Update the maximum size of the cache, but don't decrease that maximum
 //     // size below its current size to avoid freeing memory.
-//     int target_cache_size = ScaleByMemoryLimit(kDefaultCacheMaxSize,
-//                                                memory_limit());
+//     int target_cache_size = memory_limit().Scale(kDefaultCacheMaxSize);
 //     cache_.SetMaxSize(std::max(cache_.size(), target_cache_size));
 //   }
 //   void OnReleaseMemory() override {
 //     cache_.SetMaxSizeAndEvictExtraEntries(
-//         ScaleByMemoryLimit(kDefaultCacheMaxSize, memory_limit()));
+//         memory_limit().Scale(kDefaultCacheMaxSize));
 //   }
 //
 //  private:
@@ -92,8 +92,10 @@ class MemoryConsumerRegistry;
 //
 class BASE_EXPORT MemoryConsumer : public CheckedObserver {
  public:
-  // This is the default value for a consumer's memory limit. It corresponds to
-  // 100%, meaning the consumer is not restricted in its memory usage.
+  // Deprecated: Use `base::MemoryLimit::Default()` or
+  // `base::MemoryLimit::Default().ratio()` instead.
+  // TODO(crbug.com/441951621): Remove after migration to base::MemoryLimit is
+  // complete.
   static constexpr int kDefaultMemoryLimit = 100;
   static constexpr double kDefaultMemoryLimitRatio = 1.0;
 
@@ -102,11 +104,11 @@ class BASE_EXPORT MemoryConsumer : public CheckedObserver {
 
   virtual bool IsPassive() const;
 
-  // The memory limit, expressed as a percentage.
-  int memory_limit() const { return memory_limit_; }
+  // The memory limit assigned to this instance.
+  MemoryLimit memory_limit() const { return memory_limit_; }
 
-  // Same as `memory_limit`, but expressed as a ratio.
-  double memory_limit_ratio() const { return memory_limit_ / 100.0; }
+  // Same as `memory_limit().ratio()`, provided for convenience.
+  double memory_limit_ratio() const { return memory_limit_.ratio(); }
 
  protected:
   // Invoked when memory above the current `memory_limit()` should be freed.
@@ -122,17 +124,19 @@ class BASE_EXPORT MemoryConsumer : public CheckedObserver {
 
   // Instructs this consumer to update its internal memory limit. See the class
   // comment above for a detailed description of how this limit works.
-  void UpdateMemoryLimit(int percentage);
-
-  // Similar to UpdateMemoryLimit, but does not invoke OnUpdateMemoryLimit
-  // callback.
-  void UpdateMemoryLimitNoNotification(int percentage);
+  void UpdateMemoryLimit(MemoryLimit memory_limit);
 
   // Instructs this consumer to release memory that is above the current
   // `memory_limit()`.
   void ReleaseMemory();
 
-  int memory_limit_ = kDefaultMemoryLimit;
+  MemoryLimit memory_limit_ = MemoryLimit::Default();
+
+  // True while this consumer is being added to the MemoryConsumerRegistry.
+  // `OnUpdateMemoryLimit()` and `OnReleaseMemory()` are suppressed during that
+  // time because synchronous registration typically happens during the
+  // consumer's construction. `memory_limit_` is still updated.
+  bool is_registering_ = false;
 
   SEQUENCE_CHECKER(sequence_checker_);
 };
@@ -165,12 +169,9 @@ class BASE_EXPORT MemoryConsumerRegistration
     kDisabled,
   };
 
-  // `traits` is only optional temporarily to assist with the migration of
-  // clients from MemoryPressureListener to MemoryCoordinator. It will be made
-  // mandatory in the future.
   MemoryConsumerRegistration(
       std::string_view consumer_name,
-      std::optional<MemoryConsumerTraits> traits,
+      MemoryConsumerTraits traits,
       MemoryConsumer* consumer,
       CheckUnregister check_unregister = CheckUnregister::kEnabled);
 
@@ -207,22 +208,17 @@ class BASE_EXPORT MemoryConsumerRegistration
   raw_ptr<MemoryConsumerRegistry> registry_;
 };
 
-// Scales a baseline value linearly by the provided `memory_limit` (expressed as
-// a percentage, e.g., 100 for 1.0x).
+// Scales a baseline value linearly by the provided `memory_limit`.
 //
-// The result is truncated towards zero and clamped to the range of the
-// type to prevent overflow.
+// Deprecated: Use `memory_limit.Scale(baseline)` directly.
+// TODO(crbug.com/441951621): Remove after migration to base::MemoryLimit is
+// complete.
 template <typename T>
-T ScaleByMemoryLimit(T baseline, int memory_limit) {
-  static_assert(std::is_integral_v<T>, "T must be an integral type.");
-  CHECK_GE(memory_limit, 0);
-  // Calculate the ratio first (memory_limit / 100.0) to avoid potential
-  // overflow during multiplication and then scale the baseline.
-  double ratio = memory_limit / 100.0;
-  return base::saturated_cast<T>(baseline * ratio);
+T ScaleByMemoryLimit(T baseline, MemoryLimit memory_limit) {
+  return memory_limit.Scale(baseline);
 }
 
-ByteSize ScaleByMemoryLimit(ByteSize baseline, int memory_limit);
+ByteSize ScaleByMemoryLimit(ByteSize baseline, MemoryLimit memory_limit);
 
 }  // namespace base
 

@@ -1,3 +1,5 @@
+import("//extensions/buildflags/buildflags.gni")
+
 deps_desk_andr_update_deps_list = [
   "//chrome/browser:browser",
   "//chrome/browser:core",
@@ -6,8 +8,13 @@ deps_desk_andr_update_deps_list = [
   "//chrome/browser/ai:ai",
   "//chrome/browser/contextual_tasks:impl",
   "//chrome/browser/contextual_tasks:ui_impl",
+  "//chrome/browser/critical_actions:critical_actions",
+  "//chrome/browser/enterprise:impl",
   "//chrome/browser/enterprise/data_controls:data_controls",
   "//chrome/browser/metrics:impl",
+  "//chrome/browser/net:impl",
+  "//chrome/browser/optimization_guide:impl",
+  "//chrome/browser/optimization_guide:optimization_guide",
   "//chrome/browser/password_manager/actor_login:client",
   "//chrome/browser/password_manager/actor_login/internal:internal",
   "//chrome/browser/password_manager:impl",
@@ -15,7 +22,6 @@ deps_desk_andr_update_deps_list = [
   "//chrome/browser/performance_manager:performance_manager",
   "//chrome/browser/policy:impl",
   "//chrome/browser/prefs:impl",
-  "//chrome/browser/private_ai:private_ai",
   "//chrome/browser/profiles:profiles_extra_parts_impl",
   "//chrome/browser/sessions:impl",
   "//chrome/browser/sessions:sessions",
@@ -24,22 +30,49 @@ deps_desk_andr_update_deps_list = [
   "//chrome/browser/skills:ui",
   "//chrome/browser/sync:sync",
   "//chrome/browser/task_manager:impl",
+  "//chrome/browser/ui:tab_helpers_impl",
   "//chrome/browser/ui/autofill:impl",
 
   #"//chrome/browser/ui:tab_search_feature",
+  "//chrome/browser/ui/tabs/alert:impl",
   "//chrome/browser/ui:ui",
   "//chrome/browser/ui/webui:configs",
+  "//components/optimization_guide/core:model_execution",
 ]
+
+if (!is_android || is_desktop_android) {
+  deps_desk_andr_update_deps_list += [
+    "//chrome/browser/ui/webui/ai_overlay_dialog:ai_overlay_dialog",
+    "//chrome/browser/ui/webui/ai_overlay_dialog:impl",
+  ]
+}
+
+# VAB-13433
+if (enable_extensions_core) {
+  deps_desk_andr_update_deps_list += [ "//chrome/browser/guest_view:impl" ]
+}
 
 deps_desk_andr_update_deps_templ_list =
     [ "//chrome/browser/media/webrtc:webrtc" ]
 
 update_target("//chrome/browser/resources:resources") {
-  public_deps -= [ "glic:resources" ]
+  public_deps -= [
+    "glic:resources",
+    "glic/experimental_opt_in:resources",
+  ]
   if (!is_android) {
     public_deps -= [
-      "glic/experimental_opt_in:resources",
       "glic/selection_overlay:resources",
     ]
   }
+}
+
+
+# Sources
+
+update_target("//chrome/browser/critical_actions:critical_actions") {
+  sources -= [
+    "glic_linkout_handler.cc",
+    "glic_linkout_handler.h",
+  ]
 }

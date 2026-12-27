@@ -43,7 +43,7 @@ VivaldiAccountManagerFactory::BuildServiceInstanceFor(
   return std::make_unique<VivaldiAccountManager>(
       profile->GetPrefs(), GetApplicationContext()->GetLocalState(),
       GetApplicationContext()->GetOSCryptAsync(), std::move(url_loader_factory),
-      std::move(password_store));
+      std::move(password_store), nullptr);
 }
 
 }  // namespace vivaldi

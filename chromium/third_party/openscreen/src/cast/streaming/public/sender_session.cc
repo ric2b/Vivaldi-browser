@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -25,9 +26,8 @@
 #include "util/crypto/random_bytes.h"
 #include "util/json/json_helpers.h"
 #include "util/json/json_serialization.h"
-#include "util/osp_logging.h"
 #include "util/no_destructor.h"
-#include "util/stringprintf.h"
+#include "util/osp_logging.h"
 
 namespace openscreen::cast {
 
@@ -352,6 +352,13 @@ SenderSession::SenderSession(Configuration config)
                         [this](ErrorOr<ReceiverMessage> message) {
                           this->OnInputMessage(std::move(message));
                         });
+
+  if (config_.udp_receive_buffer_size.has_value()) {
+    config_.environment->SetReceiveBufferSize(*config_.udp_receive_buffer_size);
+  }
+  if (config_.udp_send_buffer_size.has_value()) {
+    config_.environment->SetSendBufferSize(*config_.udp_send_buffer_size);
+  }
 }
 
 SenderSession::~SenderSession() {
@@ -411,7 +418,7 @@ void SenderSession::SetStatsClient(SenderStatsClient* client) {
 
   // Create a StatisticsAnalyzer which can call the given stats_client_.
   stats_analyzer_ = std::make_unique<StatisticsAnalyzer>(
-      stats_client_, config_.environment->now_function(),
+      stats_client_.get(), config_.environment->now_function(),
       config_.environment->task_runner(), ClockOffsetEstimator::Create());
 
   // Instantiating StatisticsAnalyzer will create a StatisticsCollector, which
@@ -513,6 +520,7 @@ void SenderSession::OnCapabilitiesResponse(ErrorOr<ReceiverMessage> message) {
                                        message.error().message()));
     return;
   }
+
   if (!message.value().valid ||
       message.value().type != ReceiverMessage::Type::kCapabilitiesResponse) {
     HandleErrorMessage(message.value(), InvalidCapabilitiesResponseError());
@@ -528,7 +536,7 @@ void SenderSession::OnCapabilitiesResponse(ErrorOr<ReceiverMessage> message) {
   }
 
   if (remoting_version > kSupportedRemotingVersion) {
-    std::string error_message = StringFormat(
+    std::string error_message = std::format(
         "Receiver is using too new of a version for remoting ({} > {})",
         remoting_version, kSupportedRemotingVersion);
     config_.client.OnError(this, Error(Error::Code::kRemotingNotSupported,

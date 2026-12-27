@@ -27,6 +27,10 @@
 #include "chrome/browser/browser_switcher/browser_switcher_policy_migrator.h"
 #include "chrome/browser/enterprise/util/affiliation.h"
 #include "chrome/browser/infobars/simple_alert_infobar_creator.h"
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/infobars/browser_infobar_manager.h"
+#endif
+#include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/infobar.h"
@@ -74,11 +78,11 @@
 #include "chrome/browser/ui/android/tab_model/tab_model.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #else
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"  // nogncheck crbug.com/40147906
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #endif
 
 namespace policy {
@@ -192,7 +196,7 @@ class LocalTestInfoBarVisibilityManager :
   }
 
   // TabModelObserver
-  void DidSelectTab(TabAndroid* tab, TabModel::TabSelectionType type) override {
+  void DidSelectTab(TabAndroid* tab) override {
     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
     if (tab && tab->web_contents()) {
       EnsureInfobarForActiveLocalTestPolicies(tab->web_contents());
@@ -809,12 +813,7 @@ void ProfilePolicyConnector::UseLocalTestPolicyProvider() {
   policy_service_->UseLocalTestPolicyProvider(local_test_policy_provider_);
   policy_service()->RefreshPolicies(base::DoNothing(),
                                     PolicyFetchReason::kTest);
-  if (!local_test_infobar_visibility_manager_->infobar_active()) {
-    RunNowOnOrPostToUIThread(
-        base::BindOnce(&internal::LocalTestInfoBarVisibilityManager::
-                           AddInfobarsForActiveLocalTestPoliciesAllTabs,
-                       local_test_infobar_visibility_manager_->GetWeakPtr()));
-  }
+  UpdateLocalTestInfoBar(/*show=*/true);
 }
 
 void ProfilePolicyConnector::RevertUseLocalTestPolicyProvider() {
@@ -824,17 +823,51 @@ void ProfilePolicyConnector::RevertUseLocalTestPolicyProvider() {
       ->ClearPolicies();
   policy_service()->RefreshPolicies(base::DoNothing(),
                                     PolicyFetchReason::kTest);
-  if (local_test_infobar_visibility_manager_->infobar_active()) {
-    RunNowOnOrPostToUIThread(
-        base::BindOnce(&internal::LocalTestInfoBarVisibilityManager::
-                           DismissInfobarsForActiveLocalTestPoliciesAllTabs,
-                       local_test_infobar_visibility_manager_->GetWeakPtr()));
-  }
+  UpdateLocalTestInfoBar(/*show=*/false);
 }
 
 bool ProfilePolicyConnector::IsUsingLocalTestPolicyProvider() const {
   return local_test_policy_provider_ &&
          local_test_policy_provider_->is_active();
+}
+
+void ProfilePolicyConnector::UpdateLocalTestInfoBar(bool show) {
+#if !BUILDFLAG(IS_ANDROID)
+  if (infobars::IsInfoBarMigrated(
+          infobars::InfoBarDelegate::LOCAL_TEST_POLICIES_APPLIED_INFOBAR)) {
+    RunNowOnOrPostToUIThread(base::BindOnce(
+        [](bool show) {
+          if (auto* manager =
+                  infobars::BrowserInfoBarManager::From(g_browser_process)) {
+            if (show) {
+              manager->ShowGlobally(infobars::InfoBarDelegate::
+                                        LOCAL_TEST_POLICIES_APPLIED_INFOBAR);
+            } else {
+              manager->Hide(infobars::InfoBarDelegate::
+                                LOCAL_TEST_POLICIES_APPLIED_INFOBAR);
+            }
+          }
+        },
+        show));
+    return;
+  }
+#endif
+
+  if (show) {
+    if (!local_test_infobar_visibility_manager_->infobar_active()) {
+      RunNowOnOrPostToUIThread(
+          base::BindOnce(&internal::LocalTestInfoBarVisibilityManager::
+                             AddInfobarsForActiveLocalTestPoliciesAllTabs,
+                         local_test_infobar_visibility_manager_->GetWeakPtr()));
+    }
+  } else {
+    if (local_test_infobar_visibility_manager_->infobar_active()) {
+      RunNowOnOrPostToUIThread(
+          base::BindOnce(&internal::LocalTestInfoBarVisibilityManager::
+                             DismissInfobarsForActiveLocalTestPoliciesAllTabs,
+                         local_test_infobar_visibility_manager_->GetWeakPtr()));
+    }
+  }
 }
 
 void ProfilePolicyConnector::RecordAffiliationMetrics() {

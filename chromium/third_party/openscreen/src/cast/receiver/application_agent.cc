@@ -41,7 +41,7 @@ ApplicationAgent::ApplicationAgent(
 }
 
 ApplicationAgent::~ApplicationAgent() {
-  OSP_CHECK(task_runner_.IsRunningOnTaskRunner());
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
 
   idle_screen_app_ = nullptr;  // Prevent re-launching the idle screen app.
   SwitchToApplication({}, {}, nullptr);
@@ -292,15 +292,13 @@ Json::Value ApplicationAgent::HandleLaunch(const Json::Value& request,
 
 Json::Value ApplicationAgent::HandleStop(const Json::Value& request) {
   const Json::Value& session_id = request[kMessageKeySessionId];
-  if (session_id.isNull()) {
+  const bool has_session_id = !session_id.isNull();
+  const bool is_already_launched =
+      has_session_id && session_id.isString() && launched_app_ &&
+      session_id.asString() == launched_app_->GetSessionId();
+  if (!has_session_id || is_already_launched) {
     GoIdle();
-    return {};
-  }
-
-  if (session_id.isString() && launched_app_ &&
-      session_id.asString() == launched_app_->GetSessionId()) {
-    GoIdle();
-    return {};
+    return HandleGetStatus(request);
   }
 
   Json::Value response;
@@ -334,7 +332,7 @@ Error ApplicationAgent::SwitchToApplication(std::string app_id,
     if (it != registered_applications_.end()) {
       desired_app = it->second;
       if (desired_app != idle_screen_app_) {
-        fallback_app = idle_screen_app_;
+        fallback_app = idle_screen_app_.get();
       }
     } else {
       return Error(Error::Code::kItemNotFound, kMessageValueNotFound);
@@ -381,7 +379,7 @@ Error ApplicationAgent::SwitchToApplication(std::string app_id,
 void ApplicationAgent::GoIdle() {
   std::string app_id;
   if (idle_screen_app_) {
-    app_id = GetFirstAppId(idle_screen_app_);
+    app_id = GetFirstAppId(idle_screen_app_.get());
   }
   SwitchToApplication(app_id, {}, nullptr);
 }

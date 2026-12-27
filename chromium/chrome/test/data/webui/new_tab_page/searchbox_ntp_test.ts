@@ -5,7 +5,8 @@
 import 'chrome://new-tab-page/new_tab_page.js';
 
 import type {NtpSearchboxElement, SearchboxIconElement, SearchboxMatchElement} from 'chrome://new-tab-page/new_tab_page.js';
-import {BrowserProxyImpl, MetricsReporterImpl, SearchboxBrowserProxy} from 'chrome://new-tab-page/new_tab_page.js';
+import {BrowserProxyImpl, InputSource, MetricsReporterImpl, SearchboxBrowserProxy, SearchboxOverride} from 'chrome://new-tab-page/new_tab_page.js';
+import type {ContextualEntrypointAndMenuElement} from 'chrome://resources/cr_components/composebox/contextual_entrypoint_and_menu.js';
 import {createAutocompleteResultForTesting, createSearchMatchForTesting} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {PageMetricsCallbackRouter} from 'chrome://resources/js/metrics_reporter.mojom-webui.js';
@@ -16,6 +17,8 @@ import {assertIconMaskImageUrl, assertStyle, createClipboardEvent, createUrlMatc
 import {TestSearchboxBrowserProxy} from 'chrome://webui-test/cr_components/searchbox/test_searchbox_browser_proxy.js';
 import {TestMock} from 'chrome://webui-test/test_mock.js';
 import {eventToPromise, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
+
+import {createFuseboxAction} from './test_support.js';
 
 enum Attributes {
   SELECTED = 'selected',
@@ -264,8 +267,10 @@ suite('SearchboxTest', () => {
       const buttonsToTest = [
         {
           selector: '#voiceSearchButton',
-          iconUrl:
-              'url("chrome://resources/cr_components/searchbox/icons/mic.svg")',
+          iconUrl: `url("chrome://resources/cr_components/searchbox/icons/${
+              document.documentElement.hasAttribute('webui-rounded-icons') ?
+                  'mic.svg' :
+                  'mic_old.svg'}")`,
         },
         {
           selector: '#lensSearchButton',
@@ -604,7 +609,7 @@ suite('SearchboxTest', () => {
             iconPath: 'clock.svg',
             imageUrl: 'https://gstatic.com/',
             imageDominantColor: '#757575',
-            isRichSuggestion: true,
+            isTwoRowSuggestion: true,
           }),
         ];
         testProxy.callbackRouterRemote.autocompleteResultChanged(
@@ -662,7 +667,10 @@ suite('SearchboxTest', () => {
 
         // Mock image finishing loading, which should remove the temporary
         // background color.
-        matchEls[1]!.$.icon.$.image.dispatchEvent(new Event('load'));
+        const image = matchEls[1]!.$.icon.$.image;
+        const loadPromise = eventToPromise('load', image);
+        image.dispatchEvent(new Event('load'));
+        await loadPromise;
         await microtasksFinished();
         assertStyle(containerEl, 'background-color', 'rgba(0, 0, 0, 0)');
         // Realbox icon is not updated as the input does not feature images.
@@ -763,7 +771,7 @@ suite('SearchboxTest', () => {
             iconPath: 'clock.svg',
             imageUrl: 'https://gstatic.com/',
             imageDominantColor: '#757575',
-            isRichSuggestion: true,
+            isTwoRowSuggestion: true,
           }),
         ];
         testProxy.callbackRouterRemote.autocompleteResultChanged(
@@ -1310,4 +1318,45 @@ suite('SearchboxTest', () => {
 
         assertTrue(closeMenuCalled);
       });
+
+  test('closeContextMenu closes context menu', async () => {
+    const realbox = await createAndAppendRealbox({
+      ntpRealboxNextEnabled: true,
+    });
+    const context =
+        realbox.shadowRoot.querySelector<ContextualEntrypointAndMenuElement>(
+            '#context');
+    assertTrue(!!context);
+
+    let closeMenuCalled = false;
+    context.closeMenu = () => {
+      closeMenuCalled = true;
+    };
+
+    realbox.closeContextMenu();
+    assertTrue(closeMenuCalled);
+  });
+
+  test(
+      'handleFuseboxAction opens tab picker for kInputSourceTabPicker',
+      async () => {
+        const realbox = await createAndAppendRealbox({
+          ntpRealboxNextEnabled: true,
+        });
+        const context =
+            realbox.shadowRoot
+                .querySelector<ContextualEntrypointAndMenuElement>('#context');
+        assertTrue(!!context);
+
+        assertFalse(realbox.shareTabsFlyoutOpen);
+
+        await realbox.handleFuseboxAction(createFuseboxAction({
+          preselectedInputSource: InputSource.kInputSourceTabPicker,
+          searchboxOverride: SearchboxOverride.kRealbox,
+        }));
+        await microtasksFinished();
+
+        assertTrue(realbox.shareTabsFlyoutOpen);
+      });
+
 });

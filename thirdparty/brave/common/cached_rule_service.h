@@ -10,6 +10,7 @@
 #include "base/observer_list.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "build/build_config.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "net/base/backoff_entry.h"
 
@@ -45,7 +46,7 @@ class CachedRuleService : public KeyedService {
 #if BUILDFLAG(IS_IOS)
   void Load(
       const scoped_refptr<network::SharedURLLoaderFactory>& url_loader_factory,
-      PrefService* prefs);
+      const base::FilePath& profile_state_path);
 #else
   void Load(Profile* profile);
 #endif  // IS_IOS
@@ -80,6 +81,12 @@ class CachedRuleService : public KeyedService {
   base::WeakPtrFactory<CachedRuleService> weak_ptr_factory_{this};
 
  private:
+  // Complete load initialization after platform-specific callers provide the
+  // URL loader factory and profile path.
+  void LoadImpl(
+      scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+      const base::FilePath& profile_path);
+
   // Start downloading the rule set from the network.
   void StartDownload();
 

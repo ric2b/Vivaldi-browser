@@ -20,7 +20,6 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetControllerProvider;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
-import org.chromium.components.browser_ui.bottomsheet.EmptyBottomSheetObserver;
 import org.chromium.content_public.browser.ImeAdapter;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.ViewAndroidDelegate;
@@ -37,7 +36,7 @@ class TouchToFillAutofillViewBridge implements TouchToFillAutofillComponent.Dele
     private final WebContents mWebContents;
     private boolean mIsObserverRegistered;
     private final BottomSheetObserver mBottomSheetObserver =
-            new EmptyBottomSheetObserver() {
+            new BottomSheetObserver() {
                 @Override
                 public void onSheetClosed(@StateChangeReason int reason) {
                     if (reason != StateChangeReason.OMNIBOX_FOCUS
@@ -63,12 +62,12 @@ class TouchToFillAutofillViewBridge implements TouchToFillAutofillComponent.Dele
         mWindowAndroid = windowAndroid;
         mBottomSheetController = bottomSheetController;
         mWebContents = webContents;
-        mComponent = new TouchToFillAutofillCoordinator();
-        mComponent.initialize(
-                context,
-                bottomSheetController,
-                this,
-                new BottomSheetFocusHelper(bottomSheetController, windowAndroid));
+        mComponent =
+                new TouchToFillAutofillCoordinator(
+                        context,
+                        bottomSheetController,
+                        this,
+                        new BottomSheetFocusHelper(bottomSheetController, windowAndroid));
     }
 
     @CalledByNative
@@ -85,12 +84,12 @@ class TouchToFillAutofillViewBridge implements TouchToFillAutofillComponent.Dele
     }
 
     @CalledByNative
-    void show() {
+    void showPersonalContextNotice() {
         if (!mIsObserverRegistered) {
             mBottomSheetController.addObserver(mBottomSheetObserver);
             mIsObserverRegistered = true;
         }
-        mComponent.show();
+        mComponent.showPersonalContextNotice();
     }
 
     @CalledByNative
@@ -143,11 +142,14 @@ class TouchToFillAutofillViewBridge implements TouchToFillAutofillComponent.Dele
 
     @CalledByNative
     void destroy() {
+        if (mNativeViewImpl == 0) {
+            return;
+        }
+        mNativeViewImpl = 0;
         if (mIsObserverRegistered) {
             mBottomSheetController.removeObserver(mBottomSheetObserver);
             mIsObserverRegistered = false;
         }
-        mNativeViewImpl = 0;
         mComponent.destroy();
     }
 

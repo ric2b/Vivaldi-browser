@@ -7,24 +7,25 @@
 #include <memory>
 
 #include "base/feature_list.h"
+#include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
 #include "chrome/browser/contextual_cueing/features.h"
-//#include "chrome/browser/glic/browser_ui/glic_nudge_controller.h"
-//#include "chrome/browser/glic/public/features.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
-//#include "chrome/browser/glic/public/glic_instance.h"
-//#include "chrome/browser/glic/public/glic_invoke_options.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
-//#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
-//#include "chrome/browser/glic/suggestions/contextual_cueing_enums.h"
-//#include "chrome/browser/glic/suggestions/contextual_cueing_features.h"
-//#include "chrome/browser/glic/suggestions/contextual_cueing_page_data.h"
-//#include "chrome/browser/glic/suggestions/contextual_cueing_service.h"
-//#include "chrome/browser/glic/suggestions/contextual_cueing_service_factory.h"
-//#include "chrome/browser/glic/suggestions/zero_state_suggestions_page_data.h"
+#include "chrome/browser/glic/browser_ui/glic_nudge_controller.h"
+#include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_instance.h"
+#include "chrome/browser/glic/public/glic_invoke_options.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/suggestions/contextual_cueing_enums.h"
+#include "chrome/browser/glic/suggestions/contextual_cueing_features.h"
+#include "chrome/browser/glic/suggestions/contextual_cueing_page_data.h"
+#include "chrome/browser/glic/suggestions/contextual_cueing_service.h"
+#include "chrome/browser/glic/suggestions/contextual_cueing_service_factory.h"
+#include "chrome/browser/glic/suggestions/zero_state_suggestions_page_data.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
@@ -32,11 +33,9 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
-#include "chrome/browser/ui/side_panel/side_panel_ui_provider.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
 #include "chrome/common/pref_names.h"
 #include "components/feature_engagement/public/feature_constants.h"
-#include "components/history/core/browser/features.h"
 #include "components/optimization_guide/core/hints/hints_processing_util.h"
 #include "components/optimization_guide/core/hints/optimization_guide_decider.h"
 #include "components/optimization_guide/core/hints/optimization_metadata.h"
@@ -50,6 +49,7 @@
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "third_party/blink/public/common/features.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -58,17 +58,14 @@
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #else
 #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"  // nogncheck crbug.com/40147906
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)   // Vivaldi keep disabled
-#include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/glic/glic_button_interface.h"  // nogncheck crbug.com/40147906
 #include "ui/views/controls/button/label_button.h"  // nogncheck crbug.com/40147906
 #endif
 
 namespace glic {
+
+DEFINE_USER_DATA(ContextualCueingHelper);
 
 ContextualCueingHelper::AutoOpenResult
 ContextualCueingHelper::RecordAutoOpenResult(GlicAutoOpenResult result) {
@@ -112,13 +109,13 @@ class ScopedNudgeDecisionRecorder {
 };
 
 ContextualCueingHelper::ContextualCueingHelper(
-    content::WebContents* web_contents,
+    tabs::TabInterface* tab,
     OptimizationGuideKeyedService* ogks,
     ContextualCueingService* ccs)
-    : content::WebContentsObserver(web_contents),
-      content::WebContentsUserData<ContextualCueingHelper>(*web_contents),
+    : content::WebContentsObserver(tab->GetContents()),
       optimization_guide_keyed_service_(ogks),
-      contextual_cueing_service_(ccs) {
+      contextual_cueing_service_(ccs),
+      scoped_unowned_user_data_(tab->GetUnownedUserDataHost(), *this) {
   if (IsContextualCueingEnabled()) {
     // LINT.IfChange(OptType)
     optimization_guide_keyed_service_->RegisterOptimizationTypes(
@@ -130,7 +127,6 @@ ContextualCueingHelper::ContextualCueingHelper(
 ContextualCueingHelper::~ContextualCueingHelper() = default;
 
 glic::GlicNudgeController* ContextualCueingHelper::GetGlicNudgeController() {
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (!IsContextualCueingEnabled()) {
     return nullptr;
   }
@@ -144,8 +140,6 @@ glic::GlicNudgeController* ContextualCueingHelper::GetGlicNudgeController() {
     return nullptr;
   }
   return glic::GlicNudgeController::From(browser);
-#endif // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  return nullptr;
 }
 
 void ContextualCueingHelper::PrimaryPageChanged(content::Page& page) {
@@ -206,7 +200,6 @@ void ContextualCueingHelper::DidFinishNavigation(
         web_contents(), std::string(), /*prompt_suggestion=*/std::nullopt,
         glic::GlicNudgeActivity::kNudgeIgnoredNavigation, base::DoNothing());
   }
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   // Do not report page loads for these types of navigations.
   if (navigation_handle->IsErrorPage() ||
@@ -214,17 +207,13 @@ void ContextualCueingHelper::DidFinishNavigation(
     return;
   }
 
-  // If `history::kVisitedLinksOn404` is enabled, then
-  // `navigation_handle->ShouldUpdateHistory()` will return true for reachable
-  // 404 pages. In that case, we need to ignore such pages.
-  if (base::FeatureList::IsEnabled(history::kVisitedLinksOn404)) {
-    const int status_code =
-        navigation_handle->GetResponseHeaders()
-            ? navigation_handle->GetResponseHeaders()->response_code()
-            : 0;
-    if (status_code == 404) {
-      return;
-    }
+  // Ignore 404 pages.
+  const int status_code =
+      navigation_handle->GetResponseHeaders()
+          ? navigation_handle->GetResponseHeaders()->response_code()
+          : 0;
+  if (status_code == 404) {
+    return;
   }
 
   // We have already initiated nudging sequence for the page. Do not report page
@@ -334,17 +323,12 @@ bool ContextualCueingHelper::IsBrowserBlockingNudges(
   }
 
   BrowserWindowInterface* browser_window_interface =
-#if !BUILDFLAG(IS_ANDROID)
       tab_interface->GetBrowserWindowInterface();
-#else
-      // NEEDS_ANDROID_IMPL: GetBrowserWindowInterface will be available later
-      nullptr;
-#endif
+
+#if !BUILDFLAG(IS_ANDROID)  // NEEDS_ANDROID_IMPL
   if (!browser_window_interface) {
     return false;
   }
-
-#if !BUILDFLAG(IS_ANDROID)  // NEEDS_ANDROID_IMPL
   auto* user_education_interface =
       BrowserUserEducationInterface::From(browser_window_interface);
   if (!user_education_interface) {
@@ -358,8 +342,6 @@ bool ContextualCueingHelper::IsBrowserBlockingNudges(
   }
 #endif
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_ANDROID)  // Vivaldi keep disabled
-  // NEEDS_ANDROID_IMPL
   Profile* profile =
       Profile::FromBrowserContext(web_contents()->GetBrowserContext());
 
@@ -370,16 +352,9 @@ bool ContextualCueingHelper::IsBrowserBlockingNudges(
   auto* glic_service =
       glic::GlicKeyedServiceFactory::GetGlicKeyedService(profile);
 
-  if (glic_service->IsPanelShowingForBrowser(*browser_window_interface)) {
+  if (browser_window_interface &&
+      glic_service->IsPanelShowingForBrowser(*browser_window_interface)) {
     recorder->set_nudge_decision(NudgeDecision::kNudgeNotShownWindowShowing);
-    return true;
-  }
-
-  auto* glic_side_panel_coordinator =
-      glic::GlicSidePanelCoordinator::GetForTab(tab_interface);
-  if (glic_side_panel_coordinator && glic_side_panel_coordinator->IsShowing()) {
-    recorder->set_nudge_decision(
-        NudgeDecision::kNudgeNotShownSidePanelForTabShowing);
     return true;
   }
 
@@ -389,8 +364,6 @@ bool ContextualCueingHelper::IsBrowserBlockingNudges(
     recorder->set_nudge_decision(NudgeDecision::kNudgeNotShownActorActiveOnTab);
     return true;
   }
-
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) // Vivaldi keep disabled
 
 #if !BUILDFLAG(IS_ANDROID)
   auto* controller = contextual_tasks::ContextualTasksPanelController::From(
@@ -423,7 +396,6 @@ void ContextualCueingHelper::OnCueingDecision(
     return;
   }
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   const GURL& url = web_contents()->GetLastCommittedURL();
   NudgeDecision can_show_decision =
       contextual_cueing_service_->CanShowNudge(url);
@@ -471,7 +443,6 @@ void ContextualCueingHelper::OnCueingDecision(
                           contextual_cueing_service_->GetWeakPtr(),
                           web_contents()->GetWeakPtr(), document_available_time,
                           decision_result->is_dynamic));
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }
 
 ContextualCueingHelper::AutoOpenResult
@@ -482,7 +453,7 @@ ContextualCueingHelper::AutoOpenGlicSidePanel(
   auto* tab_interface = tabs::TabInterface::GetFromContents(web_contents());
   auto* bwi =
       tab_interface ? tab_interface->GetBrowserWindowInterface() : nullptr;
-  auto* side_panel_ui = bwi ? SidePanelUIProvider::From(bwi) : nullptr;
+  auto* side_panel_ui = bwi ? SidePanelUI::From(bwi) : nullptr;
 
   if (side_panel_ui && side_panel_ui->IsSidePanelShowing()) {
     return RecordAutoOpenResult(
@@ -560,37 +531,37 @@ ContextualCueingHelper::AutoOpenGlicSidePanel(
 }
 
 // static
-void ContextualCueingHelper::MaybeCreateForWebContents(
-    content::WebContents* web_contents) {
+std::unique_ptr<ContextualCueingHelper> ContextualCueingHelper::MaybeCreate(
+    tabs::TabInterface* tab) {
   if (!IsContextualCueingEnabled() && !IsZeroStateSuggestionsEnabled()) {
-    return;
+    return nullptr;
   }
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   Profile* profile =
-      Profile::FromBrowserContext(web_contents->GetBrowserContext());
+      Profile::FromBrowserContext(tab->GetContents()->GetBrowserContext());
   if (!glic::GlicEnabling::IsProfileEligible(profile)) {
-    return;
+    return nullptr;
   }
 
   auto* optimization_guide_keyed_service =
       OptimizationGuideKeyedServiceFactory::GetForProfile(profile);
   if (!optimization_guide_keyed_service) {
-    return;
+    return nullptr;
   }
 
   auto* contextual_cueing_service =
       ContextualCueingServiceFactory::GetForProfile(profile);
   if (!contextual_cueing_service) {
-    return;
+    return nullptr;
   }
 
-  ContextualCueingHelper::CreateForWebContents(web_contents,
-                                               optimization_guide_keyed_service,
-                                               contextual_cueing_service);
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) // Vivaldi keep disabled
+  return base::WrapUnique(new ContextualCueingHelper(
+      tab, optimization_guide_keyed_service, contextual_cueing_service));
 }
 
-WEB_CONTENTS_USER_DATA_KEY_IMPL(ContextualCueingHelper);
+// static
+ContextualCueingHelper* ContextualCueingHelper::From(tabs::TabInterface* tab) {
+  return Get(tab->GetUnownedUserDataHost());
+}
 
 }  // namespace glic

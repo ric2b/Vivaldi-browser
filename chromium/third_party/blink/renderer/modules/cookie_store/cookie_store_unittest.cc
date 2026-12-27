@@ -100,11 +100,8 @@ class CookieStoreTest : public testing::Test {
             /*cookies_setting_overrides=*/net::CookieSettingOverrides(),
             /*devtools_cookies_setting_overrides=*/
             net::CookieSettingOverrides(),
-            /*cookie_observer=*/mojo::NullRemote(),
-            network::RestrictedCookieManager::ComputeFirstPartySetMetadata(
-                origin_,
-                &cookie_monster_,
-                isolation_info_))) {
+            /*prefer_bound_cookie_context=*/false,
+            /*cookie_observer=*/mojo::NullRemote())) {
     mojo::SetDefaultProcessErrorHandler(base::BindRepeating(
         &CookieStoreTest::OnBadMessage, base::Unretained(this)));
   }

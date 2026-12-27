@@ -16,6 +16,8 @@
 #include "base/debug/dump_without_crashing.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/i18n/language_tag.h"
+#include "base/i18n/language_tag_value_converters.h"
 #include "base/json/values_util.h"
 #include "base/location.h"
 #include "base/logging.h"
@@ -154,6 +156,12 @@ base::FilePath PrefService::GetFilePath(std::string_view path) const {
   std::optional<base::FilePath> result = base::ValueToFilePath(value);
   DCHECK(result);
   return *result;
+}
+
+base::i18n::LanguageTag PrefService::GetLanguageTag(
+    std::string_view path) const {
+  return base::i18n::ValueToLanguageTag(GetValue(path))
+      .value_or(base::i18n::GetKnownLanguageTag("und"));
 }
 
 bool PrefService::HasPrefPath(std::string_view path) const {
@@ -402,10 +410,15 @@ void PrefService::SetFilePath(std::string_view path,
   SetUserPrefValue(path, base::FilePathToValue(value));
 }
 
+void PrefService::SetLanguageTag(std::string_view path,
+                                 const base::i18n::LanguageTag& value) {
+  SetUserPrefValue(path, base::i18n::LanguageTagToValue(value));
+}
+
 void PrefService::SetInt64(std::string_view path, int64_t value) {
   CHECK_EQ(pref_registry_->GetRegisteredPrefType(path).value_or(
                PrefRegistry::RegisteredPrefType::kInt64),
-           PrefRegistry::RegisteredPrefType::kInt64, base::NotFatalUntil::M143)
+           PrefRegistry::RegisteredPrefType::kInt64)
       << path;
   SetUserPrefValue(path, base::Int64ToValue(value));
 }
@@ -413,7 +426,7 @@ void PrefService::SetInt64(std::string_view path, int64_t value) {
 int64_t PrefService::GetInt64(std::string_view path) const {
   CHECK_EQ(pref_registry_->GetRegisteredPrefType(path).value_or(
                PrefRegistry::RegisteredPrefType::kInt64),
-           PrefRegistry::RegisteredPrefType::kInt64, base::NotFatalUntil::M143)
+           PrefRegistry::RegisteredPrefType::kInt64)
       << path;
   const base::Value& value = GetValue(path);
   std::optional<int64_t> integer = base::ValueToInt64(value);
@@ -438,7 +451,7 @@ uint64_t PrefService::GetUint64(std::string_view path) const {
 void PrefService::SetTime(std::string_view path, base::Time value) {
   CHECK_EQ(pref_registry_->GetRegisteredPrefType(path).value_or(
                PrefRegistry::RegisteredPrefType::kTime),
-           PrefRegistry::RegisteredPrefType::kTime, base::NotFatalUntil::M143)
+           PrefRegistry::RegisteredPrefType::kTime)
       << path;
   SetUserPrefValue(path, base::TimeToValue(value));
 }
@@ -446,7 +459,7 @@ void PrefService::SetTime(std::string_view path, base::Time value) {
 base::Time PrefService::GetTime(std::string_view path) const {
   CHECK_EQ(pref_registry_->GetRegisteredPrefType(path).value_or(
                PrefRegistry::RegisteredPrefType::kTime),
-           PrefRegistry::RegisteredPrefType::kTime, base::NotFatalUntil::M143)
+           PrefRegistry::RegisteredPrefType::kTime)
       << path;
   const base::Value& value = GetValue(path);
   std::optional<base::Time> time = base::ValueToTime(value);

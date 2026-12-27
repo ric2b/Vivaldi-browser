@@ -1,5 +1,7 @@
 # Copyright 2023 Google LLC
 #
+# Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+#
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
@@ -166,6 +168,7 @@ xnnpack_unit_test(
         "//litert/tensor:datatypes",
         "//litert/tensor/backends/xnnpack:arithmetic",
         "//litert/tensor/backends/xnnpack:conversion",
+        "//litert/tensor/backends/xnnpack:graph",
         "//litert/tensor/utils:matchers_no_g3",
         "//src/configs:config_h",
         "//src/configs:hardware_config",
@@ -180,7 +183,6 @@ xnnpack_unit_test(
     tags = ["no_ynnpack"],
     deps = [
         "//:XNNPACK",
-        "//:common",
         "//:node_type",
         "//:operator_utils",
         "//:subgraph",
@@ -190,8 +192,8 @@ xnnpack_unit_test(
         "//litert/tensor:datatypes",
         "//litert/tensor/backends/xnnpack:arithmetic",
         "//litert/tensor/backends/xnnpack:conversion",
+        "//litert/tensor/backends/xnnpack:graph",
         "//litert/tensor/utils:matchers_no_g3",
-        "//src/configs:config_h",
         "//src/configs:hardware_config",
         "//src/subgraph/rewrites:cvt_to_fp32",
         "//test/subgraph/rewrites:subgraph_matcher",
@@ -269,7 +271,13 @@ xnnpack_unit_test(
         "//ynnpack/xnnpack:use_ynnpack": ["XNNPACK_USE_YNNPACK"],
         "//conditions:default": [],
     }),
-    deps = SUBGRAPH_TEST_DEPS,
+    deps = SUBGRAPH_TEST_DEPS + select({
+        "//ynnpack/xnnpack:use_ynnpack": [],
+        "//conditions:default": [
+            "//:operator_h",
+            "//src/configs:config_h",
+        ],
+    }),
 )
 
 xnnpack_unit_test(
@@ -429,6 +437,7 @@ xnnpack_unit_test(
         "//litert/tensor:datatypes",
         "//litert/tensor/backends/xnnpack:arithmetic",
         "//litert/tensor/backends/xnnpack:conversion",
+        "//litert/tensor/backends/xnnpack:graph",
         "//litert/tensor/utils:matchers_no_g3",
     ],
 )

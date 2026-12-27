@@ -11,17 +11,17 @@ import android.content.pm.FeatureInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Build.VERSION_CODES;
 import android.os.Process;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-
 import androidx.annotation.GuardedBy;
 import androidx.annotation.IntDef;
+import androidx.annotation.VisibleForTesting;
 
 import org.jni_zero.CalledByNative;
 import org.jni_zero.CalledByNativeForTesting;
@@ -34,16 +34,25 @@ import org.chromium.build.NativeLibraries;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
 /**
- * Caches device info during app start-up. For values that might change during the lifetime of the
- * app, refer to @see org.chromium.ui.base.DeviceFormFactor.java
+ * Caches device info for the lifetime of the process. Most fields are initialized during app
+ * start-up, while GMS info is initialized on first use. For values that might change during the
+ * lifetime of the app, refer to @see org.chromium.ui.base.DeviceFormFactor.java
  */
 @JNINamespace("base::android::device_info")
 @NullMarked
 public final class DeviceInfo {
     private static final String TAG = "DeviceInfo";
 
+    @VisibleForTesting
+    static final String XR_OPENXR_FEATURE_NAME = "android.software.xr.api.openxr";
+
+    @GuardedBy("GMS_INFO_LOCK")
     private static @Nullable String sGmsVersionCodeForTesting;
+
     private static @Nullable Boolean sIsAutomotiveForTesting;
     private static @Nullable Boolean sIsTVForTesting;
     private static boolean sInitialized;
@@ -53,7 +62,6 @@ public final class DeviceInfo {
     private static @Nullable Boolean sIsFoldableForTesting;
     private final IDeviceInfo mIDeviceInfo;
     private @Nullable Boolean mIsRetailDemoMode;
-    private @Nullable ApplicationInfo mGmsAppInfo;
 
     // This is the minimum width in DP that defines a large display device
     public static final int LARGE_DISPLAY_MIN_SCREEN_WIDTH_600_DP = 600;
@@ -62,6 +70,11 @@ public final class DeviceInfo {
     private static @Nullable DeviceInfo sInstance;
 
     private static final Object CREATION_LOCK = new Object();
+
+    private static final Object GMS_INFO_LOCK = new Object();
+
+    @GuardedBy("GMS_INFO_LOCK")
+    private static @Nullable GmsInfo sGmsInfo;
 
     @IntDef({FormFactor.TV, FormFactor.AUTOMOTIVE, FormFactor.DESKTOP, FormFactor.XR})
     @Retention(RetentionPolicy.SOURCE)
@@ -73,6 +86,61 @@ public final class DeviceInfo {
     }
 
     private static boolean sIsNativeLoaded;
+    private static volatile boolean sIsGmsVersionNativeLoaded;
+
+    private static final class GmsInfo {
+        final String mVersionCode;
+        final @Nullable ApplicationInfo mApplicationInfo;
+
+        GmsInfo(String versionCode, @Nullable ApplicationInfo applicationInfo) {
+            mVersionCode = versionCode;
+            mApplicationInfo = applicationInfo;
+        }
+    }
+
+    @VisibleForTesting
+    static final class SystemFeatureSnapshot {
+        final boolean mHasAutomotive;
+        final boolean mHasPc;
+        final boolean mHasHingeAngle;
+        final boolean mHasXr;
+        final int mVulkanDeqpLevel;
+
+        SystemFeatureSnapshot(FeatureInfo[] features) {
+            boolean hasAutomotive = false;
+            boolean hasPc = false;
+            boolean hasHingeAngle = false;
+            boolean hasXr = false;
+            boolean hasVulkanDeqpLevel = false;
+            int vulkanDeqpLevel = 0;
+
+            for (FeatureInfo feature : features) {
+                if (feature == null || feature.name == null) {
+                    continue;
+                }
+                String name = feature.name;
+                if (PackageManager.FEATURE_AUTOMOTIVE.equals(name)) {
+                    hasAutomotive = true;
+                } else if (PackageManager.FEATURE_PC.equals(name)) { // nocheck
+                    hasPc = true;
+                } else if (PackageManager.FEATURE_SENSOR_HINGE_ANGLE.equals(name)) {
+                    hasHingeAngle = true;
+                } else if (XR_OPENXR_FEATURE_NAME.equals(name)) {
+                    hasXr = true;
+                } else if (!hasVulkanDeqpLevel
+                        && PackageManager.FEATURE_VULKAN_DEQP_LEVEL.equals(name)) {
+                    vulkanDeqpLevel = feature.version;
+                    hasVulkanDeqpLevel = true;
+                }
+            }
+
+            mHasAutomotive = hasAutomotive;
+            mHasPc = hasPc;
+            mHasHingeAngle = hasHingeAngle;
+            mHasXr = hasXr;
+            mVulkanDeqpLevel = vulkanDeqpLevel;
+        }
+    }
 
     // Called by the native code to retrieve field values. There is no easy way to
     // return several fields from Java to native, so instead this calls back into
@@ -88,38 +156,65 @@ public final class DeviceInfo {
     public static void sendToNative(IDeviceInfo info) {
         DeviceInfoJni.get()
                 .fillFields(
-                        /* gmsVersionCode= */ info.gmsVersionCode,
                         /* isTV= */ info.isTv,
                         /* isAutomotive= */ info.isAutomotive,
                         /* isFoldable= */ (sIsFoldableForTesting != null)
                                 ? sIsFoldableForTesting
                                 : info.isFoldable,
-                        /* isDesktop= */ info.isDesktop,
+                        /* isDesktop= */ (sIsDesktopForTesting != null)
+                                ? sIsDesktopForTesting
+                                : info.isDesktop,
                         /* vulkanDeqpLevel= */ info.vulkanDeqpLevel,
                         /* isXr= */ (sIsXrForTesting != null) ? sIsXrForTesting : info.isXr,
                         /* wasLaunchedOnLargeDisplay= */ info.wasLaunchedOnLargeDisplay);
+        // Child processes receive GMS through AIDL. The browser's early capability snapshot leaves
+        // this null so that initializing the other fields does not trigger the package query.
+        if (info.gmsVersionCode != null) {
+            DeviceInfoJni.get().setGmsVersionCode(info.gmsVersionCode);
+        }
     }
 
     public static IDeviceInfo getAidlInfo() {
-        return getInstance().mIDeviceInfo;
+        IDeviceInfo info = getInstance().mIDeviceInfo;
+        // Native-only child processes cannot query Java, so materialize the lazy value before
+        // parceling this snapshot.
+        info.gmsVersionCode = getGmsVersionCode();
+        return info;
     }
 
     public static String getGmsVersionCode() {
-        return getInstance().mIDeviceInfo.gmsVersionCode;
+        synchronized (GMS_INFO_LOCK) {
+            return sGmsVersionCodeForTesting != null
+                    ? sGmsVersionCodeForTesting
+                    : getGmsInfoLocked().mVersionCode;
+        }
+    }
+
+    @CalledByNative
+    private static @JniType("std::string") String getGmsVersionCodeForNative() {
+        sIsGmsVersionNativeLoaded = true;
+        return getGmsVersionCode();
     }
 
     public static @Nullable ApplicationInfo getGmsAppInfo() {
-        return getInstance().mGmsAppInfo;
+        synchronized (GMS_INFO_LOCK) {
+            return getGmsInfoLocked().mApplicationInfo;
+        }
     }
 
     @CalledByNativeForTesting
     public static void setGmsVersionCodeForTest(@JniType("std::string") String gmsVersionCode) {
-        sGmsVersionCodeForTesting = gmsVersionCode;
-        // Every time we call getInstance in a test we reconstruct the mIDeviceInfo object, so we
-        // don't need to set mIDeviceInfo's copy here as it'll just get reconstructed.
-        ResettersForTesting.register(() -> sGmsVersionCodeForTesting = null);
-        if (sIsNativeLoaded) {
-            sendToNative(getInstance().mIDeviceInfo);
+        synchronized (GMS_INFO_LOCK) {
+            sGmsVersionCodeForTesting = gmsVersionCode;
+        }
+        ResettersForTesting.register(
+                () -> {
+                    synchronized (GMS_INFO_LOCK) {
+                        sGmsVersionCodeForTesting = null;
+                    }
+                });
+        if (sIsNativeLoaded || sIsGmsVersionNativeLoaded) {
+            DeviceInfoJni.get().setGmsVersionCode(gmsVersionCode);
         }
     }
 
@@ -156,13 +251,16 @@ public final class DeviceInfo {
     /**
      * Checks whether the current device is a foldable device.
      *
-     * <p><b>Limitation:</b> This implementation relies entirely on the presence of the {@code
-     * PackageManager.FEATURE_SENSOR_HINGE_ANGLE} system feature to identify foldables. Because this
-     * feature was officially introduced in Android 11 (API level 30), early foldable devices that
-     * launched on Android 9 or 10 (such as the original Samsung Galaxy Fold, Z Fold2, and Z Flip)
-     * use proprietary implementations instead of the standard AOSP hinge sensor feature.
-     * Consequently, this method will incorrectly return {@code false} for those specific legacy
-     * devices.
+     * <p>A device is considered foldable if it both declares the {@code
+     * PackageManager.FEATURE_SENSOR_HINGE_ANGLE} system feature and exposes a real {@code
+     * Sensor.TYPE_HINGE_ANGLE} sensor. The sensor is required because some system images (notably
+     * emulators) declare the feature statically even when no hinge exists.
+     *
+     * <p><b>Limitation:</b> The hinge angle sensor was officially introduced in Android 11 (API
+     * level 30), so early foldable devices that launched on Android 9 or 10 (such as the original
+     * Samsung Galaxy Fold, Z Fold2, and Z Flip) use proprietary implementations instead of the
+     * standard AOSP hinge sensor. Consequently, this method will incorrectly return {@code false}
+     * for those specific legacy devices.
      *
      * @return {@code true} if the device is recognized by the OS as having a hinge angle sensor,
      *     {@code false} otherwise (including on legacy Samsung foldables).
@@ -174,7 +272,9 @@ public final class DeviceInfo {
     }
 
     public static boolean isDesktop() {
-        return getInstance().mIDeviceInfo.isDesktop;
+        return (sIsDesktopForTesting != null)
+                ? sIsDesktopForTesting
+                : getInstance().mIDeviceInfo.isDesktop;
     }
 
     public static int getVulkanDeqpLevel() {
@@ -185,6 +285,7 @@ public final class DeviceInfo {
         return (sIsXrForTesting != null) ? sIsXrForTesting : getInstance().mIDeviceInfo.isXr;
     }
 
+    @CalledByNative
     public static boolean isRetailDemoMode() {
         if (sIsRetailDemoModeForTesting != null) {
             return sIsRetailDemoModeForTesting;
@@ -207,13 +308,27 @@ public final class DeviceInfo {
     }
 
     @CalledByNative
-    public static String getDeviceName() {
+    public static @JniType("std::string") @Nullable String getDeviceName() {
         return Settings.Global.getString(
                 ContextUtils.getApplicationContext().getContentResolver(), "device_name");
     }
 
     public static boolean isInitializedForTesting() {
         return sInitialized;
+    }
+
+    static boolean isGmsInfoInitializedForTesting() {
+        synchronized (GMS_INFO_LOCK) {
+            return sGmsInfo != null;
+        }
+    }
+
+    static void resetGmsInfoForTesting() {
+        synchronized (GMS_INFO_LOCK) {
+            sGmsInfo = null;
+            sGmsVersionCodeForTesting = null;
+        }
+        sIsGmsVersionNativeLoaded = false;
     }
 
     @CalledByNativeForTesting
@@ -287,6 +402,21 @@ public final class DeviceInfo {
         }
     }
 
+    @GuardedBy("GMS_INFO_LOCK")
+    private static GmsInfo getGmsInfoLocked() {
+        if (sGmsInfo == null) {
+            PackageInfo packageInfo = PackageUtils.getPackageInfo("com.google.android.gms", 0);
+            String versionCode = "gms versionCode not available.";
+            ApplicationInfo applicationInfo = null;
+            if (packageInfo != null) {
+                versionCode = String.valueOf(packageVersionCode(packageInfo));
+                applicationInfo = packageInfo.applicationInfo;
+            }
+            sGmsInfo = new GmsInfo(versionCode, applicationInfo);
+        }
+        return sGmsInfo;
+    }
+
     /**
      * Return the "long" version code of the given PackageInfo. Does the right thing for
      * before/after Android P when this got wider.
@@ -322,22 +452,34 @@ public final class DeviceInfo {
         return (int) (displayMetrics.widthPixels / displayMetrics.density);
     }
 
+    @VisibleForTesting
+    static @Nullable SystemFeatureSnapshot getSystemFeatureSnapshot(PackageManager pm) {
+        try {
+            FeatureInfo[] features = pm.getSystemAvailableFeatures();
+            return features == null ? null : new SystemFeatureSnapshot(features);
+        } catch (SecurityException e) {
+            Log.e(TAG, "Unable to query available system features", e);
+            return null;
+        }
+    }
+
+    /**
+     * Returns whether the device actually has a hinge angle sensor. Devices with a real hinge are
+     * required to expose a {@link Sensor#TYPE_HINGE_ANGLE} sensor, but some system images (notably
+     * emulators) declare {@code PackageManager.FEATURE_SENSOR_HINGE_ANGLE} without having one.
+     */
+    private static boolean hasHingeAngleSensor(Context context) {
+        // TYPE_HINGE_ANGLE was added in Android 11 (API 30).
+        if (Build.VERSION.SDK_INT < VERSION_CODES.R) return false;
+
+        var sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+        return sensorManager != null
+                && sensorManager.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) != null;
+    }
+
     private DeviceInfo() {
         mIDeviceInfo = new IDeviceInfo();
         sInitialized = true;
-        PackageInfo gmsPackageInfo = PackageUtils.getPackageInfo("com.google.android.gms", 0);
-        String gmsVersionCode;
-        if (gmsPackageInfo != null) {
-            mGmsAppInfo = gmsPackageInfo.applicationInfo;
-            gmsVersionCode = String.valueOf(packageVersionCode(gmsPackageInfo));
-        } else {
-            gmsVersionCode = "gms versionCode not available.";
-        }
-        if (sGmsVersionCodeForTesting != null) {
-            gmsVersionCode = sGmsVersionCodeForTesting;
-        }
-        mIDeviceInfo.gmsVersionCode = gmsVersionCode;
-
         Context appContext = ContextUtils.getApplicationContext();
         PackageManager pm = appContext.getPackageManager();
         // See https://developer.android.com/training/tv/start/hardware.html#runtime-check.
@@ -348,16 +490,27 @@ public final class DeviceInfo {
             mIDeviceInfo.isTv = sIsTVForTesting;
         }
 
-        boolean isAutomotive;
-        try {
-            isAutomotive = pm.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE);
-        } catch (SecurityException e) {
-            Log.e(TAG, "Unable to query for Automotive system feature", e);
+        // On Android T+, reuse the feature list that is already needed for the Vulkan deQP level
+        // rather than making separate PackageManager calls for each form-factor feature.
+        SystemFeatureSnapshot systemFeatures =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        ? getSystemFeatureSnapshot(pm)
+                        : null;
 
-            // `hasSystemFeature` can possibly throw an exception on modified instances of
-            // Android. In this case, assume the device is not a car since automotive vehicles
-            // should not have such a modification.
-            isAutomotive = false;
+        boolean isAutomotive;
+        if (systemFeatures != null) {
+            isAutomotive = systemFeatures.mHasAutomotive;
+        } else {
+            try {
+                isAutomotive = pm.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE);
+            } catch (SecurityException e) {
+                Log.e(TAG, "Unable to query for Automotive system feature", e);
+
+                // `hasSystemFeature` can possibly throw an exception on modified instances of
+                // Android. In this case, assume the device is not a car since automotive vehicles
+                // should not have such a modification.
+                isAutomotive = false;
+            }
         }
         mIDeviceInfo.isAutomotive = isAutomotive || BuildConfig.IS_OEM_AUTOMOTIVE_BUILD; // Vivaldi
 
@@ -369,37 +522,40 @@ public final class DeviceInfo {
                 (sIsDesktopForTesting != null)
                         ? sIsDesktopForTesting
                         : (BuildConfig.IS_DESKTOP_ANDROID
-                                        && pm.hasSystemFeature(PackageManager.FEATURE_PC))
+                                        && (systemFeatures != null
+                                                ? systemFeatures.mHasPc
+                                                : pm.hasSystemFeature(
+                                                        PackageManager.FEATURE_PC))) // nocheck
                                 || CommandLine.getInstance()
                                         .hasSwitch(BaseSwitches.FORCE_DESKTOP_ANDROID);
 
-        // Detect whether device is foldable.
+        // Detect whether device is foldable. The system feature alone is not sufficient: emulator
+        // system images declare FEATURE_SENSOR_HINGE_ANGLE in
+        // /vendor/etc/permissions/handheld_core_hardware.xml even for AVDs configured without a
+        // hinge (hw.sensor.hinge = no), so phone-sized emulators look like foldables. Devices with
+        // a real hinge must also expose a TYPE_HINGE_ANGLE sensor (CDD 7.3.12), so require the
+        // sensor itself. The sensor lookup is short-circuited by the feature check, so it is only
+        // performed on the few devices that declare the feature. See crbug.com/555859584.
         mIDeviceInfo.isFoldable =
                 !mIDeviceInfo.isDesktop
                         && Build.VERSION.SDK_INT >= VERSION_CODES.R
-                        && pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE);
+                        && (systemFeatures != null
+                                ? systemFeatures.mHasHingeAngle
+                                : pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE))
+                        && hasHingeAngleSensor(appContext);
         if (sIsFoldableForTesting != null) {
             mIDeviceInfo.isFoldable = sIsFoldableForTesting;
         }
 
-        int vulkanLevel = 0;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            FeatureInfo[] features = pm.getSystemAvailableFeatures();
-            if (features != null) {
-                for (FeatureInfo feature : features) {
-                    if (PackageManager.FEATURE_VULKAN_DEQP_LEVEL.equals(feature.name)) {
-                        vulkanLevel = feature.version;
-                        break;
-                    }
-                }
-            }
-        }
-        mIDeviceInfo.vulkanDeqpLevel = vulkanLevel;
+        mIDeviceInfo.vulkanDeqpLevel = systemFeatures == null ? 0 : systemFeatures.mVulkanDeqpLevel;
 
         mIDeviceInfo.wasLaunchedOnLargeDisplay =
                 getDeviceWidthInDp() >= LARGE_DISPLAY_MIN_SCREEN_WIDTH_600_DP;
 
-        mIDeviceInfo.isXr = pm.hasSystemFeature("android.software.xr.api.openxr");
+        mIDeviceInfo.isXr =
+                systemFeatures != null
+                        ? systemFeatures.mHasXr
+                        : pm.hasSystemFeature(XR_OPENXR_FEATURE_NAME);
         if (sIsXrForTesting != null) {
             mIDeviceInfo.isXr = sIsXrForTesting;
         }
@@ -427,7 +583,6 @@ public final class DeviceInfo {
     @NativeMethods
     interface Natives {
         void fillFields(
-                @JniType("std::string") String gmsVersionCode,
                 boolean isTV,
                 boolean isAutomotive,
                 boolean isFoldable,
@@ -435,5 +590,7 @@ public final class DeviceInfo {
                 int vulkanDeqpLevel,
                 boolean isXr,
                 boolean wasLaunchedOnLargeDisplay);
+
+        void setGmsVersionCode(@JniType("std::string") String gmsVersionCode);
     }
 }

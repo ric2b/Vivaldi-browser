@@ -13,6 +13,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
+#include "chrome/browser/readaloud/read_aloud_audio_broker.h"
 #include "chrome/common/readaloud/read_aloud.mojom.h"
 #include "components/dom_distiller/core/task_tracker.h"
 #include "components/keyed_service/core/keyed_service.h"
@@ -30,6 +31,8 @@ class Profile;
 namespace readaloud {
 
 class ReadAloudPlaybackSession;
+class ReadAloudServiceTest;
+class SpeechSynthesisBroker;
 
 // Central lifecycle and state orchestrator for the Read Aloud feature in
 // Chrome, which allows users to listen to web page content.
@@ -50,25 +53,6 @@ class ReadAloudService
       public read_aloud::mojom::ReadAloudPlaybackControllerClient,
       public content::WebContentsObserver {
  public:
-  // TODO(b/522830940): Share this enum with Java using java_cpp_enum.
-  enum class PlaybackState {
-    // Unknown state.
-    kUnknown = 0,
-    // An error occurred during playback.
-    kError = 1,
-    // 2 is skipped to maintain alignment with the legacy Read Aloud on Android.
-    // Buffering (audio is loading and not playing).
-    kBuffering = 3,
-    // Playback is paused.
-    kPaused = 4,
-    // Audio is actively playing.
-    kPlaying = 5,
-    // Playback is stopped (represents the end of playback).
-    kStopped = 6,
-    // Playback session is currently being created.
-    kPlaybackCreation = 7,
-  };
-
   enum class PlaybackMode {
     // Unspecified playback mode.
     kUnspecified = 0,
@@ -107,7 +91,8 @@ class ReadAloudService
                                            base::TimeDelta duration) = 0;
 
     // Called when playback state changes (e.g. playing, paused, buffering).
-    virtual void OnPlaybackStateChanged(PlaybackState playback_state) = 0;
+    virtual void OnPlaybackStateChanged(
+        read_aloud::mojom::PlaybackState playback_state) = 0;
 
     // Called when the available voices list and currently selected voice are updated.
     virtual void OnVoicesAvailable(const std::vector<Voice>& voices,
@@ -129,16 +114,30 @@ class ReadAloudService
     // Called when the playback state of a voice preview changes in settings.
     virtual void OnVoicePreviewPlaybackStateChanged(
         std::string_view voice_id,
-        PlaybackState playback_state) = 0;
+        read_aloud::mojom::PlaybackState playback_state) = 0;
 
     // Called with the result of a page readability assessment.
     virtual void OnReadabilityResult(const GURL& url, bool is_readable) = 0;
 
     // Called immediately before the native service is destroyed.
     virtual void OnNativeDestroyed() = 0;
+
+    // Called when the text content is chunked into sentences by the utility
+    // process.
+    virtual void OnTextChunked(const std::vector<std::u16string>& chunks) = 0;
   };
 
-  explicit ReadAloudService(Profile* profile);
+  // Callback type used to inject a fake or mock ReadAloudPlaybackController receiver
+  // during unit testing without friending test classes or exposing ForTesting methods.
+  using PlaybackControllerBinder = base::RepeatingCallback<void(
+      mojo::PendingReceiver<read_aloud::mojom::ReadAloudPlaybackController>,
+      mojo::PendingRemote<
+          read_aloud::mojom::ReadAloudPlaybackControllerClient>)>;
+
+  explicit ReadAloudService(
+      Profile* profile,
+      PlaybackControllerBinder controller_binder = {},
+      ReadAloudAudioBroker::AudioStreamFactoryBinder factory_binder = {});
 
   ReadAloudService(const ReadAloudService&) = delete;
   ReadAloudService& operator=(const ReadAloudService&) = delete;
@@ -173,6 +172,9 @@ class ReadAloudService
   // Sets the voice to be used for text-to-speech synthesis.
   void SetVoice(std::string_view voice_id);
 
+  // Sets the target language code for text-to-speech synthesis.
+  void SetLanguageCode(std::string_view language_code);
+
   // Plays a short audio sample of the specified voice.
   void PreviewVoice(std::string_view voice_id);
 
@@ -181,6 +183,7 @@ class ReadAloudService
 
   // Sets the playback mode (e.g., classic full read or summary overview).
   void SetPlaybackMode(PlaybackMode mode);
+  PlaybackMode playback_mode() const { return playback_mode_; }
 
   // Enables or disables synchronized word highlighting in the UI.
   void SetHighlightingEnabled(bool enabled);
@@ -204,6 +207,31 @@ class ReadAloudService
   // KeyedService:
   void Shutdown() override;
 
+  // Stops any active playback session and restarts the service lifecycle for
+  // the given `web_contents`, triggering page distillation and ensuring the
+  // utility process is connected.
+  void Initialize(content::WebContents* web_contents);
+
+  // TODO(b/553612030): Refactor out GetViewerHandleForTesting().
+  dom_distiller::ViewerHandle* GetViewerHandleForTesting() const {
+    return viewer_handle_.get();
+  }
+
+  // read_aloud::mojom::ReadAloudPlaybackControllerClient (called by Utility):
+  void OnPlaybackStateChanged(read_aloud::mojom::PlaybackState state) override;
+  void OnPlaybackDurationChanged(base::TimeDelta duration) override;
+  void OnWordBoundaryReached(uint32_t segment_index,
+                             uint32_t character_offset,
+                             base::TimeDelta audio_timestamp) override;
+  void OnTextChunked(const std::vector<std::u16string>& chunks) override;
+  void RequestSpeechSynthesis(
+      const std::u16string& text_chunk,
+      read_aloud::mojom::Speaker speaker,
+      uint64_t sequence_id,
+      read_aloud::mojom::ReadAloudPlaybackControllerClient::
+          RequestSpeechSynthesisCallback callback) override;
+
+ private:
   // Triggers distillation of a webpage using DomDistillerService.
   void DistillPage(content::WebContents* web_contents);
 
@@ -215,34 +243,28 @@ class ReadAloudService
   void OnDistillationFailed(
       dom_distiller::DistillationParseResult reason) override;
 
-  dom_distiller::ViewerHandle* GetViewerHandleForTesting() const {
-    return viewer_handle_.get();
-  }
-
-  // Initializes the connection to the utility process.
-  void Initialize();
-
- private:
-  // read_aloud::mojom::ReadAloudPlaybackControllerClient (called by Utility):
-  void OnPlaybackStateChanged(read_aloud::mojom::PlaybackState state) override;
-  void OnPlaybackDurationChanged(base::TimeDelta duration) override;
-  void OnWordBoundaryReached(uint32_t segment_index,
-                             uint32_t character_offset,
-                             base::TimeDelta audio_timestamp) override;
-  void RequestSpeechSynthesis(
-      const std::u16string& text_chunk,
-      uint64_t sequence_id,
-      read_aloud::mojom::ReadAloudPlaybackControllerClient::
-          RequestSpeechSynthesisCallback callback) override;
-
-  void EnsureServiceConnected();
+  // Sends page title and publisher metadata to the UI delegate.
+  void ProvideInitialMetadata();
+  void EnsurePlaybackControllerConnected();
+  void InitializeAudioStream();
+  void OnAudioStreamCreated(
+      const media::AudioParameters& params,
+      mojo::PendingRemote<media::mojom::AudioOutputStream> stream_remote,
+      media::mojom::ReadWriteAudioDataPipePtr data_pipe);
   void OnUtilityDisconnect();
-  PlaybackState GetCurrentPlaybackState() const;
+  void ResetUtilityConnection();
+  read_aloud::mojom::PlaybackState GetCurrentPlaybackState() const;
+  void HandlePlaybackError(std::string_view error_message);
 
   raw_ptr<Profile> profile_;
+  PlaybackControllerBinder controller_binder_;
+  std::unique_ptr<ReadAloudAudioBroker> audio_broker_;
   std::unique_ptr<dom_distiller::ViewerHandle> viewer_handle_;
   std::unique_ptr<Delegate> delegate_;
   base::TimeTicks distillation_start_time_;
+  std::string current_title_;
+  std::string current_publisher_;
+  base::TimeDelta current_duration_;
 
   // Connection to the Utility process Factory.
   mojo::Remote<read_aloud::mojom::ReadAloudPlaybackControllerFactory>
@@ -254,6 +276,8 @@ class ReadAloudService
       utility_observer_receiver_{this};
 
   std::unique_ptr<ReadAloudPlaybackSession> active_session_;
+  std::unique_ptr<SpeechSynthesisBroker> speech_synthesis_broker_;
+  PlaybackMode playback_mode_ = PlaybackMode::kClassic;
 
   base::WeakPtrFactory<ReadAloudService> weak_factory_{this};
 };

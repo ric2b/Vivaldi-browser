@@ -66,7 +66,7 @@ public abstract class TabModelSelectorBase
 
     private final Callback<TabModel> mIncognitoReauthDialogDelegateCallback;
 
-    private final List<TabModelObserver> mPendingObservers = new ArrayList<>();
+    private final ArrayList<TabModelObserver> mPendingObservers = new ArrayList<>();
 
     protected @Nullable IncognitoReauthDialogDelegate mIncognitoReauthDialogDelegate;
 
@@ -111,6 +111,7 @@ public abstract class TabModelSelectorBase
             }
         }
         mPendingObservers.clear();
+        mPendingObservers.trimToSize();
 
         TabModelObserver tabModelObserver =
                 new TabModelObserver() {
@@ -154,7 +155,7 @@ public abstract class TabModelSelectorBase
 
     @Override
     public void selectModel(boolean incognito) {
-        if (mTabModelInternals.size() == 0) {
+        if (mTabModelInternals.isEmpty()) {
             mStartIncognito = incognito;
             return;
         }
@@ -164,9 +165,16 @@ public abstract class TabModelSelectorBase
 
         TabModelInternal newModel = mTabModelInternals.get(newIndex);
         TabModelInternal previousModel = (TabModelInternal) assumeNonNull(mTabModelSupplier.get());
+
+        previousModel.notifyWillActiveStateChange(/* active= */ false);
+        newModel.notifyWillActiveStateChange(/* active= */ true);
+
         previousModel.setActive(false);
         newModel.setActive(true);
         mTabModelSupplier.set(newModel);
+
+        previousModel.notifyDidActiveStateChange(/* active= */ false);
+        newModel.notifyDidActiveStateChange(/* active= */ true);
     }
 
     @Override
@@ -199,7 +207,7 @@ public abstract class TabModelSelectorBase
 
     @Override
     public TabModel getCurrentModel() {
-        if (mTabModelInternals.size() == 0) return EmptyTabModel.getInstance(false);
+        if (mTabModelInternals.isEmpty()) return EmptyTabModel.getInstance(false);
         return assumeNonNull(mTabModelSupplier.get());
     }
 
@@ -234,19 +242,19 @@ public abstract class TabModelSelectorBase
 
     @Override
     public boolean isIncognitoSelected() {
-        if (mTabModelInternals.size() == 0) return mStartIncognito;
+        if (mTabModelInternals.isEmpty()) return mStartIncognito;
         return getCurrentModel().isIncognito();
     }
 
     @Override
     public boolean isIncognitoBrandedModelSelected() {
-        if (mTabModelInternals.size() == 0) return mStartIncognito;
+        if (mTabModelInternals.isEmpty()) return mStartIncognito;
         return getCurrentModel().isIncognitoBranded();
     }
 
     @Override
     public boolean isOffTheRecordModelSelected() {
-        if (mTabModelInternals.size() == 0) return mStartIncognito;
+        if (mTabModelInternals.isEmpty()) return mStartIncognito;
         return getCurrentModel().isOffTheRecord();
     }
 
@@ -413,23 +421,13 @@ public abstract class TabModelSelectorBase
 
     /**
      * Notifies all the listeners that a new tab has been created.
+     *
      * @param tab The tab that has been created.
-     * @param creationState How the tab was created.
      */
     private void notifyNewTabCreated(Tab tab, @TabCreationState int creationState) {
         for (TabModelSelectorObserver listener : mObservers) {
-            listener.onNewTabCreated(tab, creationState);
-        }
-    }
-
-    /**
-     * Notifies all the listeners that a tab has been hidden to switch to another.
-     *
-     * @param tab The tab that has been hidden.
-     */
-    protected void notifyTabHidden(Tab tab) {
-        for (TabModelSelectorObserver listener : mObservers) {
-            listener.onTabHidden(tab);
+            listener.onNewTabCreated(tab);
+            listener.onNewTabCreated(tab, creationState); // Vivaldi
         }
     }
 

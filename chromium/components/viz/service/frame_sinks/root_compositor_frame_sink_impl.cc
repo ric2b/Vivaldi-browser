@@ -469,12 +469,14 @@ void RootCompositorFrameSinkImpl::ForceImmediateDrawAndSwapIfPossible() {
   display_->ForceImmediateDrawAndSwapIfPossible();
 }
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_MAC)
 void RootCompositorFrameSinkImpl::UpdateRefreshRate(float refresh_rate) {
   if (external_begin_frame_source_)
     external_begin_frame_source_->UpdateRefreshRate(refresh_rate);
 }
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_MAC)
 
+#if BUILDFLAG(IS_ANDROID)
 void RootCompositorFrameSinkImpl::SetAdaptiveRefreshRateInfo(
     mojom::AdaptiveRefreshRateInfoPtr info) {
   supports_adaptive_refresh_rate_ =
@@ -530,6 +532,11 @@ void RootCompositorFrameSinkImpl::SetSupportedRefreshRates(
   if (!exact_supported_refresh_rates_.empty() && display_) {
     display_->NotifyMinSupportedVsyncInterval(
         exact_supported_refresh_rates_.begin()->first);
+  }
+
+  if (external_begin_frame_source_) {
+    external_begin_frame_source_->SetSupportedRefreshRates(
+        exact_supported_refresh_rates_);
   }
 
   UpdateFrameIntervalDeciderSettings();
@@ -686,7 +693,8 @@ void RootCompositorFrameSinkImpl::UpdateFrameIntervalDeciderSettings() {
   std::vector<std::unique_ptr<FrameIntervalMatcher>> matchers;
 
 #if BUILDFLAG(IS_ANDROID)
-  if (supports_adaptive_refresh_rate_) {
+  if (supports_adaptive_refresh_rate_ &&
+      !interval_decider_use_fixed_intervals_) {
     matchers.push_back(std::make_unique<UserInputBoostMatcher>());
     if (!adaptive_refresh_rate_velocity_points_.empty()) {
       matchers.push_back(std::make_unique<SlowScrollThrottleMatcher>(
@@ -740,6 +748,21 @@ void RootCompositorFrameSinkImpl::UpdateFrameIntervalDeciderSettings() {
     continuous_range_settings.max_interval = max_vsync_interval_.value();
     continuous_range_settings.default_interval = base::TimeDelta();
     settings.interval_settings = continuous_range_settings;
+#if BUILDFLAG(IS_ANDROID)
+  } else if (!exact_supported_refresh_rates_.empty() &&
+             base::FeatureList::IsEnabled(
+                 features::kAndroidFrameIntervalContinuousRange)) {
+    // Bound matched frame intervals by the display's max supported refresh
+    // rate. The max interval is unbounded so that content slower than the
+    // display's supported rates is still voted as-is, leaving it to
+    // SurfaceFlinger to pick a compatible display mode.
+    FrameIntervalMatcher::ContinuousRangeSettings continuous_range_settings;
+    continuous_range_settings.min_interval =
+        exact_supported_refresh_rates_.begin()->first;
+    continuous_range_settings.max_interval = base::TimeDelta::Max();
+    continuous_range_settings.default_interval = base::TimeDelta();
+    settings.interval_settings = continuous_range_settings;
+#endif
   } else {
     settings.interval_settings = {};
   }

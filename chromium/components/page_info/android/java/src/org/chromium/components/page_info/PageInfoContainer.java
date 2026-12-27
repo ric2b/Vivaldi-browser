@@ -24,9 +24,9 @@ import org.chromium.ui.widget.ChromeImageButton;
 
 // Vivaldi
 import android.util.DisplayMetrics;
+import android.widget.ImageView;
 import org.chromium.build.BuildConfig;
 import org.chromium.ui.base.ViewUtils;
-import org.chromium.ui.widget.ChromeImageView;
 
 /** Represents the url, a sub page header and container for page info content. */
 @NullMarked
@@ -84,7 +84,7 @@ public class PageInfoContainer extends FrameLayout {
     private final TextView mSubpageTitle;
 
     // Vivaldi
-    private ChromeImageView mFavIcon;
+    private ImageView mFavIcon;
 
     public PageInfoContainer(Context context) {
         super(context);

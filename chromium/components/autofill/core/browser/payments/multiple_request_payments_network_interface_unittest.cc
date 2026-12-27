@@ -8,7 +8,7 @@
 #include "components/autofill/core/browser/payments/payments_autofill_client.h"
 #include "components/autofill/core/browser/payments/payments_network_interface_test_base.h"
 #include "components/autofill/core/browser/payments/payments_request_details.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -412,6 +412,65 @@ TEST_P(MultipleRequestGetVirtualCardEnrollmentDetailsTest,
       NOTREACHED();
   }
   EXPECT_EQ(result, result_);
+}
+
+class MultipleRequestGetDetailsForUpdateCardTest
+    : public MultipleRequestPaymentsNetworkInterfaceTest {
+ public:
+  MultipleRequestGetDetailsForUpdateCardTest() = default;
+  ~MultipleRequestGetDetailsForUpdateCardTest() override = default;
+
+ protected:
+  void SendGetDetailsForUpdateCardRequest() {
+    GetDetailsForUpdateCardRequestDetails request_details;
+    request_details.app_locale = "en-US";
+    request_details.billing_customer_number = 111222333444L;
+    request_details.instrument_id = 123456789L;
+
+    id_ = payments_network_interface_->GetDetailsForUpdateCard(
+        request_details,
+        base::BindOnce(&MultipleRequestGetDetailsForUpdateCardTest::
+                           OnDidGetDetailsForUpdateCard,
+                       GetWeakPtr()));
+  }
+
+  PaymentsRpcResult result_ = PaymentsRpcResult::kNone;
+  std::string context_token_;
+
+ private:
+  base::WeakPtr<MultipleRequestGetDetailsForUpdateCardTest> GetWeakPtr() {
+    return weak_ptr_factory_.GetWeakPtr();
+  }
+
+  void OnDidGetDetailsForUpdateCard(PaymentsRpcResult result,
+                                    const std::string& context_token) {
+    result_ = result;
+    context_token_ = context_token;
+  }
+
+  base::WeakPtrFactory<MultipleRequestGetDetailsForUpdateCardTest>
+      weak_ptr_factory_{this};
+};
+
+TEST_F(MultipleRequestGetDetailsForUpdateCardTest,
+       GetDetailsForUpdateCard_Success) {
+  SendGetDetailsForUpdateCardRequest();
+  IssueOAuthToken();
+  ReturnResponse(
+      net::HTTP_OK,
+      "{\"context_token\":\"test_context_token\",\"card_details\":{}}");
+
+  EXPECT_EQ(PaymentsRpcResult::kSuccess, result_);
+  EXPECT_EQ("test_context_token", context_token_);
+}
+
+TEST_F(MultipleRequestGetDetailsForUpdateCardTest,
+       GetDetailsForUpdateCard_Failure) {
+  SendGetDetailsForUpdateCardRequest();
+  IssueOAuthToken();
+  ReturnResponse(net::HTTP_OK, "{\"error\":{\"code\":\"INTERNAL\"}}");
+
+  EXPECT_EQ(PaymentsRpcResult::kTryAgainFailure, result_);
 }
 
 }  // namespace

@@ -5,6 +5,7 @@
 module browser.context_hub.mojom;
 
 import "mojo/public/mojom/base/time.mojom";
+import "mojo/public/mojom/base/uuid.mojom";
 import "url/mojom/url.mojom";
 
 feature kAutoTabGroups {
@@ -17,28 +18,94 @@ feature kAutoTodos {
   const bool default_state = false;
 };
 
+feature kSmartSearch {
+  const string name = "SmartSearch";
+  const bool default_state = false;
+};
+
+feature kTopics {
+  const string name = "Topics";
+  const bool default_state = false;
+};
+
+enum AutoTodoStatus {
+  kActive,
+  kCompleted,
+  kDismissed,
+};
+
+enum AutoTodoGroup {
+  kNoMatch,
+  kNudgeToClose,
+  kReadingList,
+  kUnfinishedAction,
+  kShoppingCart,
+};
+
 struct GmailReference {
   url.mojom.Url message_url;
+  string subject;
 };
 
 struct PhotosReference {
   url.mojom.Url photos_url;
 };
 
+struct DriveFile {
+  url.mojom.Url url;
+  string name;
+};
+
 union SourceReference {
   GmailReference gmail;
   PhotosReference photos;
+  DriveFile drive;
+};
+
+// Data for Gmail-based AutoTodos.
+struct FirstPartyData {
+  // Source URLs where the AutoTodo was generated from.
+  array<SourceReference> source_references;
+  // The URL to navigate to when the user clicks to start the item.
+  url.mojom.Url actionable_url;
+};
+
+// Data for Browser tab-based AutoTodos.
+struct ThirdPartyData {
+  // Associated tab Session ID.
+  int64 tab_id;
+  // Timestamp when the associated tab was last active.
+  mojo_base.mojom.Time last_active_timestamp;
+  // The group that this Tab-Todo belongs to.
+  AutoTodoGroup group_type;
+};
+
+union AutoTodoData {
+  // Data for Gmail-based AutoTodos.
+  FirstPartyData first_party;
+  // Data for Browser tab-based AutoTodos.
+  ThirdPartyData third_party;
 };
 
 // Represents an item in the Auto Todo list.
 struct AutoTodoItem {
+  string id;
   string title;
   string description;
-  array<SourceReference> source_references;
-  // The URL to navigate to when the user clicks to start the item.
-  url.mojom.Url actionable_url;
+  // Status of the item.
+  AutoTodoStatus status;
   // Importance score between 0 and 1 for the item.
   float score;
+  // Type-specific data for the item.
+  AutoTodoData data;
+};
+
+// Metadata regarding the generation of Auto Todos.
+struct AutoTodosGenerationMetadata {
+  // Timestamp of the last successful generation.
+  mojo_base.mojom.Time last_generation_time;
+  // Whether the last generation attempt failed.
+  bool has_error;
 };
 
 enum EntryType {
@@ -46,6 +113,9 @@ enum EntryType {
   kTextSelection,
 };
 
+// Represents an entry stored in the memory bank.
+// See chrome/browser/context_hub/memory_bank/memory_bank_entry.h for field
+// descriptions.
 struct MemoryBankEntry {
   int64 id;
   EntryType type;
@@ -54,10 +124,12 @@ struct MemoryBankEntry {
   string tab_title;
   string? selected_text;
   array<string> tags;
+  string? note;
+  string? collection;
 };
 
 struct TabInfo {
-  int32 id;
+  int64 id;
   string title;
   url.mojom.Url url;
 };
@@ -65,6 +137,9 @@ struct TabInfo {
 struct TabGroup {
   string label;
   array<TabInfo> tabs;
+  // Unique identifier for the saved group managed by TabGroupSyncService,
+  // present for confirmed saved groups only.
+  mojo_base.mojom.Uuid? saved_guid;
 };
 
 enum ChatRole {
@@ -77,20 +152,164 @@ struct ChatMessage {
   string content;
 };
 
+// Context provided to the WebUI dialog for previewing the item to be saved.
+struct SaveToMemoryBankContext {
+  // The URL of the page where the context originated.
+  url.mojom.Url url;
+  // The title of the tab where the context originated.
+  string tab_title;
+  // The text selected from the page by the user.
+  string? selected_text;
+  // Whether the item being saved is a text selection rather than a tab.
+  bool is_text_selection;
+};
+
+// User-specified annotations when saving a context item to the memory bank.
+struct MemoryBankEntryAnnotations {
+  // The collection name the entry should belong to. Null if not assigned to
+  // no collection.
+  string? collection;
+  // User-provided note for the entry. Null if no note is provided.
+  string? note;
+  // Tags associated with the entry for grouping. Null or empty if no tags
+  // are assigned.
+  array<string>? tags;
+};
+
+// Represents feedback on an Auto Todo item.
+struct AutoTodoItemFeedback {
+  // The ID of the Auto Todo item in question.
+  string todo_id;
+  // Whether the item was liked or disliked by the user. Used to gather quick
+  // feedback from teamfood users in a lightweight way.
+  bool liked;
+};
+
+// Represents a search result returned by the Smart Search feature.
+struct SmartSearchResult {
+  string description;
+  array<SourceReference> source_references;
+};
+
+// A browsing history visit belonging to a Topic.
+struct TopicVisit {
+  // URL of the visited page.
+  url.mojom.Url url;
+  // Title of the visited page.
+  string title;
+};
+
+// A suggested way for the user to pick a Topic back up.
+struct TopicContinuationQuery {
+  // Human-readable title shown to the user.
+  string title;
+  // Query used to run the follow-up search.
+  string prompt;
+};
+
+// A grouping of related browsing history shown in the Topics view.
+struct Topic {
+  // Stable identifier for the Topic.
+  string id;
+  // Display title of the Topic.
+  string title;
+  // When the Topic was created.
+  mojo_base.mojom.Time creation_time;
+  // Emoji representing the Topic, if there is one.
+  string? emoji;
+  // Long summary of the Topic, if there is one.
+  string? overview;
+  // Short summary of the Topic, if there is one.
+  string? short_overview;
+  // Visits belonging to the Topic.
+  array<TopicVisit> visits;
+  // Suggested follow-up searches for the Topic.
+  array<TopicContinuationQuery> continuation_queries;
+};
+
+// Represents either a topic ID or a full topic URL.
+union TopicIdOrUrl {
+  string topic_id;
+  url.mojom.Url topic_url;
+};
+
+// Interface for the browser process to push updates to the WebUI page.
+// Implemented in the renderer process (the Context Hub WebUI).
+interface Page {
+  // Notifies the WebUI when the list of Auto Todos in the cache changes.
+  [RuntimeFeature=kAutoTodos]
+  OnAutoTodosChanged(array<AutoTodoItem> todos);
+
+  // Notifies the WebUI when First Party Auto Todos generation state changes.
+  [RuntimeFeature=kAutoTodos]
+  OnFirstPartyAutoTodosGenerationStateChanged(bool is_generating);
+
+  // Notifies the WebUI when Third Party Auto Todos generation state changes.
+  [RuntimeFeature=kAutoTodos]
+  OnThirdPartyAutoTodosGenerationStateChanged(bool is_generating);
+};
+
 // Factory used by the WebUI page (caller) to create a PageHandler in the
 // browser process (callee) for the Context Hub page.
 interface PageHandlerFactory {
-  // Creates a PageHandler instance and binds it to the given receiver.
-  CreatePageHandler(pending_receiver<PageHandler> handler);
+  // Creates a PageHandler instance and binds it to the given receiver and page
+  // remote.
+  CreatePageHandler(
+      pending_remote<Page> page, pending_receiver<PageHandler> handler);
 };
 
 // Provides access to context hub features.
 // The WebUI page (caller) uses this to interact with the browser
 // process (callee).
 interface PageHandler {
-  // Generates and returns a list of Auto Todos. Gated by kAutoTodos flag.
+  // Generates and saves 1P Auto Todos to the cache. Gated by kAutoTodos flag.
   [RuntimeFeature=kAutoTodos]
-  GenerateAutoTodos() => (array<AutoTodoItem>? todos);
+  GenerateFirstPartyAutoTodos() => (bool success);
+
+  // Returns stored Auto Todos from the cache, differentiated by whether they
+  // are first party or third party, along with generation metadata for each.
+  [RuntimeFeature=kAutoTodos]
+  GetAutoTodos() => (array<AutoTodoItem> first_party_todos,
+                     array<AutoTodoItem> third_party_todos,
+                     AutoTodosGenerationMetadata first_party_metadata,
+                     AutoTodosGenerationMetadata third_party_metadata);
+
+  // Updates an existing Auto Todo item in the cache, returns true if
+  // successful.
+  [RuntimeFeature=kAutoTodos]
+  UpdateAutoTodo(AutoTodoItem todo) => (bool success);
+
+  // Generates Tab-based Todos and stores them in the cache. Gated by kAutoTodos
+  // flag.
+  [RuntimeFeature=kAutoTodos]
+  GenerateTabBasedTodos() => (bool success);
+
+  // Clears all first-party (Workspace) Auto Todos from the cache.
+  [RuntimeFeature=kAutoTodos]
+  ClearFirstPartyAutoTodos() => (bool success);
+
+  // Clears all third-party (Browser) Auto Todos from the cache.
+  [RuntimeFeature=kAutoTodos]
+  ClearThirdPartyAutoTodos() => (bool success);
+
+  // Stores or updates feedback on an Auto Todo item in the cache.
+  [RuntimeFeature=kAutoTodos]
+  SetTodoFeedback(AutoTodoItemFeedback feedback) => ();
+
+  // Deletes feedback on an Auto Todo item by Todo item ID from the cache.
+  [RuntimeFeature=kAutoTodos]
+  DeleteTodoFeedback(string id) => ();
+
+  // Clears all todo feedback items from the cache.
+  [RuntimeFeature=kAutoTodos]
+  ClearTodoFeedbacks() => ();
+
+  // Returns all cached todo feedback items from the cache.
+  [RuntimeFeature=kAutoTodos]
+  GetTodoFeedbacks() => (array<AutoTodoItemFeedback> feedbacks);
+
+  // Returns initial context details for saving to memory bank.
+  GetSaveToMemoryBankContext() => (SaveToMemoryBankContext? context);
 
   // Returns all entries currently stored in the memory bank.
   GetAllMemoryBankEntries() => (array<MemoryBankEntry> entries);
@@ -98,7 +317,22 @@ interface PageHandler {
   // Deletes entries from the memory bank.
   DeleteMemoryBankEntries(array<int64> ids) => ();
 
-  // Returns the list of tabs in the current window.
+  // Saves the current context entry to the memory bank with user annotations.
+  SaveMemoryBankEntry(MemoryBankEntryAnnotations annotations)
+      => (bool success);
+
+  // Returns all unique tags stored in the memory bank.
+  GetAllMemoryBankTags() => (array<string> tags);
+
+  // Returns all unique collections stored in the memory bank.
+  GetAllMemoryBankCollections() => (array<string> collections);
+
+  // Updates an existing memory bank entry with new user annotations.
+  UpdateMemoryBankEntryAnnotations(int64 id,
+                                   MemoryBankEntryAnnotations annotations)
+      => (bool success);
+
+  // Returns the list of open ungrouped tabs in the current window.
   [RuntimeFeature=kAutoTabGroups]
   GetTabs() => (array<TabInfo> tabs);
 
@@ -117,7 +351,10 @@ interface PageHandler {
                                      array<ChatMessage> history);
 
   // Switches to the specified tab.
-  SwitchToTab(int32 tab_id);
+  SwitchToTab(int64 tab_id);
+
+  // Closes the specified tab.
+  CloseTab(int64 tab_id);
 
   // Clears stored tab groups.
   [RuntimeFeature=kAutoTabGroups]
@@ -126,4 +363,74 @@ interface PageHandler {
   // Clears stored tab group chat history.
   [RuntimeFeature=kAutoTabGroups]
   ClearTabGroupChatHistory() => ();
+
+  // Sends a request to Gemini with the user command and selected memory bank
+  // entry IDs. If `save_to_history` is true, the turn is saved to the memory
+  // bank chat history.
+  AskGeminiWithContext(
+      string user_command, array<int64> memory_bank_entry_ids,
+      bool save_to_history)
+      => (ChatMessage response);
+
+  // Returns stored memory bank chat history.
+  GetMemoryBankChatHistory() => (array<ChatMessage> history);
+
+  // Clears stored memory bank chat history.
+  ClearMemoryBankChatHistory() => ();
+
+  // Confirms all suggested tab groups to the browser window and saves them
+  // to TabGroupSyncService.
+  [RuntimeFeature=kAutoTabGroups]
+  ConfirmAllTabGroups() => (bool success);
+
+  // Returns list of confirmed tab groups currently open or saved.
+  [RuntimeFeature=kAutoTabGroups]
+  GetConfirmedTabGroups() => (array<TabGroup> groups);
+
+  // Removes a confirmed tab group from TabGroupSyncService and ungroups its
+  // open tabs in the browser window without closing them.
+  [RuntimeFeature=kAutoTabGroups]
+  RemoveConfirmedTabGroup(mojo_base.mojom.Uuid saved_guid) => ();
+
+  // Closes an open confirmed tab group from the browser window without removing
+  // its saved state from TabGroupSyncService.
+  [RuntimeFeature=kAutoTabGroups]
+  CloseConfirmedTabGroup(mojo_base.mojom.Uuid saved_guid) => ();
+
+  // Removes all confirmed tab groups from TabGroupSyncService and ungroups
+  // their open tabs in the browser window.
+  [RuntimeFeature=kAutoTabGroups]
+  RemoveAllConfirmedTabGroups() => ();
+
+  // Executes the provided natural language query to search across Drive
+  // artifacts.
+  [RuntimeFeature=kSmartSearch]
+  ExecuteSmartSearch(string query) => (array<SmartSearchResult> results);
+
+  // Opens the specified URLs (capped to 10) into a new tab group.
+  [RuntimeFeature=kTopics]
+  OpenUrlsInTabGroup(string group_label, array<url.mojom.Url> urls)
+      => (bool success);
+
+  // Returns the Topics stored for this profile, newest first by creation time.
+  // Topics that cannot be fully populated are omitted.
+  [RuntimeFeature=kTopics]
+  GetTopics() => (array<Topic> topics);
+
+  // Returns the Topic identified by `id`, or null if there is no such topic or
+  // it cannot be fully populated (i.e. it would be omitted by `GetTopics()`).
+  [RuntimeFeature=kTopics]
+  GetTopic(string id) => (Topic? topic);
+
+  // Opens the specified topic (by topic ID or full URL) in a new tab.
+  [RuntimeFeature=kTopics]
+  OpenTopic(TopicIdOrUrl topic_id_or_url);
+
+  // Opens the Glic side panel bound to the tab hosting this page, offering
+  // `prompts` (capped to 3) as suggestion chips. If the panel is already
+  // showing for that tab, its suggestion chips are replaced with `prompts`
+  // without stealing focus. Safe to call on every page load. No-op if Glic is
+  // unavailable for the profile or if the page is not hosted in a tab.
+  [RuntimeFeature=kTopics]
+  OpenGlicPanel(array<string> prompts);
 };

@@ -12,7 +12,6 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/weak_document_ptr.h"
-#include "mojo/public/cpp/bindings/remote.h"
 #include "net/http/structured_headers.h"
 #include "services/data_decoder/public/cpp/data_decoder.h"
 #include "third_party/blink/public/mojom/webid/federated_request.mojom.h"
@@ -37,8 +36,7 @@ class CONTENT_EXPORT NavigationInterceptor
     ~RequestBuilder() = default;
     CONTENT_EXPORT std::optional<
         std::vector<blink::mojom::IdentityProviderGetParametersPtr>>
-    Build(const GURL& base_url,
-          const net::structured_headers::Dictionary& dictionary);
+    Build(const GURL& base_url, net::structured_headers::Dictionary dictionary);
   };
 
   class ResponseBuilder {

@@ -69,6 +69,8 @@ class ActorNavigationThrottle : public content::NavigationThrottle {
       override;
   content::NavigationThrottle::ThrottleCheckResult WillProcessResponse()
       override;
+  content::NavigationThrottle::ThrottleCheckResult WillCommitWithoutUrlLoader()
+      override;
   const char* GetNameForLogging() override;
 
  private:
@@ -76,13 +78,13 @@ class ActorNavigationThrottle : public content::NavigationThrottle {
   content::NavigationThrottle::ThrottleCheckResult WillStartOrRedirectRequest(
       bool is_redirection);
 
-  void OnMayActOnUrlResult(
+  void OnIsAcceptableNavigationDestinationResult(
       std::unique_ptr<AggregatedJournal::PendingAsyncEntry> journal_entry,
       MayActOnUrlBlockReason block_reason);
 
-  // Adds to the journal and resumes/cancels the navigation if needed. Must not
+  // Adds to the journal and resumes/cancels the navigation as needed. Must not
   // be called for prerendered main frame navigations.
-  void OnNavigationConfirmationDecision(bool was_deferred, bool may_continue);
+  void OnNavigationConfirmationDecision(MayActOnUrlBlockReason block_reason);
 
   // Decision handlers for navigation throttle outcomes.
   void OnUserLeaveDialogDecision(bool may_continue);

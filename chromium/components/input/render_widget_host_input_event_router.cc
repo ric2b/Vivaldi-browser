@@ -10,14 +10,17 @@
 #include <optional>
 #include <vector>
 
+#include "base/check_deref.h"
 #include "base/debug/crash_logging.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/strings/stringprintf.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "components/input/cursor_manager.h"
 #include "components/input/features.h"
+#include "components/input/render_widget_host_view_input.h"
 #include "components/input/touch_emulator.h"
 #include "components/viz/common/features.h"
 #include "components/viz/common/hit_test/hit_test_data_provider.h"
@@ -89,17 +92,15 @@ class TouchEventAckQueue {
   enum class TouchEventSource { SystemTouchEvent, EmulatedTouchEvent };
   struct AckData {
     TouchEventWithLatencyInfo touch_event;
-    raw_ptr<RenderWidgetHostViewInput> target_view;
-    raw_ptr<RenderWidgetHostViewInput> root_view;
+    base::WeakPtr<RenderWidgetHostViewInput> target_view;
+    base::WeakPtr<RenderWidgetHostViewInput> root_view;
     TouchEventSource touch_event_source;
     TouchEventAckStatus touch_event_ack_status;
     blink::mojom::InputEventResultState ack_result;
   };
 
   explicit TouchEventAckQueue(RenderWidgetHostInputEventRouter* client)
-      : client_(client) {
-    DCHECK(client_);
-  }
+      : client_(CHECK_DEREF(client)) {}
 
   void Add(const TouchEventWithLatencyInfo& touch_event,
            RenderWidgetHostViewInput* target_view,
@@ -125,7 +126,7 @@ class TouchEventAckQueue {
   void ProcessAckedTouchEvents();
 
   std::deque<AckData> ack_queue_;
-  raw_ptr<RenderWidgetHostInputEventRouter> client_;
+  const raw_ref<RenderWidgetHostInputEventRouter> client_;
 };
 
 void TouchEventAckQueue::Add(
@@ -136,8 +137,8 @@ void TouchEventAckQueue::Add(
     TouchEventAckStatus touch_event_ack_status,
     blink::mojom::InputEventResultState ack_result) {
   AckData data = {touch_event,
-                  target_view,
-                  root_view,
+                  target_view ? target_view->GetInputWeakPtr() : nullptr,
+                  root_view ? root_view->GetInputWeakPtr() : nullptr,
                   touch_event_source,
                   touch_event_ack_status,
                   ack_result};
@@ -177,7 +178,7 @@ void TouchEventAckQueue::MarkAcked(
   }
 
   DCHECK(it->touch_event_ack_status != TouchEventAckStatus::TouchEventAcked);
-  DCHECK(target_view && target_view == it->target_view);
+  DCHECK(target_view && target_view == it->target_view.get());
   it->touch_event = touch_event;
   it->touch_event_ack_status = TouchEventAckStatus::TouchEventAcked;
   it->ack_result = ack_result;
@@ -197,15 +198,13 @@ void TouchEventAckQueue::ProcessAckedTouchEvents() {
 
   while (!ack_queue_.empty() && ack_queue_.front().touch_event_ack_status ==
                                     TouchEventAckStatus::TouchEventAcked) {
-    if (!weak_client) {
-      return;
-    }
     // Extract values and bare pointers to avoid holding raw_ptrs on the stack
     // across synchronous view destruction boundaries.
     TouchEventWithLatencyInfo touch_event = ack_queue_.front().touch_event;
     blink::mojom::InputEventResultState ack_result =
         ack_queue_.front().ack_result;
-    RenderWidgetHostViewInput* root_view = ack_queue_.front().root_view;
+    base::WeakPtr<RenderWidgetHostViewInput> root_view =
+        ack_queue_.front().root_view;
     ack_queue_.pop_front();
 
     bool handled_by_emulator = false;
@@ -213,12 +212,18 @@ void TouchEventAckQueue::ProcessAckedTouchEvents() {
       handled_by_emulator = weak_touch_emulator->HandleTouchEventAck(
           touch_event.event, ack_result);
     }
+    if (!weak_client) {
+      return;
+    }
 
-    if (!handled_by_emulator && weak_client) {
-      if (client_->IsViewInMap(root_view) || client_->ViewMapIsEmpty()) {
+    if (!handled_by_emulator && root_view) {
+      if (client_->IsViewInMap(root_view.get()) || client_->ViewMapIsEmpty()) {
         // Forward acked event and result to the root view associated with the
         // event. The view map is only empty for AndroidWebView.
         root_view->ProcessAckedTouchEvent(touch_event, ack_result);
+        if (!weak_client) {
+          return;
+        }
       }
     }
   }
@@ -228,14 +233,14 @@ void TouchEventAckQueue::UpdateQueueAfterTargetDestroyed(
     RenderWidgetHostViewInput* target_view) {
   // If a queue entry's root view is being destroyed, just delete it.
   std::erase_if(ack_queue_, [target_view](const AckData& data) {
-    return data.root_view == target_view;
+    return !data.root_view || data.root_view.get() == target_view;
   });
 
   // Otherwise, mark its status accordingly and clear target_view to prevent
-  // dangling raw pointers.
+  // dangling pointers.
   for_each(ack_queue_.begin(), ack_queue_.end(), [target_view](AckData& data) {
-    if (data.target_view == target_view) {
-      data.target_view = nullptr;
+    if (!data.target_view || data.target_view.get() == target_view) {
+      data.target_view.reset();
       data.touch_event_ack_status = TouchEventAckStatus::TouchEventAcked;
       data.ack_result = blink::mojom::InputEventResultState::kNoConsumerExists;
     }
@@ -246,6 +251,12 @@ void TouchEventAckQueue::UpdateQueueAfterTargetDestroyed(
 
 RenderWidgetHostInputEventRouter::TouchscreenPinchState::TouchscreenPinchState()
     : state_(PinchState::NONE) {}
+
+bool RenderWidgetHostInputEventRouter::TouchscreenPinchState::IsBubblingToRoot()
+    const {
+  return state_ == PinchState::EXISTING_BUBBLING_TO_ROOT ||
+         state_ == PinchState::PINCH_WHILE_BUBBLING_TO_ROOT;
+}
 
 bool RenderWidgetHostInputEventRouter::TouchscreenPinchState::IsInPinch()
     const {
@@ -388,14 +399,38 @@ void RenderWidgetHostInputEventRouter::OnRenderWidgetHostViewInputDestroyed(
     touch_emulator->OnViewDestroyed(view);
   }
 
+  // Teardown is split into two phases. |view| is mid-destruction, so:
+  //
+  // Phase 1 drops every reference to |view| that event routing could follow.
+  // Nothing in this phase may call out of the router.
+  //
+  // Phase 2 flushes queued touch acks, which can synchronously generate
+  // gestures and synthetic events (e.g. a GestureFlingCancel, a
+  // GestureScrollEnd for scroll bubbling, or a wheel-end dispatched on
+  // GestureScrollBegin). Because of phase 1, none of these can be routed to,
+  // and pin, |view|.
+
+  // Phase 1: Detach.
+  if (view == last_fling_start_target_) {
+    last_fling_start_target_ = nullptr;
+  }
+
+  if (view == wheel_target_) {
+    wheel_target_ = nullptr;
+  }
+
+  if (view == mouse_capture_target_) {
+    mouse_capture_target_ = nullptr;
+  }
+
+  if (view == touchpad_gesture_target_) {
+    touchpad_gesture_target_ = nullptr;
+  }
+
   if (view == touch_target_) {
     touch_target_ = nullptr;
     active_touches_ = 0;
   }
-  touch_event_ack_queue_->UpdateQueueAfterTargetDestroyed(view);
-
-  if (view == wheel_target_)
-    wheel_target_ = nullptr;
 
   // If the target that's being destroyed is in the gesture target map, we
   // replace it with nullptr so that we maintain the 1:1 correspondence between
@@ -405,58 +440,47 @@ void RenderWidgetHostInputEventRouter::OnRenderWidgetHostViewInputDestroyed(
       it.second = nullptr;
   }
 
-  if (view == mouse_capture_target_)
-    mouse_capture_target_ = nullptr;
-
   if (view == touchscreen_gesture_target_.get()) {
     ClearTouchscreenGestureTarget();
   }
 
-  if (view == touchpad_gesture_target_)
-    touchpad_gesture_target_ = nullptr;
-
+  // With |bubbling_view_is_being_destroyed| set, this does not dispatch a
+  // GestureScrollEnd to |view|.
   if (view == bubbling_gesture_scroll_target_) {
-    bubbling_gesture_scroll_target_ = nullptr;
-    bubbling_gesture_scroll_origin_ = nullptr;
+    CancelScrollBubbling(/*bubbling_view_is_being_destroyed=*/true);
   } else if (view == bubbling_gesture_scroll_origin_) {
     bubbling_gesture_scroll_origin_ = nullptr;
   }
 
+  // The remembered target depends on its ancestor chain. If a non-root view in
+  // that path stops being observed, promote its registered parent to be the
+  // new target. Clear the path if the root or no registered parent remains.
   if (view == last_mouse_move_root_view_) {
     last_mouse_move_target_ = nullptr;
     last_mouse_move_root_view_ = nullptr;
-  }
+  } else if (view == last_mouse_move_target_ ||
+             (last_mouse_move_target_ &&
+              RenderWidgetHostViewInput::IsAncestorView(
+                  last_mouse_move_target_, view, last_mouse_move_root_view_))) {
 
-  if (view == last_mouse_move_target_) {
-    // When a child iframe is destroyed, consider its parent to be to be the
-    // most recent target, if possible. In some cases the parent might already
-    // have been destroyed, in which case the last target is cleared.
-    if (view != last_mouse_move_root_view_) {
-      last_mouse_move_target_ = last_mouse_move_target_->GetParentViewInput();
-
-      // NOTE(andre@vivaldi.com) : In case the parent dies we need to get
-      // informed. This could happen if a webview was tiled and the user moved
-      // the mouse over the closing view. |last_mouse_move_target_| would then
-      // be pointing to a deleted object.
-      if (last_mouse_move_target_) {
-        // It might already be an observed view.
-        last_mouse_move_target_->RemoveObserver(this);
-        last_mouse_move_target_->AddObserver(this);
-      }
-
-    } else {
-      last_mouse_move_target_ = nullptr;
+    // NOTE(andre@vivaldi.com) : In case the parent dies we need to get
+    // informed. This could happen if a webview was tiled and the user moved
+    // the mouse over the closing view. |last_mouse_move_target_| would then
+    // be pointing to a deleted object.
+    if (last_mouse_move_target_) {
+      // It might already be an observed view.
+      last_mouse_move_target_->RemoveObserver(this);
+      last_mouse_move_target_->AddObserver(this);
     }
 
-    // If both target and root are the view being destroyed, or the parent
-    // has already been destroyed, then also clear the root view pointer
-    // along with the target pointer.
-    if (!last_mouse_move_target_)
+    auto* parent = view->GetParentViewInput();
+    if (IsViewInMap(parent)) {
+      last_mouse_move_target_ = parent;
+    } else {
+      last_mouse_move_target_ = nullptr;
       last_mouse_move_root_view_ = nullptr;
+    }
   }
-
-  if (view == last_fling_start_target_)
-    last_fling_start_target_ = nullptr;
 
   if (view == last_mouse_down_target_)
     last_mouse_down_target_ = nullptr;
@@ -464,7 +488,12 @@ void RenderWidgetHostInputEventRouter::OnRenderWidgetHostViewInputDestroyed(
   if (view == last_emulated_event_root_view_)
     last_emulated_event_root_view_ = nullptr;
 
+  // Clears the targeter's cached middle-click autoscroll target, which would
+  // otherwise receive every web input event routed during phase 2.
   event_targeter_->ViewWillBeDestroyed(view);
+
+  // Phase 2: Flush. This must remain last.
+  touch_event_ack_queue_->UpdateQueueAfterTargetDestroyed(view);
 }
 
 void RenderWidgetHostInputEventRouter::ClearAllObserverRegistrations() {
@@ -658,8 +687,13 @@ void RenderWidgetHostInputEventRouter::RouteMouseEvent(
     RenderWidgetHostViewInput* root_view,
     const blink::WebMouseEvent* event,
     const ui::LatencyInfo& latency) {
+  if (!IsViewInMap(root_view)) {
+    return;
+  }
+
   if (VivaldiEventHooks::HandleMouseEvent(root_view, *event))
     return;
+
   event_targeter_->FindTargetAndDispatch(root_view, *event, latency);
 }
 
@@ -671,8 +705,11 @@ void RenderWidgetHostInputEventRouter::DispatchMouseEvent(
     const std::optional<gfx::PointF>& target_location) {
   // TODO(wjmaclean): Should we be sending a no-consumer ack to the root_view
   // if there is no target?
-  if (!target)
+  if (!target) {
     return;
+  }
+
+  ScopedInputDispatchPin pin(target);
 
   // Implicitly release any capture when a MouseUp arrives, so that if any
   // events arrive before the renderer can explicitly release capture, we can
@@ -761,8 +798,13 @@ void RenderWidgetHostInputEventRouter::RouteMouseWheelEvent(
     RenderWidgetHostViewInput* root_view,
     blink::WebMouseWheelEvent* event,
     const ui::LatencyInfo& latency) {
+  if (!IsViewInMap(root_view)) {
+    return;
+  }
+
   if (VivaldiEventHooks::HandleWheelEvent(root_view, *event, latency))
     return;
+
   event_targeter_->FindTargetAndDispatch(root_view, *event, latency);
 }
 
@@ -832,6 +874,8 @@ void RenderWidgetHostInputEventRouter::DispatchMouseWheelEvent(
     return;
   }
 
+  ScopedInputDispatchPin pin(target);
+
   blink::WebMouseWheelEvent event = mouse_wheel_event;
   gfx::PointF point_in_target;
   if (target_location) {
@@ -863,6 +907,9 @@ void RenderWidgetHostInputEventRouter::RouteGestureEvent(
     RenderWidgetHostViewInput* root_view,
     const blink::WebGestureEvent* event,
     const ui::LatencyInfo& latency) {
+  if (!IsViewInMap(root_view)) {
+    return;
+  }
   if (event->IsTargetViewport()) {
     root_view->ProcessGestureEvent(*event, latency);
     return;
@@ -978,9 +1025,17 @@ void RenderWidgetHostInputEventRouter::DispatchTouchEvent(
   if ((touch_event.GetType() == blink::WebInputEvent::Type::kTouchEnd ||
        touch_event.GetType() == blink::WebInputEvent::Type::kTouchCancel) &&
       active_touches_) {
-    active_touches_ -= CountChangedTouchPoints(touch_event);
+    // A TouchCancel can report more cancelled points than were routed as
+    // pressed, e.g. when the platform turns the ACTION_POINTER_DOWN of a new
+    // finger into an ACTION_CANCEL that carries that finger too. Clamp at 0 so
+    // the sequence still ends and |touch_target_| is released below. A
+    // negative count would keep a stale target alive and make the next
+    // sequence drop its target right after its TouchStart
+    // (crbug.com/515367462).
+    active_touches_ =
+        std::max(0, active_touches_ -
+                        static_cast<int>(CountChangedTouchPoints(touch_event)));
   }
-  DCHECK_GE(active_touches_, 0);
 
   // Debugging for crbug.com/814674.
   if (touch_target_ && !IsViewInMap(touch_target_)) {
@@ -1004,6 +1059,8 @@ void RenderWidgetHostInputEventRouter::DispatchTouchEvent(
         blink::mojom::InputEventResultState::kNoConsumerExists);
     return;
   }
+
+  ScopedInputDispatchPin pin(touch_target_);
 
   gfx::Transform transform;
   if (!root_view->GetTransformToViewCoordSpace(touch_target_, &transform)) {
@@ -1054,6 +1111,9 @@ void RenderWidgetHostInputEventRouter::RouteTouchEvent(
     RenderWidgetHostViewInput* root_view,
     blink::WebTouchEvent* event,
     const ui::LatencyInfo& latency) {
+  if (!IsViewInMap(root_view)) {
+    return;
+  }
   event_targeter_->FindTargetAndDispatch(root_view, *event, latency);
 }
 
@@ -1446,17 +1506,25 @@ void RenderWidgetHostInputEventRouter::WillDetachChildView(
   }
 }
 
-void RenderWidgetHostInputEventRouter::CancelScrollBubbling() {
+void RenderWidgetHostInputEventRouter::CancelScrollBubbling(
+    bool bubbling_view_is_being_destroyed) {
   DCHECK(bubbling_gesture_scroll_target_);
-  SendGestureScrollEnd(bubbling_gesture_scroll_target_,
-                       bubbling_gesture_scroll_source_device_);
+  if (!bubbling_view_is_being_destroyed) {
+    SendGestureScrollEnd(bubbling_gesture_scroll_target_,
+                         bubbling_gesture_scroll_source_device_);
+  }
 
   const bool touchscreen_bubble_to_root =
       bubbling_gesture_scroll_source_device_ ==
           blink::WebGestureDevice::kTouchscreen &&
-      !bubbling_gesture_scroll_target_->GetParentViewInput();
-  if (touchscreen_bubble_to_root)
+      touchscreen_pinch_state_.IsBubblingToRoot();
+  if (touchscreen_bubble_to_root) {
+    if (bubbling_view_is_being_destroyed &&
+        touchscreen_pinch_state_.IsInPinch()) {
+      touchscreen_pinch_state_.DidStopPinch();
+    }
     touchscreen_pinch_state_.DidStopBubblingToRoot();
+  }
 
   // TODO(mcnee): We should also inform |bubbling_gesture_scroll_origin_| that
   // we are no longer bubbling its events, otherwise it could continue to send
@@ -1667,6 +1735,8 @@ void RenderWidgetHostInputEventRouter::DispatchTouchscreenGestureEvent(
   }
 
   if (touchscreen_pinch_state_.IsInPinch()) {
+    ScopedInputDispatchPin pin(root_view);
+
 #if !BUILDFLAG(IS_ANDROID)
     if (vivaldi::IsVivaldiRunning() && target) // Prevent pinching UI
       target->ProcessGestureEvent(gesture_event, latency);
@@ -1698,6 +1768,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchscreenGestureEvent(
   if (gesture_event.GetType() ==
           blink::WebInputEvent::Type::kGestureFlingCancel &&
       last_fling_start_target_) {
+    ScopedInputDispatchPin pin(last_fling_start_target_);
     last_fling_start_target_->ProcessGestureEvent(gesture_event, latency);
     return;
   }
@@ -1784,6 +1855,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchscreenGestureEvent(
     return;
   }
 
+  ScopedInputDispatchPin pin(touchscreen_gesture_target_.get());
   blink::WebGestureEvent event(gesture_event);
   if (touchscreen_gesture_target_moved_recently_) {
     event.SetTargetFrameMovedRecently();
@@ -1814,8 +1886,10 @@ void RenderWidgetHostInputEventRouter::DispatchTouchscreenGestureEvent(
   }
   touchscreen_gesture_target_->ProcessGestureEvent(event, latency);
 
-  if (gesture_event.GetType() == blink::WebInputEvent::Type::kGestureFlingStart)
+  if (gesture_event.GetType() ==
+      blink::WebInputEvent::Type::kGestureFlingStart) {
     last_fling_start_target_ = touchscreen_gesture_target_.get();
+  }
 
   // If we have one of the following events, then the user has lifted their
   // last finger.
@@ -1908,6 +1982,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchpadGestureEvent(
   if (touchpad_gesture_event.GetType() ==
       blink::WebInputEvent::Type::kGestureFlingStart) {
     if (wheel_target_) {
+      ScopedInputDispatchPin pin(wheel_target_);
       blink::WebGestureEvent gesture_fling = touchpad_gesture_event;
       gfx::PointF point_in_target =
           wheel_target_->TransformRootPointToViewCoordSpace(
@@ -1927,9 +2002,11 @@ void RenderWidgetHostInputEventRouter::DispatchTouchpadGestureEvent(
   if (touchpad_gesture_event.GetType() ==
       blink::WebInputEvent::Type::kGestureFlingCancel) {
     if (last_fling_start_target_) {
+      ScopedInputDispatchPin pin(last_fling_start_target_);
       last_fling_start_target_->ProcessGestureEvent(touchpad_gesture_event,
                                                     latency);
     } else if (target) {
+      ScopedInputDispatchPin pin(target);
       target->ProcessGestureEvent(touchpad_gesture_event, latency);
     } else {
       root_view->GestureEventAck(
@@ -1954,6 +2031,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchpadGestureEvent(
     return;
   }
 
+  ScopedInputDispatchPin pin(touchpad_gesture_target_);
   blink::WebGestureEvent gesture_event = touchpad_gesture_event;
   gfx::PointF point_in_target;
   if (target_location) {

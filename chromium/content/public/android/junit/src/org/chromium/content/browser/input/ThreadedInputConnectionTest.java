@@ -24,6 +24,7 @@ import android.view.inputmethod.CorrectionInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
 
 import org.junit.Before;
@@ -33,10 +34,8 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
-import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.task.PostTask;
@@ -44,38 +43,37 @@ import org.chromium.base.task.TaskTraits;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Feature;
+import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.content_public.browser.ContentFeatureList;
+import org.chromium.content_public.browser.GlobalRenderFrameHostId;
 import org.chromium.content_public.common.ContentFeatures;
 
 import java.util.concurrent.Callable;
 
-/** Unit tests for {@ThreadedInputConnection}. */
+/** Unit tests for {@link ThreadedInputConnection}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ThreadedInputConnectionTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Mock ImeAdapterImpl mImeAdapter;
+    @Mock CorrectionInfo mCorrectionInfo;
+    @Mock private Context mContext;
+    @Mock private InputContentInfo mInputContentInfo;
+    @Mock private View mView;
+    @Mock private InputMethodManager mInputMethodManager;
 
     ThreadedInputConnection mConnection;
     InOrder mInOrder;
-    View mView;
-    Context mContext;
     boolean mRunningOnUiThread;
-    @Mock CorrectionInfo mCorrectionInfo;
 
     @Before
     public void setUp() {
-
-        mImeAdapter = Mockito.mock(ImeAdapterImpl.class);
         mInOrder = inOrder(mImeAdapter);
 
         // Mocks required to create a ThreadedInputConnection object
-        mView = Mockito.mock(View.class);
-        mContext = Mockito.mock(Context.class);
         when(mView.getContext()).thenReturn(mContext);
         when(mContext.getSystemService(Context.INPUT_METHOD_SERVICE))
-                .thenReturn(Mockito.mock(InputMethodManager.class));
+                .thenReturn(mInputMethodManager);
         // Let's create Handler for test thread and pretend that it is running on IME thread.
         mConnection =
                 new ThreadedInputConnection(mView, mImeAdapter, new Handler()) {
@@ -401,5 +399,36 @@ public class ThreadedInputConnectionTest {
         RobolectricUtil.runAllBackgroundAndUi();
 
         mInOrder.verify(mImeAdapter).commitCorrection(mCorrectionInfo);
+    }
+
+    @Test
+    @Feature({"TextInput"})
+    @DisableFeatures(ContentFeatures.ANDROID_MEDIA_INSERTION)
+    public void testCommitContent_FeatureDisabled() {
+        assertFalse(mConnection.commitContent(mInputContentInfo, 0, null));
+    }
+
+    @Test
+    @Feature({"TextInput"})
+    @EnableFeatures(ContentFeatures.ANDROID_MEDIA_INSERTION)
+    public void testCommitContent_NullTargetFrame() {
+        when(mImeAdapter.getFocusedFrameId()).thenReturn(null);
+        mConnection.resetOnUiThread();
+        assertFalse(mConnection.commitContent(mInputContentInfo, 0, null));
+    }
+
+    @Test
+    @Feature({"TextInput"})
+    @EnableFeatures(ContentFeatures.ANDROID_MEDIA_INSERTION)
+    public void testCommitContent_TargetFrameClearedOnReset() {
+        GlobalRenderFrameHostId frameId = new GlobalRenderFrameHostId(1, 2);
+        when(mImeAdapter.getFocusedFrameId()).thenReturn(frameId);
+        mConnection.resetOnUiThread();
+
+        // Now clear the focused frame and reset again.
+        when(mImeAdapter.getFocusedFrameId()).thenReturn(null);
+        mConnection.resetOnUiThread();
+
+        assertFalse(mConnection.commitContent(mInputContentInfo, 0, null));
     }
 }

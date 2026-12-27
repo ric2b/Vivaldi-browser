@@ -14,12 +14,11 @@
 #include "base/test/test_future.h"
 #include "chrome/browser/ash/boca/boca_manager.h"
 #include "chrome/browser/ash/boca/boca_manager_factory.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
 #include "chrome/browser/ash/system_web_apps/apps/boca_web_app_info.h"
 #include "chrome/browser/ash/system_web_apps/test_support/system_web_app_integration_test.h"
 #include "chrome/browser/extensions/chrome_test_extension_loader.h"
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/web_apps/frame_toolbar/web_app_frame_toolbar_view.h"
@@ -29,12 +28,14 @@
 #include "chromeos/ash/components/boca/proto/roster.pb.h"
 #include "chromeos/ash/components/boca/proto/session.pb.h"
 #include "chromeos/ash/components/boca/session_api/constants.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #include "chromeos/ash/components/system_web_apps/system_web_app_type.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "extensions/test/test_extension_dir.h"
 #include "testing/gmock/include/gmock/gmock.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
 using ::testing::IsNull;
@@ -168,10 +169,9 @@ IN_PROC_BROWSER_TEST_P(BocaAppProviderIntegrationTest,
   ash::BrowserDelegate* boca_app_browser_delegate =
       ash::FindSystemWebAppBrowser(profile(), ash::SystemWebAppType::BOCA,
                                    ash::BrowserType::kApp);
-  Browser* boca_app_browser =
-      boca_app_browser_delegate
-          ? boca_app_browser_delegate->GetBrowser().GetBrowserForMigrationOnly()
-          : nullptr;
+  BrowserWindowInterface* boca_app_browser =
+      boca_app_browser_delegate ? &boca_app_browser_delegate->GetBrowser()
+                                : nullptr;
 
   // Trigger reload which will cause page handler to be recreated.
   ui_test_utils::NavigateToURLWithDisposition(
@@ -202,10 +202,9 @@ IN_PROC_BROWSER_TEST_P(BocaAppProviderIntegrationTest,
   ash::BrowserDelegate* boca_app_browser_delegate =
       ash::FindSystemWebAppBrowser(profile(), ash::SystemWebAppType::BOCA,
                                    ash::BrowserType::kApp);
-  Browser* boca_app_browser =
-      boca_app_browser_delegate
-          ? boca_app_browser_delegate->GetBrowser().GetBrowserForMigrationOnly()
-          : nullptr;
+  BrowserWindowInterface* boca_app_browser =
+      boca_app_browser_delegate ? &boca_app_browser_delegate->GetBrowser()
+                                : nullptr;
   ASSERT_THAT(boca_app_browser, NotNull());
   auto* const web_app_frame_toolbar_view =
       BrowserView::GetBrowserViewForBrowser(boca_app_browser)
@@ -273,10 +272,9 @@ IN_PROC_BROWSER_TEST_P(BocaAppConsumerIntegrationTest,
   ash::BrowserDelegate* boca_app_browser_delegate =
       ash::FindSystemWebAppBrowser(profile(), ash::SystemWebAppType::BOCA,
                                    ash::BrowserType::kApp);
-  Browser* boca_app_browser =
-      boca_app_browser_delegate
-          ? boca_app_browser_delegate->GetBrowser().GetBrowserForMigrationOnly()
-          : nullptr;
+  BrowserWindowInterface* boca_app_browser =
+      boca_app_browser_delegate ? &boca_app_browser_delegate->GetBrowser()
+                                : nullptr;
   ASSERT_THAT(boca_app_browser, NotNull());
   auto* const web_app_frame_toolbar_view =
       BrowserView::GetBrowserViewForBrowser(boca_app_browser)

@@ -5,6 +5,8 @@
 
 #import <Foundation/Foundation.h>
 
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
+
 #pragma mark - ICONS
 
 extern NSString* vMenuNewTab;
@@ -35,6 +37,7 @@ extern NSString* vMenuOpenOfflineVersion;
 extern NSString* vMenuEyeOff;
 extern NSString* vMenuEyeOn;
 extern NSString* vSearch;
+extern NSString* vCalculator;
 extern NSString* vPrint;
 extern NSString* vClearHistory;
 extern NSString* vClearHistoryTabs;

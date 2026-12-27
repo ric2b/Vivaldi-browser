@@ -26,6 +26,10 @@ std::vector<tabs::TabInterface*> GetTabsInTabGroup(
     BrowserWindowInterface* window,
     tab_groups::TabGroupId group_id);
 
+std::vector<tabs::TabInterface*> GetTabsInTabGroup(
+    Profile* profile,
+    tab_groups::TabGroupId group_id);
+
 void EnsureTabInGroup(tabs::TabInterface* tab, tab_groups::TabGroupId group_id);
 void EnsureTabNotInGroup(tabs::TabInterface* tab,
                          tab_groups::TabGroupId group_id);

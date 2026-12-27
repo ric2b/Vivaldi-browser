@@ -79,6 +79,7 @@ _CONFIG = [
             'base::CPU',
             'base::Days',
             'base::DefaultTickClock',
+            'base::Difference',  # for base::EnumSet.
             'base::ElapsedTimer',
             'base::EnumSet',
             'base::expected',
@@ -90,7 +91,7 @@ _CONFIG = [
             'base::GetUniqueIdForProcess',
             'base::GetSystemMemoryInfo',
             'base::GiBS',
-            'base::GiBU',
+            'base::GiB',
             'base::HashingLRUCache',
             'base::HashInts',
             'base::HashMetricName',
@@ -98,7 +99,10 @@ _CONFIG = [
             'base::Hertz',
             'base::HexStringToUInt64',
             'base::Hours',
+            'base::i18n::LEFT_TO_RIGHT',
+            'base::i18n::RIGHT_TO_LEFT',
             'base::i18n::TextDirection',
+            'base::i18n::UNKNOWN_DIRECTION',
             'base::i18n::ToChar16Ptr',
             'base::i18n::ToUCharPtr',
             'base::IdType',
@@ -107,10 +111,11 @@ _CONFIG = [
             'base::IdTypeU32',
             'base::IdTypeU64',
             'base::InheritThreadType',
+            'base::Intersection',  # for base::EnumSet.
             'base::JobDelegate',
             'base::JobHandle',
             'base::KiBS',
-            'base::KiBU',
+            'base::KiB',
             'base::kCriticalMemoryPressureThreshold',
             'base::kInvalidThreadId',
             'base::kStatefulMemoryPressure',
@@ -125,7 +130,7 @@ _CONFIG = [
             'base::MemoryPressureListenerTag',
             'base::MessagePump',
             'base::MiBS',
-            'base::MiBU',
+            'base::MiB',
             'base::Microseconds',
             'base::Milliseconds',
             'base::Minutes',
@@ -144,10 +149,11 @@ _CONFIG = [
             'base::PostJob',
             'base::PowerMonitor',
             'base::Process',
+            'base::DegToRad',
             'base::RadToDeg',
-            'base::RangeAsRvalues',
             'base::raw_span',
             'base::RefCountedData',
+            'base::RefCountedMemory',
             'base::RemoveChars',
             'base::RepeatingTimer',
             'base::RunLoop',
@@ -188,6 +194,7 @@ _CONFIG = [
             'base::unexpected',
             'base::UnguessableToken',
             'base::UnguessableTokenHash',
+            'base::Union',  # for base::EnumSet.
             'base::UnlocalizedTimeFormatWithPattern',
             'base::Uuid',
             'base::ValuesEquivalent',
@@ -204,9 +211,6 @@ _CONFIG = [
             'base::expected',
             'base::ok',
             'base::unexpected',
-
-            # //base/types/zip.h
-            'base::zip',
 
             # //base/functional/bind.h
             'base::IgnoreResult',
@@ -414,11 +418,29 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/common/web_preferences/',
+            'third_party/blink/public/common/web_preferences/',
+        ],
+        'allowed': [
+            'GURL',
+        ],
+    },
+    {
+        'paths': [
             'third_party/blink/common/context_menu_data/',
             'third_party/blink/common/input/',
         ],
         'allowed': [
             'ui::mojom::MenuSourceType',
+        ],
+    },
+    {
+        'paths': [
+            'third_party/blink/common/input/',
+            'third_party/blink/public/common/input/',
+        ],
+        'allowed': [
+            'ui::GestureScrollRailsMode',
         ],
     },
     {
@@ -494,6 +516,16 @@ _CONFIG = [
         'allowed': ['base::EqualsCaseInsensitiveASCII'],
     },
     {
+        # Renderer-side speculation-rules link-selection heuristics reuse
+        # net's canonical No-Vary-Search URL-equivalence matcher rather than
+        # reimplementing it, matching the browser-side PreloadingDecider.
+        'paths': [
+            'third_party/blink/renderer/core/speculation_rules/'
+            'document_speculation_rules.cc',
+        ],
+        'allowed': ['net::HttpNoVarySearchData'],
+    },
+    {
         'paths': [
             'third_party/blink/common/page/content_to_visible_time_reporter.cc',
         ],
@@ -535,6 +567,14 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/common/script_tools/script_tool_utils.cc',
+        ],
+        'allowed': [
+            'base::IsAsciiAlphaNumeric',
+        ],
+    },
+    {
+        'paths': [
             'third_party/blink/common/shared_storage/module_script_downloader.cc',
         ],
         'allowed': [
@@ -550,6 +590,7 @@ _CONFIG = [
             'base::ToLowerASCII',
             'network::cors::IsCorsSafelistedResponseHeaderName',
             'network::mojom::FetchResponseType',
+            'network::ParseUnencodedDigestsFromHeaders',
         ],
     },
     {
@@ -560,6 +601,12 @@ _CONFIG = [
             # To initialize the AgentClusterKey in CommitNavigationParams.
             'GURL',
         ],
+    },
+    {
+        'paths': [
+            'third_party/blink/common/web_package/web_package_request_matcher.cc'
+        ],
+        'allowed': ['net::structured_headers::Item'],
     },
     {
         'paths': ['third_party/blink/public/platform/web_url.h'],
@@ -581,7 +628,6 @@ _CONFIG = [
             'gfx::HDRMetadata',
             'gfx::HdrMetadataAgtm',
             'gfx::HdrMetadataExtendedRange',
-            'gfx::ICCProfile',
 
             # For fast cos/sin functions
             'gfx::SinCosDegrees',
@@ -796,7 +842,13 @@ _CONFIG = [
             'cc::kMaxOverlapBetweenPages',
             'cc::kMinFractionToStepWhenPaging',
             'cc::kPixelsPerLineStep',
+            'cc::MainThreadHitTestReason',
+            'cc::MainThreadHitTestReasons',
+            'cc::MainThreadRepaintReason',
+            'cc::MainThreadRepaintReasons',
             'cc::MainThreadScrollingReason',
+            'cc::MainThreadScrollingOtherReason',
+            'cc::MainThreadScrollingOtherReasons',
             'cc::ManipulationInfo',
             'cc::ScrollOffsetAnimationCurve',
             'cc::ScrollSnapAlign',
@@ -843,6 +895,7 @@ _CONFIG = [
             'cors::.+',
             'css_parsing_utils::.+',
             'cssvalue::.+',
+            'date_time_format::.+',
             'element_locator::.+',
             'encoding::.+',
             'encoding_enum::.+',
@@ -1289,6 +1342,13 @@ _CONFIG = [
         ],
     },
     {
+        'paths':
+        ['third_party/blink/renderer/core/css/css_numeric_literal_value.cc'],
+        'allowed': [
+            'absl::StrFormat',
+        ],
+    },
+    {
         'paths': ['third_party/blink/renderer/core/css/media_values.cc'],
         'allowed': [
             'color_space_utilities::GetColorSpaceGamut',
@@ -1345,6 +1405,7 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/renderer/core/css/css_default_style_sheets.cc',
             'third_party/blink/renderer/core/timezone/timezone_controller.cc',
             'third_party/blink/renderer/core/frame/local_frame_mojo_handler.cc',
         ],
@@ -1426,10 +1487,14 @@ _CONFIG = [
     },
     {
         'paths': [
-            'third_party/blink/renderer/core/loader/alternate_signed_exchange_resource_info.cc'
+            'third_party/blink/renderer/core/loader/alternate_signed_exchange_resource_info.cc',
+            'third_party/blink/renderer/modules/webtransport/test_utils.cc',
+            'third_party/blink/renderer/modules/webtransport/test_utils.h',
+            'third_party/blink/renderer/modules/webtransport/web_transport.cc',
         ],
         'allowed': [
             # Used by WebPackageRequestMatcher in //third_party/blink/common.
+            # Used by WebTransport in //third_party/blink/renderer/modules/webtransport.
             'net::HttpRequestHeaders',
         ],
     },
@@ -1678,6 +1743,15 @@ _CONFIG = [
             'v8::Isolate',
             'v8::Local',
             'v8::Value',
+        ],
+    },
+    {
+        'paths': [
+            'third_party/blink/public/web/web_v8_features.h',
+        ],
+        'allowed': [
+            'v8::Context',
+            'v8::Local',
         ],
     },
     {
@@ -2357,6 +2431,19 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/renderer/core/messaging/blink_transferable_message_mojom_traits.cc',
+            'third_party/blink/renderer/core/messaging/blink_transferable_message_mojom_traits.h',
+        ],
+        'allowed': [
+            # Allow the shared Mojo types needed to explicitly instantiate the
+            # unserialized message context in blink_core. These types have no
+            # mojom::blink equivalents.
+            'blink::mojom::internal',
+            'blink::mojom::TransferableMessageDataView',
+        ],
+    },
+    {
+        'paths': [
             'third_party/blink/renderer/platform/webrtc/rtc_logging_mojom_traits.h'
         ],
         'allowed': ['blink::mojom::RTCMetadataDataView'],
@@ -2949,13 +3036,16 @@ _CONFIG = [
         'paths': [
             'third_party/blink/renderer/modules/ml/webnn/',
             'third_party/blink/renderer/modules/ml/ml.cc',
+            'third_party/blink/renderer/modules/ml/ml.h',
             'third_party/blink/renderer/modules/ml/ml_context.cc',
             'third_party/blink/renderer/modules/ml/ml_context.h',
             'third_party/blink/renderer/modules/ml/ml_model_loader_test_util.cc',
         ],
         'allowed': [
             'blink_mojom::.+',
+            'dawn::.+',
             'webnn::.+',
+            'wgpu::.+',
             'gpu::SharedImageInterface',
             'gpu::SHARED_IMAGE_USAGE_WEBGPU_READ',
             'gpu::SHARED_IMAGE_USAGE_WEBGPU_SHARED_BUFFER',

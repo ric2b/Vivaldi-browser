@@ -17,7 +17,6 @@ import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {PageCallbackRouter as SearchboxPageCallbackRouter, PageHandlerRemote as SearchboxPageHandlerRemote} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import type {PageRemote as SearchboxPageRemote} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import type {UnguessableToken} from 'chrome://resources/mojo/mojo/public/mojom/base/unguessable_token.mojom-webui.js';
-import {WindowOpenDisposition} from 'chrome://resources/mojo/ui/base/mojom/window_open_disposition.mojom-webui.js';
 import {assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {MockInputState} from 'chrome://webui-test/cr_components/searchbox/searchbox_test_utils.js';
 import {MockTimer} from 'chrome://webui-test/mock_timer.js';
@@ -107,7 +106,6 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     mockTimer = new MockTimer();
 
     loadTimeData.overrideValues({
-      useContextualTasksComposeboxFork: false,
       contextualMenuUsePecApi: false,
       composeboxSmartTabSharingVisible: false,
       contextManagementInComposeboxEnabled: false,
@@ -601,7 +599,6 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     mockTimer.install();
 
     const composeboxElement = contextualTasksApp.$.composebox;
-    const tooltip = contextualTasksApp.$.onboardingTooltip;
     contextualTasksApp.numberOfTimesTooltipShownForTesting = 0;
     contextualTasksApp.userDismissedTooltipForTesting = false;
 
@@ -613,7 +610,10 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
 
     // Show tooltip.
     contextualTasksApp.updateTooltipVisibilityForTesting();
-    assertTrue(tooltip!.shouldShow);
+    const tooltip = contextualTasksApp.shadowRoot.querySelector(
+        'contextual-tasks-onboarding-tooltip');
+    assertTrue(!!tooltip);
+    assertTrue(tooltip.shouldShow);
 
     // Advance time partially.
     mockTimer.tick(1000);
@@ -622,7 +622,7 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     // Hide tooltip (e.g. chip disappears).
     innerComposebox.getHasAutomaticActiveTabChipToken = () => false;
     contextualTasksApp.updateTooltipVisibilityForTesting();
-    assertFalse(tooltip!.shouldShow);
+    assertFalse(tooltip.shouldShow);
 
     // Advance past original deadline.
     mockTimer.tick(5000);
@@ -638,18 +638,12 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
         const composebox = contextualTasksApp.$.composebox.$.composebox;
 
         composebox.animationState = GlowAnimationState.SUBMITTING;
-        composebox.dispatchEvent(new CustomEvent('composebox-focus-out', {
-          bubbles: true,
-          composed: true,
-        }));
+        composebox.fire('composebox-focus-out');
         await microtasksFinished();
         assertEquals(composebox.animationState, GlowAnimationState.SUBMITTING);
 
         composebox.animationState = GlowAnimationState.LISTENING;
-        composebox.dispatchEvent(new CustomEvent('composebox-focus-out', {
-          bubbles: true,
-          composed: true,
-        }));
+        composebox.fire('composebox-focus-out');
         await microtasksFinished();
         assertEquals(composebox.animationState, GlowAnimationState.LISTENING);
       });
@@ -657,10 +651,7 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
   test('on focus out sets animation state as none otherwise', async () => {
     const composebox = contextualTasksApp.$.composebox.$.composebox;
     composebox.animationState = GlowAnimationState.EXPANDING;
-    composebox.dispatchEvent(new CustomEvent('composebox-focus-out', {
-      bubbles: true,
-      composed: true,
-    }));
+    composebox.fire('composebox-focus-out');
     await microtasksFinished();
     assertEquals(composebox.animationState, GlowAnimationState.NONE);
   });
@@ -844,7 +835,7 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
         await composebox.updateComplete;
         await microtasksFinished();
 
-        assertEquals(0, composebox.files.size);
+        assertEquals(0, composebox.attachedContext.size);
 
         // Should be no longer `EXPANDING` after successful upload and submit
         // click.
@@ -902,16 +893,22 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
 
     const token1 = {high: 0n, low: 1n} as unknown as UnguessableToken;
     const token2 = {high: 0n, low: 2n} as unknown as UnguessableToken;
-    innerComposebox.addFileContextForTesting(
-        {type: 'image/png', uuid: token1} as ComposeboxFile);
-    innerComposebox.addFileContextForTesting(
-        {type: 'application/pdf', uuid: token2} as ComposeboxFile);
+    innerComposebox.addFileContextForTesting({
+      type: 'image/png',
+      uuid: token1,
+      status: ContextUploadStatus.kUploadSuccessful,
+    } as ComposeboxFile);
+    innerComposebox.addFileContextForTesting({
+      type: 'application/pdf',
+      uuid: token2,
+      status: ContextUploadStatus.kUploadSuccessful,
+    } as ComposeboxFile);
     await contextualComposebox.updateComplete;
     await innerComposebox.updateComplete;
 
     assertEquals(
         'Ask about these',
-        innerComposebox.getInputElement().$.input.placeholder);
+        innerComposebox.getInputElement().$.input.getAttribute('placeholder'));
   });
 
   test('Single tab file updates zero state placeholder', async () => {
@@ -919,14 +916,17 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     const innerComposebox = contextualComposebox.$.composebox;
 
     const token = {high: 0n, low: 1n} as unknown as UnguessableToken;
-    innerComposebox.addFileContextForTesting(
-        {type: 'tab', uuid: token} as ComposeboxFile);
+    innerComposebox.addFileContextForTesting({
+      type: 'tab',
+      uuid: token,
+      status: ContextUploadStatus.kUploadSuccessful,
+    } as ComposeboxFile);
     await contextualComposebox.updateComplete;
     await innerComposebox.updateComplete;
 
     assertEquals(
         'Ask about this tab',
-        innerComposebox.getInputElement().$.input.placeholder);
+        innerComposebox.getInputElement().$.input.getAttribute('placeholder'));
   });
 
   test('Single image file updates zero state placeholder', async () => {
@@ -934,14 +934,17 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     const innerComposebox = contextualComposebox.$.composebox;
 
     const token = {high: 0n, low: 1n} as unknown as UnguessableToken;
-    innerComposebox.addFileContextForTesting(
-        {type: 'image/png', uuid: token} as ComposeboxFile);
+    innerComposebox.addFileContextForTesting({
+      type: 'image/png',
+      uuid: token,
+      status: ContextUploadStatus.kUploadSuccessful,
+    } as ComposeboxFile);
     await contextualComposebox.updateComplete;
     await innerComposebox.updateComplete;
 
     assertEquals(
         'Ask about this image',
-        innerComposebox.getInputElement().$.input.placeholder);
+        innerComposebox.getInputElement().$.input.getAttribute('placeholder'));
   });
 
   test('Single pdf file updates zero state placeholder', async () => {
@@ -949,14 +952,17 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     const innerComposebox = contextualComposebox.$.composebox;
 
     const token = {high: 0n, low: 1n} as unknown as UnguessableToken;
-    innerComposebox.addFileContextForTesting(
-        {type: 'application/pdf', uuid: token} as ComposeboxFile);
+    innerComposebox.addFileContextForTesting({
+      type: 'application/pdf',
+      uuid: token,
+      status: ContextUploadStatus.kUploadSuccessful,
+    } as ComposeboxFile);
     await contextualComposebox.updateComplete;
     await innerComposebox.updateComplete;
 
     assertEquals(
         'Ask about this doc',
-        innerComposebox.getInputElement().$.input.placeholder);
+        innerComposebox.getInputElement().$.input.getAttribute('placeholder'));
   });
 
   test('Single unknown file updates zero state placeholder', async () => {
@@ -964,13 +970,18 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     const innerComposebox = contextualComposebox.$.composebox;
 
     const token = {high: 0n, low: 1n} as unknown as UnguessableToken;
-    innerComposebox.addFileContextForTesting(
-        {type: 'unknown/type', uuid: token} as ComposeboxFile);
+    innerComposebox.addFileContextForTesting({
+      type: 'unknown/type',
+      uuid: token,
+      status: ContextUploadStatus.kUploadSuccessful,
+    } as ComposeboxFile);
     await contextualComposebox.updateComplete;
     await innerComposebox.updateComplete;
 
-    assertFalse(innerComposebox.getInputElement().$.input.placeholder.includes(
-        'Ask about'));
+    const placeholder =
+        innerComposebox.getInputElement().$.input.getAttribute('placeholder') ||
+        '';
+    assertFalse(placeholder.includes('Ask about'));
   });
 
   test('Overlay hint text overridden by file hint', async () => {
@@ -982,8 +993,11 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
 
     // Add an image file.
     const token = {high: 0n, low: 1n} as unknown as UnguessableToken;
-    innerComposebox.addFileContextForTesting(
-        {type: 'image/png', uuid: token} as ComposeboxFile);
+    innerComposebox.addFileContextForTesting({
+      type: 'image/png',
+      uuid: token,
+      status: ContextUploadStatus.kUploadSuccessful,
+    } as ComposeboxFile);
 
     await contextualComposebox.updateComplete;
     await innerComposebox.updateComplete;
@@ -991,7 +1005,7 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     // File hint should take precedence over overlay hint.
     assertEquals(
         'Ask about this image',
-        innerComposebox.getInputElement().$.input.placeholder);
+        innerComposebox.getInputElement().$.input.getAttribute('placeholder'));
   });
 
   test('Arrow in zero state is ignored in full tab', async () => {
@@ -1080,7 +1094,7 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
         'No suggestion should be selected on arrow up in zero state full tab');
   });
 
-  test('clicking activity link calls openUrl', async () => {
+  test('clicking activity link calls navigateUrl', async () => {
     loadTimeData.overrideValues({
       suggestionActivityLink:
           'Learn more about <a href="https://google.com/">activity</a>',
@@ -1108,9 +1122,8 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
     anchor.click();
     await microtasksFinished();
 
-    const [url, disposition] = await testProxy.handler.whenCalled('openUrl');
+    const url = await mockComposeboxPageHandler.whenCalled('navigateUrl');
     assertEquals('https://google.com/', url);
-    assertEquals(WindowOpenDisposition.NEW_FOREGROUND_TAB, disposition);
   });
 
   test(
@@ -1170,6 +1183,9 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
           1,
           mockComposeboxPageHandler.getCallCount(
               'recordNextboxAnimationImpression'));
+      const [shown] =
+          mockComposeboxPageHandler.getArgs('recordNextboxAnimationImpression');
+      assertTrue(shown);
     });
 
     test('block animation if canShow is false', async () => {
@@ -1181,9 +1197,30 @@ suite('ContextualTasksComposeboxZeroStateTest', () => {
       assertEquals(
           1, mockComposeboxPageHandler.getCallCount('canShowNextboxAnimation'));
       assertEquals(
-          0,
+          1,
           mockComposeboxPageHandler.getCallCount(
               'recordNextboxAnimationImpression'));
+      const [shown] =
+          mockComposeboxPageHandler.getArgs('recordNextboxAnimationImpression');
+      assertFalse(shown);
+    });
+
+    test('allow animation if limiting is disabled', async () => {
+      loadTimeData.overrideValues({
+        contextMenuAnimationLimitingEnabled: false,
+      });
+      contextualTasksApp.$.composebox.isZeroState = true;
+      await microtasksFinished();
+
+      assertEquals(
+          0, mockComposeboxPageHandler.getCallCount('canShowNextboxAnimation'));
+      assertEquals(
+          1,
+          mockComposeboxPageHandler.getCallCount(
+              'recordNextboxAnimationImpression'));
+      const [shown] =
+          mockComposeboxPageHandler.getArgs('recordNextboxAnimationImpression');
+      assertTrue(shown);
     });
   });
 });

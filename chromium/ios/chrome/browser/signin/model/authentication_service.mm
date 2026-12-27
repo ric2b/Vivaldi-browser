@@ -15,7 +15,6 @@
 #import "base/metrics/histogram_macros.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/task/single_thread_task_runner.h"
-#import "components/browser_sync/sync_to_signin_migration.h"
 #import "components/policy/core/common/management/platform_management_service.h"
 #import "components/pref_registry/pref_registry_syncable.h"
 #import "components/prefs/pref_service.h"
@@ -47,7 +46,6 @@
 #import "ios/chrome/browser/shared/model/profile/profile_manager_ios.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
-#import "ios/chrome/browser/signin/model/authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/authentication_service_observer.h"
 #import "ios/chrome/browser/signin/model/refresh_access_token_error.h"
 #import "ios/chrome/browser/signin/model/signin_util.h"
@@ -105,9 +103,7 @@ AuthenticationService::AuthenticationService(
   DCHECK(sync_service_);
 }
 
-AuthenticationService::~AuthenticationService() {
-  DCHECK(!delegate_);
-}
+AuthenticationService::~AuthenticationService() = default;
 
 // static
 void AuthenticationService::RegisterPrefs(
@@ -116,15 +112,12 @@ void AuthenticationService::RegisterPrefs(
                                 false);
 }
 
-void AuthenticationService::Initialize(
-    std::unique_ptr<AuthenticationServiceDelegate> delegate) {
-  CHECK(delegate);
+void AuthenticationService::Initialize() {
   CHECK(!initialized());
   bool has_primary_account_before_initialize =
       identity_manager_->HasPrimaryAccount(signin::ConsentLevel::kSignin);
   int account_count_before_initialize =
       identity_manager_->GetAccountsWithRefreshTokens().size();
-  delegate_ = std::move(delegate);
   signin::Tribool device_restore_session = IsFirstSessionAfterDeviceRestore();
   initialized_ = true;
 
@@ -238,7 +231,6 @@ void AuthenticationService::Initialize(
 void AuthenticationService::Shutdown() {
   identity_manager_observation_.Reset();
   account_manager_service_observation_.Reset();
-  delegate_.reset();
 }
 
 void AuthenticationService::AddObserver(
@@ -440,13 +432,6 @@ void AuthenticationService::SignOut(
   // bookmarks.
   ResetLastUsedBookmarkFolder(pref_service_);
 
-  const bool is_managed = HasPrimaryIdentityManaged();
-  const bool is_migrated_from_syncing =
-      browser_sync::WasPrimaryAccountMigratedFromSyncingToSignedIn(
-          identity_manager_, pref_service_);
-  const bool should_clear_data_for_signed_in_period =
-      ShouldClearDataForSignedInPeriodOnSignOut();
-
   auto* account_mutator = identity_manager_->GetPrimaryAccountMutator();
   // GetPrimaryAccountMutator() returns nullptr on ChromeOS only.
   DCHECK(account_mutator);
@@ -459,24 +444,17 @@ void AuthenticationService::SignOut(
   // Populate them again.
   ReloadCredentialsFromIdentities();
 
-  base::OnceClosure callback_closure =
-      completion ? base::BindOnce(completion) : base::DoNothing();
-
-  // TODO(crbug.com/407498240): Once all users are migrated to multiple
-  // profiles, the "clear browsing data" cases will be unused and can be cleaned
-  // up.
-  if (is_managed && is_migrated_from_syncing) {
-    // If `is_clear_data_feature_for_managed_users_enabled` is false, browsing
-    // data for managed account needs to be cleared only if sync has started at
-    // least once. This also includes the case where a previously-syncing user
-    // was migrated to signed-in.
-    delegate_->ClearBrowsingData(std::move(callback_closure));
-  } else if (should_clear_data_for_signed_in_period) {
-    delegate_->ClearBrowsingDataForSignedinPeriod(std::move(callback_closure));
-  } else if (completion) {
+  // TODO(crbug.com/407498240): Remove the `completion` param since SignOut() is
+  // always synchronous.
+  if (completion) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, std::move(callback_closure));
+        FROM_HERE, base::BindOnce(completion));
   }
+}
+
+void AuthenticationService::SignOut(
+    signin_metrics::ProfileSignout signout_source) {
+  SignOut(signout_source, nil);
 }
 
 AuthenticationService::ProfileInitializationOutcome
@@ -578,8 +556,12 @@ bool AuthenticationService::HasCachedMDMErrorForIdentity(
 }
 
 bool AuthenticationService::ShowMDMErrorDialogForIdentity(
-    id<SystemIdentity> identity) {
+    id<SystemIdentity> identity,
+    base::OnceCallback<void(bool)> callback) {
   if (!identity) {
+    if (callback) {
+      std::move(callback).Run(false);
+    }
     return false;
   }
 
@@ -592,8 +574,13 @@ bool AuthenticationService::ShowMDMErrorDialogForIdentity(
         GoogleServiceAuthError::State::DEVICE_MANAGEMENT_ERROR) {
       GetApplicationContext()
           ->GetSystemIdentityManager()
-          ->DisplayMDMNotification(identity, error, base::DoNothing());
+          ->DisplayMDMNotification(
+              identity, error,
+              callback.is_null() ? base::DoNothing() : std::move(callback));
       return true;
+    }
+    if (callback) {
+      std::move(callback).Run(false);
     }
     return false;
   }
@@ -601,10 +588,14 @@ bool AuthenticationService::ShowMDMErrorDialogForIdentity(
   id<RefreshAccessTokenError> cached_error = GetCachedMDMError(identity);
   if (cached_error) {
     GetApplicationContext()->GetSystemIdentityManager()->HandleMDMNotification(
-        identity, ActiveIdentities(), cached_error, base::DoNothing());
+        identity, ActiveIdentities(), cached_error,
+        callback.is_null() ? base::DoNothing() : std::move(callback));
     return true;
   }
 
+  if (callback) {
+    std::move(callback).Run(false);
+  }
   return false;
 }
 
@@ -650,6 +641,10 @@ bool AuthenticationService::HandleMDMError(id<SystemIdentity> identity,
           identity, ActiveIdentities(), error,
           base::BindOnce(&AuthenticationService::MDMErrorHandled,
                          weak_pointer_factory_.GetWeakPtr(), identity))) {
+    // TODO(crbug.com/555673645): Remove this histogram once
+    // kHandleMdmErrorsForDasherAccounts is launched.
+    base::UmaHistogramBoolean("Signin.IOSAutomaticMDMNotificationTriggered",
+                              true);
     const CoreAccountId account_id = CoreAccountId::FromGaiaId(identity.gaiaId);
     DUMP_WILL_BE_CHECK(!account_id.empty())
         << "Unexpected identity with empty account id: [gaiaID = "
@@ -865,9 +860,6 @@ void AuthenticationService::ClearAccountSettingsPrefsOfRemovedAccounts() {
   }
   sync_service_->GetUserSettings()->KeepAccountSettingsPrefsOnlyForUsers(
       available_gaia_ids);
-  syncer::KeepAccountKeyedPrefValuesOnlyForUsers(
-      pref_service_, prefs::kSigninHasAcceptedManagementDialog,
-      base::ToVector(available_gaia_ids, &signin::GaiaIdHash::FromGaiaId));
 }
 
 bool AuthenticationService::IsPersonalProfile() {

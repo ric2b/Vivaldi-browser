@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/base64.h"
 #include "base/base64url.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/memory/raw_ptr.h"
@@ -48,6 +49,8 @@
 #include "third_party/icu/source/common/unicode/locid.h"
 #include "third_party/icu/source/common/unicode/unistr.h"
 #include "third_party/icu/source/i18n/unicode/timezone.h"
+#include "third_party/lens_server_proto/added_inputs.pb.h"
+#include "third_party/lens_server_proto/aim_communication.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_contextual_inputs.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_interaction_request_metadata.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_lens_file.pb.h"
@@ -81,7 +84,9 @@ constexpr char kAimMultiContextQueryParameter[] = "amc";
 constexpr char kLnsModeQueryParameterKey[] = "lns_mode";
 constexpr char kLnsModeQueryParameterValue[] = "cvst";
 constexpr char kVoiceSearchQueryParameterKey[] = "gs_ivs";
-
+constexpr char kEncodeResponseIfExecutableHeader[] =
+    "X-Goog-Encode-Response-If-Executable";
+constexpr char kBase64Value[] = "base64";
 // TODO(crbug.com/432348301): Move away from hardcoded entrypoint and lns
 // surface values.
 constexpr char kLnsSurfaceParameterValue[] = "42";
@@ -122,10 +127,36 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotationTag =
       )");
 
 ComposeboxQueryController::UploadRequest::UploadRequest() = default;
-ComposeboxQueryController::UploadRequest::~UploadRequest() = default;
+
+ComposeboxQueryController::UploadRequest::~UploadRequest() {
+  base::UmaHistogramEnumeration("Lens.Composebox.ContextUpload.TerminalStatus",
+                                terminal_status);
+}
 
 ComposeboxQueryController::FileInfo::FileInfo() = default;
-ComposeboxQueryController::FileInfo::~FileInfo() = default;
+
+void ComposeboxQueryController::FileInfo::MarkAsCancelled() {
+  is_cancelled_ = true;
+  for (auto& upload_request : upload_requests_) {
+    if (upload_request &&
+        upload_request->terminal_status !=
+            ContextUploadTerminalStatus::kSuccess &&
+        upload_request->terminal_status !=
+            ContextUploadTerminalStatus::kHttpError) {
+      upload_request->terminal_status = ContextUploadTerminalStatus::kCancelled;
+    }
+  }
+}
+
+ComposeboxQueryController::FileInfo::~FileInfo() {
+  if (upload_requests_.empty() &&
+      (!input_data || !input_data->modality_chip_props.has_value())) {
+    base::UmaHistogramEnumeration(
+        "Lens.Composebox.ContextUpload.TerminalStatus",
+        is_cancelled_ ? ContextUploadTerminalStatus::kCancelled
+                      : ContextUploadTerminalStatus::kNeverIssued);
+  }
+}
 
 ComposeboxQueryController::LensServerInteractionRequest::
     LensServerInteractionRequest(
@@ -240,7 +271,8 @@ lens::Payload CreateContentextualDataUploadPayload(
     std::optional<std::string> drive_id,
     std::optional<std::string> resource_key,
     std::optional<std::string> file_name,
-    std::optional<std::string> parsed_url) {
+    std::optional<std::string> parsed_url,
+    std::optional<std::string> mime_type_string) {
   lens::Payload payload;
   auto* content = payload.mutable_content();
 
@@ -258,11 +290,14 @@ lens::Payload CreateContentextualDataUploadPayload(
 
   for (const lens::ContextualInput& context_input : context_inputs) {
     auto* content_data = content->add_content_data();
-    content_data->set_content_type(
-        MimeTypeToContentType(context_input.content_type_));
+    bool is_pdf =
+        context_input.content_type_ == lens::MimeType::kPdf ||
+        (mime_type_string.has_value() &&
+         base::StartsWith(mime_type_string.value(), "application/pdf"));
+    if (is_pdf) {
+      content_data->set_content_type(lens::ContentData::CONTENT_TYPE_PDF);
 
-    // Compress PDF bytes.
-    if (context_input.content_type_ == lens::MimeType::kPdf) {
+      // Compress PDF bytes.
       // If compression is successful, set the compression type and return.
       // Otherwise, fall back to the original bytes.
       if (lens::ZstdCompressBytes(context_input.bytes_,
@@ -270,6 +305,9 @@ lens::Payload CreateContentextualDataUploadPayload(
         content_data->set_compression_type(lens::CompressionType::ZSTD);
         continue;
       }
+    } else {
+      content_data->set_content_type(
+          MimeTypeToContentType(context_input.content_type_));
     }
 
     // Add non compressed bytes. This happens if compression fails or its not
@@ -401,17 +439,35 @@ bool ComposeboxQueryController::HasC2paMetadata(
     base::span<const uint8_t> bytes) {
   std::string_view bytes_to_search(reinterpret_cast<const char*>(bytes.data()),
                                    std::min(bytes.size(), kMaxC2paSearchBytes));
+  // TODO(crbug.com/555150321): Improve c2pa detection heuristic.
   return bytes_to_search.find(kC2paMarker) != std::string_view::npos;
+}
+
+bool ComposeboxQueryController::IsSupportedC2paMimeType(
+    std::optional<std::string_view> mime_type) {
+  if (!mime_type.has_value()) {
+    return false;
+  }
+  return base::EqualsCaseInsensitiveASCII(*mime_type, "image/jpeg") ||
+         base::EqualsCaseInsensitiveASCII(*mime_type, "image/jpg") ||
+         base::EqualsCaseInsensitiveASCII(*mime_type, "image/png") ||
+         base::EqualsCaseInsensitiveASCII(*mime_type, "image/webp") ||
+         base::EqualsCaseInsensitiveASCII(*mime_type, "image/heic") ||
+         base::EqualsCaseInsensitiveASCII(*mime_type, "image/heif");
 }
 
 std::optional<lens::ImageData>
 ComposeboxQueryController::MaybeCreateC2paBypassImageData(
     base::span<const uint8_t> original_image_bytes,
     int width,
-    int height) {
+    int height,
+    std::optional<std::string_view> mime_type_string) {
+  // TODO(crbug.com/555150730): Pass the c2pa header detection bit from Java to
+  // c++ so that c2pa header detection can be skipped in the c++ layer.
   if (original_image_bytes.empty() ||
       !base::FeatureList::IsEnabled(
           lens::features::kLensBypassCompressionForC2pa) ||
+      !IsSupportedC2paMimeType(mime_type_string) ||
       width * height > kMaxC2paPixels ||
       !HasC2paMetadata(original_image_bytes)) {
     return std::nullopt;
@@ -486,12 +542,14 @@ ComposeboxQueryController::ComposeboxQueryController(
     variations::VariationsClient* variations_client,
     std::unique_ptr<
         contextual_search::ContextualSearchContextController::ConfigParams>
-        feature_params)
+        feature_params,
+    GetAuthHeadersCallback get_auth_headers_callback)
     : identity_manager_(identity_manager),
       url_loader_factory_(url_loader_factory),
       channel_(channel),
       locale_(locale),
       template_url_service_(template_url_service),
+      get_auth_headers_callback_(std::move(get_auth_headers_callback)),
       variations_client_(variations_client),
       cluster_info_backoff_(&kClusterInfoBackoffPolicy) {
   send_lns_surface_ = feature_params->send_lns_surface;
@@ -682,14 +740,21 @@ void ComposeboxQueryController::CreateSearchUrl(
   latest_interaction_request_data_.reset();
   num_files_in_request_ = 0;
 
+  bool is_aim_search =
+      search_url_request_info->search_url_type == SearchUrlType::kAim;
   bool should_create_multimodal_url =
       !active_files_.empty() && !search_url_request_info->file_tokens.empty();
+  bool should_wait_for_uploads =
+      is_any_context_uploading() &&
+      (!contextual_tasks::
+           GetIsContextualTasksNonBlockingUrlNavigationEnabled() ||
+       !is_aim_search);
   // If a multimodal URL is requested, but the cluster info has not been
   // received yet, store the request info and callback for later use.
   if ((should_create_multimodal_url &&
        query_controller_state_ ==
            QueryControllerState::kAwaitingClusterInfoResponse) ||
-      is_any_context_uploading()) {
+      should_wait_for_uploads) {
     // Since 1) `startFileUploadFlow` should clear past pending/files,
     // and 2) resuming the "pause" by running `pending_search_url_request`
     // clears the stashed request (callback) and calls this function:
@@ -709,8 +774,6 @@ void ComposeboxQueryController::CreateSearchUrl(
         {kVoiceSearchQueryParameterKey, "1"});
   }
 
-  bool is_aim_search =
-      search_url_request_info->search_url_type == SearchUrlType::kAim;
   bool send_upload_type =
       base::FeatureList::IsEnabled(
           contextual_tasks::kContextualTasksSendContextualInputUploadType) &&
@@ -743,6 +806,13 @@ void ComposeboxQueryController::CreateSearchUrl(
         {kAimMultiContextQueryParameter, "1"});
   }
 
+  if (should_create_multimodal_url) {
+    base::UmaHistogramBoolean("Lens.Composebox.SearchUrl.HasClusterInfo",
+                              cluster_info_.has_value());
+  }
+
+  size_t num_attached_files = search_url_request_info->file_tokens.size();
+  size_t num_validated_files = 0;
   if (should_create_multimodal_url && cluster_info_.has_value()) {
     std::unique_ptr<lens::LensOverlayContextualInputs> contextual_inputs =
         CreateContextualInputs(search_url_request_info->file_tokens,
@@ -750,7 +820,6 @@ void ComposeboxQueryController::CreateSearchUrl(
     const FileInfo* last_active_lens_file = nullptr;
     bool has_image_upload = false;
     bool has_drive_id = false;
-    size_t num_valid_lens_files = 0;
     for (const auto& file_token : search_url_request_info->file_tokens) {
       auto* file_info = GetMutableFileInfo(file_token);
       if (!file_info) {
@@ -760,7 +829,7 @@ void ComposeboxQueryController::CreateSearchUrl(
           IsValidContextUploadStatusForMultimodalRequest(
               file_info->upload_status) &&
           file_info->request_id.has_value()) {
-        num_valid_lens_files++;
+        num_validated_files++;
         if (file_info->input_data &&
             file_info->input_data->drive_id.has_value() &&
             !file_info->input_data->drive_id->empty()) {
@@ -781,7 +850,15 @@ void ComposeboxQueryController::CreateSearchUrl(
       }
     }
 
-    if (num_valid_lens_files > 0) {
+    if (num_attached_files > 0) {
+      base::UmaHistogramCounts100(
+          "Lens.Composebox.SearchUrl.ContextFilesAttached", num_attached_files);
+      base::UmaHistogramCounts100(
+          "Lens.Composebox.SearchUrl.ContextFilesValidatedAndIncluded",
+          num_validated_files);
+    }
+
+    if (num_validated_files > 0) {
       DCHECK(last_active_lens_file != nullptr);
       DCHECK(last_active_lens_file->request_id.has_value());
       request_id_generator_.SetHasChromeTabData(
@@ -827,7 +904,7 @@ void ComposeboxQueryController::CreateSearchUrl(
 
       // If there is only one valid lens file, determine if we should send the
       // vit parameter.
-      if (num_valid_lens_files == 1) {
+      if (num_validated_files == 1) {
         bool is_translate =
             search_url_request_info->lens_overlay_selection_type ==
             lens::TRANSLATE_CHIP;
@@ -921,6 +998,11 @@ void ComposeboxQueryController::CreateSearchUrl(
       }
       return;
     }
+  } else if (num_attached_files > 0) {
+    base::UmaHistogramCounts100(
+        "Lens.Composebox.SearchUrl.ContextFilesAttached", num_attached_files);
+    base::UmaHistogramCounts100(
+        "Lens.Composebox.SearchUrl.ContextFilesValidatedAndIncluded", 0);
   }
 
   // For queries in which the cluster info has expired, or without valid
@@ -1111,6 +1193,9 @@ void ComposeboxQueryController::StartFileUploadFlow(
       std::make_unique<base::ios::ScopedCriticalAction>("ComposeboxFileUpload");
 #endif
   file_info->file_token = file_token;
+  if (file_info->selection_time.is_null()) {
+    file_info->selection_time = base::Time::Now();
+  }
   if (contextual_input_data->primary_content_type.has_value()) {
     file_info->mime_type = contextual_input_data->primary_content_type.value();
   } else {
@@ -1362,9 +1447,11 @@ void ComposeboxQueryController::StartFileUploadFlow(
   // InitializeIfNeeded().
   // Async Flow 2: Retrieve the OAuth headers.
   current_file_info.context_upload_access_token_fetcher_ =
-      CreateOAuthHeadersAndContinue(base::BindOnce(
-          &ComposeboxQueryController::OnUploadRequestHeadersReady,
-          weak_ptr_factory_.GetWeakPtr(), file_token));
+      CreateAuthHeadersAndContinue(
+          auth_user_index_,
+          base::BindOnce(
+              &ComposeboxQueryController::OnUploadRequestHeadersReady,
+              weak_ptr_factory_.GetWeakPtr(), file_token));
 
   // Async Flow 3: Creating the file and viewport upload request.
   CreateUploadRequestBodiesAndContinue(
@@ -1433,6 +1520,15 @@ ComposeboxQueryController::CreateEndpointFetcher(
     const std::vector<std::string>& request_headers,
     const std::vector<std::string>& cors_exempt_headers,
     UploadProgressCallback upload_progress_callback) {
+  // TODO(crbug.com/549767486): Refactor Lens headers into
+  // EndpointFetcher::RequestParams::Header structs
+  std::vector<std::string> headers = request_headers;
+  if (lens::features::UseIdentityDelegationForLensComposeboxRequests()) {
+    // Request base64-encoded response from ESP safely.
+    headers.push_back(kEncodeResponseIfExecutableHeader);
+    headers.push_back(kBase64Value);
+  }
+
   return std::make_unique<EndpointFetcher>(
       url_loader_factory_, /*identity_manager=*/nullptr,
       EndpointFetcher::RequestParams::Builder(http_method,
@@ -1442,7 +1538,7 @@ ComposeboxQueryController::CreateEndpointFetcher(
           .SetContentType(kContentType)
           .SetCorsExemptHeaders(cors_exempt_headers)
           .SetCredentialsMode(CredentialsMode::kInclude)
-          .SetHeaders(request_headers)
+          .SetHeaders(headers)
           .SetPostData(std::move(request_string))
           .SetSetSiteForCookies(true)
           .SetTimeout(timeout)
@@ -1479,11 +1575,24 @@ lens::LensOverlayClientContext ComposeboxQueryController::CreateClientContext()
 bool ComposeboxQueryController::DeleteFile(
     const base::UnguessableToken& file_token) {
   MarkContextUploadAsInTerminalState(file_token);
-  return !!active_files_.erase(file_token);
+  auto it = active_files_.find(file_token);
+  if (it != active_files_.end()) {
+    if (it->second) {
+      it->second->MarkAsCancelled();
+    }
+    active_files_.erase(it);
+    return true;
+  }
+  return false;
 }
 
 void ComposeboxQueryController::ClearFiles() {
   pending_context_uploads_.clear();
+  for (auto& [token, file_info] : active_files_) {
+    if (file_info) {
+      file_info->MarkAsCancelled();
+    }
+  }
   active_files_.clear();
 
   // Uploading files no longer block the search URL creation.
@@ -1589,9 +1698,17 @@ ComposeboxQueryController::CreateSuggestInputs(
         lens::Base64EncodeRequestId(file_info->request_id.value()));
     // TODO(crbug.com/445777189): Support multi-context input id flow for
     // suggest.
-    suggest_inputs->set_contextual_visual_input_type(
-        lens::VitQueryParamValueForMediaType(
-            file_info->request_id->media_type()));
+    std::string vit_value;
+    if (file_info->request_id->media_type() ==
+            lens::LensOverlayRequestId::MEDIA_TYPE_RAW_FILE &&
+        file_info->mime_type_string.has_value()) {
+      vit_value = lens::VitQueryParamValueForMimeTypeString(
+          file_info->mime_type_string.value());
+    } else {
+      vit_value = lens::VitQueryParamValueForMediaType(
+          file_info->request_id->media_type());
+    }
+    suggest_inputs->set_contextual_visual_input_type(vit_value);
   }
 
   if (file_info && attach_page_title_and_url_to_suggest_requests_) {
@@ -1621,8 +1738,15 @@ ComposeboxQueryController::CreateSuggestInputs(
 // TODO(crbug.com/424869589): Clean up code duplication with
 // LensOverlayQueryController.
 std::unique_ptr<signin::PrimaryAccountAccessTokenFetcher>
-ComposeboxQueryController::CreateOAuthHeadersAndContinue(
+ComposeboxQueryController::CreateAuthHeadersAndContinue(
+    std::optional<size_t> auth_user_index,
     OAuthHeadersCreatedCallback callback) {
+  if (lens::features::UseIdentityDelegationForLensComposeboxRequests() &&
+      get_auth_headers_callback_) {
+    get_auth_headers_callback_.Run(auth_user_index, std::move(callback));
+    return nullptr;
+  }
+
   // Use OAuth if the user is logged in.
   if (identity_manager_ &&
       identity_manager_->HasPrimaryAccount(signin::ConsentLevel::kSignin)) {
@@ -1699,9 +1823,11 @@ void ComposeboxQueryController::SendInteractionRequest(
 
   // Start getting the OAuth headers for the interaction request.
   latest_interaction_request_data_->interaction_access_token_fetcher_ =
-      CreateOAuthHeadersAndContinue(base::BindOnce(
-          &ComposeboxQueryController::OnInteractionRequestHeadersReady,
-          weak_ptr_factory_.GetWeakPtr()));
+      CreateAuthHeadersAndContinue(
+          auth_user_index_,
+          base::BindOnce(
+              &ComposeboxQueryController::OnInteractionRequestHeadersReady,
+              weak_ptr_factory_.GetWeakPtr()));
 
   lens::LensOverlayServerRequest server_request;
   if (client_logs.has_value()) {
@@ -1761,8 +1887,11 @@ void ComposeboxQueryController::SendInteractionRequest(
 
 void ComposeboxQueryController::FetchClusterInfo() {
   if (is_backgrounded_) {
+    base::UmaHistogramEnumeration("Lens.Composebox.ClusterInfo.Status",
+                                  ClusterInfoStatus::kBackgrounded);
     return;
   }
+  cluster_info_fetch_start_time_ = base::TimeTicks::Now();
   SetQueryControllerState(QueryControllerState::kAwaitingClusterInfoResponse);
 
   // There should not be any in-flight cluster info access token request.
@@ -1773,7 +1902,8 @@ void ComposeboxQueryController::FetchClusterInfo() {
     NOTREACHED() << "Cluster info access token fetcher already exists.";
 #endif  // DCHECK_IS_ON()
   }
-  cluster_info_access_token_fetcher_ = CreateOAuthHeadersAndContinue(
+  cluster_info_access_token_fetcher_ = CreateAuthHeadersAndContinue(
+      auth_user_index_,
       base::BindOnce(&ComposeboxQueryController::SendClusterInfoNetworkRequest,
                      weak_ptr_factory_.GetWeakPtr()));
 }
@@ -1794,7 +1924,8 @@ void ComposeboxQueryController::SendClusterInfoNetworkRequest(
   }
 
   // Generate the URL to fetch.
-  GURL fetch_url = GURL(lens::features::GetLensOverlayClusterInfoEndpointUrl());
+  GURL fetch_url =
+      GURL(lens::features::GetLensComposeboxClusterInfoEndpointUrl());
 
   std::string request_string;
   // Create the client context to include in the request.
@@ -1826,11 +1957,23 @@ void ComposeboxQueryController::HandleClusterInfoResponse(
   }
   cluster_info_endpoint_fetcher_.reset();
 
+  if (cluster_info_fetch_start_time_.has_value()) {
+    base::UmaHistogramTimes(
+        "Lens.Composebox.ClusterInfo.ResponseTime",
+        base::TimeTicks::Now() - *cluster_info_fetch_start_time_);
+    cluster_info_fetch_start_time_.reset();
+  }
+
   if (response->http_status_code != google_apis::ApiErrorCode::HTTP_SUCCESS) {
     ++cluster_info_retries_;
 
     if (cluster_info_retries_ <= kMaxClusterInfoRetries) {
       cluster_info_backoff_.InformOfRequest(false);
+      base::UmaHistogramEnumeration("Lens.Composebox.ClusterInfo.Status",
+                                    ClusterInfoStatus::kHttpError);
+    } else {
+      base::UmaHistogramEnumeration("Lens.Composebox.ClusterInfo.Status",
+                                    ClusterInfoStatus::kMaxRetriesReached);
     }
 
     SetQueryControllerState(QueryControllerState::kClusterInfoInvalid);
@@ -1858,7 +2001,16 @@ void ComposeboxQueryController::HandleClusterInfoResponse(
   cluster_info_backoff_.Reset();
 
   lens::LensOverlayServerClusterInfoResponse server_response;
-  if (!server_response.ParseFromString(response->response)) {
+  std::string response_string = response->response;
+  if (lens::features::UseIdentityDelegationForLensComposeboxRequests()) {
+    std::string decoded_response;
+    if (base::Base64Decode(response_string, &decoded_response)) {
+      response_string = decoded_response;
+    }
+  }
+  if (!server_response.ParseFromString(response_string)) {
+    base::UmaHistogramEnumeration("Lens.Composebox.ClusterInfo.Status",
+                                  ClusterInfoStatus::kProtoParseError);
     SetQueryControllerState(QueryControllerState::kClusterInfoInvalid);
     if (pending_search_url_request_) {
       std::move(pending_search_url_request_).Run(/*failure=*/false);
@@ -1889,6 +2041,8 @@ void ComposeboxQueryController::HandleClusterInfoResponse(
       }
     }
   }
+  base::UmaHistogramEnumeration("Lens.Composebox.ClusterInfo.Status",
+                                ClusterInfoStatus::kSuccess);
   SetQueryControllerState(QueryControllerState::kClusterInfoReceived);
 
   // Collect the tokens and requests that need updating first to avoid iterator
@@ -2024,6 +2178,7 @@ void ComposeboxQueryController::ProcessDecodedImageAndContinue(
     std::optional<std::string> page_title,
     std::optional<std::string> file_name,
     UploadImageType image_type,
+    std::optional<std::string> mime_type_string,
     scoped_refptr<base::RefCountedData<std::vector<uint8_t>>>
         original_image_data,
     const SkBitmap& bitmap) {
@@ -2057,6 +2212,13 @@ void ComposeboxQueryController::ProcessDecodedImageAndContinue(
                     ImageTypeToString(image_type), ".InputMaxDimension"}),
       max_dimension, 1, 10000, 50);
 
+  bool has_c2pa =
+      original_image_data && HasC2paMetadata(original_image_data->data);
+  base::UmaHistogramBoolean(
+      base::StrCat({"Lens.Composebox.ImageUpload.",
+                    ImageTypeToString(image_type), ".C2paDetected"}),
+      has_c2pa);
+
   // If the bitmap is a viewport bitmap, it will be destroyed after the
   // owning ContextualInputData is destroyed (i.e. at the end of
   // CreateUploadRequestBodiesAndContinue). To ensure the bitmap is not
@@ -2069,7 +2231,8 @@ void ComposeboxQueryController::ProcessDecodedImageAndContinue(
   if (original_image_data) {
     if (std::optional<lens::ImageData> image_data_proto =
             MaybeCreateC2paBypassImageData(original_image_data->data,
-                                           bitmap.width(), bitmap.height())) {
+                                           bitmap.width(), bitmap.height(),
+                                           mime_type_string)) {
       CreateFileUploadRequestProtoWithImageDataAndContinue(
           request_id, CreateClientContext(), ref_counted_logs,
           std::move(callback), page_url, page_title, file_name, image_type,
@@ -2100,6 +2263,7 @@ void ComposeboxQueryController::CreateImageUploadRequest(
     std::optional<std::string> page_title,
     std::optional<std::string> file_name,
     UploadImageType image_type,
+    std::optional<std::string> mime_type_string,
     RequestBodyProtoCreatedCallback callback) {
 #if !BUILDFLAG(IS_IOS)
   CHECK(image_options.has_value());
@@ -2115,7 +2279,8 @@ void ComposeboxQueryController::CreateImageUploadRequest(
       base::BindOnce(&ComposeboxQueryController::ProcessDecodedImageAndContinue,
                      weak_ptr_factory_.GetWeakPtr(), request_id,
                      image_options.value(), std::move(callback), page_url,
-                     page_title, file_name, image_type, refcounted_image_data));
+                     page_title, file_name, image_type,
+                     std::move(mime_type_string), refcounted_image_data));
 #endif  // !BUILDFLAG(IS_IOS)
 }
 
@@ -2144,6 +2309,7 @@ void ComposeboxQueryController::CreateUploadRequestBodiesAndContinue(
         std::move(image_options), contextual_input_data->page_url,
         contextual_input_data->page_title, /*file_name=*/std::nullopt,
         UploadImageType::kViewport,
+        /*mime_type_string=*/std::nullopt,
         base::BindOnce(
             &ComposeboxQueryController::AddPageIndexToUploadRequestAndContinue,
             weak_ptr_factory_.GetWeakPtr(),
@@ -2176,6 +2342,7 @@ void ComposeboxQueryController::CreateUploadRequestBodiesAndContinue(
                     request_index))),
         contextual_input_data->page_url, contextual_input_data->page_title,
         /*file_name=*/std::nullopt, UploadImageType::kViewport,
+        /*mime_type_string=*/std::nullopt,
         /*original_image_data=*/nullptr,
         // Pass ownership of the viewport screenshot to the
         // callback.
@@ -2246,7 +2413,8 @@ void ComposeboxQueryController::CreateUploadRequestBodiesAndContinue(
               contextual_input_data->drive_id,
               contextual_input_data->resource_key,
               contextual_input_data->file_name,
-              contextual_input_data->parsed_url),
+              contextual_input_data->parsed_url,
+              contextual_input_data->mime_type_string),
           base::BindOnce(
               &CreateFileUploadRequestProtoWithPayloadAndContinue,
               file_info->request_id.value(), CreateClientContext(),
@@ -2281,7 +2449,7 @@ void ComposeboxQueryController::CreateUploadRequestBodiesAndContinue(
             std::move(contextual_input_data->context_input->front().bytes_),
             std::move(image_options), contextual_input_data->page_url,
             contextual_input_data->page_title, contextual_input_data->file_name,
-            UploadImageType::kFile,
+            UploadImageType::kFile, file_info->mime_type_string,
             base::BindOnce(
                 &ComposeboxQueryController::
                     AddLensUsageIntentToUploadRequestAndContinue,
@@ -2359,6 +2527,7 @@ void ComposeboxQueryController::OnUploadRequestBodyReady(
   upload_request->response_time = base::TimeTicks();
   upload_request->start_time = base::TimeTicks();
   upload_request->endpoint_fetcher_.reset();
+  upload_request->terminal_status = ContextUploadTerminalStatus::kNeverIssued;
 
   MaybeSendUploadNetworkRequest(file_token, request_index);
 }
@@ -2468,7 +2637,14 @@ void ComposeboxQueryController::HandleInteractionResponse(
   }
 
   lens::LensOverlayServerResponse server_response;
-  if (!server_response.ParseFromString(response->response)) {
+  std::string response_string = response->response;
+  if (lens::features::UseIdentityDelegationForLensComposeboxRequests()) {
+    std::string decoded_response;
+    if (base::Base64Decode(response_string, &decoded_response)) {
+      response_string = decoded_response;
+    }
+  }
+  if (!server_response.ParseFromString(response_string)) {
     return;
   }
 
@@ -2498,6 +2674,8 @@ void ComposeboxQueryController::OnUploadEndpointFetcherCreated(
 
   upload_request->start_time = base::TimeTicks::Now();
   upload_request->endpoint_fetcher_ = std::move(endpoint_fetcher);
+  upload_request->terminal_status =
+      ContextUploadTerminalStatus::kInFlightAtTeardown;
   if (file_info->upload_status ==
           contextual_search::ContextUploadStatus::kProcessing ||
       file_info->upload_status == contextual_search::ContextUploadStatus::
@@ -2514,15 +2692,31 @@ void ComposeboxQueryController::HandleUploadResponse(
     std::unique_ptr<EndpointResponse> response) {
   auto* file_info = GetMutableFileInfo(file_token);
   if (!file_info) {
+    base::UmaHistogramEnumeration(
+        "Lens.Composebox.ContextUpload.TerminalStatus",
+        ContextUploadTerminalStatus::kResponseAfterFileInfoDestroyed);
     return;
   }
 
+  std::string response_string = response->response;
+  if (lens::features::UseIdentityDelegationForLensComposeboxRequests()) {
+    std::string decoded_response;
+    if (base::Base64Decode(response_string, &decoded_response)) {
+      response_string = decoded_response;
+    }
+  }
+
   if (file_info->upload_chunker &&
-      file_info->upload_chunker->HandlePageContentResponse(
-          response->response)) {
+      file_info->upload_chunker->HandlePageContentResponse(response_string)) {
     // The chunker is handling missing chunk errors. Exit early. This handler
     // will be called again after the retry has finished.
     file_info->num_outstanding_network_requests_--;
+    if (request_index < file_info->upload_requests_.size() &&
+        file_info->upload_requests_[request_index]) {
+      file_info->upload_requests_[request_index]->terminal_status =
+          ContextUploadTerminalStatus::kPendingChunkerRetry;
+      file_info->upload_requests_[request_index]->endpoint_fetcher_.reset();
+    }
     return;
   }
 
@@ -2537,12 +2731,23 @@ void ComposeboxQueryController::HandleUploadResponse(
   upload_request->response_code = response->http_status_code;
   upload_request->endpoint_fetcher_.reset();
 
+  if (response->http_status_code > 0) {
+    base::UmaHistogramSparse("ContextualTasks.FileUpload.HttpStatus",
+                             response->http_status_code);
+  }
+  if (response->net_error_code.has_value()) {
+    base::UmaHistogramSparse("ContextualTasks.FileUpload.NetError",
+                             std::abs(response->net_error_code.value()));
+  }
+
   base::TimeDelta elapsed =
       upload_request->response_time - upload_request->start_time;
   if (response->http_status_code == google_apis::ApiErrorCode::HTTP_SUCCESS) {
+    upload_request->terminal_status = ContextUploadTerminalStatus::kSuccess;
     base::UmaHistogramMediumTimes(
         "Lens.Composebox.ContextUpload.SuccessResponseTime", elapsed);
   } else {
+    upload_request->terminal_status = ContextUploadTerminalStatus::kHttpError;
     base::UmaHistogramMediumTimes(
         "Lens.Composebox.ContextUpload.FailureResponseTime", elapsed);
   }
@@ -2560,7 +2765,7 @@ void ComposeboxQueryController::HandleUploadResponse(
   }
 
   // Store the response body for later processing.
-  file_info->response_bodies.push_back(response->response);
+  file_info->response_bodies.push_back(response_string);
 
   // If the file was still uploading and there are no more outstanding network
   // requests, update the file upload status to successful. The upload status
@@ -2611,7 +2816,7 @@ void ComposeboxQueryController::PerformFetchRequest(
   std::string request_string;
   CHECK(request->SerializeToString(&request_string));
 
-  GURL fetch_url = GURL(lens::features::GetLensOverlayEndpointURL());
+  GURL fetch_url = GURL(lens::features::GetLensComposeboxEndpointUrl());
   PerformFetchRequest(std::move(request_string), request_headers, timeout,
                       std::move(fetcher_created_callback),
                       std::move(response_received_callback),
@@ -2674,9 +2879,30 @@ ComposeboxQueryController::GetFileInfoList() {
   return file_infos;
 }
 
+void ComposeboxQueryController::SetAuthUserIndex(size_t auth_user_index) {
+  auth_user_index_ = auth_user_index;
+}
+
 base::WeakPtr<contextual_search::ContextualSearchContextController>
 ComposeboxQueryController::AsWeakPtr() {
   return weak_ptr_factory_.GetWeakPtr();
+}
+
+std::string ComposeboxQueryController::search_session_id() const {
+  return cluster_info_.has_value() ? cluster_info_->search_session_id() : "";
+}
+
+std::optional<lens::LensOverlayVisualSearchInteractionData>
+ComposeboxQueryController::GetVisualSearchInteractionData(
+    const base::UnguessableToken& file_token,
+    const std::optional<std::string>& query_text) {
+  const FileInfo* file_info = GetMutableFileInfo(file_token);
+  if (!file_info) {
+    return std::nullopt;
+  }
+  return ConstructVisualSearchInteractionData(
+      file_info, query_text, std::nullopt,
+      /*force_include_latest_interaction_request_data=*/true);
 }
 
 void ComposeboxQueryController::BeforeCreateSearchUrl(
@@ -2806,9 +3032,11 @@ void ComposeboxQueryController::PrepareChunkedUpload(
 
   // Fetch OAuth headers first.
   file_info->context_upload_access_token_fetcher_ =
-      CreateOAuthHeadersAndContinue(base::BindOnce(
-          &ComposeboxQueryController::OnChunkedUploadHeadersReady,
-          weak_ptr_factory_.GetWeakPtr(), file_token));
+      CreateAuthHeadersAndContinue(
+          auth_user_index_,
+          base::BindOnce(
+              &ComposeboxQueryController::OnChunkedUploadHeadersReady,
+              weak_ptr_factory_.GetWeakPtr(), file_token));
 }
 
 void ComposeboxQueryController::OnChunkedUploadHeadersReady(
@@ -2848,8 +3076,18 @@ void ComposeboxQueryController::MaybeStartUploadChunker(
 
   const auto& context_input = file_info->input_data->context_input->front();
 
+  // PDFs may be identified by either `content_type_` or `mime_type_string`
+  // (for raw-file uploads where `content_type_` is set to `kUnknown`).
+  bool is_pdf =
+      context_input.content_type_ == lens::MimeType::kPdf ||
+      (file_info->input_data->mime_type_string.has_value() &&
+       base::StartsWith(file_info->input_data->mime_type_string.value(),
+                        "application/pdf"));
+  lens::MimeType mime_type =
+      is_pdf ? lens::MimeType::kPdf : context_input.content_type_;
+
   file_info->upload_chunker->Start(
-      file_info->request_id.value(), context_input.content_type_,
+      file_info->request_id.value(), mime_type,
       file_info->input_data->page_url.value_or(GURL()),
       file_info->input_data->page_title, context_input.bytes_);
 }
@@ -2887,7 +3125,7 @@ void ComposeboxQueryController::UploadChunk(
           },
           std::move(completion_callback)),
       progress_callback,
-      GURL(lens::features::GetLensOverlayUploadChunkEndpointURL()));
+      GURL(lens::features::GetLensComposeboxUploadChunkEndpointUrl()));
 }
 
 void ComposeboxQueryController::OnPageContentPayloadForChunkUploadReady(

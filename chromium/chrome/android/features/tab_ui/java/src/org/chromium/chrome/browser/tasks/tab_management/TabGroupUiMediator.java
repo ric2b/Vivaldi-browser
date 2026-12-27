@@ -79,6 +79,9 @@ import java.util.function.Supplier;
 
 // Vivaldi
 import static org.chromium.build.NullUtil.assertNonNull;
+import androidx.recyclerview.widget.RecyclerView;
+import org.chromium.build.BuildConfig;
+import org.chromium.chrome.tab_ui.R;
 import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.ChromeApplicationImpl;
 import org.vivaldi.browser.toolbar.VivaldiTopToolbarCoordinator;
@@ -179,6 +182,8 @@ public class TabGroupUiMediator implements BackPressHandler {
 
     // Vivaldi
     private final @Nullable ChromeActivity mChromeActivity;
+    private boolean mStripItemFixupAttached;
+    private boolean mStripItemFixupRunning;
 
     TabGroupUiMediator(
             BottomControlsVisibilityController visibilityController,
@@ -349,12 +354,12 @@ public class TabGroupUiMediator implements BackPressHandler {
                     }
                 };
 
-        mCurrentTabModelObserver = (tabModel) -> resetTabStrip();
+        mCurrentTabModelObserver = _ -> resetTabStrip();
 
         mTabGroupObserver =
                 new TabGroupObserver() {
                     @Override
-                    public void didMoveTabOutOfGroup(Tab movedTab, int prevFilterIndex) {
+                    public void didMoveTabOutOfGroup(Tab movedTab, Token oldTabGroupId) {
                         resetTabStrip();
                     }
 
@@ -367,7 +372,7 @@ public class TabGroupUiMediator implements BackPressHandler {
         tabModelSelector.getModel(false).addTabGroupObserver(mTabGroupObserver);
         tabModelSelector.getModel(true).addTabGroupObserver(mTabGroupObserver);
 
-        mOmniboxFocusObserver = isFocus -> resetTabStrip();
+        mOmniboxFocusObserver = _ -> resetTabStrip();
         mOmniboxFocusStateSupplier.addSyncObserverAndPostIfNonNull(mOmniboxFocusObserver);
 
         tabModelSelector.addObserverToAllModels(mTabModelObserver);
@@ -391,12 +396,11 @@ public class TabGroupUiMediator implements BackPressHandler {
         mHandleBackPressChangedSupplier = handleBackPressChangedSupplier;
         if (mTabGridDialogControllerSupplier != null) {
             mTabGridDialogControllerSupplier.onAvailable(
-                    controller -> {
-                        controller
-                                .getHandleBackPressChangedSupplier()
-                                .addSyncObserverAndPostIfNonNull(
-                                        mHandleBackPressChangedSupplier::set);
-                    });
+                    controller ->
+                            controller
+                                    .getHandleBackPressChangedSupplier()
+                                    .addSyncObserverAndPostIfNonNull(
+                                            mHandleBackPressChangedSupplier::set));
         }
     }
 
@@ -423,7 +427,7 @@ public class TabGroupUiMediator implements BackPressHandler {
 
     private void setupToolbarButtons() {
         View.OnClickListener showGroupDialogOnClickListener =
-                view -> {
+                _ -> {
                     // Don't handle taps until fully visible and done animating.
                     @Nullable DialogController controller = getTabGridDialogControllerIfExists();
                     if (controller != null && controller.getShowingOrAnimationSupplier().get()) {
@@ -442,12 +446,12 @@ public class TabGroupUiMediator implements BackPressHandler {
         mModel.set(SHOW_GROUP_DIALOG_ON_CLICK_LISTENER, showGroupDialogOnClickListener);
 
         View.OnClickListener newTabButtonOnClickListener =
-                view -> {
+                _ -> {
                     Tab currentTab = mTabModelSelector.getCurrentTab();
                     assumeNonNull(currentTab);
                     List<Tab> relatedTabs = getTabsToShowForId(currentTab.getId());
 
-                    assert relatedTabs.size() > 0;
+                    assert !relatedTabs.isEmpty();
 
                     Profile currentTabProfile = currentTab.getProfile();
                     UrlConstantResolver urlConstantResolver =
@@ -511,7 +515,11 @@ public class TabGroupUiMediator implements BackPressHandler {
     private void resetTabStrip() {
         if (!mTabModelSelector.isTabStateInitialized()) return;
 
-        if (mIsShowingHub || mIsToolbarSwipeActive || mOmniboxFocusStateSupplier.get()) {
+        // Vivaldi VAB-13359: Vivaldi keeps the container visible, so clearing the strip on omnibox
+        // focus only leaves an empty bar.
+        boolean hideForOmniboxFocus =
+                !BuildConfig.IS_VIVALDI && mOmniboxFocusStateSupplier.get();
+        if (mIsShowingHub || mIsToolbarSwipeActive || hideForOmniboxFocus) {
             hideTabStrip();
             return;
         }
@@ -522,6 +530,8 @@ public class TabGroupUiMediator implements BackPressHandler {
         } else {
             showTabStrip(tab);
         }
+
+        maybeAttachStripItemFixup(); // Vivaldi VAB-13359
 
         // Note(david@vivaldi.com): We handle the visibility of the tab group toolbar in
         // |VivaldiTopToolbarCoordinator|.
@@ -659,5 +669,44 @@ public class TabGroupUiMediator implements BackPressHandler {
     public void resetTabListForId(int id) {
         if (id == Tab.INVALID_TAB_ID) return;
         mResetHandler.resetGridWithListOfTabs(getTabsToShowForId(id));
+    }
+
+    /** Vivaldi */
+    private void maybeAttachStripItemFixup() {
+        if (mStripItemFixupAttached || mChromeActivity == null) return;
+        View view = mChromeActivity.findViewById(R.id.tab_list_recycler_view);
+        if (!(view instanceof RecyclerView recyclerView)) return;
+        mStripItemFixupAttached = true;
+        recyclerView
+                .getViewTreeObserver()
+                .addOnGlobalLayoutListener(() -> fixCollapsedStripItems(recyclerView));
+    }
+
+    /** Vivaldi */
+    private void fixCollapsedStripItems(RecyclerView recyclerView) {
+        if (mStripItemFixupRunning
+                || recyclerView.getHeight() == 0
+                || !hasCollapsedStripItem(recyclerView)) {
+            return;
+        }
+
+        mStripItemFixupRunning = true;
+        new Handler()
+                .post(
+                        () -> {
+                            for (int i = 0; i < recyclerView.getChildCount(); i++) {
+                                recyclerView.getChildAt(i).forceLayout();
+                            }
+                            recyclerView.requestLayout();
+                            mStripItemFixupRunning = false;
+                        });
+    }
+
+    /** Vivaldi */
+    private static boolean hasCollapsedStripItem(RecyclerView recyclerView) {
+        for (int i = 0; i < recyclerView.getChildCount(); i++) {
+            if (recyclerView.getChildAt(i).getHeight() == 0) return true;
+        }
+        return false;
     }
 }

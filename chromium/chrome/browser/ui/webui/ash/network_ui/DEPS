@@ -13,7 +13,6 @@ include_rules = [
   "+chrome/browser/ash/file_manager",
   "+chrome/browser/ash/net/network_health",
   "+chrome/browser/ash/system_logs",
-  "+chrome/browser/browser_process.h",
   "+chrome/browser/download",
   "+chrome/browser/extensions/tab_helper.h",
   "+chrome/browser/feedback",
@@ -21,9 +20,16 @@ include_rules = [
   "+chrome/browser/policy/chrome_policy_conversions_client.h",
   "+chrome/browser/profiles/profile.h",
   "+chrome/browser/ui/ash/system",
-  "+chrome/browser/ui/webui/certificate_manager/certificate_manager_utils.h",
+  "+chrome/browser/ui/select_file_policy/chrome_select_file_policy.h",
   "+chrome/browser/ui/webui/ash/cellular_setup",
   "+chrome/browser/ui/webui/ash/internet",
+  "+chrome/browser/ui/webui/certificate_manager/certificate_manager_utils.h",
   "+chrome/common",
   "+chrome/grit",
 ]
+
+specific_include_rules = {
+  ".*_unittest\\.cc": [
+    "+chrome/test/base",
+  ],
+}

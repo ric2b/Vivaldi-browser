@@ -12,9 +12,9 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
-//#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/pdf/pdf_pref_names.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
@@ -26,6 +26,9 @@
 #include "components/pdf/common/constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "extensions/browser/api/constants.h"
 #include "extensions/browser/guest_view/mime_handler_view/mime_handler_view_guest.h"
 #include "extensions/browser/mime_handler/mime_handler_stream_manager.h"
 #include "extensions/browser/mime_handler/stream_container.h"
@@ -203,7 +206,7 @@ PdfViewerPrivateSaveToDriveFunction::RunSaveToDriveFlow(
   // It is possible the tab associated with this call has been closed.
   if (!SaveToDriveFlow::HasValidTabId(render_frame_host())) {
     return RespondNow(Error(ErrorUtils::FormatErrorMessage(
-        ExtensionTabUtil::kTabNotFoundError,
+        kTabNotFoundError,
         base::NumberToString(save_to_drive::GetTabId(render_frame_host())))));
   }
 

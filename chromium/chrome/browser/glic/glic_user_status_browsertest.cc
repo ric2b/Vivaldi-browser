@@ -4,6 +4,7 @@
 
 #include <utility>
 
+#include "base/command_line.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
@@ -29,7 +30,6 @@
 #include "chrome/browser/signin/chrome_signin_client_test_util.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -42,6 +42,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
+#include "components/variations/variations_switches.h"
 #include "content/public/test/browser_test.h"
 #include "google_apis/common/api_error_codes.h"
 #include "net/base/net_errors.h"
@@ -87,6 +88,13 @@ class GlicUserStatusBrowserTest : public InProcessBrowserTest {
         {/* disabled_features */});
 
     RegisterGeminiSettingsPrefs(pref_service_.registry());
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    // Add a dummy variation ID so that the X-Client-Data header is appended to
+    // eligible requests to select Google servers.
+    command_line->AppendSwitchASCII(variations::switches::kForceVariationIds,
+                                    "224466");
   }
 
   void SetUpBrowserContextKeyedServices(
@@ -175,8 +183,8 @@ class GlicUserStatusBrowserTest : public InProcessBrowserTest {
   void SimulateSuccessfulFetchOfAccountInfo(const TestAccount* test_account,
                                             const AccountInfo* account_info) {
     identity_test_env_->SimulateSuccessfulFetchOfAccountInfo(
-        account_info->account_id, account_info->email, account_info->gaia,
-        test_account->host_domain,
+        account_info->GetAccountId(), account_info->GetEmail(),
+        account_info->GetGaiaId(), test_account->host_domain,
         base::StrCat({"full_name-", test_account->email}),
         base::StrCat({"given_name-", test_account->email}),
         base::StrCat({"local-", test_account->email}),
@@ -569,7 +577,7 @@ IN_PROC_BROWSER_TEST_F(
 
   // Revoke the refresh token. This should cause the managed status check to
   // fail, and no RPC will be sent.
-  identity_test_env_->RemoveRefreshTokenForAccount(account_info.account_id);
+  identity_test_env_->RemoveRefreshTokenForAccount(account_info.GetAccountId());
 
   // Verify no request is sent.
   {
@@ -582,11 +590,11 @@ IN_PROC_BROWSER_TEST_F(
 
   // Now, restore the refresh token and provide account info. This should allow
   // the fetcher to retry and succeed.
-  identity_test_env_->MakeAccountAvailable(account_info.email);
+  identity_test_env_->MakeAccountAvailable(account_info.GetEmail());
 
   // Re-apply capabilities, as they are lost when the token is restored.
   account_info = identity_manager_->FindExtendedAccountInfoByAccountId(
-      account_info.account_id);
+      account_info.GetAccountId());
   AccountCapabilitiesTestMutator refreshed_mutator(&account_info);
   SetGlicCapability(refreshed_mutator, true);
   identity_test_env_->UpdateAccountInfoForAccount(account_info);

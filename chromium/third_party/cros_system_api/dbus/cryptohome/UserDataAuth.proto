@@ -26,7 +26,6 @@ option go_package = "go.chromium.org/chromiumos/system_api/user_data_auth_proto"
 
 import "auth_factor.proto";
 import "fido.proto";
-import "recoverable_key_store.proto";
 
 ///////////////////////////////////////////////////////////////////////////////
 // Messages that's used by the actual request/reply goes below
@@ -1660,22 +1659,6 @@ message MountCompleted {
   // fails. On success these fields will be left unset.
   CryptohomeErrorCode error = 2;
   CryptohomeErrorInfo error_info = 3;
-}
-
-// GetRecoverableKeyStores fetches all of the recoverable key stores of the
-// given user.
-
-// The request message of GetRecoverableKeyStores.
-message GetRecoverableKeyStoresRequest {
-  // The account of a user.
-  cryptohome.AccountIdentifier account_id = 1;
-}
-
-// The reply message of GetRecoverableKeyStores.
-message GetRecoverableKeyStoresReply {
-  CryptohomeErrorCode error = 1;
-  CryptohomeErrorInfo error_info = 2;
-  repeated cryptohome.RecoverableKeyStore key_stores = 3;
 }
 
 // GetPinWeaverInfo returns the device PinWeaver information.

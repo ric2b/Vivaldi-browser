@@ -6,8 +6,10 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/command_line.h"
+#include "base/containers/flat_set.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
@@ -17,8 +19,10 @@
 #include "base/test/mock_log.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+#include "chrome/browser/glic/experimental_triggering/glic_experimental_triggering_types.h"
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_pref_names_internal.h"
@@ -48,6 +52,7 @@
 #include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_capabilities_test_mutator.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "components/signin/public/identity_manager/identity_test_utils.h"
@@ -56,6 +61,7 @@
 #include "components/variations/service/test_variations_service.h"
 #include "components/variations/service/variations_service.h"
 #include "components/variations/variations_switches.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -129,6 +135,7 @@ class TestDelegate : public GlicEnablingDelegate {
 class GlicEnablingTest : public testing::Test {
  public:
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
 #if BUILDFLAG(IS_ANDROID)
     if (base::android::android_info::sdk_int() <
         base::android::android_info::SDK_VERSION_S) {
@@ -483,6 +490,7 @@ class GlicEnablingProfileEligibilityTest : public testing::Test {
   ~GlicEnablingProfileEligibilityTest() override = default;
 
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
 #if BUILDFLAG(IS_ANDROID)
     if (base::android::android_info::sdk_int() <
         base::android::android_info::SDK_VERSION_S) {
@@ -638,6 +646,30 @@ TEST_F(GlicEnablingProfileEligibilityTest,
                                                         account_info));
 }
 
+TEST_F(GlicEnablingProfileEligibilityTest, IsEnabledForFirstRunProfileU18) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      switches::kGlicEligibilitySeparateAccountCapability);
+
+  auto* identity_test_env = identity_test_env_adaptor_->identity_test_env();
+  AccountInfo account_info = identity_test_env->MakePrimaryAccountAvailable(
+      /*email=*/"test@example.com", signin::ConsentLevel::kSignin);
+  AccountCapabilitiesTestMutator mutator(&account_info);
+  // User is eligible for Gemini in Chrome, but is U18 (cannot use adult
+  // features).
+  mutator.set_can_use_gemini_in_chrome(true);
+  mutator.set_can_use_model_execution_features(false);
+  signin::UpdateAccountInfoForAccount(identity_test_env->identity_manager(),
+                                      account_info);
+
+  // Overall profile is enabled for Gemini in Chrome.
+  EXPECT_TRUE(GlicEnabling::IsEnabledForProfile(profile()));
+  // But FRE should NOT be enabled for U18 users.
+  EXPECT_FALSE(GlicEnabling::IsEnabledForFirstRunProfile(
+      profile(), /*permanent_country=*/"us", /*session_country=*/"us",
+      account_info));
+}
+
 class GlicEnablingProfileReadyStateTestBase
     : public GlicEnablingProfileEligibilityTest {
  public:
@@ -663,10 +695,18 @@ class GlicEnablingProfileReadyStateTestBase
   }
 
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
     GlicEnablingProfileEligibilityTest::SetUp();
     if (IsSkipped()) {
       return;
     }
+
+    // Override platform management to NONE so tests pass consistently on
+    // managed developer machines.
+    scoped_platform_management_override_ =
+        std::make_unique<policy::ScopedManagementServiceOverrideForTesting>(
+            policy::ManagementServiceFactory::GetInstance()->GetForPlatform(),
+            policy::EnterpriseManagementAuthority::NONE);
 
     // Make sure we have a primary account so we don't fail the "capable" check.
     auto* identity_test_env = identity_test_env_adaptor_->identity_test_env();
@@ -679,6 +719,8 @@ class GlicEnablingProfileReadyStateTestBase
   }
 
  private:
+  std::unique_ptr<policy::ScopedManagementServiceOverrideForTesting>
+      scoped_platform_management_override_;
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
@@ -736,6 +778,7 @@ class GlicEnablingAnchorEntryPointTestBase : public testing::Test {
   }
 
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
 #if BUILDFLAG(IS_ANDROID)
     if (base::android::android_info::sdk_int() <
         base::android::android_info::SDK_VERSION_S) {
@@ -1107,6 +1150,7 @@ class GlicEnablingGatedFeatureTest
 class GlicEnablingAutoOpenForPdfTest : public GlicEnablingGatedFeatureTest {
  public:
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
     SetUpFeature(features::kAutoOpenGlicForPdf,
                  features::kAutoOpenGlicForPdfWithOnboarding);
   }
@@ -1156,6 +1200,7 @@ class GlicEnablingContextMenuTest
       public testing::WithParamInterface<ContextMenuFeatureParams> {
  public:
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
     GlicEnablingProfileReadyStateTestBase::SetUp();
     if (IsSkipped()) {
       return;
@@ -1613,6 +1658,48 @@ TEST_F(GlicEnablingProfileReadyStateTestBase,
   EXPECT_TRUE(enabling.GetExperimentalTriggeringEnabled());
 }
 
+TEST_F(GlicEnablingProfileReadyStateTestBase,
+       GetExperimentalTriggeringCapabilities_UnavailableReturnsEmpty) {
+  auto& enabling = glic::GlicKeyedService::Get(profile())->enabling();
+  // With experimental triggering unavailable, capabilities must be empty.
+  EXPECT_TRUE(enabling.GetExperimentalTriggeringCapabilities().empty());
+}
+
+TEST_F(GlicEnablingProfileReadyStateTestBase,
+       GetExperimentalTriggeringCapabilities_ScreenshotFlag) {
+  auto& enabling = glic::GlicKeyedService::Get(profile())->enabling();
+  enabling.SetCompletedFre(prefs::FreStatus::kCompleted);
+  profile()->GetPrefs()->SetBoolean(prefs::kGlicUserEnabledActuationOnWeb,
+                                    true);
+  profile()->GetPrefs()->SetBoolean(prefs::kGlicExperimentalTriggeringEnabled,
+                                    true);
+
+  {
+    base::test::ScopedFeatureList features;
+    features.InitWithFeatures(
+        /*enabled_features=*/{features::kGlicExperimentalTriggering},
+        /*disabled_features=*/{
+            features::kGlicExperimentalTriggeringScreenshot});
+
+    EXPECT_EQ(enabling.GetExperimentalTriggeringState(),
+              syncer::DeviceInfo::GlicExperimentalTriggeringState::kReady);
+    EXPECT_TRUE(enabling.GetExperimentalTriggeringCapabilities().empty());
+  }
+
+  {
+    base::test::ScopedFeatureList features;
+    features.InitWithFeatures(
+        /*enabled_features=*/{features::kGlicExperimentalTriggering,
+                              features::kGlicExperimentalTriggeringScreenshot},
+        /*disabled_features=*/{});
+
+    EXPECT_EQ(enabling.GetExperimentalTriggeringState(),
+              syncer::DeviceInfo::GlicExperimentalTriggeringState::kReady);
+    EXPECT_EQ(enabling.GetExperimentalTriggeringCapabilities(),
+              base::flat_set<std::string>{kGlicCapabilityScreenshot});
+  }
+}
+
 class GlicEnablingCombinedObserverTest
     : public GlicEnablingProfileReadyStateTestBase {
  public:
@@ -1699,6 +1786,10 @@ glic::mojom::GeminiEnterpriseSettings GetCmdSettings() {
                                                kCmdLocation);
 }
 
+glic::mojom::GeminiEnterpriseSettings GetEmptySettings() {
+  return glic::mojom::GeminiEnterpriseSettings("", kPrefAppId, kPrefLocation);
+}
+
 std::string ToJsonString(
     const glic::mojom::GeminiEnterpriseSettings& settings) {
   return base::StringPrintf(
@@ -1740,6 +1831,7 @@ class GlicEnablingGeminiEnterpriseSettingsTest
   }
 
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
     GlicEnablingProfileEligibilityTest::SetUp();
     if (IsSkipped()) {
       return;
@@ -1842,6 +1934,12 @@ INSTANTIATE_TEST_SUITE_P(
         GeminiEnterpriseSettingsParams{.feature_enabled = true,
                                        .is_enterprise = false,
                                        .pref_settings = GetPrefSettings(),
+                                       .expected_settings = std::nullopt},
+        GeminiEnterpriseSettingsParams{.feature_enabled = true,
+                                       .pref_settings = GetEmptySettings(),
+                                       .expected_settings = std::nullopt},
+        GeminiEnterpriseSettingsParams{.feature_enabled = true,
+                                       .cmd_settings = GetEmptySettings(),
                                        .expected_settings = std::nullopt}));
 
 class GlicEnablingGeminiEnterpriseSettingsErrorTest
@@ -1885,7 +1983,26 @@ TEST_F(GlicEnablingGeminiEnterpriseSettingsErrorTest, MissingFieldsLogsError) {
       mock_log,
       Log(logging::LOGGING_ERROR, testing::_, testing::_, testing::_,
           testing::HasSubstr("Gemini Enterprise settings override is missing "
-                             "required fields.")))
+                             "required fields or contains empty values.")))
+      .Times(1);
+  mock_log.StartCapturingLogs();
+
+  EXPECT_EQ(GlicEnabling::GetGeminiEnterpriseSettings(profile()), std::nullopt);
+
+  mock_log.StopCapturingLogs();
+}
+
+TEST_F(GlicEnablingGeminiEnterpriseSettingsErrorTest, EmptyFieldsLogsError) {
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitchASCII(
+      switches::kGlicGeminiEnterpriseSettingsOverride,
+      "{\"project_id\": \"\", \"app_id\": \"a\", \"location\": \"l\"}");
+
+  base::test::MockLog mock_log;
+  EXPECT_CALL(
+      mock_log,
+      Log(logging::LOGGING_ERROR, testing::_, testing::_, testing::_,
+          testing::HasSubstr("Gemini Enterprise settings override is missing "
+                             "required fields or contains empty values.")))
       .Times(1);
   mock_log.StartCapturingLogs();
 
@@ -1986,6 +2103,224 @@ TEST_F(GlicEnablingWebActuationToggleTest, ManagedProfile_CanActOnWeb) {
   EXPECT_TRUE(glic_service->enabling().ShouldShowWebActuationToggle());
 }
 
+// Tests for the subscription benefits priority pref
+// (`kSubscriptionBenefits`), which replaces the AI subscription tier check
+// when `kGlicSubscriptionBenefitsEligibility` is enabled.
+namespace {
+
+constexpr char kEligibleBenefit[] = "chrome_autobrowse";
+constexpr char kIneligibleBenefit[] = "some_other_benefit";
+
+void SetSubscriptionBenefits(Profile* profile,
+                             std::vector<std::string> benefits) {
+  base::ListValue benefit_list;
+  for (const std::string& benefit : benefits) {
+    benefit_list.Append(benefit);
+  }
+  profile->GetPrefs()->SetList(
+      subscription_eligibility::prefs::kSubscriptionBenefits,
+      std::move(benefit_list));
+}
+
+void SetUpCapableAccount(signin::IdentityTestEnvironment* identity_test_env) {
+  AccountInfo account_info = identity_test_env->MakePrimaryAccountAvailable(
+      "test@example.com", signin::ConsentLevel::kSignin);
+  AccountCapabilitiesTestMutator mutator(&account_info);
+  mutator.set_can_use_model_execution_features(true);
+  signin::UpdateAccountInfoForAccount(identity_test_env->identity_manager(),
+                                      account_info);
+}
+
+}  // namespace
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       ManagedProfile_CanActOnWeb_SubscriptionBenefits) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      features::kGlicSubscriptionBenefitsEligibility,
+      {{features::kGlicActorEligibleBenefits.name, kEligibleBenefit}});
+
+  SetUpCapableAccount(identity_test_env_adaptor_->identity_test_env());
+
+  policy::ScopedManagementServiceOverrideForTesting browser_management(
+      policy::ManagementServiceFactory::GetForProfile(profile()),
+      policy::EnterpriseManagementAuthority::CLOUD_DOMAIN);
+
+  profile()->GetPrefs()->SetInteger(
+      glic::prefs::kGlicActuationOnWeb,
+      std::to_underlying(glic::prefs::GlicActuationOnWebPolicyState::kEnabled));
+  // The tier pref is intentionally left unset: eligibility must come from the
+  // benefits pref alone.
+  SetSubscriptionBenefits(profile(), {kEligibleBenefit});
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  EXPECT_TRUE(glic_service->enabling().ShouldShowWebActuationToggle());
+}
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       ManagedProfile_CannotActOnWeb_SubscriptionBenefitsMismatch) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      features::kGlicSubscriptionBenefitsEligibility,
+      {{features::kGlicActorEligibleBenefits.name, kEligibleBenefit}});
+
+  SetUpCapableAccount(identity_test_env_adaptor_->identity_test_env());
+
+  policy::ScopedManagementServiceOverrideForTesting browser_management(
+      policy::ManagementServiceFactory::GetForProfile(profile()),
+      policy::EnterpriseManagementAuthority::CLOUD_DOMAIN);
+
+  profile()->GetPrefs()->SetInteger(
+      glic::prefs::kGlicActuationOnWeb,
+      std::to_underlying(glic::prefs::GlicActuationOnWebPolicyState::kEnabled));
+  // An eligible tier must not grant access while the benefits check is active.
+  profile()->GetPrefs()->SetInteger(
+      subscription_eligibility::prefs::kAiSubscriptionTier, 1);
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  // Profile has an eligible tier, but no benefits set: must not be enabled.
+  EXPECT_FALSE(glic_service->enabling().ShouldShowWebActuationToggle());
+
+  // Profile has an eligible tier, but wrong benefit: must not be enabled.
+  SetSubscriptionBenefits(profile(), {kIneligibleBenefit});
+  EXPECT_FALSE(glic_service->enabling().ShouldShowWebActuationToggle());
+}
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       UnmanagedProfile_SubscriptionBenefits) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitWithFeaturesAndParameters(
+      /*enabled_features=*/
+      {{features::kGlicSubscriptionBenefitsEligibility,
+        {{features::kGlicActorEligibleBenefits.name, kEligibleBenefit}}},
+       {features::kGlicWebActuationSettingsToggle, {}}},
+      /*disabled_features=*/{});
+
+  SetUpCapableAccount(identity_test_env_adaptor_->identity_test_env());
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  // An eligible tier must not grant access while the benefits check is active.
+  profile()->GetPrefs()->SetInteger(
+      subscription_eligibility::prefs::kAiSubscriptionTier, 1);
+
+  // Profile has an eligible tier, but no benefits set yet: must not be enabled.
+  EXPECT_FALSE(glic_service->enabling().ShouldShowWebActuationToggle());
+
+  // Profile has an eligible tier, but wrong benefit: must not be enabled.
+  SetSubscriptionBenefits(profile(), {kIneligibleBenefit});
+  EXPECT_FALSE(glic_service->enabling().ShouldShowWebActuationToggle());
+
+  // Profile has matching eligible benefit: now enabled.
+  SetSubscriptionBenefits(profile(), {kIneligibleBenefit, kEligibleBenefit});
+  EXPECT_TRUE(glic_service->enabling().ShouldShowWebActuationToggle());
+}
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       TieredRollout_SubscriptionBenefitsPrecedenceOverV2Tier) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitWithFeaturesAndParameters(
+      /*enabled_features=*/
+      {{features::kGlicSubscriptionBenefitsEligibility,
+        {{features::kGlicEligibleBenefits.name, kEligibleBenefit}}},
+       {features::kGlicTieredRolloutV2,
+        {{features::kGlicTieredRolloutV2EligibleTiers.name, "1,2"}}}},
+      /*disabled_features=*/{});
+
+  // Profile has an eligible tier for V2 (tier 1).
+  profile()->GetPrefs()->SetInteger(
+      subscription_eligibility::prefs::kAiSubscriptionTier, 1);
+
+  // 1. When benefits flag is enabled, having an eligible tier with no benefits
+  // set must not grant eligibility under kGlicTieredRolloutV2.
+  EXPECT_FALSE(GlicEnabling::IsEligibleForGlicTieredRollout(profile()));
+
+  // 2. Profile with wrong benefit must not grant eligibility despite tier 1.
+  SetSubscriptionBenefits(profile(), {kIneligibleBenefit});
+  EXPECT_FALSE(GlicEnabling::IsEligibleForGlicTieredRollout(profile()));
+
+  // 3. Profile with matching eligible benefit is eligible.
+  SetSubscriptionBenefits(profile(), {kEligibleBenefit});
+  EXPECT_TRUE(GlicEnabling::IsEligibleForGlicTieredRollout(profile()));
+}
+
+// Tests for ShouldShowExperimentalTriggeringToggle(), which gates the
+// "Gemini Spark" (experimental triggering) settings toggle shared by the
+// desktop and Android settings UIs.
+TEST_F(GlicEnablingWebActuationToggleTest,
+       ExperimentalTriggeringToggle_FeatureDisabled) {
+  base::test::ScopedFeatureList features;
+  features.InitAndDisableFeature(features::kGlicExperimentalTriggering);
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      switches::kGlicAlwaysShowWebActuationToggle);
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  EXPECT_FALSE(
+      glic_service->enabling().ShouldShowExperimentalTriggeringToggle());
+}
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       ExperimentalTriggeringToggle_HiddenWhenWebActuationToggleHidden) {
+  base::test::ScopedFeatureList features;
+  features.InitWithFeatures(
+      /*enabled_features=*/{features::kGlicExperimentalTriggering},
+      /*disabled_features=*/{features::kGlicWebActuationSetting});
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  // Precondition: the web-actuation toggle is hidden.
+  ASSERT_FALSE(glic_service->enabling().ShouldShowWebActuationToggle());
+  EXPECT_FALSE(
+      glic_service->enabling().ShouldShowExperimentalTriggeringToggle());
+}
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       ExperimentalTriggeringToggle_HiddenWhenPrefIsDefault) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(features::kGlicExperimentalTriggering);
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      switches::kGlicAlwaysShowWebActuationToggle);
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  ASSERT_TRUE(glic_service->enabling().ShouldShowWebActuationToggle());
+  // The pref is at its default value, so the user has not opted in.
+  EXPECT_FALSE(
+      glic_service->enabling().ShouldShowExperimentalTriggeringToggle());
+}
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       ExperimentalTriggeringToggle_HiddenWhenManaged) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(features::kGlicExperimentalTriggering);
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      switches::kGlicAlwaysShowWebActuationToggle);
+
+  // A managed (policy-enforced) pref is not user-controlled.
+  static_cast<TestingProfile*>(profile())
+      ->GetTestingPrefService()
+      ->SetManagedPref(prefs::kGlicExperimentalTriggeringEnabled,
+                       std::make_unique<base::Value>(true));
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  ASSERT_TRUE(glic_service->enabling().ShouldShowWebActuationToggle());
+  EXPECT_FALSE(
+      glic_service->enabling().ShouldShowExperimentalTriggeringToggle());
+}
+
+TEST_F(GlicEnablingWebActuationToggleTest,
+       ExperimentalTriggeringToggle_ShownWhenUserOptedIn) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(features::kGlicExperimentalTriggering);
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      switches::kGlicAlwaysShowWebActuationToggle);
+
+  auto* glic_service = GlicKeyedService::Get(profile());
+  // User explicitly set the pref (user-controlled and non-default).
+  glic_service->enabling().SetExperimentalTriggeringEnabled(true);
+
+  ASSERT_TRUE(glic_service->enabling().ShouldShowWebActuationToggle());
+  EXPECT_TRUE(
+      glic_service->enabling().ShouldShowExperimentalTriggeringToggle());
+}
+
 class GlicEnablingAnchorEntryPointCountryTest
     : public GlicEnablingAnchorEntryPointTestBase {
  public:
@@ -2001,6 +2336,7 @@ class GlicEnablingAnchorEntryPointCountryTest
   }
 
   void SetUp() override {
+    base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kTestType);
     variations::TestVariationsService::RegisterPrefs(local_state_.registry());
     metrics_state_manager_ = metrics::MetricsStateManager::Create(
         &local_state_, &enabled_state_provider_, std::wstring(),
@@ -2511,6 +2847,24 @@ TEST_F(GlicEnablingRecoveryMetricsTest, RecoveryFromDisabledByAdmin) {
   service->enabling().MaybeRecordRecoveryOnInteraction();
   histogram_tester.ExpectTotalCount("Glic.ProfileEnablement.RecoveredFromState",
                                     1);
+}
+
+TEST_F(GlicEnablingProfileEligibilityTest, IsAnyEntryPointEnabled) {
+  profile()->GetPrefs()->SetBoolean(prefs::kGlicPinnedToTabstrip, false);
+  TestingBrowserProcess::GetGlobal()->local_state()->SetBoolean(
+      prefs::kGlicLauncherEnabled, false);
+  EXPECT_FALSE(IsAnyEntryPointEnabled(profile()));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kGlicPinnedToTabstrip, true);
+  EXPECT_TRUE(IsAnyEntryPointEnabled(profile()));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kGlicPinnedToTabstrip, false);
+  TestingBrowserProcess::GetGlobal()->local_state()->SetBoolean(
+      prefs::kGlicLauncherEnabled, true);
+  EXPECT_TRUE(IsAnyEntryPointEnabled(profile()));
+
+  profile()->GetPrefs()->SetBoolean(prefs::kGlicPinnedToTabstrip, true);
+  EXPECT_TRUE(IsAnyEntryPointEnabled(profile()));
 }
 }  // namespace
 }  // namespace glic

@@ -43,27 +43,11 @@ source_set("profiles") {
       "//components/sync/service",
       "//url",
     ]
+  }
 
-    if (enable_dice_support) {
-      sources += [
-        "batch_upload_ui_delegate.h",
-        # TODO(crbug.com/430804948):
-        # signin_intercept_first_run_experience_dialog.h isn't listed here at
-        # the moment, and added to "impl" target instead, because it causes the
-        # following circular dependency:
-        # ERROR Dependency cycle:
-        #  //chrome/browser/extensions:extensions ->
-        #  //chrome/browser/ui/views/side_panel:side_panel ->
-        #  //chrome/browser/ui/views/toolbar:toolbar ->
-        #  //chrome/browser/ui/profiles:profiles ->
-        #  //chrome/browser/ui/signin:signin ->
-        #  //chrome/browser/ui/webui/signin:signin ->
-        #  //chrome/browser/ui/webui:webui ->
-        #  //chrome/browser/extensions:extensions
-      ]
-
-      public_deps += [ "//chrome/browser/profiles/batch_upload" ]
-    }
+  if (enable_dice_support || is_chromeos) {
+    sources += [ "batch_upload_ui_delegate.h" ]
+    public_deps += [ "//chrome/browser/profiles/batch_upload" ]
   }
 }
 
@@ -119,13 +103,14 @@ source_set("impl") {
 
     if (enable_dice_support) {
       sources += [
-        "batch_upload_ui_delegate.cc",
         "signin_intercept_first_run_experience_dialog.cc",
         "signin_intercept_first_run_experience_dialog.h",
       ]
 
       deps += [
+        "//chrome/browser/ui:browser_window_header",
         "//chrome/browser/ui:chrome_pages",
+        "//chrome/browser/ui/views/profiles:profile_management_types",
         "//chrome/browser/ui/webui/signin",
         "//chrome/browser/ui/webui/signin:login_ui_service",
 
@@ -136,6 +121,10 @@ source_set("impl") {
         "//chrome/browser/ui/webui/signin:profile",
       ]
     }
+  }
+
+  if (enable_dice_support || is_chromeos) {
+    sources += [ "batch_upload_ui_delegate.cc" ]
   }
 
   public_deps = [ "//chrome/browser:browser_public_dependencies" ]
@@ -164,10 +153,11 @@ source_set("unit_tests") {
 
   if (!is_android) {
     sources += [ "profile_view_utils_unittest.cc" ]
-    deps = [
+    deps += [
       ":profiles",
       "//chrome/browser/prefs",
       "//chrome/test:test_support",
+      "//chrome/test/base:testing_browser_process",
       "//components/account_id",
       "//components/policy/core/common:common_constants",
       "//content/test:test_support",
@@ -192,8 +182,14 @@ source_set("unit_tests") {
       "profile_picker_unittest.cc",
     ]
     deps += [
+      "//chrome/browser/signin",
+      "//chrome/browser/sync",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/startup",
+      "//components/signin/public/base",
+      "//components/signin/public/identity_manager",
+      "//components/signin/public/identity_manager:test_support",
+      "//components/sync:test_support",
     ]
   }
 }
@@ -230,10 +226,15 @@ source_set("browser_tests") {
         "//chrome/browser/sync",
         "//chrome/browser/ui/browser_window",
         "//chrome/browser/ui/signin",
+        "//chrome/browser/ui/views/profiles:avatar_toolbar_button",
         "//chrome/browser/ui/webui/signin",
         "//chrome/browser/ui/webui/signin:login_ui_service",
         "//chrome/browser/ui/webui/signin:test_support_ui",
       ]
     }
+  }
+
+  if (!is_android) {
+    deps += [ "//chrome/browser/signin:signin_browser_test_base" ]
   }
 }

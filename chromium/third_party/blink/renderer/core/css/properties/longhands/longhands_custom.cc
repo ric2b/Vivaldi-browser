@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <optional>
+
 #include "base/memory/values_equivalent.h"
 #include "base/numerics/clamped_math.h"
 #include "third_party/blink/public/strings/grit/blink_strings.h"
@@ -26,6 +28,7 @@
 #include "third_party/blink/renderer/core/css/css_layout_function_value.h"
 #include "third_party/blink/renderer/core/css/css_light_dark_value_pair.h"
 #include "third_party/blink/renderer/core/css/css_numeric_literal_value.h"
+#include "third_party/blink/renderer/core/css/css_param_value_pair.h"
 #include "third_party/blink/renderer/core/css/css_primitive_value.h"
 #include "third_party/blink/renderer/core/css/css_quad_value.h"
 #include "third_party/blink/renderer/core/css/css_ratio_value.h"
@@ -33,10 +36,13 @@
 #include "third_party/blink/renderer/core/css/css_resolution_units.h"
 #include "third_party/blink/renderer/core/css/css_scoped_keyword_value.h"
 #include "third_party/blink/renderer/core/css/css_string_value.h"
+#include "third_party/blink/renderer/core/css/css_symbols_value.h"
+#include "third_party/blink/renderer/core/css/css_unparsed_declaration_value.h"
 #include "third_party/blink/renderer/core/css/css_uri_value.h"
 #include "third_party/blink/renderer/core/css/css_value.h"
 #include "third_party/blink/renderer/core/css/css_value_list.h"
 #include "third_party/blink/renderer/core/css/css_value_pair.h"
+#include "third_party/blink/renderer/core/css/css_variable_data.h"
 #include "third_party/blink/renderer/core/css/parser/css_parser_context.h"
 #include "third_party/blink/renderer/core/css/parser/css_parser_fast_paths.h"
 #include "third_party/blink/renderer/core/css/parser/css_parser_local_context.h"
@@ -71,6 +77,7 @@
 #include "third_party/blink/renderer/core/style/coord_box_offset_path_operation.h"
 #include "third_party/blink/renderer/core/style/geometry_box_clip_path_operation.h"
 #include "third_party/blink/renderer/core/style/grid_area.h"
+#include "third_party/blink/renderer/core/style/link_parameter_list.h"
 #include "third_party/blink/renderer/core/style/paint_order_array.h"
 #include "third_party/blink/renderer/core/style/reference_clip_path_operation.h"
 #include "third_party/blink/renderer/core/style/reference_offset_path_operation.h"
@@ -79,6 +86,7 @@
 #include "third_party/blink/renderer/core/style/style_border_shape.h"
 #include "third_party/blink/renderer/core/style/style_overflow_clip_margin.h"
 #include "third_party/blink/renderer/core/style/style_svg_resource.h"
+#include "third_party/blink/renderer/core/style/text_decoration_inset.h"
 #include "third_party/blink/renderer/core/style/text_indent_flags.h"
 #include "third_party/blink/renderer/core/style_property_shorthand.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_style_tracker.h"
@@ -90,6 +98,7 @@
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/text/platform_locale.h"
 #include "third_party/blink/renderer/platform/text/quotes_data.h"
+#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 
 // Implementations of methods in Longhand subclasses that aren't generated.
 
@@ -264,10 +273,11 @@ void PositionAnchor::ApplyValue(StyleResolverState& state,
 
 // https://drafts.csswg.org/css-anchor-position-1/#position-visibility
 // position-visibility:
-//   always | [ anchors-valid | anchors-visible ] || no-overflow
-// TODO(crbug.com/332933527): Support anchors-valid. For now,
+//   always | [ anchor-valid | anchor-visible ] || no-overflow
+// TODO(crbug.com/332933527): Support anchor-valid. For now,
 // we only support the modified grammar:
-//   position-visibility: always | anchors-visible || no-overflow
+//   position-visibility: always | [ anchor-visible | anchors-visible ] ||
+//   no-overflow
 const CSSValue* PositionVisibility::ParseSingleValue(
     CSSParserTokenStream& stream,
     const CSSParserContext& context,
@@ -276,21 +286,51 @@ const CSSValue* PositionVisibility::ParseSingleValue(
     return css_parsing_utils::ConsumeIdent(stream);
   }
 
-  CSSIdentifierValue* anchors_visible =
-      css_parsing_utils::ConsumeIdent<CSSValueID::kAnchorsVisible>(stream);
+  bool singular_enabled =
+      RuntimeEnabledFeatures::PositionVisibilitySingularValuesEnabled();
+  auto consume_anchor_ident = [&stream, singular_enabled]() {
+    if (singular_enabled) {
+      return css_parsing_utils::ConsumeIdent<CSSValueID::kAnchorVisible,
+                                             CSSValueID::kAnchorsVisible,
+                                             CSSValueID::kAnchorValid>(stream);
+    }
+    return css_parsing_utils::ConsumeIdent<CSSValueID::kAnchorsVisible>(stream);
+  };
+
+  CSSIdentifierValue* anchor_ident = consume_anchor_ident();
   CSSIdentifierValue* no_overflow =
       css_parsing_utils::ConsumeIdent<CSSValueID::kNoOverflow>(stream);
-  if (!anchors_visible) {
-    anchors_visible =
-        css_parsing_utils::ConsumeIdent<CSSValueID::kAnchorsVisible>(stream);
+  if (!anchor_ident) {
+    anchor_ident = consume_anchor_ident();
   }
 
-  if (!anchors_visible && !no_overflow) {
+  if (!anchor_ident && !no_overflow) {
     return nullptr;
   }
+
+  if (anchor_ident) {
+    switch (anchor_ident->GetValueID()) {
+      case CSSValueID::kAnchorVisible:
+        context.Count(WebFeature::kCSSValuePositionVisibilityAnchorVisible);
+        break;
+      case CSSValueID::kAnchorsVisible:
+        context.Count(WebFeature::kCSSValuePositionVisibilityAnchorsVisible);
+        if (singular_enabled) {
+          anchor_ident = CSSIdentifierValue::Create(CSSValueID::kAnchorVisible);
+        }
+        break;
+      case CSSValueID::kAnchorValid:
+        context.Count(WebFeature::kCSSValuePositionVisibilityAnchorValid);
+        // TODO(crbug.com/332933527): Support anchor-valid.
+        return nullptr;
+      default:
+        NOTREACHED();
+    }
+  }
+
   CSSValueList* list = CSSValueList::CreateSpaceSeparated();
-  if (anchors_visible) {
-    list->Append(*anchors_visible);
+  if (anchor_ident) {
+    list->Append(*anchor_ident);
   }
   if (no_overflow) {
     list->Append(*no_overflow);
@@ -310,8 +350,11 @@ const CSSValue* PositionVisibility::CSSValueFromComputedStyleInternal(
 
   CSSValueList* list = CSSValueList::CreateSpaceSeparated();
   if (EnumHasFlags(position_visibility,
-                   blink::PositionVisibility::kAnchorsVisible)) {
-    list->Append(*CSSIdentifierValue::Create(CSSValueID::kAnchorsVisible));
+                   blink::PositionVisibility::kAnchorVisible)) {
+    list->Append(*CSSIdentifierValue::Create(
+        RuntimeEnabledFeatures::PositionVisibilitySingularValuesEnabled()
+            ? CSSValueID::kAnchorVisible
+            : CSSValueID::kAnchorsVisible));
   }
   if (EnumHasFlags(position_visibility,
                    blink::PositionVisibility::kNoOverflow)) {
@@ -926,6 +969,7 @@ void BackdropFilter::ApplyValue(StyleResolverState& state,
   state.StyleBuilder().SetBackdropFilter(
       StyleBuilderConverter::ConvertFilterOperations(state, value,
                                                      PropertyID()));
+  state.StyleBuilder().ClearAnimatedSource(CSSPropertyID::kBackdropFilter);
 }
 
 bool BackdropFilter::IsAffectedByCurrentColor(
@@ -959,7 +1003,8 @@ const CSSValue* BackgroundAttachment::CSSValueFromComputedStyleInternal(
     CSSValuePhase value_phase) const {
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
   for (const FillLayer* curr_layer = &style.BackgroundLayers(); curr_layer;
-       curr_layer = curr_layer->Next()) {
+       curr_layer =
+           curr_layer->NextForComputedValue(FillLayer::Property::kAttachment)) {
     list->Append(*CSSIdentifierValue::Create(curr_layer->Attachment()));
   }
   return list;
@@ -980,7 +1025,8 @@ const CSSValue* BackgroundBlendMode::CSSValueFromComputedStyleInternal(
     CSSValuePhase value_phase) const {
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
   for (const FillLayer* curr_layer = &style.BackgroundLayers(); curr_layer;
-       curr_layer = curr_layer->Next()) {
+       curr_layer =
+           curr_layer->NextForComputedValue(FillLayer::Property::kBlendMode)) {
     list->Append(*CSSIdentifierValue::Create(curr_layer->GetBlendMode()));
   }
   return list;
@@ -1006,7 +1052,8 @@ const CSSValue* BackgroundClip::CSSValueFromComputedStyleInternal(
     CSSValuePhase value_phase) const {
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
   const FillLayer* curr_layer = &style.BackgroundLayers();
-  for (; curr_layer; curr_layer = curr_layer->Next()) {
+  for (; curr_layer; curr_layer = curr_layer->NextForComputedValue(
+                         FillLayer::Property::kClip)) {
     EFillBox box = curr_layer->Clip();
     if (box == EFillBox::kBorderAreaText) {
       list->Append(*MakeGarbageCollected<CSSValuePair>(
@@ -1060,6 +1107,20 @@ void BackgroundClip::ApplyValue(StyleResolverState& state,
         prev_child = curr_child;
         curr_child = curr_child->Next();
       }
+      // With the flag enabled we apply the values only once because the next
+      // iterations would make the computed value lose the author's list length.
+      // FillUnsetProperties() repeats them for the used value.
+      if (RuntimeEnabledFeatures::
+              CSSBackgroundLayerCountIndependenceEnabled()) {
+        break;
+      }
+    }
+    // Layers the author's list did not reach must not keep a clip from a
+    // previous value of the property.
+    // The template code applies the same trailing clearing.
+    while (curr_child) {
+      curr_child->ClearClip();
+      curr_child = curr_child->Next();
     }
   } else {
     while (curr_child) {
@@ -1158,7 +1219,8 @@ const CSSValue* BackgroundOrigin::CSSValueFromComputedStyleInternal(
     CSSValuePhase value_phase) const {
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
   const FillLayer* curr_layer = &style.BackgroundLayers();
-  for (; curr_layer; curr_layer = curr_layer->Next()) {
+  for (; curr_layer; curr_layer = curr_layer->NextForComputedValue(
+                         FillLayer::Property::kOrigin)) {
     EFillBox box = curr_layer->Origin();
     list->Append(*CSSIdentifierValue::Create(box));
   }
@@ -1269,6 +1331,12 @@ const CSSValue* BaselineShift::CSSValueFromComputedStyleInternal(
 }
 
 void BaselineShift::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled()) {
+    if (ApplyParentValueIfZoomChanged(state)) {
+      return;
+    }
+  }
+
   ComputedStyleBuilder& builder = state.StyleBuilder();
   builder.SetBaselineShiftType(state.ParentStyle()->BaselineShiftType());
   builder.SetBaselineShift(state.ParentStyle()->BaselineShift());
@@ -1411,16 +1479,8 @@ void BorderBottomWidth::ApplyInherit(StyleResolverState& state) const {
     }
   }
 
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled()) {
-    state.StyleBuilder().SetBorderBottomWidth(
-        state.ParentStyle()->BorderBottomWidthInternal());
-  } else {
-    state.StyleBuilder().SetBorderBottomWidth(
-        state.ParentStyle()->BorderBottomWidth());
-  }
+  state.StyleBuilder().SetBorderBottomWidth(
+      state.ParentStyle()->SpecifiedBorderBottomWidth());
 }
 
 const CSSValue* BorderBottomWidth::CSSValueFromComputedStyleInternal(
@@ -1428,17 +1488,9 @@ const CSSValue* BorderBottomWidth::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  int width = 0;
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled() &&
-      value_phase == CSSValuePhase::kComputedValue) {
-    width = style.BorderBottomWidthInternal();
-  } else {
-    width = style.BorderBottomWidth();
-  }
-
+  const int width = value_phase == CSSValuePhase::kComputedValue
+                        ? style.SpecifiedBorderBottomWidth()
+                        : style.BorderBottomWidth();
   return ZoomAdjustedPixelValue(width, style);
 }
 
@@ -1661,16 +1713,8 @@ void BorderLeftWidth::ApplyInherit(StyleResolverState& state) const {
     }
   }
 
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled()) {
-    state.StyleBuilder().SetBorderLeftWidth(
-        state.ParentStyle()->BorderLeftWidthInternal());
-  } else {
-    state.StyleBuilder().SetBorderLeftWidth(
-        state.ParentStyle()->BorderLeftWidth());
-  }
+  state.StyleBuilder().SetBorderLeftWidth(
+      state.ParentStyle()->SpecifiedBorderLeftWidth());
 }
 
 const CSSValue* BorderLeftWidth::CSSValueFromComputedStyleInternal(
@@ -1678,17 +1722,9 @@ const CSSValue* BorderLeftWidth::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  int width = 0;
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled() &&
-      value_phase == CSSValuePhase::kComputedValue) {
-    width = style.BorderLeftWidthInternal();
-  } else {
-    width = style.BorderLeftWidth();
-  }
-
+  const int width = value_phase == CSSValuePhase::kComputedValue
+                        ? style.SpecifiedBorderLeftWidth()
+                        : style.BorderLeftWidth();
   return ZoomAdjustedPixelValue(width, style);
 }
 
@@ -1764,16 +1800,8 @@ void BorderRightWidth::ApplyInherit(StyleResolverState& state) const {
     }
   }
 
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled()) {
-    state.StyleBuilder().SetBorderRightWidth(
-        state.ParentStyle()->BorderRightWidthInternal());
-  } else {
-    state.StyleBuilder().SetBorderRightWidth(
-        state.ParentStyle()->BorderRightWidth());
-  }
+  state.StyleBuilder().SetBorderRightWidth(
+      state.ParentStyle()->SpecifiedBorderRightWidth());
 }
 
 const CSSValue* BorderRightWidth::CSSValueFromComputedStyleInternal(
@@ -1781,17 +1809,9 @@ const CSSValue* BorderRightWidth::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  int width = 0;
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled() &&
-      value_phase == CSSValuePhase::kComputedValue) {
-    width = style.BorderRightWidthInternal();
-  } else {
-    width = style.BorderRightWidth();
-  }
-
+  const int width = value_phase == CSSValuePhase::kComputedValue
+                        ? style.SpecifiedBorderRightWidth()
+                        : style.BorderRightWidth();
   return ZoomAdjustedPixelValue(width, style);
 }
 
@@ -1885,16 +1905,8 @@ void BorderTopWidth::ApplyInherit(StyleResolverState& state) const {
     }
   }
 
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled()) {
-    state.StyleBuilder().SetBorderTopWidth(
-        state.ParentStyle()->BorderTopWidthInternal());
-  } else {
-    state.StyleBuilder().SetBorderTopWidth(
-        state.ParentStyle()->BorderTopWidth());
-  }
+  state.StyleBuilder().SetBorderTopWidth(
+      state.ParentStyle()->SpecifiedBorderTopWidth());
 }
 
 const CSSValue* BorderTopWidth::CSSValueFromComputedStyleInternal(
@@ -1902,17 +1914,9 @@ const CSSValue* BorderTopWidth::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  int width = 0;
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // border-*-width should be independent of the border-*-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled() &&
-      value_phase == CSSValuePhase::kComputedValue) {
-    width = style.BorderTopWidthInternal();
-  } else {
-    width = style.BorderTopWidth();
-  }
-
+  const int width = value_phase == CSSValuePhase::kComputedValue
+                        ? style.SpecifiedBorderTopWidth()
+                        : style.BorderTopWidth();
   return ZoomAdjustedPixelValue(width, style);
 }
 
@@ -1964,7 +1968,7 @@ const CSSValue* BorderShape::ParseSingleValue(
   // geometry box and when they are omitted, they aren't equal.
   // E.g. circle() circle() is not the same as circle(), it's actually
   // circle() border-box circle() padding-box.
-  if (!inner || (outer->IsValuePair() && inner->IsValuePair() &&
+  if (!inner || (outer->IsBaseValuePair() && inner->IsBaseValuePair() &&
                  base::ValuesEquivalent(inner, outer))) {
     return outer;
   }
@@ -2435,6 +2439,7 @@ void Color::ApplyInitial(StyleResolverState& state) const {
   builder.SetColor(builder.InitialColorForColorScheme());
   builder.SetColorIsInherited(false);
   builder.SetColorIsCurrentColor(false);
+  builder.ClearAnimatedSource(CSSPropertyID::kColor);
 }
 
 void Color::ApplyInherit(StyleResolverState& state) const {
@@ -2442,8 +2447,14 @@ void Color::ApplyInherit(StyleResolverState& state) const {
   if (builder.ShouldPreserveParentColor()) {
     builder.SetColor(StyleColor(GetCSSPropertyColor().ColorIncludingFallback(
         /*visited_link=*/false, *state.ParentStyle())));
+    // The parent's used color may be a forced color rather than its computed
+    // color, so this is not an exact copy of the parent's value.
+    builder.CopyAnimatedSourceFrom(CSSPropertyID::kColor, state.ParentStyle(),
+                                   /*has_untracked_dependencies=*/true);
   } else {
     builder.SetColor(state.ParentStyle()->Color());
+    builder.CopyAnimatedSourceFrom(CSSPropertyID::kColor, state.ParentStyle(),
+                                   /*has_untracked_dependencies=*/false);
   }
   builder.SetColorIsInherited(true);
   builder.SetColorIsCurrentColor(state.ParentStyle()->ColorIsCurrentColor());
@@ -2456,6 +2467,7 @@ void Color::ApplyValue(StyleResolverState& state,
   if (value.IsInitialColorValue()) {
     DCHECK_EQ(state.GetElement(), state.GetDocument().documentElement());
     builder.SetColor(builder.InitialColorForColorScheme());
+    builder.ClearAnimatedSource(CSSPropertyID::kColor);
   } else {
     StyleColor color = StyleBuilderConverter::ConvertStyleColor(state, value);
     if (color.IsUnresolvedColorFunction()) {
@@ -2470,14 +2482,23 @@ void Color::ApplyValue(StyleResolverState& state,
       // See crbug.com/1099874
       color = StyleColor(color.Resolve(state.ParentStyle()->Color().GetColor(),
                                        mojom::blink::ColorScheme::kLight));
+      // Derived from the parent's color, so not an exact copy of it.
+      builder.CopyAnimatedSourceFrom(CSSPropertyID::kColor, state.ParentStyle(),
+                                     /*has_untracked_dependencies=*/true);
     } else if (color.IsCurrentColor()) {
       // As per the spec, 'color: currentColor' is treated as 'color: inherit'
       ApplyInherit(state);
       builder.SetColorIsCurrentColor(true);
       if (state.IsForHighlight() && state.OriginatingElementStyle()) {
+        // For highlight styles, currentColor is resolved against the
+        // originating element's color (see HighlightStyleUtils), so the
+        // animated source does not need to be tracked here.
         builder.SetColor(state.OriginatingElementStyle()->Color());
+        builder.ClearAnimatedSource(CSSPropertyID::kColor);
       }
       return;
+    } else {
+      builder.ClearAnimatedSource(CSSPropertyID::kColor);
     }
     builder.SetColor(color);
   }
@@ -2680,7 +2701,7 @@ const blink::Color ColumnRuleColor::ColorIncludingFallback(
     bool* is_current_color) const {
   DCHECK(!visited_link);
   const StyleColor& column_rule_color =
-      style.ColumnRuleColor().GetLegacyValue();
+      style.ColumnRuleColor().GetSingleValue();
   if (style.ShouldForceColor(column_rule_color)) {
     return style.GetInternalForcedCurrentColor(is_current_color);
   }
@@ -2696,17 +2717,10 @@ const CSSValue* ColumnRuleColor::CSSValueFromComputedStyleInternal(
   // For 'column-rule-color' we only apply :visited styles when one color is
   // supplied by the author rather than a list of colors.
   if (allow_visited_style && style.ColumnRuleColor().HasSingleValue()) {
-    // With GapDecorations enabled, `ColumnRuleColor` is a list. We need to make
-    // sure that when `allow_visited_style` is true, we return a list like we do
-    // when `allow_visited_style` is false.
-    if (RuntimeEnabledFeatures::CSSGapDecorationEnabled()) {
-      CSSValueList* wrapper_list = CSSValueList::CreateCommaSeparated();
-      wrapper_list->Append(
-          *cssvalue::CSSColor::Create(style.VisitedDependentColor(*this)));
-      return wrapper_list;
-    }
-
-    return cssvalue::CSSColor::Create(style.VisitedDependentColor(*this));
+    CSSValueList* wrapper_list = CSSValueList::CreateCommaSeparated();
+    wrapper_list->Append(
+        *cssvalue::CSSColor::Create(style.VisitedDependentColor(*this)));
+    return wrapper_list;
   }
 
   return ComputedStyleUtils::ValueForGapDecorationColorDataList(
@@ -2726,21 +2740,6 @@ const CSSValue* RowRuleColor::ParseSingleValue(
     CSSParserLocalContext& local_context) const {
   return css_parsing_utils::ConsumeGapDecorationPropertyList(
       stream, context, local_context, CSSGapDecorationPropertyType::kColor);
-}
-
-const blink::Color RowRuleColor::ColorIncludingFallback(
-    bool visited_link,
-    const ComputedStyle& style,
-    bool* is_current_color) const {
-  DCHECK(!visited_link);
-  const StyleColor& row_rule_color = style.RowRuleColor().GetLegacyValue();
-  // TODO(crbug.com/357648037): Update to force any colors that appear in a list
-  // value.
-  if (style.ShouldForceColor(row_rule_color)) {
-    return style.GetInternalForcedCurrentColor(is_current_color);
-  }
-  return row_rule_color.Resolve(style.GetCurrentColor(),
-                                style.UsedColorScheme(), is_current_color);
 }
 
 const CSSValue* RowRuleColor::CSSValueFromComputedStyleInternal(
@@ -2792,6 +2791,13 @@ const CSSValue* RowRuleStyle::CSSValueFromComputedStyleInternal(
       style.RowRuleStyle(), style, value_phase);
 }
 
+void ColumnRuleWidth::ApplyInitial(StyleResolverState& state) const {
+  int width = state.CssToLengthConversionData().ZoomedComputedPixels(
+      ComputedStyleInitialValues::InitialGapRuleWidth(),
+      CSSPrimitiveValue::UnitType::kPixels);
+  state.StyleBuilder().SetColumnRuleWidth(GapDataList<int>(width));
+}
+
 void ColumnRuleWidth::ApplyInherit(StyleResolverState& state) const {
   if (state.GetDocument().StandardizedBrowserZoomEnabled()) {
     if (ApplyParentValueIfZoomChanged(state)) {
@@ -2799,16 +2805,8 @@ void ColumnRuleWidth::ApplyInherit(StyleResolverState& state) const {
     }
   }
 
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // column-rule-width should be independent of the column-rule-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled()) {
-    state.StyleBuilder().SetColumnRuleWidth(
-        state.ParentStyle()->ColumnRuleWidthInternal());
-  } else {
-    state.StyleBuilder().SetColumnRuleWidth(
-        state.ParentStyle()->ColumnRuleWidth());
-  }
+  state.StyleBuilder().SetColumnRuleWidth(
+      state.ParentStyle()->ColumnRuleWidth());
 }
 
 const CSSValue* ColumnRuleWidth::ParseSingleValue(
@@ -2824,40 +2822,25 @@ const CSSValue* ColumnRuleWidth::CSSValueFromComputedStyleInternal(
     const LayoutObject* layout_object,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  GapDataList<int> widths;
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // column-rule-width should be independent of the column-rule-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled() &&
-      value_phase == CSSValuePhase::kComputedValue) {
-    widths = style.ColumnRuleWidthInternal();
-  } else {
-    widths = style.ColumnRuleWidth();
-  }
+  return ComputedStyleUtils::ValueForGapDecorationWidthDataList(
+      style.ColumnRuleWidth(), style, value_phase);
+}
 
-  bool is_legacy_column_rule =
-      style.ColumnRuleWidthInternal().HasSingleValue() &&
-      style.ColumnRuleStyle().HasSingleValue();
+void RowRuleWidth::ApplyInitial(StyleResolverState& state) const {
+  int width = state.CssToLengthConversionData().ZoomedComputedPixels(
+      ComputedStyleInitialValues::InitialGapRuleWidth(),
+      CSSPrimitiveValue::UnitType::kPixels);
+  state.StyleBuilder().SetRowRuleWidth(GapDataList<int>(width));
+}
 
-  // Record use counter for the `column-rule-width` property if its resolved
-  // value is non-zero and the corresponding style is "none" or "hidden". This
-  // is to evaluate web compat risk in changing the behavior of
-  // `column-rule-width` to be independent of the `column-rule-style`.
-  //
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (is_legacy_column_rule && value_phase == CSSValuePhase::kResolvedValue &&
-      layout_object) {
-    int width_value = style.ColumnRuleWidthInternal().GetLegacyValue();
-    EBorderStyle style_value = style.ColumnRuleStyle().GetLegacyValue();
-    if (width_value != 0 && (style_value == EBorderStyle::kNone ||
-                             style_value == EBorderStyle::kHidden)) {
-      layout_object->GetDocument().CountUse(
-          WebFeature::kResolvedColumnRuleWidthWithNoneOrHiddenStyle);
+void RowRuleWidth::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled()) {
+    if (ApplyParentValueIfZoomChanged(state)) {
+      return;
     }
   }
 
-  return ComputedStyleUtils::ValueForGapDecorationWidthDataList(widths, style,
-                                                                value_phase);
+  state.StyleBuilder().SetRowRuleWidth(state.ParentStyle()->RowRuleWidth());
 }
 
 const CSSValue* RowRuleWidth::ParseSingleValue(
@@ -3024,15 +3007,14 @@ const CSSValue* ContainerName::CSSValueFromComputedStyleInternal(
     const LayoutObject* layout_object,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  if (!style.ContainerName()) {
+  if (style.ContainerName().empty()) {
     return CSSIdentifierValue::Create(CSSValueID::kNone);
   }
 
   CSSValueList* list = CSSValueList::CreateSpaceSeparated();
 
-  for (const Member<const ScopedCSSName>& name :
-       style.ContainerName()->GetNames()) {
-    list->Append(*ComputedStyleUtils::ValueForCustomIdentOrNone(name.Get()));
+  for (const AtomicString& name : style.ContainerName()) {
+    list->Append(*ComputedStyleUtils::ValueForCustomIdentOrNone(name));
   }
   return list;
 }
@@ -3076,7 +3058,7 @@ CSSValue* ConsumeCounterContent(CSSParserTokenStream& stream,
                                 CSSParserLocalContext& local_context,
                                 bool counters) {
   CSSCustomIdentValue* identifier;
-  CSSCustomIdentValue* list_style = nullptr;
+  CSSValue* list_style = nullptr;
   CSSStringValue* separator = nullptr;
 
   {
@@ -3108,6 +3090,11 @@ CSSValue* ConsumeCounterContent(CSSParserTokenStream& stream,
         list_style =
             MakeGarbageCollected<CSSCustomIdentValue>(AtomicString("none"));
         stream.ConsumeIncludingWhitespace();
+      } else if (CSSValue* symbols =
+                     css_parsing_utils::ConsumeCounterStyleSymbolsFunction(
+                         stream)) {
+        context.Count(WebDXFeature::kSymbolsFunction);
+        list_style = symbols;
       } else {
         list_style =
             css_parsing_utils::ConsumeCounterStyleName(stream, context);
@@ -3291,9 +3278,15 @@ void Content::ApplyValue(StyleResolverState& state,
     } else if (const auto* counter_value =
                    DynamicTo<cssvalue::CSSCounterContentValue>(item.Get())) {
       next_content = MakeGarbageCollected<CounterContentData>(
-          AtomicString(counter_value->Identifier()), counter_value->ListStyle(),
+          AtomicString(counter_value->Identifier()),
+          counter_value->ListStyleIsSymbolsFunction()
+              ? g_empty_atom
+              : counter_value->ListStyleName(),
           AtomicString(counter_value->Separator()),
-          counter_value->GetTreeScope());
+          counter_value->GetPopulatedTreeScope(),
+          counter_value->ListStyleIsSymbolsFunction()
+              ? &counter_value->ListStyleSymbolsFunction()
+              : nullptr);
     } else if (auto* item_identifier_value =
                    DynamicTo<CSSIdentifierValue>(item.Get())) {
       QuoteType quote_type;
@@ -3342,9 +3335,14 @@ void Content::ApplyValue(StyleResolverState& state,
               DynamicTo<cssvalue::CSSCounterContentValue>(item.Get())) {
         alt_content = MakeGarbageCollected<AltCounterContentData>(
             AtomicString(counter_value->Identifier()),
-            counter_value->ListStyle(),
+            counter_value->ListStyleIsSymbolsFunction()
+                ? g_empty_atom
+                : counter_value->ListStyleName(),
             AtomicString(counter_value->Separator()),
-            counter_value->GetTreeScope());
+            counter_value->GetPopulatedTreeScope(),
+            counter_value->ListStyleIsSymbolsFunction()
+                ? &counter_value->ListStyleSymbolsFunction()
+                : nullptr);
       } else {
         alt_content = MakeGarbageCollected<AltTextContentData>(
             GetStringFromCSSStringValue(*item, state, builder));
@@ -4235,6 +4233,7 @@ void Filter::ApplyValue(StyleResolverState& state,
                         ValueModeFlags) const {
   state.StyleBuilder().SetFilter(StyleBuilderConverter::ConvertFilterOperations(
       state, value, PropertyID()));
+  state.StyleBuilder().ClearAnimatedSource(CSSPropertyID::kFilter);
 }
 
 bool Filter::IsAffectedByCurrentColor(const ComputedStyle& style) const {
@@ -4928,9 +4927,9 @@ void InternalVisitedColor::ApplyInherit(StyleResolverState& state) const {
   } else {
     // In principle, we should always inherit the InternalVisitedColor()
     // of the parent, but (as an optimization) we don't store anything in
-    // that field for elements outside of visited links.
+    // that field for elements outside of links.
     const StyleColor& inherited_color =
-        (state.ParentStyle()->InsideLink() == EInsideLink::kInsideVisitedLink)
+        (state.ParentStyle()->InsideLink() != EInsideLink::kNotInsideLink)
             ? state.ParentStyle()->InternalVisitedColor()
             : state.ParentStyle()->Color();
     builder.SetInternalVisitedColor(inherited_color);
@@ -5228,6 +5227,12 @@ const CSSValue* GridTemplateColumns::CSSValueFromComputedStyleInternal(
 }
 
 void GridTemplateColumns::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled()) {
+    if (ApplyParentValueIfZoomChanged(state)) {
+      return;
+    }
+  }
+
   state.StyleBuilder().SetGridTemplateColumns(
       state.ParentStyle()->SpecifiedGridTemplateColumns());
 }
@@ -5247,6 +5252,12 @@ const CSSValue* GridTemplateRows::CSSValueFromComputedStyleInternal(
 }
 
 void GridTemplateRows::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled()) {
+    if (ApplyParentValueIfZoomChanged(state)) {
+      return;
+    }
+  }
+
   state.StyleBuilder().SetGridTemplateRows(
       state.ParentStyle()->SpecifiedGridTemplateRows());
 }
@@ -5672,6 +5683,45 @@ const blink::Color InternalVisitedFill::ColorIncludingFallback(
                                     style.UsedColorScheme(), is_current_color);
 }
 
+const blink::Color InternalVisitedFloodColor::ColorIncludingFallback(
+    bool visited_link,
+    const ComputedStyle& style,
+    bool* is_current_color) const {
+  DCHECK(visited_link);
+  const StyleColor& flood_color = style.InternalVisitedFloodColor();
+  if (style.ShouldForceColor(flood_color)) {
+    return style.GetInternalForcedCurrentColor(is_current_color);
+  }
+  return flood_color.Resolve(style.GetInternalVisitedCurrentColor(),
+                             style.UsedColorScheme(), is_current_color);
+}
+
+const blink::Color InternalVisitedLightingColor::ColorIncludingFallback(
+    bool visited_link,
+    const ComputedStyle& style,
+    bool* is_current_color) const {
+  DCHECK(visited_link);
+  const StyleColor& lighting_color = style.InternalVisitedLightingColor();
+  if (style.ShouldForceColor(lighting_color)) {
+    return style.GetInternalForcedCurrentColor(is_current_color);
+  }
+  return lighting_color.Resolve(style.GetInternalVisitedCurrentColor(),
+                                style.UsedColorScheme(), is_current_color);
+}
+
+const blink::Color InternalVisitedStopColor::ColorIncludingFallback(
+    bool visited_link,
+    const ComputedStyle& style,
+    bool* is_current_color) const {
+  DCHECK(visited_link);
+  const StyleColor& stop_color = style.InternalVisitedStopColor();
+  if (style.ShouldForceColor(stop_color)) {
+    return style.GetInternalForcedCurrentColor(is_current_color);
+  }
+  return stop_color.Resolve(style.GetInternalVisitedCurrentColor(),
+                            style.UsedColorScheme(), is_current_color);
+}
+
 const CSSValue* ColumnRuleBreak::CSSValueFromComputedStyleInternal(
     const ComputedStyle& style,
     const LayoutObject*,
@@ -5893,8 +5943,12 @@ const blink::Color InternalVisitedColumnRuleColor::ColorIncludingFallback(
     const ComputedStyle& style,
     bool* is_current_color) const {
   DCHECK(visited_link);
+  // Visited column rule colors only support a single value. For multi-value
+  // lists inside links, style resolution uses the default color instead.
+  // TODO(crbug.com/411367099): Remove this restriction once visited styles
+  // support multiple values.
   const StyleColor& visited_column_rule_color =
-      style.InternalVisitedColumnRuleColor().GetLegacyValue();
+      style.InternalVisitedColumnRuleColor().GetSingleValue();
   if (style.ShouldForceColor(visited_column_rule_color)) {
     return style.GetInternalForcedVisitedCurrentColor(is_current_color);
   }
@@ -6278,7 +6332,7 @@ const CSSValue* JustifyItems::CSSValueFromComputedStyleInternal(
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
   return ComputedStyleUtils::ValueForItemPositionWithOverflowAlignment(
-      style.JustifyItems().GetPosition() == ItemPosition::kAuto
+      style.JustifyItems().GetComputedPosition() == ItemPosition::kAuto
           ? ComputedStyleInitialValues::InitialDefaultAlignment()
           : style.JustifyItems());
 }
@@ -6329,20 +6383,14 @@ const CSSValue* LetterSpacing::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  if (RuntimeEnabledFeatures::CSSLetterAndWordSpacingPercentageEnabled()) {
-    const Length& spacing = style.ComputedLetterSpacing();
-    if (spacing.IsFixed()) {
-      if (spacing.IsZero()) {
-        return CSSIdentifierValue::Create(CSSValueID::kNormal);
-      }
-      return ZoomAdjustedPixelValue(spacing.Pixels(), style);
+  const Length& spacing = style.ComputedLetterSpacing();
+  if (spacing.IsFixed()) {
+    if (spacing.IsZero()) {
+      return CSSIdentifierValue::Create(CSSValueID::kNormal);
     }
-    return CSSPrimitiveValue::Create(spacing, style.Zoom());
+    return ZoomAdjustedPixelValue(spacing.Pixels(), style);
   }
-  if (!style.LetterSpacing()) {
-    return CSSIdentifierValue::Create(CSSValueID::kNormal);
-  }
-  return ZoomAdjustedPixelValue(style.LetterSpacing(), style);
+  return CSSPrimitiveValue::Create(spacing, style.Zoom());
 }
 
 const blink::Color LightingColor::ColorIncludingFallback(
@@ -6625,6 +6673,39 @@ const CSSValue* LineHeight::CSSValueFromComputedStyleInternal(
   return ComputedStyleUtils::ValueForLineHeight(style);
 }
 
+const CSSValue* LinkParameters::ParseSingleValue(
+    CSSParserTokenStream& stream,
+    const CSSParserContext& context,
+    CSSParserLocalContext& local_context) const {
+  if (const CSSValue* value =
+          css_parsing_utils::ConsumeIdent<CSSValueID::kNone>(stream)) {
+    return value;
+  }
+  return css_parsing_utils::ConsumeLinkParameters(stream, context,
+                                                  local_context);
+}
+
+const CSSValue* LinkParameters::CSSValueFromComputedStyleInternal(
+    const ComputedStyle& style,
+    const LayoutObject*,
+    bool allow_visited_style,
+    CSSValuePhase value_phase) const {
+  const LinkParameterList* params = style.LinkParameters();
+  if (!params) {
+    return CSSIdentifierValue::Create(CSSValueID::kNone);
+  }
+
+  CSSValueList* list = CSSValueList::CreateCommaSeparated();
+  for (const LinkParameterList::Parameter& parameter : params->Parameters()) {
+    CSSCustomIdentValue* name =
+        MakeGarbageCollected<CSSCustomIdentValue>(parameter.Name());
+    CSSUnparsedDeclarationValue* value =
+        MakeGarbageCollected<CSSUnparsedDeclarationValue>(parameter.Value());
+    list->Append(*MakeGarbageCollected<CSSParamValuePair>(*name, *value));
+  }
+  return list;
+}
+
 const CSSValue* ListStyleImage::CSSValueFromComputedStyleInternal(
     const ComputedStyle& style,
     const LayoutObject*,
@@ -6666,6 +6747,12 @@ const CSSValue* ListStyleType::ParseSingleValue(
     return none;
   }
 
+  if (auto* symbols =
+          css_parsing_utils::ConsumeCounterStyleSymbolsFunction(stream)) {
+    context.Count(WebDXFeature::kSymbolsFunction);
+    return symbols;
+  }
+
   if (auto* counter_style_name =
           css_parsing_utils::ConsumeCounterStyleName(stream, context)) {
     return counter_style_name;
@@ -6686,6 +6773,10 @@ const CSSValue* ListStyleType::CSSValueFromComputedStyleInternal(
   if (list_style_type.IsString()) {
     return MakeGarbageCollected<CSSStringValue>(
         list_style_type.GetStringValue());
+  }
+  if (list_style_type.IsSymbolsFunction()) {
+    return ComputedStyleUtils::ValueForSymbolsFunction(
+        list_style_type.GetSymbolsCounterStyle());
   }
   return &MakeGarbageCollected<CSSCustomIdentValue>(
               list_style_type.GetCounterStyleName())
@@ -6709,6 +6800,12 @@ void ListStyleType::ApplyValue(StyleResolverState& state,
     return;
   }
 
+  if (const auto* symbols_value = DynamicTo<cssvalue::CSSSymbolsValue>(value)) {
+    builder.SetListStyleType(
+        ListStyleTypeData::CreateSymbolsFunction(*symbols_value));
+    return;
+  }
+
   DCHECK(value.IsCustomIdentValue());
   const auto& custom_ident_value = To<CSSCustomIdentValue>(value);
   // “The non-overridable counter-style names are the keywords decimal,
@@ -6717,6 +6814,10 @@ void ListStyleType::ApplyValue(StyleResolverState& state,
   // NOTE: Keep in sync with ConsumeCounterStyleNameInPrelude().
   //
   // https://drafts.csswg.org/css-counter-styles/#the-counter-style-rule
+  //
+  // The non-overridable names resolve the same way in every tree scope, and
+  // the initial value and UA rules have no tree scope, so store none for them.
+  const TreeScope* tree_scope = nullptr;
   if (custom_ident_value.Value() != keywords::kDecimal &&
       custom_ident_value.Value() != keywords::kDisc &&
       custom_ident_value.Value() != keywords::kSquare &&
@@ -6724,9 +6825,10 @@ void ListStyleType::ApplyValue(StyleResolverState& state,
       custom_ident_value.Value() != keywords::kDisclosureOpen &&
       custom_ident_value.Value() != keywords::kDisclosureClosed) {
     state.SetHasTreeScopedReference();
+    tree_scope = custom_ident_value.GetPopulatedTreeScope();
   }
   builder.SetListStyleType(ListStyleTypeData::CreateCounterStyle(
-      custom_ident_value.Value(), custom_ident_value.GetTreeScope()));
+      custom_ident_value.Value(), tree_scope));
 }
 
 bool MarginBlockEnd::IsLayoutDependent(const ComputedStyle* style,
@@ -6901,8 +7003,8 @@ const CSSValue* MarginTop::CSSValueFromComputedStyleInternal(
 }
 
 // none |
-// [ block || inline ] |
-// [ block-start || inline-start || block-end || inline-end ]
+// [ block ] |
+// [ block-start || block-end ]
 const CSSValue* MarginTrim::ParseSingleValue(CSSParserTokenStream& stream,
                                              const CSSParserContext& context,
                                              CSSParserLocalContext&) const {
@@ -6922,40 +7024,24 @@ const CSSValue* MarginTrim::ParseSingleValue(CSSParserTokenStream& stream,
   if (id == CSSValueID::kNone) {
     // none
     return css_parsing_utils::ConsumeIdent(stream);
-  } else if (id == CSSValueID::kBlock || id == CSSValueID::kInline) {
-    // [ block || inline ]
-    while (!stream.AtEnd()) {
-      id = stream.ConsumeIncludingWhitespace().Id();
-      if (id == CSSValueID::kBlock) {
-        if (!add_flags(kMarginTrimBlock)) {
-          return nullptr;
-        }
-      } else if (id == CSSValueID::kInline) {
-        if (!add_flags(kMarginTrimInline)) {
-          return nullptr;
-        }
-      } else {
-        return nullptr;
-      }
+  }
+  if (id == CSSValueID::kBlock) {
+    // [ block ]
+    stream.ConsumeIncludingWhitespace();
+    if (!stream.AtEnd()) {
+      return nullptr;
     }
+    add_flags(kMarginTrimBlock);
   } else {
-    // [ block-start || inline-start || block-end || inline-end ]
+    // [ block-start || block-end ]
     while (!stream.AtEnd()) {
       id = stream.ConsumeIncludingWhitespace().Id();
       if (id == CSSValueID::kBlockStart) {
         if (!add_flags(kMarginTrimBlockStart)) {
           return nullptr;
         }
-      } else if (id == CSSValueID::kInlineStart) {
-        if (!add_flags(kMarginTrimInlineStart)) {
-          return nullptr;
-        }
       } else if (id == CSSValueID::kBlockEnd) {
         if (!add_flags(kMarginTrimBlockEnd)) {
-          return nullptr;
-        }
-      } else if (id == CSSValueID::kInlineEnd) {
-        if (!add_flags(kMarginTrimInlineEnd)) {
           return nullptr;
         }
       } else {
@@ -6963,37 +7049,16 @@ const CSSValue* MarginTrim::ParseSingleValue(CSSParserTokenStream& stream,
       }
     }
   }
+  DCHECK(margin_trim & kMarginTrimBlock);
 
   CSSValueList* list = CSSValueList::CreateSpaceSeparated();
-  bool has_single_edges =
-      ((margin_trim & kMarginTrimBlock) &&
-       (margin_trim & kMarginTrimBlock) != kMarginTrimBlock) ||
-      ((margin_trim & kMarginTrimInline) &&
-       (margin_trim & kMarginTrimInline) != kMarginTrimInline);
-  if (has_single_edges) {
-    // At least one axis has only one edge present.
-    if (margin_trim & kMarginTrimBlockStart) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlockStart));
-    }
-    if (margin_trim & kMarginTrimInlineStart) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kInlineStart));
-    }
-    if (margin_trim & kMarginTrimBlockEnd) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlockEnd));
-    }
-    if (margin_trim & kMarginTrimInlineEnd) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kInlineEnd));
-    }
+  if (margin_trim == kMarginTrimBlockStart) {
+    list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlockStart));
+  } else if (margin_trim == kMarginTrimBlockEnd) {
+    list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlockEnd));
   } else {
-    // Both edges for an axis are either present or absent.
-    if (margin_trim & kMarginTrimBlock) {
-      DCHECK_EQ((margin_trim & kMarginTrimBlock), kMarginTrimBlock);
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlock));
-    }
-    if (margin_trim & kMarginTrimInline) {
-      DCHECK_EQ((margin_trim & kMarginTrimInline), kMarginTrimInline);
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kInline));
-    }
+    DCHECK_EQ(margin_trim, kMarginTrimBlock);
+    list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlock));
   }
 
   DCHECK(list->length());
@@ -7009,44 +7074,14 @@ const CSSValue* MarginTrim::CSSValueFromComputedStyleInternal(
   if (!trim) {
     return CSSIdentifierValue::Create(CSSValueID::kNone);
   }
-  CSSValueList* list = CSSValueList::CreateSpaceSeparated();
-
-  // If one axis only trims at only one edge, we need to output individual edges
-  // for the other axis, even if both edges are set there, because that's what
-  // valid syntax looks like.
-  bool needs_separate_edge_values =
-      ((trim & kMarginTrimBlock) &&
-       (trim & kMarginTrimBlock) != kMarginTrimBlock) ||
-      ((trim & kMarginTrimInline) &&
-       (trim & kMarginTrimInline) != kMarginTrimInline);
-
-  if (trim & kMarginTrimBlockStart) {
-    if ((trim & kMarginTrimBlockEnd) && !needs_separate_edge_values) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlock));
-    } else {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlockStart));
-    }
+  if (trim == kMarginTrimBlock) {
+    return CSSIdentifierValue::Create(CSSValueID::kBlock);
   }
-
-  if (trim & kMarginTrimInlineStart) {
-    if ((trim & kMarginTrimInlineEnd) && !needs_separate_edge_values) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kInline));
-    } else {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kInlineStart));
-    }
+  if (trim == kMarginTrimBlockStart) {
+    return CSSIdentifierValue::Create(CSSValueID::kBlockStart);
   }
-
-  if (needs_separate_edge_values) {
-    if (trim & kMarginTrimBlockEnd) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kBlockEnd));
-    }
-    if (trim & kMarginTrimInlineEnd) {
-      list->Append(*CSSIdentifierValue::Create(CSSValueID::kInlineEnd));
-    }
-  }
-
-  DCHECK(list->length());
-  return list;
+  DCHECK_EQ(trim, kMarginTrimBlockEnd);
+  return CSSIdentifierValue::Create(CSSValueID::kBlockEnd);
 }
 
 const CSSValue* MarkerEnd::ParseSingleValue(
@@ -7191,6 +7226,43 @@ void MathDepth::ApplyValue(StyleResolverState& state,
     builder.SetMathDepth(
         ClampTo<int16_t>(To<CSSPrimitiveValue>(value).ComputeInteger(
             state.CssToLengthConversionData())));
+  }
+}
+
+const CSSValue* MaxContentSizing::CSSValueFromComputedStyleInternal(
+    const ComputedStyle& style,
+    const LayoutObject*,
+    bool allow_visited_style,
+    CSSValuePhase value_phase) const {
+  return CSSIdentifierValue::Create(style.MaxContentSizing());
+}
+
+void MaxContentSizing::ApplyInitial(StyleResolverState& state) const {
+  state.StyleBuilder().SetMaxContentSizing(EMaxContentSizing::kAuto);
+  state.StyleBuilder().SetIsInShrinkToFitSubtree(false);
+}
+
+void MaxContentSizing::ApplyInherit(StyleResolverState& state) const {
+  state.StyleBuilder().SetMaxContentSizing(
+      state.ParentStyle()->MaxContentSizing());
+  state.StyleBuilder().SetIsInShrinkToFitSubtree(
+      state.ParentStyle()->IsInShrinkToFitSubtree());
+}
+
+void MaxContentSizing::ApplyValue(StyleResolverState& state,
+                                  const CSSValue& value,
+                                  ValueModeFlags) const {
+  auto* identifier_value = DynamicTo<CSSIdentifierValue>(value);
+  if (!identifier_value) {
+    return;
+  }
+  CSSValueID value_id = identifier_value->GetValueID();
+  if (value_id == CSSValueID::kShrinkToFit) {
+    state.StyleBuilder().SetMaxContentSizing(EMaxContentSizing::kShrinkToFit);
+    state.StyleBuilder().SetIsInShrinkToFitSubtree(true);
+  } else if (value_id == CSSValueID::kAuto) {
+    state.StyleBuilder().SetMaxContentSizing(EMaxContentSizing::kAuto);
+    state.StyleBuilder().SetIsInShrinkToFitSubtree(false);
   }
 }
 
@@ -7463,7 +7535,7 @@ const CSSValue* OffsetPosition::ParseSingleValue(
       std::optional<WebFeature>());
 
   // Count when we receive a valid position other than 'auto'.
-  if (value && value->IsValuePair()) {
+  if (value && value->IsBaseValuePair()) {
     context.Count(WebFeature::kCSSOffsetInEffect);
   }
   return value;
@@ -7664,15 +7736,7 @@ void OutlineWidth::ApplyInherit(StyleResolverState& state) const {
     }
   }
 
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // outline-width should be independent of the outline-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled()) {
-    state.StyleBuilder().SetOutlineWidth(
-        state.ParentStyle()->OutlineWidthInternal());
-  } else {
-    state.StyleBuilder().SetOutlineWidth(state.ParentStyle()->OutlineWidth());
-  }
+  state.StyleBuilder().SetOutlineWidth(state.ParentStyle()->OutlineWidth());
 }
 
 const CSSValue* OutlineWidth::ParseSingleValue(
@@ -7689,34 +7753,7 @@ const CSSValue* OutlineWidth::CSSValueFromComputedStyleInternal(
     const LayoutObject* layout_object,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  int width = 0;
-  // Following the resolution of CSSWG issue 11494, the computed value of
-  // outline-width should be independent of the outline-style.
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (RuntimeEnabledFeatures::DecoupleComputedBorderWidthFromStyleEnabled() &&
-      value_phase == CSSValuePhase::kComputedValue) {
-    width = style.OutlineWidthInternal();
-  } else {
-    width = style.OutlineWidth();
-  }
-
-  // Record use counter for the `outline-width` property if its resolved value
-  // is non-zero and the corresponding style is "none" or "hidden". This is to
-  // evaluate web compat risk in changing the behavior of `outline-width` to be
-  // independent of the `outline-style`.
-  //
-  // https://github.com/w3c/csswg-drafts/issues/11494#issuecomment-2675800489
-  if (value_phase == CSSValuePhase::kResolvedValue && layout_object) {
-    EBorderStyle outline_style = style.OutlineStyle();
-    if (style.OutlineWidthInternal() != 0 &&
-        (outline_style == EBorderStyle::kNone ||
-         outline_style == EBorderStyle::kHidden)) {
-      layout_object->GetDocument().CountUse(
-          WebFeature::kResolvedOutlineWidthWithNoneOrHiddenStyle);
-    }
-  }
-
-  return ZoomAdjustedPixelValue(width, style);
+  return ZoomAdjustedPixelValue(style.OutlineWidth(), style);
 }
 
 const CSSValue* OverflowAnchor::CSSValueFromComputedStyleInternal(
@@ -7905,13 +7942,22 @@ void OverflowY::ApplyValue(StyleResolverState& state,
   }
 }
 
-// -internal-overscroll-area: none | auto
-const CSSValue* InternalOverscrollArea::CSSValueFromComputedStyleInternal(
+// overscroll-container-type: none | auto | push | overlay
+const CSSValue* OverscrollContainerType::CSSValueFromComputedStyleInternal(
     const ComputedStyle& style,
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  return CSSIdentifierValue::Create(style.InternalOverscrollArea());
+  return CSSIdentifierValue::Create(style.OverscrollContainerType());
+}
+
+// -internal-overscroll-container: none | auto
+const CSSValue* InternalOverscrollContainer::CSSValueFromComputedStyleInternal(
+    const ComputedStyle& style,
+    const LayoutObject*,
+    bool allow_visited_style,
+    CSSValuePhase value_phase) const {
+  return CSSIdentifierValue::Create(style.InternalOverscrollContainer());
 }
 
 // -internal-overscroll-position: none | auto
@@ -7921,6 +7967,15 @@ const CSSValue* InternalOverscrollPosition::CSSValueFromComputedStyleInternal(
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
   return CSSIdentifierValue::Create(style.InternalOverscrollPosition());
+}
+
+// -internal-unbounded: none | active
+const CSSValue* InternalUnbounded::CSSValueFromComputedStyleInternal(
+    const ComputedStyle& style,
+    const LayoutObject*,
+    bool allow_visited_style,
+    CSSValuePhase value_phase) const {
+  return CSSIdentifierValue::Create(style.InternalUnbounded());
 }
 
 const CSSValue* OverscrollBehaviorX::CSSValueFromComputedStyleInternal(
@@ -8204,9 +8259,7 @@ const CSSValue* ViewTransitionClass::CSSValueFromComputedStyleInternal(
   }
   CSSValueList* ident_list = CSSValueList::CreateSpaceSeparated();
   for (const auto& class_name : view_transition_class->GetNames()) {
-    auto* value =
-        MakeGarbageCollected<CSSCustomIdentValue>(class_name->GetName());
-    value->EnsureScopedValue(class_name->GetTreeScope());
+    auto* value = MakeGarbageCollected<CSSCustomIdentValue>(*class_name);
     ident_list->Append(*value);
   }
   return ident_list;
@@ -8848,7 +8901,7 @@ const CSSValue* ScrollMarkerGroup::CSSValueFromComputedStyleInternal(
   }
   auto* position = MakeGarbageCollected<CSSIdentifierValue>(
       style.GetScrollMarkerGroup()->Position());
-  if (!RuntimeEnabledFeatures::CSSPseudoScrollMarkersEnabled()) {
+  if (!RuntimeEnabledFeatures::CSSScrollMarkerGroupModesEnabled()) {
     return position;
   }
   auto* mode = MakeGarbageCollected<CSSIdentifierValue>(
@@ -8870,8 +8923,8 @@ const CSSValue* ScrollMarkerGroup::ParseSingleValue(
   if (position->GetValueID() == CSSValueID::kNone || stream.AtEnd()) {
     return position;
   }
-  if (!RuntimeEnabledFeatures::CSSPseudoScrollMarkersEnabled()) {
-    return position;
+  if (!RuntimeEnabledFeatures::CSSScrollMarkerGroupModesEnabled()) {
+    return nullptr;
   }
   const CSSIdentifierValue* mode =
       css_parsing_utils::ConsumeIdent<CSSValueID::kTabs, CSSValueID::kLinks>(
@@ -9215,7 +9268,12 @@ const CSSValue* ScrollSnapType::ParseSingleValue(
   CSSValueID axis_id = stream.Peek().Id();
   if (axis_id != CSSValueID::kNone && axis_id != CSSValueID::kX &&
       axis_id != CSSValueID::kY && axis_id != CSSValueID::kBlock &&
-      axis_id != CSSValueID::kInline && axis_id != CSSValueID::kBoth) {
+      axis_id != CSSValueID::kInline && axis_id != CSSValueID::kBoth &&
+      axis_id != CSSValueID::kPair) {
+    return nullptr;
+  }
+  if (!RuntimeEnabledFeatures::CSSScrollSnapTypePairEnabled() &&
+      axis_id == CSSValueID::kPair) {
     return nullptr;
   }
   CSSValue* axis_value = css_parsing_utils::ConsumeIdent(stream);
@@ -9300,12 +9358,14 @@ const CSSValue* ScrollTimelineName::CSSValueFromComputedStyleInternal(
     const LayoutObject* layout_object,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  if (style.ScrollTimelineName().empty()) {
+  if (!style.ScrollTimelineName() ||
+      style.ScrollTimelineName()->GetNames().empty()) {
     return InitialValue();
   }
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
-  for (const AtomicString& name : style.ScrollTimelineName()) {
-    list->Append(*ComputedStyleUtils::ValueForCustomIdentOrNone(name));
+  for (const Member<const ScopedCSSName>& name :
+       style.ScrollTimelineName()->GetNames()) {
+    list->Append(*ComputedStyleUtils::ValueForCustomIdentOrNone(name.Get()));
   }
   return list;
 }
@@ -9792,10 +9852,13 @@ const CSSValue* TabSize::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
+  const blink::TabSize& tab_size = style.GetTabSize();
+  const bool is_spaces = tab_size.IsSpaces();
+  const float value =
+      tab_size.GetPixelSize(1.0) / (is_spaces ? 1.0 : style.EffectiveZoom());
   return CSSNumericLiteralValue::Create(
-      style.GetTabSize().GetPixelSize(1.0),
-      style.GetTabSize().IsSpaces() ? CSSPrimitiveValue::UnitType::kNumber
-                                    : CSSPrimitiveValue::UnitType::kPixels);
+      value, is_spaces ? CSSPrimitiveValue::UnitType::kNumber
+                       : CSSPrimitiveValue::UnitType::kPixels);
 }
 
 const CSSValue* TableLayout::CSSValueFromComputedStyleInternal(
@@ -9958,6 +10021,50 @@ const CSSValue* TextDecorationLine::CSSValueFromComputedStyleInternal(
       style.GetTextDecorationLine());
 }
 
+const CSSValue* TextDecorationInset::ParseSingleValue(
+    CSSParserTokenStream& stream,
+    const CSSParserContext& context,
+    CSSParserLocalContext& local_context) const {
+  if (const CSSValue* auto_ident =
+          css_parsing_utils::ConsumeIdent<CSSValueID::kAuto>(stream)) {
+    return auto_ident;
+  }
+
+  CSSValue* start = css_parsing_utils::ConsumeLengthOrPercent(
+      stream, context, local_context, CSSPrimitiveValue::ValueRange::kAll);
+  if (!start) {
+    return nullptr;
+  }
+
+  CSSValue* end = css_parsing_utils::ConsumeLengthOrPercent(
+      stream, context, local_context, CSSPrimitiveValue::ValueRange::kAll);
+  if (!end) {
+    end = start;
+  }
+
+  return MakeGarbageCollected<CSSValuePair>(start, end,
+                                            CSSValuePair::kDropIdenticalValues);
+}
+
+const CSSValue* TextDecorationInset::CSSValueFromComputedStyleInternal(
+    const ComputedStyle& style,
+    const LayoutObject*,
+    bool allow_visited_style,
+    CSSValuePhase value_phase) const {
+  const blink::TextDecorationInset& inset = style.GetTextDecorationInset();
+  if (inset.GetStart().IsAuto()) {
+    DCHECK(inset.GetEnd().IsAuto());
+    return CSSIdentifierValue::Create(CSSValueID::kAuto);
+  }
+
+  return MakeGarbageCollected<CSSValuePair>(
+      ComputedStyleUtils::ZoomAdjustedPixelValueForLength(inset.GetStart(),
+                                                          style),
+      ComputedStyleUtils::ZoomAdjustedPixelValueForLength(inset.GetEnd(),
+                                                          style),
+      CSSValuePair::kDropIdenticalValues);
+}
+
 const CSSValue* TextDecorationSkipInk::CSSValueFromComputedStyleInternal(
     const ComputedStyle& style,
     const LayoutObject*,
@@ -10046,19 +10153,17 @@ const CSSValue* TextIndent::ParseSingleValue(
         continue;
       }
     }
-    if (RuntimeEnabledFeatures::CssTextIndentEnabled()) {
-      if (!hanging) {
-        hanging = css_parsing_utils::ConsumeIdent<CSSValueID::kHanging>(stream);
-        if (hanging) {
-          continue;
-        }
+    if (!hanging) {
+      hanging = css_parsing_utils::ConsumeIdent<CSSValueID::kHanging>(stream);
+      if (hanging) {
+        continue;
       }
-      if (!each_line) {
-        each_line =
-            css_parsing_utils::ConsumeIdent<CSSValueID::kEachLine>(stream);
-        if (each_line) {
-          continue;
-        }
+    }
+    if (!each_line) {
+      each_line =
+          css_parsing_utils::ConsumeIdent<CSSValueID::kEachLine>(stream);
+      if (each_line) {
+        continue;
       }
     }
     break;
@@ -10851,6 +10956,12 @@ const CSSValue* VerticalAlign::CSSValueFromComputedStyleInternal(
 }
 
 void VerticalAlign::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled()) {
+    if (ApplyParentValueIfZoomChanged(state)) {
+      return;
+    }
+  }
+
   ComputedStyleBuilder& builder = state.StyleBuilder();
   EVerticalAlign vertical_align = state.ParentStyle()->VerticalAlign();
   builder.SetVerticalAlign(vertical_align);
@@ -10931,7 +11042,9 @@ const CSSValue* ViewTimelineInset::CSSValueFromComputedStyleInternal(
 
 const CSSValue* ViewTimelineInset::InitialValue() const {
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
-  list->Append(*CSSIdentifierValue::Create(CSSValueID::kAuto));
+  const auto* auto_value = CSSIdentifierValue::Create(CSSValueID::kAuto);
+  list->Append(*MakeGarbageCollected<CSSValuePair>(
+      auto_value, auto_value, CSSValuePair::kDropIdenticalValues));
   return list;
 }
 
@@ -10950,12 +11063,14 @@ const CSSValue* ViewTimelineName::CSSValueFromComputedStyleInternal(
     const LayoutObject* layout_object,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  if (style.ViewTimelineName().empty()) {
+  if (!style.ViewTimelineName() ||
+      style.ViewTimelineName()->GetNames().empty()) {
     return InitialValue();
   }
   CSSValueList* list = CSSValueList::CreateCommaSeparated();
-  for (const AtomicString& name : style.ViewTimelineName()) {
-    list->Append(*ComputedStyleUtils::ValueForCustomIdentOrNone(name));
+  for (const Member<const ScopedCSSName>& name :
+       style.ViewTimelineName()->GetNames()) {
+    list->Append(*ComputedStyleUtils::ValueForCustomIdentOrNone(name.Get()));
   }
   return list;
 }
@@ -11705,6 +11820,16 @@ const CSSValue* WebkitPerspectiveOriginX::ParseSingleValue(
 }
 
 void WebkitPerspectiveOriginX::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled() &&
+      state.ParentStyle()->EffectiveZoom() !=
+          state.StyleBuilder().EffectiveZoom()) {
+    ApplyValue(
+        state,
+        *ComputedStyleUtils::ZoomAdjustedPixelValueForLength(
+            state.ParentStyle()->PerspectiveOrigin().X(), *state.ParentStyle()),
+        static_cast<ValueModeFlags>(ValueMode::kNormal));
+    return;
+  }
   state.StyleBuilder().SetPerspectiveOriginX(
       state.ParentStyle()->PerspectiveOrigin().X());
 }
@@ -11719,6 +11844,16 @@ const CSSValue* WebkitPerspectiveOriginY::ParseSingleValue(
 }
 
 void WebkitPerspectiveOriginY::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled() &&
+      state.ParentStyle()->EffectiveZoom() !=
+          state.StyleBuilder().EffectiveZoom()) {
+    ApplyValue(
+        state,
+        *ComputedStyleUtils::ZoomAdjustedPixelValueForLength(
+            state.ParentStyle()->PerspectiveOrigin().Y(), *state.ParentStyle()),
+        static_cast<ValueModeFlags>(ValueMode::kNormal));
+    return;
+  }
   state.StyleBuilder().SetPerspectiveOriginY(
       state.ParentStyle()->PerspectiveOrigin().Y());
 }
@@ -12268,6 +12403,16 @@ const CSSValue* WebkitTransformOriginX::ParseSingleValue(
 }
 
 void WebkitTransformOriginX::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled() &&
+      state.ParentStyle()->EffectiveZoom() !=
+          state.StyleBuilder().EffectiveZoom()) {
+    ApplyValue(state,
+               *ComputedStyleUtils::ZoomAdjustedPixelValueForLength(
+                   state.ParentStyle()->GetTransformOrigin().X(),
+                   *state.ParentStyle()),
+               static_cast<ValueModeFlags>(ValueMode::kNormal));
+    return;
+  }
   state.StyleBuilder().SetTransformOriginX(
       state.ParentStyle()->GetTransformOrigin().X());
 }
@@ -12300,6 +12445,16 @@ const CSSValue* WebkitTransformOriginY::ParseSingleValue(
 }
 
 void WebkitTransformOriginY::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled() &&
+      state.ParentStyle()->EffectiveZoom() !=
+          state.StyleBuilder().EffectiveZoom()) {
+    ApplyValue(state,
+               *ComputedStyleUtils::ZoomAdjustedPixelValueForLength(
+                   state.ParentStyle()->GetTransformOrigin().Y(),
+                   *state.ParentStyle()),
+               static_cast<ValueModeFlags>(ValueMode::kNormal));
+    return;
+  }
   state.StyleBuilder().SetTransformOriginY(
       state.ParentStyle()->GetTransformOrigin().Y());
 }
@@ -12313,6 +12468,18 @@ const CSSValue* WebkitTransformOriginZ::ParseSingleValue(
 }
 
 void WebkitTransformOriginZ::ApplyInherit(StyleResolverState& state) const {
+  if (state.GetDocument().StandardizedBrowserZoomEnabled() &&
+      state.ParentStyle()->EffectiveZoom() !=
+          state.StyleBuilder().EffectiveZoom()) {
+    const ComputedStyle& parent_style = *state.ParentStyle();
+    ApplyValue(
+        state,
+        *CSSNumericLiteralValue::Create(parent_style.GetTransformOrigin().Z() /
+                                            parent_style.EffectiveZoom(),
+                                        CSSPrimitiveValue::UnitType::kPixels),
+        static_cast<ValueModeFlags>(ValueMode::kNormal));
+    return;
+  }
   state.StyleBuilder().SetTransformOriginZ(
       state.ParentStyle()->GetTransformOrigin().Z());
 }
@@ -12588,14 +12755,11 @@ const CSSValue* WordSpacing::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
-  if (RuntimeEnabledFeatures::CSSLetterAndWordSpacingPercentageEnabled()) {
-    const Length& spacing = style.ComputedWordSpacing();
-    if (spacing.IsFixed()) {
-      return ZoomAdjustedPixelValue(spacing.Pixels(), style);
-    }
-    return CSSPrimitiveValue::Create(spacing, style.Zoom());
+  const Length& spacing = style.ComputedWordSpacing();
+  if (spacing.IsFixed()) {
+    return ZoomAdjustedPixelValue(spacing.Pixels(), style);
   }
-  return ZoomAdjustedPixelValue(style.WordSpacing(), style);
+  return CSSPrimitiveValue::Create(spacing, style.Zoom());
 }
 
 const CSSValue* WritingMode::CSSValueFromComputedStyleInternal(

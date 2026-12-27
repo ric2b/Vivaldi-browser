@@ -8,7 +8,7 @@ export const HeapSnapshotProgressEvent = {
 };
 
 export const baseSystemDistance = 100000000;
-export const baseUnreachableDistance = baseSystemDistance * 2;
+export const baseUnreachableDistance: number = baseSystemDistance * 2;
 
 export class AllocationNodeCallers {
   nodesWithSingleCaller: SerializedAllocationNode[];
@@ -335,6 +335,15 @@ export interface NativeContextSizes {
   noAttributionSize: number;
 }
 
+export interface RetainedByContextSummary {
+  contextCount: number;
+  retainedByContextSize: number;
+  retainedByContextCount: number;
+  notRetainedByContextSize: number;
+  notRetainedByContextCount: number;
+  totalSize: number;
+}
+
 export const enum DOMLinkState {
   UNKNOWN = 0,
   ATTACHED = 1,
@@ -352,4 +361,77 @@ export interface ObjectInfo {
   distance: number;
   edgeCount: number;
   retainerCount: number;
+}
+
+export interface ContextAnalysisResult {
+  /** Scopes with dead fields, sorted by their highest-ranked context. */
+  scopes: ScopeAnalysis[];
+  /** Scripts with live contexts that could not be analyzed because they lack embedded scope metadata. */
+  scriptsWithoutScopes: ScriptWithoutScopes[];
+}
+
+export interface ScopeAnalysis {
+  scopeInfoNodeIndex: number;
+  scopeInfoNodeId: number;
+  scriptNodeIndex: number;
+  scriptNodeId: number;
+  scriptName: string;
+  /** Source name of the scope, when available. */
+  scopeName?: string;
+  scopeStart: number;
+  scopeEnd: number;
+  /** Number of context-typed fields in each context belonging to this scope. */
+  contextFieldCount: number;
+  /** Contexts with dead fields, sorted descending by deadFieldsRetainedSizeSum. */
+  contexts: ContextAnalysis[];
+}
+
+export interface ContextAnalysis {
+  contextNodeIndex: number;
+  contextNodeId: number;
+  retainedSize: number;
+  /**
+   * The sum of the retained sizes of values in fields classified as dead.
+   * This is a ranking heuristic, not the number of bytes that would be
+   * reclaimed by clearing the fields.
+   */
+  deadFieldsRetainedSizeSum: number;
+  /** Fields classified as dead in this context, sorted descending by retainedSize. */
+  deadFields: ContextField[];
+}
+
+export interface ContextField {
+  name: string;
+  valueNodeIndex: number;
+  valueNodeId: number;
+  valueName: string;
+  valueType: string;
+  selfSize: number;
+  retainedSize: number;
+}
+
+export interface ScriptWithoutScopes {
+  scriptNodeIndex: number;
+  scriptNodeId: number;
+  scriptName: string;
+  /** Number of live context instances belonging to this script. */
+  contextCount: number;
+}
+
+export interface HeapQueryOptions {
+  className?: string;
+  propertyName?: string;
+  nodeType?: string;
+  minRetainedSize?: number;
+  maxRetainedSize?: number;
+  minSelfSize?: number;
+  maxSelfSize?: number;
+  isDetached?: boolean;
+  sortBy?: 'retainedSize'|'selfSize'|'id';
+}
+
+export interface HeapEdgesQueryOptions {
+  sortBy?: 'retainedSize'|'selfSize'|'name';
+  minRetainedSize?: number;
+  excludePrimitives?: boolean;
 }

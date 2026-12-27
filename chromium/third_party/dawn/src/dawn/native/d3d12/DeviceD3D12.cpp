@@ -115,7 +115,7 @@ MaybeError Device::Initialize(const UnpackedPtr<DeviceDescriptor>& descriptor) {
         DAWN_TRY(CheckHRESULT(queue->GetCommandQueue()->GetTimestampFrequency(&frequency),
                               "D3D12 get timestamp frequency"));
         // Calculate the period in nanoseconds by the frequency.
-        mTimestampPeriod = static_cast<float>(1e9) / frequency;
+        mTimestampPeriod = static_cast<float>(1e9 / static_cast<double>(frequency));
     }
 
     // Initialize backend services
@@ -329,10 +329,7 @@ MaybeError Device::CreateZeroBuffer() {
         zeroBufferDescriptor.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::MapWrite;
 
         DAWN_TRY_ASSIGN(zeroBufferBase, CreateBuffer(&zeroBufferDescriptor));
-
-        auto mapping = zeroBufferBase->GetCurrentMapping();
-        DAWN_ASSERT(!mapping.mappedSpan.empty());
-        std::ranges::fill(mapping.mappedSpan, std::byte{0});
+        zeroBufferBase->GetMappedRange().FillBytes(std::byte{0});
         DAWN_TRY(zeroBufferBase->Unmap());
     } else {
         zeroBufferDescriptor.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
@@ -343,12 +340,10 @@ MaybeError Device::CreateZeroBuffer() {
         CommandRecordingContext* commandContext =
             ToBackend(GetQueue())->GetPendingCommandContext(QueueBase::SubmitMode::Passive);
 
-        // TODO(https://crbug.com/534203108): Spanify WithUploadReservation.
         DAWN_TRY(GetDynamicUploader()->WithUploadReservation(
             kZeroBufferSize, kCopyBufferToBufferOffsetAlignment,
             [&](UploadReservation reservation) -> MaybeError {
-                DAWN_UNSAFE_TODO(memset(reservation.mappedPointer, 0u, kZeroBufferSize));
-
+                reservation.mappedData.FillBytes(std::byte{0u});
                 CopyFromStagingToBufferHelper(commandContext, reservation.buffer.Get(),
                                               reservation.offsetInBuffer, zeroBufferBase.Get(), 0,
                                               kZeroBufferSize);
@@ -480,7 +475,8 @@ ResultOrError<Ref<SharedBufferMemoryBase>> Device::ImportSharedBufferMemoryImpl(
     wgpu::SType type;
     DAWN_TRY_ASSIGN(
         type, (unpacked.ValidateBranches<Branch<SharedBufferMemoryD3D12ResourceDescriptor>,
-                                         Branch<SharedBufferMemoryFromWindowsHandleDescriptor>>()));
+                                         Branch<SharedBufferMemoryFromWindowsHandleDescriptor>,
+                                         Branch<SharedBufferMemoryHostPointerDescriptor>>()));
 
     switch (type) {
         case wgpu::SType::SharedBufferMemoryD3D12ResourceDescriptor:
@@ -496,6 +492,11 @@ ResultOrError<Ref<SharedBufferMemoryBase>> Device::ImportSharedBufferMemoryImpl(
             return SharedBufferMemory::Create(
                 this, descriptor->label,
                 unpacked.Get<SharedBufferMemoryFromWindowsHandleDescriptor>());
+        case wgpu::SType::SharedBufferMemoryHostPointerDescriptor:
+            DAWN_INVALID_IF(!HasFeature(Feature::SharedBufferMemoryHostPointer),
+                            "%s is not enabled.", wgpu::FeatureName::SharedBufferMemoryHostPointer);
+            return SharedBufferMemory::Create(
+                this, descriptor->label, unpacked.Get<SharedBufferMemoryHostPointerDescriptor>());
         default:
             DAWN_UNREACHABLE();
     }
@@ -561,9 +562,8 @@ MaybeError Device::CopyFromStagingToBuffer(BufferBase* source,
 
     Buffer* dstBuffer = ToBackend(destination);
 
-    [[maybe_unused]] bool cleared;
-    DAWN_TRY_ASSIGN(cleared, dstBuffer->EnsureDataInitializedAsDestination(
-                                 commandRecordingContext, destinationOffset, size));
+    DAWN_TRY_ASSIGN(std::ignore, dstBuffer->EnsureDataInitializedAsDestination(
+                                     commandRecordingContext, destinationOffset, size));
 
     CopyFromStagingToBufferHelper(commandRecordingContext, source, sourceOffset, destination,
                                   destinationOffset, size);
@@ -749,7 +749,7 @@ MaybeError Device::CheckDebugLayerAndGenerateErrors() {
 
     auto error = DAWN_INTERNAL_ERROR("The D3D12 debug layer reported uncaught errors.");
 
-    AppendDebugLayerMessagesToError(infoQueue.Get(), totalErrors, error.get());
+    AppendDebugLayerMessagesToError(infoQueue.Get(), totalErrors, error->GetData());
 
     return error;
 }

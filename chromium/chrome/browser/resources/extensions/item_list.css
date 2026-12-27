@@ -28,6 +28,25 @@
   padding-top: 14px;
 }
 
+/* Vivaldi VAB-13401 */
+#vivaldi-mobile-disclaimer {
+  align-items: flex-start;
+  color: var(--cr-secondary-text-color);
+  display: flex;
+  font-size: 123%;
+  font-weight: 400;
+  gap: 8px;
+  line-height: 22px;
+  margin: 0 auto 12px;
+  max-width: calc(var(--extensions-card-width) * 2 + 12px);
+}
+
+#vivaldi-mobile-disclaimer cr-icon {
+  --iron-icon-height: var(--cr-icon-size);
+  --iron-icon-width: var(--cr-icon-size);
+  flex-shrink: 0;
+}
+
 .empty-list-message {
   color: #6e6e6e;
   font-size: 123%;  /* Should be 16px when 100% is 13px. */
@@ -120,3 +139,23 @@ managed-footnote {
    * is clickable. */
   z-index: 1;
 }
+
+<if expr="is_android">
+/* Vivaldi VAB-13431 */
+@media (max-width: 620px) {
+  #content-wrapper {
+    min-width: 0;
+    padding: 16px 16px 64px;
+  }
+
+  .items-container {
+    grid-template-columns: 1fr;
+    max-width: none;
+  }
+
+  .items-container.panel :first-child,
+  #vivaldi-mobile-disclaimer {
+    max-width: none;
+  }
+}
+</if>

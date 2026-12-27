@@ -10,9 +10,11 @@
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_BANDWIDTH_SAVED" file="../../ui/webui/privacy_report/img/bandwidth_saved.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_BANDWIDTH_SAVED_DARKMODE" file="../../ui/webui/privacy_report/img/bandwidth_saved_darkmode.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_DOWN" file="../../ui/webui/privacy_report/img/chevron-down.svg" type="BINDATA" />
+  <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_DOWN_DARKMODE" file="../../ui/webui/privacy_report/img/chevron-down-darkmode.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_LEFT" file="../../ui/webui/privacy_report/img/chevron-left.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_LEFT_DARKMODE" file="../../ui/webui/privacy_report/img/chevron-left-darkmode.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_UP" file="../../ui/webui/privacy_report/img/chevron-up.svg" type="BINDATA" />
+  <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CHEVRON_UP_DARKMODE" file="../../ui/webui/privacy_report/img/chevron-up-darkmode.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CLOSE" file="../../ui/webui/privacy_report/img/close.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_CLOSE_DARKMODE" file="../../ui/webui/privacy_report/img/close-darkmode.svg" type="BINDATA" />
   <include name="IDR_VIVALDI_PRIVACY_REPORT_IMG_REPORT_ICON_DISABLED" file="../../ui/webui/privacy_report/img/report_icon_disabled.svg" type="BINDATA" />

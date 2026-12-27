@@ -38,13 +38,13 @@
 #include "content/public/browser/commit_deferring_condition.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_metadata_provider.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_process_host_observer.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/spare_render_process_host_manager.h"
-#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_media_capture_id.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/isolated_world_ids.h"
@@ -63,6 +63,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/blob/blob_utils.h"
 #include "third_party/blink/public/common/context_menu_data/untrustworthy_context_menu_params.h"
+#include "third_party/blink/public/common/input/web_gesture_device.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
@@ -350,6 +351,10 @@ void CrashTab(WebContents* web_contents);
 void SimulateUnresponsivePrimaryMainFrameAndWaitForExit(
     WebContents* web_contents);
 
+// Causes the specified web_contents to crash due to out-of-memory. Blocks until
+// it is crashed.
+void SimulateOOMPrimaryMainFrameAndWaitForExit(WebContents* web_contents);
+
 // Sets up a commit interceptor to alter commits for |target_url| to change
 // their commit URL to |new_url| and origin to |new_origin|. This will happen
 // for all commits in |web_contents|.
@@ -377,9 +382,6 @@ void SimulateUnresponsiveRenderer(WebContents* web_contents,
 // Notes:
 // - Input events to a page may not work right after a page load, see
 // `SimulateEndOfPaintHoldingOnPrimaryMainFrame` for a workaround.
-// - For simulating clicks inside a fenced frame tree, this function does not
-// work. Use `SimulateClickInFencedFrameTree` in
-// `content/public/test/fenced_frame_test_util.cc`
 void SimulateMouseClick(WebContents* web_contents,
                         int modifiers,
                         blink::WebMouseEvent::Button button);
@@ -393,9 +395,6 @@ void SimulateMouseClick(WebContents* web_contents,
 // Notes:
 // - Input events to a page may not work right after a page load, see
 // `SimulateEndOfPaintHoldingOnPrimaryMainFrame` for a workaround.
-// - For simulating clicks inside a fenced frame tree, this function does not
-// work. Use `SimulateClickInFencedFrameTree` in
-// `content/public/test/fenced_frame_test_util.cc`
 void SimulateMouseClickAt(WebContents* web_contents,
                           int modifiers,
                           blink::WebMouseEvent::Button button,
@@ -1286,9 +1285,6 @@ std::vector<RenderWidgetHostView*> GetInputEventRouterRenderWidgetHostViews(
 
 // Returns the focused RenderWidgetHost.
 RenderWidgetHost* GetFocusedRenderWidgetHost(WebContents* web_contents);
-
-// Returns whether or not the RenderWidgetHost thinks it is focused.
-bool IsRenderWidgetHostFocused(const RenderWidgetHost*);
 
 // Returns the focused WebContents.
 WebContents* GetFocusedWebContents(WebContents* web_contents);
@@ -2335,8 +2331,14 @@ void VerifyStaleContentOnFrameEviction(
 
 #endif  // defined(USE_AURA)
 
+// Sets the maximum number of saved frames in FrameEvictionManager for testing.
+void SetMaxUnlockedCompositorFramesForTesting(size_t max);
+
 // Returns the number of unlocked frames in the FrameEvictionManager.
 size_t GetUnlockedCompositorFrameCount();
+
+// Returns the number of locked frames in the FrameEvictionManager.
+size_t GetLockedCompositorFrameCount();
 
 // Purges all unlocked frames in the FrameEvictionManager.
 void PurgeUnlockedCompositorFrames();
@@ -2693,11 +2695,6 @@ RegisterWebContentsCreationCallback(
 // and/or main. This can be useful to enable when the process hosting the window
 // is a standalone executable without an Info.plist.
 bool EnableNativeWindowActivation();
-
-// Ensures that if no key window is set (can happen in apps that are not
-// frontmost), we simulate the frontmost window becoming key, which triggers
-// any logic that would normally run in this case.
-void HandleMissingKeyWindow();
 #endif  // BUILDFLAG(IS_MAC)
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)

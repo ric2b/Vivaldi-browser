@@ -18,7 +18,9 @@ typedef NS_ENUM(NSInteger, SettingsSectionIdentifier) {
   SettingsSectionIdentifierInfo,
   SettingsSectionIdentifierDebug,
   SettingsSectionIdentifierDefaults,
-  SettingsSectionIdentifierESBPromo
+  SettingsSectionIdentifierESBPromo,
+  SettingsSectionIdentifierDefaultPassiveCell,
+  SettingsSectionIdentifierDefaultPassiveCard
 
   // Vivaldi
   , // Comma needed as above line does not have it
@@ -42,6 +44,7 @@ typedef NS_ENUM(NSInteger, SettingsItemType) {
   SettingsItemTypeIdentityDocs,
   SettingsItemTypeTravelInfo,
   SettingsItemTypeShoppingInfo,
+  SettingsItemTypeSuggestionsFromGemini,
   SettingsItemTypeAutofillAndPasswords,
   SettingsItemTypeAutofillSettings,
   SettingsItemTypeVoiceSearch,
@@ -50,6 +53,7 @@ typedef NS_ENUM(NSInteger, SettingsItemType) {
   SettingsItemTypePrivacy,
   SettingsItemTypeLanguageSettings,
   SettingsItemTypeContentSettings,
+  SettingsItemTypeSiteSettings,
   SettingsItemTypeDownloadsSettings,
   SettingsItemTypeSafariDataImport,
   SettingsItemTypeBandwidth,
@@ -68,7 +72,9 @@ typedef NS_ENUM(NSInteger, SettingsItemType) {
   SettingsItemTypeTabs,
   SettingsItemTypeESBPromo,
   SettingsItemTypeBWGSettings,
-  SettingsItemTypeBackendPromoDebugTools
+  SettingsItemTypeBackendPromoDebugTools,
+  SettingsItemTypeDefaultBrowserPassiveCell,
+  SettingsItemTypeDefaultBrowserPassiveCard
 
   // Vivaldi
   , SettingsItemTypeVivaldiSyncSettings,
@@ -138,6 +144,9 @@ extern NSString* const kSettingsTravelInfoCellId;
 // The accessibility identifier of the Shopping Info cell.
 extern NSString* const kSettingsShoppingInfoCellId;
 
+// The accessibility identifier of the Suggestions From Gemini cell.
+extern NSString* const kSettingsSuggestionsFromGeminiCellId;
+
 // The accessibility identifier of the Autofill and Passwords cell.
 extern NSString* const kSettingsAutofillAndPasswordsCellId;
 
@@ -189,9 +198,6 @@ extern NSString* const kSettingsBlockPopupsCellId;
 // The accessibility identifier of the Show Link Preview cell.
 extern NSString* const kSettingsShowLinkPreviewCellId;
 
-// The accessibility identifier of the Show Reading Mode Available cell.
-extern NSString* const kSettingsShowReadingModeAvailableCellId;
-
 // The accessibility identifier of the Detect Addresses cell.
 extern NSString* const kSettingsDetectAddressesCellId;
 
@@ -209,6 +215,9 @@ extern NSString* const kSettingsClearBrowsingDataCellId;
 
 // The accessibility identifier of the Handoff cell.
 extern NSString* const kSettingsHandoffCellId;
+
+// The accessibility identifier of the Universal Opt Out cell.
+extern NSString* const kSettingsUniversalOptOutCellId;
 
 // The accessibility identifier of the Cookies cell.
 extern NSString* const kSettingsCookiesCellId;
@@ -256,6 +265,10 @@ extern NSString* const kSettingsAutomaticallyOpenTabGroupsCellId;
 
 // The accessibility identifier of the Detect Units cell.
 extern NSString* const kSettingsDetectUnitsCellId;
+
+// The accessibility identifier of the default browser passive promo cell.
+extern NSString* const kSettingsDefaultBrowserPassiveCellId;
+
 
 // Vivaldi
 // The accessibility identifier of the Prefer Translate Panel cell.

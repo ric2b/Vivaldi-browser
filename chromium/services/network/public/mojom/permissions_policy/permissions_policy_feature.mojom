@@ -152,17 +152,8 @@ enum PermissionsPolicyFeature {
   // https://wicg.github.io/keyboard-map/
   kKeyboardMap = 90,
 
-  // Controls FLEDGE's runAdAuction API.
-  //
-  // See https://github.com/WICG/turtledove/blob/main/FLEDGE.md#21-initiating-an-on-device-auction
-  // for the API.
-  kRunAdAuction = 91,
-
-  // Controls FLEDGE's joinAdInterestGroup and updateAdInterestGroups APIs.
-  //
-  // See https://github.com/WICG/turtledove/blob/main/FLEDGE.md#11-joining-interest-groups
-  // for the API.
-  kJoinAdInterestGroup = 92,
+  // kRunAdAuction = 91, Removed in M153.
+  // kJoinAdInterestGroup = 92, Removed in M153.
 
   // Client Hint for the full version for each brand.
   kClientHintUAFullVersionList = 93,
@@ -193,9 +184,10 @@ enum PermissionsPolicyFeature {
   // Controls use of FedCM API.
   kIdentityCredentialsGet = 102,
 
-  // "shared-storage" permissions policy that controls the use of Shared Storage
-  // API.
-  kSharedStorage = 103,
+  // TODO(crbug.com/462465887): Remove when no longer needed.
+  // [Deprecated] "shared-storage" permissions policy that controls the use of
+  // Shared Storage API.
+  kDeprecated_SharedStorage = 103,
 
   // Controls use of unload handlers.
   kUnload = 104,
@@ -210,13 +202,13 @@ enum PermissionsPolicyFeature {
   // Web Smart Card API
   kSmartCard = 107,
 
-  // "shared-storage-select-url" permissions policy that controls the use of
-  // sharedStorage.selectURL().
-  kSharedStorageSelectUrl = 108,
+  // TODO(crbug.com/462465887): Remove when no longer needed.
+  // [Deprecated] "shared-storage-select-url" permissions policy that controls
+  // the use of sharedStorage.selectURL().
+  kDeprecated_SharedStorageSelectUrl = 108,
 
-  // "private-aggregation" permissions policy that controls the use of
-  // privateAggregation within the shared storage worklet.
-  kPrivateAggregation = 109,
+  // [Deprecated]
+  // kPrivateAggregation = 109,
 
   // Private State Tokens API issuance operation
   kPrivateStateTokenIssuance = 110,
@@ -315,10 +307,7 @@ enum PermissionsPolicyFeature {
   // kLocalNetwork and kLoopbackNetwork later in this file)
   kLocalNetworkAccess = 136,
 
-  // Controls Protected Audience API's view and click functionality.
-  //
-  // See https://github.com/WICG/turtledove/blob/main/FLEDGE.md#37-view-and-click-data
-  kRecordAdAuctionEvents = 137,
+  // kRecordAdAuctionEvents = 137, Removed in M153
 
   // Allows sites to delegate access to install on-device speech via the Web
   // Speech API to cross-origin iframes.
@@ -359,6 +348,14 @@ enum PermissionsPolicyFeature {
   // Controls access to the Web Neural Network (WebNN) API.
   // See https://www.w3.org/TR/webnn/#permissions-policy-integration
   kWebNN = 147,
+
+  // Controls access to the Web Haptics API (navigator.playHaptics).
+  // See https://github.com/WICG/web-haptics/blob/main/readme.md.
+  kHaptics = 148,
+
+  // Controls the WebAuthn remoteClientDataJSON extension.
+  // https://w3c.github.io/webauthn/#sctn-remote-client-data-json-extension
+  kPublicKeyCredentialsRemoteClientDataJson = 149,
 
   // Don't change assigned numbers of any item, and don't reuse removed slots.
   // Add new features at the end of the enum.

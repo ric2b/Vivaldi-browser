@@ -37,7 +37,7 @@
 namespace features {
 namespace {
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) && BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
 const base::FeatureParam<std::string>
     kPassthroughCommandDecoderBlockListByBrand{
         &kDefaultPassthroughCommandDecoder, "BlockListByBrand", ""};
@@ -54,11 +54,9 @@ const base::FeatureParam<std::string>
     kPassthroughCommandDecoderBlockListByManufacturer{
         &kDefaultPassthroughCommandDecoder, "BlockListByManufacturer", ""};
 
-// b/455412928 flickering issue with WebView on the following XR devices
 const base::FeatureParam<std::string>
     kPassthroughCommandDecoderBlockListByModel{
-        &kDefaultPassthroughCommandDecoder, "BlockListByModel",
-        "SM-I610|SM-I610H|Robin XR|Android XR Puck|Aura"};
+        &kDefaultPassthroughCommandDecoder, "BlockListByModel", ""};
 
 const base::FeatureParam<std::string>
     kPassthroughCommandDecoderBlockListByBoard{
@@ -77,7 +75,7 @@ bool IsDeviceBlocked(const std::string& field, const std::string& block_list) {
   }
   return false;
 }
-#endif
+#endif  // BUILDFLAG(IS_ANDROID) && BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
 
 BASE_FEATURE(kForceANGLEFeatures, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -111,12 +109,6 @@ BASE_FEATURE(kDefaultPassthroughCommandDecoder,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_CHROMEOS)
-// Controls whether the GPU process falls back to software if GLES3 is not
-// supported.
-BASE_FEATURE(kFallbackToSWIfGLES3NotSupported,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_WIN)
 // If true, VsyncThreadWin will use the compositor clock
@@ -159,6 +151,12 @@ bool UseCompositorClockVSyncInterval() {
 // --skia-graphite-backend=dawn-d3d12
 BASE_FEATURE(kDCompOnD3D12, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_WIN)
+
+#if BUILDFLAG(IS_ANDROID)
+// Enables 2-pixel even boundary alignment for YUV SurfaceControl overlays.
+BASE_FEATURE(kAndroidYuvOverlayEvenAlignment,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 
 bool UseGpuVsync() {
   return !base::CommandLine::ForCurrentProcess()->HasSwitch(
@@ -267,19 +265,6 @@ void GetANGLEFeaturesFromCommandLineAndFinch(
   }
 }
 
-bool ShouldFallbackToSWIfGLES3NotSupported() {
-#if BUILDFLAG(IS_CHROMEOS)
-  static bool is_enabled =
-      !base::CommandLine::ForCurrentProcess()->HasSwitch(
-          ash::switches::kRevenBranding) &&
-      base::FeatureList::IsEnabled(kFallbackToSWIfGLES3NotSupported);
-  return is_enabled;
-#elif BUILDFLAG(IS_WIN)
-  return base::FeatureList::IsEnabled(kFallbackToSWIfGLES3NotSupported);
-#else   // BUILDFLAG(IS_CHROMEOS)
-  return true;
-#endif  // BUILDFLAG(IS_CHROMEOS)
-}
 
 #if BUILDFLAG(ENABLE_SWIFTSHADER)
 #if BUILDFLAG(IS_FUCHSIA)
@@ -378,6 +363,9 @@ bool IsSoftwareGLFallbackDueToCrashesAllowed(
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kAndroidLimitRgb565DisplayToApi32,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kAndroidSurfaceControlPartialDamage,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool PreferRGB565ResourcesForDisplay() {
   return base::SysInfo::AmountOfTotalPhysicalMemory().InMiB() <= 512 &&

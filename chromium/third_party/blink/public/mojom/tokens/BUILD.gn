@@ -6,6 +6,8 @@ import("//mojo/public/tools/bindings/mojom.gni")
 import("//third_party/blink/public/public_features.gni")
 
 mojom_component("tokens") {
+  generate_rust = true
+  generate_blink = true
   output_prefix = "tokens_mojom"
   macro_prefix = "TOKENS_MOJOM"
 
@@ -18,6 +20,12 @@ mojom_component("tokens") {
         {
           mojom = "blink.mojom.DocumentToken"
           cpp = "::blink::DocumentToken"
+        },
+
+        # INITIATOR STATE TOKENS
+        {
+          mojom = "blink.mojom.InitiatorStateToken"
+          cpp = "::blink::InitiatorStateToken"
         },
 
         # FRAME TOKENS

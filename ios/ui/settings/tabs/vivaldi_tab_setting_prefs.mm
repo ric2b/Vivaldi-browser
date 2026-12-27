@@ -6,6 +6,7 @@
 #import "base/strings/utf_string_conversions.h"
 #import "components/omnibox/browser/omnibox_pref_names.h"
 #import "components/pref_registry/pref_registry_syncable.h"
+#import "components/prefs/pref_registry_simple.h"
 #import "components/prefs/pref_service.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/tabs/model/inactive_tabs/features.h"
@@ -49,6 +50,11 @@ static PrefService* _prefService = nil;
   registry->RegisterStringPref(vivaldiprefs::kVivaldiNewTabURL, "");
   registry->RegisterIntegerPref(vivaldiprefs::kVivaldiNewTabSetting,
                                 VivaldiNTPTypeStartpage);
+}
+
++ (void)registerLocalStatePrefs:(PrefRegistrySimple*)registry {
+  registry->RegisterIntegerPref(vivaldiprefs::kVivaldiNewTabPosition,
+                                VivaldiNewTabPositionAsLastTab);
 }
 
 + (void)migratePrefsIfNeeded:(PrefService*)prefs
@@ -123,6 +129,12 @@ static PrefService* _prefService = nil;
   }
 }
 
++ (VivaldiNewTabPosition)getNewTabPositionWithPrefService:
+    (PrefService*)prefService {
+  return static_cast<VivaldiNewTabPosition>(
+      prefService->GetInteger(vivaldiprefs::kVivaldiNewTabPosition));
+}
+
 /// Returns Newtab Url
 + (NSString*)getNewTabUrlWithPrefService:(PrefService*)prefService {
   NSString* url = base::SysUTF8ToNSString(
@@ -192,6 +204,11 @@ static PrefService* _prefService = nil;
   prefService->SetInteger(vivaldiprefs::kVivaldiNewTabSetting, setting);
   prefService->SetString(vivaldiprefs::kVivaldiNewTabURL,
                          base::SysNSStringToUTF8(url));
+}
+
++ (void)setNewTabPosition:(VivaldiNewTabPosition)position
+          inPrefService:(PrefService*)prefService {
+  prefService->SetInteger(vivaldiprefs::kVivaldiNewTabPosition, position);
 }
 
 @end

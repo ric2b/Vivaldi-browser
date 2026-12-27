@@ -482,6 +482,68 @@ class WebstorePrivateOnEnterprisePromoClickFunction : public ExtensionFunction {
   ResponseAction Run() override;
 };
 
+#else  // BUILDFLAG(IS_ANDROID)
+// Vivaldi VAB-13531: stub out the enterprise promo API on Android - the
+// store's install flow calls it unconditionally and fails without it.
+class WebstorePrivateShouldShowEnterprisePromotionBannerFunction
+    : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "webstorePrivate.shouldShowEnterprisePromotionBanner",
+      WEBSTOREPRIVATE_SHOULDSHOWENTERPRISEPROMOTIONBANNER)
+
+  WebstorePrivateShouldShowEnterprisePromotionBannerFunction() = default;
+
+  WebstorePrivateShouldShowEnterprisePromotionBannerFunction(
+      const WebstorePrivateShouldShowEnterprisePromotionBannerFunction&) =
+      delete;
+  WebstorePrivateShouldShowEnterprisePromotionBannerFunction& operator=(
+      const WebstorePrivateShouldShowEnterprisePromotionBannerFunction&) =
+      delete;
+
+ protected:
+  ~WebstorePrivateShouldShowEnterprisePromotionBannerFunction() override =
+      default;
+
+  ResponseAction Run() override;
+};
+
+class WebstorePrivateLogEnterprisePromoShownFunction
+    : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("webstorePrivate.logEnterprisePromoShown",
+                             WEBSTOREPRIVATE_LOGENTERPRISEPROMOSHOWN)
+
+  WebstorePrivateLogEnterprisePromoShownFunction() = default;
+
+  WebstorePrivateLogEnterprisePromoShownFunction(
+      const WebstorePrivateLogEnterprisePromoShownFunction&) = delete;
+  WebstorePrivateLogEnterprisePromoShownFunction& operator=(
+      const WebstorePrivateLogEnterprisePromoShownFunction&) = delete;
+
+ protected:
+  ~WebstorePrivateLogEnterprisePromoShownFunction() override = default;
+
+  ResponseAction Run() override;
+};
+
+class WebstorePrivateOnEnterprisePromoClickFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("webstorePrivate.onEnterprisePromoClick",
+                             WEBSTOREPRIVATE_ONENTERPRISEPROMOCLICK)
+
+  WebstorePrivateOnEnterprisePromoClickFunction() = default;
+
+  WebstorePrivateOnEnterprisePromoClickFunction(
+      const WebstorePrivateOnEnterprisePromoClickFunction&) = delete;
+  WebstorePrivateOnEnterprisePromoClickFunction& operator=(
+      const WebstorePrivateOnEnterprisePromoClickFunction&) = delete;
+
+ protected:
+  ~WebstorePrivateOnEnterprisePromoClickFunction() override = default;
+
+  ResponseAction Run() override;
+};
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 }  // namespace extensions

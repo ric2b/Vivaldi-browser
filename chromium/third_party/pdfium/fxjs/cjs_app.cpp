@@ -74,21 +74,14 @@ const JSMethodSpec CJS_App::MethodSpecs[] = {
     {"setInterval", setInterval_static},
     {"setTimeOut", setTimeOut_static}};
 
-uint32_t CJS_App::ObjDefnID = 0;
-
 const char CJS_App::kName[] = "app";
 
 // static
-uint32_t CJS_App::GetObjDefnID() {
-  return ObjDefnID;
-}
-
-// static
 void CJS_App::DefineJSObjects(CFXJS_Engine* pEngine) {
-  ObjDefnID = pEngine->DefineObj(CJS_App::kName, FXJSOBJTYPE_STATIC,
-                                 JSConstructor<CJS_App>, JSDestructor);
-  DefineProps(pEngine, ObjDefnID, PropertySpecs);
-  DefineMethods(pEngine, ObjDefnID, MethodSpecs);
+  pEngine->DefineObj(kObjDefnId, CJS_App::kName, FXJSOBJTYPE_STATIC,
+                     JSConstructor<CJS_App>, JSDestructor);
+  DefineProps(pEngine, kObjDefnId, PropertySpecs);
+  DefineMethods(pEngine, kObjDefnId, MethodSpecs);
 }
 
 CJS_App::CJS_App(v8::Local<v8::Object> pObject, CJS_Runtime* pRuntime)
@@ -289,7 +282,10 @@ CJS_Result CJS_App::beep(CJS_Runtime* pRuntime,
     type = pRuntime->ToInt32Reentrant(params[0]);
   }
 
+  pRuntime->BeginBlock();
   pRuntime->GetFormFillEnv()->JS_appBeep(type);
+  pRuntime->EndBlock();
+
   return CJS_Result::Success();
 }
 
@@ -331,7 +327,7 @@ CJS_Result CJS_App::setInterval(CJS_Runtime* pRuntime,
   timers_.insert(std::move(timerRef));
 
   v8::Local<v8::Object> pRetObj = pRuntime->NewFXJSBoundObject(
-      CJS_TimerObj::GetObjDefnID(), FXJSOBJTYPE_DYNAMIC);
+      CJS_TimerObj::kObjDefnId, FXJSOBJTYPE_DYNAMIC);
   if (pRetObj.IsEmpty()) {
     return CJS_Result::Failure(JSMessage::kBadObjectError);
   }
@@ -363,7 +359,7 @@ CJS_Result CJS_App::setTimeOut(CJS_Runtime* pRuntime,
   timers_.insert(std::move(timerRef));
 
   v8::Local<v8::Object> pRetObj = pRuntime->NewFXJSBoundObject(
-      CJS_TimerObj::GetObjDefnID(), FXJSOBJTYPE_DYNAMIC);
+      CJS_TimerObj::kObjDefnId, FXJSOBJTYPE_DYNAMIC);
   if (pRetObj.IsEmpty()) {
     return CJS_Result::Failure(JSMessage::kBadObjectError);
   }
@@ -586,8 +582,11 @@ CJS_Result CJS_App::response(CJS_Runtime* pRuntime,
   static constexpr int kMaxWideChars = 1024;
   static constexpr int kMaxBytes = kMaxWideChars * sizeof(uint16_t);
   auto buffer = FixedSizeDataVector<uint8_t>::Zeroed(kMaxBytes);
+
+  pRuntime->BeginBlock();
   int byte_length = pRuntime->GetFormFillEnv()->JS_appResponse(
       swQuestion, swTitle, swDefault, swLabel, bPassword, buffer.span());
+  pRuntime->EndBlock();
 
   if (byte_length < 0 || byte_length > kMaxBytes) {
     return CJS_Result::Failure(JSMessage::kParamTooLongError);

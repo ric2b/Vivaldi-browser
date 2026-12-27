@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 """Definitions of builders in the chromium.chromiumos builder group."""
 
+load("@chromium-luci//args.star", "args")
 load("@chromium-luci//branches.star", "branches")
 load("@chromium-luci//builder_config.star", "builder_config")
 load("@chromium-luci//builder_health_indicators.star", "health_spec")
@@ -66,6 +67,7 @@ consoles.console_view(
 
 ci.builder(
     name = "chromeos-amd64-generic-asan-rel",
+    description_html = "Compile-only builder for ChromeOS amd64-generic release with AddressSanitizer.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -104,6 +106,7 @@ ci.builder(
             "chromiumos_preflight",
         ],
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|release|x64",
         short_name = "asn",
@@ -115,6 +118,7 @@ ci.builder(
 
 ci.builder(
     name = "chromeos-amd64-generic-cfi-thin-lto-rel",
+    description_html = "Compile-only builder for ChromeOS amd64-generic release with CFI and ThinLTO.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -154,6 +158,7 @@ ci.builder(
             "chromiumos_preflight",
         ],
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|release|x64",
         short_name = "cfi",
@@ -173,6 +178,7 @@ ci.builder(
 ci.builder(
     name = "chromeos-amd64-generic-dbg",
     branch_selector = branches.selector.CROS_BRANCHES,
+    description_html = "Compile-only builder for ChromeOS amd64-generic debug.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -210,6 +216,7 @@ ci.builder(
             "chromiumos_preflight",
         ],
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|debug|x64",
         short_name = "dbg",
@@ -266,6 +273,7 @@ ci.builder(
             "chromiumos_preflight",
         ],
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|release|x64",
         short_name = "compile",
@@ -314,6 +322,7 @@ ci.thin_tester(
         browser_config = targets.browser_config.CROS_CHROME,
         os_type = targets.os_type.CROS,
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|release|x64",
         short_name = "gtest",
@@ -327,6 +336,7 @@ ci.thin_tester(
 
 ci.builder(
     name = "chromeos-arm-generic-dbg",
+    description_html = "Compile-only builder for ChromeOS arm-generic debug.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -364,6 +374,7 @@ ci.builder(
             "chromiumos_preflight",
         ],
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|debug",
         short_name = "arm",
@@ -376,6 +387,7 @@ ci.builder(
 ci.builder(
     name = "chromeos-arm-generic-rel",
     branch_selector = branches.selector.CROS_LTS_BRANCHES,
+    description_html = "Compile-only builder for ChromeOS arm-generic release.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -406,6 +418,7 @@ ci.builder(
             "chromiumos_preflight",
         ],
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|release",
         short_name = "arm",
@@ -419,6 +432,7 @@ ci.builder(
 ci.builder(
     name = "chromeos-arm64-generic-rel",
     branch_selector = branches.selector.CROS_LTS_BRANCHES,
+    description_html = "Builds and runs ChromeOS ARM64 generic release tests on VM.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -458,6 +472,7 @@ ci.builder(
     targets_settings = targets.settings(
         browser_config = targets.browser_config.CROS_CHROME,
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "simple|release",
         short_name = "a64",
@@ -470,6 +485,7 @@ ci.builder(
 ci.builder(
     name = "linux-chromeos-dbg",
     branch_selector = branches.selector.CROS_BRANCHES,
+    description_html = "Builds and tests Ash Chrome debug builds on Linux x64.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -513,6 +529,10 @@ ci.builder(
                 ],
             ),
             "browser_tests": targets.mixin(
+                args = [
+                    # TODO(crbug.com/542347163): Re-enable when the runtime regression is fixed.
+                    "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup",
+                ],
                 swarming = targets.swarming(
                     shards = 200,
                 ),
@@ -523,6 +543,10 @@ ci.builder(
                 ),
             ),
             "interactive_ui_tests": targets.mixin(
+                args = [
+                    # TODO(crbug.com/542347163): Re-enable when the runtime regression is fixed.
+                    "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup",
+                ],
                 swarming = targets.swarming(
                     shards = 24,
                 ),
@@ -536,8 +560,12 @@ ci.builder(
                 reason = "pthreadpool is not built for ChromeOS currently.",
             ),
             "sync_integration_tests": targets.mixin(
+                args = [
+                    # TODO(crbug.com/542347163): Re-enable when the runtime regression is fixed.
+                    "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup",
+                ],
                 swarming = targets.swarming(
-                    shards = 6,
+                    shards = 12,
                 ),
             ),
             "unit_tests": targets.mixin(
@@ -550,6 +578,7 @@ ci.builder(
             ),
         },
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "default",
         short_name = "dbg",
@@ -574,6 +603,7 @@ ci.builder(
 ci.builder(
     name = "linux-chromeos-rel",
     branch_selector = branches.selector.CROS_LTS_BRANCHES,
+    description_html = "Builds and tests Ash Chrome release builds on Linux x64.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -629,9 +659,21 @@ ci.builder(
                 ci_only = True,
             ),
             "browser_tests": targets.mixin(
+                args = [
+                    # TODO(crbug.com/542347163): Re-enable when the runtime regression is fixed.
+                    "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup",
+                ],
                 swarming = targets.swarming(
                     dimensions = {
                         "kvm": "1",
+                    },
+                    # Move to faster machine types to reduce capacity impact.
+                    # TODO(crbug.com/541675870): Can remove this if/when
+                    # everything's been migrated.
+                    optional_dimensions = {
+                        30: {
+                            "cpu": "x86-64-e4",
+                        },
                     },
                     shards = 60,
                 ),
@@ -642,6 +684,10 @@ ci.builder(
                 ),
             ),
             "interactive_ui_tests": targets.mixin(
+                args = [
+                    # TODO(crbug.com/542347163): Re-enable when the runtime regression is fixed.
+                    "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup",
+                ],
                 swarming = targets.swarming(
                     shards = 5,
                 ),
@@ -650,6 +696,10 @@ ci.builder(
                 reason = "pthreadpool is not built for ChromeOS currently.",
             ),
             "sync_integration_tests": targets.mixin(
+                args = [
+                    # TODO(crbug.com/542347163): Re-enable when the runtime regression is fixed.
+                    "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup",
+                ],
                 swarming = targets.swarming(
                     shards = 2,
                 ),
@@ -673,9 +723,75 @@ ci.builder(
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
 )
 
+ci.thin_tester(
+    name = "linux-chromeos-no-initial-webui-rel",
+    description_html = "Runs tests with Initial WebUI disabled to check legacy UI path. See b/505579819.",
+    parent = "ci/linux-chromeos-rel",
+    builder_spec = builder_config.builder_spec(
+        execution_mode = builder_config.execution_mode.TEST,
+        gclient_config = builder_config.gclient_config(
+            config = "chromium",
+            apply_configs = [
+                "use_clang_coverage",
+            ],
+        ),
+        chromium_config = builder_config.chromium_config(
+            config = "chromium",
+            apply_configs = [
+                "mb",
+            ],
+            build_config = builder_config.build_config.RELEASE,
+            target_bits = 64,
+            target_platform = builder_config.target_platform.CHROMEOS,
+        ),
+    ),
+    targets = targets.bundle(
+        targets = [
+            "browser_tests",
+            "interactive_ui_tests",
+            "unit_tests",
+        ],
+        per_test_modifications = {
+            "browser_tests": targets.mixin(
+                args = [
+                    "--disable-features=InitialWebUI,WebUIReloadButton,SkipIPCChannelPausingForNonGuests,WebUIInProcessResourceLoadingV2,InitialWebUISyncNavStartToCommit",
+                ],
+                swarming = targets.swarming(
+                    shards = 14,
+                ),
+            ),
+            "interactive_ui_tests": targets.mixin(
+                args = [
+                    "--disable-features=InitialWebUI,WebUIReloadButton,SkipIPCChannelPausingForNonGuests,WebUIInProcessResourceLoadingV2,InitialWebUISyncNavStartToCommit",
+                ],
+                swarming = targets.swarming(
+                    shards = 3,
+                ),
+            ),
+            "unit_tests": targets.mixin(
+                args = [
+                    "--disable-features=InitialWebUI,WebUIReloadButton,SkipIPCChannelPausingForNonGuests,WebUIInProcessResourceLoadingV2,InitialWebUISyncNavStartToCommit",
+                ],
+            ),
+        },
+    ),
+    ssd = None,
+    # TODO(crbug.com/505579819): Enable gardening once the bot is stable.
+    gardener_rotations = args.ignore_default(None),
+    tree_closing = False,
+    console_view_entry = consoles.console_view_entry(
+        category = "release",
+        short_name = "no-webui",
+    ),
+    main_console_view = "main",
+    cq_mirrors_console_view = "mirrors",
+    contact_team_email = "chrome-webium-product-eng@google.com",
+)
+
 # For Chromebox for meetings(CfM)
 ci.builder(
     name = "linux-cfm-rel",
+    description_html = "Builds and tests ChromeOS Chromebox for Meetings (CfM) release builds on Linux x64.",
     builder_spec = builder_config.builder_spec(
         gclient_config = builder_config.gclient_config(
             config = "chromium",
@@ -712,6 +828,7 @@ ci.builder(
             "x86-64",
         ],
     ),
+    ssd = None,
     console_view_entry = consoles.console_view_entry(
         category = "default|cfm",
         short_name = "cfm",

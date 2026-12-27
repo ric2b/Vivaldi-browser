@@ -481,8 +481,8 @@ To create a counter track, you'll:
     `name`, and importantly, its `counter` field should be populated. This tells
     Perfetto to treat this track as a counter.
 2.  Emit `TrackEvent` packets with `type: TYPE_COUNTER`. Each such packet should
-    have a `timestamp` and a `counter_value` (which can be an integer or a
-    double).
+    have a `timestamp` and either a `counter_value` (an integer) or a
+    `double_counter_value` (a double).
 
 ### Python Example: Counters
 
@@ -1218,8 +1218,8 @@ NOTE: Frames are ordered from outermost (bottom of stack, e.g.,
 `main()`) to innermost (top of stack, where the event occurred).
 
 When you provide a callstack on the slice end event, Trace Processor stores it
-separately from the begin callstack (under the `end_callsite_id` argument in the
-`slice` table). This is handy for quickly comparing entry/exit stacks.
+separately from the begin callstack (as `end_callsite_id` rather than
+`callsite_id`). This is handy for quickly comparing entry/exit stacks.
 
 After running the script, opening the generated `my_custom_trace.pftrace` in the
 [Perfetto UI](https://ui.perfetto.dev) will display the following output:
@@ -1307,10 +1307,10 @@ Unlike the other examples on this page, there's no track or slice to look at
 in the timeline view. Instead, after running the script and opening
 `my_custom_trace.pftrace` in the [Perfetto UI](https://ui.perfetto.dev), these
 attributes show up on the "Overview" page, reachable from the left sidebar,
-under the "Info and Stats (advanced)" tab, alongside the rest of the trace's
-metadata.
+under the "Trace Attributes" section of the "Metadata" tab, alongside the rest
+of the trace's metadata.
 
-![Trace attributes in the Info and Stats page](/docs/images/converting-trace-attributes.png)
+![Trace attributes in the Overview page](/docs/images/converting-trace-attributes.png)
 
 In Trace Processor, each attribute becomes a row in the `metadata` table, with
 its key prefixed by `trace_attribute.` to keep custom attributes separate from
@@ -1322,6 +1322,25 @@ SELECT name, ifnull(str_value, cast(int_value as text)) AS value
 FROM metadata
 WHERE name GLOB 'trace_attribute.*';
 ```
+
+## Exporting the data back out
+
+Once your trace is loaded, trace processor can write the parsed tables back
+out with the `export` subcommand:
+
+```bash
+trace_processor export perfetto -o archive.tar my_custom_trace.pftrace
+trace_processor export arrow_tar -o tables.tar my_custom_trace.pftrace
+trace_processor export sqlite -o trace.db my_custom_trace.pftrace
+```
+
+`perfetto` can be loaded back by a trace processor instance from the same
+version, `arrow_tar` targets external tools such as pandas, Polars or pyarrow,
+and `sqlite` produces a database any SQLite tool can open. For how to choose
+between the formats and the exact contents of each, see
+[Export trace data](/docs/getting-started/command-line-analysis.md#export-trace-data)
+and the
+[Trace Processor reference](/docs/reference/trace-processor-cli.md#subcommand-export).
 
 ## Next Steps
 
@@ -1352,6 +1371,9 @@ you can:
   [Trace Processor](/docs/analysis/getting-started.md) to query your custom
   trace data. Your custom tracks and events will populate standard tables like
   `slice`, `track`, `counter`, etc.
+- **Get the data back out:** Export the parsed tables with the
+  [`export` subcommand](/docs/getting-started/command-line-analysis.md#export-trace-data)
+  (SQLite, Arrow, or a reloadable Perfetto archive).
 - **Handle large datasets:** If you are generating very large traces and want to
   avoid high memory usage, learn how to stream data directly to a file in the
   [Advanced Guide's section on streaming](/docs/reference/synthetic-track-event.md#handling-large-traces-with-streaming).

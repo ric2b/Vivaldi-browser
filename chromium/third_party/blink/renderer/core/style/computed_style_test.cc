@@ -36,6 +36,7 @@
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/style/clip_path_operation.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
+#include "third_party/blink/renderer/core/style/scoped_css_name.h"
 #include "third_party/blink/renderer/core/style/shape_clip_path_operation.h"
 #include "third_party/blink/renderer/core/style/shape_value.h"
 #include "third_party/blink/renderer/core/style/style_difference.h"
@@ -62,6 +63,9 @@ class ComputedStyleTest : public testing::Test {
   }
 
   Document& GetDocument() { return dummy_page_holder_->GetDocument(); }
+  Element* GetElementById(const StringView& id) {
+    return GetDocument().getElementById(AtomicString(id));
+  }
 
   const ComputedStyle* InitialComputedStyle() { return initial_style_; }
 
@@ -145,6 +149,45 @@ TEST_F(ComputedStyleTest, ClipPathEqual) {
   EXPECT_EQ(*builder1.TakeStyle(), *builder2.TakeStyle());
 }
 
+TEST_F(ComputedStyleTest, ScrollMarkerGroupDifference) {
+  auto create_style = [this](ScrollMarkerGroup::ScrollMarkerPosition position,
+                             ScrollMarkerGroup::ScrollMarkerMode mode) {
+    ComputedStyleBuilder builder = CreateComputedStyleBuilder();
+    builder.SetScrollMarkerGroup(
+        MakeGarbageCollected<ScrollMarkerGroup>(position, mode));
+    return builder.TakeStyle();
+  };
+
+  const ComputedStyle* initial = InitialComputedStyle();
+  const ComputedStyle* before_links =
+      create_style(ScrollMarkerGroup::ScrollMarkerPosition::kBefore,
+                   ScrollMarkerGroup::ScrollMarkerMode::kLinks);
+  const ComputedStyle* after_links =
+      create_style(ScrollMarkerGroup::ScrollMarkerPosition::kAfter,
+                   ScrollMarkerGroup::ScrollMarkerMode::kLinks);
+  const ComputedStyle* before_tabs =
+      create_style(ScrollMarkerGroup::ScrollMarkerPosition::kBefore,
+                   ScrollMarkerGroup::ScrollMarkerMode::kTabs);
+
+  // Adding or removing scroll-marker-group affects descendant ::scroll-markers.
+  EXPECT_EQ(ComputedStyle::Difference::kDescendantAffecting,
+            ComputedStyle::ComputeDifference(initial, before_links));
+  EXPECT_EQ(ComputedStyle::Difference::kDescendantAffecting,
+            ComputedStyle::ComputeDifference(before_links, initial));
+
+  // Switching between 'before' and 'after' changes which ::scroll-marker-group
+  // pseudo-element is generated.
+  EXPECT_EQ(ComputedStyle::Difference::kPseudoElementStyle,
+            ComputedStyle::ComputeDifference(before_links, after_links));
+  EXPECT_EQ(ComputedStyle::Difference::kPseudoElementStyle,
+            ComputedStyle::ComputeDifference(after_links, before_links));
+
+  // Changing only the mode keeps the same pseudo-element node, but still
+  // reattaches its layout tree.
+  EXPECT_EQ(ComputedStyle::Difference::kNonInherited,
+            ComputedStyle::ComputeDifference(before_links, before_tabs));
+}
+
 TEST_F(ComputedStyleTest, ForcesStackingContext) {
   ComputedStyleBuilder builder = CreateComputedStyleBuilder();
   builder.SetForcesStackingContext(true);
@@ -171,6 +214,76 @@ TEST_F(ComputedStyleTest, LayoutContainmentStackingContext) {
   style = builder.TakeStyle();
   // Containment doesn't change IsStackingContextWithoutContainment
   EXPECT_FALSE(style->IsStackingContextWithoutContainment());
+}
+
+TEST_F(ComputedStyleTest, ViewTransitionScopeUsedContainment) {
+  const ComputedStyle* initial_style = InitialComputedStyle();
+  EXPECT_EQ(initial_style->Contain(), kContainsNone);
+  EXPECT_FALSE(initial_style->ContainsLayout());
+  EXPECT_FALSE(initial_style->ContainsSize());
+  EXPECT_FALSE(initial_style->ContainsInlineSize());
+  EXPECT_FALSE(initial_style->ContainsBlockSize());
+  EXPECT_FALSE(initial_style->ContainsAnySize());
+  EXPECT_FALSE(initial_style->EffectiveContainIntrinsicWidth().HasAuto());
+  EXPECT_FALSE(initial_style->EffectiveContainIntrinsicHeight().HasAuto());
+  EXPECT_FALSE(initial_style->EffectiveContainIntrinsicInlineSize().HasAuto());
+  EXPECT_FALSE(initial_style->EffectiveContainIntrinsicBlockSize().HasAuto());
+
+  {
+    ComputedStyleBuilder builder(*initial_style);
+    builder.SetHasLayoutContainmentForViewTransitionScope(true);
+    const ComputedStyle* vt_style = builder.TakeStyle();
+
+    // Computed `Contain()` must remain unaffected (used style only).
+    EXPECT_EQ(vt_style->Contain(), kContainsNone);
+    // Effective containment and query functions must reflect layout
+    // containment.
+    EXPECT_TRUE(vt_style->ContainsLayout());
+    EXPECT_FALSE(vt_style->ContainsSize());
+    EXPECT_FALSE(vt_style->ContainsInlineSize());
+    EXPECT_FALSE(vt_style->ContainsBlockSize());
+    EXPECT_FALSE(vt_style->ContainsAnySize());
+    EXPECT_FALSE(vt_style->EffectiveContainIntrinsicWidth().HasAuto());
+    EXPECT_FALSE(vt_style->EffectiveContainIntrinsicHeight().HasAuto());
+  }
+
+  {
+    ComputedStyleBuilder builder(*initial_style);
+    builder.SetHasSizeContainmentForViewTransitionScope(true);
+    const ComputedStyle* vt_style = builder.TakeStyle();
+
+    // Computed `Contain()` must remain unaffected (used style only).
+    EXPECT_EQ(vt_style->Contain(), kContainsNone);
+    // Effective containment and query functions must reflect size containment.
+    EXPECT_FALSE(vt_style->ContainsLayout());
+    EXPECT_TRUE(vt_style->ContainsSize());
+    EXPECT_TRUE(vt_style->ContainsInlineSize());
+    EXPECT_TRUE(vt_style->ContainsBlockSize());
+    EXPECT_TRUE(vt_style->ContainsAnySize());
+    EXPECT_FALSE(vt_style->ContainIntrinsicWidth().HasAuto());
+    EXPECT_FALSE(vt_style->ContainIntrinsicHeight().HasAuto());
+    EXPECT_TRUE(vt_style->EffectiveContainIntrinsicWidth().HasAuto());
+    EXPECT_TRUE(vt_style->EffectiveContainIntrinsicHeight().HasAuto());
+    EXPECT_TRUE(vt_style->EffectiveContainIntrinsicInlineSize().HasAuto());
+    EXPECT_TRUE(vt_style->EffectiveContainIntrinsicBlockSize().HasAuto());
+  }
+
+  {
+    ComputedStyleBuilder builder(*initial_style);
+    builder.SetHasLayoutContainmentForViewTransitionScope(true);
+    builder.SetHasSizeContainmentForViewTransitionScope(true);
+    const ComputedStyle* vt_style = builder.TakeStyle();
+
+    // Both flags active simultaneously.
+    EXPECT_EQ(vt_style->Contain(), kContainsNone);
+    EXPECT_TRUE(vt_style->ContainsLayout());
+    EXPECT_TRUE(vt_style->ContainsSize());
+    EXPECT_TRUE(vt_style->ContainsInlineSize());
+    EXPECT_TRUE(vt_style->ContainsBlockSize());
+    EXPECT_TRUE(vt_style->ContainsAnySize());
+    EXPECT_TRUE(vt_style->EffectiveContainIntrinsicWidth().HasAuto());
+    EXPECT_TRUE(vt_style->EffectiveContainIntrinsicHeight().HasAuto());
+  }
 }
 
 TEST_F(ComputedStyleTest, IsStackingContextWithoutContainmentAfterClone) {
@@ -462,9 +575,11 @@ TEST_F(ComputedStyleTest, CursorList) {
       nullptr, nullptr, nullptr, nullptr, nullptr, cssvalue::kRepeating);
 
   auto* image_value = MakeGarbageCollected<StyleGeneratedImage>(
-      *gradient, StyleGeneratedImage::ContainerSizes());
+      *gradient, StyleGeneratedImage::ContainerSizes(),
+      StyleGeneratedImage::ViewportSize());
   auto* other_image_value = MakeGarbageCollected<StyleGeneratedImage>(
-      *gradient, StyleGeneratedImage::ContainerSizes());
+      *gradient, StyleGeneratedImage::ContainerSizes(),
+      StyleGeneratedImage::ViewportSize());
 
   EXPECT_TRUE(base::ValuesEquivalent(image_value, other_image_value));
 
@@ -852,7 +967,7 @@ TEST_F(ComputedStyleTest, CustomPropertiesInheritance_StyleRecalc) {
 
 TEST_F(ComputedStyleTest, ApplyColorSchemeLightOnDark) {
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   ColorSchemeHelper color_scheme_helper(document);
@@ -860,9 +975,9 @@ TEST_F(ComputedStyleTest, ApplyColorSchemeLightOnDark) {
       mojom::blink::PreferredColorScheme::kDark);
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   AtomicString property_name("color-scheme");
   CSSPropertyRef ref(&property_name, state.GetDocument());
@@ -892,7 +1007,7 @@ TEST_F(ComputedStyleTest, ApplyLightDarkColor) {
   using css_test_helpers::ParseDeclarationBlock;
 
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   ColorSchemeHelper color_scheme_helper(document);
@@ -900,9 +1015,9 @@ TEST_F(ComputedStyleTest, ApplyLightDarkColor) {
       mojom::blink::PreferredColorScheme::kDark);
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   CSSValueList* dark_value = CSSValueList::CreateSpaceSeparated();
   dark_value->Append(*CSSIdentifierValue::Create(CSSValueID::kDark));
@@ -944,7 +1059,7 @@ TEST_F(ComputedStyleTest, ApplyLightDarkBackgroundImage) {
   using css_test_helpers::ParseDeclarationBlock;
 
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   ColorSchemeHelper color_scheme_helper(document);
@@ -952,9 +1067,9 @@ TEST_F(ComputedStyleTest, ApplyLightDarkBackgroundImage) {
       mojom::blink::PreferredColorScheme::kDark);
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   auto* bgimage_declaration = ParseDeclarationBlock(
       "background-image:light-dark(none, url(dummy.png))", kUASheetMode);
@@ -972,7 +1087,7 @@ TEST_F(ComputedStyleTest, ApplyLightDarkBackgroundImage) {
   cascade1.Apply();
   EXPECT_TRUE(state.TakeStyle()->HasBackgroundImage());
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   StyleCascade cascade2(state);
   cascade2.MutableMatchResult().BeginAddingAuthorRulesForTreeScope(document);
@@ -991,14 +1106,14 @@ TEST_F(ComputedStyleTest, ApplyLightDarkBackgroundImage) {
 
 TEST_F(ComputedStyleTest, StrokeWidthZoomAndCalc) {
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
   state.StyleBuilder().SetEffectiveZoom(1.5);
 
   auto* calc_value = CSSMathFunctionValue::Create(
@@ -1256,10 +1371,7 @@ TEST_F(ComputedStyleTest, BorderWidthZoom) {
       AtomicString prop_name = longhand.GetCSSPropertyName().ToAtomicString();
       ASSERT_TRUE(computed_value) << prop_name;
       const CSSNumericLiteralValue* numeric_value = nullptr;
-      // With CSSGapDecorations, ColumnRuleWidth is a list of values. Thus,
-      // for this case we must get the first value before we attempt to cast.
-      if (RuntimeEnabledFeatures::CSSGapDecorationEnabled() &&
-          property == &GetCSSPropertyColumnRuleWidth()) {
+      if (property == &GetCSSPropertyColumnRuleWidth()) {
         auto* list = DynamicTo<CSSValueList>(computed_value);
         ASSERT_TRUE(list);
         ASSERT_EQ(list->length(), 1);
@@ -1340,10 +1452,7 @@ TEST_F(ComputedStyleTest, BorderWidthConversion) {
           false /* allow_visited_style */, CSSValuePhase::kComputedValue);
       ASSERT_NE(computed_value, nullptr);
       const CSSNumericLiteralValue* numeric_value = nullptr;
-      // With CSSGapDecorations, ColumnRuleWidth is a list of values. Thus,
-      // for this case we must get the first value before we attempt to cast.
-      if (RuntimeEnabledFeatures::CSSGapDecorationEnabled() &&
-          longhand == &GetCSSPropertyColumnRuleWidth()) {
+      if (longhand == &GetCSSPropertyColumnRuleWidth()) {
         auto* list = DynamicTo<CSSValueList>(computed_value);
         ASSERT_TRUE(list);
         ASSERT_EQ(list->length(), 1);
@@ -1466,6 +1575,8 @@ TEST_F(ComputedStyleTest,
 TEST_F(ComputedStyleTest, TextDecorationNotEqualRequiresRecomputeInkOverflow) {
   using css_test_helpers::ParseDeclarationBlock;
 
+  ScopedCSSTextDecorationInsetForTest text_decoration_inset(true);
+
   Document& document = GetDocument();
   document.body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
     <style>
@@ -1481,6 +1592,7 @@ TEST_F(ComputedStyleTest, TextDecorationNotEqualRequiresRecomputeInkOverflow) {
     <div id="thickness" style="text-decoration-thickness: 3px;"></div>
     <div id="offset" style="text-underline-offset: 4px;"></div>
     <div id="position" style="text-underline-position: left;"></div>
+    <div id="inset" style="text-decoration-inset: 6px;"></div>
   )HTML",
                                                    ASSERT_NO_EXCEPTION);
   document.View()->UpdateAllLifecyclePhasesForTest();
@@ -1497,6 +1609,8 @@ TEST_F(ComputedStyleTest, TextDecorationNotEqualRequiresRecomputeInkOverflow) {
       document.getElementById(AtomicString("offset"))->GetComputedStyle();
   const ComputedStyle* position =
       document.getElementById(AtomicString("position"))->GetComputedStyle();
+  const ComputedStyle* inset =
+      document.getElementById(AtomicString("inset"))->GetComputedStyle();
 
   // Change decoration style
   StyleDifference diff_decoration_style =
@@ -1522,6 +1636,11 @@ TEST_F(ComputedStyleTest, TextDecorationNotEqualRequiresRecomputeInkOverflow) {
   StyleDifference diff_underline_position =
       style->VisualInvalidationDiff(GetDocument(), *position);
   EXPECT_TRUE(diff_underline_position.needs_recompute_visual_overflow);
+
+  // Change text-decoration-inset
+  StyleDifference diff_inset =
+      style->VisualInvalidationDiff(GetDocument(), *inset);
+  EXPECT_TRUE(diff_inset.needs_recompute_visual_overflow);
 }
 
 // Verify that cloned ComputedStyle is independent from source, i.e.
@@ -1568,14 +1687,14 @@ TEST_F(ComputedStyleTest, ClonedStyleTransitionsAreIndependent) {
 
 TEST_F(ComputedStyleTest, ApplyInitialAnimationNameAndTransitionProperty) {
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
   EXPECT_FALSE(state.StyleBuilder().Animations());
   EXPECT_FALSE(state.StyleBuilder().Transitions());
 
@@ -1883,10 +2002,17 @@ TEST_F(ComputedStyleTest, ScrollTimelineNameNoDiff) {
   ComputedStyleBuilder builder1(*InitialComputedStyle());
   ComputedStyleBuilder builder2(*InitialComputedStyle());
 
+  HeapVector<Member<const ScopedCSSName>> names1;
+  names1.push_back(
+      MakeGarbageCollected<ScopedCSSName>(AtomicString("test"), nullptr));
+  HeapVector<Member<const ScopedCSSName>> names2;
+  names2.push_back(
+      MakeGarbageCollected<ScopedCSSName>(AtomicString("test"), nullptr));
+
   builder1.SetScrollTimelineName(
-      Vector<AtomicString>(1u, AtomicString("test")));
+      MakeGarbageCollected<ScopedCSSNameList>(std::move(names1)));
   builder2.SetScrollTimelineName(
-      Vector<AtomicString>(1u, AtomicString("test")));
+      MakeGarbageCollected<ScopedCSSNameList>(std::move(names2)));
 
   const ComputedStyle* style1 = builder1.TakeStyle();
   const ComputedStyle* style2 = builder2.TakeStyle();
@@ -1913,10 +2039,17 @@ TEST_F(ComputedStyleTest, ViewTimelineNameNoDiff) {
   ComputedStyleBuilder builder1(*InitialComputedStyle());
   ComputedStyleBuilder builder2(*InitialComputedStyle());
 
-  builder1.SetScrollTimelineName(
-      Vector<AtomicString>(1u, AtomicString("test")));
-  builder2.SetScrollTimelineName(
-      Vector<AtomicString>(1u, AtomicString("test")));
+  HeapVector<Member<const ScopedCSSName>> names1;
+  names1.push_back(
+      MakeGarbageCollected<ScopedCSSName>(AtomicString("test"), nullptr));
+  HeapVector<Member<const ScopedCSSName>> names2;
+  names2.push_back(
+      MakeGarbageCollected<ScopedCSSName>(AtomicString("test"), nullptr));
+
+  builder1.SetViewTimelineName(
+      MakeGarbageCollected<ScopedCSSNameList>(std::move(names1)));
+  builder2.SetViewTimelineName(
+      MakeGarbageCollected<ScopedCSSNameList>(std::move(names2)));
 
   const ComputedStyle* style1 = builder1.TakeStyle();
   const ComputedStyle* style2 = builder2.TakeStyle();
@@ -1959,15 +2092,9 @@ TEST_F(ComputedStyleTest, ContainerNameNoDiff) {
   ComputedStyleBuilder builder1(*InitialComputedStyle());
   ComputedStyleBuilder builder2(*InitialComputedStyle());
 
-  builder1.SetContainerName(MakeGarbageCollected<ScopedCSSNameList>(
-      HeapVector<Member<const ScopedCSSName>>(
-          1u, MakeGarbageCollected<ScopedCSSName>(AtomicString("test"),
-                                                  /* tree_scope */ nullptr))));
+  builder1.SetContainerName(Vector<AtomicString>({AtomicString("test")}));
   builder1.SetContainerType(kContainerTypeSize);
-  builder2.SetContainerName(MakeGarbageCollected<ScopedCSSNameList>(
-      HeapVector<Member<const ScopedCSSName>>(
-          1u, MakeGarbageCollected<ScopedCSSName>(AtomicString("test"),
-                                                  /* tree_scope */ nullptr))));
+  builder2.SetContainerName(Vector<AtomicString>({AtomicString("test")}));
   builder2.SetContainerType(kContainerTypeSize);
 
   const ComputedStyle* style1 = builder1.TakeStyle();
@@ -1979,14 +2106,14 @@ TEST_F(ComputedStyleTest, ContainerNameNoDiff) {
 
 TEST_F(ComputedStyleTest, BackgroundRepeat) {
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   auto* repeat_style_value = MakeGarbageCollected<CSSRepeatStyleValue>(
       CSSIdentifierValue::Create(CSSValueID::kRepeatX));
@@ -2006,14 +2133,14 @@ TEST_F(ComputedStyleTest, BackgroundRepeat) {
 
 TEST_F(ComputedStyleTest, MaskRepeat) {
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   auto* repeat_style_value = MakeGarbageCollected<CSSRepeatStyleValue>(
       CSSIdentifierValue::Create(CSSValueID::kRepeatY));
@@ -2033,14 +2160,14 @@ TEST_F(ComputedStyleTest, MaskRepeat) {
 
 TEST_F(ComputedStyleTest, MaskMode) {
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   auto* mode_style_value = CSSIdentifierValue::Create(CSSValueID::kAlpha);
 
@@ -2071,14 +2198,14 @@ TEST_F(ComputedStyleTest, DynamicRangeLimitMixStandardToConstrainedHigh) {
             "dynamic-range-limit-mix(standard 30%, constrained 70%)");
 
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   GetCSSPropertyDynamicRangeLimit().ApplyValue(
       state, *dynamic_range_limit_mix_value,
@@ -2107,14 +2234,14 @@ TEST_F(ComputedStyleTest, DynamicRangeLimitMixStandardToHigh) {
             "dynamic-range-limit-mix(standard 40%, no-limit 60%)");
 
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   GetCSSPropertyDynamicRangeLimit().ApplyValue(
       state, *dynamic_range_limit_mix_value,
@@ -2143,14 +2270,14 @@ TEST_F(ComputedStyleTest, DynamicRangeLimitMixConstrainedHighToHigh) {
             "dynamic-range-limit-mix(constrained 55%, no-limit 45%)");
 
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   GetCSSPropertyDynamicRangeLimit().ApplyValue(
       state, *dynamic_range_limit_mix_value,
@@ -2180,14 +2307,14 @@ TEST_F(ComputedStyleTest, DynamicRangeLimitMixAllThree) {
       "dynamic-range-limit-mix(standard 20%, constrained 60%, no-limit 20%)");
 
   Document& document = GetDocument();
-  const ComputedStyle* initial =
+  const ComputedStyle& initial =
       document.GetStyleResolver().InitialStyleForElement();
 
   StyleResolverState state(document, *document.documentElement(),
                            nullptr /* StyleRecalcContext */,
-                           StyleRequest(initial));
+                           StyleRequest(&initial));
 
-  state.CreateNewClonedStyle(*initial);
+  state.CreateNewClonedStyle(initial);
 
   GetCSSPropertyDynamicRangeLimit().ApplyValue(
       state, *dynamic_range_limit_mix_value,
@@ -2417,7 +2544,6 @@ TEST_F(ComputedStyleTest, CursorInheritance) {
 }
 
 TEST_F(ComputedStyleTest, HasGapRule) {
-  ScopedCSSGapDecorationForTest scoped_gap_decoration(true);
   Document& document = GetDocument();
   document.body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
     <style>
@@ -2628,6 +2754,47 @@ TEST_F(ComputedStyleTest, ResolvedCaretTextColorCurrentcolor) {
   std::optional<Color> resolved = style->ResolvedCaretTextColor();
   ASSERT_TRUE(resolved.has_value());
   EXPECT_EQ(*resolved, green);
+}
+
+TEST_F(ComputedStyleTest, MaxContentSizingInheritance) {
+  Document& document = GetDocument();
+  document.body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
+    <div id="parent" style="max-content-sizing: shrink-to-fit;">
+      <div id="child1">
+        <div id="grandchild1"></div>
+      </div>
+      <div id="child2" style="max-content-sizing: auto;">
+        <div id="grandchild2"></div>
+      </div>
+    </div>
+  )HTML");
+  document.View()->UpdateAllLifecyclePhasesForTest();
+
+  auto* parent = GetElementById("parent")->GetComputedStyle();
+  auto* child1 = GetElementById("child1")->GetComputedStyle();
+  auto* grandchild1 = GetElementById("grandchild1")->GetComputedStyle();
+  auto* child2 = GetElementById("child2")->GetComputedStyle();
+  auto* grandchild2 = GetElementById("grandchild2")->GetComputedStyle();
+  ASSERT_TRUE(parent);
+  ASSERT_TRUE(child1);
+  ASSERT_TRUE(grandchild1);
+  ASSERT_TRUE(child2);
+  ASSERT_TRUE(grandchild2);
+
+  EXPECT_EQ(parent->MaxContentSizing(), EMaxContentSizing::kShrinkToFit);
+  EXPECT_TRUE(parent->IsInShrinkToFitSubtree());
+
+  EXPECT_EQ(child1->MaxContentSizing(), EMaxContentSizing::kAuto);
+  EXPECT_TRUE(child1->IsInShrinkToFitSubtree());
+
+  EXPECT_EQ(grandchild1->MaxContentSizing(), EMaxContentSizing::kAuto);
+  EXPECT_TRUE(grandchild1->IsInShrinkToFitSubtree());
+
+  EXPECT_EQ(child2->MaxContentSizing(), EMaxContentSizing::kAuto);
+  EXPECT_FALSE(child2->IsInShrinkToFitSubtree());
+
+  EXPECT_EQ(grandchild2->MaxContentSizing(), EMaxContentSizing::kAuto);
+  EXPECT_FALSE(grandchild2->IsInShrinkToFitSubtree());
 }
 
 }  // namespace blink

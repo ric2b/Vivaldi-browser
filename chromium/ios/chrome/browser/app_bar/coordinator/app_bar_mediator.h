@@ -25,11 +25,13 @@ class GeminiBrowserAgent;
 @protocol GeminiCommands;
 class GeminiService;
 @class IncognitoState;
-@class LayoutState;
 @protocol LensOverlayCommands;
 @class LensOverlayStateNotifier;
 class PrefService;
+class ProfileIOS;
 @protocol SceneCommands;
+@class SceneLayoutState;
+@class SceneState;
 @protocol SettingsCommands;
 @protocol TabGridCommands;
 @class TabGridState;
@@ -41,10 +43,14 @@ class WebStateList;
 @protocol AppBarMediatorDelegate
 
 // Indicates to the delegate to show the account menu anchored to `anchorView`.
+// Assumes that sign-in is enabled and that there is a primary account.
 - (void)showAccountMenu:(UIView*)anchorView;
 
 // Indicates to the delegate to show the sign-in flow anchored to `anchorView`.
 - (void)showSignin:(UIView*)anchorView;
+
+// Notifies the delegate that the assistant button was tapped in Incognito mode.
+- (void)appBarMediatorDidTapAssistantInIncognito;
 
 @end
 
@@ -79,7 +85,10 @@ class WebStateList;
 @property(nonatomic, weak) id<LensOverlayCommands> lensOverlayHandler;
 
 // The layout state of the scene.
-@property(nonatomic, strong) LayoutState* layoutState;
+@property(nonatomic, weak) SceneLayoutState* layoutState;
+
+// The scene state used to gate UI updates until the scene UI is enabled.
+@property(nonatomic, weak) SceneState* sceneState;
 
 // The regular FullscreenCommands handler.
 @property(nonatomic, weak) id<FullscreenCommands> regularFullscreenHandler;
@@ -107,6 +116,7 @@ class WebStateList;
                regularActionFactory:(BrowserActionFactory*)regularActionFactory
              incognitoActionFactory:
                  (BrowserActionFactory*)incognitoActionFactory
+                            profile:(ProfileIOS*)profile
                         prefService:(PrefService*)prefService
                  templateURLService:(TemplateURLService*)templateURLService
               authenticationService:

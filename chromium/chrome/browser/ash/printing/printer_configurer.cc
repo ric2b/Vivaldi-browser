@@ -13,6 +13,7 @@
 
 #include "ash/constants/webui_url_constants.h"
 #include "base/check.h"
+#include "base/check_deref.h"
 #include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -20,19 +21,17 @@
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
-#include "base/memory/ref_counted.h"
+#include "base/memory/raw_ref.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_view_util.h"
-#include "chrome/browser/browser_process.h"
-#include "chrome/browser/browser_process_platform_part.h"
-#include "chrome/browser/component_updater/cros_component_installer_chromeos.h"
 #include "chromeos/ash/components/dbus/dlcservice/dlcservice_client.h"
 #include "chromeos/ash/components/dbus/printscanmgr/printscanmgr_client.h"
 #include "chromeos/dbus/common/dbus_library_error.h"
 #include "chromeos/printing/ppd_line_reader.h"
 #include "chromeos/printing/ppd_provider.h"
 #include "chromeos/printing/printer_configuration.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/device_event_log/device_event_log.h"
 #include "content/public/browser/browser_thread.h"
 #include "crypto/obsolete/md5.h"
@@ -139,11 +138,14 @@ bool AddHplipPluginPathToPpdContent(std::string_view path, std::string& ppd) {
 // debugd.  This class must be used on the UI thread.
 class PrinterConfigurerImpl : public PrinterConfigurer {
  public:
-  PrinterConfigurerImpl(scoped_refptr<PpdProvider> ppd_provider,
-                        DlcserviceClient* dlc_service_client)
-      : ppd_provider_(ppd_provider), dlc_service_client_(dlc_service_client) {
-    DCHECK(ppd_provider_);
-    DCHECK(dlc_service_client_);
+  PrinterConfigurerImpl(
+      const ApplicationLocaleStorage* application_locale_storage,
+      PpdProvider* ppd_provider,
+      DlcserviceClient* dlc_service_client)
+      : application_locale_storage_(CHECK_DEREF(application_locale_storage)),
+        ppd_provider_(CHECK_DEREF(ppd_provider)),
+        dlc_service_client_(dlc_service_client) {
+    CHECK(dlc_service_client_, base::NotFatalUntil::M160);
   }
 
   PrinterConfigurerImpl(const PrinterConfigurerImpl&) = delete;
@@ -153,9 +155,9 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
 
   void SetUpPrinterInCups(const Printer& printer,
                           PrinterSetupCallback callback) override {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-    DCHECK(!printer.id().empty());
-    DCHECK(printer.HasUri());
+    CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
+    CHECK(!printer.id().empty(), base::NotFatalUntil::M160);
+    CHECK(printer.HasUri(), base::NotFatalUntil::M160);
     PRINTER_LOG(USER) << printer.id() << ": Printer setup requested for "
                       << printer.make_and_model();
     ppd_filename_.clear();
@@ -183,7 +185,7 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
     printscanmgr::CupsAddAutoConfiguredPrinterRequest request;
     request.set_name(printer.id());
     request.set_uri(printer.uri().GetNormalized(/*always_print_port=*/true));
-    request.set_language(g_browser_process->GetApplicationLocale());
+    request.set_language(application_locale_storage_->Get());
     PrintscanmgrClient::Get()->CupsAddAutoConfiguredPrinter(
         std::move(request),
         base::BindOnce(&PrinterConfigurerImpl::OnAddedPrinter<
@@ -201,7 +203,7 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
                       std::optional<T> response) {
     // It's expected that the printscanmgr daemon posts callbacks on the UI
     // thread.
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
 
     if (!response) {
       PRINTER_LOG(ERROR) << printer.id() << ": Null response to OnAddedPrinter";
@@ -224,7 +226,7 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
     request.set_name(printer.id());
     request.set_uri(printer.uri().GetNormalized(/*always_print_port=*/true));
     request.set_ppd_contents(ppd_contents);
-    request.set_language(g_browser_process->GetApplicationLocale());
+    request.set_language(application_locale_storage_->Get());
     PrintscanmgrClient::Get()->CupsAddManuallyConfiguredPrinter(
         std::move(request),
         base::BindOnce(
@@ -239,7 +241,7 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
                       PpdProvider::CallbackResultCode result,
                       const std::string& ppd_contents,
                       const std::string& ppd_filename) {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
 
     ppd_filename_ = ppd_filename;
 
@@ -247,7 +249,7 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
                        << PpdProvider::CallbackResultCodeName(result);
     switch (result) {
       case PpdProvider::SUCCESS:
-        DCHECK(!ppd_contents.empty());
+        CHECK(!ppd_contents.empty(), base::NotFatalUntil::M160);
         {
           PRINTER_LOG(DEBUG)
               << printer.id() << " PPD filename: " << ppd_filename;
@@ -297,7 +299,7 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
                           PrinterSetupCallback cb,
                           PpdProvider::CallbackResultCode result,
                           const std::string& license_name) {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
     PRINTER_LOG(EVENT) << printer.id() << ": License resolution Result: "
                        << PpdProvider::CallbackResultCodeName(result);
     switch (result) {
@@ -338,7 +340,7 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
       const Printer& printer,
       PrinterSetupCallback cb,
       const DlcserviceClient::InstallResult& result) {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M160);
 
     if (result.root_path.empty()) {
       // Empty path of the plugin location means failure.
@@ -353,7 +355,8 @@ class PrinterConfigurerImpl : public PrinterConfigurer {
 
   std::string GetLastPpdBasename() const override { return ppd_filename_; }
 
-  scoped_refptr<PpdProvider> ppd_provider_;
+  const raw_ref<const ApplicationLocaleStorage> application_locale_storage_;
+  const raw_ref<PpdProvider> ppd_provider_;
   raw_ptr<DlcserviceClient> dlc_service_client_;
   std::string ppd_filename_;
   base::WeakPtrFactory<PrinterConfigurerImpl> weak_factory_{this};
@@ -381,10 +384,11 @@ void PrinterConfigurer::RecordUsbPrinterSetupSource(
 
 // static
 std::unique_ptr<PrinterConfigurer> PrinterConfigurer::Create(
-    scoped_refptr<PpdProvider> ppd_provider,
+    const ApplicationLocaleStorage* application_locale_storage,
+    PpdProvider* ppd_provider,
     DlcserviceClient* dlc_service_client) {
-  return std::make_unique<PrinterConfigurerImpl>(ppd_provider,
-                                                 dlc_service_client);
+  return std::make_unique<PrinterConfigurerImpl>(
+      application_locale_storage, ppd_provider, dlc_service_client);
 }
 
 // static

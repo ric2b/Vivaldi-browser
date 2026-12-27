@@ -32,7 +32,7 @@ import linkStyles from './link.css.js';
 export class Link extends HTMLElement {
   readonly #shadow = this.attachShadow({mode: 'open'});
 
-  static readonly observedAttributes = ['href', 'jslogcontext'];
+  static readonly observedAttributes: string[] = ['href', 'jslogcontext'];
 
   connectedCallback(): void {
     if (!this.hasAttribute('tabindex')) {
@@ -129,9 +129,16 @@ export class Link extends HTMLElement {
   };
 
   #onKeyDown = (event: KeyboardEvent): void => {
-    if (Platform.KeyboardUtilities.isEnterOrSpaceKey(event)) {
-      this.#handleOpeningLink(event);
+    if (!Platform.KeyboardUtilities.isEnterOrSpaceKey(event)) {
+      return;
     }
+    if (this.href) {
+      this.#handleOpeningLink(event);
+      return;
+    }
+
+    event.consume(true);
+    this.click();
   };
 
   #render(): void {

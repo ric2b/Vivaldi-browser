@@ -33,10 +33,12 @@
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_security_policy.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/page_navigator.h"
 #include "content/public/browser/permission_result.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
@@ -92,7 +94,13 @@
 #include "url/url_constants.h"
 
 #include "app/vivaldi_apptools.h"
+// Vivaldi VAB-12623: pulls in the desktop-only browser.h. The finder free
+// functions are unused here (Browser lookups go through
+// VivaldiBrowserComponentWrapper, which forward-declares Browser); the few
+// Browser dereferences below are Android-guarded.
+#if !BUILDFLAG(IS_ANDROID)
 #include "browser/vivaldi_browser_finder.h"
+#endif
 #include "chrome/browser/browser_about_handler.h"
 #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
 #include "chrome/browser/devtools/devtools_window.h"
@@ -101,11 +109,20 @@
 #include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
 #include "chrome/browser/tab_contents/tab_util.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+// Vivaldi VAB-12623: browser_window.h pulls in the desktop-only browser.h and
+// BrowserWindow is unused in this file.
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/browser_window.h"
+#endif
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tab_dialogs.h"
+// Vivaldi VAB-12623: tab_strip_model.h is desktop-only; the TabStripModel type
+// is not used in this file (AddGuestToTabStripModel is a method name only).
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#endif
 #include "chrome/browser/ui/tabs/tab_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/ext_data/tab_ext_data.h"
@@ -118,7 +135,11 @@
 #include "content/browser/storage_partition_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/browser/web_contents/web_contents_view.h"
+// Vivaldi VAB-12623: unused here and its generated schema
+// (extensions/schema/extension_action_utils.h) is not built for Android.
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/api/extension_action_utils/extension_action_utils_api.h"
+#endif
 #include "extensions/api/web_view_private/vivaldi_web_view_constants.h"
 #include "extensions/browser/guest_view/mime_handler_view/mime_handler_view_guest.h"
 #include "extensions/common/manifest_handlers/incognito_info.h"
@@ -314,6 +335,13 @@ static base::LazyInstance<WebViewKeyToIDMap>::DestructorAtExit
 WebViewGuest::NewWindowInfo::NewWindowInfo(const GURL& url,
                                            const std::string& name)
     : name(name), url(url) {}
+
+WebViewGuest::NewWindowInfo::NewWindowInfo(const content::OpenURLParams& params,
+                                           const std::string& name)
+    : name(name),
+      url(params.url),
+      referrer(params.referrer),
+      open_url_params(params) {}
 
 WebViewGuest::NewWindowInfo::NewWindowInfo(const WebViewGuest::NewWindowInfo&) =
     default;
@@ -648,7 +676,9 @@ void WebViewGuest::DidInitialize(const base::DictValue& create_params) {
   }
   web_view_permission_helper_ = std::make_unique<WebViewPermissionHelper>(this);
 
-#ifdef VIVALDI_BUILD
+// Vivaldi VAB-12623: web_modal (WebContentsModalDialogManager) is a desktop-only
+// component, not linked on Android.
+#if defined(VIVALDI_BUILD) && !BUILDFLAG(IS_ANDROID)
   web_modal::WebContentsModalDialogManager::CreateForWebContents(
       web_contents());
   if (IsVivaldiRunning() &&
@@ -658,10 +688,10 @@ void WebViewGuest::DidInitialize(const base::DictValue& create_params) {
     web_modal::WebContentsModalDialogManager* owner_manager =
         web_modal::WebContentsModalDialogManager::FromWebContents(
             owner_web_contents());
-    if (owner_manager) {
-      DCHECK(owner_manager->delegate());
+    auto* owner_delegate = owner_manager ? owner_manager->delegate() : nullptr;
+    if (owner_delegate) {
       web_modal::WebContentsModalDialogManager::FromWebContents(web_contents())
-          ->SetDelegate(owner_manager->delegate());
+          ->SetDelegate(owner_delegate);
     }
   }
 #endif
@@ -698,8 +728,17 @@ void WebViewGuest::MaybeRecreateGuestContents(
         "obtained from window.open will be invalidated.");
   }
 
+  content::Referrer referrer;
+  if (WebViewGuest* opener_guest = GetOpener()) {
+    auto it = opener_guest->pending_new_windows_.find(this);
+    if (it != opener_guest->pending_new_windows_.end()) {
+      referrer = it->second.referrer;
+    }
+  }
+
+  content::RenderFrameHost* opener = nullptr;
   if (base::FeatureList::IsEnabled(features::kGuestViewMPArch)) {
-    content::RenderFrameHost* opener = GetGuestPageHolder().GetOpener();
+    opener = GetGuestPageHolder().GetOpener();
     ClearOwnedGuestPage();
     UpdateWebContentsForNewOwner(outer_contents_frame->GetParent());
 
@@ -711,6 +750,8 @@ void WebViewGuest::MaybeRecreateGuestContents(
     InitWithGuestPageHolder(create_params, guest_page_holder.get());
     TakeGuestPageOwnership(std::move(guest_page_holder));
   } else {
+    opener =
+        content::RenderFrameHost::FromID(web_contents_create_params.opener_id);
     ClearOwnedGuestContents();
     UpdateWebContentsForNewOwner(outer_contents_frame->GetParent());
 
@@ -726,12 +767,30 @@ void WebViewGuest::MaybeRecreateGuestContents(
   // We'll need to trigger the intended navigation in the new guest contents,
   // but we need to wait until later in the attachment process, after the state
   // related to the WebRequest API is set up.
-  recreate_initial_nav_ = base::BindOnce(
-      &WebViewGuest::LoadURLWithParams, weak_ptr_factory_.GetWeakPtr(),
-      web_contents_create_params.initial_popup_url, content::Referrer(),
-      ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
-      base::OnceCallback<void(content::NavigationHandle&)>(),
-      /*force_navigation=*/true, /*params=*/std::nullopt);
+  content::NavigationController::LoadURLParams load_url_params(
+      web_contents_create_params.initial_popup_url);
+  load_url_params.referrer = referrer;
+  if (opener) {
+    load_url_params.initiator_origin = opener->GetLastCommittedOrigin();
+    load_url_params.initiator_process_id = opener->GetProcess()->GetID();
+    load_url_params.initiator_frame_token = opener->GetFrameToken();
+    load_url_params.initiator_navigation_state =
+        opener->GetCurrentInitiatorNavigationState();
+    if (!web_contents_create_params.opener_suppressed) {
+      load_url_params.source_site_instance = opener->GetSiteInstance();
+    }
+    load_url_params.transition_type = ui::PAGE_TRANSITION_LINK;
+    load_url_params.is_renderer_initiated = true;
+    load_url_params.was_opener_suppressed =
+        web_contents_create_params.opener_suppressed;
+  } else {
+    load_url_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  }
+  recreate_initial_nav_ =
+      base::BindOnce(&WebViewGuest::LoadURLWithParams,
+                     weak_ptr_factory_.GetWeakPtr(), std::move(load_url_params),
+                     base::OnceCallback<void(content::NavigationHandle&)>(),
+                     /*force_navigation=*/true, /*params=*/std::nullopt /* Vivaldi */);
 }
 
 void WebViewGuest::ClearCodeCache(base::Time remove_since,
@@ -991,7 +1050,7 @@ content::GuestPageHolder* WebViewGuest::GuestCreateNewWindow(
       WebViewGuest::Type, owner_rfh(), site_instance, create_params,
       base::BindOnce(&WebViewGuest::NewGuestWebViewCallback,
                      weak_ptr_factory_.GetWeakPtr(), disposition, url,
-                     main_frame_name));
+                     main_frame_name, std::nullopt));
   WebViewGuest* guest =
       static_cast<WebViewGuest*>(guest_manager->GetGuestByInstanceIDSafely(
           guest_instance_id,
@@ -1093,7 +1152,7 @@ void WebViewGuest::CreateNewGuestWebViewWindow(
       WebViewGuest::Type, embedder_rfh(), nullptr, create_params,
       base::BindOnce(&WebViewGuest::NewGuestWebViewCallback,
                      weak_ptr_factory_.GetWeakPtr(), params.disposition,
-                     params.url, std::string()));
+                     params.url, std::string(), params));
   WebViewGuest* guest =
       static_cast<WebViewGuest*>(guest_manager->GetGuestByInstanceIDSafely(
           guest_instance_id,
@@ -1112,14 +1171,16 @@ void WebViewGuest::NewGuestWebViewCallback(
     WindowOpenDisposition disposition,
     const GURL& url,
     const std::string& frame_name,
+    std::optional<content::OpenURLParams> open_url_params,
     std::unique_ptr<GuestViewBase> guest) {
   auto* raw_new_guest = static_cast<WebViewGuest*>(guest.release());
   std::unique_ptr<WebViewGuest> new_guest = base::WrapUnique(raw_new_guest);
 
   raw_new_guest->SetOpener(this);
 
-  pending_new_windows_.insert(
-      std::make_pair(raw_new_guest, NewWindowInfo(url, frame_name)));
+  NewWindowInfo info(url, frame_name);
+  info.open_url_params = std::move(open_url_params);
+  pending_new_windows_.insert(std::make_pair(raw_new_guest, std::move(info)));
 
   // NOTE(andre@vivaldi.com): If we open a new window from an incognito window,
   // this new window should be the same type.
@@ -1855,14 +1916,22 @@ std::optional<content::PermissionResult> WebViewGuest::OverridePermissionResult(
     return result;
   }
 
+  blink::PermissionType permission_type;
+  if (!permissions::PermissionUtil::GetPermissionType(type, &permission_type)) {
+    return std::nullopt;
+  }
+
+  if (permission_type == blink::PermissionType::GEOLOCATION) {
+    return content::PermissionResult(
+        content::PermissionStatus::ASK,
+        content::PermissionStatusSource::UNSPECIFIED);
+  }
+
   if (IsOwnedByControlledFrameEmbedder()) {
     // Permission of content within a Controlled Frame is isolated.
     // Therefore, Controlled Frame decides what the immediate permission result
     // is.
-    const blink::PermissionType permission_type =
-        permissions::PermissionUtil::ContentSettingsTypeToPermissionType(type);
-    if (permission_type == blink::PermissionType::GEOLOCATION ||
-        permission_type == blink::PermissionType::AUDIO_CAPTURE ||
+    if (permission_type == blink::PermissionType::AUDIO_CAPTURE ||
         permission_type == blink::PermissionType::VIDEO_CAPTURE ||
         permission_type == blink::PermissionType::CLIPBOARD_READ_WRITE ||
         permission_type == blink::PermissionType::CLIPBOARD_SANITIZED_WRITE) {
@@ -1899,6 +1968,9 @@ void WebViewGuest::NavigateGuest(
   }
 
   GURL url = ResolveURL(src);
+  content::NavigationController::LoadURLParams load_url_params(url);
+  load_url_params.referrer = content::Referrer();
+  load_url_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
 
   // If the webview was showing an Vivaldi url and we are navigating away, we
   // need to recompute settings to enable everything that is disabled for
@@ -1917,13 +1989,13 @@ void WebViewGuest::NavigateGuest(
   // content scripts will be ready.
   if (force_navigation) {
     SignalWhenReady(base::BindOnce(
-        &WebViewGuest::LoadURLWithParams, weak_ptr_factory_.GetWeakPtr(), url,
-        content::Referrer(),  transition_type,
-        std::move(navigation_handle_callback), force_navigation, std::move(params)));
+        &WebViewGuest::LoadURLWithParams, weak_ptr_factory_.GetWeakPtr(),
+        std::move(load_url_params), std::move(navigation_handle_callback),
+        force_navigation, std::move(params) /* Vivaldi */));
     return;
   }
-  LoadURLWithParams(url, content::Referrer(),  transition_type,
-                    std::move(navigation_handle_callback), force_navigation, std::move(params));
+  LoadURLWithParams(std::move(load_url_params),
+                    std::move(navigation_handle_callback), force_navigation, std::move(params) /* Vivaldi */);
 }
 
 bool WebViewGuest::HandleKeyboardShortcuts(
@@ -2039,11 +2111,18 @@ void WebViewGuest::ApplyAttributes(const base::DictValue& params) {
       const NewWindowInfo& new_window_info = it->second;
       if (!new_window_info.did_start_navigating_away_from_initial_url &&
           (new_window_info.url_changed_via_open_url || !HasOpener())) {
-        NavigateGuest(new_window_info.url.spec(),
-                      /*navigation_handle_callback=*/{},
-                      false /* force_navigation */,
-                      ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
-                      new_window_info.params);
+        if (new_window_info.open_url_params) {
+          LoadURLWithParams(content::NavigationController::LoadURLParams(
+                                *new_window_info.open_url_params),
+                            /*navigation_handle_callback=*/{},
+                            /*force_navigation=*/false);
+        } else {
+          NavigateGuest(new_window_info.url.spec(),
+                        /*navigation_handle_callback=*/{},
+                        false /* force_navigation */,
+                      ui::PAGE_TRANSITION_AUTO_TOPLEVEL, // Vivaldi
+                      new_window_info.params); // Vivaldi
+        }
       }
 
       // Once a new guest is attached to the DOM of the embedder page, then the
@@ -2227,7 +2306,7 @@ content::WebContents* WebViewGuest::AddNewContents(
     }
 
     if (parent_follower_id.has_value()) {
-      Browser* browser =
+      BrowserWindowInterface* browser =
           VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
               source);
       content::WebContents* web_content =
@@ -2243,8 +2322,11 @@ content::WebContents* WebViewGuest::AddNewContents(
     }
   }
 
+  // Vivaldi VAB-12623: dereferences the desktop-only Browser; there is no such
+  // window to resume/add contents into on Android.
+#if !BUILDFLAG(IS_ANDROID)
   if (disposition == WindowOpenDisposition::NEW_PICTURE_IN_PICTURE) {
-    Browser* browser =
+    BrowserWindowInterface* browser =
         VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
             source);
     if (browser) {
@@ -2252,7 +2334,9 @@ content::WebContents* WebViewGuest::AddNewContents(
           static_cast<content::WebContentsImpl*>(new_contents.get());
 
       webcontensimpl->SetResumePending(true);
-      if (browser->ShouldResumeRequestsForCreatedWindow()) {
+      if (VivaldiBrowserComponentWrapper::GetInstance()
+              ->GetBrowserWebContentsDelegate(browser)
+              ->ShouldResumeRequestsForCreatedWindow()) {
         webcontensimpl->ResumeLoadingCreatedWebContents();
       }
 
@@ -2262,6 +2346,7 @@ content::WebContents* WebViewGuest::AddNewContents(
                                   user_gesture, was_blocked);
     }
   }
+#endif  // !BUILDFLAG(IS_ANDROID)
   // End Vivaldi
 
   if (was_blocked) {
@@ -2327,10 +2412,10 @@ WebContents* WebViewGuest::OpenURLFromTab(
       const NewWindowInfo& info = it->second;
       // TODO(https://crbug.com/40275094): Consider plumbing
       // `navigation_handle_callback`.
-      NewWindowInfo new_window_info(params.url, info.name);
+      NewWindowInfo new_window_info(params, info.name);
       new_window_info.url_changed_via_open_url =
           new_window_info.url != info.url;
-      it->second = new_window_info;
+      it->second = std::move(new_window_info);
 
       if (IsVivaldiRunning() && !new_window_info.url_changed_via_open_url) {
         // NOTE(andre@vivaldi.com) : We need to navigate new windows opened via
@@ -2344,6 +2429,21 @@ WebContents* WebViewGuest::OpenURLFromTab(
   if (IsVivaldiRunning()) {
     return VivaldiBrowserComponentWrapper::GetInstance()
         ->WebViewGuestOpenUrlFromTab(web_contents(), source, params);
+  } // End Vivaldi
+
+  // This code path is taken if RenderFrameImpl::DecidePolicyForNavigation
+  // decides that a fork should happen. At the time of writing this comment,
+  // the only way a well behaving guest could hit this code path is if it
+  // navigates to the New Tab page URL of the default search engine (see
+  // search::GetNewTabPageURL). Validity checks are performed inside
+  // LoadURLWithParams such that if the guest attempts to navigate to a URL that
+  // it is not allowed to navigate to, a 'loadabort' event will fire in the
+  // embedder, and the guest will be navigated to about:blank.
+  if (params.disposition == WindowOpenDisposition::CURRENT_TAB) {
+    LoadURLWithParams(content::NavigationController::LoadURLParams(params),
+                      std::move(navigation_handle_callback),
+                      true /* force_navigation */);
+    return web_contents();
   }
 
   // Allow delegate to determine whether to redirect to owner_web_contents.
@@ -2388,6 +2488,30 @@ void WebViewGuest::WebContentsCreated(WebContents* source_contents,
     ->GetBrowserPluginGuest();
 }
 
+void WebViewGuest::DidOpenRequestedURL(
+    WebContents* new_contents,
+    content::RenderFrameHost* source_render_frame_host,
+    const GURL& url,
+    const content::Referrer& referrer,
+    WindowOpenDisposition disposition,
+    ui::PageTransition transition,
+    bool started_from_context_menu,
+    bool renderer_initiated) {
+  // TODO(crbug.com/40202416): Handle referrers for MPArch when recreating
+  // the initial nav in MaybeRecreateGuestContents.
+  if (base::FeatureList::IsEnabled(features::kGuestViewMPArch)) {
+    return;
+  }
+  auto* guest = WebViewGuest::FromWebContents(new_contents);
+  if (!guest) {
+    return;
+  }
+  auto it = pending_new_windows_.find(guest);
+  if (it != pending_new_windows_.end()) {
+    it->second.referrer = referrer;
+  }
+}
+
 void WebViewGuest::EnterFullscreenModeForTab(
     content::RenderFrameHost* requesting_frame,
     const blink::mojom::FullscreenOptions& options) {
@@ -2410,16 +2534,12 @@ void WebViewGuest::EnterFullscreenModeForTab(
       base::BindOnce(&WebViewGuest::OnFullscreenPermissionDecided,
                      weak_ptr_factory_.GetWeakPtr()));
 #endif
-
-  // Vivaldi
-  ToggleFullscreenModeForTab(web_contents(), true);
 }
 
 void WebViewGuest::ExitFullscreenModeForTab(WebContents* web_contents) {
   CHECK(!base::FeatureList::IsEnabled(features::kGuestViewMPArch));
 
   SetFullscreenState(false);
-  ToggleFullscreenModeForTab(web_contents, false);
 }
 
 bool WebViewGuest::IsFullscreenForTabOrPending(
@@ -2452,20 +2572,20 @@ void WebViewGuest::RequestPointerLock(WebContents* web_contents,
 }
 
 void WebViewGuest::LoadURLWithParams(
-    const GURL& url,
-    const content::Referrer& referrer,
-    ui::PageTransition transition_type,
+    content::NavigationController::LoadURLParams load_url_params,
     base::OnceCallback<void(content::NavigationHandle&)>
         navigation_handle_callback,
     bool force_navigation,
     std::optional<content::OpenURLParams> params) { // Vivaldi
   if (!attached() && base::FeatureList::IsEnabled(features::kGuestViewMPArch)) {
     pending_first_navigation_ =
-        base::BindOnce(&WebViewGuest::LoadURLWithParams, GetWeakPtr(), url,
-                       referrer, transition_type,
+        base::BindOnce(&WebViewGuest::LoadURLWithParams, GetWeakPtr(),
+                       std::move(load_url_params),
                        std::move(navigation_handle_callback), force_navigation, std::move(params) /* Vivaldi */);
     return;
   }
+
+  const GURL url = load_url_params.url;
 
   if (!url.is_valid()) {
     LoadAbort(true /* is_top_level */, url, net::ERR_INVALID_URL);
@@ -2516,7 +2636,7 @@ void WebViewGuest::LoadURLWithParams(
     // it when changing themes in devtools.
     if (url.SchemeIs(content::kChromeDevToolsScheme)) {
       scheme_is_blocked = false;
-    } else if (PageTransitionCoreTypeIs(transition_type,
+    } else if (PageTransitionCoreTypeIs(load_url_params.transition_type,
                                         ui::PAGE_TRANSITION_TYPED)) {
       // Possibly external handler entered in the address field,
       // which is handled later in the load process.
@@ -2547,17 +2667,29 @@ void WebViewGuest::LoadURLWithParams(
   GURL validated_url(url);
   VivaldiSanitizeUrl(validated_url);
 
-  // If the embedder is Vivaldi do not filter the url, we want to open all urls.
-  if (!IsVivaldiApp(owner_host()))
-  GetGuestMainFrame()->GetProcess()->FilterURL(false, &validated_url);
   // As guests do not swap processes on navigation, only navigations to
   // normal web URLs are supported.  No protocol handlers are installed for
   // other schemes (e.g., WebUI or extensions), and no permissions or bindings
   // can be granted to the guest process.
-  content::NavigationController::LoadURLParams load_url_params(validated_url);
-  load_url_params.referrer = referrer;
-  load_url_params.transition_type = transition_type;
-  load_url_params.extra_headers = std::string();
+  // If the embedder is Vivaldi do not filter the url, we want to open all urls.
+  if (!IsVivaldiApp(owner_host())) {
+  if (GetGuestMainFrame()->GetProcess()->FilterURL(false, &validated_url) ==
+      content::RenderProcessHost::FilterURLResult::kBlocked) {
+    // If blocked, we mostly don't preserve the navigation params when
+    // navigating to the block URL.
+    content::NavigationController::LoadURLParams blocked_params(validated_url);
+    blocked_params.referrer = load_url_params.referrer;
+    blocked_params.transition_type = load_url_params.transition_type;
+    load_url_params = std::move(blocked_params);
+  } else {
+    load_url_params.url = validated_url;
+    // TODO(mcnee): Before we propagated the full navigation params, we only
+    // considered main frame navigations here. We clear the FTN id to preserve
+    // this behaviour. Should we handle subframes here? Could such a navigation
+    // reach here?
+    load_url_params.frame_tree_node_id = content::FrameTreeNodeId();
+  }
+  } // End Vivaldi
   if (is_overriding_user_agent_) {
     load_url_params.override_user_agent =
         content::NavigationController::UA_OVERRIDE_TRUE;
@@ -2607,14 +2739,16 @@ void WebViewGuest::RequestNewWindowPermission(
       // We need to find the browser window id, and since it is only opening via
       // user gestures we can trust the last active browser.
 
-      Browser* browser =
+      // Vivaldi VAB-12623: session id comes from the desktop-only Browser.
+#if !BUILDFLAG(IS_ANDROID)
+      BrowserWindowInterface* browser =
           VivaldiBrowserComponentWrapper::GetInstance()->FindBrowserWithTab(
               web_contents());
       if (browser) {
         int foreground =
             (disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB) ? 0 : 1;
-        std::string user_input =
-            base::StringPrintf("%d:%d", browser->session_id().id(), foreground);
+        std::string user_input = base::StringPrintf(
+            "%d:%d", browser->GetSessionID().id(), foreground);
         OnWebViewNewWindowResponse(new_guest->guest_instance_id(), true,
                                    user_input.c_str());
         GuestViewManager::FromBrowserContext(browser_context())
@@ -2622,6 +2756,11 @@ void WebViewGuest::RequestNewWindowPermission(
 
         return;
       }
+#else
+      // No desktop Browser window on Android; match the non-Vivaldi path below
+      // and bail on an unknown pending window instead of falling through.
+      return;
+#endif  // !BUILDFLAG(IS_ANDROID)
     }
   } else { // Vivaldi
   if (it == pending_new_windows_.end()) {
@@ -2692,6 +2831,9 @@ GURL WebViewGuest::ResolveURL(const std::string& src) {
   return default_url.Resolve(src);
 }
 
+// Vivaldi VAB-12623: VivaldiHandleNewWindowSetPermission is defined in
+// vivaldi_web_view_guest.cpp (built into browser_sources); no stub here.
+
 void WebViewGuest::OnWebViewNewWindowResponse(int new_window_instance_id,
                                               bool allow,
                                               const std::string& user_input) {
@@ -2753,6 +2895,9 @@ void WebViewGuest::SetFullscreenState(bool is_fullscreen) {
 
   bool was_fullscreen = is_guest_fullscreen_;
   is_guest_fullscreen_ = is_fullscreen;
+  // Vivaldi: VB-125832 - notify the UI exactly once per committed change;
+  // the is_guest_fullscreen_ guard above filters redundant calls.
+  ToggleFullscreenModeForTab(web_contents(), is_fullscreen);
   // If the embedder entered fullscreen because of us, it should exit fullscreen
   // when we exit fullscreen.
   if (was_fullscreen && GuestMadeEmbedderFullscreen()) {
@@ -2772,6 +2917,12 @@ bool WebViewGuest::HasOpener() {
     return GetGuestPageHolder().GetOpener();
   }
   return web_contents()->HasOpener();
+}
+
+const std::optional<content::OpenURLParams>&
+WebViewGuest::GetPendingWindowOpenURLParamsForTesting() const {
+  CHECK_EQ(pending_new_windows_.size(), 1u);
+  return pending_new_windows_.begin()->second.open_url_params;
 }
 
 // Vivaldi

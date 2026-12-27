@@ -5,7 +5,9 @@
 #include "chrome/browser/enterprise/data_controls/chrome_rules_service.h"
 
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile_manager.h"
@@ -70,7 +72,7 @@ class DataControlsRulesServiceTest : public testing::Test {
   const GURL google_url() const { return GURL("https://google.com"); }
 
   content::ClipboardEndpoint google_url_endpoint() {
-    return content::ClipboardEndpoint(
+    return content::ClipboardEndpoint::ForFrame(
         ui::DataTransferEndpoint(google_url()),
         base::BindLambdaForTesting([this]() -> content::BrowserContext* {
           return static_cast<content::BrowserContext*>(profile());
@@ -79,11 +81,11 @@ class DataControlsRulesServiceTest : public testing::Test {
   }
 
   content::ClipboardEndpoint empty_endpoint() const {
-    return content::ClipboardEndpoint(std::nullopt);
+    return content::ClipboardEndpoint::ForOutsideChrome(std::nullopt);
   }
 
   content::ClipboardEndpoint incognito_endpoint() {
-    return content::ClipboardEndpoint(
+    return content::ClipboardEndpoint::ForFrame(
         ui::DataTransferEndpoint(GURL("http://foo.com")),
         base::BindLambdaForTesting([this]() -> content::BrowserContext* {
           return static_cast<content::BrowserContext*>(incognito_profile());
@@ -92,12 +94,31 @@ class DataControlsRulesServiceTest : public testing::Test {
   }
 
   content::ClipboardEndpoint other_profile_endpoint() {
-    return content::ClipboardEndpoint(
+    return content::ClipboardEndpoint::ForFrame(
         ui::DataTransferEndpoint(google_url()),
         base::BindLambdaForTesting([this]() -> content::BrowserContext* {
           return static_cast<content::BrowserContext*>(other_profile());
         }),
         *other_profile_web_contents()->GetPrimaryMainFrame());
+  }
+
+  enterprise_data_protection::BasicPasteSource cached_google_url_source() {
+    return enterprise_data_protection::CacheBasicPasteSource(
+        google_url_endpoint());
+  }
+
+  enterprise_data_protection::BasicPasteSource cached_empty_source() const {
+    return enterprise_data_protection::CacheBasicPasteSource(empty_endpoint());
+  }
+
+  enterprise_data_protection::BasicPasteSource cached_incognito_source() {
+    return enterprise_data_protection::CacheBasicPasteSource(
+        incognito_endpoint());
+  }
+
+  enterprise_data_protection::BasicPasteSource cached_other_profile_source() {
+    return enterprise_data_protection::CacheBasicPasteSource(
+        other_profile_endpoint());
   }
 
   void ExpectBlockVerdict(Verdict verdict) const {
@@ -206,6 +227,32 @@ TEST_F(DataControlsRulesServiceTest, NoRuleSet) {
   EXPECT_FALSE(ChromeRulesServiceFactory::GetInstance()
                    ->GetForBrowserContext(profile())
                    ->BlockScreenshots(google_url()));
+}
+
+TEST_F(DataControlsRulesServiceTest, CachedPasteSource) {
+  SetDataControls(profile()->GetPrefs(), {R"({
+                    "name": "block",
+                    "rule_id": "1234",
+                    "sources": {
+                      "urls": ["google.com"]
+                    },
+                    "restrictions": [
+                      {"class": "CLIPBOARD", "level": "BLOCK"}
+                    ]
+                  })"});
+
+  ExpectBlockVerdict(ChromeRulesServiceFactory::GetInstance()
+                         ->GetForBrowserContext(profile())
+                         ->GetPasteVerdict(
+                             /*source=*/cached_google_url_source(),
+                             /*destination=*/empty_endpoint(),
+                             /*metadata=*/{}));
+  ExpectNoVerdict(ChromeRulesServiceFactory::GetInstance()
+                      ->GetForBrowserContext(profile())
+                      ->GetPasteVerdict(
+                          /*source=*/cached_empty_source(),
+                          /*destination=*/empty_endpoint(),
+                          /*metadata=*/{}));
 }
 
 TEST_F(DataControlsRulesServiceTest, SourceURL) {
@@ -1504,6 +1551,23 @@ TEST_F(DataControlsRulesServiceTest, PasteContentSize) {
                       ->GetPasteVerdict(
                           /*source*/ empty_endpoint(),
                           /*destination*/ google_url_endpoint(), large_metadata));
+}
+
+TEST_F(DataControlsRulesServiceTest, PasteLatencyHistogramLogged) {
+  base::HistogramTester histogram_tester;
+  SetDataControls(profile()->GetPrefs(), {R"({
+    "name": "Block paste rule",
+    "rule_id": "1234",
+    "sources": { "url_regexprs": ["^https://secret\\.com/.*$"] },
+    "restrictions": [ {"class": "CLIPBOARD", "level": "BLOCK"} ]
+  })"});
+
+  ChromeRulesServiceFactory::GetInstance()
+      ->GetForBrowserContext(profile())
+      ->GetPasteVerdict(google_url_endpoint(), empty_endpoint(), {});
+
+  histogram_tester.ExpectTotalCount(
+      "Enterprise.DataControls.Paste.EvaluationLatency", 1);
 }
 
 }  // namespace data_controls

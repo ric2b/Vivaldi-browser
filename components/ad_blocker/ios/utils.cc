@@ -8,8 +8,8 @@
 
 namespace adblock_filter {
 namespace {
-constexpr int kIntermediateRepresentationVersionNumber = 3;
-constexpr int kOrganizedRulesVersionNumber = 3;
+constexpr int kIntermediateRepresentationVersionNumber = 4;
+constexpr int kOrganizedRulesVersionNumber = 4;
 }  // namespace
 
 int GetIntermediateRepresentationVersionNumber() {

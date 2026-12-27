@@ -5,6 +5,7 @@
 #include "chrome/browser/facilitated_payments/ui/android/facilitated_payments_controller.h"
 
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -19,7 +20,7 @@
 #include "components/facilitated_payments/core/metrics/facilitated_payments_metrics.h"
 #include "components/facilitated_payments/core/utils/facilitated_payments_ui_utils.h"
 
-// Must come after all headers that specialize FromJniType() / ToJniType().
+// Must come after headers that provide symbols used by @JniType.
 #include "chrome/browser/facilitated_payments/ui/android/internal/jni/FacilitatedPaymentsPaymentMethodsControllerBridge_jni.h"
 
 FacilitatedPaymentsController::FacilitatedPaymentsController(
@@ -66,8 +67,9 @@ void FacilitatedPaymentsController::ShowForPaymentLink(
   on_fop_selected_ = std::move(on_fop_selected);
 }
 
-void FacilitatedPaymentsController::ShowProgressScreen() {
-  view_->ShowProgressScreen();
+void FacilitatedPaymentsController::ShowProgressScreen(
+    payments::facilitated::ProgressScreenType type) {
+  view_->ShowProgressScreen(type);
 }
 
 void FacilitatedPaymentsController::ShowErrorScreen() {
@@ -125,24 +127,30 @@ void FacilitatedPaymentsController::OnEwalletSelected(JNIEnv* env,
 }
 
 void FacilitatedPaymentsController::OnPaymentAppSelected(
-    JNIEnv* env,
-    const base::android::JavaRef<jstring>& j_package_name,
-    const base::android::JavaRef<jstring>& j_activity_name) {
+    const std::string& package_name,
+    const std::string& activity_name) {
   if (on_fop_selected_) {
     std::move(on_fop_selected_)
-        .Run(payments::facilitated::SelectedFopData(
-            base::android::ConvertJavaStringToUTF8(env, j_package_name),
-            base::android::ConvertJavaStringToUTF8(env, j_activity_name)));
+        .Run(payments::facilitated::SelectedFopData(package_name,
+                                                    activity_name));
   }
 }
 
 void FacilitatedPaymentsController::ShowPixAccountLinkingPrompt(
     int strike_count,
+    const std::string& account_email,
     base::OnceCallback<void()> on_accepted,
     base::OnceCallback<void()> on_declined) {
-  on_pix_account_linking_prompt_accepted_ = std::move(on_accepted);
-  on_pix_account_linking_prompt_declined_ = std::move(on_declined);
-  view_->ShowPixAccountLinkingPrompt(strike_count);
+  if (is_prompt_showing_) {
+    payments::facilitated::LogAccountLinkingPromptFailedToShow(
+        payments::facilitated::FacilitatedPaymentsType::kPix);
+    return;
+  }
+  is_prompt_showing_ = true;
+  account_linking_prompt_shown_time_ = base::TimeTicks::Now();
+  on_accepted_callback_ = std::move(on_accepted);
+  on_declined_callback_ = std::move(on_declined);
+  view_->ShowPixAccountLinkingPrompt(strike_count, account_email);
 }
 
 void FacilitatedPaymentsController::ShowPixAccountLinkingSuccessScreen() {
@@ -155,8 +163,7 @@ void FacilitatedPaymentsController::ShowAccountLinkingPrompt(
     base::OnceCallback<void()> on_declined,
     base::OnceCallback<void()> on_dismissed) {
   if (is_prompt_showing_) {
-    payments::facilitated::LogAccountLinkingPromptFailedToShow(
-        params.fop_type);
+    payments::facilitated::LogAccountLinkingPromptFailedToShow(params.fop_type);
     return;
   }
   is_prompt_showing_ = true;
@@ -166,28 +173,18 @@ void FacilitatedPaymentsController::ShowAccountLinkingPrompt(
   on_dismissed_callback_ = std::move(on_dismissed);
   CHECK(view_);
   if (!view_->ShowAccountLinkingPrompt(params)) {
-    payments::facilitated::LogAccountLinkingPromptFailedToShow(
-        params.fop_type);
+    payments::facilitated::LogAccountLinkingPromptFailedToShow(params.fop_type);
     DismissPrompt();
     return;
   }
 }
 
-void FacilitatedPaymentsController::OnPixAccountLinkingPromptAccepted(
-    JNIEnv* env) {
-  if (on_pix_account_linking_prompt_accepted_) {
-    std::move(on_pix_account_linking_prompt_accepted_).Run();
-  }
+void FacilitatedPaymentsController::ShowAccountLinkingFailureNotification(
+    payments::facilitated::FacilitatedPaymentsType fop_type) {
+  view_->ShowAccountLinkingFailureNotification(fop_type);
 }
 
-void FacilitatedPaymentsController::OnPixAccountLinkingPromptDeclined(
-    JNIEnv* env) {
-  if (on_pix_account_linking_prompt_declined_) {
-    std::move(on_pix_account_linking_prompt_declined_).Run();
-  }
-}
-
-void FacilitatedPaymentsController::OnAccountLinkingPromptShown(JNIEnv * env,
+void FacilitatedPaymentsController::OnAccountLinkingPromptShown(JNIEnv* env,
                                                                 int32_t type) {
   payments::facilitated::LogAccountLinkingPromptUserAction(
       static_cast<payments::facilitated::FacilitatedPaymentsType>(type),
@@ -195,7 +192,9 @@ void FacilitatedPaymentsController::OnAccountLinkingPromptShown(JNIEnv * env,
 }
 
 void FacilitatedPaymentsController::OnAccountLinkingPromptAction(
-    JNIEnv * env, int32_t type, int32_t action) {
+    JNIEnv* env,
+    int32_t type,
+    int32_t action) {
   // kShown is handled exclusively by OnAccountLinkingPromptShown, so we use >
   // rather than >= here.
   CHECK(
@@ -214,16 +213,17 @@ void FacilitatedPaymentsController::OnAccountLinkingPromptAction(
   base::OnceClosure on_accepted = std::move(on_accepted_callback_);
   base::OnceClosure on_declined = std::move(on_declined_callback_);
   base::OnceClosure on_dismissed = std::move(on_dismissed_callback_);
+  auto payment_type =
+      static_cast<payments::facilitated::FacilitatedPaymentsType>(type);
   auto user_action =
       static_cast<payments::facilitated::AccountLinkingPromptUserAction>(
           action);
 
-  payments::facilitated::LogAccountLinkingPromptUserAction(
-      static_cast<payments::facilitated::FacilitatedPaymentsType>(type),
-      user_action);
+  payments::facilitated::LogAccountLinkingPromptUserAction(payment_type,
+                                                           user_action);
   payments::facilitated::LogAccountLinkingPromptInteractionDuration(
-      static_cast<payments::facilitated::FacilitatedPaymentsType>(type),
-      user_action, base::TimeTicks::Now() - account_linking_prompt_shown_time_);
+      payment_type, user_action,
+      base::TimeTicks::Now() - account_linking_prompt_shown_time_);
   is_prompt_showing_ = false;
 
   switch (user_action) {

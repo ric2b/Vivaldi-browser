@@ -29,6 +29,8 @@
 #include "components/sessions/core/session_constants.h"
 #include "components/sessions/core/session_service_commands.h"
 
+class BrowserWindowInterface;
+
 namespace vivaldi {
 
 struct SessionOptions {
@@ -64,16 +66,16 @@ class VivaldiSessionService {
   VivaldiSessionService(const VivaldiSessionService&) = delete;
   VivaldiSessionService& operator=(const VivaldiSessionService&) = delete;
 
-  bool ShouldTrackWindow(Browser* browser);
+  bool ShouldTrackWindow(BrowserWindowInterface* browser);
   void ScheduleCommand(std::unique_ptr<sessions::SessionCommand> command);
 
-  void BuildCommandsForBrowser(Browser* browser,
+  void BuildCommandsForBrowser(BrowserWindowInterface* browser,
                                const std::vector<int>& ids,
                                const vivaldi_image_store::Batch& batch);
 
   bool Save(const base::FilePath& file_name);
   int Load(const base::FilePath& file_name,
-           Browser* browser,
+           BrowserWindowInterface* browser,
            const SessionOptions& opts);
   std::vector<std::unique_ptr<sessions::SessionCommand>> LoadSettingInfo(
       const base::FilePath& path);
@@ -82,7 +84,7 @@ class VivaldiSessionService {
       std::vector<std::unique_ptr<sessions::SessionWindow>>& windows,
       std::vector<std::unique_ptr<sessions::SessionTab>>& tabs);
 
-  std::vector<std::string> CollectThumbnailUrls(Browser* browser,
+  std::vector<std::string> CollectThumbnailUrls(BrowserWindowInterface* browser,
                                                 const std::vector<int>& ids);
 
  private:
@@ -91,7 +93,8 @@ class VivaldiSessionService {
                            int index_in_window,
                            bool is_pinned);
 
-  void BuildCommandsForTabs(Browser* browser, const std::vector<int>& ids);
+  void BuildCommandsForTabs(BrowserWindowInterface* browser,
+                            const std::vector<int>& ids);
   void ResetFile(const base::FilePath& file_name);
   base::File* OpenAndWriteHeader(const base::FilePath& path);
   bool AppendCommandsToFile(
@@ -100,29 +103,31 @@ class VivaldiSessionService {
   bool Read(base::File* file,
             std::vector<std::unique_ptr<sessions::SessionCommand>>* commands);
   bool FillBuffer(base::File* file);
-  Browser* ProcessSessionWindows(
+  BrowserWindowInterface* ProcessSessionWindows(
       std::vector<std::unique_ptr<sessions::SessionWindow>>* windows,
       const SessionID& active_window_id,
       std::vector<SessionRestoreDelegate::RestoredTab>* created_contents);
   void RestoreTabsToBrowser(
       const sessions::SessionWindow& window,
-      Browser* browser,
+      BrowserWindowInterface* browser,
       int initial_tab_count,
       int selected_tab_index,
       std::vector<SessionRestoreDelegate::RestoredTab>* created_contents);
   bool HasTabs(const sessions::SessionWindow& window);
   void RemoveUnusedRestoreWindows(
       std::vector<std::unique_ptr<sessions::SessionWindow>>* window_list);
-  Browser* CreateRestoredBrowser(Browser::Type type,
-                                 gfx::Rect bounds,
-                                 ui::mojom::WindowShowState show_state,
-                                 const std::string& app_name);
+  BrowserWindowInterface* CreateRestoredBrowser(
+      BrowserWindowInterface::Type type,
+      gfx::Rect bounds,
+      ui::mojom::WindowShowState show_state,
+      const std::string& app_name);
   content::WebContents* RestoreTab(const sessions::SessionTab& tab,
                                    const int tab_index,
-                                   Browser* browser,
+                                   BrowserWindowInterface* browser,
                                    bool is_selected_tab);
-  void NotifySessionServiceOfRestoredTabs(Browser* browser, int initial_count);
-  void ShowBrowser(Browser* browser, int selected_tab_index);
+  void NotifySessionServiceOfRestoredTabs(BrowserWindowInterface* browser,
+                                          int initial_count);
+  void ShowBrowser(BrowserWindowInterface* browser, int selected_tab_index);
 
   void SetCommandsForWindow(
       const sessions::SessionWindow& window,
@@ -168,7 +173,7 @@ class VivaldiSessionService {
   int bytes_read_;
 
   // When loading a session, restore the first windows' tabs to this browser
-  raw_ptr<Browser> browser_ = nullptr;
+  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
 
   const raw_ptr<Profile> profile_;
 

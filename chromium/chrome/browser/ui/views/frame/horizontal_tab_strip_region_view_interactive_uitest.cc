@@ -2,24 +2,44 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
+
+#include "base/i18n/base_i18n_switches.h"
+#include "base/test/metrics/histogram_tester.h"
+#include "base/test/metrics/user_action_tester.h"
+#include "base/test/test_mock_time_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/features.h"
+#include "chrome/browser/ui/tabs/horizontal_tab_strip_metrics.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
+#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+#include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+#include "chrome/browser/ui/views/tabs/horizontal/tab_scroll_button_container.h"
 #include "chrome/browser/ui/views/tabs/new_tab_button.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "chrome/test/interaction/interactive_browser_test.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test.h"
+#include "ui/base/test/ui_controls.h"
+#include "ui/base/ui_base_switches.h"
 #include "ui/events/event_constants.h"
+#include "ui/gfx/animation/animation_test_api.h"
+#include "ui/views/controls/scroll_view.h"
 #include "ui/views/layout/flex_layout.h"
+#include "ui/views/test/views_test_utils.h"
+#include "ui/views/view_utils.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chromeos/constants/chromeos_features.h"
@@ -277,4 +297,571 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewBrowserTest,
   EXPECT_TRUE(tab_strip()->IsTabSelected(tab_2));
   EXPECT_TRUE(tab_strip()->IsTabSelected(tab_3));
   EXPECT_TRUE(tab_0->IsActive());
+}
+
+class HorizontalTabStripRegionViewNewInteractiveUiTest
+    : public InteractiveBrowserTest {
+ public:
+  HorizontalTabStripRegionViewNewInteractiveUiTest()
+      : render_mode_resetter_(gfx::AnimationTestApi::SetRichAnimationRenderMode(
+            gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED)) {
+    scoped_feature_list_.InitAndEnableFeature(tabs::kTabStripUnification);
+  }
+  HorizontalTabStripRegionViewNewInteractiveUiTest(
+      const HorizontalTabStripRegionViewNewInteractiveUiTest&) = delete;
+  HorizontalTabStripRegionViewNewInteractiveUiTest& operator=(
+      const HorizontalTabStripRegionViewNewInteractiveUiTest&) = delete;
+  ~HorizontalTabStripRegionViewNewInteractiveUiTest() override = default;
+
+  void SetUpOnMainThread() override {
+    InteractiveBrowserTest::SetUpOnMainThread();
+  }
+
+  auto SetWindowBounds(const gfx::Rect& bounds) {
+    return Do([this, bounds]() { browser()->GetWindow()->SetBounds(bounds); });
+  }
+
+  HorizontalTabStripRegionViewNew* horizontal_tab_strip_region_view() {
+    auto* const browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+    return views::AsViewClass<HorizontalTabStripRegionViewNew>(
+        browser_view->tab_strip_view());
+  }
+
+  TabStripView* tab_strip_view() {
+    return views::AsViewClass<TabStripView>(
+        horizontal_tab_strip_region_view()->GetTabStripView());
+  }
+
+  views::View* scroll_button_container() {
+    return tab_strip_view()->GetScrollButtonContainer();
+  }
+
+  // Adds unpinned tabs until the unpinned tab container is scrollable. Will
+  // also add `extra_tabs` tabs after reaching this state. Returns the number of
+  // tabs added to reach the scrollable state.
+  int AddTabsUntilScrollable(int extra_tabs = 0) {
+    auto* const browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+    views::View* scroll_buttons = scroll_button_container();
+
+    views::test::RunScheduledLayout(browser_view);
+
+    int tabs_added = 0;
+    while (!scroll_buttons->GetVisible() && tabs_added < kMaxTabsToAdd) {
+      chrome::AddTabAt(browser(), GURL("about:blank"), -1, false);
+      views::test::RunScheduledLayout(browser_view);
+      ++tabs_added;
+    }
+
+    for (int i = 0; i < extra_tabs; ++i) {
+      chrome::AddTabAt(browser(), GURL("about:blank"), -1, false);
+    }
+    views::test::RunScheduledLayout(browser_view);
+    return tabs_added;
+  }
+
+  // Adds unpinned tabs until the tab strip is scrollable, then removes tabs
+  // until it is no longer scrollable (i.e. just before overflowing).
+  void AddTabsUntilNearlyScrollable() {
+    AddTabsUntilScrollable();
+    auto* const browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+    auto* const model = browser()->GetTabStripModel();
+    while (scroll_button_container()->GetVisible() && model->count() > 1) {
+      model->CloseWebContentsAt(model->count() - 1,
+                                TabCloseTypes::CLOSE_USER_GESTURE);
+      views::test::RunScheduledLayout(browser_view);
+    }
+  }
+
+  void AddPinnedTabsUntilScrollable() {
+    auto* const browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+    views::View* scroll_buttons = scroll_button_container();
+
+    views::test::RunScheduledLayout(browser_view);
+
+    int tabs_added = 0;
+    while (!scroll_buttons->GetVisible() && tabs_added < kMaxTabsToAdd) {
+      chrome::AddTabAt(browser(), GURL("about:blank"), -1, false);
+      browser()->GetTabStripModel()->SetTabPinned(
+          browser()->GetTabStripModel()->count() - 1, true);
+      views::test::RunScheduledLayout(browser_view);
+      ++tabs_added;
+    }
+  }
+
+  // Checks if the unpinned tab at `index` is visible in the unpinned scroll
+  // view.
+  bool IsTabVisible(int index) {
+    views::ScrollView* scroll_view =
+        tab_strip_view()->unpinned_tabs_scroll_view();
+    views::View* tab =
+        tab_strip_view()->GetUnpinnedTabsContainer()->children()[index];
+    return scroll_view->GetVisibleRect().Intersects(tab->bounds());
+  }
+
+ protected:
+  base::test::ScopedFeatureList scoped_feature_list_;
+  gfx::AnimationTestApi::RenderModeResetter render_mode_resetter_;
+  static constexpr int kMaxTabsToAdd = 100;
+};
+
+class HorizontalTabStripRegionViewNewRTLInteractiveUiTest
+    : public HorizontalTabStripRegionViewNewInteractiveUiTest {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    HorizontalTabStripRegionViewNewInteractiveUiTest::SetUpCommandLine(
+        command_line);
+    command_line->AppendSwitchASCII(::switches::kForceUIDirection,
+                                    ::switches::kForceDirectionRTL);
+    command_line->AppendSwitchASCII(::switches::kForceTextDirection,
+                                    ::switches::kForceDirectionRTL);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       ScrollButtonsHiddenWhenTabsFit) {
+  for (int i = 0; i < 4; ++i) {
+    chrome::AddTabAt(browser(), GURL("about:blank"), -1, false);
+  }
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      EnsureNotPresent(TabScrollButtonContainer::kTabScrollButtonContainer));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       ScrollButtonsShowOnTabsOverflowAndHideWhenTabsFitAgain) {
+  base::UserActionTester user_action_tester;
+  AddTabsUntilScrollable();
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      Do([&user_action_tester]() {
+        EXPECT_GE(user_action_tester.GetActionCount(
+                      "HorizontalTabStrip.ScrollButtons.Visible"),
+                  1);
+      }),
+      Do([this]() {
+        auto* const model = browser()->GetTabStripModel();
+        while (model->count() > 1) {
+          model->CloseWebContentsAt(model->count() - 1,
+                                    TabCloseTypes::CLOSE_USER_GESTURE);
+        }
+      }),
+      WaitForHide(TabScrollButtonContainer::kTabScrollButtonContainer),
+      Do([&user_action_tester]() {
+        EXPECT_GE(user_action_tester.GetActionCount(
+                      "HorizontalTabStrip.ScrollButtons.Hidden"),
+                  1);
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       ScrollButtonsRespondToWindowResize) {
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->SetBounds(
+      gfx::Rect(100, 100, 700, 600));
+  AddTabsUntilScrollable();
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      SetWindowBounds(gfx::Rect(100, 100, 1200, 800)),
+      WaitForHide(TabScrollButtonContainer::kTabScrollButtonContainer),
+      SetWindowBounds(gfx::Rect(100, 100, 700, 600)),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      SetWindowBounds(gfx::Rect(100, 100, 1200, 800)),
+      WaitForHide(TabScrollButtonContainer::kTabScrollButtonContainer));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       ScrollButtonsShowOnOverflowWithPinnedTabs) {
+  // Add unpinned tabs and pinned tabs. The pinned tabs
+  // should cause the unpinned tabs container to overflow.
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->SetBounds(
+      gfx::Rect(100, 100, 1000, 800));
+
+  AddTabsUntilNearlyScrollable();
+  AddPinnedTabsUntilScrollable();
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      Do([this]() {
+        auto* const model = browser()->GetTabStripModel();
+        for (int i = model->IndexOfFirstNonPinnedTab() - 1; i >= 0; --i) {
+          model->CloseWebContentsAt(i, /*close_types=*/0);
+        }
+      }),
+      WaitForHide(TabScrollButtonContainer::kTabScrollButtonContainer));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       ClickHorizontalScrollButtons) {
+  base::HistogramTester histogram_tester;
+
+  // We set the window size and number of tabs explicitly so that
+  // first and last tabs are scrolled into and out of view.
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->SetBounds(
+      gfx::Rect(10, 10, 1000, 780));
+
+  AddTabsUntilScrollable(/*extra_tabs=*/10);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
+
+  const int last_tab_index = browser()->GetTabStripModel()->count() - 1;
+
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                      kFirstTabVisibleObserver);
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                      kLastTabVisibleObserver);
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      PollState(
+          kFirstTabVisibleObserver,
+          base::BindRepeating(
+              &HorizontalTabStripRegionViewNewInteractiveUiTest::IsTabVisible,
+              base::Unretained(this), 0)),
+      PollState(
+          kLastTabVisibleObserver,
+          base::BindRepeating(
+              &HorizontalTabStripRegionViewNewInteractiveUiTest::IsTabVisible,
+              base::Unretained(this), last_tab_index)),
+      WaitForState(kFirstTabVisibleObserver, true),
+      WaitForState(kLastTabVisibleObserver, false),
+      // After scrolling to the end, last tab should be scrolled into view and
+      // first tab should no longer be visible.
+      PressButton(TabScrollButtonContainer::kEndScrollButton),
+      WaitForState(kFirstTabVisibleObserver, false),
+      WaitForState(kLastTabVisibleObserver, true),
+      // We should be in previous state.
+      PressButton(TabScrollButtonContainer::kStartScrollButton),
+      WaitForState(kFirstTabVisibleObserver, true),
+      WaitForState(kLastTabVisibleObserver, false), Do([&histogram_tester]() {
+        histogram_tester.ExpectBucketCount(
+            "TabStrip.Horizontal.ScrollSource",
+            tabs::HorizontalTabStripScrollSource::kButtons, 2);
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       FullPageScrollMaintainsFrameOfReferenceTab) {
+  // Set the window size explicitly so we have a known viewport size.
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->SetBounds(
+      gfx::Rect(10, 10, 1000, 780));
+
+  // Add tabs until the container becomes scrollable, then add the same number
+  // of tabs again so that the content fills the viewport twice.
+  const int tabs_added = AddTabsUntilScrollable();
+  for (int i = 0; i < tabs_added; ++i) {
+    chrome::AddTabAt(browser(), GURL("about:blank"), -1, false);
+  }
+  views::test::RunScheduledLayout(
+      BrowserView::GetBrowserViewForBrowser(browser()));
+  browser()->GetTabStripModel()->ActivateTabAt(0);
+
+  const int total_tabs = browser()->GetTabStripModel()->count();
+
+  // Find the last tab index that is visible in the initial view before
+  // scrolling.
+  int last_visible_tab_before_scroll = -1;
+  for (int i = 0; i < total_tabs; ++i) {
+    if (IsTabVisible(i)) {
+      last_visible_tab_before_scroll = i;
+    } else {
+      break;
+    }
+  }
+
+  ASSERT_GT(last_visible_tab_before_scroll, 0);
+  ASSERT_LT(last_visible_tab_before_scroll, total_tabs - 1);
+
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                      kFirstTabVisibleObserver);
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                      kFrameOfReferenceTabVisibleObserver);
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      PollState(
+          kFirstTabVisibleObserver,
+          base::BindRepeating(
+              &HorizontalTabStripRegionViewNewInteractiveUiTest::IsTabVisible,
+              base::Unretained(this), 0)),
+      PollState(
+          kFrameOfReferenceTabVisibleObserver,
+          base::BindRepeating(
+              &HorizontalTabStripRegionViewNewInteractiveUiTest::IsTabVisible,
+              base::Unretained(this), last_visible_tab_before_scroll)),
+      // Initially, first tab and the frame-of-reference tab are visible.
+      WaitForState(kFirstTabVisibleObserver, true),
+      WaitForState(kFrameOfReferenceTabVisibleObserver, true),
+      // Scroll right by one full page increment.
+      PressButton(TabScrollButtonContainer::kEndScrollButton),
+      // The first tab should have scrolled out of view.
+      WaitForState(kFirstTabVisibleObserver, false),
+      // The last tab from the previous page should still be showing to provide
+      // a frame of reference.
+      WaitForState(kFrameOfReferenceTabVisibleObserver, true),
+      // Scroll back left by one full page increment.
+      PressButton(TabScrollButtonContainer::kStartScrollButton),
+      // First tab and frame of reference tab should be visible again.
+      WaitForState(kFirstTabVisibleObserver, true),
+      WaitForState(kFrameOfReferenceTabVisibleObserver, true));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       DirectScrollLogsScrollSourceHistogram) {
+  base::HistogramTester histogram_tester;
+  AddTabsUntilScrollable(10);
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      Do([this]() {
+        BrowserView* const browser_view =
+            BrowserView::GetBrowserViewForBrowser(browser());
+        views::View* const unpinned_container =
+            tab_strip_view()->GetUnpinnedTabsContainer();
+        const gfx::Point location = views::View::ConvertPointToTarget(
+            unpinned_container, browser_view->GetWidget()->GetRootView(),
+            unpinned_container->GetLocalBounds().CenterPoint());
+        ui::MouseWheelEvent wheel_event(
+            gfx::Vector2d(0, -ui::MouseWheelEvent::kWheelDelta), location,
+            gfx::Point(), base::TimeTicks::Now(), /*flags=*/0,
+            /*changed_button_flags=*/0);
+        browser_view->GetWidget()->GetRootView()->OnMouseWheel(wheel_event);
+      }),
+      Do([&histogram_tester]() {
+  // On Linux, mouse wheel events over the horizontal tab strip are
+  // intercepted by BrowserRootView to switch tabs
+  // (kScrollEventChangesTab).
+#if BUILDFLAG(IS_LINUX)
+        constexpr int kExpectedCount = 0;
+#else
+        constexpr int kExpectedCount = 1;
+#endif
+        histogram_tester.ExpectBucketCount(
+            "TabStrip.Horizontal.ScrollSource",
+            tabs::HorizontalTabStripScrollSource::kTouchpadOrMouseWheel,
+            kExpectedCount);
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       GestureScrollLogsScrollSourceHistogram) {
+  base::HistogramTester histogram_tester;
+  AddTabsUntilScrollable(10);
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      Do([this]() {
+        BrowserView* const browser_view =
+            BrowserView::GetBrowserViewForBrowser(browser());
+        views::View* const unpinned_container =
+            tab_strip_view()->GetUnpinnedTabsContainer();
+        const gfx::Point location = views::View::ConvertPointToTarget(
+            unpinned_container, browser_view->GetWidget()->GetRootView(),
+            unpinned_container->GetLocalBounds().CenterPoint());
+
+        ui::GestureEventDetails details(ui::EventType::kGestureScrollBegin);
+        ui::GestureEvent gesture_event(location.x(), location.y(), /*flags=*/0,
+                                       base::TimeTicks::Now(), details);
+        browser_view->GetWidget()->OnGestureEvent(&gesture_event);
+      }),
+      Do([&histogram_tester]() {
+        histogram_tester.ExpectBucketCount(
+            "TabStrip.Horizontal.ScrollSource",
+            tabs::HorizontalTabStripScrollSource::kTouchpadOrMouseWheel, 1);
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       ScrollableHistogramLogsIsScrollableState) {
+  auto task_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+  tab_strip_view()
+      ->unpinned_tab_scrollable_state_recorder_for_testing()
+      ->SetTaskRunnerForTesting(task_runner);
+  base::HistogramTester histogram_tester;
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      // Fast forward 5 minutes when tabs fit (not scrollable).
+      Do([&task_runner, &histogram_tester]() {
+        task_runner->FastForwardBy(base::Minutes(5));
+        histogram_tester.ExpectBucketCount("TabStrip.Horizontal.IsScrollable",
+                                           false, 1);
+      }),
+      // Add tabs until scrollable.
+      Do([this]() { AddTabsUntilScrollable(10); }),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      // Fast forward 5 minutes when tabs overflow (scrollable).
+      Do([&task_runner, &histogram_tester]() {
+        task_runner->FastForwardBy(base::Minutes(5));
+        histogram_tester.ExpectBucketCount("TabStrip.Horizontal.IsScrollable",
+                                           true, 1);
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       ScrollButtonsRespectPinnedPref) {
+  AddTabsUntilScrollable(10);
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      Do([this]() {
+        browser()->GetProfile()->GetPrefs()->SetBoolean(
+            prefs::kTabScrollButtonsPinnedToTabstrip, false);
+      }),
+      WaitForHide(TabScrollButtonContainer::kTabScrollButtonContainer),
+      Do([this]() {
+        browser()->GetProfile()->GetPrefs()->SetBoolean(
+            prefs::kTabScrollButtonsPinnedToTabstrip, true);
+      }),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer));
+}
+
+// Disabled on macOS as context menu kombucha tests are flaky on that platform.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_UnpinScrollButtonsFromContextMenu \
+  DISABLED_UnpinScrollButtonsFromContextMenu
+#else
+#define MAYBE_UnpinScrollButtonsFromContextMenu \
+  UnpinScrollButtonsFromContextMenu
+#endif
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       MAYBE_UnpinScrollButtonsFromContextMenu) {
+  base::UserActionTester user_action_tester;
+  AddTabsUntilScrollable(10);
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      MoveMouseTo(TabScrollButtonContainer::kStartScrollButton),
+      ClickMouse(ui_controls::RIGHT),
+      WaitForShow(TabScrollButtonContainer::kUnpinMenuItem),
+      SelectMenuItem(TabScrollButtonContainer::kUnpinMenuItem),
+      WaitForHide(TabScrollButtonContainer::kTabScrollButtonContainer),
+      CheckResult(
+          [this]() {
+            return browser()->GetProfile()->GetPrefs()->GetBoolean(
+                prefs::kTabScrollButtonsPinnedToTabstrip);
+          },
+          false),
+      Do([&user_action_tester]() {
+        EXPECT_EQ(1, user_action_tester.GetActionCount(
+                         "TabScrollButton.ContextMenu.Unpinned"));
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewRTLInteractiveUiTest,
+                       ClickHorizontalScrollButtonsRTL) {
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->SetBounds(
+      gfx::Rect(10, 10, 1000, 780));
+  AddTabsUntilScrollable(/*extra_tabs=*/10);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
+
+  const int last_tab_index = browser()->GetTabStripModel()->count() - 1;
+
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                      kFirstTabVisibleObserver);
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                      kLastTabVisibleObserver);
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      PollState(
+          kFirstTabVisibleObserver,
+          base::BindRepeating(
+              &HorizontalTabStripRegionViewNewInteractiveUiTest::IsTabVisible,
+              base::Unretained(this), 0)),
+      PollState(
+          kLastTabVisibleObserver,
+          base::BindRepeating(
+              &HorizontalTabStripRegionViewNewInteractiveUiTest::IsTabVisible,
+              base::Unretained(this), last_tab_index)),
+      WaitForState(kFirstTabVisibleObserver, true),
+      WaitForState(kLastTabVisibleObserver, false),
+      // After scrolling to the left, last tab should be scrolled into view and
+      // first tab should no longer be visible. Note we are in RTL.
+      PressButton(TabScrollButtonContainer::kStartScrollButton),
+      WaitForState(kFirstTabVisibleObserver, false),
+      WaitForState(kLastTabVisibleObserver, true),
+      PressButton(TabScrollButtonContainer::kEndScrollButton),
+      // We should be in previous state.
+      WaitForState(kFirstTabVisibleObserver, true),
+      WaitForState(kLastTabVisibleObserver, false));
+}
+
+// Verify tab strip draggable bounds extend across the available region space to
+// the control buttons even if tabs don't currently fill that space.
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       TabStripDraggableBoundsReservesTrailingControls) {
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->SetBounds(
+      gfx::Rect(100, 100, 1000, 700));
+  views::test::RunScheduledLayout(
+      BrowserView::GetBrowserViewForBrowser(browser()));
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      EnsurePresent(kNewTabButtonElementId), Do([this]() {
+        auto* const region_view = horizontal_tab_strip_region_view();
+        ASSERT_NE(nullptr, region_view);
+
+        const gfx::Rect draggable_bounds =
+            region_view->GetTabStripDraggableBounds();
+        const gfx::Rect tab_strip_bounds =
+            tab_strip_view()->GetBoundsInScreen();
+        const gfx::Rect region_bounds = region_view->GetBoundsInScreen();
+
+        // Draggable bounds should start at the leading edge of the tab strip.
+        EXPECT_EQ(draggable_bounds.x(), tab_strip_bounds.x());
+        EXPECT_EQ(draggable_bounds.y(), tab_strip_bounds.y());
+        EXPECT_EQ(draggable_bounds.height(), tab_strip_bounds.height());
+
+        // Draggable bounds should extend past the current tab strip width into
+        // available region space.
+        EXPECT_GT(draggable_bounds.width(), tab_strip_bounds.width());
+
+        // Draggable bounds stop before the end of the region, leaving room
+        // for trailing controls (grab handle, NTB, etc).
+        EXPECT_LT(draggable_bounds.right(), region_bounds.right());
+      }));
+}
+
+// Verify tab strip draggable bounds extend across the available region space to
+// the control buttons even if tabs don't currently fill that space in RTL.
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewRTLInteractiveUiTest,
+                       TabStripDraggableBoundsReservesTrailingControlsRTL) {
+  BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()->SetBounds(
+      gfx::Rect(100, 100, 1000, 700));
+  views::test::RunScheduledLayout(
+      BrowserView::GetBrowserViewForBrowser(browser()));
+
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      EnsurePresent(kNewTabButtonElementId), Do([this]() {
+        auto* const region_view = horizontal_tab_strip_region_view();
+        ASSERT_NE(nullptr, region_view);
+
+        const gfx::Rect draggable_bounds =
+            region_view->GetTabStripDraggableBounds();
+        const gfx::Rect tab_strip_bounds =
+            tab_strip_view()->GetBoundsInScreen();
+        const gfx::Rect region_bounds = region_view->GetBoundsInScreen();
+
+        // In RTL, the draggable bounds right edge aligns with the tab strip's
+        // right edge.
+        EXPECT_EQ(draggable_bounds.right(), tab_strip_bounds.right());
+        EXPECT_EQ(draggable_bounds.y(), tab_strip_bounds.y());
+        EXPECT_EQ(draggable_bounds.height(), tab_strip_bounds.height());
+
+        // Draggable bounds should extend to the left beyond the current tab
+        // strip into available space.
+        EXPECT_LT(draggable_bounds.x(), tab_strip_bounds.x());
+
+        // Draggable bounds save room for trailing controls on the left.
+        EXPECT_GT(draggable_bounds.x(), region_bounds.x());
+      }));
 }

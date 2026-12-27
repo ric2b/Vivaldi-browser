@@ -138,7 +138,7 @@ describe('CSSPropertyParser', () => {
   describe('PropertyParser', () => {
     it('correctly identifies spacing', () => {
       const requiresSpace = (a: string, b: string) =>
-          SDK.CSSPropertyParser.requiresSpace([document.createTextNode(a)], [document.createTextNode(b)]);
+          SDK.CSSPropertyParser.requiresSpace([{textContent: a}], [{textContent: b}]);
 
       assert.isTrue(requiresSpace('a', 'b'));
       assert.isFalse(requiresSpace('', 'text'));
@@ -171,20 +171,18 @@ describe('CSSPropertyParser', () => {
       assert.isFalse(requiresSpace('text', '{ text'));
       assert.isFalse(requiresSpace('text', '; text'));
 
-      assert.isTrue(SDK.CSSPropertyParser.requiresSpace(
-          [document.createTextNode('text'), document.createElement('div')], [document.createTextNode('text')]));
-      assert.isTrue(SDK.CSSPropertyParser.requiresSpace(
-          [document.createTextNode('text')], [document.createElement('div'), document.createTextNode('text')]));
-      assert.isTrue(SDK.CSSPropertyParser.requiresSpace(
-          [document.createTextNode('text'), document.createElement('div')],
-          [document.createElement('div'), document.createTextNode('text')]));
-      assert.isFalse(SDK.CSSPropertyParser.requiresSpace(
-          [document.createTextNode('text'), document.createElement('div')], [document.createTextNode(' text')]));
-      assert.isFalse(SDK.CSSPropertyParser.requiresSpace(
-          [document.createTextNode('text')], [document.createElement('div'), document.createTextNode(' text')]));
-      assert.isFalse(SDK.CSSPropertyParser.requiresSpace(
-          [document.createTextNode('text'), document.createElement('div')],
-          [document.createElement('div'), document.createTextNode(' text')]));
+      assert.isTrue(
+          SDK.CSSPropertyParser.requiresSpace([{textContent: 'text'}, {textContent: null}], [{textContent: 'text'}]));
+      assert.isTrue(
+          SDK.CSSPropertyParser.requiresSpace([{textContent: 'text'}], [{textContent: null}, {textContent: 'text'}]));
+      assert.isTrue(SDK.CSSPropertyParser.requiresSpace([{textContent: 'text'}, {textContent: null}],
+                                                        [{textContent: null}, {textContent: 'text'}]));
+      assert.isFalse(
+          SDK.CSSPropertyParser.requiresSpace([{textContent: 'text'}, {textContent: null}], [{textContent: ' text'}]));
+      assert.isFalse(
+          SDK.CSSPropertyParser.requiresSpace([{textContent: 'text'}], [{textContent: null}, {textContent: ' text'}]));
+      assert.isFalse(SDK.CSSPropertyParser.requiresSpace([{textContent: 'text'}, {textContent: null}],
+                                                         [{textContent: null}, {textContent: ' text'}]));
     });
 
     it('parses comments', () => {
@@ -233,7 +231,7 @@ describe('CSSPropertyParser', () => {
       assert.strictEqual(tokenizeDeclaration('color /*comment*/', 'red')?.propertyName, 'color');
       assert.strictEqual(tokenizeDeclaration('/*comment*/color/*comment*/', 'red')?.propertyName, 'color');
       assert.strictEqual(tokenizeDeclaration(' /*comment*/color', 'red')?.propertyName, 'color');
-      assert.strictEqual(tokenizeDeclaration('co/*comment*/lor', 'red')?.propertyName, 'lor');
+      assert.isUndefined(SDK.CSSPropertyParser.tokenizeDeclaration('co/*comment*/lor', 'red')?.propertyName);
       assert.isNull(SDK.CSSPropertyParser.tokenizeDeclaration('co:lor', 'red'));
     });
 
@@ -502,22 +500,21 @@ describe('CSSPropertyParser', () => {
     });
 
     it('parses vars correctly', () => {
-      for (const succeed
-               of ['var(--a)', 'var(--a, 123)', 'var(--a, calc(1+1))', 'var(--a, var(--b))', 'var(--a, var(--b, 123))',
-                   'var(--a, a b c)', 'var(--a,)']) {
+      for (const succeed of ['var(--a)', 'var(---a)', 'var(----a)', 'var(---)', 'var(--a, 123)', 'var(--a, calc(1+1))',
+                             'var(--a, var(--b))', 'var(--a, var(---b))', 'var(--a, var(--b, 123))', 'var(--a, a b c)',
+                             'var(--a,)']) {
         const {ast, match, text} =
             matchSingleValue('width', succeed, new SDK.CSSPropertyParserMatchers.BaseVariableMatcher(() => ''));
 
         assert.exists(ast, succeed);
         assert.exists(match, text);
         assert.strictEqual(match.text, succeed);
-        assert.strictEqual(match.name, '--a');
         const [name, ...fallback] = succeed.substring(4, succeed.length - 1).split(/, */);
         assert.strictEqual(match.name, name);
         assert.strictEqual(
             match.fallback?.map(n => ast.text(n)).join(' '), fallback.length > 0 ? fallback.join(', ') : undefined);
       }
-      for (const fail of ['var', 'var(a)', 'var(--a']) {
+      for (const fail of ['var', 'var(a)', 'var(--)', 'var(--a']) {
         const {match, text} =
             matchSingleValue('width', fail, new SDK.CSSPropertyParserMatchers.BaseVariableMatcher(() => ''));
 

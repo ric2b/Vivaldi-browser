@@ -2,9 +2,10 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {html} from '//resources/lit/v3_0/lit.rollup.js';
+import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 
 import type {GroupedActionMenuElement} from './grouped_action_menu.js';
+import {SettingsItemType} from './menu_util.js';
 
 export function getHtml(this: GroupedActionMenuElement) {
   // clang-format off
@@ -20,25 +21,38 @@ export function getHtml(this: GroupedActionMenuElement) {
           aria-owns="${this.getAriaOwns_(groupIndex, group.items.length)}">
       </span>
       <hr class="sp-hr has-separator-${group.header.separator}">
-      <span
-          class="header-style"
-          role="heading">
-          ${group.header.title}
-      </span>
+      <div class="header-container">
+        <span
+            class="header-style"
+            role="heading">
+            ${group.header.title}
+        </span>
+        ${group.header.shortcut ? html`
+            <span class="shortcut-text">${group.header.shortcut}</span>` : ``}
+      </div>
       ${group.items.map((item, itemIndex) => html`
         <button
             id="group-${groupIndex}-item-${itemIndex}"
-            class="${this.getItemClass_(item)}"
-            style="${item.style}"
+            class="dropdown-item"
+            style="${item.style || nothing}"
             role="${this.getItemRole_(item)}"
-            aria-label="${item.ariaLabel}"
+            title="${item.ariaLabel || item.title}"
+            aria-label="${item.ariaLabel || item.title}"
             aria-checked="${this.getItemAriaChecked_(item)}"
+            aria-haspopup="${this.getItemAriaHasPopup_(item)}"
             @click="${this.onClick_}"
             data-group-index="${groupIndex}"
             data-item-index="${itemIndex}">
+          ${item.itemType !== SettingsItemType.ACTION ? html`
+            <cr-icon
+                class="button-image check-mark check-mark-showing-${
+                    !!item.selected}"
+                icon="${this.getItemIcon_(item)}">
+            </cr-icon>
+          ` : nothing}
           <cr-icon
-              class="${this.getItemIconClass_(item)}"
-              icon="${this.getItemIcon_(item)}">
+              class="button-image has-icon-${!!item.icon}"
+              icon="${item.icon || ''}">
           </cr-icon>
           ${item.title}
         </button>

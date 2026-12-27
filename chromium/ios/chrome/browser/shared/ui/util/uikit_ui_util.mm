@@ -30,7 +30,6 @@
 #import "ui/base/l10n/l10n_util.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 #import "ui/base/resource/resource_bundle.h"
-#import "ui/gfx/ios/uikit_util.h"
 #import "ui/gfx/scoped_cg_context_save_gstate_mac.h"
 
 // Vivaldi
@@ -42,19 +41,6 @@ void SetA11yLabelAndUiAutomationName(
     NSString* englishUiAutomationName) {
   [element setAccessibilityLabel:l10n_util::GetNSString(idsAccessibilityLabel)];
   [element setAccessibilityIdentifier:englishUiAutomationName];
-}
-
-void SetUILabelScaledFont(UILabel* label, UIFont* font) {
-  label.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:font];
-  label.adjustsFontForContentSizeCategory = YES;
-}
-
-void MaybeSetUILabelScaledFont(BOOL maybe, UILabel* label, UIFont* font) {
-  if (maybe) {
-    SetUILabelScaledFont(label, font);
-  } else {
-    label.font = font;
-  }
 }
 
 UIFont* PreferredFontForTextStyle(UIFontTextStyle style,
@@ -89,36 +75,6 @@ UIFont* PreferredFontForTextStyle(UIFontTextStyle style,
                      maximumPointSize:max_size.value()];
   }
   return [metrics scaledFontForFont:base_font];
-}
-
-void SetUITextFieldScaledFont(UITextField* textField, UIFont* font) {
-  textField.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:font];
-  textField.adjustsFontForContentSizeCategory = YES;
-}
-
-void MaybeSetUITextFieldScaledFont(BOOL maybe,
-                                   UITextField* textField,
-                                   UIFont* font) {
-  if (maybe) {
-    SetUITextFieldScaledFont(textField, font);
-  } else {
-    textField.font = font;
-  }
-}
-
-UIFont* CreateDynamicFont(UIFontTextStyle style, UIFontWeight weight) {
-  UIFontDescriptor* fontDescriptor =
-      [UIFontDescriptor preferredFontDescriptorWithTextStyle:style];
-  return [UIFont systemFontOfSize:fontDescriptor.pointSize weight:weight];
-}
-
-UIFont* CreateDynamicFont(UIFontTextStyle style,
-                          UIFontWeight weight,
-                          id<UITraitEnvironment> environment) {
-  UIFontDescriptor* fontDescriptor = [UIFontDescriptor
-      preferredFontDescriptorWithTextStyle:style
-             compatibleWithTraitCollection:environment.traitCollection];
-  return [UIFont systemFontOfSize:fontDescriptor.pointSize weight:weight];
 }
 
 UIImage* CaptureViewWithOption(UIView* view,
@@ -290,14 +246,7 @@ bool IsWindowedMode(UIWindow* window) {
 }
 
 bool CanShowTabStrip(UITraitCollection* traitCollection) {
-  if (IsRegularXRegularSizeClass(traitCollection)) {
-    return true;
-  }
-  if (@available(iOS 26, *)) {
-    return ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET;
-  }
-
-  return false;
+  return IsRegularXRegularSizeClass(traitCollection);
 }
 
 bool CanShowTabStrip(id<UITraitEnvironment> environment) {

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback.h"
 #include "base/json/json_reader.h"
@@ -15,6 +16,7 @@
 #include "base/types/expected.h"
 #include "chrome/browser/web_applications/isolated_web_apps/update_manifest/update_manifest.h"
 #include "net/base/address_list.h"
+#include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/ip_address_space_util.h"
@@ -36,6 +38,18 @@ namespace {
 constexpr size_t kMaxUpdateManifestLength = 5 * 1024 * 1024;
 
 }  // namespace
+
+// static
+std::string_view UpdateManifestFetcher::ErrorToString(Error error) {
+  switch (error) {
+    case Error::kDownloadFailed:
+      return "Failed to download update manifest";
+    case Error::kInvalidJson:
+      return "Update manifest contains invalid JSON";
+    case Error::kInvalidManifest:
+      return "Invalid update manifest format";
+  }
+}
 
 UpdateManifestFetcher::UpdateManifestFetcher(
     GURL url,
@@ -127,6 +141,8 @@ void UpdateManifestFetcher::DownloadUpdateManifest(
 
   auto resource_request = std::make_unique<network::ResourceRequest>();
   resource_request->url = url_;
+  resource_request->load_flags =
+      net::LOAD_DISABLE_CACHE | net::LOAD_BYPASS_CACHE;
   // Cookies are not allowed.
   resource_request->credentials_mode = network::mojom::CredentialsMode::kOmit;
 
@@ -210,15 +226,10 @@ void UpdateManifestFetcher::ParseUpdateManifest(
 
   std::move(fetch_callback_)
       .Run(update_manifest.transform_error(
-          [](UpdateManifest::JsonFormatError error) -> Error {
-            switch (error) {
-              case UpdateManifest::JsonFormatError::kRootNotADictionary:
-              case UpdateManifest::JsonFormatError::kChannelsNotADictionary:
-              case UpdateManifest::JsonFormatError::kChannelNotADictionary:
-              case UpdateManifest::JsonFormatError::kVersionsNotAnArray:
-              case UpdateManifest::JsonFormatError::kVersionEntryNotADictionary:
-                return Error::kInvalidManifest;
-            }
+          [this](UpdateManifest::JsonFormatError error) -> Error {
+            DVLOG(1) << "Unable to parse IWA Update Manifest format for URL "
+                     << url_ << ": " << UpdateManifest::ErrorToString(error);
+            return Error::kInvalidManifest;
           }));
 }
 

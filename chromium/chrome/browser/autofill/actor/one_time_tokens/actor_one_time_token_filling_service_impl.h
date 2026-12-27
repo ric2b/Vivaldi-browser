@@ -11,29 +11,37 @@
 #include <string_view>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/safe_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
 #include "chrome/browser/autofill/actor/one_time_tokens/actor_login_context.h"
 #include "chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service.h"
+#include "components/actor/core/task_id.h"
 #include "components/autofill/core/common/unique_ids.h"
+#include "components/one_time_tokens/core/browser/gmail_otp_retriever.h"
 #include "components/one_time_tokens/core/browser/one_time_token_retrieval_error.h"
-#include "components/one_time_tokens/core/browser/one_time_token_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents_observer.h"
 
 class Profile;
 
-namespace affiliations {
-class DomainRelationChecker;
-enum class MatchType;
-}  // namespace affiliations
+namespace actor {
+class AggregatedJournal;
+}  // namespace actor
 
 namespace content {
 class NavigationHandle;
 }  // namespace content
+
+class GURL;
+
+namespace url {
+class Origin;
+}  // namespace url
 
 namespace autofill {
 
@@ -46,7 +54,10 @@ class ActorOneTimeTokenFillingServiceImpl
     : public ActorOneTimeTokenFillingService,
       public content::WebContentsObserver {
  public:
-  explicit ActorOneTimeTokenFillingServiceImpl(Profile* profile);
+  ActorOneTimeTokenFillingServiceImpl(
+      Profile* profile,
+      base::SafeRef<::actor::AggregatedJournal> journal,
+      ::actor::TaskId task_id);
   ~ActorOneTimeTokenFillingServiceImpl() override;
 
   // ActorOneTimeTokenFillingService:
@@ -57,6 +68,8 @@ class ActorOneTimeTokenFillingServiceImpl
       base::span<const int> global_frame_ids) override;
   void AbortLoginTracking() override;
   std::optional<ActorLoginContext> ConsumeLoginContext() override;
+  std::optional<url::Origin> GetLoginContextOrigin() const override;
+  bool GetLoginContextShouldUseStrongMatching() const override;
   void RetrieveOtp(
       tabs::TabHandle tab_handle,
       const url::Origin& otp_frame_origin,
@@ -74,49 +87,32 @@ class ActorOneTimeTokenFillingServiceImpl
   FormFillingContextStatus ValidateFormFillingContext(
       tabs::TabHandle tab_handle,
       base::span<const FieldGlobalId> trigger_field_ids) const override;
+  void FetchUserDataProcessingConsent(
+      FetchUserDataProcessingConsentCallback callback) override;
   base::WeakPtr<ActorOneTimeTokenFillingService> GetWeakPtr() override;
 
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle* handle) override;
 
  private:
-  void SubscribeForOneTimeToken();
-  void CheckSenderDomainMatchesFrameToFill(
-      std::string_view sender_address,
-      base::OnceCallback<void(std::optional<affiliations::MatchType>)>
-          callback);
-  void CheckCachedTokenMatch(
-      std::vector<one_time_tokens::OneTimeToken> cached_tokens,
-      size_t index);
-  bool IsMatchTypeAllowed(
-      std::optional<affiliations::MatchType> match_type) const;
-  void OnCachedTokenMatchChecked(
-      std::vector<one_time_tokens::OneTimeToken> cached_tokens,
-      size_t index,
-      std::optional<affiliations::MatchType> match_type);
-  void OnOneTimeTokenReceived(
-      one_time_tokens::OneTimeTokenSource source,
-      base::expected<one_time_tokens::OneTimeToken,
+  void OnOtpRetrieved(
+      const GURL& url,
+      base::expected<one_time_tokens::GmailOtpRetriever::Result,
                      one_time_tokens::OneTimeTokenRetrievalError> result);
-  void OnReceivedTokenMatchChecked(
-      one_time_tokens::OneTimeToken token,
-      std::optional<affiliations::MatchType> match_type);
+  // Receives log messages emitted by `OneTimeTokenService` (and underlying
+  // backend fetchers) via `LOG_OTT` and forwards them to `journal_`.
+  void OnBackendLogMessage(std::string_view message);
 
   raw_ptr<Profile> profile_ = nullptr;
+  base::SafeRef<::actor::AggregatedJournal> journal_;
+  ::actor::TaskId task_id_;
+  base::CallbackListSubscription log_subscription_;
   std::optional<ActorLoginContext> active_login_context_;
-  url::Origin otp_frame_origin_;
-  bool is_login_flow_ = false;
-  std::unique_ptr<affiliations::DomainRelationChecker> domain_relation_checker_;
-  one_time_tokens::ExpiringSubscription subscription_;
+  std::unique_ptr<one_time_tokens::GmailOtpRetriever> gmail_otp_retriever_;
   base::OnceCallback<void(
       base::expected<std::string, one_time_tokens::OneTimeTokenRetrievalError>)>
       retrieve_otp_callback_;
   std::unique_ptr<ActorFillingObserver> filling_observer_;
-
-  // This weak pointer factory is used exclusively to invalidate pointers that
-  // were given out to OTP retrieval requests.
-  base::WeakPtrFactory<ActorOneTimeTokenFillingServiceImpl>
-      retrieve_otp_weak_ptr_factory_{this};
 
   base::WeakPtrFactory<ActorOneTimeTokenFillingServiceImpl> weak_ptr_factory_{
       this};

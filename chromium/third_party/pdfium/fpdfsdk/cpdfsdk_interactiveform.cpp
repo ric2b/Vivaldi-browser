@@ -213,11 +213,8 @@ void CPDFSDK_InteractiveForm::AddMap(CPDF_FormControl* pControl,
   map_[pdfium::WrapUnowned(pControl)] = pWidget;
 }
 
-void CPDFSDK_InteractiveForm::RemoveMap(CPDF_FormControl* pControl) {
-  auto it = map_.find(pControl);
-  if (it != map_.end()) {
-    map_.erase(it);
-  }
+void CPDFSDK_InteractiveForm::RemoveMap(CPDF_FormControl* control) {
+  map_.erase(control);
 }
 
 void CPDFSDK_InteractiveForm::EnableCalculate(bool bEnabled) {
@@ -376,27 +373,6 @@ void CPDFSDK_InteractiveForm::UpdateField(CPDF_FormField* pFormField) {
         formfiller->GetViewBBox(form_fill_env_->GetPageView(pPage), pWidget);
     form_fill_env_->Invalidate(pPage, rect);
   }
-}
-
-bool CPDFSDK_InteractiveForm::OnKeyStrokeCommit(CPDF_FormField* pFormField,
-                                                const WideString& csValue) {
-  CPDF_AAction aAction = pFormField->GetAdditionalAction();
-  if (!aAction.ActionExist(CPDF_AAction::kKeyStroke)) {
-    return true;
-  }
-
-  CPDF_Action action = aAction.GetAction(CPDF_AAction::kKeyStroke);
-  if (!action.HasDict()) {
-    return true;
-  }
-
-  CFFL_FieldAction fa;
-  fa.bModifier = false;
-  fa.bShift = false;
-  fa.sValue = csValue;
-  form_fill_env_->DoActionFieldJavaScript(action, CPDF_AAction::kKeyStroke,
-                                          pFormField, &fa);
-  return fa.bRC;
 }
 
 bool CPDFSDK_InteractiveForm::OnValidate(CPDF_FormField* pFormField,
@@ -570,9 +546,6 @@ bool CPDFSDK_InteractiveForm::BeforeValueChange(CPDF_FormField* pField,
   if (!IsFormFieldTypeComboOrText(fieldType)) {
     return true;
   }
-  if (!OnKeyStrokeCommit(pField, csValue)) {
-    return false;
-  }
   return OnValidate(pField, csValue);
 }
 
@@ -597,9 +570,6 @@ bool CPDFSDK_InteractiveForm::BeforeSelectionChange(CPDF_FormField* pField,
   RetainPtr<CPDF_FormField> protector(pField);
   if (pField->GetFieldType() != FormFieldType::kListBox) {
     return true;
-  }
-  if (!OnKeyStrokeCommit(pField, csValue)) {
-    return false;
   }
   return OnValidate(pField, csValue);
 }

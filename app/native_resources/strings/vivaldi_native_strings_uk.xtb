@@ -45,10 +45,8 @@
 <translation id="2141974047387702305">Під час завантаження файлів оновлення сталася помилка. Будь ласка, перевірте інтернет-з'єднання та спробуйте ще раз.</translation>
 <translation id="2142146492302700970">Не вдалося знайти запис 'encrypted_key' для вихідного профілю</translation>
 <translation id="2209970441698102782">Не вдалося знайти локальний стан для вихідного профілю</translation>
-<translation id="2225863440766607138">Трекерів</translation>
 <translation id="2226825946708954262">⚠ Продовжити зі втратою даних</translation>
 <translation id="2339641773402824483">Перевірка оновлень...</translation>
-<translation id="2429571091666452569">Зі списку:</translation>
 <translation id="2441056087170876076">Монстр 2</translation>
 <translation id="2443880093901730341">Не вдалося запитати файл бази даних історії</translation>
 <translation id="2444387452209867610">Вставити нотатку</translation>
@@ -84,7 +82,6 @@
 <translation id="3259769196742189631">Перевірка на W3C</translation>
 <translation id="3291915639428159043">Автовідтворення заблоковане</translation>
 <translation id="3302905971452834934">Монстр 1</translation>
-<translation id="3308738399950580893">рекламу</translation>
 <translation id="3334610655141903168">(немає заголовку)</translation>
 <translation id="3372505110412186107">Версія Vivaldi <ph name="VERSION" /> є найновішою.</translation>
 <translation id="3378346665180477942">Недійсний файл закладок</translation>
@@ -102,7 +99,6 @@
 <translation id="3588820906588687999">Відкрити зображення в новій вкладці</translation>
 <translation id="3601066750251199488">Монстр 3</translation>
 <translation id="3620979700683094848">Сайти можуть автоматично відтворювати відео</translation>
-<translation id="3650023731264842343">Під час завантаження такої сторінки:</translation>
 <translation id="3658651522139217005">Opera GX</translation>
 <translation id="3680031241659195730">Доступна нова версія Vivaldi!</translation>
 <translation id="3694122362646626770">Вебсайти</translation>
@@ -116,7 +112,6 @@
 <translation id="3822431842304177896">Новий роздільник</translation>
 <translation id="3832132597516774400">Краєвид 5</translation>
 <translation id="3861977424605124250">Показувати під час запуску</translation>
-<translation id="3894751534882749287">Якщо ви хочете переглянути сторінку в будь-якому випадку, ви можете змінити рівень захисту у спливному вікні або натисніть кнопку Дозволити</translation>
 <translation id="3914946330804881301">Імпортовано з Opera</translation>
 <translation id="3921292902397893431">Монстр 8</translation>
 <translation id="3943857333388298514">Вставити</translation>
@@ -152,7 +147,6 @@
 <translation id="4636708767492582204">Надіслати по пошті</translation>
 <translation id="4677434526832593569">Тварина 8</translation>
 <translation id="4729666228450010210">Неможливо прочитати файл Експрес-панелі</translation>
-<translation id="4736016046474602958">Блокувальник стеження</translation>
 <translation id="474217410105706308">Вимкнути звук</translation>
 <translation id="4861715717329665002">Автозбережені сесії</translation>
 <translation id="4881695831933465202">Відкрити</translation>
@@ -192,7 +186,6 @@
 <translation id="6234173136417926046">Установити як фон Експрес-панелі</translation>
 <translation id="630690498669249215">Файл закладок Opera</translation>
 <translation id="6339818817272922368">Локальний обліковий запис</translation>
-<translation id="6376435169746695498">Завантаження цієї сторінки було заблоковано збігом <ph name="BLOCKER_NAME" /></translation>
 <translation id="6398710281890660037">Захистити мій профіль</translation>
 <translation id="6438786710866753178">Краєвид 4</translation>
 <translation id="6477028720702061455">Виберіть папку профілю Opera для імпорту</translation>
@@ -215,7 +208,6 @@
 <translation id="7086554968911045110">Краєвид 7</translation>
 <translation id="7099506190679014195">Безпечне оновлення сховища ключів</translation>
 <translation id="7111492742514999492">Краєвид 9</translation>
-<translation id="7113310725918019676">Дозволити <ph name="BLOCKED_TYPE" /> з сервера <ph name="DOMAIN" /></translation>
 <translation id="7230790743794586907">Не вдалося відкрити файл бази даних для входу</translation>
 <translation id="7277237102285741596">https://vivaldi.com/blog/manifest-v3-webrequest-and-ad-blockers/</translation>
 <translation id="7283555985781738399">Гостьовий режим</translation>
@@ -223,7 +215,6 @@
 <translation id="7321500017121629018">Активний вчора</translation>
 <translation id="7337881442233988129">Chromium</translation>
 <translation id="7382439465323652245">Не вдалося знайти запис 'os_crypt' для вихідного профілю</translation>
-<translation id="7421665776469827022">Даних збережено</translation>
 <translation id="7454640759045234067">Трекерів заблоковано</translation>
 <translation id="7508642657131162635">Налаштування Brave недоступні, поки цей браузер працює. Щоб імпортувати ці налаштування до Vivaldi, збережіть свою роботу та закрийте всі вікна Brave. Потім натисніть кнопку «Продовжити».</translation>
 <translation id="7515032462649518126">Вибрати власне зображення</translation>
@@ -244,7 +235,6 @@
 <translation id="8034402064393340023">Наше зобов'язання щодо вашої приватності</translation>
 <translation id="8044382196220116469">Не дозволяти сайтам автоматично відтворювати відео</translation>
 <translation id="8099620695029051217">Копіювати адресу сторінки</translation>
-<translation id="8119307142152921512">стеження та рекламу</translation>
 <translation id="8197810018650377191">Помістити сторінку в закладки</translation>
 <translation id="8248593573177859437">Звіт про приватність</translation>
 <translation id="8261506727792406068">Видалити</translation>
@@ -271,7 +261,6 @@
 <translation id="8894900864683381599">Додати посилання на веб-панель</translation>
 <translation id="8912720443398351457">Ви дійсно бажаєте вийти з Vivaldi?</translation>
 <translation id="8924818205225323428">Файл історії відсутній</translation>
-<translation id="8940028675168378100">Блоковано <ph name="BLOCKER_NAME" /></translation>
 <translation id="8947109330183116400">Вибрати HTML файл закладок</translation>
 <translation id="9017566390391482291">Виберіть папку профілю Vivaldi для імпорту</translation>
 <translation id="9048058608784130603">Оновлення готове <ph name="VERSION" /></translation>
@@ -285,7 +274,6 @@
 <translation id="9149866541089851383">Редагувати...</translation>
 <translation id="9157539936604258187">Відкрити посилання</translation>
 <translation id="9169060351863393881">Opera 12.x</translation>
-<translation id="9180553614777056266">Блокувальник реклами</translation>
 <translation id="9188210215803842004">Деталі про вебсайти та трекери</translation>
 <translation id="939305735877869636">Brave</translation>
 <translation id="970294721402795299">Краєвид 16</translation>

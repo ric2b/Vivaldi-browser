@@ -21,10 +21,6 @@
             "type": "string",
             "optional": true
           },
-          "existingGroup": {
-            "type": "boolean",
-            "optional": true
-          },
           "success": {
             "type": "boolean"
           }
@@ -34,7 +30,6 @@
         "id": "TabMotionTweaks",
         "type": "string",
         "enum": [
-          "target-is-tab",
           "strip-up", // Does not stick into any group unless "on".
           "strip-down", // Moves within the group only.
           "strip-accordion", // Falls into the group only if the both neighbor tabs are within the same group.
@@ -51,6 +46,13 @@
           "ungroup", // remove group from all the moving tabs (use this with caution as it may break the group)
           "expand-related",
           "collapsed-above"
+        ]
+      },
+      {
+        "id": "SpecialWorkspace",
+        "type": "string",
+        "enum": [
+          "window"
         ]
       },
       {
@@ -122,6 +124,18 @@
             "type": "boolean",
             "optional": true,
             "description": "If the tab should be quiet."
+          }
+        }
+      },
+      {
+        "id": "GroupDescriptor",
+        "type": "object",
+        "properties": {
+          "extId": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "integer"
           }
         }
       },
@@ -507,9 +521,12 @@
                 "items": { "$ref": "TabMotionTweaks" }
               },
               "workspaceId": {
-                "type": "number",
                 "optional": true,
-                "description": "Target workspace id"
+                "description": "Target workspace id",
+                "choices": [
+                  { "$ref": "SpecialWorkspace" },
+                  { "type": "number" }
+                ]
               },
               "debug": {
                 "type": "string",
@@ -530,11 +547,6 @@
           ]
         }
       },
-
-
-
-
-
       {
         "name": "clone",
         "type": "function",
@@ -563,6 +575,16 @@
             "type": "boolean",
             "name": "pinned",
             "description" :  "Specifies the pinned state of the cloned tab."
+          },
+          {
+            "type": "number",
+            "name": "workspaceId",
+            "description": "Workspace where to put the clone."
+          },
+          {
+            "type": "boolean",
+            "name": "after",
+            "description": "Put after the index (before is by default). This allows duplicate the last tab in the stack without the tab post-motion."
           }
         ],
         "returns_async": {
@@ -623,6 +645,31 @@
             {
               "name": "tabInfo",
               "$ref": "UpdateTabInfo"
+            }
+          ]
+        }
+      },
+      {
+        "name": "getGroupExtId",
+        "type": "function",
+        "description": "Converts groupim groupId <=> vivaldi stackId",
+        "parameters": [
+          {
+            "choices": [
+              {"type": "integer"},
+              {"type": "string"}
+            ],
+            "name": "groupId",
+            "minimum": 0
+          }
+        ],
+        "returns_async": {
+          "name": "callback",
+          "optional": true,
+          "parameters": [
+            {
+              "name": "extId",
+              "$ref": "GroupDescriptor"
             }
           ]
         }

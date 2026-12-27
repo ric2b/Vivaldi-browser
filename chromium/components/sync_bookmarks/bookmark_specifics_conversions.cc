@@ -713,6 +713,11 @@ base::Uuid GetPermanentFolderUuidForServerDefinedUniqueTag(
     return base::Uuid::ParseLowercase(bookmarks::kMobileBookmarksNodeUuid);
   }
 
+  // Vivaldi
+  if (server_defined_unique_tag == syncer::kTrashBookmarksTag) {
+    return base::Uuid::ParseLowercase(bookmarks::kVivaldiTrashNodeUuid);
+  }
+
   return base::Uuid();
 }
 

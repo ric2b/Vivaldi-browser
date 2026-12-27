@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="mr">
-<translation id="1035560095760914532">Chrome कधीही अ‍ॅक्सेस करण्यासाठी ते तळाशी ठेवा</translation>
 <translation id="1076643793026027628">Chrome हे गुप्त मोडमध्ये YouTube गुप्त मोड लिंक आपोआप उघडते.</translation>
 <translation id="1081114897601629648">पुढील पासवर्ड Google Password Manager मध्ये इंपोर्ट केले नव्हते, कारण ते आवश्यकतांशी जुळत नाहीत.</translation>
 <translation id="1086486568852410168">Google Lens वापरून शोधा</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chrome मधून</translation>
 <translation id="124228879633599436">तुमचे Chrome कालबाह्य झाले आहे. सुरक्षित राहण्यासाठी अपडेट करा.</translation>
 <translation id="1258531953614971819">Chrome टीप: Chrome तुमच्या होम स्क्रीनवर हलवा</translation>
+<translation id="1333577334443425318">इतर अ‍ॅप्सवरून लिंक कॉपी करणे थांबवण्यासाठी Chrome ला तुमचे डीफॉल्ट बनवा.</translation>
 <translation id="1333745675627230582">Chrome Dino गेम खेळा</translation>
 <translation id="1343830902827845050">Chrome मध्ये साइन इन करा</translation>
 <translation id="1352919863522755794">Google Password Manager ला तुमचे पासवर्ड तपासता आले नाहीत. तुमचे इंटरनेट कनेक्शन तपासून पहा.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">तुमच्या सर्व डिव्हाइसवर तुमचे टॅब, पासवर्ड आणि पेमेंटशी संबंधित माहिती सिंक करण्यासाठी Chrome डीफॉल्ट म्हणून सेट करा</translation>
 <translation id="1504372625950710826">Chrome ला अपडेट तपासता आली नाहीत. तुमचे इंटरनेट कनेक्शन तपासून पहा.</translation>
 <translation id="1516692594929310090">Chrome टॅब ग्रिड उघडते.</translation>
-<translation id="152319127067424683">तुमच्या iPhone च्या डॉक वरून Chrome अधिक जलद अ‍ॅक्सेस करा.</translation>
 <translation id="1526327845902180576">सुरू असल्यास:
 <ph name="BEGIN_INDENT" />  • तुमच्याप्रमाणे Chrome वापरणाऱ्या लोकांसाठी ते आणखी चांगले करण्यात मदत करा.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@
 <translation id="1554731936187952550">तुमच्याकडे हानीकारक वेबसाइटच्या विरोधात Chrome ची सर्वात मजबूत सुरक्षा आहे</translation>
 <translation id="155816064895200734">Chrome डीफॉल्ट ब्राउझर म्हणून सेट करा</translation>
 <translation id="1580570086594302477">नवीन Chrome गुप्त टॅब उघडतो.</translation>
+<translation id="1605168141396675642">कॉपी करण्याचा त्रास टाळा. लिंक थेट Chrome मध्ये लाँच करा.</translation>
 <translation id="1646463005043273333">Chrome ला डीफॉल्ट ब्राउझर म्हणून सेट करण्यासाठी Chrome सेटिंग उघडते.</translation>
+<translation id="1665695109862533986">एका टॅपमध्ये लिंक उघडण्यासाठी Chrome ला तुमचा डीफॉल्ट ब्राउझर म्हणून सेट करा</translation>
+<translation id="1668930590094369898">Chrome डीफॉल्ट म्हणून वापरा</translation>
 <translation id="1670609221633730681">Chrome टीप: तुमच्या अ‍ॅड्रेस बारचे स्थान निवडा</translation>
 <translation id="1683863426423719967">Chrome वरून टॅब रिमाइंडर मिळवण्यासाठी, तुमच्या iOS सेटिंग्ज मध्ये सूचना सुरू करा.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">तुमचे पासवर्ड Chrome मध्ये सेव्ह करा</translation>
 <translation id="1790080846677398234">Chrome मधील तुमच्या बुकमार्कमध्ये इनपुट केलेल्या URLs जोडते.</translation>
 <translation id="1799920918471566157">Chrome शी संबंधित टिपा</translation>
+<translation id="1802420021606590788">Chrome हे क्लाउडमधील खाजगी स्पेसमध्ये पेजची शीर्षके आणि URLs वर प्रक्रिया करते</translation>
 <translation id="1830634592642484976">हा पत्ता सध्या Chrome वर सेव्ह केला आहे. तो सर्व Google उत्पादनांवर वापरण्यासाठी, तुमच्या Google खाते <ph name="USER_EMAIL" /> मध्ये सेव्ह करा.</translation>
 <translation id="1891812034154776216">तुम्ही Chrome मधून बाहेर पडता, तेव्हा उघडे गुप्त टॅब लपवा</translation>
 <translation id="1894434821386148799">तुम्ही Chrome सेटिंग्ज आणि आणखी बऱ्याच गोष्टी इथे पाहू शकता</translation>
@@ -56,6 +59,7 @@
 <translation id="1973910962341002002">"<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />" सेटिंग्जमधून, "Chrome" सुरू करा टॉगल करा</translation>
 <translation id="1984705450038014246">तुमचा Chrome डेटा सिंक करा</translation>
 <translation id="1987779152850321833">Chrome चा पुरेपूर वापर करण्यासाठी या सुचवलेल्या कृती पूर्ण करा.</translation>
+<translation id="2049569996960148258">Chrome डीफॉल्ट म्हणून वापरा हे लपवा</translation>
 <translation id="2055826352861631739">iPad साठी बाय डीफॉल्ट Chrome वापरा</translation>
 <translation id="2056123005618757196">सोपे, सुरक्षित आणि पूर्वीपेक्षा अधिक जलद Google Chrome वापरून आणखी बरेच काही करा.</translation>
 <translation id="2120238739383482109">Chrome बुकमार्क उघडते.</translation>
@@ -64,7 +68,6 @@
 <translation id="2212318912894837281">हा पासवर्ड सेव्ह करण्यासाठी आणि तुमच्या सर्व डिव्हाइसवर Chrome डेटा मिळवण्यासाठी पासफ्रेझ एंटर करा</translation>
 <translation id="2213327331203157297">Chrome मध्ये लॉकडाउन मोड बंद करण्यासाठी तो तुमच्या iPhone वर बंद करा.</translation>
 <translation id="2242467532204595597">तुम्ही मेसेज, दस्तऐवज आणि इतर ॲप्समध्ये लिंकवर टॅप करता, तेव्हा कधीही Chrome वापरा.</translation>
-<translation id="2256384876478573507">तुम्ही तुमच्या iPhone वर ब्राउझ करण्यासाठी तयार असाल, तेव्हा Chrome अधिक जलद उघडा.</translation>
 <translation id="2270691132923135296">तुम्हाला सुरुवात करता यावी यासाठी Chrome मधील उपयुक्त मूलभूत गोष्टी जाणून घ्या</translation>
 <translation id="2311240109311056604">Chrome Dino गेम उघडते.</translation>
 <translation id="2339201583852607431">तुमचा पासवर्ड तुमचे Google खाते (<ph name="EMAIL" />) मध्ये सेव्ह केला जाईल.</translation>
@@ -73,8 +76,9 @@
 <translation id="2423077901494354337">तुम्ही आता तुमच्या डिव्हाइसवर Chrome चा पुरेपूर वापर कराल.</translation>
 <translation id="2427791862912929107">Chrome कडे अशी वैशिष्ट्ये आहेत जी तुम्हाला तुमचा इंटरनेट डेटा आणि तुम्ही किती झटापट वेबपेज लोड करू शकता हे व्यवस्थापित करण्यात मदत करतात.
 <ph name="BEGIN_LINK" />अधिक जाणून घ्या<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">मेसेज आणि दस्तऐवजांमधील लिंक थेट Chrome मध्ये उघडा.</translation>
+<translation id="2459400997522001951">झटपट टास्क पूर्ण करा आणि Chrome चा पुरेपूर वापर करण्याचे मार्ग जाणून घ्या:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Chrome {THRESHOLD} मिनिटासाठी वापरले जात नाही, तेव्हा हे होते. यामध्ये इतिहास आणि ऑटोफिलचा समावेश असू शकतो.}other{Chrome {THRESHOLD} मिनिटांसाठी वापरले जात नाही, तेव्हा हे होते. यामध्ये इतिहास आणि ऑटोफिलचा समावेश असू शकतो.}}</translation>
-<translation id="2531823184391665648">तुम्ही तुमच्या iPad वर ब्राउझ करण्यास तयार असाल, तेव्हा Chrome अधिक जलद उघडा.</translation>
 <translation id="2561231791489583059">धोकादायक साइटपासून संरक्षित राहण्यासाठी आणि तुमचे पासवर्ड सुरक्षित ठेवण्यासाठी तुमचा डीफॉल्ट ब्राउझर म्हणून Chrome वापरा</translation>
 <translation id="2574249610672786438">तुम्ही जेथून Chrome वापरत असाल तेथून तुमचे टॅब पाहण्यासाठी, तुमच्या सर्व डिव्हाइसवर साइन इन करा</translation>
 <translation id="2576431527583832481">Chrome आता आणखी सर्वोत्तम झाले आहे! नवीन आवृत्ती उपलब्ध आहे.</translation>
@@ -89,7 +93,6 @@
 <translation id="288992067439702510">तुम्ही Google Chrome ची <ph name="LIMIT" /> बुकमार्कची मर्यादा गाठली आहे, त्यामुळे तुमचे काही बुकमार्क अद्याप तुमच्या Google खाते मध्ये सेव्ह केलेले नाहीत.
 
 तुम्ही काही बुकमार्क हटवत नाही, तोपर्यंत तुमच्या खात्यामध्ये नवीन बुकमार्क सेव्ह केले जाऊ शकत नाहीत. तुम्ही आता साइन आउट केल्यास, सेव्ह न केलेले बुकमार्क हटवले जातील.</translation>
-<translation id="2901621928549457170">तुम्ही तुमच्या iPad वर असाल, तेव्हा Chrome झटपट उघडा</translation>
 <translation id="2922914028977213693">तुमच्या iPad वर Chrome चा पुरेपूर वापर करण्यासाठी इथे टॅप करा.</translation>
 <translation id="292371311537977079">Chrome सेटिंग्ज</translation>
 <translation id="2923827943290349720">तुम्ही Chrome बंद करता तेव्हा गुप्त टॅब लॉक करा</translation>
@@ -107,10 +110,10 @@
 <translation id="3140589780564632473">Chrome मध्ये व्हिज्युअल शोधा</translation>
 <translation id="314782365035065913">तुमच्या होम स्क्रीन डॉकवरून Chrome आणखी जलद ॲक्सेस करा</translation>
 <translation id="3167189358072330585">तुमचे खाते Google Chrome वर काम करत नाही. कृपया तुमच्या डोमेन ॲडमिनिस्ट्रेटरशी संपर्क साधा किंवा साइन इन करण्यासाठी एक नियमित Google खाते वापरा.</translation>
-<translation id="320747600144551583">Chrome टीप: वर्धित सुरक्षित ब्राउझिंगमुळे तुमचा दिवस चांगला जाईल</translation>
 <translation id="322254490661677575">तुमच्या Google खाते मधील Chrome डेटा वापरण्यासाठी आणि तो सेव्ह करण्यासाठी, तुमची पासफ्रेझ वापरा.</translation>
 <translation id="3303503998967553377">iOS वर Chrome ॲक्शन्स वापरा</translation>
 <translation id="3348862487678490430">Chrome मध्ये वाचन सूची आयटम जोडा</translation>
+<translation id="3350281376951945723">तुम्ही Chrome ला डीफॉल्ट म्हणून सेट करता, तेव्हा लिंक अधिक जलद उघडा</translation>
 <translation id="3357827134511189025">ऑटोफिलसाठी Chrome वापरून कोणत्याही ॲपवरून तुमच्या सेव्ह केलेल्या पासवर्ड आणि पासकीसह साइन इन करा</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Chrome {THRESHOLD} मिनिटासाठी वापरले जात नाही, तेव्हा हे होते}other{Chrome {THRESHOLD} मिनिटांसाठी वापरले जात नाही, तेव्हा हे होते}}</translation>
 <translation id="3367797402528056312">Chrome सेट करणे पूर्ण करा</translation>
@@ -131,26 +134,29 @@
 <translation id="3827545470516145620">तुम्हाला या डिव्हाइसवर साधारण सुरक्षा संरक्षण मिळत आहे</translation>
 <translation id="384394811301901750">Google Chrome आत्ता तुमचा कॅमेरा वापरू शकत नाही</translation>
 <translation id="3863841106411295595">इनपुट केलेल्या URLs या Chrome मधील तुमच्या वाचन सूचीमध्ये जोडते.</translation>
+<translation id="3878515067127964393">कॉपी करणे टाळा. Chrome ला तुमचा डीफॉल्ट iOS ब्राउझर म्हणून सेट करा.</translation>
 <translation id="3901001113120561395">Chrome चा पुरेपूर वापर करा.</translation>
 <translation id="3913386780052199712">Chrome मध्ये साइन इन केले</translation>
+<translation id="3913747277937572860">Chrome ला तुमचे डीफॉल्ट बनवा आणि वेब आशय आपोआप उघडा.</translation>
 <translation id="3984746313391923992">तुमच्या संस्थेनुसार, तुम्ही Chrome मधून साइन आउट केलेले राहणे आवश्यक आहे.</translation>
 <translation id="3988789688219830639">Google Chrome ला तुमच्या फोटो आणि व्हिडिओ ॲक्सेस नाही. iOS सेटिंग्ज &gt; गोपनीयता &gt; फोटो  ॲक्सेस सक्षम करा.</translation>
 <translation id="4064699917955374540">तुमच्या Google खाते मधील Chrome डेटा वापरण्यासाठी आणि तो सेव्ह करण्यासाठी, हे तुम्हीच आहात याची पडताळणी करा.</translation>
+<translation id="4093789416346364876">तुम्ही कुठेही ब्राउझ करत असताना Gemini इनसाइट मिळवण्यासाठी Chrome ला तुमचे डीफॉल्ट बनवा</translation>
 <translation id="411154422556990518">किमतीचा माग ठेवण्यासंबंधित अपडेट आणि Chrome टिपा मिळवत रहा.</translation>
-<translation id="4167555379306984168">Chrome मध्ये नवीन काय आहे ते पहा</translation>
 <translation id="417201473131094001">Chrome कॅनरी वर सपोर्ट नाही</translation>
 <translation id="424864128008805179">Chrome मधून साइन आउट करायचे?</translation>
+<translation id="4314240881330431451">तुम्हाला दिसणारी कोणतीही गोष्ट शोधण्यासाठी तुम्ही Chrome मधील Google Lens वापरू शकता</translation>
 <translation id="4409545895715116037">पुढील पासकी Google Password Manager मध्ये इंपोर्ट केल्या नव्हत्या, कारण त्या आवश्यकतांची पूर्तता करत नाहीत.</translation>
 <translation id="4430797724889237570">Gmail, Maps, YouTube आणि इतर अ‍ॅप्समधील लिंक Chrome मध्ये उघडा</translation>
 <translation id="447252321002412580">Chrome ची वैशिष्ट्ये आणि परफॉर्मन्स सुधारण्यात मदत करा</translation>
 <translation id="4523886039239821078">Chrome क्रॅश होण्याचे कारण काही ॲड-ऑन आहेत. कृपया ती अनइंस्टॉल करा:</translation>
 <translation id="4568024439284012497">तुमच्या iPhone च्या होम स्क्रीन वरून Chrome अधिक जलद ॲक्सेस करा.</translation>
 <translation id="4574806550936185355">"तुम्ही Chrome बंद करता, तेव्हा गुप्त टॅब लॉक करा" हे सुरू करा</translation>
+<translation id="457825396414281646">एका टॅपमध्ये लिंक उघडण्यासाठी Chrome ला तुमचा डीफॉल्ट ब्राउझर बनवा</translation>
 <translation id="4633328489441962921">Chrome ला अपडेट तपासता आले नाहीत</translation>
 <translation id="4636900170638246267">ही साइट आणि Chrome मध्ये साइन इन करा.</translation>
 <translation id="4647910807533196601">माझा नवीनतम टॅब Chrome मध्ये उघडा.</translation>
 <translation id="4693084815234024320">तुम्ही Chrome गुप्त मोडमध्ये आहात</translation>
-<translation id="4708857722625759026">तुमच्या iPad च्या डॉक वरून Chrome अधिक जलद अ‍ॅक्सेस करा.</translation>
 <translation id="4713740144985377441">तुमची फाइल अपलोड करण्यासाठी Chrome वर परत या</translation>
 <translation id="4724297637870447613">सर्व ठिकाणी Chrome वापरा</translation>
 <translation id="4738647308035481133">Google Chrome पेज</translation>
@@ -164,17 +170,15 @@
 <translation id="4903674399067644695">हे कार्ड तुम्हाला Chrome चा पुरेपूर वापर कसा करावा याविषयीच्या सूचना दाखवते.</translation>
 <translation id="49200511069271369">तुमची संस्था, <ph name="DOMAIN" />, तुम्ही साइन इन करत असलेले खाते आणि Chrome कसे वापरले जाऊ शकते हे व्यवस्थापित करते. तुमचा अ‍ॅडमिनिस्ट्रेटर काही वैशिष्ट्ये सेट करू शकतो किंवा प्रतिबंधित करू शकतो.</translation>
 <translation id="4925322001044117929">बाय डीफॉल्ट iPad वर Chrome वापरा</translation>
-<translation id="4934496192263958600">तुमचा आशय मिळवण्यासाठी Chrome मध्ये साइन इन करा</translation>
 <translation id="496747131578053942">Chrome टीप: Google Lens वापरून तुम्हाला जे दिसते ते शोधा</translation>
 <translation id="498985224078955265">हा टॅब दुसर्‍या डिव्हाइसवर पाठवण्यासाठी, दोन्ही डिव्हाइसवर Chrome मध्ये साइन इन करा.</translation>
 <translation id="5030102366287574140">Chrome तुम्हाला डेटा भंग, असुरक्षित वेबसाइट आणि आणखी बर्‍याच गोष्टींपासून सुरक्षित ठेवण्यात मदत करू शकते.</translation>
 <translation id="5109169629909011627">Chrome बुकमार्क पहा</translation>
 <translation id="5112925986883715005">Chrome वाचन सूची पहा</translation>
+<translation id="5116239826668864748">तुम्ही मेसेज, दस्तऐवज आणि इतर अ‍ॅप्समधील लिंकवर टॅप केल्यावर कधीही Chrome वापरू शकता</translation>
 <translation id="5119391094379141756">Chrome निवडा</translation>
 <translation id="5123188916260706415">Chrome मध्ये आवाज वापरून शोधा</translation>
 <translation id="5162467219239570114">Chrome कालबाह्य झाले आहे. <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" /> मध्ये अपडेट उपलब्ध नसल्यास, तुमचे डिव्हाइस यापुढे Chrome च्या नवीन आवृत्तींना सपोर्ट करत नाही याची शक्यता आहे.</translation>
-<translation id="5172049865623113551">तुम्ही तुमच्या iPhone वर असाल, तेव्हा Chrome झटपट उघडा</translation>
-<translation id="5179095426828744632">तुमच्या डॉकवरून Chrome अधिक जलद ॲक्सेस करा</translation>
 <translation id="5184329579814168207">Chrome मध्ये उघडा</translation>
 <translation id="5190139289262548459">तुमची संस्था, <ph name="DOMAIN" />, तुम्ही साइन इन केलेले खाते आणि Chrome कसे वापरले जाते हे व्यवस्थापित करते.</translation>
 <translation id="5209238444239954363">Chrome ला अपडेट तपासता आली नाहीत. नंतर पुन्हा प्रयत्न करा.</translation>
@@ -238,10 +242,10 @@
 <translation id="6484712497741564393"><ph name="EMAIL" /> म्हणून साइन इन केले आहे.
 
 तुमचा डेटा हा तुमच्या पासफ्रेझसह एन्क्रिप्ट केलेला आहे. तुमच्या Google खाते मधील Chrome डेटा वापरण्यासाठी आणि सेव्ह करण्यासाठी तो एंटर करा.</translation>
-<translation id="6511034852811155835">तुमचे Chrome तुमच्यासोबत घेऊन जा</translation>
 <translation id="6533470733797826516">Chrome ऑटोफिलद्वारे आणखी जलदपणे साइन इन करा</translation>
 <translation id="6536544321553662809">लिंक सहज शेअर करण्यासाठी आणि उघडण्यासाठी Chrome ला तुमचा डीफॉल्ट ब्राउझर म्हणून सेट करा</translation>
 <translation id="6545449117344801102">Chrome हे पत्ते डिटेक्ट करते आणि तुम्हाला दिशानिर्देश व स्थानिक माहिती देण्यासाठी Google Maps वापरते.</translation>
+<translation id="660537754475262202">इथे लिंक झटपट लाँच करण्यासाठी Chrome ला तुमचा डीफॉल्ट ब्राउझर बनवा.</translation>
 <translation id="6611692150236062461">तुमचे सेव्ह केलेले पासवर्ड इतर ॲप्समध्ये सहजपणे मिळवण्याकरिता, ऑटोफिलसाठी Chrome निवडा.</translation>
 <translation id="6636941099779251629">तुमच्या संस्थेनुसार Chrome वापरण्यासाठी तुम्ही साइन इन करणे आवश्यक आहे. <ph name="BEGIN_LINK" />अधिक जाणून घ्या<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">तुमचा आयपी अ‍ॅड्रेस लपवणार्‍या गोपनीयता सर्व्हरद्वारे URL चा क्लिष्ट भाग Google ला पाठवते. साइटने तुमचा पासवर्ड चोरण्याचा प्रयत्न केल्यास किंवा तुम्ही हानिकारक फाइल डाउनलोड केल्यास, Chrome कदाचित पेज आशयाच्या भागांसह URLs देखील Google ला पाठवेल.</translation>
@@ -249,7 +253,6 @@
 <translation id="6684809838922667136">Chrome मध्ये सुधारणा करा</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Chrome {THRESHOLD} मिनिटासाठी वापरले जात नाही, तेव्हा हे होते. तुम्ही साइन इन केले असताना फक्त या डिव्हाइसवर सेव्ह केलेला डेटा हटवला जाईल. यामध्ये इतिहास आणि पासवर्ड यांचा समावेश असू शकतो.}other{Chrome {THRESHOLD} मिनिटांसाठी वापरले जात नाही, तेव्हा हे होते. तुम्ही साइन इन केले असताना फक्त या डिव्हाइसवर सेव्ह केलेला डेटा हटवला जाईल. यामध्ये इतिहास आणि पासवर्ड यांचा समावेश असू शकतो.}}</translation>
 <translation id="6709398533399187136">तुमचा पासवर्ड डेटा भंगामध्ये उघड झाला होता. Google पासवर्ड व्यवस्थापक तो आता बदलण्याची शिफारस करतो.</translation>
-<translation id="6718973358446066955">तुम्ही Chrome सेट करणे जवळजवळ पूर्ण केले आहे!</translation>
 <translation id="6820553595690137150">पासफ्रेझ एन्क्रिप्शनमध्ये पेमेंट पद्धती आणि पत्ते समाविष्ट नसतात.
 
 हे सेटिंग बदलण्यासाठी, <ph name="BEGIN_LINK" />तुमच्या खात्यामधील Chrome डेटा हटवणे<ph name="END_LINK" /> हे करा.</translation>
@@ -260,13 +263,14 @@
 तुमच्या Chrome अनुभवामध्ये सुधारणा करण्यासाठी डेटा वापरणाऱ्या आणखी सेटिंग्जकरिता, <ph name="BEGIN_LINK" />Google सेवा<ph name="END_LINK" /> यावर जा.</translation>
 <translation id="6922332667202044570">Chrome मधील ब्राउझिंग डेटा हटवा.</translation>
 <translation id="6924922227983877439">बाय डीफॉल्ट Chrome मध्ये लिंक उघडा</translation>
+<translation id="6926395711547387358">Chrome ला डीफॉल्ट म्हणून सेट करा</translation>
 <translation id="6975725306479268850">ऑटोफिल साठी Chrome निवडा</translation>
-<translation id="7001031184470316752">Chrome तुमच्या डॉकवर हलवा</translation>
 <translation id="7038674195294813388">iOS मध्ये डीफॉल्ट अ‍ॅप्स सेटिंग्ज उघडा, त्यानंतर "ब्राउझर अ‍ॅप" वर टॅप करा आणि Chrome निवडा.</translation>
 <translation id="7056826488869329999">Chrome मध्ये सुरक्षितता तपासणी उघडते आणि रन करते.</translation>
 <translation id="7061455974939528301">Chrome आयकन प्रेस करून धरून ठेवा आणि "होम स्क्रीन संपादित करा" यावर क्लिक करा</translation>
 <translation id="7095110968493193530"><ph name="EMAIL" /> साठी Google Password Manager</translation>
 <translation id="7124339256045485976">Chrome अप टू डेट ठेवा</translation>
+<translation id="7135936755418321901">वेबसाइटसोबत तुमचे स्थान शेअर करण्यासाठी, Chrome ला तुमचे स्थान वापरू देण्याकरिता सेटिंग्ज वर टॅप करा.</translation>
 <translation id="7145599899567697473">Chrome मध्ये पासवर्ड सेव्ह करा आणि ऑटोफिल करा</translation>
 <translation id="7161390184744336561">Google Chrome कालबाह्य झाले आहे</translation>
 <translation id="7165736900384873061">Google Chrome QR स्कॅनर वापरणे आरंभ करा</translation>
@@ -277,9 +281,11 @@
 <translation id="722167379782941918">Chrome वर्धित संरक्षणाची शिफारस करते</translation>
 <translation id="723787869754590019">ऑटोफिल साठी Chrome वापरा</translation>
 <translation id="7261678641327190792">Chrome तुमचे पासवर्ड तपासू शकत नाही</translation>
+<translation id="7272091023280308138">पुढच्या वेळी URLs कॉपी न करता थेट Chrome मध्ये लिंक उघडा.</translation>
 <translation id="7272930098487145294">इमेज सेव्ह करण्यासाठी, तुमच्या फोटोंमध्ये Chrome ला जोडण्यासाठी सेटिंग्ज वर टॅप करा</translation>
 <translation id="7275945473750112644">तुमचे खाते <ph name="HOSTED_DOMAIN" /> द्वारे व्यवस्थापित केले जात असल्याने, या डिव्हाइसवरून तुमचा Chrome डेटा साफ केला जाईल</translation>
 <translation id="7284245284340063465">तुम्ही तुमचा पासफ्रेझ विसरल्यास किंवा तुम्हाला हे सेटिंग बदलायचे असल्यास, <ph name="BEGIN_LINK" />तुमच्या खात्यामधील Chrome हटवणे<ph name="END_LINK" /> हे करा.</translation>
+<translation id="7287957555760192025">तुम्ही सूचना निवडल्यास किंवा त्याकडे दुर्लक्ष केल्यास, भविष्यात तुम्हाला आणखी सुसंबद्ध सूचना दाखवण्यात मदत करण्यासाठी Chrome जुळवून घेईल.</translation>
 <translation id="7296102444587051536">iOS साठी Chrome</translation>
 <translation id="7299681342915173313">तुम्ही कधीही ईमेल, दस्तऐवज आणि इतर अ‍ॅप्स यांमधील लिंकवर टॅप करता, तेव्हा आता Chrome वापरू शकता.</translation>
 <translation id="7334364820047587268">तुमच्याकडे तुमच्या Google Password Manager मध्ये आधीपासून या खात्यांसाठीचे पासवर्ड आहेत. तुम्ही खालीलपैकी एखादा पासवर्ड इंपोर्ट करण्याचे ठरवल्यास, तो सद्य पासवर्डची जागा घेईल.</translation>
@@ -292,6 +298,7 @@
 <translation id="7466693328838535498">शोध विजेट बॉक्समध्ये, Chrome एंटर करा</translation>
 <translation id="7477056987201678345">Chrome डेटा हटवत आहे…</translation>
 <translation id="7492574581995589075">तुमच्या संस्थेने तुमच्या Google खाते मधील Chrome डेटा वापरण्याची आणि सेव्ह करण्याची क्षमता बंद केली आहे. नवीन बुकमार्क, पासवर्ड आणि आणखी बऱ्याच गोष्टी फक्त या डिव्हाइसवर सेव्ह केल्या जातील.</translation>
+<translation id="752120807649195785">लिंक कॉपी करण्याऐवजी एका टॅपमध्ये उघडण्यासाठी Chrome ला डीफॉल्ट म्हणून सेट करा.</translation>
 <translation id="7540272326042438331">Chrome शेअर करा</translation>
 <translation id="7575971113404272499">Chrome टीप: बाय डीफॉल्ट Chrome वापरा</translation>
 <translation id="7581063337314642333">Chrome मधील टॅब ग्रिडला भेट द्या</translation>
@@ -331,13 +338,13 @@
 <translation id="8245080522851805544">तुम्ही Chrome बंद करता, तेव्हा डिव्हाइस ऑथेंटिकेशन वापरून तुमचे ब्राउझिंग खाजगी ठेवा</translation>
 <translation id="8248887045858762645">Chrome संबंधित टीप</translation>
 <translation id="8265730590513812063">Chrome मेनू उघडा</translation>
+<translation id="8276803169904409881">इतर अ‍ॅप्सवरून लिंक झटपट उघडण्यासाठी Chrome ला डीफॉल्ट म्हणून सेट करा.</translation>
 <translation id="8284376267694582021">लहान मुलांच्या सुरक्षिततेशी संबंधित वैशिष्ट्ये मिळवण्यासाठी, तुम्ही लहान मुलासाठी सेट केलेले Google खाते वापरू शकता किंवा खात्याशिवाय Chrome वापरू शकता. <ph name="BEGIN_LINK" />अधिक जाणून घ्या<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">पेमेंट पद्धती आणि पत्ते एन्क्रिप्ट केले जाणार नाहीत. Chrome वरील ब्राउझिंग इतिहास सिंक होणार नाही.
 
 फक्त तुमचा पासफ्रेझ असलेली कोणतीही व्यक्ती तुमचा एन्क्रिप्ट केलेला डेटा वाचू शकते. पासफ्रेझ Google कडे पाठवला किंवा त्याद्वारे स्टोअर केलेला नाही. तुम्ही तुमचा पासफ्रेझ विसरल्यास किंवा हे सेटिंग बदलायचे असल्यास, <ph name="BEGIN_LINK" />तुमच्या खात्यामधील Chrome डेटा हटवणे<ph name="END_LINK" /> हे करा.</translation>
 <translation id="8370517070665726704">कॉपीराइट <ph name="YEAR" /> Google LLC. सर्व हक्क राखीव.</translation>
 <translation id="8371138994040262994">Chrome मध्ये सेटिंग्ज उघडतात.</translation>
-<translation id="8375378038757507658">मेसेज किंवा इतर अ‍ॅप्समधील लिंकवर टॅप करताना कधीही Chrome सहजपणे वापरा.</translation>
 <translation id="8387459386171870978">Chrome वापरणे पुढे सुरू ठेवा</translation>
 <translation id="8392023217086447677">Chrome गुप्त मोड मध्ये उघडली आहे</translation>
 <translation id="840168496893712993">काही ॲड-ऑनमुळे Chrome क्रॅश होऊ शकते. कृपया ते अनइंस्टॉल करून पहा.</translation>
@@ -352,10 +359,12 @@
 <translation id="8544583291890527417">Chrome तुमच्यासाठी डिटेक्ट करत असलेल्या गोपनीयता किंवा सुरक्षा यांसंबंधी कोणत्याही समस्यांबाबत इशारे.</translation>
 <translation id="855027533751209304">Chrome टीप: तुम्ही जे पाहता ते शोधा</translation>
 <translation id="8558480467877843976">तुम्ही आता मेसेज, दस्तऐवज आणि इतर अ‍ॅप्समधील लिंक ब्राउझ करता किंवा त्यावर टॅप करता, तेव्हा Chrome कधीही वापरू शकता.</translation>
+<translation id="8589791109349384456">सूचना बंद केल्याने इतर वैशिष्ट्यांसाठी पेजची शीर्षके आणि URLs यांवर Chrome द्वारे केली जाणारी प्रक्रिया नियंत्रित केली जात नाही. तुम्ही तुमच्या <ph name="BEGIN_LINK" />सिंक सेटिंग्ज<ph name="END_LINK" /> मध्ये या डेटाचा अ‍ॅक्सेस व्यवस्थापित करू शकता.</translation>
 <translation id="8603022514504485810">Google Password Manager ला सर्व पासवर्ड तपासता आले नाहीत. उद्या पुन्हा प्रयत्न करा किंवा <ph name="BEGIN_LINK" />तुमच्या Google खाते मध्ये पासवर्ड तपासा.<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">Chrome मध्ये तुमचे Safari पासवर्ड, इतिहास, बुकमार्क आणि क्रेडिट कार्ड वापरा</translation>
 <translation id="8630122478628016441">“तुम्ही Chrome बंद करता, तेव्हा गुप्त टॅब लॉक करा” हे सुरू करा.</translation>
 <translation id="8673726683583791503">Google Lens वापरून खरेदी करा</translation>
+<translation id="869525545193934083">Chrome ला डीफॉल्ट म्हणून कसे सेट करावे याबद्दलचा फुल स्क्रीन व्हिडिओ: iOS मध्ये Chrome सेटिंग्ज उघडा, "डीफॉल्ट ब्राउझर ॲप" वर टॅप करा आणि Chrome निवडा.</translation>
 <translation id="8765470054473112089">तुम्ही अ‍ॅड्रेस बार किंवा सर्च बॉक्समध्ये टाइप करता, तेव्हा अधिक चांगल्या सूचना मिळवण्यासाठी तुम्ही जे टाइप करता ते Chrome तुमच्या डीफॉल्ट शोध इंजीनला पाठवते. हे गुप्त मोड मध्ये बंद आहे.</translation>
 <translation id="8772179140489533211">Chrome मध्ये साइन इन करण्यासाठी सूचना दाखवते.</translation>
 <translation id="8788269841521769222">तुम्ही हा पासवर्ड लक्षात ठेवण्याची आवश्यकता नाही. तो <ph name="EMAIL" /> साठी Google पासवर्ड व्यवस्थापक यामध्ये सेव्ह केला जाईल</translation>
@@ -369,6 +378,7 @@
 <translation id="8865415417596392024">तुमच्या खात्यामधील Chrome डेटा</translation>
 <translation id="8874688701962049679">Chrome चा पुरेपूर वापर करण्यासाठी टिपा.</translation>
 <translation id="8897749957032330183">पासवर्ड हे Google Password Manager यामध्ये या डिव्हाइसवर सेव्ह केले जातात.</translation>
+<translation id="898288749595466683">URLs कॉपी करणे थांबवा. पेज थेट लोड करण्यासाठी Chrome ला डीफॉल्ट म्हणून सेट करा.</translation>
 <translation id="9004772704776174843">Chrome मधून साइन आउट केले आहे</translation>
 <translation id="9068336935206019333">Chrome गुप्त मोडमध्ये उघडा</translation>
 <translation id="9082304295862405388">तुम्ही Chrome मध्ये आधीच दिलेल्या परवानगीनुसार Gemini तुमचे अचूक स्थान वापरू शकते</translation>

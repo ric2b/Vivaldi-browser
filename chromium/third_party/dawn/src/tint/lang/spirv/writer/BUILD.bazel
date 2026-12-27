@@ -56,6 +56,7 @@ cc_library(
     "//src/tint/lang/core/ir",
     "//src/tint/lang/core/ir/analysis",
     "//src/tint/lang/core/ir/transform",
+    "//src/tint/lang/core/ir/validator",
     "//src/tint/lang/core/type",
     "//src/tint/lang/spirv/writer/common",
     "//src/tint/lang/spirv/writer/printer",
@@ -108,6 +109,7 @@ cc_library(
     "//src/tint/lang/core/constant",
     "//src/tint/lang/core/intrinsic",
     "//src/tint/lang/core/ir",
+    "//src/tint/lang/core/ir/validator",
     "//src/tint/lang/core/type",
     "//src/tint/lang/spirv",
     "//src/tint/lang/spirv/intrinsic",
@@ -142,7 +144,20 @@ alias(
 )
 
 alias(
+  name = "tint_build_fuzzers",
+  actual = "//src/tint:tint_build_fuzzers_true",
+)
+
+alias(
   name = "tint_build_spv_writer",
   actual = "//src/tint:tint_build_spv_writer_true",
+)
+
+selects.config_setting_group(
+    name = "tint_build_fuzzers_and_tint_build_spv_writer",
+    match_all = [
+        ":tint_build_fuzzers",
+        ":tint_build_spv_writer",
+    ],
 )
 

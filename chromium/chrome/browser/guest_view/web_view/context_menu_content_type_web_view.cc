@@ -9,7 +9,7 @@
 #include "base/command_line.h"
 #include "base/version_info/channel.h"
 #include "build/build_config.h"
-//#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/webui_url_constants.h"

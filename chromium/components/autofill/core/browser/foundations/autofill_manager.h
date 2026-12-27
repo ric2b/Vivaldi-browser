@@ -20,6 +20,7 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_forward.h"
+#include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
@@ -131,7 +132,7 @@ class AutofillManager
     // complete (if it started at all). Whether the server types have been
     // determined by then or not is unspecified.
     //
-    // TODO(crbug.com/470949499): Consider calling OnAfterFormsSeen() after the
+    // TODO(crbug.com/40232021): Consider calling OnAfterFormsSeen() after the
     // heuristics *and* the server predictions have been determined. The main
     // challenge is likely the server's possibly slow response time.
     virtual void OnBeforeFormsSeen(
@@ -213,8 +214,15 @@ class AutofillManager
         FormGlobalId form,
         FieldGlobalId field) {}
 
-    virtual void OnBeforeLoadedServerPredictions(AutofillManager& manager) {}
-    virtual void OnAfterLoadedServerPredictions(AutofillManager& manager) {}
+    // The set of `forms` for the before and after call are guaranteed to be
+    // identical, even in case the server did not send responses for some forms
+    // or the server request failed.
+    virtual void OnBeforeLoadedServerPredictions(
+        AutofillManager& manager,
+        base::span<const FormGlobalId> forms) {}
+    virtual void OnAfterLoadedServerPredictions(
+        AutofillManager& manager,
+        base::span<const FormGlobalId> forms) {}
 
     // Fired when the field types predictions of a form *may* have changed.
     // At the moment, we cannot distinguish whether autocomplete attributes or
@@ -285,11 +293,11 @@ class AutofillManager
     virtual void OnBeforeFormWithEmailVerificationTokenSubmitted(
         AutofillManager& manager,
         const FormData& form,
-        const FieldGlobalId& field) {}
+        const FieldGlobalId& email_field_id) {}
     virtual void OnAfterFormWithEmailVerificationTokenSubmitted(
         AutofillManager& manager,
         const FormData& form,
-        const FieldGlobalId& field) {}
+        const FieldGlobalId& email_field_id) {}
   };
 
   template <bool IsConst>
@@ -394,6 +402,7 @@ class AutofillManager
       const FormData& form,
       const FieldGlobalId& trigger_field_id,
       const std::vector<JavaScriptFieldModification>& field_modifications,
+      base::TimeTicks detection_start_timestamp,
       RendererEventPassKey pass_key);
 
   // Other events.
@@ -530,7 +539,7 @@ class AutofillManager
                                    mojom::SubmissionSource source) = 0;
   virtual void OnFormWithEmailVerificationTokenSubmittedImpl(
       const FormData& form,
-      const FieldGlobalId& field_id) = 0;
+      const FieldGlobalId& email_field_id) = 0;
   virtual void OnCaretMovedInFormFieldImpl(const FormData& form,
                                            const FieldGlobalId& field_id,
                                            const gfx::Rect& caret_bounds) = 0;
@@ -554,7 +563,8 @@ class AutofillManager
       const FieldGlobalId& field_id,
       const gfx::Rect& caret_bounds,
       AutofillSuggestionTriggerSource trigger_source,
-      std::optional<PasswordSuggestionRequest> password_request) = 0;
+      std::optional<PasswordSuggestionRequest> password_request,
+      base::ScopedClosureRunner scoped_on_after_ask_for_values_to_fill) = 0;
   virtual void OnDidAutofillFormImpl(const FormData& form) = 0;
   virtual void SuppressAutomaticRefillsImpl(const FillId& fill_id) = 0;
   virtual void RequestRefillImpl(const FillId& fill_id) = 0;
@@ -566,18 +576,15 @@ class AutofillManager
   virtual void OnDidDetectJavaScriptAutofillImpl(
       const FormData& form,
       const FieldGlobalId& trigger_field_id,
-      const std::vector<JavaScriptFieldModification>& field_modifications) = 0;
+      const std::vector<JavaScriptFieldModification>& field_modifications,
+      base::TimeTicks detection_start_timestamp) = 0;
   virtual void OnLoadedServerPredictionsImpl(
       base::span<const raw_ref<FormStructure>> forms) = 0;
 
   // Parses multiple forms in one go. The function proceeds in five stages:
   //
   // 1. Turn (almost) every FormData into a FormStructure.
-  // 2. Potentially query server predictions if the
-  //    `kAutofillServerQueryPredictionsEarly` feature is enabled. When the
-  //    feature is disabled, this step does nothing as server predictions are
-  //    queried in a separate call to OnFormsParsed() normally as part of the
-  //    passed in callback.
+  // 2. Query server predictions.
   // 3. Runs ML models on all FormStructures, if the necessary features are
   //    enabled.
   // 4. Run DetermineHeuristicTypes() on all FormStructures.
@@ -617,14 +624,12 @@ class AutofillManager
   void RunMlModels(AsyncContext context,
                    base::OnceCallback<void(AsyncContext)> done_callback);
 
-  // Triggers the server predictions query for all `forms` that
-  // `ShouldBeQueried()`. This is used when kAutofillServerQueryPredictionsEarly
-  // is enabled.
+  // Triggers the server predictions query for all `forms` that have
+  // `FormParsingPermission::kServerQuery`.
   void QueryServerPredictions(base::span<const FormData> forms,
                               base::TimeTicks form_seen_timestamp);
 
-  // Populates the form cache with the queried form signatures from `response`
-  // if the feature kAutofillServerQueryPredictionsEarly is enabled.
+  // Populates the form cache with the queried form signatures from `response`.
   void PopulateCacheForQueryResponse(
       base::span<const FormData> forms,
       const AutofillCrowdsourcingManager::QueryResponse& response);
@@ -641,9 +646,8 @@ class AutofillManager
       const std::vector<raw_ref<FormStructure>>& forms);
 
   // Invoked when forms from OnFormsSeen() have been parsed to
-  // |form_structures|.
-  void OnFormsParsed(const std::vector<FormData>& forms,
-                     base::TimeTicks form_seen_timestamp);
+  // `form_structures_`.
+  void OnFormsParsed(const std::vector<FormData>& forms);
 
   // Updates `form_structures_` with the information in `forms` and `context`,
   // if available. `context` is available when this function is called as a

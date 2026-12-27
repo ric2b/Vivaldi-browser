@@ -72,7 +72,7 @@
                               contextStyle:contextStyle
                                accessPoint:accessPoint];
   if (self) {
-    CHECK(viewController, base::NotFatalUntil::M142);
+    CHECK(viewController);
     CHECK(continuationProvider);
     _identity = identity;
     _promoAction = promoAction;
@@ -94,8 +94,7 @@
   [super start];
   signin::IdentityManager* identityManager =
       IdentityManagerFactory::GetForProfile(self.profile->GetOriginalProfile());
-  CHECK(!identityManager->HasPrimaryAccount(signin::ConsentLevel::kSignin),
-        base::NotFatalUntil::M148);
+  CHECK(!identityManager->HasPrimaryAccount(signin::ConsentLevel::kSignin));
   metrics::ProfileMetricsService* profileMetricsService =
       IOSProfileMetricsServiceFactory::GetForProfile(
           self.profile->GetOriginalProfile());
@@ -169,9 +168,9 @@
   } else {
     [self stopActivityOverlay];
   }
-  CHECK(!_addAccountSigninCoordinator, base::NotFatalUntil::M145);
-  CHECK(!_activityOverlayCoordinator, base::NotFatalUntil::M145);
-  CHECK(!_identityChooserCoordinator, base::NotFatalUntil::M145);
+  CHECK(!_addAccountSigninCoordinator);
+  CHECK(!_activityOverlayCoordinator);
+  CHECK(!_identityChooserCoordinator);
   _signinLogger = nil;
   // Methods on mediator's delegate should not be called anymore. If the sign-in
   // is progress, when calling the mediator disconnect method, it will call
@@ -265,13 +264,17 @@
   _mediator.delegate = nil;
   _mediator = nil;
   [self removeActivityOverlay];
+  // The identity is nil because the completion callback does not need the
+  // identity. The scene is going to be closed to prepare for a profile
+  // switch. The callback only needs to ensure every views are closed, and
+  // potentially do some logging.
   [self runCompletionWithSigninResult:SigninCoordinatorProfileSwitch
-                   completionIdentity:_identity];
+                   completionIdentity:nil];
 }
 
 - (void)instantSigninMediatorSigninIsImpossible:
     (InstantSigninMediator*)mediator {
-  CHECK_EQ(mediator, _mediator, base::NotFatalUntil::M144);
+  CHECK_EQ(mediator, _mediator);
   [self runCompletionWithSigninResult:SigninCoordinatorResultInterrupted
                    completionIdentity:nil];
 }
@@ -352,6 +355,10 @@
     case SigninCoordinatorResultInterrupted:
     case SigninCoordinatorResultCanceledByUser:
     case SigninCoordinatorProfileSwitch:
+      // The identity is nil because the completion callback does not need the
+      // identity. The scene is going to be closed to prepare for a profile
+      // switch. The callback only needs to ensure every views are closed, and
+      // potentially do some logging.
       [self runCompletionWithSigninResult:result completionIdentity:nil];
       break;
     case SigninCoordinatorUINotAvailable:

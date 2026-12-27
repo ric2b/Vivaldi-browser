@@ -40,6 +40,10 @@
 #import "ios/chrome/browser/web/model/load_timing_tab_helper.h"
 #import "net/base/url_util.h"
 
+// Vivaldi
+#import "ios/ui/settings/tabs/vivaldi_tab_insertion.h"
+// End Vivaldi
+
 namespace {
 
 // Rapidly starts leaking memory by 10MB blocks.
@@ -526,8 +530,49 @@ void UrlLoadingBrowserAgent::LoadUrlInNewTabImpl(
   insertion_params.insert_in_group = params.load_in_group;
   insertion_params.tab_group = params.tab_group;
 
+#if defined(VIVALDI_BUILD)
+  // VIB-987: Decide where the new tab is inserted.
+  VivaldiTabInsertion vivaldi_insertion;
+  WebStateList* web_state_list = browser_->GetWebStateList();
+  if (params.append_to != OpenPosition::kSpecifiedIndex &&
+      !params.load_in_group) {
+    // Was tab opened via "open link in new tab"?
+    const bool link_opened = params.append_to == OpenPosition::kCurrentTab;
+
+    vivaldi_insertion =
+        ComputeVivaldiTabInsertion(browser_->GetWebStateList(), link_opened,
+                                   params.web_params.url.GetHost());
+
+    if (vivaldi_insertion.index != VivaldiTabInsertion::kInvalidIndex) {
+      insertion_params.index = vivaldi_insertion.index;
+    }
+    if (vivaldi_insertion.add_to_existing_stack) {
+      insertion_params.insert_in_group = true;
+      const int active_index = web_state_list->active_index();
+      insertion_params.tab_group =
+          web_state_list->GetGroupOfWebStateAt(active_index)->GetWeakPtr();
+    }
+  }
+#endif  // defined(VIVALDI_BUILD)
+
   web::WebState* web_state =
       insertion_agent->InsertWebState(params.web_params, insertion_params);
+
+#if defined(VIVALDI_BUILD)
+  // Create a new stack if needed
+  if (vivaldi_insertion.create_stack_after_inserting) {
+    int new_tab_index = web_state_list->GetIndexOfWebState(web_state);
+    if (new_tab_index != WebStateList::kInvalidIndex) {
+      std::set<int> indices = {vivaldi_insertion.tab_index_to_stack_with,
+                               web_state_list->GetIndexOfWebState(web_state)};
+      web_state_list->CreateGroup(
+          indices,
+          tab_groups::TabGroupVisualData{
+              u"", TabGroup::DefaultColorForNewTabGroup(web_state_list)},
+          tab_groups::TabGroupId::GenerateNew());
+    }
+  }
+#endif  // defined(VIVALDI_BUILD)
 
   notifier_->TabWillLoadUrl(params, web_state->GetWeakPtr());
 

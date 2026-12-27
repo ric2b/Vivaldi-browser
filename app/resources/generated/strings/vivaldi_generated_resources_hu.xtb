@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Helyesírás és nyelvhelyesség megjelenítése</translation>
 <translation id="159359590073980872">Képek gyorsítótára</translation>
 <translation id="1601560923496285236">Alkalmaz</translation>
-<translation id="1603914832182249871">(Inkognitó)</translation>
 <translation id="1627276047960621195">Fájlleírók</translation>
 <translation id="166278006618318542">Nyilvános kulcs algoritmusa</translation>
 <translation id="1682548588986054654">Új inkognitó ablak</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Továbbá azt is szabályozza, hogy melyik oldal jelenik meg a cím- és keresősávban indított kereséskor.</translation>
 <translation id="174123615272205933">Egyéni</translation>
 <translation id="1744108098763830590">háttérbeli oldal</translation>
-<translation id="176587472219019965">&amp;Új ablak</translation>
 <translation id="1769104665586091481">Hivatkozás megnyitása új &amp;ablakban</translation>
 <translation id="1779468444204342338">Minimális</translation>
 <translation id="1805822111539868586">Nézetek vizsgálata</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Papírméret</translation>
 <translation id="2322193970951063277">Fejlécek és láblécek</translation>
 <translation id="2326931316514688470">Alkalmazás új&amp;ratöltése</translation>
-<translation id="2327492829706409234">Alkalmazás engedélyezése</translation>
 <translation id="2348176352564285430">Alkalmazás: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {A bővítmény támogatása hamarosan megszűnhet}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Szöveg cseréje</translation>
 <translation id="265390580714150011">Mező értéke</translation>
 <translation id="2662876636500006917">Chrome Webáruház</translation>
-<translation id="2678063897982469759">Újraengedélyezés</translation>
 <translation id="2719936478972253983">A következő cookie-k le vannak tiltva</translation>
 <translation id="2721037002783622288">Képkere&amp;sés ezzel: <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">Azonosító: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Nyelvhelyesség és helyesírás ellenőrzése</translation>
 <translation id="2785873697295365461">Fájlleírók</translation>
 <translation id="2825758591930162672">Nyilvános kulcs</translation>
-<translation id="2850541429955027218">Téma hozzáadása</translation>
 <translation id="2881076733170862447">Amikor a bővítményre kattintasz</translation>
 <translation id="2889064240420137087">Hivatkozás megnyitása...</translation>
 <translation id="2902127500170292085">A(z) <ph name="EXTENSION_NAME" /> nem tud kommunikálni ezzel a nyomtatóval. Győződj meg róla, hogy a nyomtató be van kapcsolva, majd próbáld újra.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Válassza ki a bővítmény gyökérkönyvtárát. A bővítmény frissítéséhez meg kell adni az ismét használandó privátkulcs-fájlt is.</translation>
 <translation id="3275778913554317645">Megnyitás ablakként</translation>
 <translation id="3280237271814976245">Mentés &amp;másként...</translation>
-<translation id="3285322247471302225">Új &amp;lap</translation>
 <translation id="329838636886466101">Javítás</translation>
 <translation id="33022249435934718">GDI azonosítók</translation>
 <translation id="3303818374450886607">Példányszám</translation>
@@ -182,11 +176,8 @@
 <translation id="3858860766373142691">Név</translation>
 <translation id="3861977424605124250">Megjelenítés indításkor</translation>
 <translation id="3867944738977021751">Tanúsítvány mezői</translation>
-<translation id="3905761538810670789">Alkalmazás javítása</translation>
-<translation id="3908501907586732282">Bővítmény engedélyezése</translation>
 <translation id="3909701002594999354">Az összes &amp;vezérlő megjelenítése</translation>
 <translation id="3909791450649380159">Ki&amp;vágás</translation>
-<translation id="3927932062596804919">Elutasítás</translation>
 <translation id="3936390757709632190">&amp;Hang megnyitása új lapon</translation>
 <translation id="3943582379552582368">&amp;Vissza</translation>
 <translation id="3948116654032448504">Képkere&amp;sés ezzel: <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +221,6 @@
 <translation id="4595560905247879544">Az alkalmazásokat és bővítményeket csak a kezelő (<ph name="CUSTODIAN_NAME" />) módosíthatja.</translation>
 <translation id="4613271546271159013">Egy bővítmény módosította az új lap megnyitásakor megjelenített oldalt.</translation>
 <translation id="4643612240819915418">&amp;Videó megnyitása új lapon</translation>
-<translation id="4644205769234414680">Engedélyezés inkognitóban</translation>
 <translation id="4654801841330730814">Mind</translation>
 <translation id="4677772697204437347">GPU memória</translation>
 <translation id="4681930562518940301">Az eredet&amp;i kép megnyitása új lapon</translation>
@@ -244,7 +234,6 @@
 <translation id="4840096453115567876">Mindenképp kilépsz az inkognitó módból?</translation>
 <translation id="4885692421645694729">A bővítmény nem rendelkezik további webhelyhozzáféréssel</translation>
 <translation id="488785315393301722">Részletek megjelenítése</translation>
-<translation id="4895799941222633551">Paranc&amp;sikon létrehozása…</translation>
 <translation id="4912643508233590958">Tétlen aktiválások</translation>
 <translation id="49265687513387605">Nem sikerült átküldeni a képernyő tartalmát. Ellenőrizd, hogy megerősítetted-e a képernyő megosztásának megkezdésére vonatkozó kérdést.</translation>
 <translation id="4927753642311223124">Nincs itt semmi látnivaló, menj tovább.</translation>
@@ -253,7 +242,6 @@
 <translation id="4988526792673242964">Oldal</translation>
 <translation id="49896407730300355">Forgatás &amp;balra</translation>
 <translation id="4989966318180235467">&amp;Háttéroldal vizsgálata</translation>
-<translation id="5027562294707732951">Bővítmény hozzáadása</translation>
 <translation id="5039804452771397117">Engedélyezés</translation>
 <translation id="5057110919553308744">Amikor a bővítményre kattintasz</translation>
 <translation id="5059526285558225588">A megosztandó tartalom kiválasztása</translation>
@@ -277,11 +265,9 @@
 <translation id="536638840841140142">Nincs</translation>
 <translation id="5370819323174483825">Új&amp;ratöltés</translation>
 <translation id="5398572795982417028">Tartományon kívüli oldalra való hivatkozás; a maximális érték <ph name="MAXIMUM_PAGE" /></translation>
-<translation id="5423753908060469325">Paranc&amp;sikon létrehozása…</translation>
 <translation id="5425042808445046667">Letöltés folytatása</translation>
 <translation id="5427459444770871191">Forgatás &amp;jobbra</translation>
 <translation id="5431318178759467895">Színek</translation>
-<translation id="5485102783864353244">Alkalmazás hozzáadása</translation>
 <translation id="5486561344817861625">Böngésző újraindításának szimulálása</translation>
 <translation id="5509693895992845810">Mentés &amp;másként...</translation>
 <translation id="5542132724887566711">Profil</translation>
@@ -360,10 +346,8 @@
 <translation id="6886871292305414135">Hivatkozás megnyitása új &amp;lapon</translation>
 <translation id="6892812721183419409">Hivatkozás megnyitása mint <ph name="USER" /></translation>
 <translation id="6900284862687837908">Háttéralkalmazás: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Bővítmények kezelése</translation>
 <translation id="6945221475159498467">Kijelölés</translation>
 <translation id="6955446738988643816">Felugró ablak vizsgálata</translation>
-<translation id="6970856801391541997">Adott oldalak nyomtatása</translation>
 <translation id="6991665348624301627">Válassz egy célhelyet</translation>
 <translation id="7005848115657603926">Érvénytelen oldaltartomány; próbáld így: <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Alsó margó</translation>
@@ -481,7 +465,6 @@ A kulcsfájlt tartsd biztonságos helyen. Szükséged lesz rá ahhoz, hogy új v
 <translation id="9170848237812810038">&amp;Visszavonás</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" hozzáadva</translation>
 <translation id="9218430445555521422">Beállítás alapértelmezettként</translation>
-<translation id="93766956588638423">Bővítmény javítása</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Böngészési adatok törlése</translation>
 <translation id="994289308992179865">&amp;Ismétlés</translation>

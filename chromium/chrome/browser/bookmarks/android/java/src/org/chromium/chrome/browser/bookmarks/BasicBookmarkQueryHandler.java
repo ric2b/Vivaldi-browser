@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Set;
 
 // Vivaldi
-import org.chromium.chrome.browser.ChromeApplicationImpl;
+import org.chromium.build.BuildConfig;
 // End Vivaldi
 
 /** Simple implementation of {@link BookmarkQueryHandler} that fetches children. */
@@ -69,7 +69,7 @@ public class BasicBookmarkQueryHandler implements BookmarkQueryHandler {
             String query, @Nullable Set<PowerBookmarkType> powerFilter) {
         List<BookmarkId> searchIdList =
                 mBookmarkModel.searchBookmarks(query, MAXIMUM_NUMBER_OF_SEARCH_RESULTS);
-        if (ChromeApplicationImpl.isVivaldi() && mBookmarkModel.getTrashFolderId() != null) {
+        if (BuildConfig.IS_VIVALDI && mBookmarkModel.getTrashFolderId() != null) {
             List<BookmarkId> trashBookmarksList =
                     mBookmarkModel.getChildIds(mBookmarkModel.getTrashFolderId());
             searchIdList.removeAll(trashBookmarksList);

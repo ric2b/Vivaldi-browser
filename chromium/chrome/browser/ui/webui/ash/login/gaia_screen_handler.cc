@@ -59,7 +59,6 @@
 #include "chrome/browser/ash/policy/core/browser_policy_connector_ash.h"
 #include "chrome/browser/ash/profiles/signin_profile_handler.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/browser_process_platform_part.h"
 #include "chrome/browser/net/nss_temp_certs_cache_chromeos.h"
 #include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/browser/policy/networking/device_network_configuration_updater_ash.h"
@@ -80,11 +79,11 @@
 #include "chrome/browser/ui/webui/ash/login/user_creation_screen_handler.h"
 #include "chrome/browser/ui/webui/signin/signin_utils.h"
 #include "chrome/common/channel_info.h"
-#include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/installer/util/google_update_settings.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
 #include "chromeos/ash/components/dbus/userdataauth/userdataauth_client.h"
+#include "chromeos/ash/components/install_attributes/install_attributes.h"
 #include "chromeos/ash/components/login/auth/auth_events_recorder.h"
 #include "chromeos/ash/components/login/auth/challenge_response/cert_utils.h"
 #include "chromeos/ash/components/login/auth/public/challenge_response_key.h"
@@ -101,6 +100,7 @@
 #include "chromeos/constants/devicetype.h"
 #include "chromeos/strings/grit/chromeos_strings.h"
 #include "chromeos/version/version_loader.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/login/base_screen_handler_utils.h"
 #include "components/login/localized_values_builder.h"
 #include "components/policy/proto/chrome_device_policy.pb.h"
@@ -120,6 +120,7 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_certificate.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
@@ -189,24 +190,6 @@ void RecordAPILogin(bool is_third_party_idp, bool is_api_used) {
 constexpr base::TimeDelta kConnectingTimeout = base::Seconds(60);
 // Delay before showing ErrorScreen after the network state becomes offline.
 constexpr base::TimeDelta kOfflineTimeout = base::Seconds(1);
-
-std::string GetEnterpriseDomainManager() {
-  policy::BrowserPolicyConnectorAsh* connector =
-      g_browser_process->platform_part()->browser_policy_connector_ash();
-  return connector->GetEnterpriseDomainManager();
-}
-
-std::string GetEnterpriseEnrollmentDomain() {
-  policy::BrowserPolicyConnectorAsh* connector =
-      g_browser_process->platform_part()->browser_policy_connector_ash();
-  return connector->GetEnterpriseEnrollmentDomain();
-}
-
-std::string GetSSOProfile() {
-  policy::BrowserPolicyConnectorAsh* connector =
-      g_browser_process->platform_part()->browser_policy_connector_ash();
-  return connector->GetSSOProfile();
-}
 
 std::string GetChromeType() {
   switch (chromeos::GetDeviceType()) {
@@ -416,11 +399,14 @@ void OnGetAuthFactorsConfiguration(std::unique_ptr<UserContext> user_context,
 
 GaiaScreenHandler::GaiaScreenHandler(
     PrefService* local_state,
+    const ApplicationLocaleStorage* application_locale_storage,
     policy::BrowserPolicyConnectorAsh* browser_policy_connector_ash,
     scoped_refptr<network::SharedURLLoaderFactory> shared_url_loader_factory,
     const scoped_refptr<NetworkStateInformer>& network_state_informer,
     ErrorScreen* error_screen)
     : BaseScreenHandler(kScreenId),
+      local_state_(CHECK_DEREF(local_state)),
+      application_locale_storage_(CHECK_DEREF(application_locale_storage)),
       browser_policy_connector_ash_(CHECK_DEREF(browser_policy_connector_ash)),
       shared_url_loader_factory_(std::move(shared_url_loader_factory)),
       network_state_informer_(network_state_informer),
@@ -447,8 +433,9 @@ void GaiaScreenHandler::LoadGaia(const login::GaiaContext& context) {
                                weak_factory_.GetWeakPtr(), context));
 
   if (!context.email.empty()) {
-    const AccountId account_id = login::GetAccountId(
-        context.email, std::string() /* id */, AccountType::UNKNOWN);
+    const AccountId account_id =
+        login::GetAccountId(local_state_.get(), context.email,
+                            std::string() /* id */, AccountType::UNKNOWN);
     const user_manager::User* const user =
         user_manager::UserManager::Get()->FindUser(account_id);
 
@@ -523,15 +510,18 @@ void GaiaScreenHandler::LoadGaiaWithPartitionAndVersionAndConsent(
   }
   params.Set("screenMode", screen_mode_);
 
-  const std::string app_locale = g_browser_process->GetApplicationLocale();
+  std::string_view app_locale =
+      application_locale_storage_->GetTag().tag_string();
   if (!app_locale.empty()) {
     params.Set("hl", app_locale);
   }
 
-  const std::string enterprise_enrollment_domain(
-      GetEnterpriseEnrollmentDomain());
-  const std::string enterprise_domain_manager(GetEnterpriseDomainManager());
-  const std::string sso_profile(GetSSOProfile());
+  const std::string enterprise_enrollment_domain =
+      browser_policy_connector_ash_->GetEnterpriseEnrollmentDomain();
+  const std::string enterprise_domain_manager =
+      browser_policy_connector_ash_->GetEnterpriseDomainManager();
+  const std::string sso_profile =
+      browser_policy_connector_ash_->GetSSOProfile();
 
   if (!enterprise_enrollment_domain.empty()) {
     params.Set("enterpriseEnrollmentDomain", enterprise_enrollment_domain);
@@ -542,9 +532,8 @@ void GaiaScreenHandler::LoadGaiaWithPartitionAndVersionAndConsent(
   if (!enterprise_domain_manager.empty()) {
     params.Set("enterpriseDomainManager", enterprise_domain_manager);
   }
-  params.Set("enterpriseManagedDevice", g_browser_process->platform_part()
-                                            ->browser_policy_connector_ash()
-                                            ->IsDeviceEnterpriseManaged());
+  params.Set("enterpriseManagedDevice",
+             InstallAttributes::Get()->IsEnterpriseManaged());
   const AccountId& owner_account_id =
       user_manager::UserManager::Get()->GetOwnerAccountId();
   params.Set("hasDeviceOwner", owner_account_id.is_valid());
@@ -638,8 +627,9 @@ void GaiaScreenHandler::LoadGaiaWithPartitionAndVersionAndConsent(
 
   bool is_reauth = !context.email.empty();
   if (is_reauth) {
-    const AccountId account_id = login::GetAccountId(
-        context.email, context.gaia_id.ToString(), AccountType::GOOGLE);
+    const AccountId account_id =
+        login::GetAccountId(local_state_.get(), context.email,
+                            context.gaia_id.ToString(), AccountType::GOOGLE);
     auto* user = user_manager::UserManager::Get()->FindUser(account_id);
     DCHECK(user);
     bool is_child_account = user && user->IsChild();
@@ -669,12 +659,11 @@ void GaiaScreenHandler::LoadGaiaWithPartitionAndVersionAndConsent(
                static_cast<int>(PasswordlessSupportLevel::kConsumersOnly));
   }
 
-  PrefService* local_state = g_browser_process->local_state();
-  if (local_state->IsManagedPreference(
+  if (local_state_->IsManagedPreference(
           prefs::kUrlParameterToAutofillSAMLUsername)) {
     params.Set(
         "urlParameterToAutofillSAMLUsername",
-        local_state->GetString(prefs::kUrlParameterToAutofillSAMLUsername));
+        local_state_->GetString(prefs::kUrlParameterToAutofillSAMLUsername));
   }
 
   params.Set("autoReloadAttempts",
@@ -964,9 +953,8 @@ void GaiaScreenHandler::RecordCompleteAuthenticationMetrics(
   // have the option for passwordless login at the moment; and the consumer
   // users on managed device are excluded in the metric although they could have
   // the option for passwordless login.
-  const bool is_enterprise_managed = g_browser_process->platform_part()
-                                         ->browser_policy_connector_ash()
-                                         ->IsDeviceEnterpriseManaged();
+  const bool is_enterprise_managed =
+      InstallAttributes::Get()->IsEnterpriseManaged();
   if (!is_gaia_password_required_ && !is_enterprise_managed) {
     base::UmaHistogramBoolean(
         "OOBE.GaiaScreen.PasswordlessLoginRequests",
@@ -995,8 +983,8 @@ void GaiaScreenHandler::CompleteAuthentication(
   }
 
   const AccountId account_id = login::GetAccountId(
-      signin_artifacts.email, signin_artifacts.gaia_id.ToString(),
-      AccountType::GOOGLE);
+      local_state_.get(), signin_artifacts.email,
+      signin_artifacts.gaia_id.ToString(), AccountType::GOOGLE);
   // Execute delayed allowlist check that is based on user type. If Gaia done
   // times out and doesn't provide us with services list try to use a saved
   // UserType.
@@ -1087,7 +1075,7 @@ void GaiaScreenHandler::OnCookieWaitTimeout() {
 void GaiaScreenHandler::HandleLaunchSAMLPublicSession(
     const std::string& email) {
   const AccountId account_id =
-      user_manager::KnownUser(g_browser_process->local_state())
+      user_manager::KnownUser(&local_state_.get())
           .GetAccountId(email, std::string() /* id */, AccountType::UNKNOWN);
 
   UserContext context(user_manager::UserType::kPublicAccount, account_id);
@@ -1210,7 +1198,7 @@ void GaiaScreenHandler::HandleOnFatalError(int error_code,
 }
 
 void GaiaScreenHandler::HandleUserRemoved(const std::string& email) {
-  user_manager::KnownUser known_user(g_browser_process->local_state());
+  user_manager::KnownUser known_user(&local_state_.get());
   const AccountId account_id = known_user.GetAccountId(
       email, /*id=*/std::string(), AccountType::UNKNOWN);
   if (account_id == user_manager::UserManager::Get()->GetOwnerAccountId()) {
@@ -1247,9 +1235,8 @@ void GaiaScreenHandler::HandleGetDeviceId(const std::string& callback_id) {
   // (`populated_account_id_.GetUserEmail()`).
   ResolveJavascriptCallback(
       base::Value(callback_id),
-      GetOrGenerateDeviceId(
-          user_manager::KnownUser{g_browser_process->local_state()},
-          populated_account_id_.GetUserEmail()));
+      GetOrGenerateDeviceId(user_manager::KnownUser{&local_state_.get()},
+                            populated_account_id_.GetUserEmail()));
 }
 
 void GaiaScreenHandler::StartClearingDnsCache() {
@@ -1285,8 +1272,7 @@ void GaiaScreenHandler::StartClearingCookies(
   cookies_cleared_ = false;
   LOG_ASSERT(Profile::FromWebUI(web_ui()) ==
              Profile::FromBrowserContext(
-                 BrowserContextHelper::Get()
-                     ->DeprecatedGetOrCreateSigninBrowserContext()));
+                 BrowserContextHelper::Get()->GetSigninBrowserContext()));
   SigninProfileHandler::Get()->ClearSigninProfile(
       base::BindOnce(&GaiaScreenHandler::OnCookiesCleared,
                      weak_factory_.GetWeakPtr(), std::move(on_clear_callback)));
@@ -1373,9 +1359,6 @@ void GaiaScreenHandler::Hide() {
 }
 
 void GaiaScreenHandler::LoadGaiaAsync(const AccountId& account_id) {
-  // TODO(crbug.com/489929275): Avoid using g_browser_process.
-  PrefService& local_state = CHECK_DEREF(g_browser_process->local_state());
-
   // TODO(https://crbug.com/1317991): Investigate why the call is making Gaia
   // loading slowly.
   // CallExternalAPI("onBeforeLoad");
@@ -1384,7 +1367,7 @@ void GaiaScreenHandler::LoadGaiaAsync(const AccountId& account_id) {
   if (account_id.is_valid()) {
     login_request_variant_ = GaiaLoginVariant::kOnlineSignin;
   } else {
-    if (StartupUtils::IsOobeCompleted(local_state) &&
+    if (StartupUtils::IsOobeCompleted(local_state_.get()) &&
         StartupUtils::IsDeviceOwned()) {
       login_request_variant_ = GaiaLoginVariant::kAddUser;
     } else {
@@ -1516,8 +1499,7 @@ void GaiaScreenHandler::ShowGaiaScreenIfReady() {
     // out of scope and the certificates will not be held in memory anymore.
     untrusted_authority_certs_cache_ =
         std::make_unique<network::NSSTempCertsCacheChromeOS>(
-            g_browser_process->platform_part()
-                ->browser_policy_connector_ash()
+            browser_policy_connector_ash_
                 ->GetDeviceNetworkConfigurationUpdater()
                 ->GetAllAuthorityCertificates(
                     chromeos::onc::CertificateScope::Default()));
@@ -1528,8 +1510,7 @@ void GaiaScreenHandler::ShowGaiaScreenIfReady() {
   UpdateState(NetworkError::ERROR_REASON_UPDATE);
 
   // TODO(crbug.com/1105387): Part of initial screen logic.
-  PrefService* prefs = g_browser_process->local_state();
-  if (prefs->GetBoolean(ash::prefs::kFactoryResetRequested)) {
+  if (local_state_->GetBoolean(ash::prefs::kFactoryResetRequested)) {
     DCHECK(LoginDisplayHost::default_host());
     LoginDisplayHost::default_host()->StartWizard(ResetView::kScreenId);
   }
@@ -1564,7 +1545,7 @@ void GaiaScreenHandler::LoadAuthenticator(bool force) {
   context.email = populated_account_id_.GetUserEmail();
 
   if (!context.email.empty()) {
-    user_manager::KnownUser known_user(g_browser_process->local_state());
+    user_manager::KnownUser known_user(&local_state_.get());
     // TODO(http://b/314902371): Figure out if we can read
     // `populated_account_id_.GetGaiaId()` instead of searching inside
     // `known_user`.
@@ -1739,7 +1720,9 @@ void GaiaScreenHandler::HideOfflineMessage(NetworkStateInformer::State state,
 
   // Forces a reload for Gaia screen on hiding error message.
   if (IsGaiaVisible() || IsGaiaHiddenByError()) {
-    ReloadGaia(reason == NetworkError::ERROR_REASON_NETWORK_STATE_CHANGED);
+    if (frame_state_ != FRAME_STATE_LOADED) {
+      ReloadGaia(reason == NetworkError::ERROR_REASON_NETWORK_STATE_CHANGED);
+    }
   }
 }
 
@@ -1788,7 +1771,9 @@ void GaiaScreenHandler::OnProxyAuthDone() {
 void GaiaScreenHandler::OnErrorScreenHide() {
   histogram_helper_->OnErrorHide();
   error_screen_->SetParentScreen(ash::OOBE_SCREEN_UNKNOWN);
-  ReloadGaia(/*force_reload=*/true);
+  if (frame_state_ != FRAME_STATE_LOADED) {
+    ReloadGaia(/*force_reload=*/true);
+  }
   ShowScreenDeprecated(GaiaView::kScreenId);
 }
 
@@ -1808,7 +1793,7 @@ void GaiaScreenHandler::CheckIfAllowlisted(const std::string& user_email) {
     return;
   }
 
-  user_manager::KnownUser known_user(g_browser_process->local_state());
+  user_manager::KnownUser known_user(&local_state_.get());
   if (LoginDisplayHost::default_host() &&
       !LoginDisplayHost::default_host()->IsUserAllowlisted(
           known_user.GetAccountId(user_email, std::string() /* id */,

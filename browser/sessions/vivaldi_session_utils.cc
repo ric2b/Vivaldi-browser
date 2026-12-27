@@ -484,7 +484,7 @@ WriteSessionOptions::~WriteSessionOptions() {}
 SessionContent::SessionContent() {}
 SessionContent::~SessionContent() {}
 
-int Open(Browser* browser,
+int Open(BrowserWindowInterface* browser,
          Index_Node* node,
          const ::vivaldi::SessionOptions& opts) {
   base::VivaldiScopedAllowBlocking allow_blocking;
@@ -518,7 +518,7 @@ int OpenPersistentTabs(BrowserWindowInterface* browser, bool discard) {
       opts.newWindow_ = false;
       opts.oneWindow_ = true;
       opts.withWorkspace_ = true;
-      Open(browser->GetBrowserForMigrationOnly(), node, opts);
+      Open(browser, node, opts);
       // Can only be opened once after it has been saved so deleting now.
       DeleteSessionFile(profile, node);
       model->Remove(node);
@@ -664,7 +664,7 @@ std::vector<std::string> CollectThumbnailUrls(
       GetAllBrowserWindowInterfaces();
   for (auto* browser_window_interface : all_browsers) {
     if (service.ShouldTrackWindow(
-            browser_window_interface->GetBrowserForMigrationOnly()) &&
+            browser_window_interface) &&
         browser_window_interface->GetTabStripModel()->count() &&
         browser_window_interface->GetWindow() &&
         // An empty list means all tabs.
@@ -674,7 +674,7 @@ std::vector<std::string> CollectThumbnailUrls(
         (opts.window_id == 0 ||
          (browser_window_interface->GetSessionID().id() == opts.window_id))) {
       std::vector<std::string> urls = service.CollectThumbnailUrls(
-          browser_window_interface->GetBrowserForMigrationOnly(), opts.ids);
+          browser_window_interface, opts.ids);
       res.insert(res.end(), urls.begin(), urls.end());
     }
   }
@@ -692,7 +692,7 @@ std::vector<std::string> CollectAllThumbnailUrls(
       GetAllBrowserWindowInterfaces();
   for (auto* browser_window_interface : all_browsers) {
     auto thumbnails = service.CollectThumbnailUrls(
-        browser_window_interface->GetBrowserForMigrationOnly(),
+        browser_window_interface,
         std::vector<int>());
     res.insert(std::end(res), std::begin(thumbnails), std::end(thumbnails));
   }
@@ -729,7 +729,7 @@ int WriteSessionFile(content::BrowserContext* browser_context,
     //   removed. If the tab count is 0 or the window is NULL, the browser
     //   is about to be deleted, so we ignore it.
     if (service.ShouldTrackWindow(
-            browser_window_interface->GetBrowserForMigrationOnly()) &&
+            browser_window_interface) &&
         browser_window_interface->GetTabStripModel()->count() &&
         browser_window_interface->GetWindow() &&
         // An empty list means all tabs.
@@ -739,7 +739,7 @@ int WriteSessionFile(content::BrowserContext* browser_context,
         (opts.window_id == 0 ||
          (browser_window_interface->GetSessionID().id() == opts.window_id))) {
       service.BuildCommandsForBrowser(
-          browser_window_interface->GetBrowserForMigrationOnly(), opts.ids,
+          browser_window_interface, opts.ids,
           opts.thumbnails);
     }
   }
@@ -1659,7 +1659,7 @@ void DumpContent(base::FilePath name) {
 }
 
 // Add index to list of tabs opened on the command-line, before tab to window
-bool AddCommandLineTab(Browser* browser) {
+bool AddCommandLineTab(BrowserWindowInterface* browser) {
   if (!browser)
     return false;
 

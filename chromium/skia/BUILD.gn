@@ -30,6 +30,7 @@ buildflag_header("buildflags") {
   flags = [
     "SKIA_SUPPORT_SKOTTIE=$skia_support_skottie",
     "SKIA_USE_DAWN=$skia_use_dawn",
+    "SKIA_USE_GRAPHITE_VULKAN=$skia_use_graphite_vulkan",
   ]
 }
 
@@ -45,8 +46,8 @@ rust_static_library("bridge_rust_side") {
   deps = [
     ":path_bridge",
     "//third_party/rust/font_types/v0_12:lib",
-    "//third_party/rust/read_fonts/v0_41:lib",
-    "//third_party/rust/skrifa/v0_44:lib",
+    "//third_party/rust/read_fonts/v0_43:lib",
+    "//third_party/rust/skrifa/v0_46:lib",
   ]
   configs -= [ "//build/config/compiler:chromium_code" ]
   configs += [
@@ -79,6 +80,7 @@ config("skia_config") {
     "SK_CODEC_ENCODES_PNG_WITH_RUST",
 
     "SK_CODEC_DECODES_BMP_WITH_RUST",
+    "SK_CODEC_DECODES_ICO_WITH_RUST",
     "SK_CODEC_COLOR_PROFILE_PARSE_WITH_RUST",
     "SK_EXIF_PARSE_WITH_RUST",
   ]
@@ -235,6 +237,10 @@ config("skia_library_config") {
 source_set("skia_core_public_headers") {
   public = skia_core_public
   public += skia_pathops_public
+  public += skia_codec_public
+  public += skia_codec_rust_png_public
+  public += skia_encode_public
+  public += skia_encode_rust_png_public
 }
 
 component("skia") {
@@ -243,6 +249,7 @@ component("skia") {
     "ext/benchmarking_canvas.h",
     "ext/cicp.h",
     "ext/codec_utils.h",
+    "ext/color_profile.h",
     "ext/convolver.h",
     "ext/draw_gainmap_image.h",
     "ext/event_tracer_impl.h",
@@ -252,13 +259,16 @@ component("skia") {
     "ext/legacy_display_globals.h",
     "ext/opacity_filter_canvas.h",
     "ext/pmcolor_utils.h",
+    "ext/region_ops.h",
     "ext/rgba_to_yuva.h",
     "ext/skcms_ext.h",
+    "ext/skcolorspace_ext.h",
     "ext/skcolorspace_primaries.h",
     "ext/skcolorspace_trfn.h",
     "ext/skia_memory_dump_provider.h",
     "ext/skia_trace_memory_dump_impl.h",
     "ext/skia_utils_base.h",
+    "rusty_jpeg_feature.h",
   ]
   sources = [
     # Chrome sources.
@@ -271,6 +281,7 @@ component("skia") {
     "ext/benchmarking_canvas.cc",
     "ext/cicp.cc",
     "ext/codec_utils.cc",
+    "ext/color_profile.cc",
     "ext/convolver.cc",
     "ext/draw_gainmap_image.cc",
     "ext/event_tracer_impl.cc",
@@ -280,8 +291,10 @@ component("skia") {
     "ext/image_operations.cc",
     "ext/legacy_display_globals.cc",
     "ext/opacity_filter_canvas.cc",
+    "ext/region_ops.cc",
     "ext/rgba_to_yuva.cc",
     "ext/skcms_ext.cc",
+    "ext/skcolorspace_ext.cc",
     "ext/skcolorspace_primaries.cc",
     "ext/skcolorspace_trfn.cc",
     "ext/skia_histogram.cc",
@@ -289,6 +302,7 @@ component("skia") {
     "ext/skia_memory_dump_provider.cc",
     "ext/skia_trace_memory_dump_impl.cc",
     "ext/skia_utils_base.cc",
+    "rusty_jpeg_feature.cc",
   ]
   if (is_ios) {
     public += [ "ext/skia_utils_ios.h" ]
@@ -344,10 +358,6 @@ component("skia") {
   public += skia_effects_imagefilter_public
   public += skia_utils_chromium
   public += skia_discardable_memory_chromium
-  public += skia_codec_public
-  public += skia_codec_rust_png_public
-  public += skia_encode_public
-  public += skia_encode_rust_png_public
   public += skia_encode_webp_public
 
   # The imported Skia gni source paths are made absolute by gn.
@@ -370,7 +380,6 @@ component("skia") {
     "//third_party/skia/src/sfnt/SkOTUtils.cpp",
   ]
   if (use_blink) {
-    sources += skia_codec_decode_bmp
     sources += skia_encode_jpeg_srcs
     public += skia_encode_jpeg_public
     sources += [
@@ -504,6 +513,8 @@ component("skia") {
     ":rust_bmp_ffi",
     ":rust_exif_ffi",
     ":rust_icc_ffi",
+    ":rust_ico_ffi",
+    ":rust_jpeg_ffi",
     ":skia_core_and_effects",
     ":skia_core_public_headers",
   ]
@@ -621,6 +632,7 @@ component("skia") {
   # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
   # enable the diagnostic by removing this line.
   configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+  check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
 }
 
 component("skia_switches") {
@@ -741,6 +753,103 @@ source_set("rust_bmp_ffi_cpp") {
   ]
 }
 
+rust_static_library("rust_ico_ffi") {
+  visibility = [ ":*" ]
+  allow_unsafe = true  # For FFI
+  crate_root = skia_codec_rust_ico_ffi_crate_root
+  sources = skia_codec_rust_ico_ffi_rs_srcs
+  cxx_bindings = skia_codec_rust_ico_ffi_cxx_bridge_srcs
+  public_deps = [ ":rust_ico_ffi_cpp" ]
+  deps = [
+    ":rust_common_ffi",
+    "//third_party/rust/image/v0_25:lib",
+  ]
+  configs -= [ "//build/config/compiler:chromium_code" ]
+  configs += [
+    ":skia_config",
+    "//build/config/compiler:no_chromium_code",
+  ]
+  no_clippy = true  # TODO(https://crbug.com/472355480)
+}
+
+source_set("rust_ico_ffi_cpp") {
+  visibility = [
+    ":*",
+    "//third_party/blink/renderer/platform/image-decoders:*",
+  ]
+  public = skia_codec_rust_ico_public
+  sources = skia_codec_rust_ico
+  public_deps = [
+    ":rust_common_ffi_cpp",
+    ":skia_core_public_headers",
+    "//build/rust:cxx_cppdeps",
+  ]
+
+  # The ICO codec reuses the Rust-based BMP and PNG codecs to decode the
+  # embedded images, so it needs their generated cxx bridge headers and
+  # C++ glue code.
+  deps = [
+    ":rust_bmp_ffi",
+    ":rust_ico_ffi_cxx_generated_gen",
+    ":rust_png_ffi",
+  ]
+  check_includes =
+      false  # Logically part of skia, but split out for build reasons
+  configs -= [ "//build/config/compiler:chromium_code" ]
+  configs += [
+    ":skia_config",
+    ":skia_library_config",
+    "//build/config/compiler:no_chromium_code",
+  ]
+}
+
+rust_static_library("rust_jpeg_ffi") {
+  visibility = [ ":*" ]
+  allow_unsafe = true  # For FFI
+  crate_root = skia_codec_rust_jpeg_ffi_crate_root
+  sources = skia_codec_rust_jpeg_ffi_rs_srcs
+  cxx_bindings = skia_codec_rust_jpeg_ffi_cxx_bridge_srcs
+  public_deps = [ ":rust_jpeg_ffi_cpp" ]
+  deps = [
+    ":rust_common_ffi",
+    "//third_party/rust/jpeg_encoder/v0_7:lib",
+    "//third_party/rust/zune_core/v0_5:lib",
+    "//third_party/rust/zune_jpeg/v0_5:lib",
+  ]
+  configs -= [ "//build/config/compiler:chromium_code" ]
+  configs += [
+    ":skia_config",
+    "//build/config/compiler:no_chromium_code",
+  ]
+  no_clippy = true  # TODO(https://crbug.com/472355480)
+}
+
+source_set("rust_jpeg_ffi_cpp") {
+  visibility = [
+    ":*",
+    "//third_party/blink/renderer/platform/image-decoders:*",
+    "//ui/gfx/codec:*",
+  ]
+  public = skia_codec_rust_jpeg_public
+  public += skia_encode_rust_jpeg_public
+  sources = skia_codec_rust_jpeg
+  sources += skia_encode_rust_jpeg_srcs
+  public_deps = [
+    ":rust_common_ffi_cpp",
+    ":skia_core_public_headers",
+    "//build/rust:cxx_cppdeps",
+  ]
+  deps = [ ":rust_jpeg_ffi_cxx_generated_gen" ]
+  check_includes =
+      false  # Logically part of skia, but split out for build reasons
+  configs -= [ "//build/config/compiler:chromium_code" ]
+  configs += [
+    ":skia_config",
+    ":skia_library_config",
+    "//build/config/compiler:no_chromium_code",
+  ]
+}
+
 rust_static_library("rust_icc_ffi") {
   visibility = [ ":*" ]
   allow_unsafe = true  # For FFI
@@ -830,6 +939,11 @@ template("skia_source_set") {
 
     check_includes = false
 
+    if (!defined(deps)) {
+      deps = []
+    }
+    deps += [ "//base/allocator/partition_allocator:raw_ptr" ]
+
     if (!is_debug) {
       configs -= [ "//build/config/compiler:default_optimization" ]
       configs += [ "//build/config/compiler:optimize_max" ]
@@ -873,6 +987,7 @@ template("skia_source_set") {
     }
   }
 }
+
 set_defaults("skia_source_set") {
   # Match the defaults for `source_set`
   # (as defined in `build/config/BUILDCONFIG.gn`).
@@ -948,6 +1063,7 @@ if (current_cpu == "x86" || current_cpu == "x64") {
     }
     visibility = [ ":skia_opts" ]
   }
+
   skia_source_set("skia_opts_ml4") {
     sources = skia_opts.ml4_sources
     configs += [ ":skia_avx512_flags" ]
@@ -1060,6 +1176,7 @@ if (current_cpu == "x64") {
     }
     visibility = [ ":skcms" ]
   }
+
   skia_source_set("skcms_TransformSkx") {
     sources = skcms_TransformSkx
     configs += [
@@ -1073,6 +1190,7 @@ if (current_cpu == "x64") {
     sources = []
     visibility = [ ":skcms" ]
   }
+
   skia_source_set("skcms_TransformSkx") {
     sources = []
     visibility = [ ":skcms" ]
@@ -1121,6 +1239,9 @@ if (skia_support_gpu) {
         "//third_party/dawn/src/dawn:proc",
       ]
     }
+    if (skia_use_graphite_vulkan) {
+      public += skia_graphite_vk_public
+    }
     deps = [ "//gpu/config:workaround_list" ]
   }
 
@@ -1129,12 +1250,13 @@ if (skia_support_gpu) {
   skia_source_set("skia_graphite_private") {
     sources = skia_graphite_sources + skia_graphite_precompile_sources +
               skia_sksl_graphite_modules_sources
-    if (skia_use_dawn) {
-      sources += skia_graphite_dawn_sources
-    }
     deps = [ "//gpu/config:workaround_list" ]
     if (skia_use_dawn) {
+      sources += skia_graphite_dawn_sources
       deps += [ "//third_party/dawn/include/dawn:cpp_headers" ]
+    }
+    if (skia_use_graphite_vulkan) {
+      sources += skia_graphite_vk_sources
     }
     visibility = [ ":skia" ]
   }
@@ -1215,10 +1337,13 @@ source_set("test_fonts") {
 test("skia_unittests") {
   sources = [
     "ext/codec_utils_unittest.cc",
+    "ext/color_profile_unittest.cc",
     "ext/convolver_unittest.cc",
+    "ext/font_utils_unittest.cc",
     "ext/geometry_unittest.cc",
     "ext/image_operations_unittest.cc",
     "ext/platform_canvas_unittest.cc",
+    "ext/region_ops_unittest.cc",
     "ext/rgba_to_yuva_unittest.cc",
     "ext/skcolorspace_primaries_unittest.cc",
     "ext/skcolorspace_trfn_unittest.cc",
@@ -1229,7 +1354,10 @@ test("skia_unittests") {
     sources += [ "ext/skia_utils_ios_unittest.mm" ]
   }
   if (is_mac) {
-    sources += [ "ext/skia_utils_mac_unittest.mm" ]
+    sources += [
+      "ext/font_utils_mac_unittest.mm",
+      "ext/skia_utils_mac_unittest.mm",
+    ]
   }
 
   if (!is_win) {
@@ -1251,6 +1379,7 @@ test("skia_unittests") {
     "//ui/gfx/geometry",
   ]
 
+  data = [ "//third_party/test_fonts/test_fonts/Ahem.ttf" ]
   data_deps = [ "//testing/buildbot/filters:skia_unittests_filters" ]
 
   if (!is_ios) {

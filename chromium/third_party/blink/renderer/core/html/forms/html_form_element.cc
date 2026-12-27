@@ -123,6 +123,7 @@ HTMLFormElement::HTMLFormElement(Document& document)
       has_elements_associated_by_form_attribute_(false),
       did_finish_parsing_children_(false),
       is_in_reset_function_(false),
+      is_connected_nested_form_(false),
       rel_list_(MakeGarbageCollected<RelList>(this)) {
   UseCounter::Count(document, WebFeature::kFormElement);
 }
@@ -197,6 +198,16 @@ void HTMLFormElement::HTMLFormMcpTool::ExecuteTool(
     return std::move(done_callback).Run(base::unexpected(error.value()));
   }
 
+  // Filling out the form controls dispatches `input` and `change` events,
+  // whose handlers may have detached the document.
+  if (!form_->GetDocument().IsActive()) {
+    return std::move(done_callback)
+        .Run(base::unexpected(
+            ScriptToolError(ScriptToolErrorCode::kToolInvocationFailed,
+                            "The document was detached while filling out "
+                            "the form")));
+  }
+
   // Success. Now we can either submit the form or focus the submit button.
   // TODO(masonf): This should key off of the `autosubmit` attribute, and only
   // submit here if the attribute is present. Else it should just focus the
@@ -219,6 +230,13 @@ void HTMLFormElement::HTMLFormMcpTool::ExecuteTool(
     // With the `toolautosubmit` attribute, we immediately submit the form.
     form_->PrepareForSubmission(/*event*/ nullptr, submit_button);
   }
+}
+
+void HTMLFormElement::HTMLFormMcpTool::CancelTool() {
+  CHECK(is_currently_running_);
+  CallDoneCallback(base::unexpected(
+      ScriptToolError(ScriptToolErrorCode::kToolCancelled,
+                      "Tool execution cancelled by abort signal")));
 }
 
 std::optional<ScriptToolError>
@@ -291,11 +309,18 @@ void HTMLFormElement::HandleWebMcpToolResponse(HTMLFormMcpTool* tool,
   if (resolved) {
     String result;
     if (value.IsObject()) {
+      v8::TryCatch try_catch(script_state->GetIsolate());
       v8::Local<v8::String> json_string;
       if (v8::JSON::Stringify(script_state->GetContext(), value.V8Value())
               .ToLocal(&json_string)) {
         result = ToBlinkString<String>(script_state->GetIsolate(), json_string,
                                        kDoNotExternalize);
+      } else {
+        tool->CallDoneCallback(base::unexpected(
+            ScriptToolError(ScriptToolErrorCode::kToolInvocationFailed,
+                            "respondWith promise resolved with an object that "
+                            "could not be serialized to JSON")));
+        return;
       }
     }
 
@@ -338,6 +363,18 @@ void HTMLFormElement::ReportInvalidMCPFormIssueIfNeeded(
 // changed, and when the children of `this` are changed.
 void HTMLFormElement::ScheduleDeclarativeWebMCPToolRegistration() {
   if (!RuntimeEnabledFeatures::WebMCPEnabled(GetExecutionContext())) {
+    return;
+  }
+  // Declarative WebMCP tools require an active frame to bind to the browser
+  // process. If the document has no frame, there is nothing to schedule.
+  if (!GetDocument().GetFrame()) {
+    return;
+  }
+  // Declarative WebMCP tools require script execution capability. Sandboxed
+  // frames without `allow-scripts` cannot register tools, consistent with the
+  // imperative `registerTool()` API.
+  if (GetExecutionContext()->IsSandboxed(
+          network::mojom::blink::WebSandboxFlags::kScripts)) {
     return;
   }
   // The `<form>` must have *both* the `toolname` and `tooldescription`
@@ -446,11 +483,16 @@ void HTMLFormElement::RegisterDeclarativeWebMCPTool() {
 Node::InsertionNotificationRequest HTMLFormElement::InsertedInto(
     ContainerNode& insertion_point) {
   HTMLElement::InsertedInto(insertion_point);
+  if (insertion_point.isConnected() && FindFormAncestor()) {
+    DCHECK(!is_connected_nested_form_);
+    is_connected_nested_form_ = true;
+    GetDocument().IncrementConnectedNestedFormCount();
+  }
   LogAddElementIfIsolatedWorldAndInDocument("form", html_names::kMethodAttr,
                                             html_names::kActionAttr);
   if (insertion_point.isConnected()) {
     InvalidateAncestorFormsForAutofill(ParentElementOrShadowRoot());
-    GetDocument().MarkTopLevelFormsDirty();
+    GetDocument().MarkOutermostFormsDirty();
     GetDocument().DidChangeFormRelatedElementDynamically(
         this, WebFormRelatedChangeType::kAdd);
     ScheduleDeclarativeWebMCPToolRegistration();
@@ -493,12 +535,27 @@ void HTMLFormElement::RemovedFrom(ContainerNode& insertion_point) {
       NotifyFormRemovedFromTree(images, root);
     }
   }
-  GetDocument().GetFormController().WillDeleteForm(this);
+  GetDocument().EnsureFormController().WillDeleteForm(this);
   HTMLElement::RemovedFrom(insertion_point);
+
+  // Stop counting this form as a connected nested form. This has to come
+  // after the code above: removing the form disassociates listed elements that
+  // are not descendants (ones associated by the parser, and, via
+  // HTMLElement::RemovedFrom(), ones associated through their form attribute),
+  // and Disassociate() checks `is_connected_nested_form_` to invalidate the
+  // outer forms' element lists for them. (Descendant listed elements get
+  // their own RemovedFrom() after this and handle the outer forms there.)
+  if (is_connected_nested_form_) {
+    // The flag is only set while connected, and a connected node is always
+    // removed as part of a connected subtree.
+    DCHECK(insertion_point.isConnected());
+    is_connected_nested_form_ = false;
+    GetDocument().DecrementConnectedNestedFormCount();
+  }
 
   if (insertion_point.isConnected()) {
     InvalidateAncestorFormsForAutofill(&insertion_point);
-    GetDocument().MarkTopLevelFormsDirty();
+    GetDocument().MarkOutermostFormsDirty();
     GetDocument().DidChangeFormRelatedElementDynamically(
         this, WebFormRelatedChangeType::kRemove);
     ScheduleDeclarativeWebMCPToolRegistration();
@@ -1172,15 +1229,14 @@ void HTMLFormElement::Associate(ListedElement& e) {
   listed_elements_for_autofill_.clear();
   if (e.ToHTMLElement().FastHasAttribute(html_names::kFormAttr))
     has_elements_associated_by_form_attribute_ = true;
-  ScheduleWebMCPSchemaUpdateIfActive();
-  if (RuntimeEnabledFeatures::EmailVerificationStatusIndicatorEnabled(
-          GetExecutionContext())) {
-    if (auto* input_element = DynamicTo<HTMLInputElement>(e.ToHTMLElement())) {
-      if (input_element->IsEmailVerificationTokenField()) {
-        NotifyEmailVerificationTokenFieldChanged();
-      }
-    }
+  if (is_connected_nested_form_ || !isConnected()) {
+    // Outer forms list this form's elements for autofill
+    // (CollectListedElements()), including form=-associated ones that are not
+    // their descendants. Only connected nested forms are tracked; a
+    // disconnected form just walks its (cold) ancestor chain.
+    InvalidateAncestorFormsForAutofill(parentNode());
   }
+  ScheduleWebMCPSchemaUpdateIfActive();
 }
 
 void HTMLFormElement::Disassociate(ListedElement& e) {
@@ -1188,16 +1244,11 @@ void HTMLFormElement::Disassociate(ListedElement& e) {
   listed_elements_.clear();
   listed_elements_for_autofill_are_dirty_ = true;
   listed_elements_for_autofill_.clear();
+  if (is_connected_nested_form_ || !isConnected()) {
+    InvalidateAncestorFormsForAutofill(parentNode());
+  }
   RemoveFromPastNamesMap(e.ToHTMLElement());
   ScheduleWebMCPSchemaUpdateIfActive();
-  if (RuntimeEnabledFeatures::EmailVerificationStatusIndicatorEnabled(
-          GetExecutionContext())) {
-    if (auto* input_element = DynamicTo<HTMLInputElement>(e.ToHTMLElement())) {
-      if (input_element->IsEmailVerificationTokenField()) {
-        NotifyEmailVerificationTokenFieldChanged();
-      }
-    }
-  }
 }
 
 bool HTMLFormElement::IsURLAttribute(const Attribute& attribute) const {
@@ -1318,7 +1369,7 @@ void HTMLFormElement::CollectListedElements(
 
   for (HTMLElement& element : Traversal<HTMLElement>::DescendantsOf(*root)) {
     if (ListedElement* listed_element = ListedElement::From(element)) {
-      // Autofill only considers top level forms. We therefore include all form
+      // Autofill only considers outermost forms. We therefore include all form
       // control descendants of the form whose elements we collect in
       // `elements_for_autofill`, even if their closest ancestor is a
       // different form.
@@ -1596,7 +1647,7 @@ bool HTMLFormElement::HasRel(RelAttribute relation) const {
 
 void HTMLFormElement::FinishParsingChildren() {
   HTMLElement::FinishParsingChildren();
-  GetDocument().GetFormController().RestoreControlStateIn(*this);
+  GetDocument().EnsureFormController().RestoreControlStateIn(*this);
   did_finish_parsing_children_ = true;
 }
 
@@ -1705,17 +1756,6 @@ void HTMLFormElement::ScheduleWebMCPSchemaUpdateIfActive() {
     return;
   }
   ScheduleDeclarativeWebMCPToolRegistration();
-}
-
-void HTMLFormElement::NotifyEmailVerificationTokenFieldChanged() {
-  for (ListedElement* listed_element : ListedElements()) {
-    HTMLElement& html_element = listed_element->ToHTMLElement();
-    if (auto* input_element = DynamicTo<HTMLInputElement>(html_element)) {
-      if (input_element->type() == input_type_names::kEmail) {
-        input_element->UpdateEmailVerificationIndicator();
-      }
-    }
-  }
 }
 
 }  // namespace blink

@@ -12,12 +12,14 @@
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/browser/ui/layout_constants.h"
-#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/views/chrome_views_test_base.h"
+#include "components/sessions/core/session_id.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/actions/actions.h"
@@ -42,10 +44,10 @@ class VerticalTabStripTopContainerTest : public ChromeViewsTestBase {
         .WillRepeatedly(testing::Return(&profile_));
     EXPECT_CALL(std::as_const(mock_browser_window_interface_), GetProfile())
         .WillRepeatedly(testing::Return(&profile_));
-    pref_service_.registry()->RegisterBooleanPref(prefs::kVerticalTabsEnabled,
-                                                  true);
-    controller_ = std::make_unique<tabs::VerticalTabStripStateController>(
-        &mock_browser_window_interface_, &pref_service_,
+    tabs::RegisterProfilePrefs(pref_service_.registry());
+    pref_service_.SetBoolean(prefs::kVerticalTabsEnabled, true);
+    controller_ = std::make_unique<tabs::VerticalTabStripStateControllerImpl>(
+        mock_browser_window_interface_, &pref_service_,
         /*root_action_item=*/nullptr,
         /*session_service=*/nullptr, test_session_id,
         /*restored_state_collapsed=*/std::nullopt,

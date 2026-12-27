@@ -10,7 +10,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -21,8 +20,13 @@ import android.graphics.Color;
 import android.view.ViewGroup.MarginLayoutParams;
 
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.Mock;
+import org.mockito.junit.MockitoJUnit;
+import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -44,6 +48,11 @@ import java.util.List;
 @RunWith(BaseRobolectricTestRunner.class)
 public class BaseCarouselSuggestionViewBinderUnitTest {
 
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
+
+    @Mock private PropertyModel mPropertyModel;
+    @Mock private BaseCarouselSuggestionView mBaseCarouselSuggestionView;
     private BaseCarouselSuggestionView mView;
     private Context mContext;
     private Resources mResources;
@@ -59,21 +68,23 @@ public class BaseCarouselSuggestionViewBinderUnitTest {
         mResources = mContext.getResources();
 
         mResourceProvider = new OmniboxResourceProvider(mContext, BrandedColorScheme.APP_DEFAULT);
-        mBinder = new BaseCarouselSuggestionViewBinder(mResourceProvider);
+        mBinder = new BaseCarouselSuggestionViewBinder();
         mTiles = new ModelList();
         mAdapter = new SimpleRecyclerViewAdapter(mTiles);
+        mModel =
+                new PropertyModel.Builder(BaseCarouselSuggestionViewProperties.ALL_KEYS)
+                        .with(SuggestionCommonProperties.RESOURCE_PROVIDER, mResourceProvider)
+                        .build();
         mView = spy(new BaseCarouselSuggestionView(mContext, mAdapter));
-        mModel = new PropertyModel(BaseCarouselSuggestionViewProperties.ALL_KEYS);
         PropertyModelChangeProcessor.create(mModel, mView, mBinder);
     }
 
     @Test
     public void modelList_setItems() {
         final List<ListItem> tiles = new ArrayList<>();
-        PropertyModel tileModel = mock(PropertyModel.class);
-        tiles.add(new ListItem(0, tileModel));
-        tiles.add(new ListItem(0, tileModel));
-        tiles.add(new ListItem(0, tileModel));
+        tiles.add(new ListItem(0, mPropertyModel));
+        tiles.add(new ListItem(0, mPropertyModel));
+        tiles.add(new ListItem(0, mPropertyModel));
 
         assertEquals(0, mTiles.size());
         mModel.set(BaseCarouselSuggestionViewProperties.TILES, tiles);
@@ -86,10 +97,9 @@ public class BaseCarouselSuggestionViewBinderUnitTest {
     @Test
     public void modelList_clearItems() {
         final List<ListItem> tiles = new ArrayList<>();
-        PropertyModel tileModel = mock(PropertyModel.class);
-        tiles.add(new ListItem(0, tileModel));
-        tiles.add(new ListItem(0, tileModel));
-        tiles.add(new ListItem(0, tileModel));
+        tiles.add(new ListItem(0, mPropertyModel));
+        tiles.add(new ListItem(0, mPropertyModel));
+        tiles.add(new ListItem(0, mPropertyModel));
 
         assertEquals(0, mTiles.size());
         mModel.set(BaseCarouselSuggestionViewProperties.TILES, tiles);
@@ -105,25 +115,24 @@ public class BaseCarouselSuggestionViewBinderUnitTest {
 
     @Test
     public void createModel_noPaddingValues() {
-        var view = mock(BaseCarouselSuggestionView.class);
         var model =
                 new PropertyModel.Builder(BaseCarouselSuggestionViewProperties.ALL_KEYS).build();
-        PropertyModelChangeProcessor.create(model, view, mBinder);
+        PropertyModelChangeProcessor.create(model, mBaseCarouselSuggestionView, mBinder);
 
-        verify(view, never()).setPaddingRelative(anyInt(), anyInt(), anyInt(), anyInt());
+        verify(mBaseCarouselSuggestionView, never())
+                .setPaddingRelative(anyInt(), anyInt(), anyInt(), anyInt());
     }
 
     @Test
     public void createModel_specificPaddingValues() {
-        var view = mock(BaseCarouselSuggestionView.class);
         var model =
                 new PropertyModel.Builder(BaseCarouselSuggestionViewProperties.ALL_KEYS)
                         .with(BaseCarouselSuggestionViewProperties.TOP_PADDING, 13)
                         .with(BaseCarouselSuggestionViewProperties.BOTTOM_PADDING, 75)
                         .build();
-        PropertyModelChangeProcessor.create(model, view, mBinder);
+        PropertyModelChangeProcessor.create(model, mBaseCarouselSuggestionView, mBinder);
 
-        verify(view, atLeastOnce()).setPaddingRelative(0, 13, 0, 75);
+        verify(mBaseCarouselSuggestionView, atLeastOnce()).setPaddingRelative(0, 13, 0, 75);
     }
 
     @Test
@@ -157,6 +166,7 @@ public class BaseCarouselSuggestionViewBinderUnitTest {
 
         var model =
                 new PropertyModel.Builder(BaseCarouselSuggestionViewProperties.ALL_KEYS)
+                        .with(SuggestionCommonProperties.RESOURCE_PROVIDER, mResourceProvider)
                         .with(BaseCarouselSuggestionViewProperties.APPLY_BACKGROUND, true)
                         .build();
 
@@ -169,9 +179,8 @@ public class BaseCarouselSuggestionViewBinderUnitTest {
         verify(view).setOutlineProvider(notNull());
         verify(view).setClipToOutline(true);
         verify(view).setLayoutParams(layoutParams);
-        assertEquals(
-                OmniboxResourceProvider.getSideSpacing(mContext), layoutParams.getMarginStart());
-        assertEquals(OmniboxResourceProvider.getSideSpacing(mContext), layoutParams.getMarginEnd());
+        assertEquals(mResourceProvider.getSideSpacing(), layoutParams.getMarginStart());
+        assertEquals(mResourceProvider.getSideSpacing(), layoutParams.getMarginEnd());
     }
 
     @Test
@@ -183,6 +192,7 @@ public class BaseCarouselSuggestionViewBinderUnitTest {
 
         var model =
                 new PropertyModel.Builder(BaseCarouselSuggestionViewProperties.ALL_KEYS)
+                        .with(SuggestionCommonProperties.RESOURCE_PROVIDER, mResourceProvider)
                         .with(SuggestionCommonProperties.COLOR_SCHEME, BrandedColorScheme.INCOGNITO)
                         .with(BaseCarouselSuggestionViewProperties.APPLY_BACKGROUND, true)
                         .build();
@@ -197,9 +207,8 @@ public class BaseCarouselSuggestionViewBinderUnitTest {
         verify(view).setOutlineProvider(notNull());
         verify(view).setClipToOutline(true);
         verify(view).setLayoutParams(layoutParams);
-        assertEquals(
-                OmniboxResourceProvider.getSideSpacing(mContext), layoutParams.getMarginStart());
-        assertEquals(OmniboxResourceProvider.getSideSpacing(mContext), layoutParams.getMarginEnd());
+        assertEquals(mResourceProvider.getSideSpacing(), layoutParams.getMarginStart());
+        assertEquals(mResourceProvider.getSideSpacing(), layoutParams.getMarginEnd());
     }
 
     @Test

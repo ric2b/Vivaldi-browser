@@ -48,10 +48,7 @@ using namespace tint::core::number_suffixes;  // NOLINT
 
 class SpirvWriter_BuiltinPolyfillTest : public core::ir::transform::TransformTest {
   protected:
-    void SetUp() override {
-        mod.properties.Add(core::ir::Property::kAllow8BitIntegers,
-                           core::ir::Property::kAllow64BitIntegers);
-    }
+    void SetUp() override { mod.properties.Add(core::ir::Property::kAllow64BitIntegers); }
 };
 
 TEST_F(SpirvWriter_BuiltinPolyfillTest, ArrayLength) {
@@ -815,6 +812,54 @@ $B1: {  # root
 
     EXPECT_EQ(expect, str());
 }
+
+TEST_F(SpirvWriter_BuiltinPolyfillTest, AtomicStore_ReplaceWithExchange) {
+    auto* var = mod.root_block->Append(b.Var(ty.ptr(workgroup, ty.atomic(ty.i32()))));
+
+    auto* arg1 = b.FunctionParam("arg1", ty.i32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({arg1});
+
+    b.Append(func->Block(), [&] {
+        b.Call(ty.void_(), core::BuiltinFn::kAtomicStore, var, arg1);
+        b.Return(func);
+    });
+
+    auto* src = R"(
+$B1: {  # root
+  %1:ptr<workgroup, atomic<i32>, read_write> = var undef
+}
+
+%foo = func(%arg1:i32):void {
+  $B2: {
+    %4:void = atomicStore %1, %arg1
+    ret
+  }
+}
+)";
+    EXPECT_EQ(src, str());
+
+    auto* expect = R"(
+$B1: {  # root
+  %1:ptr<workgroup, atomic<i32>, read_write> = var undef
+}
+
+%foo = func(%arg1:i32):void {
+  $B2: {
+    %4:i32 = spirv.atomic_exchange %1, 2u, 0u, %arg1
+    ret
+  }
+}
+)";
+
+    PolyfillConfig config{
+        .replace_workgroup_atomic_store_with_exchange = true,
+    };
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
 TEST_F(SpirvWriter_BuiltinPolyfillTest, AtomicSub) {
     auto* var = mod.root_block->Append(b.Var(ty.ptr(workgroup, ty.atomic(ty.i32()))));
 
@@ -1274,6 +1319,80 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, Select_VectorCondition_VectorOperands) {
     EXPECT_EQ(expect, str());
 }
 
+TEST_F(SpirvWriter_BuiltinPolyfillTest, Select_ScalarCondition_ScalarOperands_Rerun) {
+    auto* argf = b.FunctionParam("argf", ty.i32());
+    auto* argt = b.FunctionParam("argt", ty.i32());
+    auto* cond = b.FunctionParam("cond", ty.bool_());
+    auto* func = b.Function("foo", ty.i32());
+    func->SetParams({argf, argt, cond});
+
+    b.Append(func->Block(), [&] {
+        auto* result = b.Call(ty.i32(), core::BuiltinFn::kSelect, argf, argt, cond);
+        b.Return(func, result);
+    });
+
+    auto* src = R"(
+%foo = func(%argf:i32, %argt:i32, %cond:bool):i32 {
+  $B1: {
+    %5:i32 = select %argf, %argt, %cond
+    ret %5
+  }
+}
+)";
+    EXPECT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%argf:i32, %argt:i32, %cond:bool):i32 {
+  $B1: {
+    %5:i32 = spirv.select %cond, %argt, %argf
+    ret %5
+  }
+}
+)";
+
+    PolyfillConfig config{.rerun = true};
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(SpirvWriter_BuiltinPolyfillTest, Select_VectorCondition_VectorOperands_Rerun) {
+    auto* argf = b.FunctionParam("argf", ty.vec4i());
+    auto* argt = b.FunctionParam("argt", ty.vec4i());
+    auto* cond = b.FunctionParam("cond", ty.vec4<bool>());
+    auto* func = b.Function("foo", ty.vec4i());
+    func->SetParams({argf, argt, cond});
+
+    b.Append(func->Block(), [&] {
+        auto* result = b.Call(ty.vec4i(), core::BuiltinFn::kSelect, argf, argt, cond);
+        b.Return(func, result);
+    });
+
+    auto* src = R"(
+%foo = func(%argf:vec4<i32>, %argt:vec4<i32>, %cond:vec4<bool>):vec4<i32> {
+  $B1: {
+    %5:vec4<i32> = select %argf, %argt, %cond
+    ret %5
+  }
+}
+)";
+    EXPECT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = func(%argf:vec4<i32>, %argt:vec4<i32>, %cond:vec4<bool>):vec4<i32> {
+  $B1: {
+    %5:vec4<i32> = spirv.select %cond, %argt, %argf
+    ret %5
+  }
+}
+)";
+
+    PolyfillConfig config{.rerun = true};
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
 TEST_F(SpirvWriter_BuiltinPolyfillTest, Clamp_VectorOperands_DisabledScalarize) {
     auto* x = b.FunctionParam("x", ty.vec2f());
     auto* low = b.FunctionParam("low", ty.vec2f());
@@ -1386,7 +1505,41 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, Select_ScalarCondition_VectorOperands_Sp
     EXPECT_EQ(expect, str());
 }
 
-TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleDown_Clamped) {
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleDown_WithoutRobustness) {
+    auto* func = b.Function("foo", ty.i32());
+    func->SetStage(core::ir::Function::PipelineStage::kFragment);
+    func->SetReturnLocation(0);
+
+    b.Append(func->Block(), [&] {
+        auto* val = b.Let("val", 1_i);
+        auto* delta = b.Let("delta", 1_u);
+        auto* result = b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffleDown, val, delta);
+        b.Return(func, result);
+    });
+
+    auto* src = R"(
+%foo = @fragment func():i32 [@location(0)] {
+  $B1: {
+    %val:i32 = let 1i
+    %delta:u32 = let 1u
+    %4:i32 = subgroupShuffleDown %val, %delta
+    ret %4
+  }
+}
+)";
+    EXPECT_EQ(src, str());
+
+    auto* expect = src;
+
+    PolyfillConfig config{
+        .disable_robustness = true,
+    };
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleDown_WithRobustness) {
     auto* func = b.Function("foo", ty.i32());
     func->SetStage(core::ir::Function::PipelineStage::kFragment);
     func->SetReturnLocation(0);
@@ -1412,19 +1565,25 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleDown_Clamped) {
 
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_invocation_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):i32 [@location(0)] {
+%foo = @fragment func(%tint_subgroup_invocation_id_1:u32 [@subgroup_invocation_id]):i32 [@location(0)] {  # %tint_subgroup_invocation_id_1: 'tint_subgroup_invocation_id'
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
+    %5:u32 = subgroupAdd 1u
+    %6:u32 = sub %5, 1u
+    store %tint_subgroup_last_id, %6
+    store %tint_subgroup_invocation_id, %tint_subgroup_invocation_id_1
     %val:i32 = let 1i
     %delta:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %delta, %7
-    %9:i32 = subgroupShuffleDown %val, %8
-    ret %9
+    %9:i32 = subgroupShuffleDown %val, %delta
+    %10:u32 = load %tint_subgroup_invocation_id
+    %11:u32 = add %10, %delta
+    %12:u32 = load %tint_subgroup_last_id
+    %13:bool = lte %11, %12
+    %14:i32 = spirv.select %13, %9, 0i
+    ret %14
   }
 }
 )";
@@ -1434,7 +1593,7 @@ $B1: {  # root
     EXPECT_EQ(expect, str());
 }
 
-TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleDown_SignedDelta_Clamped) {
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleUp_WithoutRobustness) {
     auto* func = b.Function("foo", ty.i32());
     func->SetStage(core::ir::Function::PipelineStage::kFragment);
     func->SetReturnLocation(0);
@@ -1442,7 +1601,7 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleDown_SignedDelta_Clamped)
     b.Append(func->Block(), [&] {
         auto* val = b.Let("val", 1_i);
         auto* delta = b.Let("delta", 1_u);
-        auto* result = b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffleDown, val, delta);
+        auto* result = b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffleUp, val, delta);
         b.Return(func, result);
     });
 
@@ -1451,38 +1610,24 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleDown_SignedDelta_Clamped)
   $B1: {
     %val:i32 = let 1i
     %delta:u32 = let 1u
-    %4:i32 = subgroupShuffleDown %val, %delta
+    %4:i32 = subgroupShuffleUp %val, %delta
     ret %4
   }
 }
 )";
     EXPECT_EQ(src, str());
 
-    auto* expect = R"(
-$B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
-}
+    auto* expect = src;
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):i32 [@location(0)] {
-  $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
-    %val:i32 = let 1i
-    %delta:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %delta, %7
-    %9:i32 = subgroupShuffleDown %val, %8
-    ret %9
-  }
-}
-)";
-
-    Run(BuiltinPolyfill, PolyfillConfig{});
+    PolyfillConfig config{
+        .disable_robustness = true,
+    };
+    Run(BuiltinPolyfill, config);
 
     EXPECT_EQ(expect, str());
 }
 
-TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleUp_Clamped) {
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleUp_WithRobustness) {
     auto* func = b.Function("foo", ty.i32());
     func->SetStage(core::ir::Function::PipelineStage::kFragment);
     func->SetReturnLocation(0);
@@ -1508,19 +1653,25 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleUp_Clamped) {
 
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_invocation_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):i32 [@location(0)] {
+%foo = @fragment func(%tint_subgroup_invocation_id_1:u32 [@subgroup_invocation_id]):i32 [@location(0)] {  # %tint_subgroup_invocation_id_1: 'tint_subgroup_invocation_id'
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
+    %5:u32 = subgroupAdd 1u
+    %6:u32 = sub %5, 1u
+    store %tint_subgroup_last_id, %6
+    store %tint_subgroup_invocation_id, %tint_subgroup_invocation_id_1
     %val:i32 = let 1i
     %delta:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %delta, %7
-    %9:i32 = subgroupShuffleUp %val, %8
-    ret %9
+    %9:i32 = subgroupShuffleUp %val, %delta
+    %10:u32 = load %tint_subgroup_invocation_id
+    %11:u32 = sub %10, %delta
+    %12:u32 = load %tint_subgroup_last_id
+    %13:bool = lte %11, %12
+    %14:i32 = spirv.select %13, %9, 0i
+    ret %14
   }
 }
 )";
@@ -1530,15 +1681,15 @@ $B1: {  # root
     EXPECT_EQ(expect, str());
 }
 
-TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleUp_SignedDelta_Clamped) {
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleXor_WithoutRobustness) {
     auto* func = b.Function("foo", ty.i32());
     func->SetStage(core::ir::Function::PipelineStage::kFragment);
     func->SetReturnLocation(0);
 
     b.Append(func->Block(), [&] {
         auto* val = b.Let("val", 1_i);
-        auto* delta = b.Let("delta", 1_u);
-        auto* result = b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffleUp, val, delta);
+        auto* mask = b.Let("mask", 1_u);
+        auto* result = b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffleXor, val, mask);
         b.Return(func, result);
     });
 
@@ -1546,39 +1697,25 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleUp_SignedDelta_Clamped) {
 %foo = @fragment func():i32 [@location(0)] {
   $B1: {
     %val:i32 = let 1i
-    %delta:u32 = let 1u
-    %4:i32 = subgroupShuffleUp %val, %delta
+    %mask:u32 = let 1u
+    %4:i32 = subgroupShuffleXor %val, %mask
     ret %4
   }
 }
 )";
     EXPECT_EQ(src, str());
 
-    auto* expect = R"(
-$B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
-}
+    auto* expect = src;
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):i32 [@location(0)] {
-  $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
-    %val:i32 = let 1i
-    %delta:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %delta, %7
-    %9:i32 = subgroupShuffleUp %val, %8
-    ret %9
-  }
-}
-)";
-
-    Run(BuiltinPolyfill, PolyfillConfig{});
+    PolyfillConfig config{
+        .disable_robustness = true,
+    };
+    Run(BuiltinPolyfill, config);
 
     EXPECT_EQ(expect, str());
 }
 
-TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleXor_Clamped) {
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleXor_WithRobustness) {
     auto* func = b.Function("foo", ty.i32());
     func->SetStage(core::ir::Function::PipelineStage::kFragment);
     func->SetReturnLocation(0);
@@ -1604,19 +1741,25 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleXor_Clamped) {
 
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_invocation_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):i32 [@location(0)] {
+%foo = @fragment func(%tint_subgroup_invocation_id_1:u32 [@subgroup_invocation_id]):i32 [@location(0)] {  # %tint_subgroup_invocation_id_1: 'tint_subgroup_invocation_id'
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
+    %5:u32 = subgroupAdd 1u
+    %6:u32 = sub %5, 1u
+    store %tint_subgroup_last_id, %6
+    store %tint_subgroup_invocation_id, %tint_subgroup_invocation_id_1
     %val:i32 = let 1i
     %mask:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %mask, %7
-    %9:i32 = subgroupShuffleXor %val, %8
-    ret %9
+    %9:i32 = subgroupShuffleXor %val, %mask
+    %10:u32 = load %tint_subgroup_invocation_id
+    %11:u32 = xor %10, %mask
+    %12:u32 = load %tint_subgroup_last_id
+    %13:bool = lte %11, %12
+    %14:i32 = spirv.select %13, %9, 0i
+    ret %14
   }
 }
 )";
@@ -4127,18 +4270,65 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, InputAttachmentLoad) {
     EXPECT_EQ(expect, str());
 }
 
-TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffle) {
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffle_WithoutRobustness) {
     auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
     b.Append(func->Block(), [&] {
-        b.Let("a", b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffle, 1_i, 1_i));
+        auto* id = b.Let("id", 1_i);
+        auto* val = b.Let("val", 1_i);
+        b.Let("a", b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffle, id, val));
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = @fragment func():void {
   $B1: {
-    %2:i32 = subgroupShuffle 1i, 1i
-    %a:i32 = let %2
+    %id:i32 = let 1i
+    %val:i32 = let 1i
+    %4:i32 = subgroupShuffle %id, %val
+    %a:i32 = let %4
+    ret
+  }
+}
+)";
+    EXPECT_EQ(src, str());
+
+    auto* expect = R"(
+%foo = @fragment func():void {
+  $B1: {
+    %id:i32 = let 1i
+    %val:i32 = let 1i
+    %4:u32 = bitcast<u32> %val
+    %5:i32 = subgroupShuffle %id, %4
+    %a:i32 = let %5
+    ret
+  }
+}
+)";
+
+    PolyfillConfig config{
+        .disable_robustness = true,
+    };
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffle_WithRobustness) {
+    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    b.Append(func->Block(), [&] {
+        auto* id = b.Let("id", 1_i);
+        auto* val = b.Let("val", 1_i);
+        b.Let("a", b.Call(ty.i32(), core::BuiltinFn::kSubgroupShuffle, id, val));
+        b.Return(func);
+    });
+
+    auto* src = R"(
+%foo = @fragment func():void {
+  $B1: {
+    %id:i32 = let 1i
+    %val:i32 = let 1i
+    %4:i32 = subgroupShuffle %id, %val
+    %a:i32 = let %4
     ret
   }
 }
@@ -4147,18 +4337,21 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffle) {
 
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):void {
+%foo = @fragment func():void {
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
-    %5:u32 = bitcast<u32> 1i
-    %6:u32 = load %tint_subgroup_size_mask
-    %7:u32 = and %5, %6
-    %8:i32 = subgroupShuffle 1i, %7
-    %a:i32 = let %8
+    %3:u32 = subgroupAdd 1u
+    %4:u32 = sub %3, 1u
+    store %tint_subgroup_last_id, %4
+    %id:i32 = let 1i
+    %val:i32 = let 1i
+    %7:u32 = bitcast<u32> %val
+    %8:u32 = load %tint_subgroup_last_id
+    %9:u32 = min %7, %8
+    %10:i32 = subgroupShuffle %id, %9
+    %a:i32 = let %10
     ret
   }
 }
@@ -4194,16 +4387,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffle_ExistingBuiltin) {
 
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
 }
 
 %foo = @fragment func(%my_subgroup_size:u32 [@subgroup_size]):void {
   $B2: {
-    %4:u32 = sub %my_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
-    %5:u32 = bitcast<u32> 1i
-    %6:u32 = load %tint_subgroup_size_mask
-    %7:u32 = and %5, %6
+    %4:u32 = subgroupAdd 1u
+    %5:u32 = sub %4, 1u
+    store %tint_subgroup_last_id, %5
+    %6:u32 = load %tint_subgroup_last_id
+    %7:u32 = min 1u, %6
     %8:i32 = subgroupShuffle 1i, %7
     %a:i32 = let %8
     ret
@@ -4258,19 +4451,18 @@ S = struct @align(4) {
 }
 
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
 }
 
 %foo = @fragment func(%inputs:S):void {
   $B2: {
-    %4:u32 = access %inputs, 0u
+    %4:u32 = subgroupAdd 1u
     %5:u32 = sub %4, 1u
-    store %tint_subgroup_size_mask, %5
-    %6:u32 = bitcast<u32> 1i
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %6, %7
-    %9:i32 = subgroupShuffle 1i, %8
-    %a:i32 = let %9
+    store %tint_subgroup_last_id, %5
+    %6:u32 = load %tint_subgroup_last_id
+    %7:u32 = min 1u, %6
+    %8:i32 = subgroupShuffle 1i, %7
+    %a:i32 = let %8
     ret
   }
 }
@@ -4280,7 +4472,7 @@ $B1: {  # root
     EXPECT_EQ(expect, str());
 }
 
-TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupBroadcastConstSignedId) {
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupBroadcast_WithoutRobustness) {
     auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
     b.Append(func->Block(), [&] {
         b.Let("a", b.Call(ty.i32(), core::BuiltinFn::kSubgroupBroadcast, 1_i, 1_i));
@@ -4303,6 +4495,52 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupBroadcastConstSignedId) {
   $B1: {
     %2:i32 = subgroupBroadcast 1i, 1u
     %a:i32 = let %2
+    ret
+  }
+}
+)";
+
+    PolyfillConfig config{
+        .disable_robustness = true,
+    };
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupBroadcast_WithRobustness) {
+    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    b.Append(func->Block(), [&] {
+        b.Let("a", b.Call(ty.i32(), core::BuiltinFn::kSubgroupBroadcast, 1_i, 1_i));
+        b.Return(func);
+    });
+
+    auto* src = R"(
+%foo = @fragment func():void {
+  $B1: {
+    %2:i32 = subgroupBroadcast 1i, 1i
+    %a:i32 = let %2
+    ret
+  }
+}
+)";
+    EXPECT_EQ(src, str());
+
+    auto* expect = R"(
+$B1: {  # root
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
+}
+
+%foo = @fragment func():void {
+  $B2: {
+    %3:u32 = subgroupAdd 1u
+    %4:u32 = sub %3, 1u
+    store %tint_subgroup_last_id, %4
+    %5:i32 = subgroupBroadcast 1i, 1u
+    %6:u32 = load %tint_subgroup_last_id
+    %7:bool = lte 1u, %6
+    %8:i32 = spirv.select %7, %5, 0i
+    %a:i32 = let %8
     ret
   }
 }
@@ -4354,16 +4592,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Storage_ColMajor_F32)
     auto* func = b.Function("foo", mat);
     func->SetParams({p});
     b.Append(func->Block(), [&] {
-        auto* call =
-            b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, 64_u, true, 32_u);
+        auto* call = b.CallExplicit(
+            mat, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kColMajor}, p, 64_u, 32_u);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>):subgroup_matrix_result<f32, 8, 8> {
   $B1: {
-    %3:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>> %p, 64u, true, 32u
+    %3:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>, col_major> %p, 64u, 32u
     ret %3
   }
 }
@@ -4386,6 +4624,47 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Storage_ColMajor_F32)
     EXPECT_EQ(expect, str());
 }
 
+TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Storage_ReadOnly) {
+    auto* mat = ty.subgroup_matrix_result(ty.f32(), 8, 8);
+    auto* p = b.FunctionParam<ptr<storage, array<f32, 256>, read>>("p");
+    auto* func = b.Function("foo", mat);
+    func->SetParams({p});
+    b.Append(func->Block(), [&] {
+        auto* call = b.CallExplicit(
+            mat, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kColMajor}, p, 64_u, 32_u);
+        b.Return(func, call);
+    });
+
+    auto* src = R"(
+%foo = func(%p:ptr<storage, array<f32, 256>, read>):subgroup_matrix_result<f32, 8, 8> {
+  $B1: {
+    %3:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>, col_major> %p, 64u, 32u
+    ret %3
+  }
+}
+)";
+    EXPECT_EQ(src, str());
+
+    // Nothing can write a read-only pointer during the dispatch, so coherence at
+    // device scope buys no observable behaviour here -- and on hardware whose caches
+    // below that scope are not coherent, asking for it is expensive.
+    auto* expect = R"(
+%foo = func(%p:ptr<storage, array<f32, 256>, read>):subgroup_matrix_result<f32, 8, 8> {
+  $B1: {
+    %3:ptr<storage, f32, read> = access %p, 64u
+    %4:subgroup_matrix_result<f32, 8, 8> = spirv.cooperative_matrix_load<subgroup_matrix_result<f32, 8, 8>> %3, 1u, 32u, 0u
+    ret %4
+  }
+}
+)";
+
+    PolyfillConfig config{.use_vulkan_memory_model = true};
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
 TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_SignedOffsetAndStride) {
     auto* mat = ty.subgroup_matrix_result(ty.f32(), 8, 8);
     auto* p = b.FunctionParam<ptr<storage, array<f32, 256>>>("p");
@@ -4396,14 +4675,15 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_SignedOffsetAndStride
     b.Append(func->Block(), [&] {
         auto* call =
             b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, offset, true, stride);
+                           Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kColMajor},
+                           p, offset, stride);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>, %offset:i32, %stride:i32):subgroup_matrix_result<f32, 8, 8> {
   $B1: {
-    %5:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>> %p, %offset, true, %stride
+    %5:subgroup_matrix_result<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<f32, 8, 8>, col_major> %p, %offset, %stride
     ret %5
   }
 }
@@ -4432,16 +4712,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Workgroup_RowMajor_U3
     auto* func = b.Function("foo", mat);
     func->SetParams({p});
     b.Append(func->Block(), [&] {
-        auto* call =
-            b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, 64_u, false, 32_u);
+        auto* call = b.CallExplicit(
+            mat, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kRowMajor}, p, 64_u, 32_u);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<workgroup, array<u32, 256>, read_write>):subgroup_matrix_result<u32, 8, 8> {
   $B1: {
-    %3:subgroup_matrix_result<u32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<u32, 8, 8>> %p, 64u, false, 32u
+    %3:subgroup_matrix_result<u32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<u32, 8, 8>, row_major> %p, 64u, 32u
     ret %3
   }
 }
@@ -4584,16 +4864,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Storage_ColMajor_I8) 
     auto* func = b.Function("foo", mat);
     func->SetParams({p});
     b.Append(func->Block(), [&] {
-        auto* call =
-            b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, 64_u, true, 32_u);
+        auto* call = b.CallExplicit(
+            mat, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kColMajor}, p, 64_u, 32_u);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<i32, 256>, read_write>):subgroup_matrix_result<i8, 8, 8> {
   $B1: {
-    %3:subgroup_matrix_result<i8, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<i8, 8, 8>> %p, 64u, true, 32u
+    %3:subgroup_matrix_result<i8, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<i8, 8, 8>, col_major> %p, 64u, 32u
     ret %3
   }
 }
@@ -4603,11 +4883,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Storage_ColMajor_I8) 
     auto* expect = R"(
 %foo = func(%p:ptr<storage, array<i32, 256>, read_write>):subgroup_matrix_result<i8, 8, 8> {
   $B1: {
-    %3:u32 = div 32u, 4u
-    %4:u32 = div 64u, 4u
-    %5:ptr<storage, i32, read_write> = access %p, %4
-    %6:subgroup_matrix_result<i8, 8, 8> = spirv.cooperative_matrix_load<subgroup_matrix_result<i8, 8, 8>> %5, 1u, %3, 32u
-    ret %6
+    %3:ptr<storage, i32, read_write> = access %p, 64u
+    %4:subgroup_matrix_result<i8, 8, 8> = spirv.cooperative_matrix_load<subgroup_matrix_result<i8, 8, 8>> %3, 1u, 32u, 32u
+    ret %4
   }
 }
 )";
@@ -4624,16 +4902,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Workgroup_RowMajor_U8
     auto* func = b.Function("foo", mat);
     func->SetParams({p});
     b.Append(func->Block(), [&] {
-        auto* call =
-            b.CallExplicit(mat, core::BuiltinFn::kSubgroupMatrixLoad,
-                           Vector<core::ir::TemplateParameter, 1>{mat}, p, 64_u, false, 32_u);
+        auto* call = b.CallExplicit(
+            mat, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{mat, core::Majorness::kRowMajor}, p, 64_u, 32_u);
         b.Return(func, call);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<workgroup, array<u32, 256>, read_write>):subgroup_matrix_result<u8, 8, 8> {
   $B1: {
-    %3:subgroup_matrix_result<u8, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<u8, 8, 8>> %p, 64u, false, 32u
+    %3:subgroup_matrix_result<u8, 8, 8> = subgroupMatrixLoad<subgroup_matrix_result<u8, 8, 8>, row_major> %p, 64u, 32u
     ret %3
   }
 }
@@ -4643,11 +4921,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixLoad_Workgroup_RowMajor_U8
     auto* expect = R"(
 %foo = func(%p:ptr<workgroup, array<u32, 256>, read_write>):subgroup_matrix_result<u8, 8, 8> {
   $B1: {
-    %3:u32 = div 32u, 4u
-    %4:u32 = div 64u, 4u
-    %5:ptr<workgroup, u32, read_write> = access %p, %4
-    %6:subgroup_matrix_result<u8, 8, 8> = spirv.cooperative_matrix_load<subgroup_matrix_result<u8, 8, 8>> %5, 0u, %3, 32u
-    ret %6
+    %3:ptr<workgroup, u32, read_write> = access %p, 64u
+    %4:subgroup_matrix_result<u8, 8, 8> = spirv.cooperative_matrix_load<subgroup_matrix_result<u8, 8, 8>> %3, 0u, 32u, 32u
+    ret %4
   }
 }
 )";
@@ -4664,14 +4940,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Storage_ColMajor_F32
     auto* func = b.Function("foo", ty.void_());
     func->SetParams({p, m});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, 64_u, m, true, 32_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kColMajor}, p, 64_u,
+                       m, 32_u);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>, %m:subgroup_matrix_result<f32, 8, 8>):void {
   $B1: {
-    %4:void = subgroupMatrixStore %p, 64u, %m, true, 32u
+    %4:void = subgroupMatrixStore<col_major> %p, 64u, %m, 32u
     ret
   }
 }
@@ -4702,14 +4980,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixStore_SignedOffsetAndStrid
     auto* stride = b.FunctionParam("stride", ty.i32());
     func->SetParams({p, m, offset, stride});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, offset, m, true, stride);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kColMajor}, p,
+                       offset, m, stride);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<f32, 256>, read_write>, %m:subgroup_matrix_result<f32, 8, 8>, %offset:i32, %stride:i32):void {
   $B1: {
-    %6:void = subgroupMatrixStore %p, %offset, %m, true, %stride
+    %6:void = subgroupMatrixStore<col_major> %p, %offset, %m, %stride
     ret
   }
 }
@@ -4738,14 +5018,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Workgroup_RowMajor_U
     auto* func = b.Function("foo", ty.void_());
     func->SetParams({p, m});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, 64_u, m, false, 32_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, p, 64_u,
+                       m, 32_u);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<workgroup, array<u32, 256>, read_write>, %m:subgroup_matrix_result<u32, 8, 8>):void {
   $B1: {
-    %4:void = subgroupMatrixStore %p, 64u, %m, false, 32u
+    %4:void = subgroupMatrixStore<row_major> %p, 64u, %m, 32u
     ret
   }
 }
@@ -4888,14 +5170,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Storage_ColMajor_I8)
     auto* func = b.Function("foo", ty.void_());
     func->SetParams({p, m});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, 64_u, m, true, 32_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kColMajor}, p, 64_u,
+                       m, 32_u);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<storage, array<i32, 256>, read_write>, %m:subgroup_matrix_result<i8, 8, 8>):void {
   $B1: {
-    %4:void = subgroupMatrixStore %p, 64u, %m, true, 32u
+    %4:void = subgroupMatrixStore<col_major> %p, 64u, %m, 32u
     ret
   }
 }
@@ -4905,10 +5189,8 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Storage_ColMajor_I8)
     auto* expect = R"(
 %foo = func(%p:ptr<storage, array<i32, 256>, read_write>, %m:subgroup_matrix_result<i8, 8, 8>):void {
   $B1: {
-    %4:u32 = div 32u, 4u
-    %5:u32 = div 64u, 4u
-    %6:ptr<storage, i32, read_write> = access %p, %5
-    %7:void = spirv.cooperative_matrix_store %6, %m, 1u, %4, 32u
+    %4:ptr<storage, i32, read_write> = access %p, 64u
+    %5:void = spirv.cooperative_matrix_store %4, %m, 1u, 32u, 32u
     ret
   }
 }
@@ -4926,14 +5208,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Workgroup_RowMajor_U
     auto* func = b.Function("foo", ty.void_());
     func->SetParams({p, m});
     b.Append(func->Block(), [&] {
-        b.Call<void>(core::BuiltinFn::kSubgroupMatrixStore, p, 64_u, m, false, 32_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, p, 64_u,
+                       m, 32_u);
         b.Return(func);
     });
 
     auto* src = R"(
 %foo = func(%p:ptr<workgroup, array<u32, 256>, read_write>, %m:subgroup_matrix_result<u8, 8, 8>):void {
   $B1: {
-    %4:void = subgroupMatrixStore %p, 64u, %m, false, 32u
+    %4:void = subgroupMatrixStore<row_major> %p, 64u, %m, 32u
     ret
   }
 }
@@ -4943,10 +5227,8 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixStore_Workgroup_RowMajor_U
     auto* expect = R"(
 %foo = func(%p:ptr<workgroup, array<u32, 256>, read_write>, %m:subgroup_matrix_result<u8, 8, 8>):void {
   $B1: {
-    %4:u32 = div 32u, 4u
-    %5:u32 = div 64u, 4u
-    %6:ptr<workgroup, u32, read_write> = access %p, %5
-    %7:void = spirv.cooperative_matrix_store %6, %m, 0u, %4, 32u
+    %4:ptr<workgroup, u32, read_write> = access %p, 64u
+    %5:void = spirv.cooperative_matrix_store %4, %m, 0u, 32u, 32u
     ret
   }
 }
@@ -5437,18 +5719,19 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleClamped_I32) {
 )";
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):void {
+%foo = @fragment func():void {
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
+    %3:u32 = subgroupAdd 1u
+    %4:u32 = sub %3, 1u
+    store %tint_subgroup_last_id, %4
     %arg1:i32 = let 1i
     %arg2:i32 = let 1i
     %7:u32 = bitcast<u32> %arg2
-    %8:u32 = load %tint_subgroup_size_mask
-    %9:u32 = and %7, %8
+    %8:u32 = load %tint_subgroup_last_id
+    %9:u32 = min %7, %8
     %10:i32 = subgroupShuffle %arg1, %9
     %a:i32 = let %10
     ret
@@ -5485,17 +5768,18 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleClamped_U32) {
 )";
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):void {
+%foo = @fragment func():void {
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
+    %3:u32 = subgroupAdd 1u
+    %4:u32 = sub %3, 1u
+    store %tint_subgroup_last_id, %4
     %arg1:u32 = let 1u
     %arg2:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %arg2, %7
+    %7:u32 = load %tint_subgroup_last_id
+    %8:u32 = min %arg2, %7
     %9:u32 = subgroupShuffle %arg1, %8
     %a:u32 = let %9
     ret
@@ -5532,17 +5816,18 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleClamped_F32) {
 )";
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):void {
+%foo = @fragment func():void {
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
+    %3:u32 = subgroupAdd 1u
+    %4:u32 = sub %3, 1u
+    store %tint_subgroup_last_id, %4
     %arg1:f32 = let 1.0f
     %arg2:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %arg2, %7
+    %7:u32 = load %tint_subgroup_last_id
+    %8:u32 = min %arg2, %7
     %9:f32 = subgroupShuffle %arg1, %8
     %a:f32 = let %9
     ret
@@ -5579,17 +5864,18 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffleClamped_Vec2F32) {
 )";
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
 }
 
-%foo = @fragment func(%tint_subgroup_size:u32 [@subgroup_size]):void {
+%foo = @fragment func():void {
   $B2: {
-    %4:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %4
+    %3:u32 = subgroupAdd 1u
+    %4:u32 = sub %3, 1u
+    store %tint_subgroup_last_id, %4
     %arg1:vec2<f32> = let vec2<f32>(1.0f)
     %arg2:u32 = let 1u
-    %7:u32 = load %tint_subgroup_size_mask
-    %8:u32 = and %arg2, %7
+    %7:u32 = load %tint_subgroup_last_id
+    %8:u32 = min %arg2, %7
     %9:vec2<f32> = subgroupShuffle %arg1, %8
     %a:vec2<f32> = let %9
     ret
@@ -5639,22 +5925,28 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupShuffle_ComputeHelper_Clamped) {
 
     auto* expect = R"(
 $B1: {  # root
-  %tint_subgroup_size_mask:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_last_id:ptr<private, u32, read_write> = var undef
+  %tint_subgroup_invocation_id:ptr<private, u32, read_write> = var undef
 }
 
 %helper = func(%arg1:i32, %arg2:u32):i32 {
   $B2: {
-    %5:u32 = load %tint_subgroup_size_mask
-    %6:u32 = and %arg2, %5
-    %7:i32 = subgroupShuffleDown %arg1, %6
-    ret %7
+    %6:i32 = subgroupShuffleDown %arg1, %arg2
+    %7:u32 = load %tint_subgroup_invocation_id
+    %8:u32 = add %7, %arg2
+    %9:u32 = load %tint_subgroup_last_id
+    %10:bool = lte %8, %9
+    %11:i32 = spirv.select %10, %6, 0i
+    ret %11
   }
 }
-%ep = @compute @workgroup_size(1u, 1u, 1u) func(%tint_subgroup_size:u32 [@subgroup_size]):void {
+%ep = @compute @workgroup_size(1u, 1u, 1u) func(%tint_subgroup_invocation_id_1:u32 [@subgroup_invocation_id]):void {  # %tint_subgroup_invocation_id_1: 'tint_subgroup_invocation_id'
   $B3: {
-    %10:u32 = sub %tint_subgroup_size, 1u
-    store %tint_subgroup_size_mask, %10
-    %11:i32 = call %helper, 1i, 1u
+    %14:u32 = subgroupAdd 1u
+    %15:u32 = sub %14, 1u
+    store %tint_subgroup_last_id, %15
+    store %tint_subgroup_invocation_id, %tint_subgroup_invocation_id_1
+    %16:i32 = call %helper, 1i, 1u
     ret
   }
 }
@@ -5712,7 +6004,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarAdd_i8) {
     auto* func = b.ComputeFunction("main");
     b.Append(func->Block(), [&] {
         auto* v = b.Var("v", ty.ptr(function, mat, read_write));
-        b.Let("r", b.Call(mat, core::BuiltinFn::kSubgroupMatrixScalarAdd, b.Load(v), 3_i));
+        auto* ld = b.Load(v);
+        auto* l = b.Let("l", 3_i);
+        b.Let("r", b.Call(mat, core::BuiltinFn::kSubgroupMatrixScalarAdd, ld, l));
         b.Return(func);
     });
 
@@ -5721,8 +6015,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarAdd_i8) {
   $B1: {
     %v:ptr<function, subgroup_matrix_result<i8, 8, 8>, read_write> = var undef
     %3:subgroup_matrix_result<i8, 8, 8> = load %v
-    %4:subgroup_matrix_result<i8, 8, 8> = subgroupMatrixScalarAdd %3, 3i
-    %r:subgroup_matrix_result<i8, 8, 8> = let %4
+    %l:i32 = let 3i
+    %5:subgroup_matrix_result<i8, 8, 8> = subgroupMatrixScalarAdd %3, %l
+    %r:subgroup_matrix_result<i8, 8, 8> = let %5
     ret
   }
 }
@@ -5734,11 +6029,12 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarAdd_i8) {
   $B1: {
     %v:ptr<function, subgroup_matrix_result<i8, 8, 8>, read_write> = var undef
     %3:subgroup_matrix_result<i8, 8, 8> = load %v
-    %4:i32 = clamp 3i, -128i, 127i
-    %5:i8 = spirv.s_convert<i8> %4
-    %6:subgroup_matrix_result<i8, 8, 8> = construct %5
-    %7:subgroup_matrix_result<i8, 8, 8> = add %3, %6
-    %r:subgroup_matrix_result<i8, 8, 8> = let %7
+    %l:i32 = let 3i
+    %5:i32 = clamp %l, -128i, 127i
+    %6:i8 = spirv.s_convert<i8> %5
+    %7:subgroup_matrix_result<i8, 8, 8> = construct %6
+    %8:subgroup_matrix_result<i8, 8, 8> = add %3, %7
+    %r:subgroup_matrix_result<i8, 8, 8> = let %8
     ret
   }
 }
@@ -5798,7 +6094,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarSubtract_u8) {
     auto* func = b.ComputeFunction("main");
     b.Append(func->Block(), [&] {
         auto* v = b.Var("v", ty.ptr(function, mat, read_write));
-        b.Let("r", b.Call(mat, core::BuiltinFn::kSubgroupMatrixScalarSubtract, b.Load(v), 3_u));
+        auto* ld = b.Load(v);
+        auto* l = b.Let("l", 3_u);
+        b.Let("r", b.Call(mat, core::BuiltinFn::kSubgroupMatrixScalarSubtract, ld, l));
         b.Return(func);
     });
 
@@ -5807,8 +6105,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarSubtract_u8) {
   $B1: {
     %v:ptr<function, subgroup_matrix_result<u8, 8, 8>, read_write> = var undef
     %3:subgroup_matrix_result<u8, 8, 8> = load %v
-    %4:subgroup_matrix_result<u8, 8, 8> = subgroupMatrixScalarSubtract %3, 3u
-    %r:subgroup_matrix_result<u8, 8, 8> = let %4
+    %l:u32 = let 3u
+    %5:subgroup_matrix_result<u8, 8, 8> = subgroupMatrixScalarSubtract %3, %l
+    %r:subgroup_matrix_result<u8, 8, 8> = let %5
     ret
   }
 }
@@ -5820,11 +6119,12 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarSubtract_u8) {
   $B1: {
     %v:ptr<function, subgroup_matrix_result<u8, 8, 8>, read_write> = var undef
     %3:subgroup_matrix_result<u8, 8, 8> = load %v
-    %4:u32 = clamp 3u, 0u, 255u
-    %5:u8 = spirv.u_convert<u8> %4
-    %6:subgroup_matrix_result<u8, 8, 8> = construct %5
-    %7:subgroup_matrix_result<u8, 8, 8> = sub %3, %6
-    %r:subgroup_matrix_result<u8, 8, 8> = let %7
+    %l:u32 = let 3u
+    %5:u32 = clamp %l, 0u, 255u
+    %6:u8 = spirv.u_convert<u8> %5
+    %7:subgroup_matrix_result<u8, 8, 8> = construct %6
+    %8:subgroup_matrix_result<u8, 8, 8> = sub %3, %7
+    %r:subgroup_matrix_result<u8, 8, 8> = let %8
     ret
   }
 }
@@ -5884,7 +6184,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarMultiply_u8) {
     auto* func = b.ComputeFunction("main");
     b.Append(func->Block(), [&] {
         auto* v = b.Var("v", ty.ptr(function, mat, read_write));
-        b.Let("r", b.Call(mat, core::BuiltinFn::kSubgroupMatrixScalarMultiply, b.Load(v), 3_u));
+        auto* ld = b.Load(v);
+        auto* l = b.Let("l", 3_u);
+        b.Let("r", b.Call(mat, core::BuiltinFn::kSubgroupMatrixScalarMultiply, ld, l));
         b.Return(func);
     });
 
@@ -5893,8 +6195,9 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarMultiply_u8) {
   $B1: {
     %v:ptr<function, subgroup_matrix_result<u8, 8, 8>, read_write> = var undef
     %3:subgroup_matrix_result<u8, 8, 8> = load %v
-    %4:subgroup_matrix_result<u8, 8, 8> = subgroupMatrixScalarMultiply %3, 3u
-    %r:subgroup_matrix_result<u8, 8, 8> = let %4
+    %l:u32 = let 3u
+    %5:subgroup_matrix_result<u8, 8, 8> = subgroupMatrixScalarMultiply %3, %l
+    %r:subgroup_matrix_result<u8, 8, 8> = let %5
     ret
   }
 }
@@ -5906,11 +6209,12 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixScalarMultiply_u8) {
   $B1: {
     %v:ptr<function, subgroup_matrix_result<u8, 8, 8>, read_write> = var undef
     %3:subgroup_matrix_result<u8, 8, 8> = load %v
-    %4:u32 = clamp 3u, 0u, 255u
-    %5:u8 = spirv.u_convert<u8> %4
-    %6:subgroup_matrix_result<u8, 8, 8> = construct %5
-    %7:subgroup_matrix_result<u8, 8, 8> = mul %3, %6
-    %r:subgroup_matrix_result<u8, 8, 8> = let %7
+    %l:u32 = let 3u
+    %5:u32 = clamp %l, 0u, 255u
+    %6:u8 = spirv.u_convert<u8> %5
+    %7:subgroup_matrix_result<u8, 8, 8> = construct %6
+    %8:subgroup_matrix_result<u8, 8, 8> = mul %3, %7
+    %r:subgroup_matrix_result<u8, 8, 8> = let %8
     ret
   }
 }
@@ -5927,15 +6231,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixConstruct_i8) {
 
     auto* func = b.ComputeFunction("main");
     b.Append(func->Block(), [&] {
-        b.Let("r", b.Construct(mat, 3_i));
+        b.Let("r", b.Construct(mat, b.Let("l", 3_i)));
         b.Return(func);
     });
 
     auto* src = R"(
 %main = @compute @workgroup_size(1u, 1u, 1u) func():void {
   $B1: {
-    %2:subgroup_matrix_result<i8, 8, 8> = construct 3i
-    %r:subgroup_matrix_result<i8, 8, 8> = let %2
+    %l:i32 = let 3i
+    %3:subgroup_matrix_result<i8, 8, 8> = construct %l
+    %r:subgroup_matrix_result<i8, 8, 8> = let %3
     ret
   }
 }
@@ -5945,10 +6250,11 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixConstruct_i8) {
     auto* expect = R"(
 %main = @compute @workgroup_size(1u, 1u, 1u) func():void {
   $B1: {
-    %2:i32 = clamp 3i, -128i, 127i
-    %3:i8 = spirv.s_convert<i8> %2
-    %4:subgroup_matrix_result<i8, 8, 8> = construct %3
-    %r:subgroup_matrix_result<i8, 8, 8> = let %4
+    %l:i32 = let 3i
+    %3:i32 = clamp %l, -128i, 127i
+    %4:i8 = spirv.s_convert<i8> %3
+    %5:subgroup_matrix_result<i8, 8, 8> = construct %4
+    %r:subgroup_matrix_result<i8, 8, 8> = let %5
     ret
   }
 }
@@ -5965,15 +6271,16 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixConstruct_u8) {
 
     auto* func = b.ComputeFunction("main");
     b.Append(func->Block(), [&] {
-        b.Let("r", b.Construct(mat, 3_u));
+        b.Let("r", b.Construct(mat, b.Let("l", 3_u)));
         b.Return(func);
     });
 
     auto* src = R"(
 %main = @compute @workgroup_size(1u, 1u, 1u) func():void {
   $B1: {
-    %2:subgroup_matrix_result<u8, 8, 8> = construct 3u
-    %r:subgroup_matrix_result<u8, 8, 8> = let %2
+    %l:u32 = let 3u
+    %3:subgroup_matrix_result<u8, 8, 8> = construct %l
+    %r:subgroup_matrix_result<u8, 8, 8> = let %3
     ret
   }
 }
@@ -5983,10 +6290,11 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, SubgroupMatrixConstruct_u8) {
     auto* expect = R"(
 %main = @compute @workgroup_size(1u, 1u, 1u) func():void {
   $B1: {
-    %2:u32 = clamp 3u, 0u, 255u
-    %3:u8 = spirv.u_convert<u8> %2
-    %4:subgroup_matrix_result<u8, 8, 8> = construct %3
-    %r:subgroup_matrix_result<u8, 8, 8> = let %4
+    %l:u32 = let 3u
+    %3:u32 = clamp %l, 0u, 255u
+    %4:u8 = spirv.u_convert<u8> %3
+    %5:subgroup_matrix_result<u8, 8, 8> = construct %4
+    %r:subgroup_matrix_result<u8, 8, 8> = let %5
     ret
   }
 }
@@ -6268,23 +6576,22 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, TextureSampleCompare_Depth2D_2DPolyfill_
     %9:vec2<f32> = convert %8
     %10:vec2<f32> = mul %coords, %9
     %11:vec2<f32> = sub %10, vec2<f32>(0.5f)
-    %12:vec2<f32> = convert vec2<i32>(1i, 2i)
-    %13:vec2<f32> = add %11, %12
-    %14:vec2<f32> = floor %13
-    %15:vec2<f32> = sub %13, %14
-    %16:vec2<f32> = add %14, vec2<f32>(0.5f)
-    %17:vec2<f32> = div %16, %9
-    %18:vec4<f32> = spirv.image_dref_gather %6, %17, %dref, 0u
-    %19:f32 = access %18, 0u
-    %20:f32 = access %18, 1u
-    %21:f32 = access %18, 2u
-    %22:f32 = access %18, 3u
-    %23:f32 = access %15, 0u
-    %24:f32 = access %15, 1u
-    %25:f32 = mix %22, %21, %23
-    %26:f32 = mix %19, %20, %23
-    %27:f32 = mix %25, %26, %24
-    ret %27
+    %12:vec2<f32> = add %11, vec2<f32>(1.0f, 2.0f)
+    %13:vec2<f32> = floor %12
+    %14:vec2<f32> = sub %12, %13
+    %15:vec2<f32> = add %13, vec2<f32>(0.5f)
+    %16:vec2<f32> = div %15, %9
+    %17:vec4<f32> = spirv.image_dref_gather %6, %16, %dref, 0u
+    %18:f32 = access %17, 0u
+    %19:f32 = access %17, 1u
+    %20:f32 = access %17, 2u
+    %21:f32 = access %17, 3u
+    %22:f32 = access %14, 0u
+    %23:f32 = access %14, 1u
+    %24:f32 = mix %21, %20, %22
+    %25:f32 = mix %18, %19, %22
+    %26:f32 = mix %24, %25, %23
+    ret %26
   }
 }
 )";
@@ -6393,25 +6700,24 @@ TEST_F(SpirvWriter_BuiltinPolyfillTest, TextureSampleCompare_Depth2DArray_2DPoly
     %10:vec2<f32> = convert %9
     %11:vec2<f32> = mul %coords, %10
     %12:vec2<f32> = sub %11, vec2<f32>(0.5f)
-    %13:vec2<f32> = convert vec2<i32>(1i, 2i)
-    %14:vec2<f32> = add %12, %13
-    %15:vec2<f32> = floor %14
-    %16:vec2<f32> = sub %14, %15
-    %17:vec2<f32> = add %15, vec2<f32>(0.5f)
-    %18:vec2<f32> = div %17, %10
-    %19:f32 = convert %array_idx
-    %20:vec3<f32> = construct %18, %19
-    %21:vec4<f32> = spirv.image_dref_gather %7, %20, %dref, 0u
-    %22:f32 = access %21, 0u
-    %23:f32 = access %21, 1u
-    %24:f32 = access %21, 2u
-    %25:f32 = access %21, 3u
-    %26:f32 = access %16, 0u
-    %27:f32 = access %16, 1u
-    %28:f32 = mix %25, %24, %26
-    %29:f32 = mix %22, %23, %26
-    %30:f32 = mix %28, %29, %27
-    ret %30
+    %13:vec2<f32> = add %12, vec2<f32>(1.0f, 2.0f)
+    %14:vec2<f32> = floor %13
+    %15:vec2<f32> = sub %13, %14
+    %16:vec2<f32> = add %14, vec2<f32>(0.5f)
+    %17:vec2<f32> = div %16, %10
+    %18:f32 = convert %array_idx
+    %19:vec3<f32> = construct %17, %18
+    %20:vec4<f32> = spirv.image_dref_gather %7, %19, %dref, 0u
+    %21:f32 = access %20, 0u
+    %22:f32 = access %20, 1u
+    %23:f32 = access %20, 2u
+    %24:f32 = access %20, 3u
+    %25:f32 = access %15, 0u
+    %26:f32 = access %15, 1u
+    %27:f32 = mix %24, %23, %25
+    %28:f32 = mix %21, %22, %25
+    %29:f32 = mix %27, %28, %26
+    ret %29
   }
 }
 )";
@@ -6504,6 +6810,103 @@ add_carry_result_vec2_u32 = struct @align(8) {
 %foo = func(%a:vec2<u32>, %b:vec2<u32>):void {
   $B1: {
     %4:add_carry_result_vec2_u32 = spirv.add_carry %a, %b
+    %5:vec2<u32> = access %4, 0u
+    %6:vec2<u32> = access %4, 1u
+    %7:vec2<bool> = eq %6, vec2<u32>(0u)
+    %8:vec2<u32> = spirv.select %7, %5, vec2<u32>(4294967295u)
+    %res:vec2<u32> = let %8
+    ret
+  }
+}
+)";
+
+    PolyfillConfig config;
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(SpirvWriter_BuiltinPolyfillTest, MulSat_Scalar) {
+    auto* foo = b.Function("foo", ty.void_());
+    auto* lhs = b.FunctionParam("a", ty.u32());
+    auto* rhs = b.FunctionParam("b", ty.u32());
+    foo->SetParams({lhs, rhs});
+    b.Append(foo->Block(), [&] {
+        auto* call = b.Call(ty.u32(), core::BuiltinFn::kMulSat, lhs, rhs);
+        b.Let("res", call);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%a:u32, %b:u32):void {
+  $B1: {
+    %4:u32 = mulSat %a, %b
+    %res:u32 = let %4
+    ret
+  }
+}
+)";
+
+    EXPECT_EQ(src, str());
+
+    auto* expect = R"(
+umul_extended_result_u32 = struct @align(4) {
+  lower:u32 @offset(0)
+  upper:u32 @offset(4)
+}
+
+%foo = func(%a:u32, %b:u32):void {
+  $B1: {
+    %4:umul_extended_result_u32 = spirv.umul_extended %a, %b
+    %5:u32 = access %4, 0u
+    %6:u32 = access %4, 1u
+    %7:bool = eq %6, 0u
+    %8:u32 = spirv.select %7, %5, 4294967295u
+    %res:u32 = let %8
+    ret
+  }
+}
+)";
+
+    PolyfillConfig config;
+    Run(BuiltinPolyfill, config);
+
+    EXPECT_EQ(expect, str());
+}
+
+TEST_F(SpirvWriter_BuiltinPolyfillTest, MulSat_Vector) {
+    auto* vec_ty = ty.vec2u();
+    auto* foo = b.Function("foo", ty.void_());
+    auto* lhs = b.FunctionParam("a", vec_ty);
+    auto* rhs = b.FunctionParam("b", vec_ty);
+    foo->SetParams({lhs, rhs});
+    b.Append(foo->Block(), [&] {
+        auto* call = b.Call(vec_ty, core::BuiltinFn::kMulSat, lhs, rhs);
+        b.Let("res", call);
+        b.Return(foo);
+    });
+
+    auto* src = R"(
+%foo = func(%a:vec2<u32>, %b:vec2<u32>):void {
+  $B1: {
+    %4:vec2<u32> = mulSat %a, %b
+    %res:vec2<u32> = let %4
+    ret
+  }
+}
+)";
+
+    EXPECT_EQ(src, str());
+
+    auto* expect = R"(
+umul_extended_result_vec2_u32 = struct @align(8) {
+  lower:vec2<u32> @offset(0)
+  upper:vec2<u32> @offset(8)
+}
+
+%foo = func(%a:vec2<u32>, %b:vec2<u32>):void {
+  $B1: {
+    %4:umul_extended_result_vec2_u32 = spirv.umul_extended %a, %b
     %5:vec2<u32> = access %4, 0u
     %6:vec2<u32> = access %4, 1u
     %7:vec2<bool> = eq %6, vec2<u32>(0u)

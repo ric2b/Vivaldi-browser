@@ -10,6 +10,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -77,8 +78,9 @@ void WebAppMenuButton::StartHighlightAnimation() {
 }
 
 void WebAppMenuButton::ButtonPressed(const ui::Event& event) {
-  ShowMenu(event.IsKeyEvent() ? views::MenuRunner::SHOULD_SHOW_MNEMONICS
-                              : views::MenuRunner::NO_FLAGS);
+  ShowMenuWithFlags(event.IsKeyEvent()
+                        ? views::MenuRunner::SHOULD_SHOW_MNEMONICS
+                        : views::MenuRunner::NO_FLAGS);
   // Add UMA for how many times the web app menu button are clicked.
   base::RecordAction(
       base::UserMetricsAction("HostedAppMenuButtonButton_Clicked"));
@@ -134,8 +136,8 @@ base::CallbackListSubscription WebAppMenuButton::AwaitLabelTextUpdated(
   return label()->AddTextChangedCallback(callback);
 }
 
-void WebAppMenuButton::ShowMenu(int run_types) {
-  Browser* browser = browser_view_->browser();
+void WebAppMenuButton::ShowMenuWithFlags(int run_types) {
+  BrowserWindowInterface* browser = browser_view_->browser();
   RunMenu(std::make_unique<WebAppMenuModel>(browser_view_, browser), browser,
           run_types);
 }

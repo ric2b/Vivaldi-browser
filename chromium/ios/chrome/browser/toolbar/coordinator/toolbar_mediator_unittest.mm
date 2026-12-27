@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/toolbar/coordinator/toolbar_mediator.h"
 
 #import "base/strings/sys_string_conversions.h"
+#import "base/test/metrics/user_action_tester.h"
 #import "base/test/scoped_feature_list.h"
 #import "components/application_locale_storage/application_locale_storage.h"
 #import "components/omnibox/browser/omnibox_pref_names.h"
@@ -23,7 +24,6 @@
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/test/test_fullscreen_controller.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_browser_agent.h"
-#import "ios/chrome/browser/intelligence/bwg/model/gemini_configuration.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_impl.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
@@ -33,6 +33,8 @@
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service_factory.h"
 #import "ios/chrome/browser/policy/model/policy_util.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/browser_layout_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state_test_passkey_factory.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
@@ -48,7 +50,6 @@
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -100,8 +101,7 @@ class ToolbarMediatorTest : public PlatformTest,
                                 BuildIdentityManagerForTests));
     builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
                               base::BindRepeating(&CreateTestSyncService));
     builder.AddTestingFactory(GeminiServiceFactory::GetInstance(),
@@ -151,6 +151,7 @@ class ToolbarMediatorTest : public PlatformTest,
                    initWithIncognito:NO
                         webStateList:browser_->GetWebStateList()
                        actionFactory:action_factory_
+                             profile:profile_.get()
                          prefService:profile_->GetTestingPrefService()
                 fullscreenController:TestFullscreenController::FromBrowser(
                                          browser_.get())
@@ -496,37 +497,100 @@ TEST_P(ToolbarMediatorTest, TestMutatorStop) {
   EXPECT_TRUE(fake_web_state->was_stopped());
 }
 
-// Tests that the consumer is updated when the bottom omnibox pref changes.
-TEST_P(ToolbarMediatorTest, TestBottomOmniboxEnabled) {
-  if (!IsBottomOmniboxAvailable()) {
-    return;
-  }
+// Tests that changing BrowserLayoutState.toolbarPosition updates the consumer's
+// hasOmnibox state accordingly.
+TEST_P(ToolbarMediatorTest, TestBrowserLayoutStateUpdatesHasOmnibox) {
+  BrowserLayoutState* layout_state = browser_->GetBrowserLayoutState();
   BOOL top_position = GetParam();
 
   OCMExpect([consumer_ setHasOmnibox:top_position]);
-  TestingApplicationContext::GetGlobal()->GetLocalState()->SetBoolean(
-      omnibox::kIsOmniboxInBottomPosition, false);
+  mediator_.browserLayoutState = layout_state;
   EXPECT_OCMOCK_VERIFY(consumer_);
 
+  // Transition toolbar to bottom.
   OCMExpect([consumer_ setHasOmnibox:!top_position]);
-  TestingApplicationContext::GetGlobal()->GetLocalState()->SetBoolean(
-      omnibox::kIsOmniboxInBottomPosition, true);
+  [layout_state setToolbarPosition:ToolbarPosition::kBottom
+                           passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                       CreateToolbarKey()];
+  EXPECT_OCMOCK_VERIFY(consumer_);
+
+  // Transition toolbar back to top.
+  OCMExpect([consumer_ setHasOmnibox:top_position]);
+  [layout_state setToolbarPosition:ToolbarPosition::kTop
+                           passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                       CreateToolbarKey()];
   EXPECT_OCMOCK_VERIFY(consumer_);
 }
 
-// Tests that the consumer is not updated when the bottom omnibox pref changes
-// if the bottom toolbar is not available.
-TEST_P(ToolbarMediatorTest, TestBottomOmniboxNotEnabled) {
-  if (IsBottomOmniboxAvailable()) {
-    return;
+// Tests that consumer updates are skipped while a toolbar does not have the
+// omnibox, except for NTP visibility on the top toolbar.
+TEST_P(ToolbarMediatorTest, TestInactiveToolbarSkipsConsumerUpdates) {
+  BrowserLayoutState* layout_state = browser_->GetBrowserLayoutState();
+  BOOL top_position = GetParam();
+  ToolbarPosition inactive_position =
+      top_position ? ToolbarPosition::kBottom : ToolbarPosition::kTop;
+
+  [layout_state setToolbarPosition:inactive_position
+                           passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                       CreateToolbarKey()];
+  OCMExpect([consumer_ setHasOmnibox:NO]);
+  mediator_.browserLayoutState = layout_state;
+  EXPECT_OCMOCK_VERIFY(consumer_);
+
+  // Insert and activate a WebState while this toolbar is inactive. Button and
+  // menu updates should be skipped, while the top toolbar still updates NTP
+  // visibility.
+  if (top_position) {
+    OCMExpect([consumer_ setNTPVisible:NO
+                        isStartSurface:NO
+                             isLoading:NO
+                       loadingProgress:0]);
+  } else {
+    OCMReject([consumer_ setNTPVisible:OCMOCK_ANY
+                        isStartSurface:OCMOCK_ANY
+                             isLoading:OCMOCK_ANY
+                       loadingProgress:0]);
   }
+  OCMReject([consumer_ setCanGoBack:OCMOCK_ANY]);
+  OCMReject([consumer_ setShareEnabled:OCMOCK_ANY]);
+  OCMReject([consumer_ setMenu:[OCMArg any]
+                 forButtonType:ToolbarButtonTypeTabGrid]);
+  browser_->GetWebStateList()->InsertWebState(
+      CreateWebState(), WebStateList::InsertionParams::AtIndex(0).Activate());
+  EXPECT_OCMOCK_VERIFY(consumer_);
+}
 
-  OCMReject([consumer_ setHasOmnibox:YES]).ignoringNonObjectArgs();
+// Tests that consumer state is synced immediately when the toolbar position
+// switches to make the toolbar active.
+TEST_P(ToolbarMediatorTest,
+       TestSwitchingToolbarPositionSyncsNewlyActiveConsumer) {
+  BrowserLayoutState* layout_state = browser_->GetBrowserLayoutState();
+  BOOL top_position = GetParam();
+  ToolbarPosition inactive_position =
+      top_position ? ToolbarPosition::kBottom : ToolbarPosition::kTop;
+  ToolbarPosition active_position =
+      top_position ? ToolbarPosition::kTop : ToolbarPosition::kBottom;
 
-  TestingApplicationContext::GetGlobal()->GetLocalState()->SetBoolean(
-      omnibox::kIsOmniboxInBottomPosition, false);
-  TestingApplicationContext::GetGlobal()->GetLocalState()->SetBoolean(
-      omnibox::kIsOmniboxInBottomPosition, true);
+  [layout_state setToolbarPosition:inactive_position
+                           passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                       CreateToolbarKey()];
+  OCMExpect([consumer_ setHasOmnibox:NO]);
+  mediator_.browserLayoutState = layout_state;
+  EXPECT_OCMOCK_VERIFY(consumer_);
+
+  browser_->GetWebStateList()->InsertWebState(
+      CreateWebState(), WebStateList::InsertionParams::AtIndex(0).Activate());
+
+  // Switching the toolbar position to make this toolbar active should
+  // immediately sync the consumer state.
+  OCMExpect([consumer_ setHasOmnibox:YES]);
+  OCMExpect([consumer_ setCanGoBack:YES]);
+  OCMExpect([consumer_ setShareEnabled:YES]);
+  OCMExpect([consumer_ setMenu:[OCMArg any]
+                 forButtonType:ToolbarButtonTypeTabGrid]);
+  [layout_state setToolbarPosition:active_position
+                           passKey:layout_state::LayoutStateTestPassKeyFactory::
+                                       CreateToolbarKey()];
   EXPECT_OCMOCK_VERIFY(consumer_);
 }
 
@@ -547,6 +611,7 @@ TEST_P(ToolbarMediatorTest, TestDisplayPromo) {
                  initWithIncognito:NO
                       webStateList:browser_->GetWebStateList()
                      actionFactory:action_factory
+                           profile:profile_.get()
                        prefService:profile_->GetTestingPrefService()
               fullscreenController:TestFullscreenController::FromBrowser(
                                        browser_.get())
@@ -585,6 +650,7 @@ TEST_P(ToolbarMediatorTest, TestHidePromo) {
                  initWithIncognito:NO
                       webStateList:browser_->GetWebStateList()
                      actionFactory:action_factory
+                           profile:profile_.get()
                        prefService:profile_->GetTestingPrefService()
               fullscreenController:TestFullscreenController::FromBrowser(
                                        browser_.get())
@@ -675,6 +741,39 @@ TEST_P(ToolbarMediatorTest, TestAssistantButtonTapped) {
   EXPECT_OCMOCK_VERIFY(mock_gemini_handler);
 }
 
+// Tests that assistantButtonTapped: in incognito delegates to the coordinator.
+TEST_P(ToolbarMediatorTest, TestAssistantButtonTappedInIncognito) {
+  BrowserActionFactory* action_factory =
+      [[BrowserActionFactory alloc] initWithBrowser:browser_.get()
+                                           scenario:kTestMenuScenario];
+  ToolbarMediator* incognito_mediator = [[ToolbarMediator alloc]
+                 initWithIncognito:YES
+                      webStateList:browser_->GetWebStateList()
+                     actionFactory:action_factory
+                           profile:profile_.get()
+                       prefService:profile_->GetTestingPrefService()
+              fullscreenController:TestFullscreenController::FromBrowser(
+                                       browser_.get())
+            fullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
+                                       browser_.get())
+                       topPosition:GetParam()
+      defaultBrowserBannerAppAgent:GetParam() ? mock_app_agent_ : nil
+             authenticationService:auth_service_
+                     geminiService:gemini_service_ptr_.get()
+                geminiBrowserAgent:gemini_browser_agent_];
+  id mock_delegate = OCMProtocolMock(@protocol(ToolbarMediatorDelegate));
+  incognito_mediator.delegate = mock_delegate;
+
+  OCMExpect([mock_delegate
+      toolbarMediatorDidTapAssistantInIncognito:incognito_mediator]);
+
+  [incognito_mediator assistantButtonTapped];
+
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
+
+  [incognito_mediator disconnect];
+}
+
 // Tests that the TabGrid button menu's "New Incognito Tab" action is disabled
 // when incognito mode is disabled by policy.
 TEST_P(ToolbarMediatorTest, TestTabGridMenu_IncognitoDisabled) {
@@ -692,6 +791,7 @@ TEST_P(ToolbarMediatorTest, TestTabGridMenu_IncognitoDisabled) {
                  initWithIncognito:NO
                       webStateList:browser_->GetWebStateList()
                      actionFactory:action_factory
+                           profile:profile_.get()
                        prefService:profile_->GetTestingPrefService()
               fullscreenController:TestFullscreenController::FromBrowser(
                                        browser_.get())
@@ -753,6 +853,7 @@ TEST_P(ToolbarMediatorTest, TestTabGridMenu_IncognitoEnabled) {
                  initWithIncognito:NO
                       webStateList:browser_->GetWebStateList()
                      actionFactory:action_factory
+                           profile:profile_.get()
                        prefService:profile_->GetTestingPrefService()
               fullscreenController:TestFullscreenController::FromBrowser(
                                        browser_.get())
@@ -804,8 +905,8 @@ TEST_P(ToolbarMediatorTest, TestTabGridMenu_IncognitoEnabled) {
   [local_mediator disconnect];
 }
 
-// Tests that the assistant button is visible when signed in and location
-// is eligible (not EEA / Japan), and PageActionMenu is enabled.
+// Tests that the assistant button is visible and enabled when signed in and
+// location is eligible (not EEA / Japan), and PageActionMenu is enabled.
 TEST_P(ToolbarMediatorTest, TestAssistantButtonVisible_PageActionMenuEnabled) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures({kPageActionMenu}, {});
@@ -815,7 +916,42 @@ TEST_P(ToolbarMediatorTest, TestAssistantButtonVisible_PageActionMenuEnabled) {
       CreateWebState(), WebStateList::InsertionParams::AtIndex(0).Activate());
   SignInAndSetCapability(true);
 
-  OCMExpect([consumer_ setAssistantButtonVisible:YES enabled:NO]);
+  OCMExpect([consumer_ setAssistantButtonVisible:YES enabled:YES]);
+  [mediator_ updateAssistantButton];
+  EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
+// Tests that the assistant button is visible and enabled for signed-out users
+// when location is eligible and sign-in is allowed.
+TEST_P(ToolbarMediatorTest, TestAssistantButtonVisible_SignedOut) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures({kPageActionMenu}, {});
+
+  SetLocationEligible(true);
+  browser_->GetWebStateList()->InsertWebState(
+      CreateWebState(), WebStateList::InsertionParams::AtIndex(0).Activate());
+
+  OCMExpect([consumer_ setAssistantButtonVisible:YES enabled:YES]);
+  [mediator_ updateAssistantButton];
+  EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
+// Tests that the assistant button remains enabled on NTP web pages when
+// visible.
+TEST_P(ToolbarMediatorTest, TestAssistantButtonVisible_NTP) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures({kPageActionMenu}, {});
+
+  SetLocationEligible(true);
+  std::unique_ptr<web::FakeWebState> ntp_web_state = CreateWebState();
+  ntp_web_state->SetVisibleURL(GURL("chrome://newtab"));
+  NewTabPageTabHelper::CreateForWebState(ntp_web_state.get());
+  browser_->GetWebStateList()->InsertWebState(
+      std::move(ntp_web_state),
+      WebStateList::InsertionParams::AtIndex(0).Activate());
+  SignInAndSetCapability(true);
+
+  OCMExpect([consumer_ setAssistantButtonVisible:YES enabled:YES]);
   [mediator_ updateAssistantButton];
   EXPECT_OCMOCK_VERIFY(consumer_);
 }
@@ -856,6 +992,27 @@ TEST_P(ToolbarMediatorTest, TestAssistantButtonNotVisible_JapanCountryGated) {
   SignInAndSetCapability(true);
 
   OCMExpect([consumer_ setAssistantButtonVisible:NO enabled:NO]);
+  [mediator_ updateAssistantButton];
+  EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
+// Tests that the assistant button is visible and enabled in incognito when
+// Gemini is eligible for the original profile.
+TEST_P(ToolbarMediatorTest, TestAssistantButtonVisibleInIncognito) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures({kPageActionMenu}, {});
+
+  SetLocationEligible(true);
+  ProfileIOS* otr_profile =
+      profile_->CreateOffTheRecordProfileWithTestingFactories();
+  std::unique_ptr<web::FakeWebState> web_state = CreateWebState();
+  web_state->SetBrowserState(otr_profile);
+  browser_->GetWebStateList()->InsertWebState(
+      std::move(web_state),
+      WebStateList::InsertionParams::AtIndex(0).Activate());
+  SignInAndSetCapability(true);
+
+  OCMExpect([consumer_ setAssistantButtonVisible:YES enabled:YES]);
   [mediator_ updateAssistantButton];
   EXPECT_OCMOCK_VERIFY(consumer_);
 }

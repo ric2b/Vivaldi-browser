@@ -18,12 +18,14 @@ import androidx.annotation.VisibleForTesting;
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JniType;
 
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.ThreadUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.device_lock.DeviceLockActivityLauncherImpl;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.signin.services.AccountPreviewDataService;
 import org.chromium.chrome.browser.signin.services.IdentityServicesProvider;
 import org.chromium.chrome.browser.signin.services.SigninManager;
 import org.chromium.chrome.browser.signin.services.SigninMetricsUtils;
@@ -56,7 +58,7 @@ import org.chromium.components.signin.GAIAServiceType;
 import org.chromium.components.signin.SigninFeatureMap;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.base.AccountInfo;
-import org.chromium.components.signin.base.CoreAccountInfo;
+import org.chromium.components.signin.base.ExternalEntryPoint;
 import org.chromium.components.signin.base.SigninDeepLinkPayload;
 import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.signin.metrics.AccountConsistencyPromoAction;
@@ -64,6 +66,7 @@ import org.chromium.components.signin.metrics.CrossDeviceInitialState;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
 import org.chromium.google_apis.gaia.CoreAccountId;
 import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.widget.Toast;
 import org.chromium.url.GURL;
 
@@ -82,6 +85,8 @@ final class SigninBridge {
                 WindowAndroid windowAndroid,
                 IdentityManager identityManager,
                 SigninManager signinManager,
+                @Nullable AccountPreviewDataService accountPreviewDataService,
+                ModalDialogManager modalDialogManager,
                 BottomSheetController bottomSheetController,
                 AccountPickerDelegate accountPickerDelegate,
                 AccountPickerBottomSheetStrings accountPickerBottomSheetStrings,
@@ -94,6 +99,8 @@ final class SigninBridge {
                     windowAndroid,
                     identityManager,
                     signinManager,
+                    accountPreviewDataService,
+                    modalDialogManager,
                     bottomSheetController,
                     accountPickerDelegate,
                     accountPickerBottomSheetStrings,
@@ -256,9 +263,20 @@ final class SigninBridge {
 
     /** Opens account management screen. */
     @CalledByNative
-    private static void openAccountManagementScreen(
+    static void openAccountManagementScreen(
             WindowAndroid windowAndroid, @GAIAServiceType int gaiaServiceType) {
         ThreadUtils.assertOnUiThread();
+        // TODO(crbug.com/8225307): Allowlist DeviceInfo.isDesktop() for this use case or branch
+        // in native code for desktop.
+        if (DeviceInfo.isDesktop()
+                && SigninFeatureMap.isEnabled(
+                        SigninFeatures.OPEN_SYSTEM_ACCOUNT_SETTINGS_DIRECTLY)) {
+            Activity activity = windowAndroid.getActivity().get();
+            if (activity != null) {
+                SigninUtils.openSettingsForAllAccounts(activity);
+            }
+            return;
+        }
         final Context context = windowAndroid.getContext().get();
         if (context != null) {
             AccountManagementFragment.openAccountManagementScreen(context, gaiaServiceType);
@@ -390,10 +408,14 @@ final class SigninBridge {
             return;
         }
 
+        AccountPreviewDataService accountPreviewDataService =
+                IdentityServicesProvider.get().getAccountPreviewDataService(profile);
         factory.create(
                 windowAndroid,
                 signinManager.getIdentityManager(),
                 signinManager,
+                accountPreviewDataService,
+                assertNonNull(windowAndroid.getModalDialogManager()),
                 bottomSheetController,
                 new WebSigninAccountPickerDelegate(tab, new WebSigninBridge.Factory(), continueUrl),
                 strings,
@@ -475,24 +497,20 @@ final class SigninBridge {
         @Nullable Context context = windowAndroid.getContext().get();
         @Nullable IdentityManager identityManager =
                 IdentityServicesProvider.get().getIdentityManager(profile);
-        @Nullable SigninManager signinManager =
-                IdentityServicesProvider.get().getSigninManager(profile);
-        if (context == null || identityManager == null || signinManager == null) {
+        if (context == null || identityManager == null) {
             return;
         }
-        startSigninDeepLinkFlow(context, profile, identityManager, signinManager, payload);
+        startSigninDeepLinkFlow(context, profile, identityManager, payload);
     }
 
     private static void startSigninDeepLinkFlow(
             Context context,
             Profile profile,
             IdentityManager identityManager,
-            SigninManager signinManager,
             SigninDeepLinkPayload payload) {
         ThreadUtils.assertOnUiThread();
 
-        final @Nullable CoreAccountInfo primaryAccountInfo =
-                identityManager.getPrimaryAccountInfo();
+        final AccountInfo primaryAccountInfo = identityManager.getPrimaryAccountInfo();
 
         final @Nullable AccountInfo targetAccountInfo =
                 identityManager.findExtendedAccountInfoByEmailAddress(payload.getEmail());
@@ -502,15 +520,10 @@ final class SigninBridge {
                         && targetAccountInfo != null
                         && primaryAccountInfo.getId().equals(targetAccountInfo.getId());
 
-        SigninMetricsUtils.recordCrossDeviceInitialState(
-                payload.getExternalEntryPoint(),
-                getCrossDeviceInitialState(
-                        /* isSigninAllowed= */ signinManager.isSigninAllowed(),
-                        /* isSignedIn= */ primaryAccountInfo != null,
-                        /* isTargetAccountOnDevice= */ targetAccountInfo != null,
-                        /* isTargetAccountSignedIn= */ isTargetAccountSignedIn));
-
         if (isTargetAccountSignedIn) {
+            SigninMetricsUtils.recordCrossDeviceInitialState(
+                    payload.getExternalEntryPoint(),
+                    CrossDeviceInitialState.SIGNED_IN_WITH_TARGET_ACCOUNT);
             String message =
                     SigninDeepLinkFlowStrings.alreadySignedInMessage(
                             context, assumeNonNull(targetAccountInfo), payload);
@@ -531,31 +544,36 @@ final class SigninBridge {
                 SigninAndHistorySyncActivityLauncherImpl.get()
                         .createFullscreenSigninIntentOrShowError(
                                 context, profile, config, SigninAccessPoint.DEEP_LINK_DEFAULT);
-        if (intent != null) {
-            context.startActivity(intent);
+        if (intent == null) {
+            SigninMetricsUtils.recordCrossDeviceInitialState(
+                    payload.getExternalEntryPoint(), CrossDeviceInitialState.FLOW_FORBIDDEN);
+            return;
         }
+
+        recordCrossDeviceFlowStart(
+                payload.getExternalEntryPoint(), primaryAccountInfo, targetAccountInfo);
+        context.startActivity(intent);
     }
 
-    private static @CrossDeviceInitialState int getCrossDeviceInitialState(
-            boolean isSigninAllowed,
-            boolean isSignedIn,
-            boolean isTargetAccountOnDevice,
-            boolean isTargetAccountSignedIn) {
-        if (!isSigninAllowed) {
-            return CrossDeviceInitialState.FLOW_FORBIDDEN;
-        } else if (isTargetAccountSignedIn) {
-            return CrossDeviceInitialState.SIGNED_IN_WITH_TARGET_ACCOUNT;
-        } else if (isSignedIn) {
-            return isTargetAccountOnDevice
-                    ? CrossDeviceInitialState
-                            .SIGNED_IN_WITH_DIFFERENT_ACCOUNT_TARGET_ACCOUNT_ON_DEVICE
-                    : CrossDeviceInitialState
-                            .SIGNED_IN_WITH_DIFFERENT_ACCOUNT_TARGET_ACCOUNT_NOT_ON_DEVICE;
+    private static void recordCrossDeviceFlowStart(
+            @ExternalEntryPoint int entryPoint,
+            @Nullable AccountInfo primaryAccountInfo,
+            @Nullable AccountInfo targetAccountInfo) {
+        @CrossDeviceInitialState int initialState;
+        if (primaryAccountInfo != null) {
+            initialState =
+                    targetAccountInfo != null
+                            ? CrossDeviceInitialState
+                                    .SIGNED_IN_WITH_DIFFERENT_ACCOUNT_TARGET_ACCOUNT_ON_DEVICE
+                            : CrossDeviceInitialState
+                                    .SIGNED_IN_WITH_DIFFERENT_ACCOUNT_TARGET_ACCOUNT_NOT_ON_DEVICE;
         } else {
-            return isTargetAccountOnDevice
-                    ? CrossDeviceInitialState.SIGNED_OUT_TARGET_ACCOUNT_ON_DEVICE
-                    : CrossDeviceInitialState.SIGNED_OUT_TARGET_ACCOUNT_NOT_ON_DEVICE;
+            initialState =
+                    targetAccountInfo != null
+                            ? CrossDeviceInitialState.SIGNED_OUT_TARGET_ACCOUNT_ON_DEVICE
+                            : CrossDeviceInitialState.SIGNED_OUT_TARGET_ACCOUNT_NOT_ON_DEVICE;
         }
+        SigninMetricsUtils.recordCrossDeviceInitialState(entryPoint, initialState);
     }
 
     private SigninBridge() {}

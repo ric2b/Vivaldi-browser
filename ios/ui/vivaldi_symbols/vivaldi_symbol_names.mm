@@ -32,6 +32,7 @@ NSString* vMenuOpenOfflineVersion = @"vivaldi_open_offline_version";
 NSString* vMenuEyeOff = @"vivaldi_eye_off";
 NSString* vMenuEyeOn = @"vivaldi_eye_on";
 NSString* vSearch = @"vivaldi_search";
+NSString* vCalculator = @"vivaldi_calculator";
 NSString* vPrint = @"vivaldi_print";
 NSString* vClearHistory = @"vivaldi_history_panel";
 NSString* vClearHistoryTabs = @"vivaldi_setting_tabs";

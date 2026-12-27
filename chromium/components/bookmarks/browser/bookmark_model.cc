@@ -549,6 +549,11 @@ void BookmarkModel::RemoveAllUserBookmarks(const base::Location& location) {
 
       for (int j = static_cast<int>(permanent_node->children().size() - 1);
            j >= 0; --j) {
+        if (vivaldi::IsVivaldiRunning() &&
+            vivaldi_bookmark_kit::IsRemovedPartnerListNode(
+                permanent_node->children()[j].get())) {
+          continue;
+        }
         std::unique_ptr<BookmarkNode> node =
             url_index_->RemoveChildAt(permanent_node.get(), j, &removed_urls);
         RemoveNodeFromIndicesRecursive(node.get(), type_for_uuid_lookup);
@@ -1917,6 +1922,13 @@ void BookmarkModel::UpdateNodeVisibilityIfNeeded(BookmarkNode& node,
                                                  bool new_visiblity,
                                                  bool notify_observers) {
   if (node.IsVisible() == new_visiblity) {
+    return;
+  }
+
+  // Vivaldi: the removed-partners list is permanently hidden through its
+  // meta-key, so it must not be treated as a permanent node here.
+  if (vivaldi::IsVivaldiRunning() &&
+      vivaldi_bookmark_kit::IsRemovedPartnerListNode(&node)) {
     return;
   }
 

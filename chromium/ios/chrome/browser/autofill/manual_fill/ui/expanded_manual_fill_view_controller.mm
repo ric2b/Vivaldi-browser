@@ -16,6 +16,10 @@
 #import "ios/chrome/grit/ios_strings.h"
 #import "ui/base/l10n/l10n_util.h"
 
+// Vivaldi
+#import "app/vivaldi_apptools.h"
+// End Vivaldi
+
 using manual_fill::ManualFillDataType;
 
 namespace {
@@ -387,9 +391,8 @@ CGFloat GetTableViewCellHorizontalInset(UITableView* tableView) {
       constraintEqualToAnchor:_headerView.bottomAnchor
                      constant:kHeaderViewBottomPadding]
       .active = YES;
-  AddSameConstraintsToSides(
-      _childViewController.view, self.view,
-      LayoutSides::kBottom | LayoutSides::kTrailing | LayoutSides::kLeading);
+  AddSameConstraintsToSides(_childViewController.view, self.view,
+                            LayoutSides::kBottom | LayoutSides::kHorizontal);
 }
 
 #pragma mark - Private
@@ -432,6 +435,12 @@ CGFloat GetTableViewCellHorizontalInset(UITableView* tableView) {
   UIImage* image =
       SymbolWithPointSize(SymbolChromeProduct, GetChromeLogoSize());
 #endif  // BUILDFLAG(IOS_USE_BRANDED_ASSETS)
+
+  if (vivaldi::IsVivaldiRunning()) {
+    image = [[UIImage imageNamed:@"vivaldi_autofill_vivaldi_logo"]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+  } // End Vivaldi
+
   UIImageView* chromeLogo = [[UIImageView alloc] initWithImage:image];
   chromeLogo.translatesAutoresizingMaskIntoConstraints = NO;
   chromeLogo.contentMode = UIViewContentModeCenter;

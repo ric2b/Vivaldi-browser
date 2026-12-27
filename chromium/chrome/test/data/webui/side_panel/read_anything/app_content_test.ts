@@ -3,30 +3,30 @@
 // found in the LICENSE file.
 import 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 
-import type {AppElement, LanguageToastElement, SpEmptyStateElement} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
-import {AppStyleUpdater, BrowserProxy, ContentController, ContentType, LineFocusController, LineFocusMovement, LineFocusStyle, NodeStore, ReadAloudNode, setInstance, SpeechBrowserProxyImpl, SpeechController, ToolbarEvent, VoiceClientSideStatusCode, VoiceLanguageController, VoiceNotificationManager} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import type {AppElement, ContentController, LanguageToastElement, NodeStore, SpeechController, SpEmptyStateElement, VoiceNotificationManager} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {AppStyleUpdater, ContentType, LineFocusController, LineFocusMovement, LineFocusStyle, ReadAloudNode, ToolbarEvent, VoiceClientSideStatusCode} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import {assertEquals, assertFalse, assertLT, assertStringContains, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 import {keyDownOn} from 'chrome-untrusted://webui-test/keyboard_mock_interactions.js';
 import {microtasksFinished, whenCheck} from 'chrome-untrusted://webui-test/test_util.js';
 
-import {createApp, emitEvent, setContent, setupBasicSpeech} from './common.js';
-import {FakeReadingMode} from './fake_reading_mode.js';
-import {TestColorUpdaterBrowserProxy} from './test_color_updater_browser_proxy.js';
-import {TestReadAloudModelBrowserProxy} from './test_read_aloud_browser_proxy.js';
-import {TestSpeechBrowserProxy} from './test_speech_browser_proxy.js';
+import {createApp, emitEvent, setContent, setupAppTestEnvironment, setupBasicSpeech} from './common.js';
+import type {TestContentBrowserProxy} from './test_content_browser_proxy.js';
+import type {TestReadAloudModelBrowserProxy} from './test_read_aloud_browser_proxy.js';
+import type {TestSpeechBrowserProxy} from './test_speech_browser_proxy.js';
+import type {TestVisualBrowserProxy} from './test_visual_browser_proxy.js';
 
 suite('AppContent', () => {
   let app: AppElement;
-  let readingMode: FakeReadingMode;
+  let contentBrowserProxy: TestContentBrowserProxy;
   let contentController: ContentController;
   let emptyState: SpEmptyStateElement;
   let speechController: SpeechController;
-  let voiceLanguageController: VoiceLanguageController;
   let nodeStore: NodeStore;
   let notificationManager: VoiceNotificationManager;
   let readAloudModel: TestReadAloudModelBrowserProxy;
   let speech: TestSpeechBrowserProxy;
   let lineFocusController: LineFocusController;
+  let visualBrowserProxy: TestVisualBrowserProxy;
 
   function getLineFocusPadding(): number {
     const val = app.style.getPropertyValue('--line-focus-padding');
@@ -34,30 +34,17 @@ suite('AppContent', () => {
   }
 
   setup(async () => {
-    // Clearing the DOM should always be done first.
-    document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    BrowserProxy.setInstance(new TestColorUpdaterBrowserProxy());
-    readingMode = new FakeReadingMode();
-    chrome.readingMode = readingMode as unknown as typeof chrome.readingMode;
-
-    speech = new TestSpeechBrowserProxy();
-    SpeechBrowserProxyImpl.setInstance(speech);
-    readAloudModel = new TestReadAloudModelBrowserProxy();
-    setInstance(readAloudModel);
-    nodeStore = new NodeStore();
-    NodeStore.setInstance(nodeStore);
-    notificationManager = new VoiceNotificationManager();
-    VoiceNotificationManager.setInstance(notificationManager);
-    voiceLanguageController = new VoiceLanguageController();
-    VoiceLanguageController.setInstance(voiceLanguageController);
-    speechController = new SpeechController();
-    SpeechController.setInstance(speechController);
-    contentController = new ContentController();
-    ContentController.setInstance(contentController);
-    lineFocusController = new LineFocusController();
-    LineFocusController.setInstance(lineFocusController);
-
-    app = await createApp();
+    const result = await setupAppTestEnvironment();
+    app = result.app;
+    contentBrowserProxy = result.contentBrowserProxy;
+    contentController = result.contentController;
+    speechController = result.speechController;
+    nodeStore = result.nodeStore;
+    notificationManager = result.notificationManager;
+    readAloudModel = result.readAloudModel;
+    speech = result.speech;
+    lineFocusController = result.lineFocusController;
+    visualBrowserProxy = result.visualBrowserProxy;
     emptyState =
         app.shadowRoot.querySelector<SpEmptyStateElement>('sp-empty-state')!;
     setupBasicSpeech(speech);
@@ -76,7 +63,6 @@ suite('AppContent', () => {
   test(
       'connected callback adds line focus mouse listener in toolbar',
       async () => {
-        chrome.readingMode.isLineFocusEnabled = true;
         emitEvent(
             app, ToolbarEvent.LINE_FOCUS_MOVEMENT,
             {detail: {data: LineFocusMovement.CURSOR}});
@@ -102,7 +88,6 @@ suite('AppContent', () => {
       });
 
   test('connected callback adds line focus mouse listener', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     emitEvent(
         app, ToolbarEvent.LINE_FOCUS_MOVEMENT,
         {detail: {data: LineFocusMovement.CURSOR}});
@@ -129,7 +114,6 @@ suite('AppContent', () => {
   });
 
   test('new content updates padding for line focus', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     app.connectedCallback();
     emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
     emitEvent(
@@ -150,7 +134,7 @@ suite('AppContent', () => {
   test(
       'new content does not update padding for line focus with flag disabled',
       async () => {
-        chrome.readingMode.isLineFocusEnabled = false;
+        visualBrowserProxy.lineFocusEnabled = false;
         app.connectedCallback();
         emitEvent(
             app, ToolbarEvent.LINE_FOCUS_MOVEMENT,
@@ -170,7 +154,6 @@ suite('AppContent', () => {
   test(
       'new content does not update padding for line focus with line focus off',
       async () => {
-        chrome.readingMode.isLineFocusEnabled = true;
         app.connectedCallback();
         emitEvent(
             app, ToolbarEvent.LINE_FOCUS_MOVEMENT,
@@ -186,7 +169,6 @@ suite('AppContent', () => {
       });
 
   test('line focus shortcut toggles line focus', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     assertFalse(lineFocusController.isEnabled());
 
     // Alt+'l' toggle
@@ -230,7 +212,6 @@ suite('AppContent', () => {
   });
 
   test('line focus shortcut updates padding', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     // Ensure app is registered as a line focus listener.
     app.connectedCallback();
     await microtasksFinished();
@@ -261,8 +242,6 @@ suite('AppContent', () => {
   });
 
   test('line focus only shows on content', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
-
     contentController.setState(ContentType.NO_CONTENT);
     await microtasksFinished();
     assertTrue(app.$.lineFocus.hasAttribute('hidden'));
@@ -280,7 +259,6 @@ suite('AppContent', () => {
       'onContentStateChange updates line focus style when enabled and ' +
           'has content',
       async () => {
-        chrome.readingMode.isLineFocusEnabled = true;
         emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
         emitEvent(
             app, ToolbarEvent.LINE_FOCUS_STYLE,
@@ -297,7 +275,6 @@ suite('AppContent', () => {
   test(
       'onContentStateChange disables line focus style when no content',
       async () => {
-        chrome.readingMode.isLineFocusEnabled = true;
         emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
         emitEvent(
             app, ToolbarEvent.LINE_FOCUS_STYLE,
@@ -312,7 +289,6 @@ suite('AppContent', () => {
       });
 
   test('onContentStateChange line focus showing if has content', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
     emitEvent(
         app, ToolbarEvent.LINE_FOCUS_STYLE,
@@ -328,7 +304,6 @@ suite('AppContent', () => {
   test(
       'onContentStateChange line focus not showing if off but has content',
       async () => {
-        chrome.readingMode.isLineFocusEnabled = true;
         emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: false}});
         await microtasksFinished();
 
@@ -340,7 +315,6 @@ suite('AppContent', () => {
 
   test(
       'onContentStateChange line focus not showing if no content', async () => {
-        chrome.readingMode.isLineFocusEnabled = true;
         emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
         emitEvent(
             app, ToolbarEvent.LINE_FOCUS_STYLE,
@@ -363,8 +337,17 @@ suite('AppContent', () => {
     assertStringContains(emptyState.imagePath, spinner);
   });
 
+  test('showLoading event triggers showLoading', async () => {
+    const spinner = 'throbber';
+
+    contentBrowserProxy.showLoading.callListeners();
+    await microtasksFinished();
+
+    assertStringContains(emptyState.darkImagePath, spinner);
+    assertStringContains(emptyState.imagePath, spinner);
+  });
+
   test('showLoading marks line focus showing if enabled', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
     emitEvent(
         app, ToolbarEvent.LINE_FOCUS_STYLE,
@@ -378,7 +361,6 @@ suite('AppContent', () => {
   });
 
   test('showLoading does not mark line focus showing if disabled', async () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: false}});
     await microtasksFinished();
 
@@ -391,15 +373,16 @@ suite('AppContent', () => {
   test(
       'read aloud state resets on new content (Readability enabled)',
       async () => {
-        chrome.readingMode.activeDistillationMethod =
-            chrome.readingMode.distillationTypeReadability;
+        contentBrowserProxy.activeDistillationMethod =
+            contentBrowserProxy.distillationTypeReadability;
 
         let resetCallCount = 0;
         speechController.resetForNewContent = () => {
           resetCallCount++;
         };
 
-        readingMode.htmlContent = '<div> My name is Regina George.</div>';
+        contentBrowserProxy.htmlContent =
+            '<div> My name is Regina George.</div>';
 
         app.updateContent();
         await microtasksFinished();
@@ -450,7 +433,7 @@ suite('AppContent', () => {
 
   suite('updateContent', () => {
     test('playable if done with distillation', async () => {
-      readingMode.requiresDistillation = false;
+      contentBrowserProxy.requiresDistillationVal = false;
       app.updateContent();
       await microtasksFinished();
 
@@ -458,7 +441,7 @@ suite('AppContent', () => {
     });
 
     test('not playable if still requires distillation', async () => {
-      readingMode.requiresDistillation = true;
+      contentBrowserProxy.requiresDistillationVal = true;
       app.updateContent();
       await microtasksFinished();
 
@@ -467,8 +450,8 @@ suite('AppContent', () => {
 
     test('clears content on receiving new content', async () => {
       const text = 'If there\'s a prize for rotten judgment';
-      readingMode.getTextContent = () => text;
-      readingMode.rootId = 0;
+      contentBrowserProxy.textContentMap = {2: text};
+      contentBrowserProxy.rootId = 0;
 
       app.updateContent();
       await microtasksFinished();
@@ -478,9 +461,20 @@ suite('AppContent', () => {
 
     test('shows new content', async () => {
       const text = 'I guess I\'ve already won that';
-      readingMode.getTextContent = () => text;
+      contentBrowserProxy.textContentMap = {2: text};
 
       app.updateContent();
+      await microtasksFinished();
+
+      assertTrue(contentController.hasContent());
+      assertEquals(text, app.$.container.textContent);
+    });
+
+    test('updateContent event calls updateContent', async () => {
+      const text = 'I guess I\'ve already won that';
+      contentBrowserProxy.textContentMap = {2: text};
+
+      contentBrowserProxy.updateContent.callListeners();
       await microtasksFinished();
 
       assertTrue(contentController.hasContent());
@@ -492,7 +486,7 @@ suite('AppContent', () => {
       const nav = document.createElement('nav');
       app.$.appFlexParent.appendChild(nav);
 
-      readingMode.hasValidSelection = true;
+      contentBrowserProxy.hasValidSelectionVal = true;
       app.updateContent();
       await microtasksFinished();
 
@@ -506,7 +500,7 @@ suite('AppContent', () => {
       const nav = document.createElement('nav');
       app.$.appFlexParent.appendChild(nav);
 
-      readingMode.hasValidSelection = false;
+      contentBrowserProxy.hasValidSelectionVal = false;
       app.updateContent();
       await microtasksFinished();
 
@@ -517,7 +511,7 @@ suite('AppContent', () => {
 
     test('sets empty if no new content', async () => {
       const empty = 'empty';
-      readingMode.getTextContent = () => '';
+      contentBrowserProxy.textContentMap = {2: ''};
 
       app.updateContent();
       await microtasksFinished();
@@ -529,37 +523,29 @@ suite('AppContent', () => {
 
     test('sends distilled word count', async () => {
       const text = 'Honey we can see right through ya';
-      readingMode.getTextContent = () => text;
+      contentBrowserProxy.textContentMap = {2: text};
       const expectedWordCount = 7;
-      let sentWordCount = 0;
-      readingMode.onDistilled = (wordCount) => {
-        sentWordCount = wordCount;
-      };
 
       app.updateContent();
-      await microtasksFinished();
 
+      const sentWordCount = await contentBrowserProxy.whenCalled('onDistilled');
       assertEquals(expectedWordCount, sentWordCount);
     });
 
     test('sends 0 if no new content', async () => {
-      readingMode.getTextContent = () => '';
-      let sentWordCount = -1;
-      readingMode.onDistilled = (wordCount) => {
-        sentWordCount = wordCount;
-      };
+      contentBrowserProxy.textContentMap = {2: ''};
 
       app.updateContent();
-      await microtasksFinished();
 
+      const sentWordCount = await contentBrowserProxy.whenCalled('onDistilled');
       assertEquals(0, sentWordCount);
     });
 
     test(
         'calls updateContentForScreen2x if readability enabled and has failed',
         async () => {
-          chrome.readingMode.activeDistillationMethod =
-              chrome.readingMode.distillationTypeScreen2x;
+          contentBrowserProxy.activeDistillationMethod =
+              contentBrowserProxy.distillationTypeScreen2x;
 
           let callCount = 0;
           contentController.updateContentForScreen2x =
@@ -579,8 +565,8 @@ suite('AppContent', () => {
     test(
         'calls updateContentForReadability if readability enabled and success',
         async () => {
-          chrome.readingMode.activeDistillationMethod =
-              chrome.readingMode.distillationTypeReadability;
+          contentBrowserProxy.activeDistillationMethod =
+              contentBrowserProxy.distillationTypeReadability;
 
           let callCount = 0;
           contentController.updateContentForReadability =
@@ -600,7 +586,7 @@ suite('AppContent', () => {
     test(
         'sends rendered blocks after layout for readability selection',
         async () => {
-          chrome.readingMode.isReadabilitySelectTextEnabled = true;
+          contentBrowserProxy.isReadabilitySelectTextEnabledFlag = true;
           let blocksCalled = false;
           contentController.onRenderedTextBlocksAvailable = (container) => {
             assertEquals(app.$.container, container);
@@ -618,6 +604,61 @@ suite('AppContent', () => {
 
           assertTrue(blocksCalled, 'Should be called after layout');
         });
+
+    test(
+        'rapid updateContent calls only send rendered blocks once',
+        async () => {
+          contentBrowserProxy.isReadabilitySelectTextEnabledFlag = true;
+          let callCount = 0;
+          contentController.onRenderedTextBlocksAvailable = () => {
+            callCount++;
+          };
+
+          app.updateContent();
+          app.updateContent();
+          app.updateContent();
+
+          assertFalse(callCount > 0, 'Should wait for requestAnimationFrame');
+
+          // Wait for the animation frame.
+          await new Promise(resolve => requestAnimationFrame(resolve));
+
+          assertEquals(1, callCount, 'Should only be called once');
+        });
+
+    test('cancels scheduled requestAnimationFrame on disconnect', async () => {
+      contentBrowserProxy.isReadabilitySelectTextEnabledFlag = true;
+      let callCount = 0;
+      contentController.onRenderedTextBlocksAvailable = () => {
+        callCount++;
+      };
+
+      app.updateContent();
+      assertFalse(callCount > 0, 'Should wait for requestAnimationFrame');
+
+      app.disconnectedCallback();
+
+      await new Promise(resolve => requestAnimationFrame(resolve));
+
+      assertEquals(0, callCount, 'Should not be called after disconnect');
+    });
+
+    test('cancels scheduled requestAnimationFrame on showLoading', async () => {
+      contentBrowserProxy.isReadabilitySelectTextEnabledFlag = true;
+      let callCount = 0;
+      contentController.onRenderedTextBlocksAvailable = () => {
+        callCount++;
+      };
+
+      app.updateContent();
+      assertFalse(callCount > 0, 'Should wait for requestAnimationFrame');
+
+      app.showLoading();
+
+      await new Promise(resolve => requestAnimationFrame(resolve));
+
+      assertEquals(0, callCount, 'Should not be called after showLoading');
+    });
   });
 
   suite('on links toggle', () => {
@@ -627,21 +668,20 @@ suite('AppContent', () => {
     const url = 'www.mountainview.gov';
 
     setup(() => {
-      readingMode.rootId = linkId;
-      readingMode.getHtmlTag = (id) => (id === linkId) ? 'a' : '';
-      readingMode.getTextContent = (id) => (id === linkId) ? '' : linkText;
-      readingMode.getChildren = (id) => (id === linkId) ? [textId] : [];
-      readingMode.getUrl = () => url;
+      contentBrowserProxy.rootId = linkId;
+      contentBrowserProxy.htmlTagMap = {[linkId]: 'a'};
+      contentBrowserProxy.textContentMap = {[textId]: linkText};
+      contentBrowserProxy.childrenMap = {[linkId]: [textId]};
+      contentBrowserProxy.urlMap = {[linkId]: url};
     });
 
     test('shows links when enabled', async () => {
-      const expectedHtml =
-          '<a dir="ltr" href="' + url + '" lang="en-us">' + linkText + '</a>';
+      const expectedHtml = '<a href="' + url + '">' + linkText + '</a>';
       app.updateContent();
       await microtasksFinished();
       assertTrue(contentController.hasContent());
 
-      readingMode.linksEnabled = true;
+      visualBrowserProxy.linksEnabled = true;
       emitEvent(app, ToolbarEvent.LINKS);
       await microtasksFinished();
 
@@ -650,13 +690,13 @@ suite('AppContent', () => {
     });
 
     test('hides links when disabled', async () => {
-      const expectedHtml = '<span dir="ltr" lang="en-us" data-link="' + url +
-          '">' + linkText + '</span>';
+      const expectedHtml =
+          '<span data-link="' + url + '">' + linkText + '</span>';
       app.updateContent();
       await microtasksFinished();
       assertTrue(contentController.hasContent());
 
-      readingMode.linksEnabled = false;
+      visualBrowserProxy.linksEnabled = false;
       emitEvent(app, ToolbarEvent.LINKS);
       await microtasksFinished();
 
@@ -665,10 +705,10 @@ suite('AppContent', () => {
     });
 
     suite('with speech', () => {
-      const noLinksHtml = '<span dir="ltr" lang="en-us" data-link="' + url +
+      const noLinksHtml = '<span data-link="' + url +
           '"><span class="parent-of-highlight"><span class="' +
           'current-read-highlight">Try</span> to keep it hidden</span></span>';
-      const linksHtml = '<a dir="ltr" lang="en-us" href="' + url +
+      const linksHtml = '<a href="' + url +
           '"><span class="parent-of-highlight"><span class="' +
           'current-read-highlight">Try</span> to keep it hidden</span></a>';
 
@@ -710,7 +750,7 @@ suite('AppContent', () => {
       });
 
       test('shows links when speech finished', async () => {
-        const expectedHTML = '<a dir="ltr" lang="en-us" href="' + url +
+        const expectedHTML = '<a href="' + url +
             '"><span class="parent-of-highlight"><span class="">' +
             'Try</span> to keep it hidden</span></a>';
         emitEvent(app, ToolbarEvent.PLAY_PAUSE);
@@ -723,7 +763,7 @@ suite('AppContent', () => {
       });
 
       test('hides links when speech active and links disabled', async () => {
-        readingMode.linksEnabled = false;
+        visualBrowserProxy.linksEnabled = false;
         emitEvent(app, ToolbarEvent.LINKS);
         await microtasksFinished();
 
@@ -733,7 +773,7 @@ suite('AppContent', () => {
       });
 
       test('hides links when speech paused and links disabled', async () => {
-        readingMode.linksEnabled = false;
+        visualBrowserProxy.linksEnabled = false;
         emitEvent(app, ToolbarEvent.LINKS);
         await microtasksFinished();
         emitEvent(app, ToolbarEvent.PLAY_PAUSE);
@@ -752,37 +792,21 @@ suite('AppContent', () => {
     const textNodeContent = 'Some text';
 
     setup(() => {
-      readingMode.rootId = 1;
-      readingMode.getHtmlTag = (id) => {
-        if (id === 1) {
-          return 'div';
-        }
-        if (id === 2) {
-          return 'img';
-        }
-        return '';
-      };
-      readingMode.getAltText = () => altText;
-      readingMode.getChildren = (id) => {
-        if (id === 1) {
-          return [2, 3];
-        }
-        return [];
-      };
-      readingMode.getTextContent = (id) => id === 3 ? textNodeContent : '';
+      contentBrowserProxy.rootId = 1;
+      contentBrowserProxy.htmlTagMap = {1: 'div', 2: 'img'};
+      contentBrowserProxy.altText = altText;
+      contentBrowserProxy.childrenMap = {1: [2, 3]};
+      contentBrowserProxy.textContentMap = {3: textNodeContent};
     });
 
     test('shows images when enabled', async () => {
-      readingMode.imagesFeatureEnabled = true;
       app.updateContent();
       await microtasksFinished();
       assertTrue(contentController.hasContent());
 
-      readingMode.imagesEnabled = true;
-      const expectedHtmlWithImage =
-          '<div dir="ltr" lang="en-us"><canvas dir="ltr" alt="' + altText +
-          '" class="downloaded-image" lang="en-us" style=""></canvas>' +
-          textNodeContent + '</div>';
+      visualBrowserProxy.imagesEnabled = true;
+      const expectedHtmlWithImage = '<div><canvas alt="' + altText +
+          '" class="downloaded-image"></canvas>' + textNodeContent + '</div>';
       emitEvent(app, ToolbarEvent.IMAGES);
       await microtasksFinished();
 
@@ -790,32 +814,14 @@ suite('AppContent', () => {
     });
 
     test('hides images when disabled', async () => {
-      readingMode.imagesFeatureEnabled = true;
-      const expectedHtml =
-          '<div dir="ltr" lang="en-us"><canvas dir="ltr" alt="' + altText +
-          '" class="downloaded-image" lang="en-us" style="display: none;"></canvas>' +
+      const expectedHtml = '<div><canvas alt="' + altText +
+          '" class="downloaded-image" style="display: none;"></canvas>' +
           textNodeContent + '</div>';
       app.updateContent();
       await microtasksFinished();
       assertTrue(contentController.hasContent());
 
-      readingMode.imagesEnabled = false;
-      emitEvent(app, ToolbarEvent.IMAGES);
-      await microtasksFinished();
-
-      assertEquals(expectedHtml, app.$.container.innerHTML);
-    });
-
-    test('does not show images when feature flag disabled', async () => {
-      readingMode.imagesFeatureEnabled = false;
-      const expectedHtml =
-          '<div dir="ltr" lang="en-us"><canvas dir="ltr" alt="' + altText +
-          '" class="downloaded-image" lang="en-us" style="display: none;"></canvas>' +
-          textNodeContent + '</div>';
-      app.updateContent();
-      await microtasksFinished();
-
-      readingMode.imagesEnabled = true;
+      visualBrowserProxy.imagesEnabled = false;
       emitEvent(app, ToolbarEvent.IMAGES);
       await microtasksFinished();
 
@@ -830,80 +836,45 @@ suite('AppContent', () => {
       const caption = 'That\'s ancient history';
 
       setup(() => {
-        readingMode.rootId = figureId;
-        readingMode.getAltText = () => '';
-        readingMode.getHtmlTag = (id) => {
-          if (id === figureId) {
-            return 'figure';
-          } else if (id === imageId) {
-            return 'img';
-          } else if (id === captionId) {
-            return 'figcaption';
-          } else {
-            return '';
-          }
+        contentBrowserProxy.rootId = figureId;
+        contentBrowserProxy.htmlTagMap = {
+          [figureId]: 'figure',
+          [imageId]: 'img',
+          [captionId]: 'figcaption',
         };
-        readingMode.getChildren = (id) => {
-          if (id === figureId) {
-            return [imageId, captionId];
-          } else if (id === captionId) {
-            return [textId];
-          } else {
-            return [];
-          }
+        contentBrowserProxy.childrenMap = {
+          [figureId]: [imageId, captionId],
+          [captionId]: [textId],
         };
-        readingMode.getTextContent = () => caption;
+        contentBrowserProxy.textContentMap = {[textId]: caption};
       });
 
       test('shows figures and captions when enabled', async () => {
-        readingMode.imagesFeatureEnabled = true;
-
-        const expectedHtml =
-            '<figure dir="ltr" lang="en-us" style=""><canvas dir=' +
-            '"ltr" alt="" class="downloaded-image" lang="en-us" style="">' +
-            '</canvas><figcaption dir="ltr" lang="en-us">' + caption +
-            '</figcaption></figure>';
+        const expectedHtml = '<figure><canvas alt="' + altText +
+            '" class="downloaded-image">' +
+            '</canvas><figcaption>' + caption + '</figcaption></figure>';
         app.updateContent();
         await microtasksFinished();
         assertTrue(contentController.hasContent());
 
-        readingMode.imagesEnabled = true;
+        visualBrowserProxy.imagesEnabled = true;
         emitEvent(app, ToolbarEvent.IMAGES);
         await microtasksFinished();
+
 
         assertEquals(expectedHtml, app.$.container.innerHTML);
       });
 
       test('hides figures and captions when disabled', async () => {
-        readingMode.imagesFeatureEnabled = true;
-
-        const expectedHtml = '<figure dir="ltr" lang="en-us" style="display:' +
-            ' none;"><canvas dir="ltr" alt="" class="downloaded-image" lang=' +
-            '"en-us" style="display: none;"></canvas><figcaption dir="ltr"' +
-            ' lang="en-us">' + caption + '</figcaption></figure>';
+        const expectedHtml = '<figure style="display:' +
+            ' none;"><canvas alt="' + altText + '" class="downloaded-image"' +
+            ' style="display: none;"></canvas><figcaption' +
+            '>' + caption + '</figcaption></figure>';
         app.updateContent();
         await microtasksFinished();
         assertTrue(contentController.hasContent());
 
-        readingMode.imagesEnabled = false;
-        emitEvent(app, ToolbarEvent.IMAGES);
-        await microtasksFinished();
-
-        assertEquals(expectedHtml, app.$.container.innerHTML);
-      });
-
-      test('does not show figures or captions when flag disabled', async () => {
-        readingMode.imagesFeatureEnabled = false;
-
-        const expectedHtml = '<figure dir="ltr" lang="en-us" style="display:' +
-            ' none;"><canvas dir="ltr" alt="" class="downloaded-image" lang=' +
-            '"en-us" style="display: none;"></canvas><figcaption dir="ltr"' +
-            ' lang="en-us">' + caption + '</figcaption></figure>';
-        app.updateContent();
-        await microtasksFinished();
-        assertTrue(contentController.hasContent());
-
-        readingMode.imagesEnabled = false;
+        visualBrowserProxy.imagesEnabled = false;
         emitEvent(app, ToolbarEvent.IMAGES);
         await microtasksFinished();
 
@@ -914,15 +885,12 @@ suite('AppContent', () => {
 
   suite('on image toggle with readability', () => {
     setup(() => {
-      contentController.configureTrustedTypes();
-      chrome.readingMode.activeDistillationMethod =
-          chrome.readingMode.distillationTypeReadability;
+      contentBrowserProxy.activeDistillationMethod =
+          contentBrowserProxy.distillationTypeReadability;
     });
 
     test('shows and hides images when toggled', async () => {
-      readingMode.imagesFeatureEnabled = true;
-
-      readingMode.htmlContent = '<img src="foo.png">;';
+      contentBrowserProxy.htmlContent = '<img src="foo.png">;';
 
       app.updateContent();
       await microtasksFinished();
@@ -930,7 +898,7 @@ suite('AppContent', () => {
 
       const img = app.$.container.querySelector('img')!;
 
-      readingMode.imagesEnabled = true;
+      visualBrowserProxy.imagesEnabled = true;
       emitEvent(app, ToolbarEvent.IMAGES);
       await microtasksFinished();
 
@@ -938,38 +906,19 @@ suite('AppContent', () => {
       assertEquals('', img.style.display);  // Visible
 
       // Verify toggle off.
-      readingMode.imagesEnabled = false;
+      visualBrowserProxy.imagesEnabled = false;
       emitEvent(app, ToolbarEvent.IMAGES);
       await microtasksFinished();
       assertEquals('none', img.style.display);
     });
 
-    test(
-        'does not show images when images feature flag is disabled',
-        async () => {
-          readingMode.imagesFeatureEnabled = false;
-          readingMode.htmlContent = '<img src="foo.png">;';
-          app.updateContent();
-          await microtasksFinished();
-
-          const img = app.$.container.querySelector('img')!;
-
-          readingMode.imagesEnabled = true;
-          emitEvent(app, ToolbarEvent.IMAGES);
-          await microtasksFinished();
-
-          assertTrue(!!img);
-          assertEquals('none', img.style.display);
-        });
-
     suite('figure with caption', () => {
       const caption = 'That\'s ancient history';
 
       test('shows figures and captions when enabled', async () => {
-        readingMode.imagesFeatureEnabled = true;
-
-        readingMode.htmlContent = '<figure><img src="foo.png"><figcaption>' +
-            caption + '</figcaption></figure>';
+        contentBrowserProxy.htmlContent =
+            '<figure><img src="foo.png"><figcaption>' + caption +
+            '</figcaption></figure>';
 
         app.updateContent();
         await microtasksFinished();
@@ -978,7 +927,7 @@ suite('AppContent', () => {
         const figure = app.$.container.querySelector('figure')!;
         const figcaption = app.$.container.querySelector('figcaption')!;
 
-        readingMode.imagesEnabled = true;
+        visualBrowserProxy.imagesEnabled = true;
         emitEvent(app, ToolbarEvent.IMAGES);
         await microtasksFinished();
 
@@ -987,27 +936,7 @@ suite('AppContent', () => {
             caption, figcaption.textContent);  // Caption text should be there
 
         // Verify toggle off.
-        readingMode.imagesEnabled = false;
-        emitEvent(app, ToolbarEvent.IMAGES);
-        await microtasksFinished();
-        assertEquals(
-            'none', figure.style.display);  // figcaption will also be hidden if
-                                            // it's parent is hidden.
-      });
-
-      test('does not show figures or captions when flag disabled', async () => {
-        readingMode.imagesFeatureEnabled = false;
-
-        readingMode.htmlContent = '<figure><img src="foo.png"><figcaption>' +
-            caption + '</figcaption></figure>';
-
-        app.updateContent();
-        await microtasksFinished();
-        assertTrue(contentController.hasContent());
-
-        const figure = app.$.container.querySelector('figure')!;
-
-        readingMode.imagesEnabled = true;
+        visualBrowserProxy.imagesEnabled = false;
         emitEvent(app, ToolbarEvent.IMAGES);
         await microtasksFinished();
         assertEquals(
@@ -1054,15 +983,14 @@ suite('AppContent', () => {
     test('toggles links with Readability', async () => {
       const url = 'https://www.google.com/';
       const text = 'the best link ever';
-      chrome.readingMode.activeDistillationMethod =
-          chrome.readingMode.distillationTypeReadability;
-      contentController.configureTrustedTypes();
-      readingMode.htmlContent = `<a href="${url}">${text}</a>`;
+      contentBrowserProxy.activeDistillationMethod =
+          contentBrowserProxy.distillationTypeReadability;
+      contentBrowserProxy.htmlContent = `<a href="${url}">${text}</a>`;
       app.updateContent();
       await microtasksFinished();
 
       // By default, links are enabled.
-      chrome.readingMode.linksEnabled = true;
+      visualBrowserProxy.linksEnabled = true;
 
       let link = app.$.container.querySelector('a');
       assertTrue(!!link, '<a> should be present before speech');
@@ -1220,7 +1148,6 @@ suite('AppContent', () => {
   });
 
   test('onNeedScrollForLineFocus scrolls', () => {
-    chrome.readingMode.isLineFocusEnabled = true;
     const startingScrollTop = app.$.containerScroller.scrollTop;
     let scrollTo = 0;
     app.$.containerScroller.scrollTo = (options) => {
@@ -1237,8 +1164,7 @@ suite('AppContent', () => {
     let appStyleUpdater: AppStyleUpdater;
 
     setup(async () => {
-      app.remove();
-      chrome.readingMode.isImmersiveEnabled = true;
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
       app = await createApp();
       appStyleUpdater = new AppStyleUpdater(app);
     });
@@ -1251,7 +1177,7 @@ suite('AppContent', () => {
 
           app.$.container.style.fontSize = `${fontSize}px`;
           appStyleUpdater.setFontSize();
-          readingMode.getTextContent = () => text;
+          contentBrowserProxy.textContentMap = {2: text};
           app.updateContent();
           await microtasksFinished();
 
@@ -1292,8 +1218,8 @@ suite('AppContent', () => {
       setup(() => {
         scroller = app.$.containerScroller;
         assertTrue(!!scroller);
-        chrome.readingMode.onPresentationStateReceived(
-            chrome.readingMode.inImmersiveOverlayPresentationState);
+        visualBrowserProxy.onPresentationStateReceived.callListeners(
+            visualBrowserProxy.inImmersiveOverlayPresentationState);
       });
 
       test('mousemove toggles hover class', () => {
@@ -1334,8 +1260,8 @@ suite('AppContent', () => {
       });
 
       test('mousemove does nothing if not in full page immersive mode', () => {
-        chrome.readingMode.onPresentationStateReceived(
-            chrome.readingMode.inSidePanelPresentationState);
+        visualBrowserProxy.onPresentationStateReceived.callListeners(
+            visualBrowserProxy.inSidePanelPresentationState);
         scroller.getBoundingClientRect = () => {
           return {
             left: 0,
@@ -1364,12 +1290,11 @@ suite('AppContent', () => {
         async () => {
           const divId = 10;
           const textId = 11;
-          readingMode.rootId = divId;
-          readingMode.getHtmlTag = (id) => (id === divId) ? 'div' : '';
-          readingMode.getChildren = (id) => (id === divId) ? [textId] : [];
-          readingMode.getTextContent = (id) =>
-              (id === textId) ? 'Some text content' : '';
-          readingMode.htmlIds.set(divId, 'footnote-target');
+          contentBrowserProxy.rootId = divId;
+          contentBrowserProxy.htmlTagMap = {[divId]: 'div'};
+          contentBrowserProxy.childrenMap = {[divId]: [textId]};
+          contentBrowserProxy.textContentMap = {[textId]: 'Some text content'};
+          contentBrowserProxy.htmlIdMap = {[divId]: 'footnote-target'};
 
           app.updateContent();
           await microtasksFinished();
@@ -1388,46 +1313,23 @@ suite('AppContent', () => {
           const documentUrl = 'https://www.example.com/page.html';
           const targetUrl = 'https://www.example.com/page.html#footnote-1';
 
-          readingMode.rootId = 1;
-          readingMode.getChildren = (id) => {
-            if (id === 1) {
-              return [linkId, targetId];
-            }
-            if (id === linkId) {
-              return [textId];
-            }
-            return [];
+          contentBrowserProxy.rootId = 1;
+          contentBrowserProxy.childrenMap = {
+            1: [linkId, targetId],
+            [linkId]: [textId],
           };
-          readingMode.getHtmlTag = (id) => {
-            if (id === 1) {
-              return 'div';
-            }
-            if (id === linkId) {
-              return 'a';
-            }
-            if (id === targetId) {
-              return 'p';
-            }
-            return '';
+          contentBrowserProxy.htmlTagMap = {
+            1: 'div',
+            [linkId]: 'a',
+            [targetId]: 'p',
           };
-          readingMode.getTextContent = (id) => {
-            if (id === textId) {
-              return 'Footnote Link';
-            }
-            if (id === targetId) {
-              return 'Footnote Target Content';
-            }
-            return '';
+          contentBrowserProxy.textContentMap = {
+            [textId]: 'Footnote Link',
+            [targetId]: 'Footnote Target Content',
           };
-          readingMode.getUrl = (id) => (id === linkId) ? targetUrl : '';
-          readingMode.htmlIds.set(targetId, 'footnote-1');
-          readingMode.documentUrl = documentUrl;
-
-          // Spies
-          let linkClickedId = -1;
-          readingMode.onLinkClicked = (id) => {
-            linkClickedId = id;
-          };
+          contentBrowserProxy.urlMap = {[linkId]: targetUrl};
+          contentBrowserProxy.htmlIdMap = {[targetId]: 'footnote-1'};
+          contentBrowserProxy.documentUrl = documentUrl;
 
           app.updateContent();
           await microtasksFinished();
@@ -1450,12 +1352,15 @@ suite('AppContent', () => {
           linkElement.click();
 
           // Clicking should notify C++ (onLinkClicked) but not scroll yet.
+          const linkClickedId =
+              await contentBrowserProxy.whenCalled('onLinkClicked');
           assertEquals(linkId, linkClickedId);
           assertFalse(scrollIntoViewCalled);
 
           // Triggering the callback from C++ navigation should execute the
           // scroll.
-          chrome.readingMode.onMainFrameSameDocumentNavigation(targetUrl);
+          contentBrowserProxy.onMainFrameSameDocumentNavigation.callListeners(
+              targetUrl);
           assertTrue(scrollIntoViewCalled);
           assertTrue(!!scrollOptions);
           assertEquals('smooth', scrollOptions.behavior);
@@ -1467,22 +1372,12 @@ suite('AppContent', () => {
       const documentUrl = 'https://www.example.com/page.html';
       const targetUrl = 'https://www.different-domain.com/page.html#footnote-1';
 
-      readingMode.rootId = 1;
-      readingMode.getChildren = (id) => (id === 1) ? [linkId] :
-          (id === linkId)                          ? [textId] :
-                                                     [];
-      readingMode.getHtmlTag = (id) => (id === 1) ? 'div' :
-          (id === linkId)                         ? 'a' :
-                                                    '';
-      readingMode.getTextContent = (id) =>
-          (id === textId) ? 'External Link' : '';
-      readingMode.getUrl = (id) => (id === linkId) ? targetUrl : '';
-      readingMode.documentUrl = documentUrl;
-
-      let linkClickedId = -1;
-      readingMode.onLinkClicked = (id) => {
-        linkClickedId = id;
-      };
+      contentBrowserProxy.rootId = 1;
+      contentBrowserProxy.childrenMap = {1: [linkId], [linkId]: [textId]};
+      contentBrowserProxy.htmlTagMap = {1: 'div', [linkId]: 'a'};
+      contentBrowserProxy.textContentMap = {[textId]: 'External Link'};
+      contentBrowserProxy.urlMap = {[linkId]: targetUrl};
+      contentBrowserProxy.documentUrl = documentUrl;
 
       app.updateContent();
       await microtasksFinished();
@@ -1501,6 +1396,8 @@ suite('AppContent', () => {
       assertTrue(!!linkElement);
       linkElement.click();
 
+      const linkClickedId =
+          await contentBrowserProxy.whenCalled('onLinkClicked');
       assertEquals(linkId, linkClickedId);
       assertFalse(scrollIntoViewCalled);
 
@@ -1518,22 +1415,12 @@ suite('AppContent', () => {
           const documentUrl = 'https://www.example.com/page.html';
           const targetUrl = 'mailto:test@example.com';
 
-          readingMode.rootId = 1;
-          readingMode.getChildren = (id) => (id === 1) ? [linkId] :
-              (id === linkId)                          ? [textId] :
-                                                         [];
-          readingMode.getHtmlTag = (id) => (id === 1) ? 'div' :
-              (id === linkId)                         ? 'a' :
-                                                        '';
-          readingMode.getTextContent = (id) =>
-              (id === textId) ? 'Email Link' : '';
-          readingMode.getUrl = (id) => (id === linkId) ? targetUrl : '';
-          readingMode.documentUrl = documentUrl;
-
-          let linkClickedId = -1;
-          readingMode.onLinkClicked = (id) => {
-            linkClickedId = id;
-          };
+          contentBrowserProxy.rootId = 1;
+          contentBrowserProxy.childrenMap = {1: [linkId], [linkId]: [textId]};
+          contentBrowserProxy.htmlTagMap = {1: 'div', [linkId]: 'a'};
+          contentBrowserProxy.textContentMap = {[textId]: 'Email Link'};
+          contentBrowserProxy.urlMap = {[linkId]: targetUrl};
+          contentBrowserProxy.documentUrl = documentUrl;
 
           // Mock containerScroller.scrollTo to verify we do not scroll
           let scrollToCalled = false;
@@ -1551,6 +1438,8 @@ suite('AppContent', () => {
           linkElement.click();
 
           // Confirm that onLinkClicked is called on the mailto link.
+          const linkClickedId =
+              await contentBrowserProxy.whenCalled('onLinkClicked');
           assertEquals(linkId, linkClickedId);
           assertFalse(scrollToCalled, 'Should not scroll');
         });
@@ -1564,22 +1453,13 @@ suite('AppContent', () => {
           const targetUrl =
               'https://www.example.com/page.html#footnote-missing';
 
-          readingMode.rootId = 1;
-          readingMode.getChildren = (id) => (id === 1) ? [linkId] :
-              (id === linkId)                          ? [textId] :
-                                                         [];
-          readingMode.getHtmlTag = (id) => (id === 1) ? 'div' :
-              (id === linkId)                         ? 'a' :
-                                                        '';
-          readingMode.getTextContent = (id) =>
-              (id === textId) ? 'Missing Target Link' : '';
-          readingMode.getUrl = (id) => (id === linkId) ? targetUrl : '';
-          readingMode.documentUrl = documentUrl;
-
-          let linkClickedId = -1;
-          readingMode.onLinkClicked = (id) => {
-            linkClickedId = id;
-          };
+          contentBrowserProxy.rootId = 1;
+          contentBrowserProxy.childrenMap = {1: [linkId], [linkId]: [textId]};
+          contentBrowserProxy.htmlTagMap = {1: 'div', [linkId]: 'a'};
+          contentBrowserProxy
+              .textContentMap = {[textId]: 'Missing Target Link'};
+          contentBrowserProxy.urlMap = {[linkId]: targetUrl};
+          contentBrowserProxy.documentUrl = documentUrl;
 
           // Mock containerScroller.scrollTo to verify we do not scroll to top
           let scrollToCalled = false;
@@ -1596,6 +1476,8 @@ suite('AppContent', () => {
           assertTrue(!!linkElement);
           linkElement.click();
 
+          const linkClickedId =
+              await contentBrowserProxy.whenCalled('onLinkClicked');
           assertEquals(linkId, linkClickedId);
           assertFalse(scrollToCalled);
         });
@@ -1620,7 +1502,7 @@ suite('AppContent', () => {
           scrollOptions = options as ScrollIntoViewOptions;
         };
 
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
         const result = contentController.scrollToAnchor(
             'https://example.com/page.html#footnote-1', root);
 
@@ -1637,7 +1519,7 @@ suite('AppContent', () => {
           scrollToOptions = options as ScrollToOptions;
         };
 
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
         const result = contentController.scrollToAnchor(
             'https://example.com/page.html', root);
 
@@ -1658,7 +1540,7 @@ suite('AppContent', () => {
           scrollIntoViewCalled = true;
         };
 
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
 
         // Test hash only
         let result = contentController.scrollToAnchor('#footnote-1', root);
@@ -1674,21 +1556,21 @@ suite('AppContent', () => {
       });
 
       test('ignores different page URLs', () => {
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
         const result = contentController.scrollToAnchor(
             'https://different.com/page.html#footnote-1', root);
         assertFalse(result);
       });
 
       test('ignores different pathnames', () => {
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
         const result = contentController.scrollToAnchor(
             'https://example.com/other.html#footnote-1', root);
         assertFalse(result);
       });
 
       test('ignores different search parameters', () => {
-        chrome.readingMode.documentUrl =
+        contentBrowserProxy.documentUrl =
             'https://example.com/page.html?query=1';
         const result = contentController.scrollToAnchor(
             'https://example.com/page.html?query=2#footnote-1', root);
@@ -1706,7 +1588,7 @@ suite('AppContent', () => {
           scrollIntoViewCalled = true;
         };
 
-        chrome.readingMode.documentUrl =
+        contentBrowserProxy.documentUrl =
             'https://example.com/page.html?query=1';
         const result = contentController.scrollToAnchor(
             'https://example.com/page.html?query=1#footnote-1', root);
@@ -1719,13 +1601,13 @@ suite('AppContent', () => {
       });
 
       test('handles invalid URLs gracefully', () => {
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
         const result = contentController.scrollToAnchor('invalid://url', root);
         assertFalse(result);
       });
 
       test('handles malformed URI percent-encoding gracefully', () => {
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
 
         // Test hash only with malformed percent-encoding
         let result = contentController.scrollToAnchor('#foo%2', root);
@@ -1744,7 +1626,7 @@ suite('AppContent', () => {
           scrollToOptions = options as ScrollToOptions;
         };
 
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
 
         // Test hash only
         let result = contentController.scrollToAnchor('#top', root);
@@ -1774,7 +1656,7 @@ suite('AppContent', () => {
           scrollIntoViewCalled = true;
         };
 
-        chrome.readingMode.documentUrl = 'https://example.com/page.html';
+        contentBrowserProxy.documentUrl = 'https://example.com/page.html';
         const result = contentController.scrollToAnchor('#top', root);
         assertTrue(result);
         assertTrue(scrollIntoViewCalled);
@@ -1790,29 +1672,13 @@ suite('AppContent', () => {
       const documentUrl = 'https://www.example.com/page.html';
       const targetUrl = 'https://www.example.com/page.html#footnote-1';
 
-      readingMode.rootId = 1;
-      readingMode.getChildren = (id) => {
-        if (id === 1) {
-          return [targetId];
-        }
-        if (id === targetId) {
-          return [textId];
-        }
-        return [];
-      };
-      readingMode.getHtmlTag = (id) => {
-        if (id === 1) {
-          return 'div';
-        }
-        if (id === targetId) {
-          return 'p';
-        }
-        return '';
-      };
-      readingMode.getTextContent = (id) =>
-          (id === textId) ? 'Footnote Target Content' : '';
-      readingMode.htmlIds.set(targetId, 'footnote-1');
-      readingMode.documentUrl = documentUrl;
+      contentBrowserProxy.rootId = 1;
+      contentBrowserProxy.childrenMap = {1: [targetId], [targetId]: [textId]};
+      contentBrowserProxy.htmlTagMap = {1: 'div', [targetId]: 'p'};
+      contentBrowserProxy
+          .textContentMap = {[textId]: 'Footnote Target Content'};
+      contentBrowserProxy.htmlIdMap = {[targetId]: 'footnote-1'};
+      contentBrowserProxy.documentUrl = documentUrl;
 
       app.updateContent();
       await microtasksFinished();
@@ -1829,7 +1695,8 @@ suite('AppContent', () => {
       };
 
       // Trigger same document navigation
-      chrome.readingMode.onMainFrameSameDocumentNavigation(targetUrl);
+      contentBrowserProxy.onMainFrameSameDocumentNavigation.callListeners(
+          targetUrl);
 
       assertTrue(scrollIntoViewCalled);
       assertTrue(!!scrollOptions);
@@ -1842,11 +1709,11 @@ suite('AppContent', () => {
           const documentUrl = 'https://www.example.com/page.html';
           const targetUrl = 'https://www.example.com/page.html';  // empty hash
 
-          readingMode.rootId = 1;
-          readingMode.getChildren = () => [];
-          readingMode.getHtmlTag = (id) => (id === 1) ? 'div' : '';
-          readingMode.getTextContent = (id) => (id === 1) ? 'Some content' : '';
-          readingMode.documentUrl = documentUrl;
+          contentBrowserProxy.rootId = 1;
+          contentBrowserProxy.childrenMap = {1: []};
+          contentBrowserProxy.htmlTagMap = {1: 'div'};
+          contentBrowserProxy.textContentMap = {1: 'Some content'};
+          contentBrowserProxy.documentUrl = documentUrl;
 
           app.updateContent();
           await microtasksFinished();
@@ -1862,7 +1729,8 @@ suite('AppContent', () => {
           };
 
           // Trigger same document navigation back to top
-          chrome.readingMode.onMainFrameSameDocumentNavigation(targetUrl);
+          contentBrowserProxy.onMainFrameSameDocumentNavigation.callListeners(
+              targetUrl);
 
           assertTrue(scrollToCalled);
           assertTrue(!!scrollOptions);
@@ -1879,29 +1747,14 @@ suite('AppContent', () => {
           const targetUrl =
               'https://www.different-domain.com/page.html#footnote-1';
 
-          readingMode.rootId = 1;
-          readingMode.getChildren = (id) => {
-            if (id === 1) {
-              return [targetId];
-            }
-            if (id === targetId) {
-              return [textId];
-            }
-            return [];
-          };
-          readingMode.getHtmlTag = (id) => {
-            if (id === 1) {
-              return 'div';
-            }
-            if (id === targetId) {
-              return 'p';
-            }
-            return '';
-          };
-          readingMode.getTextContent = (id) =>
-              (id === textId) ? 'Footnote Target Content' : '';
-          readingMode.htmlIds.set(targetId, 'footnote-1');
-          readingMode.documentUrl = documentUrl;
+          contentBrowserProxy.rootId = 1;
+          contentBrowserProxy
+              .childrenMap = {1: [targetId], [targetId]: [textId]};
+          contentBrowserProxy.htmlTagMap = {1: 'div', [targetId]: 'p'};
+          contentBrowserProxy
+              .textContentMap = {[textId]: 'Footnote Target Content'};
+          contentBrowserProxy.htmlIdMap = {[targetId]: 'footnote-1'};
+          contentBrowserProxy.documentUrl = documentUrl;
 
           app.updateContent();
           await microtasksFinished();
@@ -1916,9 +1769,34 @@ suite('AppContent', () => {
           };
 
           // Trigger same document navigation for different page
-          chrome.readingMode.onMainFrameSameDocumentNavigation(targetUrl);
+          contentBrowserProxy.onMainFrameSameDocumentNavigation.callListeners(
+              targetUrl);
 
           assertFalse(scrollIntoViewCalled);
         });
+  });
+
+  test('<pre> tags wrap and inherit font', () => {
+    // Some sites (e.g. Wattpad) incorrectly wrap large blocks of text
+    // in <pre> tags, which would cause reading mode to format this text in
+    // monospace and without wrapping to new lines.
+    const preElement = document.createElement('pre');
+    preElement.textContent =
+        'This is a text not code & reading mode should not format it as code.';
+    app.$.container.appendChild(preElement);
+
+    // Set a custom Reading Mode font and emit the font change event to update
+    // styles
+    const expectedFont = 'Andika';
+    visualBrowserProxy.fontName = expectedFont;
+    emitEvent(app, ToolbarEvent.FONT);
+
+    const computedStyle = window.getComputedStyle(preElement);
+    assertEquals('pre-wrap', computedStyle.whiteSpace);
+    assertEquals('break-word', computedStyle.overflowWrap);
+
+    const actualFont =
+        computedStyle.fontFamily.toLowerCase().replaceAll('"', '');
+    assertEquals(expectedFont.toLowerCase(), actualFont);
   });
 });

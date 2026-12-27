@@ -138,6 +138,9 @@ class Type:
     def __lt__(self, other):
         return self.name < other.name
 
+    def get_child_map(self):
+        return {}
+
 
 EnumValue = namedtuple('EnumValue', ['name', 'value', 'valid', 'json_data'])
 
@@ -264,6 +267,12 @@ class AnnotatedTypedMember:
         self.annotation = annotation
         self.optional = optional
         self.json_data = json_data
+        self.length = None
+        self.constant_length = None
+        self.is_length = False
+
+    def get_child_map(self):
+        return {}
 
 
 # Methods and structures are both "records", so record members correspond to
@@ -282,9 +291,6 @@ class RecordMember(AnnotatedTypedMember):
                  skip_serialize=False):
         super().__init__(typ, annotation, optional, json_data)
         self.name = name
-        self.length = None
-        self.is_length = False
-        self.optional = optional
         self.array_element_optional = array_element_optional
         if array_element_optional:
             assert annotation == 'const*', 'array_element_optional can only be used on array types'
@@ -325,6 +331,9 @@ class Method():
         self.autolock = autolock
         self.json_data = json_data
 
+    def get_child_map(self):
+        return {arg.name.get(): arg for arg in self.arguments}
+
 
 class ObjectType(Type):
 
@@ -335,6 +344,9 @@ class ObjectType(Type):
                 m for m in json_data['methods'] if is_enabled(m)
             ]
         Type.__init__(self, name, dict(json_data, **json_data_override))
+
+    def get_child_map(self):
+        return {method.name.get(): method for method in self.methods}
 
 
 class Record:
@@ -411,6 +423,9 @@ class StructureType(Record, Type):
         self.is_wire_transparent = all(
             get_is_wire_transparent(m) for m in self.members)
 
+    def get_child_map(self):
+        return {member.name.get(): member for member in self.members}
+
     @property
     def output(self):
         # self.out is a temporary way to express that this is an output structure
@@ -450,6 +465,9 @@ class ConstantDefinition():
         self.json_data = json_data
         self.name = Name(name)
 
+    def get_child_map(self):
+        return {}
+
 
 class FunctionDeclaration():
 
@@ -459,6 +477,9 @@ class FunctionDeclaration():
         self.json_data = json_data
         self.name = Name(name)
         self.no_cpp = no_cpp
+
+    def get_child_map(self):
+        return {arg.name.get(): arg for arg in self.arguments}
 
 
 class Command(Record):
@@ -674,7 +695,28 @@ def topo_sort_object(objects):
     return result
 
 
-def parse_json(json, enabled_tags, disabled_tags=None):
+def apply_addins(types, addins):
+
+    def get_addin_target(search_map, path):
+        while path:
+            part = path.pop(0)
+            if part not in search_map:
+                return None
+            target = search_map[part]
+            if not path:
+                return target
+            search_map = target.get_child_map()
+        return None
+
+    for key, prop_dict in addins.items():
+        path = key.split('::')
+        target = get_addin_target(types, path)
+        assert target is not None, f'Addin instance "{key}" not found in dawn.json'
+        for prop, val in prop_dict.items():
+            setattr(target, prop, val)
+
+
+def parse_json(json, enabled_tags, disabled_tags=None, metadata=None):
     is_enabled = lambda json_data: item_is_enabled(
         enabled_tags, json_data) and not item_is_disabled(
             disabled_tags, json_data)
@@ -743,6 +785,9 @@ def parse_json(json, enabled_tags, disabled_tags=None):
 
     for struct in by_category['structure']:
         struct.update_metadata()
+
+    addins = metadata.get('addins', {}) if metadata else {}
+    apply_addins(types, addins)
 
     api_params = {
         'types': types,
@@ -1268,9 +1313,11 @@ def as_varName(*names):
         [name.CamelCase() for name in names[1:]])
 
 
-def as_cType(c_prefix, name):
+def as_cType(c_prefix, name, spanify=False):
     # Special case for 'bool' because it has a typedef for compatibility.
-    if name.native and name.get() != 'bool':
+    if name.get() == 'void' and spanify:
+        return 'std::byte'
+    elif name.native and name.get() != 'bool':
         return name.concatcase()
     else:
         return c_prefix + name.CamelCase()
@@ -1443,18 +1490,6 @@ def as_wireType(metadata, typ):
         return as_cppType(typ.name)
 
 
-def as_wire_clientType(metadata, typ):
-    if typ.category == 'object':
-        return typ.name.CamelCase() + '*'
-    elif typ.category in ['bitmask', 'enum'] or typ.name.get() == 'bool':
-        return metadata.namespace + '::' + typ.name.CamelCase()
-    elif typ.category == 'structure':
-        return as_cppType(typ.name)
-    else:
-        return as_cType(metadata.c_prefix, typ.name)
-
-
-
 def c_methods(params, typ):
     if typ.category == 'object':
         return typ.methods + [
@@ -1579,7 +1614,7 @@ def make_base_render_params(metadata):
             'as_MethodSuffix': as_MethodSuffix,
             'as_CppMethodSuffix': as_CppMethodSuffix,
             'as_cProc': as_cProc,
-            'as_cType': lambda name: as_cType(c_prefix, name),
+            'as_cType': lambda name, spanify=False: as_cType(c_prefix, name, spanify),
             'as_cppType': as_cppType,
             'as_jsEnumValue': as_jsEnumValue,
             'has_wasmType': has_wasmType,
@@ -1770,13 +1805,37 @@ class MultiGeneratorFromDawnJSON(Generator):
                            [RENDER_PARAMS_BASE, params_dawn]))
 
         if 'webgpu_headers' in targets:
+            imported_templates += [
+                "BSD_LICENSE",
+                "dawn/cpp_macros.tmpl",
+            ]
+
             params_upstream = parse_json(loaded_json,
                                          enabled_tags=['native'],
                                          disabled_tags=['dawn'])
-            imported_templates.append('BSD_LICENSE')
             renders.append(
                 FileRender('api.h', 'webgpu-headers/' + api + '.h',
                            [RENDER_PARAMS_BASE, params_upstream]))
+
+            upstream_cpp = 'include/webgpu_upstream/' + api + '/' + api
+            renders.append(
+                FileRender('api_cpp.h', upstream_cpp + '_cpp.h', [
+                    RENDER_PARAMS_BASE, params_upstream, {
+                        'c_header': api + '/' + api + '.h',
+                        'c_namespace': None,
+                    }
+                ]))
+            renders.append(
+                FileRender('api_cpp_chained_struct.h',
+                           upstream_cpp + '_cpp_chained_struct.h',
+                           [RENDER_PARAMS_BASE, params_upstream]))
+            renders.append(
+                FileRender('api_cpp_print.h', upstream_cpp + '_cpp_print.h', [
+                    RENDER_PARAMS_BASE, params_upstream, {
+                        'cpp_header': api + '/' + api + '_cpp.h',
+                        'c_namespace': None,
+                    }
+                ]))
 
         if 'emdawnwebgpu_headers' in targets:
             imported_templates += [
@@ -1866,20 +1925,25 @@ class MultiGeneratorFromDawnJSON(Generator):
                            mock_params))
 
         if 'native_utils' in targets:
+            params_dawn_native = parse_json(
+                loaded_json,
+                enabled_tags=['dawn', 'native', 'deprecated'],
+                metadata=native_json['metadata'])
             frontend_params = [
                 RENDER_PARAMS_BASE,
-                params_dawn,
+                params_dawn_native,
                 {
                     # TODO: as_frontendType and co. take a Type, not a Name :(
-                    'as_frontendType': lambda typ: as_frontendType(metadata, typ),
-                    'as_annotated_frontendType': \
-                        lambda arg: annotate(as_frontendType(metadata, arg.type), arg),
+                    'as_frontendType':
+                    lambda typ: as_frontendType(metadata, typ),
                 },
-                native_json['metadata'],
             ]
 
             imported_templates += [
+                "dawn/api_structs.h.tmpl",
+                "dawn/api_structs.cpp.tmpl",
                 "dawn/cpp_macros.tmpl",
+                "dawn/dawn_platform.h.tmpl",
             ]
 
             impl_dir = metadata.impl_dir + '/' if metadata.impl_dir else ''
@@ -1905,6 +1969,16 @@ class MultiGeneratorFromDawnJSON(Generator):
                 FileRender(
                     'dawn/native/api_structs.cpp',
                     native_dir + '/' + namespace + '_structs_autogen.cpp',
+                    frontend_params))
+            renders.append(
+                FileRender(
+                    'dawn/native/api_structs_defaults.h', native_dir + '/' +
+                    namespace + '_structs_defaults_autogen.h',
+                    frontend_params))
+            renders.append(
+                FileRender(
+                    'dawn/native/api_structs_defaults.cpp', native_dir + '/' +
+                    namespace + '_structs_defaults_autogen.cpp',
                     frontend_params))
             renders.append(
                 FileRender('dawn/native/ProcTable.cpp',
@@ -1963,12 +2037,16 @@ class MultiGeneratorFromDawnJSON(Generator):
         if 'wire' in targets:
             params_dawn_wire = parse_json(loaded_json,
                                           enabled_tags=['dawn', 'deprecated'],
-                                          disabled_tags=['native'])
+                                          disabled_tags=['native'],
+                                          metadata=wire_json['metadata'])
             additional_params = compute_wire_params(params_dawn_wire,
                                                     wire_json)
 
             imported_templates += [
+                "dawn/api_structs.h.tmpl",
+                "dawn/api_structs.cpp.tmpl",
                 "dawn/cpp_macros.tmpl",
+                "dawn/dawn_platform.h.tmpl",
             ]
 
             wire_params = [
@@ -1977,9 +2055,9 @@ class MultiGeneratorFromDawnJSON(Generator):
                     'as_annotated_wireType': \
                         lambda arg: annotate(as_wireType(metadata, arg.type), arg),
                     'is_wire_serializable': lambda type : is_wire_serializable(type),
-                    'as_wire_clientType': lambda typ: as_wire_clientType(metadata, typ),
-                    'as_annotated_wire_clientType': \
-                        lambda arg: annotate(as_wire_clientType(metadata, arg.type), arg),
+                    'is_wire_data_only': \
+                        lambda member: member.type.name.get() in ['void', 'std::byte'] and \
+                                       not member.skip_serialize,
                 }, additional_params
             ]
             renders.append(
@@ -1991,6 +2069,19 @@ class MultiGeneratorFromDawnJSON(Generator):
             renders.append(
                 FileRender('dawn/wire/WireCmd.cpp',
                            'src/dawn/wire/WireCmd_autogen.cpp', wire_params))
+            renders.append(
+                FileRender(
+                    'dawn/wire/api_structs.h', 'src/dawn/wire/' +
+                    metadata.namespace + '_structs_autogen.h', wire_params))
+            renders.append(
+                FileRender(
+                    'dawn/wire/api_structs.cpp', 'src/dawn/wire/' +
+                    metadata.namespace + '_structs_autogen.cpp', wire_params))
+            renders.append(
+                FileRender('dawn/wire/dawn_platform.h',
+                           'src/dawn/wire/' + prefix + '_platform.h',
+                           wire_params))
+
             renders.append(
                 FileRender('dawn/wire/client/ApiObjects.h',
                            'src/dawn/wire/client/ApiObjects_autogen.h',

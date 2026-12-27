@@ -27,7 +27,6 @@ other {<ph name="OWNER_FIRST_NAME" /> さんと他 <ph name="NUMBER_OF_OTHER_MEM
 <translation id="208033313373016095">ウェブページのリーダービュー</translation>
 <translation id="2149973817440762519">ブックマークを編集</translation>
 <translation id="2306442503286132111">ブックマークを <ph name="FOLDER_NAME" /> フォルダーに保存しました</translation>
-<translation id="2433507940547922241">外観</translation>
 <translation id="2495373685671077949">タブやスタックを検索</translation>
 <translation id="2500281581698062897">「<ph name="GROUP_NAME" />」タブスタックへのアクセスは即時に失われ、<ph name="BLOCKED_MEMBER_FULL_NAME" />（<ph name="BLOCKED_MEMBER_EMAIL" />）は各サービス上でやり取りができなくなります。</translation>
 <translation id="2546283357679194313">Cookies とサイトデータ</translation>

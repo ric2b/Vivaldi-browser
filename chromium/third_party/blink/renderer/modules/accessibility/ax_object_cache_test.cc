@@ -4,6 +4,8 @@
 
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
 
+#include <algorithm>
+#include <optional>
 #include <vector>
 
 #include "base/auto_reset.h"
@@ -27,8 +29,10 @@
 #include "third_party/blink/renderer/core/view_transition/view_transition_supplement.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_test_utils.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_utils.h"
+#include "third_party/blink/renderer/modules/accessibility/ax_node_object.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.h"
+#include "third_party/blink/renderer/modules/accessibility/ax_relation_cache.h"
 #include "third_party/blink/renderer/modules/accessibility/testing/accessibility_test.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
@@ -156,6 +160,57 @@ TEST_F(AccessibilityTest, HistogramTest) {
   }
 }
 
+TEST_F(AccessibilityTest, SnapshotWithDanglingAriaOwnsInOwnedSubtree) {
+  SetBodyInnerHTML(R"HTML(
+    <button aria-owns="target">Owner</button>
+    <div id="target">
+      <button aria-owns="does-not-exist">Dangling owner</button>
+    </div>
+  )HTML");
+
+  Member<AXObjectCache> snapshot_cache = AXObjectCache::CreateSnapshotter(
+      GetDocument(), ui::AXMode(ui::AXMode::kPDFPrinting));
+  ui::AXTreeUpdate response;
+  std::set<ui::AXSerializationErrorFlag> out_error;
+  snapshot_cache->SerializeEntireTreeAndDispose(
+      /*max_nodes=*/1000, base::TimeDelta::FiniteMax(), &response, &out_error);
+
+  EXPECT_FALSE(response.nodes.empty());
+  EXPECT_TRUE(out_error.empty());
+}
+
+TEST_F(AccessibilityTest, SnapshotWithValidAriaOwnsInOwnedSubtree) {
+  SetBodyInnerHTML(R"HTML(
+    <button aria-owns="target">Owner</button>
+    <div id="target">
+      <button id="inner-owner" aria-owns="inner-target">Inner owner</button>
+    </div>
+    <div id="inner-target">Inner target</div>
+  )HTML");
+
+  AXID inner_owner_id = GetElementById("inner-owner")->GetDomNodeId();
+  AXID inner_target_id = GetElementById("inner-target")->GetDomNodeId();
+  Member<AXObjectCache> snapshot_cache = AXObjectCache::CreateSnapshotter(
+      GetDocument(), ui::AXMode(ui::AXMode::kPDFPrinting));
+  ui::AXTreeUpdate response;
+  std::set<ui::AXSerializationErrorFlag> out_error;
+  snapshot_cache->SerializeEntireTreeAndDispose(
+      /*max_nodes=*/1000, base::TimeDelta::FiniteMax(), &response, &out_error);
+
+  EXPECT_FALSE(response.nodes.empty());
+  EXPECT_TRUE(out_error.empty());
+  bool inner_target_is_owned = false;
+  for (const ui::AXNodeData& node : response.nodes) {
+    if (node.id == inner_owner_id) {
+      inner_target_is_owned =
+          std::ranges::find(node.child_ids, inner_target_id) !=
+          node.child_ids.end();
+      break;
+    }
+  }
+  EXPECT_TRUE(inner_target_is_owned);
+}
+
 TEST_F(AccessibilityTest, RemoveReferencesToAXID) {
   auto& cache = GetAXObjectCache();
   SetBodyInnerHTML(R"HTML(
@@ -175,6 +230,124 @@ TEST_F(AccessibilityTest, RemoveReferencesToAXID) {
   // fixed_or_sticky_node_ids_.
   cache.RemoveReferencesToAXID(GetAXObjectByElementId("f")->AXObjectID());
   EXPECT_EQ(0u, cache.fixed_or_sticky_node_ids_.size());
+}
+
+TEST_F(AccessibilityTest, RegisteredIdAttributesAreRemovedOnDisconnection) {
+  SetBodyInnerHTML(R"HTML(<div id="persistent"></div>)HTML");
+
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  AXRelationCache* relation_cache = cache.RelationCache();
+  ASSERT_NE(nullptr, relation_cache);
+  const wtf_size_t initial_count =
+      relation_cache->registered_id_attributes_.size();
+
+  // HTML ids are registered before AXObject creation, so removing an element
+  // must clear its registration even when no AXObject exists.
+  Element* element_without_ax_object =
+      GetDocument().CreateRawElement(html_names::kDivTag);
+  element_without_ax_object->setAttribute(html_names::kIdAttr,
+                                          AtomicString("without-ax-object"));
+  GetDocument().body()->AppendChild(element_without_ax_object);
+
+  ASSERT_EQ(nullptr, cache.Get(element_without_ax_object));
+  ASSERT_EQ(initial_count + 1,
+            relation_cache->registered_id_attributes_.size());
+
+  element_without_ax_object->remove();
+
+  EXPECT_EQ(initial_count, relation_cache->registered_id_attributes_.size());
+
+  // Cleanup must also work after lifecycle processing creates an AXObject.
+  Element* element_with_ax_object =
+      GetDocument().CreateRawElement(html_names::kDivTag);
+  element_with_ax_object->setAttribute(html_names::kIdAttr,
+                                       AtomicString("with-ax-object"));
+  GetDocument().body()->AppendChild(element_with_ax_object);
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  ASSERT_NE(nullptr, cache.Get(element_with_ax_object));
+  ASSERT_EQ(initial_count + 1,
+            relation_cache->registered_id_attributes_.size());
+
+  element_with_ax_object->remove();
+
+  EXPECT_EQ(initial_count, relation_cache->registered_id_attributes_.size());
+}
+
+TEST_F(AccessibilityTest, DetachedElementsDoNotRegisterIdAttributes) {
+  SetBodyInnerHTML(R"HTML(<div id="label">Accessible label</div>)HTML");
+
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  AXRelationCache* relation_cache = cache.RelationCache();
+  ASSERT_NE(nullptr, relation_cache);
+  const wtf_size_t initial_count =
+      relation_cache->registered_id_attributes_.size();
+
+  Element* label = GetElementById("label");
+  ASSERT_NE(nullptr, label);
+  ASSERT_FALSE(cache.IsLabelOrDescription(*label));
+
+  // Detached elements must not register HTML ids, but their reverse relations
+  // to connected elements must still be cached.
+  Element* detached_parent =
+      GetDocument().CreateRawElement(html_names::kDivTag);
+  Element* detached_button =
+      GetDocument().CreateRawElement(html_names::kButtonTag);
+  detached_button->setAttribute(html_names::kIdAttr,
+                                AtomicString("detached-button"));
+  auto* labels = MakeGarbageCollected<GCedHeapVector<Member<Element>>>();
+  labels->push_back(label);
+  detached_button->setAriaLabelledByElements(labels);
+  detached_parent->AppendChild(detached_button);
+
+  EXPECT_FALSE(detached_button->isConnected());
+  EXPECT_TRUE(cache.IsLabelOrDescription(*label));
+  EXPECT_EQ(initial_count, relation_cache->registered_id_attributes_.size());
+
+  GetDocument().body()->AppendChild(detached_parent);
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  AXObject* button = cache.Get(detached_button);
+  ASSERT_NE(nullptr, button);
+  EXPECT_EQ("Accessible label", button->ComputedName());
+}
+
+TEST_F(AccessibilityTest,
+       RegisteredIdAttributesSurviveConnectedAXObjectRecreation) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="owner" aria-owns="target"></div>
+      <div id="target"></div>
+  )HTML");
+
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  AXRelationCache* relation_cache = cache.RelationCache();
+  ASSERT_NE(nullptr, relation_cache);
+
+  Element* owner = GetElementById("owner");
+  ASSERT_NE(nullptr, owner);
+  ASSERT_NE(nullptr, cache.Get(owner));
+  AXObject* target = GetAXObjectByElementId("target");
+  ASSERT_NE(nullptr, target);
+  ASSERT_TRUE(cache.IsAriaOwned(target));
+  ASSERT_TRUE(relation_cache->registered_id_attributes_.Contains(
+      owner->GetDomNodeId()));
+
+  cache.Remove(owner, /*notify_parent=*/false);
+
+  EXPECT_TRUE(owner->isConnected());
+  EXPECT_EQ(nullptr, cache.Get(owner));
+  EXPECT_TRUE(relation_cache->registered_id_attributes_.Contains(
+      owner->GetDomNodeId()));
+
+  cache.ChildrenChanged(owner->parentNode());
+  cache.UpdateAXForAllDocuments();
+
+  AXObject* recreated_owner = cache.Get(owner);
+  ASSERT_NE(nullptr, recreated_owner);
+  AXObject* recreated_target = GetAXObjectByElementId("target");
+  ASSERT_NE(nullptr, recreated_target);
+  EXPECT_TRUE(cache.IsAriaOwned(recreated_target));
+  EXPECT_EQ(recreated_owner, recreated_target->ParentObject());
 }
 
 class MockAXObject : public AXObject {
@@ -468,6 +641,44 @@ TEST_F(AccessibilityTest, AccessibilityFocus) {
   ASSERT_NE(nullptr, ax_ul);
   ax_ul->PerformAction(action);
   EXPECT_EQ(ul, cache.GetAccessibilityFocus());
+}
+
+TEST_F(AccessibilityTest, LocationSerializationDelayForAccessibilityFocus) {
+  SetBodyInnerHTML(R"HTML(
+      <button id="button">Click</button>
+  )HTML");
+
+  Element* button = GetElementById("button");
+  ASSERT_NE(nullptr, button);
+
+  auto& cache = GetAXObjectCache();
+  cache.SetAXMode(ui::kAXModeBasic);
+
+  auto* ax_button = cache.FirstObjectWithRole(ax::mojom::Role::kButton);
+  ASSERT_NE(nullptr, ax_button);
+
+  // Without any changes, delay defaults to non-focused delay (500ms).
+  EXPECT_EQ(500, cache.GetLocationSerializationDelay());
+
+  // Invalidate bounds on button when it does not have focus.
+  cache.InvalidateBoundingBox(ax_button->AXObjectID());
+  EXPECT_EQ(500, cache.GetLocationSerializationDelay());
+
+  // Set accessibility focus on the button.
+  ui::AXActionData action;
+  action.action = ax::mojom::Action::kSetAccessibilityFocus;
+  ax_button->PerformAction(action);
+  EXPECT_EQ(button, cache.GetAccessibilityFocus());
+
+  // With accessibility focus set, location updates are scheduled with
+  // the focused delay (75ms) instead of the non-focused delay (500ms).
+  EXPECT_EQ(75, cache.GetLocationSerializationDelay());
+
+  // Clear accessibility focus and verify it reverts to 500ms.
+  action.action = ax::mojom::Action::kClearAccessibilityFocus;
+  ax_button->PerformAction(action);
+  EXPECT_EQ(nullptr, cache.GetAccessibilityFocus());
+  EXPECT_EQ(500, cache.GetLocationSerializationDelay());
 }
 
 TEST_F(AccessibilityTest, SetMenuListOptionsBoundsBasePickerClearsState) {
@@ -832,6 +1043,72 @@ TEST_F(AccessibilityTest, RestoreAriaOwnsAfterAriaHiddenRemoved) {
   EXPECT_EQ(list, item2->ParentObject());
 }
 
+// Regression test for crbug.com/503872382.
+TEST_F(AccessibilityTest, ReleaseAriaOwnedChildWhenOwnerBecomesEditable) {
+  SetBodyInnerHTML(R"HTML(
+      <ul id="list" aria-owns="item"></ul>
+      <li id="item">Item</li>
+  )HTML");
+
+  AXObject* item = GetAXObjectByElementId("item");
+  ASSERT_NE(nullptr, item);
+  EXPECT_EQ(GetAXObjectByElementId("list"), item->ParentObject());
+
+  // The element with aria-owns stops being a valid owner.
+  Element* list_element = GetElementById("list");
+  list_element->setAttribute(html_names::kContenteditableAttr, g_empty_atom);
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  AXObject* list = GetAXObjectByElementId("list");
+  item = GetAXObjectByElementId("item");
+  ASSERT_NE(nullptr, list);
+  ASSERT_NE(nullptr, item);
+  EXPECT_EQ(0u, list->ChildrenIncludingIgnored().size());
+  EXPECT_EQ(GetAXBodyObject(), item->ParentObject());
+
+  // The element with aria-owns becomes a valid owner again.
+  list_element->removeAttribute(html_names::kContenteditableAttr);
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  list = GetAXObjectByElementId("list");
+  item = GetAXObjectByElementId("item");
+  ASSERT_NE(nullptr, list);
+  ASSERT_NE(nullptr, item);
+  EXPECT_EQ(list, item->ParentObject());
+  EXPECT_TRUE(list->ChildrenIncludingIgnored().Contains(item));
+}
+
+// Regression test for crbug.com/503872382.
+TEST_F(AccessibilityTest, LazyRemovalOfInvalidAriaOwnsRestoresParent) {
+  SetBodyInnerHTML(R"HTML(
+      <ul id="list" aria-owns="item"></ul>
+      <li id="item">Item</li>
+  )HTML");
+
+  // Hold a cache reference, as each GetAXObjectCache() runs a lifecycle update.
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  AXObject* item = GetAXObjectByElementId("item");
+  ASSERT_NE(nullptr, item);
+  EXPECT_EQ(GetAXObjectByElementId("list"), item->ParentObject());
+
+  // The element with aria-owns stops being a valid owner.
+  GetElementById("list")->setAttribute(html_names::kContenteditableAttr,
+                                       g_empty_atom);
+
+  // Lazy revalidation (which requires clean layout) detaches the child from
+  // its invalid owner; its natural parent will be restored by the next update.
+  GetDocument().UpdateStyleAndLayout(DocumentUpdateReason::kTest);
+  ASSERT_TRUE(cache.IsAriaOwned(item));
+  EXPECT_EQ(nullptr, cache.ValidatedAriaOwner(item));
+  EXPECT_EQ(nullptr, item->ParentObjectIfPresent());
+
+  cache.UpdateAXForAllDocuments();
+
+  item = GetAXObjectByElementId("item");
+  ASSERT_NE(nullptr, item);
+  EXPECT_EQ(GetAXBodyObject(), item->ParentObject());
+}
+
 #if AX_FAIL_FAST_BUILD()
 // Regression test for crbug.com/511730260: the cache's included node count and
 // the serializer's client tree count may diverge when an included node is left
@@ -1005,6 +1282,491 @@ TEST_F(AccessibilityTest, IsRelevantSlotElement) {
       empty_shadow_root->getElementById(shadow_element_names::kSelectOptions));
   ASSERT_NE(empty_slot, nullptr);
   EXPECT_TRUE(AXObjectCacheImpl::IsRelevantSlotElement(*empty_slot));
+}
+
+TEST_F(AccessibilityTest, AriaModalRetainsActiveStateWhenFocusMovesToBody) {
+  GetDocument().GetSettings()->SetAriaModalPrunesAXTree(true);
+
+  SetBodyInnerHTML(R"HTML(
+    <button id="bg_button">Background Button</button>
+    <div id="dialog" role="dialog" aria-modal="true">
+      <button id="modal_button">Modal Button</button>
+    </div>
+  )HTML");
+
+  AXObjectCacheImpl* cache =
+      To<AXObjectCacheImpl>(GetDocument().ExistingAXObjectCache());
+  ASSERT_NE(cache, nullptr);
+
+  Element* modal_button = GetElementById("modal_button");
+  ASSERT_NE(modal_button, nullptr);
+
+  // Focus node inside the modal dialog.
+  cache->HandleFocusedUIElementChanged(nullptr, modal_button);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), GetElementById("dialog"));
+
+  // Move focus to document body (ancestor of dialog).
+  cache->HandleFocusedUIElementChanged(modal_button, GetDocument().body());
+
+  // Verify active_aria_modal_dialog_ remains set when focus moves to an
+  // ancestor.
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), GetElementById("dialog"));
+}
+
+TEST_F(AccessibilityTest, AriaModalClearsWhenFocusMovesToBackgroundButton) {
+  GetDocument().GetSettings()->SetAriaModalPrunesAXTree(true);
+
+  SetBodyInnerHTML(R"HTML(
+    <button id="bg_button">Background Button</button>
+    <div id="dialog" role="dialog" aria-modal="true">
+      <button id="modal_button">Modal Button</button>
+    </div>
+  )HTML");
+
+  AXObjectCacheImpl* cache =
+      To<AXObjectCacheImpl>(GetDocument().ExistingAXObjectCache());
+  ASSERT_NE(cache, nullptr);
+
+  Element* bg_button = GetElementById("bg_button");
+  Element* modal_button = GetElementById("modal_button");
+  ASSERT_NE(bg_button, nullptr);
+  ASSERT_NE(modal_button, nullptr);
+
+  // Focus node inside the modal dialog.
+  cache->HandleFocusedUIElementChanged(nullptr, modal_button);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), GetElementById("dialog"));
+
+  // Move focus outside the modal dialog to the background button.
+  cache->HandleFocusedUIElementChanged(modal_button, bg_button);
+
+  // Verify active_aria_modal_dialog_ is cleared when focus moves to background.
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), nullptr);
+}
+
+TEST_F(AccessibilityTest, AriaModalClearsWhenModalBecomesDisplayNone) {
+  GetDocument().GetSettings()->SetAriaModalPrunesAXTree(true);
+
+  SetBodyInnerHTML(R"HTML(
+    <div id="dialog" role="dialog" aria-modal="true">
+      <button id="modal_button">Modal Button</button>
+    </div>
+  )HTML");
+
+  AXObjectCacheImpl* cache =
+      To<AXObjectCacheImpl>(GetDocument().ExistingAXObjectCache());
+  ASSERT_NE(cache, nullptr);
+
+  Element* dialog = GetElementById("dialog");
+  Element* modal_button = GetElementById("modal_button");
+  ASSERT_NE(dialog, nullptr);
+  ASSERT_NE(modal_button, nullptr);
+
+  cache->HandleFocusedUIElementChanged(nullptr, modal_button);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), dialog);
+
+  // Hide the dialog via display: none.
+  dialog->setAttribute(html_names::kStyleAttr, AtomicString("display: none;"));
+  GetDocument().UpdateStyleAndLayout(DocumentUpdateReason::kTest);
+
+  // Trigger update.
+  cache->HandleFocusedUIElementChanged(modal_button, GetDocument().body());
+
+  // Verify active_aria_modal_dialog_ is cleared when dialog is display: none.
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), nullptr);
+}
+
+TEST_F(AccessibilityTest, AriaModalClearsWhenAttributeChangesToFalse) {
+  GetDocument().GetSettings()->SetAriaModalPrunesAXTree(true);
+
+  SetBodyInnerHTML(R"HTML(
+    <div id="dialog" role="dialog" aria-modal="true">
+      <button id="modal_button">Modal Button</button>
+    </div>
+  )HTML");
+
+  AXObjectCacheImpl* cache =
+      To<AXObjectCacheImpl>(GetDocument().ExistingAXObjectCache());
+  ASSERT_NE(cache, nullptr);
+
+  Element* dialog = GetElementById("dialog");
+  Element* modal_button = GetElementById("modal_button");
+  ASSERT_NE(dialog, nullptr);
+  ASSERT_NE(modal_button, nullptr);
+
+  cache->HandleFocusedUIElementChanged(nullptr, modal_button);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), dialog);
+
+  // Change aria-modal attribute to false.
+  dialog->setAttribute(html_names::kAriaModalAttr, AtomicString("false"));
+
+  // Trigger update.
+  cache->HandleFocusedUIElementChanged(modal_button, GetDocument().body());
+
+  // Verify active_aria_modal_dialog_ is cleared when aria-modal="false".
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), nullptr);
+}
+
+TEST_F(AccessibilityTest, AriaModalClearsWhenAriaHiddenSetToTrue) {
+  GetDocument().GetSettings()->SetAriaModalPrunesAXTree(true);
+
+  SetBodyInnerHTML(R"HTML(
+    <div id="dialog" role="dialog" aria-modal="true">
+      <button id="modal_button">Modal Button</button>
+    </div>
+  )HTML");
+
+  AXObjectCacheImpl* cache =
+      To<AXObjectCacheImpl>(GetDocument().ExistingAXObjectCache());
+  ASSERT_NE(cache, nullptr);
+
+  Element* dialog = GetElementById("dialog");
+  Element* modal_button = GetElementById("modal_button");
+  ASSERT_NE(dialog, nullptr);
+  ASSERT_NE(modal_button, nullptr);
+
+  cache->HandleFocusedUIElementChanged(nullptr, modal_button);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), dialog);
+
+  // Set aria-hidden="true" on the dialog.
+  dialog->setAttribute(html_names::kAriaHiddenAttr, AtomicString("true"));
+
+  // Trigger update.
+  cache->HandleFocusedUIElementChanged(modal_button, GetDocument().body());
+
+  // Verify active_aria_modal_dialog_ is cleared when dialog is
+  // aria-hidden="true".
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), nullptr);
+}
+
+TEST_F(AccessibilityTest, AriaModalRetainsActiveStateWhenFocusBecomesNull) {
+  GetDocument().GetSettings()->SetAriaModalPrunesAXTree(true);
+
+  SetBodyInnerHTML(R"HTML(
+    <button id="bg_button">Background Button</button>
+    <div id="dialog" role="dialog" aria-modal="true">
+      <button id="modal_button">Modal Button</button>
+    </div>
+  )HTML");
+
+  AXObjectCacheImpl* cache =
+      To<AXObjectCacheImpl>(GetDocument().ExistingAXObjectCache());
+  ASSERT_NE(cache, nullptr);
+
+  Element* modal_button = GetElementById("modal_button");
+  ASSERT_NE(modal_button, nullptr);
+
+  // Focus node inside the modal dialog.
+  cache->HandleFocusedUIElementChanged(nullptr, modal_button);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), GetElementById("dialog"));
+
+  // Move focus to nullptr (e.g. focus cleared / lost / window blurred).
+  cache->HandleFocusedUIElementChanged(modal_button, nullptr);
+
+  // Verify active_aria_modal_dialog_ remains set when focus is null.
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), GetElementById("dialog"));
+}
+
+TEST_F(AccessibilityTest,
+       AriaModalRetainsActiveStateWhenFocusMovesToDialogContainer) {
+  GetDocument().GetSettings()->SetAriaModalPrunesAXTree(true);
+
+  SetBodyInnerHTML(R"HTML(
+    <button id="bg_button">Background Button</button>
+    <div id="dialog" role="dialog" aria-modal="true" tabindex="-1">
+      <button id="modal_button">Modal Button</button>
+    </div>
+  )HTML");
+
+  AXObjectCacheImpl* cache =
+      To<AXObjectCacheImpl>(GetDocument().ExistingAXObjectCache());
+  ASSERT_NE(cache, nullptr);
+
+  Element* dialog = GetElementById("dialog");
+  Element* modal_button = GetElementById("modal_button");
+  ASSERT_NE(dialog, nullptr);
+  ASSERT_NE(modal_button, nullptr);
+
+  // 1. Initial focus directly on dialog container before any descendant focus
+  // -> no pruning.
+  cache->HandleFocusedUIElementChanged(nullptr, dialog);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), nullptr);
+
+  // 2. Focus descendant inside dialog -> pruning activated.
+  cache->HandleFocusedUIElementChanged(dialog, modal_button);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), dialog);
+
+  // 3. Move focus back to dialog container itself -> pruning remains active.
+  cache->HandleFocusedUIElementChanged(modal_button, dialog);
+  EXPECT_EQ(cache->GetActiveAriaModalDialog(), dialog);
+}
+
+TEST_F(AccessibilityTest, AriaOwnsWithUnmappedOrDetachedChildDoesNotCrash) {
+  // Test case based on ClusterFuzz issue 521081377 reproducer.
+  SetBodyInnerHTML(R"HTML(
+    <select></textarea><div aria-owns="z1 z2">
+      <select><<drow id="z1"><applet>>
+      <div id="z2"><
+  )HTML");
+  // Simply accessing AXObjectCache to process clean layout/aria-owns should not
+  // crash.
+  GetAXObjectCache().UpdateAXForAllDocuments();
+}
+
+TEST_F(AccessibilityTest, ZoomCausesLocationChangesWithoutTreeUpdates) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #target {
+        font-size: 16px;
+        width: 100px;
+        height: 50px;
+      }
+    </style>
+    <div id="target" role="region" aria-label="Target">Hello World</div>
+  )HTML");
+
+  auto& cache = GetAXObjectCache();
+  cache.SetAXMode(ui::kAXModeComplete);
+
+  AXObject* target = GetAXObjectByElementId("target");
+  ASSERT_NE(target, nullptr);
+  AXID target_id = target->AXObjectID();
+
+  // Initial commit and serialization to establish the clean baseline tree.
+  ASSERT_TRUE(cache.CommitAXUpdates(GetDocument(), /*force=*/true));
+  std::vector<ui::AXTreeUpdate> initial_updates;
+  std::vector<ui::AXEvent> initial_events;
+  bool had_end_of_test_event = false;
+  bool had_load_complete_messages = false;
+  {
+    ScopedFreezeAXCache freeze(cache);
+    cache.GetUpdatesAndEventsForSerialization(initial_updates, initial_events,
+                                              had_end_of_test_event,
+                                              had_load_complete_messages);
+  }
+  cache.ClearObjectsPendingSerializationForTesting();
+  cache.ResetLifecycleForTesting();
+  ASSERT_FALSE(initial_updates.empty());
+  ASSERT_FALSE(cache.IsDirty());
+  ASSERT_FALSE(cache.HasObjectsPendingSerialization());
+  EXPECT_FALSE(cache.HasPendingLocationChanges());
+
+  // Trigger page zoom by changing `layout_zoom_factor_`.
+  GetDocument().GetFrame()->SetLayoutZoomFactor(2.0f);
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  // Check whether zoom marked the cache dirty or added location changes.
+  EXPECT_TRUE(cache.HasPendingLocationChanges());
+  EXPECT_TRUE(cache.HasPendingLocationChange(target_id));
+  EXPECT_FALSE(cache.IsDirty());
+
+  // Take location changes and verify target is present with updated bounds.
+  ui::AXLocationAndScrollUpdates loc_updates =
+      cache.TakeLocationChangsForSerialization();
+  EXPECT_FALSE(loc_updates.location_changes.empty());
+  bool found_target_in_loc_changes = false;
+  for (const auto& change : loc_updates.location_changes) {
+    if (change.id == target_id) {
+      found_target_in_loc_changes = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(found_target_in_loc_changes);
+
+  // After taking location changes, pending location changes are cleared.
+  EXPECT_FALSE(cache.HasPendingLocationChanges());
+}
+
+// AXObjectCacheImpl's ARIA role=radio/radiogroup group membership cache is
+// only populated while the tree is serialized, and is cleared in Thaw().
+// When the list of radios is later updated, the cache should be cleared and
+// then recalculated.
+TEST_F(AccessibilityTest, AriaRadioGroupCacheClearedOnThaw) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="group" role="radiogroup">
+        <div role="radio" id="r1"></div>
+        <div role="radio" id="r2"></div>
+      </div>
+  )HTML");
+
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  AXObject* r1 = GetAXObjectByElementId("r1");
+  ASSERT_NE(nullptr, r1);
+  ASSERT_EQ(ax::mojom::Role::kRadioButton, r1->RoleValue());
+  {
+    ScopedFreezeAXCache freeze(cache);
+    EXPECT_EQ(2u, To<AXNodeObject>(r1)->RadioButtonsInGroup().size());
+  }
+
+  Element* group = GetElementById("group");
+  ASSERT_NE(nullptr, group);
+  Element* r3 = GetDocument().CreateRawElement(html_names::kDivTag);
+  r3->setAttribute(html_names::kRoleAttr, AtomicString("radio"));
+  r3->setAttribute(html_names::kIdAttr, AtomicString("r3"));
+  group->AppendChild(r3);
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  r1 = GetAXObjectByElementId("r1");
+  ASSERT_NE(nullptr, r1);
+  {
+    ScopedFreezeAXCache freeze(cache);
+    EXPECT_EQ(3u, To<AXNodeObject>(r1)->RadioButtonsInGroup().size());
+  }
+}
+
+// Commits and serializes all pending updates. Returns the number of
+// radioGroupIds serialized for `radio_id`, or nullopt if that object was not
+// part of the serialized updates. If `serialize_root` is true, the root is
+// queued for serialization, which guarantees a serializer exists afterwards so
+// that later calls only serialize objects that were marked dirty.
+static std::optional<size_t> SerializeAndGetRadioGroupSize(
+    AXObjectCacheImpl& cache,
+    Document& document,
+    AXID radio_id,
+    bool serialize_root = false) {
+  cache.CommitAXUpdates(document, /*force=*/true);
+  if (serialize_root) {
+    cache.AddDirtyObjectToSerializationQueue(cache.Root());
+  }
+  std::vector<ui::AXTreeUpdate> updates;
+  if (cache.HasObjectsPendingSerialization()) {
+    std::vector<ui::AXEvent> events;
+    bool had_end_of_test_event = false;
+    bool had_load_complete_messages = false;
+    ScopedFreezeAXCache freeze(cache);
+    cache.GetUpdatesAndEventsForSerialization(
+        updates, events, had_end_of_test_event, had_load_complete_messages);
+  }
+  cache.ClearObjectsPendingSerializationForTesting();
+  cache.ResetLifecycleForTesting();
+
+  std::optional<size_t> radio_group_size;
+  for (const ui::AXTreeUpdate& update : updates) {
+    for (const ui::AXNodeData& node : update.nodes) {
+      if (node.id == radio_id) {
+        radio_group_size = node.GetIntListAttribute(
+                                   ax::mojom::IntListAttribute::kRadioGroupIds)
+                               .size();
+      }
+    }
+  }
+  return radio_group_size;
+}
+
+// When an ARIA radiogroup's membership changes, every radio in the group must
+// be re-serialized, since each one's radioGroupIds lists all of its peers.
+// Each test below serializes a baseline, changes the membership without
+// touching r1, and checks that r1 is re-serialized with its new group size.
+// The baseline result is not checked, since r1 may already have been
+// serialized before the test gets a chance to.
+TEST_F(AccessibilityTest, AriaRadioPeersSerializedOnInsertion) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="group" role="radiogroup">
+        <div role="radio" id="r1"></div>
+        <div role="radio" id="r2"></div>
+      </div>
+  )HTML");
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  cache.SetAXMode(ui::kAXModeComplete);
+  AXID r1_id = GetAXObjectByElementId("r1")->AXObjectID();
+  SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id,
+                                /*serialize_root=*/true);
+
+  Element* r3 = GetDocument().CreateRawElement(html_names::kDivTag);
+  r3->setAttribute(html_names::kRoleAttr, AtomicString("radio"));
+  GetElementById("group")->AppendChild(r3);
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_EQ(3u, SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id));
+}
+
+TEST_F(AccessibilityTest, AriaRadioPeersSerializedOnRemoval) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="group" role="radiogroup">
+        <div role="radio" id="r1"></div>
+        <div id="wrapper">
+          <div role="radio" id="r2"></div>
+        </div>
+        <div role="radio" id="r3"></div>
+      </div>
+  )HTML");
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  cache.SetAXMode(ui::kAXModeComplete);
+  AXID r1_id = GetAXObjectByElementId("r1")->AXObjectID();
+  SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id,
+                                /*serialize_root=*/true);
+
+  GetElementById("r3")->remove();
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(2u, SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id));
+
+  // Removing an ancestor of a radio, rather than the radio itself.
+  GetElementById("wrapper")->remove();
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(1u, SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id));
+}
+
+TEST_F(AccessibilityTest, AriaRadioPeersSerializedWhenRadioBecomesIgnored) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="group" role="radiogroup">
+        <div role="radio" id="r1"></div>
+        <div role="radio" id="r2"></div>
+      </div>
+  )HTML");
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  cache.SetAXMode(ui::kAXModeComplete);
+  AXID r1_id = GetAXObjectByElementId("r1")->AXObjectID();
+  SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id,
+                                /*serialize_root=*/true);
+
+  GetElementById("r2")->setAttribute(html_names::kAriaHiddenAttr,
+                                     AtomicString("true"));
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_EQ(1u, SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id));
+}
+
+TEST_F(AccessibilityTest, AriaRadioPeersSerializedOnAriaOwns) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="group" role="radiogroup">
+        <div role="radio" id="r1"></div>
+      </div>
+      <div role="radio" id="r2"></div>
+  )HTML");
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  cache.SetAXMode(ui::kAXModeComplete);
+  AXID r1_id = GetAXObjectByElementId("r1")->AXObjectID();
+  SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id,
+                                /*serialize_root=*/true);
+
+  GetElementById("group")->setAttribute(html_names::kAriaOwnsAttr,
+                                        AtomicString("r2"));
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_EQ(2u, SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id));
+}
+
+TEST_F(AccessibilityTest,
+       AriaRadioPeersSerializedOnNestedRadiogroupRoleChange) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="outer" role="radiogroup">
+        <div role="radio" id="r1"></div>
+        <div id="wrapper">
+          <div role="radio" id="r2"></div>
+        </div>
+      </div>
+  )HTML");
+  AXObjectCacheImpl& cache = GetAXObjectCache();
+  cache.SetAXMode(ui::kAXModeComplete);
+  AXID r1_id = GetAXObjectByElementId("r1")->AXObjectID();
+  SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id,
+                                /*serialize_root=*/true);
+
+  // r2 moves into its own nested group, leaving r1 alone in the outer group.
+  GetElementById("wrapper")->setAttribute(html_names::kRoleAttr,
+                                          AtomicString("radiogroup"));
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_EQ(1u, SerializeAndGetRadioGroupSize(cache, GetDocument(), r1_id));
 }
 
 }  // namespace blink

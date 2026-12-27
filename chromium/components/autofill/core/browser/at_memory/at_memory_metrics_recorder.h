@@ -57,8 +57,34 @@ enum class AtMemoryQueryCompletedStatus {
   kMaxValue = kInternalError
 };
 
-// Encapsulates the state and logging logic for the @memory search funnel.
-// This class tracks the progression of a user's interaction with the @memory
+// LINT.IfChange(AutofillAtMemoryUiSessionOutcome)
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+//
+// Key terminal outcome events for an AtMemory UI session.
+enum class AtMemoryUiSessionOutcome {
+  // The popup was dismissed before any search query was submitted.
+  kDismissedBeforeQuery = 0,
+  // A query was submitted, but the popup was dismissed before receiving any
+  // query response.
+  kDismissedBeforeResults = 1,
+  // A query completed, but the query returned empty results when the popup
+  // was dismissed.
+  kDismissedEmptyResults = 2,
+  // The last query response returned suggestions, but the popup was dismissed
+  // without accepting a suggestion.
+  kDismissedResultsBeforeAcceptance = 3,
+  // A suggestion was accepted, but not filled (e.g. authentication failed or
+  // was cancelled).
+  kSuggestionAcceptedNotFilled = 4,
+  // A suggestion was accepted and successfully filled.
+  kSuggestionFilled = 5,
+  kMaxValue = kSuggestionFilled,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/autofill/enums.xml:AutofillAtMemoryUiSessionOutcome)
+
+// Encapsulates the state and logging logic for the AtMemory search funnel.
+// This class tracks the progression of a user's interaction with the AtMemory
 // suggestions, from the initial display to the submission of a query.
 class AtMemoryMetricsRecorder {
  public:
@@ -83,8 +109,7 @@ class AtMemoryMetricsRecorder {
   // typically result in the popup being hidden and a new session starting.
   void OnPopupShown(
       AutofillSuggestionTriggerSource trigger_source,
-      base::optional_ref<const AutofillSuggestionDelegate::SuggestionMetadata>
-          parent_suggestion_metadata);
+      const AutofillSuggestionDelegate::SuggestionUiMetadata& metadata);
 
   // Records that a search query was submitted during this session.
   void OnQuerySubmitted(std::u16string_view query);
@@ -133,8 +158,8 @@ class AtMemoryMetricsRecorder {
   // Emits the record in `ukm_search_query_builder_` if it exists.
   void MaybeFlushSearchQueryUkm();
 
-  // Emits the `SuggestionAccepted` metric if `suggestion_accepted_` is not
-  // `std::nullopt`.
+  // Emits the `SuggestionAccepted` metric if non-empty query results were
+  // received for the query.
   void MaybeLogSuggestionAccepted();
 
   // The unique identifier of the session. A session begins when the popup is
@@ -160,6 +185,9 @@ class AtMemoryMetricsRecorder {
   // Counts the number of queries submitted during this session.
   size_t query_count_ = 0;
 
+  // Counts the number of query responses received during this session.
+  size_t query_response_count_ = 0;
+
   // Whether any suggestion has been accepted during the lifetime of `this`.
   bool suggestion_accepted_in_session_ = false;
 
@@ -178,9 +206,8 @@ class AtMemoryMetricsRecorder {
     // Whether a non-empty query response has been received.
     bool suggestions_received = false;
 
-    std::optional<MemoryDataType> accepted_data_type;
-
-    std::optional<MemorySourcesBitmask> accepted_sources_bitmask;
+    // Whether a suggestion was accepted in response to the last user query.
+    bool suggestion_accepted = false;
   } suggestion_acceptance_;
 
   // Information about the asynchronous fetch/unmask process of PII.

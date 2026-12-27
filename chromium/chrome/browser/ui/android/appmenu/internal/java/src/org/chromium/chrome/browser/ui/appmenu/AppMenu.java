@@ -25,10 +25,12 @@ import android.view.View.OnKeyListener;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageButton;
 import android.widget.ListAdapter;
 import android.widget.ListView;
 import android.widget.PopupWindow;
+import android.widget.RadioGroup;
 
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.content.res.AppCompatResources;
@@ -52,12 +54,10 @@ import org.chromium.components.browser_ui.widget.highlight.ViewHighlighter;
 import org.chromium.components.browser_ui.widget.highlight.ViewHighlighter.HighlightParams;
 import org.chromium.components.browser_ui.widget.highlight.ViewHighlighter.HighlightShape;
 import org.chromium.ui.UiUtils;
-import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.hierarchicalmenu.FlyoutController;
 import org.chromium.ui.hierarchicalmenu.FlyoutController.FlyoutHandler;
 import org.chromium.ui.hierarchicalmenu.HierarchicalMenuController;
 import org.chromium.ui.interpolators.Interpolators;
-import org.chromium.ui.util.AttrUtils;
 import org.chromium.ui.widget.AnchoredPopupWindow;
 import org.chromium.ui.widget.FlyoutPopupSpecCalculator;
 import org.chromium.ui.widget.RectProvider;
@@ -253,6 +253,22 @@ class AppMenu implements OnKeyListener {
 
             return null;
         }
+
+        /**
+         * Sets focusability on the popup window.
+         *
+         * @param focusable Whether the popup should be focusable.
+         */
+        public void setFocusable(boolean focusable) {
+            if (mMainPopup != null) {
+                mMainPopup.setFocusable(focusable);
+                if (mMainPopup.isShowing()) {
+                    mMainPopup.update();
+                }
+            } else if (mFlyoutPopup != null) {
+                mFlyoutPopup.setFocusable(focusable);
+            }
+        }
     }
 
     private static final float LAST_ITEM_SHOW_FRACTION = 0.5f;
@@ -267,7 +283,7 @@ class AppMenu implements OnKeyListener {
     private final int[] mTempLocation;
     private final AppMenuVisibilityDelegate mVisibilityDelegate;
     private final boolean mDisableVerticalScrollbar;
-    private final boolean mPositionBelowAnchor;
+    private boolean mPositionBelowAnchor;
 
     private @Nullable Context mContext;
     private @Nullable ListView mListView;
@@ -417,6 +433,13 @@ class AppMenu implements OnKeyListener {
         mIsByPermanentButton = isByPermanentButton;
 
         View contentView = createAppMenuContentView(context, addTopPaddingBeforeFirstRow);
+        mListView = contentView.findViewById(R.id.app_menu_list);
+
+        if (mDisableVerticalScrollbar) {
+            // TODO(crbug.com/465107697) Move code to xml file once the feature is launched.
+            // Cleanup AppMenuDelegate too.
+            mListView.setVerticalScrollBarEnabled(false);
+        }
 
         if (SysUtils.isLowEndDevice()) {
             var sharedDrawable = AppCompatResources.getDrawable(context, R.drawable.popup_bg_8dp);
@@ -431,12 +454,18 @@ class AppMenu implements OnKeyListener {
         Rect bgPadding = new Rect();
         contentView.getBackground().getPadding(bgPadding);
 
-        int menuWidth;
-        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(context)) {
-            menuWidth = AttrUtils.getDimensionPixelSize(context, R.attr.appMenuWidth);
-        } else {
-            menuWidth = context.getResources().getDimensionPixelSize(R.dimen.menu_width);
-        }
+        int itemWidth =
+                mAdapter == null
+                        ? 0
+                        : UiUtils.computeListAdapterContentDimensions(mAdapter, mListView)[0];
+        int contentWidth = itemWidth + bgPadding.left + bgPadding.right;
+        int minWidth = context.getResources().getDimensionPixelSize(R.dimen.menu_width_min);
+        int menuMaxWidth = context.getResources().getDimensionPixelSize(R.dimen.menu_width_max);
+        int margin = context.getResources().getDimensionPixelSize(R.dimen.menu_horizontal_margin);
+        int menuWidth =
+                UiUtils.computeMenuWidth(
+                        contentWidth, minWidth, menuMaxWidth, margin, visibleDisplayFrame.width());
+
         int popupWidth = menuWidth + bgPadding.left + bgPadding.right;
 
         popup.setWidth(popupWidth);
@@ -459,13 +488,6 @@ class AppMenu implements OnKeyListener {
         }
         padding.top += innerContainer.getPaddingTop();
         padding.bottom += innerContainer.getPaddingBottom();
-
-        mListView = contentView.findViewById(R.id.app_menu_list);
-        if (mDisableVerticalScrollbar) {
-            // TODO(crbug.com/465107697) Move code to xml file once the feature is launched.
-            // Cleanup AppMenuDelegate too.
-            mListView.setVerticalScrollBarEnabled(false);
-        }
 
         int footerHeight = attachFooter(footer, (ViewGroup) contentView, menuWidth);
         int headerHeight = attachHeader(header, menuWidth);
@@ -505,6 +527,8 @@ class AppMenu implements OnKeyListener {
                         Math.abs(mTempLocation[1] - visibleDisplayFrame.top),
                         Math.abs(mTempLocation[1] - visibleDisplayFrame.bottom));
 
+        mPositionBelowAnchor = DeviceInfo.isDesktop();
+
         mMenuSpec =
                 new MenuSpec(
                         visibleDisplayFrame,
@@ -513,6 +537,19 @@ class AppMenu implements OnKeyListener {
                         headerHeight,
                         anchorView,
                         anchorViewOffset);
+
+        if (mPositionBelowAnchor) {
+            int spaceBelow =
+                    visibleDisplayFrame.height()
+                            - anchorViewOffset
+                            - anchorView.getHeight()
+                            - footerHeight
+                            - headerHeight
+                            - padding.bottom;
+            if (spaceBelow <= 0) {
+                mPositionBelowAnchor = false;
+            }
+        }
 
         int popupHeight = calculateMenuHeight();
         popup.setHeight(popupHeight);
@@ -643,10 +680,12 @@ class AppMenu implements OnKeyListener {
         listView.setAdapter(adapter);
         listView.setItemsCanFocus(true);
         listView.setOnScrollChangeListener(scrollListener);
+        setRadioGroupAccessibilityDelegate(listView, adapter.getCount());
 
         final int lateralPadding = contentView.getPaddingLeft() + contentView.getPaddingRight();
         int maxWidth =
-                mContext.getResources().getDimensionPixelSize(R.dimen.menu_width) + lateralPadding;
+                mContext.getResources().getDimensionPixelSize(R.dimen.menu_width_max)
+                        + lateralPadding;
         int menuWidth =
                 UiUtils.computeListAdapterContentDimensions(adapter, listView)[0] + lateralPadding;
 
@@ -1098,6 +1137,25 @@ class AppMenu implements OnKeyListener {
             // http://crbug.com/41379062 & https://crbug.com/40706027.
             return;
         }
+    }
+
+    private void setRadioGroupAccessibilityDelegate(ListView listView, int itemCount) {
+        listView.setAccessibilityDelegate(
+                new View.AccessibilityDelegate() {
+                    @Override
+                    public void onInitializeAccessibilityNodeInfo(
+                            View host, AccessibilityNodeInfo info) {
+                        super.onInitializeAccessibilityNodeInfo(host, info);
+                        info.setClassName(RadioGroup.class.getName());
+                        info.setCollectionInfo(
+                                AccessibilityNodeInfo.CollectionInfo.obtain(
+                                        /* rowCount= */ itemCount,
+                                        /* columnCount= */ 1,
+                                        /* hierarchical= */ false,
+                                        AccessibilityNodeInfo.CollectionInfo
+                                                .SELECTION_MODE_SINGLE));
+                    }
+                });
     }
 
     /** Vivaldi */

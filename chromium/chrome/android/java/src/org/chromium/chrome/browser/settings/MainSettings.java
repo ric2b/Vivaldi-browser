@@ -16,19 +16,15 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Parcelable;
 import android.provider.Settings;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
-import android.text.style.SuperscriptSpan;
 import android.view.View;
 
-import androidx.annotation.VisibleForTesting;
 import androidx.lifecycle.Lifecycle;
 import androidx.preference.Preference;
 import androidx.recyclerview.widget.RecyclerView.LayoutManager;
 
+import org.chromium.base.CallbackController;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.DeviceInfo;
-import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplierImpl;
@@ -56,7 +52,6 @@ import org.chromium.chrome.browser.password_manager.PasswordManagerHelper;
 import org.chromium.chrome.browser.password_manager.PasswordManagerLauncher;
 import org.chromium.chrome.browser.password_manager.settings.PasswordsPreference;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.safety_hub.SafetyHubMetricUtils;
@@ -70,7 +65,6 @@ import org.chromium.chrome.browser.sync.SyncServiceFactory;
 import org.chromium.chrome.browser.sync.settings.ManageSyncSettings;
 import org.chromium.chrome.browser.sync.settings.SignInPreference;
 import org.chromium.chrome.browser.toolbar.settings.AddressBarPreference;
-import org.chromium.chrome.browser.toolbar.settings.AddressBarSettingsFragment;
 import org.chromium.chrome.browser.tracing.settings.DeveloperSettings;
 import org.chromium.chrome.browser.ui.default_browser_promo.DefaultBrowserPromoUtils;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
@@ -83,7 +77,6 @@ import org.chromium.components.browser_ui.settings.ManagedPreferenceDelegate;
 import org.chromium.components.browser_ui.settings.SettingsCustomTabLauncher;
 import org.chromium.components.browser_ui.settings.SettingsUtils;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
-import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.AccountManagerFacade;
@@ -97,8 +90,6 @@ import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.modaldialog.ModalDialogManager;
-import org.chromium.ui.text.SpanApplier;
-import org.chromium.ui.text.SpanApplier.SpanInfo;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -137,7 +128,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
                 SharedPreferences.OnSharedPreferenceChangeListener,
                 SyncService.SyncStateChangedListener,
                 SigninManager.SignInStateObserver,
+                HomepageManager.HomepageStateListener,
                 SettingsCustomTabLauncher.SettingsCustomTabLauncherClient {
+    private final CallbackController mCallbackController = new CallbackController();
     public static final String PREF_SETTINGS_PROMO_CARD = "settings_promo_card";
     public static final String PREF_ACCOUNT_AND_GOOGLE_SERVICES_SECTION =
             "account_and_google_services_section";
@@ -162,8 +155,6 @@ public class MainSettings extends ChromeBaseSettingsFragment
     public static final String PREF_APPEARANCE = "appearance";
     public static final String PREF_DEFAULT_BROWSER = "default_browser";
     public static final String PREF_GLIC = "glic";
-
-    @VisibleForTesting static final int NEW_LABEL_MAX_VIEW_COUNT = 6;
 
     // Tag for Fragment backstack entry loading the search results into the display fragment.
     // Popping the entry means we are transitioning from result -> search state.
@@ -228,6 +219,11 @@ public class MainSettings extends ChromeBaseSettingsFragment
         mActivityResultTracker = activityResultTracker;
         mBottomSheetControllerSupplier = bottomSheetControllerSupplier;
         mSnackbarManagerSupplier = snackbarManagerSupplier;
+    }
+
+    public MonotonicObservableSupplier<ModalDialogManager>
+            getModalDialogManagerSupplierForTesting() {
+        return mModalDialogManagerSupplier;
     }
 
     @Override
@@ -309,6 +305,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
     public void onDestroy() {
         super.onDestroy();
         setMultiColumnSettings(null, null);
+        mCallbackController.destroy();
         SigninManager signinManager = IdentityServicesProvider.get().getSigninManager(getProfile());
         assumeNonNull(signinManager);
         if (signinManager.isSigninSupported(/* requireUpdatedPlayServices= */ false)) {
@@ -345,6 +342,12 @@ public class MainSettings extends ChromeBaseSettingsFragment
         if (syncService != null) {
             syncService.addSyncStateChangedListener(this);
         }
+
+        // The homepage can be enabled or disabled from the homepage subpage, which stays visible
+        // alongside this fragment in multi-column mode, so listen for changes instead of relying
+        // on onStart() being called again.
+        HomepageManager.getInstance().addListener(this);
+
         if (mShouldShowSnackbar) {
             mShouldShowSnackbar = false;
             PostTask.postTask(TaskTraits.UI_DEFAULT, this::showSignoutSnackbar);
@@ -359,6 +362,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
     @Override
     public void onStop() {
         super.onStop();
+
+        HomepageManager.getInstance().removeListener(this);
+
         SyncService syncService = SyncServiceFactory.getForProfile(getProfile());
         if (syncService != null) {
             syncService.removeSyncStateChangedListener(this);
@@ -438,30 +444,32 @@ public class MainSettings extends ChromeBaseSettingsFragment
             // TODO(crbug.com/495349057): update this to use the new sign-in coordinator API with
             // suppliers.
             SupplierUtils.waitForAll(
-                    () -> {
-                        OneshotSupplierImpl<Profile> profileSupplier = new OneshotSupplierImpl<>();
-                        profileSupplier.set(getProfile());
-                        mSigninCoordinator =
-                                SigninAndHistorySyncActivityLauncherImpl.get()
-                                        .createBottomSheetSigninCoordinatorAndObserveAddAccountResult(
-                                                SupplierUtils.asNonNull(mWindowAndroidSupplier)
-                                                        .get(),
-                                                getActivity(),
-                                                mActivityResultTracker,
-                                                signInPreference,
-                                                DeviceLockActivityLauncherImpl.get(),
-                                                profileSupplier,
-                                                SupplierUtils.asNonNull(
-                                                        mBottomSheetControllerSupplier),
-                                                mModalDialogManagerSupplier.asNonNull().get(),
-                                                SupplierUtils.asNonNull(mSnackbarManagerSupplier)
-                                                        .get(),
-                                                SigninAccessPoint.SETTINGS);
-                        signinCoordinatorSupplier.set(mSigninCoordinator);
-                    },
-                    mWindowAndroidSupplier,
-                    mModalDialogManagerSupplier,
-                    mSnackbarManagerSupplier);
+                    mCallbackController.makeCancelable(
+                            () -> {
+                                OneshotSupplierImpl<Profile> profileSupplier =
+                                        new OneshotSupplierImpl<>();
+                                profileSupplier.set(getProfile());
+                                var l = SigninAndHistorySyncActivityLauncherImpl.get();
+                                mSigninCoordinator =
+                                        l
+                                                .createBottomSheetSigninCoordinatorAndObserveAddAccountResult(
+                                                        SupplierUtils.asNonNull(
+                                                                        mWindowAndroidSupplier)
+                                                                .get(),
+                                                        getActivity(),
+                                                        mActivityResultTracker,
+                                                        signInPreference,
+                                                        DeviceLockActivityLauncherImpl.get(),
+                                                        profileSupplier,
+                                                        SupplierUtils.asNonNull(
+                                                                mBottomSheetControllerSupplier),
+                                                        SupplierUtils.asNonNull(
+                                                                mModalDialogManagerSupplier),
+                                                        mSnackbarManagerSupplier,
+                                                        SigninAccessPoint.SETTINGS);
+                                signinCoordinatorSupplier.set(mSigninCoordinator);
+                            }),
+                    mWindowAndroidSupplier);
         }
         signInPreference.initialize(
                 getProfile(), profileDataCache, accountManagerFacade, signinCoordinatorSupplier);
@@ -497,6 +505,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
         // The Notifications preference should lead to the Android Settings notifications page.
         Intent intent = new Intent();
         if (shouldShowNotificationPref(getContext(), intent)) {
+            addNotificationIntentFlags(intent, SettingsHostUtil.isShownInTab(this));
             Preference notifications = findPreference(PREF_NOTIFICATIONS);
             notifications.setOnPreferenceClickListener(
                     preference -> {
@@ -659,12 +668,25 @@ public class MainSettings extends ChromeBaseSettingsFragment
         return !DeviceInfo.isAutomotive();
     }
 
+    /**
+     * Fills in {@code intent} to open the Android notification settings for Chrome, and returns
+     * whether that screen can be resolved. Callers that launch the intent must also call {@link
+     * #addNotificationIntentFlags}.
+     */
     private static boolean shouldShowNotificationPref(Context context, Intent intent) {
         intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
         intent.putExtra(
                 Settings.EXTRA_APP_PACKAGE, ContextUtils.getApplicationContext().getPackageName());
         PackageManager pm = context.getPackageManager();
         return intent.resolveActivity(pm) != null;
+    }
+
+    /** Adds the launch flags needed to open the Android notification settings from settings. */
+    private static void addNotificationIntentFlags(Intent intent, boolean shownInTab) {
+        if (shownInTab) {
+            // Settings shown in a tab opens the notification UI in a new window.
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
     }
 
     /**
@@ -709,21 +731,26 @@ public class MainSettings extends ChromeBaseSettingsFragment
         assert (multiColumnSettings == null) == (selectionDecoration == null);
         var view = getListView();
 
-        if (mMultiColumnSettings != null) {
-            mMultiColumnSettings.removeObserver(this);
-        }
-        if (mSelectionDecoration != null && view != null) {
-            view.removeItemDecoration(mSelectionDecoration);
+        // Only update the observer list if there was a change.
+        if (mMultiColumnSettings != multiColumnSettings) {
+            if (mMultiColumnSettings != null) {
+                mMultiColumnSettings.removeObserver(this);
+            }
+            mMultiColumnSettings = multiColumnSettings;
+            if (mMultiColumnSettings != null) {
+                mMultiColumnSettings.addObserver(this);
+            }
         }
 
-        mMultiColumnSettings = multiColumnSettings;
-        mSelectionDecoration = selectionDecoration;
-
-        if (mMultiColumnSettings != null) {
-            mMultiColumnSettings.addObserver(this);
-        }
-        if (mSelectionDecoration != null && view != null) {
-            view.addItemDecoration(mSelectionDecoration);
+        // Only update item decorations if there was a change.
+        if (mSelectionDecoration != selectionDecoration) {
+            if (mSelectionDecoration != null && view != null) {
+                view.removeItemDecoration(mSelectionDecoration);
+            }
+            mSelectionDecoration = selectionDecoration;
+            if (mSelectionDecoration != null && view != null) {
+                view.addItemDecoration(mSelectionDecoration);
+            }
         }
 
         // Reflect the title update immediately.
@@ -772,12 +799,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
         if (!ChromeApplicationImpl.isVivaldi()) {
         addPreferenceIfAbsent(PREF_TABS);
 
-        if (!HomepageManager.shouldShowHomepageSettings()) {
-            removePreferenceIfPresent(PREF_HOMEPAGE);
-        } else {
-            Preference homepagePref = addPreferenceIfAbsent(PREF_HOMEPAGE);
-            setOnOffSummary(homepagePref, HomepageManager.getInstance().isHomepageEnabled());
-        }
+        updateHomepagePreference();
         } // End Vivaldi
 
         if (!ChromeApplicationImpl.isVivaldi() &&
@@ -787,7 +809,8 @@ public class MainSettings extends ChromeBaseSettingsFragment
             removePreferenceIfPresent(PREF_DEVELOPER);
         }
 
-        if (shouldShowDefaultBrowserSetting()) {
+        // Vivaldi: we have our own set_as_default_browser entry.
+        if (!BuildConfig.IS_VIVALDI && shouldShowDefaultBrowserSetting()) {
             Preference pref = addPreferenceIfAbsent(PREF_DEFAULT_BROWSER);
             pref.setOnPreferenceClickListener((p) -> showDefaultBrowserSettings(getActivity()));
         } else {
@@ -921,12 +944,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
         autofillOptionsPreference.setOnPreferenceClickListener(
                 preference -> {
                     onPreferenceSelected(preference);
-                    SettingsNavigationFactory.createSettingsNavigation()
-                            .startSettings(
-                                    getContext(),
-                                    AutofillOptionsFragment.class,
-                                    AutofillOptionsFragment.createRequiredArgs(
-                                            AutofillOptionsReferrer.SETTINGS));
+                    openAutofillOptions(getContext());
                     return true; // Means event is consumed.
                 });
         if (findPreference(PREF_AUTOFILL_PAYMENTS) != null) // Vivaldi
@@ -959,6 +977,15 @@ public class MainSettings extends ChromeBaseSettingsFragment
                 });
     }
 
+    private static void openAutofillOptions(Context context) {
+        SettingsNavigationFactory.createSettingsNavigation(context)
+                .startSettings(
+                        context,
+                        AutofillOptionsFragment.class,
+                        AutofillOptionsFragment.createRequiredArgs(
+                                AutofillOptionsReferrer.SETTINGS));
+    }
+
     private void maybeStartPasswordsExportFlow() {
         // This is temporary code needed for migrating people to UPM. With UPM there is no
         // longer passwords setting page in Chrome, so we need to ask users to export their
@@ -981,6 +1008,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
      * From search results, open a preference that is not handled via {@code android:fragment}
      * specified in the xml resource, therefore needs manual processing.
      *
+     * @param shownInTab Whether settings is being shown in a browser tab.
      * @return Whether the flow should proceed and update the fragment state. For some preferences
      *     that open an external activity, the state should remain as is.
      */
@@ -989,14 +1017,18 @@ public class MainSettings extends ChromeBaseSettingsFragment
             Profile profile,
             String key,
             Bundle extras,
-            ModalDialogManager modalDialogManager) {
+            ModalDialogManager modalDialogManager,
+            boolean shownInTab) {
         if (key.equals(PREF_PASSWORDS)) {
             MainSettings.showPasswordSettings(context, profile, modalDialogManager);
             // Open an external activity. Keep the state as is.
             return false;
         } else if (key.equals(PREF_NOTIFICATIONS)) {
             Intent intent = new Intent();
-            if (shouldShowNotificationPref(context, intent)) context.startActivity(intent);
+            if (shouldShowNotificationPref(context, intent)) {
+                addNotificationIntentFlags(intent, shownInTab);
+                context.startActivity(intent);
+            }
             return false;
         } else if (key.equals(PREF_DEFAULT_BROWSER)) {
             Activity activity = ActivityUtil.getActivityFromContext(context);
@@ -1042,11 +1074,6 @@ public class MainSettings extends ChromeBaseSettingsFragment
                     AddressBarPreference.isToolbarConfiguredToShowOnTop()
                             ? R.string.address_bar_settings_top
                             : R.string.address_bar_settings_bottom);
-            updateNewPreferenceAndIncrementViewCount(
-                    addressBarPreference,
-                    AddressBarSettingsFragment.getTitle(getContext()),
-                    ChromePreferenceKeys.ADDRESS_BAR_SETTINGS_CLICKED,
-                    ChromePreferenceKeys.ADDRESS_BAR_SETTINGS_VIEW_COUNT);
             } // End Vivaldi
         } else {
             if (!ChromeApplicationImpl.isVivaldi())
@@ -1064,56 +1091,19 @@ public class MainSettings extends ChromeBaseSettingsFragment
     }
 
     private void updateAppearancePreference() {
-        if (!BuildConfig.IS_VIVALDI)
-        updateNewPreferenceAndIncrementViewCount(
-                findPreference(PREF_APPEARANCE),
-                AppearanceSettingsFragment.getTitle(getContext()),
-                ChromePreferenceKeys.APPEARANCE_SETTINGS_CLICKED,
-                ChromePreferenceKeys.APPEARANCE_SETTINGS_VIEW_COUNT);
+        if (!BuildConfig.IS_VIVALDI) {
+        Preference pref = findPreference(PREF_APPEARANCE);
+        pref.setTitle(AppearanceSettingsFragment.getTitle(getContext()));
+        } // End Vivaldi
     }
 
-    private void updateNewPreferenceAndIncrementViewCount(
-            Preference pref, String title, String clickedPrefKey, String viewCountPrefKey) {
-        final SharedPreferencesManager sharedPreferences = ChromeSharedPreferences.getInstance();
-
-        boolean clicked;
-        try {
-            clicked = sharedPreferences.readBoolean(clickedPrefKey, false);
-        } catch (ClassCastException e) {
-            // Clean up pref value mis-written as int.
-            sharedPreferences.writeBoolean(clickedPrefKey, true);
-            clicked = true;
+    private void updateHomepagePreference() {
+        if (!HomepageManager.shouldShowHomepageSettings()) {
+            removePreferenceIfPresent(PREF_HOMEPAGE);
+        } else {
+            Preference homepagePref = addPreferenceIfAbsent(PREF_HOMEPAGE);
+            setOnOffSummary(homepagePref, HomepageManager.getInstance().isHomepageEnabled());
         }
-
-        final int viewCount = sharedPreferences.readInt(viewCountPrefKey, 0);
-        final boolean showNewLabelForPref = !clicked && viewCount < NEW_LABEL_MAX_VIEW_COUNT;
-
-        if (!showNewLabelForPref) {
-            pref.setTitle(title);
-            pref.setOnPreferenceClickListener(null);
-            return;
-        }
-
-        sharedPreferences.incrementInt(viewCountPrefKey);
-
-        final Context context = getContext();
-        pref.setTitle(
-                SpanApplier.applySpans(
-                        context.getString(R.string.prefs_new_label, title),
-                        new SpanInfo(
-                                "<new>",
-                                "</new>",
-                                new SuperscriptSpan(),
-                                new RelativeSizeSpan(0.75f),
-                                new ForegroundColorSpan(
-                                        SemanticColorUtils.getDefaultTextColorAccent1(context)))));
-
-        pref.setOnPreferenceClickListener(
-                preference -> {
-                    onPreferenceSelected(preference);
-                    ChromeSharedPreferences.getInstance().writeBoolean(clickedPrefKey, true);
-                    return false;
-                });
     }
 
     private void setOnOffSummary(Preference pref, boolean isOn) {
@@ -1196,6 +1186,12 @@ public class MainSettings extends ChromeBaseSettingsFragment
         updateAutofillPreferences();
     }
 
+    /** HomepageManager.HomepageStateListener implementation. */
+    @Override
+    public void onHomepageStateUpdated() {
+        updateHomepagePreference();
+    }
+
     public ManagedPreferenceDelegate getManagedPreferenceDelegateForTest() {
         return mManagedPreferenceDelegate;
     }
@@ -1260,8 +1256,11 @@ public class MainSettings extends ChromeBaseSettingsFragment
                     if (!shouldShowSignInPref(profile) || !SignInPreference.isSignedIn(profile)) {
                         indexData.removeEntry(getUniqueId(PREF_SIGN_IN));
                     } else {
-                        indexData.addChildParentLink(
-                                ManageSyncSettings.class.getName(), getUniqueId(PREF_SIGN_IN));
+                        indexData.updateEntryForKey(
+                                getPrefFragmentName(),
+                                PREF_SIGN_IN,
+                                R.string.prefs_section_account_and_google_services,
+                                ManageSyncSettings.class.getName());
                     }
                     if (!shouldShowDeveloperSettings()) {
                         indexData.removeEntry(getUniqueId(PREF_DEVELOPER));
@@ -1285,6 +1284,27 @@ public class MainSettings extends ChromeBaseSettingsFragment
                         indexData.removeEntry(getUniqueId(PREF_AUTOFILL_OPTIONS));
                     } else {
                         indexData.removeEntry(getUniqueId(PREF_AUTOFILL_AND_PASSWORDS));
+
+                        String autofillOptionsEntryId = getUniqueId(PREF_AUTOFILL_OPTIONS);
+                        SettingsIndexData.Entry autofillOptionsEntry =
+                                indexData.getEntry(autofillOptionsEntryId);
+                        if (autofillOptionsEntry != null) {
+                            indexData.updateEntry(
+                                    autofillOptionsEntryId,
+                                    new SettingsIndexData.Entry.Builder(autofillOptionsEntry)
+                                            // TODO(crbug.com/440022435): Remove the
+                                            // PREF_AUTOFILL_OPTIONS title index update
+                                            // once Autofill AI is launched.
+                                            .setTitle(
+                                                    AutofillOptionsMediator.getFragmentTitle(
+                                                            context))
+                                            .setFragment(AutofillOptionsFragment.class.getName())
+                                            .setArguments(
+                                                    AutofillOptionsFragment.createRequiredArgs(
+                                                            AutofillOptionsReferrer
+                                                                    .SETTINGS_SEARCH))
+                                            .build());
+                        }
                     }
                 }
             };

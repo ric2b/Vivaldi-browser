@@ -1,0 +1,13 @@
+source_set("protonvpn") {
+  sources = [
+    "protonvpn_api.cc",
+    "protonvpn_api.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/profiles",
+    "//extensions/browser",
+    "//vivaldi/extensions/schema",
+    "//vivaldi/vivaldi_account",
+  ]
+}

@@ -97,7 +97,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ChildProcess.Launched.UtilityProcessHash"
-    enum="UtilityProcessNameHash" expires_after="2027-01-17">
+    enum="UtilityProcessNameHash" expires_after="2027-03-21">
   <owner>wfh@chromium.org</owner>
   <summary>
     Count of child utility process launches, bucketed by the hash of their
@@ -324,7 +324,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.Android.KillSpareRendererAvailability.{KillType}"
-    enum="SpareRendererAvailabilityWhenKilled" expires_after="2026-12-13">
+    enum="SpareRendererAvailabilityWhenKilled" expires_after="2027-02-14">
   <owner>gjc@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -384,7 +384,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.Android.RendererCrash" enum="Boolean"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>wnwen@chromium.org</owner>
   <summary>
     Counts renderer crashes including OOMs. Android only. Mirrors old stability
@@ -393,7 +393,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.Android.SystemExitReason{AndroidProcessExitReasons}"
-    enum="AndroidProcessExitReason" expires_after="2026-11-29">
+    enum="AndroidProcessExitReason" expires_after="2027-02-07">
   <owner>boliu@chromium.org</owner>
   <owner>ssid@chromium.org</owner>
   <owner>wnwen@chromium.org</owner>
@@ -527,7 +527,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.ChildFrameCrash.ShownAfterCrashingReason"
-    enum="ShownAfterCrashingReason" expires_after="2026-08-24">
+    enum="ShownAfterCrashingReason" expires_after="2027-08-24">
   <owner>alexmos@chromium.org</owner>
   <owner>boliu@chromium.org</owner>
   <owner>lukasza@chromium.org</owner>
@@ -549,7 +549,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.ChildFrameCrash.TabMarkedForReload.Visibility"
-    enum="FrameVisibility" expires_after="2026-11-01">
+    enum="FrameVisibility" expires_after="2027-11-01">
   <owner>alexmos@chromium.org</owner>
   <owner>boliu@chromium.org</owner>
   <summary>
@@ -567,6 +567,47 @@ chromium-metrics-reviews@google.com.
   <summary>
     Logged after detecting that a sad subframe is shown (logged at most once per
     crash).
+  </summary>
+</histogram>
+
+<histogram name="Stability.CommitLimitTerminatedTab.ReloadResult"
+    enum="CommitLimitTerminatedTabReloadResult" expires_after="2026-11-01">
+  <owner>aattar@google.com</owner>
+  <owner>chrome-stability-core@google.com</owner>
+  <summary>
+    Records the outcome of a user's attempt to reload a tab that was terminated
+    due to system commit limits
+    (CHROME_RESULT_CODE_TERMINATED_BY_OTHER_PROCESS_ON_COMMIT_FAILURE). Windows
+    only.
+
+    At most one sample is recorded per commit-limit termination.
+
+    The exact emission points for each bucket are:
+
+    - Success: A hidden tab was discarded after the termination and, once made
+    visible again, its reload navigation committed without an error page.
+
+    - Failed: Repeated OOM / Other Error: The renderer exited again (with a
+    commit-limit or other abnormal exit, respectively) while the recovery was
+    being tracked.
+
+    - Failed: Hidden Tab Not Discarded: The hidden tab was not discarded and
+    became visible again, which shows a sad tab.
+
+    Unrecorded cases (no sample recorded): Navigating to a different URL, hiding
+    the tab during tracking, or closing the tab (normal termination).
+  </summary>
+</histogram>
+
+<histogram name="Stability.CommitLimitTerminatedTab.Visibility"
+    enum="CommitLimitTerminatedTabVisibility" expires_after="2026-11-01">
+  <owner>aattar@google.com</owner>
+  <owner>chrome-stability-core@google.com</owner>
+  <summary>
+    Records the visibility of a tab when its renderer was terminated due to
+    system commit limits
+    (CHROME_RESULT_CODE_TERMINATED_BY_OTHER_PROCESS_ON_COMMIT_FAILURE). Logged
+    once at termination time. Windows only.
   </summary>
 </histogram>
 
@@ -740,7 +781,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.iOS.UTE.HasPossibleExplanation"
-    enum="BooleanHasPossibleExplanation" expires_after="2026-11-30">
+    enum="BooleanHasPossibleExplanation" expires_after="2027-02-07">
   <owner>michaeldo@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
   <summary>
@@ -756,7 +797,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.iOS.UTE.MobileSessionAppState" enum="IOSAppState"
-    expires_after="2026-09-26">
+    expires_after="2027-08-19">
   <owner>justincohen@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
   <summary>
@@ -840,7 +881,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.iOS.UTE.TimeBetweenUTEAndNextLaunch" units="ms"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>michaeldo@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
   <summary>
@@ -867,7 +908,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.Media.{ProcessType}.Launch" enum="Boolean"
-    expires_after="2026-12-09">
+    expires_after="2027-02-07">
   <owner>sangbaekpark@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -877,7 +918,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.Media.{ProcessType}.Launch.LaunchErrorCode"
-    enum="LaunchErrorCodes" expires_after="2026-12-09">
+    enum="LaunchErrorCodes" expires_after="2027-03-07">
   <owner>sangbaekpark@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -900,7 +941,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.MobileSessionShutdownType"
-    enum="MobileSessionShutdownType" expires_after="2026-12-20">
+    enum="MobileSessionShutdownType" expires_after="2027-02-21">
   <owner>michaeldo@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
   <summary>
@@ -923,7 +964,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.RendererAbnormalTermination2.HostedContentType"
-    enum="RendererHostedContentType" expires_after="2026-11-29">
+    enum="RendererHostedContentType" expires_after="2027-02-07">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -933,7 +974,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.RendererAbnormalTermination2.{HostedContentType}"
-    enum="TerminationStatus" expires_after="2026-11-29">
+    enum="TerminationStatus" expires_after="2027-02-07">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>

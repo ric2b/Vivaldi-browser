@@ -320,7 +320,7 @@ MaybeError Queue::SubmitImpl(Span<CommandBufferBase* const> commands) {
     // affect following usage of it.
     // TODO(dawn:1770): figure how if we need to track and restore the state of the immediate device
     // context.
-    TRACE_EVENT_BEGIN0(GetDevice()->GetPlatform(), Recording, "CommandBufferD3D11::Execute");
+    TRACE_EVENT_BEGIN(DAWN_TRACE_CATEGORY("recording"), "CommandBufferD3D11::Execute");
     {
         auto commandContext =
             GetScopedSwapStatePendingCommandContext(QueueBase::SubmitMode::Normal);
@@ -329,7 +329,7 @@ MaybeError Queue::SubmitImpl(Span<CommandBufferBase* const> commands) {
         }
     }
     DAWN_TRY(SubmitPendingCommandsImpl());
-    TRACE_EVENT_END0(GetDevice()->GetPlatform(), Recording, "CommandBufferD3D11::Execute");
+    TRACE_EVENT_END(DAWN_TRACE_CATEGORY("recording"));
 
     return {};
 }
@@ -426,7 +426,7 @@ MaybeError Queue::WriteBufferImpl(BufferBase* buffer,
     }
 
     auto commandContext = GetScopedPendingCommandContext(QueueBase::SubmitMode::Normal);
-    return ToBackend(buffer)->Write(&commandContext, bufferOffset, data.data(), data.size());
+    return ToBackend(buffer)->Write(&commandContext, bufferOffset, data);
 }
 
 MaybeError Queue::WriteTextureImpl(const TexelCopyTextureInfo& destination,
@@ -449,10 +449,9 @@ MaybeError Queue::WriteTextureImpl(const TexelCopyTextureInfo& destination,
 
     Texture* texture = ToBackend(destination.texture);
     DAWN_TRY(texture->SynchronizeTextureBeforeUse(&commandContext));
-    return texture->Write(
-        &commandContext, subresources, destination.origin, writeSizePixel,
-        DAWN_UNSAFE_TODO(reinterpret_cast<const uint8_t*>(data.data()) + dataLayout.offset),
-        dataLayout.bytesPerRow, dataLayout.rowsPerImage);
+    return texture->Write(&commandContext, subresources, destination.origin, writeSizePixel,
+                          data.subspan(static_cast<size_t>(dataLayout.offset)),
+                          dataLayout.bytesPerRow, dataLayout.rowsPerImage);
 }
 
 bool Queue::HasPendingCommands() const {
@@ -485,11 +484,10 @@ MaybeError MonitoredFenceQueue::NextSerial() {
 
     DAWN_TRY(commandContext.FlushBuffersForSyncingWithCPU());
 
-    const uint64_t submitSerial = uint64_t(GetPendingCommandSerial());
+    const uint64_t submitSerial = uint64_t{GetPendingCommandSerial()};
 
     {
-        TRACE_EVENT1(GetDevice()->GetPlatform(), General, "D3D11Device::SignalFence", "serial",
-                     submitSerial);
+        TRACE_EVENT(DAWN_TRACE_CATEGORY(), "D3D11Device::SignalFence", "serial", submitSerial);
         DAWN_TRY(CheckHRESULT(commandContext.Signal(mFence.Get(), submitSerial),
                               "D3D11 command queue signal fence"));
     }
@@ -508,7 +506,7 @@ ResultOrError<ExecutionSerial> MonitoredFenceQueue::CheckCompletedSerialsImpl() 
         DAWN_TRY(CheckHRESULT(d3d11Device->GetDeviceRemovedReason(),
                               "ID3D11Device::GetDeviceRemovedReason"));
         // Otherwise, return a generic device lost error.
-        return DAWN_DEVICE_LOST_ERROR("Device lost");
+        return DAWN_BACKEND_DEVICE_LOST_ERROR("Device lost");
     }
 
     DAWN_TRY(RecycleSystemEventReceivers(completedSerial));
@@ -535,9 +533,9 @@ MaybeError SystemEventQueue::NextSerial() {
     if (commandContext->AcquireNeedsFence()) {
         DAWN_ASSERT(mFence);
 
-        TRACE_EVENT1(GetDevice()->GetPlatform(), General, "D3D11Device::SignalFence", "serial",
-                     uint64_t(submitSerial));
-        DAWN_TRY(CheckHRESULT(commandContext.Signal(mFence.Get(), uint64_t(submitSerial)),
+        TRACE_EVENT(DAWN_TRACE_CATEGORY(), "D3D11Device::SignalFence", "serial",
+                    uint64_t{submitSerial});
+        DAWN_TRY(CheckHRESULT(commandContext.Signal(mFence.Get(), uint64_t{submitSerial}),
                               "D3D11 command queue signal fence"));
     }
 
@@ -570,9 +568,9 @@ ResultOrError<ExecutionSerial> SystemEventQueue::CheckCompletedSerialsImpl() {
             std::for_each_n(pendingEvents->rbegin(), numberOfHandles, [&handles](const auto& e) {
                 handles.push_back(e.receiver.GetPrimitive().Get());
             });
-            DWORD result =
-                WaitForMultipleObjects(handles.size(), handles.data(), /*bWaitAll=*/false,
-                                       /*dwMilliseconds=*/0);
+            DWORD result = WaitForMultipleObjects(static_cast<DWORD>(handles.size()),
+                                                  handles.data(), /*bWaitAll=*/false,
+                                                  /*dwMilliseconds=*/0);
             DAWN_INTERNAL_ERROR_IF(result == WAIT_FAILED, "WaitForMultipleObjects() failed");
 
             DAWN_INTERNAL_ERROR_IF(
@@ -628,7 +626,7 @@ ResultOrError<ExecutionSerial> SystemEventQueue::WaitForQueueSerialImpl(Executio
     if (serial > GetLastSubmittedCommandSerial()) {
         return DAWN_FORMAT_INTERNAL_ERROR(
             "Wait a serial (%llu) which is greater than last submitted command serial (%llu).",
-            uint64_t(serial), uint64_t(GetLastSubmittedCommandSerial()));
+            uint64_t{serial}, uint64_t(GetLastSubmittedCommandSerial()));
     }
 
     return mPendingEvents.Use([=, &completedEventsList = mCompletedEvents](
@@ -698,9 +696,9 @@ MaybeError DelayFlushQueue::NextSerial() {
     if (commandContext->AcquireNeedsFence()) {
         DAWN_ASSERT(mFence);
 
-        TRACE_EVENT1(GetDevice()->GetPlatform(), General, "D3D11Device::SignalFence", "serial",
-                     uint64_t(submitSerial));
-        DAWN_TRY(CheckHRESULT(commandContext.Signal(mFence.Get(), uint64_t(submitSerial)),
+        TRACE_EVENT(DAWN_TRACE_CATEGORY(), "D3D11Device::SignalFence", "serial",
+                    uint64_t{submitSerial});
+        DAWN_TRY(CheckHRESULT(commandContext.Signal(mFence.Get(), uint64_t{submitSerial}),
                               "D3D11 command queue signal fence"));
     }
 
@@ -769,7 +767,7 @@ ResultOrError<ExecutionSerial> DelayFlushQueue::WaitForQueueSerialImpl(Execution
     if (waitSerial > GetLastSubmittedCommandSerial()) {
         return DAWN_FORMAT_INTERNAL_ERROR(
             "Wait a serial (%llu) which is greater than last submitted command serial (%llu).",
-            uint64_t(waitSerial), uint64_t(GetLastSubmittedCommandSerial()));
+            uint64_t{waitSerial}, uint64_t(GetLastSubmittedCommandSerial()));
     }
 
     // A coarse-grained D3D11 scope lock is unnecessary here. When D3D11 multithread protection is
@@ -785,8 +783,7 @@ ResultOrError<ExecutionSerial> DelayFlushQueue::WaitForQueueSerialImpl(Execution
         return waitSerial;
     }
 
-    if (uint64_t(timeout) == std::numeric_limits<uint64_t>::max() &&
-        waitSerial == GetLastSubmittedCommandSerial()) {
+    if (timeout >= kMaxDurationNanos && waitSerial == GetLastSubmittedCommandSerial()) {
         // If user submits then waits immediately, we can do a small optimization here,
         // Flush + enqueue SetEvent then wait on the event. This can avoid spinning wait below,
         // wasting less CPU cycles.
@@ -816,9 +813,10 @@ ResultOrError<ExecutionSerial> DelayFlushQueue::WaitForQueueSerialImpl(Execution
 
             if (!done) {
                 auto curTime = std::chrono::steady_clock::now();
-                auto elapsedNs =
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(curTime - startTime);
-                if (static_cast<uint64_t>(elapsedNs.count()) >= uint64_t(timeout)) {
+                auto elapsedNs = Nanoseconds(static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(curTime - startTime)
+                        .count()));
+                if (elapsedNs >= timeout) {
                     return kWaitSerialTimeout;
                 }
                 std::this_thread::yield();
@@ -834,8 +832,7 @@ ResultOrError<ExecutionSerial> DelayFlushQueue::WaitForQueueSerialImpl(Execution
 
 MaybeError DelayFlushQueue::BlockWaitForLastSubmittedSerial(
     const ScopedCommandRecordingContext* commandContext) {
-    TRACE_EVENT0(GetDevice()->GetPlatform(), General,
-                 "DelayFlushQueue::BlockWaitForLastSubmittedSerial");
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "DelayFlushQueue::BlockWaitForLastSubmittedSerial");
 
     SystemEventReceiver receiver;
     DAWN_TRY_ASSIGN(receiver, GetSystemEventReceiver());

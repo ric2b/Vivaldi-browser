@@ -4,7 +4,9 @@
 
 #import <UIKit/UIKit.h>
 
+#import "base/functional/callback_helpers.h"
 #import "base/run_loop.h"
+#import "base/test/test_future.h"
 #import "ios/chrome/browser/shared/ui/util/image/image_util.h"
 #import "ios/chrome/browser/snapshots/model/fake_snapshot_generator_delegate.h"
 #import "ios/chrome/browser/snapshots/model/legacy_snapshot_generator.h"
@@ -83,6 +85,12 @@ class LegacySnapshotGeneratorTest : public PlatformTest {
 
 // Tests the snapshot taken by UIKit-based API.
 TEST_F(LegacySnapshotGeneratorTest, GenerateUIViewSnapshot) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   UIImage* snapshot = [generator_ generateUIViewSnapshot];
 
   ASSERT_TRUE(snapshot);
@@ -114,6 +122,12 @@ TEST_F(LegacySnapshotGeneratorTest, GenerateWebViewSnapshot) {
 
 // Tests the snapshot on the new tab page.
 TEST_F(LegacySnapshotGeneratorTest, GenerateWebViewSnapshotWithNTP) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   // Enable the flag to take a snapshot with WebKit-based API.
   web_state_.SetCanTakeSnapshot(true);
   // UIKit-based API should be used for NTP.
@@ -172,6 +186,12 @@ class SnapshotGeneratorTest : public PlatformTest {
 
 // Tests the snapshot taken by UIKit-based API.
 TEST_F(SnapshotGeneratorTest, GenerateUIViewSnapshot) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   UIImage* snapshot = [generator_ generateUIViewSnapshot];
 
   ASSERT_TRUE(snapshot);
@@ -204,6 +224,12 @@ TEST_F(SnapshotGeneratorTest, GenerateWebViewSnapshot) {
 
 // Tests the snapshot on the new tab page.
 TEST_F(SnapshotGeneratorTest, GenerateWebViewSnapshotWithNTP) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   // Enable the flag to take a snapshot with WebKit-based API.
   web_state_.SetCanTakeSnapshot(true);
   // UIKit-based API should be used for NTP.
@@ -292,6 +318,12 @@ class LegacySnapshotGeneratorWithOverlaysTest : public PlatformTest {
 
 // Tests the snapshot taken by UIKit-based API. The page has an overlay.
 TEST_F(LegacySnapshotGeneratorWithOverlaysTest, GenerateUIViewSnapshot) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   UIWindow* window = GetAnyKeyWindow();
   [window addSubview:delegate_.overlay];
 
@@ -312,6 +344,12 @@ TEST_F(LegacySnapshotGeneratorWithOverlaysTest, GenerateUIViewSnapshot) {
 
 // Tests the snapshot taken by UIKit-based API. The page has an overlay.
 TEST_F(LegacySnapshotGeneratorWithOverlaysTest, GenerateWebViewSnapshot) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   UIWindow* window = GetAnyKeyWindow();
   [window addSubview:delegate_.overlay];
 
@@ -339,6 +377,73 @@ TEST_F(LegacySnapshotGeneratorWithOverlaysTest, GenerateWebViewSnapshot) {
   ASSERT_TRUE(snapshot);
   EXPECT_TRUE(CGSizeEqualToSize(snapshot.size, kWebStateViewSize));
   EXPECT_TRUE(IsDominantColorForImage(snapshot, [UIColor greenColor]));
+
+  [delegate_.overlay removeFromSuperview];
+}
+
+// Tests that generateSnapshotWithoutOverlays ignores overlays and generates
+// the snapshot from the web view.
+TEST_F(LegacySnapshotGeneratorWithOverlaysTest,
+       GenerateSnapshotWithoutOverlays) {
+  UIWindow* window = GetAnyKeyWindow();
+  [window addSubview:delegate_.overlay];
+
+  // Hack to forcefully render the overlay view.
+  [NSRunLoop.currentRunLoop
+      runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  [window layoutIfNeeded];
+
+  // Enable the flag to take a snapshot with WebKit-based API.
+  web_state_.SetCanTakeSnapshot(true);
+  web_state_.SetCurrentURL(GURL(kTestURL));
+
+  base::test::TestFuture<UIImage*> future;
+  [generator_
+      generateSnapshotWithoutOverlaysWithCompletion:base::CallbackToBlock(
+                                                        future.GetCallback())];
+
+  UIImage* snapshot = future.Get();
+
+  // The color should be blue because overlays (green) are ignored and the
+  // WebKit snapshot (blue) is used.
+  ASSERT_TRUE(snapshot);
+  EXPECT_TRUE(CGSizeEqualToSize(snapshot.size, kWebStateViewSize));
+  EXPECT_TRUE(IsDominantColorForImage(snapshot, [UIColor colorWithRed:0.0
+                                                                green:0.0
+                                                                 blue:1.0
+                                                                alpha:1.0]));
+
+  [delegate_.overlay removeFromSuperview];
+}
+
+// Tests that generateUIViewSnapshot ignores overlays and generates the snapshot
+// from the base view.
+TEST_F(LegacySnapshotGeneratorWithOverlaysTest,
+       GenerateUIViewSnapshotWithoutOverlays) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
+  UIWindow* window = GetAnyKeyWindow();
+  [window addSubview:delegate_.overlay];
+
+  // Hack to forcefully render the overlay view.
+  [NSRunLoop.currentRunLoop
+      runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  [window layoutIfNeeded];
+
+  UIImage* snapshot = [generator_ generateUIViewSnapshot];
+
+  // The color should be red because overlays (green) are ignored and the
+  // base view (red) is used.
+  ASSERT_TRUE(snapshot);
+  EXPECT_TRUE(CGSizeEqualToSize(snapshot.size, kWebStateViewSize));
+  EXPECT_TRUE(IsDominantColorForImage(snapshot, [UIColor colorWithRed:1.0
+                                                                green:0.0
+                                                                 blue:0.0
+                                                                alpha:1.0]));
 
   [delegate_.overlay removeFromSuperview];
 }
@@ -383,6 +488,12 @@ class SnapshotGeneratorWithOverlaysTest : public PlatformTest {
 
 // Tests the snapshot taken by UIKit-based API. The page has an overlay.
 TEST_F(SnapshotGeneratorWithOverlaysTest, GenerateUIViewSnapshot) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   UIWindow* window = GetAnyKeyWindow();
   [window addSubview:delegate_.overlay];
 
@@ -403,6 +514,12 @@ TEST_F(SnapshotGeneratorWithOverlaysTest, GenerateUIViewSnapshot) {
 
 // Tests the snapshot taken by UIKit-based API. The page has an overlay.
 TEST_F(SnapshotGeneratorWithOverlaysTest, GenerateWebViewSnapshot) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
   UIWindow* window = GetAnyKeyWindow();
   [window addSubview:delegate_.overlay];
 
@@ -430,6 +547,72 @@ TEST_F(SnapshotGeneratorWithOverlaysTest, GenerateWebViewSnapshot) {
   ASSERT_TRUE(snapshot);
   EXPECT_TRUE(CGSizeEqualToSize(snapshot.size, kWebStateViewSize));
   EXPECT_TRUE(IsDominantColorForImage(snapshot, [UIColor greenColor]));
+
+  [delegate_.overlay removeFromSuperview];
+}
+
+// Tests that generateSnapshot with includeOverlays:false ignores overlays and
+// generates the snapshot from the web view.
+TEST_F(SnapshotGeneratorWithOverlaysTest, GenerateSnapshotWithoutOverlays) {
+  UIWindow* window = GetAnyKeyWindow();
+  [window addSubview:delegate_.overlay];
+
+  // Hack to forcefully render the overlay view.
+  [NSRunLoop.currentRunLoop
+      runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  [window layoutIfNeeded];
+
+  // Enable the flag to take a snapshot with WebKit-based API.
+  web_state_.SetCanTakeSnapshot(true);
+  web_state_.SetCurrentURL(GURL(kTestURL));
+
+  base::test::TestFuture<UIImage*> future;
+  [generator_ generateSnapshotWithIncludeOverlays:NO
+                                       completion:base::CallbackToBlock(
+                                                      future.GetCallback())];
+
+  UIImage* snapshot = future.Get();
+
+  // The color should be blue because overlays (green) are ignored and the
+  // WebKit snapshot (blue) is used.
+  ASSERT_TRUE(snapshot);
+  EXPECT_TRUE(CGSizeEqualToSize(snapshot.size, kWebStateViewSize));
+  EXPECT_TRUE(IsDominantColorForImage(snapshot, [UIColor colorWithRed:0.0
+                                                                green:0.0
+                                                                 blue:1.0
+                                                                alpha:1.0]));
+
+  [delegate_.overlay removeFromSuperview];
+}
+
+// Tests that generateUIViewSnapshot ignores overlays and generates the snapshot
+// from the base view.
+TEST_F(SnapshotGeneratorWithOverlaysTest,
+       GenerateUIViewSnapshotWithoutOverlays) {
+#if !TARGET_IPHONE_SIMULATOR
+  // TODO(crbug.com/559198907): Fails on iOS 26 devices.
+  if (@available(iOS 26, *)) {
+    return;
+  }
+#endif
+  UIWindow* window = GetAnyKeyWindow();
+  [window addSubview:delegate_.overlay];
+
+  // Hack to forcefully render the overlay view.
+  [NSRunLoop.currentRunLoop
+      runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  [window layoutIfNeeded];
+
+  UIImage* snapshot = [generator_ generateUIViewSnapshot];
+
+  // The color should be red because overlays (green) are ignored and the
+  // base view (red) is used.
+  ASSERT_TRUE(snapshot);
+  EXPECT_TRUE(CGSizeEqualToSize(snapshot.size, kWebStateViewSize));
+  EXPECT_TRUE(IsDominantColorForImage(snapshot, [UIColor colorWithRed:1.0
+                                                                green:0.0
+                                                                 blue:0.0
+                                                                alpha:1.0]));
 
   [delegate_.overlay removeFromSuperview];
 }
@@ -463,6 +646,17 @@ TEST_F(SnapshotGeneratorNilDelegateTest, GenerateSnapshot) {
   run_loop.Run();
 
   EXPECT_FALSE(snapshot);
+}
+
+// Tests that generateSnapshot with includeOverlays:false returns a nil
+// snapshot.
+TEST_F(SnapshotGeneratorNilDelegateTest, GenerateSnapshotWithoutOverlays) {
+  base::test::TestFuture<UIImage*> future;
+  [generator_ generateSnapshotWithIncludeOverlays:NO
+                                       completion:base::CallbackToBlock(
+                                                      future.GetCallback())];
+
+  EXPECT_FALSE(future.Get());
 }
 
 // Tests that generateUIViewSnapshot returns a nil snapshot.

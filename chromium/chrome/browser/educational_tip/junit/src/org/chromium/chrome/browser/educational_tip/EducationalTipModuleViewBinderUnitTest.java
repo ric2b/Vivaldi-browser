@@ -21,8 +21,6 @@ import android.app.Activity;
 import android.view.View;
 import android.widget.TextView;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -33,7 +31,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -42,7 +39,6 @@ import org.chromium.ui.widget.ButtonCompat;
 
 /** Tests for {@link EducationalTipModuleViewBinder}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public final class EducationalTipModuleViewBinderUnitTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
     private Activity mActivity;
@@ -75,7 +71,6 @@ public final class EducationalTipModuleViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetModuleContentTitle() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -92,7 +87,6 @@ public final class EducationalTipModuleViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetModuleContentDescription() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -111,7 +105,6 @@ public final class EducationalTipModuleViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetModuleContentImage() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -123,7 +116,6 @@ public final class EducationalTipModuleViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetModuleContentCompletedImage() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -134,7 +126,6 @@ public final class EducationalTipModuleViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testMarkCompleted() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -144,7 +135,6 @@ public final class EducationalTipModuleViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetUseTransparentIconBackground() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(
@@ -154,7 +144,6 @@ public final class EducationalTipModuleViewBinderUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetModuleButtonOnClickListener() {
         mPropertyModelChangeProcessor =
                 PropertyModelChangeProcessor.create(

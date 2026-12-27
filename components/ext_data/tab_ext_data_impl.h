@@ -22,6 +22,8 @@ class WebContents;
 
 namespace vivaldi {
 
+std::optional<TabExtKey> StringToTabExtKey(const std::string_view &key);
+
 class TabExtDataImpl : public TabExtData,
                        public content::WebContentsUserData<TabExtDataImpl>,
                        public content::WebContentsObserver {

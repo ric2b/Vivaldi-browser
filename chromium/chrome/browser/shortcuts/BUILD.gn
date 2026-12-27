@@ -86,6 +86,7 @@ source_set("shortcuts") {
     ]
     deps += [ "//chrome/browser:shell_integration_linux" ]
   }
+  check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
 }
 
 source_set("test_support") {
@@ -115,7 +116,6 @@ source_set("test_support") {
       "shortcut_creation_test_support_linux.cc",
     ]
     deps += [
-      "//chrome/browser",
       "//chrome/browser:chrome_browser_main",
       "//chrome/browser:shell_integration_linux",
     ]
@@ -125,10 +125,7 @@ source_set("test_support") {
   }
   if (is_win) {
     sources += [ "shortcut_creation_test_support_win.cc" ]
-    deps += [
-      "//chrome/browser",
-      "//chrome/browser:chrome_browser_main",
-    ]
+    deps += [ "//chrome/browser:chrome_browser_main" ]
   }
 }
 
@@ -153,6 +150,7 @@ if (!is_chromeos) {
       "//chrome/browser:browser_process",
       "//chrome/browser/profiles",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/startup",
       "//chrome/common:non_code_constants",

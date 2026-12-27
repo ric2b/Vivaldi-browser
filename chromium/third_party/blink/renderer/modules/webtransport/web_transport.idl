@@ -30,7 +30,13 @@
 
   void close(optional WebTransportCloseInfo closeInfo = {});
   [CallWith=ScriptState] readonly attribute Promise<undefined> ready;
+  [RuntimeEnabled=WebTransportReliability]
+  readonly attribute WebTransportReliabilityMode reliability;
   [CallWith=ScriptState] readonly attribute Promise<WebTransportCloseInfo> closed;
+
+  // https://w3c.github.io/webtransport/#dom-webtransport-draining
+  [CallWith=ScriptState, RuntimeEnabled=WebTransportDraining]
+  readonly attribute Promise<undefined> draining;
 
   [CallWith=ScriptState, RuntimeEnabled=WebTransportStats]
   Promise<WebTransportConnectionStats> getStats();
@@ -48,4 +54,13 @@
   attribute [EnforceRange] unsigned short? anticipatedConcurrentIncomingUnidirectionalStreams;
   [RuntimeEnabled=WebTransportAnticipatedConcurrentIncomingStreams]
   attribute [EnforceRange] unsigned short? anticipatedConcurrentIncomingBidirectionalStreams;
+
+  // The spec labels responseHeaders as [SameObject], but that is incorrect:
+  // the value changes from null to a Headers object once the connection is
+  // established, so it cannot return the same object across accesses.
+  [RuntimeEnabled=WebTransportHeaders]
+  readonly attribute Headers? responseHeaders;
+
+  [RuntimeEnabled=WebTransportReliability]
+  static readonly attribute boolean supportsReliableOnly;
 };

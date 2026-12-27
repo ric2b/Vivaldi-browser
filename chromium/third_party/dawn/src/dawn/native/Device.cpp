@@ -44,6 +44,7 @@
 #include "dawn/platform/DawnPlatform.h"
 #include "partition_alloc/pointers/raw_ptr.h"
 #include "src/dawn/common/GPUInfo.h"
+#include "src/dawn/common/MemoryBlockAllocator.h"
 #include "src/dawn/common/Ref.h"
 #include "src/dawn/common/Sha3.h"
 #include "src/dawn/common/StringViewUtils.h"
@@ -70,7 +71,6 @@
 #include "src/dawn/native/ExternalTexture.h"
 #include "src/dawn/native/Instance.h"
 #include "src/dawn/native/InternalPipelineStore.h"
-#include "src/dawn/native/MemoryBlockAllocator.h"
 #include "src/dawn/native/PhysicalDevice.h"
 #include "src/dawn/native/PipelineCache.h"
 #include "src/dawn/native/QuerySet.h"
@@ -88,11 +88,12 @@
 #include "src/dawn/native/SwapChain.h"
 #include "src/dawn/native/TexelBufferView.h"
 #include "src/dawn/native/Texture.h"
-#include "src/dawn/native/utils/WGPUHelpers.h"
+#include "src/dawn/native/utils/NativeHelpers.h"
 #include "src/dawn/platform/metrics/HistogramMacros.h"
 #include "src/dawn/platform/tracing/TraceEvent.h"
 #include "src/utils/compiler.h"
 #include "src/utils/log.h"
+#include "src/utils/numeric.h"
 
 namespace dawn::native {
 
@@ -339,13 +340,6 @@ DeviceBase::DeviceBase(AdapterBase* adapter,
         GetDefaultLimits(&mLimits, effectiveFeatureLevel);
     }
 
-    // If immediates are not enabled (e.g. blocklisted), report a maxImmediateSize of 0.
-    // TODO(crbug.com/366291600): Remove when immediates are implemented on all backends and
-    // not be blocklisted.
-    if (!GetInstance()->HasFeature(wgpu::WGSLLanguageFeatureName::ImmediateAddressSpace)) {
-        mLimits.v1.maxImmediateSize = 0;
-    }
-
     // Get texelCopyBufferRowAlignmentLimits from physical device
     mLimits.texelCopyBufferRowAlignmentLimits =
         GetPhysicalDevice()->GetLimits().texelCopyBufferRowAlignmentLimits;
@@ -393,7 +387,7 @@ DeviceBase::DeviceBase(AdapterBase* adapter,
     StreamIn(&cacheKey, adapterInfo, mEnabledFeatures.featuresBitSet, mToggles, cacheDesc);
 
     // Hash the key to make it smaller.
-    Sha3_224::Output hash = Sha3_224::Hash(cacheKey.data(), cacheKey.size());
+    Sha3_224::Output hash = Sha3_224::Hash({cacheKey});
     // Dawn Version needs to be in plain because it's used for ValidateCacheKey()
     StreamIn(&mDeviceCacheKey, kDawnVersion, hash);
 }
@@ -516,7 +510,7 @@ void DeviceBase::DestroyObjects() {
     // can destroy the frontend cache.
 
     // clang-format off
-    static constexpr std::array<ObjectType, 21> kObjectTypeDependencyOrder = {
+    static constexpr std::array<ObjectType, 22> kObjectTypeDependencyOrder = {
         // Encoders first, nothing refers to them.
         ObjectType::ComputePassEncoder,
         ObjectType::RenderPassEncoder,
@@ -539,7 +533,8 @@ void DeviceBase::DestroyObjects() {
         ObjectType::SharedTextureMemory,
         ObjectType::SharedFence,
         ObjectType::ExternalTexture,
-        ObjectType::Texture,  // Note that Textures own the TextureViews.
+        ObjectType::SwapChain,  // Note that SwapChains own their current Texture.
+        ObjectType::Texture,    // Note that Textures own the TextureViews.
         ObjectType::QuerySet,
         ObjectType::Sampler,
         ObjectType::Buffer,
@@ -558,7 +553,7 @@ void DeviceBase::Destroy(DestroyReason reason) {
     }
 
     // Move away from the Alive state now so that the application cannot use this device anymore.
-    auto state = mState.exchange(State::BeingDisconnected);
+    SetDisconnectingIfAlive();
 
     // This function may be called re-entrantly inside APITick(). Tick triggers callbacks
     // inside which the application may destroy the device. Thus, we should be careful not
@@ -570,7 +565,7 @@ void DeviceBase::Destroy(DestroyReason reason) {
     // from Tick() whether or not there is any more pending work.
 
     // Skip handling device facilities if they haven't even been created (or failed doing so)
-    if (state != State::BeingCreated) {
+    if (mState != State::BeingCreated) {
         // The device is being destroyed so it will be lost, call the application callback.
         HandleDeviceLost(wgpu::DeviceLostReason::Destroyed, "Device was destroyed.");
 
@@ -583,41 +578,9 @@ void DeviceBase::Destroy(DestroyReason reason) {
         // DestroyImpl() as it may relinquish resources that will be freed by backends in the
         // DestroyImpl() call.
         DestroyObjects();
-    }
 
-    // Disconnect the device, depending on which state we are currently in.
-    switch (state) {
-        // The GPU timeline was never started so we don't have to wait.
-        case State::BeingCreated:
-        // The GPU is no longer functional so we don't wait.
-        case State::Disconnected:
-            break;
-
-        // The device is alive so we need to wait for all in-flight work.
-        case State::Alive:
-        // The device was placed in an error state as a result of unexpected errors which we can no
-        // longer recover from.
-        case State::BeingDisconnected:
-            // Wait for all GPU work to complete before proceeding with destruction.
-            // Ignore errors so that we can continue with destruction.
-            IgnoreErrors(mQueue->WaitForIdleForDestruction());
-
-            // Call TickImpl once last time to clean up resources
-            // Ignore errors so that we can continue with destruction
-            IgnoreErrors(TickImpl());
-            break;
-
-        // If we are already destroyed we should've skipped this work entirely.
-        case State::Destroyed:
-            DAWN_UNREACHABLE();
-            break;
-    }
-
-    if (state != State::BeingCreated) {
-        // The GPU timeline is finished.
-        mQueue->AssumeCommandsComplete();
-        DAWN_CHECK(mQueue->GetCompletedCommandSerial() >= mQueue->GetLastSubmittedCommandSerial());
-        mQueue->Tick(mQueue->GetCompletedCommandSerial());
+        // Disconnect the GPU timeline if it hasn't been disconnected already.
+        Disconnect();
     }
 
     // At this point GPU operations are always finished, so we are in the disconnected state.
@@ -652,7 +615,7 @@ void DeviceBase::APIDestroy() {
     Destroy(DestroyReason::EarlyDestroy);
 }
 
-void DeviceBase::HandleEncoderError(std::unique_ptr<ErrorData> error) {
+void DeviceBase::HandleEncoderError(std::unique_ptr<InternalError> error) {
     HandleError(std::move(error));
 }
 
@@ -662,19 +625,19 @@ void DeviceBase::HandleDeviceLost(wgpu::DeviceLostReason reason, std::string_vie
     }
 }
 
-void DeviceBase::HandleError(std::unique_ptr<ErrorData> error,
+void DeviceBase::HandleError(std::unique_ptr<InternalError> error,
                              InternalErrorType additionalAllowedErrors,
                              wgpu::DeviceLostReason lostReason,
                              ForwardToErrorScope forwardToErrorScope) {
     auto deviceGuard = GetGuard();
-    AppendDebugLayerMessages(error.get());
+    AppendDebugLayerMessages(error->GetData());
 
     InternalErrorType type = error->GetType();
     if (type != InternalErrorType::Validation) {
         // D3D device can provide additional device removed reason. We would
         // like to query and log the device removed reason if the error is
         // not validation error.
-        AppendDeviceLostMessage(error.get());
+        AppendDeviceLostMessage(error->GetData());
     }
 
     InternalErrorType allowedErrors = InternalErrorType::Validation | additionalAllowedErrors;
@@ -687,23 +650,20 @@ void DeviceBase::HandleError(std::unique_ptr<ErrorData> error,
                              allowedErrors);
 
         // Handle the remainder of this error as if it caused a device lost.
-        type = InternalErrorType::DeviceLost;
+        type = InternalErrorType::BackendDeviceLost;
     }
 
-    if (type == InternalErrorType::DeviceLost) {
-        // Transition to a non-alive state if we are currently alive so that the application can no
-        // longer use the device.
-        State prev = State::Alive;
-        mState.compare_exchange_strong(prev, State::BeingDisconnected, std::memory_order::acq_rel);
+    if (type == InternalErrorType::BackendDeviceLost) {
+        SetDisconnectingIfAlive();
     }
 
     // Re-enable validation on device loss or OOM to avoid unpredictable behaviors afterwards.
-    if (type == InternalErrorType::DeviceLost || type == InternalErrorType::OutOfMemory) {
+    if (type == InternalErrorType::BackendDeviceLost || type == InternalErrorType::OutOfMemory) {
         mIsValidationEnabled = true;
     }
 
     const std::string messageStr = error->GetFormattedMessage();
-    if (type == InternalErrorType::DeviceLost) {
+    if (type == InternalErrorType::BackendDeviceLost) {
         HandleDeviceLost(lostReason, messageStr);
 
         // TODO(crbug.com/42240994): Remove this once we no longer need the CallbackTaskManager.
@@ -754,7 +714,7 @@ void DeviceBase::HandleErrorGeneratingAsyncTask(Ref<ErrorGeneratingAsyncTask> ta
     });
 }
 
-void DeviceBase::ConsumeError(std::unique_ptr<ErrorData> error,
+void DeviceBase::ConsumeError(std::unique_ptr<InternalError> error,
                               InternalErrorType additionalAllowedErrors) {
     DAWN_CHECK(error != nullptr);
     HandleError(std::move(error), additionalAllowedErrors);
@@ -836,7 +796,7 @@ Future DeviceBase::APIPopErrorScope(const WGPUPopErrorScopeCallbackInfo& callbac
                     DAWN_CHECK(task->IsCompleted() || completionType != EventCompletionType::Ready);
                     if (task->IsCompleted() && task->IsError() &&
                         pendingTask.captureErrorType == ToWGPUErrorType(task->GetErrorType())) {
-                        std::unique_ptr<ErrorData> error = task->AcquireError();
+                        std::unique_ptr<InternalError> error = task->AcquireError();
                         mScope->CaptureError(ToWGPUErrorType(error->GetType()),
                                              error->GetMessage());
                     }
@@ -909,7 +869,7 @@ void DeviceBase::StoreCachedBlob(const CacheKey& key, const Blob& blob) {
     }
 }
 
-MaybeError DeviceBase::ValidateObject(const ApiObjectBase* object) const {
+MaybeValError DeviceBase::ValidateObject(const ApiObjectBase* object) const {
     DAWN_ASSERT(object != nullptr);
     DAWN_INVALID_IF(object->GetDevice() != this,
                     "%s is associated with %s, and cannot be used with %s.", object,
@@ -919,7 +879,7 @@ MaybeError DeviceBase::ValidateObject(const ApiObjectBase* object) const {
     return {};
 }
 
-MaybeError DeviceBase::IsNotErrorObject(const ApiObjectBase* object) const {
+MaybeValError DeviceBase::IsNotErrorObject(const ApiObjectBase* object) const {
     DAWN_CHECK(!IsValidationEnabled());
     DAWN_ASSERT(object != nullptr);
     DAWN_INVALID_IF(object->IsError(), "%s is invalid due to a previous error.", object);
@@ -927,7 +887,7 @@ MaybeError DeviceBase::IsNotErrorObject(const ApiObjectBase* object) const {
     return {};
 }
 
-MaybeError DeviceBase::ValidateIsAlive() const {
+MaybeValError DeviceBase::ValidateIsAlive() const {
     DAWN_INVALID_IF(mState != State::Alive, "%s is lost.", this);
     return {};
 }
@@ -944,12 +904,47 @@ void DeviceBase::APIForceLoss(wgpu::DeviceLostReason reason, StringView messageI
 }
 
 DeviceBase::State DeviceBase::GetState() const {
+    // This method must be thread-safe/atomic.
     return mState;
 }
 
 bool DeviceBase::IsLost() const {
-    DAWN_CHECK(mState != State::BeingCreated);
-    return mState != State::Alive;
+    // This method must be thread-safe/atomic.
+    auto state = mState.load();
+    DAWN_CHECK(state != State::BeingCreated);
+    return state != State::Alive;
+}
+
+void DeviceBase::SetDisconnectingIfAlive() {
+    State state = State::Alive;
+    mState.compare_exchange_strong(state, State::Disconnecting, std::memory_order::acq_rel);
+}
+
+void DeviceBase::Disconnect() {
+    DAWN_ASSERT(IsLockedByCurrentThreadIfNeeded());
+    switch (mState) {
+        case State::Alive:
+        case State::Destroyed:
+            DAWN_UNREACHABLE();
+        case State::BeingCreated:
+        case State::Disconnected:
+            return;
+        case State::Disconnecting:
+            break;
+    }
+    DAWN_ASSERT(mQueue != nullptr);
+
+    // Wait for all GPU work to complete before proceeding with destruction.
+    // ConsumedError ensures that we pick up any errors that should trigger the DeviceLost callback.
+    std::ignore = ConsumedError(mQueue->WaitForIdleForDestruction());
+    std::ignore = ConsumedError(TickImpl());
+
+    // The GPU timeline is finished.
+    mQueue->AssumeCommandsComplete();
+    DAWN_CHECK(mQueue->GetCompletedCommandSerial() >= mQueue->GetLastSubmittedCommandSerial());
+    mQueue->Tick(mQueue->GetCompletedCommandSerial());
+
+    mState = State::Disconnected;
 }
 
 ApiObjectList* DeviceBase::GetObjectTrackingList(ObjectType type) {
@@ -1003,7 +998,7 @@ bool DeviceBase::IsDeviceIdle() {
     return !mQueue->HasScheduledCommands();
 }
 
-ResultOrError<const Format*> DeviceBase::GetInternalFormat(wgpu::TextureFormat format) const {
+ResultOrValError<const Format*> DeviceBase::GetInternalFormat(wgpu::TextureFormat format) const {
     FormatIndex index = ComputeFormatIndex(format);
     DAWN_INVALID_IF(index >= mFormatTable.size(), "Unknown texture format %s.", format);
 
@@ -1177,7 +1172,7 @@ Ref<AttachmentState> DeviceBase::GetOrCreateAttachmentState(AttachmentState* blu
 }
 
 Ref<AttachmentState> DeviceBase::GetOrCreateAttachmentState(
-    const RenderBundleEncoderDescriptor* descriptor) {
+    const UnpackedPtr<RenderBundleEncoderDescriptor>& descriptor) {
     AttachmentState blueprint(descriptor);
     return GetOrCreateAttachmentState(&blueprint);
 }
@@ -1254,7 +1249,7 @@ BufferBase* DeviceBase::APICreateBuffer(const BufferDescriptor* rawDescriptor) {
 
     // 2. Error handling.
     Ref<BufferBase> buffer;
-    std::unique_ptr<ErrorData> deferredError;
+    std::unique_ptr<InternalError> deferredError;
     if (resultOrError.IsSuccess()) [[likely]] {
         buffer = resultOrError.AcquireSuccess();
     } else {
@@ -1271,14 +1266,7 @@ BufferBase* DeviceBase::APICreateBuffer(const BufferDescriptor* rawDescriptor) {
         // MapAtCreation requires the device lock in case it allocates staging memory.
         auto deviceGuard = UseGuardForCreateBuffer();
 
-        MaybeError mapResult =
-            fakeOOMAtNativeMap
-                ? DAWN_OUT_OF_MEMORY_ERROR("DawnFakeBufferOOMForTesting fakeOOMAtNativeMap")
-                : buffer->MapAtCreation();
-        if (mapResult.IsError()) {
-            // If we can't map, do "implementation-defined logging" and return null.
-            auto error = mapResult.AcquireError();
-            EmitLog(wgpu::LoggingType::Error, error->GetFormattedMessage());
+        if (!buffer->TryMapAtCreation(fakeOOMAtNativeMap)) {
             // deferredError is silenced because we drop it here.
             return nullptr;
         }
@@ -1303,8 +1291,8 @@ CommandEncoder* DeviceBase::APICreateCommandEncoder(const CommandEncoderDescript
 ComputePipelineBase* DeviceBase::APICreateComputePipeline(
     const ComputePipelineDescriptor* descriptor) {
     utils::TraceLabel label = utils::GetLabelForTrace(descriptor->label);
-    TRACE_EVENT1(GetPlatform(), General, "DeviceBase::APICreateComputePipeline", "label",
-                 label.label);
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "DeviceBase::APICreateComputePipeline", "label",
+                label.label);
 
     auto resultOrError = CreateComputePipeline(descriptor);
     if (resultOrError.IsSuccess()) {
@@ -1322,8 +1310,8 @@ Future DeviceBase::APICreateComputePipelineAsync(
     const ComputePipelineDescriptor* descriptor,
     const WGPUCreateComputePipelineAsyncCallbackInfo& callbackInfo) {
     utils::TraceLabel label = utils::GetLabelForTrace(descriptor->label);
-    TRACE_EVENT1(GetPlatform(), General, "DeviceBase::APICreateComputePipelineAsync", "label",
-                 label.label);
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "DeviceBase::APICreateComputePipelineAsync", "label",
+                label.label);
 
     EventManager* manager = GetInstance()->GetEventManager();
 
@@ -1335,7 +1323,7 @@ Future DeviceBase::APICreateComputePipelineAsync(
     if (IsLost()) {
         // Device lost error: create an async event that completes when created.
         return GetFuture(AcquireRef(new CreateComputePipelineAsyncEvent(
-            this, callbackInfo, DAWN_DEVICE_LOST_ERROR("Device lost"), descriptor->label)));
+            this, callbackInfo, DAWN_BACKEND_DEVICE_LOST_ERROR("Device lost"), descriptor->label)));
     }
 
     auto resultOrError = CreateUninitializedComputePipeline(descriptor);
@@ -1399,8 +1387,8 @@ Future DeviceBase::APICreateRenderPipelineAsync(
     const RenderPipelineDescriptor* descriptor,
     const WGPUCreateRenderPipelineAsyncCallbackInfo& callbackInfo) {
     utils::TraceLabel label = utils::GetLabelForTrace(descriptor->label);
-    TRACE_EVENT1(GetPlatform(), General, "DeviceBase::APICreateRenderPipelineAsync", "label",
-                 label.label);
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "DeviceBase::APICreateRenderPipelineAsync", "label",
+                label.label);
 
     EventManager* manager = GetInstance()->GetEventManager();
 
@@ -1412,7 +1400,7 @@ Future DeviceBase::APICreateRenderPipelineAsync(
     if (IsLost()) {
         // Device lost error: create an async event that completes when created.
         return GetFuture(AcquireRef(new CreateRenderPipelineAsyncEvent(
-            this, callbackInfo, DAWN_DEVICE_LOST_ERROR("Device lost"), descriptor->label)));
+            this, callbackInfo, DAWN_BACKEND_DEVICE_LOST_ERROR("Device lost"), descriptor->label)));
     }
 
     auto resultOrError = CreateUninitializedRenderPipeline(descriptor);
@@ -1450,8 +1438,7 @@ RenderBundleEncoder* DeviceBase::APICreateRenderBundleEncoder(
 RenderPipelineBase* DeviceBase::APICreateRenderPipeline(
     const RenderPipelineDescriptor* descriptor) {
     utils::TraceLabel label = utils::GetLabelForTrace(descriptor->label);
-    TRACE_EVENT1(GetPlatform(), General, "DeviceBase::APICreateRenderPipeline", "label",
-                 label.label);
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "DeviceBase::APICreateRenderPipeline", "label", label.label);
 
     auto resultOrError = CreateRenderPipeline(descriptor);
     if (resultOrError.IsSuccess()) {
@@ -1467,10 +1454,10 @@ RenderPipelineBase* DeviceBase::APICreateRenderPipeline(
 }
 ShaderModuleBase* DeviceBase::APICreateShaderModule(const ShaderModuleDescriptor* descriptor) {
     utils::TraceLabel label = utils::GetLabelForTrace(descriptor->label);
-    TRACE_EVENT1(GetPlatform(), General, "DeviceBase::APICreateShaderModule", "label", label.label);
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "DeviceBase::APICreateShaderModule", "label", label.label);
 
     Ref<ShaderModuleBase> shaderModule;
-    std::unique_ptr<ErrorData> errorData;
+    std::unique_ptr<InternalError> errorData;
     auto creationResult = CreateShaderModule(descriptor, /*internalExtensions=*/{});
     if (creationResult.IsSuccess()) {
         // CreateShaderModule can succeed but still return a shader module which failed compilation.
@@ -1495,9 +1482,8 @@ ShaderModuleBase* DeviceBase::APICreateShaderModule(const ShaderModuleDescriptor
         // Acquire the device lock for error handling.
         auto deviceGuard = GetGuard();
         // Emit error, including Tint errors and warnings.
-        auto consumedError = ConsumedError(std::move(errorData), InternalErrorType::Internal,
-                                           "calling %s.CreateShaderModule(%s).", this, descriptor);
-        DAWN_CHECK(consumedError);
+        ConsumeError(std::move(errorData), InternalErrorType::Internal,
+                     "calling %s.CreateShaderModule(%s).", this, descriptor);
     }
 
     DAWN_CHECK(errorData == nullptr);
@@ -1513,7 +1499,7 @@ ShaderModuleBase* DeviceBase::APICreateErrorShaderModule(const ShaderModuleDescr
         this, descriptor ? descriptor->label : nullptr, std::move(compilationMessages));
     auto log = result->GetCompilationLog();
 
-    std::unique_ptr<ErrorData> errorData = DAWN_VALIDATION_ERROR(
+    std::unique_ptr<InternalError> errorData = DAWN_VALIDATION_ERROR(
         "Error in calling %s.CreateShaderModule(%s).\n%s", this, descriptor, log);
     ConsumeError(std::move(errorData));
 
@@ -1605,13 +1591,16 @@ bool DeviceBase::APITick() {
         return HasPendingTasks();
     }
 
-    TRACE_EVENT1(GetPlatform(), General, "DeviceBase::APITick::IsDeviceIdle", "isDeviceIdle",
-                 IsDeviceIdle());
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "DeviceBase::APITick::IsDeviceIdle", "isDeviceIdle",
+                IsDeviceIdle());
 
     return !IsDeviceIdle();
 }
 
 MaybeError DeviceBase::Tick() {
+    if (mState == State::Disconnecting) {
+        Disconnect();
+    }
     if (IsLost() || !mQueue->HasScheduledCommands()) {
         return {};
     }
@@ -1734,6 +1723,14 @@ void DeviceBase::ApplyFeatures(const UnpackedPtr<DeviceDescriptor>& deviceDescri
                                                                        mToggles));
         mEnabledFeatures.EnableFeature(Feature::Subgroups);
     }
+    if (mEnabledFeatures.IsEnabled(Feature::ChromiumExperimentalSubgroupMatrix)) {
+        DAWN_ASSERT(GetPhysicalDevice()->IsFeatureSupportedWithToggles(wgpu::FeatureName::Subgroups,
+                                                                       mToggles));
+        mEnabledFeatures.EnableFeature(Feature::Subgroups);
+    }
+    if (mEnabledFeatures.IsEnabled(Feature::BufferMapExtendedUsages)) {
+        mEnabledFeatures.EnableFeature(Feature::BufferMapWriteExtendedUsages);
+    }
 
     if (level == wgpu::FeatureLevel::Core) {
         // Core-defaulting adapters always support the "core-features-and-limits" feature.
@@ -1829,7 +1826,7 @@ bool DeviceBase::IsImmediateErrorHandlingEnabled() const {
 }
 
 size_t DeviceBase::GetLazyClearCountForTesting() {
-    return mLazyClearCountForTesting;
+    return checked_cast<size_t>(mLazyClearCountForTesting.load());
 }
 
 void DeviceBase::IncrementLazyClearCountForTesting() {
@@ -1884,7 +1881,7 @@ wgpu::Status DeviceBase::APIGetAHardwareBufferProperties(void* handle,
         ConsumeError(
             DAWN_VALIDATION_ERROR("Queried APIGetAHardwareBufferProperties() on %s "
                                   "without the %s feature being set.",
-                                  this, ToAPI(Feature::SharedTextureMemoryAHardwareBuffer)));
+                                  this, ToCppAPI(Feature::SharedTextureMemoryAHardwareBuffer)));
         return wgpu::Status::Error;
     }
 
@@ -1947,8 +1944,14 @@ void DeviceBase::APIInjectError(wgpu::ErrorType type, StringView message) {
     }
 
     message = utils::NormalizeMessageString(message);
-    HandleError(DAWN_MAKE_ERROR(FromWGPUErrorType(type), std::string(message)),
-                InternalErrorType::OutOfMemory);
+
+    InternalErrorType errorType = FromWGPUErrorType(type);
+    if (errorType == InternalErrorType::Validation) {
+        HandleError(DAWN_MAKE_VALIDATION_ERROR(std::string(message)));
+    } else {
+        HandleError(DAWN_MAKE_INTERNAL_ERROR(errorType, std::string(message)),
+                    InternalErrorType::OutOfMemory);
+    }
 }
 
 void DeviceBase::APIValidateTextureDescriptor(const TextureDescriptor* descriptorOrig) {
@@ -1959,12 +1962,11 @@ void DeviceBase::APIValidateTextureDescriptor(const TextureDescriptor* descripto
         allowMultiPlanar = AllowMultiPlanarTextureFormat::No;
     }
 
-    TextureDescriptor rawDescriptor = descriptorOrig->WithTrivialFrontendDefaults();
+    TextureDescriptor rawDescriptor = WithTrivialFrontendDefaults(*descriptorOrig);
 
     UnpackedPtr<TextureDescriptor> unpacked;
     if (!ConsumedError(ValidateAndUnpack(&rawDescriptor), &unpacked)) {
-        [[maybe_unused]] bool hadError =
-            ConsumedError(ValidateTextureDescriptor(this, unpacked, allowMultiPlanar));
+        std::ignore = ConsumedError(ValidateTextureDescriptor(this, unpacked, allowMultiPlanar));
     }
 }
 
@@ -2157,11 +2159,15 @@ ResultOrError<Ref<QuerySetBase>> DeviceBase::CreateQuerySet(const QuerySetDescri
 ResultOrError<Ref<RenderBundleEncoder>> DeviceBase::CreateRenderBundleEncoder(
     const RenderBundleEncoderDescriptor* descriptor) {
     DAWN_TRY(ValidateIsAlive());
+    UnpackedPtr<RenderBundleEncoderDescriptor> unpacked;
     if (IsValidationEnabled()) {
-        DAWN_TRY_CONTEXT(ValidateRenderBundleEncoderDescriptor(this, descriptor),
-                         "validating render bundle encoder descriptor.");
+        DAWN_TRY_ASSIGN_CONTEXT(unpacked, ValidateRenderBundleEncoderDescriptor(this, descriptor),
+                                "validating render bundle encoder descriptor.");
+    } else {
+        unpacked = Unpack(descriptor);
     }
-    return RenderBundleEncoder::Create(this, descriptor);
+
+    return RenderBundleEncoder::Create(this, unpacked);
 }
 
 ResultOrError<Ref<RenderBundleBase>> DeviceBase::CreateRenderBundle(
@@ -2169,10 +2175,10 @@ ResultOrError<Ref<RenderBundleBase>> DeviceBase::CreateRenderBundle(
     const RenderBundleDescriptor* descriptor) {
     // This is the default behavior for all backends other than WebGPU backend.
     // This is called by RenderBundleEncoder::Finish.
-    return AcquireRef(new RenderBundleBase(encoder, descriptor, encoder->AcquireAttachmentState(),
-                                           encoder->IsDepthReadOnly(), encoder->IsStencilReadOnly(),
-                                           encoder->AcquireRenderPassUsages(),
-                                           encoder->AcquireIndirectDrawMetadata()));
+    return AcquireRef(new RenderBundleBase(
+        encoder, descriptor, encoder->AcquireAttachmentState(), encoder->IsDepthReadOnly(),
+        encoder->IsStencilReadOnly(), encoder->UsesResourceTable(),
+        encoder->AcquireRenderPassUsages(), encoder->AcquireIndirectDrawMetadata()));
 }
 
 ResultOrError<Ref<RenderPipelineBase>> DeviceBase::CreateRenderPipeline(
@@ -2262,7 +2268,7 @@ ResultOrError<Ref<SamplerBase>> DeviceBase::CreateSampler(const SamplerDescripto
 
     SamplerDescriptor descriptor = {};
     if (descriptorOrig) {
-        descriptor = descriptorOrig->WithTrivialFrontendDefaults();
+        descriptor = WithTrivialFrontendDefaults(*descriptorOrig);
     }
 
     if (IsValidationEnabled() && validate == ValidationMode::Validate) {
@@ -2273,7 +2279,7 @@ ResultOrError<Ref<SamplerBase>> DeviceBase::CreateSampler(const SamplerDescripto
     return GetOrCreateSampler(&descriptor);
 }
 
-ResultOrError<Ref<ShaderModuleBase>> DeviceBase::CreateShaderModule(
+ResultOrValError<Ref<ShaderModuleBase>> DeviceBase::CreateShaderModule(
     const ShaderModuleDescriptor* descriptor,
     const std::vector<tint::wgsl::Extension>& internalExtensions) {
     DAWN_TRY(ValidateIsAlive());
@@ -2289,13 +2295,17 @@ ResultOrError<Ref<ShaderModuleBase>> DeviceBase::CreateShaderModule(
     wgpu::SType moduleType = wgpu::SType(0u);
     DAWN_TRY_ASSIGN(
         moduleType,
-        (unpacked.ValidateBranches<Branch<ShaderSourceWGSL, ShaderModuleCompilationOptions>,
-                                   Branch<ShaderSourceSPIRV, DawnShaderModuleSPIRVOptionsDescriptor,
-                                          ShaderModuleCompilationOptions>>()));
+        (unpacked
+             .ValidateBranches<Branch<ShaderSourceWGSL, ShaderModuleCompilationOptions>,
+                               Branch<ShaderSourceSPIRV, DawnShaderModuleSPIRVOptionsDescriptor,
+                                      ShaderModuleCompilationOptions>,
+                               Branch<DawnShaderSourceSPIRV, DawnShaderModuleSPIRVOptionsDescriptor,
+                                      ShaderModuleCompilationOptions>>()));
 
     // Module type specific validation
     switch (moduleType) {
-        case wgpu::SType::ShaderSourceSPIRV: {
+        case wgpu::SType::ShaderSourceSPIRV:
+        case wgpu::SType::DawnShaderSourceSPIRV: {
             DAWN_INVALID_IF(
                 !TINT_BUILD_SPV_READER || IsToggleEnabled(Toggle::DisallowSpirv) ||
                     !GetInstance()->HasFeature(wgpu::InstanceFeatureName::ShaderSourceSPIRV),
@@ -2328,7 +2338,7 @@ ResultOrError<Ref<ShaderModuleBase>> DeviceBase::CreateShaderModule(
     // Check in-memory shader module cache first, and if missed create a new ShaderModule which may
     // use the BlobCache.
     return GetOrCreate(
-        mCaches->shaderModules, &blueprint, [&]() -> ResultOrError<Ref<ShaderModuleBase>> {
+        mCaches->shaderModules, &blueprint, [&]() -> ResultOrValError<Ref<ShaderModuleBase>> {
             Ref<ShaderModuleBase> shaderModule;
             DAWN_TRY_ASSIGN(shaderModule, CreateShaderModuleImpl(unpacked, internalExtensions));
             shaderModule->SetContentHash(blueprintHash);
@@ -2346,7 +2356,7 @@ ResultOrError<Ref<SwapChainBase>> DeviceBase::CreateSwapChain(Surface* surface,
 ResultOrError<Ref<TextureBase>> DeviceBase::CreateTexture(const TextureDescriptor* descriptorOrig) {
     DAWN_TRY(ValidateIsAlive());
 
-    TextureDescriptor rawDescriptor = descriptorOrig->WithTrivialFrontendDefaults();
+    TextureDescriptor rawDescriptor = WithTrivialFrontendDefaults(*descriptorOrig);
 
     UnpackedPtr<TextureDescriptor> descriptor;
     if (IsValidationEnabled()) {
@@ -2623,33 +2633,9 @@ DeviceGuard DeviceBase::GetGuard() {
 }
 
 DeviceGuard DeviceBase::GetGuardForDelete() {
-    // When acquiring the guard for deletion, we do not currently enable Defer. This is not
-    // currently enforced by any assertions here because it would require making the Defer class
-    // a refcounted object to handle the case when the Device is destroyed while the lock is held,
-    // resulting in a dangling pointer to the Defer owned by the Device. As a proxy assertion,
-    // ~DeviceBase checks that the Defer object is not set.
+    // Keep a strong reference to the mutex so the guard can safely unlock it even if the Device
+    // is deleted while the guard is held.
     return DeviceGuard(this, mMutex.Get());
-}
-
-void DeviceBase::DeferIfLocked(std::function<void()> f) {
-    // If we are not using implicit synchronized mode, we don't have a device-wide lock, so we can
-    // just run the defer task now.
-    if (mMutex == nullptr) {
-        f();
-        return;
-    }
-
-    // If we don't have a Defer, that means we are not locked, so we can just run the defer task
-    // now.
-    if (!mMutex->mDefer) {
-        f();
-        return;
-    }
-
-    // Otherwise, verify that we are only calling this in the thread that is holding the lock and
-    // defer the function.
-    DAWN_ASSERT(mMutex->IsLockedByCurrentThread() && mMutex->mDefer);
-    mMutex->mDefer->Append(std::move(f));
 }
 
 bool DeviceBase::IsLockedByCurrentThreadIfNeeded() const {
@@ -2700,7 +2686,7 @@ AllocatorMemoryInfo DeviceBase::GetAllocatorMemoryInfo() const {
 
 bool DeviceBase::ReduceMemoryUsage() {
     DAWN_ASSERT(IsLockedByCurrentThreadIfNeeded());
-    if (ConsumedError(GetQueue()->CheckPassedSerials())) {
+    if (IsLost() || ConsumedError(GetQueue()->CheckPassedSerials())) {
         return false;
     }
     GetDynamicUploader()->Deallocate(GetQueue()->GetCompletedCommandSerial(), /*freeAll=*/true);
@@ -2747,7 +2733,8 @@ std::string_view DeviceBase::GetIsolatedEntryPointName() const {
 }
 
 IgnoreLazyClearCountScope::IgnoreLazyClearCountScope(DeviceBase* device)
-    : mDevice(device), mLazyClearCountForTesting(device->mLazyClearCountForTesting) {}
+    : mDevice(device),
+      mLazyClearCountForTesting(checked_cast<size_t>(device->mLazyClearCountForTesting.load())) {}
 
 IgnoreLazyClearCountScope::~IgnoreLazyClearCountScope() {
     mDevice->mLazyClearCountForTesting = mLazyClearCountForTesting;

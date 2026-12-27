@@ -62,7 +62,9 @@
 #include "mojo/public/cpp/platform/named_platform_channel.h"
 #include "mojo/public/cpp/platform/platform_channel.h"
 #include "ui/accelerated_widget_mac/window_resize_helper_mac.h"
+#import "ui/base/cocoa/macos27_sdk.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/display/screen.h"
 #include "ui/gfx/image/image.h"
 
@@ -299,7 +301,7 @@ void AppShimController::PreInitFeatureState(
       std::move(feature_list),
       {"AppShimLaunchChromeSilently", "AppShimNotificationAttribution",
        "CacheGurlSchemeIsHttpOrHttpsResult", "DcheckIsFatal",
-       "DisallowSpaceCharacterInURLHostParsing",
+       "DisallowSpaceCharacterInURLHostParsing", "LRUCacheMemoryConsumer",
        "NonSpecialLeadingSlashHandling", "PreservePercentEncodedDotInPath",
        "UseIDNAContextJRules", "MojoBindingsInlineSLS", "MojoIpcz",
        "MojoIpczMemV2", "MojoFixGeometricBufferGrowth",
@@ -789,7 +791,7 @@ void AppShimController::UpdateProfileMenu(
   profile_menu_items_ = std::move(profile_menu_items);
 
   NSMenuItem* cocoa_profile_menu =
-      [NSApp.mainMenu itemWithTag:kMacProfileMainMenuId];
+      [NSApp.mainMenu itemWithTag:IDC_PROFILE_MAIN_MENU];
   if (profile_menu_items_.empty()) {
     cocoa_profile_menu.submenu = nil;
     cocoa_profile_menu.hidden = YES;
@@ -816,6 +818,9 @@ void AppShimController::UpdateProfileMenu(
     item.target = profile_menu_target_;
     gfx::Image icon(mojo_item->icon);
     item.image = icon.AsNSImage();
+    if (@available(macOS 27, *)) {
+      item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+    }
     [menu insertItem:item atIndex:i];
   }
 }

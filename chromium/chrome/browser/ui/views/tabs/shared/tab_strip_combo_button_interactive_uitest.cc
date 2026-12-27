@@ -2,14 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
+
 #include "base/test/metrics/user_action_tester.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
-#include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
+#include "chrome/browser/ui/views/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
 #include "chrome/browser/ui/views/test/vertical_tabs_interactive_test_mixin.h"
 #include "chrome/common/pref_names.h"
@@ -17,7 +18,6 @@
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
 #include "components/prefs/pref_service.h"
-#include "components/saved_tab_groups/public/features.h"
 #include "content/public/test/browser_test.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/gfx/animation/animation_test_api.h"
@@ -35,9 +35,8 @@ class TabStripComboButtonInteractiveUiTest
   }
   ~TabStripComboButtonInteractiveUiTest() override = default;
 
-  const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
-      override {
-    return {{tabs::kVerticalTabs, {}}, {tab_groups::kOrganizerPanel, {}}};
+  const std::vector<base::test::FeatureRef> GetDisabledFeatures() override {
+    return {organizer_panel::kOrganizerPanel};
   }
 
   auto SetPinned(const char* pref, bool pinned) {
@@ -74,9 +73,9 @@ class TabStripComboButtonInteractiveUiTest
 
   auto EnsureBothButtonsVisible() {
     return Steps(SetPinned(prefs::kTabSearchPinnedToTabstrip, true),
-                 SetPinned(prefs::kOrganizerPanelPinnedToTabstrip, true),
+                 SetPinned(prefs::kEverythingMenuPinnedToTabstrip, true),
                  WaitForShow(kTabSearchButtonElementId),
-                 WaitForShow(kVerticalTabStripOrganizerButtonElementId));
+                 WaitForShow(kSavedTabGroupButtonElementId));
   }
 
   auto ExecuteCommand(int command_id) {
@@ -108,12 +107,12 @@ IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest,
       // Pin Tab Search.
       ExecuteCommand(IDC_TAB_SEARCH_TOGGLE_PIN),
       CheckUserAction("TabStripComboButton.TabSearch.Pinned", 1),
-      // Unpin Organizer Panel.
-      ExecuteCommand(IDC_ORGANIZER_PANEL_TOGGLE_PIN),
-      CheckUserAction("TabStripComboButton.OrganizerPanel.Unpinned", 1),
-      // Pin Organizer Panel.
-      ExecuteCommand(IDC_ORGANIZER_PANEL_TOGGLE_PIN),
-      CheckUserAction("TabStripComboButton.OrganizerPanel.Pinned", 1));
+      // Unpin Everything Menu.
+      ExecuteCommand(IDC_EVERYTHING_MENU_TOGGLE_PIN),
+      CheckUserAction("TabStripComboButton.EverythingMenu.Unpinned", 1),
+      // Pin Everything Menu.
+      ExecuteCommand(IDC_EVERYTHING_MENU_TOGGLE_PIN),
+      CheckUserAction("TabStripComboButton.EverythingMenu.Pinned", 1));
 }
 
 IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest,
@@ -121,22 +120,17 @@ IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest,
   using FlatEdge = TabStripFlatEdgeButton::FlatEdge;
   RunTestSequence(
       EnsureBothButtonsVisible(),
-      CheckFlatEdge(kVerticalTabStripOrganizerButtonElementId,
-                    FlatEdge::kRight),
+      CheckFlatEdge(kSavedTabGroupButtonElementId, FlatEdge::kRight),
       CheckFlatEdge(kTabSearchButtonElementId, FlatEdge::kLeft),
       // Collapse vertical tabs.
       PressButton(kVerticalTabStripCollapseButtonElementId),
-      WaitForEvent(kTabStripRegionElementId,
-                   VerticalTabStripRegionView::kAnimationCompletedEvent),
-      CheckFlatEdge(kVerticalTabStripOrganizerButtonElementId,
-                    FlatEdge::kBottom),
+      Do([this]() { RunScheduledLayouts(); }),
+      CheckFlatEdge(kSavedTabGroupButtonElementId, FlatEdge::kBottom),
       CheckFlatEdge(kTabSearchButtonElementId, FlatEdge::kTop),
       // Expand vertical tabs.
       PressButton(kVerticalTabStripCollapseButtonElementId),
-      WaitForEvent(kTabStripRegionElementId,
-                   VerticalTabStripRegionView::kAnimationCompletedEvent),
-      CheckFlatEdge(kVerticalTabStripOrganizerButtonElementId,
-                    FlatEdge::kRight),
+      Do([this]() { RunScheduledLayouts(); }),
+      CheckFlatEdge(kSavedTabGroupButtonElementId, FlatEdge::kRight),
       CheckFlatEdge(kTabSearchButtonElementId, FlatEdge::kLeft));
 }
 
@@ -145,25 +139,23 @@ IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest,
   using FlatEdge = TabStripFlatEdgeButton::FlatEdge;
   RunTestSequence(
       EnsureBothButtonsVisible(),
-      CheckFlatEdge(kVerticalTabStripOrganizerButtonElementId,
-                    FlatEdge::kRight),
+      CheckFlatEdge(kSavedTabGroupButtonElementId, FlatEdge::kRight),
       CheckFlatEdge(kTabSearchButtonElementId, FlatEdge::kLeft),
       // Hide end button via pref.
       SetPinned(prefs::kTabSearchPinnedToTabstrip, false),
       WaitForHide(kTabSearchButtonElementId),
-      CheckFlatEdge(kVerticalTabStripOrganizerButtonElementId, FlatEdge::kNone),
+      CheckFlatEdge(kSavedTabGroupButtonElementId, FlatEdge::kNone),
       // Show end button again.
       SetPinned(prefs::kTabSearchPinnedToTabstrip, true),
       WaitForShow(kTabSearchButtonElementId),
-      CheckFlatEdge(kVerticalTabStripOrganizerButtonElementId,
-                    FlatEdge::kRight),
+      CheckFlatEdge(kSavedTabGroupButtonElementId, FlatEdge::kRight),
       CheckFlatEdge(kTabSearchButtonElementId, FlatEdge::kLeft),
       // Hide start button via pref.
-      SetPinned(prefs::kOrganizerPanelPinnedToTabstrip, false),
-      WaitForHide(kVerticalTabStripOrganizerButtonElementId),
+      SetPinned(prefs::kEverythingMenuPinnedToTabstrip, false),
+      WaitForHide(kSavedTabGroupButtonElementId),
       CheckFlatEdge(kTabSearchButtonElementId, FlatEdge::kNone),
       // Show start button again.
-      SetPinned(prefs::kOrganizerPanelPinnedToTabstrip, true));
+      SetPinned(prefs::kEverythingMenuPinnedToTabstrip, true));
 }
 
 IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest, UnpinTabSearch) {
@@ -180,15 +172,15 @@ IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest, UnpinTabSearch) {
 }
 
 IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest,
-                       UnpinOrganizerPanel) {
+                       UnpinEverythingMenu) {
   RunTestSequence(EnsureBothButtonsVisible(),
-                  ExecuteCommand(IDC_ORGANIZER_PANEL_TOGGLE_PIN),
+                  ExecuteCommand(IDC_EVERYTHING_MENU_TOGGLE_PIN),
                   // Verify button is hidden and pref is updated.
-                  WaitForHide(kVerticalTabStripOrganizerButtonElementId),
+                  WaitForHide(kSavedTabGroupButtonElementId),
                   CheckResult(
                       [this]() {
                         return browser()->GetProfile()->GetPrefs()->GetBoolean(
-                            prefs::kOrganizerPanelPinnedToTabstrip);
+                            prefs::kEverythingMenuPinnedToTabstrip);
                       },
                       false));
 }
@@ -220,19 +212,15 @@ IN_PROC_BROWSER_TEST_F(TabStripComboButtonInteractiveUiTest,
                 [](views::View* view) { return view->GetVisible(); }));
 }
 
-class TabStripComboButtonEverythingMenuInteractiveUiTest
+class TabStripComboButtonOrganizerPanelInteractiveUiTest
     : public VerticalTabsInteractiveTestMixin<InteractiveBrowserTest> {
  public:
-  TabStripComboButtonEverythingMenuInteractiveUiTest() = default;
-  ~TabStripComboButtonEverythingMenuInteractiveUiTest() override = default;
+  TabStripComboButtonOrganizerPanelInteractiveUiTest() = default;
+  ~TabStripComboButtonOrganizerPanelInteractiveUiTest() override = default;
 
   const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
       override {
-    return {{tabs::kVerticalTabs, {}}};
-  }
-
-  const std::vector<base::test::FeatureRef> GetDisabledFeatures() override {
-    return {tab_groups::kOrganizerPanel};
+    return {{organizer_panel::kOrganizerPanel, {}}};
   }
 
   auto SetPinned(const char* pref, bool pinned) {
@@ -240,63 +228,27 @@ class TabStripComboButtonEverythingMenuInteractiveUiTest
       browser()->GetProfile()->GetPrefs()->SetBoolean(pref, pinned);
     });
   }
-
-  auto EnsureBothButtonsVisible() {
-    return Steps(SetPinned(prefs::kTabSearchPinnedToTabstrip, true),
-                 SetPinned(prefs::kEverythingMenuPinnedToTabstrip, true),
-                 WaitForShow(kTabSearchButtonElementId),
-                 WaitForShow(kSavedTabGroupButtonElementId));
-  }
-
-  auto ExecuteCommand(int command_id) {
-    return WithView(
-        kTabStripComboButtonElementId, [command_id](views::View* combo) {
-          views::AsViewClass<TabStripComboButton>(combo)->ExecuteCommand(
-              command_id, 0);
-        });
-  }
-
-  auto CheckUserAction(const std::string& action, int expected_count) {
-    return CheckResult(
-        [this, action]() { return user_action_tester_.GetActionCount(action); },
-        expected_count);
-  }
-
- private:
-  base::UserActionTester user_action_tester_;
 };
 
-IN_PROC_BROWSER_TEST_F(TabStripComboButtonEverythingMenuInteractiveUiTest,
-                       RecordUserActionsOnPinUnpin) {
+IN_PROC_BROWSER_TEST_F(TabStripComboButtonOrganizerPanelInteractiveUiTest,
+                       OnlyTabSearchIsPresent) {
   RunTestSequence(
-      EnsureBothButtonsVisible(),
-      // Unpin Everything Menu.
-      ExecuteCommand(IDC_EVERYTHING_MENU_TOGGLE_PIN),
-      CheckUserAction("TabStripComboButton.EverythingMenu.Unpinned", 1),
-      // Pin Everything Menu.
-      ExecuteCommand(IDC_EVERYTHING_MENU_TOGGLE_PIN),
-      CheckUserAction("TabStripComboButton.EverythingMenu.Pinned", 1));
-}
-
-IN_PROC_BROWSER_TEST_F(TabStripComboButtonEverythingMenuInteractiveUiTest,
-                       UnpinEverythingMenu) {
-  RunTestSequence(EnsureBothButtonsVisible(),
-                  ExecuteCommand(IDC_EVERYTHING_MENU_TOGGLE_PIN),
-                  // Verify button is hidden and pref is updated.
-                  WaitForHide(kSavedTabGroupButtonElementId),
-                  CheckResult(
-                      [this]() {
-                        return browser()->GetProfile()->GetPrefs()->GetBoolean(
-                            prefs::kEverythingMenuPinnedToTabstrip);
-                      },
-                      false));
+      // Pin both tab search and everything menu.
+      SetPinned(prefs::kTabSearchPinnedToTabstrip, true),
+      SetPinned(prefs::kEverythingMenuPinnedToTabstrip, true),
+      // Tab search should be visible.
+      WaitForShow(kTabSearchButtonElementId),
+      // Saved tab group button should NOT be present in the view hierarchy of
+      // the combo button.
+      EnsureNotPresent(kSavedTabGroupButtonElementId));
 }
 
 class TabStripComboButtonHorizontalInteractiveUiTest
     : public InteractiveBrowserTest {
  public:
   TabStripComboButtonHorizontalInteractiveUiTest() {
-    scoped_feature_list_.InitWithFeatures({tab_groups::kOrganizerPanel}, {});
+    scoped_feature_list_.InitWithFeatures({organizer_panel::kOrganizerPanel},
+                                          {});
   }
   ~TabStripComboButtonHorizontalInteractiveUiTest() override = default;
 
@@ -313,14 +265,14 @@ class TabStripComboButtonHorizontalInteractiveUiTest
 IN_PROC_BROWSER_TEST_F(TabStripComboButtonHorizontalInteractiveUiTest,
                        OnlyTabSearchIsPresent) {
   RunTestSequence(
-      // Pin both tab search and organizer panel.
+      // Pin both tab search and everything menu.
       SetPinned(prefs::kTabSearchPinnedToTabstrip, true),
-      SetPinned(prefs::kOrganizerPanelPinnedToTabstrip, true),
+      SetPinned(prefs::kEverythingMenuPinnedToTabstrip, true),
       // Tab search should be visible.
       WaitForShow(kTabSearchButtonElementId),
-      // Organizer panel should NOT be present in the view hierarchy of the
-      // combo button.
-      EnsureNotPresent(kVerticalTabStripOrganizerButtonElementId));
+      // Saved tab group button should NOT be present in the view hierarchy of
+      // the combo button.
+      EnsureNotPresent(kSavedTabGroupButtonElementId));
 }
 
 }  // namespace

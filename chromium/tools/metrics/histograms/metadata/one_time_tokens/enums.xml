@@ -8,6 +8,24 @@ found in the LICENSE file.
 
 <enums>
 
+<!-- LINT.IfChange(ActorLoginFlowVerificationResult) -->
+
+<enum name="ActorLoginFlowVerificationResult">
+  <int value="0" label="(Obsolete) Start"/>
+  <int value="1" label="NoActorLoginContext"/>
+  <int value="2" label="FrameNotInLoginContext"/>
+  <int value="3" label="AllFramesHaveTooManyNavigations"/>
+  <int value="4" label="NoMatch"/>
+  <int value="5" label="PslMatchAllowed"/>
+  <int value="6" label="PslMatchDisallowed"/>
+  <int value="7" label="GroupedOrOtherMismatch"/>
+  <int value="8" label="ExactMatchAllowed"/>
+  <int value="9" label="AffiliatedMatchAllowed"/>
+  <int value="10" label="MainFrameOriginMismatch"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/tools/actor_login_flow_verifier.h:ActorLoginFlowVerificationResult) -->
+
 <!-- LINT.IfChange(ActorOneTimeTokenFillingServiceFillOtpEvent) -->
 
 <enum name="ActorOneTimeTokenFillingServiceFillOtpEvent">
@@ -37,6 +55,25 @@ found in the LICENSE file.
   <int value="6" label="MockOtp"/>
   <int value="7" label="(Obsolete) NoCallback"/>
   <int value="8" label="SuccessReceivedMatchFound"/>
+  <int value="9" label="RetrievalTimeout"/>
+  <int value="10" label="GmailOtpBackendAuthError"/>
+  <int value="11" label="GmailOtpBackendNetworkError"/>
+  <int value="12" label="GmailOtpBackendInvalidResponse"/>
+  <int value="13" label="GmailOtpUnknown"/>
+  <int value="14" label="GmailOtpBackendApiNotAvailable"/>
+  <int value="15" label="GmailOtpBackendInitializationFailed"/>
+  <int value="16" label="GmailOtpBackendSmartFeaturesInGmailConsentRequired"/>
+  <int value="17"
+      label="GmailOtpBackendSmartFeaturesInOtherGoogleProductsConsentRequired"/>
+  <int value="18" label="GmailOtpBackendDmaCrossProductSharingConsentRequired"/>
+  <int value="19" label="GmailOtpBackendBadMessageReference"/>
+  <int value="20" label="GmailOtpBackendMessageIdNotFound"/>
+  <int value="21" label="GmailOtpBackendWrongTokenTypeRequested"/>
+  <int value="22" label="GmailOtpBackendOneTimeTokenExpired"/>
+  <int value="23" label="GmailOtpBackendOtpAttributeNotFound"/>
+  <int value="24" label="GmailOtpBackendServerError"/>
+  <int value="25" label="UnknownError"/>
+  <int value="26" label="GmailOtpBackendMessageAuthenticationFailed"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service_metrics.h:ActorOneTimeTokenFillingServiceRetrieveOtp) -->
@@ -65,11 +102,16 @@ found in the LICENSE file.
   <int value="9" label="FormFillingStatusFormNotFound"/>
   <int value="10" label="FormFillingStatusTabNotAvailable"/>
   <int value="11" label="NoTargetFrameWithOtpFound"/>
-  <int value="12" label="NoActorLogin"/>
+  <int value="12" label="(Obsolete) NoActorLogin - Removed in 2026/07"/>
   <int value="13" label="OtpRetrievalError"/>
   <int value="14" label="FormFillingNotSecureBeforeFilling"/>
   <int value="15" label="FillingOtpSuccess"/>
   <int value="16" label="FillingOtpError"/>
+  <int value="17" label="GmailOtpConfirmationResponseNotValid"/>
+  <int value="18" label="GmailOtpConfirmationDeclinedByUser"/>
+  <int value="19" label="GmailSmartFeaturesConsentRequired"/>
+  <int value="20" label="GoogleSmartFeaturesConsentRequired"/>
+  <int value="21" label="UnableToRetrieveGmailAndGoogleSmartFeaturesConsent"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/actor/tools/attempt_otp_filling_metrics.h:AttemptOtpFillingEvent) -->
@@ -85,6 +127,17 @@ found in the LICENSE file.
 
 <!-- LINT.ThenChange(//chrome/browser/actor/tools/attempt_otp_filling_tool_request.h:AttemptOtpFillingPredictedOtpType) -->
 
+<!-- LINT.IfChange(GmailOtpConfirmationDialogInteraction) -->
+
+<enum name="GmailOtpConfirmationDialogInteraction">
+  <int value="0" label="ShowDialog"/>
+  <int value="1" label="ErrorResponse"/>
+  <int value="2" label="PermissionDenied"/>
+  <int value="3" label="PermissionGranted"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/tools/attempt_otp_filling_metrics.h:GmailOtpConfirmationDialogInteraction) -->
+
 <!-- LINT.IfChange(GmailOtpOptInCardInteraction) -->
 
 <enum name="GmailOtpOptInCardInteraction">
@@ -96,22 +149,20 @@ found in the LICENSE file.
 
 <!-- LINT.ThenChange(//chrome/browser/actor/tools/attempt_otp_filling_metrics.h:GmailOtpOptInCardInteraction) -->
 
-<!-- LINT.IfChange(VerifyIsActorLoginFlowEvent) -->
+<!-- LINT.IfChange(GmailOtpSenderDomainMatchType) -->
 
-<enum name="VerifyIsActorLoginFlowEvent">
-  <int value="0" label="Start"/>
-  <int value="1" label="NoActorLoginContext"/>
-  <int value="2" label="FrameNotInLoginContext"/>
-  <int value="3" label="AllFramesHaveTooManyNavigations"/>
-  <int value="4" label="NoMatch"/>
-  <int value="5" label="PslMatchAllowed"/>
-  <int value="6" label="PslMatchDisallowed"/>
-  <int value="7" label="GroupedOrOtherMismatch"/>
-  <int value="8" label="ExactMatchAllowed"/>
-  <int value="9" label="AffiliatedMatchAllowed"/>
+<enum name="GmailOtpSenderDomainMatchType">
+  <int value="0" label="Unknown"/>
+  <int value="1" label="NoMatch"/>
+  <int value="2" label="Grouped"/>
+  <int value="3" label="Psl"/>
+  <int value="4" label="GroupedAndPsl"/>
+  <int value="5" label="Exact"/>
+  <int value="6" label="Affiliated"/>
+  <int value="7" label="FrameIsWwwPsl"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/actor/tools/attempt_otp_filling_metrics.h:VerifyIsActorLoginFlowEvent) -->
+<!-- LINT.ThenChange(//components/one_time_tokens/core/browser/gmail_otp_retriever.h:GmailOtpSenderDomainMatchType) -->
 
 </enums>
 

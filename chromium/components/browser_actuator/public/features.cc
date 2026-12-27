@@ -7,6 +7,9 @@
 namespace browser_actuator {
 
 BASE_FEATURE(kBrowserActuator, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kBrowserActuatorInternals, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kEnableBrowserActuatorForGlicExperimentalTriggering,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 const base::FeatureParam<std::string> kBrowserActuatorOAuth2ScopeParam{
     &kBrowserActuator, "BrowserActuatorOAuth2Scope",

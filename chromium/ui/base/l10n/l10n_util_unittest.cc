@@ -10,20 +10,26 @@
 #include <array>
 #include <cstring>
 #include <memory>
+#include <string_view>
+#include <thread>
 
 #include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file_util.h"
 #include "base/i18n/case_conversion.h"
+#include "base/i18n/icubridge/supported_locales.h"
 #include "base/i18n/language_tag.h"
 #include "base/i18n/rtl.h"
+#include "base/i18n/tag_converters.h"
+#include "base/i18n/test/scoped_icu_locale.h"
 #include "base/i18n/time_formatting.h"
+#include "base/logging.h"
 #include "base/path_service.h"
 #include "base/strings/pattern.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/test/icu_test_util.h"
 #include "base/test/scoped_path_override.h"
 #include "build/build_config.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -43,6 +49,8 @@ namespace {
 
 using ::base::ASCIIToUTF16;
 using ::base::UTF8ToUTF16;
+using ::base::i18n::GetKnownLanguageTag;
+using ::base::i18n::GetLanguageTagFromString;
 using ::base::i18n::LanguageTag;
 using ::testing::ElementsAre;
 
@@ -59,7 +67,98 @@ class StringWrapper {
   std::u16string string_;
 };
 
-using L10nUtilTest = PlatformTest;
+#if !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_ANDROID)
+// On Mac, we are disabling this test because GetApplicationLocale() as an
+// API isn't something that we'll easily be able to unit test in this manner.
+// The meaning of that API, on the Mac, is "the locale used by Cocoa's main
+// nib file", which clearly can't be stubbed by a test app that doesn't use
+// Cocoa.
+
+// On Android, we are disabling this test since GetApplicationLocale() just
+// returns the system's locale, which, similarly, is not easily unit tested.
+#if BUILDFLAG(IS_POSIX) && defined(USE_GLIB) && !BUILDFLAG(IS_CHROMEOS)
+const bool kPlatformHasDefaultLocale = true;
+const bool kUseLocaleFromEnvironment = true;
+const bool kSupportsLocalePreference = false;
+#elif BUILDFLAG(IS_WIN)
+const bool kPlatformHasDefaultLocale = true;
+const bool kUseLocaleFromEnvironment = false;
+const bool kSupportsLocalePreference = true;
+#else
+const bool kPlatformHasDefaultLocale = false;
+const bool kUseLocaleFromEnvironment = false;
+const bool kSupportsLocalePreference = true;
+#endif
+
+// Make fake locale files.
+constexpr auto kDefaultLocalesOnDisk = std::to_array<std::string_view>({
+    "am",
+    "ca",
+    "en-GB",
+    "en-US",
+    "es",
+    "es-419",
+    "fil",
+    "fr",
+    "he",
+    "nb",
+    "pt-BR",
+    "pt-PT",
+    "zh-CN",
+    "zh-TW",
+});
+
+class L10nUtilTest : public PlatformTest {
+ public:
+  L10nUtilTest()
+      : locale_dir_override_(ui::DIR_LOCALES),
+        env_(base::Environment::Create()) {}
+  ~L10nUtilTest() override = default;
+
+  void SetUp() override {
+    PlatformTest::SetUp();
+    env().UnSetVar("LC_ALL");
+    env().UnSetVar("LANGUAGE");
+    env().UnSetVar("LANG");
+    env().UnSetVar("LC_MESSAGES");
+  }
+
+  void SetUpLocales(base::span<const std::string_view> locales) {
+    // Use a temporary locale dir so we don't have to actually build the locale
+    // pak files for this test.
+    base::FilePath new_locale_dir;
+    ASSERT_TRUE(base::PathService::Get(ui::DIR_LOCALES, &new_locale_dir));
+    for (const std::string_view filename_str : locales) {
+      base::FilePath filename =
+          new_locale_dir.AppendASCII(base::StrCat({filename_str, ".pak"}));
+      base::WriteFile(filename, "");
+    }
+  }
+
+  void SetDefaultLocaleForTest(const LanguageTag& tag,
+                               base::Environment* env = nullptr) {
+    if (env == nullptr) {
+      env = env_.get();
+    }
+    if (kUseLocaleFromEnvironment) {
+      env->SetVar("LANGUAGE", tag.ToLegacyICUFormat());
+    } else {
+      SetIcuLocaleForTest(tag);
+    }
+  }
+
+  void SetIcuLocaleForTest(const LanguageTag& tag) {
+    icu_locale_override_.reset();
+    icu_locale_override_.emplace(tag);
+  }
+
+  base::Environment& env() { return *env_; }
+
+ private:
+  base::ScopedPathOverride locale_dir_override_;
+  std::unique_ptr<base::Environment> env_;
+  std::optional<base::i18n::ScopedDefaultIcuLocale> icu_locale_override_;
+};
 
 TEST_F(L10nUtilTest, GetString) {
   std::string s = l10n_util::GetStringUTF8(IDS_SIMPLE);
@@ -75,85 +174,25 @@ TEST_F(L10nUtilTest, GetString) {
   EXPECT_EQ(u"You owe me $$1.", s16);
 }
 
-#if !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_ANDROID)
-// On Mac, we are disabling this test because GetApplicationLocale() as an
-// API isn't something that we'll easily be able to unit test in this manner.
-// The meaning of that API, on the Mac, is "the locale used by Cocoa's main
-// nib file", which clearly can't be stubbed by a test app that doesn't use
-// Cocoa.
-
-// On Android, we are disabling this test since GetApplicationLocale() just
-// returns the system's locale, which, similarly, is not easily unit tested.
-
-#if BUILDFLAG(IS_POSIX) && defined(USE_GLIB) && !BUILDFLAG(IS_CHROMEOS)
-const bool kPlatformHasDefaultLocale = true;
-const bool kUseLocaleFromEnvironment = true;
-const bool kSupportsLocalePreference = false;
-#elif BUILDFLAG(IS_WIN)
-const bool kPlatformHasDefaultLocale = true;
-const bool kUseLocaleFromEnvironment = false;
-const bool kSupportsLocalePreference = true;
-#else
-const bool kPlatformHasDefaultLocale = false;
-const bool kUseLocaleFromEnvironment = false;
-const bool kSupportsLocalePreference = true;
-#endif
-
-void SetDefaultLocaleForTest(const std::string& tag, base::Environment* env) {
-  if (kUseLocaleFromEnvironment)
-    env->SetVar("LANGUAGE", tag);
-  else
-    base::i18n::SetICUDefaultLocale(tag);
-}
-
-TEST_F(L10nUtilTest, GetAppLocale) {
-  std::unique_ptr<base::Environment> env;
-  // Use a temporary locale dir so we don't have to actually build the locale
-  // pak files for this test.
-  base::ScopedPathOverride locale_dir_override(ui::DIR_LOCALES);
-  base::FilePath new_locale_dir;
-  ASSERT_TRUE(base::PathService::Get(ui::DIR_LOCALES, &new_locale_dir));
-  // Make fake locale files.
-  auto filenames = std::to_array<std::string>({
-      "am",
-      "ca",
-      "ca-u-va-valencia",
-      "en-GB",
-      "en-US",
-      "es",
-      "es-419",
-      "fil",
-      "fr",
-      "he",
-      "nb",
-      "pt-BR",
-      "pt-PT",
-      "zh-CN",
-      "zh-TW",
-  });
-
-  for (const std::string& filename_str : filenames) {
-    base::FilePath filename = new_locale_dir.AppendASCII(filename_str + ".pak");
-    base::WriteFile(filename, "");
-  }
-
-  // Keep a copy of ICU's default locale before we overwrite it.
-  const std::string original_locale = base::i18n::GetConfiguredLocale();
-
+TEST_F(L10nUtilTest, GetAppLocale_HasDefaultLocale_UseLocaleFromEnvironment) {
   if (kPlatformHasDefaultLocale && kUseLocaleFromEnvironment) {
-    env = base::Environment::Create();
+    env().UnSetVar("LC_ALL");
+    env().UnSetVar("LANGUAGE");
+    env().UnSetVar("LANG");
+    env().UnSetVar("LC_MESSAGES");
+    SetUpLocales(kDefaultLocalesOnDisk);
 
     // Test the support of LANGUAGE environment variable.
-    base::i18n::SetICUDefaultLocale("en-US");
-    env->SetVar("LANGUAGE", "xx:fr_CA");
+    SetIcuLocaleForTest(GetKnownLanguageTag("en-US"));
+    env().SetVar("LANGUAGE", "xx:fr_CA");
     EXPECT_EQ("fr", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("fr", icu::Locale::getDefault().getLanguage());
 
-    env->SetVar("LANGUAGE", "xx:yy:en_gb.utf-8@quot");
+    env().SetVar("LANGUAGE", "xx:yy:en_gb.utf-8@quot");
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    env->SetVar("LANGUAGE", "xx:zh-hk");
+    env().SetVar("LANGUAGE", "xx:zh-hk");
     EXPECT_EQ("zh-TW", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("zh", icu::Locale::getDefault().getLanguage());
 
@@ -161,178 +200,265 @@ TEST_F(L10nUtilTest, GetAppLocale) {
     // when LANGUAGE is specified. If no language specified in LANGUAGE is
     // valid,
     // then just fallback to the default language, which is en-US for us.
-    base::i18n::SetICUDefaultLocale("fr-FR");
-    env->SetVar("LANGUAGE", "xx:yy");
+    SetIcuLocaleForTest(GetKnownLanguageTag("fr-FR"));
+    env().SetVar("LANGUAGE", "xx:yy");
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    env->SetVar("LANGUAGE", "/fr:zh_CN");
+    env().SetVar("LANGUAGE", "/fr:zh_CN");
     EXPECT_EQ("zh-CN", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("zh", icu::Locale::getDefault().getLanguage());
 
     // Test prioritization of the different environment variables.
-    env->SetVar("LANGUAGE", "fr");
-    env->SetVar("LC_ALL", "es");
-    env->SetVar("LC_MESSAGES", "he");
-    env->SetVar("LANG", "nb");
+    env().SetVar("LANGUAGE", "fr");
+    env().SetVar("LC_ALL", "es");
+    env().SetVar("LC_MESSAGES", "he");
+    env().SetVar("LANG", "nb");
     EXPECT_EQ("fr", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("fr", icu::Locale::getDefault().getLanguage());
-    env->UnSetVar("LANGUAGE");
+    env().UnSetVar("LANGUAGE");
     EXPECT_EQ("es", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("es", icu::Locale::getDefault().getLanguage());
-    env->UnSetVar("LC_ALL");
+    env().UnSetVar("LC_ALL");
     EXPECT_EQ("he", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("he", icu::Locale::getDefault().getLanguage());
-    env->UnSetVar("LC_MESSAGES");
+    env().UnSetVar("LC_MESSAGES");
     EXPECT_EQ("nb", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("nb", icu::Locale::getDefault().getLanguage());
-    env->UnSetVar("LANG");
+    env().UnSetVar("LANG");
 
-    SetDefaultLocaleForTest("ca", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("ca"));
     EXPECT_EQ("ca", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("ca", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("ca-ES", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("ca-ES"));
     EXPECT_EQ("ca", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("ca", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("ca@valencia", env.get());
-    EXPECT_EQ("ca-u-va-valencia",
-              l10n_util::GetApplicationLocale(std::string()));
+    SetDefaultLocaleForTest(*GetLanguageTagFromString("ca_ES@valencia"));
+    EXPECT_EQ("ca", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("ca", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("ca_ES@valencia", env.get());
-    EXPECT_EQ("ca-u-va-valencia",
-              l10n_util::GetApplicationLocale(std::string()));
-    EXPECT_STREQ("ca", icu::Locale::getDefault().getLanguage());
-
-    SetDefaultLocaleForTest("ca_ES.UTF8@valencia", env.get());
-    EXPECT_EQ("ca-u-va-valencia",
-              l10n_util::GetApplicationLocale(std::string()));
+    SetDefaultLocaleForTest(*GetLanguageTagFromString("ca_ES.UTF8@valencia"));
+    EXPECT_EQ("ca", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("ca", icu::Locale::getDefault().getLanguage());
   }
+}
 
-  SetDefaultLocaleForTest("en-US", env.get());
+// Regression test for https://crbug.com/571157925: the first entry of the
+// LANGUAGE preference list must win even if it only resolves to a locale
+// through fallback (e.g. de_DE -> de), and a later entry has an exact match
+// on disk (e.g. en_US -> en-US).
+TEST_F(L10nUtilTest,
+       GetAppLocale_UseLocaleFromEnvironment_FirstEntryWinsOverExactFallback) {
+  if (!kPlatformHasDefaultLocale || !kUseLocaleFromEnvironment) {
+    GTEST_SKIP() << "Only relevant on platforms reading LANGUAGE.";
+  }
+  SetUpLocales(kDefaultLocalesOnDisk);
+  constexpr auto kExtraLocales = std::to_array<std::string_view>({"de"});
+  SetUpLocales(kExtraLocales);
+  SetIcuLocaleForTest(GetKnownLanguageTag("en-US"));
+  env().SetVar("LANG", "de_DE.UTF-8");
+
+  // Control cases from the bug report, which work correctly.
+  env().UnSetVar("LANGUAGE");
+  EXPECT_EQ("de", l10n_util::GetApplicationLocale(std::string()));
+  env().SetVar("LANGUAGE", "de_DE");
+  EXPECT_EQ("de", l10n_util::GetApplicationLocale(std::string()));
+  env().SetVar("LANGUAGE", "de_DE:de");
+  EXPECT_EQ("de", l10n_util::GetApplicationLocale(std::string()));
+  env().SetVar("LANGUAGE", "de_DE:en");
+  EXPECT_EQ("de", l10n_util::GetApplicationLocale(std::string()));
+
+  // Failing cases from the bug report: the regional `en_US` fallback has an
+  // exact match on disk and must not override the preferred `de_DE`.
+  env().SetVar("LANGUAGE", "de_DE:en_US");
+  EXPECT_EQ("de", l10n_util::GetApplicationLocale(std::string()));
+  env().SetVar("LANGUAGE", "de_DE:en_US:en");
+  EXPECT_EQ("de", l10n_util::GetApplicationLocale(std::string()));
+
+  // Same issue with a different language pair.
+  env().SetVar("LANGUAGE", "fr_FR:en_US");
+  EXPECT_EQ("fr", l10n_util::GetApplicationLocale(std::string()));
+  env().SetVar("LANGUAGE", "fr_CA:en_GB");
+  EXPECT_EQ("fr", l10n_util::GetApplicationLocale(std::string()));
+
+  // Spanish case
+  env().SetVar("LANGUAGE", "es_MX:en_US");
+  EXPECT_EQ("es-419", l10n_util::GetApplicationLocale(std::string()));
+  env().SetVar("LANGUAGE", "es_ES:en_GB");
+  EXPECT_EQ("es", l10n_util::GetApplicationLocale(std::string()));
+}
+
+TEST_F(L10nUtilTest, GetAppLocaleBasicTest) {
+  SetUpLocales(kDefaultLocalesOnDisk);
+
+  SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
   EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(std::string()));
   EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-  SetDefaultLocaleForTest("xx", env.get());
+  SetDefaultLocaleForTest(*GetLanguageTagFromString("xx"));
   EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(std::string()));
   EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
+}
 
+TEST_F(L10nUtilTest, GetAppLocale_NoPlatformHasDefaultLocale) {
   if (!kPlatformHasDefaultLocale) {
+    SetUpLocales(kDefaultLocalesOnDisk);
+    // Keep a copy of ICU's default locale before we overwrite it.
+    const std::string original_locale = base::i18n::GetConfiguredLocale();
+
     // ChromeOS & embedded use only browser prefs in GetApplicationLocale(),
     // ignoring the environment, and default to en-US. Other platforms honor
     // the default locale from the OS or environment.
-    SetDefaultLocaleForTest("en-GB", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-GB"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(""));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-US", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale("en-GB"));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-US", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale("en-AU"));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-US", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale("en-NZ"));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-US", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale("en-CA"));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-US", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale("en-ZA"));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
-  } else {
+  }
+}
+
+TEST_F(L10nUtilTest, GetAppLocale_PlatformHasDefaultLocale) {
+  if (kPlatformHasDefaultLocale) {
+    SetUpLocales(kDefaultLocalesOnDisk);
     // Most platforms have an OS-provided locale. This locale is preferred.
-    SetDefaultLocaleForTest("en-GB", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-GB"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("fr-CA", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("fr-CA"));
     EXPECT_EQ("fr", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("fr", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("es-MX", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("es-MX"));
     EXPECT_EQ("es-419", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("es", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("es-AR", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("es-AR"));
     EXPECT_EQ("es-419", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("es", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("es-ES", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("es-ES"));
     EXPECT_EQ("es", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("es", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("es", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("es"));
     EXPECT_EQ("es", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("es", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("pt-PT", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("pt-PT"));
     EXPECT_EQ("pt-PT", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("pt", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("pt-BR", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("pt-BR"));
     EXPECT_EQ("pt-BR", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("pt", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("pt-AO", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("pt-AO"));
     EXPECT_EQ("pt-PT", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("pt", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("pt", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("pt"));
     EXPECT_EQ("pt-BR", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("pt", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("zh-HK", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("zh-HK"));
     EXPECT_EQ("zh-TW", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("zh", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("zh-MO", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("zh-MO"));
     EXPECT_EQ("zh-TW", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("zh", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("zh-SG", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("zh-SG"));
     EXPECT_EQ("zh-CN", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("zh", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("zh", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("zh"));
     EXPECT_EQ("zh-CN", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("zh", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-CA", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-CA"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-AU", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-AU"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-NZ", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-NZ"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    SetDefaultLocaleForTest("en-ZA", env.get());
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-ZA"));
     EXPECT_EQ("en-GB", l10n_util::GetApplicationLocale(std::string()));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
+
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-LR"));
+    EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(std::string()));
+
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-PH"));
+    EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(std::string()));
+
+    SetDefaultLocaleForTest(GetKnownLanguageTag("zh-HK"));
+    EXPECT_EQ("zh-TW", l10n_util::GetApplicationLocale(std::string()));
+
+    SetDefaultLocaleForTest(GetKnownLanguageTag("zh-MO"));
+    EXPECT_EQ("zh-TW", l10n_util::GetApplicationLocale(std::string()));
+
+    SetDefaultLocaleForTest(GetKnownLanguageTag("zh-SG"));
+    EXPECT_EQ("zh-CN", l10n_util::GetApplicationLocale(std::string()));
+
+    SetDefaultLocaleForTest(*GetLanguageTagFromString("iw"));
+    EXPECT_EQ("he", l10n_util::GetApplicationLocale(std::string()));
+
+    SetDefaultLocaleForTest(*GetLanguageTagFromString("tl"));
+    EXPECT_EQ("fil", l10n_util::GetApplicationLocale(std::string()));
+
+    SetDefaultLocaleForTest(GetKnownLanguageTag("pt"));
+    EXPECT_EQ("pt-BR", l10n_util::GetApplicationLocale(std::string()));
   }
+}
 
-  SetDefaultLocaleForTest("en-US", env.get());
+TEST_F(L10nUtilTest, GetAppLocale_PlatformHasDefaultLocalePtBr) {
+  if (kPlatformHasDefaultLocale) {
+    SetUpLocales(kDefaultLocalesOnDisk);
+    SetDefaultLocaleForTest(GetKnownLanguageTag("pt"));
+    EXPECT_EQ("pt-BR", l10n_util::GetApplicationLocale(std::string()));
+  }
+}
 
+TEST_F(L10nUtilTest, GetAppLocale_SupportsLocalePreference) {
   if (kSupportsLocalePreference) {
+    SetUpLocales(kDefaultLocalesOnDisk);
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
     // On windows, the user can override the locale in preferences.
-    base::i18n::SetICUDefaultLocale("en-US");
+    SetIcuLocaleForTest(GetKnownLanguageTag("en-US"));
     EXPECT_EQ("fr", l10n_util::GetApplicationLocale("fr"));
     EXPECT_STREQ("fr", icu::Locale::getDefault().getLanguage());
     EXPECT_EQ("fr", l10n_util::GetApplicationLocale("fr-CA"));
     EXPECT_STREQ("fr", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("en-US");
+    SetIcuLocaleForTest(GetKnownLanguageTag("en-US"));
     // Aliases iw, no, tl to he, nb, fil.
     EXPECT_EQ("he", l10n_util::GetApplicationLocale("iw"));
     EXPECT_STREQ("he", icu::Locale::getDefault().getLanguage());
@@ -349,59 +475,77 @@ TEST_F(L10nUtilTest, GetAppLocale) {
     EXPECT_EQ("es-419", l10n_util::GetApplicationLocale("es-AR"));
     EXPECT_STREQ("es", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("es-AR");
+    SetIcuLocaleForTest(GetKnownLanguageTag("es-AR"));
     EXPECT_EQ("es", l10n_util::GetApplicationLocale("es"));
     EXPECT_STREQ("es", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("zh-HK");
+    SetIcuLocaleForTest(GetKnownLanguageTag("zh-HK"));
     EXPECT_EQ("zh-CN", l10n_util::GetApplicationLocale("zh-CN"));
     EXPECT_STREQ("zh", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("he");
+    SetIcuLocaleForTest(GetKnownLanguageTag("he"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale("en"));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("he");
+    SetIcuLocaleForTest(GetKnownLanguageTag("he"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale("en", false));
     EXPECT_STREQ("he", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("de");
+    SetIcuLocaleForTest(GetKnownLanguageTag("de"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale("xx", false));
     EXPECT_STREQ("de", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("de");
+    SetIcuLocaleForTest(GetKnownLanguageTag("de"));
     EXPECT_EQ("fr", l10n_util::GetApplicationLocale("fr", false));
     EXPECT_STREQ("de", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("de");
+    SetIcuLocaleForTest(GetKnownLanguageTag("de"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale("en", false));
     EXPECT_STREQ("de", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("de");
+    SetIcuLocaleForTest(GetKnownLanguageTag("de"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale("en-US", true));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
-  } else {
-    base::i18n::SetICUDefaultLocale("de");
+  }
+}
+
+TEST_F(L10nUtilTest, GetAppLocale_NoSupportsLocalePreference) {
+  if (!kSupportsLocalePreference) {
+    SetDefaultLocaleForTest(GetKnownLanguageTag("en-US"));
+    SetUpLocales(kDefaultLocalesOnDisk);
+    SetIcuLocaleForTest(GetKnownLanguageTag("de"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(std::string(), false));
     EXPECT_STREQ("de", icu::Locale::getDefault().getLanguage());
 
-    base::i18n::SetICUDefaultLocale("de");
+    SetIcuLocaleForTest(GetKnownLanguageTag("de"));
     EXPECT_EQ("en-US", l10n_util::GetApplicationLocale(std::string(), true));
     EXPECT_STREQ("en", icu::Locale::getDefault().getLanguage());
   }
+}
+
+// TODO(crbug.com/556065800): Re-enable this test.
+TEST_F(L10nUtilTest, GetAppLocale_NoSupportsLocalePreference_Nb) {
+  if (!kSupportsLocalePreference) {
+    SetUpLocales(kDefaultLocalesOnDisk);
+    SetDefaultLocaleForTest(GetKnownLanguageTag("no"));
+    EXPECT_EQ("nb", l10n_util::GetApplicationLocale(std::string(), true));
+  }
+}
 
 #if BUILDFLAG(IS_WIN)
-  base::i18n::SetICUDefaultLocale("am");
+TEST_F(L10nUtilTest, GetAppLocaleWin) {
+  SetUpLocales(kDefaultLocalesOnDisk);
+  SetIcuLocaleForTest(GetKnownLanguageTag("am"));
   EXPECT_EQ("am", l10n_util::GetApplicationLocale(""));
   EXPECT_STREQ("am", icu::Locale::getDefault().getLanguage());
-  base::i18n::SetICUDefaultLocale("en-GB");
+  SetIcuLocaleForTest(GetKnownLanguageTag("en-GB"));
   EXPECT_EQ("am", l10n_util::GetApplicationLocale("am"));
   EXPECT_STREQ("am", icu::Locale::getDefault().getLanguage());
+}
 #endif  // BUILDFLAG(IS_WIN)
 
-  // Clean up.
-  base::i18n::SetICUDefaultLocale(original_locale);
-}
+#else
+using L10nUtilTest = PlatformTest;
 #endif  // !BUILDFLAG(IS_APPLE)
 
 TEST_F(L10nUtilTest, SortStringsUsingFunction) {
@@ -450,21 +594,27 @@ void CheckUiDisplayNameForLocale(const std::string& locale,
   }
 }
 
-TEST_F(L10nUtilTest, GetDisplayNameForLocaleWithoutCountry) {
-  ASSERT_EQ(u"English", l10n_util::GetDisplayNameForLocaleWithoutCountry(
-                            "en-US", "en", false));
-  ASSERT_EQ(u"English", l10n_util::GetDisplayNameForLocaleWithoutCountry(
-                            "en-GB", "en", false));
-  ASSERT_EQ(u"English", l10n_util::GetDisplayNameForLocaleWithoutCountry(
-                            "en-AU", "en", false));
-  ASSERT_EQ(u"English", l10n_util::GetDisplayNameForLocaleWithoutCountry(
-                            "en", "en", false));
-  EXPECT_EQ(u"Spanish", l10n_util::GetDisplayNameForLocaleWithoutCountry(
-                            "es-419", "en", false));
-  EXPECT_EQ(u"Chinese", l10n_util::GetDisplayNameForLocaleWithoutCountry(
-                            "zh-CH", "en", false));
-  EXPECT_EQ(u"Chinese", l10n_util::GetDisplayNameForLocaleWithoutCountry(
-                            "zh-TW", "en", false));
+TEST_F(L10nUtilTest, GetDisplayNameForLocaleWithLanguageSubtagOnly) {
+  auto test_display_name = [](std::string_view locale,
+                              std::string_view display_locale, bool is_for_ui) {
+    std::optional<base::i18n::LanguageTag> locale_tag =
+        base::i18n::GetLanguageTagFromString(locale);
+    std::optional<base::i18n::LanguageTag> display_locale_tag =
+        base::i18n::GetLanguageTagFromString(display_locale);
+    if (!locale_tag || !display_locale_tag) {
+      return std::u16string();
+    }
+    return l10n_util::GetDisplayNameForLocale(
+        locale_tag->WithLanguageSubtagOnly(), *display_locale_tag, is_for_ui);
+  };
+
+  ASSERT_EQ(u"English", test_display_name("en-US", "en", false));
+  ASSERT_EQ(u"English", test_display_name("en-GB", "en", false));
+  ASSERT_EQ(u"English", test_display_name("en-AU", "en", false));
+  ASSERT_EQ(u"English", test_display_name("en", "en", false));
+  EXPECT_EQ(u"Spanish", test_display_name("es-419", "en", false));
+  EXPECT_EQ(u"Chinese", test_display_name("zh-CH", "en", false));
+  EXPECT_EQ(u"Chinese", test_display_name("zh-TW", "en", false));
 }
 
 TEST_F(L10nUtilTest, GetDisplayNameForLocale) {
@@ -494,14 +644,14 @@ TEST_F(L10nUtilTest, GetDisplayNameForLocale) {
   result = l10n_util::GetDisplayNameForLocale("es-419", "en", false);
   EXPECT_EQ(u"Spanish (Latin America)", result);
 
-  result = l10n_util::GetDisplayNameForLocale("mo", "en", false);
+  result = l10n_util::GetDisplayNameForLocale("mo-MD", "en", false);
   EXPECT_EQ(l10n_util::GetDisplayNameForLocale("ro-MD", "en", false), result);
 
-  result = l10n_util::GetDisplayNameForLocale("-BR", "en", false);
+  result = l10n_util::GetDisplayNameForCountry("BR", "en");
   EXPECT_EQ(u"Brazil", result);
 
-  result = l10n_util::GetDisplayNameForLocale("xyz-xyz", "en", false);
-  EXPECT_EQ(u"xyz (XYZ)", result);
+  result = l10n_util::GetDisplayNameForLocale("xx-XX", "en", false);
+  EXPECT_EQ(u"xx (XX)", result);
 
   // Make sure that en-GB locale has the corect display names.
   result = l10n_util::GetDisplayNameForLocale("en", "en-GB", false);
@@ -512,15 +662,12 @@ TEST_F(L10nUtilTest, GetDisplayNameForLocale) {
   // Check for directional markers when using RTL languages to ensure that
   // direction neutral characters such as parentheses are properly formatted.
 
-  // Keep a copy of ICU's default locale before we overwrite it.
-  const std::string original_locale = base::i18n::GetConfiguredLocale();
-
-  base::i18n::SetICUDefaultLocale("he");
-  CheckUiDisplayNameForLocale("en-US", "en", false);
-  CheckUiDisplayNameForLocale("en-US", "he", true);
-
-  // Clean up.
-  base::i18n::SetICUDefaultLocale(original_locale);
+  {
+    base::i18n::ScopedDefaultIcuLocale scoped_locale(
+        base::i18n::GetKnownLanguageTag("he"));
+    CheckUiDisplayNameForLocale("en-US", "en", false);
+    CheckUiDisplayNameForLocale("en-US", "he", true);
+  }
 
   // ToUpper and ToLower should work with embedded NULLs.
   const size_t length_with_null = 4;
@@ -555,35 +702,13 @@ TEST_F(L10nUtilTest, MAYBE_GetDisplayNameForCountry) {
   result = l10n_util::GetDisplayNameForCountry("419", "en");
   EXPECT_EQ(u"Latin America", result);
 
-  result = l10n_util::GetDisplayNameForCountry("xyz", "en");
-  EXPECT_EQ(u"XYZ", result);
+  result = l10n_util::GetDisplayNameForCountry("XX", "en");
+  EXPECT_EQ(u"XX", result);
 }
 
 TEST_F(L10nUtilTest, GetDisplayNameForCountryEmptyCode) {
   std::u16string result = l10n_util::GetDisplayNameForCountry("", "en");
   EXPECT_EQ(u"", result);
-}
-
-TEST_F(L10nUtilTest, GetParentLocales) {
-  EXPECT_THAT(l10n_util::GetParentLocales("sr_Cyrl_RS"),
-              ElementsAre("sr_Cyrl_RS", "sr_Cyrl", "sr"));
-}
-
-TEST_F(L10nUtilTest, TimeDurationFormatAllLocales) {
-  base::test::ScopedRestoreICUDefaultLocale restore_locale;
-
-  // Verify that base::TimeDurationFormat() works for all available locales:
-  // http://crbug.com/707515
-  base::TimeDelta kDelta = base::Minutes(15 * 60 + 42);
-  for (const std::string& locale : l10n_util::GetAvailableICULocales()) {
-    base::i18n::SetICUDefaultLocale(locale);
-    std::u16string str;
-    const bool result =
-        base::TimeDurationFormat(kDelta, base::DURATION_WIDTH_NUMERIC, &str);
-    EXPECT_TRUE(result) << "Failed to format duration for " << locale;
-    if (result)
-      EXPECT_FALSE(str.empty()) << "Got empty string for " << locale;
-  }
 }
 
 TEST_F(L10nUtilTest, GetUserFacingUILocaleList) {
@@ -617,7 +742,7 @@ TEST_F(L10nUtilTest, GetUserFacingUILocaleList) {
   // our list of Accept-Language locales.
   EXPECT_FALSE(locales.contains("en-DE"));
   // Esperanto. Unlikely to be localised and historically included in
-  // GetAvailableICULocales.
+  // GetSupportedIcuLocales.
   EXPECT_FALSE(locales.contains("eo"));
 }
 
@@ -675,7 +800,8 @@ TEST_F(L10nUtilTest, KeepAcceptedLanguages) {
 }
 
 TEST_F(L10nUtilTest, FormatStringComputeCorrectOffsetInRTL) {
-  base::i18n::SetICUDefaultLocale("ar");
+  base::i18n::ScopedDefaultIcuLocale scoped_locale(
+      base::i18n::GetKnownLanguageTag("ar"));
   ASSERT_EQ(true, base::i18n::IsRTL());
   // Use a format string that contains Strong RTL Chars.
   const std::u16string kFormatString(u"كلمة مرور $1");

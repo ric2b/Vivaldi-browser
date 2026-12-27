@@ -43,13 +43,6 @@ export function isGoogleOneOfferFilesBannerEligibleAndEnabled() {
 }
 
 /**
- * Returns true if FilesSinglePartitionFormat flag is enabled.
- */
-export function isSinglePartitionFormatEnabled() {
-  return isFlagEnabled('FILES_SINGLE_PARTITION_FORMAT_ENABLED');
-}
-
-/**
  * Returns whether the DriveFsBulkPinning feature flag is enabled.
  */
 export function isDriveFsBulkPinningEnabled() {
@@ -61,13 +54,6 @@ export function isDriveFsBulkPinningEnabled() {
  */
 export function isArcVmEnabled() {
   return isFlagEnabled('ARC_VM_ENABLED');
-}
-
-/**
- * Returns true if PluginVM is enabled.
- */
-export function isPluginVmEnabled() {
-  return isFlagEnabled('PLUGIN_VM_ENABLED');
 }
 
 /**

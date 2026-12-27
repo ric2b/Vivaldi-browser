@@ -17,6 +17,7 @@
 #import "ios/chrome/browser/shared/model/url/url_util.h"
 #import "ios/chrome/browser/shared/model/web_state_list/active_web_state_observation_forwarder.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list_observer_bridge.h"
+#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/web/public/navigation/navigation_context.h"
 #import "ios/web/public/web_client.h"
@@ -81,6 +82,7 @@ using vivaldi::kVivaldiUIScheme;
   DCHECK(locationBarModel);
   self = [super init];
   if (self) {
+    _active = YES;
     _locationBarModel = locationBarModel;
     _webStateListObserver = std::make_unique<WebStateListObserverBridge>(self);
     _webStateObserver = std::make_unique<web::WebStateObserverBridge>(self);
@@ -122,6 +124,18 @@ using vivaldi::kVivaldiUIScheme;
 
 #pragma mark - Setters
 
+- (void)setActive:(BOOL)active {
+  if (_active == active) {
+    return;
+  }
+  _active = active;
+  if (IsLocationBarPerformanceImprovementsEnabled() && _active &&
+      self.webStateList) {
+    [self notifyConsumerOfChangedLocation];
+    [self notifyConsumerOfChangedSecurityIcon];
+  }
+}
+
 - (void)setConsumer:(id<LocationBarSteadyViewConsumer>)consumer {
   _consumer = consumer;
   if (self.webStateList) {
@@ -150,6 +164,9 @@ using vivaldi::kVivaldiUIScheme;
     return;
   }
   _webContentAreaShowingOverlay = webContentAreaShowingOverlay;
+  if (IsLocationBarPerformanceImprovementsEnabled() && !_active) {
+    return;
+  }
   [self.consumer updateLocationShareable:[self isSharingEnabled]];
 }
 
@@ -206,6 +223,9 @@ using vivaldi::kVivaldiUIScheme;
     didFinishNavigation:(web::NavigationContext*)navigation {
   [self notifyConsumerOfChangedLocation];
   [self notifyConsumerOfChangedSecurityIcon];
+  if (IsLocationBarPerformanceImprovementsEnabled() && !_active) {
+    return;
+  }
   __weak __typeof(self) weakSelf = self;
 
   self.tracker->AddOnInitializedCallback(base::BindRepeating(^(bool success) {
@@ -281,6 +301,9 @@ using vivaldi::kVivaldiUIScheme;
 }
 
 - (void)notifyConsumerOfChangedLocation {
+  if (IsLocationBarPerformanceImprovementsEnabled() && !_active) {
+    return;
+  }
 
   if (IsVivaldiRunning()) {
     std::u16string domain = self.locationBarModel->GetURLForDisplay();
@@ -301,6 +324,9 @@ using vivaldi::kVivaldiUIScheme;
 }
 
 - (void)notifyConsumerOfChangedSecurityIcon {
+  if (IsLocationBarPerformanceImprovementsEnabled() && !_active) {
+    return;
+  }
   [self.consumer updateLocationIcon:[self currentLocationIcon]
                  securityStatusText:[self securityStatusText]];
 }

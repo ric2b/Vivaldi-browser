@@ -6,17 +6,30 @@ module read_aloud.mojom;
 
 import "media/mojo/mojom/audio_data_pipe.mojom";
 import "media/mojo/mojom/audio_output_stream.mojom";
+import "media/mojo/mojom/audio_parameters.mojom";
 import "mojo/public/mojom/base/big_buffer.mojom";
 import "mojo/public/mojom/base/string16.mojom";
 import "mojo/public/mojom/base/time.mojom";
-import "mojo/public/mojom/base/work_in_progress.mojom";
 import "sandbox/policy/mojom/sandbox.mojom";
+import "ui/accessibility/ax_features.mojom";
+
+// Identifies the voice persona / dialogue participant speaking a given text
+// segment. In AI Overview mode, Read Aloud can generate a dialogue between
+// two speakers.
+enum Speaker {
+  // The primary voice (e.g. host / narrator persona in dialogue, or default
+  // voice in single-speaker playback).
+  kSpeaker1 = 0,
+  // The secondary voice (e.g. co-host / subject matter persona in dialogue).
+  kSpeaker2 = 1,
+};
 
 struct TextSegment {
   // 0-based index of this segment in reading order. Echoed back in
   // `OnWordBoundaryReached()` to identify the active DOM/AX node.
   uint32 segment_index;
   mojo_base.mojom.String16 text;
+  Speaker speaker = kSpeaker1;
 };
 
 enum PlaybackState {
@@ -24,18 +37,33 @@ enum PlaybackState {
   kBuffering,
   kPlaying,
   kError,
+  // Browser-only playback lifecycle states, used by the browser's own
+  // UI-facing state machine. These are never sent by the utility process; the
+  // browser rejects them as a bad message if received.
+  kStopped,
+  kPlaybackCreation,
+};
+
+enum PlaybackMode {
+  kClassic = 0,
+  kOverview = 1,
 };
 
 // Interface for controlling playback (ReadAloudService [Browser] ->
 // ReadAloudPlaybackController [Utility])
-// TODO(b/529882158): Migrate from kMojomWorkInProgress to a production
-// feature flag.
-[RuntimeFeature=mojo_base.mojom.kMojomWorkInProgress]
+[RuntimeFeature=ax.mojom.features.kReadAloudNative]
 interface ReadAloudPlaybackController {
   InitializeAudio(pending_remote<media.mojom.AudioOutputStream> stream,
-                  media.mojom.ReadWriteAudioDataPipe data_pipe);
+                  media.mojom.ReadWriteAudioDataPipe data_pipe,
+                  media.mojom.AudioParameters params);
+
   // Replaces the article text. If playback is active, cancels in-flight synthesis,
   // flushes prefetch caches, resets the cursor to index 0, and pauses (`kPaused`).
+  //
+  // Security constraints:
+  // - The number of segments must not exceed `kMaxTextSegments` (1,000).
+  // - The text length of each segment must not exceed `kMaxTextLengthPerSegment` (65,536 characters).
+  // Exceeding these limits will trigger a bad message error and close the receiver channel.
   SetTextContent(array<TextSegment> segments);
   Play();
   Pause();
@@ -43,8 +71,16 @@ interface ReadAloudPlaybackController {
   SeekToTime(mojo_base.mojom.TimeDelta position);
   SetVoice(string voice_id);
   // Sets the speech audio speed multiplier (`1.0` is normal speed).
-  // `rate` must be positive (> 0.0); out-of-bounds rates (< 0.25 or > 4.0) are clamped.
+  // `rate` must be positive (> 0.0); out-of-bounds rates (< 0.25 or > 4.0)
+  // are clamped.
   SetPlaybackRate(float rate);
+
+  // Sets the playback mode (`PlaybackMode::kClassic` for verbatim article
+  // reading vs `PlaybackMode::kOverview` for AI-generated summary dialogue).
+  // This defines mode-specific pipeline behaviors such as playback timeouts,
+  // readout content and TTS voices.
+  SetPlaybackMode(PlaybackMode mode);
+
   // Discards all queued audio in both the `ReadWriteAudioDataPipe` (PCM frames)
   // and the utility process's internal `PrefetchCache` (`BigBuffer` audio payloads).
   FlushBuffers();
@@ -52,18 +88,23 @@ interface ReadAloudPlaybackController {
 
 // Interface for receiving status updates
 // (ReadAloudPlaybackController [Utility] -> ReadAloudService [Browser])
-// TODO(b/529882158): Migrate from kMojomWorkInProgress to a production
-// feature flag.
-[RuntimeFeature=mojo_base.mojom.kMojomWorkInProgress]
+[RuntimeFeature=ax.mojom.features.kReadAloudNative]
 interface ReadAloudPlaybackControllerClient {
   OnPlaybackStateChanged(PlaybackState state);
   OnPlaybackDurationChanged(mojo_base.mojom.TimeDelta duration);
   OnWordBoundaryReached(uint32 segment_index,
                         uint32 character_offset,
                         mojo_base.mojom.TimeDelta audio_timestamp);
-  // Synthesizes `text_chunk` into audio. `sequence_id` is a monotonically increasing
-  // request ID used by the utility process to correlate responses and discard stale callbacks.
+  // Emits the sentence-chunked timeline of text extracted from the webpage.
+  // This is called exactly once per playback session during initialization.
+  // `chunks` is a strictly ordered array of sentence segments up to a
+  // limit of 10,000.
+  OnTextChunked(array<mojo_base.mojom.String16> chunks);
+  // Synthesizes `text_chunk` into audio using the voice assigned to `speaker`.
+  // `sequence_id` is a monotonically increasing request ID used by
+  // the utility process to correlate responses and discard stale callbacks.
   RequestSpeechSynthesis(mojo_base.mojom.String16 text_chunk,
+                         Speaker speaker,
                          uint64 sequence_id)
       => (mojo_base.mojom.BigBuffer response_bytes, bool success);
 };
@@ -72,9 +113,6 @@ interface ReadAloudPlaybackControllerClient {
 // connection to the ReadAloudPlaybackController.
 [ServiceSandbox=sandbox.mojom.Sandbox.kUtility]
 interface ReadAloudPlaybackControllerFactory {
-  // TODO(b/529882158): `controller` and `client` parameters form a unified session pair.
-  // They are temporarily nullable (`?`) to satisfy `kMojomWorkInProgress` validation rules.
-  // Make them non-nullable once `kMojomWorkInProgress` is replaced with the production flag.
   // Creates a new controller instance. Successive calls to this method will
   // terminate any existing controller instance and replace it with the new one.
   CreateController(pending_receiver<ReadAloudPlaybackController>? controller,

@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.PersistableBundle;
 import android.view.View;
 
+import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.OneshotSupplier;
@@ -23,6 +24,7 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.layouts.LayoutManager;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserver;
 import org.chromium.chrome.browser.layouts.LayoutType;
+import org.chromium.chrome.browser.tab_ui.TabSwitcherUtils;
 import org.chromium.chrome.browser.toolbar.ToolbarManager;
 import org.chromium.chrome.browser.ui.ExclusiveAccessManager;
 import org.chromium.components.omnibox.AutocompleteInput;
@@ -158,14 +160,14 @@ public class ActivityRecreationController {
      *
      * @param savedInstanceState The {@link Bundle} that is used to restore the UI state.
      */
-    public void restoreUiState(Bundle savedInstanceState) {
+    public void restoreUiState(@Nullable Bundle savedInstanceState) {
         LayoutManager layoutManager = mLayoutManagerSupplier.get();
         if (savedInstanceState == null || layoutManager == null) {
             return;
         }
 
         ActivityRecreationUiState uiState =
-                savedInstanceState.getParcelable(ACTIVITY_RECREATION_UI_STATE);
+                IntentUtils.safeGetParcelable(savedInstanceState, ACTIVITY_RECREATION_UI_STATE);
         if (uiState == null) {
             return;
         }
@@ -324,7 +326,7 @@ public class ActivityRecreationController {
 
     private static void restoreTabSwitcherState(
             boolean isTabSwitcherShown, LayoutManager layoutManager) {
-        if (!isTabSwitcherShown) return;
+        if (!isTabSwitcherShown || TabSwitcherUtils.isGridTabSwitcherDisabled()) return;
         layoutManager.showLayout(LayoutType.HUB, false);
     }
 

@@ -39,6 +39,10 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_WIN)
+#include "components/memory_pressure/system_memory_pressure_evaluator_win.h"
+#endif
+
 namespace performance_manager {
 
 namespace {
@@ -262,7 +266,9 @@ FreezingPolicy::FreezingPolicy(
   }
 #if BUILDFLAG(IS_WIN)
   if (base::FeatureList::IsEnabled(
-          features::kInfiniteTabsFreezingOnMemoryPressure)) {
+          features::kInfiniteTabsFreezingOnMemoryPressure) ||
+      base::FeatureList::IsEnabled(
+          features::kDisablePeriodicUnfreezeOnCriticalMemoryPressure)) {
     memory_check_timer_.Start(
         FROM_HERE,
         features::kInfiniteTabsFreezingOnMemoryPressureInterval.Get(), this,
@@ -273,11 +279,45 @@ FreezingPolicy::FreezingPolicy(
 
 FreezingPolicy::~FreezingPolicy() = default;
 
+bool FreezingPolicy::IsPeriodicUnfreezeTimerRunningForTesting(
+    const PageNode* page_node) const {
+  return GetFreezingState(page_node).periodic_unfreeze_timer.IsRunning();
+}
+
+void FreezingPolicy::SetIsUnderMemoryPressureForTesting(
+    bool is_under_memory_pressure) {
+#if BUILDFLAG(IS_WIN)
+  memory_check_timer_.Stop();
+#endif
+  OnMemoryPressureStateChanged(
+      is_under_memory_pressure
+          ? base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_MODERATE
+          : base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_NONE);
+}
+
+void FreezingPolicy::SetMemoryPressureLevelForTesting(
+    base::MemoryPressureLevel memory_pressure_level) {
+#if BUILDFLAG(IS_WIN)
+  memory_check_timer_.Stop();
+#endif
+  OnMemoryPressureStateChanged(memory_pressure_level);
+}
+
 void FreezingPolicy::ToggleFreezingOnBatterySaverMode(bool is_enabled) {
   is_battery_saver_active_ = is_enabled;
   // Update frozen state for all connected sets of pages (toggling the state of
   // battery saver mode can affect the frozen state of any connected set).
-  UpdateAllPagesFrozenState();
+  UpdateAllPagesFrozenState(base::LiveTicks::Now());
+}
+
+void FreezingPolicy::SetFreezingEnabledByUser(bool enabled) {
+  if (is_freezing_enabled_by_user_ == enabled) {
+    return;
+  }
+  is_freezing_enabled_by_user_ = enabled;
+  const base::LiveTicks now = base::LiveTicks::Now();
+  UpdateAllPeriodicUnfreezeTimers(now);
+  UpdateAllPagesFrozenState(now);
 }
 
 void FreezingPolicy::AddFreezeVote(PageNode* page_node) {
@@ -426,6 +466,7 @@ void FreezingPolicy::UpdateFrozenState(
 
   const double high_cpu_proportion = features::kFreezingHighCPUProportion.Get();
 
+  const bool is_periodic_unfreezing_active = IsPeriodicUnfreezingActive();
   for (const PageNode* visited_page : connected_pages) {
     auto& page_freezing_state = GetFreezingState(visited_page);
 
@@ -436,7 +477,8 @@ void FreezingPolicy::UpdateFrozenState(
       all_pages_have_freeze_vote = false;
     }
 
-    if (page_freezing_state.IsInUnfreezePeriod(now)) {
+    if (is_periodic_unfreezing_active &&
+        page_freezing_state.IsInUnfreezePeriod(now)) {
       is_in_periodic_unfreeze = true;
     }
 
@@ -462,14 +504,18 @@ void FreezingPolicy::UpdateFrozenState(
              can_freeze_per_type_tracker.CanFreeze(
                  FreezingType::kBatterySaver)) {
     should_be_frozen = true;
-  } else if (can_freeze_per_type_tracker.CanFreeze(
+  } else if (is_freezing_enabled_by_user_ &&
+             can_freeze_per_type_tracker.CanFreeze(
                  FreezingType::kInfiniteTabs) &&
              !is_in_periodic_unfreeze &&
              base::FeatureList::IsEnabled(features::kInfiniteTabsFreezing)) {
     should_be_frozen = true;
-  } else if (can_freeze_per_type_tracker.CanFreeze(
+  } else if (is_freezing_enabled_by_user_ &&
+             can_freeze_per_type_tracker.CanFreeze(
                  FreezingType::kInfiniteTabs) &&
-             !is_in_periodic_unfreeze && is_under_memory_pressure_ &&
+             !is_in_periodic_unfreeze &&
+             memory_pressure_level_ !=
+                 base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_NONE &&
              base::FeatureList::IsEnabled(
                  features::kInfiniteTabsFreezingOnMemoryPressure)) {
     should_be_frozen = true;
@@ -523,16 +569,7 @@ void FreezingPolicy::OnCannotFreezeReasonChange(const PageNode* page_node,
   after_tracker.PopulateWithPageFreezingState(state);
 
   const base::LiveTicks now = base::LiveTicks::Now();
-
-  if (!after_tracker.CanFreeze(FreezingType::kInfiniteTabs)) {
-    // No need to run the periodic unfreeze timer when the tab isn't eligible
-    // for infinite tabs freezing.
-    state.periodic_unfreeze_timer.Stop();
-  } else if (!state.periodic_unfreeze_timer.IsRunning()) {
-    // Start a timer which fires when entering or exiting a periodic unfreeze
-    // period.
-    StartPeriodicUnfreezeTimer(page_node, now);
-  }
+  UpdatePeriodicUnfreezeTimer(page_node, now);
 
   if (before_tracker != after_tracker) {
     UpdateFrozenState(page_node, now);
@@ -778,7 +815,8 @@ void FreezingPolicy::OnPageIsHoldingWebLockChanged(const PageNode* page_node) {
                              CannotFreezeReason::kHoldingWebLock);
 }
 
-void FreezingPolicy::OnMainFrameUrlChanged(const PageNode* page_node) {
+void FreezingPolicy::OnMainFrameUrlChanged(const PageNode* page_node,
+                                           const GURL& previous_url) {
   const bool was_opted_out =
       GetFreezingState(page_node).cannot_freeze_reasons.Has(
           CannotFreezeReason::kOptedOut);
@@ -1053,7 +1091,7 @@ void FreezingPolicy::DiscardFrozenPagesWithGrowingMemoryOnMemoryMeasurement(
   }
 
   const base::ByteSize growth_threshold =
-      base::KiBU(base::checked_cast<uint64_t>(
+      base::KiB(base::checked_cast<uint64_t>(
           features::kFreezingMemoryGrowthThresholdToDiscardKb.Get()));
 
   // Traverse memory measurements to find pages to discard.
@@ -1251,8 +1289,49 @@ void FreezingPolicy::CheckMostRecentlyUsedListSize() {
       base::NotFatalUntil::M140);
 }
 
+bool FreezingPolicy::IsPeriodicUnfreezingActive() const {
+  if (!is_freezing_enabled_by_user_) {
+    return false;
+  }
+  if (memory_pressure_level_ ==
+          base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_CRITICAL &&
+      base::FeatureList::IsEnabled(
+          features::kDisablePeriodicUnfreezeOnCriticalMemoryPressure)) {
+    return false;
+  }
+  return base::FeatureList::IsEnabled(features::kInfiniteTabsFreezing) ||
+         (base::FeatureList::IsEnabled(
+              features::kInfiniteTabsFreezingOnMemoryPressure) &&
+          memory_pressure_level_ !=
+              base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_NONE);
+}
+
+void FreezingPolicy::UpdatePeriodicUnfreezeTimer(const PageNode* page_node,
+                                                 base::LiveTicks now) {
+  auto& state = GetFreezingState(page_node);
+  if (!IsPeriodicUnfreezingActive() ||
+      HasCannotFreezeReasonForType(state.cannot_freeze_reasons,
+                                   FreezingType::kInfiniteTabs)) {
+    state.periodic_unfreeze_timer.Stop();
+    return;
+  }
+
+  if (!state.periodic_unfreeze_timer.IsRunning()) {
+    StartPeriodicUnfreezeTimer(page_node, now);
+  }
+}
+
+void FreezingPolicy::UpdateAllPeriodicUnfreezeTimers(base::LiveTicks now) {
+  for (const PageNode* page_node : GetOwningGraph()->GetAllPageNodes()) {
+    UpdatePeriodicUnfreezeTimer(page_node, now);
+  }
+}
+
 void FreezingPolicy::StartPeriodicUnfreezeTimer(const PageNode* page_node,
                                                 base::LiveTicks now) {
+  if (!IsPeriodicUnfreezingActive()) {
+    return;
+  }
   auto& state = GetFreezingState(page_node);
   CHECK(!state.periodic_unfreeze_timer.IsRunning(), base::NotFatalUntil::M141);
   state.periodic_unfreeze_timer.Start(
@@ -1264,7 +1343,7 @@ void FreezingPolicy::StartPeriodicUnfreezeTimer(const PageNode* page_node,
 void FreezingPolicy::OnPeriodicUnfreezeTimer(const PageNode* page_node) {
   const base::LiveTicks now = base::LiveTicks::Now();
   UpdateFrozenState(page_node, now);
-  StartPeriodicUnfreezeTimer(page_node, now);
+  UpdatePeriodicUnfreezeTimer(page_node, now);
 }
 
 void FreezingPolicy::RecordFreezingEligibilityUKM() {
@@ -1445,21 +1524,39 @@ void FreezingPolicy::CheckMemoryPressureForFreezing() {
 
   bool is_now_under_pressure = available_percent < kPressureThresholdPercent;
 
-  // If the pressure state hasn't changed, there's nothing to do.
-  if (is_now_under_pressure == is_under_memory_pressure_) {
-    return;
+  base::MemoryPressureLevel new_level =
+      base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_NONE;
+  // TODO(b/466015017): Standardize memory pressure handling and remove this
+  // direct dependency on //components/memory_pressure once the experiment
+  // concludes.
+  if (avail <= memory_pressure::win::SystemMemoryPressureEvaluator::
+                   kPhysicalMemoryDefaultCriticalThreshold) {
+    new_level = base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_CRITICAL;
+  } else if (is_now_under_pressure) {
+    new_level = base::MemoryPressureLevel::MEMORY_PRESSURE_LEVEL_MODERATE;
   }
 
-  // The state has changed. Update the flag and re-evaluate all pages.
-  is_under_memory_pressure_ = is_now_under_pressure;
-  UpdateAllPagesFrozenState();
+  OnMemoryPressureStateChanged(new_level);
 
 #endif  // BUILDFLAG(IS_WIN)
 }
 
-void FreezingPolicy::UpdateAllPagesFrozenState() {
-  const base::LiveTicks now = base::LiveTicks::Now();
+void FreezingPolicy::OnMemoryPressureStateChanged(
+    base::MemoryPressureLevel memory_pressure_level) {
+  if (memory_pressure_level == memory_pressure_level_) {
+    return;
+  }
 
+  const bool was_periodic_unfreezing_active = IsPeriodicUnfreezingActive();
+  const base::LiveTicks now = base::LiveTicks::Now();
+  memory_pressure_level_ = memory_pressure_level;
+  if (was_periodic_unfreezing_active != IsPeriodicUnfreezingActive()) {
+    UpdateAllPeriodicUnfreezeTimers(now);
+  }
+  UpdateAllPagesFrozenState(now);
+}
+
+void FreezingPolicy::UpdateAllPagesFrozenState(base::LiveTicks now) {
   base::flat_set<raw_ptr<const PageNode>> visited_pages;
   for (auto& [id, state] : browsing_instance_states_) {
     if (!visited_pages.contains(*state.pages.begin())) {

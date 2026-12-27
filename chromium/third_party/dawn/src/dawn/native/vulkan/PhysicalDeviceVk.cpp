@@ -42,6 +42,7 @@
 #include "src/dawn/native/Limits.h"
 #include "src/dawn/native/vulkan/BackendVk.h"
 #include "src/dawn/native/vulkan/DeviceVk.h"
+#include "src/dawn/native/vulkan/FramebufferFetchHelper.h"
 #include "src/dawn/native/vulkan/ImmediatesLayoutVk.h"
 #include "src/dawn/native/vulkan/ResourceMemoryAllocatorVk.h"
 #include "src/dawn/native/vulkan/SwapChainVk.h"
@@ -118,11 +119,29 @@ bool VKComponentTypeToWGPUSubgroupMatrixComponentType(
     }
 }
 
+template <std::integral T, std::integral U>
+constexpr bool SafeLessThan(T a, U b) {
+    return std::cmp_less(a, b);
+}
+
+template <std::integral T>
+constexpr bool SafeLessThan(float a, T b) {
+    return static_cast<double>(a) < static_cast<double>(b);
+}
+
+template <std::integral T, std::integral U>
+constexpr bool SafeGreaterThan(T a, U b) {
+    return std::cmp_greater(a, b);
+}
+
 }  // anonymous namespace
 
-PhysicalDevice::PhysicalDevice(VulkanInstance* vulkanInstance, VkPhysicalDevice physicalDevice)
+PhysicalDevice::PhysicalDevice(InstanceBase* instance,
+                               VulkanInstance* vulkanInstance,
+                               VkPhysicalDevice physicalDevice)
     : PhysicalDeviceBase(wgpu::BackendType::Vulkan),
       mVkPhysicalDevice(physicalDevice),
+      mInstance(instance),
       mVulkanInstance(vulkanInstance) {}
 
 PhysicalDevice::~PhysicalDevice() = default;
@@ -323,11 +342,12 @@ void PhysicalDevice::InitializeSupportedFeaturesImpl() {
         EnableFeature(Feature::DualSourceBlending);
     }
 
-    if (mDeviceInfo.HasExt(DeviceExt::RasterizationOrderAttachmentAccess) &&
-        mDeviceInfo.rasterizationOrderAttachmentAccessFeatures
-                .rasterizationOrderColorAttachmentAccess == VK_TRUE) {
-        // There are four possible ways FramebufferFetch can be supported. Currently only #1 is
-        // implemented.
+    if ((mDeviceInfo.HasExt(DeviceExt::RasterizationOrderAttachmentAccess) &&
+         mDeviceInfo.rasterizationOrderAttachmentAccessFeatures
+                 .rasterizationOrderColorAttachmentAccess == VK_TRUE) ||
+        FramebufferFetchHelper::SupportsCoherentRasterization(GetVendorId())) {
+        // There are four possible ways FramebufferFetch can be supported. Currently only #1 and #2
+        // are implemented.
         //
         // 1. Coherent with rasterization order extension.
         // 2. Coherent without rasterization order extension but when GPU architecture supports
@@ -510,8 +530,10 @@ void PhysicalDevice::InitializeSupportedFeaturesImpl() {
         !shaderF16Enabled ||
         (mDeviceInfo.shaderSubgroupExtendedTypes.shaderSubgroupExtendedTypes == VK_TRUE);
 
-    const bool hasAtomic64Support = mDeviceInfo.HasExt(DeviceExt::ShaderBufferInt64Atomics) &&
-                                    mDeviceInfo.shaderAtomicInt64Features.shaderBufferInt64Atomics;
+    const bool hasAtomic64Support =
+        mDeviceInfo.HasExt(DeviceExt::ShaderBufferInt64Atomics) &&
+        mDeviceInfo.shaderAtomicInt64Features.shaderBufferInt64Atomics &&
+        mDeviceInfo.features.shaderInt64 == VK_TRUE;
 
     if (hasAtomic64Support) {
         EnableFeature(Feature::AtomicVec2uMinMax);
@@ -544,7 +566,8 @@ void PhysicalDevice::InitializeSupportedFeaturesImpl() {
         mDeviceInfo.HasExt(DeviceExt::SubgroupSizeControl) &&
         (mDeviceInfo.subgroupSizeControlFeatures.subgroupSizeControl == VK_TRUE) &&
         (mDeviceInfo.subgroupSizeControlFeatures.computeFullSubgroups == VK_TRUE);
-    if (hasCooperativeMatrix && hasVulkanMemoryModel && hasComputeFullSubgroups) {
+    if (supportsSubgroupsFeature && hasCooperativeMatrix && hasVulkanMemoryModel &&
+        hasComputeFullSubgroups) {
         // crbug.com/415828149: Older Mesa drivers have bugs around subgroup matrix initialization,
         // so we blocklist SubgroupMatrix for Mesa drivers older than 25.2.
         const gpu_info::DriverVersion kGoodMesaDriver = {25, 2, 0, 0};
@@ -582,6 +605,9 @@ void PhysicalDevice::InitializeSupportedFeaturesImpl() {
     // large mappable buffers, see https://crbug.com/432044227 for details.
     if (!gpu_info::IsNvidia(GetVendorId()) && SupportsBufferMapExtendedUsages(mDeviceInfo)) {
         EnableFeature(Feature::BufferMapExtendedUsages);
+        // Now `kMapExtendedUsageMemoryPropertyFlags` contains exactly the flags that are required
+        // for `BufferMapWriteExtendedUsages`.
+        EnableFeature(Feature::BufferMapWriteExtendedUsages);
     }
 
     if (mDeviceInfo.features.shaderStorageImageExtendedFormats == VK_TRUE) {
@@ -729,7 +755,7 @@ MaybeError PhysicalDevice::InitializeSupportedLimitsInternal(wgpu::FeatureLevel 
 
 #define CHECK_V1_LIMIT_IMPL(vulkanName, webgpuName, compareOp, msgSegment)           \
     do {                                                                             \
-        if (vkLimits.vulkanName compareOp baseLimits.v1.webgpuName) {                \
+        if (Safe##compareOp(vkLimits.vulkanName, baseLimits.v1.webgpuName)) {        \
             return DAWN_INTERNAL_ERROR("Insufficient Vulkan limits for " #webgpuName \
                                        "."                                           \
                                        " VkPhysicalDeviceLimits::" #vulkanName       \
@@ -745,11 +771,11 @@ MaybeError PhysicalDevice::InitializeSupportedLimitsInternal(wgpu::FeatureLevel 
     } while (false)
 
 #define CHECK_V1_MAX_LIMIT(vulkanName, webgpuName) \
-    CHECK_V1_LIMIT_IMPL(vulkanName, webgpuName, <, "least")
+    CHECK_V1_LIMIT_IMPL(vulkanName, webgpuName, LessThan, "least")
 #define CHECK_AND_SET_V1_MAX_LIMIT(vulkanName, webgpuName) \
-    CHECK_AND_SET_V1_LIMIT_IMPL(vulkanName, webgpuName, <, "least")
+    CHECK_AND_SET_V1_LIMIT_IMPL(vulkanName, webgpuName, LessThan, "least")
 #define CHECK_AND_SET_V1_MIN_LIMIT(vulkanName, webgpuName) \
-    CHECK_AND_SET_V1_LIMIT_IMPL(vulkanName, webgpuName, >, "most")
+    CHECK_AND_SET_V1_LIMIT_IMPL(vulkanName, webgpuName, GreaterThan, "most")
 
     CHECK_AND_SET_V1_MAX_LIMIT(maxImageDimension1D, maxTextureDimension1D);
 
@@ -815,7 +841,7 @@ MaybeError PhysicalDevice::InitializeSupportedLimitsInternal(wgpu::FeatureLevel 
     // incorrect values on desktop drivers.
     bool readjustFragmentCombinedOutputResources =
         vkLimits.maxFragmentCombinedOutputResources > minFragmentCombinedOutputResources &&
-        uint64_t(vkLimits.maxFragmentCombinedOutputResources) < maxFragmentCombinedOutputResources;
+        uint64_t{vkLimits.maxFragmentCombinedOutputResources} < maxFragmentCombinedOutputResources;
     if (readjustFragmentCombinedOutputResources) {
         // Split extra resources across the three other limits instead of using the default values
         // since it would overflow.
@@ -861,8 +887,18 @@ MaybeError PhysicalDevice::InitializeSupportedLimitsInternal(wgpu::FeatureLevel 
     // multisampling. Vulkan does not provide a reliable way of enforcing this so must potentially
     // use another vec4f slot to emulate this behavior. So on any WebGPU Vulkan backend
     // `maxVertexOutputComponents` must be no less than 72 = (16 * 4 + 8).
-    if (vkLimits.maxVertexOutputComponents < baseLimits.v1.maxInterStageShaderVariables * 4 + 8 ||
-        vkLimits.maxFragmentInputComponents < baseLimits.v1.maxInterStageShaderVariables * 4 + 8) {
+    // Some PowerVR (ImgTec) drivers only report the Vulkan-spec-guaranteed floor of 64 for
+    // maxVertexOutputComponents/maxFragmentInputComponents, below WebGPU's default tiered
+    // requirement. Rather than discarding the whole physical device (which prevents using the
+    // Vulkan backend), accept that floor for these devices. 64 components leave room for 14
+    // inter-stage variables (14 * 4 + 8) instead of the 16 required above.
+    uint32_t interStageShaderVariablesBase = baseLimits.v1.maxInterStageShaderVariables;
+    if (gpu_info::IsImgTec(GetVendorId()) &&
+        mInstance->GetTogglesState().IsEnabled(Toggle::VulkanRelaxMaxInterStageShaderVariables)) {
+        interStageShaderVariablesBase = std::min(interStageShaderVariablesBase, 14u);
+    }
+    if (vkLimits.maxVertexOutputComponents < interStageShaderVariablesBase * 4 + 8 ||
+        vkLimits.maxFragmentInputComponents < interStageShaderVariablesBase * 4 + 8) {
         return DAWN_INTERNAL_ERROR("Insufficient Vulkan limits for maxInterStageShaderVariables");
     }
     // Reserve 1 for position and 1 for emulated fragment pixel center.
@@ -886,11 +922,11 @@ MaybeError PhysicalDevice::InitializeSupportedLimitsInternal(wgpu::FeatureLevel 
         vkLimits.maxComputeWorkGroupCount[2],
     });
 
-    if (!IsSubset(VkSampleCountFlags(VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT),
+    if (!IsSubset(VkSampleCountFlags{VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT},
                   vkLimits.framebufferColorSampleCounts)) {
         return DAWN_INTERNAL_ERROR("Insufficient Vulkan limits for framebufferColorSampleCounts");
     }
-    if (!IsSubset(VkSampleCountFlags(VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT),
+    if (!IsSubset(VkSampleCountFlags{VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT},
                   vkLimits.framebufferDepthSampleCounts)) {
         return DAWN_INTERNAL_ERROR("Insufficient Vulkan limits for framebufferDepthSampleCounts");
     }
@@ -1099,8 +1135,7 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
         // See crbug.com/460209126
         deviceToggles->Default(Toggle::VulkanCooperativeMatrixStrideIsMatrixElements, true);
 
-        // dawn:500417361
-        // TODO: Add details once available.
+        // TODO(https://crbug.com/500417361): Add details once available.
         deviceToggles->Default(Toggle::VulkanSleepAfterLostDeviceWait, true);
     }
 
@@ -1114,6 +1149,12 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
         // the correct buffer offset when a copy region has layerCount > 1.
         // Split such copies into one region per layer.
         deviceToggles->Default(Toggle::VulkanSplitBufferTextureCopyForArrayLayers, true);
+
+        // crbug.com/525294804: Maleoon drivers drop the alpha-to-coverage computation
+        // when the fragment alpha is not written (masked-off alpha channel), counting
+        // every sample as covered. Force a real -- but destination-preserving -- alpha
+        // write so the driver computes coverage.
+        deviceToggles->Default(Toggle::VulkanForceAlphaWriteForAlphaToCoverage, true);
     }
 
     // Collapse redundant subgroup min and max operations to workaround a driver crash on some AMD
@@ -1122,6 +1163,23 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
     // https://crbug.com/508265321.
     if (IsWindowsAMD()) {
         deviceToggles->Default(Toggle::CollapseSubgroupMinMax, true);
+    }
+
+    if (IsAndroidSamsung()) {
+        // Samsung Xclipse GPUs implement workgroup atomicStore incorrectly.
+        // TODO(crbug.com/487773864): If newer driver version without bug is released then we can
+        // gate this on driver version.
+        // https://crbug.com/487773864
+        deviceToggles->Default(Toggle::VulkanReplaceWorkgroupAtomicStoreWithExchange, true);
+
+        // Samsung Xclipse GPUs produce incorrect results from certain combinations of bitwise
+        // operations and select instructions when comparing unsigned values with zero.
+        // Fixed in driver versions >= 25.x.
+        // https://crbug.com/543420711
+        const gpu_info::DriverVersion kFixedDriverVersion = {25, 0, 0, 0};
+        if (GetDriverVersion() < kFixedDriverVersion) {
+            deviceToggles->Default(Toggle::VulkanReplaceUnsignedCompareZero, true);
+        }
     }
 
     if (IsSwiftshader()) {
@@ -1179,6 +1237,12 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
                 deviceToggles->Default(Toggle::ClearBufferBeforeResolveQueries, true);
             }
         }
+    }
+
+    if (IsWindows() && gpu_info::IsIntel(GetVendorId())) {
+        // Dynamically indexed stores on boolean vectors cause crashes on Intel Windows Vulkan
+        // (crbug.com/556809584).
+        deviceToggles->Default(Toggle::PolyfillBoolVecDynamicStore, true);
     }
 
     // The environment can request to various options for depth-stencil formats that could be
@@ -1271,6 +1335,16 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
         deviceToggles->Default(Toggle::VulkanUseBufferRobustAccess2, true);
     }
 
+    // By default try to skip cooperative matrix robustness if both robustBuffer2 and cooperative
+    // matrix robust access features are available.
+    if (GetDeviceInfo().HasExt(DeviceExt::CooperativeMatrix) &&
+        GetDeviceInfo().cooperativeMatrixFeatures.cooperativeMatrixRobustBufferAccess == VK_TRUE &&
+        deviceToggles->IsEnabled(Toggle::VulkanUseBufferRobustAccess2)) {
+        deviceToggles->Default(Toggle::VulkanUseCooperativeMatrixRobustBufferAccess, true);
+    } else {
+        deviceToggles->ForceSet(Toggle::VulkanUseCooperativeMatrixRobustBufferAccess, false);
+    }
+
     // Enable the polyfill versions of dot4I8Packed() and dot4U8Packed() when the SPIR-V capability
     // `DotProductInput4x8BitPackedKHR` is not supported.
     if (!GetDeviceInfo().HasExt(DeviceExt::ShaderIntegerDotProduct) ||
@@ -1328,6 +1402,15 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
     } else {
         deviceToggles->Default(Toggle::VulkanUseExtendedDynamicState, false);
     }
+
+    if (!GetDeviceInfo().HasExt(DeviceExt::RasterizationOrderAttachmentAccess) ||
+        GetDeviceInfo()
+                .rasterizationOrderAttachmentAccessFeatures
+                .rasterizationOrderColorAttachmentAccess == VK_FALSE) {
+        deviceToggles->ForceSet(Toggle::VulkanUseRasterizationOrderAttachmentAccess, false);
+    } else {
+        deviceToggles->Default(Toggle::VulkanUseRasterizationOrderAttachmentAccess, true);
+    }
 }
 
 ResultOrError<Ref<DeviceBase>> PhysicalDevice::CreateDeviceImpl(
@@ -1364,7 +1447,7 @@ FeatureValidationResult PhysicalDevice::ValidateFeatureSupportedWithTogglesImpl(
             }
             break;
 
-        case wgpu::FeatureName::ShaderF16:
+        case wgpu::FeatureName::ShaderF16: {
             if (!toggles.IsEnabled(Toggle::DecomposeUniformBuffers) &&
                 mDeviceInfo._16BitStorageFeatures.uniformAndStorageBuffer16BitAccess == VK_FALSE) {
                 return FeatureValidationResult(
@@ -1372,14 +1455,16 @@ FeatureValidationResult PhysicalDevice::ValidateFeatureSupportedWithTogglesImpl(
                                     "if `decompose_uniform_buffers` is not used",
                                     feature));
             }
-            // TODO(crbug.com/42251215): Investigate f16 CTS test failures to enable on Nvidia.
-            if (gpu_info::IsNvidia(mVendorId) &&
+            // Older Nvidia drivers have issues with f16 data types, so gate the feature behind a
+            // toggle. See https://crbug.com/42251215.
+            const gpu_info::DriverVersion kGoodNvidiaDriver = {615, 71, 0, 0};
+            if (gpu_info::IsNvidia(mVendorId) && GetDriverVersion() < kGoodNvidiaDriver &&
                 !toggles.IsEnabled(Toggle::VulkanEnableF16OnNvidia)) {
                 return FeatureValidationResult(
-                    absl::StrFormat("Feature %s is not yet supported on Nvidia GPUs", feature));
+                    absl::StrFormat("Feature %s requires Nvidia driver 615.71 or above", feature));
             }
             break;
-
+        }
         case wgpu::FeatureName::MSAARenderToSingleSampled:
             // Must be using either Dynamic Rendering or CreateRenderPass2 for this feature to be
             // available.
@@ -1767,6 +1852,8 @@ std::vector<SubgroupMatrixConfig> PhysicalDevice::EnumerateSubgroupMatrixConfigs
         config.M = p.MSize;
         config.N = p.NSize;
         config.K = p.KSize;
+        config.minSubgroupSize = GetSubgroupMinSize();
+        config.maxSubgroupSize = GetSubgroupMaxSize();
 
         // Filter out the component types that WebGPU does not support.
         if (!VKComponentTypeToWGPUSubgroupMatrixComponentType(&config.componentType, p.AType)) {
@@ -1789,7 +1876,7 @@ std::vector<SubgroupMatrixConfig> PhysicalDevice::EnumerateSubgroupMatrixConfigs
     return subgroupMatrixConfigs;
 }
 
-void PhysicalDevice::SetCoreNotSupported(std::unique_ptr<ErrorData> error) {
+void PhysicalDevice::SetCoreNotSupported(std::unique_ptr<InternalError> error) {
     DAWN_ASSERT(mSupportsCoreFeatureLevel);
     mSupportsCoreFeatureLevel = false;
     DAWN_ASSERT(error);

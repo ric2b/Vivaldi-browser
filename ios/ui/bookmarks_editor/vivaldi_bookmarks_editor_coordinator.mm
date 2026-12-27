@@ -371,6 +371,10 @@ using bookmarks::BookmarkNode;
 
 #pragma mark - VivaldiBookmarksEditorConsumer
 - (void)didCreateNewFolder:(const bookmarks::BookmarkNode*)folder {
+  // Close this editor first so the folder chooser is on top.
+  if (!self.allowsCancel) {
+    [_baseNavigationController popViewControllerAnimated:NO];
+  }
   [self.consumer didCreateNewFolder:folder];
   [self.viewProvider reset];
 }

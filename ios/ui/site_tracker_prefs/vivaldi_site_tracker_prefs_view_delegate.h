@@ -5,11 +5,13 @@
 
 #import <Foundation/Foundation.h>
 
-#import "ios/ui/ad_tracker_blocker/vivaldi_atb_setting_type.h"
+#import "ios/adblocker/vivaldi_atb_blocking_option.h"
 
 @protocol VivaldiSiteTrackerPrefsViewDelegate
-- (void)setExceptionForDomain:(NSString*)domain
-                 blockingType:(ATBSettingType)blockingType;
+- (BOOL)setBlockingOption:(VivaldiATBBlockingOption*)option
+                forDomain:(NSString*)domain;
+- (BOOL)setDocumentBlockingEnabled:(BOOL)enabled forDomain:(NSString*)domain;
+- (BOOL)setSameOriginBlockingEnabled:(BOOL)enabled forDomain:(NSString*)domain;
 @end
 
 #endif  // IOS_UI_SITE_TRACKER_PREFS_VIVALDI_SITE_TRACKER_PREFS_VIEW_DELEGATE_H_

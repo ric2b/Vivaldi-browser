@@ -9,20 +9,19 @@
 #include <tuple>
 #include <utility>
 
+#include "base/containers/extend.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "components/apdu/apdu_command.h"
 #include "components/apdu/apdu_response.h"
+#include "crypto/hash.h"
 #include "crypto/keypair.h"
 #include "crypto/sign.h"
-#include "device/fido/fido_parsing_utils.h"
 #include "device/fido/public/fido_constants.h"
 
 namespace device {
-
-using fido_parsing_utils::Append;
 
 namespace {
 
@@ -46,7 +45,9 @@ bool VirtualU2fDevice::IsTransportSupported(FidoTransportProtocol transport) {
   return (base::flat_set<FidoTransportProtocol>(
               {FidoTransportProtocol::kUsbHumanInterfaceDevice,
                FidoTransportProtocol::kBluetoothLowEnergy,
-               FidoTransportProtocol::kNearFieldCommunication}))
+               FidoTransportProtocol::kNearFieldCommunication,
+               FidoTransportProtocol::kInternal,
+               FidoTransportProtocol::kSmartCard}))
       .contains(transport);
 }
 
@@ -139,7 +140,8 @@ std::optional<std::vector<uint8_t>> VirtualU2fDevice::DoRegister(
   // Create key to register.
   // Note: Non-deterministic, you need to mock this out if you rely on
   // deterministic behavior.
-  std::unique_ptr<PrivateKey> private_key(PrivateKey::FreshP256Key());
+  auto private_key =
+      std::make_unique<PrivateKey>(CoseAlgorithmIdentifier::kEs256);
   std::vector<uint8_t> x962 = private_key->GetX962PublicKey();
 
   if (mutable_state()->u2f_invalid_public_key) {
@@ -148,17 +150,17 @@ std::optional<std::vector<uint8_t>> VirtualU2fDevice::DoRegister(
   }
 
   // Our key handles are simple hashes of the public key.
-  const auto key_handle = crypto::SHA256Hash(x962);
+  const auto key_handle = crypto::hash::Sha256(x962);
 
   // Data to be signed.
   std::vector<uint8_t> sign_buffer;
   sign_buffer.reserve(1 + application_parameter.size() +
                       challenge_param.size() + key_handle.size() + x962.size());
   sign_buffer.push_back(0x00);
-  Append(&sign_buffer, application_parameter);
-  Append(&sign_buffer, challenge_param);
-  Append(&sign_buffer, key_handle);
-  Append(&sign_buffer, x962);
+  base::Extend(sign_buffer, application_parameter);
+  base::Extend(sign_buffer, challenge_param);
+  base::Extend(sign_buffer, key_handle);
+  base::Extend(sign_buffer, x962);
 
   // Sign with attestation key.
   // Note: Non-deterministic, you need to mock this out if you rely on
@@ -182,11 +184,11 @@ std::optional<std::vector<uint8_t>> VirtualU2fDevice::DoRegister(
   response.reserve(1 + x962.size() + 1 + key_handle.size() +
                    attestation_cert->size() + sig.size());
   response.push_back(kU2fRegistrationResponseHeader);
-  Append(&response, base::as_byte_span(x962));
+  base::Extend(response, base::as_byte_span(x962));
   response.push_back(key_handle.size());
-  Append(&response, key_handle);
-  Append(&response, *attestation_cert);
-  Append(&response, sig);
+  base::Extend(response, key_handle);
+  base::Extend(response, *attestation_cert);
+  base::Extend(response, sig);
 
   RegistrationData registration_data(
       std::move(private_key), application_parameter, 1 /* signature counter */);
@@ -243,9 +245,9 @@ std::optional<std::vector<uint8_t>> VirtualU2fDevice::DoSign(
   std::vector<uint8_t> sign_buffer;
   sign_buffer.reserve(application_parameter.size() + response.size() +
                       challenge_param.size());
-  Append(&sign_buffer, application_parameter);
-  Append(&sign_buffer, response);
-  Append(&sign_buffer, challenge_param);
+  base::Extend(sign_buffer, application_parameter);
+  base::Extend(sign_buffer, response);
+  base::Extend(sign_buffer, challenge_param);
 
   // Sign with credential key.
   std::vector<uint8_t> sig = registration->private_key->Sign(sign_buffer);
@@ -257,7 +259,7 @@ std::optional<std::vector<uint8_t>> VirtualU2fDevice::DoSign(
   }
 
   // Add signature for full response.
-  Append(&response, sig);
+  base::Extend(response, sig);
 
   mutable_state()->NotifyAssertion(std::make_pair(key_handle, registration));
   return apdu::ApduResponse(std::move(response),

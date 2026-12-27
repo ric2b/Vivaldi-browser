@@ -28,17 +28,71 @@
   box-sizing: border-box;
   field-sizing: content;
   line-height: 24px;
-  max-height: 190px;
+  /* Fits 7 lines of text (7 * 24px) plus the input's block padding. Content
+   * beyond that scrolls, which is when the scrollbar becomes visible. */
+  max-height: 194px;
   overflow-y: auto;
   overflow-x: hidden;
   padding-top: calc((var(--cr-searchbox-height) - 24px) / 2);
   resize: none;
-  scrollbar-width: none;
   white-space: pre-wrap;
 }
 
-:host([multi-line-enabled]) #input::-webkit-scrollbar {
+/* When force-single-line is enabled, keep the textarea as a single line. */
+:host([force-single-line]) textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:host([show-ellipsis]:focus-within) textarea {
+  text-overflow: clip;
+}
+
+#ellipsisIndicator {
+  background-color: transparent;
+  color: var(--color-searchbox-foreground);
   display: none;
+  flex-shrink: 0;
+  height: var(--cr-searchbox-line-height, 24px);
+  line-height: var(--cr-searchbox-line-height, 24px);
+  margin-inline-end: 4px;
+  margin-top: calc(
+      (var(--cr-searchbox-height) - var(--cr-searchbox-line-height, 24px)) / 2);
+  padding-inline: 0 1px;
+  pointer-events: none;
+}
+
+:host([show-ellipsis]:focus-within) #ellipsisIndicator {
+  display: block;
+}
+
+:host([has-inline-selection]) #ellipsisIndicator {
+  background-color: var(--color-searchbox-selection-background);
+  color: var(
+      --color-searchbox-selection-foreground,
+      var(--color-searchbox-foreground));
+}
+
+/* The scrollbar is only rendered once the input content overflows its max
+ * height, e.g. while a long voice transcription is being shown or when the
+ * typed text grows past the last visible line. */
+:host([multi-line-enabled]) #input::-webkit-scrollbar {
+  width: 7px;
+}
+
+:host([multi-line-enabled]) #input::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: var(--cr-searchbox-input-scrollbar-margin-top, 0)
+      var(--cr-searchbox-input-scrollbar-margin-bottom, 0);
+}
+
+:host([multi-line-enabled]) #input::-webkit-scrollbar-thumb {
+  background: var(--color-cr-searchbox-input-scrollbar-thumb,
+      rgb(127, 127, 127));
+  border-radius: 100px;
 }
 
 :is(input, textarea) {
@@ -83,6 +137,10 @@ input::-webkit-search-cancel-button {
   visibility: hidden;
 }
 
+:host([in-keyword-mode]) :is(input, textarea):focus::placeholder {
+  visibility: visible;
+}
+
 cr-searchbox-icon {
   height: 100%;
   padding-inline-end: var(--cr-searchbox-icon-right-position, 4px);
@@ -99,8 +157,19 @@ cr-searchbox-icon {
 }
 
 :is(input, textarea),
-cr-searchbox-icon {
+cr-searchbox-icon,
+#keyword {
   z-index: 100;
+}
+
+#keyword {
+  align-self: center;
+  border-inline-end: 1px solid var(--color-omnibox-keyword-selected);
+  color: var(--color-omnibox-keyword-selected);
+  margin-inline-end: 8px;
+  padding-inline-end: 8px;
+  user-select: none;
+  white-space: nowrap;
 }
 
 .truncate {
@@ -108,4 +177,17 @@ cr-searchbox-icon {
   text-overflow: ellipsis;
 }
 
+/* Kept in the accessibility tree but moved offscreen while it has a label. */
+#selectionAnnouncement {
+  left: -10000px;
+  position: absolute;
+}
 
+/* Without a label, leave it out of the layout altogether. Being positioned,
+   an empty box would otherwise remain in the accessibility tree as a leaf
+   with no text right after the input, and text range comparisons that cross
+   from the end of the input's value into it (e.g. VoiceOver asking for the
+   caret's line) resolve inconsistently. */
+#selectionAnnouncement:empty {
+  display: none;
+}

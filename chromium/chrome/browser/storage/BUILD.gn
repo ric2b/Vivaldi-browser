@@ -34,6 +34,7 @@ source_set("impl") {
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/engagement",
     "//chrome/browser/ui:storage_pressure_bubble",
+    "//chrome/common:chrome_features",
     "//chrome/common:non_code_constants",
     "//components/content_settings/core/browser",
     "//components/content_settings/core/browser:cookie_settings",
@@ -51,11 +52,11 @@ source_set("unit_tests") {
     ":storage",
     "//base",
     "//base/test:test_support",
-    "//chrome/browser",
     "//chrome/browser/bookmarks",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/engagement",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/bookmarks/test",
     "//components/content_settings/core/browser",
     "//components/content_settings/core/browser:cookie_settings",
@@ -69,7 +70,10 @@ if (!is_android) {
   source_set("browser_tests") {
     testonly = true
 
-    sources = [ "persistent_storage_browsertest.cc" ]
+    sources = [
+      "dom_storage_migration_browsertest.cc",
+      "persistent_storage_browsertest.cc",
+    ]
 
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
@@ -81,8 +85,10 @@ if (!is_android) {
       "//chrome/browser",
       "//chrome/browser/bookmarks",
       "//chrome/browser/content_settings:content_settings_factory",
+      "//chrome/browser/prefs:util",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common:non_code_constants",
       "//chrome/test:test_support",
@@ -93,6 +99,7 @@ if (!is_android) {
       "//components/content_settings/core/browser:cookie_settings",
       "//content/public/browser",
       "//content/public/common",
+      "//content/test:browsertest_support",
       "//content/test:test_support",
       "//net",
       "//net:test_support",

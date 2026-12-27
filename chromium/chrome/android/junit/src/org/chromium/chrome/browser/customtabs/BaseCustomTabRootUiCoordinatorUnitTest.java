@@ -20,7 +20,6 @@ import android.text.format.DateUtils;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
-import androidx.test.filters.MediumTest;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -44,7 +43,6 @@ import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
@@ -70,6 +68,7 @@ import org.chromium.chrome.browser.fullscreen.BrowserControlsManager;
 import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthManager;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
+import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.signin.SigninAndHistorySyncActivityLauncherImpl;
@@ -109,8 +108,6 @@ import java.util.function.Supplier;
 
 /** JUnit tests for BaseCustomTabRootUiCoordinator. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Batch(Batch.UNIT_TESTS)
-@Config(manifest = Config.NONE)
 @EnableFeatures(ChromeFeatureList.CROSS_DEVICE_TASK_HANDOFF)
 public final class BaseCustomTabRootUiCoordinatorUnitTest {
 
@@ -128,6 +125,7 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
     @Mock private ActivityResultTracker mActivityResultTracker;
     @Mock private OneshotSupplier<ChromeAndroidTask> mChromeAndroidTask;
     @Mock private ActivityLifecycleDispatcher mActivityLifecycleDispatcher;
+    @Mock private MultiWindowModeStateDispatcher mMultiWindowModeStateDispatcher;
     @Mock private MenuOrKeyboardActionController mMenuOrKeyboardActionController;
     @Mock private Supplier<Integer> mActivityThemeColorSupplier;
     @Mock private AppMenuBlocker mAppMenuBlocker;
@@ -200,6 +198,9 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
         when(mWindowAndroid.getUnownedUserDataHost()).thenReturn(new UnownedUserDataHost());
         when(mWindowAndroid.getContext()).thenReturn(new WeakReference<>(mActivity));
         when(mIntentDataProvider.get()).thenReturn(mBrowserServicesIntentDataProvider);
+        // HandoffController observes the current tab from HANDOFF_SDK_VERSION on.
+        when(mTabModelSelector.getCurrentTabSupplier())
+                .thenReturn(ObservableSuppliers.alwaysNull());
         mBrowserStateBrowserControlsVisibilityDelegate =
                 new BrowserStateBrowserControlsVisibilityDelegate(
                         ObservableSuppliers.alwaysFalse());
@@ -214,57 +215,101 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
         mProfileSupplier = ObservableSuppliers.createMonotonic();
         mSnackbarManagerSupplier.set(mSnackbarManager);
 
-        mBaseCustomTabRootUiCoordinator =
-                new BaseCustomTabRootUiCoordinator(
-                        mActivity,
-                        mShareDelegateSupplier,
-                        mActivityTabProvider,
-                        mCustomTabProvider,
-                        mProfileSupplier,
-                        mBookmarkModelSupplier,
-                        mTabBookmarkerSupplier,
-                        ObservableSuppliers.createNonNull(mTabModelSelector),
-                        mBrowserControlsManager,
-                        mWindowAndroid,
-                        mActivityResultTracker,
-                        mChromeAndroidTask,
-                        mActivityLifecycleDispatcher,
-                        mLayoutManagerSupplier,
-                        mMenuOrKeyboardActionController,
-                        mActivityThemeColorSupplier,
-                        mModalDialogManagerSupplier,
-                        mAppMenuBlocker,
-                        mSupportsAppMenuSupplier,
-                        mTabCreatorManagerSupplier,
-                        mFullscreenManager,
-                        mCompositorViewHolderSupplier,
-                        mTabContentManagerSupplier,
-                        mSnackbarManagerSupplier,
-                        mEdgeToEdgeControllerSupplier,
-                        ActivityType.CUSTOM_TAB,
-                        mIsInOverviewModeSupplier,
-                        mAppMenuDelegate,
-                        mStatusBarColorProvider,
-                        mEphemeralTabCoordinatorSupplier,
-                        mIntentRequestTracker,
-                        mCustomTabToolbarCoordinator,
-                        mIntentDataProvider,
-                        mBackPressManager,
-                        mTabController,
-                        mMinimizeDelegateSupplier,
-                        CallbackUtils.emptyRunnable(),
-                        mEdgeToEdgeManager,
-                        mDesktopWindowStateManager,
-                        mBrowserServicesColorProviderSupplier,
-                        null) {
-
-                    @Nullable
-                    @Override
-                    public GoogleBottomBarCoordinator getGoogleBottomBarCoordinator() {
-                        return mGoogleBottomBarCoordinator;
-                    }
-                };
+        mBaseCustomTabRootUiCoordinator = createCoordinator(ActivityType.CUSTOM_TAB);
         mBaseCustomTabRootUiCoordinator.onPreInflationStartup();
+    }
+
+    private BaseCustomTabRootUiCoordinator createCoordinator(@ActivityType int activityType) {
+        return new BaseCustomTabRootUiCoordinator(
+                mActivity,
+                mShareDelegateSupplier,
+                mActivityTabProvider,
+                mCustomTabProvider,
+                mProfileSupplier,
+                mBookmarkModelSupplier,
+                mTabBookmarkerSupplier,
+                ObservableSuppliers.createNonNull(mTabModelSelector),
+                mBrowserControlsManager,
+                mWindowAndroid,
+                mActivityResultTracker,
+                mChromeAndroidTask,
+                mActivityLifecycleDispatcher,
+                mMultiWindowModeStateDispatcher,
+                mLayoutManagerSupplier,
+                mMenuOrKeyboardActionController,
+                mActivityThemeColorSupplier,
+                mModalDialogManagerSupplier,
+                mAppMenuBlocker,
+                mSupportsAppMenuSupplier,
+                mTabCreatorManagerSupplier,
+                mFullscreenManager,
+                mCompositorViewHolderSupplier,
+                mTabContentManagerSupplier,
+                mSnackbarManagerSupplier,
+                mEdgeToEdgeControllerSupplier,
+                activityType,
+                mIsInOverviewModeSupplier,
+                mAppMenuDelegate,
+                mStatusBarColorProvider,
+                mEphemeralTabCoordinatorSupplier,
+                mIntentRequestTracker,
+                mCustomTabToolbarCoordinator,
+                mIntentDataProvider,
+                mBackPressManager,
+                mTabController,
+                mMinimizeDelegateSupplier,
+                CallbackUtils.emptyRunnable(),
+                mEdgeToEdgeManager,
+                mDesktopWindowStateManager,
+                mBrowserServicesColorProviderSupplier,
+                null) {
+
+            @Nullable
+            @Override
+            public GoogleBottomBarCoordinator getGoogleBottomBarCoordinator() {
+                return mGoogleBottomBarCoordinator;
+            }
+        };
+    }
+
+    @Test
+    public void testInstalledWebAppSurfacesAllowPageTheming() {
+        // A homescreen webapp shortcut is the same product surface as a WebAPK; a bright
+        // page theme-color (e.g. #ffffff) must reach the status bar so icon appearance
+        // can follow it.
+        BaseCustomTabRootUiCoordinator webapp = createCoordinator(ActivityType.WEBAPP);
+        assertTrue(webapp.shouldAllowBrightThemeColors());
+        assertTrue(webapp.shouldAllowThemingInNightMode());
+        assertTrue(webapp.shouldAllowThemingOnTablets());
+
+        assertFalse(mBaseCustomTabRootUiCoordinator.shouldAllowBrightThemeColors());
+        assertFalse(mBaseCustomTabRootUiCoordinator.shouldAllowThemingInNightMode());
+        assertFalse(mBaseCustomTabRootUiCoordinator.shouldAllowThemingOnTablets());
+    }
+
+    /**
+     * The find toolbar cannot be built without an activity, so a request that arrives after
+     * teardown (which nulls the activity out) must return null rather than crash.
+     */
+    @Test
+    public void testFindToolbarManagerNotCreatedAfterDestroy() {
+        mBaseCustomTabRootUiCoordinator.destroyActivityForTesting();
+
+        assertNull(mBaseCustomTabRootUiCoordinator.getOrCreateFindToolbarManager());
+    }
+
+    /**
+     * A manager created before teardown has already been destroyed by then, and its view stub has
+     * been spent, so handing it back would crash on the next showToolbar(). It must be withheld
+     * just like one that was never created.
+     */
+    @Test
+    public void testFindToolbarManagerNotReturnedAfterDestroy_alreadyCreated() {
+        assertNotNull(mBaseCustomTabRootUiCoordinator.getOrCreateFindToolbarManager());
+
+        mBaseCustomTabRootUiCoordinator.destroyActivityForTesting();
+
+        assertNull(mBaseCustomTabRootUiCoordinator.getOrCreateFindToolbarManager());
     }
 
     @After
@@ -273,7 +318,6 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
     }
 
     @Test
-    @MediumTest
     @EnableFeatures(ChromeFeatureList.CCT_GOOGLE_BOTTOM_BAR)
     public void testGoogleBottomBarEnabled_cctGoogleBottomBarTrue() throws Exception {
         CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
@@ -293,7 +337,6 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
     }
 
     @Test
-    @MediumTest
     @DisableFeatures(ChromeFeatureList.CCT_GOOGLE_BOTTOM_BAR)
     public void testGoogleBottomBarEnabled_cctGoogleBottomBarFalse() throws Exception {
         CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
@@ -308,11 +351,7 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
     }
 
     @Test
-    @MediumTest
-    @DisableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-        SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT
-    })
+    @DisableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
     public void testInitProfileDependantFeatures_callsInitDefaultSearchEngine() {
         mBaseCustomTabRootUiCoordinator.initProfileDependentFeatures(mProfile);
 
@@ -320,11 +359,7 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
     }
 
     @Test
-    @MediumTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-        SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT
-    })
+    @EnableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
     public void testInitProfileDependantFeatures_WebSigninAndHistorySyncCoordinatorSupplier() {
         SigninAndHistorySyncActivityLauncher launcherMock =
                 Mockito.mock(SigninAndHistorySyncActivityLauncher.class);
@@ -365,10 +400,7 @@ public final class BaseCustomTabRootUiCoordinatorUnitTest {
     }
 
     @Test
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-        SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT
-    })
+    @EnableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
     public void testCreateMismatchNotificationChecker() {
         // No profile
         assertNull(

@@ -17,6 +17,7 @@ import android.text.TextUtils;
 
 import androidx.browser.customtabs.CustomTabsIntent;
 
+import org.chromium.base.CallbackUtils;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.PackageManagerUtils;
@@ -32,13 +33,10 @@ import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.dom_distiller.ReaderModeManager;
 import org.chromium.chrome.browser.download.DownloadUtils;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
-import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
-import org.chromium.chrome.browser.offlinepages.OfflinePageBridge;
-import org.chromium.chrome.browser.offlinepages.RequestCoordinatorBridge;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.price_tracking.PriceDropNotificationManagerFactory;
 import org.chromium.chrome.browser.printing.TabPrinter;
@@ -48,7 +46,6 @@ import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.embedder_support.contextmenu.ContextMenuItemDelegate;
 import org.chromium.components.embedder_support.util.UrlUtilities;
-import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.AdditionalNavigationParams;
 import org.chromium.content_public.browser.LoadUrlParams;
@@ -63,6 +60,14 @@ import org.chromium.ui.base.WindowAndroid;
 import org.chromium.url.GURL;
 
 import java.util.function.Supplier;
+
+// Vivaldi
+import org.chromium.chrome.browser.ChromeTabbedActivity;
+import org.chromium.chrome.browser.tasks.tab_management.TabGroupMenuActionHandler;
+
+import org.vivaldi.browser.preferences.NewTabPositionPreference;
+import org.vivaldi.browser.preferences.VivaldiPreferences;
+import org.vivaldi.browser.tasks.tab_management.PendingLongPressTabHolder;
 
 /**
  * A default {@link ContextMenuItemDelegate} that supports the context menu functionality in Tab.
@@ -177,6 +182,7 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
 
     @Override
     public void startPrint() {
+        if (mActivity.isFinishing() || mActivity.isDestroyed()) return;
         WindowAndroid windowAndroid = mTab.getWindowAndroid();
         if (windowAndroid != null) {
             PrintingController printingController =
@@ -307,13 +313,27 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
      * @param referrer The referrer to use when opening the URL.
      * @param isIncognito Whether the other window should be incognito.
      * @param preferNew Whether the URL should be opened in a new window.
+     * @param additionalNavigationParams Additional information that needs to be passed to the
+     *     navigation request.
      */
     @Override
     public void openInOtherWindow(
-            GURL url, @Nullable Referrer referrer, boolean isIncognito, boolean preferNew) {
+            GURL url,
+            @Nullable Referrer referrer,
+            boolean isIncognito,
+            boolean preferNew,
+            @Nullable AdditionalNavigationParams additionalNavigationParams) {
         LoadUrlParams loadUrlParams = new LoadUrlParams(url.getSpec());
+        // Only attach referrer and initiator navigation parameters if the target window is not
+        // incognito, to prevent leaking state across the regular-to-incognito privacy boundary.
+        // When opening in incognito, omitting AdditionalNavigationParams causes the native layer to
+        // treat this as a direct browser-initiated navigation without an initiator frame token,
+        // avoiding stale token lookups while preserving privacy.
         if (!isIncognito) {
             loadUrlParams.setReferrer(referrer);
+            loadUrlParams.setAdditionalNavigationParams(additionalNavigationParams);
+        } else if (additionalNavigationParams != null) {
+            additionalNavigationParams.destroy();
         }
         MultiInstanceOrchestratorFactory.getInstance()
                 .openUrlInOtherWindow(
@@ -346,7 +366,7 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
      * the current page.
      *
      * @param url The URL to open.
-     * @param referrer The attribution impression to associate with the navigation.
+     * @param referrer The referrer to use when opening the URL.
      * @param navigateToTab Whether or not to navigate to the new page.
      * @param additionalNavigationParams Additional information that needs to be passed to the
      *     navigation request.
@@ -362,12 +382,32 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
         LoadUrlParams loadUrlParams = new LoadUrlParams(url.getSpec());
         loadUrlParams.setReferrer(referrer);
         loadUrlParams.setAdditionalNavigationParams(additionalNavigationParams);
+
+        // Note(david@vivaldi.com): When the current tab has a parent always use it otherwise only
+        // when the user set to AS_TAB_STACK_WITH_RELATED_TAB.
+        Tab parentTab = null;
+        int tabPositionSetting = VivaldiPreferences.getSharedPreferencesManager().readInt(
+                VivaldiPreferences.NEW_TAB_POSITION,
+                NewTabPositionPreference.NewTabPositionSetting.AS_LAST_TAB);
+        // Handle normal long press type here.
+        int launchType = navigateToTab ? TabLaunchType.FROM_LONGPRESS_FOREGROUND
+                                       : TabLaunchType.FROM_LONGPRESS_BACKGROUND;
+        // In case the new tab needs to be grouped, we configure it accordingly here.
+        if (mTab.getTabGroupId() != null || tabPositionSetting
+                == NewTabPositionPreference.NewTabPositionSetting.AS_TAB_STACK_WITH_RELATED_TAB) {
+            parentTab = mTab;
+            // We must set the correct launch type here, as it is used later by
+            // shouldGroupWithParent() in |TabCollectionTabModelImpl| to determine
+            // whether the new tab should be grouped with its parent.
+            launchType = navigateToTab
+                        ? TabLaunchType.FROM_LONGPRESS_FOREGROUND_IN_GROUP
+                        : TabLaunchType.FROM_LONGPRESS_BACKGROUND_IN_GROUP;
+        }
+
         mTabModelSelector.openNewTab(
                 loadUrlParams,
-                navigateToTab
-                        ? TabLaunchType.FROM_LONGPRESS_FOREGROUND
-                        : TabLaunchType.FROM_LONGPRESS_BACKGROUND,
-                null, // Vivaldi
+                launchType, // Vivaldi
+                parentTab, // Vivaldi
                 isIncognito());
     }
 
@@ -375,13 +415,32 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
      * Called when {@code url} should be opened in a new page in the same group as the current page.
      *
      * @param url The URL to open.
+     * @param referrer The referrer to use when opening the URL.
+     * @param additionalNavigationParams Additional information that needs to be passed to the
+     *     navigation request.
      */
     @Override
-    public void onOpenInNewTabInGroup(GURL url, @Nullable Referrer referrer) {
+    public void onOpenInNewTabInGroup(
+            GURL url,
+            @Nullable Referrer referrer,
+            @Nullable AdditionalNavigationParams additionalNavigationParams) {
         RecordUserAction.record("MobileNewTabOpened");
         RecordUserAction.record("LinkOpenedInNewTab");
         LoadUrlParams loadUrlParams = new LoadUrlParams(url.getSpec());
         loadUrlParams.setReferrer(referrer);
+        loadUrlParams.setAdditionalNavigationParams(additionalNavigationParams);
+
+        // Note(david@vivaldi.com): We always show a tab group bottom sheet in Vivaldi.
+        if (mActivity instanceof ChromeTabbedActivity activity) {
+            PendingLongPressTabHolder.set(loadUrlParams);
+            new TabGroupMenuActionHandler(activity, mTabModelSelector.getCurrentModel(),
+                    assumeNonNull(activity.getBottomSheetController()),
+                    assumeNonNull(activity.getModalDialogManager()),
+                    /* uiActionHandler= */ null, mTab.getProfile())
+                    .handleAddToGroupAction(mTab);
+            return;
+        }
+
         mTabModelSelector.openNewTab(
                 loadUrlParams,
                 TabLaunchType.FROM_LONGPRESS_BACKGROUND_IN_GROUP,
@@ -413,12 +472,19 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
      * Called when the {@code url} is of an image and should be opened in the same page.
      *
      * @param url The image URL to open.
+     * @param referrer The referrer to use when opening the URL.
+     * @param additionalNavigationParams Additional information that needs to be passed to the
+     *     navigation request.
      */
     @Override
-    public void onOpenImageUrl(GURL url, @Nullable Referrer referrer) {
+    public void onOpenImageUrl(
+            GURL url,
+            @Nullable Referrer referrer,
+            @Nullable AdditionalNavigationParams additionalNavigationParams) {
         LoadUrlParams loadUrlParams = new LoadUrlParams(url.getSpec());
         loadUrlParams.setTransitionType(PageTransition.LINK);
         loadUrlParams.setReferrer(referrer);
+        loadUrlParams.setAdditionalNavigationParams(additionalNavigationParams);
         mTab.loadUrl(loadUrlParams);
     }
 
@@ -426,11 +492,18 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
      * Called when the {@code url} is of an image and should be opened in a new page.
      *
      * @param url The image URL to open.
+     * @param referrer The referrer to use when opening the URL.
+     * @param additionalNavigationParams Additional information that needs to be passed to the
+     *     navigation request.
      */
     @Override
-    public void onOpenImageInNewTab(GURL url, @Nullable Referrer referrer) {
+    public void onOpenImageInNewTab(
+            GURL url,
+            @Nullable Referrer referrer,
+            @Nullable AdditionalNavigationParams additionalNavigationParams) {
         LoadUrlParams loadUrlParams = new LoadUrlParams(url.getSpec());
         loadUrlParams.setReferrer(referrer);
+        loadUrlParams.setAdditionalNavigationParams(additionalNavigationParams);
         mTabModelSelector.openNewTab(
                 loadUrlParams, TabLaunchType.FROM_LONGPRESS_BACKGROUND, mTab, isIncognito());
     }
@@ -440,11 +513,19 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
      *
      * @param url The URL to open.
      * @param title The title text to show on top control.
+     * @param additionalNavigationParams Additional information that needs to be passed to the
+     *     navigation request.
      */
     @Override
-    public void onOpenInEphemeralTab(GURL url, String title) {
+    public void onOpenInEphemeralTab(
+            GURL url,
+            String title,
+            @Nullable AdditionalNavigationParams additionalNavigationParams) {
         EphemeralTabCoordinator ephemeralTabCoordinator = mEphemeralTabCoordinatorSupplier.get();
         if (ephemeralTabCoordinator == null) {
+            if (additionalNavigationParams != null) {
+                additionalNavigationParams.destroy();
+            }
             return;
         }
         var initiatorOrigin = getWebContents().getMainFrame().getLastCommittedOrigin();
@@ -457,7 +538,8 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
                         || mActivityType == ActivityType.CUSTOM_TAB,
                 /* shouldHaveContextMenu= */ true,
                 initiatorOrigin,
-                () -> {});
+                additionalNavigationParams,
+                CallbackUtils.emptyRunnable());
     }
 
     /**
@@ -486,15 +568,6 @@ public class TabContextMenuItemDelegate implements ContextMenuItemDelegate {
                             mBottomSheetControllerSupplier.get(),
                             new BookmarkManagerOpenerImpl(),
                             PriceDropNotificationManagerFactory.create(mTab.getProfile()));
-                    TrackerFactory.getTrackerForProfile(profile)
-                            .notifyEvent(EventConstants.READ_LATER_CONTEXT_MENU_TAPPED);
-
-                    // Add to offline pages.
-                    assumeNonNull(RequestCoordinatorBridge.getForProfile(profile))
-                            .savePageLater(
-                                    url.getSpec(),
-                                    OfflinePageBridge.BOOKMARK_NAMESPACE,
-                                    /* userRequested= */ true);
                 });
     }
 

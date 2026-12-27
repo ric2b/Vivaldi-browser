@@ -69,6 +69,7 @@ public class TabStripIphController {
     private final UserEducationHelper mUserEducationHelper;
     private final Tracker mTracker;
     private boolean mGlicIphShowing;
+    private boolean mVerticalTabsIphShowing;
 
     /**
      * Constructs the controller.
@@ -149,6 +150,10 @@ public class TabStripIphController {
             iphCommandBuilder
                     .setOnShowCallback(() -> mGlicIphShowing = true)
                     .setOnDismissCallback(() -> mGlicIphShowing = false);
+        } else if (iphType == IphType.VERTICAL_TABS_PROMO) {
+            iphCommandBuilder
+                    .setOnShowCallback(() -> mVerticalTabsIphShowing = true)
+                    .setOnDismissCallback(() -> mVerticalTabsIphShowing = false);
         }
 
         mUserEducationHelper.requestShowIph(iphCommandBuilder.build());
@@ -174,6 +179,11 @@ public class TabStripIphController {
     /** Returns whether Glic IPH is currently showing on the tab strip. */
     public boolean isGlicIphShowing() {
         return mGlicIphShowing;
+    }
+
+    /** Returns whether Vertical Tabs IPH is currently showing on the tab strip. */
+    public boolean isVerticalTabsIphShowing() {
+        return mVerticalTabsIphShowing;
     }
 
     /**
@@ -225,12 +235,12 @@ public class TabStripIphController {
                 assert tab != null;
                 float left =
                         isRtl
-                                ? -tab.getFaviconPadding() - tab.getFaviconSize()
-                                : tab.getFaviconPadding();
+                                ? -tab.getContentPaddingX() - tab.getFaviconSize()
+                                : tab.getContentPaddingX();
                 float right =
                         isRtl
-                                ? -tab.getFaviconPadding()
-                                : tab.getFaviconPadding() + tab.getFaviconSize();
+                                ? -tab.getContentPaddingX()
+                                : tab.getContentPaddingX() + tab.getFaviconSize();
                 xOffset = (isRtl ? tab.getDrawX() + tab.getWidth() : tab.getDrawX()) * dpToPx;
                 anchorRect.left = (int) (left * dpToPx);
                 anchorRect.right = (int) (right * dpToPx);
@@ -270,7 +280,7 @@ public class TabStripIphController {
             case IphType.TAB_TEARING_XR:
                 return R.string.iph_tab_tearing_xr;
             case IphType.GLIC_PROMO:
-                return R.string.iph_glic_promo_text;
+                return R.string.iph_tab_strip_glic_promo_text;
             case IphType.VERTICAL_TABS_PROMO:
                 return DeviceInput.supportsPrecisionPointer()
                         ? R.string.iph_android_vertical_tabs_promo_mouse

@@ -7,7 +7,6 @@
 #include <memory>
 #include <string_view>
 
-#include "base/barrier_closure.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -18,14 +17,12 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/supports_user_data.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/enterprise/profile_management/profile_management_features.h"
 #include "chrome/browser/enterprise/util/managed_browser_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/signin/account_reconcilor_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
-#include "chrome/browser/ui/webui/signin/signin_utils_desktop.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "components/google/core/common/google_util.h"
@@ -33,19 +30,14 @@
 #include "components/prefs/pref_service.h"
 #include "components/signin/core/browser/account_reconcilor.h"
 #include "components/signin/public/base/signin_pref_names.h"
-#include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_managed_status_finder.h"
 #include "components/signin/public/identity_manager/accounts_mutator.h"
-#include "components/signin/public/identity_manager/tribool.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_user_settings.h"
-#include "content/public/browser/storage_partition.h"
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "google_apis/gaia/gaia_constants.h"
 #include "google_apis/gaia/gaia_id.h"
-#include "net/cookies/canonical_cookie.h"
-#include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "ui/base/l10n/l10n_util.h"
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
@@ -83,75 +75,6 @@ ScopedForceSigninSetterForTesting::~ScopedForceSigninSetterForTesting() {
   ResetForceSigninForTesting();  // IN-TEST
 }
 
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
-CookiesMover::CookiesMover(base::WeakPtr<Profile> source_profile,
-                           base::WeakPtr<Profile> destination_profile,
-                           base::OnceCallback<void()> callback)
-    : url_(source_profile->GetPrefs()->GetString(
-          prefs::kSigninInterceptionIDPCookiesUrl)),
-      source_profile_(std::move(source_profile)),
-      destination_profile_(std::move(destination_profile)),
-      callback_(std::move(callback)) {
-  CHECK(callback_);
-}
-
-CookiesMover::~CookiesMover() = default;
-
-void CookiesMover::StartMovingCookies() {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-  bool allow_cookies_to_be_moved = base::FeatureList::IsEnabled(
-      profile_management::features::kThirdPartyProfileManagement);
-#else
-  bool allow_cookies_to_be_moved = false;
-#endif
-  if (!allow_cookies_to_be_moved || url_.is_empty() || !url_.is_valid()) {
-    std::move(callback_).Run();
-    return;
-  }
-
-  source_profile_->GetPrefs()->ClearPref(
-      prefs::kSigninInterceptionIDPCookiesUrl);
-  source_profile_->GetDefaultStoragePartition()
-      ->GetCookieManagerForBrowserProcess()
-      ->GetCookieList(url_, net::CookieOptions::MakeAllInclusive(),
-                      net::CookiePartitionKeyCollection(),
-                      base::BindOnce(&CookiesMover::OnCookiesReceived,
-                                     weak_pointer_factory_.GetWeakPtr()));
-}
-
-void CookiesMover::OnCookiesReceived(
-    const std::vector<net::CookieWithAccessResult>& included,
-    const std::vector<net::CookieWithAccessResult>& excluded) {
-  // If either profile was destroyed, stop the operation.
-  if (source_profile_.WasInvalidated() ||
-      destination_profile_.WasInvalidated()) {
-    std::move(callback_).Run();
-    return;
-  }
-  // We expected 2 * `cookies.size()` actions since we have to set the cookie at
-  // destination and delete it from the source.
-  base::RepeatingClosure barrier = base::BarrierClosure(
-      included.size() * 2, base::BindOnce(&CookiesMover::OnCookiesMoved,
-                                          weak_pointer_factory_.GetWeakPtr()));
-  auto* source_cookie_manager = source_profile_->GetDefaultStoragePartition()
-                                    ->GetCookieManagerForBrowserProcess();
-  auto* destination_cookie_manager =
-      destination_profile_->GetDefaultStoragePartition()
-          ->GetCookieManagerForBrowserProcess();
-  for (const auto& [cookie, _] : included) {
-    destination_cookie_manager->SetCanonicalCookie(
-        cookie, url_, net::CookieOptions::MakeAllInclusive(),
-        base::IgnoreArgs<net::CookieAccessResult>(barrier));
-    source_cookie_manager->DeleteCanonicalCookie(
-        cookie, base::IgnoreArgs<bool>(barrier));
-  }
-}
-
-void CookiesMover::OnCookiesMoved() {
-  std::move(callback_).Run();
-}
-#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
-
 bool IsForceSigninEnabled() {
   if (g_is_force_signin_enabled_cache == NOT_CACHED) {
     PrefService* prefs = g_browser_process->local_state();
@@ -186,7 +109,7 @@ bool IsProfileDeletionAllowed(Profile* profile) {
 // by policies set in `profile`.
 bool IsProfileSeparationEnforcedByProfile(
     Profile* profile,
-    const std::string& intercepted_account_email) {
+    std::string_view intercepted_account_email) {
   if (!intercepted_account_email.empty() &&
       !IsAccountExemptedFromEnterpriseProfileSeparation(
           profile, intercepted_account_email)) {
@@ -254,9 +177,8 @@ bool ProfileSeparationAllowsKeepingUnmanagedBrowsingDataInManagedProfile(
   return allowed_by_existing_profile && allowed_by_intercepted_account;
 }
 
-bool IsAccountExemptedFromEnterpriseProfileSeparation(
-    Profile* profile,
-    const std::string& email) {
+bool IsAccountExemptedFromEnterpriseProfileSeparation(Profile* profile,
+                                                      std::string_view email) {
   if (profile->GetPrefs()
           ->FindPreference(prefs::kProfileSeparationDomainExceptionList)
           ->IsDefaultValue()) {
@@ -481,6 +403,7 @@ bool IsValidAccessPointForHistoryOptinScreen(
     case signin_metrics::AccessPoint::kExtensionInstallBubble:
     case signin_metrics::AccessPoint::kBookmarkBubble:
     case signin_metrics::AccessPoint::kRecentTabs:
+    case signin_metrics::AccessPoint::kHistoryPage:
     case signin_metrics::AccessPoint::kCollaborationJoinTabGroup:
     case signin_metrics::AccessPoint::kCollaborationShareTabGroup:
     case signin_metrics::AccessPoint::kPasswordBubble:
@@ -491,6 +414,7 @@ bool IsValidAccessPointForHistoryOptinScreen(
     case signin_metrics::AccessPoint::kIndigo:
     case signin_metrics::AccessPoint::kLevelUp:
     case signin_metrics::AccessPoint::kSignoutUndoSnackbar:
+    case signin_metrics::AccessPoint::kComposeboxDriveContextMenuOptionBubble:
       return false;
     case signin_metrics::AccessPoint::kStartPage:
     case signin_metrics::AccessPoint::kMenu:
@@ -542,7 +466,8 @@ bool IsValidAccessPointForHistoryOptinScreen(
     case signin_metrics::AccessPoint::kCctAccountMismatchNotification:
     case signin_metrics::AccessPoint::kDriveFilePickerIos:
     case signin_metrics::AccessPoint::kGlicLaunchButton:
-    case signin_metrics::AccessPoint::kHistoryPage:
+    case signin_metrics::AccessPoint::kSkills:
+    case signin_metrics::AccessPoint::kAccountMenuSignedOutState:
     case signin_metrics::AccessPoint::kHistorySyncOptinExpansionPillOnStartup:
     case signin_metrics::AccessPoint::kWidget:
     case signin_metrics::AccessPoint::kCollaborationLeaveOrDeleteTabGroup:
@@ -568,62 +493,11 @@ bool IsValidAccessPointForHistoryOptinScreen(
     case signin_metrics::AccessPoint::kDeepLinkDefault:
     case signin_metrics::AccessPoint::kAgeMismatchSignout:
     case signin_metrics::AccessPoint::kOverflowMenu:
+    case signin_metrics::AccessPoint::kAppSwitcherAISummarization:
+    case signin_metrics::AccessPoint::kGeminiExternalAppStoreEvent:
+    case signin_metrics::AccessPoint::kPasswordManagerCard:
       return true;
   }
-}
-
-bool ShouldShowAvatarSyncPromo(Profile* profile) {
-  CHECK(switches::IsAvatarSyncPromoFeatureEnabled());
-
-  // Do not show the promo for users that are not signed in. (E.g. Signed out,
-  // Signin Pending or already syncing).
-  if (GetSignedInState(IdentityManagerFactory::GetForProfile(profile)) !=
-      signin_util::SignedInState::kSignedIn) {
-    return false;
-  }
-
-  // SyncService should be usable.
-  syncer::SyncService* sync_service =
-      SyncServiceFactory::GetForProfile(profile);
-  if (!sync_service) {
-    return false;
-  }
-  if (sync_service->HasDisableReason(
-          syncer::SyncService::DISABLE_REASON_ENTERPRISE_POLICY)) {
-    return false;
-  }
-
-  signin::IdentityManager* identity_manager =
-      IdentityManagerFactory::GetForProfile(profile);
-  CHECK(identity_manager->AreRefreshTokensLoaded());
-  AccountInfo account_info = identity_manager->FindExtendedAccountInfo(
-      identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin));
-  // Do not show the promo for non signed in accounts, or managed accounts.
-  if (account_info.IsEmpty() ||
-      account_info.IsManaged() != signin::Tribool::kFalse) {
-    return false;
-  }
-
-  // Do not show the promo if there was a previously syncing account that does
-  // not match the currently signed in one.
-  PrefService* pref_service = profile->GetPrefs();
-  GaiaId previously_syncing_gaia_id =
-      GaiaId(pref_service->GetString(prefs::kGoogleServicesLastSyncingGaiaId));
-  if (IsCrossAccountError(profile, account_info.gaia)) {
-    return false;
-  }
-
-  // Do not show the promo for users that have been signed for a short period of
-  // time.
-  const base::Time last_changed = base::Time::FromSecondsSinceUnixEpoch(
-      pref_service->GetDouble(prefs::kGaiaCookieChangedTime));
-  if (last_changed.is_null() ||
-      (base::Time::Now() - last_changed <
-       switches::GetAvatarSyncPromoFeatureMinimumCookeAgeParam())) {
-    return false;
-  }
-
-  return true;
 }
 
 void ShowErrorDialogWithMessage(BrowserWindowInterface* browser,

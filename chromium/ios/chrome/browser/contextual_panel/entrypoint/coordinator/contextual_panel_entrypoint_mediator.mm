@@ -33,6 +33,10 @@
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 
+// Vivaldi
+#import "app/vivaldi_apptools.h"
+// End Vivaldi
+
 @interface ContextualPanelEntrypointMediator () <
     ContextualPanelTabHelperObserving,
     InfobarBadgeTabHelperObserving,
@@ -335,6 +339,12 @@
     [self.consumer hideEntrypoint];
     return;
   }
+
+  if (vivaldi::IsVivaldiRunning() &&
+      config->item_type == ContextualPanelItemType::ReaderModeItem) {
+    [self.consumer hideEntrypoint];
+    return;
+  } // End Vivaldi
 
   // Prevents entrypoint from showing while the Gemini promo is showing.
   if (IsPageActionMenuEnabled()) {

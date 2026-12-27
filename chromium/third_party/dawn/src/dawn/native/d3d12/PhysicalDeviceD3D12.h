@@ -32,6 +32,7 @@
 
 #include "src/dawn/native/PhysicalDevice.h"
 #include "src/dawn/native/d3d/PhysicalDeviceD3D.h"
+#include "src/dawn/native/d3d12/BackendD3D12.h"
 #include "src/dawn/native/d3d12/D3D12Info.h"
 #include "src/dawn/native/d3d12/d3d12_platform.h"
 
@@ -88,7 +89,7 @@ class PhysicalDevice : public d3d::PhysicalDevice {
         wgpu::FeatureName feature,
         const TogglesState& toggles) const override;
 
-    MaybeError ValidateUseOfD3D12() const;
+    MaybeError CheckD3D12Blocklist() const;
 
     MaybeError InitializeDebugLayerFilters();
     void CleanUpDebugLayerFilters();

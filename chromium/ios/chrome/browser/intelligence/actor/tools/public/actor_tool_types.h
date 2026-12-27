@@ -26,6 +26,9 @@ enum class ToolType {
   kScroll,
   // Tool for selecting an option or element.
   kSelect,
+  // Tool for dragging and releasing from a source target to a destination
+  // target.
+  kDragAndRelease,
   // Tool for navigating to a specific URL.
   kNavigate,
   // Tool for navigating back in history.
@@ -44,6 +47,10 @@ enum class ToolType {
   kCloseTab,
   // Tool to fill form fields.
   kAttemptFormFilling,
+  // Tool to create a new tab.
+  kCreateTab,
+  // Tool to activate an existing tab.
+  kActivateTab,
 };
 
 // iOS-specific error codes for tool execution failures.

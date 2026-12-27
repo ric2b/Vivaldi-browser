@@ -14,15 +14,14 @@
 #include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/strings/utf_string_conversions.h"
-#include "components/autofill/core/browser/autofill_type.h"
 #include "components/autofill/core/browser/country_type.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_i18n_api.h"
-#include "components/autofill/core/browser/data_model/addresses/autofill_normalization_utils.h"
+#include "components/autofill/core/browser/data_model/addresses/autofill_normalization_util.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile_comparator.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_component.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_component_store.h"
-#include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_utils.h"
+#include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_util.h"
 #include "components/autofill/core/browser/data_model/form_group.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/geo/alternative_state_name_map.h"
@@ -47,6 +46,8 @@ Address::Address(const Address& address) {
   *this = address;
 }
 
+Address::Address(Address&& other) noexcept = default;
+
 Address& Address::operator=(const Address& address) {
   if (this == &address) {
     return *this;
@@ -59,6 +60,8 @@ Address& Address::operator=(const Address& address) {
   is_legacy_address_ = address.IsLegacyAddress();
   return *this;
 }
+
+Address& Address::operator=(Address&& other) noexcept = default;
 
 bool Address::operator==(const Address& other) const {
   if (this == &other)
@@ -205,32 +208,24 @@ FieldTypeSet Address::GetSupportedTypes() const {
   return GetRoot().GetSupportedTypes();
 }
 
-std::u16string Address::GetInfo(const AutofillType& type,
-                                std::string_view locale) const {
-  std::string country_code =
-      base::UTF16ToUTF8(GetRoot().GetValueForType(ADDRESS_HOME_COUNTRY));
-  FieldType storable_type = type.GetAddressType();
-
-  if (storable_type == ADDRESS_HOME_COUNTRY && type.is_country_code()) {
-    return base::ASCIIToUTF16(country_code);
+std::u16string Address::GetInfo(FieldType type, std::string_view locale) const {
+  if (type == ADDRESS_HOME_COUNTRY) {
+    return AutofillCountry(GetRoot().GetValueForType(ADDRESS_HOME_COUNTRY),
+                           locale)
+        .name();
   }
 
-  if (storable_type == ADDRESS_HOME_COUNTRY && !country_code.empty())
-    return AutofillCountry(country_code, locale).name();
-
-  return GetRawInfo(storable_type);
+  return GetRawInfo(type);
 }
 
-bool Address::SetInfoWithVerificationStatus(const AutofillType& type,
+bool Address::SetInfoWithVerificationStatus(FieldType type,
                                             std::u16string_view value,
                                             std::string_view locale,
                                             VerificationStatus status) {
-  FieldType storable_type = type.GetAddressType();
-
-  if (storable_type == ADDRESS_HOME_COUNTRY) {
-    // `ParseCountryCode` handles empty values, trying to parse the country from
-    // a country code or a country name
-    const std::string country_code = ParseCountryCode(type, value, locale);
+  if (type == ADDRESS_HOME_COUNTRY) {
+    // `ParseCountry` handles empty values, trying to parse the country from a
+    // country code or a country name
+    const std::string country_code = ParseCountry(value, locale);
 
     SetRawInfoWithVerificationStatus(ADDRESS_HOME_COUNTRY,
                                      base::UTF8ToUTF16(country_code), status);
@@ -238,12 +233,12 @@ bool Address::SetInfoWithVerificationStatus(const AutofillType& type,
     return !country_code.empty();
   }
 
-  SetRawInfoWithVerificationStatus(storable_type, value, status);
+  SetRawInfoWithVerificationStatus(type, value, status);
 
   // Give up when importing addresses with any entirely blank lines.
   // There's a good chance that this formatting is not intentional, but it's
   // also not obviously safe to just strip the newlines.
-  if (storable_type == ADDRESS_HOME_STREET_ADDRESS) {
+  if (type == ADDRESS_HOME_STREET_ADDRESS) {
     return Root()->IsValueForTypeValid(ADDRESS_HOME_STREET_ADDRESS,
                                        /*wipe_if_not=*/true);
   }

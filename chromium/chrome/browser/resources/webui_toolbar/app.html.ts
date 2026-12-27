@@ -14,7 +14,7 @@ export function getHtml(this: ToolbarAppElement) {
 ${this.isBackForwardButtonEnabled_ ? html`
   <back-forward-button id="back" direction="back"
    .state="${this.navigationControlsState_.backForwardControlState.backButtonState}"
-   .leadingMargin="${this.navigationControlsState_.backForwardControlState.backButtonLeadingMargin}"
+   .windowIsMaximizedOrFullscreen="${this.navigationControlsState_.backForwardControlState.windowIsMaximizedOrFullscreen}"
    .touchUi="${this.navigationControlsState_.touchUi}">
   </back-forward-button>
   <back-forward-button id="forward" direction="forward"
@@ -43,7 +43,8 @@ ${this.isBackForwardButtonEnabled_ ? html`
   ` : ''}
   ${this.isLocationBarEnabled_ ? html`
     <location-bar id="location-bar"
-        .locationBarState="${this.navigationControlsState_.locationBarState}">
+        .locationBarState="${this.navigationControlsState_.locationBarState}"
+        .touchUi="${this.navigationControlsState_.touchUi}">
     </location-bar>
   ` : ''}
   ${this.isExtensionsContainerEnabled_ ? html`
@@ -58,13 +59,43 @@ ${this.isBackForwardButtonEnabled_ ? html`
   ` : ''}
   ${this.isBatterySaverButtonEnabled_ ? html`
     <battery-saver-button id="battery-saver"
-        .hidden="${!this.navigationControlsState_.batterySaverButtonVisible}">
+        .state="${this.navigationControlsState_.batterySaverControlState}"
+        .hidden="${!this.navigationControlsState_.batterySaverControlState.shouldBeShown}">
     </battery-saver-button>
+  ` : ''}
+  ${this.isPerformanceInterventionButtonEnabled_ ? html`
+    <performance-intervention-button id="performance-intervention"
+      .state="${
+        this.navigationControlsState_.performanceInterventionControlState}"
+      .hidden="${
+        !this.navigationControlsState_.performanceInterventionControlState
+            .shouldBeShown}">
+    </performance-intervention-button>
+  ` : ''}
+  <if expr="is_win or is_macosx or is_linux">
+  ${this.isMediaButtonEnabled_ ? html`
+    <media-button id="media"
+        .state="${this.navigationControlsState_.mediaControlState}"
+        .hidden="${!this.navigationControlsState_.mediaControlState.shouldBeShown}">
+    </media-button>
+  ` : ''}
+  </if>
+  ${this.isGlicButtonEnabled_ ? html`
+    <glic-button id="glic-button"
+        .state="${this.navigationControlsState_.glicButtonState}"
+        .hidden="${!this.navigationControlsState_.glicButtonState.shouldShow}">
+    </glic-button>
   ` : ''}
   ${this.isAvatarButtonEnabled_ ? html`
     <avatar-button id="avatar"
         .state="${this.navigationControlsState_.avatarControlState}">
     </avatar-button>
+  ` : ''}
+  ${this.webUIToolbarFullyEnabled_ ? html`
+    <overflow-button id="overflow" hidden
+        .getOverflowedMenuItems="${() => this.getOverflowedMenuItems()}"
+        .state="${this.navigationControlsState_.overflowButtonControlState}">
+    </overflow-button>
   ` : ''}
   ${this.isAppMenuButtonEnabled_ ? html`
     <app-menu-button id="app-menu"

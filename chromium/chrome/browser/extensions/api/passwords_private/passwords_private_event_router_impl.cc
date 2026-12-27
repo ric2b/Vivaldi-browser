@@ -16,6 +16,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/extensions/api/passwords_private.h"
 #include "content/public/browser/browser_context.h"
+#include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_event_histogram_value.h"
 #include "url/gurl.h"
 
@@ -94,18 +95,6 @@ void PasswordsPrivateEventRouterImpl::OnAccountStorageActiveStateChanged(
       api::passwords_private::OnAccountStorageActiveStateChanged::kEventName,
       api::passwords_private::OnAccountStorageActiveStateChanged::Create(
           active));
-  event_router_->BroadcastEvent(std::move(extension_event));
-}
-
-void PasswordsPrivateEventRouterImpl::
-    OnShouldShowAccountStorageSettingToggleChanged(bool enabled) {
-  auto extension_event = std::make_unique<Event>(
-      events::
-          PASSWORDS_PRIVATE_ON_SHOULD_SHOW_ACCOUNT_STORAGE_SETTING_TOGGLE_CHANGED,
-      api::passwords_private::OnShouldShowAccountStorageSettingToggleChanged::
-          kEventName,
-      api::passwords_private::OnShouldShowAccountStorageSettingToggleChanged::
-          Create(enabled));
   event_router_->BroadcastEvent(std::move(extension_event));
 }
 

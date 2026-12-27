@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 
+#import "ios/ui/settings/tabs/vivaldi_new_tab_position.h"
 #import "ios/ui/settings/tabs/vivaldi_ntp_type.h"
 #import "ios/ui/settings/tabs/vivaldi_tab_stack_style.h"
 
@@ -34,6 +35,7 @@ NS_SWIFT_UI_ACTOR
 // Updates the new tab setting state
 - (void)setPreferenceForVivaldiNTPType:(VivaldiNTPType)setting
                                withURL:(NSString*)url;
+- (void)setPreferenceForNewTabPosition:(VivaldiNewTabPosition)position;
 @end
 
 #endif  // IOS_UI_SETTINGS_TABS_VIVALDI_TAB_SETTINGS_CONSUMER_H_

@@ -6,11 +6,13 @@
 
 #import <CoreGraphics/CoreGraphics.h>
 
+#import <algorithm>
 #import <optional>
 
 #import "base/metrics/user_metrics.h"
 #import "base/metrics/user_metrics_action.h"
 #import "components/strings/grit/components_strings.h"
+#import "ios/chrome/browser/app_bar/ui/app_bar_assistant_button_symbol.h"
 #import "ios/chrome/browser/app_bar/ui/app_bar_background_view.h"
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
 #import "ios/chrome/browser/app_bar/ui/app_bar_iph_background_view.h"
@@ -21,12 +23,11 @@
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/intents/model/intents_donation_helper.h"
 #import "ios/chrome/browser/ntp/shared/metrics/home_metrics.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/tab_grid_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
-#import "ios/chrome/browser/shared/ui/buildflags.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/browser/shared/ui/util/layout_constants.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
@@ -55,9 +56,12 @@ constexpr CGFloat kButtonShadowOpacity = 0.2;
 constexpr CGFloat kButtonShadowOffset = 1;
 // The duration of animations in the App Bar.
 constexpr CGFloat kAppBarAnimationDuration = 0.25;
-// Spacing between tab grid button and the tab grid spotlight view anchor.
-constexpr CGFloat kSpotlightViewHorizontalInset = 12;
-constexpr CGFloat kSpotlightViewVerticalInset = 2;
+// The progress value at which the buttons should be completely faded out
+// during the fullscreen transition with Glass Toolbar.
+constexpr CGFloat kButtonsFadeEndProgress = 0.5;
+// The distance the buttons should appear to move down during the fullscreen
+// transition with Glass Toolbar.
+constexpr CGFloat kButtonsFullscreenMoveDistance = 8;
 // Offset of the tab count label in the tab grid button tab group state.
 constexpr CGFloat kTabGroupLabelOffset = 3;
 
@@ -83,7 +87,14 @@ constexpr CGFloat kIPHAnimationDuration = 0.3;
 
 // Returns the color to be used as foreground color for the buttons.
 UIColor* ButtonsForegroundColor() {
-  return UIColor.whiteColor;
+  return IsLightAppBarEnabled() ? [UIColor colorNamed:kSolidBlackColor]
+                                : UIColor.whiteColor;
+}
+
+// Returns the inverted foreground color for the buttons.
+UIColor* InvertedButtonsForegroundColor() {
+  return IsLightAppBarEnabled() ? [UIColor colorNamed:kSolidWhiteColor]
+                                : UIColor.blackColor;
 }
 
 // Returns the configuration for all the symbols.
@@ -121,13 +132,16 @@ CGFloat ButtonHighlightAlpha(UIButton* button) {
 
 // Returns the background color of the assistant button highlight.
 UIColor* AssistantHighlightBackgroundColor() {
-  return [UIColor colorWithWhite:1.0 alpha:0.15];
+  UIColor* color = IsLightAppBarEnabled()
+                       ? [UIColor colorNamed:kSolidBlackColor]
+                       : UIColor.whiteColor;
+  return [color colorWithAlphaComponent:0.15];
 }
 
 }  // namespace
 
 @interface AppBarViewController () <AppBarViewDelegate,
-                                    LayoutStateObserver,
+                                    SceneLayoutStateObserver,
                                     UIContextMenuInteractionDelegate>
 @end
 
@@ -154,7 +168,6 @@ UIColor* AssistantHighlightBackgroundColor() {
   UIMenu* _assistantButtonMenu;
   UIMenu* _openNewTabButtonMenu;
   UIMenu* _tabGridButtonMenu;
-  UIView* _spotlightView;
   // The positioning constraints for the tab count label in the normal tab grid
   // button state.
   NSArray<NSLayoutConstraint*>* _tabGridButtonNormalStateConstraints;
@@ -183,8 +196,6 @@ UIColor* AssistantHighlightBackgroundColor() {
   BOOL _signedIn;
   // Container view for the Tab Grid button's custom preview.
   UIView* _tabGridContentView;
-  // The alpha for the titles of the buttons.
-  CGFloat _buttonsTitleAlpha;
   // The fullscreen progress.
   CGFloat _fullscreenProgress;
   // Background view for the IPH.
@@ -196,6 +207,8 @@ UIColor* AssistantHighlightBackgroundColor() {
   // Constraints to make buttons square in landscape so that long press
   // animation does not leak beyond bounds of app bar.
   NSArray<NSLayoutConstraint*>* _buttonWidthConstraints;
+  // Container view for buttons that clips contents to the top of the app bar.
+  UIView* _buttonsContainerView;
   // Stack view for buttons.
   UIStackView* _stackView;
   // Constraint for height of the app bar view.
@@ -207,13 +220,15 @@ UIColor* AssistantHighlightBackgroundColor() {
   // Spacers to for button layout in landscape.
   UIView* _leadingSpacer;
   UIView* _trailingSpacer;
-  // The button currently being previewed by a context menu.
-  __weak UIButton* _previewedButton;
+  // The bounds size during the last layout pass.
+  CGSize _lastLayoutBoundsSize;
+  // The preferred content size category during the last layout pass.
+  UIContentSizeCategory _lastContentSizeCategory;
   // Whether the Gemini floaty is currently active/invoked.
   BOOL _geminiFloatyInvoked;
 }
 
-- (void)setLayoutState:(LayoutState*)layoutState {
+- (void)setLayoutState:(SceneLayoutState*)layoutState {
   if (_layoutState == layoutState) {
     return;
   }
@@ -223,28 +238,44 @@ UIColor* AssistantHighlightBackgroundColor() {
   _geminiFloatyInvoked = layoutState ? layoutState.geminiFloatyInvoked : NO;
 }
 
-#pragma mark - LayoutStateObserver
+#pragma mark - SceneLayoutStateObserver
 
-- (void)layoutState:(LayoutState*)layoutState
+- (void)layoutState:(SceneLayoutState*)layoutState
     didChangeAppBarPosition:(AppBarPosition)appBarPosition {
-  // Update the alpha with a duration of 0 as it is already in an animation
-  // block.
-  CGFloat targetAlpha =
-      self.layoutState.appBarLockedInFullscreen ? 0.0 : _fullscreenProgress;
-  [self setButtonsTitleAlpha:targetAlpha animationDuration:0];
+  if (IsGlassToolbarEnabled()) {
+    [self
+        updateButtonsVerticalPositionForFullscreenProgress:_fullscreenProgress];
+  }
   [self updateTabSwitcherGuide];
+  [self updateAssistantButtonGuide];
   if (appBarPosition != AppBarPosition::kBottom) {
     _backgroundView.cornerRadius = kAppBarCornerRadius;
   }
 }
 
-- (void)layoutState:(LayoutState*)layoutState
-    didChangeAppBarLockedInFullscreen:(BOOL)appBarLockedInFullscreen {
-  CGFloat targetAlpha = appBarLockedInFullscreen ? 0.0 : _fullscreenProgress;
-  [self setButtonsTitleAlpha:targetAlpha animationDuration:0];
+- (void)layoutState:(SceneLayoutState*)layoutState
+    didChangeAssistantContainerInvoked:(BOOL)assistantContainerInvoked {
+  // Synchronize titles (which may set them to nil when labels are hidden).
+  // This replicates the behavior previously handled by
+  // didChangeGeminiFloatyInvoked:.
+  [self updateAssistantButtonTitleIfNeeded];
+  [self updateOpenNewTabButtonTitleIfNeeded];
+  [self updateTabGridButtonTitleIfNeeded];
+
+  // Trigger configurations update for all buttons so that vertical insets
+  // recalculate.
+  [_assistantButton setNeedsUpdateConfiguration];
+  [_openNewTabButton setNeedsUpdateConfiguration];
+  [_tabGridButton setNeedsUpdateConfiguration];
+
+  __weak __typeof(self) weakSelf = self;
+  [UIView animateWithDuration:kAppBarAnimationDuration
+                   animations:^{
+                     [weakSelf updateHeightConstraintForCurrentOrientation];
+                   }];
 }
 
-- (void)layoutState:(LayoutState*)layoutState
+- (void)layoutState:(SceneLayoutState*)layoutState
     didChangeGeminiFloatyInvoked:(BOOL)geminiFloatyInvoked {
   if (_geminiFloatyInvoked == geminiFloatyInvoked) {
     return;
@@ -261,46 +292,12 @@ UIColor* AssistantHighlightBackgroundColor() {
   [self updateTabGridButtonTitleIfNeeded];
   [self updateOpenNewTabButtonTitleIfNeeded];
 
-  // Update buttons title alpha and configuration.
-  [self setButtonsTitleAlpha:_buttonsTitleAlpha
-           animationDuration:kAppBarAnimationDuration];
-
   // Update height constraint smoothly.
   __weak __typeof(self) weakSelf = self;
   [UIView animateWithDuration:kAppBarAnimationDuration
                    animations:^{
                      [weakSelf updateHeightConstraintForCurrentOrientation];
                    }];
-
-  [self.view setNeedsLayout];
-  [self.view layoutIfNeeded];
-}
-
-#pragma mark - Accessors & Mutators
-
-- (void)setButtonsTitleAlpha:(CGFloat)buttonsTitleAlpha
-           animationDuration:(NSTimeInterval)duration {
-  AppBarPosition appBarPosition = self.layoutState.appBarPosition;
-
-  CGFloat targetAlpha = 1;
-  if ([self shouldHideButtonLabels]) {
-    targetAlpha = 0;
-  } else if (appBarPosition == AppBarPosition::kBottom) {
-    targetAlpha = buttonsTitleAlpha;
-  } else if (appBarPosition == AppBarPosition::kLeft ||
-             appBarPosition == AppBarPosition::kRight) {
-    targetAlpha = 0;
-  }
-
-  if (targetAlpha == _buttonsTitleAlpha) {
-    return;
-  }
-  _buttonsTitleAlpha = targetAlpha;
-  [self setNeedsUpdateConfiguration:_assistantButton
-                  animationDuration:duration];
-  [self setNeedsUpdateConfiguration:_openNewTabButton
-                  animationDuration:duration];
-  [self setNeedsUpdateConfiguration:_tabGridButton animationDuration:duration];
 }
 
 #pragma mark - Public
@@ -321,6 +318,8 @@ UIColor* AssistantHighlightBackgroundColor() {
   _tabGridButton.transform = transform;
 
   if (_isRotated) {
+    _stackView.transform = CGAffineTransformIdentity;
+    _stackView.alpha = 1.0;
     _stackView.distribution = UIStackViewDistributionEqualSpacing;
     [NSLayoutConstraint activateConstraints:_buttonWidthConstraints];
     _leadingSpacer.hidden = NO;
@@ -338,13 +337,22 @@ UIColor* AssistantHighlightBackgroundColor() {
     _stackViewBottomConstraint.constant = 0;
     _stackViewLeadingConstraint.constant = kStackViewHorizontalMargin;
     _stackViewTrailingConstraint.constant = -kStackViewHorizontalMargin;
+    if (IsGlassToolbarEnabled()) {
+      [self updateButtonsVerticalPositionForFullscreenProgress:
+                _fullscreenProgress];
+    }
   }
-  [self.view setNeedsLayout];
-  [self.view layoutIfNeeded];
+
+  [self updateAssistantButtonTitleIfNeeded];
+  [self updateTabGridButtonTitleIfNeeded];
+  [self updateOpenNewTabButtonTitleIfNeeded];
 
   [self setNeedsUpdateConfiguration:_assistantButton animationDuration:0];
   [self setNeedsUpdateConfiguration:_openNewTabButton animationDuration:0];
   [self setNeedsUpdateConfiguration:_tabGridButton animationDuration:0];
+
+  [self.view setNeedsLayout];
+  [self.view layoutIfNeeded];
 }
 
 - (void)updateCornerRadius:(CGFloat)cornerRadius {
@@ -353,11 +361,6 @@ UIColor* AssistantHighlightBackgroundColor() {
     return;
   }
   _backgroundView.cornerRadius = cornerRadius;
-}
-
-- (void)toggleSpotlightView:(BOOL)shouldShow {
-  CHECK(IsBestOfAppGuidedTourEnabled());
-  _spotlightView.hidden = !shouldShow;
 }
 
 - (void)showIPHBackgroundWithCentering:(BOOL)centered {
@@ -405,7 +408,6 @@ UIColor* AssistantHighlightBackgroundColor() {
   _backgroundView.incognito = _incognito;
   [self.view insertSubview:_backgroundView atIndex:0];
 
-  _buttonsTitleAlpha = 1;
   _buttonsEnabled = YES;
   _assistantButtonEnabled = YES;
   _fullscreenProgress = 1;
@@ -452,15 +454,22 @@ UIColor* AssistantHighlightBackgroundColor() {
   ];
 
   UIView* view = self.view;
-  [view addSubview:_stackView];
 
-  _stackViewBottomConstraint =
-      [_stackView.bottomAnchor constraintEqualToAnchor:view.bottomAnchor];
+  _buttonsContainerView = [[UIView alloc] init];
+  _buttonsContainerView.translatesAutoresizingMaskIntoConstraints = NO;
+  _buttonsContainerView.clipsToBounds = YES;
+  [view addSubview:_buttonsContainerView];
+  AddSameConstraints(_buttonsContainerView, view);
+
+  [_buttonsContainerView addSubview:_stackView];
+
+  _stackViewBottomConstraint = [_stackView.bottomAnchor
+      constraintEqualToAnchor:_buttonsContainerView.bottomAnchor];
   _stackViewLeadingConstraint = [_stackView.leadingAnchor
-      constraintEqualToAnchor:view.leadingAnchor
+      constraintEqualToAnchor:_buttonsContainerView.leadingAnchor
                      constant:kStackViewHorizontalMargin];
   _stackViewTrailingConstraint = [_stackView.trailingAnchor
-      constraintEqualToAnchor:view.trailingAnchor
+      constraintEqualToAnchor:_buttonsContainerView.trailingAnchor
                      constant:-kStackViewHorizontalMargin];
 
   _heightConstraint = [view.heightAnchor
@@ -475,22 +484,33 @@ UIColor* AssistantHighlightBackgroundColor() {
     [_backgroundView.topAnchor constraintEqualToAnchor:view.topAnchor
                                               constant:-kAppBarCornerRadiusMax],
     _stackViewLeadingConstraint,
-    [_stackView.topAnchor constraintEqualToAnchor:view.topAnchor],
+    [_stackView.topAnchor
+        constraintEqualToAnchor:_buttonsContainerView.topAnchor],
     _stackViewTrailingConstraint,
     _stackViewBottomConstraint,
     _heightConstraint,
   ]];
 
+  [self registerForTraitChanges:@[ UITraitUserInterfaceStyle.class ]
+                     withAction:@selector(updateForUserInterfaceStyle)];
+
   [self.layoutGuideCenter referenceView:_stackView underName:kAppBarGuide];
-  [self.layoutGuideCenter referenceView:_assistantButton
-                              underName:kAppBarAssistantButtonGuide];
+  [self updateAssistantButtonGuide];
 }
 
 - (void)viewWillLayoutSubviews {
   [super viewWillLayoutSubviews];
-  [self updateAssistantButtonTitleIfNeeded];
-  [self updateTabGridButtonTitleIfNeeded];
-  [self updateOpenNewTabButtonTitleIfNeeded];
+  CGSize boundsSize = self.view.bounds.size;
+  UIContentSizeCategory contentSizeCategory =
+      self.traitCollection.preferredContentSizeCategory;
+  if (!CGSizeEqualToSize(boundsSize, _lastLayoutBoundsSize) ||
+      ![contentSizeCategory isEqualToString:_lastContentSizeCategory]) {
+    _lastLayoutBoundsSize = boundsSize;
+    _lastContentSizeCategory = contentSizeCategory;
+    [self updateAssistantButtonTitleIfNeeded];
+    [self updateTabGridButtonTitleIfNeeded];
+    [self updateOpenNewTabButtonTitleIfNeeded];
+  }
 }
 
 #pragma mark - AppBarConsumer
@@ -506,6 +526,7 @@ UIColor* AssistantHighlightBackgroundColor() {
     return;
   }
   _isTabGridVisible = tabGridVisible;
+  [self updateInterfaceStyle];
   _backgroundView.hideColorBackground = tabGridVisible;
   [self updateTabGridButtonForTabGridVisibility];
   [self updateNewTabButtonForTabGroupsVisibility];
@@ -518,6 +539,7 @@ UIColor* AssistantHighlightBackgroundColor() {
     return;
   }
   _incognito = incognito;
+  [self updateInterfaceStyle];
   _backgroundView.incognito = incognito;
   [self updateNewTabButtonAccessibilityLabel];
   [self updateAssistantButton];
@@ -612,55 +634,68 @@ UIColor* AssistantHighlightBackgroundColor() {
 
 - (void)appBarViewDidMoveToWindow:(AppBarView*)view {
   [self updateTabSwitcherGuide];
+  [self updateAssistantButtonGuide];
 }
 
 #pragma mark - FullscreenUIElement
 
 - (void)updateForFullscreenProgress:(CGFloat)progress {
   _fullscreenProgress = progress;
-  if (self.layoutState.appBarLockedInFullscreen) {
-    return;
-  }
-  [self setButtonsTitleAlpha:_fullscreenProgress animationDuration:0];
 }
 
 - (void)animateFullscreenWithAnimator:(FullscreenAnimator*)animator {
-  if (self.layoutState.appBarLockedInFullscreen) {
-    return;
-  }
-  [self setButtonsTitleAlpha:animator.finalProgress
-           animationDuration:animator.duration];
 }
 
 #pragma mark - FullscreenBrowserAgentObserving
 
 - (void)fullscreenWillUpdateState:(FullscreenBrowserAgent*)agent {
   _fullscreenProgress = agent->bottom_progress();
-  if (self.layoutState.appBarLockedInFullscreen) {
-    return;
+  if (IsGlassToolbarEnabled()) {
+    [self
+        updateButtonsVerticalPositionForFullscreenProgress:_fullscreenProgress];
+    if (!agent->animation_duration().is_zero()) {
+      [self.view layoutIfNeeded];
+    }
   }
-  [self setButtonsTitleAlpha:_fullscreenProgress
-           animationDuration:agent->animation_duration().InSecondsF()];
 }
 
 #pragma mark - Private
 
-// Updates the height constraint based on the orientation and triggers layout.
-- (void)updateHeightConstraintForCurrentOrientation {
-  UIView* layoutView = self.view.superview ?: self.view;
-  if (_isRotated) {
-    _heightConstraint.constant = AppBarHeightLandscape();
-  } else {
-    _heightConstraint.constant = [self currentAppBarHeightPortrait];
+// Updates the vertical position of the buttons according to the fullscreen
+// `progress`.
+- (void)updateButtonsVerticalPositionForFullscreenProgress:(CGFloat)progress {
+  CHECK(IsGlassToolbarEnabled());
+  if (self.layoutState.appBarPosition != AppBarPosition::kBottom) {
+    _stackView.transform = CGAffineTransformIdentity;
+    _stackView.alpha = 1.0;
+    return;
   }
-  [layoutView layoutIfNeeded];
+
+  CGFloat totalMove = [self currentAppBarHeightPortrait];
+  if (totalMove <= 0) {
+    _stackView.transform = CGAffineTransformIdentity;
+    _stackView.alpha = 1.0;
+    return;
+  }
+
+  CGFloat moveProgress = 1.0 - progress;
+  CGFloat translationY =
+      -moveProgress * (totalMove - kButtonsFullscreenMoveDistance);
+  _stackView.transform = CGAffineTransformMakeTranslation(0, translationY);
+  _stackView.alpha = std::clamp(
+      (progress - kButtonsFadeEndProgress) / (1.0 - kButtonsFadeEndProgress),
+      0.0, 1.0);
 }
 
-// Clears the currently previewed button and updates its configuration.
-- (void)clearPreviewedButtonForInteraction:
-    (UIContextMenuInteraction*)interaction {
-  _previewedButton = nil;
-  [interaction.view setNeedsUpdateConfiguration];
+// Updates the height constraint based on the orientation and triggers layout.
+- (void)updateHeightConstraintForCurrentOrientation {
+  CGFloat targetHeight =
+      _isRotated ? AppBarHeightLandscape() : [self currentAppBarHeightPortrait];
+  if (_heightConstraint.constant == targetHeight) {
+    return;
+  }
+  _heightConstraint.constant = targetHeight;
+  [self.view.superview layoutIfNeeded];
 }
 
 // Conditionally registers the Tab Switcher layout guide.
@@ -670,10 +705,33 @@ UIColor* AssistantHighlightBackgroundColor() {
     return;
   }
   if (self.layoutState.appBarPosition == AppBarPosition::kNone) {
-    [self.layoutGuideCenter referenceView:nil underName:kTabSwitcherGuide];
+    if (!IsChromeNextIaEnabled() ||
+        [self.layoutGuideCenter referencedViewUnderName:kTabSwitcherGuide] ==
+            _tabGridButton) {
+      [self.layoutGuideCenter referenceView:nil underName:kTabSwitcherGuide];
+    }
   } else {
     [self.layoutGuideCenter referenceView:_tabGridButton
                                 underName:kTabSwitcherGuide];
+  }
+}
+
+// Conditionally registers the Assistant Button layout guide.
+// It should only be registered to the App Bar if the App Bar is visible.
+- (void)updateAssistantButtonGuide {
+  if (!self.view.window) {
+    return;
+  }
+  if (self.layoutState.appBarPosition == AppBarPosition::kNone) {
+    if ([self.layoutGuideCenter
+            referencedViewUnderName:kAppBarAssistantButtonGuide] ==
+        _assistantButton) {
+      [self.layoutGuideCenter referenceView:nil
+                                  underName:kAppBarAssistantButtonGuide];
+    }
+  } else {
+    [self.layoutGuideCenter referenceView:_assistantButton
+                                underName:kAppBarAssistantButtonGuide];
   }
 }
 
@@ -801,57 +859,33 @@ UIColor* AssistantHighlightBackgroundColor() {
     return;
   }
 
-  NSString* title = [self shouldHideButtonLabels]
-                        ? nil
-                        : [self assistantButtonTitleForCurrentState];
-  UIImage* image;
-  switch (_assistantButtonState) {
-    case AppBarAssistantButtonState::kAsk:
-#if BUILDFLAG(IOS_USE_BRANDED_ASSETS)
-      image = AppBarSymbol(SymbolGeminiBrandedLogo);
-#else
-      image = AppBarSymbol(SymbolGeminiNonBrandedLogo);
-#endif
-      break;
-    case AppBarAssistantButtonState::kAIM:
-      image = AppBarSymbol(SymbolMagnifyingglassSpark);
-      break;
-    case AppBarAssistantButtonState::kLens:
-      image = AppBarSymbol(SymbolCameraLens);
-      break;
-    case AppBarAssistantButtonState::kAccount:
-      image =
-          _assistantButtonAvatar
-              ? [CircularImageFromImage(_assistantButtonAvatar,
-                                        kButtonImageSize)
-                    imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]
-              : AppBarSymbol(SymbolPersonCropCircle);
-      break;
+  UIImage* image =
+      AppBarSymbol(AppBarAssistantButtonSymbol(_assistantButtonState));
+  // The avatar of the signed-in identity replaces the generic Account symbol.
+  if (_assistantButtonState == AppBarAssistantButtonState::kAccount &&
+      _assistantButtonAvatar) {
+    image = [CircularImageFromImage(_assistantButtonAvatar, kButtonImageSize)
+        imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
   }
 
   UIButtonConfiguration* configuration = _assistantButton.configuration;
-  configuration.title = title;
+  configuration.title = [self assistantButtonTitleForCurrentState];
   configuration.image = image ? image : AppBarSymbol(SymbolCameraLens);
 
   [self animateAssistantButtonHighlight:_assistantButtonHighlighted];
 
-  if (_assistantButtonHighlighted) {
-    configuration.baseForegroundColor = [UIColor whiteColor];
-  } else {
-    configuration.baseForegroundColor = ButtonsForegroundColor();
-  }
-
-  _assistantButton.accessibilityLabel = title;
-
   _assistantButton.configuration = configuration;
 
-  // Update constraints to point to the current imageView
-  if (_assistantHighlightConstraints) {
+  // Update constraints to point to the current imageView if needed.
+  if (_assistantHighlightConstraints &&
+      _assistantHighlightConstraints.firstObject.secondItem !=
+          _assistantButton.imageView) {
     [NSLayoutConstraint deactivateConstraints:_assistantHighlightConstraints];
     _assistantHighlightConstraints = nil;
   }
 
-  if (_assistantHighlightView && _assistantButton.imageView) {
+  if (!_assistantHighlightConstraints && _assistantHighlightView &&
+      _assistantButton.imageView) {
     _assistantHighlightConstraints = @[
       [_assistantHighlightView.centerXAnchor
           constraintEqualToAnchor:_assistantButton.imageView.centerXAnchor],
@@ -865,12 +899,10 @@ UIColor* AssistantHighlightBackgroundColor() {
     [NSLayoutConstraint activateConstraints:_assistantHighlightConstraints];
   }
 
-  _assistantButton.enabled =
-      _buttonsEnabled && _assistantButtonEnabled && !_incognito;
+  _assistantButton.enabled = _buttonsEnabled && _assistantButtonEnabled;
   [self updateAssistantButtonAccessibilityLabel];
   // Force a configuration update to refresh accessibility traits.
-  [_assistantButton setNeedsUpdateConfiguration];
-  [_assistantButton layoutIfNeeded];
+  [_assistantButton updateConfiguration];
 }
 
 // Returns a new "Assistant" button.
@@ -886,8 +918,10 @@ UIColor* AssistantHighlightBackgroundColor() {
 
   [self updateAssistantButton];
 
-  [button
-      addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
+  if (!IsAppBarDisableLongPressEnabled()) {
+    [button addInteraction:[[UIContextMenuInteraction alloc]
+                               initWithDelegate:self]];
+  }
 
   return button;
 }
@@ -903,20 +937,12 @@ UIColor* AssistantHighlightBackgroundColor() {
                 action:@selector(didTapOpenNewTabButton:)
       forControlEvents:UIControlEventTouchUpInside];
 
-  [button
-      addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
+  if (!IsAppBarDisableLongPressEnabled()) {
+    [button addInteraction:[[UIContextMenuInteraction alloc]
+                               initWithDelegate:self]];
+  }
 
   return button;
-}
-
-// Updates the title configuration for buttons.
-- (void)updateTitleAlphaForButton:(UIButton*)button
-                   highlightAlpha:(CGFloat)highlightAlpha {
-  // Text fades on highlight/disabled AND scroll.
-  CGFloat targetAlpha = (button == _previewedButton) ? 1.0 : _buttonsTitleAlpha;
-  CGFloat textAlpha = highlightAlpha * targetAlpha;
-
-  button.titleLabel.alpha = textAlpha;
 }
 
 // Updates the vertical content insets of a button configuration based on the
@@ -996,54 +1022,13 @@ UIColor* AssistantHighlightBackgroundColor() {
 
   BOOL isAssistantButtonHighlighted =
       (button == _assistantButton && _assistantButtonHighlighted);
-
   CGFloat activeAlpha = isAssistantButtonHighlighted ? 1.0 : highlightAlpha;
-
-  BOOL isAssistantButtonWithAvatar =
-      (button == _assistantButton &&
-       _assistantButtonState == AppBarAssistantButtonState::kAccount &&
-       _assistantButtonAvatar != nil);
-  if (isAssistantButtonWithAvatar) {
-    config.imageColorTransformer = nil;
-  } else {
-    config.imageColorTransformer = ^UIColor*(UIColor* color) {
-      UIColor* baseColor = isAssistantButtonHighlighted
-                               ? [UIColor whiteColor]
-                               : ButtonsForegroundColor();
-      return [baseColor colorWithAlphaComponent:activeAlpha];
-    };
+  if (button == _tabGridButton) {
+    _tabGridContentView.alpha = activeAlpha;
   }
 
-  [self updateTitleAlphaForButton:button highlightAlpha:activeAlpha];
-
-  [self updateVerticalInsetsForButtonConfiguration:config];
-
-  button.configuration = config;
-}
-
-// Updates the configuration for the tab grid button.
-- (void)updateTabGridButtonConfiguration:(UIButton*)button
-                              symbolView:(UIImageView*)symbolView
-                              countLabel:(UILabel*)countLabel {
-  UIButtonConfiguration* config = button.configuration;
-  // Keep image clear as set in createTabGridButton.
-  config.imageColorTransformer = ^UIColor*(UIColor* color) {
-    return UIColor.clearColor;
-  };
-
-  [self updateAccessibilityTraitsForButton:button];
-
-  CGFloat highlightAlpha = ButtonHighlightAlpha(button);
-
-  [self updateTitleAlphaForButton:button highlightAlpha:highlightAlpha];
-
-  UIColor* symbolColor = ButtonsForegroundColor();
-  UIColor* baseLabelColor =
-      _isTabGridVisible ? UIColor.blackColor : ButtonsForegroundColor();
-
-  symbolView.tintColor = [symbolColor colorWithAlphaComponent:highlightAlpha];
-  countLabel.textColor =
-      [baseLabelColor colorWithAlphaComponent:highlightAlpha];
+  config.baseForegroundColor =
+      [ButtonsForegroundColor() colorWithAlphaComponent:activeAlpha];
 
   [self updateVerticalInsetsForButtonConfiguration:config];
 
@@ -1057,6 +1042,7 @@ UIColor* AssistantHighlightBackgroundColor() {
   UIImageView* tabGridSymbolView = [[UIImageView alloc] init];
   tabGridSymbolView.translatesAutoresizingMaskIntoConstraints = NO;
   tabGridSymbolView.image = AppBarSymbol(SymbolApp);
+  tabGridSymbolView.tintColor = ButtonsForegroundColor();
   _tabGridSymbolView = tabGridSymbolView;
 
   // Set up button.
@@ -1105,14 +1091,6 @@ UIColor* AssistantHighlightBackgroundColor() {
   [self updateTabCount:_tabCount];
   [_tabGridContentView addSubview:_tabCountLabel];
 
-  __weak __typeof(self) weakSelf = self;
-  __weak UIImageView* weakTabGridSymbolView = tabGridSymbolView;
-  __weak UILabel* weakTabCountLabel = _tabCountLabel;
-  button.configurationUpdateHandler = ^(UIButton* incomingButton) {
-    [weakSelf updateTabGridButtonConfiguration:incomingButton
-                                    symbolView:weakTabGridSymbolView
-                                    countLabel:weakTabCountLabel];
-  };
   _tabGridButtonNormalStateConstraints = @[
     [_tabCountLabel.centerXAnchor
         constraintEqualToAnchor:_tabGridContentView.centerXAnchor],
@@ -1130,22 +1108,10 @@ UIColor* AssistantHighlightBackgroundColor() {
 
   [_tabGridContentView bringSubviewToFront:_tabCountLabel];
 
-  if (IsBestOfAppGuidedTourEnabled()) {
-    _spotlightView = [[UIView alloc] init];
-    _spotlightView.translatesAutoresizingMaskIntoConstraints = NO;
-    _spotlightView.userInteractionEnabled = NO;
-    [button addSubview:_spotlightView];
-    AddSameConstraintsToSidesWithInsets(
-        _spotlightView, button,
-        LayoutSides::kTop | LayoutSides::kTrailing | LayoutSides::kLeading |
-            LayoutSides::kBottom,
-        NSDirectionalEdgeInsetsMake(
-            kSpotlightViewVerticalInset, kSpotlightViewHorizontalInset,
-            kSpotlightViewVerticalInset, kSpotlightViewHorizontalInset));
+  if (!IsAppBarDisableLongPressEnabled()) {
+    [button addInteraction:[[UIContextMenuInteraction alloc]
+                               initWithDelegate:self]];
   }
-
-  [button
-      addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
 
   return button;
 }
@@ -1162,14 +1128,13 @@ UIColor* AssistantHighlightBackgroundColor() {
   configuration.image = image;
 
   configuration.baseForegroundColor = ButtonsForegroundColor();
+  __weak __typeof(self) weakSelf = self;
   configuration.titleTextAttributesTransformer =
       ^NSDictionary<NSAttributedStringKey, id>*(
           NSDictionary<NSAttributedStringKey, id>* textAttributes) {
     NSMutableDictionary* mutableAttributes = [textAttributes mutableCopy];
     mutableAttributes[NSFontAttributeName] =
-        ButtonFontSize(self.traitCollection);
-    mutableAttributes[NSForegroundColorAttributeName] =
-        ButtonsForegroundColor();
+        ButtonFontSize(weakSelf.traitCollection);
     return mutableAttributes;
   };
 
@@ -1180,7 +1145,6 @@ UIColor* AssistantHighlightBackgroundColor() {
   configuration.title = title;
   configuration.titleLineBreakMode = NSLineBreakByTruncatingTail;
 
-  __weak __typeof(self) weakSelf = self;
   button.configurationUpdateHandler = ^(UIButton* incomingButton) {
     [weakSelf updateStandardButtonConfiguration:incomingButton];
   };
@@ -1194,7 +1158,7 @@ UIColor* AssistantHighlightBackgroundColor() {
   button.layer.shadowColor = [UIColor blackColor].CGColor;
   button.layer.shadowOffset = CGSizeMake(0, kButtonShadowOffset);
   button.layer.shadowRadius = kButtonShadowRadius;
-  button.layer.shadowOpacity = kButtonShadowOpacity;
+  [self updateShadowForButton:button];
   button.layer.masksToBounds = NO;
 
   return button;
@@ -1266,9 +1230,32 @@ UIColor* AssistantHighlightBackgroundColor() {
 // state.
 - (void)updateNewTabButtonAccessibilityHint {
   _openNewTabButton.accessibilityHint =
-      _isTabGridVisible
+      (_isTabGridVisible || IsAppBarDisableLongPressEnabled())
           ? nil
           : l10n_util::GetNSString(IDS_IOS_TOOLBAR_ACCESSIBILITY_HINT_NEW_TAB);
+}
+
+// Returns whether the App Bar can currently be seen by the user, i.e. it has a
+// position in the scene layout and is attached to a window.
+- (BOOL)isAppBarVisible {
+  return _layoutState.appBarPosition != AppBarPosition::kNone &&
+         self.viewIfLoaded.window != nil;
+}
+
+// Sets `symbol` on the tab grid button image view. The animated symbol content
+// transition is only used when it can be seen: on iOS 26 it backs the image
+// view with a RenderBox layer that is rendered synchronously on the main thread
+// during the next `CATransactionCommit`, which is wasted work (and a potential
+// hang) when the App Bar is hidden.
+- (void)setTabGridSymbol:(Symbol)symbol {
+  UIImage* image = AppBarSymbol(symbol);
+  if (IsAppBarStaticSymbolWhenHiddenEnabled() && ![self isAppBarVisible]) {
+    [_tabGridSymbolView setImage:image];
+    return;
+  }
+  [_tabGridSymbolView setSymbolImage:image
+               withContentTransition:[NSSymbolReplaceContentTransition
+                                         replaceOffUpTransition]];
 }
 
 // Updates the Tab Grid button for the given Tab Grid showing state.
@@ -1280,9 +1267,7 @@ UIColor* AssistantHighlightBackgroundColor() {
   } else {
     symbol = _isTabGridVisible ? SymbolAppFill : SymbolApp;
   }
-  [_tabGridSymbolView setSymbolImage:AppBarSymbol(symbol)
-               withContentTransition:[NSSymbolReplaceContentTransition
-                                         replaceOffUpTransition]];
+  [self setTabGridSymbol:symbol];
   _tabGridButton.accessibilityLabel = l10n_util::GetNSString(
       shouldShowTabGroupSymbol ? IDS_IOS_TOOLBAR_SHOW_TAB_GROUP
                                : IDS_IOS_APP_BAR_ALL_TABS);
@@ -1299,8 +1284,8 @@ UIColor* AssistantHighlightBackgroundColor() {
         activateConstraints:_tabGridButtonNormalStateConstraints];
   }
   UILabel* label = _tabCountLabel;
-  UIColor* labelColor =
-      _isTabGridVisible ? UIColor.blackColor : ButtonsForegroundColor();
+  UIColor* labelColor = _isTabGridVisible ? InvertedButtonsForegroundColor()
+                                          : ButtonsForegroundColor();
   [UIView transitionWithView:label
                     duration:kAppBarAnimationDuration
                      options:UIViewAnimationOptionTransitionCrossDissolve
@@ -1309,7 +1294,7 @@ UIColor* AssistantHighlightBackgroundColor() {
                   }
                   completion:nil];
   _tabGridButton.accessibilityHint =
-      _isTabGridVisible
+      (_isTabGridVisible || IsAppBarDisableLongPressEnabled())
           ? nil
           : l10n_util::GetNSString(IDS_IOS_TOOLBAR_ACCESSIBILITY_HINT_TAB_GRID);
 }
@@ -1349,6 +1334,45 @@ UIColor* AssistantHighlightBackgroundColor() {
   }
 }
 
+- (CGFloat)currentAppBarHeightPortrait {
+  return CurrentAppBarHeightPortrait(
+      _geminiFloatyInvoked, self.layoutState.assistantContainerInvoked);
+}
+
+- (BOOL)shouldHideButtonLabels {
+  return _geminiFloatyInvoked || self.layoutState.assistantContainerInvoked ||
+         self.layoutState.appBarPosition != AppBarPosition::kBottom;
+}
+
+// Updates the buttons for user interface style changes.
+- (void)updateForUserInterfaceStyle {
+  [self updateShadowForButton:_assistantButton];
+  [self updateShadowForButton:_openNewTabButton];
+  [self updateShadowForButton:_tabGridButton];
+}
+
+// Updates the shadow opacity for `button` based on the user interface style.
+- (void)updateShadowForButton:(UIButton*)button {
+  if (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight &&
+      IsLightAppBarEnabled()) {
+    button.layer.shadowOpacity = 0;
+  } else {
+    button.layer.shadowOpacity = kButtonShadowOpacity;
+  }
+}
+
+// Updates the interface style of the app bar.
+- (void)updateInterfaceStyle {
+  if (!IsLightAppBarEnabled()) {
+    return;
+  }
+  if (_isTabGridVisible || _incognito) {
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  } else {
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+  }
+}
+
 #pragma mark - Actions
 
 // Called when the Assistant button is tapped.
@@ -1366,8 +1390,12 @@ UIColor* AssistantHighlightBackgroundColor() {
       base::RecordAction(
           base::UserMetricsAction("MobileToolbarNewTabShortcutOnNTP"));
     }
-    [self recordAction:"MobileToolbarNewTabShortcut"
-        withFullscreenAction:"MobileToolbarNewTabShortcutFullscreen"];
+    const char* action = _incognito ? "MobileToolbarNewIncognitoTabShortcut"
+                                    : "MobileToolbarNewTabShortcut";
+    const char* fullscreenAction =
+        _incognito ? "MobileToolbarNewIncognitoTabShortcutFullscreen"
+                   : "MobileToolbarNewTabShortcutFullscreen";
+    [self recordAction:action withFullscreenAction:fullscreenAction];
     base::RecordAction(base::UserMetricsAction("MobileTabNewTab"));
   }
   [self.mutator createNewTabFromView:sender];
@@ -1401,10 +1429,15 @@ UIColor* AssistantHighlightBackgroundColor() {
 - (UIContextMenuConfiguration*)contextMenuInteraction:
                                    (UIContextMenuInteraction*)interaction
                        configurationForMenuAtLocation:(CGPoint)location {
+  if (IsAppBarDisableLongPressEnabled()) {
+    return nil;
+  }
   UIView* view = interaction.view;
   UIMenu* menu = nil;
   if (view == _assistantButton) {
-    menu = _assistantButtonMenu;
+    // The menu isn't offered while the button is disabled, e.g. on the tab grid
+    // for entry points that can't be used there, whichever surface disables it.
+    menu = _assistantButton.enabled ? _assistantButtonMenu : nil;
   } else if (view == _openNewTabButton) {
     menu = _openNewTabButtonMenu;
   } else if (view == _tabGridButton) {
@@ -1413,12 +1446,6 @@ UIColor* AssistantHighlightBackgroundColor() {
 
   if (!menu) {
     return nil;
-  }
-
-  if ([view isKindOfClass:[UIButton class]]) {
-    _previewedButton = (UIButton*)view;
-    [_previewedButton setNeedsUpdateConfiguration];
-    [_previewedButton layoutIfNeeded];
   }
 
   return [UIContextMenuConfiguration
@@ -1440,9 +1467,21 @@ UIColor* AssistantHighlightBackgroundColor() {
   UIView* view = interaction.view;
   if ([view isKindOfClass:[UIButton class]]) {
     UIPreviewParameters* parameters = [[UIPreviewParameters alloc] init];
-    parameters.backgroundColor =
-        _incognito ? [UIColor colorNamed:kAppBarIncognitoColor]
-                   : [UIColor colorNamed:kAppBarColor];
+    if (IsLightAppBarEnabled()) {
+      parameters.backgroundColor =
+          [UIColor colorWithDynamicProvider:^UIColor*(
+                       UITraitCollection* traitCollection) {
+            if (traitCollection.userInterfaceStyle ==
+                UIUserInterfaceStyleDark) {
+              return [UIColor colorNamed:kAppBarIncognitoColor];
+            }
+            return [UIColor colorNamed:kGrey200Color];
+          }];
+    } else {
+      parameters.backgroundColor =
+          _incognito ? [UIColor colorNamed:kAppBarIncognitoColor]
+                     : [UIColor colorNamed:kAppBarColor];
+    }
 
     return [[UITargetedPreview alloc] initWithView:view parameters:parameters];
   }
@@ -1479,29 +1518,15 @@ UIColor* AssistantHighlightBackgroundColor() {
 - (void)contextMenuInteraction:(UIContextMenuInteraction*)interaction
        willEndForConfiguration:(UIContextMenuConfiguration*)configuration
                       animator:(id<UIContextMenuInteractionAnimating>)animator {
-  if (interaction.view == _previewedButton) {
+  if (IsPageActionMenuEnabled()) {
     __weak __typeof(self) weakSelf = self;
     [animator addAnimations:^{
-      [weakSelf clearPreviewedButtonForInteraction:interaction];
-      if (IsPageActionMenuEnabled()) {
-        [weakSelf.geminiHandler
-            updateFloatyVisibilityIfEligibleAnimated:NO
-                                          fromSource:gemini::
-                                                         FloatyUpdateSource::
-                                                             ContextMenu];
-      }
+      [weakSelf.geminiHandler
+          updateFloatyVisibilityIfEligibleAnimated:NO
+                                        fromSource:gemini::FloatyUpdateSource::
+                                                       ContextMenu];
     }];
   }
-}
-
-- (CGFloat)currentAppBarHeightPortrait {
-  return CurrentAppBarHeightPortrait(_geminiFloatyInvoked);
-}
-
-- (BOOL)shouldHideButtonLabels {
-  return IsAppBarLabelsHidden() ||
-         (_geminiFloatyInvoked && IsAppBarHiddenInFullscreen()) ||
-         self.layoutState.appBarLockedInFullscreen;
 }
 
 @end

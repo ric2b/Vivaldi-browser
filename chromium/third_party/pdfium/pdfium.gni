@@ -28,18 +28,6 @@ declare_args() {
   # Build PDFium either with or without XFA Forms support.
   pdf_enable_xfa = pdf_enable_xfa_override
 
-  # If XFA, also support bmp codec. Ignored if not XFA.
-  pdf_enable_xfa_bmp = true
-
-  # If XFA, also support gif codec. Ignored if not XFA.
-  pdf_enable_xfa_gif = true
-
-  # If XFA, also support png codec. Ignored if not XFA.
-  pdf_enable_xfa_png = true
-
-  # If XFA, also support tiff codec. Ignored if not XFA.
-  pdf_enable_xfa_tiff = true
-
   # Build PDFium against PartitionAlloc. When false, PDFium must build without
   # requiring any PartitionAlloc headers or code to be present. When true,
   # PDFium will use PartitionAlloc partitions to separate strings, scalars,
@@ -68,19 +56,17 @@ declare_args() {
   # Note that Fontations requires Skia and Rust support.
   pdf_enable_fontations = pdf_enable_fontations_override
 
-  # Build PDFium with code to compare FT/Skia/Fontations results in
-  # parallel. Currently flags several spots, so must be false except when
-  # developing locally.
-  pdf_enable_skia_typeface_checks = false
-
   # Build PDFium with Rust-based BMP decoder. If enabled, it ensures that PDFium
   # doesn't depend on its native C++ BMP decoder. Note that
   # `pdf_enable_rust_bmp` requires Skia and Rust support.
   pdf_enable_rust_bmp = pdf_enable_rust_bmp_override
 
+  # Build PDFium with Rust-based JPEG decoder. If enabled, it ensures that
+  # PDFium doesn't depend on `libjpeg`.
+  pdf_enable_rust_jpeg = pdf_enable_rust_jpeg_override
+
   # Build PDFium with Rust-based PNG decoder and encoder.
   # If enabled, it ensures that PDFium doesn't depend on `libpng`.
-  # Note that `pdf_enable_rust_png` requires Skia and Rust support.
   pdf_enable_rust_png = pdf_enable_rust_png_override
 
   # Build PDFium standalone. Now only controls whether the test binaries
@@ -116,13 +102,17 @@ assert(pdf_use_agg || pdf_use_skia,
        "At least one of pdf_use_agg or pdf_use_skia must be true")
 
 assert(
-    !pdf_enable_fontations || (enable_rust && enable_rust_cxx && pdf_use_skia),
-    "pdf_enable_fontations=true requires enable_rust=true, enable_rust_cxx=true, and pdf_use_skia=true")
+    !pdf_enable_fontations || (enable_rust && enable_rust_cxx),
+    "pdf_enable_fontations=true requires enable_rust=true and enable_rust_cxx=true")
 
 assert(
-    !pdf_enable_rust_bmp || (enable_rust && enable_rust_cxx && pdf_use_skia),
-    "pdf_enable_rust_bmp=true requires enable_rust=true, enable_rust_cxx=true, and pdf_use_skia=true")
+    !pdf_enable_rust_bmp || (enable_rust && enable_rust_cxx),
+    "pdf_enable_rust_bmp=true requires enable_rust=true and enable_rust_cxx=true")
 
 assert(
-    !pdf_enable_rust_png || (enable_rust && enable_rust_cxx && pdf_use_skia),
-    "pdf_enable_rust_png=true requires enable_rust=true, enable_rust_cxx=true, and pdf_use_skia=true")
+    !pdf_enable_rust_jpeg || (enable_rust && enable_rust_cxx),
+    "pdf_enable_rust_jpeg=true requires enable_rust=true and enable_rust_cxx=true")
+
+assert(
+    !pdf_enable_rust_png || (enable_rust && enable_rust_cxx),
+    "pdf_enable_rust_png=true requires enable_rust=true and enable_rust_cxx=true")

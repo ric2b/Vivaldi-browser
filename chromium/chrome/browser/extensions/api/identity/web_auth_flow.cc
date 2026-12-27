@@ -5,38 +5,53 @@
 #include "chrome/browser/extensions/api/identity/web_auth_flow.h"
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
-#include "base/feature_list.h"
+#include "base/check.h"
+#include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/trace_event/trace_event.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/api/identity/web_auth_flow_info_bar_delegate.h"
 #include "chrome/browser/extensions/browser_window_util.h"
+#include "chrome/browser/infobars/browser_infobar_manager.h"
+#include "chrome/browser/infobars/infobar_features.h"
+#include "chrome/browser/infobars/infobar_spec.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/grit/generated_resources.h"
+#include "components/sessions/core/session_id.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
-#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "extensions/browser/ui_util.h"
 #include "extensions/buildflags/buildflags.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "ui/base/base_window.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include "url/url_constants.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #else
 static_assert(BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS));
 #include "base/functional/callback_forward.h"
@@ -60,6 +75,7 @@ WebAuthFlow::WebAuthFlow(
     const GURL& provider_url,
     Mode mode,
     bool user_gesture,
+    std::optional<url::Origin> initiator_origin,
     AbortOnLoad abort_on_load_for_non_interactive,
     std::optional<base::TimeDelta> timeout_for_non_interactive,
     std::optional<gfx::Rect> popup_bounds)
@@ -68,6 +84,7 @@ WebAuthFlow::WebAuthFlow(
       provider_url_(provider_url),
       mode_(mode),
       user_gesture_(user_gesture),
+      initiator_origin_(std::move(initiator_origin)),
       abort_on_load_for_non_interactive_(abort_on_load_for_non_interactive),
       timeout_for_non_interactive_(timeout_for_non_interactive),
       non_interactive_timeout_timer_(std::make_unique<base::OneShotTimer>()),
@@ -121,12 +138,27 @@ void WebAuthFlow::SetClockForTesting(
 void WebAuthFlow::Start() {
   DCHECK(profile_);
   DCHECK(!profile_->IsOffTheRecord());
+  DCHECK(!profile_->ShutdownStarted());
 
   content::WebContents::CreateParams params(profile_);
   web_contents_ = content::WebContents::Create(params);
   WebContentsObserver::Observe(web_contents_.get());
 
   content::NavigationController::LoadURLParams load_params(provider_url_);
+
+  if (initiator_origin_) {
+    // `provider_url_` was supplied by an extension, so the navigation must be
+    // attributed to it. Otherwise the network stack treats it as a trusted
+    // top-level navigation initiated by the user, see
+    // https://crbug.com/523264945.
+    load_params.is_renderer_initiated = true;
+    load_params.initiator_origin = initiator_origin_;
+    // `source_site_instance` needs to be set so that a renderer process
+    // compatible with `initiator_origin` is picked by Site Isolation.
+    load_params.source_site_instance = content::SiteInstance::CreateForURL(
+        profile_, initiator_origin_->GetURL());
+  }
+
   web_contents_->GetController().LoadURLWithParams(load_params);
 
   MaybeStartTimeout();
@@ -155,14 +187,67 @@ void WebAuthFlow::DetachDelegateAndDelete() {
                                                                 this);
 }
 
+// static
+void WebAuthFlow::RegisterInfoBar(
+    infobars::BrowserInfoBarManager& infobar_manager) {
+  auto spec =
+      infobars::InfoBarSpec::Builder(
+          infobars::InfoBarDelegate::EXTENSIONS_WEB_AUTH_FLOW_INFOBAR_DELEGATE)
+          .SetMessageTextTemplate(l10n_util::GetStringUTF16(
+              IDS_EXTENSION_LAUNCH_WEB_AUTH_FLOW_TAB_INFO_BAR_TEXT))
+          .SetScope(infobars::InfoBarScope::kTab)
+          .SetExpireOnNavigation(false)
+          .Build();
+  infobar_manager.Register(std::move(spec));
+}
+
 void WebAuthFlow::DisplayInfoBar() {
   DCHECK(web_contents());
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (infobars::IsInfoBarMigrated(
+          infobars::InfoBarDelegate::
+              EXTENSIONS_WEB_AUTH_FLOW_INFOBAR_DELEGATE)) {
+    auto* browser_infobar_manager =
+        infobars::BrowserInfoBarManager::From(g_browser_process);
+    CHECK(browser_infobar_manager);
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+    if (tab) {
+      infobars::InfoBarShowParams params;
+      params.substitutions = {MessageSubstitution(
+          ui_util::GetFixupExtensionNameForUIDisplay(
+              info_bar_parameters_.extension_display_name),
+          /*is_link=*/false, /*accessible_name=*/std::nullopt)};
+      browser_infobar_manager->Show(
+          tab,
+          infobars::InfoBarDelegate::EXTENSIONS_WEB_AUTH_FLOW_INFOBAR_DELEGATE,
+          std::move(params));
+    }
+    return;
+  }
+#endif
 
   info_bar_delegate_ = WebAuthFlowInfoBarDelegate::Create(
       web_contents(), info_bar_parameters_.extension_display_name);
 }
 
 void WebAuthFlow::CloseInfoBar() {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (infobars::IsInfoBarMigrated(
+          infobars::InfoBarDelegate::
+              EXTENSIONS_WEB_AUTH_FLOW_INFOBAR_DELEGATE)) {
+    if (web_contents()) {
+      auto* browser_infobar_manager =
+          infobars::BrowserInfoBarManager::From(g_browser_process);
+      CHECK(browser_infobar_manager);
+      browser_infobar_manager->Hide(
+          web_contents(),
+          infobars::InfoBarDelegate::EXTENSIONS_WEB_AUTH_FLOW_INFOBAR_DELEGATE);
+    }
+    return;
+  }
+#endif
+
   if (info_bar_delegate_) {
     info_bar_delegate_->CloseInfoBar();
   }
@@ -175,6 +260,14 @@ void WebAuthFlow::OnBrowserWindowInterfaceInitialized(
     delegate_->OnAuthFlowFailure(WebAuthFlow::Failure::CANNOT_CREATE_WINDOW);
     return;
   }
+
+  TabModel* tab_model =
+      TabModelList::FindTabModelWithWindowSessionId(browser->GetSessionID());
+  tab_model->CreateTab(
+      TabAndroid::FromWebContents(tab_model->GetActiveWebContents()),
+      std::move(web_contents_), TabModel::kInvalidIndex,
+      TabModel::TabLaunchType::FROM_RECENT_TABS_FOREGROUND,
+      /*should_pin=*/false);
 
   if (popup_displayed_callback_for_testing_) {
     std::move(popup_displayed_callback_for_testing_).Run();
@@ -194,16 +287,17 @@ bool WebAuthFlow::DisplayAuthPageInPopupWindow() {
   }
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
-  Browser::CreateParams browser_params(Browser::TYPE_POPUP, profile_,
-                                       user_gesture_);
+  BrowserWindowCreateParams browser_params(BrowserWindowInterface::TYPE_POPUP,
+                                           profile_, user_gesture_);
   browser_params.omit_from_session_restore = true;
   browser_params.should_trigger_session_restore = false;
   if (popup_bounds_.has_value()) {
     browser_params.initial_bounds = popup_bounds_.value();
   }
 
-  Browser* browser = Browser::Create(browser_params);
-  browser->tab_strip_model()->AddWebContents(
+  BrowserWindowInterface* browser =
+      CreateBrowserWindow(std::move(browser_params));
+  browser->GetTabStripModel()->AddWebContents(
       std::move(web_contents_), /*index=*/0,
       ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL,
       AddTabTypes::ADD_ACTIVE);
@@ -213,7 +307,6 @@ bool WebAuthFlow::DisplayAuthPageInPopupWindow() {
   static_assert(BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS));
   BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_POPUP,
                                    *profile_, user_gesture_);
-  params.web_contents = std::move(web_contents_);
   if (popup_bounds_.has_value()) {
     params.initial_bounds = popup_bounds_.value();
   }
@@ -423,11 +516,6 @@ void WebAuthFlow::SetShouldShowInfoBar(
     const std::string& extension_display_name) {
   info_bar_parameters_.should_show = true;
   info_bar_parameters_.extension_display_name = extension_display_name;
-}
-
-base::WeakPtr<WebAuthFlowInfoBarDelegate>
-WebAuthFlow::GetInfoBarDelegateForTesting() {
-  return info_bar_delegate_;
 }
 
 }  // namespace extensions

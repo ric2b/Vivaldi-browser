@@ -10,12 +10,6 @@ macro(ei_add_property prop value)
   endif()
 endmacro()
 
-if(EIGEN_TEST_HIP AND NOT DEFINED EIGEN_HIP_ARCHITECTURES)
-  set(EIGEN_HIP_ARCHITECTURES
-      gfx900;gfx906;gfx908;gfx90a;gfx940;gfx941;gfx942;gfx1030;gfx1100;gfx1101;gfx1102;gfx1150;gfx1151
-      CACHE STRING "HIP GPU architectures to build Eigen's HIP tests for.")
-endif()
-
 #internal. See documentation of ei_add_test for details.
 macro(ei_add_test_internal testname testname_with_suffix)
   set(targetname ${testname_with_suffix})
@@ -34,44 +28,7 @@ macro(ei_add_test_internal testname testname_with_suffix)
   set(is_gpu_test OFF)
   if(EIGEN_ADD_TEST_FILENAME_EXTENSION STREQUAL cu)
     set(is_gpu_test ON)
-    if(EIGEN_TEST_HIP)
-      hip_reset_flags()
-      hip_add_executable(${targetname} ${filename} HIPCC_OPTIONS -std=c++14)
-      target_compile_definitions(${targetname} PRIVATE -DEIGEN_USE_HIP)
-      set_property(TARGET ${targetname} PROPERTY HIP_ARCHITECTURES "${EIGEN_HIP_ARCHITECTURES}")
-    elseif(EIGEN_TEST_CUDA_CLANG)
-      set_source_files_properties(${filename} PROPERTIES LANGUAGE CXX)
-
-      if(CUDA_64_BIT_DEVICE_CODE AND (EXISTS "${CUDA_TOOLKIT_ROOT_DIR}/lib64"))
-        link_directories("${CUDA_TOOLKIT_ROOT_DIR}/lib64")
-      else()
-        link_directories("${CUDA_TOOLKIT_ROOT_DIR}/lib")
-      endif()
-
-      add_executable(${targetname} ${filename})
-      set(CUDA_CLANG_LINK_LIBRARIES "cudart_static" "cuda" "dl" "pthread")
-      if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-      set(CUDA_CLANG_LINK_LIBRARIES ${CUDA_CLANG_LINK_LIBRARIES} "rt")
-      endif()
-      target_link_libraries(${targetname} ${CUDA_CLANG_LINK_LIBRARIES})
-    elseif(EIGEN_TEST_CUDA_NVC)
-      set_source_files_properties(${filename} PROPERTIES LANGUAGE CXX)
-
-      if(CUDA_64_BIT_DEVICE_CODE AND (EXISTS "${CUDA_TOOLKIT_ROOT_DIR}/lib64"))
-        link_directories("${CUDA_TOOLKIT_ROOT_DIR}/lib64")
-      else()
-        link_directories("${CUDA_TOOLKIT_ROOT_DIR}/lib")
-      endif()
-
-      add_executable(${targetname} ${filename})
-      set(CUDA_NVC_LINK_LIBRARIES "cudart_static" "cuda" "dl" "pthread")
-      if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        list(APPEND CUDA_NVC_LINK_LIBRARIES "rt")
-      endif()
-      target_link_libraries(${targetname} ${CUDA_NVC_LINK_LIBRARIES})
-    else()
-      cuda_add_executable(${targetname} ${filename})
-    endif()
+    ei_add_gpu_test_executable(${targetname} ${filename})
   else()
     add_executable(${targetname} ${filename})
   endif()
@@ -92,18 +49,36 @@ macro(ei_add_test_internal testname testname_with_suffix)
 
   target_compile_definitions(${targetname} PRIVATE EIGEN_TEST_MAX_SIZE=${EIGEN_TEST_MAX_SIZE})
 
+  set(test_compile_options "")
   if(MSVC)
-    target_compile_options(${targetname} PRIVATE "/bigobj")
+    list(APPEND test_compile_options "-bigobj")
   endif()
 
   # let the user pass flags.
   if(${ARGC} GREATER 2)
     separate_arguments(compile_options NATIVE_COMMAND "${ARGV2}")
-    target_compile_options(${targetname} PRIVATE ${compile_options})
+    list(APPEND test_compile_options ${compile_options})
   endif()
+  list(APPEND test_compile_options ${EIGEN_TEST_CUSTOM_CXX_FLAGS})
 
-  if(EIGEN_TEST_CUSTOM_CXX_FLAGS)
-    target_compile_options(${targetname} PRIVATE ${EIGEN_TEST_CUSTOM_CXX_FLAGS})
+  if(is_gpu_test AND MSVC AND EIGEN_GPU_TEST_MODE STREQUAL "cuda-language"
+     AND CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA")
+    # These options are host (MSVC) flags in either spelling: nvcc reads a bare
+    # /option as an input file and rejects MSVC's -options, so both go through
+    # -Xcompiler. Definitions must reach both compilation passes. nvcc's own
+    # options belong in CMAKE_CUDA_FLAGS.
+    foreach(option IN LISTS test_compile_options)
+      if(option MATCHES "^[/-]D(.+)")
+        target_compile_definitions(${targetname} PRIVATE "${CMAKE_MATCH_1}")
+      elseif(option MATCHES "^[/-]")
+        string(REGEX REPLACE "^/" "-" option "${option}")
+        target_compile_options(${targetname} PRIVATE "-Xcompiler=${option}")
+      else()
+        target_compile_options(${targetname} PRIVATE "${option}")
+      endif()
+    endforeach()
+  else()
+    target_compile_options(${targetname} PRIVATE ${test_compile_options})
   endif()
 
   if(EIGEN_STANDARD_LIBRARIES_TO_LINK_TO)
@@ -242,42 +217,85 @@ macro(ei_add_test testname)
   endif()
 endmacro()
 
-# adds a failtest, i.e. a test that succeed if the program fails to compile
-# note that the test runner for these is CMake itself, when passed -DEIGEN_FAILTEST=ON
-# so here we're just running CMake commands immediately, we're not adding any targets.
+set(EIGEN_FAILTEST_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/EigenFailtest.cmake")
+
+# Adds a compile-failure test pair from ${testname}.cpp: ${testname}_ok must
+# compile, and ${testname}_ko, built with EIGEN_SHOULD_FAIL_TO_BUILD, must not.
+# Neither test builds anything: both inspect the executables that the
+# buildfailtests fixture produced, so ei_add_failtest_fixture() must follow the
+# last ei_add_failtest() call.
 macro(ei_add_failtest testname)
 
   set(test_target_ok ${testname}_ok)
   set(test_target_ko ${testname}_ko)
 
-  # Add executables
   add_executable(${test_target_ok} ${testname}.cpp)
   add_executable(${test_target_ko} ${testname}.cpp)
-
-  # Remove them from the normal build process
   set_target_properties(${test_target_ok} ${test_target_ko} PROPERTIES
                         EXCLUDE_FROM_ALL TRUE
                         EXCLUDE_FROM_DEFAULT_BUILD TRUE)
-
-  # Configure the failing test
   target_compile_definitions(${test_target_ko} PRIVATE EIGEN_SHOULD_FAIL_TO_BUILD)
+  set_property(GLOBAL APPEND PROPERTY EIGEN_FAILTEST_TARGETS ${test_target_ok} ${test_target_ko})
 
-  # Add the tests to ctest.
+  set(test_check_args
+      -DEIGEN_FAILTEST_ACTION=check
+      -DEIGEN_FAILTEST_BINARY_DIR=${CMAKE_BINARY_DIR}
+      -DEIGEN_FAILTEST_CONFIG=$<CONFIG>
+      -DEIGEN_FAILTEST_LOCK=${CMAKE_CURRENT_BINARY_DIR}/buildfailtests.lock
+      -DEIGEN_FAILTEST_OK=${test_target_ok}
+      -DEIGEN_FAILTEST_OK_FILE=$<TARGET_FILE:${test_target_ok}>)
   add_test(NAME ${test_target_ok}
-          COMMAND ${CMAKE_COMMAND} --build . --target ${test_target_ok} --config $<CONFIG>
-          WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+           COMMAND ${CMAKE_COMMAND} ${test_check_args} -P ${EIGEN_FAILTEST_SCRIPT})
   add_test(NAME ${test_target_ko}
-          COMMAND ${CMAKE_COMMAND} --build . --target ${test_target_ko} --config $<CONFIG>
-          WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+           COMMAND ${CMAKE_COMMAND} ${test_check_args}
+                   -DEIGEN_FAILTEST_KO=${test_target_ko}
+                   -DEIGEN_FAILTEST_KO_FILE=$<TARGET_FILE:${test_target_ko}>
+                   -P ${EIGEN_FAILTEST_SCRIPT})
   # Disable emulator if cross-compiling.
   if (CMAKE_CROSSCOMPILING)
     set_property(TEST ${test_target_ok} PROPERTY CROSSCOMPILING_EMULATOR "")
     set_property(TEST ${test_target_ko} PROPERTY CROSSCOMPILING_EMULATOR "")
   endif()
 
-  # Expect the second test to fail
-  set_tests_properties(${test_target_ko} PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(${test_target_ok} ${test_target_ko} PROPERTIES
+                       FIXTURES_REQUIRED eigen_failtest LABELS failtest)
 endmacro()
+
+# Registers the buildfailtests test, the fixture that every ei_add_failtest()
+# test requires.  It builds all failtest targets in one keep-going invocation,
+# so the compiles run in parallel under a single build system instead of one
+# build per test, which would have to be serialized: concurrent builds over one
+# binary directory collide.
+function(ei_add_failtest_fixture)
+  get_property(targets GLOBAL PROPERTY EIGEN_FAILTEST_TARGETS)
+  if(NOT targets)
+    return()
+  endif()
+
+  add_custom_target(buildfailtests)
+  add_dependencies(buildfailtests ${targets})
+
+  set(files "")
+  foreach(target IN LISTS targets)
+    string(APPEND files "  \"$<TARGET_FILE:${target}>\"\n")
+  endforeach()
+  set(list_file "${CMAKE_CURRENT_BINARY_DIR}/buildfailtests-$<CONFIG>.cmake")
+  file(GENERATE OUTPUT "${list_file}"
+       CONTENT "set(EIGEN_FAILTEST_TARGETS ${targets})\nset(EIGEN_FAILTEST_FILES\n${files})\n")
+
+  add_test(NAME buildfailtests
+           COMMAND ${CMAKE_COMMAND}
+                   -DEIGEN_FAILTEST_ACTION=build
+                   -DEIGEN_FAILTEST_BINARY_DIR=${CMAKE_BINARY_DIR}
+                   -DEIGEN_FAILTEST_CONFIG=$<CONFIG>
+                   -DEIGEN_FAILTEST_GENERATOR=${CMAKE_GENERATOR}
+                   -DEIGEN_FAILTEST_LIST=${list_file}
+                   -P ${EIGEN_FAILTEST_SCRIPT})
+  if (CMAKE_CROSSCOMPILING)
+    set_property(TEST buildfailtests PROPERTY CROSSCOMPILING_EMULATOR "")
+  endif()
+  set_tests_properties(buildfailtests PROPERTIES FIXTURES_SETUP eigen_failtest LABELS failtest)
+endfunction()
 
 # print a summary of the different options
 macro(ei_testing_print_summary)
@@ -422,11 +440,18 @@ macro(ei_testing_print_summary)
       message(STATUS "SYCL:              OFF")
     endif()
     if(EIGEN_TEST_CUDA)
-      if(EIGEN_TEST_CUDA_CLANG)
-        message(STATUS "CUDA:              ON (using clang)")
-      else()
-        message(STATUS "CUDA:              ON (using nvcc)")
+      get_property(EIGEN_CUDA_ARCH_SUMMARY GLOBAL PROPERTY EIGEN_CUDA_COMPUTE_ARCH_RESOLVED)
+      if(EIGEN_CUDA_ARCH_SUMMARY)
+        string(REPLACE ";" ", sm_" EIGEN_CUDA_ARCH_SUMMARY ", sm_${EIGEN_CUDA_ARCH_SUMMARY}")
       endif()
+      if(EIGEN_TEST_CUDA_NVC)
+        set(EIGEN_CUDA_DRIVER "nvc++")
+      elseif(EIGEN_TEST_CUDA_CLANG)
+        set(EIGEN_CUDA_DRIVER "clang")
+      else()
+        set(EIGEN_CUDA_DRIVER "nvcc")
+      endif()
+      message(STATUS "CUDA:              ON (using ${EIGEN_CUDA_DRIVER}${EIGEN_CUDA_ARCH_SUMMARY})")
     else()
       message(STATUS "CUDA:              OFF")
     endif()

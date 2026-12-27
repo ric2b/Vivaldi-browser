@@ -76,7 +76,7 @@ const UIStrings = {
   /**
    * @description Text that shows before the virtual environment is enabled explaining the panel.
    */
-  useWebauthnForPhishingresistant: 'Use WebAuthn for phishing-resistant authentication.',
+  useWebauthnForPhishingresistant: 'Use WebAuthn for phishing-resistant authentication',
   /**
    * @description Title for section of interface that allows user to add a new virtual authenticator.
    */
@@ -189,7 +189,7 @@ function renderCredentialsDataGrid(
         </thead>
         <tbody>
         ${credentials.length ? repeat(credentials, c => c.credentialId, credential => html`
-          <tr>
+          <tr jslog=${VisualLogging.tableRow('credential')}>
             <td>${credential.credentialId}</td>
             <td>${credential.isResidentCredential}</td>
             <td>${credential.rpId}</td>
@@ -240,19 +240,13 @@ const PROTOCOL_AUTHENTICATOR_VALUES: Protocol.EnumerableEnum<typeof Protocol.Web
   U2f: Protocol.WebAuthn.AuthenticatorProtocol.U2f,
 };
 
-interface Authenticator {
+export interface Authenticator {
   name: string;
   options: Protocol.WebAuthn.VirtualAuthenticatorOptions;
   credentials: Protocol.WebAuthn.Credential[];
 }
 
-interface Authenticator {
-  name: string;
-  options: Protocol.WebAuthn.VirtualAuthenticatorOptions;
-  credentials: Protocol.WebAuthn.Credential[];
-}
-
-interface ViewInput {
+export interface ViewInput {
   enabled: boolean;
   onToggleEnabled: () => void;
   authenticators: Map<Protocol.WebAuthn.AuthenticatorId, Authenticator>;
@@ -270,11 +264,11 @@ interface ViewInput {
   onRemoveCredential: (id: Protocol.WebAuthn.AuthenticatorId, credentialId: string) => void;
 }
 
-interface ViewOutput {
+export interface ViewOutput {
   revealSection: Map<string, () => void>;
 }
 
-type ViewFunction = (input: ViewInput, output: ViewOutput, target: HTMLElement) => void;
+export type ViewFunction = (input: ViewInput, output: ViewOutput, target: HTMLElement) => void;
 
 function renderToolbar(enabled: boolean, onToggle: () => void): Lit.TemplateResult {
   const enableCheckboxTitle = i18nString(UIStrings.enableVirtualAuthenticator);
@@ -492,19 +486,19 @@ function renderAuthenticatorFields(
   // clang-format off
   return html`
     <div class="authenticator-fields">
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">${i18nString(UIStrings.uuid)}</label>
         <div class="authenticator-field-value">${authenticatorId}</div>
       </div>
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">${i18nString(UIStrings.protocol)}</label>
         <div class="authenticator-field-value">${options.protocol}</div>
       </div>
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">${i18nString(UIStrings.transport)}</label>
         <div class="authenticator-field-value">${options.transport}</div>
       </div>
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">
           ${i18nString(UIStrings.supportsResidentKeys)}
         </label>
@@ -512,7 +506,7 @@ function renderAuthenticatorFields(
           ${options.hasResidentKey ? i18nString(UIStrings.yes) : i18nString(UIStrings.no)}
         </div>
       </div>
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">
           ${i18nString(UIStrings.supportsLargeBlob)}
         </label>
@@ -520,7 +514,7 @@ function renderAuthenticatorFields(
           ${options.hasLargeBlob ? i18nString(UIStrings.yes) : i18nString(UIStrings.no)}
         </div>
       </div>
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">
           ${i18nString(UIStrings.supportsUserVerification)}
         </label>
@@ -528,7 +522,7 @@ function renderAuthenticatorFields(
           ${options.hasUserVerification ? i18nString(UIStrings.yes) : i18nString(UIStrings.no)}
         </div>
       </div>
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">
           ${i18nString(UIStrings.supportsHmacSecret)}
         </label>
@@ -536,7 +530,7 @@ function renderAuthenticatorFields(
           ${options.hasHmacSecret ? i18nString(UIStrings.yes) : i18nString(UIStrings.no)}
         </div>
       </div>
-      <div class="authenticator-field">
+      <div class="authenticator-field" jslog=${VisualLogging.item('authenticator-field')}>
         <label class="authenticator-option-label">
           ${i18nString(UIStrings.supportsHmacSecretMc)}
         </label>
@@ -629,7 +623,7 @@ export class WebauthnPaneImpl extends UI.Panel.Panel implements
     revealSection: new Map(),
   };
 
-  constructor(view = DEFAULT_VIEW) {
+  constructor(view: ViewFunction = DEFAULT_VIEW) {
     super('webauthn');
 
     this.#view = view;

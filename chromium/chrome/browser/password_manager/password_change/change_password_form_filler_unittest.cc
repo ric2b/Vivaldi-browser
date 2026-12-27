@@ -22,7 +22,8 @@
 #include "chrome/browser/password_manager/password_change/change_password_form_waiter.h"
 #include "chrome/browser/password_manager/password_change/model_quality_logs_uploader.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
-#include "components/autofill/core/common/autofill_test_utils.h"
+#include "components/affiliations/core/browser/match_type.h"
+#include "components/autofill/core/common/autofill_test_util.h"
 #include "components/password_manager/core/browser/fake_form_fetcher.h"
 #include "components/password_manager/core/browser/mock_password_form_cache.h"
 #include "components/password_manager/core/browser/mock_password_manager.h"
@@ -30,6 +31,7 @@
 #include "components/password_manager/core/browser/password_manager_test_utils.h"
 #include "components/password_manager/core/browser/password_save_manager_impl.h"
 #include "components/password_manager/core/browser/password_store/mock_password_store_interface.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/stub_password_manager_client.h"
 #include "components/password_manager/core/browser/stub_password_manager_driver.h"
 #include "content/public/test/web_contents_tester.h"
@@ -146,10 +148,10 @@ class ChangePasswordFormFillerTest : public ChromeRenderViewHostTestHarness {
         std::make_unique<ModelQualityLogsUploader>(web_contents(), GURL());
 
     existing_credential_.username_value = kUsername;
-    existing_credential_.password_value = kOldPassword;
+    existing_credential_.password_value =
+        password_manager::PasswordString(std::u16string(kOldPassword));
     existing_credential_.url = url();
-    existing_credential_.match_type =
-        password_manager::PasswordForm::MatchType::kExact;
+    existing_credential_.match_type = affiliations::MatchType::kExact;
     existing_credential_.in_store =
         password_manager::PasswordForm::Store::kProfileStore;
     existing_credential_.scheme = password_manager::PasswordForm::Scheme::kHtml;
@@ -292,7 +294,8 @@ TEST_F(ChangePasswordFormFillerTest, SucceededNewCredential) {
 TEST_F(ChangePasswordFormFillerTest,
        PresaveGeneratedPasswordForDifferentInputPassword) {
   password_manager::PasswordForm* stored_form = existing_credential();
-  stored_form->password_value = u"stored_password";
+  stored_form->password_value =
+      password_manager::PasswordString(u"stored_password");
   auto* form_manager =
       CreateFormManager(/*credentials_to_seed=*/{*stored_form});
 

@@ -6,7 +6,9 @@
 #define CHROME_BROWSER_CONTEXTUAL_TASKS_CONTEXTUAL_TASKS_UI_SERVICE_H_
 
 #include <map>
-#include <set>
+#include <memory>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -17,13 +19,10 @@
 #include "base/observer_list.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks.mojom.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_types.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_delegate.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
-#include "components/contextual_search/contextual_search_session_handle.h"
 #include "components/keyed_service/core/keyed_service.h"
+#include "components/lens/lens_overlay_invocation_source.h"
 #include "content/public/browser/page_navigator.h"
 #include "net/base/backoff_entry.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
@@ -42,25 +41,30 @@ class Uuid;
 }  // namespace base
 
 namespace content {
-struct OpenURLParams;
-class WebContents;
 class RenderFrameHost;
+class WebContents;
 struct GlobalRenderFrameHostToken;
+struct OpenURLParams;
 }  // namespace content
+
+namespace contextual_search {
+class ContextualSearchSessionHandle;
+enum class ContextualSearchSource;
+}  // namespace contextual_search
+
+namespace lens {
+class LensMediaLinkHandler;
+}  // namespace lens
 
 namespace signin {
 class AccessTokenFetcher;
-struct AccessTokenInfo;
 class IdentityManager;
+struct AccessTokenInfo;
 }  // namespace signin
 
 namespace tabs {
 class TabInterface;
 }  // namespace tabs
-
-namespace lens {
-class LensMediaLinkHandler;
-}  // namespace lens
 
 namespace contextual_tasks {
 
@@ -68,8 +72,10 @@ inline constexpr char kTaskQueryParam[] = "chrome_task_id";
 inline constexpr char kChromeHostParam[] = "chrome_host";
 
 class ContextualTasksCookieSynchronizer;
+class ContextualTasksEligibilityManager;
 class ContextualTasksService;
 class ContextualTasksUIInterface;
+class ContextualTasksUiServiceDelegate;
 class ContextualTasksWindowTracker;
 class ContextualTasksWindowTrackerManager;
 
@@ -91,6 +97,7 @@ class ContextualTasksUiService : public KeyedService {
    public:
     virtual void OnContextualTasksUiServiceShutdown(
         ContextualTasksUiService* service) {}
+    virtual void OnLensOverlayStateChanged(bool is_showing) {}
   };
 
   ContextualTasksUiService(
@@ -126,6 +133,9 @@ class ContextualTasksUiService : public KeyedService {
   // A notification that the browser attempted to navigate to the AI page. If
   // this method is being called, it means the navigation was blocked and it
   // should be processed by this method.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   virtual void OnNavigationToAiPageIntercepted(
       const GURL& url,
       base::WeakPtr<tabs::TabInterface> source_tab,
@@ -150,6 +160,9 @@ class ContextualTasksUiService : public KeyedService {
   // A notification that a navigation to a link that is not related to the ai
   // thread occurred in the contextual tasks WebUI while being viewed in a tab
   // (as opposed to side panel).
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   virtual void OnNonThreadNavigationInTab(
       content::OpenURLParams url_params,
       base::WeakPtr<tabs::TabInterface> tab);
@@ -157,6 +170,9 @@ class ContextualTasksUiService : public KeyedService {
   // A notification that a navigation to the search results page occurred in the
   // contextual tasks WebUI while being viewed in the side panel (as opposed to
   // a tab).
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   virtual void OnSearchResultsNavigationInSidePanel(
       content::OpenURLParams url_params,
       ContextualTasksUIInterface* web_ui_interface);
@@ -248,16 +264,6 @@ class ContextualTasksUiService : public KeyedService {
                              const std::optional<base::Uuid>& new_task_id,
                              bool is_shown_in_tab);
 
-  // Called when the WebUI is ready.
-  virtual void OnWebUIReady(BrowserWindowInterface* browser_window_interface,
-                            const base::Uuid& task_id,
-                            content::WebContents* web_contents);
-
-  // Called when the WebUI controller is destroyed.
-  virtual void OnWebUIDestroyed(
-      BrowserWindowInterface* browser_window_interface,
-      const std::optional<base::Uuid>& task_id);
-
   // Turns on smart tab sharing in the specified browser window's active WebUI.
   virtual void TurnOnSmartTabSharing(BrowserWindowInterface* browser);
 
@@ -270,6 +276,23 @@ class ContextualTasksUiService : public KeyedService {
       std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
           session_handle,
       StartTaskUiOptions options = {});
+
+  // Resets the open side panel with a new zero-state task in-place. This
+  // creates a new task, associates it with the active tab, initializes the
+  // session, signals the WebUI to reset its state, and refreshes the active
+  // tab context.
+  void ResetZeroStateInOpenSidePanel(
+      content::WebContents* panel_contents,
+      tabs::TabInterface* tab_interface,
+      const GURL& url,
+      std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
+          session_handle,
+      omnibox::ChromeAimEntryPoint entry_point);
+
+  // Cleans up a closed side panel for the active tab's task by disassociating
+  // all associated tabs and releasing cached resources.
+  virtual void DestroyClosedSidePanel(
+      BrowserWindowInterface* browser_window_interface);
 
   // Opens the contextual tasks side panel showing a ghost loader while waiting
   // for the initial thread URL to be provided for that task. This creates an
@@ -307,6 +330,9 @@ class ContextualTasksUiService : public KeyedService {
 
   // Returns whether the provided URL represents a contextual tasks "display
   // URL" that should lead to the contextual tasks WebUI page upon navigation.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   bool IsContextualTasksDisplayUrl(const GURL& url);
 
   // Returns whether the provided URL is a Google search results page. This
@@ -315,6 +341,9 @@ class ContextualTasksUiService : public KeyedService {
   virtual bool IsSearchResultsUrl(const GURL& url);
 
   // Returns whether the provided URL is a share URL.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   bool IsShareUrl(const GURL& url);
 
   // Returns whether the provided URL is for a valid (e.g. can be loaded in
@@ -376,6 +405,17 @@ class ContextualTasksUiService : public KeyedService {
   // credentials (aka, an OAuth token can be obtained).
   virtual bool IsSignedInToBrowserWithValidCredentials();
 
+  // Returns whether the user was signed in with valid credentials when the
+  // ContextualTasksUI for `web_contents` was initialized, falling back to
+  // `IsSignedInToBrowserWithValidCredentials()` if no ContextualTasksUI is
+  // attached.
+  virtual bool IsSignedInForWebContentsOnInit(
+      content::WebContents* web_contents);
+
+  // Shows the OAuth error dialog for the given `web_contents`.
+  virtual void ShowOauthErrorDialogForWebContents(
+      base::WeakPtr<content::WebContents> web_contents);
+
   // Return whether the cookie jar contains the primary account.
   virtual bool CookieJarContainsPrimaryAccount();
 
@@ -427,7 +467,29 @@ class ContextualTasksUiService : public KeyedService {
       std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
           session_handle);
 
+  // TODO(crbug.com/533072235): Deprecated test helper for OpenUrl(). Will be
+  // removed when OpenUrl() and legacy HandleNavigationImpl are cleaned up.
+  void OpenUrlForTesting(const content::OpenURLParams& url_params,
+                         const blink::mojom::WindowFeatures& window_features,
+                         BrowserWindowInterface* browser) {
+    OpenUrl(url_params, window_features, browser);
+  }
+
+  bool ShouldShowOauthErrorDialogForTesting(
+      content::WebContents* web_contents) {
+    return ShouldShowOauthErrorDialog(web_contents);
+  }
+
+  // Applies required side panel URL modifications (e.g. forced host override,
+  // gsc=2, hl, cs, theme, country overrides) to the given URL for side panel
+  // load.
+  static GURL AddRequiredSidePanelUrlChanges(
+      const GURL& url,
+      content::WebContents* source_contents);
+
  protected:
+  friend class ContextualTasksUiServiceTest;
+
   virtual void StartTaskUiInSidePanelImpl(
       BrowserWindowInterface* browser_window_interface,
       tabs::TabInterface* tab_interface,
@@ -435,9 +497,23 @@ class ContextualTasksUiService : public KeyedService {
       std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
           session_handle,
       StartTaskUiOptions options);
+
+  // Navigates to a share URL.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
+  virtual void OpenUrl(const content::OpenURLParams& url_params,
+                       const blink::mojom::WindowFeatures& window_features,
+                       BrowserWindowInterface* browser);
   // The actual implementation of `HandleNavigation` that extracts more of the
   // components needed to decide if the navigation should be handled by this
   // service.
+  // TODO(crbug.com/533072235): Deprecated. This code was a legacy artifact of
+  // the requirement to intercept navigations to AIM and send them to Contextual
+  // Tasks. This method quickly grew into an unreadable monolith and is being
+  // deprecated as part of the Contextual Tasks rearchitecture. Do not add any
+  // new logic or callers to this code without first consulting the Lens on
+  // Chrome team (lens-chrome-eng@google.com).
   virtual bool HandleNavigationImpl(
       content::OpenURLParams url_params,
       content::WebContents* source_contents,
@@ -451,12 +527,109 @@ class ContextualTasksUiService : public KeyedService {
           initiator_frame_token,
       const blink::mojom::WindowFeatures& window_features);
 
+  // Post-rearchitecture navigation handler called when
+  // kContextualTasksRearchitecture is enabled.
+  virtual bool HandleNavigationImplPostRearchitecture(
+      content::OpenURLParams url_params,
+      content::WebContents* source_contents,
+      tabs::TabInterface* tab,
+      bool is_from_embedded_page,
+      bool from_can_create_window,
+      bool is_same_site_or_from_ui,
+      bool is_mobile_ua,
+      const std::optional<url::Origin>& initiator_origin,
+      const std::optional<content::GlobalRenderFrameHostToken>&
+          initiator_frame_token,
+      const blink::mojom::WindowFeatures& window_features);
+
+  // Determines if a navigation in the side panel requires URL modifications
+  // (e.g. forced host override, gsc=2, hl, cs) to be applied.
+  // Only applies when source_contents is explicitly the side panel WebContents.
+  virtual bool ShouldAddRequiredSidePanelUrlChanges(
+      const content::OpenURLParams& url_params,
+      content::WebContents* source_contents);
+
+  // Handles side panel navigation by applying required side panel URL
+  // modifications (forced host override, gsc=2, hl, cs, theme, country
+  // overrides) and reloading the URL in the side panel WebContents. Returns
+  // true if the navigation was handled.
+  virtual bool AddRequiredSidePanelUrlChanges(
+      content::OpenURLParams url_params,
+      content::WebContents* source_contents);
+
+  // Returns whether the given WebContents is currently hosted within the side
+  // panel.
+  virtual bool IsWebContentsInSidePanel(content::WebContents* web_contents);
+
+  // Returns whether the URL is allowed to navigate and commit within the side
+  // panel (e.g. Google AI URL, valid Google Search results page, Google
+  // Captcha, or sign-in domain).
+  virtual bool IsAllowedSidePanelUrl(const GURL& url);
+
+  // Returns whether the given navigation should be treated as a citation link
+  // click from within the side panel.
+  virtual bool ShouldHandleCitationClick(const GURL& url,
+                                         content::WebContents* source_contents);
+
+  // Handles a citation link click originating in the side panel.
+  // Routes video and PDF citations to the active tab, activates and scrolls
+  // existing tabs matching the citation URL using text fragments, or clobbers
+  // the active tab / opens a new adjacent tab.
+  virtual bool HandleCitationClick(
+      content::OpenURLParams url_params,
+      content::WebContents* source_contents,
+      tabs::TabInterface* tab,
+      const blink::mojom::WindowFeatures& window_features);
+
+  // Returns whether the given navigation should be treated as a Chromnient or
+  // Lens search results navigation within the side panel.
+  virtual bool ShouldHandleLensNavigation(
+      const GURL& url,
+      content::WebContents* source_contents);
+
+  // Handles a Chromnient or Lens search results navigation originating in the
+  // side panel. Preserves valid search results query refinements within the
+  // side panel while dispatching external search results and unsupported search
+  // modes (e.g. shopping) to the main browser tab strip.
+  virtual bool HandleLensNavigation(
+      content::OpenURLParams url_params,
+      content::WebContents* source_contents,
+      tabs::TabInterface* tab,
+      const blink::mojom::WindowFeatures& window_features);
+
+  // Returns whether the given navigation should be treated as an external link
+  // clicked from within the side panel, routing to the browser tab strip.
+  virtual bool ShouldHandleSidePanelExternalNavigation(
+      const GURL& url,
+      content::WebContents* source_contents);
+
+  // Handles an external link navigation originating in the side panel by
+  // routing HTTP(S) links to the main browser tab strip via OpenUrl (converting
+  // CURRENT_TAB to NEW_FOREGROUND_TAB).
+  virtual bool HandleSidePanelExternalNavigation(
+      content::OpenURLParams url_params,
+      content::WebContents* source_contents,
+      tabs::TabInterface* tab,
+      const blink::mojom::WindowFeatures& window_features);
+
+  // Helper to build the common search parameters map for Contextual Tasks,
+  // matching what was previously provided to app.ts via GetCommonSearchParams.
+  static std::map<std::string, std::string>
+  GetCommonSearchParamsMapForContextualTasks(
+      content::WebContents* source_contents);
+
   // Used primarily for debugging - loads a URL in the specified WebContents.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   virtual void LoadUrlInWebContents(
       const GURL& url,
       base::WeakPtr<content::WebContents> web_contents);
 
   // Redirects a navigation to a contextual tasks WebUI URL to an AIM URL.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   void ScheduleRedirectWebUIUrlToAim(
       content::OpenURLParams url_params,
       base::WeakPtr<content::WebContents> source_contents,
@@ -479,6 +652,9 @@ class ContextualTasksUiService : public KeyedService {
   // Checks whether a top-level navigation targeting a Contextual Tasks WebUI
   // URL occurs in an environment that is ineligible for the feature (e.g., user
   // is ineligible or Google is not the default search provider).
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   virtual bool ShouldRedirectIneligibleRequest(
       const GURL& url,
       content::WebContents* source_contents) const;
@@ -516,9 +692,9 @@ class ContextualTasksUiService : public KeyedService {
   void OnOAuthTokenReceived(GoogleServiceAuthError error,
                             signin::AccessTokenInfo access_token_info);
 
-  // Shows the OAuth error dialog for the given `web_contents`.
-  void ShowOauthErrorDialogForWebContents(
-      base::WeakPtr<content::WebContents> web_contents);
+  // Returns whether an OAuth error dialog should be shown for the given
+  // `web_contents`.
+  bool ShouldShowOauthErrorDialog(content::WebContents* web_contents);
 
   // Runs all pending access token callbacks with the provided token.
   void RunPendingAccessTokenCallbacks(const std::string& token);
@@ -542,6 +718,9 @@ class ContextualTasksUiService : public KeyedService {
 
 #if !BUILDFLAG(IS_ANDROID)
   // Called when back button expands side panel.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   void OnBackButtonExpandsSidePanel(base::WeakPtr<tabs::TabInterface> weak_tab);
 #endif
 
@@ -561,10 +740,12 @@ class ContextualTasksUiService : public KeyedService {
       std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
           session_handle);
 
-  // Navigates to a share URL.
-  virtual void OpenUrl(const content::OpenURLParams& url_params,
-                       const blink::mojom::WindowFeatures& window_features,
-                       BrowserWindowInterface* browser);
+  // Associates all submitted and persisted tabs in the session handle with the
+  // given task.
+  void AssociateSessionTabsToTask(
+      const contextual_search::ContextualSearchSessionHandle* session_handle,
+      const base::Uuid& task_id);
+
 
   // Sets the initial thread URL for a given task and runs any pending
   // callbacks.
@@ -578,6 +759,9 @@ class ContextualTasksUiService : public KeyedService {
   std::string GetHostForTask(const base::Uuid& task_id);
 
   // Removes a window tracker from the list of trackers.
+  // TODO(crbug.com/533072235): Deprecated. This method is being deprecated and
+  // should not be used. It is only used by the legacy HandleNavigationImpl
+  // which will be cleaned up (see comment there).
   void RemoveWindowTracker(base::WeakPtr<ContextualTasksWindowTracker> tracker);
 
  private:

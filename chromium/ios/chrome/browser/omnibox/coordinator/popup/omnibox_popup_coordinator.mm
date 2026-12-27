@@ -54,6 +54,12 @@
 #import "app/vivaldi_apptools.h"
 // End Vivaldi
 
+namespace {
+
+const int64_t kMaxFaviconDownloadBytes = 1024 * 1024 * 5;
+
+}  // namespace
+
 @interface OmniboxPopupCoordinator () <OmniboxPopupMediatorProtocolProvider,
 
                                       // Vivaldi
@@ -109,6 +115,7 @@
   std::unique_ptr<image_fetcher::ImageDataFetcher> imageFetcher =
       std::make_unique<image_fetcher::ImageDataFetcher>(
           self.profile->GetSharedURLLoaderFactory());
+  imageFetcher->SetImageDownloadLimit(kMaxFaviconDownloadBytes);
 
   _omniboxImageFetcher = [[OmniboxImageFetcher alloc]
       initWithFaviconLoader:IOSChromeFaviconLoaderFactory::GetForProfile(
@@ -230,6 +237,12 @@
   return HandlerForProtocol(self.browser->GetCommandDispatcher(),
                             SnackbarCommands);
 }
+
+// Vivaldi
+- (CGFloat)omniboxPopupVisibleKeyboardHeight {
+  return self.popupViewController.visibleKeyboardHeight;
+}
+// End Vivaldi
 
 #pragma mark - OmniboxPopupMediatorSharingDelegate
 

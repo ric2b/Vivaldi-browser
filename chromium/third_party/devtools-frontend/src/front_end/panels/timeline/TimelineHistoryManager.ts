@@ -26,40 +26,46 @@ import type {TimelineMiniMap} from './TimelineMiniMap.js';
  * represent that as Infinity so we never accidentally collide with an actual
  * trace (in reality a large number like 99 would probably suffice...)
  */
-export const LANDING_PAGE_INDEX_DROPDOWN_CHOICE = Infinity;
+export const LANDING_PAGE_INDEX_DROPDOWN_CHOICE: number = Infinity;
 
 const UIStrings = {
   /**
-   * @description Screen reader label for the Timeline History dropdown button
+   * @description Screen reader announcement for the current session in the timeline history dropdown button.
    * @example {example.com #3} PH1
    * @example {Show recent timeline sessions} PH2
    */
   currentSessionSS: 'Current session: {PH1}. {PH2}',
   /**
-   * @description the title shown when the user is viewing the landing page which is showing live performance metrics that are updated automatically.
+   * @description Title shown when viewing the live metrics landing page in the Performance panel.
    */
   landingPageTitle: 'Live metrics',
   /**
-   * @description the title shown when the user is viewing the landing page which can be used to make a new performance recording.
+   * @description Title shown when viewing the new recording landing page for Node.js in the Performance panel.
    */
   nodeLandingPageTitle: 'New recording',
   /**
-   * @description Text in Timeline History Manager of the Performance panel
+   * @description Format for a trace title with domain and sequence number in the timeline history dropdown.
    * @example {example.com} PH1
    * @example {2} PH2
    */
   sD: '{PH1} #{PH2}',
   /**
-   * @description Accessible label for the timeline session selection menu
+   * @description Format for a custom trace title with sequence number in the timeline history dropdown.
+   * @example {Custom Profile} PH1
+   * @example {example.com #2} PH2
+   */
+  customTitleWithSequence: '{PH1} ({PH2})',
+  /**
+   * @description Accessible label for the timeline session selection dropdown in the Performance panel.
    */
   selectTimelineSession: 'Select timeline session',
   /**
-   * @description Text label for a menu item indicating that a specific slowdown multiplier is applied.
+   * @description Label indicating a CPU slowdown multiplier applied to a recording in the timeline history dropdown.
    * @example {2} PH1
    */
   dSlowdown: '{PH1}× slowdown',
   /**
-   * @description Tooltip text that appears when hovering over the Back arrow inside the 'Select Timeline Session' dropdown in the Performance pane.
+   * @description Tooltip for the back button in the timeline session selection dropdown in the Performance panel.
    */
   backButtonTooltip: 'View live metrics page',
 } as const;
@@ -346,7 +352,8 @@ export class TimelineHistoryManager {
     const domain = parsedURL ? parsedURL.host : '';
 
     const sequenceNumber = this.nextNumberByDomain.get(domain) || 1;
-    const titleWithSequenceNumber = i18nString(UIStrings.sD, {PH1: domain, PH2: sequenceNumber});
+    const titleWithSequenceNumber =
+        domain ? i18nString(UIStrings.sD, {PH1: domain, PH2: sequenceNumber}) : `#${sequenceNumber}`;
     this.nextNumberByDomain.set(domain, sequenceNumber + 1);
 
     const preview = document.createElement('div');
@@ -354,16 +361,20 @@ export class TimelineHistoryManager {
     preview.classList.add('vbox');
     preview.setAttribute('jslog', `${VisualLogging.dropDown('timeline.history-item').track({click: true})}`);
     preview.style.width = `${previewWidth}px`;
+    const customTitle = parsedTrace.metadata.title;
+    const title = customTitle ?
+        i18nString(UIStrings.customTitleWithSequence, {PH1: customTitle, PH2: titleWithSequenceNumber}) :
+        titleWithSequenceNumber;
     const data = {
       preview,
-      title: titleWithSequenceNumber,
+      title,
       lastUsed: Date.now(),
     };
     parsedTraceIndexToPerformancePreviewData.set(parsedTraceIndex, data);
 
     // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
     render(html`
-      ${this.#renderTextDetails(parsedTrace.metadata, domain)}
+      ${this.#renderTextDetails(parsedTrace.metadata, title)}
       <div class="hbox">
         ${this.#renderScreenshotThumbnail(filmStrip)}
         ${this.#buildOverview(parsedTrace)}

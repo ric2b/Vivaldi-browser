@@ -192,6 +192,10 @@ FederatedRequestResultToProtocol(blink::mojom::FederatedRequestResult result) {
     case FederatedRequestResult::kWellKnownHttpNotFound: {
       return FederatedAuthRequestIssueReasonEnum::WellKnownHttpNotFound;
     }
+    case FederatedRequestResult::kWellKnownBlockedByConnectionAllowlist: {
+      return FederatedAuthRequestIssueReasonEnum::
+          WellKnownBlockedByConnectionAllowlist;
+    }
     case FederatedRequestResult::kWellKnownNoResponse: {
       return FederatedAuthRequestIssueReasonEnum::WellKnownNoResponse;
     }
@@ -213,6 +217,10 @@ FederatedRequestResultToProtocol(blink::mojom::FederatedRequestResult result) {
     case FederatedRequestResult::kConfigHttpNotFound: {
       return FederatedAuthRequestIssueReasonEnum::ConfigHttpNotFound;
     }
+    case FederatedRequestResult::kConfigBlockedByConnectionAllowlist: {
+      return FederatedAuthRequestIssueReasonEnum::
+          ConfigBlockedByConnectionAllowlist;
+    }
     case FederatedRequestResult::kConfigNoResponse: {
       return FederatedAuthRequestIssueReasonEnum::ConfigNoResponse;
     }
@@ -224,6 +232,10 @@ FederatedRequestResultToProtocol(blink::mojom::FederatedRequestResult result) {
     }
     case FederatedRequestResult::kAccountsHttpNotFound: {
       return FederatedAuthRequestIssueReasonEnum::AccountsHttpNotFound;
+    }
+    case FederatedRequestResult::kAccountsBlockedByConnectionAllowlist: {
+      return FederatedAuthRequestIssueReasonEnum::
+          AccountsBlockedByConnectionAllowlist;
     }
     case FederatedRequestResult::kAccountsNoResponse: {
       return FederatedAuthRequestIssueReasonEnum::AccountsNoResponse;
@@ -239,6 +251,10 @@ FederatedRequestResultToProtocol(blink::mojom::FederatedRequestResult result) {
     }
     case FederatedRequestResult::kIdTokenHttpNotFound: {
       return FederatedAuthRequestIssueReasonEnum::IdTokenHttpNotFound;
+    }
+    case FederatedRequestResult::kIdTokenBlockedByConnectionAllowlist: {
+      return FederatedAuthRequestIssueReasonEnum::
+          IdTokenBlockedByConnectionAllowlist;
     }
     case FederatedRequestResult::kIdTokenNoResponse: {
       return FederatedAuthRequestIssueReasonEnum::IdTokenNoResponse;
@@ -292,6 +308,10 @@ FederatedRequestResultToProtocol(blink::mojom::FederatedRequestResult result) {
     case FederatedRequestResult::kSuppressedBySegmentationPlatform: {
       return FederatedAuthRequestIssueReasonEnum::
           SuppressedBySegmentationPlatform;
+    }
+    case FederatedRequestResult::kPopupBlockedByConnectionAllowlist: {
+      return FederatedAuthRequestIssueReasonEnum::
+          PopupBlockedByConnectionAllowlist;
     }
     case FederatedRequestResult::kSuccess: {
       NOTREACHED();
@@ -392,6 +412,44 @@ BuildFederatedAuthUserInfoRequestIssue(
                    .SetDetails(std::move(protocol_issue_details))
                    .Build();
   return issue;
+}
+
+protocol::Audits::WebInstallIssueReason WebInstallIssueReasonToProtocol(
+    blink::mojom::WebInstallIssueReason reason) {
+  namespace WebInstallIssueReasonEnum =
+      protocol::Audits::WebInstallIssueReasonEnum;
+  switch (reason) {
+    case blink::mojom::WebInstallIssueReason::kManifestParsingOrNetworkError:
+      return WebInstallIssueReasonEnum::ManifestParsingOrNetworkError;
+    case blink::mojom::WebInstallIssueReason::kStartUrlInvalid:
+      return WebInstallIssueReasonEnum::StartUrlInvalid;
+    case blink::mojom::WebInstallIssueReason::kManifestMissingNameOrShortName:
+      return WebInstallIssueReasonEnum::ManifestMissingNameOrShortName;
+    case blink::mojom::WebInstallIssueReason::kManifestMissingId:
+      return WebInstallIssueReasonEnum::ManifestMissingId;
+    case blink::mojom::WebInstallIssueReason::kNoManifest:
+      return WebInstallIssueReasonEnum::NoManifest;
+  }
+  NOTREACHED();
+}
+
+std::unique_ptr<protocol::Audits::InspectorIssue> BuildWebInstallIssue(
+    const blink::mojom::WebInstallIssueDetailsPtr& issue_details) {
+  auto builder = protocol::Audits::WebInstallIssueDetails::Create();
+  if (issue_details->manifest_url) {
+    builder.SetManifestUrl(issue_details->manifest_url->spec());
+  }
+  auto web_install_issue_details =
+      builder.SetReason(WebInstallIssueReasonToProtocol(issue_details->reason))
+          .Build();
+  auto protocol_issue_details =
+      protocol::Audits::InspectorIssueDetails::Create()
+          .SetWebInstallIssueDetails(std::move(web_install_issue_details))
+          .Build();
+  return protocol::Audits::InspectorIssue::Create()
+      .SetCode(protocol::Audits::InspectorIssueCodeEnum::WebInstallIssue)
+      .SetDetails(std::move(protocol_issue_details))
+      .Build();
 }
 
 protocol::Audits::EmailVerificationRequestIssueReason
@@ -556,6 +614,9 @@ EmailVerificationRequestResultToProtocol(
     case EmailVerificationRequestResult::kTokenVerificationKbSignatureFailed:
       return EmailVerificationRequestIssueReasonEnum::
           TokenVerificationKbSignatureFailed;
+    case EmailVerificationRequestResult::kCrossOriginIframeNotSupported:
+      return EmailVerificationRequestIssueReasonEnum::
+          CrossOriginIframeNotSupported;
     case EmailVerificationRequestResult::kSuccess:
       NOTREACHED();
   }
@@ -839,7 +900,7 @@ void BackForwardCacheNotUsed(
     const NavigationRequest* nav_request,
     const BackForwardCacheCanStoreDocumentResult* result,
     const BackForwardCacheCanStoreTreeResult* tree_result) {
-  DCHECK(nav_request);
+  CHECK(nav_request, base::NotFatalUntil::M159);
   FrameTreeNode* ftn = nav_request->frame_tree_node();
   DispatchToAgents(ftn, &protocol::PageHandler::BackForwardCacheNotUsed,
                    nav_request, result, tree_result);
@@ -993,7 +1054,7 @@ bool IsPrerenderAllowed(FrameTree& frame_tree) {
 }
 
 void WillInitiatePrerender(FrameTree& frame_tree) {
-  DCHECK(frame_tree.is_prerendering());
+  CHECK(frame_tree.is_prerendering(), base::NotFatalUntil::M159);
   auto* wc = WebContentsImpl::FromFrameTreeNode(frame_tree.root());
   if (auto* host = WebContentsDevToolsAgentHost::GetFor(wc)) {
     host->WillInitiatePrerender(frame_tree.root());
@@ -1017,16 +1078,32 @@ void WillInitiatePrerender(FrameTree& frame_tree) {
 }
 
 void DidActivatePrerender(const NavigationRequest& nav_request,
-                          const std::optional<base::UnguessableToken>&
-                              initiator_devtools_navigation_token) {
+                          WebContents* initiator_web_contents) {
   FrameTreeNode* ftn = nav_request.frame_tree_node();
+  WebContents* activated_web_contents = WebContentsImpl::FromFrameTreeNode(ftn);
+  const bool should_update_initiator =
+      initiator_web_contents &&
+      initiator_web_contents != activated_web_contents &&
+      !initiator_web_contents->IsBeingDestroyed();
   UpdateChildFrameTrees(ftn, /* update_target_info= */ true);
+
+  // New-tab prerenders are auto attached to the initiator's DevTools target.
+  // After activation, update the initiator to detach the now independent page.
+  if (!should_update_initiator) {
+    return;
+  }
+  auto* initiator_host =
+      WebContentsDevToolsAgentHost::GetFor(initiator_web_contents);
+  if (initiator_host) {
+    initiator_host->UpdateChildFrameTrees(/* update_target_info= */ false);
+  }
 }
 
 void DidUpdatePrerenderStatus(
     FrameTreeNodeId initiator_frame_tree_node_id,
     const base::UnguessableToken& initiator_devtools_navigation_token,
     blink::mojom::SpeculationAction action,
+    std::optional<blink::mojom::SpeculationAction> effective_action,
     const GURL& prerender_url,
     bool form_submission,
     std::optional<blink::mojom::SpeculationTargetHint> target_hint,
@@ -1052,14 +1129,15 @@ void DidUpdatePrerenderStatus(
   // We update DevToolsPreloadStorage, even if there are no active DevTools
   // sessions, to persist the latest status update.
   devtools_preload_storage->UpdatePrerenderStatus(
-      action, prerender_url, form_submission, target_hint, preload_pipeline_id,
-      status, prerender_status, disallowed_mojo_interface, mismatched_headers);
+      action, effective_action, prerender_url, form_submission, target_hint,
+      preload_pipeline_id, status, prerender_status, disallowed_mojo_interface,
+      mismatched_headers);
 
   DispatchToAgents(ftn, &protocol::PreloadHandler::DidUpdatePrerenderStatus,
-                   initiator_devtools_navigation_token, action, prerender_url,
-                   form_submission, target_hint, preload_pipeline_id, status,
-                   prerender_status, disallowed_mojo_interface,
-                   mismatched_headers);
+                   initiator_devtools_navigation_token, action,
+                   effective_action, prerender_url, form_submission,
+                   target_hint, preload_pipeline_id, status, prerender_status,
+                   disallowed_mojo_interface, mismatched_headers);
 }
 
 namespace {
@@ -1102,7 +1180,7 @@ void ReportBlockedByResponseIssue(
     FrameTreeNode* ftn,
     RenderFrameHostImpl* parent_frame,
     const network::URLLoaderCompletionStatus& status) {
-  DCHECK(status.blocked_by_response_reason);
+  CHECK(status.blocked_by_response_reason, base::NotFatalUntil::M159);
 
   auto issueDetails = protocol::Audits::InspectorIssueDetails::Create();
   auto request = protocol::Audits::AffectedRequest::Create()
@@ -1166,15 +1244,68 @@ void OnNavigationRequestFailed(
   // (crrev.com/c/2992411); if the prerender is cancelled (e.g. speculation rule
   // removed), the flow will fallback to a normal navigation, which is no longer
   // considered as a page activation.
-  DCHECK(!nav_request.IsPageActivation());
+  CHECK(!nav_request.IsPageActivation(), base::NotFatalUntil::M159);
 
   DispatchToAgents(ftn, &protocol::NetworkHandler::LoadingComplete, id,
                    protocol::Network::ResourceTypeEnum::Document, status);
 }
 
+namespace {
+
+protocol::String ConnectionAllowlistIssueToProtocolError(
+    ConnectionAllowlistEmbeddedEnforcementIssue issue) {
+  namespace ConnectionAllowlistErrorEnum =
+      protocol::Audits::ConnectionAllowlistErrorEnum;
+  switch (issue) {
+    case ConnectionAllowlistEmbeddedEnforcementIssue::
+        kIFrameAttributeLoosensEmbeddingRequirement:
+      return ConnectionAllowlistErrorEnum::
+          IFrameAttributeLoosensEmbeddingRequirement;
+    case ConnectionAllowlistEmbeddedEnforcementIssue::
+        kInvalidAllowConnectionAllowlistFrom:
+      return ConnectionAllowlistErrorEnum::InvalidAllowConnectionAllowlistFrom;
+    case ConnectionAllowlistEmbeddedEnforcementIssue::
+        kEmbeddingRequirementNotSatisfied:
+      return ConnectionAllowlistErrorEnum::EmbeddingRequirementNotSatisfied;
+  }
+}
+
+}  // namespace
+
+void OnConnectionAllowlistEmbeddedEnforcementIssue(
+    const NavigationRequest& nav_request,
+    ConnectionAllowlistEmbeddedEnforcementIssue issue) {
+  auto request =
+      protocol::Audits::AffectedRequest::Create()
+          .SetRequestId(nav_request.devtools_navigation_token().ToString())
+          .SetUrl(nav_request.common_params().url.spec())
+          .Build();
+
+  auto connection_allowlist_details =
+      protocol::Audits::ConnectionAllowlistIssueDetails::Create()
+          .SetError(ConnectionAllowlistIssueToProtocolError(issue))
+          .SetRequest(std::move(request))
+          .Build();
+
+  auto details = protocol::Audits::InspectorIssueDetails::Create()
+                     .SetConnectionAllowlistIssueDetails(
+                         std::move(connection_allowlist_details))
+                     .Build();
+
+  auto inspector_issue = protocol::Audits::InspectorIssue::Create()
+                             .SetCode(protocol::Audits::InspectorIssueCodeEnum::
+                                          ConnectionAllowlistIssue)
+                             .SetDetails(std::move(details))
+                             .Build();
+
+  ReportBrowserInitiatedIssue(
+      nav_request.frame_tree_node()->current_frame_host(),
+      std::move(inspector_issue));
+}
+
 void OnNavigationEntryMarkedSkippable(const GURL& url,
                                       RenderFrameHostImpl* rfh) {
-  DCHECK(rfh);
+  CHECK(rfh, base::NotFatalUntil::M159);
 
   auto request =
       protocol::Audits::AffectedRequest::Create().SetUrl(url.spec()).Build();
@@ -1441,7 +1572,7 @@ void ThrottleServiceWorkerMainScriptFetch(
   ServiceWorkerDevToolsAgentHost* agent_host =
       ServiceWorkerDevToolsManager::GetInstance()
           ->GetDevToolsAgentHostForNewInstallingWorker(wrapper, version_id);
-  DCHECK(agent_host);
+  CHECK(agent_host, base::NotFatalUntil::M159);
 
   // TODO(crbug.com/40276949): We should probably also add the
   // possibility for Browser wide agents to throttle the request.
@@ -1460,7 +1591,7 @@ void ThrottleServiceWorkerMainScriptFetch(
   }
 
   FrameTreeNode* ftn = requesting_frame->frame_tree_node();
-  DCHECK(ftn);
+  CHECK(ftn, base::NotFatalUntil::M159);
 
   DevToolsAgentHostImpl* requesting_agent_host =
       RenderFrameDevToolsAgentHost::GetFor(ftn);
@@ -1569,8 +1700,6 @@ void ApplyNetworkRequestOverrides(
     bool* disable_cache,
     bool* network_instrumentation_enabled,
     bool* skip_service_worker,
-    std::optional<std::vector<net::SourceStreamType>>*
-        devtools_accepted_stream_types,
     bool* devtools_user_agent_overridden,
     bool* devtools_accept_language_overridden,
     GURL* referrer_override) {
@@ -1582,7 +1711,7 @@ void ApplyNetworkRequestOverrides(
       *network_instrumentation_enabled = true;
     }
     network->ApplyOverrides(headers, skip_service_worker, disable_cache,
-                            devtools_accepted_stream_types, referrer_override);
+                            referrer_override);
   }
 
   DevtoolsOverriddenOutputParams output_params =
@@ -1610,7 +1739,7 @@ void ApplyExtraHeadersForWebSocket(
     bool skip_service_worker = false;
     ApplyNetworkRequestOverrides(agent_host, headers, &disable_cache, nullptr,
                                  &skip_service_worker, nullptr, nullptr,
-                                 nullptr, nullptr);
+                                 nullptr);
   };
   if (RenderFrameHostImpl* frame = RenderFrameHostImpl::FromID(frame_id)) {
     if (FrameTreeNode* ftn = frame->frame_tree_node()) {
@@ -1634,10 +1763,10 @@ void ApplyAuctionNetworkRequestOverrides(
   if (!agent_host) {
     return;
   }
-  ApplyNetworkRequestOverrides(
-      agent_host, &request->headers, &disable_cache,
-      network_instrumentation_enabled, &request->skip_service_worker,
-      &request->devtools_accepted_stream_types, nullptr, nullptr, nullptr);
+  ApplyNetworkRequestOverrides(agent_host, &request->headers, &disable_cache,
+                               network_instrumentation_enabled,
+                               &request->skip_service_worker, nullptr, nullptr,
+                               nullptr);
   if (disable_cache) {
     request->load_flags = net::LOAD_BYPASS_CACHE;
   }
@@ -1647,8 +1776,6 @@ void ApplyNetworkRequestOverrides(
     FrameTreeNode* frame_tree_node,
     blink::mojom::BeginNavigationParams* begin_params,
     bool* report_raw_headers,
-    std::optional<std::vector<net::SourceStreamType>>*
-        devtools_accepted_stream_types,
     bool* devtools_user_agent_overridden,
     bool* devtools_accept_language_overridden,
     GURL* referrer_override) {
@@ -1664,9 +1791,8 @@ void ApplyNetworkRequestOverrides(
   headers.AddHeadersFromString(begin_params->headers);
   ApplyNetworkRequestOverrides(
       agent_host, &headers, &disable_cache, report_raw_headers,
-      &begin_params->skip_service_worker, devtools_accepted_stream_types,
-      devtools_user_agent_overridden, devtools_accept_language_overridden,
-      referrer_override);
+      &begin_params->skip_service_worker, devtools_user_agent_overridden,
+      devtools_accept_language_overridden, referrer_override);
   if (disable_cache) {
     begin_params->load_flags &=
         ~(net::LOAD_VALIDATE_CACHE | net::LOAD_SKIP_CACHE_VALIDATION |
@@ -1765,18 +1891,14 @@ bool WillCreateURLLoaderFactoryParams::Run(
       factory_override && *factory_override ? factory_override->get()
                                             : &devtools_override;
 
-  // Order of targets and sessions matters -- the latter proxy is created,
-  // the closer it is to the network. So start with frame's NetworkHandler,
-  // then process frame's FetchHandler and then browser's FetchHandler.
+  // Order of targets and sessions matters -- the later proxy is created,
+  // the closer it is to the network. So process frame's FetchHandler
+  // and then browser's FetchHandler.
   // Within the target, the agents added earlier are closer to network.
   bool had_interceptors =
-      MaybeCreateProxyForInterception<protocol::NetworkHandler>(
+      MaybeCreateProxyForInterception<protocol::FetchHandler>(
           agent_host_, process_id_, storage_partition_, devtools_token_,
           is_navigation, is_download, handler_override, header_client);
-
-  had_interceptors |= MaybeCreateProxyForInterception<protocol::FetchHandler>(
-      agent_host_, process_id_, storage_partition_, devtools_token_,
-      is_navigation, is_download, handler_override, header_client);
 
   // TODO(caseq): assure deterministic order of browser agents (or sessions).
   for (auto* browser_agent_host : BrowserDevToolsAgentHost::Instances()) {
@@ -2047,30 +2169,19 @@ bool HandleCertificateError(WebContents* web_contents,
   return !callback;
 }
 
-void FencedFrameCreated(
-    base::SafeRef<RenderFrameHostImpl> owner_render_frame_host,
-    FencedFrame* fenced_frame) {
-  auto* agent_host = static_cast<RenderFrameDevToolsAgentHost*>(
-      RenderFrameDevToolsAgentHost::GetFor(
-          owner_render_frame_host->frame_tree_node()));
-  if (!agent_host) {
-    return;
-  }
-  agent_host->DidCreateFencedFrame(fenced_frame);
-}
-
 void WillStartDragging(FrameTreeNode* main_frame_tree_node,
                        const DropData& drop_data,
                        const blink::mojom::DragDataPtr drag_data,
                        blink::DragOperationsMask drag_operations_mask,
                        bool* intercepted) {
-  DCHECK(main_frame_tree_node->frame_tree().root() == main_frame_tree_node);
+  CHECK(main_frame_tree_node->frame_tree().root() == main_frame_tree_node,
+        base::NotFatalUntil::M159);
   DispatchToAgents(main_frame_tree_node, &protocol::InputHandler::StartDragging,
                    drop_data, *drag_data, drag_operations_mask, intercepted);
 }
 
 void DragEnded(FrameTreeNode& node) {
-  DCHECK(node.frame_tree().root() == &node);
+  CHECK(node.frame_tree().root() == &node, base::NotFatalUntil::M159);
   DispatchToAgents(&node, &protocol::InputHandler::DragEnded);
 }
 
@@ -2104,13 +2215,6 @@ std::unique_ptr<protocol::Array<protocol::String>> BuildExclusionReasons(
                                     EXCLUDE_DOMAIN_NON_ASCII)) {
     exclusion_reasons->push_back(
         protocol::Audits::CookieExclusionReasonEnum::ExcludeDomainNonASCII);
-  }
-  if (status.HasExclusionReason(
-          net::CookieInclusionStatus::ExclusionReason::
-              EXCLUDE_THIRD_PARTY_BLOCKED_WITHIN_FIRST_PARTY_SET)) {
-    exclusion_reasons->push_back(
-        protocol::Audits::CookieExclusionReasonEnum::
-            ExcludeThirdPartyCookieBlockedInFirstPartySet);
   }
   if (status.HasExclusionReason(net::CookieInclusionStatus::ExclusionReason::
                                     EXCLUDE_THIRD_PARTY_PHASEOUT)) {
@@ -2420,6 +2524,8 @@ void BuildAndReportBrowserInitiatedIssue(
              blink::mojom::InspectorIssueCode::kEmailVerificationRequestIssue) {
     issue = BuildEmailVerificationRequestIssue(
         info->details->email_verification_request_details);
+  } else if (info->code == blink::mojom::InspectorIssueCode::kWebInstallIssue) {
+    issue = BuildWebInstallIssue(info->details->web_install_issue_details);
   } else {
     NOTREACHED() << "Unsupported type of browser-initiated issue";
   }
@@ -2459,8 +2565,8 @@ void OnServiceWorkerMainScriptFetchingFailed(
     const network::URLLoaderCompletionStatus& status,
     const network::mojom::URLResponseHead* response_head,
     const GURL& url) {
-  DCHECK(!error.empty());
-  DCHECK_NE(net::OK, status.error_code);
+  CHECK(!error.empty(), base::NotFatalUntil::M159);
+  CHECK_NE(net::OK, status.error_code, base::NotFatalUntil::M159);
 
   // If we have a requesting_frame_id, we should have a frame and a frame tree
   // node. However since the lifetime of these objects can be complex, we check
@@ -2495,7 +2601,7 @@ void OnServiceWorkerMainScriptFetchingFailed(
                                                        version_id);
 
   if (response_head) {
-    DCHECK(agent_host);
+    CHECK(agent_host, base::NotFatalUntil::M159);
     network::mojom::URLResponseHeadDevToolsInfoPtr head_info =
         network::ExtractDevToolsInfo(*response_head);
     auto worker_token = agent_host->devtools_worker_token().ToString();
@@ -2527,7 +2633,7 @@ namespace {
 void MaybeAssignResourceRequestId(DevToolsAgentHostImpl* host,
                                   const std::string& id,
                                   network::ResourceRequest& request) {
-  DCHECK(!request.devtools_request_id.has_value());
+  CHECK(!request.devtools_request_id.has_value(), base::NotFatalUntil::M159);
   for (auto* network_handler : protocol::NetworkHandler::ForAgentHost(host)) {
     if (network_handler->enabled()) {
       request.devtools_request_id = id;
@@ -2604,7 +2710,7 @@ void OnWorkerMainScriptLoadingFailed(
     FrameTreeNode* ftn,
     RenderFrameHostImpl* ancestor_rfh,
     const network::URLLoaderCompletionStatus& status) {
-  DCHECK(ftn);
+  CHECK(ftn, base::NotFatalUntil::M159);
 
   std::string id = worker_token.ToString();
 
@@ -2643,8 +2749,7 @@ void OnWorkerMainScriptRequestWillBeSent(
   // renderer.
   bool disable_cache = false;
   ApplyNetworkRequestOverrides(effective_host, &request.headers, &disable_cache,
-                               nullptr, &request.skip_service_worker,
-                               &request.devtools_accepted_stream_types, nullptr,
+                               nullptr, &request.skip_service_worker, nullptr,
                                nullptr, nullptr);
   if (disable_cache) {
     request.load_flags &=
@@ -2686,7 +2791,7 @@ void LogWorkletMessage(RenderFrameHostImpl& frame_host,
       break;
   }
 
-  DCHECK(!log_level_string.empty());
+  CHECK(!log_level_string.empty(), base::NotFatalUntil::M159);
 
   auto entry =
       protocol::Log::LogEntry::Create()

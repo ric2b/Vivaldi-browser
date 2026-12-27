@@ -5,6 +5,10 @@
 
 #include "ui/web_dialogs/web_dialog_delegate.h"
 
+namespace content {
+class BrowserContext;
+}
+
 namespace vivaldi {
 
 // The WebUI Dialog for vivaldi://privacy-report-dialog

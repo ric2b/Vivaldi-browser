@@ -53,37 +53,29 @@
                 <section>
                     <details open>
                         <summary>$i18nRaw{privacy_statistics_title}</summary>
-                        <div class="boxes">
-                            <div id="adBox" class="box blue">
-                                <picture>
-                                    <source srcset="img/graphic_blocker_shield_trackers_and_ads_darkmode.svg" width="48" height="48" media="(prefers-color-scheme: dark)">
-                                    <img src="img/graphic_blocker_shield_trackers_and_ads.svg" width="48" height="48" alt="" />
-                                </picture>
-                                <p>$i18nRaw{privacy_statistics_ads_blocked}</p> <span id="adsNumber" class="number">0</span>
+                        <section class="bandwidth-cards-section">
+                            <div id="bandwidthBox" class="bandwidth-card">
+                                <div class="card-header">$i18nRaw{privacy_statistics_bandwidth_saved}</div>
+                                <span id="bandwidthNumber" class="number">0 MB</span>
                             </div>
-                            <div id="trackerBox" class="box blue">
-                                <picture>
-                                    <source srcset="img/graphic_blocker_shield_trackers_darkmode.svg" width="48" height="48" media="(prefers-color-scheme: dark)">
-                                    <img src="img/graphic_blocker_shield_trackers.svg" width="48" height="48" alt="" />
-                                </picture>
-                                <p>$i18nRaw{privacy_statistics_trackers_blocked}</p> <span id="trackerNumber" class="number">0</span>
+                            <div id="timeBox" class="bandwidth-card">
+                                <div class="card-header">$i18nRaw{privacy_statistics_time_saved}</div>
+                                <span id="timeSavedNumber" class="number">0h 00m</span>
                             </div>
-                            <div id="bandwidthBox" class="box green">
-                                <picture>
-                                    <source srcset="img/bandwidth_saved_darkmode.svg" width="48" height="48" media="(prefers-color-scheme: dark)">
-                                    <img src="img/bandwidth_saved.svg" width="48" height="48" alt="" />
-                                </picture>
-                                <p>$i18nRaw{privacy_statistics_bandwidth_saved}</p> <span id="bandwidthNumber" class="number">0 MB</span>
+                        </section>
+                        <div class="dashboard-section">
+                            <!-- Total blocked count (large number) -->
+                            <div class="total-stat-container">
+                                <span class="total-label">$i18nRaw{privacy_statistics_distribution_label}</span>
+                                <div id="statContainerNumber">
+                                    <span class="total-number" id="totalBlocked" >0</span>
+                                    <span class="total-description">$i18nRaw{privacy_statistics_distribution_total_label}</span>
+                                </div>
                             </div>
-                            <div id="timeBox" class="box green">
-                                <picture>
-                                    <source srcset="img/time_saved_darkmode.svg" width="48" height="48" media="(prefers-color-scheme: dark)">
-                                    <img src="img/time_saved.svg" width="48" height="48" alt="" />
-                                </picture>
-                                <p>$i18nRaw{privacy_statistics_time_saved}</p> <span id="timeSavedNumber" class="number">0h 00m</span>
+                            <!-- Distribution breakdown with colored dots -->
+                            <div class="distribution-container">
                             </div>
                         </div>
-                        <p class="pad">$i18nRaw{privacy_statistics_description} <a href="#" onClick="openLinkInNewTab('$i18nRaw{privacy_statistics_link_learn_more}')">$i18nRaw{privacy_statistics_description_link}</a>.</p>
                     </details>
                 </section>
                 <section>
@@ -97,20 +89,18 @@
                             <div id="tabpanel-1" role="tabpanel" aria-labelledby="tab-1">
                                 <div class="table websites">
                                     <div class="th"> <button title="Sort by Address">$i18nRaw{website_details_sites_address}</button> </div>
-                                    <div class="th"> <button title="Sort by Ads">$i18nRaw{website_details_sites_ads}</button> </div>
-                                    <div class="th"> <button title="Sort by Trackers">$i18nRaw{website_details_sites_trackers}</button> </div>
+                                    <div class="th"> <button title="Sort by Total">$i18nRaw{website_details_sites_total}</button> </div>
                                 </div>
                             </div>
                             <div id="tabpanel-2" role="tabpanel" aria-labelledby="tab-2" class="is-hidden">
                                 <div class="table trackers">
                                     <div class="th"> <button title="Sort by Address">$i18nRaw{website_details_trackers_address}</button> </div>
-                                    <div class="th"> <button title="Sort by Ads">$i18nRaw{website_details_trackers_ads}</button> </div>
-                                    <div class="th"> <button title="Sort by Trackers">$i18nRaw{website_details_trackers_trackers}</button> </div>
-                                </div>
+                                    <div class="th"> <button title="Sort by Total">$i18nRaw{website_details_sites_total}</button> </div>
                             </div>
                         </div>
                     </details>
                 </section>
+                <p class="pad">$i18nRaw{privacy_statistics_description} <a href="#" onClick="openLinkInNewTab('$i18nRaw{privacy_statistics_link_learn_more}')">$i18nRaw{privacy_statistics_description_link}</a>.</p>
                 <section>
                     <details>
                         <summary>$i18nRaw{article_commitment_title}</summary>

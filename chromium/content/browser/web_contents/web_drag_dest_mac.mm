@@ -339,11 +339,14 @@ void OnWebContentsViewDelegatePerformingDropComplete(
   }
 
   // Filter |dropDataUnfiltered_| by targetRWH to populate |dropDataFiltered_|.
-  DCHECK(_dropDataUnfiltered);
+  CHECK(_dropDataUnfiltered, base::NotFatalUntil::M158);
   std::unique_ptr<DropData> dropData =
       std::make_unique<DropData>(*_dropDataUnfiltered);
   _currentRWHForDrag = targetRWH->GetWeakPtr();
   _currentRWHForDrag->FilterDropData(dropData.get());
+  if (!_dragSecurityInfo.IsImageAccessibleFromFrame()) {
+    dropData->file_contents.resize(0);
+  }
 
   NSDragOperation mask = info->operation_mask;
 
@@ -394,7 +397,7 @@ void OnWebContentsViewDelegatePerformingDropComplete(
     return;
   }
 
-  DCHECK(_currentRVH);
+  CHECK(_currentRVH, base::NotFatalUntil::M158);
   if (_currentRVH != _webContents->GetRenderViewHost()) {
     return;
   }
@@ -522,10 +525,12 @@ void OnWebContentsViewDelegatePerformingDropComplete(
       content::RenderWidgetHostViewBase* currentDragView =
           static_cast<content::RenderWidgetHostViewBase*>(
               _currentRWHForDrag->GetView());
-      rootView->TransformPointToCoordSpaceForView(
-          transformedLeavePoint, currentDragView, &transformedLeavePoint);
-      rootView->TransformPointToCoordSpaceForView(
-          transformedScreenPoint, currentDragView, &transformedScreenPoint);
+      if (rootView && currentDragView) {
+        rootView->TransformPointToCoordSpaceForView(
+            transformedLeavePoint, currentDragView, &transformedLeavePoint);
+        rootView->TransformPointToCoordSpaceForView(
+            transformedScreenPoint, currentDragView, &transformedScreenPoint);
+      }
       _currentRWHForDrag->DragTargetDragLeave(transformedLeavePoint,
                                               transformedScreenPoint);
     }
@@ -692,6 +697,9 @@ void OnWebContentsViewDelegatePerformingDropComplete(
     std::unique_ptr<DropData> dropData =
         std::make_unique<DropData>(*_dropDataUnfiltered);
     targetRWH->FilterDropData(dropData.get());
+    if (!_dragSecurityInfo.IsImageAccessibleFromFrame()) {
+      dropData->file_contents.resize(0);
+    }
     _dropDataFiltered.swap(dropData);
   }
 
@@ -759,6 +767,10 @@ void OnWebContentsViewDelegatePerformingDropComplete(
   _dragSecurityInfo.OnDragInitiated(rwhi, dropData);
 }
 
+- (bool)didInitiateDrag {
+  return _dragSecurityInfo.did_initiate();
+}
+
 - (void)endDrag:(base::OnceClosure)closure {
   _dragSecurityInfo.OnDragEnded();
 
@@ -802,7 +814,7 @@ void OnWebContentsViewDelegatePerformingDropComplete(
 namespace content {
 
 DropData PopulateDropDataFromPasteboard(NSPasteboard* pboard) {
-  DCHECK(pboard);
+  CHECK(pboard, base::NotFatalUntil::M158);
   DropData drop_data;
 
   // https://crbug.com/40050499#comment22
@@ -812,6 +824,13 @@ DropData PopulateDropDataFromPasteboard(NSPasteboard* pboard) {
       [types containsObject:ui::kUTTypeChromiumRendererInitiatedDrag];
   drop_data.is_from_privileged =
       [types containsObject:ui::kUTTypeChromiumPrivilegedInitiatedDrag];
+  if ([types containsObject:ui::kUTTypeChromiumDragId]) {
+    NSString* drag_id_str = [pboard stringForType:ui::kUTTypeChromiumDragId];
+    if (drag_id_str) {
+      drop_data.drag_id = base::UnguessableToken::DeserializeFromString(
+          base::SysNSStringToUTF8(drag_id_str));
+    }
+  }
 
   // Get URL if possible. To avoid exposing file system paths to web content,
   // filenames in the drag are not converted to file URLs.
@@ -881,7 +900,7 @@ DropData PopulateDropDataFromPasteboard(NSPasteboard* pboard) {
       }
     }
   }
-  constexpr base::ByteSize kMaxDragBinarySize = base::MiBU(256);
+  constexpr base::ByteSize kMaxDragBinarySize = base::MiB(256);
   if (file_data.length > 0 &&
       file_data.length <= kMaxDragBinarySize.InBytes()) {
     drop_data.file_contents =
@@ -906,7 +925,7 @@ DropData PopulateDropDataFromPasteboard(NSPasteboard* pboard) {
       disposition =
           [pboard stringForType:ui::kUTTypeChromiumContentDisposition];
     }
-    constexpr base::ByteSize kMaxContentDispositionLength = base::KiBU(4);
+    constexpr base::ByteSize kMaxContentDispositionLength = base::KiB(4);
     if (disposition.length > 0 &&
         disposition.length <= kMaxContentDispositionLength.InBytes()) {
       drop_data.file_contents_content_disposition =

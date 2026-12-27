@@ -40,12 +40,24 @@ suite('CrComponentsSearchboxIconTest', () => {
 
   setup(() => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    loadTimeData.overrideValues({
+      isLensSearchbox: false,
+      isTopChromeSearchbox: false,
+      searchboxDefaultIcon: '',
+    });
     testProxy = new TestSearchboxBrowserProxy();
     SearchboxBrowserProxy.setInstance(testProxy);
 
     icon = document.createElement('cr-searchbox-icon');
     icon.match = createAutocompleteMatch();
     document.body.appendChild(icon);
+  });
+
+  test('container has aria-hidden and empty alt on images', () => {
+    assertEquals('true', icon.$.container.getAttribute('aria-hidden'));
+    assertEquals('', icon.$.image.getAttribute('alt'));
+    assertEquals('', icon.$.faviconImage.getAttribute('alt'));
+    assertEquals('', icon.$.iconImg.getAttribute('alt'));
   });
 
   test('entity image shown on load', async () => {
@@ -56,7 +68,6 @@ suite('CrComponentsSearchboxIconTest', () => {
     await microtasksFinished();
 
     const image = icon.$.image;
-    assertTrue(!!image);
     const loadPromise = eventToPromise('load', image);
     image.dispatchEvent(new Event('load'));
 
@@ -76,13 +87,11 @@ suite('CrComponentsSearchboxIconTest', () => {
     await microtasksFinished();
 
     const image = icon.$.image;
-    assertTrue(!!image);
     assertEquals(
         image.getAttribute('src'),
         '//image?staticEncode=true&encodeType=webp&url=https%3A%2F%2Fexample.com%2Fimage.png%3Fa%3Db%26c%3Dd');
 
     const iconImg = icon.$.iconImg;
-    assertTrue(!!iconImg);
     assertEquals(
         iconImg.getAttribute('src'),
         '//image?staticEncode=true&encodeType=webp&url=https%3A%2F%2Fexample.com%2Fimage.png%3Fa%3Db%26c%3Dd');
@@ -96,7 +105,6 @@ suite('CrComponentsSearchboxIconTest', () => {
     await microtasksFinished();
 
     const image = icon.$.image;
-    assertTrue(!!image);
     const errorPromise = eventToPromise('error', image);
     image.dispatchEvent(new Event('error'));
 
@@ -128,7 +136,6 @@ suite('CrComponentsSearchboxIconTest', () => {
           // No favicon image should be rendered when the favicon service
           // doesn't find one for the given destination URL.
           assertFalse(isVisible(faviconImage));
-          assertTrue(!!faviconImage);
           assertTrue(!!faviconImage.getAttribute('src'));
 
           const faviconImageUrl = new URL(faviconImage.getAttribute('src')!);
@@ -138,7 +145,6 @@ suite('CrComponentsSearchboxIconTest', () => {
 
           const srcset = faviconImage.getAttribute('srcset');
           assertTrue(!!srcset);
-
           const faviconImageSrcSet = srcset.split(', ');
           assertEquals(faviconImageSrcSet.length, 2);
           for (let i = 0; i < faviconImageSrcSet.length; i++) {
@@ -164,13 +170,11 @@ suite('CrComponentsSearchboxIconTest', () => {
     await microtasksFinished();
 
     const vectorIcon = icon.$.icon;
-    assertTrue(!!vectorIcon);
     assertEquals(
         window.getComputedStyle(vectorIcon).webkitMaskImage,
         `url("chrome://new-tab-page/${match.iconPath}")`);
 
     const faviconImage = icon.$.faviconImage;
-    assertTrue(!!faviconImage);
     const src = faviconImage.getAttribute('src');
     assertTrue(!!src);
     assertFaviconUrl(
@@ -199,13 +203,11 @@ suite('CrComponentsSearchboxIconTest', () => {
     await microtasksFinished();
 
     const vectorIcon = icon.$.icon;
-    assertTrue(!!vectorIcon);
     assertEquals(
         window.getComputedStyle(vectorIcon).webkitMaskImage,
         `url("chrome://new-tab-page/${match.iconPath}")`);
 
     const faviconImage = icon.$.faviconImage;
-    assertTrue(!!faviconImage);
     const src = faviconImage.getAttribute('src');
     assertTrue(!!src);
     assertFaviconUrl(
@@ -221,5 +223,408 @@ suite('CrComponentsSearchboxIconTest', () => {
 
     assertTrue(isVisible(vectorIcon));
     assertFalse(isVisible(faviconImage));
+  });
+
+  test('suppresses favicon image for starter pack match', async () => {
+    const match = createAutocompleteMatch();
+    match.isSearchType = false;
+    match.type = 'starter-pack';
+    match.destinationUrl = 'https://example.com/';
+    match.iconPath = 'starter_pack.svg';
+    icon.match = match;
+
+    await microtasksFinished();
+    assertTrue(isVisible(icon.$.icon));
+    assertFalse(isVisible(icon.$.faviconImage));
+  });
+
+  test('suppresses favicon image for pedal match', async () => {
+    const match = createAutocompleteMatch();
+    match.isSearchType = false;
+    match.type = 'pedal';
+    match.iconPath = 'pedal.svg';
+    icon.match = match;
+
+    await microtasksFinished();
+    assertTrue(isVisible(icon.$.icon));
+    assertFalse(isVisible(icon.$.faviconImage));
+  });
+
+  test(
+      'suppresses favicon image for navigation match in Lens searchbox',
+      async () => {
+        loadTimeData.overrideValues({isLensSearchbox: true});
+        document.body.innerHTML = window.trustedTypes!.emptyHTML;
+        icon = document.createElement('cr-searchbox-icon');
+        document.body.appendChild(icon);
+
+        const match = createAutocompleteMatch();
+        match.isSearchType = false;
+        match.type = HISTORY_URL;
+        match.destinationUrl = 'https://example.com/';
+        match.iconPath = 'globe.svg';
+        icon.match = match;
+
+        await microtasksFinished();
+        assertTrue(isVisible(icon.$.icon));
+        assertFalse(isVisible(icon.$.faviconImage));
+      });
+
+  suite('inSearchbox', () => {
+    setup(() => {
+      loadTimeData.overrideValues({
+        isLensSearchbox: false,
+        searchboxDefaultIcon: 'search_loupe.svg',
+        isTopChromeSearchbox: true,
+      });
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      icon = document.createElement('cr-searchbox-icon');
+      icon.style.setProperty('--cr-searchbox-icon-size-in-searchbox', '16px');
+      icon.defaultIcon = 'search_loupe.svg';
+      icon.inSearchbox = true;
+      document.body.appendChild(icon);
+    });
+
+    test('renders favicon for navigation match', async () => {
+      const match = createAutocompleteMatch();
+      match.isSearchType = false;
+      match.type = HISTORY_URL;
+      match.destinationUrl = 'http://www.example.com/';
+      match.iconPath = 'globe.svg';
+      icon.match = match;
+
+      await microtasksFinished();
+
+      const vectorIcon = icon.$.icon;
+      const faviconImage = icon.$.faviconImage;
+      // Before favicon loads, vector icon is displayed as fallback.
+      assertTrue(isVisible(vectorIcon));
+      assertFalse(isVisible(faviconImage));
+
+      // After favicon loads, favicon is displayed.
+      const loadPromise = eventToPromise('load', faviconImage);
+      faviconImage.dispatchEvent(new Event('load'));
+      await loadPromise;
+      await icon.updateComplete;
+
+      assertFalse(isVisible(vectorIcon));
+      assertTrue(isVisible(faviconImage));
+
+      // If favicon fails to load, falls back to vector mask icon.
+      const errorPromise = eventToPromise('error', faviconImage);
+      faviconImage.dispatchEvent(new Event('error'));
+      await errorPromise;
+      await icon.updateComplete;
+
+      assertTrue(isVisible(vectorIcon));
+      assertFalse(isVisible(faviconImage));
+      assertEquals(
+          window.getComputedStyle(vectorIcon).webkitMaskImage,
+          `url("chrome://new-tab-page/${match.iconPath}")`);
+    });
+
+    test('renders mask icon for search match', async () => {
+      const match = createAutocompleteMatch();
+      match.isSearchType = true;
+      match.type = 'search-what-you-typed';
+      match.iconPath = 'search_cr23.svg';
+      icon.match = match;
+
+      await microtasksFinished();
+
+      const vectorIcon = icon.$.icon;
+      const faviconImage = icon.$.faviconImage;
+      assertTrue(isVisible(vectorIcon));
+      assertFalse(isVisible(faviconImage));
+      assertEquals(
+          window.getComputedStyle(vectorIcon).webkitMaskImage,
+          `url("chrome://new-tab-page/${match.iconPath}")`);
+    });
+
+    test('renders themed icon for document match', async () => {
+      const match = createAutocompleteMatch();
+      match.isSearchType = false;
+      match.type = 'document';
+      match.iconPath =
+          '//resources/cr_components/searchbox/icons/drive_docs.svg';
+      icon.match = match;
+
+      await microtasksFinished();
+
+      const faviconImage = icon.$.faviconImage;
+      assertEquals(faviconImage.getAttribute('src'), match.iconPath);
+
+      const loadPromise = eventToPromise('load', faviconImage);
+      faviconImage.dispatchEvent(new Event('load'));
+      await loadPromise;
+      await icon.updateComplete;
+
+      assertTrue(isVisible(faviconImage));
+    });
+
+    test(
+        'renders Google G when `defaultIcon` is `google_g_gradient`',
+        async () => {
+          icon.defaultIcon =
+              '//resources/cr_components/searchbox/icons/google_g_gradient.svg';
+          await microtasksFinished();
+
+          const faviconImage = icon.$.faviconImage;
+          assertEquals(
+              faviconImage.getAttribute('src'),
+              '//resources/cr_components/searchbox/icons/' +
+                  'google_g_gradient.svg');
+
+          const loadPromise = eventToPromise('load', faviconImage);
+          faviconImage.dispatchEvent(new Event('load'));
+          await loadPromise;
+          await icon.updateComplete;
+
+          assertTrue(isVisible(faviconImage));
+        });
+
+    test(
+        'renders Google G for search match when `defaultIcon` is ' +
+            '`google_g_gradient`',
+        async () => {
+          icon.defaultIcon =
+              '//resources/cr_components/searchbox/icons/google_g_gradient.svg';
+          const match = createAutocompleteMatch();
+          match.isSearchType = true;
+          match.type = 'search-what-you-typed';
+          match.iconPath = 'search_cr23.svg';
+          icon.match = match;
+
+          await microtasksFinished();
+
+          const faviconImage = icon.$.faviconImage;
+          assertEquals(
+              faviconImage.getAttribute('src'),
+              '//resources/cr_components/searchbox/icons/' +
+                  'google_g_gradient.svg');
+
+          const loadPromise = eventToPromise('load', faviconImage);
+          faviconImage.dispatchEvent(new Event('load'));
+          await loadPromise;
+          await icon.updateComplete;
+
+          assertTrue(isVisible(faviconImage));
+        });
+
+    test(
+        'renders non-Google DSE favicon when `defaultIcon` is a favicon URL',
+        async () => {
+          loadTimeData.overrideValues({
+            isTopChromeSearchbox: true,
+          });
+          document.body.innerHTML = window.trustedTypes!.emptyHTML;
+          icon = document.createElement('cr-searchbox-icon');
+          icon.defaultIcon = 'chrome://favicon2/?iconUrl=' +
+              'https%3A%2F%2Fduckduckgo.com%2Ffavicon.ico&size=16&' +
+              'scaleFactor=1x&forceEmptyDefaultFavicon=1';
+          icon.inSearchbox = true;
+          document.body.appendChild(icon);
+
+          await microtasksFinished();
+
+          const faviconImage = icon.$.faviconImage;
+          assertTrue(faviconImage.getAttribute('src')!.includes(
+              'iconUrl=https%3A%2F%2Fduckduckgo.com%2Ffavicon.ico'));
+
+          const loadPromise = eventToPromise('load', faviconImage);
+          faviconImage.dispatchEvent(new Event('load'));
+          await loadPromise;
+          await icon.updateComplete;
+
+          assertTrue(isVisible(faviconImage));
+        });
+
+    test(
+        'renders non-Google DSE favicon for search match when ' +
+            '`defaultIcon` is a favicon URL',
+        async () => {
+          loadTimeData.overrideValues({
+            isTopChromeSearchbox: true,
+          });
+          document.body.innerHTML = window.trustedTypes!.emptyHTML;
+          icon = document.createElement('cr-searchbox-icon');
+          icon.defaultIcon = 'chrome://favicon2/?iconUrl=' +
+              'https%3A%2F%2Fduckduckgo.com%2Ffavicon.ico&size=16&' +
+              'scaleFactor=1x&forceEmptyDefaultFavicon=1';
+          icon.inSearchbox = true;
+          document.body.appendChild(icon);
+
+          const match = createAutocompleteMatch();
+          match.isSearchType = true;
+          match.type = 'search-what-you-typed';
+          match.iconPath = 'search_cr23.svg';
+          icon.match = match;
+
+          await microtasksFinished();
+
+          const faviconImage = icon.$.faviconImage;
+          assertTrue(faviconImage.getAttribute('src')!.includes(
+              'iconUrl=https%3A%2F%2Fduckduckgo.com%2Ffavicon.ico'));
+
+          const loadPromise = eventToPromise('load', faviconImage);
+          faviconImage.dispatchEvent(new Event('load'));
+          await loadPromise;
+          await icon.updateComplete;
+
+          assertTrue(isVisible(faviconImage));
+        });
+
+    test('renders page favicon when pageUrl is set without match', async () => {
+      icon.defaultIcon =
+          '//resources/cr_components/searchbox/icons/google_g_gradient.svg';
+      icon.pageUrl = 'https://example.com';
+
+      await microtasksFinished();
+
+      const faviconImage = icon.$.faviconImage;
+      assertTrue(faviconImage.getAttribute('src')!.includes(
+          'pageUrl=https%3A%2F%2Fexample.com'));
+
+      const loadPromise = eventToPromise('load', faviconImage);
+      faviconImage.dispatchEvent(new Event('load'));
+      await loadPromise;
+      await icon.updateComplete;
+
+      assertTrue(isVisible(faviconImage));
+
+      // When favicon fails to load, falls back to generic globe
+      // (page_cr23.svg).
+      const errorPromise = eventToPromise('error', faviconImage);
+      faviconImage.dispatchEvent(new Event('error'));
+      await errorPromise;
+      await icon.updateComplete;
+
+      assertFalse(isVisible(faviconImage));
+      assertTrue(window.getComputedStyle(icon.$.icon)
+                     .webkitMaskImage.includes('page_cr23.svg'));
+    });
+
+    test(
+        'renders keyword search loupe when inKeywordMode is set in searchbox',
+        async () => {
+          icon.defaultIcon =
+              '//resources/cr_components/searchbox/icons/search_cr23.svg';
+          icon.inSearchbox = true;
+          icon.inKeywordMode = true;
+          icon.pageUrl = 'https://example.com';
+          icon.match = createAutocompleteMatch({
+            isSearchType: false,
+            destinationUrl: 'https://example.com',
+          });
+
+          await microtasksFinished();
+          await icon.updateComplete;
+
+          assertFalse(isVisible(icon.$.faviconImage));
+          assertTrue(window.getComputedStyle(icon.$.icon)
+                         .webkitMaskImage.includes('search_cr23.svg'));
+        });
+
+    test(
+        'renders custom keyword vector icon when defaultIcon is set in ' +
+            'keyword mode',
+        async () => {
+          icon.inSearchbox = true;
+          icon.inKeywordMode = true;
+          icon.defaultIcon =
+              '//resources/cr_components/searchbox/icons/spark.svg';
+
+          await microtasksFinished();
+          await icon.updateComplete;
+
+          assertFalse(isVisible(icon.$.faviconImage));
+          assertFalse(isVisible(icon.$.iconImg));
+          assertTrue(isVisible(icon.$.icon));
+          assertTrue(window.getComputedStyle(icon.$.icon)
+                         .webkitMaskImage.includes('spark.svg'));
+        });
+
+    test(
+        'renders fallback search loupe when defaultIcon is empty in keyword ' +
+            'mode',
+        async () => {
+          icon.inSearchbox = true;
+          icon.inKeywordMode = true;
+          icon.defaultIcon = '';
+
+          await microtasksFinished();
+          await icon.updateComplete;
+
+          assertFalse(isVisible(icon.$.faviconImage));
+          assertTrue(window.getComputedStyle(icon.$.icon)
+                         .webkitMaskImage.includes('search_cr23.svg'));
+        });
+
+    test('reacts to `defaultIcon` property updates dynamically', async () => {
+      loadTimeData.overrideValues({
+        isTopChromeSearchbox: true,
+      });
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      icon = document.createElement('cr-searchbox-icon');
+      icon.defaultIcon =
+          '//resources/cr_components/searchbox/icons/search_cr23.svg';
+      icon.inSearchbox = true;
+      document.body.appendChild(icon);
+
+      await microtasksFinished();
+
+      // Initially SVG mask icon, so mask image is used.
+      assertFalse(isVisible(icon.$.faviconImage));
+      assertTrue(isVisible(icon.$.icon));
+
+      // Dynamically update defaultIcon to DSE favicon URL.
+      icon.defaultIcon =
+          'chrome://favicon2/?iconUrl=https%3A%2F%2Fbing.com%2Ffavicon.ico&' +
+          'size=16&scaleFactor=1x&forceEmptyDefaultFavicon=1';
+      await microtasksFinished();
+
+      const faviconImage = icon.$.faviconImage;
+      assertTrue(faviconImage.getAttribute('src')!.includes(
+          'iconUrl=https%3A%2F%2Fbing.com%2Ffavicon.ico'));
+
+      const loadPromise = eventToPromise('load', faviconImage);
+      faviconImage.dispatchEvent(new Event('load'));
+      await loadPromise;
+      await icon.updateComplete;
+
+      assertTrue(isVisible(faviconImage));
+    });
+
+    test(
+        'falls back to search mask icon when `defaultIcon` favicon fails ' +
+            'to load',
+        async () => {
+          loadTimeData.overrideValues({
+            isTopChromeSearchbox: true,
+          });
+          document.body.innerHTML = window.trustedTypes!.emptyHTML;
+          icon = document.createElement('cr-searchbox-icon');
+          icon.defaultIcon = 'chrome://favicon2/?iconUrl=' +
+              'https%3A%2F%2Fduckduckgo.com%2Ffavicon.ico&size=16&' +
+              'scaleFactor=1x&forceEmptyDefaultFavicon=1';
+          icon.inSearchbox = true;
+          document.body.appendChild(icon);
+
+          await microtasksFinished();
+
+          const faviconImage = icon.$.faviconImage;
+          const vectorIcon = icon.$.icon;
+
+          // Fail to load favicon.
+          const errorPromise = eventToPromise('error', faviconImage);
+          faviconImage.dispatchEvent(new Event('error'));
+          await errorPromise;
+          await icon.updateComplete;
+
+          assertFalse(isVisible(faviconImage));
+          assertTrue(isVisible(vectorIcon));
+          assertTrue(window.getComputedStyle(vectorIcon)
+                         .webkitMaskImage.includes('search_cr23.svg'));
+        });
   });
 });

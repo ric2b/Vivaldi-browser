@@ -20,7 +20,8 @@ struct IOSSyncablePrefMetadata final
       : SyncablePrefMetadata(syncable_pref_id,
                              syncer::PREFERENCES,
                              sync_preferences::PrefSensitivity::kNone,
-                             merge_behavior) {}
+                             merge_behavior,
+                             sync_preferences::WriteBehavior::kWriteToBoth) {}
 };
 
 constexpr IOSSyncablePrefMetadata MakeIOSSyncablePrefMetadata(
@@ -201,13 +202,13 @@ constexpr auto kIOSSyncablePrefsAllowlist = base::MakeFixedFlatMap<
 
 }  // namespace
 
-std::optional<sync_preferences::SyncablePrefMetadata>
-GetIOSSyncablePrefMetadata(std::string_view pref_name) {
+const sync_preferences::SyncablePrefMetadata* GetIOSSyncablePrefMetadata(
+    std::string_view pref_name) {
   const auto it = kIOSSyncablePrefsAllowlist.find(pref_name);
-  if (it != kIOSSyncablePrefsAllowlist.end()) {
-    return it->second;
+  if (it == kIOSSyncablePrefsAllowlist.end()) {
+    return nullptr;
   }
-  return std::nullopt;
+  return &it->second;
 }
 
 }  // namespace vivaldi

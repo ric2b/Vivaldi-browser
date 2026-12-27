@@ -41,11 +41,11 @@ LayoutTable* LayoutTable::CreateAnonymousWithParent(
   // must be generated; otherwise it must be a table box.
   const EDisplay display =
       parent.IsLayoutInline() ? EDisplay::kInlineTable : EDisplay::kTable;
-  const ComputedStyle* new_style =
+  const ComputedStyle& new_style =
       parent.GetDocument().GetStyleResolver().CreateAnonymousStyleWithDisplay(
           parent.StyleRef(), display);
   auto* new_table = MakeGarbageCollected<LayoutTable>(nullptr);
-  new_table->SetDocumentForAnonymous(&parent.GetDocument());
+  new_table->SetDocumentForAnonymous(parent.GetDocument());
   new_table->SetStyle(new_style);
   return new_table;
 }
@@ -158,8 +158,9 @@ void LayoutTable::InvalidateCachedTableBorders() {
 
 const TableTypes::Columns* LayoutTable::GetCachedTableColumnConstraints() {
   NOT_DESTROYED();
-  if (IsTableColumnsConstraintsDirty())
+  if (IsTableColumnConstraintsDirty()) {
     cached_table_columns_.reset();
+  }
   return cached_table_columns_.get();
 }
 
@@ -167,7 +168,7 @@ void LayoutTable::SetCachedTableColumnConstraints(
     scoped_refptr<const TableTypes::Columns> columns) {
   NOT_DESTROYED();
   cached_table_columns_ = std::move(columns);
-  SetTableColumnConstraintDirty(false);
+  SetTableColumnConstraintsDirty(false);
 }
 
 void LayoutTable::GridBordersChanged() {
@@ -274,21 +275,22 @@ void LayoutTable::RemoveChild(LayoutObject* child) {
 void LayoutTable::StyleDidChange(
     StyleDifference diff,
     const ComputedStyle* old_style,
+    const ComputedStyle& new_style,
     const StyleChangeContext& style_change_context) {
   NOT_DESTROYED();
   // StyleDifference handles changes in table-layout, border-spacing.
   if (old_style) {
     bool borders_changed =
-        !old_style->BorderVisuallyEqual(StyleRef()) ||
-        old_style->GetWritingDirection() != StyleRef().GetWritingDirection() ||
-        old_style->IsFixedTableLayout() != StyleRef().IsFixedTableLayout() ||
-        old_style->EmptyCells() != StyleRef().EmptyCells();
+        !old_style->BorderVisuallyEqual(new_style) ||
+        old_style->GetWritingDirection() != new_style.GetWritingDirection() ||
+        old_style->IsFixedTableLayout() != new_style.IsFixedTableLayout() ||
+        old_style->EmptyCells() != new_style.EmptyCells();
     bool collapse_changed =
-        StyleRef().BorderCollapse() != old_style->BorderCollapse();
+        new_style.BorderCollapse() != old_style->BorderCollapse();
     if (borders_changed || collapse_changed)
       GridBordersChanged();
   }
-  LayoutBlock::StyleDidChange(diff, old_style, style_change_context);
+  LayoutBlock::StyleDidChange(diff, old_style, new_style, style_change_context);
 }
 
 LayoutBox* LayoutTable::CreateAnonymousBoxWithSameTypeAs(

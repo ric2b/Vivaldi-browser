@@ -35,7 +35,6 @@
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_hats_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/hats/survey_config.h"
 #include "chrome/browser/ui/singleton_tabs.h"
@@ -74,6 +73,7 @@
 #include "components/signin/public/identity_manager/primary_account_mutator.h"
 #include "components/signin/public/identity_manager/tribool.h"
 #include "content/public/browser/audio_service.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_ui.h"
 #include "media/base/audio_codecs.h"
 #include "net/base/url_util.h"
@@ -124,6 +124,7 @@ bool IsPostIdentityStep(ProfileManagementFlowController::Step step) {
     case ProfileManagementFlowController::Step::kIntro:
     case ProfileManagementFlowController::Step::kReauth:
     case ProfileManagementFlowController::Step::kDeviceSignalsDisclaimer:
+    case ProfileManagementFlowController::Step::kWelcome:
       return false;
     case ProfileManagementFlowController::Step::kDefaultBrowser:
     case ProfileManagementFlowController::Step::kSearchEngineChoice:
@@ -167,11 +168,9 @@ class IntroStepController : public ProfileManagementStepController {
   explicit IntroStepController(
       ProfilePickerWebContentsHost* host,
       base::RepeatingCallback<void(IntroChoice)> choice_callback,
-      bool enable_animations,
       bool effects_button_shown_by_default,
       base::RepeatingCallback<bool()> query_effects_callback)
       : ProfileManagementStepController(host),
-        intro_url_(BuildIntroURL(enable_animations)),
         choice_callback_(std::move(choice_callback)),
         effects_button_shown_by_default_(effects_button_shown_by_default),
         query_effects_callback_(std::move(query_effects_callback)) {}
@@ -180,19 +179,20 @@ class IntroStepController : public ProfileManagementStepController {
 
   void Show(StepSwitchFinishedCallback step_shown_callback,
             bool reset_state) override {
+    const GURL intro_url = GURL(chrome::kChromeUIIntroURL);
     if (reset_state) {
       // Reload the WebUI in the picker contents.
-      host()->ShowScreenInPickerContents(
-          intro_url_, base::BindOnce(&IntroStepController::OnIntroLoaded,
-                                     weak_ptr_factory_.GetWeakPtr(),
-                                     std::move(step_shown_callback)));
+      host().ShowScreenInPickerContents(
+          intro_url, base::BindOnce(&IntroStepController::OnIntroLoaded,
+                                    weak_ptr_factory_.GetWeakPtr(),
+                                    std::move(step_shown_callback)));
     } else {
       // Just switch to the picker contents, which should be showing this step.
-      DCHECK_EQ(intro_url_, host()->GetPickerContents()->GetURL());
-      host()->ShowScreenInPickerContents(
+      CHECK_EQ(host().GetPickerContents()->GetURL(), intro_url);
+      host().ShowScreenInPickerContents(
           GURL(), base::BindOnce(std::move(step_shown_callback.value()), true));
       if (!effects_button_shown_by_default_) {
-        host()->SetNativeToolbarEffectsControlButtonVisible(true);
+        host().SetNativeToolbarEffectsControlButtonVisible(true);
       }
       ExpectSigninChoiceOnce();
       UpdateAnimationsState();
@@ -201,7 +201,7 @@ class IntroStepController : public ProfileManagementStepController {
 
   void OnHidden() override {
     if (!effects_button_shown_by_default_) {
-      host()->SetNativeToolbarEffectsControlButtonVisible(false);
+      host().SetNativeToolbarEffectsControlButtonVisible(false);
     }
   }
 
@@ -209,7 +209,7 @@ class IntroStepController : public ProfileManagementStepController {
     std::move(step_shown_callback.value()).Run(/*success=*/true);
 
     if (!effects_button_shown_by_default_) {
-      host()->SetNativeToolbarEffectsControlButtonVisible(true);
+      host().SetNativeToolbarEffectsControlButtonVisible(true);
     }
     ExpectSigninChoiceOnce();
     UpdateAnimationsState();
@@ -220,17 +220,9 @@ class IntroStepController : public ProfileManagementStepController {
   }
 
  private:
-  GURL BuildIntroURL(bool enable_animations) {
-    std::string url_string = chrome::kChromeUIIntroURL;
-    if (!enable_animations) {
-      url_string += "?noAnimations";
-    }
-    return GURL(url_string);
-  }
-
   void ExpectSigninChoiceOnce() {
     auto* intro_ui = host()
-                         ->GetPickerContents()
+                         .GetPickerContents()
                          ->GetWebUI()
                          ->GetController()
                          ->GetAs<IntroUI>();
@@ -245,7 +237,7 @@ class IntroStepController : public ProfileManagementStepController {
 
   void UpdateAnimationsState(bool active) {
     auto* intro_ui = host()
-                         ->GetPickerContents()
+                         .GetPickerContents()
                          ->GetWebUI()
                          ->GetController()
                          ->GetAs<IntroUI>();
@@ -253,8 +245,6 @@ class IntroStepController : public ProfileManagementStepController {
       intro_ui->ToggleAnimations(active);
     }
   }
-
-  const GURL intro_url_;
 
   // `choice_callback_` is a `Repeating` one to be able to advance the flow more
   // than once in case we navigate back to this step.
@@ -358,7 +348,7 @@ class DefaultBrowserStepController : public ProfileManagementStepController {
 
   void OnLoadFinished(bool can_pin) {
     auto* intro_ui = host()
-                         ->GetPickerContents()
+                         .GetPickerContents()
                          ->GetWebUI()
                          ->GetController()
                          ->GetAs<IntroUI>();
@@ -413,7 +403,7 @@ class DefaultBrowserStepController : public ProfileManagementStepController {
               .Then(std::move(navigation_finished_closure));
     }
 
-    host()->ShowScreenInPickerContents(
+    host().ShowScreenInPickerContents(
         GURL(chrome::kChromeUIIntroDefaultBrowserURL),
         std::move(navigation_finished_closure));
   }
@@ -460,14 +450,14 @@ class FinishOrContinueStepController : public ProfileManagementStepController {
             .Resolve(chrome::kChromeUIIntroFinishOrContinueSubPage),
         "showcase", std::move(eligibility_callback_).Run() ? "true" : "false");
 
-    host()->ShowScreenInPickerContents(
+    host().ShowScreenInPickerContents(
         url, base::BindOnce(&FinishOrContinueStepController::OnLoadFinished,
                             weak_ptr_factory_.GetWeakPtr()));
   }
 
   void OnHidden() override {
     if (!effects_button_shown_by_default_) {
-      host()->SetNativeToolbarEffectsControlButtonVisible(false);
+      host().SetNativeToolbarEffectsControlButtonVisible(false);
     }
   }
 
@@ -480,12 +470,12 @@ class FinishOrContinueStepController : public ProfileManagementStepController {
     CHECK(!step_shown_callback_->is_null());
     std::move(step_shown_callback_.value()).Run(/*success=*/true);
     if (!effects_button_shown_by_default_) {
-      host()->SetNativeToolbarEffectsControlButtonVisible(true);
+      host().SetNativeToolbarEffectsControlButtonVisible(true);
     }
     UpdateAnimationsState();
 
     IntroUI* intro_ui = host()
-                            ->GetPickerContents()
+                            .GetPickerContents()
                             ->GetWebUI()
                             ->GetController()
                             ->GetAs<IntroUI>();
@@ -510,7 +500,7 @@ class FinishOrContinueStepController : public ProfileManagementStepController {
 
   void UpdateAnimationsState(bool active) {
     auto* intro_ui = host()
-                         ->GetPickerContents()
+                         .GetPickerContents()
                          ->GetWebUI()
                          ->GetController()
                          ->GetAs<IntroUI>();
@@ -643,16 +633,17 @@ class FeatureShowcaseStepController : public ProfileManagementStepController {
             std::move(toggle_ambient_sound_callback)) {
     CHECK(step_completed_callback_);
 
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     std::vector<std::unique_ptr<FeatureShowcaseStepEligibilityChecker>>
         checkers;
     // Register checkers in order of priority (highest first).
     checkers.push_back(
         std::make_unique<DefaultBrowserStepEligibilityChecker>());
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     if (base::FeatureList::IsEnabled(
             switches::kFirstRunFeatureShowcaseGeminiStep)) {
       checkers.push_back(std::make_unique<GeminiStepEligibilityChecker>());
     }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     checkers.push_back(std::make_unique<GoogleLensStepEligibilityChecker>());
     checkers.push_back(
         std::make_unique<PasswordManagerFeatureShowcaseEligibilityChecker>());
@@ -660,6 +651,7 @@ class FeatureShowcaseStepController : public ProfileManagementStepController {
         std::make_unique<ThemesAndCustomizationStepEligibilityChecker>());
 
     base::flat_map<std::string, std::string> conflicting_steps;
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     if (base::FeatureList::IsEnabled(
             switches::kFirstRunFeatureShowcaseGeminiStep)) {
       conflicting_steps = {
@@ -667,9 +659,9 @@ class FeatureShowcaseStepController : public ProfileManagementStepController {
            kFeatureShowcaseGoogleLensStepIdentifier},
       };
     }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     tracker_ = std::make_unique<FeatureShowcaseEligibilityTracker>(
         std::move(checkers), std::move(conflicting_steps));
-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   }
 
   bool is_eligible() const { return !eligible_steps_.empty(); }
@@ -753,7 +745,7 @@ class FeatureShowcaseStepController : public ProfileManagementStepController {
 
   void ShowScreen(const std::vector<std::string>& eligible_steps,
                   bool can_pin) {
-    host()->ShowScreenInPickerContents(
+    host().ShowScreenInPickerContents(
         BuildFeatureShowcaseURL(eligible_steps),
         base::BindOnce(&FeatureShowcaseStepController::OnLoadFinished,
                        weak_ptr_factory_.GetWeakPtr(), can_pin));
@@ -769,10 +761,10 @@ class FeatureShowcaseStepController : public ProfileManagementStepController {
     if (!step_shown_callback_->is_null()) {
       std::move(step_shown_callback_.value()).Run(/*success=*/true);
     }
-    host()->SetNativeToolbarStartBrowsingButtonVisible(true);
+    host().SetNativeToolbarStartBrowsingButtonVisible(true);
 
     auto* showcase_ui = host()
-                            ->GetPickerContents()
+                            .GetPickerContents()
                             ->GetWebUI()
                             ->GetController()
                             ->GetAs<FeatureShowcaseUI>();
@@ -792,7 +784,7 @@ class FeatureShowcaseStepController : public ProfileManagementStepController {
   }
 
   void OnHidden() override {
-    host()->SetNativeToolbarStartBrowsingButtonVisible(false);
+    host().SetNativeToolbarStartBrowsingButtonVisible(false);
     toggle_ambient_sound_callback_.Run(false);
   }
 
@@ -832,15 +824,53 @@ class FeatureShowcaseStepController : public ProfileManagementStepController {
   base::WeakPtrFactory<FeatureShowcaseStepController> weak_ptr_factory_{this};
 };
 
+class WelcomeStepController : public ProfileManagementStepController {
+ public:
+  WelcomeStepController(ProfilePickerWebContentsHost* host,
+                        base::OnceClosure step_completed_callback)
+      : ProfileManagementStepController(host),
+        step_completed_callback_(std::move(step_completed_callback)) {}
+
+  ~WelcomeStepController() override = default;
+
+  void Show(StepSwitchFinishedCallback step_shown_callback,
+            bool reset_state) override {
+    CHECK(reset_state);
+    host().ShowScreenInPickerContents(
+        GURL(chrome::kChromeUIIntroURL)
+            .Resolve(chrome::kChromeUIIntroWelcomeSubPage),
+        base::BindOnce(&WelcomeStepController::OnLoadFinished,
+                       weak_ptr_factory_.GetWeakPtr(),
+                       std::move(step_shown_callback)));
+  }
+
+ private:
+  void OnLoadFinished(StepSwitchFinishedCallback step_shown_callback) {
+    CHECK(!step_shown_callback->is_null());
+    std::move(step_shown_callback.value()).Run(/*success=*/true);
+
+    auto* intro_ui = host()
+                         .GetPickerContents()
+                         ->GetWebUI()
+                         ->GetController()
+                         ->GetAs<IntroUI>();
+    CHECK(intro_ui);
+    intro_ui->SetWelcomeCallback(std::move(step_completed_callback_));
+  }
+
+  base::OnceClosure step_completed_callback_;
+
+  base::WeakPtrFactory<WelcomeStepController> weak_ptr_factory_{this};
+};
+
 std::unique_ptr<ProfileManagementStepController> CreateIntroStep(
     ProfilePickerWebContentsHost* host,
     base::RepeatingCallback<void(IntroChoice)> choice_callback,
-    bool enable_animations,
     base::RepeatingCallback<bool()> query_effects_callback,
     bool effects_button_shown_by_default) {
   return std::make_unique<IntroStepController>(
-      host, std::move(choice_callback), enable_animations,
-      effects_button_shown_by_default, std::move(query_effects_callback));
+      host, std::move(choice_callback), effects_button_shown_by_default,
+      std::move(query_effects_callback));
 }
 
 std::unique_ptr<ProfileManagementStepController> CreateDefaultBrowserStep(
@@ -907,7 +937,7 @@ FirstRunFlowController::~FirstRunFlowController() {
   } else {
     // TODO(crbug.com/40276516): Revisit the enum value name for kQuitAtEnd.
     std::move(first_run_exited_callback_)
-        .Run(ProfilePicker::FirstRunExitStatus::kQuitAtEnd);
+        .Run(ProfilePicker::FirstRunExitStatus::kQuitAtEnd, finish_reason_);
   }
 }
 
@@ -953,16 +983,6 @@ ProfilePickerToolbar::Builder FirstRunFlowController::CreateToolbarBuilder() {
       ProfileManagementFlowController::CreateToolbarBuilder();
   const bool is_in_search_engine_choice_region =
       IsProfileInSearchEngineChoiceRegion(profile_);
-  if (switches::IsFirstRunDesktopRefreshEnabled(
-          is_in_search_engine_choice_region) &&
-      switches::kFirstRunDesktopSignInPromoVariation.Get() ==
-          switches::FirstRunDesktopSignInPromoVariation::
-              kDontSignInOnGaiaPage) {
-    builder.WithDontSignInButton(
-        base::BindRepeating(&FirstRunFlowController::CancelSigninFlow,
-                            weak_ptr_factory_.GetWeakPtr()));
-  }
-
   if (switches::IsFirstRunDesktopRevampEnabled(
           is_in_search_engine_choice_region)) {
     builder.WithEffectsControlButton(
@@ -977,12 +997,6 @@ ProfilePickerToolbar::Builder FirstRunFlowController::CreateToolbarBuilder() {
   return builder;
 }
 
-void FirstRunFlowController::PlaySignInCelebrationSound() {
-  if (sounds_manager_ && AreEffectsEnabled()) {
-    sounds_manager_->Play(kWelcomeBackSoundKey);
-  }
-}
-
 void FirstRunFlowController::StartBrowsing() {
   CHECK_EQ(current_step(), Step::kFeatureShowcase);
   base::UmaHistogramEnumeration(
@@ -992,25 +1006,9 @@ void FirstRunFlowController::StartBrowsing() {
 }
 
 void FirstRunFlowController::Init() {
-  const bool is_revamp_enabled = switches::IsFirstRunDesktopRevampEnabled(
-      IsProfileInSearchEngineChoiceRegion(profile_));
-  const bool is_sound_enabled =
-      base::FeatureList::IsEnabled(switches::kFirstRunDesktopRevampSound);
-  RegisterStep(
-      Step::kIntro,
-      CreateIntroStep(
-          host(),
-          base::BindRepeating(&FirstRunFlowController::HandleIntroSigninChoice,
-                              weak_ptr_factory_.GetWeakPtr()),
-          /*enable_animations=*/true,
-          base::BindRepeating(&FirstRunFlowController::AreEffectsEnabled,
-                              base::Unretained(this)),
-          /*effects_button_shown_by_default=*/is_revamp_enabled &&
-              is_sound_enabled));
-  SwitchToStep(Step::kIntro, /*reset_state=*/true);
-
-  if (is_revamp_enabled) {
-    if (is_sound_enabled) {
+  if (switches::IsFirstRunDesktopRevampEnabled(
+          IsProfileInSearchEngineChoiceRegion(profile_))) {
+    if (base::FeatureList::IsEnabled(switches::kFirstRunDesktopRevampSound)) {
       sounds_manager_ = GetSoundsManagerFactory().Run(
           content::GetAudioServiceStreamFactoryBinder());
     }
@@ -1032,16 +1030,22 @@ void FirstRunFlowController::Init() {
           media::AudioCodec::kFLAC, /*loop=*/false);
       sounds_manager_->Initialize(kAllSetSoundKey, IDR_INTRO_SOUND_ALL_SET_FLAC,
                                   media::AudioCodec::kFLAC, /*loop=*/false);
-      if (AreEffectsEnabled()) {
-        sounds_manager_->Play(kLogoSoundKey);
-        sounds_manager_->Play(kAmbientSoundKey);
-      }
     }
   }
 
-  signin_metrics::LogSignInOffered(
-      kAccessPoint, signin_metrics::PromoAction::
-                        PROMO_ACTION_NEW_ACCOUNT_NO_EXISTING_ACCOUNT);
+  if (switches::IsPreFirstRunDesktopRefreshEnabled()) {
+    RegisterStep(
+        Step::kWelcome,
+        std::make_unique<WelcomeStepController>(
+            host(), base::BindOnce(&FirstRunFlowController::OnWelcomeCompleted,
+                                   weak_ptr_factory_.GetWeakPtr())));
+    SwitchToStep(Step::kWelcome, /*reset_state=*/true);
+  } else {
+    RegisterAndSwitchToIntroStep(
+        /*effects_button_shown_by_default=*/sounds_manager_ != nullptr);
+  }
+
+  PlaySound(kAmbientSoundKey);
 }
 
 void FirstRunFlowController::CancelSigninFlow() {
@@ -1067,7 +1071,7 @@ void FirstRunFlowController::PickProfile(
 bool FirstRunFlowController::PreFinishWithBrowser() {
   DCHECK(first_run_exited_callback_);
   std::move(first_run_exited_callback_)
-      .Run(ProfilePicker::FirstRunExitStatus::kCompleted);
+      .Run(ProfilePicker::FirstRunExitStatus::kCompleted, finish_reason_);
 
   MaybeTriggerHatsSurvey();
 
@@ -1077,6 +1081,18 @@ bool FirstRunFlowController::PreFinishWithBrowser() {
 bool FirstRunFlowController::is_feature_showcase_eligible() const {
   return feature_showcase_step_controller_ &&
          feature_showcase_step_controller_->is_eligible();
+}
+
+void FirstRunFlowController::OnWelcomeCompleted() {
+  if (const std::optional<ProfilePicker::FirstRunFinishReason> skip_reason =
+          ProfilePicker::ComputeFirstRunSkipReason(*profile_);
+      skip_reason.has_value()) {
+    finish_reason_ = *skip_reason;
+    FinishFlowAndRunInBrowser(profile_, PostHostClearedCallback());
+    return;
+  }
+  RegisterAndSwitchToIntroStep(
+      /*effects_button_shown_by_default=*/sounds_manager_ != nullptr);
 }
 
 void FirstRunFlowController::HandleIntroSigninChoice(IntroChoice choice) {
@@ -1108,10 +1124,10 @@ FirstRunFlowController::CreatePostSignInAdapter(
                      // Unretained ok: the callback is passed to a step that
                      // the `this` will own and outlive.
                      base::Unretained(this), base::Unretained(profile_)),
-      base::BindOnce(&FirstRunFlowController::PlaySignInCelebrationSound,
+      base::BindOnce(&FirstRunFlowController::PlaySound,
                      // Unretained ok: the callback is passed to a step
                      // that the `this` will own and outlive.
-                     base::Unretained(this)));
+                     base::Unretained(this), kWelcomeBackSoundKey));
 }
 
 void FirstRunFlowController::RunFinishFlowCallback() {
@@ -1121,6 +1137,12 @@ void FirstRunFlowController::RunFinishFlowCallback() {
 }
 
 std::string FirstRunFlowController::GetHatsSurveyTrigger() const {
+  if (switches::IsPreFirstRunDesktopRefreshEnabled()) {
+    return is_feature_showcase_eligible()
+               ? kHatsSurveyTriggerPreFirstRunDesktopRefreshCompleted
+               : kHatsSurveyTriggerPreFirstRunDesktopRefreshNoFeatureShowcaseCompleted;
+  }
+
   const bool is_in_search_engine_choice_region =
       IsProfileInSearchEngineChoiceRegion(profile_);
 
@@ -1157,18 +1179,6 @@ void FirstRunFlowController::UpdateAmbientSound(
 void FirstRunFlowController::ToggleFeatureShowcaseAmbientSound(bool active) {
   UpdateAmbientSound(active ? kFeatureShowcaseAmbientSoundKey
                             : kAmbientSoundKey);
-}
-
-void FirstRunFlowController::PlayFeatureShowcaseProgressSound() {
-  if (sounds_manager_ && AreEffectsEnabled()) {
-    sounds_manager_->Play(kFeatureShowcaseProgressSoundKey);
-  }
-}
-
-void FirstRunFlowController::PlayAllSetSound() {
-  if (sounds_manager_ && AreEffectsEnabled()) {
-    sounds_manager_->Play(kAllSetSoundKey);
-  }
 }
 
 void FirstRunFlowController::ToggleMediaEffects(bool active) {
@@ -1284,11 +1294,11 @@ FirstRunFlowController::RegisterPostIdentitySteps(
     auto feature_showcase_step =
         std::make_unique<FeatureShowcaseStepController>(
             host(), profile_, std::move(feature_showcase_step_completed),
-            base::BindRepeating(
-                &FirstRunFlowController::PlayFeatureShowcaseProgressSound,
-                // `Unretained` is ok because `this` owns the step and
-                // will outlive it.
-                base::Unretained(this)),
+            base::BindRepeating(&FirstRunFlowController::PlaySound,
+                                // `Unretained` is ok because `this` owns the
+                                // step and will outlive it.
+                                base::Unretained(this),
+                                kFeatureShowcaseProgressSoundKey),
             base::BindRepeating(
                 &FirstRunFlowController::ToggleFeatureShowcaseAmbientSound,
                 // `Unretained` is ok because `this` owns the step and
@@ -1316,10 +1326,10 @@ FirstRunFlowController::RegisterPostIdentitySteps(
                                 // step that `this` will own and outlive.
                                 base::Unretained(this)),
             std::move(finish_or_continue_step_completed),
-            base::BindOnce(&FirstRunFlowController::PlayAllSetSound,
+            base::BindOnce(&FirstRunFlowController::PlaySound,
                            // Unretained ok: the callback is passed to a
                            // step that `this` will own and outlive.
-                           base::Unretained(this)),
+                           base::Unretained(this), kAllSetSoundKey),
             /*effects_button_shown_by_default=*/
             base::FeatureList::IsEnabled(
                 switches::kFirstRunDesktopRevampSound)));
@@ -1337,6 +1347,13 @@ FirstRunFlowController::RegisterPostIdentitySteps(
   return post_identity_steps;
 }
 
+void FirstRunFlowController::PlaySound(
+    audio::SoundsManager::SoundKey sound_key) {
+  if (sounds_manager_ && AreEffectsEnabled()) {
+    sounds_manager_->Play(sound_key);
+  }
+}
+
 // static
 base::AutoReset<FirstRunFlowController::SoundsManagerFactory>
 FirstRunFlowController::SetSoundsManagerFactoryForTesting(  // IN-TEST
@@ -1344,4 +1361,22 @@ FirstRunFlowController::SetSoundsManagerFactoryForTesting(  // IN-TEST
   CHECK_IS_TEST();
   return base::AutoReset<SoundsManagerFactory>(&GetSoundsManagerFactory(),
                                                std::move(factory));
+}
+
+void FirstRunFlowController::RegisterAndSwitchToIntroStep(
+    bool effects_button_shown_by_default) {
+  RegisterStep(
+      Step::kIntro,
+      CreateIntroStep(
+          host(),
+          base::BindRepeating(&FirstRunFlowController::HandleIntroSigninChoice,
+                              weak_ptr_factory_.GetWeakPtr()),
+          base::BindRepeating(&FirstRunFlowController::AreEffectsEnabled,
+                              base::Unretained(this)),
+          effects_button_shown_by_default));
+  SwitchToStep(Step::kIntro, /*reset_state=*/true);
+  signin_metrics::LogSignInOffered(
+      kAccessPoint, signin_metrics::PromoAction::
+                        PROMO_ACTION_NEW_ACCOUNT_NO_EXISTING_ACCOUNT);
+  PlaySound(kLogoSoundKey);
 }

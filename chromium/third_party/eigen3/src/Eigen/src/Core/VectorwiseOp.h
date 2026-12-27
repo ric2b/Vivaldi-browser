@@ -40,10 +40,10 @@ namespace internal {
 
 template <typename MatrixType, typename MemberOp, int Direction>
 struct traits<PartialReduxExpr<MatrixType, MemberOp, Direction>> : traits<MatrixType> {
-  typedef typename MemberOp::result_type Scalar;
-  typedef typename traits<MatrixType>::StorageKind StorageKind;
-  typedef typename traits<MatrixType>::XprKind XprKind;
-  typedef typename MatrixType::Scalar InputScalar;
+  using Scalar = typename MemberOp::result_type;
+  using StorageKind = typename traits<MatrixType>::StorageKind;
+  using XprKind = typename traits<MatrixType>::XprKind;
+  using InputScalar = typename MatrixType::Scalar;
   enum {
     RowsAtCompileTime = Direction == Vertical ? 1 : MatrixType::RowsAtCompileTime,
     ColsAtCompileTime = Direction == Horizontal ? 1 : MatrixType::ColsAtCompileTime,
@@ -59,7 +59,7 @@ template <typename MatrixType, typename MemberOp, int Direction>
 class PartialReduxExpr : public internal::dense_xpr_base<PartialReduxExpr<MatrixType, MemberOp, Direction>>::type,
                          internal::no_assignment_operator {
  public:
-  typedef typename internal::dense_xpr_base<PartialReduxExpr>::type Base;
+  using Base = typename internal::dense_xpr_base<PartialReduxExpr>::type;
   EIGEN_DENSE_PUBLIC_INTERFACE(PartialReduxExpr)
 
   EIGEN_DEVICE_FUNC explicit PartialReduxExpr(const MatrixType& mat, const MemberOp& func = MemberOp())
@@ -120,9 +120,48 @@ EIGEN_MAKE_PARTIAL_REDUX_FUNCTOR(minCoeff, (Size - 1) * NumTraits<Scalar>::AddCo
 EIGEN_MAKE_PARTIAL_REDUX_FUNCTOR(maxCoeff, (Size - 1) * NumTraits<Scalar>::AddCost, 1, internal::scalar_max_op);
 EIGEN_MAKE_PARTIAL_REDUX_FUNCTOR(prod, (Size - 1) * NumTraits<Scalar>::MulCost, 1, internal::scalar_product_op);
 
+template <typename ResultType, typename Scalar>
+struct member_squaredNorm {
+  using result_type = ResultType;
+  static constexpr bool Vectorizable = false;
+  template <int Size>
+  struct Cost : std::integral_constant<int, Size * functor_traits<scalar_abs2_op<Scalar>>::Cost +
+                                                (Size - 1) * NumTraits<ResultType>::AddCost> {};
+  template <typename XprType>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ResultType operator()(const XprType& mat) const {
+    return mat.matrix().squaredNorm();
+  }
+};
+
+template <typename ExpressionType, int Direction,
+          bool ComplexInnerReduction =
+              NumTraits<typename ExpressionType::Scalar>::IsComplex &&
+              complex_array_access<typename ExpressionType::Scalar>::value &&
+              (Direction == (ExpressionType::IsRowMajor ? Horizontal : Vertical)) &&
+              ((int(evaluator<ExpressionType>::Flags) & (DirectAccessBit | PacketAccessBit)) != 0)>
+struct partial_squared_norm {
+  using Scalar = typename ExpressionType::Scalar;
+  using RealScalar = typename ExpressionType::RealScalar;
+  using Type = PartialReduxExpr<const CwiseUnaryOp<scalar_abs2_op<Scalar>, const ExpressionType>,
+                                member_sum<RealScalar, RealScalar>, Direction>;
+  EIGEN_DEVICE_FUNC static Type run(const ExpressionType& matrix) { return Type(matrix.cwiseAbs2()); }
+};
+
+// Keep scalars without array-oriented access and scalar-only expressions on abs2(): realView()
+// copies/evaluates their coefficients twice. Packet expressions still evaluate scalar tails
+// and reductions shorter than one packet twice.
+template <typename ExpressionType, int Direction>
+struct partial_squared_norm<ExpressionType, Direction, true> {
+  using Type =
+      PartialReduxExpr<const ExpressionType,
+                       member_squaredNorm<typename ExpressionType::RealScalar, typename ExpressionType::Scalar>,
+                       Direction>;
+  EIGEN_DEVICE_FUNC static Type run(const ExpressionType& matrix) { return Type(matrix); }
+};
+
 template <int p, typename ResultType, typename Scalar>
 struct member_lpnorm {
-  typedef ResultType result_type;
+  using result_type = ResultType;
   enum { Vectorizable = 0 };
   template <int Size>
   struct Cost
@@ -137,8 +176,8 @@ struct member_lpnorm {
 
 template <typename BinaryOpT, typename Scalar>
 struct member_redux {
-  typedef BinaryOpT BinaryOp;
-  typedef typename result_of<BinaryOp(const Scalar&, const Scalar&)>::type result_type;
+  using BinaryOp = BinaryOpT;
+  using result_type = typename result_of<BinaryOp(const Scalar&, const Scalar&)>::type;
 
   enum { Vectorizable = functor_traits<BinaryOp>::PacketAccess };
   template <int Size>
@@ -209,20 +248,20 @@ struct functor_traits<scalar_replace_zero_with_one_op<Scalar>> {
 template <typename ExpressionType, int Direction>
 class VectorwiseOp {
  public:
-  typedef typename ExpressionType::Scalar Scalar;
-  typedef typename ExpressionType::RealScalar RealScalar;
-  typedef Eigen::Index Index;  ///< \deprecated since Eigen 3.3
-  typedef typename internal::ref_selector<ExpressionType>::non_const_type ExpressionTypeNested;
-  typedef internal::remove_all_t<ExpressionTypeNested> ExpressionTypeNestedCleaned;
+  using Scalar = typename ExpressionType::Scalar;
+  using RealScalar = typename ExpressionType::RealScalar;
+  using Index = Eigen::Index;  ///< \deprecated since Eigen 3.3
+  using ExpressionTypeNested = typename internal::ref_selector<ExpressionType>::non_const_type;
+  using ExpressionTypeNestedCleaned = internal::remove_all_t<ExpressionTypeNested>;
 
   template <template <typename OutScalar, typename InputScalar> class Functor, typename ReturnScalar = Scalar>
   struct ReturnType {
-    typedef PartialReduxExpr<ExpressionType, Functor<ReturnScalar, Scalar>, Direction> Type;
+    using Type = PartialReduxExpr<ExpressionType, Functor<ReturnScalar, Scalar>, Direction>;
   };
 
   template <typename BinaryOp>
   struct ReduxReturnType {
-    typedef PartialReduxExpr<ExpressionType, internal::member_redux<BinaryOp, Scalar>, Direction> Type;
+    using Type = PartialReduxExpr<ExpressionType, internal::member_redux<BinaryOp, Scalar>, Direction>;
   };
 
   enum { isVertical = (Direction == Vertical) ? 1 : 0, isHorizontal = (Direction == Horizontal) ? 1 : 0 };
@@ -230,9 +269,8 @@ class VectorwiseOp {
  protected:
   template <typename OtherDerived>
   struct ExtendedType {
-    typedef Replicate<OtherDerived, isVertical ? 1 : ExpressionType::RowsAtCompileTime,
-                      isHorizontal ? 1 : ExpressionType::ColsAtCompileTime>
-        Type;
+    using Type = Replicate<OtherDerived, isVertical ? 1 : ExpressionType::RowsAtCompileTime,
+                           isHorizontal ? 1 : ExpressionType::ColsAtCompileTime>;
   };
 
   /** \internal
@@ -249,9 +287,8 @@ class VectorwiseOp {
 
   template <typename OtherDerived>
   struct OppositeExtendedType {
-    typedef Replicate<OtherDerived, isHorizontal ? 1 : ExpressionType::RowsAtCompileTime,
-                      isVertical ? 1 : ExpressionType::ColsAtCompileTime>
-        Type;
+    using Type = Replicate<OtherDerived, isHorizontal ? 1 : ExpressionType::RowsAtCompileTime,
+                           isVertical ? 1 : ExpressionType::ColsAtCompileTime>;
   };
 
   /** \internal
@@ -281,11 +318,11 @@ class VectorwiseOp {
   /** This is the const version of iterator (aka read-only) */
   random_access_iterator_type const_iterator;
 #else
-  typedef internal::subvector_stl_iterator<ExpressionType, DirectionType(Direction)> iterator;
-  typedef internal::subvector_stl_iterator<const ExpressionType, DirectionType(Direction)> const_iterator;
-  typedef internal::subvector_stl_reverse_iterator<ExpressionType, DirectionType(Direction)> reverse_iterator;
-  typedef internal::subvector_stl_reverse_iterator<const ExpressionType, DirectionType(Direction)>
-      const_reverse_iterator;
+  using iterator = internal::subvector_stl_iterator<ExpressionType, DirectionType(Direction)>;
+  using const_iterator = internal::subvector_stl_iterator<const ExpressionType, DirectionType(Direction)>;
+  using reverse_iterator = internal::subvector_stl_reverse_iterator<ExpressionType, DirectionType(Direction)>;
+  using const_reverse_iterator =
+      internal::subvector_stl_reverse_iterator<const ExpressionType, DirectionType(Direction)>;
 #endif
 
   /** returns an iterator to the first row (rowwise) or column (colwise) of the nested expression.
@@ -350,27 +387,25 @@ class VectorwiseOp {
     return typename ReduxReturnType<BinaryOp>::Type(_expression(), internal::member_redux<BinaryOp, Scalar>(func));
   }
 
-  typedef typename ReturnType<internal::member_minCoeff>::Type MinCoeffReturnType;
-  typedef typename ReturnType<internal::member_maxCoeff>::Type MaxCoeffReturnType;
-  typedef PartialReduxExpr<const CwiseUnaryOp<internal::scalar_abs2_op<Scalar>, const ExpressionTypeNestedCleaned>,
-                           internal::member_sum<RealScalar, RealScalar>, Direction>
-      SquaredNormReturnType;
-  typedef CwiseUnaryOp<internal::scalar_sqrt_op<RealScalar>, const SquaredNormReturnType> NormReturnType;
-  typedef typename ReturnType<internal::member_blueNorm, RealScalar>::Type BlueNormReturnType;
-  typedef typename ReturnType<internal::member_stableNorm, RealScalar>::Type StableNormReturnType;
-  typedef typename ReturnType<internal::member_hypotNorm, RealScalar>::Type HypotNormReturnType;
-  typedef typename ReturnType<internal::member_sum>::Type SumReturnType;
-  typedef EIGEN_EXPR_BINARYOP_SCALAR_RETURN_TYPE(SumReturnType, Scalar, quotient) MeanReturnType;
-  typedef typename ReturnType<internal::member_all, bool>::Type AllReturnType;
-  typedef typename ReturnType<internal::member_any, bool>::Type AnyReturnType;
-  typedef PartialReduxExpr<ExpressionType, internal::member_count<Index, Scalar>, Direction> CountReturnType;
-  typedef typename ReturnType<internal::member_prod>::Type ProdReturnType;
-  typedef Reverse<const ExpressionType, Direction> ConstReverseReturnType;
-  typedef Reverse<ExpressionType, Direction> ReverseReturnType;
+  using MinCoeffReturnType = typename ReturnType<Eigen::internal::member_minCoeff>::Type;
+  using MaxCoeffReturnType = typename ReturnType<Eigen::internal::member_maxCoeff>::Type;
+  using SquaredNormReturnType = typename internal::partial_squared_norm<ExpressionTypeNestedCleaned, Direction>::Type;
+  using NormReturnType = CwiseUnaryOp<internal::scalar_sqrt_op<RealScalar>, const SquaredNormReturnType>;
+  using BlueNormReturnType = typename ReturnType<Eigen::internal::member_blueNorm, RealScalar>::Type;
+  using StableNormReturnType = typename ReturnType<Eigen::internal::member_stableNorm, RealScalar>::Type;
+  using HypotNormReturnType = typename ReturnType<Eigen::internal::member_hypotNorm, RealScalar>::Type;
+  using SumReturnType = typename ReturnType<Eigen::internal::member_sum>::Type;
+  using MeanReturnType = EIGEN_EXPR_BINARYOP_SCALAR_RETURN_TYPE(SumReturnType, Scalar, internal::scalar_quotient_op);
+  using AllReturnType = typename ReturnType<Eigen::internal::member_all, bool>::Type;
+  using AnyReturnType = typename ReturnType<Eigen::internal::member_any, bool>::Type;
+  using CountReturnType = PartialReduxExpr<ExpressionType, internal::member_count<Index, Scalar>, Direction>;
+  using ProdReturnType = typename ReturnType<Eigen::internal::member_prod>::Type;
+  using ConstReverseReturnType = Reverse<const ExpressionType, Direction>;
+  using ReverseReturnType = Reverse<ExpressionType, Direction>;
 
   template <int p>
   struct LpNormReturnType {
-    typedef PartialReduxExpr<ExpressionType, internal::member_lpnorm<p, RealScalar, Scalar>, Direction> Type;
+    using Type = PartialReduxExpr<ExpressionType, internal::member_lpnorm<p, RealScalar, Scalar>, Direction>;
   };
 
   /** \returns a row (or column) vector expression of the smallest coefficient
@@ -416,7 +451,7 @@ class VectorwiseOp {
    *
    * \sa DenseBase::squaredNorm() */
   EIGEN_DEVICE_FUNC const SquaredNormReturnType squaredNorm() const {
-    return SquaredNormReturnType(m_matrix.cwiseAbs2());
+    return internal::partial_squared_norm<ExpressionTypeNestedCleaned, Direction>::run(m_matrix);
   }
 
   /** \returns a row (or column) vector expression of the norm
@@ -532,7 +567,7 @@ class VectorwiseOp {
    * \sa reverse() const */
   EIGEN_DEVICE_FUNC ReverseReturnType reverse() { return ReverseReturnType(_expression()); }
 
-  typedef Replicate<ExpressionType, (isVertical ? Dynamic : 1), (isHorizontal ? Dynamic : 1)> ReplicateReturnType;
+  using ReplicateReturnType = Replicate<ExpressionType, (isVertical ? Dynamic : 1), (isHorizontal ? Dynamic : 1)>;
   EIGEN_DEVICE_FUNC const ReplicateReturnType replicate(Index factor) const;
 
   /**
@@ -621,6 +656,19 @@ class VectorwiseOp {
     return m_matrix + extendedTo(other.derived());
   }
 
+  /** Returns the expression of the sum of the vector \a other to each subvector of \a xpr */
+  template <typename OtherDerived>
+  friend EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE
+      CwiseBinaryOp<internal::scalar_sum_op<typename OtherDerived::Scalar, Scalar>,
+                    const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>
+      operator+(const DenseBase<OtherDerived>& other, const VectorwiseOp& xpr) {
+    EIGEN_STATIC_ASSERT_VECTOR_ONLY(OtherDerived)
+    EIGEN_STATIC_ASSERT_SAME_XPR_KIND(ExpressionType, OtherDerived)
+    return CwiseBinaryOp<internal::scalar_sum_op<typename OtherDerived::Scalar, Scalar>,
+                         const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>(
+        xpr.extendedTo(other.derived()), xpr._expression());
+  }
+
   /** Returns the expression of the difference between each subvector of \c *this and the vector \a other */
   template <typename OtherDerived>
   EIGEN_DEVICE_FUNC CwiseBinaryOp<internal::scalar_difference_op<Scalar, typename OtherDerived::Scalar>,
@@ -629,6 +677,19 @@ class VectorwiseOp {
     EIGEN_STATIC_ASSERT_VECTOR_ONLY(OtherDerived)
     EIGEN_STATIC_ASSERT_SAME_XPR_KIND(ExpressionType, OtherDerived)
     return m_matrix - extendedTo(other.derived());
+  }
+
+  /** Returns the expression of the difference between the vector \a other and each subvector of \a xpr */
+  template <typename OtherDerived>
+  friend EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE
+      CwiseBinaryOp<internal::scalar_difference_op<typename OtherDerived::Scalar, Scalar>,
+                    const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>
+      operator-(const DenseBase<OtherDerived>& other, const VectorwiseOp& xpr) {
+    EIGEN_STATIC_ASSERT_VECTOR_ONLY(OtherDerived)
+    EIGEN_STATIC_ASSERT_SAME_XPR_KIND(ExpressionType, OtherDerived)
+    return CwiseBinaryOp<internal::scalar_difference_op<typename OtherDerived::Scalar, Scalar>,
+                         const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>(
+        xpr.extendedTo(other.derived()), xpr._expression());
   }
 
   /** Returns the expression where each subvector is the product of the vector \a other
@@ -643,6 +704,20 @@ class VectorwiseOp {
     return m_matrix * extendedTo(other.derived());
   }
 
+  /** Returns the expression of the product of the vector \a other with each subvector of \a xpr */
+  template <typename OtherDerived>
+  friend EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE
+      CwiseBinaryOp<internal::scalar_product_op<typename OtherDerived::Scalar, Scalar>,
+                    const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>
+      operator*(const DenseBase<OtherDerived>& other, const VectorwiseOp& xpr) {
+    EIGEN_STATIC_ASSERT_VECTOR_ONLY(OtherDerived)
+    EIGEN_STATIC_ASSERT_ARRAYXPR(ExpressionType)
+    EIGEN_STATIC_ASSERT_SAME_XPR_KIND(ExpressionType, OtherDerived)
+    return CwiseBinaryOp<internal::scalar_product_op<typename OtherDerived::Scalar, Scalar>,
+                         const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>(
+        xpr.extendedTo(other.derived()), xpr._expression());
+  }
+
   /** Returns the expression where each subvector is the quotient of the corresponding
    * subvector of \c *this by the vector \a other */
   template <typename OtherDerived>
@@ -653,6 +728,72 @@ class VectorwiseOp {
     EIGEN_STATIC_ASSERT_ARRAYXPR(ExpressionType)
     EIGEN_STATIC_ASSERT_SAME_XPR_KIND(ExpressionType, OtherDerived)
     return m_matrix / extendedTo(other.derived());
+  }
+
+  /** Returns the coefficient-wise quotient of vector \a other by each subvector of \a xpr. */
+  template <typename OtherDerived>
+  friend EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE
+      CwiseBinaryOp<internal::scalar_quotient_op<typename OtherDerived::Scalar, Scalar>,
+                    const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>
+      operator/(const DenseBase<OtherDerived>& other, const VectorwiseOp& xpr) {
+    EIGEN_STATIC_ASSERT_VECTOR_ONLY(OtherDerived)
+    EIGEN_STATIC_ASSERT_ARRAYXPR(ExpressionType)
+    EIGEN_STATIC_ASSERT_SAME_XPR_KIND(ExpressionType, OtherDerived)
+    return CwiseBinaryOp<internal::scalar_quotient_op<typename OtherDerived::Scalar, Scalar>,
+                         const typename ExtendedType<OtherDerived>::Type, const ExpressionTypeNestedCleaned>(
+        xpr.extendedTo(other.derived()), xpr._expression());
+  }
+
+  /** \returns an expression of a custom coefficient-wise operator of each subvector of \c *this and \a other */
+  template <typename CustomBinaryOp, typename OtherDerived>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const
+      CwiseBinaryOp<CustomBinaryOp, const ExpressionTypeNestedCleaned, const typename ExtendedType<OtherDerived>::Type>
+      binaryExpr(const DenseBase<OtherDerived>& other, const CustomBinaryOp& func = CustomBinaryOp()) const {
+    EIGEN_STATIC_ASSERT_VECTOR_ONLY(OtherDerived)
+    EIGEN_STATIC_ASSERT_SAME_XPR_KIND(ExpressionType, OtherDerived)
+    return CwiseBinaryOp<CustomBinaryOp, const ExpressionTypeNestedCleaned,
+                         const typename ExtendedType<OtherDerived>::Type>(_expression(), extendedTo(other.derived()),
+                                                                          func);
+  }
+
+  /** \returns an expression of the coefficient-wise min of each subvector of \c *this and \a other */
+  template <int NaNPropagation = PropagateFast, typename OtherDerived>
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const
+      CwiseBinaryOp<internal::scalar_min_op<Scalar, typename OtherDerived::Scalar, NaNPropagation>,
+                    const ExpressionTypeNestedCleaned, const typename ExtendedType<OtherDerived>::Type>
+      cwiseMin(const DenseBase<OtherDerived>& other) const {
+    return binaryExpr(other, internal::scalar_min_op<Scalar, typename OtherDerived::Scalar, NaNPropagation>());
+  }
+
+  /** \returns an expression of the coefficient-wise min of each subvector of \c *this and scalar \a other */
+  template <int NaNPropagation = PropagateFast>
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const
+      CwiseBinaryOp<internal::scalar_min_op<Scalar, Scalar, NaNPropagation>, const ExpressionTypeNestedCleaned,
+                    const typename ExpressionTypeNestedCleaned::ConstantReturnType>
+      cwiseMin(const Scalar& other) const {
+    return CwiseBinaryOp<internal::scalar_min_op<Scalar, Scalar, NaNPropagation>, const ExpressionTypeNestedCleaned,
+                         const typename ExpressionTypeNestedCleaned::ConstantReturnType>(
+        _expression(), ExpressionTypeNestedCleaned::Constant(m_matrix.rows(), m_matrix.cols(), other));
+  }
+
+  /** \returns an expression of the coefficient-wise max of each subvector of \c *this and \a other */
+  template <int NaNPropagation = PropagateFast, typename OtherDerived>
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const
+      CwiseBinaryOp<internal::scalar_max_op<Scalar, typename OtherDerived::Scalar, NaNPropagation>,
+                    const ExpressionTypeNestedCleaned, const typename ExtendedType<OtherDerived>::Type>
+      cwiseMax(const DenseBase<OtherDerived>& other) const {
+    return binaryExpr(other, internal::scalar_max_op<Scalar, typename OtherDerived::Scalar, NaNPropagation>());
+  }
+
+  /** \returns an expression of the coefficient-wise max of each subvector of \c *this and scalar \a other */
+  template <int NaNPropagation = PropagateFast>
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const
+      CwiseBinaryOp<internal::scalar_max_op<Scalar, Scalar, NaNPropagation>, const ExpressionTypeNestedCleaned,
+                    const typename ExpressionTypeNestedCleaned::ConstantReturnType>
+      cwiseMax(const Scalar& other) const {
+    return CwiseBinaryOp<internal::scalar_max_op<Scalar, Scalar, NaNPropagation>, const ExpressionTypeNestedCleaned,
+                         const typename ExpressionTypeNestedCleaned::ConstantReturnType>(
+        _expression(), ExpressionTypeNestedCleaned::Constant(m_matrix.rows(), m_matrix.cols(), other));
   }
 
   using Normalized_NonzeroNormType =
@@ -684,10 +825,10 @@ class VectorwiseOp {
 
   /////////// Geometry module ///////////
 
-  typedef Homogeneous<ExpressionType, Direction> HomogeneousReturnType;
+  using HomogeneousReturnType = Homogeneous<ExpressionType, Direction>;
   EIGEN_DEVICE_FUNC HomogeneousReturnType homogeneous() const;
 
-  typedef typename ExpressionType::PlainObject CrossReturnType;
+  using CrossReturnType = typename ExpressionType::PlainObject;
   template <typename OtherDerived>
   EIGEN_DEVICE_FUNC const CrossReturnType cross(const MatrixBase<OtherDerived>& other) const;
 
@@ -696,21 +837,19 @@ class VectorwiseOp {
                                              : internal::traits<ExpressionType>::ColsAtCompileTime,
     HNormalized_SizeMinusOne = HNormalized_Size == Dynamic ? Dynamic : HNormalized_Size - 1
   };
-  typedef Block<const ExpressionType,
-                Direction == Vertical ? int(HNormalized_SizeMinusOne)
-                                      : int(internal::traits<ExpressionType>::RowsAtCompileTime),
-                Direction == Horizontal ? int(HNormalized_SizeMinusOne)
-                                        : int(internal::traits<ExpressionType>::ColsAtCompileTime)>
-      HNormalized_Block;
-  typedef Block<const ExpressionType,
-                Direction == Vertical ? 1 : int(internal::traits<ExpressionType>::RowsAtCompileTime),
-                Direction == Horizontal ? 1 : int(internal::traits<ExpressionType>::ColsAtCompileTime)>
-      HNormalized_Factors;
-  typedef CwiseBinaryOp<internal::scalar_quotient_op<typename internal::traits<ExpressionType>::Scalar>,
-                        const HNormalized_Block,
-                        const Replicate<HNormalized_Factors, Direction == Vertical ? HNormalized_SizeMinusOne : 1,
-                                        Direction == Horizontal ? HNormalized_SizeMinusOne : 1>>
-      HNormalizedReturnType;
+  using HNormalized_Block = Block<const ExpressionType,
+                                  Direction == Vertical ? int(HNormalized_SizeMinusOne)
+                                                        : int(internal::traits<ExpressionType>::RowsAtCompileTime),
+                                  Direction == Horizontal ? int(HNormalized_SizeMinusOne)
+                                                          : int(internal::traits<ExpressionType>::ColsAtCompileTime)>;
+  using HNormalized_Factors =
+      Block<const ExpressionType, Direction == Vertical ? 1 : int(internal::traits<ExpressionType>::RowsAtCompileTime),
+            Direction == Horizontal ? 1 : int(internal::traits<ExpressionType>::ColsAtCompileTime)>;
+  using HNormalizedReturnType =
+      CwiseBinaryOp<internal::scalar_quotient_op<typename internal::traits<ExpressionType>::Scalar>,
+                    const HNormalized_Block,
+                    const Replicate<HNormalized_Factors, Direction == Vertical ? HNormalized_SizeMinusOne : 1,
+                                    Direction == Horizontal ? HNormalized_SizeMinusOne : 1>>;
 
   EIGEN_DEVICE_FUNC const HNormalizedReturnType hnormalized() const;
 

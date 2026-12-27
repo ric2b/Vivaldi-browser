@@ -67,6 +67,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"airplane_up_spark", SymbolType::kCustom};
     case SymbolArrowClockWise:
       return {@"arrow_clockwise", SymbolType::kCustom};
+    case SymbolArrowshapeUpSlash:
+      return {@"arrowshape_up_slash", SymbolType::kCustom};
     case SymbolBagSpark:
       return {@"bag_spark", SymbolType::kCustom};
     case SymbolBottomOmniboxOption:
@@ -77,14 +79,26 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"custom_camera_fill", SymbolType::kCustom};
     case SymbolCameraLens:
       return {@"camera_lens", SymbolType::kCustom};
+    case SymbolCameraSlash:
+      return {@"camera_slash", SymbolType::kCustom};
     case SymbolCarSpark:
       return {@"car_spark", SymbolType::kCustom};
     case SymbolChromeProduct:
+
+#if defined(VIVALDI_BUILD)
+      return {@"vivaldi_autofill_vivaldi_logo", SymbolType::kCustom};
+#else
       return {@"chrome_product", SymbolType::kCustom};
+#endif  // End Vivaldi
+
     case SymbolCloudAndArrowUp:
       return {@"cloud_and_arrow_up", SymbolType::kCustom};
     case SymbolCloudSlash:
       return {@"cloud_slash", SymbolType::kCustom};
+    case SymbolCreditCardSpark:
+      return {@"creditcard_spark", SymbolType::kCustom};
+    case SymbolCustomShield:
+      return {@"shield", SymbolType::kCustom};
     case SymbolDangerousOmnibox:
       return {@"dangerous_omnibox", SymbolType::kCustom};
     case SymbolDeepSearch:
@@ -99,10 +113,10 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"ellipsis_square_fill", SymbolType::kCustom};
     case SymbolEnterprise:
       return {@"enterprise", SymbolType::kCustom};
-    case SymbolEnterpriseSigninBanner:
-      return {@"enterprise_signin_banner", SymbolType::kCustom};
     case SymbolFamilylink:
       return {@"familylink", SymbolType::kCustom};
+    case SymbolImageCreate:
+      return {@"image_create", SymbolType::kCustom};
     case SymbolIncognito:
       return {@"incognito", SymbolType::kCustom};
     case SymbolIncognitoCircleFill:
@@ -136,7 +150,13 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
     case SymbolPassword:
       return {@"password", SymbolType::kCustom};
     case SymbolPasswordManager:
+
+#if defined(VIVALDI_BUILD)
+      return {@"vivaldi_setting_passwords", SymbolType::kCustom};
+#else
       return {@"password_manager", SymbolType::kCustom};
+#endif  // End Vivaldi
+
     case SymbolPersonTextRectangle2:
       return {@"person_text_rectangle_2", SymbolType::kCustom};
     case SymbolPersonTextRectangle2Spark:
@@ -163,8 +183,6 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"checkermark_shield", SymbolType::kCustom};
     case SymbolSharedDrives:
       return {@"shared_drives", SymbolType::kCustom};
-    case SymbolShield:
-      return {@"shield", SymbolType::kCustom};
     case SymbolSquareNumber:
       return {@"square_number", SymbolType::kCustom};
     case SymbolTextAnalysis:
@@ -193,8 +211,12 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"app", SymbolType::kSystem};
     case SymbolAppFill:
       return {@"app.fill", SymbolType::kSystem};
+    case SymbolArrowCounterclockwiseIcloud:
+      return {@"arrow.counterclockwise.icloud", SymbolType::kSystem};
     case SymbolArrowDown:
       return {@"arrow.down", SymbolType::kSystem};
+    case SymbolArrowDownCircleFill:
+      return {@"arrow.down.circle.fill", SymbolType::kSystem};
     case SymbolArrowDownToLine:
       return {@"arrow.down.to.line", SymbolType::kSystem};
     case SymbolArrowLeft:
@@ -223,6 +245,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"arrow.up.circle.fill", SymbolType::kSystem};
     case SymbolArrowUpTrash:
       return {@"arrow.up.trash", SymbolType::kSystem};
+    case SymbolArrowshapeUp:
+      return {@"arrowshape.up", SymbolType::kSystem};
     case SymbolAutofillData:
       return {@"wand.and.rays", SymbolType::kSystem};
     case SymbolBack:
@@ -235,6 +259,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"bell.badge", SymbolType::kSystem};
     case SymbolBellSlash:
       return {@"bell.slash", SymbolType::kSystem};
+    case SymbolBinocularsCircle:
+      return {@"binoculars.circle", SymbolType::kSystem};
     case SymbolBolt:
       return {@"bolt", SymbolType::kSystem};
     case SymbolBook:
@@ -309,6 +335,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
               SymbolType::kSystem};
     case SymbolCreditCard:
       return {@"creditcard", SymbolType::kSystem};
+    case SymbolCreditCardFill:
+      return {@"creditcard.fill", SymbolType::kSystem};
     case SymbolCreditCardFinderAction:
       return {@"creditcard.viewfinder", SymbolType::kSystem};
     case SymbolCrop:
@@ -371,6 +399,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"doc.text.magnifyingglass", SymbolType::kSystem};
     case SymbolFlag:
       return {@"flag", SymbolType::kSystem};
+    case SymbolFlagCheckered:
+      return {@"flag.checkered", SymbolType::kSystem};
     case SymbolFolder:
       return {@"folder", SymbolType::kSystem};
     case SymbolFolderBadgePlus:
@@ -405,10 +435,14 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"info.circle", SymbolType::kSystem};
     case SymbolKey:
       return {@"key", SymbolType::kSystem};
+    case SymbolKeyFill:
+      return {@"key.fill", SymbolType::kSystem};
     case SymbolKeyboard:
       return {@"keyboard", SymbolType::kSystem};
     case SymbolKeyboardDown:
       return {@"keyboard.chevron.compact.down", SymbolType::kSystem};
+    case SymbolLadybugCircleFill:
+      return {@"ladybug.circle.fill", SymbolType::kSystem};
     case SymbolLaptop:
       return {@"laptopcomputer", SymbolType::kSystem};
     case SymbolLaptopAndIphone:
@@ -423,6 +457,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"list.bullet.clipboard", SymbolType::kSystem};
     case SymbolListBulletRectangle:
       return {@"list.bullet.rectangle.portrait", SymbolType::kSystem};
+    case SymbolLocationSlash:
+      return {@"location.slash", SymbolType::kSystem};
     case SymbolLock:
       return {@"lock", SymbolType::kSystem};
     case SymbolMacbookAndIPhone:
@@ -437,16 +473,22 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"envelope.fill", SymbolType::kSystem};
     case SymbolMap:
       return {@"map", SymbolType::kSystem};
+    case SymbolMapPinAndEllipse:
+      return {@"mappin.and.ellipse", SymbolType::kSystem};
     case SymbolMarkAsReadAction:
       return {@"text.badge.checkmark", SymbolType::kSystem};
     case SymbolMarkAsUnreadAction:
       return {@"text.badge.minus", SymbolType::kSystem};
+    case SymbolMedal:
+      return {@"medal", SymbolType::kSystem};
     case SymbolMenu:
       return {@"ellipsis", SymbolType::kSystem};
     case SymbolMicrophone:
       return {@"mic", SymbolType::kSystem};
     case SymbolMicrophoneFill:
       return {@"mic.fill", SymbolType::kSystem};
+    case SymbolMicrophoneSlash:
+      return {@"mic.slash", SymbolType::kSystem};
     case SymbolMinusInCircle:
       return {@"minus.circle", SymbolType::kSystem};
     case SymbolMovePlatterToBottomPhone:
@@ -496,6 +538,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"person.text.rectangle", SymbolType::kSystem};
     case SymbolPersonTwo:
       return {@"person.2", SymbolType::kSystem};
+    case SymbolPersonTwoFill:
+      return {@"person.2.fill", SymbolType::kSystem};
     case SymbolPhoneFill:
       return {@"phone.fill", SymbolType::kSystem};
     case SymbolPhoto:
@@ -564,6 +608,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"gearshape.fill", SymbolType::kSystem};
     case SymbolShare:
       return {@"square.and.arrow.up", SymbolType::kSystem};
+    case SymbolShield:
+      return {@"shield", SymbolType::kSystem};
     case SymbolShippingBoxFill:
       return {@"shippingbox.fill", SymbolType::kSystem};
     case SymbolShowAction:
@@ -584,6 +630,8 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"square.filled.on.square", SymbolType::kSystem};
     case SymbolSquareOnSquareDashed:
       return {@"square.on.square.dashed", SymbolType::kSystem};
+    case SymbolSquareStack3dDownRight:
+      return {@"square.stack.3d.down.right", SymbolType::kSystem};
     case SymbolStarBubbleFill:
       return {@"star.bubble.fill", SymbolType::kSystem};
     case SymbolStarLeadingHalfFilled:
@@ -620,18 +668,28 @@ SymbolInfo InfoForSymbol(Symbol symbol) {
       return {@"viewfinder", SymbolType::kSystem};
     case SymbolVideo:
       return {@"video", SymbolType::kSystem};
+    case SymbolVideoSlash:
+      return {@"video.slash", SymbolType::kSystem};
     case SymbolWalletBifold:
       return {@"wallet.bifold", SymbolType::kSystem};
     case SymbolWarning:
       return {@"exclamationmark.triangle", SymbolType::kSystem};
     case SymbolWarningFill:
       return {@"exclamationmark.triangle.fill", SymbolType::kSystem};
+    case SymbolWarningShield:
+      return {@"exclamationmark.shield", SymbolType::kSystem};
+    case SymbolWandAndSparkles:
+      return {@"wand.and.sparkles", SymbolType::kSystem};
     case SymbolWaveform:
+      return {@"waveform", SymbolType::kSystem};
+    case SymbolWaveformMid:
       return {@"waveform.mid", SymbolType::kSystem};
     case SymbolWifi:
       return {@"wifi", SymbolType::kSystem};
     case SymbolWork:
       return {@"case", SymbolType::kSystem};
+    case SymbolWrenchAndScrewdriver:
+      return {@"wrench.and.screwdriver", SymbolType::kSystem};
     case SymbolXMark:
       return {@"xmark", SymbolType::kSystem};
     case SymbolXMarkCircle:
